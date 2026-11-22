@@ -503,6 +503,7 @@ fn errors_do_not_leak_values() {
         VerifyError::AudienceMismatch,
         VerifyError::Expired,
         VerifyError::NotYetValid,
+        VerifyError::LifetimeTooLong,
         VerifyError::MissingClaim,
         VerifyError::InvalidExtraClaims,
     ];
@@ -547,5 +548,173 @@ fn rejects_non_object_header_and_claims() {
             NOW + 100
         ),
         VerifyError::Malformed,
+    );
+}
+
+// ---- 有効期間の上限（opt-in、イシュー #968） ----
+
+fn lifetime_policy(skew: u64, max_secs: u64) -> JwtPolicy {
+    policy_with(&[Algorithm::Rs256, Algorithm::Es256], skew)
+        .with_max_lifetime(std::time::Duration::from_secs(max_secs))
+        .unwrap()
+}
+
+fn lt_body(exp: u64, iat: Option<u64>) -> String {
+    let iat = iat.map(|i| format!(r#","iat":{i}"#)).unwrap_or_default();
+    format!(r#"{{"iss":"{ISS}","aud":"api","exp":{exp}{iat}}}"#)
+}
+
+fn lt_run(p: &JwtPolicy, body: &str) -> Result<Claims, VerifyError> {
+    let (ec, ks) = ec_fixture();
+    verify::<NoExtraClaims>(&ec_token(&ec, HDR, body), &ks, p, NOW)
+}
+
+#[test]
+fn lifetime_unset_ignores_iat() {
+    // 未設定: iat なし・極端に長い有効期間でも従来どおり受理（回帰）。
+    let p = policy();
+    assert!(lt_run(&p, &lt_body(NOW + 100, None)).is_ok());
+    assert!(lt_run(&p, &lt_body(NOW + 100, Some(0))).is_ok());
+    assert!(lt_run(&p, &lt_body(NOW + 100, Some(NOW + 500))).is_ok());
+}
+
+#[test]
+fn lifetime_boundaries_es256() {
+    let p = lifetime_policy(0, 3600);
+    let iat = NOW - 10;
+    assert!(lt_run(&p, &lt_body(iat + 3600, Some(iat))).is_ok());
+    assert_eq!(
+        lt_run(&p, &lt_body(iat + 3601, Some(iat))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+}
+
+#[test]
+fn lifetime_missing_iat_and_exp_before_iat_rejected() {
+    let p = lifetime_policy(0, 3600);
+    assert_eq!(
+        lt_run(&p, &lt_body(NOW + 100, None)).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    assert_eq!(
+        lt_run(&p, &lt_body(NOW + 100, Some(NOW + 101))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    // exp == iat は期間 0 で受理。
+    assert!(lt_run(&p, &lt_body(NOW + 100, Some(NOW + 100))).is_ok());
+}
+
+#[test]
+fn lifetime_fractional_max_is_truncated_to_seconds() {
+    // 1.5 秒の上限は 1 秒に切り捨てられる（期間 1 秒は受理、2 秒は拒否）。
+    let p = policy_with(&[Algorithm::Rs256, Algorithm::Es256], 0)
+        .with_max_lifetime(std::time::Duration::from_millis(1500))
+        .unwrap();
+    let exp = NOW + 100;
+    assert!(lt_run(&p, &lt_body(exp, Some(exp - 1))).is_ok());
+    assert_eq!(
+        lt_run(&p, &lt_body(exp, Some(exp - 2))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+}
+
+#[test]
+fn lifetime_too_long_error_does_not_leak_values() {
+    // 識別しやすい iat・exp・上限値を使い、実 verify の拒否結果から値が漏れないことを確認する。
+    let p = lifetime_policy(0, 987_654);
+    let iat = NOW - 123_457;
+    let exp = NOW + 7_654_321;
+    let e = lt_run(&p, &lt_body(exp, Some(iat))).unwrap_err();
+    assert_eq!(e, VerifyError::LifetimeTooLong);
+    let s = format!("{e} {e:?} {e:#?}");
+    for v in [iat, exp, 987_654, exp - iat] {
+        assert!(!s.contains(&v.to_string()), "leaked {v}: {s}");
+    }
+}
+
+#[test]
+fn lifetime_not_loosened_by_leeway() {
+    let p = lifetime_policy(300, 60);
+    assert_eq!(
+        lt_run(&p, &lt_body(NOW + 100, Some(NOW + 100 - 61))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    assert!(lt_run(&p, &lt_body(NOW + 100, Some(NOW + 100 - 60))).is_ok());
+}
+
+#[test]
+fn lifetime_check_order() {
+    let p = lifetime_policy(0, 10);
+    // exp 切れが先。
+    assert_eq!(
+        lt_run(&p, &lt_body(NOW - 1, Some(0))).unwrap_err(),
+        VerifyError::Expired
+    );
+    // nbf 未到達が先。
+    let nbf = format!(
+        r#"{{"iss":"{ISS}","aud":"api","exp":{},"iat":0,"nbf":{}}}"#,
+        NOW + 100,
+        NOW + 50
+    );
+    assert_eq!(lt_run(&p, &nbf).unwrap_err(), VerifyError::NotYetValid);
+    // 署名不正が先（別鍵で署名）。
+    let (ec, _) = ec_fixture();
+    let (_, ks) = ec_fixture();
+    assert_eq!(
+        verify::<NoExtraClaims>(&ec_token(&ec, HDR, &lt_body(NOW + 100, None)), &ks, &p, NOW)
+            .unwrap_err(),
+        VerifyError::InvalidSignature
+    );
+}
+
+#[test]
+fn lifetime_check_precedes_extra_claims() {
+    // 上限超過かつ追加クレーム型（`tenant` 必須）にも合わないトークンは、
+    // 追加クレーム解析より先に有効期間が検査され LifetimeTooLong になる。
+    let (ec, ks) = ec_fixture();
+    let p = lifetime_policy(0, 10);
+    let t = ec_token(&ec, HDR, &lt_body(NOW + 100, Some(0)));
+    assert_eq!(
+        verify::<Ext>(&t, &ks, &p, NOW).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    // 上限内なら追加クレーム不正が報告される（対照）。
+    let t = ec_token(&ec, HDR, &lt_body(NOW + 5, Some(NOW)));
+    assert_eq!(
+        verify::<Ext>(&t, &ks, &p, NOW).unwrap_err(),
+        VerifyError::InvalidExtraClaims
+    );
+}
+
+#[test]
+fn lifetime_extreme_values_do_not_panic() {
+    let p = lifetime_policy(0, 3600);
+    assert_eq!(
+        lt_run(&p, &lt_body(u64::MAX, Some(0))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    assert_eq!(
+        lt_run(&p, &lt_body(u64::MAX, None)).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    assert!(lt_run(&p, &lt_body(u64::MAX, Some(u64::MAX - 5))).is_ok());
+}
+
+#[test]
+fn lifetime_applies_to_rs256() {
+    let ks = keyset(&[rsa_jwk("r")]);
+    let p = lifetime_policy(0, 100);
+    let mk = |body: String| {
+        let msg = format!(
+            "{}.{}",
+            B.encode(r#"{"alg":"RS256","kid":"r","typ":"at+jwt"}"#),
+            B.encode(body)
+        );
+        format!("{msg}.{}", B.encode(rsa_sign(&msg)))
+    };
+    assert!(verify::<NoExtraClaims>(&mk(lt_body(NOW + 100, Some(NOW))), &ks, &p, NOW).is_ok());
+    assert_eq!(
+        verify::<NoExtraClaims>(&mk(lt_body(NOW + 101, Some(NOW))), &ks, &p, NOW).unwrap_err(),
+        VerifyError::LifetimeTooLong
     );
 }

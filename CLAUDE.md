@@ -913,7 +913,8 @@ fandhe-backend/
 │   │                                    # 鍵集合（`SharedKeySet` で差し替え）、検証結果キャッシュ、
 │   │                                    # 未知 `kid` 通知口。hub-wiring から唯一の plugin→plugin
 │   │                                    # 依存を受ける。0.5.0 で初公開。設計は
-│   │                                    # `docs/design/jwt-verify-plugin.md`。opt-in feature
+│   │                                    # `docs/design/jwt-verify-plugin.md`。opt-in で `JwtPolicy::with_max_lifetime` による
+│   │                                    # 有効期間（`exp - iat`）の上限検査（既定無効、イシュー #968、設計 10 章）。opt-in feature
 │   │                                    # `jwks-refresh`（イシュー #893〜#898、0.6.0 で公開済み）で
 │   │                                    # ゲートの外の JWKS 取り直しタスク（`JwksRefresher`・
 │   │                                    # 取得関数 trait `JwksFetcher`・`RefreshConfig`・

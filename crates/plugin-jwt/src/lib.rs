@@ -14,7 +14,7 @@
 //!
 //! 現状は検証ポリシー型 [`JwtPolicy`]、JWKS 鍵集合 [`KeySet`]
 //! （RS256・ES256、[`SharedKeySet`] による差し替え）、トークン検証関数 [`verify()`]
-//! （署名・`typ`・`iss`・`aud`・`exp`・`nbf`）、署名検証結果をキャッシュする
+//! （署名・`typ`・`iss`・`aud`・`exp`・`nbf`、opt-in の有効期間上限）、署名検証結果をキャッシュする
 //! [`JwtAuthenticator`]、`RequestGate` 実装 [`JwtGate`]、未知 `kid` の通知口
 //! [`UnknownKeyNotifier`]。設計は
 //! `docs/design/jwt-verify-plugin.md` を参照。
