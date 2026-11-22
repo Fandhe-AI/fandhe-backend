@@ -4,8 +4,8 @@
 //! 次の 4 点のみ。
 //!
 //! - 待ち受けポートを環境変数 `PORT` から読む（未設定時は 8080。Cloud Run は常に設定する）。
-//!   数値（`u16`）として解釈できない値は起動を失敗させる（fail-closed、別ポートへ黙って
-//!   切り替えない）
+//!   `1..=65535` の整数として解釈できない値（非 UTF-8・`0` を含む）は起動を失敗させる
+//!   （fail-closed、別ポートへ黙って切り替えない。`0` は OS 任せの割り当てになるため拒否）
 //! - 全インターフェース（`0.0.0.0`）で待ち受ける
 //! - 停止の合図は SIGTERM（Unix。SIGINT も受ける。Windows は Ctrl-C のみ）
 //! - 猶予は 8 秒。Cloud Run は SIGTERM の 10 秒後に SIGKILL を送るため、
@@ -41,16 +41,22 @@ const DEFAULT_PORT: u16 = 8080;
 
 /// `PORT` 環境変数の値から待ち受けアドレス（`0.0.0.0:<port>`）を作る。
 ///
-/// 未設定なら既定ポート。空文字・非数字・範囲外はすべて `InvalidInput` で拒否する。
-fn listen_addr(port_env: Option<&str>) -> io::Result<SocketAddr> {
+/// 未設定（`NotPresent`）なら既定ポート。非 UTF-8・空文字・非数字・`0`・範囲外は
+/// すべて `InvalidInput` で拒否する（`0` は OS が別の空きポートを割り当てるため不可）。
+fn listen_addr(port_env: Result<String, std::env::VarError>) -> io::Result<SocketAddr> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "PORT は 1〜65535 の整数（UTF-8）で指定してください",
+        )
+    };
     let port = match port_env {
-        None => DEFAULT_PORT,
-        Some(raw) => raw.parse::<u16>().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "PORT は 0〜65535 の整数で指定してください",
-            )
-        })?,
+        Err(std::env::VarError::NotPresent) => DEFAULT_PORT,
+        Err(std::env::VarError::NotUnicode(_)) => return Err(invalid()),
+        Ok(raw) => match raw.parse::<u16>() {
+            Ok(0) | Err(_) => return Err(invalid()),
+            Ok(p) => p,
+        },
     };
     Ok(SocketAddr::from(([0, 0, 0, 0], port)))
 }
@@ -65,11 +71,11 @@ fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()>> {
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     Ok(async move {
-        let name = tokio::select! {
-            _ = term.recv() => "SIGTERM",
-            _ = int.recv() => "SIGINT",
-        };
-        println!("received {name}, starting graceful shutdown");
+        // ここで同期ログを出すと stdout 詰まりで drain 開始が遅れうるため、即完了する
+        tokio::select! {
+            _ = term.recv() => {},
+            _ = int.recv() => {},
+        }
     })
 }
 
@@ -79,14 +85,12 @@ fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()>> {
     let mut ctrl_c = tokio::signal::windows::ctrl_c()?;
     Ok(async move {
         ctrl_c.recv().await;
-        println!("received Ctrl-C, starting graceful shutdown");
     })
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    let port_env = std::env::var("PORT").ok();
-    let addr = listen_addr(port_env.as_deref())?;
+    let addr = listen_addr(std::env::var("PORT"))?;
     let shutdown = shutdown_signal()?;
 
     let router = Router::new().route("GET", "/", |_head, _body| {
@@ -98,5 +102,8 @@ async fn main() -> io::Result<()> {
     let bound = server.bind(addr).await?;
     println!("listening on http://{}", bound.local_addr()?);
 
-    bound.run_until(shutdown).await
+    let result = bound.run_until(shutdown).await;
+    // 停止 Future の完了（drain 開始）後にログを出す
+    println!("graceful shutdown finished");
+    result
 }

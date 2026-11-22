@@ -79,7 +79,7 @@ Cloud Run 上で動かす場合、既存の例（`127.0.0.1` 固定・Ctrl-C の
 
 | Cloud Run の契約 | 設定 |
 |------------------|------|
-| 環境変数 `PORT` のポートを、全インターフェース（`0.0.0.0`）で待ち受ける | `PORT` を `u16` として解釈し `0.0.0.0:<port>` へ `bind`（不正値は起動失敗） |
+| 環境変数 `PORT` のポートを、全インターフェース（`0.0.0.0`）で待ち受ける | `PORT` を `1..=65535` の整数として解釈し `0.0.0.0:<port>` へ `bind`（非 UTF-8・`0`・範囲外は起動失敗。未設定のみ 8080） |
 | 停止の合図は SIGTERM | `tokio::signal::unix::signal(SignalKind::terminate())` を shutdown Future に使う |
 | SIGTERM の 10 秒後に SIGKILL | `shutdown_grace_period` を 10 秒未満（example は 8 秒）にする |
 
