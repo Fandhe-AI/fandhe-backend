@@ -9,9 +9,9 @@
 //! - 全インターフェース（`0.0.0.0`）で待ち受ける
 //! - 停止の合図は SIGTERM（Unix。SIGINT も受ける。Windows は Ctrl-C のみ）
 //! - 猶予は 8 秒。Cloud Run は SIGTERM の 10 秒後に SIGKILL を送るため、
-//!   `Server::shutdown_grace_period` に、猶予超過時の診断通知待ち（最大 200 ms）と
-//!   出力完了待ち（`FLUSH_WAIT`、最大 500 ms）を足しても 10 秒未満に収まる値を設定し、
-//!   処理中の要求や idle な keep-alive 接続の完了待ちが SIGKILL に先を越されないようにする
+//!   接続処理に使う猶予（`Server::shutdown_grace_period`）と、猶予超過後の診断通知待ち
+//!   （最大 200 ms）・出力完了待ち（`FLUSH_WAIT`、最大 500 ms）の合計を 10 秒未満に
+//!   収める（プロセス全体の停止予算。診断待機中に SIGKILL を受けないようにする）
 //!
 //! - 診断シンクは既定の `StderrDiagnostics` を使わず非ブロッキングのシンクを登録する。
 //!   既定シンクは猶予超過時の強制クローズ後に同期 `eprintln!` するため、stderr が
@@ -28,11 +28,13 @@
 //! $ cargo build --example cloud_run -p fandhe-backend-core
 //! $ PORT=8081 target/debug/examples/cloud_run &
 //! $ pid=$!
-//! $ ok=; for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
-//! $ [ -n "$ok" ] || { kill "$pid"; echo "起動確認に失敗"; false; }   # 期限切れは検証失敗（非 0）
-//! $ curl -v http://127.0.0.1:8081/   # 200 応答
-//! $ kill -TERM "$pid"                 # 猶予（8 秒）+ 診断待ち（最大 0.7 秒）以内に終了する
-//! $ wait "$pid"; echo $?              # 終了コード 0 を確認
+//! $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
+//! $ if [ -n "$ok" ]; then
+//! >   curl -v --max-time 1 http://127.0.0.1:8081/   # 200 応答
+//! >   SECONDS=0; kill -TERM "$pid"; wait "$pid"; code=$?
+//! >   echo "終了コード=$code 所要=${SECONDS}秒"      # 0 かつ 10 秒未満が成功
+//! >   [ "$code" -eq 0 ] && [ "$SECONDS" -lt 10 ] || echo "検証失敗（期限超過または異常終了）"
+//! > else kill "$pid"; echo "起動確認に失敗"; fi       # 起動確認失敗時は停止確認へ進まない
 //! $ PORT=abc target/debug/examples/cloud_run   # 起動失敗
 //! ```
 
