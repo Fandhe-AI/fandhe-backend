@@ -12,16 +12,24 @@
 //!   `Server::shutdown_grace_period` を 10 秒未満にして、処理中の要求や idle な
 //!   keep-alive 接続の完了待ちが SIGKILL に先を越されないようにする
 //!
+//! - 診断シンクは既定の `StderrDiagnostics` を使わず非ブロッキングのシンクを登録する。
+//!   既定シンクは猶予超過時の強制クローズ後に同期 `eprintln!` するため、stderr が
+//!   詰まるとプロセス終了が止まり SIGKILL に至りうる。ここでは有界チャネルへ
+//!   `try_send`（満杯なら破棄）し、別スレッドが出力する
+//!
 //! 安全性の注意: `0.0.0.0` での待ち受けは Cloud Run の前段プロキシ（TLS 終端を担う）の
 //! 背後で動かす前提である。手元で動かすと同じネットワークの他の機器から到達できるため、
 //! ローカル確認は `127.0.0.1` 経由の curl に留め、信頼できないネットワークでは動かさない。
 //!
 //! 動作確認手順:
 //! ```text
-//! $ PORT=8081 cargo run --example cloud_run -p fandhe-backend-core
+//! $ cargo build --example cloud_run -p fandhe-backend-core
+//! $ PORT=8081 target/debug/examples/cloud_run &
+//! $ pid=$!
 //! $ curl -v http://127.0.0.1:8081/   # 200 応答
-//! $ kill -TERM <pid>                  # 猶予（8 秒）以内に終了する
-//! $ PORT=abc cargo run --example cloud_run -p fandhe-backend-core   # 起動失敗
+//! $ kill -TERM "$pid"                 # 猶予（8 秒）以内に終了する
+//! $ wait "$pid"; echo $?              # 終了コード 0 を確認
+//! $ PORT=abc target/debug/examples/cloud_run   # 起動失敗
 //! ```
 
 use std::io;
@@ -29,6 +37,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use fandhe_backend_core::Server;
+use fandhe_backend_core::diagnostics::{DiagnosticEvent, Diagnostics};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::Router;
 
@@ -38,6 +47,32 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 
 /// `PORT` 未設定時にローカル実行で使う待ち受けポート。
 const DEFAULT_PORT: u16 = 8080;
+
+/// 診断を有界チャネルへ `try_send` し、別スレッドで stderr へ出す非ブロッキングシンク。
+///
+/// `report` は待たない（満杯・受信側不在なら破棄）ため、stderr が詰まっても
+/// 強制クローズ後のプロセス終了を妨げない。出力スレッドは main 終了で破棄される。
+struct NonBlockingDiagnostics {
+    tx: std::sync::mpsc::SyncSender<String>,
+}
+
+impl NonBlockingDiagnostics {
+    fn spawn() -> Self {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<String>(64);
+        std::thread::spawn(move || {
+            for line in rx {
+                eprintln!("{line}");
+            }
+        });
+        Self { tx }
+    }
+}
+
+impl Diagnostics for NonBlockingDiagnostics {
+    fn report(&self, event: &DiagnosticEvent<'_>) {
+        let _ = self.tx.try_send(format!("{event:?}"));
+    }
+}
 
 /// `PORT` 環境変数の値から待ち受けアドレス（`0.0.0.0:<port>`）を作る。
 ///
@@ -98,7 +133,8 @@ async fn main() -> io::Result<()> {
     });
     let server = Server::new()
         .handler(router)
-        .shutdown_grace_period(SHUTDOWN_GRACE);
+        .shutdown_grace_period(SHUTDOWN_GRACE)
+        .diagnostics(NonBlockingDiagnostics::spawn());
     let bound = server.bind(addr).await?;
 
     // 標準出力が滞留すると同期 println! が停止処理とプロセス終了を塞ぎ、
