@@ -70,7 +70,34 @@ bound
 `signal` feature を有効にする（fandhe-backend 側では dev-dependencies 限定であり、
 コアの依存グラフには現れない）。SIGTERM（Kubernetes 等のコンテナ環境の停止
 シグナル）と組み合わせる場合も同様に、`tokio::signal::unix::signal` で作った
-Future を `shutdown` として渡せばよい。
+Future を `shutdown` として渡せばよい（Cloud Run 向けの設定は次節）。
+
+## Cloud Run での猶予
+
+Cloud Run 上で動かす場合、既存の例（`127.0.0.1` 固定・Ctrl-C のみ・猶予 10 秒）の
+ままでは契約を満たさない。
+
+| Cloud Run の契約 | 設定 |
+|------------------|------|
+| 環境変数 `PORT` のポートを、全インターフェース（`0.0.0.0`）で待ち受ける | `PORT` を `u16` として解釈し `0.0.0.0:<port>` へ `bind`（不正値は起動失敗） |
+| 停止の合図は SIGTERM | `tokio::signal::unix::signal(SignalKind::terminate())` を shutdown Future に使う |
+| SIGTERM の 10 秒後に SIGKILL | `shutdown_grace_period` を 10 秒未満（example は 8 秒）にする |
+
+猶予が 10 秒以上だと、処理中の要求や idle な keep-alive 接続の完了待ちの途中で
+SIGKILL に先を越される。drain 中の idle keep-alive 接続の扱い
+（`shutdown_grace_period` + ε 以内に必ず閉じる）は後述の
+「drain 中の idle keep-alive 接続の扱い」を参照。
+
+実行可能な完全例は `crates/core/examples/cloud_run.rs` を正とする。
+
+```text
+$ PORT=8081 cargo run --example cloud_run -p fandhe-backend-core
+$ kill -TERM <pid>   # 猶予内に終了する
+```
+
+Windows には SIGTERM がないため `ctrl_c` のみに縮退する。`0.0.0.0` での待ち受けは
+Cloud Run の前段プロキシの背後で動かす前提であり、手元で動かすと同一ネットワークの
+他の機器から到達できる点に注意する。
 
 ## `run()` との使い分けと後方互換
 
@@ -197,4 +224,5 @@ keep-alive 接続をどう扱うかは、次の 4 点を**公開契約**（後�
   [`streaming.md`](./streaming.md)
 - 設計判断の記録（`tokio::select!` を使わない理由・セマフォによる in-flight
   検知等）: [`docs/design/graceful-shutdown.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/graceful-shutdown.md)
-- 実行可能な完全例: `crates/core/examples/graceful_shutdown.rs`
+- 実行可能な完全例: `crates/core/examples/graceful_shutdown.rs`、
+  Cloud Run 向け `crates/core/examples/cloud_run.rs`
