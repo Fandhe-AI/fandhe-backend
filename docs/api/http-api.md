@@ -88,7 +88,7 @@
 |-----|------|------|
 | `parse_form(body)` | fn | 生 body `&[u8]` を `Vec<(String, String)>` へ。UTF-8 検証 → `parse_query` 委譲 → `+` → 空白置換 → percent-decode の順で適用 |
 | `is_form_content_type(ct)` | fn | media-type 部分（`;` より前）を OWS trim + 大小文字無視で厳密一致判定。前置一致は `false` |
-| `parse_form_with_limit(body, limits)` | fn | `parse_form` と同一処理で上限だけを `FormLimits` で指定（クエリ上限とは独立。サーバーの本文層 `MAX_BODY_BYTES` は、その本文読み取り経路を通った本文にのみ上から効く。パーサ自身が適用するのは `FormLimits`）。上限 0 は空ボディのみ受理 |
+| `parse_form_with_limit(body, limits)` | fn | `parse_form` と同一処理で上限だけを `FormLimits` で指定（クエリ上限とは独立。サーバーの本文層 `MAX_BODY_BYTES` は、その本文読み取り経路を通った本文にのみ上から効く。パーサ自身が適用するのは `FormLimits`）。バイト数上限 0 は空ボディのみ受理（組数上限 0 では `&` だけの非空本文も 0 組として受理） |
 | `FormLimits` | struct | 上限（バイト数・組数）。`DEFAULT`（= `MAX_FORM_BYTES` / `MAX_FORM_PAIRS`）・`with_max_bytes` / `with_max_pairs` / アクセサ |
 | `FormError` | enum | `BodyTooLong` / `TooManyPairs` / `InvalidUtf8Body` / `Decode(PercentDecodeError)`。`IntoResponse` と `From<FormError> for HttpError` を実装: `BodyTooLong`・`TooManyPairs` は 413、`InvalidUtf8Body`・`Decode` は 400（メッセージは固定文字列のみ、位置情報・ボディは含めない） |
 
