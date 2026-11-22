@@ -110,15 +110,19 @@
 日本語主体の本文を受ける場合は上限を引き上げる。`parse_form_with_limit` は任意のバイト列を受ける sans-IO API で、関数内で適用するのは `FormLimits` の上限だけである。サーバー側の `Server::max_body_bytes` は、その `Server` の本文読み取り処理を通った本文にのみ効く。必要最小にとどめること。パーサはメディアタイプを検証しないため、下の例は `is_form_content_type` で確認済みの本文を受け取る前提である。
 
 ```rust
+use fandhe_backend_http::error::HttpError;
 use fandhe_backend_http::form::{is_form_content_type, parse_form_with_limit, FormLimits};
 
 // content_type は Content-Type ヘッダ値、body は読み取り済みの本文。
-if !is_form_content_type(content_type) {
-    // 415 等で拒否する（フォームとして解析しない）。
-    return Err(/* 呼び出し側のエラー */);
+// FormError は From<FormError> for HttpError により `?` で伝播できる。
+fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpError> {
+    if !is_form_content_type(content_type) {
+        // 未対応メディアタイプは 415 で拒否する（フォームとして解析しない）。
+        return Err(HttpError::new(415, "unsupported media type"));
+    }
+    let limits = FormLimits::DEFAULT.with_max_bytes(32 * 1024);
+    Ok(parse_form_with_limit(body, limits)?)
 }
-let limits = FormLimits::DEFAULT.with_max_bytes(32 * 1024);
-let pairs = parse_form_with_limit(body, limits)?;
 ```
 
 ### 2.6 `percent` — percent-decode（opt-in ヘルパ）
