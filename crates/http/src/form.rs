@@ -87,7 +87,9 @@ use crate::response::Response;
 ///
 /// キー名・`=`・`&` も同じ上限を消費する。日本語主体の本文を受ける場合は
 /// [`parse_form_with_limit`] と [`FormLimits::with_max_bytes`] で上限を引き上げる
-/// （引き上げ後も本文層の `Server::max_body_bytes`（既定 1 MiB）が上から抑える。
+/// （`parse_form_with_limit` は任意の `&[u8]` を受ける sans-IO API で、関数内で適用するのは
+/// [`FormLimits`] の上限だけである。サーバー側の本文上限 `Server::max_body_bytes`（既定 1 MiB）は、
+/// その `Server` の本文読み取り処理を通った本文にのみ効き、本関数を単独で使う場合は適用されない。
 /// 解析コストが増えるため必要最小にとどめること）。
 ///
 /// ```

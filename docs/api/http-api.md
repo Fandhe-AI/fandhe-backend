@@ -107,11 +107,16 @@
 
 上限の判定単位は入力本文のバイト数で、上表は ASCII 非予約文字は未エスケープ（1 バイト）、多バイト文字は UTF-8 の各バイトを `%XX` にした場合の目安である（ASCII も `%XX` にすると 1 文字 3 バイトで、8 KiB に入るのは 2,730 文字）。未エスケープの非 ASCII 文字は入力中でも UTF-8 のバイト数で数える。
 
-日本語主体の本文を受ける場合は上限を引き上げる（本文層 `Server::max_body_bytes` が上から抑える。必要最小にとどめること）。
+日本語主体の本文を受ける場合は上限を引き上げる。`parse_form_with_limit` は任意のバイト列を受ける sans-IO API で、関数内で適用するのは `FormLimits` の上限だけである。サーバー側の `Server::max_body_bytes` は、その `Server` の本文読み取り処理を通った本文にのみ効く。必要最小にとどめること。パーサはメディアタイプを検証しないため、下の例は `is_form_content_type` で確認済みの本文を受け取る前提である。
 
 ```rust
-use fandhe_backend_http::form::{parse_form_with_limit, FormLimits};
+use fandhe_backend_http::form::{is_form_content_type, parse_form_with_limit, FormLimits};
 
+// content_type は Content-Type ヘッダ値、body は読み取り済みの本文。
+if !is_form_content_type(content_type) {
+    // 415 等で拒否する（フォームとして解析しない）。
+    return Err(/* 呼び出し側のエラー */);
+}
 let limits = FormLimits::DEFAULT.with_max_bytes(32 * 1024);
 let pairs = parse_form_with_limit(body, limits)?;
 ```
