@@ -45,7 +45,9 @@
 //! （[`MAX_FORM_BYTES`] = 8 KiB・[`MAX_FORM_PAIRS`] = 256 組）は据え置きつつ、
 //! 呼び出し側が [`FormLimits`] + [`parse_form_with_limit`] で上限を指定できる
 //! （クエリ文字列の上限とは独立。内部では上限引数版のクエリ分解へ委譲するため
-//! 二重判定で食い違わない）。既定値を本文上限（1 MiB）へ揃える案・ルートごとの
+//! 二重判定で食い違わない）。既定上限は percent-encode 後のバイト数に掛かる
+//! （判定単位は入力本文のバイト数。3 バイト文字を全て `%XX` にした場合は 1 文字 9 バイトで
+//! 約 910 文字が目安、[`MAX_FORM_BYTES`] 参照）。既定値を本文上限（1 MiB）へ揃える案・ルートごとの
 //! 本文上限は、解析コストと DoS 耐性の後退を理由に採らない。上限超過時は
 //! 部分結果を一切返さない。
 //!
@@ -64,6 +66,52 @@ use crate::response::Response;
 ///
 /// クエリ文字列の上限（[`crate::query::MAX_QUERY_BYTES`]）とは独立した定数
 /// （現時点では同値）。[`parse_form_with_limit`] で呼び出し側が上書きできる。
+///
+/// # percent-encode 後のバイト数に掛かる
+///
+/// 判定対象は生 body の `body.len()`、つまり percent-encode **後**のバイト数であり、
+/// decode 後の文字数ではない。ASCII 以外の文字は UTF-8 の 1 バイトが `%XX` の
+/// 3 バイトになるため、8 KiB に入る文字数は次のように少なくなる。
+///
+/// | 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数（概算） |
+/// |---|---|---|---|
+/// | 英数字・`*`・`-`・`.`・`_` | 1 | 1 | 8,192 |
+/// | 2 バイト文字（アクセント付きラテン文字など） | 2 | 6 | 約 1,365 |
+/// | 3 バイト文字（日本語など） | 3 | 9 | 約 910 |
+/// | 4 バイト文字（絵文字など） | 4 | 12 | 約 682 |
+///
+/// 上表は「ブラウザーのフォームシリアライザーが未エスケープで出す文字（英数字・`*`・`-`・
+/// `.`・`_`。空白は `+`）は 1 バイト、それ以外（`~` も `%7E` の 3 バイト）と多バイト文字は
+/// UTF-8 の各バイトを `%XX` にした場合」の目安である（`%XX` にする ASCII 文字は 1 文字 3 バイトとなり、
+/// 8 KiB に入るのは 2,730 文字）。文字数はキー名・`=`・`&` を差し引く前の概算で、
+/// たとえば `a=` の値に入るのは 1 バイト文字でも最大 8,190 文字である。未エスケープの非 ASCII 文字は入力中でも UTF-8 の
+/// バイト数（日本語は 3 バイト）で数える。
+///
+/// キー名・`=`・`&` も同じ上限を消費する。日本語主体の本文を受ける場合は
+/// [`parse_form_with_limit`] と [`FormLimits::with_max_bytes`] で上限を引き上げる
+/// （`parse_form_with_limit` は任意の `&[u8]` を受ける sans-IO API で、関数内で適用するのは
+/// [`FormLimits`] の上限だけである。サーバー側の本文上限 `Server::max_body_bytes`（既定 1 MiB）は、
+/// その `Server` の本文読み取り処理を通った本文にのみ効き、本関数を単独で使う場合は適用されない。
+/// 解析コストが増えるため必要最小にとどめること）。
+///
+/// ```
+/// use fandhe_backend_http::form::{parse_form, FormError};
+///
+/// // `a=` の 2 バイト + 910 × 9 バイト = 8,192 バイトちょうどで受理される。
+/// let ok = format!("a={}", "%E3%81%82".repeat(910));
+/// assert_eq!(ok.len(), 8192);
+/// assert!(parse_form(ok.as_bytes()).is_ok());
+///
+/// // 日本語 911 文字は 8,201 バイトとなり超過する。
+/// let ng = format!("a={}", "%E3%81%82".repeat(911));
+/// assert_eq!(parse_form(ng.as_bytes()).unwrap_err(), FormError::BodyTooLong);
+///
+/// // 4 バイト文字（絵文字）は 12 バイトを消費し、682 個で 2 + 8,184 バイト。
+/// let emoji_ok = format!("a={}", "%F0%9F%98%80".repeat(682));
+/// assert!(parse_form(emoji_ok.as_bytes()).is_ok());
+/// let emoji_ng = format!("a={}", "%F0%9F%98%80".repeat(683));
+/// assert_eq!(parse_form(emoji_ng.as_bytes()).unwrap_err(), FormError::BodyTooLong);
+/// ```
 pub const MAX_FORM_BYTES: usize = 8 * 1024;
 
 /// [`parse_form`] / [`FormLimits::DEFAULT`] が使う key-value 組数の既定上限。
@@ -249,7 +297,7 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 ///
 /// 処理順（WHATWG URL `application/x-www-form-urlencoded` パーサ準拠）:
 ///
-/// 1. `body.len() > `[`MAX_FORM_BYTES`]` → `Err(BodyTooLong)`（バッファ確保前に検査）
+/// 1. `body.len() > `[`MAX_FORM_BYTES`]` → `Err(BodyTooLong)`（バッファ確保前に検査。`body.len()` は percent-encode 後のバイト数）
 /// 2. `body` を UTF-8 として検証（失敗時 `Err(InvalidUtf8Body)`）
 /// 3. [`crate::query::parse_query`] で `&`/`=` 分解（組数上限も同関数が検査）
 /// 4. 各 key/value に `+` → 空白 → percent-decode を適用
@@ -289,6 +337,14 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 /// assert_eq!(pairs, vec![("title".to_string(), "牛乳".to_string())]);
 /// ```
 ///
+/// # 上限と日本語本文
+///
+/// 本文長の上限（[`MAX_FORM_BYTES`]）は percent-encode **後**の生バイト数に掛かる。
+/// 判定単位は入力本文のバイト数で、3 バイト文字（日本語など）を全て `%XX` に
+/// エンコードすると 1 文字 9 バイトになるため既定では約 910 文字が目安となる
+/// （未エスケープの文字は入力中でも UTF-8 のバイト数で数える）。多めの
+/// 日本語を受けるなら [`parse_form_with_limit`] で上限を引き上げる。
+///
 /// 上限超過は fail-closed で `Err` を返す:
 ///
 /// ```
@@ -306,10 +362,16 @@ pub fn parse_form(body: &[u8]) -> Result<Vec<(String, String)>, FormError> {
 /// 処理順・fail-closed 契約は [`parse_form`] と同一で、上限だけを `limits` に
 /// 差し替える。クエリ文字列の上限とは独立に設定できる。
 ///
-/// - 実効的な上限は本文層の `MAX_BODY_BYTES`（既定 1 MiB、`Server::max_body_bytes`
-///   で変更可）でも上から抑えられる。`usize::MAX` を渡しても本文自体が有界。
+/// - 本関数は任意のバイト列を受ける sans-IO API で、関数内で適用するのは
+///   `limits` の上限だけである。サーバーの本文層の上限（既定 1 MiB、
+///   `Server::max_body_bytes` で変更可）は、サーバーの本文読み取り処理を通った
+///   本文にのみ上から効く。それ以外の経路で得たバイト列には効かないため、
+///   バイト数上限に `usize::MAX` を渡すとバイト数の上限なしで解析する
+///   （組数の上限は別で、既定 256 組のまま残る。解除するには `with_max_pairs`
+///   でも指定する。既定のままなら 257 組以上は `TooManyPairs`）。
 /// - 大きな上限は解析コスト増につながるため、必要最小にとどめること。
-/// - 上限 0 は空ボディのみ受理する。
+/// - バイト数上限 0 は空ボディのみ受理する。組数上限 0（`with_max_pairs(0)`）
+///   では、`&` だけの非空本文も空セグメント除去で 0 組となり受理される。
 ///
 /// # Examples
 ///
@@ -320,6 +382,11 @@ pub fn parse_form(body: &[u8]) -> Result<Vec<(String, String)>, FormError> {
 /// let body = format!("a={}", "x".repeat(MAX_FORM_BYTES));
 /// let big = FormLimits::DEFAULT.with_max_bytes(body.len());
 /// assert!(parse_form_with_limit(body.as_bytes(), big).is_ok());
+///
+/// // 日本語 3,000 文字（percent-encode 後 27,002 バイト）も上限を引き上げれば通る。
+/// let jp = format!("a={}", "%E3%81%82".repeat(3000));
+/// let jp_limits = FormLimits::DEFAULT.with_max_bytes(jp.len());
+/// assert!(parse_form_with_limit(jp.as_bytes(), jp_limits).is_ok());
 ///
 /// // 小さい上限では超過で拒否される。
 /// let small = FormLimits::DEFAULT.with_max_pairs(1);
@@ -388,6 +455,21 @@ pub fn is_form_content_type(content_type: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 既定上限は入力本文のバイト数に掛かる（全て `%XX` にした日本語は 910 文字が境界）。
+    #[test]
+    fn default_limit_counts_percent_encoded_bytes() {
+        let ok = format!("a={}", "%E3%81%82".repeat(910));
+        assert_eq!(ok.len(), MAX_FORM_BYTES);
+        let pairs = parse_form(ok.as_bytes()).unwrap();
+        assert_eq!(pairs, vec![("a".to_string(), "あ".repeat(910))]);
+
+        let ng = format!("a={}", "%E3%81%82".repeat(911));
+        assert_eq!(
+            parse_form(ng.as_bytes()).unwrap_err(),
+            FormError::BodyTooLong
+        );
+    }
 
     #[test]
     fn plus_is_decoded_to_space() {
