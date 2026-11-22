@@ -457,6 +457,23 @@ impl JwtPolicy {
     }
 
     /// 有効期間の上限（未設定は `None`）。
+    ///
+    /// 設定時の [`Duration`] を端数込みでそのまま返す。ただし検証（`exp - iat` との比較）は
+    /// `as_secs()` で切り捨てた秒単位の値で行うため、`1.5` 秒の上限は `1` 秒として扱われる。
+    ///
+    /// ```
+    /// use fandhe_backend_plugin_jwt::*;
+    /// use std::time::Duration;
+    /// let p = JwtPolicy::new(
+    ///     Issuer::new("i")?, Audiences::single("a")?,
+    ///     AllowedAlgorithms::only(Algorithm::Es256), TokenType::AccessToken,
+    /// )
+    /// .with_max_lifetime(Duration::from_millis(1500))?;
+    /// // 返値は端数込み（1.5 秒）。検証での比較は切り捨て後の 1 秒。
+    /// assert_eq!(p.max_lifetime(), Some(Duration::from_millis(1500)));
+    /// assert_eq!(p.max_lifetime().map(|d| d.as_secs()), Some(1));
+    /// # Ok::<(), PolicyError>(())
+    /// ```
     pub fn max_lifetime(&self) -> Option<Duration> {
         self.max_lifetime
     }

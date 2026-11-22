@@ -619,6 +619,20 @@ fn lifetime_fractional_max_is_truncated_to_seconds() {
 }
 
 #[test]
+fn lifetime_too_long_error_does_not_leak_values() {
+    // 識別しやすい iat・exp・上限値を使い、実 verify の拒否結果から値が漏れないことを確認する。
+    let p = lifetime_policy(0, 987_654);
+    let iat = NOW - 123_457;
+    let exp = NOW + 7_654_321;
+    let e = lt_run(&p, &lt_body(exp, Some(iat))).unwrap_err();
+    assert_eq!(e, VerifyError::LifetimeTooLong);
+    let s = format!("{e} {e:?} {e:#?}");
+    for v in [iat, exp, 987_654, exp - iat] {
+        assert!(!s.contains(&v.to_string()), "leaked {v}: {s}");
+    }
+}
+
+#[test]
 fn lifetime_not_loosened_by_leeway() {
     let p = lifetime_policy(300, 60);
     assert_eq!(
