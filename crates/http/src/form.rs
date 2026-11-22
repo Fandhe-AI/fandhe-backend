@@ -45,7 +45,8 @@
 //! （[`MAX_FORM_BYTES`] = 8 KiB・[`MAX_FORM_PAIRS`] = 256 組）は据え置きつつ、
 //! 呼び出し側が [`FormLimits`] + [`parse_form_with_limit`] で上限を指定できる
 //! （クエリ文字列の上限とは独立。内部では上限引数版のクエリ分解へ委譲するため
-//! 二重判定で食い違わない）。既定値を本文上限（1 MiB）へ揃える案・ルートごとの
+//! 二重判定で食い違わない）。既定上限は percent-encode 後のバイト数に掛かる
+//! （日本語は 1 文字 9 バイトで約 910 文字、[`MAX_FORM_BYTES`] 参照）。既定値を本文上限（1 MiB）へ揃える案・ルートごとの
 //! 本文上限は、解析コストと DoS 耐性の後退を理由に採らない。上限超過時は
 //! 部分結果を一切返さない。
 //!
@@ -64,6 +65,43 @@ use crate::response::Response;
 ///
 /// クエリ文字列の上限（[`crate::query::MAX_QUERY_BYTES`]）とは独立した定数
 /// （現時点では同値）。[`parse_form_with_limit`] で呼び出し側が上書きできる。
+///
+/// # percent-encode 後のバイト数に掛かる
+///
+/// 判定対象は生 body の `body.len()`、つまり percent-encode **後**のバイト数であり、
+/// decode 後の文字数ではない。ASCII 以外の文字は UTF-8 の 1 バイトが `%XX` の
+/// 3 バイトになるため、8 KiB に入る文字数は次のように少なくなる。
+///
+/// | 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数 |
+/// |---|---|---|---|
+/// | ASCII 非予約文字 | 1 | 1 | 8,192 |
+/// | 2 バイト文字（アクセント付きラテン文字など） | 2 | 6 | 約 1,365 |
+/// | 3 バイト文字（日本語など） | 3 | 9 | 約 910 |
+/// | 4 バイト文字（絵文字など） | 4 | 12 | 約 682 |
+///
+/// キー名・`=`・`&` も同じ上限を消費する。日本語主体の本文を受ける場合は
+/// [`parse_form_with_limit`] と [`FormLimits::with_max_bytes`] で上限を引き上げる
+/// （引き上げ後も本文層の `Server::max_body_bytes`（既定 1 MiB）が上から抑える。
+/// 解析コストが増えるため必要最小にとどめること）。
+///
+/// ```
+/// use fandhe_backend_http::form::{parse_form, FormError};
+///
+/// // `a=` の 2 バイト + 910 × 9 バイト = 8,192 バイトちょうどで受理される。
+/// let ok = format!("a={}", "%E3%81%82".repeat(910));
+/// assert_eq!(ok.len(), 8192);
+/// assert!(parse_form(ok.as_bytes()).is_ok());
+///
+/// // 日本語 911 文字は 8,201 バイトとなり超過する。
+/// let ng = format!("a={}", "%E3%81%82".repeat(911));
+/// assert_eq!(parse_form(ng.as_bytes()).unwrap_err(), FormError::BodyTooLong);
+///
+/// // 4 バイト文字（絵文字）は 12 バイトを消費し、682 個で 2 + 8,184 バイト。
+/// let emoji_ok = format!("a={}", "%F0%9F%98%80".repeat(682));
+/// assert!(parse_form(emoji_ok.as_bytes()).is_ok());
+/// let emoji_ng = format!("a={}", "%F0%9F%98%80".repeat(683));
+/// assert_eq!(parse_form(emoji_ng.as_bytes()).unwrap_err(), FormError::BodyTooLong);
+/// ```
 pub const MAX_FORM_BYTES: usize = 8 * 1024;
 
 /// [`parse_form`] / [`FormLimits::DEFAULT`] が使う key-value 組数の既定上限。
@@ -249,7 +287,7 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 ///
 /// 処理順（WHATWG URL `application/x-www-form-urlencoded` パーサ準拠）:
 ///
-/// 1. `body.len() > `[`MAX_FORM_BYTES`]` → `Err(BodyTooLong)`（バッファ確保前に検査）
+/// 1. `body.len() > `[`MAX_FORM_BYTES`]` → `Err(BodyTooLong)`（バッファ確保前に検査。`body.len()` は percent-encode 後のバイト数）
 /// 2. `body` を UTF-8 として検証（失敗時 `Err(InvalidUtf8Body)`）
 /// 3. [`crate::query::parse_query`] で `&`/`=` 分解（組数上限も同関数が検査）
 /// 4. 各 key/value に `+` → 空白 → percent-decode を適用
@@ -289,6 +327,12 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 /// assert_eq!(pairs, vec![("title".to_string(), "牛乳".to_string())]);
 /// ```
 ///
+/// # 上限と日本語本文
+///
+/// 本文長の上限（[`MAX_FORM_BYTES`]）は percent-encode **後**の生バイト数に掛かる。
+/// 日本語は 1 文字 9 バイトになるため既定では約 910 文字が上限となる。多めの
+/// 日本語を受けるなら [`parse_form_with_limit`] で上限を引き上げる。
+///
 /// 上限超過は fail-closed で `Err` を返す:
 ///
 /// ```
@@ -320,6 +364,11 @@ pub fn parse_form(body: &[u8]) -> Result<Vec<(String, String)>, FormError> {
 /// let body = format!("a={}", "x".repeat(MAX_FORM_BYTES));
 /// let big = FormLimits::DEFAULT.with_max_bytes(body.len());
 /// assert!(parse_form_with_limit(body.as_bytes(), big).is_ok());
+///
+/// // 日本語 3,000 文字（percent-encode 後 27,002 バイト）も上限を引き上げれば通る。
+/// let jp = format!("a={}", "%E3%81%82".repeat(3000));
+/// let jp_limits = FormLimits::DEFAULT.with_max_bytes(jp.len());
+/// assert!(parse_form_with_limit(jp.as_bytes(), jp_limits).is_ok());
 ///
 /// // 小さい上限では超過で拒否される。
 /// let small = FormLimits::DEFAULT.with_max_pairs(1);
@@ -388,6 +437,21 @@ pub fn is_form_content_type(content_type: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 既定上限は percent-encode 後のバイト数に掛かる（日本語は 910 文字が境界）。
+    #[test]
+    fn default_limit_counts_percent_encoded_bytes() {
+        let ok = format!("a={}", "%E3%81%82".repeat(910));
+        assert_eq!(ok.len(), MAX_FORM_BYTES);
+        let pairs = parse_form(ok.as_bytes()).unwrap();
+        assert_eq!(pairs, vec![("a".to_string(), "あ".repeat(910))]);
+
+        let ng = format!("a={}", "%E3%81%82".repeat(911));
+        assert_eq!(
+            parse_form(ng.as_bytes()).unwrap_err(),
+            FormError::BodyTooLong
+        );
+    }
 
     #[test]
     fn plus_is_decoded_to_space() {

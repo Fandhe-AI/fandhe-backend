@@ -94,6 +94,26 @@
 
 `+` → 空白置換を percent-decode より**先**に適用する順序は不変条件である（逆順だと `%2B` が誤って空白化される）。呼び出し元は `is_form_content_type` で Content-Type を確認した後にのみ `parse_form` を呼ぶ契約。
 
+#### 既定上限と日本語・絵文字
+
+`MAX_FORM_BYTES`（8 KiB）は生 body の `body.len()`、つまり percent-encode **後**のバイト数に掛かる（decode 後の文字数ではない）。ASCII 以外は 1 バイトが `%XX` の 3 バイトになる。キー名・`=`・`&` も同じ上限を消費する。
+
+| 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数 |
+|---|---|---|---|
+| ASCII 非予約文字 | 1 | 1 | 8,192 |
+| 2 バイト文字（アクセント付きラテン文字など） | 2 | 6 | 約 1,365 |
+| 3 バイト文字（日本語など） | 3 | 9 | 約 910 |
+| 4 バイト文字（絵文字など） | 4 | 12 | 約 682 |
+
+日本語主体の本文を受ける場合は上限を引き上げる（本文層 `Server::max_body_bytes` が上から抑える。必要最小にとどめること）。
+
+```rust
+use fandhe_backend_http::form::{parse_form_with_limit, FormLimits};
+
+let limits = FormLimits::DEFAULT.with_max_bytes(32 * 1024);
+let pairs = parse_form_with_limit(body, limits)?;
+```
+
 ### 2.6 `percent` — percent-decode（opt-in ヘルパ）
 
 | API | 種別 | 概要 |
@@ -171,7 +191,7 @@
 | `MAX_CHUNK_LINE_BYTES` | 256 | `chunked` | `ChunkedError::ChunkLineTooLong` |
 | `MAX_QUERY_BYTES` | 8 KiB | `query` | `QueryError::QueryTooLong` |
 | `MAX_QUERY_PAIRS` | 256 | `query` | `QueryError::TooManyPairs` |
-| `MAX_FORM_BYTES` | 8 KiB（既定値。`parse_form_with_limit` で上書き可、`MAX_QUERY_BYTES` とは独立） | `form` | `FormError::BodyTooLong` |
+| `MAX_FORM_BYTES` | 8 KiB（percent-encode 後のバイト数に掛かる。既定値。`parse_form_with_limit` で上書き可、`MAX_QUERY_BYTES` とは独立） | `form` | `FormError::BodyTooLong` |
 | `MAX_FORM_PAIRS` | 256（既定値。`parse_form_with_limit` で上書き可、`MAX_QUERY_PAIRS` とは独立） | `form` | `FormError::TooManyPairs` |
 | `MAX_COOKIE_COUNT` | 100 | `cookie` | `CookieError::TooManyCookies` |
 | `MAX_COOKIE_STRING_BYTES` | 8 KiB | `cookie` | `CookieError::CookieStringTooLarge` |
