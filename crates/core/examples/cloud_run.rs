@@ -9,8 +9,9 @@
 //! - 全インターフェース（`0.0.0.0`）で待ち受ける
 //! - 停止の合図は SIGTERM（Unix。SIGINT も受ける。Windows は Ctrl-C のみ）
 //! - 猶予は 8 秒。Cloud Run は SIGTERM の 10 秒後に SIGKILL を送るため、
-//!   `Server::shutdown_grace_period` を 10 秒未満にして、処理中の要求や idle な
-//!   keep-alive 接続の完了待ちが SIGKILL に先を越されないようにする
+//!   `Server::shutdown_grace_period` に、猶予超過時の診断通知待ち（最大 200 ms）と
+//!   出力完了待ち（`FLUSH_WAIT`、最大 500 ms）を足しても 10 秒未満に収まる値を設定し、
+//!   処理中の要求や idle な keep-alive 接続の完了待ちが SIGKILL に先を越されないようにする
 //!
 //! - 診断シンクは既定の `StderrDiagnostics` を使わず非ブロッキングのシンクを登録する。
 //!   既定シンクは猶予超過時の強制クローズ後に同期 `eprintln!` するため、stderr が
@@ -27,14 +28,15 @@
 //! $ cargo build --example cloud_run -p fandhe-backend-core
 //! $ PORT=8081 target/debug/examples/cloud_run &
 //! $ pid=$!
-//! $ for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && break; sleep 0.1; done
+//! $ ok=; for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
+//! $ [ -n "$ok" ] || { kill "$pid"; echo "起動確認に失敗"; false; }   # 期限切れは検証失敗（非 0）
 //! $ curl -v http://127.0.0.1:8081/   # 200 応答
-//! $ kill -TERM "$pid"                 # 猶予（8 秒）以内に終了する
+//! $ kill -TERM "$pid"                 # 猶予（8 秒）+ 診断待ち（最大 0.7 秒）以内に終了する
 //! $ wait "$pid"; echo $?              # 終了コード 0 を確認
 //! $ PORT=abc target/debug/examples/cloud_run   # 起動失敗
 //! ```
 
-use std::io;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -50,8 +52,12 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 /// `PORT` 未設定時にローカル実行で使う待ち受けポート。
 const DEFAULT_PORT: u16 = 8080;
 
+/// 診断キューの容量。猶予超過の診断は高々数件（accept 失敗等の連発に備えて
+/// 余裕を持たせた 64）で、満杯時は破棄するため stderr 詰まり時もメモリは有界。
+const DIAG_QUEUE_CAPACITY: usize = 64;
+
 /// 終了前に診断の出力完了を待つ上限。SIGKILL（SIGTERM の 10 秒後）に対し
-/// `SHUTDOWN_GRACE` + この値が収まる長さにする。stderr が詰まっても超過しない。
+/// `SHUTDOWN_GRACE` + 診断通知待ち（最大 200 ms）+ この値が収まる長さにする。stderr が詰まっても超過しない。
 const FLUSH_WAIT: Duration = Duration::from_millis(500);
 
 /// 診断スレッドへ送るメッセージ。
@@ -72,11 +78,14 @@ struct NonBlockingDiagnostics {
 
 impl NonBlockingDiagnostics {
     fn spawn() -> Self {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(64);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(DIAG_QUEUE_CAPACITY);
         std::thread::spawn(move || {
             for msg in rx {
                 match msg {
-                    Msg::Line(line) => eprintln!("{line}"),
+                    Msg::Line(line) => {
+                        // 書き込み失敗（stderr 閉鎖等）で panic させず、その行だけ破棄する
+                        let _ = writeln!(std::io::stderr(), "{line}");
+                    }
                     Msg::Flush(ack) => {
                         let _ = ack.try_send(());
                     }

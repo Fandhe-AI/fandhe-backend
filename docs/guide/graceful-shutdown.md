@@ -81,10 +81,10 @@ Cloud Run 上で動かす場合、既存の例（`127.0.0.1` 固定・Ctrl-C の
 |------------------|------|
 | 環境変数 `PORT` のポートを、全インターフェース（`0.0.0.0`）で待ち受ける | `PORT` を `1..=65535` の整数として解釈し `0.0.0.0:<port>` へ `bind`（非 UTF-8・`0`・範囲外は起動失敗。未設定のみ 8080） |
 | 停止の合図は SIGTERM | `tokio::signal::unix::signal(SignalKind::terminate())` を shutdown Future に使う |
-| SIGTERM の 10 秒後に SIGKILL | `shutdown_grace_period` を 10 秒未満（example は 8 秒）にする |
+| SIGTERM の 10 秒後に SIGKILL | `shutdown_grace_period` に、猶予超過時の診断通知待ち（最大 200 ms）と出力完了待ち（example は最大 500 ms）を足しても 10 秒未満に収まる値（example は 8 秒）を設定する |
 | 猶予超過時の診断が stderr 詰まりで終了を塞がない | 既定の `StderrDiagnostics` は強制クローズ後に同期 `eprintln!` するため、`Server::diagnostics` で有界チャネルへ `try_send` して別スレッドで出力するシンクを登録する |
 
-猶予が 10 秒以上だと、処理中の要求や idle な keep-alive 接続の完了待ちの途中で
+猶予 + 診断通知待ち（最大 200 ms）+ 出力完了待ちが 10 秒以上だと、処理中の要求や idle な keep-alive 接続の完了待ちの途中で
 SIGKILL に先を越される。drain 中の idle keep-alive 接続の扱い
 （`shutdown_grace_period` + ε 以内に必ず閉じる）は後述の
 「drain 中の idle keep-alive 接続の扱い」を参照。
@@ -95,7 +95,8 @@ SIGKILL に先を越される。drain 中の idle keep-alive 接続の扱い
 $ cargo build --example cloud_run -p fandhe-backend-core
 $ PORT=8081 target/debug/examples/cloud_run &
 $ pid=$!
-$ for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && break; sleep 0.1; done
+$ ok=; for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
+$ [ -n "$ok" ] || { kill "$pid"; echo "起動確認に失敗"; false; }   # 期限切れは検証失敗（非 0）
 $ kill -TERM "$pid"          # 猶予内に終了する
 $ wait "$pid"; echo $?       # 終了コード 0 を確認
 ```
