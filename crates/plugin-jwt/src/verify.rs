@@ -245,7 +245,8 @@ impl<E> Claims<E> {
     pub fn nbf(&self) -> Option<u64> {
         self.nbf
     }
-    /// 発行時刻（UNIX 秒、判定には使わない）。
+    /// 発行時刻（UNIX 秒）。既定では判定に使わない。`JwtPolicy::with_max_lifetime` を
+    /// 設定した場合のみ、有効期間（`exp - iat`）の検査に使う。
     pub fn iat(&self) -> Option<u64> {
         self.iat
     }

@@ -285,7 +285,16 @@ async fn max_lifetime_rejects_long_lived_token_with_401() {
     let n = now();
     let ok = ec.token_iat("k", n + 300, Some(n - 300));
     let r = roundtrip(&server, &req(Some(&format!("Bearer {ok}")))).await;
-    assert!(r.starts_with("HTTP/1.1 200 OK"), "{r}");
+    let (lines, body) = split(&r);
+    assert_eq!(lines[0], "HTTP/1.1 200 OK", "{r}");
+    assert!(header_values(&lines, "WWW-Authenticate").is_empty(), "{r}");
+    assert_eq!(header_values(&lines, "Content-Length"), vec!["10"], "{r}");
+    assert_eq!(
+        header_values(&lines, "Content-Type"),
+        vec!["text/plain"],
+        "{r}"
+    );
+    assert_eq!(body, "sub=user-1", "{r}");
     for t in [
         ec.token_iat("k", n + 300, Some(n - 301)),
         ec.token_iat("k", n + 300, None),
