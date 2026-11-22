@@ -1,7 +1,7 @@
 //! Cloud Run で動かす最小構成の example（イシュー #967）。
 //!
 //! `examples/graceful_shutdown.rs` との違いは Cloud Run の実行契約に合わせた
-//! 次の 4 点のみ。
+//! 次の 5 点のみ。
 //!
 //! - 待ち受けポートを環境変数 `PORT` から読む（未設定時は 8080。Cloud Run は常に設定する）。
 //!   `1..=65535` の整数として解釈できない値（非 UTF-8・`0` を含む）は起動を失敗させる
@@ -15,7 +15,8 @@
 //! - 診断シンクは既定の `StderrDiagnostics` を使わず非ブロッキングのシンクを登録する。
 //!   既定シンクは猶予超過時の強制クローズ後に同期 `eprintln!` するため、stderr が
 //!   詰まるとプロセス終了が止まり SIGKILL に至りうる。ここでは有界チャネルへ
-//!   `try_send`（満杯なら破棄）し、別スレッドが出力する
+//!   `try_send`（満杯なら破棄）し、別スレッドが出力する。終了前に出力完了を
+//!   `FLUSH_WAIT`（500 ms）を上限に待ち、猶予超過の診断が失われにくいようにする
 //!
 //! 安全性の注意: `0.0.0.0` での待ち受けは Cloud Run の前段プロキシ（TLS 終端を担う）の
 //! 背後で動かす前提である。手元で動かすと同じネットワークの他の機器から到達できるため、
@@ -26,6 +27,7 @@
 //! $ cargo build --example cloud_run -p fandhe-backend-core
 //! $ PORT=8081 target/debug/examples/cloud_run &
 //! $ pid=$!
+//! $ for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && break; sleep 0.1; done
 //! $ curl -v http://127.0.0.1:8081/   # 200 応答
 //! $ kill -TERM "$pid"                 # 猶予（8 秒）以内に終了する
 //! $ wait "$pid"; echo $?              # 終了コード 0 を確認
@@ -48,29 +50,60 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 /// `PORT` 未設定時にローカル実行で使う待ち受けポート。
 const DEFAULT_PORT: u16 = 8080;
 
+/// 終了前に診断の出力完了を待つ上限。SIGKILL（SIGTERM の 10 秒後）に対し
+/// `SHUTDOWN_GRACE` + この値が収まる長さにする。stderr が詰まっても超過しない。
+const FLUSH_WAIT: Duration = Duration::from_millis(500);
+
+/// 診断スレッドへ送るメッセージ。
+enum Msg {
+    /// 出力する 1 行。
+    Line(String),
+    /// これより前の行の出力完了を通知してほしい合図。
+    Flush(std::sync::mpsc::SyncSender<()>),
+}
+
 /// 診断を有界チャネルへ `try_send` し、別スレッドで stderr へ出す非ブロッキングシンク。
 ///
 /// `report` は待たない（満杯・受信側不在なら破棄）ため、stderr が詰まっても
-/// 強制クローズ後のプロセス終了を妨げない。出力スレッドは main 終了で破棄される。
+/// 強制クローズ後のプロセス終了を妨げない。出力スレッドは main 終了で破棄されるため、main が終了前に `flush_diagnostics` で有界に待つ。
 struct NonBlockingDiagnostics {
-    tx: std::sync::mpsc::SyncSender<String>,
+    tx: std::sync::mpsc::SyncSender<Msg>,
 }
 
 impl NonBlockingDiagnostics {
     fn spawn() -> Self {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<String>(64);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(64);
         std::thread::spawn(move || {
-            for line in rx {
-                eprintln!("{line}");
+            for msg in rx {
+                match msg {
+                    Msg::Line(line) => eprintln!("{line}"),
+                    Msg::Flush(ack) => {
+                        let _ = ack.try_send(());
+                    }
+                }
             }
         });
         Self { tx }
+    }
+
+    /// 送信側のハンドルを複製する（終了前の flush 用）。
+    fn handle(&self) -> std::sync::mpsc::SyncSender<Msg> {
+        self.tx.clone()
+    }
+}
+
+/// 診断スレッドが先行する行を出し終えるのを `FLUSH_WAIT` を上限に待つ。
+/// キュー満杯・スレッド不在・stderr 詰まりのいずれでも上限で諦めて戻る。
+fn flush_diagnostics(tx: &std::sync::mpsc::SyncSender<Msg>) {
+    let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    if tx.try_send(Msg::Flush(ack_tx)).is_ok() {
+        let _ = ack_rx.recv_timeout(FLUSH_WAIT);
     }
 }
 
 impl Diagnostics for NonBlockingDiagnostics {
     fn report(&self, event: &DiagnosticEvent<'_>) {
-        let _ = self.tx.try_send(format!("{event:?}"));
+        let _ = self.tx.try_send(Msg::Line(event.to_string()));
     }
 }
 
@@ -131,13 +164,18 @@ async fn main() -> io::Result<()> {
     let router = Router::new().route("GET", "/", |_head, _body| {
         Response::new(200, b"fandhe-backend: cloud_run example\n".to_vec())
     });
+    let sink = NonBlockingDiagnostics::spawn();
+    let flush_tx = sink.handle();
     let server = Server::new()
         .handler(router)
         .shutdown_grace_period(SHUTDOWN_GRACE)
-        .diagnostics(NonBlockingDiagnostics::spawn());
+        .diagnostics(sink);
     let bound = server.bind(addr).await?;
 
     // 標準出力が滞留すると同期 println! が停止処理とプロセス終了を塞ぎ、
     // Cloud Run の SIGKILL まで待たされうるため、ログは出さない。
-    bound.run_until(shutdown).await
+    let result = bound.run_until(shutdown).await;
+    // 猶予超過の診断は try_send までしか待たれないため、出力完了を有界で待つ
+    flush_diagnostics(&flush_tx);
+    result
 }

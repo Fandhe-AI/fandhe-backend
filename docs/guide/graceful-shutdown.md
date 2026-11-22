@@ -95,6 +95,7 @@ SIGKILL に先を越される。drain 中の idle keep-alive 接続の扱い
 $ cargo build --example cloud_run -p fandhe-backend-core
 $ PORT=8081 target/debug/examples/cloud_run &
 $ pid=$!
+$ for _ in $(seq 50); do curl -sf http://127.0.0.1:8081/ >/dev/null && break; sleep 0.1; done
 $ kill -TERM "$pid"          # 猶予内に終了する
 $ wait "$pid"; echo $?       # 終了コード 0 を確認
 ```
