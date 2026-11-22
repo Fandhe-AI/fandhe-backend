@@ -654,6 +654,25 @@ fn lifetime_check_order() {
 }
 
 #[test]
+fn lifetime_check_precedes_extra_claims() {
+    // 上限超過かつ追加クレーム型（`tenant` 必須）にも合わないトークンは、
+    // 追加クレーム解析より先に有効期間が検査され LifetimeTooLong になる。
+    let (ec, ks) = ec_fixture();
+    let p = lifetime_policy(0, 10);
+    let t = ec_token(&ec, HDR, &lt_body(NOW + 100, Some(0)));
+    assert_eq!(
+        verify::<Ext>(&t, &ks, &p, NOW).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+    // 上限内なら追加クレーム不正が報告される（対照）。
+    let t = ec_token(&ec, HDR, &lt_body(NOW + 5, Some(NOW)));
+    assert_eq!(
+        verify::<Ext>(&t, &ks, &p, NOW).unwrap_err(),
+        VerifyError::InvalidExtraClaims
+    );
+}
+
+#[test]
 fn lifetime_extreme_values_do_not_panic() {
     let p = lifetime_policy(0, 3600);
     assert_eq!(
