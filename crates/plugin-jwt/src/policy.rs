@@ -423,6 +423,8 @@ impl JwtPolicy {
     /// 上限の上限は設けない（緩い値は効果が弱いだけで、検証を厳しくする方向の設定のため）。
     /// 未設定（既定）では `iat` を判定に使わず挙動は変わらない。
     ///
+    /// # Examples
+    ///
     /// ```
     /// use fandhe_backend_plugin_jwt::*;
     /// use std::time::Duration;

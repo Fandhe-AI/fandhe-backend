@@ -605,6 +605,20 @@ fn lifetime_missing_iat_and_exp_before_iat_rejected() {
 }
 
 #[test]
+fn lifetime_fractional_max_is_truncated_to_seconds() {
+    // 1.5 秒の上限は 1 秒に切り捨てられる（期間 1 秒は受理、2 秒は拒否）。
+    let p = policy_with(&[Algorithm::Rs256, Algorithm::Es256], 0)
+        .with_max_lifetime(std::time::Duration::from_millis(1500))
+        .unwrap();
+    let exp = NOW + 100;
+    assert!(lt_run(&p, &lt_body(exp, Some(exp - 1))).is_ok());
+    assert_eq!(
+        lt_run(&p, &lt_body(exp, Some(exp - 2))).unwrap_err(),
+        VerifyError::LifetimeTooLong
+    );
+}
+
+#[test]
 fn lifetime_not_loosened_by_leeway() {
     let p = lifetime_policy(300, 60);
     assert_eq!(
