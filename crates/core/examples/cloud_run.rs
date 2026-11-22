@@ -100,10 +100,8 @@ async fn main() -> io::Result<()> {
         .handler(router)
         .shutdown_grace_period(SHUTDOWN_GRACE);
     let bound = server.bind(addr).await?;
-    println!("listening on http://{}", bound.local_addr()?);
 
-    let result = bound.run_until(shutdown).await;
-    // 停止 Future の完了（drain 開始）後にログを出す
-    println!("graceful shutdown finished");
-    result
+    // 標準出力が滞留すると同期 println! が停止処理とプロセス終了を塞ぎ、
+    // Cloud Run の SIGKILL まで待たされうるため、ログは出さない。
+    bound.run_until(shutdown).await
 }
