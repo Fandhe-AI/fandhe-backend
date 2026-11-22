@@ -88,7 +88,7 @@
 |-----|------|------|
 | `parse_form(body)` | fn | 生 body `&[u8]` を `Vec<(String, String)>` へ。UTF-8 検証 → `parse_query` 委譲 → `+` → 空白置換 → percent-decode の順で適用 |
 | `is_form_content_type(ct)` | fn | media-type 部分（`;` より前）を OWS trim + 大小文字無視で厳密一致判定。前置一致は `false` |
-| `parse_form_with_limit(body, limits)` | fn | `parse_form` と同一処理で上限だけを `FormLimits` で指定（クエリ上限とは独立。本文層 `MAX_BODY_BYTES` が上から抑える）。上限 0 は空ボディのみ受理 |
+| `parse_form_with_limit(body, limits)` | fn | `parse_form` と同一処理で上限だけを `FormLimits` で指定（クエリ上限とは独立。サーバーの本文層 `MAX_BODY_BYTES` は、その本文読み取り経路を通った本文にのみ上から効く。パーサ自身が適用するのは `FormLimits`）。上限 0 は空ボディのみ受理 |
 | `FormLimits` | struct | 上限（バイト数・組数）。`DEFAULT`（= `MAX_FORM_BYTES` / `MAX_FORM_PAIRS`）・`with_max_bytes` / `with_max_pairs` / アクセサ |
 | `FormError` | enum | `BodyTooLong` / `TooManyPairs` / `InvalidUtf8Body` / `Decode(PercentDecodeError)`。`IntoResponse` と `From<FormError> for HttpError` を実装: `BodyTooLong`・`TooManyPairs` は 413、`InvalidUtf8Body`・`Decode` は 400（メッセージは固定文字列のみ、位置情報・ボディは含めない） |
 
@@ -98,14 +98,14 @@
 
 `MAX_FORM_BYTES`（8 KiB）は生 body の `body.len()`、つまり percent-encode **後**のバイト数に掛かる（decode 後の文字数ではない）。ASCII 以外は 1 バイトが `%XX` の 3 バイトになる。キー名・`=`・`&` も同じ上限を消費する。
 
-| 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数 |
+| 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数（概算） |
 |---|---|---|---|
-| ASCII 非予約文字 | 1 | 1 | 8,192 |
+| 英数字・`*`・`-`・`.`・`_` | 1 | 1 | 8,192 |
 | 2 バイト文字（アクセント付きラテン文字など） | 2 | 6 | 約 1,365 |
 | 3 バイト文字（日本語など） | 3 | 9 | 約 910 |
 | 4 バイト文字（絵文字など） | 4 | 12 | 約 682 |
 
-上限の判定単位は入力本文のバイト数で、上表は ASCII 非予約文字は未エスケープ（1 バイト）、多バイト文字は UTF-8 の各バイトを `%XX` にした場合の目安である（ASCII も `%XX` にすると 1 文字 3 バイトで、8 KiB に入るのは 2,730 文字）。未エスケープの非 ASCII 文字は入力中でも UTF-8 のバイト数で数える。
+上限の判定単位は入力本文のバイト数で、上表はブラウザーのフォームシリアライザーが未エスケープで出す文字（英数字・`*`・`-`・`.`・`_`。空白は `+`）は 1 バイト、それ以外（`~` も `%7E` の 3 バイト）と多バイト文字は UTF-8 の各バイトを `%XX` にした場合の目安である（`%XX` にする ASCII 文字は 1 文字 3 バイトで、8 KiB に入るのは 2,730 文字）。文字数はキー名・`=`・`&` を差し引く前の概算で、たとえば `a=` の値に入るのは 1 バイト文字でも最大 8,190 文字である。未エスケープの非 ASCII 文字は入力中でも UTF-8 のバイト数で数える。
 
 日本語主体の本文を受ける場合は上限を引き上げる。`parse_form_with_limit` は任意のバイト列を受ける sans-IO API で、関数内で適用するのは `FormLimits` の上限だけである。サーバー側の `Server::max_body_bytes` は、その `Server` の本文読み取り処理を通った本文にのみ効く。必要最小にとどめること。パーサはメディアタイプを検証しないため、下の例は `is_form_content_type` で確認済みの本文を受け取る前提である。
 
