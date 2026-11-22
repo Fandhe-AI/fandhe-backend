@@ -36,11 +36,15 @@ impl Ec {
         .unwrap()
     }
     fn token(&self, kid: &str, exp: u64) -> String {
+        self.token_iat(kid, exp, None)
+    }
+    fn token_iat(&self, kid: &str, exp: u64, iat: Option<u64>) -> String {
+        let iat = iat.map(|i| format!(r#","iat":{i}"#)).unwrap_or_default();
         let msg = format!(
             "{}.{}",
             B.encode(format!(r#"{{"alg":"ES256","kid":"{kid}","typ":"at+jwt"}}"#)),
             B.encode(format!(
-                r#"{{"iss":"{ISS}","aud":"api","exp":{exp},"sub":"user-1"}}"#
+                r#"{{"iss":"{ISS}","aud":"api","exp":{exp},"sub":"user-1"{iat}}}"#
             ))
         );
         let sig = self.0.sign(&SystemRandom::new(), msg.as_bytes()).unwrap();
@@ -266,4 +270,28 @@ async fn duplicate_gate_of_same_type_fails_closed() {
         "{r}"
     );
     assert!(!r.contains("sub="), "{r}");
+}
+
+/// opt-in の有効期間上限は `JwtGate` 経由でも効く（イシュー #968）。
+#[tokio::test]
+async fn max_lifetime_rejects_long_lived_token_with_401() {
+    let ec = Ec::new();
+    let p = policy()
+        .with_max_lifetime(Duration::from_secs(600))
+        .unwrap();
+    let auth =
+        JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(ec.keyset("k")), p).build();
+    let server = Server::new().gate(JwtGate::new(auth)).handler(WhoAmI);
+    let n = now();
+    let ok = ec.token_iat("k", n + 300, Some(n - 300));
+    let r = roundtrip(&server, &req(Some(&format!("Bearer {ok}")))).await;
+    assert!(r.starts_with("HTTP/1.1 200 OK"), "{r}");
+    for t in [
+        ec.token_iat("k", n + 300, Some(n - 301)),
+        ec.token_iat("k", n + 300, None),
+    ] {
+        let r = roundtrip(&server, &req(Some(&format!("Bearer {t}")))).await;
+        assert_401(&r, "Bearer error=\"invalid_token\"");
+        assert!(!r.contains("sub="), "{r}");
+    }
 }

@@ -34,6 +34,8 @@ pub enum PolicyError {
     NoAllowedAlgorithms,
     /// leeway が [`MAX_CLOCK_SKEW`] を超えた。
     ClockSkewTooLarge,
+    /// トークン有効期間の上限が 1 秒未満（`exp - iat` は秒単位のため表現できない）。
+    MaxLifetimeTooShort,
 }
 
 impl fmt::Display for PolicyError {
@@ -45,6 +47,7 @@ impl fmt::Display for PolicyError {
             Self::ClaimValueTooLong => "クレーム値が長さ上限を超えています",
             Self::NoAllowedAlgorithms => "許可アルゴリズムが指定されていません",
             Self::ClockSkewTooLarge => "時刻ずれの許容幅が上限を超えています",
+            Self::MaxLifetimeTooShort => "トークン有効期間の上限が 1 秒未満です",
         };
         f.write_str(msg)
     }
@@ -324,6 +327,7 @@ impl TokenType {
 ///     issuer: Issuer::new("i")?, audiences: Audiences::single("a")?,
 ///     algorithms: AllowedAlgorithms::only(Algorithm::Rs256),
 ///     token_type: TokenType::AccessToken, clock_skew: std::time::Duration::ZERO,
+///     max_lifetime: None,
 /// };
 /// # Ok(()) }
 /// ```
@@ -355,7 +359,9 @@ impl TokenType {
 /// # 時刻クレームの契約
 ///
 /// `exp` は必須（欠落は拒否）。`exp` は `now - leeway < exp`、`nbf` は任意で、あれば
-/// `now + leeway >= nbf` を要求する。`iat` は判定に使わない。実装は #815 が行う。
+/// `now + leeway >= nbf` を要求する。`iat` は既定では判定に使わない。
+/// [`JwtPolicy::with_max_lifetime`] を設定したときに限り、署名検証済みの `exp - iat` を
+/// 上限と比べる（`iat` 欠落・`exp < iat` は拒否）。実装は #815・#968 が行う。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JwtPolicy {
     issuer: Issuer,
@@ -363,6 +369,7 @@ pub struct JwtPolicy {
     algorithms: AllowedAlgorithms,
     token_type: TokenType,
     clock_skew: Duration,
+    max_lifetime: Option<Duration>,
 }
 
 impl JwtPolicy {
@@ -379,6 +386,7 @@ impl JwtPolicy {
             algorithms,
             token_type,
             clock_skew: Duration::ZERO,
+            max_lifetime: None,
         }
     }
 
@@ -403,6 +411,45 @@ impl JwtPolicy {
         }
         self.clock_skew = skew;
         Ok(self)
+    }
+
+    /// トークンの有効期間（`exp - iat`）の上限を opt-in で設定する（イシュー #968）。
+    ///
+    /// 設定すると、署名検証済みのトークンについて `exp - iat` が上限を超えるものを
+    /// [`VerifyError::LifetimeTooLong`](crate::VerifyError::LifetimeTooLong) で拒否する。
+    /// `iat` の欠落と `exp < iat` も同じく拒否する（fail-closed）。ちょうど上限は受理する。
+    /// 発行者の時計同士の差なので leeway は足さない。比較は秒単位で、`max` の 1 秒未満の
+    /// 端数は切り捨てる。1 秒未満（端数のみを含む）は [`PolicyError::MaxLifetimeTooShort`]。
+    /// 上限の上限は設けない（緩い値は効果が弱いだけで、検証を厳しくする方向の設定のため）。
+    /// 未設定（既定）では `iat` を判定に使わず挙動は変わらない。
+    ///
+    /// ```
+    /// use fandhe_backend_plugin_jwt::*;
+    /// use std::time::Duration;
+    /// let p = JwtPolicy::new(
+    ///     Issuer::new("i")?, Audiences::single("a")?,
+    ///     AllowedAlgorithms::only(Algorithm::Es256), TokenType::AccessToken,
+    /// );
+    /// assert_eq!(p.max_lifetime(), None);
+    /// assert_eq!(
+    ///     p.clone().with_max_lifetime(Duration::from_millis(999)),
+    ///     Err(PolicyError::MaxLifetimeTooShort)
+    /// );
+    /// let p = p.with_max_lifetime(Duration::from_secs(3600))?;
+    /// assert_eq!(p.max_lifetime(), Some(Duration::from_secs(3600)));
+    /// # Ok::<(), PolicyError>(())
+    /// ```
+    pub fn with_max_lifetime(mut self, max: Duration) -> Result<Self, PolicyError> {
+        if max.as_secs() == 0 {
+            return Err(PolicyError::MaxLifetimeTooShort);
+        }
+        self.max_lifetime = Some(max);
+        Ok(self)
+    }
+
+    /// 有効期間の上限（未設定は `None`）。
+    pub fn max_lifetime(&self) -> Option<Duration> {
+        self.max_lifetime
     }
 
     /// 期待する発行者。

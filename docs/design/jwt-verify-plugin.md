@@ -75,7 +75,7 @@ optional 依存と再エクスポート（#421・#435 の方式）を張ると�
   無視で受理する。それ以外（`JWT`、ID トークン、`logout+jwt`）と `typ` 欠落は拒否する。
 - 時刻ずれ許容（leeway）は既定 0 秒。`.clock_skew(Duration)` で指定でき上限 300 秒、超過は
   構築エラー。`exp` 必須（欠落は拒否）。`nbf` は任意で、あれば `now + leeway >= nbf` を要求。
-  `iat` は解析・公開するが判定に使わない。
+  `iat` は解析・公開し、既定では判定に使わない（opt-in の有効期間上限だけが使う。10 章）。
 - 発行者ごとの `alg` 許可リスト: v1 は 1 ポリシー（1 検証器・1 ゲート）を 1 発行者に束ねる。
   鍵選択は署名検証前に行い、payload の `iss` は署名検証後にしか読めないため、順序を
   「鍵集合は発行者に束縛 → 署名検証 → payload の `iss` がポリシーと一致」に固定し、
@@ -337,7 +337,7 @@ Phase 2・3 の各 issue は着手時にそれぞれ 3 軸を判定する。
 - `plugin-boundary.md`・`dependency-graph-contract.md`・`dep-direction-check.sh` の追随は #822（対応済み）。
 - crate 新設と実装は #813〜#816、テストは #817、fuzz 配線は #818、hub 移行は #820、計測は #821、
   受け入れレポートは #823。
-- 見直しの条件は 2.10 節を参照。`jwks-refresh` 固有のスコープ外は 8.15 節、`dpop` 固有は 9.13 節を参照。
+- 見直しの条件は 2.10 節を参照。`jwks-refresh` 固有のスコープ外は 8.15 節、`dpop` 固有は 9.13 節、有効期間の上限固有は 10.6 節を参照。
 
 ## 8. JWKS の取り直しの仕組み（`jwks-refresh`、イシュー #893）
 
@@ -1002,3 +1002,73 @@ DPoP を有効にしたゲートの検証コストを計測した（NFR-6）。�
   `docs/dep-impact/records.md` も追随した
 - NFR-6 は #906 の計測（`benches/reports/issue906-jwt-dpop-gate-performance.md`）を引用し、本イシューでは
   再計測しない
+
+## 10. トークンの有効期間の上限（`JwtPolicy::with_max_lifetime`、イシュー #968）
+
+`verify` は署名・`typ`・`iss`・`aud`・`exp`・`nbf` だけを判定し、`iat` を判定に使わない（2.2 節）。
+発行者が短い有効期間を約束していても、長い有効期間のトークンが通る。利用者が `exp - iat` を
+自分で比べなくて済むよう、使いたい利用者だけが有効にできる opt-in の検査を足す。DPoP proof の
+`iat` 窓（9.6 節）とは別の判定で、互いに影響しない。
+
+### 10.1 決定事項
+
+- **API**: `JwtPolicy::with_max_lifetime(self, Duration) -> Result<Self, PolicyError>` と
+  `max_lifetime() -> Option<Duration>`。既定は `None`（未設定）で、既存の結果は変わらない
+- **判定**: 署名検証後の `exp - iat`（秒）が上限を超えたら拒否、ちょうど上限は受理。`iat` 欠落と
+  `exp < iat` も拒否（fail-closed）。判定位置は `nbf` の直後、追加クレーム解析の前
+- **エラー**: `VerifyError::LifetimeTooLong` の 1 種に集約する（上限超過・`iat` 欠落・`exp < iat`）。
+  理由を細かく分けても、トークン作成者に入力値の類推を許すだけで運用上の利点が薄い。`Display` は
+  固定文でクレーム値・上限値を含まない。ゲートの応答は既存の `invalid_token`（401）に落ちる
+- **構築エラー**: 上限が 1 秒未満は `PolicyError::MaxLifetimeTooShort`。`exp - iat` は秒単位のため
+  サブ秒は表現できず、端数のみの指定を黙って 0 秒扱いにしないため拒否する
+- **秒単位**: 比較は `max.as_secs()`（1 秒未満の端数は切り捨て）。doc に明記する
+- **leeway は足さない**: `exp - iat` は発行者の時計同士の差で `now` に依存せず、ずれの補正対象ではない
+- **上限の上限は設けない**: 緩い値は効果が弱いだけで、検証を厳しくする方向の設定のため、
+  `MAX_CLOCK_SKEW` のような DoS・リプレイ窓の拡大の理由が成り立たない
+- **キャッシュは再判定しない**: `exp - iat` はトークン固有の不変値で、キャッシュへの挿入は検証成功後のみ、
+  ポリシーは認証器ごとに不変のため、ヒット時に再判定しても結果は変わらない。キャッシュ側は無変更
+
+### 10.2 受け入れ基準との対応
+
+| 基準 | 確認先 |
+|------|--------|
+| 既定（未設定）は結果が変わらない | `tests/verify.rs` の `lifetime_unset_ignores_iat` |
+| 上限超過は拒否、ちょうど上限は受理 | `lifetime_boundaries_es256`、`lifetime_applies_to_rs256` |
+| `iat` 欠落・`exp < iat` は拒否 | `lifetime_missing_iat_and_exp_before_iat_rejected` |
+| leeway で緩まない | `lifetime_not_loosened_by_leeway` |
+| 判定位置（`exp`・`nbf`・署名が先） | `lifetime_check_order` |
+| 1 秒未満は構築エラー | `tests/policy.rs`、`policy.rs` の doc test |
+| `JwtAuthenticator`・`JwtGate` でも効く | `tests/authenticator.rs`、`tests/gate.rs` |
+| エラーが値を含まない | `errors_do_not_leak_values` |
+| `u64` 端でパニックしない | `lifetime_extreme_values_do_not_panic` |
+
+### 10.3 セキュリティ考慮
+
+- 長寿命トークンを拒否する方向のみの変更。未設定時は挙動が変わらない（A04・A07）
+- 署名検証前に payload を読まない原則を維持する（5 章）
+- 算術は `checked_sub` と `u64` の比較のみで、オーバーフローもパニックもない
+- エラーに `iat`・`exp`・上限値を含めない（A09）
+
+### 10.4 対応可否判定記録
+
+#### 判定区分
+
+可
+
+#### 3 軸判定結果
+
+- 実施可能か: 可。受け入れ基準が上の表のテストで検証できる
+- 安全か: 可。検証を厳しくする方向の opt-in の追加のみ
+- 影響範囲が許容内か: 可。`crates/plugin-jwt` の追加と文書追随に限られ、新規依存・feature・`unsafe` なし
+
+### 10.5 公開とバージョン
+
+公開 API の追加のみ（`#[non_exhaustive]` の列挙子追加を含み非破壊）。バージョンの引き上げは
+lockstep のリリース作業（`crates-io-release.md` 7 節）の責務のため、本変更では `Cargo.toml` の
+version を変えない。
+
+### 10.6 スコープ外・見直しの条件
+
+- 理由別のエラー（上限超過と `iat` 欠落の分離）は、運用で区別の需要が出たときに `#[non_exhaustive]` を
+  活かして加える
+- `iat` の未来側の検査（`iat > now + leeway`）は本イシューの範囲外。要望が出たときに別イシューで扱う

@@ -315,3 +315,31 @@ fn cache_stays_bounded() {
     a.authenticate_at(&heads[0], NOW).unwrap();
     assert_eq!(a.cache_misses(), before + 1, "最古は FIFO で追い出される");
 }
+
+#[test]
+fn max_lifetime_applies_via_authenticator_and_caching_is_stable() {
+    let ec = Ec::new();
+    let shared = SharedKeySet::new(ec.keyset("k"));
+    let p = policy(0)
+        .with_max_lifetime(Duration::from_secs(60))
+        .unwrap();
+    let a: JwtAuthenticator = JwtAuthenticator::builder(shared, p).build();
+    // exp = NOW + 100。iat = NOW + 40 でちょうど 60 秒（受理）、NOW + 39 は 61 秒（拒否）。
+    let ok = head(&ec.token("k", &format!(r#","iat":{}"#, NOW + 40)));
+    let ng = head(&ec.token("k", &format!(r#","iat":{}"#, NOW + 39)));
+    let none = head(&ec.token("k", ""));
+    assert!(a.authenticate_at(&ok, NOW).is_ok());
+    // キャッシュヒットでも結果は変わらない。
+    assert!(a.authenticate_at(&ok, NOW).is_ok());
+    assert_eq!(a.cache_hits(), 1);
+    // 拒否はキャッシュされず、毎回同じ判定になる。
+    for h in [&ng, &none] {
+        for _ in 0..2 {
+            assert_eq!(
+                a.authenticate_at(h, NOW).unwrap_err(),
+                VerifyError::LifetimeTooLong
+            );
+        }
+    }
+    assert_eq!(a.cache_hits(), 1);
+}

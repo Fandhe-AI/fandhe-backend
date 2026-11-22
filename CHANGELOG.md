@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `fandhe-backend-plugin-jwt`: トークンの有効期間（`exp - iat`）の上限を opt-in で検査する
+  `JwtPolicy::with_max_lifetime` / `max_lifetime`、`PolicyError::MaxLifetimeTooShort`、
+  `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、
+  新規依存もない。`iat` 欠落と `exp < iat` は拒否する。版の引き上げは lockstep のリリース作業で行う
+
 ## [0.6.1] - 2026-10-28
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.9 節）。

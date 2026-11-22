@@ -77,3 +77,24 @@ fn token_type_matching() {
         assert!(!TokenType::AccessToken.matches_header(bad), "{bad}");
     }
 }
+
+#[test]
+fn max_lifetime_defaults_to_none_and_validates() {
+    assert_eq!(policy().max_lifetime(), None);
+    assert_eq!(
+        policy().with_max_lifetime(Duration::ZERO),
+        Err(PolicyError::MaxLifetimeTooShort)
+    );
+    assert_eq!(
+        policy().with_max_lifetime(Duration::from_millis(999)),
+        Err(PolicyError::MaxLifetimeTooShort)
+    );
+    let p = policy()
+        .with_max_lifetime(Duration::from_secs(1))
+        .unwrap()
+        .with_clock_skew(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(p.max_lifetime(), Some(Duration::from_secs(1)));
+    assert_eq!(p.clock_skew(), Duration::from_secs(5));
+    assert!(!PolicyError::MaxLifetimeTooShort.to_string().is_empty());
+}

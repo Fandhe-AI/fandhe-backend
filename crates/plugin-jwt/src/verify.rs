@@ -10,7 +10,7 @@
 //! 2. ヘッダ解析 → `crit` 拒否 → `alg`（ポリシーの許可リスト）→ `kid` → 鍵の特定
 //! 3. 署名検証（候補鍵を JWKS 文書順に試し、最初に成功した鍵で受理）
 //! 4. **署名検証が済むまで payload は解析しない**（未検証の値で分岐しない）
-//! 5. `typ` → payload 解析 → `iss` → `aud` → `exp` → `nbf` → 追加クレーム
+//! 5. `typ` → payload 解析 → `iss` → `aud` → `exp` → `nbf` → 有効期間の上限（設定時のみ、#968）→ 追加クレーム
 //!
 //! ヘッダの `alg` は信用せず、ポリシーの許可リストと鍵に固定された方式の双方に一致した
 //! ときだけ受理する（RFC 8725 3.1・3.2）。`jku`・`x5u`・`jwk`・`x5c` は読まず無視し、
@@ -85,6 +85,9 @@ pub enum VerifyError {
     Expired,
     /// まだ有効でない（`nbf`）。
     NotYetValid,
+    /// 有効期間（`exp - iat`）が上限超過、または `iat` 欠落・`exp < iat`
+    /// （`JwtPolicy::with_max_lifetime` を設定した場合のみ）。
+    LifetimeTooLong,
     /// 必須クレーム（`iss`・`aud`・`exp`）の欠落。
     MissingClaim,
     /// 追加クレーム型 `E` への読み込みに失敗した。
@@ -118,6 +121,9 @@ impl fmt::Display for VerifyError {
             Self::AudienceMismatch => "受信者（aud）が一致しません",
             Self::Expired => "トークンの有効期限が切れています",
             Self::NotYetValid => "トークンはまだ有効ではありません",
+            Self::LifetimeTooLong => {
+                "トークンの有効期間が上限を超えています、または iat が不正です"
+            }
             Self::MissingClaim => "必須クレームがありません",
             Self::InvalidExtraClaims => "追加クレームの形式が不正です",
             #[cfg(feature = "dpop")]
@@ -537,6 +543,13 @@ pub(crate) fn verify_inner<E: DeserializeOwned, F: FnOnce(&str)>(
         && now_unix.saturating_add(leeway) < nbf
     {
         return Err(VerifyError::NotYetValid);
+    }
+    // 有効期間の上限は opt-in。署名検証済みの exp・iat のみで比べ、now には依存しない。
+    if let Some(max) = policy.max_lifetime() {
+        match raw.iat.and_then(|iat| exp.checked_sub(iat)) {
+            Some(d) if d <= max.as_secs() => {}
+            _ => return Err(VerifyError::LifetimeTooLong),
+        }
     }
     let extra: E = serde_json::from_slice(&payload).map_err(|_| VerifyError::InvalidExtraClaims)?;
 
