@@ -303,6 +303,13 @@ C の (a) は `RequestGate::check` が同期 fn であることを 1 行のパ�
 - 暗号・署名の正しさは RFC 7638 のベクタと、ES256・RS256 の実鍵 fixture（`crates/plugin-jwt/tests/fixtures/`）で
   確かめている。本レポートに鍵・トークン・proof の実値は含めない
 
+## 追補: 有効期間の上限（#968）
+
+`JwtPolicy::with_max_lifetime` を opt-in で追加した（設計は `docs/design/jwt-verify-plugin.md` 10 章）。
+既定は無効で既存の結果は変わらない。`exp - iat` が上限を超えるトークン、`iat` 欠落、`exp < iat` を
+`VerifyError::LifetimeTooLong` で拒否し、ゲート経由では 401 `invalid_token` になる。検証は
+`cargo test -p fandhe-backend-plugin-jwt`（`tests/verify.rs`・`policy.rs`・`authenticator.rs`・`gate.rs`）で行う。
+
 ## 再現手順
 
 ```bash
