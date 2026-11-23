@@ -26,34 +26,39 @@
 //! 動作確認手順:
 //! ```text
 //! $ cargo build --example cloud_run -p fandhe-backend-core
-//! $ PORT=8081 target/debug/examples/cloud_run &
+//! $ log=$(mktemp)
+//! $ PORT=8081 target/debug/examples/cloud_run 2>"$log" &
 //! $ pid=$!
 //! $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 //! $ if [ -n "$ok" ]; then
-//! >   curl -v --max-time 1 http://127.0.0.1:8081/
-//! >   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null 2>&1 &
+//! >   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
 //! >   sleep 1
 //! >   kill -TERM "$pid"
-//! >   for _ in $(seq 100); do s=$(ps -o stat= -p "$pid"); case "$s" in ""|Z*) break;; esac; sleep 0.1; done
-//! >   kill -KILL "$pid" 2>/dev/null
+//! >   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) &
+//! >   wd=$!
 //! >   wait "$pid"; code=$?
+//! >   kill "$wd" 2>/dev/null
 //! >   echo "終了コード=$code"
-//! >   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
-//! > else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi
+//! >   if [ "$code" -eq 0 ] && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; fi
+//! > else kill %?cloud_run; wait; echo 起動確認に失敗; fi
+//! $ rm -f "$log"
 //! $ PORT=abc target/debug/examples/cloud_run
 //! ```
 //!
-//! `curl -v` は 200 を返す。終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に
+//! 起動確認の curl は 200 を返す。終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に
 //! 止まらず SIGKILL された場合（Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する
 //! 相対タイマーを使う）。最後の `PORT=abc` は起動に失敗する。先頭の `$` / `>` は
 //! プロンプトなので除いて貼り付ける。対話 zsh は行末の `#` をコメントとして扱わない
 //! ため、手順内にコメントを書かない。
 //!
 //! SIGTERM の前に `nc` で未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の
-//! 強制クローズ経路（約 8 秒後、診断が stderr に出る）まで含めて 10 秒以内に終了する
-//! ことを確認する。期限の判定は親シェルが未回収の子プロセスを監視して行い、
-//! 回収（`wait`）の前にだけ SIGKILL を送るため、PID が再利用された別プロセスへは
-//! シグナルが届かない（終了済みでも回収までは PID が解放されない）。
+//! 強制クローズ経路（約 8 秒後）まで含めて 10 秒以内に終了することを確認する。成功条件は
+//! 終了コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（`nc` が
+//! 無い・接続できない場合は強制クローズ経路を通らず診断が出ないため失敗になる）。
+//! 期限は SIGTERM 送出と同時に起動する実時間 10 秒のウォッチドッグ（`sleep 10` の後に
+//! SIGKILL）で判定し、`wait` が子を回収した直後にウォッチドッグを止める。子の回収は
+//! `wait` 1 箇所に一本化しており、PID に対する `ps` 判定は行わない。起動確認に失敗した
+//! 場合はジョブ指定（`%?cloud_run`）で停止し、PID を直接 `kill` しない。
 
 use std::io::{self, Write};
 use std::net::SocketAddr;

@@ -102,19 +102,22 @@ idle keep-alive 接続の扱い（`shutdown_grace_period` + ε 以内に必ず�
 
 ```text
 $ cargo build --example cloud_run -p fandhe-backend-core
-$ PORT=8081 target/debug/examples/cloud_run &
+$ log=$(mktemp)
+$ PORT=8081 target/debug/examples/cloud_run 2>"$log" &
 $ pid=$!
 $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 $ if [ -n "$ok" ]; then
->   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null 2>&1 &
+>   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
 >   sleep 1
 >   kill -TERM "$pid"
->   for _ in $(seq 100); do s=$(ps -o stat= -p "$pid"); case "$s" in ""|Z*) break;; esac; sleep 0.1; done
->   kill -KILL "$pid" 2>/dev/null
+>   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) &
+>   wd=$!
 >   wait "$pid"; code=$?
+>   kill "$wd" 2>/dev/null
 >   echo "終了コード=$code"
->   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
-> else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi
+>   if [ "$code" -eq 0 ] && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; fi
+> else kill %?cloud_run; wait; echo 起動確認に失敗; fi
+$ rm -f "$log"
 ```
 
 終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に止まらず SIGKILL された場合
@@ -123,10 +126,13 @@ $ if [ -n "$ok" ]; then
 扱わないため、手順内にコメントを書かない。
 
 SIGTERM の前に `nc` で未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の強制
-クローズ経路（約 8 秒後、診断が stderr に出る）まで含めて 10 秒以内に終了することを
-確認する。期限の判定は親シェルが未回収の子プロセスを監視して行い、回収（`wait`）の前
-にだけ SIGKILL を送るため、PID が再利用された別プロセスへはシグナルが届かない
-（終了済みでも回収までは PID が解放されない）。
+クローズ経路（約 8 秒後）まで含めて 10 秒以内に終了することを確認する。成功条件は終了
+コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（`nc` が無い・
+接続できない場合は強制クローズ経路を通らず診断が出ないため失敗になる）。期限は SIGTERM
+送出と同時に起動する実時間 10 秒のウォッチドッグ（`sleep 10` の後に SIGKILL）で判定し、
+`wait` が子を回収した直後にウォッチドッグを止める。子の回収は `wait` 1 箇所に一本化して
+おり、PID に対する `ps` 判定は行わない。起動確認に失敗した場合はジョブ指定
+（`%?cloud_run`）で停止し、PID を直接 `kill` しない。
 
 Windows には SIGTERM がないため `ctrl_c` のみに縮退する。`0.0.0.0` での待ち受けは
 Cloud Run の前段プロキシの背後で動かす前提であり、手元で動かすと同一ネットワークの
