@@ -101,38 +101,55 @@ idle keep-alive 接続の扱い（`shutdown_grace_period` + ε 以内に必ず�
 実行可能な完全例は `crates/core/examples/cloud_run.rs` を正とする。
 
 ```text
-$ cargo build --example cloud_run -p fandhe-backend-core
-$ log=$(mktemp)
-$ PORT=8081 target/debug/examples/cloud_run 2>"$log" &
-$ pid=$!
-$ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
-$ if [ -n "$ok" ]; then
->   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
->   sleep 1
->   kill -TERM "$pid"
->   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) &
->   wd=$!
->   wait "$pid"; code=$?
->   kill "$wd" 2>/dev/null
->   echo "終了コード=$code"
->   if [ "$code" -eq 0 ] && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; fi
-> else kill %?cloud_run; wait; echo 起動確認に失敗; fi
-$ rm -f "$log"
+$ bash <<'SH'
+cargo build --example cloud_run -p fandhe-backend-core || exit 1
+log=$(mktemp)
+PORT=8081 target/debug/examples/cloud_run 2>"$log" &
+pid=$!
+trap '[ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -f "$log"' EXIT
+ok=
+for _ in $(seq 50); do
+  kill -0 "$pid" 2>/dev/null || break
+  body=$(curl -sf --max-time 1 http://127.0.0.1:8081/ 2>/dev/null) && case $body in *"cloud_run example"*) ok=1; break;; esac
+  sleep 0.1
+done
+if [ -z "$ok" ]; then
+  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=
+  echo "起動確認に失敗（子が停止、または応答が example のものではない）"; cat "$log"; exit 1
+fi
+( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
+sleep 1
+kill -TERM "$pid"
+for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$pid" 2>/dev/null && kill -KILL "$pid"
+wait "$pid"; code=$?
+pid=
+echo "終了コード=$code"
+if [ "$code" -eq 0 ] && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
+SH
 ```
 
 終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に止まらず SIGKILL された場合
-（Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する相対タイマーを使う）。先頭の
-`$` / `>` はプロンプトなので除いて貼り付ける。対話 zsh は行末の `#` をコメントとして
-扱わないため、手順内にコメントを書かない。
+（Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する）。手順は 1 本のスクリプトで、
+`bash <<'SH'` から `SH` までを貼り付ける（先頭の `$` はプロンプトなので除く）。
+
+- 起動確認は、子プロセスが生存し、かつ応答本文が example 自身のもの
+  （`cloud_run example`）であることで判定する。固定ポート 8081 を別のサーバーが使って
+  いると example は bind に失敗して終了するため、起動確認は通らない。
+- シグナルは自分で起動した子（`$pid`）にだけ送る。`wait` で回収するまで PID は解放
+  されないため、PID の使い回しで別プロセスへ送ることはない。ジョブ指定（`%?cloud_run`）
+  は使わない。
+- 10 秒の期限はウォッチドッグを別に起動せず、SIGTERM 後に子の生存を 0.1 秒刻みで最大
+  10 秒確認し、まだ生きていればその子へだけ SIGKILL する。ウォッチドッグを止める
+  競合は存在しない。
+- スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）と `nc` 側の
+  ジョブだけを片付け、ログファイルを削除する。
 
 SIGTERM の前に `nc` で未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の強制
 クローズ経路（約 8 秒後）まで含めて 10 秒以内に終了することを確認する。成功条件は終了
 コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（`nc` が無い・
-接続できない場合は強制クローズ経路を通らず診断が出ないため失敗になる）。期限は SIGTERM
-送出と同時に起動する実時間 10 秒のウォッチドッグ（`sleep 10` の後に SIGKILL）で判定し、
-`wait` が子を回収した直後にウォッチドッグを止める。子の回収は `wait` 1 箇所に一本化して
-おり、PID に対する `ps` 判定は行わない。起動確認に失敗した場合はジョブ指定
-（`%?cloud_run`）で停止し、PID を直接 `kill` しない。
+接続できない場合は強制クローズ経路を通らず診断が出ないため失敗になる）。
+対話 zsh は行末の `#` をコメントとして扱わないため、手順内にコメントを書かない。
 
 Windows には SIGTERM がないため `ctrl_c` のみに縮退する。`0.0.0.0` での待ち受けは
 Cloud Run の前段プロキシの背後で動かす前提であり、手元で動かすと同一ネットワークの
