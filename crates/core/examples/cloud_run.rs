@@ -29,27 +29,28 @@
 //! cargo build --example cloud_run -p fandhe-backend-core || exit 1
 //! log=$(mktemp)
 //! PORT=8081 target/debug/examples/cloud_run 2>"$log" &
+//! server_pid=$!
 //! trap 'kill -KILL %1 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -f "$log"' EXIT
 //! ok=
 //! for _ in $(seq 50); do
-//!   [ -n "$(jobs -r %1 2>/dev/null)" ] || break
+//!   kill -0 "$server_pid" 2>/dev/null || break
 //!   body=$(curl -sf --max-time 1 http://127.0.0.1:8081/ 2>/dev/null) && case $body in *"cloud_run example"*) ok=1; break;; esac
 //!   sleep 0.1
 //! done
 //! if [ -z "$ok" ]; then
-//!   kill -KILL %1 2>/dev/null; wait %1 2>/dev/null
+//!   kill -KILL %1 2>/dev/null; wait "$server_pid" 2>/dev/null
 //!   echo "起動確認に失敗（子が停止、または応答が example のものではない）"; cat "$log"; exit 1
 //! fi
 //! ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
 //! sleep 1
-//! now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+//! now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.3f", clock_gettime(CLOCK_MONOTONIC)'; }
 //! t0=$(now)
 //! kill -TERM %1
-//! while [ -n "$(jobs -r %1 2>/dev/null)" ]; do
+//! while kill -0 "$server_pid" 2>/dev/null; do
 //!   awk -v a="$t0" -v b="$(now)" 'BEGIN { exit !(b - a >= 10) }' && { kill -KILL %1 2>/dev/null; break; }
 //!   sleep 0.1
 //! done
-//! wait %1; code=$?
+//! wait "$server_pid"; code=$?
 //! el=$(now)
 //! echo "終了コード=$code 経過=$(awk -v a="$t0" -v b="$el" 'BEGIN { printf "%.2f", b - a }')秒"
 //! if [ "$code" -eq 0 ] && awk -v a="$t0" -v b="$el" 'BEGIN { exit !(b - a < 10) }' && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
@@ -65,17 +66,20 @@
 //! - 起動確認は、子プロセスが生存し、かつ応答本文が example 自身のもの
 //!   （`cloud_run example`）であることで判定する。固定ポート 8081 を別のサーバーが使って
 //!   いると example は bind に失敗して終了するため、起動確認は通らない。
-//! - シグナルは PID 数値ではなくシェル自身のジョブ指定（`%1`、最初に起動した子）で送る。
-//!   bash は終了した子を `wait` より前に回収し PID を解放するため、`kill "$pid"` では
-//!   PID の再利用により別プロセスへ送りうる。ジョブ指定は bash のジョブ表を参照するので
-//!   別プロセスには届かない。子の生存判定は `jobs -r %1`（実行中のジョブだけを表示する）
-//!   で行う。`kill -0 %1` は子が終了済みでも成功を返すため生存判定に使わない。子は必ず
-//!   最初のバックグラウンドジョブとして起動する（`nc` 側のジョブはその後に起動する）。
-//! - 10 秒の期限は SIGTERM 送信直前に `perl` の `Time::HiRes`（ミリ秒精度の壁時計。
-//!   `perl` は macOS・主要 Linux に標準で入っている）で起点を取り、都度の差で判定する。
-//!   `sleep 0.1` の回数には依存しない。差が 10 秒に達しても生きていれば子へ SIGKILL する。
-//!   終了コード 0 でも、終了確認時点の経過が 10 秒未満でなければ失敗とし、停止予算の
-//!   超過を成功にしない。
+//! - シグナルはシェル自身のジョブ指定（`%1`、最初に起動した子）で送る。bash は終了した子を
+//!   回収して PID を解放するため、`kill "$pid"` では PID の再利用で別プロセスへ送りうるが、
+//!   ジョブ指定は bash のジョブ表を参照するので別プロセスには届かない。子は必ず最初の
+//!   バックグラウンドジョブとして起動する（`nc` 側のジョブはその後に起動する）。
+//! - 生存判定と終了コードの取得は、起動直後に保存した `server_pid=$!` を使う。`jobs` の出力は
+//!   コマンド置換内の非対話 bash（macOS の bash 3.2 を含む）で空になりうるため使わない。
+//!   生存判定は `kill -0 "$server_pid"`（bash は終了した子を回収するため、終了後は失敗する）、
+//!   終了コードは `wait "$server_pid"` で取る（非対話では `wait %1` が `no such job` で
+//!   127 になりうる）。
+//! - 10 秒の期限は SIGTERM 送信直前に `perl` の `Time::HiRes`（`clock_gettime(CLOCK_MONOTONIC)`、
+//!   ミリ秒精度の単調時計。時刻の補正で期限判定が狂わない。`perl` は macOS・主要 Linux に
+//!   標準で入っている）で起点を取り、都度の差で判定する。`sleep 0.1` の回数には依存しない。
+//!   差が 10 秒に達しても生きていれば子へ SIGKILL する。終了コード 0 でも、終了確認時点の
+//!   経過が 10 秒未満でなければ失敗とし、停止予算の超過を成功にしない。
 //! - スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）と `nc` 側の
 //!   ジョブだけを片付け、ログファイルを削除する。
 //!
