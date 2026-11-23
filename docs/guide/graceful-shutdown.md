@@ -70,7 +70,59 @@ bound
 `signal` feature を有効にする（fandhe-backend 側では dev-dependencies 限定であり、
 コアの依存グラフには現れない）。SIGTERM（Kubernetes 等のコンテナ環境の停止
 シグナル）と組み合わせる場合も同様に、`tokio::signal::unix::signal` で作った
-Future を `shutdown` として渡せばよい。
+Future を `shutdown` として渡せばよい（Cloud Run 向けの設定は次節）。
+
+## Cloud Run での猶予
+
+Cloud Run 上で動かす場合、既存の例（`127.0.0.1` 固定・Ctrl-C のみ・猶予 10 秒）の
+ままでは契約を満たさない。
+
+| Cloud Run の契約 | 設定 |
+|------------------|------|
+| 環境変数 `PORT` のポートを、全インターフェース（`0.0.0.0`）で待ち受ける | `PORT` を `1..=65535` の整数として解釈し `0.0.0.0:<port>` へ `bind`（非 UTF-8・`0`・範囲外は起動失敗。未設定のみ 8080） |
+| 停止の合図は SIGTERM | `tokio::signal::unix::signal(SignalKind::terminate())` を shutdown Future に使う |
+| SIGTERM の 10 秒後に SIGKILL | `shutdown_grace_period` に、猶予超過時の診断通知待ち（最大 200 ms）と出力完了待ち（example は最大 500 ms）を足しても 10 秒未満に収まり、強制クローズ等の時間の余裕も残る値（example は 8 秒）を設定する |
+| 猶予超過時の診断が stderr 詰まりで終了を塞がない | 既定の `StderrDiagnostics` は強制クローズ後に同期 `eprintln!` するため、`Server::diagnostics` で有界チャネルへ `try_send` して別スレッドで出力するシンクを登録する |
+
+停止までの時間は 2 つの予算に分けて考える。
+
+- 接続処理に使う猶予: `shutdown_grace_period`（example は 8 秒）。accept 停止後、
+  処理中の要求や idle な keep-alive 接続の完了をこの時間まで待ち、超過した接続は
+  強制クローズする。
+- プロセス全体の停止予算: SIGTERM から 10 秒未満。猶予の超過後に、強制クローズ後の
+  診断通知待ち（最大 200 ms）と example の出力完了待ち（最大 500 ms）が続くため、
+  猶予との合計を 10 秒未満にする。この合計には、シグナル受信から drain 開始までの
+  時間と、強制クローズ（接続タスクの終了待ち）の時間は含まれない。example は合計
+  8.7 秒で、これらの処理に約 1.3 秒の余裕を残している。猶予を調整するときも、合計を
+  10 秒ぎりぎりにせず同様の余裕を確保する。
+
+合計が 10 秒以上だと、猶予を使い切った後の診断通知・出力待ちの最中に SIGKILL を
+受けうる（猶予内の接続の完了待ち自体が必ず中断されるわけではない）。drain 中の
+idle keep-alive 接続の扱い（`shutdown_grace_period` + ε 以内に必ず閉じる）は後述の
+「drain 中の idle keep-alive 接続の扱い」を参照。
+
+SIGTERM はコンテナのエントリポイント（PID 1）に届く。シェルが PID 1 のままだと子の
+サーバーへ転送されないことがあり、その場合は `shutdown` の Future が完了せず、10 秒後の
+SIGKILL で落ちる。Dockerfile では exec 形式でサーバーを直接起動する。
+
+```dockerfile
+CMD ["/app/server"]
+```
+
+起動スクリプトを挟む場合は、最後のコマンドを `exec` にしてサーバーを PID 1 へ置き換える
+（`exec` にできない場合はスクリプト側で SIGTERM を転送する）。
+
+```sh
+#!/bin/sh
+exec /app/server
+```
+
+実行可能な完全例と動作確認手順は `crates/core/examples/cloud_run.rs` の先頭コメントを
+正とする。
+
+Windows には SIGTERM がないため `ctrl_c` のみに縮退する。`0.0.0.0` での待ち受けは
+Cloud Run の前段プロキシの背後で動かす前提であり、手元で動かすと同一ネットワークの
+他の機器から到達できる点に注意する。
 
 ## `run()` との使い分けと後方互換
 
@@ -197,4 +249,5 @@ keep-alive 接続をどう扱うかは、次の 4 点を**公開契約**（後�
   [`streaming.md`](./streaming.md)
 - 設計判断の記録（`tokio::select!` を使わない理由・セマフォによる in-flight
   検知等）: [`docs/design/graceful-shutdown.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/graceful-shutdown.md)
-- 実行可能な完全例: `crates/core/examples/graceful_shutdown.rs`
+- 実行可能な完全例: `crates/core/examples/graceful_shutdown.rs`、
+  Cloud Run 向け `crates/core/examples/cloud_run.rs`
