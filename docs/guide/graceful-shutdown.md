@@ -105,27 +105,30 @@ $ bash <<'SH'
 cargo build --example cloud_run -p fandhe-backend-core || exit 1
 log=$(mktemp)
 PORT=8081 target/debug/examples/cloud_run 2>"$log" &
-pid=$!
-trap '[ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -f "$log"' EXIT
+trap 'kill -KILL %1 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -f "$log"' EXIT
 ok=
 for _ in $(seq 50); do
-  kill -0 "$pid" 2>/dev/null || break
+  [ -n "$(jobs -r %1 2>/dev/null)" ] || break
   body=$(curl -sf --max-time 1 http://127.0.0.1:8081/ 2>/dev/null) && case $body in *"cloud_run example"*) ok=1; break;; esac
   sleep 0.1
 done
 if [ -z "$ok" ]; then
-  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=
+  kill -KILL %1 2>/dev/null; wait %1 2>/dev/null
   echo "起動確認に失敗（子が停止、または応答が example のものではない）"; cat "$log"; exit 1
 fi
 ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
 sleep 1
-kill -TERM "$pid"
-for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$pid" 2>/dev/null && kill -KILL "$pid"
-wait "$pid"; code=$?
-pid=
-echo "終了コード=$code"
-if [ "$code" -eq 0 ] && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+t0=$(now)
+kill -TERM %1
+while [ -n "$(jobs -r %1 2>/dev/null)" ]; do
+  awk -v a="$t0" -v b="$(now)" 'BEGIN { exit !(b - a >= 10) }' && { kill -KILL %1 2>/dev/null; break; }
+  sleep 0.1
+done
+wait %1; code=$?
+el=$(now)
+echo "終了コード=$code 経過=$(awk -v a="$t0" -v b="$el" 'BEGIN { printf "%.2f", b - a }')秒"
+if [ "$code" -eq 0 ] && awk -v a="$t0" -v b="$el" 'BEGIN { exit !(b - a < 10) }' && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
 SH
 ```
 
@@ -136,12 +139,17 @@ SH
 - 起動確認は、子プロセスが生存し、かつ応答本文が example 自身のもの
   （`cloud_run example`）であることで判定する。固定ポート 8081 を別のサーバーが使って
   いると example は bind に失敗して終了するため、起動確認は通らない。
-- シグナルは自分で起動した子（`$pid`）にだけ送る。`wait` で回収するまで PID は解放
-  されないため、PID の使い回しで別プロセスへ送ることはない。ジョブ指定（`%?cloud_run`）
-  は使わない。
-- 10 秒の期限はウォッチドッグを別に起動せず、SIGTERM 後に子の生存を 0.1 秒刻みで最大
-  10 秒確認し、まだ生きていればその子へだけ SIGKILL する。ウォッチドッグを止める
-  競合は存在しない。
+- シグナルは PID 数値ではなくシェル自身のジョブ指定（`%1`、最初に起動した子）で送る。
+  bash は終了した子を `wait` より前に回収し PID を解放するため、`kill "$pid"` では
+  PID の再利用により別プロセスへ送りうる。ジョブ指定は bash のジョブ表を参照するので
+  別プロセスには届かない。子の生存判定は `jobs -r %1`（実行中のジョブだけを表示する）
+  で行う。`kill -0 %1` は子が終了済みでも成功を返すため生存判定に使わない。子は必ず
+  最初のバックグラウンドジョブとして起動する（`nc` 側のジョブはその後に起動する）。
+- 10 秒の期限は SIGTERM 送信直前に `perl` の `Time::HiRes`（ミリ秒精度の壁時計。
+  `perl` は macOS・主要 Linux に標準で入っている）で起点を取り、都度の差で判定する。
+  `sleep 0.1` の回数には依存しない。差が 10 秒に達しても生きていれば子へ SIGKILL する。
+  終了コード 0 でも、終了確認時点の経過が 10 秒未満でなければ失敗とし、停止予算の
+  超過を成功にしない。
 - スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）と `nc` 側の
   ジョブだけを片付け、ログファイルを削除する。
 
