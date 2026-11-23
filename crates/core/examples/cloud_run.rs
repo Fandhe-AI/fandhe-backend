@@ -42,7 +42,8 @@
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::mpsc::TrySendError;
+use std::time::{Duration, Instant};
 
 use fandhe_backend_core::Server;
 use fandhe_backend_core::diagnostics::{DiagnosticEvent, Diagnostics};
@@ -63,6 +64,9 @@ const DIAG_QUEUE_CAPACITY: usize = 64;
 /// 終了前に診断の出力完了を待つ上限。SIGKILL（SIGTERM の 10 秒後）に対し
 /// `SHUTDOWN_GRACE` + 診断通知待ち（最大 200 ms）+ この値が収まる長さにする。stderr が詰まっても超過しない。
 const FLUSH_WAIT: Duration = Duration::from_millis(500);
+
+/// 診断キューが満杯のときに flush の合図の送信を再試行する間隔。
+const FLUSH_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 /// 診断スレッドへ送るメッセージ。
 enum Msg {
@@ -106,12 +110,29 @@ impl NonBlockingDiagnostics {
 }
 
 /// 診断スレッドが先行する行を出し終えるのを `FLUSH_WAIT` を上限に待つ。
-/// キュー満杯・スレッド不在・stderr 詰まりのいずれでも上限で諦めて戻る。
+///
+/// 受理済みの診断がキューの最後の枠を埋めていても失わないよう、満杯の間は合図の送信を
+/// 再試行する。送信と完了待ちは同じ期限を共有するため、合計は `FLUSH_WAIT` を超えない。
+/// スレッド不在なら即座に、stderr 詰まりなら期限で諦めて戻る。
 fn flush_diagnostics(tx: &std::sync::mpsc::SyncSender<Msg>) {
+    let deadline = Instant::now() + FLUSH_WAIT;
     let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    if tx.try_send(Msg::Flush(ack_tx)).is_ok() {
-        let _ = ack_rx.recv_timeout(FLUSH_WAIT);
+    let mut flush = Msg::Flush(ack_tx);
+    loop {
+        match tx.try_send(flush) {
+            Ok(()) => break,
+            Err(TrySendError::Disconnected(_)) => return,
+            Err(TrySendError::Full(msg)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return;
+                }
+                flush = msg;
+                std::thread::sleep(FLUSH_RETRY_INTERVAL.min(remaining));
+            }
+        }
     }
+    let _ = ack_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
 }
 
 impl Diagnostics for NonBlockingDiagnostics {
