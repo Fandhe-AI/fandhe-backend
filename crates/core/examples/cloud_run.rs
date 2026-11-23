@@ -31,10 +31,12 @@
 //! $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 //! $ if [ -n "$ok" ]; then
 //! >   curl -v --max-time 1 http://127.0.0.1:8081/   # 200 応答
-//! >   SECONDS=0; kill -TERM "$pid"; wait "$pid"; code=$?
-//! >   echo "終了コード=$code 所要=${SECONDS}秒"      # 0 かつ 10 秒未満が成功
-//! >   [ "$code" -eq 0 ] && [ "$SECONDS" -lt 10 ] || echo "検証失敗（期限超過または異常終了）"
-//! > else kill "$pid"; echo "起動確認に失敗"; fi       # 起動確認失敗時は停止確認へ進まない
+//! >   kill -TERM "$pid"; end=$(($(date +%s) + 10))
+//! >   while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 0.1; done
+//! >   kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; code=$?   # Cloud Run と同じく 10 秒で SIGKILL して回収
+//! >   echo "終了コード=$code"   # 0 が成功（137 は 10 秒以内に止まらず SIGKILL された）
+//! >   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
+//! > else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi    # 起動確認失敗時は停止確認へ進まない
 //! $ PORT=abc target/debug/examples/cloud_run   # 起動失敗
 //! ```
 
