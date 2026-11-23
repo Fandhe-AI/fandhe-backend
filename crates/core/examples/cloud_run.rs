@@ -31,11 +31,12 @@
 //! $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 //! $ if [ -n "$ok" ]; then
 //! >   curl -v --max-time 1 http://127.0.0.1:8081/
+//! >   ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null 2>&1 &
+//! >   sleep 1
 //! >   kill -TERM "$pid"
-//! >   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
-//! >   watchdog=$!
+//! >   for _ in $(seq 100); do s=$(ps -o stat= -p "$pid"); case "$s" in ""|Z*) break;; esac; sleep 0.1; done
+//! >   kill -KILL "$pid" 2>/dev/null
 //! >   wait "$pid"; code=$?
-//! >   kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
 //! >   echo "終了コード=$code"
 //! >   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
 //! > else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi
@@ -47,6 +48,12 @@
 //! 相対タイマーを使う）。最後の `PORT=abc` は起動に失敗する。先頭の `$` / `>` は
 //! プロンプトなので除いて貼り付ける。対話 zsh は行末の `#` をコメントとして扱わない
 //! ため、手順内にコメントを書かない。
+//!
+//! SIGTERM の前に `nc` で未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の
+//! 強制クローズ経路（約 8 秒後、診断が stderr に出る）まで含めて 10 秒以内に終了する
+//! ことを確認する。期限の判定は親シェルが未回収の子プロセスを監視して行い、
+//! 回収（`wait`）の前にだけ SIGKILL を送るため、PID が再利用された別プロセスへは
+//! シグナルが届かない（終了済みでも回収までは PID が解放されない）。
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
