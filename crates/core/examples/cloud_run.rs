@@ -30,7 +30,7 @@
 //! log=$(mktemp)
 //! PORT=8081 target/debug/examples/cloud_run 2>"$log" &
 //! server_pid=$!
-//! trap 'kill -KILL %1 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -f "$log"' EXIT
+//! trap 'kill -KILL %1 2>/dev/null; exec 3>&-; rm -f "$log"' EXIT
 //! ok=
 //! for _ in $(seq 50); do
 //!   kill -0 "$server_pid" 2>/dev/null || break
@@ -41,17 +41,19 @@
 //!   kill -KILL %1 2>/dev/null; wait "$server_pid" 2>/dev/null
 //!   echo "起動確認に失敗（子が停止、または応答が example のものではない）"; cat "$log"; exit 1
 //! fi
-//! ( printf 'GET / HTTP/1.1\r\nHost: x\r\n'; sleep 15 ) | nc 127.0.0.1 8081 >/dev/null &
+//! exec 3<>/dev/tcp/127.0.0.1/8081 || { echo "保持用の接続に失敗"; exit 1; }
+//! printf 'GET / HTTP/1.1\r\nHost: x\r\n' >&3
 //! sleep 1
-//! now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.3f", clock_gettime(CLOCK_MONOTONIC)'; }
-//! t0=$(now)
+//! now() { t=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.3f", clock_gettime(CLOCK_MONOTONIC)' 2>/dev/null) && [ -n "$t" ] && printf '%s' "$t"; }
+//! t0=$(now) || { echo "単調時計を取得できない（perl の Time::HiRes が必要）"; exit 1; }
 //! kill -TERM %1
 //! while kill -0 "$server_pid" 2>/dev/null; do
-//!   awk -v a="$t0" -v b="$(now)" 'BEGIN { exit !(b - a >= 10) }' && { kill -KILL %1 2>/dev/null; break; }
+//!   tn=$(now) || { echo "単調時計を取得できない"; exit 1; }
+//!   awk -v a="$t0" -v b="$tn" 'BEGIN { exit !(b - a >= 10) }' && { kill -KILL %1 2>/dev/null; break; }
 //!   sleep 0.1
 //! done
 //! wait "$server_pid"; code=$?
-//! el=$(now)
+//! el=$(now) || { echo "単調時計を取得できない"; exit 1; }
 //! echo "終了コード=$code 経過=$(awk -v a="$t0" -v b="$el" 'BEGIN { printf "%.2f", b - a }')秒"
 //! if [ "$code" -eq 0 ] && awk -v a="$t0" -v b="$el" 'BEGIN { exit !(b - a < 10) }' && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
 //! SH
@@ -69,24 +71,29 @@
 //! - シグナルはシェル自身のジョブ指定（`%1`、最初に起動した子）で送る。bash は終了した子を
 //!   回収して PID を解放するため、`kill "$pid"` では PID の再利用で別プロセスへ送りうるが、
 //!   ジョブ指定は bash のジョブ表を参照するので別プロセスには届かない。子は必ず最初の
-//!   バックグラウンドジョブとして起動する（`nc` 側のジョブはその後に起動する）。
+//!   バックグラウンドジョブとして起動する。
 //! - 生存判定と終了コードの取得は、起動直後に保存した `server_pid=$!` を使う。`jobs` の出力は
 //!   コマンド置換内の非対話 bash（macOS の bash 3.2 を含む）で空になりうるため使わない。
 //!   生存判定は `kill -0 "$server_pid"`（bash は終了した子を回収するため、終了後は失敗する）、
 //!   終了コードは `wait "$server_pid"` で取る（非対話では `wait %1` が `no such job` で
 //!   127 になりうる）。
+//! - 時刻取得は毎回終了ステータスと出力を確認し、取得できなければ（`perl` や `Time::HiRes` が
+//!   無い等）SIGTERM 送信前なら送らず、以降なら即座に、異常終了する（空の時刻が 0 秒扱いになり
+//!   10 秒の打ち切りが働かないのを防ぐ）。
 //! - 10 秒の期限は SIGTERM 送信直前に `perl` の `Time::HiRes`（`clock_gettime(CLOCK_MONOTONIC)`、
 //!   ミリ秒精度の単調時計。時刻の補正で期限判定が狂わない。`perl` は macOS・主要 Linux に
 //!   標準で入っている）で起点を取り、都度の差で判定する。`sleep 0.1` の回数には依存しない。
 //!   差が 10 秒に達しても生きていれば子へ SIGKILL する。終了コード 0 でも、終了確認時点の
 //!   経過が 10 秒未満でなければ失敗とし、停止予算の超過を成功にしない。
-//! - スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）と `nc` 側の
-//!   ジョブだけを片付け、ログファイルを削除する。
+//! - 未完了リクエストの接続は `nc` やパイプラインを使わず、bash 自身の `/dev/tcp`（fd 3）で
+//!   保持する。保持用の別プロセスが存在しないため、サーバー異常停止時に残るプロセスはない。
+//!   スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）を `%1` で止め、
+//!   fd 3 を閉じ、ログファイルを削除する。
 //!
-//! SIGTERM の前に `nc` で未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の強制
+//! SIGTERM の前に未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の強制
 //! クローズ経路（約 8 秒後）まで含めて 10 秒以内に終了することを確認する。成功条件は終了
-//! コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（`nc` が無い・
-//! 接続できない場合は強制クローズ経路を通らず診断が出ないため失敗になる）。
+//! コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（接続できない場合は
+//! 手順を中止し、強制クローズ経路を通らず診断が出なければ失敗になる。`/dev/tcp` を持つ bash が必要）。
 //! 対話 zsh は行末の `#` をコメントとして扱わないため、手順内にコメントを書かない。
 
 use std::io::{self, Write};
