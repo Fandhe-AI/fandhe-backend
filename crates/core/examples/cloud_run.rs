@@ -30,15 +30,23 @@
 //! $ pid=$!
 //! $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 //! $ if [ -n "$ok" ]; then
-//! >   curl -v --max-time 1 http://127.0.0.1:8081/   # 200 応答
-//! >   kill -TERM "$pid"; end=$(($(date +%s) + 10))
-//! >   while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 0.1; done
-//! >   kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; code=$?   # Cloud Run と同じく 10 秒で SIGKILL して回収
-//! >   echo "終了コード=$code"   # 0 が成功（137 は 10 秒以内に止まらず SIGKILL された）
+//! >   curl -v --max-time 1 http://127.0.0.1:8081/
+//! >   kill -TERM "$pid"
+//! >   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+//! >   watchdog=$!
+//! >   wait "$pid"; code=$?
+//! >   kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
+//! >   echo "終了コード=$code"
 //! >   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
-//! > else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi    # 起動確認失敗時は停止確認へ進まない
-//! $ PORT=abc target/debug/examples/cloud_run   # 起動失敗
+//! > else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi
+//! $ PORT=abc target/debug/examples/cloud_run
 //! ```
+//!
+//! `curl -v` は 200 を返す。終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に
+//! 止まらず SIGKILL された場合（Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する
+//! 相対タイマーを使う）。最後の `PORT=abc` は起動に失敗する。先頭の `$` / `>` は
+//! プロンプトなので除いて貼り付ける。対話 zsh は行末の `#` をコメントとして扱わない
+//! ため、手順内にコメントを書かない。
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -144,7 +152,7 @@ fn listen_addr(port_env: Result<String, std::env::VarError>) -> io::Result<Socke
 
 /// 停止シグナルを待つ Future を返す。登録失敗は `io::Error` で返す。
 ///
-/// 登録は待ち受け開始（ログ出力）より前に済ませる。起動済みと見なした相手からの
+/// 登録は待ち受け開始（`bind`）より前に済ませる。起動済みと見なした相手からの
 /// SIGTERM が既定動作でプロセスを即死させる競合を避けるため。
 #[cfg(unix)]
 fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()>> {

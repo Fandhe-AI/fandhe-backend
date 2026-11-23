@@ -106,13 +106,20 @@ $ PORT=8081 target/debug/examples/cloud_run &
 $ pid=$!
 $ ok=; for _ in $(seq 50); do curl -sf --max-time 1 http://127.0.0.1:8081/ >/dev/null && { ok=1; break; }; sleep 0.1; done
 $ if [ -n "$ok" ]; then
->   kill -TERM "$pid"; end=$(($(date +%s) + 10))
->   while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 0.1; done
->   kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; code=$?   # Cloud Run と同じく 10 秒で SIGKILL して回収
->   echo "終了コード=$code"   # 0 が成功（137 は 10 秒以内に止まらず SIGKILL された）
+>   kill -TERM "$pid"
+>   ( sleep 10; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+>   watchdog=$!
+>   wait "$pid"; code=$?
+>   kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
+>   echo "終了コード=$code"
 >   [ "$code" -eq 0 ] || echo "検証失敗（期限超過または異常終了）"
-> else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi    # 起動確認失敗時は停止確認へ進まない
+> else kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "起動確認に失敗"; fi
 ```
+
+終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に止まらず SIGKILL された場合
+（Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する相対タイマーを使う）。先頭の
+`$` / `>` はプロンプトなので除いて貼り付ける。対話 zsh は行末の `#` をコメントとして
+扱わないため、手順内にコメントを書かない。
 
 Windows には SIGTERM がないため `ctrl_c` のみに縮退する。`0.0.0.0` での待ち受けは
 Cloud Run の前段プロキシの背後で動かす前提であり、手元で動かすと同一ネットワークの
