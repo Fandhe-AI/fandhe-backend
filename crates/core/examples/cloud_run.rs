@@ -23,78 +23,22 @@
 //! 背後で動かす前提である。手元で動かすと同じネットワークの他の機器から到達できるため、
 //! ローカル確認は `127.0.0.1` 経由の curl に留め、信頼できないネットワークでは動かさない。
 //!
-//! 動作確認手順:
+//! 動作確認手順（起動・応答・SIGTERM での正常終了・不正な `PORT` の拒否を確認する）:
 //! ```text
-//! $ bash <<'SH'
-//! cargo build --example cloud_run -p fandhe-backend-core || exit 1
-//! log=$(mktemp)
-//! PORT=8081 target/debug/examples/cloud_run 2>"$log" &
-//! server_pid=$!
-//! trap 'kill -KILL %1 2>/dev/null; exec 3>&-; rm -f "$log"' EXIT
-//! ok=
-//! for _ in $(seq 50); do
-//!   kill -0 "$server_pid" 2>/dev/null || break
-//!   body=$(curl -sf --max-time 1 http://127.0.0.1:8081/ 2>/dev/null) && case $body in *"cloud_run example"*) ok=1; break;; esac
-//!   sleep 0.1
-//! done
-//! if [ -z "$ok" ]; then
-//!   kill -KILL %1 2>/dev/null; wait "$server_pid" 2>/dev/null
-//!   echo "起動確認に失敗（子が停止、または応答が example のものではない）"; cat "$log"; exit 1
-//! fi
-//! exec 3<>/dev/tcp/127.0.0.1/8081 || { echo "保持用の接続に失敗"; exit 1; }
-//! printf 'GET / HTTP/1.1\r\nHost: x\r\n' >&3
-//! sleep 1
-//! now() { t=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.3f", clock_gettime(CLOCK_MONOTONIC)' 2>/dev/null) && [ -n "$t" ] && printf '%s' "$t"; }
-//! t0=$(now) || { echo "単調時計を取得できない（perl の Time::HiRes が必要）"; exit 1; }
-//! kill -TERM %1
-//! while kill -0 "$server_pid" 2>/dev/null; do
-//!   tn=$(now) || { echo "単調時計を取得できない"; exit 1; }
-//!   awk -v a="$t0" -v b="$tn" 'BEGIN { exit !(b - a >= 10) }' && { kill -KILL %1 2>/dev/null; break; }
-//!   sleep 0.1
-//! done
-//! wait "$server_pid"; code=$?
-//! el=$(now) || { echo "単調時計を取得できない"; exit 1; }
-//! echo "終了コード=$code 経過=$(awk -v a="$t0" -v b="$el" 'BEGIN { printf "%.2f", b - a }')秒"
-//! if [ "$code" -eq 0 ] && awk -v a="$t0" -v b="$el" 'BEGIN { exit !(b - a < 10) }' && grep -q '猶予期間' "$log"; then echo 検証成功; else echo 検証失敗; cat "$log"; exit 1; fi
-//! SH
-//! $ PORT=abc target/debug/examples/cloud_run
+//! $ cargo build --example cloud_run -p fandhe-backend-core
+//! $ PORT=8081 cargo run -q --example cloud_run -p fandhe-backend-core &
+//! $ pid=$!
+//! $ curl -i --retry 10 --retry-delay 1 --retry-connrefused --max-time 2 http://127.0.0.1:8081/
+//! $ kill -TERM "$pid"
+//! $ wait "$pid"; echo "終了コード=$?"
+//! $ PORT=abc cargo run -q --example cloud_run -p fandhe-backend-core
 //! ```
 //!
-//! 起動確認の curl は 200 を返す。最後の `PORT=abc` は起動に失敗する。
-//! 終了コードは 0 が成功で、137 は SIGTERM から 10 秒以内に止まらず SIGKILL された場合
-//! （Cloud Run と同じく SIGTERM の 10 秒後に SIGKILL する）。手順は 1 本のスクリプトで、
-//! `bash <<'SH'` から `SH` までを貼り付ける（先頭の `$` はプロンプトなので除く）。
-//!
-//! - 起動確認は、子プロセスが生存し、かつ応答本文が example 自身のもの
-//!   （`cloud_run example`）であることで判定する。固定ポート 8081 を別のサーバーが使って
-//!   いると example は bind に失敗して終了するため、起動確認は通らない。
-//! - シグナルはシェル自身のジョブ指定（`%1`、最初に起動した子）で送る。bash は終了した子を
-//!   回収して PID を解放するため、`kill "$pid"` では PID の再利用で別プロセスへ送りうるが、
-//!   ジョブ指定は bash のジョブ表を参照するので別プロセスには届かない。子は必ず最初の
-//!   バックグラウンドジョブとして起動する。
-//! - 生存判定と終了コードの取得は、起動直後に保存した `server_pid=$!` を使う。`jobs` の出力は
-//!   コマンド置換内の非対話 bash（macOS の bash 3.2 を含む）で空になりうるため使わない。
-//!   生存判定は `kill -0 "$server_pid"`（bash は終了した子を回収するため、終了後は失敗する）、
-//!   終了コードは `wait "$server_pid"` で取る（非対話では `wait %1` が `no such job` で
-//!   127 になりうる）。
-//! - 時刻取得は毎回終了ステータスと出力を確認し、取得できなければ（`perl` や `Time::HiRes` が
-//!   無い等）SIGTERM 送信前なら送らず、以降なら即座に、異常終了する（空の時刻が 0 秒扱いになり
-//!   10 秒の打ち切りが働かないのを防ぐ）。
-//! - 10 秒の期限は SIGTERM 送信直前に `perl` の `Time::HiRes`（`clock_gettime(CLOCK_MONOTONIC)`、
-//!   ミリ秒精度の単調時計。時刻の補正で期限判定が狂わない。`perl` は macOS・主要 Linux に
-//!   標準で入っている）で起点を取り、都度の差で判定する。`sleep 0.1` の回数には依存しない。
-//!   差が 10 秒に達しても生きていれば子へ SIGKILL する。終了コード 0 でも、終了確認時点の
-//!   経過が 10 秒未満でなければ失敗とし、停止予算の超過を成功にしない。
-//! - 未完了リクエストの接続は `nc` やパイプラインを使わず、bash 自身の `/dev/tcp`（fd 3）で
-//!   保持する。保持用の別プロセスが存在しないため、サーバー異常停止時に残るプロセスはない。
-//!   スクリプトを抜けるときは `trap` が、未回収の子（起動確認失敗時など）を `%1` で止め、
-//!   fd 3 を閉じ、ログファイルを削除する。
-//!
-//! SIGTERM の前に未完了のリクエスト（ヘッダ途中）の接続を保持し、猶予超過の強制
-//! クローズ経路（約 8 秒後）まで含めて 10 秒以内に終了することを確認する。成功条件は終了
-//! コード 0 かつ stderr のログに猶予超過の診断（「猶予期間」）が出ていること（接続できない場合は
-//! 手順を中止し、強制クローズ経路を通らず診断が出なければ失敗になる。`/dev/tcp` を持つ bash が必要）。
-//! 対話 zsh は行末の `#` をコメントとして扱わないため、手順内にコメントを書かない。
+//! curl は 200 と本文 `fandhe-backend: cloud_run example` を返し、`wait` はすぐに戻って
+//! 終了コード 0 を表示する。最後の `PORT=abc` は起動に失敗する。バイナリの起動に
+//! `cargo run` を使うのは、`CARGO_TARGET_DIR` 等で出力先が変わっても今回ビルドした
+//! ものを実行するため。猶予超過時の強制クローズは `crates/core/tests` の graceful
+//! shutdown のテストで検証しており、この手順の対象外とする。
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
