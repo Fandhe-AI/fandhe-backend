@@ -161,12 +161,13 @@ echo "==> pinned nightly: ${PINNED_NIGHTLY} / max-total-time: ${MAX_TOTAL_TIME}s
 # `-rss_limit_mb` でメモリも制限する（いずれも 1 target あたりの値で、並列化しても変えない）。
 # cargo-fuzz は実行 dir の独立 workspace 内でビルドするため target ごとにサブシェルで cd する。
 # 並列実行の出力が混ざらないよう、各 dir の stdout/stderr は dir ごとのログファイルに受け、
-# 全 dir の終了後に FUZZ_DIRS の順でまとめて出す（中断時も、そこまでのログを出す）。
+# 全 dir の終了後に FUZZ_DIRS の順でまとめて出す（中断時は、各 dir の cargo / libFuzzer を
+# プロセスグループごと止めて回収してから、そこまでのログを出す）。
 # --------------------------------------------------
 log_dir="$(mktemp -d "${TMPDIR:-/tmp}/fuzz-logs.XXXXXX")"
 # 実行継続の目印。中断時に消し、各 dir は次の target に進む前にこれを確かめる
-# （非対話 bash のバックグラウンドジョブは SIGINT を無視するため、親の中断後に
-# 残りの target を走らせ続けないようにする）。
+# （バックグラウンドのジョブは Ctrl-C の SIGINT を受けないため。実行中の target は
+# stop_jobs が止める。目印は、止める前に次の target へ進むのを防ぐ二重の備え）。
 run_marker="${log_dir}/running"
 : >"${run_marker}"
 pids=()
@@ -189,10 +190,41 @@ dump_logs() {
     done
 }
 
+# 各 dir のジョブは自分のプロセスグループ（pgid = ジョブの pid）で動かす（下の set -m）。
+# 中断時はグループごと TERM を送り、子孫（cargo・libFuzzer）まで止める。30 秒以内に
+# 終わらないグループには KILL を送る。最後に全ジョブを wait で回収してからログを出す。
+stop_jobs() {
+    local pid waited alive
+    for pid in "${pids[@]+"${pids[@]}"}"; do
+        kill -TERM -- "-${pid}" 2>/dev/null || true
+    done
+    waited=0
+    while [ "${waited}" -lt 30 ]; do
+        alive=0
+        for pid in "${pids[@]+"${pids[@]}"}"; do
+            if kill -0 -- "-${pid}" 2>/dev/null; then
+                alive=1
+            fi
+        done
+        if [ "${alive}" -eq 0 ]; then
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    for pid in "${pids[@]+"${pids[@]}"}"; do
+        kill -KILL -- "-${pid}" 2>/dev/null || true
+    done
+    for pid in "${pids[@]+"${pids[@]}"}"; do
+        wait "${pid}" 2>/dev/null || true
+    done
+}
+
 on_signal() {
     trap - INT TERM
     rm -f -- "${run_marker}"
-    echo "エラー: fuzz.sh が中断されました（実行中の target の終了後、各 dir は残りの target を実行しません）" >&2
+    echo "エラー: fuzz.sh が中断されました。各 dir の実行中の cargo / libFuzzer を止めます" >&2
+    stop_jobs
     dump_logs
     exit "$1"
 }
@@ -229,25 +261,32 @@ run_dir() {
     return "${status}"
 }
 
+# ジョブ制御を有効にして起動し、各 dir のジョブを別のプロセスグループに置く（stop_jobs が
+# グループごと止めるため）。起動し終えたら戻す（グループは起動時に決まり、戻しても変わらない）。
+# 標準入力は /dev/null にする（ジョブ制御下のバックグラウンドジョブは端末を読むと止まるため）。
+set -m
 for i in "${!FUZZ_DIRS[@]}"; do
     echo "==> (${FUZZ_DIRS[$i]}) をバックグラウンドで開始します（ログは全 dir の終了後に表示）"
-    run_dir "${FUZZ_DIRS[$i]}" >"${log_dir}/${i}.log" 2>&1 &
+    run_dir "${FUZZ_DIRS[$i]}" </dev/null >"${log_dir}/${i}.log" 2>&1 &
     pid="$!"
     # 起動失敗の検出: $! が数値で、直前の dir と異なる（新しいジョブ）こと。
     case "${pid}" in
         '' | *[!0-9]*)
             echo "エラー: (${FUZZ_DIRS[$i]}) の起動に失敗しました" >&2
+            stop_jobs
             exit 1
             ;;
     esac
     for existing in "${pids[@]+"${pids[@]}"}"; do
         if [ "${existing}" = "${pid}" ]; then
             echo "エラー: (${FUZZ_DIRS[$i]}) の起動に失敗しました" >&2
+            stop_jobs
             exit 1
         fi
     done
     pids+=("${pid}")
 done
+set +m
 
 overall_status=0
 ok_dirs=0
