@@ -72,6 +72,13 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
 - **smoke**: `ci.yml` の `fuzz-smoke` ジョブが PR/push のたびに各 target を
   `-max_total_time=60`（秒）で実行し、パーサへの回帰（パニック・メモリ不正の再混入）を
   短時間で検知する。`ci-complete` の判定対象に含める
+- **実行方式**（smoke・本実行で共通）: `scripts/fuzz.sh` は `FUZZ_DIRS` の dir どうしを
+  バックグラウンドで並列に、dir の中の target は順に実行する（dir は独立 workspace で
+  target dir も別のため、ビルドが衝突しない）。`-max_total_time`・`-rss_limit_mb=2048` は
+  1 target あたりの値で、並列化しても変えない（同時に動く libFuzzer は dir の数まで）。
+  失敗の集約は fail-closed で、どれか 1 つの dir でも非 0・中断・起動失敗なら非 0 で終了する
+  （全 dir の `wait` の終了コードを確かめる）。出力が混ざらないよう、各 dir の出力は dir ごとの
+  ログファイルに受け、全 dir の終了後に `FUZZ_DIRS` の順でまとめて表示する
 - **本実行**: 長時間（分〜時間オーダー）のスクリーニングによる未知の欠陥検出は #88
   （TASK-15.3-2）のスコープ。`bash scripts/fuzz.sh --max-total-time <長い秒数>` で
   ローカル/専用ジョブから実行する想定
@@ -141,8 +148,8 @@ REQ-16 受入基準 6（NFR-11）への対応として、`fandhe-backend-plugin-
 を独立 fuzz crate `crates/plugin-jwt/fuzz` に配置した（置き場所の判断は
 `docs/design/jwt-verify-plugin.md` 2.8 節）。`crates/http/fuzz` と同形（空 `[workspace]`、
 `publish = false`、ルート `Cargo.toml` の `exclude`）で、`scripts/fuzz.sh` は
-`FUZZ_DIRS` の全 dir を順に実行する。target 名は dir をまたいで重複させない（重複は
-エラー終了）。fuzz 専用の公開 API・feature は足さず、公開 API のみを呼ぶ。
+`FUZZ_DIRS` の全 dir を実行する（実行方式は「smoke（CI 常設）と本実行（#88）の 2 段構え」節）。
+target 名は dir をまたいで重複させない（重複はエラー終了）。fuzz 専用の公開 API・feature は足さず、公開 API のみを呼ぶ。
 
 | target | 対象 API | 検証範囲 |
 |--------|---------|---------|
