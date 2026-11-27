@@ -171,8 +171,67 @@ log_dir="$(mktemp -d "${TMPDIR:-/tmp}/fuzz-logs.XXXXXX")"
 run_marker="${log_dir}/running"
 : >"${run_marker}"
 pids=()
+# 全ジョブを wait で回収し終えたら 1。以後 stop_jobs は何もしない（回収済みの pid が
+# 別のプロセスに再利用されていても、そこへ信号を送らない）。
+jobs_reaped=0
 
+# 各 dir のジョブは自分のプロセスグループ（pgid = ジョブの pid）で動かす（下の set -m）。
+# 止めるときはグループごと TERM を送り、子孫（cargo・libFuzzer）まで止める。グループへ
+# 送れなければジョブ本体へ送る。30 秒以内に終わらないものには KILL を送り、最後に全ジョブを
+# wait で回収する。対象は pids と、起動直後でまだ pids に入っていないジョブ（jobs -p）。
+# 数値でないもの・1 以下は対象にしない（kill -- -0 / -1 を送らない）。
+stop_jobs() {
+    local pid waited alive job_list
+    local targets=()
+    if [ "${jobs_reaped}" -eq 1 ]; then
+        return 0
+    fi
+    job_list="$(jobs -p 2>/dev/null || true)"
+    while IFS= read -r pid; do
+        case "${pid}" in
+            '' | *[!0-9]*) continue ;;
+        esac
+        if [ "${pid}" -gt 1 ]; then
+            targets+=("${pid}")
+        fi
+    done <<EOF_PIDS
+$(printf '%s\n' "${pids[@]+"${pids[@]}"}")
+${job_list}
+EOF_PIDS
+    for pid in "${targets[@]+"${targets[@]}"}"; do
+        kill -TERM -- "-${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
+    done
+    waited=0
+    while [ "${waited}" -lt 30 ]; do
+        alive=0
+        for pid in "${targets[@]+"${targets[@]}"}"; do
+            if kill -0 -- "-${pid}" 2>/dev/null || kill -0 "${pid}" 2>/dev/null; then
+                alive=1
+            fi
+        done
+        if [ "${alive}" -eq 0 ]; then
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    for pid in "${targets[@]+"${targets[@]}"}"; do
+        if kill -0 -- "-${pid}" 2>/dev/null; then
+            kill -KILL -- "-${pid}" 2>/dev/null || true
+        fi
+        if kill -0 "${pid}" 2>/dev/null; then
+            kill -KILL "${pid}" 2>/dev/null || true
+        fi
+    done
+    for pid in "${targets[@]+"${targets[@]}"}"; do
+        wait "${pid}" 2>/dev/null || true
+    done
+    jobs_reaped=1
+}
+
+# 想定外の終了（set -e など）でもジョブを残さない。ジョブを止めてからログ dir を消す。
 cleanup() {
+    stop_jobs
     rm -rf -- "${log_dir}"
 }
 trap cleanup EXIT
@@ -190,38 +249,9 @@ dump_logs() {
     done
 }
 
-# 各 dir のジョブは自分のプロセスグループ（pgid = ジョブの pid）で動かす（下の set -m）。
-# 中断時はグループごと TERM を送り、子孫（cargo・libFuzzer）まで止める。30 秒以内に
-# 終わらないグループには KILL を送る。最後に全ジョブを wait で回収してからログを出す。
-stop_jobs() {
-    local pid waited alive
-    for pid in "${pids[@]+"${pids[@]}"}"; do
-        kill -TERM -- "-${pid}" 2>/dev/null || true
-    done
-    waited=0
-    while [ "${waited}" -lt 30 ]; do
-        alive=0
-        for pid in "${pids[@]+"${pids[@]}"}"; do
-            if kill -0 -- "-${pid}" 2>/dev/null; then
-                alive=1
-            fi
-        done
-        if [ "${alive}" -eq 0 ]; then
-            break
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
-    for pid in "${pids[@]+"${pids[@]}"}"; do
-        kill -KILL -- "-${pid}" 2>/dev/null || true
-    done
-    for pid in "${pids[@]+"${pids[@]}"}"; do
-        wait "${pid}" 2>/dev/null || true
-    done
-}
-
 on_signal() {
-    trap - INT TERM
+    # 止めている間に 2 回目の信号が来ても中断しない（止める・回収・ログ表示を終えてから終了する）。
+    trap '' INT TERM
     rm -f -- "${run_marker}"
     echo "エラー: fuzz.sh が中断されました。各 dir の実行中の cargo / libFuzzer を止めます" >&2
     stop_jobs
@@ -269,7 +299,7 @@ for i in "${!FUZZ_DIRS[@]}"; do
     echo "==> (${FUZZ_DIRS[$i]}) をバックグラウンドで開始します（ログは全 dir の終了後に表示）"
     run_dir "${FUZZ_DIRS[$i]}" </dev/null >"${log_dir}/${i}.log" 2>&1 &
     pid="$!"
-    # 起動失敗の検出: $! が数値で、直前の dir と異なる（新しいジョブ）こと。
+    # 起動失敗の検出: $! が 1 より大きい数値で、直前の dir と異なる（新しいジョブ）こと。
     case "${pid}" in
         '' | *[!0-9]*)
             echo "エラー: (${FUZZ_DIRS[$i]}) の起動に失敗しました" >&2
@@ -277,6 +307,11 @@ for i in "${!FUZZ_DIRS[@]}"; do
             exit 1
             ;;
     esac
+    if [ "${pid}" -le 1 ]; then
+        echo "エラー: (${FUZZ_DIRS[$i]}) の起動に失敗しました" >&2
+        stop_jobs
+        exit 1
+    fi
     for existing in "${pids[@]+"${pids[@]}"}"; do
         if [ "${existing}" = "${pid}" ]; then
             echo "エラー: (${FUZZ_DIRS[$i]}) の起動に失敗しました" >&2
@@ -301,6 +336,7 @@ for i in "${!pids[@]}"; do
         overall_status=1
     fi
 done
+jobs_reaped=1
 
 dump_logs
 
