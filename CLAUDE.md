@@ -1185,6 +1185,10 @@ fandhe-backend/
 │   │   │                                # PR の HEAD に required 外の skipped check-run が残り、
 │   │   │                                # implement-issue-tree の自動マージ前ゲートを止めるため分離。
 │   │   │                                # 方針は .claude/rules/ci.md「キャッシュ方針」）
+│   │   ├── main-red-notify.yml         # main の CI が赤（success 以外）になったら Issue で知らせる
+│   │   │                                # （Fandhe-AI/actions の main-red-issue を `@latest` で呼ぶ。
+│   │   │                                # CI の完了後に `workflow_run` で起動し、緑に戻ったら close。
+│   │   │                                # cache-prune.yml と同じ理由で ci.yml から分離）
 │   │   └── ai-review.yml               # Fandhe-AI/actions の ai-review reusable workflow
 │   │                                    # （provider: codex）を `@latest` で呼び出す薄い
 │   │                                    # wrapper（旧 codex-review.yml、#528/#529 で移行）。

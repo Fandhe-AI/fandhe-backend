@@ -130,8 +130,12 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 
 1. 新しいワークフローを増やさず、既存 `ci.yml` へジョブを追加する（トリガーが同じなら統合）
     （例外: PR で常に skipped になる main 専用の保守ジョブは、PR の HEAD に required 外の check-run を
-    残さないよう `workflow_run` 等の別ワークフローへ置く。先行事例は `cache-prune.yml`。同ファイルは
-    `ci.yml` の `name: CI` に名前で結合しているため、`ci.yml` の `name:` を変えるときは同時に直す）
+    残さないよう `workflow_run` 等の別ワークフローへ置く。先行事例は `cache-prune.yml` と
+    `main-red-notify.yml`（main の CI が success 以外で終わったら `Fandhe-AI/actions/main-red-issue` で
+    Issue を起票し、緑に戻ったら close する。Issue の操作のため job に `issues: write`・`actions: read`・
+    `contents: read` を付ける）。両ファイルは `ci.yml` の `name: CI` に名前で結合しているため、`ci.yml` の
+    `name:` を変えるときは同時に直す。`main-red-notify.yml` は `ci.yml` の workflow ID も固定値で持つため、
+    `ci.yml` を作り直して ID が変わったときも書き換える）
 2. `ci-complete` の `needs` と判定へ追加し、ruleset の required check へ追加する（ユーザー判断事項）
 3. `runs-on` は `ubuntu-latest`（上記 runner 方針）、`timeout-minutes` を設定、`permissions` は最小
 4. 不要な `needs` を作らない（直列化すると wall-clock が伸びる。集約は `ci-complete` のみ）
