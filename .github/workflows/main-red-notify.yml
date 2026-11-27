@@ -1,0 +1,51 @@
+name: main-red-notify
+
+# main の CI（ci.yml）が赤（success 以外）になったら Issue で知らせ、緑に戻ったら close する
+# （Fandhe-AI/actions の main-red-issue。判定は起動元の run ではなく、CI の main への push の
+# 最新の run で行う。新しい push に置き換えられた run の結果は通知しない）。
+# success 以外は failure・cancelled・timed_out・skipped なども起票する（入力で抑止できない）。
+# CI の push の run は集約ジョブ `ci-complete` が `always()` で必ず動くため、run 全体が
+# skipped になることはない。
+#
+# ci.yml のジョブではなく workflow_run の別 workflow にしている理由は cache-prune.yml と同じ:
+# workflow_run は既定ブランチの workflow 定義だけが起動し、check-run も既定ブランチの commit に
+# 付くため、PR の HEAD に required 外の check-run を残さない。品質ゲートではないため
+# required check には含めない（.claude/rules/ci.md「ジョブ・ワークフロー追加チェックリスト」）。
+#
+# 監視する workflow は ID（314678776 = ci.yml の `CI`）で固定する。`if` と `workflow-id` の
+# 両方に同じ値を書く（起動元の ID を渡すと同じ名前の別 workflow も通るため）。ci.yml を
+# 作り直して ID が変わったら両方を書き換え、ci.yml の `name:` を変えたら `workflows:` と
+# `workflow-name` も同時に直す（名前で購読しているため、直さないと黙って起動しなくなる）。
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# concurrency は付けない（待機枠の置き換えで新しい run の完了通知が取り消され、取りこぼすため）
+
+jobs:
+  notify:
+    # main への push で起動した CI に限る（PR・schedule・workflow_dispatch・同名 head ブランチの
+    # fork PR では動かさない）
+    if: >-
+      github.event.workflow_run.workflow_id == 314678776 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Issue の起票・更新・close に必要な最小権限（contents: read はブランチの ref の読み取りに要る）。
+    # checkout はせず、PR のコードはこの権限で動かない。
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: Fandhe-AI/actions/main-red-issue@latest
+        with:
+          workflow-id: '314678776'
+          workflow-name: CI

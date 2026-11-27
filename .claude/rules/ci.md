@@ -116,10 +116,13 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 ## 発火条件の方針
 
 - `pull_request`（`branches: [main]`）と `push`（`branches: [main]`）のみ。feature ブランチへの
-  `push` トリガーは付けない（PR と二重実行になる）
+  `push` トリガーは付けない（PR と二重実行になる）。例外: main 専用の保守・通知の workflow
+  （`cache-prune.yml`・`main-red-notify.yml`）は `workflow_run`（CI の `completed`、`branches: [main]`）で起動する
 - `concurrency` は `group: <workflow>-${{ github.ref }}` +
   `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（PR のみ打ち切り。main・
-  schedule・tag・release 系は打ち切らない）。リリース・pages・bench 系は `cancel-in-progress: false`
+  schedule・tag・release 系は打ち切らない）。リリース・pages・bench 系は `cancel-in-progress: false`。
+  例外: `main-red-notify.yml` は concurrency を付けない（待機枠の置き換えで新しい run の完了通知が
+  取り消され、取りこぼすため。`cancel-in-progress: false` でも付けない）
 - draft PR の扱い: 現状は draft でも実行する（required check の skipped 化は上記の通り
   マージ不能リスクがあるため、導入する場合はユーザー判断）
 - schedule は軽量に保つ（上記「運用ルール」）。頻度: ci.yml 日次 / update-external.yml 日次 /
@@ -130,8 +133,12 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 
 1. 新しいワークフローを増やさず、既存 `ci.yml` へジョブを追加する（トリガーが同じなら統合）
     （例外: PR で常に skipped になる main 専用の保守ジョブは、PR の HEAD に required 外の check-run を
-    残さないよう `workflow_run` 等の別ワークフローへ置く。先行事例は `cache-prune.yml`。同ファイルは
-    `ci.yml` の `name: CI` に名前で結合しているため、`ci.yml` の `name:` を変えるときは同時に直す）
+    残さないよう `workflow_run` 等の別ワークフローへ置く。先行事例は `cache-prune.yml` と
+    `main-red-notify.yml`（main の CI が success 以外で終わったら `Fandhe-AI/actions/main-red-issue` で
+    Issue を起票し、緑に戻ったら close する。job の権限は、Issue の操作に `issues: write`・run の一覧に
+    `actions: read`・ブランチの ref の読み取りに `contents: read`）。両ファイルは `ci.yml` の
+    `name: CI` に名前で結合しているため、`ci.yml` の `name:` を変えるときは同時に直す。`main-red-notify.yml` は `ci.yml` の workflow ID も固定値で持つため、
+    `ci.yml` を作り直して ID が変わったときも書き換える）
 2. `ci-complete` の `needs` と判定へ追加し、ruleset の required check へ追加する（ユーザー判断事項）
 3. `runs-on` は `ubuntu-latest`（上記 runner 方針）、`timeout-minutes` を設定、`permissions` は最小
 4. 不要な `needs` を作らない（直列化すると wall-clock が伸びる。集約は `ci-complete` のみ）
