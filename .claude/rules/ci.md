@@ -119,8 +119,20 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   `push` トリガーは付けない（PR と二重実行になる）。例外: main 専用の保守・通知の workflow
   （`cache-prune.yml`・`main-red-notify.yml`）は `workflow_run`（CI の `completed`、`branches: [main]`）で起動する
 - `concurrency` は `group: <workflow>-${{ github.ref }}` +
-  `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（PR のみ打ち切り。main・
+  `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（PR のみ打ち切り。
   schedule・tag・release 系は打ち切らない）。リリース・pages・bench 系は `cancel-in-progress: false`。
+  例外: 検証だけの `ci.yml` は main への push でも古い run を打ち切る。group は
+  `ci-${{ github.workflow }}-` に、PR は `pr-<番号>`・push は ref・schedule と `workflow_dispatch` は
+  `run-<run_id>`（run ごとに別 group で、push とも互いにも打ち切らない。dep-audit の Issue 起票を
+  止めない）を続け、`cancel-in-progress` は PR と main への push のときだけ true。打ち切られた main の
+  run は検証を終えず、打ち切りの時点で終わっていないジョブはキャッシュを保存しないが、置き換えた
+  新しい run が先端を検証し、保存する。`main-red-notify.yml`
+  は置き換えられた run を通知しない（ただし、打ち切られた run の完了の時点で新しい run がまだ一覧に
+  出ていないと「検証されないまま終わった」で起票することがあり、新しい run の success で close する）。
+  PR は最新の main への追従を必須にしていない（ruleset の `strict_required_status_checks_policy`
+  が false）ため、続けてマージしたときに打ち切られた途中のコミットの組み合わせは検証されない。
+  先端の run が赤なら、原因のマージは先端までの差分から切り分ける。`ci-complete` の fail-closed の
+  判定（`always()` で動き、success 以外は未完遂）と PR の required check は変えていない。
   例外: `main-red-notify.yml` は concurrency を付けない（待機枠の置き換えで新しい run の完了通知が
   取り消され、取りこぼすため。`cancel-in-progress: false` でも付けない）
 - draft PR の扱い: 現状は draft でも実行する（required check の skipped 化は上記の通り
