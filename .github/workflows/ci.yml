@@ -90,10 +90,13 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # PR の古い実行だけを打ち切る。main への push / schedule は検証結果を残すため cancel しない
-  # （.claude/rules/ci.md「発火条件の方針」）。
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR は PR 番号、main への push は ref ごとの group にし、新しい run が同じ group の古い run を
+  # 打ち切る（main も先端の検証だけを残せば足りる。.claude/rules/ci.md「発火条件の方針」）。
+  # schedule・workflow_dispatch は run ごとの別 group にして、push とも互いにも打ち切らない
+  # （dep-audit の Issue 起票を止めない）。打ち切られた main の run は main-red-notify.yml が
+  # 通知せず、置き換えた新しい run の結果で判定する。
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   # --------------------------------------------------
