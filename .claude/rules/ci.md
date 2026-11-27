@@ -5,8 +5,8 @@ paths:
   - ".github/actionlint.yaml"
 description: >
   GitHub Actions を編集する際の規約。runner 方針（public は GitHub ホステッド）・必須チェック名と
-  集約ジョブ ci-complete・発火条件・ジョブ追加チェックリスト・計測方法・キャッシュ方針（上限 10 GB・
-  Org 予算 $0・main のみ保存・キー設計・サイズ）を規定する。
+  集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・発火条件・ジョブ追加チェックリスト・
+  計測方法・キャッシュ方針（上限 10 GB・Org 予算 $0・main のみ保存・キー設計・サイズ）を規定する。
 ---
 
 # CI 実行環境規約
@@ -113,10 +113,59 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   場合はステップレベルの `if` を使い、ジョブ自体は常に実行して success を返す
 - `standalone-crates-io.yml` は required ではないため workflow 単位の `paths` を許容する
 
+## 変更検知による step の省略
+
+PR の変更がすべて「そのジョブの検査が一切読まないパス」のとき、`ci.yml` の所要時間の長いジョブは
+重い step を省く（組織の CI 方針 Fandhe-AI/actions#227。仕様は Fandhe-AI/actions の
+`changed-paths/README.md`）。
+
+- 形: checkout を `fetch-depth: 2` にし、直後（PR のコードを実行する前）に `Detect changed paths`
+  （`id: paths`、`Fandhe-AI/actions/changed-paths@latest`）を置き、省く step に
+  `if: steps.paths.outputs.run != 'false'` を付ける（`== 'true'` は出力が欠けたときに飛ばすので禁止）。
+  ジョブレベルの `if`・`needs` での skip・workflow の `paths` は使わない（上記「必須チェックと集約ジョブ」）。
+  ジョブは常に success で終わるので、必須チェックの名前・集合と `ci-complete` の判定は変わらない
+- `run=false` になるのは `pull_request` で、変更がすべて skip-globs に一致したときだけ。main への push・
+  schedule・`workflow_dispatch`、`.github/**`・`.gitmodules`・`.gitattributes`・`.gitignore` の変更、
+  symlink の変更、判定できない場合は常に `run=true`（全体を検査する）
+- skip-globs（5 ジョブで同一）: `.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md`。
+  always-run-globs: `.claude/hooks/**`・`.claude/settings*.json`。根拠: 対象ジョブの検査（Rust のソース・
+  テスト・`include_str!`/`include_bytes!`・`build.rs`・`Cargo.toml`、`scripts/fuzz.sh`・`coverage.sh`・
+  `pay-for-what-you-use-check.sh`・`ci-cache-slim-target.sh`、`.github/actions/`）はこれらのパスを読まない
+  （`git grep` で確認）。ビルドキャッシュのキーも `!.agents/**`・`!.claude/**` で除いている。
+  `docs/**` は入れない（docs だけの PR が少なく効果が小さい。入れるなら対象ジョブが `docs/` を読まないことを
+  確かめ、submodule の `docs/spec` も覆う）。対象ジョブの検査がこれらのパスを読むようにしたら、同じ PR で
+  skip-globs から外す
+- 省くジョブと step:
+
+  | ジョブ | 省く step | 省かない step |
+  | --- | --- | --- |
+  | `clippy`（3 OS） | キャッシュの復元・2 つの clippy・Slim | checkout・判定・toolchain の導入 |
+  | `test`（3 OS） | キャッシュの復元・nextest・doc test・Slim | checkout・判定・toolchain・`cargo-nextest` の導入 |
+  | `pay-for-what-you-use` | キャッシュの復元・`pay-for-what-you-use-check.sh`・Slim | checkout・判定・toolchain・`cargo-geiger` の導入 |
+  | `fuzz-smoke` | キャッシュの復元・`fuzz.sh`・Slim | checkout・判定・toolchain・pinned nightly・`cargo-fuzz` の導入 |
+  | `coverage` | キャッシュの復元・`coverage.sh`・Slim | checkout・判定・toolchain・`cargo-llvm-cov`・`cargo-nextest` の導入 |
+
+  キャッシュの保存（`Save ... (main only)`）は main への push だけで動き、そのとき判定は常に `run=true`
+- 省かないジョブ: `dep-audit`・`microbench`（依存の監査 `cargo audit`/`cargo deny` を含む）、
+  `unsafe-triage`（unsafe のラチェット・fail-closed の検査と、`AGENTS.md`・`ci.yml` などを読む
+  セルフテスト群）、`actionlint`（workflow の検査）、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
+  `webrtc-e2e`、`docs-site-build`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。
+  ツールの導入の step は省かない（「ホステッド前提への読み替え」）。迷ったら省かない
+- 制約: ruleset は最新の main への追従（`strict_required_status_checks_policy`）を必須にしておらず、
+  merge queue も使っていない。そのため、PR の後に main が進んでも（skip 対象のパスを読む検査が main に
+  入っても）、その PR の以前の skip の結果が必須チェックを満たし続ける。main への push の全体実行と
+  `main-red-notify.yml` の Issue で検出する前提とする（strict か merge queue の導入はユーザー判断）
+- 新しく省く対象を足すときは、所要時間の長いジョブ（目安 1 分超）に限り、skip-globs は全ジョブで
+  そろえ、PR 本文に `git grep` の確認と前後の所要時間を書く
+
 ## 発火条件の方針
 
 - `pull_request`（`branches: [main]`）と `push`（`branches: [main]`）のみ。feature ブランチへの
-  `push` トリガーは付けない（PR と二重実行になる）。例外: main 専用の保守・通知の workflow
+  `push` トリガーは付けない（PR と二重実行になる）。`pull_request` の `branches: [main]` は外さない
+  （changed-paths の skip の check-run は head の commit に付くため、他のブランチへ向けた PR の skip の
+  結果が main 向けの必須チェックを満たしてしまう）。向き先を main へ付け替えた PR は `edited` のため
+  CI が起動しない（`edited` は `types` に足さない）。付け替えた後は push するか、close/reopen して起動する。
+  例外: main 専用の保守・通知の workflow
   （`cache-prune.yml`・`main-red-notify.yml`）は `workflow_run`（CI の `completed`、`branches: [main]`）で起動する
 - `concurrency` は `group: <workflow>-${{ github.ref }}` +
   `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（PR のみ打ち切り。
@@ -154,7 +203,9 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 2. `ci-complete` の `needs` と判定へ追加し、ruleset の required check へ追加する（ユーザー判断事項）
 3. `runs-on` は `ubuntu-latest`（上記 runner 方針）、`timeout-minutes` を設定、`permissions` は最小
 4. 不要な `needs` を作らない（直列化すると wall-clock が伸びる。集約は `ci-complete` のみ）
-5. checkout は既定の `fetch-depth: 1`、submodule は必要なジョブだけ取得する
+5. checkout は既定の `fetch-depth: 1`、submodule は必要なジョブだけ取得する（例外: changed-paths で
+    step を省くジョブは `fetch-depth: 2`、履歴を要する `unsafe-triage` は `fetch-depth: 0`。
+    「変更検知による step の省略」）
 6. ビルドを伴うなら「キャッシュ方針」の 3 ステップ（`Cache cargo registry and target`
     = `actions/cache/restore`、`Slim cargo target for cache`、`Save ... (main only)` =
     `actions/cache/save`）を既存ジョブからコピーして付ける。
@@ -256,6 +307,7 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
   ワークスペース自身の成果物（lib・テスト・example・bin・incremental・`doc/`）を除き、第三者依存
   だけを残す。actions/checkout が mtime をチェックアウト時刻にするため、ワークスペースのクレートは
   復元しても毎回再ビルドされ、保存しても再利用されない。PR でも実行して 3 OS で退行を検知する
+  （changed-paths で重い step を省く PR では省く。スクリプト自体の変更は skip 対象外なので必ず実行される）
 - main への push で起動した CI の完了後に、`cache-prune.yml`（`workflow_run`。
   `scripts/ci-cache-prune-generations.sh`、`actions: write`）が main スコープの同じ `<family>-<OS>` で
   最大版・最新の 1 件だけを残し、旧世代を即時削除する（品質ゲートではないため required check には

@@ -53,8 +53,18 @@ name: CI
 # status check として参照）はいずれも無変更（詳細は `ci-complete` ジョブ直前の
 # コメント参照）。Windows ランナーでの `cargo fmt --check` 偽陽性 FAIL を防ぐため
 # `.gitattributes`（`* text=auto eol=lf`）を新設し、改行を LF に正規化した。
+# PR の変更が検査の読まないパス（`.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・
+# `AGENTS.md`）だけのとき、所要時間の長い clippy / test / pay-for-what-you-use / fuzz-smoke /
+# coverage の重い step を `Fandhe-AI/actions/changed-paths` の判定で省く（step レベルの `if`。
+# ジョブは常に実行して success を返すため、必須チェックの名前・集合と `ci-complete` の判定は
+# 変わらない）。main への push は常に全体を検査する。省く・省かないの一覧と根拠は
+# .claude/rules/ci.md「変更検知による step の省略」。
 on:
   pull_request:
+    # main だけに絞る（changed-paths の skip の check-run は head の commit に付くため、
+    # 他のブランチへ向けた PR の skip の結果が main 向けの必須チェックを満たさないように）。
+    # `edited`（向き先の付け替え）は types に足さない。main へ付け替えた PR は push か
+    # close/reopen で CI を起動する（.claude/rules/ci.md「発火条件の方針」）。
     branches: [main]
   push:
     branches: [main]
@@ -164,6 +174,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          # 次の changed-paths がテストマージコミットの両親を読むため depth 2 にする
+          # （depth 1 では判定できず常に全体実行になる）。
+          fetch-depth: 2
+
+      # PR の変更がすべて「本ジョブの検査が読まないパス」なら、キャッシュの復元と
+      # 重い step を省く（.claude/rules/ci.md「変更検知による step の省略」）。
+      # ジョブ自体は常に実行して success で終わるので、必須チェックは必ず報告される。
+      # main への push・schedule・workflow_dispatch と、判定できない場合は常に run=true。
+      # 省く側の判定は `!= 'false'`（出力が欠けたときに飛ばさない）。PR のコードを実行する
+      # 前（checkout の直後）に置く（上流 changed-paths/README.md「信頼境界」）。
+      # glob は 5 ジョブ（clippy / test / pay-for-what-you-use / fuzz-smoke / coverage）で同一。
+      - name: Detect changed paths
+        id: paths
+        uses: Fandhe-AI/actions/changed-paths@latest
+        with:
+          skip-globs: |
+            .agents/**
+            .claude/**
+            skills-lock.json
+            CLAUDE.md
+            AGENTS.md
+          always-run-globs: |
+            .claude/hooks/**
+            .claude/settings*.json
 
       # ホステッド移行（#551）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
       # （fmt ジョブと同一方針・同一 SHA）。`id: toolchain` は後続 actions/cache の
@@ -189,6 +224,7 @@ jobs:
       # 検証ビルド生成物と prefix を混在させない設計とする。
       - name: Cache cargo registry and target
         id: cargo-cache
+        if: steps.paths.outputs.run != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -206,18 +242,22 @@ jobs:
       # `pay-for-what-you-use` ジョブとして整備済み。本ステップは全 feature 構成、
       # 次ステップは無効構成に限定した lint を担う。
       - name: cargo clippy --workspace --all-targets --all-features
+        if: steps.paths.outputs.run != 'false'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       # TASK-2.2（#19）: pay-for-what-you-use（.claude/rules/pay-for-what-you-use.md）の
       # 検証表が求める「無効構成での lint」を CI 化する（docs/design/plugin-boundary.md
       # 6 節の手動コマンド表を機械検証へ格上げ）。
       - name: cargo clippy -p fandhe-backend-core --all-targets --no-default-features
+        if: steps.paths.outputs.run != 'false'
         run: cargo clippy -p fandhe-backend-core --all-targets --no-default-features -- -D warnings
 
       # 保存前に target からワークスペース自身の成果物（checkout の mtime で毎回再ビルド
       # されるため再利用されない）を除き、第三者依存の成果物だけを残す。保存しない PR でも
-      # 実行してスクリプトの退行を 3 OS で検知する（数秒）。
+      # 実行してスクリプトの退行を 3 OS で検知する（数秒）。changed-paths で省く PR では
+      # target が無いので省く（スクリプト自体の変更は skip 対象外なので必ず実行される）。
       - name: Slim cargo target for cache
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: bash scripts/ci-cache-slim-target.sh target
 
@@ -264,6 +304,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 2 # changed-paths 用（clippy ジョブと同じ）
+
+      # step の省略（clippy ジョブと同一の判定・同一の glob）。
+      - name: Detect changed paths
+        id: paths
+        uses: Fandhe-AI/actions/changed-paths@latest
+        with:
+          skip-globs: |
+            .agents/**
+            .claude/**
+            skills-lock.json
+            CLAUDE.md
+            AGENTS.md
+          always-run-globs: |
+            .claude/hooks/**
+            .claude/settings*.json
 
       # ホステッド移行（#552）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
       # （#551 の fmt/clippy ジョブと同一方針・同一 SHA）。
@@ -276,6 +333,7 @@ jobs:
       # ビルドキャッシュ（#551 の clippy ジョブと同一設計、job family prefix は test-）。
       - name: Cache cargo registry and target
         id: cargo-cache
+        if: steps.paths.outputs.run != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -302,16 +360,19 @@ jobs:
       - name: cargo nextest run --workspace --all-features --profile ci
         # テスト単位のタイムアウトは .config/nextest.toml（profile: ci）で規定。
         # ハングしたテストは TIMEOUT として失敗扱いになりジョブ全体を止めずに検知できる。
+        if: steps.paths.outputs.run != 'false'
         run: cargo nextest run --workspace --all-features --profile ci
 
       - name: cargo test --doc --workspace --all-features
         # nextest は doc test を実行しないため別ステップで補う。
         # テスト単位のタイムアウトは適用できないためステップ単位でガードする。
+        if: steps.paths.outputs.run != 'false'
         timeout-minutes: 15
         run: cargo test --doc --workspace --all-features
 
-      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: bash scripts/ci-cache-slim-target.sh target
 
@@ -692,6 +753,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 2 # changed-paths 用（clippy ジョブと同じ）
+
+      # step の省略（clippy ジョブと同一の判定・同一の glob）。
+      - name: Detect changed paths
+        id: paths
+        uses: Fandhe-AI/actions/changed-paths@latest
+        with:
+          skip-globs: |
+            .agents/**
+            .claude/**
+            skills-lock.json
+            CLAUDE.md
+            AGENTS.md
+          always-run-globs: |
+            .claude/hooks/**
+            .claude/settings*.json
 
       # ホステッド移行（#552）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
       # （#551 の fmt/clippy ジョブと同一方針・同一 SHA）。
@@ -707,6 +785,7 @@ jobs:
       # キャッシュがそのまま全構成に効く。
       - name: Cache cargo registry and target
         id: cargo-cache
+        if: steps.paths.outputs.run != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -731,10 +810,12 @@ jobs:
           version: 0.13.0
 
       - name: pay-for-what-you-use-check.sh（cargo tree/geiger・バイナリサイズ・全構成ビルド）
+        if: steps.paths.outputs.run != 'false'
         run: bash scripts/pay-for-what-you-use-check.sh
 
-      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: bash scripts/ci-cache-slim-target.sh target
 
@@ -1000,6 +1081,25 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 2 # changed-paths 用（clippy ジョブと同じ）
+
+      # step の省略（clippy ジョブと同一の判定・同一の glob）。fuzz の入力（fuzz target・
+      # corpus・scripts/fuzz.sh・パーサのコード）は skip-globs に入らないので、それらを
+      # 変える PR では必ず実行される。
+      - name: Detect changed paths
+        id: paths
+        uses: Fandhe-AI/actions/changed-paths@latest
+        with:
+          skip-globs: |
+            .agents/**
+            .claude/**
+            skills-lock.json
+            CLAUDE.md
+            AGENTS.md
+          always-run-globs: |
+            .claude/hooks/**
+            .claude/settings*.json
 
       # ホステッド移行（#553）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
       # （#551 の fmt/clippy ジョブと同一方針・同一 SHA）。pinned nightly の導入は
@@ -1017,6 +1117,7 @@ jobs:
       # target をキャッシュ対象にする。
       - name: Cache cargo registry and fuzz target
         id: cargo-cache
+        if: steps.paths.outputs.run != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1054,10 +1155,12 @@ jobs:
           version: 0.13.2
 
       - name: scripts/fuzz.sh（smoke、60 秒/target）
+        if: steps.paths.outputs.run != 'false'
         run: bash scripts/fuzz.sh --max-total-time 60
 
-      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: bash scripts/ci-cache-slim-target.sh --manifest-path crates/http/fuzz/Cargo.toml --manifest-path crates/plugin-jwt/fuzz/Cargo.toml crates/http/fuzz/target crates/plugin-jwt/fuzz/target
 
@@ -1280,6 +1383,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 2 # changed-paths 用（clippy ジョブと同じ）
+
+      # step の省略（clippy ジョブと同一の判定・同一の glob）。
+      - name: Detect changed paths
+        id: paths
+        uses: Fandhe-AI/actions/changed-paths@latest
+        with:
+          skip-globs: |
+            .agents/**
+            .claude/**
+            skills-lock.json
+            CLAUDE.md
+            AGENTS.md
+          always-run-globs: |
+            .claude/hooks/**
+            .claude/settings*.json
 
       # ホステッド移行（#553）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
       # （#551 の fmt/clippy ジョブと同一方針・同一 SHA）。coverage.sh が要求する
@@ -1297,6 +1417,7 @@ jobs:
       # 復元された stale なプロファイルデータが判定へ混入することはない。
       - name: Cache cargo registry and target
         id: cargo-cache
+        if: steps.paths.outputs.run != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1325,10 +1446,12 @@ jobs:
           version: 0.9.137
 
       - name: coverage.sh（コア対象、80% 未満で失敗）
+        if: steps.paths.outputs.run != 'false'
         run: bash scripts/coverage.sh
 
-      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: bash scripts/ci-cache-slim-target.sh target
 
