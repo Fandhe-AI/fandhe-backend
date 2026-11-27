@@ -125,7 +125,8 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   `ci-${{ github.workflow }}-` に、PR は `pr-<番号>`・push は ref・schedule と `workflow_dispatch` は
   `run-<run_id>`（run ごとに別 group で、push とも互いにも打ち切らない。dep-audit の Issue 起票を
   止めない）を続け、`cancel-in-progress` は PR と main への push のときだけ true。打ち切られた main の
-  run は検証結果もキャッシュも残さないが、置き換えた新しい run が先端を検証する。`main-red-notify.yml`
+  run は検証を終えず、打ち切りの時点で終わっていないジョブはキャッシュを保存しないが、置き換えた
+  新しい run が先端を検証し、保存する。`main-red-notify.yml`
   は置き換えられた run を通知しない（ただし、打ち切られた run の完了の時点で新しい run がまだ一覧に
   出ていないと「検証されないまま終わった」で起票することがあり、新しい run の success で close する）。
   例外: `main-red-notify.yml` は concurrency を付けない（待機枠の置き換えで新しい run の完了通知が
