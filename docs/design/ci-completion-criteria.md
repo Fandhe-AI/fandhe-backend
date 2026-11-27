@@ -51,6 +51,15 @@ individual ジョブ名を required status check として個別に登録する�
   ロジックには影響しない）ため、`ci-complete` 自体も schedule 時は実行しない
   （`if: github.event_name != 'schedule'`）。required status check は `pull_request`/`push`
   イベントのみを対象にすればよい。
+- **PR での step の省略**: PR の変更がすべて検査の読まないパス（`.agents/**`・`.claude/**`・
+  `skills-lock.json`・`CLAUDE.md`・`AGENTS.md`）のとき、`clippy`・`test`・`pay-for-what-you-use`・
+  `fuzz-smoke`・`coverage` はジョブとしては実行して success を返すが、`cargo clippy` / `cargo test`
+  などの重い step を changed-paths の判定で省く（step レベルの `if`）。省くのは検査の入力が変わらない
+  PR だけなので、その PR の時点の main に対する検査結果は変わらない。ジョブの結果は success のまま
+  なので、`ci-complete` の判定（success 以外は未完遂）と required check は変わらない。main への push は
+  常に全体を検査する。ruleset は最新の main への追従（strict）を必須にしていないため、PR の後に main が
+  進んだ分の検証は main の全体実行が担う。対象・一覧・制約は `.claude/rules/ci.md`
+  「変更検知による step の省略」を正とする。
 
 ### ジョブ追加・改名時の運用
 
