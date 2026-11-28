@@ -686,6 +686,35 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   ため、残置を許容する interim 規定は終了した〕・`.github/actionlint.yaml` ホワイトリスト外
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**
+- **PR での重い step の省略の例外**（上の「CI ワークフローの規約違反」の対象外。2026-11-28・オーナー判断・
+  組織の CI 方針 Fandhe-AI/actions#227）: `ci.yml` の次のジョブに限り、PR の変更が skip-globs
+  （`.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md`）だけのとき、
+  `Fandhe-AI/actions/changed-paths@latest` の `run=false`（step レベルの
+  `if: steps.paths.outputs.run != 'false'`）で重い step を省く。ジョブは常に success で終え、必須チェックの
+  名前・集合と `ci-complete` の判定は変わらない。省くのは `clippy`（3 OS）のキャッシュの復元・clippy・Slim、
+  `test`（3 OS）のキャッシュの復元・nextest・doc test・Slim、`pay-for-what-you-use` のキャッシュの復元・
+  `pay-for-what-you-use-check.sh`・Slim、`fuzz-smoke` のキャッシュの復元・`fuzz.sh`・Slim、`coverage` の
+  キャッシュの復元・`coverage.sh`・Slim。checkout・判定・toolchain とツールの導入は省かない。
+  skip-globs は 5 ジョブで同一とし、`always-run-globs` は `.claude/hooks/**`・`.claude/settings*.json`。
+  省くジョブ・step・skip-globs を広げる、`!= 'false'` を `== 'true'` 等の出力の欠落で省く側の条件へ変える、
+  `always-run-globs` を狭める、checkout の `fetch-depth: 2` を戻す変更はこの例外に当たらず **P1**。
+  条件は次のとおり（`.claude/rules/ci.md`「変更検知による step の省略」）。
+  - 省くのは PR だけ。main への push・schedule・`workflow_dispatch` は `changed-paths` が `run=true` を返し
+    全体を検査する。main の失敗は revert を含めて直ちに是正する（`main-red-notify.yml` が Issue で知らせる）
+  - 差分を判定できないとき（差分の取得失敗・作業ツリーの汚れ・symlink の変更・不正な glob 等）は
+    `changed-paths` が全体実行に倒す
+  - `.github/**`（CI 定義・検証スクリプト・`.github/actions/`）は `changed-paths` の組み込みで常に実行する。
+    `scripts/**`・`Cargo.toml`・`rust-toolchain.toml`・`deny.toml`・`.config/nextest.toml`・
+    `Makefile`・Rust のソースとテストは skip-globs に含まれず、変更すれば全体を実行する
+  - `skills-lock.json` は Agent Skill の lock であり、ビルド・テストの依存の lock ではない。省く step が
+    読むスクリプトとコードは `.agents/`・`.claude/`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md` を読まない
+    （2026-11-28 に `git grep` で確認）。読むようにするときは、同じ PR で skip-globs から外す
+  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（unsafe のラチェットと
+    `AGENTS.md`・`ci.yml` を読むセルフテスト）、`actionlint`、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
+    `webrtc-e2e`、`docs-site-build`、`microbench` は PR でも省かない。チェックサム検証・署名・権限の判定、
+    シンボル検査、SHA 固定検査、シークレット・fork 経路に関する検査を弱めない（省く step の判定の条件・対象も
+    変えない）
+  - 検査を別の job へ置き換えるときは、置き換え前の job 名と検査項目の一覧を PR に示す
 - **公開 API の doc comment / doc test 欠落**（AI ファースト保守性、
   `.claude/rules/code-comment-style.md`）: **P2**（セキュリティ上の契約・fail-closed
   条件が未記載の場合は **P1**）
