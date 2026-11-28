@@ -34,6 +34,9 @@ update-issue-tree 42 --granularity 4h
 ## 前提条件
 
 - `gh` CLI がインストールされ、認証済みであること（`gh auth status` で確認）
+- `jq` 1.6 以上がインストールされていること（`scripts/` のスクリプトと Step 9 のフェンスが外部の `jq` を使う。
+  Step 9 の `scripts/human-blockers.sh`（create-issue-tree の写し）が jq 1.6 で入った `utf8bytelength` を使うため、
+  jq 1.5 では Step 9 が毎回 exit 3 で止まる。版は `jq --version` で確認する）
 - 対象リポジトリへの Issue 書き込み権限があること
 - 対象ツリーは**単一リポジトリ内**で完結していること。GitHub の sub-issues はリポジトリを
   跨いで紐付けられるが、本スキルは cross-repository sub-issue を**対象外**とする。
@@ -973,9 +976,9 @@ fi
 : "${ROOT_NUMBER:?}" "${GRANULARITY:?}" "${REASSIGNED_COUNT:?}" "${ORPHAN_COUNT:?}" \
   "${LABEL_SYNC_COUNT:?}" "${NEW_PHASE_COUNT:?}" "${SPLIT_COUNT:?}"
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。BASH_ENV は外して起動する
 rc=0
-bash "${SCRIPT}" \
+env -u BASH_ENV bash "${SCRIPT}" \
   --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
   --reassigned "${REASSIGNED_COUNT}" --orphans "${ORPHAN_COUNT}" \
   --labels "${LABEL_SYNC_COUNT}" --new-phases "${NEW_PHASE_COUNT}" \
