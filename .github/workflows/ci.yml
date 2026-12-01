@@ -188,26 +188,38 @@ jobs:
       # `cfg(target_os = "macos")` やソケット・ファイルシステムの API などが入ったら起動する）。
       # changed-paths が run=false を返したときは HEAD がテストマージコミットで、第 1 親（base）が
       # 読めることを確認済み。差分を取れなければ found=error にして起動側へ倒す。grep -q は使わない
-      # （pipefail の下で上流が SIGPIPE で落ちると「一致なし」と区別できないため）。一致した行を
-      # ログに出すが、行頭は必ず `+` か `-` なので workflow command（`::` 始まり）にはならない。
+      # （pipefail の下で上流が SIGPIPE で落ちると「一致なし」と区別できないため）。
       - name: Detect OS-specific code in the diff
         id: oscode
         if: steps.paths.outputs.run == 'false'
         shell: bash
         run: |
           set -euo pipefail
-          # OS に依存する記述: target の cfg、OS 固有のモジュール・crate、ソケット・ファイルシステム・
-          # シグナル・プロセスの API（.claude/rules/ci.md の一覧と同じ）。
-          OS_PATTERN='cfg.*(unix|windows|target_[a-z]+)|std::os::|libc::|nix::|windows_sys|consts::OS|MAIN_SEPARATOR|std::net|tokio::net|std::fs|tokio::fs|signal|std::process|canonicalize|symlink'
-          if ! diff_text="$(git diff --no-ext-diff --no-textconv --unified=0 HEAD^1 HEAD -- '*.rs')"; then
+          # OS に依存する記述: target の cfg（rustfmt が複数行に分けた `unix,` などの行も拾う）、OS 固有の
+          # モジュール・crate、ソケット・ファイルシステム・シグナル・プロセスの API（.claude/rules/ci.md の
+          # 一覧を含む）。
+          OS_PATTERN='cfg.*(unix|windows|target_[a-z]+)|^[+-][[:space:]]*(any\(|all\(|not\()*(unix|windows|target_[a-z_]+)([^A-Za-z0-9_]|$)|std::os::|libc::|nix::|windows_sys|consts::OS|MAIN_SEPARATOR|std::net|tokio::net|std::fs|tokio::fs|signal|std::process|canonicalize|symlink'
+          # --no-renames: 移動を全行の削除・追加として見る（移動先が skip 対象でも中身を検査する）。
+          if ! diff_text="$(git diff --no-renames --no-ext-diff --no-textconv --unified=0 HEAD^1 HEAD -- '*.rs')"; then
             echo "found=error" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          changed_lines="$(printf '%s\n' "${diff_text}" | { grep -E '^[+-]' || true; })"
-          hits="$(printf '%s\n' "${changed_lines}" | { grep -E "${OS_PATTERN}" || true; })"
-          if [ -n "${hits}" ]; then
-            echo "OS に依存する記述が差分にある:"
-            printf '%s\n' "${hits}"
+          # grep の終了コードは 0（一致）・1（一致なし）だけを受け入れ、2 以上（エラー）は起動側へ倒す。
+          rc=0
+          changed_lines="$(printf '%s\n' "${diff_text}" | grep -aE '^[+-]')" || rc=$?
+          if [ "${rc}" -gt 1 ]; then
+            echo "found=error" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          rc=0
+          hits="$(printf '%s\n' "${changed_lines}" | grep -acE "${OS_PATTERN}")" || rc=$?
+          if [ "${rc}" -gt 1 ]; then
+            echo "found=error" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          # 一致した行の中身は PR 由来なのでログに出さず、件数だけ出す（workflow command の混入を避ける）。
+          if [ "${hits}" -gt 0 ]; then
+            echo "OS に依存する記述が差分に ${hits} 行ある"
             echo "found=true" >> "${GITHUB_OUTPUT}"
           else
             echo "found=false" >> "${GITHUB_OUTPUT}"
@@ -229,7 +241,9 @@ jobs:
           if [ "${PATHS_RUN}" = "false" ] && [ "${OS_CODE}" = "false" ]; then
             macos=false
           fi
-          echo "changed-paths: run=${PATHS_RUN:-なし} reason=${PATHS_REASON:-なし} / OS に依存する記述: ${OS_CODE:-未検査} → macos=${macos}"
+          # 出力はログに出す前に固定の語彙（英小文字とハイフン）に限る。
+          safe() { case "$1" in *[!a-z-]*) echo "（不正な値）" ;; "") echo "なし" ;; *) echo "$1" ;; esac; }
+          echo "changed-paths: run=$(safe "${PATHS_RUN}") reason=$(safe "${PATHS_REASON}") / OS に依存する記述: $(safe "${OS_CODE}") → macos=${macos}"
           echo "macos=${macos}" >> "${GITHUB_OUTPUT}"
 
   # --------------------------------------------------
