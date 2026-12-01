@@ -184,8 +184,13 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
 - `macos=false` になるのは、`pull_request` で、変更がすべて下の skip-globs に一致し、always-run-globs と
   `changed-paths` の組み込みの常時実行（`.github/**`・`.gitmodules`・`.gitattributes`・`.gitignore` など）に
   当たらず、さらに差分の `.rs` の追加・削除の行に OS に依存する記述（`cfg` を含み `unix`・`windows`・
-  `target_os` などの `target_*` を含む行、または `std::os::` を含む行）が無いときだけ。main への push・`workflow_dispatch`、判定ジョブの失敗・出力の
-  欠落、差分を取れないときは起動する（fail-closed）
+  `target_os` などの `target_*` を含む行、`std::os::`・`libc::`・`nix::`・`windows_sys`・`consts::OS`・
+  `MAIN_SEPARATOR`・`std::net`・`tokio::net`・`std::fs`・`tokio::fs`・`signal`・`std::process`・
+  `canonicalize`・`symlink` を含む行）が無いときだけ。main への push・`workflow_dispatch`、判定ジョブの失敗・出力の
+  欠落、差分を取れないときは起動する（fail-closed）。schedule では従来どおり起動しない（日次は
+  dep-audit だけ。`ci-complete` も schedule では動かない）
+- 判定ジョブの権限は workflow の `contents: read` だけで、PR のコードを実行しない（checkout の直後に
+  `changed-paths` と `git diff` の読み取りだけを行う）
 - skip-globs（macOS の検査結果を変えない変更）:
   - ルートの workspace の外: `.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md`・
     `README.md`・`CHANGELOG.md`・`CONTRIBUTING.md`・`LICENSE-APACHE`・`LICENSE-MIT`・`THIRD-PARTY-LICENSES`・
@@ -194,15 +199,18 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
     `crates/http/fuzz/**`。macOS の 3 ジョブはルートの workspace（`crates/*`）と下の always-run だけを
     読み、これらを読まない（`include_str!`・`include_bytes!` はクレートの中のファイルだけ。2026-12-01 に
     `git grep` で確認）
-  - OS で結果が変わりうる機能（ソケット・ファイルシステムのパス解決・シグナル）を使わないクレート:
-    `crates/routes/**`・`crates/plugin-compression/**`・`crates/plugin-cors/**`・`crates/plugin-csrf/**`・
-    `crates/plugin-graphql/**`・`crates/plugin-hub-wiring/**`・`crates/plugin-jwt/**`・
-    `crates/plugin-openapi/**`。OS に依存する `cfg` を持たない（ファイルの書き出しは `gen-openapi` と
-    plugin-jwt の example の固定パスだけ、スレッドはテストの並行実行だけ。2026-12-01 に `git grep` で確認）
+  - OS で結果が変わりうる機能（ソケット・ファイルシステムのパス解決・シグナル）を使わず、常に起動する
+    クレートから依存されない（依存元も skip 対象だけの）クレート: `crates/plugin-csrf/**`・
+    `crates/plugin-hub-wiring/**`・`crates/plugin-jwt/**`。OS に依存する `cfg` を持たない（ファイルの
+    書き出しは plugin-jwt の example の固定パスだけ、スレッドはテストの並行実行だけ。2026-12-01 に
+    `git grep` と各 `Cargo.toml` で確認）。`routes`・`plugin-compression`・`plugin-cors`・`plugin-graphql`・
+    `plugin-openapi` は OS の機能を使わないが、`core` の依存（feature を含む）で macOS の `core` の検査に
+    入るため skip 対象にしない
   - 常に起動する（skip-globs に入れない）: それらの機能を使うクレート（`core`・`http`〔`net` feature の
     ソケット〕・`plugin-static`〔ファイルシステム〕・`plugin-websocket`〔実ソケットの Close・半閉鎖〕・
     `plugin-webrtc`・`plugin-webrtc-proxy`・`plugin-tracing`〔ファイルへの非同期の書き出し〕・`axum-ref`・
-    `ws-load-client`）、ルートの `Cargo.toml`・`rust-toolchain.toml`・`.config/**`、skip-globs に無い
+    `ws-load-client`）と、それらの依存先（`routes`・`plugin-compression`・`plugin-cors`・`plugin-graphql`・
+    `plugin-openapi`）、ルートの `Cargo.toml`・`rust-toolchain.toml`・`.config/**`、skip-globs に無い
     パス（新しいクレート・新しいディレクトリ）
 - always-run-globs: `.claude/hooks/**`・`.claude/settings*.json`・`scripts/ci-cache-slim-target.sh`
   （macOS のジョブが実行する）・`crates/*/Cargo.toml`（依存・feature）・`crates/*/build.rs`
@@ -218,6 +226,9 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
   進んだ組み合わせは main への push の全体実行と `main-red-notify.yml` の Issue で検出する。macOS だけで
   落ちる退行は main で初めて見つかることがある。見つかったら revert を含めて直ちに是正する。
   Windows は対象外（PR でも毎回起動する）
+- `runs-on: macos-latest` のリテラルは、この 3 ジョブにだけ使う（上記「検証」の `runs-on` の確認は
+  リテラルの値しか見ないので、`grep -n 'runs-on: macos-latest' .github/workflows/*.yml` が 3 件である
+  ことも確かめる）
 
 ## 発火条件の方針
 

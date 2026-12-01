@@ -725,10 +725,11 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   - 省くのは PR だけ。main への push・`workflow_dispatch` は常に起動する。判定ジョブの失敗・出力の欠落・
     差分を取れないときは起動する（`if` は `needs.macos-changes.outputs.macos != 'false'` の形。`== 'true'` は不可）
   - skip-globs は、ルートの workspace の外のパスと、OS で結果が変わりうる機能（ソケット・ファイル
-    システムのパス解決・シグナル）を使わないクレートだけ。`.github/**`・`crates/*/Cargo.toml`・`crates/*/build.rs`・
+    システムのパス解決・シグナル）を使わず、常に起動するクレートから依存されないクレートだけ。`.github/**`・`crates/*/Cargo.toml`・`crates/*/build.rs`・
     ルートの `Cargo.toml`・`rust-toolchain.toml`・`.config/**`・その機能を使うクレート・skip-globs に無い
     パスは起動する。差分の `.rs` の追加・削除の行に OS に依存する記述（`cfg` を含み `unix`・`windows`・`target_os`
-    などの `target_*` を含む行、または `std::os::` を含む行）があれば起動する
+    などの `target_*` を含む行や、`std::os::`・`libc::`・ソケット・ファイルシステム・シグナル・プロセスの
+    API を含む行。一覧は `.claude/rules/ci.md`）があれば起動する
   - `ci-complete` は `macos-changes` の success を要求し、macOS の 3 ジョブの skipped を完遂として扱うのは
     `pull_request` で `macos-changes` が success かつ `macos=false` のときだけ。他のジョブの skipped は
     従来どおり未完遂
