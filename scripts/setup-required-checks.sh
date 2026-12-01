@@ -118,10 +118,16 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #   codex / preflight, codex / review, codex / post_feedback    → ai-review.yml の
 #                                                                  reusable workflow 呼び出し
 #                                                                  `codex` の子ジョブ
+#   macOS ジョブの要否判定                                      → ci.yml `macos-changes` ジョブ
+#                                                                  （PR の macOS の 3 ジョブを省くかの判定）
 #   cargo fmt --check (ubuntu-latest|macos-latest|windows-latest)
 #   cargo clippy (ubuntu-latest|macos-latest|windows-latest)
 #   cargo test (ubuntu-latest|macos-latest|windows-latest)      → ci.yml `fmt`/`clippy`/`test`
-#                                                                  の matrix（#679・PR #685）
+#                                                                  の matrix（#679・PR #685）。
+#                                                                  macos-latest は同じ名前の単独ジョブ
+#                                                                  `fmt-macos`/`clippy-macos`/`test-macos`
+#                                                                  （PR では該当する変更のときだけ起動し、
+#                                                                  skipped でも必須を満たす）
 # --------------------------------------------------
 read -r -d '' REQUIRED_CONTEXTS_TSV <<'EOF' || true
 Cursor Bugbot	1210556
@@ -138,6 +144,7 @@ pay-for-what-you-use 検証（cargo tree/geiger・バイナリサイズ）	15368
 unsafe 追加の検知トリアージ	15368
 決定的マイクロベンチ（alloc カウンタ、#615）	15368
 docs サイトのビルド検証（生成・リンク検査）	15368
+macOS ジョブの要否判定	15368
 codex / preflight	15368
 codex / review	15368
 codex / post_feedback	15368

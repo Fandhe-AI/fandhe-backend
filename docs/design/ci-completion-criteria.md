@@ -60,6 +60,13 @@ individual ジョブ名を required status check として個別に登録する�
   常に全体を検査する。ruleset は最新の main への追従（strict）を必須にしていないため、PR の後に main が
   進んだ分の検証は main の全体実行が担う。対象・一覧・制約は `.claude/rules/ci.md`
   「変更検知による step の省略」を正とする。
+- **PR での macOS ジョブの省略**: macOS の `fmt`・`clippy`・`test` は同じ check 名の単独ジョブ
+  （`fmt-macos`・`clippy-macos`・`test-macos`）で、PR では判定ジョブ `macos-changes` が「macOS が要る
+  変更」と判定したときだけ起動する（job 単位の `if`。GitHub ホステッドの macOS のキュー待ちを PR から
+  外すため）。上の「skipped は未完遂」の唯一の例外で、`ci-complete` はこの 3 ジョブの skipped を、
+  `pull_request` で `macos-changes` が success かつ `macos=false` のときだけ完遂として扱う。判定できない
+  とき・main への push では起動する。対象・一覧は `.claude/rules/ci.md`「PR の macOS ジョブの省略
+  （job 単位）」を正とする。
 
 ### ジョブ追加・改名時の運用
 

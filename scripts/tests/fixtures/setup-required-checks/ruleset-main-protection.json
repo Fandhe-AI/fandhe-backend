@@ -109,6 +109,10 @@
             "integration_id": 15368
           },
           {
+            "context": "macOS ジョブの要否判定",
+            "integration_id": 15368
+          },
+          {
             "context": "codex / preflight",
             "integration_id": 15368
           },
