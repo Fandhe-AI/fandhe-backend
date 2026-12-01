@@ -214,7 +214,8 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
     パス（新しいクレート・新しいディレクトリ）
 - always-run-globs: `.claude/hooks/**`・`.claude/settings*.json`・`scripts/ci-cache-slim-target.sh`
   （macOS のジョブが実行する）・`crates/*/Cargo.toml`（依存・feature）・`crates/*/build.rs`
-- skip-globs のクレートにそれらの機能を使うコードや OS に依存する `cfg` を入れるときは、同じ PR で
+- skip-globs のクレートにそれらの機能を使うコードや OS に依存する `cfg` を入れるとき、常に起動する
+  クレートが skip-globs のクレートを依存（dev-dependencies を含む）に足すときは、同じ PR で
   skip-globs から外す。skip-globs を広げる・always-run-globs を狭めるときは、PR 本文に `git grep` の
   確認を書く
 - `ci-complete`: 判定ジョブ `macos-changes` を `needs` に入れて success を要求する。macOS の 3 ジョブの
