@@ -184,11 +184,14 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
 - `macos=false` になるのは、`pull_request` で、変更がすべて下の skip-globs に一致し、always-run-globs と
   `changed-paths` の組み込みの常時実行（`.github/**`・`.gitmodules`・`.gitattributes`・`.gitignore` など）に
   当たらず、さらに差分の `.rs` の追加・削除の行に OS に依存する記述（`cfg` を含み `unix`・`windows`・
-  `target_os` などの `target_*` を含む行、`std::os::`・`libc::`・`nix::`・`windows_sys`・`consts::OS`・
+  `target_os` などの `target_*` を含む行、rustfmt が複数行に分けた `cfg` の `unix,`・`target_os = ...,`・
+  `any(unix,`・`not(windows)` のように `unix`・`windows`・`target_*`（前に `any(`・`all(`・`not(` が
+  付くものを含む）で始まる行、`std::os::`・`libc::`・`nix::`・`windows_sys`・`consts::OS`・
   `MAIN_SEPARATOR`・`std::net`・`tokio::net`・`std::fs`・`tokio::fs`・`signal`・`std::process`・
-  `canonicalize`・`symlink` を含む行）が無いときだけ。main への push・`workflow_dispatch`、判定ジョブの失敗・出力の
-  欠落、差分を取れないときは起動する（fail-closed）。schedule では従来どおり起動しない（日次は
-  dep-audit だけ。`ci-complete` も schedule では動かない）
+  `canonicalize`・`symlink` を含む行）が無いときだけ。差分は `git diff --no-renames` で取り、移動した
+  ファイルも全行を検査する。grep のエラー（終了コード 2 以上）は起動側に倒す。main への push・
+  `workflow_dispatch`、判定ジョブの失敗・出力の欠落、差分を取れないときは起動する（fail-closed）。
+  schedule では従来どおり起動しない（日次は dep-audit だけ。`ci-complete` も schedule では動かない）
 - 判定ジョブの権限は workflow の `contents: read` だけで、PR のコードを実行しない（checkout の直後に
   `changed-paths` と `git diff` の読み取りだけを行う）
 - skip-globs（macOS の検査結果を変えない変更）:
