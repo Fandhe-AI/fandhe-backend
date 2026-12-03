@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
-# 依存方向一方向性の機械検証（TASK-1.5/#14 で新設、TASK-11.1/#33 で workspace 全体へ展開、
-# docs/spec/04-requirements.md REQ-1・docs/spec/05-tasks.md TASK-11.1）。
+# 依存方向一方向性の機械検証（docs/spec/04-requirements.md REQ-1・docs/spec/05-tasks.md TASK-11.1）。
 #
-# `server → routes → http::*` の一方向依存（循環なし）が workspace の実態と
-# 乖離していないことを 3 段で検証する:
-#   1. `cargo metadata` から抽出した workspace 内 path 依存エッジをホワイトリストと
-#      照合する（許可外のエッジ・循環を検出したら FAIL）
-#   2. `${CRATES_DIR}`（既定 `crates`）直下の各クレートについて、エントリポイント
-#      （`src/lib.rs` を優先、なければ `src/main.rs`）に統一形式の依存方向宣言
-#      （`server → routes → http::*`）があることを確認する（doc とコードの乖離検知）。
-#      TASK-11.1 でハードコード 3 ファイルの列挙から動的列挙へ変更し、将来クレートの
-#      追加時にも宣言漏れが自動検出されるようにした（規約の継続的な機械保証）
-#   3. `crates/core` / `crates/http` / `crates/routes` の `src/**/*.rs` にプラグイン固有
-#      シンボル（`[Pp]lugin` を含む識別子）・`Cargo.toml` の `plugin-` 依存がないことを
-#      grep で確認する（`scripts/accept/core-deps-unsafe-audit.sh` 基準 F と同一手法。
-#      TASK-11.1 で `crates/core` を対象に追加）
+# `server → routes → http::*` の一方向依存（循環なし）が workspace の実態と乖離していないことを
+# 3 段で検証する:
+#   1. `cargo metadata` の workspace 内 path 依存エッジをホワイトリストと照合する
+#      （許可外のエッジ・循環を検出したら FAIL）
+#   2. `${CRATES_DIR}`（既定 `crates`）直下の各クレートのエントリポイント（`src/lib.rs` 優先、
+#      なければ `src/main.rs`）に統一形式の依存方向宣言（`server → routes → http::*`）があることを
+#      確認する（doc とコードの乖離検知。クレートは動的列挙するため将来の追加も検出する）
+#   3. `crates/core` / `crates/http` / `crates/routes` の `src/**/*.rs` にプラグイン固有シンボル
+#      （`[Pp]lugin` を含む識別子）・`Cargo.toml` の `plugin-` 依存がないことを grep で確認する
+#      （`scripts/accept/core-deps-unsafe-audit.sh` 基準 F と同一手法）
 #
-# 判定不能（cargo metadata 失敗・jq 未導入・エントリポイント不在等）はフェイルクローズで
-# FAIL とし、「検証していないのに PASS 扱い」を防ぐ（`.claude/rules/security.md`）。
-#
-# 呼び出し元: `.github/workflows/ci.yml` の `unsafe-triage` ジョブ、または人間が
-# `bash scripts/dep-direction-check.sh` として直接実行する。
-#
-# セルフテスト: `scripts/tests/run-dep-direction-tests.sh`（fixture の正常/違反グラフで
-# PASS/FAIL を固定化する）。チェック 1 は `--metadata-file`、チェック 2 は `--crates-dir`
-# で実データ取得を差し替え、workspace の実状態に依存せず検証する。
+# 判定不能（cargo metadata 失敗・jq 未導入・エントリポイント不在等）はフェイルクローズで FAIL とし、
+# 「検証していないのに PASS 扱い」を防ぐ（`.claude/rules/security.md`）。
+# 呼び出し元: ci.yml の `unsafe-triage` ジョブ、または `bash scripts/dep-direction-check.sh`。
+# セルフテスト: `scripts/tests/run-dep-direction-tests.sh`（`--metadata-file`・`--crates-dir` で
+# 実データ取得を差し替え、workspace の実状態に依存せず PASS/FAIL を固定化する）。
 
 set -euo pipefail
 
@@ -104,83 +96,19 @@ else
             # 追加する際は本リストの明示更新を要求する（ホワイトリスト方式の意図:
             # 未知のエッジはすべて拒否）。
             #
-            # 例外: `fandhe-backend-core:fandhe-backend-plugin-webrtc-proxy`（TASK-2.1、#18）。
-            # `docs/spec/04-requirements.md` REQ-2 は「プラグインは `[features]` の
-            # `dep:` 構文で feature 無効時に依存自体を未解決のまま除外する」
-            # コンパイル時プラグイン機構を明示的に要求しており、パスインターセプト型
-            # プラグイン（非同期の上流中継を伴う WebRTC シグナリングプロキシ等）は
-            # 3 拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`、いずれも dyn
-            # 互換性のため同期 API に限定、`crates/core/src/extension.rs` 冒頭 doc）
-            # に非同期呼び出しを持ち込めないため、既存拡張点経由の依存逆転（プラグイン
-            # 側のみが core に依存する形）では表現できない。`crates/core/Cargo.toml`
-            # の `optional = true` + `dep:` 構文により feature 無効時は本エッジ自体が
-            # 未解決のまま消え、依存・コード・`unsafe` を一切バイナリに含まない
-            # （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）ことを
-            # `docs/design/plugin-boundary.md` で検証済み。本エッジは他プラグインへ
-            # 一般化せず（`fandhe-backend-plugin-*` ワイルドカードにしない）、新規プラグインが
-            # 同パターンを踏襲する際は本リストへの明示追加とレビューを要求する。
-            #
-            # `fandhe-backend-core:fandhe-backend-plugin-webrtc`（TASK-8.1、#26）: `webrtc`
-            # feature 有効時のみ、同型のパスインターセプト機構（`plugin::try_intercept`
-            # 内の cfg-gated 分岐）で in-process WebRTC ハンドラ
-            # （`crates/plugin-webrtc`、webrtc-rs 依存）へ配線する。上記
-            # `fandhe-backend-plugin-webrtc-proxy` の許可根拠（拡張点の同期 API 限定に非同期
-            # 呼び出しを持ち込めない）と同一のため、個別のエッジとして明示追加する。
-            #
-            # 例外 2: `fandhe-backend-core:fandhe-backend-plugin-websocket`（TASK-4.1、#22）。
-            # WebSocket は「委譲判定のみ」の `UpgradeHandler`（同期 API）に加え、
-            # ハンドシェイク検証・101 応答送出・フレーミング委譲という非同期処理を
-            # 要する Upgrade 型プラグインの第 1 号であり、webrtc-proxy と同型の
-            # 依存逆転（コア → プラグインの optional 依存）で表現する。
-            # `fandhe-backend-plugin-websocket` 自体は循環依存を避けるため
-            # `fandhe-backend-core` に依存しない（下の
-            # `fandhe-backend-plugin-*:fandhe-backend-core` パターンには乗らない設計、
-            # `crates/plugin-websocket/src/lib.rs` の doc・
-            # `docs/design/plugin-boundary.md` 6.1 節を参照）。本エッジも他
-            # プラグインへ一般化せず、新規 Upgrade 型プラグインは本リストへの
-            # 明示追加とレビューを要求する。
-            #
-            # 例外 3: `fandhe-backend-core:fandhe-backend-plugin-tracing`（TASK-10.1、#56）。
-            # `Middleware` trait 自体は dyn 互換の同期 API
-            # （`crates/core/src/extension.rs`）であり、原理的にはプラグイン側が
-            # コアへ依存して直接 `impl Middleware` する「順方向」も選択肢だった。
-            # それでも `fandhe-backend-plugin-websocket`（例外 2）と同一の非循環パターン
-            # （プラグインクレートは core に依存せず、`Middleware` 実装アダプタを
-            # コア側に置く）を踏襲したのは、`crates/plugin-tracing` を
-            # `crates/core` から独立に（`fandhe-backend-core` を解決せずに）
-            # ビルド・テストできる状態を維持するため（`cargo build -p
-            # fandhe-backend-plugin-tracing` が `fandhe-backend-core` の全依存を引き込まずに
-            # 完結する。プラグイン境界の一貫性、`docs/design/plugin-boundary.md`
-            # 6.1 節）。`fandhe-backend-plugin-tracing` 自体は他の Middleware 型プラグインへ
-            # 一般化せず、新規 Middleware 型プラグインは本リストへの明示追加と
-            # レビューを要求する。
-            #
-            # 例外 4: `fandhe-backend-core:fandhe-backend-plugin-cors`（イシュー #305）。
-            # `Middleware::on_response` がレスポンスへの参照を持たない観測専用契約
-            # のため CORS ヘッダ付与に使えず、「レスポンス後処理型」という新パターン
-            # （`crate::plugin::finalize_response`、固定シグネチャの非公開シーム）で
-            # 配線する。`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-tracing`
-            # と同一の非循環パターン（プラグインクレートは core に依存せず、コア側が
-            # `optional = true` + `dep:` 構文で本クレートへ依存する）を踏襲し、
-            # `cargo build -p fandhe-backend-plugin-cors` が `fandhe-backend-core` の
-            # 全依存を引き込まずに完結する（`crates/plugin-cors/src/lib.rs` の doc・
-            # `docs/design/plugin-boundary.md` 6.1 節を参照）。本エッジは他の
-            # レスポンス後処理型プラグインへ一般化せず、新規プラグインは本リストへの
-            # 明示追加とレビューを要求する。
-            #
-            # 例外 5: `fandhe-backend-core:fandhe-backend-plugin-static`（イシュー #318）。
-            # `crates/routes` の `Router` ハンドラは同期シグネチャのため
-            # `spawn_blocking` を伴うファイル I/O を Router 経由で表現できず、
-            # `graphql`・`openapi` と同型のパスインターセプト型（設定登録型）
-            # プラグインとして `plugin::try_intercept` 内の cfg-gated 分岐で
-            # 配線する。`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-cors`
-            # と同一の非循環パターン（プラグインクレートは core に依存せず、
-            # コア側が `optional = true` + `dep:` 構文で本クレートへ依存する）を
-            # 踏襲し、`cargo build -p fandhe-backend-plugin-static` が
-            # `fandhe-backend-core` の全依存を引き込まずに完結する
-            # （`crates/plugin-static/src/lib.rs` の doc を参照）。本エッジは他の
-            # パスインターセプト型プラグインへ一般化せず、新規プラグインは本
-            # リストへの明示追加とレビューを要求する。
+            # 例外: コア → プラグインの optional 依存（webrtc-proxy・webrtc・websocket・tracing・
+            # cors・static・graphql・openapi・compression）。REQ-2 は feature 無効時にプラグイン依存を
+            # 未解決のまま除外するコンパイル時機構を要求する（`crates/core/Cargo.toml` の
+            # `optional = true` + `dep:`）。無効時は依存・コード・`unsafe` をバイナリに含まない
+            # （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
+            # 理由: 3 拡張点（Middleware / UpgradeHandler / RequestGate）は dyn 互換のため同期 API に限られる
+            # （`crates/core/src/extension.rs`）。非同期処理を要するパスインターセプト型・Upgrade 型や、
+            # `Middleware::on_response` がレスポンスを参照できず使えないレスポンス後処理型
+            # （cors・compression）は、既存拡張点経由の依存逆転で表現できない。
+            # websocket・tracing・cors・static・compression は、プラグインが core に依存しない非循環
+            # パターンで、`cargo build -p` が core の全依存を引き込まず単独で完結する。
+            # 根拠は docs/design/plugin-boundary.md 6.1 節。各エッジは他プラグインへ一般化せず
+            # （`plugin-*` ワイルドカードにしない）、新規プラグインは本リストへの明示追加とレビューを要求する。
             allowed_edge_patterns=(
                 "fandhe-backend-core:fandhe-backend-http"
                 "fandhe-backend-core:fandhe-backend-routes"
@@ -192,9 +120,8 @@ else
                 "fandhe-backend-core:fandhe-backend-plugin-static"
                 # TASK-2.4（#21）: REQ-2「少なくとも 2 種のプラグインを feature
                 # flag で着脱できる」受け入れ基準の第 2 インスタンス（パス
-                # インターセプト型）。根拠は上記
-                # fandhe-backend-core:fandhe-backend-plugin-webrtc-proxy の例外コメントと
-                # 同一（3 拡張点はいずれも dyn 互換性のため同期 API 限定であり、
+                # インターセプト型）。根拠は上記の「コア → プラグインの optional 依存」の
+                # 例外と同一（3 拡張点はいずれも dyn 互換性のため同期 API 限定であり、
                 # パスインターセプト型プラグインの依存を既存拡張点経由の依存逆転
                 # で表現できない）。`crates/plugin-graphql` の doc・
                 # `docs/design/plugin-loading-tradeoffs.md` を参照。
@@ -209,8 +136,7 @@ else
                 "fandhe-backend-core:fandhe-backend-plugin-openapi"
                 # イシュー #321: `compression` feature 有効時のみ、
                 # 「レスポンス後処理型」プラグインの第 2 インスタンスとして
-                # `crates/plugin-compression` へ配線する。根拠は上記
-                # fandhe-backend-core:fandhe-backend-plugin-cors の例外コメントと
+                # `crates/plugin-compression` へ配線する。根拠は上記の例外と
                 # 同一（`Middleware::on_response` が使えず新パターンが必要、
                 # プラグインクレートは core に依存しない非循環パターン）。
                 # `crates/plugin-compression/src/lib.rs` の doc・
@@ -344,56 +270,28 @@ fi
 
 # ---------------------------------------------------------------------------
 # 3: core・routes・http のプラグイン固有シンボル非依存検査
-#    （scripts/accept/core-deps-unsafe-audit.sh 基準 F と同一手法。TASK-11.1 で
-#    crates/core を対象に追加。fandhe-backend-plugin-* 自体は「plugin」を正当に含むため
-#    検査対象にしない。依存方向はチェック 1 のホワイトリストが別途担保する）
+#    （scripts/accept/core-deps-unsafe-audit.sh 基準 F と同一手法。fandhe-backend-plugin-* 自体は
+#    「plugin」を正当に含むため検査対象にしない。依存方向はチェック 1 のホワイトリストが担保する）
 #
-#    例外: TASK-2.1（#18、PR #129）でチェック 1 のホワイトリストへ追加された
-#    エッジ fandhe-backend-core:fandhe-backend-plugin-webrtc-proxy（本体チェック 1
-#    該当コメント・docs/design/plugin-boundary.md 6.1 節参照）に対応する実装。
-#    3 拡張点（Middleware/UpgradeHandler/RequestGate、いずれも dyn 互換性のため
-#    同期 API 限定）に載らない非同期アップグレード中継（WebRTC シグナリング
-#    プロキシへの委譲）専用に、crates/core/src/plugin.rs へ隔離してある。
-#    TASK-8.1（#26）で同一パターンを踏襲する fandhe-backend-core:fandhe-backend-plugin-webrtc
-#    エッジ（in-process WebRTC ハンドラ）も同様に追加された。
-#    本チェックはこのファイル・crates/core/src/lib.rs の `mod plugin;` 宣言・
-#    crates/core/src/server.rs の `webrtc_proxy`/`webrtc_config` 系シンボル・
-#    crates/core/Cargo.toml の `fandhe-backend-plugin-webrtc-proxy`/`fandhe-backend-plugin-webrtc` 依存に
-#    限り許可し、他プラグインへは一般化しない（上記 2 件以外の plugin- 依存・
-#    プラグイン固有シンボルは引き続き通常どおり FAIL する）。
-#
-#    TASK-4.1（#22）で `fandhe-backend-core:fandhe-backend-plugin-websocket`（チェック 1
-#    該当コメント参照）を同様に許可した際、`fandhe_backend_plugin_websocket` 系シンボル
-#    （`crates/core/src/plugin.rs` の Upgrade シーム実装・
-#    `crates/core/src/server.rs` の `websocket` 系ビルダー/フィールド）も
-#    webrtc-proxy と同一方針で例外対象に加える。
+#    例外: チェック 1 のホワイトリストで許可したコア → プラグインのエッジに対応する、コア側の
+#    配線実装だけを許可する（docs/design/plugin-boundary.md 6.1 節）。拡張点に載らない
+#    非同期アップグレード中継（webrtc-proxy・webrtc・websocket）は crates/core/src/plugin.rs へ
+#    隔離してある。許可するのは次に限る:
+#    - crates/core/src/plugin.rs・crates/core/src/lib.rs の `mod plugin;` 宣言
+#    - crates/core/src/server.rs の各プラグイン用ビルダー/フィールド
+#    - crates/core/Cargo.toml の許可済みプラグイン依存
+#    許可済みエッジ以外の plugin- 依存・プラグイン固有シンボルは通常どおり FAIL する。
 # ---------------------------------------------------------------------------
 webrtc_proxy_exception_file="crates/core/src/plugin.rs"
-# TASK-2.4（#21）で graphql feature（fandhe-backend-plugin-graphql、fandhe-backend-core:
-# fandhe-backend-plugin-graphql の許可リスト例外に対応）を同一ファイルへ追加したため、
-# 例外シンボルパターンにも graphql 系識別子を含める（webrtc-proxy・webrtc・
-# websocket・graphql の 4 件に限定したまま維持し、一般化はしない）。
-# TASK-10.1（#56）: `TracingMiddleware`（`crates/core/src/server.rs`、`tracing`
-# feature 限定）を同一方針で例外対象に加える。websocket と異なり
-# `crate::plugin::` シーム（Upgrade 型専用の非公開モジュール）は使わず、既存の
-# 汎用 `Middleware` 拡張点（`middlewares: Vec<Box<dyn Middleware>>`）へ登録する
-# だけの薄いアダプタのため `crates/core/src/plugin.rs` への追加は不要
-# （`Server::tracing` ビルダーメソッド・`TracingMiddleware` 構造体は
-# `crates/core/src/server.rs` に閉じる）。
-# TASK-2.1（#256）: `fandhe_backend_plugin_openapi`（`crates/core/src/plugin.rs`
-# の静的サービング分岐・`crates/core/src/server.rs` の `openapi`/`openapi_enabled`
-# 系ビルダー/フィールド）を同一方針で例外対象に加える。
-# イシュー #305: `fandhe_backend_plugin_cors`（`crates/core/src/plugin.rs` の
-# レスポンス後処理型シーム `finalize_response`・`crates/core/src/server.rs` の
-# `cors`/`cors_config` 系ビルダー/フィールド）を同一方針で例外対象に加える。
-# イシュー #321: `fandhe_backend_plugin_compression`（`crates/core/src/plugin.rs` の
-# レスポンス後処理型シーム `finalize_response`（CORS の後に逐次適用）・
-# `crates/core/src/server.rs` の `compression`/`compression_config` 系
-# ビルダー/フィールド）を同一方針で例外対象に加える。
-# イシュー #318: `fandhe_backend_plugin_static`（`crates/core/src/plugin.rs` の
-# パスインターセプト型分岐・`crates/core/src/server.rs` の
-# `static_files`/`static_files_config` 系ビルダー/フィールド）を同一方針で
-# 例外対象に加える。
+# 例外シンボルパターンは、許可済みプラグイン（webrtc-proxy・webrtc・websocket・graphql・tracing・
+# openapi・cors・compression・static）の識別子に限る（一般化しない）。対応先:
+# - crates/core/src/plugin.rs: Upgrade シーム・パスインターセプト分岐・レスポンス後処理型シーム
+#   `finalize_response`（cors の後に compression を逐次適用）
+# - crates/core/src/server.rs: 各プラグインの `<name>`・`<name>_config` 系ビルダー/フィールド
+#   （`static_files`/`static_files_config`・`compression_config` 等）
+# - `TracingMiddleware`（server.rs、`tracing` feature 限定）は `crate::plugin::` シームを使わず、
+#   汎用 `Middleware` 拡張点（`middlewares: Vec<Box<dyn Middleware>>`）へ登録する薄いアダプタ。
+#   plugin.rs への追加は不要。
 webrtc_proxy_exception_symbol_pattern='fandhe_backend_plugin_webrtc_proxy|fandhe_backend_plugin_webrtc\b|webrtc_proxy|webrtc_config|fandhe_backend_plugin_websocket|websocket|fandhe_backend_plugin_graphql|fandhe_backend_plugin_tracing|TracingMiddleware|fandhe_backend_plugin_openapi|openapi|fandhe_backend_plugin_cors|fandhe_backend_plugin_compression|compression_config|fandhe_backend_plugin_static|static_files|crate::plugin::|pub\(crate\) mod plugin;'
 
 plugin_hits_all=""

@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# audit 指摘トリアージ（TASK-12.1-1、#79、docs/spec/05-tasks.md）:
+# audit 指摘トリアージ（docs/spec/05-tasks.md TASK-12.1-1）:
 # `cargo audit --json` の出力を解析し、指摘を「自動更新提案」「要エスカレーション」
 # 「情報（記録・監視）」の 3 区分に分類して markdown レポートを生成する。
-#
-# 位置づけ: TASK-15.2（#17）の scripts/dep-audit.sh は `cargo audit` を素通しで
-# 実行するだけで、指摘が出ても「CI が赤くなる」以上の情報（次に何をすべきか）を
-# 出力しない。本スクリプトはその不足を補い、dep-audit.sh から呼ばれる形で
-# 「検知したら機械可読なトリアージが自動生成される」状態にする（TASK-12.1「AI が
-# 能動的に改善案を提示する機構」の一部）。改善提案フロー・運用規約のドキュメント
-# 化は #80（TASK-12.1-2）のスコープであり、本スクリプトは機構（ロジック）のみを
-# 担う。
+# dep-audit.sh から呼ばれ、指摘の検知時に機械可読なトリアージを自動生成する。
 #
 # 区分ロジック:
 #   - vulnerabilities.list[] のうち versions.patched が非空          → 自動更新提案
 #   - vulnerabilities.list[] のうち versions.patched が空（未修正）  → 要エスカレーション
 #   - warnings.*（unmaintained / unsound / yanked / notice）         → 情報（記録・監視）
 #     （cargo audit の既定どおり、warnings のみでは CI を失敗させない安全側の判断）
+#
+# 改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク）を
+# 機械的に揃える（docs/design/improvement-proposal-flow.md 4 節）。CI が `--body-file` で
+# そのまま Issue 起票するため、3 区分それぞれの非空分岐に検証方法・リスクの定型文を出力する。
 #
 # 終了コード:
 #   0 = vulnerability なし（warnings のみ、または完全にクリーン）
@@ -27,14 +24,6 @@
 # 値として取り出し、`eval` やシェルの再解釈（コマンド置換・`sh -c` 埋め込み）に一切渡さない。
 # printf '%s\n' で出力するに留め、レポート本文への埋め込みも markdown の素の文字列として
 # 扱う（コマンドとして実行されない）。
-#
-# 改善提案フローとの整合（#226、docs/design/improvement-proposal-flow.md 4 節）:
-# 改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク）のうち、
-# 従来は影響範囲（crate 表）と対応方針（推奨アクション）しか出力しておらず、CI が
-# `--body-file` でそのまま Issue 起票する際に「検証方法」「リスク」欄が欠落していた
-# （#218 D-2 の人手評価で不当判定の一因）。本スクリプトは 3 区分それぞれの非空分岐に
-# 検証方法・リスクの定型文を追加し、5 項目を機械的に揃える。区分ロジック・終了コード・
-# `--vuln-ids-output` の出力内容は変更しない（互換性維持）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

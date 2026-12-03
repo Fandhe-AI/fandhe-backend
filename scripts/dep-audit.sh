@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# 依存監査（TASK-15.2、#17、docs/spec/05-tasks.md）: cargo audit（既知脆弱性）と
+# 依存監査（TASK-15.2、docs/spec/05-tasks.md）: cargo audit（既知脆弱性）と
 # cargo deny check（ライセンス・出所・重複、deny.toml）を「全 feature 構成」で実行する。
 #
-# ci.yml の dep-audit ジョブから呼ばれる（deny.toml 冒頭コメント参照）。TASK-2.1 以降で
-# crates/plugin-* に feature が増えても、本スクリプトはそれを動的に列挙して監査対象に
-# 加えるため、CI 定義（ci.yml）・本スクリプト自体の変更は不要になる設計にしている。
-#
-# TASK-12.1-1（#79）: cargo audit の直接呼び出しは指摘があっても「CI が赤くなる」以上の
-# 情報を出さない。scripts/audit-triage.sh へ置き換え、指摘を「自動更新提案」
-# 「要エスカレーション」「情報（記録・監視）」に分類したトリアージレポートを
-# 生成させることで、AI が能動的に次のアクションを提示できるようにする
-# （フェイルクローズ動作・全 feature 構成の deny check は変更しない）。
+# ci.yml の dep-audit ジョブから呼ばれる（deny.toml 冒頭コメント参照）。crates/plugin-* の
+# feature は動的に列挙して監査対象に加えるため、feature が増えても CI 定義・本スクリプトの
+# 変更は不要。cargo audit は scripts/audit-triage.sh 経由で実行し、指摘を「自動更新提案」
+# 「要エスカレーション」「情報（記録・監視）」に分類したトリアージレポートを生成させる
+# （フェイルクローズ動作・全 feature 構成の deny check は変わらない）。
 #
 # 実装メモ（cargo-deny 0.19 時点の仕様確認結果）:
 # `cargo deny check` には `--features` / `--no-default-features` / `--all-features` の
