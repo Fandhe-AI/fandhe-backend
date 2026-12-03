@@ -1,54 +1,22 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）専有計測用の共通関数（TASK-15.4 相当 / #178）。
+# NFR-6（docs/spec/04-requirements.md）専有計測用の共通関数。
 #
-# このライブラリの役割:
-#   `benches/{webrtc,graphql,hub}-nfr6-bench.sh` 単体は「同一マシン上の他負荷」を
-#   考慮しない。並列 issue 実装ワークフロー下では host contention により
-#   RPS 比が大きく振れ、REQ-5/REQ-8/REQ-9 の NFR-6 判定が確定できなかった
-#   （`benches/reports/task-9.5-hub-wiring-performance.md` 診断:
-#   同一バイナリ・同一マシンでも計測タイミングだけで RPS が約 4.4 倍変動）。
-#   本ライブラリは (1) flock によるホストグローバル相互排他、(2) 静穏
-#   （quiescence）確認、(3) 環境スナップショット出力、の 3 機能を提供し、
-#   `benches/nfr6-exclusive.sh` から利用される「専有実行枠」の土台となる。
-#
-# ポート動的採番について（設計判断、docs/design/nfr6-exclusive-measurement.md 参照）:
-#   計画時点ではポートの動的採番も検討したが、対象 example
-#   （`crates/core/examples/{minimal,webrtc_nfr6,graphql_nfr6}.rs` ・
-#   `crates/plugin-hub-wiring/examples/hub_link_only.rs`）はいずれも
-#   `server.bind("127.0.0.1:<port>")` を Rust コード中にハードコードしており、
-#   env 経由のポート上書きに対応していない。本イシューは `crates/**` を
-#   変更しない方針のため、ポート動的採番は見送り、flock による直列化
-#   （同時に 1 計測のみ）と静穏確認を専有性の担保手段とする
-#   （見送りの理由・別イシュー化の要否は README・設計ドキュメントに記録）。
-#
-# ホステッドランナー移行後の位置づけ（イシュー #565 の棚卸し結果）:
-#   CI（bench-schedule.yml）は #554 で ubuntu ホステッド（ジョブごとにクリーンな
-#   使い捨て VM・単一ジョブ占有）へ移行したため、「共有 self-hosted ホスト上の
-#   他ジョブとの干渉防止」という当初の主目的は CI 経路では実質消滅した。
-#   それでも各機構は以下の理由で削除・no-op 化せず全て維持する:
-#   - 専有ロック（flock）: ローカル開発機での手動計測・並列 worktree の同時計測を
-#     直列化する現役の手段（本ライブラリは CI 専用ではない）。CI では常に即時取得
-#     でき無害
-#   - 静穏確認（loadavg + cargo/rustc/oha 検知）: ローカルでは干渉防止の主手段。
-#     ホステッドでも VM 初期化直後のバックグラウンド負荷・共有テナンシー由来の
-#     高負荷を BLOCKED としてフェイルクローズに検出する安全網（PASS へ丸めない
-#     設計思想は runner 種別に依存しない）
-#   - 環境スナップショット・BLOCKED 終了コード契約・symlink 拒否: 再現性記録・
-#     fail-closed・セキュリティの各性質は runner 非依存
-#   - 単発 FAIL 限定再試行（nfr6_run_with_fail_retry）: ホステッドは共有テナンシー
-#     （noisy neighbor）でノイズがむしろ増えうるため重要度が上がる
-#   実測根拠: 移行後の bench-schedule dispatch（run 31236262022）で PASS を確認済み
-#   （イシュー #554 コメント）。
-#
-# 呼び出し元: `benches/nfr6-exclusive.sh` が
-# `source "$(dirname "${BASH_SOURCE[0]}")/lib/exclusive.sh"` で読み込む。
-# セルフテスト: `scripts/tests/run-nfr6-exclusive-tests.sh` が本ファイルのみを
-# source し、`get_loadavg1` / `list_busy_process_names` を再定義してモック化した
-# 上で判定ロジックを検証する（`benches/lib/common.sh` 系の既存オフラインテスト
-# 方針・`scripts/accept/lib/nfr6-ratio.sh` と同じ「副作用のある呼び出し元本体は
-# 対象にしない」方針を踏襲）。
-#
-# 単体では実行しない（関数定義のみ、副作用なし）。
+# 役割: `benches/{webrtc,graphql,hub}-nfr6-bench.sh` 単体は同一マシン上の他負荷を考慮せず、host contention で
+#   RPS 比が大きく振れる（`benches/reports/task-9.5-hub-wiring-performance.md` 診断: 同一バイナリ・同一マシンでも
+#   計測タイミングだけで RPS が約 4.4 倍変動）。本ライブラリは (1) flock によるホストグローバル相互排他、
+#   (2) 静穏（quiescence）確認、(3) 環境スナップショット出力で、`benches/nfr6-exclusive.sh` ほかの専有実行枠の土台となる。
+# ポートは動的採番しない（docs/design/nfr6-exclusive-measurement.md）: 対象 example が
+#   `server.bind("127.0.0.1:<port>")` をハードコードして env で上書きできず、`crates/**` は変更しない方針のため。
+#   flock による直列化（同時に 1 計測のみ）と静穏確認を専有性の担保とする。
+# CI（bench-schedule.yml）は使い捨て VM のホステッドで動くため、共有 self-hosted ホストでの干渉防止という当初の
+#   主目的は CI 経路では消えたが、各機構は維持する:
+#   - 専有ロック（flock）: ローカル手動計測・並列 worktree の同時計測を直列化する手段。CI では常に即時取得でき無害
+#   - 静穏確認（loadavg + cargo/rustc/oha 検知）: ローカルの主手段。ホステッドでも VM 初期化直後のバックグラウンド負荷や
+#     共有テナンシー由来の高負荷を BLOCKED としてフェイルクローズに検出する安全網
+#   - 環境スナップショット・BLOCKED 終了コード契約・symlink 拒否: 再現性記録・fail-closed・セキュリティは runner 非依存
+#   - 単発 FAIL 限定再試行: ホステッドは noisy neighbor でノイズが増えうるため重要度が高い
+# セルフテスト: `scripts/tests/run-nfr6-exclusive-tests.sh` が本ファイルのみを source し、`get_loadavg1` /
+# `list_busy_process_names` をモックして判定ロジックを検証する。単体では実行しない（関数定義のみ、副作用なし）。
 
 # NOTE: `set -e` は付けない。本ファイルは source される前提であり、`-e` を
 # 有効化すると呼び出し元スクリプトの独自エラーハンドリング（trap・戻り値判定）を
@@ -89,21 +57,15 @@ _nfr6_validate_numeric() {
 # （セルフテストは本関数を再定義して固定値を返させ、静穏判定の境界値を検証する）。
 #
 # `uptime` の末尾表記は Linux が「load average: 0.1, 0.2, 0.3」、macOS が
-# 「load averages: 0.1 0.2 0.3」と異なる（複数形 + カンマなし）。旧実装は
-# `-F'load average'` で分割した第 2 フィールドの先頭語を取るため、macOS では
-# 「s:」という非数値が返り、`check_quiescence_once` がフェイルクローズで永遠に
-# BUSY と判定して静穏確認が成立しなかった。区切りを「load averages?:」の正規
-# 表現にして両表記から 1 分値のみを取り出す。
+# 「load averages: 0.1 0.2 0.3」と異なる（複数形 + カンマなし）。`-F'load average'` で分割して
+# 第 2 フィールドの先頭語を取ると macOS では非数値（「s:」）になり、`check_quiescence_once` が
+# フェイルクローズで永遠に BUSY と判定して静穏確認が成立しない。区切りを「load averages?:」の
+# 正規表現にして両表記から 1 分値だけを取り出す。
 #
-# `FANDHE_BACKEND_PROC_LOADAVG` は `/proc/loadavg` の参照先を差し替えるための
-# テスト専用フック（既定は `/proc/loadavg` のままで本番挙動は変わらない）。
-# 本番環境（Linux runner。旧 self-hosted・現 ubuntu ホステッドとも）では常に
-# `/proc/loadavg` が読めるため
-# `uptime` 分岐へ実際には到達せず、`scripts/tests/run-nfr6-exclusive-tests.sh`
-# は本フックで存在しないパスを指定して意図的に `uptime` 分岐を通し、上記の
-# 表記差分解析ロジック本体を直接検証する（#274 レビュー指摘: 既存テストは
-# 全ケースで `get_loadavg1` をモック関数に再定義しており、解析ロジック本体を
-# 検証する回帰テストが存在しなかった）。
+# `FANDHE_BACKEND_PROC_LOADAVG` は `/proc/loadavg` の参照先を差し替えるテスト専用フック（既定は
+# `/proc/loadavg`）。Linux runner では常に `/proc/loadavg` が読めて `uptime` 分岐へ到達しないため、
+# `scripts/tests/run-nfr6-exclusive-tests.sh` は本フックで存在しないパスを指定して `uptime` 分岐を通し、
+# 上記の表記差分の解析ロジック本体を直接検証する。
 get_loadavg1() {
     local proc_loadavg="${FANDHE_BACKEND_PROC_LOADAVG:-/proc/loadavg}"
     if [ -r "${proc_loadavg}" ]; then
@@ -169,15 +131,11 @@ check_quiescence_once() {
 # 繰り返して待機が進まず、ループが無限に BLOCKED を返せなくなる（有界待機の
 # 契約に反する）。ポーリング間隔は 1 秒にクランプする。
 #
-# 有界性・待機時間の担保は経過時間（bash 組み込み変数 `SECONDS`、シェル起動
-# からの経過秒数）そのもので判定する（PR #193 Bugbot 指摘の修正）。旧実装は
-# ループ回数（`QUIESCE_WAIT_SECS` を実効間隔で割った上限回数）で終了条件を
-# 判定しており、判定→sleep の順で「N 回目の判定失敗で BLOCKED」としていた
-# ため、実際の壁時計待機時間が `QUIESCE_WAIT_SECS` より約 1 ポーリング間隔分
-# 短くなり（`QUIESCE_POLL_INTERVAL_SECS` がそれ未満だと即座に BLOCKED になり
-# 得た）、「秒単位で待つ」という契約に反していた。本実装は起点からの経過秒数
-# が `QUIESCE_WAIT_SECS` に達するまでは BLOCKED と判定せず、残り時間を超えない
-# 範囲でのみ sleep することで、有界性を保ったまま実際の待機時間を保証する。
+# 有界性・待機時間は経過時間（bash 組み込み変数 `SECONDS`）そのもので判定する。ループ回数で終了判定すると、
+# 実際の壁時計待機時間が `QUIESCE_WAIT_SECS` より約 1 ポーリング間隔分短くなり（間隔がそれ未満だと
+# 即座に BLOCKED になりうる）、「秒単位で待つ」契約に反する。起点からの経過秒数が `QUIESCE_WAIT_SECS`
+# に達するまでは BLOCKED と判定せず、残り時間を超えない範囲でだけ sleep することで、有界性を保ったまま
+# 実際の待機時間を保証する。
 wait_for_quiescence() {
     local effective_interval="${QUIESCE_POLL_INTERVAL_SECS}"
     if ! [[ "${effective_interval}" =~ ^[0-9]+$ ]] || [ "${effective_interval}" -lt 1 ]; then
@@ -268,55 +226,25 @@ snapshot_environment() {
     printf 'snapshot_busy_processes=%s\n' "${busy:-none}"
 }
 
-# 単発 FAIL を退行と誤認しないための限定再試行ラッパー（イシュー #285、
-# `benches/bench-accept-exclusive.sh` の定期実行化で導入）。
+# 単発 FAIL を退行と誤認しないための限定再試行ラッパー。
 #
-# 背景: `benches/reports/task-1.6-1-performance.md` の申し送りどおり、初回計測が
-# keep-alive 再接続ノイズ等で FAIL → 再実行 PASS と振れた実績がある。専有ロック
-# （flock）・静穏確認だけでは「計測開始直後の一過性ノイズ」までは吸収できないため、
-# 呼び出し元コマンドが終了コード 1（FAIL）を返した場合に限り、同一ロック保持中に
-# 静穏確認をやり直してから、指定された残り再試行回数だけ再実行する。
+# 初回計測がノイズで FAIL → 再実行 PASS と振れた実績（`benches/reports/task-1.6-1-performance.md`）がある。
+# 専有ロック・静穏確認では計測開始直後の一過性ノイズまで吸収できないため、呼び出し元コマンドが終了コード 1（FAIL）を
+# 返した場合に限り、同一ロック保持中に静穏確認をやり直して残り再試行回数まで再実行する。0（PASS）・2（BLOCKED）は
+# 確定的な結果として再試行しない（0 の再試行は偶然の PASS を過大評価しうる。2 は計測環境自体が壊れている）。
 #
-# 終了コード 0（PASS）・2（BLOCKED）はノイズ起因ではなく確定的な結果として扱い、
-# 再試行しない（0 を再試行すると偶然の 1 回 PASS を過大評価しうる。2 は計測環境
-# 自体が壊れているため再試行しても無意味、フェイルクローズで即座に BLOCKED を返す）。
+# 呼び出し対象の契約: 終了コード 1 は非決定的な計測 FAIL 専用。baseline 欠如・依存ツール欠如等の決定論的な環境失敗を
+# exit 1 で返すと、ノイズと誤認して無意味な静穏待機（最大 `QUIESCE_WAIT_SECS`）付きで再試行し、`bench-accept.sh` の
+# `write_report_conclusion` が複数回呼ばれて同一文言の「## 結論」が REPORT_MD へ重複追記される。決定論的な環境失敗は
+# `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（2、BLOCKED）で返すこと。
 #
-# 呼び出し対象コマンド側の契約（イシュー #479）: 終了コード 1（FAIL）は
-# **非決定的な計測 FAIL 専用**とする。baseline バイナリ欠如・依存ツール欠如等の
-# 決定論的な環境失敗を exit 1 で返すと、本関数がノイズと誤認して無意味な静穏待機
-# （最大 `QUIESCE_WAIT_SECS`）を挟んだ再試行を行い、`bench-accept.sh` の
-# 追記型レポート生成（`write_report_conclusion`）が複数回呼ばれて同一文言の
-# 「## 結論」セクションが REPORT_MD へ重複追記される（#476 で実証）。呼び出し
-# 対象コマンドは決定論的な環境失敗を `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`
-# （2、BLOCKED）で返す契約とし、本関数はそれをそのまま再試行せず返す
-# （#478 で baseline 欠如の exit コードを 1 → 2 へ統一し実害を解消、本イシューで
-# 契約をここに明文化）。
-#
-# 引数:
-#   $1          残り再試行回数（0 以上の整数。呼び出し元の `FAIL_RETRIES` をそのまま渡す。
-#               `FAIL_RETRIES=N` を指定すると、FAIL が続く限り最大 N 回まで再試行する
-#               ループとして扱う。PR #291 Bugbot 指摘対応: 旧実装は再試行ループを持たず
-#               1 回目の再試行結果を無条件に最終結果としていたため、N=2 以上を指定しても
-#               常に 1 回しか再試行されなかった）
-#   $2 以降     実行するコマンドとその引数（例: bash bench-accept.sh ...）
-# 標準エラー出力: 再試行の発生有無を人間可読ログとして出す（呼び出し元がログへ
-# 転記しやすいよう終了コードとは独立に記録する）。
-# 戻り値: 最終試行のコマンド終了コードをそのまま返す（PASS/FAIL の意味は呼び出し元
-# スクリプトの doc comment から変えない）。ただし再試行前の静穏確認自体が
-# `QUIESCE_WAIT_SECS` 待っても得られなかった場合は、直前の FAIL 結果をそのまま
-# 返さず `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（BLOCKED）を返す（PR #291 Bugbot
-# 指摘対応: 初回の静穏待機失敗は `bench-accept-exclusive.sh` 側で BLOCKED として
-# 扱われるのに対し、旧実装は再試行前の静穏待機失敗だけ FAIL のまま返しており、
-# 「ホストが混雑しているだけ」のケースを性能退行として誤検知しうる非対称があった）。
-#
-# 呼び出し元: `benches/bench-accept-exclusive.sh`（`FAIL_RETRIES` 既定 0 で導入前と
-# 同一挙動を維持する手動実行経路として引き続き利用可能。**イシュー #614 で
-# 週次 schedule ワークフロー（`.github/workflows/bench-schedule.yml`）は
-# `MAJORITY_TRIALS=3` 経由の `nfr6_run_with_majority`（下記）へ切り替わった**。
-# 本関数自体の契約・挙動は変更していない）。
-# セルフテスト: `scripts/tests/run-nfr6-exclusive-tests.sh` が `wait_for_quiescence` /
-# `snapshot_environment` をモック化した上で本関数のみを検証する
-# （既存の「副作用のある呼び出し元本体は対象にしない」方針を踏襲）。
+# 引数: $1 残り再試行回数（0 以上の整数。呼び出し元の `FAIL_RETRIES`。FAIL が続く限り最大 N 回まで再試行する）
+#       $2 以降 実行するコマンドとその引数（例: bash bench-accept.sh ...）
+# 戻り値: 最終試行のコマンド終了コード。ただし再試行前の静穏確認が `QUIESCE_WAIT_SECS` 待っても得られなかった場合は、
+# 直前の FAIL ではなく `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE` を返す（初回の静穏待機失敗は BLOCKED 扱いなので、
+# 混雑しているだけのケースを性能退行と誤検知しないため）。再試行の有無は標準エラーに出す。
+# 呼び出し元: `bench-accept-exclusive.sh`（`FAIL_RETRIES` 既定 0 の手動経路）。セルフテスト:
+# `scripts/tests/run-nfr6-exclusive-tests.sh` が `wait_for_quiescence` / `snapshot_environment` をモックして検証する。
 nfr6_run_with_fail_retry() {
     local retries_left="$1"
     shift
@@ -367,58 +295,26 @@ nfr6_run_with_fail_retry() {
     return "${status}"
 }
 
-# 一次判定（axum 比）の最大 3 試行・多数決ラッパー（イシュー #614、
-# `docs/design/bench-p95-criteria.md` 5.1 節）。
-#
-# `nfr6_run_with_fail_retry`（上記）は PASS/FAIL/BLOCKED の 3 値・「FAIL のみ
-# 単純再試行」契約のみを扱う。呼び出し対象コマンドが `P95_BAND=1` の
-# `bench-accept.sh`（exit 0/1/2/3、3 の INCONCLUSIVE を含む）を返しうる場合、
-# 本関数に置き換えて使う（`nfr6_run_with_fail_retry` 自体は本イシューで契約変更
-# しない。exit 3 は「FAIL でも PASS でもない」ため同関数の再試行対象外分岐を
-# 素通りし、そのまま呼び出し元へ返る後方互換な既定挙動を維持する。doc comment
-# のみ本節を追記）。
+# 一次判定（axum 比）の最大 3 試行・多数決ラッパー（`docs/design/bench-p95-criteria.md` 5.1 節）。
+# `P95_BAND=1` の `bench-accept.sh`（exit 0/1/2/3、3 は INCONCLUSIVE）を呼ぶ場合に、PASS/FAIL/BLOCKED の 3 値だけを
+# 扱う `nfr6_run_with_fail_retry` の代わりに使う。
 #
 # 契約:
-#   - 初回 PASS（0）は即確定（再試行しない）
-#   - 初回 BLOCKED（2）は即座に返す（決定論的な環境失敗のため再試行は無意味、
-#     `nfr6_run_with_fail_retry` と同じフェイルクローズ）
-#   - 初回が FAIL 候補（1）または INCONCLUSIVE（3）なら、静穏確認をやり直して
-#     最大 3 試行まで多数決する
-#   - 3 試行中 2 試行以上が同一判定（0/1/3 のいずれか）に達したらその判定で確定する。
-#     **ただし FAIL（1）が 3 試行中ちょうど 1 回だけ現れた場合（例: 1/0/0）は
-#     この多数決で確定しない**（下記「FAIL 単発票の非上書き」参照）
-#   - 判定が割れる（0/1/3 が 1 票ずつ等）、または 2 が試行途中で出現した場合は
-#     INCONCLUSIVE（exit 3）を返す（多数決不成立を PASS/FAIL へ丸めない、
-#     fail-closed）
+#   - 初回 PASS（0）は即確定、初回 BLOCKED（2）は即座に返す（決定論的な環境失敗は再試行が無意味。フェイルクローズ）
+#   - 初回が FAIL 候補（1）または INCONCLUSIVE（3）なら、静穏確認をやり直して最大 3 試行まで多数決する
+#   - 2 試行以上が同一判定（0/1/3）ならその判定で確定する。ただし FAIL（1）がちょうど 1 回だけ現れた場合は確定しない（次節）
+#   - 判定が割れる、または 2 が試行途中で出現した場合は INCONCLUSIVE（3）を返す（多数決不成立を PASS/FAIL へ丸めない）
 #
-# FAIL 単発票の非上書き（PR #621 codex-review P0 対応、
-# `docs/design/bench-p95-criteria.md` 5.1 節「6.1 節の (a) のみ該当試行との関係」）:
-#   本関数は各試行の終了コードのみを見て多数決するため、5.1/6.1 節が要求する
-#   「分布逸脱条件 (a) のみ該当・外因の証拠 (b) を欠く試行を多数決対象から除外する」
-#   判定（試行間の指標比比較・CPU 占有率プローブ照合が必要）を厳密には行えない
-#   （指標比・CPU_PROBE 結果は `bench-accept.sh` の REPORT_MD 側にのみ残り、本関数へは
-#   終了コードとしてしか伝播しない）。そのため保守的な近似として、3 試行中ちょうど
-#   1 回だけ FAIL（1）が現れ、残り 2 試行が同一の非 FAIL 判定（PASS または
-#   INCONCLUSIVE）で一致した場合（例: 1/0/0・1/3/3）でも、その非 FAIL 判定で
-#   多数決確定せず INCONCLUSIVE（3）を返す。「最初の試行が大幅な性能低下で FAIL、
-#   後続 2 試行が PASS」という断続的な真の退行が、単純な 2 対 1 多数決で PASS へ
-#   救済されてしまう fail-open を防ぐ（5.1 節の文言どおりの厳密な (a)/(b) 判定
-#   ではなく、より広く「FAIL 単発票は常に非上書き」とする安全側の近似である点に
-#   注意。指標比を本関数へ伝播する機構が整備され次第、厳密な (a)/(b) 判定へ
-#   置き換えることを検討する）。FAIL が 0 回・2 回以上（多数）・3 回（全会一致）の
-#   場合は本節の影響を受けず、通常の 2/3 多数決がそのまま適用される。
-#
+# FAIL 単発票の非上書き: 本関数は終了コードだけで多数決するため、5.1/6.1 節が要求する「分布逸脱条件 (a) のみ該当・
+# 外因の証拠 (b) を欠く試行の除外」（指標比・CPU 占有率プローブの照合が必要で、結果は REPORT_MD 側にしか残らない）は
+# 厳密に行えない。保守的な近似として、3 試行中ちょうど 1 回だけ FAIL で残り 2 試行が同一の非 FAIL 判定
+# （例: 1/0/0・1/3/3）の場合も、その判定で確定せず INCONCLUSIVE（3）を返す。「最初の試行が大幅な性能低下で FAIL、
+# 後続が PASS」という断続的な真の退行が 2 対 1 多数決で PASS へ救済される fail-open を防ぐ。FAIL が 0 回・2 回以上の
+# 場合は通常の 2/3 多数決。
 # 引数: $1 以降 実行するコマンドとその引数（例: env P95_BAND=1 bash bench-accept.sh ...）
-# 標準エラー出力: 各試行の判定・多数決結果を人間可読ログとして出す。
-# 戻り値: 0（PASS 確定）/ 1（FAIL 確定）/ 2（BLOCKED）/ 3（INCONCLUSIVE、多数決
-# 不成立を含む）のいずれか。
-#
-# 呼び出し元: `benches/bench-accept-exclusive.sh`（`MAJORITY_TRIALS` 既定 0 では
-# 使用せず、既存の `nfr6_run_with_fail_retry` 経路を維持。`MAJORITY_TRIALS=3`
-# 指定時のみ本関数経由になる）。
-# セルフテスト: `scripts/tests/run-bench-band-majority-tests.sh` が本関数のみを
-# モックコマンドで検証する（既存の「副作用のある呼び出し元本体は対象にしない」
-# 方針を踏襲）。
+# 戻り値: 0（PASS 確定）/ 1（FAIL 確定）/ 2（BLOCKED）/ 3（INCONCLUSIVE、多数決不成立を含む）。
+# 呼び出し元: `bench-accept-exclusive.sh`（`MAJORITY_TRIALS=3` 指定時のみ）。
+# セルフテスト: `scripts/tests/run-bench-band-majority-tests.sh`。
 nfr6_run_with_majority() {
     "$@"
     local first_status=$?

@@ -1,38 +1,23 @@
 #!/usr/bin/env bash
-# イシュー #473: `compression-e2e-bench.sh`（compression 有効構成の並行負荷下
-# E2E p99 比較）の専有計測 wrapper（`benches/bench-accept-exclusive.sh` の
-# 構造を踏襲）。
+# `compression-e2e-bench.sh`（compression 有効構成の並行負荷下 E2E p99 比較）の専有計測 wrapper
+# （`benches/bench-accept-exclusive.sh` の構造を踏襲）。
 #
-# `benches/lib/exclusive.sh` の専有実行枠（flock によるホストグローバル
-# 相互排他・静穏（quiescence）確認・環境スナップショット）を取得したうえで
-# `compression-e2e-bench.sh` を 1 回実行する。並列 issue 実装ワークフロー下では
-# host contention により p99 が大きく振れうるため（`benches/nfr6-exclusive.sh`
-# と同根の問題）、専有計測なしでは判定が確定しないおそれがある。
-#
-# 本スクリプトは **PASS/FAIL の閾値判定を持たない**（`bench-accept.sh` とは
-# 異なり比較計測であり受け入れテストではない）。実測値の判定
-# （しきい値 64 KiB 維持 or 見直し要）は `benches/reports/
-# issue473-compression-e2e.md` へ人間可読な形で記録する。
-#
-# ビルド（`compression_e2e_bench` example の release ビルド）は本 wrapper が
-# **専有ロック取得後・静穏確認前**に行う。ロック取得前にビルドすると、他の
-# 専有計測プロセスが既に共有ロックを保持し計測中の間にホスト負荷を急増させて
-# しまい、`nfr6-exclusive.sh` が依存する flock 相互排他保証そのものを崩す
-# （イシュー #260 PR #268 Bugbot 指摘 "Pre-lock build breaks exclusivity" の
-# 再発防止。`bench-accept-exclusive.sh` と同一の順序規約
-# 「lock → build → wait_for_quiescence → measure」を踏襲する）。
+# `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境スナップショット）を取得して
+# から `compression-e2e-bench.sh` を 1 回実行する。host contention で p99 が振れるため、専有計測なしでは
+# 判定が確定しない（`nfr6-exclusive.sh` と同根）。PASS/FAIL の閾値判定は持たない（比較計測であり受け入れ
+# テストではない）。実測値の判定（しきい値 64 KiB 維持 or 見直し要）は
+# `benches/reports/issue473-compression-e2e.md` に記録する。
+# 順序: lock → build → wait_for_quiescence → measure（`bench-accept-exclusive.sh` と同じ）。ロック取得前に
+# `compression_e2e_bench` example をビルドすると、他の専有計測中にホスト負荷を急増させ flock の相互排他保証を
+# 崩すため、ビルドはロック取得後・静穏確認前に行う。
 #
 # 終了コード:
 #   0 = 計測成功（`compression-e2e-bench.sh` が正常終了）
 #   1 = `compression-e2e-bench.sh` が異常終了（前提ツール欠如・oha 実行失敗等）
 #   `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2） = 専有ロック取得不能・
-#     ビルド失敗・静穏未達で計測そのものに着手できず BLOCKED（PASS へ丸めない。
-#     フェイルクローズ）
-#
-# 呼び出し元: 人間が `bash benches/compression-e2e-exclusive.sh` として直接
-# 実行する（週次 schedule への組み込みは不採用。理由は
-# `docs/design/plugin-boundary.md` 5.10.7 節「E2E 検証（イシュー #473）」
-# 小節・`benches/reports/issue473-compression-e2e.md` を参照）。
+#     ビルド失敗・静穏未達で計測そのものに着手できず BLOCKED（PASS へ丸めない。フェイルクローズ）
+# 呼び出し元: 人間が `bash benches/compression-e2e-exclusive.sh` として直接実行する（週次 schedule へは
+# 組み込まない。理由は `docs/design/plugin-boundary.md` 5.10.7 節と `benches/reports/issue473-compression-e2e.md`）。
 
 set -euo pipefail
 

@@ -1,29 +1,17 @@
 #!/usr/bin/env bash
 # 複数フレームワークの参照実装を同一パラメータで横並び計測し、比較表（Markdown）を出力する。
-#
-# このスクリプトの役割:
-#   `crates/axum-ref`（axum）・`crates/core/examples/core-bench.rs`（fandhe-backend）・
-#   `benches/refs/`（actix-web / Rocket）のように、同一 4 エンドポイント
-#   （GET /health, GET /hello/{name}, GET /users/{id}, POST /echo）を提供する
-#   計測対象バイナリを `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` /
-#   `bench-footprint.sh` を **順に**（同時起動しない）実行して RPS・p50/p95/p99・
-#   負荷時 RSS・アイドル RSS・バイナリサイズ・起動時間を収集する。
-#
-#   `bench-accept.sh`（REQ-1 / NFR-1 / NFR-2 の axum 比受け入れ判定）とは目的が異なり、
-#   **PASS/FAIL 判定を持たない**。先頭に指定した対象を比率計算の基準（=1.00）として
-#   相対値を併記するだけの情報提供用ハーネスであり、CI ゲートには組み込まない
-#   （同一ホスト計測ノイズ、benches/README.md）。
-#
-# 呼び出し元: 開発者が手動実行する想定。サブスクリプトは `RESULT_JSON=<tmp>` 付きで
-#   起動し、機械可読 JSON を jq で読む（stdout テキストのパースは行わない。
-#   lib/common.sh の write_result_json 契約）。
+# 同一 4 エンドポイント（GET /health, GET /hello/{name}, GET /users/{id}, POST /echo）の計測対象バイナリ
+# （`crates/axum-ref`・`core-bench`・`benches/refs/` の actix-web / Rocket 等）を `NAME=BIN` の組で受け取り、
+# `bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に（同時起動しない）実行して RPS・p50/p95/p99・
+# 負荷時 RSS・アイドル RSS・バイナリサイズ・起動時間を収集する。PASS/FAIL 判定は持たず、先頭の対象を基準
+# （=1.00）とした相対値を併記するだけで、CI ゲートには組み込まない（同一ホスト計測ノイズ、benches/README.md）。
+# サブスクリプトは `RESULT_JSON=<tmp>` 付きで起動し JSON を jq で読む（lib/common.sh の write_result_json 契約）。
 #
 # 使い方:
 #   ./benches/bench-compare.sh axum=target/release/axum-ref \
 #       fandhe-backend=target/release/examples/core-bench \
 #       actix-web=benches/refs/target/release/actix-ref \
 #       rocket=benches/refs/target/release/rocket-ref
-#
 # 環境変数:
 #   RUNS / DURATION / CONNECTIONS  lib/common.sh の既定（5 / 15s / 128）を継承
 #   REPORT_MD                      指定時、比較表（Markdown）をこのパスにも書き出す
@@ -72,12 +60,10 @@ for pair in "$@"; do
         echo "エラー: NAME は英数字・'.'・'_'・'-' のみ使用できます（現在: ${name}）" >&2
         exit 1
     fi
-    # NAME は RESULT_DIR 内の JSON ファイル名（`<NAME>-http.json` 等）と比較表の行キーを
-    # 兼ねるため一意でなければならない。重複を許すと後続の計測が先行の JSON を上書きし、
-    # 表生成時に両行が最後のバイナリの結果を読んで「正常終了したまま誤った比較表」に
-    # なる（先頭 NAME が重複すると比率の基準値まで別バイナリへ置き換わる）。
-    # フェイルクローズで即時エラー終了する（PR #651 codex-review P1 対応。macOS 既定の
-    # bash 3.2 には連想配列がないため配列走査で検査する）。
+    # NAME は RESULT_DIR 内の JSON ファイル名（`<NAME>-http.json` 等）と比較表の行キーを兼ねる
+    # ため一意でなければならない。重複すると後続の計測が先行の JSON を上書きし、比率の基準値まで
+    # 別バイナリに置き換わったまま「正常終了した誤った比較表」になるので、即時エラー終了する。
+    # macOS 既定の bash 3.2 には連想配列がないため配列走査で検査する。
     for existing in "${NAMES[@]+"${NAMES[@]}"}"; do
         if [ "${existing}" = "${name}" ]; then
             echo "エラー: NAME '${name}' が重複しています。対象ごとに一意の NAME を指定してください" >&2

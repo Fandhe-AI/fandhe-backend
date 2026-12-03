@@ -1,53 +1,26 @@
 #!/usr/bin/env bash
-# REQ-16（plugin-jwt）の NFR-6 empirical 計測スクリプト（イシュー #821）。
-#
-# このスクリプトの役割:
-#   `fandhe-backend-plugin-jwt` の `JwtGate` を登録した最小サーバ
-#   （`crates/plugin-jwt/examples/jwt_gate_server.rs`）が、無関係パス（`GET /`）への
-#   RPS・p95 レイテンシに与える影響を、実際にビルドしたバイナリへ `oha` で負荷をかけて
-#   計測する。`benches/hub-nfr6-bench.sh` と同型。
-#
-# 比較設計（hub 版との違い）:
-#   `JwtGate::check` は経路の除外を持たず、トークンが無ければどのパスでも 401 を返す。
-#   ヘッダ無しで `GET /` を叩くと baseline の 200 とゲートの 401 という異なる応答形状を
-#   比べてしまう（task-9.5 レポートが撤回した不正な比較と同じ形）。そのため:
-#   - サーバが起動時に有効トークンを作り、`FANDHE_BACKEND_JWT_BENCH_TOKEN_FILE` へ書く
-#   - 全系統（baseline を含む）に同じ `Authorization: Bearer <token>` を付けて負荷をかける
-#     （ヘッダ解析コストが揃い、差がゲートのコストだけになる）
-#   RS256 は署名が長くヘッダ転送量・解析コストが異なるため、RS256 の比率は RS256 トークンを
-#   付けた baseline を分母にする（ES256 の baseline とは別に計測する）。
-#   各試行は oha の JSON で成功率 100% かつ全応答 200 を検証し、満たさなければ中止する。
-#   系統は (a) baseline（minimal）、(b) リンクのみ（ゲート未登録）、(c) ゲート有効 +
-#   有効トークン（ES256 が主計測、RS256 も 1 系列）。
-#
-# 判定の解釈:
-#   NFR-6 の狭義帯は「パスが一致したときだけ介入する拡張点」向け。全パスに介入する
-#   ゲートは NFR-7（標準ミドルウェア有効時の劣化 5% 以内）に近いため、合否は実務許容帯
-#   （95〜105%）で見て、狭義帯外は WARN として記録する（PASS に丸めない）。
-#   主判定は (c) ES256 対 (a)。stdout の `rps_ratio_pct=` / `p95_ratio_pct=` がそれ。
-#
-# 前提（本スクリプトはビルドも oha の取得も自動実行しない）:
-#   - `cargo build --release -p fandhe-backend-core --example minimal --no-default-features`
-#   - `cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server`
-#   - oha / jq / curl
-#
-# DPoP 系列（イシュー #906、opt-in: `JWT_DPOP=1`）:
-#   系列 (d)「ゲート有効 + DPoP（`DpopMode::AllowUnboundBearer`）+ `cnf` のない ES256 トークンを
-#   Bearer で提示」を追加する。DPoP を有効にしたゲートを Bearer の通信が通るコスト（スキームと
-#   `cnf` の検査のみ、proof なし）に当たる。比は (a) baseline と (c) ES256 ゲート有効の両方を分母に
-#   して出し、主判定のキー（`rps_ratio_pct=` ほか）は変えない。
-#   **`DpopMode::Required` で要求ごとに proof を付ける経路は、HTTP では計測しない**。`oha` は固定
-#   ヘッダしか送れず、2 回目以降は同じ proof が `jti` の再使用検知で 401 になる（検知を無効にする
-#   設定をライブラリへ足すのは安全性の後退のため行わない）。その経路はプロセス内の
-#   `crates/plugin-jwt/examples/jwt_dpop_bench.rs` で計測する。
-#   前提の追加ビルド: `cargo build --release -p fandhe-backend-plugin-jwt --features dpop --example jwt_gate_server`
-#   （`dpop` feature なしのバイナリでは起動時にエラーで終了し、中止する）
-#
-# 終了コード: 計測できれば判定に関わらず 0。前提欠落・正常性確認の失敗は非 0
-# （誤った比較を記録しないため）。
-# 呼び出し元: 人間が `bash benches/jwt-nfr6-bench.sh` として直接実行する、または
-# `TARGETS=jwt bash benches/nfr6-exclusive.sh`（専有枠）。結果は
-# `benches/reports/issue821-jwt-verify-performance.md` へ転記する。
+# REQ-16（plugin-jwt）の NFR-6 empirical 計測スクリプト（`benches/hub-nfr6-bench.sh` と同型）。
+# 役割: `JwtGate` を登録した最小サーバ（`crates/plugin-jwt/examples/jwt_gate_server.rs`）が無関係パス（`GET /`）の
+#   RPS・p95 に与える影響を `oha` で計測する。系統は (a) baseline（minimal）、(b) リンクのみ（ゲート未登録）、
+#   (c) ゲート有効 + 有効トークン（ES256 が主計測、RS256 も 1 系列）。
+# 比較設計: `JwtGate::check` は経路除外を持たず、トークンが無ければどのパスでも 401 を返す。ヘッダ無しだと
+#   baseline の 200 とゲートの 401 という異なる応答形状を比べてしまうため、サーバが起動時に有効トークンを作って
+#   `FANDHE_BACKEND_JWT_BENCH_TOKEN_FILE` へ書き、baseline を含む全系統に同じ `Authorization: Bearer <token>` を
+#   付ける（差がゲートのコストだけになる）。RS256 は署名が長くヘッダ解析コストが異なるため、RS256 トークンを付けた
+#   baseline を分母にする。各試行は oha の JSON で成功率 100% かつ全応答 200 を検証し、満たさなければ中止する。
+# 判定: NFR-6 の狭義帯は「パスが一致したときだけ介入する拡張点」向け。全パスに介入するゲートは NFR-7（劣化 5% 以内）に
+#   近いため、合否は実務許容帯（95〜105%）で見て、狭義帯外は WARN として記録する（PASS に丸めない）。主判定は
+#   (c) ES256 対 (a)（stdout の `rps_ratio_pct=` / `p95_ratio_pct=`）。
+# 前提（ビルドも oha の取得も自動実行しない）: `cargo build --release -p fandhe-backend-core --example minimal
+#   --no-default-features`、`cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server`、oha / jq / curl。
+# DPoP 系列（opt-in: `JWT_DPOP=1`）: 系列 (d)「ゲート有効 + DPoP（`DpopMode::AllowUnboundBearer`）+ `cnf` のない ES256
+#   トークンを Bearer で提示」を追加する（スキームと `cnf` の検査のみ）。比は (a)・(c) の両方を分母に出し、主判定の
+#   キーは変えない。`DpopMode::Required` の要求ごと proof 経路は HTTP では計測しない（`oha` は固定ヘッダしか送れず、
+#   2 回目以降は `jti` の再使用検知で 401 になる。検知を無効にする設定は安全性の後退のため足さない）。その経路は
+#   `crates/plugin-jwt/examples/jwt_dpop_bench.rs` で計測する。追加ビルドは `--features dpop`（無しは起動時エラーで中止）。
+# 終了コード: 計測できれば判定に関わらず 0。前提欠落・正常性確認の失敗は非 0（誤った比較を記録しない）。
+# 呼び出し元: 人間が `bash benches/jwt-nfr6-bench.sh` か `TARGETS=jwt bash benches/nfr6-exclusive.sh`（専有枠）で実行する。
+#   結果は `benches/reports/issue821-jwt-verify-performance.md` へ転記する。
 
 set -euo pipefail
 

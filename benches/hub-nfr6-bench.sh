@@ -1,39 +1,23 @@
 #!/usr/bin/env bash
-# REQ-9（docs/spec/04-requirements.md）NFR-6 の empirical 計測スクリプト（TASK-9.5 / #65）。
+# REQ-9（docs/spec/04-requirements.md）NFR-6 の empirical 計測スクリプト。
 #
-# このスクリプトの役割:
-#   `fandhe-backend-plugin-hub-wiring` をリンクした最小サーバ（`examples/hub_link_only.rs`、
-#   `FANDHE_BACKEND_HUB_GATE=off` で `TenantGate` 未登録＝リンクコストのみを分離計測）が、
-#   無関係パス（`GET /`）への RPS・p95 レイテンシに与える影響が誤差範囲に収まる
-#   ことを、実際にビルドした 2 バイナリ（ベースライン `examples/minimal`／
-#   比較対象 `examples/hub_link_only`）へ `oha` で負荷をかけて検証する。
-#   `benches/graphql-nfr6-bench.sh`・`benches/webrtc-nfr6-bench.sh`（TASK-5.2・
-#   TASK-8.4）と同型。
-#
-#   `examples/hub_service_demo.rs`（PoC-6 相当のマルチテナント `/items` 系
-#   ハンドラを持つ実データ入り example）は使わない。マルチルート登録・
-#   シードストア・`Authenticator` 呼び出し等のアプリケーション層オーバーヘッドが
-#   リンクコストの計測値へ混入するため（Cursor Bugbot review 4727552092
-#   指摘1、PR #163）。`hub_link_only.rs` は `examples/minimal.rs` と同一の
-#   `GET /` のみを持つ最小構成（`crates/plugin-hub-wiring/examples/
-#   hub_link_only.rs` 冒頭 doc 参照）。
-#
-# 前提:
-#   - `cargo build --release -p fandhe-backend-core --example minimal
-#      --no-default-features`
+# 役割: `fandhe-backend-plugin-hub-wiring` をリンクした最小サーバ（`examples/hub_link_only.rs`、
+#   `FANDHE_BACKEND_HUB_GATE=off` で `TenantGate` 未登録＝リンクコストのみを分離計測）が、無関係パス
+#   （`GET /`）の RPS・p95 に与える影響が誤差範囲に収まることを、ベースライン `examples/minimal` と
+#   比較対象 `examples/hub_link_only` の 2 バイナリへ `oha` で負荷をかけて検証する（`benches/graphql-nfr6-bench.sh`・
+#   `benches/webrtc-nfr6-bench.sh` と同型）。実データ入りの `examples/hub_service_demo.rs` は使わない
+#   （マルチルート登録・シードストア・`Authenticator` 呼び出し等のアプリ層オーバーヘッドがリンクコストの計測値へ
+#   混入するため）。`hub_link_only.rs` は `minimal.rs` と同一の `GET /` のみの最小構成。
+# 前提（ビルドは自動実行せず、既存バイナリの存在だけ検査する。benches/lib/common.sh の「サプライチェーン考慮・
+# 自動取得しない」方針）:
+#   - `cargo build --release -p fandhe-backend-core --example minimal --no-default-features`
 #   - `cargo build --release -p fandhe-backend-plugin-hub-wiring --example hub_link_only`
-#   （本スクリプトはビルドを自動実行しない。既存バイナリの存在を検査するのみ。
-#    benches/lib/common.sh の「サプライチェーン考慮・自動取得しない」方針を踏襲）
-#
-# 参考値（PASS/FAIL 判定には使わない）:
-#   `hub_service_demo`（実データ入り example）を使い、`FANDHE_BACKEND_HUB_GATE` を未設定にした
-#   「ゲート有効 + 有効トークン」構成のスループットを opt-in コストとして手動計測し
-#   併記する（`benches/reports/task-9.5-hub-wiring-performance.md` に転記。
-#   `hub_link_only` は空 JWKS のため実トークンでの opt-in 計測はできない）。
-#
-# 呼び出し元: 人間が `bash benches/hub-nfr6-bench.sh` として直接実行する。
-# 結果は `docs/acceptance/req9-hub-wiring.md` §NFR /
-# `benches/reports/task-9.5-hub-wiring-performance.md` へ転記する。
+# 参考値（PASS/FAIL 判定には使わない）: `hub_service_demo` で `FANDHE_BACKEND_HUB_GATE` を未設定にした
+#   「ゲート有効 + 有効トークン」構成のスループットを opt-in コストとして手動計測し併記する
+#   （`benches/reports/task-9.5-hub-wiring-performance.md` に転記。`hub_link_only` は空 JWKS のため
+#   実トークンでの opt-in 計測はできない）。
+# 呼び出し元: 人間が `bash benches/hub-nfr6-bench.sh` として直接実行する。結果は
+# `docs/acceptance/req9-hub-wiring.md` §NFR / `benches/reports/task-9.5-hub-wiring-performance.md` へ転記する。
 
 set -euo pipefail
 

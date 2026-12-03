@@ -1,35 +1,21 @@
 #!/usr/bin/env bash
-# 交互（interleave）ペア測定エンジン（イシュー #613）。
+# 交互（interleave）ペア測定エンジン。
 #
-# このライブラリの役割:
-#   before/after（baseline/core、または A/B 2 バイナリ）を「セッション単位で
-#   交互に」計測することで、順序効果・時間帯ドリフトを排除する（背景・実証は
-#   `benches/reports/issue593-p1-zero-copy-bench.md` 9.7 節、
-#   `docs/design/bench-hosted-runner.md`）。
-#
-#   呼び出し元:
-#     - `benches/bench-accept.sh`（`INTERLEAVE=1` opt-in。既存の axum 比一次
-#       判定を baseline/core 交互セッションへ切り替える。判定ロジック自体は
-#       無変更）
-#     - `benches/bench-pair.sh`（新設の二次判定エントリポイント。本ファイルの
-#       `interleave_pair_verdict` で #612 5.2 節の M2 判定を行う）
-#
-#   セッション本体の計測（oha 実行・中央値算出・RESULT_JSON 出力）は
-#   `benches/bench-http.sh` をサブプロセスとして呼び出すことで再利用する
-#   （測定ロジックの二重実装を避け、`CPU_PROBE=1` 統合・RESULT_JSON スキーマを
-#   1 箇所に保つ）。本ファイル自身は「どの順序で・どのポートで・何回」
-#   セッションを回すかのオーケストレーションと、二次判定の純関数のみを持つ。
-#
-# セルフテスト: `scripts/tests/run-bench-cpu-probe-tests.sh` が
-# `interleave_remeasure_window` / `interleave_pair_verdict`（副作用のない純粋な
-# 判定ロジック）を対象に検証する。`interleave_run_session`（実サーバ起動・oha
-# 実行を伴う）自体はセルフテスト対象外（`benches/lib/exclusive.sh` と同じ
-# 「副作用のある呼び出し元本体は対象にしない」方針）だが、`interleave_run_pairs`
-# の実行順序オーケストレーション（ペアごとの A→B / B→A 交互化）は
-# `interleave_run_session` を呼び出し順序記録スタブへ差し替えて検証する
-# （実サーバ・oha 非依存、イシュー #613 P1 レビュー指摘対応）。
-#
-# 単体では実行しない（関数定義のみ、副作用なし）。
+# 役割: before/after（baseline/core、または A/B 2 バイナリ）を「セッション単位で交互に」計測し、
+#   順序効果・時間帯ドリフトを排除する（背景・実証は `benches/reports/issue593-p1-zero-copy-bench.md`
+#   9.7 節、`docs/design/bench-hosted-runner.md`）。セッション本体（oha 実行・中央値算出・
+#   RESULT_JSON 出力）は `benches/bench-http.sh` をサブプロセスで呼んで再利用し（測定ロジックの
+#   二重実装を避け、`CPU_PROBE=1` 統合・RESULT_JSON スキーマを 1 箇所に保つ）、本ファイルは
+#   順序・ポート・回数のオーケストレーションと二次判定の純関数だけを持つ。
+# 呼び出し元:
+#   - `benches/bench-accept.sh`（`INTERLEAVE=1` opt-in。一次判定を baseline/core 交互セッションへ
+#     切り替える。判定ロジック自体は無変更）
+#   - `benches/bench-pair.sh`（二次判定。`interleave_pair_verdict` で 5.2 節の M2 判定を行う）
+# セルフテスト: `scripts/tests/run-bench-cpu-probe-tests.sh` が純粋な判定ロジック
+#   （`interleave_remeasure_window` / `interleave_pair_verdict`）を検証する。`interleave_run_session`
+#   （実サーバ起動・oha 実行）は対象外（`benches/lib/exclusive.sh` と同じ方針）だが、
+#   `interleave_run_pairs` の A→B / B→A 交互化の実行順序は `interleave_run_session` を
+#   呼び出し順序記録スタブへ差し替えて検証する（実サーバ・oha 非依存）。単体では実行しない。
 
 set -uo pipefail
 
@@ -154,44 +140,22 @@ interleave_run_session() {
         bash "${INTERLEAVE_LIB_DIR}/../bench-http.sh" >/dev/null
 }
 
-# A/B 2 バイナリを `PAIRS` 回、ペアごとに実行順序を交互化（奇数ペア A→B・偶数
-# ペア B→A）してセッション計測する。
-#
-# 順序効果排除の根拠（イシュー #613 P1 レビュー指摘対応）: 全ペアを固定
-# A→B 順で実行すると、ウォームアップ・キャッシュ・温度/周波数・直前セッションの
-# 負荷残差といった位置効果が毎回同じ側（常に 2 番目に走る B）へ偏り、本ファイル
-# 冒頭で掲げる「順序効果・時間帯ドリフトを排除する」契約を満たさない。奇数/偶数
-# ペアで実行順序を入れ替えることで、位置効果が A/B 双方へ均等に分散し、8 回
-# （既定 PAIRS）の測定全体では相殺される。出力ファイルは常に**バイナリの
-# 識別（A=pre/B=cur）**で `a-<i>.json` / `b-<i>.json` に書き分け、実行順序を
-# 反映しない（呼び出し元の `bench-pair.sh` / `bench-accept.sh` が算出する
-# cur/pre 比の意味論はファイル名にのみ依存し、実行順序に依存しないため、この
-# 交互化は既存の比率計算契約を破らない）。
+# A/B 2 バイナリを `PAIRS` 回、ペアごとに実行順序を交互化（奇数ペア A→B・偶数ペア B→A）してセッション計測する。
+# 全ペアを固定 A→B 順で実行すると、ウォームアップ・キャッシュ・温度/周波数・直前セッションの負荷残差といった位置効果が
+# 常に 2 番目に走る B へ偏る。交互化で位置効果が A/B 双方へ分散し、8 回（既定 PAIRS）の測定全体では相殺される。
+# 出力ファイルは常にバイナリの識別（A=pre/B=cur）で `a-<i>.json` / `b-<i>.json` に書き分け、実行順序を反映しない
+# （cur/pre 比の意味論はファイル名にのみ依存するため、交互化は比率計算の契約を破らない）。
 #
 # 引数: $1 BIN_A $2 PORT_A $3 BIN_B $4 PORT_B $5 出力先ディレクトリ
-#       $6 quiesce_gate_fn（省略可、既定空文字＝無効）。空でなければ**各ペア
-#       開始直前**（当該ペアの最初のセッション開始前、i = 1..PAIRS 各回に 1 回）に「関数名」
-#       として呼び出す（呼び出しシグネチャ: `"${quiesce_gate_fn}" "<label>"`。
-#       呼び出し元スクリプトが `source` 済みの同一シェル内関数を渡す想定 —
-#       本ファイルはサブシェルを起こさないため、呼び出し元定義の関数がそのまま
-#       可視）。当該ペアの 2 番目のセッション直前には呼ばない: `wait_for_quiescence`
-#       （`lib/exclusive.sh`）は 1 分間 loadavg を見るため、直前に完走した
-#       自分自身の 1 番目のセッション負荷の残差を「外部汚染」と誤検知しうる
-#       （2 セッション間隔を空けずに毎セッション判定すると、この自己負荷の減衰待ちで
-#       頻繁に `SECTION_QUIESCE_WAIT_SECS` 消費・誤 BLOCKED を招くおそれが
-#       ある）。ペア単位（PAIRS 回、既定 8）ならこのリスクを抑えつつ、区間
-#       開始前 1 回だけでは検出できない複数ペアにまたがるドリフト・汚染を
-#       検出できる。静穏未達時に当該関数が `exit 2` 等でプロセスを終了させる
-#       契約は呼び出し元（`bench-accept.sh` の `run_section_quiescence_gate`）
-#       が持ち、本関数はその呼び出しタイミングの提供にのみ責務を限定する
-#       （イシュー #613 P1 レビュー指摘対応。`SECTION_QUIESCENCE=1` +
-#       `INTERLEAVE=1` 併用時、baseline/core 各区間開始前 1 回だけでは
-#       最大 PAIRS 回（既定 8）にわたるドリフト・汚染を検出できないため、
-#       ペア単位の静穏再確認フックを追加した）。
-# 出力: `<out_dir>/a-<i>.json` / `<out_dir>/b-<i>.json`（i = 1..PAIRS、
-#       `bench-http.sh` の RESULT_JSON スキーマそのまま）
-# 呼び出し元（`bench-pair.sh` / `bench-accept.sh` の INTERLEAVE モード）が
-# 生成された JSON ペアを読み、エンドポイントごとの cur/pre 比を算出する。
+#       $6 quiesce_gate_fn（省略可、既定空文字＝無効）。空でなければ各ペア開始直前（当該ペアの最初のセッション開始前）に
+#       `"${quiesce_gate_fn}" "<label>"` の形で関数名として呼ぶ（呼び出し元が `source` 済みの同一シェル内関数。
+#       本ファイルはサブシェルを起こさない）。ペア内の 2 番目のセッション直前には呼ばない: `wait_for_quiescence`
+#       （`lib/exclusive.sh`）は 1 分間 loadavg を見るため、直前に完走した自分自身のセッション負荷の残差を外部汚染と
+#       誤検知し、減衰待ちで `SECTION_QUIESCE_WAIT_SECS` を消費して誤 BLOCKED を招きうる。静穏未達時に当該関数が
+#       `exit 2` 等でプロセスを終了させる契約は呼び出し元（`bench-accept.sh` の `run_section_quiescence_gate`）が持ち、
+#       本関数は呼び出しタイミングの提供だけに責務を限定する。
+# 出力: `<out_dir>/a-<i>.json` / `<out_dir>/b-<i>.json`（i = 1..PAIRS、`bench-http.sh` の RESULT_JSON スキーマそのまま）。
+#       呼び出し元（`bench-pair.sh` / `bench-accept.sh` の INTERLEAVE モード）が読んで cur/pre 比を算出する。
 interleave_run_pairs() {
     local bin_a="$1" port_a="$2" bin_b="$3" port_b="$4" out_dir="$5"
     local quiesce_gate_fn="${6:-}"
