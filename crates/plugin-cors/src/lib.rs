@@ -1,55 +1,23 @@
-//! `fandhe-backend-plugin-cors`: CORS プラグイン（イシュー #305）。
+//! `fandhe-backend-plugin-cors`: CORS プラグイン。
 //!
 //! 拡張点対応: レスポンス後処理型（finalize_response）
-//! （3 拡張点 trait には非該当。固定シグネチャシームへの閉包根拠は
-//! `docs/design/plugin-boundary.md` 5.9 節、機械可読宣言の規約は
-//! `docs/design/dependency-graph-contract.md` 3 節、イシュー #305）
+//! （3 拡張点 trait には非該当。閉包根拠は `docs/design/plugin-boundary.md` 5.9 節）
 //!
-//! プリフライトは `crates/core/src/plugin.rs` の `finalize_response` 新設
-//! シームではなく、`crates/routes` の `Router::options_fallback`（イシュー
-//! #304）へ利用者が直接配線する 2 層構成（下記「背景・境界設計」節を参照）。
+//! `Middleware::on_response` は観測専用でレスポンスを変えられないため、CORS は 2 つに分けて配線する。
+//! プリフライトは利用者が [`preflight_response`] を `Router::options_fallback` へ直接配線する
+//! （登録済み method 一覧から `Access-Control-Allow-Methods` を導出でき、設定と実体が乖離しない）。
+//! 実リクエストはコアが `cors` feature 有効時のみ [`apply_cors_headers`] を全レスポンスへ適用する。
 //!
-//! # 背景・境界設計
-//!
-//! `Middleware::on_response` はレスポンスへの参照を持たない観測専用契約の
-//! ため、CORS ヘッダ付与には使えない（`crates/core/src/extension.rs` の
-//! `Middleware` doc を参照）。CORS は 2 つの独立した処理に分解して配線する:
-//!
-//! 1. **プリフライト（`OPTIONS` + `Origin` + `Access-Control-Request-Method`）**:
-//!    利用者が [`preflight_response`] を `fandhe_backend_routes::Router::options_fallback`
-//!    （イシュー #304）へ配線する。フォールバックフックは対象パスに登録済みの
-//!    method 一覧（`AllowedMethods`）を受け取れるため、`Access-Control-Allow-Methods`
-//!    の既定値を実登録メソッドから導出でき、設定と実体の乖離が起きない
-//! 2. **実リクエストへのヘッダ付与**: コア側（`crates/core`）が `cors` feature
-//!    有効時のみ [`apply_cors_headers`] を「レスポンス後処理型」シーム経由で
-//!    全レスポンスに適用する（`crate::plugin::finalize_response` を参照）
-//!
-//! # コアへの配線について（循環依存の回避）
-//!
-//! 本クレート単体は `fandhe-backend-core` に依存しない。コアが本クレートへ
-//! `optional = true` + `dep:` 構文の依存を張る（`cors` feature 有効時のみ）
-//! ため、逆方向の依存を張ると循環依存になる（`crates/plugin-websocket` と
-//! 同一の非循環パターン、`docs/design/plugin-boundary.md` 6.1 節・
-//! `scripts/dep-direction-check.sh` が機械的に検証する）。依存方向は
-//! `server → routes → http::*` の一方向であり、本クレートは `http` のみに
-//! 依存する下位層として振る舞う。
+//! 本クレートは `fandhe-backend-core` に依存しない（逆向きの依存になると循環する。検証は `scripts/dep-direction-check.sh`）。
+//! 依存方向は `server → routes → http::*` の一方向で、本クレートは `http` のみに依存する。
 //!
 //! # フェイルクローズ設計（OWASP A01/A03/A04/A05、`.claude/rules/security.md`）
 //!
-//! - 許可オリジンは完全一致（バイト一致）のみ。正規化・大文字小文字同一視・
-//!   部分一致はしない（`Router` のパス照合方針と同一の「正規化しない」判断）
-//! - `*`（[`CorsOrigins::Any`]）は明示 opt-in のみで有効化でき、
-//!   `allow_credentials(true)` との併用は [`CorsConfig::builder`] の
-//!   `build()` 呼び出し時点で `Err`（実行時の劣化ではなく構築時拒否、
-//!   Fetch 仕様が定める「credentials 付き全開放」の禁止を型レベルで強制）
-//! - 不許可 Origin は「ヘッダを一切付与しない」（実リクエスト）・
-//!   「CORS ヘッダなしの `403`」（プリフライト）のいずれかで拒否理由の詳細を
-//!   返さない
-//! - Origin エコーは外部入力のレスポンス反映だが、
-//!   [`fandhe_backend_http::response::Response::with_header`] の
-//!   CR/LF/NUL 検証を必ず経由する（パーサの制御文字拒否と合わせた二重防御、
-//!   レスポンス分割対策）。検証に失敗した場合は当該ヘッダを付与しない側へ
-//!   倒し、panic させない
+//! - 許可オリジンは完全一致（バイト一致）のみ。正規化・大文字小文字同一視・部分一致はしない
+//! - `*`（[`CorsOrigins::Any`]）は明示 opt-in のみ。`allow_credentials(true)` との併用は `build()` 時点で `Err`
+//! - 不許可 Origin は実リクエストでヘッダ無し、プリフライトで CORS ヘッダなしの `403`（理由は返さない）
+//! - Origin エコーは [`fandhe_backend_http::response::Response::with_header`] の CR/LF/NUL 検証を必ず経由する
+//!   （レスポンス分割対策の二重防御）。検証失敗時は当該ヘッダを付与せず、panic させない
 
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::{AllowedMethods, Response};
@@ -296,30 +264,22 @@ pub fn is_preflight(head: &RequestHead) -> bool {
 
 /// CORS プリフライト応答を組み立てる。
 ///
-/// `fandhe_backend_routes::Router::options_fallback` の
-/// `Fn(&RequestHead, &AllowedMethods, &[u8]) -> Response` シグネチャに
-/// そのまま適合する（`allow` は対象パスの実登録メソッド一覧）。呼び出し元は
-/// 通常 `router.options_fallback(|head, allow, body| preflight_response(head, allow, &config))`
-/// の形でクロージャ内に閉じ込めて配線する。
+/// `fandhe_backend_routes::Router::options_fallback` の `Fn(&RequestHead, &AllowedMethods, &[u8])
+/// -> Response` に適合する（`allow` は対象パスの実登録メソッド一覧）。通常は
+/// `router.options_fallback(|head, allow, body| preflight_response(head, allow, &config))` で配線する。
 ///
 /// # 判定・応答
 ///
-/// - `Origin` ヘッダがない素の `OPTIONS`（CORS プリフライトではない
-///   ディスカバリ目的の `OPTIONS`）は、`Router` の登録済みパスに対する
-///   通常の未マッチ `OPTIONS` 応答と同じ `405` + `Allow`（`allow` を反映）
-///   を返す。`Origin` 不許可、または `Access-Control-Request-Method` が
-///   `config.allow_methods` 相当（未指定時は `allow`）に含まれない場合は
-///   CORS ヘッダなしの `403`
-/// - 許可された場合は `204` + `Access-Control-Allow-Origin`
-///   （`CorsOrigins::Any` なら `*`、リストならオリジンをエコーし
-///   `Vary: Origin` も付与）+ `Access-Control-Allow-Methods`
-///   （`config` 未指定時は `allow` を反映）+ `Access-Control-Allow-Headers`
-///   （`config.allow_headers` 設定時のみ）+ `Access-Control-Max-Age`
-///   （`config.max_age` 設定時のみ）+（`config.credentials` が `true` の
-///   場合）`Access-Control-Allow-Credentials: true`（ブラウザは credential
-///   付きクロスオリジンリクエストを進める前にプリフライト応答へこの
-///   ヘッダーを要求するため、`apply_cors_headers` の実リクエスト応答と
-///   同じ付与が必須）
+/// - `Origin` のない素の `OPTIONS`（ディスカバリ目的）は、`Router` の未マッチ `OPTIONS` と同じ
+///   `405` + `Allow`（`allow` を反映）を返す
+/// - `Origin` 不許可、または `Access-Control-Request-Method` が許可メソッド（`config.allow_methods`、
+///   未指定時は `allow`）に含まれない場合は、CORS ヘッダなしの `403`
+/// - 許可時は `204` + `Access-Control-Allow-Origin`（`Any` なら `*`、リストならエコーして
+///   `Vary: Origin` も付与）+ `Access-Control-Allow-Methods`（未指定時は `allow`）
+///   + `Access-Control-Allow-Headers` / `Access-Control-Max-Age`（設定時のみ）
+/// - `config.credentials` が `true` なら `Access-Control-Allow-Credentials: true` も付ける。
+///   ブラウザは credential 付きリクエストの前にプリフライト応答へこれを要求するため、
+///   `apply_cors_headers` と同じ付与が必須
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -364,8 +324,7 @@ pub fn preflight_response(
     // `Origin` ヘッダがない場合は CORS プリフライトではなく、CORS 目的でない
     // 素の OPTIONS ディスカバリと解釈する。`Router::options_fallback` 未配線時の
     // 既定挙動（405 + `Allow`、`crates/routes/src/lib.rs`）と一致させ、
-    // このハンドラを配線しただけで素の OPTIONS が壊れないようにする
-    // （Cursor Bugbot 指摘、PR #330）。
+    // このハンドラを配線しただけで素の OPTIONS が壊れないようにする。
     let Some(origin) = head.header("origin") else {
         return Response::empty(405).with_allow(allow.clone());
     };
@@ -410,9 +369,8 @@ pub fn preflight_response(
         response = try_add_header(response, "Access-Control-Max-Age", max_age.to_string());
     }
     // credentials 付きクロスオリジンリクエストはブラウザがプリフライト応答に
-    // このヘッダーを要求する（`apply_cors_headers` と同一条件、Cursor Bugbot
-    // 指摘、PR #330）。付与し忘れると許可 origin・method でも credential 付き
-    // fetch/cookie フローがブラウザ側でブロックされる。
+    // このヘッダーを要求する（`apply_cors_headers` と同一条件）。欠けると
+    // 許可 origin・method でも credential 付き fetch/cookie フローがブロックされる。
     if config.credentials {
         response = try_add_header(response, "Access-Control-Allow-Credentials", "true");
     }
@@ -608,10 +566,8 @@ mod tests {
 
     #[test]
     fn preflight_response_includes_credentials_header_when_configured() {
-        // Cursor Bugbot 指摘（PR #330、High）: allow_credentials(true) 時、
-        // apply_cors_headers と同様に preflight_response も
-        // Access-Control-Allow-Credentials を付与しなければ、ブラウザは
-        // credential 付きクロスオリジンリクエストを進めない。
+        // allow_credentials(true) 時は apply_cors_headers と同様にプリフライト応答にも
+        // Access-Control-Allow-Credentials を付与する。
         let config = CorsConfig::builder()
             .allow_origin("https://app.example.com")
             .allow_credentials(true)
@@ -646,10 +602,7 @@ mod tests {
 
     #[test]
     fn preflight_response_without_origin_returns_405_with_allow() {
-        // Cursor Bugbot 指摘（PR #330、Medium）: Origin ヘッダのない素の
-        // OPTIONS（CORS 目的でないディスカバリ）は、preflight_response を
-        // Router::options_fallback へ配線しても Router 既定の 405 + Allow を
-        // 維持しなければならない（403 にすると素の OPTIONS が壊れる）。
+        // Origin のない素の OPTIONS は、配線後も Router 既定の 405 + Allow を維持する（403 にしない）。
         let config = CorsConfig::builder()
             .allow_origin("https://app.example.com")
             .build()
@@ -774,7 +727,7 @@ mod tests {
 
     #[test]
     fn apply_cors_headers_does_not_duplicate_existing_vary_origin() {
-        // 旧実装（無条件追加）では `Vary` 行が重複していたケースの回帰テスト。
+        // 既存の `Vary: origin` がある場合、`Vary` 行を重複させない。
         let (config, head) = allowed_cfg_and_head();
         let res = body_response().with_header("vary", "origin").unwrap();
         let out = apply_cors_headers(&head, &config, res);
