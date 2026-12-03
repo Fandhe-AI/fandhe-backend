@@ -2,118 +2,57 @@
 //!
 //! # このクレートの役割
 //!
-//! `crates/core` は HTTP/1.1 パーサ・keep-alive・3 種拡張点
-//! （`Middleware` / `UpgradeHandler` / `RequestGate`、[`extension`] モジュール）を
-//! 実装する最小コアの置き場所。TASK-1.4-1（#69）で 3 拡張点の trait 定義を、
-//! TASK-1.4-2（#70）でコアループ（接続受理・リクエストループ、[`server`]
-//! モジュール）による実接続を提供する。3 拡張点で表現できないリダイレクト・
-//! レスポンス改変（[`interceptor::Interceptor`]、イシュー #420）は feature
-//! ゲート不要の追加拡張点として同モジュールに置く（詳細は [`interceptor`] を参照）。
+//! HTTP/1.1 パーサ・keep-alive・3 種拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`、
+//! [`extension`]）とコアループ（接続受理・リクエストループ、[`server`]）を実装する最小コア。
+//! 3 拡張点で表現できないリダイレクト・レスポンス改変（[`interceptor::Interceptor`]）は
+//! feature ゲート不要の追加拡張点として置く（詳細は [`interceptor`]）。
 //!
 //! # workspace 内での依存方向
 //!
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-1.5 の方針に従い、
-//! workspace 全体の依存方向は次の一方向を維持する:
+//! `docs/spec/04-requirements.md` REQ-1 に従い、workspace 全体の依存方向は次の一方向を維持する:
 //!
 //! ```text
 //! server → routes → http::*
 //! ```
 //!
-//! `core`（本クレート）はこの依存グラフの末端に位置し、`plugin-*` の固有シンボルには
-//! 一切依存しない。プラグインは feature 経由でコアの拡張点（`Middleware` /
-//! `UpgradeHandler` / `RequestGate`）を実装する側であり、コアからプラグインへの
-//! 依存は発生しない（pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
-//! `fandhe-backend-http`（sans-IO な HTTP/1.1 パーサ、TASK-1.3）は workspace 内の下位層クレート
-//! であり、外部 crates.io 依存はここでも増やさない。
-//!
-//! `crates/routes`（`fandhe-backend-routes`）は TASK-1.5（#14）で新設し、`server → routes`
-//! エッジを `Cargo.toml` の依存宣言として実体化した。`fandhe_backend_routes::Router` は
-//! `impl` [`server::Handler`] `for` `fandhe_backend_routes::Router` により本クレートの
-//! 既定ハンドラとしてそのまま登録できる（`crates/core/examples/minimal.rs`
-//! 参照）。依存方向の機械検証は `scripts/dep-direction-check.sh`（TASK-1.5）が
-//! `cargo metadata` の依存エッジホワイトリスト照合で行う。
+//! `core`（本クレート）は依存グラフの末端で、`plugin-*` の固有シンボルには一切依存しない
+//! （pay-for-what-you-use）。プラグインは feature 経由でコアの拡張点を実装する側である。
+//! `fandhe-backend-http`（sans-IO な HTTP/1.1 パーサ）は下位層クレートで、外部 crates.io
+//! 依存は増やさない。`fandhe_backend_routes::Router` は [`server::Handler`] を実装し、既定
+//! ハンドラとしてそのまま登録できる（`crates/core/examples/minimal.rs`）。依存方向は
+//! `scripts/dep-direction-check.sh` が `cargo metadata` の依存エッジ照合で機械検証する。
 //!
 //! # feature 一覧
 //!
-//! - `webrtc-proxy`（TASK-2.1 / #18）: `crates/plugin-webrtc-proxy` を
-//!   `optional = true` + `dep:` 構文で組み込み、[`server::Server::webrtc_proxy`]
-//!   で登録した `fandhe_backend_plugin_webrtc_proxy::ProxyConfig` に基づき `POST
-//!   /rtc/offer` をパスインターセプトする。無効時（既定）は依存・コード・
-//!   `unsafe` を一切含まない（クレート非公開の `plugin` モジュールの doc・
-//!   `docs/design/plugin-boundary.md` を参照）。
-//! - `webrtc`（TASK-8.1 / #26）: `crates/plugin-webrtc`（in-process 型、
-//!   `webrtc-rs` 直接依存）を同じくプラグイン境界パターンで組み込み、
-//!   [`server::Server::webrtc`] で登録した `fandhe_backend_plugin_webrtc::WebRtcConfig` に
-//!   基づき `POST /rtc/offer` をパスインターセプトする。`webrtc-proxy` と
-//!   同時有効時は `webrtc-proxy` が優先される（`plugin::try_intercept` の
-//!   doc）。無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `websocket`（TASK-4.1 / #22）: `crates/plugin-websocket` を
-//!   `optional = true` + `dep:` 構文で組み込み、[`server::Server::websocket`]
-//!   で登録した `fandhe_backend_plugin_websocket::WebSocketConfig` の指すパス（既定
-//!   `/ws`）への `GET` + `Upgrade: websocket` を `UpgradeHandler` 拡張点経由で
-//!   検知し、`fandhe_backend_plugin_websocket::handle_upgrade` へ完全委譲する（RFC 6455
-//!   ハンドシェイク・フレーミングは `crates/plugin-websocket` 側の責務）。設定型
-//!   `WebSocketConfig` は [`plugin_websocket`] モジュールとして再エクスポートし
-//!   （イシュー #435）、`fandhe-backend-plugin-websocket` へ直接依存せずに構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `graphql`（TASK-2.4 / #21）: `crates/plugin-graphql` を組み込み、
-//!   [`server::Server::graphql`] へ渡す設定型 `GraphQlConfig` を
-//!   [`plugin_graphql`] モジュールとして再エクスポートする（イシュー #435）。
-//!   利用者は `fandhe-backend-plugin-graphql` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_graphql::GraphQlConfig` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `cors`（イシュー #305）: `crates/plugin-cors` を組み込み、
-//!   [`server::Server::cors`] へ渡す設定型 `CorsConfig` を
-//!   [`plugin_cors`] モジュールとして再エクスポートする（イシュー #435）。
-//!   利用者は `fandhe-backend-plugin-cors` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_cors::CorsConfig` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `tracing`（TASK-10.1 / #56）: `crates/plugin-tracing` を組み込み、
-//!   [`server::Server::tracing`] へ渡す設定型 `TracingConfig` を
-//!   [`plugin_tracing`] モジュールとして再エクスポートする（イシュー #435）。
-//!   利用者は `fandhe-backend-plugin-tracing` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_tracing::TracingConfig` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `openapi`（TASK-2.1 / #256）: `crates/plugin-openapi` を組み込み、
-//!   [`server::Server::openapi_with`] へ渡す設定型 `OpenApiDoc` を
-//!   [`plugin_openapi`] モジュールとして再エクスポートする（イシュー #435）。
-//!   利用者は `fandhe-backend-plugin-openapi` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_openapi::OpenApiDoc` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `static`（イシュー #318）: `crates/plugin-static` を組み込み、
-//!   [`server::Server::static_files`] へ渡す設定型 `StaticFilesConfig` を
-//!   [`plugin_static`] モジュールとして再エクスポートする（イシュー #421）。
-//!   利用者は `fandhe-backend-plugin-static` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_static::StaticFilesConfig` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
-//! - `compression`（イシュー #321）: `crates/plugin-compression` を組み込み、
-//!   [`server::Server::compression`] へ渡す設定型 `CompressionConfig` を
-//!   [`plugin_compression`] モジュールとして再エクスポートする（イシュー #421）。
-//!   利用者は `fandhe-backend-plugin-compression` へ直接依存せずに
-//!   `fandhe_backend_core::plugin_compression::CompressionConfig` を構築できる。
-//!   無効時（既定）は依存・コード・`unsafe` を一切含まない。
+//! 各プラグイン feature は `optional = true` + `dep:` 構文で組み込む。無効時（既定）は依存・
+//! コード・`unsafe` を一切含まない。設定型は `plugin_*` モジュールとして再エクスポートし、
+//! 利用者はプラグイン crate へ直接依存せずに構築できる。後続プラグインも
+//! `docs/design/plugin-boundary.md` の適用手順で同パターンを踏襲する。
 //!
-//! `webrtc` / `webrtc-proxy` の設定型 `WebRtcConfig` / `ProxyConfig` も同様に
-//! それぞれ [`plugin_webrtc`] / [`plugin_webrtc_proxy`] モジュールとして
-//! 再エクスポートする（イシュー #435）。
+//! - `webrtc-proxy`: `crates/plugin-webrtc-proxy`。[`server::Server::webrtc_proxy`] で登録した
+//!   `ProxyConfig` に基づき `POST /rtc/offer` をパスインターセプトする（クレート非公開の
+//!   `plugin` モジュールの doc を参照）
+//! - `webrtc`: `crates/plugin-webrtc`（in-process 型）。[`server::Server::webrtc`] で登録した
+//!   `WebRtcConfig` に基づき `POST /rtc/offer` をパスインターセプトする。`webrtc-proxy` と
+//!   同時有効時は `webrtc-proxy` が優先される（`plugin::try_intercept` の doc）
+//! - `websocket`: `crates/plugin-websocket`。[`server::Server::websocket`] で登録した
+//!   `WebSocketConfig` の指すパス（既定 `/ws`）への `GET` + `Upgrade: websocket` を
+//!   `UpgradeHandler` 経由で検知し、`handle_upgrade` へ完全委譲する（RFC 6455 ハンドシェイク・
+//!   フレーミングはプラグイン側の責務）
+//! - `graphql`: `crates/plugin-graphql`。`GraphQlConfig` を [`server::Server::graphql`] へ渡す
+//! - `cors`: `crates/plugin-cors`。`CorsConfig` を [`server::Server::cors`] へ渡す
+//! - `tracing`: `crates/plugin-tracing`。`TracingConfig` を [`server::Server::tracing`] へ渡す
+//! - `openapi`: `crates/plugin-openapi`。`OpenApiDoc` を [`server::Server::openapi_with`] へ渡す
+//! - `static`: `crates/plugin-static`。`StaticFilesConfig` を [`server::Server::static_files`] へ渡す
+//! - `compression`: `crates/plugin-compression`。`CompressionConfig` を
+//!   [`server::Server::compression`] へ渡す
 //!
-//! # 今後のタスクとの対応
-//!
-//! - TASK-2.1（#18）で確立したプラグイン境界パターン（feature flag + `dep:`
-//!   構文、cfg-free なコアループ + 固定シグネチャシーム）は非公開 `plugin`
-//!   モジュールの `try_intercept`（パスインターセプト型）・
-//!   `try_handle_upgrade`（Upgrade 型、TASK-4.1 / #22 で実装）の 2 種として
-//!   実証済みであり、後続プラグインは `docs/design/plugin-boundary.md` の
-//!   適用手順に従って同パターンを踏襲する
-//!
-//! # クイックスタート（TASK-11.5 / #95、`docs/guide/getting-started.md` の裏取り）
+//! # クイックスタート
 //!
 //! [`Server`] に [`fandhe_backend_routes::Router`] を 1 件登録するだけで最小サーバが
 //! 組み立てられる。`bind` → `run` の流れは `crates/core/examples/minimal.rs`
-//! （`cargo run --example minimal -p fandhe-backend-core` で実行可能）と同一。
-//! 本 doc test は `no_run`（実際に listen はしない）だが `cargo test --doc` で
-//! コンパイル可能性を機械検証する（AI ファースト保守性、
-//! `.claude/rules/feature-modification.md` の「実装にはテスト追加を伴う」）。
+//! （`cargo run --example minimal -p fandhe-backend-core`）と同一。本 doc test は `no_run`
+//! （listen はしない）で、`cargo test --doc` でコンパイル可能性を検証する。
 //!
 //! ```no_run
 //! use fandhe_backend_core::Server;
@@ -133,12 +72,10 @@
 //! # }
 //! ```
 //!
-//! プロセス終了を `run()` の kill に頼らず、accept 停止 → in-flight
-//! 完了待ち（上限時間・超過時強制クローズ）を伴って安全に停止したい場合は
-//! [`server::BoundServer::run_until`]（イシュー #313）を使う。`run()` は
-//! `run_until` への薄い委譲であり後方互換を維持する。利用例は
-//! `crates/core/examples/graceful_shutdown.rs`、設計判断は
-//! `docs/design/graceful-shutdown.md` を参照。
+//! プロセス終了を `run()` の kill に頼らず、accept 停止 → in-flight 完了待ち（上限時間・
+//! 超過時強制クローズ）を伴って安全に停止したい場合は [`server::BoundServer::run_until`] を
+//! 使う（`run()` はその薄い委譲）。利用例は `crates/core/examples/graceful_shutdown.rs`、
+//! 設計判断は `docs/design/graceful-shutdown.md`。
 
 pub mod diagnostics;
 pub mod extension;
@@ -155,38 +92,33 @@ pub use extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
 
-// ユーザー向けインターセプト・レスポンス改変拡張点（イシュー #420）。
-// 既存 3 拡張点（Middleware/RequestGate/UpgradeHandler）で表現できないリダイレクト・
-// レスポンス改変ユースケースの受け皿。詳細契約は `interceptor` モジュール doc を参照。
+// ユーザー向けインターセプト・レスポンス改変拡張点。詳細契約は `interceptor` モジュール doc を参照。
 pub use interceptor::Interceptor;
 
 // ライブラリ内部の実行時診断（accept 失敗・grace 超過強制クローズ等）を
-// 利用側で差し替え可能にする診断シンク（イシュー #720）。`Server::diagnostics`
+// 利用側で差し替え可能にする診断シンク。`Server::diagnostics`
 // で登録する。詳細契約は `diagnostics` モジュール doc を参照。
 pub use diagnostics::{DiagnosticEvent, Diagnostics, StderrDiagnostics};
 
 // コアループの主要 API もクレート直下から参照できるよう re-export する。
 // `handle_connection_with_peer_addr` は `RequestGate::check` へ実 peer address
-// を伝搬させたいカスタム accept ループ向けの公開 API（イシュー #486）。
-// `RebindHandle`（イシュー #485）は稼働中の `BoundServer::run_until` へ
-// listener 差し替えを指示するハンドル（`BoundServer::rebind_handle` で取得）。
+// を伝搬させたいカスタム accept ループ向けの公開 API。
+// `RebindHandle` は稼働中の `BoundServer::run_until` へ listener 差し替えを指示する
+// ハンドル（`BoundServer::rebind_handle` で取得）。
 pub use server::{
     BoundServer, Handler, RebindHandle, Server, handle_connection, handle_connection_with_peer_addr,
 };
 
-// レスポンス側 chunked ストリーミング送信（イシュー #319）の opt-in API。
+// レスポンス側 chunked ストリーミング送信の opt-in API。
 pub use streaming::{BodyWriter, StreamClosed, StreamingResponse};
 
 /// 静的ファイル配信プラグイン（`crates/plugin-static`）の再エクスポート
-/// （`static` feature 限定、イシュー #421）。
+/// （`static` feature 限定）。
 ///
-/// [`server::Server::static_files`] へ渡す [`StaticFilesConfig`]（および
-/// `StaticFilesConfigBuilder` / `StaticConfigError` 等の付随型）を、
-/// `fandhe-backend-plugin-static` への直接依存を追加せずに構築できるようにする
-/// 唯一の目的で存在する薄い再エクスポート（whole-crate 形式。プラグイン側に
-/// 型が増えても本モジュールの追随は不要）。ハンドラ本体
-/// （`try_handle_static` 等）はコア内部の `crate::plugin` シームから
-/// 呼ばれる実装詳細であり、本モジュール経由での利用は想定しない。
+/// [`server::Server::static_files`] へ渡す [`StaticFilesConfig`]（および付随型）を、
+/// `fandhe-backend-plugin-static` への直接依存なしに構築できるようにする薄い whole-crate
+/// 再エクスポート。ハンドラ本体はコア内部の `crate::plugin` シームから呼ばれる実装詳細で、
+/// 本モジュール経由での利用は想定しない。
 ///
 /// [`StaticFilesConfig`]: fandhe_backend_plugin_static::StaticFilesConfig
 ///
@@ -202,14 +134,12 @@ pub use streaming::{BodyWriter, StreamClosed, StreamingResponse};
 pub use fandhe_backend_plugin_static as plugin_static;
 
 /// レスポンス圧縮プラグイン（`crates/plugin-compression`）の再エクスポート
-/// （`compression` feature 限定、イシュー #421）。
+/// （`compression` feature 限定）。
 ///
-/// [`server::Server::compression`] へ渡す [`CompressionConfig`]（および
-/// `CompressionConfigBuilder` 等の付随型）を、
-/// `fandhe-backend-plugin-compression` への直接依存を追加せずに構築できる
-/// ようにする唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一の
-/// whole-crate パターン）。圧縮適用本体（`apply_compression` 等）はコア内部の
-/// `crate::plugin::finalize_response` シームから呼ばれる実装詳細であり、
+/// [`server::Server::compression`] へ渡す [`CompressionConfig`]（および付随型）を、
+/// `fandhe-backend-plugin-compression` への直接依存なしに構築できるようにする薄い
+/// 再エクスポート（`plugin_static` と同じ whole-crate パターン）。圧縮適用本体は
+/// コア内部の `crate::plugin::finalize_response` シームから呼ばれる実装詳細で、
 /// 本モジュール経由での利用は想定しない。
 ///
 /// [`CompressionConfig`]: fandhe_backend_plugin_compression::CompressionConfig
@@ -226,16 +156,13 @@ pub use fandhe_backend_plugin_static as plugin_static;
 pub use fandhe_backend_plugin_compression as plugin_compression;
 
 /// WebSocket プラグイン（`crates/plugin-websocket`）の再エクスポート
-/// （`websocket` feature 限定、イシュー #435。#421 で `static` /
-/// `compression` に導入したパターンの水平展開）。
+/// （`websocket` feature 限定）。
 ///
-/// [`server::Server::websocket`] へ渡す [`WebSocketConfig`]（および
-/// `WsMessageHandler` 等の付随型）を、`fandhe-backend-plugin-websocket` への
-/// 直接依存を追加せずに構築できるようにする唯一の目的で存在する薄い
-/// 再エクスポート（`plugin_static` と同一の whole-crate パターン）。
-/// アップグレードハンドラ本体（`handle_upgrade` 等）はコア内部の
-/// `crate::server` の `UpgradeHandler` アダプタから呼ばれる実装詳細であり、
-/// 本モジュール経由での利用は想定しない。
+/// [`server::Server::websocket`] へ渡す [`WebSocketConfig`]（および付随型）を、
+/// `fandhe-backend-plugin-websocket` への直接依存なしに構築できるようにする薄い
+/// 再エクスポート（`plugin_static` と同じ whole-crate パターン）。アップグレード
+/// ハンドラ本体はコア内部の `crate::server` の `UpgradeHandler` アダプタから呼ばれる
+/// 実装詳細で、本モジュール経由での利用は想定しない。
 ///
 /// [`WebSocketConfig`]: fandhe_backend_plugin_websocket::WebSocketConfig
 ///
@@ -251,16 +178,13 @@ pub use fandhe_backend_plugin_compression as plugin_compression;
 pub use fandhe_backend_plugin_websocket as plugin_websocket;
 
 /// GraphQL プラグイン（`crates/plugin-graphql`）の再エクスポート
-/// （`graphql` feature 限定、イシュー #435）。
+/// （`graphql` feature 限定）。
 ///
-/// [`server::Server::graphql`] へ渡す [`GraphQlConfig`] を、
-/// `fandhe-backend-plugin-graphql` への直接依存を追加せずに構築できるように
-/// する唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一の
-/// whole-crate パターン）。クエリ実行本体（`try_handle_graphql` 等）はコア
-/// 内部の `crate::plugin::try_intercept` シームから呼ばれる実装詳細であり、
-/// 本モジュール経由での利用は想定しない。クエリ深さ・複雑度制限は
-/// [`GraphQlConfig::new`] の doc のとおりスキーマ登録者（呼び出し元）の責務
-/// のまま変わらない。
+/// [`server::Server::graphql`] へ渡す [`GraphQlConfig`] を、`fandhe-backend-plugin-graphql`
+/// への直接依存なしに構築できるようにする薄い再エクスポート（`plugin_static` と同じ
+/// whole-crate パターン）。クエリ実行本体はコア内部の `crate::plugin::try_intercept`
+/// シームから呼ばれる実装詳細で、本モジュール経由での利用は想定しない。クエリ深さ・
+/// 複雑度制限は [`GraphQlConfig::new`] の doc のとおりスキーマ登録者（呼び出し元）の責務。
 ///
 /// [`GraphQlConfig`]: fandhe_backend_plugin_graphql::GraphQlConfig
 /// [`GraphQlConfig::new`]: fandhe_backend_plugin_graphql::GraphQlConfig::new
@@ -286,18 +210,14 @@ pub use fandhe_backend_plugin_websocket as plugin_websocket;
 #[cfg(feature = "graphql")]
 pub use fandhe_backend_plugin_graphql as plugin_graphql;
 
-/// CORS プラグイン（`crates/plugin-cors`）の再エクスポート
-/// （`cors` feature 限定、イシュー #435）。
+/// CORS プラグイン（`crates/plugin-cors`）の再エクスポート（`cors` feature 限定）。
 ///
-/// [`server::Server::cors`] へ渡す [`CorsConfig`]（および
-/// `CorsConfigBuilder` 等の付随型）を、`fandhe-backend-plugin-cors` への
-/// 直接依存を追加せずに構築できるようにする唯一の目的で存在する薄い
-/// 再エクスポート（`plugin_static` と同一の whole-crate パターン）。ヘッダ
-/// 付与本体（`apply_cors_headers` 等）はコア内部の
-/// `crate::plugin::finalize_response` シームから呼ばれる実装詳細であり、
-/// 本モジュール経由での利用は想定しない。プリフライト用 `preflight_response`
-/// は利用者が `Router::options_fallback` へ直接配線する契約（`plugin-cors`
-/// crate doc 参照）も本再エクスポート経由でそのまま利用できる。
+/// [`server::Server::cors`] へ渡す [`CorsConfig`]（および付随型）を、
+/// `fandhe-backend-plugin-cors` への直接依存なしに構築できるようにする薄い再エクスポート
+/// （`plugin_static` と同じ whole-crate パターン）。ヘッダ付与本体はコア内部の
+/// `crate::plugin::finalize_response` シームから呼ばれる実装詳細で、本モジュール経由での
+/// 利用は想定しない。プリフライト用 `preflight_response` は利用者が
+/// `Router::options_fallback` へ直接配線する（`plugin-cors` crate doc 参照）。
 ///
 /// [`CorsConfig`]: fandhe_backend_plugin_cors::CorsConfig
 ///
@@ -315,15 +235,13 @@ pub use fandhe_backend_plugin_graphql as plugin_graphql;
 pub use fandhe_backend_plugin_cors as plugin_cors;
 
 /// 可観測性（トレーシング）プラグイン（`crates/plugin-tracing`）の再エクスポート
-/// （`tracing` feature 限定、イシュー #435）。
+/// （`tracing` feature 限定）。
 ///
-/// [`server::Server::tracing`] へ渡す [`TracingConfig`] を、
-/// `fandhe-backend-plugin-tracing` への直接依存を追加せずに構築できるように
-/// する唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一の
-/// whole-crate パターン）。サンプリング・記録本体（`TracingLayer` 等）は
-/// コア内部の `Middleware` アダプタから呼ばれる実装詳細であり、本モジュール
-/// 経由での利用は想定しない。本再エクスポートはグローバルサブスクライバの
-/// 初期化を一切行わない設定構築のみを提供する。
+/// [`server::Server::tracing`] へ渡す [`TracingConfig`] を、`fandhe-backend-plugin-tracing`
+/// への直接依存なしに構築できるようにする薄い再エクスポート（`plugin_static` と同じ
+/// whole-crate パターン）。記録本体（`TracingLayer` 等）はコア内部の `Middleware`
+/// アダプタから呼ばれる実装詳細で、本モジュール経由での利用は想定しない。グローバル
+/// サブスクライバの初期化は行わず、設定構築のみを提供する。
 ///
 /// [`TracingConfig`]: fandhe_backend_plugin_tracing::TracingConfig
 ///
@@ -339,15 +257,14 @@ pub use fandhe_backend_plugin_cors as plugin_cors;
 #[cfg(feature = "tracing")]
 pub use fandhe_backend_plugin_tracing as plugin_tracing;
 
-/// OpenAPI ドキュメント配信プラグイン（`crates/plugin-openapi`）の
-/// 再エクスポート（`openapi` feature 限定、イシュー #435）。
+/// OpenAPI ドキュメント配信プラグイン（`crates/plugin-openapi`）の再エクスポート
+/// （`openapi` feature 限定）。
 ///
-/// [`server::Server::openapi_with`] へ渡す [`OpenApiDoc`] を、
-/// `fandhe-backend-plugin-openapi` への直接依存を追加せずに構築できるように
-/// する唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一の
-/// whole-crate パターン）。`GET /openapi.json` / `GET /openapi.yaml` の
-/// 配信本体はコア内部の `crate::plugin::try_intercept` シームから呼ばれる
-/// 実装詳細であり、本モジュール経由での利用は想定しない。
+/// [`server::Server::openapi_with`] へ渡す [`OpenApiDoc`] を、`fandhe-backend-plugin-openapi`
+/// への直接依存なしに構築できるようにする薄い再エクスポート（`plugin_static` と同じ
+/// whole-crate パターン）。`GET /openapi.json` / `GET /openapi.yaml` の配信本体はコア内部の
+/// `crate::plugin::try_intercept` シームから呼ばれる実装詳細で、本モジュール経由での
+/// 利用は想定しない。
 ///
 /// [`OpenApiDoc`]: fandhe_backend_plugin_openapi::OpenApiDoc
 /// [`server::Server::openapi_with`]: server::Server::openapi_with
@@ -364,16 +281,13 @@ pub use fandhe_backend_plugin_tracing as plugin_tracing;
 pub use fandhe_backend_plugin_openapi as plugin_openapi;
 
 /// in-process WebRTC プラグイン（`crates/plugin-webrtc`）の再エクスポート
-/// （`webrtc` feature 限定、イシュー #435）。
+/// （`webrtc` feature 限定）。
 ///
-/// [`server::Server::webrtc`] へ渡す [`WebRtcConfig`] を、
-/// `fandhe-backend-plugin-webrtc` への直接依存を追加せずに構築できるように
-/// する唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一の
-/// whole-crate パターン）。シグナリング処理本体（`try_handle_rtc_offer` 等）
-/// はコア内部の `crate::plugin::try_intercept` シームから呼ばれる実装詳細
-/// であり、本モジュール経由での利用は想定しない。`webrtc-proxy` feature も
-/// 同時有効な場合は `webrtc-proxy` が優先される契約（`plugin::try_intercept`
-/// の doc）は本再エクスポートの追加では変わらない。
+/// [`server::Server::webrtc`] へ渡す [`WebRtcConfig`] を、`fandhe-backend-plugin-webrtc`
+/// への直接依存なしに構築できるようにする薄い再エクスポート（`plugin_static` と同じ
+/// whole-crate パターン）。シグナリング処理本体はコア内部の `crate::plugin::try_intercept`
+/// シームから呼ばれる実装詳細で、本モジュール経由での利用は想定しない。`webrtc-proxy` も
+/// 同時有効な場合は `webrtc-proxy` が優先される（`plugin::try_intercept` の doc）。
 ///
 /// [`WebRtcConfig`]: fandhe_backend_plugin_webrtc::WebRtcConfig
 ///
@@ -388,17 +302,15 @@ pub use fandhe_backend_plugin_openapi as plugin_openapi;
 #[cfg(feature = "webrtc")]
 pub use fandhe_backend_plugin_webrtc as plugin_webrtc;
 
-/// WebRTC シグナリングプロキシプラグイン（`crates/plugin-webrtc-proxy`）の
-/// 再エクスポート（`webrtc-proxy` feature 限定、イシュー #435）。
+/// WebRTC シグナリングプロキシプラグイン（`crates/plugin-webrtc-proxy`）の再エクスポート
+/// （`webrtc-proxy` feature 限定）。
 ///
 /// [`server::Server::webrtc_proxy`] へ渡す [`ProxyConfig`] を、
-/// `fandhe-backend-plugin-webrtc-proxy` への直接依存を追加せずに構築できる
-/// ようにする唯一の目的で存在する薄い再エクスポート（`plugin_static` と同一
-/// の whole-crate パターン）。転送処理本体（`try_handle_rtc_offer` /
-/// `forward_offer` 等）はコア内部の `crate::plugin::try_intercept` シームから
-/// 呼ばれる実装詳細であり、本モジュール経由での利用は想定しない。上流
-/// アドレスをリクエスト由来の値で決めない SSRF 対策（`ProxyConfig` の doc）
-/// も本再エクスポート経由でそのまま維持される。
+/// `fandhe-backend-plugin-webrtc-proxy` への直接依存なしに構築できるようにする薄い
+/// 再エクスポート（`plugin_static` と同じ whole-crate パターン）。転送処理本体はコア内部の
+/// `crate::plugin::try_intercept` シームから呼ばれる実装詳細で、本モジュール経由での
+/// 利用は想定しない。上流アドレスをリクエスト由来の値で決めない SSRF 対策
+/// （`ProxyConfig` の doc）も維持される。
 ///
 /// [`ProxyConfig`]: fandhe_backend_plugin_webrtc_proxy::ProxyConfig
 ///
@@ -415,9 +327,7 @@ pub use fandhe_backend_plugin_webrtc_proxy as plugin_webrtc_proxy;
 
 /// このクレートのバージョン文字列を返す。
 ///
-/// TASK-1.1 時点では workspace のビルド・doc test が機能する状態を確認するための
-/// 最小公開 API として存在する。以降のタスクで実体実装（HTTP コア）に置き換わる過程でも、
-/// `cargo test` が本クレートに対して何かを検証し続けられるようにするための足場。
+/// workspace のビルド・doc test を検証し続けるための最小公開 API。
 ///
 /// # Examples
 ///

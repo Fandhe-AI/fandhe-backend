@@ -1,34 +1,26 @@
-//! レスポンス側 chunked ストリーミング送信の opt-in API（イシュー #319）。
+//! レスポンス側 chunked ストリーミング送信の opt-in API。
 //!
-//! [`crate::server::Handler`] の既定メソッド
-//! [`crate::server::Handler::handle_streaming`] が返す型 [`StreamingResponse`] と、
-//! その producer 側ハンドル [`BodyWriter`] を定義する。`crates/core/src/server.rs`
-//! の書き出しループが `handle_streaming` から `Some` を得た場合のみ、通常の
-//! `Content-Length` 一括応答（[`fandhe_backend_http::response::Response::serialize`]）
-//! の代わりにこの経路（[`fandhe_backend_http::response::Response::serialize_chunked_head`]
-//! と [`fandhe_backend_http::chunked::encode_chunk`] /
-//! [`fandhe_backend_http::chunked::encode_terminator`] の組み合わせ）を使う。
-//! 既存の `Handler::handle` のみを実装した型は本モジュールを一切意識せずに
-//! 動作し続ける（後方互換、`.claude/rules/feature-modification.md` の受け入れ基準 2）。
+//! [`crate::server::Handler::handle_streaming`] が返す [`StreamingResponse`] と、その producer 側
+//! ハンドル [`BodyWriter`] を定義する。`crates/core/src/server.rs` の書き出しループは
+//! `handle_streaming` が `Some` を返した場合のみ、`Content-Length` 一括応答
+//! （[`fandhe_backend_http::response::Response::serialize`]）の代わりに chunked 経路
+//! （[`fandhe_backend_http::response::Response::serialize_chunked_head`] と
+//! [`fandhe_backend_http::chunked::encode_chunk`] / [`fandhe_backend_http::chunked::encode_terminator`]）
+//! を使う。`Handler::handle` のみを実装した型は本モジュールを意識せずに動作する。
 //!
-//! # バックプレッシャ（受け入れ基準 3）
+//! # バックプレッシャ
 //!
-//! [`StreamingResponse::channel`] が返す `mpsc::Sender` は bounded
-//! （容量は呼び出し元が指定）であり、[`BodyWriter::send`] は容量超過時に
-//! `.await` で待機する。受信側（コアの書き出しループ）はソケットへ実際に
-//! 書けた分だけチャネルから取り出すため、producer タスクがソケットの処理
-//! 速度を追い越して無制限にメモリを積み上げることはない（サーバ側バッファは
-//! 高々 `capacity × 1 チャンク分` に有界。`.claude/rules/security.md` の
-//! リソース枯渇 DoS 対策）。
+//! [`StreamingResponse::channel`] の `mpsc::Sender` は bounded（容量は呼び出し元が指定）で、
+//! [`BodyWriter::send`] は容量超過時に `.await` で待機する。受信側はソケットへ実際に書けた分だけ
+//! 取り出すため、producer が処理速度を追い越して無制限にメモリを積むことはない（サーバ側
+//! バッファは高々 `capacity × 1 チャンク分`。`.claude/rules/security.md` のリソース枯渇 DoS 対策）。
 //!
 //! # 応答完全性（fail-closed）
 //!
-//! [`BodyWriter::finish`] を呼ばずに producer 側が `drop` された場合、
-//! 受信側は「終端が来ないままチャネルが閉じた」ことを検知し、
-//! [`fandhe_backend_http::chunked::encode_terminator`] を送出せず接続を
-//! クローズする契約（`crates/core/src/server.rs` の書き出しループを参照）。
-//! これにより、打ち切られた応答を完全な応答としてクライアント・キャッシュに
-//! 誤認させない（RFC 9112 の length 整合性維持）。
+//! [`BodyWriter::finish`] を呼ばずに producer が `drop` された場合、受信側は終端が来ないまま
+//! チャネルが閉じたことを検知し、[`fandhe_backend_http::chunked::encode_terminator`] を送出せず
+//! 接続をクローズする（`crates/core/src/server.rs` の書き出しループ）。打ち切られた応答を
+//! 完全な応答としてクライアント・キャッシュに誤認させないため（RFC 9112 の length 整合性維持）。
 
 use tokio::sync::mpsc;
 
@@ -36,9 +28,7 @@ use tokio::sync::mpsc;
 ///
 /// [`BodyWriter`] の doc を参照。小さすぎるとチャンクごとの往復コストが
 /// 増え、大きすぎるとバックプレッシャの効きが弱まりサーバ側バッファ上限が
-/// 緩む。8 は「数チャンク分のパイプライン化を許しつつ上限を小さく保つ」
-/// 妥協値として選定した（実測チューニングは将来の課題、
-/// `.claude/rules/out-of-scope-tracking.md` 対象候補）。
+/// 緩む。8 は「数チャンク分のパイプライン化を許しつつ上限を小さく保つ」妥協値。
 const DEFAULT_CHANNEL_CAPACITY: usize = 8;
 
 /// [`BodyWriter`] から [`StreamingResponse`] へ送られる 1 メッセージ。
