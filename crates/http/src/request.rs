@@ -1,24 +1,18 @@
 //! HTTP/1.1 リクエストライン・ヘッダの sans-IO パーサ。
 //!
-//! [`parse_request_head`] はソケット I/O を一切持たない純関数（`&[u8]` → 構造体）
-//! として実装する。理由は 3 つ:
-//! 1. ソケット読み取りループ（TASK-1.3-2 / #67）と責務を分離できる
-//! 2. I/O なしでそのまま fuzz（TASK-15.3 / #51）に供せる
-//! 3. doc test・単体テストが書きやすく AI ファースト保守性に適う
+//! [`parse_request_head`] はソケット I/O を持たない純関数（`&[u8]` → 構造体）。ソケット読み取り
+//! ループと責務を分離でき、I/O なしでそのまま fuzz・doc test・単体テストに供せる。
 //!
-//! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の
-//! 意味解釈は本モジュールの責務外（TASK-1.3-2 / #67 が担う）。本モジュールは
-//! `headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、#67 が
-//! 重複 `Content-Length` 等の意味検証をできる構造にとどめる。
+//! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の意味解釈は
+//! 本モジュールの責務外。`headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、
+//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる。
 //!
-//! [`RequestHead`] はリクエストあたりのヒープアロケーションを N（ヘッダ本数）
-//! に依存しない定数個へ抑えるため、ヘッド部を 1 個の所有バッファ
-//! （`Box<str>`）としてコピーし、method / target / 各ヘッダ名・値は
-//! バッファへの `Range<usize>` として保持する（イシュー #591、性能改善
-//! ツリー #579 Phase 3。設計は `docs/design/zero-copy-request-head.md` の
-//! 案 B。ライフタイムパラメータは `RequestHead` に持ち込まない）。フィールド
-//! は非公開のまま、[`RequestHead::method`] / [`RequestHead::target`] の
-//! アクセサ経由でのみ `&str` を取得させる契約とする。
+//! [`RequestHead`] はヒープアロケーションをヘッダ本数 N に依存しない定数個へ抑えるため、
+//! ヘッド部を 1 個の所有バッファ（`Box<str>`）へコピーし、method / target / 各ヘッダ名・値は
+//! そのバッファへの `Range<usize>` として保持する（設計は
+//! `docs/design/zero-copy-request-head.md` の案 B。ライフタイムパラメータは持ち込まない）。
+//! フィールドは非公開で、[`RequestHead::method`] / [`RequestHead::target`] のアクセサ経由
+//! でのみ `&str` を取得させる。
 
 use std::ops::Range;
 
@@ -51,28 +45,22 @@ pub enum HttpVersion {
 
 /// パース済みリクエストヘッド（body は含まない）。
 ///
-/// body の読み取りは呼び出し元（ソケット I/O 層、TASK-1.3-2 / #67）の責務。
+/// body の読み取りは呼び出し元（ソケット I/O 層）の責務。
 ///
-/// # 内部表現（イシュー #591）
+/// # 内部表現
 ///
-/// `method` / `target` / 各ヘッダ名・値は個別の `String` として所有せず、
-/// ヘッド部全体を 1 回だけコピーした所有バッファ `buf`（`Box<str>`、構築時に
-/// UTF-8 検証済み）への `Range<usize>` として保持する。これにより 1 リクエスト
-/// あたりの追加ヒープアロケーションは `buf` 1 + `headers`（`Vec`）1 の
-/// **ヘッダ本数 N に依存しない定数個**になる（旧実装は method・target・
-/// ヘッダ名・値それぞれが個別 `String` で `4 + 2N` 相当の alloc を要した）。
-/// `Range` の境界はすべて UTF-8 文字境界であることをパース時の不変条件として
-/// 保証する（区切りバイト（SP・`:`・OWS・`\r\n`）は常に ASCII であり UTF-8
-/// 継続バイト `0x80..=0xBF` と重ならないため、境界がマルチバイト文字の途中を
-/// 切ることはない）。
+/// `method` / `target` / 各ヘッダ名・値は個別の `String` ではなく、ヘッド部全体を 1 回だけ
+/// コピーした所有バッファ `buf`（`Box<str>`、構築時に UTF-8 検証済み）への `Range<usize>` として
+/// 保持する。1 リクエストあたりの追加ヒープアロケーションは `buf` 1 + `headers`（`Vec`）1 の
+/// **ヘッダ本数 N に依存しない定数個**になる。
 ///
-/// `method` / `target` はフィールドを非公開にし、[`RequestHead::method`] /
-/// [`RequestHead::target`] のアクセサ経由でのみ `&str` を取得させる
-/// （**BREAKING CHANGE**: 旧 `pub method: String` / `pub target: String`
-/// フィールドは廃止）。`version` は `Copy` 型で alloc 削減の動機がないため
-/// 引き続き `pub` のまま維持する。ヘッダは出現順を保持したまま保持し、
-/// [`RequestHead::header`] / [`RequestHead::headers`] 経由でのみアクセスさせる
-/// （フィールドは非公開）。
+/// `Range` の境界はすべて UTF-8 文字境界であることをパース時の不変条件とする（区切りバイト
+/// （SP・`:`・OWS・`\r\n`）は ASCII で UTF-8 継続バイト `0x80..=0xBF` と重ならないため、
+/// マルチバイト文字の途中を切らない）。
+///
+/// `method` / `target` は非公開で、[`RequestHead::method`] / [`RequestHead::target`] 経由でのみ
+/// `&str` を取得させる。ヘッダも非公開で出現順を保ち、[`RequestHead::header`] /
+/// [`RequestHead::headers`] 経由でのみアクセスさせる。`version` は `Copy` 型のため `pub`。
 #[derive(Debug, Clone)]
 pub struct RequestHead {
     /// ヘッド部（リクエストライン + ヘッダ、末尾の空行 `\r\n\r\n` を含まない）の
@@ -284,25 +272,15 @@ impl RequestHead {
         self.target().split_once('?').map(|(_, query)| query)
     }
 
-    /// 全 `Cookie` ヘッダ（大小文字無視）を出現順に結合し、cookie-pair の列へ
-    /// 分解する。
+    /// 全 `Cookie` ヘッダ（大小文字無視）を出現順に結合し、cookie-pair の列へ分解する。
     ///
-    /// RFC 6265 は UA に単一 `Cookie` ヘッダ送出を求めるが、複数到達時は
-    /// `"; "` で結合してから分解した場合と同一の結果を返す仕様とする
-    /// （RFC 6265bis の想定に整合、イシュー #309 受け入れ条件 2）。
+    /// 複数ヘッダは `"; "` で結合してから分解した場合と同一の結果を返す（RFC 6265bis の想定）。
     ///
-    /// [`crate::cookie::MAX_COOKIE_COUNT`] / [`crate::cookie::MAX_COOKIE_STRING_BYTES`]
-    /// の 2 上限は**複数ヘッダに跨る累積値**へ適用する。ヘッダを分割して
-    /// 送ることで上限を迂回できてしまう抜け道を防ぐため（fail-closed、
-    /// `.claude/rules/security.md`）。
-    ///
-    /// `Cookie` ヘッダが 1 本も無い場合は空の `Vec` を返す（エラーにしない。
-    /// 未送信は構文違反ではないため [`crate::cookie::parse_cookie_header`]
-    /// の「空文字列はエラー」契約とは区別する）。
-    ///
-    /// 不正な cookie-pair を含む場合は明示スキップではなく
-    /// [`crate::cookie::CookieError::InvalidCookiePair`] を返す（fail-closed。
-    /// [`crate::cookie`] モジュール doc の「不正組の扱い」節を参照）。
+    /// - 上限: `MAX_COOKIE_COUNT` / `MAX_COOKIE_STRING_BYTES`（[`crate::cookie`]）は**複数ヘッダの
+    ///   累積値**へ適用する（分割送信で迂回させない。fail-closed、`.claude/rules/security.md`）
+    /// - ヘッダ無し: 空の `Vec`（未送信は構文違反ではなく、`parse_cookie_header` の空文字列エラーとは別）
+    /// - 不正な cookie-pair: スキップせず [`crate::cookie::CookieError::InvalidCookiePair`]
+    ///   （fail-closed。[`crate::cookie`] モジュール doc の「不正組の扱い」節を参照）
     ///
     /// # Examples
     ///
@@ -385,15 +363,11 @@ impl RequestHead {
 
 /// 意味的等価性で比較する（`derive` は使わない）。
 ///
-/// `buf` は同一内容でも OWS（ヘッダ値前後の SP/HTAB）の量が異なるだけで
-/// バイト列としては不一致になりうる（`trim_ows` 適用後の値は等価だが元の
-/// ヘッド部バイト列は異なる）。`derive(PartialEq)` で `buf` を直接比較すると
-/// このような意味的に等価なヘッドが不等と判定され、旧実装（`method` /
-/// `target` / `headers` を個別 `String` として比較していた頃）の意味論から
-/// 後退する。[`RequestHead::method`]・[`RequestHead::target`]・`version`・
-/// [`RequestHead::headers`] のアクセサ経由で比較することで、内部表現
-/// （イシュー #591）に関わらず利用者から見た値の等価性のみを判定する。
-/// ワイヤ上の値ではない [`RequestHead::extensions`]（イシュー #924）は比較対象に含めない。
+/// `buf` は OWS（ヘッダ値前後の SP/HTAB）の量が違うだけでバイト列が不一致になりうる
+/// （`trim_ows` 適用後の値は等価）。`derive(PartialEq)` で `buf` を直接比較すると意味的に
+/// 等価なヘッドが不等と判定されるため、[`RequestHead::method`]・[`RequestHead::target`]・
+/// `version`・[`RequestHead::headers`] のアクセサ経由で、内部表現に関わらず値の等価性のみを
+/// 判定する。ワイヤ上の値ではない [`RequestHead::extensions`] は比較対象に含めない。
 impl PartialEq for RequestHead {
     fn eq(&self, other: &Self) -> bool {
         self.method() == other.method()
@@ -531,10 +505,9 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
     // `header_count` は最大 16 KiB の未信頼なヘッダ部に含まれる `\r\n` を
     // 単純カウントした値であり、`MAX_HEADER_COUNT` 検査（下のループ内）より
     // 前に確保処理へ渡すと、多数の空行等を送るだけで上限 100 件を大きく超える
-    // 容量を検査前に確保できてしまう（並行接続によるメモリ枯渇 DoS の増幅、
-    // Codex レビュー PR #602 P0 指摘対応）。`MAX_HEADER_COUNT` で上限クランプ
-    // してから確保することで、最終的に `TooManyHeaders` として拒否される
-    // リクエストでも確保量を定数上限内に抑える（fail-closed、[[security]]）。
+    // 容量を検査前に確保できてしまう（並行接続によるメモリ枯渇 DoS の増幅）。
+    // `MAX_HEADER_COUNT` で上限クランプしてから確保することで、最終的に `TooManyHeaders` として
+    // 拒否されるリクエストでも確保量を定数上限内に抑える（fail-closed、[[security]]）。
     let header_count = count_subslice(header_section, b"\r\n");
     let capacity = header_count.min(MAX_HEADER_COUNT);
     let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
@@ -556,7 +529,7 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
     // ここでの全体検証は、区切りバイト（SP・`:`・OWS・`\r\n`）がすべて ASCII
     // であるため span 検証通過後は実質到達不能だが、`.expect()` を避け
     // フェイルクローズに `Result` を伝播する防御的二重チェック
-    // （設計文書 6.3 節、Codex レビュー #600 指摘 2 対応）。
+    // （設計文書 6.3 節）。
     let buf: Box<str> = match std::str::from_utf8(header_section) {
         Ok(s) => Box::from(s),
         Err(_) => return Err(ParseError::InvalidHeader),
@@ -601,11 +574,9 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
 ///
 /// [`parse_request_head`]（ヘッド終端 `\r\n\r\n` 探索）・[`CrlfSplit`]（ヘッダ行区切り
 /// `\r\n` 探索）から呼ばれるホットパス。`memchr::memmem::find`（SIMD 最適化された
-/// Two-Way 法）に委譲する（イシュー #586）。正規表現やバックトラックを伴わない
-/// 最悪計算量 O(haystack + needle) の探索であり、病的入力による計算量爆発
-/// （ReDoS 相当）を起こさない性質は旧実装（`windows().position()`）から維持する。
-/// 空 needle は `memmem::find` 自体が `Some(0)` を返し得るため、旧実装と契約を
-/// 揃えるため明示的に `None` を返すガードを残す。
+/// Two-Way 法）に委譲する。正規表現やバックトラックを伴わない最悪計算量 O(haystack + needle)
+/// の探索で、病的入力による計算量爆発（ReDoS 相当）を起こさない。空 needle は
+/// `memmem::find` が `Some(0)` を返し得るため、明示的に `None` を返すガードを置く。
 pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
@@ -622,9 +593,8 @@ pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// より obs-fold（継続行）も、先頭が SP/HTAB で始まる非 token セグメントとして
 /// 自然に拒否される。
 ///
-/// スライス（`&[u8]`）ではなく `Range<usize>` を返す点が旧実装からの変更点
-/// （イシュー #591）。呼び出し元（[`parse_request_head`]）が `header_section`
-/// 内の絶対オフセットとしてそのまま `RequestHead::buf` の `Range` に転用する。
+/// スライス（`&[u8]`）ではなく `Range<usize>` を返す。呼び出し元（[`parse_request_head`]）が
+/// `header_section` 内の絶対オフセットとしてそのまま `RequestHead::buf` の `Range` に転用する。
 fn split_by_crlf(section: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
     CrlfSplit {
         section,
@@ -701,8 +671,7 @@ fn is_forbidden_ctl(b: u8, allow_htab: bool) -> bool {
 ///
 /// 連続する SP（例: `"GET  /"`）は間に長さ 0 のセグメントを生む（`str::split`
 /// 同様、区切り文字を併合しない）。[`parse_request_line`] はこの性質を利用し、
-/// 「3 要素固定・各要素非空」という旧実装（`slice::split` + `filter(!is_empty)`）
-/// の検証意味論をそのまま踏襲する。
+/// 「3 要素固定・各要素非空」を検証する。
 fn split_by_sp_with_offset(line: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
     SpSplit { line, pos: Some(0) }
 }

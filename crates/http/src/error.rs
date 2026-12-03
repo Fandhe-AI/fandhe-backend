@@ -1,27 +1,21 @@
-//! エラーレスポンス共通化ヘルパ（イシュー #310）。
+//! エラーレスポンス共通化ヘルパ。
 //!
-//! 各ハンドラ（`crates/routes` の `RouteHandler` クロージャ・`crates/plugin-*`）が
-//! 都度自前定義していた `Result<T, E> -> Response` 変換・JSON エラーボディ
+//! 各ハンドラが都度自前定義していた `Result<T, E> -> Response` 変換・JSON エラーボディ
 //! （`{"error":"..."}` 形式）の定型記述を共通化する最小ヘルパ。
 //!
 //! # 設計方針（pay-for-what-you-use）
 //!
-//! [`IntoResponse`] trait は [`crate::response::Response`] を返すだけで直列化
-//! 形式を規定しない。JSON への変換は [`error_response`] 関数側に分離し、
-//! serde 等の直列化 crate には依存しない手実装エスケープで組み立てる
-//! （`crates/http` は tokio の `io-util` 以外の実行時依存を持たない方針、
-//! `crate` ルート doc を参照）。
+//! [`IntoResponse`] trait は [`crate::response::Response`] を返すだけで直列化形式を規定しない。
+//! JSON への変換は [`error_response`] 側に分離し、serde 等に依存しない手実装エスケープで
+//! 組み立てる（実行時依存は tokio の `io-util` のみ。`crate` ルート doc を参照）。
 //!
 //! # セキュリティ設計（情報漏えい対策）
 //!
-//! [`HttpError::message`] は `&'static str` に限定する。[`response::Response::
-//! with_content_type`] と同じ型レベル制約パターンであり、呼び出し元の
-//! ソースコード上に静的に書かれた文字列リテラルしか渡せない。これにより、
-//! 実行時エラー（DB エラー詳細・ファイルパス・スタックトレース等）の
-//! `Display` / `Debug` 出力をそのままエラーボディへ流し込む経路が構造的に
-//! 存在しない。**エラーボディはスタックトレース・内部情報を一切含まない
-//! ことを既定とする**（`.claude/rules/security.md` の情報漏えい対策）。
-//! 実行時の詳細情報を利用者に返したい場合は、呼び出し元が意図的に
+//! [`HttpError::message`] は `&'static str` に限定する
+//! （[`crate::response::Response::with_content_type`] と同じ型レベル制約）。
+//! 実行時エラー（DB エラー詳細・ファイルパス・スタックトレース等）の `Display` / `Debug` 出力を
+//! エラーボディへ流し込む経路が構造的に存在せず、**エラーボディは内部情報を一切含まないことを
+//! 既定とする**（`.claude/rules/security.md`）。詳細を返したい場合は、呼び出し元が
 //! `&'static str` の文言へ要約してから渡すこと。
 
 use crate::response::Response;
@@ -269,10 +263,8 @@ mod tests {
 
     #[test]
     fn http_error_implements_display_and_error() {
-        // Bugbot 指摘対応（PR #332）: `HttpError` は `?` 演算での伝播を前提とした
-        // Result エラー型としてドキュメント化されているにもかかわらず
-        // `Display` / `std::error::Error` を欠いていた。他の公開エラー型
-        // （`BodyError` 等）との一貫性を回帰させないためのテスト。
+        // `HttpError` は `?` 演算での伝播を前提としたエラー型のため、他の公開エラー型
+        // （`BodyError` 等）と同様に `Display` / `std::error::Error` を実装していることを固定する。
         let err = HttpError::new(404, "item not found");
         assert_eq!(err.to_string(), "404 item not found");
         let dyn_err: &dyn std::error::Error = &err;

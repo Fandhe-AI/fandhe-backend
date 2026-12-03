@@ -1,72 +1,23 @@
-//! HTTP/1.1 レスポンス直列化（TASK-1.4-2 / #70）。
+//! HTTP/1.1 レスポンス直列化。
 //!
-//! コアの接続ループ（`crates/core/src/server.rs`）が `RequestGate::Reject`・
-//! ハンドラ結果・エラー応答を HTTP/1.1 ワイヤフォーマットへ直列化する際に使う
-//! 唯一の経路。`fandhe_backend_core::extension::GateOutcome` の doc に
-//! 明記されているとおり、ステータス行の組み立て（reason phrase 付与等）は
-//! このモジュールの責務であり、コアループ自身は文字列組み立てを行わない。
+//! コアの接続ループ（`crates/core/src/server.rs`）がハンドラ結果・エラー応答を直列化する
+//! 唯一の経路で、ステータス行（reason phrase 付与等）の組み立てもこのモジュールが担う。
 //!
 //! # セキュリティ設計（レスポンス分割対策）
 //!
-//! [`Response`] は任意のヘッダ名・値を外部から受け取る API を**意図的に持たない**。
-//! ステータスコードは `u16`、reason phrase は本モジュールの固定テーブルから引き、
-//! body は生バイト列として `Content-Length` 付きで送出する。これにより CRLF を
-//! 含む文字列がヘッダとして書き出される経路が構造的に存在せず、レスポンス分割・
-//! ヘッダインジェクションを型レベルで排除する（`.claude/rules/security.md`）。
+//! [`Response`] は任意のヘッダ名・値を無検証で受け取る API を**持たない**。ステータスは `u16`、
+//! reason phrase は固定テーブル、body は `Content-Length` 付きの生バイト列のため、CRLF を含む
+//! 文字列がヘッダとして書き出される経路が構造的に存在しない（`.claude/rules/security.md`）。
+//! 動的な値を受ける例外は次の API だけで、いずれも構築時検証（またはフェイルクローズの
+//! 検証）で同じ水準を保つ。
 //!
-//! 例外は 2 つある。1 つ目は [`Response::with_content_type`] であり、値を
-//! `&'static str` に限定することで「呼び出し元（このクレート・上位クレートの
-//! ソースコード）が静的に書いた文字列以外は絶対に渡せない」という型レベルの
-//! 制約を維持したまま `Content-Type` ヘッダの付与を可能にする（TASK-2.1 / #18、
-//! `crates/plugin-webrtc-proxy` のようにレスポンス種別ごとに固定の
-//! `Content-Type` を返すプラグインの配線で必要になった）。
+//! - [`Response::with_content_type`] — 値を `&'static str` に限定
+//! - [`Response::with_allow`] — 構築時検証済み専用型 [`AllowedMethods`]
+//! - [`Response::with_header`] — 名前・値を検証し、フレーミング管理ヘッダの上書きを拒否
+//! - [`Response::with_set_cookie`] — 構築時検証済み専用型 [`crate::cookie::SetCookie`]
+//! - [`Response::see_other`] — 構築時検証済み専用型 [`crate::location::SameOriginLocation`]
 //!
-//! 2 つ目が [`Response::with_allow`] である（TASK-177 / #177）。`Allow` ヘッダは
-//! `crates/routes` の `Router::dispatch` が 405 応答時に払い出す許可メソッド
-//! 一覧のように、呼び出し元が静的に書けない動的な値（登録済みルートの
-//! method 集合）を送出する必要がある。そこで `&'static str` 限定の代わりに
-//! [`AllowedMethods`] という**構築時検証済みの専用型**のみを受け取ることで、
-//! CRLF を含む値がヘッダとして書き出される経路を型レベルで排除する。
-//! `AllowedMethods::from_methods` は各要素を RFC 9110 の tchar（`request.rs`
-//! の `is_tchar` を共有）のみで構成される非空文字列として検証し、1 件でも
-//! 不正な token があれば構築自体を失敗させる（フェイルクローズ）。
-//!
-//! 3 つ目が [`Response::with_header`] である（イシュー #301）。CORS
-//! （`Access-Control-Allow-Origin`）・`Set-Cookie`・`Location`・
-//! `Cache-Control` のように、名前・値の両方が呼び出し元の実行時状態に
-//! 依存し `&'static str` にも専用型にも収まらないヘッダが Phase 1 後続
-//! 機能（CORS・リダイレクト・Set-Cookie）で必要になった。この API は
-//! **静的リテラル限定を撤廃する代わりに構築時検証 + `Result` によるフェイル
-//! クローズ**で同じ安全性水準を保つ: ヘッダ名は `is_tchar` 検証、値は
-//! CR・LF・NUL に加え HTAB 以外の制御文字を拒否、`Content-Length` /
-//! `Connection` / `Transfer-Encoding` はフレームワークがフレーミングを
-//! 管理するため上書きを拒否する。検証失敗時は `Response` を変更せず
-//! `Err` を返すため、CRLF を含む値がワイヤに出る経路は存在しない。
-//!
-//! 4 つ目が [`Response::with_set_cookie`] である（イシュー #303）。
-//! `Set-Cookie` は `with_header` の CR/LF/NUL 検証だけでは RFC 6265 の
-//! cookie-name（token）/ cookie-value（cookie-octet）文法までは検証できず、
-//! 値中の `;` 等が `Set-Cookie` の属性区切り構文と衝突しうる。そこで
-//! [`AllowedMethods`] と同じ構築時検証済み専用型 [`crate::cookie::SetCookie`]
-//! のみを受け取ることで、infallible に（`SetCookie` 側で既に検証済みのため）
-//! 安全な `Set-Cookie` 行を追加する。内部的には検証済みの `Set-Cookie` 値を
-//! `with_header` と同じ `extra_headers` へ積むため、複数回の呼び出しで
-//! 複数 `Set-Cookie` 行を挿入順に出力できる（`with_header` の追記
-//! セマンティクスをそのまま利用）。
-//!
-//! 上記 4 例外（静的リテラル・構築時検証済み専用型 2 種・検証付き動的 API）を
-//! 除き、**検証なしで**動的な値をヘッダとして送出する経路は今後も
-//! 追加しない方針を維持する。
-//!
-//! [`Response::see_other`]（イシュー #828）も `with_set_cookie` と同分類で、
-//! 構築時検証済み専用型 [`crate::location::SameOriginLocation`] のみを受け取り、
-//! 検証なしの動的値を送出する経路を増やさない。
-//!
-//! [`Response::redirect`]（イシュー #302）は新たな送出経路を増やすものでは
-//! なく、上記 3 つ目の例外である [`Response::with_header`] を薄くラップし、
-//! POST-Redirect-GET 等の 3xx リダイレクトパターンを 1 呼び出しで組み立てる
-//! ヘルパに過ぎない。Location 値の検証は `with_header` の検証経路をそのまま
-//! 再利用する（検証基準の重複・将来的な乖離を防ぐ）。
+//! [`Response::redirect`] は `with_header` を薄くラップしたヘルパで、新たな送出経路を増やさない。
 
 /// `Allow` ヘッダ用の検証済みメソッド集合（TASK-177 / #177）。
 ///
@@ -325,48 +276,25 @@ impl Response {
         self
     }
 
-    /// 検証付きで任意ヘッダを追加する（イシュー #301）。
-    ///
-    /// CORS・`Set-Cookie`・`Location`・`Cache-Control` のように名前・値の
-    /// 両方が実行時状態に依存するヘッダを送出するための拡張点。
-    /// [`Response::with_content_type`] / [`Response::with_allow`] が
-    /// カバーしない汎用ケースを埋める（本モジュール冒頭 doc の 3 つ目の
-    /// 例外）。
+    /// 検証付きで任意ヘッダを追加する（CORS・`Set-Cookie`・`Location` 等、実行時に決まるヘッダ用）。
     ///
     /// # 検証（フェイルクローズ）
     ///
-    /// - ヘッダ名: 非空かつ RFC 9110 tchar（`request.rs` の `is_tchar` と
-    ///   同一基準）のみで構成されること。違反は [`HeaderError::InvalidName`]
-    /// - ヘッダ値: CR（`\r`）・LF（`\n`）・NUL（`\0`）を含まないこと。
-    ///   加えて HTAB（`\t`）を除く制御文字（0x00–0x1F, 0x7F）も拒否する
-    ///   （受け入れ基準の CR/LF/NUL 拒否を包含する保守的な強化）。
-    ///   違反は [`HeaderError::InvalidValue`]
-    /// - 予約名: `Content-Length` / `Connection` / `Transfer-Encoding`
-    ///   は大文字小文字を無視して照合し拒否する（`Content-Length` は body
-    ///   長と、`Connection` は `serialize` の `keep_alive` 引数と、
-    ///   `Transfer-Encoding` はフレーミングと本クレートが一元管理する
-    ///   ため）。違反は [`HeaderError::ReservedName`]
-    ///
-    /// 検証に失敗した場合は `Response` を変更せず `Err` を返す
-    /// （`AllowedMethods::from_methods` と同一のフェイルクローズ設計）。
-    ///
-    /// # 同名ヘッダの複数回設定
-    ///
-    /// 上書きではなく**追記**する。挿入順に複数行出力するため、
-    /// `Set-Cookie` のように複数値を送出する用途に対応する。
+    /// 失敗時は `Response` を変更せず `Err` を返す。
+    /// - 名前: 非空かつ RFC 9110 tchar（`request.rs` の `is_tchar`）のみ。[`HeaderError::InvalidName`]
+    /// - 値: CR・LF・NUL と HTAB 以外の制御文字（0x00–0x1F, 0x7F）を拒否。[`HeaderError::InvalidValue`]
+    /// - 予約名: `Content-Length` / `Connection` / `Transfer-Encoding`（大文字小文字無視）は
+    ///   本クレートがフレーミングを一元管理するため拒否。[`HeaderError::ReservedName`]
     ///
     /// # 専用フィールドとの優先順位
     ///
-    /// [`Response::with_content_type`] / [`Response::with_allow`] で
-    /// 専用フィールドが設定済みの場合、同名（大文字小文字無視）の
-    /// `with_header` 呼び出しは直列化時にスキップされ、専用フィールドが
-    /// 優先される（重複ヘッダ行の出力を防ぐ）。
+    /// 同名ヘッダは上書きせず挿入順に**追記**する（`Set-Cookie` の複数行用）。ただし
+    /// `with_content_type` / `with_allow` が設定済みなら、同名のヘッダは直列化時にスキップする。
     ///
     /// # 呼び出し元の責務
     ///
-    /// 外部入力（リクエストヘッダ・body 等）に由来する値をそのまま渡す
-    /// 場合、ヘッダ数・値長の上限はこの API では設けないため、呼び出し元
-    /// でサイズ制限すること（DoS 対策、`.claude/rules/security.md`）。
+    /// ヘッダ数・値長の上限は設けない。外部入力由来の値は呼び出し元でサイズ制限すること
+    /// （DoS 対策、`.claude/rules/security.md`）。
     ///
     /// ```
     /// use fandhe_backend_http::response::{HeaderError, Response};
@@ -556,27 +484,18 @@ impl Response {
             .map(|(_, v)| v.as_str())
     }
 
-    /// 検証済みの `Set-Cookie` を追加する（イシュー #303）。
+    /// 検証済みの `Set-Cookie` を追加する。
     ///
-    /// [`crate::cookie::SetCookie`] は構築時に RFC 6265 の cookie-name /
-    /// cookie-value / path-value 文法で検証済みのため、この呼び出しは
-    /// **infallible**（`with_allow` と同じ型レベル保証パターン）。
-    ///
-    /// # 複数 cookie の付与
-    ///
-    /// 複数回呼び出すことで複数 `Set-Cookie` 行を挿入順に出力する
-    /// （`with_header` の追記セマンティクスを利用、受け入れ基準の「同一
-    /// レスポンスへの複数 Set-Cookie 付与」に対応）。
+    /// [`crate::cookie::SetCookie`] は構築時に RFC 6265 の cookie-name / cookie-value /
+    /// path-value 文法で検証済みのため、この呼び出しは **infallible**。複数回呼ぶと
+    /// 複数の `Set-Cookie` 行を挿入順に出力する。
     ///
     /// # セキュリティ推奨（`.claude/rules/security.md`）
     ///
-    /// セッション ID 等のシークレットを載せる cookie には
-    /// [`crate::cookie::SetCookie::http_only`] で `HttpOnly` を付けることを
-    /// **強く推奨する**（XSS 経由の cookie 窃取防止）。合わせて
-    /// [`crate::cookie::SetCookie::secure`]（平文送出防止）・
-    /// [`crate::cookie::SetCookie::same_site`]（CSRF 緩和）の付与も推奨する。
-    /// これらは既定 off であり、この API 自体は既定を強制しない
-    /// （呼び出し元が cookie の性質に応じて選択する）。
+    /// シークレット（セッション ID 等）を載せる cookie には [`crate::cookie::SetCookie::http_only`]
+    /// （XSS による窃取防止）を**強く推奨**し、[`crate::cookie::SetCookie::secure`]（平文送出防止）・
+    /// [`crate::cookie::SetCookie::same_site`]（CSRF 緩和）も推奨する。いずれも既定 off で、
+    /// この API は既定を強制しない（cookie の性質に応じて呼び出し元が選ぶ）。
     ///
     /// ```
     /// use fandhe_backend_http::cookie::SetCookie;
@@ -603,12 +522,10 @@ impl Response {
     /// assert!(first < second);
     /// ```
     ///
-    /// セッション発行などで `Set-Cookie` を含む応答には、共有キャッシュでの
-    /// 誤配信を防ぐため [`Response::with_no_store`] の併用を推奨する（自動では付けない）。
-    ///
-    /// `__Host-`/`__Secure-` 接頭辞付き cookie は `SetCookie::host_prefixed` /
-    /// `secure_prefixed` で構築済みなら、条件充足が型で保証されるため本メソッドは
-    /// infallible のまま渡せる。
+    /// `Set-Cookie` を含む応答には、共有キャッシュでの誤配信を防ぐため
+    /// [`Response::with_no_store`] の併用を推奨する（自動では付けない）。
+    /// `__Host-`/`__Secure-` 接頭辞付き cookie は `SetCookie::host_prefixed` / `secure_prefixed`
+    /// で構築すれば条件充足が型で保証されるため、本メソッドは infallible のまま渡せる。
     #[must_use]
     pub fn with_set_cookie(mut self, cookie: crate::cookie::SetCookie) -> Self {
         // `SetCookie::to_header_value` が出力しうる文字集合（tchar な名前 /
@@ -650,33 +567,24 @@ impl Response {
         res
     }
 
-    /// 3xx リダイレクト応答を組み立てる（イシュー #302）。
+    /// 3xx リダイレクト応答を組み立てる。
     ///
-    /// `status` を 301 / 302 / 303 / 307 / 308 のいずれかに限定し、body なし
-    /// の [`Response`] に `Location` ヘッダを設定して返す。それ以外の
-    /// ステータスやリダイレクト先未指定・不正な値は `Err` で拒否する
-    /// （フェイルクローズ。`AllowedMethods::from_methods` と同一設計方針）。
+    /// `status` は 301 / 302 / 303 / 307 / 308 に限定し、body なしの [`Response`] に
+    /// `Location` を設定して返す。それ以外のステータス・空の `location`・不正な値は
+    /// `Err` で拒否する（フェイルクローズ）。
     ///
-    /// `location` の検証は [`Response::with_header`] の検証経路をそのまま
-    /// 再利用する（CR / LF / NUL・HTAB 以外の制御文字拒否。本モジュール
-    /// 冒頭 doc のレスポンス分割対策を参照）。検証に失敗した場合は
-    /// [`RedirectError::InvalidLocation`] で理由を包んで返す。
+    /// `location` の検証は [`Response::with_header`] の検証経路を再利用し（CR / LF / NUL・
+    /// HTAB 以外の制御文字を拒否）、失敗は [`RedirectError::InvalidLocation`] で包んで返す。
     ///
     /// # 呼び出し元の責務（オープンリダイレクト対策）
     ///
-    /// このメソッドはワイヤフォーマット上の妥当性（CRLF 混入がないか等）
-    /// のみを検証し、リダイレクト先の意味的妥当性は判定できない。外部入力
-    /// （クエリパラメータ・フォーム値等）に由来する `location` をそのまま
-    /// 渡すと、任意サイトへ誘導されるオープンリダイレクト脆弱性
-    /// （OWASP Top 10、`.claude/rules/security.md`）につながる。呼び出し元
-    /// で許可リスト（相対パスのみ許可する等）による検証を行うこと。相対パスに
-    /// 限定する場合は [`crate::location::SameOriginLocation`] と
-    /// [`Response::see_other`] を使う。
+    /// 検証するのはワイヤフォーマット上の妥当性だけで、リダイレクト先の意味的妥当性は
+    /// 判定できない。外部入力（クエリパラメータ・フォーム値等）由来の `location` をそのまま
+    /// 渡すと任意サイトへ誘導されるオープンリダイレクトになる（OWASP Top 10、
+    /// `.claude/rules/security.md`）。呼び出し元で許可リスト検証を行うこと。相対パスに
+    /// 限るなら [`crate::location::SameOriginLocation`] と [`Response::see_other`] を使う。
     ///
-    /// # 例（POST-Redirect-GET パターン）
-    ///
-    /// フォーム送信（POST）処理完了後、303 See Other で GET へ誘導する
-    /// 典型的な PRG パターン:
+    /// POST-Redirect-GET の例（フォーム送信後に 303 で GET へ誘導する）:
     ///
     /// ```
     /// use fandhe_backend_http::response::Response;
@@ -709,24 +617,17 @@ impl Response {
 
     /// HTTP/1.1 ワイヤフォーマットへ直列化する。
     ///
-    /// `keep_alive` が `false` の場合のみ `Connection: close` を付与する
-    /// （keep-alive が既定の HTTP/1.1 では省略するのが一般的であり、明示が
-    /// 必要なのはクローズ時のみという方針。呼び出し元はコアループの
-    /// `should_keep_alive` 判定結果をそのまま渡す契約）。
+    /// `keep_alive` が `false` のときだけ `Connection: close` を付与する（HTTP/1.1 は keep-alive
+    /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
-    /// ステータスに関わらず常に `Content-Length` と body を出力する
-    /// （ルーティング未実装の #70 時点では影響しない）。将来 `HEAD` メソッド
-    /// 対応（`crates/routes`、TASK-1.5 以降）を追加する際は、`HEAD` 応答で
-    /// body を省略しつつ `Content-Length` は `GET` 相当の値を保つ必要がある
-    /// ため、本メソッドにメソッド情報を渡すか呼び出し元で body 省略を
-    /// 制御する拡張が必要になる点に注意する。
+    /// ステータスに関わらず常に `Content-Length` と body を出力する。`HEAD` 応答
+    /// （body 省略・`Content-Length` は `GET` 相当を保つ）を扱うには、メソッド情報を渡すか
+    /// 呼び出し元で body 省略を制御する拡張が必要になる。
     ///
-    /// # ヘッダ出力順（イシュー #301）
+    /// # ヘッダ出力順
     ///
-    /// status line → `Content-Type`（[`Response::with_content_type`]）→
-    /// `Allow`（[`Response::with_allow`]）→ [`Response::with_header`] で
-    /// 追加した任意ヘッダ（挿入順。ただし専用フィールドが設定済みの同名
-    /// ヘッダは重複出力を避けるためスキップする）→ `Content-Length` →
+    /// status line → `Content-Type` → `Allow` → [`Response::with_header`] の任意ヘッダ
+    /// （挿入順。専用フィールド設定済みの同名ヘッダはスキップ）→ `Content-Length` →
     /// `Connection`（必要時）→ 空行 → body。
     ///
     /// ```
@@ -757,28 +658,17 @@ impl Response {
         out
     }
 
-    /// [`Response::serialize`] と完全同一のワイヤバイト列を `out` へ書く、
-    /// 接続単位バッファ再利用向けの直列化 API（イシュー #584）。
+    /// [`Response::serialize`] と同一のワイヤバイト列を `out` へ書く、バッファ再利用向けの直列化 API。
     ///
-    /// コアの接続ループ（`crates/core/src/server.rs`）が keep-alive 接続で
-    /// 応答ごとに新規 `Vec` を確保するコストを避けるため、接続単位で保持する
-    /// `crates/core` 側の非公開バッファ型（`SendBuffer`。接続ループ専用の
-    /// 内部実装であり `crates/http` の公開 API 面には出さない、イシュー
-    /// #595）経由で本メソッドを繰り返し呼ぶ契約。
+    /// コアの接続ループ（`crates/core/src/server.rs`）が keep-alive 接続で応答ごとに新規 `Vec` を
+    /// 確保するコストを避けるため、接続単位のバッファを渡して繰り返し呼ぶ契約。
     ///
     /// # `out` の扱い（レスポンス分割対策）
     ///
-    /// 呼び出し直後に**必ず `out.clear()` する**。バッファが前応答の残留
-    /// バイトを保持したまま呼ばれても、次応答の先頭バイト列に前応答の断片が
-    /// 混入する経路（キープアライブ接続上のレスポンス分割）が生じないことを
-    /// 型として保証する（`.claude/rules/security.md`）。呼び出し元が clear
-    /// を怠っても安全になるフェイルクローズ契約であり、汚れたバッファでの
-    /// 呼び出しが `serialize` 単体呼び出しと同一の出力になることをテストで
-    /// 検証している。
-    ///
-    /// ステータス（[`u16`]）・`Content-Length`（[`usize`]）の 10 進直列化は
-    /// `to_string()`（heap alloc）ではなく本モジュール非公開の
-    /// `write_decimal` を使う。
+    /// 呼び出し直後に**必ず `out.clear()` する**。前応答の残留バイトが次応答の先頭へ混入する
+    /// 経路（キープアライブ接続上のレスポンス分割）を、呼び出し元が clear を怠っても生じさせない
+    /// フェイルクローズ契約（`.claude/rules/security.md`）。汚れたバッファでも `serialize` と
+    /// 同一出力になることをテストで検証している。
     ///
     /// ```
     /// use fandhe_backend_http::response::Response;
@@ -834,18 +724,12 @@ impl Response {
         out.extend_from_slice(&self.body);
     }
 
-    /// RFC 9112 §6.3 が定める「ステータスに関わらず body を持ち得ない」応答
-    /// （1xx・204 No Content・304 Not Modified）かどうかを判定する。
+    /// RFC 9112 §6.3 が「body を持ち得ない」と定める応答（1xx・204・304）かどうかを判定する。
     ///
-    /// [`Response::serialize_chunked_head`] が `Transfer-Encoding: chunked`
-    /// を抑制する判定・`crates/core/src/server.rs` の
-    /// `write_streaming_response` が chunked body・終端チャンクの送出自体を
-    /// スキップする判定の両方で共有する（レビュー指摘、イシュー #319）。
-    /// ハンドラ実装者が `Handler::handle_streaming` からこれらのステータスを
-    /// 意図的に返した場合でも、フレーミングヘッダ・body 双方を出力しない
-    /// ことで、strict なクライアントが「空行の直後で応答終了」と解釈する
-    /// RFC 9112 §6.3 の規定と一致させ、次の応答の先頭バイト列が chunked
-    /// 終端チャンク（`0\r\n\r\n` 等）と誤読されるレスポンス分割
+    /// [`Response::serialize_chunked_head`] が `Transfer-Encoding: chunked` を抑制する判定と、
+    /// `crates/core/src/server.rs` の `write_streaming_response` が chunked body・終端チャンクの
+    /// 送出をスキップする判定で共有する。ヘッダ・body 双方を出さないことで、終端チャンク
+    /// （`0\r\n\r\n` 等）が次応答の先頭と誤読されるレスポンス分割
     /// （キープアライブ接続上のスマグリング）を防ぐ。
     ///
     /// ```
@@ -862,41 +746,24 @@ impl Response {
         matches!(status, 100..=199 | 204 | 304)
     }
 
-    /// chunked ストリーミング応答（イシュー #319）のヘッド部のみを直列化する。
+    /// chunked ストリーミング応答のヘッド部のみを直列化する。
     ///
-    /// コアの書き出しループ（`crates/core/src/server.rs`）が
-    /// `Handler::handle_streaming` で `Some` を得た場合に、通常の
-    /// [`Response::serialize`]（`Content-Length` 一括送信）の代わりに使う。
-    /// ステータス行・`Content-Type`（[`Response::with_content_type`]）・
-    /// `Allow`（[`Response::with_allow`]）・`with_header` 追加ヘッダの出力
-    /// 順序は `serialize` と同一（`with_set_cookie` の `Set-Cookie` も同じ
-    /// `extra_headers` 経路のため同様に出力される）。異なるのは末尾のみ:
-    /// `Content-Length` の代わりに `Transfer-Encoding: chunked` を出力する
-    /// （[`Response::is_bodyless_status`] が真のステータスでは後述のとおり
-    /// 出力しない）。
+    /// コアの書き出しループ（`crates/core/src/server.rs`）が `Handler::handle_streaming` で
+    /// `Some` を得たときに [`Response::serialize`] の代わりに使う。出力順は `serialize` と同一
+    /// （`Set-Cookie` も同経路）で、末尾だけ `Content-Length` の代わりに
+    /// `Transfer-Encoding: chunked` を出す（[`Response::is_bodyless_status`] が真なら出さない）。
     ///
     /// # スマグリング対策（RFC 9112 §6.3）
     ///
-    /// `Content-Length` と `Transfer-Encoding: chunked`を同一応答へ両方
-    /// 出力する経路は、`serialize`（`Content-Length` のみ）と本メソッド
-    /// （`Transfer-Encoding` のみ）へ完全に分離しているため構造的に存在
-    /// しない（呼び出し元はどちらか一方の直列化メソッドしか呼べない）。
-    /// さらに `status` が [`Response::is_bodyless_status`]（1xx・204・304）
-    /// に該当する場合は `Transfer-Encoding` 自体を出力しない。これらの
-    /// ステータスはヘッダの有無に関わらず body を持ち得ないと RFC 9112 §6.3
-    /// が定めるため、呼び出し元（`write_streaming_response`）側も chunked
-    /// body・終端チャンクの送出をスキップする契約と対にして初めて安全になる
-    /// （ヘッダのみ抑制して終端チャンクを送ると strict なクライアントが
-    /// 空行直後で応答終了と解釈し、続くチャンクデータを次応答の先頭と
-    /// 誤読するレスポンス分割を招くため、ヘッダ抑制単独では不十分）。
+    /// - `Content-Length` と `Transfer-Encoding` の両方を同一応答へ出す経路は、直列化メソッドが
+    ///   `serialize`（CL のみ）と本メソッド（TE のみ）に分かれているため構造的に存在しない
+    /// - 1xx・204・304 では `Transfer-Encoding` を出さない。呼び出し元（`write_streaming_response`）
+    ///   が chunked body・終端チャンクも送らない契約と対で安全になる（終端チャンクだけ送ると、
+    ///   strict なクライアントが空行直後で応答終了と解釈し、続くチャンクを次応答の先頭と誤読する）
     ///
-    /// # `body` フィールドの扱い
-    ///
-    /// chunked 応答の実データはこのメソッドの戻り値には含まれず、呼び出し元が
-    /// [`crate::chunked::encode_chunk`] / [`crate::chunked::encode_terminator`]
-    /// で個別に書き出す契約のため、`self.body` は使用しない（無視する）。
-    /// `self.body` が非空のまま呼ばれるのは呼び出し元の契約違反であり、
-    /// デバッグビルドでは `debug_assert!` で早期検知する。
+    /// `self.body` は使わない。chunked の実データは戻り値に含まれず、呼び出し元が
+    /// [`crate::chunked::encode_chunk`] / [`crate::chunked::encode_terminator`] で書く契約で、
+    /// 非空のまま呼ぶのは契約違反（デバッグビルドでは `debug_assert!` で検知する）。
     ///
     /// ```
     /// use fandhe_backend_http::response::Response;
@@ -1029,29 +896,14 @@ impl Response {
     }
 }
 
-/// 既知ステータスコードの reason phrase を返す固定テーブル。
+/// 非負整数 `n` を 10 進 ASCII として `out` へ追記する。
 ///
-/// 未知のコードは空文字列を返す（`HTTP/1.1 <code> \r\n` のように reason
-/// phrase 省略として出力される。RFC 7230 上 reason phrase は省略可能）。
-/// テーブルはコアループ（`crates/core/src/server.rs`）・`crates/routes`
-/// （`fandhe_backend_routes::Router::dispatch`、TASK-1.5 / #14 でメソッド不一致時に 405 を
-/// 払い出す）・`crates/plugin-webrtc-proxy`（TASK-2.1 / #18 の配線経由で
-/// 502/504 を払い出す。上流中継失敗時のフォールバックステータス）・
-/// `crates/plugin-webrtc`（TASK-8.1 / #26 の `try_handle_rtc_offer` が同時接続数
-/// 上限到達時に 503 を払い出す）・[`Response::redirect`]（イシュー #302 の
-/// 301/302/303/307/308。PRG パターン等の 3xx リダイレクト用）が実際に払い出す
-/// ステータスコードに合わせて選定している。
-/// 非負整数 `n` を 10 進 ASCII として `out` へ追記する（イシュー #584）。
+/// [`Response::serialize_into`] がステータス・`Content-Length` の直列化に使う非公開ヘルパ
+/// （`to_string()` の heap alloc を避ける）。`unsafe` は使わない。
 ///
-/// [`Response::serialize_into`] がステータス・`Content-Length` の直列化に使う
-/// 非公開ヘルパ。`to_string()` は毎回 heap alloc を伴うため、スタック上の
-/// 固定長バッファ（`usize::MAX` は 20 桁で足りる）へ下位桁から書き、
-/// 完成した桁列だけを `out` へ `extend_from_slice` する。`unsafe` は使わない。
-///
-/// `Content-Length` の直列化はここが唯一の経路であり、誤りはフレーミング
-/// desync（レスポンス分割・スマグリング）に直結するため、`response.rs` の
-/// テストで `to_string()` との一致を境界値込みで検証している
-/// （`.claude/rules/security.md`）。
+/// `Content-Length` の直列化はここが唯一の経路で、誤りはフレーミング desync
+/// （レスポンス分割・スマグリング）に直結するため、テストで `to_string()` との一致を
+/// 境界値込みで検証している（`.claude/rules/security.md`）。
 fn write_decimal(out: &mut Vec<u8>, mut n: usize) {
     // u64/usize の 10 進表現は最大 20 桁（u64::MAX = 18446744073709551615）。
     let mut digits = [0u8; 20];
@@ -1067,13 +919,16 @@ fn write_decimal(out: &mut Vec<u8>, mut n: usize) {
     out.extend_from_slice(&digits[i..]);
 }
 
+/// 既知ステータスコードの reason phrase を返す固定テーブル。
+///
+/// 未知のコードは空文字列を返す（`HTTP/1.1 <code> \r\n` のように reason phrase 省略として
+/// 出力される。RFC 7230 上 reason phrase は省略可能）。テーブルは各クレートが実際に払い出す
+/// ステータス（405・502・503・504・3xx 等）に合わせて選定している。
 fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
         204 => "No Content",
-        // 304 はテーブルに未収載だった（レビュー指摘、イシュー #319）。
-        // `Response::is_bodyless_status` が 304 を明示的に body なし応答の
-        // 対象として扱うようになったため、reason phrase も併せて収載する。
+        // 304 は `Response::is_bodyless_status` の対象でもあるため reason phrase を収載する。
         304 => "Not Modified",
         301 => "Moved Permanently",
         302 => "Found",
@@ -1223,8 +1078,8 @@ mod tests {
 
     #[test]
     fn serialize_service_unavailable_has_reason_phrase() {
-        // TASK-8.1 / #26: crates/plugin-webrtc が同時接続数上限到達時に払い出す
-        // 503 が空 reason phrase に劣化しないことを確認する（PR #138 Bugbot 指摘）。
+        // crates/plugin-webrtc が同時接続数上限到達時に払い出す 503 が
+        // 空 reason phrase に劣化しないことを確認する。
         let service_unavailable = String::from_utf8(Response::empty(503).serialize(false)).unwrap();
         assert!(service_unavailable.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
     }
@@ -1665,9 +1520,8 @@ mod tests {
 
     #[test]
     fn serialize_chunked_head_suppresses_transfer_encoding_for_bodyless_status() {
-        // レビュー指摘（イシュー #319）: 1xx・204・304 は RFC 9112 §6.3 が
-        // 「body を持ち得ない」と定めるため、`Transfer-Encoding` 自体を
-        // 出力しない（`Response::is_bodyless_status` の doc を参照）。
+        // 1xx・204・304 は RFC 9112 §6.3 が「body を持ち得ない」と定めるため、
+        // `Transfer-Encoding` 自体を出力しない（`Response::is_bodyless_status` の doc を参照）。
         for status in [100u16, 101, 204, 304] {
             let res = Response::empty(status);
             let text = String::from_utf8(res.serialize_chunked_head(true)).unwrap();

@@ -1,24 +1,20 @@
-//! keep-alive 判定・ソケット読み取りループ（TASK-1.3-2 / #67、TASK-1.3-3 / #68）。
+//! keep-alive 判定・ソケット読み取りループ。
 //!
-//! [`should_keep_alive`] は `Connection` ヘッダと HTTP バージョンからの意味
-//! 判定を行う sans-IO 純関数。[`read_request`] は [`crate::request::parse_request_head`]
-//! （構文解析）と [`crate::body::body_length`]（body フレーミング解釈）を組み合わせ、
-//! 1 リクエスト分（ヘッド + body）をソケットから読み取る非同期関数であり、本クレート
-//! で唯一 tokio（`io-util`）に依存する箇所。`body_length` が `Chunked` と
-//! 判定した場合は `read_body_chunked` が [`crate::chunked::ChunkedDecoder`]
-//! （sans-IO）へ読み取ったバイト列を渡してデコードする（イシュー #181）。
+//! [`should_keep_alive`] は `Connection` ヘッダと HTTP バージョンから判定する sans-IO 純関数。
+//! [`read_request`] は [`crate::request::parse_request_head`]（構文解析）と
+//! [`crate::body::body_length`]（body フレーミング解釈）を組み合わせ、1 リクエスト分
+//! （ヘッド + body）をソケットから読む非同期関数で、本クレートで唯一 tokio（`io-util`）に
+//! 依存する。`Chunked` と判定した場合は `read_body_chunked` が読み取ったバイト列を
+//! [`crate::chunked::ChunkedDecoder`]（sans-IO）へ渡してデコードする。
 //!
-//! 呼び出し元はコアの接続受理ループ（TASK-1.4 / #13）であり、1 コネクションにつき
-//! [`crate::buffer::RecvBuffer`] を 1 つ保持して繰り返し [`read_request`] を呼ぶ
-//! 契約とする。パイプライン済みの次リクエスト先頭バイトは `RecvBuffer` に残した
-//! まま返すため、呼び出し元は同じ `RecvBuffer` をそのまま次の呼び出しへ渡せば
-//! よい。バッファの消費・コンパクション・容量有界化は `RecvBuffer` の責務
-//! （TASK-1.3-3 / #68）であり、本モジュールはカーソル操作（`consume`）と
-//! 読み取り（`read_chunk`）の呼び出しのみを行う。
+//! 呼び出し元はコアの接続受理ループで、1 コネクションにつき [`crate::buffer::RecvBuffer`] を
+//! 1 つ保持して繰り返し [`read_request`] を呼ぶ契約。パイプライン済みの次リクエスト先頭
+//! バイトは `RecvBuffer` に残して返すため、同じ `RecvBuffer` をそのまま次の呼び出しへ渡せる。
+//! バッファの消費・コンパクション・容量有界化は `RecvBuffer` の責務で、本モジュールは
+//! カーソル操作（`consume`）と読み取り（`read_chunk`）の呼び出しのみを行う。
 //!
-//! 読み取り・アイドルタイムアウト（スロークライアント対策）は接続ループ全体の
-//! 設計と一体であるため本モジュールの責務外とし、TASK-1.4 側で扱う
-//! （.claude/rules/security.md のリソース枯渇対策）。
+//! 読み取り・アイドルタイムアウト（スロークライアント対策）は接続ループ全体の設計と
+//! 一体であるため本モジュールの責務外（コア側で扱う。.claude/rules/security.md）。
 
 use tokio::io::AsyncRead;
 
@@ -253,13 +249,10 @@ async fn read_head<R: AsyncRead + Unpin>(
 
 /// `body_length_with_limit` で確定した `n` バイトちょうどの body を読み取る。
 ///
-/// `n` は事前に呼び出し元の `max_body_bytes` 以下であることが
-/// [`body_length_with_limit`] により検証済みのため、通常は無制限のバッファ
-/// 成長は発生しない。ただし `max_body_bytes` は利用者が `Server::max_body_bytes`
-/// （イシュー #311）で任意の `u64` 値へ上書きできるため、32-bit ターゲット等
-/// `usize` が `u64` より狭い環境では `n` が `usize` に収まらない場合がある。
-/// 旧実装（`unwrap_or(usize::MAX)`）は変換失敗を「上限なし」に読み替えて
-/// しまい安全側に倒れないため、変換失敗はメモリ確保前に
+/// `n` は呼び出し元の `max_body_bytes` 以下であることが [`body_length_with_limit`] により
+/// 検証済みのため、通常は無制限のバッファ成長は起きない。ただし `max_body_bytes` は利用者が
+/// `Server::max_body_bytes` で任意の `u64` へ上書きでき、32-bit ターゲット等では `n` が
+/// `usize` に収まらない場合がある。変換失敗を「上限なし」に読み替えず、メモリ確保前に
 /// [`RequestError::Body`]`(`[`BodyError::BodyTooLarge`]`)` として拒否する
 /// （フェイルクローズ、.claude/rules/security.md）。
 async fn read_body<R: AsyncRead + Unpin>(
@@ -366,7 +359,7 @@ mod tests {
     #[test]
     fn http10_connection_keep_alive_and_close_disables_keep_alive() {
         // `close` トークンが含まれる場合は HTTP/1.0 でも keep-alive を無効化する
-        // （Cursor Bugbot 指摘 #67 PR #102: close トークン無視のリグレッション回帰テスト）。
+        // （`keep-alive, close` の close トークン無視を防ぐ回帰テスト）。
         let head = head_of(b"GET / HTTP/1.0\r\nConnection: keep-alive, close\r\n\r\n");
         assert!(!should_keep_alive(&head));
     }
