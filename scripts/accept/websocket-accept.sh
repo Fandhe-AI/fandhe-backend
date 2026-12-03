@@ -1,37 +1,24 @@
 #!/usr/bin/env bash
-# REQ-4（WebSocket）TASK-4.4（#25）の受け入れ検証オーケストレータ。
-#
-# `docs/spec/05-tasks.md` TASK-4.4「WebSocket プラグイン受け入れテスト」の受け入れ
-# 基準を機械検証する:
-#   A: `websocket` feature 無効時、`fandhe-backend-core` の依存ツリーに
-#      `tokio-tungstenite` / `tungstenite` / `fandhe-backend-plugin-websocket` 系依存が
-#      一切現れない（pay-for-what-you-use の完全除外、
-#      `.claude/rules/pay-for-what-you-use.md`）。
-#      `scripts/pay-for-what-you-use-check.sh`（動的列挙のため websocket feature も
-#      自動的に検証対象へ含まれる）も併走させ、依存・unsafe・バイナリサイズ除外を
-#      二重に確認する
+# REQ-4（WebSocket）の受け入れ検証オーケストレータ。基準を機械検証する:
+#   A: `websocket` feature 無効時、`fandhe-backend-core` の依存ツリーに `tokio-tungstenite` /
+#      `tungstenite` / `fandhe-backend-plugin-websocket` 系依存が一切現れない
+#      （pay-for-what-you-use の完全除外、`.claude/rules/pay-for-what-you-use.md`）。
+#      `scripts/pay-for-what-you-use-check.sh`（feature を動的列挙する）も併走させ、
+#      依存・unsafe・バイナリサイズ除外を二重に確認する
 #   B: 回帰テスト（`cargo test -p fandhe-backend-core --features websocket` /
-#      `cargo test -p fandhe-backend-plugin-websocket` / `cargo test -p fandhe-backend-core
-#      --no-default-features`）がすべて成功する
-#   C: 維持中の WebSocket 接続でメッセージ往復レイテンシ（p95）を計測記録し、
-#      接続数増（1,000 / 5,000 / 10,000）による劣化度合いを定量化する。
-#      `benches/bench-ws-load.sh` の `RESULT_JSON` が指定されていればティア別 p95・
-#      劣化率の記録を検証する。未指定・バイナリ未ビルド時は判定不能として SKIP + 実行
-#      手順を案内する（フェイルクローズ、自動ビルド・自動実行は行わない）
-#   D: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内）。ビルド済み計測用
-#      バイナリ（`target/release/examples/minimal`・
-#      `target/release/examples/ws_echo`）と `oha` が揃っていれば
-#      `benches/ws-nfr6-bench.sh` で empirical 計測する。揃っていなければ判定不能
-#      として SKIP + 実行手順を案内する
+#      `cargo test -p fandhe-backend-plugin-websocket` /
+#      `cargo test -p fandhe-backend-core --no-default-features`）がすべて成功する
+#   C: 維持中の WebSocket 接続でメッセージ往復 p95 を計測記録し、接続数増（1,000 / 5,000 /
+#      10,000）による劣化度合いを定量化する。`benches/bench-ws-load.sh` の `RESULT_JSON` が
+#      指定されていればティア別 p95・劣化率の記録を検証する。未指定・バイナリ未ビルド時は
+#      SKIP + 実行手順を案内する（自動ビルド・自動実行はしない）
+#   D: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内）。ビルド済み
+#      `target/release/examples/minimal`・`ws_echo` と `oha` が揃っていれば
+#      `benches/ws-nfr6-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
 #
-# 判定不能（前提ツール未導入等）はフェイルクローズで FAIL または SKIP とし、
-# PASS と偽らない（.claude/rules/security.md）。`scripts/accept/graphql-accept.sh`
-# （TASK-5.2 / #53）・`scripts/accept/webrtc-accept.sh`（TASK-8.4 / #29）と同型の
-# オーケストレータ。
-#
-# 呼び出し元: 人間が `bash scripts/accept/websocket-accept.sh` として直接実行する。
-# 判定ロジックのオフライン・セルフテストは
-# `scripts/tests/run-websocket-accept-tests.sh` を参照（cargo 非依存）。
+# 判定不能（前提ツール未導入等）はフェイルクローズで FAIL または SKIP とし、PASS と偽らない
+# （.claude/rules/security.md）。実行: `bash scripts/accept/websocket-accept.sh`。
+# オフラインのセルフテスト: `scripts/tests/run-websocket-accept-tests.sh`（cargo 非依存）。
 
 set -euo pipefail
 

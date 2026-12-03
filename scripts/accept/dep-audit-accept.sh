@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# REQ-15（依存監査基盤）の受け入れ検証オーケストレータ（TASK-15.4、#52）。
+# REQ-15（依存監査基盤）の受け入れ検証オーケストレータ。
 #
-# `docs/spec/04-requirements.md` REQ-15 / `docs/spec/05-tasks.md` TASK-15.4 の
-# 受け入れ基準を次の 3 節で検証する:
+# `docs/spec/04-requirements.md` REQ-15 の受け入れ基準を次の 3 節で検証する:
 #   1. `deny.toml` ベースライン設定（許可ライセンスリスト・全 feature 監査対象化・
-#      無視リスト空維持）がリポジトリに存在する（TASK-15.1、静的検査のみ）
+#      無視リスト空維持）の存在（静的検査のみ）
 #   2. 全 feature 構成で `cargo audit` 既知脆弱性 0 件・`cargo deny check` 違反 0 件
-#      （TASK-15.2。重複実装を避け既存 `scripts/dep-audit.sh` をそのまま再利用する。
-#      同スクリプトは feature を動的列挙するため、プラグイン追加時も本スクリプトの
-#      変更は不要）
-#   3. コアパーサへの fuzz スクリーニング実施（TASK-15.3、Conditional Go 条件(4)）の
-#      証跡確認。fuzz target・CI 配線・本実行結果記録の存在を機械検証し、任意で
-#      pinned nightly + cargo-fuzz 導入済み環境では実測 smoke も行う
+#      （既存 `scripts/dep-audit.sh` を再利用する。feature は動的列挙されるため
+#      プラグイン追加時も本スクリプトの変更は不要）
+#   3. コアパーサへの fuzz スクリーニング（Conditional Go 条件(4)）の証跡確認。fuzz target・
+#      CI 配線・本実行結果記録の存在を機械検証し、pinned nightly + cargo-fuzz 導入済みの
+#      環境では任意で実測 smoke も行う
 #
-# 呼び出し元: 人間が `bash scripts/accept/dep-audit-accept.sh` として直接実行する。
-# セルフテスト: `scripts/tests/run-dep-audit-accept-tests.sh`（判定ロジックのみを
-# fixture で検証。ネットワーク・cargo ビルド・監査ツールに依存しない）。
+# 実行: `bash scripts/accept/dep-audit-accept.sh`。
+# セルフテスト: `scripts/tests/run-dep-audit-accept-tests.sh`（判定ロジックのみを fixture で
+# 検証。ネットワーク・cargo ビルド・監査ツールに依存しない）。
 
 set -euo pipefail
 
@@ -42,31 +40,19 @@ else
     extract_toml_section() {
         local section_name="$1"
         local file="$2"
-        # 見出し行 "[section_name]" は awk -v 経由だと `\[`/`\]` が正規表現の
-        # エスケープではなく文字クラスとして解釈され誤マッチしうるため、正規表現
-        # ではなく文字列完全一致（target 変数との ==）でセクション開始を判定する。
+        # 見出し行は awk -v 経由だと `\[`/`\]` が文字クラスとして解釈され誤マッチしうるため、
+        # 正規表現でなく文字列完全一致（target 変数との ==）でセクション開始を判定する。
         # 各行は次を経てから比較・出力する:
-        #   1. 末尾の "\r"（CRLF 由来）を除去する。除去しないと見出し行が
-        #      "[section_name]\r" となり完全一致が常に失敗し、CRLF 保存された
-        #      deny.toml に対して criteria 1b〜1d が false-fail する
-        #      （feasibility-check.sh の extract_section と同一対策）
-        #   2. 見出し行末の trailing comment（`#` 以降）を除去してから比較する。
-        #      `[graph]  # コメント` のような見出しも正しく検出するため
-        #      （advisories 正規表現時代は同等ヘッダにもマッチしていた）
-        #   3. 本文行も行末インラインコメント（`#` 以降）を除去してから
-        #      出力する。行全体コメント（先頭 `#`）は除去後に空行となり
-        #      `line != ""` で自然に除外される。除去しないと
-        #      `all-features = false  # all-features = true` のような
-        #      インライン注記が生の行として後段の grep に渡り、コメント側の
-        #      文字列に誤って PASS 判定される（accept-task-11-5.sh の
-        #      `sub(/#.*/, "", line)` と同一対策）
-        #   4. セクション終端は「本物の TOML テーブル見出し行（`[section]` /
-        #      `[[section]]`、コメント・空白除去後に括弧の対で始まり括弧の対で
-        #      終わる行）」でのみ判定する。単に行頭が `[` であることだけを条件に
-        #      すると、`ignore =` の値を複数行配列で書いた際に開き括弧 `[` だけが
-        #      独立行に来る記法（`ignore =` / `[` / `]`）を新規テーブル見出しと
-        #      誤認識し、セクション本体を早期に打ち切ってしまう
-        #      （Cursor Bugbot 指摘、PR #145 review 4724103171）。
+        #   1. 末尾の "\r"（CRLF）を除去する。除去しないと見出し行の完全一致が常に失敗し、
+        #      CRLF の deny.toml で criteria 1b〜1d が false-fail する
+        #   2. 見出し行末の trailing comment（`#` 以降）を除去してから比較する
+        #   3. 本文行も行末インラインコメントを除去してから出力する。除去しないと
+        #      `all-features = false  # all-features = true` のコメント側の文字列に
+        #      誤って PASS 判定される。行全体コメントは空行になり除外される
+        #   4. セクション終端は本物の TOML テーブル見出し行（`[section]` / `[[section]]`。
+        #      コメント・空白除去後に括弧の対で始まり終わる行）でのみ判定する。行頭が `[`
+        #      なだけだと、`ignore =` の複数行配列で開き括弧だけが独立行に来る記法を
+        #      見出しと誤認し、セクションを早期に打ち切る
         awk -v target="[${section_name}]" '
             {
                 sub(/\r$/, "")
@@ -126,7 +112,7 @@ else
     # （フェイルクローズを弱めず、かつ正当な運用を誤検知しない）。
     #
     # 単純に「ignore 行に部分文字列 '[]' を含むか」だけで空判定すると、次の 2 通りで
-    # 誤判定が起きる（Cursor Bugbot 指摘、#52 PR #145 レビュー）:
+    # 誤判定が起きる:
     #   - 複数行形式（`ignore = [` / `]` が別行）は先頭行に '[]' が現れず誤って
     #     非空（WARN）判定される
     #   - `ignore = [{ id = "...", reason = "空リスト []" }]` のようにオブジェクト
@@ -226,12 +212,9 @@ fi
 # 任意の実測 smoke（pinned nightly + cargo-fuzz 導入済み環境でのみ）。未導入は
 # 判定不能ではなく「CI fuzz-smoke ジョブで継続検証されている」既定運用として SKIP する。
 if command -v cargo-fuzz >/dev/null 2>&1; then
-    # `grep -oP` の可変長後読み（lookbehind）は GNU grep 拡張であり BSD grep
-    # （macOS 標準）では非対応でエラー終了する。`|| true` で握りつぶされるため
-    # 失敗時に pinned_nightly が空のままとなり、cargo-fuzz とピン留め済み
-    # ツールチェーンが揃っていても「nightly not installed」（SKIP）に誤判定
-    # されていた（Cursor Bugbot 指摘、PR #145 review 4724103171）。
-    # `sed` の後方参照（BRE、POSIX 標準）に置き換えて GNU/BSD 両対応にする。
+    # `grep -oP` の可変長後読みは GNU grep 拡張で BSD grep（macOS 標準）では失敗し、
+    # pinned_nightly が空のままツールチェーンが揃っていても「nightly not installed」
+    # （SKIP）に誤判定されるため、POSIX の `sed` 後方参照（BRE）で GNU/BSD 両対応にする。
     pinned_nightly="$(sed -n 's/^PINNED_NIGHTLY="\([^"]*\)".*/\1/p' "${WORKSPACE_ROOT}/scripts/fuzz.sh" | head -n1)"
     if [ -n "${pinned_nightly}" ] && rustup toolchain list 2>/dev/null | grep -q "^${pinned_nightly}"; then
         if bash "${WORKSPACE_ROOT}/scripts/fuzz.sh" --max-total-time 60 >/tmp/dep-audit-accept-fuzz.log 2>&1; then

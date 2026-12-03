@@ -1,31 +1,21 @@
 #!/usr/bin/env bash
-# REQ-5（GraphQL）TASK-5.2（#53）の受け入れ検証オーケストレータ。
-#
-# `docs/spec/05-tasks.md` TASK-5.2「GraphQL 受け入れテスト」の受け入れ基準を
-# 機械検証する:
-#   A: `graphql` feature 無効時、`fandhe-backend-core` の依存ツリーに
-#      `async-graphql` / `fandhe-backend-plugin-graphql` 系依存が一切現れない
-#      （pay-for-what-you-use の完全除外、`.claude/rules/pay-for-what-you-use.md`）。
-#      `scripts/pay-for-what-you-use-check.sh`（動的列挙のため graphql feature も
-#      自動的に検証対象へ含まれる）も併走させ、依存・unsafe・バイナリサイズ除外を
-#      二重に確認する
+# REQ-5（GraphQL）の受け入れ検証オーケストレータ。基準を機械検証する:
+#   A: `graphql` feature 無効時、`fandhe-backend-core` の依存ツリーに `async-graphql` /
+#      `fandhe-backend-plugin-graphql` 系依存が一切現れない（pay-for-what-you-use の完全除外、
+#      `.claude/rules/pay-for-what-you-use.md`）。`scripts/pay-for-what-you-use-check.sh`
+#      （feature を動的列挙する）も併走させ、依存・unsafe・バイナリサイズ除外を二重に確認する
 #   B: 最小疎通（クエリ実行と結果 JSON の返却）が成立する。
 #      `cargo test -p fandhe-backend-core --features graphql`（境界テスト
-#      `plugin_graphql_boundary.rs`）・`cargo test -p fandhe-backend-plugin-graphql`（契約テスト）
-#      に加え、ビルド済み `graphql_nfr6` バイナリがあれば curl で live 検証する
+#      `plugin_graphql_boundary.rs`）・`cargo test -p fandhe-backend-plugin-graphql`
+#      （契約テスト）に加え、ビルド済み `graphql_nfr6` バイナリがあれば curl で live 検証する
 #   C: NFR（無関係パスへの RPS・p95 影響が誤差範囲内）。ビルド済み計測用バイナリ
-#      （`target/release/examples/minimal`・`target/release/examples/graphql_nfr6`）と
-#      `oha` が揃っていれば `benches/graphql-nfr6-bench.sh` で empirical 計測する。
-#      揃っていなければ判定不能として SKIP + 実行手順を案内する（フェイルクローズ、
-#      自動ビルド・自動ダウンロードは行わない）
+#      （`target/release/examples/minimal`・`graphql_nfr6`）と `oha` が揃っていれば
+#      `benches/graphql-nfr6-bench.sh` で計測する。揃っていなければ判定不能として
+#      SKIP + 実行手順を案内する（自動ビルド・自動ダウンロードはしない）
 #
-# 判定不能（前提ツール未導入等）はフェイルクローズで FAIL または SKIP とし、
-# PASS と偽らない（.claude/rules/security.md）。`scripts/accept/webrtc-accept.sh`
-# （TASK-8.4 / #29）と同型のオーケストレータ。
-#
-# 呼び出し元: 人間が `bash scripts/accept/graphql-accept.sh` として直接実行する。
-# 判定ロジックのオフライン・セルフテストは
-# `scripts/tests/run-graphql-accept-tests.sh` を参照（cargo 非依存）。
+# 判定不能（前提ツール未導入等）はフェイルクローズで FAIL または SKIP とし、PASS と偽らない
+# （.claude/rules/security.md）。実行: `bash scripts/accept/graphql-accept.sh`。
+# オフラインのセルフテスト: `scripts/tests/run-graphql-accept-tests.sh`（cargo 非依存）。
 
 set -euo pipefail
 

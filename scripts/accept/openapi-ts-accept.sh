@@ -1,27 +1,19 @@
 #!/usr/bin/env bash
-# REQ-6（openapi-typescript 連携）TASK-6.2（#55）の受け入れ検証オーケストレータ。
+# REQ-6（openapi-typescript 連携）の受け入れ検証オーケストレータ。基準を機械検証する:
+#   A: 陽性対照。最低 1 つのエンドポイント呼び出し（`ts/src/usage.ts` の 5 エンドポイント
+#      一巡）が `tsc --noEmit` を通ること。`scripts/openapi-ts.sh` の成功で検証する。
+#   B: 陰性対照。意図的な型不一致が `tsc --noEmit` のエラーとして確実に検出されること。
+#      `scripts/openapi-ts-negative.sh`（N1: TS 側陰性対照、N2: openapi.json 境界からの
+#      型不一致伝搬）の成功で検証する。
+#   C: Rust 定義変更の伝搬。`crates/plugin-openapi/src/docs.rs` の `/users/{id}` の `id` を
+#      `u64`→`String` へ一時的に変更 → `gen-openapi --update` → `npm run gen:types` →
+#      `ts/src/generated/schema.d.ts` に差分が現れ、既存 `usage.ts` の型検査が失敗する
+#      ことを確認し、`trap` で必ず元に戻す。対象パスに未コミット変更がある場合は SKIP
+#      （勝手に破棄しない、`.claude/rules/security.md` 作業ツリー整合性）。
 #
-# `docs/spec/05-tasks.md` TASK-6.2「陰性対照 CI 型検査整備・受け入れテスト」の
-# 受け入れ基準を機械検証する:
-#   A: 陽性対照。最低 1 つのエンドポイント呼び出し（`ts/src/usage.ts` の 5
-#      エンドポイント一巡）が `tsc --noEmit` を通ること。`scripts/openapi-ts.sh`
-#      （TASK-6.1、#54）が成功することで検証する。
-#   B: 陰性対照。意図的な型不一致が `tsc --noEmit` のエラーとして確実に検出
-#      されること。`scripts/openapi-ts-negative.sh`（N1: TS 側陰性対照、N2:
-#      openapi.json 境界からの型不一致伝搬）が成功することで検証する。
-#   C: Rust 定義変更の伝搬。`crates/plugin-openapi/src/docs.rs` の
-#      `/users/{id}` の `id` を `u64`→`String` へ一時的に変更 →
-#      `gen-openapi --update` → `npm run gen:types` →
-#      `ts/src/generated/schema.d.ts` に差分が現れること・既存 `usage.ts` の
-#      型検査が失敗することを確認し、`trap` で必ず元に戻す。対象パスに
-#      未コミット変更がある場合は SKIP（勝手に破棄しない、`.claude/rules/
-#      security.md` 作業ツリー整合性）。
-#
-# 判定不能（前提ツール未導入・対象パス未クリーン等）はフェイルクローズで
-# FAIL または SKIP とし、PASS と偽らない（.claude/rules/security.md）。
-# `scripts/accept/graphql-accept.sh`（TASK-5.2、#53）と同型のオーケストレータ。
-#
-# 呼び出し元: 人間が `bash scripts/accept/openapi-ts-accept.sh` として直接実行する。
+# 判定不能（前提ツール未導入・対象パス未クリーン等）はフェイルクローズで FAIL または SKIP
+# とし、PASS と偽らない（.claude/rules/security.md）。
+# 実行: `bash scripts/accept/openapi-ts-accept.sh`。
 
 set -euo pipefail
 

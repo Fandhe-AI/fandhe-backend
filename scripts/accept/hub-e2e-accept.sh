@@ -1,37 +1,25 @@
 #!/usr/bin/env bash
-# イシュー #97「MS-6 後続 E2E 統合検証（Outbox Relay 完了待ち）」の受け入れ検証
-# ハーネス。`docs/design/outbox-consent-integration.md` 11.2 節が定める 4 検証項目
-# （越境アクセス時の 0 行・同意フィルタ実データ整合・Outbox Relay 配送・RLS 適用漏れ
-# 検知）を、実 PostgreSQL・実 `micro-service-hub` サービスとの結線で検証する。
-#
-# 前提（micro-service-hub 側）:
-#   - Outbox Relay（MS-5、目標 2026-09-30）・同意管理サービス（MS-3、目標 2026-08-31）が
-#     稼働していること
-#   - 本スクリプト作成時点（2026-07-18）ではいずれも未完了見込みであり、本スクリプトは
-#     前提チェック段で環境変数未設定を検知して `exit 2` する（fail-closed。判定不能を
-#     PASS と偽らない、.claude/rules/security.md・feasibility-guardrail.md）
-#
-# 接続情報はすべて環境変数でのみ受け取り、既定値・実接続文字列・トークンを本スクリプト
-# 内に一切ハードコードしない（OWASP A02、.claude/rules/security.md）:
-#   HUB_E2E_PG_URI          … 検証用 PostgreSQL への接続文字列（例:
-#                              postgres://user:pass@host:5432/dbname）
-#   HUB_E2E_CONSENT_API     … 同意管理サービスの検証用ベース URL
-#   HUB_E2E_RELAY_TIMEOUT_SEC … Outbox Relay 配送待ちのタイムアウト秒数（既定 30）
-#   HUB_E2E_ORG_A / HUB_E2E_ORG_B … 検証 A（越境アクセス）用のテナント ID 2 件
-#
-# 呼び出し元: 人間が着手条件（micro-service-hub 側完了確認・接続情報の安全な受け渡し・
-# ユーザー承認）成立後に `bash scripts/accept/hub-e2e-accept.sh` として直接実行する。
-# CI 常設ジョブには追加しない（外部サービス必須のため、.claude/rules/ci.md の
-# self-hosted runner 常設負荷を避ける）。
-#
-# 判定基準（docs/design/outbox-consent-integration.md 11.2 節）:
+# MS-6 後続 E2E 統合検証（Outbox Relay 完了待ち）の受け入れ検証ハーネス。
+# `docs/design/outbox-consent-integration.md` 11.2 節の 4 検証項目を、実 PostgreSQL・実
+# `micro-service-hub` サービスとの結線で検証する:
 #   A: 越境アクセス時の 0 行（RLS フェイルクローズ）
 #   B: 同意フィルタの実データ整合（オプトイン原則: 未登録テナントは全除外）
 #   C: Outbox Relay 配送（enqueue → ポーリング配送の到達確認）
 #   D: RLS ポリシー・SET LOCAL 適用漏れ検知（pg_class.relforcerowsecurity のカタログ確認）
 #
-# すべてパラメータ化クエリ（psql -v 変数バインド）とし、文字列連結による SQL 組み立てを
-# 禁止する（OWASP A03、docs/design/outbox-consent-integration.md 7 節のクエリ規約）。
+# 前提（micro-service-hub 側）: Outbox Relay（MS-5）・同意管理サービス（MS-3）が稼働していること。
+# 未稼働・環境変数未設定は前提チェック段で検知して `exit 2` する（fail-closed。判定不能を
+# PASS と偽らない、.claude/rules/security.md・feasibility-guardrail.md）。
+#
+# 接続情報は環境変数でのみ受け取り、ハードコードしない（OWASP A02）: HUB_E2E_PG_URI（例:
+# postgres://user:pass@host:5432/dbname）・HUB_E2E_CONSENT_API・HUB_E2E_RELAY_TIMEOUT_SEC
+# （Relay 配送待ちの秒数、既定 30）・HUB_E2E_ORG_A / HUB_E2E_ORG_B（検証 A 用のテナント ID）。
+# SQL はすべてパラメータ化（psql -v 変数バインド）し、文字列連結を禁止する
+# （OWASP A03、`outbox-consent-integration.md` 7 節）。
+#
+# 実行: 着手条件（micro-service-hub 側の完了確認・接続情報の安全な受け渡し・ユーザー承認）成立後に
+# `bash scripts/accept/hub-e2e-accept.sh`。外部サービス必須のため CI 常設ジョブには追加しない
+# （.claude/rules/ci.md の self-hosted runner 常設負荷を避ける）。
 
 set -euo pipefail
 

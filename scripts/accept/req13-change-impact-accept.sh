@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# REQ-13（変更影響範囲の機械判定構造）の受け入れ検証オーケストレータ
-# （TASK-13.2、#50、docs/spec/04-requirements.md REQ-13）。
-#
-# REQ-13 の受け入れ基準
+# REQ-13（変更影響範囲の機械判定構造、docs/spec/04-requirements.md）の受け入れ検証
+# オーケストレータ。受け入れ基準
 #   (1) 新規プロトコル・機能の追加が既存 3 拡張点のいずれかに閉じるか、閉じない場合は
 #       その理由が設計文書に明記される
 #   (2) モジュール境界・依存方向が `lib.rs` 等の doc コメントで機械可読に明示されている
@@ -16,14 +14,11 @@
 #
 # 判定不能（前提スクリプト不在・jq 未導入等）はフェイルクローズで FAIL とする
 # （`.claude/rules/security.md`）。前提タスク未完了による検証不能は SKIP として記録し
-# PASS を偽らない（`scripts/accept/lib/common.sh` の既存方針）。
+# PASS を偽らない（`scripts/accept/lib/common.sh` の方針）。
 #
-# 呼び出し元: 人間が `bash scripts/accept/req13-change-impact-accept.sh` として直接実行する。
-# CI 常設運用は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる
-# （実コミット検証を要する基準 D のため `fetch-depth: 0` の Checkout を前提とする）。
-#
-# `--crates-dir <dir>` でプラグインクレート探索先を差し替え可能
-#（run-req13-accept-tests.sh のセルフテスト注入口、dep-direction-check.sh の慣例を踏襲）。
+# 実行: `bash scripts/accept/req13-change-impact-accept.sh`。CI では `.github/workflows/ci.yml` の
+# `unsafe-triage` ジョブから呼ばれる（基準 D が実コミットを要するため `fetch-depth: 0` 前提）。
+# `--crates-dir <dir>` でプラグインクレート探索先を差し替え可能（セルフテストの注入口）。
 
 set -euo pipefail
 

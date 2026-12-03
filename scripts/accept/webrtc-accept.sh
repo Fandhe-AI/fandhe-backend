@@ -1,34 +1,24 @@
 #!/usr/bin/env bash
-# REQ-8（WebRTC）TASK-8.4（#29）の受け入れ検証オーケストレータ。
-#
-# `docs/spec/05-tasks.md` TASK-8.4「依存・バイナリ・unsafe を再評価し audit / deny を
-# 確認する」の受け入れ基準を機械検証する:
-#   A: `webrtc` feature 無効時、`fandhe-backend-core` の依存ツリーに webrtc 系依存が
-#      一切現れない（pay-for-what-you-use の完全除外、
-#      `.claude/rules/pay-for-what-you-use.md`）
-#   B: `crates/plugin-webrtc` 自コードの unsafe が 0 件（`scripts/unsafe-triage.sh`
-#      と同一の grep パイプライン）。依存側 `webrtc-rs` 由来の unsafe 増分は
-#      `cargo-geiger` 導入済みなら実測（`--manifest-path` を絶対パスで指定すれば
-#      workspace 仮想 manifest 配下でも実行可能）、未導入時は PoC-5 実測値を参考値
-#      として引用する（捏造しない）
+# REQ-8（WebRTC）の受け入れ検証オーケストレータ。依存・バイナリ・unsafe の再評価と
+# audit / deny の確認として、次の基準を機械検証する:
+#   A: `webrtc` feature 無効時、`fandhe-backend-core` の依存ツリーに webrtc 系依存が一切
+#      現れない（pay-for-what-you-use の完全除外、`.claude/rules/pay-for-what-you-use.md`）
+#   B: `crates/plugin-webrtc` 自コードの unsafe が 0 件（`scripts/unsafe-triage.sh` と同一の
+#      grep パイプライン）。依存側 `webrtc-rs` 由来の unsafe 増分は `cargo-geiger` 導入済みなら
+#      実測する（`--manifest-path` を絶対パスで指定すれば workspace 仮想 manifest 配下でも
+#      実行可能）。未導入時は PoC-5 実測値を参考値として引用する（捏造しない）
 #   C: 全 feature 構成で `cargo audit` 既知脆弱性 0 件・`cargo deny check` 違反 0 件
 #      （`scripts/dep-audit.sh` 連携）
-#   D: `webrtc`・`webrtc-proxy` の 2 feature が `fandhe-backend-core` に存在し、
-#      クレート境界で分離されたまま着脱可能（REQ-8 が要求する in-process / 別プロセス
-#      切り出しの選択肢が両立していることの確認）
-#   E: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内、
-#      `docs/spec/04-requirements.md`）。ビルド済み計測用バイナリ
-#      （`target/release/examples/minimal`・`target/release/examples/webrtc_nfr6`）と
-#      `oha` が揃っていれば `benches/webrtc-nfr6-bench.sh` で empirical 計測する。
-#      揃っていなければ判定不能として SKIP + 実行手順を案内する（フェイルクローズ、
-#      自動ビルド・自動ダウンロードは行わない）
+#   D: `webrtc`・`webrtc-proxy` の 2 feature が `fandhe-backend-core` に存在し、クレート境界で
+#      分離されたまま着脱可能（REQ-8 が要求する in-process / 別プロセス切り出しの両立）
+#   E: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内、`docs/spec/04-requirements.md`）。
+#      ビルド済み `target/release/examples/minimal`・`webrtc_nfr6` と `oha` が揃っていれば
+#      `benches/webrtc-nfr6-bench.sh` で計測する。揃っていなければ判定不能として SKIP +
+#      実行手順を案内する（自動ビルド・自動ダウンロードはしない）
 #
-# 判定不能（前提ツール未導入・前提クレート未マージ等）はフェイルクローズで
-# FAIL または SKIP とし、PASS と偽らない（.claude/rules/security.md）。
-#
-# 呼び出し元: 人間が `bash scripts/accept/webrtc-accept.sh` として直接実行する。
-# 判定ロジックのオフライン・セルフテストは
-# `scripts/tests/run-webrtc-accept-tests.sh` を参照（cargo 非依存）。
+# 判定不能（前提ツール未導入・前提クレート未マージ等）はフェイルクローズで FAIL または SKIP と
+# し、PASS と偽らない（.claude/rules/security.md）。実行: `bash scripts/accept/webrtc-accept.sh`。
+# オフラインのセルフテスト: `scripts/tests/run-webrtc-accept-tests.sh`（cargo 非依存）。
 
 set -euo pipefail
 

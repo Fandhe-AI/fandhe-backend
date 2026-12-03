@@ -1,36 +1,25 @@
 #!/usr/bin/env bash
-# REQ-10（可観測性）TASK-10.4（#59）サンプリング適用後性能再検証 +
-# TASK-10.5（#60）依存インパクト記録・文書化の受け入れ検証オーケストレータ。
-#
-# `docs/spec/05-tasks.md` TASK-10.4 / TASK-10.5 の受け入れ基準を機械検証する:
+# REQ-10（可観測性）のサンプリング適用後性能再検証・依存インパクト記録・文書化の
+# 受け入れ検証オーケストレータ。基準を機械検証する:
 #   A: `tracing` feature 無効時、`fandhe-backend-core` の依存ツリーに
 #      `fandhe-backend-plugin-tracing` / `tracing*` 系依存が一切現れない
 #      （pay-for-what-you-use の完全除外、`.claude/rules/pay-for-what-you-use.md`）
-#   B: 全 feature 構成でのテスト回帰（`cargo test -p fandhe-backend-core`
-#      無効/有効の両方、`cargo test -p fandhe-backend-plugin-tracing`）が成功する
-#   C: NFR（TASK-10.1〜10.3 の全緩和策適用後、`GET /health` への RPS 劣化 5% 以内・
-#      p95 悪化 110% 以内）。ビルド済み計測用バイナリ（`target/release/examples/minimal`・
-#      `target/release/examples/tracing_nfr`）と `oha` が揃っていれば
-#      `benches/tracing-nfr-bench.sh` で empirical 計測する。揃っていなければ
-#      判定不能として SKIP + 実行手順を案内する（フェイルクローズ、自動ビルド・
-#      自動ダウンロードは行わない）
-#   D（TASK-10.5）: 依存インパクト記録・連携方式設計文書の存在検証
-#      （`docs/dep-impact/records.md` の plugin-tracing エントリ・
-#      `docs/design/tracing-integration.md` の存在を grep）
-#   E（TASK-10.5）: 依存クレート数増分の機械検証（`cargo tree -p
-#      fandhe-backend-core --features tracing` の union 展開差分件数を算出し、
-#      `docs/dep-impact/records.md` 記録値（+24）と突合）。バイナリサイズ・RSS は
-#      A/C チェックと同じくビルド済みバイナリが無ければフェイルクローズで SKIP
+#   B: 全 feature 構成でのテスト回帰（`cargo test -p fandhe-backend-core` の無効/有効の
+#      両方、`cargo test -p fandhe-backend-plugin-tracing`）が成功する
+#   C: NFR（全緩和策適用後、`GET /health` への RPS 劣化 5% 以内・p95 悪化 110% 以内）。
+#      ビルド済み `target/release/examples/minimal`・`tracing_nfr` と `oha` が揃っていれば
+#      `benches/tracing-nfr-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
+#      （自動ビルド・自動ダウンロードはしない）
+#   D: `docs/dep-impact/records.md` の plugin-tracing エントリと
+#      `docs/design/tracing-integration.md` の存在（grep）
+#   E: 依存クレート数増分。`cargo tree -p fandhe-backend-core --features tracing` の union 展開
+#      差分件数を `docs/dep-impact/records.md` 記録値（+24）と突合する。バイナリサイズ・RSS は
+#      ビルド済みバイナリが無ければ SKIP
 #
-# 基準未達（FAIL）でも `docs/spec/06-roadmap.md` の分岐どおり「デフォルト無効・
-# 明示的 opt-in feature」を維持する結論自体は成立する（現状 `default = []`）。
-# 本スクリプトは実測結果を PASS/WARN/FAIL として機械的に記録するのみで、
-# 分岐判断そのものはレポート（`benches/reports/task-10.4-tracing-performance.md`）
-# 側の役割とする。判定不能はフェイルクローズで SKIP とし、PASS と偽らない
-# （`.claude/rules/security.md`）。`scripts/accept/graphql-accept.sh`
-# （TASK-5.2 / #53）と同型のオーケストレータ。
-#
-# 呼び出し元: 人間が `bash scripts/accept/tracing-accept.sh` として直接実行する。
+# 基準未達でも `docs/spec/06-roadmap.md` の分岐どおり「デフォルト無効の opt-in feature」を維持する。
+# 本スクリプトは実測を PASS/WARN/FAIL で記録するのみで、分岐判断は
+# `benches/reports/task-10.4-tracing-performance.md` 側の役割。判定不能は SKIP とし PASS と偽らない
+# （`.claude/rules/security.md`）。実行: `bash scripts/accept/tracing-accept.sh`。
 
 set -euo pipefail
 
@@ -210,9 +199,8 @@ check_dep_count_increment() {
         | grep -E '^[a-zA-Z0-9_-]+ v[0-9]' | sort -u)"
 
     # disabled 側（無効時ベースライン）が空・パース不能な場合も enabled 側と同様に
-    # fail closed する。ここを素通りさせると comm -13 の差分が水増しされ、稀に
-    # ハードコードされた +24 の許容帯へ偶然一致して「無効時 0 件」という虚偽の
-    # PASS/WARN を出しかねない（Bugbot 指摘、PR #160 review-4727137460）。
+    # fail closed する。素通りさせると comm -13 の差分が水増しされ、稀に +24 の許容帯へ
+    # 偶然一致して「無効時 0 件」という虚偽の PASS/WARN を出しかねない。
     if [ -z "${disabled_pkgs}" ]; then
         record_fail "E: 依存クレート数増分の機械検証" "cargo tree -p fandhe-backend-core -e normal --no-default-features が空・失敗（無効時ベースライン取得不可のため新規クレート数を算出不能）"
         return
@@ -227,7 +215,7 @@ check_dep_count_increment() {
     enabled_count="$(printf '%s\n' "${enabled_pkgs}" | grep -c . || true)"
     new_count="$(comm -13 <(printf '%s\n' "${disabled_pkgs}") <(printf '%s\n' "${enabled_pkgs}") | grep -c . || true)"
 
-    # records.md 記録値（+24、2026-07-18 エントリ）との突合。`Cargo.lock` 更新等で
+    # records.md 記録値（+24）との突合。`Cargo.lock` 更新等で
     # 若干変動しうるため許容帯を持たせる（webrtc-accept.sh の帯判定と同様の方針）。
     local expected=24
     local tolerance=5
