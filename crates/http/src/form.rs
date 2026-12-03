@@ -15,7 +15,8 @@
 //!   フィルタ回避防止、OWASP A03）。`%00`・制御文字を含みうるため、下流へ渡す前の再検証は呼び出し元の責務
 //! - DoS: バッファ確保前に上限を検査し fail-closed で拒否する（部分結果は返さない）。既定は
 //!   [`MAX_FORM_BYTES`]（8 KiB・percent-encode 後のバイト数）と [`MAX_FORM_PAIRS`]（256 組）で、
-//!   クエリ文字列の上限とは独立。[`FormLimits`] + [`parse_form_with_limit`] で指定できる
+//!   クエリ文字列の上限とは独立。[`FormLimits`] + [`parse_form_with_limit`] で指定でき、同じ上限を
+//!   クエリ分解へ渡すので判定が食い違わない
 //! - 応答: [`FormError`] は [`IntoResponse`] を実装し、上限超過は 413、UTF-8 不正・decode 失敗は 400
 
 use crate::error::{HttpError, IntoResponse};

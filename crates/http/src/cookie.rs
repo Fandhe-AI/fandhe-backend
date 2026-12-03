@@ -11,7 +11,7 @@
 //! ```
 //!
 //! - 入力: 単一 `Cookie` ヘッダ値（sans-IO）。複数ヘッダの結合は [`crate::request::RequestHead::cookies`]
-//! - 構文: RFC 6265 §4.1.1 の cookie-pair。pair 前後は OWS（SP / HTAB）だけ trim する（`str::trim()` は NBSP・BOM も除去する）
+//! - 構文: RFC 6265 §4.1.1 の cookie-pair。pair 前後は OWS（SP / HTAB）だけ trim する（`str::trim()` は NBSP 等の Unicode 空白も除去する）
 //! - fail-closed: 構文違反の pair は読み飛ばさず [`CookieError::InvalidCookiePair`] を返す
 //!   （壊した pair の陰に正規 pair を隠す解析不一致の防止。`.claude/rules/security.md`）
 //! - 上限・非デコード: 組数・全長は分解前に検査し超過時は部分結果を返さない。デコード・同名の採否・接頭辞の信頼判断（接頭辞は未検証）は呼び出し元の責務
