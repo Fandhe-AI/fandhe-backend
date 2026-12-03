@@ -260,10 +260,10 @@ impl std::error::Error for NotAdmitted {}
 /// JWKS 鍵集合が空（未注入、またはローテーション中の一時的な空）の場合は全リクエストが
 /// `UnknownKeyId` により `401` になる（フェイルオープンにしない、.claude/rules/security.md A01）。
 ///
-/// `GateOutcome` は許可/拒否のみを運ぶ契約（`crates/core/src/extension.rs` doc）のため、
-/// 検証で得た `org_id` 等はこの構造体・呼び出しの外へ持ち出さない。ハンドラが認証済み情報を
-/// 再利用するときは [`TenantGateConfig::authenticator`] で得た [`crate::auth::Authenticator`] を
-/// ゲートと共有する（ゲート通過時点でキャッシュが温まり署名検証は再実行されない）。
+/// `GateOutcome` は許可/拒否のみを運ぶ契約（`crates/core/src/extension.rs` doc）のため、検証結果は
+/// `RequestExtensions` に載せ、ハンドラは [`TenantGate::verified`] で読む。Bearer だけの構成なら
+/// [`TenantGateConfig::authenticator`] で得た [`crate::auth::Authenticator`] をゲートと共有しても
+/// 署名検証は再実行されない。
 pub struct TenantGate {
     config: TenantGateConfig,
 }

@@ -26,7 +26,8 @@
 //! `GateOutcome` は許可/拒否しか運べないため、`org_id` はハンドラ側で取り直す。`Server::gate` が `config` を
 //! 消費する**前**に [`gate::TenantGateConfig::authenticator`] の [`auth::Authenticator`] を clone して
 //! ハンドラへ持ち回ると、署名検証は再実行されない。鍵ローテーション後は自動で無効化され、`exp` は毎回再判定し、
-//! 検証失敗はキャッシュしない。
+//! 検証失敗はキャッシュしない。DPoP を設定した認証器は `jti` を登録するため 1 要求につきゲートで 1 回だけ
+//! 検証され、ハンドラは [`gate::TenantGate::verified`] で結果を読む（再度呼ぶと `Replayed`）。
 //!
 //! # Cargo feature
 //!
