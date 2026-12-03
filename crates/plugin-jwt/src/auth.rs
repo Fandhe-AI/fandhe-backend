@@ -5,7 +5,8 @@
 //!
 //! # キャッシュヒットを許す条件（fail-closed）
 //!
-//! 1. 検証時点の `Arc<KeySet>` が現行（`SharedKeySet::snapshot`）と `Arc::ptr_eq`（差し替え後は全件ミス）
+//! 1. 検証時点の `Arc<KeySet>` が現行（`SharedKeySet::snapshot`）と `Arc::ptr_eq`（`SharedKeySet::set` は
+//!    必ず新しい `Arc` を作るので、差し替え後は全件ミス）
 //! 2. ヒット時も `exp`・`nbf` を leeway 付きで毎回再判定する
 //! 3. 成功だけをキャッシュする（不正トークンの大量投入でキャッシュを汚さない）
 //!
