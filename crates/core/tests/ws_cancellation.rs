@@ -1,43 +1,18 @@
-//! 世代キャンセルシグナルの WS 委譲タスクへの配線（イシュー #491・#492）の
-//! 統合テスト。
+//! 世代キャンセルシグナルの WS 委譲タスクへの配線の統合テスト（実 TCP 接続）。
 //!
-//! `docs/design/ws-cancellation-propagation.md` が確定した設計（世代別
-//! `tokio::sync::watch` + drain 開始時発火）を、最終 graceful shutdown
-//! （#313）・rebind 世代 drain（#485/#488）の両経路について実 TCP 接続で
-//! 検証する。`crates/core/src/plugin.rs` の `try_handle_upgrade` はキャンセル
-//! `Future` を `fandhe_backend_plugin_websocket::handle_upgrade` の第 5 引数
-//! として渡すのみで、切断シーケンス（正常な Close ハンドシェイク、close
-//! code 1001 Going Away → `WebSocketConfig::close_grace`（既定 10 秒）上限で
-//! 応答待ち）は `handle_upgrade`
-//! 側が担う（イシュー #492、`try_handle_upgrade` の doc「世代キャンセル
-//! シグナル」を参照）。
+//! `docs/design/ws-cancellation-propagation.md` の設計（世代別 `tokio::sync::watch` + drain 開始時発火）を、
+//! 最終 graceful shutdown と rebind 世代 drain の両経路で検証する。`try_handle_upgrade`
+//! （`crates/core/src/plugin.rs`）はキャンセル `Future` を `handle_upgrade` へ渡すのみで、切断シーケンス
+//! （Close 1001 Going Away、`WebSocketConfig::close_grace`（既定 10 秒）上限で応答待ち）は `handle_upgrade` 側が担う。
 //!
-//! - `final_shutdown_cancels_delegated_websocket_session`: 最終 shutdown
-//!   発火後、委譲済み WS セッションが有界時間内に Close フレーム（1001）を
-//!   受信して EOF に至り、`run_until` も grace を待ち切らず速やかに戻ることを
-//!   確認する
-//! - `rebind_cancels_old_generation_websocket_session`: rebind 発火後、
-//!   旧世代の WS セッションが有界時間内に Close フレーム（1001）を受信して
-//!   EOF に至り、新世代アドレスへの通常 HTTP リクエストは継続して処理される
-//!   ことを確認する
-//! - `final_shutdown_returns_within_grace_even_if_ws_client_ignores_close`
-//!   （イシュー #493）: Close フレームを受信しても応答・切断せず居座る
-//!   クライアントに対しても、(a) `run_until` 自体は permit 回収タイムアウトの
-//!   フェイルセーフにより有界時間内に必ず復帰し、(b) サーバ側は
-//!   `WebSocketConfig::close_grace`（既定 10 秒、イシュー #500 で設定可能
-//!   化）を上限に接続を強制終端することを end-to-end で検証する（設計 5.3
-//!   節・8 節。「grace 超過後にクローズ」という受け入れ条件を、確定済み
-//!   設計の意味論——非協調クライアントは `close_grace` 有界で終端——で
-//!   検証する）
-//! - `repeated_rebind_releases_ws_permits_without_monotonic_consumption`
-//!   （イシュー #493）: `max_connections(1)` の極小構成で rebind を 3 回
-//!   反復し、旧世代 WS セッションの permit が世代を跨いで単調消費されず
-//!   毎回解放されることを検証する（1 個でもリークすれば 2 周目以降が
-//!   有界 timeout で確実に fail する決定的判定）
-//! - 既存 `graceful_shutdown.rs` / `rebind.rs` / `websocket_upgrade.rs` /
-//!   `websocket_respawn.rs` / `websocket_upgrade_disabled.rs` が無変更で
-//!   pass すること（非退行、受け入れ条件 4）はテストスイート全体の実行で
-//!   別途確認する
+//! - `final_shutdown_cancels_delegated_websocket_session`: 最終 shutdown 後、委譲済み WS セッションが
+//!   有界時間内に Close（1001）を受信して EOF に至り、`run_until` も grace を待ち切らず戻る
+//! - `rebind_cancels_old_generation_websocket_session`: rebind 後、旧世代の WS セッションが Close（1001）で
+//!   終端し、新世代アドレスへの通常 HTTP リクエストは処理され続ける
+//! - `final_shutdown_returns_within_grace_even_if_ws_client_ignores_close`: Close に応答せず居座るクライアントでも
+//!   `run_until` は有界時間内に復帰し、サーバは `close_grace` を上限に強制終端する（設計 5.3 節・8 節）
+//! - `repeated_rebind_releases_ws_permits_without_monotonic_consumption`: `max_connections(1)` で rebind を
+//!   3 回反復しても旧世代 WS の permit が毎回解放される（リークすれば 2 周目以降が有界 timeout で fail する）
 
 #![cfg(feature = "websocket")]
 

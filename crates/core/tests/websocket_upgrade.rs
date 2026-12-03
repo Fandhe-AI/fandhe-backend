@@ -350,17 +350,11 @@ async fn pattern_registered_config_falls_through_on_unmatched_path() {
 }
 
 /// 複数の `with_path_pattern` 設定を実サーバー（`Server::websocket` の実登録順 +
-/// `try_handle_upgrade` の設定選択 + `handle_upgrade` へのハンドラ受け渡し）経由で
-/// 検証する（イシュー #677 PR #688 レビュー指摘対応）。
+/// `try_handle_upgrade` の設定選択 + `handle_upgrade` へのハンドラ受け渡し）経由で検証する。
 ///
-/// `crates/plugin-websocket/tests/path_pattern_routing_e2e.rs` の
-/// `two_patterns_dispatch_to_correct_handler_with_matching_param` は、本クレートに
-/// 依存できない制約から `try_handle_upgrade` の `.find()` ディスパッチをテスト内で
-/// 再実装した `dispatch()` 越しに検証しており、実際の `Server::websocket` 登録順・
-/// コア側 `try_handle_upgrade` の設定選択・選択後の `handle_upgrade` へのハンドラ
-/// 受け渡しは通っていなかった。本テストはコア側（本クレートが所有する
-/// `try_handle_upgrade`）を実際に通し、2 パターン登録済みの実サーバーへ両パスで
-/// 接続してタグとパラメータ値を確認することでその隙間を埋める。
+/// `crates/plugin-websocket/tests/path_pattern_routing_e2e.rs` は core に依存できず、`.find()` ディスパッチを
+/// テスト内で再実装している。本テストは core 側の `try_handle_upgrade` を実際に通し、2 パターン登録済みの
+/// 実サーバーへ両パスで接続してタグとパラメータ値を確認する。
 #[tokio::test]
 async fn multiple_path_patterns_dispatch_to_correct_handler_via_real_server() {
     use fandhe_backend_plugin_websocket::handler::{
@@ -477,18 +471,12 @@ async fn multiple_path_patterns_dispatch_to_correct_handler_via_real_server() {
 
 /// 重複しうるパターン（汎用 `/devtools/{kind}/{id}` と特定 `/devtools/browser/{id}`）を
 /// 実サーバーへ両方の登録順で登録し、`try_handle_upgrade` の `.find()`（登録順に最初に
-/// 一致した設定を使う契約、`crates/core/src/plugin.rs`）が実際にどちらを選ぶかを固定する
-/// （イシュー #677 PR #688 レビュー指摘対応、Codex P2）。
+/// 一致した設定を使う契約、`crates/core/src/plugin.rs`）が実際にどちらを選ぶかを固定する。
 ///
-/// `multiple_path_patterns_dispatch_to_correct_handler_via_real_server` は重ならない
-/// 2 パターンのみを登録しており、どちらのパスも一致しうる設定が常に 1 つしかないため、
-/// 登録順を入れ替えても選択結果は変わらず「登録順に最初に一致した設定を選ぶ」契約が
-/// 破壊されても検出できなかった（Codex 指摘。`crates/plugin-websocket/tests/
-/// path_pattern_routing_e2e.rs::two_patterns_dispatch_to_correct_handler_with_matching_param`
-/// の重複パターンケースは本クレートに依存できない制約からコア `try_handle_upgrade` の
-/// `.find()` ディスパッチをテスト内で再実装した `dispatch()` 越しに検証しており、実際の
-/// `Server::websocket` 登録順・コア側選択ロジックは通っていなかった。本テストは重複パターン
-/// を実サーバー経由・両登録順で駆動し、この隙間を埋める）。
+/// `multiple_path_patterns_dispatch_to_correct_handler_via_real_server` は重ならない 2 パターンのみで、
+/// 登録順を入れ替えても結果が変わらず契約の破壊を検出できない。本テストは重複パターンを実サーバー経由・
+/// 両登録順で駆動し、core 側の選択ロジック（`crates/plugin-websocket/tests/path_pattern_routing_e2e.rs` の
+/// 再実装 `dispatch()` ではなく実物）を通す。
 #[tokio::test]
 async fn overlapping_path_patterns_select_first_registered_config_via_real_server() {
     use fandhe_backend_plugin_websocket::handler::{
@@ -635,10 +623,7 @@ async fn overlapping_path_patterns_select_first_registered_config_via_real_serve
 }
 
 /// `Server::websocket` を異なる `path` で複数回呼んだとき、両方のパスへの
-/// アップグレードが成立することを確認する回帰テスト（Bugbot 指摘: Duplicate
-/// websocket() breaks first path。単一 `websocket_config: Option<T>` だと
-/// 2 回目の呼び出しで 1 回目の設定が上書きされ、最初に登録したパスへの
-/// アップグレードが 501 になっていた）。
+/// アップグレードが成立することを確認する（2 回目の登録が 1 回目の設定を上書きしないこと）。
 #[tokio::test]
 async fn multiple_websocket_registrations_all_remain_reachable() {
     let server = Server::new()

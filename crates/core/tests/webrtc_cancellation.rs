@@ -1,40 +1,18 @@
-//! 世代キャンセル機構の WS 以外の長時間委譲プラグインへの水平展開（イシュー #498）の
-//! コア配線側統合テスト。第 1 弾として `webrtc` feature（`crates/plugin-webrtc`、パス
-//! インターセプト型）を対象に、最終 graceful shutdown（#313）・rebind 世代 drain
-//! （#485/#488）の両経路が `crate::plugin::SessionDrain::fire` を呼んでもコアの accept
-//! ループ・シグナリング処理自体が壊れないこと（配線の非破壊性）を検証する
-//! （`crates/core/tests/ws_cancellation.rs`（イシュー #491〜#493、WS 側の水平展開元）と
-//! 対をなす）。
+//! 世代キャンセル機構の WebRTC 配線（コア側）の統合テスト（WS 側は `ws_cancellation.rs`）。
 //!
-//! # 実セッション確立の検証は本ファイルの責務外（`crates/plugin-webrtc` 側に委譲）
+//! `webrtc` feature（`crates/plugin-webrtc`、パスインターセプト型）で、最終 graceful shutdown と rebind 世代 drain が
+//! `crate::plugin::SessionDrain::fire` を呼んでも、コアの accept ループ・シグナリング処理が壊れないことを検証する。
 //!
-//! `crates/core/tests/plugin_boundary_webrtc.rs` の既存方針（「実データチャネル疎通の
-//! 検証は `crates/plugin-webrtc/tests/webrtc_datachannel.rs` に委ね、core に
-//! `webrtc-rs` 由来の dev-dep を持ち込まない」）を踏襲し、本ファイルも実 ICE/DTLS
-//! ハンドシェイクを行う `webrtc` クレートを core の dev-dependencies に追加しない。
+//! 実セッションの検証は責務外。`SessionDrain::fire` が実 `PeerConnection` を close する振る舞い
+//! （`WebRtcConfig::begin_terminal_drain`・`take_active_peers`・`activate_slot` のフェイルクローズ判定）は
+//! `crates/plugin-webrtc/tests/session_drain.rs` が実 ICE/DTLS で検証し、core には `webrtc-rs` 由来の
+//! dev-dependency を持ち込まない（`plugin_boundary_webrtc.rs` と同じ方針）。
 //!
-//! `SessionDrain::fire` が実際にアクティブな `PeerConnection` を close する
-//! （`WebRtcConfig::begin_terminal_drain`・`take_active_peers`・`activate_slot` の
-//! フェイルクローズ判定を含む）という核心の振る舞いは
-//! `crates/plugin-webrtc/tests/session_drain.rs`
-//! （`close_active_peers_closes_established_connection`・
-//! `drain_for_shutdown_rejects_subsequent_activation`）が実 ICE/DTLS で直接検証する。
-//! 本ファイルは「コアの `run_until`（最終 shutdown・rebind 両経路）が
-//! `SessionDrain::fire` を正しいタイミング・`is_final` 値で呼び、かつ呼び出し自体が
-//! 通常の accept ループ・シグナリング処理を破壊しない」というコア側の配線契約に
-//! 責務を限定する。
-//!
-//! - `final_shutdown_completes_with_webrtc_registered`: `Server::webrtc` 登録済み・
-//!   Active な接続が 0 件の状態で最終 shutdown を発火しても `run_until` が
-//!   grace 期間内に正常終了することを確認する（`SessionDrain::fire(true)` が
-//!   空レジストリに対しても安全に no-op で完了する契約、`docs/design/
-//!   ws-cancellation-propagation.md` 10 節参照）
-//! - `rebind_keeps_webrtc_signaling_available_on_new_generation`: rebind 発火
-//!   （`SessionDrain::fire(false)` が同時に発火）後も、新世代アドレスへの
-//!   `POST /rtc/offer` シグナリングが引き続き正常に処理される（フェイルクローズの
-//!   誤爆で機能停止しない）ことを確認する
-//! - 既存 `graceful_shutdown.rs` / `rebind.rs` / `plugin_boundary_webrtc.rs` が
-//!   無変更で pass すること（非退行）はテストスイート全体の実行で別途確認する
+//! - `final_shutdown_completes_with_webrtc_registered`: `Server::webrtc` 登録済み・Active 接続 0 件で
+//!   最終 shutdown しても `run_until` が grace 内に終了する（空レジストリへの `fire(true)` は安全な
+//!   no-op、`docs/design/ws-cancellation-propagation.md` 10 節）
+//! - `rebind_keeps_webrtc_signaling_available_on_new_generation`: rebind（`fire(false)` が同時発火）後も
+//!   新世代アドレスへの `POST /rtc/offer` が処理される（フェイルクローズの誤爆で機能停止しない）
 
 #![cfg(feature = "webrtc")]
 

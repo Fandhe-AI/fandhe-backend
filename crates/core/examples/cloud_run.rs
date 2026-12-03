@@ -1,31 +1,16 @@
-//! Cloud Run で動かす最小構成の example（イシュー #967）。
+//! Cloud Run で動かす最小構成の example。`graceful_shutdown.rs` に Cloud Run の実行契約を足したもの。
 //!
-//! `examples/graceful_shutdown.rs` との違いは Cloud Run の実行契約に合わせた
-//! 次の 5 点のみ。
+//! - ポート: 環境変数 `PORT`（未設定は 8080）。`1..=65535` の整数以外（非 UTF-8・`0` を含む）は
+//!   別ポートへ黙って切り替えず起動を失敗させる（fail-closed）
+//! - 待ち受けは `0.0.0.0`。停止の合図は SIGTERM（Unix。SIGINT も受ける。Windows は Ctrl-C のみ）
+//! - 猶予は 8 秒。SIGKILL は SIGTERM の 10 秒後なので、猶予 + 診断通知待ち（最大 200 ms）+
+//!   `FLUSH_WAIT`（500 ms）を 10 秒未満に収める。残りは受信〜drain 開始・強制クローズの余裕で、猶予を変えても残す
+//! - 診断シンクは非ブロッキング。既定の `StderrDiagnostics` は同期 `eprintln!` で stderr が詰まると
+//!   SIGKILL に至りうるため、有界チャネルへ `try_send`（満杯なら破棄）し別スレッドで出力する
 //!
-//! - 待ち受けポートを環境変数 `PORT` から読む（未設定時は 8080。Cloud Run は常に設定する）。
-//!   `1..=65535` の整数として解釈できない値（非 UTF-8・`0` を含む）は起動を失敗させる
-//!   （fail-closed、別ポートへ黙って切り替えない。`0` は OS 任せの割り当てになるため拒否）
-//! - 全インターフェース（`0.0.0.0`）で待ち受ける
-//! - 停止の合図は SIGTERM（Unix。SIGINT も受ける。Windows は Ctrl-C のみ）
-//! - 猶予は 8 秒。Cloud Run は SIGTERM の 10 秒後に SIGKILL を送るため、
-//!   接続処理に使う猶予（`Server::shutdown_grace_period`）と、猶予超過後の診断通知待ち
-//!   （最大 200 ms）・出力完了待ち（`FLUSH_WAIT`、最大 500 ms）の合計を 10 秒未満に
-//!   収める（プロセス全体の停止予算。診断待機中に SIGKILL を受けないようにする）。
-//!   合計 8.7 秒の残り約 1.3 秒は、合計に含まれないシグナル受信から drain 開始までと
-//!   強制クローズの時間の余裕であり、猶予を調整するときも同様の余裕を残す
+//! 安全性: `0.0.0.0` は前段プロキシ（TLS 終端）の背後で動かす前提。手元では `127.0.0.1` への curl に留める。
 //!
-//! - 診断シンクは既定の `StderrDiagnostics` を使わず非ブロッキングのシンクを登録する。
-//!   既定シンクは猶予超過時の強制クローズ後に同期 `eprintln!` するため、stderr が
-//!   詰まるとプロセス終了が止まり SIGKILL に至りうる。ここでは有界チャネルへ
-//!   `try_send`（満杯なら破棄）し、別スレッドが出力する。終了前に出力完了を
-//!   `FLUSH_WAIT`（500 ms）を上限に待ち、猶予超過の診断が失われにくいようにする
-//!
-//! 安全性の注意: `0.0.0.0` での待ち受けは Cloud Run の前段プロキシ（TLS 終端を担う）の
-//! 背後で動かす前提である。手元で動かすと同じネットワークの他の機器から到達できるため、
-//! ローカル確認は `127.0.0.1` 経由の curl に留め、信頼できないネットワークでは動かさない。
-//!
-//! 動作確認手順（起動・応答・SIGTERM での正常終了・不正な `PORT` の拒否を確認する）:
+//! 動作確認（curl は 200、`wait` は終了コード 0、`PORT=abc` は起動失敗）:
 //! ```text
 //! $ cargo build --example cloud_run -p fandhe-backend-core
 //! $ PORT=8081 cargo run -q --example cloud_run -p fandhe-backend-core &
@@ -35,12 +20,6 @@
 //! $ wait "$pid"; echo "終了コード=$?"
 //! $ PORT=abc cargo run -q --example cloud_run -p fandhe-backend-core
 //! ```
-//!
-//! curl は 200 と本文 `fandhe-backend: cloud_run example` を返し、`wait` はすぐに戻って
-//! 終了コード 0 を表示する。最後の `PORT=abc` は起動に失敗する。バイナリの起動に
-//! `cargo run` を使うのは、`CARGO_TARGET_DIR` 等で出力先が変わっても今回ビルドした
-//! ものを実行するため。猶予超過時の強制クローズは `crates/core/tests` の graceful
-//! shutdown のテストで検証しており、この手順の対象外とする。
 
 use std::io::{self, Write};
 use std::net::SocketAddr;

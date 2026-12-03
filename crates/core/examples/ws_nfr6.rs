@@ -1,32 +1,16 @@
-//! TASK-4.4（#25）NFR-6 計測専用サーバ。
+//! `websocket` feature の NFR-6 計測専用サーバ（production 配線には触れない）。
 //!
-//! `websocket` feature 有効時に `Server::websocket` へ [`WebSocketConfig`] を登録した
-//! 構成で `examples/minimal.rs` と同一の `GET /health`（`fandhe_backend_routes::Router`）を提供する。
-//! `docs/acceptance/req4-websocket.md`（REQ-4 受け入れ基準: 無関係パスへの RPS・
-//! レイテンシ影響が誤差範囲内）が、本 example と `examples/minimal.rs`（`websocket`
-//! feature 無効のベースライン）へそれぞれ無関係パス（`/health`）へ負荷をかけ、RPS・
-//! p95 の比が誤差範囲に収まることを検証するために使う。production 配線
-//! （`Server::websocket` の呼び出し判断自体）には触れず、計測専用の example として
-//! 追加する（TASK-4.4 は test スコープ、production コード変更を含まない。
-//! `examples/graphql_nfr6.rs`＝TASK-5.2／#53・`examples/webrtc_nfr6.rs`＝TASK-8.4／#29
-//! と同型のパターン）。
+//! `Server::websocket` へ [`WebSocketConfig`] を登録した構成で `examples/minimal.rs` と同一の
+//! `GET /health`（`fandhe_backend_routes::Router`）を提供する。`docs/acceptance/req4-websocket.md`
+//! （REQ-4 受け入れ基準: 無関係パスへの RPS・レイテンシ影響が誤差範囲内）が、本 example と
+//! `examples/minimal.rs`（feature 無効のベースライン）の `/health` への RPS・p95 の比を検証する。
 //!
-//! `examples/ws_echo.rs`（TASK-4.3 / #24、`#[tokio::main(flavor = "multi_thread")]`）を
-//! NFR-6 比較にそのまま流用しない理由: NFR-6 比較対象のベースライン
-//! `examples/minimal.rs` は `current_thread` ランタイムで動く。ランタイムのスレッド
-//! 数が揃っていないと、計測される RPS 差が「`websocket` feature の実処理コスト」
-//! ではなく「シングルスレッド vs マルチスレッド」というランタイム構成の違いに
-//! 支配されてしまう（`ws_echo` を暫定的に NFR-6 比較へ流用した際の実測で、無関係
-//! パスの RPS 比が baseline 比 約190% という説明のつかない値になり判明した。
-//! `benches/reports/task-4.4-ws-latency.md` 参照）。本 example は `graphql_nfr6.rs`・
-//! `webrtc_nfr6.rs`・`tracing_nfr.rs` と同じく `current_thread` に固定し、
-//! ベースラインとランタイム構成を揃える。
+//! `current_thread` に固定する理由: ベースライン `examples/minimal.rs` が `current_thread` で動くため、
+//! スレッド数が違うと RPS 差が feature の実処理コストでなくランタイム構成の差に支配される
+//! （マルチスレッドの `ws_echo.rs` を流用すると実際に起きた。`benches/reports/task-4.4-ws-latency.md`）。
 //!
-//! `plugin::try_intercept`（`UpgradeHandler` 拡張点、WebSocket は Upgrade 型プラグイン
-//! 境界パターンの第 1 号）は `GET /ws`（既定パス）宛てリクエストのみを捕捉し、
-//! それ以外（本計測対象の `GET /health`）は `Sec-WebSocket-*` ヘッダの有無を確認する
-//! だけの軽量な判定でフォールスルーする（`crates/plugin-websocket/src/lib.rs` の doc
-//! を参照）。
+//! `plugin::try_intercept` は `GET /ws`（既定パス）だけを捕捉し、`/health` は `Sec-WebSocket-*` の有無を
+//! 見るだけの軽量判定でフォールスルーする（`crates/plugin-websocket/src/lib.rs`）。
 //!
 //! 動作確認手順:
 //! ```text

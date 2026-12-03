@@ -1,26 +1,15 @@
-//! TASK-5.2（#53）NFR 計測専用サーバ。
+//! NFR 計測専用サーバ（`graphql` feature の性能影響の計測）。
 //!
-//! `graphql` feature 有効時に `Server::graphql` へ [`GraphQlConfig`] を登録した構成で
+//! `graphql` feature 有効時に `Server::graphql` へ [`GraphQlConfig`] を登録した構成で、
 //! `examples/minimal.rs` と同一の `GET /`（`fandhe_backend_routes::Router`）を提供する。
-//! `docs/acceptance/req5-graphql.md`（REQ-5 受け入れ基準 2: 性能影響誤差範囲）が、
-//! 本 example と `examples/minimal.rs`（`graphql` feature 無効のベースライン）へ
-//! それぞれ無関係パス（`/`）へ負荷をかけ、RPS・p95 の比が誤差範囲に収まることを
-//! 検証するために使う。production 配線（`Server::graphql` の呼び出し判断自体）には
-//! 触れず、計測専用の example として追加する（TASK-5.2 は test スコープ、
-//! production コード変更を含まない。`examples/webrtc_nfr6.rs`＝TASK-8.4／#29 と
-//! 同型のパターン）。
+//! `docs/acceptance/req5-graphql.md`（受け入れ基準 2）が、本 example と `examples/minimal.rs`
+//! （feature 無効のベースライン）の無関係パス `/` への RPS・p95 の比を誤差範囲として検証する。
+//! `plugin::try_intercept` は `POST /graphql` だけをパス完全一致で捕捉し、`GET /` は 1 回のパス比較で
+//! `Handler::handle` へフォールスルーする（`crates/core/src/plugin.rs`）。
 //!
-//! `plugin::try_intercept` は `graphql` feature 有効時、`POST /graphql` 宛て
-//! リクエストのみをパス完全一致で捕捉し、それ以外（本計測対象の `GET /`）は
-//! 1 回のパス比較のみで `Handler::handle` へフォールスルーする
-//! （`crates/core/src/plugin.rs` の doc を参照）。
-//!
-//! デモスキーマは `crates/core/tests/plugin_graphql_boundary.rs` の
-//! `demo_schema()` と同一構成（`{ hello }` を返すのみ）。`async_graphql::dynamic`
-//! （実行時スキーマ構築 API、`Schema::build`）で組み立てる。`#[Object]` 派生
-//! マクロは使わない（`crates/core/Cargo.toml` の dev-dependency コメントを参照。
-//! マクロが生成コードへ付与する `#[allow(clippy::all)]` が `fandhe-backend-core`
-//! の継承する workspace の forbid lint と衝突するため）。
+//! デモスキーマは `crates/core/tests/plugin_graphql_boundary.rs` の `demo_schema()` と同一構成
+//! （`{ hello }` のみ）で、`async_graphql::dynamic` の `Schema::build` で組み立てる。`#[Object]` 派生
+//! マクロは生成コードの `#[allow(clippy::all)]` が workspace の forbid lint と衝突するため使わない。
 //!
 //! 動作確認手順:
 //! ```text

@@ -1,24 +1,18 @@
-//! `RequestGate` が入れた検証結果が WebSocket の 4 箇所へ届くこと（イシュー
-//! #935、`docs/design/gate-request-extensions.md` 14 節・
-//! `docs/design/ws-connection-context-and-close.md` 17.8 節）の実 TCP 統合テスト。
+//! `RequestGate` が入れた検証結果が WebSocket の 4 箇所へ届くことの実 TCP 統合テスト
+//! （`docs/design/gate-request-extensions.md` 14 節・`docs/design/ws-connection-context-and-close.md` 17.8 節）。
 //!
-//! `Server::bind().run()`（本番の accept ループ）+ `Server::gate` +
-//! `Server::websocket` の組み合わせで、ゲートの値を
+//! `Server::bind().run()`（本番の accept ループ）+ `Server::gate` + `Server::websocket` で、ゲートの値を
 //! - `WebSocketConfig::with_handshake_check` のフック（`WsHandshakeContext::head()`）
 //! - `WsMessageHandler::on_open`（`WsOpenContext::extensions()`）
 //! - `on_message_with_ctx`（`WsConnContext::extensions()`）
 //! - `on_close`（同上）
 //!
-//! から読めること、ゲートが拒否した upgrade は 101 にもフック・ハンドラにも
-//! 届かないこと、別接続へ値が漏れないことを固定する。
+//! から読めること、ゲートが拒否した upgrade は 101 にもフック・ハンドラにも届かないこと、別接続へ値が漏れないことを固定する。
 //!
-//! 置き場が `crates/core/tests/` なのは、`plugin-websocket` が core に依存しない
-//! 設計で、dev-dependency に core を足すと package 単位の循環となり
-//! `cargo geiger` 等の `cargo metadata` ベース検証が偽陽性で FAIL するため
-//! （`crates/plugin-websocket/tests/conn_extensions_e2e.rs` は duplex 版の
-//! 網羅テストで、本ファイルは実 TCP での配線確認を担う分担）。
-//! クライアントは `websocket_upgrade.rs` と同型の手書きフレームで駆動し、
-//! 全 read を時間制限付きにして退行時に CI がハングしないようにする。
+//! 置き場が `crates/core/tests/` なのは、`plugin-websocket` が core に依存しない設計で、dev-dependency に
+//! core を足すと package 単位の循環となり `cargo geiger` 等の検証が偽陽性で FAIL するため
+//! （`crates/plugin-websocket/tests/conn_extensions_e2e.rs` は duplex 版の網羅テスト。本ファイルは実 TCP での配線確認）。
+//! クライアントは `websocket_upgrade.rs` と同型の手書きフレームで、全 read を時間制限付きにして CI のハングを防ぐ。
 
 #![cfg(feature = "websocket")]
 

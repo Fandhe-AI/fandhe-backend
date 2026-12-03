@@ -1,48 +1,17 @@
-//! `crates/core` の性能受け入れ計測用サーバ（TASK-1.6-3 / #168）。
+//! `crates/core` の性能受け入れ計測用サーバ（`benches/bench-accept.sh` の `CORE_BIN`）。
 //!
-//! # このバイナリの役割
+//! axum-ref（`crates/axum-ref/src/main.rs`）と機能等価な 4 エンドポイント（`GET /health` /
+//! `GET /hello/{name}` / `GET /users/{id}` / `POST /echo`）を `fandhe_backend_core::Handler` の
+//! 直接実装で提供する。`fandhe_backend_routes::Router` を介さず、プレフィックスマッチの手書き
+//! ディスパッチを使う。
 //!
-//! 親イシュー #15（TASK-1.6 最小コア受け入れテスト）の性能系受け入れ 2 項目
-//! （axum-ref との実測比較・NFR-1 起動時間確認）は、`crates/core` 側に
-//! `crates/axum-ref`（`crates/axum-ref/src/main.rs`）と機能等価な計測対象
-//! サーババイナリが存在しないため未達だった（`benches/bench-accept.sh` が
-//! `CORE_BIN` 未検出で BLOCKED 終了）。本 example がその計測対象を提供する。
+//! - ハーネス契約: `benches/lib/common.sh` が `BIND_ADDR=host:port` で起動し、`GET /health` が 200 を
+//!   返した時点で起動完了とみなす（axum-ref と同一）。既定はループバック `127.0.0.1:3002`
+//!   （axum-ref の 3001 と衝突回避。計測専用のため外部公開しない。`.claude/rules/security.md`）
+//! - 依存: JSON 処理の serde/serde_json は `[dev-dependencies]` のみで、lib の依存グラフへ波及しない
+//! - 機能差: axum の `Path` と違いパーセントデコードしない。計測対象 URL では差が出ない
 //!
-//! axum-ref と同じ 4 エンドポイント（`GET /health` / `GET /hello/{name}` /
-//! `GET /users/{id}` / `POST /echo`）を、`fandhe_backend_core::Handler`
-//! （`crates/core/src/server.rs`）を直接実装する形で提供する。`fandhe_backend_routes::Router`
-//! は (method, target) の完全一致ディスパッチのみでパスパラメータ
-//! （`{name}` / `{id}`）を扱えない（TASK-1.5 / #14 時点の既知の制約）ため、
-//! パスパラメータ対応の Router 拡張を待たずに計測できるよう、本 example では
-//! プレフィックスマッチによる手書きディスパッチを行う（`fandhe_backend_routes::Router` への
-//! パスパラメータ対応は本イシューのスコープ外。out-of-scope-tracking 対象として
-//! PR 側に記録する）。
-//!
-//! # ハーネスとの契約
-//!
-//! `benches/lib/common.sh` は計測対象バイナリを `BIND_ADDR=host:port` 環境変数で
-//! 起動し、`GET /health` が 200 を返した時点で起動完了と判定する（axum-ref と
-//! 同一契約、`crates/axum-ref/src/main.rs` の doc を参照）。既定バインドは
-//! ループバック `127.0.0.1:3002`（axum-ref の既定 `127.0.0.1:3001` と衝突回避。
-//! 計測専用バイナリのため外部公開しない、`.claude/rules/security.md`）。
-//!
-//! # pay-for-what-you-use（`.claude/rules/pay-for-what-you-use.md`）
-//!
-//! JSON 処理（`/users/{id}` 応答・`/echo` の JSON パース）には serde/serde_json
-//! を使う（手書き JSON パーサは正確性・安全性リスクがあり不採用）。Cargo の
-//! example は `[dev-dependencies]` のみを参照するため、`crates/core/Cargo.toml`
-//! の `[dev-dependencies]` に追加した serde/serde_json は本体（lib）の依存
-//! グラフ・下流クレートに一切波及しない（`cargo tree -p fandhe-backend-core
-//! -e normal` に現れないことで検証可能）。
-//!
-//! # axum-ref との既知の機能差
-//!
-//! axum の `Path` エクストラクタはパーセントデコードを行うが、本 example は
-//! 行わない。計測対象 URL（`/hello/world`・`/users/42`・`POST /echo`）および
-//! テスト入力の範囲では機能差が現れないため、計測の公平性を損なわない。
-//!
-//! # 動作確認手順
-//!
+//! 動作確認:
 //! ```text
 //! $ cargo run --example core-bench -p fandhe-backend-core
 //! $ curl -v http://127.0.0.1:3002/health

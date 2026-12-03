@@ -1,39 +1,18 @@
-//! REQ-3 対象 5 エンドポイントの実サービング（イシュー #257）。
+//! REQ-3 対象 5 エンドポイントの実サービング。
 //!
-//! # このバイナリの役割
+//! `crates/plugin-openapi/src/docs.rs` の `ApiDoc` が宣言する 5 エンドポイント（`GET /health` /
+//! `GET /hello/{name}` / `GET /users/{id}` / `POST /echo` / `GET /search`）を
+//! `fandhe_backend_routes::Router` へ実登録し、`docs/acceptance/req3-openapi-generation.md` の
+//! 手動突合表を突合可能にする。`/hello/{name}`・`/users/{id}` は `Router::route_param`、
+//! `/search` は `RequestHead::path()` / `RequestHead::query()` を使う。
 //!
-//! `crates/plugin-openapi/src/docs.rs` の `ApiDoc` が宣言する 5 エンドポイント
-//! （`GET /health` / `GET /hello/{name}` / `GET /users/{id}` / `POST /echo` /
-//! `GET /search`）を `fandhe_backend_routes::Router` に実登録し、
-//! `docs/acceptance/req3-openapi-generation.md` の手動突合表を BLOCKED から
-//! 突合可能な状態にする。`GET /hello/{name}` `GET /users/{id}` は #176 で追加
-//! された `Router::route_param` を使い、`GET /search` は #258 で分離された
-//! `RequestHead::path()` / `RequestHead::query()` を使う。
+//! - ApiDoc との整合: レスポンス構造（`EchoBody` / `UserResponse` / `SearchResponse` / `ErrorBody`）は
+//!   `crates/plugin-openapi/src/schemas.rs` と一致させ、フィールド構成だけを本ファイルへ複製する。
+//!   `plugin-openapi` へ依存すると依存方向 `server → routes → http::*` を逆流させるため依存は足さない
+//! - `/search` のクエリ解析は `&` 区切りの `key=value` だけを扱う最小パーサで、% デコードはしない
+//!   （`crates/routes` の「マッチング方針」と同じく、渡されたバイト列をそのまま比較する）
 //!
-//! # ApiDoc との整合
-//!
-//! レスポンス構造は `ApiDoc` の `#[utoipa::path]` 宣言・`crates/plugin-openapi/
-//! src/schemas.rs` のスキーマ型と一致させる（`EchoBody` / `UserResponse` /
-//! `SearchResponse` / `ErrorBody`、フィールド構成のみ本ファイル内に複製し、
-//! `crates/plugin-openapi` への依存は追加しない。`crates/core` はコアクレート
-//! であり、下流の `plugin-openapi` に依存すると依存方向 `server → routes →
-//! http::*`（`crates/routes/src/lib.rs` doc 参照）を逆流させてしまうため）。
-//!
-//! # pay-for-what-you-use（`.claude/rules/pay-for-what-you-use.md`）
-//!
-//! JSON 処理（`/users/{id}` 応答・`/echo` の JSON パース）には
-//! `crates/core/Cargo.toml` の `[dev-dependencies]` に既存の serde/serde_json
-//! （`examples/core-bench.rs`、TASK-1.6-3 / #168 で導入済み）をそのまま再利用する。
-//! 新規依存の追加は行わない。example は `[dev-dependencies]` のみを参照する
-//! ため、本体（lib）の依存グラフ・下流クレートには一切波及しない
-//! （`cargo tree -p fandhe-backend-core -e normal` に現れないことで検証可能）。
-//! `GET /search` のクエリ文字列解析は `key=value` の `&` 区切りのみを扱う
-//! 手書きの最小パーサとし、% デコードは行わない（`crates/routes` の
-//! 「パーサが渡したバイト列をそのまま比較する」既存方針を踏襲、
-//! `crates/routes/src/lib.rs` モジュール doc「マッチング方針」節）。
-//!
-//! # 動作確認手順
-//!
+//! 動作確認手順:
 //! ```text
 //! $ cargo run --example openapi_endpoints -p fandhe-backend-core
 //! $ curl -v http://127.0.0.1:3003/health
