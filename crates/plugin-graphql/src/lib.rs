@@ -1,54 +1,21 @@
-//! `fandhe-backend-plugin-graphql`: パスインターセプト型 GraphQL プラグイン実装（TASK-5.1 / #38）。
+//! `fandhe-backend-plugin-graphql`: パスインターセプト型 GraphQL プラグイン（`async-graphql` で実クエリを実行）。
 //!
 //! 拡張点対応: パスインターセプト型（try_intercept）
-//! （3 拡張点 trait には非該当。固定シグネチャシームへの閉包根拠は
-//! `docs/design/extension-closure-verification.md` 3.4 節、機械可読宣言の規約は
-//! `docs/design/dependency-graph-contract.md` 3 節、TASK-13.2 / #50）
+//! （3 拡張点 trait には非該当。閉包根拠は `docs/design/extension-closure-verification.md` 3.4 節、
+//! 境界パターンは `docs/design/plugin-boundary.md` 4 節）
 //!
-//! # 位置づけ
+//! # コアループへの配線
 //!
-//! TASK-2.4（#21）は `POST /graphql` への固定 JSON 応答のみを提供するプラグイン
-//! 境界スタブとして本クレートを確立した（REQ-2 の「2 種のプラグイン着脱」受け入れ
-//! 基準を webrtc-proxy と共に実証する第 2 インスタンス）。本タスク（TASK-5.1）は
-//! そのスタブに `async-graphql` による**実クエリ実行**を実装する。パスインター
-//! セプト型・`Option` フォールスルーというプラグイン境界パターン自体は変更せず
-//! （`docs/design/plugin-boundary.md` 4 節）、内部実装のみを差し替える。
+//! 単体では HTTP のリスンループを持たない。`graphql` feature 有効時のみ
+//! `fandhe_backend_core::plugin::try_intercept`（`crates/core/src/plugin.rs`）から
+//! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` は既定 `Handler` へ
+//! フォールスルーする（404）。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
+//! # 依存方向と feature
 //!
-//! # コアループへの配線について
-//!
-//! 本クレート単体では HTTP サーバのリスンループを持たない。`graphql` feature
-//! （`optional = true` + `dep:` 構文、`.claude/rules/pay-for-what-you-use.md`）
-//! 有効時のみ `fandhe_backend_core::plugin::try_intercept` から
-//! [`try_handle_graphql`] が呼ばれる（`crates/core/src/plugin.rs` を参照）。
-//! feature 無効時（既定）は本クレート自体が `fandhe-backend-core` の
-//! 依存グラフから除外される。
-//!
-//! TASK-2.4 時代と異なり、TASK-5.1 以降は**スキーマが未登録の場合は
-//! フォールスルー（404）** に挙動が変わる（`webrtc-proxy`・`webrtc` プラグイン
-//! と同じ「設定登録型」パターンへ揃えるため）。[`GraphQlConfig`] を
-//! `fandhe_backend_core::Server::graphql` で登録しない限り、`graphql`
-//! feature が有効でも `POST /graphql` は既定 `Handler` へフォールスルーする
-//! （`crates/core/src/server.rs` の `graphql_config` doc を参照）。
-//!
-//! # workspace 内での依存方向
-//!
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-11.1 の
-//! 方針に従い、依存方向は `server → routes → http::*` の一方向を維持する。
-//! 本クレートはプラグイン層（`fandhe-backend-plugin-*`）に位置し、workspace 内 path 依存は
-//! `fandhe-backend-http`（下位層の sans-IO パーサ）のみ。依存方向の機械検証は
-//! `scripts/dep-direction-check.sh` が担う。
-//!
-//! # pay-for-what-you-use
-//!
-//! `async-graphql`（`default-features = false`）とその推移的依存は `graphql`
-//! feature 有効時のみ依存グラフへ載る（本クレート自体が `fandhe-backend-plugin-graphql`
-//! という 1 つの `dep:` 単位のため）。feature 無効構成では本クレートごと
-//! 依存グラフから消え、`async-graphql` 系クレートは一切ビルドされない
-//! （`cargo tree -p fandhe-backend-core --no-default-features` で確認可能、
-//! `.claude/rules/pay-for-what-you-use.md`）。
+//! 依存方向は `server → routes → http::*` の一方向（検証は `scripts/dep-direction-check.sh`）。path 依存は `fandhe-backend-http` のみ。
+//! feature 無効時は本クレートごと依存グラフから消え、`async-graphql` 系はビルドされない（`.claude/rules/pay-for-what-you-use.md`）。
 //!
 //! # Examples
-//!
 //! 対象外パスは `None` を返し、無関係なリクエストへの性能影響がないことを示す。
 //!
 //! ```
