@@ -540,6 +540,7 @@ impl WebSocketConfig {
     ///
     /// `interval` が 0 なら [`PingIntervalError::ZeroInterval`]（ビジーループ防止）、`pong_timeout` が 0 なら
     /// [`PingIntervalError::ZeroPongTimeout`]（最初の Ping で全接続が切れる誤設定の防止）を返す（fail-closed）。
+    /// `pong_timeout >= interval` は拒否しない。
     ///
     /// # Examples
     ///

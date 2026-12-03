@@ -60,7 +60,7 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///   （応答送出済み）。`WsError` に専用 variant を足さないのは網羅的 `match` を壊すため
 ///   （`docs/design/ws-connection-context-and-close.md` 16 節）。
 /// - エラー: `Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
-///   サイズ上限超過は close code 1009 を送出して `WsError::Protocol(Capacity)` を返す。呼び出し元は
+///   サイズ上限（`max_message_size` / `max_frame_size`）超過は close code 1009 を送出して `WsError::Protocol(Capacity)` を返す。呼び出し元は
 ///   panic に変換せず接続クローズとして扱う（`.claude/rules/coding-rust.md`）。
 /// - キャンセル: 101 送出前に発火済みなら 101 を送らず `Ok(())` で終了し、応答の書き込み中も打ち切る。
 ///   確立後は close code 1001 の正常な Close を `close_grace` 上限で試み、ハンドラ実行中・送出中も
