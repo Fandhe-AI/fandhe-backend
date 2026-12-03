@@ -233,10 +233,8 @@ async fn registering_pattern_with_bad_syntax_returns_error_not_panic() {
     assert!(err.is_err());
 }
 
-// PR #191 Bugbot 指摘（comment id 3608815178）の回帰テスト。
-// 連続スラッシュ・末尾スラッシュによる空セグメントを含むパターンは登録時に
-// 拒否されるべきで、受理すると同じ空セグメントが要求されるため通常のパス
-// （`/hello/alice` 等）が誤って 404 になっていた。
+// 連続スラッシュ・末尾スラッシュによる空セグメントを含むパターンは登録時に拒否する。
+// 受理すると同じ空セグメントが要求され、通常のパス（`/hello/alice` 等）が 404 になるため。
 
 #[tokio::test]
 async fn registering_pattern_with_consecutive_slash_returns_error_not_panic() {
@@ -307,7 +305,7 @@ async fn literal_braces_in_route_target_remain_exact_match_only() {
 
 #[tokio::test]
 async fn non_origin_form_target_does_not_match_param_route() {
-    // Cursor Bugbot 指摘（PR #191）: `target` が origin-form（先頭 `/`）でない場合、
+    // `target` が origin-form（先頭 `/`）でない場合、
     // セグメント数の偶然の一致だけでパラメータルートに一致してはならない
     // （fail-closed・無正規化契約、`pattern` モジュール doc「request_target_segments」参照）。
     let router = Router::new()

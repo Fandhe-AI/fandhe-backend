@@ -1,116 +1,57 @@
-//! `fandhe-backend-routes`: fandhe-backend の最小ルータ（TASK-1.5、#14）。
+//! `fandhe-backend-routes`: fandhe-backend の最小ルータ。
 //!
-//! # このクレートの役割
+//! `crates/core`（`server`）の既定ハンドラとして、パーサ層が検証済みの
+//! [`fandhe_backend_http::request::RequestHead`] から
+//! [`fandhe_backend_http::response::Response`] を組み立てる [`Router`] を提供する。
+//! ソケット I/O・接続ライフサイクル管理は呼び出し元（`crates/core`）の責務。
 //!
-//! `crates/core`（`server` モジュール）が接続受理・リクエストループの本体を担い、
-//! 本クレートはその既定ハンドラとして「method + `target` の完全一致」でルートを
-//! 解決する [`Router`] を提供する。パーサ層（`fandhe-backend-http`）が生成した検証済みの
-//! [`fandhe_backend_http::request::RequestHead`] を受け取り、[`fandhe_backend_http::response::Response`]
-//! を組み立てるところまでが責務であり、ソケット I/O・接続ライフサイクル管理は
-//! 呼び出し元（`crates/core`）の責務のまま変わらない。
+//! # 依存方向
 //!
-//! # workspace 内での依存方向
-//!
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-1.5 の方針に従い、
-//! workspace 全体の依存方向は次の一方向を維持する:
+//! workspace 全体の依存方向は次の一方向を維持する（`scripts/dep-direction-check.sh` が機械検証）:
 //!
 //! ```text
 //! server → routes → http::*
 //! ```
 //!
-//! 本クレートはこのグラフの中間層であり、下位層 `fandhe-backend-http` にのみ依存する
-//! （`crates/routes/Cargo.toml` 参照）。`crates/core`（`server`）からのみ参照され、
-//! `crates/plugin-*` の固有シンボルには一切依存しない
-//! （pay-for-what-you-use、`.claude/rules/pay-for-what-you-use.md`）。
-//! この一方向性は `scripts/dep-direction-check.sh` が `cargo metadata` の依存エッジ
-//! ホワイトリスト照合・本 doc 宣言行の存在確認・プラグイン固有シンボルの grep ゼロ件
-//! 確認の 3 段で機械検証する。
+//! 本クレートは中間層で、下位層 `fandhe-backend-http` にのみ依存し、`crates/plugin-*` の
+//! 固有シンボルには依存しない（pay-for-what-you-use）。
 //!
-//! # マッチング方針（TASK-176 でパスパラメータ対応、#176）
+//! # マッチング方針
 //!
-//! [`Router::route`]（静的ルート）は method・`target` とも**完全一致のみ**で照合する
-//! 従来どおりの意味論を維持する。[`Router::route_param`] で `{name}` セグメントを
-//! 含むパターンを追加登録でき、[`Router::dispatch`] は次の優先順位で解決する:
+//! [`Router::route`] は method・`target` の完全一致、[`Router::route_param`] は `{name}`
+//! セグメントを含むパターンを登録する。[`Router::dispatch`] は次の優先順位で解決する:
 //!
-//! 1. 静的ルート（完全一致）を最優先で走査する。`path` → `method` のネスト
-//!    `FxHashMap`（イシュー #583）に対して `&str` の借用キーで 2 段照合し、
-//!    リクエストごとの `String` 確保を発生させない。パラメータルートを追加しても
-//!    静的ルートのヒット経路・照合意味論（完全一致）は従来と変わらない（後方互換）。
-//! 2. 静的ルートが miss した場合のみ、パラメータルートを**登録順**に線形走査し、
-//!    最初に一致したものへ委譲する。
-//! 3. 静的・パラメータいずれのルートにも一致しなかった場合、[`Router::fallback`] /
-//!    [`Router::fallback_with`] で登録済みの共通ハンドラへ委譲する（イシュー #316）。
-//!    未登録時は従来どおり 404 / 405 + `Allow` を返す（後方互換、詳細は
-//!    「フェイルクローズ」節・[`FallbackPolicy`] の doc comment を参照）。
+//! 1. 静的ルート（完全一致）。`path` → `method` のネスト `FxHashMap` を `&str` の借用キーで
+//!    2 段照合し、リクエストごとの `String` 確保を避ける。
+//! 2. 静的ルートが miss した場合のみ、パラメータルートを**登録順**に線形走査し、最初の一致へ委譲する。
+//! 3. いずれにも一致しなければ [`Router::fallback`] / [`Router::fallback_with`] の共通ハンドラへ委譲する。
+//!    未登録なら 404 / 405 + `Allow`（「フェイルクローズ」節・[`FallbackPolicy`]）。
 //!
-//! `{name}` は「非空の 1 セグメント」にのみマッチする。末尾セグメントに限り
-//! `{*name}` ワイルドカード（イシュー #317）を配置でき、残りの target セグメント
-//! 全体（**1 個以上**、`/` を含む）を吸収して 1 つの値として束縛する（0 セグメントは
-//! 不一致。`Segment::Wildcard` / `route_param` の doc comment 参照）。中間セグメントへの
-//! `{*name}` 配置は登録時エラー（[`RoutePatternError::WildcardNotLast`]）でフェイル
-//! クローズする。`RequestHead::target` は `fandhe-backend-http` の
-//! パーサが SP・制御文字を含まないことを既に検証済みだが、正規化やデコードの差異は
-//! アクセス制御バイパスの典型的な経路（OWASP A01、`.claude/rules/security.md`）に
-//! なり得るため、本クレートは % デコード・末尾スラッシュ正規化を一切行わない
-//! （「パーサが渡したバイト列をそのまま文字列として比較する」という既存方針を
-//! パラメータルートにも踏襲する）。加えてパス走査・過剰キャプチャ対策として、
-//! `{name}` は値が `.` / `..` と一致するセグメント、および `?` / `#` を含む
-//! セグメントには一致しない（不一致 = フェイルクローズで 404 側に倒す）。`{*name}`
-//! ワイルドカードは吸収する**全セグメント**に同じ対策を個別適用するため、
-//! `/static/../etc/passwd` のようなリクエストは 404 になる（% デコードは行わない
-//! ため `%2e%2e` はリテラルとして通過する。デコード後の再検証は利用側の責務）。
-//!
-//! パス照合は [`fandhe_backend_http::request::RequestHead::path`]（`target` 中の最初の
-//! `?` より前）に対して行い、クエリ文字列は [`fandhe_backend_http::request::RequestHead::query`]
-//! でハンドラが参照する（イシュー #258、`/search?q=...` のようなクエリ付きリクエストが
-//! 静的・パラメータ両方のルートに一致できるようにするための対応）。静的ルート照合・
-//! パラメータルート照合・405 の `Allow` 集約の 3 経路はすべて同一の `path()` を参照し、
-//! 経路間でパース結果が食い違わないようにする。`match_segments` の `?` / `#` 拒否は
-//! `path()` 分離後は通常到達しないが、多層防御として維持する。`Router::route` で
-//! 登録する `path` 自体に `?` を含めた場合、リクエスト側は常に `path()` で分離される
-//! ため当該ルートは到達不能になる（[`Router::route`] の doc comment 参照）。
+//! - `{name}`: 非空の 1 セグメントにのみ一致する。
+//! - `{*name}`: 末尾セグメントに限り置け、残りの全セグメント（**1 個以上**、`/` を含む）を
+//!   1 つの値として束縛する。中間への配置は登録時エラー（[`RoutePatternError::WildcardNotLast`]）。
+//! - % デコード・末尾スラッシュ正規化は行わない。正規化の差異はアクセス制御バイパスの典型経路
+//!   （OWASP A01）のため、パーサが渡したバイト列をそのまま比較する。`%2e%2e` はリテラルとして
+//!   通過するので、デコード後の再検証は利用側の責務。
+//! - パス走査対策として `.` / `..` のセグメントと `?` / `#` を含むセグメントには一致しない
+//!   （404 側に倒す）。`{*name}` は吸収する全セグメントに同じ検査を適用する。
+//! - 照合は [`fandhe_backend_http::request::RequestHead::path`]（最初の `?` より前）で行い、
+//!   クエリは [`fandhe_backend_http::request::RequestHead::query`] で参照する。静的・パラメータ照合と
+//!   405 の `Allow` 集約は同一の `path()` を使うので、経路間で結果が食い違わない。
+//!   `?` / `#` の拒否は `path()` 分離後は通常到達しない多層防御。`?` を含む path で `route`
+//!   登録したルートは到達不能（[`Router::route`] の doc 参照）。
 //!
 //! # フェイルクローズ
 //!
-//! 登録されたルート（静的・パラメータいずれも）に method + target が一致しない
-//! 場合は 404、target（またはパターン形状）は一致するが method が一致しない場合は
-//! 405 を返す。デフォルト許可の経路は存在しない。[`Router::fallback`] /
-//! [`Router::fallback_with`] を登録しない限りこの挙動は完全に維持され、fallback
-//! 登録済みでも既定ポリシー（[`FallbackPolicy::NotFoundOnly`]）は 405 を fallback へ
-//! 流さない安全側（情報量の少ない `Allow` 開示を維持する側）に倒す。
+//! 一致するルートが無ければ 404、target（またはパターン形状）は一致するが method が一致しなければ
+//! 405 を返す。デフォルト許可の経路は無い。fallback 未登録ならこの挙動は不変で、登録済みでも
+//! 既定ポリシー（[`FallbackPolicy::NotFoundOnly`]）は 405 を fallback へ流さず `Allow` の開示量を増やさない。
 //!
-//! # ルータ合成（イシュー #722）
+//! # ルータ合成
 //!
-//! 独立に組み立てた複数の [`Router`] は [`Router::merge`] で 1 つに合成できる
-//! （クレートをまたいでそれぞれ `Router` を公開し、呼び出し側がまとめて 1 つの
-//! `Server::handler` に登録する構成を想定。個々の `Router` 同士は互いを知らずに
-//! 組み立てられる）。
-//!
-//! 重複するルート登録は **エラー（フェイルクローズ）** で検出する。`route`/
-//! `route_param` 単体の「同一 `Router` 内での再登録」の既存意味論（`route`
-//! （静的ルート）は後勝ち、`route_param`（パラメータルート）は登録順の先勝ち）は
-//! 変えないが、`merge` は「別々に作られたルータの合成」であるため、黙って
-//! 一方を上書きすると意図しないハンドラの差し替え（OWASP A01、
-//! `.claude/rules/security.md`）につながる。衝突として検出するのは次の 4 種で、
-//! いずれも self（`merge` を呼ぶ側）と other（引数側）の間でのみ判定する:
-//!
-//! - 静的ルート: `(method, path)` の完全一致（method の大文字小文字は区別する）
-//! - パラメータルート: method が一致し、セグメント形状が「等価」（`Literal` は
-//!   文字列一致、`Param` 同士・`Wildcard` 同士は名前を問わず種別一致、セグメント数も
-//!   一致。`/a/{id}` と `/a/{name}` は衝突、`/a/{x}` と `/a/{*rest}` は種別が
-//!   異なるため衝突ではない）
-//! - [`Router::fallback`][] / [`Router::fallback_with`][]: 両方に登録されていれば衝突
-//! - [`Router::options_fallback`][]: 両方に登録されていれば衝突
-//!
-//! 衝突しない部分的な重なり（`/a/{x}` と `/a/{*rest}`、静的 `/a/b` とパラメータ
-//! `/a/{x}` 等）は既存の優先順位（静的 → パラメータ、パラメータは登録順）が
-//! そのまま適用される。合成後のパラメータルートの登録順は **self が先、other が後**
-//! （`Vec::extend`）。
-//!
-//! fallback は接頭辞に限定されず**合成後のルータ全体**に適用される。サブルータに
-//! 付けた fallback（例: `/ai/*` 専用の 404）は、合成後は他のサブルータの未マッチにも
-//! 効く。接頭辞単位の fallback や `nest` はスコープ外で、fallback は合成後の
-//! 最上位ルータで登録することを推奨する（[`Router::merge`] の doc comment 参照）。
+//! 独立に組んだ複数の [`Router`] を [`Router::merge`] で 1 つに合成できる。重複登録は黙って上書きせず
+//! エラーで検出する（意図しないハンドラの差し替えを防ぐ、OWASP A01。衝突の種別は [`Router::merge`] の doc）。
+//! fallback は接頭辞に限定されず合成後のルータ全体に適用されるため、最上位ルータで登録する。
 
 use std::error::Error;
 use std::fmt;
@@ -289,16 +230,13 @@ impl Error for RouterMergeError {}
 /// ```
 #[derive(Default)]
 pub struct Router {
-    // 静的ルートテーブル（イシュー #583）。外側キー = path（target）、内側キー =
-    // method のネスト map とし、`dispatch` は `self.routes.get(head.path())
-    // .and_then(|m| m.get(head.method()))` の 2 段 `&str` 借用照合で
-    // ハンドラへ到達する（`Box<str>: Borrow<str>` により `String` の新規確保が
-    // 発生しない）。method は登録時の大文字小文字をそのまま保持する（RFC 9110 上
-    // メソッド token は大文字小文字を区別するため、独自の正規化を持ち込まない）。
-    // 外側を path、内側を method にしたのは、405 判定時の `Allow` 集約が
-    // `self.routes.get(head.path())` の 1 回参照だけで「そのパスの登録済み全
-    // method」を得られ、旧実装の全キー線形走査を避けられるため（`dispatch`
-    // 手順 3 参照）。
+    // 静的ルートテーブル。外側キー = path（target）、内側キー = method のネスト map とし、
+    // `dispatch` は `self.routes.get(head.path()).and_then(|m| m.get(head.method()))` の
+    // 2 段 `&str` 借用照合でハンドラへ到達する（`Box<str>: Borrow<str>` で `String` を確保しない）。
+    // method は登録時の大文字小文字を保持する（RFC 9110 上 method token は大小を区別するため、
+    // 独自の正規化を持ち込まない）。外側を path にしたのは、405 判定時の `Allow` 集約が
+    // `self.routes.get(head.path())` の 1 回参照で「そのパスの登録済み全 method」を得られ、
+    // 全キーの線形走査を要さないため（`dispatch` 手順 3 参照）。
     //
     // ハッシャは既定の SipHash 1-3 ではなく `rustc-hash`（FxHash）を使う。
     // FxHash は衝突攻撃耐性を持たないが、本 map のキー（method・path）は
@@ -457,26 +395,17 @@ impl Router {
         self
     }
 
-    /// `method` + `pattern`（`{name}` セグメント・末尾 `{*name}` ワイルドカードを
-    /// 含む）に一致するリクエストを `handler` へ委譲するよう登録する（TASK-176、
-    /// #176。ワイルドカードはイシュー #317）。
+    /// `method` + `pattern`（`{name}` セグメント・末尾 `{*name}` ワイルドカードを含む）に
+    /// 一致するリクエストを `handler` へ委譲するよう登録する。
     ///
-    /// `pattern` は先頭 `/` で始まり、`/` 区切りの各セグメントが「リテラル」・
-    /// 「`{name}` 全体一致」・「パターンの最終セグメントに限り `{*name}`」の
-    /// いずれかである必要がある（`a{b}` のような混在セグメントは不可）。
-    /// `{*name}` は残りの target セグメント全体（**1 個以上**、`/` を含む）を
-    /// 1 つの値として吸収する（0 セグメントは不一致。モジュール doc
-    /// 「マッチング方針」節参照）。少なくとも 1 つの `{name}` / `{*name}`
-    /// セグメントを含まないパターンは [`RoutePatternError::NoParamSegment`] を
-    /// 返す（完全一致ルートは [`Router::route`] を使う責務分界を明確にするため）。
-    /// `{*name}` を最終セグメント以外に配置すると
-    /// [`RoutePatternError::WildcardNotLast`] を返す。パターン不正は登録時に
-    /// `Err` として検出する（`.claude/rules/coding-rust.md` の「panic はライブラリ
-    /// 境界を越えさせない」に従い、`Result` で伝播しビルダーチェーンは `?` で
-    /// 継続できる）。
+    /// - 前提: `pattern` は先頭 `/` で始まり、各セグメントが「リテラル」・「`{name}` 全体一致」・
+    ///   最終セグメントに限り `{*name}` のいずれか（`a{b}` のような混在セグメントは不可）。
+    /// - エラー: `{name}` / `{*name}` を 1 つも含まなければ [`RoutePatternError::NoParamSegment`]
+    ///   （完全一致は [`Router::route`] を使う）。`{*name}` が最終以外なら
+    ///   [`RoutePatternError::WildcardNotLast`]。panic はライブラリ境界を越えさせず `Result` で
+    ///   伝播するので、ビルダーチェーンは `?` で継続できる。
     ///
-    /// マッチング優先順位・入力検証（パス走査対策等）の詳細はモジュール doc
-    /// 「マッチング方針」節を参照。
+    /// 優先順位・入力検証（パス走査対策等）はモジュール doc「マッチング方針」節を参照。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -500,7 +429,7 @@ impl Router {
     /// ```
     ///
     /// 末尾ワイルドカード（`{*path}`）で `/` を含む複数セグメントを 1 つの値として
-    /// 束縛する例（静的ファイル配信プラグイン等が前提とする形状、イシュー #317）:
+    /// 束縛する例:
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -594,26 +523,21 @@ impl Router {
         Ok(self)
     }
 
-    /// OPTIONS プリフライトの opt-in フォールバックを登録する（イシュー #304）。
+    /// OPTIONS プリフライトの opt-in フォールバックを登録する。
     ///
-    /// `dispatch` が OPTIONS リクエストを静的・パラメータいずれのルートにも
-    /// 解決できず（かつ対象パスに 1 件以上のルートが登録されている）場合、
-    /// 従来の 405 + `Allow` 応答の代わりに `handler` へ委譲する。`handler` には
-    /// 対象パスの登録済み method 一覧（[`fandhe_backend_http::response::AllowedMethods`]、
-    /// tchar 検証済み）が渡され、CORS プラグイン（後続イシュー）等が
-    /// `Access-Control-Allow-Methods` を含む応答を組み立てる委譲先として使える。
+    /// `dispatch` が OPTIONS を静的・パラメータいずれのルートにも解決できず、かつ対象パスに
+    /// 1 件以上のルートが登録されている場合、405 + `Allow` の代わりに `handler` へ委譲する。
+    /// `handler` には対象パスの登録済み method 一覧（[`fandhe_backend_http::response::AllowedMethods`]、
+    /// tchar 検証済み）が渡され、CORS プラグイン等が `Access-Control-Allow-Methods` 付きの応答を
+    /// 組み立てる委譲先になる。
     ///
-    /// 明示的に `route("OPTIONS", ...)` / `route_param("OPTIONS", ...)` で
-    /// 登録されたルートは常にこのフォールバックより優先される（利用者が
-    /// 意図的に定義した OPTIONS ハンドラを横取りしない、`.claude/rules/security.md`
-    /// A05 設定ミス対策）。対象パスが未登録（登録メソッド集約が空）の場合は
-    /// フォールバックを呼ばず 404 を返す（フェイルクローズ、パス列挙攻撃表面を
-    /// 拡大しない。既存の 405 + `Allow` で開示済みの情報以上を新規開示しない）。
-    /// `OPTIONS *`（asterisk-form）はスコープ外で、常に 404 のまま（`request_target_segments`
-    /// が `None` を返しパラメータルート・405 集約のいずれにも到達しないため）。
-    ///
-    /// 未登録（デフォルト）なら `dispatch` の追加コストは `Option` 参照 1 回のみで、
-    /// 既定動作（405 + `Allow`）を完全に維持する（後方互換、pay-for-what-you-use）。
+    /// - 明示登録した `route("OPTIONS", ..)` / `route_param("OPTIONS", ..)` は常にこのフォールバック
+    ///   より優先する（利用者が意図した OPTIONS ハンドラを横取りしない、OWASP A05）。
+    /// - 対象パスが未登録なら呼ばず 404（フェイルクローズ。既存の 405 + `Allow` 以上にパス列挙の
+    ///   攻撃表面を広げない）。
+    /// - `OPTIONS *`（asterisk-form）は対象外で常に 404（`request_target_segments` が `None` を返し、
+    ///   パラメータルート・405 集約のいずれにも到達しない）。
+    /// - 未登録なら `dispatch` の追加コストは `Option` 参照 1 回のみで、既定動作を維持する。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -745,44 +669,27 @@ impl Router {
         self
     }
 
-    /// `self` と `other` を 1 つの [`Router`] に合成する（イシュー #722）。
+    /// `self` と `other` を 1 つの [`Router`] に合成する（モジュール doc「ルータ合成」節）。
     ///
-    /// クレートをまたいで独立に組み立てた複数の `Router` をまとめる用途を想定する
-    /// （モジュール doc「ルータ合成」節）。`other` の所有権を受け取ってムーブする
-    /// （ハンドラは `Box<dyn Fn>` で `Clone` できないため）。`route_param` と同じく
-    /// `Result` を返すビルダー形式で、`Router::new().route(..).merge(a)?.merge(b)?`
-    /// のように `?` で連鎖できる。
+    /// `other` はムーブする（ハンドラは `Clone` できない）。`.merge(a)?.merge(b)?` と連鎖できる。
     ///
     /// # 衝突判定（フェイルクローズ）
     ///
-    /// 変更を加える前に全件の衝突を検査し、最初に見つかった衝突を `Err` で返す
-    /// （`Err` の場合 `self` と `other` はいずれも破棄される）。衝突として検出する
-    /// のは次の 4 種のみで、いずれも self と other の間でのみ判定する（同一
-    /// `Router` 内の既存の後勝ち・先勝ち意味論は変えない）:
+    /// 変更前に全件を検査し、最初の衝突を `Err` で返す。検出するのは self と other の間の次の
+    /// 4 種のみで、同一 `Router` 内の既存意味論（`route` は後勝ち、`route_param` は先勝ち）は変えない:
     ///
     /// - 静的ルートの `(method, path)` 完全一致 → [`RouterMergeError::DuplicateRoute`]
-    /// - パラメータルートの method 一致 + セグメント形状等価
-    ///   （`/a/{id}` と `/a/{name}` のように名前だけが違うものも衝突とみなす。
-    ///   `/a/{x}` と `/a/{*rest}` のように種別が異なるものは衝突ではない）
-    ///   → [`RouterMergeError::DuplicateParamRoute`]
-    /// - 両方に `fallback` が登録済み → [`RouterMergeError::ConflictingFallback`]
-    /// - 両方に `options_fallback` が登録済み → [`RouterMergeError::ConflictingOptionsFallback`]
+    /// - パラメータルートの method 一致 + セグメント形状等価（`/a/{id}` と `/a/{name}` は衝突、
+    ///   `/a/{x}` と `/a/{*rest}` は種別が違うので衝突しない）→ [`RouterMergeError::DuplicateParamRoute`]
+    /// - 両方に `fallback` → [`RouterMergeError::ConflictingFallback`]
+    /// - 両方に `options_fallback` → [`RouterMergeError::ConflictingOptionsFallback`]
     ///
-    /// 衝突としない部分的な重なり（`/a/{x}` と `/a/{*rest}`、静的 `/a/b` と
-    /// パラメータ `/a/{x}` 等）・method が異なる同一パスは、既存の優先順位
-    /// （静的 → パラメータ、登録順）でそのまま解決される。
+    /// # 引き継ぎ
     ///
-    /// # 引き継ぎの意味論
-    ///
-    /// - 静的ルートは path ごとに method の集合を合併し、405 の `Allow` にも
-    ///   両方の method が集約される。
-    /// - パラメータルートは **self のものが先、other のものが後**
-    ///   （`Vec::extend`、登録順で線形走査する既存意味論への影響を明示する）。
-    /// - `fallback` / `options_fallback` は片方にのみ登録されていればそれを
-    ///   引き継ぐ（`FallbackPolicy` もそのまま引き継ぐ）。どちらにもなければ
-    ///   `None` のまま（既定の 404 / 405 + `Allow` を維持）。
-    /// - `fallback` は接頭辞に限定されず、合成後のルータ全体に適用される
-    ///   （モジュール doc「ルータ合成」節参照）。
+    /// - 静的ルートは path ごとに method を合併し、405 の `Allow` にも両方を集約する。
+    /// - パラメータルートは **self が先、other が後**。衝突しない重なりは既存の優先順位で解決する。
+    /// - 片方だけの `fallback` / `options_fallback` は `FallbackPolicy` ごと引き継ぐ。
+    ///   fallback は合成後のルータ全体に適用される。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -911,31 +818,21 @@ impl Router {
         Ok(self)
     }
 
-    /// `head` の method + `target` に一致するハンドラへ委譲し、[`HandlerFuture`] を
-    /// 返す（イシュー #315。旧契約は同期関数で `Response` を直接返していたが、
-    /// ルーティング解決（優先順位判定・404/405/`Allow` 集約・OPTIONS フォールバック・
-    /// 未マッチ共通フォールバック判定、イシュー #316）はすべて同期のまま行い、
-    /// ハンドラ本体の実行のみを呼び出し元に委ねる future として返す。`dispatch`
-    /// 自体を `async fn` にする必要はない（[`HandlerFuture`] の doc・
-    /// `docs/design/async-handler.md` 6 節）。[`Router::fallback`] /
-    /// [`Router::fallback_with`] の登録 API 自体は同期関数（`Response` を直接
-    /// 返す）のまま公開するが、[`Router::route`] と同一の同期→非同期アダプタで
-    /// `Box::pin(std::future::ready(..))` に包んでから内部に保持するため、
-    /// `dispatch` からの委譲時は追加のラップなしで返せる。
+    /// `head` の method + `target` に一致するハンドラへ委譲し、[`HandlerFuture`] を返す。
     ///
-    /// - `target` に一致するルートが 1 件もない場合は 404（Not Found）。
-    /// - `target` は一致するが `method` が一致しない場合は 405（Method Not Allowed）。
-    ///   RFC 9110 §15.5.6 / §10.2.1 に従い、`target` に登録済みの全 method を
-    ///   ソート済み・重複排除済みで `Allow` ヘッダに付与する（TASK-177 / #177。
-    ///   `fandhe_backend_http::response::AllowedMethods` の構築時 tchar 検証により CRLF
-    ///   インジェクションは型レベルで排除される。登録 method に不正 token が
-    ///   含まれる場合は `AllowedMethods::from_methods` が `None` を返すため、
-    ///   その分だけ除外する。パーサ（`fandhe-backend-http`）は tchar のみの method しか
-    ///   生成しないため、実運用でこの除外が発生する経路はない。全滅時は
-    ///   `Allow` なしの 405 にフォールバックする、フェイルクローズ。この場合も
-    ///   [`FallbackPolicy::IncludeMethodNotAllowed`] が登録済みなら `Allow` の
-    ///   有無によらず委譲する）。
-    /// - 完全一致するルートがあればそのハンドラの戻り値をそのまま返す。
+    /// ルーティング解決（優先順位判定・404/405/`Allow` 集約・OPTIONS フォールバック・未マッチ
+    /// 共通フォールバック）はすべて同期で行い、ハンドラ本体の実行だけを future として呼び出し元に
+    /// 委ねる（`dispatch` を `async fn` にする必要はない。[`HandlerFuture`] の doc・
+    /// `docs/design/async-handler.md`）。
+    ///
+    /// - `target` に一致するルートが無ければ 404。
+    /// - `target` は一致するが `method` が一致しなければ 405。RFC 9110 §15.5.6 / §10.2.1 に従い、
+    ///   登録済みの全 method をソート・重複排除して `Allow` に付与する。
+    ///   `AllowedMethods::from_methods` の tchar 検証で CRLF インジェクションは型レベルで排除され、
+    ///   不正 token の method はその分だけ除外する。全滅時は `Allow` なしの 405（フェイルクローズ）。
+    ///   パーサは tchar のみの method しか生成しないため、実運用でこの除外は起きない。
+    ///   [`FallbackPolicy::IncludeMethodNotAllowed`] 登録済みなら `Allow` の有無によらず委譲する。
+    /// - 一致するルートがあればそのハンドラの戻り値をそのまま返す。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -969,11 +866,10 @@ impl Router {
     /// assert!(text.contains("Allow: GET, POST\r\n"));
     /// ```
     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
-        // 1. 静的ルート（完全一致）を最優先で照合する（イシュー #583）。
-        //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合する
-        //    ため、`head.method()`/`head.path()` の `String` 化・clone は発生しない。
-        //    照合意味論（method + target 完全一致）はネスト化前と変わらない
-        //    （後方互換、モジュール doc「マッチング方針」節）。
+        // 1. 静的ルート（完全一致）を最優先で照合する。
+        //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
+        //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
+        //    （照合意味論は method + target の完全一致。モジュール doc「マッチング方針」節）。
         if let Some(handler) = self
             .routes
             .get(head.path())
@@ -1004,12 +900,9 @@ impl Router {
             }
         }
 
-        // 静的ルート（target 一致）とパラメータルート（形状一致）の両方から
-        // 405 応答の `Allow` 候補 method を集約する（TASK-176、#176。TASK-177、#177
-        // の Allow ヘッダ方針をパラメータルートにも適用する）。ネスト map
-        // 化（イシュー #583）により `self.routes.get(head.path())` の 1 回参照で
-        // 対象パスの登録済み全 method が得られ、旧実装の全キー線形走査
-        // （`O(登録静的ルート総数)`）を `O(対象パスの登録 method 数)` へ縮小する。
+        // 静的ルート（target 一致）とパラメータルート（形状一致）の両方から 405 応答の `Allow`
+        // 候補 method を集約する。ネスト map により `self.routes.get(head.path())` の 1 回参照で
+        // 対象パスの登録済み全 method が得られ、コストは `O(対象パスの登録 method 数)`。
         let registered_methods: Vec<String> = self
             .routes
             .get(head.path())
@@ -1019,12 +912,10 @@ impl Router {
             .collect();
 
         if registered_methods.is_empty() {
-            // 対象パスが 1 件も登録されていない。OPTIONS プリフライト用
-            // `options_fallback`（イシュー #304）はここでは発火させず 404 のまま
-            // （フェイルクローズ・パス列挙攻撃表面の非拡大。`options_fallback`
-            // doc comment 参照）。未マッチ共通フォールバック（`Router::fallback`、
-            // イシュー #316）は登録済みならポリシーによらず常に委譲する
-            // （404 側は両ポリシー共通で fallback 対象）。
+            // 対象パスが 1 件も登録されていない。OPTIONS プリフライト用 `options_fallback` は
+            // ここでは発火させず 404 のまま（フェイルクローズ・パス列挙攻撃表面の非拡大。
+            // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
+            // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
             return match &self.fallback {
                 Some((_, handler)) => handler(head, body),
                 None => Box::pin(std::future::ready(Response::empty(404))),
@@ -1036,9 +927,8 @@ impl Router {
             // フォールバック。`Allow` は省略するが 405 自体は変わらない。
             // `IncludeMethodNotAllowed` は「405 も handler へ委譲する」契約のため、
             // `Allow` 省略時もこの分岐だけ委譲判定を素通りしない
-            // （イシュー #316 レビュー指摘。パーサは tchar のみの method しか
-            // 生成しないため実運用では到達しないが、`route()` は method 文字列を
-            // 検証せず登録するため利用者の自己登録次第で理論上到達しうる）。
+            // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
+            // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
             return match &self.fallback {
                 Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) => handler(head, body),
                 _ => Box::pin(std::future::ready(Response::empty(405))),
@@ -1502,8 +1392,8 @@ mod tests {
 
     #[tokio::test]
     async fn fallback_include_method_not_allowed_intercepts_even_when_allow_build_fails() {
-        // レビュー指摘（イシュー #316）: 対象パスに登録済みの method が全て不正
-        // token（tchar 外）で `build_allow` が `None` を返す場合でも、
+        // 対象パスに登録済みの method が全て不正 token（tchar 外）で `build_allow` が
+        // `None` を返す場合でも、
         // `IncludeMethodNotAllowed` の「405 も委譲する」契約は破られない。
         // `route()` は method 文字列をトークン検証せず登録するため、利用者が
         // 空白を含む不正な method 文字列で自己登録した場合に限り到達する分岐
@@ -1524,12 +1414,9 @@ mod tests {
         // 上記と対をなす対照実験: 既定ポリシー（NotFoundOnly）では `Allow`
         // 構築失敗時も従来どおり `Allow` なしの 405 を返す（安全側デフォルト維持）。
         //
-        // レビュー指摘（PR #337、Cursor Bugbot）: 旧版は fallback を一切登録して
-        // おらず、「NotFoundOnly では 405 が fallback へ委譲されない」契約を検証
-        // していなかった（fallback 未登録でも 405 は素通りするため、委譲する
-        // リグレッションが混入しても検知できない）。`NotFoundOnly` の fallback を
-        // 明示登録し、その handler が呼ばれていないこと（body が handler 由来で
-        // ないこと）まで確認することで対照実験として機能させる。
+        // 「NotFoundOnly では 405 が fallback へ委譲されない」契約を検証するため、fallback を
+        // 明示登録し、その handler が呼ばれていないこと（body が handler 由来でないこと）まで
+        // 確認する（fallback 未登録でも 405 は素通りするため、委譲するリグレッションを検知できない）。
         let router = Router::new()
             .route("BAD METHOD", "/x", |_h, _b| Response::empty(200))
             .fallback_with(FallbackPolicy::NotFoundOnly, |_h, _b| {
