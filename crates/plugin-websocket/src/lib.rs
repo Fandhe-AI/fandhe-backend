@@ -4,8 +4,8 @@
 //!
 //! コアの `UpgradeHandler` 拡張点は「委譲判定のみ」を担い、アップグレード処理はプラグイン側に閉じる契約
 //! （`docs/spec/04-requirements.md` REQ-4）。コアは `websocket` feature 有効時だけ本クレートへ依存するため、
-//! 本クレートはコアに依存しない（循環回避。`docs/design/plugin-boundary.md` 6.1 節）。アダプタはコア側
-//! （`crates/core/src/plugin.rs` の `try_handle_upgrade`）にあり、本クレートは [`matches()`] /
+//! 本クレートはコアに依存しない（循環回避。`docs/design/plugin-boundary.md` 6.1 節）。アダプタ（`UpgradeHandler` を実装する型）はコア側の
+//! `crates/core/src/server.rs` にあり、配線は `crates/core/src/plugin.rs` の `try_handle_upgrade` が担う。本クレートは [`matches()`] /
 //! [`handle_upgrade`] の純関数と [`WebSocketConfig`] のみを公開する。
 //!
 //! # 処理フロー
@@ -17,7 +17,9 @@
 //!    （既定 60 秒）続くと正常な Close で切断し（DoS 対策）、`on_open` 済みなら `on_close` が必ず 1 回呼ばれる
 //! 4. コアのキャンセル `Future`（`handle_upgrade` 第 5 引数）の発火も close code 1001 の正常な Close で切断する
 //!
-//! 依存は `fandhe-backend-http`・`tokio`・`tokio-tungstenite`・`futures-util` に限定する（依存方向: server → routes → http::*）。
+//! 依存は `fandhe-backend-http`・`tokio`（`io-util`/`time`/`sync`）・`tokio-tungstenite`（`handshake` feature のみ。TLS 系は無効）・
+//! `futures-util` に限定する。コアは `websocket` feature 無効時にこのクレートを依存グラフから外す。
+//! 依存方向は workspace 全体で server → routes → http::* であり、本クレートは http のみに依存してコア・routes へ逆依存しない。
 
 mod config;
 mod error;
