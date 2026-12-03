@@ -8,7 +8,7 @@
 # 検証する。受け入れ基準 3（意図的な外部負荷注入での汚染窓検出）は、実
 # `/proc/stat` を使う短時間の busy ループ注入ケース（本ファイル末尾）で満たす。
 # `interleave_run_pairs` の実行順序オーケストレーション（ペアごとの A→B / B→A
-# 交互化、イシュー #613 P1 レビュー指摘対応）は `interleave_run_session` を
+# 交互化）は `interleave_run_session` を
 # 呼び出し順序記録スタブへ差し替えて検証する（実サーバ・oha 非依存）。
 #
 # 呼び出し元: 人間 / CI が `bash scripts/tests/run-bench-cpu-probe-tests.sh` として
@@ -321,7 +321,7 @@ echo "  --- interleave_run_pairs: ペアごとの実行順序交互化（イシ�
 ORDER_LOG_FILE="$(mktemp)"
 # NOTE: 単純に `trap ... EXIT` を再設置すると、上で設置済みの
 # `cleanup_busy; rm -rf "${TMP_TEST_DIR}"`（受け入れ基準 3 の busy ループ回収・
-# 一時ディレクトリ削除）を上書きして失わせてしまう（PR #620 レビュー指摘対応）。
+# 一時ディレクトリ削除）を上書きして失わせてしまう。
 # 既存のクリーンアップ処理を含めてチェーンし、本セクション終了時に
 # 元の trap へ戻す（下記 `trap - EXIT` は使わない）。
 trap 'rm -f "${ORDER_LOG_FILE}"; cleanup_busy; rm -rf "${TMP_TEST_DIR}"' EXIT
@@ -343,7 +343,7 @@ rm -rf "${PAIRS_OUT_DIR}"
 rm -f "${ORDER_LOG_FILE}"
 # 本セクション専用のクリーンアップ（`${ORDER_LOG_FILE}` 削除）を含んだ trap から、
 # 受け入れ基準 3 が設置した本来の trap（busy ループ回収・`TMP_TEST_DIR` 削除）へ
-# 戻す。`trap - EXIT`（EXIT trap の全解除）は使わない（PR #620 レビュー指摘対応）。
+# 戻す。`trap - EXIT`（EXIT trap の全解除）は使わない。
 trap 'cleanup_busy; rm -rf "${TMP_TEST_DIR}"' EXIT
 
 echo ""

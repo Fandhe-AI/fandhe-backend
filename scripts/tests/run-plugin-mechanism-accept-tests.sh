@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# scripts/accept/lib/plugin-mechanism-conclusion-verdict.awk のオフライン・セルフテスト
-# （TASK-260 / #260 Bugbot 指摘対応）。
+# scripts/accept/lib/plugin-mechanism-conclusion-verdict.awk のオフライン・セルフテスト。
 #
 # `scripts/accept/plugin-mechanism-accept.sh` 基準 5 は本 awk ロジックで
 # `benches/reports/task-2.4-plugin-accept.md` の「## 結論」セクション内の総合判定行を

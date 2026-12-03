@@ -54,7 +54,7 @@ assert_file_contains() {
 
 # lint 表の各行はコメントアウト（行頭 '#'）されていると Cargo.toml 上は無効になる。
 # assert_file_contains の単純な部分文字列検索はコメントアウトされた行にもマッチしてしまい、
-# 「コメントアウトで deny/forbid を無効化する」退行を見逃す（PR #117 レビュー指摘）。
+# 「コメントアウトで deny/forbid を無効化する」退行を見逃す。
 # 行頭に非空白文字（'#' を含まない）から始まる、有効な設定行のみを対象にする。
 assert_active_config_line() {
     local desc="$1"
@@ -117,7 +117,7 @@ assert_file_contains "ci-complete ジョブが存在する" "${CI_YML}" "ci-comp
 #
 # 単純なジョブ名の部分文字列検索（grep -qF "${job}" 全体）は、コメントや他ジョブの
 # ジョブ ID・ステップ名にジョブ名が偶然出現するだけで PASS してしまい、実際に
-# needs から削除された退行を検知できない（PR #117 レビュー指摘）。
+# needs から削除された退行を検知できない。
 # そのため ci-complete ジョブブロックを抽出し、その中の needs 配列の要素として
 # 厳密一致で確認する。
 CI_COMPLETE_BLOCK="$(awk '
@@ -131,8 +131,8 @@ if [ -z "${CI_COMPLETE_BLOCK}" ]; then
 else
     # grep/sed の '\s' は GNU 拡張で BSD 実装（macOS 標準）では空白文字として解釈されない
     # ため、POSIX 文字クラス '[[:space:]]' を使う。また「非マッチ時に pipefail で
-    # パイプライン全体が非 0 終了し set -e で即座に script が中断する」問題（PR #117
-    # レビュー指摘）を避けるため、grep 部分に '|| true' を付けて非マッチを正常系として扱い、
+    # パイプライン全体が非 0 終了し set -e で即座に script が中断する」問題を
+    # 避けるため、grep 部分に '|| true' を付けて非マッチを正常系として扱い、
     # 後続の空 NEEDS_LIST 判定に処理を委ねる。printf は sed 側の BSD 実装が末尾行を確実に
     # 処理できるよう明示的に改行を付与する。
     NEEDS_LINE="$(printf '%s\n' "${CI_COMPLETE_BLOCK}" | grep -E '^[[:space:]]*needs:' | head -1 || true)"
@@ -248,7 +248,7 @@ assert_contains "clippy 出力に uninit_vec が含まれる" "${clippy_out}" "u
 # `sed -i` はバックアップ拡張子の扱いが GNU sed と BSD sed（macOS）で異なり、
 # 拡張子省略の GNU 形式（`-i ''` 相当を暗黙に許す）は BSD sed ではスクリプト自体を
 # バックアップ拡張子として誤解釈しエラーになる。両方で動く「拡張子を明示して
-# バックアップを作り、直後に削除する」形式に統一する（PR #117 レビュー指摘）。
+# バックアップを作り、直後に削除する」形式に統一する。
 sed -i.bak \
     's/#\[allow(dead_code)\]/#[allow(dead_code, clippy::uninit_vec, clippy::undocumented_unsafe_blocks)]/' \
     "${TARGET_LIB}"
@@ -300,7 +300,7 @@ else
 fi
 
 # conditions.ref_name の静的確認だけでは「ルール内容は正しいが対象ブランチが誤っている
-# ruleset」を見逃す（PR #117 レビュー指摘）。GitHub がデフォルトブランチに実際に適用して
+# ruleset」を見逃す。GitHub がデフォルトブランチに実際に適用して
 # いるルール集合を返す `repos/{nwo}/rules/branches/{branch}` を呼び、`main-protection` の
 # ruleset_id がそこに含まれることまで確認する（docs/design/review-gate.md のブランチ
 # エンドポイント検証要件）。

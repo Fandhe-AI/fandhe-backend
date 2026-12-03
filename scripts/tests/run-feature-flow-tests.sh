@@ -222,7 +222,7 @@ assert_exit_code "--base 未指定は exit 2" 2 "${exit7}"
 rm -rf "${REPO7}"
 
 echo "===== ケース8: src 内の既存 #[test] 本体のみ編集（新規マーカー行なし）は pass ====="
-# Bugbot 指摘（scripts/feature-flow-check.sh#L126-L141）の回帰テスト:
+# 回帰テスト:
 # 追加行自体にテストマーカーが現れない編集（既存 #[test] 関数のアサーション変更）
 # でも、その差分の文脈に既存のテストマーカーが含まれていれば検知できることを確認する。
 REPO8="$(setup_repo)"
@@ -255,7 +255,7 @@ assert_exit_code "既存テスト本体のみの編集は exit 0" 0 "${exit8}"
 rm -rf "${REPO8}"
 
 echo "===== ケース9: --allow-no-tests に Cargo パッケージ名（ディレクトリ名と異なる）を指定しても許容される ====="
-# Bugbot 指摘（scripts/feature-flow-check.sh#L66-L75, #L95-L105）の回帰テスト:
+# 回帰テスト:
 # --allow-no-tests はディレクトリ名（pseudo-crate）だけでなく Cargo パッケージ名
 # （pseudo-crate-pkg、Cargo.toml の [package] name）でも免除できることを確認する。
 REPO9="$(setup_repo)"
@@ -274,10 +274,10 @@ assert_contains "除外理由を警告として出力する（パッケージ名
 rm -rf "${REPO9}"
 
 echo "===== ケース10: テストマーカーから遠く離れた無関係な src 編集は fail（コンテキスト窓の悪用縮小） ====="
-# Bugbot 指摘（scripts/feature-flow-check.sh#L159-164）の回帰テスト:
+# 回帰テスト:
 # ファイル内にテストマーカーが存在していても、実際の変更箇所がそこから
 # 十分離れていれば（-U16 の窓外）、テスト追加なしとして正しく検知できることを
-# 確認する（旧実装は -U1000000 でファイル全体を文脈に含めるため誤って pass した。
+# 確認する（ファイル全体を文脈に含めると誤って pass するため窓を絞っている。
 # -U16 は穴を縮小する近似ヒューリスティックであり、窓の境界付近は
 # --allow-no-tests + レビューでの運用が前提）。
 REPO10="$(setup_repo)"
@@ -319,7 +319,7 @@ assert_contains "エラーにクレート名 pseudo-crate を含む（ケース1
 rm -rf "${REPO10}"
 
 echo "===== ケース11: ネストした src パス（crates/<name>/src/**/*.rs）の変更もテスト追加を要求する ====="
-# Bugbot 指摘（scripts/feature-flow-check.sh#L148-L176）の回帰テスト:
+# 回帰テスト:
 # bash の case パターンマッチは `*` が `/` にもマッチする（パス名展開のグロブとは
 # 別物）ため、`crates/*/src/*.rs` は `crates/<name>/src/<sub>/<file>.rs` のような
 # ネストした src パスにも一致する。テストマーカーを伴わないネストした src 変更は

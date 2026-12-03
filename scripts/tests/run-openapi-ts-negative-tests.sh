@@ -182,7 +182,7 @@ echo "===== CI openapi-ts / unsafe-triage ジョブへのステップ組み込�
 
 #
 # コメントやステップ名（`name:`）に "openapi-ts-negative.sh" という文字列が出現する
-# だけでは配線済みとみなさない（Cursor Bugbot 指摘、PR #153 review 4724393762）。
+# だけでは配線済みとみなさない。
 # 実際に該当スクリプトを起動する `run:` 行（`run: bash scripts/openapi-ts-negative.sh`
 # 等）が存在することを要求する。単なる文字列出現ではなく「実行行」を検証することで、
 # `run:` 句からステップが削除されコメント・無関係なステップ名だけが残った回帰を検知する。

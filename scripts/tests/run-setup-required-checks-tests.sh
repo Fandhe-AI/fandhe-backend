@@ -234,8 +234,8 @@ assert_exit "n. 不明な引数" 2 "${RUN_EC}"
 
 # ==================================================
 # p. apply モード・ruleset 未存在・rules/branches 取得失敗 → exit 2
-#    （PR #695 レビュー指摘: 取得失敗を空リストへ読み替えて POST へ進んでは
-#    ならない。fail-closed。書き込み系呼び出しが行われていないことも確認する）
+#    （取得失敗を空リストへ読み替えて POST へ進んではならない。fail-closed。
+#    書き込み系呼び出しが行われていないことも確認する）
 # ==================================================
 : >"${STUB_LOG}"
 STUB_LIST_FILE="${VARIANT_LIST_J}" STUB_RULESET_FILE="${BASE_RULESET}" STUB_BRANCH_RULES_FAIL=1 run_target
@@ -248,8 +248,7 @@ fi
 
 # ==================================================
 # q. apply モード・ruleset 未存在・default branch 名が空文字 → exit 2
-#    （PR #695 レビュー指摘に付随する境界: 空の default-branch 名も「保護なし」と
-#    誤判定させない）
+#    （空の default-branch 名も「保護なし」と誤判定させない）
 # ==================================================
 : >"${STUB_LOG}"
 STUB_LIST_FILE="${VARIANT_LIST_J}" STUB_RULESET_FILE="${BASE_RULESET}" STUB_DEFAULT_BRANCH="" run_target
