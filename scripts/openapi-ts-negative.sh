@@ -1,43 +1,26 @@
 #!/usr/bin/env bash
 # openapi-typescript 連携パイプラインの陰性対照（negative control）検証
-# （TASK-6.2、#55、docs/spec/05-tasks.md、REQ-6）。
+# （REQ-6、docs/spec/05-tasks.md、docs/design/openapi-typescript-pipeline.md）。
 #
-# TASK-6.1（#54）で確立した `scripts/openapi-ts.sh` は「`tsc --noEmit` が
-# 成功すること」だけを検証する。しかし成功するだけでは、生成型が `any` 混入等で
-# 実質的な制約を失っていても見かけ上は通ってしまう可能性が残る
-# （PoC-8、docs/spec/03-poc/trpc-contract/README.md で有効性が実証された
-# 「陰性対照」の考え方）。本スクリプトは「意図的な型不一致が `tsc --noEmit` の
-# エラーとして確実に検出されること」を CI（.github/workflows/ci.yml の
-# openapi-ts ジョブ）・ローカルの双方で常設検証する。
+# `scripts/openapi-ts.sh` は `tsc --noEmit` の成功だけを見るため、生成型が `any` 混入等で制約を
+# 失っていても通りうる。意図的な型不一致が `tsc --noEmit` のエラーとして確実に検出されることを
+# CI（ci.yml の openapi-ts ジョブ）・ローカルで常設検証する（PoC-8 の陰性対照）。
 #
-# 判定は 2 段構成:
-#   - N1: TS 側陰性対照。`ts/src/negative/type-mismatch.ts`（4 類型: パスパラメータ
-#     型不一致・レスポンス型誤代入・存在しないエンドポイント呼び出し・リクエスト
-#     body 型不一致）を `tsc --noEmit -p tsconfig.negative.json`
-#     （`npm run typecheck:negative`）にかけ、非 0 終了 **かつ** 各類型の期待
-#     TS エラーコード（TS2322/TS2554）が出力に含まれることを確認する。
-#   - N2: スキーマ側陰性対照。`crates/plugin-openapi/openapi.json` の一時コピーへ
-#     `/users/{id}` の `id` を integer→string へ変更する node ワンライナーで
-#     型不一致を注入し、一時ディレクトリへ `schema.d.ts` を再生成した上で、
-#     既存（無改変）の `ts/src/usage.ts` の型検査が失敗することを確認する
-#     （openapi.json 境界からの伝搬確認。Rust 側 utoipa 属性の変更が型再生成のみで
-#     TypeScript 側に伝わることの縮小版であり、Rust 定義そのものの一時変更を伴う
-#     完全な伝搬確認は `scripts/accept/openapi-ts-accept.sh` 基準 C が受け持つ）。
+# - N1（TS 側）: `ts/src/negative/type-mismatch.ts` の 4 類型（パスパラメータ型不一致・
+#   レスポンス型誤代入・存在しないエンドポイント・リクエスト body 型不一致）を
+#   `npm run typecheck:negative` にかけ、非 0 終了かつ期待エラーコード（TS2322/TS2554）が出ること。
+# - N2（スキーマ側）: openapi.json の一時コピーで `/users/{id}` の `id` を integer→string に
+#   変えて schema.d.ts を再生成し、無改変の `ts/src/usage.ts` の型検査が失敗すること（縮小版。
+#   Rust 定義まで変える完全版は `scripts/accept/openapi-ts-accept.sh` 基準 C）。
 #
-# fail-closed 判定（.claude/rules/security.md A08）: 「非 0 終了」だけでは
-# tsconfig 不備・ファイル欠落等の環境破損による失敗を陰性対照 PASS と誤認しうる
-# ため、以下の 3 条件をすべて満たした場合のみ PASS とする。
+# fail-closed（.claude/rules/security.md A08）: 非 0 終了だけでは tsconfig 不備・ファイル欠落の
+# 環境破損を PASS と誤認しうるため、次の 3 条件をすべて満たす場合のみ PASS とする。
 #   1. 陽性対照（`npm run typecheck`）が同一実行内で成功する
-#   2. N1: `typecheck:negative` が非 0 終了し、4 類型すべての期待エラーコードが
-#      出力に含まれる
-#   3. N2: 一時 schema.d.ts 再生成後の `tsc --noEmit` が非 0 終了し、期待エラー
-#      コード（TS2322）が出力に含まれる
+#   2. N1 が非 0 終了し、4 類型すべての期待エラーコードが出力に含まれる
+#   3. N2 の `tsc --noEmit` が非 0 終了し、期待エラーコード（TS2322）が出力に含まれる
 #
-# 前提ツール: node（>=24）・npm。未導入の場合は自動ダウンロードせず、導入コマンドを
-# 案内して非 0 終了する（scripts/openapi-ts.sh と同型、scripts/README.md 既存規約）。
-#
-# 使い方:
-#   bash scripts/openapi-ts-negative.sh
+# 前提ツール: node（>=24）・npm。未導入なら自動ダウンロードせず導入コマンドを案内して非 0 終了する。
+# 使い方: bash scripts/openapi-ts-negative.sh
 set -euo pipefail
 
 usage() {

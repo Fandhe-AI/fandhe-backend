@@ -1,29 +1,23 @@
 #!/usr/bin/env bash
-# openapi-typescript 連携パイプライン検証（TASK-6.1、#54、docs/spec/05-tasks.md、REQ-6）。
+# openapi-typescript 連携パイプライン検証（REQ-6、docs/spec/05-tasks.md）。
 #
-# 「utoipa 属性 → openapi.json → openapi-typescript → TS 型 → openapi-fetch クライアント」
-# という一方向パイプラインを CI（.github/workflows/ci.yml の openapi-ts ジョブ）・ローカルの
-# 双方から同一コマンドで再現するための薄いラッパー。scripts/openapi-two-stage.sh（TASK-3.2、
-# #31）の後段に位置し、openapi.json 自体の鮮度は本スクリプトの前提として stage 1 で再検証する
-# （openapi-two-stage.sh の CI ジョブと重複するが、本スクリプト単体でも fail-closed に完結させる
-# ため意図的に重複させている）。詳細設計は docs/design/openapi-typescript-pipeline.md 参照。
+# 「utoipa 属性 → openapi.json → openapi-typescript → TS 型 → openapi-fetch クライアント」の
+# 一方向パイプラインを CI（ci.yml の openapi-ts ジョブ）・ローカルから同一コマンドで再現する薄い
+# ラッパー。scripts/openapi-two-stage.sh の後段で、openapi.json の鮮度も stage 1 で再検証する
+# （単体でも fail-closed に完結させるため意図的に重複）。設計は
+# docs/design/openapi-typescript-pipeline.md 参照。
 #
 # - stage 1: gen-openapi CLI を `--check` で実行し、コミット済み
-#   crates/plugin-openapi/openapi.json が ApiDoc の最新定義と一致するかを検証する
-#   （fail-closed。乖離時は非 0 終了、.claude/rules/security.md A08 対策）。
+#   crates/plugin-openapi/openapi.json が ApiDoc の最新定義と一致するか検証する
+#   （fail-closed。乖離時は非 0 終了、.claude/rules/security.md A08）。
 # - stage 2: `npm ci --ignore-scripts`（lifecycle script による任意コード実行を遮断、
-#   .claude/rules/security.md A06/A08）で ts/ の依存を再現し、openapi-typescript で
-#   一時ディレクトリへ schema.d.ts を再生成してコミット済みのものと diff する
-#   （`--check`、乖離時は差分を表示して非 0 終了）。`--update` 指定時は in-place 再生成する。
+#   .claude/rules/security.md A06/A08）で ts/ の依存を再現し、openapi-typescript で一時
+#   ディレクトリへ schema.d.ts を再生成してコミット済みのものと diff する（`--check`）。
+#   `--update` 指定時は in-place 再生成する。
 # - stage 3: `tsc --noEmit` で ts/src 配下（client.ts・usage.ts 等）の型検査を行う。
 #
-# 前提ツール: node（>=24）・npm。未導入の場合は自動ダウンロードせず、導入コマンドを
-# 案内して非 0 終了する（scripts/README.md の既存規約、前提ツールを自動ダウンロードしない）。
-#
-# 使い方:
-#   bash scripts/openapi-ts.sh            # stage 1〜3 を --check で検証する（CI 既定）
-#   bash scripts/openapi-ts.sh --update    # stage 1・stage 2 を再生成モードで実行してから
-#                                          # stage 3 を検証する（開発者向け）
+# 前提ツール: node（>=24）・npm。未導入なら自動ダウンロードせず導入コマンドを案内して非 0 終了する。
+# 使い方: bash scripts/openapi-ts.sh [--update]   # 既定は stage 1〜3 を --check で検証（CI 既定）
 set -euo pipefail
 
 usage() {

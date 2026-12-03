@@ -102,10 +102,9 @@ if [ ! -d "${WORKTREE}/.git" ] && [ ! -f "${WORKTREE}/.git" ]; then
     exit 0
 fi
 
-# テストランナーは `.github/workflows/ci.yml` の test ジョブ（TASK-11.4、#36）と同一の
-# cargo-nextest（.config/nextest.toml の profile: ci、テスト単位 60 秒 slow-timeout /
-# 120 秒強制終了）を使う。素の `cargo test` は stable ツールチェーンでテスト単位の
-# タイムアウトを持てず、1 件のハングが全体を覆い隠す（レビュー指摘、Issue #85）。
+# テストランナーは ci.yml の test ジョブと同一の cargo-nextest（.config/nextest.toml の
+# profile: ci、テスト単位 60 秒 slow-timeout / 120 秒強制終了）を使う。素の `cargo test` は
+# stable ツールチェーンでテスト単位のタイムアウトを持てず、1 件のハングが全体を覆い隠す。
 # 未導入はこのハーネス側の前提未充足であり worktree の欠陥ではないため PENDING とする。
 if ! command -v cargo-nextest >/dev/null 2>&1; then
     echo "[PENDING] タスク ${TASK_ID}: cargo-nextest が見つかりません（cargo install --locked cargo-nextest@0.9.137 で導入してください）"
@@ -132,9 +131,9 @@ TEST_RC_FILE="$(mktemp)"
 overall_fail=0
 pending_note=""
 
-# 失敗時（overall_fail=1）は GATE_LOG / TEST_LOG を残し、評価者が FAIL メッセージが
-# 指すログを事後に復元できるようにする（レビュー指摘、Issue #85）。TEST_RC_FILE は
-# 単なる内部の終了コード受け渡しでしかなく、失敗理由の復元には使わないため常に削除する。
+# 失敗時（overall_fail=1）は GATE_LOG / TEST_LOG を残し、評価者が FAIL メッセージの指すログを
+# 事後に復元できるようにする。TEST_RC_FILE は内部の終了コード受け渡しで失敗理由の復元に使わない
+# ため常に削除する。
 cleanup() {
     rm -f "${TEST_RC_FILE}"
     if [ "${overall_fail}" -eq 0 ]; then
@@ -198,14 +197,10 @@ fi
 # 与えられない場合は機械ゲートの PASS/FAIL 判定はそのまま有効とし、リグレッション欄を
 # PENDING として区別する（FAIL とは混同しない）。
 #
-# 失敗テスト名の抽出は cargo-nextest の実出力形式に合わせる（cargo test 標準出力の
+# 失敗テスト名の抽出は cargo-nextest の実出力形式に合わせる（cargo test の
 # `test <name> ... FAILED` とは異なり、nextest は `<状態> [<経過時間>] (<n>/<m>) <crate>
-# <test名>` の行頭に `FAIL` / `TIMEOUT` を出す）。旧実装は `^FAILED ` で grep しており、
-# nextest（TASK-11.4 で採用済み）・cargo test のどちらの出力にも一致せず、かつこのブロック
-# 自体が `overall_fail -eq 0`（＝失敗テスト集合が必ず空になる構造）でしかリグレッション突合が
-# 発生しない設計だったため、実質的にリグレッション検出が機能していなかった（レビュー指摘、
-# Issue #85）。上のブロックで即時 FAIL を baseline 未指定時のみに限定したことで、baseline
-# 指定時は実際に失敗テスト集合を突合できる。
+# <test名>` の行頭に `FAIL` / `TIMEOUT` を出す）。即時 FAIL は baseline 未指定時だけに限っており、
+# baseline 指定時はここで失敗テスト集合を突合できる。
 if [ "${overall_fail}" -eq 0 ]; then
     if [ -n "${BASELINE_TESTS}" ]; then
         if [ ! -f "${BASELINE_TESTS}" ]; then
@@ -221,8 +216,8 @@ if [ "${overall_fail}" -eq 0 ]; then
             # nextest が非 0 終了したにもかかわらず FAIL/TIMEOUT 行を 1 件も検出できない
             # 場合、ビルド失敗や `#[cfg(test)]` コードの破損など FAIL/TIMEOUT 行を出さない
             # 種類のエラーである可能性が高い。この場合 new_failed は空集合になり得るため、
-            # baseline 突合に判定を委ねず即座に FAIL とする（レビュー指摘、Issue #85。
-            # 完遂率判定を楽観方向に歪めないというプロトコルの方針に従う）。
+            # baseline 突合に判定を委ねず即座に FAIL とする（完遂率判定を楽観方向に歪めない
+            # プロトコルの方針）。
             if [ -n "${test_rc}" ] && [ "${test_rc}" -ne 0 ] && [ -z "${current_failed}" ]; then
                 echo "[FAIL] cargo nextest run --workspace --all-features --profile ci（終了コード ${test_rc}）だが FAIL/TIMEOUT 行を検出できませんでした。ビルド失敗等の非テスト起因のエラーの可能性があります。ログ: ${TEST_LOG}"
                 overall_fail=1

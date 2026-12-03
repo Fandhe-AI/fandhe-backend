@@ -2,29 +2,21 @@
 # scripts/docs-site-visual.sh
 #
 # 役割:
-#   docs サイト刷新（イシュー #384 系列、docs/design/docs-site-redesign.md）の
-#   実ブラウザ描画を headless chromium で撮影し、docs/acceptance/ 配下の受け入れ
-#   レポート（イシュー #399）が参照する視覚証跡一式（PNG + manifest.tsv）を
-#   生成する。fandhe-frontend の tools/docs-site/visual-regression.sh からの
-#   移植・改変（base_path・ビルドコマンド・撮影マトリクスを本リポ向けに変更）。
+#   docs サイトの実ブラウザ描画を headless chromium で撮影し、acceptance レポート
+#   （docs/acceptance/issue399-docs-site-visual.md）が参照する PNG + manifest.tsv を生成する。
 #
-# ビルド経路（PR #757 以降）:
-#   公開サイトと同じ入口 `tools/docs-site-gen/build-local.sh`（setup-github-pages
-#   スキルの生成器。fandhe-frontend の docs-site を FF_REV の commit で取得する）で
-#   ビルドする。初回は fandhe-frontend の匿名 fetch にネットワークが要る。
-#   移行前は `cargo run -p fandhe-backend-docs-site`（自前生成器）でビルドしていた。
-#   docs/acceptance/issue399-docs-site-visual.md の証跡は移行前の生成器の出力に
-#   対するもので、本スクリプトの現在の出力とはデザインが異なる。
+# ビルド経路:
+#   公開サイトと同じ入口 `tools/docs-site-gen/build-local.sh` でビルドする。生成器は
+#   fandhe-frontend の docs-site を FF_REV の commit で取得するため、初回は匿名 fetch の
+#   ネットワークが要る。acceptance の既存証跡は旧生成器の出力で、現在の出力とはデザインが異なる。
 #
 # 呼び出し元:
-#   人手（レビュー時の目視確認）または docs/acceptance/issue399-docs-site-visual.md
-#   の「再現手順」節から。CI では実行しない（chromium 常設を self-hosted runner に
-#   前提できないため、.claude/rules/ci.md の対象外）。
+#   人手（レビュー時の目視確認）か acceptance の「再現手順」節。CI では実行しない
+#   （chromium の常設を self-hosted runner に前提できないため）。
 #
 # fail-closed 方針:
-#   - ビルド直後に「刷新後サイト」であることをプリフライトで検証し、stale な
-#     出力（3 カラム化前・テーマ JS 前・検索索引前のツリー）から誤った証跡一式が
-#     生成されるのを防ぐ。
+#   - ビルド直後に「刷新後サイト」であることをプリフライトで検証し、stale な出力
+#     （3 カラム化前・テーマ JS 前・検索索引前のツリー）から誤った証跡を作らない。
 #   - 撮影失敗（chromium の無音失敗を含む）・枚数/容量バジェット超過は非 0 終了。
 set -euo pipefail
 
@@ -158,15 +150,11 @@ echo "==> dark variant generated ($after_count page(s))"
 
 # ── ステップ 2: サーバ起動（TOCTOU 対策付きポート探索） ────────────────
 # start_server_on_free_port: 候補ポートへ実サーバを起動し、ss の pid フィールドで
-# 「自分が bind した」ことを確認する。並列イシュー実行中のポート衝突に効く
-# （実装計画 §ステップ1）。
-# NOTE: この関数は呼び出し側で `port="$(start_server_on_free_port ...)"` の
-# ようにコマンド置換経由で呼ばれる。コマンド置換はサブシェルで実行されるため、
-# 関数内で SERVER_PIDS（親シェルの配列）へ追記しても親シェルには反映されず、
-# EXIT トラップの cleanup が起動したサーバを kill できない不具合があった
-# （イシュー #399 PR #413 Bugbot 指摘 1）。PID は `.pid-$mode-$port` ファイルへ
-# 書き出す形を維持し、SERVER_PIDS への追記は呼び出し側（コマンド置換の外）で
-# 同ファイルを読み直して行う。
+# 「自分が bind した」ことを確認する。並列実行中のポート衝突に効く。
+# NOTE: この関数は `port="$(start_server_on_free_port ...)"` のコマンド置換（サブシェル）で
+# 呼ばれるため、関数内で SERVER_PIDS（親シェルの配列）へ追記しても親に反映されず、EXIT
+# トラップの cleanup が起動したサーバを kill できない。PID は `.pid-$mode-$port` ファイルへ
+# 書き出し、SERVER_PIDS への追記は呼び出し側（コマンド置換の外）で同ファイルを読み直して行う。
 start_server_on_free_port() {
   local root="$1"
   local mode="$2" # "plain" or "nojs"
@@ -235,11 +223,10 @@ shoot() {
     echo "error: shot budget exceeded ($MAX_SHOTS)" >&2
     exit 1
   fi
-  # NOTE: Chromium の `--hide-scrollbars` は値なしプレゼンス判定の boolean スイッチ
-  # （`base::CommandLine::HasSwitch` で判定）のため `=false` を渡しても無効化されず、
-  # 逆にスクロールバーを非表示にしてしまう（イシュー #413 Bugbot 指摘）。ページレベル
-  # 横スクロールバー非発生の確認（観点 4）にはスクロールバーを実際に表示させたまま
-  # 撮影する必要があるため、フラグ自体を渡さない（Chromium 既定でスクロールバー表示）。
+  # NOTE: Chromium の `--hide-scrollbars` は値なしのプレゼンス判定スイッチ
+  # （`base::CommandLine::HasSwitch`）で、`=false` を渡しても無効化されず逆に非表示にする。
+  # 横スクロールバー非発生の確認（観点 4）にはスクロールバーを表示したまま撮影する必要が
+  # あるため、フラグ自体を渡さない（Chromium 既定で表示）。
   "$CHROMIUM_BIN" --headless --disable-gpu --no-sandbox \
     --window-size="${width},${height}" \
     --screenshot="$file" \
@@ -364,8 +351,7 @@ fi
 
 # S2 の dark 用配信ツリー: SERVE_DARK 生成時と同じ
 # `<html lang="ja">` → `<html lang="ja" data-theme="dark">` 置換を S2_ROOT の
-# コピーに適用する。誤って light-only の S2_ROOT を dark 変種としても撮影して
-# いた不具合（イシュー #399 PR #413 Bugbot 指摘 2）の修正。
+# コピーに適用する（light-only の S2_ROOT を dark 変種として撮影しないため）。
 S2_DARK_ROOT="$OUT_DIR/serve-search-dark"
 if [ "$S2_OK" = "1" ]; then
   rm -rf "$S2_DARK_ROOT"

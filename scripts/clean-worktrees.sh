@@ -1,28 +1,21 @@
 #!/usr/bin/env bash
-# .claude/worktrees/ 残存ワークツリーの棚卸し・退避・削除（イシュー #221）。
+# .claude/worktrees/ 残存ワークツリーの棚卸し・退避・削除。
 #
-# 背景: implement-issue-tree ワークフローは .claude/worktrees/<id>/ に per-issue の git
-# worktree を作成する。ワークフロー・セッション終了後に worktree の掃除が漏れると
-# `.git/worktrees/` メタデータだけが残る「登録済みだが古い」ケースや、リポジトリ改名
-# （#209〜#211、backend-framework → fandhe-backend）で `.git` ファイルの参照先が失われ
-# git worktree list に現れない「孤児（orphan）」ディレクトリが蓄積し、ディスクを圧迫する
-#（2026-07-19 時点で .claude/worktrees/ 配下 約 160 ディレクトリ・約 97GB）。
+# implement-issue-tree が作る per-issue の git worktree は、掃除が漏れると登録済みの古い
+# worktree や、`.git` ファイルの参照先を失って git worktree list に現れない「孤児」
+# ディレクトリとして蓄積し、ディスクを圧迫する（過去に約 160 ディレクトリ・約 97GB）。
 #
 # 安全基準（fail-closed、.claude/rules/security.md）:
-#   - git worktree list --porcelain に登録済みのワークツリーは既定で削除しない
-#     （並列実行中の他セッションを壊さないため。locked / dirty は常に skip）。
-#   - 削除対象は「.claude/worktrees/ 直下に実在するが登録簿に存在しない孤児」のみ。
-#   - 孤児は git で未コミット変更を判定できないため、削除前に source のみ（target/・
+#   - 登録済みワークツリーは既定で削除しない（並列実行中の他セッションを壊さないため。
+#     locked / dirty は常に skip）。
+#   - 削除対象は .claude/worktrees/ 直下に実在し登録簿に存在しない孤児のみ。
+#   - 孤児は未コミット変更を git で判定できないため、削除前に source のみ（target/・
 #     node_modules/・.git を除く）を _/worktree-salvage/<dirname>.tar.gz へ退避する。
-#   - 既定は dry-run（棚卸し一覧の出力のみ）。--apply 指定時のみ削除・prune を実行する。
-#   - 削除パスは realpath で解決し、メイン working copy 配下の .claude/worktrees/ 直下
-#     であることを検証してから rm する（symlink・パストラバーサル対策）。
+#   - 既定は dry-run。--apply 指定時のみ削除・prune を実行する。
+#   - 削除パスは realpath で解決し、メイン working copy 配下の .claude/worktrees/ 直下で
+#     あることを検証してから rm する（symlink・パストラバーサル対策）。
 #
-# 使い方:
-#   scripts/clean-worktrees.sh [--apply] [--no-salvage]
-#
-#   --apply       実際に孤児ディレクトリを退避・削除する（省略時は dry-run のみ）
-#   --no-salvage  --apply と併用時、退避 tar の作成をスキップする（既定は退避あり）
+# 使い方: scripts/clean-worktrees.sh [--apply] [--no-salvage]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -204,10 +197,8 @@ for abs_path in "${ORPHAN_DIRS[@]}"; do
 
     if [ "${SALVAGE}" -eq 1 ]; then
         tar_path="${SALVAGE_DIR}/${dirname_only}.tar.gz"
-        # --exclude のパターンは "*/target" のようにワイルドカードを先頭に置き、
-        # cargo workspace のネストしたビルド成果物（例: crates/*/fuzz/target）も
-        # 除外する（トップレベルの "${dirname_only}/target" だけでなく任意の深さに
-        # マッチさせるため。イシュー #221 レビュー指摘）。
+        # --exclude を "*/target" の形にするのは、cargo workspace のネストしたビルド成果物
+        # （例: crates/*/fuzz/target）も任意の深さで除外するため。
         if ! tar -C "${WORKTREES_ROOT}" \
             --exclude="*/target" \
             --exclude="*/node_modules" \
