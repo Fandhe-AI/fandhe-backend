@@ -1,71 +1,28 @@
-//! in-process WebRTC プラグインの静的設定（[`WebRtcConfig`]）。
+//! in-process WebRTC プラグインの静的設定（[`WebRtcConfig`]）と接続レジストリ。
 //!
-//! [`crate::handler::try_handle_rtc_offer`] が参照する。生成した
-//! `PeerConnection`（webrtc 0.21 の `Arc<dyn PeerConnection>`）を保持するレジストリ
-//! （`WebRtcConfig::registry`、`pub(crate)` の内部 API）もここで保持し、テスト容易性のため
-//! PoC-5 の `OnceLock` グローバルは使わず [`WebRtcConfig`] インスタンス単位の
-//! フィールドとする（`.claude/rules/coding-rust.md` の AI ファースト保守性）。
-//!
-//! レジストリは「同時接続数上限の予約枠（`RegistrySlot::Reserved`）」と
-//! 「シグナリング成功済みの接続（`RegistrySlot::Active`）」を同一 `Mutex` 配下の
-//! `Vec` で管理する。上限判定（`reserve_slot`）と枠の登録を同一ロック区間内で行う
-//! ことで、[`crate::handler::try_handle_rtc_offer`] の複数呼び出しが同時に
-//! `len() < max` を通過してから登録する TOCTOU（time-of-check to time-of-use）を
-//! 防ぐ。またシグナリング失敗時・タイムアウト時・接続クローズ／失敗検知時
-//! （`SignalingHandler::on_connection_state_change` 経由）に枠を確実に取り除くことで、
-//! 正常利用の蓄積のみで `max_peer_connections` に恒久的に到達し続ける問題（レジストリの
-//! 単調増加）を防ぐ。
+//! レジストリは `Mutex` 配下の `Vec` に予約枠（`Reserved`）と成功済み接続（`Active`）を持ち、上限判定と登録を
+//! 同一ロック区間で行う（TOCTOU 防止）。失敗・タイムアウト・クローズ検知で枠を必ず除去する。
 //!
 //! # 枠の除去と `close()` の対（webrtc 0.21 のライフサイクル不変条件）
 //!
-//! webrtc 0.21 の `PeerConnection` は、`close()` せずに最後のハンドルを drop しても
-//! バックグラウンドのドライバと UDP ソケットが残る（0.17 の drop 任せは通用しない）。
-//! また `pc.close()` をローカルで呼んでも、イベントハンドラへ `Closed` が届くとは限らない
-//! （接続の状態によって届いたり届かなかったりすることを実測している。ICE checking 中の
-//! 接続を閉じたときは届き、確立済みの接続を drain で閉じたときは数秒観測しても届かなかった）。
-//! ハンドラの `Closed` に枠の解放を頼れないため、本クレートは次の不変条件を保つ。
+//! 0.21 の `PeerConnection` は `close()` せず drop するとドライバと UDP ソケットが残り、ローカルの `pc.close()` で
+//! `Closed` がハンドラへ届くとも限らない。そのため枠の除去と `close()` を必ず対にする。
 //!
-//! - **`Active` の枠を除去する経路は、必ずその接続を `close()` する**。`release_slot`
-//!   （ハンドラの `Closed`/`Failed` 検知・シグナリング後始末）と、`activate_slot` が
-//!   `false` を返す経路はレジストリ自身が切り離したタスクで `close()` まで行う。
-//!   `take_active_peers`（drain）は枠を除去したうえで接続を呼び出し元へ渡すので、
-//!   **受け取った呼び出し側が `close()` する契約**とする。
-//! - ローカルで `pc.close()` を呼ぶ経路（`crate::handler` の失敗後始末など）は、
-//!   ハンドラから枠の解放が届くとは限らないので**呼び出し側が `release_slot` で枠を
-//!   解放する**。
+//! - `Active` の枠を除去する経路（`release_slot`、拒否時の `activate_slot`）は、レジストリ自身が close する。
+//!   `take_active_peers`（drain）は接続を返すので**受け取った側が `close()` する**。
+//! - ローカルで `pc.close()` する呼び出し側は `release_slot` で枠を解放する。予約から `activate_slot` までは
+//!   `crate::handler` の `SignalingGuard` が `Drop` で対にする。
 //!
-//! 枠を予約してから `activate_slot` までのシグナリング中の経路（失敗・タイムアウト・
-//! 呼び出し元 Future の drop）は、`crate::handler` のガード（`SignalingGuard`）が `Drop` で
-//! `release_slot` と、公開済み pc の close を対で行う。`Active` 以降の経路は上の 2 点が担う。
-//!
-//! ## `build().await` 中のキャンセルでもドライバを回収する
-//!
-//! webrtc 0.21.1 の `PeerConnectionBuilder::build().await` はドライバを先に spawn してから
-//! 初期化の完了を待つため、この `await` の最中に Future を drop すると、ハンドルを得られない
-//! ドライバが残る。そこで `build()` はキャンセルされない所有タスクで完了まで走らせ、
-//! `signaling_timeout` や呼び出し元のキャンセルは結果の**待ち**だけを打ち切る。生成中の枠は
-//! `Reserved` のまま生成タスクが所有し、生成が終わったとき、呼び出し側が消えていれば生成タスクが
-//! pc を close してから枠を解放する（生きていれば従来どおりガードが所有）。したがって残留する
-//! ドライバは常に `max_peer_connections` の内側に収まる。生成タスクにタイムアウトは付けない
-//! （付けると同じキャンセル問題が戻る）ため、**生成がハングすると、その枠は戻らないまま上限を
-//! 食う**（新規は `503` で拒否される＝フェイルクローズ。上限を超えて累積しない）。所有権の
-//! 受け渡しは `crate::handler` の `SignalingGuard` の doc の表を参照。
-//!
-//! ## 受容している残余リスク（回帰ではない）
-//!
-//! - ドライバが全 UDP ソケットの再試行不能な受信エラーで異常終了すると（webrtc 0.21.1
-//!   `driver.rs` の受信エラー処理）、`Failed`/`Closed` が届く保証がなく、`Active` の枠が
-//!   残りうる。
-//! - `Server` を drain せずに破棄すると、下記の参照サイクルがリークする（0.17 から同じ）。
+//! `build().await` はドライバを先に spawn するため、生成は所有タスクで完了まで走らせ、タイムアウト・キャンセルは
+//! 結果の**待ち**だけを打ち切る（`SignalingGuard` の doc の表）。生成中の枠は `Reserved` のままなので残留ドライバは
+//! 上限内に収まり、生成がハングするとその枠は戻らない（新規は `503`＝フェイルクローズ）。
+//! ドライバが受信エラーで異常終了した場合も `Active` の枠が残りうる（受容済み）。
 //!
 //! # 参照サイクルとその切断
 //!
-//! `Active(pc)` を保持する間は `pc` → ドライバ → `SignalingHandler` → [`WebRtcConfig`] の
-//! クローン → `registry` → `Active(pc)` という参照サイクルが成立する。このサイクルは
-//! 枠の除去（`release_slot` / `take_active_peers` / `activate_slot` の拒否）で必ず切れ、
-//! 上の不変条件により同時に `close()` でドライバも止まる。枠を除去せずレジストリごと
-//! 破棄するとサイクルがリークするため、最終 shutdown では `crate::drain::drain_for_shutdown`
-//! で全件を除去・close する。
+//! `Active(pc)` → ドライバ → `SignalingHandler` → [`WebRtcConfig`] のクローン → `registry` → `Active(pc)` の
+//! 参照サイクルは、枠の除去（同時に `close()`）で切れる。drain せずに `Server` を破棄するとリークするため、
+//! 最終 shutdown では `crate::drain::drain_for_shutdown` で全件を除去する。
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -334,30 +291,20 @@ impl WebRtcConfig {
     /// ICE が使う UDP バインドアドレスを上書きする（webrtc 0.21 では必須。既定は
     /// `["0.0.0.0:0"]`、IPv4 のみ）。
     ///
-    /// 接続ごとに、ここに挙げた全アドレスへ UDP ソケットをバインドする。ワイルドカード
-    /// （`0.0.0.0:port` / `[::]:port`）は「その系統の全 interface」を意味し、ループバック・
-    /// link-local を除く interface アドレスごとに 1 ソケットがバインドされる。ループバックだけで
-    /// 完結させたいテストでは `"127.0.0.1:0"` を明示する。
+    /// 接続ごとに、挙げた全アドレスへ UDP ソケットをバインドする。ワイルドカード（`0.0.0.0:port` / `[::]:port`）
+    /// はループバック・link-local を除く interface アドレスごとに 1 ソケットをバインドする。
+    /// ループバックだけで完結させたいテストでは `"127.0.0.1:0"` を明示する。
     ///
-    /// # 既定値は IPv4 のみ（0.17 系からの変更）
-    ///
-    /// 0.17 系の既定は IPv4（Udp4）と IPv6（Udp6）の両方の ICE 候補を集めていた。0.21 系は
-    /// 明示した UDP アドレスだけにバインドするため、**既定では IPv6 の候補を作らない**
-    /// （既定が IPv4 のみに狭まる）。従来どおり両方で待ち受けるには
-    /// `with_udp_bind_addrs(vec!["0.0.0.0:0".into(), "[::]:0".into()])` を明示する。IPv6 が無い
-    /// 環境での挙動を全環境では確認していないため、既定値自体は IPv6 を含めない保守的な選択とした。
-    /// バインドできなかったアドレスは webrtc 側でスキップされ、1 つでもバインドできれば
-    /// 接続は生成できる（バインドできない IPv6 アドレスを併記しても生成できることは実測済み。
-    /// IPv6 自体が無いホストでの実行は未実測だが、同じスキップ経路を通る見込み）。
+    /// 既定では IPv6 の候補を作らない。両方で待ち受けるには `"[::]:0"` も明示する。バインドできなかった
+    /// アドレスは webrtc 側でスキップされ、1 つでもバインドできれば接続は生成できる。
     ///
     /// # 空リスト・解釈できないアドレスはフェイルクローズ
     ///
     /// 各要素は `SocketAddr`（`ip:port`、IPv6 は `[ip]:port`）として解釈できなければならない。
-    /// **ホスト名（`localhost:0` 等）は受け付けない**（webrtc 側で解決させるとブロッキングの
-    /// 名前解決がドライバ上で走るため）。空のリスト、または解釈できない要素が 1 つでもある
-    /// 設定は、既定値へ黙って戻らない。`POST /rtc/offer` は枠の予約も `PeerConnection` の
-    /// 生成も行わずに `500`（`{"error":"peer_connection_init_failed"}`）で拒否する
-    /// （[`crate::handler::try_handle_rtc_offer`]）。
+    /// **ホスト名（`localhost:0` 等）は受け付けない**（ブロッキングの名前解決がドライバ上で走るため）。
+    /// 空のリスト、または解釈できない要素が 1 つでもある設定は既定値へ黙って戻らず、`POST /rtc/offer` は
+    /// 枠の予約も `PeerConnection` の生成も行わずに `500`（`{"error":"peer_connection_init_failed"}`）で
+    /// 拒否する（[`crate::handler::try_handle_rtc_offer`]）。
     ///
     /// # Examples
     ///
@@ -453,30 +400,18 @@ impl WebRtcConfig {
     /// `slot_id` が既に除去済み（タイムアウト等との競合）の場合はレジストリを変更せず
     /// `false` を返す（このとき `pc` は閉じられる、下記参照）。
     ///
-    /// # 終端 drain との競合（イシュー #498）
+    /// # 終端 drain との競合
     ///
-    /// [`WebRtcConfig::terminal_draining`] の判定は `registry` の `Mutex` ロック区間内
-    /// （`Active` への遷移と同一クリティカルセクション）で行う。`terminal_draining` の
-    /// 読み取りをロック外で行うと、`drain::drain_for_shutdown` が
-    /// `begin_terminal_drain()`（フラグ設定）→ `close_active_peers`
-    /// （`take_active_peers` でロックを取り既存 `Active` を除去）と進む間に割り込んだ
-    /// 呼び出しがフラグを `false` のまま読み取ってロックを獲得し、`take_active_peers`
-    /// の対象漏れ（`Reserved` のまま）だった枠を drain 完了後に `Active` 化してしまう
-    /// TOCTOU が生じる（終端 drain 後に生成された接続が二度と close トリガを受けず
-    /// 残存する回帰）。ロック内で判定することで、`begin_terminal_drain` が
-    /// `take_active_peers` のロック獲得より必ず先行する（`drain_for_shutdown` の呼び出し
-    /// 順）という前提のもと、本メソッドの判定は「`take_active_peers` の直前」または
-    /// 「`take_active_peers` の直後」のいずれかに一意に順序付けられ、後者であっても
-    /// フラグは既に `true` になっているため確実に拒否できる。
+    /// [`WebRtcConfig::terminal_draining`] の判定は `registry` のロック区間内（`Active` への遷移と
+    /// 同一クリティカルセクション）で行う。フラグをロック外で false と読んだ呼び出しが `take_active_peers`
+    /// の後にロックを取ると、`Reserved` の枠を drain 完了後に `Active` 化し、二度と close されず残存する。
+    /// `begin_terminal_drain` は `take_active_peers` より必ず先に呼ばれるため、ロック内で読めば
+    /// `take_active_peers` の前後どちらに入ってもフラグは既に `true` で確実に拒否できる。
     ///
-    /// フラグが `true`（`drain::drain_for_shutdown` 呼び出し済み）の場合、または対象
-    /// `slot_id` が既に除去済み（タイムアウト等との競合）の場合は登録を拒否し、
-    /// 予約枠も即座に解放したうえで `false` を返す（フェイルクローズ。
-    /// `.claude/rules/security.md`）。**`false` を返す経路では、受け取った `pc` をこの
-    /// メソッド自身が [`spawn_close`] で `close()` する**（0.21 は close せず drop すると
-    /// ドライバとソケットが残るため、枠の除去と `close()` を対にする。呼び出し元は
-    /// `false` を受けて自前で close する必要がない）。戻り値が `true` の場合のみ
-    /// レジストリが `pc` の生存を保持する。
+    /// フラグが `true` の場合、または対象 `slot_id` が既に除去済み（タイムアウト等との競合）の場合は、
+    /// 登録を拒否して予約枠も解放し `false` を返す（フェイルクローズ。`.claude/rules/security.md`）。
+    /// **`false` を返す経路では、受け取った `pc` をこのメソッド自身が [`spawn_close`] で `close()` する**
+    /// （呼び出し元は close 不要）。`true` の場合のみレジストリが `pc` を保持する。
     #[must_use]
     pub(crate) fn activate_slot(&self, slot_id: u64, pc: Arc<dyn PeerConnection>) -> bool {
         let rejected = {
@@ -739,19 +674,11 @@ mod tests {
         assert!(config.terminal_draining.load(Ordering::Acquire));
     }
 
-    /// レビュー対応（イシュー #498）: `activate_slot` の判定と `Active` 遷移を
-    /// `registry` の単一 `Mutex` ロック区間で行う修正の直接的な回帰テスト。
+    /// `take_active_peers` が完了した**後**に `activate_slot` が呼ばれても、`begin_terminal_drain`
+    /// 済みなら `Active` へ遷移させず `false` を返し、予約枠も解放することを実 `PeerConnection` で確認する。
     ///
-    /// `take_active_peers`（`drain_for_shutdown` が呼ぶ）が完了した**後**に
-    /// `activate_slot` が呼ばれても、`begin_terminal_drain` 済みであれば `Active` へ
-    /// 遷移させず `false` を返し、予約枠も解放することを実 `PeerConnection` で
-    /// 確認する。修正前の実装（ロック外で `terminal_draining` を読む）ではこの
-    /// 呼び出し順でも `activate_slot` が独立にロック外でフラグを読む一瞬前に
-    /// フラグが立っていなければ `true` を返しうる契約不備があったため、本テストは
-    /// 「`begin_terminal_drain` → `take_active_peers` → `activate_slot` の順で
-    /// 呼んでも漏れなく拒否される」という最低限の直列シナリオを固定する
-    /// （真の並行 TOCTOU 自体は `registry` の `Mutex` による排他が構造的に防ぐため、
-    /// マルチスレッド注入によるレース再現テストは行わない）。
+    /// `begin_terminal_drain` → `take_active_peers` → `activate_slot` の直列シナリオを固定する
+    /// （並行 TOCTOU 自体は `registry` の `Mutex` による排他が構造的に防ぐため、レース再現テストは行わない）。
     #[tokio::test]
     async fn activate_slot_rejects_pc_even_after_take_active_peers_already_ran() {
         let config = WebRtcConfig::new().with_max_peer_connections(1);
@@ -759,8 +686,7 @@ mod tests {
 
         // 終端 drain 開始 → 既存 Active の drain（0 件、no-op）を、
         // `activate_slot` 呼び出しより先に完了させておく
-        // （「`take_active_peers` が先に走り切った後で `activate_slot` が来る」
-        // という、レビュー指摘のシナリオの帰結を再現する）。
+        // （`take_active_peers` が先に走り切った後で `activate_slot` が来る順序を再現する）。
         config.begin_terminal_drain();
         assert!(config.take_active_peers().is_empty());
 
@@ -787,14 +713,11 @@ mod tests {
         );
     }
 
-    /// レビュー対応（イシュー #498、Cursor Bugbot 指摘）: 対象 `slot_id` が
-    /// レジストリに存在しない（タイムアウト等で既に `release_slot` 済みの
-    /// missing-slot レース）場合、`activate_slot` は `false` を返し、
-    /// レジストリへ `Active` エントリを新規作成しないことを固定する。
+    /// 対象 `slot_id` がレジストリに存在しない（タイムアウト等で既に `release_slot` 済み）場合、
+    /// `activate_slot` は `false` を返し、`Active` エントリを新規作成しないことを固定する。
     ///
-    /// 修正前は `registry.iter_mut().find(..)` が `None` を返す（＝該当枠なし）
-    /// 経路でも無条件に `true` を返しており、呼び出し元（`handler::
-    /// complete_signaling`）が明示 `close()` パスをスキップしてしまっていた。
+    /// 常に `true` を返すと、呼び出し元（`handler::complete_signaling`）が明示 `close()` を
+    /// スキップしてしまう。
     #[tokio::test]
     async fn activate_slot_returns_false_for_missing_slot() {
         let config = WebRtcConfig::new();
