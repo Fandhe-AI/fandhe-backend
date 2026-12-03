@@ -5,7 +5,8 @@
 //! `POST /echo`）を actix-web で提供し、RPS・レイテンシ・RSS・バイナリサイズを同一
 //! ハーネスで比較する。body スキーマ（`EchoBody` / `UserResponse` / `ErrorBody`）と
 //! エラー応答（400 / 404）は axum-ref と同一に保つ。受け入れ判定
-//! （`benches/bench-accept.sh`）の baseline は axum-ref のままで、本クレートは関与しない。
+//! （`benches/bench-accept.sh`、REQ-1 / NFR-1 / NFR-2）の baseline は axum-ref のままで、
+//! 本クレートは関与しない。
 //!
 //! # ハーネスとの契約
 //!
