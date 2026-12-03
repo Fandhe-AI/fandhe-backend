@@ -1,16 +1,10 @@
 //! fandhe-backend の実運用形サンプル ToDo API テンプレート。
 //!
-//! `crates/core/examples/todo_async.rs`（CRUD 本体）を土台に、
-//! `cors` / `compression` / `static` / `openapi` の 4 feature を 1 プロジェクトへ
-//! 組み合わせて配線する。個々の feature は各 crate の example
-//! （`cors_demo.rs` / `compression_demo.rs` / `static_demo.rs` /
-//! `openapi_custom_doc.rs`）が単独で示すが、実運用アプリでは複数 feature を
-//! 同時に組み合わせる必要があり、配線順序（CORS プリフライト →
-//! 実リクエスト CORS → 圧縮 → 静的配信 → OpenAPI → 404 fallback →
-//! graceful shutdown）にドリフトが生じやすい。本テンプレートはその配線の
-//! 雛形として `templates/app/` に置き、フレームワーク利用者が
-//! `cargo new` 相当の出発点として複製・改変できるようにする（root workspace
-//! から独立した standalone crate、`templates/app/Cargo.toml` の doc を参照）。
+//! `crates/core/examples/todo_async.rs`（CRUD 本体）を土台に、複数 feature の配線を 1 つに
+//! まとめた雛形。複製・改変して出発点にする（root workspace から独立した standalone crate、
+//! `templates/app/Cargo.toml` の doc 参照）。
+//! 個々の feature の単独サンプルは各 crate の example（`cors_demo.rs`・`compression_demo.rs`・
+//! `static_demo.rs`・`openapi_custom_doc.rs`）を参照する。
 //!
 //! # 使い方
 //!
@@ -19,19 +13,14 @@
 //! $ cargo run
 //! ```
 //!
-//! 起動後、ブラウザで <http://127.0.0.1:3000/index.html> を開くと素の
-//! HTML+JS の ToDo UI が表示される（`templates/app/static/index.html`、
-//! `static` feature 経由で配信）。
+//! 起動後 <http://127.0.0.1:3000/index.html> で ToDo UI（`static/index.html`、`static` feature 配信）を開ける。
 //!
 //! # 組み込んだ feature
 //!
 //! - CRUD 本体: `route_async` / `route_param_async`（`Arc<RwLock<...>>` 共有状態）
-//! - `cors`: `Router::options_fallback` + `Server::cors` の 2 層構成
-//! - `compression`: `Server::compression`（gzip、既定しきい値）
-//! - `static`: `Server::static_files`（`static/index.html` を配信）
-//! - `openapi`: `Server::openapi_with`（手書き `openapi.json` を配信）
-//! - 404 fallback: `Router::fallback`（JSON エラーボディ）
-//! - graceful shutdown: `BoundServer::run_until` + `Server::shutdown_grace_period`
+//! - `cors`: `Router::options_fallback` + `Server::cors` の 2 層構成。`compression`: `Server::compression`（gzip）
+//! - `static`: `Server::static_files`（`static/index.html`）。`openapi`: `Server::openapi_with`（手書き `openapi.json`）
+//! - `Router::fallback`（404 の JSON ボディ）。graceful shutdown: `BoundServer::run_until` + `Server::shutdown_grace_period`
 //!
 //! # 動作確認手順
 //!

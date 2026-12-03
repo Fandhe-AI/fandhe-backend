@@ -1,14 +1,12 @@
 //! CORS プラグイン（`cors` feature）の 2 層配線だけを見せる最小サンプル。
 //!
 //! `crates/core/examples/cors_demo.rs` を土台に、独立して `cargo run` できる
-//! standalone crate として `examples/with-cors/` に複製した（Next.js の
-//! `examples/` 方式、`examples/README.md` 参照）。CRUD 本体は
-//! `GET`/`POST /todos` の 2 ルートのみに絞り、`crates/plugin-cors/src/lib.rs`
-//! の crate doc が述べる 2 層構成をそのまま示す:
+//! standalone crate として複製したもの（`examples/README.md` 参照）。
+//! `GET`/`POST /todos` の 2 ルートで、`crates/plugin-cors/src/lib.rs` の crate doc が
+//! 述べる 2 層構成を示す:
 //!
-//! 1. `Router::options_fallback`（イシュー #304）へ
-//!    `fandhe_backend_core::plugin_cors::preflight_response` を配線し、プリフライトを
-//!    完結させる
+//! 1. `Router::options_fallback` へ `fandhe_backend_core::plugin_cors::preflight_response`
+//!    を配線し、プリフライトを完結させる
 //! 2. `Server::cors(config)` を登録し、実リクエストへ CORS ヘッダを付与する
 //!    （`crate::plugin::finalize_response`、非公開シーム経由）
 //!

@@ -1,34 +1,24 @@
 //! Rocket を横並び性能比較用の参照実装として運用するバイナリ。
 //!
-//! # このクレートの役割
-//!
-//! `benches/bench-compare.sh` の計測対象の 1 つ。`crates/axum-ref`（axum、受け入れ判定の
-//! baseline）と機能等価な 4 エンドポイント（`GET /health` / `GET /hello/{name}` /
-//! `GET /users/{id}` / `POST /echo`）を Rocket で提供し、フレームワーク間の
-//! RPS・レイテンシ・RSS・バイナリサイズを同一ハーネスで比較できるようにする。
-//! レスポンス body スキーマ（`EchoBody` / `UserResponse` / `ErrorBody`）・
-//! エラー応答（400 / 404）は axum-ref と同一に保つ。
-//!
-//! 受け入れ判定（`benches/bench-accept.sh`、REQ-1 / NFR-1 / NFR-2）の baseline は
-//! axum-ref のままであり、本クレートは判定に関与しない（情報提供目的の比較専用）。
+//! `benches/bench-compare.sh` の計測対象の 1 つ。`crates/axum-ref` と機能等価な 4
+//! エンドポイント（`GET /health` / `GET /hello/{name}` / `GET /users/{id}` /
+//! `POST /echo`）を Rocket で提供し、RPS・レイテンシ・RSS・バイナリサイズを同一
+//! ハーネスで比較する。body スキーマ・エラー応答（400 / 404）は axum-ref と同一。
+//! 受け入れ判定（`benches/bench-accept.sh`、REQ-1 / NFR-1 / NFR-2）の baseline は axum-ref のままで、
+//! 本クレートは関与しない。
 //!
 //! # ハーネスとの契約
 //!
-//! `benches/lib/common.sh` は計測対象を `BIND_ADDR=host:port` 環境変数で起動し、
-//! `GET /health` が 200 を返した時点で起動完了と判定する（axum-ref と同一契約）。
-//! 既定バインドはループバック `127.0.0.1:3004`（axum-ref 3001・core-bench 3002・
-//! actix-ref 3003 と衝突回避。計測専用バイナリのため外部公開しない、
-//! `.claude/rules/security.md`）。
+//! `benches/lib/common.sh` は `BIND_ADDR=host:port` で起動し、`GET /health` が 200 を返した
+//! 時点で起動完了と判定する。既定バインドはループバック `127.0.0.1:3004`（axum-ref 3001・
+//! core-bench 3002・actix-ref 3003 と衝突回避。計測専用のため外部公開しない）。
 //!
-//! # axum-ref との既知の構成差
+//! # axum-ref との構成差
 //!
-//! - Rocket は既定で全リクエストをログ出力する。axum-ref / actix-ref / core-bench は
-//!   リクエストログを持たないため、公平性のためログレベルを `Critical` に下げる
-//!   （stdout への逐次書き込みが RPS を支配してしまうのを避ける）
-//! - Rocket の `Config::release_default()` を基点にし、worker 数は既定（論理コア数）の
-//!   まま変更しない
-//! - 404 応答は Rocket 既定の HTML ページ（axum-ref は空 body）。計測対象 URL に
-//!   404 経路は含まれないため比較には影響しない
+//! - ログレベルを `Critical` に下げる（Rocket は既定で全リクエストをログ出力し、他の
+//!   比較対象は持たない。stdout 書き込みが RPS を支配するのを避ける）
+//! - `Config::release_default()` を基点にし、worker 数は既定（論理コア数）のまま
+//! - 404 応答は Rocket 既定の HTML ページ（axum-ref は空 body）。計測対象 URL に 404 経路は無い
 
 #[macro_use]
 extern crate rocket;

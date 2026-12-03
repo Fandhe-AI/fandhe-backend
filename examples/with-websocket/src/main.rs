@@ -1,20 +1,13 @@
-//! WebSocket プラグイン（`websocket` feature）の `WebSocketConfig::with_handler`
-//! によるユーザー定義メッセージハンドラ配線だけを見せる最小サンプル。
+//! WebSocket プラグイン（`websocket` feature）の `WebSocketConfig::with_handler` による
+//! ユーザー定義メッセージハンドラ配線だけを見せる最小サンプル。
 //!
-//! `crates/core/examples/ws_echo.rs` は負荷計測専用で既定の `EchoHandler` の
-//! ままだが、本サンプルは Issue #179 で追加された
-//! `fandhe_backend_core::plugin_websocket::handler::WsMessageHandler` の利用者向け
-//! 配線例を示す（Next.js の `examples/` 方式、`examples/README.md` 参照）。
-//!
-//! [`PingPongEchoHandler`] は 3 通りの応答を返す:
-//! - `"ping"` → `"pong"`（固定の独自応答）
-//! - `"bye"` → サーバ起点の Close（[`WsOutcome::Close`]）
-//! - それ以外の Text/Binary → そのままエコー
-//!
-//! HTTP 側は `GET /` に接続方法を案内する最小レスポンスのみを持たせ、
-//! `Router` 配線と WS 配線が同一 `Server` に共存できることを示す。
-//! `WebSocketConfig` のサイズ・アイドルタイムアウトは既定値（DoS 安全側、
-//! 1 MiB / 256 KiB / 60 秒）から変更しない。
+//! `crates/core/examples/ws_echo.rs`（負荷計測専用・既定の `EchoHandler`）と違い、
+//! `fandhe_backend_core::plugin_websocket::handler::WsMessageHandler` の利用者向け配線例
+//! （standalone crate、`examples/README.md` 参照）。[`PingPongEchoHandler`] は `"ping"` →
+//! `"pong"`、`"bye"` → サーバ起点の Close（[`WsOutcome::Close`]）、それ以外の Text/Binary は
+//! そのままエコーする。HTTP 側は `GET /` の案内のみで、`Router` 配線と WS 配線が同一
+//! `Server` に共存できることを示す。サイズ・アイドルタイムアウトは `WebSocketConfig` の
+//! 既定値（DoS 安全側、1 MiB / 256 KiB / 60 秒）から変えない。
 //!
 //! # 起動方法
 //!
@@ -38,8 +31,7 @@
 //! bye      # -> サーバから Close
 //! ```
 //!
-//! websocat が使えない環境では `cargo test` の E2E テストが
-//! ハンドシェイク・メッセージ往復を自動検証する。
+//! websocat が使えない環境では `cargo test` の E2E テストがハンドシェイク・往復を検証する。
 
 use fandhe_backend_core::Server;
 use fandhe_backend_core::plugin_websocket::WebSocketConfig;

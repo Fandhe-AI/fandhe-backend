@@ -1,50 +1,21 @@
-//! 10,000 同時 WebSocket 接続の負荷生成クライアント（TASK-4.3 / #24）。
+//! 10,000 同時 WebSocket 接続の負荷生成クライアント（計測専用バイナリ）。
 //!
-//! `docs/spec/03-poc/high-concurrency-scale/load-client`（PoC-7、submodule。
-//! 参照のみ・改変不可）を移植・改良した計測専用バイナリ。`benches/bench-ws-load.sh`
-//! が `crates/core/examples/ws_echo.rs`（フルスクラッチ）・`crates/axum-ref`
-//! （`ws` feature 有効）の双方へ同一の負荷を掛けるために起動する。
+//! `docs/spec/03-poc/high-concurrency-scale/load-client`（PoC-7、submodule。改変不可）を
+//! 移植・改良したもの。`benches/bench-ws-load.sh` が `crates/core/examples/ws_echo.rs` と
+//! `crates/axum-ref`（`ws` feature）へ同一の負荷を掛けるために起動する。axum-ref と同じく
+//! 依存方向（依存方向: server → routes → http::*）の外側にあり、workspace 内 path 依存を持たない。
 //!
-//! # workspace 内での位置づけ
-//!
-//! `crates/axum-ref` と同じく依存方向グラフの**外側**にある独立計測バイナリで、
-//! workspace 内 path 依存を一切持たない（持ってはならない）。
-//! workspace 全体の依存方向規約（依存方向: server → routes → http::* 、
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-11.1）との関係は
-//! `crates/axum-ref/src/main.rs` の doc と同一（本クレートもこのグラフの外側）。
-//! 依存方向の機械検証は `scripts/dep-direction-check.sh` が担う。
-//!
-//! # PoC-7 からの変更点
-//!
-//! - 確立成功率・保持完了数の集計を [`ConnectSummary`] としてクライアント側でも
-//!   構造化し、`RESULT_JSON`（環境変数でパス指定時のみ）へ機械可読出力する
-//!   （`benches/lib/common.sh` の `write_result_json` と同じ「未指定時は no-op」契約）。
-//!   `success_rate_percent` はハンドシェイク成功率ではなく、`HOLD_SECS` の維持を
-//!   最後まで完了できた接続の割合（`held_completed / requested_connections`）で
-//!   算出する。ハンドシェイク後の hold 中に send/recv が失敗して切断された接続
-//!   （`dropped_during_hold`）を成功として数えないことで、`bench-ws-load.sh` の
-//!   維持基準（maintain criterion）が実際の維持状況を反映するようにする。
-//!   接続あたり RSS 増分の判定自体は `benches/bench-ws-load.sh` 側（サーバプロセスの
-//!   `ps -o rss=` サンプリング）が担い、本クライアントは接続数・成功率・心拍
-//!   レイテンシの計測に徹する（PoC-7 と同じ責務分界）。
-//! - 集計関数（成功率・percentile・env パース）を単体テスト可能な関数へ切り出し、
-//!   `feature-flow-check.sh`（実装変更にはテスト追加を伴わせる規約）を満たす。
-//!
-//! # セキュリティ考慮
-//!
-//! 対象ホストは `TARGET_URL` env で指定する（既定 `ws://127.0.0.1:3000/ws`、
-//! ループバック限定）。外部ホストへ向けたい場合は呼び出し側の責任で明示的に
-//! 指定すること（誤って外部サービスへ負荷を向けない、`.claude/rules/security.md`）。
-//! 本バイナリは制御された自己 DoS（負荷試験）を行うものであり、通常運用では
-//! ループバック対向でのみ使う。
+//! `success_rate_percent` は `HOLD_SECS` の維持を最後まで完了した接続の割合
+//! （`held_completed / requested_connections`）で、hold 中に切断された接続は成功に数えない。
+//! 接続あたり RSS 増分は `bench-ws-load.sh` が判定し、本クライアントは接続数・成功率・
+//! 心拍レイテンシの計測に徹する。対象は `TARGET_URL`（既定ループバック）で、制御された
+//! 自己 DoS を行うため外部ホストへ向けるのは呼び出し側の責任とする（セキュリティ）。
 //!
 //! 環境変数:
 //! - `TARGET_URL`: 接続先（例: `ws://127.0.0.1:3000/ws`）
-//! - `CONNECTIONS`: 目標接続数（既定 1000）
-//! - `RAMP_BATCH`: 1 バッチあたりの同時接続試行数（既定 200）
-//! - `RAMP_DELAY_MS`: バッチ間の待機（既定 50ms）
-//! - `HOLD_SECS`: 接続確立後の維持時間・秒（既定 20）
-//! - `HEARTBEAT_MS`: 心拍間隔・ミリ秒（既定 2000）
+//! - `CONNECTIONS`（既定 1000）・`RAMP_BATCH`（既定 200）・`RAMP_DELAY_MS`（既定 50）:
+//!   目標接続数・バッチあたりの同時試行数・バッチ間の待機ミリ秒
+//! - `HOLD_SECS`（既定 20）・`HEARTBEAT_MS`（既定 2000）: 確立後の維持秒・心拍間隔
 //! - `RESULT_JSON`: 指定時のみ、集計結果を JSON でこのパスへ書き出す
 
 use futures_util::{SinkExt, StreamExt};
@@ -231,7 +202,7 @@ async fn main() {
             // `HOLD_SECS` 中に send/recv が失敗して離脱したか（true）、最後まで
             // 維持できたか（false、ループがタイムアウトで自然終了）を区別する。
             // `success_rate_percent` の算出に使うため、ハンドシェイク成功だけを
-            // 「成功」と数えない（Bugbot 指摘: hold drops ignored in success rate）。
+            // 「成功」と数えない。
             let mut hold_broken = false;
 
             loop {
@@ -435,7 +406,7 @@ mod tests {
     fn connect_summary_to_json_reflects_hold_drops_in_success_rate() {
         // ハンドシェイクは 10 件全て成功したが、HOLD_SECS 中に 3 件が離脱した
         // ケース。success_rate_percent は held_completed（7）基準で算出済みの
-        // 値を渡すこと（Bugbot 指摘: hold drops ignored in success rate の回帰防止）。
+        // 値を渡すこと。
         let summary = ConnectSummary {
             target: "ws://127.0.0.1:3000/ws".to_string(),
             requested_connections: 10,

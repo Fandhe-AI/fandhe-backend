@@ -1,24 +1,23 @@
-//! 決定的マイクロベンチ本体（イシュー #615）。
+//! 決定的マイクロベンチ本体。
 //!
 //! `parse_request_head`（`fandhe-backend-http`）→ `Router::dispatch`
 //! （`fandhe-backend-routes`）→ `Response::serialize` の同期・決定的な
-//! per-request パスに対して、ヒープアロケーション回数・バイト数を計測する。
+//! per-request パスのヒープアロケーション回数・バイト数を計測する。
 //! 対象は実時間ベンチ（`benches/bench-http.sh`）と同一の 4 シナリオ
 //! （`GET /health`・`GET /hello/{name}`・`GET /users/{id}`・`POST /echo`）。
 //!
 //! **既知の限界**: `crates/core` の接続受理・tokio ランタイム経由の非同期処理は
-//! スケジューリング起因で alloc 数が非決定になりうるため対象外（実時間退行クラスは
-//! `benches/bench-accept.sh` 系の守備範囲。`docs/design/deterministic-microbench.md`
-//! 参照）。
+//! スケジューリング起因で alloc 数が非決定になりうるため対象外（実時間退行は
+//! `benches/bench-accept.sh` 系の守備範囲。`docs/design/deterministic-microbench.md` 参照）。
 //!
 //! CLI:
-//! - 引数なし: 計測を実行し、結果を stdout へ JSON（[`Report`]）で出力する
-//! - `--check <baseline.json>`: 計測結果をベースラインと厳密比較し、
-//!   いずれかの指標が増加していれば非 0 終了する（ラチェット、フェイルクローズ）
-//! - `--update-baseline <baseline.json>`: 計測結果でベースラインファイルを上書きする
+//! - 引数なし: 計測し、結果を stdout へ JSON（[`Report`]）で出力する
+//! - `--check <baseline.json>`: ベースラインと厳密比較し、増加した指標があれば
+//!   非 0 終了する（ラチェット、フェイルクローズ）
+//! - `--update-baseline <baseline.json>`: 計測結果でベースラインを上書きする
 //!
-//! `benches/microbench.sh` はビルド・実行・引数選択のみを担う薄いラッパーで、
-//! 比較・判定ロジックは本ファイル 1 箇所（[`compare_with_baseline`]）に集約する。
+//! `benches/microbench.sh` はビルド・実行・引数選択のみを担い、比較・判定ロジックは
+//! [`compare_with_baseline`] に集約する。
 #![forbid(unsafe_code)]
 
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -37,8 +36,8 @@ use std::task::{Context, Poll, Waker};
 
 /// カウンティング `#[global_allocator]`。`GlobalAlloc` トレイト実装は
 /// `stats_alloc`（dev 相当の計測専用依存）内に閉じ、本クレートは
-/// `#![forbid(unsafe_code)]` を維持できる（`crates/http/tests/alloc_count.rs`、
-/// PR #602 レビュー指摘 P0 対応と同一パターン）。
+/// `#![forbid(unsafe_code)]` を維持できる（`crates/http/tests/alloc_count.rs` と
+/// 同一パターン）。
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
@@ -57,26 +56,20 @@ const MAX_POLLS: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AllocStats {
     /// `alloc` / `alloc_zeroed` / `realloc` の呼び出し回数（`dealloc` は非計上）。
-    /// `stats_alloc` は `realloc` 呼び出しを `Stats::allocations` に含めず
-    /// `Stats::reallocations` として別カウントするため、[`measure`] で両者を
-    /// 合算する（イシュー #619 Bugbot 指摘 Medium 対応。旧実装は
-    /// `Stats::allocations` のみを読んでいたため `Vec`/`String` の容量拡張
-    /// （`realloc` 経由）による呼び出し回数の増加がラチェットを一切動かさな
-    /// かった）。
+    /// `stats_alloc` は `realloc` を `Stats::allocations` に含めず
+    /// `Stats::reallocations` として別カウントするため、[`measure`] で両者を合算する
+    /// （`Vec`/`String` の容量拡張による回数増加をラチェットに反映させる）。
     allocations: usize,
-    /// 上記呼び出しで確保された合計バイト数。`stats_alloc` の `realloc`
-    /// 実装（`stats_alloc` 0.1.10 `src/lib.rs`）は growth 分の差分バイトを
-    /// `Stats::bytes_allocated` へ加算済みのため（shrink 分は
-    /// `Stats::bytes_deallocated` 側）、本フィールドは `change.bytes_allocated`
-    /// のみで `realloc` による増加分を含めて正しく計上できる
-    /// （`Stats::bytes_reallocated` は正負が混在する net 差分のため、
-    /// gross allocated bytes を計上する本フィールドの用途には使わず二重計上
-    /// を避ける）。
+    /// 上記呼び出しで確保された合計バイト数。`stats_alloc` 0.1.10 の `realloc` は
+    /// growth 分の差分を `Stats::bytes_allocated` へ加算済み（shrink 分は
+    /// `Stats::bytes_deallocated`）のため、`change.bytes_allocated` のみで
+    /// `realloc` の増加分を含めて計上できる。`Stats::bytes_reallocated` は正負混在の
+    /// net 差分なので、gross allocated bytes を数える本フィールドには使わない。
     bytes: usize,
 }
 
 /// ベンチ対象の 1 シナリオ（実時間ベンチ `benches/bench-http.sh` の 4
-/// エンドポイントに対応、イシュー #615 実装計画 2.4 節）。
+/// エンドポイントに対応）。
 struct Scenario {
     /// 結果 JSON・ベースラインのキー（安定 ID）。
     name: &'static str,
@@ -282,16 +275,11 @@ impl Report {
         })
     }
 
-    /// ベースライン JSON をパースする。**JSON の `scenarios` オブジェクトに含まれる
-    /// キーを [`scenarios`] の既知シナリオ名一覧と突き合わせ、未知キー（＝現在の
-    /// コードに存在しないシナリオ）は即座に `Err` にする**（イシュー #619
-    /// codex-review 指摘 P1 対応）。旧実装は現在の `scenarios()` に存在するキーだけを
-    /// 選んで読み込んでいたため、コードからシナリオを削除するとベースライン側の
-    /// 余分なキーが読み込み時点で無音に消え、[`compare_with_baseline`] のキー集合
-    /// 比較が常に一致してしまい「シナリオ名の集合が一致しない場合は Err」という
-    /// 契約が骨抜きになっていた（fail-closed 違反、計測対象の無音縮小）。本実装は
-    /// 読み込みの時点で未知キーを検知するため、シナリオ削除は
-    /// `compare_with_baseline` まで待たず `from_json` の時点で確実に検知できる。
+    /// ベースライン JSON をパースする。**JSON の `scenarios` のキーを [`scenarios`] の
+    /// 既知シナリオ名と突き合わせ、未知キー（＝現在のコードに存在しないシナリオ）は
+    /// 即座に `Err` にする**。無音に読み飛ばすと [`compare_with_baseline`] のキー集合
+    /// 比較が常に一致し、計測対象の無音縮小を見逃す（fail-closed）ため、シナリオ削除は
+    /// 読み込み時点で検知する。
     fn from_json(value: &serde_json::Value) -> Result<Report, String> {
         let rustc_version = value
             .get("rustc_version")
@@ -485,12 +473,9 @@ mod tests {
     use super::*;
 
     /// [`alloc_stats_from_change`] が `realloc` 呼び出し（`Stats::reallocations`）
-    /// を `AllocStats::allocations` へ合算することを検証する（イシュー #619
-    /// Bugbot 指摘 Medium の回帰テスト。実アロケータを動かさず合成
-    /// `stats_alloc::Stats` から純粋に検証するため、`cargo test` の並列実行に
-    /// よるカウンタ混入（上記コメント参照）の影響を受けない。旧実装は
-    /// `change.allocations` のみを読んでいたため、`Vec`/`String` の容量拡張
-    /// （`realloc` 経由）による回数増加がラチェットを動かさなかった）。
+    /// を `AllocStats::allocations` へ合算することを検証する。実アロケータを動かさず
+    /// 合成 `stats_alloc::Stats` から純粋に検証するため、`cargo test` の並列実行による
+    /// カウンタ混入の影響を受けない。
     #[test]
     fn alloc_stats_from_change_includes_reallocations_in_count() {
         let change = stats_alloc::Stats {
@@ -598,14 +583,11 @@ mod tests {
     }
 
     /// `stats_alloc`（0.1.10）の `realloc` 会計契約 — growth 差分が
-    /// `Stats::bytes_allocated` へ加算されること — の回帰テスト（codex-review
-    /// PR #619 P1 指摘の検証で実装を実読して確認した契約。`bytes` ラチェットが
-    /// 「alloc 回数不変・既存バッファの拡張量だけが増える退行」を検知できる
-    /// 根拠であり、将来の `stats_alloc` 更新でこの会計が変わった場合に本テストが
-    /// fail して前提崩れを検知する）。他テストの並列実行によるグローバル
-    /// カウンタ汚染は加算方向にしか働かないため、`>=` 比較でフレーキーに
-    /// ならない（本ファイル冒頭のシナリオテストと同じ理由で厳密一致は
-    /// アサートしない）。
+    /// `Stats::bytes_allocated` へ加算されること — を検証する。`bytes` ラチェットが
+    /// 「alloc 回数不変・既存バッファの拡張量だけが増える退行」を検知できる根拠であり、
+    /// `stats_alloc` 更新でこの会計が変わったら fail して前提崩れを知らせる。
+    /// 他テストの並列実行によるグローバルカウンタ汚染は加算方向にしか働かないため、
+    /// `>=` 比較でフレーキーにならない（厳密一致はアサートしない）。
     #[test]
     fn realloc_growth_is_counted_in_bytes_allocated() {
         let mut v: Vec<u8> = Vec::with_capacity(64);
@@ -717,11 +699,8 @@ mod tests {
 
     /// [`Report::from_json`] が、現在の [`scenarios`] に存在しないシナリオ名
     /// （＝コードから削除されたシナリオ）を含むベースライン JSON を無音に
-    /// 読み飛ばさず `Err` にすることを検証する（イシュー #619 codex-review 指摘
-    /// P1 対応の回帰テスト。旧実装は現在シナリオへ絞り込んで読み込むため、この
-    /// ケースが `Ok` になった上で `compare_with_baseline` のキー集合比較も
-    /// 誤って一致してしまい、シナリオ削除による計測対象の無音縮小を検知
-    /// できなかった）。
+    /// 読み飛ばさず `Err` にすることを検証する（シナリオ削除による計測対象の
+    /// 無音縮小を検知できなくなるのを防ぐ）。
     #[test]
     fn from_json_rejects_baseline_scenario_removed_from_code() {
         let json = serde_json::json!({
