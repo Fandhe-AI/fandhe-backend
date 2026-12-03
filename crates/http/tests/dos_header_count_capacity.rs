@@ -80,22 +80,16 @@ fn header_vec_capacity_is_clamped_to_max_header_count() {
         std::hint::black_box(&outcome);
     });
 
-    // 具体的な上限を固定する: `MAX_HEADER_COUNT` 件分の `(Range<usize>,
-    // Range<usize>)`（各 16 バイト × 2 = 32 バイト）を大きく超えないこと。
+    // 具体的な上限を固定する: `MAX_HEADER_COUNT` 件分の `(Range<usize>, Range<usize>)`
+    // （各 16 バイト × 2 = 32 バイト）を大きく超えないこと。
     //
-    // macOS（`macos-latest` CI ランナー）では、`Vec::with_capacity` へ渡す
-    // 確保サイズ自体は上記のとおり N に依存せず一定であるにもかかわらず、
-    // `stats_alloc` が計測する `bytes_allocated` に実行タイミング依存の
-    // 数百バイト規模の変動が実測された（イシュー #711 レビュー指摘。
-    // ubuntu-latest / windows-latest では再現せず macOS 固有。厳密等価
-    // （`assert_eq!`）では毎回 flaky に FAIL する）。この変動は 2 回の
-    // 呼び出し（small/large）のどちらに乗るかも一定しない一方、量として
-    // `MAX_HEADER_COUNT` 分の確保サイズに対して小さく（許容誤差
-    // `TOLERANCE_BYTES` の範囲内）、本テストが検出対象とするクランプ漏れ
-    // （N=10 倍で確保量も約 10 倍に膨れ上がる規模の増加）とは明確に区別
-    // できる。そのため上限判定・N 非依存判定の両方を厳密等価ではなく
-    // 許容誤差付きの不等式で行い、macOS のアロケータ挙動の変動を吸収し
-    // つつクランプ漏れ（線形スケール）のみを不合格とする。
+    // macOS（`macos-latest` CI ランナー）では、確保サイズ自体は N に依存せず一定なのに、
+    // `stats_alloc` の `bytes_allocated` に実行タイミング依存の数百バイト規模の変動が出る
+    // （ubuntu-latest / windows-latest では再現せず、厳密等価の `assert_eq!` は flaky になる）。
+    // この変動は small/large のどちらの呼び出しに乗るかも一定しないが、`MAX_HEADER_COUNT` 分の
+    // 確保サイズに対して小さく（許容誤差 `TOLERANCE_BYTES` 内）、検出対象のクランプ漏れ
+    // （N=10 倍で確保量も約 10 倍に膨れる規模）とは区別できる。そのため上限判定・N 非依存判定を
+    // 許容誤差付きの不等式で行い、クランプ漏れ（線形スケール）のみを不合格とする。
     const TOLERANCE_BYTES: usize = 1024;
     let exact_expected =
         MAX_HEADER_COUNT * std::mem::size_of::<(std::ops::Range<usize>, std::ops::Range<usize>)>();

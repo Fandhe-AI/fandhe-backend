@@ -1,30 +1,20 @@
-//! `parse_request_head` のリクエストあたりヒープアロケーション回数が
-//! ヘッダ本数 N に依存しない定数個であることを固定する常設テスト（イシュー
-//! #591、性能改善ツリー #579 Phase 3）。
+//! `parse_request_head` のリクエストあたりヒープアロケーション回数が、ヘッダ本数 N に
+//! 依存しない定数個であることを固定する常設テスト。
 //!
-//! `RequestHead` はヘッド部を 1 個の所有バッファ（`Box<str>`）としてコピーし、
-//! method / target / 各ヘッダ名・値は当該バッファへの `Range<usize>` として
-//! 保持する設計（`docs/design/zero-copy-request-head.md` 案 B）を採る。この
-//! 設計の意義（N 非依存の定数 alloc）は本文書のプロファイル実測（設計文書
-//! 5.1 節）に依拠しており、退行を防ぐには実測で常時検証する必要がある。
-//! そのため本ファイルはカウンティング `#[global_allocator]` を常設し、
-//! N=1 と N=30 の 2 リクエストで alloc 回数の差分が一致すること（N 非依存）・
+//! `RequestHead` はヘッド部を 1 個の所有バッファ（`Box<str>`）へコピーし、method / target /
+//! 各ヘッダ名・値はそのバッファへの `Range<usize>` として保持する
+//! （`docs/design/zero-copy-request-head.md` 案 B）。退行を防ぐため、カウンティング
+//! `#[global_allocator]` を常設し、N=1 と N=30 で alloc 回数が一致すること（N 非依存）と
 //! その回数が小さな定数であることを直接検証する。
 //!
-//! 本ファイル 1 個 = 1 テストに限定する。`#[global_allocator]` はプロセス
-//! 全体で共有されるため、同一バイナリ内に他のテストが同居すると（cargo test
-//! はデフォルトでテストをスレッド並列実行するため）他テストの割り込み alloc
-//! が計測値に混入しうる。integration test は 1 ファイル = 1 バイナリのため、
-//! このファイルにテストを 1 個だけ置くことで測定対象を隔離する。
+//! 本ファイル 1 個 = 1 テストに限定する。`#[global_allocator]` はプロセス全体で共有され、
+//! cargo test のスレッド並列実行下では他テストの alloc が計測値に混入しうるが、integration
+//! test は 1 ファイル = 1 バイナリのため、テストを 1 個だけ置くことで測定対象を隔離する。
 //!
-//! カウンティングアロケータの実装は自前で書かず、`GlobalAlloc` を実装する
-//! 既存の計測専用 crate `stats_alloc`（dev-dependency、外部依存ゼロ、PR #602
-//! レビュー指摘の P0 対応）へ委ねる。`GlobalAlloc` トレイト実装本体は
-//! `stats_alloc` 内部に閉じ、本テストファイル・`crates/http` ライブラリ本体
-//! （unsafe 不使用方針、`docs/design/zero-copy-request-head.md` 6.3 節）
-//! いずれにも unsafe キーワードを導入しない。workspace lint
-//! （`unsafe_code = "warn"`、CI の `-D warnings` で実質 deny）をこのファイルの
-//! ために緩める必要がない。
+//! カウンティングアロケータは自前で書かず、計測専用 crate `stats_alloc`（dev-dependency）に
+//! 委ねる。`GlobalAlloc` 実装は `stats_alloc` 内部に閉じ、本ファイルにも `crates/http` 本体
+//! （unsafe 不使用方針、`docs/design/zero-copy-request-head.md` 6.3 節）にも unsafe を導入
+//! しないため、workspace lint（`unsafe_code = "warn"`）を緩める必要がない。
 use fandhe_backend_http::request::parse_request_head;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use std::alloc::System;
