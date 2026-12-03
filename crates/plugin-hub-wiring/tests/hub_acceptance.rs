@@ -1,25 +1,20 @@
-//! TASK-9.5（#65 / REQ-9）: hub 共通配線の受け入れ統合テスト。
+//! hub 共通配線の受け入れ統合テスト（REQ-9）。
 //!
-//! `tests/tenant_gate.rs`（TenantGate 単体の E2E 確認）を土台に、PoC-6 相当の
-//! 実データ入りマルチテナントハンドラ（`GET /items`・`GET /items/{id}`・
-//! `POST /items`）を構えたダミー hub サービス構成で、次を検証する:
+//! `tests/tenant_gate.rs`（TenantGate 単体の E2E 確認）を土台に、実データ入りマルチテナント
+//! ハンドラ（`GET /items`・`GET /items/{id}`・`POST /items`）を持つダミー hub サービス構成で
+//! 次を検証する:
 //!
-//! - **越境クエリ 100% 遮断**: org-1 トークンで org-2 の item を列挙的に全件
-//!   要求し、1 件も漏れず 404（データ層フェイルクローズ）になること
-//! - **JWT 欠落・不正時のフェイルクローズ**: `tests/tenant_gate.rs` の各失敗
-//!   ケースを、実ハンドラ（到達すればデータ層まで届く構成）でも再確認し、
-//!   `RequestGate` が拒否した場合はハンドラへ**到達すらしない**ことを到達
-//!   カウンタで直接証跡化する
-//! - **鍵ローテーション**: `SharedKeySet::set` によるローテーション後、旧鍵
-//!   トークンが拒否され新鍵トークンが許可されること（再起動なし）
-//! - **検証結果キャッシュの共有**: TASK-9.3（#63）の `Authenticator` 共有が
-//!   実データハンドラでも機能し、ゲート（ミス）→ ハンドラ（ヒット）の順に
-//!   なること
+//! - **越境クエリ 100% 遮断**: org-1 トークンで org-2 の item を全件要求し、1 件も漏れず 404
+//!   （データ層フェイルクローズ）になること
+//! - **JWT 欠落・不正時のフェイルクローズ**: `tests/tenant_gate.rs` の失敗ケースを実ハンドラ
+//!   でも再確認し、`RequestGate` が拒否した場合はハンドラへ**到達すらしない**ことを
+//!   到達カウンタで確かめる
+//! - **鍵ローテーション**: `SharedKeySet::set` 後、旧鍵トークンは拒否・新鍵トークンは許可（再起動なし）
+//! - **検証結果キャッシュの共有**: ゲート（ミス）→ ハンドラ（ヒット）の順になること
 //!
-//! 越境遮断・フェイルクローズの判定ロジック（マーカー区間 LOC 集計・
-//! ハンドラ内手書き JWT シンボルの不在確認）は `scripts/accept/
-//! hub-wiring-accept.sh` が `examples/hub_service_demo.rs` を対象に別途行う。
-//! 本ファイルは「実際にランタイムで越境が防げているか」を保証する。
+//! マーカー区間の LOC 集計とハンドラ内の手書き JWT シンボル不在確認は
+//! `scripts/accept/hub-wiring-accept.sh` が `examples/hub_service_demo.rs` を対象に行う。
+//! 本ファイルは実際にランタイムで越境が防げていることを保証する。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -170,8 +165,7 @@ fn seed_store() -> Store {
 /// 呼ぶ（`examples/hub_service_demo.rs` と同一の再利用パターン）。JWT 検証・
 /// クレーム抽出コードはここにも一切書かない。ステータスマッピングは
 /// `TenantGate::check`（`src/gate.rs`）の判定ポリシーと一致させる
-/// （`org_id` 欠落は `403`、それ以外は `401`。`examples/hub_service_demo.rs` と
-/// 同一の修正、Cursor Bugbot 指摘対応、PR #163）。
+/// （`org_id` 欠落は `403`、それ以外は `401`。`examples/hub_service_demo.rs` と同一）。
 fn require_org(authenticator: &Authenticator, head: &RequestHead) -> Result<String, Response> {
     authenticator
         .authenticate(head)

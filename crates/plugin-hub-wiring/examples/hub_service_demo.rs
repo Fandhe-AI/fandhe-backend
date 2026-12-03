@@ -1,30 +1,23 @@
-//! TASK-9.5（#65）: 受け入れ検証用のダミー hub サービス。
+//! 受け入れ検証用のダミー hub サービス。
 //!
-//! PoC-6 手書き実装（3 エンドポイント・207 行の JWT 検証 + `org_id` 抽出 +
-//! テナントスコープ強制コード）を模した、マルチテナントの `GET /items`・
-//! `GET /items/{id}`・`POST /items` を持つ最小サーバ。JWT (RS256) 検証・
-//! `org_id` 抽出・スコープ強制のコードはハンドラに一切書かず、
-//! [`fandhe_backend_plugin_hub_wiring`] が提供する [`TenantGate`]（`RequestGate` 拡張点）と
-//! [`Authenticator`]（ゲートと共有するキャッシュ、TASK-9.3 / #63）のみで賄う
-//! （越境クエリは全件データ層で 404、`scripts/accept/hub-wiring-accept.sh` の
-//! 判定 A・B が本ファイルを対象に検証する）。
+//! マルチテナントの `GET /items`・`GET /items/{id}`・`POST /items` を持つ最小サーバ。JWT (RS256) 検証・
+//! `org_id` 抽出・スコープ強制のコードはハンドラに書かず、
+//! [`fandhe_backend_plugin_hub_wiring`] の [`TenantGate`]（`RequestGate` 拡張点）と
+//! [`Authenticator`]（ゲートと共有するキャッシュ）だけで賄う
+//! （越境クエリは全件データ層で 404。`scripts/accept/hub-wiring-accept.sh` の判定 A・B が検証する）。
 //!
-//! # 配線マーカー（`scripts/accept/hub-wiring-accept.sh` 判定 B が LOC 集計）
+//! # 配線マーカー
 //!
-//! `// --- wiring:begin ---` 〜 `// --- wiring:end ---` の区間が、利用側サービス
-//! （hub サービス）が新たに書く必要のある配線コードそのもの。PoC-6 の 207 行
-//! （3 エンドポイント × 手書き JWT 検証・クレーム抽出・境界チェック）に対し、
-//! ここでは検証ポリシー + JWKS 注入 + ゲート登録の十数行のみで済む。
+//! `// --- wiring:begin ---` 〜 `// --- wiring:end ---` の区間が、利用側サービスが新たに
+//! 書く配線コードそのもの（`scripts/accept/hub-wiring-accept.sh` 判定 B が LOC 集計する）。
+//! 検証ポリシー + JWKS 注入 + ゲート登録の十数行のみで済む。
 //!
-//! # `FANDHE_BACKEND_HUB_GATE=off`（NFR-6 「無関係パスへの影響」計測用、`benches/hub-nfr6-bench.sh`）
+//! # `FANDHE_BACKEND_HUB_GATE=off`
 //!
-//! 環境変数 `FANDHE_BACKEND_HUB_GATE=off` を設定すると `TenantGate` を登録せずに起動する
-//! （本クレート・依存自体はリンクされたまま。ビルド成果物としてのリンク
-//! コストとゲート登録コストを分離計測するための切り替え）。`GET /items` 系は
-//! この構成でもルート自体は登録済みのままだが、各ハンドラが `require_org`
-//! （`Authenticator::authenticate` 委譲）で認証を強制するため、有効なトークン
-//! なしに叩くと `401` になる（ゲート未登録＝認証なしで通る、という意味では
-//! ない）。NFR-6 計測は認証を要さない `GET /`（無関係パス）のみを対象にする。
+//! 設定すると `TenantGate` を登録せずに起動する（`benches/hub-nfr6-bench.sh` がリンクコストとゲート登録
+//! コストを分離計測するための切り替え）。この構成でも `/items` 系は各ハンドラが `require_org`
+//! （`Authenticator::authenticate` 委譲）で認証を強制するため、有効なトークンなしでは `401` になる。
+//! NFR-6 計測の対象は認証を要さない `GET /` のみ。
 //!
 //! ```bash
 //! cargo run --release -p fandhe-backend-plugin-hub-wiring --example hub_service_demo
@@ -139,14 +132,12 @@ fn demo_token(keypair: &RsaKeyPair, org_id: &str) -> String {
 }
 
 /// ゲート通過済みリクエストから `org_id` を取り出す。JWT 検証・クレーム抽出は
-/// 一切自前実装せず [`Authenticator::authenticate`]（本クレート提供）へ委譲する
-/// （TASK-9.5 の削減対象そのもの）。`FANDHE_BACKEND_HUB_GATE=off` 構成で `/items` 系へ
-/// 直接到達した場合（ゲート未登録）はここで検証が走り、失敗時はハンドラ単体でも
-/// フェイルクローズを維持する防御的多層化として応答を返す。ステータス
-/// マッピングは [`TenantGate::check`]（`src/gate.rs`）の判定ポリシーと完全に
-/// 一致させる（`org_id` クレーム欠落・空は `403`、それ以外の検証失敗は `401`。
-/// ここで独自に緩めると `FANDHE_BACKEND_HUB_GATE=off` 構成でのみステータスが食い違う
-/// 不整合を生むため、Cursor Bugbot 指摘対応で修正、PR #163）。
+/// 自前実装せず [`Authenticator::authenticate`]（本クレート提供）へ委譲する。
+/// `FANDHE_BACKEND_HUB_GATE=off` 構成（ゲート未登録）で `/items` 系へ直接到達した場合も
+/// ここで検証が走り、失敗時はハンドラ単体でフェイルクローズを維持する（防御的多層化）。
+/// ステータスは [`TenantGate::check`]（`src/gate.rs`）の判定ポリシーと完全に一致させる
+/// （`org_id` クレーム欠落・空は `403`、それ以外の検証失敗は `401`。緩めると
+/// `FANDHE_BACKEND_HUB_GATE=off` 構成でのみステータスが食い違う）。
 fn require_org(authenticator: &Authenticator, head: &RequestHead) -> Result<String, Response> {
     authenticator
         .authenticate(head)
@@ -279,7 +270,7 @@ async fn main() -> std::io::Result<()> {
 
     // bind 成功後にのみ readiness をログ出力する（`minimal` 例と同一方針）。
     // bind 前に出力すると、bind 失敗時にも "listening" 行が残る／レースする
-    // クライアントが connection refused になり得る（Cursor Bugbot 指摘対応）。
+    // クライアントが connection refused になり得る。
     let bound = server.bind("127.0.0.1:3100").await?;
     println!("hub_service_demo: listening on http://127.0.0.1:3100");
     println!("try: curl -i -H 'Authorization: Bearer {token}' http://127.0.0.1:3100/items");

@@ -1,34 +1,22 @@
-//! Outbox（追記専用イベントログ）ストレージ抽象（TASK-9.4 / #64 §4.1、実装は #243）。
+//! Outbox（追記専用イベントログ）のストレージ抽象。
 //!
-//! `docs/design/outbox-consent-integration.md` §4.1 が確定した trait 境界を
-//! そのまま実装する。コアは本 trait を一切知らない。
-//! `fandhe-backend-plugin-hub-wiring` を依存に加えた利用側サービスが、この
-//! trait の実装（インメモリ or PostgreSQL）を選択して注入する
-//! （依存方向: `PostgreSQL 実装（利用側）→ OutboxStore（本クレート）←
-//! インメモリ実装（本モジュール、テスト用）`）。
+//! `docs/design/outbox-consent-integration.md` §4.1 が確定した trait 境界をそのまま実装する。
+//! コアは本 trait を知らない。利用側サービスがインメモリ or PostgreSQL 実装を選んで注入する
+//! （依存方向: `PostgreSQL 実装（利用側）→ OutboxStore（本クレート）← インメモリ実装（テスト用）`）。
 //!
-//! # `RequestGate::check` との関係
+//! # 呼び出し位置
 //!
-//! [`crate::gate::TenantGate`]（`RequestGate` 拡張点）の判定通過**後**に、
-//! ハンドラ層（利用側サービスのエンドポイント実装）から呼ばれる想定であり、
-//! `RequestGate::check` の同期 API 制約（`crates/core/src/extension.rs` doc）
-//! の対象外（同ドキュメント §4.2）。本トレイト自体は同期 `fn` として設計
-//! されている（§4.1 のシグネチャに合わせたもの。PostgreSQL 実装で非同期 DB
-//! クライアントを用いる場合はシグネチャを `async fn` へ変更する必要がある
-//! 旨が §4.2 に記載されているが、本クレートに実装するインメモリ版は
-//! I/O を伴わないため、本タスクでは §4.1 の同期シグネチャをそのまま採用する）。
+//! [`crate::gate::TenantGate`] の判定通過**後**にハンドラ層から呼ばれる想定で、
+//! `RequestGate::check` の同期 API 制約の対象外（§4.2）。インメモリ実装は I/O を伴わないため
+//! §4.1 のシグネチャどおり同期 `fn` とする（PostgreSQL 実装で非同期 DB クライアントを
+//! 用いる場合は `async fn` への変更が必要、§4.2）。
 //!
 //! # トランザクション境界
 //!
-//! [`OutboxStore::enqueue`] の PostgreSQL 実装は、呼び出し元の業務
-//! トランザクション内で実行する契約とする（§5.3）。本クレートはトランザク
-//! ション管理そのものを担わない。
+//! [`OutboxStore::enqueue`] の PostgreSQL 実装は、呼び出し元の業務トランザクション内で
+//! 実行する契約とする（§5.3）。本クレートはトランザクション管理を担わない。
 //!
-//! # pay-for-what-you-use
-//!
-//! 本モジュールは `sqlx`/`tokio-postgres` 等の DB クライアントに一切依存
-//! しない。インメモリ実装（[`InMemoryOutboxStore`]）は既存依存（`std`
-//! のみ）で完結し、新規依存を追加しない。
+//! DB クライアントには依存せず、[`InMemoryOutboxStore`] は `std` のみで完結する。
 
 use std::sync::Mutex;
 
