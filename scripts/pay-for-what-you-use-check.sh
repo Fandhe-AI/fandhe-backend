@@ -1,47 +1,23 @@
 #!/usr/bin/env bash
 # pay-for-what-you-use（.claude/rules/pay-for-what-you-use.md）を機械的に PASS/FAIL
-# 判定するゲートスクリプト（TASK-2.2、#19、docs/spec/05-tasks.md）。
-#
-# 前提タスク TASK-2.1（#18）で `webrtc-proxy` feature（`optional = true` + `dep:` 構文、
-# crates/core/Cargo.toml）によるプラグイン境界第 1 号が確立されたが、検証は
-# `docs/design/plugin-boundary.md` 6 節の手動コマンド表に留まっていた。本スクリプトは
-# 「プラグイン feature 無効時に当該プラグインの依存クレート・`unsafe`・コードが 0 件で
-# 載らないこと」を次の 5 段で機械検証する:
-#
+# 判定するゲートスクリプト（TASK-2.2、docs/spec/05-tasks.md）。
+# 「プラグイン feature 無効時に当該プラグインの依存クレート・`unsafe`・コードが 0 件で載らない
+# こと」を 5 段で機械検証する（手動コマンド表は docs/design/plugin-boundary.md 6 節）:
 #   (a) `cargo metadata` から `fandhe-backend-core` の `[features]` を動的列挙し、
-#       `dep:fandhe-backend-plugin-*` を含む feature を「プラグイン feature」として抽出する
-#       （feature 増加時にスクリプト変更不要。`dep-audit.sh`・`dep-direction-check.sh`
-#       と同方針）。0 件はスクリプト自体の腐敗を疑い FAIL（フェイルクローズ）
-#   (b) `cargo tree`: 無効構成（--no-default-features）に全プラグインクレートが
-#       出現しないこと（依存 0 件の直接検証）。各 feature 単独有効化（ポジティブ
-#       コントロール）で当該クレートが出現し、他プラグインは混入しないこと
-#       （配線切れ・列挙腐敗の検知）
-#   (c) `cargo geiger`: 無効構成の依存グラフにプラグインクレートが含まれないこと
-#       （依存グラフに載らなければ unsafe も載らない、unsafe 0 件の検証）
-#   (d) リリースバイナリサイズ: `crates/core/examples/minimal` を無効構成／
-#       `--all-features` の 2 構成でビルドし、無効構成 <= 有効構成であること。
-#       補強としてシンボル表（nm）に `fandhe_backend_plugin` 由来シンボルが出現しないことを検証
-#       （コード 0 件の直接検証。nm 不在時はこの補強のみ SKIP、サイズ比較は維持）
+#       `dep:fandhe-backend-plugin-*` を含む feature をプラグイン feature として抽出する
+#       （feature 増加時にスクリプト変更不要）。0 件はスクリプト自体の腐敗を疑い FAIL
+#   (b) `cargo tree`: 無効構成（--no-default-features）に全プラグインクレートが出現しないこと。
+#       各 feature 単独有効化で当該クレートが出現し他プラグインは混入しないこと（配線切れの検知）
+#   (c) `cargo geiger`: 無効構成の依存グラフにプラグインクレートが無いこと（載らなければ unsafe も無い）
+#   (d) リリースバイナリサイズ: `crates/core/examples/minimal` の無効構成 <= `--all-features` 構成。
+#       補強に nm のシンボル表で `fandhe_backend_plugin` 由来シンボルが無いこと（nm 不在時は補強のみ SKIP）
 #   (e) 全構成ビルド: 無効構成・feature 単独構成ごと・`--all-features` がすべて成功すること
 #
 # 判定不能（前提ツール欠如・cargo 実行失敗・列挙 0 件等）はフェイルクローズで FAIL とし、
 # 「検証していないのに PASS 扱い」を防ぐ（.claude/rules/security.md）。
-#
-# 呼び出し元: `.github/workflows/ci.yml` の `pay-for-what-you-use` ジョブ、または人間が
-# `bash scripts/pay-for-what-you-use-check.sh` として直接実行する。
-#
-# 情報提示（ゲートではない）用途の `scripts/dep-impact.sh` とは役割を分けて併存させる
-# （dep-impact.sh は記録台帳向けの計測値出力、本スクリプトは PASS/FAIL 判定）。
-#
-# セルフテスト: `scripts/tests/run-pay-for-what-you-use-tests.sh`（ネットワーク・cargo
-# ビルド不要）。(a) は `--metadata-file`、(b) は `--tree-negative-file`・
-# `--tree-positive-dir`、(c) は `--geiger-packages-file`、(d) のサイズ比較・シンボル検査
-# ロジックは `--size-negative`/`--size-positive`/`--symbols-file` で実データ取得を
-# 差し替え、workspace の実状態・cargo ビルドに依存せず判定ロジックを検証する。
-# (c) のリトライループ自体は環境変数 `PFWU_GEIGER_CMD`（geiger コマンド差し替え）・
-# `PFWU_GEIGER_RETRY_WAIT`（バックオフ基準秒数、既定 5）でモック検証する（Issue #212）。
-# (e) は cargo ビルドそのものが検証対象のため fixture 化せず、本スクリプトの通常実行
-# （CI・人間によるローカル実行）でのみ検証される。
+# 呼び出し元: ci.yml の `pay-for-what-you-use` ジョブ、または人間による直接実行。
+# セルフテスト: `scripts/tests/run-pay-for-what-you-use-tests.sh`（(a)〜(d) は `--metadata-file` 等の
+# 注入口で実データ取得を差し替える。(e) は cargo ビルド自体が検証対象のため通常実行でのみ検証）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -269,11 +245,11 @@ else
     # フォールスルーすると、空リストに対する走査は必ず leaked=0 件となり黙って
     # PASS 相当（未実行のまま無検証で終了）してしまう。取得経路のどこかで既に
     # fail() 済みかどうかを geiger_step_failed で追跡し、未報告のまま空になった
-    # 場合は下（*）で明示的にフェイルクローズする（Bugbot 指摘、PR #134/#19）。
+    # 場合は下（*）で明示的にフェイルクローズする。
     geiger_step_failed=0
     # /tmp 配下の一時ログは固定パスだと、共有 self-hosted ランナー上で同時実行中の
     # 別ジョブが同じファイルを truncate し、jq/geiger の失敗内容が握り潰されて
-    # geiger_packages が意図せず空になる恐れがある（Bugbot 指摘）。job/PID ごとに
+    # geiger_packages が意図せず空になる恐れがある。job/PID ごとに
     # 一意なパスにして競合を防ぐ。
     geiger_log="/tmp/pfwu-check-geiger.${GITHUB_RUN_ID:-local}.$$.log"
     geiger_jq_log="/tmp/pfwu-check-geiger-jq.${GITHUB_RUN_ID:-local}.$$.log"
@@ -300,45 +276,20 @@ else
             geiger_step_failed=1
             geiger_packages=""
         else
-            # cargo-geiger はビルドを伴い CI ランナー環境（レジストリ通信・並行ジョブに
-            # よるキャッシュ競合等）に起因する一過性の失敗実績があるため、判定を FAIL に
-            # 倒す前に複数回再試行する（fail-closed の後退ではなく、決定的な失敗と
-            # 一過性の失敗を区別するための最小限のノイズ低減。全試行が失敗した場合のみ
+            # cargo-geiger はビルドを伴い、CI ランナー環境（レジストリ通信・並行ジョブによる
+            # キャッシュ競合等）に起因する一過性の失敗があるため、FAIL に倒す前に複数回再試行する
+            # （決定的な失敗と一過性の失敗を区別する最小限のノイズ低減。全試行が失敗した場合のみ
             # 下記ログ出力を経て FAIL 判定する）。
-            # cargo-geiger は --target-dir オプションを持たないため、(d) の release
-            # ビルド同様の隔離は CARGO_TARGET_DIR 環境変数で行う。self-hosted ランナー
-            # では CARGO_TARGET_DIR がジョブ間で共有される構成になっており、並行実行中の
-            # 他ブランチ（本 PR には存在しない crate を含む）のビルド成果物・増分メタ
-            # データを cargo-geiger が誤って再利用しようとして
-            # `Io(Os { code: 2, kind: NotFound, ... })` で失敗する事例を実機で確認した
-            # （PR #134/#19 CI、診断ログ出力により特定）。専用ディレクトリに隔離することで
-            # 他ジョブの状態に左右されない決定的な実行にする。
-            #
-            # PR #164/#24 CI（headSha 341a50b）で `assertion failed:
-            # self.pending_ids.insert(id)`（cargo-0.86.0 の PackageSet 内部パニック）に
-            # よる 2 回連続失敗を実機で確認した。ローカル隔離環境（専用 CARGO_HOME・
-            # 単独実行）では同一コマンドが決定的に成功し、`crates/ws-load-client`
-            # 追加後の依存グラフ自体に起因する恒常的な失敗ではないと切り分けた
-            # （cargo-geiger は --manifest-path で指定した crates/core の到達可能な
-            # 依存のみを解決し、workspace の他メンバー（ws-load-client 含む）を
-            # 含めない。step (b) の cargo tree 結果とも一致）。self-hosted ランナー上で
-            # 他ジョブが `~/.cargo/registry`（CARGO_HOME、ジョブ間共有）のレジストリ
-            # キャッシュ/インデックスを同時に更新するタイミングと衝突すると、cargo の
-            # PackageSet 構築が重複 PackageId 挿入で panic する一過性レースだと考えられる。
-            # 2 回の再試行では同時実行中の他ジョブの完了を待ちきれず連続失敗しうるため、
-            # 試行回数を 3 回に増やし、試行間に短いバックオフ（他ジョブのレジストリ
-            # アクセスが収まる時間を確保）を入れて再現率を下げる。
-            # geiger 実行前にレジストリキャッシュを cargo fetch で温める（PR #274 CI で
-            # 特定した恒常故障への対処）。`assertion failed: self.pending_ids.insert(id)`
-            # （cargo-0.86.0 PackageSet 内部パニック）は、レジストリキャッシュに未取得の
-            # クレートが残っていて cargo-geiger 自身のダウンロード経路（PackageSet::
-            # download）へ入った場合に再現する既知の弱点で、キャッシュが完備していれば
-            # この経路自体を通らない。ローカル検証では同一コミット・同一コマンドが
-            # キャッシュ完備環境で決定的に成功し、stderr のノイズ（Failed to match）も
-            # CI と完全一致した（差はパニックの有無のみ）。runner コンテナの再作成等で
-            # 共有 CARGO_HOME がコールドになると 3 回リトライでも回復しないため、
-            # 事前 fetch で決定的に回避する。fetch 自体の失敗はここで fail にしない
-            # （直後の geiger リトライループが既存のフェイルクローズ判定を担う）。
+            # --target-dir オプションが無いため、(d) の release ビルド同様の隔離は CARGO_TARGET_DIR
+            # 環境変数で行う。self-hosted ランナーでは CARGO_TARGET_DIR がジョブ間で共有され、
+            # 並行実行中の他ブランチのビルド成果物・増分メタデータを誤って再利用して
+            # `Io(Os { code: 2, kind: NotFound, ... })` で失敗しうるため、専用ディレクトリへ隔離する。
+            # `assertion failed: self.pending_ids.insert(id)`（cargo-0.86.0 の PackageSet 内部
+            # パニック）は、レジストリキャッシュに未取得のクレートが残り cargo-geiger 自身の
+            # ダウンロード経路（PackageSet::download）へ入ると再現する既知の弱点。共有 CARGO_HOME が
+            # コールドだと再試行（3 回・試行間に短いバックオフ）でも回復しないため、geiger 実行前に
+            # `cargo fetch` でキャッシュを温めて決定的に回避する。fetch 自体の失敗はここで fail に
+            # しない（直後の geiger リトライループがフェイルクローズ判定を担う）。
             if [ -z "${PFWU_GEIGER_CMD:-}" ]; then
                 cargo fetch --manifest-path "${CORE_MANIFEST}" >/dev/null 2>&1 \
                     || echo "[geiger] 事前 cargo fetch に失敗しました（geiger 本体の試行は継続します）" >&2
@@ -459,7 +410,7 @@ if [ "${SKIP_BUILD_STEPS}" -eq 0 ] && [ -z "${SIZE_NEGATIVE}" ] && [ -z "${SIZE_
     else
         fail "d: バイナリサイズ計測（無効構成ビルド） — cargo build に失敗しました（/tmp/pfwu-check-build-negative.log 参照）"
         # /tmp 配下のログは CI ランナー上でジョブ終了後に消え、GitHub Actions の
-        # ログにも残らない（geiger と同じ理由。Bugbot レビュー PR #134/#19 指摘対応）。
+        # ログにも残らない（geiger と同じ理由）。
         # 原因調査を次回実行で即座に行えるよう、stdout（CI ログに残る）へも出力する。
         if [ -f /tmp/pfwu-check-build-negative.log ]; then
             echo "----- cargo build stderr（無効構成, /tmp/pfwu-check-build-negative.log） -----"
@@ -540,7 +491,7 @@ else
     build_failed=()
     # (c)(d) と同じ理由で、self-hosted ランナー上の共有 target ディレクトリを
     # そのまま使うとジョブ間の並行ビルドが成果物・増分メタデータを汚染し、この
-    # ステップだけがフレークする（Bugbot レビュー PR #134/#19 指摘対応）。
+    # ステップだけがフレークする。
     # --target-dir で専用ディレクトリに隔離し、他ジョブの状態に左右されない
     # 決定的な実行にする。
     build_target_dir_e="${TARGET_DIR}-e"

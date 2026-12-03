@@ -1,50 +1,24 @@
 #!/usr/bin/env bash
-# 変更影響範囲閉包の機械判定（TASK-13.1/#49 で新設、docs/spec/04-requirements.md REQ-13・
-# docs/spec/05-tasks.md TASK-13.1）。
-#
-# 3 種の拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`。実体は
-# `crates/core/src/plugin.rs` の固定シーム `try_intercept` / `try_handle_upgrade` に
-# 集約される。`docs/design/plugin-boundary.md` 3〜5 節参照）への集約により、新規プロトコル
-# 追加時の変更ファイル一覧が「プラグインクレート内 + コア側許容シーム + テスト + 文書/運用」の
-# 4 カテゴリ（A〜D）に閉じるかを機械判定する。A〜D の外（E）に該当するファイルが 1 件でも
-# あれば「閉包していない」と判定し、当該ファイルを列挙する（REQ-13 の「新規プロトコル追加が
-# 既存拡張点に閉じるか、閉じない場合はその理由が設計文書に明記される」という受け入れ基準を
-# 実例で検証するための土台）。
+# 変更影響範囲閉包の機械判定（docs/spec/04-requirements.md REQ-13・docs/spec/05-tasks.md TASK-13.1）。
+# 3 種の拡張点（Middleware / UpgradeHandler / RequestGate。実体は crates/core/src/plugin.rs の
+# 固定シーム、docs/design/plugin-boundary.md 3〜5 節）への集約により、新規プロトコル追加時の
+# 変更ファイルが A〜D に閉じるかを判定する。E が 1 件でもあれば「閉包していない」として列挙する。
 #
 # 分類（先勝ち・上から順に評価）:
 #   C. テスト:               crates/core/tests/**、crates/plugin-*/tests/**
-#   A. プラグインクレート内: crates/plugin-*/**（C に該当しない残り）
-#   B. コア側許容シーム:     crates/core/Cargo.toml・crates/core/src/plugin.rs・
-#                             crates/core/src/server.rs・crates/core/src/lib.rs
-#   D. ドキュメント・運用:   docs/**、scripts/**、CLAUDE.md、AGENTS.md、.github/**、
-#                             deny.toml（依存ライセンス許可リスト。crate 実装ではなく
-#                             workspace 全体の依存ガバナンス設定。`docs/design/plugin-boundary.md`
-#                             345 行が示すとおり、新規プラグイン追加に伴うライセンス許可追加は
-#                             `dep-audit.sh` が検証する運用上の副作用であり、拡張点の設計失陥では
-#                             ないためホワイトリストに含める）
-#   E. 上記いずれにも該当しない残り（例: crates/http/**、crates/routes/**、
-#      crates/core/src/ のその他ファイル）→ 閉包違反
+#   A. プラグインクレート内: crates/plugin-*/**（C 以外）
+#   B. コア側許容シーム:     crates/core/Cargo.toml・crates/core/src/{plugin,server,lib}.rs
+#   D. ドキュメント・運用:   docs/**、scripts/**、CLAUDE.md、AGENTS.md、.github/**、deny.toml
+#                             （deny.toml のライセンス許可追加はプラグイン追加に伴う運用上の副作用）
+#   E. 上記以外（例: crates/http/**、crates/routes/**）→ 閉包違反
 #
-# 使い方:
-#   scripts/extension-closure-check.sh --commit <sha>       # git diff-tree で変更ファイルを取得
-#   scripts/extension-closure-check.sh --files-from <file>  # セルフテスト用注入口（1 行 1 パス）
-#
+# 使い方: `--commit <sha>`（git diff-tree）/ `--files-from <file>`（セルフテスト用注入口、1 行 1 パス）。
 # 判定不能（sha 形式不正・git 失敗・引数欠落・対象ファイル 0 件）はフェイルクローズで FAIL とし、
 # 「検証していないのに PASS 扱い」を防ぐ（`.claude/rules/security.md`）。sha は
-# `^[0-9a-fA-F]{7,40}$` で形式検証してから git へ渡し、`eval` は使用しない
-# （`.claude/rules/security.md` A03 インジェクション対策）。
-#
-# 呼び出し元: 人間が実例 3 件（WebSocket/GraphQL/WebRTC 追加コミット）に対して直接実行する
-# （`docs/design/extension-closure-verification.md` 参照）。TASK-13.2/#50 で
-# `.github/workflows/ci.yml` の Checkout に `fetch-depth: 0` を追加し、
-# `scripts/accept/req13-change-impact-accept.sh`（基準 D）から実コミット sha 検証を
-# CI 常設化した（shallow clone による誤 FAIL 制約を解消）。加えて
-# `scripts/extension-closure-gate.sh`（TASK-13.2/#50 新設）が `--files-from` 経由で
-# 新規プラグイン追加 PR の差分に対し本スクリプトを自動実行する
-# （`docs/design/dependency-graph-contract.md` 4 節）。
-#
-# セルフテスト: `scripts/tests/run-extension-closure-tests.sh`
-#   （fixture のファイルリストで PASS/FAIL/フェイルクローズ挙動を固定化する）。
+# `^[0-9a-fA-F]{7,40}$` で検証してから git へ渡し、`eval` は使わない（A03 対策）。
+# 呼び出し元: 人手実行（docs/design/extension-closure-verification.md）・
+# scripts/accept/req13-change-impact-accept.sh（CI は shallow clone による誤 FAIL を避け `fetch-depth: 0`）・
+# scripts/extension-closure-gate.sh（docs/design/dependency-graph-contract.md 4 節）。
 
 set -euo pipefail
 
@@ -124,14 +98,10 @@ else
 fi
 
 # 対象ファイル 0 件判定は、行 155 で報告する「対象ファイル総数」と同じ
-# `grep -c .`（空行を除いた実ファイル数）を判定根拠にする（PR #147 Bugbot 指摘対応）。
-# 元々の `[ -z "${changed_files}" ]` 単独判定は、`--commit` / `--files-from` のいずれも
-# `$(...)` コマンド置換経由で `changed_files` を組み立てており、コマンド置換が末尾の
-# 改行をすべて剥がすため、空行のみの入力は必ず空文字列に潰れて実質的に等価だった
-# （空行のみの入力が「空でない文字列」として `-z` 判定をすり抜ける経路は確認できていない）。
-# とはいえ判定根拠を「報告する総数」と一致させ、将来の呼び出し経路追加（`changed_files`
-# の組み立て方が変わる等）でも空白行のみの入力を確実にフェイルクローズさせるための
-# 防御的多重化として、総数ベースの判定に統一する。
+# 対象ファイル 0 件の判定は、報告する「対象ファイル総数」と同じ `grep -c .`（空行を除いた
+# 実ファイル数）を根拠にする。`$(...)` が末尾改行を剥がすため `-z` 単独でも空行のみの入力は
+# 空文字列に潰れるが、呼び出し経路が変わっても空白行のみの入力を確実にフェイルクローズさせる
+# ため、総数ベースの判定に統一する。
 changed_files_count="$(printf '%s\n' "${changed_files}" | grep -c . || true)"
 if [ "${changed_files_count}" -eq 0 ]; then
     fail "対象 — 変更ファイルが 0 件でした（測定不能）"

@@ -1,38 +1,24 @@
 #!/usr/bin/env bash
-# 拡張点への変更影響範囲閉包 PR ゲート（TASK-13.2/#50 で新設、
-# docs/spec/04-requirements.md REQ-13・docs/design/dependency-graph-contract.md 4 節）。
-#
-# `scripts/extension-closure-check.sh`（TASK-13.1/#49）が確立した A〜D/E 判定エンジンを
-# 「新規プラグイン追加 PR への自動実行」（同スクリプト冒頭 doc の TASK-13.2 引き継ぎ事項）
-# として運用するための薄いラッパー。
+# 拡張点への変更影響範囲閉包 PR ゲート（docs/spec/04-requirements.md REQ-13・
+# docs/design/dependency-graph-contract.md 4 節）。`scripts/extension-closure-check.sh` の
+# A〜D/E 判定を「新規プラグイン追加 PR への自動実行」として運用する薄いラッパー。
 #
 # 手順:
 #   1. `git diff --name-only <merge-base>...HEAD` で変更ファイル一覧を取得する
-#   2. 変更に `crates/plugin-*` または `crates/core/src/plugin.rs` が含まれない場合は
-#      「拡張点に無関係な PR」として対象外（SKIP・exit 0）とする
+#   2. `crates/plugin-*`・`crates/core/src/plugin.rs` を含まない PR は対象外（SKIP・exit 0）とする
 #   3. 含まれる場合、`extension-closure-check.sh --files-from` で閉包判定する
-#   4. E（閉包違反候補）ファイルがあれば、HEAD 時点の `docs/design/*.md` に各 E ファイル
-#      パスの記載（`grep -F`）があるか照合する。全件記載ありなら「理由明記済み逸脱」として
-#      WARN 付き PASS、1 件でも未記載なら FAIL とする
-#      （`docs/design/dependency-graph-contract.md` 4 節の運用手順の実装）
+#   4. E ファイルがあれば、HEAD 時点の `docs/design/*.md` に各 E ファイルのパスの記載
+#      （`grep -F`）があるか照合する。全件記載ありなら「理由明記済み逸脱」として WARN 付き
+#      PASS、1 件でも未記載なら FAIL とする
 #
 # 判定不能（git 失敗・merge-base 解決不能・不正な ref・空差分等）はフェイルクローズで FAIL
 # とし、「検証していないのに PASS 扱い」を防ぐ（`.claude/rules/security.md`）。
-#
-# 使い方:
-#   scripts/extension-closure-gate.sh --base <ref>          # CI: origin/${{ github.base_ref }}
-#   scripts/extension-closure-gate.sh --files-from <file>   # セルフテスト用注入口（1 行 1 パス）
-#
 # セキュリティ: ref は `git rev-parse --verify --end-of-options` で検証してから使用し、
-# `eval` は使用しない。diff 由来のファイルパスはデータとして扱い（`printf '%s'`・`grep -F`）、
-# シェル展開させない（`.claude/rules/security.md` A03 インジェクション対策）。
+# `eval` は使わない。diff 由来のファイルパスはデータとして扱い（`printf '%s'`・`grep -F`）、
+# シェル展開させない（A03 対策）。
 #
-# 呼び出し元: `.github/workflows/ci.yml` の `unsafe-triage` ジョブ（`pull_request` イベント時
-# のみ、`--base origin/${{ github.base_ref }}`）。人間が直接実行する場合は
-# `--base origin/main` 等を指定する。
-#
-# セルフテスト: `scripts/tests/run-extension-closure-gate-tests.sh`
-#   （fixture のファイルリストで SKIP/PASS/WARN-PASS/FAIL・フェイルクローズ挙動を固定化する）。
+# 使い方: `--base <ref>`（ci.yml の `unsafe-triage` ジョブが PR 時に origin/${{ github.base_ref }}
+# で呼ぶ）/ `--files-from <file>`（セルフテスト用）。
 
 set -euo pipefail
 

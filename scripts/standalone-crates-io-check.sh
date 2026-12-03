@@ -1,43 +1,24 @@
 #!/usr/bin/env bash
-# standalone クレートの crates.io 依存のみビルド検証（イシュー #371）。
+# standalone クレートの crates.io 依存のみビルド検証。
 #
-# `templates/*`・`examples/*` の standalone クレートは、依存を
-# `version = "0.1.0"` + `path = "../../crates/..."` の併記で宣言しており、CI・
-# ローカルの `cargo build`/`cargo test` は常にローカル実装（HEAD）に対して行われる。
-# そのため「利用者が README / Cargo.toml 冒頭コメントの案内どおり `path` を外して
-# リポジトリ外へコピーした場合に、crates.io 公開版（0.1.0）だけでビルド・テストが
-# 通るか」はどこでも機械検証されておらず、crates/ 側 API が公開版と乖離した際に
-# 「コピーすると壊れるテンプレート」をすり抜ける。本スクリプトは各クレートを
-# 一時ディレクトリへコピーし、`path` 指定を除去した上で crates.io レジストリ解決
-# のみで `cargo build` → `cargo test` を実行することでこの乖離を検知する。
+# `templates/*`・`examples/*` は依存を `version = "0.1.0"` + `path = "../../crates/..."` の併記で
+# 宣言し、CI・ローカルの cargo は常にローカル実装（HEAD）に対して動く。そのため、利用者が案内
+# どおり `path` を外してリポジトリ外へコピーしたとき crates.io 公開版だけでビルド・テストが通るかは
+# 他で検証されず、crates/ 側 API の乖離が「コピーすると壊れるテンプレート」をすり抜ける。
+# 本スクリプトは各クレートを一時ディレクトリへコピーし、`path` 指定を除去して crates.io 解決のみで
+# `cargo build` → `cargo test` を実行して乖離を検知する。
+# 呼び出し元: .github/workflows/standalone-crates-io.yml（ローカルでも同一コマンドで再現できる）。
 #
-# .github/workflows/standalone-crates-io.yml から呼ばれる（PR paths トリガー +
-# 週次 schedule + workflow_dispatch。ci.yml へ相乗りしない理由は同 workflow の
-# 冒頭コメント参照）。ローカルでも同一コマンドで再現できる。
+# 判定は fail-closed（.claude/rules/security.md）。次はいずれも exit 1:
+# - 対象クレートの検出が 0 件（ディレクトリ構成ドリフト）
+# - `path` 除去件数が 0 件（Cargo.toml 書式ドリフトで sed が空振り）／除去後に `path =` が残存
+# - 1 クレートでも build/test が FAIL
+# - SKIP マーカーの理由が空、または全クレートが SKIP され PASS が 0 件
 #
-# 判定は fail-closed（.claude/rules/security.md）:
-# - 対象クレートの検出が 0 件（ディレクトリ構成ドリフト）→ exit 1
-# - `path` 除去件数が 0 件（Cargo.toml 書式ドリフトで sed が空振り）→ exit 1
-# - 除去後に `path =` 指定が残存（除去漏れ）→ exit 1
-# - 1 クレートでも build/test FAIL → exit 1
-# - SKIP マーカーの理由が空 → exit 1（下記 SKIP 節参照）
-# - 全クレートが SKIP され PASS が 0 件（検証が実質何もしていない）→ exit 1
-#
-# SKIP（crates.io 未再公開の新 API 依存、イシュー #433）:
-# `crates/` 側で新規 API を追加後、次の crates.io 再公開（lockstep バージョニング、
-# docs/design/crates-io-release.md）までの間は、その API を使う examples/* は
-# crates.io 公開版のみでは解決できずこの検証を通らない（依存自体を後退させるのは
-# 本末転倒）。対象クレート直下に `.standalone-crates-io-skip` を置くと理由 1 行を
-# 読み取って stage 3 の build/test を SKIP する（PASS 扱いにはしない。集計に
-# SKIP として残し、検証をすり抜けさせない）。ファイルは空であってはならない
-# （理由必須、fail-closed）。
-#
-# 恒久的な抜け道にしない: 次回 crates.io 公開時に
-# `docs/design/crates-io-release.md` の公開手順で該当マーカーを削除し再検証する
-# （同ファイルに手順を明記済み）。
-#
-# 使い方:
-#   bash scripts/standalone-crates-io-check.sh
+# SKIP: `crates/` 側へ追加した新 API を使う examples/* は、次の crates.io 再公開（lockstep
+# バージョニング、docs/design/crates-io-release.md）まで公開版だけでは解決できない。対象クレート
+# 直下の `.standalone-crates-io-skip`（理由 1 行必須）で stage 3 の build/test を SKIP する。
+# PASS 扱いにはせず集計に SKIP として残す。再公開時に同文書の手順でマーカーを削除して再検証する。
 set -euo pipefail
 
 usage() {
@@ -132,7 +113,7 @@ for crate_dir in "${crate_dirs[@]}"; do
     rm -rf "${copy_dir}/target"
     # 一時コピーはリポジトリ外にあり root の rust-toolchain.toml のピンが効かない。
     # `--default-toolchain none` の新規 runner では toolchain 未選択で cargo が失敗
-    # するため、ピンごと同梱して repo と同一ツールチェーンで検証する（Bugbot 指摘対応）。
+    # するため、ピンごと同梱して repo と同一ツールチェーンで検証する。
     cp "${REPO_ROOT}/rust-toolchain.toml" "${copy_dir}/"
 
     manifest="${copy_dir}/Cargo.toml"

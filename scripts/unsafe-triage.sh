@@ -1,35 +1,26 @@
 #!/usr/bin/env bash
-# unsafe 追加の検知トリアージ（TASK-12.1-1、#79、docs/spec/05-tasks.md）:
-# workspace（crates/*/src・crates/*/tests、target/ 除外）を走査し、クレート別の
-# `unsafe` 使用箇所数・`#[allow(unsafe_code)]` 使用数を、コミット済みの
-# scripts/unsafe-baseline.json と比較する「ラチェット」方式で増加を検知する。
-#
-# 位置づけ: workspace lint `unsafe_code = "warn"`（Cargo.toml、clippy -D warnings で
-# 実質 deny）は `#[allow(unsafe_code)]` を付与すれば迂回できてしまう。本スクリプトは
-# その迂回・新規追加を機械的に検知し、CI（ci.yml の unsafe-triage ジョブ）で早期に
-# 拾う。依存 crate 側の unsafe 増減は scripts/dep-impact.sh（cargo-geiger）の守備範囲で
-# あり、本スクリプトは workspace 自身のコードに限定する。
+# unsafe 追加の検知トリアージ（TASK-12.1-1、docs/spec/05-tasks.md）:
+# workspace（crates/*/src・crates/*/tests、target/ 除外）を走査し、クレート別の `unsafe` 使用
+# 箇所数・`#[allow(unsafe_code)]` 使用数を、コミット済みの scripts/unsafe-baseline.json と
+# 比較する「ラチェット」方式で増加を検知する。workspace lint `unsafe_code = "warn"` は
+# `#[allow(unsafe_code)]` で迂回できるため、その迂回・新規追加を CI の unsafe-triage ジョブで
+# 拾う。依存 crate 側は scripts/dep-impact.sh（cargo-geiger）の守備範囲で、本スクリプトは
+# workspace 自身のコードに限定する。
 #
 # 判定:
 #   - いずれかのクレートで unsafe 使用数・allow(unsafe_code) 数が baseline より増加
 #     → 増加箇所（file:line）を報告して exit 1
 #   - unsafe を含むファイルに `// SAFETY:` コメントが 1 件もない
-#     → baseline 内の増減に関わらず exit 1（.claude/rules/coding-rust.md の
-#       SAFETY 根拠必須規約の機械強制）
-#   - 減少のみ（増加なし）→ exit 0 で通過しつつベースライン縮小を提案（情報出力）
-#   - 同数 → exit 0
+#     → baseline 内の増減に関わらず exit 1（.claude/rules/coding-rust.md の SAFETY 根拠必須規約）
+#   - 減少のみ → exit 0 で通過しつつベースライン縮小を提案（情報出力）／同数 → exit 0
 #
-# `--update-baseline`: 現状値から scripts/unsafe-baseline.json を再生成する
-# （初回生成・意図した unsafe 追加をレビュー承認のうえ取り込む場合に使う）。
+# `--update-baseline`: 現状値から baseline を再生成する（初回・意図した unsafe 追加を承認のうえ取り込む）。
 # SAFETY チェックが失敗する状態では更新を許可しない（SAFETY 根拠なき unsafe を
 # ベースラインへ書き込ませない安全側の判断）。
 #
-# 既知の限界（誤検知は許容し、人間のレビューで確認する安全側に倒す方針）:
-#   - コメント・文字列リテラル中の `unsafe fn` 等の字面は検知対象に含まれうる
-#     （bash/grep によるテキストベース検査のため、Rust パーサではない）。
-#   - 単なる `unsafe` という語（例: 説明文中の \`unsafe\`）は誤検知を避けるため
-#     カウント対象外とし、`unsafe fn` / `unsafe impl` / `unsafe trait` /
-#     `unsafe extern` / `unsafe {` の実利用パターンのみを対象にする。
+# 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
+# ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
+# は数えず、`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` のみ対象。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

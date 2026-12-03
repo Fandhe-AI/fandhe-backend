@@ -1,28 +1,21 @@
 #!/usr/bin/env bash
-# 機能要求→実装→テスト一貫改修フローの機械チェック（TASK-12.2-1、#81、REQ-12(b)）:
+# 機能要求→実装→テスト一貫改修フローの機械チェック（TASK-12.2-1、REQ-12(b)）:
 # 実装（crates/<name>/src/**/*.rs）の変更にテスト追加（crates/<name>/tests/** の変更、
 # または src 側の追加行に #[test] / #[tokio::test] / #[cfg(test)] / doc test フェンス
 # `/// ```` を含む）が伴わないクレートを検出し、伴っていなければ非 0 終了する
 # （フェイルクローズ、.claude/rules/security.md）。
 #
-# 位置づけ: docs/design/feature-modification-flow.md の「実装」→「テスト追加」段階の
-# 同時性を機械的に担保する。改善提案フロー（scripts/unsafe-triage.sh 等）が
-# コードベースの「安全性」を機械検査するのに対し、本スクリプトは「実装とテストの
-# 同時性」を機械検査する（役割は独立、対象データも独立）。
-#
-# 本スクリプトを CI の必須ゲートとして PR に組み込む対応は #82（完遂判定への
-# 組み込み）のスコープ。本 TASK-12.2-1 では機構本体とセルフテストの提供に留める
-# （scripts/tests/run-feature-flow-tests.sh・.github/workflows/ci.yml の
-# unsafe-triage ジョブから当該セルフテストのみを呼ぶ）。
+# docs/design/feature-modification-flow.md の「実装」→「テスト追加」段階の同時性を機械的に
+# 担保する。unsafe-triage.sh 等の「安全性」検査とは役割も対象データも独立している。
 #
 # 使い方:
 #   feature-flow-check.sh --base <base-rev> [--head <head-rev>] \
 #       [--allow-no-tests <クレート名> "<理由>"]...
 #
-# --allow-no-tests は「テストを追加しない」ことを明示的に許容する理由必須の除外
-# フラグ。暗黙スキップは設けない（フェイルクローズ、.claude/rules/security.md）。
-# 除外を使った場合は警告を出力し exit 0 を維持する（レビューで人間が理由を確認する
-# 前提。REQ-12(b) の一貫改修フローは自動適用・自動マージを行わない方針と同じ発想）。
+# --allow-no-tests は「テストを追加しない」ことを明示的に許容する理由必須の除外フラグ。
+# 暗黙スキップは設けない（フェイルクローズ、.claude/rules/security.md）。除外を使った場合は
+# 警告を出力して exit 0 を維持する（レビューで人間が理由を確認する前提。一貫改修フローは
+# 自動適用・自動マージを行わない方針と同じ）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -95,8 +88,8 @@ fi
 
 # crates/<crate_dir>/Cargo.toml の [package] name を返す（存在しない・取得不能なら
 # 何も出力せず失敗を返す）。--allow-no-tests はディレクトリ名だけでなく Cargo
-# パッケージ名（例: fandhe-backend-core, fandhe-backend-http）でも指定できるようにするための
-# 補助関数（Bugbot 指摘: ディレクトリ名比較のみだとパッケージ名指定時に免除が効かない）。
+# パッケージ名（例: fandhe-backend-core, fandhe-backend-http）でも指定できる
+# （ディレクトリ名比較のみだとパッケージ名指定時に免除が効かないため）。
 crate_package_name() {
     local crate_dir="$1"
     local toml_content
@@ -150,31 +143,17 @@ for f in "${CHANGED_FILES[@]}"; do
         crates/*/src/*.rs)
             crate="$(printf '%s' "${f}" | cut -d/ -f2)"
             SRC_CHANGED["${crate}"]=1
-            # 変更箇所を囲む近傍限定コンテキスト（-U16、典型的な関数本体を
-            # 包含する程度の狭い窓。追加行 `+` と前後の非変更コンテキスト行
-            # ` ` を対象、削除行 `-` は対象外）にテストマーカーがあれば検知
-            # する。追加行自体の新規マーカー（新規テスト追加）はもちろん、
-            # 既存の `#[test]` 関数内のアサーションだけを書き換え新規マーカー
-            # 行を追加しない編集（Bugbot 指摘: 追加行のみを見る -U0 だと未検出
-            # になり誤って exit 1 する）も、この窓に収まっていれば検知する。
-            # 窓を無制限（旧 -U1000000）にしないのは、ファイル中のどこか離れた
-            # 場所に既存のテストマーカーがあるだけで、無関係な src 編集まで
-            # テスト追加ありと誤判定される穴（Bugbot 指摘、L159-164）を縮小
-            # するため（doc test 追加を検知する近似ヒューリスティックであり、
-            # -U16 圏外の遠い誤判定・-U16 を超える長いテスト関数の取りこぼしは
-            # 残り得る。誤検知・誤判定は --allow-no-tests + レビューで運用）。
-            # 終端段はあえて `grep -qE`（早期終了）にしない。`git diff` は
-            # クレート全体の diff を出力しうるためパイプ容量（Linux 既定
-            # 64 KiB 等）を容易に超え、`grep -q` が先に一致して終了すると
-            # 上流の `git diff`／中間の `grep` が SIGPIPE（exit 141）を受ける。
-            # `set -euo pipefail` 下ではパイプライン全体が非 0 になり、
-            # テストが実際に追加されていても「テスト追加なし」と誤判定する
-            # false negative になる（イシュー #692。PR #689 で再現・
-            # `scripts/pay-for-what-you-use-check.sh:207` 付近の SIGPIPE 対策
-            # コメントと同種の問題）。`grep -E ... >/dev/null` は入力を
-            # 最後まで読み切るため、上流が早期終了で SIGPIPE を受けることが
-            # ない。`grep -q` に戻す「簡略化」は false negative を再発させる
-            # ため行わないこと。
+            # 変更箇所を囲む近傍コンテキスト（-U16、典型的な関数本体を包含する狭い窓。追加行 `+` と
+            # 前後の非変更行 ` ` が対象、削除行 `-` は対象外）にテストマーカーがあれば検知する。
+            # 既存 `#[test]` 関数内のアサーションだけを書き換える編集（追加行のみ見る -U0 では未検出）
+            # も窓に収まっていれば検知する。窓を無制限にしないのは、離れた場所の既存マーカーだけで
+            # 無関係な src 編集がテスト追加ありと誤判定されるのを抑えるため（近似ヒューリスティック。
+            # -U16 圏外の誤判定・長いテスト関数の取りこぼしは --allow-no-tests + レビューで運用する）。
+            # 終端段は `grep -qE`（早期終了）にしない。`git diff` の出力はパイプ容量（Linux 既定
+            # 64 KiB 等）を超えうるため、`grep -q` が先に終了すると上流が SIGPIPE（exit 141）を受け、
+            # `set -euo pipefail` 下でパイプライン全体が非 0 になり、テストがあっても「テスト追加なし」
+            # と誤判定する（false negative）。`grep -E ... >/dev/null` は入力を最後まで読み切る。
+            # `grep -q` へ戻さないこと。
             if git diff -U16 "${BASE_REV}...${HEAD_REV}" -- "${f}" \
                 | grep -E '^[+ ]' \
                 | grep -vE '^\+\+\+' \
