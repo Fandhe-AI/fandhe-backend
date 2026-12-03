@@ -1,136 +1,52 @@
 //! ハンドシェイク成立後のフレーミング処理（tokio-tungstenite への委譲）。
 //!
-//! `crate::handle_upgrade` から呼ばれる。101 応答送出直後の生ストリームを
-//! `WebSocketStream::from_partially_read` へ渡し、以降の RFC 6455 フレーミング
-//! （マスク処理・Ping/Pong 自動応答・Close ハンドシェイク）は tokio-tungstenite
-//! に委ねる。Text/Binary メッセージは [`crate::handler::WsMessageHandler`]
-//! （`config.handler`、既定 [`crate::handler::EchoHandler`]）へ委譲し、
-//! 返り値（[`crate::handler::WsOutcome`]）に従って返信送出・セッション
-//! 継続/終了を決める（Issue #179、親 #91。TASK-4.1 時点の「ユーザー定義
-//! メッセージハンドラ API は導入しない」制約はここで解消された）。
+//! `crate::handle_upgrade` から呼ばれ、101 応答直後のストリームを `WebSocketStream::from_partially_read`
+//! へ渡す。マスク・Ping/Pong 自動応答・Close ハンドシェイクは tokio-tungstenite に委ね、Text/Binary は
+//! [`crate::handler::WsMessageHandler::on_message_with_ctx`] へ渡し、返り値
+//! （[`crate::handler::WsOutcome`]）に従い返信・継続/終了を決める。終了時は
+//! [`crate::handler::WsMessageHandler::on_close`] をちょうど 1 回呼ぶ（[`run_session`]）。
 //!
-//! `config.idle_timeout` が有効な場合、フレーム受信を都度
-//! `tokio::time::timeout` で監視し、アイドル（無通信）が続く接続を正常な
-//! Close ハンドシェイクで切断する（リソース枯渇 DoS 対策、Issue #175。
-//! 詳細は [`run_session`] の doc を参照）。
+//! - アイドル: `config.idle_timeout` の間に何も受信しなければ正常な Close で切る。更新は実際にフレームを
+//!   受信し、ハンドラ・返信送出が完了して次の受信待ちに入る直前だけで、outbound 送出ではリセットしない
+//!   （無通信の相手へ定期 push するとアイドルが発火しなくなるため）。
+//! - cancel: 受信待ち・ハンドラ実行中・送出中を最優先でポーリングし、発火で実行中の `Future` を drop して
+//!   1001 Going Away へ分岐する（[`handle_cancellation`]・`docs/design/ws-cancellation-propagation.md` 10 節）。
+//! - outbound: [`crate::handler::WsSender`] の push を受信ループへ合流させる。同時に Ready の場合の優先順は
+//!   反復ごとに交互化し（[`race2_alternating`]）、連続受信による outbound の飢餓を防ぐ。
 //!
-//! Text/Binary メッセージは [`crate::handler::WsMessageHandler::
-//! on_message_with_ctx`]（イシュー #704、既定実装は既存の `on_message`
-//! へ委譲）へ渡す。`run_session` の呼び出し元（`crate::handle_upgrade`）が
-//! 接続確立時に 1 回だけ構築する [`crate::handler::WsConnContext`] を
-//! セッション全体で使い回す（`conn_ctx` 引数）。
+//! # ハンドラ実行中の送信キュー消化
 //!
-//! `crate::handle_upgrade` から渡されるキャンセル `Future`（コアの世代
-//! キャンセルシグナル、イシュー #492）は受信待ちだけでなく、ユーザー
-//! ハンドラ実行中（`WsMessageHandler::on_message` の `await`）・
-//! `WsOutcome::Reply` / `WsOutcome::Close` の送出中でも最優先ポーリングし、
-//! 発火時は当該処理中の `Future` を即座に drop したうえでアイドル
-//! タイムアウトと同型の正常な Close ハンドシェイク（close code 1001
-//! Going Away）へ分岐する（イシュー #499。[`handle_cancellation`] の
-//! doc・`docs/design/ws-cancellation-propagation.md` 10 節を参照）。
+//! ハンドラを単独 `await` すると、ハンドラが outbound 容量を超えて `WsSender::send` を呼んだ時点で
+//! 誰もキューを消費せずデッドロックする。[`run_handler_with_outbound_drain`] がハンドラ実行中も
+//! 送出を続ける（手順・送出順序の保証と不定契約は同関数の doc を参照）。
 //!
-//! [`run_session`] は終了時、[`crate::handler::WsMessageHandler::on_close`]
-//! （イシュー #729）を [`crate::handler::CloseReason`] 付きでちょうど 1 回
-//! 呼ぶ（[`run_session`] の doc を参照。呼び出し箇所が本モジュール内 1 箇所
-//! のみのため個々の脱出点に呼び出しを散らさずに済む）。
+//! # ハンドラ Future の中断安全性契約
 //!
-//! [`run_session`] は [`crate::handler::WsSender`]（イシュー #670、親
-//! #669）が bounded mpsc 経由で送るサーバー起点メッセージも受信ループへ
-//! 合流させる。受信ループは cancel（最優先）→ (クライアント受信 or
-//! アイドル期限) と outbound（サーバー起点 push）を 1 イベントずつ選ぶ。
-//! 両方が同時に Ready な場合にどちらを優先するかはループ反復ごとに
-//! 交互（alternating）に入れ替える（[`race2_alternating`]、イシュー
-//! #684 レビュー指摘対応）。固定でクライアント受信を優先する `race2` を
-//! 使うと、クライアントが連続送信を続ける限り `ws.next()` が常に
-//! ポーリング時点で Ready となり得るケースで `rx.recv()`（outbound）が
-//! 恒久的に飢餓状態になり、サーバー起点 push が無期限に滞留しうるため
-//! （スケジューリング上両方が Ready であることが構造的に起こりうる以上、
-//! 固定優先度は公平性を保証しない）。交互化により、連続受信が続いても
-//! 最悪 2 反復に 1 回は outbound 側が優先ポーリングされ、送信済み
-//! push メッセージが有界回数内に処理される。outbound メッセージは既存の
-//! `ws.send()`（[`apply_outcome`] の `WsOutcome::Reply` 送出と同一の
-//! `&mut WebSocketStream`）へ直列に送出する（フレームが混ざらないことを
-//! 構造的に保証する。単一タスクが `ws` を排他的に所有するため）。
-//! `config.idle_timeout` は**クライアントから実際にフレームを受信した
-//! 場合にのみ**更新し、outbound 送出はタイマーをリセットしない（無通信の
-//! デッドクライアントへ定期 push し続けるとアイドルタイムアウトが永久に
-//! 発火しなくなる退行を避けるため。Issue #175 が導入した DoS 対策を
-//! 後退させない）。更新タイミングはフレーム受信直後ではなく、ハンドラ
-//! 実行（`on_message`）・返信送出（`apply_outcome`）まで完了し次の
-//! 受信待ちに入る直前とする（受信直後に更新すると、ハンドラ処理・返信
-//! 送出に `idle_timeout` 相当の時間を要した場合にその処理時間がアイドル
-//! 待機時間へ算入され、処理完了直後の次の受信待ちで即座に期限切れと
-//! なりうるため。レビュー指摘対応、既存の「各 `ws.next()` の待機を
-//! 開始する直前に毎回タイムアウトを設定する」契約を回復する）。イシュー
-//! #671 で `handle_upgrade` が `WsMessageHandler::on_open` 経由で
-//! ハンドラへ `WsSender` を渡す公開経路を追加し、101 応答送出成功後は
-//! 常に `Some(rx)` を渡すようになった（本モジュールの合流ロジック自体は
-//! イシュー #684 の交互化以外は無変更）。
-//!
-//! # ハンドラ実行中の送信キュー消化（イシュー #706）
-//!
-//! 上記の合流は「クライアント受信待ち」の間のみ outbound を消化する。
-//! Text/Binary メッセージ受信後に [`WsMessageHandler::on_message_with_ctx`]
-//! を単独 `await` すると、ハンドラ本体（または `on_message_with_ctx` が
-//! `.await` するタスク）がハンドラ実行中に `WsSender::send` を outbound
-//! チャネル容量（設定された容量、`WebSocketConfig::outbound_capacity`。
-//! 既定 [`crate::handler::DEFAULT_OUTBOUND_CAPACITY`] = 8、イシュー #709）を
-//! 超える回数呼んだ場合、受信側（本モジュール）がその間キューを一切消費
-//! しないため `send` が永久にブロックしデッドロックする（CDP の
-//! `Page.navigate` のように「応答の前に複数イベントを送る」ハンドラで
-//! 現実に起こる）。[`run_handler_with_outbound_drain`] がこれを解消する
-//! 内側ループとして働く（手順・送出順序の保証と不定契約は同関数の doc を
-//! 参照。本節で重複記述しない）。
-//!
-//! # ハンドラ Future の中断安全性契約（イシュー #499）
-//!
-//! `on_message` が返す `Future` は shutdown・rebind 世代 drain の発火時に
-//! 任意の `await` 点で drop されうる（Rust async の標準的なキャンセル
-//! 意味論、`tokio::select!` / `tokio::time::timeout` と同型）。ハンドラ
-//! 実装は中断されても不変条件を壊さない（drop-safe な）ことを要求され、
-//! 完了保証が必要な処理（外部への書き込み確定等）は `tokio::spawn` で
-//! セッションから切り離して実行する（詳細は [`crate::handler`] モジュール
-//! の doc を参照）。`WsOutcome::Reply` の送出打ち切りについても、
-//! `WebSocketStream` がフレーミングバッファの書き込み位置をストリーム
-//! 本体側で保持するため、打ち切り後に送出する Close フレームが未送出
-//! バイトの続きとして破損した状態で流出することはない
-//! （ワイヤ安全性、`ws-cancellation-propagation.md` 10 節）。
+//! `on_message` の `Future` は shutdown・世代 drain の発火で任意の `await` 点で drop されうる。ハンドラは
+//! 中断されても不変条件を壊さないこと（drop-safe）。完了保証が要る処理は `tokio::spawn` でセッションから
+//! 切り離す（[`crate::handler`] の doc）。`Reply` の送出を打ち切った後も Close フレームが破損しないのは、
+//! `WebSocketStream` が書き込み位置を保持するため（ワイヤ安全性、`ws-cancellation-propagation.md` 10 節）。
 //!
 //! # サーバー起点 Ping keepalive（`WebSocketConfig::with_ping_interval`）
 //!
-//! 受信は本モジュール内の 1 か所（ループの先頭）で逐次処理するため、ハンドラ
-//! 実行中・送出ブロック中に届いたフレームの到着時刻は観測できない。このため
-//! Ping/Pong の死活監視は「読んだ時点」と「受信待ちで何も読めない状態」だけで
-//! 判定する 2 つの独立した仕組みに分ける。
+//! 受信は 1 か所（ループの先頭）で逐次処理するため、ハンドラ実行中・送出ブロック中に届いたフレームの
+//! 到着時刻は観測できない。死活監視は次の 3 つの独立した仕組みで行う。
 //!
-//! 1. **Ping 送出**（ループ先頭でのみ判定）: 前回送出から `interval` 経過し、
-//!    かつ未応答の Ping がなければ [`Message::Ping`] を送る。ハンドラ実行中は
-//!    送らない（次の反復まで遅れる）。
-//! 2. **Pong 期限**: Ping 送出時刻 + `pong_timeout`。判定は受信待ちの race の
-//!    中だけで行い（[`TimerKind::PongDeadline`]）、ws の読み取りを優先する
-//!    ため、バッファ済みの Pong があれば先に読んで期限を解除する。各 Ping には
-//!    単調増加する 8 バイトの識別用ペイロードを付与し（[`Keepalive::
-//!    next_payload`]、対向による予測耐性は要求しない死活監視用途のため乱数は
-//!    使わない）、Pong の payload が送出中の Ping のものと一致した場合のみ
-//!    期限を解除する（一致しない Pong は無視して継続、レビュー指摘対応。
-//!    対向が Ping に応答せず任意の Pong を送り続けても期限は解除されない）。
-//!    期限を過ぎても読めるフレームが残っている間は判定に至らず、受信待ちで
-//!    読めるフレームがなくなった時点で切断が確定する（Pong を返さない対向も、
-//!    フレームが途切れず届いている間は切断しない）。
-//! 3. **送出詰まり**: keepalive 有効時、[`send_bounded`] を経由する 1 回の
-//!    送出（Ping・Reply・outbound push・`drain_before_reply`/
-//!    `drain_to_close` 中の送出）がその送出の**開始時刻**から
-//!    `pong_timeout` を超えてブロックしたら [`CloseReason::PongTimeout`] で
-//!    終了する（`send_bounded` の `stall_timeout` 引数）。書き込み途中で
-//!    終わるため Close ハンドシェイクは送らずに `ws` を drop する
-//!    （送出失敗・`close_grace` 超過と同じ「無理に送らない」流儀）。
-//!    終了経路の排出（[`flush_outbound`]、`WsOutcome::Close` 確定後の
-//!    終端排出）は対象外（すでに `close_deadline` で全体が有界であり、
-//!    Close 経路であるため）。
+//! 1. **Ping 送出**（ループ先頭でのみ判定）: 前回送出から `interval` 経過し、かつ未応答の Ping が
+//!    なければ [`Message::Ping`] を送る。ハンドラ実行中は送らない（次の反復まで遅れる）。
+//! 2. **Pong 期限**: Ping 送出時刻 + `pong_timeout`。判定は受信待ちの race の中だけで行い
+//!    （[`TimerKind::PongDeadline`]）、ws の読み取りを優先するため、バッファ済みの Pong は先に読まれて
+//!    期限を解除する。各 Ping に単調増加する 8 バイトの識別 payload を付け（[`Keepalive::next_payload`]。
+//!    死活監視用なので予測耐性は不要）、一致する Pong だけが期限を解除する（任意の Pong を送り続けても
+//!    解除されない）。期限後もフレームが読めている間は判定に至らず、読めなくなった時点で切断が確定する。
+//! 3. **送出詰まり**: keepalive 有効時、[`send_bounded`] 経由の 1 回の送出（Ping・Reply・outbound push・
+//!    `drain_before_reply`/`drain_to_close` 中の送出）が**開始時刻**から `pong_timeout` を超えてブロック
+//!    したら [`CloseReason::PongTimeout`] で終える（`stall_timeout` 引数）。書き込み途中のため Close
+//!    ハンドシェイクは送らず `ws` を drop する。終了経路の排出（[`flush_outbound`]）は `close_deadline`
+//!    で有界なので対象外。
 //!
-//! 「期限内 Pong の取りこぼしなし」「期限後 Pong は許可しない」「メモリが
-//! 有界」を同時には満たせない（逐次受信のため）。厳密な到着時刻判定には
-//! 受信の並行化が必要で別課題とする。
+//! 「期限内 Pong の取りこぼしなし」「期限後 Pong は許可しない」「メモリが有界」は逐次受信のため同時には
+//! 満たせない。厳密な到着時刻判定には受信の並行化が必要で、別課題とする。
 
 use std::future::Future;
 use std::pin::Pin;
@@ -193,101 +109,35 @@ where
     result
 }
 
-/// [`run_session`] の本体（イシュー #726）。セッション終了まで処理し、
-/// 終了理由（[`CloseReason`]）と従来の `Result<(), WsError>` を両方返す。
+/// [`run_session`] の本体。セッション終了まで処理し、終了理由（[`CloseReason`]）と
+/// `Result<(), WsError>` を返す。
 ///
-/// `leftover` は 101 応答送出前にクライアントから先行到着していた可能性の
-/// ある残余バイト列（コア側 `RecvBuffer::unread` 由来）。
-/// `WebSocketStream::from_partially_read` へそのまま渡すことで、先行フレーム
-/// を取りこぼさない。
+/// - `leftover`: 101 応答前にクライアントから先行到着していた残余バイト列。
+///   `WebSocketStream::from_partially_read` へそのまま渡し、先行フレームを取りこぼさない。
+/// - ハンドラ: Text/Binary は `config.handler` へ受信メッセージごとに直列 `await` で委譲する（順序保証・
+///   自然なバックプレッシャ。並行処理はハンドラ内で `tokio::spawn`）。[`WsOutcome::Reply`] は到着順に
+///   送出して継続、[`WsOutcome::Close`] はサーバ起点の Close ハンドシェイク、`Err` は
+///   [`WsError::Handler`] へ変換して終了する。
+/// - アイドル: `config.idle_timeout` が `Some(d)` なら各受信待ちを `d` で監視し、何も届かなければ
+///   Close（1000）を送って `config.close_grace` を上限に応答（または EOF）をドレインし、
+///   [`CloseReason::IdleTimeout`] で終える。`None` は無期限に待つ。サーバー起点の送出は期限を延長しない
+///   （[`crate::config::WebSocketConfig::idle_timeout`]・モジュール doc）。
+/// - cancel・outbound: モジュール doc を参照。全 `WsSender` の drop はそのイベント源だけを無効化して
+///   継続する（`WsConnContext` が保持するため実行中は到達しない防御的分岐）。cancel・アイドル発火時は
+///   close 処理の**前**に `outbound` を drop し、満杯チャネルで待つ [`crate::handler::WsSender::send`] を
+///   `close_grace` の満了を待たず解放する。
+/// - サイズ上限: `max_message_size` / `max_frame_size` は tungstenite 側で強制され、超過メッセージは
+///   ハンドラへ届く前にプロトコルエラーとして拒否される（[`SessionFailure::recv`]）。
 ///
-/// Text/Binary メッセージは [`crate::handler::WsMessageHandler::on_message`]
-/// （`config.handler`）へ変換して委譲する。ハンドラは受信メッセージごとに
-/// 直列 `await` される（順序保証・自然なバックプレッシャのため。並行処理
-/// したいユーザーはハンドラ内で自前に `tokio::spawn` する）。
-/// [`WsOutcome::Reply`] は到着順に `ws.send()` で送出してセッションを継続し、
-/// [`WsOutcome::Close`] はサーバ起点の Close ハンドシェイクを開始する。
-/// ハンドラが `Err` を返した場合は [`WsError::Handler`] へ変換してループを
-/// 終える（コア境界を越えて panic させない契約は維持、
-/// `.claude/rules/coding-rust.md`）。
+/// # 終了理由の割り当て（設計 4 節の脱出点対応表）
 ///
-/// Ping には tokio-tungstenite が自動で Pong を返す（tungstenite の既定
-/// 動作）。Close フレーム受信、または I/O エラー・プロトコルエラーで
-/// ループを終える。エラーは呼び出し元（`crate::handle_upgrade`）へ伝播する。
-///
-/// `config.idle_timeout` が `Some(d)` の場合、各受信待ちを `d` で
-/// `tokio::time::timeout` する。フレーム（Ping/Pong を含む全種別）を 1 つ
-/// 受信するたびにタイマーは実質リセットされる。`d` 以内に何も届かなければ
-/// アイドルと判定し、サーバ側から Close フレーム（1000 Normal Closure）を
-/// 送出したうえで、`config.close_grace`（既定 10 秒）を上限にクライアントの
-/// Close 応答（または EOF）をドレインしてから `(CloseReason::IdleTimeout,
-/// Ok(()))` で終了する（ポリシー駆動の正常終了。プロトコル違反ではないため
-/// `WsError` の新規 variant は追加しない）。
-/// `idle_timeout` が `None`（`without_idle_timeout` による明示的無効化）の
-/// 場合は従来どおり無期限に受信を待つ。サーバー起点の送出（outbound push・
-/// Ping keepalive の送出・`WsOutcome::Reply` 等）はこの期限を延長しない
-/// （リセット条件・Ping keepalive 併用時の推奨設定はイシュー #714、
-/// [`crate::config::WebSocketConfig::idle_timeout`] フィールドの doc を
-/// 参照）。
-///
-/// # サイズ上限とハンドラ呼び出し順序（DoS 対策の維持、Issue #179 セキュリティ考慮）
-///
-/// `max_message_size` / `max_frame_size` は tungstenite 側で強制されるため、
-/// 上限超過メッセージはハンドラへ届く前にプロトコルエラーとして拒否される
-/// （`ws.next()` が `Err` を返す。`CloseReason::MessageTooLarge` へ分類、
-/// [`SessionFailure::recv`] 参照）。ハンドラ呼び出し前のサイズ検証という
-/// 既存の安全性方針を後退させない。
-///
-/// `cancel` は `crate::handle_upgrade` が pin 済みで渡すキャンセル `Future`
-/// （イシュー #492）。各受信待ちに加え、ユーザーハンドラ実行中・
-/// [`apply_outcome`] による返信/Close 送出中でも最優先ポーリングし、発火時は
-/// 実行中の `Future` を drop したうえで [`handle_cancellation`] へ分岐する
-/// （優先順位はアイドルタイムアウトより高い。TOCTOU 回避の詳細は
-/// `crate::race_cancel` の doc を参照。イシュー #499 で受信待ち以外の区間へ
-/// 適用範囲を拡大した）。
-///
-/// `outbound` は [`crate::handler::WsSender`]（イシュー #670）が送る
-/// サーバー起点メッセージの受信側。`Some` の場合、クライアント受信待ちと
-/// 合流させて 1 イベントずつ処理する（モジュール doc を参照）。両者が
-/// 同時に Ready な場合の優先順はループ反復ごとに交互化し、連続受信
-/// クライアントによる outbound 飢餓を防ぐ（[`race2_alternating`]、
-/// イシュー #684）。全 `WsSender` クローンが drop されチャネルが閉じた
-/// 場合はそのイベント源を無効化するのみでセッション自体は継続する
-/// （`None` にはしない設計だと毎回 `recv()` を呼び続けビジーループ化
-/// しうるため、内部で `outbound = None` 相当に切り替えて以後は選択
-/// しないようにする。イシュー #704 で `conn_ctx`（[`WsConnContext`]）
-/// 自身が `WsSender` のクローンをセッション終了まで保持するようになり、
-/// この分岐はセッション実行中は到達不能になった。将来の保持方式変更に
-/// 備えた防御的コードとして維持する）。
-/// cancel 発火時・アイドルタイムアウト発火時は、[`handle_cancellation`] /
-/// [`close_normally`] を呼ぶ**前**に `outbound` を drop し、満杯
-/// チャネルでブロック中の [`crate::handler::WsSender::send`] 呼び出しを
-/// `close_grace` の満了を待たず即座に解放する。
-///
-/// Text/Binary メッセージ受信後の [`WsMessageHandler::on_message_with_ctx`]
-/// 実行中も [`run_handler_with_outbound_drain`] 経由で outbound を消化し
-/// 続ける（イシュー #706、モジュール doc の「ハンドラ実行中の送信キュー
-/// 消化」節を参照。デッドロック解消のための追加区間で、モジュール doc
-/// 上部が既に述べる受信待ち中の合流とは独立した内側ループ）。
-///
-/// # 終了理由の割り当て（イシュー #726、設計 4 節の脱出点対応表）
-///
-/// - クライアントの Close フレーム受信 → [`CloseReason::ClientClose`]
-/// - 受信 EOF（`ws.next()` が `None`）、または Close ハンドシェイクなしの
-///   TCP 切断（`ws.next()` が `Err(Protocol(ResetWithoutClosingHandshake))`
-///   を返す、tokio-tungstenite 0.30 での主経路。[`SessionFailure::recv`]
-///   が両方を [`CloseReason::Eof`] へ分類する） → [`CloseReason::Eof`]
-///   （前者は `Result` 側が `Ok(())`、後者は `Err(WsError::Protocol(_))`）
-/// - `config.idle_timeout` 発火 → [`CloseReason::IdleTimeout`]
-/// - コアの世代キャンセル発火 → [`CloseReason::Cancelled`]
-/// - ハンドラが `WsOutcome::Close` → [`CloseReason::HandlerClose`]
-/// - 受信サイズ上限超過 → [`CloseReason::MessageTooLarge`]
-/// - その他の受信/送信/ハンドラ失敗 → [`CloseReason::Failed`]（種別は
-///   [`SessionFailure::recv`]/[`SessionFailure::send`]/[`SessionFailure::handler`]
-///   が決定する）
-/// - [`crate::handler::WsSender::close`] によるサーバー起点の Close 指示
-///   → [`CloseReason::SenderClose`]（イシュー #710。受信待ち中・ハンドラ
-///   実行中のいずれから検出されても同一の `CloseReason` になる）
+/// Close フレーム受信 → `ClientClose`。受信 EOF、または Close なしの TCP 切断
+/// （`Err(Protocol(ResetWithoutClosingHandshake))`。[`SessionFailure::recv`] が両方を分類し、`Result` は
+/// 前者 `Ok(())`・後者 `Err(WsError::Protocol(_))`）→ `Eof`。アイドル → `IdleTimeout`。
+/// 世代キャンセル → `Cancelled`。ハンドラの `WsOutcome::Close` → `HandlerClose`。受信サイズ上限超過 →
+/// `MessageTooLarge`。その他の受信/送信/ハンドラ失敗 → `Failed`（種別は [`SessionFailure`] の
+/// `recv`/`send`/`handler` が決める）。[`crate::handler::WsSender::close`] の Close 指示 → `SenderClose`
+/// （受信待ち中・ハンドラ実行中のどちらで検出しても同一）。
 async fn run_session_inner<S, C>(
     stream: S,
     leftover: Vec<u8>,
@@ -300,10 +150,9 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
-    // 受信側をガードに持たせ、本関数を抜けるすべての経路（早期 return・future
-    // の drop を含む）で「送信キューの封鎖 → 受信側の drop」の順を保証する
-    // （PR #736 レビュー指摘対応。[`OutboundGuard`] の doc を参照）。途中で受信側を
-    // 手放す箇所は [`OutboundGuard::release`] を使う。
+    // 受信側をガードに持たせ、本関数を抜けるすべての経路（早期 return・future の drop を含む）で
+    // 「送信キューの封鎖 → 受信側の drop」の順を保証する（[`OutboundGuard`] の doc を参照）。
+    // 途中で受信側を手放す箇所は [`OutboundGuard::release`] を使う。
     let mut outbound = OutboundGuard::new(outbound, conn_ctx.sender(), config.close_grace);
 
     let ws_config = TungsteniteConfig::default()
@@ -349,9 +198,8 @@ where
             && ka.pending.is_none()
             && Instant::now() >= ka.next_ping_at
         {
-            // 一致確認用の識別ペイロードを Ping ごとに新規発行する
-            // （レビュー指摘対応: unsolicited な Pong で誤って期限解除
-            // されないようにする、モジュール doc「Pong 期限」節を参照）。
+            // 一致確認用の識別ペイロードを Ping ごとに新規発行する（unsolicited な Pong で
+            // 期限を解除しないため。モジュール doc「Pong 期限」を参照）。
             let payload = ka.next_payload();
             match send_bounded(
                 &mut ws,
@@ -552,14 +400,10 @@ where
                             // `Capacity` エラーのまま呼び出し元へ返す
                             // （Close 送出自体の失敗で上書きしない）。
                             //
-                            // 期限は `outbound.close`（[`CloseBound`]）から得る
-                            // （codex/review 指摘対応、PR #744）。`WsSender::close`
-                            // の要求を既に観測済みなら、その要求時点 +
-                            // `close_grace` という既存の期限をそのまま引き継ぐ
-                            // （新たに `close_grace` 全量を与え直すと、要求から
-                            // `close_grace` 以内にセッションを終える
-                            // [`CloseBound`] の契約を超過しうる）。要求が未観測
-                            // なら今から `close_grace` 後になり、従来と同じ。
+                            // 期限は `outbound.close`（[`CloseBound`]）から得る。`WsSender::close` の
+                            // 要求を既に観測済みなら要求時点 + `close_grace` を引き継ぐ（全量を与え直すと
+                            // 要求から `close_grace` 以内に終える [`CloseBound`] の契約を超過しうる）。
+                            // 未観測なら今から `close_grace` 後。
                             let deadline = outbound.close.deadline();
                             outbound.release();
                             handle_message_too_big(ws, deadline).await;
@@ -680,11 +524,9 @@ where
                     // `handler` モジュールの doc を参照）。
                     Message::Ping(_) | Message::Frame(_) => {}
                     Message::Pong(payload) => {
-                        // 送出中の Ping の識別ペイロードと一致した場合のみ
-                        // 期限を解除する（レビュー指摘対応。一致しない
-                        // Pong——unsolicited なものや古い Ping への遅延応答
-                        // ——は無視して継続する。モジュール doc「サーバー
-                        // 起点 Ping keepalive」節の「Pong 期限」を参照）。
+                        // 送出中の Ping の識別ペイロードと一致した場合のみ期限を解除する
+                        // （一致しない Pong——unsolicited なものや古い Ping への遅延応答——は
+                        // 無視して継続する。モジュール doc「Pong 期限」を参照）。
                         if let Some(ka) = keepalive.as_mut()
                             && ka.pending.as_ref().is_some_and(|p| p.payload == payload)
                         {
@@ -692,15 +534,10 @@ where
                         }
                     }
                 }
-                // クライアントから実際にフレームを受信し、ハンドラ処理・返信
-                // 送出（`apply_outcome`）まで完了したので、次の受信待ちに
-                // 入る直前でアイドル期限を延長する（Ping/Pong/Frame を含む
-                // 全種別。outbound push ではリセットしない契約はモジュール
-                // doc を参照）。受信直後ではなくここで更新することで、
-                // ハンドラ処理・返信送出に idle_timeout 相当の時間を要した
-                // 場合でもその処理時間をアイドル待機時間に算入しない
-                // （レビュー指摘対応。旧来の「受信待ちの開始直前にタイム
-                // アウトを設定する」契約を回復する）。
+                // フレーム受信後、ハンドラ処理・返信送出（`apply_outcome`）まで完了したので、
+                // 次の受信待ちに入る直前でアイドル期限を延長する（Ping/Pong/Frame を含む全種別。
+                // outbound push ではリセットしない）。受信直後に更新すると、ハンドラ・返信送出の
+                // 所要時間がアイドル待機に算入され、処理完了直後に即期限切れになりうるため。
                 idle_deadline = config.idle_timeout.map(|d| Instant::now() + d);
             }
         }
@@ -709,9 +546,8 @@ where
     (reason, Ok(()))
 }
 
-/// セッションの outbound 受信側と、その送信側（封鎖に使う）を束ねるガード
-/// （PR #736 レビュー指摘対応）。[`run_session_inner`] が所有し、下位の関数へは
-/// `&mut OutboundGuard` で渡す。
+/// セッションの outbound 受信側と、その送信側（封鎖に使う）を束ねるガード。
+/// [`run_session_inner`] が所有し、下位の関数へは `&mut OutboundGuard` で渡す。
 ///
 /// `WsSender` は permit の確保と確定（`commit`）の間に `.await` を挟まないが、
 /// マルチスレッドではその間に受信側が drop されうる。封鎖せずに drop すると
@@ -765,7 +601,7 @@ impl Drop for OutboundGuard<'_> {
 }
 
 /// `WsSender::close` の要求を観測し、そこから `close_grace` 後を Close
-/// ハンドシェイクの期限とする（Cursor Bugbot 指摘対応、PR #736）。
+/// ハンドシェイクの期限とする。
 ///
 /// close を要求してもキューには先行する push が残りうり、キューが満杯なら
 /// `close()` は空きを待って確定もできない。受信を止めたクライアント相手では
@@ -864,7 +700,7 @@ enum SendOutcome {
 }
 
 /// push・返信の 1 フレームを、cancel（最優先）・送出・close 要求後の期限・
-/// 送出詰まりの期限の順で race して送出する（Cursor Bugbot 指摘対応）。
+/// 送出詰まりの期限の順で race して送出する。
 ///
 /// `stall_timeout` は Ping keepalive（`WebSocketConfig::with_ping_interval`）
 /// 有効時のみ `Some(pong_timeout)`（無効時は `None`）。**本関数の呼び出し
@@ -939,7 +775,7 @@ enum TimerKind {
 /// は `interval` / `pong_timeout` に任意の `Duration`（`Duration::MAX` 等）を
 /// 構築時検証なしで受け付けるため、[`Keepalive::new`] の初回期限計算・
 /// Ping 送出ごとの Pong 期限/次回送出時刻の再計算のいずれも `Instant` の
-/// 加算がオーバーフローしうる（コードレビュー指摘対応、PR #738）。
+/// 加算がオーバーフローしうる。
 ///
 /// `Instant::checked_add` が失敗した場合は二分探索で `now` から加算可能な
 /// 最大の `Duration` を求めて返す（実質的に「表現可能な最遠の将来」になり、
@@ -962,9 +798,8 @@ fn checked_deadline(now: Instant, duration: Duration) -> Instant {
     now.checked_add(lo).unwrap_or(now)
 }
 
-/// 未応答の Ping 1 個の状態（Pong 期限 + 一致確認用の識別ペイロード、
-/// レビュー指摘対応）。両フィールドは常に対で立つ・外れる
-/// （[`Keepalive::pending`] を参照）。
+/// 未応答の Ping 1 個の状態（Pong 期限 + 一致確認用の識別ペイロード）。
+/// 両フィールドは常に対で立つ・外れる（[`Keepalive::pending`] を参照）。
 struct PendingPing {
     /// この Ping への Pong 期限。
     deadline: Instant,
@@ -1017,7 +852,7 @@ impl Keepalive {
     /// big-endian の単調増加シーケンス番号）。呼び出しごとに異なる値を
     /// 返し、対応する Pong の一致確認（[`Keepalive::pending`]）に使う。
     /// 死活監視用の照合が目的で対向による予測耐性は要求しないため、乱数
-    /// 依存は追加しない（pay-for-what-you-use、レビュー指摘対応）。
+    /// 依存は追加しない（pay-for-what-you-use）。
     fn next_payload(&mut self) -> Bytes {
         let payload = Bytes::copy_from_slice(&self.next_seq.to_be_bytes());
         self.next_seq = self.next_seq.wrapping_add(1);
@@ -1163,9 +998,8 @@ impl SessionFailure {
     /// 観測される経路（`ws.next()` が `None` を返す `InboundEvent::
     /// Message(None)` はこの構成では実質到達しない）であり、
     /// [`CloseReason::Eof`] の doc が定義する事象と 1:1 対応するため
-    /// [`CloseReason::Eof`] へ分類する（イシュー #726 レビュー指摘対応。
-    /// `Result` 側は引き続き `Err`（呼び出し元は読み取り自体が失敗した
-    /// ことを判別できる。`MessageTooLarge`/`Err(Capacity(_))` と同型の
+    /// [`CloseReason::Eof`] へ分類する。`Result` 側は引き続き `Err` で、呼び出し元は
+    /// 読み取り自体が失敗したことを判別できる（`MessageTooLarge`/`Err(Capacity(_))` と同型の
     /// 「正常系 reason + Err」の組み合わせ）。その他の分類不能なエラー
     /// （`ConnectionClosed`/`AlreadyClosed`/その他 `Protocol`/`Tls` 等）は
     /// [`FailureKind::Protocol`] へ倒す（設計 4 節の脱出点対応表。
@@ -1192,9 +1026,8 @@ impl SessionFailure {
     ///
     /// 受信側と異なり、`Capacity`（送信時は「メッセージがサイズ上限を
     /// 超える」を意味する）・`ConnectionClosed`/`AlreadyClosed` を含む
-    /// 非 `Io` エラーはすべて [`FailureKind::Protocol`] へ倒す（設計 4 節
-    /// レビュー指摘対応: `ConnectionClosed`/`AlreadyClosed` での送信失敗を
-    /// [`CloseReason::ClientClose`] に誤分類しない）。
+    /// 非 `Io` エラーはすべて [`FailureKind::Protocol`] へ倒す（設計 4 節。`ConnectionClosed`/
+    /// `AlreadyClosed` での送信失敗を [`CloseReason::ClientClose`] に誤分類しない）。
     fn send(err: tokio_tungstenite::tungstenite::Error) -> Self {
         let reason = match &err {
             tokio_tungstenite::tungstenite::Error::Io(_) => CloseReason::Failed(FailureKind::Io),
@@ -1264,30 +1097,22 @@ enum SessionFlow {
     Stalled,
 }
 
-/// [`crate::handler::WsMessageHandler::on_message`] の戻り値をセッション
-/// ループへ反映する。`WsOutcome::Reply` の各 `ws.send` / `WsOutcome::Close`
-/// の `ws.close` を `cancel` と race させ（イシュー #499）、キャンセルが
-/// 送出中に発火した場合は当該 `Future` を drop して
-/// [`SessionFlow::Cancelled`] を返す。`ws` は呼び出し元が引き続き所有する
-/// ため、打ち切り後も `WebSocketStream` 内部のフレーミングバッファ状態
-/// （書き込み位置）は保たれ、後続の Close 送出が破損したバイト列を生まない
-/// （モジュール doc の「ワイヤ安全性」節を参照）。
+/// [`crate::handler::WsMessageHandler::on_message`] の戻り値をセッションループへ反映する。
 ///
-/// `outbound`（受信側と封鎖用の送信側を束ねた [`OutboundGuard`]）は、
-/// `WsOutcome::Close` 分岐では [`flush_outbound`] へ委譲して使う（イシュー
-/// #711）。`WsOutcome::Reply` ではセッションが継続するため送信キューを閉じず、
-/// 送出を始める直前（間に `.await` を挟まない）に `close()` の確定を
-/// `WsSender::close_committed` で判定する（Reply の判定点。確定済みなら Reply を
-/// 破棄して [`drain_to_close`] へ進む。PR #736 codex P1 指摘対応）。
+/// `WsOutcome::Reply` の各 `ws.send` / `WsOutcome::Close` の `ws.close` を `cancel` と race させ、
+/// 送出中に発火したら当該 `Future` を drop して [`SessionFlow::Cancelled`] を返す。`ws` は呼び出し元が
+/// 所有し続けるため、打ち切り後もフレーミングバッファの書き込み位置は保たれ、後続の Close 送出が
+/// 破損したバイト列を生まない（モジュール doc の「ワイヤ安全性」）。
 ///
-/// `close_deadline` は Close ハンドシェイク全体が共有する単一の期限
-/// （`tokio::time::Instant`）で、呼び出し元が `close_grace` から 1 回だけ計算して
-/// 渡す（イシュー #711 PR #735 レビュー指摘対応）。[`flush_outbound`] の排出と
-/// 本関数の `ws.close(None)` 送出、および排出中に Close 指示が見つかった場合の
-/// その Close ハンドシェイク（[`SessionFlow::SenderClose`] の `deadline` として
-/// 引き継ぐ）がこの期限を共有し、合計を `close_grace` 以内に収める。cancel が
-/// 発火した場合は [`handle_cancellation`] がその時点から別に `close_grace` を
-/// 数える。
+/// - `outbound`: `WsOutcome::Close` では [`flush_outbound`] へ委譲して使う。`WsOutcome::Reply` では
+///   送信キューを閉じず、送出を始める直前（間に `.await` を挟まない）に
+///   `WsSender::close_committed` で `close()` の確定を判定し、確定済みなら Reply を破棄して
+///   [`drain_to_close`] へ進む。
+/// - `close_deadline`: Close ハンドシェイク全体が共有する単一の期限。呼び出し元が `close_grace` から
+///   1 回だけ計算して渡す。[`flush_outbound`] の排出・本関数の `ws.close(None)` 送出・排出中に
+///   見つかった Close 指示のハンドシェイク（[`SessionFlow::SenderClose`] の `deadline`）が共有し、
+///   合計を `close_grace` 以内に収める。cancel 発火時は [`handle_cancellation`] がその時点から
+///   別に `close_grace` を数える。
 async fn apply_outcome<S, C>(
     ws: &mut WebSocketStream<S>,
     outcome: WsOutcome,
@@ -1302,10 +1127,9 @@ where
 {
     match outcome {
         WsOutcome::Reply(messages) => {
-            // Reply 送出の判定点（PR #736 codex P1 指摘対応）: 送出を始める直前
-            // （この判定と最初の送出の間に `.await` を挟まない）に、`close()` の
-            // 確定フラグを `WsSender::commit` と同じロックで確認する。確定済みなら
-            // Reply を破棄し、Close 指示まで排出して `SenderClose` へ進む。
+            // Reply 送出の判定点: 送出を始める直前（この判定と最初の送出の間に `.await` を
+            // 挟まない）に、`close()` の確定フラグを `WsSender::commit` と同じロックで確認する。
+            // 確定済みなら Reply を破棄し、Close 指示まで排出して `SenderClose` へ進む。
             if outbound.sender.close_committed()
                 && let Some(flow) =
                     drain_to_close(ws, cancel.as_mut(), outbound, stall_timeout).await?
@@ -1339,14 +1163,11 @@ where
             // 後続の `ws.close` に残る猶予は縮む。
             match flush_outbound(ws, outbound, cancel.as_mut(), close_deadline).await? {
                 FlushOutcome::Cancelled => return Ok(SessionFlow::Cancelled),
-                // イシュー #711 Codex レビュー指摘対応: `close_deadline` 超過
-                // まで排出できなかった場合、クライアントが受信を止めている
-                // 可能性が高く、続く `ws.close(None)` の書き込みも同様に
-                // 長時間ブロックしうる（二次 DoS）。Close ハンドシェイクの
-                // 送出自体を諦め、`SessionFlow::Closed` を返して即座に
-                // セッションを終える（呼び出し元がストリームを drop し
-                // TCP 接続を終了する。モジュール doc「ワイヤ安全性」節が
-                // 述べる「打ち切り後の drop は安全」契約と同型）。
+                // `close_deadline` 超過まで排出できなかった場合、クライアントが受信を止めている
+                // 可能性が高く、続く `ws.close(None)` の書き込みも長時間ブロックしうる（二次 DoS）。
+                // Close の送出自体を諦めて `SessionFlow::Closed` を返し、呼び出し元がストリームを
+                // drop して TCP 接続を終える（モジュール doc「ワイヤ安全性」の、打ち切り後の
+                // drop は安全という契約と同型）。
                 FlushOutcome::TimedOut => return Ok(SessionFlow::Closed),
                 // イシュー #710: 送信キューの封鎖前に `WsSender::close` が確定
                 // させた Close 指示を排出中に見つけた場合。`close()` が `Ok` を
@@ -1367,14 +1188,11 @@ where
                 }
                 FlushOutcome::Done => {}
             }
-            // イシュー #711 PR #735 レビュー指摘対応（P1 #2）: `flush_outbound`
-            // が期限内に完了した後も、`ws.close(None)` 自体の書き込みが
-            // クライアントの受信停止で無期限にブロックしうる。cancel との
-            // race だけでは打ち切れないため、`flush_outbound` と同じ
-            // `close_deadline` で `timeout_at` し、超過時は
-            // [`SessionFlow::Closed`] を返してストリームを drop する
-            // （送出済みでない Close フレームを諦める。モジュール doc
-            // 「ワイヤ安全性」節の契約と同型、DoS 耐性を維持）。
+            // `flush_outbound` が期限内に完了しても、`ws.close(None)` の書き込み自体が
+            // クライアントの受信停止で無期限にブロックしうる。cancel との race だけでは
+            // 打ち切れないため、`flush_outbound` と同じ `close_deadline` で `timeout_at` し、
+            // 超過時は [`SessionFlow::Closed`] を返してストリームを drop する（未送出の
+            // Close フレームは諦める。モジュール doc「ワイヤ安全性」の契約と同型）。
             match race_cancel(
                 cancel.as_mut(),
                 tokio::time::timeout_at(close_deadline, ws.close(None)),
@@ -1402,8 +1220,8 @@ enum FlushOutcome {
     /// 送出中にキャンセルが発火し、当該 `Future` を打ち切った。呼び出し元は
     /// [`SessionFlow::Cancelled`] へ分岐する。
     Cancelled,
-    /// `close_grace` の期限内に排出を完了できなかった（イシュー #711
-    /// Codex レビュー指摘対応）。クライアントが受信を止めている等で
+    /// `close_grace` の期限内に排出を完了できなかった。
+    /// クライアントが受信を止めている等で
     /// `ws.send()` が長時間ブロックしている状態であり、呼び出し元は
     /// 以後の Close 送出を試みず即座にセッションを終了させる
     /// （[`apply_outcome`] の `FlushOutcome::TimedOut` 分岐を参照）。
@@ -1424,47 +1242,29 @@ enum FlushOutcome {
     },
 }
 
-/// セッションを終える経路（ハンドラの `Err`・`WsOutcome::Close`）で、送信
-/// キューを封鎖してから封鎖時点のバッファ済み項目を排出する（イシュー #711 で
-/// 導入し、PR #736 で終了経路共通の排出に拡張。設計は
+/// セッションを終える経路（ハンドラの `Err`・`WsOutcome::Close`）で、送信キューを封鎖してから
+/// 封鎖時点のバッファ済み項目を排出する（設計は
 /// `docs/design/ws-connection-context-and-close.md` 6 節・12 節）。
 ///
 /// # 手順
 ///
-/// 1. [`OutboundGuard::seal`]（[`crate::handler::WsSender::seal_for_session`]）で
-///    封鎖する。
-///    `WsSender::commit` と同じロック区間で封鎖状態を立てるため、以後の
-///    `WsSender::send`/`close` は `Err` になり、満杯キューで待機中の呼び出しも
-///    解放される。
-/// 2. `outbound` が `Some` なら [`mpsc::Receiver::close`] で受信側も閉じる
-///    （`WsSender::closed()` の完了と、`reserve()` 待ちの解放を確実にする）。
-/// 3. `try_recv()` が `Empty`/`Disconnected` を返すまで取り出し、`Message` は
-///    到着順に `ws.send()` で送出する（送出は `cancel` と race させる、
-///    イシュー #499）。`Close` を見つけたら [`FlushOutcome::SenderClose`] を
-///    返す（`WsSender::commit` の契約上、Close は常にキューの最後の要素）。
-/// 4. 手順 3 全体を `close_deadline`（呼び出し元が `close_grace` から 1 回だけ
-///    計算し、後続の `ws.close(None)` と共有する単一期限、イシュー #711
-///    PR #735）で有界化し、超過時は残りを諦めて [`FlushOutcome::TimedOut`] を
-///    返す（クライアントが受信を止めた場合の DoS 対策）。封鎖より前に close が
-///    確定していれば、その観測から `close_grace` 後（[`CloseBound`]）と早い方を
-///    期限にする。
+/// 1. [`OutboundGuard::seal`] で封鎖する（`WsSender::commit` と同じロック区間。以後の `send`/`close` は
+///    `Err` になり、満杯キューで待つ呼び出しも解放される）。`outbound` が `Some` なら受信側も閉じる。
+/// 2. `try_recv()` が `Empty`/`Disconnected` を返すまで取り出し、`Message` は到着順に送出する
+///    （`cancel` と race）。`Close` を見つけたら [`FlushOutcome::SenderClose`] を返す（常に最後の要素）。
+/// 3. 手順 2 全体を `close_deadline` で有界化し、超過時は [`FlushOutcome::TimedOut`] を返す（DoS 対策）。
+///    封鎖前に close が確定していれば、その観測から `close_grace` 後（[`CloseBound`]）と早い方を期限にする。
 ///
-/// **保証**: 手順 1 より前に `WsSender::send`/`close` が `Ok` を返した項目は、
-/// `close_deadline` 超過・cancel・送出失敗（以後の項目と Close フレームも送出
-/// されない）で打ち切られない限り、本関数が返るまでに送出（Close 指示は
-/// `SenderClose` として返却）され、手順 1 より後の呼び出しは `Err` を返す。
+/// **保証**: 手順 1 より前に `send`/`close` が `Ok` を返した項目は、期限超過・cancel・送出失敗で
+/// 打ち切られない限り送出される（Close 指示は `SenderClose` として返却）。以後の呼び出しは `Err`。
 ///
-/// # 取りこぼしがなく有界である根拠（tokio のバージョンに依存しない）
+/// # 取りこぼしがなく有界である根拠
 ///
-/// - 封鎖と `WsSender::commit` の `Permit::send` は同じ `Mutex` のロック区間で
-///   行われるため、封鎖より前に `Ok` を返した項目は手順 3 の開始時点ですでに
-///   キューに入っている。permit を確保済みでも確定前の送信者は封鎖後に
-///   `Err` になり、項目を積まない。したがって `try_recv()` の `Empty` で
-///   打ち切っても取りこぼさず、受信側の起床（`recv().await`）を待つ必要がない。
-/// - 封鎖後は新しい項目が積まれないため、取り出す件数はチャネル容量以下で
-///   構造的に有界になる（送り続ける別タスクがいても終わる）。
-/// - `Permit::send` はロック区間内で完了するため、封鎖後に書き込み途中の
-///   送信者はおらず、`try_recv()` が書き込み完了を待って park することもない。
+/// - 封鎖と `Permit::send` は同じ `Mutex` のロック区間で行われるため、封鎖前に `Ok` を返した項目は
+///   手順 2 の開始時点でキューにあり、確定前の送信者は封鎖後に `Err` になる。`Empty` で打ち切っても
+///   取りこぼさず、受信側の起床待ちも要らない。
+/// - 封鎖後は積まれないため件数は容量以下で有界（送り続ける別タスクがいても終わる）。`Permit::send` は
+///   ロック区間内で完了するので、`try_recv()` が書き込み完了を待って park することもない。
 async fn flush_outbound<S, C>(
     ws: &mut WebSocketStream<S>,
     outbound: &mut OutboundGuard<'_>,
@@ -1520,34 +1320,26 @@ where
     }
 }
 
-/// セッションが続く経路（ハンドラが `WsOutcome::Reply` を返した）で、Reply
-/// 送出前に行う有界な排出（PR #736 codex P0 レビュー指摘対応）。
+/// セッションが続く経路（ハンドラが `WsOutcome::Reply` を返した）で、Reply 送出前に行う有界な排出。
 ///
 /// # 手順
 ///
-/// 1. 受信側は閉じずに、`try_recv()` を最大 `capacity` 回行う。`capacity` は
-///    呼び出し元が渡すチャネル容量で、`outbound` を生成した `handler::channel`
-///    に渡した値と一致させる（呼び出し元の契約。現状は
-///    [`run_handler_with_outbound_drain`] が `outbound_capacity` 引数
-///    （`crate::lib::handle_upgrade` が `handler::channel` へ渡した値と同じ
-///    `WebSocketConfig::outbound_capacity`）を渡す 1 か所のみ、イシュー
-///    #709）。
-/// 2. `Message` は到着順に送出する（[`send_bounded`]）。`Close` を見つけたら
-///    Reply を破棄して `Some(SessionFlow::SenderClose)` を返す。`Empty` で
-///    打ち切り、`Disconnected` なら `outbound` を無効化して打ち切る。
-/// 3. 打ち切ったら `None` を返す。残りはキューに残ったまま外側ループが処理する
-///    ため失われない。close が確定済みかどうか（Reply を送るか）は、呼び出し元
-///    [`apply_outcome`] が Reply 送出の直前に判定する。
+/// 1. 受信側は閉じずに `try_recv()` を最大 `capacity` 回行う。`capacity` は `outbound` を生成した
+///    `handler::channel` に渡した値（`WebSocketConfig::outbound_capacity`）と一致させる
+///    （呼び出し元 [`run_handler_with_outbound_drain`] の契約）。
+/// 2. `Message` は到着順に [`send_bounded`] で送出する。`Close` を見つけたら Reply を破棄して
+///    `Some(SessionFlow::SenderClose)` を返す。`Empty` で打ち切り、`Disconnected` なら
+///    `outbound` を無効化して打ち切る。
+/// 3. 打ち切ったら `None` を返す。残りはキューに残り、外側ループが処理するため失われない。
+///    close が確定済みか（Reply を送るか）は、呼び出し元 [`apply_outcome`] が送出の直前に判定する。
 ///
-/// **保証**: 本関数の開始時点でキューに格納済みだった push は Reply より先に
-/// 送出される（格納済み件数は容量以下で FIFO の先頭に並ぶため、手順 1 の回数で
-/// すべて取り出せる。`capacity` がチャネル容量より小さい場合はこの限りでない）。
+/// **保証**: 開始時点でキューに格納済みだった push は Reply より先に送出される（件数は容量以下で
+/// FIFO の先頭に並ぶため、手順 1 の回数ですべて取り出せる。`capacity` がチャネル容量より小さい
+/// 場合はこの限りでない）。これ以外の push と Reply の相対順序は不定。
 ///
-/// これ以外の push と Reply の相対順序は不定。
-///
-/// `try_recv()` は別送信者の書き込み途中（tokio 内部の `Busy`）に当たると、
-/// その書き込みが終わるまでワーカースレッドをごく短時間 park しうる（書き込みは
-/// 同期区間で完了するため有界で、回数も `capacity` 以下）。
+/// `try_recv()` は別送信者の書き込み途中（tokio 内部の `Busy`）に当たると、その書き込みが終わるまで
+/// ワーカースレッドをごく短時間 park しうる（書き込みは同期区間で完了するため有界で、回数も
+/// `capacity` 以下）。
 async fn drain_before_reply<S, C>(
     ws: &mut WebSocketStream<S>,
     mut cancel: Pin<&mut C>,
@@ -1606,7 +1398,7 @@ where
 }
 
 /// `close()` の確定を判定した後（[`apply_outcome`] の Reply 送出の判定点）、
-/// キューを Close 指示まで排出する（PR #736 codex P1 指摘対応）。
+/// キューを Close 指示まで排出する。
 ///
 /// # 手順
 ///
@@ -1682,71 +1474,37 @@ where
     }
 }
 
-/// [`crate::handler::WsMessageHandler::on_message_with_ctx`] のハンドラ
-/// `Future` を実行し、その `await` 中に到着した outbound push
-/// （[`crate::handler::WsSender`]）を都度そのまま送出しつつ完了を待つ
-/// （イシュー #706、設計は `docs/design/ws-connection-context-and-close.md`
-/// 6 節）。
+/// [`crate::handler::WsMessageHandler::on_message_with_ctx`] のハンドラ `Future` を実行し、
+/// `await` 中に到着した outbound push（[`crate::handler::WsSender`]）を都度送出しつつ完了を待つ
+/// （設計は `docs/design/ws-connection-context-and-close.md` 6 節）。
 ///
-/// # 解決する問題（自己送信デッドロック）
+/// ハンドラを単独 `await` すると、ハンドラ内の `ctx.sender().send(...).await` が容量
+/// （`WebSocketConfig::outbound_capacity`）を超えた時点で、キューを消化する本関数が戻らず
+/// 両者が進めなくなる（自己送信デッドロック）。本関数はこれを避ける。
 ///
-/// 旧実装はハンドラ Future を単独 `await` していたため、`on_message_with_ctx`
-/// 内で `ctx.sender().send(...).await` を呼んでも、その outbound チャネルを
-/// 消化する者（本関数自身）がハンドラ完了まで戻ってこず、設定された容量
-/// （`WebSocketConfig::outbound_capacity`、既定 8、イシュー #709）を超えると
-/// 送信側・受信側の両方が進めなくなっていた。本関数はハンドラ Future と outbound 到着を
-/// `race2`（cancel を最優先とした 3 者 race）し、到着ごとに即座に `ws.send()`
-/// で送出することでこれを解消する。
+/// # 手順
 ///
-/// # 手順（設計 6 節）
+/// 1. ハンドラ完了まで cancel（最優先）→（ハンドラ完了 | outbound 到着）を反復ポーリングし、
+///    到着した push は都度送出する。Close 指示が届いたらハンドラ `Future` を drop して
+///    [`SessionFlow::SenderClose`] を返す。
+/// 2. 結果で排出方法を分ける。`Ok(Reply)`（継続）は [`drain_before_reply`] で容量回まで排出して
+///    [`apply_outcome`] へ進み、`apply_outcome` が送出の直前に `close()` の確定を判定する（確定済みなら
+///    Reply を破棄して [`drain_to_close`]）。`Ok(Close)`（終了）は [`apply_outcome`] が [`flush_outbound`] を
+///    経て Close を送出する。`Err`（終了）は [`flush_outbound`] で排出し、Close 指示があれば `SenderClose`、
+///    cancel なら `Cancelled`、それ以外は元のハンドラエラーを [`FailureKind::Handler`] として返す
+///    （排出中の送信失敗で上書きしない）。
 ///
-/// 1. ハンドラ Future が `Poll::Ready` を返すまで、cancel（最優先）→
-///    (ハンドラ完了 | outbound 到着) を反復ポーリングし、到着した push は
-///    その都度 `ws.send()` で送出する。Close 指示が届いたらハンドラ Future を
-///    drop して [`SessionFlow::SenderClose`] を返す。
-/// 2. ハンドラの結果で排出方法を分ける（PR #736 codex P0/P1 レビュー指摘対応）。
-///    - `Ok(WsOutcome::Reply)`（継続経路）: [`drain_before_reply`] で受信側を
-///      閉じずに設定された容量（`outbound_capacity` 引数）回まで
-///      排出してから [`apply_outcome`] へ進む。`apply_outcome` は Reply の送出を
-///      始める直前に `close()` の確定をロックで判定し（`WsSender::close_committed`）、
-///      確定済みなら Reply を破棄して Close 指示まで排出する
-///      （[`drain_to_close`]）。未確定なら Reply を送出する。
-///    - `Ok(WsOutcome::Close)`（終了経路）: [`apply_outcome`] が
-///      [`flush_outbound`]（送信キューを封鎖してから排出）を経て Close
-///      フレームを送出する。
-///    - `Err`（終了経路）: [`flush_outbound`] で排出する。Close 指示が見つかれば
-///      [`SessionFlow::SenderClose`]、cancel が発火すれば
-///      [`SessionFlow::Cancelled`] を返し、それ以外（排出完了・期限超過・
-///      排出中の送信失敗）は元のハンドラエラーを [`FailureKind::Handler`] と
-///      して返す（送信失敗でハンドラエラーを上書きしない）。
+/// # 送出順序の保証と不定
 ///
-/// **保証**: 継続経路では排出開始時点で格納済みの push が Reply より先に送出
-/// され、Reply 送出直前の判定（`closing` のロックでの確認）より前に `close()` が
-/// 確定（同じロック区間でのフラグ更新）していれば Reply は送出されず、
-/// 終了経路では封鎖より前に `WsSender::send`/`close` が `Ok` を返した
-/// 項目が（`close_grace` 超過・cancel・送出失敗（以後の項目と Close フレームも
-/// 送出されない）で打ち切られない限り）すべて送出され、封鎖より後の呼び出しは
-/// `Err` を返す。
+/// - 継続: 排出開始時点で格納済みの push は Reply より先に送出され、送出直前の判定より前に `close()` が
+///   確定していれば Reply は送出されない。排出開始後に格納された push と Reply の順序は不定で、判定より
+///   後に確定した close では Reply が Close より先に送出されうる（close 要求の観測から `close_grace` で打ち切る）。
+/// - 終了: 封鎖より前に `send`/`close` が `Ok` を返した項目は、`close_grace` 超過・cancel・送出失敗で
+///   打ち切られない限りすべて送出され、封鎖より後の呼び出しは `Err` を返す。
 ///
-/// 継続経路で排出開始後に格納された push と Reply の相対順序のみ不定（判定より
-/// 後に確定した close では Reply が Close より先に送出されうるが、close 要求の
-/// 観測から `close_grace` で打ち切る）。
-///
-/// outbound 到着時の `ws.send()` 失敗・cancel 発火時の扱いは
-/// [`run_session`] 外側ループの `InboundEvent::Outbound` 分岐と同一
-/// （送信失敗は `WsError` へ変換して終了、cancel 発火は
-/// [`SessionFlow::Cancelled`] を返す）。`idle_deadline` は本関数の実行中は
-/// 更新しない（モジュール doc の「クライアントから実際にフレームを受信した
-/// 場合にのみ延長」契約を変えない）。
-///
-/// **既知の限界（イシュー #706 スコープ外）**: `idle_deadline` は本関数の
-/// 実行中「更新されない」だけでなく「評価もされない」。アイドルタイムアウト
-/// の判定（[`run_session_inner`] 外側ループの `tokio::time::timeout`）は
-/// ハンドラ完了後に受信待ちへ戻ってから初めて働くため、ハンドラ自体が
-/// `idle_timeout` を超える時間 `await` し続けても、その間は無通信であっても
-/// アイドルタイムアウトは発火しない（ハンドラの実行時間そのものは監視対象
-/// 外というポリシー上の判断であり、本関数が解消する「outbound 送信キューの
-/// デッドロック」とは別種の懸念のため、本イシューでは対処しない）。
+/// 送出失敗・cancel の扱いは外側ループの `InboundEvent::Outbound` 分岐と同じ。`idle_deadline` は本関数の
+/// 実行中、更新も評価もされず、ハンドラが `idle_timeout` を超えて `await` し続けてもアイドルタイムアウトは
+/// 発火しない（ハンドラの実行時間は監視対象外というポリシー）。
 async fn run_handler_with_outbound_drain<S, C>(
     ws: &mut WebSocketStream<S>,
     mut cancel: Pin<&mut C>,
@@ -1825,7 +1583,7 @@ where
 
     // ステップ 2: 継続経路と終了経路で排出方法を分ける（関数 doc の手順 2）。
     // 終了経路の期限は「排出 + Close 送出」全体で共有する単一期限として
-    // 各経路で 1 回だけ計算する（イシュー #711 PR #735 レビュー指摘 P1 #1）。
+    // 各経路で 1 回だけ計算する。
     match outcome {
         Ok(WsOutcome::Reply(messages)) => {
             // 回数上限はチャネル生成（`crate::handle_upgrade` の
@@ -1929,35 +1687,23 @@ where
     close_and_drain(ws, Some(close_frame), Instant::now() + close_grace).await
 }
 
-/// Close フレーム送出 → クライアント応答（または EOF・エラー）のドレインを
-/// `deadline` で有界化する共通ヘルパー（[`close_normally`] /
-/// [`handle_cancellation`] / `WsSender::close` 経路で共有）。呼び出し元は
-/// 通常その時点から `close_grace`（`WebSocketConfig::close_grace`、既定 10 秒）
-/// 後を渡し、終了経路の排出中に見つかった Close 指示では排出と共有する残りの
-/// 期限を渡す（[`SessionFlow::SenderClose`] の `deadline` を参照）。
+/// Close フレーム送出 → クライアント応答（または EOF・エラー）のドレインを `deadline` で有界化する
+/// 共通ヘルパー（[`close_normally`] / [`handle_cancellation`] / `WsSender::close` 経路で共有）。
+/// 呼び出し元は通常その時点から `close_grace`（`WebSocketConfig::close_grace`、既定 10 秒）後を渡し、
+/// 終了経路の排出中に見つかった Close 指示では排出と共有する残りの期限を渡す
+/// （[`SessionFlow::SenderClose`] の `deadline` を参照）。
 ///
-/// Close 送出自体が失敗した場合（相手が既に切断済み等）も、切断そのものの
-/// 目的は達成されているため、ドレインへ進まず正常終了として扱う。Close
-/// 応答を返さないクライアントに接続を無期限保持させないため、送出 →
-/// ドレインの全体を `deadline` で区切る（二次 DoS 対策、Issue #175・
-/// イシュー #492 で送出自体の停滞も有界化対象へ拡張、イシュー #500 で
-/// 猶予値を `WebSocketConfig` から設定可能にした）。
+/// Close 送出自体が失敗した場合（相手が既に切断済み等）も切断の目的は達成されているため、ドレインへ
+/// 進まず正常終了として扱う。Close 応答を返さないクライアントに接続を無期限保持させないため、
+/// 送出 → ドレインの全体を `deadline` で区切る（二次 DoS 対策。送出自体の停滞も有界化の対象）。
 ///
-/// `tokio_tungstenite::tungstenite::Error::SendAfterClosing` は
-/// `ConnectionClosed` / `AlreadyClosed` と異なり、ドレインへ進めて
-/// フラッシュを完遂させる（未送出のまま破棄しない）。
-/// [`apply_outcome`] の `WsOutcome::Close` 送出中（`ws.close(None)`）に
-/// キャンセルが発火すると [`SessionFlow::Cancelled`] 経由で本関数
-/// （[`handle_cancellation`]）へ再度到達し、`ws.close` を 2 回目呼び出す
-/// ケースがある。1 回目の呼び出しで Close フレームが既にキューイング済み
-/// の場合、tungstenite は 2 回目を `SendAfterClosing` で拒否する。Close
-/// フレーム自体は 1 回目の呼び出しで内部バッファへキューイング済みだが、
-/// 実際にワイヤへ書き出されフラッシュされたとは限らないため、これを
-/// `ConnectionClosed` / `AlreadyClosed`（接続自体が既に消滅済みで
-/// ドレイン不要）と同一視して早期リターンすると、Close フレームが
-/// 未フラッシュのまま破棄されうる。ドレインループへ進めて `ws.next()`
-/// を呼ぶことで、内部的な書き込みフラッシュ・クライアント応答の消費を
-/// 完遂させる（イシュー #499、PR #504 レビュー指摘）。
+/// `tungstenite::Error::SendAfterClosing` は `ConnectionClosed` / `AlreadyClosed` と異なり、ドレインへ
+/// 進めてフラッシュを完遂させる（未送出のまま破棄しない）。[`apply_outcome`] の `ws.close(None)` 中に
+/// cancel が発火すると [`SessionFlow::Cancelled`] 経由で [`handle_cancellation`] へ到達し、`ws.close` が
+/// 2 回目に呼ばれうる。1 回目で Close フレームは内部バッファへ積まれているが、ワイヤへ書き出された
+/// とは限らず、tungstenite は 2 回目を `SendAfterClosing` で拒否する。これを接続消滅と同一視して
+/// 早期リターンすると未フラッシュのまま破棄されうるため、`ws.next()` を呼ぶドレインループへ進めて
+/// 書き込みフラッシュとクライアント応答の消費を完遂させる。
 async fn close_and_drain<S>(
     mut ws: WebSocketStream<S>,
     close_frame: Option<CloseFrame>,
@@ -2005,85 +1751,38 @@ where
 }
 
 /// 受信メッセージ/フレームサイズ上限超過（`tungstenite::Error::Capacity`、
-/// [`CloseReason::MessageTooLarge`]）時の切断シーケンス（イシュー #719）。
+/// [`CloseReason::MessageTooLarge`]）時の切断シーケンス。
 ///
-/// 呼び出し元 [`run_session_inner`] は `ws.next()` が返した `Capacity`
-/// エラーを `SessionFailure::recv` で分類した直後、`ws` の所有権を本関数へ
-/// 渡す（[`handle_cancellation`] と同型）。内部の Close 送出・半閉鎖・
-/// 読み捨てはいずれも失敗を無視する（戻り値を持たない理由。根本原因の
-/// `Capacity` エラーは呼び出し元が別途保持しており、Close 送出自体の
-/// 失敗で上書きしない）。
+/// 呼び出し元 [`run_session_inner`] は `SessionFailure::recv` で分類した直後に `ws` の所有権を渡す。
+/// Close 送出・半閉鎖・読み捨ての失敗は無視する（根本原因の `Capacity` エラーは呼び出し元が保持し、
+/// Close 送出自体の失敗で上書きしない）。
 ///
 /// # 非自明な安全性・DoS 上限の根拠
 ///
-/// - tungstenite の上限検査は 2 箇所で走る。frame 上限はフレームヘッダを
-///   解析した直後・巨大 payload 用バッファの `reserve` 前に `Err` を返す
-///   ため、この時点で巨大 payload 分の受信バッファ確保は起きていないが、
-///   payload 本体はソケット上をまだ転送中（in flight）でありうる。message
-///   上限はフレームを読み終えた後に判定するため、この問題は起きない。
-/// - `Err(Capacity(_))` を返した後も tungstenite の内部状態は `Active` の
-///   まま変わらないため、`ws.close()` で Close フレームを送出できる。
-/// - tokio-tungstenite の `Stream::poll_next` は読み取りエラーを返すと
-///   内部 `ended` フラグを立てる。以後 `ws.next()` は常に `None` を
-///   即座に返すため、tungstenite 経由の読み取りで巨大 payload を読み込んで
-///   メモリが増え続けることは構造的に起きない。
-/// - frame 上限経路では、未読の巨大 payload がソケットの受信キューに
-///   残ったままになりうる。これを読み捨てずに接続を閉じると、カーネルが
-///   RST を送出し、クライアントが直前の Close 1009 を受け取れなくなる
-///   可能性がある。そのため Close 送出後に生ストリームの半閉鎖
-///   （`AsyncWriteExt::shutdown`）と、固定長バッファによる有界な読み捨て
-///   （lingering close。`Ok(0)`/エラーまで読み続けるだけでデータは保持
-///   ・蓄積しない）を行う。`ws.next()` 経由のドレイン（tungstenite の
-///   パース状態）は使わず生ストリームを直接読むため、frame 上限経路の
-///   「ヘッダ解析済み・payload 未読」というパース状態の不整合には
-///   影響されない。
-/// - Close 送出・半閉鎖・読み捨ての全体を、呼び出し元から渡される
-///   `deadline` で有界化する（codex/review 指摘対応、PR #744）。
-///   `deadline` は通常 `close_grace` 相当の残り期限だが、`WsSender::close`
-///   の要求を既に観測済みの場合はその要求時点 + `close_grace` を引き継ぐ
-///   （呼び出し元 [`run_session_inner`] を参照。`close_grace` を都度
-///   フルに与え直すと [`CloseBound`] の「要求から `close_grace` 以内に
-///   終える」契約を超過しうる）。
-/// - 読み捨てループ自体は `LINGER_IDLE` 単位の短い無通信タイムアウトで
-///   打ち切る（Apache httpd の lingering close と同型のパターン）。
-///   フレーム上限超過は攻撃者が任意に安価にトリガできるため、
-///   [`close_and_drain`] のような cooperative なクライアント前提の経路
-///   （idle timeout・サーバー起点キャンセル等）と同じ「`deadline` 一杯まで
-///   保持してよい」設計を単純に踏襲すると、Close に対して TCP を
-///   閉じない・時々小さいフレームを送るだけの相手に `deadline` 分の
-///   接続・タスク・メモリを安価に占有させてしまう（AGENTS.md セキュリティ
-///   観点、DoS 上限の後退）。
-///   本経路は生ストリームを直接読むため tungstenite のフレームパーサは
-///   使えず（`ended` フラグにより `ws.next()` は機能しない、上記参照）、
-///   受信バイト列から相手の Close フレーム（opcode 0x8）を判別すること
-///   自体はできるが採用しない。frame 上限経路では読み捨て対象が「フレーム
-///   ヘッダ解析済み・payload 未読」の巨大 payload そのもの（クライアント
-///   側でマスクされ疑似ランダムに見えるバイト列）であり、その中に
-///   `0x88` 相当のバイトが偶然出現するたびに「Close 受信」と誤検出して
-///   早期に読み捨てを打ち切ると、payload の残りが未読のまま接続を閉じて
-///   カーネル RST を誘発し、クライアントが直前の Close 1009 を受け取れ
-///   なくなる（本関数が対策する #719 自体の再発）。そのため代わりに
-///   「一定時間相手から何も届かなければ打ち切る」という送信元の意図に
-///   依存しない有界化を採用する: Close 応答を返して TCP は開けたままにする
-///   協調的なクライアントは無通信になった時点で `LINGER_IDLE` 以内に
-///   終了し、応答しない・ヘッダのみ送って沈黙する相手も同じく
-///   `LINGER_IDLE` で終了する。
-/// - `LINGER_IDLE` は無通信を検知したときの打ち切りにすぎず、`read_until`
-///   は毎回の read 直前に `Instant::now() + LINGER_IDLE` を計算し直すため、
-///   これだけでは上限にならない。攻撃者が `LINGER_IDLE` 未満の間隔で
-///   1 バイトずつ送り続ける（トリクラー）と、無通信状態が一度も生じず、
-///   読み捨てループは `deadline`（`close_grace`、既定 10 秒）一杯まで
-///   延長され続けてしまう（codex/review 指摘、PR #744。攻撃者が安価に
-///   持続できる接続・タスク占有として AGENTS.md の DoS 上限の後退に
-///   該当する）。これを防ぐため、読み捨てループへ入る直前に一度だけ
-///   `linger_deadline = min(deadline, Instant::now() + LINGER_TOTAL)` を
-///   計算し、以後の全 `read_until` をこの `linger_deadline` で上書きする
-///   （`Instant::now()` を都度足し直さない固定値）。`LINGER_TOTAL` は
-///   既定 `close_grace`（10 秒）より十分小さく、トリクラーが無通信を
-///   作らなくても `linger_deadline` を過ぎた時点で必ず打ち切られる。
-///   正当な cooperative クライアント（Close 応答を返してすぐ TCP を
-///   閉じる、または単に無通信になる）は `LINGER_IDLE` 程度で終了するため
-///   `LINGER_TOTAL` の短縮による実害はない。
+/// - frame 上限はヘッダ解析直後・巨大 payload 用バッファの `reserve` 前に `Err` を返すため確保は起きないが、
+///   payload 本体はソケット上を転送中でありうる（message 上限はフレーム読了後に判定するため起きない）。
+/// - `Err(Capacity(_))` 後も tungstenite の内部状態は `Active` のままなので `ws.close()` で Close を送れる。
+///   tokio-tungstenite は読み取りエラーで `ended` を立て、以後 `ws.next()` は `None` を即座に返すため、
+///   巨大 payload を読み込んでメモリが増え続けることは構造的に起きない。
+/// - frame 上限経路では未読 payload が受信キューに残り、読み捨てずに閉じるとカーネルが RST を送出して
+///   クライアントが直前の Close 1009 を受け取れなくなりうる。そこで Close 後に生ストリームを半閉鎖
+///   （`AsyncWriteExt::shutdown`）し、固定長バッファで有界に読み捨てる（lingering close。データは蓄積しない）。
+///   `ws.next()` のドレインは使わず生ストリームを直接読むため、「ヘッダ解析済み・payload 未読」という
+///   パース状態の不整合に影響されない。
+/// - 全体を呼び出し元から渡される `deadline` で有界化する。通常は `close_grace` 相当の残りで、
+///   `WsSender::close` の要求を観測済みなら要求時点 + `close_grace` を引き継ぐ（全量を与え直すと
+///   [`CloseBound`] の「要求から `close_grace` 以内に終える」契約を超過しうる）。
+/// - 読み捨ては `LINGER_IDLE` の無通信で打ち切る。フレーム上限超過は攻撃者が安価に起こせるため、
+///   `deadline` 一杯まで保持すると、Close に応えず時々小さいフレームを送るだけの相手に接続・タスク・
+///   メモリを安価に占有される（AGENTS.md セキュリティ観点、DoS 上限）。相手の Close フレーム
+///   （opcode 0x8）の検出は採用しない。読み捨て対象は疑似ランダムに見える payload で、`0x88` 相当の
+///   バイトを誤検出して早期に打ち切ると RST を誘発し 1009 が届かなくなるため、送信元の意図に依存しない
+///   「一定時間無通信なら打ち切る」方式にする。
+/// - `LINGER_IDLE` は read のたびに起点を計算し直すため、それだけでは上限にならない。`LINGER_IDLE` 未満の
+///   間隔で 1 バイトずつ送り続ける（トリクラー）と `deadline` 一杯まで延長される。そこで読み捨てに入る
+///   直前に一度だけ `linger_deadline = min(deadline, Instant::now() + LINGER_TOTAL)` を固定し、以後の全
+///   `read_until` をこれで上書きする。`LINGER_TOTAL` は `close_grace` の既定（10 秒）より十分小さく、
+///   cooperative なクライアントは `LINGER_IDLE` 程度で終わるため実害はない。
 const LINGER_IDLE: Duration = Duration::from_secs(2);
 
 /// [`handle_message_too_big`] の読み捨てループ全体（lingering close）の
@@ -2117,8 +1816,7 @@ where
         // 閉じられる。エラーは無視する。
         let _ = raw.shutdown().await;
 
-        // 有界の読み捨て（lingering close）。上の doc「読み捨てループ自体は
-        // 〜」「`LINGER_IDLE` は無通信を検知したときの〜」を参照。
+        // 有界の読み捨て（lingering close）。上の doc の `LINGER_IDLE`・トリクラーの項を参照。
         //
         // `linger_deadline` はループへ入る直前に一度だけ固定する
         // （`Instant::now()` を都度足し直さない）。これにより、相手が
@@ -2453,15 +2151,13 @@ mod tests {
         );
     }
 
-    /// 受け入れ基準（PR #684 レビュー指摘）: `run_session` が反復ごとに
-    /// `prefer_outbound` を反転させることで、クライアントが連続送信を
-    /// 続けている間でも outbound push が有界回数内に届くこと。
+    /// 受け入れ基準: `run_session` が反復ごとに `prefer_outbound` を反転させることで、
+    /// クライアントが連続送信を続けている間でも outbound push が有界回数内に届くこと。
     ///
-    /// 固定優先度（旧実装の `race2(inbound, rx.recv())`）では、client の
-    /// 連続送信によって `ws.next()` が常にポーリング時点で Ready になり
-    /// うる場合、`rx.recv()` が恒久的に選ばれない飢餓が構造的に起こり
-    /// うる契約だった。交互化後は最悪でも 2 反復に 1 回は outbound 側が
-    /// 優先されるため、outbound push は高々「クライアント送信数 + 定数」
+    /// 固定優先度（`race2(inbound, rx.recv())`）では、client の連続送信で `ws.next()` が常に
+    /// ポーリング時点で Ready になりうる場合に、`rx.recv()` が恒久的に選ばれず飢餓する。
+    /// 交互化により最悪でも 2 反復に 1 回は outbound 側が優先されるため、outbound push は
+    /// 高々「クライアント送信数 + 定数」反復以内に届く（無期限の滞留がないことを実測で確認する）。
     /// 反復以内に届く（無期限の滞留がないことを実測で確認する）。
     #[tokio::test]
     async fn outbound_push_is_not_starved_by_continuous_client_sends() {
@@ -2634,7 +2330,7 @@ mod tests {
         use futures_util::future::BoxFuture;
 
         /// `ctx.sender()` へ容量超の件数を送信してから固定の返信を返す
-        /// ハンドラ（PR #725 レビュー指摘対応の回帰テスト）。
+        /// ハンドラ。
         struct SelfSendingHandler {
             push_count: usize,
         }
@@ -2669,7 +2365,7 @@ mod tests {
         }
 
         // outbound チャネルの容量（4）より多い件数（10）を自己送信させ、
-        // 旧実装なら容量到達時点でデッドロックする状況を再現する。
+        // 容量到達時点でデッドロックしうる状況を再現する。
         const OUTBOUND_CAPACITY: usize = 4;
         const PUSH_COUNT: usize = 10;
 
@@ -2957,9 +2653,8 @@ mod tests {
     /// `Protocol(ResetWithoutClosingHandshake)` として観測される。これは
     /// `CloseReason::Eof` の doc が定義する事象そのものであるため
     /// `SessionFailure::recv` が `CloseReason::Eof` へ分類する（`Result`
-    /// 側は読み取り失敗を示す `Err(WsError::Protocol(_))` のまま。イシュー
-    /// #726 レビュー指摘対応。詳細は `handler::CloseReason::Eof` の doc・
-    /// 設計文書 4 節・9 節を参照）。
+    /// 側は読み取り失敗を示す `Err(WsError::Protocol(_))` のまま。詳細は
+    /// `handler::CloseReason::Eof` の doc・設計文書 4 節・9 節を参照）。
     #[tokio::test]
     async fn disconnect_without_close_handshake_yields_eof() {
         let config: &'static WebSocketConfig = Box::leak(Box::new(test_config()));
@@ -3131,7 +2826,7 @@ mod tests {
         );
     }
 
-    /// codex/review 指摘（PR #744、P1）の回帰テスト: `WsSender::close` の
+    /// 回帰テスト: `WsSender::close` の
     /// 要求を既に観測済みの状態で受信上限超過（`handle_message_too_big`）が
     /// 発生した場合、`close_grace` を新たに全量与え直すのではなく、要求時点
     /// + `close_grace` という既存の期限をそのまま引き継ぐこと。
@@ -3191,7 +2886,7 @@ mod tests {
         );
     }
 
-    /// codex/review 指摘（PR #744、P1）の回帰テスト: 受信上限超過後の読み捨て
+    /// 回帰テスト: 受信上限超過後の読み捨て
     /// ループ（`handle_message_too_big`）は、相手が無通信になった時点で
     /// `close_grace` 一杯まで待たず `LINGER_IDLE` 程度で速やかに終了すること。
     ///
@@ -3256,7 +2951,7 @@ mod tests {
         drop(client);
     }
 
-    /// codex/review 指摘（PR #744、P0）の回帰テスト: 受信上限超過後の読み捨て
+    /// 回帰テスト: 受信上限超過後の読み捨て
     /// ループ（`handle_message_too_big`）は、相手が `LINGER_IDLE` 未満の間隔で
     /// 送信を続けて無通信を作らない（トリクラー）場合でも、`LINGER_TOTAL` を
     /// 超えて延長されずに終了すること。
@@ -3635,7 +3330,7 @@ mod tests {
         assert!(result.is_ok(), "expected Ok(()), got {result:?}");
     }
 
-    /// PR #736 レビュー指摘対応（codex P1）の回帰テスト: ハンドラが
+    /// 回帰テスト: ハンドラが
     /// `ctx.sender().close(...)` を確定させた直後に `Err` を返しても、
     /// 既に enqueue 済みの push・Close 指示が無言破棄されず先行処理される
     /// こと（`run_handler_with_outbound_drain` の排出ステップが `outcome`
@@ -3748,17 +3443,15 @@ mod tests {
         assert!(result.is_ok(), "expected Ok(()), got {result:?}");
     }
 
-    /// Cursor Bugbot 指摘対応の回帰テスト（PR #736 #discussion_r4113894722）:
+    /// 回帰テスト:
     /// 排出開始時点でキューへ [`handler::DEFAULT_OUTBOUND_CAPACITY`]（既定 8）
     /// を超える件数の push・Close 指示が既に積まれていた場合でも、Close
     /// 指示が排出漏れせず検出されること。
     ///
-    /// 旧実装は `try_recv()` を `DEFAULT_OUTBOUND_CAPACITY` 回に固定して
-    /// いたため、9 件目以降（本テストでは 12 件目の Close）が排出されずに
-    /// 取り残され、ハンドラの `Err` が排出漏れを覆い隠して
-    /// `CloseReason::Failed(FailureKind::Handler)` になっていた（`close()`
-    /// 自身は `Ok` を返して確定済みにもかかわらず Close フレームが
-    /// ワイヤへ送出されない静かなデータ欠落）。本テストは実際の
+    /// 排出回数を `DEFAULT_OUTBOUND_CAPACITY` 回に固定すると、9 件目以降（本テストでは
+    /// 12 件目の Close）が取り残され、ハンドラの `Err` が排出漏れを覆い隠して
+    /// `CloseReason::Failed(FailureKind::Handler)` になる（`close()` 自身は `Ok` を返して
+    /// 確定済みにもかかわらず Close フレームがワイヤへ送出されない静かなデータ欠落）。本テストは実際の
     /// `reserve()` 待ちの再現ではなく、チャネル容量を大きく確保して
     /// enqueue をバックプレッシャなしで完了させることで「排出開始時点で
     /// 8 件を超える件数が既に格納済み」という状況を決定的に再現する。
@@ -3965,8 +3658,7 @@ mod tests {
 
         // `ResetWithoutClosingHandshake` は `CloseReason::Eof` の doc が
         // 定義する事象（Close なし切断）と 1:1 対応するため `Eof` へ分類
-        // する（イシュー #726 レビュー指摘対応。`_` 腕の分類不能エラーとは
-        // 区別する）。
+        // する（`_` 腕の分類不能エラーとは区別する）。
         let reset_without_close = SessionFailure::recv(TError::Protocol(
             ProtocolError::ResetWithoutClosingHandshake,
         ));
@@ -3990,8 +3682,7 @@ mod tests {
 
     /// [`SessionFailure::send`] は受信側と異なり、`Capacity`・
     /// `ConnectionClosed`/`AlreadyClosed` を含む非 `Io` エラーをすべて
-    /// `Failed(Protocol)` へ倒す（`ClientClose` への誤分類防止、設計 4 節
-    /// レビュー指摘対応）。
+    /// `Failed(Protocol)` へ倒す（`ClientClose` への誤分類防止、設計 4 節）。
     #[test]
     fn session_failure_send_never_maps_to_client_close() {
         use tokio_tungstenite::tungstenite::Error as TError;
@@ -4139,7 +3830,7 @@ mod tests {
             assert!(result.is_ok(), "session should end normally: {result:?}");
         }
 
-        /// PR #735（イシュー #711）Codex P1 レビュー指摘の回帰テスト:
+        /// 回帰テスト:
         /// ハンドラが `WsOutcome::Close` を返したときの排出（ハンドラ完了
         /// 時点で既に格納済みだった push の送出）が、`run_session` 経由でも
         /// `close_grace` で有界化されていること。
@@ -4259,26 +3950,17 @@ mod tests {
         /// 1 件目 (`"first"`) はクライアントへ届くことも確認する
         /// （`rx.close()` は排出中のメッセージを破棄しない）。
         ///
-        /// # レースの排除（Cursor Bugbot レビュー指摘対応）
+        /// # レースの排除
         ///
-        /// 旧実装は `run_session` 経由で駆動し、"first" を事前に
-        /// `outbound` チャネルへ積んだ**あとで** `run_session` を起動し
-        /// クライアントに `"trigger"` メッセージを送らせていた。しかし
-        /// `outbound` の `recv()` は既にキュー済みのため即座に `Ready` に
-        /// なる一方、クライアントの `"trigger"` は `io::duplex` 経由の
-        /// 実際の非同期往復を要するため、`run_session` 外側ループの
-        /// 最初の反復では通常ほぼ確実に outbound 側（`InboundEvent::
-        /// Outbound`）が先に選ばれる。この経路は `flush_outbound` を経由
-        /// せず素の `ws.send()` で "first" を送出してしまい、その時点で
-        /// 満杯チャネルの容量が空いて "second" が（Close を経由せず）
-        /// 成功してしまいうる。つまり旧テストは「Close 前に flush される
-        /// こと」ではなく「たまたま外側ループの通常経路がその前に容量を
-        /// 空けなかったこと」を検証してしまうレースを抱えていた
-        /// （PR #735 レビュー指摘、threadId 記録は PR 本文参照）。
+        /// `run_session` 経由で駆動すると、"first" を積んだ `outbound` の `recv()` が即座に `Ready` になる
+        /// 一方、クライアントの `"trigger"` は `io::duplex` 越えの非同期往復を要するため、外側ループの
+        /// 最初の反復では通常 outbound 側（`InboundEvent::Outbound`）が先に選ばれる。この経路は
+        /// `flush_outbound` を経由せず素の `ws.send()` で "first" を送出し、満杯チャネルの容量が空いて
+        /// "second" が Close を経由せず成功しうる。これでは「Close 前に flush されること」ではなく
+        /// 「通常経路が容量を空けなかったこと」を検証するレースになる。
         ///
-        /// 本テストは `run_session` を経由せず、`apply_outcome`
-        /// （`flush_outbound` の唯一の呼び出し元）を直接呼ぶことで、
-        /// 外側ループの通常経路が介在する余地を構造的に排除する。
+        /// 本テストは `run_session` を経由せず、`apply_outcome`（`flush_outbound` の唯一の呼び出し元）を
+        /// 直接呼ぶことで、外側ループの通常経路が介在する余地を構造的に排除する。
         #[tokio::test]
         async fn blocked_sender_is_released_when_close_flushes() {
             let (server_side, client_side) = tokio::io::duplex(1 << 16);
@@ -4440,7 +4122,7 @@ mod tests {
             let _ = tokio::time::timeout(Duration::from_secs(2), drain_client).await;
         }
 
-        /// 受け入れ基準（イシュー #711 Codex P1 レビュー指摘対応）: クライアント
+        /// 受け入れ基準: クライアント
         /// が受信を止めている（`ws.send()` の書き込みが TCP バックプレッシャ
         /// 相当で無期限にブロックする）場合でも、`flush_outbound` は
         /// `close_grace` を上限に排出を諦め、`apply_outcome` が
@@ -4448,7 +4130,7 @@ mod tests {
         /// [`continuous_pusher_does_not_prevent_close`] は push の継続に
         /// 対する有界性を検証するが、クライアントが `client.next()` で
         /// 受信を続けるため `ws.send()` 自体は一度もブロックしない。本テストは
-        /// 逆に、送出そのものが長時間ブロックする状況（P1 指摘の本体）を
+        /// 逆に、送出そのものが長時間ブロックする状況を
         /// 直接再現する。
         #[tokio::test]
         async fn flush_times_out_when_client_stops_reading() {
@@ -4507,7 +4189,7 @@ mod tests {
             );
         }
 
-        /// 受け入れ基準（イシュー #711 PR #735 レビュー指摘 P1 #2 対応）:
+        /// 受け入れ基準:
         /// `flush_outbound` が排出すべきメッセージなし（`outbound` が
         /// `None`）で即座に完了したとしても、続く `ws.close(None)` 自体の
         /// 書き込みがクライアントの受信停止で無期限にブロックしうる場合、
@@ -4531,8 +4213,8 @@ mod tests {
             let (tx, _rx) = handler::channel(1);
             let mut outbound = OutboundGuard::new(None, &tx, Duration::from_secs(10));
             // cancel は発火しないままにする。`ws.close(None)` の打ち切り手段が
-            // `close_deadline` しかないことを保証する（cancel が打ち切りの
-            // 唯一の手段だった旧実装ではこのテストはハングする）。
+            // `close_deadline` しかないことを保証する（cancel だけが打ち切り手段だと
+            // このテストはハングする）。
             let cancel = std::future::pending::<()>();
             let mut cancel = std::pin::pin!(cancel);
             let close_grace = Duration::from_millis(200);
@@ -4568,17 +4250,15 @@ mod tests {
             );
         }
 
-        /// 受け入れ基準（イシュー #711 PR #735 レビュー指摘 P1 #1 対応）:
+        /// 受け入れ基準:
         /// Close ハンドシェイク全体（`flush_outbound` による排出 +
         /// `ws.close(None)`）が単一の
         /// `close_deadline`（`Instant`）を共有し、他ステップが既に予算を
         /// 使い果たしていた場合は追加で `close_grace` 分の猶予を新たに
         /// 得られないこと。`flush_outbound` へ既に期限切れの `close_deadline`
         /// を渡し、`close_grace` 相当の待機を伴わず即座に
-        /// [`FlushOutcome::TimedOut`] を返すことを直接検証する（各ステップが
-        /// 独立に `close_grace` 全量で `timeout` する旧実装では、ここで
-        /// 新たに `close_grace` 分待たされ、他ステップ分と合算で最大約 2 倍の
-        /// 時間を要していた）。
+        /// [`FlushOutcome::TimedOut`] を返すことを直接検証する（各ステップが独立に
+        /// `close_grace` 全量で `timeout` すると、他ステップ分と合算で最大約 2 倍の時間を要する）。
         #[tokio::test]
         async fn flush_outbound_respects_already_expired_deadline_immediately() {
             // duplex バッファを極小にし、クライアント側を読み出さないままに
@@ -4632,8 +4312,7 @@ mod tests {
     }
 
     /// ハンドラ完了後の送信キュー排出（[`run_handler_with_outbound_drain`]）の
-    /// 有界性・取りこぼし防止の回帰テスト（PR #736 codex P0/P1 レビュー指摘
-    /// 対応）。
+    /// 有界性・取りこぼし防止の回帰テスト。
     ///
     /// いずれも `sleep` に頼らず、送出（`poll_write`）に同期して補充・失敗を
     /// 起こすテスト用ストリーム [`TestStream`] と、permit 確保と確定を分離する
@@ -4651,10 +4330,9 @@ mod tests {
         /// `handler::DEFAULT_OUTBOUND_CAPACITY` と一致させる。本番の
         /// `handle_upgrade` と同じ容量でチャネルを作るため）。
         const CAPACITY: usize = handler::DEFAULT_OUTBOUND_CAPACITY;
-        /// [`TestStream`] が補充する push の上限件数。旧実装（`Empty` まで
-        /// 無制限に排出）ではこの件数ぶん補充 push が Reply/Close より先に
-        /// 送出されるため、ハングではなく順序アサーションの失敗として検出
-        /// できる。
+        /// [`TestStream`] が補充する push の上限件数。`Empty` まで無制限に排出する実装では
+        /// この件数ぶん補充 push が Reply/Close より先に送出されるため、ハングではなく
+        /// 順序アサーションの失敗として検出できる。
         const REFILL_LIMIT: usize = 64;
 
         /// サーバー側ストリームのラッパー。`poll_write` のたびに
@@ -4831,11 +4509,11 @@ mod tests {
                 .and_then(Result::ok)
         }
 
-        /// codex P0（継続経路）: 別タスク役（[`TestStream`] の補充）が
+        /// 継続経路: 別タスク役（[`TestStream`] の補充）が
         /// 送信キューへ送り続けても、`WsOutcome::Reply` を返したハンドラの
         /// 排出は容量ぶんで終わり、排出開始時点で格納済みだった push の直後に
-        /// Reply が送出されること。旧実装（`Empty` まで無制限）では補充
-        /// push が Reply より先に並び続ける。
+        /// Reply が送出されること（`Empty` まで無制限に排出すると補充 push が
+        /// Reply より先に並び続ける）。
         #[tokio::test]
         async fn reply_drain_is_bounded_while_another_task_keeps_sending() {
             let (server_side, client_side) = tokio::io::duplex(1 << 16);
@@ -4866,7 +4544,7 @@ mod tests {
             session_handle.abort();
         }
 
-        /// codex P0（終了経路、`WsOutcome::Close`）: 送り続ける別タスク役が
+        /// 終了経路（`WsOutcome::Close`）: 送り続ける別タスク役が
         /// いても、送信キューを封鎖してから排出するため補充は失敗し、格納済み push
         /// の直後に Close フレームが届くこと。
         #[tokio::test]
@@ -4912,7 +4590,7 @@ mod tests {
             assert!(result.is_ok(), "expected Ok(()), got {result:?}");
         }
 
-        /// codex P0（終了経路、ハンドラ `Err`）: 送り続ける別タスク役が
+        /// 終了経路（ハンドラ `Err`）: 送り続ける別タスク役が
         /// いても排出は有界で終わり、格納済み push の後にセッションが
         /// `Failed(Handler)` で終わること。
         #[tokio::test]
@@ -4986,7 +4664,7 @@ mod tests {
             );
         }
 
-        /// codex P1: `WsSender::close` が permit を確保した後・確定する前に
+        /// `WsSender::close` が permit を確保した後・確定する前に
         /// セッションがハンドラ `Err` で終了経路へ入り送信キューを封鎖した
         /// 場合、その後の確定は `Err(Closed)` になり、`Ok` を返したのに届かない
         /// Close が生じないこと。マルチスレッドでは permit 確保と確定の間に
@@ -5073,7 +4751,7 @@ mod tests {
             );
         }
 
-        /// codex P1（`flush_outbound` 単体、`WsOutcome::Close` 経路と共通）:
+        /// `flush_outbound` 単体（`WsOutcome::Close` 経路と共通）:
         /// 封鎖より前に確定した Close 指示は `try_recv()` だけで排出され、
         /// 受信側の起床を待たずに即座に返ること（tokio のバージョンに依存しない）。
         #[tokio::test]
@@ -5111,7 +4789,7 @@ mod tests {
             }
         }
 
-        /// codex P1 / P2（`flush_outbound` 単体）: 封鎖時点で permit を保持して
+        /// `flush_outbound` 単体: 封鎖時点で permit を保持して
         /// いた送信者がいても排出はその確定を待たずに返り、封鎖後の確定は
         /// `Err(Closed)` になること（`Ok` を返したのに届かない Close が生じない）。
         #[tokio::test]
@@ -5156,7 +4834,7 @@ mod tests {
             );
         }
 
-        /// 排出しない終了経路（PR #736 レビュー指摘 P3-2）の回帰テスト本体:
+        /// 排出しない終了経路の回帰テスト本体:
         /// permit を確保した送信者がいる状態で `cancel` を発火させるか
         /// （`OutboundGuard::release` 経由）、クライアントを切断して EOF で抜けさせ
         /// （`OutboundGuard` の `Drop` 経由）、受信側が drop された後の確定が `Ok` ではなく
@@ -5239,7 +4917,7 @@ mod tests {
             assert_commit_rejected_after_exit(false).await;
         }
 
-        /// PR #736 レビュー指摘 P3-4: 終了経路の排出中に見つかった Close 指示は、
+        /// 終了経路の排出中に見つかった Close 指示は、
         /// 排出と共有する期限（`close_deadline`）をそのまま引き継ぎ、Close
         /// ハンドシェイクに新たな `close_grace` を与えないこと。
         #[tokio::test]
@@ -5281,11 +4959,11 @@ mod tests {
             }
         }
 
-        /// Cursor Bugbot 指摘（PR #736、Medium）の回帰テスト本体:
+        /// 回帰テスト本体:
         /// 受信を止めたクライアント（書き込みが Pending のまま進まない）に対し、
         /// push を積んだ後に `WsSender::close` が `Ok` を返したら、セッションは
-        /// close 要求の観測から `close_grace` 以内に終わること（修正前は先行 push の
-        /// `ws.send` が期限なしで止まり、Close ハンドシェイクに到達しなかった）。
+        /// close 要求の観測から `close_grace` 以内に終わること（期限がなければ先行 push の
+        /// `ws.send` が止まり、Close ハンドシェイクに到達しない）。
         /// 仮想時間（`start_paused`）で決定的に検証する。`close_before_start` が
         /// true なら、セッション開始前に close を確定させておく。
         async fn assert_close_is_bounded_for_stalled_client(close_before_start: bool) {
@@ -5376,7 +5054,7 @@ mod tests {
             assert_close_is_bounded_for_stalled_client(true).await;
         }
 
-        /// codex P1（PR #736）の回帰テスト: 送信キューが満杯で別タスクの
+        /// 回帰テスト: 送信キューが満杯で別タスクの
         /// `close()` が permit を待っている状態でハンドラが `WsOutcome::Reply` を
         /// 返し、継続経路の排出が先頭の項目を取り出した時点で close が確定する
         /// （Close 指示は既存の項目の後ろ、容量回の排出の外に積まれる）場合でも、
@@ -5433,7 +5111,7 @@ mod tests {
             assert!(result.is_ok(), "expected Ok(()), got {result:?}");
         }
 
-        /// codex P1（PR #736、2 回目）の回帰テスト: 継続経路の排出
+        /// 回帰テスト: 継続経路の排出
         /// （`drain_before_reply`）が close 未確定として戻った直後、Reply の送出を
         /// 始める前に別タスクの `close()` が確定した場合でも、Reply は送出されず
         /// Close 指示の処理へ進むこと。実運用では別スレッドとの競合でしか起きない
@@ -5505,12 +5183,12 @@ mod tests {
             );
         }
 
-        /// Cursor Bugbot 指摘（PR #736、High）の回帰テスト: 送信キューが満杯で
+        /// 回帰テスト: 送信キューが満杯で
         /// クライアントが受信を止めている状態で、ハンドラが `on_message` 内から
         /// `close().await` を呼ぶと、`close()` は空きを待って確定できず、セッションは
         /// 先頭の push の送出で止まる。この場合でも、close の要求から
-        /// `close_grace` 以内にセッションが終わること（修正前は確定を起点にして
-        /// いたため、確定しないまま無期限に止まっていた）。仮想時間で決定的に
+        /// `close_grace` 以内にセッションが終わること（確定を起点にすると、確定しないまま
+        /// 無期限に止まる）。仮想時間で決定的に
         /// 検証する。
         #[tokio::test(start_paused = true)]
         async fn close_requested_in_handler_with_full_queue_is_bounded() {
@@ -5807,7 +5485,7 @@ mod tests {
             );
         }
 
-        /// PR #738 レビュー指摘（P1）の回帰テスト: `checked_deadline` は
+        /// 回帰テスト: `checked_deadline` は
         /// `Instant::checked_add` がオーバーフローする極端な `Duration`
         /// （`Duration::MAX`）でも panic せず、`now` 以降の `Instant` を返す。
         /// `with_ping_interval` は構築時に `interval`/`pong_timeout` の
@@ -5830,7 +5508,7 @@ mod tests {
             assert_eq!(checked_deadline(now, duration), now + duration);
         }
 
-        /// PR #738 レビュー指摘（P1）の回帰テスト: `with_ping_interval` に
+        /// 回帰テスト: `with_ping_interval` に
         /// `Duration::MAX` を渡した設定で `Keepalive::new` を呼んでも panic
         /// しない（`with_ping_interval` 自体は構築時にゼロ以外の任意の
         /// `Duration` を受け付けるため、`Keepalive::new` 側で吸収する契約）。
