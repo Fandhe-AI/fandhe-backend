@@ -12,7 +12,8 @@
 //! - cancel: 受信待ち・ハンドラ実行中・送出中を最優先でポーリングし、発火で実行中の `Future` を drop して
 //!   1001 Going Away へ分岐する（[`handle_cancellation`]・`docs/design/ws-cancellation-propagation.md` 10 節）。
 //! - outbound: [`crate::handler::WsSender`] の push を受信ループへ合流させる。同時に Ready の場合の優先順は
-//!   反復ごとに交互化し（[`race2_alternating`]）、連続受信による outbound の飢餓を防ぐ。
+//!   反復ごとに交互化し（[`race2_alternating`]）、連続受信による outbound の飢餓を防ぐ。送出は単一タスクが
+//!   `ws` を排他的に所有して直列に行うため、フレームは混ざらない。
 //!
 //! # ハンドラ実行中の送信キュー消化
 //!
@@ -117,12 +118,12 @@ where
 /// - ハンドラ: Text/Binary は `config.handler` へ受信メッセージごとに直列 `await` で委譲する（順序保証・
 ///   自然なバックプレッシャ。並行処理はハンドラ内で `tokio::spawn`）。[`WsOutcome::Reply`] は到着順に
 ///   送出して継続、[`WsOutcome::Close`] はサーバ起点の Close ハンドシェイク、`Err` は
-///   [`WsError::Handler`] へ変換して終了する。
+///   [`WsError::Handler`] へ変換して終了する（コア境界を越えて panic させない）。
 /// - アイドル: `config.idle_timeout` が `Some(d)` なら各受信待ちを `d` で監視し、何も届かなければ
 ///   Close（1000）を送って `config.close_grace` を上限に応答（または EOF）をドレインし、
 ///   [`CloseReason::IdleTimeout`] で終える。`None` は無期限に待つ。サーバー起点の送出は期限を延長しない
 ///   （[`crate::config::WebSocketConfig::idle_timeout`]・モジュール doc）。
-/// - cancel・outbound: モジュール doc を参照。全 `WsSender` の drop はそのイベント源だけを無効化して
+/// - cancel・outbound: モジュール doc を参照（cancel の TOCTOU 回避は `crate::race_cancel` の doc）。全 `WsSender` の drop はそのイベント源だけを無効化して
 ///   継続する（`WsConnContext` が保持するため実行中は到達しない防御的分岐）。cancel・アイドル発火時は
 ///   close 処理の**前**に `outbound` を drop し、満杯チャネルで待つ [`crate::handler::WsSender::send`] を
 ///   `close_grace` の満了を待たず解放する。
@@ -1285,6 +1286,7 @@ where
     let Some(rx) = outbound.rx.as_mut() else {
         return Ok(FlushOutcome::Done);
     };
+    // 受信側を閉じ、`WsSender::closed()` の完了と `reserve()` 待ちの解放を確実にする。
     rx.close();
 
     // `tokio::time::timeout_at` に渡すため排出ループを 1 個の `Future` に
@@ -2158,7 +2160,6 @@ mod tests {
     /// ポーリング時点で Ready になりうる場合に、`rx.recv()` が恒久的に選ばれず飢餓する。
     /// 交互化により最悪でも 2 反復に 1 回は outbound 側が優先されるため、outbound push は
     /// 高々「クライアント送信数 + 定数」反復以内に届く（無期限の滞留がないことを実測で確認する）。
-    /// 反復以内に届く（無期限の滞留がないことを実測で確認する）。
     #[tokio::test]
     async fn outbound_push_is_not_starved_by_continuous_client_sends() {
         let config: &'static WebSocketConfig = Box::leak(Box::new(test_config()));
