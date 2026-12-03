@@ -67,10 +67,9 @@ is_nonneg_int() {
 }
 
 is_duplicate_label() {
-    # 使用方法（本スクリプト --help）で「同一 label は不可」と明記している
-    # 制約を機械的に強制する。重複を許すと 1 つの試行ラベルの下に 2 つの
-    # サマリーが読み込まれ、集計テーブルの行が重複し、REQ-12 指標（min/max/
-    # range/mean）が歪むため（Bugbot 指摘、PR #170）。
+    # --help が「同一 label は不可」と明記する制約を機械的に強制する。重複を許すと 1 つの
+    # ラベルの下に 2 つのサマリーが読み込まれ、集計テーブルの行が重複し、REQ-12 指標
+    # （min/max/range/mean）が歪むため。
     local candidate="$1"
     local existing
     for existing in "${TRIAL_LABELS[@]}"; do

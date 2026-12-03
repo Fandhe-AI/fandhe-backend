@@ -1,33 +1,22 @@
 #!/usr/bin/env bash
-# main ブランチの実際の保護は repository ruleset `main-protection`（イシュー #693 時点で
-# id 20587666）で、このスクリプトが定義する内容と一致していなければならない。
+# main ブランチの保護は repository ruleset `main-protection` で、このスクリプトが定義する内容と
+# 一致していなければならない。
 #
-# 背景（#693）: 本スクリプトはかつて存在しない ruleset `main-required-checks` を宛先にし、
-# required status check を `ci-complete` の 1 件だけに絞っていた。しかし実際の保護は
-# リポジトリの外（GitHub UI）で手作業により `main-protection` として運用されており、
-# required status check は `ci-complete` を含む 25 件（matrix 化した fmt/clippy/test・
-# codex 系ジョブ・Cursor Bugbot 等）、`required_review_thread_resolution: true`、
-# squash マージのみ、`bypass_actors` 空という構成になっていた。#685（イシュー #679、
-# fmt/clippy/test の matrix 化）でこの実態と乖離した状態のまま required check が更新され、
-# ruleset は手作業で修正されたが、その変更はリポジトリに記録されていなかった。
+# `main-protection` を正とし、その現行構成（required status check 全件・
+# `required_review_thread_resolution: true`・squash マージのみ・`bypass_actors` 空）を定義として
+# 持つ。`--check` で live との差分を読み取り専用で検出し、apply（既定モード）は差分がある場合のみ
+# PUT する（冪等・不要な書き込みをしない）。
 #
-# 本スクリプトは `main-protection` を正とし、その現行構成をそのまま定義として持つ。
-# `--check` で live との差分を読み取り専用で検出し、apply（既定モード）は差分がある
-# 場合のみ PUT する（冪等・不要な書き込みをしない）。
-#
-# ジョブ名を変えるときの運用（docs/design/review-gate.md §2.1 参照）:
-#   1. ci.yml（または ai-review.yml）のジョブ名変更と、本スクリプトの
-#      REQUIRED_CONTEXTS_TSV の変更を同じ PR で行う
+# ジョブ名を変えるときの運用（docs/design/review-gate.md §2.1）:
+#   1. ci.yml（または ai-review.yml）のジョブ名変更と本スクリプトの REQUIRED_CONTEXTS_TSV の
+#      変更を同じ PR で行う
 #   2. 管理者が `--check` を実行し、旧名の削除・新名の追加だけが差分に出ることを確認する
-#   3. マージ直前に管理者が apply する（旧名が required のままだと matrix 化等の PR が
-#      マージできなくなる。#685 で実際に発生した事例）
+#   3. マージ直前に管理者が apply する（旧名が required のままだと PR がマージできなくなる）
 #   4. マージ後に `--check` が exit 0 になることを確認する
 #
-# 前提: `gh` の既存認証（`gh auth login` 済み）を利用する。トークンをファイル・ログへ
-# 出力しない（.claude/rules/security.md）。apply（既定モード）はリポジトリ管理者権限
-# （admin:repo_hook 相当）が無い場合 403 で失敗する。その場合は握りつぶさず、非 0 で
-# 終了して呼び出し側に伝える。`--check` / `--print-desired` は読み取りのみで完結する
-# （`--print-desired` は gh すら呼ばない）。
+# 前提: `gh` の既存認証を使い、トークンをファイル・ログへ出力しない（.claude/rules/security.md）。
+# apply は管理者権限が無いと 403 で失敗するため、握りつぶさず非 0 で終了して呼び出し側に伝える。
+# `--check` / `--print-desired` は読み取りのみで完結する（`--print-desired` は gh を呼ばない）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,34 +89,17 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #              その場合は --check が差分として検出するのが正しい挙動）
 #
 # 各 context の対応（ジョブ名を変更する際はここも同時に更新すること、上記運用手順参照）:
-#   ci-complete                                                → ci.yml `ci-complete` ジョブ
-#   cargo doc                                                  → ci.yml `doc` ジョブ
-#   cargo audit / cargo deny (all feature configs)             → ci.yml `dep-audit` ジョブ
-#   unsafe 追加の検知トリアージ                                 → ci.yml `unsafe-triage` ジョブ
-#   pay-for-what-you-use 検証（cargo tree/geiger・バイナリサイズ）→ ci.yml 同名ジョブ
-#   openapi 2 段階ビルド（gen-openapi --check → cargo build）   → ci.yml 同名ジョブ
-#   openapi-typescript 連携パイプライン（…）                    → ci.yml 同名ジョブ
-#   actionlint（ワークフロー静的検証）                          → ci.yml 同名ジョブ
-#   fuzz smoke（cargo-fuzz、nightly pinned）                    → ci.yml 同名ジョブ
-#   WebRTC rebind e2e（standalone crate、#507）                 → ci.yml 同名ジョブ
-#   決定的マイクロベンチ（alloc カウンタ、#615）                → ci.yml `microbench` ジョブ
-#   cargo llvm-cov（コア行カバレッジ 80% ゲート）                → ci.yml `coverage` ジョブ
-#   docs サイトのビルド検証（生成・リンク検査）                 → ci.yml `docs-site-build` ジョブ
-#                                                                  （PR #757 で追加。required に無いと docs の
-#                                                                  リンク切れを残したままマージできてしまう）
-#   codex / preflight, codex / review, codex / post_feedback    → ai-review.yml の
-#                                                                  reusable workflow 呼び出し
-#                                                                  `codex` の子ジョブ
-#   macOS ジョブの要否判定                                      → ci.yml `macos-changes` ジョブ
-#                                                                  （PR の macOS の 3 ジョブを省くかの判定）
-#   cargo fmt --check (ubuntu-latest|macos-latest|windows-latest)
-#   cargo clippy (ubuntu-latest|macos-latest|windows-latest)
-#   cargo test (ubuntu-latest|macos-latest|windows-latest)      → ci.yml `fmt`/`clippy`/`test`
-#                                                                  の matrix（#679・PR #685）。
-#                                                                  macos-latest は同じ名前の単独ジョブ
-#                                                                  `fmt-macos`/`clippy-macos`/`test-macos`
-#                                                                  （PR では該当する変更のときだけ起動し、
-#                                                                  skipped でも必須を満たす）
+#   ci-complete・cargo doc・cargo audit / cargo deny・unsafe 追加の検知トリアージ・
+#   pay-for-what-you-use・openapi 2 段階ビルド・openapi-typescript 連携・actionlint・fuzz smoke・
+#   WebRTC rebind e2e・決定的マイクロベンチ・cargo llvm-cov・docs サイトのビルド検証
+#                              → ci.yml の同名ジョブ（`doc`・`dep-audit`・`microbench`・`coverage`・
+#                                `docs-site-build` 等）
+#   codex / preflight・review・post_feedback → ai-review.yml が呼ぶ reusable workflow `codex` の子ジョブ
+#   macOS ジョブの要否判定     → ci.yml `macos-changes` ジョブ
+#   cargo fmt --check / clippy / test (ubuntu|macos|windows-latest)
+#                              → ci.yml `fmt`/`clippy`/`test` の matrix。macos-latest は同名の単独ジョブ
+#                                `fmt-macos` 等（PR では該当する変更のときだけ起動し、skipped でも
+#                                必須を満たす）
 # --------------------------------------------------
 read -r -d '' REQUIRED_CONTEXTS_TSV <<'EOF' || true
 Cursor Bugbot	1210556
@@ -297,10 +269,9 @@ if [ -z "${EXISTING_ID}" ]; then
         echo "エラー: gh repo view で default branch 名を取得できません（空文字）。'ルールなし' と誤判定して 2 つ目の ruleset を作らないため中止します" >&2
         exit 2
     fi
-    # fail-closed: API 呼び出し失敗（一時障害・403 等）と「既存ルールが実際にゼロ件」
-    # という正常応答を区別する。失敗を空リストへ読み替えて POST へ進むと、既存の
-    # 保護を確認できないまま別の main-protection ruleset を重複作成しうる
-    # （PR #695 レビュー指摘。codex/review・Cursor Bugbot が独立に同一箇所を指摘）。
+    # fail-closed: API 呼び出し失敗（一時障害・403 等）と「既存ルールが実際にゼロ件」という
+    # 正常応答を区別する。失敗を空リストへ読み替えて POST へ進むと、既存の保護を確認できない
+    # まま別の main-protection ruleset を重複作成しうる。
     if ! BRANCH_RULES_JSON="$(gh api "repos/${REPO_NWO}/rules/branches/${DEFAULT_BRANCH}" 2>&1)"; then
         echo "エラー: repos/${REPO_NWO}/rules/branches/${DEFAULT_BRANCH} の取得に失敗しました（gh api エラー: ${BRANCH_RULES_JSON}）。既存ルールの有無を確認できないため中止します" >&2
         exit 2
