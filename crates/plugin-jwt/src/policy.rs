@@ -269,6 +269,8 @@ impl TokenType {
 /// JWT 検証ポリシー。構築後は不変。
 ///
 /// `iss`・`aud`・許可 `alg`・`typ` はすべて必須の位置引数で、欠けるとコンパイルできない。
+/// 構造体リテラルや `Default` による迂回もできず、`none`・HS 系は `Algorithm` に変種がない。
+/// 下の doctest は、これらがコンパイルできないことを正常な呼び出し（陽性対照）とあわせて確かめる。
 ///
 /// ```
 /// use fandhe_backend_plugin_jwt::*;
@@ -284,8 +286,6 @@ impl TokenType {
 /// # Ok::<(), PolicyError>(())
 /// ```
 ///
-/// `typ` を省いた呼び出しはコンパイルできない（直前の正常呼び出しが陽性対照）。
-///
 /// ```
 /// # use fandhe_backend_plugin_jwt::*;
 /// # fn f() -> Result<(), PolicyError> {
@@ -306,8 +306,6 @@ impl TokenType {
 /// # Ok(()) }
 /// ```
 ///
-/// `iss` を省いた呼び出しもコンパイルできない。
-///
 /// ```compile_fail
 /// # use fandhe_backend_plugin_jwt::*;
 /// # fn f() -> Result<(), PolicyError> {
@@ -317,8 +315,6 @@ impl TokenType {
 /// );
 /// # Ok(()) }
 /// ```
-///
-/// 構造体リテラルでの構築（非公開フィールド）はできない。
 ///
 /// ```compile_fail
 /// # use fandhe_backend_plugin_jwt::*;
@@ -332,14 +328,10 @@ impl TokenType {
 /// # Ok(()) }
 /// ```
 ///
-/// `Default` は実装していない。
-///
 /// ```compile_fail
 /// # use fandhe_backend_plugin_jwt::*;
 /// let _ = JwtPolicy::default();
 /// ```
-///
-/// `none`・HS 系は `Algorithm` に存在しない（陽性対照は `Algorithm::Rs256` の使用）。
 ///
 /// ```
 /// # use fandhe_backend_plugin_jwt::*;
@@ -358,10 +350,9 @@ impl TokenType {
 ///
 /// # 時刻クレームの契約
 ///
-/// `exp` は必須（欠落は拒否）。`exp` は `now - leeway < exp`、`nbf` は任意で、あれば
-/// `now + leeway >= nbf` を要求する。`iat` は既定では判定に使わない。
-/// [`JwtPolicy::with_max_lifetime`] を設定したときに限り、署名検証済みの `exp - iat` を
-/// 上限と比べる（`iat` 欠落・`exp < iat` は拒否）。実装は #815・#968 が行う。
+/// `exp` は必須（欠落は拒否）で `now - leeway < exp`。`nbf` は任意で、あれば `now + leeway >= nbf`。
+/// `iat` は既定では判定に使わず、[`JwtPolicy::with_max_lifetime`] を設定したときに限り、
+/// 署名検証済みの `exp - iat` を上限と比べる（`iat` 欠落・`exp < iat` は拒否）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JwtPolicy {
     issuer: Issuer,

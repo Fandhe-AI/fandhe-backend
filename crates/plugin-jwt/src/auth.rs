@@ -1,31 +1,21 @@
-//! 認証器 [`JwtAuthenticator`]（署名検証結果のキャッシュ・未知 `kid` 通知、イシュー #816）。
+//! 認証器 [`JwtAuthenticator`]（署名検証結果のキャッシュ・未知 `kid` 通知）。
 //!
-//! `JwtGate`（`RequestGate` 実装）が [`authenticate`](JwtAuthenticator::authenticate) を
-//! 1 要求につき 1 回呼ぶ。`GateOutcome` はクレームを運べないため、受理した要求のクレームは
-//! `JwtGate` が `RequestExtensions` 経由でハンドラへ渡す（`gate` モジュール、`GateVerified`）。
-//! ハンドラは本型を呼んで検証し直さない。
+//! `JwtGate`（`RequestGate` 実装）が [`authenticate`](JwtAuthenticator::authenticate) を 1 要求につき
+//! 1 回呼ぶ。受理した要求のクレームは `JwtGate` が `RequestExtensions` 経由でハンドラへ渡す。
 //!
 //! # キャッシュヒットを許す条件（fail-closed）
 //!
-//! 1. 検証時点の `Arc<KeySet>` が現行（`SharedKeySet::snapshot`）と `Arc::ptr_eq`
-//!    （`SharedKeySet::set` は必ず新しい `Arc` を作るため、差し替え後は全件ミス扱い）
+//! 1. 検証時点の `Arc<KeySet>` が現行（`SharedKeySet::snapshot`）と `Arc::ptr_eq`（差し替え後は全件ミス）
 //! 2. ヒット時も `exp`・`nbf` を leeway 付きで毎回再判定する
 //! 3. 成功だけをキャッシュする（不正トークンの大量投入でキャッシュを汚さない）
 //!
 //! # DPoP（`dpop` feature）
 //!
-//! `JwtAuthenticatorBuilder::dpop` で `dpop::DpopConfig` を設定した
-//! 認証器だけが DPoP を検証する。設定しない認証器は従来どおり `Authorization: Bearer` だけを
-//! 見る（`Authorization: DPoP` は資格情報なし扱い）。判定は、アクセストークンの検証（キャッシュ
-//! を含む）→ `cnf` の解釈 → 方式とスキームによる振り分け → proof の検証 → `cnf.jkt` との
-//! サムプリント比較 → `jti` の登録、の順（設計 9.8 節）。proof の署名はキャッシュせず毎回検証する。
-//! DPoP を設定した場合、`authenticate` は `jti` の登録を伴うため
-//! 1 要求につきゲートが 1 回だけ呼ぶ。`jti` の履歴はこの重複登録の検出だけに使い、ゲートを
-//! 通った証明には使わない。
-//!
-//! キャッシュキーはトークンの SHA-256 で、生トークンは保持しない。容量は
-//! [`CACHE_CAPACITY`]。満杯時は期限切れを先に掃き、なお満杯なら FIFO で追い出す。
-//! ロックは短時間だけ保持し、署名検証中は保持しない。
+//! `JwtAuthenticatorBuilder::dpop` で `dpop::DpopConfig` を設定した認証器だけが DPoP を検証する。
+//! 設定しない認証器は `Authorization: Bearer` だけを見る（`Authorization: DPoP` は資格情報なし扱い）。
+//! 判定順は、アクセストークンの検証（キャッシュを含む）→ `cnf` の解釈 → 方式とスキームによる振り分け
+//! → proof の検証（署名は毎回検証）→ `cnf.jkt` との比較 → `jti` の登録。登録を伴うため、
+//! ゲートは 1 要求につき 1 回だけ呼ぶ。キャッシュキーはトークンの SHA-256 で、生トークンは保持しない。
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;

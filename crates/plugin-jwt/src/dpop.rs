@@ -1,16 +1,9 @@
-//! DPoP proof（RFC 9449）の解析と検査（`dpop` feature、イシュー #901）。
+//! DPoP proof（RFC 9449）の解析と検査（`dpop` feature）。
 //!
-//! 役割: `fandhe-auth` が発行する DPoP 結合の資格情報を下流で受けるための、状態を持たない
-//! sans-IO の部品。[`verify_proof`] が proof（DPoP JWT）の構造・`typ`・`alg`・`jwk`・署名・
-//! `jti`・`htm`・`htu`・`iat`・`ath` を検査し、鍵のサムプリント（[`JwkThumbprint`]）を返す。
-//! I/O もロックも持たず、時刻は呼び出し側が注入する。設計は
-//! `docs/design/jwt-verify-plugin.md` 9 章。
-//!
-//! 状態を持つ部品は [`ReplayStore`]（`jti` の再使用検知、#903）だけで、`verify_proof` とは
-//! 分けてある。呼び出し側が `verify_proof` の成功後に `register` を呼ぶ。
-//!
-//! ゲートへの配線（`cnf.jkt` との比較・`Authorization: DPoP` の解析・方式の適用）は
-//! `JwtAuthenticatorBuilder::dpop` が担い、その設定は [`DpopConfig`]・[`DpopMode`]（#904）。
+//! `fandhe-auth` が発行する DPoP 結合の資格情報を下流で受ける、状態を持たない sans-IO の部品。
+//! [`verify_proof`] が proof の構造・`typ`・`alg`・`jwk`・署名・`jti`・`htm`・`htu`・`iat`・`ath` を
+//! 検査し、鍵のサムプリント（[`JwkThumbprint`]）を返す。時刻は呼び出し側が注入する。状態を持つのは
+//! [`ReplayStore`] だけで、呼び出し側が成功後に `register` を呼ぶ。設計は `docs/design/jwt-verify-plugin.md` 9 章。
 //!
 //! # 検査の順序（契約）
 //!
@@ -21,8 +14,7 @@
 //! 5. **署名検証が済むまで payload は解析しない**
 //! 6. `jti` → `htm` → `htu` → `iat` → `ath`
 //!
-//! どのような入力でもパニックせず `Err` を返す。エラーは文字列を持たず、proof・`jti`・
-//! `jwk` の値を含まない。
+//! どのような入力でもパニックせず `Err` を返す。エラーは proof・`jti`・`jwk` の値を含まない。
 //!
 //! # Examples
 //!

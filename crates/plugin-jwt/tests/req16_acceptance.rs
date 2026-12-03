@@ -1,28 +1,15 @@
-//! REQ-16 受け入れ基準 1・2 の網羅受け入れテスト（イシュー #817）。
+//! REQ-16 受け入れ基準 1・2 の網羅受け入れテスト。
 //!
 //! 公開 API（`verify` / `JwtAuthenticator` / `SharedKeySet`）だけを使い、鍵はすべて
-//! `tests/fixtures` のテスト専用鍵（公開物へ同梱可、README 参照）。受け入れレポート
-//! （#823）から次の対応表で引用する。
+//! `tests/fixtures` のテスト専用鍵（公開物へ同梱可、README 参照）。受け入れレポートからは
+//! 次の対応でテスト名を引用する。
 //!
-//! | 基準 | 項目 | テスト |
-//! |---|---|---|
-//! | 1 | `iss` 不一致 | `c1_rejects_iss_mismatch` |
-//! | 1 | `aud` 不一致 | `c1_rejects_aud_mismatch` |
-//! | 1 | `typ` 不一致（ID トークン相当・`logout+jwt` 含む） | `c1_rejects_typ_mismatch_and_missing` |
-//! | 1 | `nbf` 前 | `c1_rejects_before_nbf` |
-//! | 1 | `exp` 後 | `c1_rejects_after_exp` |
-//! | 1 | 知らない `kid` | `c1_rejects_unknown_kid` |
-//! | 1 | 許可リスト外の `alg` | `c1_rejects_alg_outside_allowlist` |
-//! | 1 | 鍵種別と `alg` の不一致 | `c1_rejects_key_kind_alg_mismatch` |
-//! | 1 | `alg: none` | `c1_rejects_alg_none` |
-//! | 1 | HS 系 | `c1_rejects_hs_family` |
-//! | 1 | 署名形式の誤用（DER の ECDSA） | `c1_rejects_der_encoded_ecdsa_signature` |
-//! | 2 | RS256 正常 | `c2_accepts_rs256_with_fixture_key` |
-//! | 2 | ES256 正常 | `c2_accepts_es256_with_fixture_key` |
-//! | 2 | RS・ES 混在 JWKS | `c2_accepts_mixed_rs_es_keyset` |
-//! | 2 | 鍵回転（同一 kid） | `c2_rotation_same_kid_rs256` / `c2_rotation_same_kid_es256` |
-//! | 2 | 鍵回転（別 kid） | `c2_rotation_distinct_kids` |
-//! | 2 | 鍵回転のライフサイクル | `c2_rotation_lifecycle_via_shared_key_set` |
+//! - 基準 1（`c1_rejects_*`）: `iss` 不一致・`aud` 不一致・`typ` 不一致と欠落（ID トークン相当・
+//!   `logout+jwt` 含む）・`nbf` 前・`exp` 後・知らない `kid`・許可リスト外の `alg`・鍵種別と `alg` の
+//!   不一致・`alg: none`・HS 系・署名形式の誤用（DER の ECDSA）
+//! - 基準 2（`c2_*`）: RS256・ES256 正常（`c2_accepts_{rs256,es256}_with_fixture_key`）、RS・ES 混在
+//!   JWKS（`c2_accepts_mixed_rs_es_keyset`）、鍵回転（`c2_rotation_same_kid_{rs256,es256}`・
+//!   `c2_rotation_distinct_kids`・`c2_rotation_lifecycle_via_shared_key_set`）
 //!
 //! 各拒否テストは「その 1 点だけを壊した」トークンで行い、壊す前の基準トークンが
 //! 受理されること（`baseline_is_accepted`）で拒否原因を特定可能にする。
