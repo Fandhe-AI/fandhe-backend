@@ -1,106 +1,47 @@
-//! `fandhe-backend-plugin-static`: 静的ファイル配信プラグイン（イシュー #318）。
+//! `fandhe-backend-plugin-static`: 静的ファイル配信プラグイン。
 //!
 //! 拡張点対応: パスインターセプト型（try_intercept）
 //! （3 拡張点 trait には非該当。固定シグネチャシームへの閉包根拠は
 //! `docs/design/extension-closure-verification.md`、機械可読宣言の規約は
-//! `docs/design/dependency-graph-contract.md` 3 節、イシュー #318）
+//! `docs/design/dependency-graph-contract.md` 3 節）
 //!
 //! # 背景・境界設計
 //!
-//! `crates/routes` の `Router` ハンドラは同期シグネチャ（`Fn(&RequestHead,
-//! &[u8]) -> Response`）のため、ファイル読み込みのようなブロッキング I/O を
-//! `spawn_blocking` で await スレッド外へ逃がす操作を Router 経由では表現
-//! できない（`.claude/rules/coding-rust.md` の「Tokio 上でブロッキング処理を
-//! await スレッドで実行しない」規約）。そのため `graphql`・`openapi` と同じ
-//! 「設定登録型」のパスインターセプト型プラグインとして配線し、`crates/core`
-//! の `Server::static_files(config)` に登録した場合のみ `crate::plugin::
-//! try_intercept`（async）経由で本クレートの [`try_handle_static`] を呼ぶ。
-//! 未登録時は `static` feature が有効でもフォールスルーする。
-//!
-//! # コアへの配線について（循環依存の回避）
-//!
-//! 本クレート単体は `fandhe-backend-core` に依存しない。コアが本クレートへ
-//! `optional = true` + `dep:` 構文の依存を張る（`static` feature 有効時のみ）
-//! ため、逆方向の依存を張ると循環依存になる（`crates/plugin-websocket`・
-//! `crates/plugin-cors` と同一の非循環パターン、`docs/design/plugin-boundary.md`
-//! 6.1 節・`scripts/dep-direction-check.sh` が機械的に検証する）。workspace
-//! 全体の依存方向は次の一方向を維持する（依存方向: server → routes → http::*）。
+//! `Router` ハンドラは同期シグネチャで、ブロッキング I/O を `spawn_blocking` へ逃がせない
+//! （`.claude/rules/coding-rust.md`）。そのため `graphql`・`openapi` と同じ「設定登録型」とし、
+//! `Server::static_files(config)` に登録した場合のみ `crate::plugin::try_intercept` 経由で
+//! [`try_handle_static`] を呼ぶ。未登録時は `static` feature 有効でもフォールスルーする。
+//! 本クレートは `fandhe-backend-core` に依存しない（コアが `optional = true` で依存するため
+//! 逆向きは循環。`docs/design/plugin-boundary.md` 6.1 節）。workspace 全体の依存方向は一方向を
+//! 維持する（依存方向: server → routes → http::*）。
 //!
 //! # フェイルクローズ設計（OWASP A01/A03/A04/A05、`.claude/rules/security.md`）
 //!
-//! - **二層防御**: (1) I/O 前の字句検証（末尾パスをセグメント分割し、空・
-//!   `.`・`..`・NUL・`\`・`:`・先頭が `.` のセグメント（ドットファイル・
-//!   ドットディレクトリ、`.env`・`.git/config`・`.htpasswd` 等の機密
-//!   ファイルが公開 root 配下に置かれた場合の意図しない配信を一律拒否する。
-//!   イシュー #318 レビュー指摘対応）を含むセグメントを拒否。パーセント
-//!   デコードは行わず `Router` のパス照合方針と同じ「正規化しない」判断を
-//!   踏襲する）、
-//!   (2) `std::fs::canonicalize` 後の正規化済み実パスが正規化済み root 配下
-//!   （`starts_with`）であることの検証（シンボリックリンク経由の脱出を拒否）に
-//!   加え、正規化済み実パスの root 相対残余コンポーネントへ (1) 相当の
-//!   安全性を再確認する第二の再検証（`resolved_path_is_safe`、イシュー
-//!   #680）。これは (1) の字句検証をすり抜けて実体としては拒否対象へ解決
-//!   される経路（Windows の NTFS 8.3 短縮ファイル名エイリアス等、詳細は
-//!   下記「Windows での動作」節）に対するフェイルクローズ
-//! - ファイル未検出・検証失敗・権限エラー・サイズ超過は**一律 404**
-//!   （存在オラクル・列挙を作らないフェイルクローズ。理由の異なる 403/500 は
-//!   返さない）。ただし [`StaticFilesConfigBuilder::fallthrough_on_miss`]
-//!   （既定 `false`）を有効にした場合のみ、この「一律 404」を「一律 `None`
-//!   （既定 `Handler` へ委譲）」に置き換える opt-in 例外がある。失敗クラス間
-//!   （未検出・字句拒否・サイズ超過等）で応答を区別しないため新たな存在
-//!   オラクルにはならない（イシュー #419、`docs/design/plugin-boundary.md`
-//!   5.11.3 節）
-//! - ディレクトリリスティングは実装しない（A05 対策、恒久方針）
-//! - ファイル I/O（`canonicalize`・`metadata`・`read`）は単一の
-//!   `spawn_blocking` クロージャ内に閉じる（`.claude/rules/coding-rust.md`）
-//! - 末尾スラッシュ 1 個は「ディレクトリ要求」として受理し `index.html` を
-//!   解決する（SSG が生成する `/posts/hello/` 形式の URL 互換、イシュー
-//!   #418）。除去は 1 個のみに限定し、連続スラッシュ（`//`）は引き続き
-//!   空セグメントとして一律拒否する（「正規化しない」方針を後退させない）。
-//!   末尾スラッシュ付き要求が通常ファイルへ解決された場合も一律 404
-//!   （フェイルクローズ）。301 リダイレクトによる URL 正規化は本クレートの
-//!   スコープ外（拡張点でレスポンス改変ができない制約、イシュー #420）
+//! - **二層防御**: (1) I/O 前の字句検証。末尾パスをセグメント分割し、空・`.`・`..`・NUL・`\`・`:`
+//!   と先頭が `.` のセグメント（`.env` 等の機密ドットファイルの意図しない配信）を拒否する。
+//!   パーセントデコードはせず `Router` と同じ「正規化しない」方針。(2) `canonicalize` 後の実パスが
+//!   正規化済み root 配下（`starts_with`）であること（シンボリックリンク脱出の拒否）に加え、
+//!   実パスの残余コンポーネントへ (1) 相当を再確認する `resolved_path_is_safe`（NTFS 8.3 短縮名等）。
+//! - 未検出・検証失敗・権限エラー・サイズ超過は**一律 404**（存在オラクル・列挙を作らない）。
+//!   [`StaticFilesConfigBuilder::fallthrough_on_miss`]（既定 `false`）有効時のみ、これを一律 `None`
+//!   （既定 `Handler` へ委譲）に置き換える。失敗クラスを区別しないため新たな存在オラクルにならない
+//!   （`docs/design/plugin-boundary.md` 5.11.3 節）。
+//! - ディレクトリリスティングは実装しない（A05、恒久方針）。ファイル I/O は単一の
+//!   `spawn_blocking` クロージャ内に閉じる。
+//! - 末尾スラッシュ 1 個は「ディレクトリ要求」として `index.html` を解決する。連続スラッシュ（`//`）は
+//!   空セグメントとして一律拒否し、通常ファイルに解決された場合も 404。301 正規化はスコープ外。
 //!
-//! # Windows での動作（イシュー #680）
+//! # Windows での動作
 //!
-//! 本番コード（`resolve_and_read`・`is_safe_segment`・
-//! [`try_handle_static`]）に `cfg(unix)` 分岐は存在しない。二層防御は
-//! 最初から OS 非依存に書かれており、Windows でも同一コードパスで動く。
-//! 親イシュー #679（PR #685）の `test` ジョブ 3 OS matrix
-//! （`ubuntu-latest`/`macos-latest`/`windows-latest`）で毎回検証される。
-//!
-//! - **`canonicalize` の `\\?\` プレフィックス**: Windows では
-//!   `std::fs::canonicalize` が `\\?\C:\...` のような冗長パス表記を返すが、
-//!   `root`（構築時に canonicalize 済み）と候補パスの canonicalize 結果は
-//!   常に同じ関数を通るため、`starts_with` 比較は OS を問わず正しく機能する
-//! - **`\`（バックスラッシュ）拒否が唯一の防波堤**: HTTP request-target の
-//!   パーサ自体はバックスラッシュを拒否しない（`rejects_backslash_segment_via_full_request_path`
-//!   テストが実証）。`is_safe_segment` の `\` 拒否がなければ、Windows の
-//!   パス区切り文字としてバックスラッシュを含むセグメントがそのまま
-//!   ファイルシステムへ渡ってしまう
-//! - **`:`（ドライブプレフィックス・NTFS ADS）拒否**: `is_safe_segment`
-//!   の doc を参照。Windows のドライブレター（`C:` 等）が `PathBuf::push`
-//!   で `root` を丸ごと置き換えてしまう契約への対策
-//! - **8.3 短縮ファイル名対策**: `resolved_path_is_safe` の doc を参照。
-//!   NTFS が生成しうる `ENV~1` のような短縮名エイリアスが `.env` のような
-//!   拒否対象へ解決されるケースをフェイルクローズにする
-//! - **予約デバイス名**（`CON`/`NUL`/`PRN`/`AUX`/`COM1`〜`9`/`LPT1`〜`9`）は
-//!   特別扱いしない。そのような実ファイルが root 配下に存在しない限り、
-//!   `canonicalize` の失敗または存在確認の失敗により既存の一律 404 方針に
-//!   自然に含まれる
-//! - **大小文字非区別ファイルシステムでの差異**（セキュリティ上の後退では
-//!   ない既知の OS 差異）: Windows の既定ファイルシステム（NTFS）や macOS の
-//!   既定ファイルシステム（APFS）は大小文字を区別しないため、`GET
-//!   /static/App.js` が `app.js` を返しうる。大小文字を区別するファイル
-//!   システム（Linux の ext4 等）では同じリクエストが 404 になる。この
-//!   差異はパストラバーサル防御とは無関係
+//! 本番コードに `cfg(unix)` 分岐は無く、二層防御は OS 非依存。`\` は request-target のパーサが拒否
+//! しないため `is_safe_segment` の拒否が唯一の防波堤。予約デバイス名は特別扱いせず、実ファイルが
+//! 無ければ一律 404。大小文字非区別 FS（NTFS・APFS）では `/static/App.js` が `app.js` を返しうるが、
+//! トラバーサル防御とは無関係な既知の OS 差異。
 //!
 //! # 既知の限界
 //!
-//! `canonicalize` と実際の読み込みの間に、対象ファイルがシンボリックリンクへ
-//! 差し替わる TOCTOU の残余リスクがある（同一 `spawn_blocking` 内での連続
-//! 実行により窓を最小化するが、完全には排除できない。`O_NOFOLLOW` 系の
-//! 強化は本イシューのスコープ外）。
+//! `canonicalize` と読み込みの間に対象がシンボリックリンクへ差し替わる TOCTOU の残余リスクがある
+//! （同一 `spawn_blocking` 内の連続実行で窓を最小化するが排除できない。`O_NOFOLLOW` 系は未対応）。
 
 mod mime;
 
@@ -257,26 +198,17 @@ impl StaticFilesConfigBuilder {
         self
     }
 
-    /// `GET` かつ `mount` に一致したが配信対象ファイルを確定できなかった
-    /// 場合の挙動を切り替える（既定 `false`）。
+    /// `GET` かつ `mount` に一致したが配信対象を確定できなかった場合の挙動を切り替える（既定 `false`）。
     ///
-    /// - `false`（既定）: 従来どおり [`try_handle_static`] が `Some(404)` を
-    ///   返して処理を確定させる（フェイルクローズ）。
-    /// - `true`: 配信対象を確定できなかったあらゆる結果（ファイル未検出・
-    ///   ディレクトリで `index.html` なし・サイズ超過・シンボリックリンク
-    ///   root 脱出・字句検証で拒否されたセグメント・`spawn_blocking` 失敗を
-    ///   一律含む）で `None` を返し、`crate::plugin::try_intercept`
-    ///   （`crates/core`）を経由して既定 `Handler`（`Router` 等）へ処理を
-    ///   委譲する。mount `/` で静的サイトと動的エンドポイント（例
-    ///   `GET /healthz`）を共存させる構成向け（イシュー #419）。
+    /// - `false`（既定）: [`try_handle_static`] が `Some(404)` を返して処理を確定させる。
+    /// - `true`: 確定できなかったあらゆる結果（未検出・ディレクトリで `index.html` なし・サイズ超過・
+    ///   root 脱出・字句検証での拒否・`spawn_blocking` 失敗）で `None` を返し、`try_intercept`
+    ///   （`crates/core`）経由で既定 `Handler` へ委譲する。mount `/` で静的サイトと動的エンド
+    ///   ポイント（例 `GET /healthz`）を共存させる構成向け。
     ///
-    /// 有効時、**最終的な 404 の応答責務は下流 `Handler` 側に移る**
-    /// （`Router` に該当ルートがなければコアの既定 404 が返る）。失敗クラス
-    /// を区別せず一律 `None` にするため、有効化しても静的層が返す応答は
-    /// 「200 配信」か「無応答（委譲）」の 2 値のみに留まり、新たな存在
-    /// オラクルにはならない（`docs/design/plugin-boundary.md` 5.11.3 節）。
-    /// 配信可否を決める二層防御（字句検証 + canonicalize 後 root 配下検証）
-    /// 自体は本フラグの影響を一切受けない。
+    /// 有効時は**最終的な 404 の応答責務が下流 `Handler` に移る**。失敗クラスを区別せず一律 `None`
+    /// のため、静的層の応答は「200 配信」か「委譲」の 2 値のみで新たな存在オラクルにならない
+    /// （`docs/design/plugin-boundary.md` 5.11.3 節）。二層防御自体は本フラグの影響を受けない。
     ///
     /// ```
     /// use fandhe_backend_plugin_static::StaticFilesConfig;
@@ -429,8 +361,8 @@ fn strip_mount<'a>(path: &'a str, mount: &str) -> Option<&'a str> {
 /// （ドットファイル・ドットディレクトリ）も一律拒否する。`.` と `..` は
 /// この条件に包含されるが可読性のため明示判定も残す。公開 root 配下に
 /// `.env`・`.git/config`・`.htpasswd` 等の機密ファイルが置かれた場合の
-/// 意図しない配信（OWASP A01/A05）を防ぐフェイルクローズ判断（イシュー
-/// #318 レビュー指摘対応、`docs/design/plugin-boundary.md` 5.10 節）。
+/// 意図しない配信（OWASP A01/A05）を防ぐフェイルクローズ判断
+/// （`docs/design/plugin-boundary.md` 5.10 節）。
 ///
 /// `:` も拒否する（イシュー #680）。Windows では `PathBuf::push` が
 /// 「prefix はあるが root がない」コンポーネント（`C:` のようなドライブ
@@ -594,34 +526,19 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
     response.with_header(name, value).unwrap_or(fallback)
 }
 
-/// `crate::plugin::try_intercept`（`crates/core`）から呼ばれる静的ファイル
-/// 配信のエントリポイント。
+/// `crate::plugin::try_intercept`（`crates/core`）から呼ばれる静的ファイル配信のエントリポイント。
 ///
-/// `GET` メソッドかつ `config` の `mount` プレフィックスに一致するパスのみを
-/// 処理対象とする。それ以外（`GET` 以外のメソッド、`mount` 不一致パス）は
-/// `None` を返し、呼び出し元は既定 `Handler`（未登録時 404）等へフォール
-/// スルーする（`graphql`・`openapi` と同じ「設定登録型」パターン、
-/// モジュール冒頭 doc を参照）。
+/// `GET` かつ `config` の `mount` に一致するパスだけを処理する。それ以外は `None` を返し、
+/// 呼び出し元が既定 `Handler`（未登録時 404）へフォールスルーする（モジュール冒頭 doc を参照）。
 ///
-/// `mount` に一致し、かつ [`StaticFilesConfigBuilder::fallthrough_on_miss`]
-/// が既定 `false` のままであれば必ず `Some` を返す（`try_intercept` が処理を
-/// 完結させたことを意味する）。ファイル未検出・パス走査試行・サイズ超過等の
-/// あらゆる失敗は一律 404（モジュール冒頭 doc のフェイルクローズ方針）。
-///
-/// 末尾スラッシュ 1 個（`<mount>/dir/`）は「ディレクトリ要求」として
-/// `dir/index.html` を解決する（イシュー #418、モジュール冒頭 doc 参照）。
-///
-/// `fallthrough_on_miss` を有効にした場合は、`mount` に一致していても配信
-/// 対象を確定できなければ `Some(404)` の代わりに `None` を返し、既定
-/// `Handler` への委譲を呼び出し元に促す（[`StaticFilesConfigBuilder::fallthrough_on_miss`]
-/// の doc を参照、イシュー #419）。
-///
-/// # ブロッキング I/O の隔離（`.claude/rules/coding-rust.md`）
-///
-/// `canonicalize`・`metadata`・`read` はすべて `tokio::task::spawn_blocking`
-/// のクロージャ内（非公開関数 `resolve_and_read`）に閉じ、tokio の非同期
-/// ランタイムスレッドをブロックしない。`spawn_blocking` 自体が失敗する
-/// （内部で panic した）場合もフェイルクローズで 404 を返す。
+/// - 戻り値: `mount` に一致し [`StaticFilesConfigBuilder::fallthrough_on_miss`] が既定 `false`
+///   なら必ず `Some`。未検出・パス走査試行・サイズ超過等のあらゆる失敗は一律 404
+///   （モジュール冒頭 doc のフェイルクローズ方針）。`fallthrough_on_miss` 有効時は、配信対象を
+///   確定できなければ `Some(404)` の代わりに `None` を返して既定 `Handler` への委譲を促す。
+/// - 末尾スラッシュ 1 個（`<mount>/dir/`）は「ディレクトリ要求」として `dir/index.html` を解決する。
+/// - I/O: `canonicalize`・`metadata`・`read` はすべて `spawn_blocking` 内（非公開関数
+///   `resolve_and_read`）に閉じる（`.claude/rules/coding-rust.md`）。`spawn_blocking` 自体が
+///   失敗（内部 panic）した場合もフェイルクローズで 404 を返す。
 ///
 /// # Examples
 ///
@@ -1142,7 +1059,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_dotfile_at_root() {
         // 公開 root 直下に `.env` が置かれた設定ミスがあっても配信しない
-        // （OWASP A01/A05、イシュー #318 レビュー指摘対応）。
+        // （OWASP A01/A05）。
         let dir = TempDir::new();
         dir.write(".env", b"SECRET=leak");
         let config = config_for(&dir);
@@ -1439,8 +1356,7 @@ mod tests {
 
     #[test]
     fn resolved_path_is_safe_rejects_colon_component() {
-        // イシュー #680 P2 レビュー指摘対応: `is_safe_segment_relaxed` も
-        // `is_safe_segment` と同様に `:` を拒否することを回帰保証する。
+        // `is_safe_segment_relaxed` も `is_safe_segment` と同様に `:` を拒否することを回帰保証する。
         // unix では通常のファイル名文字として `:` を含むパスが実在しうる
         // （NTFS ADS 構文対策とは別に、字句検証層の契約を実体層でも
         // 後退させない）。
@@ -1458,8 +1374,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn symlink_to_colon_named_file_is_rejected() {
-        // イシュー #680 P2 レビュー指摘対応（PR #689 review thread
-        // PRRT_kwDOTaq0886mGkB2）: `is_safe_segment` を通過する安全な名前
+        // `is_safe_segment` を通過する安全な名前
         // （`safe-link`）のシンボリックリンクが、`:` を含む実ファイル名
         // （unix では正当なファイル名文字）を指す場合でも配信されないこと
         // を実接続で確認する。`:` は Windows では実ファイル名に使えない
@@ -1476,7 +1391,7 @@ mod tests {
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
         // ステータス行・ヘッダ・ボディの網羅的検証（AGENTS.md「アサーション
-        // 網羅性」節、PR #689 レビュー指摘対応）。`Response::empty(404)` は
+        // 網羅性」節）。`Response::empty(404)` は
         // `Content-Type` を持たずボディも空であることをワイヤ直列化結果で
         // 確認する（他の拒否系テストと同一パターン）。
         assert!(response.body.is_empty());
