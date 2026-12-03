@@ -92,8 +92,9 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #   ci-complete・cargo doc・cargo audit / cargo deny・unsafe 追加の検知トリアージ・
 #   pay-for-what-you-use・openapi 2 段階ビルド・openapi-typescript 連携・actionlint・fuzz smoke・
 #   WebRTC rebind e2e・決定的マイクロベンチ・cargo llvm-cov・docs サイトのビルド検証
-#                              → ci.yml の同名ジョブ（`doc`・`dep-audit`・`microbench`・`coverage`・
-#                                `docs-site-build` 等）
+#                              → ci.yml の同名ジョブ（ジョブ ID は `doc`・`dep-audit`・`unsafe-triage`・
+#                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build` 等。
+#                                docs サイトのビルド検証を必須にしないと docs のリンク切れのままマージできる）
 #   codex / preflight・review・post_feedback → ai-review.yml が呼ぶ reusable workflow `codex` の子ジョブ
 #   macOS ジョブの要否判定     → ci.yml `macos-changes` ジョブ
 #   cargo fmt --check / clippy / test (ubuntu|macos|windows-latest)
