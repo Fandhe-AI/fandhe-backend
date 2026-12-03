@@ -287,8 +287,7 @@ async fn rebind_drains_old_generation_keep_alive_connection() {
 
 /// イシュー #518「idle keep-alive 接続の扱いをリファレンスへ明記」の回帰
 /// テスト（rebind 経由の旧世代 drain 版）。`RebindHandle::rebind` の doc
-/// 「旧世代の idle keep-alive 接続がこの drain 期間中どう扱われるか」で
-/// 参照する契約（`BoundServer::run_until` の doc「idle keep-alive 接続の
+/// 「差し替え後の挙動（世代別 drain）」で参照する契約（`BoundServer::run_until` の doc「idle keep-alive 接続の
 /// 扱い（公開契約、イシュー #518）」）が、最終 graceful shutdown だけでなく
 /// rebind の旧世代 drain でも同一に適用されることを固定する。
 ///
