@@ -11,8 +11,8 @@
 //! `async fn` はトレイトオブジェクトと非互換のため、`crates/plugin-graphql`
 //! の先例（`BoxExecuteFn`）に倣い型消去する。型消去先は本クレート独自の
 //! [`BoxFuture`]（`futures_util::future::BoxFuture` と同一定義で、既存実装も
-//! そのままコンパイルが通る）。外部クレートの型を再公開しないのは、
-//! `futures-util` を利用者の公開依存にしない（pay-for-what-you-use）ため。
+//! そのままコンパイルが通る）。本エイリアスを使えば `futures-util` を直接の依存に加えずに実装でき、
+//! 外部クレートの型を再公開しないのは `futures-util` を利用者の公開依存にしない（pay-for-what-you-use）ため。
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -1482,7 +1482,7 @@ pub struct WsSender {
     /// close 状態（全 clone で共有）。`closing` は以後の enqueue を拒否する
     /// かどうかの単一の真実源で、[`Self::close`] の確定時、またはセッションが
     /// 終了経路で送信キューを封鎖した時（`Self::seal_for_session`）に true に
-    /// なる（`Self::commit` の doc を参照）。`pending_close_requests` は確定前の
+    /// なる（`Self::commit_with` の doc を参照）。`pending_close_requests` は確定前の
     /// close 要求の数（`CloseRequest` を参照）。
     closing: Arc<Mutex<CloseState>>,
     /// close 要求（確定前を含む）の有無を `crate::session::CloseBound` へ伝える
@@ -1778,7 +1778,7 @@ impl WsSender {
     /// `WebSocketConfig::close_grace`（既定 10 秒）以内に Close ハンドシェイクを終えるか接続を
     /// 打ち切る（クライアントが受信を止めていても有界。終了理由は `CloseReason::SenderClose`。
     /// 世代キャンセル・idle timeout・pong timeout が先に発火したときは、その経路の契約と終了理由
-    /// `Cancelled`/`IdleTimeout`/`PongTimeout` に従う）。打ち切られると残りの push と Close は
+    /// `Cancelled`/`IdleTimeout`/`PongTimeout` に従う。排出中の送信失敗でも打ち切られる）。打ち切られると残りの push と Close は
     /// 送出されず、確定前なら待機中の本メソッドは [`WsCloseError::Closed`] を返す。確定前に
     /// future を drop すると要求は取り下げられる（ほかに要求がなければ期限も解除される）。
     /// ワイヤ上の完了待ちの代替 [`Self::closed`] は、`SenderClose` 経路では Close フレームの
@@ -1937,7 +1937,7 @@ impl WsSender {
     /// （tokio の受信側の起床挙動に依存しない）。
     ///
     /// `closing_after` で close 済みへ遷移させた場合は、ロック解放後に `closed_signal` へ送り、
-    /// 満杯で `Self::reserve_or_closed` に保留中の他 clone を即時に解放する（`send` はロック外）。
+    /// 満杯で `Self::reserve_or_closed` に保留中の他 clone を即時に解放する（`closed_signal` への送信はロック外）。
     fn commit_with<T>(
         &self,
         permit: mpsc::Permit<'_, OutboundItem>,
