@@ -9,7 +9,7 @@
 //!   圧縮対象 (4) body が最小サイズ以上 (5) `Accept-Encoding` が gzip 受理 (6) `Content-Encoding`
 //!   未設定、をすべて満たす場合のみ圧縮する。判定不能は無改変で返す（identity は常に安全）。
 //! - `Vary`: (3)(4) を満たした時点で、圧縮の成否に関わらず `Vary: Accept-Encoding` を付与する（既存の `Vary` 行・
-//!   `Vary: *` は考慮し重複させない）。圧縮結果が元 body より大きければ元のレスポンスを返す。
+//!   `Vary: *` は考慮し重複させない）。圧縮結果が元 body 以上の大きさなら（空の場合も）元のレスポンスを返す。
 //! - BREACH 類似の情報漏洩リスク: 秘密と攻撃者制御の入力が同一の圧縮応答に混在すると圧縮後サイズから漏れうる。
 //!   opt-in で、該当箇所は [`CompressionConfigBuilder::compressible_types`] で除外するか feature を無効化する。
 //! - CPU コスト: 巨大 body の gzip は同期 CPU 処理のため [`plan_compression`]・[`compress_body`]・

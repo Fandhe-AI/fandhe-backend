@@ -10,6 +10,9 @@
 //! 2. ヒット時も `exp`・`nbf` を leeway 付きで毎回再判定する
 //! 3. 成功だけをキャッシュする（不正トークンの大量投入でキャッシュを汚さない）
 //!
+//! 容量は `CACHE_CAPACITY`。満杯時は期限切れ（`exp` が leeway を引いた現在時刻以前）を先に掃き、なお満杯なら
+//! 挿入順（FIFO）で古いものから追い出す。キャッシュのロックは短時間だけ保持し、署名検証中は保持しない。
+//!
 //! # DPoP（`dpop` feature）
 //!
 //! `JwtAuthenticatorBuilder::dpop` で `dpop::DpopConfig` を設定した認証器だけが DPoP を検証する。

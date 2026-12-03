@@ -11,8 +11,8 @@
 //!
 //! # コアループへの配線について
 //!
-//! 本クレート単体はリスンループを持たない。コアは `webrtc-proxy` feature の有効時、既定 `Handler` より先に
-//! 非公開の `plugin::try_intercept` シームから [`handler::try_handle_rtc_offer`] を呼ぶ（`docs/design/plugin-boundary.md`）。
+//! 本クレート単体はリスンループを持たない。コアは `webrtc-proxy` feature の有効時で、`Server::webrtc_proxy` で `ProxyConfig` が登録されているときだけ、
+//! 既定 `Handler` より先に非公開の `plugin::try_intercept` シームから [`handler::try_handle_rtc_offer`] を呼ぶ（`docs/design/plugin-boundary.md`）。
 //! 無効時（既定）は本クレートごと依存グラフから外れる。依存方向は一方向で維持し（依存方向: server → routes → http::*）、
 //! path 依存は `fandhe-backend-http` のみ（`scripts/dep-direction-check.sh` が検証）。
 //!
