@@ -2,33 +2,22 @@
 //!
 //! # このクレートの役割
 //!
-//! `docs/spec/05-tasks.md` TASK-1.2 の成果物。TASK-1.6（最小コア受け入れテスト）が
-//! REQ-1 の axum 比基準（RPS・p95/p99・アイドル RSS・バイナリサイズ・起動時間）を
-//! 検証する際の比較対象として、`crates/core` 側のフルスクラッチ実装が揃うまで
-//! `benches/*.sh` から起動される。エンドポイント集合・レスポンス形式・エラー応答は
-//! `docs/spec/03-poc/fullscratch-performance/axum-ref`（PoC-2）と等価に保ち、
-//! 機能等価性を維持したまま axum バージョンのみ現行安定版（0.8 系）へ追随する
-//! （PoC は axum 0.7・`/:name` パス構文、本クレートは axum 0.8・`/{name}` 構文）。
+//! REQ-1 の axum 比基準（RPS・p95/p99・アイドル RSS・バイナリサイズ・起動時間）の
+//! 比較対象として `benches/*.sh` から起動される。エンドポイント集合・レスポンス形式・
+//! エラー応答は `docs/spec/03-poc/fullscratch-performance/axum-ref`（PoC-2）と等価に
+//! 保ち、axum だけ現行安定版（0.8 系、`/{name}` 構文。PoC は 0.7・`/:name`）へ追随する。
 //!
 //! # workspace 内での位置づけ
 //!
-//! `crates/core` とは完全に独立したバイナリクレートであり、依存はここで完結する
-//! （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
-//! `cargo tree -p fandhe-backend-core` で axum/tokio 等が現れないことを
-//! 検証可能にしておくことが本クレート追加の前提条件。
-//!
-//! workspace 全体の依存方向規約（依存方向: server → routes → http::*、
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-11.1）との関係では、
-//! 本クレートはこの依存グラフの**外側**にある独立比較専用バイナリであり、workspace 内
-//! path 依存を一切持たない（持ってはならない）。依存方向の機械検証は
-//! `scripts/dep-direction-check.sh`（TASK-1.5 / TASK-11.1）が担う。
+//! `crates/core` と独立し、依存はここで完結する（.claude/rules/pay-for-what-you-use.md）。
+//! `cargo tree -p fandhe-backend-core` に axum/tokio 等が現れないことが前提。
+//! workspace の依存方向規約（依存方向: server → routes → http::*）の**外側**にあり、
+//! workspace 内 path 依存を持ってはならない（検証は `scripts/dep-direction-check.sh`）。
 //!
 //! # セキュリティ考慮
 //!
-//! 計測専用バイナリのため既定バインドは `127.0.0.1:3001`（ループバック限定）とし、
-//! 外部公開しない。環境変数 `BIND_ADDR`（`host:port` 形式）でホスト・ポートの
-//! 両方を上書き可能。外部公開したい場合は呼び出し側の責任で明示的に指定すること
-//! （計測専用バイナリという前提を壊さないよう、通常のベンチ実行では既定値のまま使う）。
+//! 既定バインドは `127.0.0.1:3001`（ループバック限定）。環境変数 `BIND_ADDR`（`host:port`）
+//! で上書きできるが、外部公開は呼び出し側の責任で明示的に指定すること。
 
 use axum::{
     Router,

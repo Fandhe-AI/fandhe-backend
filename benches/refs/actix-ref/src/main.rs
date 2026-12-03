@@ -1,30 +1,23 @@
 //! actix-web を横並び性能比較用の参照実装として運用するバイナリ。
 //!
-//! # このクレートの役割
-//!
-//! `benches/bench-compare.sh` の計測対象の 1 つ。`crates/axum-ref`（axum、受け入れ判定の
-//! baseline）と機能等価な 4 エンドポイント（`GET /health` / `GET /hello/{name}` /
-//! `GET /users/{id}` / `POST /echo`）を actix-web で提供し、フレームワーク間の
-//! RPS・レイテンシ・RSS・バイナリサイズを同一ハーネスで比較できるようにする。
-//! レスポンス body スキーマ（`EchoBody` / `UserResponse` / `ErrorBody`）・
-//! エラー応答（400 / 404）は axum-ref と同一に保つ。
-//!
-//! 受け入れ判定（`benches/bench-accept.sh`、REQ-1 / NFR-1 / NFR-2）の baseline は
-//! axum-ref のままであり、本クレートは判定に関与しない（情報提供目的の比較専用）。
+//! `benches/bench-compare.sh` の計測対象の 1 つ。`crates/axum-ref` と機能等価な 4
+//! エンドポイント（`GET /health` / `GET /hello/{name}` / `GET /users/{id}` /
+//! `POST /echo`）を actix-web で提供し、RPS・レイテンシ・RSS・バイナリサイズを同一
+//! ハーネスで比較する。body スキーマ（`EchoBody` / `UserResponse` / `ErrorBody`）と
+//! エラー応答（400 / 404）は axum-ref と同一に保つ。受け入れ判定
+//! （`benches/bench-accept.sh`）の baseline は axum-ref のままで、本クレートは関与しない。
 //!
 //! # ハーネスとの契約
 //!
-//! `benches/lib/common.sh` は計測対象を `BIND_ADDR=host:port` 環境変数で起動し、
-//! `GET /health` が 200 を返した時点で起動完了と判定する（axum-ref と同一契約）。
-//! 既定バインドはループバック `127.0.0.1:3003`（axum-ref 3001・core-bench 3002 と
-//! 衝突回避。計測専用バイナリのため外部公開しない、`.claude/rules/security.md`）。
+//! `benches/lib/common.sh` は `BIND_ADDR=host:port` で起動し、`GET /health` が 200 を
+//! 返した時点で起動完了と判定する。既定バインドはループバック `127.0.0.1:3003`
+//! （axum-ref 3001・core-bench 3002 と衝突回避。計測専用のため外部公開しない）。
 //!
-//! # axum-ref との既知の実行モデル差
+//! # axum-ref との実行モデル差
 //!
-//! actix-web は worker スレッドごとに単一スレッドのランタイム（actix-rt）を持ち、
-//! 接続を worker へ分配する（axum / fandhe-backend の tokio マルチスレッドランタイム
-//! とは異なる）。worker 数は既定（論理コア数）のまま変更しない。これはフレームワーク
-//! 固有の設計であり、比較では「フレームワーク既定構成どうし」の差として扱う。
+//! actix-web は worker スレッドごとに単一スレッドのランタイム（actix-rt）を持つ
+//! （axum / fandhe-backend は tokio マルチスレッド）。worker 数は既定（論理コア数）の
+//! まま変更せず、比較では「フレームワーク既定構成どうし」の差として扱う。
 
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
 use serde::{Deserialize, Serialize};

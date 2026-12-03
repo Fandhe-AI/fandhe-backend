@@ -1,26 +1,15 @@
-//! コア拡張点 `Interceptor`（リダイレクト・レスポンス改変、イシュー #420）
-//! だけを見せる最小サンプル。
+//! コア拡張点 `Interceptor`（リダイレクト・レスポンス改変）だけを見せる最小サンプル。
 //!
-//! `crates/core/src/interceptor.rs` のモジュール doc が定義する 2 フックを、
-//! それぞれ片方のみ実装する 2 つのトイ `Interceptor` として示す（「片方のみ
-//! オーバーライドできる」流儀の実演、`Interceptor` の doc と同一原則）。
-//! 独立して `cargo run` できる standalone crate として切り出している
-//! （Next.js の `examples/` 方式、`examples/README.md` 参照）。
+//! `crates/core/src/interceptor.rs` の 2 フックを、片方のみ実装する 2 つのトイ
+//! `Interceptor` で示す（standalone crate、`examples/README.md` 参照）。
+//! [`TrailingSlashRedirect`]（`intercept` のみ）は末尾スラッシュ付きパスを 301 で正規化し、
+//! [`SecurityHeaders`]（`map_response` のみ）は全応答へ `X-Content-Type-Options` /
+//! `X-Frame-Options` を付与する。
 //!
-//! 1. [`TrailingSlashRedirect`]（`intercept` のみ実装）: 末尾スラッシュ付き
-//!    パスを 301 で正規化する
-//! 2. [`SecurityHeaders`]（`map_response` のみ実装）: 全応答へ
-//!    `X-Content-Type-Options` / `X-Frame-Options` を付与する
-//!
-//! # 評価順序（`crate::interceptor` モジュール doc、要点のみ）
-//!
-//! `Interceptor::intercept` は `RequestGate`（フェイルクローズ既定拒否）・
-//! `UpgradeHandler` の**後**、`plugin::try_intercept`・`Handler` の**前**に
-//! 評価される。よって `RequestGate` の拒否応答を Interceptor で迂回すること
-//! はできない（A01 アクセス制御対策）。`map_response` は最終応答確定後・
-//! `finalize_response`（CORS → 圧縮）**前**に逐次適用され、`Handler` の
-//! フォールバック応答（404 等）にも及ぶ。Interceptor は feature ゲート不要の
-//! 純コア機能（`Interceptor` モジュール doc の pay-for-what-you-use 節）。
+//! `intercept` は `RequestGate`（フェイルクローズ既定拒否）・`UpgradeHandler` の**後**、
+//! `plugin::try_intercept`・`Handler` の**前**に評価されるため、`RequestGate` の拒否応答を
+//! 迂回できない（A01）。`map_response` は最終応答確定後・`finalize_response`（CORS → 圧縮）
+//! **前**に適用され、`Handler` のフォールバック応答（404 等）にも及ぶ（feature ゲート不要）。
 //!
 //! # 起動方法
 //!

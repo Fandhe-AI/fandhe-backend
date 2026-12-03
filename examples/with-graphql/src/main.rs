@@ -1,17 +1,13 @@
 //! GraphQL プラグイン（`graphql` feature）の配線だけを見せる最小サンプル。
 //!
-//! `crates/core/examples/graphql_nfr6.rs` を土台に、独立して `cargo run`
-//! できる standalone crate として `examples/with-graphql/` に複製した
-//! （Next.js の `examples/` 方式、`examples/README.md` 参照）。
-//! `crates/plugin-graphql/src/lib.rs` の crate doc が述べるとおり、GraphQL は
-//! パスインターセプト型プラグインであり `Router` の責務外である
-//! （`Server::graphql(config)` 登録時のみ既定 `Handler` より先に
-//! `POST /graphql` を捕捉し、未登録時は feature 有効でもフォールスルーする）:
+//! `crates/core/examples/graphql_nfr6.rs` を土台にした standalone crate
+//! （`examples/README.md` 参照）。GraphQL はパスインターセプト型で `Router` の責務外
+//! （`crates/plugin-graphql/src/lib.rs` の crate doc）。`Server::graphql(config)` 登録時のみ
+//! 既定 `Handler` より先に `POST /graphql` を捕捉し、未登録時はフォールスルーする:
 //!
-//! 1. `fn graphql_config()` で `async_graphql::dynamic`（実行時スキーマ構築 API）
-//!    を使いデモスキーマ（`hello` / `echo`）を組み立て、クエリ深さ・複雑度制限を
-//!    設定する（DoS 対策はスキーマ登録者の責務、`GraphQlConfig::new` の doc・
-//!    `.claude/rules/security.md` 参照）
+//! 1. `fn graphql_config()` で `async_graphql::dynamic` のデモスキーマ（`hello` / `echo`）を
+//!    組み立て、クエリ深さ・複雑度制限を設定する（DoS 対策はスキーマ登録者の責務、
+//!    `GraphQlConfig::new` の doc・`.claude/rules/security.md` 参照）
 //! 2. `Server::new().handler(router).graphql(config)` で登録する
 //!
 //! # 起動方法
