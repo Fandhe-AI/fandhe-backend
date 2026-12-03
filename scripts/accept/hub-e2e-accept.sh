@@ -7,9 +7,11 @@
 #   C: Outbox Relay 配送（enqueue → ポーリング配送の到達確認）
 #   D: RLS ポリシー・SET LOCAL 適用漏れ検知（pg_class.relforcerowsecurity のカタログ確認）
 #
-# 前提（micro-service-hub 側）: Outbox Relay（MS-5）・同意管理サービス（MS-3）が稼働していること。
-# 未稼働・環境変数未設定は前提チェック段で検知して `exit 2` する（fail-closed。判定不能を
-# PASS と偽らない、.claude/rules/security.md・feasibility-guardrail.md）。
+# 前提（micro-service-hub 側）: Outbox Relay（MS-5）・同意管理サービス（MS-3）が稼働していること
+# （稼働は人が確認する。同意管理サービスに届かなければ検証 B が FAIL する）。
+# 環境変数未設定・`psql`/`curl` 未導入・PostgreSQL 接続不可は前提チェック段で検知して
+# `exit 2` する（fail-closed。判定不能を PASS と偽らない、.claude/rules/security.md・
+# feasibility-guardrail.md）。
 #
 # 接続情報は環境変数でのみ受け取り、ハードコードしない（OWASP A02）: HUB_E2E_PG_URI（例:
 # postgres://user:pass@host:5432/dbname）・HUB_E2E_CONSENT_API・HUB_E2E_RELAY_TIMEOUT_SEC
