@@ -2,8 +2,8 @@
 //!
 //! axum-ref（`crates/axum-ref/src/main.rs`）と機能等価な 4 エンドポイント（`GET /health` /
 //! `GET /hello/{name}` / `GET /users/{id}` / `POST /echo`）を `fandhe_backend_core::Handler` の
-//! 直接実装で提供する。`fandhe_backend_routes::Router` はパスパラメータを扱えないため、
-//! プレフィックスマッチの手書きディスパッチを使う。
+//! 直接実装で提供する。`fandhe_backend_routes::Router` を介さず、プレフィックスマッチの手書き
+//! ディスパッチを使う。
 //!
 //! - ハーネス契約: `benches/lib/common.sh` が `BIND_ADDR=host:port` で起動し、`GET /health` が 200 を
 //!   返した時点で起動完了とみなす（axum-ref と同一）。既定はループバック `127.0.0.1:3002`
