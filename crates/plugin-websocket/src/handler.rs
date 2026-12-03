@@ -1790,7 +1790,8 @@ impl WsSender {
     /// （`crate::session::run_handler_with_outbound_drain` がハンドラ実行中も outbound を消化する）。
     /// ただし、セッションがハンドラの戻り値の送出前に行う close 確定の判定より前に本メソッドが
     /// 確定していれば、その戻り値は**破棄され送出されない**（RFC 6455 5.5.1 節: Close の後に
-    /// データフレームを送れない）。戻り値に意味を持たせたい場合は、`on_open` 等から
+    /// データフレームを送れない）。判定より後に確定した場合、`Reply` は Close より先に送出されうる
+    /// （close 要求の観測から `close_grace` で打ち切る）。戻り値に意味を持たせたい場合は、`on_open` 等から
     /// `tokio::spawn` した別タスクから呼ぶ。
     ///
     /// # Examples
