@@ -471,8 +471,7 @@ mod tests {
 
     #[test]
     fn parse_pattern_rejects_consecutive_slash_empty_segment() {
-        // '/hello//{name}' は '/' split で中間に空セグメントを生む
-        // （PR #191 Bugbot 指摘、comment id 3608815178）。
+        // '/hello//{name}' は '/' split で中間に空セグメントを生む。
         assert_eq!(
             parse_pattern("/hello//{name}"),
             Err(RoutePatternError::EmptySegment)
@@ -481,8 +480,7 @@ mod tests {
 
     #[test]
     fn parse_pattern_rejects_trailing_slash_empty_segment() {
-        // '/hello/{name}/' は末尾 '/' により末尾に空セグメントを生む
-        // （PR #191 Bugbot 指摘、comment id 3608815178）。
+        // '/hello/{name}/' は末尾 '/' により末尾に空セグメントを生む。
         assert_eq!(
             parse_pattern("/hello/{name}/"),
             Err(RoutePatternError::EmptySegment)
