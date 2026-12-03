@@ -152,25 +152,15 @@ async fn datachannel_roundtrip_over_local_loopback() {
     let _ = client.pc.close().await;
 }
 
-/// レビュー指摘（イシュー #26）の再発防止テスト: `max_peer_connections(1)` で 1 件目の
-/// Answer を適用した直後に（ICE/DTLS の確立は待たずに）クライアント側
-/// `RTCPeerConnection::close()` を呼び、サーバ側のクローズ検知（ハンドラの
-/// `Closed`/`Failed`）でレジストリの枠が解放されて 2 件目の
-/// シグナリングが `503` を返さず成功することを確認する（正常利用の蓄積のみで恒久的に
-/// 503 化する回帰を防ぐ）。サーバ側 `RTCPeerConnectionState` が `Closed`/`Failed` へ
-/// 遷移するのは ICE/DTLS 経由の非同期検知のため、猶予を長めに取りポーリングする
-/// （`handler::tests::close_handler_releases_slot_when_state_becomes_closed` が
-/// クローズ検知そのものをより直接的に検証する）。
+/// `max_peer_connections(1)` で 1 件目の Answer を適用した直後に（ICE/DTLS の確立は待たずに）クライアント側
+/// `RTCPeerConnection::close()` を呼び、サーバ側のクローズ検知（ハンドラの `Closed`/`Failed`）で枠が解放されて
+/// 2 件目のシグナリングが `503` を返さず成功することを確認する（正常利用の蓄積で恒久的に 503 化しない）。
 ///
-/// ポーリング予算は回数ベースではなく `SLOT_RELEASE_BUDGET`（120 秒）の経過時間ベースで
-/// 判定する（イシュー #276）。クライアント側 `close()` の通知がサーバへ届かず、サーバ側
-/// 検知が ICE failed タイムアウト（webrtc-rs 既定で 30 秒級）へ倒れるケースがあり、
-/// 負荷のある self-hosted runner ではさらに遅延しうる。1 周あたりのコスト（PeerConnection
-/// 生成 + ICE gathering 完了待ち + HTTP シグナリング）も変動するため、回数固定では実質
-/// 予算が読めない。環境要因による残余のばらつきは `.config/nextest.toml` の
-/// `profile.ci` 側でこのテストに限定した retry が吸収し、実装側の回帰（枠解放漏れ）の
-/// 決定的な検知は `handler::tests::close_handler_releases_slot_when_state_becomes_closed`
-/// が担う。
+/// サーバ側の検知は ICE/DTLS 経由で非同期なうえ、クライアントの `close()` が届かないと ICE failed タイムアウト
+/// （30 秒級）へ倒れ、負荷のある runner ではさらに遅れる。そのためポーリング予算は回数ではなく
+/// `SLOT_RELEASE_BUDGET`（120 秒）の経過時間で判定する。残余のばらつきは `.config/nextest.toml` の
+/// `profile.ci` がこのテストに限定した retry で吸収し、枠解放漏れの決定的な検知は
+/// `handler::tests::close_handler_releases_slot_when_state_becomes_closed` が担う。
 #[tokio::test]
 async fn peer_connection_slot_is_released_after_close_allowing_reuse() {
     /// 2 件目のシグナリングが 200 を返す（= 枠解放が検知される）までのポーリング予算。

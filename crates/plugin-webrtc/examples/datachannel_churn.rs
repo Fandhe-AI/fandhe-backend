@@ -1,33 +1,26 @@
-//! イシュー #887: 上限超過で拒否されるデータチャネルを大量に開閉したときの残留とメモリ使用量の計測。
+//! 上限超過で拒否されるデータチャネルを大量に開閉したときの、残留とメモリ使用量の計測。
 //!
-//! `WebRtcConfig::with_max_data_channels_per_connection`（#877）は「同時に開いている本数」
-//! を数えるだけで、webrtc 0.21 / rtc 内部（SCTP ストリーム・統計集計器・イベント送信表）の
-//! 後始末は検証していなかった。1 接続で「開く → 拒否される → 閉じる」を繰り返す攻撃者に対し
-//! プロセスの RSS が有界に収まるかを、2 つのプロセス役で再現する。
+//! 1 接続で「開く → 拒否される → 閉じる」を繰り返す攻撃者に対し、webrtc 0.21 / rtc 内部の後始末が
+//! 効いてプロセスの RSS が有界に収まるかを、2 つのプロセス役で再現する。
 //!
-//! - `server`: ループバックで `POST /rtc/offer` だけを `try_handle_rtc_offer` に渡す最小サーバ。
-//!   起動したら `PID=<pid> ADDR=<addr>` を 1 行出力する。標準入力が EOF になったら終了する。
-//! - `client`: server へ接続して 1 本目のチャネル（受理される枠）を維持しつつ、上限を超える
-//!   チャネルの開閉を `DURATION_SEC` 秒繰り返し、区間ごとに CSV を標準出力する。
+//! - `server`: 127.0.0.1 にだけ bind し（STUN/TURN なし）、`POST /rtc/offer` だけを
+//!   `try_handle_rtc_offer` に渡す最小サーバ。起動したら `PID=<pid> ADDR=<addr>` を 1 行出力し、標準入力が
+//!   EOF になったら終了する。同時データチャネル数の上限は 1 に固定する（client は 1 本目だけを維持するため、
+//!   上げると churn 側が受理されて拒否経路を計測できなくなる）。
+//! - `client`: 1 本目のチャネルを維持しつつ、上限を超えるチャネルの開閉を `DURATION_SEC` 秒繰り返し、
+//!   区間ごとに CSV を標準出力する。server 側の `PeerConnection` は外から見えないため、内部状態の
+//!   代理指標として client 側 `get_stats()` の DataChannel 統計エントリ数を出す。
 //!
-//! server 側の `PeerConnection` はレジストリ（`pub(crate)`）の中にあり外から見えないため、
-//! 内部状態の代理指標として client 側の `get_stats()` に含まれる DataChannel 統計エントリ数を
-//! 出す（client も同じ rtc コードで動く）。RSS の採取と要約は `benches/webrtc-dc-churn.sh` が担う。
+//! RSS の採取と要約は `benches/webrtc-dc-churn.sh`、結果は `benches/reports/issue887-webrtc-dc-churn.md`。
 //!
 //! ```bash
 //! cargo run --release -p fandhe-backend-plugin-webrtc --example datachannel_churn -- server
 //! cargo run --release -p fandhe-backend-plugin-webrtc --example datachannel_churn -- client 127.0.0.1:PORT
 //! ```
 //!
-//! server の同時データチャネル数上限は 1 に固定する（client は 1 本目だけを維持するため、上限を
-//! 上げると churn 側のチャネルが受理され拒否経路を計測できなくなる）。
-//!
 //! 環境変数（任意。0・解析不能な値は既定値に戻す。`CONCURRENCY` のみ 0 を許可し churn なしの対照になる）:
 //! - `DURATION_SEC`（client、既定 600）、`CONCURRENCY`（既定 4）、`LABEL_BYTES`（既定 8、最大 60000）
 //! - `REPORT_INTERVAL_SEC`（既定 10）、`CLOSE_PC_AT_END`（既定 1）、`POST_CLOSE_IDLE_SEC`（既定 60）
-//!
-//! 本 example は 127.0.0.1 にだけ bind し STUN/TURN を設定しない。lib の依存グラフには影響しない
-//! （`.claude/rules/pay-for-what-you-use.md`）。計測結果は `benches/reports/issue887-webrtc-dc-churn.md`。
 
 use std::env;
 use std::sync::Arc;

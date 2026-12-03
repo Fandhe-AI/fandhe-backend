@@ -38,40 +38,20 @@ fn error_response(status: u16, body: &'static [u8]) -> Response {
     Response::new(status, body.to_vec()).with_content_type("application/json")
 }
 
-/// `POST /rtc/offer` をパスインターセプトし、SDP Offer（JSON:
-/// `{"type":"offer","sdp":"..."}`）を受け取って `PeerConnection` を生成、
-/// データチャネル到着を待ち受けるエコーハンドラを登録したうえで、非トリクル ICE
-/// による SDP Answer を JSON で返す。
+/// `POST /rtc/offer` をパスインターセプトし、SDP Offer（JSON: `{"type":"offer","sdp":"..."}`）から
+/// `PeerConnection` を生成して、非トリクル ICE の SDP Answer を JSON で返す。
 ///
-/// - メソッド・パスが対象外なら `None` を返す（呼び出し元は次のハンドラへ
-///   フォールスルーする契約。`crates/plugin-webrtc-proxy` と同型）
-/// - `Content-Length` が欠如・`body` の実長と不一致なら `400`
-/// - `config.max_offer_bytes()` 超過は `413`（リソース枯渇対策、
-///   .claude/rules/security.md）
-/// - `config.udp_bind_addrs()` が空、または `SocketAddr` として解釈できない要素（ホスト名を
-///   含む）が 1 つでもあれば、枠を予約せず `PeerConnection` も生成せずに `500`
-///   （`peer_connection_init_failed`）で拒否する（webrtc 0.21 は UDP バインドアドレスが
-///   必須。既定値へ黙って戻さないフェイルクローズ。ホスト名は webrtc 側でブロッキングの
-///   名前解決がドライバ上で走るため受け付けない）
-/// - `config.max_peer_connections()` に達している場合は新規 `PeerConnection` を
-///   生成せず `503` で拒否する（フェイルクローズ）。上限判定と予約枠の登録は
-///   `WebRtcConfig::reserve_slot` が単一ロック区間で行うため TOCTOU
-///   （time-of-check to time-of-use）は生じない。接続クローズ・失敗時は
-///   `SignalingHandler` が `release_slot` でレジストリから枠を除去する（Active なら
-///   同時に close）ため、正常利用の蓄積のみでレジストリが単調増加し続けることはない
-/// - 枠を予約してから `activate_slot` までの後始末（枠の除去と、生成済みなら `close()`）は
-///   `SignalingGuard` が `Drop` で保証する。タイムアウト（504）だけでなく、呼び出し元の
-///   Future が途中で drop された場合（`JoinSet::shutdown` / `JoinHandle::abort` 等）も同じ
-/// - `PeerConnection` の生成（`build().await`）は、キャンセルされない所有タスクで完了まで走る。
-///   生成中にタイムアウトや呼び出し元の drop が起きても、生成タスクが完了時に pc を `close()`
-///   して枠を解放する。生成中の枠は `Reserved` のまま残るので、残留するドライバは常に
-///   `max_peer_connections` の内側に収まる（生成がハングした場合は枠が戻らないが、上限を
-///   超えて溜まらず、新規は `503` で拒否される）。生成タスクにタイムアウトは付けない
-///   （`SignalingGuard` の doc の「所有権の受け渡し」を参照）
-/// - JSON/SDP のパース失敗・シグナリング内部エラーは `400`/`500`（内部情報を含まない
-///   固定 JSON body）
-/// - シグナリング全体（`set_remote_description` から ICE 候補収集完了まで）が
-///   `config.signaling_timeout()` を超えたら `504`
+/// - メソッド・パスが対象外なら `None`（呼び出し元は次のハンドラへフォールスルーする）
+/// - `Content-Length` の欠如・`body` 実長との不一致は `400`、`config.max_offer_bytes()` 超過は `413`
+/// - `config.udp_bind_addrs()` が空、または解釈できない要素（ホスト名を含む）を含むときは、枠も
+///   `PeerConnection` も作らず `500`（`peer_connection_init_failed`）。既定値へ黙って戻さないフェイルクローズ
+/// - `config.max_peer_connections()` に達していれば新規 `PeerConnection` を生成せず `503`（フェイルクローズ）。
+///   上限判定と枠の予約は `WebRtcConfig::reserve_slot` が単一ロック区間で行う。枠はクローズ・失敗検知で解放される
+/// - 予約後の後始末（枠の除去と、生成済みなら `close()`）は `SignalingGuard` が `Drop` で保証する。
+///   タイムアウト（`504`）も呼び出し元 Future の drop（`JoinSet::shutdown` / `abort` 等）も同じ。
+///   `build().await` は所有タスクで完了まで走る（`SignalingGuard` の doc の「所有権の受け渡し」）
+/// - JSON/SDP のパース失敗・シグナリング内部エラーは `400`/`500`（内部情報を含まない固定 JSON body）
+/// - シグナリング全体が `config.signaling_timeout()` を超えたら `504`
 ///
 /// # Examples
 ///
@@ -151,11 +131,9 @@ pub async fn try_handle_rtc_offer(
         }
     };
 
-    // 予約した枠と、シグナリング中に生成した pc の後始末を `Drop` で保証するガード。
-    // webrtc 0.21 は close せずに drop するとドライバと UDP ソケットが残るため（PR #138
-    // レビュー指摘の 0.21 版）、タイムアウトによる complete_signaling の Future の drop だけ
-    // でなく、本関数自体の Future が drop される経路（`JoinSet::shutdown` / `abort` など、
-    // 呼び出し元のタスクのキャンセル）でも枠の除去と close が実行される必要がある。
+    // 予約した枠と生成した pc の後始末を `Drop` で保証するガード。0.21 は close せず drop するとドライバと
+    // UDP ソケットが残るため、タイムアウトだけでなく本関数の Future の drop（`JoinSet::shutdown` / `abort`
+    // 等）でも枠の除去と close が要る。
     let mut guard = SignalingGuard::new(config, slot_id);
 
     Some(
@@ -165,10 +143,8 @@ pub async fn try_handle_rtc_offer(
         )
         .await,
     )
-    // 本関数を抜けるとき、有効なままのガードの `Drop` が枠の除去と、生成済み pc の close
-    // （切り離したタスク）を行う。close はネットワーク I/O を伴いうるため、応答の返却を
-    // その完了待ちでブロックしない（PR #138 レビュー指摘: タイムアウト時にスロットは解放
-    // されても peer が残り max_peer_connections の実効性が弱まる問題への対策）。
+    // 抜けるとき、有効なままのガードの `Drop` が枠の除去と生成済み pc の close（切り離したタスク）を行う。
+    // close は I/O を伴いうるので、応答の返却はその完了待ちでブロックしない。
 }
 
 /// シグナリング全体に期限を課す。期限を超えたら `504` を返し、`signaling` の Future はここで
@@ -206,70 +182,26 @@ fn lock_state(state: &Mutex<PcState>) -> std::sync::MutexGuard<'_, PcState> {
 /// 生成タスクが返す値（生成済みの pc と、ICE 収集完了を待つ `watch`）。
 type BuiltPc = (Arc<dyn PeerConnection>, watch::Receiver<bool>);
 
-/// 枠の予約から `activate_slot` までの間、枠と生成済み `PeerConnection` の後始末を所有する
-/// ガード（枠の除去と `close()` の対。`crate::config` モジュール doc 参照）。
+/// 枠の予約から `activate_slot` までの、枠と生成済み pc の後始末を所有するガード（`crate::config` モジュール doc）。
 ///
-/// [`try_handle_rtc_offer`] が `reserve_slot` の直後に作り、[`complete_signaling`] が次の
-/// 3 つで使う。
+/// [`try_handle_rtc_offer`] が `reserve_slot` の直後に作り、`activate`（成功）か `finish`（失敗）で解除する。
+/// 有効なまま drop されると（タイムアウト・Future の drop・panic）`Drop` が枠を除去し [`spawn_close`] で
+/// close を渡す（ランタイム外では枠の除去だけ）。`release_slot` と `close()` は冪等。
 ///
-/// - [`SignalingGuard::build_owned`]: pc の生成を**キャンセルされない所有タスク**で完了させ、
-///   その結果を待つ（待ちだけがキャンセル対象。後述）
-/// - [`SignalingGuard::finish`]: 失敗経路。pc を close してから枠を解放し、ガードを解除する
-/// - [`SignalingGuard::activate`]: 成功経路。ガードを解除して `activate_slot` へ引き渡す
+/// # 所有権の受け渡し
 ///
-/// ガードが有効なまま drop された場合（タイムアウト・呼び出し元 Future の drop・panic の
-/// unwind）、`Drop` が後始末を行う。`Drop` は同期関数なので `.await` できないが、
-/// [`spawn_close`] が close を tokio ランタイムへ引き渡す。ランタイム外で drop された場合は
-/// 実行先が無いので close は行われない（枠の除去だけ行い panic しない。ランタイム無しに pc は
-/// 生成できないため通常は到達しない）。`release_slot` と `close()` は冪等なので、解除前の
-/// 失敗経路と二重に走っても安全。
-///
-/// # pc の生成は所有タスクで完了させる（生成中のキャンセルでもドライバを回収する）
-///
-/// webrtc 0.21.1 の `PeerConnectionBuilder::build().await` は、ドライバ（と UDP ソケット）を
-/// **先に spawn** してから初期化の完了を待つ（`peer_connection/mod.rs`。`Drop` が closing を
-/// 立てるのは dedicated reactor のときだけ）。この `await` の最中に Future を drop すると、
-/// 呼び出し側は pc のハンドルを得られないまま、ドライバだけが残る。そのため `build()` を
-/// `tokio::spawn` した所有タスクで**最後まで走らせ**、`signaling_timeout` や呼び出し元の
-/// キャンセルが打ち切るのはその結果の**待ち**だけにする。生成タスク自体にタイムアウトは
-/// 付けない（付けると同じキャンセル問題が戻る）。
-///
-/// ## 所有権の受け渡し
-///
-/// 枠（`Reserved`）と pc の所有者は次の表のとおり。遷移はすべて `PcState` の `Mutex` の下で
-/// 行い、**`Building` / `Held` から抜ける遷移を行った側が、そのときの枠の解放と pc の close を
-/// 担う**。pc は `oneshot` などのチャネルでは受け渡さない（送信に成功しても受け手が先に
-/// drop されると、pc が close されないまま落ちるため）。通知は起こすためだけに使い、pc の
-/// 受け渡しは常に共有の状態で行う。
+/// 遷移は `PcState` の `Mutex` の下で行い、**`Building` / `Held` から抜けた側が枠の解放と pc の close を担う**。
+/// pc は `oneshot` で渡さない（受け手が先に drop されると close されないため）。
 ///
 /// | 状態 | 枠の所有者 | pc の所有者 | この状態でガードが drop されたら |
 /// |------|-----------|------------|--------------------------------|
 /// | `Empty`（生成前・失敗後） | ガード | 無し | 枠を解放する |
-/// | `Building`（生成中） | **生成タスク** | 生成タスク（まだハンドルが無い） | 枠には触れず `Abandoned` へ |
-/// | `Abandoned`（生成中に呼び出し側が消えた） | 生成タスク | 生成タスク | （ガードは既に無い。生成タスクが完了時に pc を close してから枠を解放） |
+/// | `Building`（生成中） | **生成タスク** | 生成タスク | 枠には触れず `Abandoned` へ |
+/// | `Abandoned`（生成中に呼び出し側が消えた） | 生成タスク | 生成タスク | （ガードは無い。完了時に生成タスクが pc を close して枠を解放） |
 /// | `Held`（生成済み） | ガード | ガード（状態の中） | 枠を解放し、pc を切り離して close |
 ///
-/// 生成タスクは完了時に状態を見て、`Building` なら pc を `Held` として公開してガードを
-/// 起こす（以降は従来どおりガードが所有）。`Abandoned` なら pc を自分で `close()` してから
-/// 枠を解放する。生成が `Err` なら、ドライバは初期化の失敗で既に止まっている（0.21.1 の
-/// `driver.rs` の `event_loop` が初期化結果を送って return し、`run_driver` が後片付けまで
-/// 走る）ので close するものは無く、枠だけ解放して `Empty` へ戻す。
-///
-/// 枠 ID は単調増加で再利用されないため、二重の `release_slot` は no-op になり、解放した枠を
-/// 後から別の接続が使った場合に誤って除去することは無い（ABA を起こさない）。
-///
-/// ## 上限への効き方
-///
-/// 生成中は枠が `Reserved` のまま残る（呼び出し側が消えても解放しない）ので、残留するドライバは
-/// 常に `max_peer_connections` の内側に収まる。生成が長時間ハングした場合は、その枠が戻らない
-/// まま上限を食う（新規は `503` で拒否される＝フェイルクローズ）。上限を超えて累積することは
-/// ない。
-///
-/// ## 終端 drain との関係
-///
-/// 生成中の枠は `Reserved` なので `take_active_peers` の対象外（従来どおり）。drain 中に生成が
-/// 終わった場合は、呼び出し側が生きていれば `activate_slot` が拒否して close し、消えていれば
-/// 生成タスクが close する。どちらも既存の drain の挙動（`Reserved` を待たない）は変えない。
+/// 枠 ID は再利用されず二重の `release_slot` は no-op。生成中の枠は `Reserved` で drain の対象外のため、drain 中に生成が
+/// 終われば `activate_slot` が拒否して close する。
 struct SignalingGuard {
     config: WebRtcConfig,
     slot_id: u64,
@@ -1121,8 +1053,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_handler_releases_slot_when_state_becomes_closed() {
-        // レビュー指摘（イシュー #26）の再発防止テスト: Closed への遷移を検知して
-        // レジストリの枠を確実に解放する（0.21 では pc も同時に close する）。
+        // Closed への遷移を検知してレジストリの枠を確実に解放する（0.21 では pc も同時に close する）。
         assert_terminal_state_releases_and_closes(RTCPeerConnectionState::Closed).await;
     }
 
