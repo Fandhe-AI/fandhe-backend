@@ -8,7 +8,7 @@
 # 検証対象クレートは動的に検出する。存在しない対象は SKIP として記録し、非 0 終了させない
 # （前提が揃ってから再実行すれば完全な判定になる。べき等）。
 #
-# 実行: `./scripts/accept/core-deps-unsafe-audit.sh`（人間が直接実行する。CI には組み込まない）。
+# 実行: `./scripts/accept/core-deps-unsafe-audit.sh`（人間が直接実行する。CI には組み込まない。CI 化の追跡は TASK-15.2 / #17）。
 
 set -euo pipefail
 
