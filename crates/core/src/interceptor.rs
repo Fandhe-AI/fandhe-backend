@@ -1,31 +1,16 @@
-//! ユーザー向けインターセプト・レスポンス改変拡張点 `Interceptor`（イシュー #420）。
+//! ユーザー向けインターセプト・レスポンス改変拡張点 `Interceptor`。
 //!
-//! # 背景・既存 3 拡張点で表現できない理由
-//!
-//! `crates/core` の既存 3 拡張点（[`crate::extension`]）はいずれも「リダイレクトを
-//! 返す」「確定済みレスポンスの body を差し替える」ユースケースを表現できない:
-//!
-//! - [`crate::extension::Middleware`][]: 観測専用契約。`on_request` は `&RequestHead`
-//!   しか受け取らず、`on_response` / `on_response_with_status`（送出ステータスの
-//!   数値のみ、イシュー #721）もレスポンスへの参照を持たない
-//! - [`crate::extension::RequestGate`][]: `GateOutcome::Allow` / `Reject { status,
-//!   body }` の二択で、`Reject` はヘッダを運べないため 301 + `Location` を表現
-//!   できない
-//! - [`crate::extension::UpgradeHandler`][]: 長時間接続への委譲判定専用
-//!
-//! `docs/spec/04-requirements.md` REQ-2 は「既存 3 拡張点で表現できない場合にのみ
-//! 新規 trait の追加を検討する」と定めており、本 trait はこの例外条件を満たす
-//! （設計判断の詳細は `docs/design/interceptor-extension-point.md`）。[`crate::server::Handler`]
-//! が既に確立している「3 拡張点の対象外の既定レスポンダ差し込み口」という
-//! 前例と同じ「レスポンダ系シーム」ファミリーとして位置づける。
+//! 既存 3 拡張点（[`crate::extension`]）では「リダイレクトを返す」「確定済みレスポンスの body を
+//! 差し替える」を表現できない（`Middleware` は観測専用、`RequestGate` の `Reject` は 301 +
+//! `Location` を運べない、`UpgradeHandler` は委譲判定専用）。REQ-2 の「既存 3 拡張点で表現できない
+//! 場合にのみ新規 trait」の例外に当たる（`docs/design/interceptor-extension-point.md`）。
+//! feature ゲート不要で、実装ゼロなら実行時コストもゼロ。
 //!
 //! # 契約
 //!
-//! [`Middleware`][crate::extension::Middleware] と同じく同期 API（dyn 互換のため）。
-//! 同期ブロッキング I/O を行ってはならない（PoC-3 実測でスループットが最大 25%
-//! 劣化する、`crate::extension` モジュール doc・`AGENTS.md` を参照）。カスタム
-//! 404 ページ等、レスポンス body に静的コンテンツを使う場合は起動時にメモリへ
-//! プリロードしておく（下の doc test を参照）。
+//! [`Middleware`][crate::extension::Middleware] と同じく dyn 互換のため同期 API。同期ブロッキング
+//! I/O を行ってはならない（`crate::extension` モジュール doc・`AGENTS.md` を参照）。カスタム 404
+//! ページ等の静的コンテンツは起動時にメモリへプリロードしておく（下の doc test を参照）。
 //!
 //! # 評価順序（`crate::server::handle_connection_with_permit`）
 //!
@@ -50,64 +35,39 @@
 //!    イシュー #721）
 //! ```
 //!
-//! - **`RequestGate` より後**: ゲートの既定拒否（フェイルクローズ）をユーザー
-//!   コードで迂回できないようにする（A01 アクセス制御対策、`RequestGate` の
-//!   doc と同じ設計判断）
-//! - **`UpgradeHandler` より後**: 確立済みの Upgrade 委譲・permit 引き継ぎ
-//!   意味論（TASK-4.2）に触れない
-//! - **`plugin::try_intercept` より前**: 利用者が登録済みプラグイン（例:
-//!   `plugin-static`）の応答をインターセプトで先取りできる（末尾スラッシュ
-//!   301 正規化のユースケースが成立する条件）
-//! - **`map_response` は `finalize_response`（CORS → 圧縮）より前**: CORS
-//!   ヘッダ付与・gzip 圧縮は改変後の最終 body に対して適用されるべきため
+//! - **`RequestGate` より後**: ゲートの既定拒否（フェイルクローズ）をユーザーコードで迂回
+//!   させない（A01 アクセス制御対策）
+//! - **`UpgradeHandler` より後**: 確立済みの Upgrade 委譲・permit 引き継ぎ意味論に触れない
+//! - **`plugin::try_intercept` より前**: 登録済みプラグイン（例: `plugin-static`）の応答を
+//!   先取りできる（末尾スラッシュ 301 正規化が成立する条件）
+//! - **`map_response` は `finalize_response` より前**: CORS 付与・gzip 圧縮は改変後の最終 body に
+//!   適用すべきため
 //!
 //! # `map_response` を通さない応答（fail-closed）
 //!
-//! `finalize_response`（イシュー #305）と同一の設計判断として、以下の応答は
-//! `Interceptor` の対象外とする:
+//! `finalize_response` と同じ設計判断で、以下の応答は `Interceptor` の対象外とする:
 //!
 //! - `RequestGate` 拒否応答
 //! - パースエラー応答（400 等、コネクション処理中に確定するもの）
 //! - Upgrade 委譲失敗時の 501 応答・shutdown 中の 503 応答
 //!
-//! # ストリーミング応答への適用（ステータス・ヘッダのみ、body 破棄、イシュー #434）
+//! # ストリーミング応答への適用
 //!
-//! [`crate::server::Handler::handle_streaming`]（イシュー #319）が返す応答は
-//! `Response` 型を前提とする通常経路（上の 5.4）を通らないが、`map_response`
-//! 自体は `crate::server::write_streaming_response` がヘッド確定時（HTTP/1.0・
-//! HTTP/1.1 共通、1 回のみ）に登録順で適用する。ステータス・
-//! `Content-Type`・追加ヘッダ（`Response::with_header` 等）の改変はここで
-//! 反映されるが、ストリーミング応答の実体（body）は producer タスクが
-//! [`crate::streaming::BodyWriter`] 経由で逐次供給し chunked framing は
-//! コアが直接組み立てるため、`map_response` が返した `Response` の **body は
-//! 反映されず破棄される**。body 差し替えを許すとバックプレッシャ（bounded
-//! mpsc）・応答完全性契約（`finish` 省略時は終端チャンクなしで打ち切り
-//! クローズ、`crate::streaming` モジュール doc の「応答完全性」節）と
-//! 両立できず、body 全体のバッファリングが必要になり #319 の設計と矛盾する
-//! ため、この制約は意図的な設計判断（新規フック追加・全 body バッファリング
-//! は不採用、`docs/design/interceptor-extension-point.md` を参照）。
+//! [`crate::server::Handler::handle_streaming`] の応答には `write_streaming_response` が
+//! ヘッド確定時（1 回のみ）に `map_response` を登録順に適用する。反映されるのはステータス・
+//! `Content-Type`・追加ヘッダのみで、**body は反映されず破棄される**（body は producer が
+//! [`crate::streaming::BodyWriter`] 経由で逐次供給するため、差し替えを許すとバックプレッシャ・
+//! 応答完全性契約〔`crate::streaming` モジュール doc「応答完全性」節〕と両立しない。
+//! `docs/design/interceptor-extension-point.md`）。
 //!
-//! `map_response` 適用後のステータスは以降のすべての判定（`Response::
-//! is_bodyless_status` による 1xx/204/304 の body 送出スキップ含む）に一貫
-//! 使用する。インターセプタが 200 → 204 等へ書き換えた場合、ヘッダ側の
-//! framing 抑制と body 送出スキップが対で成立し、レスポンス分割類の脅威
-//! （`Response::serialize_chunked_head` doc の RFC 9112 §6.3 コメントと同一
-//! 脅威）を構造的に防ぐ。
+//! `map_response` 適用後のステータスは以降の全判定（`Response::is_bodyless_status` による
+//! 1xx/204/304 の body 送出スキップ含む）に使う。200 → 204 等へ書き換えてもヘッダの framing 抑制と
+//! body スキップが対で成立し、レスポンス分割類の脅威を構造的に防ぐ。
 //!
-//! `plugin::finalize_response`（CORS → 圧縮を逐次適用する通常応答経路専用の
-//! シーム）自体はストリーミング応答には引き続き適用しない。代わりにイシュー
-//! #451 で `plugin::finalize_streaming_head`（`finalize_response` の第 4 の
-//! シーム）を新設し、`write_streaming_response` がヘッド確定時（上の
-//! `map_response` 適用の直後）に CORS ヘッダ付与のみを適用する。圧縮は
-//! gzip がストリーム body 全体を確定させる後処理であり、chunked framing を
-//! 直接組み立てるストリーミング設計（バックプレッシャ・打ち切りクローズ
-//! 契約）と両立できないため引き続き対象外（`crate::plugin::
-//! finalize_streaming_head` の doc を参照）。
-//!
-//! # pay-for-what-you-use との整合
-//!
-//! feature ゲート **不要**。外部依存ゼロの純コア機能であり、`Handler`・3 拡張点
-//! と同じく実装ゼロなら実行時コストもゼロ（未登録時は空 `Vec` の走査のみ）。
+//! `plugin::finalize_response` はストリーミング応答に適用しない。代わりに
+//! `plugin::finalize_streaming_head` が `map_response` の直後に CORS ヘッダ付与のみを行う。
+//! 圧縮は body 全体を確定させる後処理で打ち切りクローズ契約と両立しないため対象外
+//! （`crate::plugin::finalize_streaming_head` の doc を参照）。
 //!
 //! # Examples
 //!
@@ -217,7 +177,7 @@ pub trait Interceptor: Send + Sync {
     /// を通さない応答」に列挙した応答には適用されない。
     ///
     /// [`crate::server::Handler::handle_streaming`] によるストリーミング応答
-    /// にも適用されるが（イシュー #434）、`status`・ヘッダのみが反映され
+    /// にも適用されるが、`status`・ヘッダのみが反映され
     /// **body は反映されず破棄される**。詳細な契約は本モジュール doc の
     /// 「ストリーミング応答への適用」節を参照。
     fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
