@@ -50,7 +50,7 @@ for ((trial = 1; trial <= RUNS; trial++)); do
     done
     # oha の終了コードを確認する。ここで失敗を握りつぶすと、負荷生成が
     # 失敗・no-op でも収集済みのアイドル同然の RSS サンプルからそのまま
-    # 中央値を算出してしまい、最終結果を静かに歪める（Bugbot 指摘）。
+    # 中央値を算出してしまい、最終結果を静かに歪める。
     load_exit_code=0
     wait "${load_pid}" 2>/dev/null || load_exit_code="$?"
     if [ "${load_exit_code}" -ne 0 ]; then

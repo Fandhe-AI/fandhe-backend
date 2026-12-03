@@ -1,30 +1,19 @@
 #!/usr/bin/env bash
-# イシュー #473: compression 有効構成の並行負荷下 E2E p99 比較を計測する。
+# compression 有効構成の並行負荷下 E2E p99 比較を計測する。
 #
-# 背景: PR #471（イシュー #468）で巨大応答の gzip 圧縮を `spawn_blocking` へ
-# 切り離したが、採否判定はマイクロベンチ（`compress_body` 単体の所要時間 vs
-# ディスパッチ往復コスト）のみに基づいており、並行負荷下での E2E 検証
-# （巨大応答の圧縮が同居する小応答のテールレイテンシを実際に保護しているか）
-# は未実施だった。本スクリプトは以下の 2 構成を比較する:
+# 目的: 巨大応答の gzip 圧縮を `spawn_blocking` へ切り離す採否を、マイクロベンチだけでなく並行負荷下で
+# 検証する（巨大応答の圧縮が同居する小応答のテールレイテンシを保護しているか）。次の 2 構成を比較する:
+#   構成 A（offload、既定）: BLOCKING_THRESHOLD 未指定（既定 64 KiB）。/large の圧縮は spawn_blocking へ
+#     切り離される。
+#   構成 B（inline、比較対象）: BLOCKING_THRESHOLD=max（usize::MAX）。/large の圧縮も常にインライン実行
+#     される（`CompressionConfigBuilder::blocking_threshold` の doc が明記するオプトアウト相当）。
 #
-#   構成 A（offload、既定）: BLOCKING_THRESHOLD 未指定（既定 64 KiB）。
-#     /large の圧縮は spawn_blocking へ切り離される。
-#   構成 B（inline、比較対象）: BLOCKING_THRESHOLD=max（usize::MAX）。
-#     /large の圧縮も常にインライン実行される
-#     （`CompressionConfigBuilder::blocking_threshold` の doc が明記する
-#     オプトアウト相当）。
+# 各構成で、バックグラウンド oha が GET /large（しきい値以上の圧縮対象応答）へ負荷を印加し続ける最中に、
+# フォアグラウンド oha で GET /small（しきい値未満・常にインライン圧縮）の RPS / p50 / p95 / p99 を計測する。
+# /large 自体の RPS / p99 も比較する（オフロードのディスパッチコストによる /large 側の劣化有無の確認）。
 #
-# 各構成で、バックグラウンド oha が GET /large（しきい値以上の圧縮対象応答）
-# へ負荷を印加し続けている最中に、フォアグラウンド oha で GET /small
-# （しきい値未満・常にインライン圧縮）の RPS / p50 / p95 / p99 を計測する。
-# 加えて /large 自体の RPS / p99 も比較する（オフロード自体のディスパッチ
-# コストによる /large 側の劣化有無の確認）。
-#
-# 前提: `cargo build --release --example compression_e2e_bench
-# -p fandhe-backend-core --features compression`
-# （`compression-e2e-exclusive.sh` はロック保持中に自動でビルドする。
-# 本スクリプト単体で使う場合は事前に手動ビルドしておくこと）。
-#
+# 前提: `cargo build --release --example compression_e2e_bench -p fandhe-backend-core --features compression`
+# （`compression-e2e-exclusive.sh` はロック保持中に自動でビルドする。単体で使う場合は事前に手動ビルド）。
 # 使い方・パラメータ・再現手順は benches/README.md を参照。
 
 set -euo pipefail
@@ -79,10 +68,9 @@ fi
 LARGE_JSON_TMP="$(mktemp)"
 
 # バックグラウンドで起動中の /large 用 oha の PID（未起動時は空文字）。
-# フォアグラウンドの /small 実行が失敗する、またはスクリプトが `wait` 前に
-# 中断された場合でもこの PID を EXIT trap から kill し、oha プロセスの
-# 残存によって後続の専有計測（quiescence チェック）がホストをビジー状態と
-# 誤認して BLOCKED を返す事態を防ぐ（PR #474 Bugbot 指摘対応）。
+# フォアグラウンドの /small 実行が失敗する、またはスクリプトが `wait` 前に中断された場合でも
+# EXIT trap から kill する。oha が残存すると、後続の専有計測の静穏確認がホストをビジーと
+# 誤認して BLOCKED を返してしまう。
 LARGE_OHA_PID=""
 cleanup_tmp() {
     rm -f "${LARGE_JSON_TMP}"

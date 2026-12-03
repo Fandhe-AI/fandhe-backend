@@ -1,31 +1,23 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）専有計測 wrapper（TASK-15.4 相当 / #178）。
+# NFR-6（docs/spec/04-requirements.md）専有計測 wrapper。
 #
-# このスクリプトの役割:
-#   `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境
-#   スナップショット）を取得したうえで、`benches/{webrtc,graphql,hub}-nfr6-bench.sh`
-#   を順次実行し、`scripts/accept/lib/nfr6-ratio.sh` の `evaluate_nfr6_ratio` で
-#   PASS/WARN/FAIL を確定する。REQ-5（GraphQL）・REQ-8（WebRTC）・REQ-9（hub-wiring）
-#   の NFR-6 受け入れが host contention により振れて確定できなかった問題
-#   （`benches/reports/task-9.5-hub-wiring-performance.md` 診断）への対処。
-#
-# 前提: 各対象の release バイナリを事前にビルドしておくこと（自動ビルドしない。
-# 個々の `*-nfr6-bench.sh` が存在検査してエラーメッセージを出す）。
+# 役割: `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境スナップショット）を取得してから
+#   `benches/{webrtc,graphql,hub}-nfr6-bench.sh` を順次実行し、`scripts/accept/lib/nfr6-ratio.sh` の
+#   `evaluate_nfr6_ratio` で PASS/WARN/FAIL を確定する。REQ-5・REQ-8・REQ-9 の NFR-6 は host contention で
+#   振れて確定できないため（`benches/reports/task-9.5-hub-wiring-performance.md` 診断）。
+# 前提: 各対象の release バイナリを事前にビルドしておく（自動ビルドしない。個々の `*-nfr6-bench.sh` が存在検査する）。
 #   cargo build --release -p fandhe-backend-core --example minimal --no-default-features
 #   cargo build --release -p fandhe-backend-core --example webrtc_nfr6 --features webrtc
 #   cargo build --release -p fandhe-backend-core --example graphql_nfr6 --features graphql
 #   cargo build --release -p fandhe-backend-plugin-hub-wiring --example hub_link_only
 #   cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server  # TARGETS=jwt のとき
-#
-# 呼び出し元: 人間が `bash benches/nfr6-exclusive.sh` として直接実行する
-# （CI 常設ジョブへは組み込まない。self-hosted runner 負荷抑制方針、.claude/rules/ci.md）。
-# 対象は `TARGETS`（既定 "webrtc graphql hub"。`jwt` は opt-in で `TARGETS=jwt`）で選択可。
-#
-# 終了コード: 0 = 全対象を計測・判定確定（PASS/WARN/FAIL いずれでも判定を
-# 偽らず記録する。FAIL 残存時も 0 で終える —— 判定確定こそが本スクリプトの
-# 責務であり、判定結果の是非は人間レビューが担う）。
-# `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2） = 静穏未達またはロック取得不能で
-# 計測不能（BLOCKED。PASS へ丸めない。フェイルクローズ）。
+# 呼び出し元: 人間が `bash benches/nfr6-exclusive.sh` として直接実行する（CI 常設ジョブには組み込まない。
+#   self-hosted runner 負荷抑制方針、.claude/rules/ci.md）。対象は `TARGETS`（既定 "webrtc graphql hub"。
+#   `jwt` は opt-in で `TARGETS=jwt`）で選択できる。
+# 終了コード: 0 = 全対象を計測・判定確定（PASS/WARN/FAIL いずれでも判定を偽らず記録する。FAIL 残存時も 0。
+#   判定確定が本スクリプトの責務で、結果の是非は人間レビューが担う）。
+#   `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2） = 静穏未達またはロック取得不能で計測不能
+#   （BLOCKED。PASS へ丸めない。フェイルクローズ）。
 
 set -euo pipefail
 

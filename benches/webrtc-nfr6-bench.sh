@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）の empirical 計測スクリプト（TASK-8.4 / #29）。
+# NFR-6（docs/spec/04-requirements.md）の empirical 計測スクリプト。
 #
-# このスクリプトの役割:
-#   `webrtc` feature 有効時、無関係パス（`GET /`）への RPS・p95 レイテンシ影響が
-#   誤差範囲に収まることを、実際にビルドした 2 バイナリ（ベースライン
-#   `examples/minimal`＝`webrtc` feature 無効／比較対象
-#   `examples/webrtc_nfr6`＝`webrtc` feature 有効・`Server::webrtc` 登録済み）へ
-#   `oha` で負荷をかけて検証する。production 配線（`crates/core/src/plugin.rs` の
-#   `try_intercept`）自体は変更しない（計測専用の example を叩くのみ）。
+# 役割: `webrtc` feature 有効時、無関係パス（`GET /`）への RPS・p95 レイテンシ影響が誤差範囲に
+#   収まることを、ベースライン `examples/minimal`（feature 無効）と比較対象 `examples/webrtc_nfr6`
+#   （feature 有効・`Server::webrtc` 登録済み）の 2 バイナリへ `oha` で負荷をかけて検証する。
+#   production 配線（`crates/core/src/plugin.rs` の `try_intercept`）は変更せず、計測専用の
+#   example を叩くだけ。
 #
-# 前提:
+# 前提（ビルドは自動実行せず、既存バイナリの存在だけ検査する。benches/lib/common.sh の
+# 「サプライチェーン考慮・自動取得しない」方針）:
 #   - `cargo build --release -p fandhe-backend-core --example minimal
 #      --no-default-features`
 #   - `cargo build --release -p fandhe-backend-core --example webrtc_nfr6
 #      --features webrtc`
-#   （本スクリプトはビルドを自動実行しない。既存バイナリの存在を検査するのみ。
-#    benches/lib/common.sh の「サプライチェーン考慮・自動取得しない」方針を踏襲）
 #
 # 呼び出し元: 人間が `bash benches/webrtc-nfr6-bench.sh` として直接実行する。
 # 結果は `docs/acceptance/req8-webrtc-attack-surface.md` §NFR-6 /

@@ -23,37 +23,26 @@ CONNECTIONS="${CONNECTIONS:-128}"
 # 呼び出し元スクリプトの1階層上（benches/ の親）を基準にする。
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# 実効 target ディレクトリ（cargo build の実際の出力先）を導出する（イシュー #480）。
+# 実効 target ディレクトリ（cargo build の実際の出力先）を導出する。
 #
-# 背景: 週次ベンチ（bench-schedule.yml）で `cargo build --release` 成功直後に
-# `${WORKSPACE_ROOT}/target/release/axum-ref` が「見つからない」事象が発生した。
-# 調査の結果、self-hosted runner フリートは同一 org（Fandhe-AI）の他リポジトリ
-# （fandhe-frontend）の CI が明示的に前提としているとおり、ホスト共有の
-# `CARGO_TARGET_DIR=/cargo-target` をジョブに注入する構成であることが濃厚（詳細・
-# 一次証拠は benches/reports/issue480-target-dir-investigation.md）。この場合
-# `cargo build` の実際の成果物は `${WORKSPACE_ROOT}/target` ではなく
-# `${CARGO_TARGET_DIR}` 配下に生成され、`${WORKSPACE_ROOT}/target/release/axum-ref`
-# 決め打ちのパスには最初から存在しない（「消失」ではなく「そもそも生成されていない」）。
+# self-hosted runner はホスト共有の `CARGO_TARGET_DIR=/cargo-target` をジョブに注入する構成が
+# 濃厚で（一次証拠は benches/reports/issue480-target-dir-investigation.md）、その場合 cargo の
+# 成果物は `${WORKSPACE_ROOT}/target` ではなく `${CARGO_TARGET_DIR}` 配下に生成される。
+# `${WORKSPACE_ROOT}/target/release/axum-ref` 決め打ちのパスには最初から存在しない。
 #
-# 導出順序（優先度順。副作用・コストの低い順に評価し、`set -euo pipefail` 下で
-# source されるこのファイルが cargo/jq 不在時や manifest 未解決時に落ちないよう
-# 各段を安全側にフォールバックする）:
-#   1. `CARGO_TARGET_DIR` env が非空ならそれをそのまま使う（相対パス指定時は
-#      WORKSPACE_ROOT 基準で絶対化する。cargo 自身の解釈と同じ）。観測された
-#      失敗の直接原因はこの env 注入のため、追加プロセス起動なしで最短経路にする。
-#   2. 上記が未設定なら `cargo metadata --no-deps` の `target_directory`
-#      （`CARGO_TARGET_DIR` env・`.cargo/config.toml` の `build.target-dir` の
-#      両方を正しく反映する cargo 自身の権威値）を使う。ただし `Cargo.lock` は
-#      gitignore 対象で常に存在するとは限らず、`cargo metadata` はロックファイル
-#      未解決時にネットワークアクセス・書き込みを伴いうるため、専有ロック保持中の
-#      呼び出し元（bench-accept-exclusive.sh）で不用意に走らせないよう 1. で
-#      先に短絡させる。失敗時（cargo/jq 不在・manifest 未解決等）は例外を
-#      呼び出し元に伝播させず空文字にフォールバックする。
-#   3. いずれも得られない場合は従来どおり `${WORKSPACE_ROOT}/target`。
+# 導出順序（副作用・コストの低い順に評価し、`set -euo pipefail` 下で source される
+# このファイルが cargo/jq 不在時や manifest 未解決時に落ちないよう各段を安全側にフォールバックする）:
+#   1. `CARGO_TARGET_DIR` env が非空ならそれを使う（相対パスは WORKSPACE_ROOT 基準で絶対化。
+#      cargo の解釈と同じ）。追加プロセス起動なしの最短経路。
+#   2. 未設定なら `cargo metadata --no-deps` の `target_directory`（env と `.cargo/config.toml`
+#      の `build.target-dir` の両方を反映する権威値）。`Cargo.lock` は gitignore 対象で常に存在せず、
+#      未解決時はネットワークアクセス・書き込みを伴いうるため、専有ロック保持中の呼び出し元
+#      （bench-accept-exclusive.sh）で不用意に走らせないよう 1. で先に短絡させる。
+#      失敗時（cargo/jq 不在・manifest 未解決等）は例外を伝播させず空文字にフォールバックする。
+#   3. いずれも得られなければ `${WORKSPACE_ROOT}/target`。
 #
-# 注意: ここでは `CARGO_TARGET_DIR` そのものを export しない（cargo の実際の
-# ビルド挙動を暗黙に変えないため）。各スクリプトのバイナリパス既定値の算出にのみ
-# `BENCH_TARGET_DIR` を使う（read-only な参照値）。
+# `CARGO_TARGET_DIR` 自体は export しない（cargo のビルド挙動を暗黙に変えないため）。
+# 各スクリプトのバイナリパス既定値の算出にだけ `BENCH_TARGET_DIR`（read-only な参照値）を使う。
 _bench_derive_target_dir() {
     if [ -n "${CARGO_TARGET_DIR:-}" ]; then
         case "${CARGO_TARGET_DIR}" in
@@ -164,9 +153,8 @@ wait_for_health() {
             echo "${elapsed_ms}"
             return 0
         fi
-        # LC_NUMERIC=C を明示: カンマを小数点区切りに使うロケール環境下では awk の出力が
-        # "0,005" のような形式になり sleep への引数として不正になる（Bugbot 指摘）。
-        # ロケールに関わらず "." 区切りを保証するため C ロケールを固定する。
+        # LC_NUMERIC=C を明示: カンマ小数点ロケールでは awk の出力が "0,005" のようになり
+        # sleep への引数として不正になるため、"." 区切りを保証する C ロケールを固定する。
         sleep "$(LC_NUMERIC=C awk "BEGIN { print ${interval_ms} / 1000 }")"
         elapsed_ms=$((elapsed_ms + interval_ms))
     done
@@ -180,8 +168,8 @@ wait_for_health() {
 # p99 が 3 回中 1 回だけ 13.5ms、他は 4.3ms・1.0ms）を踏まえ、平均値ではなく
 # 中央値を標準の評価指標として採用する（README 参照）。
 median() {
-    # LC_NUMERIC=C を明示: 偶数個の場合の平均値算出でカンマ小数点ロケールの影響を受け、
-    # 呼び出し元の数値比較・算術展開が壊れるのを防ぐ（wait_for_health と同根の Bugbot 指摘）。
+    # LC_NUMERIC=C を明示: 偶数個の場合の平均値算出がカンマ小数点ロケールの影響を受け、
+    # 呼び出し元の数値比較・算術展開が壊れるのを防ぐ（wait_for_health と同根）。
     LC_NUMERIC=C sort -n | LC_NUMERIC=C awk '
         { values[NR] = $1 }
         END {

@@ -91,7 +91,7 @@ for idx in "${!LABELS[@]}"; do
                 # 全体が中断し、後続の `probe_external_share`（空文字→"nan"）・
                 # `probe_is_contaminated`（"nan"→汚染扱い）による fail-closed
                 # 継続処理に到達できない。`|| true` で個々の読み取り失敗を吸収し、
-                # 空文字のまま下流の nan 判定へ渡す（PR #620 レビュー指摘対応）。
+                # 空文字のまま下流の nan 判定へ渡す。
                 total_before_pair="$(probe_read_total_jiffies)" || true
                 server_before="$(probe_read_pid_jiffies "${SERVER_PID}")" || true
                 children_before="$(probe_read_self_children_jiffies)" || true
@@ -124,7 +124,7 @@ for idx in "${!LABELS[@]}"; do
             # 場合、`$(( ))` 算術展開は空文字を暗黙に 0 として扱ってしまい、
             # 本来 `probe_external_share` の非数値チェックで "nan"（フェイル
             # クローズ）に落ちるべき片側 read 失敗が `0` へ丸められて汚染検知を
-            # すり抜ける（PR #620 レビュー指摘対応）。算術評価前に両オペランドが
+            # すり抜ける。算術評価前に両オペランドが
             # 数値であることを検証し、非数値ならば空文字のまま
             # `probe_external_share` へ渡して非数値チェックに委ねる。
             attributed_before=""

@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
-# 交互ペア測定による二次判定エントリポイント（イシュー #613）。
+# 交互ペア測定による二次判定エントリポイント。
 #
-# このスクリプトの役割:
-#   `bench-accept.sh`（一次判定、axum-ref 比のしきい値・exit 0/1/2 契約）とは
-#   別経路の新設スクリプト。`BIN_A`（pre）・`BIN_B`（cur）2 バイナリを
-#   `benches/lib/interleave.sh` で `PAIRS` 回交互セッション計測し、エンドポイント
-#   ごとの cur/pre 比の採用ペア中央値が `PAIR_M2` 以内かを判定する
-#   （`docs/design/bench-p95-criteria.md` 5.2 節の二次判定基準）。
+# 役割: `bench-accept.sh`（一次判定）とは別経路。`BIN_A`（pre）・`BIN_B`（cur）の 2 バイナリを
+#   `benches/lib/interleave.sh` で `PAIRS` 回交互セッション計測し、エンドポイントごとの
+#   cur/pre 比の採用ペア中央値が `PAIR_M2` 以内かを判定する
+#   （`docs/design/bench-p95-criteria.md` 5.2 節）。一次判定が FAIL または境界に近いときの
+#   退行帰属手段として使う（`docs/design/bench-hosted-runner.md`）。一次判定と異なり
+#   INCONCLUSIVE（exit 3）を持つ。
 #
-#   一次判定（`bench-accept.sh`）が FAIL または境界に近い場合の**退行帰属手段**
-#   として使う想定（`docs/design/bench-hosted-runner.md`）。新設経路のため
-#   一次判定の互換制約を持たず、本スクリプトで初めて INCONCLUSIVE（exit 3）を
-#   導入する。
-#
-# 汚染窓（外部占有率 > `EXT_CPU_MAX_PCT`）を含むペアは採用から除外し、除外
-# 理由・生値を必ず記録する（`docs/design/bench-p95-criteria.md` 6.1 節、
-# silent drop 禁止）。
+# 汚染窓（外部占有率 > `EXT_CPU_MAX_PCT`）を含むペアは採用から除外し、除外理由・生値を
+# 必ず記録する（`docs/design/bench-p95-criteria.md` 6.1 節、silent drop 禁止）。
 #
 # 終了コード:
 #   0 = PASS（全エンドポイントで採用ペア中央値 cur/pre <= 1 + PAIR_M2）
 #   1 = FAIL（1 エンドポイント以上で超過）
 #   2 = BLOCKED（BIN_A/BIN_B 未整備・依存ツール欠如等の決定論的失敗）
 #   3 = INCONCLUSIVE（1 エンドポイント以上で採用ペア数が PAIR_MIN_PAIRS 未満。
-#       #612 5.2 節。`nfr6_run_with_fail_retry` 等の 0/1/2 前提の呼び出し元へは
-#       まだ接続しない — `bench-schedule.yml` への接続は既存イシュー #614 の
-#       スコープ）
+#       0/1/2 前提の呼び出し元（`nfr6_run_with_fail_retry` 等）へは接続しない）
 #
 # 使い方・env 一覧は benches/README.md を参照。
 

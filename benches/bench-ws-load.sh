@@ -1,43 +1,33 @@
 #!/usr/bin/env bash
-# TASK-4.3（#24）10,000 同時 WebSocket 接続負荷試験・RSS 再計測ハーネス。
+# 10,000 同時 WebSocket 接続負荷試験・RSS 再計測ハーネス。
 #
-# このスクリプトの役割:
-#   fullscratch（`crates/core/examples/ws_echo.rs`）と axum-ref（`ws` feature 有効）の
-#   2 実装へ `crates/ws-load-client` で同一の WebSocket 負荷（接続数 1,000/5,000/10,000）
-#   を掛け、保持期間中のサーバ RSS を継続サンプリングして「接続あたり RSS 増分」を
-#   算出・比較する。docs/spec/03-poc/high-concurrency-scale（PoC-7）で確認された
-#   axum 比 155.2%（TASK-4.2 最適化後、未実測）を正式に再計測し、REQ 基準
-#   （axum 比 110% 以内・確立・維持成功率 99% 以上・1k→10k の線形性）を判定する。
-#   「確立・維持成功率」は `crates/ws-load-client` が算出する
-#   `success_rate_percent`（ハンドシェイク成功かつ `HOLD_SECS` の維持を完了できた
-#   接続の割合。ハンドシェイクのみ成功し hold 中に切断された接続は含まない）を指す。
-#
-# `benches/bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測
-# 思想を踏襲するが、対象が HTTP（oha）ではなく WebSocket 長時間接続（専用クライアント）
-# である点が異なるため独立スクリプトとする（`benches/lib/common.sh` の
-# `start_server`/`check_dependencies` は oha・単一 TARGET_BIN を前提にしており、
-# 本スクリプトの「2 実装 × 3 接続数 × RUNS 試行」構成には合わないため、
-# `median`/`to_json_array`/`write_result_json`/`validate_numeric` のみ再利用する）。
+# 役割: fullscratch（`crates/core/examples/ws_echo.rs`）と axum-ref（`ws` feature 有効）へ
+#   `crates/ws-load-client` で同一の WebSocket 負荷（接続数 1,000/5,000/10,000）を掛け、保持期間中の
+#   サーバ RSS を継続サンプリングして「接続あたり RSS 増分」を算出・比較する。PoC-7
+#   （docs/spec/03-poc/high-concurrency-scale）で確認された axum 比超過を再計測し、REQ 基準（axum 比 110% 以内・
+#   確立・維持成功率 99% 以上・1k→10k の線形性）を判定する。「確立・維持成功率」は ws-load-client の
+#   `success_rate_percent`（ハンドシェイク成功かつ `HOLD_SECS` の維持を完了した接続の割合。hold 中に
+#   切断された接続は含まない）。
+# `bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測思想だが、対象が HTTP（oha）でなく
+# WebSocket 長時間接続（専用クライアント）のため独立スクリプトとする。common.sh の `start_server` /
+# `check_dependencies` は oha・単一 TARGET_BIN 前提で「2 実装 × 3 接続数 × RUNS 試行」に合わないので、
+# `median`/`to_json_array`/`write_result_json`/`validate_numeric` のみ再利用する。
 #
 # 前提（自動ビルドしない、サプライチェーン考慮 .claude/rules/security.md）:
 #   cargo build --release -p fandhe-backend-core --features websocket --example ws_echo
 #   cargo build --release -p axum-ref --features ws --target-dir target/ws-bench
 #   cargo build --release -p ws-load-client
-#
-# 呼び出し元: 人間が `bash benches/bench-ws-load.sh` として直接実行する。
-# 結果は `benches/reports/task-4.3-ws-load-rss.md` へ転記する。
+# 呼び出し元: 人間が `bash benches/bench-ws-load.sh` として直接実行し、結果を
+# `benches/reports/task-4.3-ws-load-rss.md` へ転記する。
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# common.sh は RUNS="${RUNS:-5}" を設定・export するため、本スクリプト固有の
-# 既定値（3）を後段の `RUNS="${RUNS:-3}"` で適用しようとしても、呼び出し元が
-# RUNS を未設定の場合は常に common.sh の 5 が先に確定し、本スクリプトの
-# デフォルト 3 は決して適用されない（Bugbot 指摘、PR #164/#24）。呼び出し元が
-# 明示した値かどうかをソース前に退避し、ソース後に本スクリプト固有の既定値へ
-# 差し替えることで、他の NFR ベンチ（bench-rss.sh 等）と同様に呼び出し元の
-# 明示指定を尊重しつつ、本スクリプト固有の既定値も正しく効かせる。
+# common.sh は RUNS="${RUNS:-5}" を設定・export するため、後段の `RUNS="${RUNS:-3}"` では
+# 呼び出し元が未設定でも常に common.sh の 5 が先に確定し、本スクリプトの既定 3 が効かない。
+# 呼び出し元が明示した値をソース前に退避し、ソース後に本スクリプトの既定値へ差し替えることで、
+# 明示指定を尊重しつつ固有の既定値も効かせる（他の NFR ベンチと同様）。
 runs_caller_override="${RUNS:-}"
 # shellcheck source=lib/common.sh
 # median/to_json_array/write_result_json/validate_numeric のみ利用する
@@ -102,12 +92,10 @@ check_prereqs() {
 }
 
 # ulimit -n（オープンファイルディスクリプタ数上限）が最大接続数を賄えるか検査する。
-# `ulimit -n` はプロセス単位の上限であり、クライアント（ws-load-client）と
-# サーバ（fullscratch/axum-ref）は別プロセスとして起動するため、各プロセスが
-# 消費する fd は概ね「最大接続数」分のみ（サーバ側は listen socket 等を含めても
-# 同程度）。誤って「最大接続数 × 2」を要求すると、実際には 10,000 接続の負荷試験を
-# 問題なく実行できる環境まで弾いてしまう（Bugbot 指摘、PR #164/#24）。
-# 安全側の余裕（100）のみを加えた「最大接続数 + 余裕 100」を最小要求値とする。
+# `ulimit -n` はプロセス単位の上限で、クライアント（ws-load-client）とサーバは別プロセスのため、
+# 各プロセスが消費する fd は概ね「最大接続数」分のみ（サーバ側は listen socket 等を含めても
+# 同程度）。「最大接続数 × 2」を要求すると 10,000 接続を問題なく実行できる環境まで弾いてしまう。
+# 安全側の余裕（100）だけを加えた「最大接続数 + 余裕 100」を最小要求値とする。
 check_ulimit() {
     local max_conn="$1"
     local required=$((max_conn + 100))

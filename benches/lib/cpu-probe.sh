@@ -1,23 +1,18 @@
 #!/usr/bin/env bash
-# 外部 CPU 占有率プローブ（イシュー #613）。
+# 外部 CPU 占有率プローブ。
 #
-# このライブラリの役割:
-#   `benches/bench-http.sh`（`CPU_PROBE=1` opt-in）・`benches/lib/interleave.sh`
-#   （交互測定エンジン）が、各計測窓（oha 実行区間）の直前直後に `/proc/stat`
-#   の総 jiffies とサーバ / oha それぞれの帰属 jiffies を採取し、窓内で計測対象
-#   （サーバ・oha）以外が消費した CPU 比率（外部占有率）を算出するための関数群を
-#   提供する。共有ホスト・共有テナンシー環境（ホステッド runner の noisy
-#   neighbor を含む）で、他プロセスの負荷混入により計測窓が汚染されたことを
-#   検知し、窓単位の再計測（有界）につなげる（背景・実証は
-#   `benches/reports/issue593-p1-zero-copy-bench.md` 9 節・9.7 節、
+# 役割: `benches/bench-http.sh`（`CPU_PROBE=1` opt-in）・`benches/lib/interleave.sh` が、各計測窓
+#   （oha 実行区間）の直前直後に `/proc/stat` の総 jiffies とサーバ / oha それぞれの帰属 jiffies を
+#   採取し、窓内で計測対象（サーバ・oha）以外が消費した CPU 比率（外部占有率）を算出する関数群を
+#   提供する。共有ホスト・共有テナンシー環境（ホステッド runner の noisy neighbor を含む）で
+#   他プロセスの負荷混入による計測窓の汚染を検知し、窓単位の再計測（有界）につなげる
+#   （背景は `benches/reports/issue593-p1-zero-copy-bench.md` 9 節・9.7 節、
 #   `docs/design/bench-hosted-runner.md`）。
 #
-# 呼び出し元: `benches/bench-http.sh`・`benches/lib/interleave.sh` が
-# `source "$(dirname "${BASH_SOURCE[0]}")/lib/cpu-probe.sh"` で読み込む。
-# セルフテスト: `scripts/tests/run-bench-cpu-probe-tests.sh` が本ファイルのみを
-# source し、`FANDHE_BACKEND_PROC_STAT` フィクスチャ・フェイクプロセスで
-# 判定ロジックを検証する（`benches/lib/exclusive.sh` と同じ「副作用のある
-# 呼び出し元本体は対象にしない」オフラインテスト方針を踏襲）。
+# 呼び出し元: `bench-http.sh`・`lib/interleave.sh` が `source` する。
+# セルフテスト: `scripts/tests/run-bench-cpu-probe-tests.sh` が本ファイルのみを source し、
+# `FANDHE_BACKEND_PROC_STAT` フィクスチャ・フェイクプロセスで判定ロジックを検証する
+# （`benches/lib/exclusive.sh` と同じ「副作用のある呼び出し元本体は対象にしない」方針）。
 #
 # 単体では実行しない（関数定義のみ、副作用なし）。
 

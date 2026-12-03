@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
-# TASK-1.6-1（#71）性能受け入れ判定オーケストレータ。
+# 性能受け入れ判定オーケストレータ。
 #
-# このスクリプトの役割:
-#   `crates/axum-ref`（baseline）と `crates/core` 側フルスクラッチ実装（対象、CORE_BIN）を
-#   同一パラメータで順に計測し、`docs/spec/04-requirements.md` REQ-1・NFR-1・NFR-2 の
-#   axum 比基準（RPS 90% 以上・p95/p99 110% 以内・アイドル RSS 110% 以内・
-#   バイナリサイズ同等以下・起動時間絶対差 20ms 未満）を判定する受け入れテストとして機能する。
-#   1 件でも FAIL があれば非 0 で終了し、CI・手動実行の両方で受け入れ失敗を検知できる。
+# 役割: `crates/axum-ref`（baseline）と `crates/core` 側の実装（`CORE_BIN`）を同一パラメータで
+#   順に計測し、`docs/spec/04-requirements.md` REQ-1・NFR-1・NFR-2 の axum 比基準（RPS 90% 以上・
+#   p95/p99 110% 以内・アイドル RSS 110% 以内・バイナリサイズ同等以下・起動時間絶対差 20ms 未満）を
+#   判定する。1 件でも FAIL があれば非 0 で終了する。
 #
-# 呼び出し元: 開発者が手動実行する想定（同一ホスト計測ノイズのため CI には組み込まない、
-#   benches/README.md）。`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を
-#   `RESULT_JSON=<tmp>` 付きでサブプロセスとして呼び出し、機械可読 JSON を読み取る
-#   （stdout テキストのパースは行わない。lib/common.sh の write_result_json 契約）。
+# 呼び出し元: 手動実行（同一ホスト計測ノイズのため CI には組み込まない、benches/README.md）。
+#   `bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を `RESULT_JSON=<tmp>` 付きの
+#   サブプロセスで呼び、機械可読 JSON を読む（stdout のパースはしない。lib/common.sh の
+#   write_result_json 契約）。
 #
-# 前提: `crates/core` 側にエンドポイント等価な計測用バイナリ（`CORE_BIN`）が存在すること。
-#   TASK-1.6-3（#168）で `crates/core/examples/core-bench.rs`（axum-ref と機能等価な
-#   4 エンドポイントを提供する example）を追加し、この前提を満たした。`CORE_BIN` が
-#   見つからない場合（example のビルド漏れ等）は「コア側計測はブロック中」として明示し、
-#   判定を実施せずに終了する（安全側に倒す）。
+# 前提: `CORE_BIN`（`crates/core/examples/core-bench.rs`、axum-ref と機能等価な 4 エンドポイント）が
+#   存在すること。見つからなければ「コア側計測はブロック中」と明示し、判定せずに終了する。
 #
-# `SKIP_BUILD=1` を指定すると、本スクリプト内部の `cargo build` 2 件（workspace 一括・
-# core-bench example）を実行しない（既定は毎回ビルドする）。`benches/bench-accept-exclusive.sh`
-# は専有ロック取得後にビルドが走ると静穏（quiescence）確認の意味が失われるため、ロック取得前に
-# 事前ビルドを済ませたうえで `SKIP_BUILD=1` を付けて本スクリプトを呼び出す
-# （イシュー #260 Bugbot 指摘対応）。`SKIP_BUILD=1` 指定時にバイナリが存在しない場合は
-# 通常どおり後続のバイナリ存在チェックで検出され、判定不能として扱われる。
+# `SKIP_BUILD=1` で内部の `cargo build` 2 件（workspace 一括・core-bench）を省く（既定は毎回ビルド）。
+#   `bench-accept-exclusive.sh` が専有ロック取得後のビルドで静穏確認を無意味にしないよう、
+#   事前ビルド後に指定して呼ぶ。バイナリが無ければ後続の存在チェックで判定不能になる。
 #
 # 使い方・パラメータは benches/README.md を参照。
 
@@ -126,13 +118,10 @@ if [ "${SECTION_QUIESCENCE}" = "1" ]; then
     # shellcheck source=lib/exclusive.sh
     source "${SCRIPT_DIR}/lib/exclusive.sh"
     if [ -n "${SECTION_LOAD1_MAX:-}" ]; then
-        # 未検証のまま LOAD1_MAX へ代入すると、check_quiescence_once の
-        # awk 比較（v <= max）で max が非数値文字列扱いとなり文字列比較に
-        # 落ちる（awk の strnum 規則上、数値の v は文字列化されると多くの
-        # 場合 "abc" 等の英字始まり文字列より辞書順で小さくなり、実際の
-        # loadavg が上限超過でも QUIESCENT と誤判定されうる fail-open。
-        # レビュー指摘対応）。common.sh の validate_numeric で事前に有限の
-        # 非負数であることを検証し、不正値は exit 1 でフェイルクローズする。
+        # 未検証のまま LOAD1_MAX へ代入すると、check_quiescence_once の awk 比較（v <= max）で
+        # max が非数値文字列扱いとなり文字列比較に落ち、実際の loadavg が上限超過でも
+        # QUIESCENT と誤判定されうる（fail-open）。common.sh の validate_numeric で
+        # 有限の非負数であることを事前検証し、不正値は exit 1 でフェイルクローズする。
         validate_numeric "${SECTION_LOAD1_MAX}" "SECTION_LOAD1_MAX"
         # shellcheck disable=SC2034 # exclusive.sh（source 先）の
         # check_quiescence_once が参照するグローバル変数（動的 source 先の
@@ -147,19 +136,16 @@ if [ "${SECTION_QUIESCENCE}" = "1" ]; then
     QUIESCE_WAIT_SECS="${SECTION_QUIESCE_WAIT_SECS}"
 fi
 
-# 専有ロック取得後にビルドが走ると静穏確認の意味が失われる問題（イシュー #260 Bugbot
-# 指摘）への対処。既定 0（毎回ビルドする、従来挙動）。呼び出し元が事前ビルド済みの
-# 場合のみ 1 を指定する。
+# 専有ロック取得後にビルドが走ると静穏確認の意味が失われるため、呼び出し元が事前ビルド済みの
+# 場合だけ 1 を指定する。既定 0（毎回ビルドする）。
 SKIP_BUILD="${SKIP_BUILD:-0}"
 
-# REPORT_MD 指定時、「## 結論」セクションを 1 つ追記する。総合判定が確定できない
-# 経路（BLOCKED 等）でも必ず新しい「## 結論」セクションを追記し、レポート末尾の
-# 「## 結論」セクションを常に「今回の再計測の結果」で上書きすることで、古い
-# PASS/FAIL がそのまま権威として残る事態（stale PASS）を防ぐ（フェイルクローズ、
-# イシュー #260 Bugbot 指摘対応。`scripts/accept/lib/plugin-mechanism-conclusion-verdict.awk`
-# は「## 結論」見出しごとに区切って判定するため、総合判定行を含まない
-# 「## 結論」セクションでも SKIP として正しく扱われ、古いセクションの PASS/FAIL には
-# フォールバックしない）。
+# REPORT_MD 指定時、「## 結論」セクションを 1 つ追記する。BLOCKED 等で総合判定が確定できない
+# 経路でも必ず追記し、末尾の「## 結論」を常に今回の再計測結果にして、古い PASS/FAIL が
+# 権威として残る（stale PASS）のを防ぐ（フェイルクローズ）。
+# `scripts/accept/lib/plugin-mechanism-conclusion-verdict.awk` は「## 結論」見出しごとに区切って
+# 判定するため、総合判定行を含まない「## 結論」は SKIP になり、古いセクションの PASS/FAIL へは
+# フォールバックしない。
 # 引数: $1 総合判定ラベル（"PASS" / "FAIL" 以外は SKIP 扱いとなる自由記述可、
 #         例 "BLOCKED（CORE_BIN 未整備のため判定不能）"）
 write_report_conclusion() {
@@ -197,10 +183,9 @@ echo "baseline: ${BASELINE_BIN}（${BASELINE_HOST}:${BASELINE_PORT}）"
 echo "core    : ${CORE_BIN}（${CORE_HOST}:${CORE_PORT}）"
 echo
 
-# baseline（axum-ref）は TASK-1.2 の成果物として常に存在する前提。存在しない場合は
-# ビルド漏れであり、CORE_BIN 欠如（後続分岐）と同じ BLOCKED（終了コード 2）として扱う
-# （イシュー #478。旧実装は exit 1 で性能 FAIL と同一コードだったため、
-# bench-schedule.yml の起票分岐が環境問題を「性能退行 FAIL」と誤起票していた）。
+# baseline（axum-ref）は常に存在する前提。存在しなければビルド漏れであり、CORE_BIN 欠如
+# （後続分岐）と同じ BLOCKED（終了コード 2）として扱う。exit 1（性能 FAIL と同一コード）に
+# すると、bench-schedule.yml の起票分岐が環境問題を「性能退行 FAIL」と誤起票する。
 if [ "${SKIP_BUILD}" = "1" ]; then
     echo "== ビルド: SKIP_BUILD=1 のためスキップ（呼び出し元が事前ビルド済みの前提） =="
 else
@@ -231,8 +216,7 @@ if [ ! -x "${BASELINE_BIN}" ]; then
             echo "'cargo build --release' の成功を確認してから再実行してください。"
         } >>"${REPORT_MD}"
     fi
-    # 「## 結論」セクションを必ず追記して古い PASS/FAIL を上書きする（stale PASS 防止、
-    # イシュー #260 Bugbot 指摘対応）。
+    # 「## 結論」セクションを必ず追記して古い PASS/FAIL を上書きする（stale PASS 防止）。
     write_report_conclusion "BLOCKED（baseline バイナリ未整備のため判定不能。既存の古い判定は無効）"
     # CORE_BIN 欠如（後続分岐）と同じ BLOCKED 専用終了コード。exit 1（性能 FAIL）と
     # 区別することで bench-schedule.yml の起票分岐・nfr6_run_with_fail_retry の
@@ -264,8 +248,7 @@ if [ ! -x "${CORE_BIN}" ]; then
             echo "成功を確認してから再実行してください。"
         } >>"${REPORT_MD}"
     fi
-    # 「## 結論」セクションを必ず追記して古い PASS/FAIL を上書きする（stale PASS 防止、
-    # イシュー #260 Bugbot 指摘対応）。
+    # 「## 結論」セクションを必ず追記して古い PASS/FAIL を上書きする（stale PASS 防止）。
     write_report_conclusion "BLOCKED（CORE_BIN 未整備のため判定不能。既存の古い判定は無効）"
     exit 2
 fi
@@ -322,23 +305,19 @@ if [ "${INTERLEAVE}" = "1" ]; then
     echo "== HTTP 計測（INTERLEAVE=1、PAIRS=${PAIRS} 交互セッション） =="
     INTERLEAVE_DIR="$(mktemp -d)"
     trap 'rm -rf "${INTERLEAVE_DIR}"; cleanup_tmp' EXIT
-    # `SECTION_QUIESCENCE=1` 併用時は baseline/core 各区間開始前に 1 回だけでは
-    # PAIRS 回（既定 8）にわたるドリフト・汚染を検出できないため、各ペア開始
-    # 直前に静穏ゲートを実行するフックを `interleave_run_pairs` へ渡す
-    # （`run_section_quiescence_gate` 自体は未達時に `exit 2` で終了する既存の
-    # fail-closed 契約のまま。A/B 各セッションではなくペア単位にする理由
-    # （自己負荷の loadavg 残差誤検知の回避）は `benches/lib/interleave.sh` の
-    # `interleave_run_pairs` doc comment 参照。イシュー #613 P1 レビュー指摘対応）。
+    # `SECTION_QUIESCENCE=1` 併用時は、PAIRS 回（既定 8）にわたるドリフト・汚染を検出するため
+    # 各ペア開始直前に静穏ゲートを実行するフックを `interleave_run_pairs` へ渡す
+    # （`run_section_quiescence_gate` は未達時に `exit 2` で終了する fail-closed 契約のまま。
+    # A/B セッション単位でなくペア単位にする理由は `benches/lib/interleave.sh` の
+    # `interleave_run_pairs` doc comment 参照）。
     interleave_quiesce_hook=""
     if [ "${SECTION_QUIESCENCE}" = "1" ]; then
         interleave_quiesce_hook="run_section_quiescence_gate"
     fi
-    # `interleave_run_pairs`（`bench-http.sh` 委譲）のセッション実行失敗
-    # （ポート衝突・サーバ起動失敗・依存ツール欠如等）は決定論的な環境エラーで
-    # あり、性能退行 FAIL（exit 1）とは区別して BLOCKED（exit 2）として扱う。
-    # `set -e` 下で素通しすると `bench-http.sh` の exit 1 がそのまま本スクリプトの
-    # exit 1（性能 FAIL）として誤分類される（`bench-pair.sh` が同種の問題に採った
-    # 対処と同一パターン、イシュー #613 P1 レビュー指摘対応）。
+    # `interleave_run_pairs`（`bench-http.sh` 委譲）のセッション実行失敗（ポート衝突・
+    # サーバ起動失敗・依存ツール欠如等）は決定論的な環境エラーなので、性能退行 FAIL（exit 1）
+    # と区別して BLOCKED（exit 2）にする。`set -e` 下で素通しすると `bench-http.sh` の
+    # exit 1 がそのまま性能 FAIL に誤分類される（`bench-pair.sh` の対処と同一）。
     if ! interleave_run_pairs "${BASELINE_BIN}" "${BASELINE_PORT}" "${CORE_BIN}" "${CORE_PORT}" "${INTERLEAVE_DIR}" "${interleave_quiesce_hook}"; then
         echo "## 判定結果: BLOCKED" >&2
         echo "交互ペア測定のセッション実行に失敗しました（ポート衝突・サーバ起動失敗等の決定論的失敗として BLOCKED 扱い。exit 1 の性能 FAIL とは区別する）" >&2
@@ -475,11 +454,9 @@ judge_le() {
     LC_NUMERIC=C awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 <= b + 0) }'
 }
 
-# 総合判定は `OVERALL_FAIL`/`OVERALL_INCONCLUSIVE` の 2 フラグで決める
-# （優先順位 FAIL > INCONCLUSIVE > PASS、下記「総合判定」節）。P95_BAND=1 導入
-# （イシュー #614）以前は PASS/FAIL の 2 値しか存在しなかったため
-# `OVERALL_INCONCLUSIVE` は常に 0 のままで、既存の exit 0/1 契約が完全に維持
-# される（P95_BAND=0 が既定であるため後方互換）。
+# 総合判定は `OVERALL_FAIL`/`OVERALL_INCONCLUSIVE` の 2 フラグで決める（優先順位
+# FAIL > INCONCLUSIVE > PASS、下記「総合判定」節）。P95_BAND=0（既定）では
+# `OVERALL_INCONCLUSIVE` が常に 0 のままで、従来の exit 0/1 契約が維持される。
 OVERALL_FAIL=0
 OVERALL_INCONCLUSIVE=0
 declare -a JUDGE_ROWS=()
@@ -631,15 +608,12 @@ if [ -n "${REPORT_MD}" ]; then
     } >>"${REPORT_MD}"
 fi
 
-# `scripts/accept/plugin-mechanism-accept.sh` 基準 5 は REPORT_MD の「## 結論」
-# セクション内の `**総合判定: PASS/FAIL**` 行のみを機械判定に使う（他セクションに
-# 引用として埋め込まれた同一文言の誤検知を避けるため、セクション限定・複数存在時は
-# 末尾のセクションを採用する設計、イシュー #260 Bugbot 指摘対応）。再計測のたびに
-# 新しい「## 結論」セクションを追記することで、レポートを手編集しなくても
-# 受け入れゲートへ再計測結果を機械的に反映できるようにする。
-# `plugin-mechanism-conclusion-verdict.awk` は "PASS"/"FAIL" の完全一致行のみを
-# 判定材料にするため、「INCONCLUSIVE」は自動的にどちらにもマッチしない
-# （fail-closed。判定不能を PASS へ丸めない、イシュー #614）。
+# `scripts/accept/plugin-mechanism-accept.sh` 基準 5 は REPORT_MD の「## 結論」セクション内の
+# `**総合判定: PASS/FAIL**` 行だけを機械判定に使う（他セクションに引用された同一文言の誤検知を
+# 避けるため、セクション限定・複数存在時は末尾のセクションを採用）。再計測のたびに新しい
+# 「## 結論」を追記すれば、レポートを手編集せず受け入れゲートへ反映できる。
+# `plugin-mechanism-conclusion-verdict.awk` は "PASS"/"FAIL" の完全一致行だけを判定材料に
+# するため、「INCONCLUSIVE」はどちらにもマッチしない（fail-closed。判定不能を PASS へ丸めない）。
 #
 # 総合判定の優先順位: FAIL > INCONCLUSIVE > PASS
 # （`OVERALL_FAIL`/`OVERALL_INCONCLUSIVE` は P95_BAND=1 の p95 帯域判定でのみ

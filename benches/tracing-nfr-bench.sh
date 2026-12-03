@@ -1,33 +1,20 @@
 #!/usr/bin/env bash
-# REQ-10（docs/spec/04-requirements.md）TASK-10.4（#59）サンプリング適用後の
-# 性能再検証スクリプト。
+# REQ-10（docs/spec/04-requirements.md）サンプリング適用後の性能再検証スクリプト。
 #
-# このスクリプトの役割:
-#   `tracing` feature 有効時、高頻度パス（`GET /health`）への RPS・p95 レイテンシ
-#   影響が緩和策適用後の目標（RPS 劣化 5% 以内・p95 悪化 110% 以内）に収まるかを、
-#   実際にビルドした 2 バイナリ（ベースライン `examples/minimal`＝`tracing` feature
-#   無効／比較対象 `examples/tracing_nfr`＝`tracing` feature 有効・`init_tracing` +
-#   `Server::tracing` 登録済み）へ `oha` で負荷をかけて検証する。production 配線
-#   （`crates/core/src/server.rs` の `Server::tracing`）自体は変更しない（計測専用の
-#   example を叩くのみ）。`benches/graphql-nfr6-bench.sh`（TASK-5.2 / #53）と同型。
-#
-#   2 シナリオを計測する:
-#     A（受け入れ判定対象）: TASK-10.1〜10.3 の全緩和策適用
-#       （サンプリング間隔 100 + 受理・応答イベント統合 + `/health` を
-#        `TracingConfig::exclude_path` で除外）。`examples/tracing_nfr.rs` の
-#        既定挙動（`EXCLUDE_HEALTH` 未指定 = `/health` 除外あり）をそのまま使う
-#     B（参考値。受け入れ判定には使わない）: 除外なし・サンプリングのみ
-#       （`EXCLUDE_HEALTH=0`）。TASK-10.3 除外機構の効果を差分として観測するために
-#       残す。サンプリング対象パスに残るオーバーヘッドの実測記録が目的
-#
-# 前提:
-#   - `cargo build --release -p fandhe-backend-core --example minimal
-#      --no-default-features`
-#   - `cargo build --release -p fandhe-backend-core --example tracing_nfr
-#      --features tracing`
-#   （本スクリプトはビルドを自動実行しない。既存バイナリの存在を検査するのみ。
-#    benches/lib/common.sh の「サプライチェーン考慮・自動取得しない」方針を踏襲）
-#
+# 役割: `tracing` feature 有効時、高頻度パス（`GET /health`）の RPS・p95 影響が目標（RPS 劣化 5% 以内・
+#   p95 悪化 110% 以内）に収まるかを、ベースライン `examples/minimal` と比較対象 `examples/tracing_nfr`
+#   （feature 有効・`init_tracing` + `Server::tracing` 登録済み）の 2 バイナリへ `oha` で負荷をかけて検証する。
+#   production 配線（`crates/core/src/server.rs` の `Server::tracing`）は変更しない
+#   （`benches/graphql-nfr6-bench.sh` と同型）。
+# 2 シナリオ:
+#   A（受け入れ判定対象）: 全緩和策適用（サンプリング間隔 100 + 受理・応答イベント統合 + `/health` を
+#     `TracingConfig::exclude_path` で除外）。`examples/tracing_nfr.rs` の既定挙動（`EXCLUDE_HEALTH` 未指定）
+#   B（参考値。受け入れ判定には使わない）: 除外なし・サンプリングのみ（`EXCLUDE_HEALTH=0`）。除外機構の効果を
+#     差分として観測し、サンプリング対象パスに残るオーバーヘッドを記録する
+# 前提（ビルドは自動実行せず、既存バイナリの存在だけ検査する。benches/lib/common.sh の「サプライチェーン考慮・
+# 自動取得しない」方針）:
+#   - `cargo build --release -p fandhe-backend-core --example minimal --no-default-features`
+#   - `cargo build --release -p fandhe-backend-core --example tracing_nfr --features tracing`
 # 呼び出し元: 人間が `bash benches/tracing-nfr-bench.sh` として直接実行する。
 # 結果は `benches/reports/task-10.4-tracing-performance.md` へ転記する。
 

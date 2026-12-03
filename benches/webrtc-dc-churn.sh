@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# イシュー #887: 上限超過で拒否されるデータチャネルの大量開閉時に、server プロセスの RSS が
-# 有界に収まるかを長時間採取する（情報提供用。PASS/FAIL 判定は持たず CI にも組み込まない）。
+# 上限超過で拒否されるデータチャネルの大量開閉時に、server プロセスの RSS が有界に収まるかを
+# 長時間採取する（情報提供用。PASS/FAIL 判定は持たず CI にも組み込まない）。
 #
 # 構成: `crates/plugin-webrtc/examples/datachannel_churn.rs` の server 役を起動し、その RSS を
 # `ps` で定期採取しながら client 役で「開く → 拒否される → 閉じる」を繰り返す。client 終了後
@@ -18,7 +18,6 @@
 #   IDLE_SEC            churn 前の待機時 RSS 採取秒数（既定 15）
 #   DURATION_SEC / CONCURRENCY / LABEL_BYTES / REPORT_INTERVAL_SEC / CLOSE_PC_AT_END /
 #   POST_CLOSE_IDLE_SEC は client 役へそのまま渡る（既定は example の doc 参照）
-#
 # 結果は benches/reports/issue887-webrtc-dc-churn.md に転記する。計測の一時出力は転記後に削除する。
 set -euo pipefail
 

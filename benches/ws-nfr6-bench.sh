@@ -1,37 +1,23 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）の empirical 計測スクリプト（TASK-4.4 / #25）。
+# NFR-6（docs/spec/04-requirements.md）の empirical 計測スクリプト。
 #
-# このスクリプトの役割:
-#   `websocket` feature 有効時、無関係パス（`GET /health`）への RPS・p95 レイテンシ
-#   影響が誤差範囲に収まることを、実際にビルドした 2 バイナリ（ベースライン
-#   `examples/minimal`＝`websocket` feature 無効／比較対象
-#   `examples/ws_nfr6`＝`websocket` feature 有効・`Server::websocket` 登録済み）へ
-#   `oha` で負荷をかけて検証する。production 配線（`crates/plugin-websocket` の
-#   ハンドシェイク検証・`crates/core` の `UpgradeHandler` 拡張点）自体は変更しない
-#   （計測専用の example を叩くのみ）。`benches/graphql-nfr6-bench.sh`・
-#   `benches/webrtc-nfr6-bench.sh` と同型。
+# 役割: `websocket` feature 有効時、無関係パス（`GET /health`）の RPS・p95 影響が誤差範囲に収まることを、
+#   ベースライン `examples/minimal` と比較対象 `examples/ws_nfr6`（feature 有効・`Server::websocket` 登録済み）の
+#   2 バイナリへ `oha` で負荷をかけて検証する。production 配線（`crates/plugin-websocket` のハンドシェイク検証・
+#   `crates/core` の `UpgradeHandler` 拡張点）は変更しない（`benches/graphql-nfr6-bench.sh` と同型）。
+# `examples/ws_echo.rs`（10,000 同時接続負荷試験専用、`multi_thread`）は流用しない。ベースライン `minimal.rs` は
+#   `current_thread` のため、ws_echo を比較対象にするとスレッド数差（1 vs 全コア）が RPS 差を支配し、`websocket`
+#   feature 自体のコストを測れない（`crates/core/examples/ws_nfr6.rs` の doc・
+#   `benches/reports/task-4.4-ws-latency.md` 参照）。`current_thread` 専用の `examples/ws_nfr6.rs`
+#   （待受 127.0.0.1:3009 固定）を使う。
 #
-# `examples/ws_echo.rs`（TASK-4.3 / #24、10,000 同時接続負荷試験専用、
-# `#[tokio::main(flavor = "multi_thread")]`）を本計測へ流用しない: ベースライン
-# `examples/minimal.rs` は `current_thread` ランタイムで動くため、`ws_echo` を
-# そのまま比較対象にするとランタイムのスレッド数差（1 vs 全コア）が RPS 差を支配し、
-# `websocket` feature 自体の処理コストを計測できない（実測で判明、baseline 比
-# RPS 約190% という説明のつかない値になった。`crates/core/examples/ws_nfr6.rs` の
-# doc comment・`benches/reports/task-4.4-ws-latency.md` 参照）。そのため
-# `graphql_nfr6.rs`・`webrtc_nfr6.rs` と同型の `current_thread` 専用 example
-# （`examples/ws_nfr6.rs`、待受 127.0.0.1:3009 固定）を使う。
-#
-# 前提:
-#   - `cargo build --release -p fandhe-backend-core --example minimal
-#      --no-default-features`
-#   - `cargo build --release -p fandhe-backend-core --features websocket
-#      --example ws_nfr6`
-#   （本スクリプトはビルドを自動実行しない。既存バイナリの存在を検査するのみ。
-#    benches/lib/common.sh の「サプライチェーン考慮・自動取得しない」方針を踏襲）
+# 前提（ビルドは自動実行せず、既存バイナリの存在だけ検査する。benches/lib/common.sh の「サプライチェーン考慮・
+# 自動取得しない」方針）:
+#   - `cargo build --release -p fandhe-backend-core --example minimal --no-default-features`
+#   - `cargo build --release -p fandhe-backend-core --features websocket --example ws_nfr6`
 #
 # 呼び出し元: 人間が `bash benches/ws-nfr6-bench.sh` として直接実行する。
-# 結果は `docs/acceptance/req4-websocket.md` §NFR /
-# `benches/reports/task-4.4-ws-latency.md` へ転記する。
+# 結果は `docs/acceptance/req4-websocket.md` §NFR / `benches/reports/task-4.4-ws-latency.md` へ転記する。
 
 set -euo pipefail
 
