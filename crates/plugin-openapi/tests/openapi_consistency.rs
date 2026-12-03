@@ -1,38 +1,22 @@
-//! TASK-3.3（#32、REQ-3【Must】）: OpenAPI 自動生成受け入れテストのうち、機械検証可能な範囲を担う。
+//! REQ-3【Must】: OpenAPI 自動生成受け入れテストのうち、機械検証可能な範囲を担う。
 //!
-//! # 検証範囲（このファイルが担保すること）
-//! 生成された [`fandhe_backend_plugin_openapi::OPENAPI_JSON`] の構造（path/method/パラメータ名・型・
-//! 必須有無・レスポンススキーマ）が [`fandhe_backend_plugin_openapi::ApiDoc`]（`crates/plugin-openapi/src/docs.rs`
-//! の `#[utoipa::path]` 宣言）と一致し続けることを、宣言側の変更を伴わない「実体側の
-//! ピン留めテスト」として固定する。`docs.rs`・`schemas.rs` の doc comment がそれぞれ想定する
-//! 5 エンドポイントの契約（パスパラメータ・クエリパラメータ・リクエスト/レスポンス body・
-//! パラメータなしの 4 形態）を openapi.json 実体に対して網羅的にアサートする。
+//! # 検証範囲
+//! [`fandhe_backend_plugin_openapi::OPENAPI_JSON`] の構造（path/method/パラメータ名・型・必須有無・
+//! レスポンススキーマ）が [`fandhe_backend_plugin_openapi::ApiDoc`]（`src/docs.rs` の
+//! `#[utoipa::path]` 宣言）と一致し続けることを、実体側のピン留めテストとして固定する。
 //!
-//! # 検証対象外（BLOCKED、docs/acceptance/req3-openapi-generation.md を参照）
-//! REQ-3 の受け入れ基準が要求する「生成定義とエンドポイント実装の齟齬 0 件」のうち、
-//! **実装側（`crates/routes`）との突合**はこのファイルのスコープ外である。
-//! `crates/routes::Router` は method + target の完全一致のみを扱い、本イシュー着手時点
-//! （2026-07-17）で `GET /health` 以外の 4 エンドポイント（パスパラメータ・クエリパラメータを
-//! 要する `/hello/{name}`・`/users/{id}`・`/search`、および `POST /echo`）の実サービングは
-//! `crates/core::examples::minimal` にも `crates/routes` にも存在しない
-//! （`docs.rs`・`schemas.rs` の doc comment が明記する既知ギャップ）。このため
-//! 「実装との齟齬 0 件」を機械的に確認できるのは `GET /health` の 1 エンドポイントのみに限られ、
-//! 残り 4 件は手動突合表（`docs/acceptance/req3-openapi-generation.md`）で BLOCKED として
-//! 記録する。実サービング追加はコアのルーティング設計変更（パスパラメータ対応）を伴うため
-//! 本テストタスクのスコープ外とし、フォローアップ Issue 化の要否を PR 側で扱う
-//! （`.claude/rules/out-of-scope-tracking.md`）。
+//! # 検証対象外
+//! 実装側（`crates/routes`・`crates/core/examples/openapi_endpoints.rs`）の実ルーティングとの
+//! 突合は本ファイルの対象外で、`docs/acceptance/req3-openapi-generation.md` の手動突合表と
+//! `scripts/accept/openapi-accept.sh` が担う。
 //!
-//! # 呼び出し元・実行タイミング
-//! `cargo test -p fandhe-backend-plugin-openapi`（CI `test` ジョブ、`--all-features` 構成に含まれる）
-//! から実行する。`scripts/accept/openapi-accept.sh` が本テストの実行結果を受け入れ判定の
-//! 一部として参照する。
+//! # 呼び出し元
+//! `cargo test -p fandhe-backend-plugin-openapi`（CI `test` ジョブ、`--all-features`）。
+//! `scripts/accept/openapi-accept.sh` が結果を受け入れ判定の一部として参照する。
 //!
-//! # `OPENAPI_YAML`（#279）との関係
-//! `GET /openapi.yaml` 配信で埋め込まれる [`fandhe_backend_plugin_openapi::OPENAPI_YAML`] は
-//! `OPENAPI_JSON` と同一 [`ApiDoc`] を単一のスキーマ源として `gen-openapi` CLI が生成する
-//! ため、本ファイルが担う「path/method/パラメータ構造のピン留め」は JSON 側で検証すれば
-//! YAML 側にも及ぶ。YAML 固有の検証（埋め込み定数がスキーマ源から乖離していないこと）は
-//! `crates/plugin-openapi/src/embed.rs` の `embedded_yaml_matches_current_api_doc` が担う。
+//! # `OPENAPI_YAML` との関係
+//! YAML は同一 [`ApiDoc`] から生成されるため、構造のピン留めは JSON 側の検証が YAML にも及ぶ。
+//! YAML 固有の乖離検知は `embed.rs` の `embedded_yaml_matches_current_api_doc` が担う。
 
 use fandhe_backend_plugin_openapi::{ApiDoc, OPENAPI_JSON};
 use serde_json::Value;

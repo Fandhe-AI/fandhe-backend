@@ -1,39 +1,23 @@
-//! `gen-openapi` — [`fandhe_backend_plugin_openapi::ApiDoc`] を JSON/YAML にシリアライズし
-//! `crates/plugin-openapi/openapi.json` / `openapi.yaml`（`embed.rs` が `include_str!` で
-//! 埋め込む実体）を生成・検証する開発用 CLI（TASK-3.2、#31、REQ-3【Must】。YAML 対応は
-//! #279、仕様が明記する「GET /openapi.yaml も同等に提供」の解消）。
+//! `gen-openapi` — [`fandhe_backend_plugin_openapi::ApiDoc`] を JSON/YAML にシリアライズし `openapi.json` /
+//! `openapi.yaml`（`embed.rs` が `include_str!` で埋め込む実体）を生成・検証する開発用 CLI（REQ-3【Must】）。
 //!
-//! # 呼び出し元・実行タイミング
-//! - **開発者がローカルで再生成する場合**: 既定（引数なし）または `--update` で実行し
-//!   `openapi.json` / `openapi.yaml` を両方上書きする。
-//! - **CI（`scripts/openapi-two-stage.sh` stage 1）**: `--check` で実行し、コミット済み
-//!   `openapi.json` / `openapi.yaml` が [`ApiDoc`] の最新定義から生成した内容と一致するかを
-//!   両方検証する。乖離（`ApiDoc` を変更したが再生成を忘れた等）を非 0 終了で検知する
-//!   fail-closed ゲート（`.claude/rules/security.md` A08 対策）。JSON/YAML は同一
-//!   [`ApiDoc`] を単一のスキーマ源とするため、どちらか一方だけの再生成漏れも検知する。
+//! # 呼び出し元
+//! - ローカル再生成: 引数なしまたは `--update` で両ファイルを上書きする。
+//! - CI（`scripts/openapi-two-stage.sh` stage 1）: `--check` でコミット済みの両ファイルが
+//!   [`ApiDoc`] の最新定義と一致するかを検証する。乖離（再生成漏れ）は非 0 終了で検知する
+//!   fail-closed ゲート（`.claude/rules/security.md` A08）。
 //!
-//! # feature 前提（pay-for-what-you-use）
-//! 本バイナリは `gen-cli` feature（`required-features`）と `utoipa/yaml`
-//! （serde_norway 経由）を必要とする。`serde_json` はイシュー #320
-//! （`custom.rs::OpenApiDoc::from_json`）で通常依存へ変更済みのため
-//! `gen-cli` 無効時にも本クレートには残るが、`utoipa` が推移的に引き込む
-//! ため `cargo tree` 上の推移依存差はゼロ（`Cargo.toml` の doc comment を
-//! 参照）。`fandhe-backend-plugin-openapi` をサーバ側から lib として参照する
-//! 通常経路（`gen-cli` 無効時）には、本ファイル・serde_norway は一切ビルド
-//! 対象に含まれない（`.claude/rules/pay-for-what-you-use.md`）。
+//! # feature 前提
+//! `gen-cli` feature（`required-features`）と `utoipa/yaml`（serde_norway）を要する。
+//! `gen-cli` 無効の通常ビルドには本ファイルも serde_norway も含まれない
+//! （`.claude/rules/pay-for-what-you-use.md`）。
 //!
 //! # 引数
-//! - （引数なし）: `openapi.json` / `openapi.yaml` を生成し既定の出力先へ書き込む
-//! - `--update`: 既定と同じ（生成 + 書き込み）。CI ステップ名との対比で意図を明示する用途
-//! - `--check`: 書き込まず、生成結果と既存ファイル（json/yaml 両方）を比較する。
-//!   差分があれば非 0 終了
-//! - `--output <path>`: JSON の出力・比較対象のパスを既定
-//!   （`$CARGO_MANIFEST_DIR/openapi.json`）から変更する
-//! - `--output-yaml <path>`: YAML の出力・比較対象のパスを既定
-//!   （`$CARGO_MANIFEST_DIR/openapi.yaml`）から変更する
+//! - `--check`: 書き込まず、生成結果と既存ファイル（json/yaml 両方）を比較する
+//! - `--output <path>` / `--output-yaml <path>`: JSON / YAML の出力・比較先を既定
+//!   （`$CARGO_MANIFEST_DIR/openapi.json` / `openapi.yaml`）から変更する
 //!
-//! 未知の引数はフェイルクローズで usage を表示し非 0 終了する
-//! （OWASP A03 対策、固定引数のみ受け付け、`.claude/rules/security.md`）。
+//! 未知の引数は usage を表示して非 0 終了する（固定引数のみ受け付ける、OWASP A03）。
 
 use fandhe_backend_plugin_openapi::{ApiDoc, OpenApi};
 use std::fs;
