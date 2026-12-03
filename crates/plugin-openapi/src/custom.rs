@@ -1,41 +1,23 @@
-//! 利用者アプリ独自の OpenAPI スキーマ登録（イシュー #320）。
+//! 利用者アプリ独自の OpenAPI ドキュメントを実行時に登録する薄いコンテナ [`OpenApiDoc`]。
 //!
-//! # 役割・責務境界
+//! # 役割
+//! 他モジュール（[`crate::docs::ApiDoc`] / [`crate::embed`]）はフレームワーク自身の 5 エンドポイント
+//! 固定のコンパイル時埋め込みを扱う。本モジュールはそれと独立に、利用者アプリが自前で生成した
+//! OpenAPI ドキュメント（バイト列）を `GET /openapi.json` / `GET /openapi.yaml` として配信する
+//! ために登録する型を提供する（固定配信 [`crate::OPENAPI_JSON`] の代替）。
 //!
-//! `crates/plugin-openapi` の他モジュール（[`crate::docs::ApiDoc`] /
-//! [`crate::embed`]）はフレームワーク自身の 5 エンドポイントに固定された
-//! コンパイル時埋め込みを扱う。本モジュールはそれとは独立に、**利用者アプリ**
-//! が自前で生成した OpenAPI ドキュメント（バイト列）を実行時に登録するための
-//! 薄いコンテナ [`OpenApiDoc`] を提供する。`_/todo-backend` 等、
-//! `fandhe_backend_routes::Router` を独自ルーティングに使う利用者アプリが、
-//! `Server::openapi()`（[`crate::OPENAPI_JSON`] 固定配信）の代わりに自前の
-//! `utoipa::OpenApi` 実装や他ツールで生成した JSON を `GET /openapi.json` /
-//! `GET /openapi.yaml` として配信できるようにする（Issue #320 の受け入れ
-//! 基準）。
-//!
-//! # 接続契約（`crates/core` との関係）
-//!
-//! `crates/core::Server::openapi_with(doc)`（`openapi` feature 限定 API）が
-//! [`OpenApiDoc`] を受け取り、`crate::plugin::try_intercept` が
-//! `GET /openapi.json` / `GET /openapi.yaml` へ配信する。`Server::openapi()`
-//! （フレームワーク固定の [`crate::OPENAPI_JSON`]）と `Server::openapi_with`
-//! は排他ではなく後勝ち（`crates/core/src/server.rs` の `OpenApiRegistration`
-//! doc を参照）。
+//! # 接続契約
+//! `crates/core::Server::openapi_with(doc)`（`openapi` feature 限定）が [`OpenApiDoc`] を受け取り、
+//! `crate::plugin::try_intercept` が配信する。`Server::openapi()` とは排他ではなく後勝ち
+//! （`crates/core/src/server.rs` の `OpenApiRegistration` doc を参照）。
 //!
 //! # 検証タイミング（fail-closed）
-//!
-//! [`OpenApiDoc::from_json`] は構築時（= 利用者アプリの起動シーケンス内、
-//! `Server::openapi_with` 呼び出し時点）に JSON 妥当性を一度だけ検証する。
-//! 構築に成功した [`OpenApiDoc`] は「検証済み」であることが型で保証され、
-//! 以降のリクエスト処理経路（`try_intercept`）では再検証しない（実行時
-//! コストを増やさない、PoC-4 成功基準 3 と同じ設計判断）。不正な JSON は
-//! `Err` で伝播し、ライブラリ境界を越えて panic させない
-//! （`.claude/rules/coding-rust.md`）。
-//!
-//! YAML は意味的検証を行わない（非空・UTF-8 のみ）。サーバ経路へ YAML
-//! パーサ依存（`utoipa/yaml` の `serde_norway`）を持ち込まない #279 の設計
-//! 判断を維持するため、YAML 表現は利用者が事前生成したバイト列をそのまま
-//! 信頼する契約とする。
+//! - JSON: [`OpenApiDoc::from_json`] が構築時（`Server::openapi_with` 呼び出し時点）に一度だけ検証する。
+//!   構築済みの値は検証済みであることが型で保証され、`try_intercept` では再検証しない
+//!   （実行時コストを増やさない、PoC-4 成功基準 3）。不正な JSON は `Err` で伝播し panic しない
+//!   （`.claude/rules/coding-rust.md`）。
+//! - YAML: 意味的検証は非空・UTF-8 のみ。サーバ経路へ YAML パーサ依存（serde_norway）を
+//!   持ち込まないため、利用者が事前生成したバイト列をそのまま信頼する契約とする。
 
 use std::fmt;
 
