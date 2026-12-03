@@ -1507,7 +1507,7 @@ where
 ///
 /// 送出失敗・cancel の扱いは外側ループの `InboundEvent::Outbound` 分岐と同じ。`idle_deadline` は本関数の
 /// 実行中、更新も評価もされず、ハンドラが `idle_timeout` を超えて `await` し続けてもアイドルタイムアウトは
-/// 発火しない（ハンドラの実行時間は監視対象外というポリシー）。
+/// 発火しない（ハンドラの実行時間は監視対象外というポリシー。既知の限界で、イシュー #706 のスコープ外）。
 async fn run_handler_with_outbound_drain<S, C>(
     ws: &mut WebSocketStream<S>,
     mut cancel: Pin<&mut C>,
