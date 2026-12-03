@@ -147,7 +147,7 @@ assert_eq "1/0/1 の 3 試行は 2/3 一致（FAIL）で確定" "1" "${status}"
 assert_eq "3 回とも呼ばれる" "3" "${_call_count}"
 
 echo "===== nfr6_run_with_majority: FAIL 単発票（1/0/0）は多数決で PASS へ上書きされず INCONCLUSIVE（3）====="
-# PR #621 codex-review P0 対応の回帰テスト: 最初の試行が FAIL・後続 2 試行が PASS でも
+# 回帰テスト: 最初の試行が FAIL・後続 2 試行が PASS でも
 # 多数決で PASS 確定させない（docs/design/bench-p95-criteria.md 5.1 節参照）。
 _call_count=0
 mock_cmd() {

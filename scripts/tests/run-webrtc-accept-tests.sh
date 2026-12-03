@@ -130,8 +130,7 @@ evaluate_dep_exclusion() {
 }
 
 # cargo tree 自体が失敗（stdout 空・非 0 終了）した場合は、webrtc 系依存 0 件との
-# 区別がつかず誤って PASS してしまう旧実装のリグレッションを防ぐ（Bugbot review
-# id 4723597731 指摘 1: PR #146）。
+# 区別がつかず誤って PASS してしまうことを防ぐ。
 assert_eq "cargo tree 失敗時（stdout 空・非 0 終了）は FAIL" "FAIL" "$(evaluate_dep_exclusion "" 1)"
 # cargo tree が成功し webrtc 系依存が真に 0 件の場合は PASS。
 assert_eq "cargo tree 成功・webrtc 依存 0 件は PASS" "PASS" "$(evaluate_dep_exclusion "fandhe-backend-core v0.1.0
@@ -140,7 +139,7 @@ tokio v1.40.0" 0)"
 assert_eq "cargo tree 成功・webrtc 依存残留は FAIL" "FAIL" "$(evaluate_dep_exclusion "fandhe-backend-core v0.1.0
 webrtc v0.11.0" 0)"
 # webrtc 0.21 系は `webrtc` の下に `rtc` / `rtc-*` 群が並ぶ。`webrtc` を含まない名前の残留も
-# 検出できること（`grep -c webrtc` だけでは見逃す旧実装のリグレッション防止）。
+# 検出できること（`grep -c webrtc` だけでは見逃す退行の防止）。
 assert_eq "rtc-* のみ残留（webrtc 行なし）は FAIL" "FAIL" "$(evaluate_dep_exclusion "fandhe-backend-core v0.1.0
 rtc-ice v0.21.1" 0)"
 assert_eq "rtc 単独のみ残留は FAIL" "FAIL" "$(evaluate_dep_exclusion "fandhe-backend-core v0.1.0

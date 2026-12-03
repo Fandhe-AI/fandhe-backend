@@ -186,9 +186,8 @@ echo "===== [advisories] ignore 判定（節 1d）のロジック検証 ====="
 # dep-audit-accept.sh 節 1d の判定ロジック（角括弧の対応を追跡して ignore 配列の
 # 実際の中身を取り出し、空白・カンマを除いた残りが空かどうかで判定）を同一ロジックで
 # 再現する。3 状態（empty/nonempty/missing）を返し、dep-audit-accept.sh の
-# PASS/WARN/FAIL の 3 区分にそのまま対応させる（Cursor Bugbot 指摘: 旧実装の単一
-# boolean ヘルパーは missing（FAIL 相当）と nonempty（WARN 相当）を区別せず両方
-# "false" にまとめてしまい、self-test がその区別を検証できていなかった）。
+# PASS/WARN/FAIL の 3 区分にそのまま対応させる（missing は FAIL 相当・
+# nonempty は WARN 相当で、self-test がこの区別を検証できるようにする）。
 ignore_classify() {
     local file="$1"
     local advisories_section ignore_block ignore_inner ignore_inner_stripped
@@ -281,8 +280,7 @@ else
 fi
 
 # 複数行形式（`ignore = [` / `]` が別行）でも空判定できることを確認する
-# （Cursor Bugbot 指摘: 旧実装は単一行の '[]' 部分文字列一致のみで判定しており、
-# 複数行の空配列を誤って非空（WARN）と判定していた）。
+# （単一行の '[]' 部分文字列一致だけでは複数行の空配列を非空（WARN）と誤判定する）。
 if [ "$(ignore_classify "${FIXTURES_DIR}/deny-multiline-empty-ignore.toml")" = "empty" ]; then
     pass "複数行形式の空 ignore（\`ignore = [\` / \`]\`）は空維持（PASS 相当）と判定される（複数行見逃し回帰検知）"
 else
@@ -297,8 +295,7 @@ fi
 
 # オブジェクト形式（`{ id = "...", reason = "..." }`）の非空エントリで reason
 # フィールドに部分文字列 '[]' を含む場合でも非空と判定できることを確認する
-# （Cursor Bugbot 指摘: 旧実装は行に '[]' が含まれるかだけで判定しており、
-# reason 文字列中の '[]' に釣られて誤って PASS 判定していた）。
+# （行に '[]' が含まれるかだけの判定では、reason 文字列中の '[]' に釣られて誤って PASS になる）。
 if [ "$(ignore_classify "${FIXTURES_DIR}/deny-ignore-object-reason-brackets.toml")" = "nonempty" ]; then
     pass "reason フィールドに '[]' を含むオブジェクト形式の非空 ignore は非空（WARN 相当）と判定される（'[]' 部分文字列誤 PASS 回帰検知）"
 else

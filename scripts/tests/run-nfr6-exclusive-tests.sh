@@ -306,8 +306,7 @@ assert_eq "再試行回数 0 指定時は初回 FAIL がそのまま終了コー
 assert_eq "再試行回数 0 指定時は呼び出し回数 1 回のみ（従来挙動と同一）" "1" "${CALL_COUNT}"
 
 # ケース 6: FAIL_RETRIES=2（残り再試行回数 2 以上）を指定した場合、FAIL が続く限り
-# 指定回数まで再試行を繰り返す（PR #291 Bugbot 指摘対応。旧実装は残り再試行回数の
-# 値によらず常に 1 回しか再試行しなかった）。
+# 指定回数まで再試行を繰り返す（残り再試行回数によらず 1 回だけで打ち切らない）。
 CALL_COUNT=0
 fail_twice_then_pass() {
     CALL_COUNT=$((CALL_COUNT + 1))
@@ -330,7 +329,7 @@ assert_eq "FAIL_RETRIES=2 で FAIL が続く場合も最終的に終了コード
 assert_eq "FAIL_RETRIES=2 で FAIL が続く場合の呼び出し回数は 3 回（初回 + 再試行 2 回）" "3" "${CALL_COUNT}"
 
 # ケース 8: 再試行前の静穏確認（wait_for_quiescence）が失敗した場合、直前の FAIL
-# 結果をそのまま返さず BLOCKED（終了コード 2）を返す（PR #291 Bugbot 指摘対応）。
+# 結果をそのまま返さず BLOCKED（終了コード 2）を返す。
 wait_for_quiescence() { return 1; }
 CALL_COUNT=0
 nfr6_run_with_fail_retry 1 always_fail

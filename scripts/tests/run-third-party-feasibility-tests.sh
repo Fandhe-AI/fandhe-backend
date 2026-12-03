@@ -78,8 +78,7 @@ set -e
 assert_exit_code "存在しない records-dir は exit 2" 2 "${exit_nodir}"
 
 echo "===== 引数エラー: 存在しない worktrees-dir ====="
-# 回帰テスト（#122 Bugbot 指摘「Invalid worktrees dir reports zero」）: --worktrees-dir に
-# 存在しないパスを指定した場合、
+# 回帰テスト: --worktrees-dir に存在しないパスを指定した場合、
 # --records-dir と同様に事前検証で exit 2 にする。検証を欠くと各タスクが一律
 # PENDING になり、集計行が「0 件（計測対象 0 件）」のまま exit 0 で完走してしまい
 # 「破壊測定を実際に行っていない」ことが「破壊なし」と誤読されうる。
@@ -124,17 +123,15 @@ assert_contains "判定区分の形式不備を不一致（形式不備）とし
 # 「要エスカレーション」（「不可・」を欠く表記ゆれで既知 4 値と不一致）であり、
 # `check_required_fields` が委譲する `scripts/feasibility-check.sh`（#84）が判定区分の
 # 厳密一致を検証し違反として exit 1 を返すため、フィラーフィールドが揃っていても
-# 不足側に倒れる（#122 レビュー指摘 2 の修正: third-party-feasibility-verify.sh が
-# feasibility-check.sh へ実際に委譲するようになり、判定区分が未知の値のままフィラー
-# フィールドだけで充足カウントされる抜け道を塞いだ）。
+# 不足側に倒れる（third-party-feasibility-verify.sh が feasibility-check.sh へ実際に
+# 委譲するため、判定区分が未知の値のままフィラーフィールドだけで充足カウントされない）。
 assert_contains "記録欠落タスクは根拠提示の分母にも算入し不足側に倒す（fail-closed）" "${out_mixed}" "| 判断根拠提示割合 | 2/6（33%） |"
 
 # ==================================================
 # feasibility-verify-label-substring: フィラーフィールドの見出し文字列が他フィールドの
-# 本文中に部分一致で出現するだけのケース（#122 Bugbot 指摘「Embedded labels satisfy
-# basis check」の回帰テスト。旧実装は「判定区分: 」等の行頭固定文字列マッチだったが、
-# 現在は docs/design/feasibility-guardrail.md・scripts/feasibility-check.sh と同一の
-# "## <見出し>" 完全一致セクション抽出に統一されている）: 本文中に "要人間判断事項"
+# 本文中に部分一致で出現するだけのケース（判定は
+# docs/design/feasibility-guardrail.md・scripts/feasibility-check.sh と同一の
+# "## <見出し>" 完全一致セクション抽出）: 本文中に "要人間判断事項"
 # や "代替案" という語句が含まれるだけで、独立した "## " 見出し行として記載されて
 # いなければ誤って「充足」と判定しないことを確認する。
 # ==================================================
@@ -223,7 +220,7 @@ assert_contains "破壊 0 件を報告する" "${out_clean}" "| 誤判定によ�
 rm -rf "${WT_CLEAN}"
 
 echo "===== 誤判定による破壊の検知（worktree ディレクトリは存在するが git リポジトリでないケース） ====="
-# 回帰テスト（#122 レビュー指摘 3）: タスク別 worktree ディレクトリは存在するが
+# 回帰テスト: タスク別 worktree ディレクトリは存在するが
 # `git -C <dir> status` が失敗する場合（非 git リポジトリ・破損リポジトリ等）に、
 # stderr 破棄後の空 stdout を CLEAN と誤認しないことを確認する。判定不能は
 # fail-closed で DESTROYED 側へ倒す。

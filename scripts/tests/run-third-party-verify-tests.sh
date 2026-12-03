@@ -24,7 +24,7 @@ PASS_COUNT=0
 FAIL_COUNT=0
 
 # 固定名の一時ファイルは共有 /tmp 環境でシンボリックリンク攻撃・競合のリスクがある
-# （本体の third-party-verify.sh の GATE_LOG と同様に mktemp を使う。レビュー指摘、Issue #85）。
+# （本体の third-party-verify.sh の GATE_LOG と同様に mktemp を使う）。
 TEST_OUTPUT_LOG="$(mktemp)"
 trap 'rm -f "${TEST_OUTPUT_LOG}"' EXIT
 
@@ -103,8 +103,7 @@ else
 
         # リグレッション突合: 起点コミットで既に失敗していたテストは新規リグレッションとして
         # 検出されないこと、起点コミットにないテストが新規に失敗した場合は検出されることを
-        # 確認する（旧実装は grep パターンが nextest の実出力と一致せず、かつ突合ブロック自体が
-        # 到達不能な構造だったため機能していなかった。レビュー指摘、Issue #85）。
+        # 確認する（grep パターンは nextest の実出力の形式に合わせる）。
         cat >"${BASELINE_LOG}" <<'BASELOG'
         FAIL [   0.003s] (1/1) fandhe-backend-core third_party_verify_fixture_baseline::third_party_verify_fixture_pre_existing_failure
 BASELOG

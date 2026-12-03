@@ -165,8 +165,8 @@ assert_exit_code "シンボル混入は exit 1" 1 "${status}"
 assert_contains "シンボル混入は混入クレートを報告する" "${output}" "プラグイン由来シンボルが検出されました: fandhe-backend-plugin-webrtc-proxy"
 
 # --- ケース 11: cargo geiger のパッケージリストが空（fail-closed。PASS/SKIP にしない） ---
-# Bugbot 指摘（PR #134/#19）: geiger_packages が空のまま (c) をフォールスルーさせると
-# leaked=0 件の判定に落ちて黙って未検証のまま終了してしまう。空リストは明示的に FAIL
+# geiger_packages が空のまま (c) をフォールスルーさせると leaked=0 件の判定に
+# 落ちて黙って未検証のまま終了してしまう。空リストは明示的に FAIL
 # として扱われることを検証する。
 run_check --skip-build-steps \
     --metadata-file "${FIXTURES_DIR}/metadata-valid.json" \

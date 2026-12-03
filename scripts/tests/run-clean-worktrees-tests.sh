@@ -76,8 +76,7 @@ setup_repo() {
         mkdir -p .claude/worktrees/wt-orphan/target
         echo "build artifact" > .claude/worktrees/wt-orphan/target/dummy.bin
         # cargo workspace のネストしたビルド成果物（例: crates/*/fuzz/target）が
-        # 退避 tar の --exclude で除外されることを検証するための再現
-        # （イシュー #221 レビュー指摘）。
+        # 退避 tar の --exclude で除外されることを検証するための再現。
         mkdir -p .claude/worktrees/wt-orphan/crates/foo/fuzz/target
         echo "nested build artifact" > .claude/worktrees/wt-orphan/crates/foo/fuzz/target/deep.bin
         echo "keep this source" > .claude/worktrees/wt-orphan/crates/foo/src.rs
