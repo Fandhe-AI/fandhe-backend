@@ -1,41 +1,22 @@
-//! 越境アクセス監査ログ標準整合（TASK-9.6 / #89）。
+//! 越境アクセス監査ログ標準整合。
 //!
-//! # 背景
-//!
-//! `docs/design/outbox-consent-integration.md` 6 節の 2 層設計では、データ層
-//! （RLS 相当）の越境アクセスは「0 行 → 404 相当」としてフェイルクローズ遮断
-//! される。存在秘匿（対象レコードの存在を漏らさない）としては正しいが、
-//! 「正当な 404（リソース不存在）」と「越境 404（存在するが他テナント）」を
-//! 監査ログ上で区別できない（同ドキュメント 9 節が本タスクの担当と明記）。
-//! 本モジュールは micro-service-hub PoC-13 の監査ログ標準に整合し、越境試行を
-//! `cross_tenant_attempt` カテゴリとして明示的に記録する仕組みを提供する。
-//! **外部応答は従来どおり 404 のまま**（存在秘匿を維持）とし、内部の監査ログ
-//! のみで区別可能にする（[`TenantLookupOutcome::resolve`] が挙動同一性を保証）。
-//!
-//! フィールド詳細は本タスク時点で確認可能な標準要素（`cross_tenant_attempt`
-//! カテゴリでの明示的記録）を満たす最小スキーマとして定義する。実
-//! micro-service-hub PoC-13 標準とのフィールド厳密整合の最終確認は実 hub との
-//! E2E 統合検証（[#97]）で行う。
-//!
-//! [#97]: https://github.com/Fandhe-AI/fandhe-backend/issues/97
+//! データ層（RLS 相当）の越境アクセスは「0 行 → 404 相当」でフェイルクローズ遮断される
+//! （`docs/design/outbox-consent-integration.md` 6 節）。存在秘匿としては正しいが、「正当な 404」と
+//! 「越境 404（他テナント所有）」を監査ログ上で区別できない。本モジュールは越境試行を
+//! `cross_tenant_attempt` カテゴリとして記録する。**外部応答は 404 のまま**（存在秘匿を維持）で、
+//! 内部の監査ログだけで区別する（[`TenantLookupOutcome::resolve`] が挙動同一性を保証）。
 //!
 //! # `TenantGate`（401/403）との境界
 //!
-//! [`crate::gate::TenantGate`]（`RequestGate` 拡張点）は認証失敗（トークン
-//! 欠落・署名不一致・`org_id` 欠落等）を 401/403 として遮断する。越境
-//! （valid JWT での他テナント資源アクセス試行）は authentication ではなく
-//! authorization（データ層の所有権判定）でのみ検出できるため、`TenantGate`
-//! 本体は変更しない。ゲート拒否（401/403）自体の監査カテゴリ追加は本タスクの
-//! スコープ外（越境試行ではないため）。
+//! [`crate::gate::TenantGate`] は認証失敗（トークン欠落・署名不一致・`org_id` 欠落等）を 401/403 として
+//! 遮断する。越境（valid JWT での他テナント資源アクセス）はデータ層の所有権判定でしか検出できない。
 //!
 //! # lossy 経路の使用禁止
 //!
-//! `docs/design/tracing-integration.md`「non_blocking writer の lossy 特性」
-//! 節が明記するとおり、`plugin-tracing` の non-blocking writer は有界チャネル
-//! 満杯時にイベントを黙って失う（lossy）。セキュリティ監査イベント
-//! （`cross_tenant_attempt` を含む）は欠落を許容できないため、[`AuditSink`]
-//! 実装は `plugin-tracing` 経由の記録経路を使ってはならない
-//! （利用側サービスが非 lossy な記録先を実装する）。
+//! `plugin-tracing` の non-blocking writer は有界チャネル満杯時にイベントを黙って失う
+//! （`docs/design/tracing-integration.md`「non_blocking writer の lossy 特性」節）。
+//! 監査イベントは欠落を許容できないため、[`AuditSink`] 実装は `plugin-tracing` 経由の
+//! 記録経路を使ってはならない（利用側が非 lossy な記録先を実装する）。
 
 use serde::Serialize;
 use std::sync::Mutex;

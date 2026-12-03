@@ -1,43 +1,25 @@
-//! 同意ゲート（`(org_id, service, info_type)` 単位のオプトイン状態）
-//! ストレージ抽象（TASK-9.4 / #64 §4.1、実装は #243）。
+//! 同意ゲート（`(org_id, service, info_type)` 単位のオプトイン状態）のストレージ抽象。
 //!
-//! `docs/design/outbox-consent-integration.md` §4.1 が確定した trait 境界を
-//! そのまま実装する。コアは本 trait を一切知らない。
-//! `fandhe-backend-plugin-hub-wiring` を依存に加えた利用側サービスが、この
-//! trait の実装（インメモリ or PostgreSQL）を選択して注入する。
+//! `docs/design/outbox-consent-integration.md` §4.1 の trait 境界をそのまま実装する。コアは本 trait を
+//! 知らず、利用側サービスがインメモリ or PostgreSQL 実装を選んで注入する。
 //!
 //! # オプトイン原則（デフォルト非共有、フェイルクローズ）
 //!
-//! [`ConsentStore::is_granted`] は判定不能（未登録テナント・未登録
-//! `(service, info_type)` の組）の場合もオプトイン原則により拒否側
-//! （`false`）に倒す（§8「オプトイン原則の維持」）。同意管理サービスへの
-//! 参照が失敗する PostgreSQL 実装であっても、フェイルオープン（誤って
-//! 共有）ではなくフェイルクローズ（同意なしとして扱う）を既定とすること
-//! （§8）。
+//! [`ConsentStore::is_granted`] は判定不能（未登録テナント・未登録 `(service, info_type)`）の
+//! 場合も拒否側（`false`）に倒す（§8）。参照が失敗する PostgreSQL 実装でもフェイルオープン（誤って共有）
+//! ではなく「同意なし」として扱うこと。
 //!
-//! # `RequestGate::check` との関係
+//! # 呼び出し位置
 //!
-//! [`crate::gate::TenantGate`]（`RequestGate` 拡張点）の判定通過**後**に、
-//! ハンドラ層から呼ばれる想定であり、`RequestGate::check` の同期 API 制約
-//! （`crates/core/src/extension.rs` doc）の対象外（§4.2）。本トレイトは
-//! §4.1 のシグネチャに合わせ同期 `fn` として設計する（インメモリ実装は
-//! I/O を伴わないため。PostgreSQL 実装で非同期 DB クライアントを用いる
-//! 場合はシグネチャ変更が必要になる旨は §4.2 参照）。
+//! [`crate::gate::TenantGate`] の判定通過**後**にハンドラ層から呼ばれ、`RequestGate::check` の同期 API
+//! 制約の対象外（§4.2）。インメモリ実装は I/O を伴わないため §4.1 どおり同期 `fn`（非同期 DB クライアント
+//! では変更が必要、§4.2）。
 //!
-//! # `OutboxStore` との関係（同意取り消しの伝播）
+//! # `OutboxStore` との関係
 //!
-//! `ConsentStore::revoke` 呼び出し時、同意取り消しを他サービスへ伝播する
-//! 必要がある場合は [`crate::outbox::OutboxStore::enqueue`] で
-//! `consent_revoked` イベントを発火する運用とする（§8「同意取り消し時の
-//! Outbox イベント発火」）。この連携は実装（呼び出し元）の責務であり、
-//! [`ConsentStore`] trait 自体は [`crate::outbox::OutboxStore`] に依存しない
-//! （trait 境界の独立性を保つ）。
-//!
-//! # pay-for-what-you-use
-//!
-//! 本モジュールは同意管理サービスの実 API/スキーマ（`micro-service-hub`
-//! 側）に一切依存しない。インメモリ実装（[`InMemoryConsentStore`]）は
-//! 既存依存（`std` のみ）で完結し、新規依存を追加しない。
+//! `ConsentStore::revoke` の取り消しを他サービスへ伝播する場合は、呼び出し元が
+//! [`crate::outbox::OutboxStore::enqueue`] で `consent_revoked` を発火する（§8）。[`ConsentStore`] 自体は
+//! `OutboxStore` に依存せず、同意管理サービスの実 API にも依存しない（[`InMemoryConsentStore`] は `std` のみ）。
 
 use std::collections::HashMap;
 use std::sync::Mutex;

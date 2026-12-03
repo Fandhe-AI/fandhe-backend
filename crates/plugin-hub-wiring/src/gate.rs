@@ -247,31 +247,23 @@ impl std::error::Error for NotAdmitted {}
 /// `Authorization: Bearer <JWT>` を検証し、テナントスコープをフェイルクローズで
 /// 強制する [`RequestGate`] 実装。
 ///
-/// 判定ポリシー（PoC-6 踏襲、TASK-9.2 で RS256 + JWKS 前提へ更新）:
+/// 判定ポリシー:
 /// - トークン欠落・形式不正・アルゴリズム不正・`kid` 欠落・未知 `kid`・
 ///   署名不一致・期限切れ・`iss`/`aud`/`typ` 不一致 → `401`（認証失敗）
 /// - 署名は妥当だが `org_id` クレームが欠落・空 → `403`
 ///   （クライアント入力誤りとしてアプリ層の明示的拒否）
 /// - 上記いずれにも該当しない検証成功時のみ `Allow`
 ///
-/// 拒否応答（401/403）は `Content-Type: application/json` を付与した
-/// `Response` を運ぶ（イシュー #439。従来はワイヤ互換のため意図的に
-/// ヘッダなしで据え置いていたが、JSON ボディに対する MIME 誤解釈の余地を
-/// 狭めるため本イシューで付与へ変更した。401/403 の判定ロジック・body は
-/// 無変更）。
+/// 拒否応答（401/403）は JSON ボディへの MIME 誤解釈を避けるため
+/// `Content-Type: application/json` 付きの `Response` を運ぶ。
 ///
-/// JWKS 鍵セットが空（利用側サービスが未注入、またはローテーション中に
-/// 一時的に空へ差し替えた）場合は全リクエストが `UnknownKeyId` により
-/// `401` になる（フェイルオープンにしない、.claude/rules/security.md A01）。
+/// JWKS 鍵集合が空（未注入、またはローテーション中の一時的な空）の場合は全リクエストが
+/// `UnknownKeyId` により `401` になる（フェイルオープンにしない、.claude/rules/security.md A01）。
 ///
-/// `GateOutcome` は許可/拒否の判定結果のみを運ぶ契約
-/// （`crates/core/src/extension.rs` doc）のため、検証で得た `org_id` 等の
-/// クレームはこの構造体・呼び出しの外へ一切持ち出さない（コアは hub 固有の
-/// シンボルへ依存しない）。ハンドラ側で認証済み情報を再利用したい場合は
-/// [`TenantGateConfig::authenticator`] で取得した [`crate::auth::Authenticator`]
-/// を呼ぶ。ゲート（本 `check`）とハンドラが同一 `Authenticator` を共有していれば、
-/// ゲート通過時点でキャッシュが温まりハンドラ側の呼び出しは署名検証を
-/// 再実行しない（TASK-9.3 / #63 のキャッシュ最適化）。
+/// `GateOutcome` は許可/拒否のみを運ぶ契約（`crates/core/src/extension.rs` doc）のため、
+/// 検証で得た `org_id` 等はこの構造体・呼び出しの外へ持ち出さない。ハンドラが認証済み情報を
+/// 再利用するときは [`TenantGateConfig::authenticator`] で得た [`crate::auth::Authenticator`] を
+/// ゲートと共有する（ゲート通過時点でキャッシュが温まり署名検証は再実行されない）。
 pub struct TenantGate {
     config: TenantGateConfig,
 }

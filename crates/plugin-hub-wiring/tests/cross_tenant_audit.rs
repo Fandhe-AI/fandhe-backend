@@ -118,7 +118,7 @@ impl Handler for TenantAwareHandler {
         // 署名検証は再実行されない。トークン抽出（RFC 6750 準拠、スキーム名の
         // 大文字小文字非区別・トークン前の複数 SP 許容）も `Authenticator` が
         // `TenantGate` と同一の実装で行うため、ゲートが許可した非正規ヘッダで
-        // パース不一致になり panic することはない（PR #162 Bugbot 指摘の維持）。
+        // パース不一致になり panic することはない。
         let claims = self
             .authenticator
             .authenticate(head)
@@ -265,8 +265,7 @@ async fn non_canonical_bearer_scheme_still_reaches_handler_and_is_audited() {
     // `TenantGate` は RFC 6750 準拠（スキーム名の大文字小文字を区別せず、
     // トークン前に複数 SP を許容）でゲートを通過させる。ハンドラ側の抽出が
     // これと不整合（固定長プレフィックス限定）だと、ゲートを通過した本ケースで
-    // ハンドラが panic し 404/監査ログ挙動を検証できなくなる
-    // （Cursor Bugbot 指摘、PR #162）。ここではゲート通過後もハンドラが
+    // ハンドラが panic し 404/監査ログ挙動を検証できなくなる。ここではゲート通過後もハンドラが
     // 同一 RFC 6750 準拠パーサでトークンを抽出し、越境試行が正しく監査記録
     // されることを固定する。
     let keypair = test_keypair();

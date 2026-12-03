@@ -1,25 +1,18 @@
-//! hub 向け認証器 [`Authenticator`]（検証は `fandhe-backend-plugin-jwt` へ委譲、イシュー #820）。
+//! hub 向け認証器 [`Authenticator`]（検証は `fandhe-backend-plugin-jwt` へ委譲）。
 //!
-//! [`crate::gate::TenantGate`]（`RequestGate` 拡張点）は判定結果のみを `GateOutcome` として
-//! コアへ返す契約のため、ゲート通過後にハンドラが `org_id` を必要とするときは本型を
-//! 呼ぶ。署名・`iss`・`aud`・`typ`・`exp`・`nbf` の検証と、検証成功済みトークンの
-//! キャッシュ（鍵ローテーションで自動無効化）は汎用 JWT 検証クレートの
-//! [`JwtAuthenticator`] が担う。本モジュールが足すのは hub 固有の判定だけである。
+//! [`crate::gate::TenantGate`] は判定結果のみを `GateOutcome` としてコアへ返す契約のため、
+//! ゲート通過後にハンドラが `org_id` を必要とするときは本型を呼ぶ。署名・`iss`・`aud`・`typ`・
+//! `exp`・`nbf` の検証と検証結果のキャッシュは [`JwtAuthenticator`] が担い、本モジュールは
+//! 追加クレーム `org_id` の取り出し（[`HubClaims`]）と、欠落・空・空白のみを
+//! [`AuthError::MissingOrgId`]（ゲートでは 403）にする判定だけを足す。
 //!
-//! - 追加クレーム `org_id` の取り出し（[`HubClaims`]）
-//! - `org_id` の欠落・空・空白のみを [`AuthError::MissingOrgId`]（ゲートでは 403）にする
+//! 推奨は、ゲートが検証結果を要求に載せ、ハンドラが [`TenantGate::verified`](crate::gate::TenantGate::verified)
+//! で読む方法（Bearer だけの構成なら [`Authenticator`] の共有でも署名検証は再実行されない）。
 //!
-//! Bearer だけの構成では、[`Authenticator`] を [`TenantGate`](crate::gate::TenantGate) と
-//! ハンドラで共有すると、ゲート通過時点でキャッシュが温まり、ハンドラ側の呼び出しは
-//! 署名検証を再実行しない。ただし推奨の経路は、ゲートが検証結果を要求に載せ、ハンドラが
-//! [`TenantGate::verified`](crate::gate::TenantGate::verified) で読む方法である。
+//! # DPoP を設定した認証器（`dpop` feature）
 //!
-//! # DPoP を設定した認証器（`dpop` feature、イシュー #905）
-//!
-//! `JwtAuthenticator` に DPoP を設定して [`Authenticator::from_jwt`] で渡すと、
-//! [`Authenticator::authenticate`] は proof の `jti` を登録する。このため**1 要求につき 1 回、
-//! ゲートでだけ**呼ぶこと。同じ要求でハンドラが再度呼ぶと `Replayed` で失敗する。ハンドラは
-//! `TenantGate::verified` を使う。
+//! DPoP を設定した `JwtAuthenticator` を [`Authenticator::from_jwt`] で渡すと、[`Authenticator::authenticate`] は
+//! proof の `jti` を登録する。**1 要求につき 1 回、ゲートでだけ**呼ぶこと（ハンドラが再度呼ぶと `Replayed`）。
 //!
 //! # フェイルクローズ（.claude/rules/security.md A01）
 //!
