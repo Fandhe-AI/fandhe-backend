@@ -1,49 +1,27 @@
 #!/usr/bin/env bash
-# REQ-2（プラグイン機構）の受け入れ検証オーケストレータ（TASK-2.4、#21。
-# 実プラグインペア再検証、イシュー #261）。
-#
-# `docs/spec/04-requirements.md` REQ-2 の受け入れ基準は「少なくとも 2 種のプラグイン
-# （**WebSocket・GraphQL**）を feature flag で着脱できる」ことを名指ししている。
-# TASK-2.4（#21）実施当時は実 WebSocket プラグイン（TASK-4.1、#22）が並行実装中だった
-# ため、代替ペア（webrtc-proxy + graphql）で暫定実証していたが、両方が実装済みと
-# なった現在は仕様名指しのペアで再検証する（#261）。
-#
-# 対象 feature ペアは環境変数 REQ2_FEATURES（空白区切り、既定 "websocket graphql"）で
-# パラメータ化する。旧代替ペアは REQ2_FEATURES="webrtc-proxy graphql" で再現できる
-# （後方互換）。入力は許可リスト正規表現 + cargo metadata 実在確認で検証し、
-# 未知の文字列・存在しない feature 名は即 FAIL とする（コマンドインジェクション
-# 防止・判定不能を PASS と偽らないフェイルクローズ、.claude/rules/security.md）。
+# REQ-2（プラグイン機構）の受け入れ検証オーケストレータ。
+# `docs/spec/04-requirements.md` REQ-2 は「少なくとも 2 種のプラグイン（WebSocket・GraphQL）を
+# feature flag で着脱できる」ことを求める。対象 feature ペアは REQ2_FEATURES（空白区切り、
+# 既定 "websocket graphql"）で指定する。入力は許可リスト正規表現 + cargo metadata 実在確認で
+# 検証し、未知の文字列・存在しない feature 名は即 FAIL とする（コマンドインジェクション防止・
+# 判定不能を PASS と偽らないフェイルクローズ、.claude/rules/security.md）。
 #
 # 検証する基準:
-#   1. 対象 feature（既定: websocket・graphql）が `cargo metadata` に存在する
-#      （少なくとも 2 種のプラグインを feature flag で着脱できることの前提）
-#   2. `scripts/pay-for-what-you-use-check.sh` を呼び出し、feature 無効時の依存・
-#      unsafe・バイナリサイズ完全除外を検証する（動的列挙のため対象追加時も
-#      本スクリプトの変更は不要）。加えて対象 feature ペア限定の直接証跡として
-#      `cargo tree` で当該プラグインクレートの出現/不出現を確認する
-#   3. 各 feature 構成（無効・各 feature 単独・ペア同時有効・全 feature）で
-#      `cargo build` / `cargo test` が成功する（動作確認は既存の実プラグイン
-#      統合テスト、例: websocket_upgrade.rs・plugin_graphql_boundary.rs に委ねる）。
-#      加えて対象プラグインクレート単体の契約テストも実行する
+#   1. 対象 feature が `cargo metadata` に存在する
+#   2. `scripts/pay-for-what-you-use-check.sh`（feature を動的列挙する）で feature 無効時の
+#      依存・unsafe・バイナリサイズ完全除外を検証し、`cargo tree` で対象プラグインクレートの
+#      出現/不出現も直接確認する
+#   3. 各 feature 構成（無効・各単独・ペア同時有効・全 feature）で `cargo build` / `cargo test`
+#      が成功する（動作確認は実プラグインの統合テストに委ね、プラグイン単体の契約テストも実行）
 #   4. コンパイル時 vs 実行時動的ロードのトレードオフ設計文書
 #      （`docs/design/plugin-loading-tradeoffs.md`）が存在する
+#   5. 両 feature 無効時のコア性能（REQ-1 基準維持）。専有計測 wrapper
+#      `benches/bench-accept-exclusive.sh` の実測レポート `benches/reports/task-2.4-plugin-accept.md`
+#      の「## 結論」内「総合判定」行を参照する（`lib/plugin-mechanism-conclusion-verdict.awk`）。
+#      BLOCKED のまま・未生成なら SKIP とし、判定不能を PASS と偽らない
 #
-# 両 feature 無効時のコア性能（REQ-1 基準維持、基準 5）は、計測用バイナリ
-# （axum-ref 等価 4 エンドポイント、TASK-1.6-3 / #168 で整備済み）を使った専有計測
-# wrapper（`benches/bench-accept-exclusive.sh`、TASK-260 / #260）の実測レポート
-# `benches/reports/task-2.4-plugin-accept.md` の「## 結論」セクション内の「総合判定」
-# 行（他セクションへの引用は無視し、複数存在時はレポート末尾に近い方＝最新の
-# 再計測結果を採用する。基準 5 の実処理・判定ロジックは
-# `lib/plugin-mechanism-conclusion-verdict.awk` 参照）を参照して判定する。
-# host contention でレポートが BLOCKED のまま・未生成の場合は SKIP とし、
-# 判定不能を PASS と偽らない（.claude/rules/security.md のフェイルクローズ原則）。
-#
-# 判定不能（cargo metadata 失敗・jq 未導入・前提スクリプト不在・未知の
-# feature 名等）はフェイルクローズで FAIL とする。
-#
-# 呼び出し元: 人間が `bash scripts/accept/plugin-mechanism-accept.sh` として直接実行する。
-# CI 常設ジョブへの組み込みは既存の `pay-for-what-you-use` ジョブ（TASK-2.2）が
-# 本質的に同じ検証を担うため、本スクリプトは受け入れ記録用の手動実行を主目的とする。
+# 判定不能（cargo metadata 失敗・jq 未導入・前提スクリプト不在等）は FAIL とする。実行:
+# `bash scripts/accept/plugin-mechanism-accept.sh`（CI の `pay-for-what-you-use` ジョブが基準 2 を担う）。
 
 set -euo pipefail
 
@@ -208,24 +186,19 @@ fi
 
 # ---------------------------------------------------------------------------
 # 5: 性能維持（benches/reports/task-2.4-plugin-accept.md の「## 結論」セクション内の
-#    「総合判定」行を参照。TASK-260 / #260。
+#    「総合判定」行を参照）。
 #
-#    単純な `grep -q '総合判定: PASS'` はレポート中に埋め込まれた過去実測の引用
-#    （例:「## 判定根拠 1」節に転記された #168 レポートの「総合判定: PASS」）にも
-#    ヒットしてしまい、トップレベルの結論を FAIL に変更しても引用側の PASS が先に
-#    マッチして誤って PASS 判定になりうる（イシュー #260 Bugbot 指摘）。そのため
-#    判定対象を「## 結論」見出し配下の行に限定し、他セクションへの引用は無視する。
-#    「## 結論」セクションが複数存在する場合（`benches/bench-accept.sh` が
-#    REPORT_MD 指定時に再計測のたびに新しい「## 結論（自動記録: ...）」セクションを
-#    追記する設計）は、レポート末尾に最も近いセクションを最新の判定として採用し、
-#    レポートを手編集しなくても再計測結果を機械的にゲートへ反映できるようにする
-#    （同一セクション内で PASS・FAIL が両方現れる異常系は FAIL を優先し丸め込まない）。
+#    単純な `grep -q '総合判定: PASS'` はレポート中に引用された過去実測の「総合判定: PASS」
+#    にもヒットし、結論を FAIL に変えても引用側の PASS で誤判定しうる。そのため判定対象を
+#    「## 結論」見出し配下の行に限定し、他セクションへの引用は無視する。
+#    「## 結論」が複数ある場合（`benches/bench-accept.sh` は REPORT_MD 指定時に再計測の
+#    たびに新しい「## 結論（自動記録: ...）」を追記する）は、末尾に最も近いものを最新の
+#    判定として採用する。同一セクション内で PASS・FAIL が両方現れる異常系は FAIL を優先する。
 #
-#    「## 結論」セクション自体が存在しない・総合判定行が 1 件もない場合や、レポート
-#    不在・BLOCKED 記録のみの場合は SKIP とする。PASS への丸め込みは行わない
-#    （フェイルクローズ）。判定ロジック本体は `lib/plugin-mechanism-conclusion-verdict.awk`
-#    に切り出し、`scripts/tests/run-plugin-mechanism-accept-tests.sh` で
-#    cargo・ネットワーク非依存のフィクスチャによる回帰検証を行う。
+#    「## 結論」セクションや総合判定行が無い場合、レポート不在・BLOCKED 記録のみの場合は
+#    SKIP とし、PASS へ丸め込まない（フェイルクローズ）。判定ロジックは
+#    `lib/plugin-mechanism-conclusion-verdict.awk` に切り出し、
+#    `scripts/tests/run-plugin-mechanism-accept-tests.sh` がフィクスチャで回帰検証する。
 # ---------------------------------------------------------------------------
 plugin_accept_report="${WORKSPACE_ROOT}/benches/reports/task-2.4-plugin-accept.md"
 if [ ! -f "${plugin_accept_report}" ]; then

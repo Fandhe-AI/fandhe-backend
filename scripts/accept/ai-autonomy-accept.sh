@@ -1,39 +1,24 @@
 #!/usr/bin/env bash
-# REQ-12（AI 自律改修支援機構）・NFR-8 の受け入れ検証オーケストレータ
-# （TASK-12.7、#48、docs/spec/05-tasks.md 380〜385 行目）。
-#
-# TASK-12.4〜12.6 の第三者再検証結果に基づき、REQ-12・NFR-8 の受け入れ基準値を確定し、
-# 機械検証可能な受け入れテストとして次の基準 A〜F を判定する:
+# REQ-12（AI 自律改修支援機構）・NFR-8 の受け入れ検証オーケストレータ。
+# 次の基準 A〜F を機械判定する:
 #   A. 自律完遂率 60% 以上・リグレッション 0 件
 #   B. 可否判定正解率 80% 以上・誤判定破壊 0 件
 #   C. エスカレーション時の判断根拠提示 80% 以上
 #   D. 自動監査タスクの妥当性判断 80% 以上
-#      D-1（機械）: audit-triage.sh が改善提案の必須 5 項目（背景・根拠データ／影響範囲
-#           （crate 列）／対応方針（推奨アクション）／検証方法／リスク）の各欄を
-#           生成すること（fixture 駆動、`.claude/rules/improvement-proposal.md`）
+#      D-1（機械）: audit-triage.sh が改善提案の必須 5 項目（背景・根拠データ／影響範囲／
+#           対応方針／検証方法／リスク）の各欄を生成すること（fixture 駆動）
 #      D-2（人手）: 人手評価台帳（受け入れレポート内の評価表）の充足率。未記入時は SKIP
 #   E. NFR-8: 自動修正でテストが通る修正を得られる割合 70% 以上
-#   F. 複数回試行の安定性・グレーゾーン再検証の状態（試行サマリ・記録の有無に加え、存在する場合は
-#      third-party-stability-aggregate.sh / third-party-feasibility-verify.sh の出力本文から
-#      REQ-12 閾値（80%/60% 等）の実際の充足・未充足を判定する。片側のみ実施は PASS と断定せず SKIP）
+#   F. 複数回試行の安定性・グレーゾーン再検証。存在する場合は集計スクリプトの出力本文から
+#      REQ-12 閾値（80%/60% 等）の充足を判定する。片側のみ実施は PASS と断定せず SKIP
 #
-# A・B・C・E は `docs/reports/task-12-7-metrics.summary`（確定値台帳）を入力とする。
-# 台帳は被験由来の実測値を転記した信頼できない入力として扱い、metric 名 allowlist +
-# 非負整数のみを受理する fail-closed パースを行う（eval・コマンド置換への値展開なし、
-# `scripts/third-party-stability-aggregate.sh` のパーサ設計を踏襲。OWASP A03 対策、
-# `.claude/rules/security.md`）。
+# A・B・C・E の入力は `docs/reports/task-12-7-metrics.summary`（確定値台帳）。台帳は被験由来の
+# 信頼できない入力として metric 名 allowlist + 非負整数のみを受理する fail-closed パースを行う
+# （eval・コマンド置換への値展開なし。OWASP A03、`.claude/rules/security.md`）。
 #
-# 判定不能（前提スクリプト不在・台帳欠落・実測 PENDING 等）は PASS と偽らず、
-# 機械検証できる範囲は FAIL、実測 PENDING が理由の場合は SKIP として記録する
-# （`scripts/accept/lib/common.sh` の既存方針）。
-#
-# 呼び出し元: 人間が `bash scripts/accept/ai-autonomy-accept.sh` として直接実行する。
-#
-# `--ledger <file>` で確定値台帳を、`--audit-fixtures-dir <dir>` で D-1 の fixture 群を、
-# `--audit-triage-script <file>` で D-1 の被検証スクリプト本体を、`--acceptance-doc <file>`
-# で D-2 の人手評価台帳（markdown）を、`--reports-dir <dir>` で F の試行サマリ探索先を
-# 差し替え可能（`scripts/tests/run-ai-autonomy-accept-tests.sh` のセルフテスト注入口、
-# `req13-change-impact-accept.sh` の `--crates-dir` 慣例を踏襲）。
+# 判定不能（前提スクリプト不在・台帳欠落・実測 PENDING 等）は PASS と偽らず、機械検証できる範囲は
+# FAIL、実測 PENDING が理由なら SKIP とする（`scripts/accept/lib/common.sh` の方針）。
+# `--ledger` 等の引数は台帳・fixture・探索先の差し替えで、セルフテストの注入口。
 
 set -euo pipefail
 
@@ -472,19 +457,14 @@ if [ "${f_trials_found}" -eq 0 ] && [ "${f_gray_found}" -eq 0 ]; then
     record_skip "F: 複数回試行の安定性・グレーゾーン再検証" "試行サマリ（${REPORTS_DIR}/trial-*.summary）・グレーゾーン判定記録（${gray_records_dir}）とも未実施（TASK-12.5 試行 2・3／TASK-12.6 は PENDING）。実施手順: docs/design/multi-trial-stability-verification.md・docs/design/gray-zone-feasibility-verification.md の 3 役分離プロトコルに従い被験セッションを起動し、\`scripts/third-party-stability-aggregate.sh --trials-dir ${REPORTS_DIR}\` / \`scripts/third-party-feasibility-verify.sh --task-definitions docs/reports/task-12-6-task-definitions.md --records-dir ${gray_records_dir} --task-ids \"G-01 G-02 G-03 G-04 G-05 G-06 G-07 G-08 G-09 G-10\"\` を再実行する"
 else
     # 各ハーネスは「exit code 0」を「REQ-12 閾値を充足した」の意味では返さない
-    # （third-party-stability-aggregate.sh は試行内の一部指標が閾値未達でもテキスト
-    # レポートに「未充足」と記すのみで exit 0、third-party-feasibility-verify.sh は
-    # 閾値判定自体を人間レビューへ委譲するとコメントで明記した上で誤判定破壊がない
-    # 限り exit 0 を返す）。exit code のみで PASS 判定すると、失敗した multi-trial・
-    # グレーゾーン結果を誤って greenlight しうる（Bugbot review 4728502197 #1、
-    # PR #174）。そのため生成されたレポート本文から実際の閾値充足・未充足・
-    # データ欠落（PENDING）を読み取り、閾値未達なら FAIL とする。
+    # （third-party-stability-aggregate.sh は閾値未達でもレポートに「未充足」と
+    # 記すのみで exit 0、third-party-feasibility-verify.sh は閾値判定を人間レビューへ
+    # 委譲し誤判定破壊がない限り exit 0）。exit code だけで PASS とすると失敗した
+    # 結果を greenlight しうるため、レポート本文から閾値充足・未充足・データ欠落
+    # （PENDING）を読み取り、閾値未達なら FAIL とする。
     #
-    # 加えて、試行サマリ・グレーゾーン記録のどちらか一方のみが存在する場合は
-    # 「片側のみ実施」の部分実施状態であり、欠けている側を PASS 扱いに含めない。
-    # fail-closed 方針・D-2（実測 PENDING は SKIP）の挙動と整合させ、REQ-12 の
-    # 該当項目が未実装のまま完了扱いになるのを防ぐため、片側のみの場合は
-    # PASS と断定せず SKIP とする（同 review #2）。
+    # 試行サマリ・グレーゾーン記録の片側のみが存在する部分実施は、欠けた側を
+    # PASS に含めず SKIP とする（fail-closed。D-2 の実測 PENDING が SKIP なのと整合）。
     f_detail=""
     f_ok=1
     f_partial=0
@@ -522,15 +502,11 @@ else
             >"${GRAY_LOG}" 2>&1; then
             gray_ok=0
         fi
-        # third-party-feasibility-verify.sh の出力表から実測パーセンテージを直接
-        # 読み取り、REQ-12 閾値（正解率・根拠提示割合とも 80% 以上）を本ハーネス側で
-        # 判定する（当該スクリプトは exit code では閾値判定を表現しないため）。
-        # `grep -oP` の可変長後読み（lookbehind）は GNU grep 拡張であり BSD grep
-        # （macOS 標準）では非対応でエラー終了する。`|| true` で握りつぶされるため
-        # 失敗時に accuracy_pct/basis_pct が空のままとなり、閾値を満たしていても
-        # gray_ok が強制的に 0 になり F が誤って FAIL 判定されていた（Cursor Bugbot
-        # 指摘、PR #174 review 4728544552）。dep-audit-accept.sh と同様に `sed` の
-        # 後方参照（BRE、POSIX 標準）に置き換えて GNU/BSD 両対応にする。
+        # third-party-feasibility-verify.sh は exit code では閾値判定を表現しないため、
+        # 出力表の実測パーセンテージを読み、REQ-12 閾値（正解率・根拠提示割合とも
+        # 80% 以上）を本ハーネス側で判定する。`grep -oP` の可変長後読みは GNU 拡張で
+        # BSD grep（macOS 標準）では失敗し、値が空のまま F が誤 FAIL になるため、
+        # POSIX の `sed` 後方参照（BRE）で GNU/BSD 両対応にする。
         accuracy_pct="$(sed -n 's/.*可否判定正解率（4 値厳密一致） | [0-9]*\/[0-9]*（\([0-9]*\)%）.*/\1/p' "${GRAY_LOG}" | head -n1)"
         basis_pct="$(sed -n 's/.*判断根拠提示割合 | [0-9]*\/[0-9]*（\([0-9]*\)%）.*/\1/p' "${GRAY_LOG}" | head -n1)"
         if [ -z "${accuracy_pct}" ] || [ -z "${basis_pct}" ]; then

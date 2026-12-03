@@ -1,30 +1,21 @@
 #!/usr/bin/env bash
-# REQ-9（hub 共通配線）TASK-9.5（#65）の受け入れ検証オーケストレータ。
-#
-# `docs/spec/05-tasks.md` TASK-9.5「hub 共通配線受け入れテスト」の受け入れ基準を
-# 機械検証する:
-#   A: 越境クエリ・フェイルクローズの受け入れテスト（`tests/hub_acceptance.rs`）が
-#      全件 PASS すること
+# REQ-9（hub 共通配線）の受け入れ検証オーケストレータ。基準を機械検証する:
+#   A: 越境クエリ・フェイルクローズの受け入れテスト（`tests/hub_acceptance.rs`）が全件 PASS
 #   B: 配線コード削減率。`examples/hub_service_demo.rs` のマーカー区間（`// ---
 #      wiring:begin --- 〜 // --- wiring:end ---`）の LOC を PoC-6 基準（3 エンドポイント・
-#      207 行）に対して評価し、ハンドラ領域に手書き JWT 検証・JWKS パース等の配線
-#      シンボルが現れないこと（`scripts/accept/lib/hub-wiring-loc.sh`）
+#      207 行）に対して評価し、ハンドラ領域に手書き JWT 検証・JWKS パース等の配線シンボルが
+#      現れないこと（`scripts/accept/lib/hub-wiring-loc.sh`）
 #   C: 依存方向・pay-for-what-you-use。`cargo tree -p fandhe-backend-core` に
 #      `fandhe-backend-plugin-hub-wiring` が現れないこと（依存逆転型プラグインの維持）
 #   D: NFR-6（無関係パスへの RPS・p95 影響が誤差範囲内）。ビルド済み
-#      `target/release/examples/minimal`・`target/release/examples/hub_link_only`
-#      （`FANDHE_BACKEND_HUB_GATE=off`、`hub_service_demo` のアプリ層オーバーヘッドを含まない
-#      リンクコスト専用最小 example。Cursor Bugbot review 4727552092 指摘1対応）と
-#      `oha` が揃っていれば `benches/hub-nfr6-bench.sh` で empirical 計測する。
-#      揃っていなければ判定不能として SKIP + 実行手順を案内する
-#      （フェイルクローズ、自動ビルド・自動ダウンロードは行わない）
+#      `target/release/examples/minimal`・`hub_link_only`（`FANDHE_BACKEND_HUB_GATE=off`。
+#      `hub_service_demo` のアプリ層オーバーヘッドを含まないリンクコスト専用の最小 example）と
+#      `oha` が揃っていれば `benches/hub-nfr6-bench.sh` で計測する。揃っていなければ
+#      判定不能として SKIP + 実行手順を案内する（自動ビルド・自動ダウンロードはしない）
 #
-# 判定不能（前提ツール未導入・前提クレート未マージ等）はフェイルクローズで
-# FAIL または SKIP とし、PASS と偽らない（.claude/rules/security.md）。
-#
-# 呼び出し元: 人間が `bash scripts/accept/hub-wiring-accept.sh` として直接実行する。
-# 判定ロジックのオフライン・セルフテストは
-# `scripts/tests/run-hub-wiring-accept-tests.sh` を参照（cargo 非依存）。
+# 判定不能（前提ツール未導入・前提クレート未マージ等）はフェイルクローズで FAIL または SKIP とし、
+# PASS と偽らない（.claude/rules/security.md）。実行: `bash scripts/accept/hub-wiring-accept.sh`。
+# オフラインのセルフテスト: `scripts/tests/run-hub-wiring-accept-tests.sh`（cargo 非依存）。
 
 set -euo pipefail
 

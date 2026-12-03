@@ -1,31 +1,29 @@
 #!/usr/bin/env bash
-# REQ-16（汎用 JWT 検証プラグイン `fandhe-backend-plugin-jwt`）受け入れ検証オーケストレータ
-# （イシュー #823）。`docs/spec/04-requirements.md` REQ-16 の受け入れ基準 1〜6 を機械検証する:
+# REQ-16（汎用 JWT 検証プラグイン `fandhe-backend-plugin-jwt`）受け入れ検証オーケストレータ。
+# `docs/spec/04-requirements.md` REQ-16 の受け入れ基準 1〜6 を機械検証する:
 #   A (基準1): 各種拒否（iss/aud/typ/nbf/exp/kid/alg/鍵種別/none/HS）のテストが名前単位で ok
 #   B (基準2): RS256・ES256 の受理と鍵の回転のテストが名前単位で ok
 #   C (基準3): 同期・I/O なし（RequestGate 契約、NFR-7）。静的確認 + gate テスト
 #   D (基準4): 新規外部依存なし（暗号は ring のみ）・未使用構成で依存ツリーに 0 件
 #   E (基準5): REQ-9 hub 配線が本プラグインの検証部を使う形へ移行済み
-#   F (基準6): JWT 解析部が fuzz 対象（NFR-11）。実行は JWT_ACCEPT_RUN_FUZZ=1 の opt-in
-# 追加要件 `jwks-refresh`（イシュー #897）:
+#   F (基準6): JWT 解析部が fuzz 対象（NFR-11）。実行は JWT_ACCEPT_RUN_FUZZ=1 の opt-in。
+#      dpop の fuzz target 3 種も必須（D-2、NFR-11）
+# 追加要件 `jwks-refresh`:
 #   G: 取り直しタスクの時刻制御テスト（周期・失敗・未知 kid のまとめ）が名前単位で ok
 #   H: ゲート経路の回数の上限・事前公開なしの切替への追従・通常の回転が名前単位で ok
-# 追加要件 `dpop`（イシュー #907、設計 9 章）:
+# 追加要件 `dpop`（設計 9 章）:
 #   I: proof 検査（受理・各拒否・RFC 7638 ベクタ）が名前単位で ok（tests/dpop_proof.rs）
 #   J: jti の再使用拒否と保持の上限（tests/dpop_replay.rs）
 #   K: ゲート経路の 401 + WWW-Authenticate: DPoP・Bearer への格下げ拒否（tests/dpop_gate.rs）
 #   L: hub 共通配線からの利用と REQ-9 の維持（hub-wiring の tests/dpop_tenant_gate.rs）
 #   M: 無効時のコストゼロ（dpop の cfg ゲートと、feature の有無で cargo tree の集合が不変）
-#   F は dpop の fuzz target 3 種も必須とする（D-2、NFR-11）。
-#   C・D は #894〜#896 以降、`jwks-refresh` の取り直しタスク（ゲートの外、設計 8.1）と optional な
-#   tokio（設計 8.2）を前提に判定する。ゲート側の NFR-7 検査は弱めていない。
+# C・D は `jwks-refresh` の取り直しタスク（ゲートの外、設計 8.1）と optional な tokio
+# （設計 8.2）を前提に判定する。ゲート側の NFR-7 検査は弱めない。
 #
 # 判定不能（前提ツール・履歴の欠如）は SKIP とし PASS と偽らない（.claude/rules/security.md）。
 # ツールの自動ダウンロード・自動インストールはしない。ネットワークを使うのは
 # cargo audit / cargo deny の DB 更新のみ。
-#
-# 呼び出し元: 人間が `bash scripts/accept/jwt-verify-accept.sh` で直接実行する。
-# 判定ロジックのセルフテストは `scripts/tests/run-jwt-verify-accept-tests.sh`。
+# 実行: `bash scripts/accept/jwt-verify-accept.sh`。セルフテスト: `scripts/tests/run-jwt-verify-accept-tests.sh`。
 
 set -euo pipefail
 

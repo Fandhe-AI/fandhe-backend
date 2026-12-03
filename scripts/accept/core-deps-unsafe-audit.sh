@@ -1,20 +1,14 @@
 #!/usr/bin/env bash
-# REQ-1（最小コア、docs/spec/04-requirements.md）の非性能系受け入れ基準を検証する
-# 受け入れテストスクリプト（TASK-1.6-2、#72）。
+# REQ-1（最小コア、docs/spec/04-requirements.md）の非性能系受け入れ基準を検証する。
 #
-# このスクリプトの役割:
-#   性能計測（RPS・レイテンシ・RSS・バイナリサイズ・起動時間）は姉妹イシュー
-#   TASK-1.6-1（#71）が benches/ で担当する。本スクリプトはそれ以外の受け入れ基準
-#   （依存クレート数比・unsafe 根拠・audit/deny・実質コード行数・拡張点・
-#   プラグイン非依存）を検証する。
+# 性能計測（RPS・レイテンシ・RSS・バイナリサイズ・起動時間）は benches/ が担当する。
+# 本スクリプトは依存クレート数比・unsafe 根拠・audit/deny・実質コード行数・拡張点・
+# プラグイン非依存を検証する。
 #
-# 検証対象クレートは動的に検出する（TASK-1.4-2 #70 のコアループ・TASK-1.5 #14 の
-# routes クレートが並列進行中で未マージの可能性があるため）。存在しない対象は
-# SKIP として記録し、非 0 終了させない。前提タスクマージ後に再実行すれば
-# 完全な受け入れ判定になる（べき等・再実行可能）。
+# 検証対象クレートは動的に検出する。存在しない対象は SKIP として記録し、非 0 終了させない
+# （前提が揃ってから再実行すれば完全な判定になる。べき等）。
 #
-# 呼び出し元: 人間 / CI（将来 TASK-15.2 #17 で組み込み予定、本スクリプトはまだ
-# CI に組み込まない）が `./scripts/accept/core-deps-unsafe-audit.sh` として直接実行する。
+# 実行: `./scripts/accept/core-deps-unsafe-audit.sh`（人間が直接実行する。CI には組み込まない。CI 化の追跡は TASK-15.2 / #17）。
 
 set -euo pipefail
 
@@ -142,24 +136,14 @@ check_unsafe() {
         record_warn "B補足: workspace lint" "ルート Cargo.toml で unsafe_code=\"warn\" を設定済み。CI の clippy -D warnings と組み合わせ実質 deny として機能（.claude/rules/security.md）"
     fi
 
-    # cargo geiger による独立ツール二重検証（#284）。
+    # cargo geiger による独立ツール二重検証。
     #
-    # 従来は `cargo geiger --output-format Ascii -p fandhe-backend-core` を
-    # workspace ルート（仮想マニフェスト）で実行しており、cargo-geiger 0.13.0 は
-    # 仮想マニフェスト越しの `-p` パッケージ選択に対応しないため
-    # 「is a virtual manifest, but this command requires running against an
-    # actual package in this workspace」で即失敗していた。`2>/dev/null` で stderr
-    # を握り潰し `set -o pipefail` 経由でコマンド置換全体が失敗 → WARN 固定化して
-    # いたのが本来の失敗原因（バージョン・edition 互換の問題ではない）。
-    # `--manifest-path crates/core/Cargo.toml` で実パッケージを起点に指定すれば
-    # workspace 内の推移的依存（core → routes → http）を含めて解決できる
-    # （scripts/pay-for-what-you-use-check.sh と同じ呼び出し方に統一）。
-    # なお cargo-geiger 0.13.0 は `--manifest-path` に相対パスを渡すと
-    # 「manifest_path:"..." is not an absolute path」で失敗する（プレーンな
-    # `cargo` コマンドとは異なる cargo-geiger 固有の制約）。実行時に `cd
-    # "${WORKSPACE_ROOT}"` 済みであっても不十分なため、`${WORKSPACE_ROOT}` を
-    # 明示的に前置した絶対パスを渡す（pay-for-what-you-use-check.sh の
-    # `CORE_MANIFEST="${WORKSPACE_ROOT}/crates/core/Cargo.toml"` と同一方式）。
+    # cargo-geiger 0.13.0 は仮想マニフェスト（workspace ルート）越しの `-p` 選択に
+    # 対応しないため、`--manifest-path crates/core/Cargo.toml` で実パッケージを起点にする
+    # （workspace 内の推移的依存 core → routes → http も解決できる。
+    # scripts/pay-for-what-you-use-check.sh と同じ呼び出し方）。また相対パスの
+    # `--manifest-path` は「is not an absolute path」で失敗する cargo-geiger 固有の制約が
+    # あるため、`${WORKSPACE_ROOT}` を前置した絶対パスを渡す。
     if check_tool cargo-geiger "cargo install --locked cargo-geiger@0.13.0"; then
         if ! check_tool jq "jq の導入（例: apt install jq）"; then
             record_skip "B補足: cargo geiger（二重検証）" "jq 未導入のため geiger JSON 出力を解析できず二重検証を実行できない（導入: jq）"
@@ -229,13 +213,9 @@ check_unsafe() {
                     record_pass "B補足: cargo geiger（二重検証）" "対象コアクレート（${geiger_crates[*]}）の used unsafe（functions/exprs/item_impls/item_traits/methods 合算）が全て 0"
                 elif [ -n "${unsafe_lines_all}" ] && [ "${missing_safety}" -eq 0 ]; then
                     # 基準 B は「unsafe 0 件」または「全箇所に // SAFETY: 根拠明記」の
-                    # いずれかで合格する（本関数冒頭の grep ベース判定、missing_safety
-                    # フラグを参照）。geiger が unsafe を検出しても、grep ベース判定が
-                    # 既に「全箇所根拠あり」で PASS している場合は同じ実態（正当な
-                    # documented unsafe）を別ツールが確認しただけであり矛盾ではない
-                    # （PR #292 Bugbot 指摘、イシュー #284。以前は unsafe_total>0 を
-                    # 無条件で基準 B との矛盾として FAIL 扱いしており、根拠明記された
-                    # 正当な unsafe を持つ構成が二重検証を通過できなかった）。
+                    # いずれかで合格する（grep ベース判定の missing_safety フラグ）。
+                    # geiger が unsafe を検出しても、grep 側が既に「全箇所根拠あり」で
+                    # PASS なら同じ実態を別ツールが確認しただけで、矛盾ではない。
                     record_pass "B補足: cargo geiger（二重検証）" "対象コアクレートの used unsafe 合計が ${unsafe_total} 件検出されたが、grep ベースの基準 B 本体で全箇所に // SAFETY: 根拠明記済みと確認済み（矛盾なし）"
                 else
                     # grep ベースの基準 B 本体（unsafe 0 件 or 全箇所根拠あり）と geiger の
@@ -364,61 +344,34 @@ check_extension_points() {
         record_fail "E: 3拡張点 trait 定義" "未定義:${missing}"
     fi
 
-    # コアループ本体は TASK-1.4-2（#70）で `crates/core/src/server.rs` に固定配置
-    # された（`docs/design/plugin-boundary.md` §3）。ファイル自体が本 worktree に
-    # 存在しない場合のみ「未マージ」として SKIP する（#169 是正前は「lib.rs/
-    # extension.rs 以外のファイル増加有無」で判定していたが、TASK-2.1（#129）・
-    # TASK-4.1（#137）・TASK-8.1（#138）マージ後の現行 main では `server.rs` 自体に
-    # `Server` の cfg-gated 設定フィールド・ビルダーメソッド等、spec/design が明示
-    # 許容するコアループ「外」の cfg 分岐が多数存在し、ファイル単位の grep -l では
-    # 誤検出（FAIL）を招くため、判定粒度をコアループ関数本体に絞る）。
+    # コアループ本体は `crates/core/src/server.rs` に固定配置（`docs/design/plugin-boundary.md`
+    # §3）。ファイル自体が無い場合のみ「未マージ」として SKIP する。`server.rs` には
+    # `Server` の cfg-gated 設定フィールド・ビルダーメソッド等、設計が許容するコアループ
+    # 「外」の cfg 分岐が多数あり、ファイル単位の grep -l では誤検出（FAIL）になるため、
+    # 判定粒度はコアループ関数本体に絞る。
     local loop_file="crates/core/src/server.rs"
     if [ ! -f "${loop_file}" ]; then
         record_skip "E: コアループの feature 非分岐" "コアループ実装（TASK-1.4-2 #70、${loop_file}）が本 worktree 未マージのため検証対象なし。マージ後に再実行すること"
     else
         # コアループ本体は `BoundServer::run`（accept ループ）・`handle_connection`
-        # （公開ラッパー）・`handle_connection_with_permit`（実体、#23）の 3 関数に
-        # 限定する（`docs/design/plugin-boundary.md` §3 の「接続受理・リクエスト
-        # ループ本体」定義）。`Server` のビルダーメソッド・cfg-gated 設定フィールド・
-        # `WebSocketUpgradeAdapter` 等は同ファイル内にあっても対象外（§4-5 が
-        # 許容するプラグイン境界のシーム呼び出し側であり、ループ本体ではない）。
+        # （公開ラッパー）・`handle_connection_with_permit`（実体）の 3 関数に限定する
+        # （`docs/design/plugin-boundary.md` §3）。`Server` のビルダーメソッド・
+        # cfg-gated 設定フィールド等は同ファイル内でも対象外（§4-5 が許容するシーム側）。
         #
-        # 抽出は awk（POSIX 構文のみ、gawk 拡張は使わない）でトップレベル関数の
-        # 開始行〜同一インデントの `}` のみの行までを関数範囲とみなす。CI が
-        # `cargo fmt --check` を強制するため、対象ファイルは常に rustfmt 整形済み
-        # （開始行・終了 `}` が同一インデント）という前提を置ける（README に明記）。
-        # 除外: 行頭 `//`（`///`・`//!` を含む）で始まる行はコメントとして除外する
-        # （基準 F の #72 レビュー是正と同一手法。`#[cfg(feature = "...")]` を
-        # 「使っていないこと」を説明する doc comment 内の引用を誤検出しないため）。
+        # 抽出は awk（POSIX 構文のみ）で、トップレベル関数の開始行〜同一インデントの
+        # `}` のみの行までを関数範囲とみなす。CI が `cargo fmt --check` を強制するため
+        # rustfmt 整形済みの前提を置ける。行頭 `//`（`///`・`//!` 含む）の行は除外する
+        # （`#[cfg(feature = "...")]` を引用する doc comment の誤検出を避ける）。
         #
-        # 抽出できた関数数が 0 件（正規表現の陳腐化・リファクタによる関数名変更等）
-        # の場合は誤 PASS を避け、計測不能として明示的に FAIL する
-        # （基準 A の core_deps==0 ガードと同じフェイルクローズ方針）。
+        # フェイルクローズ: 3 関数それぞれの検出有無を個別に追跡し、1 つでも未検出
+        # （リネーム・シグネチャ変更）なら、抽出 0 件と同様に計測不能として FAIL する。
+        # 重複検出の有無は問わない。
         #
-        # #171 レビュー是正1: fn_count は合計値のみのガードだったため、3 関数の
-        # うち 1 つがリネーム・シグネチャドリフトで検出できなくなっても、合計値
-        # が正のままだと PASS し得た（フェイルクローズが不完全）。3 関数それぞれ
-        # の検出有無を個別に追跡し、1 つでも未検出なら明示的に FAIL する（重複
-        # 検出の有無は問わず、存在有無のみを見る）。
-        #
-        # #171 レビュー是正2: 対象関数のシグネチャ直前（関数本体の外側）に付与
-        # される `#[cfg(feature = "...")]` は、関数本体のみを走査する従来ロジック
-        # では検出対象外だった。関数外の実属性行を pending_cfg フラグで追跡し、
-        # 対象関数のシグネチャ行に到達した時点でヒットを cfg_hits に合流させる。
-        # ただし基準 F(#72) 是正と同じく、doc comment 内に `#[cfg(feature` という
-        # 文字列が引用されているだけのケースを誤検出しないよう、属性行判定は
-        # 行頭 `#[cfg(feature` の実属性のみに限定する。コメント行（`//`・`///`・
-        # `//!`）や空行はフラグを維持したまま素通りさせる（Rust の属性はコメント
-        # や空行を挟んでも直後の item に付与されるため）。それ以外の実コード行は
-        # 無関係な item とみなしフラグをリセットする。
-        #
-        # PR #171 レビュー是正3（Stacked attributes clear pending cfg）:
-        # `#[cfg(feature = "...")]` と対象関数シグネチャの間に `#[must_use]` /
-        # `#[inline]` 等の別属性行が挟まると、上記の「それ以外の実コード行」
-        # 判定に引っかかり pending_cfg が誤ってリセットされていた。Rust では
-        # 属性列全体（複数の `#[...]` 行の連続）がまとめて後続の item に紐付く
-        # ため、行頭が `#[` で始まる属性行（cfg 以外も含む）はコメント・空行と
-        # 同様にフラグを維持したまま素通りさせる。
+        # 関数シグネチャ直前（本体の外側）の `#[cfg(feature = "...")]` も検出対象にする。
+        # 関数外の属性行を pending_cfg で追跡し、対象関数のシグネチャ行でヒットへ合流させる。
+        # 属性行判定は行頭 `#[cfg(feature` の実属性に限る。コメント行・空行・他の属性行
+        # （`#[must_use]` 等）は属性列が後続 item にまとめて付与されるためフラグを維持して
+        # 素通りさせ、それ以外の実コード行は無関係な item とみなしてリセットする。
         local awk_out awk_status
         set +e
         awk_out="$(awk '
