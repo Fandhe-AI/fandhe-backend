@@ -622,8 +622,9 @@ impl Response {
     /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
     /// ステータスに関わらず常に `Content-Length` と body を出力する。`HEAD` 応答
-    /// （body 省略・`Content-Length` は `GET` 相当を保つ）を扱うには、メソッド情報を渡すか
-    /// 呼び出し元で body 省略を制御する拡張が必要になる。
+    /// （body 省略・`Content-Length` は `GET` 相当を保つ）は未対応で、扱うには、メソッド情報を
+    /// 渡すか呼び出し元で body 省略を制御する拡張が必要になる（`crates/routes` の `HEAD`
+    /// 対応、TASK-1.5 以降）。
     ///
     /// # ヘッダ出力順
     ///
