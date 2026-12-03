@@ -311,6 +311,8 @@ nfr6_run_with_fail_retry() {
 # （例: 1/0/0・1/3/3）の場合も、その判定で確定せず INCONCLUSIVE（3）を返す。「最初の試行が大幅な性能低下で FAIL、
 # 後続が PASS」という断続的な真の退行が 2 対 1 多数決で PASS へ救済される fail-open を防ぐ。FAIL が 0 回・2 回以上の
 # 場合は通常の 2/3 多数決。
+# `nfr6_run_with_fail_retry` は変更しない: exit 3 は FAIL でも PASS でもないため同関数の再試行対象外の
+# 分岐を素通りし、そのまま呼び出し元へ返る。
 # 引数: $1 以降 実行するコマンドとその引数（例: env P95_BAND=1 bash bench-accept.sh ...）
 # 戻り値: 0（PASS 確定）/ 1（FAIL 確定）/ 2（BLOCKED）/ 3（INCONCLUSIVE、多数決不成立を含む）。
 # 呼び出し元: `bench-accept-exclusive.sh`（`MAJORITY_TRIALS=3` 指定時のみ）。
