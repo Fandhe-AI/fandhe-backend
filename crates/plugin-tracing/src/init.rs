@@ -17,33 +17,23 @@ pub enum TracingOutput {
     Stdout,
 }
 
-/// `tracing-appender` の `non_blocking` writer を既定とするグローバル
-/// サブスクライバを初期化する。
+/// `tracing-appender` の `non_blocking` writer を既定とするグローバルサブスクライバを初期化する。
 ///
 /// # 契約（呼び出し元が守るべき不変条件）
 ///
-/// - 戻り値の [`WorkerGuard`] は**プロセス終了までスコープを保持し続けること**。
-///   `WorkerGuard` が drop されると non-blocking writer のバックグラウンド
-///   フラッシュスレッドが停止し、以降の `tracing` 呼び出しがログを出力しなく
-///   なる（`tracing-appender` の契約）。典型的には `main` 関数のローカル変数
-///   （`let _guard = init_tracing(config);`）として保持する
-/// - 非同期・バッファ済み writer は**バックプレッシャ時にイベントを破棄する
-///   （lossy）**。有界チャネルが満杯の場合、`tracing` イベントは黙って失われる
-///   （`tracing-appender::non_blocking` の既定動作）。この挙動は TASK-10.6（#90）で
-///   決定的統合テスト（`crates/plugin-tracing/tests/backpressure.rs`）により
-///   **実測済み**（推測ではない）: `lossy(true)`（本関数が使う既定）は満杯時に
-///   呼び出し側をブロックせずドロップし、`NonBlocking::error_counter().
-///   dropped_lines()` でドロップ件数を観測できる。高負荷時の欠落率実測・許容基準は
-///   `benches/reports/task-10.6-tracing-backpressure.md` を参照。セキュリティ監査
-///   イベント等、欠落を許容できないログは本関数の既定構成（lossy）の対象外とし、
-///   同レポート「許容基準」節が示す代替設計（ブロッキング経路・同期書き込み）を
-///   検討すること（AGENTS.md「ログ欠落の許容可否」節への回答）
-/// - グローバルサブスクライバの登録（`tracing::subscriber::set_global_default`）は
-///   プロセスにつき 1 回のみ成功する。複数回呼ぶと 2 回目以降は登録に失敗するが、
-///   本関数はこれを panic として扱わず、既存の登録をそのまま使わせるため呼び出し元
-///   へエラーを伝播しない（テスト等で複数回呼ばれても安全に無視できるようにする
-///   ためであり、`.claude/rules/coding-rust.md` の「panic はライブラリ境界を
-///   越えさせない」方針に沿う）
+/// - 戻り値の [`WorkerGuard`] は**プロセス終了までスコープを保持し続けること**。drop されると
+///   non-blocking writer のフラッシュスレッドが停止し、以降の `tracing` 呼び出しがログを出力
+///   しなくなる。典型的には `main` のローカル変数（`let _guard = init_tracing(config);`）で保持する
+/// - 非同期・バッファ済み writer は**バックプレッシャ時にイベントを破棄する（lossy）**。有界チャネルが
+///   満杯になると、呼び出し側をブロックせずイベントが黙って失われる。ドロップ件数は
+///   `NonBlocking::error_counter().dropped_lines()` で観測でき、実測は
+///   `crates/plugin-tracing/tests/backpressure.rs`、欠落率と許容基準は
+///   `benches/reports/task-10.6-tracing-backpressure.md` を参照。セキュリティ監査イベント等、欠落を
+///   許容できないログは本関数（lossy）の対象外とし、同レポート「許容基準」節の代替設計（ブロッキング
+///   経路・同期書き込み）を検討すること
+/// - グローバルサブスクライバの登録（`tracing::subscriber::set_global_default`）はプロセスにつき 1 回だけ
+///   成功する。2 回目以降の失敗は panic にもエラー伝播にもせず、既存の登録をそのまま使わせる
+///   （`.claude/rules/coding-rust.md` の「panic はライブラリ境界を越えさせない」方針）
 ///
 /// # Examples
 ///
