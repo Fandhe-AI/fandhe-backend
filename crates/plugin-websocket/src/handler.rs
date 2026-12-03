@@ -1,4 +1,4 @@
-//! ユーザー定義 WebSocket メッセージハンドラ API（Issue #179、親 #91）。
+//! ユーザー定義 WebSocket メッセージハンドラ API。
 //!
 //! `crate::session` はこのモジュールが定義する [`WsMessageHandler`] を
 //! Text/Binary メッセージ受信ごとに呼び出し、返り値（[`WsOutcome`]）に
@@ -10,16 +10,9 @@
 //!
 //! `async fn` はトレイトオブジェクトと非互換のため、`crates/plugin-graphql`
 //! の先例（`BoxExecuteFn`）に倣い型消去する。型消去先は本クレート独自の
-//! 型エイリアス [`BoxFuture`] で、`futures_util::future::BoxFuture` と
-//! 定義（`Pin<Box<dyn Future<Output = T> + Send + 'a>>`）が完全に同一のため
-//! 既存実装（`futures_util::future::BoxFuture` で書かれたもの）はそのまま
-//! コンパイルが通る（イシュー #723、非破壊）。外部クレートの項目を
-//! 再公開せず本クレート自身が型を定義するのは、`futures-util` を利用者の
-//! 公開依存にしない（バージョン更新から絶縁する）ため。利用者は
-//! [`BoxFuture`] を使えば `futures-util` を直接の依存に加えずに
-//! [`WsMessageHandler`] を実装できる（pay-for-what-you-use、
-//! `.claude/rules/pay-for-what-you-use.md`。async-trait 等の新規依存は
-//! 追加しない）。
+//! [`BoxFuture`]（`futures_util::future::BoxFuture` と同一定義で、既存実装も
+//! そのままコンパイルが通る）。外部クレートの型を再公開しないのは、
+//! `futures-util` を利用者の公開依存にしない（pay-for-what-you-use）ため。
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -150,27 +143,22 @@ impl StdError for WsHandlerError {
     }
 }
 
-/// プロセス内で一意な WebSocket 接続識別子（イシュー #704、親 #702）。
+/// プロセス内で一意な WebSocket 接続識別子。
 ///
 /// `on_open`（[`WsOpenContext::conn_id`]）・`on_message_with_ctx`
-/// （[`WsConnContext::conn_id`]）の双方で同一接続なら同じ値が観測される
-/// ことを保証する。`crate::lib::handle_upgrade` が 101 応答送出成功後に
-/// `Self::next`（`pub(crate)`）で 1 回だけ発行し、同一セッションの生存期間中は変わらない
-/// （設計は `docs/design/ws-connection-context-and-close.md` 3 節）。
+/// （[`WsConnContext::conn_id`]）の双方で同一接続なら同じ値が観測される。
+/// `crate::lib::handle_upgrade` が 101 応答送出成功後に `Self::next`（`pub(crate)`）で
+/// 1 回だけ発行し、同一セッションの生存期間中は変わらない（設計は
+/// `docs/design/ws-connection-context-and-close.md` 3 節）。利用者は上記アクセサ経由でのみ
+/// 取得する（本型自身に構築 API は公開しない）。
 ///
 /// # 一意性の範囲・セキュリティ上の注意
 ///
-/// 一意性は**単一プロセス内**（複数の `WebSocketConfig` 登録をまたいでも
-/// 一意）に限る。プロセス再起動・複数プロセス・分散環境をまたいだ一意性は
-/// 保証しない。発行元は `AtomicU64`（`unsafe` 不使用）のみで、クライアント
-/// 入力からは一切導出されない。値は単調増加する連番であり**推測可能**
-/// なため、認可トークンやセッションの秘密として使ってはならない
-/// （識別子であって資格情報ではない、`.claude/rules/security.md`）。
-/// u64 を使い切ることは実用上の懸念にならない。
-///
-/// 利用者はこの値を `on_open`（[`WsOpenContext::conn_id`]）・
-/// `on_message_with_ctx`（[`WsConnContext::conn_id`]）経由でのみ取得する
-/// （本型自身に構築 API は公開しない）。
+/// 一意性は**単一プロセス内**（複数の `WebSocketConfig` 登録をまたいでも一意）に限り、
+/// プロセス再起動・複数プロセス・分散環境をまたいだ一意性は保証しない。発行元は `AtomicU64`
+/// （`unsafe` 不使用）のみで、クライアント入力からは一切導出されない。値は単調増加する連番であり**推測可能**
+/// なため、認可トークンやセッションの秘密として使ってはならない（識別子であって資格情報では
+/// ない、`.claude/rules/security.md`）。u64 を使い切ることは実用上の懸念にならない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WsConnId(u64);
 
@@ -196,30 +184,21 @@ impl fmt::Display for WsConnId {
     }
 }
 
-/// セッション（`crate::session::run_session`）がどの経路で終了したかを表す
-/// 終了理由（イシュー #726、親 #705。設計は
-/// `docs/design/ws-connection-context-and-close.md` 4 節）。
+/// セッション（`crate::session::run_session`）がどの経路で終了したかを表す終了理由
+/// （設計は `docs/design/ws-connection-context-and-close.md` 4 節）。
 ///
-/// `crate::session::run_session_inner` が全終了経路（クライアントの
-/// Close・EOF・idle timeout・shutdown/rebind キャンセル・受信上限超過・
-/// プロトコル/IO エラー・ハンドラの Close・ハンドラのエラー）ごとに
-/// 値を算出する。`crate::session::run_session`（既存の公開シグネチャを保つ
-/// 薄いラッパー）がこの値を [`WsMessageHandler::on_close`] へ渡してから
-/// 従来どおりの `Result<(), WsError>` を返す（イシュー #729。`on_open` が
-/// 呼ばれた接続についてのみちょうど 1 回呼ぶフェイルクローズ対称契約は
-/// [`WsMessageHandler::on_close`] の doc を参照）。
+/// `crate::session::run_session_inner` が全終了経路（クライアントの Close・EOF・idle timeout・
+/// shutdown/rebind キャンセル・受信上限超過・プロトコル/IO エラー・ハンドラの Close・ハンドラの
+/// エラー）ごとに算出し、`crate::session::run_session`（既存の公開シグネチャを保つ薄いラッパー）
+/// がこの値を [`WsMessageHandler::on_close`] へ渡してから `Result<(), WsError>` を返す
+/// （`on_open` が呼ばれた接続についてのみちょうど 1 回呼ぶフェイルクローズ対称契約は
+/// [`WsMessageHandler::on_close`] の doc を参照）。`#[non_exhaustive]` のため、下流の `match` は
+/// ワイルドカード腕（`_ => ...`）を必要とする（variant の追加は非破壊変更、設計 7 節）。
 ///
 /// # 情報露出の最小化（`.claude/rules/security.md`）
 ///
-/// クライアントが送った Close reason 文字列・URL パラメータ等の payload を
-/// 一切保持しない `Copy` な種別値のみで構成する。`Debug` 出力にも機密は
-/// 含まれない。
-///
-/// # 網羅性
-///
-/// `#[non_exhaustive]` のため、下流の `match` はワイルドカード腕
-/// （`_ => ...`）を必要とする。将来 variant を追加してもこれは
-/// 非破壊変更（0.4.2 以降のバージョン方針、設計 7 節）として扱う。
+/// クライアントが送った Close reason 文字列・URL パラメータ等の payload を一切保持しない
+/// `Copy` な種別値のみで構成する。`Debug` 出力にも機密は含まれない。
 ///
 /// ```
 /// use fandhe_backend_plugin_websocket::handler::{CloseReason, FailureKind};
@@ -257,8 +236,7 @@ pub enum CloseReason {
     /// 側の `Result` は `Ok(())`。(2) tokio-tungstenite 0.30 で Close
     /// フレームなしの TCP 切断が観測される主経路である
     /// `tungstenite::Error::Protocol(ProtocolError::
-    /// ResetWithoutClosingHandshake)`（イシュー #726 レビュー指摘対応で
-    /// 本 variant へ分類するようになった）で、この場合 `Result` は
+    /// ResetWithoutClosingHandshake)` で、この場合 `Result` は
     /// `Err(WsError::Protocol(_))`（読み取り自体は失敗している）。
     /// いずれも「Close ハンドシェイクなしの切断」という本 variant の
     /// 定義に一致する。
@@ -326,29 +304,21 @@ pub enum FailureKind {
 
 /// Text/Binary メッセージ受信ごとに呼ばれるユーザー定義ハンドラ。
 ///
-/// `crate::session::run_session` がメッセージごとに直列 `await` する
-/// （並び順の保証・自然なバックプレッシャのため。並行処理したい場合は
-/// 実装側で自前に `tokio::spawn` する建て付けとする）。実装は同期
-/// ブロッキング I/O を行わない契約とする（`.claude/rules/coding-rust.md` の
-/// 「Tokio 上でブロッキング処理を await スレッドで実行しない」と同一原則。
-/// 本 trait はコアの `Middleware` 拡張点ではないためコンパイル時には
-/// 強制できず、実装者が守るべき契約として doc で明示する）。
+/// `crate::session::run_session` がメッセージごとに直列 `await` する（並び順の保証・
+/// 自然なバックプレッシャのため。並行処理したい場合は実装側で `tokio::spawn` する）。
+/// 実装は同期ブロッキング I/O を行わない契約（`.claude/rules/coding-rust.md` の「Tokio 上で
+/// ブロッキング処理を await スレッドで実行しない」と同一原則。コンパイル時には強制できず、
+/// 実装者が守る）。`WebSocketConfig::with_handler` で `Arc<dyn WsMessageHandler>` として
+/// 登録するため、`Send + Sync + 'static` を要求する。
 ///
-/// `WebSocketConfig::with_handler` で登録する（`WebSocketConfig` は
-/// `Arc<dyn WsMessageHandler>` として保持するため、`Send + Sync + 'static`
-/// を要求する）。
+/// # 中断安全性の契約
 ///
-/// # 中断安全性の契約（イシュー #499）
-///
-/// `on_message` が返す `Future` は、コアの世代キャンセルシグナル（最終
-/// graceful shutdown・rebind 世代 drain）発火時に**任意の `await` 点で
-/// drop されうる**（`crate::session` が `race_cancel` でキャンセルと
-/// race させるため。Rust async の標準的なキャンセル意味論であり、
-/// `tokio::select!` / `tokio::time::timeout` と同型）。実装は中断されても
-/// 不変条件を壊さない（drop-safe な）ことを要求され、完了保証が必要な処理
-/// （外部リソースへの書き込み確定等）は本 trait の `await` から切り離し、
-/// `tokio::spawn` で独立したタスクとして実行する。中断された場合、返す
-/// はずだった `WsOutcome::Reply` の返信は破棄され、送出されない。
+/// `on_message` が返す `Future` は、コアの世代キャンセルシグナル（最終 graceful shutdown・
+/// rebind 世代 drain）発火時に**任意の `await` 点で drop されうる**（`crate::session` が
+/// `race_cancel` でキャンセルと race させるため）。実装は中断されても不変条件を壊さない
+/// （drop-safe な）こと。完了保証が必要な処理（外部リソースへの書き込み確定等）は
+/// `tokio::spawn` した独立タスクで実行する。中断された場合、返すはずだった
+/// `WsOutcome::Reply` の返信は破棄され、送出されない。
 pub trait WsMessageHandler: Send + Sync + 'static {
     /// 診断用のハンドラ名（`UpgradeHandler::name` と同じ流儀）。
     fn name(&self) -> &'static str;
@@ -360,60 +330,26 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// オーバーライドしたハンドラでは、実行時に本メソッドは呼ばれない）。
     fn on_message(&self, msg: WsMessage) -> BoxFuture<'_, Result<WsOutcome, WsHandlerError>>;
 
-    /// [`Self::on_message`] に接続コンテキスト（[`WsConnContext`]）を
-    /// 付加した経路（イシュー #704、親 #702）。
+    /// [`Self::on_message`] に接続コンテキスト（[`WsConnContext`]）を付加した経路。
     ///
-    /// 既定実装は `ctx` を無視して [`Self::on_message`] へ委譲するため、
-    /// 既存ハンドラ（`on_message` のみを実装したもの）は無変更のまま
-    /// コンパイル・動作する（後方互換。設計は
-    /// `docs/design/ws-connection-context-and-close.md` 3 節）。接続単位の
-    /// 状態・イベント購読を扱いたいハンドラは本メソッドをオーバーライドし、
-    /// `ctx.conn_id()` をキーに自前の `Mutex<HashMap<WsConnId, _>>` 等で
-    /// 状態を管理する（本 trait 自体は接続ごとのインスタンス化を提供しない。
-    /// 設計 2 節が比較した「案 A: ハンドラファクトリ」は不採用）。
+    /// 既定実装は `ctx` を無視して [`Self::on_message`] へ委譲するため、既存ハンドラは無変更で動く。
+    /// 接続単位の状態を扱うハンドラは本メソッドをオーバーライドし、`ctx.conn_id()` をキーに自前の
+    /// `Mutex<HashMap<WsConnId, _>>` 等で管理する（設計は
+    /// `docs/design/ws-connection-context-and-close.md` 3 節）。オーバーライドしても trait 制約上
+    /// [`Self::on_message`] の実装は必要で（実行時には呼ばれない）、両メソッドを互いの既定実装へ
+    /// 委譲させる構成は未オーバーライドのハンドラで無限再帰になる。
     ///
-    /// `on_message_with_ctx` をオーバーライドする場合、trait 制約上
-    /// [`Self::on_message`] にも何らかの実装が必要になる（オーバーライド
-    /// していれば実行時には呼ばれない、トレードオフ）。両メソッドを
-    /// provided 化して互いの既定実装に委譲させる構成は、いずれもオーバー
-    /// ライドしないハンドラで無限再帰（スタックオーバーフロー）になるため
-    /// 採らない。
+    /// `&'a self` と `ctx: &'a WsConnContext` を同一の `'a` に統一している。戻り値に `'_` を使うと
+    /// `self` の借用にのみ束縛され、`ctx` を捕捉する `Future` を返す実装がコンパイルできないため。
     ///
-    /// # ライフタイム
-    ///
-    /// `&'a self` と `ctx: &'a WsConnContext` を同一の明示ライフタイム `'a`
-    /// に統一している。`&self` を持つメソッドの戻り値型に省略記法 `'_` を
-    /// 使うと `self` の借用にのみ束縛され、`ctx` を捕捉した `Future` を
-    /// 返すオーバーライド実装がコンパイルできないため
-    /// （`docs/design/ws-connection-context-and-close.md` 3 節「計画からの
-    /// 変更点」）。
-    ///
-    /// # 中断安全性の契約（イシュー #499 を継承）
-    ///
-    /// [`Self::on_message`] と同じ契約が適用される。返す `Future` は
-    /// コアの世代キャンセルシグナル発火時に任意の `await` 点で drop
-    /// されうる。
-    ///
-    /// # outbound 消化（自己送信の安全性）
-    ///
-    /// 本メソッド実行中に `ctx.sender()` から設定された容量
-    /// （`WebSocketConfig::outbound_capacity`、既定 8）を超えて
-    /// `send(...).await` しても
-    /// デッドロックしない。`crate::session::run_session` は本メソッドの
-    /// `Future` を単独 `await` せず、outbound 到着と race させて都度
-    /// 消化するため（PR #725 レビュー指摘対応、設計は
-    /// `docs/design/ws-connection-context-and-close.md` 6 節。排出開始
-    /// 時点で既に格納済みだった push は、cancel・送出失敗・close 要求後の
-    /// `close_grace` 超過で打ち切られない限り、本メソッドが返す
-    /// `WsOutcome::Reply`/`Close` より先に送出される。それ以外の相対順序は
-    /// 不定）。
+    /// 中断安全性の契約は [`Self::on_message`] と同じ。本メソッド実行中に `ctx.sender()` から送信
+    /// キュー容量（`WebSocketConfig::outbound_capacity`、既定 8）を超えて `send(...).await` しても
+    /// デッドロックしない（`crate::session::run_session` が `Future` を outbound 到着と race させて
+    /// 都度消化する。設計 6 節）。排出開始時点で格納済みの push は、cancel・送出失敗・close 要求後の
+    /// `close_grace` 超過で打ち切られない限り `WsOutcome::Reply`/`Close` より先に送出され、
+    /// それ以外の相対順序は不定。
     ///
     /// # Examples
-    ///
-    /// （`with_path_pattern` を登録した `WebSocketConfig` で実ハンドシェイクを
-    /// 駆動し、`on_message_with_ctx` 内で `ctx.conn_id()` と `ctx.param("id")`
-    /// を読み取ってクライアントへ返す。`WsConnContext::new` は `pub(crate)`
-    /// のため doc test は実際のハンドシェイクを経由する。）
     ///
     /// ```
     /// use std::time::Duration;
@@ -517,38 +453,25 @@ pub trait WsMessageHandler: Send + Sync + 'static {
         self.on_message(msg)
     }
 
-    /// 接続確立直後（101 応答送出成功後・`WebSocketStream` 構築前）に一度だけ
-    /// 呼ばれるフック（イシュー #671。親 #669「サーバー起点で任意タイミングに
-    /// push できる WebSocket API」の第 2 段）。
+    /// 接続確立直後（101 応答送出成功後・`WebSocketStream` 構築前）に一度だけ呼ばれるフック。
     ///
-    /// 既定実装は `ctx` を無視する no-op で、既存ハンドラは無変更のまま
-    /// コンパイル・動作する（後方互換）。`ctx.sender()` を `.clone()` して
-    /// `tokio::spawn` したタスクへ move すれば、クライアントのメッセージ
-    /// 受信を待たずに任意タイミングで push できる。
+    /// 既定実装は no-op で、既存ハンドラは無変更で動く。`ctx.sender()` を `.clone()` して
+    /// `tokio::spawn` したタスクへ move すれば、クライアントのメッセージ受信を待たず任意の
+    /// タイミングで push できる。
     ///
-    /// 本メソッドは**同期**（非 `async`）である。呼び出し元（`crate::
-    /// handle_upgrade`）はセッションループに入る前に一度だけ同期的に呼び、
-    /// 戻り値を待たずに処理を進める。`.await` を要する処理は本メソッド内部で
-    /// `tokio::spawn` して切り離す（`.claude/rules/coding-rust.md` の「Tokio
-    /// 上でブロッキング処理を await スレッドで実行しない」と同一原則。
-    /// `on_message` が持つ #499 の中断安全性契約・`race_cancel` とは無関係で、
-    /// 本フック自体はキャンセルと race しない）。ハンドシェイクが失敗した
-    /// 接続（400/426 応答）や、101 応答送出前に世代キャンセルが既に発火して
-    /// いた接続では呼ばれない（`crate::handle_upgrade` の doc を参照。
-    /// フェイルクローズ: 確立していないセッションへ `WsSender` を渡さない）。
+    /// 本メソッドは**同期**（非 `async`）で、`crate::handle_upgrade` がセッションループに入る
+    /// 前に一度だけ呼び、戻り値を待たず処理を進める。`.await` を要する処理は内部で
+    /// `tokio::spawn` して切り離す（`.claude/rules/coding-rust.md` と同一原則。本フック自体は
+    /// キャンセルと race しない）。ハンドシェイクが失敗した接続（400/426）や、101 応答送出前に
+    /// 世代キャンセルが発火していた接続では呼ばれない（フェイルクローズ: 確立していない
+    /// セッションへ `WsSender` を渡さない。`crate::handle_upgrade` の doc を参照）。
     ///
-    /// spawn したタスクは、セッション終了後（`WsSender::send` が
-    /// [`WsSendError`] を返した時点）に自発的に終了すべきである。本フックは
-    /// spawn されたタスク自体のライフサイクルを追跡・強制終了しない（世代
-    /// キャンセル・最終 graceful shutdown・rebind 世代 drain はセッションの
-    /// 受信ループ・ハンドラ実行・返信送出を打ち切るのみで、`on_open` から
-    /// spawn した独立タスクまでは追跡しない契約。過大な保証をしない）。
+    /// spawn したタスクは、セッション終了後（`WsSender::send` が [`WsSendError`] を返した時点）に
+    /// 自発的に終了すべきである。本フックは spawn 先のタスクを追跡・強制終了しない（世代
+    /// キャンセル・graceful shutdown・rebind 世代 drain が打ち切るのは受信ループ・ハンドラ実行・
+    /// 返信送出のみ。過大な保証をしない）。
     ///
     /// # Examples
-    ///
-    /// （`handle_upgrade` を実際に駆動して `WsOpenContext` を取得する完全な
-    /// 例。`WsOpenContext::new` / `channel` は `pub(crate)` のため外部から
-    /// 直接構築できず、doc test は実際のハンドシェイクを経由する。）
     ///
     /// ```
     /// use std::time::Duration;
@@ -632,71 +555,28 @@ pub trait WsMessageHandler: Send + Sync + 'static {
         let _ = ctx;
     }
 
-    /// セッション終了時（[`Self::on_open`] を呼んだ接続についてのみ）に
-    /// ちょうど 1 回呼ばれる切断通知フック（イシュー #729、親 #705。設計は
-    /// `docs/design/ws-connection-context-and-close.md` 4 節・9 節）。
+    /// セッション終了時（[`Self::on_open`] を呼んだ接続についてのみ）にちょうど 1 回呼ばれる
+    /// 切断通知フック（設計は `docs/design/ws-connection-context-and-close.md` 4 節・9 節）。
     ///
-    /// 既定実装は `ctx`・`reason` を無視する no-op で、既存ハンドラ
-    /// （`on_message`/`on_open` のみを実装したもの）は無変更のまま
-    /// コンパイル・動作する（後方互換）。接続単位の状態（CDP 互換サーバーの
-    /// 購読レジストリ等）の後片付けや、切断理由の診断ログ出力に使う。
+    /// 既定実装は no-op。接続単位の状態の後片付けや切断理由の診断ログ出力に使う。
     ///
-    /// # 呼ばれる条件・呼ばれない条件（`on_open` との対称性、フェイルクローズ）
-    ///
-    /// - [`Self::on_open`] が呼ばれた接続（101 応答送出成功後）についてのみ、
-    ///   `crate::session::run_session` がセッション終了時に必ず 1 回呼ぶ
-    ///   （`run_session_inner` の戻り値をラッパーが分解して呼ぶ構造上、
-    ///   呼び出し箇所が 1 つしかないため、個々の脱出点に呼び出しを散らさず
-    ///   ちょうど 1 回になる。`docs/design/ws-connection-context-and-close.md`
-    ///   4 節の脱出点対応表を参照）。
-    /// - ハンドシェイク検証失敗（400/426 応答）・101 応答送出前に世代
-    ///   キャンセルが既に発火していた接続では呼ばれない（`on_open` が
-    ///   呼ばれていない接続へ切断通知も渡さない、フェイルクローズの対称性。
-    ///   `crate::handle_upgrade` の doc を参照）。
-    ///
-    /// # 保証外（既知の限界）
-    ///
-    /// 次の場合は本メソッドが呼ばれない、または呼ばれた後の状態について
-    /// 追加の保証をしない（設計 4 節「不変条件」参照。本メソッド自身が
-    /// panic しないことは実装者の責務であり、ここでの保証外には含めない）。
-    ///
-    /// - [`Self::on_message_with_ctx`]（既定実装経由の [`Self::on_message`]
-    ///   を含む）や [`Self::on_open`] が panic した場合
-    /// - プロセスの kill やランタイムの強制 drop によりセッションタスク自体が
-    ///   実行を継続できなくなった場合
-    ///
-    /// # `reason` から取得できる情報
-    ///
-    /// `reason` は [`CloseReason`]（`#[non_exhaustive]`）で、クライアントが
-    /// 送った Close reason 文字列等の payload は一切含まない種別値のみを
-    /// 運ぶ（情報露出の最小化、`.claude/rules/security.md`）。失敗の詳細
-    /// （`WsError`）自体は本メソッドには渡らず、`handle_upgrade` の戻り値
-    /// （`Result`）側からのみ取得できる契約は変更しない（設計 4 節・10 節。
-    /// `WsError` は `Clone` を実装しないため、また情報露出を最小化する
-    /// ため）。
-    ///
-    /// # 呼び出し時点の `ctx` の状態
-    ///
-    /// 呼ばれた時点で `WebSocketStream` も outbound チャネルの受信側も
-    /// drop 済みである。そのため `ctx.sender().send(..)` を呼んでも常に
-    /// [`WsSendError`] になる。
-    ///
-    /// # 同期フック・実行コンテキスト
-    ///
-    /// [`Self::on_open`] と同じく本メソッドは**同期**（非 `async`）で、
-    /// セッションタスク内で呼ばれる。呼ばれた時点ではコアの
-    /// `max_connections` permit をまだ保持しており、`WebSocketConfig::
-    /// close_grace` の上限の外で実行される。重い処理・ブロッキング処理は
-    /// permit の解放と graceful shutdown の完了を遅らせるため、非同期処理を
-    /// 要する場合は `tokio::spawn` で切り離す（`on_open` と同じ原則。
-    /// ライブラリ側は本メソッドの実行にタイムアウトを設けない）。
+    /// - 呼ぶ条件: [`Self::on_open`] が呼ばれた接続について、`crate::session::run_session` が終了時に
+    ///   必ず 1 回呼ぶ（呼び出し箇所を 1 つに集約しているため、脱出点ごとにちょうど 1 回になる。
+    ///   設計 4 節の脱出点対応表を参照）。ハンドシェイク失敗（400/426）・101 応答送出前の世代
+    ///   キャンセルでは呼ばない（`on_open` と対称のフェイルクローズ）。
+    /// - 保証外: [`Self::on_message_with_ctx`]・[`Self::on_open`] が panic した場合や、kill・ランタイムの
+    ///   強制 drop でセッションタスクが継続できない場合は、呼ばれない、または呼ばれた後の状態を
+    ///   保証しない（本メソッド自身が panic しないことは実装者の責務）。
+    /// - `reason`: [`CloseReason`] は Close reason 文字列等の payload を含まない種別値のみを運ぶ
+    ///   （情報露出の最小化、`.claude/rules/security.md`）。失敗の詳細（`WsError`）は渡らず、
+    ///   `handle_upgrade` の戻り値（`Result`）側からのみ取得できる（設計 4 節・10 節）。
+    /// - `ctx`: 呼ばれた時点で `WebSocketStream` も outbound チャネルの受信側も drop 済みのため、
+    ///   `ctx.sender().send(..)` は常に [`WsSendError`] になる。
+    /// - 実行環境: **同期**（非 `async`）で、セッションタスク内・コアの `max_connections` permit 保持中・
+    ///   `close_grace` の外で呼ばれる。重い処理は permit の解放と graceful shutdown の完了を遅らせる
+    ///   ため、非同期処理は `tokio::spawn` で切り離す（ライブラリ側はタイムアウトを設けない）。
     ///
     /// # Examples
-    ///
-    /// （`handle_upgrade` を実際に駆動し、クライアントが Close フレームを
-    /// 送出した経路で `on_close` がちょうど 1 回・`CloseReason::ClientClose`
-    /// で呼ばれることを確認する。`Arc<Mutex<Vec<CloseReason>>>` へ記録する
-    /// パターンは、接続単位の後片付けを行うハンドラの基本形。）
     ///
     /// ```
     /// use std::sync::{Arc, Mutex};
@@ -799,31 +679,26 @@ pub const MAX_CONTEXT_HEADER_VALUE_BYTES: usize = 1024;
 /// `None`）。
 pub const MAX_CONTEXT_QUERY_BYTES: usize = 2048;
 
-/// `RequestHead` から抽出した接続単位の付随情報（イシュー #717、親 #715）。
+/// `RequestHead` から抽出した接続単位の付随情報。
 ///
-/// 固定の許可リスト方式で次の 5 項目のみを保持する。任意の名前でヘッダを
-/// 引ける汎用アクセサは意図的に設けない（保持量の上限を構造で担保する
-/// ため）。
+/// 固定の許可リスト方式で次の 5 項目のみを保持する。任意の名前でヘッダを引ける汎用アクセサは
+/// 意図的に設けない（保持量の上限を構造で担保するため）。
 ///
 /// - `peer_addr`: 接続元の実 peer address
-/// - `host` / `origin` / `user_agent`: 対応するヘッダ値（大文字小文字を
-///   無視した [`RequestHead::header`] と同一の検索意味論。重複ヘッダは
-///   先頭値のみを保持する）
+/// - `host` / `origin` / `user_agent`: 対応するヘッダ値（大文字小文字を無視した
+///   [`RequestHead::header`] と同一の検索意味論。重複ヘッダは先頭値のみを保持する）
 /// - `query`: [`RequestHead::query`] の値をそのまま複製した非デコード文字列
-/// - `extensions`（イシュー #934）: ゲートが入れた検証結果の器。上記 5 項目
-///   とは異なりクライアント由来ではなく、byte 上限の対象外（件数はゲート数
-///   で決まる）
+/// - `extensions`: ゲートが入れた検証結果の器。上記 5 項目とは異なりクライアント由来ではなく、
+///   byte 上限の対象外（件数はゲート数で決まる）
 ///
-/// `crate::handle_upgrade_with_peer_addr` が 101 応答送出成功後に一度だけ
-/// [`Self::from_head`] で構築し、`Arc` として [`WsOpenContext`] /
-/// [`WsConnContext`] の双方へ共有する（2 回コピーしない）。ハンドシェイク
-/// 失敗・101 送出前キャンセルの経路では構築されない（`on_open` と同じ
+/// `crate::handle_upgrade_with_peer_addr` が 101 応答送出成功後に一度だけ [`Self::from_head`] で
+/// 構築し、`Arc` として [`WsOpenContext`] / [`WsConnContext`] の双方へ共有する（2 回コピーしない）。
+/// ハンドシェイク失敗・101 送出前キャンセルの経路では構築されない（`on_open` と同じ
 /// フェイルクローズ対称性）。
 ///
-/// `pub(crate)`: 本イシュー #717 と将来のハンドシェイク受理判定フック
-/// （イシュー #716）の双方から再利用する内部表現であり、公開 API 面には
-/// 出さない。利用者は [`WsOpenContext`] / [`WsConnContext`] のアクセサ
-/// 経由でのみ値を参照する。
+/// `pub(crate)`: 接続コンテキストとハンドシェイク受理判定フックの双方から再利用する内部表現で、
+/// 公開 API 面には出さない。利用者は [`WsOpenContext`] / [`WsConnContext`] のアクセサ経由でのみ
+/// 値を参照する。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConnRequestInfo {
     peer_addr: Option<SocketAddr>,
@@ -1076,26 +951,22 @@ impl WsOpenContext {
         self.info.peer_addr
     }
 
-    /// `Host` ヘッダの値を返す（イシュー #717）。
+    /// `Host` ヘッダの値を返す。
     ///
-    /// 大文字小文字を無視した [`fandhe_backend_http::request::RequestHead::header`]
-    /// と同一の意味論で検索し、重複ヘッダは先頭値のみを返す（重複 `Host`
-    /// の受理・拒否判定はハンドシェイク受理判定フック側（イシュー #716）の
-    /// 責務であり、本アクセサは観測用の値を返すのみ）。
+    /// 大文字小文字を無視した [`fandhe_backend_http::request::RequestHead::header`] と同一の
+    /// 意味論で検索し、重複ヘッダは先頭値のみを返す（重複 `Host` の受理・拒否判定は
+    /// ハンドシェイク受理判定フック側の責務で、本アクセサは観測用の値を返すのみ）。
     ///
     /// # セキュリティに関する注意
     ///
-    /// `Host` はクライアントの申告値であり、ブラウザ以外のクライアントなら
-    /// 任意の値に偽装できる。認可判定の唯一の根拠にしないこと。
-    /// [`MAX_CONTEXT_HEADER_VALUE_BYTES`] 超過時・ヘッダ非送信時は `None`
-    /// になる（切り詰めない。フェイルクローズ側へ倒すこと）。
+    /// `Host` はクライアントの申告値であり、ブラウザ以外のクライアントなら任意の値に偽装できる。
+    /// 認可判定の唯一の根拠にしないこと。[`MAX_CONTEXT_HEADER_VALUE_BYTES`] 超過時・ヘッダ
+    /// 非送信時は `None` になる（切り詰めない。フェイルクローズ側へ倒すこと）。
     ///
     /// # Examples
     ///
-    /// （実ハンドシェイクを `tokio::io::duplex` 上で駆動し、`on_open` から
-    /// [`Self::host`] / [`Self::origin`] / [`Self::user_agent`] /
-    /// [`Self::query`] を読み取って記録する最小形。[`Self::param`] の
-    /// 例と同じ手順で、対象を接続単位の付随情報 5 項目に広げたもの。）
+    /// （`on_open` から [`Self::host`] / [`Self::origin`] / [`Self::user_agent`] /
+    /// [`Self::query`] を読み取って記録する最小形。）
     ///
     /// ```
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -1328,31 +1199,24 @@ impl fmt::Debug for WsOpenContext {
     }
 }
 
-/// `on_message_with_ctx`（イシュー #704、親 #702）に渡す接続コンテキスト。
+/// `on_message_with_ctx` に渡す接続コンテキスト。
 ///
-/// `WsOpenContext` と同じ設計パターン（`#[non_exhaustive]` + 非公開
-/// フィールド + アクセサ）を踏襲するが、意図的に別型として新設する。
-/// `WsOpenContext` は「一度だけ消費される値」（`on_open` 呼び出し時に
-/// 1 回だけ渡される）であるのに対し、`WsConnContext` は「セッション生存中
-/// 繰り返し参照される値」（`on_message_with_ctx` の呼び出しごとに渡される）
-/// という用途の違いがあるため、型を分離して将来どちらかだけにフィールドを
-/// 追加する場合の型結合を避ける（設計は
-/// `docs/design/ws-connection-context-and-close.md` 3 節）。
+/// `WsOpenContext` と同じ設計パターン（`#[non_exhaustive]` + 非公開フィールド + アクセサ）を
+/// 踏襲するが、意図的に別型とする。`WsOpenContext` は `on_open` で一度だけ消費される値、
+/// `WsConnContext` は `on_message_with_ctx` の呼び出しごとに渡されセッション生存中繰り返し
+/// 参照される値であり、型を分けて将来どちらかだけにフィールドを追加しても型が結合しないように
+/// する（設計は `docs/design/ws-connection-context-and-close.md` 3 節）。
 ///
 /// # `WsSender` を自身が保持する副作用
 ///
-/// `crate::lib::handle_upgrade` が `on_open` 呼び出し前に構築し、
-/// `crate::session::run_session` へ貸し出してセッション生存期間中ずっと
-/// 保持する。すなわち本型自身が `WsSender`（`mpsc::Sender` のクローン）を
-/// 1 個保持し続けるため、全ハンドラ・呼び出し元が他のクローンを drop
-/// しても、セッションが終了するまで outbound チャネルの送信側は閉じない
-/// （`crate::session` モジュール doc・
-/// `docs/design/ws-connection-context-and-close.md` 5 節を参照）。
+/// `crate::lib::handle_upgrade` が `on_open` 呼び出し前に構築し、`crate::session::run_session` へ
+/// 貸し出してセッション生存期間中ずっと保持する。本型自身が `WsSender`（`mpsc::Sender` の
+/// クローン）を 1 個保持し続けるため、全ハンドラ・呼び出し元が他のクローンを drop しても、
+/// セッションが終了するまで outbound チャネルの送信側は閉じない（`crate::session` モジュール
+/// doc・設計 5 節を参照）。
 ///
-/// イシュー #717 で `info: Arc<ConnRequestInfo>` を追加し、`on_open` 側の
-/// [`WsOpenContext`] と同一の接続元アドレス・主要リクエストヘッダ・query を
-/// `on_message_with_ctx` / `on_close` からも参照可能にした（同じ `Arc` を
-/// 共有、2 回コピーしない）。
+/// 接続元アドレス・主要リクエストヘッダ・query は `info: Arc<ConnRequestInfo>` を
+/// [`WsOpenContext`] と共有して参照できる（同じ `Arc` を共有し、2 回コピーしない）。
 #[non_exhaustive]
 pub struct WsConnContext {
     conn_id: WsConnId,
@@ -1582,57 +1446,36 @@ pub(crate) fn default_handler() -> Arc<dyn WsMessageHandler> {
     Arc::new(EchoHandler)
 }
 
-/// サーバー起点で任意タイミングに WebSocket メッセージを push するための
-/// 送信ハンドル（イシュー #670。親 #669「サーバー起点で任意タイミングに
-/// push できる WebSocket API」の第 1 段）。
+/// サーバー起点で任意タイミングに WebSocket メッセージを push するための送信ハンドル。
 ///
-/// `crate::session::run_session` の受信ループへ bounded mpsc 経由で合流し、
-/// クライアントからの受信・ユーザーハンドラの返信（[`WsOutcome::Reply`]）と
-/// 同一の `WebSocketStream` を単一タスクが排他的に所有した状態で直列に
-/// 送出される（フレームが混ざらないことを構造的に保証する。詳細は
-/// `crate::session` モジュールの doc を参照）。
+/// `crate::session::run_session` の受信ループへ bounded mpsc 経由で合流し、受信・ハンドラの返信
+/// （[`WsOutcome::Reply`]）と同じ `WebSocketStream` を単一タスクが排他的に所有して直列に送出する
+/// （フレームが混ざらないことを構造的に保証する。詳細は `crate::session` モジュールの doc）。
+/// clone 可能で、複数タスクから同時に `send` してよい。`crate::handle_upgrade` が接続ごとに
+/// [`WsOpenContext`] を通じてハンドラへ渡す。
 ///
-/// イシュー #671 で [`WsMessageHandler::on_open`] 経由の公開経路が追加され、
-/// `crate::handle_upgrade` が接続確立ごとに [`WsOpenContext`] を通じてハン
-/// ドラへ渡す。
+/// # 送信キューを流れる内部表現
 ///
-/// clone 可能で、複数タスクから同時に `send` してよい（内部の
-/// `mpsc::Sender` がそのままクローン可能なことに由来する）。
+/// 内部の bounded mpsc（`tx`）はメッセージ（[`Self::send`]）と Close 指示（[`Self::close`]）を
+/// 単一の `OutboundItem` として同一キューへ直列に流す。「close 時点でキュー済みだった push は
+/// Close より前に送出される（打ち切り条件は [`Self::close`] の doc）」という順序保証は、
+/// mpsc の FIFO 特性だけで成り立つ。
 ///
-/// # 送信キューを流れる内部表現（イシュー #710）
+/// `closing`（`Arc<Mutex<CloseState>>`、全 clone で共有）は「以後の enqueue を拒否するか」
+/// （[`Self::close`] の確定済み、またはセッションが送信キューを封鎖済み）の単一の真実源。
+/// `Self::commit_with` が enqueue 判定と同一ロック区間で読み書きするため、「フラグ確認 →
+/// enqueue」の間に別タスクの `close` が割り込んで Close の後ろへメッセージが積まれる TOCTOU は
+/// 起きない。ロック保持中は `.await` しないため、ロックの前に `reserve()`/`try_reserve()` で
+/// `Permit` を確保し、ロック内では同期的な `Permit::send` のみを行う。
 ///
-/// 公開 API 上はメッセージ（[`Self::send`]）と Close 指示（[`Self::close`]）の
-/// 2 系統に見えるが、内部の bounded mpsc（`tx`）は両方を単一の
-/// `OutboundItem` として同一キューへ直列に流す。これにより「close 時点で
-/// キュー済みだった push は Close より前に送出される（打ち切り条件は
-/// [`Self::close`] の doc）」という順序保証が、mpsc の FIFO 特性だけで構造的に
-/// 成り立つ（2 本の別チャネルに
-/// 分けると、消費側でのマージ順序を別途保証する必要が生じる。`crate::session`
-/// の消費側は `OutboundItem` を分岐して処理する）。
+/// # close 確定・封鎖を待機中の呼び出しへ即時伝える仕組み
 ///
-/// `closing`（`Arc<Mutex<CloseState>>` の `closing` フラグ、全 clone で共有）は「以後の enqueue を拒否
-/// するか（[`Self::close`] の確定済み、またはセッションの終了処理で送信キューを
-/// 封鎖済み）」の単一の真実源であり、`Self::commit` が enqueue 判定と同一ロック区間で
-/// 読み書きすることで、「フラグ確認 → enqueue」の間に別タスクの `close` が
-/// 割り込んで Close の後ろへメッセージが積まれる TOCTOU を排除する
-/// （`.claude/rules/coding-rust.md` の「ロック保持中の `.await` を避ける」を
-/// 守るため、ロックを取る前に `reserve()`/`try_reserve()` で `Permit` を
-/// 確保し、ロック内では同期的な `Permit::send` のみを行う）。
-///
-/// # close 確定・封鎖を待機中の呼び出しへ即時伝える仕組み（PR #736 レビュー指摘対応）
-///
-/// `reserve()` は送信キューが満杯だと Ready にならないため、キュー満杯時に
-/// 別 clone の [`Self::close`] が確定しても（またはセッションが送信キューを
-/// 封鎖しても）、キューが実際にドレインされる
-/// （あるいは受信側 `Receiver` が drop される）まで、保留中の [`Self::send`]/
-/// [`Self::close`] は `WsSendError`/`WsCloseError::Closed` を返せない
-/// （満杯キュー上の無関係な push の実配送速度に応答時間が従属してしまう。
-/// `.claude/rules/security.md` のリソース枯渇対策上望ましくない）。
-/// `closed_signal`（`Arc<watch::Sender<bool>>`）で `Self::commit`・
-/// `Self::seal_for_session` が `closing` を true にした直後にブロードキャストし、
-/// `Self::reserve_or_closed`
-/// が `reserve()` とこの信号を手動 race させることで、キューの実ドレインを
-/// 待たず即座に解放する。
+/// `reserve()` は満杯だと Ready にならず、そのままでは別 clone の [`Self::close`] の確定や
+/// セッションの封鎖後も、保留中の `send`/`close` はキューの実ドレインまで `Err` を返せない
+/// （無関係な push の配送速度に応答時間が従属する。`.claude/rules/security.md` のリソース枯渇
+/// 対策上望ましくない）。そこで `Self::commit_with`・`Self::seal_for_session` が `closing` を
+/// true にした直後に `closed_signal`（`watch`）へ送り、`Self::reserve_or_closed` が `reserve()`
+/// とこの信号を手動 race させて、キューの実ドレインを待たず即座に解放する。
 #[derive(Clone)]
 pub struct WsSender {
     tx: mpsc::Sender<OutboundItem>,
@@ -1643,7 +1486,7 @@ pub struct WsSender {
     /// close 要求の数（`CloseRequest` を参照）。
     closing: Arc<Mutex<CloseState>>,
     /// close 要求（確定前を含む）の有無を `crate::session::CloseBound` へ伝える
-    /// watch シグナル（Cursor Bugbot 指摘対応）。値は「確定前の要求がある、
+    /// watch シグナル。値は「確定前の要求がある、
     /// または `closing`」で、`closing` と同じロック区間で計算してから送る。
     /// `send_replace` で送るため受信側の生存を要しない。
     close_request_signal: Arc<watch::Sender<bool>>,
@@ -1669,7 +1512,7 @@ struct CloseState {
 }
 
 /// [`WsSender::close`] の要求を、確定するまで（または呼び出しの future が
-/// drop されるまで）記録する RAII ガード（Cursor Bugbot 指摘対応）。
+/// drop されるまで）記録する RAII ガード。
 ///
 /// 送信キューが満杯だと `close()` は空きを待って確定できず、受信を止めた
 /// クライアント相手ではその間セッションが先行 push の送出で止まる。セッションが
@@ -1679,7 +1522,7 @@ struct CloseState {
 struct CloseRequest<'a>(&'a WsSender);
 
 // `close_request_signal` の送信は、要求数の更新と同じ `closing` のロック区間で
-// 行う（PR #736 レビュー指摘対応）。ロック解放後に送ると、並行する取り下げ
+// 行う。ロック解放後に送ると、並行する取り下げ
 // （false を計算 → 解放 → 遅れて送信）と新規要求（true）の送信順が逆転し、
 // 要求が残っているのに最終値が false になって期限が解除されうる。ロック区間内
 // なら送信順は要求数の更新順と一致する。受信側（`crate::session::CloseBound`）は
@@ -1739,8 +1582,8 @@ pub(crate) enum OutboundItem {
 /// （Mandatory Extension。クライアント専用で、サーバーは送らない。RFC 6455
 /// 7.4.1 節）・未割り当ての `1016..=2999`・範囲外（`<1000`・`>=5000`）は拒否する。tungstenite の
 /// `CloseCode::is_allowed()` は `1014`（Bad Gateway）を知らず拒否するため使わない
-/// （Cursor Bugbot 指摘対応。なお tungstenite 0.30 のクライアントは受信した
-/// `1014` に 1002 で応答する。相手側の実装の制限）。
+/// （なお tungstenite 0.30 のクライアントは受信した `1014` に 1002 で応答する。
+/// 相手側の実装の制限）。
 fn is_sendable_close_code(code: u16) -> bool {
     matches!(code, 1000..=1003 | 1007..=1009 | 1011..=1014 | 3000..=4999)
 }
@@ -1753,37 +1596,26 @@ const MAX_CLOSE_REASON_BYTES: usize = 123;
 impl WsSender {
     /// `msg` をセッションの送信キューへ入れる。
     ///
-    /// チャネルが満杯の場合、受信側（`crate::session::run_session`）が
-    /// キューを消費するまで `.await` で待機する契約（
-    /// `crates/core/src/streaming.rs` の `BodyWriter::send` と同型の
-    /// バックプレッシャ。無制限バッファ化を防ぐリソース枯渇 DoS 対策、
-    /// `.claude/rules/security.md`）。
+    /// チャネルが満杯の場合、受信側（`crate::session::run_session`）がキューを消費するまで
+    /// `.await` で待機する（`crates/core/src/streaming.rs` の `BodyWriter::send` と同型の
+    /// バックプレッシャ。無制限バッファ化を防ぐ DoS 対策、`.claude/rules/security.md`）。
     ///
-    /// セッションが既に終了している場合（受信側が drop 済み）、または
-    /// 既に [`Self::close`] が呼ばれている場合は [`WsSendError`] を返す
-    /// （イシュー #710 で追加。close 後の送信を一貫して拒否するフェイル
-    /// クローズ契約）。セッションの世代キャンセル（最終 graceful
-    /// shutdown・rebind 世代 drain）発火時は、ブロック中の呼び出しも
-    /// `WebSocketConfig::close_grace` の満了を待たず即座にこのエラーで
-    /// 解放される（`crate::session` が cancel 発火時に受信側 `Receiver` を
-    /// 明示的に drop するため。イシュー #670 の受け入れ基準 3）。
+    /// セッションが既に終了している場合（受信側が drop 済み）、または既に [`Self::close`] が
+    /// 呼ばれている場合は [`WsSendError`] を返す（close 後の送信を一貫して拒否するフェイル
+    /// クローズ契約）。キュー満杯の `reserve()` 待ちの間でも、別 clone の [`Self::close`] の確定・
+    /// 送信キューの封鎖・世代キャンセル（最終 graceful shutdown・rebind 世代 drain）があれば、
+    /// キューの実ドレインや `WebSocketConfig::close_grace` の満了を待たず即座に同エラーで解放
+    /// される（`Self::reserve_or_closed` の doc。世代キャンセルは `crate::session` が受信側
+    /// `Receiver` を明示的に drop するため）。
     ///
-    /// 送信キューが満杯の状態で本呼び出しが `reserve()` 待ちに入っている
-    /// 間に別 clone の [`Self::close`] が確定した場合も、キューの実ドレインを
-    /// 待たず即座に [`WsSendError`] を返す（`Self::reserve_or_closed` の
-    /// doc を参照、PR #736 レビュー指摘対応）。
-    ///
-    /// `WsOutcome::Close`（イシュー #711）: ハンドラが `WsOutcome::Close`（または
-    /// `Err`）を返した時点で、`crate::session::flush_outbound` が送信キューを
-    /// 封鎖し、受信側を `close()`（drop ではなく）する。これにより、`ws.close()` の送出完了を
-    /// 待たず（応答を読まないクライアント相手では送出自体が長時間ブロック
-    /// しうる）、ブロック中の本メソッド呼び出しも即座にこのエラーで
-    /// 解放される。閉鎖より前に本メソッドが `Ok` を返したメッセージは、
-    /// `WebSocketConfig::close_grace`（既定 10 秒）の超過・世代キャンセル・
-    /// 排出中の送信失敗で打ち切られない限り、セッション終了前に送出される
-    /// （`WsOutcome::Close` の場合は Close フレームより先。ハンドラ `Err` の
-    /// 場合は Close フレームを送らずに終了する）。打ち切られた場合、残りの
-    /// メッセージと Close フレームは送出されない（二次 DoS 対策。
+    /// `WsOutcome::Close`: ハンドラが `WsOutcome::Close`（または `Err`）を返した時点で
+    /// `crate::session::flush_outbound` が送信キューを封鎖し、受信側を drop ではなく `close()`
+    /// する。応答を読まないクライアント相手では `ws.close()` の送出が長時間ブロックしうるが、
+    /// その完了を待たずに、ブロック中の本メソッド呼び出しも即座にこのエラーで解放される。
+    /// 封鎖前に `Ok` を返したメッセージは、`close_grace`（既定 10 秒）超過・世代キャンセル・
+    /// 排出中の送信失敗で打ち切られない限り、セッション終了前に送出される（`WsOutcome::Close`
+    /// なら Close フレームより先。ハンドラ `Err` なら Close フレームを送らずに終了する）。
+    /// 打ち切られた場合、残りのメッセージと Close フレームは送出されない（二次 DoS 対策。
     /// `crate::session::FlushOutcome::TimedOut` を参照）。
     pub async fn send(&self, msg: WsMessage) -> Result<(), WsSendError> {
         let permit = self.reserve_or_closed().await.map_err(|()| WsSendError)?;
@@ -1791,38 +1623,30 @@ impl WsSender {
             .map_err(|_msg| WsSendError)
     }
 
-    /// `msg` をセッションの送信キューへ待たずに入れようとする（イシュー
-    /// #709、親 #708）。
+    /// `msg` をセッションの送信キューへ待たずに入れようとする。
     ///
-    /// [`Self::send`] との違いは、チャネルが満杯でも `.await` で待機せず、
-    /// 即座に「満杯（[`WsTrySendError::Full`]）」と「セッション終了済み
-    /// （[`WsTrySendError::Closed`]）」を区別して返す点のみ。順序保証は
-    /// [`Self::send`] と同じ（`Ok` を返したメッセージは、送信キューを流れる
-    /// 単一の `OutboundItem` チャネルの FIFO 特性により、後から確定する
-    /// [`Self::close`] の Close フレームより前に送出される。[`Self`] の
-    /// 「送信キューを流れる内部表現」節を参照）。エラー時は送れなかった
-    /// `msg` をそのまま返すため、呼び出し側で再試行・破棄を選べる。
+    /// [`Self::send`] との違いは、チャネルが満杯でも `.await` で待機せず、即座に「満杯
+    /// （[`WsTrySendError::Full`]）」と「セッション終了済み（[`WsTrySendError::Closed`]）」を
+    /// 区別して返す点のみ。順序保証は [`Self::send`] と同じ（[`Self`] の「送信キューを流れる
+    /// 内部表現」節）。エラー時は送れなかった `msg` をそのまま返すため、呼び出し側で再試行・
+    /// 破棄を選べる。
     ///
-    /// # 満杯と終了の判定順（フェイルクローズ）
+    /// # 満杯と終了の判定順
     ///
     /// 1. `try_reserve()` を試みる。`Closed`（受信側 drop 済み）ならそのまま
     ///    [`WsTrySendError::Closed`] を返す。
-    /// 2. `Full` の場合、`close_committed`（非公開）を確認する。close が
-    ///    確定していて、かつキューも満杯のとき（別 clone の `close()` が
-    ///    最後の空き枠を埋めて確定した場合を含む）、`try_reserve` 単体では
-    ///    `Full` を返してしまうため、こちらで [`WsTrySendError::Closed`] へ
-    ///    変換する（切断済みを「後で空くかもしれない満杯」と誤って伝えない。
-    ///    codex/review・Cursor Bugbot 指摘対応）。確定していなければそのまま
-    ///    [`WsTrySendError::Full`] を返す。
-    /// 3. `Ok`（permit 取得）の場合は `commit_with`（非公開）で確定する。
-    ///    permit を取得した後に別 clone の `close()` が確定した場合も、
-    ///    同じロック区間の判定で `Closed` に変換される（`send` と同一の
-    ///    フェイルクローズ判定を共有する）。
+    /// 2. `Full` の場合、`close_committed`（非公開）を確認する。close が確定していて、かつ
+    ///    キューも満杯のとき（別 clone の `close()` が最後の空き枠を埋めて確定した場合を含む）は
+    ///    [`WsTrySendError::Closed`] へ変換する（切断済みを「後で空くかもしれない満杯」と
+    ///    誤って伝えない）。確定していなければそのまま [`WsTrySendError::Full`] を返す。
+    /// 3. `Ok`（permit 取得）の場合は `commit_with`（非公開）で確定する。permit を取得した後に
+    ///    別 clone の `close()` が確定した場合も、同じロック区間の判定で `Closed` に変換される
+    ///    （`send` と同一のフェイルクローズ判定を共有する）。
     ///
     /// [`Self::idle_timeout`][`crate::config::WebSocketConfig::idle_timeout`]
-    /// は延長しない（[`Self::send`] と同じ push 契約、Issue #175 の DoS
-    /// 対策を後退させない）。同期関数のため `on_open` のようなハンドラの
-    /// 同期コンテキストから `tokio::spawn` なしで直接呼べる。
+    /// は延長しない（[`Self::send`] と同じ push 契約。idle timeout の DoS 対策を後退させない）。
+    /// 同期関数のため、`on_open` のようなハンドラの同期コンテキストから `tokio::spawn` なしで
+    /// 直接呼べる。
     ///
     /// # Examples
     ///
@@ -1903,17 +1727,11 @@ impl WsSender {
     pub fn try_send(&self, msg: WsMessage) -> Result<(), WsTrySendError> {
         let permit = match self.tx.try_reserve() {
             Ok(permit) => permit,
-            // キューが満杯（`Full`）でも、別 clone の `close()` が既に確定
-            // している可能性がある（`close()` が最後の空き枠を使って
-            // permit を確保・`commit_with` で確定させた場合。TOCTOU、
-            // codex/review・Cursor Bugbot 指摘対応）。`close_committed()`
-            // を都度確認することで、切断済みを「後で空くかもしれない満杯」
-            // と誤って伝えない。`close_committed()` は `commit_with` と同じ
-            // `closing` ロックを経由するため、ここで読む値は本呼び出しの
-            // 直前までに確定した close の有無を正確に反映する
-            // （事前確認を廃し `Full` 時のみ確認することで、
-            // 「確認 → `try_reserve` の間」に生じていた TOCTOU の窓
-            // 自体を無くしている）。
+            // キューが満杯（`Full`）でも、別 clone の `close()` が最後の空き枠で permit を
+            // 確保して確定済みの可能性がある（TOCTOU）。`close_committed()` は `commit_with` と
+            // 同じ `closing` ロックを経由するため、切断済みを「後で空くかもしれない満杯」と
+            // 誤って伝えない。`Full` のときだけ確認することで、「確認 → `try_reserve` の間」の
+            // 窓自体をなくしている。
             Err(mpsc::error::TrySendError::Full(())) => {
                 return if self.close_committed() {
                     Err(WsTrySendError::Closed(msg))
@@ -1929,110 +1747,53 @@ impl WsSender {
             .map_err(WsTrySendError::Closed)
     }
 
-    /// サーバー起点で Close ハンドシェイクを開始する（イシュー #710、親
-    /// #708「サーバー起点で任意タイミングに Close を送れる WebSocket
-    /// API」）。`on_message` の戻り値 `WsOutcome::Close`
-    /// （[`CloseReason::HandlerClose`]）と異なり、`on_open` から `spawn`
+    /// サーバー起点で Close ハンドシェイクを開始する（設計は
+    /// `docs/design/ws-connection-context-and-close.md` 12 節）。
+    ///
+    /// `WsOutcome::Close`（[`CloseReason::HandlerClose`]）と異なり、`on_open` から `spawn`
     /// したタスク等、ハンドラの外からも任意のタイミングで呼べる。
     ///
     /// # 順序保証
     ///
-    /// 本呼び出しより前に [`Self::send`] が `Ok` を返した push メッセージは、
-    /// Close フレームより先に送出される（[`Self`] の「送信キューを流れる内部
-    /// 表現」節を参照。単一の bounded mpsc を経由するため FIFO 順序が保たれる）。
-    /// ただし「完了タイミング」節の打ち切り条件（`close_grace` 超過・世代キャンセル・
-    /// idle timeout・Ping keepalive の pong timeout（イシュー #713）・送出失敗）
-    /// に当たると、残りの push と Close フレームは送出されない。close の `reserve()` 待ち
-    /// 中に先に permit を得た `send` は Close より前に並ぶ。close が
-    /// 確定した**後**に enqueue しようとした `send` は必ず `Err` になる
-    /// （`Self::commit` が同一ロック区間で判定するため、「送信済みなのに
-    /// Close の後ろへ積まれて破棄される」という静かなデータ欠落は起こらない）。
+    /// 本呼び出しより前に [`Self::send`] が `Ok` を返した push は Close フレームより先に送出される
+    /// （[`Self`] の「送信キューを流れる内部表現」節）。close が確定した**後**に enqueue しようと
+    /// した `send` は必ず `Err` になり（`Self::commit_with` が同一ロック区間で判定する）、Close の
+    /// 後ろへ積まれて破棄される静かなデータ欠落は起こらない。セッションによる送信キューの封鎖
+    /// （ハンドラの `Err`/`WsOutcome::Close`）と競合した場合は、封鎖より前に確定すれば `Ok`、
+    /// 後なら [`WsCloseError::Closed`] を返す（`crate::session::flush_outbound` の doc を参照）。
     ///
-    /// セッションがハンドラの `Err`/`WsOutcome::Close` で送信キューを封鎖する
-    /// 処理と競合した場合、本メソッドは封鎖より前に確定すれば `Ok` を返し、
-    /// その Close は `close_grace` 超過・世代キャンセル・排出中の送信失敗で
-    /// 打ち切られない限り送出される。封鎖より後なら
-    /// [`WsCloseError::Closed`] を返す（`crate::session::flush_outbound` の
-    /// doc を参照）。
+    /// # 検証とエラー
     ///
-    /// # 検証（RFC 6455 7.4 節・5.5 節）
-    ///
-    /// - `code`: RFC 6455 7.4 節と IANA WebSocket Close Code Number Registry
-    ///   に基づき、`1000..=1003`・`1007..=1009`・`1011..=1014`・`3000..=4999`
-    ///   のみを許可する。それ以外（`<1000`・`1004`・`1005`・`1006`・`1010`
-    ///   （クライアント専用）・`1015`・予約域 `1016..=2999`・`>=5000`）は
-    ///   [`WsCloseError::InvalidCode`] を返す。この検証で拒否した場合、close
-    ///   済みフラグは立たず、以後の `send`/`close` は通常どおり成功しうる（不正なフレームを実際には
-    ///   送出しない入力検証、`.claude/rules/security.md`）。
-    /// - `reason`: UTF-8 は `&str` の型で保証されるが、バイト長が
-    ///   `MAX_CLOSE_REASON_BYTES`（123 バイト、制御フレーム payload 上限
-    ///   125 バイトから close code 2 バイトを引いた値）を超える場合は
-    ///   [`WsCloseError::ReasonTooLong`] を返す（検証失敗時も close 済み
-    ///   フラグは立たない）。
-    ///
-    /// # 2 回目以降の呼び出し・セッション終了後の呼び出し
-    ///
-    /// 検証を通過した後、既に close 済み（2 回目以降の呼び出し）、または
-    /// セッションが既に終了している（受信側 drop 済み）場合は
-    /// [`WsCloseError::Closed`] を返す（フェイルクローズ、[`Self::send`] の
-    /// close 後の挙動と一貫させる）。
+    /// `code` は `is_sendable_close_code`（RFC 6455 7.4 節）の許可範囲のみ、`reason` は
+    /// `MAX_CLOSE_REASON_BYTES`（123 バイト）以内のみ受け付け、違反は
+    /// [`WsCloseError::InvalidCode`]/[`WsCloseError::ReasonTooLong`] を返す（close 済みフラグは
+    /// 立てず、以後の `send`/`close` は通常どおり成功しうる。`.claude/rules/security.md`）。
+    /// 検証後に既に close 済み、またはセッションが終了済みなら [`WsCloseError::Closed`] を返す
+    /// （フェイルクローズ。[`Self::send`] の close 後の挙動と一貫）。
     ///
     /// # 完了タイミング
     ///
-    /// `.await` から戻るのは Close 指示をキューへ enqueue した時点であり、
-    /// ワイヤ上の送出完了を待たない（[`Self::send`] と同型のバック
-    /// プレッシャ契約。チャネルが満杯なら受信側が消費するまで待機する）。
+    /// `.await` から戻るのは Close 指示を enqueue した時点で、ワイヤ上の送出完了は待たない。
+    /// 検証後に close の要求が記録され（確定待ちの間も含む）、セッションは要求の観測から
+    /// `WebSocketConfig::close_grace`（既定 10 秒）以内に Close ハンドシェイクを終えるか接続を
+    /// 打ち切る（クライアントが受信を止めていても有界。終了理由は `CloseReason::SenderClose`。
+    /// 世代キャンセル・idle timeout・pong timeout が先に発火したときは、その経路の契約と終了理由
+    /// `Cancelled`/`IdleTimeout`/`PongTimeout` に従う）。打ち切られると残りの push と Close は
+    /// 送出されず、確定前なら待機中の本メソッドは [`WsCloseError::Closed`] を返す。確定前に
+    /// future を drop すると要求は取り下げられる（ほかに要求がなければ期限も解除される）。
+    /// ワイヤ上の完了待ちの代替 [`Self::closed`] は、`SenderClose` 経路では Close フレームの
+    /// 書き込み前に受信側が drop されるため、セッション終了より早く完了しうる。
     ///
-    /// 本メソッドを呼ぶと、検証を通った時点で close の要求が記録される
-    /// （送信キューが満杯で確定を待っている間も含む）。セッションは要求を
-    /// 観測した時点（通常は呼び出しの直後）から `WebSocketConfig::close_grace`
-    /// （既定 10 秒）以内に、先行する push の送出・Close フレームの送出・応答
-    /// 待ちを終えるか、接続を打ち切る（クライアントが受信を止めていても有界。
-    /// 打ち切った場合の終了理由も `CloseReason::SenderClose`）。ただし、その
-    /// 間に世代キャンセル・idle timeout・Ping keepalive の pong timeout
-    /// （イシュー #713）が先に発火した場合は、その経路の契約（発火時点から
-    /// `close_grace`、終了理由 `Cancelled`/`IdleTimeout`/`PongTimeout`）に従う。
-    /// close を要求していない間の push の送出には期限を設けない。
+    /// # ハンドラ実行中に呼ぶ場合
     ///
-    /// 確定前に `close_grace` を超えてセッションが打ち切られた場合、本メソッドは
-    /// （呼び出しがまだ待機中なら）[`WsCloseError::Closed`] を返す（ハンドラの
-    /// 中から呼んだ場合はハンドラの future ごと drop される）。確定前に本メソッドの
-    /// future を drop すると要求は取り下げられ、ほかに要求がなければ期限も解除
-    /// される。
-    ///
-    /// ワイヤ上の完了（セッション終了）を待ちたい場合の代替として
-    /// [`Self::closed`] があるが、本メソッドが起こす `SenderClose` 経路
-    /// （`crate::session`）では、実際に Close フレームを書き込みピアの
-    /// 応答をドレインする処理（`close_and_drain`）より**前**に受信側
-    /// `Receiver` が drop される。そのため [`Self::closed`] は Close
-    /// フレームがワイヤへ送出される前、セッションが本当に終了するより
-    /// 早い時点で完了しうる（cancel・idle timeout 経路と同じ挙動。
-    /// 詳細・完了時点の一次情報は [`Self::closed`] の doc を参照）。
-    ///
-    /// # ハンドラ実行中に呼ぶ場合の注意（[`Self::closed`] とは異なる）
-    ///
-    /// [`Self::closed`] とは異なり、本メソッドを `on_message`/
-    /// `on_message_with_ctx` の実装の中でインライン `await` してもデッド
-    /// ロックしない（`crate::session::run_handler_with_outbound_drain` が
-    /// ハンドラ実行中も outbound チャネルを消化し続けるため）。ただし、
-    /// セッションがハンドラの戻り値の送出を始める直前に close の確定を判定する
-    /// 時点（`WsOutcome::Reply` は送信キューと同じロックでの確認、
-    /// `WsOutcome::Close` は送信キューの封鎖）より前に本メソッドが確定（同じ
-    /// ロック区間での close 済みフラグの更新）していれば、その戻り値は**破棄
-    /// され送出されない**（ハンドラの実行中か完了後の送信キュー排出中かを
-    /// 問わない。RFC 6455 5.5.1 節: Close フレームの後にデータフレームを送れない
-    /// ため）。判定より後に確定した場合、`Reply` は Close より先に送出されうる
-    /// （close 要求の観測から `close_grace` で打ち切る）。呼び出し後に返す値に意味を持たせ
-    /// たい場合は、本メソッドを `on_open` 等から `tokio::spawn` した別
-    /// タスクから呼ぶ構成にする（ハンドラ自身の戻り値と競合しない）。
+    /// [`Self::closed`] と異なり、ハンドラ内でインライン `await` してもデッドロックしない
+    /// （`crate::session::run_handler_with_outbound_drain` がハンドラ実行中も outbound を消化する）。
+    /// ただし、セッションがハンドラの戻り値の送出前に行う close 確定の判定より前に本メソッドが
+    /// 確定していれば、その戻り値は**破棄され送出されない**（RFC 6455 5.5.1 節: Close の後に
+    /// データフレームを送れない）。戻り値に意味を持たせたい場合は、`on_open` 等から
+    /// `tokio::spawn` した別タスクから呼ぶ。
     ///
     /// # Examples
-    ///
-    /// （`on_open` で spawn したタスクから push を数件送ったあと
-    /// `close(4000, "bye")` を呼ぶ。クライアントは push を順に受け取り、
-    /// 最後に code 4000・reason "bye" の Close を受け取る。クライアントが
-    /// 受信を止めていた場合も、セッションは close の要求から `close_grace`
-    /// 以内に終わる。）
     ///
     /// ```
     /// use std::time::Duration;
@@ -2157,38 +1918,26 @@ impl WsSender {
         .map_err(|()| WsCloseError::Closed)
     }
 
-    /// `permit` を使って `value` を `OutboundItem` へ変換・確定送出する共通
-    /// ヘルパー（イシュー #710。イシュー #709 で `value`/`into_item` へ
-    /// ジェネリック化し、close 済みで拒否した場合に `value` をそのまま
-    /// 呼び出し元へ返せるようにした。[`Self::try_send`] が送れなかった
-    /// [`WsMessage`] を [`WsTrySendError`] で返すために必要）。
+    /// `permit` を使って `value` を `OutboundItem` へ変換・確定送出する共通ヘルパー。
     ///
-    /// close 済みフラグの確認 → （`closing_after` なら）フラグを立てる →
-    /// `into_item(value)` の変換 → `permit.send`（同期）の手順を
-    /// [`Self::closing`] の同一ロック区間で行うことで、「フラグ確認と
-    /// enqueue の間に別タスクの [`Self::close`] が割り込んで Close の後ろへ
-    /// メッセージが積まれる」という TOCTOU を構造的に排除する（[`Self`] の
-    /// doc を参照。ロック保持中は `.await` しない、
+    /// close 済みフラグの確認 → （`closing_after` なら）フラグを立てる → `into_item(value)` の変換
+    /// → `permit.send`（同期）を [`Self::closing`] の同一ロック区間で行い、「フラグ確認と enqueue
+    /// の間に別タスクの [`Self::close`] が割り込んで Close の後ろへメッセージが積まれる」TOCTOU を
+    /// 構造的に排除する（[`Self`] の doc を参照。ロック保持中は `.await` しない、
     /// `.claude/rules/coding-rust.md`）。
     ///
-    /// 既に close 済みの場合は `permit` を drop して `Err(value)` を返す
-    /// （呼び出し元が [`WsSendError`]/[`WsCloseError::Closed`]/
-    /// [`WsTrySendError::Closed`] へ変換する）。`into_item` は close 済みの
-    /// 場合は呼ばれない（`value` の変換コストを払わずに返せる）。
+    /// 既に close 済みの場合は `permit` を drop して `Err(value)` を返し（呼び出し元が
+    /// [`WsSendError`]/[`WsCloseError::Closed`]/[`WsTrySendError::Closed`] へ変換する）、
+    /// `into_item` は呼ばない。`value` は呼び出し元へそのまま返る（[`Self::try_send`] 用）。
     ///
-    /// **セッション側の封鎖との関係（PR #736 レビュー指摘対応）**:
-    /// `crate::session::flush_outbound` は [`Self::seal_for_session`] で
-    /// 同じ `closing` ロックの区間内に封鎖状態を立てる。ロックの前後関係から、
-    /// 封鎖より前に本メソッドが `Ok` を返した項目は封鎖時点でキューに入って
-    /// おり、封鎖より後の呼び出しは `Err` になる。このため同関数は permit
-    /// 保持者の確定を待たず、`try_recv()` だけで排出を終えられる（tokio の
-    /// 受信側の起床挙動に依存しない）。
+    /// **セッション側の封鎖との関係**: `crate::session::flush_outbound` は
+    /// [`Self::seal_for_session`] で同じ `closing` ロックの区間内に封鎖状態を立てる。封鎖より前に
+    /// 本メソッドが `Ok` を返した項目は封鎖時点でキューに入っており、封鎖より後の呼び出しは `Err`
+    /// になる。このため同関数は permit 保持者の確定を待たず、`try_recv()` だけで排出を終えられる
+    /// （tokio の受信側の起床挙動に依存しない）。
     ///
-    /// `closing_after` で close 済みへ遷移させた場合は、ロック解放後に
-    /// `closed_signal` へブロードキャストし、送信キュー満杯で
-    /// `Self::reserve_or_closed` の中で保留中の他 clone を即時に解放する
-    /// （PR #736 レビュー指摘対応。`send` はロックを保持したまま行わない
-    /// ため `.claude/rules/coding-rust.md` の制約を破らない）。
+    /// `closing_after` で close 済みへ遷移させた場合は、ロック解放後に `closed_signal` へ送り、
+    /// 満杯で `Self::reserve_or_closed` に保留中の他 clone を即時に解放する（`send` はロック外）。
     fn commit_with<T>(
         &self,
         permit: mpsc::Permit<'_, OutboundItem>,
@@ -2218,11 +1967,11 @@ impl WsSender {
     }
 
     /// セッションの終了処理で送信キューを封鎖する（`pub(crate)`、
-    /// `crate::session` 専用。PR #736 レビュー指摘対応）。`crate::session` は
+    /// `crate::session` 専用）。`crate::session` は
     /// 受信側を閉じる・drop する前に必ず本メソッドを呼ぶ（受信側を所有する
     /// `OutboundGuard` の `seal`/`release`/`Drop` が呼ぶ）。
     ///
-    /// `closing` を [`Self::commit`] と同じロック区間で true にし、以後の
+    /// `closing` を [`Self::commit_with`] と同じロック区間で true にし、以後の
     /// [`Self::send`]/[`Self::close`] を `Err` にする。ロック解放後に
     /// `closed_signal` を送り、送信キュー満杯で待機中の呼び出しを解放する。
     /// ロック保持中は `.await` せず、ほかのロックも取らない（デッドロックの
@@ -2238,9 +1987,9 @@ impl WsSender {
         let _ = self.closed_signal.send(true);
     }
 
-    /// `closing` を [`Self::commit`] と同じロックで読み、[`Self::close`] の確定
+    /// `closing` を [`Self::commit_with`] と同じロックで読み、[`Self::close`] の確定
     /// （またはセッションの封鎖）の有無を返す（`pub(crate)`、`crate::session`
-    /// 専用。PR #736 codex P1 指摘対応）。
+    /// 専用）。
     ///
     /// セッションは Reply の送出を始める直前（間に `.await` を挟まない）に本
     /// メソッドで判定し、`true` なら Reply を破棄して Close 指示の処理へ進む。
@@ -2256,7 +2005,7 @@ impl WsSender {
     }
 
     /// close 要求（確定前を含む）の有無を観測する watch 受信側を返す
-    /// （`pub(crate)`、`crate::session` 専用。Cursor Bugbot 指摘対応）。
+    /// （`pub(crate)`、`crate::session` 専用）。
     /// セッションは要求を観測した時点から `close_grace` 以内に Close
     /// ハンドシェイクを終えるか接続を打ち切る（`crate::session::CloseBound`）。
     /// 確定前の要求がすべて取り下げられる（`close()` の future が drop される）と
@@ -2267,7 +2016,7 @@ impl WsSender {
     }
 
     /// [`Self::send`]/[`Self::close`] が使う共通の `reserve()` ラッパー
-    /// （PR #736 レビュー指摘対応。`crate::session::race2` と同型の手動
+    /// （`crate::session::race2` と同型の手動
     /// race で、`tokio::select!`（`tokio` の `macros` feature を要求する）
     /// は使わない）。
     ///
@@ -2279,10 +2028,10 @@ impl WsSender {
     ///
     /// close 確定シグナルを `reserve()` より先にポーリングする bias を持つ
     /// （fail-closed。両方が同時に Ready でも close 側を勝たせる。逆でも
-    /// `Self::commit` が同一ロック区間で再判定するため安全性上の実害はない）。
+    /// `Self::commit_with` が同一ロック区間で再判定するため安全性上の実害はない）。
     ///
     /// `closed_signal.subscribe()` は `watch` のバージョン管理に基づくため、
-    /// subscribe から本メソッドの `.await` 完了までの間に `Self::commit` が
+    /// subscribe から本メソッドの `.await` 完了までの間に `Self::commit_with` が
     /// 値を更新しても見逃さない（`borrow()` は常に最新値を返し、
     /// `changed()` は subscribe 時点のバージョンより新しい更新を必ず捉える。
     /// `Self` の doc も参照）。
@@ -2305,47 +2054,27 @@ impl WsSender {
         .await
     }
 
-    /// セッションが outbound push を受け付けなくなるまで待つ（イシュー #727。
-    /// `on_close`（#729、予定）を使わない最小の代替として、切断待ちの表現を
-    /// 提供する）。
+    /// セッションが outbound push を受け付けなくなるまで待つ（切断待ちの表現）。
     ///
-    /// # 意味・完了タイミング
-    ///
-    /// 完了する時点は [`WsSender::send`] が [`WsSendError`] を返し始める時点と
-    /// 同じ（受信側 `mpsc::Receiver` の `close()` または drop）である。
-    /// `crate::session` のすべての終了経路（正常終了・ハンドラエラー・
-    /// `WsOutcome::Close`・プロトコルエラー・future の drop）でこの
-    /// `Receiver` は最終的に drop される。cancel（世代キャンセル）経路・
-    /// idle timeout 経路・Ping keepalive の pong timeout 経路（イシュー
-    /// #713）では、Close ハンドシェイクのドレインより**前**に
-    /// drop されるため、`closed()` はその時点で完了する（[`WsSender::send`]
-    /// の doc にある「`close_grace` の満了を待たず解放」と同じ時点）。
-    /// `WsOutcome::Close` 経路（イシュー #711）・ハンドラ `Err` 経路では、
-    /// `ws.close()` の送出・セッション終了の**前**に受信側が `close()` される
-    /// ため（drop ではないが `Sender::
-    /// closed()` は同様に完了する）、`closed()` も同じく `ws.close()` の
-    /// 完了を待たずに完了する。
-    ///
-    /// どの clone から呼んでも、同じ時点で完了する（[`mpsc::Sender::closed`]
-    /// への薄い委譲であり、送信側の数に依存しない）。
-    ///
-    /// tokio の `Sender::closed` と同じく cancel-safe なので、`select!` や
-    /// `timeout` と組み合わせて打ち切ってよい。
+    /// 完了する時点は [`WsSender::send`] が [`WsSendError`] を返し始める時点と同じ（受信側
+    /// `mpsc::Receiver` の `close()` または drop）。`crate::session` のすべての終了経路でこの
+    /// `Receiver` は最終的に drop される。cancel・idle timeout・Ping keepalive の pong timeout
+    /// 経路では Close ハンドシェイクのドレインより**前**に drop されるため、`closed()` はその
+    /// 時点で完了する（[`WsSender::send`] の doc にある「`close_grace` の満了を待たず解放」と
+    /// 同じ時点）。`WsOutcome::Close` 経路・ハンドラ `Err` 経路では `ws.close()` の送出・
+    /// セッション終了の**前**に受信側が `close()` される（drop ではないが `Sender::closed()` は
+    /// 同様に完了する）ため、`ws.close()` の完了を待たずに完了する。どの clone から呼んでも同じ
+    /// 時点で完了し（[`mpsc::Sender::closed`] への薄い委譲）、cancel-safe なので `select!` や
+    /// `timeout` と組み合わせて打ち切ってよい。ランタイムがタスクを強制終了した場合の完了通知は
+    /// 保証しない。
     ///
     /// # デッドロックに関する注意
     ///
-    /// `on_message` / `on_message_with_ctx` の実装の中でこの `Future` を
-    /// インラインで `await` してはならない。ハンドラの `Future` が実行中は
-    /// `crate::session::run_handler_with_outbound_drain` がクライアントの
-    /// 受信ストリームを読まないため、受信側 `Receiver` はハンドラが返るまで
-    /// drop されず、自己デッドロックになる（世代キャンセル発火時のみ解除
-    /// される）。`closed()` は `on_open` / `on_message_with_ctx` から
-    /// `tokio::spawn` した別タスクでのみ使うこと。
-    ///
-    /// # 既知の限界
-    ///
-    /// ランタイムがタスクを強制終了した場合の完了通知は保証しない
-    /// （タスク自体が消え、待機している `.await` も評価されなくなるため）。
+    /// `on_message` / `on_message_with_ctx` の中でこの `Future` をインラインで `await` しては
+    /// ならない。ハンドラの `Future` が実行中は `crate::session::run_handler_with_outbound_drain`
+    /// がクライアントの受信ストリームを読まず、受信側 `Receiver` もハンドラが返るまで drop
+    /// されないため、自己デッドロックになる（世代キャンセル発火時のみ解除される）。`closed()` は
+    /// `on_open` / `on_message_with_ctx` から `tokio::spawn` した別タスクでのみ使うこと。
     ///
     /// ```
     /// use std::sync::{Arc, Mutex};
@@ -2556,7 +2285,7 @@ impl WsSender {
     }
 
     /// テスト専用: [`Self::close`] の permit 確保だけを行い、確定（`commit`）を
-    /// 呼び出し元へ委ねる（PR #736 レビュー指摘の回帰テスト用）。
+    /// 呼び出し元へ委ねる。
     ///
     /// 本番の [`Self::close`] は permit 確保から `commit` までを同期的に
     /// （間に `.await` を挟まず）行うが、マルチスレッドランタイムでは
@@ -3105,7 +2834,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Cursor Bugbot 指摘対応: `close()` は `reserve` の前に要求を記録し
+    /// `close()` は `reserve` の前に要求を記録し
     /// （満杯キューで確定を待っている間も要求シグナルは true）、確定前に future が
     /// drop されると要求を取り下げる。確定後は true のまま。
     #[tokio::test]
@@ -3328,12 +3057,9 @@ mod tests {
         assert!(err.is_closed());
     }
 
-    /// TOCTOU 回帰テスト（codex/review・Cursor Bugbot 指摘対応、PR #737）:
-    /// キューが満杯の状態で `seal_for_session`（`close()` 確定と同じ
-    /// `closing` ロックを共有する）が先に立つと、`try_reserve` は
-    /// `Full` を返すが、`try_send` は `close_committed()` の再確認で
-    /// `Closed` へ変換しなければならない。修正前の実装（`try_reserve` が
-    /// 返した `Full` をそのまま返す）ではこのアサーションが失敗する。
+    /// TOCTOU 回帰テスト: キューが満杯の状態で `seal_for_session`（`close()` 確定と同じ
+    /// `closing` ロックを共有する）が先に立つと `try_reserve` は `Full` を返すが、`try_send` は
+    /// `close_committed()` の再確認で `Closed` へ変換しなければならない。
     #[tokio::test]
     async fn try_send_returns_closed_when_full_and_sealed_concurrently() {
         let (sender, _rx) = channel(1);
@@ -3553,20 +3279,14 @@ mod tests {
             .ok();
     }
 
-    /// PR #736 レビュー指摘対応（codex P1・Cursor Bugbot Medium）: `close` が
-    /// 確定したあと、送信キューが満杯のまま**受信側が二度と消費しない**
-    /// （実セッションで言えば、Close より手前の項目を書き出すソケット I/O が
-    /// 停止したまま応答が返らない状況を模す）場合でも、`send` はキューの
-    /// 実ドレインを待たず即座に `WsSendError` を返す。
+    /// `close` が確定したあと、送信キューが満杯のまま**受信側が二度と消費しない**（実セッションで
+    /// 言えば、Close より手前の項目を書き出すソケット I/O が停止したまま応答が返らない状況を模す）
+    /// 場合でも、`send` はキューの実ドレインを待たず即座に `WsSendError` を返す。
     ///
-    /// [`close_releases_blocked_waiting_sender`] は受信側が `rx.recv()` を
-    /// 積極的に呼び続けることで解放されるケースを検証済みだが、それだけでは
-    /// 「`close` 確定後、キューが満杯かつ二度と消費されない」という本質的な
-    /// 危険シナリオを再現できない（受信側が消費を続ける限り、旧実装
-    /// （`reserve().await` の完了後に `closing` を確認するだけの実装）でも
-    /// 有界時間内に解放されてしまうため）。本テストは受信側の消費を
-    /// `close` の Close 項目が積まれた直後で完全に止め、`closing` フラグの
-    /// 確定を `reserve()` の実完了より先に検知できることを直接確認する。
+    /// [`close_releases_blocked_waiting_sender`] は受信側が `rx.recv()` を呼び続けて解放される
+    /// ケースを検証するが、それだけでは「確定後にキューが満杯かつ二度と消費されない」危険
+    /// シナリオを再現できない。本テストは受信側の消費を `close` の Close 項目が積まれた直後で
+    /// 完全に止め、`closing` の確定を `reserve()` の実完了より先に検知できることを確認する。
     #[tokio::test]
     async fn send_after_close_on_permanently_full_queue_fails_fast() {
         const CAPACITY: usize = 3;
@@ -3599,12 +3319,9 @@ mod tests {
             .unwrap();
         assert!(sender.is_closed());
 
-        // ここでキューは満杯（CAPACITY/CAPACITY）かつ、テストが `rx` を
-        // 二度と消費しないため永久に満杯のまま。旧実装は `reserve().await`
-        // の完了を待つため無期限にブロックする。新実装は `closing` の
-        // 確定を検知して即座に `Err` を返すはずなので、十分に短い時間内に
-        // 完了することを要求する（`rx` を消費した場合に得られるはずの
-        // 解放とは無関係に、`closing` の確定だけで解放されることの証明）。
+        // キューは満杯（CAPACITY/CAPACITY）で、`rx` は二度と消費されない。`reserve().await` の
+        // 完了を待つと無期限にブロックするため、`closing` の確定だけで即座に `Err` が返ることを
+        // 十分に短い時間内の完了で確かめる。
         let outcome = tokio::time::timeout(
             std::time::Duration::from_millis(500),
             sender.send(WsMessage::Text("after-close".to_string())),
