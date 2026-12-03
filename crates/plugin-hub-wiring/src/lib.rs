@@ -42,6 +42,7 @@
 //! [`audit`] は「正当な 404」と「越境 404」を**監査ログのみで**区別する（外部応答は同一のまま存在秘匿を維持）。
 //! [`outbox`]・[`consent`] は `docs/design/outbox-consent-integration.md` §4.1 の trait 境界で、ゲート通過**後**に
 //! ハンドラ層から呼ぶ。インメモリ実装のみを含み、PostgreSQL 実装は利用側が提供する。
+//! 実 micro-service-hub PoC-13 標準とのフィールド厳密整合の最終確認は実 hub との E2E（#97）で行う。
 
 pub mod audit;
 pub mod auth;
