@@ -18,6 +18,7 @@
 //! - [`Response::see_other`] — 構築時検証済み専用型 [`crate::location::SameOriginLocation`]
 //!
 //! [`Response::redirect`] は `with_header` を薄くラップしたヘルパで、新たな送出経路を増やさない。
+//! 検証なしで動的な値をヘッダとして送出する経路は、今後も追加しない。
 
 /// `Allow` ヘッダ用の検証済みメソッド集合（TASK-177 / #177）。
 ///
