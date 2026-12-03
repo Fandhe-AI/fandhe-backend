@@ -1,26 +1,17 @@
-//! イシュー #906: DPoP を有効にした `JwtGate` の検証コストの計測（NFR-6、プロセス内）。
+//! DPoP を有効にした `JwtGate` の検証コストの計測（NFR-6、プロセス内）。
 //!
-//! REQ-16 の `dpop` の受け入れ基準「DPoP を有効にしたゲートの性能への影響を計測し、記録する」
-//! のための example。`jwt_verify_bench`（#821、DPoP なしの署名検証とキャッシュヒット）と同じ方式で、
-//! 結果は `benches/reports/issue906-jwt-dpop-gate-performance.md` に転記する。設計は
-//! `docs/design/jwt-verify-plugin.md` 9 章。
+//! REQ-16 `dpop` の受け入れ基準「DPoP を有効にしたゲートの性能への影響を計測し、記録する」の
+//! example。設計は `docs/design/jwt-verify-plugin.md` 9 章、結果は
+//! `benches/reports/issue906-jwt-dpop-gate-performance.md` に転記する。`jti` は窓の間は再使用を
+//! 拒否されるため、計測区間の外で一意な `jti` の proof を ops 個作り、試行ごとに認証器を作り直す。
+//! 鍵は `tests/fixtures` のテスト専用鍵で本番使用禁止。トークン・proof・`jti` は出力しない。
 //!
-//! proof の `jti` は窓の間は再使用を拒否されるため、同じリクエストを繰り返す #821 の方式は使えない。
-//! そこで **計測区間の外で** `jti` が一意な proof と `RequestHead` を ops 個作り、試行ごとに新しい
-//! 認証器（= 新しい `ReplayStore`）を作る。計測区間には対象の呼び出しだけを置く。
-//!
-//! シナリオ（アクセストークンは ES256 でキャッシュに載せ、proof の方式だけを変える）:
-//! - D0: DPoP 無効の認証器・ゲートが、同じ `cnf` 付きトークンを `Bearer` で受理するキャッシュヒット（基準）
-//! - D1: `dpop::verify_proof` の直接呼び出し（proof 単体の検証コスト）
-//! - D2: `DpopMode::Required` の認証器 `authenticate_at`（トークンのヒット + proof 検証 + `register`）
-//! - D3: `DpopMode::Required` の `JwtGate::check`（実ゲート経路。D3 - D0 が DPoP 無効時との差）
-//! - D4: `DpopMode::AllowUnboundBearer` の認証器・ゲートが `cnf` のないトークンを `Bearer` で受理する
-//!   経路と、DPoP 無効で同じトークンを渡した場合（HTTP 系列と対になる）
-//! - D5: `ReplayStore::register` 単体（充填中の 1 回あたり、満杯後に窓が過ぎた最初の 1 回の掃除）
-//!
-//! 鍵は `tests/fixtures` のテスト専用鍵で、本番使用禁止。トークン・proof・`jti` は出力しない。
-//! `dpop` feature 必須（`Cargo.toml` の `required-features`）。本体の依存ツリーへ影響しない
-//! （`.claude/rules/pay-for-what-you-use.md`）。
+//! シナリオ（トークンは ES256 でキャッシュに載せ、proof の方式だけを変える）:
+//! - D0: DPoP 無効のゲートが `cnf` 付きトークンを `Bearer` で受理するキャッシュヒット（基準）
+//! - D1・D2・D3: `verify_proof` 単体 / `Required` の `authenticate_at` / `Required` の
+//!   `JwtGate::check`（D3 - D0 が DPoP 無効時との差）
+//! - D4: `AllowUnboundBearer` が `cnf` なしのトークンを `Bearer` で受理する経路
+//! - D5: `ReplayStore::register` 単体（充填中と、満杯後に窓が過ぎた最初の掃除）
 //!
 //! ```bash
 //! cargo run --release -p fandhe-backend-plugin-jwt --features dpop --example jwt_dpop_bench
@@ -29,8 +20,7 @@
 //! 環境変数（任意。0・解析不能な値は既定値に戻す）:
 //! - `FANDHE_BACKEND_JWT_DPOP_BENCH_OPS`（既定 5000）: 1 試行あたりの呼び出し回数
 //! - `FANDHE_BACKEND_JWT_VERIFY_BENCH_TRIALS`（既定 7）: 試行回数（`jwt_verify_bench` と共通）
-//! - `FANDHE_BACKEND_JWT_DPOP_BENCH_REPLAY_FILL`（既定 131072）: D5 で `ReplayStore` へ入れる件数
-//!   （既定は `DEFAULT_REPLAY_CAPACITY`。容量を超える値は上限で打ち切る）
+//! - `FANDHE_BACKEND_JWT_DPOP_BENCH_REPLAY_FILL`（既定 131072）: D5 で `ReplayStore` へ入れる件数（上限は容量）
 
 use std::env;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};

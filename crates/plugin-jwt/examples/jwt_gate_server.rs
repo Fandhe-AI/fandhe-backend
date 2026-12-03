@@ -1,30 +1,22 @@
-//! イシュー #821: JWT ゲートの NFR-6 計測専用サーバ。
+//! JWT ゲートの NFR-6 計測専用サーバ。
 //!
-//! `benches/jwt-nfr6-bench.sh` が、`crates/core/examples/minimal.rs`（ベースライン）と
-//! 本 example（リンクのみ／ゲート有効）を同一条件で比較するために使う。`GET /`・`GET /health`
-//! の応答は `minimal` と同一で、差分が JWT ゲートのコストだけになるようにしている
-//! （`plugin-hub-wiring` の `hub_link_only` と同型）。
+//! `benches/jwt-nfr6-bench.sh` が `crates/core/examples/minimal.rs`（ベースライン）と本 example
+//! （リンクのみ／ゲート有効）を同一条件で比較するために使う。`GET /`・`GET /health` の応答は
+//! `minimal` と同一で、差分が JWT ゲートのコストだけになる。
 //!
 //! 環境変数:
 //! - `FANDHE_BACKEND_JWT_GATE=off`: ゲートを登録しない（リンクコストのみの構成）
 //! - `FANDHE_BACKEND_JWT_BENCH_ALG=es256|rs256`（既定 `es256`）: 書き出すトークンの方式。
 //!   未知の値は起動時にエラー終了する（fail-closed）
-//! - `FANDHE_BACKEND_JWT_BENCH_TOKEN_FILE`: 指定時、起動時に作った有効トークンをこの
-//!   パスへ書く（ゲートの有無によらず書く。全系統に同じ `Authorization` を付けるため）。
-//!   トークンは stdout にもログにも出さない
-//! - `FANDHE_BACKEND_JWT_BENCH_DPOP=off|allow-unbound`（既定 `off`、#906）: `allow-unbound` は
-//!   `dpop` feature 付きビルドでのみ使え、ゲートを `DpopMode::AllowUnboundBearer` で構築する
-//!   （`cnf` のないトークンを `Bearer` で受理する。DPoP を有効にしたゲートを Bearer の通信が
-//!   通るコストの HTTP 計測用）。未知の値、`dpop` feature なしのビルドでの `allow-unbound` は
-//!   起動時にエラー終了する（設定を黙って無視しない、fail-closed）。`Required` で要求ごとに
-//!   proof を付ける経路は、`oha` が固定ヘッダしか送れず `jti` の再使用検知と両立しないため
-//!   HTTP では計測しない（`examples/jwt_dpop_bench.rs` がプロセス内で計測する）
-//! - `FANDHE_BACKEND_JWT_BENCH_ADDR`（既定 `127.0.0.1:3103`）: 待受アドレス。3000 は
-//!   minimal、3100・3101 は hub の examples、3102 は `bench-accept.sh` の既定で使われており、
-//!   3103 はリポジトリ内で未使用のため既定にした
+//! - `FANDHE_BACKEND_JWT_BENCH_TOKEN_FILE`: 指定時、有効トークンをこのパスへ書く（ゲートの有無によらず
+//!   書く）。トークンは stdout にもログにも出さない
+//! - `FANDHE_BACKEND_JWT_BENCH_DPOP=off|allow-unbound`（既定 `off`）: `allow-unbound` は `dpop` feature
+//!   付きビルドでのみ使え、ゲートを `DpopMode::AllowUnboundBearer` で構築する。未知の値や feature なしの
+//!   `allow-unbound` は起動時にエラー終了する（fail-closed）。`Required` は `oha` の固定ヘッダでは
+//!   `jti` の再使用検知と両立しないため HTTP では測らない（`jwt_dpop_bench.rs` がプロセス内で計測する）
+//! - `FANDHE_BACKEND_JWT_BENCH_ADDR`（既定 `127.0.0.1:3103`）: 待受アドレス
 //!
-//! 鍵は `tests/fixtures` のテスト専用鍵で、本番使用禁止。example のため本体の依存
-//! ツリーへ影響しない（`.claude/rules/pay-for-what-you-use.md`）。
+//! 鍵は `tests/fixtures` のテスト専用鍵で、本番使用禁止。example のため本体の依存ツリーへ影響しない。
 //!
 //! ```bash
 //! cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server

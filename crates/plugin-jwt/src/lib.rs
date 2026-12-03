@@ -1,53 +1,23 @@
-//! `fandhe-backend-plugin-jwt`: 汎用 JWT 検証プラグイン（REQ-16、イシュー #812 系）。
+//! `fandhe-backend-plugin-jwt`: 汎用 JWT 検証プラグイン（REQ-16）。
 //!
 //! 拡張点対応: RequestGate
 //!
-//! # 依存方向（依存逆転型プラグイン）
+//! 検証ポリシー [`JwtPolicy`]・鍵集合 [`KeySet`]・検証関数 [`verify()`]・認証器 [`JwtAuthenticator`]・
+//! ゲート [`JwtGate`] を提供する。設計は `docs/design/jwt-verify-plugin.md`。`iss`・`aud`・`typ`・
+//! 許可 `alg` の欠けた構成は型の段階で作れず、`none`・HS 系は [`Algorithm`] に変種がない。
 //!
 //! workspace 全体の依存方向は次の一方向を維持する（依存方向: server → routes → http::*）。
-//! 本クレートは Gate 型パターン（`docs/design/plugin-boundary.md`）に従い
-//! **プラグイン → コアの一方向依存**を取り、コア側に feature や再エクスポートを
-//! 追加しない。利用側サービスが本クレートを依存に加えた場合のみコストが発生し、
-//! 加えない構成では依存・コード・バイナリの増加はゼロ（pay-for-what-you-use）。
-//!
-//! # 実装状況
-//!
-//! 現状は検証ポリシー型 [`JwtPolicy`]、JWKS 鍵集合 [`KeySet`]
-//! （RS256・ES256、[`SharedKeySet`] による差し替え）、トークン検証関数 [`verify()`]
-//! （署名・`typ`・`iss`・`aud`・`exp`・`nbf`、opt-in の有効期間上限）、署名検証結果をキャッシュする
-//! [`JwtAuthenticator`]、`RequestGate` 実装 [`JwtGate`]、未知 `kid` の通知口
-//! [`UnknownKeyNotifier`]。設計は
-//! `docs/design/jwt-verify-plugin.md` を参照。
-//!
-//! `jwks-refresh` feature（既定では無効）を有効にすると、ゲートの外で [`SharedKeySet`] を
-//! 最新に保つ取り直しタスク（定期取得・未知 `kid` 契機・失敗時の現行鍵保持）が使える。
-//! HTTP クライアントも TLS も持たず、取得関数（`JwksFetcher`）をアプリが渡す。
-//! 取得関数の書き方は `docs/guide/jwks-refresh.md` を参照。
-//!
-//! `dpop` feature（既定では無効）を有効にすると、DPoP proof（RFC 9449）の解析と検査
-//! （`jwk`・サムプリント・`ath`・`htm`・`htu`・`iat`）の純関数 `dpop::verify_proof` が使える。
-//! あわせて `jti` の再使用を窓の間だけ有界に保持して拒否する `dpop::ReplayStore` を含み、
-//! 新規依存を足さない。
-//! 認証器へは `JwtAuthenticatorBuilder::dpop`（`dpop::DpopConfig`・`dpop::DpopMode` を必須引数に取る）で配線し、
-//! 設定した認証器は `Authorization: DPoP` と `DPoP` ヘッダを検査する。
-//! ゲートは受理した要求の検証済み `Claims` を `GateVerified` として `RequestExtensions` に入れ、
-//! ハンドラは `JwtGate::verified` で読む（再検証せず、ゲートを通っていない要求は `NotAdmitted`）。
-//! **`dpop` を無効にした、または設定しない下流は、DPoP 結合のトークン（`cnf.jkt` 付き）も
-//! bearer として受理する**。DPoP を強制したい下流は必ず設定すること。
-//!
-//! `iss`・`aud`・`typ`・許可 `alg` の欠けた構成は型の段階で作れない。`none`・HS 系は
-//! [`Algorithm`] に変種がなく、型として表現できない（RFC 8725 3.1・3.8・3.9・3.11・3.12、
-//! RFC 9068 4 節）。
+//! 本クレートは Gate 型パターン（`docs/design/plugin-boundary.md`）に従い**プラグイン → コアの
+//! 一方向依存**を取り、コア側に feature や再エクスポートを追加しない。
 //!
 //! # Cargo feature
 //!
-//! - `dpop`: 新規依存なし。DPoP proof の純関数・`jti` の保持器・認証器への配線（`dpop` モジュールと `JwtAuthenticatorBuilder::dpop`）を有効にする。
-//!   `jti` の保持はゲートごと・プロセスごとで、複数インスタンス間では共有しない（写した proof を
-//!   `iat` の窓の中で別インスタンスへ送る使い回しは防げないため、窓を短くして余地を限る）。
-//!   DPoP を設定していない認証器は、結合トークンも bearer として受理する。設定例は
-//!   リポジトリの `docs/guide/dpop.md`、設計は `docs/design/jwt-verify-plugin.md` 9 章を参照。
-//! - `jwks-refresh`: optional の `tokio`（`time`・`sync`）のみを足す。無効時は依存も
-//!   コードもバイナリ増もゼロ。タスクはアプリが `tokio::spawn` する（本クレートは spawn しない）。
+//! - `dpop`: DPoP proof（RFC 9449）の検査・`jti` の保持器・認証器への配線を有効にする（設定例は
+//!   `docs/guide/dpop.md`）。**`dpop` を無効にした、または設定しない下流は、DPoP 結合のトークン
+//!   （`cnf.jkt` 付き）も bearer として受理する。DPoP を強制したい下流は必ず設定すること。**
+//!   `jti` の保持はゲートごと・プロセスごとで、複数インスタンス間では共有しない（写した proof の
+//!   別インスタンスへの使い回しは防げないため、`iat` の窓を短くして余地を限る）。
+//! - `jwks-refresh`: optional の `tokio` のみを足す。取り直しタスクと取得関数はアプリが用意する（`docs/guide/jwks-refresh.md`）。
 
 // workspace lint の `unsafe_code = "warn"` と併記してよい。ソース側の forbid が
 // lint レベルを引き上げ、unsafe を構造的に排除する。
