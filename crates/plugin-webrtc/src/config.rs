@@ -403,10 +403,10 @@ impl WebRtcConfig {
     /// # 終端 drain との競合
     ///
     /// [`WebRtcConfig::terminal_draining`] の判定は `registry` のロック区間内（`Active` への遷移と
-    /// 同一クリティカルセクション）で行う。ロック外で読むと、`drain::drain_for_shutdown` の
-    /// `take_active_peers` の後に割り込んだ呼び出しが `Reserved` の枠を drain 完了後に `Active` 化し、
-    /// 二度と close されず残存する。`begin_terminal_drain` は `take_active_peers` より必ず先に呼ばれるため、
-    /// ロック内の判定は後者の直後でも確実に拒否できる。
+    /// 同一クリティカルセクション）で行う。フラグをロック外で false と読んだ呼び出しが `take_active_peers`
+    /// の後にロックを取ると、`Reserved` の枠を drain 完了後に `Active` 化し、二度と close されず残存する。
+    /// `begin_terminal_drain` は `take_active_peers` より必ず先に呼ばれるため、ロック内で読めば
+    /// `take_active_peers` の前後どちらに入ってもフラグは既に `true` で確実に拒否できる。
     ///
     /// フラグが `true` の場合、または対象 `slot_id` が既に除去済み（タイムアウト等との競合）の場合は、
     /// 登録を拒否して予約枠も解放し `false` を返す（フェイルクローズ。`.claude/rules/security.md`）。

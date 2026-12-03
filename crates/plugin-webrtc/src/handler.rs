@@ -4,7 +4,7 @@
 //! （`docs/spec/03-poc/webrtc-plugin/core/src/plugins/webrtc.rs`）と同型のパターンを
 //! 踏襲する: 対象パス以外は即 `None` を返し、無関係なリクエストへの性能影響をゼロに
 //! する。新しい拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`）は追加しない
-//! （`crate` ルート doc の「設計上の位置づけ」を参照）。
+//! （`crate` ルート doc の「拡張点対応」を参照）。
 //!
 //! `crates/plugin-webrtc-proxy::handler` が独自の中間 `Response` 型を持つのは配線
 //! 確立前（TASK-8.2-2 時点）の歴史的経緯であり、本クレートは
@@ -237,7 +237,8 @@ impl SignalingGuard {
         // 生成タスクを起こす前に `Building` にする（タスクが先に完了判定へ進んでも、
         // 状態が `Empty` のまま pc を取りこぼさない）。この同期区間に await 点は無い。
         *lock_state(&self.state) = PcState::Building;
-        // `JoinHandle` は捨てる（detach）。abort も、タスクへのタイムアウトも付けない。
+        // `JoinHandle` は捨てる（detach）。abort も、タスクへのタイムアウトも付けない（付けると `build().await` の
+        // キャンセルでドライバが残る問題が戻る）。
         drop(runtime.spawn(run_build(
             Arc::clone(&self.state),
             self.config.clone(),
