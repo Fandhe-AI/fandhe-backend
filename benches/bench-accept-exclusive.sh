@@ -13,7 +13,7 @@
 #   手動実行は FAIL_RETRIES・MAJORITY_TRIALS とも既定 0。PR/push の常設ゲートにはしない
 #   （self-hosted runner 負荷抑制方針、.claude/rules/ci.md）。
 # FAIL_RETRIES（既定 0）: 終了コード 1（FAIL）のときだけ、同一ロック保持中に静穏確認をやり直して指定回数まで
-#   再計測する（`nfr6_run_with_fail_retry`、規約は `benches/README.md` の再試行規約節）。BLOCKED（2）は再試行しない。
+#   再計測する（`nfr6_run_with_fail_retry`、契約は `benches/lib/exclusive.sh` の同関数の doc コメント）。BLOCKED（2）は再試行しない。
 # 終了コード: bench-accept.sh（MAJORITY_TRIALS=3 では多数決結果）の終了コードを透過する。0 = 全 PASS / 1 = FAIL /
 #   2 = BLOCKED（baseline・CORE_BIN 未整備、ロック取得不能、ビルド失敗、静穏未達。値は
 #   `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE` を共用）/ 3 = INCONCLUSIVE（MAJORITY_TRIALS=3 のみ。
@@ -157,10 +157,6 @@ elif [ "${accept_status}" -eq 2 ]; then
     # `accept_status == 2` だけで、bench-accept.sh 自身の BLOCKED（正しい理由を
     # `write_report_conclusion` で記録済み）と再試行前の静穏未達を区別できず、片方に決め打つと
     # 正しい理由を誤った理由で上書きしてしまうため。
-    # （`nfr6_run_with_fail_retry` 由来）かをこの時点の終了コードだけからは判別
-    # できない。前者ケースで「再試行前の静穏未達」と誤指定すると、`bench-accept.sh`
-    # が書いた正しい理由を誤った理由で上書きしてしまうため、両方の可能性を含む
-    # 文言にする（イシュー #478）。
     write_blocked_conclusion "再計測不能（bench-accept.sh 側の BLOCKED、または再試行前の静穏未達のいずれか）のため判定不能"
 elif [ "${accept_status}" -eq 3 ]; then
     # INCONCLUSIVE（イシュー #614、MAJORITY_TRIALS=3 経路専用。`nfr6_run_with_majority`
