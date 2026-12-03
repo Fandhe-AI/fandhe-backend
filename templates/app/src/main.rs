@@ -3,6 +3,8 @@
 //! `crates/core/examples/todo_async.rs`（CRUD 本体）を土台に、複数 feature の配線を 1 つに
 //! まとめた雛形。複製・改変して出発点にする（root workspace から独立した standalone crate、
 //! `templates/app/Cargo.toml` の doc 参照）。
+//! 個々の feature の単独サンプルは各 crate の example（`cors_demo.rs`・`compression_demo.rs`・
+//! `static_demo.rs`・`openapi_custom_doc.rs`）を参照する。
 //!
 //! # 使い方
 //!
@@ -13,7 +15,7 @@
 //!
 //! 起動後 <http://127.0.0.1:3000/index.html> で ToDo UI（`static/index.html`、`static` feature 配信）を開ける。
 //!
-//! # 組み込んだ feature（配線順）
+//! # 組み込んだ feature
 //!
 //! - CRUD 本体: `route_async` / `route_param_async`（`Arc<RwLock<...>>` 共有状態）
 //! - `cors`: `Router::options_fallback` + `Server::cors` の 2 層構成。`compression`: `Server::compression`（gzip）
