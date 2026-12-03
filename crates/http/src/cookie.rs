@@ -1,30 +1,6 @@
-//! Cookie 関連のヘルパ（読み取りパーサ・構築時検証済み書き込み型）。
+//! Cookie の読み取りパーサ（[`parse_cookie_header`]）と構築時検証済みの書き込み型（[`SetCookie`]）。
 //!
-//! 本モジュールは 2 つの独立した責務を持つ。
-//!
-//! - **読み取り**（[`parse_cookie_header`]、イシュー #309）: [`crate::request::RequestHead::header`] /
-//!   [`crate::request::RequestHead::headers`] は生ヘッダ値を返すのみで、
-//!   `Cookie: k=v; k2=v2` を key-value 組へ分解する処理は呼び出し元の責務
-//!   だった（[`crate::query`]・[`crate::form`] と同型の未整備領域）。本モジュール
-//!   はその分解処理を RFC 6265 の cookie-pair 構文に準拠する形で提供し、
-//!   セッション・認証実装（今後のプラグイン）が個別に自前 split を実装するのを防ぐ。
-//! - **書き込み**（[`SetCookie`]、イシュー #303）: [`crate::response::Response::with_header`]
-//!   は CR/LF/NUL・制御文字のみを拒否する汎用ヘッダ検証であり、RFC 6265 の
-//!   cookie-name / cookie-value の文法（`;` や `,` を含む値がヘッダ構造を壊す等）
-//!   までは検証しない。[`SetCookie`] は axum の `CookieJar` 相当の最小サブセット
-//!   として構築時検証済みの専用型を提供し、
-//!   [`crate::response::Response::with_set_cookie`] の唯一の入力とすることで、
-//!   `with_header` と同一のフェイルクローズ設計思想を cookie 属性に拡張する
-//!   （`response.rs` モジュール冒頭 doc の「構築時検証済み専用型」パターンの
-//!   第 2 号、[`crate::response::AllowedMethods`] と同型）。
-//!
-//! # 読み取り側: 呼び出し契約
-//!
-//! [`parse_cookie_header`] は単一 `Cookie` ヘッダ値（1 本）を入力に取る
-//! sans-IO 純関数。複数 `Cookie` ヘッダが届いた場合の結合は
-//! [`crate::request::RequestHead::cookies`] が担う（受け入れ条件 2）。
-//!
-//! # 読み取り側: 構文仕様（RFC 6265 §4.1.1 cookie-pair 準拠）
+//! # 読み取り側
 //!
 //! ```text
 //! cookie-pair   = cookie-name "=" cookie-value
@@ -34,78 +10,21 @@
 //!                 （CTL・SP・DQUOTE・カンマ・セミコロン・バックスラッシュを除く）
 //! ```
 //!
-//! - `cookie-name` は空を許容しない（空名は構文違反）
-//! - `cookie-value` は空を許容する（`k=` は valid）
-//! - DQUOTE で囲んだ値は両端の引用符を除去した内側を返す（除去する契約）
-//! - pair 前後の OWS（RFC 9110 §5.6.3、SP `0x20` / HTAB `0x09` のみ）は trim する。
-//!   `str::trim()` の Unicode 空白全般 trim は使わない（NBSP・BOM 等を誤って除去し
-//!   fail-closed 契約を弱めるため、`crate::request::trim_ows_str`（private ヘルパ）を使う）
+//! - 入力: 単一 `Cookie` ヘッダ値（sans-IO）。複数ヘッダの結合は [`crate::request::RequestHead::cookies`]
+//! - 構文: RFC 6265 §4.1.1 の cookie-pair。pair 前後は OWS（SP / HTAB）だけ trim する（`str::trim()` は NBSP 等の Unicode 空白も除去する）
+//! - fail-closed: 構文違反の pair は読み飛ばさず [`CookieError::InvalidCookiePair`] を返す
+//!   （壊した pair の陰に正規 pair を隠す解析不一致の防止。`.claude/rules/security.md`）
+//! - 上限・非デコード: 組数・全長は分解前に検査し超過時は部分結果を返さない。デコード・同名の採否・接頭辞の信頼判断（接頭辞は未検証）は呼び出し元の責務
 //!
-//! # 読み取り側: 不正組の扱い（fail-closed。受け入れ条件 1）
+//! # 書き込み側
 //!
-//! 構文違反の pair（`=` 欠落・空名・tchar 違反・cookie-octet 違反・空 pair）を
-//! 検出した場合は **明示スキップではなく [`CookieError::InvalidCookiePair`] を
-//! 返す**。他パーサ（[`crate::query`] 等）と異なり Cookie は認証・セッション
-//! 情報を運ぶことが多く、構文違反を暗黙に読み飛ばすと「攻撃者が意図的に
-//! 壊した pair の陰に正規 pair を隠す」類の解析不一致（smuggling）を招きうる
-//! ため、境界検証の穴を作らない fail-closed を採る（`.claude/rules/security.md`）。
-//!
-//! # 読み取り側: DoS 耐性（`.claude/rules/security.md` リソース枯渇対策）
-//!
-//! [`crate::query`] と同じ「分解前に上限を検査し fail-closed で拒否する」
-//! 方針を踏襲する。[`parse_cookie_header`] は組数・全長の 2 上限を検証し、
-//! 超過時は部分結果を返さない。
-//!
-//! # 読み取り側: 非デコード契約
-//!
-//! % デコードは行わない（[`crate::query`]・
-//! [`crate::request::RequestHead::path`] と同じ「無正規化のまま返す」契約）。
-//! デコード・信頼判断・同名 Cookie の採否（first-wins 等）・受信した cookie
-//! 名の `__Host-`/`__Secure-` 接頭辞に基づく信頼判断は呼び出し元の責務とする
-//! （読み取り側では接頭辞を検証しない。書き込み側は次節のとおり構築時に強制する）。
-//!
-//! # 書き込み側: cookie 接頭辞の構築時検証（イシュー #810）
-//!
-//! RFC 6265bis の cookie 接頭辞は、ブラウザがサブドメイン・平文経路からの
-//! cookie 上書き（cookie tossing）を拒否する防御機構である。条件を満たさない
-//! 接頭辞付き cookie はブラウザに黙って無視され防御が効かないため、
-//! [`SetCookie`] は条件を満たさない値を型として作れないようにする（fail-closed）。
-//!
-//! | 接頭辞 | 条件 | 構築経路 |
-//! |--------|------|----------|
-//! | `__Host-` | `Secure`・`Path=/`・`Domain` なし | [`SetCookie::host_prefixed`] |
-//! | `__Secure-` | `Secure` | [`SetCookie::secure_prefixed`] |
-//!
-//! - 接頭辞の判定は ASCII 大文字小文字を区別しない（安全側）。名前は与えられた
-//!   とおりに保持し正規化しない
-//! - [`SetCookie::new`] は接頭辞付き名前を [`CookieError::ReservedPrefix`] で拒否する
-//! - `__Host-` cookie の [`SetCookie::path`] は `/` のみ許可する
-//! - `Secure` を外す API は存在しないため、専用関数で構築した cookie は常に `Secure`
-//! - `Domain` 属性は現状存在せず、`__Host-` の「Domain なし」は型で満たされる。
-//!   **将来 `Domain` 属性を追加する場合は、`__Host-` cookie で拒否する不変条件を
-//!   同時に実装しなければならない**
-//!
-//! # 書き込み側: セッション Cookie の安全な既定値（イシュー #827）
-//!
-//! 認証ハンドラが発行するセッション Cookie は、`HttpOnly`・`Secure`・
-//! `SameSite`・`Path` の付け忘れが XSS 窃取・平文送出・CSRF に直結する。
-//! [`SetCookie::session`] は `HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/` を
-//! 既定で付与する（`Max-Age` は付けずブラウザのセッション寿命に任せる）。
-//! `SameSite` は [`SessionSameSite`]（`Lax` / `Strict` のみ）で変更でき、
-//! `SameSite=None` は型として表せない。
-//!
-//! 削除用の [`SetCookie::session_removal`] は発行用と同じ属性に `Max-Age=0` を
-//! 加えて出力する（属性が食い違うとブラウザ上の Cookie が消えない）。
-//!
-//! 接頭辞との組み合わせ: 既定値（`Secure` + `Path=/`、`Domain` なし）は
-//! `__Host-` / `__Secure-` の条件を満たすため、`session("__Host-sid", v)` を
-//! そのまま受け付ける（`__Host-` の必須化はしない）。接頭辞の条件の強制は
-//! 引き続き [`SetCookie::path`] 等の既存検査が担う。
-//!
-//! # 書き込み側: スコープ外
-//!
-//! `Domain` / `Expires` / `Partitioned` 属性は最小サブセット方針によりスコープ外
-//! （必要になった時点で別イシュー化する、`.claude/rules/out-of-scope-tracking.md`）。
+//! - 入力型: [`SetCookie`] は [`crate::response::Response::with_set_cookie`] の唯一の入力で、RFC 6265 の文法違反を構築時に拒否する
+//! - 接頭辞: 条件を満たさない接頭辞付き cookie はブラウザに黙って無視されるため型として作れない。
+//!   `__Host-` は `Secure`・`Path=/`・`Domain` なし（[`SetCookie::host_prefixed`]）、`__Secure-` は `Secure`
+//!   （[`SetCookie::secure_prefixed`]）。[`SetCookie::new`] は接頭辞付き名を拒否する。
+//!   **`Domain` 属性を足すときは `__Host-` で拒否する不変条件も同時に実装する**
+//! - セッション: [`SetCookie::session`] は `HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/` が既定で `SameSite=None` は表せない。
+//!   [`SetCookie::session_removal`] は同属性に `Max-Age=0` を足す。`Domain` / `Expires` / `Partitioned` は範囲外
 
 /// 単一 `Cookie` ヘッダから許容する cookie-pair 数の上限。
 ///
@@ -212,7 +131,7 @@ fn is_cookie_octet(b: u8) -> bool {
 /// 単一の cookie-pair（`name=value` の 1 組）を検証・分解する（読み取り側）。
 ///
 /// 前後の OWS は呼び出し元（[`parse_cookie_header`]）が trim 済みの前提。
-/// DQUOTE 囲みの値は引用符を除去した内側を返す。
+/// 名前は tchar 1 文字以上、値は cookie-octet のみ（空可）。DQUOTE 囲みは引用符を除去して返す。
 ///
 /// `pub(crate)`: [`crate::request::RequestHead::cookies`] が複数 `Cookie`
 /// ヘッダを跨る累積 DoS 上限をチェックしたうえで、ヘッダごとの `&str` を
@@ -236,18 +155,11 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 
 /// 単一 `Cookie` ヘッダ値を cookie-pair の列へ分解する sans-IO 純関数（読み取り側）。
 ///
-/// `;` 区切りで pair を分割し、各 pair 前後の OWS を trim してから
-/// `parse_cookie_pair` で検証する。区切りは `"; "`（RFC 6265 §5.4 の
-/// サーバ側寛容化）・`";"` 単独のいずれも受理する。
-///
-/// 上限超過・構文違反時は `Vec` を一切構築せず `Err` を返す（fail-closed。
-/// モジュール doc の「読み取り側: 不正組の扱い」「読み取り側: DoS 耐性」節を参照）。
-///
-/// 戻り値は入力 `value` への借用（ゼロコピー）。
+/// `;` 区切りで分割し、各 pair 前後の OWS を trim して `parse_cookie_pair` で検証する。
+/// 区切りは `"; "`（RFC 6265 §5.4 のサーバ側寛容化）・`";"` 単独のどちらも受理する。
+/// 上限超過・構文違反は `Vec` を構築せず `Err`（fail-closed。モジュール doc「読み取り側」参照）。戻り値は入力の借用。
 ///
 /// # Examples
-///
-/// 複数 pair を `"; "` 区切りで分解する:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::parse_cookie_header;
@@ -256,8 +168,7 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 /// assert_eq!(pairs, vec![("a", "1"), ("b", "2")]);
 /// ```
 ///
-/// DQUOTE で囲んだ値は引用符を除去して返す（内側は SP を含まない cookie-octet
-/// のみで構成する必要がある。SP は DQUOTE 内でも cookie-octet ではない）:
+/// DQUOTE 囲みの値は引用符を除去して返す（内側は cookie-octet のみ。SP は DQUOTE 内でも不可）:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::parse_cookie_header;
@@ -274,7 +185,7 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 /// assert_eq!(parse_cookie_header("k=").unwrap(), vec![("k", "")]);
 /// ```
 ///
-/// 不正な pair は明示スキップせずエラーを返す（fail-closed）:
+/// 不正な pair は読み飛ばさずエラーを返す（fail-closed）:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::{parse_cookie_header, CookieError};
@@ -1494,9 +1405,8 @@ mod tests {
 
     /// RFC 6265 5.2.4 のクッキーパス抽出アルゴリズムにより、`/` で始まらない
     /// `Path` 属性値はユーザーエージェント側でデフォルトパスへフォールバック
-    /// され黙って無視される（Cursor Bugbot 指摘、PR #328）。呼び出し側が
-    /// cookie スコープを絞ったつもりでも実際には絞られない不整合を防ぐため、
-    /// 構築時点で拒否することを確認する。
+    /// され黙って無視される。cookie スコープを絞ったつもりで絞られない不整合を
+    /// 防ぐため、構築時点で拒否することを確認する。
     #[test]
     fn path_rejects_values_not_starting_with_slash() {
         assert_eq!(
