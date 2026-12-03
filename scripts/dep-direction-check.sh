@@ -120,9 +120,8 @@ else
                 "fandhe-backend-core:fandhe-backend-plugin-static"
                 # TASK-2.4（#21）: REQ-2「少なくとも 2 種のプラグインを feature
                 # flag で着脱できる」受け入れ基準の第 2 インスタンス（パス
-                # インターセプト型）。根拠は上記
-                # fandhe-backend-core:fandhe-backend-plugin-webrtc-proxy の例外コメントと
-                # 同一（3 拡張点はいずれも dyn 互換性のため同期 API 限定であり、
+                # インターセプト型）。根拠は上記の「コア → プラグインの optional 依存」の
+                # 例外と同一（3 拡張点はいずれも dyn 互換性のため同期 API 限定であり、
                 # パスインターセプト型プラグインの依存を既存拡張点経由の依存逆転
                 # で表現できない）。`crates/plugin-graphql` の doc・
                 # `docs/design/plugin-loading-tradeoffs.md` を参照。
@@ -137,8 +136,7 @@ else
                 "fandhe-backend-core:fandhe-backend-plugin-openapi"
                 # イシュー #321: `compression` feature 有効時のみ、
                 # 「レスポンス後処理型」プラグインの第 2 インスタンスとして
-                # `crates/plugin-compression` へ配線する。根拠は上記
-                # fandhe-backend-core:fandhe-backend-plugin-cors の例外コメントと
+                # `crates/plugin-compression` へ配線する。根拠は上記の例外と
                 # 同一（`Middleware::on_response` が使えず新パターンが必要、
                 # プラグインクレートは core に依存しない非循環パターン）。
                 # `crates/plugin-compression/src/lib.rs` の doc・
