@@ -183,33 +183,23 @@ pub(crate) fn serialize_426() -> Vec<u8> {
     b"HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_vec()
 }
 
-/// アプリケーション定義の受理判定フック（イシュー #716）。
+/// アプリケーション定義の受理判定フック。
 ///
-/// RFC 6455 検証（`validate`）を通過した upgrade 要求について、
-/// [`crate::handle_upgrade_with_peer_addr`] が 101 応答を送出する直前に
-/// 一度だけ同期で呼ばれる。`{name}` パスパラメータ・リクエストヘッダ・
-/// 接続元アドレスを参照して独自の認可判定（例: 存在しない `{id}` への
-/// 接続を 404 で拒否する、`Origin`/`Host` を検査して DNS rebinding を
-/// 防ぐ）を行いたいユーザー向けの拡張点。
-///
-/// `RequestGate`（`crates/core` の 3 拡張点の 1 つ）はパスパラメータを
-/// 持たないため、本フックはそれを代替する `plugin-websocket` 内蔵の
-/// 受理判定手段として設計した（コア拡張点は増やさない。
-/// `docs/design/ws-connection-context-and-close.md` 16 節参照）。
+/// RFC 6455 検証（`validate`）を通過した upgrade 要求について、[`crate::handle_upgrade_with_peer_addr`] が
+/// 101 応答を送出する直前に一度だけ同期で呼ばれる。`{name}` パスパラメータ・ヘッダ・接続元アドレスを
+/// 参照した独自の認可判定（存在しない `{id}` を 404 で拒否する、`Origin`/`Host` を検査して DNS rebinding を
+/// 防ぐ等）を行う拡張点。コア拡張点（`RequestGate`）はパスパラメータを持たないため、これを代替する
+/// `plugin-websocket` 内蔵の判定手段であり、コア拡張点は増やさない
+/// （`docs/design/ws-connection-context-and-close.md` 16 節）。
 ///
 /// # 契約
 ///
-/// - **同期・非ブロッキング**: `crate::handler::WsMessageHandler` と同様、
-///   実装は同期ブロッキング I/O を行わない（`.claude/rules/coding-rust.md`）。
+/// - **同期・非ブロッキング**: 実装は同期ブロッキング I/O を行わない（`.claude/rules/coding-rust.md`）。
 ///   非同期 I/O が必要な判定（DB 参照等）は事前にキャッシュしておくこと。
-/// - **panic しない**: 評価は core が `tokio::spawn` したタスク内で行われ
-///   panic はタスク境界で隔離されるが、契約としては `Err` を返すこと
-///   （`.claude/rules/coding-rust.md`「panic はライブラリ境界を越えさせ
-///   ない」）。
-/// - **拒否時の応答**: `Err(response)` を返すと `handle_upgrade_with_peer_addr`
-///   は upgrade を行わず、`response` を送出して接続を閉じる（101 応答は
-///   送出しない）。ステータスが 3xx/4xx/5xx（304 を除く）以外の場合は
-///   `400 Bad Request`（body なし）に置き換えて送出する。
+/// - **panic しない**: panic はタスク境界で隔離されるが、契約としては `Err` を返すこと。
+/// - **拒否時の応答**: `Err(response)` を返すと upgrade を行わず `response` を送出して接続を閉じる
+///   （101 は送出しない）。ステータスが 3xx/4xx/5xx（304 を除く）以外なら `400 Bad Request`
+///   （body なし）に置き換える。
 pub trait WsHandshakeCheck: Send + Sync + 'static {
     /// `ctx` を検査し、受理する場合は `Ok(())`、拒否する場合はクライアントへ
     /// 返すレスポンスを `Err` で返す。
@@ -270,8 +260,7 @@ impl<'a> WsHandshakeContext<'a> {
     /// `name`（大小無視）のヘッダ値を返す。
     ///
     /// [`RequestHead::header`] とは異なり、同名ヘッダが複数出現する場合は
-    /// **`None`**（判定不能・拒否側）を返す（イシュー #716 P1 レビュー指摘の
-    /// フェイルクローズ対応）。`RequestHead::header` は先頭 1 件のみを返す
+    /// **`None`**（判定不能・拒否側。フェイルクローズ）を返す。`RequestHead::header` は先頭 1 件のみを返す
     /// 契約のため、本フックの典型用途である `Origin` / `Host` 等の認可判断に
     /// 使うヘッダが重複指定されたリクエストでは、本フックが見る値と、別の値
     /// を採用する中継先（リバースプロキシ等）の判断が食い違い、認可判定を
@@ -336,27 +325,20 @@ impl fmt::Debug for WsHandshakeContext<'_> {
     }
 }
 
-/// [`WsHandshakeCheck::check`] が返す拒否レスポンスを、upgrade 未成立の
-/// 状態と矛盾しない形へフェイルクローズに正規化する（イシュー #716）。
+/// [`WsHandshakeCheck::check`] が返す拒否レスポンスを、upgrade 未成立の状態と矛盾しない形へ
+/// フェイルクローズに正規化する。
 ///
-/// - **1xx**（`100..=199`、101 を含む）: クライアントが「upgrade が成功
-///   した」と誤認する一方でプラグインは接続を閉じるため、`400 Bad Request`
-///   （body なし）に置き換える。
-/// - **2xx**（`200..=299`）: 「拒否」の意味に反するため、同じく
-///   `400 Bad Request` に置き換える。
-/// - **3xx/4xx/5xx**（`300..=599`）: 指定どおりそのまま返す。ただし
-///   [`Response::is_bodyless_status`] が真のステータス（304 Not Modified）は
-///   ボディも正しい `Content-Length` も付けられない（RFC 9110 §8.6・
-///   RFC 9112 §6.3）ため、`400 Bad Request` に置き換える。
-/// - **上記いずれにも属さない値**（`0..=99`・`600` 以上。`u16` の型レベルの
-///   契約はあるが HTTP ステータスコードとして未定義の範囲、フックの実装
-///   ミスや `Response::empty(0)` 等の誤用を想定）: 設計文書（本 doc）が
-///   許容する応答以外を送出しないよう、同じく `400 Bad Request` に正規化
-///   する（イシュー #716 P2 レビュー指摘）。
+/// - **1xx**（`100..=199`、101 を含む）: クライアントが upgrade 成功と誤認する一方でプラグインは
+///   接続を閉じるため、`400 Bad Request`（body なし）に置き換える。
+/// - **2xx**（`200..=299`）: 「拒否」の意味に反するため、同じく `400 Bad Request` に置き換える。
+/// - **3xx/4xx/5xx**（`300..=599`）: そのまま返す。ただし [`Response::is_bodyless_status`] が真の
+///   ステータス（304 Not Modified）はボディも正しい `Content-Length` も付けられない
+///   （RFC 9110 §8.6・RFC 9112 §6.3）ため、`400 Bad Request` に置き換える。
+/// - **上記以外**（`0..=99`・`600` 以上。フックの実装ミスや `Response::empty(0)` 等の誤用を想定）:
+///   許容する応答以外を送出しないよう、同じく `400 Bad Request` に正規化する。
 ///
 /// 直列化時の `keep_alive` は常に `false` とする契約は呼び出し元
-/// （`crate::handle_upgrade_with_peer_addr`）が担う（拒否後の接続を再利用
-/// しない）。
+/// （`crate::handle_upgrade_with_peer_addr`）が担う（拒否後の接続を再利用しない）。
 #[must_use]
 pub(crate) fn normalize_rejection(response: Response) -> Response {
     if (300..600).contains(&response.status) && !Response::is_bodyless_status(response.status) {
@@ -400,8 +382,7 @@ mod tests {
     fn matches_ignores_query_string_when_comparing_path() {
         // `RequestHead::target` はクエリ文字列を含む完全な request-target。
         // `/ws?token=...` のような正当なアップグレードでも `config.path`
-        // （クエリなし）と一致すべき回帰（Bugbot 指摘: Query strings break
-        // WebSocket matching）。
+        // （クエリなし）と一致すべき。
         let config = WebSocketConfig::default();
         let head = head_from(b"GET /ws?token=abc HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
         assert!(matches(&head, &config));
@@ -674,7 +655,7 @@ mod tests {
     fn normalize_rejection_replaces_out_of_range_status_with_400() {
         // フックの実装ミス（`Response::empty(0)`）や `600` 以上の非標準値は
         // 3xx/4xx/5xx のいずれでもなく設計文書が想定しない応答のため、
-        // 無条件通過させず 400 へ正規化する（イシュー #716 P2 レビュー指摘）。
+        // 無条件通過させず 400 へ正規化する。
         for status in [0, 1, 99, 600, 999] {
             let normalized = normalize_rejection(Response::empty(status));
             assert_eq!(
@@ -738,8 +719,7 @@ mod tests {
     fn handshake_context_header_returns_none_for_duplicate_header() {
         // 重複した `Origin` ヘッダを含むリクエストでは、先頭値を採用すると
         // 別の値を採用する中継先（リバースプロキシ等）と認可判定が食い違い
-        // うるため、判定不能として拒否側（`None`）に倒す（イシュー #716 P1
-        // レビュー指摘）。
+        // うるため、判定不能として拒否側（`None`）に倒す。
         let head = head_from(
             b"GET /ws HTTP/1.1\r\n\
               Origin: https://allowed.example\r\n\

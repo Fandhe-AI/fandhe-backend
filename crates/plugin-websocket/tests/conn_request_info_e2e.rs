@@ -1,25 +1,19 @@
-//! 接続コンテキストへの接続元アドレス・主要リクエストヘッダ・query の展開
-//! （イシュー #717、親 #715）の統合テスト。
+//! 接続コンテキストへの接続元アドレス・主要リクエストヘッダ・query の展開の統合テスト。
 //!
-//! `peer_addr_e2e.rs` / `on_close_e2e.rs` と同様、`tokio::io::duplex` +
-//! `tokio-tungstenite` クライアントで `handle_upgrade` /
-//! `handle_upgrade_with_peer_addr` を実際に駆動する。
+//! `peer_addr_e2e.rs` / `on_close_e2e.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで
+//! `handle_upgrade` / `handle_upgrade_with_peer_addr` を実際に駆動する。
 //!
-//! 検証観点（受け入れ基準対応）:
+//! 検証観点:
 //!
-//! 1. `on_open`・`on_message_with_ctx`・`on_close` の 3 箇所すべてで、
-//!    `WsOpenContext` / `WsConnContext` から同一の値
-//!    （`peer_addr`/`host`/`origin`/`user_agent`/`query`）を観測できること
+//! 1. `on_open`・`on_message_with_ctx`・`on_close` の 3 箇所すべてで、`WsOpenContext` / `WsConnContext` から
+//!    同一の値（`peer_addr`/`host`/`origin`/`user_agent`/`query`）を観測できること
 //!    → `all_fields_observable_at_open_message_and_close`
-//! 2. 旧 API `handle_upgrade`（`peer_addr` を渡さない）・ヘッダ/query 欠落の
-//!    リクエストでは、対応する値がすべて `None` になること
+//! 2. `handle_upgrade`（`peer_addr` を渡さない）・ヘッダ/query 欠落のリクエストでは、対応する値がすべて `None`
 //!    → `legacy_api_and_missing_headers_yield_none`
-//! 3. 上限（`MAX_CONTEXT_HEADER_VALUE_BYTES`）超過の `Origin` は切り詰め
-//!    られず `None` になり、他の項目は正常に取得できること
-//!    → `over_limit_header_becomes_none_others_unaffected`
-//! 4. ハンドシェイク失敗（400 応答）では `on_open`/`on_close` 自体が
-//!    呼ばれないこと（フェイルクローズの対称性、`on_close_e2e.rs` と同型）
-//!    → `handshake_failure_skips_open_and_close`
+//! 3. 上限（`MAX_CONTEXT_HEADER_VALUE_BYTES`）超過の `Origin` は切り詰められず `None` になり、他の項目は
+//!    正常に取得できること → `over_limit_header_becomes_none_others_unaffected`
+//! 4. ハンドシェイク失敗（400 応答）では `on_open`/`on_close` 自体が呼ばれないこと（フェイルクローズの対称性、
+//!    `on_close_e2e.rs` と同型）→ `handshake_failure_skips_open_and_close`
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

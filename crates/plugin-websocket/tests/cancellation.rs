@@ -1,33 +1,21 @@
-//! `handle_upgrade` へ渡すキャンセル `Future` 経路の統合テスト（イシュー
-//! #492・#499）。
+//! `handle_upgrade` へ渡すキャンセル `Future` 経路の統合テスト。
 //!
-//! `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite`
-//! クライアントで `handle_upgrade` を駆動する。キャンセルトリガには
-//! `tokio::sync::oneshot`（`[dev-dependencies]` のみに `sync` feature を
-//! 追加、本体依存グラフには影響しない）を使い、以下を検証する:
+//! `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで `handle_upgrade` を駆動する。
+//! キャンセルトリガには `tokio::sync::oneshot`（`[dev-dependencies]` のみに `sync` feature を追加、
+//! 本体依存グラフには影響しない）を使い、以下を検証する:
 //!
 //! 1. ハンドシェイク前に cancel 済み → 101 を送出せず即座に `Ok(())` 終了
-//! 2. セッション確立後に発火 → Close frame（1001 Going Away）を受信し、
-//!    クライアントが Close 応答を返せばサーバタスクが有界時間内に終了
-//! 3. Close 応答を無視するクライアント → `WebSocketConfig::close_grace`
-//!    （既定 10 秒）以内にサーバタスクが終了する（フェイルクローズ）
+//! 2. セッション確立後に発火 → Close frame（1001 Going Away）を受信し、クライアントが応答すれば有界時間内に終了
+//! 3. Close 応答を無視するクライアント → `WebSocketConfig::close_grace`（既定 10 秒）以内に終了（フェイルクローズ）
 //! 4. cancel が pending のまま通常の echo セッションが動作する（回帰ガード）
-//! 5. （イシュー #499）ユーザーハンドラ実行中に発火 → ハンドラの `Future` が
-//!    即座に drop され、Close frame（1001 Going Away）が有界時間内に届く
-//! 6. （イシュー #499）5 の際、ハンドラ `Future` が実際に drop されたことを
-//!    drop ガードで直接検証する
-//! 7. （イシュー #499）`WsOutcome::Reply` 送出中（バックプレッシャで停滞）に
-//!    発火 → 送出を打ち切り、後続の Close フレームが有効なバイト列として
-//!    届く（ワイヤ安全性）
-//! 8. （イシュー #499）7 と同様に送出停滞させたままクライアントが応答しない
-//!    場合も `WebSocketConfig::close_grace` 以内にサーバタスクが終了する
-//!    （フェイルクローズ）
-//! 9. （PR #504 レビュー指摘）`WsOutcome::Close` 送出中（`ws.close(None)`）に
-//!    発火した場合、`handle_cancellation` が呼ぶ 2 回目の `ws.close` が
-//!    `SendAfterClosing` で拒否されてもセッションが `Err` で終わらず正常
-//!    終了すること（二重 close の回帰ガード）
-//! 10. （イシュー #500）`with_close_grace` で設定した猶予が実際に適用される
-//!     こと（短縮した猶予・`Duration::ZERO` の両方を検証）
+//! 5. ユーザーハンドラ実行中に発火 → ハンドラの `Future` が即座に drop され、Close frame が有界時間内に届く
+//! 6. 5 の際、ハンドラ `Future` が実際に drop されたことを drop ガードで直接検証する
+//! 7. `WsOutcome::Reply` 送出中（バックプレッシャで停滞）に発火 → 送出を打ち切り、後続の Close フレームが
+//!    有効なバイト列として届く（ワイヤ安全性）
+//! 8. 7 と同様に送出停滞させたままクライアントが応答しない場合も `close_grace` 以内にサーバタスクが終了する
+//! 9. `WsOutcome::Close` 送出中（`ws.close(None)`）に発火しても、2 回目の `ws.close` が `SendAfterClosing` で
+//!    拒否されてセッションが `Err` で終わらず正常終了すること（二重 close の回帰ガード）
+//! 10. `with_close_grace` で設定した猶予が実際に適用されること（短縮した猶予・`Duration::ZERO` の両方）
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -625,7 +613,7 @@ async fn cancellation_during_reply_send_terminates_even_if_client_ignores_close(
 }
 
 /// 受信したメッセージに対して常に `WsOutcome::Close`（サーバ起点の Close
-/// ハンドシェイク開始）を返すハンドラ（PR #504 レビュー指摘の回帰テスト用）。
+/// ハンドシェイク開始）を返すハンドラ。
 struct CloseHandler;
 
 impl WsMessageHandler for CloseHandler {
@@ -642,20 +630,13 @@ impl WsMessageHandler for CloseHandler {
     }
 }
 
-/// PR #504 レビュー指摘（Bugbot、`crates/plugin-websocket/src/session.rs`
-/// L246-252・L166-170・L302-308）の回帰テスト。
+/// サーバ起点 Close 送出中にキャンセルが発火しても二重 close で失敗しないことの回帰テスト。
 ///
-/// ハンドラが `WsOutcome::Close` を返し、`apply_outcome` の `ws.close(None)`
-/// が（極小容量 duplex によるバックプレッシャで）実際の書き込み完了前に
-/// キャンセルで打ち切られると、`SessionFlow::Cancelled` 経由で
-/// `handle_cancellation` が呼ばれ `ws.close(Some(close_frame))` を 2 回目
-/// 呼び出す。1 回目の呼び出しで tungstenite 内部状態が既に「クローズ送出
-/// 済み」へ遷移していた場合、2 回目は `SendAfterClosing` エラーで拒否
-/// される。`close_and_drain` がこれを致命的エラーとして扱うと
-/// `run_session` 全体が `Err` で終了し、ドレイン・フラッシュがスキップ
-/// される（修正前の不具合）。修正後は `SendAfterClosing` を
-/// `ConnectionClosed` / `AlreadyClosed` と同様に成功として扱い、
-/// セッションは正常終了 (`Ok(())`) する。
+/// ハンドラが `WsOutcome::Close` を返し、`apply_outcome` の `ws.close(None)` が（極小容量 duplex の
+/// バックプレッシャで）書き込み完了前にキャンセルで打ち切られると、`handle_cancellation` が
+/// `ws.close(Some(close_frame))` を 2 回目に呼ぶ。1 回目で tungstenite 内部が「クローズ送出済み」へ
+/// 遷移していれば 2 回目は `SendAfterClosing` で拒否されるが、`close_and_drain` はこれを
+/// `ConnectionClosed` / `AlreadyClosed` と同様に成功として扱い、セッションは `Ok(())` で正常終了する。
 #[tokio::test]
 async fn cancellation_during_close_send_does_not_fail_on_double_close() {
     let head = match parse_request_head(handshake_request_bytes()).unwrap() {

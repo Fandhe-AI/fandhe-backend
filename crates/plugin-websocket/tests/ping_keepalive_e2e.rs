@@ -136,9 +136,8 @@ fn build_masked_text_frame(payload: &str) -> Vec<u8> {
 /// RFC 6455 準拠のマスク付き Pong フレームを生バイト列として構築する
 /// （[`build_masked_text_frame`] と同型。tokio-tungstenite クライアントの
 /// 自動 Pong 応答を経由せず、テストから明示的に 1 個だけ Pong を送るために
-/// 使う）。`payload` はサーバーが Pong 期限解除の一致確認に使う識別
-/// ペイロード（イシュー #713 レビュー指摘対応）で、一致させたい対象の
-/// Ping フレームから読み取った値をそのまま渡す。
+/// 使う）。`payload` はサーバーが Pong 期限解除の一致確認に使う識別ペイロードで、
+/// 一致させたい対象の Ping フレームから読み取った値をそのまま渡す。
 fn build_masked_pong_frame(payload: &[u8]) -> Vec<u8> {
     build_masked_control_frame(0xa, payload)
 }
@@ -356,12 +355,10 @@ async fn unresponsive_client_is_closed_with_pong_timeout() {
     );
 }
 
-/// PR #738 レビュー指摘（イシュー #713）の固定: 送出中の Ping と一致しない
-/// payload の Pong は無視され、Pong 期限が解除されないこと。対向が
+/// 送出中の Ping と一致しない payload の Pong は無視され、Pong 期限が解除されないこと。対向が
 /// サーバーの Ping に一切応答せず、任意の（詐称した）Pong を送り続けても
 /// `CloseReason::PongTimeout` で切断される契約を検証する
-/// （`crate::session` モジュール doc「サーバー起点 Ping keepalive」節の
-/// 「Pong 期限」を参照）。
+/// （`crate::session` モジュール doc「サーバー起点 Ping keepalive」節の「Pong 期限」を参照）。
 ///
 /// tokio-tungstenite のクライアント（`WebSocketStream`）は Ping を読むと
 /// 正しい payload で自動的に Pong を返してしまうため、任意の（間違った）
@@ -462,9 +459,8 @@ async fn slow_handler_does_not_lose_pong_buffered_during_handler_execution() {
     let (mut client, server_task) = handshake_raw(config).await;
 
     // 最初の Ping を受け取り、未応答の Ping（Pong 期限）が立った状態にする。
-    // payload はサーバーが Pong 期限解除の一致確認に使う識別ペイロード
-    // （イシュー #713 レビュー指摘対応）で、この Ping への正当な応答として
-    // 認識させるため後続の明示 Pong にそのまま使う。
+    // payload はサーバーが Pong 期限解除の一致確認に使う識別ペイロードで、この Ping への
+    // 正当な応答として認識させるため後続の明示 Pong にそのまま使う。
     let (opcode, payload) = tokio::time::timeout(interval * 2, read_raw_frame(&mut client))
         .await
         .expect("first ping should arrive");
@@ -504,37 +500,22 @@ async fn slow_handler_does_not_lose_pong_buffered_during_handler_execution() {
     let _ = tokio::time::timeout(Duration::from_secs(5), server_task).await;
 }
 
-/// 受け入れ基準 2 の境界事例（「Pong 期限」判定の固定）: 未応答の Ping
-/// （Pong 期限）が立った状態でも、Pong を送らず Text だけを送り続ける限り
-/// クライアントは切断されないこと。
+/// 「Pong 期限」判定の境界事例: 未応答の Ping（Pong 期限）が立った状態でも、Pong を送らず Text だけを
+/// 送り続ける限りクライアントは切断されないこと。
 ///
-/// 期限を過ぎても読めるフレームが残っている間は判定に至らず、受信待ちで
-/// 読めるフレームがなくなった時点で切断が確定する契約のため、Text を
-/// 途切れず届けている間は切断されない（意図した挙動、`crate::session`
-/// モジュール doc を参照）。
+/// 期限を過ぎても読めるフレームが残っている間は判定に至らず、受信待ちで読めるフレームがなくなった時点で
+/// 切断が確定する契約のため、Text を途切れず届けている間は切断されない（`crate::session` モジュール doc）。
+/// 「Pong を返さない対向」を作るため、tokio-tungstenite の自動 Pong 応答を避けて生バイトで読み書きする
+/// クライアント（[`handshake_raw`]）を使う。
 ///
-/// tokio-tungstenite のクライアント（`WebSocketStream`）は Ping を読むと
-/// 自動で Pong を返してしまうため、「Pong を返さない対向」を検証するには
-/// 生バイトで読み書きするクライアント（[`handshake_raw`]）が必須。
-///
-/// `start_paused` の仮想時計は runnable なタスクがある限り進まないため、
-/// Text の送受信だけを繰り返すループでは `next_ping_at` に到達せず Ping が
-/// 1 回も送出されない「空振り」になりうる。これを避けるため、各往復では
-/// **先に Text を書き込み、そのあとで sleep する**（書き込みはサーバー側の
-/// 読み取りタスクを即座に起こすため、直前までに書き込んだフレームは
-/// Pending にならず読める）。
-///
-/// **`pong_timeout` を安全側の余裕を持って設定する**: Pong 期限は最初の
-/// Ping 送出時刻に固定され、Pong が来ない限り更新されない
-/// （`crate::session::Keepalive::pending`）。仮想時計は明示的な
-/// `sleep`/`advance` でのみ進み、バッファ済みフレームの排出自体は仮想時間を
-/// 消費しないため、「Pong 期限を過ぎた瞬間に受信待ちが空だと即座に切断
-/// される」という契約上、往復の間隔（累積 sleep）が Pong 期限に迫る/超える
-/// 構成では往復のタイミング次第で切断されうる（これは実装のバグではなく
-/// 契約どおりの挙動——`idle_timeout` と同型の DoS 対策）。本テストは
-/// `pong_timeout` を往復回数分の累積間隔より十分大きく取り、Pong 期限に
-/// 迫らない範囲で「Ping 送出後も Pong なしで Text 往復を継続できる」ことを
-/// 検証する。
+/// - 仮想時計は runnable なタスクがある限り進まず、Text の送受信だけのループでは `next_ping_at` に届かず
+///   Ping が 1 回も送出されない「空振り」になりうる。各往復で **先に Text を書き込み、そのあと sleep する**
+///   （書き込みがサーバー側の読み取りタスクを即座に起こし、書き込み済みのフレームは Pending にならず読める）。
+/// - **`pong_timeout` は余裕を持って設定する**: Pong 期限は最初の Ping 送出時刻に固定され、Pong が来ない限り
+///   更新されない（`crate::session::Keepalive::pending`）。バッファ済みフレームの排出は仮想時間を消費せず、
+///   期限を過ぎた瞬間に受信待ちが空なら即切断されるため、累積 sleep が期限に迫る構成では往復のタイミング次第で
+///   切断されうる（契約どおりの挙動で `idle_timeout` と同型の DoS 対策）。本テストは `pong_timeout` を累積間隔
+///   より十分大きく取り、「Ping 送出後も Pong なしで Text 往復を継続できる」ことを検証する。
 #[tokio::test(start_paused = true)]
 async fn client_sending_text_without_pong_is_not_disconnected() {
     const OPCODE_TEXT: u8 = 0x1;

@@ -290,8 +290,7 @@ async fn configured_close_grace_is_applied_on_idle_timeout() {
 }
 
 /// `idle_timeout` 相当の時間だけ `on_message` 内で処理をブロックする
-/// ハンドラ（レビュー指摘の再現用。イシュー #670 PR #682 レビュー、
-/// codex P1 / cursor[bot] Medium が独立に指摘した回帰の再発防止テスト）。
+/// ハンドラ。
 struct SlowHandler {
     delay: Duration,
 }
@@ -310,24 +309,17 @@ impl WsMessageHandler for SlowHandler {
     }
 }
 
-/// レビュー指摘（PR #682、codex P1・cursor[bot] Medium が同一箇所を独立に
-/// 指摘）の回帰防止テスト: `on_message` の処理時間が `idle_timeout` 相当
-/// またはそれ以上にかかっても、返信送出後の次の受信待ちで即座に
-/// アイドルタイムアウトとして切断されないこと。
+/// `on_message` の処理時間が `idle_timeout` 相当またはそれ以上にかかっても、
+/// 返信送出後の次の受信待ちで即座にアイドルタイムアウトとして切断されないこと。
 ///
-/// 旧実装（フレーム受信時に `idle_deadline` を更新）では、ハンドラ処理
-/// 時間がアイドル待機時間に算入されてしまい、返信直後の次の `ws.next()`
-/// 待機がほぼゼロの残り時間しか持たず、以降のクライアント無通信を待たず
-/// 即座にアイドルクローズしていた（本テストが `Close` を受信してしまう）。
-/// 修正後は「ハンドラ処理・返信送出が完了し、次の受信待ちに入る直前」に
-/// `idle_deadline` を更新するため、直後の無通信期間が `idle_timeout` 未満
-/// であれば切断されない。
+/// アイドル期限は「ハンドラ処理・返信送出が完了し、次の受信待ちに入る直前」に
+/// 更新するため、処理時間はアイドル待機時間に算入されず、直後の無通信期間が
+/// `idle_timeout` 未満であれば切断されない。
 #[tokio::test]
 async fn slow_handler_does_not_trigger_idle_close_right_after_reply() {
     let idle_timeout = Duration::from_millis(200);
-    // ハンドラ処理時間を idle_timeout と同程度に設定する（旧実装のバグは
-    // 「受信〜返信完了までの経過時間」がそのまま次回アイドル待機時間を
-    // 侵食する形で現れるため、同程度の遅延で確実に再現する）。
+    // ハンドラ処理時間を idle_timeout と同程度に設定する（処理時間が次回の
+    // アイドル待機時間を侵食しないことは、同程度の遅延で確実に検証できる）。
     let config = WebSocketConfig::default()
         .with_idle_timeout(idle_timeout)
         .with_handler(SlowHandler {
@@ -342,7 +334,7 @@ async fn slow_handler_does_not_trigger_idle_close_right_after_reply() {
 
     // ハンドラの遅延（idle_timeout 相当）を含めても、返信は
     // idle_timeout を明確に超える余裕（3 倍）の範囲内に届くこと。
-    // 旧実装ではここで Close フレームが先に届いてしまう。
+    // 受信時に期限を更新する実装だと、ここで Close フレームが先に届く。
     let received = tokio::time::timeout(idle_timeout * 3, client.next())
         .await
         .expect("reply should arrive within a generous margin")

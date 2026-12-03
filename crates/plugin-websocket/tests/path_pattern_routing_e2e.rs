@@ -1,33 +1,20 @@
-//! パスパラメータ付き WS ルーティングの統合テスト（イシュー #677、親 #673）。
+//! パスパラメータ付き WS ルーティングの統合テスト。
 //!
-//! #674（`PathPattern` 単体）・#675（`WebSocketConfig::with_path_pattern` +
-//! `handshake::matches` 照合）・#676（`WsOpenContext::param` 経由のパラメータ
-//! 受け渡し）はいずれもパターン単体・設定単体のユニットテスト/doc test に
-//! 留まっており、「2 つのパターンを同時登録し、別々の値で接続した
-//! クライアントがそれぞれ正しいハンドラ・正しい値に届く」ことを実際に
-//! ハンドシェイク〜メッセージ往復まで駆動して確認する統合テストが
-//! なかった。本ファイルはその隙間を埋める。
+//! パターン単体・設定単体のユニットテストでは確認できない、「2 つのパターンを同時登録し、別々の値で接続した
+//! クライアントがそれぞれ正しいハンドラ・正しい値に届く」ことをハンドシェイク〜メッセージ往復まで駆動して確認する。
 //!
 //! # 責務分割（クレート境界に起因、`docs/design/plugin-boundary.md` 6.1 節）
 //!
-//! `plugin-websocket` は `fandhe-backend-core` に（dev-dependency としても）
-//! 依存できない契約のため、複数パターンを登録した際の「登録順に最初に
-//! 一致した設定を使う」ディスパッチ・「どの設定にもマッチしなかった接続は
-//! 通常の `Handler`（404 等）へフォールスルーする」という 2 つの挙動は
-//! コア側（`crates/core/src/plugin.rs::try_handle_upgrade`）の実装であり、
-//! 本クレートは所有していない。そのため本ファイルは、本クレートが公開する
-//! [`matches()`] / [`handle_upgrade`] という純関数だけを使い、コアの
-//! `.find()` ディスパッチを [`dispatch`] として模倣した上で検証する:
+//! `plugin-websocket` は `fandhe-backend-core` に（dev-dependency としても）依存できない。複数パターンの
+//! 「登録順に最初に一致した設定を使う」ディスパッチと、「どの設定にも一致しなければ通常の `Handler`（404 等）へ
+//! フォールスルーする」挙動はコア側（`crates/core/src/plugin.rs::try_handle_upgrade`）の実装のため、
+//! 本ファイルは [`matches()`] / [`handle_upgrade`] の純関数だけを使い、コアの `.find()` を [`dispatch`] として
+//! 模倣して検証する:
 //!
-//! - 受け入れ基準 1・2（正しいハンドラへの振り分け・正しいパラメータ値）は
-//!   本ファイルで完結して検証する
-//! - 受け入れ基準 3 のうち本クレートが持つ責務範囲（どの登録パターンも
-//!   [`matches()`] を真にしない＝ upgrade 対象外と判定する）も本ファイルで
-//!   検証する
-//! - 受け入れ基準 3 の後半「実際に通常の HTTP 処理（404 等）になる」という
-//!   応答レベルの確認は、実 `Server` + 実 TCP を使わないと観測できない
-//!   （`try_handle_upgrade` が `None` を返した後の処理はコア側にある）ため、
-//!   `crates/core/tests/websocket_upgrade.rs` 側に委ねる
+//! - 正しいハンドラへの振り分け・正しいパラメータ値は本ファイルで完結して検証する
+//! - どの登録パターンも [`matches()`] を真にしない（upgrade 対象外）ことも本ファイルで検証する
+//! - 実際に通常の HTTP 処理（404 等）になる応答レベルの確認は実 `Server` + 実 TCP が必要なため、
+//!   `crates/core/tests/websocket_upgrade.rs` に委ねる
 
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
@@ -162,8 +149,7 @@ async fn spawn_session_for_config(
 ///
 /// 前半 4 ケース（`/devtools/browser/{id}` と `/devtools/page/{id}`）は
 /// 登録順を入れ替えても各パスに一致しうる設定が 1 つしかないため
-/// （2 パターンは重ならない）、登録順を変えても結果は変わらず「登録順に
-/// 最初に一致」の検証にはなっていなかった（PR #688 レビュー指摘）。
+/// （2 パターンは重ならない）、「登録順に最初に一致」の検証にはならない。
 /// 末尾 2 ケースは同一パス `/devtools/browser/ABC` の両方に一致しうる
 /// 重複パターン（汎用 `/devtools/{kind}/{id}` と特定 `/devtools/browser/{id}`）
 /// を登録順だけ入れ替えて渡し、`.find()` 模倣が実際に「登録順に最初に
@@ -253,7 +239,7 @@ async fn two_patterns_dispatch_to_correct_handler_with_matching_param() {
             "/devtools/page/XYZ",
             "page:XYZ",
         ),
-        // 重複パターン・登録順反転ケース（本 PR で追加、レビュー指摘対応）:
+        // 重複パターン・登録順反転ケース:
         // 汎用 `/devtools/{kind}/{id}` を先に登録すると、特定パターンと
         // 両方に一致しうる `/devtools/browser/ABC` でも汎用側が選ばれる。
         (

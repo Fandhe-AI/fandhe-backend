@@ -1,41 +1,22 @@
-//! `idle_timeout` と サーバー起点 Ping keepalive（`with_ping_interval`）を
-//! 組み合わせたときの挙動を検証する統合テスト（イシュー #714、親 #712）。
+//! `idle_timeout` とサーバー起点 Ping keepalive（`with_ping_interval`）を組み合わせたときの挙動を検証する統合テスト。
 //!
-//! `idle_timeout.rs` は `idle_timeout` 単体、`ping_keepalive_e2e.rs` は
-//! keepalive 単体（すべて `without_idle_timeout()` 構成）をそれぞれ検証済み
-//! で、両者を併用したときの相互作用は `ping_keepalive_e2e.rs` のモジュール
-//! doc が「#714 のスコープ」として明示的にここへ委ねていた。本ファイルは
-//! その組み合わせを、`WebSocketConfig::idle_timeout` フィールド doc が
-//! 推奨する設定（`interval + pong_timeout < idle_timeout`）とその誤設定
-//! （`interval >= idle_timeout`）の両方について、公開 API 経由（`handle_upgrade`
-//! + `on_open`/`WsSender` + `on_close`）で固定する:
+//! `idle_timeout.rs` は `idle_timeout` 単体、`ping_keepalive_e2e.rs` は keepalive 単体（`without_idle_timeout()`
+//! 構成）を検証する。本ファイルは両者の併用を、`WebSocketConfig::idle_timeout` の doc が推奨する設定
+//! （`interval + pong_timeout < idle_timeout`）と誤設定（`interval >= idle_timeout`）について、公開 API 経由
+//! （`handle_upgrade` + `on_open`/`WsSender` + `on_close`）で固定する:
 //!
-//! 1. [`push_only_traffic_triggers_idle_timeout`]（AC2）: keepalive 無効では、
-//!    サーバー起点 push だけのトラフィックでも `idle_timeout` が発火する
-//!    （push はアイドル期限をリセットしない、Issue #175 の DoS 対策）。
-//! 2. [`ping_keepalive_keeps_push_only_client_alive_beyond_idle_timeout`]
-//!    （AC3・推奨設定）: 推奨どおり `interval + pong_timeout < idle_timeout`
-//!    で設定すると、push だけを受けている生存クライアントの自動 Pong が
-//!    `idle_timeout` を延長し続け、切断されない。
-//! 3. [`ping_keepalive_closes_unresponsive_client_with_pong_timeout_before_idle`]
-//!    （AC3・死活検出）: 同じ推奨設定で、Pong を一切返さない対向は
-//!    `idle_timeout` より先に Pong 期限（`CloseReason::PongTimeout`）で
-//!    切断される（「早い方のタイマーが勝つ」契約の固定）。
-//! 4. [`ping_interval_not_shorter_than_idle_timeout_still_hits_idle_timeout`]
-//!    （AC3・誤設定の固定）: `interval >= idle_timeout` にすると、最初の
-//!    Ping が送られる前に `idle_timeout` が発火してしまう（誤設定の警告を
-//!    テストで裏付ける）。
+//! 1. [`push_only_traffic_triggers_idle_timeout`]: keepalive 無効では push だけのトラフィックでも `idle_timeout`
+//!    が発火する（push はアイドル期限をリセットしない。DoS 対策）。
+//! 2. [`ping_keepalive_keeps_push_only_client_alive_beyond_idle_timeout`]（推奨設定）: push だけを受けている
+//!    生存クライアントの自動 Pong が `idle_timeout` を延長し続け、切断されない。
+//! 3. [`ping_keepalive_closes_unresponsive_client_with_pong_timeout_before_idle`]（死活検出）: Pong を返さない
+//!    対向は `idle_timeout` より先に Pong 期限（`CloseReason::PongTimeout`）で切断される（早い方のタイマーが勝つ）。
+//! 4. [`ping_interval_not_shorter_than_idle_timeout_still_hits_idle_timeout`]（誤設定）: `interval >= idle_timeout`
+//!    では最初の Ping が送られる前に `idle_timeout` が発火する。
 //!
-//! `session.rs` の単体テスト `outbound_push_does_not_reset_idle_timeout` /
-//! `ping_send_does_not_reset_idle_timeout` は「push・Ping 送出それ自体が
-//! `idle_deadline` を進めない」という内部の一点を直接検証する契約テスト。
-//! 本ファイルはその契約の上に成り立つ、利用者から見える結果（切断される／
-//! されない・どの `CloseReason` になるか）を公開 API から検証する e2e。
-//!
-//! `idle_timeout.rs` / `ping_keepalive_e2e.rs` と同様、`tokio::io::duplex` +
-//! `tokio-tungstenite` クライアントで `handle_upgrade` を実際に駆動し、
-//! 実時間ではなく仮想時間（`#[tokio::test(start_paused = true)]`）で決定的に
-//! 駆動する。
+//! `session.rs` の単体テストが「push・Ping 送出それ自体は `idle_deadline` を進めない」内部契約を直接検証し、
+//! 本ファイルはその上で利用者から見える結果（切断の有無・`CloseReason`）を e2e で検証する。
+//! 駆動は duplex + `tokio-tungstenite` クライアント、時間は仮想時間（`#[tokio::test(start_paused = true)]`）。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

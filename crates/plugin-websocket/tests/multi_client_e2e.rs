@@ -1,57 +1,21 @@
-//! 2 クライアント同時接続 e2e テスト（イシュー #707、親 #702）。
+//! 2 クライアント同時接続 e2e テスト。
 //!
-//! `on_close_e2e.rs`（単一接続の全終了経路網羅）・`server_push_e2e.rs` /
-//! `handler_push_ordering_e2e.rs`（単一接続の push・順序保証）はいずれも
-//! 1 接続単位の検証に留まる。本ファイルは、1 つの [`WsMessageHandler`]
-//! インスタンスを複数接続が共有する実運用形（CDP 互換サーバーの
-//! `/devtools/page/{id}` に複数タブが同時接続する構成、`docs/design/
-//! ws-connection-context-and-close.md` 11 節が示す想定利用パターン「案 B」）
-//! で、接続ごとの状態・サーバー起点 push・切断通知が他方の接続へ混入しない
-//! ことを検証する。
+//! 1 つの [`WsMessageHandler`] を複数接続が共有する実運用形（CDP 互換サーバーの `/devtools/page/{id}` に
+//! 複数タブが接続する構成、`docs/design/ws-connection-context-and-close.md` 11 節「案 B」）で、接続ごとの
+//! 状態・push・切断通知が他方へ混入しないことを検証する。手順 1〜5（分離）・6〜9（片方切断で自分の
+//! `on_close` だけが呼ばれ他方は継続）は
+//! `two_clients_isolated_state_and_push_then_client_close_only_fires_own_on_close`、EOF 経路は
+//! `two_clients_eof_on_one_only_fires_its_on_close_and_other_continues`。
 //!
-//! 受け入れ基準との対応:
+//! # 同期方針
 //!
-//! - 基準 1（状態・push の分離）→
-//!   `two_clients_isolated_state_and_push_then_client_close_only_fires_own_on_close`
-//!   の手順 1〜5
-//! - 基準 2（片方切断時に自分の `on_close` だけが呼ばれ他方は継続）→
-//!   同テストの手順 6〜9、および EOF 経路の
-//!   `two_clients_eof_on_one_only_fires_its_on_close_and_other_continues`
-//! - 基準 3（3 OS CI 通過）→ 本ファイルはインメモリ `tokio::io::duplex` のみを
-//!   使い、ソケット・ファイルシステム・シンボリックリンク等の OS 依存 API を
-//!   使わない。タイミング依存の否定アサーションも使わない（後述）ため、
-//!   `ci.yml` の 3 OS matrix（ubuntu-latest/macos-latest/windows-latest）で
-//!   差異なく通る想定
-//!
-//! # 同期方針（sleep 不使用・フレーク対策）
-//!
-//! - `sleep` を使わず、すべての待機を `tokio::time::timeout` 付きの実イベント
-//!   待ち（101 応答の読み取り・エコー応答の到着・`JoinHandle` の join）で行う
-//!   （`on_close_e2e.rs` と同一方針）
-//! - 101 応答を読めただけでは `on_open` の実行完了は保証されない
-//!   （`WsSender::closed` の doc test の注意と同じ）。各クライアントで
-//!   1 往復エコーしてから状態（`conns`/`opens`）を参照する
-//! - 「push が他方に届かない」という否定の検証はタイミング窓ではなく
-//!   **順序バリア + 厳密ドレイン**の 2 段で行う: (1) A へ push → A で
-//!   受信確認 → B で 1 往復し、B の次フレームが B 自身の返信であることを
-//!   確認する（順序バリア。誤配送が次にアサーションするフレームより前に
-//!   届けば直後の `assert_eq!` が検出する）。(2) Close 送出後のドレインは
-//!   `drain_expect_only_close` で Close フレーム・EOF 以外を受信したら
-//!   即座に `panic!` する（厳密ドレイン。誤配送が最後のアサーション後・
-//!   Close ドレイン中に届いた場合でも、無言で読み捨てずに検出する）。
-//!   両方を組み合わせることで、セッション終了までの全期間にわたり
-//!   誤配送が「無言で消える」経路を残さない。ただし、クライアント
-//!   Close 受信時にサーバー側が outbound チャネルの受信側を drop する
-//!   実装（`session.rs` の `ClientClose` 経路）のため、Close 受信と
-//!   同時刻にまだワイヤへ書き出されていない push はサーバー側で破棄され
-//!   うる。この分はブラックボックステストの検出範囲外という既知の限界
-//!   として残る
-//! - `on_close` の判定はサーバタスクの `JoinHandle` を timeout 付きで
-//!   join し終えた後に行う（`on_close` はセッションタスク内で同期に呼ばれる
-//!   ため、join 完了時点で実行済みが保証される。`on_close_e2e.rs` と同方針）
-//!
-//! `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` を使い、
-//! 2 セッションを実際に並行実行させて「同時接続」を実体化する。
+//! - `sleep` を使わず、待機は `tokio::time::timeout` 付きの実イベント待ち（101 応答・エコー・`JoinHandle`
+//!   の join）で行う。`on_open` の完了は 101 応答では保証されないため、1 往復エコーしてから状態を参照する
+//! - 「push が他方に届かない」は順序バリア（A へ push → B で 1 往復し、次フレームが B 自身の返信と確認）と
+//!   厳密ドレイン（`drain_expect_only_close` が Close・EOF 以外で `panic!`）の 2 段で検証する。既知の限界:
+//!   クライアント Close 受信時にサーバーが outbound の受信側を drop する（`session.rs` の `ClientClose` 経路）
+//!   ため、未書き出しの push は破棄されうる
+//! - `on_close` の判定はサーバタスクの `JoinHandle` の join 後に行う（`on_close` はセッションタスク内で同期に呼ばれる）
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -272,27 +236,17 @@ impl WsMessageHandler for Registry {
     }
 }
 
-/// Close 送出後のドレインを厳密化するヘルパー（レビュー指摘対応、PR #734）。
+/// Close 送出後のドレインを厳密化するヘルパー。
 ///
-/// 素朴な `while next().await.is_some() {}` は、Close 応答以外の任意の
-/// フレーム（他方の接続へ誤配送された push 等）を無言で読み捨ててしまう。
-/// 本ヘルパーは Close フレーム・EOF・`ConnectionClosed`/`AlreadyClosed`
-/// のみを正常なドレインとして許容し、それ以外（push の誤配送を含む
-/// Text/Binary 等）を受信したら即座に `panic!` して検出する。
+/// 素朴な `while next().await.is_some() {}` は Close 応答以外の任意のフレーム（他方の接続へ誤配送された
+/// push 等）を無言で読み捨てる。本ヘルパーは Close フレーム・EOF・`ConnectionClosed`/`AlreadyClosed` のみを
+/// 正常なドレインとして許容し、それ以外（push の誤配送を含む Text/Binary 等）を受信したら即座に `panic!` する。
+/// 既知の限界: サーバーはクライアント Close 受信時に outbound チャネルの受信側を drop する（`session.rs` の
+/// `ClientClose` 経路）ため、同時刻にまだ書き出されていない push は破棄されワイヤに現れない可能性がある。
 ///
-/// これにより、push の誤配送を検出する範囲が「次にアサーションする
-/// フレームが届くまで」から「セッション終了（Close ドレイン完了）まで」
-/// 全体へ拡張される。ただし、サーバー側がクライアント Close 受信時に
-/// outbound チャネルの受信側を drop する実装（`session.rs` の
-/// `ClientClose` 経路）のため、Close 受信と同時刻にまだ書き出されていない
-/// push はサーバー側で破棄されワイヤに現れない可能性があり、その分は
-/// 本テストの検出範囲外（ブラックボックステストの既知の限界）である。
-///
-/// `Protocol(ResetWithoutClosingHandshake)` は、サーバーが `ClientClose`
-/// 経路で自身の Close 応答を送らずにストリームを終端するため
-/// tokio-tungstenite 0.30 で観測される正常系の主経路であり（
-/// `on_close_e2e.rs` の `on_close_client_close_called_once` と同一の
-/// 既知挙動、`docs/design/ws-connection-context-and-close.md` 4 節）、
+/// `Protocol(ResetWithoutClosingHandshake)` は、サーバーが `ClientClose` 経路で自身の Close 応答を送らずに
+/// ストリームを終端するため tokio-tungstenite 0.30 で観測される正常系の主経路であり（`on_close_e2e.rs` の
+/// `on_close_client_close_called_once` と同一の既知挙動、`docs/design/ws-connection-context-and-close.md` 4 節）、
 /// push 誤配送とは無関係なので正常終了として扱う。
 async fn drain_expect_only_close(client: &mut WebSocketStream<tokio::io::DuplexStream>) {
     loop {

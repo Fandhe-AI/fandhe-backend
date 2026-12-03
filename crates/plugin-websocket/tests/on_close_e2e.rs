@@ -1,15 +1,11 @@
-//! 切断通知フック `WsMessageHandler::on_close` の統合テスト（イシュー #729、
-//! 親 #705）。
+//! 切断通知フック `WsMessageHandler::on_close` の統合テスト。
 //!
-//! `cancellation.rs` / `idle_timeout.rs` と同様、`tokio::io::duplex` +
-//! `tokio-tungstenite` クライアントで `handle_upgrade` を実際に駆動する。
-//! `on_close` はセッションタスク内で同期的に呼ばれるため、判定は必ず
-//! サーバタスクの `JoinHandle` を `tokio::time::timeout` 付きで await し
-//! 終えたあとに行う（`sleep` に依存するフレーク対策。join できた時点で
-//! `on_close` は実行済みであることが保証される）。
+//! `cancellation.rs` / `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで
+//! `handle_upgrade` を実際に駆動する。`on_close` はセッションタスク内で同期的に呼ばれるため、判定は
+//! サーバタスクの `JoinHandle` を `tokio::time::timeout` 付きで await した後に行う（`sleep` に依存しない。
+//! join できた時点で `on_close` は実行済み）。
 //!
-//! 検証する経路（全終了経路を網羅、`docs/design/
-//! ws-connection-context-and-close.md` 4 節の脱出点対応表と対応）:
+//! 検証する経路（全終了経路を網羅、`docs/design/ws-connection-context-and-close.md` 4 節の脱出点対応表と対応）:
 //!
 //! 1. クライアントの Close → `on_close_client_close_called_once`
 //! 2. EOF（Close なしの切断） → `on_close_eof_called_once`
@@ -20,10 +16,8 @@
 //! 7. ハンドラのエラー → `on_close_handler_error_called_once`
 //! 8. 受信サイズ上限超過 → `on_close_message_too_large_called_once`
 //!
-//! さらに、`on_open` が呼ばれていない接続（ハンドシェイク失敗・101 送出前
-//! キャンセル）では `on_close` も呼ばれないこと（フェイルクローズの対称性）、
-//! 既定 `on_close`（no-op）を実装しないハンドラ（`EchoHandler`）が無変更で
-//! 動作すること（受け入れ基準 4 の回帰ガード）も確認する。
+//! さらに、`on_open` が呼ばれない接続（ハンドシェイク失敗・101 送出前キャンセル）では `on_close` も呼ばれないこと
+//! （フェイルクローズの対称性）、`on_close` を実装しない `EchoHandler` が無変更で動作することも確認する。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -71,7 +65,7 @@ async fn read_http_response_line<S: AsyncRead + Unpin>(stream: &mut S) -> String
 
 /// 101 応答（`handshake::serialize_101`）を厳密に検証する共通ヘルパー
 /// （AGENTS.md「アサーション網羅性」節: ステータス行・ヘッダ・ボディを
-/// すべて検証する。PR #732 レビュー指摘対応）。
+/// すべて検証する）。
 ///
 /// 本ファイルの全テストが送る `handshake_request_bytes` の
 /// `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==` は RFC 6455 4.2.2 の
@@ -96,8 +90,7 @@ fn assert_101_response(response: &str) {
 }
 
 /// 426 応答（`handshake::serialize_426`）を厳密に検証する共通ヘルパー
-/// （`Sec-WebSocket-Version` 不一致時のフェイルクローズ応答。
-/// PR #732 レビュー指摘対応）。
+/// （`Sec-WebSocket-Version` 不一致時のフェイルクローズ応答）。
 ///
 /// `Content-Length: 0` を含む固定テンプレートと完全一致させることで、
 /// ステータス行・`Sec-WebSocket-Version`/`Connection`/`Content-Length`

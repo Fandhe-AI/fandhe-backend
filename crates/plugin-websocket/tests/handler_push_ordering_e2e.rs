@@ -174,10 +174,9 @@ impl WsMessageHandler for DrainingPushHandler {
 }
 
 /// T1（受け入れ基準 1・2・3）: `on_message` 内で容量超（20 件、既定容量 8
-/// の 2.5 倍）の push を `send().await` しても、旧実装ではタイムアウトする
-/// はずの処理が完了し、20 件の push が送信順どおり・欠落なく届いたのちに
-/// `"reply"` が最後に届くこと（送出順序の保証、`session.rs` モジュール doc
-/// を参照）。
+/// の 2.5 倍）の push を `send().await` してもデッドロックせず、20 件の push が
+/// 送信順どおり・欠落なく届いたのちに `"reply"` が最後に届くこと
+/// （送出順序の保証、`session.rs` モジュール doc を参照）。
 #[tokio::test]
 async fn handler_push_beyond_capacity_does_not_deadlock_and_preserves_order() {
     const PUSH_COUNT: usize = DEFAULT_OUTBOUND_CAPACITY * 2 + 4; // 20
@@ -411,13 +410,10 @@ async fn handler_err_after_non_blocking_pushes_still_delivers_queued_pushes() {
         .await
         .expect("client send should succeed");
 
-    // PR #736 レビュー指摘対応（codex P1）: ハンドラが `Err` で終わっても、
-    // 排出ステップ（`run_handler_with_outbound_drain`）が `outcome` の
-    // `Ok`/`Err` に関わらず先行実行されるため、既に enqueue 済みの push は
-    // ワイヤへ送出される（`WsSender::send` が呼び出し元へ `Ok` を返した
-    // 時点で確定した「届ける」契約を、ハンドラ自身の以後の `Err` で覆さ
-    // ない）。旧実装（排出を丸ごと省略）に戻すと、本テストは push フレーム
-    // が届かず FAIL する。
+    // ハンドラが `Err` で終わっても、排出ステップ（`run_handler_with_outbound_drain`）が
+    // `outcome` の `Ok`/`Err` に関わらず先行実行されるため、enqueue 済みの push はワイヤへ送出される
+    // （`WsSender::send` が `Ok` を返した時点で確定した「届ける」契約を、ハンドラ自身の以後の `Err` で
+    // 覆さない）。排出を省略すると、本テストは push フレームが届かず FAIL する。
     for i in 0..PUSH_COUNT {
         let msg = tokio::time::timeout(Duration::from_secs(5), client.next())
             .await
