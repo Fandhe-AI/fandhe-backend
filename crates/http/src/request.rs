@@ -280,7 +280,7 @@ impl RequestHead {
     ///   累積値**へ適用する（分割送信で迂回させない。fail-closed、`.claude/rules/security.md`）
     /// - ヘッダ無し: 空の `Vec`（未送信は構文違反ではなく、`parse_cookie_header` の空文字列エラーとは別）
     /// - 不正な cookie-pair: スキップせず [`crate::cookie::CookieError::InvalidCookiePair`]
-    ///   （fail-closed。[`crate::cookie`] モジュール doc の「不正組の扱い」節を参照）
+    ///   （fail-closed。[`crate::cookie`] モジュール doc の「読み取り側」節を参照）
     ///
     /// # Examples
     ///
@@ -338,7 +338,7 @@ impl RequestHead {
         // 文字列を連結すると戻り値の借用元がこの関数のローカル変数になり
         // `&self` ライフタイムへ結び付けられなくなる（借用エラー）。
         // そこで連結済みバイト長・組数のみを計算して累積上限を検証し
-        // （迂回防止、`crate::cookie` モジュール doc「DoS 耐性」節）、
+        // （迂回防止、`crate::cookie` モジュール doc「読み取り側」節）、
         // 各ヘッダは個別に `crate::cookie::parse_cookie_pair` へ通す。
         // pair は `;` 区切りセグメント単位で完結し境界を跨がないため、
         // 個別ヘッダ処理と一括連結処理の結果は同一になる。

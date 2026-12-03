@@ -1,33 +1,23 @@
-//! クエリ文字列 key-value パーサ（sans-IO、イシュー #306）。
+//! クエリ文字列 key-value パーサ（sans-IO）。
 //!
-//! [`crate::request::RequestHead::query`] は `?` より後の生文字列を返すのみで、
-//! `&`/`=` への分解は呼び出し元の責務（イシュー #258 の契約）。本モジュールは
-//! その分解処理を `crates/http` クレート内へ集約し、`crates/core` の
-//! 各サンプル・`crates/plugin-*` で個別実装されがちな同型コード（`&`/`=` の
-//! 手動 split）の重複を解消する。
+//! [`crate::request::RequestHead::query`] は `?` 以降の生文字列を返すのみで、`&`/`=` への分解は
+//! 呼び出し元の責務。本モジュールがその分解を集約し、各所の手動 split の重複を解消する。
 //!
 //! # 呼び出し契約
 //!
-//! [`parse_query`] は [`crate::request::RequestHead::query`] が返す `Some(&str)`
-//! （`?` 以降・生文字列）を入力に取る sans-IO 純関数。呼び出し元
-//! （`crates/routes` のハンドラ・`crates/plugin-openapi` 等）が
-//! `RequestHead::query()` の戻り値をそのまま渡す想定。
+//! [`parse_query`] は [`crate::request::RequestHead::query`] の戻り値（`?` 以降・生文字列）を
+//! そのまま受ける sans-IO 純関数。
 //!
-//! # 非デコード契約（[`crate::request::RequestHead::path`] / `query` と同一方針）
+//! # 非デコード契約
 //!
-//! percent-decode・`application/x-www-form-urlencoded` の `+` → 半角スペース
-//! デコードは一切行わない。デコードを本パーサ内で行うと、ルーティング層
-//! （`Router::dispatch`）とクエリパーサとでデコード有無が食い違い、OWASP A01
-//! （アクセス制御の不備）の温床となる正規化バイパスを生みかねない
-//! （`.claude/rules/security.md`）。デコードが必要な呼び出し元は本関数が返す
-//! borrow に対して明示的に別途デコード処理を適用すること。
+//! percent-decode と form の `+` → 半角スペースは行わない（[`crate::request::RequestHead::path`] と同方針）。
+//! ここでデコードするとルーティング層（`Router::dispatch`）と有無が食い違い、OWASP A01 の正規化
+//! バイパスを生みかねない（`.claude/rules/security.md`）。必要な呼び出し元は返った borrow へ別途適用する。
 //!
-//! # DoS 耐性（`.claude/rules/security.md` リソース枯渇対策）
+//! # DoS 耐性
 //!
-//! [`chunked`](crate::chunked) モジュールと同じ「バッファ確保前に上限を検査し
-//! fail-closed で拒否する」方針を踏襲する。[`parse_query`] は key-value 分解
-//! そのものに入る前に全長・組数の 2 上限を 1 パスで検証し、超過時は
-//! [`QueryPairs`] を一切生成しない（部分結果を返さない）。
+//! 分解前に全長・組数の 2 上限を 1 パスで検査し、超過時は [`QueryPairs`] を生成しない
+//! （部分結果なし・fail-closed。[`chunked`](crate::chunked) と同方針）。
 
 /// クエリ文字列として許容する最大バイト数。
 ///
@@ -65,23 +55,18 @@ impl std::error::Error for QueryError {}
 
 /// クエリ文字列を `&` 区切りの key-value 組へ分解する sans-IO 純関数。
 ///
-/// [`crate::request::RequestHead::query`] が返す `?` 以降の生文字列
-/// （percent-decode 前）を受け取り、`&` で区切ったセグメントをさらに最初の
-/// `=` で `(key, value)` に分割する。割り当てを行わず、返す各要素は入力
-/// `query` からの borrow（ゼロコピー）。
-///
-/// 上限超過時は [`QueryPairs`] を一切生成せず `Err` を返す
-/// （fail-closed。「本モジュール」節の DoS 耐性を参照）。
+/// `?` 以降の生文字列（percent-decode 前）を `&` で区切り、各セグメントを最初の `=` で
+/// `(key, value)` に分割する。割り当てなしで、返す要素は入力からの borrow（ゼロコピー）。
+/// 上限超過時は [`QueryPairs`] を生成せず `Err`（fail-closed。モジュール doc「DoS 耐性」参照）。
 ///
 /// # 分解セマンティクス
 ///
 /// - 重複キー（`a=1&a=2`）はすべて出現順に返す。除重・上書きは呼び出し側の責務
-/// - `=` を含まないセグメント（`a`）は値を空文字列として扱う（`("a", "")`）
-/// - `=` の右辺が空（`a=`）も同様に値は空文字列
+/// - `=` なし（`a`）・右辺が空（`a=`）は値を空文字列として扱う（`("a", "")`）
 /// - キーが空（`=v`）でも `("", "v")` として返す（握りつぶさない）
 /// - 空セグメント（`&&`・先頭/末尾の `&`）はスキップする
-/// - 2 個目以降の `=` は値の一部として扱う（`a=b=c` → `("a", "b=c")`）
-/// - percent-decode・`+` → 半角スペースのデコードは行わない（「非デコード契約」節）
+/// - 2 個目以降の `=` は値の一部（`a=b=c` → `("a", "b=c")`）
+/// - percent-decode・`+` → 半角スペースは行わない（「非デコード契約」節）
 ///
 /// # Examples
 ///
@@ -92,8 +77,6 @@ impl std::error::Error for QueryError {}
 /// assert_eq!(pairs, vec![("a", "1"), ("a", "2")]);
 /// ```
 ///
-/// `=` なしキーは値を空文字列として扱う:
-///
 /// ```
 /// use fandhe_backend_http::query::parse_query;
 ///
@@ -101,16 +84,12 @@ impl std::error::Error for QueryError {}
 /// assert_eq!(pairs, vec![("a", "")]);
 /// ```
 ///
-/// 空セグメントはスキップし、空キー・空値は保持する:
-///
 /// ```
 /// use fandhe_backend_http::query::parse_query;
 ///
 /// let pairs: Vec<(&str, &str)> = parse_query("a&&=v&b=").unwrap().collect();
 /// assert_eq!(pairs, vec![("a", ""), ("", "v"), ("b", "")]);
 /// ```
-///
-/// 上限超過は fail-closed で `Err` を返す:
 ///
 /// ```
 /// use fandhe_backend_http::query::{parse_query, QueryError, MAX_QUERY_PAIRS};

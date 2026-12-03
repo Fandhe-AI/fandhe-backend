@@ -89,17 +89,13 @@ impl std::error::Error for BodyError {}
 
 /// `head` から body フレーミングを決定する。
 ///
-/// `Transfer-Encoding` は HTTP/1.1 かつヘッダが単独 1 行・値が OWS trim 後に
-/// ASCII 大小無視で厳密に `chunked` のみである場合に限り
-/// [`BodyLength::Chunked`] として受理する。それ以外（HTTP/1.0 での指定・
-/// `gzip` 等の他 coding・複数 `Transfer-Encoding` ヘッダ）はすべて
-/// [`BodyError::TransferEncodingUnsupported`] として拒否する。`chunked` を
-/// 受理する場合、`Content-Length` が同時に存在すれば
-/// [`BodyError::ContentLengthWithChunked`] として拒否する
-/// （RFC 9112 §6.3 のリクエストスマグリング対策）。
-///
-/// `Transfer-Encoding` が存在しない場合は `Content-Length` を
-/// [`RequestHead::headers`] で全件走査して重複・構文・上限を検証する。
+/// - `Transfer-Encoding`: HTTP/1.1 で単独 1 行、値が OWS trim 後に ASCII 大小無視で厳密に
+///   `chunked` のときだけ [`BodyLength::Chunked`] として受理する。HTTP/1.0 での指定・
+///   他 coding・複数ヘッダは [`BodyError::TransferEncodingUnsupported`] で拒否する。
+/// - `chunked` と `Content-Length` の併存は [`BodyError::ContentLengthWithChunked`] で拒否する
+///   （RFC 9112 §6.3 のリクエストスマグリング対策）。
+/// - `Transfer-Encoding` が無ければ `Content-Length` を [`RequestHead::headers`] で全件走査し、
+///   重複・構文・上限を検証する。
 ///
 /// # Examples
 ///
@@ -148,21 +144,17 @@ pub fn body_length(head: &RequestHead) -> Result<BodyLength, BodyError> {
 
 /// `head` から body フレーミングを、`max_body_bytes` を上限として決定する。
 ///
-/// [`body_length`] の一般化版。`Server::max_body_bytes`（イシュー #311）で
-/// 利用者が上限を上書きした場合に、コアの `handle_connection_with_permit`
-/// （`crates/core/src/server.rs`）経由でこの上限が渡される。判定ロジック自体は
-/// [`body_length`] と同一で、`MAX_BODY_BYTES` 参照箇所のみ引数化している。
+/// [`body_length`] の一般化版で、判定ロジックは同一（`MAX_BODY_BYTES` だけを引数化）。
+/// `Server::max_body_bytes` で上書きされた上限が、コアの `handle_connection_with_permit`
+/// （`crates/core/src/server.rs`）経由で渡される。
 ///
 /// # 上限値の扱い
 ///
-/// - `max_body_bytes == 0`: body を持つリクエストを一律拒否する
-///   （`Content-Length` が 1 以上ならすべて [`BodyError::BodyTooLarge`]）。
-///   `Content-Length: 0` またはヘッダ不在は body なしの正常系
-///   （[`BodyLength::None`]）として引き続き受理する。「より厳しい側」への
-///   設定でありフェイルクローズ方向のため許容する
-/// - 極端な大値（例 `u64::MAX`）: 拒否せずそのまま上限として使う。
-///   上限緩和はリソース枯渇（DoS）耐性の後退であり、`Server::max_body_bytes`
-///   の呼び出し元（利用者）の責務とする
+/// - `max_body_bytes == 0`: body を持つリクエスト（`Content-Length` 1 以上）をすべて
+///   [`BodyError::BodyTooLarge`] で拒否する。`Content-Length: 0` とヘッダ不在は
+///   [`BodyLength::None`] として受理する。厳しい側の設定でフェイルクローズ方向のため許容する
+/// - 極端な大値（例 `u64::MAX`）: 拒否せずそのまま上限にする。上限緩和は DoS 耐性の後退であり、
+///   `Server::max_body_bytes` の呼び出し元の責務とする
 ///
 /// # Examples
 ///

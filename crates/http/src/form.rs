@@ -1,61 +1,22 @@
-//! `application/x-www-form-urlencoded` ボディパーサ（sans-IO、イシュー #308）。
+//! `application/x-www-form-urlencoded` ボディパーサ（sans-IO）。
 //!
-//! 上位層 `fandhe-backend-routes` クレートの `RouteHandler`
-//! （`Box<dyn Fn(&RequestHead, &[u8]) -> Response>`）は
-//! ボディを `&[u8]` のまま渡す契約であり、フォーム POST（`k=v&k2=v2`）の解釈は
-//! ハンドラ側の責務として残されていた。本モジュールはその分解処理を
-//! `crates/http` クレート内へ集約し、[`crate::query`]（`&`/`=` 分解、イシュー #306）・
-//! [`crate::percent`]（percent-decode、イシュー #307）の既存 sans-IO 純関数を
-//! 合成して提供する。新規依存は追加しない（pay-for-what-you-use）。
-//!
-//! # 呼び出し契約
-//!
-//! [`parse_form`] はハンドラが Content-Type を [`is_form_content_type`] で
-//! 確認した**後**にのみ、生の body `&[u8]` を渡して呼ぶ想定。
-//! Content-Type を確認せずに任意ボディを渡すとパーサ混乱（意図しない
-//! media type を form として誤解釈するリスク）につながるため避けること。
+//! [`crate::query`]（`&`/`=` 分解）と [`crate::percent`]（percent-decode）の純関数を合成する。
+//! ハンドラは Content-Type を [`is_form_content_type`] で確認した**後**にだけ [`parse_form`] を呼ぶ
+//! （未確認のボディを form と誤解釈するパーサ混乱を避ける）。
 //!
 //! ```text
 //! head.header("content-type").is_some_and(form::is_form_content_type)
 //!     .then(|| form::parse_form(body))
 //! ```
 //!
-//! # form-urlencoded 固有のデコード仕様
-//!
-//! [`crate::query::parse_query`]・[`crate::percent`] は `+` を変換しない
-//! 非デコード契約だが、`application/x-www-form-urlencoded`（WHATWG URL 仕様）
-//! は `+` を半角スペースへ変換する固有仕様を持つ。[`parse_form`] は
-//! **`+` → 半角スペース置換を percent-decode より先に適用する**。この順序が
-//! 逆だと `%2B`（percent-encode された literal `+`）が誤って空白化される
-//! （`%2B` → `+` → decode で誤って空白になる）ため、実装上の不変条件として
-//! 固定する。
-//!
-//! # 二重デコード禁止・デコード後の再検証（[`crate::percent`] と同一契約）
-//!
-//! [`parse_form`] は key/value それぞれに 1 回だけデコードを適用する。返した
-//! `Vec<(String, String)>` の値を再度デコードに通さないこと（多重エンコードに
-//! よるフィルタ回避を防ぐ、OWASP A03）。デコード結果には `%00`・制御文字等が
-//! 現れうるため、ファイルパス・ログ・下流システムへ渡す前の再検証は呼び出し元
-//! （ハンドラ）の責務とする。
-//!
-//! # DoS 耐性（`.claude/rules/security.md` リソース枯渇対策）
-//!
-//! [`chunked`](crate::chunked)・[`query`](crate::query) と同じ「バッファ確保前に
-//! 上限を検査し fail-closed で拒否する」方針を踏襲する。既定値
-//! （[`MAX_FORM_BYTES`] = 8 KiB・[`MAX_FORM_PAIRS`] = 256 組）は据え置きつつ、
-//! 呼び出し側が [`FormLimits`] + [`parse_form_with_limit`] で上限を指定できる
-//! （クエリ文字列の上限とは独立。内部では上限引数版のクエリ分解へ委譲するため
-//! 二重判定で食い違わない）。既定上限は percent-encode 後のバイト数に掛かる
-//! （判定単位は入力本文のバイト数。3 バイト文字を全て `%XX` にした場合は 1 文字 9 バイトで
-//! 約 910 文字が目安、[`MAX_FORM_BYTES`] 参照）。既定値を本文上限（1 MiB）へ揃える案・ルートごとの
-//! 本文上限は、解析コストと DoS 耐性の後退を理由に採らない。上限超過時は
-//! 部分結果を一切返さない。
-//!
-//! # HTTP 応答への変換
-//!
-//! [`FormError`] は [`IntoResponse`] を実装し、上限超過は 413、UTF-8 不正・
-//! percent-decode 失敗は 400 の固定メッセージ JSON 応答になる。
-//! `Result<Response, HttpError>` を返すハンドラでは `parse_form(body)?` と書ける。
+//! - `+`: WHATWG URL 仕様どおり半角スペースへ変換する。**percent-decode より先に適用する**
+//!   （逆順だと `%2B`（リテラル `+`）が空白化される）
+//! - 二重デコード禁止: key/value を 1 回だけデコードする。結果を再デコードしない（多重エンコードによる
+//!   フィルタ回避防止、OWASP A03）。`%00`・制御文字を含みうるため、下流へ渡す前の再検証は呼び出し元の責務
+//! - DoS: バッファ確保前に上限を検査し fail-closed で拒否する（部分結果は返さない）。既定は
+//!   [`MAX_FORM_BYTES`]（8 KiB・percent-encode 後のバイト数）と [`MAX_FORM_PAIRS`]（256 組）で、
+//!   クエリ文字列の上限とは独立。[`FormLimits`] + [`parse_form_with_limit`] で指定できる
+//! - 応答: [`FormError`] は [`IntoResponse`] を実装し、上限超過は 413、UTF-8 不正・decode 失敗は 400
 
 use crate::error::{HttpError, IntoResponse};
 use crate::percent::{PercentDecodeError, decode_str};
@@ -64,35 +25,22 @@ use crate::response::Response;
 
 /// [`parse_form`] / [`FormLimits::DEFAULT`] が使うフォームボディの既定最大バイト数。
 ///
-/// クエリ文字列の上限（[`crate::query::MAX_QUERY_BYTES`]）とは独立した定数
-/// （現時点では同値）。[`parse_form_with_limit`] で呼び出し側が上書きできる。
+/// クエリ文字列の上限（[`crate::query::MAX_QUERY_BYTES`]）とは独立で、[`parse_form_with_limit`] で上書きできる。
 ///
 /// # percent-encode 後のバイト数に掛かる
 ///
-/// 判定対象は生 body の `body.len()`、つまり percent-encode **後**のバイト数であり、
-/// decode 後の文字数ではない。ASCII 以外の文字は UTF-8 の 1 バイトが `%XX` の
-/// 3 バイトになるため、8 KiB に入る文字数は次のように少なくなる。
+/// 判定対象は生 body の `body.len()`（percent-encode **後**）で、decode 後の文字数ではない。
+/// 非 ASCII は UTF-8 の 1 バイトが `%XX` の 3 バイトになる。
 ///
 /// | 文字の種類 | UTF-8 | encode 後 | 8 KiB に入る文字数（概算） |
 /// |---|---|---|---|
 /// | 英数字・`*`・`-`・`.`・`_` | 1 | 1 | 8,192 |
-/// | 2 バイト文字（アクセント付きラテン文字など） | 2 | 6 | 約 1,365 |
 /// | 3 バイト文字（日本語など） | 3 | 9 | 約 910 |
 /// | 4 バイト文字（絵文字など） | 4 | 12 | 約 682 |
 ///
-/// 上表は「ブラウザーのフォームシリアライザーが未エスケープで出す文字（英数字・`*`・`-`・
-/// `.`・`_`。空白は `+`）は 1 バイト、それ以外（`~` も `%7E` の 3 バイト）と多バイト文字は
-/// UTF-8 の各バイトを `%XX` にした場合」の目安である（`%XX` にする ASCII 文字は 1 文字 3 バイトとなり、
-/// 8 KiB に入るのは 2,730 文字）。文字数はキー名・`=`・`&` を差し引く前の概算で、
-/// たとえば `a=` の値に入るのは 1 バイト文字でも最大 8,190 文字である。未エスケープの非 ASCII 文字は入力中でも UTF-8 の
-/// バイト数（日本語は 3 バイト）で数える。
-///
-/// キー名・`=`・`&` も同じ上限を消費する。日本語主体の本文を受ける場合は
-/// [`parse_form_with_limit`] と [`FormLimits::with_max_bytes`] で上限を引き上げる
-/// （`parse_form_with_limit` は任意の `&[u8]` を受ける sans-IO API で、関数内で適用するのは
-/// [`FormLimits`] の上限だけである。サーバー側の本文上限 `Server::max_body_bytes`（既定 1 MiB）は、
-/// その `Server` の本文読み取り処理を通った本文にのみ効き、本関数を単独で使う場合は適用されない。
-/// 解析コストが増えるため必要最小にとどめること）。
+/// キー名・`=`・`&` も同じ上限を消費する。日本語主体の本文は [`parse_form_with_limit`] と
+/// [`FormLimits::with_max_bytes`] で引き上げる（解析コストが増えるので必要最小に）。適用されるのは
+/// [`FormLimits`] の上限だけで、`Server::max_body_bytes` は同サーバーの本文読み取りを通った本文にしか効かない。
 ///
 /// ```
 /// use fandhe_backend_http::form::{parse_form, FormError};
@@ -283,8 +231,7 @@ impl From<QueryError> for FormError {
 }
 
 /// `+` → 半角スペース置換ののち percent-decode を適用する（モジュール doc
-/// comment の「form-urlencoded 固有のデコード仕様」節の順序を実装する内部
-/// ヘルパ）。
+/// の `+` の項の順序を実装する内部ヘルパ）。
 fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> {
     // `+` は percent-encode されないため単純な文字置換で安全に処理できる
     // （`replace` は `%2B` のような既存の percent-encode 列には触れない）。
@@ -292,27 +239,22 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
     decode_str(&space_normalized)
 }
 
-/// `application/x-www-form-urlencoded` ボディを key-value 組へ分解する
-/// sans-IO 純関数。
+/// `application/x-www-form-urlencoded` ボディを key-value 組へ分解する sans-IO 純関数。
 ///
-/// 処理順（WHATWG URL `application/x-www-form-urlencoded` パーサ準拠）:
+/// 処理順（WHATWG URL 準拠）:
 ///
-/// 1. `body.len() > `[`MAX_FORM_BYTES`]` → `Err(BodyTooLong)`（バッファ確保前に検査。`body.len()` は percent-encode 後のバイト数）
-/// 2. `body` を UTF-8 として検証（失敗時 `Err(InvalidUtf8Body)`）
+/// 1. `body.len()`（percent-encode 後のバイト数）が [`MAX_FORM_BYTES`] 超なら `Err(BodyTooLong)`（確保前に検査）
+/// 2. UTF-8 として検証（失敗は `Err(InvalidUtf8Body)`）
 /// 3. [`crate::query::parse_query`] で `&`/`=` 分解（組数上限も同関数が検査）
 /// 4. 各 key/value に `+` → 空白 → percent-decode を適用
 ///
-/// 出現順の `Vec<(String, String)>` を返す。重複キーは保持し、除重・上書きは
-/// 呼び出し側の責務（[`crate::query::parse_query`] と同一セマンティクス）。
+/// 出現順の `Vec` を返す。重複キーは保持し、除重・上書きは呼び出し側の責務。
 ///
 /// # Errors
 ///
-/// 上限超過・不正な UTF-8・不正な percent-encoding のいずれかで `Err` を返し、
-/// 部分結果は一切生成しない（fail-closed、モジュール doc comment参照）。
+/// 上限超過・不正な UTF-8・不正な percent-encoding はいずれも `Err` で、部分結果は生成しない（fail-closed）。
 ///
 /// # Examples
-///
-/// todo 追加フォームの解析例（受け入れ条件 4）:
 ///
 /// ```
 /// use fandhe_backend_http::form::{is_form_content_type, parse_form};
@@ -328,7 +270,7 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 /// );
 /// ```
 ///
-/// percent-decode された日本語値の復元例:
+/// percent-decode された日本語値の復元:
 ///
 /// ```
 /// use fandhe_backend_http::form::parse_form;
@@ -336,16 +278,6 @@ fn decode_form_component(component: &str) -> Result<String, PercentDecodeError> 
 /// let pairs = parse_form("title=%E7%89%9B%E4%B9%B3".as_bytes()).unwrap();
 /// assert_eq!(pairs, vec![("title".to_string(), "牛乳".to_string())]);
 /// ```
-///
-/// # 上限と日本語本文
-///
-/// 本文長の上限（[`MAX_FORM_BYTES`]）は percent-encode **後**の生バイト数に掛かる。
-/// 判定単位は入力本文のバイト数で、3 バイト文字（日本語など）を全て `%XX` に
-/// エンコードすると 1 文字 9 バイトになるため既定では約 910 文字が目安となる
-/// （未エスケープの文字は入力中でも UTF-8 のバイト数で数える）。多めの
-/// 日本語を受けるなら [`parse_form_with_limit`] で上限を引き上げる。
-///
-/// 上限超過は fail-closed で `Err` を返す:
 ///
 /// ```
 /// use fandhe_backend_http::form::{parse_form, FormError, MAX_FORM_BYTES};
