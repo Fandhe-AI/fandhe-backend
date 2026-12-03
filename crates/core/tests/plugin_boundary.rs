@@ -115,8 +115,8 @@ async fn unrelated_path_falls_through_to_default_handler() {
 async fn upstream_failure_returns_bad_gateway_with_reason_and_content_type() {
     // 上流未起動（127.0.0.1:1 は通常未リッスン）: 502/504 のいずれかへ丸められる
     // ことに加え、reason phrase が空文字へ劣化していないことを確認する
-    // （TASK-2.1 レビュー指摘: fandhe_backend_http::response::Response の固定 reason
-    // テーブルに 502/504 が欠けていると `HTTP/1.1 502 \r\n` になってしまう）。
+    // （`fandhe_backend_http::response::Response` の固定 reason テーブルに 502/504 が
+    // 欠けていると `HTTP/1.1 502 \r\n` になってしまう）。
     let config =
         ProxyConfig::new("127.0.0.1:1").with_connect_timeout(std::time::Duration::from_millis(200));
     let server = Server::new().webrtc_proxy(config).handler(NotCalledHandler);

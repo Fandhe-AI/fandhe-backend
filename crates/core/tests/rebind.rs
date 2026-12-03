@@ -1,51 +1,17 @@
-//! `BoundServer::rebind_handle` / `RebindHandle::rebind`（稼働中の listener
-//! 差し替え、イシュー #485）の統合テスト。
+//! `BoundServer::rebind_handle` / `RebindHandle::rebind`（稼働中の listener 差し替え）の統合テスト。
 //!
-//! 実ソケットを介した accept ループの挙動そのものを検証対象とするため、
-//! `graceful_shutdown.rs` と同一パターンで実 `TcpListener` を張る。受け入れ
-//! 基準（イシュー #485 の実装計画）を次のテストへ対応させる:
-//! - `rebind_switches_listening_address`: 新アドレスへの新規リクエストが
-//!   200 で応答し、旧アドレスへの新規 connect は拒否される
-//! - `rebind_fails_closed_when_bind_target_is_occupied`: bind 失敗時は
-//!   `Err` を返し、旧アドレスは引き続き 200 で応答し続ける
-//! - `rebind_fails_closed_does_not_disrupt_in_flight_request`: in-flight
-//!   リクエスト処理中に失敗する rebind を発行しても、そのリクエストは
-//!   正常完走する
-//! - `rebind_drains_old_generation_keep_alive_connection`: 旧世代の
-//!   keep-alive 接続は rebind 後も in-flight を完走し `Connection: close`
-//!   が付与される
-//! - `rebind_serves_request_arriving_on_idle_old_generation_connection_then_closes`:
-//!   rebind 完了時点で idle（リクエスト待ち）状態にあった旧世代 keep-alive
-//!   接続は即座には閉じられず、旧世代 drain 猶予期間内に到着した後続
-//!   リクエストを受理・完走したのち `Connection: close` を付けて閉じる
-//!   （`RebindHandle::rebind` の doc が参照する `BoundServer::run_until` の
-//!   「idle keep-alive 接続の扱い（公開契約、イシュー #518）」の回帰防止）
-//! - `rebind_force_closes_old_generation_after_grace_period`: 短い
-//!   `shutdown_grace_period` + 居座り接続で、旧世代接続が grace 超過後に
-//!   強制クローズされる
-//! - `rebind_after_shutdown_fails_fast_without_waiting_grace_period`:
-//!   shutdown 確定後に発行した `rebind` が grace 期間の終了を待たず速やかに
-//!   `Err` を返す（Bugbot 指摘対応、`rebind_rx` を shutdown 確定直後に
-//!   閉じる修正の回帰テスト）
-//! - `rebind_after_shutdown_releases_bound_port_promptly`: shutdown 確定後の
-//!   `rebind` が呼び出し元で bind した新 `TcpListener` が、grace 期間を
-//!   待たず速やかに drop されポートが解放される（同上）
-//! - `rebind_preserves_registered_extension_points`: `Middleware` /
-//!   `RequestGate` / `UpgradeHandler` / `Interceptor` / `Handler` を登録した
-//!   状態で rebind しても、新アドレスへのリクエストで拡張点が引き続き
-//!   呼ばれる（再登録不要）
-//! - `run_until_without_rebind_handle_behaves_as_before`: `rebind_handle`
-//!   を一度も呼ばない経路では通常どおり動作する（機能的回帰なしの固定。
-//!   チャネル非生成（ゼロコスト）自体は非公開フィールドのためここでは
-//!   直接検証できず、コードレビューで担保する）
-//! - `rebind_serves_connection_racing_with_swap`: 旧 listener の accept
-//!   backlog 滞留接続の有界 drain（イシュー #501）。listener 差し替えと
-//!   競合するクライアント接続が、差し替え前に accept された場合・backlog
-//!   から drain された場合のどちらでも 200 でサーブされる（回帰検知）
-//! - `rebind_backlog_drain_fails_closed_when_permits_exhausted`: イシュー
-//!   #501 の fail-closed 契約。`max_connections` 枯渇時は backlog を
-//!   drain せず即座に rebind を完了し（grace を待たない）、滞留接続は
-//!   従来どおり応答なしで閉じる
+//! accept ループの挙動を検証するため、`graceful_shutdown.rs` と同一パターンで実 `TcpListener` を張る。
+//! - 切り替え: 新アドレスへの新規リクエストは 200、旧アドレスへの新規 connect は拒否される
+//! - fail-closed: bind 失敗は `Err` を返し、旧アドレスは応答し続け、in-flight リクエストも完走する
+//! - 旧世代 drain: keep-alive 接続は rebind 後も in-flight を完走して `Connection: close` が付く。idle だった
+//!   接続は即座には閉じず、猶予内の後続リクエストを完走して閉じる（`BoundServer::run_until` の
+//!   「idle keep-alive 接続の扱い（公開契約、イシュー #518）」）。grace 超過後は強制クローズされる
+//! - shutdown 確定後の `rebind`: grace を待たず速やかに `Err` を返し、呼び出し元で bind した新 listener も解放される
+//! - 拡張点: `Middleware` / `RequestGate` / `UpgradeHandler` / `Interceptor` / `Handler` は再登録なしで呼ばれ続ける
+//! - backlog: 差し替えと競合する接続は、accept 済み・backlog から drain のどちらでも 200 でサーブされる。
+//!   `max_connections` 枯渇時は drain せず grace を待たずに rebind を完了し、滞留接続は応答なしで閉じる
+//! - `run_until_without_rebind_handle_behaves_as_before`: `rebind_handle` を呼ばない経路は通常どおり動作する
+//!   （チャネル非生成のゼロコストは非公開フィールドのため直接検証できない）
 
 use fandhe_backend_core::extension::{
     GateContext, GateOutcome, Middleware, RequestGate, UpgradeHandler,
@@ -446,14 +412,10 @@ async fn rebind_force_closes_old_generation_after_grace_period() {
     run_task.abort();
 }
 
-/// 受け入れ基準「shutdown 確定後の rebind は fail-fast」の統合テスト
-/// （Bugbot 指摘対応、イシュー #485。`run_until` は shutdown 確定直後
-/// （grace drain 開始前）に `rebind_rx` を閉じるため、以後の `rebind` は
-/// grace 期間の終了を待たず速やかに `Err` を返す）。
+/// shutdown 確定後の `rebind` は fail-fast であること。`run_until` は shutdown 確定直後
+/// （grace drain 開始前）に `rebind_rx` を閉じるため、以後の `rebind` は grace の終了を待たず `Err` を返す。
 ///
-/// grace 期間を長め（数秒）に設定したうえで shutdown を発火させ、その直後に
-/// 発行した `rebind` が grace 期間の終了を待たず短時間で `Err` を返すことを
-/// 確認する。
+/// grace を長め（数秒）にして shutdown を発火させ、直後の `rebind` が短時間で `Err` を返すことを確認する。
 #[tokio::test]
 async fn rebind_after_shutdown_fails_fast_without_waiting_grace_period() {
     let grace = Duration::from_secs(5);
@@ -473,14 +435,10 @@ async fn rebind_after_shutdown_fails_fast_without_waiting_grace_period() {
             .await
     });
 
-    // shutdown 後の in-flight 完了待ち（grace drain）を実際に grace 期間
-    // 一杯まで働かせるため、accept 済みかつ in-flight（未完結）の接続を
-    // 1 本作っておく。これがないと待つべき in-flight 接続が存在せず drain が
-    // 即座に完了してしまい、`rebind_rx` を早期に閉じない旧実装でも
-    // `run_until` 自体が速やかに終了して本テストが偽陽性で通ってしまう
-    // （`rebind_fails_closed_does_not_disrupt_in_flight_request` と同一パターン。
-    // 1 本目のリクエストを完走させて accept 済みであることを決定的に確認して
-    // から、2 本目のリクエストの先頭のみ送って in-flight にする）。
+    // grace drain を grace 一杯まで働かせるため、accept 済みかつ in-flight の接続を 1 本作る。
+    // これがないと drain が即座に完了し、`rebind_rx` を閉じない実装でも `run_until` が速やかに
+    // 終了してテストが偽陽性で通る。1 本目を完走させて accept 済みを確認してから、
+    // 2 本目の先頭のみ送って in-flight にする（`rebind_fails_closed_does_not_disrupt_in_flight_request` と同じ）。
     let mut idle_stream = TcpStream::connect(addr).await.unwrap();
     idle_stream
         .write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
@@ -521,13 +479,11 @@ async fn rebind_after_shutdown_fails_fast_without_waiting_grace_period() {
         .expect("run_until は grace 期間内に終了するはず");
 }
 
-/// 受け入れ基準「rebind で bind したポートは shutdown 後すぐ再利用可能」
-/// の統合テスト（Bugbot 指摘対応、イシュー #485）。
+/// rebind で bind したポートは shutdown 後すぐ再利用できること。
 ///
-/// shutdown 確定後に発行した `rebind` が呼び出し元で bind した新
-/// `TcpListener` は、`rebind_rx` が shutdown 確定直後に閉じられることで
-/// 速やかに drop されポートが解放されているはずである。同一アドレスへの
-/// 再 bind が grace 期間を待たず短時間で成功することで確認する。
+/// shutdown 確定後に発行した `rebind` が呼び出し元で bind した新 `TcpListener` は、`rebind_rx` が
+/// shutdown 確定直後に閉じられるため速やかに drop される。同一アドレスへの再 bind が
+/// grace を待たず短時間で成功することで確認する。
 #[tokio::test]
 async fn rebind_after_shutdown_releases_bound_port_promptly() {
     let grace = Duration::from_secs(5);

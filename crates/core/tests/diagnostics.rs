@@ -1,37 +1,18 @@
-//! `Server::diagnostics`（イシュー #720）の統合テスト。
+//! `Server::diagnostics` の統合テスト。
 //!
-//! `crates/core/tests/graceful_shutdown.rs` / `rebind.rs` の grace 超過強制
-//! クローズシナリオを再利用し、その経路で発火する診断イベントが利用側の
-//! シンクへ確かに届く（かつ既定シンクの stderr 出力を置き換えられる）ことを
-//! 検証する:
-//! - `shutdown_grace_exceeded_reaches_custom_sink`: 最終 graceful shutdown の
-//!   grace 超過で `DiagnosticEvent::ShutdownGraceExceeded` が届く
-//! - `rebind_drain_grace_exceeded_reaches_custom_sink`: rebind 旧世代 drain の
-//!   grace 超過で `DiagnosticEvent::RebindDrainGraceExceeded` が届く
-//! - `custom_sink_suppresses_default_stderr_output` /
-//!   `default_sink_prints_to_stderr_when_unregistered`: 子プロセス方式で
-//!   stderr の実バイト列を検証する（libtest の出力捕捉はスレッドローカルで
-//!   tokio ワーカー・detached タスクからの `eprintln!` を捉えられないため、
-//!   in-process では判定できない。`std::process::Command::new(current_exe())`
-//!   で自分自身を再実行し、対象テストのみを `--exact --nocapture` 指定で
-//!   走らせて子プロセスの stderr を観測する）
-//! - `shutdown_grace_exceeded_sink_blocking_does_not_delay_run_until_return`:
-//!   PR #748 レビュー P1 対応の回帰テスト。契約違反（ブロッキング I/O）の
-//!   シンクを登録しても `run_until` が `shutdown_grace_period + ε` 以内に
-//!   戻ること（`docs/design/diagnostics-sink.md` 9 節参照）
+//! `graceful_shutdown.rs` / `rebind.rs` の grace 超過強制クローズを再利用し、発火する診断イベントが
+//! 利用側のシンクへ届く（かつ既定シンクの stderr 出力を置き換えられる）ことを検証する。
+//! - `shutdown_grace_exceeded_reaches_custom_sink`: 最終 shutdown の grace 超過で `ShutdownGraceExceeded`
+//! - `rebind_drain_grace_exceeded_reaches_custom_sink`: rebind 旧世代 drain の grace 超過で `RebindDrainGraceExceeded`
+//! - `custom_sink_suppresses_default_stderr_output` / `default_sink_prints_to_stderr_when_unregistered`:
+//!   子プロセスで stderr の実バイト列を検証する。libtest の出力捕捉はスレッドローカルで tokio ワーカー・
+//!   detached タスクの `eprintln!` を捉えられないため、自分自身を `--exact --nocapture` で再実行して観測する
+//! - `shutdown_grace_exceeded_sink_blocking_does_not_delay_run_until_return`: ブロッキング I/O のシンク
+//!   （契約違反）でも `run_until` が `shutdown_grace_period + ε` 以内に戻る（`docs/design/diagnostics-sink.md` 9 節）
 //! - `shutdown_grace_exceeded_notified_even_when_run_until_is_last_await_on_current_thread_runtime`:
-//!   PR #748 Bugbot 指摘の回帰テスト。`run_until` を `current_thread`
-//!   ランタイムの `block_on` へ渡す最後の await として呼び出し（典型的な
-//!   `graceful_shutdown` サンプルの使い方）、`block_on` から戻った直後に
-//!   ランタイムがそれ以上何もポーリングしない状況でも、通知が失われず
-//!   届くこと
-//! - `default_sink_notifies_even_when_process_exits_immediately_after_run_until_returns`:
-//!   PR #748 codex/review 指摘対応の回帰テスト。既定シンクは
-//!   `run_until` の返却前に**同期的に**通知を確定させる（`SHUTDOWN_NOTIFY_
-//!   FLUSH_WAIT` の有界待機にすら依存しない）ことを、`run_until` が
-//!   `Ok(())` を返した直後に子プロセスを `std::process::exit` で即座に
-//!   終了させる最も厳しい条件で検証する（`docs/design/diagnostics-sink.md`
-//!   9 節参照）
+//!   `current_thread` の `block_on` の最後の await でも通知が失われない
+//! - `default_sink_notifies_even_when_process_exits_immediately_after_run_until_returns`: 既定シンクは
+//!   `run_until` の返却前に同期的に通知を確定させる（直後の `process::exit` でも stderr へ出力済み）
 
 use fandhe_backend_core::{DiagnosticEvent, Handler, Server};
 use fandhe_backend_http::request::RequestHead;
@@ -134,15 +115,10 @@ async fn shutdown_grace_exceeded_reaches_custom_sink() {
     );
 }
 
-/// PR #748 レビュー P1 対応の回帰テスト: `Diagnostics::report` の
-/// 「ブロッキング I/O を行わない」契約に違反するシンク（同期的に長時間
-/// ブロックする）を登録しても、`ShutdownGraceExceeded` の通知が `run_until`
-/// の返却経路から detached タスクへ切り離されているため、`run_until` 自体は
-/// `shutdown_grace_period + ε` 以内に戻ること
-/// （`docs/design/diagnostics-sink.md` 9 節・`docs/design/graceful-shutdown.md`
-/// の「grace + ε 以内に必ず戻る」契約）。ブロックしたシンクを別スレッドで
-/// 実行させて `run_until` 側の待機に影響させないため
-/// `flavor = "multi_thread"` を使う。
+/// `Diagnostics::report` の「ブロッキング I/O を行わない」契約に違反するシンクを登録しても、
+/// 通知は `run_until` の返却経路から切り離されており、`run_until` は `shutdown_grace_period + ε`
+/// 以内に戻ること（`docs/design/diagnostics-sink.md` 9 節・`docs/design/graceful-shutdown.md`）。
+/// ブロックしたシンクが `run_until` 側の待機に影響しないよう `flavor = "multi_thread"` を使う。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_grace_exceeded_sink_blocking_does_not_delay_run_until_return() {
     let grace = Duration::from_millis(100);
@@ -202,24 +178,12 @@ async fn shutdown_grace_exceeded_sink_blocking_does_not_delay_run_until_return()
     );
 }
 
-/// PR #748 Bugbot 指摘の回帰テスト:
-/// <https://github.com/Fandhe-AI/fandhe-backend/pull/748>（Cursor Bugbot
-/// "Shutdown diagnostic dropped on current_thread"）。
+/// `run_until` が `current_thread` ランタイムの `block_on` の最後の await でも、
+/// `ShutdownGraceExceeded` の通知が失われないこと。
 ///
-/// 修正前は `ShutdownGraceExceeded` の通知を `tokio::spawn` した detached
-/// タスクへ切り離していたため、tokio ランタイムが以後もそのタスクを
-/// ポーリングして初めて実行された。`run_until` を `current_thread`
-/// ランタイムの `block_on` へ渡す**最後の await**として呼び出す典型的な
-/// 使い方（公式 `graceful_shutdown` サンプルを含む）では、`run_until` が
-/// `Ok(())` を返した時点で `block_on` 自体が完了して即座に戻り、他に
-/// ポーリングする主体が存在しないため detached タスクは 1 度も実行されずに
-/// 破棄され、通知が確実に失われていた。
-///
-/// 本テストはこの状況を直接再現する: 手動で `current_thread` ランタイムを
-/// 構築し、`run_until` を `block_on` の中で最後に await した直後に
-/// `block_on` を抜ける。修正後は通知が `std::thread::spawn`（OS スレッド）へ
-/// 切り離され、tokio ランタイムの継続ポーリングに依存しなくなったため、
-/// ランタイムを drop した後でも有界時間内に届くはず。
+/// `Ok(())` が返ると `block_on` が戻り、以後そのランタイムは何もポーリングしない。通知を tokio の
+/// detached タスクへ切り離すと実行されずに破棄されるため、通知は OS スレッドへ切り離す。
+/// ランタイムを drop した後でも有界時間内に届くことを確かめる。
 #[test]
 fn shutdown_grace_exceeded_notified_even_when_run_until_is_last_await_on_current_thread_runtime() {
     let grace = Duration::from_millis(100);
@@ -244,28 +208,17 @@ fn shutdown_grace_exceeded_notified_even_when_run_until_is_last_await_on_current
         // （`shutdown_grace_exceeded_reaches_custom_sink` と同一手法）。
         let _idle_stream = TcpStream::connect(addr).await.unwrap();
 
-        // shutdown シグナルは `run_until` を直接（spawn せず）呼び出す
-        // *前* に用意しない: `oneshot::Receiver` を即座に ready にしてしまうと
-        // `run_until` 内部の select が「新規接続の accept」と「shutdown」の
-        // どちらを先に処理するかは保証されず（両方 ready になりうる）、上記
-        // アイドル接続が一度も accept されないまま shutdown 分岐へ進んで
-        // しまう場合がある（本テストが検証したい grace 超過分岐に届かない）。
-        // ここでは shutdown の送出自体を別タスクへ 20ms 遅延させることで、
-        // `run_until` 本体（このルート future 内で直接 await する）が先に
-        // 上記接続を accept して permit を確保できるようにする
-        // （`shutdown_grace_exceeded_reaches_custom_sink` の「接続 → sleep(20ms)
-        // → shutdown 送出」という時間分離と同じ狙いを、`run_until` を spawn
-        // しない構成でも成立させるための書き換え）。
+        // shutdown の送出は別タスクで 20ms 遅らせる。即 ready にすると `run_until` 内の select が
+        // accept と shutdown のどちらを先に処理するか保証されず、アイドル接続が accept されないまま
+        // grace 超過分岐に届かないことがある。
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let _ = shutdown_tx.send(());
         });
 
-        // `run_until` をこの `async move` ブロック（= `block_on` へ渡す
-        // ルート future）内で最後に await する。ここで `Ok(())` が返れば
-        // `block_on` は直ちにこの呼び出し元へ戻り、以後このランタイムは
-        // 何もポーリングしない（Bugbot 指摘の再現条件そのもの）。
+        // `run_until` をルート future 内で最後に await する。`Ok(())` が返れば `block_on` は直ちに戻り、
+        // 以後このランタイムは何もポーリングしない（検証したい再現条件）。
         bound
             .run_until(async {
                 let _ = shutdown_rx.await;
@@ -476,18 +429,13 @@ fn default_sink_prints_to_stderr_when_unregistered() {
     );
 }
 
-/// PR #748 codex/review 指摘対応の回帰テスト: 既定シンク（`StderrDiagnostics`、
-/// `Server::diagnostics` 未登録）は、`run_until` の呼び出し元が返却直後に
-/// プロセスを終了させる最も厳しい条件でも、通知（`eprintln!`）が
-/// **確実に**届くこと。
+/// 既定シンク（`StderrDiagnostics`、`Server::diagnostics` 未登録）は、`run_until` の返却直後に
+/// プロセスを終了させる最も厳しい条件でも、通知（`eprintln!`）が確実に届くこと。
 ///
-/// `SHUTDOWN_NOTIFY_FLUSH_WAIT`（200ms の有界待機）や `std::thread::spawn`
-/// のスケジューリングに依存するカスタムシンク向け経路とは異なり、既定シンク
-/// は `run_until` の返却前に `emit` を同期的に完了させてから返る契約
-/// （`docs/design/diagnostics-sink.md` 9 節）。本テストはこの契約を、
-/// `run_until` が `Ok(())` を返した直後に子プロセスを
-/// `std::process::exit` で即座に終了させることで検証する
-/// （tokio ランタイムの shutdown・libtest の後処理いずれにも猶予を与えない）。
+/// カスタムシンク向けの有界待機（`SHUTDOWN_NOTIFY_FLUSH_WAIT`、200ms）とは違い、既定シンクは
+/// `run_until` の返却前に `emit` を同期的に完了させる契約（`docs/design/diagnostics-sink.md` 9 節）。
+/// 子プロセスが `Ok(())` の直後に `std::process::exit` することで、ランタイム shutdown や libtest の
+/// 後処理にも猶予を与えず検証する。
 #[test]
 fn default_sink_notifies_even_when_process_exits_immediately_after_run_until_returns() {
     let stderr = run_child_and_capture_stderr("default_immediate_exit");

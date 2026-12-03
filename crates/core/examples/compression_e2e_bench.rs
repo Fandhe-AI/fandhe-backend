@@ -1,31 +1,18 @@
-//! イシュー #473 の E2E 負荷計測専用バイナリ（production コード変更を含まない、
-//! `examples/compression_blocking_micro_bench.rs`・`examples/tracing_nfr.rs` と
-//! 同型の計測専用 example パターン）。
+//! `benches/compression-e2e-bench.sh` から実行する E2E 負荷計測専用 example（production コードは変えない）。
 //!
-//! イシュー #468 で `plugin-compression` の gzip 圧縮に `spawn_blocking`
-//! オフロードを追加したが、採否判定はマイクロベンチ（`compress_body` 単体の
-//! 所要時間 vs ディスパッチ往復コスト）のみに基づいており、**並行負荷下での
-//! E2E 検証（巨大応答の圧縮が同居する小応答のテールレイテンシを実際に
-//! 保護しているか）は未実施だった**。本 example は
-//! `benches/compression-e2e-bench.sh` から実行され、`BLOCKING_THRESHOLD` を
-//! 差し替えた 2 構成（既定 64 KiB / 常時インライン相当の `usize::MAX`）で
-//! 混在ワークロードを比較するためのサーバを提供する。
+//! `BLOCKING_THRESHOLD` を差し替えた 2 構成（既定 64 KiB / 常時インライン相当の `usize::MAX`）で、
+//! 巨大応答の圧縮が同居する小応答のテールレイテンシに与える影響を比較するサーバを提供する。
 //!
 //! # エンドポイント
 //!
-//! - `GET /health`: 無圧縮の最小応答（`benches/lib/common.sh` の
-//!   `wait_for_health` が起動完了検知に使う）
-//! - `GET /large`: `LARGE_BODY_SIZE` バイトの `application/json` 応答
-//!   （既定しきい値 64 KiB 以上。バックグラウンド負荷として圧縮の
-//!   オフロード有無を切り替える対象）
-//! - `GET /small`: 4 KiB の `application/json` 応答（`min_size`（既定
-//!   1024 バイト）以上・64 KiB 未満に固定し、両構成とも常にインライン
-//!   圧縮になるようにする。比較条件を「/large のオフロード有無」だけに
-//!   揃えるための設計、詳細は `docs/design/plugin-boundary.md` 5.10.7 節
-//!   「E2E 検証」小節を参照）
+//! - `GET /health`: 無圧縮の最小応答（`benches/lib/common.sh` の `wait_for_health` が起動検知に使う）
+//! - `GET /large`: `LARGE_BODY_SIZE` バイトの `application/json` 応答（既定しきい値 64 KiB 以上。
+//!   圧縮のオフロード有無を切り替える背景負荷）
+//! - `GET /small`: 4 KiB の `application/json` 応答。`min_size`（既定 1024 バイト）以上・64 KiB 未満で
+//!   両構成とも常にインライン圧縮になり、比較条件が `/large` のオフロード有無だけになる
+//!   （`docs/design/plugin-boundary.md` 5.10.7 節「E2E 検証」小節）
 //!
-//! # 実行方法
-//!
+//! 実行例:
 //! ```text
 //! $ cargo build --release --example compression_e2e_bench \
 //!     -p fandhe-backend-core --features compression

@@ -1,27 +1,17 @@
-//! `BoundServer::run_until`（graceful shutdown、イシュー #313）の統合テスト。
+//! `BoundServer::run_until`（graceful shutdown）の統合テスト。
 //!
-//! 実ソケットを介した accept ループの挙動そのものを検証対象とするため、
-//! `tokio::io::duplex` は使わず実 `TcpListener` を張る（`websocket_respawn.rs`
-//! と同一パターン）。受け入れ条件（イシュー #313）を次の 4 テストへ対応させる:
-//! - `shutdown_rejects_new_connections_after_signal`: シグナル受信後は新規
-//!   接続を受け付けない
-//! - `shutdown_waits_for_in_flight_request_to_complete`: in-flight リクエスト
-//!   はシグナル後も完走し、`Connection: close` を伴って正常応答する
-//! - `shutdown_force_closes_after_grace_period`: grace 超過時に強制クローズし、
-//!   `run_until` が有界時間内に戻る
-//! - `run_backward_compatible_after_run_until_delegation`: 既存 `run()` が
-//!   `run_until` へ委譲した後も後方互換の挙動を保つ
-//! - `run_until_future_cancelled_externally_lets_in_flight_connection_complete`:
-//!   `run_until` の Future 自体が外部（`tokio::select!` 等）からキャンセル
-//!   された場合でも、in-flight 接続は abort されず完走できる（Bugbot 指摘
-//!   review comment 3615287445 の回帰防止、"Cancel aborts in-flight
-//!   connections"）
-//! - `shutdown_serves_request_arriving_on_idle_keep_alive_connection_then_closes`:
-//!   drain 開始時点で idle（リクエスト待ち）状態にあった keep-alive 接続は
-//!   即座には閉じられず、猶予期間内に到着した後続リクエストを受理・完走した
-//!   のち `Connection: close` を付けて閉じる（`BoundServer::run_until` の doc
-//!   「idle keep-alive 接続の扱い（公開契約、イシュー #518）」の契約 (a)(b)
-//!   の回帰防止）
+//! accept ループの挙動を検証するため、`tokio::io::duplex` でなく実 `TcpListener` を張る
+//! （`websocket_respawn.rs` と同一パターン）。
+//! - `shutdown_rejects_new_connections_after_signal`: シグナル受信後は新規接続を受け付けない
+//! - `shutdown_waits_for_in_flight_request_to_complete`: in-flight リクエストはシグナル後も完走し、
+//!   `Connection: close` を伴って正常応答する
+//! - `shutdown_force_closes_after_grace_period`: grace 超過で強制クローズし、`run_until` が有界時間内に戻る
+//! - `run_backward_compatible_after_run_until_delegation`: `run_until` へ委譲した後も `run()` は後方互換
+//! - `run_until_future_cancelled_externally_lets_in_flight_connection_complete`: `run_until` の Future が
+//!   外部（`tokio::select!` 等）からキャンセルされても in-flight 接続は abort されず完走する
+//! - `shutdown_serves_request_arriving_on_idle_keep_alive_connection_then_closes`: drain 開始時に idle だった
+//!   keep-alive 接続は即座には閉じず、猶予内に届いた後続リクエストを完走して `Connection: close` で閉じる
+//!   （`BoundServer::run_until` の doc「idle keep-alive 接続の扱い（公開契約、イシュー #518）」の契約 (a)(b)）
 
 use fandhe_backend_core::{Handler, Server};
 use fandhe_backend_http::request::RequestHead;
@@ -36,9 +26,7 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-/// 固定 200 応答を返すだけのトイハンドラ。`Handler::handle` はイシュー #315
-/// で async 契約（`HandlerFuture` 返却）へ移行済みのため、ここでは同期処理を
-/// `std::future::ready` で包むだけの薄いアダプタとする。
+/// 固定 200 応答を返すだけのトイハンドラ。同期処理を `std::future::ready` で包む薄いアダプタ。
 struct FixedHandler;
 impl Handler for FixedHandler {
     fn handle(&self, _head: &RequestHead, _body: &[u8]) -> HandlerFuture {
@@ -276,14 +264,10 @@ async fn run_backward_compatible_after_run_until_delegation() {
     run_task.abort();
 }
 
-/// Bugbot 指摘（review comment 3615287445、"Cancel aborts in-flight
-/// connections"）の回帰防止テスト。
+/// `run_until` の Future が呼び出し側の `tokio::select!` で drop されても、in-flight 接続が abort されないこと。
 ///
-/// `run_until` の Future 自体が呼び出し側の `tokio::select!` で敗退し
-/// drop される（一般的な shutdown パターン）と、内部の `JoinSet` が素の
-/// `Drop` だと全 in-flight 接続を abort してしまう。`CancelSafeJoinSet`
-/// （`server.rs` の doc を参照）でこれを防ぎ、accept 済みだが未完結の接続は
-/// `run_until` が打ち切られた後も独立タスクとして完走できることを確認する。
+/// 内部の `JoinSet` が素の `Drop` だと全接続を abort してしまう。`CancelSafeJoinSet`（`server.rs` の doc）で
+/// これを防ぎ、accept 済みで未完結の接続が独立タスクとして完走できることを確認する。
 #[tokio::test]
 async fn run_until_future_cancelled_externally_lets_in_flight_connection_complete() {
     let handled = Arc::new(AtomicUsize::new(0));
@@ -338,9 +322,8 @@ async fn run_until_future_cancelled_externally_lets_in_flight_connection_complet
     );
 }
 
-/// イシュー #518「idle keep-alive 接続の扱いをリファレンスへ明記」の回帰
-/// テスト。`BoundServer::run_until` の doc「idle keep-alive 接続の扱い
-/// （公開契約、イシュー #518）」の契約 (a)(b) を実接続で固定する:
+/// `BoundServer::run_until` の doc「idle keep-alive 接続の扱い（公開契約、イシュー #518）」の
+/// 契約 (a)(b) を実接続で固定する:
 ///
 /// - (a) drain 開始時点で idle（リクエスト待ち）状態の keep-alive 接続は
 ///   即座には閉じられない

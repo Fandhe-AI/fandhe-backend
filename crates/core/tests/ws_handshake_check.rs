@@ -124,7 +124,7 @@ async fn real_bound_server_run_returns_rejection_response_from_hook() {
     // （`normalize_rejection` doc・`handle_upgrade_with_peer_addr`）の
     // `Connection: close` ヘッダと、`Response::empty(404)` に由来する
     // 空ボディ（`Content-Length: 0`・ヘッダ終端後にバイトなし）も検証する
-    // （AGENTS.md「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // （AGENTS.md「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
     assert!(!text.contains("101 Switching Protocols"));
     assert!(text.contains("Connection: close\r\n"));
