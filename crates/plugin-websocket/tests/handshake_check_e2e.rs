@@ -124,7 +124,7 @@ async fn rejecting_hook_returns_specified_response_without_upgrading() {
     let text = String::from_utf8(response).unwrap();
     // ステータス行・ヘッダ（`Connection: close`・カスタムヘッダ・
     // `Content-Length`）・ボディをすべて検証する（AGENTS.md
-    // 「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // 「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 404"));
     assert!(text.contains("Connection: close"));
     assert!(text.contains("X-Reject-Reason: not-found"));
@@ -187,7 +187,7 @@ async fn rejecting_hook_returning_101_is_normalized_to_400() {
     // ステータス行だけでなく、拒否後の接続を再利用しない契約
     // （`Connection: close`）と `normalize_rejection` が 400 正規化時に
     // `Response::empty(400)` を使う（空ボディ）ことも検証する
-    // （AGENTS.md「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // （AGENTS.md「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     assert!(!text.contains("101 Switching Protocols"));
     assert!(text.contains("Connection: close\r\n"));
@@ -245,9 +245,8 @@ async fn hook_observes_path_parameter_and_rejects_unknown_id() {
     // （`Upgrade`/`Connection`/`Sec-WebSocket-Accept`。値は固定 nonce
     // `dGhlIHNhbXBsZSBub25jZQ==` に対する既知ベクタ、`handshake_e2e.rs` /
     // `conn_request_info_e2e.rs` の `EXPECTED_101_RESPONSE` と同一値）も
-    // 検証する（AGENTS.md「アサーション網羅性」規約、イシュー #716 P2 レビュー
-    // 指摘。フックが `Ok(())` を返した場合に通常どおりの 101 応答が組み立て
-    // られることの証跡）。
+    // 検証する（AGENTS.md「アサーション網羅性」規約。フックが `Ok(())` を返した場合に
+    // 通常どおりの 101 応答が組み立てられることの証跡）。
     assert!(response_head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
     assert!(response_head.contains("Upgrade: websocket\r\n"));
     assert!(response_head.contains("Connection: Upgrade\r\n"));
@@ -297,7 +296,7 @@ async fn hook_rejects_unknown_path_parameter() {
     let text = String::from_utf8(read_to_eof(&mut client_side).await).unwrap();
     // ステータス行だけでなく `Connection: close`・空ボディ
     // （`Response::empty(404)` 由来）も検証する（AGENTS.md
-    // 「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // 「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
     assert!(text.contains("Connection: close\r\n"));
     assert!(text.contains("Content-Length: 0\r\n"));
@@ -352,7 +351,7 @@ async fn hook_observes_origin_header_and_rejects_disallowed_origin() {
     let text = String::from_utf8(read_to_eof(&mut client_side).await).unwrap();
     // ステータス行だけでなく `Connection: close`・空ボディ
     // （`Response::empty(403)` 由来）も検証する（AGENTS.md
-    // 「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // 「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 403 Forbidden\r\n"));
     assert!(text.contains("Connection: close\r\n"));
     assert!(text.contains("Content-Length: 0\r\n"));
@@ -403,7 +402,7 @@ async fn hook_observes_injected_peer_addr() {
     let response_head = read_http_response_head(&mut client_side).await;
     // ステータス行だけでなく、フックが `Ok(())` を返した際に通常どおりの
     // 101 応答（RFC 6455 4.2.2 必須ヘッダ）が組み立てられることも検証する
-    // （AGENTS.md「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘。
+    // （AGENTS.md「アサーション網羅性」規約。
     // 既知ベクタは `hook_observes_path_parameter_and_rejects_unknown_id` と
     // 同一）。
     assert!(response_head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
@@ -459,7 +458,7 @@ async fn rfc_violation_is_rejected_before_handshake_check_runs() {
     // ステータス行だけでなく、`handshake::serialize_426` が固定で組み立てる
     // ヘッダ（`Sec-WebSocket-Version: 13`・`Connection: close`・
     // `Content-Length: 0`）と空ボディも検証する（AGENTS.md
-    // 「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // 「アサーション網羅性」規約）。
     assert!(text.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
     assert!(text.contains("Sec-WebSocket-Version: 13\r\n"));
     assert!(text.contains("Connection: close\r\n"));
@@ -549,7 +548,7 @@ async fn no_handshake_check_registered_upgrades_as_before() {
     let response_head = read_http_response_head(&mut client_side).await;
     // ステータス行だけでなく、フック未登録時も従来どおりの 101 応答
     // （RFC 6455 4.2.2 必須ヘッダ）が組み立てられることも検証する
-    // （AGENTS.md「アサーション網羅性」規約、イシュー #716 P2 レビュー指摘）。
+    // （AGENTS.md「アサーション網羅性」規約）。
     assert!(response_head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
     assert!(response_head.contains("Upgrade: websocket\r\n"));
     assert!(response_head.contains("Connection: Upgrade\r\n"));

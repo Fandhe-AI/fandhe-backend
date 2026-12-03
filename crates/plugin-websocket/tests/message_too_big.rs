@@ -1,30 +1,13 @@
-//! 受信上限（`max_message_size`/`max_frame_size`）超過時の Close 1009 送出を
-//! 検証する統合テスト（イシュー #719）。
+//! 受信上限（`max_message_size`/`max_frame_size`）超過時の Close 1009 送出を検証する統合テスト。
 //!
-//! `idle_timeout.rs`・`handler_e2e.rs` と同型（`tokio::io::duplex` +
-//! tokio-tungstenite クライアントで `handle_upgrade` を駆動）。
+//! `idle_timeout.rs`・`handler_e2e.rs` と同型（`tokio::io::duplex` + tokio-tungstenite クライアントで
+//! `handle_upgrade` を駆動）。
 //!
-//! 修正前の挙動（受け入れ基準 1。修正前のコード
-//! （`SessionFailure::recv(err)` を即 `return` するだけの旧実装）に対し、
-//! `with_max_message_size(16)` + 32 バイト Text 送信の同一シナリオで
-//! 一時的な検証テストを実行して実測した）: 上限超過時、tungstenite の
-//! `Capacity` エラーがハンドラ呼び出し前に検出されると、サーバーは
-//! Close フレームを送らずに接続を drop していた。クライアント側は
-//! Close を受け取れず、`client.next()` は
-//! `Err(Protocol(ResetWithoutClosingHandshake))`
-//! （実測: `"WebSocket protocol error: Connection reset without closing
-//! handshake"`）を返した（`tokio::io::duplex` は TCP と異なり明示的な
-//! RST を模倣しないが、tokio-tungstenite 側は Close ハンドシェイクなしの
-//! 切断として同エラーを返す）。サーバー側の戻り値は修正前から
-//! `Err(WsError::Protocol(Capacity(_)))`
-//! （実測: `Display` は `"websocket protocol error"`）であり、これは
-//! 修正後も変わらない（受け入れ基準 3）。修正後は本ファイルの他のテストが
-//! 示すとおり、close code 1009・reason `"message too big"` を含む
-//! Close フレームが必ず先に届く。
-//!
-//! サーバー側の戻り値は修正前後で変わらず
-//! `Err(WsError::Protocol(tungstenite::Error::Capacity(_)))`
-//! のまま（受け入れ基準 3。CHANGELOG 上は非破壊のバグ修正）。
+//! 契約: 上限超過で tungstenite の `Capacity` エラーがハンドラ呼び出し前に検出されても、サーバーは
+//! close code 1009・reason `"message too big"` の Close フレームを必ず先に送ってから終了する
+//! （Close を送らず接続を drop すると、クライアントは `Err(Protocol(ResetWithoutClosingHandshake))`
+//! を受け取る）。サーバー側の戻り値は `Err(WsError::Protocol(tungstenite::Error::Capacity(_)))`
+//! （`Display` は `"websocket protocol error"`）のまま変わらない。
 
 use std::time::Duration;
 

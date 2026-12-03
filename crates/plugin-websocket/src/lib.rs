@@ -1,157 +1,25 @@
-//! `fandhe-backend-plugin-websocket`: WebSocket プラグイン（TASK-4.1 / #22）。
+//! `fandhe-backend-plugin-websocket`: WebSocket プラグイン（RFC 6455 ハンドシェイク検証・101 応答・フレーミング）。
 //!
 //! 拡張点対応: UpgradeHandler（try_handle_upgrade）
-//! （機械可読宣言の規約・許可語彙は `docs/design/dependency-graph-contract.md` 3 節、
-//! TASK-13.2 / #50）
 //!
-//! # 背景・REQ-4 との対応
-//!
-//! コアの `UpgradeHandler` 拡張点（`crates/core/src/extension.rs`）は
-//! 「委譲判定のみ」を担い、実際のアップグレード処理（RFC 6455 ハンドシェイク
-//! 検証・101 応答送出・フレーミング）はプラグイン側に閉じる契約
-//! （`docs/spec/04-requirements.md` REQ-4）。本クレートはその WebSocket 実装
-//! である。
-//!
-//! # コアへの配線について（循環依存の回避）
-//!
-//! 本クレート単体は `fandhe-backend-core` に依存しない。コアが本クレート
-//! へ `optional = true` + `dep:` 構文の依存を張る（`websocket` feature 有効時
-//! のみ）ため、逆方向の依存を張ると循環依存になる
-//! （`docs/design/plugin-boundary.md` 6.1 節・`scripts/dep-direction-check.sh`
-//! が機械的に検証する）。そのため [`UpgradeHandler`][core-upgrade-handler]
-//! trait を実装するアダプタはコア側（`crates/core/src/server.rs`）に置かれ、
-//! 本クレートは [`matches()`] / [`handle_upgrade`] という純関数 + [`WebSocketConfig`]
-//! のみを公開する。コア側の配線は `crates/core/src/plugin.rs`（Upgrade 型
-//! シーム `try_handle_upgrade`）が担う。
-//!
-//! [core-upgrade-handler]: https://github.com/Fandhe-AI/fandhe-backend/blob/main/crates/core/src/extension.rs
+//! コアの `UpgradeHandler` 拡張点は「委譲判定のみ」を担い、アップグレード処理はプラグイン側に閉じる契約
+//! （`docs/spec/04-requirements.md` REQ-4）。コアは `websocket` feature 有効時だけ本クレートへ依存するため、
+//! 本クレートはコアに依存しない（循環回避。`docs/design/plugin-boundary.md` 6.1 節）。アダプタ（`UpgradeHandler` を実装する型）はコア側の
+//! `crates/core/src/server.rs` にあり、配線は `crates/core/src/plugin.rs` の `try_handle_upgrade` が担う。本クレートは [`matches()`] /
+//! [`handle_upgrade`] の純関数と [`WebSocketConfig`] のみを公開する。
 //!
 //! # 処理フロー
 //!
-//! 1. コアが `UpgradeHandler::matches` 相当の判定として [`matches()`] を呼び、
-//!    `GET` + 設定パス + `Upgrade: websocket` の粗い判定を行う
-//! 2. マッチした接続はコア側で読み取りバッファ解放（Conditional Go 条件(1)）
-//!    後、残余バイト列とともに [`handle_upgrade`] へ完全委譲される
-//! 3. [`handle_upgrade`] は RFC 6455 4.2.1 の詳細検証（`handshake::validate`）
-//!    を行い、成功時は 101 応答、失敗時は 400/426 応答を送出する
-//! 4. RFC 6455 検証を通過した要求について、[`WebSocketConfig::with_handshake_check`]
-//!    （イシュー #716）でアプリケーション定義の受理判定フックが登録済みなら
-//!    101 応答の送出前に一度だけ同期で評価する。フックは
-//!    [`WsHandshakeContext`]（`{name}` パスパラメータ・リクエストヘッダ・
-//!    接続元アドレスを参照可能）を受け取り、拒否する場合は指定した
-//!    レスポンスを（`handshake::normalize_rejection` によるフェイルクローズ
-//!    な正規化を経て）送出して upgrade しない（`conn_id`・`WsSender`・
-//!    `on_open`/`on_close` はいずれも呼ばれない）。未登録時は既存の挙動
-//!    （無条件で 101 応答）のまま変わらない（後方互換）
-//! 5. 101 応答成功が確定した接続についてのみ、一意な接続識別子
-//!    [`handler::WsConnId`]（イシュー #704）を発行し、送信ハンドル
-//!    [`handler::WsSender`]（イシュー #670）を生成する。`config.pattern`
-//!    （[`WebSocketConfig::with_path_pattern`]、イシュー #675）由来の
-//!    パスパラメータとともに [`handler::WsOpenContext`] を構築して
-//!    [`handler::WsMessageHandler::on_open`]（イシュー #671、既定 no-op。
-//!    パラメータ経路はイシュー #676、`conn_id` はイシュー #704）を
-//!    同期的に一度だけ呼び出す。パターン未登録（完全一致パス）の場合は
-//!    パラメータなしのコンテキストになる。同じ `conn_id`・`WsSender`・
-//!    パラメータを保持する [`handler::WsConnContext`]（イシュー #704）も
-//!    同時に構築し、以降のセッション全体で使い回す。以降は
-//!    `tokio-tungstenite` の `WebSocketStream` へフレーミング処理を委譲し、
-//!    セッション終了まで面倒を見る（`session::run_session`）。Text/Binary
-//!    メッセージは [`handler::WsMessageHandler::on_message_with_ctx`]
-//!    （既定実装は既存の [`handler::WsMessageHandler::on_message`]（既定
-//!    実装 [`handler::EchoHandler`]、Issue #179）へ委譲、イシュー #704）へ
-//!    委譲され、返り値（[`handler::WsOutcome`]）に従って
-//!    返信送出・セッション継続/終了を決める。`WebSocketConfig::idle_timeout`
-//!    （既定 60 秒、fail-safe で有効）が設定されている場合、受信アイドルが
-//!    続く接続は正常な Close ハンドシェイクで切断する（リソース枯渇 DoS
-//!    対策、Issue #175。詳細は `session` モジュールの doc を参照）。
-//!    セッション終了時には、終了経路を問わず
-//!    [`handler::WsMessageHandler::on_close`]（イシュー #729）が
-//!    [`handler::CloseReason`] 付きでちょうど 1 回呼ばれる（`on_open` が
-//!    呼ばれた接続についてのみ。フェイルクローズの対称性は
-//!    [`handler::WsMessageHandler::on_close`] の doc を参照）
-//! 6. コア（`run_until`）から渡されるキャンセル `Future`（`handle_upgrade`
-//!    第 5 引数、イシュー #492）が発火した場合も、アイドルタイムアウトと
-//!    同型の正常な Close ハンドシェイク（close code 1001 Going Away）で
-//!    切断する。ハンドシェイク開始前に既に発火済みなら 101 応答自体を
-//!    送出せず即座に終了する。ハンドシェイク成立後は、受信待ちだけでなく
-//!    ユーザーハンドラ実行中・返信/Close 送出中でも即座に打ち切って
-//!    分岐する（イシュー #499、詳細は [`handle_upgrade`] の doc・`session`
-//!    モジュールの doc を参照）
+//! 1. [`matches()`] が `GET` + 設定パス + `Upgrade: websocket` を粗く判定し、一致した接続を [`handle_upgrade`] へ委譲する
+//! 2. RFC 6455 検証（`handshake::validate`）の失敗は 400/426。通過後、[`WebSocketConfig::with_handshake_check`] の
+//!    受理判定フック（[`WsHandshakeCheck`]）があれば 101 の前に一度だけ評価し、拒否なら upgrade しない
+//! 3. 101 送出後に `on_open` を一度だけ呼び `session::run_session` へ委ねる。受信アイドルが `idle_timeout`
+//!    （既定 60 秒）続くと正常な Close で切断し（DoS 対策）、`on_open` 済みなら `on_close` が必ず 1 回呼ばれる
+//! 4. コアのキャンセル `Future`（`handle_upgrade` 第 5 引数）の発火も close code 1001 の正常な Close で切断する
 //!
-//! # workspace 内での依存方向
-//!
-//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-11.1 の方針に従い、
-//! workspace 全体の依存方向は次の一方向を維持する（依存方向: server → routes → http::*）。
-//! 本クレートはプラグイン層（`fandhe-backend-plugin-*`）に位置し、コアの拡張点を実装する側であり、
-//! コア（`fandhe-backend-core`）・`fandhe-backend-routes` からプラグインへの逆依存は発生しない
-//! （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。本クレートの
-//! workspace 内 path 依存は `fandhe-backend-http`（下位層の sans-IO パーサ）のみであり、
-//! `fandhe-backend-core` には依存しない（上記「コアへの配線について」節を参照）。
-//! 依存方向の機械検証は `scripts/dep-direction-check.sh` が担う。
-//!
-//! # pay-for-what-you-use
-//!
-//! 依存は `fandhe-backend-http`（`RequestHead` 参照のみ）・
-//! `tokio`（`io-util`/`time`/`sync`）・`tokio-tungstenite`（`handshake`
-//! feature のみ、TLS 系は無効）・`futures-util`（`WebSocketStream` の
-//! Stream/Sink 駆動用）に限定する（詳細は `Cargo.toml` のコメントを参照）。
-//! `sync` feature はイシュー #670 で追加した（`crate::handler::WsSender`
-//! が `crate::session::run_session` へ合流するための bounded mpsc 用。
-//! イシュー #710 で `WsSender::close`（サーバー起点の Close 指示）も同一の
-//! チャネルへ内部表現 `OutboundItem` として流すようになったが、新規の
-//! チャネル・依存は増えない。`tokio` の推移依存として新規クレートは
-//! 増えない）。`websocket` feature
-//! 無効時はコア（`fandhe-backend-core`）の依存グラフから本クレート自体が
-//! 除外される（`cargo tree -p fandhe-backend-core` で確認可能）。イシュー
-//! #671 で `WsMessageHandler::on_open` を追加し、[`handle_upgrade`] が
-//! 101 応答送出成功後にチャネルを生成してハンドラへ渡すようになったが、
-//! 新規クレート依存は増えない（既存の `tokio`/`sync` feature を使うのみ）。
-//! イシュー #723 で、[`handler::WsMessageHandler::on_message`] 等が返す
-//! 型消去済み非同期処理の型 [`handler::BoxFuture`] を本クレート独自の
-//! 型エイリアスとして公開した
-//! （`futures_util::future::BoxFuture` と同一の型、非破壊）。利用者は
-//! `futures-util` を直接の依存に加えずに [`handler::WsMessageHandler`] を
-//! 実装できる（`futures-util` 自体は本クレートの内部依存として引き続き
-//! `session.rs` の `SinkExt`/`StreamExt` に使う）。
-//!
-//! # キャンセル `Future` の受け渡し（イシュー #492）
-//!
-//! [`handle_upgrade`] はコアから世代キャンセルシグナル（最終 graceful
-//! shutdown・rebind 世代 drain）を通知する `Future` を受け取る
-//! （`docs/design/ws-cancellation-propagation.md` 3.2 節 (i)）。委譲境界を
-//! `tokio::sync::watch::Receiver` ではなく `Future` として越える設計自体は
-//! 変わらない。本クレートは `tokio` の `sync` feature を（イシュー #670
-//! 以降は）本体依存として要求するが、これは [`crate::handler::WsSender`]
-//! の bounded mpsc 用途であり、キャンセル `Future` の受け渡し方式とは
-//! 無関係（統合テスト `tests/cancellation.rs` は引き続きキャンセル
-//! トリガに `tokio::sync::oneshot` を使う）。
-//!
-//! # 接続元アドレスの受け渡し（イシュー #728）
-//!
-//! [`handle_upgrade_with_peer_addr`] は [`handle_upgrade`] に接続元の実
-//! peer address（`Option<std::net::SocketAddr>`）を追加で渡せる版。コア
-//! （`crates/core/src/plugin.rs` の `try_handle_upgrade`）は accept した
-//! ソケットの実 peer address（`GateContext::peer_addr` と同じ由来、イシュー
-//! #486）を本関数経由で渡し、`handler::WsOpenContext::peer_addr` から
-//! `on_open` が観測できるようにする。既存 [`handle_upgrade`]（5 引数）は
-//! `peer_addr: None` で本関数へ委譲する薄いラッパーとして残り、公開
-//! シグネチャは無変更（非破壊追加）。
-//!
-//! # ハンドシェイクの受理判定フック（イシュー #716）
-//!
-//! [`WebSocketConfig::with_handshake_check`] で登録する
-//! [`WsHandshakeCheck`] は、RFC 6455 検証を通過した upgrade 要求について
-//! アプリケーション定義の認可判定（存在しない `{id}` への接続を 404 で
-//! 拒否する、`Host`/`Origin` を検査して DNS rebinding を防ぐ、等）を行う
-//! ための拡張点。コアの `RequestGate` 拡張点はパスパラメータを持たない
-//! ため、それを代替する `plugin-websocket` 内蔵の拒否経路として設計した
-//! （コア拡張点は増やさない、`docs/design/ws-connection-context-and-close.md`
-//! 16 節参照）。フックは [`WsHandshakeContext`] 経由で `{name}` パス
-//! パラメータ（`config.pattern` 由来、イシュー #675/#676 と同一の非デコード
-//! 契約）・`RequestHead`（ヘッダ検査用）・接続元アドレス（イシュー #728 と
-//! 同一由来）を参照でき、拒否する場合は返す [`fandhe_backend_http::response::Response`]
-//! を送出して upgrade を行わない。未登録時（既定）は挙動が変わらない
-//! （後方互換追加）。
+//! 依存は `fandhe-backend-http`・`tokio`（`io-util`/`time`/`sync`）・`tokio-tungstenite`（`handshake` feature のみ。TLS 系は無効）・
+//! `futures-util` に限定する。コアは `websocket` feature 無効時にこのクレートを依存グラフから外す。
+//! 依存方向は workspace 全体で server → routes → http::* であり、本クレートは http のみに依存してコア・routes へ逆依存しない。
 
 mod config;
 mod error;
@@ -185,63 +53,23 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
     handshake::matches(head, config)
 }
 
-/// アップグレード確定後の接続を引き受け、ハンドシェイク検証・101/400/426
-/// 応答送出・フレーミング委譲・セッション終了までを行う。
+/// アップグレード確定後の接続を引き受け、検証・101/400/426 応答送出・フレーミング・セッション終了までを行う。
 ///
-/// `leftover` は 101 応答送出前にクライアントから先行到着していた可能性の
-/// ある残余バイト列（コア側 `RecvBuffer::unread` 由来。パイプライン済み
-/// フレームを取りこぼさないため `WebSocketStream::from_partially_read` へ
-/// そのまま引き渡す）。
-///
-/// 戻り値 `Ok(())` は接続が正常に終了した（Close フレーム受信・EOF・
-/// キャンセル発火に伴う正常な Close ハンドシェイク完了等）ことを意味する。
-/// [`WebSocketConfig::with_handshake_check`]（イシュー #716）で登録した
-/// 受理判定フックが接続を拒否した場合（拒否応答は送出済み・upgrade は
-/// 行わなかった）も `Ok(())` に含まれる（`WsError` に専用の variant は
-/// 追加しない。`#[non_exhaustive]` でない `WsError` に variant を追加すると
-/// 網羅的な `match` をしている利用者にとって破壊的変更になるため、
-/// `docs/design/ws-connection-context-and-close.md` 16 節の判断を参照）。
-/// `Err` はハンドシェイク検証違反（400/426 応答は送出済み）またはフレーミング
-/// 処理中の I/O・プロトコルエラーを意味する。呼び出し元（`crates/core`）は
-/// このエラーを panic に変換せず、接続クローズとして扱う契約とする
-/// （コア境界を越えて panic させない、`.claude/rules/coding-rust.md`）。
-/// 受信メッセージ/フレームが `WebSocketConfig::max_message_size`/
-/// `max_frame_size` を超えた場合、RFC 6455 7.4.1 節の close code 1009
-/// （Message Too Big）を送出したうえで
-/// `Err(WsError::Protocol(tungstenite::Error::Capacity(_)))` を返す
-/// （イシュー #719。以前は Close を送らずに接続を drop していた）。
-///
-/// `cancel` はコアの世代キャンセルシグナル（最終 graceful shutdown・rebind
-/// 世代 drain、イシュー #490〜#492）が発火したときに解決する `Future`。
-/// キャンセル不要な呼び出し元（テスト等）は `std::future::pending::<()>()`
-/// を渡せる。**BREAKING CHANGE**（イシュー #492。0.1.0 系からの移行は
-/// `CHANGELOG.md` を参照）:
-/// - ハンドシェイク開始前に既に発火済みなら 101 応答を送出せず即座に
-///   `Ok(())` で終了する（クライアントへ Switching Protocols を見せない）
-/// - ハンドシェイク応答（101/400/426）の書き込み中に発火した場合も打ち切る
-///   （停滞した slow client でも有界時間で解放するため）
-/// - セッション確立後に発火した場合は、`config.idle_timeout` 発火時と同型の
-///   正常な Close ハンドシェイク（close code 1001 Going Away・固定 reason）
-///   を試み、`WebSocketConfig::close_grace`（既定 10 秒、イシュー #500 で
-///   設定可能化）を上限に打ち切る。受信待ちだけでなく、ユーザーハンドラ
-///   実行中・返信/Close 送出中でも即座に打ち切って分岐する（イシュー
-///   #499。ハンドラ `Future` の中断安全性契約は
-///   [`handler::WsMessageHandler::on_message`] の doc を参照。詳細は
-///   `session` モジュールの doc を参照）
-///
-/// 101 応答送出が成功した（＝セッションが確立した）接続についてのみ
-/// [`handler::WsMessageHandler::on_open`] を一度呼ぶ（イシュー #671）。
-/// ハンドシェイク検証失敗（400/426 応答）・101 応答送出前に `cancel` が
-/// 発火していた場合・受理判定フック（イシュー #716）による拒否のいずれも
-/// 呼ばれない（フェイルクローズ: 確立していないセッションへ
-/// [`handler::WsSender`] を渡さない）。
-///
-/// `on_open` が呼ばれた接続については、終了経路を問わず
-/// [`handler::WsMessageHandler::on_close`]（イシュー #729）が
-/// [`handler::CloseReason`] 付きでちょうど 1 回呼ばれる（`session::
-/// run_session` が担う。`on_open` と対称に、上記のハンドシェイク失敗・
-/// 101 送出前キャンセルの場合は `on_close` も呼ばれない。これらの場合、
-/// 失敗の詳細は本関数の戻り値（`Err`）からのみ観測できる）。
+/// - 前提: `leftover` は 101 送出前に先行到着した残余バイト列（パイプライン済みフレームを取りこぼさないよう
+///   `WebSocketStream::from_partially_read` へ渡す）。`cancel` はコアの世代キャンセルシグナルで解決する
+///   `Future` で、不要なら `std::future::pending::<()>()` を渡す。
+/// - 戻り値: `Ok(())` は正常終了と、受理判定フック（[`WebSocketConfig::with_handshake_check`]）による拒否
+///   （応答送出済み）。`WsError` に専用 variant を足さないのは網羅的 `match` を壊すため
+///   （`docs/design/ws-connection-context-and-close.md` 16 節）。
+/// - エラー: `Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
+///   サイズ上限（`max_message_size` / `max_frame_size`）超過は close code 1009 を送出して `WsError::Protocol(Capacity)` を返す。呼び出し元は
+///   panic に変換せず接続クローズとして扱う（`.claude/rules/coding-rust.md`）。
+/// - キャンセル: 101 送出前に発火済みなら 101 を送らず `Ok(())` で終了し、応答の書き込み中も打ち切る。
+///   確立後は close code 1001 の正常な Close を `close_grace` 上限で試み、ハンドラ実行中・送出中も
+///   即座に打ち切る（`session` モジュール doc、ハンドラの中断安全性は [`handler::WsMessageHandler::on_message`]）。
+/// - フック: [`handler::WsMessageHandler::on_open`] は 101 送出に成功した接続でだけ一度呼ぶ（検証失敗・101 前の
+///   キャンセル・フック拒否では呼ばない。未確立のセッションへ [`handler::WsSender`] を渡さない）。呼ばれた接続には
+///   終了経路を問わず [`handler::WsMessageHandler::on_close`] が [`handler::CloseReason`] 付きで 1 回呼ばれる。
 ///
 /// # Examples
 ///
@@ -296,38 +124,25 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
-    // 接続元アドレスを渡さない後方互換の薄い委譲（イシュー #728）。
-    // `tokio::io::duplex` 等の非ソケット呼び出し元は本関数を使い続けられる
-    // （`WsOpenContext::peer_addr()` は常に `None` になる、下記関数 doc
-    // 参照）。
+    // 接続元アドレスを渡さない薄い委譲。`tokio::io::duplex` 等の非ソケット呼び出し元用
+    // （`WsOpenContext::peer_addr()` は常に `None` になる）。
     handle_upgrade_with_peer_addr(stream, head, leftover, config, cancel, None).await
 }
 
-/// [`handle_upgrade`] に接続元の実 peer address を追加で渡せる版
-/// （イシュー #728）。
+/// [`handle_upgrade`] に接続元の実 peer address を追加で渡せる版。
 ///
-/// コア（`crates/core/src/plugin.rs` の `try_handle_upgrade`）は accept した
-/// ソケットの実 peer address（`crates/core/src/server.rs` の
-/// `handle_connection_with_permit` が保持する `Option<SocketAddr>`）を
-/// `peer_addr` としてそのまま渡す。値は検証せずに運び、確立したセッションの
-/// [`handler::WsOpenContext::peer_addr`] から `on_open` が観測できるように
-/// する（`GateContext::peer_addr`（`crates/core/src/extension.rs`、
-/// イシュー #486）と同型のフェイルクローズ契約: `tokio::io::duplex` 等の
-/// 非ソケット経路、または呼び出し元が値を持たない場合は `None` を渡す）。
-///
-/// 引数の順序・意味は [`handle_upgrade`] の先頭 5 引数と同一で、6 番目に
-/// `peer_addr` を追加しただけの非破壊追加（`handle_upgrade` の公開
-/// シグネチャは無変更、`docs/design/ws-connection-context-and-close.md`
-/// 15 節参照）。戻り値・エラー契約・キャンセル伝播（イシュー #492・#499）・
-/// `on_open`/`on_close` の呼び出し契約は [`handle_upgrade`] と完全に同一。
+/// コア（`crates/core/src/plugin.rs` の `try_handle_upgrade`）が accept したソケットの peer address を
+/// そのまま渡し、値は検証せずに運んで [`handler::WsOpenContext::peer_addr`] から `on_open` が観測できる
+/// （`GateContext::peer_addr` と同型のフェイルクローズ契約: `tokio::io::duplex` 等の非ソケット経路や
+/// 値を持たない呼び出し元は `None` を渡す）。引数の順序・意味は [`handle_upgrade`] の先頭 5 引数と同一で、
+/// 戻り値・エラー・キャンセル伝播・`on_open`/`on_close` の契約も同じ
+/// （`docs/design/ws-connection-context-and-close.md` 15 節）。
 ///
 /// # プロキシ配下の注意
 ///
-/// リバースプロキシ・ロードバランサ配下では `peer_addr` はプロキシ自身の
-/// アドレスになる（TLS 終端をプロキシに任せる v1 スコープ方針、
-/// `docs/design/v1-scope-tls-multipart.md`）。クライアントの申告値
-/// （`X-Forwarded-For` 等）とは異なり偽装できない値だが、プロキシ配下では
-/// 直接クライアントの IP を表さない点に注意する。
+/// リバースプロキシ・ロードバランサ配下では `peer_addr` はプロキシ自身のアドレスになる
+/// （TLS 終端をプロキシに任せる v1 スコープ方針、`docs/design/v1-scope-tls-multipart.md`）。
+/// `X-Forwarded-For` 等の申告値と違い偽装できない値だが、直接クライアントの IP を表さない点に注意する。
 ///
 /// # Examples
 ///

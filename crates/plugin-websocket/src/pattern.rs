@@ -1,51 +1,22 @@
-//! WS パスの `{name}` パラメータ抽出パターンマッチ（イシュー #674、親 #673）。
+//! WS パスの `{name}` パラメータ抽出パターンマッチ。
 //!
-//! # 背景・親 Issue #673 の「着手前に確認」事項への回答
+//! CDP 互換サーバーの `/devtools/browser/{id}` / `/devtools/page/{id}` のような、パスパラメータ付き
+//! WebSocket ルーティング用の独立実装。本クレートは `fandhe-backend-core`・`fandhe-backend-routes` の
+//! いずれにも依存できない（`docs/design/plugin-boundary.md` 6.1 節。コア → 本クレートの単方向 optional
+//! 依存のみ許される）ため、`routes::pattern` を共有せず独自に持つ。
 //!
-//! fandhe-browser の CDP 互換サーバーが `/devtools/browser/{id}` /
-//! `/devtools/page/{id}` の 2 系統で WS を受けるために必要な、パスパラメータ
-//! 付き WebSocket ルーティングの最初の子タスク。親 Issue は「(a)
-//! `crates/routes` の `match_segments` を下位クレートへ切り出して共有するか、
-//! (b) `plugin-websocket` 内に独立実装するか」を確認事項として挙げているが、
-//! 本クレートは `fandhe-backend-core`・`fandhe-backend-routes` のいずれにも
-//! 依存できない（`docs/design/plugin-boundary.md` 6.1 節・`lib.rs` の
-//! 「workspace 内での依存方向」節。コア → 本クレートの単方向 optional 依存
-//! のみが許される設計上の要件）ため、**(b) 独立実装**として本モジュールを
-//! 追加する。(a)（新規下位クレートへの切り出し）は crates.io lockstep 公開
-//! 対象 13 クレートへの新規クレート追加という公開 API 面の大きな変更を伴い、
-//! 本 Issue のスコープを超えるため見送った（将来 (a) へ巻き上げることは
-//! 妨げない）。
+//! # `routes::pattern` との差分
 //!
-//! # `fandhe_backend_routes::pattern` との差分
+//! - 末尾ワイルドカードセグメント `{*name}`（イシュー #317）には対応しない（CDP のパスは単一セグメントの ID のみ）
+//! - パラメータを含まないパターン（`{`/`}` を含まない文字列）は検証せず完全一致として扱う。
+//!   既存 `WebSocketConfig::path`（任意の `String`、無検証）の挙動を壊さないための契約
 //!
-//! 本モジュールは CDP のユースケース（単一セグメントの ID 抽出）専用に
-//! 最小化した設計であり、`routes::pattern` とは次の 2 点が異なる:
+//! # `WebSocketConfig` との関係
 //!
-//! - 末尾ワイルドカードセグメント `{*name}`（イシュー #317）には対応しない
-//!   （CDP のパスはいずれも単一セグメントの ID のみを要求するため、
-//!   YAGNI でスコープ外とする）
-//! - パラメータを 1 つも含まないパターン（`{`/`}` を含まない文字列）は、
-//!   検証を一切行わずそのまま完全一致として扱う。
-//!   これは既存 `WebSocketConfig::path`（任意の `String`、無検証）の挙動を
-//!   壊さないための契約であり、`WebSocketConfig` へのパターン登録は
-//!   `WebSocketConfig::with_path_pattern`（イシュー #675）として実装済み
-//!
-//! # `WebSocketConfig` / `handshake::matches` への配線について（イシュー #675）
-//!
-//! `PathPattern::parse` / `match_path` は
-//! [`crate::config::WebSocketConfig::with_path_pattern`] から呼ばれ、構築時
-//! 検証済みの `PathPattern` を `WebSocketConfig` へ保持させる。
-//! `crate::handshake::match_config_path`（非公開のためリンク不可）が登録済み
-//! パターンの有無で完全一致とパターン照合を切り替え、抽出結果
-//! `Option<PathParams<'_>>` を返す共有ヘルパーとして機能する。
-//! `crate::handshake::matches`（`UpgradeHandler::matches` が要求する同期 bool
-//! API）はこれを `.is_some()` で真偽値に落とすのみで、抽出結果自体は使わない。
-//!
-//! 抽出した [`PathParams`] をユーザーハンドラへ渡す経路はイシュー #676 で
-//! 実装済み。`crate::handle_upgrade` が 101 応答送出成功後、
-//! `match_config_path` の結果を所有 `Vec<(String, String)>` へコピーして
-//! [`crate::handler::WsOpenContext`] へ渡し、ハンドラは
-//! `WsOpenContext::param` / `WsOpenContext::params` で参照できる。
+//! [`crate::config::WebSocketConfig::with_path_pattern`] が構築時に検証した `PathPattern` を保持する。
+//! `crate::handshake::match_config_path`（非公開）が完全一致とパターン照合を切り替えて
+//! `Option<PathParams<'_>>` を返し、`crate::handle_upgrade` が 101 送出後に所有 `Vec<(String, String)>` へ
+//! コピーして [`crate::handler::WsOpenContext`] へ渡す（ハンドラは `param` / `params` で参照できる）。
 
 use std::error::Error;
 use std::fmt;
@@ -170,25 +141,18 @@ pub struct PathPattern {
 impl PathPattern {
     /// `pattern` をパースする。構築時検証（fail-closed）。
     ///
-    /// `{`/`}` を 1 つも含まない入力は検証なしでそのまま完全一致パターンと
-    /// して受理する（既存 `WebSocketConfig::path` の挙動を壊さないための
-    /// 契約、モジュール doc「`routes::pattern` との差分」節）。`{`/`}` を
-    /// 含む入力は次を検証する:
+    /// `{`/`}` を 1 つも含まない入力は検証なしでそのまま完全一致パターンとして受理する
+    /// （既存 `WebSocketConfig::path` の挙動を壊さないため。モジュール doc「`routes::pattern` との差分」節）。
+    /// `{`/`}` を含む入力は次を検証する:
     ///
     /// - 先頭が `/` であること（[`PathPatternError::MissingLeadingSlash`]）
-    /// - `/` 区切りの各セグメントが空でないこと
-    ///   （[`PathPatternError::EmptySegment`]）
-    /// - `{name}` セグメントはリテラルとの混在がないこと
-    ///   （[`PathPatternError::MixedSegment`]）
-    /// - パラメータ名が非空・`[A-Za-z0-9_]` のみで構成されること
-    ///   （[`PathPatternError::EmptyParamName`] /
-    ///   [`PathPatternError::InvalidParamName`]）
-    /// - パラメータ名がパターン内で重複しないこと
-    ///   （[`PathPatternError::DuplicateParamName`]）
-    /// - セグメント数・各セグメントのバイト数が [`MAX_PATTERN_SEGMENTS`] /
-    ///   [`MAX_SEGMENT_BYTES`] 以下であること
-    ///   （[`PathPatternError::TooManySegments`] /
-    ///   [`PathPatternError::SegmentTooLong`]）
+    /// - 各セグメントが空でないこと（[`PathPatternError::EmptySegment`]）
+    /// - `{name}` セグメントにリテラルが混在しないこと（[`PathPatternError::MixedSegment`]）
+    /// - パラメータ名が非空・`[A-Za-z0-9_]` のみであること
+    ///   （[`PathPatternError::EmptyParamName`] / [`PathPatternError::InvalidParamName`]）
+    /// - パラメータ名がパターン内で重複しないこと（[`PathPatternError::DuplicateParamName`]）
+    /// - セグメント数・各セグメントのバイト数が [`MAX_PATTERN_SEGMENTS`] / [`MAX_SEGMENT_BYTES`] 以下であること
+    ///   （[`PathPatternError::TooManySegments`] / [`PathPatternError::SegmentTooLong`]）
     ///
     /// # Examples
     ///
@@ -262,27 +226,18 @@ impl PathPattern {
         })
     }
 
-    /// `path` と照合し、一致すればパラメータ抽出結果を返す。不一致なら
-    /// `None`。
+    /// `path` と照合し、一致すればパラメータ抽出結果を返す。不一致なら `None`。
     ///
-    /// パラメータなしパターン（完全一致）は `path == pattern` の単純比較
-    /// （既存 `handshake::matches` の `path == config.path` と同一挙動）。
-    /// パラメータを含むパターンは `path` が `/` で始まらない場合は
-    /// 即不一致とし（origin-form 以外を拒否する fail-closed 方針、
-    /// `routes::pattern::request_target_segments` と同方針）、以降は
-    /// `path.split('/')` のイテレータをパターンのセグメント列と 1 つずつ
-    /// 比較する。攻撃者制御の `path` 全体を `Vec` へ `collect()` せず、
-    /// パターン側の（構築時に上限を課された固定）セグメント数分しか
-    /// 走査しないため、`path` のセグメント数に依存した無制限の確保を
-    /// 行わない（`.claude/rules/security.md` リソース枯渇対策）。
-    ///
-    /// `Segment::Param` に対応する値は、非空・`.`/`..` と不一致・`?`/`#`
-    /// 非含有・[`MAX_SEGMENT_BYTES`] 以下であることを満たした場合のみ
-    /// パラメータとして束縛する（`routes::pattern::is_safe_segment_value` と
-    /// 同等の基準 + 長さ上限）。値は % デコードしない生のスライスをそのまま
-    /// 束縛する契約であり、デコードが必要な場合は呼び出し側（将来の
-    /// ハンドラ、#676）の責務でデコード後に再検証すること（正規化バイパス
-    /// 対策）。
+    /// - パラメータなしパターン（完全一致）: `path == pattern` の単純比較（`handshake::matches` の
+    ///   `path == config.path` と同一）。
+    /// - パラメータを含むパターン: `path` が `/` で始まらなければ即不一致（origin-form 以外を拒否する
+    ///   fail-closed 方針、`routes::pattern::request_target_segments` と同じ）。以降は `path.split('/')` を
+    ///   パターンのセグメント列と 1 つずつ比較する。攻撃者制御の `path` 全体を `Vec` へ `collect()` せず、
+    ///   構築時に上限を課されたパターン側のセグメント数分しか走査しないため、`path` のセグメント数に依存した
+    ///   無制限の確保をしない（`.claude/rules/security.md` リソース枯渇対策）。
+    /// - `Segment::Param` の値は、非空・`.`/`..` と不一致・`?`/`#` 非含有・[`MAX_SEGMENT_BYTES`] 以下の場合のみ
+    ///   束縛する（`routes::pattern::is_safe_segment_value` と同等の基準 + 長さ上限）。値は % デコードしない
+    ///   生のスライスで、デコードが必要な呼び出し側はデコード後に再検証すること（正規化バイパス対策）。
     ///
     /// # Examples
     ///

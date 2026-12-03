@@ -95,64 +95,29 @@ pub struct WebSocketConfig {
     /// クライアントからのフレーム受信が一定時間ないアイドル状態を検知し
     /// 切断するまでの猶予（既定 `Some(60 秒)`、fail-safe: 既定で有効）。
     ///
-    /// `crate::session::run_session` がこの値でフレーム受信を
-    /// `tokio::time::timeout` し、発火時は正常な Close ハンドシェイクで
-    /// 切断する（Issue #175）。`None` にするとアイドルタイムアウトを無効化
-    /// する（[`without_idle_timeout`][Self::without_idle_timeout] による
-    /// 明示操作でのみ無効化を許し、暗黙に保護が外れないようにする）。
+    /// `crate::session::run_session` がこの値でフレーム受信を `tokio::time::timeout` し、発火時は正常な Close ハンドシェイクで切断する。
+    /// `None` で無効化できるが、[`without_idle_timeout`][Self::without_idle_timeout] による明示操作に限る。
     ///
-    /// # リセット条件（イシュー #714）
+    /// # リセット条件
     ///
-    /// 期限はクライアントから実際にフレームを 1 つ受信するたびに延長される
-    /// （Text / Binary / Ping / Pong の全種別。ハンドラ処理・返信送出が
-    /// 完了して次の受信待ちに入る直前に更新するため、処理時間そのものは
-    /// アイドル待機時間に算入しない）。**サーバー起点の送出では延長されない**:
-    /// [`crate::handler::WsSender::send`]/`try_send` による push、
-    /// [`with_ping_interval`][Self::with_ping_interval] によるサーバー起点
-    /// Ping の送出、[`WsOutcome::Reply`][crate::handler::WsOutcome::Reply]
-    /// の送出のいずれも本フィールドをリセットしない。そのため CDP 互換
-    /// サーバーのように「サーバーが push するだけでクライアントは受信専用」
-    /// の用途では、`idle_timeout` だけでは生存クライアントを維持できず
-    /// 切断されてしまう（`crate::session` の単体テスト
-    /// `outbound_push_does_not_reset_idle_timeout` が push 側の契約を固定、
-    /// `tests/idle_keepalive_e2e.rs::push_only_traffic_triggers_idle_timeout`
-    /// が e2e で同じ結果を検証する）。
+    /// 期限は Text / Binary / Ping / Pong のどれでもクライアントから 1 フレーム受信するたびに延長される
+    /// （更新はハンドラ処理・返信送出の完了後なので処理時間は算入しない）。**サーバー起点の送出では延長されない**:
+    /// push（`WsSender::send` / `try_send`）・サーバー起点 Ping・`WsOutcome::Reply` のいずれもリセットしない。
+    /// そのため push するだけの受信専用クライアントは、このフィールドだけでは生存していても切断される。
     ///
-    /// # Ping keepalive との併用（推奨設定）
+    /// # Ping keepalive との併用
     ///
-    /// push を受けているだけの受信専用クライアントも死活監視したい場合は
-    /// [`with_ping_interval`][Self::with_ping_interval] を併用する。Pong の
-    /// 受信は他の全フレーム種別と同じく本フィールドもリセットするため、
-    /// **`interval + pong_timeout` が本フィールドの値より小さくなるように
-    /// 設定すれば**、生存クライアントは Ping への自動 Pong で
-    /// `idle_timeout` が発火する前に期限が延長され続け、切断されない
-    /// （例: 既定 60 秒に対し `with_ping_interval(30s, 10s)`。
-    /// `tests/idle_keepalive_e2e.rs::
-    /// ping_keepalive_keeps_push_only_client_alive_beyond_idle_timeout`
-    /// で検証）。Pong を返さない対向は、`idle_timeout` より先に Pong 期限
-    /// （[`CloseReason::PongTimeout`][crate::handler::CloseReason::PongTimeout]）
-    /// で切断される（`idle_deadline` と keepalive のタイマーは早い方が
-    /// 採用される契約、`crate::session` モジュール doc・
-    /// `docs/design/ws-connection-context-and-close.md` 13 節を参照）。
-    ///
-    /// **誤設定への注意**: `interval` を本フィールドの値以上にすると、
-    /// 最初の Ping が送られる前（またはその Pong が届く前）に
-    /// `idle_timeout` が発火してしまい、生存している受信専用クライアント
-    /// でも切断される
-    /// （`tests/idle_keepalive_e2e.rs::
-    /// ping_interval_not_shorter_than_idle_timeout_still_hits_idle_timeout`
-    /// で固定）。本フィールドは無効化しない（fail-safe、Issue #175 を
-    /// 後退させない）ことを推奨する。`without_idle_timeout()` は keepalive
-    /// を有効化している場合の補足的な選択肢に留める（死活監視自体は
-    /// keepalive の Pong 期限が担う構成になる）。
+    /// 受信専用クライアントも死活監視するなら [`with_ping_interval`][Self::with_ping_interval] を併用し、
+    /// **`interval + pong_timeout` を本フィールドより小さく**する（例: 既定 60 秒に `with_ping_interval(30s, 10s)`）。
+    /// Pong の受信が期限を延長し、Pong を返さない対向は `CloseReason::PongTimeout` で先に切断される
+    /// （`docs/design/ws-connection-context-and-close.md` 13 節）。`interval` が本フィールド以上だと最初の Ping の
+    /// 前に切断される。本フィールドは無効化しないことを推奨する。
     pub idle_timeout: Option<Duration>,
     /// Close handshake（サーバ側からの Close フレーム送出 → クライアント
     /// 応答またはEOF待ち）を打ち切るまでの猶予（既定 10 秒）。
     ///
-    /// アイドルタイムアウト発火時（`idle_timeout`）・コアからのキャンセル
-    /// シグナル発火時（イシュー #492）の両経路で共有される
-    /// `crate::session::close_and_drain` がこの値で
-    /// `tokio::time::timeout` する。
+    /// アイドルタイムアウト発火時・コアからのキャンセル発火時の両経路で共有される
+    /// `crate::session::close_and_drain` がこの値で `tokio::time::timeout` する。
     ///
     /// **`Option<Duration>` にしていない（無効化不可）**: この上限は
     /// 「Close 応答を返さないクライアントが接続を無期限保持する」二次的な
@@ -309,33 +274,19 @@ impl WebSocketConfig {
         self
     }
 
-    /// アップグレード対象パスを `{name}` パラメータ付きパターンとして登録
-    /// する（イシュー #675、親 #673）。
+    /// アップグレード対象パスを `{name}` パラメータ付きパターンとして登録する。
     ///
-    /// `{`/`}` を含まない文字列は構築時検証なしの完全一致として扱われ、
-    /// [`with_path`][Self::with_path] と同じ挙動になる
-    /// （[`crate::pattern::PathPattern::parse`] の契約を参照）。`{name}` を
-    /// 含む場合は構築時に検証済みの [`crate::pattern::PathPattern`] として
-    /// 保持し、`crate::handshake::matches` はこのパターンを優先して照合する
-    /// （完全一致判定より優先、[`path`][Self::path] フィールドの doc も
-    /// 参照）。
-    ///
-    /// 複数の `WebSocketConfig` をコア側 `Server::websocket`
-    /// （`fandhe-backend-core`、`websocket` feature）へ複数回登録することで、
-    /// `/devtools/browser/{id}` と `/devtools/page/{id}` のような複数
-    /// パターンを同時に扱える。**登録順に最初に一致した設定を使う**契約は
-    /// コア側（`crates/core/src/plugin.rs` の `try_handle_upgrade` が行う
-    /// `.find()`）が担い、本メソッドはそこに影響しない。
-    ///
-    /// 本メソッドの後に [`with_path`][Self::with_path] を呼ぶとパターンは
-    /// 破棄される。
+    /// `{`/`}` を含まない文字列は完全一致で、[`with_path`][Self::with_path] と同じ挙動になる
+    /// （[`crate::pattern::PathPattern::parse`] の契約）。`{name}` を含む場合は構築時に検証した
+    /// [`crate::pattern::PathPattern`] を保持し、`crate::handshake::matches` は完全一致より優先して照合する。
+    /// 複数の設定をコア側 `Server::websocket`（`fandhe-backend-core`、`websocket` feature）へ登録すると
+    /// 複数パターンを扱える。**登録順に最初に一致した設定を使う**契約はコア側（`crates/core/src/plugin.rs`
+    /// の `try_handle_upgrade`）が担う。後から [`with_path`][Self::with_path] を呼ぶとパターンは破棄される。
     ///
     /// # Errors
     ///
-    /// `pattern` が [`crate::pattern::PathPattern::parse`] の検証（先頭
-    /// スラッシュ・パラメータ名の文字集合・重複・セグメント数上限等）に
-    /// 違反する場合は [`crate::pattern::PathPatternError`] を返す
-    /// （panic しない fail-closed 契約、`.claude/rules/coding-rust.md`）。
+    /// `pattern` が [`crate::pattern::PathPattern::parse`] の検証（先頭スラッシュ・名前の文字集合・重複・
+    /// セグメント数上限）に違反すると [`crate::pattern::PathPatternError`] を返す（panic しない fail-closed）。
     ///
     /// # Examples
     ///
@@ -511,23 +462,17 @@ impl WebSocketConfig {
         self.handler.name()
     }
 
-    /// サーバー起点送信キュー（[`crate::handler::WsSender`]）の容量を指定する
-    /// （イシュー #709）。
+    /// サーバー起点送信キュー（[`crate::handler::WsSender`]）の容量を指定する（既定 8）。
     ///
-    /// 既定は 8（`crate::handler::DEFAULT_OUTBOUND_CAPACITY`、非公開定数）。
-    /// 満杯時、
-    /// [`WsSender::send`][crate::handler::WsSender::send] は空くまで待ち、
-    /// [`WsSender::try_send`][crate::handler::WsSender::try_send] は待たずに
-    /// `Full` エラーを返す。送信キューは接続ごとに保持するため、実質的な
-    /// メモリ上限の目安は「本値 × メッセージサイズ × 同時接続数」になる
+    /// 満杯時、[`WsSender::send`][crate::handler::WsSender::send] は空くまで待ち、
+    /// [`WsSender::try_send`][crate::handler::WsSender::try_send] は待たずに `Full` エラーを返す。
+    /// キューは接続ごとに保持するため、メモリ上限の目安は「本値 × メッセージサイズ × 同時接続数」
     /// （`.claude/rules/security.md`）。
     ///
     /// # Errors
     ///
-    /// `capacity` が 0 の場合は
-    /// [`OutboundCapacityError::Zero`]、[`MAX_OUTBOUND_CAPACITY`] を超える
-    /// 場合は [`OutboundCapacityError::TooLarge`] を返す（いずれも panic
-    /// しない fail-closed 契約、`.claude/rules/coding-rust.md`）。
+    /// 0 は [`OutboundCapacityError::Zero`]、[`MAX_OUTBOUND_CAPACITY`] 超は
+    /// [`OutboundCapacityError::TooLarge`] を返す（panic しない fail-closed 契約）。
     ///
     /// # Examples
     ///
@@ -583,53 +528,19 @@ impl WebSocketConfig {
         self.outbound_capacity
     }
 
-    /// サーバー起点 Ping による死活監視を有効化する（イシュー #713）。
+    /// サーバー起点 Ping による死活監視を有効化する（既定は無効）。
     ///
-    /// `interval` ごとにサーバーから `Message::Ping` を送出し、送出時点から
-    /// `pong_timeout` 以内にクライアントの Pong が届かなければアイドル
-    /// タイムアウトと同型の正常な Close ハンドシェイクで切断する
-    /// （[`crate::handler::CloseReason::PongTimeout`]）。各 Ping には
-    /// 8 バイト big-endian の単調増加シーケンス番号を識別ペイロードとして
-    /// 付与し、Pong はこのペイロードが一致した場合にのみ Pong 期限を解除
-    /// する（一致しない Pong は無視して待機を継続する。レビュー指摘対応、
-    /// PR #738。`crate::session` の `Keepalive::next_payload` を参照）。
-    /// 期限切れは受信待ちで読めるフレームがなくなった時点で判定し、それ
-    /// までに届いているフレームは先に読んで処理する（一致する Pong を
-    /// 返さない対向も、フレームが途切れず届いている間は切断しない。
-    /// `crate::session` モジュール doc「サーバー起点 Ping keepalive」節を
-    /// 参照）。1 回の送出（Ping・Reply・outbound push 等）が
-    /// `pong_timeout` を超えてブロックした場合も同じ `PongTimeout` で
-    /// 終了する。
-    ///
-    /// `idle_timeout`（既定で有効）はクライアントからの受信でのみリセット
-    /// され、サーバー起点の Ping 送出ではリセットしない。そのため受信専用
-    /// （サーバー起点 push を受けているだけ）のクライアントは
-    /// `idle_timeout` だけでは死活監視できず、本設定が必要になる（親
-    /// #712）。Pong の受信自体は他の全フレーム種別と同じく `idle_timeout`
-    /// もリセットする（既存挙動）。
-    ///
-    /// **`idle_timeout` との推奨設定（イシュー #714）**: `interval +
-    /// pong_timeout` を `idle_timeout` より小さく設定すると、生存クライアント
-    /// は Ping への Pong で `idle_timeout` が延長され続け、Pong を返さない
-    /// 対向は `idle_timeout` より先に `PongTimeout` で切断される（詳細・
-    /// 検証は [`idle_timeout`][Self::idle_timeout] フィールドの doc
-    /// 「Ping keepalive との併用」節を参照）。逆に `interval` を
-    /// `idle_timeout` 以上にすると、最初の Ping が送られる前に
-    /// `idle_timeout` が発火してしまい、生存クライアントでも切断される
-    /// （同節「誤設定への注意」を参照）。
-    ///
-    /// 既定（未呼び出し時）は無効（後方互換。既存の `idle_timeout` のみに
-    /// よる死活監視から挙動を変えない）。
+    /// `interval` ごとに Ping を送り、`pong_timeout` 以内に Pong が届かなければ正常な Close ハンドシェイクで
+    /// 切断する（[`crate::handler::CloseReason::PongTimeout`]）。Ping の 8 バイト big-endian 単調増加番号と
+    /// 一致する Pong だけが期限を解除し、不一致の Pong は無視する。期限切れは受信待ちで読めるフレームが尽きた
+    /// 時点で判定し（未応答の Ping が続いても期限は延長されない）、1 回の送出が `pong_timeout` を超えてブロック
+    /// した場合も同じ理由で終了する。受信専用クライアントの死活監視は本設定が担う（[`idle_timeout`][Self::idle_timeout]）。
     ///
     /// # Errors
     ///
-    /// `interval` が `Duration::ZERO` の場合は
-    /// [`PingIntervalError::ZeroInterval`]（Ping を送り続けるビジーループを
-    /// 防ぐ）、`pong_timeout` が `Duration::ZERO` の場合は
-    /// [`PingIntervalError::ZeroPongTimeout`]（最初の Ping で全接続が切れる
-    /// 誤設定を防ぐ）を返す（panic しない fail-closed 契約、
-    /// `.claude/rules/coding-rust.md`）。`pong_timeout >= interval` は拒否
-    /// しない（未応答の Ping が続いても期限は延長されない契約）。
+    /// `interval` が 0 なら [`PingIntervalError::ZeroInterval`]（ビジーループ防止）、`pong_timeout` が 0 なら
+    /// [`PingIntervalError::ZeroPongTimeout`]（最初の Ping で全接続が切れる誤設定の防止）を返す（fail-closed）。
+    /// `pong_timeout >= interval` は拒否しない。
     ///
     /// # Examples
     ///
