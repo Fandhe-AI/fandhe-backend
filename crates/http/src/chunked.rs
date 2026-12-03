@@ -1,50 +1,32 @@
-//! chunked transfer-coding のデコーダ（RFC 9112 §7.1、sans-IO、イシュー #181）。
+//! chunked transfer-coding のデコーダ（RFC 9112 §7.1、sans-IO）。
 //!
-//! [`crate::body::body_length`] が `BodyLength::Chunked` と判定したリクエストの
-//! body 部分を、ソケット I/O を持つ `read_body_chunked`
-//! （呼び出し元）がインクリメンタルに読み進めるための純粋な状態機械を提供する。
-//! [`crate::request::parse_request_head`] と同じ「入力不足は `Incomplete` を返し、
-//! 呼び出し元が追い読みして同じデコーダへ再入力する」パターンに従う。
+//! [`crate::body::body_length`] が `BodyLength::Chunked` と判定したリクエストの body を、
+//! 呼び出し元の `read_body_chunked` がインクリメンタルに読み進める純粋な状態機械。
+//! 入力不足は `Incomplete` を返し、呼び出し元が追い読みして同じデコーダへ再入力する。
 //!
-//! # DoS 耐性（.claude/rules/security.md リソース枯渇対策）
+//! # DoS 耐性
 //!
-//! 前段プロキシとの解釈差異（リクエストスマグリング）を避けるため、構文は
-//! CRLF 厳格（bare LF は拒否）・hex 桁は ASCII `0`-`9`/`a`-`f`/`A`-`F` のみを
-//! 許容する。加えて次の上限をすべてバッファ確保前に検査し、fail-closed で
-//! 拒否する:
+//! 構文は CRLF 厳格（bare LF 拒否）・hex 桁は ASCII のみで、リクエストスマグリングを避ける。
+//! 次の上限はバッファ確保前に検査し、fail-closed で拒否する（`.claude/rules/security.md`）:
 //!
-//! - 復号後総量: [`crate::body::MAX_BODY_BYTES`] を再利用（サイズ宣言の加算
-//!   時点で判定するため、超過分を実際にバッファへ確保しない）
-//! - チャンク総数: [`MAX_CHUNK_COUNT`]（1 バイトチャンク連打による CPU 消費・
-//!   断片化 DoS 対策）
-//! - chunk-size 行長（拡張含む）: [`MAX_CHUNK_LINE_BYTES`]（行の無限バッファ
-//!   リング防止。chunk 拡張は解釈せず読み捨てるが行長は有界化する）
-//! - trailer: 非空 trailer フィールドは受理しない（安全側デフォルト。空
-//!   trailer、すなわち最終チャンク直後の即 CRLF のみを受理する）
+//! - 復号後総量: [`crate::body::MAX_BODY_BYTES`]（サイズ宣言の加算時点で判定する）
+//! - チャンク総数: [`MAX_CHUNK_COUNT`]（1 バイトチャンク連打の CPU 消費・断片化対策）
+//! - chunk-size 行長（拡張含む）: [`MAX_CHUNK_LINE_BYTES`]（拡張は読み捨てるが行長は有界）
+//! - trailer: 非空は受理しない（最終チャンク直後の即 CRLF のみ）
 
 use crate::body::MAX_BODY_BYTES;
 
-/// chunked transfer-coding のエンコーダ（sans-IO、イシュー #319）。
+/// `data` を 1 チャンクとして `<hex-size>\r\n<data>\r\n` の形で `out` へ追記する。
 ///
-/// [`ChunkedDecoder`] と対になる純関数群。新規の状態を持たず、呼び出し元
-/// （`crates/core/src/server.rs` の書き出しループ）が任意のタイミングで
-/// 呼び出して `out` へ追記できる。ソケット I/O・バッファ確保戦略は一切
-/// 関知しない sans-IO 設計を [`ChunkedDecoder`] と共通させる。
+/// [`ChunkedDecoder`] と対になる sans-IO の純関数（状態なし）。呼び出し元は
+/// `crates/core/src/server.rs` の書き出しループ。
 ///
-/// `data` に 1 チャンク分のバイト列を書き込む。
+/// # 空チャンクの扱い
 ///
-/// `<hex-size>\r\n<data>\r\n` の形式で `out` へ追記する。
-///
-/// # 空チャンクの扱い（レスポンス誤終端の構造的防止）
-///
-/// RFC 9112 §7.1 上、chunk-size `0` は終端（last-chunk）専用の予約値であり、
-/// 通常チャンクとして送出してはならない。`data` が空の場合に素直に
-/// `0\r\n\r\n` を出力すると、ストリーミング途中で意図せず応答を終端させて
-/// しまう（呼び出し元がまだ後続チャンクを送るつもりでも、受信側は
-/// 完全な応答を受け取ったと誤認する）。本関数は **空データのときは何も
-/// 出力しない**契約とし、終端は必ず [`encode_terminator`] を明示的に
-/// 呼ぶ経路のみに限定する（`.claude/rules/security.md` のレスポンス完全性・
-/// フェイルクローズ方針）。
+/// chunk-size `0` は終端（last-chunk）専用の予約値（RFC 9112 §7.1）。空 `data` で
+/// `0\r\n\r\n` を出すとストリーミング途中で応答を誤終端させるため、**空データは何も
+/// 出力しない**契約とし、終端は [`encode_terminator`] の明示呼び出しだけに限る
+/// （`.claude/rules/security.md` のレスポンス完全性・フェイルクローズ方針）。
 ///
 /// ```
 /// use fandhe_backend_http::chunked::encode_chunk;

@@ -1,26 +1,16 @@
-//! `fandhe_backend_http::chunked::{encode_chunk, encode_terminator}`（sans-IO chunked
-//! エンコーダ、イシュー #319）と既存 [`ChunkedDecoder`] の roundtrip を検証する
-//! fuzz target。
+//! `chunked::{encode_chunk, encode_terminator}`（sans-IO chunked エンコーダ）と [`ChunkedDecoder`] の
+//! roundtrip を検証する fuzz target。
 //!
-//! エンコーダは `crates/core/src/server.rs` の書き出しループがストリーミング
-//! 応答を chunked framing へ変換する際に使う唯一の経路であり、ここで生成した
-//! バイト列は最終的に [`ChunkedDecoder`]（`chunked_decoder.rs` fuzz target が
-//! 別途検証するデコーダ本体）と対をなす。エンコード → デコードの往復で
-//! 元データが完全に復元されることを確認し、フレーミングの非対称なバグ
-//! （エンコーダ側の境界不整合等）を検出する。
+//! エンコーダは `crates/core/src/server.rs` の書き出しループがストリーミング応答を chunked framing へ
+//! 変換する唯一の経路。往復で元データが復元されることを確認し、フレーミングの非対称なバグを検出する。
 //!
-//! 検証する不変条件は 3 つ:
-//! 1. 復号結果が常に `Complete` になる（エンコーダが常にデコーダが受理
-//!    できる well-formed な chunked body を生成すること）
-//! 2. 復号バイト列が元入力（チャンク分割前の結合結果）と一致すること
-//!    （`encode_chunk` は空データを無出力にする契約のため、比較対象は
-//!    「空チャンクを除いた結合結果」と等価だが、非空チャンクのみを入力に
-//!    使うため単純結合と一致する）
-//! 3. `consumed` がエンコード出力全長と一致すること（余剰・不足バイトが
-//!    生じていないこと）
+//! 検証する不変条件:
+//! 1. 復号結果が常に `Complete`（エンコーダは常にデコーダが受理できる chunked body を生成する）
+//! 2. 復号バイト列が元入力の単純結合と一致する（`encode_chunk` は空データを無出力にするため、
+//!    入力は非空チャンクだけ）
+//! 3. `consumed` がエンコード出力全長と一致する（余剰・不足バイトなし）
 //!
-//! `scripts/fuzz.sh` から `cargo +<pinned-nightly> fuzz run chunked_roundtrip`
-//! で実行する。
+//! 実行: `scripts/fuzz.sh` から `cargo +<pinned-nightly> fuzz run chunked_roundtrip`。
 
 #![no_main]
 
