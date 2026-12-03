@@ -47,8 +47,8 @@
 //! }
 //! ```
 //!
-//! `RequestGate` を `UpgradeHandler` より先に評価するのは、hub の TenantGate が WebSocket アップグレードも
-//! 既定拒否でゲートできるようにするため（フェイルクローズ、`docs/spec/04-requirements.md` REQ-9）。
+//! `RequestGate` を `UpgradeHandler` より先に評価するのは、将来の hub TenantGate（TASK-9.1）が
+//! WebSocket アップグレードも既定拒否でゲートできるようにするため（フェイルクローズ、`docs/spec/04-requirements.md` REQ-9）。
 //! 同じ理由で `plugin::try_intercept` も `UpgradeHandler` の後、`Interceptor::intercept` も
 //! `RequestGate`/`UpgradeHandler` より後に評価し、ユーザーコードやプラグインがゲートの既定拒否を
 //! 迂回できないようにする（`Interceptor` の設計判断は [`crate::interceptor`] モジュール doc を参照）。
