@@ -2704,8 +2704,8 @@ where
         && !shutdown_flag.load(Ordering::Relaxed);
 
     // `crate::plugin::prepare_streaming_compression` を `finalize_streaming_head`
-    // （CORS）の直後・`serialize_chunked_head` の前に適用する。HTTP/1.1 chunked 経路専用（`begin_streaming_compression`
-    // の「呼び出し契約」節を参照）で、HTTP/1.0 分岐（上の early return）へは
+    // （CORS）の直後・`serialize_chunked_head` の前に適用する。HTTP/1.1 chunked 経路専用
+    // （`begin_streaming_compression` の「呼び出し契約」節を参照）で、HTTP/1.0 分岐（上の early return）へは
     // 接続しない。`Content-Encoding: gzip` 確定時はここでヘッドへ付与し、
     // 以降の body 送出ループが `body_encoder` 経由でチャンクを圧縮変換する。
     let (head_response, mut body_encoder) =
@@ -2800,7 +2800,8 @@ where
                 // ヘッダが keep-alive でも接続を閉じる。
                 // `shutdown_flag` も同じ理由で再チェックする: 上の `keep_alive` 再評価は
                 // ヘッド送出「直前」時点のものであり、ストリーム本体の送信中（producer からの
-                // chunk 待ち・各 `write_all`）に新規 shutdown が入ってもここまで反映されない。ヘッダは送出済みのため `Connection: close` を
+                // chunk 待ち・各 `write_all`）に新規 shutdown が入ってもここまで反映されない。
+                // ヘッダは送出済みのため `Connection: close` を
                 // 今から追加送信することはできないが（keep-alive を広告した
                 // 後にサーバ都合で閉じる非対称は構造上避けられない、上の
                 // `keep_alive` 再評価コメントを参照）、少なくとも「この接続で
