@@ -121,7 +121,8 @@ where
 ///   [`WsError::Handler`] へ変換して終了する（コア境界を越えて panic させない）。
 /// - アイドル: `config.idle_timeout` が `Some(d)` なら各受信待ちを `d` で監視し、何も届かなければ
 ///   Close（1000）を送って `config.close_grace` を上限に応答（または EOF）をドレインし、
-///   [`CloseReason::IdleTimeout`] で終える。`None` は無期限に待つ。サーバー起点の送出は期限を延長しない
+///   [`CloseReason::IdleTimeout`] で終える（結果は `Ok(())`。`WsError` に新しい種別は足さない）。
+///   `None` は無期限に待つ。サーバー起点の送出は期限を延長しない
 ///   （[`crate::config::WebSocketConfig::idle_timeout`]・モジュール doc）。
 /// - cancel・outbound: モジュール doc を参照（cancel の TOCTOU 回避は `crate::race_cancel` の doc）。全 `WsSender` の drop はそのイベント源だけを無効化して
 ///   継続する（`WsConnContext` が保持するため実行中は到達しない防御的分岐）。cancel・アイドル発火時は
