@@ -11,7 +11,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/comment-code/SKILL.md",
-      "computedHash": "011cec894ab4e838c8223f8fca632701554854c640a75570520dbab1600d24ea"
+      "computedHash": "c46c3a955ec0b3ad590cfa4cb78c49fff5911f1e808700852104082e55929ef8"
     },
     "commitlint": {
       "source": "Fandhe-AI/agent-reference-skills",
