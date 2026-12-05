@@ -350,8 +350,9 @@ jobs:
 
       # ホステッドランナーは使い捨て VM のためビルドキャッシュが残らない。
       # actions/cache（GitHub 公式、SHA 固定 v6.1.0）で cargo registry と target を
-      # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend
-      # docs/ci/hosted-runner-migration.md §3.3 の先例を踏襲。本リポジトリは
+      # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend の
+      # https://github.com/Fandhe-AI/fandhe-frontend/blob/main/docs/ci/hosted-runner-migration.md
+      # §3.3「キャッシュキー設計」の先例を踏襲。本リポジトリは
       # Cargo.lock をコミットしない方針のため hashFiles は Cargo.toml を入力にする）。
       # キャッシュはビルド時間短縮の最適化であり、miss はフルビルドへ自然に
       # フォールバックする（registry 系は fail-open。target/ の復元は理論上
@@ -614,8 +615,9 @@ jobs:
 
       # ホステッドランナーは使い捨て VM のためビルドキャッシュが残らない。
       # actions/cache（GitHub 公式、SHA 固定 v6.1.0）で cargo registry と target を
-      # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend
-      # docs/ci/hosted-runner-migration.md §3.3 の先例を踏襲。本リポジトリは
+      # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend の
+      # https://github.com/Fandhe-AI/fandhe-frontend/blob/main/docs/ci/hosted-runner-migration.md
+      # §3.3「キャッシュキー設計」の先例を踏襲。本リポジトリは
       # Cargo.lock をコミットしない方針のため hashFiles は Cargo.toml を入力にする）。
       # キャッシュはビルド時間短縮の最適化であり、miss はフルビルドへ自然に
       # フォールバックする（registry 系は fail-open。target/ の復元は理論上
