@@ -119,8 +119,8 @@ if [ -n "${INPUT_JSON}" ]; then
 else
     check_command "cargo-audit" "cargo install --locked cargo-audit@0.22.2"
 
-    # Cargo.lock は .gitignore 対象（コミットしない運用、dep-audit.sh と同じ理由）。
-    # 監査直前に無ければ生成する。
+    # ルートの Cargo.lock はコミット済みでそのまま監査する。無い checkout に限り
+    # 監査直前に生成する（dep-audit.sh と同じ扱い）。
     if [ ! -f Cargo.lock ]; then
         echo "==> Cargo.lock を生成" >&2
         cargo generate-lockfile

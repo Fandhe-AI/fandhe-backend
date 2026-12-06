@@ -869,3 +869,13 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
 可変タグ `@latest` を使う。本書の「SHA 固定」に関する観点は**第三者 action にのみ**適用し、
 `Fandhe-AI/actions` への `@latest` 参照・SHA pin の除去を指摘しない。`latest` は上流の
 `.github/workflows/move-latest-tag.yml` が main への push ごとに付け替える。
+
+例外: `release.yml` が呼ぶ `Fandhe-AI/actions` の `crates-release.yml`（crates.io 公開の再利用
+ワークフロー）だけは 40 桁 SHA で固定し、SHA の更新は `release.yml` の PR で行う（`@latest` への統一・
+SHA pin の除去を求めない）。根拠は Fandhe-AI/actions の `docs/crates-release.md` §7.2: crates.io の
+Trusted Publishing は呼ばれる側のワークフローを区別しないため、可変参照だと呼ばれる側の変更が
+本リポジトリの公開権限のまま動く。呼び出しジョブの `permissions` はそのまま呼ばれる側の publish
+ジョブの権限になるため、`auth: token` の間は `contents: read` だけにする（権限の拡大ではなく、
+拡大しないための注記）。`uses:` のジョブには `timeout-minutes` を書けないため、上限は呼ばれる側の
+各ジョブと `publish-timeout-minutes` の入力が持つ（「CI ワークフローの規約違反」の
+`timeout-minutes` 欠落に当たらない）。

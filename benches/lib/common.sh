@@ -35,8 +35,8 @@ WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #   1. `CARGO_TARGET_DIR` env が非空ならそれを使う（相対パスは WORKSPACE_ROOT 基準で絶対化。
 #      cargo の解釈と同じ）。追加プロセス起動なしの最短経路。
 #   2. 未設定なら `cargo metadata --no-deps` の `target_directory`（env と `.cargo/config.toml`
-#      の `build.target-dir` の両方を反映する権威値）。`Cargo.lock` は gitignore 対象で常に存在せず、
-#      未解決時はネットワークアクセス・書き込みを伴いうるため、専有ロック保持中の呼び出し元
+#      の `build.target-dir` の両方を反映する権威値）。`Cargo.lock` が無い・古い場合の
+#      解決はネットワークアクセス・書き込みを伴いうるため、専有ロック保持中の呼び出し元
 #      （bench-accept-exclusive.sh）で不用意に走らせないよう 1. で先に短絡させる。
 #      失敗時（cargo/jq 不在・manifest 未解決等）は例外を伝播させず空文字にフォールバックする。
 #   3. いずれも得られなければ `${WORKSPACE_ROOT}/target`。

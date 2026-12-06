@@ -290,8 +290,8 @@ check_d() {
     extra="$(printf '%s' "${extra}" | tr '\n' ' ')"
     [ -z "${extra}" ] || fail_msgs+="許可外の依存: ${extra}; "
     # (b) 外部依存 4 種が REQ-16 着手前から hub-wiring に既存の依存であること。
-    #     Cargo.lock は本リポジトリで追跡されない（git ls-files に無い）ため lock 差分では
-    #     比較できず、着手前コミットの hub-wiring/Cargo.toml に宣言済みかで「新規外部依存なし」を確認する。
+    #     着手前のコミットは Cargo.lock を追跡していない（ルートの lock のコミットは 2026-12 から）ため
+    #     lock 差分では比較できず、着手前コミットの hub-wiring/Cargo.toml に宣言済みかで「新規外部依存なし」を確認する。
     local ext prior_missing="" b_skipped=0
     if ! git rev-parse --verify --quiet "${LOCK_BASE_REV}^{commit}" >/dev/null 2>&1; then
         # 履歴欠如（shallow clone 等）は「依存が無い」ことを意味しないため判定せず SKIP を記録する
