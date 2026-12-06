@@ -642,10 +642,10 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ## レビュー基準（Codex PR 自動レビュー）
 
-ai-review（provider: codex）による PR 自動レビュー（`.github/workflows/ai-review.yml`。
-Fandhe-AI/actions の reusable workflow（実装本体は
-`Fandhe-AI/actions/.github/workflows/ai-review.yml`）を `@latest` で呼び出す薄い
-wrapper、イシュー #529。旧 `codex-review.yml`）と人間レビューが共通で用いる基準。
+ai-review による PR 自動レビュー（`.github/workflows/ai-review.yml`。
+Fandhe-AI/actions の `ai-review-multi.yml` を `@latest` で 1 つ呼ぶ薄い wrapper で、
+codex・antigravity が同時にレビューし、集約の判定は `ai-review / ai-review-gate`。
+イシュー #529。旧 `codex-review.yml`）と人間レビューが共通で用いる基準。
 Codex は本ファイルを自動読込する。Codex code review は既定で P0/P1 のみを
 表示・報告対象とするため、本プロジェクトとして必ず検出したい項目は下記で優先度を明示的に
 格上げして定義する。ここに列挙のない一般的な品質問題は Codex 側の既定の重要度判断に従う。
@@ -683,8 +683,8 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   組織 runner 方針〔Fandhe-AI/actions `docs/runner-policy.md`: 可視性で runner を決め、
   public は GitHub ホステッド〕の public 側が適用され、旧「GitHub ホステッドランナー
   指定の禁止」は反転した〔トラッキング #550〕。現行の違反は次のとおり:
-  `runs-on` への `self-hosted` 指定〔ai-review（旧 codex-review）の codex 実行ジョブ
-  〔`runner: codex`〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
+  `runs-on` への `self-hosted` 指定〔ai-review（旧 codex-review）の review ジョブ
+  〔provider: codex・antigravity。今後 local LLM が gate の外で加わる〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
   ため、残置を許容する interim 規定は終了した〕・`.github/actionlint.yaml` ホワイトリスト外
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**

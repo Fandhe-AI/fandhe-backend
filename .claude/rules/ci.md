@@ -27,19 +27,22 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 
 - 新規ジョブ追加時もホステッドランナーを使用し、`runs-on: self-hosted` を使わない。
   larger runner（有料の大型ホステッドランナー）も使わない
-- **唯一の例外（ai-review の codex 実行ジョブ）**: `ai-review.yml`（旧 codex-review.yml）
-  が呼び出す reusable workflow の `review` ジョブ（`runner: codex`）のみ、codex-home
-  方式の認証情報を runner 上に配置する構成のため self-hosted な codex 専用 runner の
-  使用を認める（`docs/runner-policy.md` §3 の明文例外）。例外は `review` ジョブに閉じる:
-  資格情報に触れない `preflight` / `post_feedback` ジョブ（`post-feedback-runner`）は
-  ubuntu-latest を明示指定し、この例外を根拠に他ジョブを self-hosted 化しない
+- **唯一の例外（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
+  Fandhe-AI/actions の `ai-review-multi.yml` を 1 つ呼ぶ）が呼び出す reusable workflow の
+  `review` ジョブ（provider: codex・antigravity。今後 local LLM が gate の外で加わる）のみ、
+  認証情報を runner 上の決まったパスに置く構成のため self-hosted な sudo なし専用 runner
+  （ラベルは provider 名。local LLM は `llm`）の使用を認める（`docs/runner-policy.md` §3 の
+  明文例外。適用条件は Fandhe-AI/actions の `ai-review/docs/runner-exception.md`）。例外は
+  `review` ジョブに閉じる: 資格情報に触れない `preflight` / `post_feedback` と集約の判定
+  `ai-review-gate`（いずれも `post-feedback-runner`）は ubuntu-latest を明示指定し、
+  この例外を根拠に他ジョブを self-hosted 化しない
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
 - self-hosted カスタムラベル（`.github/actionlint.yaml` の `self-hosted-runner.labels`
   ホワイトリスト）は codex 例外のためにのみ残す。未登録ラベルは `scripts/actionlint.sh`
   が runner-label エラーで検知する（fail-closed 構成、不変）。ラベルの実体は
   Fandhe-AI/local-server の gha-runner 手順書で管理する
-- codex 専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
+- ai-review の専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
   一覧（`gh api repos/{owner}/{repo}/actions/runners`）が 0 件でも正常
 
 ## ホステッド前提への読み替え（旧 self-hosted 前提だった箇所）
@@ -98,7 +101,11 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 - `ci.yml` の全ジョブ名（`cargo fmt --check (<os>)` / `cargo clippy (<os>)` /
   `cargo test (<os>)` は 3 OS ごと。ubuntu と windows は matrix の展開名、macOS は同じ名前の単独ジョブ
   `fmt-macos` / `clippy-macos` / `test-macos`）と集約ジョブ `ci-complete`
-- `ai-review.yml` の `codex / preflight`・`codex / review`・`codex / post_feedback`
+- `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity の結果を見る。
+  provider ごとの `ai-review / codex / review` 等は必須に入れない）。provider ごとの check を required に
+  しないため、implement-issue-tree の autoMerge G0 はこの repo の PR を辞退する（fail-closed）。スキル側の
+  除外宣言（Fandhe-AI/agent-cli-skills#1126）で解決する予定で、それまでは自動マージが止まることを
+  受け入れる（2026-12-06 オーナー決定）
 - 外部アプリの `Cursor Bugbot`
 - branch protection（classic）は未設定。ruleset のみが正
 
@@ -307,7 +314,7 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
 | workflow | 中央値 | 最大 | 備考 |
 | --- | --- | --- | --- |
 | ci.yml | 15.3 分 | 20.6 分 | クリティカルパスは `cargo test (windows-latest)` 16 分（cargo-nextest のソースビルド 7.4 分） |
-| ai-review.yml | 1.6 分 | 32.9 分 | self-hosted codex 専用 runner（例外） |
+| ai-review.yml | 1.6 分 | 32.9 分 | review ジョブは self-hosted の専用 runner（例外。計測時は codex のみ） |
 | pages.yml / standalone-crates-io.yml / update-external.yml | 1.3〜1.8 分 | 3.5 分 | 軽量 |
 | bench-schedule.yml | 20.2 分 | 89.2 分 | 週次・月次のみ |
 | release.yml | 16.9 分 | 62.5 分 | 旧構成（タグ push 起動）の実測。現在は手動起動のみ |
