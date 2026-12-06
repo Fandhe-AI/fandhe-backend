@@ -54,6 +54,14 @@ check_command "jq" "OS のパッケージマネージャで jq を導入して�
 echo "==> Cargo.lock を確認（コミット済みの lock を最新化せず利用。無ければ生成）"
 if [ ! -f Cargo.lock ]; then
     cargo generate-lockfile
+else
+    # コミット済みの lock が Cargo.toml と食い違っていれば失敗させる（fail-closed）。
+    # --locked なしの cargo は lock を黙って書き換えて通るため、更新漏れを PR で止める
+    # （crates.io 公開の共通ワークフローは --locked で動き、更新漏れは公開時に失敗する）。
+    if ! cargo metadata --locked --format-version 1 >/dev/null; then
+        echo "エラー: Cargo.lock が Cargo.toml と一致しません。cargo update -w 等で lock を更新してコミットしてください" >&2
+        exit 1
+    fi
 fi
 
 echo "==> scripts/audit-triage.sh（cargo audit 指摘のトリアージ）"

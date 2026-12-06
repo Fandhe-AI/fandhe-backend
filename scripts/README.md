@@ -210,7 +210,8 @@ bash scripts/dep-audit.sh
 ```
 
 - `cargo audit`（`audit-triage.sh` 経由）: コミット済みのルートの `Cargo.lock`（無い checkout に
-  限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。`Cargo.lock` は
+  限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。lock があれば先に
+  `cargo metadata --locked` で `Cargo.toml` との一致を確かめ、食い違えば失敗する（lock の更新漏れを PR で止める）。`Cargo.lock` は
   feature 構成に関わらず workspace 全クレートの依存を解決した結果であるため、1 回の
   実行で全 feature 構成の依存をカバーできる。
 - `cargo deny check`: `--no-default-features` / default / 各 feature 単体 /
