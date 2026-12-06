@@ -1189,14 +1189,15 @@ fandhe-backend/
 │   │   │                                # （Fandhe-AI/actions の main-red-issue を `@latest` で呼ぶ。
 │   │   │                                # CI の完了後に `workflow_run` で起動し、緑に戻ったら close。
 │   │   │                                # cache-prune.yml と同じ理由で ci.yml から分離）
-│   │   └── ai-review.yml               # Fandhe-AI/actions の ai-review reusable workflow
-│   │                                    # （provider: codex）を `@latest` で呼び出す薄い
-│   │                                    # wrapper（旧 codex-review.yml、#528/#529 で移行）。
-│   │                                    # `runner: codex`（self-hosted、codex 専用プール）で
-│   │                                    # `review` ジョブを実行し、CODEX_HOME 認証・fork PR
-│   │                                    # 不実行・2 段 gate（`review_completed` 確認 →
-│   │                                    # P0/P1 判定）を備える。`preflight` / `post_feedback`
-│   │                                    # は ubuntu-latest（資格情報に触れないため）
+│   │   └── ai-review.yml               # Fandhe-AI/actions の `ai-review-multi.yml` を
+│   │                                    # `@latest` で 1 つ呼ぶ薄い wrapper（旧 codex-review.yml、
+│   │                                    # #528/#529 で移行）。codex・antigravity が同時に
+│   │                                    # レビューし、集約の判定 `ai-review / ai-review-gate`
+│   │                                    # が必須チェック。各 provider の `review` ジョブは
+│   │                                    # self-hosted の sudo なし専用 runner（ラベルは provider
+│   │                                    # 名）で動き、fork PR では実行しない。`preflight` /
+│   │                                    # `post_feedback` / `ai-review-gate` は ubuntu-latest
+│   │                                    # （資格情報に触れないため）
 │   ├── ai-review/
 │   │   └── prompts/review.md           # レビュー制御ファイル（旧 `.github/codex/prompts/review.md`。
 │   │                                    # schema は独自定義を廃止し ai-review 同梱既定を使用）。

@@ -98,6 +98,7 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #   ai-review / ai-review-gate → ai-review.yml（ジョブ ID `ai-review`）が呼ぶ ai-review-multi.yml の
 #                                集約ジョブ。codex・antigravity の各 provider の結果を見て判定する。
 #                                provider ごとの check（`ai-review / codex / review` 等）は必須に入れない
+#                                （implement-issue-tree の autoMerge G0 は辞退する。agent-cli-skills#1126 で解決予定）
 #   macOS ジョブの要否判定     → ci.yml `macos-changes` ジョブ
 #   cargo fmt --check / clippy / test (ubuntu|macos|windows-latest)
 #                              → ci.yml `fmt`/`clippy`/`test` の matrix。macos-latest は同名の単独ジョブ
