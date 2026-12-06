@@ -1,6 +1,6 @@
 # REQ-17 受け入れ検証レポート — CSRF 検査ゲート（イシュー #832）
 
-`docs/spec/04-requirements.md` REQ-17「CSRF 検査ゲート」（`fandhe-backend-plugin-csrf`）の
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-17「CSRF 検査ゲート」（`fandhe-backend-plugin-csrf`）の
 受け入れ基準 1〜4 を検証した結果。仕様は submodule `docs/spec` の `261741e`（本リポジトリが pin）。
 設計は `docs/design/plugin-boundary.md` 5.6.6 節と `crates/plugin-csrf/src/lib.rs` の module doc。
 前提イシュー #825（クレート新設）・#826（網羅受け入れテスト）はいずれもマージ済みで、本タスクは

@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-> **再検証済み（イシュー #261）**: `docs/spec/04-requirements.md` REQ-2 が名指しする
+> **再検証済み（イシュー #261）**: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 が名指しする
 > **WebSocket・GraphQL** の実プラグインペアで着脱を再検証済み。最新結果は末尾の
 > 「再検証（#261、websocket + graphql 実ペア）」節を参照。以下の本文（2026-07-17 の
 > `webrtc-proxy` + `graphql` 代替ペアでの実測・当時のスコープ判断）は実装当時の判断
@@ -19,7 +19,7 @@
 > #260）」節の PASS が正である。各時点の記述は経緯として改変せず保持する
 > （`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-2（プラグイン機構）の受け入れ基準を
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2（プラグイン機構）の受け入れ基準を
 `scripts/accept/plugin-mechanism-accept.sh` で検証した結果。
 
 ## 実行環境
@@ -196,7 +196,7 @@ TASK-2.4（#21）実施当時は実 WebSocket プラグイン（TASK-4.1、#22�
 ため代替ペア（`webrtc-proxy` + `graphql`）で暫定実証したが（上記本文）、現在は実
 WebSocket プラグイン（`crates/plugin-websocket`）と実 GraphQL 実行
 （`async-graphql`、TASK-5.1・#38）がともに実装済みのため、
-`docs/spec/04-requirements.md` REQ-2 が名指しする **websocket + graphql** の実
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 が名指しする **websocket + graphql** の実
 プラグインペアで再検証した（イシュー #261）。`scripts/accept/plugin-mechanism-accept.sh`
 を対象 feature ペアのパラメータ化（環境変数 `REQ2_FEATURES`、既定
 `"websocket graphql"`）へ更新し、既定値（実ペア）で再実行した。
@@ -242,7 +242,7 @@ WebSocket プラグイン（`crates/plugin-websocket`）と実 GraphQL 実行
 
 ### REQ-2 受け入れ基準との対応
 
-`docs/spec/04-requirements.md` REQ-2 の「少なくとも 2 種のプラグイン（WebSocket・
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 の「少なくとも 2 種のプラグイン（WebSocket・
 GraphQL）を feature flag で着脱できる」という受け入れ基準を、仕様が名指しする実
 プラグインペアそのもので充足したことを確認した:
 
@@ -275,7 +275,7 @@ contention により非専有環境では NFR-6 系の判定が不確定にな�
 ```bash
 cargo build --release -p fandhe-backend-core --example core-bench --no-default-features
 # benches/README.md の手順に従い、両 feature 無効構成での RPS を計測し
-# REQ-1 基準（docs/spec/04-requirements.md）との比較を行う。
+# REQ-1 基準（docs/spec/archive/04-requirements.pre-behavior.md）との比較を行う。
 ```
 
 実測証跡は `benches/reports/task-1.6-1-performance.md` を参照。

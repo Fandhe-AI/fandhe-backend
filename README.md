@@ -78,7 +78,8 @@ git submodule update --init
 
 | ドキュメント | 内容 |
 |-------------|------|
-| [`docs/spec/04-requirements.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/04-requirements.md) | MoSCoW 優先度付き要件（REQ-1〜15）・受け入れ基準 |
+| [`docs/spec/04-behavior/`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/04-behavior/README.md) | ビヘイビア定義（振る舞いの正本。優先度・ステータス付き。旧要件定義 REQ-1〜17 の移行先） |
+| [`docs/spec/archive/04-requirements.pre-behavior.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/archive/04-requirements.pre-behavior.md) | 旧要件定義（MoSCoW 優先度付き要件・受け入れ基準。アーカイブ） |
 | [`docs/spec/05-tasks.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/05-tasks.md) | タスク分解（全 56 タスク・依存関係・工数） |
 | [`docs/spec/06-roadmap.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/06-roadmap.md) | マイルストーン MS-1〜MS-6・着手判定 |
 

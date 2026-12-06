@@ -42,7 +42,7 @@ feasibility_accuracy
 evidence_rate
 destruction"
 
-# REQ-12 の閾値（`docs/spec/04-requirements.md` REQ-12）。
+# REQ-12 の閾値（`docs/spec/archive/04-requirements.pre-behavior.md` REQ-12）。
 THRESHOLD_COMPLETION=60
 THRESHOLD_FEASIBILITY=80
 THRESHOLD_EVIDENCE=80

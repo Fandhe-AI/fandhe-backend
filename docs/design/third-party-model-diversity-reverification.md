@@ -144,7 +144,7 @@ task-12-4-third-party-scope-feasibility.md` が記録した「未定義依存」
 - REQ-12 受け入れ検証レポート: [`../acceptance/req12-ai-autonomy.md`](../acceptance/req12-ai-autonomy.md)
 - 対応可否自律判断ガードレール規約: [`../../.claude/rules/feasibility-guardrail.md`](../../.claude/rules/feasibility-guardrail.md)
 - セキュリティ規約: [`../../.claude/rules/security.md`](../../.claude/rules/security.md)
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12・Conditional Go 条件 (3)
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12・Conditional Go 条件 (3)
 - 恒久追跡先: イシュー #262（本書の起票元。**2026-07-19 に COMPLETED でクローズ済み**。
   クローズ条件未充足のままのクローズであり、4 節のフェイルセーフ条項により後継の open
   追跡先はイシュー #281。判断記録は 6 節参照）

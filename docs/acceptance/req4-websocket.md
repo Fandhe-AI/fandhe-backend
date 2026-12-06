@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-4（WebSocket）の受け入れ基準のうち TASK-4.4 が担う
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-4（WebSocket）の受け入れ基準のうち TASK-4.4 が担う
 「WebSocket プラグイン受け入れテスト」を `scripts/accept/websocket-accept.sh` で
 検証した結果。TASK-4.1（#22、RFC 6455 ハンドシェイク・`UpgradeHandler` 拡張点配線）・
 TASK-4.2（委譲後の専用タスク再 spawn + permit 引き継ぎ最適化）・TASK-4.3（#24、

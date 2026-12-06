@@ -11,7 +11,7 @@ name: CI
 # 省略し dep-audit のみ走らせる（旧 self-hosted 時代は runner 負荷抑制が動機。
 # ホステッド移行後も無駄なジョブ実行を避ける原則として維持、.claude/rules/ci.md）。
 # TASK-11.4（#36）: PoC-9 で確認された「オフバイワンのバグがテスト失敗ではなく
-# `cargo test` のハングとして現れる」事例（docs/spec/04-requirements.md NFR-10）を受け、
+# `cargo test` のハングとして現れる」事例（docs/spec/archive/04-requirements.pre-behavior.md NFR-10）を受け、
 # 全ジョブに `timeout-minutes` を設定（多層防御。旧 self-hosted 時代は runner の
 # 無期限占有防止が動機で、ホステッドでも分数浪費・キュー占有防止として維持）し、
 # test ジョブは cargo-nextest（.config/nextest.toml でテスト単位のタイムアウトを規定）に
@@ -19,7 +19,7 @@ name: CI
 # TASK-12.1-1（#79）: `unsafe` の増加検知（scripts/unsafe-triage.sh）を独立ジョブとして
 # 追加し、dep-audit ジョブに限り schedule/workflow_dispatch 実行時の Issue 起票ステップ
 # （AI が能動的に改善案を提示する機構の一部）を追加した。
-# TASK-14.1（#39）: REQ-14（docs/spec/04-requirements.md）が定める完遂判定基準
+# TASK-14.1（#39）: REQ-14（docs/spec/archive/04-requirements.pre-behavior.md）が定める完遂判定基準
 # 「CI（cargo test/clippy -D warnings/fmt --check）が全て通過」を、個別ジョブの状態を
 # 都度確認する運用ではなく単一ジョブ `ci-complete` の成否として機械判定できるようにした。
 # branch protection / ruleset（scripts/setup-required-checks.sh）は `ci-complete` のみを
@@ -1889,7 +1889,7 @@ jobs:
         run: bash tools/docs-site-gen/build-local.sh --out "${RUNNER_TEMP}/docs-site-dist"
 
   # --------------------------------------------------
-  # CI 完遂判定（TASK-14.1、#39、docs/spec/04-requirements.md REQ-14）:
+  # CI 完遂判定（TASK-14.1、#39、docs/spec/archive/04-requirements.pre-behavior.md REQ-14）:
   # fmt / clippy / test（spec が定める必須 3 条件）に加え、リポジトリ方針として
   # doc（missing_docs・rustdoc lint、TASK-11.2-2）・dep-audit（TASK-15.2）・
   # coverage（コア行カバレッジ 80% ゲート、TASK-11.5-2）・

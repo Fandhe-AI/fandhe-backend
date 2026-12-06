@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-9（docs/spec/04-requirements.md）NFR-6 の empirical 計測スクリプト。
+# REQ-9（docs/spec/archive/04-requirements.pre-behavior.md）NFR-6 の empirical 計測スクリプト。
 #
 # 役割: `fandhe-backend-plugin-hub-wiring` をリンクした最小サーバ（`examples/hub_link_only.rs`、
 #   `FANDHE_BACKEND_HUB_GATE=off` で `TenantGate` 未登録＝リンクコストのみを分離計測）が、無関係パス

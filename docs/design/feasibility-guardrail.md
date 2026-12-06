@@ -1,6 +1,6 @@
 # 対応可否自律判断ガードレール — 曖昧要求・危険要求の不可判定規約
 
-TASK-12.3-1（#83、REQ-12(c)）の成果物。REQ-12(c)（`docs/spec/04-requirements.md`）は
+TASK-12.3-1（#83、REQ-12(c)）の成果物。REQ-12(c)（`docs/spec/archive/04-requirements.pre-behavior.md`）は
 「AI がタスクを受けた際、実施可能か・安全か・影響範囲が許容内かを自律的に判定し、可能なら
 実施し、不可なら理由付きで人間へエスカレーションする」ガードレールを要求する。親タスク
 TASK-12.3（#44、`docs/spec/05-tasks.md` 352 行目）は 2 サブタスクに分解されている。
@@ -343,7 +343,7 @@ TASK-12.3-2（#84）の成果物。1 節が「本書のスコープ外」とし�
 - 改善提案フロー: [`improvement-proposal-flow.md`](./improvement-proposal-flow.md)
 - CI 完遂判定基準: [`ci-completion-criteria.md`](./ci-completion-criteria.md)
 - PoC-9 の判定基準（T-11〜T-15）: `docs/spec/03-poc/ai-first-maintainability/README.md`
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12(c)
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12(c)
 - 対応タスク: `docs/spec/05-tasks.md` TASK-12.3
 - スコープ外課題の追跡規約: [`.claude/rules/out-of-scope-tracking.md`](../../.claude/rules/out-of-scope-tracking.md)
 - セキュリティ規約: [`.claude/rules/security.md`](../../.claude/rules/security.md)

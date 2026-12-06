@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 拡張点への変更影響範囲閉包 PR ゲート（docs/spec/04-requirements.md REQ-13・
+# 拡張点への変更影響範囲閉包 PR ゲート（docs/spec/archive/04-requirements.pre-behavior.md REQ-13・
 # docs/design/dependency-graph-contract.md 4 節）。`scripts/extension-closure-check.sh` の
 # A〜D/E 判定を「新規プラグイン追加 PR への自動実行」として運用する薄いラッパー。
 #

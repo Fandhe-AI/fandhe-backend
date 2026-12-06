@@ -1,6 +1,6 @@
 # TASK-11.4（#36）: CI テストタイムアウト設定。
 #
-# 背景（PoC-9 事例、docs/spec/05-tasks.md TASK-11.4・docs/spec/04-requirements.md NFR-10）:
+# 背景（PoC-9 事例、docs/spec/05-tasks.md TASK-11.4・docs/spec/archive/04-requirements.pre-behavior.md NFR-10）:
 # オフバイワンのバグがテスト失敗ではなく `cargo test` の「ハング」として現れる事例が
 # 確認されている。stable ツールチェーン（rust-toolchain.toml で固定）では
 # `cargo test` 単体にテスト単位のタイムアウトを持たせられないため、CI のテストランナーを

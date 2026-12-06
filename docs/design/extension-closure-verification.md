@@ -1,6 +1,6 @@
 # 拡張点への変更影響範囲閉包の実例検証（TASK-13.1 / #49）
 
-REQ-13「変更影響範囲の機械判定構造」（`docs/spec/04-requirements.md`）の受け入れ基準
+REQ-13「変更影響範囲の機械判定構造」（`docs/spec/archive/04-requirements.pre-behavior.md`）の受け入れ基準
 「新規プロトコル追加が既存拡張点に閉じるか、閉じない場合はその理由が設計文書に明記される」を、
 WebSocket・WebRTC・GraphQL の 3 実例（実際に merge されたコミット）で検証した結果を記録する。
 

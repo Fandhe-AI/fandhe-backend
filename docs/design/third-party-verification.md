@@ -4,7 +4,7 @@ TASK-12.4-1（#85、`docs/spec/05-tasks.md` 359 行目）の成果物。親タ�
 「PoC-9（`docs/spec/03-poc/ai-first-maintainability/README.md`）は検証者と被験 AI が同一
 エージェントであるセルフ実験であり自己評価バイアスを排除できていないため、第三者（別セッ
 ション・別モデル・可能であれば人間レビュー）による再検証を実施する」ことを要求する
-（Conditional Go 条件 (3)、`docs/spec/04-requirements.md` 39 行目）。TASK-12.4 は
+（Conditional Go 条件 (3)、`docs/spec/archive/04-requirements.pre-behavior.md` 39 行目）。TASK-12.4 は
 「完遂率」と「可否判定正解率」の 2 つの再測定を含むが、本書はこのうち**自律完遂率の再検証**
 （TASK-12.4-1、#85）のプロトコルを定義する。可否判定正解率の再検証は兄弟タスク
 TASK-12.4-2（#86）のスコープであり、本書では扱わない。

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）専有計測 wrapper。
+# NFR-6（docs/spec/archive/04-requirements.pre-behavior.md）専有計測 wrapper。
 #
 # 役割: `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境スナップショット）を取得してから
 #   `benches/{webrtc,graphql,hub}-nfr6-bench.sh` を順次実行し、`scripts/accept/lib/nfr6-ratio.sh` の

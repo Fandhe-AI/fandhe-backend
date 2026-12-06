@@ -3,7 +3,8 @@
 //! 拡張点対応: UpgradeHandler（try_handle_upgrade）
 //!
 //! コアの `UpgradeHandler` 拡張点は「委譲判定のみ」を担い、アップグレード処理はプラグイン側に閉じる契約
-//! （`docs/spec/04-requirements.md` REQ-4）。コアは `websocket` feature 有効時だけ本クレートへ依存するため、
+//! （`docs/spec/archive/04-requirements.pre-behavior.md` REQ-4）。
+//! コアは `websocket` feature 有効時だけ本クレートへ依存するため、
 //! 本クレートはコアに依存しない（循環回避。`docs/design/plugin-boundary.md` 6.1 節）。アダプタ（`UpgradeHandler` を実装する型）はコア側の
 //! `crates/core/src/server.rs` にあり、配線は `crates/core/src/plugin.rs` の `try_handle_upgrade` が担う。本クレートは [`matches()`] /
 //! [`handle_upgrade`] の純関数と [`WebSocketConfig`] のみを公開する。

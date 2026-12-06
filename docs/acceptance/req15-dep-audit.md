@@ -1,6 +1,6 @@
 # REQ-15 受け入れ検証レポート — 依存監査基盤（TASK-15.4、#52）
 
-`docs/spec/04-requirements.md` REQ-15（依存監査基盤）の受け入れ基準を
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-15（依存監査基盤）の受け入れ基準を
 `scripts/accept/dep-audit-accept.sh` で検証した結果。依存監査基盤系列
 （TASK-15.1〜15.3）の最終受け入れテストとして、既存成果物（`deny.toml`・
 `scripts/dep-audit.sh`・`scripts/fuzz.sh`・fuzz 本実行結果）を機械検証する。

@@ -2,7 +2,7 @@
 
 ## 対応する仕様
 
-- `docs/spec/04-requirements.md` REQ-14「AI 改修の検証ゲート」
+- `docs/spec/archive/04-requirements.pre-behavior.md` REQ-14「AI 改修の検証ゲート」
 - `docs/spec/05-tasks.md` TASK-14.3「レビューゲート運用定義と受け入れテスト」
 
 REQ-14 の受け入れ基準のうち、TASK-14.1（#39）・TASK-14.2（#40）は次の 2 点を機械化済みである

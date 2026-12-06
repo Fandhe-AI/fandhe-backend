@@ -2,7 +2,7 @@
 
 ## 本レポートの位置づけ
 
-`docs/spec/04-requirements.md` REQ-11（AI ファーストな保守性の構造規約）の受け入れ記録は、
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-11（AI ファーストな保守性の構造規約）の受け入れ記録は、
 他 REQ（`req1`〜`req10`・`req12`・`req13`・`req15`）が従う `docs/acceptance/req<N>-<topic>.md`
 の命名・配置パターンに対し `docs/reports/task-11-5-acceptance.md`（TASK-11.5、#37）にのみ
 存在し、配置が不整合だった（イシュー #236。REQ-10 の同種の不整合は #219 で是正済み）。

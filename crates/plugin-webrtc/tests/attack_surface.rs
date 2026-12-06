@@ -35,7 +35,7 @@ fn offer_path_constant_is_documented_value() {
 
 /// 対象外パス・対象外メソッドは `None`（フォールスルー契約）を返し、既定
 /// `Handler` へ制御を渡す。無関係なリクエストへの介入がないことは NFR-6
-/// （`docs/spec/04-requirements.md`）の前提条件でもある。
+/// （`docs/spec/archive/04-requirements.pre-behavior.md`）の前提条件でもある。
 #[tokio::test]
 async fn unrelated_path_and_method_fall_through() {
     let config = WebRtcConfig::new();

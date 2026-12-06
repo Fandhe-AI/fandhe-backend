@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NFR-8（docs/spec/04-requirements.md）注入リグレッション検知ハーネス（#238）。
+# NFR-8（docs/spec/archive/04-requirements.pre-behavior.md）注入リグレッション検知ハーネス（#238）。
 #
 # 既知の破壊的変更（`docs/reports/nfr8-injection-case-definitions.md` で確定した
 # R-01〜R-12、`docs/reports/nfr8-injection-patches/R-*.diff`）を使い捨て

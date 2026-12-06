@@ -4,7 +4,7 @@
 
 REQ-6（TypeScript 型安全性提供、Should）に基づき、「`utoipa` 属性 → `openapi.json` →
 `openapi-typescript` → TS 型 → 型安全クライアント」の一方向パイプラインを構築する
-（`docs/spec/05-tasks.md` TASK-6.1、`docs/spec/04-requirements.md` REQ-6）。
+（`docs/spec/05-tasks.md` TASK-6.1、`docs/spec/archive/04-requirements.pre-behavior.md` REQ-6）。
 
 前提タスク TASK-3.2（#31、CLOSED）で `fandhe-backend-plugin-openapi` の `gen-openapi` CLI
 （`--check`/`--update`）・コミット済み `crates/plugin-openapi/openapi.json`（`/health`・
@@ -170,7 +170,7 @@ bash scripts/accept/openapi-ts-accept.sh
 ## 参照
 
 - タスク定義: `docs/spec/05-tasks.md` TASK-6.1・TASK-6.2
-- 要件定義: `docs/spec/04-requirements.md` REQ-6
+- 要件定義: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-6
 - PoC: `docs/spec/03-poc/trpc-contract/README.md`（PoC-8）
 - 前提タスク: TASK-3.2（#31）、`scripts/openapi-two-stage.sh`
 - 受け入れテスト: `scripts/accept/openapi-ts-accept.sh`・`docs/acceptance/req6-typescript-types.md`

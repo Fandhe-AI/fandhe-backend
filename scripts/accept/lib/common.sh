@@ -2,7 +2,7 @@
 # scripts/accept/*.sh 共通関数（TASK-1.6-2、#72）。
 #
 # このライブラリの役割:
-#   - REQ-1（docs/spec/04-requirements.md）の受け入れ基準ごとに PASS / FAIL / SKIP / WARN を
+#   - REQ-1（docs/spec/archive/04-requirements.pre-behavior.md）の受け入れ基準ごとに PASS / FAIL / SKIP / WARN を
 #     記録し、末尾にサマリー表を出力する集計基盤
 #   - 前提ツール（cargo-audit・cargo-deny 等）の存在検査（スクリプトが勝手にバイナリを
 #     取得しない。benches/lib/common.sh の方針を踏襲）

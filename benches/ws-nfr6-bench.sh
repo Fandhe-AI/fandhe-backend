@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）の empirical 計測スクリプト。
+# NFR-6（docs/spec/archive/04-requirements.pre-behavior.md）の empirical 計測スクリプト。
 #
 # 役割: `websocket` feature 有効時、無関係パス（`GET /health`）の RPS・p95 影響が誤差範囲に収まることを、
 #   ベースライン `examples/minimal` と比較対象 `examples/ws_nfr6`（feature 有効・`Server::websocket` 登録済み）の

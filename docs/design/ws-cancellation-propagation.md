@@ -8,7 +8,7 @@ shutdown（#313）・rebind 世代 drain（#485/#488）双方のキャンセル�
 テスト・`run_until` doc「既知の限界」更新は #493 が担う。
 
 対応する要件・タスクは
-[`docs/spec/04-requirements.md`](../spec/04-requirements.md) REQ-4
+[`docs/spec/archive/04-requirements.pre-behavior.md`](../spec/archive/04-requirements.pre-behavior.md) REQ-4
 （WebSocket プラグイン。「大量の長時間接続を低リソースでさばけるように
 する」ユーザーストーリー）および同 PoC-7 の Conditional Go 条件 (1)
 （「長時間接続へ処理を委譲する際のコア側リソース解放」）である。本設計は

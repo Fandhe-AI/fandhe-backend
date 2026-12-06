@@ -1,6 +1,6 @@
 # REQ-12（AI 自律改修支援機構）・NFR-8 受け入れ検証結果（TASK-12.7 / #48）
 
-`docs/spec/04-requirements.md` REQ-12・NFR-8 の受け入れ基準を
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-12・NFR-8 の受け入れ基準を
 `scripts/accept/ai-autonomy-accept.sh`（基準 A〜F）で検証した結果を記録する。
 数値の確定根拠・詳細な実行ログは
 [`docs/reports/task-12-7-acceptance.md`](../reports/task-12-7-acceptance.md) を参照。
@@ -99,4 +99,4 @@ bash scripts/tests/run-ai-autonomy-accept-tests.sh
 - グレーゾーン再検証: [`docs/reports/task-12-6-gray-zone-verification.md`](../reports/task-12-6-gray-zone-verification.md)
 - 改善提案フロー: [`docs/design/improvement-proposal-flow.md`](../design/improvement-proposal-flow.md)
 - 対応タスク: `docs/spec/05-tasks.md` TASK-12.7
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12・NFR-8
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12・NFR-8

@@ -1,7 +1,7 @@
 # 汎用 JWT 検証プラグイン設計（REQ-16）
 
 イシュー #811（ツリーのルートは #807）。要件 REQ-16（汎用 JWT 検証プラグイン）・REQ-9
-（hub 配線）に対応する。根拠の仕様は `docs/spec/04-requirements.md` の REQ-16・REQ-9・
+（hub 配線）に対応する。根拠の仕様は `docs/spec/archive/04-requirements.pre-behavior.md` の REQ-16・REQ-9・
 除外事項（第 8・10・11 項）と `docs/spec/requests/fandhe-auth.md`。
 
 > ドラフト。最終承認は PR レビューで行う。本書は設計判断の記録のみで、コード変更を
@@ -341,7 +341,7 @@ Phase 2・3 の各 issue は着手時にそれぞれ 3 軸を判定する。
 
 ## 8. JWKS の取り直しの仕組み（`jwks-refresh`、イシュー #893）
 
-イシュー #893（ツリーのルートは #891、Phase 1 の親は #892）。根拠の仕様は `docs/spec/04-requirements.md` の
+イシュー #893（ツリーのルートは #891、Phase 1 の親は #892）。根拠の仕様は `docs/spec/archive/04-requirements.pre-behavior.md` の
 REQ-16「JWKS の取り直しの仕組み（追加要件）」と `docs/spec/requests/fandhe-auth.md` の「#22」節。
 本章は設計の記録のみでコード変更を含まない。実装は #894〜#898 が担う。
 
@@ -587,7 +587,7 @@ spec の式 `ceil(T / L) + 定期の取得回数` はこれ以上なので満た
 ## 9. DPoP 結合のアクセストークンの検証（`dpop`、イシュー #900）
 
 イシュー #900（ツリーのルートは #891、Phase 2 の親は #899）。根拠の仕様は
-`docs/spec/04-requirements.md` の REQ-16「DPoP 結合のアクセストークンの検証（追加要件）」と
+`docs/spec/archive/04-requirements.pre-behavior.md` の REQ-16「DPoP 結合のアクセストークンの検証（追加要件）」と
 `docs/spec/requests/fandhe-auth.md` の「#23」節。本章は設計の記録のみでコード変更を含まない。
 実装は #901〜#907 が担う。以下の数値と名前は推奨案で、最終承認は PR レビューで行う
 （#903・#906 の計測結果で見直す余地を残す。#906 の結果は 9.14 節）。

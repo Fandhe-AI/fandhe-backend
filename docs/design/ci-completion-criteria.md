@@ -2,7 +2,7 @@
 
 ## 対応する仕様
 
-- `docs/spec/04-requirements.md` REQ-14「AI 改修の検証ゲート」
+- `docs/spec/archive/04-requirements.pre-behavior.md` REQ-14「AI 改修の検証ゲート」
 - `docs/spec/05-tasks.md` TASK-14.1「CI 完遂判定基準実装」
 
 REQ-14 は AI による改修の完遂判定基準を次のように定義する（PoC-9 由来）。
@@ -125,7 +125,7 @@ cargo-llvm-cov が設定する `CARGO_LLVM_COV` 環境変数で計装実行を�
 
 ## 受け入れ基準との対応
 
-`docs/spec/04-requirements.md` REQ-14 の受け入れ基準（抜粋）:
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-14 の受け入れ基準（抜粋）:
 
 - [x] AI が生成した変更は、`cargo test` / `clippy -- -D warnings` / `fmt --check` の全通過を
       必須条件としてマージされる → `ci-complete` + `scripts/setup-required-checks.sh`

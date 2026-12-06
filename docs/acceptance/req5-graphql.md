@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-5（GraphQL）の受け入れ基準のうち TASK-5.2 が担う
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-5（GraphQL）の受け入れ基準のうち TASK-5.2 が担う
 「GraphQL 受け入れテスト」を `scripts/accept/graphql-accept.sh` で検証した結果。
 TASK-2.4（#21、パスインターセプト型境界の確立）・TASK-5.1（#38、`async-graphql` に
 よる実クエリ実行実装、PR #144）は前提タスクとして `origin/main` へマージ済み（本

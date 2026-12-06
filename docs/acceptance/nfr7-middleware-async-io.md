@@ -2,7 +2,7 @@
 
 ## 本レポートの位置づけ
 
-`docs/spec/04-requirements.md` NFR-7（ミドルウェア型プラグインの非同期 I/O 必須化）の
+`docs/spec/archive/04-requirements.pre-behavior.md` NFR-7（ミドルウェア型プラグインの非同期 I/O 必須化）の
 実装・規約明文化はすでに完了しているが、他 REQ/NFR（`req1`〜`req13`・`req15` 等）が従う
 `docs/acceptance/<id>-<topic>.md` の命名・配置パターンに対し、NFR-7 単独の受け入れレポート
 は存在せず `docs/acceptance/req10-tracing.md` 基準 C（`plugin-tracing` の性能検証）へ
@@ -16,7 +16,7 @@ NFR-7 の受け入れ記録を独立文書化したものである。
 
 ## 受け入れ基準と実測根拠の対応表
 
-`docs/spec/04-requirements.md` NFR-7 の受け入れ基準（2 項目）に対する判定は次のとおり。
+`docs/spec/archive/04-requirements.pre-behavior.md` NFR-7 の受け入れ基準（2 項目）に対する判定は次のとおり。
 
 | 受け入れ基準（`04-requirements.md` NFR-7） | 判定 | 出典（名指し） |
 |---|---|---|
@@ -77,7 +77,7 @@ PoC-3 実測自体は PoC フェーズの一次記録（`docs/spec/03-poc/plugin
 
 ## 関連リンク
 
-- `docs/spec/04-requirements.md`（NFR-7）
+- `docs/spec/archive/04-requirements.pre-behavior.md`（NFR-7）
 - `AGENTS.md`（「規約: ミドルウェア非同期 I/O 必須化」節）
 - `docs/acceptance/req10-tracing.md`（基準 C の実測）
 - `docs/reports/task-10-5-acceptance.md`（req10-tracing.md の一次記録）

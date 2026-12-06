@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NFR-6（docs/spec/04-requirements.md）専有計測用の共通関数。
+# NFR-6（docs/spec/archive/04-requirements.pre-behavior.md）専有計測用の共通関数。
 #
 # 役割: `benches/{webrtc,graphql,hub}-nfr6-bench.sh` 単体は同一マシン上の他負荷を考慮せず、host contention で
 #   RPS 比が大きく振れる（`benches/reports/task-9.5-hub-wiring-performance.md` 診断: 同一バイナリ・同一マシンでも

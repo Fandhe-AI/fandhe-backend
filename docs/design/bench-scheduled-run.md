@@ -80,7 +80,7 @@ Phase 1（#611・#612）・Phase 2 ハーネス実装（#613）を受け、本 w
 
 ## 背景・目的
 
-REQ-1/NFR-1（`docs/spec/04-requirements.md`。RPS axum 比 90% 以上・p95/p99 110% 以内）
+REQ-1/NFR-1（`docs/spec/archive/04-requirements.pre-behavior.md`。RPS axum 比 90% 以上・p95/p99 110% 以内）
 の判定は `benches/bench-accept.sh` / `benches/bench-accept-exclusive.sh`
 （TASK-1.6-1・#71、REQ-2 基準 5 再計測・#260）として整備済みだったが、**手動実行前提で
 CI に常設されておらず**、2026-07-18 の再計測 PASS（`benches/reports/task-1.6-1-performance.md`）

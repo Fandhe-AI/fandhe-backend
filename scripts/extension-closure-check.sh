@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 変更影響範囲閉包の機械判定（docs/spec/04-requirements.md REQ-13・docs/spec/05-tasks.md TASK-13.1）。
+# 変更影響範囲閉包の機械判定（docs/spec/archive/04-requirements.pre-behavior.md REQ-13・docs/spec/05-tasks.md TASK-13.1）。
 # 3 種の拡張点（Middleware / UpgradeHandler / RequestGate。実体は crates/core/src/plugin.rs の
 # 固定シーム、docs/design/plugin-boundary.md 3〜5 節）への集約により、新規プロトコル追加時の
 # 変更ファイルが A〜D に閉じるかを判定する。E が 1 件でもあれば「閉包していない」として列挙する。

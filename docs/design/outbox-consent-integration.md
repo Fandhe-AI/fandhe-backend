@@ -11,7 +11,7 @@ TASK-9.4（#64、REQ-9）対応。`fandhe-backend-plugin-hub-wiring` が概念�
 - **タスク**: `docs/spec/05-tasks.md` TASK-9.4「Outbox・同意ゲートの micro-service-hub
   実データモデルとの統合設計」
 - **Issue**: [#64](https://github.com/Fandhe-AI/fandhe-backend/issues/64)
-- **要件**: `docs/spec/04-requirements.md` REQ-9（hub 共通配線ミドルウェア、Should）。
+- **要件**: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-9（hub 共通配線ミドルウェア、Should）。
   特に L225〜227（Outbox・同意ゲートを PoC-6 のスパイクに留め、MVP では実データモデル
   との統合設計を TASK-9.4 で行うと定めた記述）
 - **前提タスク**: TASK-9.1（[#61](https://github.com/Fandhe-AI/fandhe-backend/issues/61)、

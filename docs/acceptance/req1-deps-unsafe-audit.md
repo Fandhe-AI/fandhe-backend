@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-1（最小コア）の受け入れ基準のうち、性能計測を除く
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-1（最小コア）の受け入れ基準のうち、性能計測を除く
 非性能系の基準を `scripts/accept/core-deps-unsafe-audit.sh` で検証した結果。
 性能計測（RPS・レイテンシ・RSS・バイナリサイズ・起動時間）は姉妹イシュー
 TASK-1.6-1（#71）のスコープであり、本レポートには含まない。
@@ -69,7 +69,7 @@ FAIL する。#70/#14 マージ後、TASK-2.1（#129）・TASK-4.1（#137）・T
 `#[cfg(feature` が計 20 箇所存在するようになったため（ファイル単位検査では
 これらもすべて「ループの feature 分岐」として誤検出する）。
 
-これらは `docs/spec/04-requirements.md` の基準 E 本文（各拡張点は
+これらは `docs/spec/archive/04-requirements.pre-behavior.md` の基準 E 本文（各拡張点は
 `try_handle_*` ヘルパーとして `#[cfg(feature)]` で丸ごと出し分け、**ループ内には**
 `#[cfg]` 分岐を持たせない）と `docs/design/plugin-boundary.md` §3-5
 （「コアループは cfg-free を維持する」「feature 分岐が必要な場合もコアループ側は

@@ -89,7 +89,7 @@ INCONCLUSIVE は「計測は成立したが判定を確定できない」状態�
 
 ## 4. しきい値マージンと判定帯
 
-**spec の基準値そのもの（p95 axum 比 <= 1.10、`docs/spec/04-requirements.md` 由来）は
+**spec の基準値そのもの（p95 axum 比 <= 1.10、`docs/spec/archive/04-requirements.pre-behavior.md` 由来）は
 変更しない**（`docs/design/README.md` の「`docs/spec/` を書き換えない」規約）。運用
 判定の層でのみ帯域を追加する。
 

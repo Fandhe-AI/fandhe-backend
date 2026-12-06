@@ -11,7 +11,7 @@
 > 全基準 PASS で確定した。以下の初回検証記録（判定サマリー・手動突合表・
 > フォローアップ節を含む）は経緯の記録としてそのまま保持する。
 
-`docs/spec/04-requirements.md` REQ-3（OpenAPI 自動生成）の受け入れ基準を
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-3（OpenAPI 自動生成）の受け入れ基準を
 `scripts/accept/openapi-accept.sh` および手動突合で検証した結果。
 
 ## 実行環境
@@ -74,8 +74,8 @@ task-1.6-1-performance.md` の前例に倣う、判定不能を PASS と偽ら�
 ## 手動突合表（受け入れ基準 2「生成された定義とエンドポイント実装の齟齬が手動突合で
 0 件である」への対応）
 
-REQ-3 の受け入れ基準 2 は仕様上「手動突合」を要求している（`docs/spec/
-04-requirements.md` 129〜131 行）。`bf-routes::Router` は method + target の完全一致
+REQ-3 の受け入れ基準 2 は仕様上「手動突合」を要求している（`docs/spec/archive/
+04-requirements.pre-behavior.md` 129〜131 行）。`bf-routes::Router` は method + target の完全一致
 のみを扱い、パスパラメータ・クエリ文字列分離を持たない（`crates/routes/src/lib.rs`
 doc comment）。このため本イシュー着手時点で対象 5 エンドポイントのうち実サービング
 されているのは 0 件、`crates/core/examples/minimal.rs` に登録されているのは

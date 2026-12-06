@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-10（docs/spec/04-requirements.md）サンプリング適用後の性能再検証スクリプト。
+# REQ-10（docs/spec/archive/04-requirements.pre-behavior.md）サンプリング適用後の性能再検証スクリプト。
 #
 # 役割: `tracing` feature 有効時、高頻度パス（`GET /health`）の RPS・p95 影響が目標（RPS 劣化 5% 以内・
 #   p95 悪化 110% 以内）に収まるかを、ベースライン `examples/minimal` と比較対象 `examples/tracing_nfr`

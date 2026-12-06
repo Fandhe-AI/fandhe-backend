@@ -1,6 +1,6 @@
 name: 機能要求（feature request）
 description: >-
-  REQ-12(b)（docs/spec/04-requirements.md）が定める「機能要求→実装→テスト」の
+  REQ-12(b)（docs/spec/archive/04-requirements.pre-behavior.md）が定める「機能要求→実装→テスト」の
   一貫改修フローの入口。受け入れ基準の記載を必須とし、曖昧な要求のまま実装着手
   されることを防ぐ（フロー詳細は docs/design/feature-modification-flow.md）。
 title: "feat: <概要を簡潔に>"

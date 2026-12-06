@@ -1,6 +1,6 @@
 # REQ-16 受け入れ検証レポート — 汎用 JWT 検証プラグイン（イシュー #823）
 
-`docs/spec/04-requirements.md` REQ-16「汎用 JWT 検証プラグイン」（`fandhe-backend-plugin-jwt`）の
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-16「汎用 JWT 検証プラグイン」（`fandhe-backend-plugin-jwt`）の
 受け入れ基準 1〜6 を `scripts/accept/jwt-verify-accept.sh` で検証した結果。仕様は submodule
 `docs/spec` の `261741e`（本リポジトリが pin、REQ-16 の文言は REQ-16 追加時の pin `1862571` と
 同一）。設計は `docs/design/jwt-verify-plugin.md`。前提イシュー #810（SetCookie 接頭辞）・
@@ -231,7 +231,7 @@ cargo test -p fandhe-backend-plugin-jwt --features jwks-refresh --test refresh_g
 # 追補: `dpop` の受け入れ結果（イシュー #907）
 
 追加要件 `dpop`（RFC 9449 の DPoP 結合アクセストークンの検証。設計 `docs/design/jwt-verify-plugin.md` 9 章。
-実装は #901〜#906）の受け入れ基準ごとの結果。仕様の pin は `26fc799`（`docs/spec/04-requirements.md` REQ-16 の
+実装は #901〜#906）の受け入れ基準ごとの結果。仕様の pin は `26fc799`（`docs/spec/archive/04-requirements.pre-behavior.md` REQ-16 の
 dpop 基準を含む版）。本追補は `crates/**/src` の production コードを変更していない（変更はクレート doc の
 `//!` と検証スクリプト、文書のみ）。
 
