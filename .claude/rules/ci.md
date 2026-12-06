@@ -98,7 +98,8 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 - `ci.yml` の全ジョブ名（`cargo fmt --check (<os>)` / `cargo clippy (<os>)` /
   `cargo test (<os>)` は 3 OS ごと。ubuntu と windows は matrix の展開名、macOS は同じ名前の単独ジョブ
   `fmt-macos` / `clippy-macos` / `test-macos`）と集約ジョブ `ci-complete`
-- `ai-review.yml` の `codex / preflight`・`codex / review`・`codex / post_feedback`
+- `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity の結果を見る。
+  provider ごとの `ai-review / codex / review` 等は必須に入れない）
 - 外部アプリの `Cursor Bugbot`
 - branch protection（classic）は未設定。ruleset のみが正
 

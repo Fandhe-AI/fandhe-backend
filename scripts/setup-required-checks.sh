@@ -95,7 +95,9 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #                              → ci.yml の同名ジョブ（ジョブ ID は `doc`・`dep-audit`・`unsafe-triage`・
 #                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build` 等。
 #                                docs サイトのビルド検証を必須にしないと docs のリンク切れのままマージできる）
-#   codex / preflight・review・post_feedback → ai-review.yml が呼ぶ reusable workflow `codex` の子ジョブ
+#   ai-review / ai-review-gate → ai-review.yml（ジョブ ID `ai-review`）が呼ぶ ai-review-multi.yml の
+#                                集約ジョブ。codex・antigravity の各 provider の結果を見て判定する。
+#                                provider ごとの check（`ai-review / codex / review` 等）は必須に入れない
 #   macOS ジョブの要否判定     → ci.yml `macos-changes` ジョブ
 #   cargo fmt --check / clippy / test (ubuntu|macos|windows-latest)
 #                              → ci.yml `fmt`/`clippy`/`test` の matrix。macos-latest は同名の単独ジョブ
@@ -118,9 +120,7 @@ unsafe 追加の検知トリアージ	15368
 決定的マイクロベンチ（alloc カウンタ、#615）	15368
 docs サイトのビルド検証（生成・リンク検査）	15368
 macOS ジョブの要否判定	15368
-codex / preflight	15368
-codex / review	15368
-codex / post_feedback	15368
+ai-review / ai-review-gate	15368
 cargo fmt --check (ubuntu-latest)	15368
 cargo fmt --check (macos-latest)	15368
 cargo fmt --check (windows-latest)	15368
