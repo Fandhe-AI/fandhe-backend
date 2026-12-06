@@ -113,15 +113,7 @@
             "integration_id": 15368
           },
           {
-            "context": "codex / preflight",
-            "integration_id": 15368
-          },
-          {
-            "context": "codex / review",
-            "integration_id": 15368
-          },
-          {
-            "context": "codex / post_feedback",
+            "context": "ai-review / ai-review-gate",
             "integration_id": 15368
           },
           {
