@@ -98,12 +98,16 @@ jobs:
         with:
           toolchain: stable
 
+      # コミット済みの Cargo.lock が Cargo.toml と一致することを、lock を書き換えうる cargo
+      # （fmt が内部で呼ぶ cargo metadata 等）より先に確かめる。食い違えば書き換えずに失敗させ、
+      # 後段の検査と dep-audit が書き換え後の lock を見ることを防ぐ（公開側の共通ワークフローも
+      # --locked で動く）。clippy・test も --locked で動かす。
+      - name: Check Cargo.lock is up to date
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
-      # --locked: コミット済みの Cargo.lock のままで検査する。lock が Cargo.toml と食い違えば
-      # 書き換えずに失敗させ、後段の dep-audit が書き換え後の lock を監査することを防ぐ
-      # （公開側の共通ワークフローも --locked で動く）。
       - name: cargo clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
