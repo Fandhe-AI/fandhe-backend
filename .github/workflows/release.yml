@@ -101,11 +101,14 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
+      # --locked: コミット済みの Cargo.lock のままで検査する。lock が Cargo.toml と食い違えば
+      # 書き換えずに失敗させ、後段の dep-audit が書き換え後の lock を監査することを防ぐ
+      # （公開側の共通ワークフローも --locked で動く）。
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: cargo test
-        run: cargo test --workspace --all-features
+        run: cargo test --locked --workspace --all-features
 
       # dep-audit.sh はツール不在時に導入せず異常終了する（fail-closed）ため、
       # ci.yml の dep-audit ジョブと同一のバージョン固定インストールを先行させる。
