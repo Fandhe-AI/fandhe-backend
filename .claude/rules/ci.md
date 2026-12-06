@@ -289,6 +289,8 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
     （`~/.cargo/bin/<tool>*` をバージョン込みキーでキャッシュし、導入検証は
     `Fandhe-AI/actions/cargo-tool-install` に委ねる）。素の `cargo install` をステップに書かない
 7. action のピン止めは既存と同じ（サードパーティはコミット SHA。`Fandhe-AI/actions` は `@latest`）
+    （例外: `release.yml` が呼ぶ `Fandhe-AI/actions` の `crates-release.yml` は 40 桁 SHA で固定し、更新は
+    `release.yml` の PR で行う。理由と権限・`timeout-minutes` の扱いは `AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」）
 8. 処理の定義は `scripts/*.sh` に置き、ワークフローは呼ぶだけにする（ローカルで再現できること。
     [[makefile]] 参照）。lefthook と重複する検査は CI 側を正とする（[[git-hooks]]）
 9. 変更後は `actionlint`（`bash scripts/actionlint.sh`）を通し、PR の CI で前後の所要時間を比較する
@@ -308,7 +310,7 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
 | ai-review.yml | 1.6 分 | 32.9 分 | self-hosted codex 専用 runner（例外） |
 | pages.yml / standalone-crates-io.yml / update-external.yml | 1.3〜1.8 分 | 3.5 分 | 軽量 |
 | bench-schedule.yml | 20.2 分 | 89.2 分 | 週次・月次のみ |
-| release.yml | 16.9 分 | 62.5 分 | タグ時のみ |
+| release.yml | 16.9 分 | 62.5 分 | 旧構成（タグ push 起動）の実測。現在は手動起動のみ |
 
 `cargo install` 由来のソースビルドが最長ジョブの大半を占めていたため、ツールバイナリを
 キャッシュする方針を採った（`cargo-nextest` / `cargo-geiger` / `cargo-llvm-cov` / `cargo-fuzz` /

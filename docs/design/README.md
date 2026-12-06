@@ -116,7 +116,7 @@
 - [`crates-io-release.md`](./crates-io-release.md): crates.io 公開手順（イシュー #94、
   OSS 公開準備。名前確保（実体を伴う初回 publish・空クレート予約禁止）・所有権（GitHub
   org team 管理）・公開対象クレート区分表・publish フラグのフェイルクローズ運用・
-  リリース CI 設計の YAML 草案（実ファイル化は名称確定後に別イシューへ切り出し）・
+  リリース CI（Fandhe-AI/actions の共通ワークフローの呼び出し）と手動起動の公開手順・
   バージョニング方針・公開前チェックリストを記述。前提条件（正式名称確定・
   リポジトリ public 化）が充足するまで実行しない設計文書）
 - [`framework-naming.md`](./framework-naming.md): フレームワーク正式名称の決定記録

@@ -139,27 +139,83 @@
 - **#832**: `fandhe-backend-plugin-csrf` の暫定 `publish = false` を解除した（公開対象は 15 クレート。
   初公開は 0.5.0）
 
-## 6. リリース CI（実ファイル化済み、イシュー #373）
+## 6. リリース CI（Fandhe-AI/actions の共通ワークフローを呼ぶ）
 
-`.github/workflows/release.yml` として実ファイル化済み（イシュー #373。草案保留の理由
-だった「private リポジトリのため実行不能」は public 化により解消）。verify（fmt /
-clippy / test / dep-audit）→ dry-run（`cargo publish --workspace --dry-run`）→
-publish（`cargo publish --workspace`、依存順自動解決）の 3 段構成で、トリガは `v*`
-タグ push と `workflow_dispatch` のみ。
+`.github/workflows/release.yml` は、Fandhe-AI/actions の再利用ワークフロー
+`crates-release.yml` を呼ぶ形で公開する（Fandhe-AI/actions#412。それまではイシュー #373 で
+実ファイル化した `v*` タグ push 起動の verify → dry-run → `cargo publish --workspace` の
+3 段構成だった。0.6.1 までの公開はこの旧構成で行った）。共通ワークフローの設計は
+[Fandhe-AI/actions の `docs/crates-release.md`](https://github.com/Fandhe-AI/actions/blob/main/docs/crates-release.md)、
+使い方は同リポジトリの `crates-release/README.md` を正とする。
 
-- **認証**: org シークレット `CARGO_REGISTRY_TOKEN` によるトークン認証を当面採用する
-  （本節の当初第一候補だった
+- **構成**: 呼び出し側の `verify`（fmt / clippy / test / dep-audit。ci.yml と重なるが、
+  dispatch したコミットの CI が緑である保証が無く、`cargo audit` の結果は公開時点で変わるため
+  公開の前提として残す）が成功してから、共通ワークフローの `release / package`（入力の検証・
+  `expected_sha` の照合・対象と依存順の解決・`.crate` の sha256 の確定）→
+  `release / build (ubuntu-latest)`（検証ビルド）・`release / verify`（版の一致・既公開の確認・
+  `cargo package --list`・`cargo publish --dry-run --locked`）→ `release / publish` の順に動く。
+  `publish` は `mode: publish` のときだけ動く
+- **起動**: `workflow_dispatch` だけ。`v*` タグを push しても公開は起動しない（2026-12-06 に
+  タグ push 起動を廃止）。入力は `crate`（`all` のみ。lockstep のため個別指定は持たない）・
+  `version`・`mode`（既定 `dry-run-only`）・`expected_sha`（承認したコミットの 40 桁 SHA）
+- **対象と順序**: workspace の公開可能なメンバー 15 クレート（`publish = false` の
+  `axum-ref`・`ws-load-client` を除く全部）。依存順（`fandhe-backend-http` → plugin 9 種 →
+  `fandhe-backend-routes` → `fandhe-backend-core` → `fandhe-backend-plugin-csrf` →
+  `fandhe-backend-plugin-jwt` → `fandhe-backend-plugin-hub-wiring`）に 1 件ずつ公開し、
+  公開のたびに crates.io の index の `cksum` を照合する。公開済みで `cksum` が一致する
+  クレートは飛ばし、一致しなければ公開せずに失敗する
+- **認証**: org シークレット `CARGO_REGISTRY_TOKEN` によるトークン認証（`auth: token`）。
+  `secrets:` で名指しして渡し、呼ばれる側は publish ジョブの公開ステップにだけ渡す。
   [Trusted Publishing（OIDC）](https://crates.io/docs/trusted-publishing) への移行は
-  将来課題として残す。トークンは publish ステップの env 経由でのみ参照し、コード・
-  ログへ露出させない）
+  Fandhe-AI/actions の Phase 3 で行う
 - **承認**: `publish` ジョブは GitHub Environments `crates-io-release`（required
-  reviewers、deployment branch policy: `main` ブランチ + `v*` タグ）による人間承認を
-  必須とし、AI や CI による自動 publish は行わない（[[feature-modification]] の
-  自動マージ禁止と同一原則）
-- **CI 規約準拠**（[[ci]]）: 全ジョブ `runs-on: self-hosted`・`timeout-minutes` 設定・
-  `permissions` は `contents: read` のみ・fork PR からのトリガ不可（`push` タグ・
-  `workflow_dispatch` のみで `pull_request` をトリガに含めない）・publish の途中
-  キャンセルによる部分公開を防ぐため `concurrency` は `cancel-in-progress: false`
+  reviewers: team `release-approvers`、deployment branch policy: `main` ブランチ + `v*` タグ）
+  による人間承認を必須とし、AI や CI による自動 publish は行わない（[[feature-modification]] の
+  自動マージ禁止と同一原則）。`mode: publish` は `expected_sha` が実行コミットと一致しなければ
+  全ジョブの入力検証で止まる
+- **CI 規約準拠**（[[ci]]）: `runs-on` は GitHub ホステッド・`permissions` はトップレベル `{}`、
+  `verify` と呼び出しジョブは `contents: read` だけ（呼び出しジョブの権限が呼ばれる側の publish
+  ジョブの権限になる）・fork PR からのトリガ不可・publish の途中キャンセルによる部分公開を防ぐため
+  `concurrency` は `cancel-in-progress: false`。共通ワークフローは 40 桁 SHA で固定する
+  （`AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」の例外）
+- **時間の予算**: publish ジョブの上限は 360 分（入力の上限）。共通ワークフローの式
+  （設計 §6.5）では 15 件の最悪値は約 444 分で収まらないため、各件の公開の直前に残り時間を
+  確かめ、足りなければ公開を始めずに止まる。その場合は下の手順 5 で再開する
+
+### 公開の手順
+
+1. 7 節の手順で版をバンプした PR を main にマージする
+2. 承認するコミット（main の先端）の SHA を控える:
+
+   ```bash
+   gh api repos/Fandhe-AI/fandhe-backend/commits/main --jq .sha
+   ```
+
+3. dry-run で検査を通す（公開はしない。environment の承認も要らない）:
+
+   ```bash
+   gh workflow run release.yml -R Fandhe-AI/fandhe-backend --ref main \
+     -f crate=all -f version=<版> -f mode=dry-run-only -f expected_sha=<2 の SHA>
+   ```
+
+   `verify`・`release / package`・`release / build (ubuntu-latest)`・`release / verify` が
+   success で、`release / publish` が skipped になることを確かめる
+4. 同じ SHA で公開する。`release / publish` が environment `crates-io-release` の承認待ちに
+   なるので、`release-approvers` が承認する:
+
+   ```bash
+   gh workflow run release.yml -R Fandhe-AI/fandhe-backend --ref main \
+     -f crate=all -f version=<版> -f mode=publish -f expected_sha=<2 の SHA>
+   ```
+
+   2 の後に main が進んでいれば `expected_sha` の照合で止まる。その場合は 2 からやり直す
+5. 失敗・時間切れで止まったら、同じ run の「Re-run failed jobs」で再開する（公開済みで
+   `cksum` が一致するクレートは飛ばす）。公開済みの版の `cksum` が一致しないと報告されたら
+   再実行せず、所有者が yank の要否を判断する。Re-run failed jobs は呼び出し側の `verify`
+   （dep-audit を含む）を再実行しないので、再開までに時間が空いたときは、先に同じ
+   `expected_sha` で `mode=dry-run-only` を起動して `verify` を通し直してから再開する
+6. 公開後は 8 節のチェックリストに従い、`standalone-crates-io.yml` を `workflow_dispatch` で
+   再実行する
 
 ## 7. バージョニング
 
