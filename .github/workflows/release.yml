@@ -134,7 +134,6 @@ jobs:
       contents: read
     # `uses:` のジョブには timeout-minutes を書けない。各ジョブの上限は呼ばれる側が持ち
     # （package 20 分・build / verify 30 分）、publish の上限は下の publish-timeout-minutes で渡す。
-    # main 2026-12-06（Fandhe-AI/actions#462 の後）
     uses: Fandhe-AI/actions/.github/workflows/crates-release.yml@69747d9afa096e65ef66671f8a962e554e3c26f6
     with:
       crates: ${{ inputs.crate != 'all' && inputs.crate || '' }}
@@ -150,7 +149,6 @@ jobs:
       # + 240 = 26610 秒（約 444 分）で、上限 360 分に収まらない。最悪値でも 12 件は収まる 360 にする。
       # 呼ばれる側は各件の公開の直前に残り時間を確かめ、足りなければ公開を始めずに止まるので、
       # その場合は Re-run failed jobs で続きから再開する（公開済みで一致するものは飛ばす）。
-      # 旧 `cargo publish --workspace` の 15 件の公開は実測約 2 分（run 40615727812）。
       publish-timeout-minutes: 360
     secrets:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
