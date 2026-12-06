@@ -32,7 +32,7 @@ Router 側でも実現不能だった。
 
 ## 「拡張点は 3 種類に限定」原則との整合
 
-`docs/spec/04-requirements.md` REQ-2 受け入れ基準は「既存 3 拡張点で表現できない場合
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 受け入れ基準は「既存 3 拡張点で表現できない場合
 にのみ新規 trait の追加を検討する」と定める。本件は上記のとおり 3 拡張点のいずれでも
 表現不能であることを確認済み（`Middleware` はレスポンス参照なし・`RequestGate` は
 ヘッダなし・`UpgradeHandler` は接続委譲専用）。
@@ -41,7 +41,7 @@ Router 側でも実現不能だった。
 差し込み口」という前例を確立している。`Interceptor` もこれと同じ「レスポンダ系シーム」
 ファミリーとして位置づける。
 
-**spec への追随の要否**: `docs/spec/04-requirements.md` は別リポジトリ
+**spec への追随の要否**: `docs/spec/archive/04-requirements.pre-behavior.md` は別リポジトリ
 （`Fandhe-AI/fandhe-backend-spec`）の submodule であり、本実装からは直接編集しない。
 「3 拡張点で表現できない場合にのみ新規 trait を追加する」という受け入れ基準の運用上の
 例外事例（`Handler` に続く 2 例目）として、spec リポジトリ側への追随提案は

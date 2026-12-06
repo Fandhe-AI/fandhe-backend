@@ -158,4 +158,4 @@ TASK-12.4-1／TASK-12.4-2 と同一の 3 役分離（タスクごとに新規起
 - 安定性レポート: `docs/reports/task-12-5-stability-verification.md`
 - 集計ハーネス: `scripts/third-party-stability-aggregate.sh`
 - 対応タスク: `docs/spec/05-tasks.md` TASK-12.5
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12

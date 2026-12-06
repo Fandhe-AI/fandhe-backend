@@ -2,7 +2,7 @@
 
 ## 本レポートの位置づけ
 
-`docs/spec/04-requirements.md` NFR-6（拡張の非侵襲性・pay-for-what-you-use）の実測・
+`docs/spec/archive/04-requirements.pre-behavior.md` NFR-6（拡張の非侵襲性・pay-for-what-you-use）の実測・
 検証はすでに完了しているが、記録が `docs/acceptance/req2-plugin-mechanism.md`・
 `req3-openapi-generation.md`・`req4-websocket.md`・`req5-graphql.md`・
 `req8-webrtc-attack-surface.md`・`req9-hub-wiring.md` と `scripts/
@@ -22,7 +22,7 @@ wrapper）に**分散**しており、NFR-6 の受け入れ基準 2 項目と 1:
 
 ## 受け入れ基準と実測根拠の対応表
 
-`docs/spec/04-requirements.md` NFR-6 の受け入れ基準（2 項目）に対する判定は次のとおり。
+`docs/spec/archive/04-requirements.pre-behavior.md` NFR-6 の受け入れ基準（2 項目）に対する判定は次のとおり。
 
 | 受け入れ基準（`04-requirements.md` NFR-6） | 判定 | 出典（名指し） |
 |---|---|---|
@@ -126,7 +126,7 @@ wrapper）に**分散**しており、NFR-6 の受け入れ基準 2 項目と 1:
 
 ## 参照
 
-- `docs/spec/04-requirements.md`（NFR-6）
+- `docs/spec/archive/04-requirements.pre-behavior.md`（NFR-6）
 - `docs/acceptance/req2-plugin-mechanism.md`（基準 1・基準 2 系の実証。webrtc-proxy・graphql）
 - `docs/acceptance/req3-openapi-generation.md`（基準 3・基準 4。openapi）
 - `docs/acceptance/req4-websocket.md`（基準 D。websocket）

@@ -2,7 +2,7 @@
 # 性能受け入れ判定オーケストレータ。
 #
 # 役割: `crates/axum-ref`（baseline）と `crates/core` 側の実装（`CORE_BIN`）を同一パラメータで
-#   順に計測し、`docs/spec/04-requirements.md` REQ-1・NFR-1・NFR-2 の axum 比基準（RPS 90% 以上・
+#   順に計測し、`docs/spec/archive/04-requirements.pre-behavior.md` REQ-1・NFR-1・NFR-2 の axum 比基準（RPS 90% 以上・
 #   p95/p99 110% 以内・アイドル RSS 110% 以内・バイナリサイズ同等以下・起動時間絶対差 20ms 未満）を
 #   判定する。1 件でも FAIL があれば非 0 で終了する。
 #
@@ -44,7 +44,7 @@ CORE_HOST="${CORE_HOST:-127.0.0.1}"
 BASELINE_PORT="${BASELINE_PORT:-3101}"
 CORE_PORT="${CORE_PORT:-3102}"
 
-# 判定閾値（REQ-1・NFR-1・NFR-2、docs/spec/04-requirements.md）。
+# 判定閾値（REQ-1・NFR-1・NFR-2、docs/spec/archive/04-requirements.pre-behavior.md）。
 RPS_RATIO_MIN="${RPS_RATIO_MIN:-0.90}"
 P95_RATIO_MAX="${P95_RATIO_MAX:-1.10}"
 P99_RATIO_MAX="${P99_RATIO_MAX:-1.10}"

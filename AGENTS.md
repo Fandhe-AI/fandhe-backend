@@ -18,7 +18,7 @@
 ## 規約: ミドルウェア非同期 I/O 必須化
 
 TASK-2.3（`docs/spec/05-tasks.md`、Phase 1 / MS-1、親 Issue #4、前提 TASK-2.1 #18）
-対応。`docs/spec/04-requirements.md` REQ-2 受け入れ基準・NFR-7 を満たす規約文書。
+対応。`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 受け入れ基準・NFR-7 を満たす規約文書。
 
 ### 規約本文
 
@@ -54,7 +54,7 @@ trait 実装のまま I/O を停止し、アトミックカウンタの更新の
 自体」ではなく「プラグインが選んだ I/O 実装の質（同期か非同期か）」であることが
 実証された。
 
-補足として、PoC-10（`docs/spec/04-requirements.md` REQ-10）でも同旨の実測がある。
+補足として、PoC-10（`docs/spec/archive/04-requirements.pre-behavior.md` REQ-10）でも同旨の実測がある。
 可観測性ミドルウェアを同期 writer で実装した場合に RPS が **63.0% 劣化**すること
 に加え、非同期 writer に切り替えても span/event 生成の CPU コストにより RPS が
 31.6% 劣化する事例が確認されており、**非同期 I/O 化だけでは pay-for-what-you-use
@@ -66,7 +66,8 @@ trait 実装のまま I/O を停止し、アトミックカウンタの更新の
 
 - `docs/spec/03-poc/plugin-mechanism/README.md`（PoC-3 性能比較表・発見事項）
 - `docs/spec/02-poc-plan.md`（PoC-3 計画）
-- `docs/spec/04-requirements.md`（REQ-2・NFR-7、参考: REQ-10・PoC-10）
+- `docs/spec/04-behavior/`（ビヘイビア定義。旧 REQ-2・NFR-7 に当たる項目は `README.md` の「旧 ID 対応表」で引く）
+- `docs/spec/archive/04-requirements.pre-behavior.md`（旧要件定義の REQ-2・NFR-7、参考: REQ-10・PoC-10）
 - `docs/spec/05-tasks.md`（TASK-2.3）
 - `crates/core/src/extension.rs`（`Middleware` trait 定義・同旨の契約を doc comment に記載）
 - `docs/acceptance/nfr7-middleware-async-io.md`（NFR-7 受け入れ検証レポート、#263）
@@ -131,7 +132,7 @@ I/O を一切伴わない）。詳細は `docs/design/gate-peer-addr.md` を参�
 
 ## AI エージェント向け変更ガイド
 
-TASK-11.3（#35、`docs/spec/05-tasks.md` Phase 3 / MS-3、`docs/spec/04-requirements.md`
+TASK-11.3（#35、`docs/spec/05-tasks.md` Phase 3 / MS-3、`docs/spec/archive/04-requirements.pre-behavior.md`
 REQ-11）対応。AI がこのリポジトリを安全に改修するための、モジュール境界・変更手順・
 完了判定・アサーション規約・安全性方針・エスカレーション基準を機械可読な形でまとめる。
 運用・委譲の詳細は `CLAUDE.md`、Rust コーディング規約の詳細は
@@ -369,7 +370,7 @@ PoC-9（`docs/spec/03-poc/ai-first-maintainability/README.md`）では、HTTP �
 
 ## 規約: WebRTC の攻撃表面と「使う/使わない」サービスの安全性方針
 
-TASK-8.4（`docs/spec/05-tasks.md`、Phase 2 / MS-2、#29）対応。`docs/spec/04-requirements.md`
+TASK-8.4（`docs/spec/05-tasks.md`、Phase 2 / MS-2、#29）対応。`docs/spec/archive/04-requirements.pre-behavior.md`
 REQ-8（WebRTC）受け入れ基準・NFR-6（拡張の非侵襲性）を満たす運用規約文書。
 
 ### 背景: 2 クレートの対照
@@ -433,7 +434,8 @@ p95 レイテンシがおおむね 106〜108% となり、狭義の 100.3〜100.
 - `docs/design/webrtc-rs-version-strategy.md`（`webrtc-rs` バージョン戦略、TASK-8.3）
 - `docs/acceptance/req8-webrtc-attack-surface.md`（TASK-8.4 攻撃表面評価・受け入れ判定）
 - `docs/dep-impact/records.md`（依存インパクト計測記録）
-- `docs/spec/04-requirements.md`（REQ-8・NFR-6）
+- `docs/spec/04-behavior/`（ビヘイビア定義。旧 REQ-8・NFR-6 に当たる項目は `README.md` の「旧 ID 対応表」で引く）
+- `docs/spec/archive/04-requirements.pre-behavior.md`（旧要件定義の REQ-8・NFR-6）
 - `docs/spec/05-tasks.md`（TASK-8.1〜TASK-8.4）
 
 ### 適用範囲と検証責務

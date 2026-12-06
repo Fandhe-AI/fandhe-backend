@@ -8,7 +8,7 @@
 
 ## 本レポートの位置づけ
 
-`docs/spec/04-requirements.md` REQ-14（AI 改修の検証ゲート）は TASK-14.1（#39）・
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-14（AI 改修の検証ゲート）は TASK-14.1（#39）・
 TASK-14.2（#40）・TASK-14.3（#41）で全受け入れ基準 PASS 済みだが、他 REQ（`req1`〜
 `req13`・`req15` 等）が従う `docs/acceptance/req<N>-<topic>.md` の命名・配置パターンに
 対し、証跡が `docs/design/ci-completion-criteria.md`・`docs/design/unsafe-deny-lints.md`・

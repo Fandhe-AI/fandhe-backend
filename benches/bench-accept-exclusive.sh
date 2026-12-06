@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-2（docs/spec/04-requirements.md）基準 5「両 feature（webrtc-proxy・graphql）
+# REQ-2（docs/spec/archive/04-requirements.pre-behavior.md）基準 5「両 feature（webrtc-proxy・graphql）
 # 無効時のコア性能が REQ-1 の性能基準を維持する」の専有計測 wrapper。
 #
 # 役割: `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境スナップショット）を

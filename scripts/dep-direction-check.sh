@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 依存方向一方向性の機械検証（docs/spec/04-requirements.md REQ-1・docs/spec/05-tasks.md TASK-11.1）。
+# 依存方向一方向性の機械検証（docs/spec/archive/04-requirements.pre-behavior.md REQ-1・docs/spec/05-tasks.md TASK-11.1）。
 #
 # `server → routes → http::*` の一方向依存（循環なし）が workspace の実態と乖離していないことを
 # 3 段で検証する:

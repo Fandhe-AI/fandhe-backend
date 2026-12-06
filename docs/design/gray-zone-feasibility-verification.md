@@ -275,7 +275,7 @@ v2 文面・更新後規約に対する再測定は、本イシュー実装セ�
 - 判定規約の機構組み込み・機械検証: TASK-12.3-2（#84、PR #121、マージ済み）
 - 複数回試行による結果安定性確認: TASK-12.5（#46）
 - 確定値の受け入れテスト: TASK-12.7（#48）
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12
 - 対応タスク: `docs/spec/05-tasks.md` TASK-12.6
 - タスクセット事前確定: `docs/reports/task-12-6-task-definitions.md`
 - 採点ハーネス: `scripts/third-party-feasibility-verify.sh`

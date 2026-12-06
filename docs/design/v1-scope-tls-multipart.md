@@ -1,7 +1,7 @@
 # TLS 終端・multipart/form-data の v1 スコープ方針
 
 イシュー [#322](https://github.com/Fandhe-AI/fandhe-backend/issues/322) 対応。
-`docs/spec/04-requirements.md`（要件定義・submodule）の「除外事項（v1 スコープ外）」表に
+`docs/spec/archive/04-requirements.pre-behavior.md`（要件定義・submodule）の「除外事項（v1 スコープ外）」表に
 本フレームワークでは項番が未定だった TLS 終端・multipart/form-data の 2 点の方針を明文化し、
 upstream（[Fandhe-AI/fandhe-backend-spec](https://github.com/Fandhe-AI/fandhe-backend-spec)）の
 除外事項表へ #8・#9 として追記する（[upstream PR #2](https://github.com/Fandhe-AI/fandhe-backend-spec/pull/2)）。
@@ -31,12 +31,12 @@ upstream（[Fandhe-AI/fandhe-backend-spec](https://github.com/Fandhe-AI/fandhe-b
 
 ## 除外事項表との対応関係
 
-`docs/spec/04-requirements.md`「除外事項（v1 スコープ外）」表の既存項番 #6
+`docs/spec/archive/04-requirements.pre-behavior.md`「除外事項（v1 スコープ外）」表の既存項番 #6
 （サービスメッシュ・mTLS・本番インフラ構成の選定）は**インフラ選定**の話であるのに対し、
 新設した #8（TLS 終端）は**フレームワーク自身が終端機能を持つか否か**の話であり、
 両者は別の論点として区別する（#8 の除外理由欄に交差参照を明記）。
 
-- upstream 追記行: `docs/spec/04-requirements.md` 除外事項表 #8・#9
+- upstream 追記行: `docs/spec/archive/04-requirements.pre-behavior.md` 除外事項表 #8・#9
   （[upstream PR #2](https://github.com/Fandhe-AI/fandhe-backend-spec/pull/2)。
   マージ後は本体側 `docs/spec` submodule 参照を main の SHA へ更新する。詳細は
   イシュー #280 の先行事例（spec 側 PR → 本体側 PR で暫定ポイント → マージ後に
@@ -61,7 +61,7 @@ TLS 終端・multipart を求める個別の機能要求（例:「HTTPS を直�
 
 ## 参照
 
-- 要件定義: [`docs/spec/04-requirements.md`](../spec/04-requirements.md) 除外事項表
+- 要件定義: [`docs/spec/archive/04-requirements.pre-behavior.md`](../spec/archive/04-requirements.pre-behavior.md) 除外事項表
   （submodule。upstream マージ後に本表の #8・#9 が反映される）
 - upstream PR: [Fandhe-AI/fandhe-backend-spec#2](https://github.com/Fandhe-AI/fandhe-backend-spec/pull/2)
 - 対応可否判定ガードレール: [`docs/design/feasibility-guardrail.md`](./feasibility-guardrail.md)

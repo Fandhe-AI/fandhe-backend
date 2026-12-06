@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-1（最小コア、docs/spec/04-requirements.md）の非性能系受け入れ基準を検証する。
+# REQ-1（最小コア、docs/spec/archive/04-requirements.pre-behavior.md）の非性能系受け入れ基準を検証する。
 #
 # 性能計測（RPS・レイテンシ・RSS・バイナリサイズ・起動時間）は benches/ が担当する。
 # 本スクリプトは依存クレート数比・unsafe 根拠・audit/deny・実質コード行数・拡張点・

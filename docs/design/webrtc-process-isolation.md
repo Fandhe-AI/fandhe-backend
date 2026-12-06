@@ -2,7 +2,7 @@
 
 - **対応タスク**: [TASK-8.2](../spec/05-tasks.md)「別プロセス・別サービスへの切り出し設計【Conditional Go 条件(2)】」のうち
   TASK-8.2-1（設計ドキュメント作成、本ドキュメント）。TASK-8.2-2（シグナリングプロキシプラグイン実装）は別 Issue（#74）
-- **対応要件**: [REQ-8](../spec/04-requirements.md)「WebRTC プラグイン（別プロセス切り出し設計）」、[NFR-4](../spec/04-requirements.md)
+- **対応要件**: [REQ-8](../spec/archive/04-requirements.pre-behavior.md)「WebRTC プラグイン（別プロセス切り出し設計）」、[NFR-4](../spec/archive/04-requirements.pre-behavior.md)
 - **前提タスク**: TASK-8.1（パスインターセプト型 WebRTC ハンドラの PoC 実装。`docs/spec/03-poc/webrtc-plugin/`）
 - **ステータス**: 設計確定（実装は #74 で TASK-8.2-2 として着手）
 
@@ -11,7 +11,7 @@
 ## 1. 背景と設計判断の根拠
 
 `webrtc-rs`（PoC-5 当時は 0.17.1 系）は本フレームワークの他プラグインと比較して桁違いの依存インパクトを持つことが
-PoC-5 で実測されている（`docs/spec/03-poc/webrtc-plugin/README.md`「結果」7 節、`docs/spec/04-requirements.md`
+PoC-5 で実測されている（`docs/spec/03-poc/webrtc-plugin/README.md`「結果」7 節、`docs/spec/archive/04-requirements.pre-behavior.md`
 Conditional Go 条件(2)、196〜214 行の REQ-8 詳細）。
 
 | 観点 | WebSocket | GraphQL | hub 配線 | OpenAPI | **WebRTC** |
@@ -27,7 +27,7 @@ Conditional Go 条件(2)、196〜214 行の REQ-8 詳細）。
 > 経緯は [webrtc-rs-version-strategy.md](./webrtc-rs-version-strategy.md) 3.1 節）。
 
 （WebSocket・GraphQL・hub 配線・WebRTC の増分クレート数、`unsafe` Functions 約 2.2 倍、既知脆弱性 0 件は
-`docs/spec/04-requirements.md` 38 行目 Conditional Go 条件(2) の記載による。OpenAPI の比較値
+`docs/spec/archive/04-requirements.pre-behavior.md` 38 行目 Conditional Go 条件(2) の記載による。OpenAPI の比較値
 （バイナリサイズ +0.03%・`unsafe` Functions 約 3.0 倍・既知脆弱性 0 件）は `docs/spec/03-poc/webrtc-plugin/README.md`
 「結果」7 節の比較表（92〜95 行目）による。WebRTC 単独の詳細実測は同 README「結果」2〜4 節を参照）
 
@@ -49,7 +49,7 @@ WebRTC というプロトコルスタック自体の複雑さに起因する構�
 | (a) コア安全性方針の例外扱い | `plugin-webrtc` 有効時のみ攻撃表面拡大を許容する例外規定を設ける | 「WebRTC を使うサービス」と「使わないサービス」の境界がプロセス内に留まり、依存ツリー全体が同一バイナリに同居し続ける。監査対象範囲の分離ができず、本フレームワークの安全性動機（AI によるセキュリティ脆弱性発見リスクへの備え）と正面から矛盾する |
 | **(b) 別プロセス切り出し（採用）** | WebRTC の実処理（ICE/DTLS/SCTP/SRTP/メディア）を独立プロセス・独立サービスへ切り出し、本フレームワーク側は軽量なシグナリングプロキシのみをプラグインとして提供する | 監査対象範囲が独立サービスに閉じ、本フレームワークのコア・WebRTC 以外のプラグインを使う大多数のサービスは無傷。Fandhe の共用 WebRTC マイクロサービス構想（`docs/spec/01-brainstorm.md` 9・56・129 行目）とも方向性が一致する |
 
-**結論**: (b) 別プロセス切り出しを採用する。REQ-8（`docs/spec/04-requirements.md` 199 行目）でも
+**結論**: (b) 別プロセス切り出しを採用する。REQ-8（`docs/spec/archive/04-requirements.pre-behavior.md` 199 行目）でも
 「実装方式（コアへ密結合させず別プロセス・別サービスへ切り出す設計）は PoC-5 の結論を変更なく維持する」と
 明記されており、本ドキュメントはこの方針を実装可能な設計へ具体化するものである。
 
@@ -69,7 +69,7 @@ WebRTC というプロトコルスタック自体の複雑さに起因する構�
 ### 非目標（実装フェーズ別タスクへ送るもの）
 
 - トリクル ICE・STUN/TURN 対応（NAT 越え）・複数データチャネル・接続クローズ時のリソース解放処理
-  （REQ-8 のスコープ外事項、`docs/spec/04-requirements.md` 205 行目。実装フェーズで別途設計）
+  （REQ-8 のスコープ外事項、`docs/spec/archive/04-requirements.pre-behavior.md` 205 行目。実装フェーズで別途設計）
 - `webrtc-rs` v0.17→v0.20（Sans-I/O）移行のバージョン戦略の意思決定（TASK-8.3、担当: 人間）
 - シグナリングプロキシプラグインの実装そのもの（#74、TASK-8.2-2）
 - 攻撃表面の再評価・`AGENTS.md` への安全性方針明記・受け入れテストの実施（TASK-8.4）
@@ -146,7 +146,7 @@ flowchart LR
 
 ## 5. セキュリティ設計
 
-`docs/spec/04-requirements.md`・本リポジトリ `.claude/rules/security.md` の OWASP Top 10 観点に従い、
+`docs/spec/archive/04-requirements.pre-behavior.md`・本リポジトリ `.claude/rules/security.md` の OWASP Top 10 観点に従い、
 境界別に設計要件を整理する。
 
 ### クライアント → プロキシ（プロセス A 内）

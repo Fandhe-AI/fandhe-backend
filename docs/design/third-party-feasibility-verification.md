@@ -219,7 +219,7 @@ TASK-12.3-2（#84、PR #121）はマージ済みであり、判定記録は同�
 - グレーゾーンタスクを含めた可否判定再検証: TASK-12.6（#47）
 - 確定値の受け入れテスト: TASK-12.7（#48）
 - PoC-9 の可否判定記録（T-11〜T-15）: `docs/spec/03-poc/ai-first-maintainability/README.md`
-- 根拠要件: `docs/spec/04-requirements.md` REQ-12
+- 根拠要件: `docs/spec/archive/04-requirements.pre-behavior.md` REQ-12
 - 対応タスク: `docs/spec/05-tasks.md` TASK-12.4
 - タスクセット事前確定: `docs/reports/task-12-4-2-task-definitions.md`
 - 採点ハーネス: `scripts/third-party-feasibility-verify.sh`

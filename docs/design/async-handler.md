@@ -1,6 +1,6 @@
 # async ハンドラ対応の設計判断（イシュー #314）
 
-`docs/spec/04-requirements.md` REQ-1 の最小コア・拡張点契約と、コアループ自体は
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-1 の最小コア・拡張点契約と、コアループ自体は
 既に async である事実（`crates/core/src/server.rs` の接続受理・リクエストループ）
 を踏まえ、ハンドラ契約を async 化する際の設計判断を記録する。本文書は **設計判断の
 記録のみ**であり、実装は本文書 6 節の分解方針に従って後続イシューで行う。
@@ -228,6 +228,6 @@ doc test・examples を同期/非同期の二系統で保守するコストが�
     boxed-future 型消去、Issue #179）
   - `crates/plugin-graphql/src/lib.rs:134`（`BoxExecuteFn`）
   - `benches/bench-accept.sh`（REQ-1・NFR-1・NFR-2 の axum 比性能基準）
-  - `docs/spec/04-requirements.md` REQ-1・REQ-2
+  - `docs/spec/archive/04-requirements.pre-behavior.md` REQ-1・REQ-2
 - **関連イシュー**: #314（本イシュー、設計判断の記録）。実装イシューは
   6 節の分解方針に従い本イシューのクローズ後に起票する。

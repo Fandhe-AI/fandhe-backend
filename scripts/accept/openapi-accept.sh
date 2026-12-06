@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # REQ-3（OpenAPI 自動生成）の受け入れ検証オーケストレータ。
-# `docs/spec/04-requirements.md` REQ-3 の受け入れ基準を次の 5 節で検証する:
+# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-3 の受け入れ基準を次の 5 節で検証する:
 #   1. `openapi.json` が OpenAPI 3.x バリデータで構文妥当性エラー 0 件（スキーマ妥当性のみ。
 #      API 設計ベストプラクティス系ルールを含まない `openapi-spec-validator` を採用）
 #   2. 生成定義とエンドポイント実装の齟齬 0 件

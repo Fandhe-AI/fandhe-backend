@@ -1,6 +1,7 @@
 //! コアが公開する 3 種の拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`）。
 //!
-//! `docs/spec/04-requirements.md` REQ-1 の実体。`crates/plugin-*` はこれらの trait を実装する側で、
+//! `docs/spec/archive/04-requirements.pre-behavior.md` REQ-1 の実体。
+//! `crates/plugin-*` はこれらの trait を実装する側で、
 //! 本モジュールはプラグイン固有のシンボル（JWT・`org_id`・WebSocket フレーミング等）に依存しない
 //! （依存方向は `server → routes → http::*` の一方向）。trait 定義のみを提供し、呼び出すコアループは
 //! [`crate::server`] にある。実装がゼロなら実行時コストもゼロ（pay-for-what-you-use）。
@@ -304,7 +305,7 @@ impl GateContext {
 ///
 /// 実装は**フェイルクローズ**を契約とする: 判定に必要な情報が欠落・不正・判定不能な
 /// 場合は必ず [`GateOutcome::Reject`] を返し、疑わしきは通過させない
-/// （`docs/spec/04-requirements.md` REQ-9・`.claude/rules/security.md` の認可既定拒否）。
+/// （`docs/spec/archive/04-requirements.pre-behavior.md` REQ-9・`.claude/rules/security.md` の認可既定拒否）。
 /// peer address に基づく判定（CIDR 照合等）を行う実装は、`ctx.peer_addr()` が `None` の
 /// 場合も必ず [`GateOutcome::Reject`] を返すこと（[`GateContext`] の doc を参照）。
 ///

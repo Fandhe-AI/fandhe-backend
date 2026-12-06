@@ -1,6 +1,6 @@
 # cargo-deny ベースライン設定（TASK-15.1、docs/spec/05-tasks.md）。
 #
-# 依存監査基盤（REQ-15、docs/spec/04-requirements.md）の起点。
+# 依存監査基盤（REQ-15、docs/spec/archive/04-requirements.pre-behavior.md）の起点。
 # PoC-1（docs/spec/03-poc/fullscratch-performance/axum-ref/deny.toml 等）の発見どおり、
 # cargo-deny の初期設定（空の allow リスト）では MIT / Apache-2.0 等の一般的な OSS
 # ライセンスも一律 FAIL する。本ファイルは PoC 実績設定をベースに、workspace 全体の

@@ -11,7 +11,7 @@
 #      （`scripts/dep-audit.sh` 連携）
 #   D: `webrtc`・`webrtc-proxy` の 2 feature が `fandhe-backend-core` に存在し、クレート境界で
 #      分離されたまま着脱可能（REQ-8 が要求する in-process / 別プロセス切り出しの両立）
-#   E: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内、`docs/spec/04-requirements.md`）。
+#   E: NFR-6（無関係パスへの RPS・レイテンシ影響が誤差範囲内、`docs/spec/archive/04-requirements.pre-behavior.md`）。
 #      ビルド済み `target/release/examples/minimal`・`webrtc_nfr6` と `oha` が揃っていれば
 #      `benches/webrtc-nfr6-bench.sh` で計測する。揃っていなければ判定不能として SKIP +
 #      実行手順を案内する（自動ビルド・自動ダウンロードはしない）

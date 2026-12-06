@@ -1,7 +1,7 @@
 # 機能要求→実装→テスト→ドキュメント追随→完遂判定の一貫改修フロー — TASK-12.2
 
 TASK-12.2-1（#81）+ TASK-12.2-2（#82、REQ-12(b)）の成果物。REQ-12(b)
-（`docs/spec/04-requirements.md`）が要求する「受け取った機能要求を、AI が実装・テスト
+（`docs/spec/archive/04-requirements.pre-behavior.md`）が要求する「受け取った機能要求を、AI が実装・テスト
 追加・ドキュメント更新まで一貫して改修するフロー」の全体を扱う。親タスク TASK-12.2
 （#43、`docs/spec/05-tasks.md`）は 4h 粒度で 2 サブタスクに分解されており、本書は両者を
 統合した単一の改修フロードキュメントである。
@@ -187,7 +187,7 @@ REQ-12(b) の「実装・テスト追加まで一貫」を機械的に担保す�
 
 ### 9.1 完遂の定義
 
-REQ-14（`docs/spec/04-requirements.md`）を正とし、本書では再定義しない。改修の完遂は
+REQ-14（`docs/spec/archive/04-requirements.pre-behavior.md`）を正とし、本書では再定義しない。改修の完遂は
 次の 3 条件すべての充足をもって判定する。
 
 1. **`ci-complete` 緑**: CI 集約ゲート `ci-complete` が成功していること。

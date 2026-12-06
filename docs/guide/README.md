@@ -6,7 +6,7 @@
 
 ## 対象読者
 
-`docs/spec/04-requirements.md` の適用範囲に合わせ、次の 3 層を読者として想定します。
+`docs/spec/04-behavior/README.md` の「適用範囲（利用者区分）」に合わせ、次の 3 層を読者として想定します。
 
 - **一次消費者**: Fandhe 内製サービスからフレームワークを使うチーム
 - **二次消費者**: 一次消費者が構築したサービスを利用するチーム
@@ -58,4 +58,5 @@ markdown に複製したコードは `cargo test --doc` の検証対象になら
 - 実装がどう作られているかは [`docs/design/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/docs/design/) を参照（例:
   [`plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md) はプラグイン境界パターンの
   詳細）
-- 要件・受け入れ基準は [`docs/spec/04-requirements.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/04-requirements.md) を参照
+- 振る舞い・受け入れ基準は [`docs/spec/04-behavior/`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/04-behavior/README.md) を参照
+  （旧要件定義は [`archive/04-requirements.pre-behavior.md`](https://github.com/Fandhe-AI/fandhe-backend-spec/blob/main/archive/04-requirements.pre-behavior.md) に保存）

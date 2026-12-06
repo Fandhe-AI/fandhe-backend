@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # REQ-16（汎用 JWT 検証プラグイン `fandhe-backend-plugin-jwt`）受け入れ検証オーケストレータ。
-# `docs/spec/04-requirements.md` REQ-16 の受け入れ基準 1〜6 を機械検証する:
+# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-16 の受け入れ基準 1〜6 を機械検証する:
 #   A (基準1): 各種拒否（iss/aud/typ/nbf/exp/kid/alg/鍵種別/none/HS）のテストが名前単位で ok
 #   B (基準2): RS256・ES256 の受理と鍵の回転のテストが名前単位で ok
 #   C (基準3): 同期・I/O なし（RequestGate 契約、NFR-7）。静的確認 + gate テスト

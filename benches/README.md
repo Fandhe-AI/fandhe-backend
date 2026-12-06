@@ -722,7 +722,7 @@ plugin-mechanism-conclusion-verdict.awk`）は「## 結論」セクションが�
 
 ## 定期実行（bench-schedule.yml、イシュー #285・#614）
 
-REQ-1/NFR-1（`docs/spec/04-requirements.md`）の判定は `bench-accept.sh` /
+REQ-1/NFR-1（`docs/spec/archive/04-requirements.pre-behavior.md`）の判定は `bench-accept.sh` /
 `bench-accept-exclusive.sh` として整備済みだったが、手動実行前提で CI に常設されて
 おらず、2026-07-18 の再計測 PASS 以降の性能退行を継続検知する体制がなかった
 （本節冒頭の申し送り、上記「現状」節参照）。`.github/workflows/bench-schedule.yml` は

@@ -1,6 +1,6 @@
 # プラグインロード方式の安全性トレードオフ設計文書（TASK-2.4 / #21）
 
-`docs/spec/04-requirements.md` REQ-2 の受け入れ基準「コンパイル時方式と実行時動的ロード
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 の受け入れ基準「コンパイル時方式と実行時動的ロード
 方式の安全性トレードオフが設計文書として記録されている」に対応する成果物。
 
 ## 1. 結論
@@ -8,7 +8,7 @@
 fandhe-backend は **コンパイル時 Cargo feature flag + `dep:` 構文によるプラグイン機構**
 を採用し、**実行時動的ロード（`dylib` + C ABI、`dlopen` 系）は不採用**とする。
 本判断は PoC-3（`docs/spec/03-poc/plugin-mechanism/`）で確立され、
-`docs/spec/04-requirements.md` REQ-2 に明記済みの決定を、TASK-2.4 の受け入れ検証
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 に明記済みの決定を、TASK-2.4 の受け入れ検証
 （`crates/plugin-webrtc-proxy` + `crates/plugin-graphql` の 2 プラグイン実証、
 `scripts/accept/plugin-mechanism-accept.sh`）を踏まえて設計文書として再記録するもの。
 
@@ -25,7 +25,7 @@ fandhe-backend は **コンパイル時 Cargo feature flag + `dep:` 構文によ
 
 ## 3. 不採用の 3 根拠（PoC-3 実測・REQ-2 準拠）
 
-`docs/spec/04-requirements.md` REQ-2 詳細に明記された 3 根拠を、本タスクの実装
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 詳細に明記された 3 根拠を、本タスクの実装
 （`crates/plugin-webrtc-proxy`・`crates/plugin-graphql` の 2 インスタンス）を踏まえて
 敷衍する。
 
@@ -95,13 +95,13 @@ fandhe-backend が想定するユースケース（`.claude/rules/pay-for-what-y
 
 ## 6. 再評価の条件
 
-`docs/spec/04-requirements.md` 除外事項 3 番「実行時動的プラグインロード」に記載のとおり、
+`docs/spec/archive/04-requirements.pre-behavior.md` 除外事項 3 番「実行時動的プラグインロード」に記載のとおり、
 将来 Rust の安定 ABI が整備された場合には (b) の根拠が解消されるため再評価の余地がある。
 現時点（2026-07-17）ではそのような安定 ABI は存在しない。
 
 ## 参照
 
-- `docs/spec/04-requirements.md` REQ-2（プラグイン機構）
+- `docs/spec/archive/04-requirements.pre-behavior.md` REQ-2（プラグイン機構）
 - `docs/spec/03-poc/plugin-mechanism/`（PoC-3）
 - `docs/design/plugin-boundary.md`（パスインターセプト型・Upgrade 型の実装パターン）
 - `docs/acceptance/req2-plugin-mechanism.md`（本タスクの受け入れ検証結果）

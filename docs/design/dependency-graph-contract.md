@@ -1,6 +1,6 @@
 # 依存グラフ・契約ドキュメント（TASK-13.2 / #50）
 
-`docs/spec/04-requirements.md` REQ-13「変更影響範囲の機械判定構造」の受け入れ基準
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-13「変更影響範囲の機械判定構造」の受け入れ基準
 (1) 新規プロトコル・機能の追加が既存 3 拡張点のいずれかに閉じるか、閉じない場合は
 その理由が設計文書に明記される、(2) モジュール境界・依存方向が `lib.rs` 等の doc
 コメントで機械可読に明示されている、の 2 点を満たすための**正準ドキュメント**。
@@ -283,7 +283,7 @@ NFR（RPS 比・p95 比、REQ-10）再検証で、サンプリング（TASK-10.2
 
 `crates/plugin-hub-wiring` の `RequestGate` 拡張点実装（`TenantGate`）をリンクした
 hub サービス（`examples/hub_service_demo.rs`）が、無関係パス（`GET /`）への
-RPS・p95 レイテンシに与える影響（NFR-6、`docs/spec/04-requirements.md`）を、
+RPS・p95 レイテンシに与える影響（NFR-6、`docs/spec/archive/04-requirements.pre-behavior.md`）を、
 ベースライン（`examples/minimal`）との比較で実測した変更で、4.3 節〜4.5 節と同一の
 理由（`extension-closure-check.sh` の分類規則が D として許可するのは `docs/*`・
 `scripts/*` 等の glob のみで `benches/*` は対象外）により、以下 2 件が E（閉包違反候補）

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # REQ-15（依存監査基盤）の受け入れ検証オーケストレータ。
 #
-# `docs/spec/04-requirements.md` REQ-15 の受け入れ基準を次の 3 節で検証する:
+# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-15 の受け入れ基準を次の 3 節で検証する:
 #   1. `deny.toml` ベースライン設定（許可ライセンスリスト・全 feature 監査対象化・
 #      無視リスト空維持）の存在（静的検査のみ）
 #   2. 全 feature 構成で `cargo audit` 既知脆弱性 0 件・`cargo deny check` 違反 0 件

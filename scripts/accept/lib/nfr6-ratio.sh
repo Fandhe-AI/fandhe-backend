@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NFR-6（`docs/spec/04-requirements.md`）の RPS 比判定ロジック単体
+# NFR-6（`docs/spec/archive/04-requirements.pre-behavior.md`）の RPS 比判定ロジック単体
 # （TASK-8.4 / #29）。
 #
 # `scripts/accept/webrtc-accept.sh` の基準 E が `evaluate_nfr6_ratio` を呼ぶ。
@@ -15,7 +15,7 @@
 # 引数: $1 RPS 比（%、例 "95.23"）、$2 p95 レイテンシ比（%、例 "106.57"、省略可）
 # 標準出力: "PASS" | "WARN" | "FAIL"
 #
-# NFR-6（docs/spec/04-requirements.md）は「無関係なパスへの RPS・レイテンシ影響」を
+# NFR-6（docs/spec/archive/04-requirements.pre-behavior.md）は「無関係なパスへの RPS・レイテンシ影響」を
 # 要求範囲に含むため、RPS 比だけでなく p95 レイテンシ比も判定に用いる。$2 省略時は
 # RPS 比のみで判定する（呼び出し元が p95 を計測できない場合のフォールバック）。
 #

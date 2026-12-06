@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# レビューゲート運用の受け入れテスト（TASK-14.3、#41、docs/spec/04-requirements.md REQ-14）:
+# レビューゲート運用の受け入れテスト（TASK-14.3、#41、docs/spec/archive/04-requirements.pre-behavior.md REQ-14）:
 # REQ-14 の受け入れ基準のうち機械的に確認できる 2 点を再実行可能なテストとして担保する。
 #
 #   1. AI が生成した変更が CI 全通過（ci-complete）を必須条件としてマージされること

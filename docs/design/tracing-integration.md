@@ -7,7 +7,7 @@ plugin-tracing/src/*.rs` の doc comment）を正として整理し、依存イ�
 
 ## 1. 背景・立ち位置
 
-PoC-10（`docs/spec/04-requirements.md` REQ-10）は、可観測性ミドルウェアをサンプリング
+PoC-10（`docs/spec/archive/04-requirements.pre-behavior.md` REQ-10）は、可観測性ミドルウェアをサンプリング
 なしで有効化すると RPS が最大 63.0% 劣化することを実測した。この実測を受け、REQ-10 は
 可観測性機能を「サンプリング前提のオプトイン」として再定義している。本設計文書は
 その再定義を踏まえ、`crates/plugin-tracing` が `tracing` / `tracing-subscriber` /

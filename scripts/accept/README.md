@@ -8,7 +8,7 @@
 `ai-autonomy-accept.sh`（REQ-12/NFR-8、TASK-12.7）・`hub-e2e-accept.sh`（REQ-9 後続、#97）・`jwt-verify-accept.sh`（REQ-16、#823）
 の 13 スクリプトを収録する。以下はまず REQ-1 側の詳細、他は本ファイル末尾の各節を参照。
 
-`docs/spec/04-requirements.md` REQ-1（最小コア）の受け入れ基準のうち、**性能計測を除く**
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-1（最小コア）の受け入れ基準のうち、**性能計測を除く**
 非性能系の受け入れ基準（依存クレート数比・unsafe 根拠・audit / deny・実質コード行数・
 拡張点・プラグイン非依存）を機械的に検証する（TASK-1.6-2、#72）。
 
@@ -140,7 +140,7 @@ req1-deps-unsafe-audit.md` 既知 WARN）。`--manifest-path crates/core/Cargo.t
 
 ## `plugin-mechanism-accept.sh` — REQ-2（プラグイン機構）受け入れ検証（TASK-2.4、#21。実ペア再検証、#261）
 
-`docs/spec/04-requirements.md` REQ-2 の受け入れ基準（**WebSocket・GraphQL** の
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 の受け入れ基準（**WebSocket・GraphQL** の
 少なくとも 2 種のプラグインを feature flag で着脱できること）を、既定では
 仕様が名指しする実プラグインペア（`websocket` + `graphql`）で検証する。
 `core-deps-unsafe-audit.sh` と同じ `lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）を
@@ -191,7 +191,7 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 
 ## `dep-audit-accept.sh` — REQ-15（依存監査基盤）受け入れ検証（TASK-15.4、#52）
 
-`docs/spec/04-requirements.md` REQ-15 の受け入れ基準を、依存監査基盤系列
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-15 の受け入れ基準を、依存監査基盤系列
 （TASK-15.1〜15.3）の最終受け入れテストとして検証する。`core-deps-unsafe-audit.sh` と
 同じ `lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）を共有する。
 
@@ -234,7 +234,7 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 
 ## `req13-change-impact-accept.sh` — REQ-13（変更影響範囲の機械判定構造）受け入れ検証（TASK-13.2、#50）
 
-`docs/spec/04-requirements.md` REQ-13 の受け入れ基準（拡張点への閉包可否・閉じない場合の
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-13 の受け入れ基準（拡張点への閉包可否・閉じない場合の
 理由明記、依存方向の機械可読明示）を基準 A〜F で検証する
 （`docs/design/dependency-graph-contract.md` 対応）。`core-deps-unsafe-audit.sh` と同じ
 `lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）を共有する。
@@ -262,7 +262,7 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 
 ## `webrtc-accept.sh` — REQ-8（WebRTC）受け入れ検証（TASK-8.4、#29）
 
-`docs/spec/04-requirements.md` REQ-8・NFR-6 の受け入れ基準のうち TASK-8.4 が担う
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-8・NFR-6 の受け入れ基準のうち TASK-8.4 が担う
 「依存・バイナリ・unsafe を再評価し audit / deny を確認する」を検証する。
 `lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）と `lib/nfr6-ratio.sh`（NFR-6 判定ロジック
 単体、オフラインテスト用に分離）を共有する。
@@ -355,7 +355,7 @@ example である点に注意。ベースライン `examples/minimal.rs` も `cu
 
 ## `graphql-accept.sh` — REQ-5（GraphQL）受け入れ検証（TASK-5.2、#53）
 
-`docs/spec/04-requirements.md` REQ-5 の受け入れ基準のうち TASK-5.2「GraphQL 受け入れ
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-5 の受け入れ基準のうち TASK-5.2「GraphQL 受け入れ
 テスト」が担う 3 点を検証する。`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）と
 `lib/nfr6-ratio.sh`（NFR 判定ロジック単体、`webrtc-accept.sh` と共有）を使う
 `webrtc-accept.sh` と同型のオーケストレータ。

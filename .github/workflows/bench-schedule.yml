@@ -1,6 +1,6 @@
 name: bench-schedule
 
-# イシュー #285（REQ-1/NFR-1、docs/spec/04-requirements.md）:
+# イシュー #285（REQ-1/NFR-1、docs/spec/archive/04-requirements.pre-behavior.md）:
 # `benches/bench-accept-exclusive.sh`（axum-ref 比 REQ-1・NFR-1・NFR-2 判定、
 # TASK-1.6-1/#71・#260）は手動実行前提で CI に常設されておらず、2026-07-18 の
 # 再計測 PASS 以降の性能退行を継続検知する体制がなかった

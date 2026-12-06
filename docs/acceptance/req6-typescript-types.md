@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-6（openapi-typescript 連携）の受け入れ基準のうち
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-6（openapi-typescript 連携）の受け入れ基準のうち
 TASK-6.2 が担う「陰性対照の CI 常設化・受け入れテスト」を
 `scripts/accept/openapi-ts-accept.sh` で検証した結果。TASK-6.1（#54、PR #150、
 `origin/main` マージ済み）で確立したパイプライン・`openapi-ts` ジョブを前提とし、

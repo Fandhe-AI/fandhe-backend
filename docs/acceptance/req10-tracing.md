@@ -6,7 +6,7 @@
 
 ## 本レポートの位置づけ
 
-`docs/spec/04-requirements.md` REQ-10（可観測性 / tracing）の受け入れ記録は、他 REQ
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-10（可観測性 / tracing）の受け入れ記録は、他 REQ
 （`req1`〜`req9`・`req12`・`req13`・`req15` 等）が従う `docs/acceptance/req<N>-<topic>.md`
 の命名・配置パターンに対し `docs/reports/task-10-5-acceptance.md`（TASK-10.5、#60）に
 のみ存在し不整合だった（イシュー #219）。本レポートはその一次記録の「基準・判定・

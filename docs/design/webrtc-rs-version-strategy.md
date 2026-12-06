@@ -1,7 +1,7 @@
 # webrtc-rs バージョン戦略
 
 - **対応タスク**: [TASK-8.3](../spec/05-tasks.md)「webrtc-rs バージョン戦略の策定」（#28、前提タスク TASK-8.1）
-- **対応要件**: [REQ-8](../spec/04-requirements.md)「WebRTC プラグイン（別プロセス切り出し設計）」
+- **対応要件**: [REQ-8](../spec/archive/04-requirements.pre-behavior.md)「WebRTC プラグイン（別プロセス切り出し設計）」
 - **前提タスク**: TASK-8.1（PoC-5、`docs/spec/03-poc/webrtc-plugin/`）、TASK-8.2（[別プロセス切り出し設計](./webrtc-process-isolation.md)、設計確定）
 - **ステータス**: ドラフト（担当は `docs/spec/05-tasks.md` 上「人間」。自動運転モードでの実装であるため、
   本ドキュメントは安全側の保守的推奨として作成したドラフトであり、**最終承認は人間レビュー（本タスクの PR レビュー）で行う**）
@@ -225,7 +225,8 @@ rtc-sctp の RTO 指数バックオフ（初期 1 秒・最大 60 秒）とゼ�
 > 「3.1」を参照。
 
 トリクル ICE・STUN/TURN 対応（NAT 越え）・複数データチャネル・接続クローズ時のリソース解放処理は、REQ-8 の
-スコープ外事項（[04-requirements.md](../spec/04-requirements.md)205 行目、[webrtc-process-isolation.md「2. 設計目標・非目標」](./webrtc-process-isolation.md)）
+スコープ外事項（[04-requirements.md](../spec/archive/04-requirements.pre-behavior.md)205 行目、
+[webrtc-process-isolation.md「2. 設計目標・非目標」](./webrtc-process-isolation.md)）
 として独立 WebRTC サービスの実装フェーズで扱う。
 
 - v0.17.x 系 API で実装可能なものはそのまま v0.17.x 系で実装する。PoC-5 の発見事項

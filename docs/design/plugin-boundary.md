@@ -1,6 +1,6 @@
 # プラグイン境界パターン（TASK-2.1 / #18）
 
-対応: `docs/spec/05-tasks.md` TASK-2.1（REQ-2、`docs/spec/04-requirements.md`）。
+対応: `docs/spec/05-tasks.md` TASK-2.1（REQ-2、`docs/spec/archive/04-requirements.pre-behavior.md`）。
 MS-1（`docs/spec/06-roadmap.md`）。前提タスク TASK-1.4（#13）完了後に着手。
 
 ## 1. 背景
@@ -116,7 +116,7 @@ RequestGate → UpgradeHandler → plugin::try_intercept → 既定 Handler
 
 `RequestGate` を先に評価するのは、将来の hub TenantGate（TASK-9.1）が
 WebSocket アップグレードだけでなくパスインターセプト型プラグインも既定拒否で
-ゲートできるようにするため（フェイルクローズ、`docs/spec/04-requirements.md`
+ゲートできるようにするため（フェイルクローズ、`docs/spec/archive/04-requirements.pre-behavior.md`
 REQ-9・`.claude/rules/security.md`）。
 
 ### 4.2 プラグイン設定の受け渡し
@@ -1335,7 +1335,7 @@ WS 委譲タスクの世代キャンセル機構（5 節の Upgrade 型パター
 （2 節）は `fandhe-backend-core → fandhe-backend-plugin-webrtc-proxy` という workspace
 内 path 依存エッジを生む。`scripts/dep-direction-check.sh`（TASK-1.5、#14）は
 本来「コアからのプラグイン依存は禁止」を既定とするホワイトリスト方式だが、
-本タスク（TASK-2.1）着手時点でこの前提と `docs/spec/04-requirements.md`
+本タスク（TASK-2.1）着手時点でこの前提と `docs/spec/archive/04-requirements.pre-behavior.md`
 REQ-2 が要求する「feature flag + `dep:` 構文によるコンパイル時プラグイン
 機構」が衝突することが判明した（PR #129、Cursor Bugbot 指摘）。
 

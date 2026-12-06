@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # REQ-2（プラグイン機構）の受け入れ検証オーケストレータ。
-# `docs/spec/04-requirements.md` REQ-2 は「少なくとも 2 種のプラグイン（WebSocket・GraphQL）を
+# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-2 は「少なくとも 2 種のプラグイン（WebSocket・GraphQL）を
 # feature flag で着脱できる」ことを求める。対象 feature ペアは REQ2_FEATURES（空白区切り、
 # 既定 "websocket graphql"）で指定する。入力は許可リスト正規表現 + cargo metadata 実在確認で
 # 検証し、未知の文字列・存在しない feature 名は即 FAIL とする（コマンドインジェクション防止・

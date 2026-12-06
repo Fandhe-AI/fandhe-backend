@@ -1,6 +1,6 @@
 # pay-for-what-you-use 機械検証（TASK-2.2 / #19）
 
-対応: `docs/spec/05-tasks.md` TASK-2.2（REQ-2、`docs/spec/04-requirements.md`）。
+対応: `docs/spec/05-tasks.md` TASK-2.2（REQ-2、`docs/spec/archive/04-requirements.pre-behavior.md`）。
 前提タスク TASK-2.1（#18、`docs/design/plugin-boundary.md`）で確立した
 `webrtc-proxy` feature 境界を対象に、`.claude/rules/pay-for-what-you-use.md` の
 検証表（依存の残留確認・`unsafe` 件数の増減・バイナリサイズ比較・全構成ビルド）を

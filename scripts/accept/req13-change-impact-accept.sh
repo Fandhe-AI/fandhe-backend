@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-13（変更影響範囲の機械判定構造、docs/spec/04-requirements.md）の受け入れ検証
+# REQ-13（変更影響範囲の機械判定構造、docs/spec/archive/04-requirements.pre-behavior.md）の受け入れ検証
 # オーケストレータ。受け入れ基準
 #   (1) 新規プロトコル・機能の追加が既存 3 拡張点のいずれかに閉じるか、閉じない場合は
 #       その理由が設計文書に明記される

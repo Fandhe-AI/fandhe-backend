@@ -2,7 +2,7 @@
 //!
 //! # workspace 内での依存方向
 //!
-//! workspace 全体の依存方向は次の一方向を維持する（`docs/spec/04-requirements.md` REQ-1）:
+//! workspace 全体の依存方向は次の一方向を維持する（`docs/spec/archive/04-requirements.pre-behavior.md` REQ-1）:
 //!
 //! ```text
 //! server → routes → http::*

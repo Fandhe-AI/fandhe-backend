@@ -4,7 +4,7 @@
 > 旧クレート名（`backend-framework-core` / `bf-http` / `bf-routes` / `bf-plugin-*` 等）
 > 表記のまま保持している。実測値本文は改変しない（`docs/design/framework-naming.md` 7 節）。
 
-`docs/spec/04-requirements.md` REQ-8（WebRTC）・NFR-5・NFR-6 の受け入れ基準のうち
+`docs/spec/archive/04-requirements.pre-behavior.md` REQ-8（WebRTC）・NFR-5・NFR-6 の受け入れ基準のうち
 TASK-8.4 が担う「依存・バイナリ・unsafe を再評価し audit / deny を確認する」を
 `scripts/accept/webrtc-accept.sh` で検証した結果。TASK-8.1（#26、in-process 実装）・
 TASK-8.2（#27、別プロセスプロキシ）・TASK-8.3（#28、`webrtc-rs` バージョン戦略）は

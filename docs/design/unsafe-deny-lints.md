@@ -2,7 +2,7 @@
 
 ## 対応する仕様
 
-- `docs/spec/04-requirements.md` REQ-14「AI 改修の検証ゲート」
+- `docs/spec/archive/04-requirements.pre-behavior.md` REQ-14「AI 改修の検証ゲート」
 - `docs/spec/05-tasks.md` TASK-14.2「危険 unsafe パターンの deny lint 設定」
 - `docs/spec/03-poc/ai-first-maintainability/README.md`（PoC-9）: `reserve` 直後の
   `set_len` による未初期化領域露出（`clippy::uninit_vec` 相当）を、AI の判断を待たず

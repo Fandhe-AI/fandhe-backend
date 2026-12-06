@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REQ-5（docs/spec/04-requirements.md）の empirical 計測スクリプト。
+# REQ-5（docs/spec/archive/04-requirements.pre-behavior.md）の empirical 計測スクリプト。
 #
 # 役割: `graphql` feature 有効時、無関係パス（`GET /`）への RPS・p95 レイテンシ影響が誤差範囲に
 #   収まることを、ベースライン `examples/minimal`（feature 無効）と比較対象 `examples/graphql_nfr6`
