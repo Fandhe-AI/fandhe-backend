@@ -1,7 +1,13 @@
 /target
 templates/*/target/
 examples/*/target/
+# Cargo.lock はルート（root workspace）の 1 個だけをコミットする。crates.io 公開物の
+# Cargo.lock を決定的にし、公開の package と publish の .crate のダイジェスト照合を
+# 成り立たせるため（docs/design/crates-io-release.md 6 節）。templates/・examples/・
+# fuzz・tests-e2e 等の standalone workspace の Cargo.lock は従来どおりコミットしない
+# （standalone-crates-io-check.sh は公開版で毎回解決する。例外は下の benches の 2 個）。
 Cargo.lock
+!/Cargo.lock
 **/*.rs.bk
 
 # cargo-fuzz の実行成果物（TASK-15.3-1、#87）。クラッシュ再現入力（artifacts）・
@@ -38,9 +44,9 @@ benches/refs/target/
 
 # イシュー #619（PR #619 codex-review P1 対応）: benches/microbench/Cargo.lock は
 # 例外的にコミット対象とする。決定的マイクロベンチは「同一コード・同一環境での
-# 厳密比較」が運用契約（4 行目の全体除外ルール `Cargo.lock` の対象からこの 1 個の
-# パスのみを除外し、`cargo ... --locked` で依存解決を固定する）。root workspace は
-# Cargo.lock 非コミット運用（4 行目）を維持し、変更しない。
+# 厳密比較」が運用契約（冒頭の全体除外ルール `Cargo.lock` の対象からこのパスを
+# 除外し、`cargo ... --locked` で依存解決を固定する）。root workspace の Cargo.lock は
+# 冒頭の `!/Cargo.lock` で別にコミットしており、この lock とは独立に保守する。
 !benches/microbench/Cargo.lock
 
 # TASK-6.1（#54）: ts/ の openapi-typescript 連携パイプライン。node_modules は
