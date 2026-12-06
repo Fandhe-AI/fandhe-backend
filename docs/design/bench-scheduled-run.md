@@ -216,7 +216,7 @@ exit コードを 1 → 2 へ統一して実害を解消済み、#479 で契約�
    (a) `CARGO_TARGET_DIR` env（非空なら最優先、相対パスは workspace 基準で
    絶対化）、(b) `cargo metadata --no-deps` の `target_directory`
    （`.cargo/config.toml` の `build.target-dir` も正しく反映する cargo
-   自身の権威値。ただし `Cargo.lock` が gitignore 対象でネットワーク
+   自身の権威値。ただし `Cargo.lock` が無い・古い場合の解決はネットワーク
    アクセスを伴いうるため 専有ロック保持中の呼び出し元では (a) で
    短絡させる）、(c) 従来どおり `${WORKSPACE_ROOT}/target`。ベンチ各
    スクリプトの `TARGET_BIN` / `BASELINE_BIN` / `CORE_BIN` 等の既定値は

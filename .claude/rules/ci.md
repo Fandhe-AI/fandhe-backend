@@ -365,8 +365,8 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
   `<family>-${{ runner.os }}-v<N>-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**') }}`、
   restore-keys は `<family>-${{ runner.os }}-v<N>-${{ steps.toolchain.outputs.cachekey }}-`（キーが
   変わっても同じ toolchain の直近世代から部分復元し cold にしない）。`github.sha`・`run_id` は入れない
-- 依存の入力: ルートの Cargo.lock はコミットしない方針のため、ワークスペース各所の Cargo.toml を
-  入力にする。再帰 glob には必ず `!.agents/**`・`!.claude/**` を付ける。`.agents/skills/make/samples/`
+- 依存の入力: ワークスペース各所の Cargo.toml を入力にする（ルートの Cargo.lock はコミットしているが
+  キーには入れない。lock だけの更新ではキーが変わらず、直近世代から復元して差分を再ビルドする）。再帰 glob には必ず `!.agents/**`・`!.claude/**` を付ける。`.agents/skills/make/samples/`
   には Cargo.toml・Cargo.lock があり、`.claude/skills/make` はそこへの symlink のため、除外しないと
   スキル更新だけで全系統のキーが変わる（#779 で 15/15 ジョブ miss → 全保存 → 追い出しを実測）
 - ツールチェーン: `dtolnay/rust-toolchain` の `steps.toolchain.outputs.cachekey`（rustc の commit

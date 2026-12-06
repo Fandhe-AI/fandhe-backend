@@ -352,8 +352,8 @@ jobs:
       # actions/cache（GitHub 公式、SHA 固定 v6.1.0）で cargo registry と target を
       # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend の
       # https://github.com/Fandhe-AI/fandhe-frontend/blob/main/docs/ci/hosted-runner-migration.md
-      # §3.3「キャッシュキー設計」の先例を踏襲。本リポジトリは
-      # Cargo.lock をコミットしない方針のため hashFiles は Cargo.toml を入力にする）。
+      # §3.3「キャッシュキー設計」の先例を踏襲。hashFiles は Cargo.toml を入力にする。
+      # ルートの Cargo.lock だけの更新ではキーが変わらず、直近世代から復元して差分を再ビルドする）。
       # キャッシュはビルド時間短縮の最適化であり、miss はフルビルドへ自然に
       # フォールバックする（registry 系は fail-open。target/ の復元は理論上
       # fingerprint fresh 判定へ影響しうるが、fork PR のキャッシュスコープ分離
@@ -617,8 +617,8 @@ jobs:
       # actions/cache（GitHub 公式、SHA 固定 v6.1.0）で cargo registry と target を
       # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend の
       # https://github.com/Fandhe-AI/fandhe-frontend/blob/main/docs/ci/hosted-runner-migration.md
-      # §3.3「キャッシュキー設計」の先例を踏襲。本リポジトリは
-      # Cargo.lock をコミットしない方針のため hashFiles は Cargo.toml を入力にする）。
+      # §3.3「キャッシュキー設計」の先例を踏襲。hashFiles は Cargo.toml を入力にする。
+      # ルートの Cargo.lock だけの更新ではキーが変わらず、直近世代から復元して差分を再ビルドする）。
       # キャッシュはビルド時間短縮の最適化であり、miss はフルビルドへ自然に
       # フォールバックする（registry 系は fail-open。target/ の復元は理論上
       # fingerprint fresh 判定へ影響しうるが、fork PR のキャッシュスコープ分離

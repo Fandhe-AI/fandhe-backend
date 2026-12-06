@@ -47,10 +47,11 @@ check_command "jq" "OS のパッケージマネージャで jq を導入して�
 # Cargo.lock は全 optional 依存を含む feature 非依存の依存解決結果であり
 # （`cargo generate-lockfile` は feature 構成に関わらず workspace 全クレートの
 # 依存を解決する）、1 回の cargo audit 実行で全 feature 構成の依存をカバーできる。
-# Cargo.lock は .gitignore 対象（コミットしない運用）のため、監査直前に生成する
-# （生成ロジックは audit-triage.sh 側にもあるため、ここでの生成は二重ガード）。
+# ルートの Cargo.lock はコミットしており、監査はコミット済みの lock を対象にする
+# （最新化はしない）。lock が無い checkout（リポジトリ外へのコピー等）に限り監査直前に
+# 生成する（生成ロジックは audit-triage.sh 側にもあるため、ここでの生成は二重ガード）。
 # --------------------------------------------------
-echo "==> Cargo.lock を生成（既存があれば最新化せず利用）"
+echo "==> Cargo.lock を確認（コミット済みの lock を最新化せず利用。無ければ生成）"
 if [ ! -f Cargo.lock ]; then
     cargo generate-lockfile
 fi

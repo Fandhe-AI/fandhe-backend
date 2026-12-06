@@ -184,7 +184,9 @@
 
 ### 公開の手順
 
-1. 7 節の手順で版をバンプした PR を main にマージする
+1. 7 節の手順で版をバンプした PR を main にマージする。ルートの `Cargo.lock` もコミット対象なので、
+   バンプでは `cargo update --workspace` で内部クレートの版を lock に反映してコミットする
+   （古いままだと `--locked` で動く共通ワークフローの各ジョブが失敗する）
 2. 承認するコミット（main の先端）の SHA を控える:
 
    ```bash
@@ -283,7 +285,7 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   含めず現状維持した。`workspace = true` 化すると version が付き、publish
   時に strip されていた dev 専用依存が公開版 Cargo.toml の内容を変えて
   しまうため（公開成果物の完全性維持を優先した安全側の判断）
-- **次回バンプの手順**: root `Cargo.toml` の `[workspace.package] version` 1 行
+- **次回バンプの手順**（ルートの `Cargo.lock` の追随は 6 節の公開の手順 1）: root `Cargo.toml` の `[workspace.package] version` 1 行
   + `[workspace.dependencies]` の内部 15 クレートの `version` 値（16 箇所）を
   書き換える。加えて standalone workspace の `templates/app`・`examples/with-*`
   （workspace inheritance の対象外）の依存 `version` 併記、
