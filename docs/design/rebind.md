@@ -192,7 +192,7 @@ grace 超過時 `JoinSet::shutdown` による強制 abort の対象にはなら�
 `run_until` 自体の最終 graceful shutdown・以降の drain 待ちには反映される。
 詳細・統合テストは 6 節「WebSocket 委譲セッションと世代 drain」を参照。
 
-### 5.5 shutdown 確定と rebind チャネルの関係（Bugbot 指摘対応）
+### 5.5 shutdown 確定と rebind チャネルの関係（レビュー指摘対応）
 
 `race_shutdown_or_accept` が `Raced::Shutdown` を返した直後（grace drain 開始前）に、
 `run_until` は `rebind_rx`（受信側）を明示的に `drop` してチャネルを閉じる。この

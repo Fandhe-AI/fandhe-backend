@@ -241,7 +241,7 @@ fn shutdown_grace_exceeded_notified_even_when_run_until_is_last_await_on_current
             std::time::Instant::now() < deadline,
             "current_thread ランタイムで run_until が block_on の最後の \
              await であっても、ShutdownGraceExceeded は有界時間内に届く \
-             はず（PR #748 Bugbot 指摘の回帰）"
+             はず（PR #748 のレビュー指摘の回帰）"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

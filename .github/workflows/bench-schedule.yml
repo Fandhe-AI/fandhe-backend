@@ -127,7 +127,7 @@ jobs:
       contents: read
       issues: write
       actions: read
-    # worst-case 予算（PR #291 Bugbot 指摘対応を踏襲。イシュー #614 で
+    # worst-case 予算（PR #291 のレビュー指摘対応を踏襲。イシュー #614 で
     # MAJORITY_TRIALS=3（最大 3 試行）+ 追撃（pre ビルド + bench-pair.sh 8 ペア測定）を
     # 追加したため再積算する）:
     #   (1) 専有ロック取得待ち（`acquire_exclusive_lock` の `flock -w`）      最大 30 分
@@ -273,7 +273,7 @@ jobs:
         # 提示。schedule / workflow_dispatch 実行時のみ（本 workflow はこの 2
         # トリガーしか持たないため実質常に真だが、他ジョブとの記述一貫性のため明示する）。
         #
-        # `steps.bench.outcome == 'success'` を必須条件に加える（PR #291 Bugbot 指摘
+        # `steps.bench.outcome == 'success'` を必須条件に加える（PR #291 のレビュー指摘
         # 対応）: checkout / rustup 導入 / oha 導入のいずれかが失敗すると「bench」
         # ステップ自体が skip され、`steps.bench.outputs.status` は空文字になる。
         # 空文字は `!= '0'` を満たしてしまうため、この条件だけでは
@@ -401,7 +401,7 @@ jobs:
           # `bench` ステップが skip された場合（前段の checkout / rustup 導入 /
           # oha 導入の失敗）は `BENCH_STATUS` が空文字になる。空文字のまま
           # `exit "${BENCH_STATUS}"` すると bash が非数値引数でエラー終了し、実際の
-          # ベンチ判定を反映しない不明瞭な失敗になる（PR #291 Bugbot 指摘対応）。
+          # ベンチ判定を反映しない不明瞭な失敗になる（PR #291 のレビュー指摘対応）。
           # ジョブは前段の失敗により既に failure 状態のため、ここでは判定結果が
           # 存在しない旨を明示して 1 で終了するに留め、既存の失敗状態を変えない。
           if [ "${BENCH_OUTCOME}" != "success" ] || [ -z "${BENCH_STATUS}" ]; then
@@ -541,7 +541,7 @@ jobs:
         # 「参照コミット未解決（BLOCKED）」と誤認し、resolved=false の場合と
         # 同じ理由で bench-regression Issue が誤って自動起票されてしまう。
         #
-        # `steps.pair.outcome != 'success'` も起票条件に加える（PR #621 Bugbot
+        # `steps.pair.outcome != 'success'` も起票条件に加える（PR #621 のレビュー
         # 指摘対応）: `ref` が resolved=true でも、後続の「参照コミットの
         # checkout（pre）」「pre バイナリのビルド」ステップが失敗すると、暗黙の
         # `success()` ゲートにより `pair` ステップ自体が skip され
@@ -629,7 +629,7 @@ jobs:
         # 想定だが、週次 bench-accept ジョブの Issue 起票ステップと同一の
         # 明示ガードを揃えることで意図を明確化する）。`steps.pair.outcome !=
         # 'success'` も上記「Issue 本文組み立て」ステップと同一条件で加える
-        # （PR #621 Bugbot 指摘対応。pre checkout/build 失敗による pair skip を
+        # （PR #621 のレビュー指摘対応。pre checkout/build 失敗による pair skip を
         # 計測不能として確実に起票する）。
         if: always() && steps.ref.outcome == 'success' && steps.issue_body.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.ref.outputs.resolved != 'true' || steps.pair.outcome != 'success' || steps.pair.outputs.status != '0')
         uses: Fandhe-AI/actions/idempotent-issue@latest

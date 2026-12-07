@@ -107,7 +107,7 @@ else
     fail "comment-only フィクスチャで誤検出（コメント中の unsafe 字句を実コードと誤認）: ${comment_only_hits}"
 fi
 
-echo "===== 基準A: cargo tree 失敗時のフェイルクローズ（Bugbot 指摘是正） ====="
+echo "===== 基準A: cargo tree 失敗時のフェイルクローズ（レビュー指摘是正） ====="
 # webrtc-accept.sh check_dep_exclusion と同一の判定パターン（cargo tree の終了コードを
 # 明示確認し、失敗時は測定不能として FAIL/WARN を返す）を検証する。実 cargo は使わず、
 # 成功/失敗をシミュレートするダミー関数の出力をパイプラインへ渡す。

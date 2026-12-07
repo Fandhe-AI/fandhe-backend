@@ -41,7 +41,7 @@ TASK-9.2（#62、RS256 + JWKS 化）・TASK-9.3（#63、検証結果キャッシ
 | PASS | B: 配線コード削減率 | マーカー区間 6 行（PoC-6 基準 207 行比 削減率 97.1%、閾値 90% 以上） |
 | PASS | B補足: ハンドラ領域の手書き配線シンボル不在 | `verify_token` / `RsaKeyPair` / `JwksKeySet` / `SharedJwks::new` / `TenantGateConfig::(new\|from_jwks_json)` いずれも `build_router` 内に出現なし |
 | PASS | C: 依存逆転型プラグインの維持 | `cargo tree -p backend-framework-core` に `bf-plugin-hub-wiring` が現れない |
-| WARN（2026-07-20 専有 Linux ホストでの確定計測により「確定」区分へ更新。下記「再計測（2026-07-20・専有 Linux ホスト、基準 D 確定）」節参照） | D: NFR-6 無関係パス影響（実務許容帯内・狭義帯外） | 当時（2 回実行）: RPS 比 98.58〜99.71% / p95 比 100.01〜101.52%（詳細下記。Cursor Bugbot review 4727552092 指摘1対応でリンクコスト専用最小 example `hub_link_only.rs` へ切り替え後の数値）。2026-07-20 専有 Linux ホスト確定計測: RPS 比 99.49% / p95 比 99.32%（同一パラメータ `RUNS=5 DURATION=5s CONNECTIONS=32`。判定区分 WARN は不変） |
+| WARN（2026-07-20 専有 Linux ホストでの確定計測により「確定」区分へ更新。下記「再計測（2026-07-20・専有 Linux ホスト、基準 D 確定）」節参照） | D: NFR-6 無関係パス影響（実務許容帯内・狭義帯外） | 当時（2 回実行）: RPS 比 98.58〜99.71% / p95 比 100.01〜101.52%（詳細下記。review 4727552092 の指摘1対応でリンクコスト専用最小 example `hub_link_only.rs` へ切り替え後の数値）。2026-07-20 専有 Linux ホスト確定計測: RPS 比 99.49% / p95 比 99.32%（同一パラメータ `RUNS=5 DURATION=5s CONNECTIONS=32`。判定区分 WARN は不変） |
 
 **終了コード: 0（FAIL なし、PASS / WARN のみ）**
 
@@ -99,14 +99,14 @@ if env::var("BF_HUB_GATE").as_deref() != Ok("off") {
 比較する不備を含んでいた（advisor レビューで指摘、是正済み）。`crates/core/examples/
 minimal.rs` と同一形状の `GET /` ハンドラを追加してから再計測している。
 
-### 是正2（Cursor Bugbot review 4727552092 指摘1、PR #163）
+### 是正2（review 4727552092 の指摘1、PR #163）
 
 上記是正後も、比較対象に `hub_service_demo.rs`（PoC-6 相当のマルチテナント
 `/items` 系ハンドラ・シードストア・`Authenticator` を持つ実データ入り example）を
 使い続けていたため、`webrtc-nfr6-bench.sh` / `graphql-nfr6-bench.sh` が使う
 「`GET /` のみを持つ最小 example」パターンから外れ、**アプリケーション層の
 オーバーヘッド（マルチルート登録・ハンドラクロージャの `Arc`/`Clone` キャプチャ量等）
-がリンクコストの計測値へ混入していた**（Cursor Bugbot 指摘）。
+がリンクコストの計測値へ混入していた**（レビュー指摘）。
 
 是正: `crates/plugin-hub-wiring/examples/hub_link_only.rs`（`examples/minimal.rs` と
 同一の `GET /` のみを持ち、`BF_HUB_GATE=off` 未設定時のみ空 JWKS 構成の `TenantGate`

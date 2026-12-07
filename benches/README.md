@@ -412,7 +412,7 @@ cargo build --release -p fandhe-backend-core --example graphql_nfr6 --features g
 みを持つ最小 example）を使う。`examples/hub_service_demo.rs`（PoC-6 相当の
 マルチテナント `/items` 系ハンドラ・シードストア・`Authenticator` 呼び出しを持つ
 受け入れテスト用ダミーサービス）は使わない。アプリケーション層のオーバーヘッドが
-リンクコストの計測値へ混入するため（Cursor Bugbot review 4727552092 指摘1、PR #163）。
+リンクコストの計測値へ混入するため（review 4727552092 の指摘1、PR #163）。
 
 ```bash
 cargo build --release -p fandhe-backend-core --example minimal --no-default-features
@@ -683,7 +683,7 @@ REPORT_MD=benches/reports/task-2.4-plugin-accept.md bash benches/bench-accept-ex
 `cargo build --release --example core-bench -p fandhe-backend-core` は本 wrapper が
 専有ロック取得前に自動実行する）。専有ロック取得後に cargo/rustc の負荷が発生すると、
 静穏（quiescence）確認から計測開始までの間に 1 分間 loadavg が再び上昇し、静穏ゲートの
-意味が失われるため（イシュー #260 Bugbot 指摘対応。以前は `bench-accept.sh` が
+意味が失われるため（イシュー #260 のレビュー指摘対応。以前は `bench-accept.sh` が
 ロック取得後も無条件にビルドしていた）。`bench-accept.sh` は `SKIP_BUILD=1` を付けて
 呼び出され、内部の `cargo build` はスキップされる。`bench-accept.sh` を単体で
 （`bench-accept-exclusive.sh` を経由せず）実行する場合は従来どおり毎回ビルドする
@@ -711,14 +711,14 @@ PASS/FAIL/SKIP を判定する（レポート不在・「## 結論」セクシ�
 追記するため、レポートを手編集しなくても再計測結果を機械的に受け入れゲートへ
 反映できる（他セクションへの過去実測の引用に埋め込まれた総合判定文言は判定対象に
 含めない。複数「## 結論」セクションが存在する場合はレポート末尾に近い方＝直近の
-再計測結果を採用する。イシュー #260 Bugbot 指摘対応）。**BLOCKED（baseline /
+再計測結果を採用する。イシュー #260 のレビュー指摘対応）。**BLOCKED（baseline /
 `CORE_BIN` 未整備・事前ビルド失敗・専有ロック取得不能・静穏未達のいずれか）で
 終了する場合も、
 `bench-accept.sh` / `bench-accept-exclusive.sh` は必ず新しい「## 結論」セクションを
 （総合判定行なしで）REPORT_MD に追記する。判定ロジック（`lib/
 plugin-mechanism-conclusion-verdict.awk`）は「## 結論」セクションが見つかるたびに
 判定を無条件で上書きするため、この追記により古い PASS/FAIL がそのまま権威として
-残る事態（stale PASS）を防ぎ、正しく SKIP 扱いになる（イシュー #260 Bugbot 指摘対応）。**
+残る事態（stale PASS）を防ぎ、正しく SKIP 扱いになる（イシュー #260 のレビュー指摘対応）。**
 
 ## 定期実行（bench-schedule.yml、イシュー #285・#614）
 
@@ -946,7 +946,7 @@ bash benches/compression-e2e-exclusive.sh
 `compression-e2e-exclusive.sh` は `bench-accept-exclusive.sh` と同型の専有実行枠
 （flock 相互排他・静穏確認・環境スナップショット）を使う。**専有ロック取得後・
 静穏確認前**に `compression_e2e_bench` example をビルドする（イシュー #260 PR #268
-Bugbot 指摘 "Pre-lock build breaks exclusivity" の再発防止、`bench-accept-exclusive.sh`
+レビュー指摘 "Pre-lock build breaks exclusivity" の再発防止、`bench-accept-exclusive.sh`
 と同一順序規約）。`FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2）は専有ロック
 取得不能・ビルド失敗・静穏未達を表す BLOCKED（PASS へ丸めない）。**本スクリプトは
 `bench-accept.sh` と異なり PASS/FAIL の閾値判定を持たない**（比較計測であり

@@ -135,7 +135,7 @@ else
     pass "常時 BUSY 時は待機超過で return 1（BLOCKED 相当、PASS へ丸めない）"
 fi
 
-echo "===== wait_for_quiescence: QUIESCE_POLL_INTERVAL_SECS=0 でも有界待機で return 1 する（PR #193 Bugbot 指摘の回帰テスト） ====="
+echo "===== wait_for_quiescence: QUIESCE_POLL_INTERVAL_SECS=0 でも有界待機で return 1 する（PR #193 のレビュー指摘の回帰テスト） ====="
 get_loadavg1() { echo "5.0"; }
 list_busy_process_names() { :; }
 QUIESCE_WAIT_SECS=2

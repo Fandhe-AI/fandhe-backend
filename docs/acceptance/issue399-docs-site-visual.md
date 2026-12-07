@@ -41,7 +41,7 @@ fail-closed 可視化）と突き合わせて記録する。
 **FAIL 0 件・WARN 0 件**（機械テスト `cargo test -p fandhe-backend-docs-site` は無変更で回帰なし）。
 撮影中に **3 カラムレイアウトの右側 TOC が全 breakpoint で描画されない致命的な CSS カスケード順序
 バグ**を検出し、`site/assets/site.css` の 1 箇所で本 PR 内で修正した（「発見事項と対応」節参照）。
-また PR #413 の Cursor Bugbot レビューで、`scripts/docs-site-visual.sh` の撮影コマンドが
+また PR #413 のレビューで、`scripts/docs-site-visual.sh` の撮影コマンドが
 `--hide-scrollbars=false` を渡していたためスクロールバーが常に非表示のまま撮影されており、
 観点 4（横スクロール非発生）の証跡がその主張を実証できていない指摘を受けた。当該フラグを
 撮影コマンドから削除し（Chromium の `--hide-scrollbars` は値なしプレゼンス判定スイッチで
@@ -195,7 +195,7 @@ light/dark 全幅ショットに検索窓（プレースホルダ「ドキュメ
 | # | 内容 | 区分 | 対応 |
 |---|---|---|---|
 | 1 | 右側 TOC（3 カラムレイアウトの目玉機能）が CSS カスケード順序バグにより全 breakpoint で描画されない | 軽微かつスコープ内（`site/assets/site.css` 1 箇所の宣言順序修正） | **本 PR で修正済み**。修正前後の差分は本レポート「観点 1 の詳細」参照。修正後の再撮影で 1440px の 3 カラム描画を確認 |
-| 2 | `scripts/docs-site-visual.sh` の撮影コマンドが `--hide-scrollbars=false` を渡していたが、Chromium の `--hide-scrollbars` は値なしプレゼンス判定スイッチ（`base::CommandLine::HasSwitch`）のため `=false` を渡しても無効化されず、スクロールバーが常に非表示のまま撮影されていた。観点 4（横スクロール非発生）の証跡がその主張を実証できていなかった（PR #413 Cursor Bugbot 指摘） | 軽微かつスコープ内（`scripts/docs-site-visual.sh` のフラグ削除） | **本 PR で修正済み**。フラグ自体を撮影コマンドから削除し（Chromium 既定でスクロールバー表示）、全証跡を再撮影した。再撮影後の P4-1440-light 等でページ右端のスクロールバーが視認できることを確認済み |
+| 2 | `scripts/docs-site-visual.sh` の撮影コマンドが `--hide-scrollbars=false` を渡していたが、Chromium の `--hide-scrollbars` は値なしプレゼンス判定スイッチ（`base::CommandLine::HasSwitch`）のため `=false` を渡しても無効化されず、スクロールバーが常に非表示のまま撮影されていた。観点 4（横スクロール非発生）の証跡がその主張を実証できていなかった（PR #413 のレビュー指摘） | 軽微かつスコープ内（`scripts/docs-site-visual.sh` のフラグ削除） | **本 PR で修正済み**。フラグ自体を撮影コマンドから削除し（Chromium 既定でスクロールバー表示）、全証跡を再撮影した。再撮影後の P4-1440-light 等でページ右端のスクロールバーが視認できることを確認済み |
 
 上記以外に、8 観点の目視確認で新たな未解消の見た目上の問題（レイアウト崩れ・コントラスト
 不足・要素の欠落）は検出しなかった。

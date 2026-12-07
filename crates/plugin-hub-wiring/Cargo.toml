@@ -13,7 +13,7 @@ categories = ["authentication", "web-programming"]
 # テスト専用 RSA 鍵フィクスチャ（tests/fixtures/*.pk8）は crates.io 公開物に
 # 同梱する。src/（`#[cfg(test)]`）・tests/・examples/ が `include_bytes!` で
 # コンパイル時に参照しており、除外すると公開版クレートの cargo test・
-# examples ビルドがコンパイル不能になるため（PR #350 Bugbot 指摘）。
+# examples ビルドがコンパイル不能になるため（PR #350 のレビュー指摘）。
 # 鍵は tests/fixtures/README.md に「テスト専用・秘匿性なし・本番使用禁止」と
 # 明記された公開前提のフィクスチャであり、シークレット混入防止
 # （.claude/rules/security.md）の対象となる実運用鍵ではない。

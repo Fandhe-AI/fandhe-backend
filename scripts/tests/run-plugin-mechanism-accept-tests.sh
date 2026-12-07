@@ -139,7 +139,7 @@ assert_eq "同一セクション内 FAIL→PASS の順でも FAIL を優先" "FA
 rm -f "${fixture_e2}"
 
 echo "===== ケース f: 直近の再計測が BLOCKED（結論セクションに総合判定行なし）の場合、古い PASS を無効化する ====="
-echo "===== （stale PASS 回帰防止、イシュー #260 Bugbot 指摘対応） ====="
+echo "===== （stale PASS 回帰防止、イシュー #260 のレビュー指摘対応） ====="
 fixture_f="$(mktemp)"
 cat >"${fixture_f}" <<'EOF'
 # レポート

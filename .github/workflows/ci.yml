@@ -1277,15 +1277,15 @@ jobs:
       # 含まないため要求に合致する（選定理由は docs/acceptance/req3-openapi-generation.md
       # を参照）。サプライチェーン考慮でバージョン pin する（.claude/rules/security.md）。
       # `python3 -m openapi_spec_validator --version` は当該 CLI が `--version`
-      # フラグ自体を持たずエラー終了するため疎通確認に使えない（Bugbot 指摘、PR
+      # フラグ自体を持たずエラー終了するため疎通確認に使えない（レビュー指摘、PR
       # #141: 常に pip install が走ってしまう）。モジュールの `__version__` 属性で
       # 導入済みバージョンを直接判定する。インストールも `pip` コマンドではなく
-      # `python3 -m pip` で実行する（Bugbot 指摘、PR #141 review 3603198341: 素の
+      # `python3 -m pip` で実行する（レビュー指摘、PR #141 review 3603198341: 素の
       # `pip` は環境によって `python3` と異なるインタプリタを指すことがあり
       # （旧 self-hosted runner で実際に発生）、インストールしたパッケージが後続の
       # `python3 -m openapi_spec_validator` から見えず CI が不安定または恒常的に
       # 失敗しうる。インタプリタ一致の頑健化として runner 種別に依らず維持する）。
-      # このステップは openapi-two-stage ジョブ内で実行する（Bugbot 指摘、PR #150 review
+      # このステップは openapi-two-stage ジョブ内で実行する（レビュー指摘、PR #150 review
       # 4724126384: openapi-ts ジョブを新設した際にバリデータステップを誤って openapi-ts
       # 側にのみ残していたため、TS パイプラインが先に失敗すると openapi-two-stage が成功
       # していてもスキーマ検証が実行されない問題があった。REQ-3 の受け入れ条件・
@@ -1329,7 +1329,7 @@ jobs:
   # docs/design/openapi-typescript-pipeline.md を参照。node/npm ビルドを伴うため
   # schedule（日次、dep-audit のみを走らせる方針）からは除外する。openapi.json の構文
   # 妥当性検証（openapi-spec-validator）は openapi-two-stage ジョブ側で実行する
-  # （REQ-3 受け入れ条件・Bugbot 指摘 PR #150 review 4724126384）。
+  # （REQ-3 受け入れ条件・レビュー指摘 PR #150 review 4724126384）。
   # --------------------------------------------------
   openapi-ts:
     name: openapi-typescript 連携パイプライン（schema.d.ts 鮮度検証 → tsc --noEmit）
@@ -1657,7 +1657,7 @@ jobs:
     # standalone crate 3 個（http/routes 依存の再ビルド + stats_alloc 系の新規依存）の
     # cold build に加え、cargo-deny/cargo-audit のソースビルドインストール（dep-audit
     # ジョブと同一ツール）が乗るため、同ジョブと同水準の 30 分を確保する（codex-review
-    # PR #619 Bugbot 指摘対応。旧 15 分はコールドビルドのみを見込んでおり、
+    # PR #619 のレビュー指摘対応。旧 15 分はコールドビルドのみを見込んでおり、
     # cargo-tool-install 2 件分の所要時間が未加算だった）。
     timeout-minutes: 30
     steps:

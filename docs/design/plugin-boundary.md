@@ -1337,7 +1337,7 @@ WS 委譲タスクの世代キャンセル機構（5 節の Upgrade 型パター
 本来「コアからのプラグイン依存は禁止」を既定とするホワイトリスト方式だが、
 本タスク（TASK-2.1）着手時点でこの前提と `docs/spec/archive/04-requirements.pre-behavior.md`
 REQ-2 が要求する「feature flag + `dep:` 構文によるコンパイル時プラグイン
-機構」が衝突することが判明した（PR #129、Cursor Bugbot 指摘）。
+機構」が衝突することが判明した（PR #129、レビュー指摘）。
 
 3 拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`）はいずれも dyn
 互換性のため同期 API に限定されており（`crates/core/src/extension.rs`

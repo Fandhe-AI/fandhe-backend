@@ -545,7 +545,7 @@ Err・Close・別タスク・スナップショット前後の派生ケースを
 > **排出方式の改訂経緯（PR #736）**: 当初は両経路とも `try_recv()` を固定回数
 > （容量）行っていたが、満杯キューで `reserve()` 待ちだった `WsSender::close` が排出中に
 > 確定すると回数から漏れ、`close()` が `Ok` を返したのに Close が送られなかった
-> （Cursor Bugbot）。`Empty` まで無制限に取り出す修正は、送り続ける別タスクがいると
+> （レビュー指摘）。`Empty` まで無制限に取り出す修正は、送り続ける別タスクがいると
 > 終わらず（codex P0）、`Empty` 判定から受信側 drop までの間に確定した Close も失った
 > （codex P1）。回数を調整するのではなく、送信キューを封鎖してから排出する終了経路と、
 > 閉じずに容量回で打ち切る継続経路に分けることで、両方を構造的に解消した（終了経路が
@@ -833,7 +833,7 @@ Close 確定後に enqueue を試みた `send` は必ず `Err` になる。
   `1010`・`1015`・予約域 `1016..=2999`・`>=5000` を拒否）。`1010`（Mandatory
   Extension）はクライアント専用で、サーバーは送らない（RFC 6455 7.4.1 節）。
   tungstenite の `CloseCode::is_allowed()` は `1014`（Bad Gateway）を拒否するため
-  使わない（Cursor Bugbot 指摘対応）。
+  使わない（レビュー指摘対応）。
   tungstenite 自身は送信する Close フレームの code を検証しないため、API 境界
   （`WsSender::close`）での入力検証が必須（`.claude/rules/security.md`）。
 - reason は制御フレームの payload 上限 125 バイトから close code 分の 2 バイトを
@@ -935,7 +935,7 @@ cancel・idle timeout・クライアント Close・EOF・受信/送信エラー�
 
 `on_close` の呼び出し回数（ちょうど 1 回）と `CloseReason` の分類は変えない。
 
-### close 要求後の有界化（Cursor Bugbot 指摘対応、PR #736）
+### close 要求後の有界化（レビュー指摘対応、PR #736）
 
 `close()` を呼んでも、キューには先行する push が残りうる。受信を止めたクライアント相手
 ではその送出が止まり、Close ハンドシェイクに到達しなかった。さらにキューが満杯だと
