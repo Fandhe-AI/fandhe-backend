@@ -784,7 +784,7 @@ def analyze_pages(cur: str, rendered: str) -> dict:
     begin_line, end_line = r_lines[rb], r_lines[re_]
     # `cur` は呼び出し側（main）が `\r\n` → `\n` に正規化済みの文字列（core.autocrlf で CRLF になった pages.yml でも、
     # 区間・追加 paths が LF のファイルと同じ結果になる）。正規化は 1 回だけ行う（ここでも行うと `\r\r\n` の
-    # ような単独の `\r` まで消えてしまう）。行の途中・行末に残った単独の `\r` は、従来どおり不正として扱う。
+    # ような単独の `\r` まで消えてしまう）。行の途中・行末に残った単独の `\r` は、不正として扱う。
     lines = cur.split("\n")
     hits = [i for i, l in enumerate(lines) if f"{USER_PATHS_TAG}:" in l]
     if not hits:

@@ -11,7 +11,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/comment-code/SKILL.md",
-      "computedHash": "64d08822a5571ffa73d414b486cd6a0d6c1a3018bcf15081bbb77334124ad5e0"
+      "computedHash": "0b319af006dc489050dc3d35a4a83d1fec3d73faedc7ea0735caf85a7ae01037"
     },
     "commitlint": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -35,7 +35,7 @@
       "source": "Fandhe-AI/agent-util-skills",
       "sourceType": "github",
       "skillPath": "skills/create-html-report/SKILL.md",
-      "computedHash": "9f6a4de774dc2f7b9f9d61947e45ab67b93a9f1cba9cad46fdfc25cdcbdc469c"
+      "computedHash": "4f2fdc2081cc5645e6c8a2051bffa48611edbb677bf6fa206586300ccfc41f2c"
     },
     "create-issue": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -47,7 +47,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/create-issue-tree/SKILL.md",
-      "computedHash": "ae0d35d51c936562535b2b8dd35dc32aa3d725bd8befd16c521484d3aee32a28"
+      "computedHash": "d0fd3460433ee5cc4de9345daf3b9679bb55d3f2725913f4e6c469f6ba110766"
     },
     "create-plan": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -83,7 +83,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/implement-issue-tree/SKILL.md",
-      "computedHash": "3d6a7d39276cb977be30792181aff91e8b82072b2d8f02ce866bae456bc52c46"
+      "computedHash": "d6e8d7a7714c9e6c2d9ee86c32119b516921664f23517eba398321bbba5bbd5b"
     },
     "implement-review": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -179,7 +179,7 @@
       "source": "Fandhe-AI/agent-util-skills",
       "sourceType": "github",
       "skillPath": "skills/setup-github-pages/SKILL.md",
-      "computedHash": "b3aaecf4fbaed3a56633491dd6f9b663b391ad02c5591a0a892a8c33f25647b7"
+      "computedHash": "e1ee7b4c608d92758588d4996be520c68c4cd828b847343f266c2f1a1c809d3b"
     },
     "sync-skills-lock": {
       "source": "Fandhe-AI/agent-cli-skills",

@@ -352,8 +352,7 @@ def render_bar(chart, ids, interactive):
     ns, nc = len(series), len(cats)
     # report-spec.md は "single" を単一系列専用（値の直接ラベル付き描画）と
     # 公開契約している。複数系列を "single" のまま受理すると grouped と同じ
-    # 描画経路に流れて文書と実装が食い違うため、ここで明示的に拒否する
-    # （レビュー指摘に基づく契約整合）。
+    # 描画経路に流れて文書と実装が食い違うため、ここで明示的に拒否する。
     if mode == "single" and ns != 1:
         raise SpecError(f"bar chart '{chart.get('title')}' の mode 'single' は "
                         f"単一系列専用（series が{ns}件）。複数系列は 'grouped' を使用すること")
@@ -1183,7 +1182,7 @@ def render_gantt(chart, ids, interactive):
             else:
                 # end は inclusive（当日いっぱい）として扱い、翌日 0 時までをバー幅にする。
                 # (end - start).days のままだと同日タスクが幅 0 に潰れ、複数日タスクも
-                # 1 日分短く描画される（Bugbot Medium 指摘）
+                # 1 日分短く描画される。
                 x0, x1 = x(parse_date(t["start"])), x(parse_date(t["end"]) + datetime.timedelta(days=1))
                 bh = 16
                 out.append(f'<rect x="{x0:.1f}" y="{cy_ - bh / 2:.1f}" width="{max(x1 - x0, 2):.1f}" '
