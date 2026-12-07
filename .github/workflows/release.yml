@@ -12,8 +12,8 @@
 # - `uses:` の 40 桁 SHA 固定。Trusted Publishing は呼ばれる側のワークフローを区別しないため、
 #   可変参照にすると呼ばれる側の変更が本リポジトリの公開権限でそのまま動く（同設計 §7.2）。
 #   更新は本ファイルの PR で行い、呼ばれる側の差分をレビューする（AGENTS.md の @latest 規約の例外）。
-# - 起動は workflow_dispatch だけ。`v*` タグ push では起動しない。fork PR からシークレットへ
-#   到達させないため `pull_request` も付けない（.claude/rules/ci.md）。
+# - 起動は workflow_dispatch だけ。`v*` タグ push では起動しない。fork PR から公開の権限
+#   （ID トークン・environment）へ到達させないため `pull_request` も付けない（.claude/rules/ci.md）。
 # - `mode` の既定 `dry-run-only`。`publish` は `expected_sha`（承認したコミットの 40 桁 SHA）が
 #   実行コミットと一致するときだけ進み、environment `crates-io-release` の required reviewers の
 #   承認を待つ。AI・CI による自動 publish は行わない（feature-modification.md の自動マージ禁止と同一原則）。

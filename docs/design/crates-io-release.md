@@ -254,7 +254,15 @@ lockstep のため新規クレートは同じ版の内部クレートに依存�
 2. 同じ SHA で上の手順 4 を行う。依存順で新規クレートより前のクレートは公開され、新規クレートの
    `cargo publish` は crates.io に拒否されて、事後照合が「could not confirm that the crate was
    published」で止まる（新規クレートより後は公開されない）。`https://crates.io/api/v1/crates/<新規クレート>`
-   が 404 のままであることを確かめる
+   が 404 のままであることを確かめる。
+   - 起動の直前と environment の承認の直前にも、同じ URL が 404 であることを確かめる。404 でなければ
+     起動・承認しない。第三者が名前を取り、そのクレートに本リポジトリの値で Trusted Publishing を
+     登録していると（crates.io は登録にリポジトリ側の同意を求めない）、OIDC のトークンがそのクレートにも
+     効き、run は止まらずに本リポジトリの `.crate` をそのクレートへ公開して後続まで進む。確認は
+     この間隔を分単位に縮めるだけで、なくしはしない
+   - run が新規クレートで止まらずに「published and verified」と出したら、直ちに run を cancel し、
+     `https://crates.io/api/v1/crates/<新規クレート>/owners` で owner を確かめて、所有者が
+     yank の要否を判断する
 3. 所有者がローカルで新規クレートだけを公開する。手順 1 の SHA を新しい作業ツリー
    （`git worktree add --detach`）へ checkout し、`git status --porcelain --ignored` が空で、
    ツールチェーンが手順 1 の run の `release / package` と同じ版の stable であることを確かめる
@@ -263,10 +271,16 @@ lockstep のため新規クレートは同じ版の内部クレートに依存�
    手順 1 で控えた値と一致するときだけ、同じ `CARGO_TARGET_DIR` で
    `cargo publish -p <新規クレート> --locked --no-verify --registry crates-io` を実行する
    （一致しないまま公開すると、手順 5 の再開が `cksum` の不一致で止まる）。トークンは次のとおり扱う
-   - 所有者本人の crates.io API トークンで、スコープは `publish-new`、有効期限は 1 時間以内にし、
-     公開の直後に crates.io の API Tokens の画面で revoke する
-   - `set +x` の後に `read -s` で受け、`export` せず、その 1 回の `cargo publish` の環境にだけ渡す。
-     ファイル・シェル履歴・ログに残さない
+   - 所有者本人の crates.io API トークンで、endpoint scope は `publish-new`、crate scope は
+     新規クレートの名前だけにする。有効期限は選べる最短（画面の日付指定で翌日）にし、公開の直後に
+     crates.io の API Tokens の画面で revoke する
+   - サブシェルの中で `set +x` の後に `read -s` で受け、空でないことを確かめ、`export` せず、
+     その 1 回の `cargo publish` の環境にだけ渡す。ファイル・シェル履歴・ログに残さない
+   - 同じサブシェルで `CARGO_REGISTRY_CREDENTIAL_PROVIDER`・
+     `CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS`・`CARGO_REGISTRIES_CRATES_IO_CREDENTIAL_PROVIDER` を
+     `cargo:token` に、`CARGO_HTTP_SSL_VERIFY` を `true` にしてから cargo を動かす。
+     所有者の設定の credential provider が `cargo:token` を含まないと、渡したトークンではなく
+     `cargo login` などで保存済みの別のトークンで公開され得るため
    - `--no-verify` を付ける（検証ビルドは CI の `release / build` が同じ SHA で済ませている。
      付けないと依存の `build.rs`・proc-macro がトークンのある環境で動く）
    - 所有者の `~/.cargo/config.toml` と環境変数（`RUSTC_WRAPPER`・credential provider・
