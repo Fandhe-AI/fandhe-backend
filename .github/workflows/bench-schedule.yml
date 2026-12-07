@@ -216,7 +216,7 @@ jobs:
         if: always() && steps.bench.outcome == 'success' && (steps.bench.outputs.status == '1' || steps.bench.outputs.status == '3') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
-        # 月次側（`ref` ステップ）と同じ複数 run 走査で解決する（cursor[bot]
+        # 月次側（`ref` ステップ）と同じ複数 run 走査で解決する（
         # レビュー Medium 指摘対応: per_page=1 だと main に変更がない週・同一
         # SHA 再実行では直近成功 run の head_sha が現在の SHA と一致しただけで
         # 追撃が skip され、FAIL/INCONCLUSIVE Issue から二次判定の証跡が
@@ -532,7 +532,7 @@ jobs:
         # 参照コミットが解決できなかった場合も「継続検証体制の喪失」として起票する
         # （silent skip 禁止。BLOCKED 相当の終了コード 2 を採用）。
         #
-        # `steps.ref.outcome == 'success'` を必須条件に加える（cursor[bot] レビュー
+        # `steps.ref.outcome == 'success'` を必須条件に加える（レビュー
         # 指摘対応、週次 bench-accept ジョブの `steps.bench.outcome == 'success'`
         # ガードと同一パターン）: checkout / rustup 導入 / oha 導入 / cur バイナリの
         # ビルドのいずれかが失敗すると「ref」ステップ自体が skip され、
@@ -654,7 +654,7 @@ jobs:
           # 「参照コミット未解決」（下の分岐）と誤認しうる。ジョブは前段の失敗により
           # 既に failure 状態のため、ここでは判定結果が存在しない旨を明示して
           # 1 で終了するに留め、誤った BLOCKED（終了コード 2）理由を出さない
-          # （cursor[bot] レビュー指摘対応、週次 bench-accept ジョブの
+          # （レビュー指摘対応、週次 bench-accept ジョブの
           # `BENCH_OUTCOME != 'success'` ガードと同一パターン）。
           if [ "${REF_OUTCOME}" != "success" ]; then
             echo "参照コミット解決ステップが実行されていません（前段の checkout / toolchain / oha 導入 / cur バイナリビルドいずれかの失敗等）。判定結果を反映できないため終了します" >&2
