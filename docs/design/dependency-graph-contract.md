@@ -941,6 +941,26 @@ E（閉包違反候補）と判定された（後続コミットで `examples/wi
    （`WebRtcConfig`）を example 経由で外部から駆動して計測・記録するのみである。
    `benches/*` を D に加える是正は 4.3 節〜4.6 節と同一の別 Issue 対象とする
 
+### 4.22 記載例（PR #1042、外部レビューサービスの名称の削除）
+
+契約を終了した外部レビューサービスの名称を、現在のファイルから消すだけの文言変更
+（オーナー指示 2026-12-07）で、`crates/plugin-hub-wiring/Cargo.toml` のコメントと
+`crates/plugin-websocket/src/session.rs` の文字列（A 判定）に加え、以下 5 件が
+E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1042
+2. **E ファイルパス**:
+   - `.claude/rules/code-comment-style.md`
+   - `.config/nextest.toml`
+   - `benches/README.md`
+   - `benches/reports/task-2.4-plugin-accept.md`
+   - `benches/reports/task-9.5-hub-wiring-performance.md`
+3. **閉じない理由**: 4.3 節〜4.6 節・4.10 節・4.11 節と同一の運用上のギャップ（分類規則 D が
+   `.claude/**`（`CLAUDE.md`・`AGENTS.md` 以外）・`.config/*`・`benches/*` を含まない）により
+   E 判定となる、コメント・説明文中の出典表記の言い換えである
+4. **正当性根拠**: 変更はコメント・説明文・テストの失敗メッセージの文言のみで、拡張点 trait と
+   シームの契約・プラグイン実装ロジック・依存方向（1 節）に影響しない
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
