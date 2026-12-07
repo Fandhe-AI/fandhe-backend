@@ -138,7 +138,7 @@ payload には**入力の束縛** `inputSha256` を入れる。残置バイト�
 | `checks`（チェック総数 = check-run + commit status） | monitor が 3e・3 の観測状態表で使う。ホストは `state: timeout` かつ `checksTotal === 0` を conflicting（base 取り込み）へ再判定する | **する**。monitor が `checksObservation` に転記した封筒を `applyChecksObservation` が nonce・sha256・`inputSha256`・`mode`・`err` で照合し、通ったときだけ total を `checksTotal` に採用する。欠落・不正・取得失敗は `checksTotal` を省略する（従来の「取得失敗は省略」と同じ。timeout は 0 件再判定を受けず次ラウンドへ回る） |
 | `pr`（state・mergeable・headSha・bound。取得失敗は err:1 かつ bound:-1 = 不明で、想定外の PR = 0 と区別する） | monitor の MERGED / CLOSED / CONFLICTING の分岐と PR 照合（bound = 想定ブランチ・base・fork でない・closing issue） | しない（monitor が読むだけ。ホストの PR 照合 `prBindingProblem` は別経路で独立に行う） |
 | `required`（required context の不足件数） | autoMerge ラン専用の 3g。`ready` を返す前の助言的確認 | しない（発行元束縛は merge-exec (v-b) が独立に検証する。名前の存在確認は助言） |
-| `reviews`（外部 App のレビュー・check-run 件数） | cursor のレビュー到着待ち・外部 App の起動確認 | しない（merge-exec が `external-review-missing` を独立に判定する） |
+| `reviews`（外部 App のレビュー・check-run 件数） | 外部 App の起動確認 | しない（merge-exec が `external-review-missing` を独立に判定する） |
 | `threads` / `threads-detail`（未解決スレッド） | unresolved-comments の判定と fix への指摘の受け渡し | しない（merge-exec が未解決スレッド数を自分で再取得する） |
 | `review-history`（PR の全スレッドの履歴） | push する fix が前の巡の指摘と箇所ごとの巡の数を知るため。手元の CLI での調査 | しない（表示専用。ホストは出力を読まず、マージ・resolve・停止の判定に使わない） |
 
@@ -467,7 +467,7 @@ payload に入れるのは整数・固定語彙（verdict / stage / detail）・
 | checks | `checks-not-green`（総数 0・合格以外あり・終了コード 8 = pending あり〔一過性 = `err 0`。出力が解析できれば解析結果で、全件 green に読めても止める〕。8 以外の非 0 終了・時間切れ・解析失敗は取得失敗 = `err 1`） | 手順 3 |
 | threads | `unresolved-threads` / `head-moved`（取得失敗） | 手順 4 |
 | mergeable | `not-mergeable`（CONFLICTING のみ。UNKNOWN は止めない） | 手順 4 |
-| external | `external-review-missing` / `checks-not-green`（cursor 以外の check-run が不合格） | 手順 4b |
+| external | `external-review-missing` / `checks-not-green`（check-run が不合格） | 手順 4x |
 
 移行時の手順との差は、各 ruleset の `enforcement` が `active` であることの検査を足した 1 点だけ（`evaluate` / `disabled` を通さない側にだけ厳しい。`ruleset-policy.md` の「strict 以外の必須構成」表の enforcement 行に対応）。
 
@@ -544,7 +544,7 @@ monitor の CI 完了待ち（旧 `gh pr checks --watch`）を、第 2 弾の `o
 
 - check-run と commit status を、`lib/observe-snapshot-lib.sh` の GraphQL 1 回（rollup の `contexts`。100 件を超えるときだけ追いページ）で全件読み、REST 形へ写してから `lib/observe-checks-lib.sh` の純関数 `checks_classify` で「合格 / 未完了 / 不合格」に分類する。payload は既存の `checkRuns` / `statuses` / `total` に `passed` / `pending` / `failed` の 3 つの整数を足したもの（`--until` を付けた checks だけ。通常の checks の payload の形は変えない）。
 - 分類は `merge-gate.sh` と同じ側に倒す。check-run は `(.conclusion // .status)` が `success` / `neutral` / `skipped` なら合格、`queued` / `in_progress` / `waiting` / `pending` / `requested` なら未完了、**それ以外はすべて不合格**（`failure` / `cancelled` / `timed_out` / `action_required` / `stale` / `startup_failure` と未知の語彙）。commit status は `success` が合格、`pending` が未完了、それ以外は不合格。combined status の最上位の `state` は使わない（status が 0 件でも `pending` を返すため）。形の違う入力は件数を出さず取得失敗にする（0 件に畳まない）。
-- **重複排除と射影。** REST の `/commits/<sha>/check-runs` は古い check suite の `cancelled` を新しい `success` と並べて返す（実測: ある PR の head で REST 12 件・一意 7 件）。`gh pr checks`（`merge-gate.sh` が使う）は最新だけを見るので、揃えないと failed が誤って増え fix 予算を空費する。分類の前に、同じ `(app.id, name)` の check-run は `id` 最大の 1 件、同じ `context` の commit status も `id` 最大の 1 件に畳む（`checks_latest`。`id`〔数値〕か名前を持たない要素、`app.id` が数値でない〔null・欠落〕check-run は発行元を確かめられないので畳まずそのまま数える）。件数・総数・payload の `checkRuns` / `statuses` も畳んだ後の数。`status` が未完了語彙の check-run は `conclusion` を持っていても未完了に数える。取得時に分類へ必要な `id` / `name` / `status` / `conclusion` / `app.id`（status は `id` / `context` / `state`）だけに射影し、JSON は `jq --argjson`（1 引数）ではなく標準入力で渡す（Linux の 1 引数 128 KiB 上限で、巨大な `output.text` を含む応答が E2BIG になるのを防ぐ）。
+- **重複排除と射影。** REST の `/commits/<sha>/check-runs` は古い check suite の `cancelled` を新しい `success` と並べて返す（実測: ある PR の head で REST 12 件・一意 7 件）。`gh pr checks`（`merge-gate.sh` が使う）は最新だけを見るので、揃えないと failed が誤って増え fix 予算を空費する。分類の前に、同じ `(app.id, name)` の check-run は `id` 最大の 1 件、同じ `context` の commit status も `id` 最大の 1 件に畳む（`checks_latest`。`id`〔数値〕か名前を持たない要素、`app.id` が数値でない〔null・欠落〕check-run は発行元を確かめられないので畳まずそのまま数える）。GraphQL の rollup 由来の commit status は `id` が null なので、同じ `context` は `createdAt`〔ISO 8601 の文字列比較〕が最大の 1 件に畳む（`createdAt` が無い・空・文字列でない要素と同時刻の要素は先後が決まらないので畳まず数える）。名前の形の検査（`CHECKS_SAFE_NAME_RE`）は両端を `\A` / `\z` で固定する（jq の `$` は末尾の改行の前でも一致する）。件数・総数・payload の `checkRuns` / `statuses` も畳んだ後の数。`status` が未完了語彙の check-run は `conclusion` を持っていても未完了に数える。取得時に分類へ必要な `id` / `name` / `status` / `conclusion` / `app.id`（status は `id` / `context` / `state`）だけに射影し、JSON は `jq --argjson`（1 引数）ではなく標準入力で渡す（Linux の 1 引数 128 KiB 上限で、巨大な `output.text` を含む応答が E2BIG になるのを防ぐ）。
 - **met は「未完了が 0 件」**。不合格があっても未完了が 0 なら met で、全チェックの完了を待つ（失敗を見つけても早く返さない）。総数 0 件も未完了 0 なので met（`total: 0`）で、0 件で待ち続けない。0 件の扱い（コンフリクト再判定 #479・3e の有界待機）は monitor の手順 3e が決める。
 
 ### 待ち時間の総上限（現行と同じ 40 分）
