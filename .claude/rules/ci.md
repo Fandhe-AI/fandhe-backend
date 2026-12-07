@@ -106,7 +106,7 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   required にしない代わりに、implement-issue-tree の args `coveredChecks` で「gate が代表するチェック」
   として宣言し、G0 の client-only と checks 段の判定から外す（Fandhe-AI/agent-cli-skills#1126、
   2026-12-06 オーナー決定）
-  - autoMerge で実行するときの宣言: `"externalChecks": [{"app": "cursor", "context": "Cursor Bugbot"}]`
+  - autoMerge で実行するときの宣言: `"externalChecks": []`
     と `"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"},
     "covers": ["ai-review / codex / *", "ai-review / antigravity / *", "ai-review / local-llm / *"]}]`
   - 除外が効く条件: gate が required に App ID 束縛で載り、HEAD で success し、PR が `.github` を
@@ -117,7 +117,6 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
     codex・antigravity で、local LLM（`ai-review / local-llm / *`）は gate の外の参考レビューのため
     結果をマージ条件にしない。gate の `needs` の中身は呼び出し先の版で変わり、G0 は検出できない。
     その変更は Fandhe-AI/actions 側のレビューと `multi-gate.test.mjs` で扱う
-- 外部アプリの `Cursor Bugbot`
 - branch protection（classic）は未設定。ruleset のみが正
 
 守ること:

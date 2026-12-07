@@ -53,10 +53,6 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "Cursor Bugbot",
-            "integration_id": 1210556
-          },
-          {
             "context": "WebRTC rebind e2e（standalone crate、#507）",
             "integration_id": 15368
           },
