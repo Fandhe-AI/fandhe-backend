@@ -145,7 +145,7 @@ assert_exit "d. context を1件追加" 1 "${RUN_EC}"
 # ==================================================
 VARIANT_E="${WORK_DIR}/variant-e.json"
 make_variant "${VARIANT_E}" \
-    '.rules |= map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(if .context == "Cursor Bugbot" then .integration_id = 999999 else . end) else . end)'
+    '.rules |= map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(if .context == "ci-complete" then .integration_id = 999999 else . end) else . end)'
 STUB_LIST_FILE="${BASE_LIST}" STUB_RULESET_FILE="${VARIANT_E}" run_target --check
 assert_exit "e. integration_id 変更" 1 "${RUN_EC}"
 

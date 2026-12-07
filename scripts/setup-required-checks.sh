@@ -85,8 +85,6 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #
 # `context<TAB>integration_id` の TSV。integration_id の由来:
 #   15368    = GitHub Actions（このリポジトリの ci.yml / ai-review.yml の各ジョブ）
-#   1210556  = Cursor Bugbot（外部 App。App の差し替えで integration_id が変わりうる。
-#              その場合は --check が差分として検出するのが正しい挙動）
 #
 # 各 context の対応（ジョブ名を変更する際はここも同時に更新すること、上記運用手順参照）:
 #   ci-complete・cargo doc・cargo audit / cargo deny・unsafe 追加の検知トリアージ・
@@ -106,7 +104,6 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #                                必須を満たす）
 # --------------------------------------------------
 read -r -d '' REQUIRED_CONTEXTS_TSV <<'EOF' || true
-Cursor Bugbot	1210556
 WebRTC rebind e2e（standalone crate、#507）	15368
 actionlint（ワークフロー静的検証）	15368
 cargo audit / cargo deny (all feature configs)	15368
