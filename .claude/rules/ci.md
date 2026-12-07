@@ -102,10 +102,21 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   `cargo test (<os>)` は 3 OS ごと。ubuntu と windows は matrix の展開名、macOS は同じ名前の単独ジョブ
   `fmt-macos` / `clippy-macos` / `test-macos`）と集約ジョブ `ci-complete`
 - `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity の結果を見る。
-  provider ごとの `ai-review / codex / review` 等は必須に入れない）。provider ごとの check を required に
-  しないため、implement-issue-tree の autoMerge G0 はこの repo の PR を辞退する（fail-closed）。スキル側の
-  除外宣言（Fandhe-AI/agent-cli-skills#1126）で解決する予定で、それまでは自動マージが止まることを
-  受け入れる（2026-12-06 オーナー決定）
+  provider ごとの `ai-review / codex / review` 等は必須に入れない）。provider ごとの check は
+  required にしない代わりに、implement-issue-tree の args `coveredChecks` で「gate が代表するチェック」
+  として宣言し、G0 の client-only と checks 段の判定から外す（Fandhe-AI/agent-cli-skills#1126、
+  2026-12-06 オーナー決定）
+  - autoMerge で実行するときの宣言: `"externalChecks": [{"app": "cursor", "context": "Cursor Bugbot"}]`
+    と `"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"},
+    "covers": ["ai-review / codex / *", "ai-review / antigravity / *", "ai-review / local-llm / *"]}]`
+  - 除外が効く条件: gate が required に App ID 束縛で載り、HEAD で success し、PR が `.github` を
+    変えていないとき。どれかを満たさなければ従来どおり辞退する（fail-closed）。宣言の無い実行と、
+    `coveredChecks` を持たない版の implement-issue-tree（スキルは `update-external.yml` の
+    「エージェントスキルを最新に更新」PR で入る）でも止まる
+  - 除外の根拠は人の判断: gate（`ai-review-multi.yml@latest` の中）が `needs` で代表するのは
+    codex・antigravity で、local LLM（`ai-review / local-llm / *`）は gate の外の参考レビューのため
+    結果をマージ条件にしない。gate の `needs` の中身は呼び出し先の版で変わり、G0 は検出できない。
+    その変更は Fandhe-AI/actions 側のレビューと `multi-gate.test.mjs` で扱う
 - 外部アプリの `Cursor Bugbot`
 - branch protection（classic）は未設定。ruleset のみが正
 
