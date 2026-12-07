@@ -155,7 +155,7 @@ PoC-9 の可否判定正解率（5/5、100%）との対比: 第三者測定で�
 記入した行は、本レポートを実装・マージした `aLiz-Nancy` アカウントによる**自己記録**である
 （PR #122「TASK-12.4-2 プロトコル・タスク定義・採点ハーネス整備」、PR #167「TASK-12.4
 第三者検証の実測定を実施し結果を記録」（本レポートの実測結果を記録した PR）はいずれも
-author = mergedBy = `aLiz-Nancy` であり、review は `cursor` ボットの COMMENTED のみで
+author = mergedBy = `aLiz-Nancy` であり、review は外部レビュー App のボットの COMMENTED のみで
 APPROVED の人間 review イベントは 0 件。調査で確定した provenance に基づく）。
 GitHub 上の独立した review approval イベントに裏付けられていないため、**外部人間承認とし
 ては未成立**である。自己記録は監査証跡として削除せず保持し、実態に即して以下のとおり
@@ -164,7 +164,7 @@ GitHub 上の独立した review approval イベントに裏付けられてい�
 
 | 役割 | 氏名 | 日付 | 状態 |
 |------|------|------|------|
-| 実測定実施者（AI 主導セッションによる実施） | AI 主導セッション | 2026-07-18 | PR #167（author = mergedBy = `aLiz-Nancy`、review イベントは cursor ボット COMMENTED のみ）にて実施記録。**外部人間承認としては未成立** |
+| 実測定実施者（AI 主導セッションによる実施） | AI 主導セッション | 2026-07-18 | PR #167（author = mergedBy = `aLiz-Nancy`、review イベントは外部レビュー App のボットの COMMENTED のみ）にて実施記録。**外部人間承認としては未成立** |
 | AI 実装/マージセッション（`aLiz-Nancy` アカウント）による自己記録 — レビュー承認 | `aLiz-Nancy` | 2026-07-18 | PR #122（プロトコル・ハーネス整備）にて記録済み。**外部人間承認としては未成立**（PR #122・#167 いずれも APPROVED の人間 review イベント無し） |
 | **独立した外部人間ユーザーによる承認**（GitHub review approval 等、`aLiz-Nancy` アカウント以外の実在人間によるもの） | — | — | **PENDING**（本イシュー #241 の PR レビューフローで実在の人間が記入する。AI は自己記入しない） |
 

@@ -165,7 +165,7 @@ TASK-12.4 の担当区分は spec 上「人間」（`docs/spec/05-tasks.md` 359 
 記録」行は、本レポートを実装・マージした `aLiz-Nancy` アカウントによる**自己記録**である
 （PR #127「TASK-12.4-1 プロトコル・タスク定義・ハーネス整備」、PR #167「TASK-12.4 第三者
 検証の実測定を実施し結果を記録」（本レポートの実測結果を記録した PR）はいずれも
-author = mergedBy = `aLiz-Nancy` であり、review は `cursor` ボットの COMMENTED のみで
+author = mergedBy = `aLiz-Nancy` であり、review は外部レビュー App のボットの COMMENTED のみで
 APPROVED の人間 review イベントは 0 件。調査で確定した provenance に基づく）。GitHub 上の
 独立した review approval イベントに裏付けられていないため、**外部人間承認としては未成立**
 である。この自己記録は監査証跡として削除せず保持し、実態に即して以下のとおり再ラベルする。
@@ -174,6 +174,6 @@ APPROVED の人間 review イベントは 0 件。調査で確定した provenan
 
 | 項目 | 状態 |
 |------|------|
-| AI 実装/マージセッション（`aLiz-Nancy` アカウント）による自己記録 — 本レポート・プロトコルの記録 | 2026-07-18、`aLiz-Nancy`。PR #127（プロトコル・タスク定義整備、author = mergedBy = `aLiz-Nancy`、review は cursor ボット COMMENTED のみ）にて記録。**外部人間承認としては未成立** |
+| AI 実装/マージセッション（`aLiz-Nancy` アカウント）による自己記録 — 本レポート・プロトコルの記録 | 2026-07-18、`aLiz-Nancy`。PR #127（プロトコル・タスク定義整備、author = mergedBy = `aLiz-Nancy`、review は外部レビュー App のボットの COMMENTED のみ）にて記録。**外部人間承認としては未成立** |
 | AI 実装/マージセッション（`aLiz-Nancy` アカウント）による自己記録 — 実測定の実施・数値確定 | 2026-07-18、`aLiz-Nancy`。完遂率 8/10（80%）を本タスクの実測値として PR #167（author = mergedBy = `aLiz-Nancy`、review イベント無し）にて記録。確定値の最終判定は TASK-12.5〜12.7 のスコープ。**外部人間承認としては未成立** |
 | **独立した外部人間ユーザーによる承認**（GitHub review approval 等、`aLiz-Nancy` アカウント以外の実在人間によるもの） | **PENDING**（本イシュー #241 の PR レビューフローで実在の人間が記入する。AI は自己記入しない） |
