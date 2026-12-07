@@ -875,7 +875,11 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
 SHA pin の除去を求めない）。根拠は Fandhe-AI/actions の `docs/crates-release.md` §7.2: crates.io の
 Trusted Publishing は呼ばれる側のワークフローを区別しないため、可変参照だと呼ばれる側の変更が
 本リポジトリの公開権限のまま動く。呼び出しジョブの `permissions` はそのまま呼ばれる側の publish
-ジョブの権限になるため、`auth: token` の間は `contents: read` だけにする（権限の拡大ではなく、
-拡大しないための注記）。`uses:` のジョブには `timeout-minutes` を書けないため、上限は呼ばれる側の
+ジョブの権限になる。認証は `auth: oidc`（crates.io の Trusted Publishing）なので、呼び出しジョブ
+（`release`）だけが `contents: read` と `id-token: write` を持ち、それ以外の権限は足さない。
+呼び出しジョブの `id-token: write` は OIDC のトークン交換に要る最小の権限で、指摘しない。
+同じワークフローのほかのジョブ（`verify`）とトップレベル（`{}`）に `id-token: write` を足す変更、
+呼び出しジョブにそれ以外の権限を足す変更、`secrets:`（`CARGO_REGISTRY_TOKEN` や `inherit`）を
+渡す変更は P1 とする。`uses:` のジョブには `timeout-minutes` を書けないため、上限は呼ばれる側の
 各ジョブと `publish-timeout-minutes` の入力が持つ（「CI ワークフローの規約違反」の
 `timeout-minutes` 欠落に当たらない）。

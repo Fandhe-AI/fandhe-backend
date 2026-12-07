@@ -7,7 +7,8 @@
 #
 # 変えてはならないもの:
 # - ファイル名 `release.yml` と environment `crates-io-release`。crates.io の Trusted Publishing は
-#   この 2 つで照合する（`job_workflow_ref` は見ない）。現状はトークン認証。
+#   この 2 つ（とリポジトリ）で照合する（`job_workflow_ref` は見ない）。公開対象の全クレートに
+#   この値で登録済み（Fandhe-AI/actions#420）。
 # - `uses:` の 40 桁 SHA 固定。Trusted Publishing は呼ばれる側のワークフローを区別しないため、
 #   可変参照にすると呼ばれる側の変更が本リポジトリの公開権限でそのまま動く（同設計 §7.2）。
 #   更新は本ファイルの PR で行い、呼ばれる側の差分をレビューする（AGENTS.md の @latest 規約の例外）。
@@ -21,9 +22,12 @@
 # 除く全部）。lockstep バージョニング（同 7 節）のため `crate` は `all` だけを選べる。呼ばれる側が
 # 依存順（http → plugin 9 種 → routes → core → plugin-csrf → plugin-jwt → plugin-hub-wiring）に
 # 1 件ずつ公開し、公開済みで内容（cksum）が一致するものは飛ばす。
-# 認証は org シークレット `CARGO_REGISTRY_TOKEN`（`auth: token`）。`secrets:` で名指しして渡し
-# （`secrets: inherit` は使わない）、呼ばれる側は publish ジョブの公開ステップにだけ渡す。
-# OIDC（Trusted Publishing）への移行は Fandhe-AI/actions の Phase 3 で行う。
+# 認証は crates.io の Trusted Publishing（OIDC、`auth: oidc`）。呼ばれる側の publish ジョブが
+# `rust-lang/crates-io-auth-action` で 30 分有効のトークンを得て公開ステップにだけ渡す。
+# API トークン（secret）は渡さない（`secrets:` も `secrets: inherit` も書かない）。
+# Trusted Publishing は crates.io に既にあるクレートにしか使えないため、新規クレートの初回公開は
+# 本ワークフローではできない。所有者が API トークンでローカルから公開してから登録する
+# （docs/design/crates-io-release.md 6 節「新規クレートの初回公開」）。
 name: release
 
 on:
@@ -136,9 +140,11 @@ jobs:
   release:
     needs: verify
     # このジョブの permissions が、そのまま呼ばれる側の publish ジョブの権限になる（publish は自分では
-    # 宣言しない。同設計 §7.5）。auth: token なので contents: read だけにし、id-token は渡さない。
+    # 宣言しない。同設計 §7.5）。auth: oidc なので contents: read と id-token: write だけにし、
+    # それ以外は足さない。id-token: write はこのジョブだけに付け、verify には付けない。
     permissions:
       contents: read
+      id-token: write
     # `uses:` のジョブには timeout-minutes を書けない。各ジョブの上限は呼ばれる側が持ち
     # （package 20 分・build / verify 30 分）、publish の上限は下の publish-timeout-minutes で渡す。
     uses: Fandhe-AI/actions/.github/workflows/crates-release.yml@69747d9afa096e65ef66671f8a962e554e3c26f6
@@ -148,7 +154,7 @@ jobs:
       version: ${{ inputs.version }}
       mode: ${{ inputs.mode }}
       expected_sha: ${{ inputs.expected_sha }}
-      auth: token
+      auth: oidc
       environment: crates-io-release
       # .cargo/config.toml は置かない（置くなら中身を確かめて sha256 の pin に変える）
       cargo-config-sha256: absent
@@ -156,6 +162,6 @@ jobs:
       # + 240 = 26610 秒（約 444 分）で、上限 360 分に収まらない。最悪値でも 12 件は収まる 360 にする。
       # 呼ばれる側は各件の公開の直前に残り時間を確かめ、足りなければ公開を始めずに止まるので、
       # その場合は Re-run failed jobs で続きから再開する（公開済みで一致するものは飛ばす）。
+      # OIDC のトークンは 30 分で切れ、呼ばれる側は認証から約 18 分半を過ぎると次の公開を始めずに
+      # 止まる（同設計 §6.5）。15 件が収まらなければ同じく Re-run failed jobs で再開する。
       publish-timeout-minutes: 360
-    secrets:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
