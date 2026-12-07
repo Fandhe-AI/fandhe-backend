@@ -1283,7 +1283,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 | [improvement-proposal.md](.claude/rules/improvement-proposal.md) | 改善提案フロー・起票・承認の運用規約 |
 | [feature-modification.md](.claude/rules/feature-modification.md) | 機能要求→実装→テスト→ドキュメント追随→完遂判定の一貫改修フロー運用規約 |
 | [feasibility-guardrail.md](.claude/rules/feasibility-guardrail.md) | 対応可否自律判断ガードレール（曖昧要求・危険要求の不可判定規約） |
-| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・codex 例外・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
+| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・ai-review 例外・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
 | [git-hooks.md](.claude/rules/git-hooks.md) | Git hooks（lefthook）編集ルール（時間予算・CI との役割分担・例外） |
 | [makefile.md](.claude/rules/makefile.md) | Makefile / scripts 編集ルール（薄い入口・ターゲット変更手順・契約・スクリプト規約） |
 

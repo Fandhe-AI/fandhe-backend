@@ -684,7 +684,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   public は GitHub ホステッド〕の public 側が適用され、旧「GitHub ホステッドランナー
   指定の禁止」は反転した〔トラッキング #550〕。現行の違反は次のとおり:
   `runs-on` への `self-hosted` 指定〔ai-review（旧 codex-review）の review ジョブ
-  〔provider: codex・antigravity。今後 local LLM が gate の外で加わる〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
+  〔provider: codex・antigravity と、gate の外の local LLM〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
   ため、残置を許容する interim 規定は終了した〕・`.github/actionlint.yaml` ホワイトリスト外
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**
@@ -854,12 +854,13 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   判定する（`.github/ai-review/prompts/review.md` に判定基準を明記。PR #526 に対する
   Codex 自身の誤検知——base 参照化と同一コミットにもかかわらず、制御用ファイルへの
   差分というだけでパス一致から一律 P0 と判定した——を受けて追加）
-- gate の失敗が実際にマージを止めるかは branch protection の required status check 設定に
-  依存する。現状の required check は `ci.yml` の `ci-complete` のみで本ワークフローは
-  含まれないため、gate は advisory（人間レビューの補助）であり機械的なマージ阻止では
-  ない。上記の base 参照化により PR 差分による本節・レビュー指示文の即時無効化は防げるが、
-  最終判断は引き続き人間レビューが担う。required check 化する場合は `CODEX_HOME_DIR`
-  未設定時のジョブ skip との両立を別途設計する
+- gate の失敗はマージを止める。ruleset `main-protection` の required status checks に
+  集約ジョブ `ai-review / ai-review-gate`（integration_id 15368）が入っており
+  （`scripts/setup-required-checks.sh`）、gate は codex・antigravity の両方が通ったときだけ
+  成功する（fail-closed。fork の PR と `skip-branch-prefixes` に一致するブランチは除く。
+  `.github/workflows/ai-review.yml` の冒頭コメント）。provider ごとの check は必須に
+  入れない（`.claude/rules/ci.md`「必須チェックと集約ジョブ」）。上記の base 参照化により、
+  PR 差分による本節・レビュー指示文の即時無効化も防げる
 - rustfmt / clippy / テスト成否は既存 CI（`ci.yml`）が機械判定するため、本レビューの
   対象外とする
 
