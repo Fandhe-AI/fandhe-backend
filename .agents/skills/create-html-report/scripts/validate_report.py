@@ -79,7 +79,7 @@ URL_CARRYING_ATTRS = frozenset({
 PASSIVE_MEDIA_TAGS = ("img", "source", "track", "audio", "video")
 
 # 存在自体を不合格にする能動コンテンツ / ナビゲーション制御タグ。
-# link / iframe / object / embed / script src は従来どおり。加えて
+# link / iframe / object / embed / script src に加えて
 # base は文書内の相対 URL 解決基準の書き換え、form は submit 時の外部送信、
 # SVG feImage は filter 経由の外部画像読込の入口になるため、値を問わず禁止する
 # （html.parser はタグ名を小文字化するため feimage で照合する）。
@@ -192,50 +192,35 @@ class ReportParser(HTMLParser):
 
     判定ロジックは持たず、収集した事実（タグ・属性・階層）を checks 側で評価する。
 
-    RCDATA_CONTENT_ELEMENTS（Python 3.12 で追加された、title / textarea を
-    どこに現れても無条件で RCDATA 扱いする class 変数）を、SVG 内かどうかで
-    切り替える property として上書きする。ブラウザの挙動は文脈で分かれる:
+    RCDATA_CONTENT_ELEMENTS（Python 3.12 で追加された、title / textarea をどこに現れても無条件で
+    RCDATA 扱いする class 変数）を、SVG 内かどうかで切り替える property として上書きする。
+    ブラウザの挙動は文脈で分かれる:
 
-    - SVG 配下（foreign-content）の title/textarea: HTML5 tree builder の
-      仕様上 RCDATA へ切り替えず通常の子要素として解釈し、ネストした
-      <style>/<script> を実際に適用・実行する。html.parser 3.12+ の
-      RCDATA_CONTENT_ELEMENTS はこの namespace を知らず、ここでも RCDATA
-      扱いしてバッファに畳み込むため、CSS/script 検査（styles / scripts
-      への収集）から露出しない fail-open が生じていた（Issue #221、
-      Python 3.12.12 で実測）。→ SVG 内では RCDATA を無効化して通常要素
-      として解析し、ネストした要素を検査に露出させる。
-    - 非 SVG（通常 HTML）の title/textarea: ブラウザは実際に RCDATA として
-      扱い、開始タグが閉じた後の内容はタグとして解釈せず、リテラルな
-      終了タグ文字列（`</title` 等）が現れるまでそのままテキストとして
-      表示する。ここで RCDATA を無効化すると、python は逆に「通常の子要素
-      解析」に切り替わってしまい、ブラウザには存在しない `<style>` 要素を
-      誤って検出（過剰拒否）する一方で、title/textarea の子孫要素の
-      「属性値」に含まれる literal `</title>` でブラウザ側が RCDATA を
-      早期終了させ、後続の実在タグ（`<style>@import ...` 等）を適用・実行
-      するケース（例: `<title><i data-x="</title><style>@import
-      url(https://evil.example/x.css)</style>"></i></title>`）を python は
-      `<i>` 要素の属性値としてまるごと飲み込んでしまい検査から漏らす
-      （Bugbot 指摘、PR #227）。→ 非 SVG では RCDATA を有効なままにし、
-      html.parser のリテラル終了タグ探索（`</`+空白+`title` 相当）でブラウザと
-      同じ位置で cdata を終端させる。
+    - SVG 配下（foreign-content）の title/textarea: HTML5 tree builder の仕様上 RCDATA へ切り替えず
+      通常の子要素として解釈し、ネストした <style>/<script> を適用・実行する。html.parser 3.12+ は
+      この namespace を知らず RCDATA 扱いでバッファに畳み込むため、CSS/script 検査（styles / scripts
+      への収集）から露出しない fail-open になる（Python 3.12.12 で実測）。
+      → SVG 内では RCDATA を無効化して通常要素として解析し、ネストした要素を検査に露出させる。
+    - 非 SVG（通常 HTML）の title/textarea: ブラウザは RCDATA として扱い、リテラルな終了タグ文字列
+      （`</title` 等）が現れるまでテキストとして表示する。ここで RCDATA を無効化すると、ブラウザに無い
+      `<style>` 要素を誤検出（過剰拒否）する一方、子孫要素の属性値に含まれる literal `</title>` で
+      ブラウザが RCDATA を早期終了し、後続の実在タグ（`<style>@import ...` 等）を適用・実行する
+      ケース（例: `<title><i data-x="</title><style>@import
+      url(https://evil.example/x.css)</style>"></i></title>`）を、python は `<i>` の属性値として
+      飲み込み検査から漏らす。
+      → 非 SVG では RCDATA を有効なままにし、html.parser のリテラル終了タグ探索
+      （`</`+空白+`title` 相当）でブラウザと同じ位置で cdata を終端させる。
 
-    この文脈依存判定は「現在のタグスタックに svg 祖先が含まれるか」で行う
-    （下記 RCDATA_CONTENT_ELEMENTS property 内の判定式）。html.parser の
-    RCDATA 判定は handle_starttag 呼び出し直後（このタグ自身が _stack に push された後）
-    に行われるため、判定時点の _stack を見れば「このタグの祖先に svg が
-    あるか」を正しく判定できる（このタグ自身は title/textarea であり
-    svg ではないため誤判定なし）。_svg_stack（開いている <svg> の入れ子
-    スタック）ではなく _stack 全体を走査するのは、RCDATA 判定が
-    handle_starttag 直後の呼び出しタイミングに依存し、タグスタックの方が
-    判定時点の祖先関係を直接表すため（svg の追跡自体も入れ子対応の
-    スタック管理であり、内側の </svg> 後も外側の追跡を維持する）。
+    この文脈依存判定は「現在のタグスタックに svg 祖先が含まれるか」で行う（下記 property 内）。
+    html.parser は handle_starttag 呼び出し直後（このタグ自身が _stack に push された後）に RCDATA を
+    判定するため、判定時点の _stack を見れば祖先の svg を正しく判定できる（このタグ自身は
+    title/textarea で svg ではない）。_svg_stack ではなく _stack 全体を走査するのは、判定時点の
+    祖先関係を直接表すため。
 
-    さらに、RCDATA_CONTENT_ELEMENTS 自体は Python 3.12+ にしか存在せず
-    3.11 以前ではこの property は no-op になる。バージョン非依存の防御として、
-    handle_starttag で全属性の生の値に `</title` / `</textarea`
-    （大小文字問わず）が含まれる場合は、実際にそのタグが RCDATA 内か
-    どうかに関わらず存在自体を不合格にする（renderer はこの文字列パターンを
-    生成しないため誤検知の実害はない）。
+    RCDATA_CONTENT_ELEMENTS 自体は Python 3.12+ にしか存在せず、3.11 以前ではこの property は no-op
+    になる。バージョン非依存の防御として、handle_starttag で全属性の生の値に `</title` / `</textarea`
+    （大小文字問わず）が含まれる場合は、実際にそのタグが RCDATA 内かどうかに関わらず存在自体を
+    不合格にする（renderer はこの文字列パターンを生成しないため誤検知の実害はない）。
     """
 
     @property
@@ -295,13 +280,13 @@ class ReportParser(HTMLParser):
         # （script は check #6 の完全一致ゲートでも落ちるが、意図した防御と
         # して明示的に閉じる）。
         #
-        # 評価（Issue #221）: top-level の self-closing 形式（<textarea/> 等）
+        # top-level の self-closing 形式（<textarea/> 等）
         # 自体は html.parser が startendtag として処理し RCDATA モードへ
         # 入らないため、後続の <style>/<script> は通常タグとして既存の
         # CSS/script 検査に露出する（この経路に迂回はない）。SVG foreign-content
         # 内の <title>/<textarea> ネストは RCDATA_CONTENT_ELEMENTS の
         # 文脈依存 property（クラス docstring 参照）で塞いだ。属性値に
-        # literal `</title` 等を仕込む exit-point 差（PR #227, Bugbot 指摘）は
+        # literal `</title` 等を仕込む exit-point 差は
         # handle_starttag 側のバージョン非依存ガード（同 docstring 参照）で
         # 別途塞いでいる。
         if tag in ("style", "script", "title"):
@@ -313,20 +298,12 @@ class ReportParser(HTMLParser):
         self.handle_endtag(tag)
 
     def handle_starttag(self, tag, attrs):
-        # RCDATA exit-point 差のバージョン非依存ガード（クラス docstring 参照、
-        # PR #227 Bugbot 指摘）。RCDATA_CONTENT_ELEMENTS property は Python
-        # 3.12+ にしか存在せず、3.11 以前では常に no-op（title/textarea が
-        # RCDATA 化されないため html.parser 標準の通常要素解析のみ）。
-        # non-SVG の title/textarea を RCDATA のまま維持するバージョンでも、
-        # その子孫要素の属性値に literal `</title` / `</textarea` を仕込むと、
-        # ブラウザの RCDATA スキャンはクォート文脈を無視してその位置で
-        # title/textarea を終了し、後続の実在タグ（<style>/<script> 等）を
-        # 通常要素として適用・実行する。html.parser はこの属性値を最初から
-        # 「まだ閉じていないタグの属性」として quote 文脈込みで解析するため
-        # 位置がずれず、後続タグが丸ごと属性値に飲み込まれて検査から漏れる。
-        # 重複排除前の raw attrs を見るのは、dict 畳み込み後の属性のみ
-        # チェックすると同名属性の 2 個目以降（ブラウザは無視するが検査は
-        # 生バイト列全体を見る必要がある）に紛れ込ませて迂回されるため。
+        # RCDATA exit-point 差のバージョン非依存ガード（理由はクラス docstring 参照）。
+        # RCDATA_CONTENT_ELEMENTS は 3.12+ だけにあり 3.11 以前では no-op のため、属性値に
+        # literal `</title` / `</textarea` があれば RCDATA 内かどうかに関わらず禁止する。
+        # 重複排除前の raw attrs を見るのは、dict 畳み込み後の属性のみチェックすると同名属性の
+        # 2 個目以降（ブラウザは無視するが検査は生バイト列全体を見る必要がある）に紛れ込ませて
+        # 迂回されるため。
         for _, av in attrs:
             low = (av or "").lower()
             if "</title" in low or "</textarea" in low:
@@ -393,7 +370,7 @@ class ReportParser(HTMLParser):
             self.external_refs.append(f"<{tag}> タグ（存在自体を禁止）")
         # meta http-equiv="refresh" は content 属性の URL でリダイレクトでき、
         # href / src 系の検査経路を通らないため refresh のみ存在自体を禁止する
-        # （charset / viewport / name 系 meta は従来どおり許可）。
+        # （charset / viewport / name 系 meta は許可する）。
         if tag == "meta" and (ad.get("http-equiv") or "").strip().lower() == "refresh":
             self.external_refs.append('<meta http-equiv="refresh">（存在自体を禁止）')
         for key in ad:
@@ -457,7 +434,7 @@ class ReportParser(HTMLParser):
         # SVG 内の子要素数を数える（is_chart_svg の「意味論的 SVG」判定材料）。
         # 入れ子 svg に備えてスタック管理し、内側の </svg> 後も外側の追跡を維持する
         # （単一値だと内側を閉じた時点で外側の elems 加算・title/desc 帰属が失われ、
-        # accessible name 検査を要素数不足で迂回できる。codex P2 / Bugbot 指摘）
+        # accessible name 検査を要素数不足で迂回できる）
         if self._svg_stack and tag != "svg":
             self._svg_stack[-1]["elems"] += 1
         if tag == "svg":
@@ -506,7 +483,7 @@ class ReportParser(HTMLParser):
         # 閉じタグに対応する開始タグまでスタックを巻き戻す（多少の不整合に耐える）。
         # 巻き戻しで svg / table の開始タグが除去される場合は追跡状態も同期して
         # 破棄する（_stack だけ巻き戻すと閉じ済み svg が _svg_stack に残り、後続の
-        # title/desc が誤帰属して accessible name 検査を偽装できる。Bugbot 指摘）
+        # title/desc が誤帰属して accessible name 検査を偽装できる）
         for i in range(len(self._stack) - 1, -1, -1):
             if self._stack[i][0] == tag:
                 removed = self._stack[i:]
@@ -537,7 +514,7 @@ class ReportParser(HTMLParser):
     def close(self):
         # EOF 時に script/style/title が未終端のまま残っている場合の fail-closed 処理。
         # handle_endtag でしか _buf を scripts/styles へ移さないと、閉じタグを欠いた
-        # `<script>fetch(...)` 等が全セキュリティ検査を素通りする（codex P0 指摘）。
+        # `<script>fetch(...)` 等が全セキュリティ検査を素通りする。
         # 未終端バッファを対応する検査対象へ必ず移したうえで、未終端の事実自体も
         # unterminated_rawtext に記録し、run_checks 側で無条件に不合格へ倒す。
         super().close()
@@ -580,7 +557,7 @@ def run_checks(path):
 
     # 1.5. rawtext 要素の未終端検査（fail-closed）。閉じタグのない script/style は
     # ブラウザ実装依存の解釈になり検査結果の信頼性が保てないため、内容の検査結果に
-    # かかわらず無条件で不合格にする（codex P0: EOF 迂回の遮断）
+    # かかわらず無条件で不合格にする（EOF 迂回の遮断）
     check("script/style/title が EOF まで正しく閉じている",
           parser.unterminated_rawtext is None,
           f"未終端の <{parser.unterminated_rawtext}> がある" if parser.unterminated_rawtext else "")
@@ -658,9 +635,9 @@ def run_checks(path):
         if is_chart_svg(s):
             # aria-labelledby は空でないだけでなく、全トークンが同一 SVG 内の
             # title/desc の実在 id を参照していることまで検証する（存在しない
-            # ID の参照は accessible name 不成立。codex P2 指摘）
+            # ID の参照は accessible name 不成立）
             # 値なし属性（<svg aria-labelledby>）は html.parser が None を返すため
-            # or "" で正規化する（None.split() のクラッシュ防止。Bugbot 指摘）
+            # or "" で正規化する（None.split() のクラッシュ防止）
             labelledby = a.get("aria-labelledby") or ""
             tokens = labelledby.split()
             ok = (a.get("role") == "img" and bool(tokens)

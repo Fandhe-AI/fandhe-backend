@@ -29,7 +29,7 @@ OLD_RETIRED = {"tools/docs-site-gen/rebrand_site.py": b"# retired\n"}
 
 
 def make_old_layout(t, recorded=True, retired=False):
-    """wrapper 方式の旧構成（#53 より前）を、現行の scaffold で構築済みのリポジトリ `t` に再現する。
+    """wrapper 方式の旧構成を、現行の scaffold で構築済みのリポジトリ `t` に再現する。
 
     スキルは Cargo.toml・src/main.rs・brand.toml をもう配置しない（削除候補として案内するだけ）ため、テストが
     最小の合成内容で書く。旧構成では Cargo.toml・src/main.rs（と置換スクリプト）が所有ファイルで、マニフェストに
@@ -412,7 +412,7 @@ class UpstreamLikeRepoNameTest(unittest.TestCase):
         self.assertEqual(run("check_site.py", "--root", repo).returncode, 0)
 
     def test_standalone_upstream_word_in_display_text_is_accepted(self):
-        # ブランド値の上流名拒否は #50 で撤去した（上流名は帰属表記の中にしか現れない）
+        # ブランド値は上流名を拒否しない（上流名は帰属表記の中にしか現れない）
         repo = self.tmp / "repo3"
         repo.mkdir()
         r = run("scaffold.py", "--target", repo, "--owner", "acme", "--repo", "r", "--branch", "main",
@@ -421,7 +421,7 @@ class UpstreamLikeRepoNameTest(unittest.TestCase):
         self.assertEqual(run("check_site.py", "--root", repo).returncode, 0)
 
     def test_standalone_upstream_word_in_title_is_accepted(self):
-        # title の上流名拒否は #51 で撤去した（生成物の上流名の残存を検査しない）
+        # title も上流名を拒否しない（生成物の上流名の残存を検査しない）
         repo = self.tmp / "repo4"
         repo.mkdir()
         r = run("scaffold.py", "--target", repo, "--owner", "acme", "--repo", "r", "--branch", "main",
@@ -1230,7 +1230,7 @@ class ScaffoldUpdateTest(unittest.TestCase):
         self.assertTrue((self.t / "site/nav.toml").exists())
         self.assertTrue((self.t / "site/index.md").exists())
 
-    # ---- #53: 新構成の配置物と、旧構成（wrapper 方式）の削除候補
+    # ---- 新構成の配置物と、旧構成（wrapper 方式）の削除候補
 
     RETIRED_WRAPPER = ("tools/docs-site-gen/Cargo.toml", "tools/docs-site-gen/src/main.rs",
                        "tools/docs-site-gen/brand.toml", "tools/docs-site-gen/rebrand_site.py")
@@ -2371,7 +2371,7 @@ class ScaffoldRound3Test(unittest.TestCase):
         self.assertFalse(sentinel.exists(), "同じディレクトリの argparse.py / json.py が標準ライブラリより先に読まれた")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((gen / "__pycache__").exists(), "-B のため __pycache__ を作らない")
-        # 対照: -I なしの起動（旧実装）では、スクリプトのディレクトリが先頭に入り、番兵が作られる
+        # 対照: -I なしの起動では、スクリプトのディレクトリが先頭に入り、番兵が作られる
         subprocess.run([sys.executable, "-B", str(gen / "check_site.py"), "--help"], capture_output=True, text=True, cwd=gen)
         self.assertTrue(sentinel.exists(), "対照実験が成立していない（-I なしでも影響しないなら、このテストは無意味）")
 
@@ -3713,7 +3713,7 @@ class UpdateSnapshotFilterAttrTest(unittest.TestCase):
             self.assertFalse(self.sentinel.exists(), f"{mode}: グローバルの smudge フィルタが実行された")
             self.assertFalse(Path(str(self.sentinel) + "-p").exists(), f"{mode}: process フィルタが実行された")
         self.assertIn("# v9", (self.t / self.CHK).read_text(), "filter 属性のパスは戻さない")
-        # filter 属性の無いパスは、グローバルに filter 定義があっても従来どおり戻る
+        # filter 属性の無いパスは、グローバルに filter 定義があっても戻る
         self.assertNotIn("# v9", (self.t / self.VEHICLE).read_text())
         self.assertFalse(self.sentinel.exists())
 
@@ -4033,7 +4033,7 @@ class UpdateSnapshotLineEndingTest(unittest.TestCase):
             g = self.sh("guard", self.snap)
             self.assertEqual(g.returncode, 0, g.stderr)
             self.assertNotIn("印:", g.stdout, f"{variant}: 未編集の追跡ファイルが TAINT になった（生バイトと HEAD の blob の取り違え）")
-            # 1 文字編集したファイルは従来どおり TAINT
+            # 1 文字編集したファイルは TAINT
             with (self.t / self.CHK).open("ab") as fh:
                 fh.write(b"x\r\n")
             g = self.sh("guard", self.snap)
@@ -4272,7 +4272,7 @@ path = "/"
         self.assertEqual(self.check().returncode, 0)
 
     def test_upstream_name_in_nav_title_accepted(self):
-        # 生成物の上流名の残存を検査しないため、title の上流名も拒否しない（#51）
+        # 生成物の上流名の残存を検査しないため、title の上流名も拒否しない
         (self.root / "site/a.md").write_text("# a\n")
         self.write_nav('\n[[section.page]]\ntitle = "Using Fandhe-Frontend"\nsource = "site/a.md"\npath = "/a/"\n')
         r = self.check()
