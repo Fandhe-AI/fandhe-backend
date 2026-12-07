@@ -222,7 +222,7 @@ impl Server {
   `Ok(())` を返す。強制クローズ自体（`join_set.shutdown().await`）は従来
   どおり `run_until` 側で同期的に完了を確定させてから通知タスクを起動する
   ため、6 節が述べた「強制クローズの完了は妨げられない」という性質は不変
-- **対応（訂正、PR #748 Bugbot 指摘対応）**: 上記の `tokio::spawn` には
+- **対応（訂正、PR #748 のレビュー指摘対応）**: 上記の `tokio::spawn` には
   別の欠落があった。detached タスクは tokio ランタイムが以後もそれを
   ポーリングして初めて実行されるが、`run_until` を `current_thread`
   ランタイムの `block_on` へ渡す**最後の await**として呼び出す典型的な

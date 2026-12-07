@@ -108,7 +108,7 @@
   - `fandhe-backend-plugin-hub-wiring` のテスト専用 RSA 鍵 `tests/fixtures/*.pk8` は
     公開物に**同梱する**。src/（`#[cfg(test)]`）・tests/・examples/ が
     `include_bytes!` でコンパイル時に参照しており、除外すると公開版クレートの
-    `cargo test`・examples ビルドがコンパイル不能になるため（PR #350 Bugbot 指摘で
+    `cargo test`・examples ビルドがコンパイル不能になるため（PR #350 のレビュー指摘で
     当初の除外方針を取り消し）。鍵は `tests/fixtures/README.md` に「テスト専用・
     秘匿性なし・本番使用禁止」と明記された公開前提のフィクスチャであり、
     [[security]] のシークレット混入防止の対象となる実運用鍵ではない

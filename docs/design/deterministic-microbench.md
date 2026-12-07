@@ -97,7 +97,7 @@ fail-closed な前提条件チェック）。追加依存を増やさない。
   `realloc` を計上。`dealloc` は非計上）。`stats_alloc` は `realloc` 呼び出しを
   `Stats::allocations` に含めず `Stats::reallocations` として別カウントするため、
   回数側は `benches/microbench/src/main.rs` の `measure` で両者を合算して計上する
-  （イシュー #619 Bugbot 指摘 Medium 対応。旧実装は `Stats::allocations` のみを
+  （イシュー #619 のレビュー指摘 Medium 対応。旧実装は `Stats::allocations` のみを
   読んでいたため `Vec`/`String` の容量拡張〔`realloc` 経由〕による呼び出し回数の
   増加を検知できなかった）。バイト側は `stats_alloc` 0.1.10 の `realloc` 実装が
   growth 分の差分を `Stats::bytes_allocated` へ既に加算しているため

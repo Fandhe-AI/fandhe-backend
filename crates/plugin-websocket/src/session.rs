@@ -3551,7 +3551,7 @@ mod tests {
             .expect(
                 "close frame should arrive within timeout even though the queue held more \
                  than DEFAULT_OUTBOUND_CAPACITY items at drain start (regression: PR #736 \
-                 Cursor Bugbot #discussion_r4113894722)",
+                 review #discussion_r4113894722)",
             )
             .expect("stream should not end before close frame")
             .expect("frame should not error");

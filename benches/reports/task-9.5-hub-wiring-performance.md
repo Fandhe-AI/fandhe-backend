@@ -14,7 +14,7 @@ RUNS=5・DURATION=5s・CONNECTIONS=32）を計 4 回実行した生ログ・結�
 
 **注記（是正2、末尾「追補」節を参照）**: 本文の 4 回分の計測は比較対象に
 `hub_service_demo.rs`（PoC-6 相当のマルチテナントハンドラを持つ実データ入り
-example）を使っており、Cursor Bugbot review 4727552092 指摘1により、この構成では
+example）を使っており、review 4727552092 の指摘1により、この構成では
 アプリケーション層のオーバーヘッドがリンクコストの計測値へ混入し得ることが
 判明した。是正後の計測（比較対象を `hub_link_only.rs` へ切り替え）は末尾の
 「追補（是正2）」節を参照。本文の生ログ・診断は歴史的記録として保持するが、
@@ -209,7 +209,7 @@ RPS 比 55.76〜85.08%・p95 比 207.27〜367.93% と実務許容帯（RPS [95%,
 **この FAIL は末尾「追補（是正2）」節の通り、比較対象 `hub_service_demo.rs` に
 含まれるアプリケーション層オーバーヘッド（マルチルート登録・シードストア・
 `Authenticator` 呼び出し）の混入が主因であったことが後日判明した
-（Cursor Bugbot review 4727552092 指摘1）。以下のコントロール実験・専有環境
+（review 4727552092 の指摘1）。以下のコントロール実験・専有環境
 再現手順の記述は歴史的記録として保持するが、`bf-plugin-hub-wiring` リンクコスト
 自体の最終判断は追補節を正とする。**
 
@@ -235,9 +235,9 @@ production コードは本タスクで変更していない。
    `RequestGate` 拡張点の評価コスト（`crates/core/src/server.rs` の拡張点走査順）を
    見直す別課題として起票する（out-of-scope-tracking、[[out-of-scope-tracking]]）
 
-## 追補（是正2）: Cursor Bugbot review 4727552092 指摘1対応
+## 追補（是正2）: review 4727552092 の指摘1対応
 
-PR #163 の HEAD sha `987ca386beae771af356396a1ef3d67125743715` への Bugbot レビューで、
+PR #163 の HEAD sha `987ca386beae771af356396a1ef3d67125743715` へのレビューで、
 本文の計測が比較対象に `hub_service_demo.rs`（PoC-6 相当のマルチテナント `/items` 系
 ハンドラ・シードストア・RSA 鍵・`Authenticator` を持つ実データ入り example）を使って
 おり、`webrtc-nfr6-bench.sh` / `graphql-nfr6-bench.sh` が使う「`GET /` のみを持つ

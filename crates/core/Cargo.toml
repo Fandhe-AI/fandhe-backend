@@ -299,7 +299,7 @@ required-features = ["compression"]
 # 呼ばれる）。`test = true`（`core-bench` と同一理由）により
 # `#[cfg(test)] mod tests`（`BLOCKING_THRESHOLD`/`LARGE_BODY_SIZE` パーサ・
 # ルータ構築の fail-closed 検証）を `cargo test` の対象へ含める
-# （PR #474 Bugbot 指摘対応。従来は `[[example]]` 既定の `test = false` で
+# （PR #474 のレビュー指摘対応。従来は `[[example]]` 既定の `test = false` で
 # 未検証のまま CI green を通過していた）。
 [[example]]
 name = "compression_e2e_bench"

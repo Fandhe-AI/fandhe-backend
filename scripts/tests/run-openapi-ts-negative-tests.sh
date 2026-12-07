@@ -205,7 +205,7 @@ else
 fi
 
 if ! ci_negative_step_check "${FIXTURES_DIR}/ci-with-comment-only-negative.yml"; then
-    pass "コメント・ステップ名のみに文字列が出現し実行行（run:）が存在しない fixture は FAIL 相当と判定される（Bugbot 指摘の回帰防止）"
+    pass "コメント・ステップ名のみに文字列が出現し実行行（run:）が存在しない fixture は FAIL 相当と判定される（レビュー指摘の回帰防止）"
 else
     fail "コメント・ステップ名のみの fixture が誤って PASS 相当と判定された（run: 句を見ずに文字列出現のみで誤判定）"
 fi

@@ -120,7 +120,7 @@ grace 超過時は `join_set.shutdown().await` で残タスクを abort する�
 Future が drop されるケース（一般的な shutdown パターン）では、素の
 `JoinSet` だと accept 済みの in-flight 接続まで即座に abort されてしまい、
 「`run()` の cancel は accept 停止のみで処理中のリクエストは継続する」と
-いう従来（detached `tokio::spawn` 時代）の挙動から退行する（Bugbot 指摘、
+いう従来（detached `tokio::spawn` 時代）の挙動から退行する（レビュー指摘、
 review comment 3615287445, PR #336）。
 
 `CancelSafeJoinSet`（`server.rs` 内のラッパー型）で `JoinSet` を包み、
@@ -141,7 +141,7 @@ shutdown シグナル受信を `Arc<AtomicBool>` で `handle_connection_with_per
 shutdown が入ると、算出時点の値のまま古い判定で応答してしまう
 （`max_connection_lifetime` の再チェックと同型の問題）。これを防ぐため、
 応答送信直前にも `!shutdown_flag` を再チェックし、`Connection: close` を
-確実に付与する（Bugbot 指摘、review comment 3615144800, PR #336
+確実に付与する（レビュー指摘、review comment 3615144800, PR #336
 "Stale keep-alive after shutdown" の是正）。
 
 公開 API の `handle_connection(&Server, S)` はシグネチャ不変（内部で
@@ -154,7 +154,7 @@ shutdown が入ると、算出時点の値のまま古い判定で応答して�
 （WebSocket 等）分岐はこれを一切参照していなかった。shutdown 後に
 Upgrade を許すと、その permit は `crate::plugin::try_handle_upgrade`
 内で `JoinSet` 外の detached セッションタスクへ move され、grace
-force-close を過ぎても動き続けうる（Bugbot 指摘、review comment
+force-close を過ぎても動き続けうる（レビュー指摘、review comment
 3615144815, PR #336 "Upgrade ignores shutdown flag" の是正）。
 
 `UpgradeHandler` がマッチした直後・`try_handle_upgrade` 呼び出し前に

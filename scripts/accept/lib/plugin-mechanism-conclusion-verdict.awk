@@ -1,6 +1,6 @@
 # benches/reports/task-2.4-plugin-accept.md（または同形式のレポート）から、
 # 「## 結論」見出し配下の「総合判定」行のみを判定材料として抽出する
-# （`scripts/accept/plugin-mechanism-accept.sh` 基準 5、TASK-260 / #260 Bugbot 指摘対応）。
+# （`scripts/accept/plugin-mechanism-accept.sh` 基準 5、TASK-260 / #260 レビュー指摘対応）。
 #
 # 単純な `grep -q '総合判定: PASS'` はレポート中の他セクション（「## 判定根拠 1」等）に
 # 引用として埋め込まれた過去実測の「総合判定: PASS」にもヒットしてしまい、トップレベルの
@@ -22,7 +22,7 @@
 # 専有ロック取得不能・静穏未達）等、総合判定を確定できない再計測でも必ず新しい「## 結論」
 # セクションを追記する設計のため、この無条件上書きがないと BLOCKED な再計測の後に
 # 古い「## 結論」セクションの PASS/FAIL がそのまま権威として残ってしまう
-# （stale PASS 問題、イシュー #260 Bugbot 指摘対応）。
+# （stale PASS 問題、イシュー #260 のレビュー指摘対応）。
 #
 # 呼び出し元: `scripts/accept/plugin-mechanism-accept.sh` が
 # `awk -f "${SCRIPT_DIR}/lib/plugin-mechanism-conclusion-verdict.awk" <report.md>` として

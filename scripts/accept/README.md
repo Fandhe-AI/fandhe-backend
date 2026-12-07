@@ -120,7 +120,7 @@ req1-deps-unsafe-audit.md` 既知 WARN）。`--manifest-path crates/core/Cargo.t
   クローズ）。リトライ後も geiger 実行自体が失敗した場合のみ WARN とし、stderr
   要約を詳細に残す（基準 B 本体（grep + workspace lint）が主判定を担うため、geiger
   実行失敗そのものは FAIL にしない）
-- **unsafe が非 0 の場合の扱い（PR #292 Bugbot 指摘、#284）**: 基準 B 本体は
+- **unsafe が非 0 の場合の扱い（PR #292 のレビュー指摘、#284）**: 基準 B 本体は
   「unsafe 0 件」または「全箇所に `// SAFETY:` 根拠明記」のいずれかで合格する
   （grep ベース判定、上記「基準 B: 自コード unsafe 0 件〜」節参照）。geiger が
   unsafe を検出した場合でも、grep ベース判定が既に「全箇所根拠あり」で合格して
