@@ -644,7 +644,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ai-review による PR 自動レビュー（`.github/workflows/ai-review.yml`。
 Fandhe-AI/actions の `ai-review-multi.yml` を `@latest` で 1 つ呼ぶ薄い wrapper で、
-codex・antigravity が同時にレビューし、集約の判定は `ai-review / ai-review-gate`。
+codex・antigravity・local LLM が同時にレビューし、集約の判定は `ai-review / ai-review-gate`。
 イシュー #529。旧 `codex-review.yml`）と人間レビューが共通で用いる基準。
 Codex は本ファイルを自動読込する。Codex code review は既定で P0/P1 のみを
 表示・報告対象とするため、本プロジェクトとして必ず検出したい項目は下記で優先度を明示的に
@@ -684,7 +684,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   public は GitHub ホステッド〕の public 側が適用され、旧「GitHub ホステッドランナー
   指定の禁止」は反転した〔トラッキング #550〕。現行の違反は次のとおり:
   `runs-on` への `self-hosted` 指定〔ai-review（旧 codex-review）の review ジョブ
-  〔provider: codex・antigravity と、gate の外の local LLM〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
+  〔provider: codex・antigravity・local LLM〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
   ため、残置を許容する interim 規定は終了した〕・self-hosted のカスタム
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**
@@ -844,8 +844,9 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   差分というだけでパス一致から一律 P0 と判定した——を受けて追加）
 - gate の失敗はマージを止める。ruleset `main-protection` の required status checks に
   集約ジョブ `ai-review / ai-review-gate`（integration_id 15368）が入っており
-  （`scripts/setup-required-checks.sh`）、gate は codex・antigravity の両方が通ったときだけ
-  成功する（fail-closed。fork の PR と `skip-branch-prefixes` に一致するブランチは除く。
+  （`scripts/setup-required-checks.sh`）、gate は codex・antigravity の両方が通り、かつ local LLM が
+  最後まで完走して P0/P1 を出していないときだけ成功する（local LLM の時間切れ・失敗・未完了・
+  結果が読めない場合は「未実施」として通す。fail-closed。fork の PR と `skip-branch-prefixes` に一致するブランチは除く。
   `.github/workflows/ai-review.yml` の冒頭コメント）。provider ごとの check は必須に
   入れない（`.claude/rules/ci.md`「必須チェックと集約ジョブ」）。上記の base 参照化により、
   PR 差分による本節・レビュー指示文の即時無効化も防げる

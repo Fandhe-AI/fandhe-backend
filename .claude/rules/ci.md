@@ -29,7 +29,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   larger runner（有料の大型ホステッドランナー）も使わない
 - **唯一の例外（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
   Fandhe-AI/actions の `ai-review-multi.yml` を 1 つ呼ぶ）が呼び出す reusable workflow の
-  `review` ジョブ（provider: codex・antigravity と、gate の外の local LLM）のみ、
+  `review` ジョブ（provider: codex・antigravity・local LLM）のみ、
   認証情報を runner 上の決まったパスに置く構成のため self-hosted な sudo なし専用 runner
   （ラベルは provider 名。local LLM は `llm`）の使用を認める（`docs/runner-policy.md` §3 の
   明文例外。適用条件は Fandhe-AI/actions の `ai-review/docs/runner-exception.md`）。例外は
@@ -101,7 +101,7 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
 - `ci.yml` の全ジョブ名と集約ジョブ `ci-complete`。`cargo fmt --check (<os>)` / `cargo clippy (<os>)` /
   `cargo test (<os>)` は PR に出る `(ubuntu-latest)` だけを必須にする（macOS・Windows の leg は
   main への push でだけ作られ、PR には出ないため必須に入れない。下記「PR の OS（ubuntu だけ）」）
-- `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity の結果を見る。
+- `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity は `needs` で集約し、local LLM は gate のステップが結果を読んで判定する。
   provider ごとの `ai-review / codex / review` 等は必須に入れない）。provider ごとの check は
   required にしない代わりに、implement-issue-tree の args `coveredChecks` で「gate が代表するチェック」
   として宣言し、G0 の client-only と checks 段の判定から外す（Fandhe-AI/agent-cli-skills#1126、
@@ -113,9 +113,14 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
     変えていないとき。どれかを満たさなければ従来どおり辞退する（fail-closed）。宣言の無い実行と、
     `coveredChecks` を持たない版の implement-issue-tree（スキルは `update-external.yml` の
     「エージェントスキルを最新に更新」PR で入る）でも止まる
-  - 除外の根拠は人の判断: gate（`ai-review-multi.yml@latest` の中）が `needs` で代表するのは
-    codex・antigravity で、local LLM（`ai-review / local-llm / *`）は gate の外の参考レビューのため
-    結果をマージ条件にしない。gate の `needs` の中身は呼び出し先の版で変わり、G0 は検出できない。
+  - 除外の根拠は人の判断: gate（`ai-review-multi.yml@latest` の中）は、codex・antigravity を
+    `needs` で集約し、local LLM（`ai-review / local-llm / *`）は `needs` に入れず、gate のステップが
+    同じ run の結果を最大 30 分ポーリングで待って読む（2026-12-08 オーナー決定・Fandhe-AI/actions#512）。
+    gate を落とすのは local LLM が最後まで完走して P0/P1 を出したときだけで、時間切れ・接続不可・
+    未完了・失敗・取り消し・skipped・結果が読めない場合や、codex・antigravity の終了後 30 分以内に
+    結果が出ない場合は「未実施」として通す（30 分を過ぎてから出た P0/P1 は止めない）。
+    そのため `ai-review / local-llm / *` を required に足さず、`covers` にも載せたままにする。
+    gate の判定の中身は呼び出し先の版で変わり、G0 は検出できない。
     その変更は Fandhe-AI/actions 側のレビューと `multi-gate.test.mjs` で扱う
 - branch protection（classic）は未設定。ruleset のみが正
 
