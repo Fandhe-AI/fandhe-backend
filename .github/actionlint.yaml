@@ -1,10 +1,17 @@
 # actionlint 設定（scripts/actionlint.sh から参照される）
 # self-hosted runner のカスタムラベル一覧。ここに無いラベルを runs-on に書くと
 # actionlint が runner-label エラーにする（typo 防止のためのホワイトリスト）。
+# ai-review の provider ごとの専用 runner（codex・antigravity と、gate の外の local LLM）の
+# 例外のためにだけ残す（.claude/rules/ci.md「Runner 方針」）。他のジョブは GitHub ホステッドで、
+# self-hosted runner のラベルを使わない。
+# actionlint が見るのはこの repo の workflow に書いた runs-on だけで、review ジョブの runs-on は
+# Fandhe-AI/actions の reusable workflow 側にある。そのため provider 名のラベル
+# （antigravity / llm など）はここに無くてよい。
 # ラベルの実体は Fandhe-AI/local-server の gha-runner 手順書で管理:
-#   - fandhe-server / no-sudo / codex: codex 専用プール（gha-runner-4、
-#     NO_DEFAULT_LABELS 登録のため self-hosted ラベルを持たない）
-#   - それ以外の汎用プール（gha-runner-1〜3）は既定の self-hosted ラベルで選択する
+#   - fandhe-server: org の self-hosted runner に共通のラベル（ai-review の専用 runner も持つ）
+#   - codex: codex の runner（provider ごとの runner は provider 名のラベルを持つ）
+#   - no-sudo: codex の runner だけが持つラベル
+# ai-review の専用 runner は NO_DEFAULT_LABELS 登録のため `self-hosted` ラベルを持たない。
 self-hosted-runner:
   labels:
     - fandhe-server
