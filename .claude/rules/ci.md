@@ -29,7 +29,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   larger runner（有料の大型ホステッドランナー）も使わない
 - **唯一の例外（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
   Fandhe-AI/actions の `ai-review-multi.yml` を 1 つ呼ぶ）が呼び出す reusable workflow の
-  `review` ジョブ（provider: codex・antigravity。今後 local LLM が gate の外で加わる）のみ、
+  `review` ジョブ（provider: codex・antigravity と、gate の外の local LLM）のみ、
   認証情報を runner 上の決まったパスに置く構成のため self-hosted な sudo なし専用 runner
   （ラベルは provider 名。local LLM は `llm`）の使用を認める（`docs/runner-policy.md` §3 の
   明文例外。適用条件は Fandhe-AI/actions の `ai-review/docs/runner-exception.md`）。例外は
@@ -39,8 +39,8 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
 - self-hosted カスタムラベル（`.github/actionlint.yaml` の `self-hosted-runner.labels`
-  ホワイトリスト）は codex 例外のためにのみ残す。未登録ラベルは `scripts/actionlint.sh`
-  が runner-label エラーで検知する（fail-closed 構成、不変）。ラベルの実体は
+  ホワイトリスト）は ai-review（旧 codex-review）の例外のためにのみ残す。未登録ラベルは
+  `scripts/actionlint.sh` が runner-label エラーで検知する（fail-closed 構成、不変）。ラベルの実体は
   Fandhe-AI/local-server の gha-runner 手順書で管理する
 - ai-review の専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
   一覧（`gh api repos/{owner}/{repo}/actions/runners`）が 0 件でも正常
@@ -80,8 +80,8 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 - **セキュリティ**: ワークフローの `permissions` は最小権限（原則 `contents: read`）とし、
   fork からの PR に対してシークレットを露出するトリガー（`pull_request_target` 等）を
   追加しない（[[security]]。public 化により fork PR の可能性が現実化したため、旧
-  self-hosted 時代より重要度が上がっている。codex 専用 runner（唯一の self-hosted
-  例外）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
+  self-hosted 時代より重要度が上がっている。ai-review の provider ごとの専用 runner（唯一の
+  self-hosted 例外）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
 
 ## 検証
 
