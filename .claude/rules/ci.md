@@ -195,7 +195,7 @@ main への push（と `workflow_dispatch`）でだけ走らせる（2026-12-08 
 - 必須チェック: OS つきの名前は `(ubuntu-latest)` の 3 つだけ。`(macos-latest)`・`(windows-latest)` を
   必須に入れると PR が pending のままマージできない
 - 制約: macOS・Windows だけで落ちる退行は main で初めて見つかる。見つかったら revert を含めて直ちに
-  是正する。リリース用の `release.yml`（`workflow_dispatch`）は従来どおり全 OS で検証する
+  是正する。リリース用の `release.yml`（`workflow_dispatch`）は本方針の対象外で変更しない
 - `runs-on:` に `macos-latest`・`windows-latest` のリテラルは使わない（OS は `matrix.os` で渡す）
 
 ## 発火条件の方針
