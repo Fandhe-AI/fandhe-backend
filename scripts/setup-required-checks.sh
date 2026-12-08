@@ -97,11 +97,10 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #                                集約ジョブ。codex・antigravity の各 provider の結果を見て判定する。
 #                                provider ごとの check（`ai-review / codex / review` 等）は必須に入れない
 #                                （implement-issue-tree の autoMerge G0 は辞退する。agent-cli-skills#1126 で解決予定）
-#   macOS ジョブの要否判定     → ci.yml `macos-changes` ジョブ
-#   cargo fmt --check / clippy / test (ubuntu|macos|windows-latest)
-#                              → ci.yml `fmt`/`clippy`/`test` の matrix。macos-latest は同名の単独ジョブ
-#                                `fmt-macos` 等（PR では該当する変更のときだけ起動し、skipped でも
-#                                必須を満たす）
+#   cargo fmt --check / clippy / test (ubuntu-latest)
+#                              → ci.yml `fmt`/`clippy`/`test` の matrix の ubuntu の leg。macOS・Windows の
+#                                leg は main への push でだけ作られ PR に出ないため、必須に入れない
+#                                （.claude/rules/ci.md「PR の OS（ubuntu だけ）」）
 # --------------------------------------------------
 read -r -d '' REQUIRED_CONTEXTS_TSV <<'EOF' || true
 WebRTC rebind e2e（standalone crate、#507）	15368
@@ -117,17 +116,10 @@ pay-for-what-you-use 検証（cargo tree/geiger・バイナリサイズ）	15368
 unsafe 追加の検知トリアージ	15368
 決定的マイクロベンチ（alloc カウンタ、#615）	15368
 docs サイトのビルド検証（生成・リンク検査）	15368
-macOS ジョブの要否判定	15368
 ai-review / ai-review-gate	15368
 cargo fmt --check (ubuntu-latest)	15368
-cargo fmt --check (macos-latest)	15368
-cargo fmt --check (windows-latest)	15368
 cargo clippy (ubuntu-latest)	15368
-cargo clippy (macos-latest)	15368
-cargo clippy (windows-latest)	15368
 cargo test (ubuntu-latest)	15368
-cargo test (macos-latest)	15368
-cargo test (windows-latest)	15368
 EOF
 
 REQUIRED_CONTEXTS_JSON="$(printf '%s\n' "${REQUIRED_CONTEXTS_TSV}" | jq -R -s '

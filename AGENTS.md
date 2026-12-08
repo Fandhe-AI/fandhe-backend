@@ -693,8 +693,8 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   （`.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md`）だけのとき、
   `Fandhe-AI/actions/changed-paths@latest` の `run=false`（step レベルの
   `if: steps.paths.outputs.run != 'false'`）で重い step を省く。ジョブは常に success で終え、必須チェックの
-  名前・集合と `ci-complete` の判定は変わらない。省くのは `clippy`（3 OS）のキャッシュの復元・clippy・Slim、
-  `test`（3 OS）のキャッシュの復元・nextest・doc test・Slim、`pay-for-what-you-use` のキャッシュの復元・
+  名前・集合と `ci-complete` の判定は変わらない。省くのは `clippy`（PR は ubuntu だけ）のキャッシュの復元・clippy・Slim、
+  `test`（PR は ubuntu だけ）のキャッシュの復元・nextest・doc test・Slim、`pay-for-what-you-use` のキャッシュの復元・
   `pay-for-what-you-use-check.sh`・Slim、`fuzz-smoke` のキャッシュの復元・`fuzz.sh`・Slim、`coverage` の
   キャッシュの復元・`coverage.sh`・Slim。checkout・判定・toolchain とツールの導入は省かない。
   skip-globs は 5 ジョブで同一とし、`always-run-globs` は `.claude/hooks/**`・`.claude/settings*.json`。
@@ -717,26 +717,14 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
     シンボル検査、SHA 固定検査、シークレット・fork 経路に関する検査を弱めない（省く step の判定の条件・対象も
     変えない）
   - 検査を別の job へ置き換えるときは、置き換え前の job 名と検査項目の一覧を PR に示す
-- **PR での macOS ジョブの省略の例外**（上の「CI ワークフローの規約違反」の対象外。2026-12-01・オーナー判断・
-  組織の CI 方針「PR の macOS は該当する変更のときだけ job 単位の `if` で起動し、判定できなければ起動する」）:
-  `ci.yml` の `fmt-macos`・`clippy-macos`・`test-macos`（check 名は matrix の展開名と同じ
-  `cargo fmt --check (macos-latest)`・`cargo clippy (macos-latest)`・`cargo test (macos-latest)`）に限り、
-  判定ジョブ `macos-changes` の `macos=false` のとき job 単位の `if` で skipped にする。skipped は必須チェックを
-  満たす。判定・skip-globs・always-run-globs・`ci-complete` の扱いは `.claude/rules/ci.md`「PR の macOS
-  ジョブの省略（job 単位）」のとおり。条件は次のとおりで、外れる変更は **P1**。
-  - 省くのは PR だけ。main への push・`workflow_dispatch` は常に起動する。判定ジョブの失敗・出力の欠落・
-    差分を取れないときは起動する（`if` は `needs.macos-changes.outputs.macos != 'false'` の形。`== 'true'` は不可）
-  - skip-globs は、ルートの workspace の外のパスと、OS で結果が変わりうる機能（ソケット・ファイル
-    システムのパス解決・シグナル）を使わず、常に起動するクレートから依存されないクレートだけ。`.github/**`・`crates/*/Cargo.toml`・`crates/*/build.rs`・
-    ルートの `Cargo.toml`・`rust-toolchain.toml`・`.config/**`・その機能を使うクレート・skip-globs に無い
-    パスは起動する。差分の `.rs` の追加・削除の行に OS に依存する記述（`cfg` を含み `unix`・`windows`・`target_os`
-    などの `target_*` を含む行や、`std::os::`・`libc::`・ソケット・ファイルシステム・シグナル・プロセスの
-    API を含む行。一覧は `.claude/rules/ci.md`）があれば起動する
-  - `ci-complete` は `macos-changes` の success を要求し、macOS の 3 ジョブの skipped を完遂として扱うのは
-    `pull_request` で `macos-changes` が success かつ `macos=false` のときだけ。他のジョブの skipped は
-    従来どおり未完遂
-  - skip-globs を広げる・always-run-globs を狭める・OS に依存する記述の検査を外す・job 単位の `if` を他の
-    ジョブ（Windows を含む）へ広げる変更は、この例外に当たらない
+- **PR の OS は ubuntu だけ**（2026-12-08・オーナー判断・組織の CI 方針。macOS・Windows の待ちで PR が
+  マージできなくなっていたため）: `ci.yml` の `fmt`・`clippy`・`test` は matrix の `os` をイベントで切り替え、
+  PR では `ubuntu-latest` だけ、main への push と `workflow_dispatch` では `ubuntu-latest`・`macos-latest`・
+  `windows-latest` で走らせる。PR に macOS・Windows の leg は出ず、必須チェックの OS つきの名前は
+  `(ubuntu-latest)` の 3 つだけ。main への push の macOS・Windows の失敗は `ci-complete` を落とし、
+  `main-red-notify.yml` が Issue にする（revert を含めて直ちに是正する）。main への push の concurrency は
+  打ち切らない（`cancel-in-progress` は PR のときだけ true）。詳細は `.claude/rules/ci.md`「PR の OS
+  （ubuntu だけ）」。main への push で macOS・Windows を外す・main への push を打ち切る変更は **P1**
 - **公開 API の doc comment / doc test 欠落**（AI ファースト保守性、
   `.claude/rules/code-comment-style.md`）: **P2**（セキュリティ上の契約・fail-closed
   条件が未記載の場合は **P1**）

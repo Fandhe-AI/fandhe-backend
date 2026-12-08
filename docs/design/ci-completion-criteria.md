@@ -60,13 +60,12 @@ individual ジョブ名を required status check として個別に登録する�
   常に全体を検査する。ruleset は最新の main への追従（strict）を必須にしていないため、PR の後に main が
   進んだ分の検証は main の全体実行が担う。対象・一覧・制約は `.claude/rules/ci.md`
   「変更検知による step の省略」を正とする。
-- **PR での macOS ジョブの省略**: macOS の `fmt`・`clippy`・`test` は同じ check 名の単独ジョブ
-  （`fmt-macos`・`clippy-macos`・`test-macos`）で、PR では判定ジョブ `macos-changes` が「macOS が要る
-  変更」と判定したときだけ起動する（job 単位の `if`。GitHub ホステッドの macOS のキュー待ちを PR から
-  外すため）。上の「skipped は未完遂」の唯一の例外で、`ci-complete` はこの 3 ジョブの skipped を、
-  `pull_request` で `macos-changes` が success かつ `macos=false` のときだけ完遂として扱う。判定できない
-  とき・main への push では起動する。対象・一覧は `.claude/rules/ci.md`「PR の macOS ジョブの省略
-  （job 単位）」を正とする。
+- **PR の OS は ubuntu だけ**: `fmt`・`clippy`・`test` の matrix は、PR では `ubuntu-latest` だけ、
+  main への push と `workflow_dispatch` では macOS・Windows を加えた 3 OS になる（2026-12-08 の組織の
+  決定）。PR には macOS・Windows の leg がそもそも作られないので、`ci-complete` の判定（success 以外は
+  未完遂）は変えない。main への push では 1 OS の失敗で `ci-complete` が落ち、`main-red-notify.yml` が
+  Issue にする。以前の「PR の macOS は判定ジョブ `macos-changes` で該当する変更のときだけ起動する」形は
+  廃止した。対象・制約は `.claude/rules/ci.md`「PR の OS（ubuntu だけ）」を正とする。
 
 ### ジョブ追加・改名時の運用
 
@@ -74,7 +73,7 @@ individual ジョブ名を required status check として個別に登録する�
 ループ対象に 1 行追加するだけで判定対象を拡張できる。**個別ジョブ名も required status
 check として ruleset に個別登録されている**（`ci-complete` のみを required にする運用では
 ない。#693 で main の実際の保護 ruleset `main-protection` と一致するよう改めた。matrix 化
-した fmt/clippy/test の 9 件・`ai-review / ai-review-gate` 1 件等、required contexts の全量は
+した fmt/clippy/test の ubuntu の 3 件・`ai-review / ai-review-gate` 1 件等、required contexts の全量は
 `scripts/setup-required-checks.sh --print-desired` を正とする）。ジョブ名を改名する場合は
 `ci-complete` の `needs` に加えて `scripts/setup-required-checks.sh` の required contexts
 定義も同じ PR で更新し、マージ前に管理者が `--check` → apply（`scripts/setup-required-
@@ -93,7 +92,7 @@ checks.sh`、差分がある場合のみ書き込み）を実行する必要が�
   `scripts/setup-required-checks.sh` に追加済み。詳細・人間判断ダイヤル（承認数・
   strict policy）は `docs/design/review-gate.md` を参照。
 - #693 で、スクリプトの宛先を実際の運用 ruleset `main-protection` に一致させ、
-  required status check を `ci-complete` を含む 25 件（#693 時点。現行は 24 件。matrix 化した fmt/clippy/test・
+  required status check を `ci-complete` を含む 25 件（#693 時点。現行は 17 件。matrix 化した fmt/clippy/test〔ubuntu のみ〕・
   codex 系等）へ拡張した。実際の保護はこの時点までリポジトリの外
   （GitHub UI）で手作業運用されており、スクリプトの定義とは乖離していた
   （`docs/design/review-gate.md` §2・4.3 参照）。live との差分は

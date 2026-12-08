@@ -105,10 +105,6 @@
             "integration_id": 15368
           },
           {
-            "context": "macOS ジョブの要否判定",
-            "integration_id": 15368
-          },
-          {
             "context": "ai-review / ai-review-gate",
             "integration_id": 15368
           },
@@ -117,35 +113,11 @@
             "integration_id": 15368
           },
           {
-            "context": "cargo fmt --check (macos-latest)",
-            "integration_id": 15368
-          },
-          {
-            "context": "cargo fmt --check (windows-latest)",
-            "integration_id": 15368
-          },
-          {
             "context": "cargo clippy (ubuntu-latest)",
             "integration_id": 15368
           },
           {
-            "context": "cargo clippy (macos-latest)",
-            "integration_id": 15368
-          },
-          {
-            "context": "cargo clippy (windows-latest)",
-            "integration_id": 15368
-          },
-          {
             "context": "cargo test (ubuntu-latest)",
-            "integration_id": 15368
-          },
-          {
-            "context": "cargo test (macos-latest)",
-            "integration_id": 15368
-          },
-          {
-            "context": "cargo test (windows-latest)",
             "integration_id": 15368
           }
         ],
