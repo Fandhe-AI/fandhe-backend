@@ -5,7 +5,7 @@ paths:
   - ".github/actionlint.yaml"
 description: >
   GitHub Actions を編集する際の規約。runner 方針（public は GitHub ホステッド）・必須チェック名と
-  集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・PR の macOS ジョブの job 単位の省略・
+  集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・PR の OS（ubuntu だけ）・
   発火条件・ジョブ追加チェックリスト・
   計測方法・キャッシュ方針（上限 10 GB・Org 予算 $0・main のみ保存・キー設計・サイズ）を規定する。
 ---
@@ -87,7 +87,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 
 | 検証 | コマンド |
 |------|---------|
-| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest\|macos-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest`・`macos-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`windows-latest` の GitHub ホステッドのみ。`macos-latest` は PR で job 単位に省く単独ジョブ `fmt-macos`/`clippy-macos`/`test-macos` のリテラル。下記「PR の macOS ジョブの省略」）の 3 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由のため本コマンドには現れない。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 3 パターン以外の出力は常に違反である） |
+| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`macos-latest`/`windows-latest` の GitHub ホステッドのみ。PR では `ubuntu-latest` だけ。下記「PR の OS（ubuntu だけ）」）の 2 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`macos-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由のため本コマンドには現れない。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 2 パターン以外の出力は常に違反である） |
 | ラベル未登録・typo の機械検知 | `bash scripts/actionlint.sh`（actionlint が知らない `runs-on` のラベルを runner-label エラーとして検知。actionlint 未導入環境では前提ツールエラーで exit 2 になる） |
 | timeout の確認 | 各ジョブに `timeout-minutes` があることを目視確認 |
 
@@ -98,9 +98,9 @@ CI ジョブ構成の変更時は本ルールへの準拠を `reviewer` が確�
 ruleset `main-protection` の required status checks は **ジョブ名（`name:`）** で参照される
 （2026-10-11 時点。実体は `gh api repos/Fandhe-AI/fandhe-backend/rulesets` で確認する）。
 
-- `ci.yml` の全ジョブ名（`cargo fmt --check (<os>)` / `cargo clippy (<os>)` /
-  `cargo test (<os>)` は 3 OS ごと。ubuntu と windows は matrix の展開名、macOS は同じ名前の単独ジョブ
-  `fmt-macos` / `clippy-macos` / `test-macos`）と集約ジョブ `ci-complete`
+- `ci.yml` の全ジョブ名と集約ジョブ `ci-complete`。`cargo fmt --check (<os>)` / `cargo clippy (<os>)` /
+  `cargo test (<os>)` は PR に出る `(ubuntu-latest)` だけを必須にする（macOS・Windows の leg は
+  main への push でだけ作られ、PR には出ないため必須に入れない。下記「PR の OS（ubuntu だけ）」）
 - `ai-review.yml` の集約ジョブ `ai-review / ai-review-gate`（codex・antigravity の結果を見る。
   provider ごとの `ai-review / codex / review` 等は必須に入れない）。provider ごとの check は
   required にしない代わりに、implement-issue-tree の args `coveredChecks` で「gate が代表するチェック」
@@ -130,8 +130,7 @@ ruleset `main-protection` の required status checks は **ジョブ名（`name:
   `if` で skipped にすると、展開前の名前（`${{ matrix.os }}` 未展開）で報告され
   `cargo fmt --check (ubuntu-latest)` 等の required check が満たされない。変更検知で省略する
   場合はステップレベルの `if` を使い、ジョブ自体は常に実行して success を返す。
-  例外は PR の macOS の 3 ジョブだけで、matrix から外した単独ジョブ（名前は matrix の展開名と同じ）に
-  job 単位の `if` を付けて省く。skipped の check-run は必須チェックを満たす（下記「PR の macOS ジョブの省略」）
+  イベントで OS を変えるときは、matrix の `os` の値をイベントで切り替える（下記「PR の OS（ubuntu だけ）」）
 - `standalone-crates-io.yml` は required ではないため workflow 単位の `paths` を許容する
 
 ## 変更検知による step の省略
@@ -143,8 +142,7 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
 - 形: checkout を `fetch-depth: 2` にし、直後（PR のコードを実行する前）に `Detect changed paths`
   （`id: paths`、`Fandhe-AI/actions/changed-paths@latest`）を置き、省く step に
   `if: steps.paths.outputs.run != 'false'` を付ける（`== 'true'` は出力が欠けたときに飛ばすので禁止）。
-  ジョブレベルの `if`・`needs` での skip・workflow の `paths` は使わない（上記「必須チェックと集約ジョブ」。
-  例外は下記「PR の macOS ジョブの省略」の 3 ジョブだけ）。
+  ジョブレベルの `if`・`needs` での skip・workflow の `paths` は使わない（上記「必須チェックと集約ジョブ」）。
   ジョブは常に success で終わるので、必須チェックの名前・集合と `ci-complete` の判定は変わらない
 - `run=false` になるのは `pull_request` で、変更がすべて skip-globs に一致したときだけ。main への push・
   schedule・`workflow_dispatch`、`.github/**`・`.gitmodules`・`.gitattributes`・`.gitignore` の変更、
@@ -161,8 +159,8 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
 
   | ジョブ | 省く step | 省かない step |
   | --- | --- | --- |
-  | `clippy`（3 OS） | キャッシュの復元・2 つの clippy・Slim | checkout・判定・toolchain の導入 |
-  | `test`（3 OS） | キャッシュの復元・nextest・doc test・Slim | checkout・判定・toolchain・`cargo-nextest` の導入 |
+  | `clippy`（PR は ubuntu、main は 3 OS） | キャッシュの復元・2 つの clippy・Slim | checkout・判定・toolchain の導入 |
+  | `test`（PR は ubuntu、main は 3 OS） | キャッシュの復元・nextest・doc test・Slim | checkout・判定・toolchain・`cargo-nextest` の導入 |
   | `pay-for-what-you-use` | キャッシュの復元・`pay-for-what-you-use-check.sh`・Slim | checkout・判定・toolchain・`cargo-geiger` の導入 |
   | `fuzz-smoke` | キャッシュの復元・`fuzz.sh`・Slim | checkout・判定・toolchain・pinned nightly・`cargo-fuzz` の導入 |
   | `coverage` | キャッシュの復元・`coverage.sh`・Slim | checkout・判定・toolchain・`cargo-llvm-cov`・`cargo-nextest` の導入 |
@@ -180,76 +178,25 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
 - 新しく省く対象を足すときは、所要時間の長いジョブ（目安 1 分超）に限り、skip-globs は全ジョブで
   そろえ、PR 本文に `git grep` の確認と前後の所要時間を書く
 
-## PR の macOS ジョブの省略（job 単位）
+## PR の OS（ubuntu だけ）
 
-GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち時間を決めていた（2026-11 の実測で
-キューは最大約 26 分、PR の 11 run のうち 6 run で macOS のジョブが最後に終わった）。step を省いても
-ジョブが macOS の runner を取るので待ちは消えない。そこで組織の CI 方針（PR の macOS は該当する
-変更のときだけ job 単位の `if` で起動し、判定できなければ起動する）に従い、PR では macOS の
-3 ジョブを job 単位で省く。main への push は常に全体を検査する。
+PR の CI は ubuntu だけで走らせ、macOS・Windows（GitHub ホステッドの `macos-latest`・`windows-latest`）は
+main への push（と `workflow_dispatch`）でだけ走らせる（2026-12-08 の組織の決定。macOS・Windows の
+待ちで PR がマージできなくなっていたため）。以前の「PR の macOS は該当する変更のときだけ job 単位で
+起動する」形（判定ジョブ `macos-changes` と単独ジョブ `fmt-macos` / `clippy-macos` / `test-macos`）は
+これに置き換えて廃止した。
 
-- 形: `fmt` / `clippy` / `test` の matrix は `ubuntu-latest` と `windows-latest` だけにし、macOS は
-  同じ名前の単独ジョブ `fmt-macos`（`cargo fmt --check (macos-latest)`）・`clippy-macos`
-  （`cargo clippy (macos-latest)`）・`test-macos`（`cargo test (macos-latest)`）にする（matrix の
-  1 要素だけに job 単位の `if` は付けられないため）。中の step は matrix の macOS の要素と同じに
-  保つ（clippy と test は上記「変更検知による step の省略」の step レベルの省略も持つ）
-- 判定: 判定ジョブ `macos-changes`（ubuntu-latest。checkout を `fetch-depth: 2`）が
-  `Fandhe-AI/actions/changed-paths@latest` で判定し、`outputs.macos` に `true` / `false` を出す。
-  macOS の 3 ジョブは `needs: macos-changes` と
-  `if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.macos-changes.outputs.macos != 'false') }}`
-  で起動する（`== 'true'` は出力が欠けたときに省くので禁止）
-- `macos=false` になるのは、`pull_request` で、変更がすべて下の skip-globs に一致し、always-run-globs と
-  `changed-paths` の組み込みの常時実行（`.github/**`・`.gitmodules`・`.gitattributes`・`.gitignore` など）に
-  当たらず、さらに差分の `.rs` の追加・削除の行に OS に依存する記述（`cfg` を含み `unix`・`windows`・
-  `target_os` などの `target_*` を含む行、rustfmt が複数行に分けた `cfg` の `unix,`・`target_os = ...,`・
-  `any(unix,`・`not(windows)` のように `unix`・`windows`・`target_*`（前に `any(`・`all(`・`not(` が
-  付くものを含む）で始まる行、`std::os::`・`libc::`・`nix::`・`windows_sys`・`consts::OS`・
-  `MAIN_SEPARATOR`・`std::net`・`tokio::net`・`std::fs`・`tokio::fs`・`signal`・`std::process`・
-  `canonicalize`・`symlink` を含む行）が無いときだけ。差分は `git diff --no-renames` で取り、移動した
-  ファイルも全行を検査する。grep のエラー（終了コード 2 以上）は起動側に倒す。main への push・
-  `workflow_dispatch`、判定ジョブの失敗・出力の欠落、差分を取れないときは起動する（fail-closed）。
-  schedule では従来どおり起動しない（日次は dep-audit だけ。`ci-complete` も schedule では動かない）
-- 判定ジョブの権限は workflow の `contents: read` だけで、PR のコードを実行しない（checkout の直後に
-  `changed-paths` と `git diff` の読み取りだけを行う）
-- skip-globs（macOS の検査結果を変えない変更）:
-  - ルートの workspace の外: `.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md`・
-    `README.md`・`CHANGELOG.md`・`CONTRIBUTING.md`・`LICENSE-APACHE`・`LICENSE-MIT`・`THIRD-PARTY-LICENSES`・
-    `.editorconfig`・`Dockerfile`・`compose.yaml`・`lefthook.yml`・`deny.toml`・`Makefile`・`docs/**`・
-    `site/**`・`ts/**`・`tools/**`・`templates/**`・`examples/**`・`benches/**`・`scripts/**`・
-    `crates/http/fuzz/**`。macOS の 3 ジョブはルートの workspace（`crates/*`）と下の always-run だけを
-    読み、これらを読まない（`include_str!`・`include_bytes!` はクレートの中のファイルだけ。2026-12-01 に
-    `git grep` で確認）
-  - OS で結果が変わりうる機能（ソケット・ファイルシステムのパス解決・シグナル）を使わず、常に起動する
-    クレートから依存されない（依存元も skip 対象だけの）クレート: `crates/plugin-csrf/**`・
-    `crates/plugin-hub-wiring/**`・`crates/plugin-jwt/**`。OS に依存する `cfg` を持たない（ファイルの
-    書き出しは plugin-jwt の example の固定パスだけ、スレッドはテストの並行実行だけ。2026-12-01 に
-    `git grep` と各 `Cargo.toml` で確認）。`routes`・`plugin-compression`・`plugin-cors`・`plugin-graphql`・
-    `plugin-openapi` は OS の機能を使わないが、`core` の依存（feature を含む）で macOS の `core` の検査に
-    入るため skip 対象にしない
-  - 常に起動する（skip-globs に入れない）: それらの機能を使うクレート（`core`・`http`〔`net` feature の
-    ソケット〕・`plugin-static`〔ファイルシステム〕・`plugin-websocket`〔実ソケットの Close・半閉鎖〕・
-    `plugin-webrtc`・`plugin-webrtc-proxy`・`plugin-tracing`〔ファイルへの非同期の書き出し〕・`axum-ref`・
-    `ws-load-client`）と、それらの依存先（`routes`・`plugin-compression`・`plugin-cors`・`plugin-graphql`・
-    `plugin-openapi`）、ルートの `Cargo.toml`・`rust-toolchain.toml`・`.config/**`、skip-globs に無い
-    パス（新しいクレート・新しいディレクトリ）
-- always-run-globs: `.claude/hooks/**`・`.claude/settings*.json`・`scripts/ci-cache-slim-target.sh`
-  （macOS のジョブが実行する）・`crates/*/Cargo.toml`（依存・feature）・`crates/*/build.rs`
-- skip-globs のクレートにそれらの機能を使うコードや OS に依存する `cfg` を入れるとき、常に起動する
-  クレートが skip-globs のクレートを依存（dev-dependencies を含む）に足すときは、同じ PR で
-  skip-globs から外す。skip-globs を広げる・always-run-globs を狭めるときは、PR 本文に `git grep` の
-  確認を書く
-- `ci-complete`: 判定ジョブ `macos-changes` を `needs` に入れて success を要求する。macOS の 3 ジョブの
-  skipped を完遂として扱うのは、`pull_request` で `macos-changes` が success かつ `macos=false` の
-  ときだけ。それ以外の skipped・cancelled・failure は未完遂（fail-closed）。他のジョブの skipped は
-  従来どおり未完遂
-- 判定ジョブ `macos-changes` の check 名は必須チェックに足す（main の run で一度成功してから）
-- 制約: 上記「変更検知による step の省略」と同じく、strict と merge queue が無いので、PR の後に main が
-  進んだ組み合わせは main への push の全体実行と `main-red-notify.yml` の Issue で検出する。macOS だけで
-  落ちる退行は main で初めて見つかることがある。見つかったら revert を含めて直ちに是正する。
-  Windows は対象外（PR でも毎回起動する）
-- `runs-on: macos-latest` のリテラルは、この 3 ジョブにだけ使う（上記「検証」の `runs-on` の確認は
-  リテラルの値しか見ないので、`grep -n 'runs-on: macos-latest' .github/workflows/*.yml` が 3 件である
-  ことも確かめる）
+- 形: `fmt` / `clippy` / `test` の matrix の `os` をイベントで切り替える
+  （`${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}`）。
+  PR では macOS・Windows の leg が作られない（skipped の check-run も残らない）
+- `ci-complete`: `needs.<job>.result` は matrix の全 leg の集約なので、判定は変えない（success 以外は
+  未完遂）。main への push では macOS・Windows の失敗で `ci-complete` が落ち、`main-red-notify.yml` が
+  Issue にする
+- 必須チェック: OS つきの名前は `(ubuntu-latest)` の 3 つだけ。`(macos-latest)`・`(windows-latest)` を
+  必須に入れると PR が pending のままマージできない
+- 制約: macOS・Windows だけで落ちる退行は main で初めて見つかる。見つかったら revert を含めて直ちに
+  是正する。リリース用の `release.yml`（`workflow_dispatch`）は本方針の対象外で変更しない
+- `runs-on:` に `macos-latest`・`windows-latest` のリテラルは使わない（OS は `matrix.os` で渡す）
 
 ## 発火条件の方針
 
@@ -263,17 +210,15 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
 - `concurrency` は `group: <workflow>-${{ github.ref }}` +
   `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（PR のみ打ち切り。
   schedule・tag・release 系は打ち切らない）。リリース・pages・bench 系は `cancel-in-progress: false`。
-  例外: 検証だけの `ci.yml` は main への push でも古い run を打ち切る。group は
-  `ci-${{ github.workflow }}-` に、PR は `pr-<番号>`・push は ref・schedule と `workflow_dispatch` は
-  `run-<run_id>`（run ごとに別 group で、push とも互いにも打ち切らない。dep-audit の Issue 起票を
-  止めない）を続け、`cancel-in-progress` は PR と main への push のときだけ true。打ち切られた main の
-  run は検証を終えず、打ち切りの時点で終わっていないジョブはキャッシュを保存しないが、置き換えた
-  新しい run が先端を検証し、保存する。`main-red-notify.yml`
-  は置き換えられた run を通知しない（ただし、打ち切られた run の完了の時点で新しい run がまだ一覧に
-  出ていないと「検証されないまま終わった」で起票することがあり、新しい run の success で close する）。
-  PR は最新の main への追従を必須にしていない（ruleset の `strict_required_status_checks_policy`
-  が false）ため、続けてマージしたときに打ち切られた途中のコミットの組み合わせは検証されない。
-  先端の run が赤なら、原因のマージは先端までの差分から切り分ける。`ci-complete` の fail-closed の
+  `ci.yml` の group は `ci-${{ github.workflow }}-` に、PR は `pr-<番号>`・push は ref・schedule と
+  `workflow_dispatch` は `run-<run_id>`（run ごとに別 group で、push とも互いにも打ち切らない。
+  dep-audit の Issue 起票を止めない）を続け、`cancel-in-progress` は PR のときだけ true。main への push は
+  打ち切らない（実行中の 1 本 + 最新の 1 本の待ち。macOS・Windows は main への push でだけ走るため、
+  実行中の run を取り消さずに結果を `main-red-notify.yml` へ届ける）。待っている run は、さらに新しい
+  push が来ると GitHub が取り消して最新の 1 本に置き換える。`main-red-notify.yml` は置き換えられた run を
+  通知しない。PR は最新の main への追従を必須にしていない（ruleset の
+  `strict_required_status_checks_policy` が false）ため、続けてマージしたときに置き換えられた途中の
+  コミットの組み合わせは検証されない。先端の run が赤なら、原因のマージは先端までの差分から切り分ける。`ci-complete` の fail-closed の
   判定（`always()` で動き、success 以外は未完遂）と PR の required check は変えていない。
   例外: `main-red-notify.yml` は concurrency を付けない（待機枠の置き換えで新しい run の完了通知が
   取り消され、取りこぼすため。`cancel-in-progress: false` でも付けない）
@@ -294,7 +239,7 @@ GitHub ホステッドの macOS は待ち（キュー）が長く、PR の待ち
     `name: CI` に名前で結合しているため、`ci.yml` の `name:` を変えるときは同時に直す。`main-red-notify.yml` は `ci.yml` の workflow ID も固定値で持つため、
     `ci.yml` を作り直して ID が変わったときも書き換える）
 2. `ci-complete` の `needs` と判定へ追加し、ruleset の required check へ追加する（ユーザー判断事項）
-3. `runs-on` は `ubuntu-latest`（上記 runner 方針。macOS の単独ジョブは上記「PR の macOS ジョブの省略」）、`timeout-minutes` を設定、`permissions` は最小
+3. `runs-on` は `ubuntu-latest`（上記 runner 方針。OS の matrix は上記「PR の OS（ubuntu だけ）」）、`timeout-minutes` を設定、`permissions` は最小
 4. 不要な `needs` を作らない（直列化すると wall-clock が伸びる。集約は `ci-complete` のみ）
 5. checkout は既定の `fetch-depth: 1`、submodule は必要なジョブだけ取得する（例外: changed-paths で
     step を省くジョブは `fetch-depth: 2`、履歴を要する `unsafe-triage` は `fetch-depth: 0`。
@@ -401,7 +346,7 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
 - 保存前に `bash scripts/ci-cache-slim-target.sh [--manifest-path <standalone>] <target>` で
   ワークスペース自身の成果物（lib・テスト・example・bin・incremental・`doc/`）を除き、第三者依存
   だけを残す。actions/checkout が mtime をチェックアウト時刻にするため、ワークスペースのクレートは
-  復元しても毎回再ビルドされ、保存しても再利用されない。PR でも実行して 3 OS で退行を検知する
+  復元しても毎回再ビルドされ、保存しても再利用されない。PR でも実行して退行を検知する（PR は ubuntu、main への push は 3 OS）
   （changed-paths で重い step を省く PR では省く。スクリプト自体の変更は skip 対象外なので必ず実行される）
 - main への push で起動した CI の完了後に、`cache-prune.yml`（`workflow_run`。
   `scripts/ci-cache-prune-generations.sh`、`actions: write`）が main スコープの同じ `<family>-<OS>` で

@@ -53,10 +53,9 @@ name: CI
 # status check として参照）はいずれも無変更（詳細は `ci-complete` ジョブ直前の
 # コメント参照）。Windows ランナーでの `cargo fmt --check` 偽陽性 FAIL を防ぐため
 # `.gitattributes`（`* text=auto eol=lf`）を新設し、改行を LF に正規化した。
-# GitHub ホステッドの macOS はキュー待ちが長く PR の待ち時間を決めていたため、macOS の要素は
-# 同じ check 名の単独ジョブ（fmt-macos / clippy-macos / test-macos）へ分け、PR では判定ジョブ
-# macos-changes が「macOS が要る変更」と判定したときだけ job 単位の if で起動する（main への push は
-# 常に起動。判定できなければ起動）。詳細は .claude/rules/ci.md「PR の macOS ジョブの省略（job 単位）」。
+# PR では fmt/clippy/test の matrix を ubuntu-latest だけにし、macOS・Windows は main への push
+# （と workflow_dispatch）でだけ走らせる（2026-12-08 の組織の決定。macOS・Windows の待ちで PR が
+# マージできなくなっていたため）。詳細は .claude/rules/ci.md「PR の OS（ubuntu だけ）」。
 # PR の変更が検査の読まないパス（`.agents/**`・`.claude/**`・`skills-lock.json`・`CLAUDE.md`・
 # `AGENTS.md`）だけのとき、所要時間の長い clippy / test / pay-for-what-you-use / fuzz-smoke /
 # coverage の重い step を `Fandhe-AI/actions/changed-paths` の判定で省く（step レベルの `if`。
@@ -104,148 +103,15 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 concurrency:
-  # PR は PR 番号、main への push は ref ごとの group にし、新しい run が同じ group の古い run を
-  # 打ち切る（main も先端の検証だけを残せば足りる。.claude/rules/ci.md「発火条件の方針」）。
-  # schedule・workflow_dispatch は run ごとの別 group にして、push とも互いにも打ち切らない
-  # （dep-audit の Issue 起票を止めない）。打ち切られた main の run は main-red-notify.yml が
-  # 原則として通知せず、置き換えた新しい run の結果で判定する（打ち切られた run の完了の時点で
-  # 新しい run がまだ一覧に出ていないと、一時的に起票し、新しい run の success で close する）。
+  # PR は PR 番号、main への push は ref ごとの group にする。PR は新しい run が同じ group の古い
+  # run を打ち切る。main への push は打ち切らない（実行中の 1 本 + 最新の 1 本の待ち。macOS・Windows を
+  # 走らせるのは main への push だけなので、各 push の全 OS の結果を main-red-notify.yml へ届ける。
+  # .claude/rules/ci.md「発火条件の方針」）。schedule・workflow_dispatch は run ごとの別 group にして、
+  # push とも互いにも打ち切らない（dep-audit の Issue 起票を止めない）。
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # --------------------------------------------------
-  # PR で macOS の 3 ジョブ（fmt-macos / clippy-macos / test-macos）が要るかの判定
-  # （.claude/rules/ci.md「PR の macOS ジョブの省略（job 単位）」）。
-  # macos=false になるのは、pull_request で変更がすべて下の skip-globs に一致し（always-run-globs と
-  # changed-paths の組み込みの常時実行〔.github/** など〕に当たらない）、差分の .rs の追加・削除の行に
-  # OS に依存する記述が無いときだけ。main への push・workflow_dispatch、判定できないときは macos=true。
-  # skip-globs は、macOS のジョブが読まないパス（ルートの workspace の外）と、OS で結果が変わりうる
-  # 機能（ソケット・ファイルシステムのパス解決・シグナル）を使わず、常に起動するクレートから依存されない
-  # クレート（plugin-csrf・plugin-hub-wiring・plugin-jwt）だけ。core の依存（routes など）は macOS の
-  # core の検査に入るので省かない。skip-globs に無いパス（新しいクレート・新しいディレクトリ）は起動する。
-  # --------------------------------------------------
-  macos-changes:
-    name: macOS ジョブの要否判定
-    runs-on: ubuntu-latest
-    if: github.event_name != 'schedule'
-    timeout-minutes: 10
-    # checkout と差分の読み取りだけ。PR のコードは実行しない。
-    permissions:
-      contents: read
-    outputs:
-      macos: ${{ steps.decide.outputs.macos }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          # changed-paths がテストマージコミットの両親を読むため depth 2 にする（clippy ジョブと同じ）
-          fetch-depth: 2
-          persist-credentials: false
-
-      - name: Detect changed paths
-        id: paths
-        uses: Fandhe-AI/actions/changed-paths@latest
-        with:
-          skip-globs: |
-            .agents/**
-            .claude/**
-            skills-lock.json
-            CLAUDE.md
-            AGENTS.md
-            README.md
-            CHANGELOG.md
-            CONTRIBUTING.md
-            LICENSE-APACHE
-            LICENSE-MIT
-            THIRD-PARTY-LICENSES
-            .editorconfig
-            Dockerfile
-            compose.yaml
-            lefthook.yml
-            deny.toml
-            Makefile
-            docs/**
-            site/**
-            ts/**
-            tools/**
-            templates/**
-            examples/**
-            benches/**
-            scripts/**
-            crates/http/fuzz/**
-            crates/plugin-csrf/**
-            crates/plugin-hub-wiring/**
-            crates/plugin-jwt/**
-          always-run-globs: |
-            .claude/hooks/**
-            .claude/settings*.json
-            scripts/ci-cache-slim-target.sh
-            crates/*/Cargo.toml
-            crates/*/build.rs
-
-      # パスで省けるときだけ、差分の .rs に OS に依存する記述が無いかを見る（skip-globs のクレートに
-      # `cfg(target_os = "macos")` やソケット・ファイルシステムの API などが入ったら起動する）。
-      # changed-paths が run=false を返したときは HEAD がテストマージコミットで、第 1 親（base）が
-      # 読めることを確認済み。差分を取れなければ found=error にして起動側へ倒す。grep -q は使わない
-      # （pipefail の下で上流が SIGPIPE で落ちると「一致なし」と区別できないため）。
-      - name: Detect OS-specific code in the diff
-        id: oscode
-        if: steps.paths.outputs.run == 'false'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # OS に依存する記述: target の cfg（rustfmt が複数行に分けた `unix,` などの行も拾う）、OS 固有の
-          # モジュール・crate、ソケット・ファイルシステム・シグナル・プロセスの API（.claude/rules/ci.md の
-          # 一覧を含む）。
-          OS_PATTERN='cfg.*(unix|windows|target_[a-z]+)|^[+-][[:space:]]*(any\(|all\(|not\()*(unix|windows|target_[a-z_]+)([^A-Za-z0-9_]|$)|std::os::|libc::|nix::|windows_sys|consts::OS|MAIN_SEPARATOR|std::net|tokio::net|std::fs|tokio::fs|signal|std::process|canonicalize|symlink'
-          # --no-renames: 移動を全行の削除・追加として見る（移動先が skip 対象でも中身を検査する）。
-          if ! diff_text="$(git diff --no-renames --no-ext-diff --no-textconv --unified=0 HEAD^1 HEAD -- '*.rs')"; then
-            echo "found=error" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          # grep の終了コードは 0（一致）・1（一致なし）だけを受け入れ、2 以上（エラー）は起動側へ倒す。
-          rc=0
-          changed_lines="$(printf '%s\n' "${diff_text}" | grep -aE '^[+-]')" || rc=$?
-          if [ "${rc}" -gt 1 ]; then
-            echo "found=error" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          rc=0
-          hits="$(printf '%s\n' "${changed_lines}" | grep -acE "${OS_PATTERN}")" || rc=$?
-          if [ "${rc}" -gt 1 ]; then
-            echo "found=error" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          # 一致した行の中身は PR 由来なのでログに出さず、件数だけ出す（workflow command の混入を避ける）。
-          if [ "${hits}" -gt 0 ]; then
-            echo "OS に依存する記述が差分に ${hits} 行ある"
-            echo "found=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "found=false" >> "${GITHUB_OUTPUT}"
-          fi
-
-      # 両方の判定がそろって「省ける」ときだけ macos=false。それ以外（PR 以外のイベント・判定の失敗・
-      # 出力の欠落）は macos=true。前の step が失敗しても出力を残すため always() で動かす。
-      - name: Decide
-        id: decide
-        if: always()
-        shell: bash
-        env:
-          PATHS_RUN: ${{ steps.paths.outputs.run }}
-          PATHS_REASON: ${{ steps.paths.outputs.reason }}
-          OS_CODE: ${{ steps.oscode.outputs.found }}
-        run: |
-          set -euo pipefail
-          macos=true
-          if [ "${PATHS_RUN}" = "false" ] && [ "${OS_CODE}" = "false" ]; then
-            macos=false
-          fi
-          # 出力はログに出す前に固定の語彙（英小文字とハイフン）に限る。
-          safe() { case "$1" in *[!a-z-]*) echo "（不正な値）" ;; "") echo "なし" ;; *) echo "$1" ;; esac; }
-          echo "changed-paths: run=$(safe "${PATHS_RUN}") reason=$(safe "${PATHS_REASON}") / OS に依存する記述: $(safe "${OS_CODE}") → macos=${macos}"
-          echo "macos=${macos}" >> "${GITHUB_OUTPUT}"
-
   # --------------------------------------------------
   # cargo fmt --check（整形差分の検出）
   # --------------------------------------------------
@@ -259,8 +125,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS は PR で job 単位に省くため、同じ check 名の単独ジョブ（`*-macos`）へ分けた。
-        os: [ubuntu-latest, windows-latest]
+        # PR は ubuntu-latest だけ。macOS・Windows は main への push と workflow_dispatch で走らせる
+        # （.claude/rules/ci.md「PR の OS（ubuntu だけ）」）。
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     # schedule（日次）実行時は依存監査（dep-audit）のみを走らせる
     if: github.event_name != 'schedule'
@@ -301,8 +168,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS は PR で job 単位に省くため、同じ check 名の単独ジョブ（`*-macos`）へ分けた。
-        os: [ubuntu-latest, windows-latest]
+        # PR は ubuntu-latest だけ。macOS・Windows は main への push と workflow_dispatch で走らせる
+        # （.claude/rules/ci.md「PR の OS（ubuntu だけ）」）。
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     if: github.event_name != 'schedule'
     # TASK-11.4（#36）: 多層防御の一段目。clippy はビルドを伴うため fmt より長めに確保する。
@@ -393,7 +261,7 @@ jobs:
 
       # 保存前に target からワークスペース自身の成果物（checkout の mtime で毎回再ビルド
       # されるため再利用されない）を除き、第三者依存の成果物だけを残す。保存しない PR でも
-      # 実行してスクリプトの退行を 3 OS で検知する（数秒）。changed-paths で省く PR では
+      # 実行してスクリプトの退行を検知する（数秒。PR は ubuntu、main への push は 3 OS）。changed-paths で省く PR では
       # target が無いので省く（スクリプト自体の変更は skip 対象外なので必ず実行される）。
       - name: Slim cargo target for cache
         if: steps.paths.outputs.run != 'false'
@@ -432,8 +300,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS は PR で job 単位に省くため、同じ check 名の単独ジョブ（`*-macos`）へ分けた。
-        os: [ubuntu-latest, windows-latest]
+        # PR は ubuntu-latest だけ。macOS・Windows は main への push と workflow_dispatch で走らせる
+        # （.claude/rules/ci.md「PR の OS（ubuntu だけ）」）。
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     if: github.event_name != 'schedule'
     # TASK-11.4（#36）: テスト単位のタイムアウト（nextest 側、最大 120 秒/テスト）に
@@ -527,259 +396,6 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
-  fmt-macos:
-    name: cargo fmt --check (macos-latest)
-    # PR では macOS が要る変更のときだけ起動する（.claude/rules/ci.md「PR の macOS ジョブの省略
-    # （job 単位）」）。GitHub ホステッドの macOS はキュー待ちが長く、step を省いても runner を取るため、
-    # job 単位の if で省く。matrix の 1 要素には job 単位の if を付けられないので、`fmt` の matrix の
-    # macOS の要素を同じ check 名の単独ジョブにした。step は `fmt` と同じに保つ。
-    runs-on: macos-latest
-    needs: macos-changes
-    # main への push・workflow_dispatch は常に起動する。判定ジョブの失敗・出力の欠落でも起動する
-    # （`!= 'false'`。`== 'true'` にすると出力が欠けたときに省いてしまう）。schedule は従来どおり除く。
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.macos-changes.outputs.macos != 'false') }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        # actions/checkout v6.0.3。update-external.yml と同一 SHA で固定する。
-        # submodule（docs/spec）は fmt/clippy/test に不要なため取得しない。
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-
-      # ホステッド移行（#551）: self-hosted 永続環境前提の
-      # Fandhe-AI/actions/rust-toolchain-setup（rustup 自己修復）に代えて
-      # dtolnay/rust-toolchain（SHA 固定、pages.yml build ジョブと同一 SHA）を
-      # 使う。バージョン解決は rust-toolchain.toml（channel = "stable"）と一致させ、
-      # 必要 component は action 側 input で明示する（minimal profile 導入時にも
-      # rustfmt が確実に揃うようにする保険）。
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: stable
-          components: rustfmt
-
-      - name: cargo fmt --check
-        run: cargo fmt --all --check
-
-
-  clippy-macos:
-    name: cargo clippy (macos-latest)
-    # PR では macOS が要る変更のときだけ起動する（.claude/rules/ci.md「PR の macOS ジョブの省略
-    # （job 単位）」）。GitHub ホステッドの macOS はキュー待ちが長く、step を省いても runner を取るため、
-    # job 単位の if で省く。matrix の 1 要素には job 単位の if を付けられないので、`clippy` の matrix の
-    # macOS の要素を同じ check 名の単独ジョブにした。step は `clippy` と同じに保つ。
-    runs-on: macos-latest
-    needs: macos-changes
-    # main への push・workflow_dispatch は常に起動する。判定ジョブの失敗・出力の欠落でも起動する
-    # （`!= 'false'`。`== 'true'` にすると出力が欠けたときに省いてしまう）。schedule は従来どおり除く。
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.macos-changes.outputs.macos != 'false') }}
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          # 次の changed-paths がテストマージコミットの両親を読むため depth 2 にする
-          # （depth 1 では判定できず常に全体実行になる）。
-          fetch-depth: 2
-
-      # PR の変更がすべて「本ジョブの検査が読まないパス」なら、キャッシュの復元と
-      # 重い step を省く（.claude/rules/ci.md「変更検知による step の省略」）。
-      # ジョブ自体は常に実行して success で終わるので、必須チェックは必ず報告される。
-      # main への push・schedule・workflow_dispatch と、判定できない場合は常に run=true。
-      # 省く側の判定は `!= 'false'`（出力が欠けたときに飛ばさない）。PR のコードを実行する
-      # 前（checkout の直後）に置く（上流 changed-paths/README.md「信頼境界」）。
-      # glob は 5 ジョブ（clippy / test / pay-for-what-you-use / fuzz-smoke / coverage）で同一。
-      - name: Detect changed paths
-        id: paths
-        uses: Fandhe-AI/actions/changed-paths@latest
-        with:
-          skip-globs: |
-            .agents/**
-            .claude/**
-            skills-lock.json
-            CLAUDE.md
-            AGENTS.md
-          always-run-globs: |
-            .claude/hooks/**
-            .claude/settings*.json
-
-      # ホステッド移行（#551）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
-      # （fmt ジョブと同一方針・同一 SHA）。`id: toolchain` は後続 actions/cache の
-      # キー（outputs.cachekey = toolchain のリリースを表す文字列）に使う。
-      - name: Setup Rust toolchain
-        id: toolchain
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: stable
-          components: clippy
-
-      # ホステッドランナーは使い捨て VM のためビルドキャッシュが残らない。
-      # actions/cache（GitHub 公式、SHA 固定 v6.1.0）で cargo registry と target を
-      # ジョブ系統（job family）別キーで保存・復元する（キー設計は fandhe-frontend の
-      # https://github.com/Fandhe-AI/fandhe-frontend/blob/main/docs/ci/hosted-runner-migration.md
-      # §3.3「キャッシュキー設計」の先例を踏襲。hashFiles は Cargo.toml を入力にする。
-      # ルートの Cargo.lock だけの更新ではキーが変わらず、直近世代から復元して差分を再ビルドする）。
-      # キャッシュはビルド時間短縮の最適化であり、miss はフルビルドへ自然に
-      # フォールバックする（registry 系は fail-open。target/ の復元は理論上
-      # fingerprint fresh 判定へ影響しうるが、fork PR のキャッシュスコープ分離
-      # （default branch scope へ書き込めない GitHub の仕様）により汚染リスクは
-      # 低いと判断して採用する）。job family prefix（clippy-/doc- 等）でキーを
-      # 分離し、将来 release 系ワークフローがキャッシュを導入する場合も
-      # 検証ビルド生成物と prefix を混在させない設計とする。
-      - name: Cache cargo registry and target
-        id: cargo-cache
-        if: steps.paths.outputs.run != 'false'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: clippy-${{ runner.os }}-v3-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**') }}
-          restore-keys: |
-            clippy-${{ runner.os }}-v3-${{ steps.toolchain.outputs.cachekey }}-
-
-      # --all-features を指定しておくことで、TASK-2.1 以降で feature（plugin-*）が
-      # 増えた際にも既定で全 feature を lint 対象にできる。feature 構成別の
-      # マトリクス化（無効化時の pay-for-what-you-use 検証）は TASK-2.2（#19）で
-      # `pay-for-what-you-use` ジョブとして整備済み。本ステップは全 feature 構成、
-      # 次ステップは無効構成に限定した lint を担う。
-      - name: cargo clippy --workspace --all-targets --all-features
-        if: steps.paths.outputs.run != 'false'
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      # TASK-2.2（#19）: pay-for-what-you-use（.claude/rules/pay-for-what-you-use.md）の
-      # 検証表が求める「無効構成での lint」を CI 化する（docs/design/plugin-boundary.md
-      # 6 節の手動コマンド表を機械検証へ格上げ）。
-      - name: cargo clippy -p fandhe-backend-core --all-targets --no-default-features
-        if: steps.paths.outputs.run != 'false'
-        run: cargo clippy -p fandhe-backend-core --all-targets --no-default-features -- -D warnings
-
-      # 保存前に target からワークスペース自身の成果物（checkout の mtime で毎回再ビルド
-      # されるため再利用されない）を除き、第三者依存の成果物だけを残す。保存しない PR でも
-      # 実行してスクリプトの退行を 3 OS で検知する（数秒）。changed-paths で省く PR では
-      # target が無いので省く（スクリプト自体の変更は skip 対象外なので必ず実行される）。
-      - name: Slim cargo target for cache
-        if: steps.paths.outputs.run != 'false'
-        shell: bash
-        run: bash scripts/ci-cache-slim-target.sh target
-
-      # 保存は main のみ（PR は restore のみ。PR スコープのキャッシュは他 PR・main から
-      # 参照できず、容量だけ占有して main の世代やツールキャッシュを LRU で追い出す）。
-      # primary key に完全一致して復元できた場合は保存しない（同一キーは上書き不可）。
-      # 方針: .claude/rules/ci.md「キャッシュ方針」
-      - name: Save cargo registry and target (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
-
-  test-macos:
-    name: cargo test (macos-latest)
-    # PR では macOS が要る変更のときだけ起動する（.claude/rules/ci.md「PR の macOS ジョブの省略
-    # （job 単位）」）。GitHub ホステッドの macOS はキュー待ちが長く、step を省いても runner を取るため、
-    # job 単位の if で省く。matrix の 1 要素には job 単位の if を付けられないので、`test` の matrix の
-    # macOS の要素を同じ check 名の単独ジョブにした。step は `test` と同じに保つ。
-    runs-on: macos-latest
-    needs: macos-changes
-    # main への push・workflow_dispatch は常に起動する。判定ジョブの失敗・出力の欠落でも起動する
-    # （`!= 'false'`。`== 'true'` にすると出力が欠けたときに省いてしまう）。schedule は従来どおり除く。
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'pull_request' || needs.macos-changes.outputs.macos != 'false') }}
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          fetch-depth: 2 # changed-paths 用（clippy ジョブと同じ）
-
-      # step の省略（clippy ジョブと同一の判定・同一の glob）。
-      - name: Detect changed paths
-        id: paths
-        uses: Fandhe-AI/actions/changed-paths@latest
-        with:
-          skip-globs: |
-            .agents/**
-            .claude/**
-            skills-lock.json
-            CLAUDE.md
-            AGENTS.md
-          always-run-globs: |
-            .claude/hooks/**
-            .claude/settings*.json
-
-      # ホステッド移行（#552）: rust-toolchain-setup → dtolnay/rust-toolchain 置換
-      # （#551 の fmt/clippy ジョブと同一方針・同一 SHA）。
-      - name: Setup Rust toolchain
-        id: toolchain
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: stable
-
-      # ビルドキャッシュ（#551 の clippy ジョブと同一設計、job family prefix は test-）。
-      - name: Cache cargo registry and target
-        id: cargo-cache
-        if: steps.paths.outputs.run != 'false'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: test-${{ runner.os }}-v3-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**') }}
-          restore-keys: |
-            test-${{ runner.os }}-v3-${{ steps.toolchain.outputs.cachekey }}-
-
-      # バージョン固定インストール（dep-audit ジョブと同じ方針）。共通部品
-      # cargo-tool-install が「導入済み同一バージョンならスキップ」の冪等判定と
-      # 導入後の厳密一致検証を担う（サプライチェーン考慮: crates.io からバージョン固定
-      # （--locked）で取得し、参照はコミット SHA 固定。.claude/rules/security.md）。
-      # ホステッドの使い捨て VM では冪等スキップは常に不成立で毎ジョブ新規インストール
-      # になる（.claude/rules/ci.md「ホステッド前提への読み替え」。導入検証は弱体化しない）。
-      - name: Ensure cargo-nextest 0.9.137
-        uses: ./.github/actions/cargo-tool-install-cached
-        with:
-          tool: cargo-nextest
-          version: 0.9.137
-
-      - name: cargo nextest run --workspace --all-features --profile ci
-        # テスト単位のタイムアウトは .config/nextest.toml（profile: ci）で規定。
-        # ハングしたテストは TIMEOUT として失敗扱いになりジョブ全体を止めずに検知できる。
-        if: steps.paths.outputs.run != 'false'
-        run: cargo nextest run --workspace --all-features --profile ci
-
-      - name: cargo test --doc --workspace --all-features
-        # nextest は doc test を実行しないため別ステップで補う。
-        # テスト単位のタイムアウトは適用できないためステップ単位でガードする。
-        if: steps.paths.outputs.run != 'false'
-        timeout-minutes: 15
-        run: cargo test --doc --workspace --all-features
-
-      # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
-      - name: Slim cargo target for cache
-        if: steps.paths.outputs.run != 'false'
-        shell: bash
-        run: bash scripts/ci-cache-slim-target.sh target
-
-      # 保存は main のみ（clippy ジョブと同一方針、.claude/rules/ci.md「キャッシュ方針」）。
-      - name: Save cargo registry and target (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
 
   # --------------------------------------------------
   # cargo doc（rustdoc lint・missing_docs の機械強制ゲート）
@@ -1909,10 +1525,9 @@ jobs:
   # （いずれか 1 leg でも failure なら failure）を返す。そのため本 needs 配列・
   # 直下のシェル判定ロジックはいずれも変更不要で、1 OS でも失敗すれば
   # `ci-complete` は fail する。
-  # macOS の要素は単独ジョブ（fmt-macos / clippy-macos / test-macos）へ分け、判定ジョブ
-  # macos-changes とともに needs に入れた。macOS の 3 ジョブの skipped を完遂として扱うのは、PR で
-  # macos-changes が success かつ macos=false のときだけ（.claude/rules/ci.md「PR の macOS ジョブの
-  # 省略（job 単位）」）。
+  # PR では matrix が ubuntu-latest だけになり、macOS・Windows の leg はそもそも作られない
+  # （skipped ではない）。main への push では 3 OS の leg がそろい、どれか 1 つの失敗で
+  # `ci-complete` が落ちる（main-red-notify.yml が Issue にする）。
   # --------------------------------------------------
   ci-complete:
     name: ci-complete
@@ -1933,7 +1548,7 @@ jobs:
     # 影響しない）。
     # 完遂判定の対象外（required check としては pull_request/push イベントのみを想定する）。
     if: ${{ always() && github.event_name != 'schedule' }}
-    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build, macos-changes, fmt-macos, clippy-macos, test-macos]
+    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build]
     timeout-minutes: 5
     steps:
       - name: 完遂判定（全 needs ジョブが success であること）
@@ -1956,14 +1571,6 @@ jobs:
           RESULT_OPENAPI_TS: ${{ needs.openapi-ts.result }}
           RESULT_ACTIONLINT: ${{ needs.actionlint.result }}
           RESULT_DOCS_SITE_BUILD: ${{ needs.docs-site-build.result }}
-          RESULT_MACOS_CHANGES: ${{ needs.macos-changes.result }}
-          RESULT_FMT_MACOS: ${{ needs.fmt-macos.result }}
-          RESULT_CLIPPY_MACOS: ${{ needs.clippy-macos.result }}
-          RESULT_TEST_MACOS: ${{ needs.test-macos.result }}
-          # 判定ジョブの出力（true / false。失敗時は空）とイベント名。macOS の 3 ジョブの skipped を
-          # 完遂として扱う条件にだけ使う。
-          MACOS_NEEDED: ${{ needs.macos-changes.outputs.macos }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           ok=1
@@ -1978,31 +1585,10 @@ jobs:
                       "openapi-two-stage:${RESULT_OPENAPI_TWO_STAGE}" \
                       "openapi-ts:${RESULT_OPENAPI_TS}" \
                       "actionlint:${RESULT_ACTIONLINT}" \
-                      "docs-site-build:${RESULT_DOCS_SITE_BUILD}" \
-                      "macos-changes:${RESULT_MACOS_CHANGES}"; do
+                      "docs-site-build:${RESULT_DOCS_SITE_BUILD}"; do
             job="${pair%%:*}"; result="${pair#*:}"
             echo "${job}: ${result}"
             # skipped / cancelled / failure はすべて未完遂として扱う（fail-closed）
             [ "${result}" = "success" ] || ok=0
-          done
-          # macOS の 3 ジョブだけは、PR で判定ジョブが success かつ macos=false のときに限り skipped を
-          # 完遂として扱う（.claude/rules/ci.md「PR の macOS ジョブの省略（job 単位）」）。それ以外の
-          # skipped・cancelled・failure は未完遂（fail-closed）。
-          macos_skip_ok=0
-          if [ "${EVENT_NAME}" = "pull_request" ] && [ "${RESULT_MACOS_CHANGES}" = "success" ] && [ "${MACOS_NEEDED}" = "false" ]; then
-            macos_skip_ok=1
-          fi
-          for pair in "fmt-macos:${RESULT_FMT_MACOS}" \
-                      "clippy-macos:${RESULT_CLIPPY_MACOS}" \
-                      "test-macos:${RESULT_TEST_MACOS}"; do
-            job="${pair%%:*}"; result="${pair#*:}"
-            if [ "${result}" = "success" ]; then
-              echo "${job}: ${result}"
-            elif [ "${result}" = "skipped" ] && [ "${macos_skip_ok}" = "1" ]; then
-              echo "${job}: skipped（PR で macOS が要らない変更のため省略。完遂として扱う）"
-            else
-              echo "${job}: ${result}"
-              ok=0
-            fi
           done
           [ "${ok}" = "1" ]
