@@ -1198,17 +1198,12 @@ fandhe-backend/
 │   │                                    # 名）で動き、fork PR では実行しない。`preflight` /
 │   │                                    # `post_feedback` / `ai-review-gate` は ubuntu-latest
 │   │                                    # （資格情報に触れないため）
-│   ├── ai-review/
-│   │   └── prompts/review.md           # レビュー制御ファイル（旧 `.github/codex/prompts/review.md`。
-│   │                                    # schema は独自定義を廃止し ai-review 同梱既定を使用）。
-│   │                                    # AGENTS.md「レビュー基準」節とともにリポジトリに残置し、
-│   │                                    # PR の base コミット参照（`git show <base-sha>:<path>`）
-│   │                                    # で消費される fail-closed 構成（自己参照防止、イシュー #524）
-│   └── actionlint.yaml                 # セルフホストカスタムラベルのホワイトリスト
-│                                        # （`fandhe-server` / `no-sudo` / `codex`）。
-│                                        # `.claude/rules/ci.md` の runs-on 規約・
-│                                        # `scripts/actionlint.sh` と対で未登録ラベルを
-│                                        # fail-closed に検知する
+│   └── ai-review/
+│       └── prompts/review.md           # レビュー制御ファイル（旧 `.github/codex/prompts/review.md`。
+│                                        # schema は独自定義を廃止し ai-review 同梱既定を使用）。
+│                                        # AGENTS.md「レビュー基準」節とともにリポジトリに残置し、
+│                                        # PR の base コミット参照（`git show <base-sha>:<path>`）
+│                                        # で消費される fail-closed 構成（自己参照防止、イシュー #524）
 └── .claude/
     ├── agents/            # 目的別 sub-agent（research/implement/testing/quality/docs）
     ├── rules/             # 運用ルール（委譲・Rust 規約・セキュリティ 等）
