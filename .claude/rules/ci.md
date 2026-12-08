@@ -38,10 +38,10 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   この例外を根拠に他ジョブを self-hosted 化しない
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
-- self-hosted カスタムラベル（`.github/actionlint.yaml` の `self-hosted-runner.labels`
-  ホワイトリスト）は ai-review（旧 codex-review）の例外のためにのみ残す。未登録ラベルは
-  `scripts/actionlint.sh` が runner-label エラーで検知する（fail-closed 構成、不変）。ラベルの実体は
-  Fandhe-AI/local-server の gha-runner 手順書で管理する
+- この repo の workflow は self-hosted のカスタムラベルを使わない（ai-review の `review` ジョブの
+  `runs-on` は Fandhe-AI/actions の reusable workflow 側にあり、actionlint の対象外）。そのため
+  `.github/actionlint.yaml` でラベルを許可しない。未知のラベルは `scripts/actionlint.sh` が
+  runner-label エラーで検知する（fail-closed）
 - ai-review の専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
   一覧（`gh api repos/{owner}/{repo}/actions/runners`）が 0 件でも正常
 
@@ -88,7 +88,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 | 検証 | コマンド |
 |------|---------|
 | runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest\|macos-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest`・`macos-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`windows-latest` の GitHub ホステッドのみ。`macos-latest` は PR で job 単位に省く単独ジョブ `fmt-macos`/`clippy-macos`/`test-macos` のリテラル。下記「PR の macOS ジョブの省略」）の 3 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由のため本コマンドには現れない。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 3 パターン以外の出力は常に違反である） |
-| ラベル未登録・typo の機械検知 | `bash scripts/actionlint.sh`（`.github/actionlint.yaml` 未登録の `runs-on` ラベルを runner-label エラーとして検知。actionlint 未導入環境では前提ツールエラーで exit 2 になる） |
+| ラベル未登録・typo の機械検知 | `bash scripts/actionlint.sh`（actionlint が知らない `runs-on` のラベルを runner-label エラーとして検知。actionlint 未導入環境では前提ツールエラーで exit 2 になる） |
 | timeout の確認 | 各ジョブに `timeout-minutes` があることを目視確認 |
 
 CI ジョブ構成の変更時は本ルールへの準拠を `reviewer` が確認する。

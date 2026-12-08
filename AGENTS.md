@@ -685,7 +685,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   指定の禁止」は反転した〔トラッキング #550〕。現行の違反は次のとおり:
   `runs-on` への `self-hosted` 指定〔ai-review（旧 codex-review）の review ジョブ
   〔provider: codex・antigravity と、gate の外の local LLM〕のみ例外。#551〜#555 で全ワークフローの移行が完了済みの
-  ため、残置を許容する interim 規定は終了した〕・`.github/actionlint.yaml` ホワイトリスト外
+  ため、残置を許容する interim 規定は終了した〕・self-hosted のカスタム
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**
 - **PR での重い step の省略の例外**（上の「CI ワークフローの規約違反」の対象外。2026-11-28・オーナー判断・
