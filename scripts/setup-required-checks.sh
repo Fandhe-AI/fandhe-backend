@@ -94,7 +94,9 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build` 等。
 #                                docs サイトのビルド検証を必須にしないと docs のリンク切れのままマージできる）
 #   ai-review / ai-review-gate → ai-review.yml（ジョブ ID `ai-review`）が呼ぶ ai-review-multi.yml の
-#                                集約ジョブ。codex・antigravity の各 provider の結果を見て判定する。
+#                                集約ジョブ。codex・antigravity は needs で集約し、
+#                                local LLM は gate のステップが完走した結果を読んで P0/P1 のときだけ落とす
+#                                （未完了・失敗・時間切れは未実施として通す）。
 #                                provider ごとの check（`ai-review / codex / review` 等）は必須に入れない
 #                                （implement-issue-tree の autoMerge G0 は辞退する。agent-cli-skills#1126 で解決予定）
 #   cargo fmt --check / clippy / test (ubuntu-latest)
