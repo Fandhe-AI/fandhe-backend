@@ -1196,8 +1196,11 @@ fandhe-backend/
 │   │                                    # が必須チェック。各 provider の `review` ジョブは
 │   │                                    # self-hosted の sudo なし専用 runner（ラベルは provider
 │   │                                    # 名）で動き、fork PR では実行しない。`preflight` /
-│   │                                    # `post_feedback` / `ai-review-gate` は ubuntu-latest
-│   │                                    # （資格情報に触れないため）
+│   │                                    # `post_feedback` / `ai-review-gate` は資格情報に触れない
+│   │                                    # ため既定は ubuntu-latest。別枠の限定許可として wrapper の
+│   │                                    # `post-feedback-runner` / `gate-runner` に限り
+│   │                                    # `gha-light-public`（light-public）可（承認済み 2026-12-09。
+│   │                                    # `runs-on` 等には使えない。`.claude/rules/ci.md` 参照）
 │   └── ai-review/
 │       └── prompts/review.md           # レビュー制御ファイル（旧 `.github/codex/prompts/review.md`。
 │                                        # schema は独自定義を廃止し ai-review 同梱既定を使用）。
@@ -1278,7 +1281,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 | [improvement-proposal.md](.claude/rules/improvement-proposal.md) | 改善提案フロー・起票・承認の運用規約 |
 | [feature-modification.md](.claude/rules/feature-modification.md) | 機能要求→実装→テスト→ドキュメント追随→完遂判定の一貫改修フロー運用規約 |
 | [feasibility-guardrail.md](.claude/rules/feasibility-guardrail.md) | 対応可否自律判断ガードレール（曖昧要求・危険要求の不可判定規約） |
-| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・ai-review 例外・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
+| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・ai-review の review ジョブ例外と gate / preflight / post_feedback の light-public 限定許可・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
 | [git-hooks.md](.claude/rules/git-hooks.md) | Git hooks（lefthook）編集ルール（時間予算・CI との役割分担・例外） |
 | [makefile.md](.claude/rules/makefile.md) | Makefile / scripts 編集ルール（薄い入口・ターゲット変更手順・契約・スクリプト規約） |
 

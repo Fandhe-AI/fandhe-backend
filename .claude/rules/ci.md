@@ -26,20 +26,34 @@ public 化されており、public リポジトリでは標準ホステッドラ
 self-hosted 専用 runner 例外を含む）を参照し、本節では書き写さない（ドリフト防止）。
 
 - 新規ジョブ追加時もホステッドランナーを使用し、`runs-on: self-hosted` を使わない。
-  larger runner（有料の大型ホステッドランナー）も使わない
-- **唯一の例外（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
+  larger runner（有料の大型ホステッドランナー）も使わない。この repo の workflow 自身の
+  `runs-on` は `ubuntu-latest` 等のホステッドだけとする（次の 2 項は Fandhe-AI/actions の
+  reusable workflow 側のジョブに対する別々の扱いで、この repo の `runs-on` の例外ではない）
+- **self-hosted の例外その 1（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
   Fandhe-AI/actions の `ai-review-multi.yml` を 1 つ呼ぶ）が呼び出す reusable workflow の
   `review` ジョブ（provider: codex・antigravity・local LLM）のみ、
   認証情報を runner 上の決まったパスに置く構成のため self-hosted な sudo なし専用 runner
   （ラベルは provider 名。local LLM は `llm`）の使用を認める（`docs/runner-policy.md` §3 の
-  明文例外。適用条件は Fandhe-AI/actions の `ai-review/docs/runner-exception.md`）。例外は
-  `review` ジョブに閉じる: 資格情報に触れない `preflight` / `post_feedback` と集約の判定
-  `ai-review-gate`（いずれも `post-feedback-runner`）は ubuntu-latest を明示指定し、
-  この例外を根拠に他ジョブを self-hosted 化しない
+  明文例外。適用条件は Fandhe-AI/actions の `ai-review/docs/runner-exception.md`）。この例外
+  （provider 専用 runner）は `review` ジョブに閉じ、他のジョブを self-hosted 化する根拠にしない
+- **light-public の限定許可（ai-review の gate / preflight / post_feedback。ユーザー承認済み
+  2026-12-09）**: 上の review ジョブの例外とは**別枠**。資格情報に触れず PR のコードを checkout・
+  実行しない `preflight` / `post_feedback` と集約の判定 `ai-review-gate` に限り、org の軽量
+  ランナーの public 用（ラベル `gha-light-public`。`light-public` グループ）の使用を認める。
+  `.github/workflows/ai-review.yml`（wrapper）に書く値は
+  `post-feedback-runner: gha-light-public`（preflight と post_feedback）と
+  `gate-runner: gha-light-public`（gate）の 2 つだけで、未指定の既定は従来どおり
+  `ubuntu-latest`（ホステッド）。`runs-on`・`runner`・`runner-label` など他の runner 宣言は
+  従来どおりホステッドだけで、`gha-light-public` を他のジョブ・他の workflow へ広げない。
+  載せられるジョブの条件（public repo だけを許可・呼び出せる reusable workflow の制限など）は
+  Fandhe-AI/actions の `docs/runner-policy.md` §3（「本 org の public リポジトリでの任意の指定」）
+  を正とし、本節では書き写さない
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
-- この repo の workflow は self-hosted のカスタムラベルを使わない（ai-review の `review` ジョブの
-  `runs-on` は Fandhe-AI/actions の reusable workflow 側にあり、actionlint の対象外）。そのため
+- この repo の workflow は `runs-on` に self-hosted のカスタムラベルを使わない（ai-review の
+  `review` ジョブの `runs-on` は Fandhe-AI/actions の reusable workflow 側にあり、actionlint の
+  対象外。wrapper の `post-feedback-runner` / `gate-runner` は `runs-on` ではなく reusable
+  workflow への `with:` 入力で、同じく actionlint のラベル検査には現れない）。そのため
   `.github/actionlint.yaml` でラベルを許可しない。未知のラベルは `scripts/actionlint.sh` が
   runner-label エラーで検知する（fail-closed）
 - ai-review の専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
@@ -80,14 +94,15 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 - **セキュリティ**: ワークフローの `permissions` は最小権限（原則 `contents: read`）とし、
   fork からの PR に対してシークレットを露出するトリガー（`pull_request_target` 等）を
   追加しない（[[security]]。public 化により fork PR の可能性が現実化したため、旧
-  self-hosted 時代より重要度が上がっている。ai-review の provider ごとの専用 runner（唯一の
-  self-hosted 例外）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
+  self-hosted 時代より重要度が上がっている。ai-review の provider ごとの専用 runner
+  （review ジョブの self-hosted 例外）と light-public のランナー（gate / preflight /
+  post_feedback の限定許可）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
 
 ## 検証
 
 | 検証 | コマンド |
 |------|---------|
-| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`macos-latest`/`windows-latest` の GitHub ホステッドのみ。PR では `ubuntu-latest` だけ。下記「PR の OS（ubuntu だけ）」）の 2 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`macos-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由のため本コマンドには現れない。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 2 パターン以外の出力は常に違反である） |
+| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`macos-latest`/`windows-latest` の GitHub ホステッドのみ。PR では `ubuntu-latest` だけ。下記「PR の OS（ubuntu だけ）」）の 2 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`macos-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由、light-public の `gha-light-public` は wrapper の `post-feedback-runner` / `gate-runner` 入力経由のため、いずれも `runs-on:` ではなく本コマンドには現れない（`runs-on: gha-light-public` と書けば出力されて違反候補になる）。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 2 パターン以外の出力は常に違反である） |
 | ラベル未登録・typo の機械検知 | `bash scripts/actionlint.sh`（actionlint が知らない `runs-on` のラベルを runner-label エラーとして検知。actionlint 未導入環境では前提ツールエラーで exit 2 になる） |
 | timeout の確認 | 各ジョブに `timeout-minutes` があることを目視確認 |
 
@@ -274,7 +289,7 @@ gh run view <run-id> --json jobs   # ジョブ・ステップ別の startedAt / 
 | workflow | 中央値 | 最大 | 備考 |
 | --- | --- | --- | --- |
 | ci.yml | 15.3 分 | 20.6 分 | クリティカルパスは `cargo test (windows-latest)` 16 分（cargo-nextest のソースビルド 7.4 分） |
-| ai-review.yml | 1.6 分 | 32.9 分 | review ジョブは self-hosted の専用 runner（例外。計測時は codex のみ） |
+| ai-review.yml | 1.6 分 | 32.9 分 | review ジョブは self-hosted の専用 runner（review ジョブの例外。計測時は codex のみ。計測後に gate / preflight / post_feedback の light-public 限定許可が加わった） |
 | pages.yml / standalone-crates-io.yml / update-external.yml | 1.3〜1.8 分 | 3.5 分 | 軽量 |
 | bench-schedule.yml | 20.2 分 | 89.2 分 | 週次・月次のみ |
 | release.yml | 16.9 分 | 62.5 分 | 旧構成（タグ push 起動）の実測。現在は手動起動のみ |
