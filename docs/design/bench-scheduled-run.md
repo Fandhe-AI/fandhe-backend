@@ -112,7 +112,7 @@ CI に常設されておらず**、2026-07-18 の再計測 PASS（`benches/repor
 採用した設計（案 B）の骨子:
 
 - **週次**（日次にしない）で self-hosted runner の負荷を抑制する。
-- cron は既存の `update-external.yml`（00:00 UTC 日次）・`ci.yml`（00:30 UTC 日次）と
+- cron は既存の `update-external.yml`（00:00 UTC 日次。2026-12-09 から 00:27 UTC）・`ci.yml`（00:30 UTC 日次）と
   ずらし **`0 2 * * 0`（日曜 02:00 UTC = 11:00 JST）** とする。
 - 計測は **`benches/bench-accept-exclusive.sh` を流用**する（flock 相互排他 + 静穏
   確認 + 環境スナップショット）。ホスト負荷（並列 issue 実装ワークフロー等）による

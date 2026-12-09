@@ -72,7 +72,9 @@ on:
   push:
     branches: [main]
   schedule:
-    # update-external.yml（00:00 UTC）と 30 分ずらして負荷を分散する
+    # update-external.yml（00:27 UTC）とずらして負荷を分散する。update-external は
+    # 2026-12-09 に repo ごとの時刻へ分散し、差は 3 分になった（日次 schedule は
+    # dep-audit だけの軽い run で、更新 PR の重い CI はその後に走るため許容する）
     - cron: "30 0 * * *"
   workflow_dispatch: {}
 

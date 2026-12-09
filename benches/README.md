@@ -736,7 +736,7 @@ REQ-1/NFR-1（`docs/spec/archive/04-requirements.pre-behavior.md`）の判定は
   という既存方針（`.claude/rules/ci.md`）を持つ。ベンチ計測はビルド + 専有計測を
   伴い重いため、この方針とは衝突させず**別 workflow・週次実行**に切り出す
   （設計比較の詳細は `docs/design/bench-scheduled-run.md` を参照）。
-- cron は `update-external.yml`（00:00 UTC 日次）・`ci.yml`（00:30 UTC 日次）と
+- cron は `update-external.yml`（00:27 UTC 日次）・`ci.yml`（00:30 UTC 日次）と
   重ならない `0 2 * * 0`（一次判定）・`0 4 1 * *`（月次二次判定）を使い、
   ホステッドランナーでも無駄なジョブ実行・Actions キュー消費を抑える
   （`.claude/rules/ci.md`「schedule 系ワークフロー同士は cron をずらす」）。
