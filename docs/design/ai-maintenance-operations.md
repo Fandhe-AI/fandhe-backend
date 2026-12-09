@@ -33,12 +33,12 @@ Issue #93 対応。`docs/spec/01-brainstorm.md`「未解決の疑問点」（192
 | 頻度区分 | 対象 | 実体 |
 |---------|------|------|
 | 日次 | 依存脆弱性監査（dep-audit）。検知時は `audit-triage` ラベル Issue を自動起票 | `.github/workflows/ci.yml` の `schedule: cron: "30 0 * * *"`（00:30 UTC）+ `scripts/audit-triage.sh` |
-| 日次 | 外部仕様（spec submodule 等）の更新追随 | `.github/workflows/update-external.yml` の `schedule: cron: '0 0 * * *'`（00:00 UTC） |
+| 日次 | 外部仕様（spec submodule 等）の更新追随 | `.github/workflows/update-external.yml` の `schedule: cron: '27 0 * * *'`（00:27 UTC。2026-12-09 に repo ごとの時刻へ分散） |
 | 変更ごと（PR/push） | `ci-complete` 集約ゲート（fmt / clippy / test / unsafe ラチェット / feature 構成ビルド / OpenAPI・TS パイプライン鮮度 等） | `.github/workflows/ci.yml`（`schedule` 以外のイベントで実行される各ジョブ） |
 | 要求受領ごと（都度） | 機能要求受付 → 可否判定 → 一貫改修 | [`feature-modification-flow.md`](./feature-modification-flow.md)・[`feasibility-guardrail.md`](./feasibility-guardrail.md) |
 | 不定期・マイルストーンごと | 第三者検証・fuzzing 本実行・性能ベンチ再計測 | `docs/acceptance/`・`scripts/third-party-*.sh`・`scripts/fuzz.sh` |
 
-2 つの schedule（ci.yml 00:30 UTC / update-external.yml 00:00 UTC）は
+2 つの schedule（ci.yml 00:30 UTC / update-external.yml 00:27 UTC）は
 [`.claude/rules/ci.md`](../../.claude/rules/ci.md) の「schedule 系ワークフロー同士は
 cron をずらして負荷を分散する」規約に従い、意図的に時刻をずらしてある。
 

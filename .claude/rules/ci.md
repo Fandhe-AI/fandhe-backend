@@ -83,7 +83,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   で除外する（旧 self-hosted 時代は runner 負荷抑制が動機。ホステッドでも無駄な
   ジョブ実行・Actions キュー消費を避ける原則として維持する）
 - schedule 系ワークフロー同士は cron をずらして負荷を分散する
-  （例: ci.yml 00:30 UTC / update-external.yml 00:00 UTC / bench-schedule.yml
+  （例: ci.yml 00:30 UTC / update-external.yml 00:27 UTC / bench-schedule.yml
   週次一次判定 02:00 UTC 日曜・月次二次判定 04:00 UTC 毎月 1 日、イシュー #614。
   日曜と重なる月初でも `concurrency` の直列化により同時実行しない）
 - **週次ベンチ workflow（`bench-schedule.yml`、イシュー #285）は「日次 schedule は
