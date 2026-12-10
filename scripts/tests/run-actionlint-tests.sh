@@ -7,6 +7,8 @@
 #      （scripts/tests/fixtures/actionlint/broken-workflow.yml）を明示ファイル引数で
 #      検査し、actionlint 本体が非 0 で検出すること（actionlint 導入済み前提、PATH 制御なし）
 #   3. .github/workflows/ci.yml に actionlint ジョブ・ci-complete needs 登録が存在すること
+#   4. runs-on のセルフホストのラベル: `.github/actionlint.yaml` が許可する単独の
+#      `gha-light-public` は通り、それ以外の未知のカスタムラベルは runner-label エラーで拒否される
 #
 # ケース 2 は actionlint 本体の実行を要するため、ci.yml の actionlint ジョブ内
 # （Ensure actionlint ステップの後）から呼ぶ想定。ネットワーク・cargo ビルドは
@@ -106,6 +108,30 @@ if grep -qE 'RESULT_ACTIONLINT' "${ci_yml}"; then
     pass "ci-complete の判定ループに RESULT_ACTIONLINT が登録されている"
 else
     fail "ci-complete の判定ループに RESULT_ACTIONLINT が見つからない"
+fi
+
+# --- ケース 4: runs-on のセルフホストのラベル（.github/actionlint.yaml の許可リスト） ---
+# 許可されるのは単独の `gha-light-public` だけ。未知のカスタムラベルは fail-closed で拒否する。
+# actionlint 本体を要するため、導入済みの場合のみ実行する。
+if command -v actionlint >/dev/null 2>&1; then
+    set +e
+    output="$(bash "${SCRIPTS_DIR}/actionlint.sh" "${FIXTURES_DIR}/light-public-label.yml" 2>&1)"
+    status=$?
+    set -e
+    assert_exit_code "runs-on: gha-light-public（単独）は許可される" 0 "${status}"
+
+    set +e
+    output="$(bash "${SCRIPTS_DIR}/actionlint.sh" "${FIXTURES_DIR}/unknown-runner-label.yml" 2>&1)"
+    status=$?
+    set -e
+    if [ "${status}" -eq 0 ]; then
+        fail "未知の runs-on ラベルは非 0 で検出されるべき（実際: exit ${status}）"
+    else
+        pass "未知の runs-on ラベルは非 0 で検出される（exit ${status}）"
+    fi
+    assert_contains "未知の runs-on ラベルは runner-label エラーを報告する" "${output}" "runner-label"
+else
+    echo "SKIP: actionlint 未導入のため runs-on ラベルの許可・拒否テストを省略します"
 fi
 
 echo ""

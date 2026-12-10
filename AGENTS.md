@@ -688,8 +688,9 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   ため、残置を許容する interim 規定は終了した。別枠で、ai-review の gate / preflight /
   post_feedback は wrapper の `post-feedback-runner: gha-light-public` と
   `gate-runner: gha-light-public` に限り light-public（`gha-light-public`）可〔承認済み
-  2026-12-09。`runs-on`・`runner`・`runner-label` など他の runner 宣言には使えない。条件は
-  `.claude/rules/ci.md` と Fandhe-AI/actions `docs/runner-policy.md` §3〕〕・self-hosted のカスタム
+  2026-12-09。条件は `.claude/rules/ci.md` と Fandhe-AI/actions `docs/runner-policy.md` §3〕。
+  これとは別枠で、軽量の job〔条件は同 §3〕は単独の `runs-on: gha-light-public` 可〔承認済み
+  2026-12-10。`[self-hosted, gha-light-public]` などの配列は不可。前提は repo の PR の作成が `collaborators_only` で fork PR が来ないこと〕〕・上記以外の self-hosted のカスタム
   ラベル指定・`timeout-minutes` 欠落・`pull_request_target` 等の secrets 露出トリガー
   追加）: **P1**
 - **PR での重い step の省略の例外**（上の「CI ワークフローの規約違反」の対象外。2026-11-28・オーナー判断・

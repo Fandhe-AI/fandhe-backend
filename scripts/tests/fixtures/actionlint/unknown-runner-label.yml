@@ -1,0 +1,9 @@
+name: unknown-runner-label-fixture
+on:
+  push:
+
+jobs:
+  ng:
+    runs-on: gha-light-typo
+    steps:
+      - run: echo ng
