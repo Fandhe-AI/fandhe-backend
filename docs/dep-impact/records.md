@@ -8,6 +8,40 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-11 — `benches/refs` の cookie 0.18.2 → 0.18.3 と RUSTSEC-2026-0594 の受容（`Cargo.lock` のみ・新規依存なし）
+
+`benches/refs`（standalone workspace）の `Cargo.lock` で cookie 0.18.2 → 0.18.3 だけを
+`cargo update -p cookie@0.18.2 --precise 0.18.3` で更新した（`Cargo.toml` の変更なし・
+新規パッケージ 0・依存集合の変化なし。cookie 0.18.3 の依存宣言は 0.18.2 と同一）。
+
+**RUSTSEC-2026-0594**（cookie `PrivateJar` の nonce が `fork()` 後に重複しうる、GHSA-8wcq-xq25-7fhm、
+修正版 cookie ≥ 0.18.3）:
+
+- cookie 0.18 系: Rocket 0.5.1 → rocket_http 経由。要求が `^0.18` のため 0.18.3 へ更新して解消
+- cookie 0.16.2: actix-web 4.20.0（最新 4.22.0 でも `cookie ^0.16` 固定。0.18 は別名の optional
+  依存 `cookies-0_18`）経由で上げられない。**本 workspace に限り受容**し `benches/refs/deny.toml`
+  の `[advisories] ignore` に理由付きで登録した（root `deny.toml` の `ignore = []` は変更しない）
+
+受容の根拠:
+
+1. 影響は `private` feature の `PrivateJar` のみ。`cargo metadata --all-features` で cookie 0.16.2・
+   0.18.3 とも有効 feature は `percent-encode` / `percent-encoding` だけで、`private` / `secure` は
+   無効のため脆弱なコードはビルドされない
+2. actix-ref・rocket-ref は cookie も `fork()` も使わない計測専用バイナリ。勧告自身も Rocket は
+   影響なしと検証している
+
+ID 単位の ignore のため、cookie 0.18 系が 0.18.3 未満へ後退しても同 ID では検出されない。
+依存更新時は `benches/refs/Cargo.lock` の cookie 0.18 系が 0.18.3 以上であることを確認する。
+再検討トリガ: actix-web が cookie 0.18 系を既定にした版の公開時（その時点で ignore を外す）。
+
+検証コマンド:
+
+```
+$ cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml advisories
+advisories ok
+$ cargo build --locked --manifest-path benches/refs/Cargo.toml
+```
+
 ## 2026-10-27 — `crates/plugin-jwt` / `crates/plugin-hub-wiring` に `dpop` feature を追加（新規依存なし、イシュー #901・#904・#905・#907）
 
 `crates/plugin-jwt/Cargo.toml` に `dpop = []`、`crates/plugin-hub-wiring/Cargo.toml` に
