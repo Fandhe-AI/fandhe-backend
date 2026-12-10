@@ -1534,10 +1534,12 @@ jobs:
   ci-complete:
     name: ci-complete
     # public 化に伴う組織 runner 方針（Fandhe-AI/actions リポジトリの docs/runner-policy.md）
-    # により GitHub ホステッドランナーへ移行（イシュー #551）。
+    # により GitHub ホステッドランナーへ移行（イシュー #551）したうえで、軽量の job のため
+    # org の軽量ランナーの public 用（gha-light-public）へ移した（GitHub ホステッドの同時実行の
+    # 枠を空けるため。条件は同 §3、承認済み 2026-12-10）。
     # branch protection の required status check は
     # ジョブ名（ci-complete）のみに紐づくため、runner 変更で空白期間は生じない。
-    runs-on: ubuntu-latest
+    runs-on: gha-light-public
     # 組織標準（setup-repo-guards §集約ジョブ）: 本ジョブは checkout も GitHub API も
     # 使わないため、workflow レベルの contents: read すら不要。権限ゼロを明示する。
     permissions: {}

@@ -36,7 +36,9 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
+    # 軽量の job のため org の軽量ランナーの public 用（gha-light-public）で動かす（GitHub ホステッドの
+    # 同時実行の枠を空けるため。条件は Fandhe-AI/actions の docs/runner-policy.md §3、承認済み 2026-12-10）
+    runs-on: gha-light-public
     timeout-minutes: 5
     # Issue の起票・更新・close に必要な最小権限（contents: read はブランチの ref の読み取りに要る）。
     # checkout はせず、PR のコードはこの権限で動かない。

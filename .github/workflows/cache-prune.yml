@@ -35,7 +35,10 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
+    # 軽量の job のため org の軽量ランナーの public 用（gha-light-public）で動かす（GitHub ホステッドの
+    # 同時実行の枠を空けるため。条件は Fandhe-AI/actions の docs/runner-policy.md §3、承認済み 2026-12-10）。
+    # 使うのは GITHUB_TOKEN だけで、PR のコードは動かさない。
+    runs-on: gha-light-public
     # キャッシュ削除 API（DELETE /repos/{owner}/{repo}/actions/caches/{id}）に必要な最小権限。
     # 実行するコードは既定ブランチ（main）のもののみで、PR のコードはこの権限で動かない。
     permissions:
