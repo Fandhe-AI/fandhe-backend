@@ -30,8 +30,29 @@ all-features = true
 #      actix-web の `http2` feature を外す構成変更（比較条件の変更）は行わない
 # 再検討トリガ: actix-web 5 系 / Rocket 0.6 系（hyper 1.x）の安定版公開時に依存を
 # 更新して本 ignore を外す。
+#
+# RUSTSEC-2026-0594（cookie `PrivateJar` の nonce が fork 後に重複しうる問題、
+# GHSA-8wcq-xq25-7fhm、修正版 cookie 0.18.3 以上）。cookie 0.18 系（Rocket 0.5.1 →
+# rocket_http 経由）は `cargo update -p cookie@0.18.2 --precise 0.18.3` で修正版へ上げた。
+# 残る cookie 0.16.2 は actix-web 4.20 → cookie `^0.16` の固定で、actix-web 4 系の最新
+# 4.22.0 でも 0.16 のまま（0.18 は別名の optional 依存 `cookies-0_18`）のため、
+# 上流のメジャー更新まで 0.18.3 へ上げられない。
+#
+# 本 workspace で受容する根拠（計測専用バイナリに限定した判断）:
+#   1. 影響を受けるのは `private` feature の `PrivateJar`（AES-256-GCM の暗号化 cookie）
+#      のみ。cookie 0.16.2 の有効 feature は `percent-encode` だけで（`cargo tree -e features`）、
+#      `private`・`secure` は無効のため、脆弱なコードはビルドされない（aes-gcm も
+#      cookie の依存にない）
+#   2. actix-ref・rocket-ref は cookie を一切扱わず（`CookieJar`・`Cookie` の使用なし）、
+#      `fork()` も使わない。勧告自身が Rocket は影響なしと検証している
+# 再検討トリガ: actix-web が cookie 0.18 系を既定にした版の公開時、または本 workspace が
+# actix-web の `secure-cookies` / `private-cookies` を有効にするとき（その時点で解消する）。
+# 注意: ignore は勧告 ID 単位のため、cookie 0.18 系が将来 0.18.3 未満へ後退しても同 ID では
+# 検出されない。更新時は `cargo tree --manifest-path benches/refs/Cargo.toml -i cookie@0.18.3`
+# （Cargo.lock で 0.18.3 以上であること）を目視で確かめる。
 ignore = [
     { id = "RUSTSEC-2026-0258", reason = "h2 0.3 は上流（actix-http 3 / hyper 0.14）固定。計測専用・ループバック限定。actix-ref は auto_h2c(false)・TLS 非構成で h2 に到達しない。上流メジャー更新で解消" },
+    { id = "RUSTSEC-2026-0594", reason = "cookie 0.16.2 は actix-web 4 系（最新 4.22.0 でも 0.16 固定）経由で修正版へ上げられない。0.16.2 は `private` feature 無効で PrivateJar がビルドされず、cookie も fork も使わない計測専用バイナリ。cookie 0.18 系は 0.18.3 へ更新済み。ID 単位の ignore のため 0.18 系の後退は Cargo.lock の目視で確認" },
 ]
 
 [licenses]
