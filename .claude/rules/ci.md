@@ -57,7 +57,7 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   `pull_request_target` / `issue_comment` を使わない job）は、`runs-on: gha-light-public`
   （単独のラベル。`[self-hosted, gha-light-public]` は割り当たらない）と書いてよい。
   `self-hosted` など他のセルフホストのラベルは従来どおり使わない。メモリ・ツールの不足などで
-  落ちる job は `ubuntu-latest` に戻す。条件は本節では書き写さない
+  落ちる job は `ubuntu-latest` に戻す。条件は本節では書き写さない。前提は repo の PR の作成が `collaborators_only`（fork PR が来ない。§3 の前提）で、この設定を外さない
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
 - この repo の workflow は `runs-on` に self-hosted のカスタムラベルを使わない。例外は軽量の job の
