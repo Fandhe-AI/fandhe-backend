@@ -4,7 +4,7 @@ paths:
   - ".github/actions/**"
   - ".github/actionlint.yaml"
 description: >
-  GitHub Actions を編集する際の規約。runner 方針（public は GitHub ホステッド）・必須チェック名と
+  GitHub Actions を編集する際の規約。runner 方針（public は GitHub ホステッド。軽量の job は light-public 可）・必須チェック名と
   集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・PR の OS（ubuntu だけ）・
   発火条件・ジョブ追加チェックリスト・
   計測方法・キャッシュ方針（上限 10 GB・Org 予算 $0・main のみ保存・キー設計・サイズ）を規定する。
@@ -27,8 +27,10 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
 
 - 新規ジョブ追加時もホステッドランナーを使用し、`runs-on: self-hosted` を使わない。
   larger runner（有料の大型ホステッドランナー）も使わない。この repo の workflow 自身の
-  `runs-on` は `ubuntu-latest` 等のホステッドだけとする（次の 2 項は Fandhe-AI/actions の
-  reusable workflow 側のジョブに対する別々の扱いで、この repo の `runs-on` の例外ではない）
+  `runs-on` は `ubuntu-latest` 等のホステッドを既定とし、例外は軽量の job の単独の
+  `runs-on: gha-light-public` だけ（下の「light-public の軽量 job への許可」。承認済み 2026-12-10）。
+  次の 2 項（review ジョブの provider 専用 runner・gate / preflight / post_feedback の wrapper 入力）は
+  Fandhe-AI/actions の reusable workflow 側のジョブに対する別々の扱いで、この repo の `runs-on` の例外ではない
 - **self-hosted の例外その 1（ai-review の review ジョブ）**: `ai-review.yml`（旧 codex-review.yml。
   Fandhe-AI/actions の `ai-review-multi.yml` を 1 つ呼ぶ）が呼び出す reusable workflow の
   `review` ジョブ（provider: codex・antigravity・local LLM）のみ、
@@ -44,18 +46,28 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   `post-feedback-runner: gha-light-public`（preflight と post_feedback）と
   `gate-runner: gha-light-public`（gate）の 2 つだけで、未指定の既定は従来どおり
   `ubuntu-latest`（ホステッド）。`runs-on`・`runner`・`runner-label` など他の runner 宣言は
-  従来どおりホステッドだけで、`gha-light-public` を他のジョブ・他の workflow へ広げない。
+  従来どおりホステッドで、wrapper の入力として `gha-light-public` を渡してよいのはこの 2 つだけ。
+  この repo の job の `runs-on` への指定は、次項の軽量 job の許可に従う。
   載せられるジョブの条件（public repo だけを許可・呼び出せる reusable workflow の制限など）は
-  Fandhe-AI/actions の `docs/runner-policy.md` §3（「本 org の public リポジトリでの任意の指定」）
+  Fandhe-AI/actions の `docs/runner-policy.md` §3（「本 org の public リポジトリの `gha-light-public`」）
   を正とし、本節では書き写さない
+- **light-public の軽量 job への許可（ユーザー承認済み 2026-12-10）**: 上の 2 項とは**別枠**。
+  軽量の job（条件は Fandhe-AI/actions の `docs/runner-policy.md` §3。ビルド・テスト・Docker・sudo・
+  apt・`GITHUB_TOKEN` 以外の secrets・公開などの影響の大きい書き込み・PR のコードを扱う
+  `pull_request_target` / `issue_comment` を使わない job）は、`runs-on: gha-light-public`
+  （単独のラベル。`[self-hosted, gha-light-public]` は割り当たらない）と書いてよい。
+  `self-hosted` など他のセルフホストのラベルは従来どおり使わない。メモリ・ツールの不足などで
+  落ちる job は `ubuntu-latest` に戻す。条件は本節では書き写さない
 - 旧方針（private 前提の self-hosted 既定、PR #549）は public 化に伴い廃止。既存
   ワークフローの移行はトラッキングイシュー #550（子 #551〜#556）で実施した
-- この repo の workflow は `runs-on` に self-hosted のカスタムラベルを使わない（ai-review の
-  `review` ジョブの `runs-on` は Fandhe-AI/actions の reusable workflow 側にあり、actionlint の
-  対象外。wrapper の `post-feedback-runner` / `gate-runner` は `runs-on` ではなく reusable
-  workflow への `with:` 入力で、同じく actionlint のラベル検査には現れない）。そのため
-  `.github/actionlint.yaml` でラベルを許可しない。未知のラベルは `scripts/actionlint.sh` が
-  runner-label エラーで検知する（fail-closed）
+- この repo の workflow は `runs-on` に self-hosted のカスタムラベルを使わない。例外は軽量の job の
+  単独の `gha-light-public` だけで、`.github/actionlint.yaml`（`self-hosted-runner.labels`）にはこの
+  ラベルだけを許可する（ai-review の `review` ジョブの `runs-on` は Fandhe-AI/actions の reusable
+  workflow 側にあり、actionlint の対象外。wrapper の `post-feedback-runner` / `gate-runner` は
+  `runs-on` ではなく reusable workflow への `with:` 入力で、同じく actionlint のラベル検査には現れない）。
+  それ以外の未知のラベルは `scripts/actionlint.sh` が runner-label エラーで検知する（fail-closed。
+  `scripts/tests/run-actionlint-tests.sh` が許可と拒否の両方を確かめる）。`self-hosted` は actionlint の
+  組み込みラベルで、actionlint では検知できず、下の検証の `grep` が拾う
 - ai-review の専用 runner は org（Fandhe-AI）レベルで登録されている。リポジトリの runner
   一覧（`gh api repos/{owner}/{repo}/actions/runners`）が 0 件でも正常
 
@@ -96,13 +108,13 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   追加しない（[[security]]。public 化により fork PR の可能性が現実化したため、旧
   self-hosted 時代より重要度が上がっている。ai-review の provider ごとの専用 runner
   （review ジョブの self-hosted 例外）と light-public のランナー（gate / preflight /
-  post_feedback の限定許可）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
+  post_feedback の限定許可と軽量 job の許可）は永続環境のため、fork PR での実行拒否等の多層防御を弱体化しない）
 
 ## 検証
 
 | 検証 | コマンド |
 |------|---------|
-| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest` のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`macos-latest`/`windows-latest` の GitHub ホステッドのみ。PR では `ubuntu-latest` だけ。下記「PR の OS（ubuntu だけ）」）の 2 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`macos-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由、light-public の `gha-light-public` は wrapper の `post-feedback-runner` / `gate-runner` 入力経由のため、いずれも `runs-on:` ではなく本コマンドには現れない（`runs-on: gha-light-public` と書けば出力されて違反候補になる）。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 2 パターン以外の出力は常に違反である） |
+| runs-on の確認 | `grep -rhE "^[[:space:]]*runs-on:" .github/workflows/ \| sed -E 's/^[[:space:]]*runs-on:[[:space:]]*//' \| sort -u \| grep -vxE 'ubuntu-latest' \| grep -vxE 'gha-light-public' \| grep -vxE '\$\{\{[[:space:]]*matrix\.os[[:space:]]*\}\}'`（移行完了後は出力が空であること。値全体（`runs-on:` 接頭辞のみ `sed` で除去した行全体。旧 `awk '{print $2}'` の先頭トークン切り出しでは matrix 式の `${{` のみが残り self-hosted ラベルと機械的に区別できなかったため、値全体比較へ変更した）を `ubuntu-latest` と軽量 job の `gha-light-public`（承認済み 2026-12-10。単独のラベルのリテラル）のリテラルと `${{ matrix.os }}`（イシュー #679 で `ci.yml` の `fmt`/`clippy`/`test` ジョブに導入、matrix 値は `ubuntu-latest`/`macos-latest`/`windows-latest` の GitHub ホステッドのみ。PR では `ubuntu-latest` だけ。下記「PR の OS（ubuntu だけ）」）の 3 パターンのみ許可リストとして除外する。許可リストはこの `matrix.os` 参照 1 式に限定したリテラル一致（フェイルクローズ、他の matrix フィールド名や未知の `${{ }}` 展開は自動では許可されず要目視判定）で、self-hosted ラベル（例: `runs-on: self-hosted`）はもちろん `${{ matrix.os }}` 以外の任意の `${{ }}` 展開もこの 1 パターンに一致しないため引き続き出力され違反候補として検知される。ただし本ワンライナーは `runs-on:` の値の形が許可パターンに一致するかのみを見ており、`matrix.os` 自体に列挙される値（`ubuntu-latest`/`macos-latest`/`windows-latest` 以外の値、例えば `self-hosted` が `strategy.matrix.os` に追加された場合）までは検査しない。matrix 値一覧の妥当性は本コマンドの検査範囲外であり、次段の `scripts/actionlint.sh` を含め別途目視確認が必要。codex 例外は reusable workflow の `runner-label` input 経由、light-public の gate / preflight / post_feedback は wrapper の `post-feedback-runner` / `gate-runner` 入力経由のため、いずれも `runs-on:` ではなく本コマンドには現れない。配列 `[self-hosted, gha-light-public]` や `self-hosted` は許可リストに一致せず出力される。`runs-on:` のスカラー表記のみ対応し、配列 `[a, b]` 表記は誤検知しうる。#551〜#555 で全ワークフローの移行が完了済みのため、上記 3 パターン以外の出力は常に違反である） |
 | ラベル未登録・typo の機械検知 | `bash scripts/actionlint.sh`（actionlint が知らない `runs-on` のラベルを runner-label エラーとして検知。actionlint 未導入環境では前提ツールエラーで exit 2 になる） |
 | timeout の確認 | 各ジョブに `timeout-minutes` があることを目視確認 |
 

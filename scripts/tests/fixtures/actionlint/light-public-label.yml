@@ -1,0 +1,9 @@
+name: light-public-label-fixture
+on:
+  push:
+
+jobs:
+  ok:
+    runs-on: gha-light-public
+    steps:
+      - run: echo ok

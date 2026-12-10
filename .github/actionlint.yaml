@@ -1,0 +1,7 @@
+# runs-on のセルフホストのラベルとして許可するのは gha-light-public だけ（単独のラベルで書く）。
+# 軽量の job の許可の条件は .claude/rules/ci.md「light-public の軽量 job への許可」と
+# Fandhe-AI/actions の docs/runner-policy.md §3 を参照（ここへは書き写さない）。
+# これ以外の未知のラベルは scripts/actionlint.sh が runner-label エラーで検知する。
+self-hosted-runner:
+  labels:
+    - gha-light-public

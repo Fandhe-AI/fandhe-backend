@@ -1175,6 +1175,8 @@ fandhe-backend/
 │       ├── lib/common.sh              # PASS/FAIL/SKIP/WARN 集計の共通関数
 │       └── core-deps-unsafe-audit.sh  # 依存数比・unsafe・audit/deny・LoC・拡張点・プラグイン非依存の検証本体
 ├── .github/
+│   ├── actionlint.yaml                 # actionlint の設定。`runs-on` のセルフホストのラベルとして
+│   │                                    # 軽量 job 用の `gha-light-public` だけを許可する
 │   ├── workflows/
 │   │   ├── pages.yml                   # docs サイトのビルド・GitHub Pages デプロイ（setup-github-pages
 │   │   │                                # スキルが管理。main への push と手動実行で起動。監視パスの
@@ -1200,7 +1202,8 @@ fandhe-backend/
 │   │                                    # ため既定は ubuntu-latest。別枠の限定許可として wrapper の
 │   │                                    # `post-feedback-runner` / `gate-runner` に限り
 │   │                                    # `gha-light-public`（light-public）可（承認済み 2026-12-09。
-│   │                                    # `runs-on` 等には使えない。`.claude/rules/ci.md` 参照）
+│   │                                    # 軽量の job の単独の `runs-on: gha-light-public` は別枠で
+│   │                                    # 可〔承認済み 2026-12-10〕。`.claude/rules/ci.md` 参照）
 │   └── ai-review/
 │       └── prompts/review.md           # レビュー制御ファイル（旧 `.github/codex/prompts/review.md`。
 │                                        # schema は独自定義を廃止し ai-review 同梱既定を使用）。
@@ -1281,7 +1284,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 | [improvement-proposal.md](.claude/rules/improvement-proposal.md) | 改善提案フロー・起票・承認の運用規約 |
 | [feature-modification.md](.claude/rules/feature-modification.md) | 機能要求→実装→テスト→ドキュメント追随→完遂判定の一貫改修フロー運用規約 |
 | [feasibility-guardrail.md](.claude/rules/feasibility-guardrail.md) | 対応可否自律判断ガードレール（曖昧要求・危険要求の不可判定規約） |
-| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・ai-review の review ジョブ例外と gate / preflight / post_feedback の light-public 限定許可・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
+| [ci.md](.claude/rules/ci.md) | CI 実行環境規約（ホステッド既定・ai-review の review ジョブ例外と gate / preflight / post_feedback の light-public 限定許可・軽量 job の `runs-on: gha-light-public` 許可・timeout・schedule 負荷抑制・必須チェックと `ci-complete`・発火条件・ジョブ追加チェックリスト） |
 | [git-hooks.md](.claude/rules/git-hooks.md) | Git hooks（lefthook）編集ルール（時間予算・CI との役割分担・例外） |
 | [makefile.md](.claude/rules/makefile.md) | Makefile / scripts 編集ルール（薄い入口・ターゲット変更手順・契約・スクリプト規約） |
 
