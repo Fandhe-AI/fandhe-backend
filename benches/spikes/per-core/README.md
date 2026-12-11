@@ -75,7 +75,7 @@ stats 行の直後に `{"kind":"handoff","arm":"b",...}` を出す（`--stats-fi
 
 `handle_connection_with_peer_addr` を使うため、`run_until` 内部の経路と次の点が違う。
 
-- permit を受け取らない。接続上限はスパイク側のセマフォで同じ順序（permit → accept）で強制する。
+- permit を受け取らない。接続上限はスパイク側のセマフォで強制する。腕 (b) は permit → accept の順、腕 (a) は共有枠をアイドルなワーカが占有しないよう accept → permit の順（上限中はワーカごとに accept 済み 1 接続が待つ）。
 - 接続ごとに shutdown フラグの `Arc<AtomicBool>` を 1 個確保する。
 - WS 世代キャンセル・診断シンク・graceful shutdown・rebind・`SessionDrain` を持たない（L3 本実装 #1126 の範囲）。
 - 接続タスクは detached spawn（`JoinSet` で回収しない）。
