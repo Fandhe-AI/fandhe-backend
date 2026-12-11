@@ -145,6 +145,8 @@ fandhe-backend/
 │   │   │                            # REQ-16 受け入れ基準と Phase 2・3 issue の対応表
 │   │   │                            # 8 章に `jwks-refresh`（JWKS の取り直し、#893）の設計と Phase 1 の対応表
 │   │   │                            # 9 章に `dpop`（DPoP 結合トークンの検証、#900）の設計と Phase 2 の対応表
+│   │   ├── bench-two-host-environment.md  # 2 台構成計測環境（クラウド metal / 自前常設）の構成案・
+│   │   │                            # 費用見積もり・損益分岐・鍵の方針（イシュー #1075、設計のみ・承認待ち）
 │   │   └── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
