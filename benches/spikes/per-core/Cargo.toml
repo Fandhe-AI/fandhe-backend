@@ -1,0 +1,28 @@
+# S1 腕 (a): OS スレッドごとの current_thread ランタイム + SO_REUSEPORT のスパイク（イシュー #1098）。
+# standalone workspace（空 `[workspace]`）・`publish = false` で、公開クレートの依存グラフ・
+# `cargo package` に現れない。腕 (b)（#1099）は本クレートへ `--arm b` とモジュールを足す。
+[package]
+name = "per-core-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+# standalone のため root の profile は継承されない。root の `[profile.release]` と同値にそろえる。
+[profile.release]
+lto = true
+
+[dependencies]
+fandhe-backend-core = { path = "../../../crates/core" }
+fandhe-backend-routes = { path = "../../../crates/routes" }
+fandhe-backend-http = { path = "../../../crates/http", features = ["net"] }
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# CPU 固定。unsafe は依存内に閉じ、自前コードは forbid(unsafe_code)。
+core_affinity = "0.8"
+
+[dev-dependencies]
+tokio = { version = "1.54", default-features = false, features = ["macros", "rt", "io-util", "net", "time"] }
