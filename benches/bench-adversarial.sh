@@ -46,6 +46,7 @@ adv_cleanup() {
     local p
     for p in "${ADV_OHA_PID}" "${ADV_CLIENT_PID}" "${ADV_SAMPLER_PID}" "${ADV_SERVER_PID}"; do
         if [ -n "${p}" ] && kill -0 "${p}" 2>/dev/null; then
+            pkill -P "${p}" 2>/dev/null || true
             kill "${p}" 2>/dev/null || true
             wait "${p}" 2>/dev/null || true
         fi
@@ -130,7 +131,9 @@ main() {
     local pat
     IFS=',' read -r -a PAT_LIST <<<"${patterns}"
     for pat in "${PAT_LIST[@]}"; do
-        case "${ALL_PATTERNS}," in *"${pat},"*) ;; *) echo "エラー: 不明なパターン ${pat}" >&2; exit 2 ;; esac
+        local known ok=0
+        for known in ${ALL_PATTERNS//,/ }; do [ "${pat}" = "${known}" ] && ok=1; done
+        [ "${ok}" = 1 ] || { echo "エラー: 不明なパターン '${pat}'" >&2; exit 2; }
     done
     local maxc="${ATTACK_CONNECTIONS}"
     [ "${HOLD_CONNECTIONS}" -gt "${maxc}" ] && maxc="${HOLD_CONNECTIONS}"
@@ -253,12 +256,15 @@ write_meta() {
     rustc_v="$(rustc -V 2>/dev/null || echo)"
     kernel="$(uname -r)"
     lock_sha="$(sha256_of "${WORKSPACE_ROOT}/Cargo.lock")"
-    local u="${un}"
+    local u="${un}" prof lto cgu opt pnc
+    prof="$(awk '/^\[profile\.release\]/{f=1;next} /^\[/{f=0} f' "${WORKSPACE_ROOT}/Cargo.toml")"
+    pf() { printf '%s\n' "${prof}" | sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([^\"# ]*\).*/\1/p" | head -1; }
+    lto="$(pf lto)"; cgu="$(pf codegen-units)"; opt="$(pf opt-level)"; pnc="$(pf panic)"
     jq -n \
         --arg run_id "${run_id}" --arg started "${started}" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg sha "${sha}" --argjson dirty "${dirty}" --arg oha "${oha_v:-unknown}" --arg py "${py_v:-unknown}" \
         --arg rustc "${rustc_v}" --arg kernel "${kernel}" --arg lock "${lock_sha}" --arg mode "${mode}" \
-        --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
+        --arg lto "${lto:-false}" --argjson cgu "${cgu:-16}" --arg opt "${opt:-3}" --arg pnc "${pnc:-unwind}" --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
         --argjson hb "$(extract_const crates/http/src/request.rs MAX_HEADER_BYTES)" \
         --argjson hc "$(extract_const crates/http/src/request.rs MAX_HEADER_COUNT)" \
         --argjson bb "$(extract_const crates/http/src/body.rs MAX_BODY_BYTES)" \
@@ -286,7 +292,7 @@ write_meta() {
             sysctl: {}, tool_versions: {oha: $oha, python3: $py}},
           targets: [{name: "core", kind: "fandhe", version: "workspace", source: "crates/core/examples/core-bench.rs",
             lockfile: {path: "Cargo.lock", sha256: $lock},
-            build: {profile: "release", lto: "true", codegen_units: 16, opt_level: "3", panic: "unwind",
+            build: {profile: "release", lto: $lto, codegen_units: $cgu, opt_level: $opt, panic: $pnc,
                     rustflags: "", target_triple: "host"},
             features: [],
             limits: {max_header_bytes: lim($hb; "抽出失敗"), max_header_count: lim($hc; "抽出失敗"),

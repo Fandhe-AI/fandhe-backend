@@ -260,7 +260,7 @@ def _victim(v):
     s = v.get("summary") or {}
     return {
         "p50_us": p["p50"] * 1e6, "p90_us": p["p90"] * 1e6, "p99_us": p["p99"] * 1e6,
-        "p999_us": (p.get("p99.9") or p["p99"]) * 1e6,
+        "p999_us": (p.get("p99.9") or p["p99"]) * 1e6, "p999_fallback": not p.get("p99.9"),
         "max_us": (s.get("slowest") or p["p99"]) * 1e6, "count": sum(dist.values()),
     }
 
@@ -292,7 +292,8 @@ def assemble_case(run_dir, meta, pattern, trials):
                         "p999_us": med("p999_us"), "max_us": med("max_us"),
                         "count": int(med("count"))},
             "corrected_for_coordinated_omission": False,
-            "hdr": _unav("oha の要約のみ保存"),
+            "hdr": _unav("oha の要約のみ保存" + ("; p999 は欠損のため p99 で代替した試行あり"
+                                              if any(v["p999_fallback"] for v in good) else "")),
         }
 
     worst = meta.get("documented_worst_case", {}).get(pattern)
