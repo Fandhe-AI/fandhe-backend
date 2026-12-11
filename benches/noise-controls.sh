@@ -155,15 +155,26 @@ do_restore() {
     [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
   done <"${STATE_FILE}"
   [ "${MODE}" = restore-dry ] && { echo "状態ファイル検証 OK"; return 0; }
-  while IFS= read -r line || [ -n "${line}" ]; do
-    [ -n "${line}" ] || continue
-    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then
-      systemctl start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
-      continue
-    fi
-    p="${line%%$'\t'*}"; v="${line#*$'\t'}"
-    printf '%s' "${v}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き戻し失敗: ${p}" >&2; rc=1; }
-  done <"${STATE_FILE}"
+  # smt/control を先に戻す。SMT 無効化で offline のままの兄弟 CPU のパスは、
+  # smt/control を戻して online 化するまで存在せず、先に書くと失敗するため。
+  local pass
+  for pass in smt rest; do
+    while IFS= read -r line || [ -n "${line}" ]; do
+      [ -n "${line}" ] || continue
+      p="${line%%$'\t'*}"
+      if [ "${pass}" = smt ]; then
+        [ "${p}" = /sys/devices/system/cpu/smt/control ] || continue
+      elif [ "${p}" = /sys/devices/system/cpu/smt/control ]; then
+        continue
+      fi
+      if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then
+        systemctl start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
+        continue
+      fi
+      v="${line#*$'\t'}"
+      printf '%s' "${v}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き戻し失敗: ${p}" >&2; rc=1; }
+    done <"${STATE_FILE}"
+  done
   return "${rc}"
 }
 
