@@ -82,7 +82,7 @@ build_plan() {
   done
   [ "${SMT}" = off ] && plan_add "${cpu_base}/smt/control" off
   if [ -n "${IRQ_CORES}" ] && [ -n "${NIC}" ] && [ -r "${PROC_ROOT}/interrupts" ]; then
-    for n in $(grep -F -- "${NIC}" "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true); do
+    for n in $(awk -v nic="${NIC}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_")) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true); do
       plan_add "/proc/irq/${n}/smp_affinity_list" "${IRQ_CORES}"
     done
   fi
@@ -90,7 +90,7 @@ build_plan() {
   plan_add_range_widen /proc/sys/net/ipv4/ip_local_port_range "${PORT_RANGE}"
   plan_add_raise_only /proc/sys/fs/nr_open "${NOFILE}"
   plan_add_raise_only /proc/sys/fs/file-max "${NOFILE}"
-  [ -e "${PROC_ROOT}/sys/net/netfilter/nf_conntrack_max" ] && plan_add /proc/sys/net/netfilter/nf_conntrack_max 1048576
+  [ -e "${PROC_ROOT}/sys/net/netfilter/nf_conntrack_max" ] && plan_add_raise_only /proc/sys/net/netfilter/nf_conntrack_max 1048576
   return 0
 }
 

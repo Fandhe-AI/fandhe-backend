@@ -20,7 +20,7 @@ SYS="${T}/sys" PRC="${T}/proc"
 mkdir -p "${SYS}/devices/system/cpu/cpu0/cpufreq" "${SYS}/devices/system/cpu/cpu1/cpufreq" \
   "${SYS}/devices/system/cpu/cpu0/cpuidle/state2" "${SYS}/devices/system/cpu/smt" \
   "${SYS}/devices/system/node/node0" "${SYS}/class/net/eth0/queues/rx-0" "${SYS}/class/net/eth0/queues/tx-0" \
-  "${PRC}/sys/net/core" "${PRC}/sys/net/ipv4" "${PRC}/self" "${PRC}/irq/33"
+  "${PRC}/sys/net/core" "${PRC}/sys/net/ipv4" "${PRC}/self" "${PRC}/irq/33" "${PRC}/irq/34"
 echo powersave >"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 echo powersave >"${SYS}/devices/system/cpu/cpu1/cpufreq/scaling_governor"
 echo C6 >"${SYS}/devices/system/cpu/cpu0/cpuidle/state2/name"
@@ -33,7 +33,8 @@ echo 4096 >"${PRC}/sys/net/core/somaxconn"
 printf '32768\t60999\n' >"${PRC}/sys/net/ipv4/ip_local_port_range"
 printf 'Name:\tx\nCpus_allowed_list:\t0-3\nMems_allowed_list:\t0\n' >"${PRC}/self/status"
 echo 0-3 >"${PRC}/irq/33/smp_affinity_list"
-printf ' 33:  1 2  PCI-MSI  eth0-TxRx-0\n' >"${PRC}/interrupts"
+echo 0-3 >"${PRC}/irq/34/smp_affinity_list"
+printf ' 33:  1 2  PCI-MSI  eth0-TxRx-0\n 34:  1 2  PCI-MSI  eth01-TxRx-0\n' >"${PRC}/interrupts"
 printf 'model name\t: Fixture CPU\nmicrocode\t: 0x1\n' >"${PRC}/cpuinfo"
 echo 'BOOT_IMAGE=x intel_idle.max_cstate=1 quiet' >"${PRC}/cmdline"
 
@@ -55,6 +56,7 @@ check "somaxconn" 4096 "$(jq -r '.limits.somaxconn.value' <<<"${OUT}")"
 check "port_range" "32768 60999" "$(jq -r '.limits.ip_local_port_range.value' <<<"${OUT}")"
 check "Cpus_allowed_list" 0-3 "$(jq -r '.irq_numa.process_cpu_affinity.value' <<<"${OUT}")"
 check "nic irq affinity" 33 "$(jq -r '.irq_numa.nic_irq_affinity.value[0].irq' <<<"${OUT}")"
+check "nic irq は別 NIC（eth01）を含まない" 1 "$(jq -r '.irq_numa.nic_irq_affinity.value | length' <<<"${OUT}")"
 check "nic rx queues" 1 "$(jq -r '.nic.rx_queues.value' <<<"${OUT}")"
 
 # 3. 取得不可は理由付き・件数一致
@@ -102,6 +104,7 @@ before="$(find "${T}/sys" "${T}/proc" -type f -exec cat {} + | cksum)"
 PLANOUT="$(nc --dry-run --nic eth0 --irq-cores 2-3 2>/dev/null)"; rc=$?
 check "dry-run: exit 0" 0 "${rc}"
 case "${PLANOUT}" in *"scaling_governor: powersave -> performance"*) ok "dry-run: governor 計画" ;; *) ng "dry-run: governor 計画なし" ;; esac
+case "${PLANOUT}" in *"irq/34/"*) ng "dry-run: 別 NIC の IRQ を計画に含む" ;; *) ok "dry-run: 別 NIC の IRQ を除外" ;; esac
 case "${PLANOUT}" in *"smp_affinity_list: 0-3 -> 2-3"*) ok "dry-run: irq 計画" ;; *) ng "dry-run: irq 計画なし" ;; esac
 check "dry-run は fixture を書き換えない" "${before}" "$(find "${T}/sys" "${T}/proc" -type f -exec cat {} + | cksum)"
 FANDHE_BACKEND_NOISE_OS=Darwin bash "${NC}" --apply --state-file "${T}/st" >/dev/null 2>&1; check "Linux 以外の --apply は exit 2" 2 "$?"
