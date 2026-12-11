@@ -36,9 +36,10 @@ fn emit(cfg: &Config, snap: &Snapshot) {
         let mut tmp = path.clone().into_os_string();
         tmp.push(".tmp");
         let tmp = std::path::PathBuf::from(tmp);
-        if std::fs::write(&tmp, format!("{line}\n")).is_ok() && std::fs::rename(&tmp, path).is_err()
+        if let Err(e) =
+            std::fs::write(&tmp, format!("{line}\n")).and_then(|()| std::fs::rename(&tmp, path))
         {
-            eprintln!("stats-file write failed");
+            eprintln!("stats-file write failed: {e}");
         }
     }
 }
@@ -47,6 +48,7 @@ fn emit(cfg: &Config, snap: &Snapshot) {
 async fn supervise(
     cfg: &Config,
     stats: &[Arc<WorkerStats>],
+    conn_stats: bool,
     note: Option<String>,
     mut failed: impl FnMut() -> Option<String>,
 ) -> i32 {
@@ -56,6 +58,7 @@ async fn supervise(
             cfg.arm.as_str(),
             started.elapsed().as_millis(),
             stats,
+            conn_stats,
             note.clone(),
         )
     };
@@ -87,10 +90,10 @@ fn real_main() -> Result<i32, String> {
         print!("{}", limits::render_text(&cfg));
         return Ok(0);
     }
-    println!("{}", limits::render_json(&cfg, None));
     match cfg.arm {
         Arm::A => {
             let running = arm_a::start(&cfg).map_err(|e| format!("start failed: {e}"))?;
+            // config 行は起動成功後に 1 回だけ出す（pin の成否が分かってから）。
             let pin_applied = running
                 .stats
                 .iter()
@@ -108,11 +111,12 @@ fn real_main() -> Result<i32, String> {
                 .build()
                 .map_err(|e| e.to_string())?;
             let failure = &running.failure;
-            Ok(rt.block_on(supervise(&cfg, &running.stats, None, || {
+            Ok(rt.block_on(supervise(&cfg, &running.stats, true, None, || {
                 failure.try_recv().ok()
             })))
         }
         Arm::Baseline => {
+            println!("{}", limits::render_json(&cfg, None));
             let rt = baseline::build_runtime(&cfg).map_err(|e| e.to_string())?;
             let st = WorkerStats::new();
             let all = [Arc::clone(&st)];
@@ -123,9 +127,13 @@ fn real_main() -> Result<i32, String> {
                     let r = baseline::run(&cfg2, st).await;
                     let _ = tx.send(format!("server stopped: {r:?}"));
                 });
-                supervise(&cfg, &all, Some(baseline::NOTE.to_string()), move || {
-                    rx.try_recv().ok()
-                })
+                supervise(
+                    &cfg,
+                    &all,
+                    false,
+                    Some(baseline::NOTE.to_string()),
+                    move || rx.try_recv().ok(),
+                )
                 .await
             }))
         }

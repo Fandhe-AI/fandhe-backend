@@ -35,6 +35,8 @@ fn e(value: impl ToString, source: &'static str) -> Entry {
 pub fn effective_max_connections(cfg: &Config) -> usize {
     match cfg.conn_limit {
         ConnLimit::Shared => MAX_CONNECTIONS,
+        // baseline はワーカ別上限を適用しない（cli が組み合わせを拒否する。念のため）。
+        ConnLimit::PerWorker if cfg.arm == crate::cli::Arm::Baseline => MAX_CONNECTIONS,
         ConnLimit::PerWorker => per_worker_permits(cfg.workers) * cfg.workers,
     }
 }
@@ -219,6 +221,17 @@ mod tests {
         c.conn_limit = ConnLimit::PerWorker;
         assert_eq!(effective_max_connections(&c), 3334 * 3);
         assert!(golden_lines(&c).contains("max_connections = 10002"));
+    }
+
+    #[test]
+    fn baseline_dump_uses_shared_limit() {
+        let c = Config {
+            arm: crate::cli::Arm::Baseline,
+            workers: 3,
+            ..Config::default()
+        };
+        assert_eq!(effective_max_connections(&c), MAX_CONNECTIONS);
+        assert!(golden_lines(&c).contains("max_connections = 10000\n"));
     }
 
     #[test]

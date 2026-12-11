@@ -114,6 +114,11 @@ pub fn parse<I: IntoIterator<Item = String>>(
             other => return Err(format!("unknown argument: {other}")),
         }
     }
+    // baseline は現行の `Server` をそのまま使い、接続上限をワーカ別にできない。
+    // 実際の上限と食い違う設定ダンプを出さないよう受理しない。
+    if cfg.arm == Arm::Baseline && cfg.conn_limit == ConnLimit::PerWorker {
+        return Err("--conn-limit per-worker is not supported with --arm baseline".into());
+    }
     Ok(cfg)
 }
 
@@ -155,6 +160,8 @@ mod tests {
         assert!(p(&["--arm", "z"]).is_err());
         assert!(p(&["--bogus"]).is_err());
         assert!(p(&["--bind"]).is_err());
+        assert!(p(&["--arm", "baseline", "--conn-limit", "per-worker"]).is_err());
+        assert!(p(&["--arm", "baseline", "--conn-limit", "shared"]).is_ok());
     }
 
     #[test]

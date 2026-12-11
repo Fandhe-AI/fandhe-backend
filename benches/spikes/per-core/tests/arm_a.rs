@@ -24,17 +24,48 @@ fn get(addr: std::net::SocketAddr, path: &str) -> String {
     out
 }
 
+/// 生レスポンスをステータス行・ヘッダ・ボディへ分け、ステータス・Content-Type・
+/// Content-Length（ボディ長と一致）・ボディの全てを検証する（AGENTS.md「アサーション網羅性」）。
+fn assert_wire(raw: &str, status_line: &str, content_type: Option<&str>, body: &str) {
+    let (head, got_body) = raw.split_once("\r\n\r\n").expect("head/body separator");
+    let mut lines = head.split("\r\n");
+    assert_eq!(lines.next(), Some(status_line), "{raw}");
+    let headers: Vec<(String, &str)> = lines
+        .map(|l| {
+            let (k, v) = l.split_once(": ").expect("header line");
+            (k.to_ascii_lowercase(), v)
+        })
+        .collect();
+    let find = |name: &str| headers.iter().find(|(k, _)| k == name).map(|(_, v)| *v);
+    assert_eq!(find("content-type"), content_type, "{raw}");
+    assert_eq!(
+        find("content-length"),
+        Some(body.len().to_string().as_str()),
+        "{raw}"
+    );
+    assert_eq!(got_body, body, "{raw}");
+}
+
 #[test]
 fn serves_fixed_responses_and_counts() {
     let run = arm_a::start(&cfg(2)).unwrap();
     let n = 64u64;
     for _ in 0..n {
         let r = get(run.local_addr, "/health");
-        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
-        assert!(r.ends_with("OK"), "{r}");
+        assert_wire(&r, "HTTP/1.1 200 OK", None, "OK");
     }
-    assert!(get(run.local_addr, "/users/42").contains("\"name\":\"User 42\""));
-    assert!(get(run.local_addr, "/missing").starts_with("HTTP/1.1 404"));
+    assert_wire(
+        &get(run.local_addr, "/users/42"),
+        "HTTP/1.1 200 OK",
+        Some("application/json"),
+        r#"{"id":42,"name":"User 42"}"#,
+    );
+    assert_wire(
+        &get(run.local_addr, "/missing"),
+        "HTTP/1.1 404 Not Found",
+        None,
+        "",
+    );
     let total = n + 2;
     let acc: u64 = run
         .stats

@@ -129,31 +129,65 @@ mod tests {
         }
     }
 
+    /// ステータス・Content-Type・Content-Length・ボディの 4 点を検証する
+    /// （AGENTS.md「アサーション網羅性」）。Content-Length は直列化結果で確かめる。
+    fn assert_response(r: &Response, status: u16, content_type: Option<&str>, body: &[u8]) {
+        assert_eq!(r.status, status);
+        assert_eq!(r.header("Content-Type"), content_type);
+        assert_eq!(r.body.as_slice(), body);
+        let wire = String::from_utf8(r.serialize(true)).unwrap();
+        assert!(wire.starts_with(&format!("HTTP/1.1 {status} ")), "{wire}");
+        assert!(
+            wire.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{wire}"
+        );
+    }
+
     #[test]
     fn health_ok() {
         let r = route(&head_of("GET /health HTTP/1.1\r\n\r\n"), b"");
-        assert_eq!((r.status, r.body.as_slice()), (200, &b"OK"[..]));
+        assert_response(&r, 200, None, b"OK");
+    }
+
+    #[test]
+    fn hello_greets() {
+        let r = route(&head_of("GET /hello/bob HTTP/1.1\r\n\r\n"), b"");
+        assert_response(&r, 200, None, b"Hello, bob!");
     }
 
     #[test]
     fn users_json_and_404_and_405() {
         let r = route(&head_of("GET /users/42 HTTP/1.1\r\n\r\n"), b"");
-        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
-        assert_eq!((r.status, v["id"].as_u64()), (200, Some(42)));
-        assert_eq!(
-            route(&head_of("GET /nope HTTP/1.1\r\n\r\n"), b"").status,
-            404
+        assert_response(
+            &r,
+            200,
+            Some("application/json"),
+            br#"{"id":42,"name":"User 42"}"#,
         );
-        assert_eq!(
-            route(&head_of("POST /health HTTP/1.1\r\n\r\n"), b"").status,
-            405
+        let r = route(&head_of("GET /users/x HTTP/1.1\r\n\r\n"), b"");
+        assert_response(
+            &r,
+            400,
+            Some("application/json"),
+            br#"{"error":"invalid id"}"#,
         );
+        let r = route(&head_of("GET /nope HTTP/1.1\r\n\r\n"), b"");
+        assert_response(&r, 404, None, b"");
+        let r = route(&head_of("POST /health HTTP/1.1\r\n\r\n"), b"");
+        assert_response(&r, 405, None, b"");
     }
 
     #[test]
     fn echo_roundtrip_and_invalid() {
         let h = head_of("POST /echo HTTP/1.1\r\n\r\n");
-        assert_eq!(route(&h, br#"{"message":"hi"}"#).status, 200);
-        assert_eq!(route(&h, b"x").status, 400);
+        let r = route(&h, br#"{"message":"hi"}"#);
+        assert_response(&r, 200, Some("application/json"), br#"{"message":"hi"}"#);
+        let r = route(&h, b"x");
+        assert_response(
+            &r,
+            400,
+            Some("application/json"),
+            br#"{"error":"invalid json body"}"#,
+        );
     }
 }
