@@ -47,6 +47,12 @@ fi
 check_dependencies
 check_runs_minimum
 
+# 別のサーバが既にポートを占有していると、そのサーバを測定してしまうため先に拒否する。
+if (exec 3<>"/dev/tcp/${TARGET_HOST}/${TARGET_PORT}") 2>/dev/null; then
+    echo "エラー: ポート ${TARGET_PORT} は既に使用中です（別のサーバを測定しないため中止します）" >&2
+    exit 2
+fi
+
 trap stop_server EXIT
 start_server
 wait_for_health >/dev/null
@@ -86,7 +92,7 @@ WRK_VERSION="$(wrk --version 2>&1 | head -1 || true)"
 rps_list=()
 for i in $(seq 1 "${RUNS}"); do
     out="$(PIPELINE_DEPTH="${PIPELINE_DEPTH}" wrk -t"${THREADS}" -c"${CONNECTIONS}" -d"${DURATION}" \
-        -s "${SCRIPT_DIR}/lib/pipeline.lua" "${TARGET_URL}${ENDPOINT}")"
+        -s "${SCRIPT_DIR}/lib/pipeline.lua" "${TARGET_URL}${ENDPOINT}" </dev/null)"
     rps="$(printf '%s\n' "${out}" | awk '/^Requests\/sec:/ { print $2 }')"
     [[ "${rps}" =~ ^[0-9]+([.][0-9]+)?$ ]] || {
         echo "エラー: wrk の出力から Requests/sec を取得できません" >&2

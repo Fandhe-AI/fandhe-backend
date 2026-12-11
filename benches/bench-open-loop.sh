@@ -132,7 +132,7 @@ ol_oha() {
     local rate="$1" conns="$2" corr="$3" out="$4" port="$5" dur="$6"
     local args=(-z "${dur}" -c "${conns}" -q "${rate}" --no-tui --output-format json)
     [ "${corr}" = "1" ] && args+=(--latency-correction)
-    oha "${args[@]}" "http://${TARGET_HOST}:${port}${ENDPOINT}" >"${out}" 2>/dev/null
+    oha "${args[@]}" "http://${TARGET_HOST}:${port}${ENDPOINT}" </dev/null >"${out}" 2>/dev/null
 }
 
 # oha の JSON から「p50_us p99_us achieved_rps max_us」を出す。
