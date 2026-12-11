@@ -48,9 +48,9 @@ cargo build --release --bin axum-ref
 | `compression-blocking-bench.sh` | `plugin-compression` の gzip 圧縮本体（`compress_body`）所要時間（body サイズ別）と `spawn_blocking` ディスパッチ往復コストを比較するマイクロベンチ。`blocking_threshold` しきい値決定・ストリーミング圧縮への適用要否判定の根拠（イシュー #468、`benches/reports/issue468-compression-blocking.md`） |
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
-| `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照
-| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照
-| `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照
+| `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
+| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
+| `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
@@ -874,7 +874,7 @@ PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
 ## bench-compare.sh — 他フレームワーク横並び比較（情報提供用）
 
 `bench-accept.sh` の受け入れ判定は axum-ref のみを baseline とする（REQ-1 / NFR-1 / NFR-2 の
-基準が「axum 比」で定義されているため）。一方、対外説明・記事化では actix-web / Rocket 等の
+基準が「axum 比」で定義されているため）。一方、対外説明・記事化では actix-web / Rocket / hyper / ntex 等の
 他フレームワークとの横並びの数値が求められる。`bench-compare.sh` はそのための
 **判定を持たない**比較ハーネスで、既存の 3 スクリプト（`bench-http.sh` / `bench-rss.sh` /
 `bench-footprint.sh`）を対象バイナリごとに順に呼び出し、`RESULT_JSON` の機械可読出力から
@@ -882,7 +882,7 @@ Markdown の比較表を組み立てる。先頭に指定した対象を比率�
 
 ### 参照実装（`benches/refs/`）
 
-`benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）の参照実装を持つ
+`benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）・hyper 素実装（`hyper-ref`）・ntex（`ntex-ref`）の参照実装を持つ
 standalone workspace（`crates/http/fuzz`・`benches/microbench` と同パターン。root
 `Cargo.toml` の `[workspace] exclude` に登録済み）。root workspace の `cargo metadata` /
 `cargo tree` / `cargo geiger` にこれらの依存は一切現れず、公開対象クレートの依存監査・
@@ -890,7 +890,7 @@ pay-for-what-you-use 検証に影響しない。
 
 `benches/refs/Cargo.lock` はコミット対象（`benches/microbench` と同じ例外。比較レポートの
 再現性のため依存版を固定する）。依存監査は本 workspace 専用の `benches/refs/deny.toml`
-（root `deny.toml` を汚さず、actix-web / Rocket 由来の推移依存への判断を隔離）で
+（root `deny.toml` を汚さず、actix-web / Rocket / ntex 由来の推移依存への判断を隔離）で
 `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
 を実行する。評価結果と採否根拠は `docs/dep-impact/records.md` に記録している。
 
@@ -901,6 +901,46 @@ pay-for-what-you-use 検証に影響しない。
 単一スレッドランタイム、Rocket のリクエストログを `Critical` に下げていること等）は
 各 `src/main.rs` の doc comment に記録している。
 
+### hyper-ref・ntex-ref の出典・版・揃えた条件
+
+出典は作者以外が確認できる公式例とし、版は `Cargo.toml` で `=` 固定する（`Cargo.lock` もコミット）。
+ハンドラだけを 4 エンドポイントへ差し替え、サーバ構成は出典のまま使う（差分は各 `src/main.rs` 冒頭）。
+
+| 実装 | 版 | 出典（commit） | 出典との差分 |
+|------|----|----------------|--------------|
+| `hyper-ref` | hyper 1.13.1（`http1`・`server` のみ、h2 なし）・hyper-util 0.1.22・http-body-util 0.1.5 | [hyperium/hyper `examples/hello.rs`](https://github.com/hyperium/hyper/blob/16ac4b5f42b0933d95ae9782c635d5d4c7173afc/examples/hello.rs)（tag `v1.13.1`、`16ac4b5f42b0933d95ae9782c635d5d4c7173afc`） | 手書きルーティング、`/echo` の body 収集に 1 MiB 上限 |
+| `ntex-ref` | ntex 4.12.4（`tokio` ランタイム、`ws` feature なし） | [ntex-rs/ntex `ntex/examples/basic.rs`](https://github.com/ntex-rs/ntex/blob/973836a5bdcf72951683a3eb182632e613d5261d/ntex/examples/basic.rs)（crates.io の `.cargo_vcs_info.json` の `973836a5bdcf72951683a3eb182632e613d5261d`） | Logger・DefaultHeaders・keep-alive 無効・worker 数 1 を外し既定へ。`HttpResponse` を明示構築 |
+
+TechEmpower Round 23（`TechEmpower/FrameworkBenchmarks` tag `R23`、`523534bb61450e3522d775a749ad060753e26e3a`
+の `frameworks/Rust/hyper`・`frameworks/Rust/ntex`）は採用していない。版が古く（hyper 0.14・
+ntex 2.8）、`/plaintext`・`/json` で本ハーネスの 4 エンドポイントと一致せず、独自アロケータ・
+`native-cpu` に依存してビルド条件の統一（#1080）に反するため。ntex の `compio` / `neon` ランタイム変種は
+未計測（`tokio` で I/O ランタイムを fandhe・axum・hyper と揃えた）。
+
+**応答ヘッダ**（実測、`curl -i`。ヘッダ名の集合）:
+
+| エンドポイント | fandhe（core-bench） | hyper-ref / ntex-ref |
+|----------------|----------------------|----------------------|
+| `GET /health`・`/hello/{name}` | Content-Length | Content-Length、**Date** |
+| `GET /users/{id}`・`POST /echo` | Content-Type: application/json、Content-Length | 同左、**Date** |
+| 404 / 405 | Content-Length: 0 | Content-Length: 0、**Date** |
+
+差は Date だけ。fandhe は未付与（#1064 で付与予定）で、付与後に一致する。Server は 3 者とも付けず、
+Connection は keep-alive 継続中は付かない。なお `actix-ref` の `/health`・`/hello` は
+`Content-Type: text/plain; charset=utf-8` を付けており fandhe と一致しない（本変更の対象外）。
+
+**DoS 上限の既定値**（各フレームワークの既定のまま。上限を緩めた構成の数値を根拠にしない）:
+
+| 項目 | fandhe | hyper 1.13.1 | ntex 4.12.4 |
+|------|--------|--------------|-------------|
+| ヘッダ総量 | 16 KiB | 約 400 KiB（`max_buf_size` 8192 + 4096 × 100） | 開始行 16 KiB・バッファ 64 KiB |
+| ヘッダ数 | 100 | 100 | 96 |
+| body | 1 MiB（超過 413） | 上限なし（`hyper-ref` は `/echo` に 1 MiB を課す） | 256 KiB（`Bytes` extractor 既定、超過 413） |
+| ヘッダ読み取り時限 | 30 s | 既定 30 s だがタイマ未設定のため無効 | 1 s 基準（レート 256 B・最大 +15 s） |
+| write timeout | 30 s | なし | 10 s |
+| 最大接続数 | 10,000 | なし | ntex 既定（`HttpServer::maxconn`） |
+| 接続寿命 | 300 s | なし | keep-alive 5 s |
+
 ### 実行手順
 
 ```bash
@@ -909,12 +949,14 @@ cargo build --release -p axum-ref
 cargo build --release --example core-bench -p fandhe-backend-core
 cargo build --release --locked --manifest-path benches/refs/Cargo.toml
 
-# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で 4 実装を横並び計測する
+# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で 6 実装を横並び計測する
 REPORT_MD=/tmp/compare.md ./benches/bench-compare.sh \
   axum=target/release/axum-ref \
   fandhe-backend=target/release/examples/core-bench \
   actix-web=benches/refs/target/release/actix-ref \
-  rocket=benches/refs/target/release/rocket-ref
+  rocket=benches/refs/target/release/rocket-ref \
+  hyper=benches/refs/target/release/hyper-ref \
+  ntex=benches/refs/target/release/ntex-ref
 ```
 
 ### 専用パラメータ（env で上書き可能）

@@ -8,6 +8,19 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/refs` へ hyper-ref・ntex-ref を追加（新規依存: hyper 1.13.1・hyper-util 0.1.22・http-body-util 0.1.5・ntex 4.12.4 と推移依存）
+
+`benches/refs`（standalone workspace）に比較専用の `hyper-ref`・`ntex-ref` を追加した。root workspace
+の依存グラフには現れない（root の `cargo metadata` に `hyper-ref`・`ntex-ref` なし）。版は `=` 固定。
+
+- hyper は `http1`・`server` のみで h2 を引かない。ntex は `tokio` ランタイムのみ（`ws` 既定 feature なし）。
+  ntex-ref は HTTP/2 prior knowledge の要求を拒否する（実測）
+- `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml` は
+  advisories / bans / licenses / sources とも ok。ライセンスの追加なし
+- 新規受容: RUSTSEC-2025-0012（backoff）・RUSTSEC-2024-0384（instant）。いずれも unmaintained 通知で、
+  ntex-util 経由・修正版なし。`deny.toml` に理由と再検討トリガ付きで登録
+- 既存パッケージの更新: tokio 1.53.1 → 1.53.3（RUSTSEC-2026-0386 の解消）、libc 0.2.189 → 0.2.191（解決上の追従）
+
 ## 2026-12-11 — `benches/refs` の cookie 0.18.2 → 0.18.3 と RUSTSEC-2026-0594 の受容（`Cargo.lock` のみ・新規依存なし）
 
 `benches/refs`（standalone workspace）の `Cargo.lock` で cookie 0.18.2 → 0.18.3 だけを
