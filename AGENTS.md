@@ -716,7 +716,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   - `skills-lock.json` は Agent Skill の lock であり、ビルド・テストの依存の lock ではない。省く step が
     読むスクリプトとコードは `.agents/`・`.claude/`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md` を読まない
     （2026-11-28 に `git grep` で確認）。読むようにするときは、同じ PR で skip-globs から外す
-  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（unsafe のラチェットと
+  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（依存込みの unsafe のラチェットと実験 feature の漏れ検査、
     `AGENTS.md`・`ci.yml` を読むセルフテスト）、`actionlint`、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
     `webrtc-e2e`、`docs-site-build`、`microbench` は PR でも省かない。チェックサム検証・署名・権限の判定、
     シンボル検査、SHA 固定検査、シークレット・fork 経路に関する検査を弱めない（省く step の判定の条件・対象も

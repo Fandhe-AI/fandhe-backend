@@ -57,6 +57,10 @@ assert_contains() {
     fi
 }
 
+assert_eq() {
+    if [ "$2" = "$3" ]; then pass "$1"; else fail "$1（期待: $2, 実際: $3）"; fi
+}
+
 # haystack に needle が含まれないことを判定する（assert_contains の否定版）。
 # #511/#514 の修正前は各呼び出し箇所で printf を grep -q へパイプで直接つなぐ実装を
 # 使っており、EPIPE でパイプラインが非 0 になった場合に「含まれていない」側（pass）へ
@@ -164,7 +168,43 @@ run_unsafe_triage_in() {
     # FANDHE_BACKEND_UNSAFE_TRIAGE_REPO_ROOT で擬似 workspace を指す（unsafe-triage.sh 側の
     # テスト注入口）。実 workspace の crates/・scripts/unsafe-baseline.json は
     # 一切変更しない。
-    FANDHE_BACKEND_UNSAFE_TRIAGE_REPO_ROOT="${workdir}" bash "${SCRIPTS_DIR}/unsafe-triage.sh" "$@"
+    # 依存計数用の metadata は ${workdir}/meta.json（無ければ依存なしの最小形）を注入する。
+    if [ ! -f "${workdir}/meta.json" ]; then
+        put_dep "${workdir}" safedep 1.0.0 'pub fn ok() {}'
+        write_meta "${workdir}" null safedep:1.0.0:null
+    fi
+    FANDHE_BACKEND_UNSAFE_TRIAGE_REPO_ROOT="${workdir}" \
+        FANDHE_BACKEND_UNSAFE_TRIAGE_METADATA_FILE="${workdir}/meta.json" \
+        bash "${SCRIPTS_DIR}/unsafe-triage.sh" "$@"
+}
+
+# 擬似 metadata を ${workdir}/meta.json へ書く。
+# 引数: workdir、publish 値の JSON（既定 null=公開）、以降は依存 "name:ver:kind"（kind=null|build|dev）。
+# 依存のソースは ${workdir}/deps/<name>-<ver>/ に置く。
+write_meta() {
+    local workdir="$1" publish="${2:-null}"
+    shift; shift || true
+    local deps_json="[]" spec n v k
+    for spec in "$@"; do
+        IFS=: read -r n v k <<< "${spec}"
+        deps_json="$(jq -c --arg n "${n}" --arg v "${v}" --arg k "${k}" \
+            '. + [{name:$n, version:$v, kind:(if $k=="null" then null else $k end)}]' <<< "${deps_json}")"
+    done
+    jq -n --arg dir "${workdir}" --argjson publish "${publish}" --argjson deps "${deps_json}" '
+        {packages: ([{name:"root", id:"root 0.1.0", version:"0.1.0", publish:$publish,
+                      manifest_path:"\($dir)/crates/pseudo-crate/Cargo.toml"}]
+                    + [$deps[] | {name, version, id:"\(.name) \(.version)", publish:null,
+                                  manifest_path:"\($dir)/deps/\(.name)-\(.version)/Cargo.toml"}]),
+         workspace_members: ["root 0.1.0"],
+         resolve: {nodes: ([{id:"root 0.1.0",
+                             deps: [$deps[] | {pkg:"\(.name) \(.version)", dep_kinds:[{kind:.kind}]}]}]
+                           + [$deps[] | {id:"\(.name) \(.version)", deps:[]}])}}' > "${workdir}/meta.json"
+}
+
+# 依存ソースを置く。引数: workdir name ver 本文
+put_dep() {
+    mkdir -p "$1/deps/$2-$3/src"
+    printf '%s\n' "$4" > "$1/deps/$2-$3/src/lib.rs"
 }
 
 setup_pseudo_workspace() {
@@ -243,6 +283,69 @@ assert_exit_code "--update-baseline 自体は exit 0" 0 "${exit5}"
 assert_exit_code "更新後の baseline 比較は exit 0" 0 "${exit6}"
 
 rm -rf "${WS1}"
+
+echo "===== unsafe-triage.sh: 依存 crate の unsafe ラチェット ====="
+run_dep_case() { # 出力を OUT、終了コードを CODE へ
+    set +e
+    OUT="$(run_unsafe_triage_in "$@" 2>&1)"
+    CODE=$?
+    set -e
+}
+WD="$(setup_pseudo_workspace)"
+echo 'pub fn f() {}' > "${WD}/crates/pseudo-crate/src/lib.rs"
+put_dep "${WD}" depa 1.0.0 'pub fn a() { unsafe { x() } }'
+put_dep "${WD}" depd 1.0.0 'pub fn d() { unsafe { x() } }'
+write_meta "${WD}" null depa:1.0.0:null depd:1.0.0:dev
+run_dep_case "${WD}" --update-baseline
+assert_exit_code "依存ありの --update-baseline は exit 0" 0 "${CODE}"
+assert_eq "依存ベースラインは通常辺のみ（dev 辺は数えない）" '{"depa":{"unsafe_count":1}}' "$(jq -c . "${WD}/scripts/unsafe-deps-baseline.json")"
+run_dep_case "${WD}"
+assert_exit_code "依存に変化なしは exit 0" 0 "${CODE}"
+
+put_dep "${WD}" depa 1.0.0 $'pub fn a() { unsafe { x() } }\nfn b() { unsafe { y() } }'
+run_dep_case "${WD}"
+assert_exit_code "依存の unsafe 増加は exit 1" 1 "${CODE}"
+assert_contains "増加した依存名を報告する" "${OUT}" "depa"
+assert_contains "file:line を報告する" "${OUT}" "depa-1.0.0/src/lib.rs:2"
+
+put_dep "${WD}" depa 1.0.0 'pub fn a() { unsafe { x() } }'
+put_dep "${WD}" depn 0.1.0 'pub fn n() { unsafe { x() } }'
+write_meta "${WD}" null depa:1.0.0:null depn:0.1.0:build
+run_dep_case "${WD}"
+assert_exit_code "unsafe を持つ新規依存（build 辺）は exit 1" 1 "${CODE}"
+
+put_dep "${WD}" depn 0.1.0 'pub fn n() {}'
+run_dep_case "${WD}"
+assert_exit_code "unsafe 0 の新規依存は exit 0" 0 "${CODE}"
+
+put_dep "${WD}" depa 2.0.0 'pub fn a() { unsafe { x() } }'
+write_meta "${WD}" null depa:1.0.0:null depa:2.0.0:null
+run_dep_case "${WD}"
+assert_exit_code "同名 2 版は合算され増加として exit 1" 1 "${CODE}"
+
+put_dep "${WD}" depa 1.0.0 'pub fn a() {}'
+write_meta "${WD}" null depa:1.0.0:null
+run_dep_case "${WD}"
+assert_exit_code "依存の減少は exit 0" 0 "${CODE}"
+assert_contains "縮小を提案する" "${OUT}" "減少"
+
+write_meta "${WD}" null depa:1.0.0:null depx:9.9.9:null
+run_dep_case "${WD}"
+assert_exit_code "依存ソース欠落は fail-closed で非 0" 1 "${CODE}"
+
+write_meta "${WD}" '[]' depa:1.0.0:null
+run_dep_case "${WD}"
+assert_exit_code "公開 member 0 件（publish=false のみ）は非 0" 1 "${CODE}"
+
+echo '{ broken' > "${WD}/meta.json"
+run_dep_case "${WD}"
+assert_exit_code "不正な metadata は非 0" 1 "${CODE}"
+
+write_meta "${WD}" null depa:1.0.0:null
+rm -f "${WD}/scripts/unsafe-deps-baseline.json"
+run_dep_case "${WD}"
+assert_exit_code "依存ベースライン欠落は exit 2" 2 "${CODE}"
+rm -rf "${WD}"
 
 echo
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="

@@ -4,8 +4,10 @@
 # 箇所数・`#[allow(unsafe_code)]` 使用数を、コミット済みの scripts/unsafe-baseline.json と
 # 比較する「ラチェット」方式で増加を検知する。workspace lint `unsafe_code = "warn"` は
 # `#[allow(unsafe_code)]` で迂回できるため、その迂回・新規追加を CI の unsafe-triage ジョブで
-# 拾う。依存 crate 側は scripts/dep-impact.sh（cargo-geiger）の守備範囲で、本スクリプトは
-# workspace 自身のコードに限定する。
+# 拾う。あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
+# `publish = false` の member 起点は除く）のソースも同じパターンで数え、
+# scripts/unsafe-deps-baseline.json（クレート名キー、複数版は合算）と比較する。
+# cargo-geiger の used/unused 集計は scripts/dep-impact.sh の情報計測として別に残す。
 #
 # 判定:
 #   - いずれかのクレートで unsafe 使用数・allow(unsafe_code) 数が baseline より増加
@@ -17,6 +19,12 @@
 # `--update-baseline`: 現状値から baseline を再生成する（初回・意図した unsafe 追加を承認のうえ取り込む）。
 # SAFETY チェックが失敗する状態では更新を許可しない（SAFETY 根拠なき unsafe を
 # ベースラインへ書き込ませない安全側の判断）。
+#
+# 依存の計数は `cargo metadata --all-features --locked`（全 target）の解決結果に対する
+# テキスト走査で、Cargo.lock だけで値が決まりホストに依存しない。第三者コードのため
+# SAFETY 検査は掛けない。依存ソースが無い（`cargo fetch --locked` 未実行）・metadata 失敗・
+# 公開 member 0 件は fail-closed（「依存 0 件で PASS」にしない）。
+# テスト注入口: FANDHE_BACKEND_UNSAFE_TRIAGE_METADATA_FILE（metadata JSON の差し替え）。
 #
 # 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
 # ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
@@ -33,14 +41,15 @@ REPO_ROOT="${FANDHE_BACKEND_UNSAFE_TRIAGE_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && 
 cd "${REPO_ROOT}"
 
 BASELINE_FILE="${REPO_ROOT}/scripts/unsafe-baseline.json"
+DEPS_BASELINE_FILE="${REPO_ROOT}/scripts/unsafe-deps-baseline.json"
 UPDATE_BASELINE=0
 
 usage() {
     cat <<'EOF'
 使い方: unsafe-triage.sh [--update-baseline]
 
-  --update-baseline  現状の unsafe 使用数から scripts/unsafe-baseline.json を
-                      再生成する（SAFETY チェックを通過した場合のみ実行される）。
+  --update-baseline  現状の unsafe 使用数から scripts/unsafe-baseline.json と
+                      scripts/unsafe-deps-baseline.json を再生成する（SAFETY チェックを通過した場合のみ実行される）。
 EOF
 }
 
@@ -164,16 +173,83 @@ if [ "${overall_status}" -ne 0 ]; then
 fi
 
 # --------------------------------------------------
+# 依存 crate の unsafe 計数（公開 member から normal・build 辺で到達するもの）
+# --------------------------------------------------
+dep_fail() {
+    echo "==> エラー: $*" >&2
+    exit 1
+}
+
+if [ -n "${FANDHE_BACKEND_UNSAFE_TRIAGE_METADATA_FILE:-}" ]; then
+    META_JSON="$(cat "${FANDHE_BACKEND_UNSAFE_TRIAGE_METADATA_FILE}")" \
+        || dep_fail "metadata ファイルを読めません（判定不能）"
+else
+    check_command "cargo" "rustup で Rust toolchain を導入してください"
+    META_JSON="$(cargo metadata --format-version 1 --all-features --locked)" \
+        || dep_fail "cargo metadata に失敗しました（判定不能）"
+fi
+
+# 到達した非 member の「name<TAB>version<TAB>manifest ディレクトリ」を列挙する。
+DEP_LIST="$(printf '%s' "${META_JSON}" | jq -r '
+    . as $m
+    | ($m.packages | map({(.id): .}) | add) as $P
+    | ($m.resolve.nodes | map({(.id): [.deps[] | select(any(.dep_kinds[]; .kind == null or .kind == "build")) | .pkg]}) | add) as $E
+    | [$m.workspace_members[] | select($P[.].publish != [])] as $roots
+    | if ($roots | length) == 0 then error("公開 member が 0 件") else . end
+    | def step: . as $s | (($s + ([$s[] | $E[.] // [] | .[]])) | unique);
+      ($roots | until((step | length) == length; step)) as $reach
+    | $reach[] | select(. as $id | ($m.workspace_members | index($id)) | not)
+    | $P[.] | [.name, .version, (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv')" \
+    || dep_fail "metadata の解析に失敗しました（公開 member 0 件または不正な JSON、判定不能）"
+[ -n "${DEP_LIST}" ] || dep_fail "依存パッケージが 0 件です（判定不能）"
+
+DEPS_JSON="${WORKDIR}/deps-current.json"
+DEPS_LOC_FILE="${WORKDIR}/deps-locations.txt"
+: > "${DEPS_LOC_FILE}"
+DEPS_TSV="${WORKDIR}/deps.tsv"
+: > "${DEPS_TSV}"
+dep_scanned=0
+while IFS=$'\t' read -r dname dver ddir; do
+    [ -n "${dname}" ] || continue
+    [ -d "${ddir}" ] || dep_fail "依存 ${dname} ${dver} のソースが見つかりません: ${ddir}（cargo fetch --locked を実行してください）"
+    dep_scanned=$((dep_scanned + 1))
+    hits="$(find "${ddir}" -type f -name '*.rs' \
+        -not -path "${ddir}/tests/*" -not -path "${ddir}/benches/*" -not -path "${ddir}/examples/*" -print0 \
+        | LC_ALL=C xargs -0 grep -HnE "${UNSAFE_PATTERN}" 2>/dev/null || true)"
+    n="$(printf '%s' "${hits}" | grep -c . || true)"
+    printf '%s\t%s\t%s\n' "${dname}" "${dver}" "${n}" >> "${DEPS_TSV}"
+    if [ "${n}" -gt 0 ]; then
+        printf '%s\n' "${hits}" | sed -e "s#^${ddir}/#${dname}-${dver}/#" -e 's/^\([^:]*:[0-9]*\):.*/\1/' \
+            | sed "s#^#${dname}\t#" >> "${DEPS_LOC_FILE}"
+    fi
+done <<< "${DEP_LIST}"
+
+# クレート名で合算（複数版は合算）。unsafe が 0 のクレートは載せない。
+jq -Rn '[inputs | split("\t") | {name: .[0], v: .[1], n: (.[2] | tonumber)}]
+    | group_by(.name)
+    | map({key: .[0].name, value: {unsafe_count: (map(.n) | add)}})
+    | map(select(.value.unsafe_count > 0)) | from_entries' < "${DEPS_TSV}" > "${DEPS_JSON}" \
+    || dep_fail "依存の集計に失敗しました（判定不能）"
+dep_total="$(jq '[.[].unsafe_count] | add // 0' "${DEPS_JSON}")"
+echo "==> 依存 crate の unsafe 使用数: ${dep_scanned} パッケージを走査、unsafe を持つ crate $(jq 'length' "${DEPS_JSON}") 件、合計 ${dep_total} 箇所"
+
+# --------------------------------------------------
 # --update-baseline: SAFETY チェック通過後にのみベースラインを再生成する
 # --------------------------------------------------
 if [ "${UPDATE_BASELINE}" -eq 1 ]; then
     jq -S . "${CURRENT_JSON}" > "${BASELINE_FILE}"
+    jq -S . "${DEPS_JSON}" > "${DEPS_BASELINE_FILE}"
     echo "==> unsafe-baseline.json を更新しました: ${BASELINE_FILE}"
+    echo "==> unsafe-deps-baseline.json を更新しました: ${DEPS_BASELINE_FILE}"
     exit 0
 fi
 
 if [ ! -f "${BASELINE_FILE}" ]; then
     echo "エラー: ${BASELINE_FILE} が見つかりません。初回生成は --update-baseline を使ってください" >&2
+    exit 2
+fi
+if [ ! -f "${DEPS_BASELINE_FILE}" ]; then
+    echo "エラー: ${DEPS_BASELINE_FILE} が見つかりません。初回生成は --update-baseline を使ってください" >&2
     exit 2
 fi
 
@@ -203,8 +279,38 @@ for crate_name in "${crate_names[@]}"; do
     fi
 done
 
-if [ "${increased}" -eq 1 ]; then
+# --------------------------------------------------
+# 依存 crate の baseline 比較（ラチェット）
+# --------------------------------------------------
+deps_increased=0
+deps_decreased=0
+mapfile -t dep_names < <(jq -r --slurpfile b "${DEPS_BASELINE_FILE}" -n \
+    --slurpfile c "${DEPS_JSON}" '($c[0] + $b[0]) | keys[]')
+for dname in "${dep_names[@]}"; do
+    cur="$(jq -r --arg c "${dname}" '.[$c].unsafe_count // 0' "${DEPS_JSON}")"
+    base="$(jq -r --arg c "${dname}" '.[$c].unsafe_count // 0' "${DEPS_BASELINE_FILE}")"
+    if [ "${cur}" -gt "${base}" ]; then
+        deps_increased=1
+        vers="$(awk -F'\t' -v n="${dname}" '$1==n{printf "%s ", $2}' "${DEPS_TSV}")"
+        echo "==> エラー: 依存 '${dname}' (${vers%% }) で unsafe 使用が増加しています（${base} -> ${cur}）" >&2
+        awk -F'\t' -v n="${dname}" '$1==n{print $2}' "${DEPS_LOC_FILE}" | head -20 | sed 's/^/  - /' >&2
+    elif [ "${cur}" -lt "${base}" ]; then
+        deps_decreased=1
+        echo "==> 情報: 依存 '${dname}' で unsafe 使用が減少しました（${base} -> ${cur}）。--update-baseline でベースライン縮小を提案します"
+    fi
+done
+if [ "${deps_increased}" -eq 1 ]; then
+    echo "==> 対応: Cargo.lock の変更に伴う増加なら、レビュー承認のうえ同一 PR で scripts/unsafe-triage.sh --update-baseline を実行し scripts/unsafe-deps-baseline.json の差分をコミットに含めてください" >&2
+    increased=1
+fi
+if [ "${deps_decreased}" -eq 1 ]; then
+    decreased=1
+fi
+
+if [ "${increased}" -eq 1 ] && [ "${deps_increased}" -eq 0 ]; then
     echo "==> 対応: SAFETY 根拠を記載のうえレビュー承認を得て、同一 PR で scripts/unsafe-triage.sh --update-baseline を実行しベースライン更新をコミットに含めてください" >&2
+fi
+if [ "${increased}" -eq 1 ]; then
     exit 1
 fi
 

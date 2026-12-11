@@ -1156,6 +1156,9 @@ fandhe-backend/
 │   ├── help.sh                        # Make 非依存の操作一覧（`make help` と手動同期）
 │   ├── hooks.sh                       # lefthook install（`make hooks` / `make setup` から）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
+│   ├── unstable-feature-check.sh      # 実験 feature（`unstable-*`）の漏れ検査（`cargo tree --format {f}`、0 件でも実行・判定不能は FAIL、
+│   │                                    # ci.yml unsafe-triage ジョブ、イシュー #1088）。`unsafe-triage.sh` は依存 crate 込みの unsafe ラチェット
+│   │                                    # （`unsafe-deps-baseline.json`）も担う。`deny.toml` の `bans` でアロケータ・io_uring・別ランタイムを禁止
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、
 │   │                                    # セルフテストは tests/run-ci-cache-tests.sh。方針は .claude/rules/ci.md）
