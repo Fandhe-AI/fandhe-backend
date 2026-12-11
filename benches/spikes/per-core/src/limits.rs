@@ -18,6 +18,8 @@ pub const MIRRORED_SHUTDOWN_GRACE_PERIOD_MS: u64 = 30_000;
 pub const MAX_CONNECTIONS: usize = 10_000;
 pub const ACCEPT_ERROR_BACKOFF_MS: u64 = 10;
 pub const LISTEN_BACKLOG: u32 = 1024;
+/// 腕 (b) の acceptor → ワーカ間チャネル容量（ワーカごと）。
+pub const HANDOFF_CAPACITY: usize = 1024;
 
 pub struct Entry {
     pub value: String,
@@ -115,6 +117,12 @@ pub fn entries(cfg: &Config, pin_applied: Option<bool>) -> BTreeMap<String, Entr
     put("spike.listen_backlog", e(LISTEN_BACKLOG, "spike"));
     put("spike.tcp_nodelay", e(true, "spike"));
     put("spike.reuseport", e(cfg.arm == crate::cli::Arm::A, "spike"));
+    if cfg.arm == crate::cli::Arm::B {
+        put("spike.dispatch", e(cfg.dispatch.as_str(), "spike"));
+        put("spike.worker_runtime", e(cfg.worker_rt.as_str(), "spike"));
+        put("spike.handoff_capacity", e(HANDOFF_CAPACITY, "spike"));
+        put("spike.acceptor_pinned", e(false, "spike"));
+    }
     put("spike.count_requests", e(cfg.count_requests, "spike"));
     put("spike.pin_requested", e(cfg.pin, "spike"));
     if let Some(p) = pin_applied {
@@ -221,6 +229,27 @@ mod tests {
         c.conn_limit = ConnLimit::PerWorker;
         assert_eq!(effective_max_connections(&c), 3334 * 3);
         assert!(golden_lines(&c).contains("max_connections = 10002"));
+    }
+
+    #[test]
+    fn arm_b_golden_lines_equal_arm_a() {
+        let a = Config {
+            workers: 4,
+            ..Config::default()
+        };
+        let b = Config {
+            arm: crate::cli::Arm::B,
+            ..a.clone()
+        };
+        assert_eq!(golden_lines(&a), golden_lines(&b));
+        assert!(golden_lines(&b).contains("max_connections = 10000\n"));
+        let t = render_text(&b);
+        assert!(t.contains("spike.arm = b"));
+        assert!(t.contains("spike.reuseport = false"));
+        assert!(t.contains("spike.dispatch = least-conn"));
+        assert!(t.contains("spike.worker_runtime = current-thread"));
+        assert!(t.contains("spike.acceptor_pinned = false"));
+        assert!(!render_text(&a).contains("spike.dispatch"));
     }
 
     #[test]
