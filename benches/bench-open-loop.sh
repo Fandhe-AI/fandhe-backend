@@ -11,10 +11,7 @@
 #   co           計測中にサーバへ SIGSTOP（STOP_SECS 秒）を注入し、補正有無で p99 / max を比べる
 #                （CO_CHECK=1 は MODE=co の別名）
 #
-# 主な env: RATES / M1_RPS / LOAD_FRACTIONS(0.5,0.7,0.9) / DURATION(15s) / WARMUP(3s) / CONNECTIONS(128、common.sh 既定)
-#   / RUNS(>=3) / TARGET_BIN / TARGET_HOST(ループバックのみ) / TARGET_PORT / ENDPOINT(/health)
-#   / RAW_DIR(既定は一時ディレクトリ) / RESULT_JSON / AA_PAIRS(6) / AA_RATE / AA_FRACTION(0.5)
-#   / CO_RATE / CO_CONNECTIONS(8) / STOP_SECS(1)
+# env の一覧は benches/README.md を参照。
 # 終了コード: 0 正常 / 1 エラー / 2 引数・前提エラー / 3 到着率未達（生成機律速の疑い）
 
 set -euo pipefail
@@ -97,10 +94,19 @@ ol_start() {
         echo "エラー: ${TARGET_BIN} が見つかりません。先に 'cargo build --release --bin axum-ref' を実行してください" >&2
         exit 1
     fi
+    # 既に別のサーバがそのポートを占有していると、そのサーバを測定してしまうため先に拒否する。
+    if (exec 3<>"/dev/tcp/${TARGET_HOST}/${port}") 2>/dev/null; then
+        echo "エラー: ポート ${port} は既に使用中です（別のサーバを測定しないため中止します）" >&2
+        exit 1
+    fi
     BIND_ADDR="${TARGET_HOST}:${port}" "${TARGET_BIN}" >/dev/null 2>&1 &
     LAST_PID="$!"
     PIDS+=("${LAST_PID}")
     until curl -s -o /dev/null -w '%{http_code}' "http://${TARGET_HOST}:${port}/health" 2>/dev/null | grep -q '^200$'; do
+        if ! kill -0 "${LAST_PID}" 2>/dev/null; then
+            echo "エラー: ポート ${port} のサーバが起動直後に終了しました" >&2
+            exit 1
+        fi
         sleep 0.05
         waited=$((waited + 50))
         if [ "${waited}" -ge 5000 ]; then
@@ -131,8 +137,15 @@ ol_oha() {
 
 # oha の JSON から「p50_us p99_us achieved_rps max_us」を出す。
 ol_parse() {
-    jq -r '[ (.latencyPercentiles.p50 * 1e6), (.latencyPercentiles.p99 * 1e6),
-             .summary.requestsPerSec, (.summary.slowest * 1e6) ] | map(. * 100 | round / 100) | join(" ")' "$1"
+    local out
+    out="$(jq -r 'if (.latencyPercentiles.p50 // null) == null or (.latencyPercentiles.p99 // null) == null then empty else
+        [ (.latencyPercentiles.p50 * 1e6), (.latencyPercentiles.p99 * 1e6),
+          .summary.requestsPerSec, (.summary.slowest * 1e6) ] | map(. * 100 | round / 100) | join(" ") end' "$1")" || out=""
+    if [ -z "${out}" ]; then
+        echo "エラー: $1 に有効なレイテンシ分位がありません（0 リクエストの可能性）" >&2
+        return 1
+    fi
+    echo "${out}"
 }
 
 # ウォームアップ付きで 1 セッション計測し「p50 p99 achieved max」を出す。

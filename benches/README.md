@@ -1062,6 +1062,10 @@ CO_CHECK=1 DURATION=10s ./benches/bench-open-loop.sh               # CO 補正�
 ```
 
 - 終了コード: 0 正常 / 1 エラー / 2 引数・前提エラー / 3 到着率未達（生成機律速の疑い）。
+- 主な env: `RATES` / `M1_RPS` / `LOAD_FRACTIONS`（0.5,0.7,0.9） / `DURATION`（15s） / `WARMUP`（3s） /
+  `CONNECTIONS`（128） / `RUNS`（3 以上） / `TARGET_BIN` / `TARGET_HOST` / `TARGET_PORT` / `ENDPOINT`（/health） /
+  `RAW_DIR` / `RESULT_JSON` / `AA_PAIRS`（6） / `AA_RATE` / `AA_FRACTION`（0.5） / `CO_RATE` /
+  `CO_CONNECTIONS`（8） / `STOP_SECS`（1）。
 - `TARGET_HOST` はループバックのみ受け付ける。計測の判定は持たない雛形で、結果 JSON は
   スキーマ v1 のフィールド名に寄せている（スキーマでの検証は未接続）。
 - 純粋なロジックのセルフテスト: `bash scripts/tests/run-bench-open-loop-tests.sh`（CI 未配線）。

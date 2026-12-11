@@ -45,9 +45,9 @@ ol_duration_secs() {
 # 計測先がループバックであることを検証する（外部を負荷の標的にしない）。
 ol_require_loopback() {
     case "$1" in
-        127.0.0.1 | localhost | ::1) return 0 ;;
+        127.0.0.1 | localhost) return 0 ;;
         *)
-            echo "エラー: TARGET_HOST はループバック（127.0.0.1 / localhost / ::1）のみ許可します（現在: $1）" >&2
+            echo "エラー: TARGET_HOST はループバック（127.0.0.1 / localhost）のみ許可します（現在: $1）" >&2
             return 1
             ;;
     esac

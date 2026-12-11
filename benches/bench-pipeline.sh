@@ -63,7 +63,10 @@ pipeline_precheck() {
         if [ "${i}" -eq "${PIPELINE_DEPTH}" ]; then reqs="${reqs}Connection: close\r\n"; fi
         reqs="${reqs}\r\n"
     done
-    exec 3<>"/dev/tcp/${TARGET_HOST}/${TARGET_PORT}"
+    if ! exec 3<>"/dev/tcp/${TARGET_HOST}/${TARGET_PORT}" 2>/dev/null; then
+        echo "BLOCKED: ${TARGET_HOST}:${TARGET_PORT} へ接続できません" >&2
+        return 2
+    fi
     printf '%b' "${reqs}" >&3
     # 応答は本文の直後に次の応答行が続くため、行頭ではなく出現数で数える。
     count="$(${TIMEOUT_CMD[@]+"${TIMEOUT_CMD[@]}"} cat <&3 2>/dev/null | grep -o 'HTTP/1\.1 [0-9][0-9][0-9]' | wc -l | tr -d ' ')"
@@ -71,7 +74,7 @@ pipeline_precheck() {
     echo "${count}"
 }
 
-got="$(pipeline_precheck)"
+got="$(pipeline_precheck)" || exit 2
 if [ "${got}" != "${PIPELINE_DEPTH}" ]; then
     echo "BLOCKED: 深さ ${PIPELINE_DEPTH} で送ったが応答が ${got} 本（pipelining が機能していない）" >&2
     exit 2
