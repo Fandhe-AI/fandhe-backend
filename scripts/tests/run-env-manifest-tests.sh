@@ -81,7 +81,17 @@ bash "${EM}" --bogus >/dev/null 2>&1; check "未知の引数は exit 2" 2 "$?"
 FANDHE_BACKEND_ENV_MANIFEST_OS=Linux bash "${EM}" --nic 'eth0;rm' >/dev/null 2>&1; check "不正な --nic は exit 2" 2 "$?"
 ln -s "${ROOT}/Cargo.lock" "${T}/lock-link"
 bash "${EM}" --lock "${T}/lock-link" >/dev/null 2>&1; check "symlink の --lock は exit 2" 2 "$?"
-bash "${EM}" --lock "${T}/lock-link" --lock /etc/hosts >/dev/null 2>&1; check "リポジトリ外 --lock は exit 2" 2 "$?"
+bash "${EM}" --lock /etc/hosts >/dev/null 2>&1; check "リポジトリ外 --lock は exit 2" 2 "$?"
+
+# 6b. 一致なしでも壊れない（cmdline に該当 arg なし・cpuinfo に microcode なし）
+echo 'BOOT_IMAGE=x quiet' >"${PRC}/cmdline"
+printf 'model name\t: Fixture CPU\n' >"${PRC}/cpuinfo"
+OUT="$(run_linux --nic eth0)"; rc=$?
+check "一致なし: exit 0" 0 "${rc}"
+check "一致なし: cstate_kernel_args は空配列" "[]" "$(jq -c '.cpu_power.cstate_kernel_args.value' <<<"${OUT}")"
+check "一致なし: microcode は unavailable" "unavailable" "$(jq -r '.host.microcode.status' <<<"${OUT}")"
+echo 'BOOT_IMAGE=x intel_idle.max_cstate=1 quiet' >"${PRC}/cmdline"
+printf 'model name\t: Fixture CPU\nmicrocode\t: 0x1\n' >"${PRC}/cpuinfo"
 
 # 7. 実機で動く
 if bash "${EM}" | jq -e . >/dev/null; then ok "実機で jq -e . が通る"; else ng "実機の出力が不正"; fi

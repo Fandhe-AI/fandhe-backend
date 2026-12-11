@@ -86,7 +86,7 @@ section_host() {
     else virt="$(item_na "仮想化の判定手段なし")"; fi
     if [ -r "${PROC_ROOT}/cpuinfo" ]; then
       cpu_model="$(item_ok "$(grep -m1 -E '^model name' "${PROC_ROOT}/cpuinfo" | cut -d: -f2- | sed -E 's/^[[:space:]]+//' || true)")"
-      ucode="$(grep -E '^microcode' "${PROC_ROOT}/cpuinfo" | cut -d: -f2- | sed -E 's/^[[:space:]]+//' | sort -u | jq -R . | jq -sc . || echo '[]')"
+      ucode="$({ grep -E '^microcode' "${PROC_ROOT}/cpuinfo" || true; } | cut -d: -f2- | sed -E 's/^[[:space:]]+//' | sort -u | jq -R . | jq -sc .)"
       if [ "${ucode}" = "[]" ]; then ucode="$(item_na "cpuinfo に microcode 行なし")"; else ucode="$(item_ok_json "${ucode}")"; fi
     else
       cpu_model="$(item_na "読み取り不可: ${PROC_ROOT}/cpuinfo")"
@@ -114,7 +114,7 @@ section_cpu_power() {
   fi
   if is_linux; then
     if [ -r "${PROC_ROOT}/cmdline" ]; then
-      cmdline="$(tr ' ' '\n' <"${PROC_ROOT}/cmdline" | grep -E '^(intel_idle\.max_cstate|processor\.max_cstate|idle)=' | jq -R . | jq -sc . || echo '[]')"
+      cmdline="$(tr ' ' '\n' <"${PROC_ROOT}/cmdline" | { grep -E '^(intel_idle\.max_cstate|processor\.max_cstate|idle)=' || true; } | jq -R . | jq -sc . || echo '[]')"
       cstate_cmd="$(item_ok_json "${cmdline:-[]}")"
     else cstate_cmd="$(item_na "読み取り不可: ${PROC_ROOT}/cmdline")"; fi
     cs="${SYS_ROOT}/devices/system/cpu/cpu0/cpuidle"

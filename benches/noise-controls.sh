@@ -50,13 +50,16 @@ plan_add_raise_only() {
   plan_add "$1" "$2"
 }
 
-# 現在値が目標以上なら変更しない（値を下げない）
-plan_add_raise_only() {
-  local cur
+# ポート範囲は現在の範囲が目標を包含するなら変更しない（範囲を狭めない）
+plan_add_range_widen() {
+  local cur lo hi
   cur="$(current_of "$1" 2>/dev/null || true)"
-  if [[ "${cur}" =~ ^[0-9]+$ ]] && [ "${cur}" -ge "$2" ]; then
-    echo "skip（現在値 ${cur} が目標以上）: $1" >&2
-    return 0
+  if [[ "${cur}" =~ ^([0-9]+)[[:space:]]+([0-9]+)$ ]]; then
+    lo="${BASH_REMATCH[1]}"; hi="${BASH_REMATCH[2]}"
+    if [ "${lo}" -le "${2%% *}" ] && [ "${hi}" -ge "${2##* }" ]; then
+      echo "skip（現在の範囲 ${cur} が目標を包含）: $1" >&2
+      return 0
+    fi
   fi
   plan_add "$1" "$2"
 }
@@ -83,8 +86,8 @@ build_plan() {
       plan_add "/proc/irq/${n}/smp_affinity_list" "${IRQ_CORES}"
     done
   fi
-  plan_add /proc/sys/net/core/somaxconn "${SOMAXCONN}"
-  plan_add /proc/sys/net/ipv4/ip_local_port_range "${PORT_RANGE}"
+  plan_add_raise_only /proc/sys/net/core/somaxconn "${SOMAXCONN}"
+  plan_add_range_widen /proc/sys/net/ipv4/ip_local_port_range "${PORT_RANGE}"
   plan_add_raise_only /proc/sys/fs/nr_open "${NOFILE}"
   plan_add_raise_only /proc/sys/fs/file-max "${NOFILE}"
   [ -e "${PROC_ROOT}/sys/net/netfilter/nf_conntrack_max" ] && plan_add /proc/sys/net/netfilter/nf_conntrack_max 1048576
