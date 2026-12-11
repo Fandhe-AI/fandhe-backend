@@ -33,6 +33,14 @@ run cfg_test_mod 0 $'pub fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let 
 run after_test_mod 1 $'#[cfg(test)]\nmod tests {\n    fn t() { let _ = 1; }\n}\npub fn g() -> u64 { u64::MAX }'
 run cfg_any_test_scanned 1 $'#[cfg(any(test, feature = "websocket"))]\nfn f() -> usize { usize::MAX }'
 run cfg_feature_latest_scanned 1 $'#[cfg(feature = "latest")]\nfn f() -> usize { usize::MAX }'
+run str_block_open_then_code 1 $'pub const S: &str = "/*";\npub fn f() -> usize { usize::MAX }'
+run str_line_comment_then_code 1 $'pub const S: &str = "//"; pub fn f() -> usize { usize::MAX }'
+run str_multiline_block_hides 1 $'pub const S: &str = "a /* b";\n\npub fn f() -> u64 { u64::MAX }'
+run raw_str_block_open 1 $'pub const S: &str = r#"/* "x" "#;\npub fn f() -> u64 { u64::MAX }'
+run char_quote_then_code 1 $'pub const Q: char = \'"\';\npub fn f() -> u64 { u64::MAX }'
+run line_comment_block_open 1 $'// see /* here\npub fn f() -> u64 { u64::MAX }'
+run nested_block_comment 0 $'/* a /* b */ u64::MAX */\npub fn f() {}'
+run max_in_string_ignored 0 $'pub const S: &str = "usize::MAX";'
 run allowlisted 0 'pub fn f() -> u64 { u64::MAX }' "crates/x/src/lib.rs${T}pub fn f() -> u64 { u64::MAX }${T}番兵"
 run allow_no_reason 2 'pub fn f() {}' "crates/x/src/lib.rs${T}pub fn f() {}${T}"
 run stale_allow 1 'pub fn f() {}' "crates/x/src/lib.rs${T}pub fn g() -> u64 { u64::MAX }${T}理由"

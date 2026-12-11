@@ -8,7 +8,8 @@
 # `path<TAB>行の内容（前後空白除去の完全一致）<TAB>理由` で、理由が空・列数不正は exit 2、
 # どの検出にも一致しない許可行（stale）は exit 1。
 #
-# 既知の限界: テキストベースのため文字列リテラル中の `//`・波括弧で誤判定しうる。
+# 既知の限界: テキストベースのため、文字列リテラル中の波括弧（`#[cfg(test)]` ブロックの深さ計算）等で誤判定しうる。
+# 文字列・行コメント・ブロックコメント（入れ子可）・生文字列の状態は区別して走査する。
 # `saturating_*` 由来の暗黙の MAX、`0` = 無制限という API 上の意味づけ、`None` = 上限なしは検出しない。
 #
 # 終了コード: 0 = 検出なし / 1 = 未許可の検出または stale / 2 = 引数・前提エラー。
@@ -70,23 +71,46 @@ for src in "${ROOT}"/crates/*/src; do
             {
                 orig = $0
                 line = $0
-                # ブロックコメントの除去（複数行対応）
-                out = ""
-                while (length(line) > 0) {
-                    if (inblock) {
-                        p = index(line, "*/")
-                        if (p == 0) { line = ""; break }
-                        line = substr(line, p + 2); inblock = 0
-                    } else {
-                        p = index(line, "/*")
-                        if (p == 0) { out = out line; line = ""; break }
-                        out = out substr(line, 1, p - 1)
-                        line = substr(line, p + 2); inblock = 1
+                # コメント・文字列リテラルの除去（状態は行をまたいで保持する）。
+                # 文字列内の `/*`・`//` をコメント開始と誤認しないよう 1 文字ずつ走査し、
+                # 文字列の中身は捨てて `""` に置き換える（文字列内の記述は検出しない）。
+                n = length(line); out = ""; i = 1
+                while (i <= n) {
+                    ch = substr(line, i, 1); two = substr(line, i, 2)
+                    if (inblock > 0) {
+                        if (two == "*/") { inblock--; i += 2 }
+                        else if (two == "/*") { inblock++; i += 2 }
+                        else i++
+                    } else if (instr) {
+                        if (rawh >= 0) {
+                            # 生文字列: `"` + rawh 個の `#` で閉じる
+                            if (ch == "\"") {
+                                hs = substr(line, i + 1, rawh); ok = (length(hs) == rawh)
+                                for (k = 1; ok && k <= rawh; k++) if (substr(hs, k, 1) != "#") ok = 0
+                                if (ok) { instr = 0; rawh = -1; out = out "\""; i += 1 + rawh_n; continue }
+                            }
+                            i++
+                        } else if (ch == "\\") i += 2
+                        else if (ch == "\"") { instr = 0; out = out "\""; i++ }
+                        else i++
+                    } else if (two == "/*") { inblock = 1; i += 2 }
+                    else if (two == "//") { break }
+                    else if (ch == "\"") { instr = 1; rawh = -1; out = out "\""; i++ }
+                    else if (ch == "r" && (i == 1 || substr(line, i - 1, 1) !~ /[A-Za-z0-9_]/) && substr(line, i + 1) ~ /^#*"/) {
+                        m = match(substr(line, i + 1), /^#*/); rawh_n = RLENGTH; rawh = rawh_n
+                        instr = 1; out = out "\""; i += 1 + rawh_n + 1
                     }
+                    else if (ch == "'"'"'") {
+                        # 文字リテラルは読み飛ばす（引用符の文字リテラルで文字列開始と誤認しない）。ライフタイムは閉じないのでそのまま残す
+                        if (substr(line, i + 1, 1) == "\\") {
+                            e = index(substr(line, i + 2), "'"'"'")
+                            if (e > 0) { i += 2 + e; continue }
+                        } else if (substr(line, i + 2, 1) == "'"'"'") { i += 3; continue }
+                        out = out ch; i++
+                    }
+                    else { out = out ch; i++ }
                 }
                 line = out
-                p = index(line, "//")
-                if (p > 0) line = substr(line, 1, p - 1)
 
                 if (skip > 0) {
                     skip += count(line, "{") - count(line, "}")
