@@ -5,7 +5,7 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/better-auth/SKILL.md",
-      "computedHash": "9b384797746c0a6d15784237935f3a3e37686cf2e9ba838046f1e9ece6195f42"
+      "computedHash": "da3908cb39a635458747f0732815147ff4aeb9ab6193166e2a13987b733f6158"
     },
     "comment-code": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -17,7 +17,7 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/commitlint/SKILL.md",
-      "computedHash": "5806fec66f14687b05ed61d787e7e67630c1d8edc8301a16c56bb33ed4c0f6fb"
+      "computedHash": "f5a24e36e0532b03cc5bbb7799b90422851ae5f6ddaae30dc9a7b3181c14b677"
     },
     "contribute-skill": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -65,7 +65,7 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/editorconfig/SKILL.md",
-      "computedHash": "d3bc7c3f017aa73fb35ee179e0344d44fd4671a016ce2624c6755c858fc79210"
+      "computedHash": "ec78df057424f381f9768e143672b48e23ac26dd21f615d241fc67c6f51f219d"
     },
     "github-docs": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -107,7 +107,7 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/lefthook/SKILL.md",
-      "computedHash": "833893e6391d7bca75c136c84954d6ea027caf7ed5ed113cf947958beeb818a3"
+      "computedHash": "c3a7bcc27a075583c599221c9b5663110da3d9955cdc5980a76237b92ba82358"
     },
     "make": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -119,13 +119,13 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/openai-codex/SKILL.md",
-      "computedHash": "e99be6d9af3234bfd5c55a660844961ebb995c039df6fe4689e8231c82cd0fb0"
+      "computedHash": "76d1d53d005e6f8a1a67809f537239e739ffe77159072c5f58bf95aa0637b947"
     },
     "openai-platform-ops": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/openai-platform-ops/SKILL.md",
-      "computedHash": "12395963c4a907c3eb8d7b93458a9b7ba0184fc7a457dfcbdbce02e9fa55706f"
+      "computedHash": "8bc498a38b34e45b9fe02d594bbe826d3572e712f052a44fdb86da2358b2ce16"
     },
     "project-add-items": {
       "source": "Fandhe-AI/agent-cli-skills",
