@@ -60,7 +60,19 @@ class Stats:
         self.close_ms = []
         self.not_closed = 0
         self.connect_errors = 0
+        self.established = 0
         self.first_status = {}
+        self.total = 0
+        self.settled = 0
+        self.all_settled = asyncio.Event()
+
+    def settle(self, ok):
+        """各タスクの最初の接続試行の成否を 1 回だけ記録する。全タスク確定で Event を立てる。"""
+        self.settled += 1
+        if ok:
+            self.established += 1
+        if self.settled >= self.total:
+            self.all_settled.set()
 
     def note_status(self, data):
         # 先頭の応答行だけを数える（ステータスコードのみ保存）
@@ -104,7 +116,9 @@ async def _slowloris(loop, args, stats, deadline):
         sock = await _connect(loop, args.host, args.port)
     except OSError:
         stats.connect_errors += 1
+        stats.settle(False)
         return
+    stats.settle(True)
     t0 = time.monotonic()
     try:
         await loop.sock_sendall(sock, b"GET /health HTTP/1.1\r\nHost: x\r\nX-Slow: a")
@@ -124,7 +138,9 @@ async def _hold(loop, args, stats, deadline):
         sock = await _connect(loop, args.host, args.port)
     except OSError:
         stats.connect_errors += 1
+        stats.settle(False)
         return
+    stats.settle(True)
     t0 = time.monotonic()
     try:
         await _wait_close(loop, sock, t0, deadline, stats)
@@ -132,21 +148,33 @@ async def _hold(loop, args, stats, deadline):
         sock.close()
 
 
-async def _huge(loop, args, stats, deadline, attack_end):
+async def _huge(loop, args, stats, attack_end):
     req = (b"GET /health HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * args.huge_header_bytes
            + b"\r\n\r\n")
-    while time.monotonic() < attack_end:
+    first = True
+    while first or time.monotonic() < attack_end:
         try:
             sock = await _connect(loop, args.host, args.port)
         except OSError:
             stats.connect_errors += 1
+            if first:
+                stats.settle(False)
+                first = False
             await asyncio.sleep(0.05)
             continue
+        if first:
+            stats.settle(True)
+            first = False
         t0 = time.monotonic()
+        # 張り直した接続ごとに観測期限を持つ（攻撃全体の期限は使わない）
+        conn_deadline = t0 + args.close_wait_max
         try:
-            await asyncio.wait_for(loop.sock_sendall(sock, req), max(deadline - t0, 0.1))
-            await _wait_close(loop, sock, t0, deadline, stats)
-        except (OSError, asyncio.TimeoutError):
+            await asyncio.wait_for(loop.sock_sendall(sock, req), args.close_wait_max)
+            await _wait_close(loop, sock, t0, conn_deadline, stats)
+        except asyncio.TimeoutError:
+            # 送信が詰まっただけで EOF・RST は観測していない
+            stats.not_closed += 1
+        except OSError:
             stats.close_ms.append((time.monotonic() - t0) * 1000)
         finally:
             sock.close()
@@ -157,7 +185,9 @@ async def _unread(loop, args, stats, deadline):
         sock = await _connect(loop, args.host, args.port, rcvbuf=4096)
     except OSError:
         stats.connect_errors += 1
+        stats.settle(False)
         return
+    stats.settle(True)
     t0 = time.monotonic()
     batch = b"GET /hello/x HTTP/1.1\r\nHost: x\r\n\r\n" * args.pipeline_batch
     try:
@@ -182,6 +212,9 @@ async def _run_attack(args):
     deadline = start + args.close_wait_max
     attack_end = start + args.attack_duration
 
+    stats.total = args.connections
+    if stats.total <= 0:
+        stats.all_settled.set()
     tasks = []
     for _ in range(args.connections):
         if args.pattern == "slowloris":
@@ -189,12 +222,15 @@ async def _run_attack(args):
         elif args.pattern == "connection_hold":
             coro = _hold(loop, args, stats, deadline)
         elif args.pattern == "huge_headers":
-            coro = _huge(loop, args, stats, deadline, attack_end)
+            coro = _huge(loop, args, stats, attack_end)
         else:
             coro = _unread(loop, args, stats, deadline)
         tasks.append(asyncio.ensure_future(coro))
     # 接続の確立を待ってから READY を出す（被害者負荷の開始合図）
-    await asyncio.sleep(min(2.0, 0.5 + args.connections / 500))
+    try:
+        await asyncio.wait_for(stats.all_settled.wait(), 30)
+    except asyncio.TimeoutError:
+        pass
     if args.ready_file:
         with open(args.ready_file, "w", encoding="utf-8") as f:
             f.write("READY\n")
@@ -213,6 +249,7 @@ def cmd_attack(args):
         "closed": closed,
         "not_closed": stats.not_closed,
         "connect_errors": stats.connect_errors,
+        "established": stats.established,
         "close_wait_max_s": args.close_wait_max,
         "elapsed_s": round(elapsed, 3),
         "close_ms_max": round(max(stats.close_ms), 3) if stats.close_ms else None,

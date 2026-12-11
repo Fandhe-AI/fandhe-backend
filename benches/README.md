@@ -863,7 +863,7 @@ PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
   `unread_pipelining`（応答を読まず pipelining を書き続ける）/ `huge_headers`（`HUGE_HEADER_BYTES` のヘッダを張り直しながら送る）/
   `connection_hold`（`HOLD_CONNECTIONS` 本を無送信で保持）
 - 値の定義:
-  - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ失敗
+  - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ（サーバ終了等）失敗にせず `unavailable` として記録し計測は続行する
   - `time_to_close_ms`: 各攻撃接続の開始からサーバ起因の切断までの最大値。`CLOSE_WAIT_MAX_S`（既定 360 秒）以内に閉じない接続があれば `unavailable`（閉じないこと自体はハーネスの失敗にしない）
   - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`
   - `documented_worst_case_bytes`: doc に最悪総量の記載があるパターンだけ `DOCUMENTED_WORST_CASE_BYTES_<PATTERN>`（例 `_SLOWLORIS`）で与える。未指定は `unavailable`。上限値は `targets[].limits` に載るので、doc の式と照合できる
