@@ -860,6 +860,7 @@ gh run list --workflow bench-schedule.yml --limit 5
 - `./benches/build-compare.sh` が一致検査 → ビルド → ダンプ（`<target>/bench-compare/build-profile.json`）まで行う。
   `--check-only` は検査のみ。検査は manifest 間の不一致、未登録 workspace、`CARGO_PROFILE_*`・`RUSTFLAGS`・
   `.cargo/config` による上書きを exit 1 で拒否する。
+  CI（`ci.yml` の `unsafe-triage` ジョブ）が `--check-only` とセルフテスト `scripts/tests/run-bench-build-profile-tests.sh` を PR ごとに実行する。
 - 計測: `BUILD_PROFILE_JSON=<ダンプ> ./benches/bench-compare.sh NAME=BIN ...`。BIN の sha256 をダンプと照合し、
   比較表に「ビルド設定」節を出す。成果物は `<target>/bench-compare/` 配下になる。
 - `bench-accept*.sh`・週次ベンチ（`target/release/` 経路）は据え置き。移行はベースラインの判断を伴う。
