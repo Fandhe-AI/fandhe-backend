@@ -8,6 +8,36 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/refs` へ may-minihttp-ref・xitca-ref を追加（イシュー #1082、standalone workspace のみ）
+
+`benches/refs`（standalone workspace、root から exclude 済み）に比較対象 2 実装を追加した。
+root workspace の依存グラフ・公開 15 クレートには影響しない（`cargo tree --workspace` に
+may / xitca は現れない）。
+
+- 追加クレート: `may-minihttp-ref`（`may_minihttp =0.1.11`、`serde`、`serde_json`）、
+  `xitca-ref`（`xitca-web =0.8.3` + `json` / `params` feature、`serde`、`serde_json`）。
+  フレームワークは `=` 完全一致で固定、推移依存は `Cargo.lock` で固定（git 依存なし）
+- `Cargo.lock`: 新規パッケージ 39（ref 2 件を含む）。既存パッケージの版変更は `libc`
+  0.2.189 → 0.2.191 のみ（`may` → `parking_lot 0.13` が要求し固定に戻せない）。
+  `cargo tree -e features` を変更前後で比較し、actix-ref・rocket-ref の feature 構成に差が
+  ないことを確認した（`libc` の版表記のみ）。cookie 0.18 系は 0.18.3 のまま
+- unsafe（`cargo geiger` 0.13.0、2026-12-12）: may-minihttp-ref は 41 パッケージで used の
+  unsafe 関数 131・式 10,740（`may` 4 / 306、`may_queue` 0 / 368、`generator` 6 / 329、
+  `may_minihttp` 0 / 27）、xitca-ref は 34 パッケージで 120 / 7,408（xitca 系 6 クレートは
+  forbid で 0、`xitca-unsafe-collection` 2 / 237）。参照実装自体は `#![forbid(unsafe_code)]`。
+  詳細は `benches/README.md`「may-minihttp-ref / xitca-ref の出典と比較条件」
+- ライセンス: `may_minihttp` は MIT/Apache-2.0、`xitca-web` は Apache-2.0。許可リストの
+  追加は不要
+- 依存監査:
+  - `cargo deny ... check --config benches/refs/deny.toml`: advisories ok, bans ok,
+    licenses ok, sources ok（`deny.toml` は無変更）
+  - `cargo audit -f benches/refs/Cargo.lock`: 検出は変更前と同じ 4 件（RUSTSEC-2026-0594・
+    0258 は既存の受容、0486・0386 は unsound 警告で rocket / tokio 経由）。may・xitca
+    由来の新規勧告はない
+- 受容した項目: なし。`may` の open issue #109（`go!` マクロの unsound）は未解決だが、
+  本実装は `go!` を直接使わず、勧告も未登録。再検討トリガ: RustSec への登録時、または
+  `may_minihttp` の新版公開時
+
 ## 2026-12-11 — `benches/refs` の cookie 0.18.2 → 0.18.3 と RUSTSEC-2026-0594 の受容（`Cargo.lock` のみ・新規依存なし）
 
 `benches/refs`（standalone workspace）の `Cargo.lock` で cookie 0.18.2 → 0.18.3 だけを

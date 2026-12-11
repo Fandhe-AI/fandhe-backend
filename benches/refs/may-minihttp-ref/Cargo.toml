@@ -1,0 +1,12 @@
+[package]
+name = "may-minihttp-ref"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "may-minihttp を横並び性能比較用の参照実装として運用するバイナリ（benches/bench-compare.sh）"
+
+[dependencies]
+may_minihttp = "=0.1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
