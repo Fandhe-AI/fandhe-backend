@@ -41,6 +41,7 @@ ADV_SERVER_PID=""
 ADV_CLIENT_PID=""
 ADV_SAMPLER_PID=""
 ADV_OHA_PID=""
+ADV_CT=""
 
 adv_cleanup() {
     local p
@@ -81,7 +82,8 @@ sha256_of() {
 
 # 被害者負荷。失敗時も {"error":...} を書き、呼び出し側を落とさない。
 run_victim() {
-    local out="$1"
+    local out="$1" t0 t1
+    t0="$(python3 -c 'import time;print(time.time())')"
     if ! oha -z "${VICTIM_SECS}s" -c "${VICTIM_CONNECTIONS}" \
         -t "${VICTIM_TIMEOUT}s" --no-tui --output-format json "${BASE_URL}/health" >"${out}.tmp" 2>/dev/null \
         || ! jq -e . "${out}.tmp" >/dev/null 2>&1; then
@@ -90,6 +92,22 @@ run_victim() {
         mv "${out}.tmp" "${out}"
     fi
     rm -f "${out}.tmp"
+    t1="$(python3 -c 'import time;print(time.time())')"
+    printf '{"start_epoch":%s,"end_epoch":%s}\n' "${t0}" "${t1}" >"${out%.json}.window.json"
+}
+
+# 実効 RUSTFLAGS。ビルドを自分で行わない場合や cargo config 由来は確認不能として明示する。
+effective_rustflags() {
+    local v
+    if [ "${SKIP_BUILD:-0}" = "1" ] || [ -n "${TARGET_BIN_ADV:-}" ]; then
+        echo "unknown: SKIP_BUILD または外部バイナリ指定のため確認不能"; return
+    fi
+    v="${CARGO_ENCODED_RUSTFLAGS:-${RUSTFLAGS:-${CARGO_BUILD_RUSTFLAGS:-}}}"
+    if [ -n "${v}" ]; then printf '%s' "${v}" | tr '\037' ' '; return; fi
+    if grep -rqs 'rustflags' "${WORKSPACE_ROOT}/.cargo" "${HOME}/.cargo/config.toml" "${HOME}/.cargo/config" 2>/dev/null; then
+        echo "unknown: cargo config に rustflags の設定があり実効値を解決していない"; return
+    fi
+    echo ""
 }
 
 main() {
@@ -115,7 +133,9 @@ main() {
         SLOW_INTERVAL_S ATTACK_CONNECTIONS HOLD_CONNECTIONS HUGE_HEADER_BYTES PIPELINE_BATCH; do
         (validate_integer "${!n}" "${n}") || exit 2
     done
-    [ "${RUNS}" -ge 1 ] || { echo "エラー: RUNS_ADV は 1 以上" >&2; exit 2; }
+    for n in RUNS ATTACK_CONNECTIONS HOLD_CONNECTIONS; do
+        [ "${!n}" -ge 1 ] || { echo "エラー: ${n} は 1 以上（0 では攻撃なしの値が結果になる）" >&2; exit 2; }
+    done
 
     assert_loopback_host "${TARGET_HOST}" || exit 2
     local url_host
@@ -151,6 +171,7 @@ main() {
     fi
 
     local bin="${TARGET_BIN_ADV:-${BENCH_TARGET_DIR}/release/examples/core-bench}"
+    ADV_RUSTFLAGS="$(effective_rustflags)"
     if [ "${SKIP_BUILD:-0}" != "1" ]; then
         (cd "${WORKSPACE_ROOT}" && cargo build --release --example core-bench -p fandhe-backend-core)
     fi
@@ -181,6 +202,10 @@ main() {
             BIND_ADDR="${url_host}:${TARGET_PORT}" "${bin}" >"${rdir}/server-${t}.log" 2>&1 &
             ADV_SERVER_PID=$!
             wait_for_health 10000 >/dev/null
+            if [ -z "${ADV_CT}" ]; then
+                ADV_CT="$(curl -s -o /dev/null -D - "${BASE_URL}/health" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}')"
+                [ -n "${ADV_CT}" ] || ADV_CT="(none)"
+            fi
             local idle
             idle="$(rss_now_kib "${ADV_SERVER_PID}")"
             : >"${rdir}/rss-${t}.tsv"
@@ -280,7 +305,7 @@ write_meta() {
         --arg run_id "${run_id}" --arg started "${started}" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg sha "${sha}" --argjson dirty "${dirty}" --arg oha "${oha_v:-unknown}" --arg py "${py_v:-unknown}" \
         --arg rustc "${rustc_v}" --arg kernel "${kernel}" --arg lock "${lock_sha}" --arg mode "${mode}" \
-        --arg lto "${lto:-false}" --argjson cgu "${cgu:-16}" --arg opt "${opt:-3}" --arg pnc "${pnc:-unwind}" --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
+        --arg ct "${ADV_CT:-(none)}" --arg rf "${ADV_RUSTFLAGS:-unknown: 未取得}" --arg lto "${lto:-false}" --argjson cgu "${cgu:-16}" --arg opt "${opt:-3}" --arg pnc "${pnc:-unwind}" --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
         --argjson hb "$(extract_const crates/http/src/request.rs MAX_HEADER_BYTES)" \
         --argjson hc "$(extract_const crates/http/src/request.rs MAX_HEADER_COUNT)" \
         --argjson bb "$(extract_const crates/http/src/body.rs MAX_BODY_BYTES)" \
@@ -309,14 +334,14 @@ write_meta() {
           targets: [{name: "core", kind: "fandhe", version: "workspace", source: "crates/core/examples/core-bench.rs",
             lockfile: {path: "Cargo.lock", sha256: $lock},
             build: {profile: "release", lto: $lto, codegen_units: $cgu, opt_level: $opt, panic: $pnc,
-                    rustflags: "", target_triple: "host"},
+                    rustflags: $rf, target_triple: "host"},
             features: [],
             limits: {max_header_bytes: lim($hb; "抽出失敗"), max_header_count: lim($hc; "抽出失敗"),
                      max_body_bytes: lim($bb; "抽出失敗"), read_timeout_s: lim($rt; "抽出失敗"),
                      max_connection_lifetime_s: lim($lt; "抽出失敗"),
                      max_requests_per_connection: lim($mr; "抽出失敗"), max_connections: lim($mc; "抽出失敗")},
             limits_golden: {status: "not_applicable", reason: "limits golden（#1087）未導入"},
-            response_headers: {date: true, content_type: null}}]
+            response_headers: {date: true, content_type: $ct}}]
         }' >"${out}/meta.json"
 }
 

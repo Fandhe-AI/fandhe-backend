@@ -64,6 +64,8 @@ class Stats:
         self.first_status = {}
         self.total = 0
         self.aborted = False
+        self.ready_epoch = None
+        self.finished_epoch = None
         self.settled = 0
         self.all_settled = asyncio.Event()
 
@@ -245,15 +247,20 @@ async def _run_attack(args):
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         return stats, time.monotonic() - start
+    stats.ready_epoch = time.time()
     if args.ready_file:
         with open(args.ready_file, "w", encoding="utf-8") as f:
             f.write("READY\n")
     await asyncio.gather(*tasks, return_exceptions=False)
+    stats.finished_epoch = time.time()
     return stats, time.monotonic() - start
 
 
 def cmd_attack(args):
     assert_loopback(args.host)
+    if args.connections < 1:
+        print("エラー: --connections は 1 以上", file=sys.stderr)
+        sys.exit(EXIT_GUARD)
     stats, elapsed = asyncio.run(_run_attack(args))
     closed = len(stats.close_ms)
     out = {
@@ -265,6 +272,8 @@ def cmd_attack(args):
         "connect_errors": stats.connect_errors,
         "established": stats.established,
         "aborted": stats.aborted,
+        "ready_epoch": stats.ready_epoch,
+        "finished_epoch": stats.finished_epoch,
         "close_wait_max_s": args.close_wait_max,
         "elapsed_s": round(elapsed, 3),
         "close_ms_max": round(max(stats.close_ms), 3) if stats.close_ms else None,
@@ -329,6 +338,15 @@ def assemble_case(run_dir, meta, pattern, trials):
         p = os.path.join(run_dir, rdir, f"victim-{n}.json")
         victims.append(_victim(_load(p)) if os.path.exists(p) else None)
 
+    # 被害者計測の全期間で攻撃接続が残っていた試行だけ採用する（established は過去の成功数にすぎない）
+    overlap_bad = 0
+    for i, n in enumerate(trials):
+        w = os.path.join(run_dir, rdir, f"victim-{n}.window.json")
+        fin = attacks[i].get("finished_epoch")
+        if victims[i] is None or fin is None or not os.path.exists(w) or fin < _load(w)["end_epoch"]:
+            if victims[i] is not None:
+                overlap_bad += 1
+            victims[i] = None
     ttcs = [_trial_ttc(a) for a in attacks]
     if any(a.get("aborted") for a in attacks):
         for i, n in enumerate(trials):  # 中止試行の被害者負荷は攻撃下の値ではないため採用しない
@@ -339,10 +357,11 @@ def assemble_case(run_dir, meta, pattern, trials):
 
     good = [v for v in victims if v]
     if len(good) != len(victims):
-        victim_p99 = _unav(f"被害者負荷の成功応答が取れない試行あり（{len(victims) - len(good)}/{len(victims)}）")
+        victim_p99 = _unav(f"被害者負荷の成功応答が取れない、または攻撃接続が被害者計測の終了前に尽きた試行あり"
+                           f"（{len(victims) - len(good)}/{len(victims)}、うち攻撃と重ならない {overlap_bad}）")
     else:
         victim_p99 = statistics.median(v["p99_us"] for v in good)
-    latency = None
+    latency = _unav("被害者負荷が攻撃下の有効な計測として揃わない")
     if len(good) == len(victims) and good:
         med = lambda k: statistics.median(v[k] for v in good)  # noqa: E731
         latency = {
@@ -381,7 +400,7 @@ def assemble_case(run_dir, meta, pattern, trials):
         "saturation": {"status": "not_applicable", "conditions": {
             "server_cpu": cond("ge", 85), "rps_growth": cond("lt", 5, compared_with_connections=2),
             "loadgen_cpu": cond("lt", 80), "errors": cond("eq", 0, non_2xx=0, conn_errors=0)}},
-        "sweep": [], "latency": latency, "perf_stat": None,
+        "sweep": [], "latency": latency, "perf_stat": _unav("M4 は perf stat を取らない"),
         "result": {"pattern": pattern, "rss_max_kib": rss_max,
                    "time_to_close_ms": ttc, "victim_p99_us": victim_p99,
                    "documented_worst_case_bytes": worst},

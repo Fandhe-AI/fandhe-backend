@@ -866,7 +866,7 @@ PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
 - 値の定義:
   - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ（サーバ終了等）失敗にせず `unavailable` として記録し計測は続行する
   - `time_to_close_ms`: 各攻撃接続の開始からサーバ起因の切断までの最大値。`CLOSE_WAIT_MAX_S`（既定 360 秒）以内に閉じない接続があれば `unavailable`（閉じないこと自体はハーネスの失敗にしない）
-  - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`
+  - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`。計測期間の終了まで攻撃接続が残っていない試行は unavailable。`rustflags` は実効値、`SKIP_BUILD`・外部バイナリ指定では `unknown`
   - `documented_worst_case_bytes`: doc に最悪総量の記載があるパターンだけ `DOCUMENTED_WORST_CASE_BYTES_<PATTERN>`（例 `_SLOWLORIS`）で与える。未指定は `unavailable`。上限値は `targets[].limits` に載るので、doc の式と照合できる
 - `axes` は `plaintext_small` / `keep_alive` に固定（M4 は応答サイズ・接続寿命を振らないため）。`saturation` は `not_applicable`
 - 環境マニフェスト（#1078）・limits golden（#1087）は未導入のため該当項目は `unavailable` / `not_applicable`

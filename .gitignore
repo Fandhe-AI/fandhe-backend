@@ -69,3 +69,4 @@ _site/
 
 # 結果 JSON の生データ置き場（イシュー #1079）。run ごとに作り git に入れない。
 benches/out/
+__pycache__/
