@@ -36,3 +36,21 @@ publish = false
 # RPS に影響するため、比較の公平性のために必ず揃える。
 [profile.release]
 lto = true
+
+# 比較ベンチ専用プロファイル（イシュー #1080）。`benches/build-compare.sh` が
+# `--profile bench-compare` でビルドし、全比較実装の最適化条件を固定する。
+# root `Cargo.toml` の同名ブロックとキー・値を完全一致させる（一致は
+# `benches/lib/build-profile.sh` が検査する）。`[profile.release]`（公開クレート・
+# 受け入れ判定の経路）は変えない。panic は `catch_unwind` 境界を保つため unwind。
+# `package.*` / `build-override` は置かない（検査が拒否する）。
+[profile.bench-compare]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = false
+debug-assertions = false
+overflow-checks = false
+incremental = false
+strip = "debuginfo"

@@ -8,16 +8,21 @@
 # サブスクリプトは `RESULT_JSON=<tmp>` 付きで起動し JSON を jq で読む（lib/common.sh の write_result_json 契約）。
 #
 # 使い方:
-#   ./benches/bench-compare.sh axum=target/release/axum-ref \
-#       fandhe-backend=target/release/examples/core-bench \
-#       actix-web=benches/refs/target/release/actix-ref \
-#       rocket=benches/refs/target/release/rocket-ref
+#   ./benches/build-compare.sh   # bench-compare プロファイルでビルドしダンプを出力（イシュー #1080）
+#   BUILD_PROFILE_JSON=target/bench-compare/build-profile.json \
+#   ./benches/bench-compare.sh axum=target/bench-compare/axum-ref \
+#       fandhe-backend=target/bench-compare/examples/core-bench \
+#       actix-web=benches/refs/target/bench-compare/actix-ref \
+#       rocket=benches/refs/target/bench-compare/rocket-ref
 # 環境変数:
 #   RUNS / DURATION / CONNECTIONS  lib/common.sh の既定（5 / 15s / 128）を継承
 #   REPORT_MD                      指定時、比較表（Markdown）をこのパスにも書き出す
 #   RESULT_DIR                     各対象の RESULT_JSON 保存先（既定: mktemp -d）
 #   BASE_PORT                      対象ごとに BASE_PORT+i を割り当てる（既定 3201。直前の
 #                                  計測の TIME_WAIT 残留と衝突しないようポートを分ける）
+#   BUILD_PROFILE_JSON             build-compare.sh のビルド設定ダンプ。指定時は全 BIN を sha256 で照合し
+#                                  （不一致は計測せず exit 1）、比較表へ「ビルド設定」節を追加する。
+#                                  未指定は警告のうえ従来どおり動く
 #   SETTLE_SECS                    対象の切り替え間の待機秒数（既定 5）
 
 set -euo pipefail
@@ -38,6 +43,7 @@ if [ "$#" -lt 2 ]; then
     exit 1
 fi
 
+BUILD_PROFILE_JSON="${BUILD_PROFILE_JSON:-}"
 check_dependencies
 check_runs_minimum
 mkdir -p "${RESULT_DIR}"
@@ -81,6 +87,16 @@ for pair in "$@"; do
     NAMES+=("${name}")
     BINS+=("${bin}")
 done
+
+if [ -n "${BUILD_PROFILE_JSON}" ]; then
+    # shellcheck source=lib/build-profile.sh
+    source "${SCRIPT_DIR}/lib/build-profile.sh"
+    for idx in "${!NAMES[@]}"; do
+        bp_verify_bin "${BUILD_PROFILE_JSON}" "${BINS[${idx}]}" || exit 1
+    done
+else
+    echo "警告: BUILD_PROFILE_JSON 未指定（ビルド設定の一致を検証していません）" >&2
+fi
 
 echo "# bench-compare.sh（RUNS=${RUNS} DURATION=${DURATION} CONNECTIONS=${CONNECTIONS}）"
 echo "結果 JSON: ${RESULT_DIR}"
@@ -155,6 +171,16 @@ for name in "${NAMES[@]}"; do
     ratio_load="$(jq -n --argjson a "${load}" --argjson b "${base_load}" '$a / $b | . * 100 | round / 100')"
     md+="| ${name} | ${idle} | ${load} | ${size} | ${startup} | ${ratio_bin} | ${ratio_load} |"$'\n'
 done
+
+md+=$'\n'"### ビルド設定"$'\n\n'
+if [ -n "${BUILD_PROFILE_JSON}" ]; then
+    md+="$(jq -r '"- プロファイル: `\(.profile)`（全バイナリの sha256 をダンプと照合済み）",
+        "- 設定: " + ([.settings | to_entries[] | "`\(.key)=\(.value)`"] | join(" ")),
+        (.workspaces[] | "- \(.manifest): \(.rustc)"),
+        "- \(.cargo) / commit \(.git.commit)（dirty=\(.git.dirty)）"' "${BUILD_PROFILE_JSON}")"$'\n'
+else
+    md+="ビルド設定ダンプ未指定（一致は未検証）"$'\n'
+fi
 
 echo ""
 echo "${md}"

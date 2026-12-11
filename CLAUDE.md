@@ -1109,6 +1109,10 @@ fandhe-backend/
 │   │                                    # 比較で退行を検知する。`--check`（ベースライン比較、
 │   │                                    # ci.yml `microbench` ジョブが使用）・
 │   │                                    # `--update-baseline`（レビュー承認前提）に対応
+│   ├── build-compare.sh                # 全比較実装を `bench-compare` プロファイル（LTO fat・
+│   │                                    # codegen-units=1・panic=unwind、イシュー #1080）でビルドし
+│   │                                    # 設定ダンプを出力。一致検査は `lib/build-profile.sh`
+│   │                                    # （`bench-compare.sh` が `BUILD_PROFILE_JSON` で照合）
 │   ├── bench-compare.sh                # 他フレームワーク横並び比較（axum-ref / core-bench /
 │   │                                    # `refs/` の actix-ref・rocket-ref を `NAME=BIN` で受け、
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して

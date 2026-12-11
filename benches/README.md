@@ -842,6 +842,32 @@ gh run list --workflow bench-schedule.yml --limit 5
 [`reports/issue594-perf-tree-summary.md`](reports/issue594-perf-tree-summary.md)
 を参照（イシュー #594）。
 
+## 比較実装のビルド設定（イシュー #1080）
+
+比較対象（`axum-ref`・`core-bench`・`benches/refs/` の各実装）は `bench-compare` プロファイルでビルドし、
+最適化条件を固定する。ビルド設定を後から変えると全比較対象のベースラインが同時に動くため、比較条件の一部として先にそろえる。
+
+| キー | 値 | 理由 |
+| --- | --- | --- |
+| `opt-level` | `3` | release と同じ |
+| `lto` | `"fat"` | `lto = true` と同義 |
+| `codegen-units` | `1` | 既定 16 から変更。最適化の取りこぼしを減らす |
+| `panic` | `"unwind"` | `catch_unwind` による panic 境界（診断シンク・plugin-jwt）の意味を保つ |
+| `debug` / `debug-assertions` / `overflow-checks` / `incremental` / `strip` | `false` / `false` / `false` / `false` / `"debuginfo"` | 実効値を明示（バイナリサイズにも効く） |
+
+- 定義は root `Cargo.toml` と `benches/refs/Cargo.toml` の `[profile.bench-compare]`（キー・値を完全一致）。
+  `[profile.release]`・公開クレートの `Cargo.toml` は変えない。
+- `./benches/build-compare.sh` が一致検査 → ビルド → ダンプ（`<target>/bench-compare/build-profile.json`）まで行う。
+  `--check-only` は検査のみ。検査は manifest 間の不一致、未登録 workspace、`CARGO_PROFILE_*`・`RUSTFLAGS`・
+  `.cargo/config` による上書きを exit 1 で拒否する。
+- 計測: `BUILD_PROFILE_JSON=<ダンプ> ./benches/bench-compare.sh NAME=BIN ...`。BIN の sha256 をダンプと照合し、
+  比較表に「ビルド設定」節を出す。成果物は `<target>/bench-compare/` 配下になる。
+- `bench-accept*.sh`・週次ベンチ（`target/release/` 経路）は据え置き。移行はベースラインの判断を伴う。
+- 比較実装を追加するとき: その workspace の manifest へ同じブロックを足し、
+  `benches/lib/build-profile-check.py` の `COMPARE`（比較対象外なら理由付きで `EXCLUDED`）と
+  `benches/lib/build-profile.sh` の `BP_WORKSPACE_DIRS` に登録する。
+- セルフテスト: `bash scripts/tests/run-bench-build-profile-tests.sh`（手動実行）。
+
 ## bench-compare.sh — 他フレームワーク横並び比較（情報提供用）
 
 `bench-accept.sh` の受け入れ判定は axum-ref のみを baseline とする（REQ-1 / NFR-1 / NFR-2 の
