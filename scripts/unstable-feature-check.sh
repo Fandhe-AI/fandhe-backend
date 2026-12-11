@@ -29,7 +29,6 @@ fail() {
 }
 
 META="$(cargo metadata --no-deps --format-version 1 --locked 2>/dev/null)" \
-    || META="$(cargo metadata --no-deps --format-version 1 2>/dev/null)" \
     || fail "cargo metadata に失敗しました（判定不能）"
 
 # 「member<TAB>feature」の一覧（実験 feature のみ）。

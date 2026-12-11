@@ -345,6 +345,11 @@ write_meta "${WD}" null depa:1.0.0:null
 rm -f "${WD}/scripts/unsafe-deps-baseline.json"
 run_dep_case "${WD}"
 assert_exit_code "依存ベースライン欠落は exit 2" 2 "${CODE}"
+
+write_meta "${WD}" null depa:1.0.0:null
+echo '{ broken' > "${WD}/scripts/unsafe-deps-baseline.json"
+run_dep_case "${WD}"
+assert_exit_code "依存ベースラインが不正 JSON なら fail-closed で非 0" 1 "${CODE}"
 rm -rf "${WD}"
 
 echo

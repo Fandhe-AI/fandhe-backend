@@ -215,7 +215,7 @@ while IFS=$'\t' read -r dname dver ddir; do
     dep_scanned=$((dep_scanned + 1))
     hits="$(find "${ddir}" -type f -name '*.rs' \
         -not -path "${ddir}/tests/*" -not -path "${ddir}/benches/*" -not -path "${ddir}/examples/*" -print0 \
-        | LC_ALL=C xargs -0 grep -HnE "${UNSAFE_PATTERN}" 2>/dev/null || true)"
+        | LC_ALL=C xargs -0 -r grep -HnE "${UNSAFE_PATTERN}" 2>/dev/null || true)"
     n="$(printf '%s' "${hits}" | grep -c . || true)"
     printf '%s\t%s\t%s\n' "${dname}" "${dver}" "${n}" >> "${DEPS_TSV}"
     if [ "${n}" -gt 0 ]; then
@@ -284,8 +284,15 @@ done
 # --------------------------------------------------
 deps_increased=0
 deps_decreased=0
-mapfile -t dep_names < <(jq -r --slurpfile b "${DEPS_BASELINE_FILE}" -n \
-    --slurpfile c "${DEPS_JSON}" '($c[0] + $b[0]) | keys[]')
+# プロセス置換内の jq 失敗は mapfile では検出できないため、変数に受けて終了ステータスを検査する
+# （不正な JSON のベースラインで比較を丸ごと省略しない。fail-closed）。
+dep_names_out="$(jq -r --slurpfile b "${DEPS_BASELINE_FILE}" -n \
+    --slurpfile c "${DEPS_JSON}" '($c[0] + $b[0]) | keys[]')" \
+    || dep_fail "依存ベースライン ${DEPS_BASELINE_FILE} の解析に失敗しました（不正な JSON、判定不能）"
+dep_names=()
+if [ -n "${dep_names_out}" ]; then
+    mapfile -t dep_names <<< "${dep_names_out}"
+fi
 for dname in "${dep_names[@]}"; do
     cur="$(jq -r --arg c "${dname}" '.[$c].unsafe_count // 0' "${DEPS_JSON}")"
     base="$(jq -r --arg c "${dname}" '.[$c].unsafe_count // 0' "${DEPS_BASELINE_FILE}")"
@@ -293,7 +300,7 @@ for dname in "${dep_names[@]}"; do
         deps_increased=1
         vers="$(awk -F'\t' -v n="${dname}" '$1==n{printf "%s ", $2}' "${DEPS_TSV}")"
         echo "==> エラー: 依存 '${dname}' (${vers%% }) で unsafe 使用が増加しています（${base} -> ${cur}）" >&2
-        awk -F'\t' -v n="${dname}" '$1==n{print $2}' "${DEPS_LOC_FILE}" | head -20 | sed 's/^/  - /' >&2
+        awk -F'\t' -v n="${dname}" '$1==n && c++ < 20 {print "  - " $2}' "${DEPS_LOC_FILE}" >&2
     elif [ "${cur}" -lt "${base}" ]; then
         deps_decreased=1
         echo "==> 情報: 依存 '${dname}' で unsafe 使用が減少しました（${base} -> ${cur}）。--update-baseline でベースライン縮小を提案します"
