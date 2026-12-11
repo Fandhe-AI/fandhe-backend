@@ -1124,7 +1124,7 @@ fandhe-backend/
 │   │                                    # `benches/out/<run-id>/`。セルフテストは
 │   │                                    # `scripts/tests/run-bench-result-schema-tests.sh`
 │   ├── bench-compare.sh                # 他フレームワーク横並び比較（axum-ref / core-bench /
-│   │                                    # `refs/` の actix-ref・rocket-ref を `NAME=BIN` で受け、
+│   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref を `NAME=BIN` で受け、
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
@@ -1134,7 +1134,7 @@ fandhe-backend/
 │   │                                    # `--detach` / `--wait` で長時間実行。PASS/FAIL 判定を
 │   │                                    # 持たない情報提供用で CI には組み込まない。結果は
 │   │                                    # `benches/reports/issue887-webrtc-dc-churn.md`）
-│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket、standalone
+│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）

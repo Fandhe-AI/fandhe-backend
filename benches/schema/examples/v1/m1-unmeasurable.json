@@ -192,7 +192,7 @@
           "conn_errors": 0
         }
       ],
-      "latency": null,
+      "latency": { "unavailable": { "reason": "未飽和のため遅延は採取していない" } },
       "perf_stat": {
         "unavailable": {
           "reason": "perf が使えない環境"

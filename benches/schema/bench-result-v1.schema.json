@@ -318,8 +318,8 @@
         },
         "saturation": { "$ref": "#/$defs/saturation" },
         "sweep": { "type": "array", "items": { "$ref": "#/$defs/sweepPoint" } },
-        "latency": { "oneOf": [{ "$ref": "#/$defs/latency" }, { "type": "null" }] },
-        "perf_stat": { "oneOf": [{ "$ref": "#/$defs/perfStat" }, { "type": "null" }] },
+        "latency": { "oneOf": [{ "$ref": "#/$defs/latency" }, { "$ref": "#/$defs/unavailable" }] },
+        "perf_stat": { "$ref": "#/$defs/perfStat" },
         "result": { "type": ["object", "null"] },
         "raw": { "type": "array", "items": { "$ref": "#/$defs/rawRef" } }
       },
@@ -330,6 +330,11 @@
         { "if": { "properties": { "metric": { "const": "M3" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM3" }, { "type": "null" }] } } } },
         { "if": { "properties": { "metric": { "const": "M4" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM4" }, { "type": "null" }] } } } },
         { "if": { "properties": { "metric": { "const": "M5" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM5" }, { "type": "null" }] } } } },
+        {
+          "description": "M1p は開ループ（model=open）かつ rate_rps 必須。閉ループでは待ち行列の遅延が測れない。",
+          "if": { "properties": { "metric": { "const": "M1p" } }, "required": ["metric"] },
+          "then": { "properties": { "load": { "properties": { "model": { "const": "open" } }, "required": ["model", "rate_rps"] } } }
+        },
         {
           "description": "M1・M2・M5 は処理能力を主張する指標のため not_applicable を許さない。",
           "if": { "properties": { "metric": { "enum": ["M1", "M2", "M5"] } }, "required": ["metric"] },

@@ -65,6 +65,10 @@ def semantic_errors(doc):
             errs.append("case %s: saturated なのに unsaturated_reasons が非空" % cid)
         if sat.get("status") == "unsaturated" and set(sat.get("unsaturated_reasons", [])) != unmet:
             errs.append("case %s: unsaturated_reasons が met=false の条件集合と一致しない" % cid)
+        if c.get("metric") == "M1p":
+            ld0 = c.get("load") or {}
+            if ld0.get("model") != "open" or not isinstance(ld0.get("rate_rps"), (int, float)):
+                errs.append("case %s: M1p は load.model=open かつ load.rate_rps が必須" % cid)
         if c.get("metric") == "M1p" and isinstance(c.get("result"), dict):
             ref = by_id.get(c["result"].get("reference_case"))
             if ref is None or ref.get("metric") != "M1" or ref.get("saturation", {}).get("status") != "saturated":
