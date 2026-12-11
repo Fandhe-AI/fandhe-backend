@@ -165,7 +165,7 @@
       "sweep": [
         {
           "connections": 64,
-          "rps": 400000,
+          "rps": NaN,
           "server_cpu_pct": 80.0,
           "loadgen_cpu_pct": 40.0,
           "non_2xx": 0,
