@@ -1,0 +1,877 @@
+{
+  "schema": "fandhe-bench-result",
+  "schema_version": "1.0",
+  "run": {
+    "id": "20261201T000000Z-0123456789ab-example",
+    "started_at": "2026-12-01T00:00:00Z",
+    "finished_at": "2026-12-01T01:00:00Z",
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "dirty": false,
+    "dirtyy": true
+  },
+  "harness": {
+    "script": "benches/example-harness.sh",
+    "load_tool": {
+      "name": "oha",
+      "version": "1.0-example"
+    },
+    "args": {
+      "duration": 30
+    }
+  },
+  "environment": {
+    "kernel": "6.8.0-example",
+    "microcode": "0xf4-example",
+    "cpu_model": "Example CPU 16-core",
+    "governor": "performance",
+    "turbo": "off",
+    "cstate": "C1 only",
+    "smt": "off",
+    "nic": "example-nic 25GbE",
+    "numa": "1 node",
+    "rustc": "rustc 1.90.0-example",
+    "sysctl": {
+      "net.core.somaxconn": 4096,
+      "net.ipv4.tcp_tw_reuse": 1
+    },
+    "tool_versions": {
+      "oha": "1.0-example",
+      "perf": "6.8-example"
+    }
+  },
+  "targets": [
+    {
+      "name": "core",
+      "kind": "fandhe",
+      "version": "0.0.0-example",
+      "source": "example",
+      "lockfile": {
+        "path": "Cargo.lock",
+        "sha256": "3d01012fe81614fae9478e4c6b81c264ae59baf19eb34bf7198fef12a67da8fb"
+      },
+      "build": {
+        "profile": "release",
+        "lto": "fat",
+        "codegen_units": 1,
+        "opt_level": "3",
+        "panic": "abort",
+        "rustflags": "-C target-cpu=native",
+        "target_triple": "x86_64-unknown-linux-gnu"
+      },
+      "features": [],
+      "limits": {
+        "max_header_bytes": 8192,
+        "max_body_bytes": 1048576,
+        "idle_timeout_s": {
+          "unavailable": {
+            "reason": "比較実装に該当設定なし"
+          }
+        }
+      },
+      "limits_golden": {
+        "status": "matched"
+      },
+      "response_headers": {
+        "date": true,
+        "content_type": "text/plain"
+      }
+    },
+    {
+      "name": "axum-ref",
+      "kind": "reference",
+      "version": "0.0.0-example",
+      "source": "example",
+      "lockfile": {
+        "path": "Cargo.lock",
+        "sha256": "7317f5b4c499a4860c98c06b717c1c0b11c2c9ffe35124ffbed8d281feb034a1"
+      },
+      "build": {
+        "profile": "release",
+        "lto": "fat",
+        "codegen_units": 1,
+        "opt_level": "3",
+        "panic": "abort",
+        "rustflags": "-C target-cpu=native",
+        "target_triple": "x86_64-unknown-linux-gnu"
+      },
+      "features": [],
+      "limits": {
+        "max_header_bytes": 8192,
+        "max_body_bytes": 1048576,
+        "idle_timeout_s": {
+          "unavailable": {
+            "reason": "比較実装に該当設定なし"
+          }
+        }
+      },
+      "limits_golden": {
+        "status": "not_applicable",
+        "reason": "比較実装"
+      },
+      "response_headers": {
+        "date": true,
+        "content_type": "text/plain"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "m1-core",
+      "target": "core",
+      "metric": "M1",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "closed",
+        "connections": 256,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "saturated",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "rps": 486000,
+        "cpu_per_request_us": 8.2
+      },
+      "raw": [
+        {
+          "path": "raw/m1-core/loadgen-1.json",
+          "sha256": "00d2f6b24a9e680f39f09966b13c08c5a8d3072584b66ab3eb6a0de71774f11b",
+          "bytes": 1024
+        }
+      ]
+    },
+    {
+      "id": "m1p-core-50",
+      "target": "core",
+      "metric": "M1p",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "open",
+        "connections": 256,
+        "rate_rps": 243000,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "not_applicable",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "reference_case": "m1-core",
+        "load_fraction": 0.5,
+        "target_rate_rps": 243000,
+        "achieved_rate_rps": 242900,
+        "p50_us": 90,
+        "p99_us": 210
+      },
+      "raw": [
+        {
+          "path": "raw/m1p-core-50/loadgen-1.json",
+          "sha256": "c1bdbc769d39a4224d82c60a559a8abe116d30fbc05c50248bf494532c6c449a",
+          "bytes": 1024
+        }
+      ]
+    },
+    {
+      "id": "m2-core-p16",
+      "target": "core",
+      "metric": "M2",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "closed",
+        "connections": 256,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "saturated",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "pipeline_depth": 16,
+        "rps": 1200000,
+        "writes_per_response": 0.07
+      },
+      "raw": [
+        {
+          "path": "raw/m2-core-p16/loadgen-1.json",
+          "sha256": "009bd7c8e8c9e70a3e4a8a94e3d6b122c3e75c4d2905658bd5df7e1074e7fbf7",
+          "bytes": 1024
+        }
+      ]
+    },
+    {
+      "id": "m3-core",
+      "target": "core",
+      "metric": "M3",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "closed",
+        "connections": 256,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "not_applicable",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "cpu_per_request_us": 9.0,
+        "p99_us": 500,
+        "rss_under_load_kib": 20480
+      },
+      "raw": [
+        {
+          "path": "raw/m3-core/loadgen-1.json",
+          "sha256": "1dd1800b9d2c4e8410264d559198679c5ada08798732eb8dd7070ca8de704e13",
+          "bytes": 1024
+        }
+      ]
+    },
+    {
+      "id": "m4-core-slowloris",
+      "target": "core",
+      "metric": "M4",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "closed",
+        "connections": 256,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "not_applicable",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "pattern": "slowloris",
+        "rss_max_kib": 30000,
+        "time_to_close_ms": {
+          "unavailable": {
+            "reason": "計測外"
+          }
+        },
+        "victim_p99_us": 450,
+        "documented_worst_case_bytes": {
+          "unavailable": {
+            "reason": "未算出"
+          }
+        }
+      },
+      "raw": [
+        {
+          "path": "raw/m4-core-slowloris/loadgen-1.json",
+          "sha256": "94ece0fc8d4905c8a2a7149f5af56c5db6b1f88e77a93342e7c3342997f129cf",
+          "bytes": 1024
+        }
+      ]
+    },
+    {
+      "id": "m5-core-401",
+      "target": "core",
+      "metric": "M5",
+      "axes": {
+        "response_size": "plaintext_small",
+        "connection_lifetime": "keep_alive"
+      },
+      "load": {
+        "model": "closed",
+        "connections": 256,
+        "pipeline_depth": 1,
+        "duration_s": 30,
+        "warmup_s": 10,
+        "runs": 3
+      },
+      "saturation": {
+        "status": "saturated",
+        "conditions": {
+          "server_cpu": {
+            "value": 97.0,
+            "threshold": 95,
+            "op": "ge",
+            "met": true
+          },
+          "rps_growth": {
+            "value": 1.2,
+            "threshold": 2,
+            "op": "lt",
+            "met": true,
+            "compared_with_connections": 256
+          },
+          "loadgen_cpu": {
+            "value": 55.0,
+            "threshold": 70,
+            "op": "lt",
+            "met": true
+          },
+          "errors": {
+            "value": 0,
+            "threshold": 0,
+            "op": "eq",
+            "met": true,
+            "non_2xx": 0,
+            "conn_errors": 0
+          }
+        }
+      },
+      "sweep": [
+        {
+          "connections": 64,
+          "rps": 400000,
+          "server_cpu_pct": 80.0,
+          "loadgen_cpu_pct": 40.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 128,
+          "rps": 480000,
+          "server_cpu_pct": 93.0,
+          "loadgen_cpu_pct": 48.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        },
+        {
+          "connections": 256,
+          "rps": 486000,
+          "server_cpu_pct": 97.0,
+          "loadgen_cpu_pct": 55.0,
+          "non_2xx": 0,
+          "conn_errors": 0
+        }
+      ],
+      "latency": {
+        "summary": {
+          "p50_us": 180,
+          "p90_us": 260,
+          "p99_us": 420,
+          "p999_us": 900,
+          "max_us": 2100,
+          "count": 14580000
+        },
+        "corrected_for_coordinated_omission": false,
+        "hdr": {
+          "path": "raw/c/hdr-1.hlog",
+          "sha256": "fa68b662effa23df522309e135be110a0ef47caf4b13130d4c38536dbdb7cfa7",
+          "bytes": 1024
+        }
+      },
+      "perf_stat": {
+        "counters": {
+          "cycles:u": 100000000000.0,
+          "cycles:k": 200000000000.0,
+          "instructions": 300000000000.0,
+          "task-clock": 30000.0
+        },
+        "cpu_breakdown_pct": {
+          "user": 35.0,
+          "sys": 55.0,
+          "softirq": 7.0,
+          "irq": 0.5,
+          "steal": 0.0,
+          "idle": 2.5
+        },
+        "raw": {
+          "path": "raw/c/perf-stat-1.csv",
+          "sha256": "9660cdd4834d420a173cd9973997f0c5252bea8e3e019d341a2c8329798ef84e",
+          "bytes": 1024
+        }
+      },
+      "result": {
+        "path": "gate_401",
+        "rps": 520000,
+        "cpu_per_request_us": 7.5,
+        "ratio_vs_healthy": 1.07
+      },
+      "raw": [
+        {
+          "path": "raw/m5-core-401/loadgen-1.json",
+          "sha256": "de4408354dbfd8a59de4bf75e113adcf7fbbe9d2ab9b8261b9a92e639f0580ef",
+          "bytes": 1024
+        }
+      ]
+    }
+  ]
+}
