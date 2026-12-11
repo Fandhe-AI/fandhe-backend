@@ -1,8 +1,10 @@
 //! 腕 (a): OS スレッドごとに `current_thread` ランタイムと `SO_REUSEPORT` リスナーを持ち、
 //! accept も接続処理もスレッド内で完結させる（work-stealing なし・共有は接続上限セマフォのみ）。
 //!
-//! accept ループの順序は現行 `BoundServer::run_until` と同じ（permit 取得 → accept）。
-//! 現行経路との差分は README を参照。
+//! accept ループは accept → permit 取得の順にする。現行 `BoundServer::run_until` は permit 取得 →
+//! accept だが、共有モードで待機中のワーカが共有枠を占有し、接続先が偏ると上限未満でも新規接続を
+//! 受けられなくなるため、枠は実接続にだけ使う（上限到達時は 1 ワーカにつき最大 1 本が accept 済みで
+//! 待機する差分がある。README 参照）。
 
 use crate::cli::{Config, ConnLimit};
 use crate::handler::{BenchHandler, CountingHandler};
@@ -23,7 +25,18 @@ pub struct RunningArm {
     pub stats: Vec<Arc<WorkerStats>>,
     /// ワーカが終了（panic・listen 失敗等）したときに理由が届く。正常運転中は何も来ない。
     pub failure: mpsc::Receiver<String>,
-    _threads: Vec<std::thread::JoinHandle<()>>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for RunningArm {
+    /// 全ワーカへ停止を通知して join する（部分起動失敗時・利用側の drop 時とも）。
+    fn drop(&mut self) {
+        let _ = self.shutdown.send(true);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
 }
 
 /// ワーカスレッドの終了を `failure` へ通知する（panic 含む）。
@@ -91,7 +104,15 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
     };
     let (fail_tx, fail_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel::<io::Result<()>>();
-    let mut threads = Vec::new();
+    let (shutdown, _) = tokio::sync::watch::channel(false);
+    // 以降の `?`・早期 return でも drop で起動済みワーカを停止・join する。
+    let mut arm = RunningArm {
+        local_addr: addr,
+        stats: stats.clone(),
+        failure: fail_rx,
+        shutdown,
+        threads: Vec::new(),
+    };
 
     for (id, socket) in sockets.into_iter().enumerate() {
         let permits = match cfg.conn_limit {
@@ -101,6 +122,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
         let st = Arc::clone(&stats[id]);
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
         let count = cfg.count_requests;
+        let stop = arm.shutdown.subscribe();
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let t = std::thread::Builder::new()
             .name(format!("per-core-a-w{id}"))
@@ -123,9 +145,9 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
                         return;
                     }
                 };
-                rt.block_on(worker(socket, permits, st, count, ready_tx));
+                rt.block_on(worker(socket, permits, st, count, ready_tx, stop));
             })?;
-        threads.push(t);
+        arm.threads.push(t);
     }
     drop(ready_tx);
     for _ in 0..cfg.workers {
@@ -135,12 +157,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
             Err(_) => return Err(io::Error::other("worker exited before listen")),
         }
     }
-    Ok(RunningArm {
-        local_addr: addr,
-        stats,
-        failure: fail_rx,
-        _threads: threads,
-    })
+    Ok(arm)
 }
 
 async fn worker(
@@ -149,6 +166,7 @@ async fn worker(
     st: Arc<WorkerStats>,
     count: bool,
     ready: mpsc::Sender<io::Result<()>>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
     let listener: TcpListener = match socket.listen(LISTEN_BACKLOG) {
         Ok(l) => l,
@@ -165,12 +183,20 @@ async fn worker(
         Server::new().handler(BenchHandler)
     });
     loop {
-        // permit 取得 → accept の順。上限中は accept せずカーネルの backlog に滞留させる。
-        let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-            return;
+        // accept → permit の順。待機中の listener が共有枠を占有しないようにする。
+        let accepted = tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            r = listener.accept() => r,
         };
-        match listener.accept().await {
+        match accepted {
             Ok((stream, peer)) => {
+                let permit = tokio::select! {
+                    _ = stop.wait_for(|s| *s) => return,
+                    p = Arc::clone(&permits).acquire_owned() => match p {
+                        Ok(p) => p,
+                        Err(_) => return,
+                    },
+                };
                 if fandhe_backend_http::socket::configure_stream(&stream).is_err() {
                     st.nodelay_errors.fetch_add(1, Ordering::Relaxed);
                 }
@@ -184,7 +210,6 @@ async fn worker(
                 });
             }
             Err(e) => {
-                drop(permit);
                 st.accept_errors.fetch_add(1, Ordering::Relaxed);
                 eprintln!("accept error: {:?}", e.kind());
                 tokio::time::sleep(Duration::from_millis(ACCEPT_ERROR_BACKOFF_MS)).await;

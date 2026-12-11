@@ -43,7 +43,7 @@ SIGTERM / SIGINT で最終統計を stdout（と `--stats-file`）へ出して�
 
 `handle_connection_with_peer_addr` を使うため、`run_until` 内部の経路と次の点が違う。
 
-- permit を受け取らない。接続上限はスパイク側のセマフォで同じ順序（permit → accept）で強制する。
+- permit を受け取らない。接続上限はスパイク側のセマフォで強制する。順序は accept → permit（現行は permit → accept）。待機中のワーカが共有枠を占有して接続先の偏りで上限未満でも受けられなくなるのを避けるためで、上限到達時は 1 ワーカにつき最大 1 本が accept 済みで待機する。
 - 接続ごとに shutdown フラグの `Arc<AtomicBool>` を 1 個確保する。
 - WS 世代キャンセル・診断シンク・graceful shutdown・rebind・`SessionDrain` を持たない（L3 本実装 #1126 の範囲）。
 - 接続タスクは detached spawn（`JoinSet` で回収しない）。
