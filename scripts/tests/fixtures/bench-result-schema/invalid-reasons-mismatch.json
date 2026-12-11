@@ -191,7 +191,7 @@
           "conn_errors": 0
         }
       ],
-      "latency": null,
+      "latency": { "unavailable": { "reason": "未飽和のため取得せず" } },
       "perf_stat": {
         "counters": {
           "cycles:u": 100000000000.0,

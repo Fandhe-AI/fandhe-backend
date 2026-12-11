@@ -379,7 +379,7 @@
       "load": {
         "model": "closed",
         "connections": 256,
-        "pipeline_depth": 1,
+        "pipeline_depth": 16,
         "duration_s": 30,
         "warmup_s": 10,
         "runs": 3

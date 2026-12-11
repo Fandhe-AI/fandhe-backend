@@ -75,7 +75,7 @@
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}(?!\\n)$" },
     "relPath": {
       "type": "string",
-      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\u0000-\\u001f\\u007f\\\\:]+$",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\u0000-\\u001f\\u007f\\\\:]+(?!\\n)$",
       "description": "相対パスのみ。先頭 /・.. セグメント・バックスラッシュ・:・制御文字（改行を含む）を拒否する。"
     },
     "unavailable": {
@@ -339,6 +339,11 @@
           "description": "M1 は非 pipelining（pipeline_depth=1）が定義（docs/design/world-fastest-plan.md）。",
           "if": { "properties": { "metric": { "const": "M1" } }, "required": ["metric"] },
           "then": { "properties": { "load": { "properties": { "pipeline_depth": { "const": 1 } } } } }
+        },
+        {
+          "description": "M2 は pipelining（pipeline_depth=16）が定義（docs/design/world-fastest-plan.md）。",
+          "if": { "properties": { "metric": { "const": "M2" } }, "required": ["metric"] },
+          "then": { "properties": { "load": { "properties": { "pipeline_depth": { "const": 16 } } } } }
         },
         {
           "description": "M1・M2・M5 は処理能力を主張する指標のため not_applicable を許さない。",
