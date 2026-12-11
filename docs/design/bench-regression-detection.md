@@ -60,7 +60,7 @@ BLOCKED）の詳細設計。**設計のみ**で、コード・CI・ラベル・�
 | `build_failed` | 計測対象のビルドに失敗 |
 | `env_drift` | 環境マニフェストが固定値から外れた（governor・SMT・turbo・IRQ 等） |
 | `loadgen_limit` | 負荷生成機の天井が未較正、または生成機の CPU が 70% 以上 |
-| `unsaturated` | 飽和の 4 条件を満たさない（ノイズ由来の INCONCLUSIVE とは分ける） |
+| `unsaturated` | 飽和が必要な指標（M1 の飽和 RPS 等）で飽和の 4 条件を満たさない（ノイズ由来の INCONCLUSIVE とは分ける）。M1'（50%/70%/90% 負荷）・M3・M4 は結果 JSON の `saturation.status=not_applicable` を認めており、本コードの対象外とし、各計測契約で有効性を判定する |
 | `mde_stale` | MDE が未確定、または環境の変更で古くなった |
 | `insufficient_history` | 比較に必要な履歴が K run に満たない |
 
