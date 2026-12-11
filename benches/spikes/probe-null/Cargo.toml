@@ -1,0 +1,47 @@
+# Phase P（上限プローブ）の固定応答サーバ 3 本。
+#
+# 固定バイト列を返すだけのサーバで、フレームワーク税（fandhe との差）・実行モデル・
+# io_uring の取り分の上限を層ごとに見るための計測専用クレート。公開 15 クレートには
+# 一切依存せず、公開クレートの依存ツリー・unsafe 計数に現れない。
+#
+# `benches/microbench`・`benches/refs` と同じ standalone workspace パターン
+# （空 `[workspace]` で独立 workspace 化し、root `Cargo.toml` の `exclude` に登録）。
+# 受け入れ判定・CI には組み込まない情報提供用。
+[package]
+name = "probe-null"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+# 独立 workspace のため root の `[profile.release] lto = true` は継承されない。
+# fandhe 側（root: `lto = true`、他は既定）と同じにして、ビルド設定差を比較に混ぜない。
+[profile.release]
+lto = true
+
+[lib]
+name = "probe_null"
+path = "src/lib.rs"
+
+[[bin]]
+name = "probe-tokio"
+path = "src/bin/probe-tokio.rs"
+
+# monoio の io_uring ドライバは Linux 専用のため、probe-uring は Linux でのみビルドできる。
+[[bin]]
+name = "probe-epoll"
+path = "src/bin/probe-epoll.rs"
+
+[[bin]]
+name = "probe-uring"
+path = "src/bin/probe-uring.rs"
+
+[dependencies]
+# tokio 版: root `Cargo.lock` が解決している版（1.54.x）に合わせ、fandhe と土台をそろえる。
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "io-util"] }
+# per-core 版（epoll / io_uring 共通）。`legacy`（epoll、mio ベース）と `iouring` の
+# 両ドライバを同じランタイム・同じ API で持つため、2 本の差を I/O 方式に絞れる。
+# `FusionDriver`（実行時に黙って legacy へ落ちる）は使わず、ドライバを明示する。
+monoio = { version = "0.2", default-features = false, features = ["legacy", "iouring", "bytes", "utils"] }

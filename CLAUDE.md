@@ -1124,6 +1124,13 @@ fandhe-backend/
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）
+│   ├── spikes/probe-null/              # 上限プローブ（イシュー #1065。固定応答サーバ 3 本
+│   │                                    # 〔tokio・monoio の epoll / io_uring〕と fandhe を、
+│   │                                    # リクエストあたり CPU と頭打ち時の RPS で比べ、
+│   │                                    # フレームワークの処理・実行モデル・io_uring の
+│   │                                    # 取り分の上限を見積もる。standalone workspace で
+│   │                                    # root workspace から exclude 済み、CI には組み込まない。
+│   │                                    # 実行は `run-probe.sh`〔Linux 前提〕）
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。
