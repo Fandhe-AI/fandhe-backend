@@ -248,8 +248,9 @@ mod tests {
         assert_eq!((st, b.as_str()), (400, r#"{"error":"invalid json body"}"#));
         assert_eq!(header(&h, "content-type"), Some("application/json"));
         let big = format!(r#"{{"message":"{}"}}"#, "a".repeat(MAX_BODY_BYTES));
-        let (st, _, b) = request(&post("/echo", &big)).await;
+        let (st, h, b) = request(&post("/echo", &big)).await;
         assert_eq!((st, b.as_str()), (400, r#"{"error":"invalid json body"}"#));
+        assert_eq!(header(&h, "content-type"), Some("application/json"));
     }
 
     #[tokio::test]
