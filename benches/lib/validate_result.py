@@ -53,6 +53,10 @@ def semantic_errors(doc):
                     errs.append("case %s: 条件 %s の met=%s が value=%s %s threshold=%s と食い違う" % (cid, key, met, v, op, t))
             if met is False:
                 unmet.add(key)
+            if key == "errors" and v is not None and isinstance(v, (int, float)):
+                parts = (cd.get("non_2xx"), cd.get("conn_errors"))
+                if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in parts) and v != sum(parts):
+                    errs.append("case %s: errors.value=%s が non_2xx + conn_errors=%s と一致しない" % (cid, v, sum(parts)))
         sat = c.get("saturation", {})
         if sat.get("status") == "saturated" and sat.get("unsaturated_reasons"):
             errs.append("case %s: saturated なのに unsaturated_reasons が非空" % cid)
@@ -62,6 +66,18 @@ def semantic_errors(doc):
             ref = by_id.get(c["result"].get("reference_case"))
             if ref is None or ref.get("metric") != "M1" or ref.get("saturation", {}).get("status") != "saturated":
                 errs.append("case %s: reference_case が saturated の M1 ケースを指さない" % cid)
+            else:
+                res = c["result"]
+                if ref.get("target") != c.get("target") or ref.get("axes") != c.get("axes"):
+                    errs.append("case %s: reference_case と target・axes が一致しない" % cid)
+                base, frac, tr = (ref.get("result") or {}).get("rps"), res.get("load_fraction"), res.get("target_rate_rps")
+                if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (base, frac, tr)):
+                    if abs(tr - base * frac) > max(1.0, 0.01 * base * frac):
+                        errs.append("case %s: target_rate_rps=%s が基準 RPS %s × load_fraction %s と整合しない" % (cid, tr, base, frac))
+        if c.get("metric") == "M2" and isinstance(c.get("result"), dict):
+            rd, ld = c["result"].get("pipeline_depth"), (c.get("load") or {}).get("pipeline_depth")
+            if rd is not None and rd != ld:
+                errs.append("case %s: result.pipeline_depth=%s が load.pipeline_depth=%s と一致しない" % (cid, rd, ld))
     return errs
 
 

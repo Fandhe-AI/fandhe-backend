@@ -50,6 +50,10 @@ nan-value|JSON として読めない
 trailing-newline|does not match
 dup-key|重複キー
 sat-with-reasons|saturated なのに
+errors-sum-mismatch|non_2xx + conn_errors
+m1p-target-mismatch|target・axes が一致しない
+m1p-rate-mismatch|と整合しない
+m2-depth-mismatch|load.pipeline_depth
 CASES
 
 bash "${VAL}" >/dev/null 2>&1; expect_rc 2 $? "no args exit 2"
