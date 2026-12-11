@@ -16,29 +16,36 @@ use monoio::io::{AsyncReadRent, AsyncWriteRentExt};
 use monoio::net::{ListenerOpts, TcpListener, TcpStream};
 use monoio::{Buildable, Driver, RuntimeBuilder};
 
-use crate::{MAX_HEAD, READ_BUF, RESPONSE, request_len};
+use crate::{READ_BUF, RESPONSE, read_room, request_len_checked};
 
 /// 1 接続の keep-alive ループ。`\r\n\r\n` を読むたびに固定応答を 1 回返す。
 async fn serve(mut stream: TcpStream) {
     let mut buf: Vec<u8> = Vec::with_capacity(READ_BUF);
     loop {
-        if buf.capacity() - buf.len() < 1024 {
-            if buf.len() >= MAX_HEAD {
-                return;
-            }
+        // 読める量は空き容量ではなく「MAX_HEAD - 未処理バイト」で絞る（0 なら上限超過で閉じる）。
+        let len = buf.len();
+        let Some(room) = read_room(len) else {
+            return;
+        };
+        if buf.capacity() - len < room.min(1024) {
             buf.reserve(READ_BUF);
         }
-        // monoio の `Vec<u8>` への read は先頭（オフセット 0）から書くため、`len..` の
-        // 空き領域だけを指す `SliceMut` で読み、未処理バイトの後ろへ追記する（tokio 版の
+        let end = len + room.min(buf.capacity() - len);
+        // monoio の `Vec<u8>` への read は先頭（オフセット 0）から書くため、`len..end` の
+        // 領域だけを指す `SliceMut` で読み、未処理バイトの後ろへ追記する（tokio 版の
         // `read_buf` と同じ蓄積動作）。
-        let len = buf.len();
-        let (res, slice) = stream.read(buf.slice_mut(len..)).await;
+        let (res, slice) = stream.read(buf.slice_mut(len..end)).await;
         buf = slice.into_inner();
         match res {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
-        while let Some(n) = request_len(&buf) {
+        loop {
+            let n = match request_len_checked(&buf) {
+                Ok(Some(n)) => n,
+                Ok(None) => break,
+                Err(_) => return,
+            };
             buf.drain(..n);
             let (res, _) = stream.write_all(RESPONSE).await;
             if res.is_err() {
@@ -125,6 +132,7 @@ mod tests {
     use monoio::LegacyDriver;
 
     use super::*;
+    use crate::MAX_HEAD;
 
     /// legacy ドライバ上で `serve` を 1 接続ぶん動かし、`client` が送受信した結果を返す。
     fn with_server<T: Send + 'static>(client: impl FnOnce(StdStream) -> T + Send + 'static) -> T {
@@ -182,5 +190,60 @@ mod tests {
             r
         });
         assert_eq!(got, [RESPONSE, RESPONSE].concat());
+    }
+
+    /// 先頭が `GET /`・終端が `\r\n\r\n` で、全体が `total` バイトのヘッド。
+    fn head_of(total: usize) -> Vec<u8> {
+        let mut v = b"GET /".to_vec();
+        v.resize(total - 4, b'a');
+        v.extend_from_slice(b"\r\n\r\n");
+        v
+    }
+
+    /// 応答を受け取れたか（EOF・リセットなら空）。
+    fn drain_reply(s: &mut StdStream) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 256];
+        loop {
+            match s.read(&mut chunk) {
+                Ok(0) | Err(_) => return out,
+                Ok(n) => out.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    /// MAX_HEAD ちょうどのヘッドは応答される。
+    #[test]
+    fn head_of_exactly_max_is_served() {
+        let got = with_server(|mut s| {
+            s.write_all(&head_of(MAX_HEAD)).unwrap();
+            let r = read_n(&mut s, RESPONSE.len());
+            drop(s);
+            r
+        });
+        assert_eq!(got, RESPONSE);
+    }
+
+    /// 終端なしで MAX_HEAD を超えるバイトを送っても応答されず閉じられる。
+    #[test]
+    fn unterminated_over_max_is_closed() {
+        let got = with_server(|mut s| {
+            let _ = s.write_all(&vec![b'a'; MAX_HEAD + 100]);
+            drain_reply(&mut s)
+        });
+        assert!(got.is_empty());
+    }
+
+    /// 大半を先に送り（容量拡大を起こさせ）、残りで MAX_HEAD 超のヘッドを完成させても応答されない。
+    #[test]
+    fn head_over_max_completed_after_big_first_chunk_is_closed() {
+        let got = with_server(|mut s| {
+            let full = head_of(MAX_HEAD + 1000);
+            s.write_all(&full[..65000]).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = s.write_all(&full[65000..]);
+            drain_reply(&mut s)
+        });
+        assert!(got.is_empty());
     }
 }

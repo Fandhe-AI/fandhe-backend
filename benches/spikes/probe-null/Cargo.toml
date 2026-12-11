@@ -42,6 +42,8 @@ path = "src/bin/probe-uring.rs"
 [dependencies]
 # tokio 版: root `Cargo.lock` が解決している版（1.54.x）に合わせ、fandhe と土台をそろえる。
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "io-util"] }
+# tokio の `read_buf` へ渡す `BufMut::limit` のため（tokio 経由で既に解決済みの版）。
+bytes = { version = "1", default-features = false }
 # per-core 版（epoll / io_uring 共通）。`legacy`（epoll、mio ベース）と `iouring` の
 # 両ドライバを同じランタイム・同じ API で持つため、2 本の差を I/O 方式に絞れる。
 # `FusionDriver`（実行時に黙って legacy へ落ちる）は使わず、ドライバを明示する。

@@ -160,6 +160,7 @@ checksum = "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113"
 name = "probe-null"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "monoio",
  "tokio",
 ]

@@ -17,6 +17,8 @@
 features = ["legacy", "iouring", "bytes", "utils"] }`。依存版は `benches/spikes/probe-null/Cargo.lock`
 （コミット対象）で固定する。
 
+追記（同日、PR #1066 の P0 指摘対応）: 読み取り量を上限内に絞る `BufMut::limit` のため `bytes = { version = "1", default-features = false }` を直接依存に加えた。tokio と monoio 経由で既に解決済みの 1.12.2 を指すだけで、`Cargo.lock` のパッケージ数・依存クレート数・unsafe 件数は変わらない。
+
 ### 採否根拠
 
 - **monoio**: 1 本で legacy（mio 経由の epoll）と io_uring の両ドライバを同じ API・同じ接続処理

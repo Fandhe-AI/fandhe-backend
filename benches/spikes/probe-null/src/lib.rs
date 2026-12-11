@@ -71,9 +71,57 @@ pub fn request_len(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
 }
 
+/// ヘッド長が [`MAX_HEAD`] を超えた（終端を含めて上限に収まらない）ことを示す。
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeadTooLarge;
+
+/// [`request_len`] に上限検査を足したもの。終端を含むヘッド長が [`MAX_HEAD`] を超える場合は
+/// `Err`（呼び出し側は応答せず接続を閉じる）。読み取り量を [`read_room`] で絞っていれば
+/// 通常は到達しないが、読み取り側の規則が崩れても超過ヘッドを受理しないための二重防御。
+///
+/// # Errors
+/// 終端を含むヘッド長が [`MAX_HEAD`] を超える場合。
+pub fn request_len_checked(buf: &[u8]) -> Result<Option<usize>, HeadTooLarge> {
+    match request_len(buf) {
+        Some(n) if n > MAX_HEAD => Err(HeadTooLarge),
+        other => Ok(other),
+    }
+}
+
+/// 未処理バイトが `len` のときに 1 回の read で読んでよい最大バイト数（`MAX_HEAD - len`）。
+/// 0 なら、終端が見つかっていない以上ヘッドが上限超過なので接続を閉じる（`None`）。
+/// 空き容量ではなくこの値で読み取りを絞ることで、`reserve` による容量拡大があっても
+/// 未処理バイトが [`MAX_HEAD`] を超えない。
+#[must_use]
+pub fn read_room(len: usize) -> Option<usize> {
+    match MAX_HEAD.saturating_sub(len) {
+        0 => None,
+        n => Some(n),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_room_is_remaining_head_budget() {
+        assert_eq!(read_room(0), Some(MAX_HEAD));
+        assert_eq!(read_room(65000), Some(MAX_HEAD - 65000));
+        assert_eq!(read_room(MAX_HEAD), None);
+        assert_eq!(read_room(MAX_HEAD + 1), None);
+    }
+
+    #[test]
+    fn request_len_checked_rejects_oversized_head() {
+        let mut ok = vec![b'a'; MAX_HEAD - 4];
+        ok.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(request_len_checked(&ok), Ok(Some(MAX_HEAD)));
+        let mut big = vec![b'a'; MAX_HEAD - 3];
+        big.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(request_len_checked(&big), Err(HeadTooLarge));
+        assert_eq!(request_len_checked(b"abc"), Ok(None));
+    }
 
     #[test]
     fn request_len_finds_terminator() {
