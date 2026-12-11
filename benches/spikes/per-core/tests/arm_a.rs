@@ -101,3 +101,12 @@ fn config_dump_matches_server_defaults() {
     assert!(limits::render_text(&pw).contains("spike.conn_limit_mode = per-worker"));
     assert!(limits::golden_lines(&pw).contains("max_connections = 10002"));
 }
+
+#[test]
+fn drop_stops_workers_and_releases_listeners() {
+    let run = arm_a::start(&cfg(3)).unwrap();
+    let addr = run.local_addr;
+    assert_wire(&get(addr, "/health"), "HTTP/1.1 200 OK", None, "OK");
+    drop(run);
+    assert!(TcpStream::connect(addr).is_err());
+}
