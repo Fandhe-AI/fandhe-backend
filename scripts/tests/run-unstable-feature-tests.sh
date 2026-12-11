@@ -46,6 +46,9 @@ run_case "他 member の依存宣言での有効化は FAIL" $'default = []\nuns
 run_case "ホスト以外の target 専用依存での有効化は FAIL" $'default = []\nunstable-x = []' '' $'[target.\'cfg(windows)\'.dependencies]\na = { path = "../a", features = ["unstable-x"] }' fail "unstable-x"
 run_case "dev-dependency での有効化は FAIL" $'default = []\nunstable-x = []' '' $'[dev-dependencies]\na = { path = "../a", features = ["unstable-x"] }' fail "unstable-x"
 run_case "他 member の feature 転送は FAIL" $'default = []\nunstable-x = []' '' $'[dependencies]\na = { path = "../a" }\n[features]\ndefault = ["a/unstable-x"]' fail "unstable-x"
+run_case "default と通常 feature の組み合わせでのみ有効になる実験 feature は FAIL" \
+    $'default = []\nunstable-x = []' '' \
+    $'[dependencies]\na = { path = "../a", optional = true }\n[features]\ndefault = ["dep:a"]\nfast = ["a?/unstable-x"]' fail "unstable-x"
 
 # 判定不能: 壊れた manifest は PASS にしない。
 ws="${BASE}/broken"; mkdir -p "${ws}/a/src"

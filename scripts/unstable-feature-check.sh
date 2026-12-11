@@ -90,6 +90,14 @@ while IFS= read -r member; do
         || out="$(cargo tree "${args[@]}" 2>&1)" \
         || fail "cargo tree -p ${member} が失敗しました（判定不能）: ${out}"
     scan_tree "${member}（実験以外の全 feature）" "${out}"
+
+    # default も有効にした構成（default と通常 feature の組み合わせでのみ有効になる実験 feature 用）。
+    args=(-p "${member}" --target all -e all --prefix none --format "{p}|{f}")
+    [ -n "${feats}" ] && args+=(--features "${feats}")
+    out="$(cargo tree "${args[@]}" --locked 2>&1)" \
+        || out="$(cargo tree "${args[@]}" 2>&1)" \
+        || fail "cargo tree -p ${member}（default 込み）が失敗しました（判定不能）: ${out}"
+    scan_tree "${member}（default と実験以外の全 feature）" "${out}"
 done < <(printf '%s' "${META}" | jq -r '.packages[].name')
 
 if [ "${leaks}" -ne 0 ]; then
