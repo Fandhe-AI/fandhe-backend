@@ -149,8 +149,8 @@ mod tests {
         port
     }
 
-    /// `Connection: close` 付きで 1 リクエストを送り、`(status, content-type, body)` を返す。
-    fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, Option<String>, String) {
+    /// `Connection: close` 付きで 1 リクエストを送り、`(head, body)` を返す。
+    fn raw(port: u16, method: &str, path: &str, body: &str) -> (String, String) {
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         s.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("timeout");
@@ -164,6 +164,12 @@ mod tests {
         s.read_to_end(&mut raw).expect("read");
         let text = String::from_utf8(raw).expect("utf-8 response");
         let (head, body) = text.split_once("\r\n\r\n").expect("head/body");
+        (head.to_string(), body.to_string())
+    }
+
+    /// `(status, content-type, body)` を返す。
+    fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, Option<String>, String) {
+        let (head, body) = raw(port, method, path, body);
         let status = head
             .split(' ')
             .nth(1)
@@ -182,7 +188,7 @@ mod tests {
         if !body.is_empty() {
             assert_eq!(content_length, Some(body.len()), "{head}");
         }
-        (status, content_type, body.to_string())
+        (status, content_type, body)
     }
 
     #[test]
@@ -215,7 +221,15 @@ mod tests {
             request(port, "POST", "/echo", "not json"),
             (400, json, r#"{"error":"invalid json body"}"#.into())
         );
-        let (status, _, body) = request(port, "GET", "/nope", "");
-        assert_eq!((status, body.as_str()), (404, ""));
+        // 404 は Content-Type なし・空本文・Content-Length 0（省略可）。
+        let (head, body) = raw(port, "GET", "/nope", "");
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+        assert!(!head.to_lowercase().contains("content-type:"), "{head}");
+        assert!(
+            head.to_lowercase().contains("content-length: 0")
+                || !head.to_lowercase().contains("content-length:"),
+            "{head}"
+        );
+        assert_eq!(body, "");
     }
 }

@@ -1,7 +1,7 @@
 # 他フレームワーク参照実装の独立 workspace（`benches/bench-compare.sh` の計測対象）。
 #
 # `crates/axum-ref`（axum。REQ-1 / NFR-1 / NFR-2 の受け入れ判定 baseline）に加えて、
-# actix-web / Rocket / may-minihttp / xitca-web を同一 4 エンドポイント（`GET /health` / `GET /hello/{name}` /
+# actix-web / Rocket / hyper 素実装 / ntex / may-minihttp / xitca-web を同一 4 エンドポイント（`GET /health` / `GET /hello/{name}` /
 # `GET /users/{id}` / `POST /echo`）で実装し、`benches/bench-http.sh` /
 # `bench-rss.sh` / `bench-footprint.sh` の共通ハーネスで横並び計測するための参照
 # バイナリ群。**受け入れ判定（`bench-accept.sh`）の baseline は axum-ref のままで
@@ -15,13 +15,13 @@
 # 影響しない。
 #
 # ビルド: `cargo build --release --locked --manifest-path benches/refs/Cargo.toml`
-# （成果物は `benches/refs/target/release/{actix-ref,rocket-ref,may-minihttp-ref,xitca-ref}`）。`Cargo.lock` は
+# （成果物は `benches/refs/target/release/{actix-ref,rocket-ref,hyper-ref,ntex-ref,may-minihttp-ref,xitca-ref}`）。`Cargo.lock` は
 # 比較結果の再現性のためコミット対象（`.gitignore` の例外）。依存監査は
 # `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
 # （本 workspace 専用の設定。評価記録は `docs/dep-impact/records.md`）。
 [workspace]
 resolver = "3"
-members = ["actix-ref", "rocket-ref", "may-minihttp-ref", "xitca-ref"]
+members = ["actix-ref", "rocket-ref", "hyper-ref", "ntex-ref", "may-minihttp-ref", "xitca-ref"]
 
 [workspace.package]
 version = "0.0.0"

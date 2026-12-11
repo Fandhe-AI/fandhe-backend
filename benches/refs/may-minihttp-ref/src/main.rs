@@ -25,8 +25,11 @@
 //! # 実行モデルと既知の制約
 //!
 //! - may のスタックフルコルーチン（ワーカ数は既定の論理コア数、`may::config()` は未変更）
-//! - `Server: M` と `Date` を常に付与する。上限は最大ヘッダ数 16・body 上限なし
-//!   （`Content-Length` 分のみ読む）。`Content-Length` が不正な値だと上流は panic しうる
+//! - `Server: M` と `Date` を常に付与する。上限は最大ヘッダ数 16。ヘッド・body の上限は
+//!   上流に無い（`Content-Length` が不正な値だと上流は panic しうる）
+//! - `POST /echo` のみ body を 1 MiB（fandhe の `MAX_BODY_BYTES`）に制限する。宣言長と
+//!   読み取り量の両方を検査し、超過時は本文を読まず `Err` を返す（上流が 500 応答に
+//!   変換する。Vec への無制限な蓄積を防ぐ。接続の強制切断は上流 API 上できない）
 //! - 未対応メソッド・未定義パスはいずれも 404（actix-ref と同じ）
 
 #![forbid(unsafe_code)]
@@ -51,6 +54,8 @@ struct UserResponse {
 
 const TEXT: &str = "Content-Type: text/plain; charset=utf-8";
 const JSON: &str = "Content-Type: application/json";
+/// `POST /echo` の body 上限（fandhe の `MAX_BODY_BYTES` と同値）。
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 const INVALID_ID: &str = r#"{"error":"invalid id"}"#;
 const INVALID_JSON: &str = r#"{"error":"invalid json body"}"#;
 
@@ -114,6 +119,10 @@ fn percent_decode(s: &str) -> Option<String> {
     while i < b.len() {
         if b[i] == b'%' {
             let hex = s.get(i + 1..i + 3)?;
+            // from_str_radix は先頭の `+` を受理するため 16 進数字を先に検証する。
+            if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -160,8 +169,26 @@ fn route(method: &str, path: &str) -> Reply {
     Reply::not_found()
 }
 
-/// `POST /echo` の処理。不正 JSON は 400 で拒否する。
-fn echo(body: &[u8]) -> Reply {
+/// `Content-Type` が JSON（`application/json` または `+json`、パラメータ可）か。
+fn is_json_content_type(value: Option<&[u8]>) -> bool {
+    let Some(v) = value.and_then(|v| std::str::from_utf8(v).ok()) else {
+        return false;
+    };
+    let essence = v
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    essence == "application/json" || essence.ends_with("+json")
+}
+
+/// `POST /echo` の処理。JSON 以外の `Content-Type`・不正 JSON は 400 で拒否する
+/// （axum-ref の `Json` 拒否と同一応答）。
+fn echo(content_type: Option<&[u8]>, body: &[u8]) -> Reply {
+    if !is_json_content_type(content_type) {
+        return Reply::bad_request(INVALID_JSON);
+    }
     match serde_json::from_slice::<EchoBody>(body) {
         Ok(payload) => Reply::ok(JSON, to_json(&payload)),
         Err(_) => Reply::bad_request(INVALID_JSON),
@@ -189,9 +216,31 @@ impl HttpService for Service {
     fn call(&mut self, req: Request, rsp: &mut Response) -> io::Result<()> {
         let is_echo = req.method() == "POST" && req.path().split('?').next() == Some("/echo");
         let reply = if is_echo {
+            let find = |name: &str| {
+                req.headers()
+                    .iter()
+                    .find(|h| h.name.eq_ignore_ascii_case(name))
+                    .map(|h| h.value)
+            };
+            // 宣言長が上限超過・解釈不能なら本文を読まない（上流が `Err` を 500 応答にする）。
+            if let Some(v) = find("content-length") {
+                let len = std::str::from_utf8(v)
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok());
+                if len.is_none_or(|l| l > MAX_BODY_BYTES) {
+                    return Err(io::Error::other("content-length rejected"));
+                }
+            }
+            let content_type = find("content-type").map(<[u8]>::to_vec);
             let mut buf = Vec::new();
-            req.body().read_to_end(&mut buf)?;
-            echo(&buf)
+            // 宣言長に依らず読み取り量自体も制限する。
+            req.body()
+                .take(MAX_BODY_BYTES as u64 + 1)
+                .read_to_end(&mut buf)?;
+            if buf.len() > MAX_BODY_BYTES {
+                return Err(io::Error::other("body too large"));
+            }
+            echo(content_type.as_deref(), &buf)
         } else {
             route(req.method(), req.path())
         };
@@ -262,7 +311,7 @@ mod tests {
     #[test]
     fn routes_echo_valid_json() {
         check(
-            echo(br#"{"message":"hi"}"#),
+            echo(Some(b"application/json"), br#"{"message":"hi"}"#),
             200,
             Some(JSON),
             r#"{"message":"hi"}"#,
@@ -271,7 +320,26 @@ mod tests {
 
     #[test]
     fn routes_echo_invalid_json() {
-        check(echo(b"not json"), 400, Some(JSON), INVALID_JSON);
+        check(
+            echo(Some(b"application/json"), b"not json"),
+            400,
+            Some(JSON),
+            INVALID_JSON,
+        );
+    }
+
+    #[test]
+    fn routes_echo_rejects_non_json_content_type() {
+        let body = br#"{"message":"hi"}"#;
+        for ct in [Some(&b"text/plain"[..]), None] {
+            check(echo(ct, body), 400, Some(JSON), INVALID_JSON);
+        }
+        check(
+            echo(Some(b"Application/JSON; charset=utf-8"), body),
+            200,
+            Some(JSON),
+            r#"{"message":"hi"}"#,
+        );
     }
 
     #[test]
@@ -285,6 +353,7 @@ mod tests {
         );
         check(route("GET", "/hello/%FF"), 400, Some(JSON), INVALID_ID);
         check(route("GET", "/users/%4"), 400, Some(JSON), INVALID_ID);
+        check(route("GET", "/hello/%+a"), 400, Some(JSON), INVALID_ID);
     }
 
     #[test]
@@ -292,20 +361,30 @@ mod tests {
         check(route("GET", "/nope"), 404, None, "");
     }
 
-    /// 1 リクエストを送り、サーバが接続を閉じるまでの応答全体を返す。
+    /// 1 リクエストを送り、ヘッドと `Content-Length` 分の本文が揃うまで読んで返す。
+    /// 上流は `Connection: close` を扱わないため、読み取りタイムアウトは異常時の保険のみ。
     fn exchange(port: u16, request: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        s.set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .expect("timeout");
         s.write_all(request.as_bytes()).expect("write");
         let mut out = Vec::new();
         let mut chunk = [0u8; 1024];
-        // keep-alive のため EOF は来ない。応答が揃うまで読み、タイムアウトで打ち切る。
-        while let Ok(n) = s.read(&mut chunk) {
-            if n == 0 {
-                break;
-            }
+        loop {
+            let n = s.read(&mut chunk).expect("read");
+            assert_ne!(n, 0, "closed before full response");
             out.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&out);
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Content-Length: "))
+                    .map(|v| v.trim().parse::<usize>().expect("content-length"))
+                    .expect("Content-Length header");
+                if body.len() >= len {
+                    break;
+                }
+            }
         }
         String::from_utf8(out).expect("utf-8 response")
     }
@@ -338,5 +417,22 @@ mod tests {
 
         let r = exchange(port, "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n"), "{r}");
+        assert!(!r.contains("Content-Type:"), "{r}");
+        assert!(r.contains("Content-Length: 0\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\n"), "{r}");
+
+        // 上限超過の宣言長は本文を読まずに拒否される（上流の 500 応答）。
+        let big = format!(
+            "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("timeout");
+        c.write_all(big.as_bytes()).expect("write");
+        let mut buf = [0u8; 64];
+        let n = c.read(&mut buf).expect("read");
+        assert!(buf[..n].starts_with(b"HTTP/1.1 500"), "{:?}", &buf[..n]);
     }
 }
