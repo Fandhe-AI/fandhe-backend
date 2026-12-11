@@ -54,6 +54,8 @@ def semantic_errors(doc):
             if met is False:
                 unmet.add(key)
         sat = c.get("saturation", {})
+        if sat.get("status") == "saturated" and sat.get("unsaturated_reasons"):
+            errs.append("case %s: saturated なのに unsaturated_reasons が非空" % cid)
         if sat.get("status") == "unsaturated" and set(sat.get("unsaturated_reasons", [])) != unmet:
             errs.append("case %s: unsaturated_reasons が met=false の条件集合と一致しない" % cid)
         if c.get("metric") == "M1p" and isinstance(c.get("result"), dict):
@@ -68,6 +70,16 @@ def _reject_constant(name):
     raise ValueError("JSON 仕様外の定数 %s" % name)
 
 
+def _no_dup_keys(pairs):
+    # json.loads は重複キーを後勝ちで黙って受理するため、不正として弾く
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError("重複キー %r" % k)
+        d[k] = v
+    return d
+
+
 def validate_file(path):
     p = Path(path)
     if not p.is_file():
@@ -77,7 +89,8 @@ def validate_file(path):
         print("%s: 不正: %d バイト超（上限 %d）" % (path, p.stat().st_size, MAX_BYTES))
         return 1
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant)
+        doc = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant,
+                         object_pairs_hook=_no_dup_keys)
     except (ValueError, UnicodeDecodeError) as e:
         print("%s: 不正: JSON として読めない (%s)" % (path, e))
         return 1

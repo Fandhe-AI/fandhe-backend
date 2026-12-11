@@ -14,17 +14,17 @@
       "additionalProperties": false,
       "required": ["id", "started_at", "finished_at", "commit_sha", "dirty"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}-[a-z0-9-]{1,40}$", "description": "<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>" },
+        "id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}-[a-z0-9-]{1,40}(?!\\n)$", "description": "<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>" },
         "started_at": { "$ref": "#/$defs/utc" },
         "finished_at": { "$ref": "#/$defs/utc" },
-        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}(?!\\n)$" },
         "dirty": { "type": "boolean", "description": "計測時に作業ツリーが未コミット変更を含んでいたか。" },
         "raw_archive": {
           "type": "object",
           "additionalProperties": false,
           "required": ["name", "sha256", "bytes"],
           "properties": {
-            "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.tar\\.gz$" },
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.tar\\.gz(?!\\n)$" },
             "sha256": { "$ref": "#/$defs/sha256" },
             "bytes": { "type": "integer", "minimum": 0 },
             "location": { "type": "string", "minLength": 1, "description": "外部保管先（任意。確定は別途）。" }
@@ -71,11 +71,11 @@
     "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
   },
   "$defs": {
-    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?!\\n)$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}(?!\\n)$" },
     "relPath": {
       "type": "string",
-      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\:]+$",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\:]+(?!\\n)$",
       "description": "相対パスのみ。先頭 /・.. セグメント・バックスラッシュ・: を拒否する。"
     },
     "unavailable": {
@@ -108,7 +108,7 @@
       "additionalProperties": false,
       "required": ["name", "kind", "version", "source", "lockfile", "build", "features", "limits", "limits_golden", "response_headers"],
       "properties": {
-        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}(?!\\n)$" },
         "kind": { "enum": ["fandhe", "reference", "fixed_response"] },
         "version": { "type": "string", "minLength": 1 },
         "source": { "type": "string", "minLength": 1 },
@@ -293,7 +293,7 @@
       "additionalProperties": false,
       "required": ["id", "target", "metric", "axes", "load", "saturation", "sweep", "latency", "perf_stat", "result", "raw"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}(?!\\n)$" },
         "target": { "type": "string" },
         "metric": { "enum": ["M1", "M1p", "M2", "M3", "M4", "M5"] },
         "axes": {
