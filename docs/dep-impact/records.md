@@ -8,6 +8,65 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/spikes/probe-null`（standalone workspace）に monoio とその推移依存を新規導入（上限プローブ、PR #1066 codex-review 指摘 P1 対応）
+
+`benches/spikes/probe-null`（`benches/microbench`・`benches/refs` と同パターンの standalone workspace、
+`publish = false`、root `Cargo.toml` の `[workspace] exclude` 登録済み）に、固定応答サーバ 3 本
+（tokio 版・monoio epoll 版・monoio io_uring 版）を追加した。直接依存は `tokio`（`rt-multi-thread`・
+`net`・`io-util`、root `Cargo.lock` と同じ 1.54 系）と `monoio = { version = "0.2", default-features = false,
+features = ["legacy", "iouring", "bytes", "utils"] }`。依存版は `benches/spikes/probe-null/Cargo.lock`
+（コミット対象）で固定する。
+
+### 採否根拠
+
+- **monoio**: 1 本で legacy（mio 経由の epoll）と io_uring の両ドライバを同じ API・同じ接続処理
+  （`src/per_core.rs`）で動かせ、epoll 版と io_uring 版の差を I/O 方式に絞れるため。`FusionDriver` は
+  io_uring 不可のとき黙って legacy へ落ちるため使わない
+- 計測専用（情報提供用、CI ゲートなし）。公開クレートは `[dependencies]` を含め一切変更しない。
+  **CI の `dep-audit`（`scripts/dep-audit.sh`）・依存インパクト計測（`scripts/dep-impact.sh`）の対象外**
+
+### pay-for-what-you-use への影響
+
+root workspace の `cargo metadata`・`cargo tree` のいずれにも現れず（standalone workspace）、
+公開 15 クレートの依存グラフ・バイナリサイズ・`unsafe` 集計には**影響しない**。
+
+### 依存クレート数（`cargo tree --locked -e normal --target x86_64-unknown-linux-gnu`、2026-12-12）
+
+| 構成 | 依存クレート数（直接依存・自クレート除く） |
+|---|---|
+| tokio 版のみ（`probe-tokio`） | 7（tokio, bytes, libc, log, mio 1.x, pin-project-lite, socket2 0.6） |
+| spike workspace 全体（monoio 含む） | 22 クレート（重複版 mio 0.8/1.x・socket2 0.5/0.6 を別数えで 24 版） |
+
+`Cargo.lock` 全体（全ターゲット、Windows 向けを含む）は 48 パッケージ。
+
+### unsafe 件数
+
+- 自前コード（lib・3 バイナリ）: 0（すべて `#![forbid(unsafe_code)]`）
+- 依存側（`cargo geiger --output-format Ratio`、x86_64 Linux ターゲット、spike workspace 全体）:
+  関数 3545/3809・式 116463/131377 が safe。monoio 0.2.4 は関数 167/178・式 9514/11654、io-uring 0.6.4 は
+  関数 13/21、nix 0.26.4 は関数 235/250、mio 0.8.11 は関数 160/162 が safe。`SO_REUSEPORT` は monoio の
+  `ListenerOpts::reuse_port` で設定し、自前の unsafe を要しない。依存側の `unsafe` は
+  `scripts/unsafe-triage.sh` の集計対象外
+
+### ライセンス・既知脆弱性
+
+- `cargo deny --manifest-path benches/spikes/probe-null/Cargo.toml check --config deny.toml licenses bans`:
+  ok（root `deny.toml` の許可リストで追加許可不要）
+- `cargo audit`（`Cargo.lock`、2026-12-12）: **脆弱性 0 件**、warning 2 件（いずれも unmaintained）:
+  `fxhash` 0.2.1（RUSTSEC-2025-0057、monoio の直接依存）・`pin-utils` 0.1.1（RUSTSEC-2026-0441、nix 経由）。
+  root `deny.toml` で `cargo deny check advisories` は unmaintained を error 扱いにするが、
+  本 workspace は CI の `dep-audit` 対象外のため**受容**する（根拠: 脆弱性ではなく保守終了の警告、
+  いずれも monoio の依存で本 workspace 側から差し替えられない、計測専用で外部公開・配布しない）。
+  再検討トリガ: monoio が両クレートを置き換えた版を公開した時点で依存を更新する
+
+### 検証コマンド
+
+```
+$ cargo audit --file benches/spikes/probe-null/Cargo.lock
+$ cargo deny --manifest-path benches/spikes/probe-null/Cargo.toml check --config deny.toml licenses bans
+$ cargo geiger --manifest-path benches/spikes/probe-null/Cargo.toml --locked --target x86_64-unknown-linux-gnu
+```
+
 ## 2026-12-11 — `benches/refs` の cookie 0.18.2 → 0.18.3 と RUSTSEC-2026-0594 の受容（`Cargo.lock` のみ・新規依存なし）
 
 `benches/refs`（standalone workspace）の `Cargo.lock` で cookie 0.18.2 → 0.18.3 だけを

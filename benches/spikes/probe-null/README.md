@@ -4,6 +4,9 @@
 層ごとに取れる分の**上限**を見るための計測専用 standalone workspace。
 判定・CI ゲートは持たない情報提供用（`benches/refs/` と同じ位置づけ）。公開 15 クレートには
 依存せず、root workspace の `exclude` に登録済みのため、公開クレートの依存ツリー・unsafe 計数に現れない。
+**CI の `dep-audit`・依存インパクト計測の対象外**（依存の記録・`cargo audit` の受容は
+`docs/dep-impact/records.md` の 2026-12-12 エントリ。unmaintained 警告 2 件 fxhash・pin-utils を受容、脆弱性 0 件）。
+Linux 以外では `probe-uring` は「Linux 専用」と表示して非 0 終了する stub になる。
 
 ## 比較対象と、差が意味するもの
 

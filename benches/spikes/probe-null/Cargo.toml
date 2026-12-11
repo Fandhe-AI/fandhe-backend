@@ -29,11 +29,12 @@ path = "src/lib.rs"
 name = "probe-tokio"
 path = "src/bin/probe-tokio.rs"
 
-# monoio の io_uring ドライバは Linux 専用のため、probe-uring は Linux でのみビルドできる。
 [[bin]]
 name = "probe-epoll"
 path = "src/bin/probe-epoll.rs"
 
+# monoio の io_uring ドライバは Linux 専用。Linux 以外では実体のない stub（Linux 専用と
+# 表示して非 0 終了）としてビルドされ、他のバイナリのビルドを妨げない。
 [[bin]]
 name = "probe-uring"
 path = "src/bin/probe-uring.rs"

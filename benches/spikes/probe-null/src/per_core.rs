@@ -11,6 +11,7 @@
 use std::io;
 use std::net::ToSocketAddrs;
 
+use monoio::buf::IoBufMut;
 use monoio::io::{AsyncReadRent, AsyncWriteRentExt};
 use monoio::net::{ListenerOpts, TcpListener, TcpStream};
 use monoio::{Buildable, Driver, RuntimeBuilder};
@@ -27,8 +28,12 @@ async fn serve(mut stream: TcpStream) {
             }
             buf.reserve(READ_BUF);
         }
-        let (res, b) = stream.read(buf).await;
-        buf = b;
+        // monoio の `Vec<u8>` への read は先頭（オフセット 0）から書くため、`len..` の
+        // 空き領域だけを指す `SliceMut` で読み、未処理バイトの後ろへ追記する（tokio 版の
+        // `read_buf` と同じ蓄積動作）。
+        let len = buf.len();
+        let (res, slice) = stream.read(buf.slice_mut(len..)).await;
+        buf = slice.into_inner();
         match res {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
@@ -88,19 +93,94 @@ where
     let addr = addr.to_socket_addrs()?.next().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "bind アドレスを解決できません")
     })?;
-    let mut handles = Vec::with_capacity(workers);
+    // 各ワーカは終了（失敗・panic・想定外の正常終了）をチャネルで通知する。生成順の join だと
+    // 後続ワーカの bind 失敗・panic を検知できないため、最初に届いた通知で判定する。
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, io::Result<()>)>();
     for i in 0..workers {
-        let h = std::thread::Builder::new()
+        let tx = tx.clone();
+        std::thread::Builder::new()
             .name(format!("probe-w{i}"))
-            .spawn(move || run_thread::<D>(addr))?;
-        handles.push(h);
+            .spawn(move || {
+                let r = std::panic::catch_unwind(|| run_thread::<D>(addr))
+                    .unwrap_or_else(|_| Err(io::Error::other("ワーカスレッドが panic しました")));
+                let _ = tx.send((i, r));
+            })?;
     }
-    for h in handles {
-        match h.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Err(io::Error::other("ワーカスレッドが panic しました")),
-        }
+    drop(tx);
+    match rx.recv() {
+        Ok((i, Err(e))) => Err(io::Error::new(e.kind(), format!("ワーカ {i} が失敗: {e}"))),
+        Ok((i, Ok(()))) => Err(io::Error::other(format!(
+            "ワーカ {i} が想定外に終了しました"
+        ))),
+        Err(_) => Err(io::Error::other("ワーカの終了通知を受け取れません")),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream as StdStream;
+    use std::time::Duration;
+
+    use monoio::LegacyDriver;
+
+    use super::*;
+
+    /// legacy ドライバ上で `serve` を 1 接続ぶん動かし、`client` が送受信した結果を返す。
+    fn with_server<T: Send + 'static>(client: impl FnOnce(StdStream) -> T + Send + 'static) -> T {
+        let mut rt = LegacyDriver::build(RuntimeBuilder::<LegacyDriver>::new()).unwrap();
+        rt.block_on(async move {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let h = std::thread::spawn(move || {
+                let s = StdStream::connect(addr).unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                client(s)
+            });
+            let (stream, _) = listener.accept().await.unwrap();
+            serve(stream).await;
+            h.join().unwrap()
+        })
+    }
+
+    fn read_n(s: &mut StdStream, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; n];
+        s.read_exact(&mut out).unwrap();
+        out
+    }
+
+    /// ヘッド終端が複数回の read に分割されても、先に届いたバイトを失わない。
+    #[test]
+    fn head_split_across_reads_is_accumulated() {
+        let got = with_server(|mut s| {
+            for part in [
+                &b"GET /heal"[..],
+                b"th HTTP/1.1\r\nHost: x\r",
+                b"\n\r",
+                b"\n",
+            ] {
+                s.write_all(part).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let r = read_n(&mut s, RESPONSE.len());
+            drop(s);
+            r
+        });
+        assert_eq!(got, RESPONSE);
+    }
+
+    /// 1 回の read に複数リクエストと次の途中バイトが混在しても、全応答が返り残余が保たれる。
+    #[test]
+    fn leftover_bytes_survive_next_read() {
+        let got = with_server(|mut s| {
+            s.write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n")
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            s.write_all(b"\r\n").unwrap();
+            let r = read_n(&mut s, RESPONSE.len() * 2);
+            drop(s);
+            r
+        });
+        assert_eq!(got, [RESPONSE, RESPONSE].concat());
+    }
 }

@@ -229,6 +229,8 @@ server_bin() {
 }
 
 NCPU="$(nproc)"
+# /proc/stat の CPU 数（ホスト全体。コンテナでも cgroup・affinity を反映しない）。
+NCPU_STAT="$(grep -c '^cpu[0-9]' /proc/stat)"
 CLK_TCK="$(getconf CLK_TCK)"
 OUT_DIR="${OUT_DIR:-${SPIKE_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "${OUT_DIR}/raw"
@@ -393,6 +395,15 @@ read_stat8() {
     echo "$2 $3 $4 $5 $6 $7 $8 $9"
 }
 
+# /proc/uptime の第 1 値（起動からの秒、単調時計）。経過時間の直接計測に使う。
+# /proc/stat はホスト全 CPU の値なので、経過時間を nproc（affinity・cgroup 反映）で割って
+# 換算すると両者が食い違う環境でコア数を過小表示する。そのため換算に CPU 数を使わない。
+read_uptime() {
+    local up _rest
+    read -r up _rest </proc/uptime
+    echo "${up}"
+}
+
 # 1 点を計測して JSONL を 1 行追記する。
 # 引数: server workers conns run
 measure_point() {
@@ -439,7 +450,8 @@ measure_point() {
     fi
 
     local perf_pid="" perf_out="${OUT_DIR}/raw/perf-${tag}.csv"
-    local st0 st1 srv0 srv1 kid0 kid1
+    local st0 st1 srv0 srv1 kid0 kid1 up0 up1
+    up0="$(read_uptime)"
     st0="$(read_stat8)"
     srv0="$(probe_read_pid_jiffies "${pid}")"
     kid0="$(probe_read_self_children_jiffies)"
@@ -450,6 +462,7 @@ measure_point() {
     local oha_json="${OUT_DIR}/raw/oha-${tag}.json" oha_status=0
     oha -z "${DURATION}s" -c "${conns}" --no-tui --output-format json "${TARGET_URL}/health" >"${oha_json}" 2>"${OUT_DIR}/raw/oha-${tag}.err" || oha_status=$?
     st1="$(read_stat8)"
+    up1="$(read_uptime)"
     srv1="$(probe_read_pid_jiffies "${pid}")"
     kid1="$(probe_read_self_children_jiffies)"
     if [ -n "${perf_pid}" ]; then
@@ -489,7 +502,8 @@ measure_point() {
         --arg st0 "${st0}" --arg st1 "${st1}" \
         --argjson srv0 "${srv0}" --argjson srv1 "${srv1}" \
         --argjson kid0 "${kid0}" --argjson kid1 "${kid1}" \
-        --argjson clk "${CLK_TCK}" --argjson ncpu "${NCPU}" \
+        --argjson clk "${CLK_TCK}" --argjson ncpu "${NCPU}" --argjson ncpu_stat "${NCPU_STAT}" \
+        --argjson up0 "${up0}" --argjson up1 "${up1}" \
         --argjson threads "${threads}" --arg reason "${reason}" --arg deadline "${DEADLINE_ERR}" \
         --argjson perf_u "${perf_u}" --argjson perf_k "${perf_k}" '
         ($oha[0]) as $o
@@ -497,7 +511,7 @@ measure_point() {
         | ($st1 | split(" ") | map(tonumber)) as $b
         | [range(0; 8) | $b[.] - $a[.]] as $d
         | ($d | add) as $total
-        | ($total / $ncpu) as $wall
+        | (($up1 - $up0) * $clk) as $wall
         | ($total - $d[3] - $d[4]) as $busy
         | ($o.statusCodeDistribution // {}) as $sc
         | ([$sc | to_entries[] | .value] | add // 0) as $reqs
@@ -527,7 +541,7 @@ measure_point() {
             oha_cores: (if $wall > 0 then $kidj / $wall else null end),
             machine_cpu_us_per_req: (if $reqs > 0 then ($busy * 1000000 / $clk / $reqs) else null end),
             machine: {
-              ncpu: $ncpu, window_jiffies: $total,
+              ncpu: $ncpu, ncpu_stat: $ncpu_stat, window_jiffies: $total, elapsed_s: ($up1 - $up0),
               delta_jiffies: {user: $d[0], nice: $d[1], system: $d[2], idle: $d[3], iowait: $d[4], irq: $d[5], softirq: $d[6], steal: $d[7]},
               busy_pct: (if $total > 0 then 100 * $busy / $total else null end),
               user_pct: (if $total > 0 then 100 * ($d[0] + $d[1]) / $total else null end),
