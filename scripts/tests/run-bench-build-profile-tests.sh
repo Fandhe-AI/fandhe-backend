@@ -32,7 +32,7 @@ mkfix() {
     printf '[workspace]\n' >"${d}/benches/microbench/Cargo.toml"
     echo "${d}"
 }
-check_in() { ( unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS; export CARGO_HOME="$1/home"; REPO_ROOT="$1" bp_check ); }
+check_in() { ( unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_BENCH_COMPARE_LTO CARGO_PROFILE_RELEASE_LTO; export CARGO_HOME="$1/home"; REPO_ROOT="$1" bp_check ); }
 
 f="$(mkfix ok)"
 expect 0 "実 manifest と同一構成は一致" check_in "${f}"
@@ -75,8 +75,13 @@ f="$(mkfix cfg2)"
 printf '[build]\nrustflags = ["-C", "opt-level=1"]\n' >"${f}/home/config.toml"
 expect 1 "CARGO_HOME の build.rustflags は拒否" check_in "${f}"
 
+# bench-compare に効かない dev 系の env（CI の workflow env 相当）は許容する
+f="$(mkfix devenv)"
+expect 0 "CARGO_PROFILE_DEV_DEBUG は許容" env CARGO_PROFILE_DEV_DEBUG=line-tables-only bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
+expect 1 "CARGO_PROFILE_RELEASE_LTO は拒否" env CARGO_PROFILE_RELEASE_LTO=off bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
+
 # エラー出力に env の値を出さない
-out="$(env CARGO_PROFILE_X=SECRETVALUE bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}" 2>&1 || true)"
+out="$(env CARGO_PROFILE_BENCH_COMPARE_X=SECRETVALUE bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}" 2>&1 || true)"
 case "${out}" in *SECRETVALUE*) ng "env の値がエラー出力に漏れた" ;; *) ok "env の値はエラー出力に出ない" ;; esac
 
 # ダンプ・照合

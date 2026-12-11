@@ -35,7 +35,8 @@ EXPECTED = {
     "strip": "debuginfo",
 }
 ENV_PATTERNS = [
-    r"CARGO_PROFILE_.*",
+    r"CARGO_PROFILE_BENCH_COMPARE_.*",
+    r"CARGO_PROFILE_RELEASE_.*",
     r"RUSTFLAGS",
     r"CARGO_ENCODED_RUSTFLAGS",
     r"CARGO_BUILD_RUSTFLAGS",
