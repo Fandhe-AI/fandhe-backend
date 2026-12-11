@@ -99,6 +99,8 @@ printf '/etc/passwd\tx\n' >"${T}/bad-state"
 nc --restore --dry-run --state-file "${T}/bad-state" >/dev/null 2>&1; check "許可外の状態ファイルは exit 2" 2 "$?"
 printf '/proc/sys/net/core/somaxconn\t4096\n' >"${T}/good-state"
 nc --restore --dry-run --state-file "${T}/good-state" >/dev/null 2>&1; check "許可内の状態ファイルは exit 0" 0 "$?"
+printf '/proc/sys/fs/file-max\t1000\n' >"${T}/filemax-state"
+nc --restore --dry-run --state-file "${T}/filemax-state" >/dev/null 2>&1; check "file-max（ハイフン付き）の状態ファイルは exit 0" 0 "$?"
 nc --irq-cores 'a;b' --nic eth0 >/dev/null 2>&1; check "不正な --irq-cores は exit 2" 2 "$?"
 nc --somaxconn 0 >/dev/null 2>&1; check "不正な --somaxconn は exit 2" 2 "$?"
 

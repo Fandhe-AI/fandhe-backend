@@ -27,7 +27,7 @@ die() { echo "noise-controls.sh: $1" >&2; usage >&2; exit 2; }
 is_uint() { [[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$1" -gt 0 ]; }
 
 # 許可する書き込み先（正規形 /sys・/proc 始まり）。状態ファイルの検証にも使う。
-ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net|fs)/[a-z0-9_/]+)$'
+ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net|fs)/[a-z0-9_/-]+)$'
 
 real_path() {
   case "$1" in
@@ -38,6 +38,28 @@ real_path() {
 
 PLAN=()   # "正規パス<TAB>目標値"
 plan_add() { [ -e "$(real_path "$1")" ] && PLAN+=("$1"$'\t'"$2") || echo "skip（未対応）: $1" >&2; }
+
+# 現在値が目標以上なら変更しない（値を下げない）
+plan_add_raise_only() {
+  local cur
+  cur="$(current_of "$1" 2>/dev/null || true)"
+  if [[ "${cur}" =~ ^[0-9]+$ ]] && [ "${cur}" -ge "$2" ]; then
+    echo "skip（現在値 ${cur} が目標以上）: $1" >&2
+    return 0
+  fi
+  plan_add "$1" "$2"
+}
+
+# 現在値が目標以上なら変更しない（値を下げない）
+plan_add_raise_only() {
+  local cur
+  cur="$(current_of "$1" 2>/dev/null || true)"
+  if [[ "${cur}" =~ ^[0-9]+$ ]] && [ "${cur}" -ge "$2" ]; then
+    echo "skip（現在値 ${cur} が目標以上）: $1" >&2
+    return 0
+  fi
+  plan_add "$1" "$2"
+}
 
 build_plan() {
   local f cpu_base=/sys/devices/system/cpu n d
@@ -63,8 +85,8 @@ build_plan() {
   fi
   plan_add /proc/sys/net/core/somaxconn "${SOMAXCONN}"
   plan_add /proc/sys/net/ipv4/ip_local_port_range "${PORT_RANGE}"
-  plan_add /proc/sys/fs/nr_open "${NOFILE}"
-  plan_add /proc/sys/fs/file-max "${NOFILE}"
+  plan_add_raise_only /proc/sys/fs/nr_open "${NOFILE}"
+  plan_add_raise_only /proc/sys/fs/file-max "${NOFILE}"
   [ -e "${PROC_ROOT}/sys/net/netfilter/nf_conntrack_max" ] && plan_add /proc/sys/net/netfilter/nf_conntrack_max 1048576
   return 0
 }
