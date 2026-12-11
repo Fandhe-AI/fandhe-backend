@@ -37,6 +37,14 @@ TOKIO_BIN="${TOKIO_BIN:-${PROBE_TARGET_DIR}/release/probe-tokio}"
 EPOLL_BIN="${EPOLL_BIN:-${PROBE_TARGET_DIR}/release/probe-epoll}"
 URING_BIN="${URING_BIN:-${PROBE_TARGET_DIR}/release/probe-uring}"
 BIND_ADDR_VALUE="${TARGET_HOST}:${TARGET_PORT}"
+# TARGET_URL は common.sh で独立に上書きできる。本スクリプトのサーバ起動は common.sh の
+# start_server（同様のアドレス整合性検証を持つ）を通らないため、ここで同じ検証を行う。
+# 食い違うと別の稼働サーバをヘルスチェック・oha が測り、CPU は今回起動した pid から採る不整合になる。
+if [ "${TARGET_URL}" != "http://${BIND_ADDR_VALUE}" ]; then
+    echo "エラー: TARGET_URL（${TARGET_URL}）が起動先 http://${BIND_ADDR_VALUE} と一致しません。" >&2
+    echo "        サーバは ${BIND_ADDR_VALUE} にバインドされるため、TARGET_URL は指定しないか同じ値に揃えてください" >&2
+    exit 2
+fi
 # oha が deadline で打ち切った in-flight 要求は正常な計測終端として扱う（エラー計上しない）。
 DEADLINE_ERR="aborted due to deadline"
 
@@ -442,7 +450,12 @@ measure_point() {
         return 0
     fi
     local pid="${SERVER_PID}" threads
-    threads="$(find "/proc/${pid}/task" -mindepth 1 -maxdepth 1 | wc -l)"
+    if ! threads="$(find "/proc/${pid}/task" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)" || [ "${threads}" -eq 0 ]; then
+        stop_server
+        SERVER_PID=""
+        emit_invalid "スレッド情報を読めない（サーバが終了した可能性）"
+        return 0
+    fi
 
     # ウォームアップ（結果は捨てる）。
     if [ "${WARMUP}" -gt 0 ]; then
@@ -453,8 +466,14 @@ measure_point() {
     local st0 st1 srv0 srv1 kid0 kid1 up0 up1
     up0="$(read_uptime)"
     st0="$(read_stat8)"
-    srv0="$(probe_read_pid_jiffies "${pid}")"
-    kid0="$(probe_read_self_children_jiffies)"
+    srv0="$(probe_read_pid_jiffies "${pid}")" || srv0=""
+    kid0="$(probe_read_self_children_jiffies)" || kid0=""
+    if [ -z "${srv0}" ] || [ -z "${kid0}" ]; then
+        stop_server
+        SERVER_PID=""
+        emit_invalid "計測開始前に CPU jiffies を読めない（サーバが終了した可能性）"
+        return 0
+    fi
     if [ "${PERF_STATUS}" = "ok" ]; then
         perf stat -x, -e cycles:u,cycles:k -p "${pid}" -o "${perf_out}" -- sleep "${DURATION}" >/dev/null 2>&1 &
         perf_pid="$!"
@@ -463,8 +482,10 @@ measure_point() {
     oha -z "${DURATION}s" -c "${conns}" --no-tui --output-format json "${TARGET_URL}/health" >"${oha_json}" 2>"${OUT_DIR}/raw/oha-${tag}.err" || oha_status=$?
     st1="$(read_stat8)"
     up1="$(read_uptime)"
-    srv1="$(probe_read_pid_jiffies "${pid}")"
-    kid1="$(probe_read_self_children_jiffies)"
+    # 計測中にサーバが終了すると読み取りが失敗する。set -e で全体を止めず、空値のまま
+    # 後段の判定（emit_invalid）へ進める。
+    srv1="$(probe_read_pid_jiffies "${pid}")" || srv1=""
+    kid1="$(probe_read_self_children_jiffies)" || kid1=""
     if [ -n "${perf_pid}" ]; then
         wait "${perf_pid}" 2>/dev/null || true
     fi
