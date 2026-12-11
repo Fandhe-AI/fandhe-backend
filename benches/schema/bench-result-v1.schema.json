@@ -63,8 +63,8 @@
         "nic": { "$ref": "#/$defs/strOrUnavailable" },
         "numa": { "$ref": "#/$defs/strOrUnavailable" },
         "rustc": { "$ref": "#/$defs/strOrUnavailable" },
-        "sysctl": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
-        "tool_versions": { "type": "object", "additionalProperties": { "type": "string" } }
+        "sysctl": { "type": "object", "additionalProperties": { "oneOf": [{ "type": ["string", "number", "boolean"] }, { "$ref": "#/$defs/unavailable" }] } },
+        "tool_versions": { "type": "object", "additionalProperties": { "$ref": "#/$defs/strOrUnavailable" } }
       }
     },
     "targets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/target" } },
@@ -75,8 +75,8 @@
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}(?!\\n)$" },
     "relPath": {
       "type": "string",
-      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\:]+(?!\\n)$",
-      "description": "相対パスのみ。先頭 /・.. セグメント・バックスラッシュ・: を拒否する。"
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\u0000-\\u001f\\u007f\\\\:]+$",
+      "description": "相対パスのみ。先頭 /・.. セグメント・バックスラッシュ・:・制御文字（改行を含む）を拒否する。"
     },
     "unavailable": {
       "type": "object",
@@ -334,6 +334,11 @@
           "description": "M1p は開ループ（model=open）かつ rate_rps 必須。閉ループでは待ち行列の遅延が測れない。",
           "if": { "properties": { "metric": { "const": "M1p" } }, "required": ["metric"] },
           "then": { "properties": { "load": { "properties": { "model": { "const": "open" } }, "required": ["model", "rate_rps"] } } }
+        },
+        {
+          "description": "M1 は非 pipelining（pipeline_depth=1）が定義（docs/design/world-fastest-plan.md）。",
+          "if": { "properties": { "metric": { "const": "M1" } }, "required": ["metric"] },
+          "then": { "properties": { "load": { "properties": { "pipeline_depth": { "const": 1 } } } } }
         },
         {
           "description": "M1・M2・M5 は処理能力を主張する指標のため not_applicable を許さない。",
