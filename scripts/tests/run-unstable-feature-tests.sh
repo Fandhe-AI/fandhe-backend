@@ -43,6 +43,7 @@ run_case "default に直接入ると FAIL" $'default = ["unstable-x"]\nunstable-
 run_case "別 feature 経由は FAIL" $'default = ["fast"]\nfast = ["unstable-x"]\nunstable-x = []' '' '' fail "unstable-x"
 run_case "下線表記も検出する" $'default = ["unstable_x"]\nunstable_x = []' '' '' fail "unstable_x"
 run_case "他 member の依存宣言での有効化は FAIL" $'default = []\nunstable-x = []' '' $'[dependencies]\na = { path = "../a", features = ["unstable-x"] }' fail "unstable-x"
+run_case "ホスト以外の target 専用依存での有効化は FAIL" $'default = []\nunstable-x = []' '' $'[target.\'cfg(windows)\'.dependencies]\na = { path = "../a", features = ["unstable-x"] }' fail "unstable-x"
 run_case "dev-dependency での有効化は FAIL" $'default = []\nunstable-x = []' '' $'[dev-dependencies]\na = { path = "../a", features = ["unstable-x"] }' fail "unstable-x"
 run_case "他 member の feature 転送は FAIL" $'default = []\nunstable-x = []' '' $'[dependencies]\na = { path = "../a" }\n[features]\ndefault = ["a/unstable-x"]' fail "unstable-x"
 

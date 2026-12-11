@@ -73,8 +73,8 @@ scan_tree() {
 }
 
 # 1) 全 member の既定構成を統合した解決（normal・build・dev の辺をすべて含む）。
-out="$(cargo tree --workspace -e all --prefix none --format "{p}|{f}" --locked 2>&1)" \
-    || out="$(cargo tree --workspace -e all --prefix none --format "{p}|{f}" 2>&1)" \
+out="$(cargo tree --workspace --target all -e all --prefix none --format "{p}|{f}" --locked 2>&1)" \
+    || out="$(cargo tree --workspace --target all -e all --prefix none --format "{p}|{f}" 2>&1)" \
     || fail "cargo tree --workspace が失敗しました（判定不能）: ${out}"
 scan_tree "workspace 既定構成" "${out}"
 
@@ -84,7 +84,7 @@ while IFS= read -r member; do
     feats="$(printf '%s' "${META}" | jq -r --arg m "${member}" '
         .packages[] | select(.name==$m) | .features | keys[]
         | select(test("^unstable[-_]")|not) | select(. != "default")' | paste -sd, -)"
-    args=(-p "${member}" -e all --prefix none --format "{p}|{f}" --no-default-features)
+    args=(-p "${member}" --target all -e all --prefix none --format "{p}|{f}" --no-default-features)
     [ -n "${feats}" ] && args+=(--features "${feats}")
     out="$(cargo tree "${args[@]}" --locked 2>&1)" \
         || out="$(cargo tree "${args[@]}" 2>&1)" \
