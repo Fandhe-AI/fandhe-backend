@@ -105,6 +105,25 @@ fn to_json<T: Serialize>(value: &T) -> Body {
     Body::Owned(serde_json::to_vec(value).unwrap_or_default())
 }
 
+/// パーセントデコード（`%XX`）して UTF-8 として検証する。不正な `%` 列・非 UTF-8 は `None`
+/// （axum の `Path` 抽出と同じく 400 側へフェイルクローズさせる）。`+` は空白にしない。
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// `POST /echo` 以外の振り分け（body を読まない経路）。
 fn route(method: &str, path: &str) -> Reply {
     let path = path.split('?').next().unwrap_or(path);
@@ -118,21 +137,24 @@ fn route(method: &str, path: &str) -> Reply {
         && !name.is_empty()
         && !name.contains('/')
     {
-        return Reply::ok(TEXT, Body::Owned(format!("Hello, {name}!").into_bytes()));
+        return match percent_decode(name) {
+            Some(name) => Reply::ok(TEXT, Body::Owned(format!("Hello, {name}!").into_bytes())),
+            None => Reply::bad_request(INVALID_ID),
+        };
     }
     if let Some(id) = path.strip_prefix("/users/")
         && !id.is_empty()
         && !id.contains('/')
     {
-        return match id.parse::<u64>() {
-            Ok(id) => Reply::ok(
+        return match percent_decode(id).and_then(|d| d.parse::<u64>().ok()) {
+            Some(id) => Reply::ok(
                 JSON,
                 to_json(&UserResponse {
                     id,
                     name: format!("User {id}"),
                 }),
             ),
-            Err(_) => Reply::bad_request(INVALID_ID),
+            None => Reply::bad_request(INVALID_ID),
         };
     }
     Reply::not_found()
@@ -253,6 +275,19 @@ mod tests {
     }
 
     #[test]
+    fn routes_decode_percent_encoding() {
+        check(route("GET", "/hello/A%20B"), 200, Some(TEXT), "Hello, A B!");
+        check(
+            route("GET", "/users/%34%32"),
+            200,
+            Some(JSON),
+            r#"{"id":42,"name":"User 42"}"#,
+        );
+        check(route("GET", "/hello/%FF"), 400, Some(JSON), INVALID_ID);
+        check(route("GET", "/users/%4"), 400, Some(JSON), INVALID_ID);
+    }
+
+    #[test]
     fn routes_unknown_path() {
         check(route("GET", "/nope"), 404, None, "");
     }
@@ -290,6 +325,7 @@ mod tests {
         assert!(r.starts_with("HTTP/1.1 200 Ok\r\n"), "{r}");
         assert!(r.contains("Content-Type: text/plain; charset=utf-8"), "{r}");
         assert!(r.contains("Date: "), "{r}");
+        assert!(r.contains("Content-Length: 2\r\n"), "{r}");
         assert!(r.ends_with("\r\n\r\nOK"), "{r}");
 
         let req = "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
@@ -297,6 +333,7 @@ mod tests {
         let r = exchange(port, req);
         assert!(r.starts_with("HTTP/1.1 200 Ok\r\n"), "{r}");
         assert!(r.contains("Content-Type: application/json"), "{r}");
+        assert!(r.contains("Content-Length: 16\r\n"), "{r}");
         assert!(r.ends_with("\r\n\r\n{\"message\":\"hi\"}"), "{r}");
 
         let r = exchange(port, "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n");

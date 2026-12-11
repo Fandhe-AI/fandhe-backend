@@ -174,6 +174,14 @@ mod tests {
             .lines()
             .find_map(|l| l.strip_prefix("content-type: "))
             .map(str::to_string);
+        // 本文ありの応答は Content-Length が実 body 長と一致すること（axum-ref と同等の framing）。
+        let content_length = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length: "))
+            .map(|v| v.trim().parse::<usize>().expect("content-length"));
+        if !body.is_empty() {
+            assert_eq!(content_length, Some(body.len()), "{head}");
+        }
         (status, content_type, body.to_string())
     }
 
