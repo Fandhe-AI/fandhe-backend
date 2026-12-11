@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 複数フレームワークの参照実装を同一パラメータで横並び計測し、比較表（Markdown）を出力する。
 # 同一 4 エンドポイント（GET /health, GET /hello/{name}, GET /users/{id}, POST /echo）の計測対象バイナリ
-# （`crates/axum-ref`・`core-bench`・`benches/refs/` の actix-web / Rocket 等）を `NAME=BIN` の組で受け取り、
+# （`crates/axum-ref`・`core-bench`・`benches/refs/` の actix-web / Rocket / hyper / ntex 等）を `NAME=BIN` の組で受け取り、
 # `bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に（同時起動しない）実行して RPS・p50/p95/p99・
 # 負荷時 RSS・アイドル RSS・バイナリサイズ・起動時間を収集する。PASS/FAIL 判定は持たず、先頭の対象を基準
 # （=1.00）とした相対値を併記するだけで、CI ゲートには組み込まない（同一ホスト計測ノイズ、benches/README.md）。
@@ -13,7 +13,9 @@
 #   ./benches/bench-compare.sh axum=target/bench-compare/axum-ref \
 #       fandhe-backend=target/bench-compare/examples/core-bench \
 #       actix-web=benches/refs/target/bench-compare/actix-ref \
-#       rocket=benches/refs/target/bench-compare/rocket-ref
+#       rocket=benches/refs/target/bench-compare/rocket-ref \
+#       hyper=benches/refs/target/bench-compare/hyper-ref \
+#       ntex=benches/refs/target/bench-compare/ntex-ref
 # 環境変数:
 #   RUNS / DURATION / CONNECTIONS  lib/common.sh の既定（5 / 15s / 128）を継承
 #   REPORT_MD                      指定時、比較表（Markdown）をこのパスにも書き出す
