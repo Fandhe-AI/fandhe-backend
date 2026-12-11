@@ -35,7 +35,10 @@ def load_validator(major):
 def semantic_errors(doc):
     errs = []
     cases = doc.get("cases", [])
-    targets = {t.get("name") for t in doc.get("targets", [])}
+    tnames = [t.get("name") for t in doc.get("targets", [])]
+    for n in sorted({x for x in tnames if tnames.count(x) > 1}, key=str):
+        errs.append("targets[].name が重複: %s" % n)
+    targets = set(tnames)
     ids = [c.get("id") for c in cases]
     for i in sorted({x for x in ids if ids.count(x) > 1}):
         errs.append("cases[].id が重複: %s" % i)
@@ -74,6 +77,10 @@ def semantic_errors(doc):
                 if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (base, frac, tr)):
                     if abs(tr - base * frac) > max(1.0, 0.01 * base * frac):
                         errs.append("case %s: target_rate_rps=%s が基準 RPS %s × load_fraction %s と整合しない" % (cid, tr, base, frac))
+            ld_rate = (c.get("load") or {}).get("rate_rps")
+            tr2 = c["result"].get("target_rate_rps")
+            if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (ld_rate, tr2)) and ld_rate != tr2:
+                errs.append("case %s: load.rate_rps=%s が result.target_rate_rps=%s と一致しない" % (cid, ld_rate, tr2))
         if c.get("metric") == "M2" and isinstance(c.get("result"), dict):
             rd, ld = c["result"].get("pipeline_depth"), (c.get("load") or {}).get("pipeline_depth")
             if rd is not None and rd != ld:
@@ -84,6 +91,14 @@ def semantic_errors(doc):
 def _reject_constant(name):
     # JSON 仕様外の NaN / Infinity / -Infinity を不正として扱う
     raise ValueError("JSON 仕様外の定数 %s" % name)
+
+
+def _parse_float(text):
+    # 1e999 のような指数表記のオーバーフローで非有限値になる数を不正として扱う
+    v = float(text)
+    if v in (float("inf"), float("-inf")):
+        raise ValueError("非有限の数値 %s" % text[:40])
+    return v
 
 
 def _no_dup_keys(pairs):
@@ -105,7 +120,7 @@ def validate_file(path):
         print("%s: 不正: %d バイト超（上限 %d）" % (path, p.stat().st_size, MAX_BYTES))
         return 1
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant,
+        doc = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant, parse_float=_parse_float,
                          object_pairs_hook=_no_dup_keys)
     except (ValueError, UnicodeDecodeError) as e:
         print("%s: 不正: JSON として読めない (%s)" % (path, e))
