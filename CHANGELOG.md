@@ -9,6 +9,8 @@
 
 ### Added
 
+- `fandhe-backend-core`: 既定の DoS 上限・タイムアウトを読み取る `Server::limits` / `ServerLimits` を追加
+  （イシュー #1087）。既定値は `crates/core/tests/golden/limits.golden` で固定される。既存の挙動は変わらず新規依存もない
 - `fandhe-backend-plugin-jwt`: トークンの有効期間（`exp - iat`）の上限を opt-in で検査する
   `JwtPolicy::with_max_lifetime` / `max_lifetime`、`PolicyError::MaxLifetimeTooShort`、
   `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、

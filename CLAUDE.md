@@ -1155,6 +1155,9 @@ fandhe-backend/
 │   ├── README.md                      # 使い方・前提ツール・CI との対応
 │   ├── help.sh                        # Make 非依存の操作一覧（`make help` と手動同期）
 │   ├── hooks.sh                       # lefthook install（`make hooks` / `make setup` から）
+│   ├── unbounded-limits-check.sh      # 非テストコードの無制限値検出 + 許可リスト、package-contents-check.sh は
+│   │                                    # `cargo package --list` への benches 等の混入検査（ci.yml `limits-package-check`、イシュー #1087。
+│   │                                    # 既定上限の golden は `crates/core/tests/limits_golden.rs`・`Server::limits`）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、

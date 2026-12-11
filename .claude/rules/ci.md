@@ -201,7 +201,7 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
 - 省かないジョブ: `dep-audit`・`microbench`（依存の監査 `cargo audit`/`cargo deny` を含む）、
   `unsafe-triage`（unsafe のラチェット・fail-closed の検査と、`AGENTS.md`・`ci.yml` などを読む
   セルフテスト群）、`actionlint`（workflow の検査）、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
-  `webrtc-e2e`、`docs-site-build`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。
+  `webrtc-e2e`、`docs-site-build`、`limits-package-check`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。
   ツールの導入の step は省かない（「ホステッド前提への読み替え」）。迷ったら省かない
 - 制約: ruleset は最新の main への追従（`strict_required_status_checks_policy`）を必須にしておらず、
   merge queue も使っていない。そのため、PR の後に main が進んでも（skip 対象のパスを読む検査が main に
