@@ -54,6 +54,7 @@ cargo build --release --bin axum-ref
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
+| `bench-adversarial.sh` | M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・接続保持）の計測。結果 JSON（スキーマ v1）を出力し、**PASS/FAIL 判定は持たない**。詳細は「bench-adversarial.sh — M4 敵対的負荷」節参照 |
 
 ## 実行例
 
@@ -841,6 +842,33 @@ gh run list --workflow bench-schedule.yml --limit 5
 ベンチ反映要否判断）は
 [`reports/issue594-perf-tree-summary.md`](reports/issue594-perf-tree-summary.md)
 を参照（イシュー #594）。
+
+## bench-adversarial.sh — M4 敵対的負荷
+
+`docs/design/world-fastest-plan.md` 4.1 節の指標 M4 を、`core-bench` に対して計測するハーネス（イシュー #1085）。
+上限・タイムアウトの挙動を数字で見るためのもので、**PASS/FAIL は判定しない**。
+
+```bash
+QUICK=1 ./benches/bench-adversarial.sh                       # 短縮（RUNS=1・CLOSE_WAIT_MAX_S=15 等）
+PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
+```
+
+- 前提: `oha`・`jq`・`curl`・`python3`（標準ライブラリのみ。自動導入はしない）。`ulimit -n` が不足なら実行前に exit 2
+- **外部へは向けられない**: `TARGET_HOST` は loopback のリテラル IP（`127.0.0.0/8`・`::1`）のみ。名前・`0.0.0.0` は exit 2。
+  クライアントも接続前と接続後（`getpeername`）に再検査する。`TARGET_URL` は指定不可。接続先は自分が起動したサーバのみで、ポート使用中なら中止する
+- 出力: `${BENCH_TARGET_DIR}/bench-adversarial/<run-id>/result.json`（`OUT_DIR` で変更可）と `raw/<case-id>/`。
+  `benches/validate-result.sh`（#1079）があれば検証し、無ければ SKIP を表示する
+- パターン（試行ごとにサーバを再起動）: `slowloris`（不完全ヘッドを `SLOW_INTERVAL_S` ごとに 1 バイト延長）/
+  `unread_pipelining`（応答を読まず pipelining を書き続ける）/ `huge_headers`（`HUGE_HEADER_BYTES` のヘッダを張り直しながら送る）/
+  `connection_hold`（`HOLD_CONNECTIONS` 本を無送信で保持）
+- 値の定義:
+  - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ失敗
+  - `time_to_close_ms`: 各攻撃接続の開始からサーバ起因の切断までの最大値。`CLOSE_WAIT_MAX_S`（既定 360 秒）以内に閉じない接続があれば `unavailable`（閉じないこと自体はハーネスの失敗にしない）
+  - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`
+  - `documented_worst_case_bytes`: doc に最悪総量の記載があるパターンだけ `DOCUMENTED_WORST_CASE_BYTES_<PATTERN>`（例 `_SLOWLORIS`）で与える。未指定は `unavailable`。上限値は `targets[].limits` に載るので、doc の式と照合できる
+- `axes` は `plaintext_small` / `keep_alive` に固定（M4 は応答サイズ・接続寿命を振らないため）。`saturation` は `not_applicable`
+- 環境マニフェスト（#1078）・limits golden（#1087）は未導入のため該当項目は `unavailable` / `not_applicable`
+- セルフテスト（cargo・oha 非依存）: `bash scripts/tests/run-bench-adversarial-tests.sh`
 
 ## bench-compare.sh — 他フレームワーク横並び比較（情報提供用）
 
