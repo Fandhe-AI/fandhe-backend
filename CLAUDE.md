@@ -1117,6 +1117,12 @@ fandhe-backend/
 │   │                                    # 比較で退行を検知する。`--check`（ベースライン比較、
 │   │                                    # ci.yml `microbench` ジョブが使用）・
 │   │                                    # `--update-baseline`（レビュー承認前提）に対応
+│   ├── validate-result.sh              # 結果 JSON（`schema/bench-result-v1.schema.json`、イシュー #1079）の
+│   │                                    # スキーマ + 意味検査の入口（前提: python3 と pin 済み
+│   │                                    # `jsonschema`、自動導入なし）。サンプルは `schema/examples/v1/`
+│   │                                    # （飽和・未飽和・取得不可）、生データは git 管理外の
+│   │                                    # `benches/out/<run-id>/`。セルフテストは
+│   │                                    # `scripts/tests/run-bench-result-schema-tests.sh`
 │   ├── bench-compare.sh                # 他フレームワーク横並び比較（axum-ref / core-bench /
 │   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref を `NAME=BIN` で受け、
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して

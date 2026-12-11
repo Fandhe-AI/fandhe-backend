@@ -49,6 +49,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
+| `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
 
@@ -1086,3 +1087,61 @@ bash benches/webrtc-dc-churn.sh --wait <OUT_DIR> 540
 client 役へ渡る `DURATION_SEC`・`CONCURRENCY`・`LABEL_BYTES`・`REPORT_INTERVAL_SEC`・
 `CLOSE_PC_AT_END`・`POST_CLOSE_IDLE_SEC`（既定値は example の doc 参照）。出力先に
 `rss.csv`・`client.csv`・`summary.txt`・`done` を書く（前回成果物が残る `OUT_DIR` は拒否する）。
+
+## 結果 JSON スキーマ v1（イシュー #1079）
+
+今後のハーネスが出す結果の正本は JSON とし、数値が環境・設定から切り離されないようにする。
+md レポートは JSON から生成し、手で数値を書き写さない（md 生成器は各ハーネス側で持つ）。
+既存の `RESULT_JSON`（`bench-http.sh` 等）と probe-null の `result.json` は対象外で、互換も移行もしない。
+
+- スキーマ: `benches/schema/bench-result-v1.schema.json`（JSON Schema draft 2020-12。参照はローカルの `#/$defs` のみ）
+- サンプル: `benches/schema/examples/v1/`（`full-saturated.json`・`m1-unsaturated.json`・`m1-unmeasurable.json`）。値は架空（run label は `example`）
+- 検証: `bash benches/validate-result.sh <result.json>...`（0 妥当 / 1 不正 / 2 前提・使い方の誤り）
+- 前提: `python3` と `jsonschema==4.26.0`（`python3 -m pip install --user "jsonschema==4.26.0"`。自動導入はしない）。入力は 2 MiB まで
+- セルフテスト: `bash scripts/tests/run-bench-result-schema-tests.sh`（手動実行）
+
+### 内容
+
+| 項目 | 内容 |
+|------|------|
+| `run` / `harness` | run ID・UTC 時刻・commit・dirty・負荷ツール |
+| `environment` | 環境マニフェスト（kernel・microcode・cpu_model・governor・turbo・cstate・smt・nic・numa・sysctl・rustc・tool_versions）。取得不可は理由付き |
+| `targets[]` | 設定ダンプ: `Cargo.lock` の sha256・ビルド設定・feature・有効な全上限・golden 一致・応答ヘッダ |
+| `cases[]` | 指標 `M1`/`M1p`/`M2`/`M3`/`M4`/`M5`、軸（応答サイズ・接続寿命）、負荷モデル、飽和判定、接続数 sweep、HDR 要約、perf stat、主要値 `result`、生データ参照 |
+
+- 取得不可の値は黙って欠落させず `{"unavailable": {"reason": "..."}}` で書く（`cases[].latency`・`perf_stat` も同様で、`null` は許さない）
+- 未知のキーは打ち間違い検出のため拒否する（開いた map は `environment`・`limits`・`perf_stat.counters`・`sysctl`・`tool_versions`）
+- 実ホスト名・IP・ユーザー名・ホームのパス・環境変数の丸ごとのダンプは JSON にも生データ名にも入れない
+
+### 飽和の表現
+
+`saturation.conditions` は 4 条件（`server_cpu` ≥・`rps_growth` <・`loadgen_cpu` <・`errors` =）で、
+使った閾値を `threshold` にデータとして記録する（閾値の確定・変更でスキーマの版は上がらない）。
+`met` が `value`/`threshold`/`op` と食い違う場合は検証が失敗する。
+
+- `saturated`: 4 条件すべて `met: true`
+- `unsaturated`: 未達の条件を `unsaturated_reasons` に列挙し、`result` は `null`（主要な数値を出さない）。頭打ちの `sweep` を残す
+- `not_applicable`: `M1p`（基準は M1 から導出。負荷は `load.model=open` と `rate_rps` が必須）・`M3`・`M4` だけに許す。`M1`・`M2`・`M5` は不可
+- 条件の `value` が取得不可なら `null` + `unavailable_reason` とし、`met: false`（未飽和）になる
+
+### 生データの置き場と命名規則
+
+- git に入れる: 結果 JSON と、そこから生成した md のみ。`benches/reports/<topic>-<YYYYMMDD>.{json,md}`（同 stem）。1 ファイル 1 MiB 以下を目安にし、HDR は要約だけをインラインに書く
+- git に入れない: `benches/out/<run-id>/`（`.gitignore` 済み）。run-id は `<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>`（label は `[a-z0-9-]{1,40}`）
+  - 中身: `result.json`・`raw/<case-id>/{hdr-<n>.hlog,perf-stat-<n>.csv,loadgen-<n>.json,server-<n>.log}`・`env-manifest.json`
+- JSON の `raw[].path` は run ディレクトリからの相対パスで、`sha256`・`bytes` と対にする（絶対パス・`..` は拒否）
+- 任意の `run.raw_archive`（`<run-id>.tar.gz` + sha256）で保管先を記録できる。外部保管先の確定は未了（Phase 7 で扱う）
+
+### 版の更新ルール
+
+版は `major.minor`。スキーマは major ごとに 1 ファイル（`bench-result-v<major>.schema.json`）で、
+major を上げたら新ファイルを足し、旧ファイルは過去の結果の検証用に残す。検証器は `schema_version`
+の major でファイルを選び、未知の major・minor は失敗にする（fail-closed）。
+
+- minor: 既存の妥当な文書が新スキーマでも妥当なままの変更（任意項目の追加・enum 値の追加・制約の緩和）。同じファイルを編集し `schema_version` の enum に値を足す
+- major: 既存の妥当な文書が不正になる、または意味が変わる変更（項目の削除・改名・任意から必須・型や enum の縮小・単位や飽和条件の構成の変更）
+- 閾値の数値の変更はデータであり版を上げない
+
+| 版 | 内容 |
+|----|------|
+| 1.0 | 初版（イシュー #1079） |
