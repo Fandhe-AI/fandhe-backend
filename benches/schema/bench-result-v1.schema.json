@@ -1,0 +1,383 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fandhe-backend:bench-result:v1",
+  "title": "fandhe-bench-result v1",
+  "description": "ベンチ結果 JSON の正本スキーマ（イシュー #1079）。md レポートはこの JSON から生成する。$ref はローカルの #/$defs だけを使う。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "schema_version", "run", "harness", "environment", "targets", "cases"],
+  "properties": {
+    "schema": { "const": "fandhe-bench-result" },
+    "schema_version": { "enum": ["1.0"], "description": "major.minor。minor を上げるたびに既知の値を足す。" },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "started_at", "finished_at", "commit_sha", "dirty"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}-[a-z0-9-]{1,40}$", "description": "<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>" },
+        "started_at": { "$ref": "#/$defs/utc" },
+        "finished_at": { "$ref": "#/$defs/utc" },
+        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "dirty": { "type": "boolean", "description": "計測時に作業ツリーが未コミット変更を含んでいたか。" },
+        "raw_archive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "sha256", "bytes"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.tar\\.gz$" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "bytes": { "type": "integer", "minimum": 0 },
+            "location": { "type": "string", "minLength": 1, "description": "外部保管先（任意。確定は別途）。" }
+          }
+        }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["script", "load_tool"],
+      "properties": {
+        "script": { "$ref": "#/$defs/relPath" },
+        "load_tool": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": { "name": { "type": "string", "minLength": 1 }, "version": { "type": "string", "minLength": 1 } }
+        },
+        "args": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "description": "環境マニフェスト。実ホスト名・IP・ユーザー名・ホームのパス・環境変数の丸ごとのダンプは入れない。",
+      "additionalProperties": true,
+      "required": ["kernel", "microcode", "cpu_model", "governor", "turbo", "cstate", "smt", "nic", "sysctl", "rustc", "tool_versions", "numa"],
+      "properties": {
+        "kernel": { "$ref": "#/$defs/strOrUnavailable" },
+        "microcode": { "$ref": "#/$defs/strOrUnavailable" },
+        "cpu_model": { "$ref": "#/$defs/strOrUnavailable" },
+        "governor": { "$ref": "#/$defs/strOrUnavailable" },
+        "turbo": { "$ref": "#/$defs/strOrUnavailable" },
+        "cstate": { "$ref": "#/$defs/strOrUnavailable" },
+        "smt": { "$ref": "#/$defs/strOrUnavailable" },
+        "nic": { "$ref": "#/$defs/strOrUnavailable" },
+        "numa": { "$ref": "#/$defs/strOrUnavailable" },
+        "rustc": { "$ref": "#/$defs/strOrUnavailable" },
+        "sysctl": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+        "tool_versions": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "targets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/target" } },
+    "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+  },
+  "$defs": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "relPath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\:]+$",
+      "description": "相対パスのみ。先頭 /・.. セグメント・バックスラッシュ・: を拒否する。"
+    },
+    "unavailable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unavailable"],
+      "properties": {
+        "unavailable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason"],
+          "properties": { "reason": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "strOrUnavailable": { "oneOf": [{ "type": "string", "minLength": 1 }, { "$ref": "#/$defs/unavailable" }] },
+    "rawRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relPath", "description": "run ディレクトリからの相対パス。" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "nonneg": { "type": "number", "minimum": 0 },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "version", "source", "lockfile", "build", "features", "limits", "limits_golden", "response_headers"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "kind": { "enum": ["fandhe", "reference", "fixed_response"] },
+        "version": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 },
+        "lockfile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256"],
+          "properties": { "path": { "$ref": "#/$defs/relPath" }, "sha256": { "$ref": "#/$defs/sha256" } }
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["profile", "lto", "codegen_units", "opt_level", "panic", "rustflags", "target_triple"],
+          "properties": {
+            "profile": { "type": "string" },
+            "lto": { "type": "string" },
+            "codegen_units": { "type": "integer", "minimum": 1 },
+            "opt_level": { "type": "string" },
+            "panic": { "type": "string" },
+            "rustflags": { "type": "string" },
+            "target_triple": { "type": "string" }
+          }
+        },
+        "features": { "type": "array", "items": { "type": "string" } },
+        "limits": {
+          "description": "有効な全上限。比較実装で該当しない値は取得不可にする。",
+          "type": "object",
+          "additionalProperties": { "oneOf": [{ "type": ["number", "string", "boolean"] }, { "$ref": "#/$defs/unavailable" }] }
+        },
+        "limits_golden": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": { "enum": ["matched", "mismatched", "not_applicable"] },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        },
+        "response_headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date", "content_type"],
+          "properties": { "date": { "type": "boolean" }, "content_type": { "type": "string" } }
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "threshold", "op", "met"],
+      "properties": {
+        "value": { "type": ["number", "null"] },
+        "threshold": { "type": "number" },
+        "op": { "enum": ["ge", "lt", "eq"] },
+        "met": { "type": "boolean" },
+        "unavailable_reason": { "type": "string", "minLength": 1 },
+        "compared_with_connections": { "type": "integer", "minimum": 1 },
+        "non_2xx": { "type": "integer", "minimum": 0 },
+        "conn_errors": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "value": { "type": "null" } }, "required": ["value"] },
+      "then": { "properties": { "met": { "const": false } }, "required": ["unavailable_reason"] }
+    },
+    "saturation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "conditions"],
+      "properties": {
+        "status": { "enum": ["saturated", "unsaturated", "not_applicable"] },
+        "conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["server_cpu", "rps_growth", "loadgen_cpu", "errors"],
+          "properties": {
+            "server_cpu": { "allOf": [{ "$ref": "#/$defs/condition" }, { "properties": { "op": { "const": "ge" } } }], "description": "サーバ全コアの user+sys+softirq (%)。" },
+            "rps_growth": {
+              "allOf": [{ "$ref": "#/$defs/condition" }, { "properties": { "op": { "const": "lt" }, "compared_with_connections": { "type": "integer", "minimum": 1 } }, "required": ["compared_with_connections"] }],
+              "description": "接続数を上げたときの RPS の伸び (%)。compared_with_connections は比較先の接続数。"
+            },
+            "loadgen_cpu": { "allOf": [{ "$ref": "#/$defs/condition" }, { "properties": { "op": { "const": "lt" } } }], "description": "負荷生成機の CPU (%)。" },
+            "errors": {
+              "allOf": [{ "$ref": "#/$defs/condition" }, { "properties": { "op": { "const": "eq" }, "non_2xx": { "type": "integer", "minimum": 0 }, "conn_errors": { "type": "integer", "minimum": 0 } }, "required": ["non_2xx", "conn_errors"] }],
+              "description": "非 2xx と接続エラーの合計件数。"
+            }
+          }
+        },
+        "unsaturated_reasons": { "type": "array", "items": { "enum": ["server_cpu", "rps_growth", "loadgen_cpu", "errors"] }, "uniqueItems": true }
+      }
+    },
+    "sweepPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connections", "rps", "server_cpu_pct", "loadgen_cpu_pct", "non_2xx", "conn_errors"],
+      "properties": {
+        "connections": { "type": "integer", "minimum": 1 },
+        "rps": { "$ref": "#/$defs/nonneg" },
+        "server_cpu_pct": { "$ref": "#/$defs/nonneg" },
+        "loadgen_cpu_pct": { "$ref": "#/$defs/nonneg" },
+        "non_2xx": { "type": "integer", "minimum": 0 },
+        "conn_errors": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "latency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "corrected_for_coordinated_omission", "hdr"],
+      "properties": {
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p50_us", "p90_us", "p99_us", "p999_us", "max_us", "count"],
+          "properties": {
+            "p50_us": { "$ref": "#/$defs/nonneg" }, "p90_us": { "$ref": "#/$defs/nonneg" },
+            "p99_us": { "$ref": "#/$defs/nonneg" }, "p999_us": { "$ref": "#/$defs/nonneg" },
+            "max_us": { "$ref": "#/$defs/nonneg" }, "count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "corrected_for_coordinated_omission": { "type": "boolean" },
+        "hdr": { "oneOf": [{ "$ref": "#/$defs/rawRef" }, { "$ref": "#/$defs/unavailable" }] }
+      }
+    },
+    "perfStat": {
+      "oneOf": [
+        { "$ref": "#/$defs/unavailable" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["counters", "cpu_breakdown_pct", "raw"],
+          "properties": {
+            "counters": { "type": "object", "additionalProperties": { "$ref": "#/$defs/nonneg" } },
+            "cpu_breakdown_pct": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["user", "sys", "softirq", "irq", "steal", "idle"],
+              "properties": {
+                "user": { "$ref": "#/$defs/nonneg" }, "sys": { "$ref": "#/$defs/nonneg" }, "softirq": { "$ref": "#/$defs/nonneg" },
+                "irq": { "$ref": "#/$defs/nonneg" }, "steal": { "$ref": "#/$defs/nonneg" }, "idle": { "$ref": "#/$defs/nonneg" }
+              }
+            },
+            "raw": { "$ref": "#/$defs/rawRef" }
+          }
+        }
+      ]
+    },
+    "numOrUnavailable": { "oneOf": [{ "$ref": "#/$defs/nonneg" }, { "$ref": "#/$defs/unavailable" }] },
+    "resultM1": { "type": "object", "additionalProperties": false, "required": ["rps", "cpu_per_request_us"], "properties": { "rps": { "$ref": "#/$defs/nonneg" }, "cpu_per_request_us": { "$ref": "#/$defs/nonneg" } } },
+    "resultM1p": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reference_case", "load_fraction", "target_rate_rps", "achieved_rate_rps", "p50_us", "p99_us"],
+      "properties": {
+        "reference_case": { "type": "string" }, "load_fraction": { "enum": [0.5, 0.7, 0.9] },
+        "target_rate_rps": { "$ref": "#/$defs/nonneg" }, "achieved_rate_rps": { "$ref": "#/$defs/nonneg" },
+        "p50_us": { "$ref": "#/$defs/nonneg" }, "p99_us": { "$ref": "#/$defs/nonneg" }
+      }
+    },
+    "resultM2": {
+      "type": "object", "additionalProperties": false, "required": ["pipeline_depth", "rps"],
+      "properties": { "pipeline_depth": { "type": "integer", "minimum": 1 }, "rps": { "$ref": "#/$defs/nonneg" }, "writes_per_response": { "$ref": "#/$defs/nonneg" } }
+    },
+    "resultM3": {
+      "type": "object", "additionalProperties": false, "required": ["cpu_per_request_us", "p99_us", "rss_under_load_kib"],
+      "properties": { "cpu_per_request_us": { "$ref": "#/$defs/nonneg" }, "p99_us": { "$ref": "#/$defs/nonneg" }, "rss_under_load_kib": { "$ref": "#/$defs/nonneg" } }
+    },
+    "resultM4": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pattern", "rss_max_kib", "time_to_close_ms", "victim_p99_us", "documented_worst_case_bytes"],
+      "properties": {
+        "pattern": { "enum": ["slowloris", "unread_pipelining", "huge_headers", "connection_hold"] },
+        "rss_max_kib": { "$ref": "#/$defs/nonneg" }, "time_to_close_ms": { "$ref": "#/$defs/numOrUnavailable" },
+        "victim_p99_us": { "$ref": "#/$defs/numOrUnavailable" }, "documented_worst_case_bytes": { "$ref": "#/$defs/numOrUnavailable" }
+      }
+    },
+    "resultM5": {
+      "type": "object", "additionalProperties": false, "required": ["path", "rps", "cpu_per_request_us", "ratio_vs_healthy"],
+      "properties": {
+        "path": { "enum": ["gate_401", "gate_403", "gate_429", "not_found_404", "payload_too_large_413", "malformed_400"] },
+        "rps": { "$ref": "#/$defs/nonneg" }, "cpu_per_request_us": { "$ref": "#/$defs/nonneg" }, "ratio_vs_healthy": { "$ref": "#/$defs/nonneg" }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target", "metric", "axes", "load", "saturation", "sweep", "latency", "perf_stat", "result", "raw"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "target": { "type": "string" },
+        "metric": { "enum": ["M1", "M1p", "M2", "M3", "M4", "M5"] },
+        "axes": {
+          "type": "object", "additionalProperties": false, "required": ["response_size", "connection_lifetime"],
+          "properties": {
+            "response_size": { "enum": ["plaintext_small", "json_headers_kb"] },
+            "connection_lifetime": { "enum": ["keep_alive", "reconnect_each"] }
+          }
+        },
+        "load": {
+          "type": "object", "additionalProperties": false, "required": ["model", "connections", "pipeline_depth", "duration_s", "warmup_s", "runs"],
+          "properties": {
+            "model": { "enum": ["closed", "open"] },
+            "connections": { "type": "integer", "minimum": 1 },
+            "rate_rps": { "$ref": "#/$defs/nonneg" },
+            "pipeline_depth": { "type": "integer", "minimum": 1 },
+            "duration_s": { "$ref": "#/$defs/nonneg" }, "warmup_s": { "$ref": "#/$defs/nonneg" },
+            "runs": { "type": "integer", "minimum": 1 }
+          },
+          "if": { "properties": { "model": { "const": "open" } }, "required": ["model"] },
+          "then": { "required": ["rate_rps"] }
+        },
+        "saturation": { "$ref": "#/$defs/saturation" },
+        "sweep": { "type": "array", "items": { "$ref": "#/$defs/sweepPoint" } },
+        "latency": { "oneOf": [{ "$ref": "#/$defs/latency" }, { "type": "null" }] },
+        "perf_stat": { "oneOf": [{ "$ref": "#/$defs/perfStat" }, { "type": "null" }] },
+        "result": { "type": ["object", "null"] },
+        "raw": { "type": "array", "items": { "$ref": "#/$defs/rawRef" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "metric": { "const": "M1" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM1" }, { "type": "null" }] } } } },
+        { "if": { "properties": { "metric": { "const": "M1p" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM1p" }, { "type": "null" }] } } } },
+        { "if": { "properties": { "metric": { "const": "M2" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM2" }, { "type": "null" }] } } } },
+        { "if": { "properties": { "metric": { "const": "M3" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM3" }, { "type": "null" }] } } } },
+        { "if": { "properties": { "metric": { "const": "M4" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM4" }, { "type": "null" }] } } } },
+        { "if": { "properties": { "metric": { "const": "M5" } }, "required": ["metric"] }, "then": { "properties": { "result": { "oneOf": [{ "$ref": "#/$defs/resultM5" }, { "type": "null" }] } } } },
+        {
+          "description": "M1・M2・M5 は処理能力を主張する指標のため not_applicable を許さない。",
+          "if": { "properties": { "metric": { "enum": ["M1", "M2", "M5"] } }, "required": ["metric"] },
+          "then": { "properties": { "saturation": { "properties": { "status": { "enum": ["saturated", "unsaturated"] } } } } }
+        },
+        {
+          "description": "飽和: 4 条件すべて met かつ result 必須。",
+          "if": { "properties": { "saturation": { "properties": { "status": { "const": "saturated" } }, "required": ["status"] } }, "required": ["saturation"] },
+          "then": {
+            "properties": {
+              "saturation": { "properties": { "conditions": { "properties": {
+                "server_cpu": { "properties": { "met": { "const": true } } },
+                "rps_growth": { "properties": { "met": { "const": true } } },
+                "loadgen_cpu": { "properties": { "met": { "const": true } } },
+                "errors": { "properties": { "met": { "const": true } } }
+              } } } },
+              "result": { "type": "object" }
+            }
+          }
+        },
+        {
+          "description": "未飽和: 主要数値を出さない（result は null）。条件未達の理由と頭打ちの曲線を残す。",
+          "if": { "properties": { "saturation": { "properties": { "status": { "const": "unsaturated" } }, "required": ["status"] } }, "required": ["saturation"] },
+          "then": {
+            "properties": {
+              "result": { "type": "null" },
+              "sweep": { "minItems": 1 },
+              "saturation": {
+                "required": ["unsaturated_reasons"],
+                "properties": {
+                  "unsaturated_reasons": { "minItems": 1 },
+                  "conditions": { "anyOf": [
+                    { "properties": { "server_cpu": { "properties": { "met": { "const": false } } } } },
+                    { "properties": { "rps_growth": { "properties": { "met": { "const": false } } } } },
+                    { "properties": { "loadgen_cpu": { "properties": { "met": { "const": false } } } } },
+                    { "properties": { "errors": { "properties": { "met": { "const": false } } } } }
+                  ] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "M1p・M3・M4 以外（not_applicable を許さない指標）が not_applicable の場合は上のルールで弾く。M1p・M3・M4 の not_applicable は result 必須。",
+          "if": { "properties": { "saturation": { "properties": { "status": { "const": "not_applicable" } }, "required": ["status"] } }, "required": ["saturation"] },
+          "then": { "properties": { "result": { "type": "object" } } }
+        }
+      ]
+    }
+  }
+}
