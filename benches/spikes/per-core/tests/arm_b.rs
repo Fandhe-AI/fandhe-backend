@@ -32,21 +32,35 @@ fn accepted(run: &arm_b::RunningArmB) -> Vec<u64> {
         .collect()
 }
 
+fn assert_wire(raw: &str, status_line: &str, content_type: Option<&str>, body: &str) {
+    let (head, got_body) = raw.split_once("\r\n\r\n").expect("head/body separator");
+    let mut lines = head.split("\r\n");
+    assert_eq!(lines.next(), Some(status_line), "{raw}");
+    let headers: Vec<(String, &str)> = lines
+        .map(|l| {
+            let (k, v) = l.split_once(": ").expect("header line");
+            (k.to_ascii_lowercase(), v)
+        })
+        .collect();
+    let find = |name: &str| headers.iter().find(|(k, _)| k == name).map(|(_, v)| *v);
+    assert_eq!(find("content-type"), content_type, "{raw}");
+    assert_eq!(
+        find("content-length"),
+        Some(body.len().to_string().as_str()),
+        "{raw}"
+    );
+    assert_eq!(got_body, body, "{raw}");
+}
+
 fn assert_serves(addr: std::net::SocketAddr) {
-    let r = get(addr, "/health");
-    let (head, body) = r.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
-    assert!(head.contains("Content-Length: 2"), "{r}");
-    assert_eq!(body, "OK");
-    let r = get(addr, "/users/42");
-    let (head, body) = r.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
-    assert!(head.contains("Content-Type: application/json"), "{r}");
-    assert_eq!(body, r#"{"id":42,"name":"User 42"}"#);
-    let r = get(addr, "/missing");
-    let (head, body) = r.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 404 Not Found\r\n"), "{r}");
-    assert_eq!(body, "");
+    assert_wire(&get(addr, "/health"), "HTTP/1.1 200 OK", None, "OK");
+    assert_wire(
+        &get(addr, "/users/42"),
+        "HTTP/1.1 200 OK",
+        Some("application/json"),
+        r#"{"id":42,"name":"User 42"}"#,
+    );
+    assert_wire(&get(addr, "/missing"), "HTTP/1.1 404 Not Found", None, "");
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! 腕 (a): OS スレッドごとに `current_thread` ランタイムと `SO_REUSEPORT` リスナーを持ち、
 //! accept も接続処理もスレッド内で完結させる（work-stealing なし・共有は接続上限セマフォのみ）。
 //!
-//! accept ループの順序は現行 `BoundServer::run_until` と同じ（permit 取得 → accept）。
-//! 現行経路との差分は README を参照。
+//! accept ループの順序は accept → permit 取得（shared モードで待機中のワーカが共有枠を占有しないため）。
+//! 現行経路（permit 取得 → accept）との差分は README を参照。
 
 use crate::cli::{Config, ConnLimit};
 use crate::handler::{BenchHandler, CountingHandler};
@@ -165,12 +165,14 @@ async fn worker(
         Server::new().handler(BenchHandler)
     });
     loop {
-        // permit 取得 → accept の順。上限中は accept せずカーネルの backlog に滞留させる。
-        let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-            return;
-        };
+        // accept → permit 取得の順。permit を先に取ると、接続のないワーカが listener の accept
+        // 待ちで共有枠を 1 つずつ占有し続け、実効上限が腕 (b)・現行経路とずれる。
+        // 上限中は accept 済みの 1 接続がワーカごとに待つだけで、それ以降はカーネルの backlog に滞留する。
         match listener.accept().await {
             Ok((stream, peer)) => {
+                let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
+                    return;
+                };
                 if fandhe_backend_http::socket::configure_stream(&stream).is_err() {
                     st.nodelay_errors.fetch_add(1, Ordering::Relaxed);
                 }
@@ -184,7 +186,6 @@ async fn worker(
                 });
             }
             Err(e) => {
-                drop(permit);
                 st.accept_errors.fetch_add(1, Ordering::Relaxed);
                 eprintln!("accept error: {:?}", e.kind());
                 tokio::time::sleep(Duration::from_millis(ACCEPT_ERROR_BACKOFF_MS)).await;
