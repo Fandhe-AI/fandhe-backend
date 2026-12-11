@@ -31,6 +31,8 @@ run duration_max 1 'pub const D: std::time::Duration = std::time::Duration::MAX;
 run comment_only 0 $'/// usize::MAX は使わない\n// u64::MAX\n/* Duration::MAX */\npub fn f() {}'
 run cfg_test_mod 0 $'pub fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = usize::MAX; }\n}'
 run after_test_mod 1 $'#[cfg(test)]\nmod tests {\n    fn t() { let _ = 1; }\n}\npub fn g() -> u64 { u64::MAX }'
+run cfg_any_test_scanned 1 $'#[cfg(any(test, feature = "websocket"))]\nfn f() -> usize { usize::MAX }'
+run cfg_feature_latest_scanned 1 $'#[cfg(feature = "latest")]\nfn f() -> usize { usize::MAX }'
 run allowlisted 0 'pub fn f() -> u64 { u64::MAX }' "crates/x/src/lib.rs${T}pub fn f() -> u64 { u64::MAX }${T}番兵"
 run allow_no_reason 2 'pub fn f() {}' "crates/x/src/lib.rs${T}pub fn f() {}${T}"
 run stale_allow 1 'pub fn f() {}' "crates/x/src/lib.rs${T}pub fn g() -> u64 { u64::MAX }${T}理由"

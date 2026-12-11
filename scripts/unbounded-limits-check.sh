@@ -3,8 +3,8 @@
 # （イシュー #1087。速度のために DoS 上限を外す変更を機械で止める）。
 #
 # 走査対象: `crates/*/src/**/*.rs`（`Cargo.toml` に `publish = false` を持つクレートは除く）。
-# 除外: コメント（`//`・`/* */`）と、`#[cfg(test)]` 等 `test` を含む cfg 属性（`not(` を含むものを除く）が
-# 直後のアイテムに付いたブロック。許可リスト（既定 scripts/unbounded-limits-allowlist.tsv）は
+# 除外: コメント（`//`・`/* */`）と、テスト専用と確実に言える `#[cfg(test)]`（完全一致）が
+# 直後のアイテムに付いたブロック。`cfg(any(test, ...))`・`feature = "latest"` 等の判断できない cfg は走査対象に残す。許可リスト（既定 scripts/unbounded-limits-allowlist.tsv）は
 # `path<TAB>行の内容（前後空白除去の完全一致）<TAB>理由` で、理由が空・列数不正は exit 2、
 # どの検出にも一致しない許可行（stale）は exit 1。
 #
@@ -93,7 +93,7 @@ for src in "${ROOT}"/crates/*/src; do
                     if (skip < 0) skip = 0
                     next
                 }
-                if (line ~ /#\[cfg\(.*test.*\)\]/ && line !~ /not\(/) { pending = 1; next }
+                if (line ~ /^[[:space:]]*#\[cfg\([[:space:]]*test[[:space:]]*\)\][[:space:]]*$/) { pending = 1; next }
                 if (pending) {
                     if (line ~ /^[[:space:]]*$/ || line ~ /^[[:space:]]*#\[/) next
                     o = count(line, "{"); c = count(line, "}")
