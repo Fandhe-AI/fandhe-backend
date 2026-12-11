@@ -85,10 +85,14 @@ pub fn serve_without_detach(stream: TcpStream) -> JoinHandle<io::Result<()>> {
 
 /// このプロセスの epoll インスタンスのうち、`target_fd` を監視しているものの数（Linux のみ）。
 ///
-/// tokio は epoll fd を `dup` して保持するため、`fdinfo` の `ino:` で同一 epoll を 1 個に数える。
+/// tokio は epoll fd を `dup` して保持するため、同じ epoll が複数の fd 番号で見える。一方、Linux の
+/// epoll の `ino:` は匿名 inode で全インスタンスに共通のため、独立した epoll の区別には使えない。
+/// そこで `fdinfo` 全体（監視対象ごとの `events` / `data` を含む）が一致するものを `dup` された同一
+/// インスタンスとみなして 1 個に数える。限界: 登録内容が完全に同一の独立 epoll は 1 個に数えるため、
+/// 二重登録の検査では reactor ごとに異なる `data`（トークン）が付く前提で使う。
 #[cfg(target_os = "linux")]
 pub fn epoll_instances_watching(target_fd: i32) -> usize {
-    let mut inodes = std::collections::BTreeSet::new();
+    let mut instances = std::collections::BTreeSet::new();
     let Ok(dir) = std::fs::read_dir("/proc/self/fd") else {
         return 0;
     };
@@ -104,12 +108,8 @@ pub fn epoll_instances_watching(target_fd: i32) -> usize {
                 && it.next().and_then(|v| v.parse::<i32>().ok()) == Some(target_fd)
         });
         if watching {
-            let ino = info
-                .lines()
-                .find_map(|l| l.strip_prefix("ino:"))
-                .map_or_else(|| fd.clone(), |v| v.trim().to_owned());
-            inodes.insert(ino);
+            instances.insert(info);
         }
     }
-    inodes.len()
+    instances.len()
 }

@@ -73,11 +73,12 @@ fn t3_worker_survives_acceptor_shutdown() {
     let rt = acceptor_rt();
     let (l, addr) = rt.block_on(bind());
     let (tx, worker) = spawn_local_runtime_worker(4);
+    let (go, wait) = std::sync::mpsc::channel::<()>();
     let c = std::thread::spawn(move || {
         let mut c = StdStream::connect(addr)?;
         c.set_read_timeout(Some(T))?;
-        // acceptor 停止後に要求を送る。
-        std::thread::sleep(Duration::from_millis(500));
+        // acceptor 停止の完了を待ってから要求を送る（時間ではなくチャネルで順序を固定する）。
+        wait.recv_timeout(T).map_err(std::io::Error::other)?;
         c.write_all(b"hello")?;
         let mut buf = [0u8; MSG_LEN];
         c.read_exact(&mut buf)?;
@@ -91,6 +92,7 @@ fn t3_worker_survives_acceptor_shutdown() {
     });
     drop(l);
     rt.shutdown_timeout(Duration::from_secs(5));
+    go.send(()).unwrap();
     // acceptor ランタイム破棄後に受け渡しても、ワーカ側で I/O を続けられる。
     let rt2 = Builder::new_current_thread().build().unwrap();
     rt2.block_on(tx.send(s)).unwrap();
@@ -104,16 +106,23 @@ fn t3_worker_survives_acceptor_shutdown() {
 fn t4_negative_control_move_tokio_stream_without_detach() {
     let rt = acceptor_rt();
     let (l, addr) = rt.block_on(bind());
-    // acceptor 停止後に要求を送り、停止済み reactor に依存するかを観測する。
+    // acceptor の停止完了後にだけ要求を送り、停止済み reactor に依存するかを観測する。
+    let (go, wait) = std::sync::mpsc::channel::<()>();
     let c = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
-        client(addr)
+        let mut c = StdStream::connect(addr)?;
+        c.set_read_timeout(Some(T))?;
+        wait.recv_timeout(T).map_err(std::io::Error::other)?;
+        c.write_all(b"hello")?;
+        let mut buf = [0u8; MSG_LEN];
+        c.read_exact(&mut buf)?;
+        std::io::Result::Ok(buf)
     });
     let stream = rt.block_on(async { l.accept().await.unwrap().0 });
     let w = serve_without_detach(stream);
     // acceptor ランタイムを破棄（reactor 停止）。
     drop(l);
     rt.shutdown_timeout(Duration::from_secs(5));
+    go.send(()).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send((

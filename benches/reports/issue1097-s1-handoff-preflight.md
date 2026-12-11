@@ -32,7 +32,7 @@
 - `src/lib.rs`: `accept_and_detach`（accept → `set_nodelay` → `into_std`）、`serve_echo`（ワーカ文脈で
   `from_std`）、`spawn_local_runtime_worker`（専用スレッド + `build_local` + 有界 mpsc + `spawn_local`）、
   `handoff_via_pool`（`spawn_pinned`）、`serve_without_detach`（陰性対照）、`epoll_instances_watching`（Linux）
-- `tests/handoff.rs`: T1〜T5、`tests/registration.rs`: T6（fd 番号の衝突を避けるため単独ファイル）
+- `tests/handoff.rs`: T1〜T5、`tests/registration.rs`: T6、`tests/registration_control.rs`: T6 の対照ケース（fd 番号の衝突を避けるためそれぞれ単独ファイル）
 
 ```sh
 cargo test --locked --manifest-path benches/spikes/handoff-check/Cargo.toml -- --nocapture
@@ -53,14 +53,19 @@ docker run --rm -v "$PWD":/w -w /w rust:slim cargo test --locked \
 | T5 | `LocalPoolHandle::spawn_pinned` 経由で T1 と同じ内容 | ok | ok |
 | T6 | epoll 登録数: accept 後 1 → `into_std` 後 0 → ワーカの `from_std` 後 1 | 対象外 | ok |
 
-T4（診断。assert せず観測値を出す）: acceptor ランタイムを破棄した後にクライアントが送る構成で、
-macOS は `A Tokio 1.x context was found, but it is being shutdown.`（ワーカ）と接続リセット（クライアント）で
-失敗した。Linux は 8 回繰り返して 2 回が同じ失敗、6 回が成功で**結果が揺れた**。したがって「move しても
-動くことがあるが、登録は acceptor の reactor に残るため acceptor の寿命に依存し、保証はない」が正確な
-観測で、「必ず失敗する」とは言えない。`into_std` / `from_std` を経る方式が決定的に動くことは T3・T6 が示す。
+T4（診断。assert せず観測値を出す）: クライアントは接続後にチャネルで待機し、acceptor ランタイムの
+`shutdown_timeout` 完了後にだけ要求を送る（時間待ちではなく順序で固定。初版は接続前の 500ms sleep で、
+停止前にワーカが echo を完了しうる欠陥があった）。この構成では macOS で 1 回、Linux で 8 回とも
+`A Tokio 1.x context was found, but it is being shutdown.`（ワーカ）と、クライアント側の読み取り失敗
+（`failed to fill whole buffer` / 接続リセット）になった。したがって、`into_std` を経ずに move した
+`tokio::net::TcpStream` は登録が acceptor の reactor に残るため、acceptor 停止後は I/O が進まない。
+`into_std` / `from_std` を経る方式が決定的に動くことは T3・T6 が示す。
 
-T6 の補足: tokio は epoll fd を `dup` して持つため、fdinfo の `ino:` で同一 epoll を 1 個に数えている
-（最初の実装は fd 数で数えて 2 になった）。
+T6 の補足: tokio は epoll fd を `dup` して持つため同じ epoll が複数の fd 番号で見える。Linux の epoll の
+`ino:` は匿名 inode で全インスタンス共通のため独立 epoll の区別に使えず、`fdinfo` 全体（`events` / `data`
+を含む）が一致するものを同一インスタンスとして数えている。検出器の妥当性は対照ケース
+（`tests/registration_control.rs`: mio で独立した 2 つの epoll に同じ fd を登録し、2 と数えられること）で確認した。
+限界として、登録内容が完全に同一の独立 epoll は 1 個に数える。
 
 ## 5. 根拠（tokio 1.54.1 / tokio-util 0.7.19 のソース）
 

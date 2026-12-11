@@ -15,3 +15,7 @@ resolver = "3"
 [dependencies]
 tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+
+[dev-dependencies]
+# T6 の対照ケース（独立した 2 つの epoll に同じ fd を登録）用。`SourceFd` 経由で safe に登録できる。
+mio = { version = "1", features = ["os-poll", "os-ext"] }
