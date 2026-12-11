@@ -244,3 +244,7 @@
   Phase 2・3 issue の対応表を記述。設計のみでコード変更なし。8 章に `jwks-refresh`
   （JWKS の取り直しの仕組み、イシュー #893）の設計と Phase 1 の対応表を追記。
   9 章に `dpop`（DPoP 結合のアクセストークンの検証、イシュー #900）の設計と Phase 2 の対応表を追記）
+- [`world-fastest-plan.md`](./world-fastest-plan.md): 世界最速に向けた性能改善計画 v4
+  （イシュー #1067・#1069、2026-12-12 承認）。層 P・L0〜L6、指標 M1〜M5、受入基準
+  AC1〜AC18、Phase P〜5、退行検知、決定 9 件、対象外（L2・S2・ADR-2 は保留）を記録し、
+  Phase と Issue ツリーの対応表を持つ
