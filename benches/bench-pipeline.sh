@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# M2（HTTP/1.1 pipelining、既定の深さ 16）の計測雛形（イシュー #1084）。
+#
+# oha は pipelining に対応しないため wrk + benches/lib/pipeline.lua を使う（選定根拠は
+# docs/design/bench-load-tools.md、暫定）。計測のみで判定は持たない。
+# wrk が無ければ導入方法を案内して終了コード 2（自動ダウンロードはしない）。
+# 計測前に /dev/tcp で深さ D 本を 1 回で送り、応答が D 本返ることを検査する（BLOCKED は 2）。
+#
+# env: PIPELINE_DEPTH(16) / CONNECTIONS / THREADS(2) / DURATION / RUNS(>=3) / TARGET_BIN
+#   / TARGET_HOST(ループバックのみ) / TARGET_PORT / ENDPOINT(/health) / RESULT_JSON
+#   / PRECHECK_ONLY=1（事前検査だけ実行し wrk を要求しない）
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/open-loop.sh
+source "${SCRIPT_DIR}/lib/open-loop.sh"
+
+[ "$#" -eq 0 ] || {
+    echo "使い方: [env...] $0   （env の一覧はファイル冒頭のコメントを参照）" >&2
+    exit 2
+}
+
+PIPELINE_DEPTH="${PIPELINE_DEPTH:-16}"
+THREADS="${THREADS:-2}"
+ENDPOINT="${ENDPOINT:-/health}"
+PRECHECK_ONLY="${PRECHECK_ONLY:-0}"
+
+ol_require_loopback "${TARGET_HOST}" || exit 2
+ol_validate_posint PIPELINE_DEPTH "${PIPELINE_DEPTH}" || exit 2
+ol_validate_posint CONNECTIONS "${CONNECTIONS}" || exit 2
+ol_validate_posint THREADS "${THREADS}" || exit 2
+ol_validate_posint TARGET_PORT "${TARGET_PORT}" || exit 2
+ol_validate_duration DURATION "${DURATION}" || exit 2
+if ! [[ "${ENDPOINT}" =~ ^/[A-Za-z0-9._~/-]*$ ]]; then
+    echo "エラー: ENDPOINT は / で始まる安全な文字のみ（現在: ${ENDPOINT}）" >&2
+    exit 2
+fi
+if [ "${PRECHECK_ONLY}" != "1" ]; then
+    if ! command -v wrk >/dev/null 2>&1; then
+        echo "エラー: wrk が見つかりません。導入してください（例: brew install wrk / apt install wrk）。自動ダウンロードはしません" >&2
+        exit 2
+    fi
+fi
+check_dependencies
+check_runs_minimum
+
+trap stop_server EXIT
+start_server
+wait_for_health >/dev/null
+
+# timeout が無い環境では最終リクエストの Connection: close による切断に任せる。
+TIMEOUT_CMD=()
+if command -v timeout >/dev/null 2>&1; then TIMEOUT_CMD=(timeout 5); fi
+
+# 深さ D 本を 1 回の書き込みで送り、`HTTP/1.1 <status>` の応答行が D 本返るかを数える。
+pipeline_precheck() {
+    local reqs="" i count
+    for i in $(seq 1 "${PIPELINE_DEPTH}"); do
+        reqs="${reqs}GET ${ENDPOINT} HTTP/1.1\r\nHost: ${TARGET_HOST}\r\n"
+        if [ "${i}" -eq "${PIPELINE_DEPTH}" ]; then reqs="${reqs}Connection: close\r\n"; fi
+        reqs="${reqs}\r\n"
+    done
+    exec 3<>"/dev/tcp/${TARGET_HOST}/${TARGET_PORT}"
+    printf '%b' "${reqs}" >&3
+    # 応答は本文の直後に次の応答行が続くため、行頭ではなく出現数で数える。
+    count="$(${TIMEOUT_CMD[@]+"${TIMEOUT_CMD[@]}"} cat <&3 2>/dev/null | grep -o 'HTTP/1\.1 [0-9][0-9][0-9]' | wc -l | tr -d ' ')"
+    exec 3<&- 3>&-
+    echo "${count}"
+}
+
+got="$(pipeline_precheck)"
+if [ "${got}" != "${PIPELINE_DEPTH}" ]; then
+    echo "BLOCKED: 深さ ${PIPELINE_DEPTH} で送ったが応答が ${got} 本（pipelining が機能していない）" >&2
+    exit 2
+fi
+echo "事前検査 OK: 深さ ${PIPELINE_DEPTH} で ${got} 本の応答"
+[ "${PRECHECK_ONLY}" != "1" ] || exit 0
+
+WRK_VERSION="$(wrk --version 2>&1 | head -1 || true)"
+rps_list=()
+for i in $(seq 1 "${RUNS}"); do
+    out="$(PIPELINE_DEPTH="${PIPELINE_DEPTH}" wrk -t"${THREADS}" -c"${CONNECTIONS}" -d"${DURATION}" \
+        -s "${SCRIPT_DIR}/lib/pipeline.lua" "${TARGET_URL}${ENDPOINT}")"
+    rps="$(printf '%s\n' "${out}" | awk '/^Requests\/sec:/ { print $2 }')"
+    [[ "${rps}" =~ ^[0-9]+([.][0-9]+)?$ ]] || {
+        echo "エラー: wrk の出力から Requests/sec を取得できません" >&2
+        exit 1
+    }
+    rps_list+=("${rps}")
+    echo "run ${i}: ${rps} rps"
+done
+med_rps="$(printf '%s\n' "${rps_list[@]}" | median)"
+echo "pipeline_depth=${PIPELINE_DEPTH} rps(median)=${med_rps}（${WRK_VERSION}）"
+write_result_json "$(jq -n --argjson d "${PIPELINE_DEPTH}" --argjson r "${med_rps}" --arg t "${WRK_VERSION}" \
+    --argjson runs "$(printf '%s\n' "${rps_list[@]}" | to_json_array)" \
+    '{mode:"pipeline", tool:$t, pipeline_depth:$d, rps:$r, rps_runs:$runs}')"
