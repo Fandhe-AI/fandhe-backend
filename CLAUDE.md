@@ -147,6 +147,12 @@ fandhe-backend/
 │   │   │                            # 9 章に `dpop`（DPoP 結合トークンの検証、#900）の設計と Phase 2 の対応表
 │   │   ├── bench-two-host-environment.md  # 2 台構成計測環境（クラウド metal / 自前常設）の構成案・
 │   │   │                            # 費用見積もり・損益分岐・鍵の方針（イシュー #1075、設計のみ・承認待ち）
+│   │   ├── world-fastest-plan.md  # 世界最速に向けた性能改善計画 v4（2026-12-12 承認、ルート
+│   │   │                            # #1067、イシュー #1069）の正本。層 P・L0〜L6、指標 M1〜M5・
+│   │   │                            # 飽和の 4 条件・採否の規則、受入基準 AC1〜AC18（L3 条件付きの
+│   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
+│   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
+│   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
 │   │   └── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
