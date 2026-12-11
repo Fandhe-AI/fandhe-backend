@@ -2,7 +2,7 @@
 
 use per_core_spike::cli::{self, Arm, Config};
 use per_core_spike::stats::{self, Snapshot, WorkerStats};
-use per_core_spike::{arm_a, baseline, limits};
+use per_core_spike::{arm_a, arm_b, baseline, handoff, limits};
 use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,11 +25,14 @@ async fn wait_signal() {
     }
 }
 
-fn emit(cfg: &Config, snap: &Snapshot) {
+fn emit(cfg: &Config, snap: &Snapshot, extra: Option<String>) {
     let Ok(line) = serde_json::to_string(snap) else {
         return;
     };
-    println!("{line}");
+    let mut lines = vec![line];
+    lines.extend(extra);
+    let text = lines.join("\n");
+    println!("{text}");
     let _ = std::io::stdout().flush();
     if let Some(path) = &cfg.stats_file {
         // 一時ファイルへ書いてから rename し、読み手に書きかけを見せない。
@@ -37,7 +40,7 @@ fn emit(cfg: &Config, snap: &Snapshot) {
         tmp.push(".tmp");
         let tmp = std::path::PathBuf::from(tmp);
         if let Err(e) =
-            std::fs::write(&tmp, format!("{line}\n")).and_then(|()| std::fs::rename(&tmp, path))
+            std::fs::write(&tmp, format!("{text}\n")).and_then(|()| std::fs::rename(&tmp, path))
         {
             eprintln!("stats-file write failed: {e}");
         }
@@ -50,6 +53,7 @@ async fn supervise(
     stats: &[Arc<WorkerStats>],
     conn_stats: bool,
     note: Option<String>,
+    extra: &dyn Fn(u128) -> Option<String>,
     mut failed: impl FnMut() -> Option<String>,
 ) -> i32 {
     let started = Instant::now();
@@ -67,16 +71,16 @@ async fn supervise(
     tokio::pin!(sig);
     loop {
         tokio::select! {
-            _ = &mut sig => { emit(cfg, &snap()); return 0; }
+            _ = &mut sig => { emit(cfg, &snap(), extra(started.elapsed().as_millis())); return 0; }
             _ = tokio::time::sleep(Duration::from_millis(200)) => {
                 if let Some(why) = failed() {
                     eprintln!("fatal: {why}");
-                    emit(cfg, &snap());
+                    emit(cfg, &snap(), extra(started.elapsed().as_millis()));
                     return 1;
                 }
                 if cfg.stats_interval_secs > 0 && last.elapsed() >= Duration::from_secs(cfg.stats_interval_secs) {
                     last = Instant::now();
-                    emit(cfg, &snap());
+                    emit(cfg, &snap(), extra(started.elapsed().as_millis()));
                 }
             }
         }
@@ -111,9 +115,45 @@ fn real_main() -> Result<i32, String> {
                 .build()
                 .map_err(|e| e.to_string())?;
             let failure = &running.failure;
-            Ok(rt.block_on(supervise(&cfg, &running.stats, true, None, || {
-                failure.try_recv().ok()
-            })))
+            Ok(rt.block_on(supervise(
+                &cfg,
+                &running.stats,
+                true,
+                None,
+                &|_| None,
+                || failure.try_recv().ok(),
+            )))
+        }
+        Arm::B => {
+            let running = arm_b::start(&cfg).map_err(|e| format!("start failed: {e}"))?;
+            let pin_applied = running
+                .stats
+                .iter()
+                .all(|s| s.pinned.load(std::sync::atomic::Ordering::Relaxed));
+            println!(
+                "{}",
+                limits::render_json(&cfg, Some(cfg.pin && pin_applied))
+            );
+            eprintln!(
+                "per-core-spike arm b listening on {} ({} workers, {})",
+                running.local_addr,
+                cfg.workers,
+                cfg.dispatch.as_str()
+            );
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            let failure = &running.failure;
+            let extra = |ms: u128| {
+                serde_json::to_string(&handoff::snapshot(ms, &running.acceptor, &running.handoff))
+                    .ok()
+            };
+            Ok(
+                rt.block_on(supervise(&cfg, &running.stats, true, None, &extra, || {
+                    failure.try_recv().ok()
+                })),
+            )
         }
         Arm::Baseline => {
             println!("{}", limits::render_json(&cfg, None));
@@ -132,6 +172,7 @@ fn real_main() -> Result<i32, String> {
                     &all,
                     false,
                     Some(baseline::NOTE.to_string()),
+                    &|_| None,
                     move || rx.try_recv().ok(),
                 )
                 .await

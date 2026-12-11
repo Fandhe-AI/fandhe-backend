@@ -8,6 +8,7 @@ pub const MAX_WORKERS: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arm {
     A,
+    B,
     Baseline,
 }
 
@@ -15,6 +16,7 @@ impl Arm {
     pub fn as_str(self) -> &'static str {
         match self {
             Arm::A => "a",
+            Arm::B => "b",
             Arm::Baseline => "baseline",
         }
     }
@@ -26,12 +28,47 @@ pub enum ConnLimit {
     PerWorker,
 }
 
+/// 腕 (b) の配布方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    LeastConn,
+    RoundRobin,
+}
+
+impl Dispatch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Dispatch::LeastConn => "least-conn",
+            Dispatch::RoundRobin => "round-robin",
+        }
+    }
+}
+
+/// 腕 (b) のワーカ側ランタイム。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerRt {
+    CurrentThread,
+    Local,
+}
+
+impl WorkerRt {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkerRt::CurrentThread => "current-thread",
+            WorkerRt::Local => "local",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub arm: Arm,
     pub workers: usize,
     pub pin: bool,
     pub conn_limit: ConnLimit,
+    /// 以下 2 つは `--arm b` のときだけ意味を持つ（他腕では既定値のまま）。
+    pub dispatch: Dispatch,
+    pub worker_rt: WorkerRt,
     pub count_requests: bool,
     pub bind: String,
     pub stats_interval_secs: u64,
@@ -46,6 +83,8 @@ impl Default for Config {
             workers: std::thread::available_parallelism().map_or(1, |n| n.get()),
             pin: false,
             conn_limit: ConnLimit::Shared,
+            dispatch: Dispatch::LeastConn,
+            worker_rt: WorkerRt::CurrentThread,
             count_requests: true,
             bind: DEFAULT_BIND.to_string(),
             stats_interval_secs: 0,
@@ -55,8 +94,9 @@ impl Default for Config {
     }
 }
 
-pub const USAGE: &str = "usage: per-core-spike [--arm a|baseline] [--workers N] [--pin] \
-[--conn-limit shared|per-worker] [--count-requests on|off] [--bind ADDR] \
+pub const USAGE: &str = "usage: per-core-spike [--arm a|b|baseline] [--workers N] [--pin] \
+[--conn-limit shared|per-worker] \
+[--dispatch least-conn|round-robin] [--worker-rt current-thread|local] [--count-requests on|off] [--bind ADDR] \
 [--stats-interval-secs S] [--stats-file PATH] [--print-config]\n  BIND_ADDR env also sets --bind";
 
 /// `args` は argv[0] を除いたもの。`env_bind` は `BIND_ADDR`（引数が優先）。
@@ -68,6 +108,7 @@ pub fn parse<I: IntoIterator<Item = String>>(
     if let Some(b) = env_bind.filter(|b| !b.is_empty()) {
         cfg.bind = b;
     }
+    let (mut dispatch_set, mut rt_set) = (false, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} requires a value"));
@@ -75,6 +116,7 @@ pub fn parse<I: IntoIterator<Item = String>>(
             "--arm" => {
                 cfg.arm = match val("--arm")?.as_str() {
                     "a" => Arm::A,
+                    "b" => Arm::B,
                     "baseline" => Arm::Baseline,
                     v => return Err(format!("invalid --arm: {v}")),
                 }
@@ -93,6 +135,22 @@ pub fn parse<I: IntoIterator<Item = String>>(
                     "shared" => ConnLimit::Shared,
                     "per-worker" => ConnLimit::PerWorker,
                     v => return Err(format!("invalid --conn-limit: {v}")),
+                }
+            }
+            "--dispatch" => {
+                dispatch_set = true;
+                cfg.dispatch = match val("--dispatch")?.as_str() {
+                    "least-conn" => Dispatch::LeastConn,
+                    "round-robin" => Dispatch::RoundRobin,
+                    v => return Err(format!("invalid --dispatch: {v}")),
+                }
+            }
+            "--worker-rt" => {
+                rt_set = true;
+                cfg.worker_rt = match val("--worker-rt")?.as_str() {
+                    "current-thread" => WorkerRt::CurrentThread,
+                    "local" => WorkerRt::Local,
+                    v => return Err(format!("invalid --worker-rt: {v}")),
                 }
             }
             "--count-requests" => {
@@ -118,6 +176,14 @@ pub fn parse<I: IntoIterator<Item = String>>(
     // 実際の上限と食い違う設定ダンプを出さないよう受理しない。
     if cfg.arm == Arm::Baseline && cfg.conn_limit == ConnLimit::PerWorker {
         return Err("--conn-limit per-worker is not supported with --arm baseline".into());
+    }
+    // 腕 (b) 専用の指定を他腕で黙って無視すると、実際と食い違うダンプになる。
+    if cfg.arm != Arm::B && (dispatch_set || rt_set) {
+        return Err("--dispatch / --worker-rt require --arm b".into());
+    }
+    // 腕 (b) は acceptor 1 か所が総上限を握る。ワーカ別上限は腕 (a) の偏り観察用で意味を持たない。
+    if cfg.arm == Arm::B && cfg.conn_limit == ConnLimit::PerWorker {
+        return Err("--conn-limit per-worker is not supported with --arm b".into());
     }
     Ok(cfg)
 }
@@ -162,6 +228,33 @@ mod tests {
         assert!(p(&["--bind"]).is_err());
         assert!(p(&["--arm", "baseline", "--conn-limit", "per-worker"]).is_err());
         assert!(p(&["--arm", "baseline", "--conn-limit", "shared"]).is_ok());
+    }
+
+    #[test]
+    fn arm_b_options() {
+        let c = p(&["--arm", "b"]).unwrap();
+        assert_eq!(
+            (c.dispatch, c.worker_rt),
+            (Dispatch::LeastConn, WorkerRt::CurrentThread)
+        );
+        let c = p(&[
+            "--arm",
+            "b",
+            "--dispatch",
+            "round-robin",
+            "--worker-rt",
+            "local",
+        ])
+        .unwrap();
+        assert_eq!(
+            (c.dispatch, c.worker_rt),
+            (Dispatch::RoundRobin, WorkerRt::Local)
+        );
+        assert!(p(&["--dispatch", "round-robin"]).is_err());
+        assert!(p(&["--arm", "baseline", "--worker-rt", "local"]).is_err());
+        assert!(p(&["--arm", "b", "--dispatch", "x"]).is_err());
+        assert!(p(&["--arm", "b", "--conn-limit", "per-worker"]).is_err());
+        assert!(p(&["--arm", "b", "--conn-limit", "shared"]).is_ok());
     }
 
     #[test]

@@ -1,6 +1,7 @@
-# S1 腕 (a): OS スレッドごとの current_thread ランタイム + SO_REUSEPORT のスパイク（イシュー #1098）。
+# S1 腕 (a): OS スレッドごとの current_thread ランタイム + SO_REUSEPORT（イシュー #1098）、
+# 腕 (b): 1 か所で accept してワーカへ配る構成（イシュー #1099）のスパイク。
 # standalone workspace（空 `[workspace]`）・`publish = false` で、公開クレートの依存グラフ・
-# `cargo package` に現れない。腕 (b)（#1099）は本クレートへ `--arm b` とモジュールを足す。
+# `cargo package` に現れない。
 [package]
 name = "per-core-spike"
 version = "0.0.0"
