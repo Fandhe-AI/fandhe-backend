@@ -31,7 +31,24 @@ DURATION="${PROBE_DURATION:-10}"
 WARMUP="${PROBE_WARMUP:-2}"
 RUNS="${PROBE_RUNS:-1}"
 EXCLUSIVE="${EXCLUSIVE:-0}"
-PROBE_TARGET_DIR="${PROBE_TARGET_DIR:-${SPIKE_DIR}/target}"
+# probe 側の実効出力先。明示の PROBE_TARGET_DIR を優先し、無ければ common.sh と同じ順
+# （CARGO_TARGET_DIR〔相対は WORKSPACE_ROOT 基準〕→ spike の manifest に対する cargo metadata → ${SPIKE_DIR}/target）で決める。
+probe_derive_target_dir() {
+    if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+        case "${CARGO_TARGET_DIR}" in
+            /*) printf '%s\n' "${CARGO_TARGET_DIR}" ;;
+            *) printf '%s\n' "${WORKSPACE_ROOT}/${CARGO_TARGET_DIR}" ;;
+        esac
+        return 0
+    fi
+    local dir=""
+    if command -v cargo >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        dir="$(cargo metadata --format-version 1 --no-deps --manifest-path "${SPIKE_DIR}/Cargo.toml" 2>/dev/null \
+            | jq -r '.target_directory // empty' 2>/dev/null || true)"
+    fi
+    printf '%s\n' "${dir:-${SPIKE_DIR}/target}"
+}
+PROBE_TARGET_DIR="${PROBE_TARGET_DIR:-$(probe_derive_target_dir)}"
 FANDHE_BIN="${FANDHE_BIN:-${BENCH_TARGET_DIR}/release/examples/core-bench}"
 TOKIO_BIN="${TOKIO_BIN:-${PROBE_TARGET_DIR}/release/probe-tokio}"
 EPOLL_BIN="${EPOLL_BIN:-${PROBE_TARGET_DIR}/release/probe-epoll}"
