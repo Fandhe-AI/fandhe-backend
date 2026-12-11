@@ -177,6 +177,11 @@ pub fn parse<I: IntoIterator<Item = String>>(
     if cfg.arm == Arm::Baseline && cfg.conn_limit == ConnLimit::PerWorker {
         return Err("--conn-limit per-worker is not supported with --arm baseline".into());
     }
+    // baseline は multi-thread ランタイムでワーカを CPU へ固定しない。腕 a・b と固定条件が
+    // 異なる比較にならないよう `--pin` は受理しない。
+    if cfg.arm == Arm::Baseline && cfg.pin {
+        return Err("--pin is not supported with --arm baseline".into());
+    }
     // 腕 (b) 専用の指定を他腕で黙って無視すると、実際と食い違うダンプになる。
     if cfg.arm != Arm::B && (dispatch_set || rt_set) {
         return Err("--dispatch / --worker-rt require --arm b".into());
@@ -228,6 +233,7 @@ mod tests {
         assert!(p(&["--bind"]).is_err());
         assert!(p(&["--arm", "baseline", "--conn-limit", "per-worker"]).is_err());
         assert!(p(&["--arm", "baseline", "--conn-limit", "shared"]).is_ok());
+        assert!(p(&["--arm", "baseline", "--pin"]).is_err());
     }
 
     #[test]

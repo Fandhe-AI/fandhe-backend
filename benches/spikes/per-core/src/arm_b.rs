@@ -27,7 +27,23 @@ pub struct RunningArmB {
     pub acceptor: Arc<AcceptorStats>,
     /// acceptor・ワーカの終了（panic・起動失敗含む）の理由が届く。正常運転中は何も来ない。
     pub failure: mpsc::Receiver<String>,
-    _threads: Vec<std::thread::JoinHandle<()>>,
+    // 最後に drop される（フィールド順）。停止通知と join は `Threads::drop` が行う。
+    _threads: Threads,
+}
+
+/// 起動済みスレッドの停止通知と回収。起動途中の失敗・利用側の drop のどちらでも働く。
+struct Threads {
+    shutdown: tokio::sync::watch::Sender<bool>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Threads {
+    fn drop(&mut self) {
+        let _ = self.shutdown.send(true);
+        for t in self.handles.drain(..) {
+            let _ = t.join();
+        }
+    }
 }
 
 /// acceptor からワーカへ渡すもの。permit・guard は接続の終了まで保持される。
@@ -88,6 +104,7 @@ fn make_socket(addr: SocketAddr) -> io::Result<TcpSocket> {
     Ok(s)
 }
 
+type Stop = tokio::sync::watch::Receiver<bool>;
 type Ready = mpsc::Sender<io::Result<Option<SocketAddr>>>;
 
 /// 全ワーカと acceptor が起動してから戻る。1 つでも失敗したら `Err`。
@@ -104,7 +121,12 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
     };
     let (fail_tx, fail_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
-    let mut threads = Vec::new();
+    let (shutdown, _) = tokio::sync::watch::channel(false);
+    // 以降の `?`・早期 return でも drop で起動済みスレッドを停止・join する。
+    let mut threads = Threads {
+        shutdown,
+        handles: Vec::new(),
+    };
     let mut senders = Vec::with_capacity(cfg.workers);
 
     for id in 0..cfg.workers {
@@ -114,7 +136,8 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
         let (count, rt_kind) = (cfg.count_requests, cfg.worker_rt);
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
-        threads.push(
+        let stop = threads.shutdown.subscribe();
+        threads.handles.push(
             std::thread::Builder::new()
                 .name(format!("per-core-b-w{id}"))
                 .spawn(move || {
@@ -129,7 +152,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
                             st.cpu.store(c.id as u64, Ordering::Relaxed);
                         }
                     }
-                    run_worker(rt_kind, rx, st, hs, count, ready_tx);
+                    run_worker(rt_kind, rx, st, hs, count, ready_tx, stop);
                 })?,
         );
     }
@@ -137,7 +160,8 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
         let (st, acc) = (stats.clone(), Arc::clone(&acceptor));
         let policy = cfg.dispatch;
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
-        threads.push(
+        let stop = threads.shutdown.subscribe();
+        threads.handles.push(
             std::thread::Builder::new()
                 .name("per-core-b-acceptor".into())
                 .spawn(move || {
@@ -156,7 +180,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
                         }
                     };
                     rt.block_on(acceptor_loop(
-                        first, shared, senders, st, acc, policy, ready_tx,
+                        first, shared, senders, st, acc, policy, ready_tx, stop,
                     ));
                 })?,
         );
@@ -187,6 +211,7 @@ fn run_worker(
     hs: Arc<HandoffStats>,
     count: bool,
     ready: Ready,
+    stop: Stop,
 ) {
     let mut b = tokio::runtime::Builder::new_current_thread();
     b.enable_all();
@@ -200,7 +225,7 @@ fn run_worker(
         WorkerRt::CurrentThread => match b.build() {
             Ok(rt) => {
                 let _ = ready.send(Ok(None));
-                rt.block_on(worker_loop(rx, hs, server, false));
+                rt.block_on(worker_loop(rx, hs, server, false, stop));
             }
             Err(e) => {
                 let _ = ready.send(Err(e));
@@ -209,7 +234,7 @@ fn run_worker(
         WorkerRt::Local => match b.build_local(tokio::runtime::LocalOptions::default()) {
             Ok(rt) => {
                 let _ = ready.send(Ok(None));
-                rt.block_on(worker_loop(rx, hs, server, true));
+                rt.block_on(worker_loop(rx, hs, server, true, stop));
             }
             Err(e) => {
                 let _ = ready.send(Err(e));
@@ -223,15 +248,23 @@ async fn worker_loop(
     hs: Arc<HandoffStats>,
     server: Arc<Server>,
     local: bool,
+    mut stop: Stop,
 ) {
-    while let Some(Msg {
-        stream,
-        peer,
-        permit,
-        guard,
-        t0,
-    }) = rx.recv().await
-    {
+    loop {
+        let msg = tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            m = rx.recv() => m,
+        };
+        let Some(Msg {
+            stream,
+            peer,
+            permit,
+            guard,
+            t0,
+        }) = msg
+        else {
+            return;
+        };
         // 失敗時は stream・permit・guard が drop されて fd・上限の枠・active が戻る。
         let Ok(stream) = TcpStream::from_std(stream) else {
             hs.errors.fetch_add(1, Ordering::Relaxed);
@@ -252,6 +285,7 @@ async fn worker_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // スパイクのため引数構造体にはまとめない
 async fn acceptor_loop(
     addr: SocketAddr,
     permits: Arc<Semaphore>,
@@ -260,6 +294,7 @@ async fn acceptor_loop(
     acc: Arc<AcceptorStats>,
     policy: Dispatch,
     ready: Ready,
+    mut stop: Stop,
 ) {
     let listener: TcpListener = match make_socket(addr).and_then(|s| s.listen(LISTEN_BACKLOG)) {
         Ok(l) => l,
@@ -273,10 +308,18 @@ async fn acceptor_loop(
     let (mut cursor, mut actives, mut order) = (0usize, vec![0u64; n], Vec::with_capacity(n));
     loop {
         // permit 取得 → accept の順。上限中は accept せずカーネルの backlog に滞留させる。
-        let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-            return;
+        let permit = tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            p = Arc::clone(&permits).acquire_owned() => match p {
+                Ok(p) => p,
+                Err(_) => return,
+            },
         };
-        let (stream, peer) = match listener.accept().await {
+        let accepted = tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            r = listener.accept() => r,
+        };
+        let (stream, peer) = match accepted {
             Ok(v) => v,
             Err(e) => {
                 drop(permit);

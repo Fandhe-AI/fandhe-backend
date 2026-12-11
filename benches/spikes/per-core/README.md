@@ -18,7 +18,7 @@ per-core-spike --print-config        # 設定ダンプのみ出して終了
 |------|------|
 | `--arm a\|b\|baseline` | a: `SO_REUSEPORT` 腕。b: 1 か所で accept して配る腕（下記）。baseline: tokio multi-thread + 現行 `Server::bind().run()`（同一バイナリ・同一ハンドラ） |
 | `--workers N` | 1..=1024。既定は `available_parallelism` |
-| `--pin` | ワーカ i を CPU i へ固定（Linux のみ有効。macOS では `pinned:false` になる） |
+| `--pin` | ワーカ i を CPU i へ固定（Linux のみ有効。macOS では `pinned:false` になる。`--arm baseline` とは併用不可で CLI が拒否する） |
 | `--conn-limit shared\|per-worker` | 接続上限 10,000 を全ワーカ共有（既定）かワーカ別 `ceil(10000/N)` にするか。per-worker は比較専用で、ダンプの `max_connections` が golden と一致しないため Go 判定の根拠に使わない。baseline・腕 b との組み合わせは起動時エラー |
 | `--dispatch least-conn\|round-robin` | 腕 b のみ。既定 least-conn（active 最小のワーカへ。同値は巡回）。他腕との併用は起動時エラー |
 | `--worker-rt current-thread\|local` | 腕 b のみ。既定 current-thread（腕 a と同じ）。local は `LocalRuntime` + `spawn_local`（#589 の `LocalSet` 案相当の比較用） |

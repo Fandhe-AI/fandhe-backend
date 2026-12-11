@@ -174,3 +174,19 @@ fn stats_and_config_formats_match_arm_a() {
     assert!(limits::golden_lines(&ca).contains("max_connections = 10000\n"));
     assert!(limits::golden_lines(&ca).contains("read_timeout_ms = 30000\n"));
 }
+
+#[test]
+fn drop_releases_listener_and_threads() {
+    let cfg = per_core_spike::cli::parse(
+        ["--arm", "b", "--workers", "2", "--bind", "127.0.0.1:0"]
+            .iter()
+            .map(|s| s.to_string()),
+        None,
+    )
+    .unwrap();
+    let run = arm_b::start(&cfg).unwrap();
+    let addr = run.local_addr;
+    drop(run);
+    // drop は join まで行うため、戻った時点で listener は閉じている。
+    assert!(std::net::TcpStream::connect(addr).is_err());
+}
