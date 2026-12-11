@@ -63,6 +63,11 @@ def semantic_errors(doc):
     return errs
 
 
+def _reject_constant(name):
+    # JSON 仕様外の NaN / Infinity / -Infinity を不正として扱う
+    raise ValueError("JSON 仕様外の定数 %s" % name)
+
+
 def validate_file(path):
     p = Path(path)
     if not p.is_file():
@@ -72,7 +77,7 @@ def validate_file(path):
         print("%s: 不正: %d バイト超（上限 %d）" % (path, p.stat().st_size, MAX_BYTES))
         return 1
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant)
     except (ValueError, UnicodeDecodeError) as e:
         print("%s: 不正: JSON として読めない (%s)" % (path, e))
         return 1

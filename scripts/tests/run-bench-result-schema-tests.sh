@@ -46,6 +46,7 @@ negative-value|result
 typo-key|Additional properties
 unsat-empty-sweep|non-empty
 not-json|JSON として読めない
+nan-value|JSON として読めない
 CASES
 
 bash "${VAL}" >/dev/null 2>&1; expect_rc 2 $? "no args exit 2"
