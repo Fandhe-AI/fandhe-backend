@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# noise-controls.sh: 計測ノイズ源（CPU 電力管理・割込み配置・カーネル上限）を固定し、元へ戻す。
+# - 既定は dry-run（何も書かない）。--apply / --restore は Linux かつ root のときだけ書く
+# - 変更は揮発性の実行時設定のみ（再起動で戻る。/etc は触らない）
+# - NUMA 固定・fd 上限はプロセス単位のため適用せず --print-exec-prefix で起動接頭辞を出す
+# - 状態ファイル: 変更前の値を保存。symlink・既存ファイルは拒否。復元は許可パスの行のみ受理
+# - 終了コード: 0 成功 / 1 適用・復元の途中失敗 / 2 引数誤り・前提不足
+# - テスト用差し替え: FANDHE_BACKEND_NOISE_{SYS_ROOT,PROC_ROOT,OS}
+set -euo pipefail
+
+SYS_ROOT="${FANDHE_BACKEND_NOISE_SYS_ROOT:-/sys}"
+PROC_ROOT="${FANDHE_BACKEND_NOISE_PROC_ROOT:-/proc}"
+OS_NAME="${FANDHE_BACKEND_NOISE_OS:-$(uname -s)}"
+
+DRY=0 MODE=dry-run STATE_FILE="" IRQ_CORES="" NIC="" SMT=keep NUMA_NODE="" PRINT_PREFIX=0
+SOMAXCONN=65535 PORT_RANGE="1024 65535" NOFILE=1048576
+
+usage() {
+  cat <<'USAGE'
+usage: noise-controls.sh [--dry-run | --apply --state-file PATH | --restore --state-file PATH]
+         [--irq-cores LIST --nic IFACE] [--smt keep|off] [--somaxconn N] [--nofile N]
+         [--numa-node N --print-exec-prefix]
+USAGE
+}
+die() { echo "noise-controls.sh: $1" >&2; usage >&2; exit 2; }
+
+is_uint() { [[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$1" -gt 0 ]; }
+
+# 許可する書き込み先（正規形 /sys・/proc 始まり）。状態ファイルの検証にも使う。
+ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net|fs)/[a-z0-9_/]+)$'
+
+real_path() {
+  case "$1" in
+    /sys/*) printf '%s' "${SYS_ROOT}${1#/sys}" ;;
+    /proc/*) printf '%s' "${PROC_ROOT}${1#/proc}" ;;
+  esac
+}
+
+PLAN=()   # "正規パス<TAB>目標値"
+plan_add() { [ -e "$(real_path "$1")" ] && PLAN+=("$1"$'\t'"$2") || echo "skip（未対応）: $1" >&2; }
+
+build_plan() {
+  local f cpu_base=/sys/devices/system/cpu n d
+  for f in "${SYS_ROOT}"/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+    [ -e "${f}" ] || continue
+    plan_add "/sys${f#"${SYS_ROOT}"}" performance
+  done
+  if [ -e "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo" ]; then
+    plan_add "${cpu_base}/intel_pstate/no_turbo" 1
+  elif [ -e "${SYS_ROOT}/devices/system/cpu/cpufreq/boost" ]; then
+    plan_add "${cpu_base}/cpufreq/boost" 0
+  else echo "skip（turbo 制御なし）" >&2; fi
+  for d in "${SYS_ROOT}"/devices/system/cpu/cpu[0-9]*/cpuidle/state[0-9]*; do
+    [ -e "${d}/disable" ] || continue
+    n="${d##*state}"
+    [ "${n}" -ge 2 ] && plan_add "/sys${d#"${SYS_ROOT}"}/disable" 1
+  done
+  [ "${SMT}" = off ] && plan_add "${cpu_base}/smt/control" off
+  if [ -n "${IRQ_CORES}" ] && [ -n "${NIC}" ] && [ -r "${PROC_ROOT}/interrupts" ]; then
+    for n in $(grep -F -- "${NIC}" "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true); do
+      plan_add "/proc/irq/${n}/smp_affinity_list" "${IRQ_CORES}"
+    done
+  fi
+  plan_add /proc/sys/net/core/somaxconn "${SOMAXCONN}"
+  plan_add /proc/sys/net/ipv4/ip_local_port_range "${PORT_RANGE}"
+  plan_add /proc/sys/fs/nr_open "${NOFILE}"
+  plan_add /proc/sys/fs/file-max "${NOFILE}"
+  [ -e "${PROC_ROOT}/sys/net/netfilter/nf_conntrack_max" ] && plan_add /proc/sys/net/netfilter/nf_conntrack_max 1048576
+  return 0
+}
+
+current_of() { tr '\n' ' ' <"$(real_path "$1")" | sed -E 's/[[:space:]]+$//'; }
+
+irqbalance_active() {
+  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet irqbalance 2>/dev/null
+}
+
+print_plan() {
+  local e p t
+  for e in "${PLAN[@]+"${PLAN[@]}"}"; do
+    p="${e%%$'\t'*}"; t="${e#*$'\t'}"
+    printf '%s: %s -> %s\n' "${p}" "$(current_of "${p}" 2>/dev/null || echo '?')" "${t}"
+  done
+  echo "irqbalance: 停止予定（systemctl stop irqbalance。現在 active なら）"
+}
+
+require_root_linux() {
+  [ "${OS_NAME}" = Linux ] || die "${MODE} は Linux のみ"
+  [ "$(id -u)" = 0 ] || die "${MODE} は root が必要"
+  [ -n "${STATE_FILE}" ] || die "--state-file が必要"
+}
+
+check_state_path_new() {
+  [ ! -L "${STATE_FILE}" ] || die "状態ファイルが symlink"
+  [ ! -e "${STATE_FILE}" ] || die "状態ファイルが既に存在する（上書きしない）"
+}
+
+do_apply() {
+  local e p t rc=0
+  require_root_linux; check_state_path_new
+  build_plan
+  ( set -o noclobber
+    : >"${STATE_FILE}" ) || die "状態ファイルを作れない"
+  for e in "${PLAN[@]+"${PLAN[@]}"}"; do
+    p="${e%%$'\t'*}"
+    printf '%s\t%s\n' "${p}" "$(current_of "${p}")" >>"${STATE_FILE}"
+  done
+  if irqbalance_active; then
+    printf 'service\tirqbalance\tactive\n' >>"${STATE_FILE}"
+    systemctl stop irqbalance || { echo "irqbalance 停止に失敗" >&2; rc=1; }
+  fi
+  for e in "${PLAN[@]+"${PLAN[@]}"}"; do
+    p="${e%%$'\t'*}"; t="${e#*$'\t'}"
+    printf '%s' "${t}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き込み失敗: ${p}" >&2; rc=1; }
+  done
+  return "${rc}"
+}
+
+# 状態ファイルを全行検証してから書き戻す（不正行が 1 行でもあれば何も書かない）。
+do_restore() {
+  local line p v rc=0
+  [ "${MODE}" = restore-dry ] || require_root_linux
+  [ -n "${STATE_FILE}" ] || die "--state-file が必要"
+  [ -f "${STATE_FILE}" ] && [ ! -L "${STATE_FILE}" ] || die "状態ファイルが通常ファイルでない"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    [ -n "${line}" ] || continue
+    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then continue; fi
+    p="${line%%$'\t'*}"
+    [[ "${p}" =~ ${ALLOW_RE} ]] || die "状態ファイルに許可外の行: ${p}"
+    [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
+  done <"${STATE_FILE}"
+  [ "${MODE}" = restore-dry ] && { echo "状態ファイル検証 OK"; return 0; }
+  while IFS= read -r line || [ -n "${line}" ]; do
+    [ -n "${line}" ] || continue
+    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then
+      systemctl start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
+      continue
+    fi
+    p="${line%%$'\t'*}"; v="${line#*$'\t'}"
+    printf '%s' "${v}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き戻し失敗: ${p}" >&2; rc=1; }
+  done <"${STATE_FILE}"
+  return "${rc}"
+}
+
+print_exec_prefix() {
+  [ -n "${NUMA_NODE}" ] || die "--numa-node が必要"
+  echo "ulimit -n ${NOFILE} && numactl --cpunodebind=${NUMA_NODE} --membind=${NUMA_NODE} --"
+}
+
+main() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) DRY=1; shift ;;
+      --apply) MODE=apply; shift ;;
+      --restore) MODE=restore; shift ;;
+      --state-file) [ $# -ge 2 ] || die "値がない: $1"; STATE_FILE="$2"; shift 2 ;;
+      --irq-cores) [ $# -ge 2 ] || die "値がない: $1"
+        [[ "$2" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || die "--irq-cores の形式が不正"
+        IRQ_CORES="$2"; shift 2 ;;
+      --nic) [ $# -ge 2 ] || die "値がない: $1"
+        [[ "$2" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]] || die "--nic の形式が不正"
+        NIC="$2"; shift 2 ;;
+      --smt) [ $# -ge 2 ] || die "値がない: $1"
+        case "$2" in keep|off) SMT="$2" ;; *) die "--smt は keep か off" ;; esac; shift 2 ;;
+      --somaxconn) [ $# -ge 2 ] || die "値がない: $1"; is_uint "$2" || die "--somaxconn は正の整数"; SOMAXCONN="$2"; shift 2 ;;
+      --nofile) [ $# -ge 2 ] || die "値がない: $1"; is_uint "$2" || die "--nofile は正の整数"; NOFILE="$2"; shift 2 ;;
+      --numa-node) [ $# -ge 2 ] || die "値がない: $1"; [[ "$2" =~ ^[0-9]{1,3}$ ]] || die "--numa-node は整数"; NUMA_NODE="$2"; shift 2 ;;
+      --print-exec-prefix) PRINT_PREFIX=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "未知の引数: $1" ;;
+    esac
+  done
+  if [ "${PRINT_PREFIX}" = 1 ]; then print_exec_prefix; exit 0; fi
+  if [ -n "${IRQ_CORES}" ] && [ -z "${NIC}" ]; then die "--irq-cores には --nic が必要"; fi
+  if [ "${DRY}" = 1 ]; then
+    case "${MODE}" in
+      restore) MODE=restore-dry ;;
+      apply) MODE=dry-run ;;
+    esac
+  fi
+  case "${MODE}" in
+    dry-run) build_plan; print_plan ;;
+    restore-dry) do_restore ;;
+    apply) do_apply ;;
+    restore) do_restore ;;
+  esac
+}
+
+main "$@"

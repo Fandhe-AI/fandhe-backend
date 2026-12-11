@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# env-manifest.sh / noise-controls.sh のセルフテスト（fixture の sysfs・proc を使うオフライン検査）。
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+EM="${ROOT}/benches/lib/env-manifest.sh"
+NC="${ROOT}/benches/noise-controls.sh"
+command -v jq >/dev/null 2>&1 || { echo "jq が必要" >&2; exit 2; }
+
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+PASS=0 FAIL=0
+ok() { PASS=$((PASS + 1)); echo "PASS: $1"; }
+ng() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+check() { # desc expected actual
+  if [ "$2" = "$3" ]; then ok "$1"; else ng "$1 (expected='$2' actual='$3')"; fi
+}
+
+SYS="${T}/sys" PRC="${T}/proc"
+mkdir -p "${SYS}/devices/system/cpu/cpu0/cpufreq" "${SYS}/devices/system/cpu/cpu1/cpufreq" \
+  "${SYS}/devices/system/cpu/cpu0/cpuidle/state2" "${SYS}/devices/system/cpu/smt" \
+  "${SYS}/devices/system/node/node0" "${SYS}/class/net/eth0/queues/rx-0" "${SYS}/class/net/eth0/queues/tx-0" \
+  "${PRC}/sys/net/core" "${PRC}/sys/net/ipv4" "${PRC}/self" "${PRC}/irq/33"
+echo powersave >"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+echo powersave >"${SYS}/devices/system/cpu/cpu1/cpufreq/scaling_governor"
+echo C6 >"${SYS}/devices/system/cpu/cpu0/cpuidle/state2/name"
+echo 0 >"${SYS}/devices/system/cpu/cpu0/cpuidle/state2/disable"
+echo on >"${SYS}/devices/system/cpu/smt/control"
+echo 1 >"${SYS}/devices/system/cpu/smt/active"
+echo 0-3 >"${SYS}/devices/system/node/node0/cpulist"
+echo 1500 >"${SYS}/class/net/eth0/mtu"
+echo 4096 >"${PRC}/sys/net/core/somaxconn"
+printf '32768\t60999\n' >"${PRC}/sys/net/ipv4/ip_local_port_range"
+printf 'Name:\tx\nCpus_allowed_list:\t0-3\nMems_allowed_list:\t0\n' >"${PRC}/self/status"
+echo 0-3 >"${PRC}/irq/33/smp_affinity_list"
+printf ' 33:  1 2  PCI-MSI  eth0-TxRx-0\n' >"${PRC}/interrupts"
+printf 'model name\t: Fixture CPU\nmicrocode\t: 0x1\n' >"${PRC}/cpuinfo"
+echo 'BOOT_IMAGE=x intel_idle.max_cstate=1 quiet' >"${PRC}/cmdline"
+
+run_linux() {
+  FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${SYS}" \
+    FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${PRC}" bash "${EM}" "$@"
+}
+
+# 1. 妥当な JSON と必須キー
+OUT="$(run_linux --nic eth0)"; rc=$?
+check "linux: exit 0" 0 "${rc}"
+check "linux: jq 解釈 + manifest_version" true "$(jq -e '.manifest_version == 1' <<<"${OUT}")"
+check "linux: 必須キー" true "$(jq -e 'has("host") and has("cpu_power") and has("irq_numa") and has("limits") and has("nic") and has("sysctl") and has("build") and has("tools")' <<<"${OUT}")"
+
+# 2. fixture の値
+check "governor 集合" '["powersave"]' "$(jq -c '.cpu_power.governor.value' <<<"${OUT}")"
+check "smt_active" 1 "$(jq -r '.cpu_power.smt_active.value' <<<"${OUT}" | tr -d ' ')"
+check "somaxconn" 4096 "$(jq -r '.limits.somaxconn.value' <<<"${OUT}")"
+check "port_range" "32768 60999" "$(jq -r '.limits.ip_local_port_range.value' <<<"${OUT}")"
+check "Cpus_allowed_list" 0-3 "$(jq -r '.irq_numa.process_cpu_affinity.value' <<<"${OUT}")"
+check "nic irq affinity" 33 "$(jq -r '.irq_numa.nic_irq_affinity.value[0].irq' <<<"${OUT}")"
+check "nic rx queues" 1 "$(jq -r '.nic.rx_queues.value' <<<"${OUT}")"
+
+# 3. 取得不可は理由付き・件数一致
+check "存在しない項目は unavailable" unavailable "$(jq -r '.limits.fs_file_max.status' <<<"${OUT}")"
+check "unavailable は reason 付き" true "$(jq '[.. | objects | select(.status? == "unavailable") | .reason] | all(type == "string" and length > 0)' <<<"${OUT}")"
+check "unavailable_count 一致" "$(jq '[.. | objects | select(.status? == "unavailable")] | length' <<<"${OUT}")" "$(jq '.unavailable_count' <<<"${OUT}")"
+JQDIR="$(dirname "$(command -v jq)")"
+if [ ! -e "${JQDIR}/ethtool" ]; then
+  check "コマンドなしは理由付き" "コマンドなし: ethtool" "$(PATH="${JQDIR}" FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${SYS}" \
+    FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${PRC}" "${BASH}" "${EM}" 2>/dev/null | jq -r '.tools.ethtool.reason')"
+fi
+
+# 4. Linux 以外
+OUT="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Darwin bash "${EM}")"; rc=$?
+check "darwin: exit 0" 0 "${rc}"
+check "darwin: governor は Linux 以外" "Linux 以外（Darwin）" "$(jq -r '.cpu_power.governor.reason' <<<"${OUT}")"
+
+# 5. プライバシー
+HN="$(hostname)"
+if jq -e --arg h "${HN}" '[.. | strings | select(. == $h)] | length == 0' <<<"${OUT}" >/dev/null; then ok "hostname を含まない"; else ng "hostname を含む"; fi
+
+# 6. 引数検証
+bash "${EM}" --bogus >/dev/null 2>&1; check "未知の引数は exit 2" 2 "$?"
+FANDHE_BACKEND_ENV_MANIFEST_OS=Linux bash "${EM}" --nic 'eth0;rm' >/dev/null 2>&1; check "不正な --nic は exit 2" 2 "$?"
+ln -s "${ROOT}/Cargo.lock" "${T}/lock-link"
+bash "${EM}" --lock "${T}/lock-link" >/dev/null 2>&1; check "symlink の --lock は exit 2" 2 "$?"
+bash "${EM}" --lock "${T}/lock-link" --lock /etc/hosts >/dev/null 2>&1; check "リポジトリ外 --lock は exit 2" 2 "$?"
+
+# 7. 実機で動く
+if bash "${EM}" | jq -e . >/dev/null; then ok "実機で jq -e . が通る"; else ng "実機の出力が不正"; fi
+
+# 8. noise-controls
+nc() { FANDHE_BACKEND_NOISE_SYS_ROOT="${SYS}" FANDHE_BACKEND_NOISE_PROC_ROOT="${PRC}" FANDHE_BACKEND_NOISE_OS=Linux bash "${NC}" "$@"; }
+before="$(find "${T}/sys" "${T}/proc" -type f -exec cat {} + | cksum)"
+PLANOUT="$(nc --dry-run --nic eth0 --irq-cores 2-3 2>/dev/null)"; rc=$?
+check "dry-run: exit 0" 0 "${rc}"
+case "${PLANOUT}" in *"scaling_governor: powersave -> performance"*) ok "dry-run: governor 計画" ;; *) ng "dry-run: governor 計画なし" ;; esac
+case "${PLANOUT}" in *"smp_affinity_list: 0-3 -> 2-3"*) ok "dry-run: irq 計画" ;; *) ng "dry-run: irq 計画なし" ;; esac
+check "dry-run は fixture を書き換えない" "${before}" "$(find "${T}/sys" "${T}/proc" -type f -exec cat {} + | cksum)"
+FANDHE_BACKEND_NOISE_OS=Darwin bash "${NC}" --apply --state-file "${T}/st" >/dev/null 2>&1; check "Linux 以外の --apply は exit 2" 2 "$?"
+printf '/etc/passwd\tx\n' >"${T}/bad-state"
+nc --restore --dry-run --state-file "${T}/bad-state" >/dev/null 2>&1; check "許可外の状態ファイルは exit 2" 2 "$?"
+printf '/proc/sys/net/core/somaxconn\t4096\n' >"${T}/good-state"
+nc --restore --dry-run --state-file "${T}/good-state" >/dev/null 2>&1; check "許可内の状態ファイルは exit 0" 0 "$?"
+nc --irq-cores 'a;b' --nic eth0 >/dev/null 2>&1; check "不正な --irq-cores は exit 2" 2 "$?"
+nc --somaxconn 0 >/dev/null 2>&1; check "不正な --somaxconn は exit 2" 2 "$?"
+
+echo "結果: PASS=${PASS} FAIL=${FAIL}"
+[ "${FAIL}" -eq 0 ]

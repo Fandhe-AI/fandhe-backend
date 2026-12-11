@@ -1068,6 +1068,14 @@ jobs:
       - name: scripts/tests/run-actionlint-tests.sh（セルフテスト・陰性対照）
         run: bash scripts/tests/run-actionlint-tests.sh
 
+      # 計測環境マニフェスト採取（イシュー #1078）の shellcheck とセルフテスト。
+      # shellcheck・jq は ubuntu-latest 同梱。無ければ失敗させる（fail-closed）。
+      - name: shellcheck（benches の環境マニフェスト系スクリプト）
+        run: shellcheck benches/lib/env-manifest.sh benches/noise-controls.sh scripts/tests/run-env-manifest-tests.sh
+
+      - name: scripts/tests/run-env-manifest-tests.sh（セルフテスト）
+        run: bash scripts/tests/run-env-manifest-tests.sh
+
   # --------------------------------------------------
   # fuzz smoke（TASK-15.3-1、#87）: crates/http/fuzz・crates/plugin-jwt/fuzz（イシュー
   # #818、いずれも root workspace から exclude 済み、pay-for-what-you-use）の全 fuzz

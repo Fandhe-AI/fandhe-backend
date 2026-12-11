@@ -51,6 +51,8 @@ cargo build --release --bin axum-ref
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
+| `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
@@ -1044,3 +1046,39 @@ bash benches/webrtc-dc-churn.sh --wait <OUT_DIR> 540
 client 役へ渡る `DURATION_SEC`・`CONCURRENCY`・`LABEL_BYTES`・`REPORT_INTERVAL_SEC`・
 `CLOSE_PC_AT_END`・`POST_CLOSE_IDLE_SEC`（既定値は example の doc 参照）。出力先に
 `rss.csv`・`client.csv`・`summary.txt`・`done` を書く（前回成果物が残る `OUT_DIR` は拒否する）。
+
+## ノイズ管理と環境マニフェスト（イシュー #1078）
+
+計測値のばらつきを抑える固定手順と、計測時の環境を数値と紐付ける記録。
+
+### 環境マニフェスト（`lib/env-manifest.sh`）
+
+```bash
+bash benches/lib/env-manifest.sh --nic eth0 --lock benches/refs/actix-ref/Cargo.lock | jq .
+```
+
+- 読み取り専用・sudo 不要。`jq` が必須（無ければ exit 2）
+- 各葉は `{"status":"ok","value":...}` か `{"status":"unavailable","reason":"..."}`。権限不足・
+  Linux 以外・コマンドなし・未対応カーネルでも項目を落とさず理由を残し、exit 0 で終わる。
+  取得不可の総数は `unavailable_count`
+- 項目: `host`（kernel・microcode・仮想化）、`cpu_power`（governor・turbo・C-state・SMT）、
+  `irq_numa`（irqbalance・NIC の IRQ 配置・NUMA・プロセスの CPU/メモリ許可）、`limits`（fd 上限・
+  somaxconn・ephemeral port・conntrack 等）、`nic`、`sysctl`（許可リストのみ）、`build`、`tools`
+- 入れない情報: hostname・ユーザー名・環境変数・IP・MAC・PCI アドレス・シリアル（生データ公開のため）
+- セルフテスト: `bash scripts/tests/run-env-manifest-tests.sh`（CI の actionlint ジョブで実行）
+
+### 固定の適用と復元（`noise-controls.sh`）
+
+```bash
+bash benches/noise-controls.sh --dry-run --nic eth0 --irq-cores 2-3   # 予定のみ表示
+sudo bash benches/noise-controls.sh --apply --state-file /root/noise.state --nic eth0 --irq-cores 2-3
+sudo bash benches/noise-controls.sh --restore --state-file /root/noise.state
+```
+
+- 適用: governor=performance、turbo 無効、C-state（state2 以降）無効、`--smt off` 時のみ SMT 無効、
+  irqbalance 停止、NIC の IRQ を指定コアへ固定、sysctl（somaxconn・port range・nr_open・file-max・
+  conntrack）。いずれも揮発性で再起動で戻る。変更前の値は状態ファイルへ保存される
+- カーネル引数（`intel_idle.max_cstate=1` `processor.max_cstate=1` 等）は手動で設定する
+- プロセス単位の固定（適用対象外）: `noise-controls.sh --numa-node 0 --print-exec-prefix` が
+  `ulimit -n N && numactl --cpunodebind=0 --membind=0 --` を出す。サーバ・負荷生成の起動時に前置する
+- 適用の前後で `env-manifest.sh` を採り、結果 JSON と一緒に保存する
