@@ -50,7 +50,14 @@ all-features = true
 # 注意: ignore は勧告 ID 単位のため、cookie 0.18 系が将来 0.18.3 未満へ後退しても同 ID では
 # 検出されない。更新時は `cargo tree --manifest-path benches/refs/Cargo.toml -i cookie@0.18.3`
 # （Cargo.lock で 0.18.3 以上であること）を目視で確かめる。
+# RUSTSEC-2025-0012（backoff 0.4.0 が unmaintained）・RUSTSEC-2024-0384（instant 0.1.13 が
+# unmaintained）。推移経路: ntex 4.12.4 → ntex-util 4.12.1 → backoff 0.4.0 → instant 0.1.13。
+# 修正版は無く（"No safe upgrade is available"）、ntex-util 側の置換待ち。いずれも脆弱性ではなく
+# 保守停止の通知で、計測専用・ループバック限定の ntex-ref に限った受容。再検討トリガ: ntex の
+# 更新で ntex-util が backoff を外したとき（その時点で本 ignore を外す）。
 ignore = [
+    { id = "RUSTSEC-2025-0012", reason = "backoff 0.4.0 は unmaintained（脆弱性ではない）。ntex-util 経由で代替なし。計測専用・ループバック限定の ntex-ref のみ。ntex 更新で解消" },
+    { id = "RUSTSEC-2024-0384", reason = "instant 0.1.13 は unmaintained（脆弱性ではない）。ntex-util → backoff 経由で代替なし。計測専用・ループバック限定の ntex-ref のみ。ntex 更新で解消" },
     { id = "RUSTSEC-2026-0258", reason = "h2 0.3 は上流（actix-http 3 / hyper 0.14）固定。計測専用・ループバック限定。actix-ref は auto_h2c(false)・TLS 非構成で h2 に到達しない。上流メジャー更新で解消" },
     { id = "RUSTSEC-2026-0594", reason = "cookie 0.16.2 は actix-web 4 系（最新 4.22.0 でも 0.16 固定）経由で修正版へ上げられない。0.16.2 は `private` feature 無効で PrivateJar がビルドされず、cookie も fork も使わない計測専用バイナリ。cookie 0.18 系は 0.18.3 へ更新済み。ID 単位の ignore のため 0.18 系の後退は Cargo.lock の目視で確認" },
 ]
