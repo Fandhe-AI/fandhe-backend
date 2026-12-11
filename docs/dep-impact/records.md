@@ -8,6 +8,21 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/spikes/handoff-check` を新設（新規依存: tokio-util 0.7.19 を standalone でのみ使用）
+
+S1 前調査（イシュー #1097）の使い捨てスパイクとして `benches/spikes/handoff-check`（standalone workspace、
+`publish = false`）を追加した。root workspace の依存グラフには現れない（root の `cargo metadata` に
+`handoff-check` なし）。`crates/` は無変更で、CI の `dep-audit` の対象外。
+
+- 依存は tokio 1.54.1（root と同じ版、`rt` / `rt-multi-thread` / `net` / `io-util` / `sync` / `time`）と
+  tokio-util 0.7.19（`rt` のみ。root の `Cargo.lock` には無く `benches/refs` と同じ版）。
+  `cargo tree --locked -e normal` は 29 行、`Cargo.lock` は 21 パッケージ
+- `cargo deny --manifest-path benches/spikes/handoff-check/Cargo.toml check --config deny.toml licenses bans`
+  は ok（`deny.toml` の許可リストに未使用の `ISC` があるという警告のみ）。`cargo audit --file
+  benches/spikes/handoff-check/Cargo.lock` は脆弱性なし
+- 自前コードは `#![forbid(unsafe_code)]`。pay-for-what-you-use への影響なし
+- tokio-util をコアへ入れるかは本記録の範囲外（`benches/reports/issue1097-s1-handoff-preflight.md` 7 節）
+
 ## 2026-12-12 — `benches/refs` へ hyper-ref・ntex-ref を追加（新規依存: hyper 1.13.1・hyper-util 0.1.22・http-body-util 0.1.5・ntex 4.12.4 と推移依存）
 
 `benches/refs`（standalone workspace）に比較専用の `hyper-ref`・`ntex-ref` を追加した。root workspace

@@ -1,0 +1,17 @@
+# イシュー #1097: S1 前調査（接続の受け渡しとランタイム API の安定性）の使い捨てスパイク。
+# 計測・検証専用で CI には組み込まず、公開クレートに依存しない。独立 workspace
+# （`benches/refs` と同パターン）のため root の `cargo metadata` / `cargo tree` に現れない。
+# 結果は benches/reports/issue1097-s1-handoff-preflight.md。
+[package]
+name = "handoff-check"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
