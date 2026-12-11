@@ -96,7 +96,7 @@ for src in "${ROOT}"/crates/*/src; do
                     } else if (two == "/*") { inblock = 1; i += 2 }
                     else if (two == "//") { break }
                     else if (ch == "\"") { instr = 1; rawh = -1; out = out "\""; i++ }
-                    else if (ch == "r" && (i == 1 || substr(line, i - 1, 1) !~ /[A-Za-z0-9_]/) && substr(line, i + 1) ~ /^#*"/) {
+                    else if (ch == "r" && (i == 1 || substr(line, i - 1, 1) !~ /[A-Za-z0-9_]/ || (substr(line, i - 1, 1) ~ /[bc]/ && (i == 2 || substr(line, i - 2, 1) !~ /[A-Za-z0-9_]/))) && substr(line, i + 1) ~ /^#*"/) {
                         m = match(substr(line, i + 1), /^#*/); rawh_n = RLENGTH; rawh = rawh_n
                         instr = 1; out = out "\""; i += 1 + rawh_n + 1
                     }
