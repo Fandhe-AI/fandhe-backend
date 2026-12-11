@@ -1134,6 +1134,10 @@ fandhe-backend/
 │   │                                    # `--detach` / `--wait` で長時間実行。PASS/FAIL 判定を
 │   │                                    # 持たない情報提供用で CI には組み込まない。結果は
 │   │                                    # `benches/reports/issue887-webrtc-dc-churn.md`）
+│   ├── spikes/handoff-check/            # S1 前調査（イシュー #1097）の使い捨てスパイク（standalone workspace・
+│   │                                    # CI 非対象・公開クレート非依存）。accept したソケットを `into_std` /
+│   │                                    # `from_std` で別ランタイム（`LocalRuntime`）へ渡せるかを検証する。結果は
+│   │                                    # `benches/reports/issue1097-s1-handoff-preflight.md`
 │   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
