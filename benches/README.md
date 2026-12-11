@@ -48,13 +48,14 @@ cargo build --release --bin axum-ref
 | `compression-blocking-bench.sh` | `plugin-compression` の gzip 圧縮本体（`compress_body`）所要時間（body サイズ別）と `spawn_blocking` ディスパッチ往復コストを比較するマイクロベンチ。`blocking_threshold` しきい値決定・ストリーミング圧縮への適用要否判定の根拠（イシュー #468、`benches/reports/issue468-compression-blocking.md`） |
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
-| `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
-| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
-| `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照
+| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照
+| `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
-| `bench-adversarial.sh` | M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・接続保持）の計測。結果 JSON（スキーマ v1）を出力し、**PASS/FAIL 判定は持たない**。詳細は「bench-adversarial.sh — M4 敵対的負荷」節参照 |
+
+- `bench-adversarial.sh`: M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・接続保持）の計測。結果 JSON（スキーマ v1）を出力し、**PASS/FAIL 判定は持たない**。詳細は「bench-adversarial.sh — M4 敵対的負荷」節参照
 
 ## 実行例
 

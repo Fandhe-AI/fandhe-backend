@@ -609,7 +609,6 @@ bash scripts/docs-site-visual.sh
 - CI 常設化はしない（chromium 常設を self-hosted runner に前提できないため、[[ci]] 規約の
   対象外）。実行結果は `docs/acceptance/issue399-docs-site-visual.md` に記録済み。
 
-
 ## bench-adversarial.sh のセルフテスト
 
 `bash scripts/tests/run-bench-adversarial-tests.sh`（cargo・oha・外部ネットワーク非依存）。

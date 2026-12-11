@@ -64,10 +64,12 @@ rss_now_kib() {
 }
 
 rss_peak_kib() {
-    local pid="$1" sample_file="$2" v
+    local pid="$1" sample_file="$2" v=""
     if [ -r "/proc/${pid}/status" ]; then
         v="$(awk '/^VmHWM:/ {print $2}' "/proc/${pid}/status")"
-    else
+    fi
+    if [ -z "${v:-}" ]; then
+        # /proc が読めない（macOS・サーバ終了後）場合はサンプリング値の最大で代替する
         v="$(sort -n "${sample_file}" 2>/dev/null | tail -1)"
     fi
     printf '%s' "${v}"
@@ -111,7 +113,7 @@ main() {
     local n
     for n in RUNS CLOSE_WAIT_MAX_S VICTIM_SECS VICTIM_CONNECTIONS VICTIM_TIMEOUT ATTACK_DURATION_S \
         SLOW_INTERVAL_S ATTACK_CONNECTIONS HOLD_CONNECTIONS HUGE_HEADER_BYTES PIPELINE_BATCH; do
-        validate_integer "${!n}" "${n}" || exit 2
+        (validate_integer "${!n}" "${n}") || exit 2
     done
     [ "${RUNS}" -ge 1 ] || { echo "エラー: RUNS_ADV は 1 以上" >&2; exit 2; }
 
@@ -163,7 +165,9 @@ main() {
     run_id="$(date -u +%Y%m%dT%H%M%SZ)-${sha:0:12}-adversarial"
     local out="${OUT_DIR:-${BENCH_TARGET_DIR}/bench-adversarial/${run_id}}"
     mkdir -p "${out}/raw"
-    trap adv_cleanup EXIT INT TERM
+    trap adv_cleanup EXIT
+    trap 'adv_cleanup; exit 130' INT
+    trap 'adv_cleanup; exit 143' TERM
 
     local summary="" patterns_json="[]" worst_json="{}"
     for pat in "${PAT_LIST[@]}"; do
@@ -203,13 +207,21 @@ main() {
             run_victim "${rdir}/victim-${t}.json"
             wait "${ADV_CLIENT_PID}" || { echo "エラー: 攻撃クライアントが失敗しました" >&2; exit 1; }
             ADV_CLIENT_PID=""
-            local peak
+            local peak server_alive=true method="ps_sampling"
+            kill -0 "${ADV_SERVER_PID}" 2>/dev/null || server_alive=false
             peak="$(rss_peak_kib "${ADV_SERVER_PID}" "${rdir}/rss-${t}.tsv")"
-            [[ "${peak}" =~ ^[0-9]+$ ]] || { echo "エラー: RSS を取得できませんでした" >&2; exit 1; }
-            local method="ps_sampling"
             [ -r "/proc/${ADV_SERVER_PID}/status" ] && method="vmhwm"
-            jq -n --argjson idle "${idle:-0}" --argjson max "${peak}" --arg m "${method}" \
-                '{idle_kib:$idle,max_kib:$max,method:$m}' >"${rdir}/rss-${t}.json"
+            [ "${server_alive}" = false ] && method="ps_sampling"
+            if [[ "${peak}" =~ ^[0-9]+$ ]]; then
+                jq -n --argjson idle "${idle:-0}" --argjson max "${peak}" --arg m "${method}" --argjson alive "${server_alive}" \
+                    '{idle_kib:$idle,max_kib:$max,method:$m,server_alive:$alive}' >"${rdir}/rss-${t}.json"
+            else
+                # サーバが攻撃中に終了（クラッシュ・OOM）した等。観測値として記録し計測は続行する
+                peak="unavailable"
+                echo "警告: RSS を取得できませんでした（サーバ終了: $([ "${server_alive}" = true ] && echo いいえ || echo はい)）" >&2
+                jq -n --argjson idle "${idle:-0}" --argjson alive "${server_alive}" \
+                    '{idle_kib:$idle,max_kib:null,method:"unavailable",server_alive:$alive}' >"${rdir}/rss-${t}.json"
+            fi
             adv_cleanup
             head -c 65536 "${rdir}/server-${t}.log" >"${rdir}/server-${t}.log.tmp" && mv "${rdir}/server-${t}.log.tmp" "${rdir}/server-${t}.log"
             trials+=("${t}")
@@ -220,7 +232,7 @@ main() {
         local ev
         ev="DOCUMENTED_WORST_CASE_BYTES_$(printf '%s' "${pat}" | tr '[:lower:]' '[:upper:]')"
         if [ -n "${!ev:-}" ]; then
-            validate_integer "${!ev}" "${ev}" || exit 2
+            (validate_integer "${!ev}" "${ev}") || exit 2
             worst_json="$(jq -c --arg p "${pat}" --argjson v "${!ev}" '. + {($p):$v}' <<<"${worst_json}")"
         fi
     done

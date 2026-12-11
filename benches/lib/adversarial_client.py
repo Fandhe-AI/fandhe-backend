@@ -305,6 +305,12 @@ def assemble_case(run_dir, meta, pattern, trials):
         if name.endswith(".json") or name.endswith(".log") or name.endswith(".tsv"):
             raw.append(_file_ref(run_dir, f"{rdir}/{name}"))
 
+    if any(r.get("max_kib") is None for r in rss):
+        dead = sum(1 for r in rss if r.get("server_alive") is False)
+        rss_max = _unav(f"RSS を取得できない試行あり（サーバ終了 {dead}/{len(rss)}）")
+    else:
+        rss_max = statistics.median(r["max_kib"] for r in rss)
+
     a0 = attacks[0]
     cond = lambda op, th, **kw: {"value": None, "threshold": th, "op": op, "met": False,  # noqa: E731
                                  "unavailable_reason": "M4 は飽和を判定しない", **kw}
@@ -318,7 +324,7 @@ def assemble_case(run_dir, meta, pattern, trials):
             "server_cpu": cond("ge", 85), "rps_growth": cond("lt", 5, compared_with_connections=2),
             "loadgen_cpu": cond("lt", 80), "errors": cond("eq", 0, non_2xx=0, conn_errors=0)}},
         "sweep": [], "latency": latency, "perf_stat": None,
-        "result": {"pattern": pattern, "rss_max_kib": statistics.median(r["max_kib"] for r in rss),
+        "result": {"pattern": pattern, "rss_max_kib": rss_max,
                    "time_to_close_ms": ttc, "victim_p99_us": victim_p99,
                    "documented_worst_case_bytes": worst},
         "raw": raw,
