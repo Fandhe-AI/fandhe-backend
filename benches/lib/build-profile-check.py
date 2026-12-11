@@ -40,6 +40,7 @@ ENV_PATTERNS = [
     r"RUSTFLAGS",
     r"CARGO_ENCODED_RUSTFLAGS",
     r"CARGO_BUILD_RUSTFLAGS",
+    r"CARGO_BUILD_TARGET",
     r"CARGO_TARGET_.*_RUSTFLAGS",
 ]
 
@@ -73,7 +74,13 @@ def load(path):
 
 
 def check_manifest(root, rel):
-    prof = load(os.path.join(root, rel)).get("profile", {}).get(PROFILE)
+    profiles = load(os.path.join(root, rel)).get("profile", {})
+    # 継承元 release の個別上書きは bench-compare にも効くため拒否する。
+    rel_prof = profiles.get("release", {})
+    for sub in ("package", "build-override"):
+        if isinstance(rel_prof, dict) and sub in rel_prof:
+            err(f"{rel}: profile.release.{sub} は継承元の個別上書きになるため許可されていません")
+    prof = profiles.get(PROFILE)
     if prof is None:
         err(f"{rel}: [profile.{PROFILE}] がありません")
         return None
@@ -98,6 +105,8 @@ def has_override(cfg):
     build = cfg.get("build", {})
     if isinstance(build, dict) and "rustflags" in build:
         return "build.rustflags"
+    if isinstance(build, dict) and "target" in build:
+        return "build.target"
     target = cfg.get("target", {})
     if isinstance(target, dict):
         for tname, tval in target.items():
