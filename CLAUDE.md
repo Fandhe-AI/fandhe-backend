@@ -1138,6 +1138,11 @@ fandhe-backend/
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）
+│   ├── spikes/per-core/                # S1 腕 (a)（`current_thread` × N + `SO_REUSEPORT`）のスパイク
+│   │                                    # （standalone crate・`publish = false`・CI 非対象、イシュー
+│   │                                    # #1098）。core-bench と同一ハンドラ・既定上限で動かし、設定
+│   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
+│   │                                    # バイナリから動かせる。腕 (b)（#1099）が `--arm b` を足す
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。

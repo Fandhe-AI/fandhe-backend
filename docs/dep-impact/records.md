@@ -8,6 +8,12 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/spikes/per-core` を新設（standalone・新規依存: core_affinity 0.8.3 と推移依存 num_cpus・libc、イシュー #1098）
+
+- 位置づけ: S1 腕 (a) のスパイク。空 `[workspace]`・`publish = false` の standalone で、公開クレート・root workspace の依存グラフ・`cargo package` に現れない（root の `cargo metadata` に `per-core-spike` が出ないことを確認）。
+- 依存: `fandhe-backend-{core,routes,http}`（path）・tokio（rt / rt-multi-thread / net / io-util / time / sync / signal / macros）・serde・serde_json・`core_affinity`（CPU 固定。unsafe は依存内に閉じ、自前コードは `#![forbid(unsafe_code)]`）。`cargo tree --locked` は 49 行。
+- 監査: `cargo deny check licenses bans` は ok、`cargo audit --file Cargo.lock`（34 crate）は脆弱性なし。
+
 ## 2026-12-12 — `benches/refs` へ hyper-ref・ntex-ref を追加（新規依存: hyper 1.13.1・hyper-util 0.1.22・http-body-util 0.1.5・ntex 4.12.4 と推移依存）
 
 `benches/refs`（standalone workspace）に比較専用の `hyper-ref`・`ntex-ref` を追加した。root workspace
