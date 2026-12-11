@@ -204,7 +204,11 @@ main() {
                 sleep 0.2; waited=$((waited + 1))
                 [ "${waited}" -gt 300 ] && break
             done
-            run_victim "${rdir}/victim-${t}.json"
+            if [ -e "${rdir}/ready-${t}" ]; then
+                run_victim "${rdir}/victim-${t}.json"
+            else
+                echo "警告: 攻撃接続が揃わず被害者負荷を計測しません（${pat} #${t}）" >&2
+            fi
             wait "${ADV_CLIENT_PID}" || { echo "エラー: 攻撃クライアントが失敗しました" >&2; exit 1; }
             ADV_CLIENT_PID=""
             local peak server_alive=true method="ps_sampling"
@@ -312,7 +316,7 @@ write_meta() {
                      max_connection_lifetime_s: lim($lt; "抽出失敗"),
                      max_requests_per_connection: lim($mr; "抽出失敗"), max_connections: lim($mc; "抽出失敗")},
             limits_golden: {status: "not_applicable", reason: "limits golden（#1087）未導入"},
-            response_headers: {date: true, content_type: "application/json"}}]
+            response_headers: {date: true, content_type: null}}]
         }' >"${out}/meta.json"
 }
 

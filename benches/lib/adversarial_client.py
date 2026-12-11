@@ -63,6 +63,7 @@ class Stats:
         self.established = 0
         self.first_status = {}
         self.total = 0
+        self.aborted = False
         self.settled = 0
         self.all_settled = asyncio.Event()
 
@@ -96,7 +97,11 @@ async def _wait_close(loop, sock, t0, deadline, stats, on_idle=None, idle=None):
             if on_idle is not None and time.monotonic() < deadline:
                 try:
                     await on_idle()
-                except (OSError, asyncio.TimeoutError):
+                except asyncio.TimeoutError:
+                    # 送信が詰まっただけで EOF・RST は観測していない
+                    stats.not_closed += 1
+                    return
+                except OSError:
                     stats.close_ms.append((time.monotonic() - t0) * 1000)
                     return
             continue
@@ -111,7 +116,7 @@ async def _wait_close(loop, sock, t0, deadline, stats, on_idle=None, idle=None):
             first = False
 
 
-async def _slowloris(loop, args, stats, deadline):
+async def _slowloris(loop, args, stats):
     try:
         sock = await _connect(loop, args.host, args.port)
     except OSError:
@@ -120,6 +125,7 @@ async def _slowloris(loop, args, stats, deadline):
         return
     stats.settle(True)
     t0 = time.monotonic()
+    deadline = t0 + args.close_wait_max  # 接続ごとの観測期限（確立遅延の影響を受けない）
     try:
         await loop.sock_sendall(sock, b"GET /health HTTP/1.1\r\nHost: x\r\nX-Slow: a")
 
@@ -133,7 +139,7 @@ async def _slowloris(loop, args, stats, deadline):
         sock.close()
 
 
-async def _hold(loop, args, stats, deadline):
+async def _hold(loop, args, stats):
     try:
         sock = await _connect(loop, args.host, args.port)
     except OSError:
@@ -142,6 +148,7 @@ async def _hold(loop, args, stats, deadline):
         return
     stats.settle(True)
     t0 = time.monotonic()
+    deadline = t0 + args.close_wait_max
     try:
         await _wait_close(loop, sock, t0, deadline, stats)
     finally:
@@ -180,7 +187,7 @@ async def _huge(loop, args, stats, attack_end):
             sock.close()
 
 
-async def _unread(loop, args, stats, deadline):
+async def _unread(loop, args, stats):
     try:
         sock = await _connect(loop, args.host, args.port, rcvbuf=4096)
     except OSError:
@@ -189,6 +196,7 @@ async def _unread(loop, args, stats, deadline):
         return
     stats.settle(True)
     t0 = time.monotonic()
+    deadline = t0 + args.close_wait_max
     batch = b"GET /hello/x HTTP/1.1\r\nHost: x\r\n\r\n" * args.pipeline_batch
     try:
         # 応答は読まない。書き込みが詰まったら待ち、サーバが閉じて RST になれば検知する
@@ -209,7 +217,6 @@ async def _run_attack(args):
     loop = asyncio.get_running_loop()
     stats = Stats()
     start = time.monotonic()
-    deadline = start + args.close_wait_max
     attack_end = start + args.attack_duration
 
     stats.total = args.connections
@@ -218,19 +225,26 @@ async def _run_attack(args):
     tasks = []
     for _ in range(args.connections):
         if args.pattern == "slowloris":
-            coro = _slowloris(loop, args, stats, deadline)
+            coro = _slowloris(loop, args, stats)
         elif args.pattern == "connection_hold":
-            coro = _hold(loop, args, stats, deadline)
+            coro = _hold(loop, args, stats)
         elif args.pattern == "huge_headers":
             coro = _huge(loop, args, stats, attack_end)
         else:
-            coro = _unread(loop, args, stats, deadline)
+            coro = _unread(loop, args, stats)
         tasks.append(asyncio.ensure_future(coro))
     # 接続の確立を待ってから READY を出す（被害者負荷の開始合図）
     try:
         await asyncio.wait_for(stats.all_settled.wait(), 30)
     except asyncio.TimeoutError:
         pass
+    if stats.established < stats.total:
+        # 攻撃接続が揃わないまま被害者負荷を測らない。READY を出さず中止する
+        stats.aborted = True
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return stats, time.monotonic() - start
     if args.ready_file:
         with open(args.ready_file, "w", encoding="utf-8") as f:
             f.write("READY\n")
@@ -250,6 +264,7 @@ def cmd_attack(args):
         "not_closed": stats.not_closed,
         "connect_errors": stats.connect_errors,
         "established": stats.established,
+        "aborted": stats.aborted,
         "close_wait_max_s": args.close_wait_max,
         "elapsed_s": round(elapsed, 3),
         "close_ms_max": round(max(stats.close_ms), 3) if stats.close_ms else None,
@@ -281,6 +296,8 @@ def _file_ref(run_dir, rel):
 
 
 def _trial_ttc(a):
+    if a.get("aborted"):
+        return None, (f"攻撃接続の確立が揃わず中止（{a['established']}/{a['connections']} 本確立）")
     if a["not_closed"] > 0 or a["close_ms_max"] is None:
         n = a["closed"] + a["not_closed"]
         return None, (f"CLOSE_WAIT_MAX_S={a['close_wait_max_s']} 秒以内に閉じられなかった"
@@ -313,6 +330,10 @@ def assemble_case(run_dir, meta, pattern, trials):
         victims.append(_victim(_load(p)) if os.path.exists(p) else None)
 
     ttcs = [_trial_ttc(a) for a in attacks]
+    if any(a.get("aborted") for a in attacks):
+        for i, n in enumerate(trials):  # 中止試行の被害者負荷は攻撃下の値ではないため採用しない
+            if attacks[i].get("aborted"):
+                victims[i] = None
     bad = [r for v, r in ttcs if v is None]
     ttc = _unav("; ".join(sorted(set(bad)))) if bad else statistics.median(v for v, _ in ttcs)
 
