@@ -1131,6 +1131,11 @@ fandhe-backend/
 │   │                                    # `--max-run-duration` 自己削除・watchdog・`verify-clean` の多段停止、
 │   │                                    # 1 回 10 USD 上限の作成前拒否、`--dry-run` を持つ。セルフテストは
 │   │                                    # `scripts/tests/run-bench-infra-tests.sh`（gcloud スタブ、CI 非配線）
+│   ├── loadgen-ceiling.sh              # 2 台構成で負荷生成機の天井を較正するハーネス（イシュー #1089、
+│   │                                    # `lib/loadgen_ceiling.py`）。server / client / assemble / render。
+│   │                                    # probe-epoll を固定応答サーバとして oha の接続数掃引と到着率の段階を
+│   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
+│   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
 │   ├── microbench.sh                   # 決定的マイクロベンチ（`microbench/`、per-request
 │   │                                    # alloc カウンタ）のビルド・実行・ベースライン比較
 │   │                                    # ラッパー（イシュー #615）。実時間ベンチ（VM ノイズ

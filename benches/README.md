@@ -57,6 +57,7 @@ cargo build --release --bin axum-ref
 | `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 | `aa-mde.sh` | dev-box02 で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
 | `infra/run.sh` | gcloud でサーバ + 負荷生成機の 2 台構成を作り・測り・消す。手動実行専用で、trap・VM 自身の上限・残存 0 件確認の多段停止を持つ（イシュー #1077）。詳細は [`infra/README.md`](infra/README.md) |
+| `loadgen-ceiling.sh` | 2 台構成で負荷生成機の天井を較正する（イシュー #1089）。`server`・`client`・`assemble`・`render` の 4 サブコマンド。手動専用。詳細は「loadgen-ceiling.sh — 負荷生成機の天井較正」節 |
 | `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
 | `bench-pipeline.sh` | M2（HTTP/1.1 pipelining、深さ 16）の計測雛形（イシュー #1084）。wrk + `lib/pipeline.lua`。wrk が無ければ案内して終了コード 2。事前検査で深さ分の応答が返ることを確認する |
 
@@ -1356,6 +1357,26 @@ bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >ben
 - 停止則は N=20→60（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
 - 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
 - 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`
+
+## loadgen-ceiling.sh — 負荷生成機の天井較正（イシュー #1089）
+
+サーバ側で probe-epoll（固定応答、ワーカ 1・2・4・nproc を別ポートで同時起動）を動かし、生成機の oha で
+接続数掃引（閉ループ）と到着率の段階（開ループ）を測る。サーバ全コア 95% 以上・生成機 CPU 70% 未満が
+同時に成り立つ点があるかで、生成機の余裕を判定する。手順・状態は `benches/reports/issue1089-loadgen-ceiling.md`。
+
+```bash
+BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
+  bash benches/infra/run.sh run -- bash benches/loadgen-ceiling.sh client --install-oha
+bash benches/loadgen-ceiling.sh assemble --run-dir benches/out/infra/<run-id> --out benches/reports/loadgen-ceiling-<YYYYMMDD>.json
+bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<YYYYMMDD>.json > benches/reports/loadgen-ceiling-<YYYYMMDD>.md
+```
+
+- 両 VM が `LGC-*` 行を標準出力に出し、`assemble` が時刻窓で突き合わせる（`run.sh` は無変更）。
+- 接続先・bind はプライベート IPv4 のみ。結果に IP・ホスト名・ホームのパスが混ざると出力しない（fail-closed）。
+- `--install-oha` は使い捨て VM 専用の明示 opt-in（oha 1.14.0 を `--locked` で導入）。手元・CI では自動導入しない。
+- 環境変数（client）: `CONNS_LIST` `DURATION` `WARMUP` `RUNS` `WORKERS_LIST` `PORT_BASE` `OPEN_CONNS` `RATE_START` `MAX_STAGES`
+- 終了コード: 0 成功 / 1 実行失敗・結果不正 / 2 前提・入力の誤り
+- セルフテスト: `bash scripts/tests/run-bench-loadgen-ceiling-tests.sh`
 
 ## bench-reject.sh — M5 拒否経路（イシュー #1086）
 
