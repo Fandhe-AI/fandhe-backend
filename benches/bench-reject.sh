@@ -227,12 +227,16 @@ fi
 LOADGEN_CORES=0
 [ -z "${LOADGEN_CPUS}" ] || LOADGEN_CORES="$(cpu_count "${LOADGEN_CPUS}")"
 
-# eff_threads <conns>: 実効並列数。LOADGEN_CPUS 指定時は min(コア数, 接続数)（接続数を超える
-# ワーカーは遊ぶため、分母を全コア数にすると律速を検出できない）。未指定なら 2。
+# eff_threads <conns>: 実効並列数。LOADGEN_CPUS 指定時は min(コア数, 接続数, 64)（接続数を超える
+# ワーカーは遊ぶため、分母を全コア数にすると律速を検出できない。64 は reject-load の
+# --threads 上限）。未指定なら 2。
 eff_threads() {
-    if [ "${LOADGEN_CORES}" -le 0 ]; then echo 2
-    elif [ "$1" -lt "${LOADGEN_CORES}" ]; then echo "$1"
-    else echo "${LOADGEN_CORES}"; fi
+    local n
+    if [ "${LOADGEN_CORES}" -le 0 ]; then echo 2; return; fi
+    n="${LOADGEN_CORES}"
+    [ "$1" -ge "${n}" ] || n="$1"
+    [ "${n}" -le 64 ] || n=64
+    echo "${n}"
 }
 
 # --- 計測ループ ------------------------------------------------------------------------------
