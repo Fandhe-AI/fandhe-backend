@@ -198,35 +198,50 @@ check_state_parent() {
   STATE_FILE="${phys%/}/$(basename -- "${STATE_FILE}")"
 }
 
+# 状態ファイルの 1 行を検証する（apply の保存前と restore で共用。不正なら 1 を返し理由を LINE_ERR へ）。
+IRQB_LINE=$'service\tirqbalance\tactive'
+valid_state_line() {
+  local line="$1" p v
+  LINE_ERR=""
+  [ "${line}" = "${IRQB_LINE}" ] && return 0
+  [[ "${line}" == *$'\t'* ]] || { LINE_ERR="形式が不正"; return 1; }
+  p="${line%%$'\t'*}"; v="${line#*$'\t'}"
+  [[ "${p}" =~ ${ALLOW_RE} ]] || { LINE_ERR="許可外の行: ${p}"; return 1; }
+  valid_state_value "${p}" "${v}" || { LINE_ERR="値が不正: ${p}"; return 1; }
+}
+
+# 不変条件: 現在値を 1 回だけ読む → 保存行をメモリ上で確定・検証 → fd へ書いて成否を確認 →
+# そこで初めて irqbalance 停止と書き換えに進む。変更前の失敗はすべて何も変えずに exit 2。
 do_apply() {
-  local e p t rc=0
+  local e p t cur rc=0 stop_irqb=0
+  local -a save=()
   require_root_linux; check_state_parent; check_state_path_new
   build_plan
-  # 保存する現在値が復元時の検証を通らないなら、何も変更せずに拒否する（復元不能な適用を防ぐ）
-  local cur
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"
-    cur="$(current_of "${p}")"
-    valid_state_value "${p}" "${cur}" || die "現在値が復元可能な形式でない（変更せず中止）: ${p}"
+    cur="$(current_of "${p}" 2>/dev/null)" || die "現在値を読めない（変更せず中止）: ${p}"
+    save+=("${p}"$'\t'"${cur}")
+  done
+  if irqbalance_active; then save+=("${IRQB_LINE}"); stop_irqb=1; fi
+  for e in "${save[@]+"${save[@]}"}"; do
+    valid_state_line "${e}" || die "保存する行が復元時の検証を通らない（変更せず中止）: ${LINE_ERR}"
   done
   # 排他作成（noclobber = O_EXCL）したファイルの fd を保存完了まで保持し、以後はパスを開き直さない。
   local old_umask; old_umask="$(umask)"; umask 077
   set -o noclobber
   { exec 9>"${STATE_FILE}"; } 2>/dev/null || { set +o noclobber; umask "${old_umask}"; die "状態ファイルを作れない"; }
   set +o noclobber; umask "${old_umask}"
-  for e in "${PLAN[@]+"${PLAN[@]}"}"; do
-    p="${e%%$'\t'*}"
-    printf '%s\t%s\n' "${p}" "$(current_of "${p}")" >&9
-  done
-  if irqbalance_active; then
-    printf 'service\tirqbalance\tactive\n' >&9
+  if [ "${#save[@]}" -gt 0 ]; then
+    printf '%s\n' "${save[@]}" >&9 || die "状態ファイルへ書けない（変更せず中止）"
+  fi
+  exec 9>&-
+  if [ "${stop_irqb}" = 1 ]; then
     "${SYSTEMCTL}" stop irqbalance || { echo "irqbalance 停止に失敗" >&2; rc=1; }
   fi
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"; t="${e#*$'\t'}"
     printf '%s' "${t}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き込み失敗: ${p}" >&2; rc=1; }
   done
-  exec 9>&-
   return "${rc}"
 }
 
@@ -252,11 +267,7 @@ do_restore() {
   done <&8
   exec 8<&-
   for line in "${lines[@]+"${lines[@]}"}"; do
-    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then continue; fi
-    [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
-    p="${line%%$'\t'*}"; v="${line#*$'\t'}"
-    [[ "${p}" =~ ${ALLOW_RE} ]] || die "状態ファイルに許可外の行: ${p}"
-    valid_state_value "${p}" "${v}" || die "状態ファイルの値が不正: ${p}"
+    valid_state_line "${line}" || die "状態ファイルの${LINE_ERR}"
   done
   [ "${MODE}" = restore-dry ] && { echo "状態ファイル検証 OK"; return 0; }
   # smt/control を先に戻す。SMT 無効化で offline のままの兄弟 CPU のパスは、
@@ -270,7 +281,7 @@ do_restore() {
       elif [ "${p}" = /sys/devices/system/cpu/smt/control ]; then
         continue
       fi
-      if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then
+      if [ "${line}" = "${IRQB_LINE}" ]; then
         "${SYSTEMCTL}" start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
         continue
       fi

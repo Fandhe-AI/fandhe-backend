@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # env-manifest.sh / noise-controls.sh のセルフテスト（fixture の sysfs・proc を使うオフライン検査）。
 set -uo pipefail
+umask 022   # 状態ファイルの権限検査が実行環境の umask（002 等）に左右されないよう固定する
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 EM="${ROOT}/benches/lib/env-manifest.sh"
@@ -231,6 +232,69 @@ cp "${T}/good-state" "${T}/gp/sub/st"
 ncr --restore --dry-run --state-file "${T}/gp/sub/st" >/dev/null 2>&1; check "restore: 祖先が書き込み可は exit 2" 2 "$?"
 chmod 755 "${T}/gp"
 ncr --restore --dry-run --state-file "${T}/gp/sub/st" >/dev/null 2>&1; check "restore: 祖先が安全なら exit 0" 0 "$?"
+
+# 11. 取得失敗の系統（#1175）: 非 0 終了・空出力・部分失敗はすべて理由付き unavailable
+# 「-r は通るが読み取りが失敗する」経路はファイルをディレクトリへ置き換えて再現する（root でも有効）
+as_dir() { rm -f "$1"; mkdir "$1"; }
+as_file() { rmdir "$1"; printf '%s\n' "$2" >"$1"; }
+na_of() { run_linux --nic eth0 2>/dev/null | jq -r "$1.status"; }
+G1="${SYS}/devices/system/cpu/cpu1/cpufreq/scaling_governor"
+as_dir "${G1}"; check "読み取り失敗: governor の 1 CPU" unavailable "$(na_of .cpu_power.governor)"; as_file "${G1}" powersave
+as_dir "${PRC}/irq/33/smp_affinity_list"; check "読み取り失敗: IRQ affinity" unavailable "$(na_of .irq_numa.nic_irq_affinity)"; as_file "${PRC}/irq/33/smp_affinity_list" 0-3
+as_dir "${PRC}/interrupts"; check "読み取り失敗: interrupts" unavailable "$(na_of .irq_numa.nic_irq_affinity)"
+rmdir "${PRC}/interrupts"; printf ' 33:  1 2  PCI-MSI  eth0-TxRx-0\n 34:  1 2  PCI-MSI  eth01-TxRx-0\n' >"${PRC}/interrupts"
+cp "${PRC}/cpuinfo" "${T}/cpuinfo.bak"; as_dir "${PRC}/cpuinfo"
+check "読み取り失敗: cpuinfo の model" unavailable "$(na_of .host.cpu_model)"; rmdir "${PRC}/cpuinfo"; cp "${T}/cpuinfo.bak" "${PRC}/cpuinfo"
+as_dir "${SYS}/devices/system/cpu/cpu0/cpuidle/state2/disable"; check "読み取り失敗: C-state" unavailable "$(na_of .cpu_power.cstate_states)"
+as_file "${SYS}/devices/system/cpu/cpu0/cpuidle/state2/disable" 0
+as_dir "${PRC}/self/status"; check "読み取り失敗: self/status" unavailable "$(na_of .irq_numa.process_cpu_affinity)"
+rmdir "${PRC}/self/status"; printf 'Name:\tx\nCpus_allowed_list:\t0-3\nMems_allowed_list:\t0\n' >"${PRC}/self/status"
+: >"${SYS}/devices/system/cpu/smt/active"; check "空ファイルは unavailable" unavailable "$(na_of .cpu_power.smt_active)"; echo 1 >"${SYS}/devices/system/cpu/smt/active"
+: >"${SYS}/devices/system/node/node0/cpulist"; check "CPU なし NUMA ノードの空 cpulist は ok" ok "$(na_of .irq_numa.numa_nodes)"; echo 0-3 >"${SYS}/devices/system/node/node0/cpulist"
+mkdir -p "${SYS}/devices/system/cpu/cpufreq"; echo 2 >"${SYS}/devices/system/cpu/cpufreq/boost"
+check "turbo の想定外の値は unavailable" unavailable "$(na_of .cpu_power.turbo)"; rm -r "${SYS}/devices/system/cpu/cpufreq"
+# /proc/cmdline は NUL 区切りでも取りこぼさない
+printf 'BOOT_IMAGE=x\0intel_idle.max_cstate=1\0quiet\0' >"${PRC}/cmdline"
+check "NUL 区切りの cmdline" '["intel_idle.max_cstate=1"]' "$(run_linux --nic eth0 2>/dev/null | jq -c '.cpu_power.cstate_kernel_args.value')"
+echo 'BOOT_IMAGE=x intel_idle.max_cstate=1 quiet' >"${PRC}/cmdline"
+# コマンドの非 0 終了・空出力（fakebin で差し替え）
+FB="${T}/fakebin2"; mkdir -p "${FB}"
+REALGIT="$(command -v git)"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = status ] && exit 128; done\nexec "%s" "$@"\n' "${REALGIT}" >"${FB}/git"
+printf '#!/bin/sh\necho "error: toolchain not installed" >&2\nexit 1\n' >"${FB}/cargo"
+printf '#!/bin/sh\nexit 3\n' >"${FB}/sha256sum"
+printf '#!/bin/sh\nexit 1\n' >"${FB}/getconf"
+printf '#!/bin/sh\nprintf "driver: fixdrv\\nversion: 1\\n"\n' >"${FB}/ethtool"
+chmod +x "${FB}"/*
+OUT="$(PATH="${FB}:${PATH}" run_linux --nic eth0 2>/dev/null)"
+check "git status 失敗は dirty を unavailable" unavailable "$(jq -r '.build.git_dirty.status' <<<"${OUT}")"
+check "cargo の非 0 終了は unavailable（エラー文を版にしない）" unavailable "$(jq -r '.build.cargo.status' <<<"${OUT}")"
+check "sha256 計算失敗は理由を区別" "取得失敗（終了コード 3）: sha256sum Cargo.lock" "$(jq -r '.build.cargo_lock_sha256["Cargo.lock"].reason' <<<"${OUT}")"
+check "getconf 失敗は logical_cpus を unavailable" unavailable "$(jq -r '.host.logical_cpus.status' <<<"${OUT}")"
+check "ethtool の driver は ok" "fixdrv" "$(jq -r '.nic.driver.value' <<<"${OUT}")"
+check "ethtool に firmware-version なしは unavailable" unavailable "$(jq -r '.nic.firmware.status' <<<"${OUT}")"
+check "unavailable_count 一致（失敗注入時）" "$(jq '[.. | objects | select(.status? == "unavailable")] | length' <<<"${OUT}")" "$(jq '.unavailable_count' <<<"${OUT}")"
+# プライバシー: Linux fixture・実機の出力にも hostname を含めない
+for o in "$(run_linux --nic eth0 2>/dev/null)" "$(bash "${EM}" 2>/dev/null)"; do
+  if jq -e --arg h "${HN}" '[.. | strings | select(. == $h)] | length == 0' <<<"${o}" >/dev/null; then ok "hostname を含まない（Linux/実機）"; else ng "hostname を含む（Linux/実機）"; fi
+done
+
+# 12. 保存前検証の系統（#1175）: 現在値は 1 回だけ読み、読めない・復元検証を通らない行があれば何も変えない
+as_dir "${G1}"
+ncr --apply --state-file "${T}/st-readfail" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 現在値を読めないと exit 2" 2 "$?"
+check "apply: 読めない時は状態ファイルを作らない" no "$([ -e "${T}/st-readfail" ] && echo yes || echo no)"
+check "apply: 読めない時は governor を変えない" powersave "$(tr -d '\n' <"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor")"
+as_file "${G1}" powersave
+mkdir -p "${SYS}/devices/system/cpu/cpu0x/cpufreq"; echo powersave >"${SYS}/devices/system/cpu/cpu0x/cpufreq/scaling_governor"
+ncr --apply --state-file "${T}/st-allow" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 許可リスト外のパスは exit 2" 2 "$?"
+check "apply: 許可外時は状態ファイルを作らない" no "$([ -e "${T}/st-allow" ] && echo yes || echo no)"
+check "apply: 許可外時は governor を変えない" powersave "$(tr -d '\n' <"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor")"
+rm -r "${SYS}/devices/system/cpu/cpu0x"
+: >"${T}/sc.log"
+ncr --apply --state-file "${T}/st-ok2" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 正常系 exit 0" 0 "$?"
+check "apply: 保存行はすべて復元検証を通る" 0 "$(ncr --restore --dry-run --state-file "${T}/st-ok2" >/dev/null 2>&1; echo $?)"
+ncr --restore --state-file "${T}/st-ok2" >/dev/null 2>&1; check "restore: 正常系 exit 0" 0 "$?"
 
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]
