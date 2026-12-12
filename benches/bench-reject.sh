@@ -196,13 +196,15 @@ CONTENT_TYPE="${CONTENT_TYPE:-(none)}"
 pid_jiffies() {
     awk '{ sub(/^.*\) /, ""); print $12 + $13 }' "/proc/$1/stat" 2>/dev/null || echo ""
 }
-# expand_cpus <list>: "0-2,5" → "0 1 2 5"
+# expand_cpus <list>: "0-2,5" → "0 1 2 5"（重複は排除して昇順。taskset の実 CPU 数と分母を一致させる）
 expand_cpus() {
     local part out=""
     for part in $(printf '%s' "$1" | tr ',' ' '); do
         case "${part}" in *-*) out="${out} $(seq "${part%-*}" "${part#*-}" | tr '\n' ' ')" ;; *) out="${out} ${part}" ;; esac
     done
-    echo "${out}"
+    # shellcheck disable=SC2086
+    printf '%s\n' ${out} | sort -un | tr '\n' ' ' | sed 's/ $//'
+    echo
 }
 # cores_stat <cpulist>: "busy total"（busy=user+nice+system+irq+softirq、total=8 値の和）の合計。
 cores_stat() {

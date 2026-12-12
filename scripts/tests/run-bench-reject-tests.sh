@@ -137,6 +137,13 @@ guard "RUNS が 0" RUNS=0
 guard "RUNS が非整数" RUNS=abc
 guard "SERVER_CPUS が不正" SERVER_CPUS="a;b"
 
+# (e2) CPU リスト展開は重複を排除する（分母・ワーカー数を taskset の実 CPU 数と一致させる）
+eval "$(sed -n '/^expand_cpus() {/,/^}/p;/^cpu_count() /p' "${SCRIPT}")"
+for c in "2,2:1" "2-3,3:2" "0-2,5:4" "3,1,1-2:3"; do
+  got="$(cpu_count "${c%%:*}")"
+  [[ "${got}" == "${c##*:}" ]] && ok "cpu_count ${c%%:*} = ${got}" || ng "cpu_count ${c%%:*} (got ${got}, want ${c##*:})"
+done
+
 # (f) 構文
 bash -n "${SCRIPT}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
