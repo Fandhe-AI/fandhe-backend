@@ -509,8 +509,8 @@ index abd2ea1..928d60c 100644
 +        }
 +    }
 +
-+    /// 2 本の keep-alive リクエストを送り、`shutdown_flag` を呼び出し側で事前に立てた接続の
-+    /// 応答全文を返す。
++    /// 2 本の keep-alive リクエストを送り、`flag`（事前に、または handler 中に立てる）を
++    /// `shutdown_flag` にした接続の応答全文を返す。
 +    async fn shutdown_roundtrip(server: &Server, flag: &Arc<AtomicBool>) -> String {
 +        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 +        let (mut client, server_stream) = tokio::io::duplex(64 * 1024);

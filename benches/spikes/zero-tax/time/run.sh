@@ -64,6 +64,9 @@ prepare() {
   local l="$1" dir="$2" p
   mkdir -p "$dir"
   git -C "$repo" archive "$rev" | tar -x -C "$dir"
+  # 展開先が別の git 作業ツリー内（TMPDIR 配下等）だと `git apply` が無言で何も当てずに 0 を返す。
+  # 独立したリポジトリにして、パッチ未適用のまま通る fail-open を避ける。
+  git -C "$dir" init -q
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     if ! git -C "$dir" apply --check "$p" 2>&1; then
@@ -72,6 +75,11 @@ prepare() {
     fi
     git -C "$dir" apply "$p"
   done < <(patches_for "$l")
+  # 適用結果の確認（00 が作る入口が無ければ失敗させる）。
+  if [ "$l" != base ] && [ ! -f "$dir/crates/core/src/clock.rs" ]; then
+    echo "error: パッチ適用後に crates/core/src/clock.rs が無い" >&2
+    exit 1
+  fi
 }
 
 target="${CARGO_TARGET_DIR:-$tmp_root/target}"
