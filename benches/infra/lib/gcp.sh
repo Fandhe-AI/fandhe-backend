@@ -178,15 +178,22 @@ bi_vm_deadline() { # <vm>
   printf '%d' $((created + BI_MAX_RUN_MIN * 60))
 }
 
+# 実行ごとの所有識別子（ラベル bench-owner）。同じ run-id の同時実行でも、後始末が他の実行の資源を消さないために使う
+bi_new_owner() { printf 'o%s' "$(LC_ALL=C od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; }
+BI_POLICY_OWNED=0  # 今回の実行が近接配置ポリシーの作成に成功したら 1
+
+# <run-id> [owner]。owner 指定時は今回の実行が所有する資源だけを削除する（他の実行の資源は触らない）
 bi_destroy_run() {
-  local id="$1" name zone rc=0 found=0
+  local id="$1" owner="${2:-}" name zone rc=0 found=0
+  local -a owned_names=()
   if ((BI_DRY_RUN)); then
     for role in server client; do
       bi_gc compute instances delete "$(bi_vm_name "$id" "$role")" --zone "$BENCH_GCP_ZONE" --delete-disks=all
     done
   else
-    local listed
-    listed="$(bi_find_instances "$id")" || {
+    local listed filter="labels.bench-run=$id AND labels.purpose=fandhe-bench"
+    [[ -z "$owner" ]] || filter="$filter AND labels.bench-owner=$owner"
+    listed="$(bi_gc_out compute instances list --filter="$filter" --format='value(name,zone.basename())')" || {
       bi_log "VM の検索に失敗しました。削除できていない可能性があります"
       rc=1
       listed=""
@@ -194,33 +201,53 @@ bi_destroy_run() {
     while read -r name zone; do
       [[ -n "$name" ]] || continue
       found=1
+      owned_names+=("$name")
       bi_gc compute instances delete "$name" --zone "$zone" --delete-disks=all || rc=1
     done <<<"$listed"
     ((found)) || bi_log "ラベル bench-run=${id} の VM はありません"
   fi
-  # 名前の接頭辞で残りのディスク・近接配置ポリシーも片付ける
+  # 残りのディスク・近接配置ポリシーも片付ける
   if ((BI_DRY_RUN)); then
     bi_gc compute resource-policies delete "$(bi_place_name "$id")" --region "$BI_REGION"
   else
-    local pol pols d dz disks
-    pols="$(bi_gc_out compute resource-policies list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name)')" || {
-      bi_log "近接配置ポリシーの検索に失敗しました"
-      rc=1
-      pols=""
-    }
-    while read -r pol; do
-      [[ -n "$pol" ]] || continue
-      bi_gc compute resource-policies delete "$pol" --region "$BI_REGION" || rc=1
-    done <<<"$pols"
-    disks="$(bi_gc_out compute disks list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,zone.basename())')" || {
-      bi_log "ディスクの検索に失敗しました"
-      rc=1
-      disks=""
-    }
-    while read -r d dz; do
-      [[ -n "$d" ]] || continue
-      bi_gc compute disks delete "$d" --zone "$dz" || rc=1
-    done <<<"$disks"
+    local pol preg pols d dz disks
+    if [[ -n "$owner" ]]; then
+      # 所有 VM 名と同名のディスク、今回作成に成功したポリシーのみ（名前の接頭辞では他の実行と区別できない）
+      if ((BI_POLICY_OWNED)); then
+        bi_gc compute resource-policies delete "$(bi_place_name "$id")" --region "$BI_REGION" || rc=1
+      fi
+      for name in "${owned_names[@]}"; do
+        disks="$(bi_gc_out compute disks list --filter="name=\"$name\"" --format='value(name,zone.basename())')" || {
+          bi_log "ディスクの検索に失敗しました"
+          rc=1
+          continue
+        }
+        while read -r d dz; do
+          [[ -n "$d" ]] || continue
+          bi_gc compute disks delete "$d" --zone "$dz" || rc=1
+        done <<<"$disks"
+      done
+    else
+      # ポリシーはプロジェクト全体から探すため、削除先リージョンも検索結果から取る
+      pols="$(bi_gc_out compute resource-policies list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,region.basename())')" || {
+        bi_log "近接配置ポリシーの検索に失敗しました"
+        rc=1
+        pols=""
+      }
+      while read -r pol preg; do
+        [[ -n "$pol" ]] || continue
+        bi_gc compute resource-policies delete "$pol" --region "${preg:-$BI_REGION}" || rc=1
+      done <<<"$pols"
+      disks="$(bi_gc_out compute disks list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,zone.basename())')" || {
+        bi_log "ディスクの検索に失敗しました"
+        rc=1
+        disks=""
+      }
+      while read -r d dz; do
+        [[ -n "$d" ]] || continue
+        bi_gc compute disks delete "$d" --zone "$dz" || rc=1
+      done <<<"$disks"
+    fi
   fi
   ((rc == 0)) || bi_log "警告: 削除に失敗した資源があります。'verify-clean' で確認し手動で削除してください"
   return "$rc"

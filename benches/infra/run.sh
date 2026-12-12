@@ -28,6 +28,7 @@ OUT_BASE="$REPO_ROOT/benches/out/infra"
 CLEANUP_DONE=0
 KEEP_ON_SUCCESS=0 # 1 なら正常終了時は資源を残す（単独 create 用。失敗・中断時は常に削除）
 WATCHDOG_PID=""
+BI_OWNER="" # 実行ごとの所有識別子。空なら destroy は run-id 全体が対象、非空なら今回の実行が作った資源のみ
 
 gc_ssh() { # <vm> <remote-command>
   bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute ssh "$1" --zone "$BENCH_GCP_ZONE" \
@@ -47,7 +48,7 @@ instance_create_cmd() { # <run-id> <role> <machine>
     --image-family "$BI_IMAGE_FAMILY" --image-project "$BI_IMAGE_PROJECT"
     --boot-disk-size "$BI_DISK_SIZE" --boot-disk-type "$BI_DISK_TYPE" --boot-disk-auto-delete
     --network "$BI_NETWORK" --subnet "$BI_SUBNET"
-    --labels "purpose=fandhe-bench,bench-run=${id},role=${role}"
+    --labels "purpose=fandhe-bench,bench-run=${id},bench-owner=${BI_OWNER},role=${role}"
     --max-run-duration "$BI_MAX_RUN" --instance-termination-action DELETE
     --provisioning-model STANDARD
     --metadata enable-oslogin=TRUE
@@ -63,7 +64,8 @@ instance_create_cmd() { # <run-id> <role> <machine>
 preflight() {
   bi_check_cost
   bi_warn_budget
-  # 同じ run-id の資源が既にあれば拒否する（後始末が他の実行の資源を消さないように、trap 有効化前に判定）
+  # 同じ run-id の資源が既にあれば拒否する。確認と作成の間の競合は、後始末を所有ラベル
+  # （bench-owner）で今回の実行の資源に限定することで防ぐ（trap 有効化前に判定）
   if ! bi_count_leftovers "$RUN_ID"; then
     bi_die 2 "run-id=${RUN_ID} の資源が既に存在する（または確認できない）ため作成しません。別の run-id を指定してください"
   fi
@@ -74,6 +76,7 @@ cmd_create() {
   if [[ "$BI_PLACEMENT" == 1 ]]; then
     bi_gc compute resource-policies create group-placement "$(bi_place_name "$id")" \
       --region "$BI_REGION" --collocation collocated --vm-count 2
+    BI_POLICY_OWNED=1 # 作成に成功した場合のみ（名前衝突で失敗したポリシーは他の実行のもの）
   fi
   instance_create_cmd "$id" server "$BI_SERVER_MACHINE"
   instance_create_cmd "$id" client "$BI_CLIENT_MACHINE"
@@ -218,7 +221,7 @@ cleanup() {
   # shellcheck disable=SC2046
   kill $(jobs -p) 2>/dev/null
   bi_log "後始末を実行します（run-id=${RUN_ID}）"
-  bi_destroy_run "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+  bi_destroy_run "$RUN_ID" "$BI_OWNER" || rc=$((rc == 0 ? 1 : rc))
   cmd_verify "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
   exit "$rc"
 }
@@ -238,6 +241,7 @@ start_watchdog() {
 }
 
 cmd_run() {
+  BI_OWNER="$(bi_new_owner)"
   preflight
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -291,6 +295,7 @@ main() {
       bi_validate_run_id "$RUN_ID"
       # 作成前に run-id を出す（途中で失敗しても destroy の対象を特定できる）。
       # 失敗・中断時は作成済みの資源をラベルで削除する（成功時のみ残す）
+      BI_OWNER="$(bi_new_owner)"
       preflight
       printf '%s\n' "$RUN_ID"
       bi_log "run-id=${RUN_ID}"

@@ -119,6 +119,22 @@ reset
 runner bash "${RUN}" create >/dev/null 2>&1
 check "create 成功時は削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
 
+# --- 所有ラベル（同時実行で他の実行の資源を消さない）・ポリシーの削除先リージョン ---
+reset
+runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" create >/dev/null 2>&1
+check "所有ラベル: 作成時に bench-owner を付ける" grep -q 'instances create fandhe-bench-rtest-server.*bench-owner=o[0-9a-f]\{16\}' "${LOG}"
+check "所有ラベル: 後始末の検索は自分の bench-owner に限定" grep -q 'instances list --filter=labels.bench-run=rtest AND labels.purpose=fandhe-bench AND labels.bench-owner=o[0-9a-f]\{16\}' "${LOG}"
+check "所有ラベル: 後始末は名前接頭辞でのディスク・ポリシー一括削除をしない" bash -c "! grep -q 'name~' '${LOG}' || ! grep -q 'disks delete' '${LOG}'"
+reset
+runner BENCH_GCP_COMPACT_PLACEMENT=1 STUB_FAIL_ON="instances create fandhe-bench-rtest-server" bash "${RUN}" create >/dev/null 2>&1
+check "ポリシー作成に成功した実行は自分のポリシーを削除" grep -q 'resource-policies delete fandhe-bench-rtest-place' "${LOG}"
+reset
+runner BENCH_GCP_COMPACT_PLACEMENT=1 STUB_FAIL_ON="resource-policies create" bash "${RUN}" create >/dev/null 2>&1
+check "ポリシー作成に失敗（他の実行と衝突）した実行はポリシーを削除しない" bash -c "! grep -q 'resource-policies delete' '${LOG}'"
+reset
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: ポリシー検索結果に region を含める" grep -q "resource-policies list .*value(name,region.basename())" "${LOG}"
+
 # --- 既存 run-id との衝突・検索失敗 ---
 reset
 : >"${LOG}.vms"

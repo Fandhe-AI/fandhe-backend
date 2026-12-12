@@ -67,7 +67,9 @@ bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
 
 1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行。
    単独の `create` も、途中（2 台目の作成失敗・中断）で失敗した場合は作成済みの資源をラベルで削除します
-   （成功時のみ残す）。run-id は作成前に標準出力へ出します
+   （成功時のみ残す）。run-id は作成前に標準出力へ出します。後始末は実行ごとの所有ラベル
+   （`bench-owner`）と、作成に成功した近接配置ポリシーに限定し、同じ run-id の同時実行でも他の実行の資源を消しません
+   （利用者が明示する `destroy <run-id>` だけが run-id 全体を対象にします）
 2. **VM 自身の上限**: `--max-run-duration` + `--instance-termination-action=DELETE`。手元の機械やスクリプトが落ちても自動削除
 3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`（手元の watchdog の残り時間と、
    VM の作成時刻 + `max-run-duration` から求めた残り寿命の小さい方から算出）。
