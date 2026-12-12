@@ -89,6 +89,17 @@ fn assert_101_response(response: &str) {
     );
 }
 
+/// 応答から `Date: <IMF-fixdate>\r\n` 行をちょうど 1 つ取り除く。時刻依存を排した完全一致比較用
+/// （RFC 9110 6.6.1 により 4xx 応答には `Date` が付く）。書式（29 バイト・末尾 ` GMT`）も検証する。
+fn strip_date(response: &str) -> String {
+    let start = response.find("Date: ").expect("4xx 応答には Date が付く");
+    let end = start + response[start..].find("\r\n").expect("行終端") + 2;
+    let value = &response[start + 6..end - 2];
+    assert!(value.len() == 29 && value.ends_with(" GMT"), "{value:?}");
+    assert_eq!(response.matches("Date: ").count(), 1, "Date は 1 つだけ");
+    format!("{}{}", &response[..start], &response[end..])
+}
+
 /// 426 応答（`handshake::serialize_426`）を厳密に検証する共通ヘルパー
 /// （`Sec-WebSocket-Version` 不一致時のフェイルクローズ応答）。
 ///
@@ -97,7 +108,7 @@ fn assert_101_response(response: &str) {
 /// ヘッダに加え、ボディが空であることも保証する。
 fn assert_426_response(response: &str) {
     assert_eq!(
-        response,
+        strip_date(response),
         "HTTP/1.1 426 Upgrade Required\r\n\
          Sec-WebSocket-Version: 13\r\n\
          Connection: close\r\n\

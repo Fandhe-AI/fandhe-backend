@@ -49,13 +49,16 @@ cargo build --release --bin axum-ref
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
-| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
+| `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
+| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
 | `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
 | `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
+
+- `bench-adversarial.sh`: M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・接続保持）の計測。結果 JSON（スキーマ v1）を出力し、**PASS/FAIL 判定は持たない**。詳細は「bench-adversarial.sh — M4 敵対的負荷」節参照
 
 ## 実行例
 
@@ -844,10 +847,37 @@ gh run list --workflow bench-schedule.yml --limit 5
 [`reports/issue594-perf-tree-summary.md`](reports/issue594-perf-tree-summary.md)
 を参照（イシュー #594）。
 
+## bench-adversarial.sh — M4 敵対的負荷
+
+`docs/design/world-fastest-plan.md` 4.1 節の指標 M4 を、`core-bench` に対して計測するハーネス（イシュー #1085）。
+上限・タイムアウトの挙動を数字で見るためのもので、**PASS/FAIL は判定しない**。
+
+```bash
+QUICK=1 ./benches/bench-adversarial.sh                       # 短縮（RUNS=1・CLOSE_WAIT_MAX_S=15 等）
+PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
+```
+
+- 前提: `oha`・`jq`・`curl`・`python3`（標準ライブラリのみ。自動導入はしない）。`ulimit -n` が不足なら実行前に exit 2
+- **外部へは向けられない**: `TARGET_HOST` は loopback のリテラル IP（`127.0.0.0/8`・`::1`）のみ。名前・`0.0.0.0` は exit 2。
+  クライアントも接続前と接続後（`getpeername`）に再検査する。`TARGET_URL` は指定不可。接続先は自分が起動したサーバのみで、ポート使用中なら中止する
+- 出力: `${BENCH_TARGET_DIR}/bench-adversarial/<run-id>/result.json`（`OUT_DIR` で変更可）と `raw/<case-id>/`。
+  `benches/validate-result.sh`（#1079）があれば検証し、無ければ SKIP を表示する
+- パターン（試行ごとにサーバを再起動）: `slowloris`（不完全ヘッドを `SLOW_INTERVAL_S` ごとに 1 バイト延長）/
+  `unread_pipelining`（応答を読まず pipelining を書き続ける）/ `huge_headers`（`HUGE_HEADER_BYTES` のヘッダを張り直しながら送る）/
+  `connection_hold`（`HOLD_CONNECTIONS` 本を無送信で保持）
+- 値の定義:
+  - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ（サーバ終了等）失敗にせず `unavailable` として記録し計測は続行する
+  - `time_to_close_ms`: 各攻撃接続の開始からサーバ起因の切断までの最大値。`CLOSE_WAIT_MAX_S`（既定 360 秒）以内に閉じない接続があれば `unavailable`（閉じないこと自体はハーネスの失敗にしない）
+  - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`。被害者計測の窓（`victim-N.window.json` の `start_epoch`〜`end_epoch`）の全体が、攻撃接続が 1 本以上開いていた 1 つの区間に収まらない試行は採用せず unavailable にする。区間は攻撃側の `attack-N.json` の `alive_intervals`（`[開始, 終了]` の epoch 秒。接続の確立で +1・close/切断検出で -1 として数え、再接続の空き 0.5 秒以下は連結）と `last_alive_epoch`（最後に接続が開いていた時刻）で、`finished_epoch`（全タスクの完了時刻。`huge_headers` は全接続が切れた後も再接続を試みるため保持を意味しない）は判定に使わない。これらの値が無い・不正な試行も不採用（fail-closed）。`rustflags` は実効値、`SKIP_BUILD`・外部バイナリ指定では `unknown`
+  - `documented_worst_case_bytes`: doc に最悪総量の記載があるパターンだけ `DOCUMENTED_WORST_CASE_BYTES_<PATTERN>`（例 `_SLOWLORIS`）で与える。未指定は `unavailable`。上限値は `targets[].limits` に載るので、doc の式と照合できる
+- `axes` は `plaintext_small` / `keep_alive` に固定（M4 は応答サイズ・接続寿命を振らないため）。`saturation` は `not_applicable`
+- 環境マニフェスト（#1078）・limits golden（#1087）は未導入のため該当項目は `unavailable` / `not_applicable`
+- セルフテスト（cargo・oha 非依存）: `bash scripts/tests/run-bench-adversarial-tests.sh`
+
 ## bench-compare.sh — 他フレームワーク横並び比較（情報提供用）
 
 `bench-accept.sh` の受け入れ判定は axum-ref のみを baseline とする（REQ-1 / NFR-1 / NFR-2 の
-基準が「axum 比」で定義されているため）。一方、対外説明・記事化では actix-web / Rocket 等の
+基準が「axum 比」で定義されているため）。一方、対外説明・記事化では actix-web / Rocket / hyper / ntex 等の
 他フレームワークとの横並びの数値が求められる。`bench-compare.sh` はそのための
 **判定を持たない**比較ハーネスで、既存の 3 スクリプト（`bench-http.sh` / `bench-rss.sh` /
 `bench-footprint.sh`）を対象バイナリごとに順に呼び出し、`RESULT_JSON` の機械可読出力から
@@ -855,7 +885,8 @@ Markdown の比較表を組み立てる。先頭に指定した対象を比率�
 
 ### 参照実装（`benches/refs/`）
 
-`benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）の参照実装を持つ
+`benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）・hyper 素実装（`hyper-ref`）・ntex（`ntex-ref`）・
+xitca-web（`xitca-ref`）の参照実装を持つ
 standalone workspace（`crates/http/fuzz`・`benches/microbench` と同パターン。root
 `Cargo.toml` の `[workspace] exclude` に登録済み）。root workspace の `cargo metadata` /
 `cargo tree` / `cargo geiger` にこれらの依存は一切現れず、公開対象クレートの依存監査・
@@ -863,7 +894,7 @@ pay-for-what-you-use 検証に影響しない。
 
 `benches/refs/Cargo.lock` はコミット対象（`benches/microbench` と同じ例外。比較レポートの
 再現性のため依存版を固定する）。依存監査は本 workspace 専用の `benches/refs/deny.toml`
-（root `deny.toml` を汚さず、actix-web / Rocket 由来の推移依存への判断を隔離）で
+（root `deny.toml` を汚さず、actix-web / Rocket / ntex 由来の推移依存への判断を隔離）で
 `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
 を実行する。評価結果と採否根拠は `docs/dep-impact/records.md` に記録している。
 
@@ -874,6 +905,107 @@ pay-for-what-you-use 検証に影響しない。
 単一スレッドランタイム、Rocket のリクエストログを `Critical` に下げていること等）は
 各 `src/main.rs` の doc comment に記録している。
 
+### hyper-ref・ntex-ref の出典・版・揃えた条件
+
+出典は作者以外が確認できる公式例とし、版は `Cargo.toml` で `=` 固定する（`Cargo.lock` もコミット）。
+ハンドラだけを 4 エンドポイントへ差し替え、サーバ構成は出典のまま使う（差分は各 `src/main.rs` 冒頭）。
+
+| 実装 | 版 | 出典（commit） | 出典との差分 |
+|------|----|----------------|--------------|
+| `hyper-ref` | hyper 1.13.1（`http1`・`server` のみ、h2 なし）・hyper-util 0.1.22・http-body-util 0.1.5 | [hyperium/hyper `examples/hello.rs`](https://github.com/hyperium/hyper/blob/16ac4b5f42b0933d95ae9782c635d5d4c7173afc/examples/hello.rs)（tag `v1.13.1`、`16ac4b5f42b0933d95ae9782c635d5d4c7173afc`） | 手書きルーティング、`/echo` の body 収集に 1 MiB 上限 |
+| `ntex-ref` | ntex 4.12.4（`tokio` ランタイム、`ws` feature なし） | [ntex-rs/ntex `ntex/examples/basic.rs`](https://github.com/ntex-rs/ntex/blob/973836a5bdcf72951683a3eb182632e613d5261d/ntex/examples/basic.rs)（crates.io の `.cargo_vcs_info.json` の `973836a5bdcf72951683a3eb182632e613d5261d`） | Logger・DefaultHeaders・keep-alive 無効・worker 数 1 を外し既定へ。`HttpResponse` を明示構築 |
+
+TechEmpower Round 23（`TechEmpower/FrameworkBenchmarks` tag `R23`、`523534bb61450e3522d775a749ad060753e26e3a`
+の `frameworks/Rust/hyper`・`frameworks/Rust/ntex`）は採用していない。版が古く（hyper 0.14・
+ntex 2.8）、`/plaintext`・`/json` で本ハーネスの 4 エンドポイントと一致せず、独自アロケータ・
+`native-cpu` に依存してビルド条件の統一（#1080）に反するため。ntex の `compio` / `neon` ランタイム変種は
+未計測（`tokio` で I/O ランタイムを fandhe・axum・hyper と揃えた）。
+
+**応答ヘッダ**（実測、`curl -i`。ヘッダ名の集合）:
+
+| エンドポイント | fandhe（core-bench） | hyper-ref / ntex-ref |
+|----------------|----------------------|----------------------|
+| `GET /health`・`/hello/{name}` | Content-Length | Content-Length、**Date** |
+| `GET /users/{id}`・`POST /echo` | Content-Type: application/json、Content-Length | 同左、**Date** |
+| 404 / 405 | Content-Length: 0 | Content-Length: 0、**Date** |
+
+差は Date だけ。fandhe は未付与（#1064 で付与予定）で、付与後に一致する。Server は 3 者とも付けず、
+Connection は keep-alive 継続中は付かない。なお `actix-ref` の `/health`・`/hello` は
+`Content-Type: text/plain; charset=utf-8` を付けており fandhe と一致しない（本変更の対象外）。
+
+**DoS 上限の既定値**（各フレームワークの既定のまま。上限を緩めた構成の数値を根拠にしない）:
+
+| 項目 | fandhe | hyper 1.13.1 | ntex 4.12.4 |
+|------|--------|--------------|-------------|
+| ヘッダ総量 | 16 KiB | 約 400 KiB（`max_buf_size` 8192 + 4096 × 100） | 開始行 16 KiB・バッファ 64 KiB |
+| ヘッダ数 | 100 | 100 | 96 |
+| body | 1 MiB（超過 413） | 上限なし（`hyper-ref` は `/echo` に 1 MiB を課す） | 256 KiB（`Bytes` extractor 既定、超過 413） |
+| ヘッダ読み取り時限 | 30 s | 既定 30 s だがタイマ未設定のため無効 | 1 s 基準（レート 256 B・最大 +15 s） |
+| write timeout | 30 s | なし | 10 s |
+| 最大接続数 | 10,000 | なし | ntex 既定（`HttpServer::maxconn`） |
+| 接続寿命 | 300 s | なし | keep-alive 5 s |
+
+### xitca-ref の出典と比較条件（イシュー #1082）
+
+性能改善計画 v4（`docs/design/world-fastest-plan.md`「比較対象と公正さ」）が定める比較対象の
+うち xitca-web。自作せず、出典を版（コミット）で固定した上流の形を起点に、ハーネス契約の
+4 エンドポイントへ最小限だけ適合させている。may-minihttp は下記の理由で比較対象にしない。
+
+| 項目 | xitca-ref |
+|------|-----------|
+| 採用版（`=` で固定） | `xitca-web` 0.8.3（crates.io、2026-08-29 公開）、`xitca-http` 0.9.8 |
+| 出典 | `HFQR/xitca-web`（`web/`）の公式 Quick start 形。crates.io 同版の vcs sha1 `71c0e95c7e8bf150dfd1a9f4e7a3a1ee355a8a2e` |
+| 既定ポート | `127.0.0.1:3008` |
+| 上流からの逸脱 | `/hello/{name}`・`/users/{id}`・`/echo`・400 応答を追加（`json` / `params` feature の extractor）。サーバ構成は既定 |
+| 採らなかった差分 | 独自アロケータ・`io-uring`・ワーカ数調整。feature は既定 `http1` + `json` + `params` のみ（h2 / h3 / TLS なし） |
+| ライセンス | Apache-2.0 |
+
+**may-minihttp を比較対象にしない理由**: (1) `may_minihttp` 0.1.11 はリクエストヘッドの
+受信バッファに上限が無く、上流 API に上限を設定する口も無い。(2) fork して上限を入れる、
+または前段に中継プロキシ（防御層）を足すと、「上流の既定どうし」の比較にならず、中継の
+コストが性能値に混ざって比較として成立しない。(3) 上流がヘッド上限を入れた時点で再検討する
+（イシュー #1082）。
+
+**保守状況（2026-12-12 時点）**: `xitca-web` は 0.8.3（2026-08-29）、最終コミット
+2026-10-22。archived ではなく、RustSec の該当勧告は無い（`cargo audit`）。
+
+**unsafe 量**（`cargo geiger` 0.13.0、2026-12-12、`--output-format Json`、バイナリの
+依存ツリー全体。「used」はビルドに到達する分）: 34 パッケージ、unsafe 関数（used）120・
+unsafe 式（used）7,408、`#![forbid(unsafe_code)]` のパッケージ 8。内訳は `xitca-web`・
+`xitca-http`・`xitca-server`・`xitca-io`・`xitca-router`・`xitca-service` がいずれも forbid で
+0、`xitca-unsafe-collection` 2 / 237、`tokio-uring-xitca` 0 / 30（io-uring は有効化せず、
+Linux 以外でも依存として解決される）。`tokio`・`memchr`・`bytes`・`socket2`・`httparse` が
+大きな割合を占める。参照実装自体は `#![forbid(unsafe_code)]`。
+
+**応答ヘッダの差**（実機の `curl -i` 採取、`GET /health`。名前は各実装の出力のまま）:
+
+| 実装 | ステータス行 | `Date` | `Server` | `Content-Type`（`/health`） | 本文長 |
+|------|-------------|--------|----------|----------------------------|--------|
+| axum-ref | `200 OK` | あり | なし | `text/plain; charset=utf-8` | `content-length` |
+| actix-ref | `200 OK` | あり | なし | 同上 | `content-length` |
+| xitca-ref | `200 OK` | あり | なし | 同上 | `content-length` |
+| core-bench（fandhe） | `200 OK` | **なし**（#1064 で対応予定） | なし | なし | `Content-Length` |
+
+ヘッダの整合は上流に手を入れず、差をここに記録するにとどめる。fandhe に `Date` が入った後に
+この表を更新する。
+
+**DoS 上限の既定値**（変更せず既定のまま比較する。根拠は各版のソース）:
+
+| 項目 | fandhe | xitca-web 0.8.3 |
+|------|--------|-----------------|
+| 最大ヘッダ数 | 100（`MAX_HEADER_COUNT`） | 64 |
+| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） |
+| body 上限 | 1 MiB（`MAX_BODY_BYTES`） | `Json` extractor 1 MiB |
+| keep-alive / ヘッド受信タイムアウト | 読み取り 30 秒（`DEFAULT_READ_TIMEOUT`） | 各 5 秒 |
+| 接続あたりの最大リクエスト数・最大接続数 | 1,000 / 10,000 | 未確認（設定項目なし） |
+
+xitca-web は既定で fandhe より緩い上限（ヘッド 1 MiB）を持つ。この数値は攻撃入力への耐性を
+比較した結果ではなく、既定構成の実測として読む。v4 の方針どおり、上限を緩めた構成の数値を
+最速の根拠にはしない。xitca-web は不正リクエストで `connection: close` 付きの 400 を返す。
+
+**実行モデル**: xitca-web は worker スレッドごとの単一スレッドランタイム（論理コア数）。
+axum・fandhe の tokio マルチスレッドとは形が異なり、既定のまま比較する。
+
 ### 実行手順
 
 ```bash
@@ -882,12 +1014,15 @@ cargo build --release -p axum-ref
 cargo build --release --example core-bench -p fandhe-backend-core
 cargo build --release --locked --manifest-path benches/refs/Cargo.toml
 
-# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で 4 実装を横並び計測する
+# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で 6 実装を横並び計測する
 REPORT_MD=/tmp/compare.md ./benches/bench-compare.sh \
   axum=target/release/axum-ref \
   fandhe-backend=target/release/examples/core-bench \
   actix-web=benches/refs/target/release/actix-ref \
-  rocket=benches/refs/target/release/rocket-ref
+  rocket=benches/refs/target/release/rocket-ref \
+  hyper=benches/refs/target/release/hyper-ref \
+  ntex=benches/refs/target/release/ntex-ref \
+  xitca-web=benches/refs/target/release/xitca-ref
 ```
 
 ### 専用パラメータ（env で上書き可能）
@@ -1082,3 +1217,62 @@ sudo bash benches/noise-controls.sh --restore --state-file /root/noise.state
 - プロセス単位の固定（適用対象外）: `noise-controls.sh --numa-node 0 --print-exec-prefix` が
   `ulimit -n N && numactl --cpunodebind=0 --membind=0 --` を出す。サーバ・負荷生成の起動時に前置する
 - 適用の前後で `env-manifest.sh` を採り、結果 JSON と一緒に保存する
+=======
+## 結果 JSON スキーマ v1（イシュー #1079）
+
+今後のハーネスが出す結果の正本は JSON とし、数値が環境・設定から切り離されないようにする。
+md レポートは JSON から生成し、手で数値を書き写さない（md 生成器は各ハーネス側で持つ）。
+既存の `RESULT_JSON`（`bench-http.sh` 等）と probe-null の `result.json` は対象外で、互換も移行もしない。
+
+- スキーマ: `benches/schema/bench-result-v1.schema.json`（JSON Schema draft 2020-12。参照はローカルの `#/$defs` のみ）
+- サンプル: `benches/schema/examples/v1/`（`full-saturated.json`・`m1-unsaturated.json`・`m1-unmeasurable.json`）。値は架空（run label は `example`）
+- 検証: `bash benches/validate-result.sh <result.json>...`（0 妥当 / 1 不正 / 2 前提・使い方の誤り）
+- 前提: `python3` と `jsonschema==4.26.0`（`python3 -m pip install --user "jsonschema==4.26.0"`。自動導入はしない）。入力は 2 MiB まで
+- セルフテスト: `bash scripts/tests/run-bench-result-schema-tests.sh`（手動実行）
+
+### 内容
+
+| 項目 | 内容 |
+|------|------|
+| `run` / `harness` | run ID・UTC 時刻・commit・dirty・負荷ツール |
+| `environment` | 環境マニフェスト（kernel・microcode・cpu_model・governor・turbo・cstate・smt・nic・numa・sysctl・rustc・tool_versions）。取得不可は理由付き |
+| `targets[]` | 設定ダンプ: `Cargo.lock` の sha256・ビルド設定・feature・有効な全上限・golden 一致・応答ヘッダ |
+| `cases[]` | 指標 `M1`/`M1p`/`M2`/`M3`/`M4`/`M5`、軸（応答サイズ・接続寿命）、負荷モデル、飽和判定、接続数 sweep、HDR 要約、perf stat、主要値 `result`、生データ参照 |
+
+- 取得不可の値は黙って欠落させず `{"unavailable": {"reason": "..."}}` で書く（`cases[].latency`・`perf_stat` も同様で、`null` は許さない）
+- 未知のキーは打ち間違い検出のため拒否する（開いた map は `environment`・`limits`・`perf_stat.counters`・`sysctl`・`tool_versions`）
+- 実ホスト名・IP・ユーザー名・ホームのパス・環境変数の丸ごとのダンプは JSON にも生データ名にも入れない
+
+### 飽和の表現
+
+`saturation.conditions` は 4 条件（`server_cpu` ≥・`rps_growth` <・`loadgen_cpu` <・`errors` =）で、
+使った閾値を `threshold` にデータとして記録する（閾値の確定・変更でスキーマの版は上がらない）。
+`met` が `value`/`threshold`/`op` と食い違う場合は検証が失敗する。
+
+- `saturated`: 4 条件すべて `met: true`
+- `unsaturated`: 未達の条件を `unsaturated_reasons` に列挙し、`result` は `null`（主要な数値を出さない）。頭打ちの `sweep` を残す
+- `not_applicable`: `M1p`（基準は M1 から導出。負荷は `load.model=open` と `rate_rps` が必須）・`M3`・`M4` だけに許す。`M1`・`M2`・`M5` は不可
+- 条件の `value` が取得不可なら `null` + `unavailable_reason` とし、`met: false`（未飽和）になる
+
+### 生データの置き場と命名規則
+
+- git に入れる: 結果 JSON と、そこから生成した md のみ。`benches/reports/<topic>-<YYYYMMDD>.{json,md}`（同 stem）。1 ファイル 1 MiB 以下を目安にし、HDR は要約だけをインラインに書く
+- git に入れない: `benches/out/<run-id>/`（`.gitignore` 済み）。run-id は `<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>`（label は `[a-z0-9-]{1,40}`）
+  - 中身: `result.json`・`raw/<case-id>/{hdr-<n>.hlog,perf-stat-<n>.csv,loadgen-<n>.json,server-<n>.log}`・`env-manifest.json`
+- JSON の `raw[].path` は run ディレクトリからの相対パスで、`sha256`・`bytes` と対にする（絶対パス・`..` は拒否）
+- 任意の `run.raw_archive`（`<run-id>.tar.gz` + sha256）で保管先を記録できる。外部保管先の確定は未了（Phase 7 で扱う）
+
+### 版の更新ルール
+
+版は `major.minor`。スキーマは major ごとに 1 ファイル（`bench-result-v<major>.schema.json`）で、
+major を上げたら新ファイルを足し、旧ファイルは過去の結果の検証用に残す。検証器は `schema_version`
+の major でファイルを選び、未知の major・minor は失敗にする（fail-closed）。
+
+- minor: 既存の妥当な文書が新スキーマでも妥当なままの変更（任意項目の追加・enum 値の追加・制約の緩和）。同じファイルを編集し `schema_version` の enum に値を足す
+- major: 既存の妥当な文書が不正になる、または意味が変わる変更（項目の削除・改名・任意から必須・型や enum の縮小・単位や飽和条件の構成の変更）
+- 閾値の数値の変更はデータであり版を上げない
+
+| 版 | 内容 |
+|----|------|
+| 1.0 | 初版（イシュー #1079） |
+>>>>>>> origin/main

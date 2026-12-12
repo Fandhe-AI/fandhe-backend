@@ -83,10 +83,13 @@ fuzz_target!(|data: &[u8]| {
                 "jwk と異なる鍵に結合した"
             );
             // 独立に解いた payload との差分検査（htm・ath の誤受理がないこと）。
-            let val: serde_json::Value =
-                serde_json::from_slice(payload).expect("Ok なら payload は JSON");
-            assert_eq!(val["htm"], "GET");
-            assert_eq!(val["ath"], f.ath.as_str());
+            // 未知クレーム内の孤立サロゲート（`"\ud800"`）は JSON 構文上は正当で、実装は
+            // 未知フィールドを読み飛ばすため Ok になる一方、`Value` へは復号できない。
+            // その入力は差分検査の対象外とする（htm・ath は構造体側が必須検証済み）。
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(payload) {
+                assert_eq!(val["htm"], "GET");
+                assert_eq!(val["ath"], f.ath.as_str());
+            }
         }
         Err(e) => {
             let _ = e.to_string();

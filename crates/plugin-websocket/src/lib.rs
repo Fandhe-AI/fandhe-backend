@@ -267,7 +267,13 @@ where
             // `keep_alive: false` 固定で `Connection: close` を必ず付け、
             // 拒否後の同一接続にバイトが紛れ込む余地をなくす
             // （`.claude/rules/security.md` インジェクション対策）。
-            let bytes = handshake::normalize_rejection(rejection).serialize(false);
+            // 3xx/4xx/5xx のため `Date` を付ける（RFC 9110 6.6.1）。
+            let mut bytes = Vec::new();
+            handshake::normalize_rejection(rejection).serialize_into_with_date(
+                false,
+                Some(&handshake::now_date()),
+                &mut bytes,
+            );
             write_racing_cancel(&mut stream, cancel.as_mut(), &bytes).await?;
             // `conn_id` の発行・`WsSender` の生成・`on_open`/`on_close` の
             // 呼び出しは行わない（フェイルクローズ: 確立していないセッション

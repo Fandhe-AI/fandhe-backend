@@ -56,6 +56,31 @@ ignore = false
 # 重複バージョンは警告に留める（依存インパクトの計測・是正は TASK-15.2 以降の運用で扱う）
 multiple-versions = "warn"
 wildcards = "allow"
+# 公開クレートの依存グラフへ、計測・実験用のアロケータ・io_uring・別ランタイム系を入れない
+# （benches/refs・benches/spikes は別 workspace で、この設定の対象外）。
+# `async-io`・`polling`・`futures-lite` は async-graphql 経由で既に存在するため対象にしない。
+deny = [
+    # アロケータ
+    { crate = "mimalloc" },
+    { crate = "libmimalloc-sys" },
+    { crate = "tikv-jemallocator" },
+    { crate = "tikv-jemalloc-sys" },
+    { crate = "jemallocator" },
+    { crate = "jemalloc-sys" },
+    { crate = "snmalloc-rs" },
+    { crate = "snmalloc-sys" },
+    # io_uring
+    { crate = "io-uring" },
+    { crate = "tokio-uring" },
+    { crate = "rio" },
+    # 別ランタイム
+    { crate = "glommio" },
+    { crate = "monoio" },
+    { crate = "may" },
+    { crate = "compio" },
+    { crate = "async-std" },
+    { crate = "smol" },
+]
 
 [sources]
 # 出所を crates.io のみに制限し、未知レジストリ・git 依存を FAIL させる

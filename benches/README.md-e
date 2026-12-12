@@ -1,0 +1,1279 @@
+# benches/ — 負荷生成・計測ハーネス
+
+`docs/spec/05-tasks.md` TASK-1.2 の成果物。`crates/axum-ref`（および将来のフルスクラッチ
+コア、TASK-1.6）を対象に RPS・レイテンシ・RSS・起動時間・バイナリサイズを再現手順付きで
+計測するためのスクリプト集。TASK-1.6-1（#71）で `bench-accept.sh`（axum-ref との比較・
+閾値判定を行う受け入れテスト）を追加した。
+
+## なぜ複数回計測・中央値評価なのか
+
+`docs/spec/03-poc/fullscratch-performance` の PoC-2 では、`POST /echo` の axum 参照実装で
+3 回中 1 回だけ p99 が 13.5ms（他 2 回は 4.3ms・1.0ms）という外れ値が観測された。単発計測
+では「たまたま外れ値を引いた回」を実力値として誤判定するリスクがある。また PoC-2 の README
+には「負荷時 RSS は各実装 1 回のみの単発計測」という環境制約が明記されており、複数回計測が
+できていなかった。
+
+本ハーネスはこれらの申し送りを踏まえ、**RPS/レイテンシ・負荷時 RSS の両方について**
+複数回計測（既定 RUNS=5、最低 3）を行い、**平均値ではなく中央値**で評価することを標準の
+計測手法とする。中央値は外れ値 1 件の影響を受けにくく、PoC-2 のような単発の環境ノイズが
+結果全体を歪めるのを防げる。
+
+## 前提ツール
+
+- [`oha`](https://github.com/hatoo/oha)（HTTP 負荷生成。`cargo install oha` で導入）
+- `jq`（JSON パース）
+- `curl`（`wait_for_health` によるサーバ起動完了検知に使用。全スクリプト共通の前提）
+- Linux（`ps -o rss=` を使用するため。Linux 以外では RSS 計測は動作しない）
+
+スクリプトはこれらの前提ツールを自動ダウンロードしない。冒頭で存在検査を行い、
+見つからない場合は導入コマンドを案内して終了する（サプライチェーン考慮、
+`.claude/rules/security.md`）。
+
+## ビルド手順
+
+```bash
+cargo build --release --bin axum-ref
+```
+
+## スクリプト一覧
+
+| スクリプト | 計測内容 |
+|-----------|---------|
+| `bench-http.sh` | RPS・p50・p95・p99（`GET /health`, `GET /hello/{name}`, `GET /users/{id}`, `POST /echo`） |
+| `bench-rss.sh` | 負荷時 RSS（試行内複数サンプル × 複数試行の中央値。PoC-2 の単発計測の是正） |
+| `bench-footprint.sh` | 起動時間・アイドル RSS・リリースバイナリサイズ |
+| `bench-accept.sh` | 上記 3 スクリプトを axum-ref（baseline）・コア側（対象）の順に実行し、比率・絶対差を算出して REQ-1・NFR-1・NFR-2 の基準で判定する受け入れテスト（TASK-1.6-1、#71）。`INTERLEAVE=1`・`SECTION_QUIESCENCE=1`（いずれも opt-in、イシュー #613）で交互ペア測定・区間ごと静穏再確認に切り替え可能（後述） |
+| `bench-pair.sh` | `BIN_A`（pre）・`BIN_B`（cur）2 バイナリを交互ペア測定し、`PAIR_M2` 判定（二次判定、イシュー #613）を行う新設エントリポイント（後述） |
+| `bench-ws-load.sh` | 10,000 同時 WebSocket 接続の確立成功率・接続あたり RSS 増分（fullscratch/axum 比）・線形性を計測する負荷試験ハーネス（TASK-4.3、#24） |
+| `compression-blocking-bench.sh` | `plugin-compression` の gzip 圧縮本体（`compress_body`）所要時間（body サイズ別）と `spawn_blocking` ディスパッチ往復コストを比較するマイクロベンチ。`blocking_threshold` しきい値決定・ストリーミング圧縮への適用要否判定の根拠（イシュー #468、`benches/reports/issue468-compression-blocking.md`） |
+| `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
+| `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
+| `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
+| `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
+| `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
+| `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
+| `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
+
+共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
+`RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
+
+- `bench-adversarial.sh`: M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・接続保持）の計測。結果 JSON（スキーマ v1）を出力し、**PASS/FAIL 判定は持たない**。詳細は「bench-adversarial.sh — M4 敵対的負荷」節参照
+
+## 実行例
+
+```bash
+# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で実行
+./benches/bench-http.sh
+./benches/bench-rss.sh
+./benches/bench-footprint.sh
+
+# 動作確認用に短縮パラメータで素早く回す
+RUNS=3 DURATION=3s CONNECTIONS=16 ./benches/bench-http.sh
+```
+
+### 計測パラメータ（env で上書き可能）
+
+| 変数 | 既定値 | 意味 |
+|------|-------|------|
+| `RUNS` | `5` | 計測回数（最低 3。中央値評価の前提を満たすため） |
+| `DURATION` | `15s` | oha の負荷印加継続時間 |
+| `CONNECTIONS` | `128` | oha の同時接続数 |
+| `TARGET_BIN` | `${BENCH_TARGET_DIR}/release/axum-ref` | 計測対象バイナリ（TASK-1.6 でフルスクラッチコアに差し替え可能。`BENCH_TARGET_DIR` は下記「実効 target ディレクトリの導出」参照） |
+| `TARGET_HOST` | `127.0.0.1` | バインド先ホスト（既定でループバックのみ、外部公開しない） |
+| `TARGET_PORT` | `3001` | バインド先ポート |
+| `SAMPLE_INTERVAL_SEC`（bench-rss.sh のみ） | `1` | 負荷印加中の RSS サンプリング間隔（秒） |
+| `RESULT_JSON`（bench-http.sh / bench-rss.sh / bench-footprint.sh） | 未指定 | 指定時、計測結果（中央値・raw 値）を機械可読 JSON として当該パスに書き出す（人間可読 stdout は変更なし）。`bench-accept.sh` が比較判定の入力として使う |
+
+### 実効 target ディレクトリの導出（`BENCH_TARGET_DIR`、イシュー #480）
+
+`lib/common.sh` は `cargo build` の実際の出力先を `BENCH_TARGET_DIR` として
+導出し、`TARGET_BIN` 等のバイナリパス既定値はすべてこれを基準にする
+（`${WORKSPACE_ROOT}/target` 決め打ちは行わない）。導出優先順位:
+
+1. `CARGO_TARGET_DIR` 環境変数が非空ならそのまま使う（相対パスは
+   workspace ルート基準で絶対化）。
+2. 未設定なら `cargo metadata --no-deps` の `target_directory`
+   （`CARGO_TARGET_DIR` env・`.cargo/config.toml` の `build.target-dir` の
+   両方を正しく反映する cargo 自身の権威値）を使う。
+3. いずれも得られない場合は従来どおり `${WORKSPACE_ROOT}/target`。
+
+self-hosted runner がホスト共有の `CARGO_TARGET_DIR=/cargo-target` を
+ジョブへ注入する構成の場合、決め打ちパスにはビルド成果物が生成されず
+「ビルド成功直後にバイナリが見つからない」事象が発生する（詳細な調査は
+`benches/reports/issue480-target-dir-investigation.md`、対応設計は
+`docs/design/bench-scheduled-run.md` 参照）。週次実行
+（`.github/workflows/bench-schedule.yml`）はジョブへ
+`CARGO_TARGET_DIR: ${{ github.workspace }}/target` を設定し、ホスト共有
+target から隔離することでこの問題を回避している。
+
+導出ロジックのオフライン・セルフテストは
+`bash scripts/tests/run-bench-target-dir-tests.sh`（cargo/oha/ネットワーク非依存、
+優先順位・相対パス絶対化・cargo/jq 不在時のフォールバックを回帰検証）。
+
+## 出力の読み方（実行結果例）
+
+以下は `RUNS=5 DURATION=15s CONNECTIONS=128` で `crates/axum-ref` を対象に実行した結果例
+（実行環境依存の絶対値であり、TASK-1.6 の判定にそのまま使う数値ではない）。
+
+### bench-http.sh
+
+```
+# bench-http.sh 結果（RUNS=5 DURATION=15s CONNECTIONS=128）
+
+## GET /health
+raw RPS: 451788.8 452448.2 440056.4 440047.3 442650.0
+raw p50: 0.000235067 0.000235599 0.000240458 0.00024017 0.000239107
+raw p95: 0.000629442 0.000624441 0.000643905 0.000646523 0.000641812
+raw p99: 0.000944615 0.000933116 0.000978852 0.000981778 0.000968626
+median  RPS=442650.0 p50=0.000239107s p95=0.000641812s p99=0.000968626s
+
+## GET /hello/{name}
+median  RPS=436616.5 p50=0.000242017s p95=0.000651322s p99=0.000986527s
+
+## GET /users/{id}
+median  RPS=423785.5 p50=0.000247237s p95=0.000676375s p99=0.00102822s
+
+## POST /echo
+median  RPS=457081.1 p50=0.000229005s p95=0.000605611s p99=0.001177865s
+```
+
+raw 値の並びを見て、PoC-2 のような突出した外れ値がないかを目視確認できるようにしている
+（外れ値があっても中央値が採用値になるため判定は歪まないが、傾向把握のため raw も残す）。
+
+### bench-rss.sh
+
+```
+試行 1: サンプル数=11 中央値=8192KB
+試行 2: サンプル数=12 中央値=9634KB
+試行 3: サンプル数=12 中央値=11146KB
+試行 4: サンプル数=11 中央値=11352KB
+試行 5: サンプル数=11 中央値=12016KB
+
+# bench-rss.sh 結果（RUNS=5 DURATION=10s CONNECTIONS=128）
+アイドル RSS: 3896KB
+試行別中央値: 8192 9634 11146 11352 12016
+負荷時 RSS（試行間中央値）: 11146KB
+```
+
+**注意（試行間の RSS 増加傾向について）**: `bench-rss.sh` はサーバプロセスを 1 回だけ起動し、
+その同一プロセスに対して RUNS 回の負荷印加試行を繰り返す（試行ごとの再起動はしない）。
+上記の実行例のように、tokio/hyper のバッファプール拡張やアロケータが解放済みメモリを OS に
+即座に返さない挙動により、試行を重ねるごとに RSS が右肩上がりになることがある。これは
+プロセス寿命内の実利用パターンに近い自然な挙動であり、明確なメモリリークとは区別する必要が
+ある。継続的な増加が数十試行を超えても収束しない場合はリークを疑い、別途 Issue 化する
+（`.claude/rules/out-of-scope-tracking.md`）。
+
+### bench-footprint.sh
+
+```
+# bench-footprint.sh 結果（RUNS=5）
+raw 起動時間(ms): 0 0 0 0 0
+raw アイドル RSS(KB): 3984 3928 3948 3888 4000
+中央値 起動時間: 0ms
+中央値 アイドル RSS: 3948KB
+バイナリサイズ: 1359200 bytes（target/release/axum-ref）
+```
+
+**注意（起動時間の計測粒度について）**: 起動時間はプロセス起動から `/health` 初回応答成功
+までを 5ms 間隔でポーリングして計測する。axum-ref のような軽量バイナリは 5ms 未満で起動
+完了することが多く、その場合は `0ms` と記録される。これはポーリング粒度の限界であり、
+REQ-1 の起動時間絶対差基準（20ms 未満）に対しては十分な精度で「基準を満たす」と判定できる。
+より高精度な計測が必要になった場合はポーリング間隔の短縮を別途検討する。
+
+## 同一ホスト計測時のノイズ注意
+
+- 計測中に他プロセス（ビルド・ブラウザ等）が同一ホストで CPU/メモリを消費していると
+  RPS・レイテンシ・RSS の全指標にノイズが乗る。可能であれば計測中は他の重い処理を止める
+- 短時間に繰り返し起動する場合、直前のバインドが `TIME_WAIT` から抜けきらず
+  `Address already in use` になることがある。数秒待つか `TARGET_PORT` を変えて再実行する
+- `bench-footprint.sh` は `RUNS` 回サーバを起動・停止するため、上記のポートの再利用待ちが
+  発生しやすい。連続実行で失敗する場合は `TARGET_PORT` を変更する
+
+## bench-accept.sh — 性能受け入れ判定（TASK-1.6-1）
+
+`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を axum-ref（baseline）→
+コア側（対象、`CORE_BIN`）の順に実行し、中央値同士の比率・絶対差を算出して
+REQ-1・NFR-1・NFR-2 の基準で判定する受け入れテスト。1 件でも基準未達（FAIL）が
+あれば非 0 で終了する。
+
+### 判定基準
+
+| 指標 | 基準 | 既定の env 変数 |
+|------|------|----------------|
+| RPS（4 エンドポイントすべて） | axum 比 90% 以上 | `RPS_RATIO_MIN=0.90` |
+| p95・p99 レイテンシ（4 エンドポイントすべて） | axum 比 110% 以内 | `P95_RATIO_MAX=1.10` / `P99_RATIO_MAX=1.10` |
+| アイドル時 RSS | axum 比 110% 以内 | `IDLE_RSS_RATIO_MAX=1.10` |
+| リリースバイナリサイズ | axum 比 同等以下 | `BIN_SIZE_RATIO_MAX=1.00` |
+| 起動時間 | axum との絶対差 20ms 未満 | `STARTUP_DIFF_MAX_MS=20` |
+
+負荷時 RSS（`bench-rss.sh`）は REQ-1 の必須基準ではないため、判定表とは別に
+**参考値としてのみ**出力する。
+
+### 使い方
+
+```bash
+# ビルド（bench-accept.sh 内部でも実行するが、単体ビルド確認には以下を使う）
+cargo build --release
+cargo build --release --example core-bench -p fandhe-backend-core
+
+# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で実行
+# CORE_BIN 既定値は ${BENCH_TARGET_DIR}/release/examples/core-bench（TASK-1.6-3 / #168、
+# BENCH_TARGET_DIR の導出は上記「実効 target ディレクトリの導出」参照）。
+# ビルド漏れ等で baseline / CORE_BIN いずれかのバイナリが存在しない場合は
+# 判定を実施せず BLOCKED（終了コード 2）で終わる（イシュー #478）
+./benches/bench-accept.sh
+
+# コア側バイナリを明示指定して実行（既定値を上書きしたい場合）
+CORE_BIN=target/release/examples/core-bench ./benches/bench-accept.sh
+
+# 判定表を markdown レポートにも追記する
+REPORT_MD=benches/reports/task-1.6-1-performance.md ./benches/bench-accept.sh
+
+# ハーネス自体の妥当性検証（axum-ref 同士のセルフ比較。全項目 PASS になるはず）
+CORE_BIN=target/release/axum-ref CORE_PORT=3102 ./benches/bench-accept.sh
+```
+
+### 終了コード
+
+| コード | 意味 |
+|--------|------|
+| `0` | 全項目 PASS |
+| `1` | 1 件以上 FAIL（性能基準未達） |
+| `2` | BLOCKED（baseline / `CORE_BIN` いずれかのバイナリが存在せず判定不能。イシュー #478 で baseline 欠如も本コードへ統一し、性能 FAIL（`1`）との混同を解消） |
+
+### 現状（TASK-1.6-3 / #168 実測済み）
+
+`crates/core/examples/core-bench.rs`（TASK-1.6-3、#168）が axum-ref と機能等価な
+4 エンドポイントを提供する計測用サーババイナリとして追加され、`BLOCKED` は解消済み。
+axum-ref との実測比較の判定結果・環境情報は
+[`reports/task-1.6-1-performance.md`](reports/task-1.6-1-performance.md) の
+「TASK-1.6-3（#168）実測」節を参照（ハーネス自体の正しさを確認したセルフ比較の
+既存記録は同ファイルに履歴として残している）。
+
+`TARGET_BIN` / `TARGET_HOST` / `TARGET_PORT`（`bench-http.sh` 等の単体実行時）や
+`BASELINE_*` / `CORE_*`（`bench-accept.sh`）を差し替えることで、`crates/core` 側の
+実行可能バイナリが揃った時点で本スクリプトの変更なしにそのまま判定に使える設計にしている。
+
+## 交互測定モード・外部 CPU 占有率プローブ（イシュー #613）
+
+共有ホスト・共有テナンシー環境（ホステッド runner の noisy neighbor を含む）では、
+`bench-accept.sh` の一次判定（axum 比）が p95 判定境界付近で不安定になることがある
+（`reports/issue593-p1-zero-copy-bench.md` 9 節・9.7 節で実証、
+`docs/design/bench-hosted-runner.md`）。以下の 3 機構は**すべて既定 OFF の opt-in**
+であり、指定しない限り既存の挙動（一次判定の判定ロジック・出力・終了コード契約）は
+一切変わらない。しきい値の既定値のうち `PAIR_M2` は #616 較正ラン（固定 ref・
+同一コミット 797245a5 で mode=primary × 5・mode=pair × 2、全ラン success・
+総合 PASS）で実測確認のうえ確定した（値の変更なし）。`EXT_CPU_MAX_PCT`・
+`WINDOW_REMEASURE_MAX`・`PAIR_MIN_PAIRS` は同較正ランで発火実績がなく実測検証
+できていないため、暫定値のまま維持し確定扱いしない（区分・実測根拠・
+母集団は `reports/issue616-hosted-runner-calibration.md` 9〜11 節参照）。
+
+### CPU_PROBE=1 — 外部 CPU 占有率プローブ（`bench-http.sh`）
+
+各計測窓（oha 1 回分）の直前直後に `/proc/stat`（総 busy jiffies。`steal` 込み
+— ホステッド VM のハイパーバイザ奪取分も「外部占有」として算入する）とサーバ・
+oha それぞれの帰属 jiffies を採取し、外部占有率 `= (busy 増分 − 帰属増分) / 総増分`
+を算出する。`EXT_CPU_MAX_PCT`（既定 5%）を超える窓は `WINDOW_REMEASURE_MAX`
+（既定 2）回を上限に再計測し、上限まで解消しない場合は**値を捏造・破棄せず**
+汚染フラグ付きで最後の値を採用する。
+
+```bash
+CPU_PROBE=1 ./benches/bench-http.sh
+# RESULT_JSON 指定時は endpoints[].cpu_probe.{ext_cpu_pct,contaminated,remeasure_count}
+# （既存フィールドは無変更の後方互換な追加）に記録される。
+CPU_PROBE=1 RESULT_JSON=/tmp/result.json ./benches/bench-http.sh
+```
+
+### INTERLEAVE=1 — 交互ペア測定モード（`bench-accept.sh`）
+
+HTTP 系計測を「baseline 一括 → core 一括」の 2 ブロックから、baseline/core を
+`PAIRS`（既定 8）回交互にセッション計測する方式へ切り替える。順序効果・時間帯
+ドリフトを排除する。判定ロジック（axum 比のしきい値・判定表・終了コード 0/1/2
+契約）は無変更 — 各セッションは既存 `RUNS` で内部中央値を出し、セッション間の
+中央値を最終値として採用する。RSS・footprint 計測は従来どおり逐次のまま（対象外）。
+
+```bash
+INTERLEAVE=1 PAIRS=8 ./benches/bench-accept.sh
+# CPU_PROBE=1 と併用すると、集約した外部占有率分布を判定表の後に追記する。
+INTERLEAVE=1 CPU_PROBE=1 REPORT_MD=benches/reports/foo.md ./benches/bench-accept.sh
+```
+
+### SECTION_QUIESCENCE=1 — 区間分割・区間ごと静穏再確認（`bench-accept.sh`）
+
+baseline 区間・core 区間それぞれの計測開始前に `lib/exclusive.sh` の静穏確認
+（`wait_for_quiescence`）+ 環境スナップショットを実行する（issue593 レポート
+7 節申し送りの「2 区間分割と区間ごとの静穏再確認」への対応）。区間用しきい値は
+`SECTION_LOAD1_MAX`（未指定時は `LOAD1_MAX` を継承）、待機上限は
+`SECTION_QUIESCE_WAIT_SECS`（既定 300 秒、有界）。区間の静穏未達は
+**BLOCKED（終了コード 2）でフェイルクローズし、PASS へ丸めない**。
+
+`INTERLEAVE=1` と併用する場合は、区間開始前の 1 回だけでは PAIRS 回（既定 8）に
+わたるドリフト・汚染を検出できないため、`benches/lib/interleave.sh` の
+`interleave_run_pairs` へ静穏ゲートフックを渡し、**各ペア開始直前**（i = 1..PAIRS
+各回に 1 回）に静穏確認を実行する（イシュー #613 レビュー指摘対応）。A/B 各
+セッションではなくペア単位にしているのは、`wait_for_quiescence` が見る 1 分間
+loadavg が直前に完走した自分自身のセッション負荷の残差を「外部汚染」と誤検知
+しうるため（`interleave_run_pairs` doc comment 参照）。未達判定・BLOCKED 化の
+ロジックは区間分割時と同一の `run_section_quiescence_gate` をそのまま再利用する。
+
+```bash
+SECTION_QUIESCENCE=1 SECTION_QUIESCE_WAIT_SECS=300 ./benches/bench-accept.sh
+# INTERLEAVE=1 併用時は各ペア開始直前に静穏確認を実行する
+INTERLEAVE=1 SECTION_QUIESCENCE=1 SECTION_QUIESCE_WAIT_SECS=300 ./benches/bench-accept.sh
+```
+
+### bench-pair.sh — 交互ペア測定による二次判定（新設エントリポイント）
+
+`bench-accept.sh`（一次判定）とは別経路の新設スクリプト。`BIN_A`（pre）・
+`BIN_B`（cur）2 バイナリを交互ペア測定し、エンドポイントごとの p95 cur/pre 比の
+**採用ペア中央値**が `PAIR_M2`（既定 0.05）以内かを判定する
+（`docs/design/bench-p95-criteria.md` 5.2 節）。一次判定が FAIL・境界接近時の
+**退行帰属手段**として使う想定。汚染窓（`CPU_PROBE` の汚染フラグ）を含むペアは
+採用から除外し、除外理由・生値を必ず記録する（silent drop 禁止）。
+
+```bash
+BIN_A=target/release/axum-ref BIN_B=target/release/examples/core-bench \
+    PAIRS=8 PAIR_M2=0.05 PAIR_MIN_PAIRS=6 \
+    REPORT_MD=benches/reports/foo-pair.md ./benches/bench-pair.sh
+
+# 差ゼロ既知の自己比較（同一バイナリ、全エンドポイント PASS になるはず）
+BIN_A=target/release/examples/core-bench BIN_B=target/release/examples/core-bench \
+    ./benches/bench-pair.sh
+```
+
+終了コード: `0`=PASS、`1`=FAIL（1 エンドポイント以上で中央値超過）、`2`=BLOCKED
+（`BIN_A`/`BIN_B` 未整備等の決定論的失敗）、`3`=**INCONCLUSIVE**（1 エンドポイント
+以上で採用ペア数が `PAIR_MIN_PAIRS` 未満。`bench-accept.sh` の既存 0/1/2 契約とは
+独立した本スクリプト新設の区分。`nfr6_run_with_fail_retry` 等の再試行ラッパーは
+`bench-pair.sh` を対象にしない。`bench-schedule.yml`・退行帰属フローへの接続は
+既存イシュー #614 のスコープ）。
+
+### セルフテスト
+
+```bash
+bash scripts/tests/run-bench-cpu-probe-tests.sh
+```
+
+`benches/lib/cpu-probe.sh`（プローブ算出式・汚染判定）・`benches/lib/interleave.sh`
+（窓単位再計測の有界性・二次判定ロジック）をオフラインで検証する。実 `/proc/stat`
+を使った busy ループ注入による汚染検出（受け入れ基準）も含む
+（`scripts/tests/run-nfr6-exclusive-tests.sh` と同じ手動実行方針、CI 常設組み込みは
+行わない）。
+
+## jwt-nfr6-bench.sh / jwt_dpop_bench — plugin-jwt の NFR-6 計測（イシュー #821・#906）
+
+`JwtGate` を登録した最小サーバ（`crates/plugin-jwt/examples/jwt_gate_server.rs`）へ `oha` で負荷をかけ、
+baseline（`minimal`）との RPS・p95 の中央値比を出す。全系統に同じ `Authorization: Bearer` を付ける。
+`JWT_DPOP=1` で DPoP 系列（`DpopMode::AllowUnboundBearer` + `cnf` なしトークン）を追加する（#906）。
+`DpopMode::Required` の proof 経路は `oha` では計測できない（`jti` の再使用検知と両立しない）ため、
+プロセス内の `crates/plugin-jwt/examples/jwt_dpop_bench.rs`（`--features dpop`）で計測する。
+結果は `benches/reports/issue821-jwt-verify-performance.md` と
+`benches/reports/issue906-jwt-dpop-gate-performance.md`。
+
+```bash
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-plugin-jwt --features dpop --example jwt_gate_server
+JWT_DPOP=1 bash benches/jwt-nfr6-bench.sh
+cargo run --release -p fandhe-backend-plugin-jwt --features dpop --example jwt_dpop_bench
+```
+
+## webrtc-nfr6-bench.sh / graphql-nfr6-bench.sh — プラグイン feature の NFR 計測
+
+`webrtc`（TASK-8.4、#29）・`graphql`（TASK-5.2、#53）の各 feature を有効化した際、
+無関係パス（`GET /`）への RPS・p95 レイテンシ影響が誤差範囲に収まることを検証する
+専用ハーネス。共通パターン: ベースライン（`crates/core/examples/minimal.rs`、対象
+feature 無効）と、計測対象 feature を有効化した専用 example（`webrtc_nfr6.rs` /
+`graphql_nfr6.rs`）へそれぞれ `oha` で負荷をかけ、RPS・p95 の中央値比（`RUNS` 回、
+既定 5 回）を算出する。production 配線自体は変更せず、計測専用の example を叩くのみ。
+
+```bash
+# 事前ビルド（各スクリプトとも自動ビルドしない）
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-core --example webrtc_nfr6 --features webrtc
+cargo build --release -p fandhe-backend-core --example graphql_nfr6 --features graphql
+
+./benches/webrtc-nfr6-bench.sh
+./benches/graphql-nfr6-bench.sh
+```
+
+標準出力（stderr）へ実行ログ、標準出力（stdout）へ `rps_ratio_pct=` / `p95_ratio_pct=`
+等の machine-readable な結果を出す。`RUNS` / `DURATION` / `CONNECTIONS` を env で
+上書き可能（既定 `RUNS=5 DURATION=5s CONNECTIONS=32`）。判定（PASS/WARN/FAIL）は
+`scripts/accept/lib/nfr6-ratio.sh`（`evaluate_nfr6_ratio`）を呼ぶ
+`scripts/accept/webrtc-accept.sh` / `scripts/accept/graphql-accept.sh` が担う（実務
+許容帯 [95%, 105%]・狭義帯 [100.3%, 100.8%]）。実行結果レポートは
+`reports/task-8.4-webrtc-nfr6.md` / `reports/task-5.2-graphql-performance.md` を参照。
+
+## hub-nfr6-bench.sh — hub 共通配線プラグインの NFR-6 計測（TASK-9.5、#65）
+
+`fandhe-backend-plugin-hub-wiring`（依存逆転型プラグイン）をリンクした最小サーバが、無関係
+パス（`GET /`）への RPS・p95 レイテンシに与える影響を検証する。`webrtc-nfr6-bench.sh` /
+`graphql-nfr6-bench.sh` と同型だが、比較対象は feature 有効化ではなく **クレートの
+リンク**（`Server::gate` 未登録＝`FANDHE_BACKEND_HUB_GATE=off`）である点が異なる（依存逆転型
+プラグインは Cargo feature ではなく利用側の依存追加で着脱するため）。
+
+比較対象には `examples/hub_link_only.rs`（`examples/minimal.rs` と同一の `GET /` の
+みを持つ最小 example）を使う。`examples/hub_service_demo.rs`（PoC-6 相当の
+マルチテナント `/items` 系ハンドラ・シードストア・`Authenticator` 呼び出しを持つ
+受け入れテスト用ダミーサービス）は使わない。アプリケーション層のオーバーヘッドが
+リンクコストの計測値へ混入するため（review 4727552092 の指摘1、PR #163）。
+
+```bash
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-plugin-hub-wiring --example hub_link_only
+
+./benches/hub-nfr6-bench.sh
+```
+
+`RUNS` / `DURATION` / `CONNECTIONS` を env で上書き可能（既定 `RUNS=5 DURATION=5s
+CONNECTIONS=32`）。判定は `scripts/accept/lib/nfr6-ratio.sh`（`evaluate_nfr6_ratio`）を
+呼ぶ `scripts/accept/hub-wiring-accept.sh` が担う（実務許容帯 [95%, 105%]・狭義帯
+[100.3%, 100.8%]）。実行結果レポートは `reports/task-9.5-hub-wiring-performance.md` を
+参照（本環境は専有環境ではなく、実測値が実務許容帯を外れて FAIL 記録されている点・
+環境注記を含む）。
+
+## jwt-nfr6-bench.sh — JWT 検証プラグインの NFR-6 計測（イシュー #821）
+
+`fandhe-backend-plugin-jwt` の `JwtGate` を登録した最小サーバ
+（`crates/plugin-jwt/examples/jwt_gate_server.rs`）が、無関係パス（`GET /`）への RPS・p95 に
+与える影響を計測する。`JwtGate` は経路を問わず全リクエストに介入し、トークンが無ければ 401
+を返すため、ヘッダ無しで叩くと baseline の 200 と異なる応答形状を比べてしまう。そこで
+サーバが起動時に作る有効トークンを全系統（baseline 含む）に同じ `Authorization: Bearer`
+として付ける。系統は baseline・リンクのみ（ゲート未登録）・ゲート有効 ES256（主判定）・
+ゲート有効 RS256。計測前に 200／401 の正常性確認を行い、外れれば中止する。
+プロセス内のマイクロベンチは `crates/plugin-jwt/examples/jwt_verify_bench.rs`。
+
+```bash
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server
+
+./benches/jwt-nfr6-bench.sh            # 直接実行
+TARGETS=jwt ./benches/nfr6-exclusive.sh # 専有枠（既定の TARGETS には含めない opt-in）
+```
+
+NFR-6 の狭義帯は「一致したときだけ介入する拡張点」向けのため、全パス介入のゲートは実務許容帯
+[95%, 105%] で合否を見て、狭義帯外は WARN として記録する。結果は
+`reports/issue821-jwt-verify-performance.md` を参照。
+
+## tracing-nfr-bench.sh — サンプリング適用後の可観測性 NFR 再計測
+
+TASK-10.4（#59）: `tracing` feature（TASK-10.1〜10.3 の決定的サンプリング・イベント
+統合・高頻度パス除外を適用済み）を有効化した際、高頻度パス想定 `GET /health` への
+RPS・p95 レイテンシ影響が REQ-10 の成功基準（RPS 劣化 5% 以内・p95 悪化 110% 以内）に
+収まることを検証する。ベースライン（`crates/core/examples/minimal.rs`。TASK-10.4 で
+`GET /health` を追加）と、比較対象 `crates/core/examples/tracing_nfr.rs`（`tracing`
+feature 有効・`init_tracing` + `Server::tracing` 登録済み）へそれぞれ `oha` で負荷を
+かける。`webrtc-nfr6-bench.sh` / `graphql-nfr6-bench.sh` と同型のパターンだが、
+以下 2 シナリオを実行する点が異なる:
+
+- **シナリオ A（受け入れ判定対象）**: 全緩和策適用（サンプリング + イベント統合 +
+  `/health` を `TracingConfig::exclude_path` で除外）
+- **シナリオ B（参考値）**: 除外なし・サンプリングのみ（`EXCLUDE_HEALTH=0`）。
+  TASK-10.3 除外機構の追加効果を差分観測するための対照
+
+```bash
+# 事前ビルド（自動ビルドしない）
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-core --example tracing_nfr --features tracing
+
+./benches/tracing-nfr-bench.sh
+```
+
+標準出力（stderr）へ実行ログ、標準出力（stdout）へ `rps_a_ratio_pct=` /
+`p95_a_ratio_pct=`（シナリオ A）・`rps_b_ratio_pct=` / `p95_b_ratio_pct=`（シナリオ
+B）等の machine-readable な結果を出す。`RUNS` / `DURATION` / `CONNECTIONS` を env で
+上書き可能（既定 `RUNS=5 DURATION=5s CONNECTIONS=32`）。判定（PASS/FAIL）は
+`scripts/accept/tracing-accept.sh` が担う（受け入れ帯: RPS 比 ≥95%・p95 比 ≤110%、
+REQ-10 の成功基準そのもの。`webrtc`/`graphql` の NFR-6 判定帯とは別の帯）。実行結果
+レポートは `reports/task-10.4-tracing-performance.md` を参照。
+
+## bench-ws-load.sh — 10,000 同時 WebSocket 接続負荷試験・RSS 再計測（TASK-4.3、#24）
+
+fullscratch（`crates/core/examples/ws_echo.rs`）と axum-ref（`ws` feature 有効）の
+2 実装へ `crates/ws-load-client`（PoC-7 `load-client` の移植・改良）で同一の WebSocket
+長時間接続負荷（接続数 1,000/5,000/10,000）を掛け、保持期間中のサーバ RSS を継続
+サンプリングして「接続あたり RSS 増分」を算出・比較する。TASK-4.1（#22）・TASK-4.2
+（#23）で確立した「委譲後の専用タスク再 spawn + permit 引き継ぎ」最適化の RSS 削減
+効果を正式に再計測し、REQ 基準（axum 比 110% 以内・確立成功率 99% 以上・1k→10k の
+線形性）を判定する。
+
+TASK-4.4（#25）でメッセージ往復レイテンシ（心拍 RTT）の percentile 計測を追加した。
+`crates/ws-load-client` の `RESULT_JSON`（`heartbeat_rtt_us.p50/p95/p99/max`）から
+ティア別・試行別に心拍 RTT percentile を抽出し、RUNS 試行の中央値を算出する。加えて
+最小ティア→最大ティアの p95 劣化率（%）を impl ごとに算出し、「接続数増による劣化
+度合いの定量化」（TASK-4.4 受け入れ基準）の判定材料とする（自動 PASS/FAIL 判定は
+行わず、定量化した値を `benches/reports/task-4.4-ws-latency.md` へ転記し目視評価する。
+既存フィールド・既存の axum 比 / 確立成功率判定への影響はない、追加のみ）。
+
+`bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測思想を踏襲するが、
+HTTP（oha）ではなく WebSocket 長時間接続（専用クライアント）が対象であるため独立
+スクリプトとする。`lib/common.sh` の `median`/`to_json_array`/`write_result_json` の
+みを再利用し、`check_dependencies`/`start_server`（oha・単一 TARGET_BIN 前提）は
+使わない。
+
+### 前提ツール・前提条件
+
+- `jq`・`curl`（`benches/lib/common.sh` と共通）
+- Linux（`ps -o rss=` を使用）
+- `ulimit -n` が「最大接続数 + 100」以上（クライアント・サーバは別プロセスのため
+  プロセス単位の fd 上限は概ね最大接続数分で足りる。不足時はスクリプトが導入手順を
+  案内して終了する。自動引き上げはしない）
+- クライアント・サーバがループバック対向のため、`/proc/sys/net/ipv4/ip_local_port_range`
+  の幅が「最大接続数 + 1000」以上（PoC-7 で確認されたエフェメラルポート枯渇の再発防止。
+  Linux 既定範囲（約 28,000）で 10,000 接続は通常充足する）
+
+### ビルド手順（自動ビルドしない）
+
+```bash
+cargo build --release -p fandhe-backend-core --features websocket --example ws_echo
+# axum-ref の ws feature 有効ビルドは既存の target/release/axum-ref（他ベンチの
+# baseline）を汚さないよう専用 target-dir へ分離する
+cargo build --release -p axum-ref --features ws --target-dir target/ws-bench
+cargo build --release -p ws-load-client
+```
+
+### 実行例
+
+```bash
+# 既定パラメータ（RUNS=3 HOLD_SECS=60 CONNECTION_TIERS="1000 5000 10000"）で実行
+bash benches/bench-ws-load.sh
+
+# 動作確認用に縮小パラメータで素早く回す（スモークテスト）
+CONNECTION_TIERS="100" HOLD_SECS=5 RUNS=3 bash benches/bench-ws-load.sh
+
+# 機械可読出力
+RESULT_JSON=/tmp/ws-load-result.json bash benches/bench-ws-load.sh
+```
+
+### 計測パラメータ（env で上書き可能）
+
+| 変数 | 既定値 | 意味 |
+|------|-------|------|
+| `RUNS` | `3` | 接続数ティアごとの試行回数（最低 3。中央値評価の前提） |
+| `HOLD_SECS` | `60` | 接続確立後の維持時間・秒（`crates/core` の `max_connection_lifetime` 既定 300 秒より必ず短くすること。長時間接続は委譲後の専用タスクで生存するため lifetime の影響は受けないが、心拍応答確認のため十分な保持時間を確保する） |
+| `CONNECTION_TIERS` | `"1000 5000 10000"` | 計測する接続数（空白区切り） |
+| `RAMP_BATCH` / `RAMP_DELAY_MS` | `200` / `50` | `ws-load-client` へ渡すランプアップ速度 |
+| `HEARTBEAT_MS` | `2000` | 心拍間隔・ミリ秒 |
+| `SAMPLE_INTERVAL_SEC` | `1` | 負荷印加中の RSS サンプリング間隔（秒） |
+| `SUCCESS_RATE_MIN_PCT` | `99` | 確立成功率の受け入れ基準（%） |
+| `AXUM_RATIO_MAX_PCT` | `110` | 最大接続数時点の接続あたり RSS 増分・axum 比の受け入れ基準（%） |
+| `FULLSCRATCH_BIN` / `AXUM_BIN` / `CLIENT_BIN` | `target/release/examples/ws_echo` 等 | 計測対象バイナリの明示指定 |
+| `RESULT_JSON` | 未指定 | 指定時、接続数ティア別の接続あたり RSS 増分・成立率・心拍 RTT percentile（TASK-4.4）・p95 劣化率（TASK-4.4）を機械可読 JSON として書き出す |
+
+### 判定基準（受け入れ条件、`docs/spec/05-tasks.md` TASK-4.3）
+
+1. 確立成功率 99% 以上（全実装 × 全接続数ティア）
+2. 最大接続数（既定 10,000）時点の接続あたり RSS 増分が axum 比 110% 以内
+3. 1,000→10,000 の接続あたり RSS 増分の線形性（自動判定はせず、出力表を目視確認する）
+
+実測結果は [`reports/task-4.3-ws-load-rss.md`](reports/task-4.3-ws-load-rss.md) を参照。
+
+## tracing-backpressure-bench.sh — 非同期 writer バックプレッシャー・ログ欠落率計測
+
+TASK-10.6（#90）: `tracing_appender::non_blocking`（既定 lossy=true）の高負荷時
+ログ欠落率を負荷段階（イベント総数 × 送出スレッド数）別に計測するハーネス。
+`crates/plugin-tracing/examples/backpressure_probe.rs`（既定構成のまま高負荷送出し
+`{emitted, written, dropped_lines, drop_rate_pct, events_per_sec}` を JSON 1 行で
+出力する計測プローブ）を負荷段階ごとに `RUNS` 回実行し、欠落率・実効イベントレートの
+中央値を算出する。
+
+```bash
+cargo build --release -p fandhe-backend-plugin-tracing --example backpressure_probe
+RUNS=5 bash benches/tracing-backpressure-bench.sh
+
+# 動作確認用に短縮パラメータ・負荷段階で素早く回す
+RUNS=3 STAGES="10000:1 10000:4" bash benches/tracing-backpressure-bench.sh
+```
+
+負荷段階は `STAGES`（`"イベント総数:送出スレッド数"` の空白区切りリスト）・1 イベント
+あたりの目標バイト長は `LINE_BYTES` で上書き可能。標準出力（stdout）へ負荷段階別の
+結果を JSON 配列で出す（`RESULT_JSON` 指定時はファイルにも書き出す、
+`benches/lib/common.sh` の規約に準拠）。実測結果・許容基準は
+`reports/task-10.6-tracing-backpressure.md` を参照。
+
+## ws-nfr6-bench.sh — WebSocket プラグインの NFR-6 計測（TASK-4.4、#25）
+
+`websocket` feature を有効化した際、無関係パス（`GET /health`）への RPS・p95
+レイテンシ影響が誤差範囲に収まることを検証する専用ハーネス。`webrtc-nfr6-bench.sh` /
+`graphql-nfr6-bench.sh` と同型のパターンだが、比較対象の 2 バイナリはいずれも
+`#[tokio::main(flavor = "current_thread")]` に固定する（`crates/core/examples/ws_nfr6.rs`
+を新設し、`current_thread` ランタイムをベースライン `examples/minimal.rs` と揃える）。
+
+`examples/ws_echo.rs`（TASK-4.3 の 10,000 同時接続負荷試験専用、`multi_thread`
+ランタイム）を NFR-6 比較にそのまま流用しない: ランタイムのスレッド数が揃っていないと、
+計測される RPS 差が「`websocket` feature の実処理コスト」ではなく「シングルスレッド
+vs マルチスレッド」というランタイム構成の違いに支配されてしまう（`ws_echo` を暫定的に
+NFR-6 比較へ流用した際の実測で、無関係パスの RPS 比が baseline 比 約190% という
+説明のつかない値になり判明した。詳細は `benches/reports/task-4.4-ws-latency.md` を
+参照）。
+
+```bash
+# 事前ビルド（自動ビルドしない）
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-core --example ws_nfr6 --features websocket
+
+./benches/ws-nfr6-bench.sh
+```
+
+標準出力（stderr）へ実行ログ、標準出力（stdout）へ `rps_ratio_pct=` / `p95_ratio_pct=`
+等の machine-readable な結果を出す。`RUNS` / `DURATION` / `CONNECTIONS` を env で
+上書き可能（既定 `RUNS=5 DURATION=5s CONNECTIONS=32`）。判定（PASS/WARN/FAIL）は
+`scripts/accept/lib/nfr6-ratio.sh`（`evaluate_nfr6_ratio`）を呼ぶ
+`scripts/accept/websocket-accept.sh` が担う（実務許容帯 [95%, 105%]・狭義帯
+[100.3%, 100.8%]）。実行結果レポートは `reports/task-4.4-ws-latency.md` を参照。
+
+## nfr6-exclusive.sh — NFR-6 専有計測手順（#178）
+
+`webrtc-nfr6-bench.sh` / `graphql-nfr6-bench.sh` / `hub-nfr6-bench.sh` は同一マシン上の
+他負荷（並列 issue 実装ワークフロー等の host contention）を考慮しない。並列実行下では
+RPS 比が大きく振れ、NFR-6 判定が確定できない事例があった
+（`benches/reports/task-9.5-hub-wiring-performance.md` の「診断: ポート固有の変動」節、
+同一バイナリ・同一マシンでも計測タイミングだけで RPS が約 4.4 倍変動した実例）。
+
+`benches/nfr6-exclusive.sh` は `benches/lib/exclusive.sh` の専有実行枠
+（flock によるホストグローバル相互排他・静穏（quiescence）確認・環境スナップショット）を
+取得したうえで 3 対象を順次計測し、`scripts/accept/lib/nfr6-ratio.sh` の
+`evaluate_nfr6_ratio` で PASS/WARN/FAIL を確定する。設計判断の詳細（専用 runner 案との
+比較・ポート動的採番を見送った理由）は `docs/design/nfr6-exclusive-measurement.md` を
+参照。
+
+```bash
+# 事前ビルド（自動ビルドしない、対象は既定 "webrtc graphql hub"。TARGETS で選択可）
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-core --example webrtc_nfr6 --features webrtc
+cargo build --release -p fandhe-backend-core --example graphql_nfr6 --features graphql
+cargo build --release -p fandhe-backend-plugin-hub-wiring --example hub_link_only
+
+bash benches/nfr6-exclusive.sh
+```
+
+主な env（すべて省略可、既定値は `benches/lib/exclusive.sh` 参照）:
+
+| env | 既定値 | 意味 |
+|-----|--------|------|
+| `FANDHE_BACKEND_NFR6_LOCK` | `/tmp/fandhe-backend-nfr6-bench.lock` | 専有ロックファイルパス（symlink は拒否） |
+| `LOAD1_MAX` | `1.0` | 静穏とみなす 1 分 loadavg の上限 |
+| `QUIESCE_WAIT_SECS` | `1800` | 静穏待機・ロック待機の上限秒数（超過で BLOCKED、終了コード 2） |
+| `QUIESCE_POLL_INTERVAL_SECS` | `30` | 静穏ポーリング間隔秒数 |
+| `TARGETS` | `webrtc graphql hub` | 計測対象の選択（空白区切り） |
+
+`RUNS` / `DURATION` / `CONNECTIONS` は各 `*-nfr6-bench.sh` にそのまま透過する。
+終了コード 0 は「判定を確定できた」ことを意味し、FAIL が残っても 0 で終わる
+（FAIL の是非判断は人間レビューへ委ねる）。BLOCKED（終了コード 2）は静穏未達・
+ロック取得不能で計測不能だったことを意味し、PASS へは丸めない（フェイルクローズ）。
+
+セルフテストは `bash scripts/tests/run-nfr6-exclusive-tests.sh`（cargo/oha/
+ネットワーク非依存、CI 常設組み込みなし）。
+
+**ポート動的採番は実装していない**: 対象 example（`minimal.rs` 等）は bind アドレスを
+Rust コード中にハードコードしており、`crates/**` を変更しない本イシューの方針では
+env 経由のポート上書きに対応できないため（詳細は設計ドキュメント参照）。専有性は
+flock による直列化と静穏確認で担保する。
+
+## bench-accept-exclusive.sh — REQ-2 基準 5 専有計測手順（#260）
+
+`bench-accept.sh`（axum-ref 比 REQ-1・NFR-1・NFR-2 判定オーケストレータ）も
+`nfr6-exclusive.sh` と同じ host contention 問題の影響を受ける。REQ-2 基準 5
+（`docs/acceptance/req2-plugin-mechanism.md`「両 feature（webrtc-proxy・graphql）無効時の
+コア性能が REQ-1 の性能基準を維持する」）を再計測する際は、`benches/lib/exclusive.sh` の
+専有実行枠を薄くラップした `benches/bench-accept-exclusive.sh` を使う。
+
+```bash
+REPORT_MD=benches/reports/task-2.4-plugin-accept.md bash benches/bench-accept-exclusive.sh
+```
+
+`bench-accept-exclusive.sh` は `nfr6-exclusive.sh` と同様、**専有ロック取得後は
+一切ビルドを行わない**設計にしている（`cargo build --release` /
+`cargo build --release --example core-bench -p fandhe-backend-core` は本 wrapper が
+専有ロック取得前に自動実行する）。専有ロック取得後に cargo/rustc の負荷が発生すると、
+静穏（quiescence）確認から計測開始までの間に 1 分間 loadavg が再び上昇し、静穏ゲートの
+意味が失われるため（イシュー #260 のレビュー指摘対応。以前は `bench-accept.sh` が
+ロック取得後も無条件にビルドしていた）。`bench-accept.sh` は `SKIP_BUILD=1` を付けて
+呼び出され、内部の `cargo build` はスキップされる。`bench-accept.sh` を単体で
+（`bench-accept-exclusive.sh` を経由せず）実行する場合は従来どおり毎回ビルドする
+（`SKIP_BUILD` 未指定時の既定は `0`）。
+
+`fandhe-backend-core` は `default = []` のため、`CORE_BIN`（既定
+`target/release/examples/core-bench`）自体が webrtc-proxy・graphql 両 feature 無効構成
+そのものであり、基準 5 の計測対象として追加実装なしに使える。
+
+主な env は `nfr6-exclusive.sh` と共通（`benches/lib/exclusive.sh` の既定値を再利用）。
+`RUNS` / `DURATION` / `CONNECTIONS` / `REPORT_MD` / `CORE_BIN` 等は `bench-accept.sh` に
+そのまま透過する。
+
+終了コードは `bench-accept.sh` の終了コードをそのまま透過する（0 = 全項目 PASS、
+1 = 1 件以上 FAIL、2 = baseline / `CORE_BIN` いずれかのバイナリ未整備で BLOCKED、
+イシュー #478）。事前ビルド失敗・専有ロック取得
+不能・静穏未達で計測に着手できなかった場合も `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`
+（既定 2）で BLOCKED（PASS へは丸めない）。
+
+`scripts/accept/plugin-mechanism-accept.sh` 基準 5 は `benches/reports/
+task-2.4-plugin-accept.md` の「## 結論」セクション内の「総合判定」行を参照して
+PASS/FAIL/SKIP を判定する（レポート不在・「## 結論」セクションに総合判定の記録が
+ない・BLOCKED 記録のみの場合は SKIP）。`REPORT_MD` 指定時、`bench-accept.sh` は
+再計測のたびに「## 結論（自動記録: ...）」セクションと総合判定行を REPORT_MD に
+追記するため、レポートを手編集しなくても再計測結果を機械的に受け入れゲートへ
+反映できる（他セクションへの過去実測の引用に埋め込まれた総合判定文言は判定対象に
+含めない。複数「## 結論」セクションが存在する場合はレポート末尾に近い方＝直近の
+再計測結果を採用する。イシュー #260 のレビュー指摘対応）。**BLOCKED（baseline /
+`CORE_BIN` 未整備・事前ビルド失敗・専有ロック取得不能・静穏未達のいずれか）で
+終了する場合も、
+`bench-accept.sh` / `bench-accept-exclusive.sh` は必ず新しい「## 結論」セクションを
+（総合判定行なしで）REPORT_MD に追記する。判定ロジック（`lib/
+plugin-mechanism-conclusion-verdict.awk`）は「## 結論」セクションが見つかるたびに
+判定を無条件で上書きするため、この追記により古い PASS/FAIL がそのまま権威として
+残る事態（stale PASS）を防ぎ、正しく SKIP 扱いになる（イシュー #260 のレビュー指摘対応）。**
+
+## 定期実行（bench-schedule.yml、イシュー #285・#614）
+
+REQ-1/NFR-1（`docs/spec/archive/04-requirements.pre-behavior.md`）の判定は `bench-accept.sh` /
+`bench-accept-exclusive.sh` として整備済みだったが、手動実行前提で CI に常設されて
+おらず、2026-07-18 の再計測 PASS 以降の性能退行を継続検知する体制がなかった
+（本節冒頭の申し送り、上記「現状」節参照）。`.github/workflows/bench-schedule.yml` は
+これを **週次一次判定（`0 2 * * 0`、日曜 02:00 UTC = 11:00 JST）+ 月次二次判定
+（`0 4 1 * *`、毎月 1 日 04:00 UTC）+ workflow_dispatch** で定期実行する
+（イシュー #614 で月次ジョブを新設）。
+
+### なぜ週次・別 workflow なのか
+
+- `ci.yml` の日次 schedule は「dep-audit のみを走らせ、ビルドを伴うジョブは除外する」
+  という既存方針（`.claude/rules/ci.md`）を持つ。ベンチ計測はビルド + 専有計測を
+  伴い重いため、この方針とは衝突させず**別 workflow・週次実行**に切り出す
+  （設計比較の詳細は `docs/design/bench-scheduled-run.md` を参照）。
+- cron は `update-external.yml`（00:27 UTC 日次）・`ci.yml`（00:30 UTC 日次）と
+  重ならない `0 2 * * 0`（一次判定）・`0 4 1 * *`（月次二次判定）を使い、
+  ホステッドランナーでも無駄なジョブ実行・Actions キュー消費を抑える
+  （`.claude/rules/ci.md`「schedule 系ワークフロー同士は cron をずらす」）。
+
+### 一次判定の 4 値判定・多数決規約（イシュー #614、フェイルクローズ）
+
+`docs/design/bench-p95-criteria.md` の設計に基づき、p95 の判定を PASS/FAIL の
+2 値から **PASS/INCONCLUSIVE（判定不能）/FAIL の 3 帯域判定**へ拡張し
+（`P95_BAND=1`、`bench-accept.sh`）、一次判定全体を**最大 3 試行の多数決**へ
+拡張した（`MAJORITY_TRIALS=3`、`bench-accept-exclusive.sh` → `benches/lib/
+exclusive.sh` の `nfr6_run_with_majority`）。旧「FAIL のみ 1 回再試行・2 連続 FAIL
+で退行確定」規約（`FAIL_RETRIES=1`）を置き換える。
+
+- **判定 4 値**: PASS（0）/ FAIL（1、退行確定）/ BLOCKED（2、計測不能）/
+  INCONCLUSIVE（3、判定不能帯・多数決不成立）
+- **多数決**: 初回 PASS は即確定（再試行しない）。初回 BLOCKED は即座に返す
+  （再試行しない）。初回が FAIL 候補または INCONCLUSIVE なら、静穏確認をやり直して
+  最大 3 試行まで多数決する。3 試行中 2 試行以上が同一判定なら確定、割れる場合は
+  INCONCLUSIVE（3）へ丸める（PASS/FAIL へ丸めない、fail-closed）。**ただし FAIL（1）
+  がちょうど 1 回だけ現れた場合（例: 1/0/0）は残り 2 試行が一致していても多数決で
+  上書き確定せず INCONCLUSIVE（3）を返す**（`docs/design/bench-p95-criteria.md`
+  5.1 節「6.1 節の (a) のみ該当試行との関係」の保守的近似。指標比・CPU 占有率の
+  試行間比較を本関数へ伝播する機構が未整備なため、分布逸脱の可能性がある FAIL
+  単発票を一律非上書きとすることで、断続的な真の退行が多数決で PASS へ救済される
+  fail-open を防ぐ。詳細は `nfr6_run_with_majority` の doc comment 参照）
+- **p95 の帯域**: `P95_RATIO_MAX`（spec 基準値 1.10、不変）に対し `P95_MARGIN`
+  （既定 0.10。#616 較正ラン（固定 ref・同一コミット 797245a5 で mode=primary
+  × 5、全ラン PASS）では判定不能帯 1.10〜1.21 への突入が未観測でマージン幅の
+  妥当性は実測検証できておらず、暫定値のまま維持・確定扱いしない）を掛けた
+  `1.10 × (1 + 0.10) = 1.21` を判定不能上限とする。
+  比 `<= 1.10` は PASS、`1.10 < 比 <= 1.21` は INCONCLUSIVE、`比 > 1.21` は FAIL。
+  適用対象は p95 のみ（RPS・p99・RSS・バイナリサイズ・起動時間は従来どおり単一
+  しきい値の PASS/FAIL 2 値のまま）
+- **後方互換**: `P95_BAND=0`・`MAJORITY_TRIALS=0`（いずれも既定）では従来どおり
+  PASS/FAIL の 2 値・`FAIL_RETRIES` 経路のまま動作する。手動実行
+  （`bash benches/bench-accept-exclusive.sh`）では既定のまま使ってよい
+- しきい値のうち実測発火のあった範囲（`PAIRS`・`PAIR_M2`）は
+  #616 較正ラン（固定 ref・同一コミット 797245a5 で mode=primary × 5・
+  mode=pair × 2、全ラン success・総合 PASS）で確定した（値の変更なし）。
+  未発火の `P95_MARGIN`（判定不能帯）・防御パラメータ（`MAJORITY_TRIALS` の
+  多数決経路等）は暫定値のまま維持し確定扱いしない（区分は
+  `reports/issue616-hosted-runner-calibration.md` 11 節参照）
+
+**呼び出し対象コマンド側の契約は `nfr6_run_with_majority` にも引き継がれる**
+（イシュー #479 で `nfr6_run_with_fail_retry` 向けに定めた契約と同一）: 決定論的な
+環境失敗（バイナリ欠如・依存ツール欠如等）は終了コード 1（FAIL）で返してはならず、
+`FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2、BLOCKED）で返すこと。終了コード 1
+は非決定的な計測 FAIL・終了コード 3 は判定不能帯/多数決不成立専用であり、決定論的
+失敗を exit 1 で返すと多数決の投票対象になってしまい、環境障害を性能退行の投票
+結果として誤集計する（`bench-accept.sh` はこの契約を遵守済み。BLOCKED 判定
+自体は `P95_BAND`/`MAJORITY_TRIALS` の値に関わらず変更していない）。
+
+### 退行帰属のための二次判定（追撃・月次無条件実行、イシュー #613・#614）
+
+一次判定が FAIL（1）または INCONCLUSIVE（3）で確定した場合、`bench-accept` ジョブは
+続けて **追撃**（直近の成功 run のコミットを pre として `benches/bench-pair.sh`
+による交互ペア測定）を実行し、結果を Issue 本文へ添付する。二次判定の結果は
+**一次判定・ジョブの成否を変更しない**（証跡のみ。PASS が一次判定の FAIL を
+上書きすることはない）。
+
+直近の成功 run が存在しない、または現在の SHA と同一で比較対象がない場合は追撃を
+実行せず、その旨を Issue 本文へ明記する（silent skip 禁止）。
+
+**月次無条件二次判定**（`bench-pair-monthly` ジョブ）は、一次判定（axum 比）の
+構造的弱点（baseline・core が同方向に悪化する run を検知できない、
+`docs/design/bench-hosted-runner.md` 7 節 (iii)）への暫定対応として、一次判定の
+FAIL/INCONCLUSIVE を待たず**無条件**に毎月 1 回、直近の成功 run との交互ペア測定を
+実行する。恒久策（run 系列の統計的監視、トリガ (iii)）は引き続き未実装の保留である。
+#616 較正ランは mode=primary × 5・mode=pair × 2 の実施をもって完了済み
+（`reports/issue616-hosted-runner-calibration.md` 9〜10 節参照）。
+
+### 退行検知時の扱い（フェイルクローズ・Issue 自動起票）
+
+`bench-accept-exclusive.sh`（一次判定）または `bench-pair.sh`（月次二次判定）が
+非 0（FAIL・BLOCKED・INCONCLUSIVE のいずれか）で終了した場合、対応するジョブ自体を
+失敗（赤）させたうえで、`bench-regression` ラベルの Issue を自動起票する
+（`ci.yml` dep-audit ジョブの `audit-triage` 起票と同一パターン。
+`.claude/rules/improvement-proposal.md` の「自動レイヤ（承認不要）」に該当する
+自動監査機構）。FAIL（退行確定）・INCONCLUSIVE（判定不能）・BLOCKED（計測不能）は
+タイトルで区別する。計測不能・判定不能の黙殺も「継続検証体制の喪失」であるため、
+握りつぶさず起票する。重複起票は `bench-regression` ラベルの既存 open Issue 有無で
+防止する。
+
+### 手動での再実行手順
+
+```bash
+# GitHub CLI で workflow_dispatch を起動する（既定 mode=primary、週次一次判定経路）
+gh workflow run bench-schedule.yml
+
+# mode=pair で月次二次判定経路を手動検証する
+gh workflow run bench-schedule.yml -f mode=pair
+
+# 実行状況の確認
+gh run list --workflow bench-schedule.yml --limit 5
+```
+
+詳細な方式比較（相乗り案・別 workflow 案・外部起動案）・退行検知時の通知・一次対応
+フローは `docs/design/bench-scheduled-run.md` を参照。
+
+性能改善ツリー #579（Phase 1〜3、P1 ヘッダゼロコピー化含む）全適用後の総括
+（前後比較・目標達成度・CPU/RSS 非悪化確認・#579 プロトコル再現手順・週次
+ベンチ反映要否判断）は
+[`reports/issue594-perf-tree-summary.md`](reports/issue594-perf-tree-summary.md)
+を参照（イシュー #594）。
+
+## bench-adversarial.sh — M4 敵対的負荷
+
+`docs/design/world-fastest-plan.md` 4.1 節の指標 M4 を、`core-bench` に対して計測するハーネス（イシュー #1085）。
+上限・タイムアウトの挙動を数字で見るためのもので、**PASS/FAIL は判定しない**。
+
+```bash
+QUICK=1 ./benches/bench-adversarial.sh                       # 短縮（RUNS=1・CLOSE_WAIT_MAX_S=15 等）
+PATTERNS=huge_headers,connection_hold ./benches/bench-adversarial.sh
+```
+
+- 前提: `oha`・`jq`・`curl`・`python3`（標準ライブラリのみ。自動導入はしない）。`ulimit -n` が不足なら実行前に exit 2
+- **外部へは向けられない**: `TARGET_HOST` は loopback のリテラル IP（`127.0.0.0/8`・`::1`）のみ。名前・`0.0.0.0` は exit 2。
+  クライアントも接続前と接続後（`getpeername`）に再検査する。`TARGET_URL` は指定不可。接続先は自分が起動したサーバのみで、ポート使用中なら中止する
+- 出力: `${BENCH_TARGET_DIR}/bench-adversarial/<run-id>/result.json`（`OUT_DIR` で変更可）と `raw/<case-id>/`。
+  `benches/validate-result.sh`（#1079）があれば検証し、無ければ SKIP を表示する
+- パターン（試行ごとにサーバを再起動）: `slowloris`（不完全ヘッドを `SLOW_INTERVAL_S` ごとに 1 バイト延長）/
+  `unread_pipelining`（応答を読まず pipelining を書き続ける）/ `huge_headers`（`HUGE_HEADER_BYTES` のヘッダを張り直しながら送る）/
+  `connection_hold`（`HOLD_CONNECTIONS` 本を無送信で保持）
+- 値の定義:
+  - `rss_max_kib`: Linux は `VmHWM`、それ以外は `ps` の `SAMPLE_INTERVAL_S` 間隔サンプルの最大（`harness.args.rss_method`）。取得できなければ（サーバ終了等）失敗にせず `unavailable` として記録し計測は続行する
+  - `time_to_close_ms`: 各攻撃接続の開始からサーバ起因の切断までの最大値。`CLOSE_WAIT_MAX_S`（既定 360 秒）以内に閉じない接続があれば `unavailable`（閉じないこと自体はハーネスの失敗にしない）
+  - `victim_p99_us`: 攻撃接続の確立後に `oha` で `GET /health` を `VICTIM_DURATION_S` 秒測った p99。攻撃なしの基準は `raw/*/baseline-*.json`。被害者計測の窓（`victim-N.window.json` の `start_epoch`〜`end_epoch`）の全体が、攻撃接続が 1 本以上開いていた 1 つの区間に収まらない試行は採用せず unavailable にする。区間は攻撃側の `attack-N.json` の `alive_intervals`（`[開始, 終了]` の epoch 秒。接続の確立で +1・close/切断検出で -1 として数え、再接続の空き 0.5 秒以下は連結）と `last_alive_epoch`（最後に接続が開いていた時刻）で、`finished_epoch`（全タスクの完了時刻。`huge_headers` は全接続が切れた後も再接続を試みるため保持を意味しない）は判定に使わない。これらの値が無い・不正な試行も不採用（fail-closed）。`rustflags` は実効値、`SKIP_BUILD`・外部バイナリ指定では `unknown`
+  - `documented_worst_case_bytes`: doc に最悪総量の記載があるパターンだけ `DOCUMENTED_WORST_CASE_BYTES_<PATTERN>`（例 `_SLOWLORIS`）で与える。未指定は `unavailable`。上限値は `targets[].limits` に載るので、doc の式と照合できる
+- `axes` は `plaintext_small` / `keep_alive` に固定（M4 は応答サイズ・接続寿命を振らないため）。`saturation` は `not_applicable`
+- 環境マニフェスト（#1078）・limits golden（#1087）は未導入のため該当項目は `unavailable` / `not_applicable`
+- セルフテスト（cargo・oha 非依存）: `bash scripts/tests/run-bench-adversarial-tests.sh`
+
+## bench-compare.sh — 他フレームワーク横並び比較（情報提供用）
+
+`bench-accept.sh` の受け入れ判定は axum-ref のみを baseline とする（REQ-1 / NFR-1 / NFR-2 の
+基準が「axum 比」で定義されているため）。一方、対外説明・記事化では actix-web / Rocket / hyper / ntex 等の
+他フレームワークとの横並びの数値が求められる。`bench-compare.sh` はそのための
+**判定を持たない**比較ハーネスで、既存の 3 スクリプト（`bench-http.sh` / `bench-rss.sh` /
+`bench-footprint.sh`）を対象バイナリごとに順に呼び出し、`RESULT_JSON` の機械可読出力から
+Markdown の比較表を組み立てる。先頭に指定した対象を比率の基準（=1.00）とする。
+
+### 参照実装（`benches/refs/`）
+
+`benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）・hyper 素実装（`hyper-ref`）・ntex（`ntex-ref`）・
+xitca-web（`xitca-ref`）の参照実装を持つ
+standalone workspace（`crates/http/fuzz`・`benches/microbench` と同パターン。root
+`Cargo.toml` の `[workspace] exclude` に登録済み）。root workspace の `cargo metadata` /
+`cargo tree` / `cargo geiger` にこれらの依存は一切現れず、公開対象クレートの依存監査・
+pay-for-what-you-use 検証に影響しない。
+
+`benches/refs/Cargo.lock` はコミット対象（`benches/microbench` と同じ例外。比較レポートの
+再現性のため依存版を固定する）。依存監査は本 workspace 専用の `benches/refs/deny.toml`
+（root `deny.toml` を汚さず、actix-web / Rocket / ntex 由来の推移依存への判断を隔離）で
+`cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
+を実行する。評価結果と採否根拠は `docs/dep-impact/records.md` に記録している。
+
+各参照実装は axum-ref と同じ 4 エンドポイント・同じレスポンス body スキーマ・同じ
+エラー応答（400）を提供し、`BIND_ADDR=host:port` で起動する（`lib/common.sh` の
+`start_server` 契約）。フレームワーク固有の既定構成（worker 数・ランタイム形態）は
+変更せず「既定構成どうし」を比較する。既知の構成差（actix-web の worker ごとの
+単一スレッドランタイム、Rocket のリクエストログを `Critical` に下げていること等）は
+各 `src/main.rs` の doc comment に記録している。
+
+### hyper-ref・ntex-ref の出典・版・揃えた条件
+
+出典は作者以外が確認できる公式例とし、版は `Cargo.toml` で `=` 固定する（`Cargo.lock` もコミット）。
+ハンドラだけを 4 エンドポイントへ差し替え、サーバ構成は出典のまま使う（差分は各 `src/main.rs` 冒頭）。
+
+| 実装 | 版 | 出典（commit） | 出典との差分 |
+|------|----|----------------|--------------|
+| `hyper-ref` | hyper 1.13.1（`http1`・`server` のみ、h2 なし）・hyper-util 0.1.22・http-body-util 0.1.5 | [hyperium/hyper `examples/hello.rs`](https://github.com/hyperium/hyper/blob/16ac4b5f42b0933d95ae9782c635d5d4c7173afc/examples/hello.rs)（tag `v1.13.1`、`16ac4b5f42b0933d95ae9782c635d5d4c7173afc`） | 手書きルーティング、`/echo` の body 収集に 1 MiB 上限 |
+| `ntex-ref` | ntex 4.12.4（`tokio` ランタイム、`ws` feature なし） | [ntex-rs/ntex `ntex/examples/basic.rs`](https://github.com/ntex-rs/ntex/blob/973836a5bdcf72951683a3eb182632e613d5261d/ntex/examples/basic.rs)（crates.io の `.cargo_vcs_info.json` の `973836a5bdcf72951683a3eb182632e613d5261d`） | Logger・DefaultHeaders・keep-alive 無効・worker 数 1 を外し既定へ。`HttpResponse` を明示構築 |
+
+TechEmpower Round 23（`TechEmpower/FrameworkBenchmarks` tag `R23`、`523534bb61450e3522d775a749ad060753e26e3a`
+の `frameworks/Rust/hyper`・`frameworks/Rust/ntex`）は採用していない。版が古く（hyper 0.14・
+ntex 2.8）、`/plaintext`・`/json` で本ハーネスの 4 エンドポイントと一致せず、独自アロケータ・
+`native-cpu` に依存してビルド条件の統一（#1080）に反するため。ntex の `compio` / `neon` ランタイム変種は
+未計測（`tokio` で I/O ランタイムを fandhe・axum・hyper と揃えた）。
+
+**応答ヘッダ**（実測、`curl -i`。ヘッダ名の集合）:
+
+| エンドポイント | fandhe（core-bench） | hyper-ref / ntex-ref |
+|----------------|----------------------|----------------------|
+| `GET /health`・`/hello/{name}` | Content-Length | Content-Length、**Date** |
+| `GET /users/{id}`・`POST /echo` | Content-Type: application/json、Content-Length | 同左、**Date** |
+| 404 / 405 | Content-Length: 0 | Content-Length: 0、**Date** |
+
+差は Date だけ。fandhe は未付与（#1064 で付与予定）で、付与後に一致する。Server は 3 者とも付けず、
+Connection は keep-alive 継続中は付かない。なお `actix-ref` の `/health`・`/hello` は
+`Content-Type: text/plain; charset=utf-8` を付けており fandhe と一致しない（本変更の対象外）。
+
+**DoS 上限の既定値**（各フレームワークの既定のまま。上限を緩めた構成の数値を根拠にしない）:
+
+| 項目 | fandhe | hyper 1.13.1 | ntex 4.12.4 |
+|------|--------|--------------|-------------|
+| ヘッダ総量 | 16 KiB | 約 400 KiB（`max_buf_size` 8192 + 4096 × 100） | 開始行 16 KiB・バッファ 64 KiB |
+| ヘッダ数 | 100 | 100 | 96 |
+| body | 1 MiB（超過 413） | 上限なし（`hyper-ref` は `/echo` に 1 MiB を課す） | 256 KiB（`Bytes` extractor 既定、超過 413） |
+| ヘッダ読み取り時限 | 30 s | 既定 30 s だがタイマ未設定のため無効 | 1 s 基準（レート 256 B・最大 +15 s） |
+| write timeout | 30 s | なし | 10 s |
+| 最大接続数 | 10,000 | なし | ntex 既定（`HttpServer::maxconn`） |
+| 接続寿命 | 300 s | なし | keep-alive 5 s |
+
+### xitca-ref の出典と比較条件（イシュー #1082）
+
+性能改善計画 v4（`docs/design/world-fastest-plan.md`「比較対象と公正さ」）が定める比較対象の
+うち xitca-web。自作せず、出典を版（コミット）で固定した上流の形を起点に、ハーネス契約の
+4 エンドポイントへ最小限だけ適合させている。may-minihttp は下記の理由で比較対象にしない。
+
+| 項目 | xitca-ref |
+|------|-----------|
+| 採用版（`=` で固定） | `xitca-web` 0.8.3（crates.io、2026-08-29 公開）、`xitca-http` 0.9.8 |
+| 出典 | `HFQR/xitca-web`（`web/`）の公式 Quick start 形。crates.io 同版の vcs sha1 `71c0e95c7e8bf150dfd1a9f4e7a3a1ee355a8a2e` |
+| 既定ポート | `127.0.0.1:3008` |
+| 上流からの逸脱 | `/hello/{name}`・`/users/{id}`・`/echo`・400 応答を追加（`json` / `params` feature の extractor）。サーバ構成は既定 |
+| 採らなかった差分 | 独自アロケータ・`io-uring`・ワーカ数調整。feature は既定 `http1` + `json` + `params` のみ（h2 / h3 / TLS なし） |
+| ライセンス | Apache-2.0 |
+
+**may-minihttp を比較対象にしない理由**: (1) `may_minihttp` 0.1.11 はリクエストヘッドの
+受信バッファに上限が無く、上流 API に上限を設定する口も無い。(2) fork して上限を入れる、
+または前段に中継プロキシ（防御層）を足すと、「上流の既定どうし」の比較にならず、中継の
+コストが性能値に混ざって比較として成立しない。(3) 上流がヘッド上限を入れた時点で再検討する
+（イシュー #1082）。
+
+**保守状況（2026-12-12 時点）**: `xitca-web` は 0.8.3（2026-08-29）、最終コミット
+2026-10-22。archived ではなく、RustSec の該当勧告は無い（`cargo audit`）。
+
+**unsafe 量**（`cargo geiger` 0.13.0、2026-12-12、`--output-format Json`、バイナリの
+依存ツリー全体。「used」はビルドに到達する分）: 34 パッケージ、unsafe 関数（used）120・
+unsafe 式（used）7,408、`#![forbid(unsafe_code)]` のパッケージ 8。内訳は `xitca-web`・
+`xitca-http`・`xitca-server`・`xitca-io`・`xitca-router`・`xitca-service` がいずれも forbid で
+0、`xitca-unsafe-collection` 2 / 237、`tokio-uring-xitca` 0 / 30（io-uring は有効化せず、
+Linux 以外でも依存として解決される）。`tokio`・`memchr`・`bytes`・`socket2`・`httparse` が
+大きな割合を占める。参照実装自体は `#![forbid(unsafe_code)]`。
+
+**応答ヘッダの差**（実機の `curl -i` 採取、`GET /health`。名前は各実装の出力のまま）:
+
+| 実装 | ステータス行 | `Date` | `Server` | `Content-Type`（`/health`） | 本文長 |
+|------|-------------|--------|----------|----------------------------|--------|
+| axum-ref | `200 OK` | あり | なし | `text/plain; charset=utf-8` | `content-length` |
+| actix-ref | `200 OK` | あり | なし | 同上 | `content-length` |
+| xitca-ref | `200 OK` | あり | なし | 同上 | `content-length` |
+| core-bench（fandhe） | `200 OK` | **なし**（#1064 で対応予定） | なし | なし | `Content-Length` |
+
+ヘッダの整合は上流に手を入れず、差をここに記録するにとどめる。fandhe に `Date` が入った後に
+この表を更新する。
+
+**DoS 上限の既定値**（変更せず既定のまま比較する。根拠は各版のソース）:
+
+| 項目 | fandhe | xitca-web 0.8.3 |
+|------|--------|-----------------|
+| 最大ヘッダ数 | 100（`MAX_HEADER_COUNT`） | 64 |
+| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） |
+| body 上限 | 1 MiB（`MAX_BODY_BYTES`） | `Json` extractor 1 MiB |
+| keep-alive / ヘッド受信タイムアウト | 読み取り 30 秒（`DEFAULT_READ_TIMEOUT`） | 各 5 秒 |
+| 接続あたりの最大リクエスト数・最大接続数 | 1,000 / 10,000 | 未確認（設定項目なし） |
+
+xitca-web は既定で fandhe より緩い上限（ヘッド 1 MiB）を持つ。この数値は攻撃入力への耐性を
+比較した結果ではなく、既定構成の実測として読む。v4 の方針どおり、上限を緩めた構成の数値を
+最速の根拠にはしない。xitca-web は不正リクエストで `connection: close` 付きの 400 を返す。
+
+**実行モデル**: xitca-web は worker スレッドごとの単一スレッドランタイム（論理コア数）。
+axum・fandhe の tokio マルチスレッドとは形が異なり、既定のまま比較する。
+
+### 実行手順
+
+```bash
+# 対象バイナリを release ビルドする（bench-compare.sh は自動ビルドしない）
+cargo build --release -p axum-ref
+cargo build --release --example core-bench -p fandhe-backend-core
+cargo build --release --locked --manifest-path benches/refs/Cargo.toml
+
+# 既定パラメータ（RUNS=5 DURATION=15s CONNECTIONS=128）で 6 実装を横並び計測する
+REPORT_MD=/tmp/compare.md ./benches/bench-compare.sh \
+  axum=target/release/axum-ref \
+  fandhe-backend=target/release/examples/core-bench \
+  actix-web=benches/refs/target/release/actix-ref \
+  rocket=benches/refs/target/release/rocket-ref \
+  hyper=benches/refs/target/release/hyper-ref \
+  ntex=benches/refs/target/release/ntex-ref \
+  xitca-web=benches/refs/target/release/xitca-ref
+```
+
+### 専用パラメータ（env で上書き可能）
+
+| 変数 | 既定値 | 意味 |
+|------|-------|------|
+| `REPORT_MD` | 未指定 | 指定時、比較表（Markdown）をこのパスにも書き出す |
+| `RESULT_DIR` | `mktemp -d` | 対象ごとの `RESULT_JSON`（`<NAME>-http.json` 等）の保存先 |
+| `BASE_PORT` | `3201` | 対象ごとに `BASE_PORT + i` を割り当てる（TIME_WAIT 残留との衝突回避） |
+| `SETTLE_SECS` | `5` | 対象・スクリプトの切り替え間の待機秒数 |
+
+### 注意
+
+- 同一ホスト・順次計測のため「同一ホスト計測時のノイズ注意」がそのまま当てはまる。
+  絶対値は環境依存であり、比較表の比率も**同一 run 内の相対値**としてのみ読む
+- 週次 CI（`bench-schedule.yml`）には組み込まない（判定を持たず、対象が増えるほど
+  ジョブ時間が線形に伸びるため）。実測記録は `benches/reports/` に手動で残す
+  （初回: `benches/reports/multi-framework-compare-2026-08.md`、macOS / Apple M4 Max）
+
+## compression-e2e-bench.sh / compression-e2e-exclusive.sh — compression E2E p99 比較（イシュー #473）
+
+PR #471（イシュー #468）で `plugin-compression` の gzip 圧縮に `spawn_blocking`
+オフロード（既定しきい値 64 KiB）を追加したが、採否判定はマイクロベンチ
+（`compress_body` 単体の所要時間 vs ディスパッチ往復コスト）のみに基づいており、
+並行負荷下での E2E 検証（巨大応答の圧縮が同居する小応答のテールレイテンシを実際に
+保護しているか）は未実施だった。本節のスクリプトはこの E2E 検証を再現手順付きで
+提供する。
+
+### 計測対象
+
+`crates/core/examples/compression_e2e_bench.rs`（`compression` feature 必須）が
+`/health`・`/large`（既定 256 KiB の `application/json` 応答）・`/small`（4 KiB、
+常にインライン圧縮になる固定サイズ）の 3 エンドポイントを提供する。
+
+`compression-e2e-bench.sh` は次の 2 構成を比較する:
+
+- **構成 A（offload、既定）**: `BLOCKING_THRESHOLD` 未指定（既定 64 KiB）。
+  `/large` の圧縮は `spawn_blocking` へ切り離される
+- **構成 B（inline、比較対象）**: `BLOCKING_THRESHOLD=max`（`usize::MAX`。
+  `CompressionConfigBuilder::blocking_threshold` の doc が明記する「常時インライン」
+  オプトアウト相当）
+
+各構成で、バックグラウンド `oha` が `GET /large` へ負荷を印加し続けている最中に、
+フォアグラウンド `oha` で `GET /small` の RPS・p50・p95・p99 を計測する（加えて
+`/large` 自体の RPS・p99 も比較し、オフロード自体のディスパッチコストによる劣化の
+有無を確認する）。
+
+### 実行手順
+
+```bash
+# 動作確認用の短縮スモーク（配線確認）
+RUNS=3 DURATION=3s CONNECTIONS=16 bash benches/compression-e2e-bench.sh
+
+# 本計測（専有実行枠、既定 RUNS=5 DURATION=15s）
+bash benches/compression-e2e-exclusive.sh
+```
+
+`compression-e2e-exclusive.sh` は `bench-accept-exclusive.sh` と同型の専有実行枠
+（flock 相互排他・静穏確認・環境スナップショット）を使う。**専有ロック取得後・
+静穏確認前**に `compression_e2e_bench` example をビルドする（イシュー #260 PR #268
+レビュー指摘 "Pre-lock build breaks exclusivity" の再発防止、`bench-accept-exclusive.sh`
+と同一順序規約）。`FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2）は専有ロック
+取得不能・ビルド失敗・静穏未達を表す BLOCKED（PASS へ丸めない）。**本スクリプトは
+`bench-accept.sh` と異なり PASS/FAIL の閾値判定を持たない**（比較計測であり
+受け入れテストではないため）。実測値の判定（しきい値 64 KiB 維持 or 見直し要）は
+`benches/reports/issue473-compression-e2e.md` へ人間可読な形で記録する。
+
+### 専用パラメータ（env で上書き可能）
+
+| 変数 | 既定値 | 意味 |
+|------|-------|------|
+| `LARGE_CONNECTIONS` | `32` | `/large` へのバックグラウンド負荷の同時接続数（`CONNECTIONS`（`/small` 側、既定 128）とは独立） |
+| `LARGE_BODY_SIZE` | 未指定（example 側既定 262144 = 256 KiB） | `/large` の応答サイズ（バイト）。上限 16 MiB（example 側で構築時検証、誤設定による OOM 防止） |
+| `BLOCKING_THRESHOLD`（example 直接起動時のみ） | 未指定（既定 64 KiB） | `compression_e2e_bench` example が受け取る `CompressionConfigBuilder::blocking_threshold`。10 進整数または `max`（`usize::MAX`）。`compression-e2e-bench.sh` は内部で構成 A/B を自動的に切り替えるため、通常は利用者が直接指定する必要はない |
+
+### 週次 CI（bench-schedule.yml）への不採用
+
+本計測は週次 CI へ組み込まない。理由:
+
+- `bench-schedule.yml` の worst-case 予算は既に大きく（専有ロック待ち・静穏待機の
+  再試行・ビルド・計測を含む）、E2E 圧縮計測（2 構成 × RUNS 回 × 混在負荷）の追加は
+  self-hosted runner の負荷抑制方針（`.claude/rules/ci.md`）と衝突する
+- compression は opt-in feature であり、しきい値は
+  `CompressionConfigBuilder::blocking_threshold` で利用者が調整可能。コア性能
+  （REQ-1/NFR-1）のような常時監視対象の要件基準ではない
+- 本節の再現手順により、`crates/plugin-compression` / `crates/core` の
+  `finalize_response` 経路に変更が入った際は手動再実行で退行確認できる
+
+詳細な実測結果・しきい値判定は `benches/reports/issue473-compression-e2e.md`・
+`docs/design/plugin-boundary.md` 5.10.7 節「E2E 検証（イシュー #473）」小節を参照。
+
+## microbench.sh — 決定的マイクロベンチ（イシュー #615）
+
+実時間ベンチ（本 README の他スクリプト）はホステッドランナー上でも VM 個体差・
+共有テナンシーのノイズを受け、微小な性能退行（per-request alloc 削減級）は測定
+分解能未満になりうる（`docs/design/bench-hosted-runner.md` 参照）。本スクリプトは
+`benches/microbench/`（standalone crate、`crates/http/fuzz` と同パターンで root
+workspace から exclude 済み）をビルド・実行し、`parse_request_head` →
+`Router::dispatch` → `Response::serialize` の同期・決定的パスに対する
+per-request のヒープアロケーション回数・バイト数を計測する。ノイズに依存しない
+1 回実行・しきい値ゼロのラチェット比較（`scripts/unsafe-triage.sh` と同型）で
+退行を fail-closed に検知する。
+
+対象は実時間ベンチと同一の 4 シナリオ（`GET /health`・`GET /hello/{name}`・
+`GET /users/{id}`・`POST /echo`）。`crates/core` の接続受理・tokio ランタイム
+経由の非同期処理はスケジューリング起因で alloc 数が非決定になりうるため対象外
+（既知の限界、`docs/design/deterministic-microbench.md` 参照）。
+
+### 実行方法
+
+```bash
+# 計測結果をベースライン（benches/microbench/baseline.json）と比較する（CI と同一挙動）
+bash benches/microbench.sh --check
+
+# 計測結果のみを JSON で確認する（比較なし）
+bash benches/microbench.sh
+
+# ベースラインを現在の計測値で更新する（レビュー承認前提。増加を許容する場合のみ使う）
+bash benches/microbench.sh --update-baseline
+```
+
+### ベースライン更新が必要になるケース
+
+- 意図した性能改善で alloc 回数・バイト数が**減少**した場合（ラチェットの
+  縮小、`--update-baseline` で明示更新を推奨）
+- rustc の stable 更新で std 内部の alloc 特性が変わり、コード変更なしに
+  計測値がずれた場合（`baseline.json` の `rustc_version` で toolchain 起因か
+  判別する。退行ではなく toolchain 起因と確認できた場合のみ理由を明記して更新する）
+- 意図せず alloc 回数・バイト数が**増加**した場合は退行であり、ベースライン
+  更新ではなく実装側の原因調査・修正で対処する（fail-closed、ラチェットの
+  趣旨に反するため安易な更新は避ける）
+
+CI（`.github/workflows/ci.yml` の `microbench` ジョブ）は PR/push ごとに
+`bash benches/microbench.sh --check` を実行し、`ci-complete` の判定対象に
+含まれる。
+
+## webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS（イシュー #887）
+
+`WebRtcConfig::with_max_data_channels_per_connection`（#877）は同時に開いている本数だけを
+数える。1 接続で「開く → 拒否される → 閉じる」を大量に繰り返したときに、webrtc 0.21 / rtc
+内部の状態が溜まらずプロセス RSS が有界に収まるかを確かめる、DoS 観点の長時間計測。
+**PASS/FAIL 判定は持たない情報提供用**で、長時間かつ環境依存のため CI には組み込まない
+（CI では `crates/plugin-webrtc/tests/webrtc_datachannel.rs` の短時間回帰テストが枠の漏れと
+接続維持だけを見る）。結果は `benches/reports/issue887-webrtc-dc-churn.md`。
+
+```bash
+# 前景実行（動作確認向け、短縮例）
+DURATION_SEC=30 POST_CLOSE_IDLE_SEC=10 bash benches/webrtc-dc-churn.sh
+
+# 長時間実行は切り離して起動し、完了を有界に待つ（--wait は最長 SEC 秒で戻る）
+DURATION_SEC=900 bash benches/webrtc-dc-churn.sh --detach   # OUT_DIR=... を表示
+bash benches/webrtc-dc-churn.sh --wait <OUT_DIR> 540
+```
+
+環境変数は `OUT_DIR`・`SAMPLE_INTERVAL_SEC`（既定 5）・`IDLE_SEC`（server の同時チャネル数上限は 1 固定）と、
+client 役へ渡る `DURATION_SEC`・`CONCURRENCY`・`LABEL_BYTES`・`REPORT_INTERVAL_SEC`・
+`CLOSE_PC_AT_END`・`POST_CLOSE_IDLE_SEC`（既定値は example の doc 参照）。出力先に
+`rss.csv`・`client.csv`・`summary.txt`・`done` を書く（前回成果物が残る `OUT_DIR` は拒否する）。
+
+<<<<<<< HEAD
+## ノイズ管理と環境マニフェスト（イシュー #1078）
+
+計測値のばらつきを抑える固定手順と、計測時の環境を数値と紐付ける記録。
+
+### 環境マニフェスト（`lib/env-manifest.sh`）
+
+```bash
+bash benches/lib/env-manifest.sh --nic eth0 --lock benches/refs/actix-ref/Cargo.lock | jq .
+```
+
+- 読み取り専用・sudo 不要。`jq` が必須（無ければ exit 2）
+- 各葉は `{"status":"ok","value":...}` か `{"status":"unavailable","reason":"..."}`。権限不足・
+  Linux 以外・コマンドなし・未対応カーネルでも項目を落とさず理由を残し、exit 0 で終わる。
+  取得不可の総数は `unavailable_count`
+- 項目: `host`（kernel・microcode・仮想化）、`cpu_power`（governor・turbo・C-state・SMT）、
+  `irq_numa`（irqbalance・NIC の IRQ 配置・NUMA・プロセスの CPU/メモリ許可）、`limits`（fd 上限・
+  somaxconn・ephemeral port・conntrack 等）、`nic`、`sysctl`（許可リストのみ）、`build`、`tools`
+- 入れない情報: hostname・ユーザー名・環境変数・IP・MAC・PCI アドレス・シリアル（生データ公開のため）
+- セルフテスト: `bash scripts/tests/run-env-manifest-tests.sh`（CI の actionlint ジョブで実行）
+
+### 固定の適用と復元（`noise-controls.sh`）
+
+```bash
+bash benches/noise-controls.sh --dry-run --nic eth0 --irq-cores 2-3   # 予定のみ表示
+sudo bash benches/noise-controls.sh --apply --state-file /root/noise.state --nic eth0 --irq-cores 2-3
+sudo bash benches/noise-controls.sh --restore --state-file /root/noise.state
+```
+
+- 適用: governor=performance、turbo 無効、C-state（state2 以降）無効、`--smt off` 時のみ SMT 無効、
+  irqbalance 停止、NIC の IRQ を指定コアへ固定、sysctl（somaxconn・port range・nr_open・file-max・
+  conntrack）。いずれも揮発性で再起動で戻る。変更前の値は状態ファイルへ保存される
+- カーネル引数（`intel_idle.max_cstate=1` `processor.max_cstate=1` 等）は手動で設定する
+- プロセス単位の固定（適用対象外）: `noise-controls.sh --numa-node 0 --print-exec-prefix` が
+  `ulimit -n N && numactl --cpunodebind=0 --membind=0 --` を出す。サーバ・負荷生成の起動時に前置する
+- 適用の前後で `env-manifest.sh` を採り、結果 JSON と一緒に保存する
+=======
+## 結果 JSON スキーマ v1（イシュー #1079）
+
+今後のハーネスが出す結果の正本は JSON とし、数値が環境・設定から切り離されないようにする。
+md レポートは JSON から生成し、手で数値を書き写さない（md 生成器は各ハーネス側で持つ）。
+既存の `RESULT_JSON`（`bench-http.sh` 等）と probe-null の `result.json` は対象外で、互換も移行もしない。
+
+- スキーマ: `benches/schema/bench-result-v1.schema.json`（JSON Schema draft 2020-12。参照はローカルの `#/$defs` のみ）
+- サンプル: `benches/schema/examples/v1/`（`full-saturated.json`・`m1-unsaturated.json`・`m1-unmeasurable.json`）。値は架空（run label は `example`）
+- 検証: `bash benches/validate-result.sh <result.json>...`（0 妥当 / 1 不正 / 2 前提・使い方の誤り）
+- 前提: `python3` と `jsonschema==4.26.0`（`python3 -m pip install --user "jsonschema==4.26.0"`。自動導入はしない）。入力は 2 MiB まで
+- セルフテスト: `bash scripts/tests/run-bench-result-schema-tests.sh`（手動実行）
+
+### 内容
+
+| 項目 | 内容 |
+|------|------|
+| `run` / `harness` | run ID・UTC 時刻・commit・dirty・負荷ツール |
+| `environment` | 環境マニフェスト（kernel・microcode・cpu_model・governor・turbo・cstate・smt・nic・numa・sysctl・rustc・tool_versions）。取得不可は理由付き |
+| `targets[]` | 設定ダンプ: `Cargo.lock` の sha256・ビルド設定・feature・有効な全上限・golden 一致・応答ヘッダ |
+| `cases[]` | 指標 `M1`/`M1p`/`M2`/`M3`/`M4`/`M5`、軸（応答サイズ・接続寿命）、負荷モデル、飽和判定、接続数 sweep、HDR 要約、perf stat、主要値 `result`、生データ参照 |
+
+- 取得不可の値は黙って欠落させず `{"unavailable": {"reason": "..."}}` で書く（`cases[].latency`・`perf_stat` も同様で、`null` は許さない）
+- 未知のキーは打ち間違い検出のため拒否する（開いた map は `environment`・`limits`・`perf_stat.counters`・`sysctl`・`tool_versions`）
+- 実ホスト名・IP・ユーザー名・ホームのパス・環境変数の丸ごとのダンプは JSON にも生データ名にも入れない
+
+### 飽和の表現
+
+`saturation.conditions` は 4 条件（`server_cpu` ≥・`rps_growth` <・`loadgen_cpu` <・`errors` =）で、
+使った閾値を `threshold` にデータとして記録する（閾値の確定・変更でスキーマの版は上がらない）。
+`met` が `value`/`threshold`/`op` と食い違う場合は検証が失敗する。
+
+- `saturated`: 4 条件すべて `met: true`
+- `unsaturated`: 未達の条件を `unsaturated_reasons` に列挙し、`result` は `null`（主要な数値を出さない）。頭打ちの `sweep` を残す
+- `not_applicable`: `M1p`（基準は M1 から導出。負荷は `load.model=open` と `rate_rps` が必須）・`M3`・`M4` だけに許す。`M1`・`M2`・`M5` は不可
+- 条件の `value` が取得不可なら `null` + `unavailable_reason` とし、`met: false`（未飽和）になる
+
+### 生データの置き場と命名規則
+
+- git に入れる: 結果 JSON と、そこから生成した md のみ。`benches/reports/<topic>-<YYYYMMDD>.{json,md}`（同 stem）。1 ファイル 1 MiB 以下を目安にし、HDR は要約だけをインラインに書く
+- git に入れない: `benches/out/<run-id>/`（`.gitignore` 済み）。run-id は `<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>`（label は `[a-z0-9-]{1,40}`）
+  - 中身: `result.json`・`raw/<case-id>/{hdr-<n>.hlog,perf-stat-<n>.csv,loadgen-<n>.json,server-<n>.log}`・`env-manifest.json`
+- JSON の `raw[].path` は run ディレクトリからの相対パスで、`sha256`・`bytes` と対にする（絶対パス・`..` は拒否）
+- 任意の `run.raw_archive`（`<run-id>.tar.gz` + sha256）で保管先を記録できる。外部保管先の確定は未了（Phase 7 で扱う）
+
+### 版の更新ルール
+
+版は `major.minor`。スキーマは major ごとに 1 ファイル（`bench-result-v<major>.schema.json`）で、
+major を上げたら新ファイルを足し、旧ファイルは過去の結果の検証用に残す。検証器は `schema_version`
+の major でファイルを選び、未知の major・minor は失敗にする（fail-closed）。
+
+- minor: 既存の妥当な文書が新スキーマでも妥当なままの変更（任意項目の追加・enum 値の追加・制約の緩和）。同じファイルを編集し `schema_version` の enum に値を足す
+- major: 既存の妥当な文書が不正になる、または意味が変わる変更（項目の削除・改名・任意から必須・型や enum の縮小・単位や飽和条件の構成の変更）
+- 閾値の数値の変更はデータであり版を上げない
+
+| 版 | 内容 |
+|----|------|
+| 1.0 | 初版（イシュー #1079） |
+>>>>>>> origin/main
