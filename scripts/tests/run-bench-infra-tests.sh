@@ -165,6 +165,13 @@ reset
 runner STUB_CREATED_FRAC=.898 STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "作成時刻が小数秒付き（実 gcloud の %s 出力）でも期限判定できる" test $? -eq 0
 
+for bad in .invalid .898x . .8.9; do
+  reset
+  runner STUB_CREATED_FRAC="$bad" STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+  check "作成時刻の不正な小数部 '${bad}' を拒否" test $? -ne 0
+  check "作成時刻の不正な小数部 '${bad}' では bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+done
+
 reset
 runner STUB_MAX_RUN_SEC=3600 STUB_CREATED_AGO=3500 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "実際の max-run-duration（1h）で期限判定: 既定 4h の環境でも拒否" test $? -ne 0

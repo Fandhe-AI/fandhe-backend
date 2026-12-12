@@ -358,6 +358,12 @@ def render(doc):
     if st is None:
         raise InputError("chosen_stage に対応する段が JSON に無い")
     env = doc.get("environment", {})
+    nominal = a.get("nominal_m")
+    # 想定 m に満たない（除外で減った）か有効値が不足した点は、全指標を S3 の判定に使わない参考値として扱う
+    ref_only = set()
+    for k, ms in a.get("per_point_m", {}).items():
+        if any(mv is None or (nominal is not None and mv < nominal) for mv in ms.values()):
+            ref_only.add(k)
     L = []
     L.append("# A/A による MDE と S3 の Go 閾値（同一機 A/A）")
     L.append("")
@@ -365,21 +371,25 @@ def render(doc):
     L.append("")
     L.append("## 1. 結論")
     L.append("")
-    L.append("- 確定した系統あたりセッション数 N = %d（S3 の 1 比較あたり m = %d）。目標 T <= %s は%s。"
-             % (a["chosen_n_per_arm"], a["chosen_m"], pct(a["t_target"]), "達成" if a["target_reached"] else "未達（5 節参照）"))
+    L.append("- 確定した系統あたりセッション数 N = %d（点・指標ごとの m は 7 節）。目標 T <= %s は%s。"
+             % (a["chosen_n_per_arm"], pct(a["t_target"]), "達成" if a["target_reached"] else "未達（5 節参照）"))
+    if ref_only:
+        L.append("- 判定対象外（参考値）の点: %s。除外で有効 m が想定に満たず T を確定できないため、全指標とも S3 の判定に使わない（保留。7 節）。"
+                 % ", ".join(sorted(ref_only)))
     L.append("")
-    L.append("| 点 | 指標 | m | 比 B/A | 95% 区間 | MDE_m | T（>=3xMDE） | 区間が 1 を除く率 (a) | 比が T 以上の率 (b) |")
-    L.append("|---|---|---:|---:|---|---:|---:|---:|---:|")
+    L.append("| 点 | 指標 | m | 比 B/A | 95% 区間 | MDE_m | T（>=3xMDE） | 区間が 1 を除く率 (a) | 比が T 以上の率 (b) | S3 判定 |")
+    L.append("|---|---|---:|---:|---|---:|---:|---:|---:|---|")
     for key, ms in st["points"].items():
         for metric in METRICS:
             s = ms[metric]
             if s.get("insufficient"):
-                L.append("| %s | %s | | 有効データ不足 (A=%d, B=%d) | | | | | |" % (key, metric, s["n_a"], s["n_b"]))
+                L.append("| %s | %s | | 有効データ不足 (A=%d, B=%d) | | | | | | 対象外 |" % (key, metric, s["n_a"], s["n_b"]))
                 continue
             fp = s["false_positive"]
-            L.append("| %s | %s | %d | %.4f | [%.4f, %.4f] | %s | %s | %d/%d | %d/%d |" % (
+            L.append("| %s | %s | %d | %.4f | [%.4f, %.4f] | %s | %s | %d/%d | %d/%d | %s |" % (
                 key, metric, s["m"], s["ratio"], s["ci95"][0], s["ci95"][1], pct(s["mde"]), pct(s["t"]),
-                fp["ci_excludes_1"], fp["reps"], fp["ratio_ge_t"], fp["reps"]))
+                fp["ci_excludes_1"], fp["reps"], fp["ratio_ge_t"], fp["reps"],
+                "対象外（参考値）" if key in ref_only else "使用可"))
     L.append("")
     L.append("## 2. 手順")
     L.append("")
@@ -430,15 +440,16 @@ def render(doc):
     L.append("")
     L.append("## 7. S3 への引き継ぎ")
     L.append("")
-    L.append("- 各指標・点の T は上表のとおり（>=3xMDE、0.5% 刻み）。")
-    L.append("- T が有効なのは、同じ点・同じ手順で、系統ごとに点・指標別の m セッション（下記）・交互順・静穏確認・飽和による除外を守って #1107 を測る場合だけ。")
-    nominal = a.get("nominal_m")
+    L.append("- 各指標・点の T は上表のとおり（>=3xMDE、0.5% 刻み）。ただし 1 節の表で「使用可」の点だけが S3 の判定に使える。")
+    L.append("- 「使用可」の点の T が有効なのは、同じ点・同じ手順で、系統ごとに点・指標別の m セッション（下記）・交互順・静穏確認・飽和による除外を守って #1107 を測る場合だけ。")
+    for k in sorted(ref_only):
+        L.append("- %s は判定対象外（参考値）。全指標の T・MDE を S3 の判定に使わない。m を満たしても同点を測り直すまで保留し、2 台構成（#1090）で求め直す。" % k)
     for k, ms in sorted(a.get("per_point_m", {}).items()):
         for mt, mv in sorted(ms.items()):
             if mv is None:
-                L.append("  - %s / %s: 有効な値が不足し T は無効（判定に使わない）" % (k, mt))
+                L.append("  - %s / %s: 有効な値が不足し T は無効（判定対象外）" % (k, mt))
             elif nominal is not None and mv < nominal:
-                L.append("  - %s / %s: m=%d（想定 %d 未満。除外により T の根拠が弱い）" % (k, mt, mv, nominal))
+                L.append("  - %s / %s: m=%d（想定 %d 未満。判定対象外）" % (k, mt, mv, nominal))
             else:
                 L.append("  - %s / %s: m=%d" % (k, mt, mv))
     if a["chosen_m"] == 0:
