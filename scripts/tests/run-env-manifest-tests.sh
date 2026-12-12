@@ -223,6 +223,14 @@ ncr --apply --state-file "${T}/open-dir/st" --nic eth0 --irq-cores 2-3 >/dev/nul
 check "apply: 拒否時は状態ファイルを作らない(親)" no "$([ -e "${T}/open-dir/st" ] && echo yes || echo no)"
 cp "${T}/good-state" "${T}/open-dir/st"
 ncr --restore --dry-run --state-file "${T}/open-dir/st" >/dev/null 2>&1; check "restore: 書き込み可の親ディレクトリは exit 2" 2 "$?"
+# 祖先ディレクトリが他者書き込み可（sticky なし）なら、直近の親が安全でも拒否（差し替えによる脱出防止）
+mkdir -p "${T}/gp/sub"; chmod 700 "${T}/gp/sub"; chmod 777 "${T}/gp"
+ncr --apply --state-file "${T}/gp/sub/st" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 祖先が書き込み可は exit 2" 2 "$?"
+check "apply: 拒否時は状態ファイルを作らない(祖先)" no "$([ -e "${T}/gp/sub/st" ] && echo yes || echo no)"
+cp "${T}/good-state" "${T}/gp/sub/st"
+ncr --restore --dry-run --state-file "${T}/gp/sub/st" >/dev/null 2>&1; check "restore: 祖先が書き込み可は exit 2" 2 "$?"
+chmod 755 "${T}/gp"
+ncr --restore --dry-run --state-file "${T}/gp/sub/st" >/dev/null 2>&1; check "restore: 祖先が安全なら exit 0" 0 "$?"
 
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

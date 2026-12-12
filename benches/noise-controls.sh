@@ -162,13 +162,40 @@ check_owner_mode() {
   return 0
 }
 
+# 祖先ディレクトリ（/ まで全て）が第三者に差し替えられないことを要求する。各祖先は所有者が
+# root か実行ユーザーで、group/other 書き込み不可（sticky 付きは可。他者は他人所有のエントリを
+# 改名・削除できない）でなければ拒否する（fail-closed）。symlink を含まない物理パスで検査する。
+check_ancestors_safe() {
+  local cur="$1" owner mode gm
+  while :; do
+    if stat -L -c '%u %a' "${cur}" >/dev/null 2>&1; then
+      read -r owner mode < <(stat -L -c '%u %a' "${cur}")
+    else
+      read -r owner mode < <(stat -L -f '%u %Lp' "${cur}")
+    fi
+    [[ "${owner}" =~ ^[0-9]+$ && "${mode}" =~ ^[0-7]{3,4}$ ]] || die "祖先ディレクトリの所有者・権限を取得できない: ${cur}"
+    [ "${owner}" = 0 ] || [ "${owner}" = "$(id -u)" ] || die "祖先ディレクトリの所有者が root でも実行ユーザーでもない: ${cur}"
+    gm="${mode: -2}"
+    if [[ "${gm}" =~ [2367] ]]; then
+      # sticky（1000 ビット）付きのみ許容
+      [ "${#mode}" = 4 ] && [[ "${mode:0:1}" =~ [1357] ]] || die "祖先ディレクトリが group/other 書き込み可: ${cur}"
+    fi
+    [ "${cur}" = / ] && break
+    cur="$(dirname -- "${cur}")"
+  done
+}
+
 # 状態ファイルの親ディレクトリは信頼できるものに限る。第三者が書けるディレクトリでは、
 # 作成後にファイルや親を差し替えられ root が別ファイルへ追記・別ファイルから復元しうるため拒否する。
+# 検査した物理パスへ STATE_FILE を置き換え、検証先と作成先を一致させる。
 check_state_parent() {
-  local dir
+  local dir phys
   dir="$(dirname -- "${STATE_FILE}")"
   [ -d "${dir}" ] && [ ! -L "${dir}" ] || die "状態ファイルの親ディレクトリが通常ディレクトリでない"
-  check_owner_mode "${dir}" "状態ファイルの親ディレクトリ"
+  phys="$(cd -P -- "${dir}" 2>/dev/null && pwd -P)" || die "状態ファイルの親ディレクトリを解決できない"
+  check_owner_mode "${phys}" "状態ファイルの親ディレクトリ"
+  check_ancestors_safe "${phys}"
+  STATE_FILE="${phys%/}/$(basename -- "${STATE_FILE}")"
 }
 
 do_apply() {
