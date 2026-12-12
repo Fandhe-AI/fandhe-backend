@@ -6,7 +6,8 @@
 #   --assemble は計測せず、組み立て済み入力から result.json 等を作って検証する（セルフテスト用）
 # - 環境変数: PATHS RUNS DURATION_S WARMUP_S CONNECTIONS_SWEEP SERVER_CPUS LOADGEN_CPUS
 #   SAT_SERVER_CPU_PCT SAT_RPS_GROWTH_PCT SAT_LOADGEN_CPU_PCT EXCLUSIVE SKIP_BUILD QUICK
-#   TARGET_HOST TARGET_PORT OUT_DIR
+#   TARGET_HOST TARGET_PORT OUT_DIR REJECT_SERVER_BIN REJECT_LOAD_BIN
+#   （SKIP_BUILD=1 のときだけ有効。絶対パスの実行可能ファイルを直接使う。S3 計測の腕ごとのバイナリ用）
 # - 終了コード: 0 成功 / 1 実行失敗・結果 JSON が不正 / 2 使い方・ガード違反
 # - 安全: 負荷は自分で起動した loopback のサーバにだけ向ける。外部 URL は受け付けない。
 set -euo pipefail
@@ -145,6 +146,17 @@ fi
 
 # --- ビルド ----------------------------------------------------------------------------------
 
+# 外部バイナリの指定は SKIP_BUILD=1 と対でだけ受け付ける。symlink・相対パスは拒否する。
+if [ -n "${REJECT_SERVER_BIN:-}${REJECT_LOAD_BIN:-}" ]; then
+    [ "${SKIP_BUILD}" = "1" ] || die_usage "REJECT_SERVER_BIN / REJECT_LOAD_BIN は SKIP_BUILD=1 のときだけ指定できる"
+    for v in REJECT_SERVER_BIN REJECT_LOAD_BIN; do
+        f="${!v:-}"
+        case "${f}" in /*) ;; *) die_usage "${v} は絶対パスで指定する" ;; esac
+        case "${f}" in *..*) die_usage "${v} に .. を含められない" ;; esac
+        [ -f "${f}" ] && [ -x "${f}" ] && [ ! -L "${f}" ] || die_usage "${v} が実行可能な通常ファイルでない（symlink 不可）: ${f}"
+    done
+fi
+
 MANIFEST="${CRATE_DIR}/Cargo.toml"
 if [ "${SKIP_BUILD}" != "1" ]; then
     cargo build --release --locked --manifest-path "${MANIFEST}" >&2
@@ -154,6 +166,10 @@ TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "${MAN
 case "${TARGET_DIR}" in /*) ;; *) TARGET_DIR="${CRATE_DIR}/${TARGET_DIR:-target}" ;; esac
 SERVER_BIN="${TARGET_DIR}/release/reject-server"
 LOAD_BIN="${TARGET_DIR}/release/reject-load"
+if [ -n "${REJECT_SERVER_BIN:-}${REJECT_LOAD_BIN:-}" ]; then
+    SERVER_BIN="${REJECT_SERVER_BIN}"
+    LOAD_BIN="${REJECT_LOAD_BIN}"
+fi
 [ -x "${SERVER_BIN}" ] && [ -x "${LOAD_BIN}" ] || { echo "エラー: ビルド成果物が見つからない: ${TARGET_DIR}/release" >&2; exit 1; }
 
 # --- サーバ起動・後始末 ----------------------------------------------------------------------

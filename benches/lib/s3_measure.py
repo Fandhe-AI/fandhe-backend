@@ -1,0 +1,696 @@
+#!/usr/bin/env python3
+"""S3 の項目ごとの計測（#1107）の予定表・解析・判定・腕ごとの結果 JSON・md 生成。
+
+- サブコマンド: schedule / check-schedule / analyze / render（標準ライブラリのみ。`python3 -E` で起動する）
+- 統計の定義（反復・シード・GO_FACTOR・T_STEP・T_TARGET）は aa_mde.py と共有する
+- 同じ入力・シードからはバイト単位で同じ出力になる
+- 終了コード: 0 成功 / 1 入力不正 / 2 使い方の誤り
+- 判定は「比が T 以上」で行う。区間は記録するが判定に使わない（A/A で区間判定の偽陽性が高かったため）
+"""
+
+import json
+import math
+import os
+import random
+import re
+import statistics
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aa_mde as aa  # noqa: E402
+
+MAX_INPUT_BYTES = 8 * 1024 * 1024
+SCHEMA = "s3-items/v1"
+RULES_VERSION = "1"
+ARM_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+BASE, BASE_AA = "base", "base-aa"
+ITEMS = [  # (腕名, イシュー, 表示名)
+    ("derived-flags", 1103, "導出フラグ分岐"),
+    ("sync-direct", 1104, "同期ハンドラの直接呼び出し"),
+    ("s3-time", 1105, "時刻取得の削減"),
+]
+JUDGE_POINT = (1, 256)
+M13_JUDGE = [  # (キー, 表示, 主指標か)
+    ("server_cpu_us_per_req", "M1/M3 CPU/req (us)", True),
+    ("p99_ms", "M3 p99 (ms)", False),
+    ("rss_hwm_kib", "M3 RSS 最大 (KiB)", False),
+]
+M13_REF = ["rps", "machine_cpu_us_per_req"]
+M5_PATHS = ["gate_401", "gate_403", "gate_429", "not_found_404", "payload_too_large_413", "malformed_400"]
+M5_JUDGE = "cpu_per_request_us"
+M5_REF = "rps"
+UTIL_MIN = 0.9
+VERDICTS = ["go", "no_go", "no_go_regression", "hold_regression_suspect", "undeterminable"]
+PRESERIALIZE = {
+    "id": "preserialize",
+    "name": "応答の事前直列化",
+    "issue": 1106,
+    "status": "not_performed",
+    "reason": "取り分の上限が CPU/req の 1% 未満で判断基準を満たさないため実施しない（スパイクなし）",
+    "source": "benches/reports/issue1106-s3-preserialize-decision.md",
+    "evidence": "serialize の取り分の上限 ÷ CPU/req = 0.67%（ワーカ 1）・0.89%（ワーカ 2）",
+}
+
+M13_KEYS = {
+    "workers", "conns", "valid", "invalid_reason", "worker_util", "oha_cores", "server_cpu_us_per_req",
+    "rps", "machine_cpu_us_per_req", "p99_ms", "rss_hwm_kib", "rss_end_kib", "machine",
+}
+M5_KEYS = {"path", "rps", "cpu_per_request_us", "ratio_vs_healthy_rps", "saturated", "connections", "saturation", "sweep"}
+InputError = aa.InputError
+
+
+# --- 入力 -------------------------------------------------------------------------------------
+
+def read_text(path):
+    try:
+        if os.path.getsize(path) > MAX_INPUT_BYTES:
+            raise InputError("入力が 8 MiB を超える: " + os.path.basename(path))
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise InputError("読めない: " + str(e))
+
+
+def read_json(path):
+    doc = aa.parse_json(read_text(path))
+    aa.check_strings(doc)
+    return doc
+
+
+def parse_arms(text):
+    arms = [a for a in text.split(",") if a]
+    if len(arms) != len(set(arms)) or len(arms) < 2 or len(arms) > 12:
+        raise InputError("arms は 2〜12 個の重複しない腕名")
+    for a in arms:
+        if not ARM_RE.match(a):
+            raise InputError("腕名が不正: " + a)
+    if BASE not in arms or BASE_AA not in arms:
+        raise InputError("arms に base と base-aa が必要")
+    return arms
+
+
+def check_dict_keys(d, allowed, what):
+    if not isinstance(d, dict) or set(d) - allowed:
+        raise InputError(what + " に未知のキー")
+
+
+def load_m13(path, arms):
+    out, seen = [], set()
+    for ln, line in enumerate(read_text(path).splitlines(), 1):
+        if not line.strip():
+            continue
+        s = aa.parse_json(line)
+        aa.check_strings(s)
+        check_dict_keys(s, {"session", "arm", "order_index", "loadavg_before", "points"}, "sessions.jsonl:%d" % ln)
+        if not aa.is_int(s.get("session")) or s.get("arm") not in arms:
+            raise InputError("sessions.jsonl:%d session/arm 不正" % ln)
+        if s["session"] in seen:
+            raise InputError("セッション重複: %d" % s["session"])
+        seen.add(s["session"])
+        if not isinstance(s.get("points"), list):
+            raise InputError("points が配列でない")
+        for p in s["points"]:
+            check_dict_keys(p, M13_KEYS, "points")
+            for k in ("workers", "conns"):
+                if not aa.is_int(p.get(k)) or p[k] < 1:
+                    raise InputError(k + " 不正")
+            if "valid" in p and not isinstance(p["valid"], bool):
+                raise InputError("valid は真偽値であること")
+            for k in M13_KEYS - {"workers", "conns", "valid", "invalid_reason", "machine"}:
+                if p.get(k) is not None:
+                    aa.check_number(p[k], k)
+            m = p.get("machine") or {}
+            check_dict_keys(m, aa.MACHINE_KEYS, "machine")
+            for k, v in m.items():
+                if v is not None:
+                    aa.check_number(v, "machine." + k)
+        out.append(s)
+    return out
+
+
+def load_m5(path, arms):
+    out, seen = [], set()
+    for ln, line in enumerate(read_text(path).splitlines(), 1):
+        if not line.strip():
+            continue
+        s = aa.parse_json(line)
+        aa.check_strings(s)
+        check_dict_keys(s, {"session", "arm", "paths"}, "m5.jsonl:%d" % ln)
+        if not aa.is_int(s.get("session")) or s.get("arm") not in arms or not isinstance(s.get("paths"), list):
+            raise InputError("m5.jsonl:%d session/arm/paths 不正" % ln)
+        if s["session"] in seen:
+            raise InputError("M5 セッション重複: %d" % s["session"])
+        seen.add(s["session"])
+        for p in s["paths"]:
+            check_dict_keys(p, M5_KEYS, "m5 paths")
+            if p.get("path") not in M5_PATHS:
+                raise InputError("m5 の path が不正")
+            for k in ("rps", "cpu_per_request_us", "ratio_vs_healthy_rps"):
+                if p.get(k) is not None:
+                    aa.check_number(p[k], k)
+        out.append(s)
+    return out
+
+
+# --- 予定表 -----------------------------------------------------------------------------------
+
+def make_schedule(seed, rounds, m5_rounds, arms):
+    def one(tag, n):
+        rng = random.Random("s3:%s:%s" % (tag, seed))
+        order = []
+        for r in range(n):
+            round_arms = list(arms)
+            rng.shuffle(round_arms)
+            for a in round_arms:
+                order.append({"index": len(order), "arm": a, "round": r})
+        return order
+    return {"schema": SCHEMA + "-schedule", "seed": seed, "arms": arms, "rounds_m13": rounds,
+            "rounds_m5": m5_rounds, "m13": one("m13", rounds), "m5": one("m5", m5_rounds)}
+
+
+def validate_schedule(doc, arms):
+    if not isinstance(doc, dict) or doc.get("arms") != arms:
+        raise InputError("schedule の arms が一致しない")
+    for key in ("m13", "m5"):
+        order = doc.get(key)
+        if not isinstance(order, list) or len(order) > 2000:
+            raise InputError("schedule の %s が不正" % key)
+        for pos, e in enumerate(order):
+            if not isinstance(e, dict) or not aa.is_int(e.get("index")) or e["index"] != pos:
+                raise InputError("schedule の index が不正（%s %d）" % (key, pos))
+            if e.get("arm") not in arms or not aa.is_int(e.get("round")) or e["round"] < 0:
+                raise InputError("schedule の arm/round が不正（%s %d）" % (key, pos))
+
+
+# --- 統計 -------------------------------------------------------------------------------------
+
+def m13_values(sessions, arm, rounds, w, c, key, excl):
+    return aa.usable(sessions, arm, rounds, w, c, key, UTIL_MIN, excl)
+
+
+def m5_values(m5, arm, rounds, path, key):
+    ss = sorted((s for s in m5 if s["arm"] == arm), key=lambda s: s["session"])[:rounds]
+    vals = []
+    for s in ss:
+        p = next((q for q in s["paths"] if q["path"] == path), None)
+        if p is not None and p.get(key) is not None and p[key] > 0:
+            vals.append(p[key])
+    return vals
+
+
+def ratio_stats(base, other, seed_key, boot):
+    if len(base) < 3 or len(other) < 3:
+        return {"insufficient": True, "n_base": len(base), "n_item": len(other)}
+    rng = random.Random(seed_key)
+    lo, hi = aa.boot_ci(base, other, rng, boot)
+    return {"n_base": len(base), "n_item": len(other), "median_base": statistics.median(base),
+            "median_item": statistics.median(other), "ratio": statistics.median(other) / statistics.median(base),
+            "ci95": [lo, hi]}
+
+
+def threshold(base, aa_vals, expected_m, seed_key, boot, t_ref):
+    """実行内の A/A（base-aa / base）から MDE_run・T_run を求める。T_used = max(T_run, T_ref)。"""
+    out = {"m_base": len(base), "m_aa": len(aa_vals), "expected_m": expected_m, "t_ref": t_ref}
+    if len(base) < 3 or len(aa_vals) < 3:
+        out.update({"usable": False, "reason": "A/A の有効値が 3 未満"})
+        return out
+    m = min(len(base), len(aa_vals))
+    mde = aa.mde_from_se(aa.se_log_ratio(base, aa_vals, m, random.Random(seed_key), boot))
+    # 値がほぼ同一で MDE が 0 になる指標でも、閾値を 1 刻み未満にしない（0% の変化を悪化と誤判定しない）。
+    t_run = max(aa.ceil_step(aa.GO_FACTOR * mde), aa.T_STEP)
+    t_used = max(t_run, t_ref) if t_ref is not None else t_run
+    ok = len(base) >= expected_m and len(aa_vals) >= expected_m
+    out.update({"usable": ok, "mde_run": mde, "t_run": t_run, "t_used": t_used,
+                "reason": "" if ok else "有効 m が予定数 %d 未満" % expected_m})
+    return out
+
+
+def load_t_ref(path):
+    """#1073 の T を {指標: T} で返す（使用可の点・指標のみ）。読めなければ空と理由。"""
+    try:
+        d = read_json(path)
+        st = next(s for s in d["stages"] if s["n_per_arm"] == d["chosen_stage"])
+        nominal = d["analysis"]["nominal_m"]
+        key = "w%dc%d" % JUDGE_POINT
+        refs = {}
+        for metric, v in st["points"][key].items():
+            pm = d["analysis"]["per_point_m"][key][metric]
+            if not v.get("insufficient") and pm is not None and pm >= nominal:
+                refs[metric] = v["t"]
+        return refs, ""
+    except (InputError, KeyError, StopIteration, TypeError) as e:
+        return {}, "T_ref を読めない: %s" % e
+
+
+# --- 判定 -------------------------------------------------------------------------------------
+
+def check_entry(name, kind, th, stat, higher_bad=True):
+    """悪化の向きの比を T_used・MDE_run と比べる。評価不能は fail-closed に unevaluable。"""
+    e = {"name": name, "kind": kind}
+    if th is None or not th.get("usable") or stat is None or stat.get("insufficient"):
+        e.update({"status": "unevaluable", "reason": "A/A または比較の有効値が不足"})
+        return e
+    worsen = stat["ratio"] - 1.0
+    e.update({"worsening": worsen, "t_used": th["t_used"], "mde_run": th["mde_run"]})
+    # 悪化が 0 以下（同値・改善）は退行にしない。
+    if worsen > 0 and worsen >= th["t_used"]:
+        e["status"] = "regression"
+    elif worsen > 0 and worsen >= th["mde_run"]:
+        e["status"] = "suspect"
+    else:
+        e["status"] = "ok"
+    return e
+
+
+def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET):
+    pkey = "m13:w%dc%d:%s" % (JUDGE_POINT + (M13_JUDGE[0][0],))
+    reasons = []
+    ac18 = (manifest_arm.get("ac18") or {}).get("status")
+    cfg = (manifest_arm.get("config_dump") or {}).get("status")
+    if cfg != "matched":
+        reasons.append("設定ダンプが golden と一致していない（%s）" % cfg)
+    if ac18 != "pass":
+        reasons.append("AC18（応答バイト列の一致）が通っていない（%s）" % ac18)
+    th, st = ths.get(pkey), stats[arm].get(pkey)
+    if th is None or not th.get("usable"):
+        reasons.append("実行内 A/A から閾値を確定できない（%s）" % ((th or {}).get("reason") or "不明"))
+    if st is None or st.get("insufficient"):
+        reasons.append("主指標の有効値が不足している")
+    elif st["n_item"] < rounds or st["n_base"] < rounds:
+        reasons.append("有効セッション数 m が予定数 %d 未満（腕 %d・base %d）" % (rounds, st["n_item"], st["n_base"]))
+    primary = {"metric": pkey}
+    if reasons:
+        return {"verdict": "undeterminable", "reasons": reasons, "primary": primary, "checks": []}
+    improvement = 1.0 - st["ratio"]
+    primary.update({"improvement": improvement, "ratio": st["ratio"], "t_used": th["t_used"], "t_run": th["t_run"],
+                    "mde_run": th["mde_run"], "t_ref": th["t_ref"], "ci95": st["ci95"]})
+    if improvement < th["t_used"]:
+        if th["t_run"] <= t_target + 1e-9:
+            return {"verdict": "no_go", "reasons": ["改善幅 %.2f%% が T_used %.2f%% 未満" % (improvement * 100, th["t_used"] * 100)],
+                    "primary": primary, "checks": []}
+        return {"verdict": "undeterminable",
+                "reasons": ["改善幅 %.2f%% が T_used %.2f%% 未満で、T_run %.2f%% が目標 %.0f%% を超えるため判定不能（保留）"
+                            % (improvement * 100, th["t_used"] * 100, th["t_run"] * 100, t_target * 100)],
+                "primary": primary, "checks": []}
+    checks = []
+    for key, label, is_primary in M13_JUDGE[1:]:
+        k = "m13:w%dc%d:%s" % (JUDGE_POINT + (key,))
+        checks.append(check_entry(label, k, ths.get(k), stats[arm].get(k)))
+    for p in M5_PATHS:
+        k = "m5:%s:%s" % (p, M5_JUDGE)
+        checks.append(check_entry("M5 %s CPU/req" % p, k, ths.get(k), stats[arm].get(k)))
+    bad = [c for c in checks if c["status"] == "regression"]
+    if bad:
+        return {"verdict": "no_go_regression", "reasons": ["非退行条件に反する: " + ", ".join(c["name"] for c in bad)],
+                "primary": primary, "checks": checks}
+    sus = [c for c in checks if c["status"] == "suspect"]
+    if sus:
+        return {"verdict": "hold_regression_suspect",
+                "reasons": ["MDE 以上の悪化がある（T 未満）: " + ", ".join(c["name"] for c in sus)],
+                "primary": primary, "checks": checks}
+    un = [c for c in checks if c["status"] == "unevaluable"]
+    if un:
+        return {"verdict": "undeterminable", "reasons": ["非退行条件を評価できない: " + ", ".join(c["name"] for c in un)],
+                "primary": primary, "checks": checks}
+    return {"verdict": "go", "reasons": ["改善幅 %.2f%% が T_used %.2f%% 以上で、非退行条件に反しない"
+                                         % (improvement * 100, th["t_used"] * 100)], "primary": primary, "checks": checks}
+
+
+# --- M1 の飽和評価と腕ごとの v1 --------------------------------------------------------------
+
+def m1_saturation(sessions, arm, rounds):
+    """w1c256 の飽和 4 条件を条件ごとに評価する（rps_growth は単一点計測のため評価不能）。"""
+    w, c = JUDGE_POINT
+    pts, invalid = [], 0
+    ss = sorted((s for s in sessions if s["arm"] == arm), key=lambda s: s["session"])[:rounds]
+    for s in ss:
+        p = next((q for q in s["points"] if q["workers"] == w and q["conns"] == c), None)
+        if p is None:
+            continue
+        if not p.get("valid"):
+            invalid += 1
+        pts.append(p)
+    busy = [p["machine"]["busy_pct"] for p in pts if (p.get("machine") or {}).get("busy_pct") is not None]
+    ncpu = None
+    lg = [100.0 * p["oha_cores"] / ncpu for p in pts if p.get("oha_cores") is not None] if ncpu else []
+    return pts, invalid, busy, lg
+
+
+def cond(value, thr, op, reason):
+    if value is None:
+        return {"value": None, "threshold": thr, "op": op, "met": False, "unavailable_reason": reason}
+    met = value >= thr if op == "ge" else value < thr
+    return {"value": round(value, 2), "threshold": thr, "op": op, "met": met}
+
+
+def leaf(x, reason="S3 計測ハーネスでは採取していない"):
+    if isinstance(x, dict) and x.get("status") == "ok" and x.get("value") not in (None, ""):
+        return str(x["value"])
+    if isinstance(x, dict) and x.get("reason"):
+        return {"unavailable": {"reason": str(x["reason"])}}
+    return {"unavailable": {"reason": reason}}
+
+
+def v1_environment(meta):
+    em = meta.get("env_manifest") or {}
+    host, power, numa = em.get("host") or {}, em.get("cpu_power") or {}, (em.get("irq_numa") or {})
+    env = meta.get("environment") or {}
+    rustc = env.get("rustc")
+    unav = {"unavailable": {"reason": "S3 計測ハーネスでは採取していない（同一機 loopback 計測）"}}
+    return {
+        "kernel": leaf(host.get("kernel_release")), "microcode": leaf(host.get("microcode")),
+        "cpu_model": leaf(host.get("cpu_model")), "governor": leaf(power.get("governor")),
+        "turbo": leaf(power.get("turbo")), "cstate": leaf(power.get("cstate_states")),
+        "smt": leaf(power.get("smt_control")), "nic": unav, "numa": leaf(numa.get("numa_nodes")),
+        "rustc": rustc if isinstance(rustc, str) and rustc else {"unavailable": {"reason": "rustc を採取していない"}},
+        "sysctl": {},
+        "tool_versions": {k: str(env[k]) for k in ("oha", "jq") if isinstance(env.get(k), str) and env.get(k)},
+    }
+
+
+def median_of(vals):
+    return statistics.median(vals) if vals else None
+
+
+def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
+    h = meta.get("harness") or {}
+    env = meta.get("environment") or {}
+    ma = manifest["arms"][arm]
+    w, c = JUDGE_POINT
+    excl = {}
+    ncpu = env.get("ncpu") if aa.is_int(env.get("ncpu")) and env.get("ncpu") > 0 else None
+    pts, invalid, busy, _ = m1_saturation(sessions, arm, rounds)
+    lg = [100.0 * p["oha_cores"] / ncpu for p in pts if ncpu and p.get("oha_cores") is not None]
+    srv = median_of(busy)
+    lgv = median_of(lg)
+    rps = median_of(m13_values(sessions, arm, rounds, w, c, "rps", {}))
+    conds = {
+        "server_cpu": cond(srv, 95, "ge", "計測窓のマシン全体 CPU を取得できない"),
+        "rps_growth": dict(cond(None, 2, "lt", "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）"),
+                           compared_with_connections=c),
+        "loadgen_cpu": cond(lgv, 70, "lt", "負荷生成の CPU を取得できない"),
+        "errors": {"value": invalid, "threshold": 0, "op": "eq", "met": invalid == 0, "non_2xx": 0, "conn_errors": invalid},
+    }
+    unmet = [k for k, v in conds.items() if not v["met"]]
+    sat = {"status": "saturated" if not unmet else "unsaturated", "conditions": conds}
+    if unmet:
+        sat["unsaturated_reasons"] = unmet
+    sweep = [{"connections": c, "rps": round(rps or 0.0, 2), "server_cpu_pct": round(srv or 0.0, 2),
+              "loadgen_cpu_pct": round(lgv or 0.0, 2), "non_2xx": 0, "conn_errors": invalid}]
+    load = {"model": "closed", "connections": c, "pipeline_depth": 1, "duration_s": float(h.get("duration_s") or 0),
+            "warmup_s": float(h.get("warmup_s") or 0), "runs": rounds}
+    cpu = median_of(m13_values(sessions, arm, rounds, w, c, "server_cpu_us_per_req", excl))
+    p99 = median_of(m13_values(sessions, arm, rounds, w, c, "p99_ms", {}))
+    rss = median_of(m13_values(sessions, arm, rounds, w, c, "rss_hwm_kib", {}))
+    unav = lambda r: {"unavailable": {"reason": r}}  # noqa: E731
+    cases = []
+    m1res = None
+    if sat["status"] == "saturated" and cpu is not None and rps is not None:
+        m1res = {"rps": round(rps, 2), "cpu_per_request_us": round(cpu, 4)}
+    elif sat["status"] == "saturated":
+        sat = dict(sat, status="unsaturated", unsaturated_reasons=["errors"])
+        sat["conditions"] = dict(conds, errors=dict(conds["errors"], met=False))
+    cases.append({"id": "m1-" + arm, "target": arm, "metric": "M1", "axes": {"response_size": "plaintext_small", "connection_lifetime": "keep_alive"},
+                  "load": load, "saturation": sat, "sweep": sweep, "latency": unav("S3 項目計測は遅延分布を採取しない"),
+                  "perf_stat": unav("S3 項目計測は perf stat を採取しない"), "result": m1res, "raw": []})
+    if cpu is not None and p99 is not None and rss is not None:
+        cases.append({"id": "m3-" + arm, "target": arm, "metric": "M3",
+                      "axes": {"response_size": "plaintext_small", "connection_lifetime": "keep_alive"}, "load": load,
+                      "saturation": {"status": "not_applicable", "conditions": conds}, "sweep": sweep,
+                      "latency": unav("S3 項目計測は遅延分布を採取しない"), "perf_stat": unav("S3 項目計測は perf stat を採取しない"),
+                      "result": {"cpu_per_request_us": round(cpu, 4), "p99_us": round(p99 * 1000, 2), "rss_under_load_kib": rss}, "raw": []})
+    for p in M5_PATHS:
+        recs = [q for s in sorted((s for s in m5 if s["arm"] == arm), key=lambda s: s["session"])[:rounds5]
+                for q in s["paths"] if q["path"] == p]
+        cpu5 = median_of([q["cpu_per_request_us"] for q in recs if q.get("cpu_per_request_us")])
+        rps5 = median_of([q["rps"] for q in recs if q.get("rps")])
+        ratio = median_of([q["ratio_vs_healthy_rps"] for q in recs if q.get("ratio_vs_healthy_rps") is not None])
+        last = recs[-1] if recs else None
+        if last is None or not isinstance(last.get("saturation"), dict) or not isinstance(last.get("sweep"), list) or not last["sweep"]:
+            continue
+        saturated = last["saturation"].get("status") == "saturated" and None not in (cpu5, rps5, ratio)
+        sat5 = last["saturation"] if saturated or last["saturation"].get("status") != "saturated" else {
+            "status": "unsaturated", "conditions": last["saturation"]["conditions"], "unsaturated_reasons": ["errors"]}
+        cases.append({"id": "m5-%s-%s" % (arm, p.replace("_", "-")), "target": arm, "metric": "M5",
+                      "axes": {"response_size": "plaintext_small", "connection_lifetime": "reconnect_each" if p in ("payload_too_large_413", "malformed_400") else "keep_alive"},
+                      "load": {"model": "closed", "connections": last["connections"], "pipeline_depth": 1,
+                               "duration_s": float(h.get("m5_duration_s") or 0), "warmup_s": float(h.get("m5_warmup_s") or 0), "runs": rounds5},
+                      "saturation": sat5, "sweep": last["sweep"], "latency": unav("M5 は遅延分布を採取しない"),
+                      "perf_stat": unav("S3 項目計測は perf stat を採取しない"),
+                      "result": ({"path": p, "rps": round(rps5, 2), "cpu_per_request_us": round(cpu5, 4), "ratio_vs_healthy": round(ratio, 3)}
+                                 if saturated and sat5["status"] == "saturated" else None), "raw": []})
+    build = ma.get("build") or {}
+    target = {"name": arm, "kind": "fandhe", "version": str(manifest.get("version") or "0.0.0") + "+" + manifest["base"][:12],
+              "source": "S3 スパイク（BASE + パッチ）", "lockfile": {"path": "Cargo.lock", "sha256": ma.get("lock_sha256") or manifest.get("lock_sha256")},
+              "build": {"profile": "release", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "unwind",
+                        "rustflags": build.get("rustflags", ""), "target_triple": build.get("target_triple", "unknown")},
+              "features": [], "limits": (ma.get("config_dump") or {}).get("limits") or {},
+              "limits_golden": {"status": (ma.get("config_dump") or {}).get("status") or "mismatched"},
+              "response_headers": {"date": True, "content_type": "text/plain"}}
+    if target["limits_golden"]["status"] not in ("matched", "mismatched"):
+        target["limits_golden"]["status"] = "mismatched"
+    return {"schema": "fandhe-bench-result", "schema_version": "1.0",
+            "run": {"id": "%s-%s-s3-%s" % (run_stamp["stamp"], manifest["base"][:12], arm), "started_at": run_stamp["started"],
+                    "finished_at": run_stamp["finished"], "commit_sha": manifest["base"], "dirty": bool(h.get("dirty"))},
+            "harness": {"script": "benches/spikes/zero-tax/s3/s3-measure.sh",
+                        "load_tool": {"name": "oha", "version": str(env.get("oha") or "unknown")},
+                        "args": {"rounds_m13": rounds, "rounds_m5": rounds5, "seed": str(h.get("seed", ""))}},
+            "environment": v1_environment(meta), "targets": [target], "cases": cases}
+
+
+# --- 解析本体 ---------------------------------------------------------------------------------
+
+def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
+    arms = sched["arms"]
+    rounds, rounds5 = sched["rounds_m13"], sched["rounds_m5"]
+    h = meta.get("harness") or {}
+    w, c = JUDGE_POINT
+    stats = {a: {} for a in arms}
+    ths = {}
+    excl = {a: {} for a in arms}
+    specs = []  # (key, getter)
+    for key, _, _ in M13_JUDGE:
+        specs.append(("m13:w%dc%d:%s" % (w, c, key), key, "m13", None))
+    for key in M13_REF:
+        specs.append(("m13:w%dc%d:%s" % (w, c, key), key, "m13", None))
+    for p in M5_PATHS:
+        specs.append(("m5:%s:%s" % (p, M5_JUDGE), M5_JUDGE, "m5", p))
+        specs.append(("m5:%s:%s" % (p, M5_REF), M5_REF, "m5", p))
+    # 参考として w2c256 も比を出す（判定には使わない）
+    ref_points = sorted({(p["workers"], p["conns"]) for s in sessions for p in s["points"]} - {JUDGE_POINT})
+    for (rw, rc) in ref_points:
+        for key in ["server_cpu_us_per_req", "p99_ms", "rps"]:
+            specs.append(("m13:w%dc%d:%s" % (rw, rc, key), key, "m13r", (rw, rc)))
+
+    def vals(arm, kind, key, extra):
+        if kind == "m13":
+            e = excl[arm].setdefault("w%dc%d:%s" % (w, c, key), {})
+            return m13_values(sessions, arm, rounds, w, c, key, e)
+        if kind == "m13r":
+            return m13_values(sessions, arm, rounds, extra[0], extra[1], key, {})
+        return m5_values(m5, arm, rounds5, extra, key)
+
+    for sk, key, kind, extra in specs:
+        base = vals(BASE, kind, key, extra)
+        n_expected = rounds5 if kind == "m5" else rounds
+        if kind != "m13r":
+            ref = t_ref.get(key) if kind == "m13" and key in t_ref else None
+            ths[sk] = threshold(base, vals(BASE_AA, kind, key, extra), n_expected, "%s:mde:%s" % (seed, sk), boot, ref)
+        for a in arms:
+            if a == BASE:
+                continue
+            stats[a][sk] = ratio_stats(base, vals(a, kind, key, extra), "%s:ci:%s:%s" % (seed, a, sk), boot)
+    items = []
+    for arm, issue, name in ITEMS:
+        if arm not in arms:
+            continue
+        d = decide(arm, stats, ths, manifest["arms"][arm], rounds)
+        d.update({"id": arm, "issue": issue, "name": name, "arm": arm})
+        items.append(d)
+    items.append(dict(PRESERIALIZE))
+    stamp = meta.get("run_stamp") or {"stamp": "19700101T000000Z", "started": "1970-01-01T00:00:00Z", "finished": "1970-01-01T00:00:00Z"}
+    v1 = {a: build_v1(a, sessions, m5, meta, manifest, rounds, rounds5, stamp) for a in arms}
+    sat_m1 = {a: v1[a]["cases"][0]["saturation"] for a in arms}
+    return {
+        "schema": SCHEMA,
+        "analysis": {"rules_version": RULES_VERSION, "seed": seed, "boot_iters": boot, "go_factor": aa.GO_FACTOR, "t_step": aa.T_STEP,
+                     "t_target": aa.T_TARGET, "worker_util_min": UTIL_MIN, "judge_point": "w%dc%d" % JUDGE_POINT,
+                     "rounds_m13": rounds, "rounds_m5": rounds5, "t_ref_note": t_ref_note, "t_ref": t_ref,
+                     "decision_rule": ("go = 前提を満たし、主指標の改善幅 >= T_used、かつ非退行（悪化 < MDE_run）。"
+                                       "T_used = max(T_run, T_ref)、T_run = 3 x MDE_run（0.5% 刻み・最小 1 刻み）。区間は判定に使わない。")},
+        "arms": {a: {k: v for k, v in manifest["arms"][a].items()} for a in arms},
+        "thresholds": ths, "stats": stats, "excluded": excl, "items": items, "m1_saturation": sat_m1,
+        "schedule": sched, "environment": meta.get("environment", {}), "harness": h,
+        "sessions": sessions, "m5_sessions": m5, "_v1": v1,
+    }
+
+
+# --- md ---------------------------------------------------------------------------------------
+
+def pct(x):
+    return "%.2f%%" % (x * 100)
+
+
+VERDICT_JA = {"go": "Go", "no_go": "No-Go", "no_go_regression": "No-Go（退行）", "hold_regression_suspect": "保留（退行疑い）",
+              "undeterminable": "判定不能（保留）"}
+
+
+def render(doc):
+    a = doc["analysis"]
+    L = ["# S3 項目ごとの計測（#1107）", "",
+         "> 本ファイルは `s3-measure.sh render` が JSON（正本）から生成する。数値は手で書き写さない。", "",
+         "## 1. 結論", "",
+         "| 項目 | イシュー | 判定 | 改善幅 | T_used | 根拠 |", "|---|---|---|---:|---:|---|"]
+    for it in doc["items"]:
+        if it.get("status") == "not_performed":
+            L.append("| %s | #%d | 実施せず | | | %s（%s） |" % (it["name"], it["issue"], it["reason"], it["evidence"]))
+            continue
+        p = it["primary"]
+        L.append("| %s | #%d | %s | %s | %s | %s |" % (
+            it["name"], it["issue"], VERDICT_JA[it["verdict"]],
+            pct(p["improvement"]) if "improvement" in p else "-", pct(p["t_used"]) if "t_used" in p else "-", "; ".join(it["reasons"])))
+    L += ["", "## 2. 手順", "",
+          "- 腕: %s。base-aa は base と同一バイナリ（sha256 一致を確認済み）で、実行内の A/A 対照として MDE を求める。" % ", ".join(doc["schedule"]["arms"]),
+          "- 1 ラウンドで全腕を 1 回ずつシード付き無作為順に測る。毎セッションでサーバを再起動し、直前に静穏確認を通す。",
+          "- M1/M3: %d ラウンド、点 %s（判定は %s のみ。他は参考）。M5: %d ラウンド。" % (a["rounds_m13"], "ワーカ x 接続の固定 2 点", a["judge_point"], a["rounds_m5"]),
+          "- 閾値: T_run = ceil_0.5%%(%g x MDE_run)（最小 1 刻み）、T_used = max(T_run, T_ref)。T_ref は #1073 の同点・同指標の T（使用可のものだけ）。" % a["go_factor"],
+          "- %s" % a["decision_rule"], "- 区間（95%）は記録するが判定に使わない。A/A で区間判定の偽陽性が高かったため。", ""]
+    if a.get("t_ref_note"):
+        L += ["- T_ref: " + a["t_ref_note"], ""]
+    L += ["## 3. 閾値（実行内 A/A）", "", "| 指標 | m(base) | m(A/A) | MDE_run | T_run | T_ref | T_used | 使用可 |", "|---|---:|---:|---:|---:|---:|---:|---|"]
+    for k, t in sorted(doc["thresholds"].items()):
+        if "mde_run" in t:
+            L.append("| %s | %d | %d | %s | %s | %s | %s | %s |" % (k, t["m_base"], t["m_aa"], pct(t["mde_run"]), pct(t["t_run"]),
+                                                              pct(t["t_ref"]) if t["t_ref"] is not None else "なし", pct(t["t_used"]), "はい" if t["usable"] else "いいえ（" + t["reason"] + "）"))
+        else:
+            L.append("| %s | %d | %d | - | - | - | - | いいえ（%s） |" % (k, t["m_base"], t["m_aa"], t["reason"]))
+    L += ["", "## 4. 指標ごとの比（腕 / base）", "", "| 腕 | 指標 | n | 比 | 95% 区間 |", "|---|---|---:|---:|---|"]
+    for arm in doc["schedule"]["arms"]:
+        if arm == BASE:
+            continue
+        for k, s in sorted(doc["stats"][arm].items()):
+            if s.get("insufficient"):
+                L.append("| %s | %s | 不足 | | |" % (arm, k))
+            else:
+                L.append("| %s | %s | %d | %.4f | [%.4f, %.4f] |" % (arm, k, s["n_item"], s["ratio"], s["ci95"][0], s["ci95"][1]))
+    L += ["", "## 5. 非退行の検査", ""]
+    for it in doc["items"]:
+        if it.get("status") == "not_performed" or not it.get("checks"):
+            continue
+        L.append("- %s: %s" % (it["name"], ", ".join("%s=%s" % (c["name"], c["status"]) for c in it["checks"])))
+    L += ["", "## 6. M1 の飽和の評価", "",
+          "M1 は 4 条件（サーバ全コア >= 95%%、接続数増での RPS 伸び < 2%%、負荷生成 < 70%%、エラー 0）をすべて満たさなければ「未飽和」とし、数値（result）を出さない。"
+          "本ハーネスは同一機・単一点（#1073 と同じ手順）のため、RPS の伸びの比較点がなく M1 は常に未飽和になる。"
+          "判定は主指標（CPU/req、worker_util >= %.1f のセッションのみ）で行い、worker_util は飽和の代理指標にすぎない。" % a["worker_util_min"], ""]
+    for arm, s in sorted(doc["m1_saturation"].items()):
+        L.append("- %s: %s（%s）" % (arm, s["status"], ", ".join(s.get("unsaturated_reasons", [])) or "なし"))
+    L += ["", "## 7. 設定ダンプと AC18", "", "| 腕 | 設定ダンプ | AC18 | パッチ |", "|---|---|---|---|"]
+    for arm, m in sorted(doc["arms"].items()):
+        L.append("| %s | %s | %s | %s |" % (arm, (m.get("config_dump") or {}).get("status", "未記録"), (m.get("ac18") or {}).get("status", "未記録"),
+                                           ", ".join(p["name"] for p in m.get("patches", [])) or "なし"))
+    L += ["", "## 8. 実施しなかった項目", ""]
+    for it in doc["items"]:
+        if it.get("status") == "not_performed":
+            L.append("- %s（#%d）: %s。出典: `%s`。%s" % (it["name"], it["issue"], it["reason"], it["source"], it["evidence"]))
+    L += ["", "## 9. 限界", "",
+          "- 同一機・同一物理ノードの計測で、負荷生成とサーバが CPU を奪い合う。同居する他 VM の負荷は loadavg に現れない。",
+          "- T_ref は別環境（GCP）の値で、下限として使うのは安全側だが、この環境の MDE ではない。実行内 A/A の T_run が主である。",
+          "- 腕ごとのビルドはコード配置が異なる。A/A（同一バイナリ）はこの差を含まないため、差が大きく出る側に偏りうる。",
+          "- 上限を緩めた構成の数値は根拠に使っていない（設定ダンプが golden と一致しない腕は Go にならない）。", ""]
+    return "\n".join(L) + "\n"
+
+
+# --- CLI --------------------------------------------------------------------------------------
+
+def get_opt(args, name, default=None):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            raise SystemExit(usage())
+        return args[i + 1]
+    return default
+
+
+def usage():
+    sys.stderr.write(
+        "使い方: s3_measure.py schedule --seed S --rounds N --m5-rounds N --arms a,b,...\n"
+        "        s3_measure.py check-schedule --file F --arms a,b,...\n"
+        "        s3_measure.py analyze --sessions F --m5 F --meta F --manifest F --schedule F --seed S --out-dir D [--t-ref F] [--boot N]\n"
+        "        s3_measure.py render --input F\n")
+    return 2
+
+
+def safe_out_dir(path):
+    if not path or ".." in path or os.path.islink(path):
+        raise InputError("--out-dir が不正（空・.. を含む・symlink）")
+    os.makedirs(path, exist_ok=True)
+    if os.path.islink(path):
+        raise InputError("--out-dir が symlink")
+
+
+def main(argv):
+    if len(argv) < 2:
+        return usage()
+    cmd, args = argv[1], argv[2:]
+    try:
+        if cmd == "schedule":
+            seed, rounds, r5, arms = (get_opt(args, "--seed"), get_opt(args, "--rounds"), get_opt(args, "--m5-rounds"), get_opt(args, "--arms"))
+            if not (seed and arms and rounds and r5 and rounds.isdigit() and r5.isdigit()) or not 1 <= int(rounds) <= 200 or not 1 <= int(r5) <= 200:
+                return usage()
+            sys.stdout.write(aa.dump(make_schedule(seed, int(rounds), int(r5), parse_arms(arms))))
+        elif cmd == "check-schedule":
+            f, arms = get_opt(args, "--file"), get_opt(args, "--arms")
+            if not (f and arms):
+                return usage()
+            validate_schedule(read_json(f), parse_arms(arms))
+        elif cmd == "analyze":
+            need = {k: get_opt(args, k) for k in ("--sessions", "--m5", "--meta", "--manifest", "--schedule", "--seed", "--out-dir")}
+            if not all(need.values()):
+                return usage()
+            boot = int(get_opt(args, "--boot", "10000"))
+            if boot < 2:
+                return usage()
+            sched = read_json(need["--schedule"])
+            arms = parse_arms(",".join(sched.get("arms", [])))
+            validate_schedule(sched, arms)
+            manifest = read_json(need["--manifest"])
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("arms"), dict) or not re.match(r"^[0-9a-f]{40}$", str(manifest.get("base", ""))):
+                raise InputError("manifest が不正")
+            for a in arms:
+                if a not in manifest["arms"]:
+                    raise InputError("manifest に腕 %s が無い" % a)
+            meta = read_json(need["--meta"])
+            if not isinstance(meta, dict):
+                raise InputError("meta が object でない")
+            sessions, m5 = load_m13(need["--sessions"], arms), load_m5(need["--m5"], arms)
+            t_ref, note = ({}, "T_ref を指定していない。T_run のみを使う")
+            if get_opt(args, "--t-ref"):
+                t_ref, note = load_t_ref(get_opt(args, "--t-ref"))
+                note = note or "#1073 の同点・同指標の T（使用可のもの）を下限として使う"
+            doc = analyze(sessions, m5, meta, manifest, sched, need["--seed"], boot, t_ref, note)
+            v1 = doc.pop("_v1")
+            safe_out_dir(need["--out-dir"])
+            for a, d in v1.items():
+                with open(os.path.join(need["--out-dir"], a + ".json"), "w", encoding="utf-8") as f:
+                    f.write(aa.dump(d))
+            sys.stdout.write(aa.dump(doc))
+        elif cmd == "render":
+            f = get_opt(args, "--input")
+            if not f:
+                return usage()
+            doc = read_json(f)
+            if doc.get("schema") != SCHEMA:
+                raise InputError("schema 不一致")
+            sys.stdout.write(render(doc))
+        else:
+            return usage()
+    except InputError as e:
+        sys.stderr.write("エラー: %s\n" % e)
+        return 1
+    except ValueError:
+        return usage()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

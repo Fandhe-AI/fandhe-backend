@@ -137,6 +137,14 @@ guard "RUNS が 0" RUNS=0
 guard "RUNS が非整数" RUNS=abc
 guard "SERVER_CPUS が不正" SERVER_CPUS="a;b"
 
+# (e1) 外部バイナリ指定（REJECT_*_BIN）のガード
+printf '#!/bin/sh\n' >"${TMP}/fake-bin"; chmod +x "${TMP}/fake-bin"; ln -s "${TMP}/fake-bin" "${TMP}/fake-link"
+guard "REJECT_*_BIN が SKIP_BUILD なし" REJECT_SERVER_BIN="${TMP}/fake-bin" REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_SERVER_BIN が相対パス" SKIP_BUILD=1 REJECT_SERVER_BIN=fake-bin REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_LOAD_BIN が symlink" SKIP_BUILD=1 REJECT_SERVER_BIN="${TMP}/fake-bin" REJECT_LOAD_BIN="${TMP}/fake-link"
+guard "REJECT_LOAD_BIN だけ指定" SKIP_BUILD=1 REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_SERVER_BIN に .." SKIP_BUILD=1 REJECT_SERVER_BIN="${TMP}/../fake-bin" REJECT_LOAD_BIN="${TMP}/fake-bin"
+
 # (e2) CPU リスト展開は重複を排除する（分母・ワーカー数を taskset の実 CPU 数と一致させる）
 eval "$(sed -n '/^expand_cpus() {/,/^}/p;/^cpu_count() /p' "${SCRIPT}")"
 for c in "2,2:1" "2-3,3:2" "0-2,5:4" "3,1,1-2:3"; do
