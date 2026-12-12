@@ -449,10 +449,10 @@ def render(doc):
     if best:
         L.append("- 最大 RPS: %s（ケース %s、接続数 %d、%s）" % (fmt(best[1]["rps"]), md(best[0]), best[1]["connections"], ("生成機 CPU %s%%" % fmt(best[1]["loadgen_cpu_pct"], 1)) if best[1]["loadgen_cpu_pct"] > 0 else "生成機 CPU は取得不可（0 は未取得の意味）"))
     L += ["", "## (b) 有効範囲（生成機 CPU < %s%%）" % fmt(thr_lg), "",
-          "| ケース | 接続数 | RPS | 生成機 CPU %% | サーバ CPU %% |", "|---|---|---|---|---|"]
+          "| ケース | 接続数 | RPS | 生成機 CPU %% | サーバ CPU %% |", "|---|---|---|---|---|"]  # サーバ CPU の「-」は未取得（結果 JSON では 0）
     ok = [(i, p) for i, p in pts if 0 < p["loadgen_cpu_pct"] < thr_lg]
     for i, p in ok:
-        L.append("| %s | %d | %s | %s | %s |" % (md(i), p["connections"], fmt(p["rps"]), fmt(p["loadgen_cpu_pct"], 1), fmt(p["server_cpu_pct"], 1)))
+        L.append("| %s | %d | %s | %s | %s |" % (md(i), p["connections"], fmt(p["rps"]), fmt(p["loadgen_cpu_pct"], 1), fmt(p["server_cpu_pct"], 1) if p["server_cpu_pct"] > 0 else "-"))
     if ok:
         b = max(ok, key=lambda x: x[1]["rps"])
         L += ["", "有効範囲内の最大 RPS: %s（ケース %s、接続数 %d）" % (fmt(b[1]["rps"]), md(b[0]), b[1]["connections"])]

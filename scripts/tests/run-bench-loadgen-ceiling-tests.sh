@@ -93,7 +93,7 @@ asm() { bash "${SCRIPT}" assemble --run-dir "${TMP}/$1" --out "${TMP}/$1.json" >
 
 # (1) 入力検証
 bash "${SCRIPT}" bogus >/dev/null 2>&1; expect_rc 2 $? "未知のサブコマンドは exit 2"
-for ip in 8.8.8.8 example.com "10.0.0.1;rm" "" "::1" 172.32.0.1 300.1.1.1; do
+for ip in 8.8.8.8 example.com "10.0.0.1;rm" "" "::1" 172.32.0.1 300.1.1.1 010.8.8.8 172.016.0.1; do
     BENCH_SERVER_IP="${ip}" bash "${SCRIPT}" client >/dev/null 2>&1; expect_rc 2 $? "client: 不正な IP を拒否 [${ip}]"
 done
 for v in "DURATION=0" "DURATION=abc" "RUNS=0" "CONNS_LIST=0" "CONNS_LIST=a" "PORT_BASE=80" "MAX_STAGES=11"; do
@@ -104,6 +104,7 @@ grep -q 'oha -z 15s -c 64' "${TMP}/dry.txt" && ok "dry-run: oha コマンド列�
 grep -Eq '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "${TMP}/dry.txt" && ng "dry-run: IP が出ている" || ok "dry-run: IP を出さない"
 bash "${SCRIPT}" server --bind 8.8.8.8 --dry-run >/dev/null 2>&1; expect_rc 2 $? "server: 公開 IP の bind を拒否"
 bash "${SCRIPT}" server --bind 0.0.0.0 --dry-run >/dev/null 2>&1; expect_rc 2 $? "server: 0.0.0.0 の bind を拒否"
+bash "${SCRIPT}" server --bind 010.8.8.8 --dry-run >/dev/null 2>&1; expect_rc 2 $? "server: 先頭ゼロの bind を拒否"
 bash "${SCRIPT}" server --bind 127.0.0.1 --dry-run >/dev/null 2>&1; expect_rc 0 $? "server: 127.0.0.1 の dry-run は通る"
 
 # (2) assemble の各シナリオ
