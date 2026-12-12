@@ -84,6 +84,7 @@ req6-typescript-types.md` 参照）。
 | `feature-flow-check.sh` | 実装変更（`crates/<name>/src/**/*.rs`）に同一クレートのテスト追加が伴うことを検証する（機能改修フロー、REQ-12(b)） | CI からは呼ばれない（必須ゲート化は #82）。セルフテストのみ CI 化 |
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | CI からは呼ばれない（手動実行） |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |
 | `tests/run-review-gate-tests.sh` | レビューゲート運用（TASK-14.3）の受け入れテスト。`--offline` は lint 表・ci.yml 構成の存在確認のみ（CI 常設）、既定モードは deny lint 検出・ruleset 検証を含むフル層（受け入れ実施時に手動/任意実行） | `--offline` は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `fuzz.sh` | `crates/http/fuzz`・`crates/plugin-jwt/fuzz`（cargo-fuzz、pinned nightly）の全 fuzz target を実行する。`--max-total-time` で 1 target あたりの実行秒数を切り替え、`--list` で target 名のみ列挙する（TASK-15.3-1、#87） | `.github/workflows/ci.yml` の `fuzz-smoke` ジョブから `--max-total-time 60` で呼ばれる |

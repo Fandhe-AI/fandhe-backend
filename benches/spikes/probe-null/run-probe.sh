@@ -2,12 +2,15 @@
 # Phase P 上限プローブ: fandhe と固定応答サーバ 3 本（tokio / epoll / uring）の
 # ワーカ数 × 接続数スイープ。目的・読み方は README.md。
 # - 前提: Linux、oha・jq・curl、ビルド済みバイナリ（このスクリプトはビルドしない）
-# - 使い方: run-probe.sh [--check-bytes | --render <result.json>]（引数なしでスイープ）
+# - 使い方: run-probe.sh [--check-bytes | --render <result.json> | --sanitize <in> <out>]
+#   （引数なしでスイープ。--sanitize は commit 用に絶対パスを除き、パス・IP の残りを検査する）
 # - 環境変数: SERVERS WORKERS_LIST CONNS_LIST PROBE_DURATION PROBE_WARMUP PROBE_RUNS
 #   PROBE_PORT OUT_DIR EXCLUSIVE(=1 で専有ロック+静穏確認) FANDHE_BIN TOKIO_BIN EPOLL_BIN
-#   URING_BIN PROBE_TARGET_DIR
-# - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED（専有ロック・静穏が得られない）
-# - 注意: oha とサーバは CPU を共有する。ワーカ数が論理 CPU の半分超の点は参考値。
+#   URING_BIN PROBE_TARGET_DIR JUDGE_WORKERS(既定 "1 2"、他は oha 律速の参考値)
+#   PERF_REQUIRED(=1 で perf 不可なら BLOCKED) NEIGHBOR_LOADAVG_CMD(隣接機の loadavg を
+#   1 行出すコマンド) NEIGHBOR_LABEL(既定 dev-box01) NEIGHBOR_REQUIRED(=1 で取得不可なら BLOCKED)
+# - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED（専有ロック・静穏・perf・隣接機 load が得られない）
+# - 注意: oha とサーバは CPU を共有する。softirq はマシン全体（oha 含む）の値。
 set -euo pipefail
 
 SPIKE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,6 +34,11 @@ DURATION="${PROBE_DURATION:-10}"
 WARMUP="${PROBE_WARMUP:-2}"
 RUNS="${PROBE_RUNS:-1}"
 EXCLUSIVE="${EXCLUSIVE:-0}"
+JUDGE_WORKERS="${JUDGE_WORKERS:-1 2}"
+PERF_REQUIRED="${PERF_REQUIRED:-0}"
+NEIGHBOR_LOADAVG_CMD="${NEIGHBOR_LOADAVG_CMD:-}"
+NEIGHBOR_LABEL="${NEIGHBOR_LABEL:-dev-box01}"
+NEIGHBOR_REQUIRED="${NEIGHBOR_REQUIRED:-0}"
 # probe 側の実効出力先。明示の PROBE_TARGET_DIR を優先し、無ければ common.sh と同じ順
 # （CARGO_TARGET_DIR〔相対は WORKSPACE_ROOT 基準〕→ spike の manifest に対する cargo metadata → ${SPIKE_DIR}/target）で決める。
 probe_derive_target_dir() {
@@ -69,6 +77,8 @@ DEADLINE_ERR="aborted due to deadline"
 
 MODE="sweep"
 RENDER_INPUT=""
+SANITIZE_IN=""
+SANITIZE_OUT=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --check-bytes) MODE="check-bytes" ;;
@@ -76,6 +86,13 @@ while [ "$#" -gt 0 ]; do
             MODE="render"
             RENDER_INPUT="${2:-}"
             shift
+            ;;
+        --sanitize)
+            MODE="sanitize"
+            SANITIZE_IN="${2:-}"
+            SANITIZE_OUT="${3:-}"
+            [ "$#" -ge 3 ] || { echo "エラー: --sanitize <in> <out> が必要です" >&2; exit 1; }
+            shift 2
             ;;
         -h | --help)
             sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -94,12 +111,16 @@ done
 render_markdown() {
     local json="$1"
     jq -r '
-      def median: sort | if length == 0 then null
+      def median: map(select(. != null)) | sort | if length == 0 then null
                          elif length % 2 == 1 then .[(length / 2) | floor]
                          else (.[length / 2 - 1] + .[length / 2]) / 2 end;
       def fmt($d): if . == null then "-" else (. * pow(10; $d) | round / pow(10; $d) | tostring) end;
       def kfmt: if . == null then "-" else ((. / 1000) | round | tostring) + "k" end;
       # (server, workers, conns) ごとに有効な run の中央値へ集約する。
+      def cell($a; $s; $w; $c): $a | map(select(.server == $s and .workers == $w and .conns == $c)) | .[0];
+      def mark($ncpu; $judge): . as $w
+        | (if $w * 2 > $ncpu then "*" else "" end)
+          + (if $judge == null or ($judge | index($w)) != null then "" else "†" end);
       def agg: group_by([.server, .workers, .conns])
         | map({
             server: .[0].server, workers: .[0].workers, conns: .[0].conns,
@@ -113,19 +134,41 @@ render_markdown() {
             machine_busy_pct: (map(select(.valid) | .machine.busy_pct) | median),
             softirq_pct: (map(select(.valid) | .machine.softirq_pct) | median),
             p99_ms: (map(select(.valid) | .p99_ms) | median),
+            user_us: (map(select(.valid) | .server_user_us_per_req) | median),
+            sys_us: (map(select(.valid) | .server_sys_us_per_req) | median),
+            si_us: (map(select(.valid) | .machine_softirq_us_per_req) | median),
+            perf_cu: (map(select(.valid) | .perf.cycles_user) | median),
+            perf_ck: (map(select(.valid) | .perf.cycles_kernel) | median),
+            perf_tc: (map(select(.valid) | .perf.events["task-clock"]) | median),
+            perf_cs: (map(select(.valid) | .perf.events["context-switches"]) | median),
+            ext_cpu: (map(select(.valid) | .external_cpu.pct) | median),
+            contaminated_runs: (map(select(.valid and .external_cpu.contaminated == true)) | length),
+            load_b: (map(select(.valid) | .loadavg.before[0]) | median),
+            load_a: (map(select(.valid) | .loadavg.after[0]) | median),
+            steal_pct: (map(select(.valid) | .machine.steal_pct) | median),
+            nb_b: (map(select(.valid) | .neighbor_load.before[0]) | median),
+            nb_a: (map(select(.valid) | .neighbor_load.after[0]) | median),
             reasons: (map(select(.valid | not) | .invalid_reason) | unique)
-          });
+          })
+        | map(. + (if .user_us != null and .sys_us != null and .si_us != null and (.user_us + .sys_us + .si_us) > 0
+                   then ((.user_us + .sys_us + .si_us) as $t
+                         | {pct_user: (100 * .user_us / $t), pct_sys: (100 * .sys_us / $t), pct_si: (100 * .si_us / $t)})
+                   else {pct_user: null, pct_sys: null, pct_si: null} end));
       . as $doc
       | ($doc.points | agg) as $a
       | ($doc.sweep.servers) as $servers
       | ($a | map(.workers) | unique) as $ws
       | ($a | map(.conns) | unique) as $cs
       | ($doc.environment.ncpu) as $ncpu
+      | ($doc.sweep.judge_workers) as $judge
+      | (($judge // []) | map(select(. as $w | ($ws | index($w)) != null))) as $jw
+      | ($doc.sweep.neighbor_label // "隣接機") as $nbl
       | [
         "# Phase P 上限プローブ結果",
         "",
         "> **注意**: 負荷生成（oha）とサーバが同じマシンの CPU を共有する同一機計測。得られるのは相対差の粗い上限だけで、絶対値は参考にならない。",
-        "> ワーカ数が論理 CPU 数 (\($ncpu)) の半分を超える点（`*` 印）は、負荷生成と CPU を奪い合う参考値として読む。",
+        "> ワーカ数が論理 CPU 数 (\($ncpu)) の半分を超える点（`*` 印）は、負荷生成と CPU を奪い合う参考値として読む。判定に使うのは `JUDGE_WORKERS` の点で、それ以外（`†` 印）は oha 律速の参考値。",
+        "> user / kernel はサーバのプロセス単位（`/proc/<pid>/stat`）、softirq は**マシン全体**（`/proc/stat` の irq+softirq。oha 側も含み、プロセスに帰属できない）の値。",
         "> 各点は \($doc.sweep.duration_s) 秒計測（ウォームアップ \($doc.sweep.warmup_s) 秒）・RUNS=\($doc.sweep.runs)。`valid` でない run（非 2xx・接続エラー・サーバ異常）は集約から除外し、下表末尾に理由を列挙する。",
         "",
         "## 環境",
@@ -141,7 +184,9 @@ render_markdown() {
         "| governor | \($doc.environment.governor) |",
         "| ulimit -n | \($doc.environment.ulimit_n) |",
         "| io_uring 版 | \($doc.io_uring.status)\(if $doc.io_uring.reason != "" then "（\($doc.io_uring.reason)）" else "" end) |",
-        "| perf | \($doc.perf.status)\(if $doc.perf.reason != "" then "（\($doc.perf.reason)）" else "" end) |",
+        "| perf | \($doc.perf.status)\(if $doc.perf.mode != null then " / mode=\($doc.perf.mode)" else "" end)\(if $doc.perf.reason_code != null and $doc.perf.reason_code != "" then " / \($doc.perf.reason_code)" else "" end)\(if ($doc.perf.reason // "") != "" then "（\($doc.perf.reason)）" else "" end) |",
+        "| perf_event_paranoid | \($doc.environment.perf_event_paranoid // "-") |",
+        "| \($nbl) の load | \(if $doc.neighbor_load_status == null then "-" else "取得 \($doc.neighbor_load_status.ok) / \($doc.neighbor_load_status.total) 点" end) |",
         ""
       ]
       + (
@@ -155,7 +200,7 @@ render_markdown() {
             "|---:|" + ($servers | map("---:") | join("|")) + "|"
           ]
           + ($ws | map(. as $w |
-              "| \($w)\(if $w * 2 > $ncpu then "*" else "" end) | "
+              "| \($w)\($w | mark($ncpu; $judge)) | "
               + ($servers | map(. as $s | ($a | map(select(.server == $s and .workers == $w and .conns == $c)) | .[0].rps) | kfmt) | join(" | ")) + " |"))
           + [
             "",
@@ -165,7 +210,7 @@ render_markdown() {
             "|---:|" + ($servers | map("---:") | join("|")) + "|"
           ]
           + ($ws | map(. as $w |
-              "| \($w)\(if $w * 2 > $ncpu then "*" else "" end) | "
+              "| \($w)\($w | mark($ncpu; $judge)) | "
               + ($servers | map(. as $s | ($a | map(select(.server == $s and .workers == $w and .conns == $c)) | .[0].us_per_req) | fmt(2)) | join(" | ")) + " |"))
           + [
             "",
@@ -175,10 +220,81 @@ render_markdown() {
             "|---:|" + ($servers | map("---:") | join("|")) + "|"
           ]
           + ($ws | map(. as $w |
-              "| \($w)\(if $w * 2 > $ncpu then "*" else "" end) | "
+              "| \($w)\($w | mark($ncpu; $judge)) | "
               + ($servers | map(. as $s | ($a | map(select(.server == $s and .workers == $w and .conns == $c)) | .[0]) as $p
                   | if $p == null or $p.rps == null then "-"
                     else "\($p.worker_util | fmt(2)) / oha \($p.oha_cores | fmt(2)) / m \($p.machine_busy_pct | fmt(0))%" end) | join(" | ")) + " |"))
+          + [
+            "",
+            "### CPU の内訳（µs/req。user / kernel / softirq(マシン全体)）",
+            "",
+            "| workers | " + ($servers | join(" | ")) + " |",
+            "|---:|" + ($servers | map("---:") | join("|")) + "|"
+          ]
+          + ($ws | map(. as $w |
+              "| \($w)\($w | mark($ncpu; $judge)) | "
+              + ($servers | map(. as $s | cell($a; $s; $w; $c) as $p
+                  | if $p == null or $p.user_us == null or $p.sys_us == null or $p.si_us == null then "-"
+                    else "\($p.user_us | fmt(2)) / \($p.sys_us | fmt(2)) / \($p.si_us | fmt(2))" end) | join(" | ")) + " |"))
+          + [
+            "",
+            "### CPU の内訳の比（%。user : kernel : softirq）",
+            "",
+            "| workers | " + ($servers | join(" | ")) + " |",
+            "|---:|" + ($servers | map("---:") | join("|")) + "|"
+          ]
+          + ($ws | map(. as $w |
+              "| \($w)\($w | mark($ncpu; $judge)) | "
+              + ($servers | map(. as $s | cell($a; $s; $w; $c) as $p
+                  | if $p == null or $p.pct_user == null then "-"
+                    else "\($p.pct_user | fmt(0)) : \($p.pct_sys | fmt(0)) : \($p.pct_si | fmt(0))" end) | join(" | ")) + " |"))
+          + [
+            "",
+            "### perf（mode=\($doc.perf.mode // "-")。pmu: cycles:u / cycles:k 比、software: task-clock(ms) / context-switches）",
+            "",
+            "| workers | " + ($servers | join(" | ")) + " |",
+            "|---:|" + ($servers | map("---:") | join("|")) + "|"
+          ]
+          + ($ws | map(. as $w |
+              "| \($w)\($w | mark($ncpu; $judge)) | "
+              + ($servers | map(. as $s | cell($a; $s; $w; $c) as $p
+                  | if $p == null then "-"
+                    elif $p.perf_cu != null and $p.perf_ck != null and $p.perf_ck > 0 then "\(($p.perf_cu / $p.perf_ck) | fmt(2))"
+                    elif $p.perf_tc != null then "\($p.perf_tc | fmt(0)) ms / \($p.perf_cs | fmt(0))"
+                    else "-" end) | join(" | ")) + " |"))
+          + (if ($judge == null) then [] else
+            [
+              "",
+              "### L1 の差の内訳（fandhe − tokio、µs/req。判定ワーカ数のみ）",
+              "",
+              "| workers | Δuser | Δkernel | Δsoftirq | Δ合計 | user 占有 | kernel 占有 | softirq 占有 |",
+              "|---:|---:|---:|---:|---:|---:|---:|---:|"
+            ]
+            + ($jw | map(. as $w | cell($a; "fandhe"; $w; $c) as $f | cell($a; "tokio"; $w; $c) as $t
+                | if $f == null or $t == null
+                     or $f.user_us == null or $t.user_us == null or $f.sys_us == null or $t.sys_us == null
+                     or $f.si_us == null or $t.si_us == null
+                  then "| \($w) | - | - | - | - | - | - | - |"
+                  else ($f.user_us - $t.user_us) as $du | ($f.sys_us - $t.sys_us) as $dk | ($f.si_us - $t.si_us) as $ds
+                    | ($du + $dk + $ds) as $dt
+                    | "| \($w) | \($du | fmt(2)) | \($dk | fmt(2)) | \($ds | fmt(2)) | \($dt | fmt(2)) | "
+                      + (if $dt == 0 then "- | - | -"
+                         else "\(100 * $du / $dt | fmt(0))% | \(100 * $dk / $dt | fmt(0))% | \(100 * $ds / $dt | fmt(0))%" end) + " |"
+                  end))
+            end)
+          + [
+            "",
+            "### 計測環境のノイズ（外部 CPU 占有率の中央値・汚染 run 数・load1 前→後・steal）",
+            "",
+            "| workers | server | 外部 CPU% | 汚染 run | dev 機 load1 | steal% | \($nbl) load1 |",
+            "|---:|---|---:|---:|---:|---:|---:|"
+          ]
+          + ($ws | map(. as $w | $servers | map(. as $s | cell($a; $s; $w; $c) as $p
+              | if $p == null then "| \($w)\($w | mark($ncpu; $judge)) | \($s) | - | - | - | - | - |"
+                else "| \($w)\($w | mark($ncpu; $judge)) | \($s) | \($p.ext_cpu | fmt(2)) | \($p.contaminated_runs)/\($p.valid_runs) | "
+                     + (if $p.load_b == null then "-" else "\($p.load_b | fmt(2))→\($p.load_a | fmt(2))" end) + " | \($p.steal_pct | fmt(2)) | "
+                     + (if $p.nb_b == null then "未取得" else "\($p.nb_b | fmt(2))→\($p.nb_a | fmt(2))" end) + " |"
+                end)) | add)
           + [""]
         ) | add
       )
@@ -217,6 +333,34 @@ if [ "${MODE}" = "render" ]; then
     exit 0
 fi
 
+# commit 用に結果 JSON から絶対パスを除く。残ったホームパス・IPv4・隣接機コマンド値は失敗。
+sanitize_result() {
+    local in="$1" out="$2"
+    jq '
+      def scrub: if type == "string" then gsub("(?<![A-Za-z0-9_.])(/[A-Za-z0-9._@+-]+)+"; "<path>") else . end;
+      walk(scrub)' "${in}" >"${out}" || { rm -f "${out}"; return 1; }
+    local pat='(/home/|/Users/|[0-9]{1,3}(\.[0-9]{1,3}){3})'
+    if grep -Eq "${pat}" "${out}"; then
+        echo "エラー: ホームパスまたは IPv4 の形の文字列が残っている（${out} を削除）" >&2
+        rm -f "${out}"
+        return 1
+    fi
+    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${out}"; then
+        echo "エラー: NEIGHBOR_LOADAVG_CMD の値が残っている（${out} を削除）" >&2
+        rm -f "${out}"
+        return 1
+    fi
+}
+
+if [ "${MODE}" = "sanitize" ]; then
+    if [ ! -f "${SANITIZE_IN}" ]; then
+        echo "エラー: --sanitize の入力が存在しない（${SANITIZE_IN}）" >&2
+        exit 1
+    fi
+    sanitize_result "${SANITIZE_IN}" "${SANITIZE_OUT}" || exit 1
+    exit 0
+fi
+
 # --- 前提検査 -------------------------------------------------------------------------------
 
 if [ "$(uname -s)" != "Linux" ]; then
@@ -234,6 +378,7 @@ if [ "${DURATION}" -lt 1 ] || [ "${RUNS}" -lt 1 ]; then
 fi
 for w in ${WORKERS_LIST}; do validate_integer "${w}" "WORKERS_LIST の要素"; done
 for c in ${CONNS_LIST}; do validate_integer "${c}" "CONNS_LIST の要素"; done
+for w in ${JUDGE_WORKERS}; do validate_integer "${w}" "JUDGE_WORKERS の要素"; done
 for s in ${SERVERS}; do
     case "${s}" in
         fandhe | tokio | epoll | uring) ;;
@@ -293,19 +438,72 @@ check_io_uring() {
 }
 
 PERF_STATUS="SKIP"
+PERF_MODE="none"
+PERF_EVENTS=""
+PERF_REASON_CODE=""
 PERF_REASON=""
+PERF_PARANOID="n/a"
+[ -r /proc/sys/kernel/perf_event_paranoid ] && PERF_PARANOID="$(cat /proc/sys/kernel/perf_event_paranoid)"
+PERF_OUT=""
+# events で perf stat を 1 回試す。失敗（終了コード非 0 または警告文言）なら非 0、出力は PERF_OUT。
+perf_try() {
+    local rc=0
+    PERF_OUT="$(perf stat -x, -e "$1" -- true 2>&1)" || rc=$?
+    [ "${rc}" -eq 0 ] && ! printf '%s' "${PERF_OUT}" | grep -qi 'not supported\|not counted\|permission\|error\|no such'
+}
+# perf の可否を分類する。paranoid は /proc の値（2 以上）でも裏付ける。
 check_perf() {
     if ! command -v perf >/dev/null 2>&1; then
+        PERF_REASON_CODE="no_perf"
         PERF_REASON="perf が無い"
         return
     fi
-    local out
-    out="$(perf stat -x, -e cycles:u,cycles:k -- true 2>&1 || true)"
-    if printf '%s' "${out}" | grep -qi 'not supported\|not counted\|permission\|error\|no such'; then
-        PERF_REASON="PMU イベントを取れない: $(printf '%s' "${out}" | head -n1 | cut -c1-160)"
+    if perf_try "cycles:u,cycles:k"; then
+        PERF_STATUS="ok"
+        PERF_MODE="pmu"
+        PERF_EVENTS="cycles:u,cycles:k"
         return
     fi
-    PERF_STATUS="ok"
+    local head
+    head="$(printf '%s' "${PERF_OUT}" | head -n1 | cut -c1-160)"
+    if [[ "${PERF_PARANOID}" =~ ^[0-9]+$ ]] && [ "${PERF_PARANOID}" -ge 2 ] \
+        || printf '%s' "${PERF_OUT}" | grep -qi 'permission\|paranoid\|not permitted'; then
+        PERF_REASON_CODE="paranoid"
+        PERF_REASON="perf_event_paranoid=${PERF_PARANOID} で計測できない: ${head}"
+        return
+    fi
+    if printf '%s' "${PERF_OUT}" | grep -qi 'not supported\|not counted'; then
+        if perf_try "task-clock,context-switches,cpu-migrations,page-faults"; then
+            PERF_STATUS="ok"
+            PERF_MODE="software"
+            PERF_EVENTS="task-clock,context-switches,cpu-migrations,page-faults"
+            PERF_REASON_CODE="pmu_unsupported"
+            PERF_REASON="PMU 非対応（VM 等）。user / kernel は /proc の値"
+            return
+        fi
+    fi
+    PERF_REASON_CODE="other"
+    PERF_REASON="perf を使えない: ${head}"
+}
+
+# 隣接機の loadavg 先頭 3 値（数値のみ）を "a b c" で返す。未指定・失敗・非数値は空文字で非 0。
+# コマンド文字列・標準エラーは記録しない。
+read_neighbor_load() {
+    [ -n "${NEIGHBOR_LOADAVG_CMD}" ] || return 1
+    local out
+    out="$(timeout 5 bash -c "${NEIGHBOR_LOADAVG_CMD}" 2>/dev/null </dev/null | head -n1)" || return 1
+    # shellcheck disable=SC2086
+    set -- ${out}
+    local re='^[0-9]+([.][0-9]+)?$'
+    [[ "${1:-}" =~ ${re} && "${2:-}" =~ ${re} && "${3:-}" =~ ${re} ]] || return 1
+    echo "$1 $2 $3"
+}
+
+# /proc/loadavg の先頭 3 値（bash 組み込みのみ）。
+read_loadavg() {
+    local a b c _rest
+    read -r a b c _rest </proc/loadavg || return 1
+    echo "${a} ${b} ${c}"
 }
 
 # --- 応答バイト列の一致確認（--check-bytes） ------------------------------------------------------
@@ -396,7 +594,15 @@ ULIMIT_N="$(ulimit -n)"
 check_io_uring
 check_perf
 echo "io_uring: ${IO_URING_STATUS} ${IO_URING_REASON}" >&2
-echo "perf: ${PERF_STATUS} ${PERF_REASON}" >&2
+echo "perf: ${PERF_STATUS} mode=${PERF_MODE} ${PERF_REASON_CODE} ${PERF_REASON}（paranoid=${PERF_PARANOID}）" >&2
+if [ "${PERF_REQUIRED}" = "1" ] && [ "${PERF_STATUS}" != "ok" ]; then
+    echo "BLOCKED: PERF_REQUIRED=1 だが perf を使えない（${PERF_REASON_CODE}）" >&2
+    exit "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
+fi
+if [ "${NEIGHBOR_REQUIRED}" = "1" ] && ! read_neighbor_load >/dev/null; then
+    echo "BLOCKED: NEIGHBOR_REQUIRED=1 だが隣接機の loadavg を取得できない" >&2
+    exit "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
+fi
 echo "ulimit -n: ${ULIMIT_N}（最大接続数 ${MAX_CONNS}）" >&2
 
 if [ "${EXCLUSIVE}" = "1" ]; then
@@ -480,10 +686,16 @@ measure_point() {
     fi
 
     local perf_pid="" perf_out="${OUT_DIR}/raw/perf-${tag}.csv"
-    local st0 st1 srv0 srv1 kid0 kid1 up0 up1
+    local st0 st1 srv0 srv1 kid0 kid1 up0 up1 su0 su1 tb0 tb1 la0 la1 nb0 nb1
+    # 窓の外で隣接機の load を取る（計測機の CPU を窓内で使わない）。
+    nb0="$(read_neighbor_load)" || nb0=""
+    tb0="$(probe_read_total_jiffies)" || tb0=""
+    la0="$(read_loadavg)" || la0=""
     up0="$(read_uptime)"
     st0="$(read_stat8)"
-    srv0="$(probe_read_pid_jiffies "${pid}")" || srv0=""
+    su0="$(probe_read_pid_user_sys_jiffies "${pid}")" || su0=""
+    srv0=""
+    [ -z "${su0}" ] || srv0=$((${su0% *} + ${su0#* }))
     kid0="$(probe_read_self_children_jiffies)" || kid0=""
     if [ -z "${srv0}" ] || [ -z "${kid0}" ]; then
         stop_server
@@ -492,7 +704,7 @@ measure_point() {
         return 0
     fi
     if [ "${PERF_STATUS}" = "ok" ]; then
-        perf stat -x, -e cycles:u,cycles:k -p "${pid}" -o "${perf_out}" -- sleep "${DURATION}" >/dev/null 2>&1 &
+        perf stat -x, -e "${PERF_EVENTS}" -p "${pid}" -o "${perf_out}" -- sleep "${DURATION}" >/dev/null 2>&1 &
         perf_pid="$!"
     fi
     local oha_json="${OUT_DIR}/raw/oha-${tag}.json" oha_status=0
@@ -501,8 +713,13 @@ measure_point() {
     up1="$(read_uptime)"
     # 計測中にサーバが終了すると読み取りが失敗する。set -e で全体を止めず、空値のまま
     # 後段の判定（emit_invalid）へ進める。
-    srv1="$(probe_read_pid_jiffies "${pid}")" || srv1=""
+    su1="$(probe_read_pid_user_sys_jiffies "${pid}")" || su1=""
+    srv1=""
+    [ -z "${su1}" ] || srv1=$((${su1% *} + ${su1#* }))
     kid1="$(probe_read_self_children_jiffies)" || kid1=""
+    tb1="$(probe_read_total_jiffies)" || tb1=""
+    la1="$(read_loadavg)" || la1=""
+    nb1="$(read_neighbor_load)" || nb1=""
     if [ -n "${perf_pid}" ]; then
         wait "${perf_pid}" 2>/dev/null || true
     fi
@@ -524,15 +741,25 @@ measure_point() {
         reason="計測中にサーバが終了した"
     fi
 
-    # perf の生値（-x, 形式: value,unit,event,...）。取れなければ null。
-    local perf_u="null" perf_k="null"
+    # perf の生値（-x, 形式: value,unit,event,...）。取れたイベントを連想配列にする。
+    local perf_events="null" perf_u="null" perf_k="null"
     if [ -n "${perf_pid}" ] && [ -s "${perf_out}" ]; then
-        local u k
-        u="$(awk -F, '$3 ~ /cycles:u/ { print $1 }' "${perf_out}" | head -n1)"
-        k="$(awk -F, '$3 ~ /cycles:k/ { print $1 }' "${perf_out}" | head -n1)"
-        [[ "${u}" =~ ^[0-9]+$ ]] && perf_u="${u}"
-        [[ "${k}" =~ ^[0-9]+$ ]] && perf_k="${k}"
+        perf_events="$(awk -F, '$1 ~ /^[0-9]+([.][0-9]+)?$/ && $3 != "" { print $3 "\t" $1 }' "${perf_out}" \
+            | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1] | tonumber)}) | from_entries | if length == 0 then null else . end')" || perf_events="null"
+        [ -n "${perf_events}" ] || perf_events="null"
+        perf_u="$(jq -r '(.["cycles:u"] // empty) | floor' <<<"${perf_events}" 2>/dev/null || true)"
+        perf_k="$(jq -r '(.["cycles:k"] // empty) | floor' <<<"${perf_events}" 2>/dev/null || true)"
+        [[ "${perf_u}" =~ ^[0-9]+$ ]] || perf_u="null"
+        [[ "${perf_k}" =~ ^[0-9]+$ ]] || perf_k="null"
     fi
+    # 外部 CPU 占有率（窓の前後の busy 増分 − 帰属増分）。読めなければ汚染扱い。
+    local ext_share="nan" ext_cont="true"
+    if [ -n "${tb0}" ] && [ -n "${tb1}" ]; then
+        ext_share="$(probe_external_share "${tb0% *}" "${tb1% *}" "${tb0#* }" "${tb1#* }" "$((srv0 + kid0))" "$((srv1 + kid1))")"
+    fi
+    probe_is_contaminated "${ext_share}" || ext_cont="false"
+    local nb_code="unset"
+    [ -z "${NEIGHBOR_LOADAVG_CMD}" ] || nb_code="failed"
 
     jq -n -c \
         --argjson base "${record_base}" \
@@ -543,7 +770,10 @@ measure_point() {
         --argjson clk "${CLK_TCK}" --argjson ncpu "${NCPU}" --argjson ncpu_stat "${NCPU_STAT}" \
         --argjson up0 "${up0}" --argjson up1 "${up1}" \
         --argjson threads "${threads}" --arg reason "${reason}" --arg deadline "${DEADLINE_ERR}" \
-        --argjson perf_u "${perf_u}" --argjson perf_k "${perf_k}" '
+        --argjson perf_u "${perf_u}" --argjson perf_k "${perf_k}" --argjson perf_events "${perf_events}" \
+        --arg su0 "${su0}" --arg su1 "${su1}" --arg ext_share "${ext_share}" --argjson ext_cont "${ext_cont}" \
+        --argjson ext_max "${EXT_CPU_MAX_PCT}" --arg la0 "${la0}" --arg la1 "${la1}" \
+        --arg nb0 "${nb0}" --arg nb1 "${nb1}" --arg nb_label "${NEIGHBOR_LABEL}" --arg nb_code "${nb_code}" '
         ($oha[0]) as $o
         | ($st0 | split(" ") | map(tonumber)) as $a
         | ($st1 | split(" ") | map(tonumber)) as $b
@@ -556,6 +786,12 @@ measure_point() {
         | ([$sc | to_entries[] | select(.key | test("^2") | not) | .value] | add // 0) as $non2xx
         | ([($o.errorDistribution // {}) | to_entries[] | select(.key != $deadline) | .value] | add // 0) as $errs
         | ($srv1 - $srv0) as $srvj
+        | ($su0 | split(" ") | map(tonumber)) as $u0
+        | ($su1 | split(" ") | map(tonumber)) as $u1
+        | ($u1[0] - $u0[0]) as $userj
+        | ($u1[1] - $u0[1]) as $sysj
+        | ($d[5] + $d[6]) as $sirqj
+        | ([$la0, $la1] | map(select(length > 0) | split(" ") | map(tonumber))) as $la
         | ($kid1 - $kid0) as $kidj
         | $base + {
             valid: ($reason == "" and $reqs > 0 and $non2xx == 0 and $errs == 0),
@@ -573,6 +809,16 @@ measure_point() {
             server_threads: $threads,
             server_cpu_ms: ($srvj * 1000 / $clk),
             server_cpu_us_per_req: (if $reqs > 0 then ($srvj * 1000000 / $clk / $reqs) else null end),
+            server_user_us_per_req: (if $reqs > 0 then ($userj * 1000000 / $clk / $reqs) else null end),
+            server_sys_us_per_req: (if $reqs > 0 then ($sysj * 1000000 / $clk / $reqs) else null end),
+            machine_softirq_us_per_req: (if $reqs > 0 then ($sirqj * 1000000 / $clk / $reqs) else null end),
+            external_cpu: {pct: (if $ext_share == "nan" then null else ($ext_share | tonumber) end),
+                           contaminated: $ext_cont, threshold_pct: $ext_max},
+            loadavg: (if ($la | length) == 2 then {before: $la[0], after: $la[1]} else null end),
+            neighbor_load: (if $nb0 != "" and $nb1 != ""
+                            then {status: "ok", label: $nb_label,
+                                  before: ($nb0 | split(" ") | map(tonumber)), after: ($nb1 | split(" ") | map(tonumber))}
+                            else {status: "未取得", label: $nb_label, reason_code: $nb_code} end),
             server_cores: (if $wall > 0 then $srvj / $wall else null end),
             worker_util: (if $wall > 0 then ($srvj / $wall) / $base.workers else null end),
             oha_cpu_ms: ($kidj * 1000 / $clk),
@@ -584,10 +830,11 @@ measure_point() {
               busy_pct: (if $total > 0 then 100 * $busy / $total else null end),
               user_pct: (if $total > 0 then 100 * ($d[0] + $d[1]) / $total else null end),
               system_pct: (if $total > 0 then 100 * $d[2] / $total else null end),
-              softirq_pct: (if $total > 0 then 100 * ($d[5] + $d[6]) / $total else null end)
+              softirq_pct: (if $total > 0 then 100 * ($d[5] + $d[6]) / $total else null end),
+              steal_pct: (if $total > 0 then 100 * $d[7] / $total else null end)
             },
-            perf: (if $perf_u == null and $perf_k == null then null
-                   else {cycles_user: $perf_u, cycles_kernel: $perf_k,
+            perf: (if $perf_events == null and $perf_u == null and $perf_k == null then null
+                   else {cycles_user: $perf_u, cycles_kernel: $perf_k, events: $perf_events,
                          user_kernel_ratio: (if ($perf_k // 0) > 0 then ($perf_u / $perf_k) else null end)} end)
           }' >>"${OUT_DIR}/points.jsonl"
 }
@@ -642,24 +889,29 @@ jq -s \
     --arg exclusive "${EXCLUSIVE}" \
     --arg uring_status "${IO_URING_STATUS}" --arg uring_reason "${IO_URING_REASON}" \
     --arg perf_status "${PERF_STATUS}" --arg perf_reason "${PERF_REASON}" \
+    --arg perf_mode "${PERF_MODE}" --arg perf_events "${PERF_EVENTS}" --arg perf_code "${PERF_REASON_CODE}" \
+    --arg paranoid "${PERF_PARANOID}" --arg judge "${JUDGE_WORKERS}" --arg nb_label "${NEIGHBOR_LABEL}" \
     --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
     {
-      schema: "probe-null/v1",
+      schema: "probe-null/v2",
       created_utc: $created,
       environment: {
         commit: $commit, dirty: $dirty, kernel: $kernel, arch: $arch, cpu_model: $cpu, ncpu: $ncpu,
         virtualization: $virt, governor: $governor, oha: $oha, jq: $jqv, rustc: $rustc,
         tokio: $tokio, monoio: $monoio, ulimit_n: $ulimit, somaxconn: $somaxconn,
-        exclusive_lock: ($exclusive == "1")
+        exclusive_lock: ($exclusive == "1"), perf_event_paranoid: $paranoid
       },
       sweep: {
         servers: ($servers | split(" ") | map(select(length > 0))),
         workers: ($workers | split(" ") | map(select(length > 0) | tonumber)),
         conns: ($conns | split(" ") | map(select(length > 0) | tonumber)),
-        duration_s: $duration, warmup_s: $warmup, runs: $runs
+        duration_s: $duration, warmup_s: $warmup, runs: $runs,
+        judge_workers: ($judge | split(" ") | map(select(length > 0) | tonumber)),
+        neighbor_label: $nb_label
       },
       io_uring: {status: $uring_status, reason: $uring_reason},
-      perf: {status: $perf_status, reason: $perf_reason},
+      perf: {status: $perf_status, mode: $perf_mode, events: $perf_events, reason_code: $perf_code, reason: $perf_reason},
+      neighbor_load_status: {ok: (map(select(.neighbor_load.status == "ok")) | length), total: length},
       points: .
     }' "${OUT_DIR}/points.jsonl" >"${OUT_DIR}/result.json"
 

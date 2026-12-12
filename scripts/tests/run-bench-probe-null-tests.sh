@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# benches/spikes/probe-null/run-probe.sh の --render / --sanitize のセルフテスト（イシュー #1071）。
+#
+# fixture の result.json だけを使い、Linux・oha・cargo に依存しない。
+# 実行: bash scripts/tests/run-bench-probe-null-tests.sh（CI からは呼ばれない手動実行）。
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+PROBE="${REPO_ROOT}/benches/spikes/probe-null/run-probe.sh"
+FX="${SCRIPT_DIR}/fixtures/probe-null"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+has() { # desc text pattern
+    if grep -Fq -- "$3" <<<"$2"; then ok "$1"; else ng "$1（'$3' が無い）"; fi
+}
+lacks() {
+    if grep -Fq -- "$3" <<<"$2"; then ng "$1（'$3' がある）"; else ok "$1"; fi
+}
+
+v1="$(bash "${PROBE}" --render "${FX}/result-v1.json" 2>&1)"; rc=$?
+[ "${rc}" -eq 0 ] && ok "v1 の render が成功" || ng "v1 の render が失敗 rc=${rc}"
+has "v1: 既存の RPS 表" "${v1}" "### RPS（千）"
+has "v1: 内訳のセルは - になる" "${v1}" "### CPU の内訳（µs/req"
+lacks "v1: 判定印 † は付かない" "${v1}" "| 4† |"
+lacks "v1: L1 差の表は出ない" "${v1}" "L1 の差の内訳"
+
+v2="$(bash "${PROBE}" --render "${FX}/result-v2.json" 2>&1)"; rc=$?
+[ "${rc}" -eq 0 ] && ok "v2(pmu) の render が成功" || ng "v2(pmu) の render が失敗 rc=${rc}"
+has "v2: 4 サーバの内訳" "${v2}" "| 1 | 2.6 / 1.4 / 0.5 | 1.8 / 1.2 / 0.5 | 1.2 / 1 / 0.5 | 1 / 0.8 / 0.5 |"
+has "v2: 比（和 100%）" "${v2}" "| 1 | 58 : 31 : 11 | 51 : 34 : 14 | 44 : 37 : 19 | 43 : 35 : 22 |"
+has "v2: 判定外ワーカ数に † が付く" "${v2}" "| 4† |"
+has "v2: perf の cycles 比" "${v2}" "| 1 | 2 | 2 | 2 | 2 |"
+has "v2: L1 の差の表（判定ワーカ数のみ）" "${v2}" "| 1 | 0.8 | 0.2 | 0 | 1 | 80% | 20% | 0% |"
+lacks "v2: L1 の差の表に参考点 4 は出ない" "${v2}" "| 4 | 0.8 |"
+has "v2: 隣接機 load1" "${v2}" "0.4→0.6"
+has "v2: paranoid の記録" "${v2}" "| perf_event_paranoid | 1 |"
+
+sw="$(bash "${PROBE}" --render "${FX}/result-v2-software.json" 2>&1)"; rc=$?
+[ "${rc}" -eq 0 ] && ok "v2(software) の render が成功" || ng "v2(software) の render が失敗 rc=${rc}"
+has "software: mode 表示" "${sw}" "mode=software"
+has "software: task-clock 表示" "${sw}" "1235 ms / 321"
+has "software: 隣接機は未取得" "${sw}" "未取得"
+
+# --sanitize
+if bash "${PROBE}" --sanitize "${FX}/result-v2-paths.json" "${TMP}/out.json" 2>/dev/null; then
+    ok "sanitize が成功"
+    grep -Fq "/opt/work" "${TMP}/out.json" && ng "絶対パスが残っている" || ok "絶対パスが置換される"
+    grep -Fq "<path>" "${TMP}/out.json" && ok "プレースホルダに置換" || ng "プレースホルダが無い"
+else
+    ng "sanitize が失敗"
+fi
+jq '.environment.cpu_model = "host 10.1.2.3"' "${FX}/result-v2.json" >"${TMP}/ip.json"
+if bash "${PROBE}" --sanitize "${TMP}/ip.json" "${TMP}/ip-out.json" 2>/dev/null; then
+    ng "IPv4 の形の文字列が残る入力で成功した（陰性対照）"
+else
+    [ ! -e "${TMP}/ip-out.json" ] && ok "IPv4 残りは非 0・出力削除" || ng "出力が残った"
+fi
+# 絶対パスは先に置換されるため、置換されない形（接頭辞付き）でホームパスを残す。
+jq '.environment.cpu_model = "x/home/someone"' "${FX}/result-v2.json" >"${TMP}/home2.json"
+if bash "${PROBE}" --sanitize "${TMP}/home2.json" "${TMP}/home-out.json" 2>/dev/null; then
+    ng "ホームパス残りで成功した（陰性対照）"
+else
+    ok "ホームパス残りは非 0"
+fi
+if NEIGHBOR_LOADAVG_CMD='ssh-secret-cmd' bash "${PROBE}" --sanitize <(jq '.environment.cpu_model = "ssh-secret-cmd"' "${FX}/result-v2.json") "${TMP}/cmd-out.json" 2>/dev/null; then
+    ng "NEIGHBOR_LOADAVG_CMD の値が残って成功した（陰性対照）"
+else
+    ok "NEIGHBOR_LOADAVG_CMD の値が残れば非 0"
+fi
+
+# 異常系
+bash "${PROBE}" --render "${TMP}/none.json" >/dev/null 2>&1 && ng "存在しない入力の render が成功" || ok "存在しない入力の render は失敗"
+bash "${PROBE}" --sanitize "${FX}/result-v2.json" >/dev/null 2>&1 && ng "引数不足の sanitize が成功" || ok "引数不足の sanitize は失敗"
+
+echo "===== 結果: PASS=${PASS} FAIL=${FAIL} ====="
+[ "${FAIL}" -eq 0 ]

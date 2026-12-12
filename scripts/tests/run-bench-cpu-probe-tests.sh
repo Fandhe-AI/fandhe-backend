@@ -86,6 +86,13 @@ assert_eq "comm にスペースを含む行から utime+stime を正しく抽出
 out="$(FANDHE_BACKEND_PROC_PID_STAT_DIR="${FIXTURE_PID_DIR}" probe_read_pid_jiffies 9999)"
 assert_eq "存在しない PID は空文字（プロセス消滅 = 計測不能）" "" "${out}"
 
+out="$(FANDHE_BACKEND_PROC_PID_STAT_DIR="${FIXTURE_PID_DIR}" probe_read_pid_user_sys_jiffies 4242)"
+assert_eq "user / kernel を個別に取得（utime=70, stime=30）" "70 30" "${out}"
+out="$(FANDHE_BACKEND_PROC_PID_STAT_DIR="${FIXTURE_PID_DIR}" probe_read_pid_user_sys_jiffies 9999)"
+assert_eq "存在しない PID の内訳取得は空文字" "" "${out}"
+out="$(FANDHE_BACKEND_PROC_PID_STAT_DIR="${FIXTURE_PID_DIR}" probe_read_pid_user_sys_jiffies 4242)"
+assert_eq "内訳の和が probe_read_pid_jiffies と一致" "100" "$(awk '{print $1 + $2}' <<<"${out}")"
+
 echo "===== probe_external_share: 増分算出の純関数テスト ====="
 # 総増分1000, busy増分200, 帰属増分200 → 外部増分0 → 0%
 assert_eq "帰属側が busy 増分と一致すれば外部占有率 0%" "0.0000" "$(probe_external_share 1000 2000 500 700 500 700)"
