@@ -37,6 +37,11 @@ impl Resp {
             "{name}: {}",
             self.text
         );
+        assert!(
+            !self.text.contains("\r\ncontent-type:"),
+            "{name}: Content-Type は付かない契約: {}",
+            self.text
+        );
         assert_eq!(self.body.len(), self.head.content_length, "{name}");
         assert_eq!(self.body, expect_body, "{name} のボディ");
     }

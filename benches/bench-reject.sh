@@ -224,16 +224,24 @@ else
     [ -n "${LOADGEN_CPUS}" ] || LOADGEN_CPU_REASON="負荷生成専用コア（LOADGEN_CPUS）の指定がなく、占有率を採れない"
 fi
 
-LOAD_THREADS=2
-[ -z "${LOADGEN_CPUS}" ] || LOAD_THREADS="$(cpu_count "${LOADGEN_CPUS}")"
+LOADGEN_CORES=0
+[ -z "${LOADGEN_CPUS}" ] || LOADGEN_CORES="$(cpu_count "${LOADGEN_CPUS}")"
+
+# eff_threads <conns>: 実効並列数。LOADGEN_CPUS 指定時は min(コア数, 接続数)（接続数を超える
+# ワーカーは遊ぶため、分母を全コア数にすると律速を検出できない）。未指定なら 2。
+eff_threads() {
+    if [ "${LOADGEN_CORES}" -le 0 ]; then echo 2
+    elif [ "$1" -lt "${LOADGEN_CORES}" ]; then echo "$1"
+    else echo "${LOADGEN_CORES}"; fi
+}
 
 # --- 計測ループ ------------------------------------------------------------------------------
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-# --threads は LOADGEN_CPUS のコア数に揃える（loadgen_cpu_pct の分母と一致させる）。未指定なら 2。
+# --threads は実効並列数 eff_threads（loadgen_cpu_pct の分母と一致させる）。
 run_load() { # <path> <lifetime> <conns> <duration>
-    local cmd=("${LOAD_BIN}" --addr "${ADDR}" --path "$1" --lifetime "$2" --connections "$3" --duration "$4" --threads "${LOAD_THREADS}")
+    local cmd=("${LOAD_BIN}" --addr "${ADDR}" --path "$1" --lifetime "$2" --connections "$3" --duration "$4" --threads "$(eff_threads "$3")")
     if [ -n "${LOADGEN_CPUS}" ]; then taskset -c "${LOADGEN_CPUS}" "${cmd[@]}"; else "${cmd[@]}"; fi
 }
 
@@ -263,7 +271,7 @@ measure_group() {
             local rawfile="${dir}/run-${c}-${n}.json"
             jq -n --argjson load "${out}" --arg sj0 "${sj0:-}" --arg sj1 "${sj1:-}" \
                 --arg cs0 "${cs0}" --arg cs1 "${cs1}" --argjson tck "${CLK_TCK}" \
-                --argjson lgn "$([ -n "${LOADGEN_CPUS}" ] && cpu_count "${LOADGEN_CPUS}" || echo 0)" \
+                --argjson lgn "$([ "${LOADGEN_CORES}" -gt 0 ] && eff_threads "${c}" || echo 0)" \
                 '{loadgen: $load, server_jiffies: (if $sj0 == "" or $sj1 == "" then null else {before: ($sj0|tonumber), after: ($sj1|tonumber)} end),
                   server_cores: (if $cs0 == "0 0" and $cs1 == "0 0" then null else {before: ($cs0|split(" ")|map(tonumber)), after: ($cs1|split(" ")|map(tonumber))} end),
                   clk_tck: $tck, loadgen_cores: $lgn}' >"${rawfile}"
