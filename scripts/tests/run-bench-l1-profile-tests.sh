@@ -67,7 +67,7 @@ eq "perf-fold: 連鎖の順序と basename" "$(cut -f2 <<<"${folded}")" \
 if grep -q "/home/\|/Users/" <<<"${folded}"; then ng "perf-fold: 絶対パスが残らない"; else ok "perf-fold: 絶対パスが残らない"; fi
 
 # profile-l1.sh: PERF_EVENT は user 限定のみ受理（検査は perf・バイナリの有無より前）
-for ev in cycles cpu-clock cycles:k cycles:uk cycles:uh cycles:; do
+for ev in cycles cpu-clock cycles:k cycles:uk cycles:uh cycles: cycles:k,cycles:u cycles:u,cycles:k "{cycles:u,cycles:k}"; do
     msg="$(PERF_EVENT="${ev}" FANDHE_BIN=/nonexistent TOKIO_BIN=/nonexistent bash "${SPIKE}/profile-l1.sh" 2>&1 || true)"
     if grep -q "user 限定" <<<"${msg}"; then ok "PERF_EVENT=${ev} を拒否する"; else ng "PERF_EVENT=${ev} を拒否する"; fi
 done

@@ -48,6 +48,8 @@ for w in ${WORKERS_LIST}; do validate_integer PROFILE_WORKERS "${w}"; done
 # 既定値・フォールバックだけでなく、環境変数で明示指定された値（cycles・cpu-clock 等の kernel を含むもの）も拒否する。
 is_user_only_event() {
     local mod="${1##*:}"
+    # 複数イベント・グループ（, { } /）は単一イベントでないため拒否する（kernel サンプルの混入防止）。
+    [[ "$1" != *[,{}/]* ]] || return 1
     [ "${mod}" != "$1" ] && [[ "${mod}" =~ ^[a-zA-Z]+$ ]] && [[ "${mod}" == *u* ]] && [[ "${mod}" != *[kh]* ]]
 }
 if [ "${SUMMARIZE_ONLY}" != "1" ]; then
