@@ -105,7 +105,7 @@
     "duration_s": 10,
     "perf_duration_s": 5,
     "perf_freq_hz": 4999,
-    "fp_split": "no",
+    "fp_split": "yes",
     "call_graph": "dwarf (+ fp for vDSO split)",
     "oha_cpus": "2-5"
   },
