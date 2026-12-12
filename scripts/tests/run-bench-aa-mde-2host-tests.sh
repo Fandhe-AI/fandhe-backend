@@ -67,6 +67,7 @@ cp "${BIN}/arm-A" "${BIN}/arm-A2"
 chmod +x "${BIN}"/arm-*
 export FANDHE_BACKEND_AA_PROC_ROOT="${PR}" AA_OHA="${TMP}/oha"
 PORT=$((20000 + RANDOM % 20000))
+# shellcheck disable=SC2054  # カンマは arms の値の一部
 COMMON=(--seed t --arms A,A2,B --pairs 20 --nonce 0123456789abcdef)
 
 # --- E2E: serve / drive / assemble / analyze / render ---
