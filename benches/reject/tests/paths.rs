@@ -72,8 +72,11 @@ async fn every_path_returns_expected_status_and_lifetime() {
                 assert_eq!(h2.status, p.expected_status());
             }
         }
+        assert_eq!(body.len(), h.content_length, "{}", p.name());
         if p == RejectPath::Healthy {
             assert_eq!(body, b"OK");
+        } else {
+            assert!(body.is_empty(), "{} の拒否応答のボディは空のはず", p.name());
         }
     }
 }
@@ -101,7 +104,8 @@ async fn healthy_with_connection_close_is_closed_by_server() {
     s.write_all(&RejectPath::Healthy.request_bytes(true))
         .await
         .unwrap();
-    let (h, _) = read_response(&mut s).await;
+    let (h, body) = read_response(&mut s).await;
     assert_eq!(h.status, 200);
     assert!(h.close);
+    assert_eq!(body, b"OK");
 }

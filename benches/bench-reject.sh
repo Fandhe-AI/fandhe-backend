@@ -79,6 +79,7 @@ for v in RUNS DURATION_S WARMUP_S SAT_SERVER_CPU_PCT SAT_RPS_GROWTH_PCT SAT_LOAD
     is_uint "${!v}" || die_usage "${v} は 0 以上の整数: ${!v}"
 done
 [ "${RUNS}" -ge 1 ] && [ "${DURATION_S}" -ge 1 ] || die_usage "RUNS と DURATION_S は 1 以上"
+# WARMUP_S=0 はウォームアップを省略する（reject-load は duration 0 を拒否するため）。
 SWEEP_N=0; MAX_CONNS=0
 for c in ${CONNECTIONS_SWEEP}; do
     is_uint "${c}" && [ "${c}" -ge 1 ] && [ "${c}" -le 4096 ] || die_usage "CONNECTIONS_SWEEP の値は 1..4096 の整数: ${c}"
@@ -97,6 +98,18 @@ for v in SERVER_CPUS LOADGEN_CPUS; do
         command -v taskset >/dev/null 2>&1 || die_usage "${v} の指定には taskset（Linux）が必要"
     fi
 done
+# expand_cpus は後段で定義されるため、重複検査は展開を自前で行う。
+if [ -n "${SERVER_CPUS}" ] && [ -n "${LOADGEN_CPUS}" ]; then
+    cpu_set() {
+        local part
+        for part in $(printf '%s' "$1" | tr ',' ' '); do
+            case "${part}" in *-*) seq "${part%-*}" "${part#*-}" ;; *) echo "${part}" ;; esac
+        done | sort -u
+    }
+    if [ -n "$(comm -12 <(cpu_set "${SERVER_CPUS}") <(cpu_set "${LOADGEN_CPUS}"))" ]; then
+        die_usage "SERVER_CPUS と LOADGEN_CPUS が重複している（server_cpu_pct に負荷生成分が混入する）"
+    fi
+fi
 ULIMIT_N="$(ulimit -n)"
 if [ "${ULIMIT_N}" != "unlimited" ] && [ "${ULIMIT_N}" -lt $((MAX_CONNS + 128)) ]; then
     die_usage "ulimit -n（${ULIMIT_N}）が最大接続数 ${MAX_CONNS} + 128 に足りない"
@@ -136,10 +149,8 @@ MANIFEST="${CRATE_DIR}/Cargo.toml"
 if [ "${SKIP_BUILD}" != "1" ]; then
     cargo build --release --locked --manifest-path "${MANIFEST}" >&2
 fi
-TARGET_DIR="${CARGO_TARGET_DIR:-}"
-if [ -z "${TARGET_DIR}" ]; then
-    TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "${MANIFEST}" 2>/dev/null | jq -r '.target_directory // empty')"
-fi
+# CARGO_TARGET_DIR の相対指定は cargo が cwd 基準で解くため、cargo metadata の解決結果をそのまま使う。
+TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "${MANIFEST}" 2>/dev/null | jq -r '.target_directory // empty')"
 case "${TARGET_DIR}" in /*) ;; *) TARGET_DIR="${CRATE_DIR}/${TARGET_DIR:-target}" ;; esac
 SERVER_BIN="${TARGET_DIR}/release/reject-server"
 LOAD_BIN="${TARGET_DIR}/release/reject-load"
@@ -211,12 +222,16 @@ else
     [ -n "${LOADGEN_CPUS}" ] || LOADGEN_CPU_REASON="負荷生成専用コア（LOADGEN_CPUS）の指定がなく、占有率を採れない"
 fi
 
+LOAD_THREADS=2
+[ -z "${LOADGEN_CPUS}" ] || LOAD_THREADS="$(cpu_count "${LOADGEN_CPUS}")"
+
 # --- 計測ループ ------------------------------------------------------------------------------
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
+# --threads は LOADGEN_CPUS のコア数に揃える（loadgen_cpu_pct の分母と一致させる）。未指定なら 2。
 run_load() { # <path> <lifetime> <conns> <duration>
-    local cmd=("${LOAD_BIN}" --addr "${ADDR}" --path "$1" --lifetime "$2" --connections "$3" --duration "$4" --threads 2)
+    local cmd=("${LOAD_BIN}" --addr "${ADDR}" --path "$1" --lifetime "$2" --connections "$3" --duration "$4" --threads "${LOAD_THREADS}")
     if [ -n "${LOADGEN_CPUS}" ]; then taskset -c "${LOADGEN_CPUS}" "${cmd[@]}"; else "${cmd[@]}"; fi
 }
 
@@ -229,7 +244,9 @@ measure_group() {
     local load_path="${path}"; [ "${metric}" = "M1" ] && load_path="healthy"
     for c in ${CONNECTIONS_SWEEP}; do
         echo "[${key}] connections=${c}" >&2
-        run_load "${load_path}" "${lifetime}" "${c}" "${WARMUP_S}" >/dev/null || { echo "エラー: ウォームアップ失敗" >&2; return 1; }
+        if [ "${WARMUP_S}" -gt 0 ]; then
+            run_load "${load_path}" "${lifetime}" "${c}" "${WARMUP_S}" >/dev/null || { echo "エラー: ウォームアップ失敗" >&2; return 1; }
+        fi
         for n in $(seq 1 "${RUNS}"); do
             local sj0 sj1 cs0="0 0" cs1="0 0" out
             if [ "${IS_LINUX}" = "true" ]; then
