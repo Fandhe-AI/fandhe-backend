@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import re
 import statistics
 import sys
 
@@ -29,8 +30,13 @@ SESSION_KEYS = {"session", "arm", "order_index", "loadavg_before", "points"}
 POINT_KEYS = {
     "workers", "conns", "valid", "invalid_reason", "worker_util", "oha_cores",
     "server_cpu_us_per_req", "rps", "machine_cpu_us_per_req", "p99_ms", "machine",
+    "loadgen_busy_pct", "rate_ratio", "tool",
 }
 MACHINE_KEYS = {"busy_pct", "softirq_pct", "steal_pct"}
+MAX_SCHEDULE = 1000  # 予定表の総セッション数の上限（起動時検査 check_plan と共有）
+ARM_RE = re.compile(r"^[A-Z][A-Z0-9]?$")
+LOADGEN_BUSY_MAX = 70.0  # 生成機の CPU 使用率（%）。以上なら生成機律速として除外
+RATE_MET_MIN = 0.98  # 開ループで達成率がこれ未満なら除外
 
 
 class InputError(Exception):
@@ -93,7 +99,7 @@ def load_sessions(path):
         check_strings(s)
         if not isinstance(s, dict) or set(s) - SESSION_KEYS:
             raise InputError("sessions.jsonl:%d 未知のキー" % ln)
-        if not is_int(s.get("session")) or s.get("arm") not in ("A", "B"):
+        if not is_int(s.get("session")) or not isinstance(s.get("arm"), str) or not ARM_RE.match(s["arm"]):
             raise InputError("sessions.jsonl:%d session/arm 不正" % ln)
         if "order_index" in s and not is_int(s["order_index"]):
             raise InputError("sessions.jsonl:%d order_index 不正" % ln)
@@ -111,7 +117,9 @@ def load_sessions(path):
                     raise InputError(k + " 不正")
             if "valid" in p and not isinstance(p["valid"], bool):
                 raise InputError("valid は真偽値であること")
-            for k in METRICS + ["worker_util", "oha_cores"]:
+            if "tool" in p and p["tool"] not in ("closed", "open", "pipeline"):
+                raise InputError("tool 不正")
+            for k in METRICS + ["worker_util", "oha_cores", "loadgen_busy_pct", "rate_ratio"]:
                 if p.get(k) is not None:
                     check_number(p[k], k)
             m = p.get("machine") or {}
@@ -124,11 +132,12 @@ def load_sessions(path):
     return sessions
 
 
-def make_schedule(seed, pairs):
+def make_schedule(seed, pairs, arm_list=None):
+    """arm_list=None は従来の 2 系統（出力不変）。指定時は各ブロック内を無作為順にする。"""
     rng = random.Random("schedule:%s" % seed)
     order = []
     for pair in range(pairs):
-        arms = ["A", "B"]
+        arms = list(arm_list) if arm_list else ["A", "B"]
         rng.shuffle(arms)
         for arm in arms:
             order.append({"index": len(order), "arm": arm, "pair": pair})
@@ -139,15 +148,15 @@ def validate_schedule(doc):
     """予定表を検証する。index は位置と一致する整数、arm は "A" か "B" のみ（パス連結に使うため fail-closed）。"""
     if not isinstance(doc, dict) or not isinstance(doc.get("order"), list) or not doc["order"]:
         raise InputError("schedule の order が不正")
-    if len(doc["order"]) > 1000:
+    if len(doc["order"]) > MAX_SCHEDULE:
         raise InputError("schedule の order が大きすぎる")
     for pos, e in enumerate(doc["order"]):
         if not isinstance(e, dict):
             raise InputError("schedule の要素が object でない（%d）" % pos)
         if not is_int(e.get("index")) or e["index"] != pos:
             raise InputError("schedule の index が不正（%d）" % pos)
-        if e.get("arm") not in ("A", "B") or not isinstance(e.get("arm"), str):
-            raise InputError("schedule の arm が A/B でない（%d）" % pos)
+        if not isinstance(e.get("arm"), str) or not ARM_RE.match(e["arm"]):
+            raise InputError("schedule の arm が不正（%d）" % pos)
         if not is_int(e.get("pair")) or e["pair"] < 0:
             raise InputError("schedule の pair が不正（%d）" % pos)
 
@@ -184,19 +193,30 @@ def mde_from_se(se):
 
 
 def ceil_step(x):
-    return math.ceil(x / T_STEP - 1e-9) * T_STEP
+    """x を T_STEP の倍数へ切り上げる。下限は 1 刻み（ゼロ分散で MDE=0 でも T=0 にしない）。"""
+    return max(T_STEP, math.ceil(x / T_STEP - 1e-9) * T_STEP)
 
 
-def usable(sessions, arm, n, workers, conns, metric, util_min, excl):
+def usable(sessions, arm, n, workers, conns, metric, util_min, excl, tool=None):
     """arm の先頭 n セッションから、指定点・指標の有効値を順に返す。除外理由を excl に数える。"""
     vals = []
     ss = sorted((s for s in sessions if s["arm"] == arm), key=lambda s: s.get("order_index", s["session"]))[:n]
     for s in ss:
-        p = next((q for q in s["points"] if q["workers"] == workers and q["conns"] == conns), None)
+        p = next((q for q in s["points"] if q["workers"] == workers and q["conns"] == conns
+                  and (tool is None or q.get("tool", "closed") == tool)), None)
         if p is None:
             excl["missing"] = excl.get("missing", 0) + 1
         elif not p.get("valid"):
             excl["invalid"] = excl.get("invalid", 0) + 1
+        elif p.get("loadgen_busy_pct") is not None and p["loadgen_busy_pct"] >= LOADGEN_BUSY_MAX:
+            excl["loadgen_bound"] = excl.get("loadgen_bound", 0) + 1
+        elif p.get("rate_ratio") is not None and p["rate_ratio"] < RATE_MET_MIN:
+            excl["rate_unmet"] = excl.get("rate_unmet", 0) + 1
+        elif tool in ("open", "pipeline"):
+            if p.get(metric) is None or p[metric] <= 0:
+                excl["no_value"] = excl.get("no_value", 0) + 1
+            else:
+                vals.append(p[metric])
         elif p.get("worker_util") is None or p["worker_util"] < util_min:
             excl["unsaturated"] = excl.get("unsaturated", 0) + 1
         elif p.get(metric) is None or p[metric] <= 0:
@@ -251,6 +271,8 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_
         raise InputError("点が無い")
     per_arm = {"A": 0, "B": 0}
     for s in sessions:
+        if s["arm"] not in per_arm:
+            raise InputError("v1 の analyze は系統 A/B のみ（%s は不可。3 系統は aa_mde_v2 を使う）" % s["arm"])
         per_arm[s["arm"]] += 1
     avail = min(per_arm.values())
     if avail < min_n:
@@ -479,7 +501,7 @@ def get_opt(args, name, default):
 
 def usage():
     sys.stderr.write(
-        "使い方: aa_mde.py schedule --seed S --pairs N\n"
+        "使い方: aa_mde.py schedule --seed S --pairs N [--arms A,A2,B]\n"
         "        aa_mde.py analyze --sessions F --meta F --seed S [--boot N] [--fp-reps N] [--fp-boot N] [--util-min X] [--min-n N]\n"
         "        aa_mde.py check-schedule --file F\n"
         "        aa_mde.py render --input F\n")
@@ -493,9 +515,18 @@ def main(argv):
     try:
         if cmd == "schedule":
             seed, pairs = get_opt(args, "--seed", None), get_opt(args, "--pairs", None)
-            if seed is None or pairs is None or not pairs.isdigit() or int(pairs) < 1 or int(pairs) > 500:
+            if seed is None or pairs is None or not (pairs.isascii() and pairs.isdigit()) or len(pairs) > 9 or int(pairs) < 1:
                 return usage()
-            sys.stdout.write(dump(make_schedule(seed, int(pairs))))
+            arms = get_opt(args, "--arms", None)
+            arm_list = arms.split(",") if arms else None
+            if arm_list and (len(set(arm_list)) != len(arm_list) or not all(ARM_RE.match(a) for a in arm_list)):
+                return usage()
+            # 生成前に総数（pairs × 系統数）を MAX_SCHEDULE と照合し、生成後も validate_schedule を通す
+            if int(pairs) * len(arm_list or ("A", "B")) > MAX_SCHEDULE:
+                return usage()
+            doc = make_schedule(seed, int(pairs), arm_list)
+            validate_schedule(doc)
+            sys.stdout.write(dump(doc))
         elif cmd == "analyze":
             sp, mp, seed = get_opt(args, "--sessions", None), get_opt(args, "--meta", None), get_opt(args, "--seed", None)
             if not (sp and mp and seed):

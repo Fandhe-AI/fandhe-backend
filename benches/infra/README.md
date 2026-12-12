@@ -92,6 +92,11 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 `workflow_dispatch` 限定とし、`if: always()` の後始末ジョブで `destroy <run-id>` と
 `verify-clean <run-id>` を呼んでください（現状は未導入）。
 
+## 2 台構成の A/A（#1090）
+
+`bash benches/infra/run.sh run -- ...` のサーバコマンドに `aa-mde.sh serve`、クライアントに `aa-mde.sh drive` を指定する。
+回収した client.out・server.log は `aa-mde.sh assemble` で run-dir にする。手順と判定規則は `benches/reports/issue1090-aa-mde-2host.md`。
+
 ## 費用の見方
 
 - 見積もり = (サーバ vCPU + クライアント vCPU) x 単価 x `max-run-duration`。既定は
