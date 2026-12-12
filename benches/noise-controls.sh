@@ -32,6 +32,20 @@ is_uint() { [[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$1" -gt 0 ]; }
 ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net/core/somaxconn|net/ipv4/ip_local_port_range|net/netfilter/nf_conntrack_max|fs/nr_open|fs/file-max))$'
 # 復元値の許可形式（英数・空白・カンマ・ハイフン・アンダースコアのみ、長さ上限あり）
 VALUE_RE=$'^[A-Za-z0-9_, \t-]{1,64}$'
+# IRQ affinity は CPU リスト形式（多数 CPU のホストでは 64 文字を超えうるため別上限）
+CPULIST_RE='^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$'
+CPULIST_MAX=8192
+NIC_RE='^[A-Za-z0-9_:][A-Za-z0-9_.:-]{0,14}$'
+
+# 状態ファイルへ保存する値が、復元時の検証を通る形式か（apply 前の保存可否検査と restore で共用）
+valid_state_value() {
+  local p="$1" v="$2"
+  case "${p}" in
+    /proc/irq/*/smp_affinity_list)
+      [ "${#v}" -le "${CPULIST_MAX}" ] && [[ "${v}" =~ ${CPULIST_RE} ]] ;;
+    *) [[ "${v}" =~ ${VALUE_RE} ]] ;;
+  esac
+}
 
 real_path() {
   case "$1" in
@@ -60,10 +74,16 @@ plan_add_range_widen() {
   cur="$(current_of "$1" 2>/dev/null || true)"
   if [[ "${cur}" =~ ^([0-9]+)[[:space:]]+([0-9]+)$ ]]; then
     lo="${BASH_REMATCH[1]}"; hi="${BASH_REMATCH[2]}"
-    if [ "${lo}" -le "${2%% *}" ] && [ "${hi}" -ge "${2##* }" ]; then
+    local tlo="${2%% *}" thi="${2##* }"
+    if [ "${lo}" -le "${tlo}" ] && [ "${hi}" -ge "${thi}" ]; then
       echo "skip（現在の範囲 ${cur} が目標を包含）: $1" >&2
       return 0
     fi
+    # 既存範囲との和集合にする（どちらの端点も狭めない）
+    [ "${tlo}" -le "${lo}" ] || tlo="${lo}"
+    [ "${thi}" -ge "${hi}" ] || thi="${hi}"
+    plan_add "$1" "${tlo} ${thi}"
+    return 0
   fi
   plan_add "$1" "$2"
 }
@@ -144,6 +164,13 @@ do_apply() {
   local e p t rc=0
   require_root_linux; check_state_path_new
   build_plan
+  # 保存する現在値が復元時の検証を通らないなら、何も変更せずに拒否する（復元不能な適用を防ぐ）
+  local cur
+  for e in "${PLAN[@]+"${PLAN[@]}"}"; do
+    p="${e%%$'\t'*}"
+    cur="$(current_of "${p}")"
+    valid_state_value "${p}" "${cur}" || die "現在値が復元可能な形式でない（変更せず中止）: ${p}"
+  done
   ( umask 077; set -o noclobber
     : >"${STATE_FILE}" ) || die "状態ファイルを作れない"
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
@@ -179,7 +206,7 @@ do_restore() {
     [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
     p="${line%%$'\t'*}"; v="${line#*$'\t'}"
     [[ "${p}" =~ ${ALLOW_RE} ]] || die "状態ファイルに許可外の行: ${p}"
-    [[ "${v}" =~ ${VALUE_RE} ]] || die "状態ファイルの値が不正: ${p}"
+    valid_state_value "${p}" "${v}" || die "状態ファイルの値が不正: ${p}"
   done
   [ "${MODE}" = restore-dry ] && { echo "状態ファイル検証 OK"; return 0; }
   # smt/control を先に戻す。SMT 無効化で offline のままの兄弟 CPU のパスは、
@@ -220,7 +247,7 @@ main() {
         [[ "$2" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || die "--irq-cores の形式が不正"
         IRQ_CORES="$2"; shift 2 ;;
       --nic) [ $# -ge 2 ] || die "値がない: $1"
-        [[ "$2" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]] || die "--nic の形式が不正"
+        [[ "$2" =~ ${NIC_RE} ]] || die "--nic の形式が不正"
         NIC="$2"; shift 2 ;;
       --smt) [ $# -ge 2 ] || die "値がない: $1"
         case "$2" in keep|off) SMT="$2" ;; *) die "--smt は keep か off" ;; esac; shift 2 ;;

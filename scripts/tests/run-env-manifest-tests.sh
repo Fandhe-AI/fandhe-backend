@@ -167,5 +167,44 @@ check "restore: governor 復元" powersave "$(tr -d '\n' <"${SYS}/devices/system
 printf '/sys/devices/system/cpu/cpu7/cpufreq/scaling_governor\tpowersave\n' >"${T}/st-fail"
 ncr --restore --state-file "${T}/st-fail" >/dev/null 2>&1; check "restore: 書き込み失敗は exit 1" 1 "$?"
 
+# 10. レビュー指摘（#1175）の回帰
+# turbo は極性を正規化して出典を残す（no_turbo=1 は無効、boost=1 は有効）
+mkdir -p "${SYS}/devices/system/cpu/intel_pstate"
+echo 1 >"${SYS}/devices/system/cpu/intel_pstate/no_turbo"
+OUT="$(run_linux --nic eth0)"
+check "turbo: no_turbo=1 は enabled=false" "intel_pstate/no_turbo false" "$(jq -r '.cpu_power.turbo.value | "\(.source) \(.enabled)"' <<<"${OUT}")"
+rm -r "${SYS}/devices/system/cpu/intel_pstate"
+mkdir -p "${SYS}/devices/system/cpu/cpufreq"
+echo 1 >"${SYS}/devices/system/cpu/cpufreq/boost"
+OUT="$(run_linux --nic eth0)"
+check "turbo: boost=1 は enabled=true" "cpufreq/boost true" "$(jq -r '.cpu_power.turbo.value | "\(.source) \(.enabled)"' <<<"${OUT}")"
+rm -r "${SYS}/devices/system/cpu/cpufreq"
+# --nic の . / .. / 先頭 - は拒否
+for bad in . .. -x; do
+  run_linux --nic "${bad}" >/dev/null 2>&1; check "env-manifest: --nic '${bad}' は exit 2" 2 "$?"
+  nc --dry-run --nic "${bad}" --irq-cores 1 >/dev/null 2>&1; check "noise-controls: --nic '${bad}' は exit 2" 2 "$?"
+done
+# rustc -vV が失敗したら unavailable（status ok の " ()" を出さない）
+mkdir -p "${T}/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"${T}/fakebin/rustc"; chmod +x "${T}/fakebin/rustc"
+OUT="$(PATH="${T}/fakebin:${PATH}" run_linux --nic eth0)"
+check "rustc 失敗は unavailable" unavailable "$(jq -r '.build.rustc.status' <<<"${OUT}")"
+# ポート範囲は既存範囲との和集合（狭めない）
+printf '512\t60999\n' >"${PRC}/sys/net/ipv4/ip_local_port_range"
+PLANOUT="$(nc --dry-run 2>/dev/null)"
+case "${PLANOUT}" in *"ip_local_port_range: 512"*"60999 -> 512 65535"*) ok "port range: 下限 512 を保つ和集合" ;; *) ng "port range: 和集合でない: ${PLANOUT}" ;; esac
+printf '32768\t60999\n' >"${PRC}/sys/net/ipv4/ip_local_port_range"
+# 64 文字超の IRQ affinity は復元検証を通る。復元できない現在値の apply は変更前に拒否
+LONG="$(seq 0 100 | paste -sd, -)"
+printf '/proc/irq/33/smp_affinity_list\t%s\n' "${LONG}" >"${T}/st-long"; chmod 600 "${T}/st-long"
+nc --restore --dry-run --state-file "${T}/st-long" >/dev/null 2>&1; check "restore: 64 文字超の cpulist は exit 0" 0 "$?"
+printf '/proc/irq/33/smp_affinity_list\t0-3;x\n' >"${T}/st-badlist"; chmod 600 "${T}/st-badlist"
+nc --restore --dry-run --state-file "${T}/st-badlist" >/dev/null 2>&1; check "restore: 不正な cpulist は exit 2" 2 "$?"
+echo 'bad;value' >"${PRC}/irq/33/smp_affinity_list"
+ncr --apply --state-file "${T}/st-norestore" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 復元不能な現在値は exit 2" 2 "$?"
+check "apply: 復元不能時は状態ファイルを作らない" no "$([ -e "${T}/st-norestore" ] && echo yes || echo no)"
+check "apply: 復元不能時は governor を変えない" powersave "$(tr -d '\n' <"${SYS}/devices/system/cpu/cpu1/cpufreq/scaling_governor")"
+echo 0-3 >"${PRC}/irq/33/smp_affinity_list"
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

@@ -25,6 +25,21 @@ item_ok() { jq -nc --arg v "$1" '{status:"ok",value:$v}'; }
 item_ok_json() { jq -nc --argjson v "$1" '{status:"ok",value:$v}'; }
 item_na() { jq -nc --arg r "$1" '{status:"unavailable",reason:$r}'; }
 
+NIC_RE='^[A-Za-z0-9_:][A-Za-z0-9_.:-]{0,14}$'   # 先頭 . と - を拒否（. / .. / オプション注入の防止）
+
+# turbo を {source, raw, enabled} へ正規化する。no_turbo は 1 が無効、boost は 1 が有効で極性が逆。
+turbo_item() {
+  local src="$1" path="$2" raw
+  raw="$(read_file_item "${path}")"
+  jq -c --arg src "${src}" '
+    if .status != "ok" then .
+    else (.value) as $r
+      | {status:"ok",value:{source:$src,raw:$r,
+          enabled:(if $src == "intel_pstate/no_turbo" then (if $r == "0" then true elif $r == "1" then false else null end)
+                   else (if $r == "1" then true elif $r == "0" then false else null end) end)}}
+    end' <<<"${raw}"
+}
+
 is_linux() { [ "${OS_NAME}" = "Linux" ]; }
 
 # Linux 専用項目の前置判定。Linux でなければ理由付き unavailable を出して 1 を返す。
@@ -108,11 +123,11 @@ section_host() {
 
 section_cpu_power() {
   local turbo cstate_cmd cmdline smt_c smt_a cs names dis
-  if ! is_linux; then turbo="$(need_linux)"; else
+  if ! is_linux; then turbo="$(need_linux || true)"; else
     if [ -e "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo" ]; then
-      turbo="$(read_file_item "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo")"
+      turbo="$(turbo_item intel_pstate/no_turbo "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo")"
     elif [ -e "${SYS_ROOT}/devices/system/cpu/cpufreq/boost" ]; then
-      turbo="$(read_file_item "${SYS_ROOT}/devices/system/cpu/cpufreq/boost")"
+      turbo="$(turbo_item cpufreq/boost "${SYS_ROOT}/devices/system/cpu/cpufreq/boost")"
     else turbo="$(item_na "no_turbo / boost ともに存在しない")"; fi
   fi
   if is_linux; then
@@ -129,7 +144,7 @@ section_cpu_power() {
       dis="$(item_ok_json "${names}")"
     else dis="$(item_na "存在しない: cpu0/cpuidle（仮想環境など）")"; fi
   else
-    cstate_cmd="$(need_linux)"; dis="$(need_linux)"
+    cstate_cmd="$(need_linux || true)"; dis="$(need_linux || true)"
   fi
   smt_c="$(read_file_item "${SYS_ROOT}/devices/system/cpu/smt/control")"
   smt_a="$(read_file_item "${SYS_ROOT}/devices/system/cpu/smt/active")"
@@ -141,13 +156,17 @@ section_cpu_power() {
 
 section_irq_numa() {
   local irqb nodes aff nic="$1" status_file cpus mems
-  if ! is_linux; then irqb="$(need_linux)"; nodes="$(need_linux)"; aff="$(need_linux)"
+  if ! is_linux; then irqb="$(need_linux || true)"; nodes="$(need_linux || true)"; aff="$(need_linux || true)"
   else
+    # systemctl が出力を返さない環境（systemd 非稼働のコンテナ等）は pgrep へフォールバックする
+    local irqb_state=""
     if command -v systemctl >/dev/null 2>&1; then
-      irqb="$(item_ok "$(systemctl is-active irqbalance 2>/dev/null || true)")"
+      irqb_state="$(systemctl is-active irqbalance 2>/dev/null || true)"
+    fi
+    if [ -n "${irqb_state}" ]; then irqb="$(item_ok "${irqb_state}")"
     elif command -v pgrep >/dev/null 2>&1; then
       if pgrep -x irqbalance >/dev/null 2>&1; then irqb="$(item_ok active)"; else irqb="$(item_ok inactive)"; fi
-    else irqb="$(item_na "systemctl・pgrep ともになし")"; fi
+    else irqb="$(item_na "systemctl から状態を得られず pgrep もなし")"; fi
     if compgen -G "${SYS_ROOT}/devices/system/node/node[0-9]*" >/dev/null; then
       nodes="$(for d in "${SYS_ROOT}"/devices/system/node/node[0-9]*; do
         printf '%s\t%s\n' "$(basename "${d}")" "$(cat "${d}/cpulist" 2>/dev/null || echo ?)"
@@ -168,7 +187,7 @@ section_irq_numa() {
     fi
   fi
   status_file="${PROC_ROOT}/self/status"
-  cpus="$(need_linux)"; mems="$(need_linux)"
+  cpus="$(need_linux || true)"; mems="$(need_linux || true)"
   if is_linux; then
     if [ -r "${status_file}" ]; then
       cpus="$(item_ok "$(grep -m1 '^Cpus_allowed_list' "${status_file}" | cut -f2 || true)")"
@@ -196,7 +215,7 @@ section_limits() {
 
 section_nic() {
   local nic="$1" base ethi drv fw
-  if ! is_linux; then jq -nc --argjson u "$(need_linux)" '{driver:$u,firmware:$u,speed:$u,mtu:$u,rx_queues:$u,tx_queues:$u}'; return; fi
+  if ! is_linux; then jq -nc --argjson u "$(need_linux || true)" '{driver:$u,firmware:$u,speed:$u,mtu:$u,rx_queues:$u,tx_queues:$u}'; return; fi
   if [ -z "${nic}" ]; then
     jq -nc --argjson u "$(item_na "対象 NIC を特定できない")" '{driver:$u,firmware:$u,speed:$u,mtu:$u,rx_queues:$u,tx_queues:$u}'; return
   fi
@@ -240,8 +259,14 @@ section_build() {
     hashes="$(jq -c --arg k "${rel}" --argjson v "${h}" '.[$k]=$v' <<<"${hashes}")"
   done
   if command -v rustc >/dev/null 2>&1; then
-    rv="$(cd "${REPO_ROOT}" && rustc -vV | awk -F': ' '/^release:/{r=$2} /^commit-hash:/{c=$2} END{print r " (" c ")"}')"
-    rv="$(item_ok "${rv}")"
+    local rvv rrel rcommit
+    if rvv="$(cd "${REPO_ROOT}" && rustc -vV 2>/dev/null)"; then
+      rrel="$(awk -F': ' '/^release:/{print $2; exit}' <<<"${rvv}")"
+      rcommit="$(awk -F': ' '/^commit-hash:/{print $2; exit}' <<<"${rvv}")"
+      if [ -z "${rrel}" ]; then rv="$(item_na "rustc -vV に release 行なし")"
+      elif [ -n "${rcommit}" ]; then rv="$(item_ok "${rrel} (${rcommit})")"
+      else rv="$(item_ok "${rrel}")"; fi
+    else rv="$(item_na "rustc -vV が失敗（rustup の toolchain 未導入など）")"; fi
   else rv="$(item_na "コマンドなし: rustc")"; fi
   if commit="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null)"; then
     commit="$(item_ok "${commit}")"
@@ -279,11 +304,11 @@ main() {
   done
   command -v jq >/dev/null 2>&1 || { echo "env-manifest.sh: jq が必要（自動導入はしない）" >&2; exit 2; }
   if [ -n "${NIC}" ]; then
-    [[ "${NIC}" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]] || die_usage "--nic の形式が不正"
+    [[ "${NIC}" =~ ${NIC_RE} ]] || die_usage "--nic の形式が不正"
     if is_linux && [ ! -e "${SYS_ROOT}/class/net/${NIC}" ]; then die_usage "NIC が存在しない"; fi
   else
     NIC="$(guess_nic)"
-    [[ -z "${NIC}" || "${NIC}" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]] || NIC=""
+    [[ -z "${NIC}" || "${NIC}" =~ ${NIC_RE} ]] || NIC=""
   fi
   local i resolved
   for i in "${!EXTRA_LOCKS[@]}"; do
