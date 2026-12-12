@@ -182,8 +182,8 @@
   `verify` は `contents: read` だけ、呼び出しジョブ（`release`）は `contents: read` と
   `id-token: write` だけ（呼び出しジョブの権限が呼ばれる側の publish ジョブの権限になり、
   `id-token: write` は OIDC のトークン交換に要る）・fork PR からのトリガ不可・publish の途中キャンセルによる部分公開を防ぐため
-  `concurrency` は `cancel-in-progress: false`。共通ワークフローは 40 桁 SHA で固定する
-  （`AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」の例外）
+  `concurrency` は `cancel-in-progress: false`。共通ワークフローは `@latest` で参照する
+  （`AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」。2026-12-11 に SHA 固定の例外を撤回）
 - **時間の予算**: publish ジョブの上限は 360 分（入力の上限）。共通ワークフローの式
   （設計 §6.5）では 15 件の最悪値は約 444 分で収まらないため、各件の公開の直前に残り時間を
   確かめ、足りなければ公開を始めずに止まる。その場合は下の手順 5 で再開する。加えて OIDC の
