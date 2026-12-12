@@ -102,6 +102,15 @@ bash "${PROBE}" --sanitize "${TMP}/sp3.json" "${TMP}/sp3-out.json" >/dev/null 2>
 jq '.environment.cpu_model = "/opt/bench/private result.json"' "${FX}/result-v2.json" >"${TMP}/sp4.json"
 bash "${PROBE}" --sanitize "${TMP}/sp4.json" "${TMP}/sp4-out.json" >/dev/null 2>&1 \
     && ng "末尾要素に空白を含むパスで成功した" || ok "末尾要素に空白を含むパスは非 0"
+# 非 ASCII を含む未設定パス（中間要素・先頭要素）は失敗させ、設定値なら全体を置換する。
+jq '.environment.cpu_model = "/opt/計測/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/na1.json"
+bash "${PROBE}" --sanitize "${TMP}/na1.json" "${TMP}/na1-out.json" >/dev/null 2>&1 \
+    && ng "中間要素が非 ASCII のパスで成功した" || ok "中間要素が非 ASCII のパスは非 0"
+jq '.environment.cpu_model = "/計測/probe-uring"' "${FX}/result-v2.json" >"${TMP}/na2.json"
+bash "${PROBE}" --sanitize "${TMP}/na2.json" "${TMP}/na2-out.json" >/dev/null 2>&1 \
+    && ng "先頭要素が非 ASCII のパスで成功した" || ok "先頭要素が非 ASCII のパスは非 0"
+URING_BIN='/opt/計測/target/release/probe-uring' bash "${PROBE}" --sanitize "${TMP}/na1.json" "${TMP}/na3-out.json" >/dev/null 2>&1 \
+    && ! grep -q '計測' "${TMP}/na3-out.json" && ok "非 ASCII の設定パスは全体を置換" || ng "非 ASCII の設定パスが残った"
 # 同一ファイル・ハードリンクは拒否し、入力を壊さない。
 cp "${FX}/result-v2-paths.json" "${TMP}/same.json"
 before="$(cksum <"${TMP}/same.json")"

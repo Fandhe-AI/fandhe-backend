@@ -371,6 +371,12 @@ sanitize_result() {
         rm -f "${tmp}"
         return 1
     fi
+    # 正規表現は ASCII のパス要素だけを置換する。非 ASCII を含む未知パスの断片が残れば失敗させる。
+    if ! jq -e '[.. | strings | select(test("<path>/|<path>[^\\u0000-\\u007f]|(^|[^A-Za-z0-9_.])/[^\\u0000-\\u007f]"))] | length == 0' "${tmp}" >/dev/null; then
+        echo "エラー: 非 ASCII 文字を含むパスの断片が残っている" >&2
+        rm -f "${tmp}"
+        return 1
+    fi
     if ! cmd_absent "${tmp}"; then
         echo "エラー: NEIGHBOR_LOADAVG_CMD の値が残っている" >&2
         rm -f "${tmp}"
