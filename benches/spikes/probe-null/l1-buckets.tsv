@@ -1,0 +1,19 @@
+# L1 項目の分類規則（イシュー #1101）。列はタブ区切り: 項目<TAB>正規表現(ERE)<TAB>根拠
+# 各サンプルのスタック（葉が先頭）を葉から根へ辿り、各フレーム（`sym|file:line`）に対して
+# このファイルを上から順に照合する。最初に一致した規則の項目をサンプルの項目とする。
+# どの規則にも一致しないフレームは飛ばして呼び出し元へ進む（malloc・memchr・core の汎用
+# フレームは呼び出し元の項目になる）。最後まで一致しなければ unclassified。
+# 葉が vDSO の clock_gettime のときは別扱い（classify-l1.sh 冒頭）。
+# 規則の順序が優先順位になる。LTO でインライン展開されるため、シンボル名と srcfile の両方で照合する。
+# `@full:` で始まる正規表現は、ジェネリクス引数を除かない原文に対して照合する（型名で決めたい規則だけ）。
+parse_route	@full:drop_glue<.*(RequestHead|RequestError)	所有ヘッドの破棄（確保は parse 側）
+serialize	@full:drop_glue<.*(Response|SendBuffer)	応答の破棄
+ext	finalize_response|try_intercept|map_response|on_response|Interceptor|RequestGate|Middleware|[|](plugin|extension|interceptor)\.rs	拡張点の判定と応答後処理
+handler_box	HandlerFuture|Box::pin|[|](handler|ready)\.rs|future::ready	ハンドラ future の Box 化と動的ディスパッチ
+date	core::date::|SystemTime|HttpDate|[|]date\.rs	Date ヘッダ（#1162 で追加）
+runtime_io	scheduled_io|[|]driver\.rs|epoll|^(recv|send|__send|__recv)|poll_read|poll_write|read_buf|write_all|poll_evented|io_source|stateless_io_source|[|]stream\.rs|mio	ソケット I/O とリアクタ
+time	Instant|clock_gettime|[|]time\.rs|sleep\.rs|poll_elapsed|[|]entry\.rs|runtime::time|std::time|park_timeout	時刻取得とタイマ
+serialize	serialize_|write_decimal|reason_phrase|[|](response|send_buffer)\.rs|SendBuffer	応答の直列化
+parse_route	parse_request|parse_header|parse_version|find_subslice|count_subslice|is_tchar|should_keep_alive|body_length|dispatch|request_len|read_room|[|](request|body|connection|query|router)\.rs|probe_null	パースとルーティング
+runtime_io	tokio::|[|](worker|harness|raw|core|pool|park|waker|wake_list|task)\.rs|run_task|run_until	タスク実行・スケジューラ（両者に共通）
+conn_loop	handle_connection|[|](server|buffer)\.rs|probe_tokio|probe_null::serve	接続ループ自身のコード（バッファ管理・keep-alive・permit。上のどれにも当たらない残り）

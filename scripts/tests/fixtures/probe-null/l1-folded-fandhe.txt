@@ -1,0 +1,9 @@
+100	__libc_free|??:0;__rustc::__rdl_dealloc|alloc.rs:487;drop_glue<alloc::vec::Vec<u8>>|mod.rs:848;drop_glue<fandhe_backend_http::request::RequestHead>|mod.rs:848;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2590
+100	malloc|??:0;__rustc::__rdl_alloc|alloc.rs:479;pin<core::future::ready::Ready<u8>>|boxed.rs:1;core::future::ready::ready<u8>|ready.rs:50;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2500
+50	__kernel_clock_gettime|[vdso][360];clock_gettime|??:0;fandhe_backend_core::date::for_status|date.rs:12;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2500
+30	__kernel_clock_gettime|[vdso][360];clock_gettime|??:0;now|time.rs:9;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2197
+20	__kernel_clock_gettime|[vdso][360];[unknown];[unknown]
+200	recv;<tokio::io::util::read_buf::ReadBuf<tokio::net::tcp::stream::TcpStream, alloc::vec::Vec<u8>> as core::future::future::Future>::poll|mod.rs:240;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|buffer.rs:182
+40	next<core::slice::iter::Iter<tokio::net::tcp::stream::TcpStream>>|iter.rs:1;parse_header_line|request.rs:792;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2274
+10	[unknown];[unknown]
+5	__libc_free|??:0;drop_glue<fandhe_backend_http::response::Response>|mod.rs:848;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2590

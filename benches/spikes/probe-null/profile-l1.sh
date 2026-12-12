@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# L1（フレームワーク税）の内訳プロファイル（イシュー #1101）。fandhe（core-bench）と probe-tokio を
+# 同じ条件で負荷をかけ、(1) user / sys の µs/req、(2) perf record のサンプルを項目別に分類する。
+# - 前提: Linux、perf・oha・jq・awk・taskset、ビルド済みバイナリ（ビルドしない）。
+#   perf record は dwarf（インライン展開の解決用）。vDSO の clock_gettime は dwarf で呼び出し元を
+#   復元できないことがあるため、FANDHE_FP_BIN（-C force-frame-pointers=yes でビルドした
+#   core-bench）があれば fp でも採り、date と time の割合の按分に使う。
+# - 使い方: profile-l1.sh   （引数なし。結果は OUT_DIR の summary.json / summary.md）
+# - 環境変数: FANDHE_BIN TOKIO_BIN FANDHE_FP_BIN OUT_DIR PROFILE_PORT PROFILE_WORKERS(既定 "1 2")
+#   PROFILE_CONNS(256) PROFILE_RUNS(3) PROFILE_WARMUP(3) PROFILE_DURATION(10) PROFILE_PERF_DURATION(5)
+#   PERF_EVENT(cycles:u) PERF_FREQ(4999) PROFILE_SERVER_CPU_BASE(0) PROFILE_OHA_CPUS(oha 用 CPU 集合。既定は
+#   サーバの次から 4 個) PROFILE_COMMIT(計測対象のコミット SHA) PROFILE_SUMMARIZE_ONLY(=1 で raw/ から summary のみ再生成)
+# - 注意: perf record の負荷は µs/req に混ぜない（サンプル採取なしの区間で CPU 時間を測る）。
+#   privileged コンテナ等の計測専用環境で使う。出力に絶対パス・ホスト名を残さない。
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FANDHE_BIN="${FANDHE_BIN:?FANDHE_BIN（core-bench）を指定してください}"
+TOKIO_BIN="${TOKIO_BIN:?TOKIO_BIN（probe-tokio）を指定してください}"
+FANDHE_FP_BIN="${FANDHE_FP_BIN:-}"
+OUT_DIR="${OUT_DIR:-${SELF_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)/profile}"
+PORT="${PROFILE_PORT:-3100}"
+WORKERS_LIST="${PROFILE_WORKERS:-1 2}"
+CONNS="${PROFILE_CONNS:-256}"
+RUNS="${PROFILE_RUNS:-3}"
+WARMUP="${PROFILE_WARMUP:-3}"
+DURATION="${PROFILE_DURATION:-10}"
+PERF_DURATION="${PROFILE_PERF_DURATION:-5}"
+PERF_EVENT="${PERF_EVENT:-cycles:u}"
+PERF_FREQ="${PERF_FREQ:-4999}"
+CPU_BASE="${PROFILE_SERVER_CPU_BASE:-0}"
+
+die() { echo "エラー: $*" >&2; exit 1; }
+validate_integer() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は非負整数である必要があります（現在: $2）"; }
+for v in PORT CONNS RUNS WARMUP DURATION PERF_DURATION PERF_FREQ CPU_BASE; do validate_integer "$v" "${!v}"; done
+for w in ${WORKERS_LIST}; do validate_integer PROFILE_WORKERS "${w}"; done
+for t in perf oha jq awk taskset curl; do command -v "${t}" >/dev/null 2>&1 || die "${t} が必要です"; done
+[ "$(uname -s)" = "Linux" ] || die "Linux 専用です"
+for b in "${FANDHE_BIN}" "${TOKIO_BIN}"; do [ -x "${b}" ] || die "実行できないバイナリです: $(basename "${b}")"; done
+[ -z "${FANDHE_FP_BIN}" ] || [ -x "${FANDHE_FP_BIN}" ] || die "FANDHE_FP_BIN を実行できません"
+
+NCPU="$(nproc)"
+CLK_TCK="$(getconf CLK_TCK)"
+mkdir -p "${OUT_DIR}/raw"
+WORK="$(mktemp -d)"
+SERVER_PID=""
+cleanup() {
+    [ -z "${SERVER_PID}" ] || kill "${SERVER_PID}" 2>/dev/null || true
+    rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+if ! perf stat -e "${PERF_EVENT}" -- true >/dev/null 2>&1; then
+    echo "警告: ${PERF_EVENT} が使えないため cpu-clock にします" >&2
+    PERF_EVENT="cpu-clock"
+fi
+
+start_server() { # bin workers  -> SERVER_PID
+    local bin="$1" workers="$2" cpus
+    cpus="${CPU_BASE}-$((CPU_BASE + workers - 1))"
+    BIND_ADDR="127.0.0.1:${PORT}" TOKIO_WORKER_THREADS="${workers}" PROBE_WORKERS="${workers}" \
+        taskset -c "${cpus}" "${bin}" >"${WORK}/server.log" 2>&1 &
+    SERVER_PID=$!
+    local _
+    for _ in $(seq 1 50); do
+        curl -s -o /dev/null "http://127.0.0.1:${PORT}/health" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    die "サーバが起動しません"
+}
+stop_server() { kill "${SERVER_PID}" 2>/dev/null || true; wait "${SERVER_PID}" 2>/dev/null || true; SERVER_PID=""; }
+cpu_ticks() { awk '{print $14 + 0, $15 + 0}' "/proc/$1/stat"; }  # utime stime
+oha_cmd() { # seconds out.json
+    taskset -c "${OHA_CPUS}" oha -z "$1s" -c "${CONNS}" --no-tui --output-format json "http://127.0.0.1:${PORT}/health" >"$2" 2>/dev/null
+}
+# oha の結果から完了数を返す。非 2xx・エラーが 1 件でもあれば空を返す（その run は無効）。
+valid_count() {
+    jq -r 'if ((.statusCodeDistribution | keys) == ["200"]) and ((.errorDistribution // {}) | keys | all(.[]; test("deadline")))
+           then .statusCodeDistribution["200"] else empty end' "$1"
+}
+fold_to() { # perf.data out.folded
+    perf script -i "$1" -F comm,tid,period,ip,sym,srcline --inline 2>/dev/null | awk -f "${SELF_DIR}/perf-fold.awk" >"$2"
+}
+# fp の folded から date の割合を求める（葉が vDSO の clock_gettime のサンプルのうち、直近の呼び出し元
+# 6 フレーム以内に date があるもの。fp では呼び出し元が空名のフレームを挟むことがある）。
+date_frac() {
+    awk -F'\t' '
+      { n = split($2, a, ";"); if (a[1] !~ /^(__kernel_clock_gettime|__vdso_clock_gettime)/) next
+        tot += $1
+        for (i = 2; i <= n && i <= 7; i++) if (a[i] ~ /core::date::/) { d += $1; break } }
+      END { if (tot > 0) printf "%.4f", d / tot; else printf "0" }' "$1"
+}
+
+HEAD_SHA="${PROFILE_COMMIT:-$(git -c safe.directory='*' -C "${SELF_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+DIRTY="$({ git -c safe.directory='*' -C "${SELF_DIR}" status --porcelain --untracked-files=no 2>/dev/null || true; } | wc -l | tr -d ' ')"
+SERVER_MAX=0
+for w in ${WORKERS_LIST}; do [ "${w}" -le "${SERVER_MAX}" ] || SERVER_MAX="${w}"; done
+OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MAX + 3))}"
+[ $((CPU_BASE + SERVER_MAX + 4)) -le "${NCPU}" ] || die "CPU が足りません（サーバ ${SERVER_MAX} + oha 4 + base ${CPU_BASE} > ${NCPU}）"
+
+RUN_FILES=()
+if [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
+    # 計測済みの raw/*.json から summary だけを作り直す（集計式を直したときなど。分類はやり直さない）。
+    for f in "${OUT_DIR}"/raw/*-r[0-9]*.json; do RUN_FILES+=("${f}"); done
+else
+    for server in fandhe tokio; do
+        bin="${FANDHE_BIN}"; [ "${server}" = "tokio" ] && bin="${TOKIO_BIN}"
+        for workers in ${WORKERS_LIST}; do
+            for run in $(seq 1 "${RUNS}"); do
+                tag="${server}-w${workers}-r${run}"
+                rm -f "${WORK}/folded-fp.txt"
+                start_server "${bin}" "${workers}"
+                oha_cmd "${WARMUP}" "${WORK}/warm.json" || true
+                # (1) サンプル採取なしの区間で CPU 時間と完了数を測る
+                read -r u0 s0 < <(cpu_ticks "${SERVER_PID}")
+                oha_cmd "${DURATION}" "${WORK}/oha.json" || true
+                read -r u1 s1 < <(cpu_ticks "${SERVER_PID}")
+                cnt="$(valid_count "${WORK}/oha.json" || true)"
+                if [ -z "${cnt}" ] || [ "${cnt}" -le 0 ]; then
+                    echo "無効: ${tag}（oha が非 2xx またはエラー）" >&2
+                    jq -n --arg tag "${tag}" '{tag: $tag, valid: false}' >"${OUT_DIR}/raw/${tag}.json"
+                    RUN_FILES+=("${OUT_DIR}/raw/${tag}.json"); stop_server; continue
+                fi
+                # (2) 同条件で perf record。oha を perf より長く走らせ、中央の区間を採る
+                (oha_cmd $((PERF_DURATION + 4)) "${WORK}/oha2.json" || true) &
+                OHA_BG=$!
+                sleep 2
+                perf record -q -p "${SERVER_PID}" -e "${PERF_EVENT}" -F "${PERF_FREQ}" --call-graph dwarf,16384 \
+                    -o "${WORK}/perf.data" -- sleep "${PERF_DURATION}" >/dev/null 2>&1 || die "perf record に失敗しました"
+                wait "${OHA_BG}" || true
+                fold_to "${WORK}/perf.data" "${WORK}/folded.txt"
+                frac=0
+                if [ "${server}" = "fandhe" ] && [ -n "${FANDHE_FP_BIN}" ]; then
+                    stop_server; start_server "${FANDHE_FP_BIN}" "${workers}"
+                    oha_cmd "${WARMUP}" "${WORK}/warm.json" || true
+                    (oha_cmd $((PERF_DURATION + 4)) "${WORK}/oha3.json" || true) &
+                    OHA_BG=$!
+                    sleep 2
+                    perf record -q -p "${SERVER_PID}" -e "${PERF_EVENT}" -F "${PERF_FREQ}" --call-graph fp \
+                        -o "${WORK}/perf-fp.data" -- sleep "${PERF_DURATION}" >/dev/null 2>&1 || die "perf record(fp) に失敗しました"
+                    wait "${OHA_BG}" || true
+                    fold_to "${WORK}/perf-fp.data" "${WORK}/folded-fp.txt"
+                    frac="$(date_frac "${WORK}/folded-fp.txt")"
+                fi
+                stop_server
+                cp "${WORK}/folded.txt" "${OUT_DIR}/raw/${tag}.folded.txt"
+                [ ! -f "${WORK}/folded-fp.txt" ] || cp "${WORK}/folded-fp.txt" "${OUT_DIR}/raw/${tag}.folded-fp.txt"
+                "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${WORK}/folded.txt" >"${WORK}/class.json"
+                jq -n --arg tag "${tag}" --arg server "${server}" --argjson workers "${workers}" --argjson run "${run}" \
+                    --argjson u "$((u1 - u0))" --argjson s "$((s1 - s0))" --argjson cnt "${cnt}" --argjson hz "${CLK_TCK}" \
+                    --argjson frac "${frac}" --slurpfile c "${WORK}/class.json" '
+                    { tag: $tag, valid: true, server: $server, workers: $workers, run: $run, requests: $cnt,
+                      user_us_per_req: ($u / $hz * 1e6 / $cnt), sys_us_per_req: ($s / $hz * 1e6 / $cnt),
+                      vdso_date_frac: $frac, samples_total: $c[0].total_period,
+                      vdso_unresolved_share: ($c[0].vdso_unresolved_period / $c[0].total_period),
+                      buckets: $c[0].buckets }' >"${OUT_DIR}/raw/${tag}.json"
+                RUN_FILES+=("${OUT_DIR}/raw/${tag}.json")
+                echo "完了: ${tag}" >&2
+            done
+        done
+    done
+fi
+
+LSCPU_MODEL="$(lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}')"
+{ [ -n "${LSCPU_MODEL}" ] && [ "${LSCPU_MODEL}" != "-" ]; } || LSCPU_MODEL="$(awk -F: '/model name/ {gsub(/^ +/, "", $2); print $2; exit}' /proc/cpuinfo 2>/dev/null || true)"
+ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu "${LSCPU_MODEL:-unknown}" \
+    --argjson ncpu "${NCPU}" --arg perf "$(perf --version | awk '{print $NF}')" --arg event "${PERF_EVENT}" \
+    --arg paranoid "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo ?)" \
+    --arg clock "$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null || echo ?)" \
+    --arg oha "$(oha --version | awk '{print $NF}')" --arg rustc "$(rustc --version 2>/dev/null | awk '{print $2}')" \
+    --arg sha "${HEAD_SHA}" --argjson dirty "${DIRTY}" --arg workers "${WORKERS_LIST}" \
+    --argjson conns "${CONNS}" --argjson runs "${RUNS}" --argjson dur "${DURATION}" --argjson pdur "${PERF_DURATION}" \
+    --argjson freq "${PERF_FREQ}" --arg fp "$([ -n "${FANDHE_FP_BIN}" ] && echo yes || echo no)" \
+    --arg server_cpus "${CPU_BASE}+workers" --arg oha_cpus "${OHA_CPUS}" \
+    '{kernel: $kernel, arch: $arch, cpu: $cpu, logical_cpus: $ncpu, perf: $perf, perf_event: $event,
+      perf_event_paranoid: $paranoid, clocksource: $clock, oha: $oha, rustc: $rustc, commit: $sha,
+      tracked_files_dirty: $dirty, workers: $workers, connections: $conns, runs: $runs,
+      duration_s: $dur, perf_duration_s: $pdur, perf_freq_hz: $freq, fp_split: $fp,
+      call_graph: "dwarf (+ fp for vDSO split)", oha_cpus: $oha_cpus}')"
+
+jq -s --argjson env "${ENV_JSON}" '
+  def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
+              else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+  . as $all
+  | ($all | map(select(.valid))) as $ok
+  | {
+      schema: "probe-null-l1-profile/v1",
+      runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac})),
+      environment: $env,
+      invalid_runs: ($all | map(select(.valid | not) | .tag)),
+      cells: (
+        $ok | group_by([.server, .workers]) | map(
+          . as $g | {
+            server: $g[0].server, workers: $g[0].workers, valid_runs: ($g | length),
+            user_us_per_req: ($g | map(.user_us_per_req) | median),
+            sys_us_per_req: ($g | map(.sys_us_per_req) | median),
+            vdso_unresolved_share: ($g | map(.vdso_unresolved_share) | median),
+            buckets: (
+              [$g[].buckets | keys[]] | unique | map(. as $b | {key: $b, value: {
+                share: ($g | map(.buckets[$b].share // 0) | median),
+                top: ($g[0].buckets[$b].top // [])}}) | from_entries)
+          } | .buckets |= with_entries(.value.us_per_req = (.value.share * ($g | map(.user_us_per_req) | median)))
+        ))
+    }' "${RUN_FILES[@]}" >"${OUT_DIR}/summary.json"
+
+jq -r '
+  "# L1 プロファイル（user 時間の項目別内訳）", "",
+  "| server | workers | 有効 run | user µs/req | sys µs/req | 項目 | 比率 | µs/req |", "|---|---|---|---|---|---|---|---|",
+  (.cells[] | . as $c | ($c.buckets | to_entries | sort_by(-.value.share))[]
+    | "| \($c.server) | \($c.workers) | \($c.valid_runs) | \($c.user_us_per_req * 100 | round / 100) | \($c.sys_us_per_req * 100 | round / 100) | \(.key) | \(.value.share * 1000 | round / 10)% | \(.value.us_per_req * 1000 | round / 1000) |")
+' "${OUT_DIR}/summary.json" >"${OUT_DIR}/summary.md"
+echo "出力: summary.json / summary.md（OUT_DIR 配下）" >&2
