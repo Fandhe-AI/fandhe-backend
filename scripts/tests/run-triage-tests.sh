@@ -464,6 +464,23 @@ ign '[graph]
 all-features = true'
 assert_exit_code "[advisories] なしは成功" 0 "${CODE}"
 
+echo "===== dep-audit-refs.sh: cargo audit 出力の検証（fail-closed） ====="
+aj() { # <本文>; sets CODE
+    printf '%s' "$1" > "${REFS_TMP}/a.json"
+    set +e
+    bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --check-audit-json "${REFS_TMP}/a.json" >/dev/null 2>&1
+    CODE=$?
+    set -e
+}
+aj ''
+assert_exit_code "空の出力は失敗" 1 "${CODE}"
+aj '{}'
+assert_exit_code ".vulnerabilities 欠落は失敗" 1 "${CODE}"
+aj 'not json'
+assert_exit_code "JSON でない出力は失敗" 1 "${CODE}"
+aj '{"vulnerabilities":{"found":false,"count":0,"list":[]}}'
+assert_exit_code "有効な結果は成功" 0 "${CODE}"
+
 set +e
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --list-targets 2>&1)"; CODE=$?
 set -e

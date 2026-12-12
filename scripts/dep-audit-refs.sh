@@ -12,7 +12,8 @@
 # deny.toml を読まないため、同じ ID を --ignore へ導出して渡す。`reason` 必須。
 #
 # モード: （既定）監査 / --list-targets（発見結果の出力のみ）/
-#         --print-advisory-ignores <deny.toml>（ignore ID の出力のみ）
+#         --print-advisory-ignores <deny.toml>（ignore ID の出力のみ）/
+#         --check-audit-json <file>（cargo audit の JSON 出力が有効か検査のみ）
 # 終了コード: 0 = 正常、1 = 監査失敗・規約違反、2 = 引数・前提エラー
 set -euo pipefail
 
@@ -29,6 +30,7 @@ while [ $# -gt 0 ]; do
         --refs-root) REFS_ROOT="${2:-}"; shift 2 ;;
         --list-targets) MODE="list"; shift ;;
         --print-advisory-ignores) MODE="ignores"; DENY_ARG="${2:-}"; shift 2 ;;
+        --check-audit-json) MODE="auditjson"; DENY_ARG="${2:-}"; shift 2 ;;
         *) echo "エラー: 未知の引数: $1" >&2; exit 2 ;;
     esac
 done
@@ -89,6 +91,14 @@ if not ok:
 for aid in ids:
     print(aid)
 PY
+}
+
+# cargo audit --json の出力が検査結果として成立しているかを確認する（fail-closed）。
+# advisory DB 取得失敗・lock 解析エラー等で空・不正な出力になった場合に「脆弱性なし」と
+# 誤認しないよう、.vulnerabilities.count が数値で存在することを要求する。
+audit_json_valid() {
+    local f="$1"
+    [ -s "${f}" ] && jq -e '(.vulnerabilities.count | type) == "number"' "${f}" >/dev/null 2>&1
 }
 
 # 発見した workspace root を 1 行 1 パスで出す。違反は stderr に出して exit 1。
@@ -158,6 +168,11 @@ case "${MODE}" in
         discover_workspaces || exit 1
         exit 0
         ;;
+    auditjson)
+        check_command jq "jq"
+        audit_json_valid "${DENY_ARG}" || exit 1
+        exit 0
+        ;;
 esac
 
 check_command cargo-deny "cargo install --locked cargo-deny@0.19.8"
@@ -195,7 +210,14 @@ while IFS= read -r root; do
         [ -n "${id}" ] && audit_args+=(--ignore "${id}")
     done <<< "${ignores}"
     # cargo audit の終了コードは判定に使わず、JSON を audit-triage.sh に渡して判定する
-    cargo audit "${audit_args[@]}" > "${WORKDIR}/audit-${n}.json" 2>/dev/null || true
+    # 出力が空・.vulnerabilities 欠落（DB 取得失敗等）は「脆弱性なし」と誤認させず失敗にする
+    cargo audit "${audit_args[@]}" > "${WORKDIR}/audit-${n}.json" 2> "${WORKDIR}/audit-${n}.err" || true
+    if ! audit_json_valid "${WORKDIR}/audit-${n}.json"; then
+        echo "エラー: [${label}] cargo audit が有効な JSON 結果を出力しませんでした（advisory DB 取得失敗等）。検査を完了できないため失敗とします" >&2
+        cat "${WORKDIR}/audit-${n}.err" >&2 || true
+        status=1
+        continue
+    fi
     bash "${SCRIPT_DIR}/audit-triage.sh" --input "${WORKDIR}/audit-${n}.json" || status=1
 done < "${targets_file}"
 
