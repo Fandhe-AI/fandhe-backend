@@ -36,7 +36,13 @@ git -C "$repo" cat-file -e "${base}^{commit}" 2>/dev/null \
 
 export_tree() { # $1=dir $2..=patches
   local dir="$1"; shift
+  # 誤指定（--out . や --out ~ 等）で作業ツリーを消さないよう、存在しないか空か、
+  # 本スクリプトが作った目印付きのディレクトリだけを作り直す。
+  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ] && [ ! -f "$dir/.zero-tax-tree" ]; then
+    die "refusing to remove non-empty dir not created by this script: $dir" 1
+  fi
   rm -rf "$dir"; mkdir -p "$dir"
+  : > "$dir/.zero-tax-tree"
   git -C "$repo" archive "$base" | tar -x -C "$dir"
   local p
   for p in "$@"; do
@@ -85,7 +91,8 @@ tree_for() { # $1=item $2=extra patch(optional)
 }
 
 pkg=(-p fandhe-backend-core)
-in_tree() { local dir="$1"; shift; (cd "$dir" && "$@"); }
+# ホスト共有の CARGO_TARGET_DIR 等で base と項目の成果物が混ざらないよう target を木ごとに固定する。
+in_tree() { local dir="$1"; shift; (cd "$dir" && CARGO_TARGET_DIR="$dir/target" "$@"); }
 
 case "$cmd" in
   check)
