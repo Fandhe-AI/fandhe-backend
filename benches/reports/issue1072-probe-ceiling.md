@@ -3,8 +3,8 @@
 ## 状態・出典
 
 - 本書は暫定版。perf 込みの本計測は未了で、生データ `benches/reports/data/issue1071-probe-perf/{result.json,result.md}` はまだ commit されていない。
-  本計測は Linux の計測機（`dev-box02`）での人の作業で、PR #1168 が要対応として残している。
-- 計測機は `dev-box02`（10 vCPU の VM）。`dev-box01` は同一物理ノードを共有する隣接 VM で計測機ではない。
+  本計測は Linux の計測機での人の作業で、PR #1168 が要対応として残している。
+- 計測機は 10 vCPU の VM。隣接 VM は同一物理ノードを共有する別 VM で、計測機ではない。
 - 本書の数値の出典は `docs/design/world-fastest-plan.md` 15 章の速報（PR #1066 の受信処理の修正後に再計測済み）だけ。速報の生データはコミット対象外で、**リンクできない**。
 - したがって受け入れ条件のうち「数値の出典となる生データへのリンク」は**未充足**。perf の内訳による速報の確定・修正も未了。
 - 結論は速報の数値だけから導いた暫定の読みで、確定ではない。15 章に無い数値は書かない。推測値も置かない。
@@ -35,13 +35,13 @@
 | epoll 版対 io_uring 版は CPU 約 20% 減で、打ち切りにも昇格にもならない | 未確定 |
 | 最速の io_uring 版でも fandhe の約 1.6〜1.7 倍で、10 倍は無い | 未確定 |
 
-速報時の perf は `perf_event_paranoid=4` のため SKIP だった。その後 `dev-box02` は `perf_event_paranoid=1` になり perf が使える状態（#1070）。
+速報時の perf は `perf_event_paranoid=4` のため SKIP だった。その後計測機は `perf_event_paranoid=1` になり perf が使える状態（#1070）。
 
 ## 限界
 
 - ワーカ 4 以上は oha が 5〜5.7 コアを使って律速になり、上限としては読めない。判定に使えるのはワーカ 1・2 の点だけ。
 - 負荷生成と被測定が同じ機械で CPU を奪い合う。softirq はマシン全体の値で、プロセスに帰属できない。得られるのは相対差の粗い上限だけ。
-- 計測機 `dev-box02` は `dev-box01` と同じ物理ノードを共有している。速報では計測中に同居する別 VM の負荷が上がった区間があり、影響は未切り分け。再計測時の `dev-box02` の load は約 3（他ユーザーのビルド）で、割り引いて読む。
+- 計測機は隣接 VM と同じ物理ノードを共有している。速報では計測中に同居する別 VM の負荷が上がった区間があり、影響は未切り分け。再計測時の計測機の load は約 3（他ユーザーのビルド）で、割り引いて読む。
 - 固定応答サーバは機能を持たず上限も `MAX_HEAD` だけなので、差は上限側（実際の取り分より大きめ）に偏る。DoS 上限を緩めた構成の数値を「速さ」の根拠にしない。
 - 「epoll 版」は素の epoll ではなく monoio の legacy ドライバ。
 - 再計測の大半の点は修正前と 1% 以内で一致したが、差が出た 3 点（epoll w1 c256、w2 c1024 の両方、uring w1 c256）は修正による差と断定できない。
@@ -55,12 +55,12 @@
 - 計測 commit の SHA は速報に記録が無く、**lock ハッシュは計測時のものを取得できない**。参考として本書作成時点の base の SHA-256 を載せる（計測時のものではない）。
   - `Cargo.lock`: `56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f`
   - `benches/spikes/probe-null/Cargo.lock`: `3bda77af79f55f0391a53f7bd13ea61bfab9dff0658be391cc640aa75dc4bbba`
-- 計測環境（速報の記録。計画 15 章）: 計測機は `dev-box02`（10 vCPU の VM）、専有ロック下、3 run の中央値、io_uring は使えた、perf は SKIP。`dev-box01` は計測機ではなく、同一物理ノードを共有する隣接 VM（負荷の観察対象）。
+- 計測環境（速報の記録。計画 15 章）: 計測機は 10 vCPU の VM、専有ロック下、3 run の中央値、io_uring は使えた、perf は SKIP。隣接 VM は計測機ではなく、同一物理ノードを共有する別 VM（負荷の観察対象）。
 - 環境のうち**未記録**: カーネル版、CPU 型番、oha・rustc の版、計測 commit の SHA。環境スナップショットを持つ生データ（`result.json`）が未 commit のため、本書からは確認できない。
 
-## 残作業（dev-box02 での手順）
+## 残作業（計測機での手順）
 
-計測機は速報と同じ `dev-box02` とする（`dev-box01` は同一物理ノードの隣接 VM で、計測機ではなく負荷記録の対象）。perf は #1070 で `perf_event_paranoid=1` になっている。手順は次のとおり。
+計測機は速報と同じ計測機（10 vCPU の VM）とする（隣接 VM は同一物理ノードを共有するだけで、計測機ではなく負荷記録の対象）。perf は #1070 で `perf_event_paranoid=1` になっている。手順は次のとおり。
 
 1. `benches/spikes/probe-null/README.md` の perf 込み本計測を実行する（`EXCLUSIVE=1 PERF_REQUIRED=1 NEIGHBOR_REQUIRED=1 PROBE_RUNS=3 WORKERS_LIST='1 2 4 8' CONNS_LIST='256 1024' JUDGE_WORKERS='1 2' bash benches/spikes/probe-null/run-probe.sh`）。
 2. `run-probe.sh --sanitize` を通し、`benches/reports/data/issue1071-probe-perf/` に `result.json` と `result.md` だけを置く（`raw/` は commit しない）。
