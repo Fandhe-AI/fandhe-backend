@@ -60,6 +60,10 @@ check_run_files() {
         meta.merged.json blocked.jsonl sessions/last.log; do
         [ ! -L "${RUN_DIR}/${f}" ] || die "run-dir 内の ${f} が symlink"
     done
+    # 子（run-probe.sh）が書く sessions/ 配下（セッション dir・raw・result.json）に symlink を許さない。
+    if [ -d "${RUN_DIR}/sessions" ] && [ -n "$(find "${RUN_DIR}/sessions" -type l -print -quit 2>/dev/null)" ]; then
+        die "sessions/ 配下に symlink がある"
+    fi
 }
 
 # 出力ファイルは ".." と、親を含む経路・本体・一時ファイルの symlink を拒否する。
@@ -103,6 +107,7 @@ case "${MODE}" in
     dry-run)
         int_arg "--sessions-per-arm" "${PAIRS:-x}"
         [ -n "${SEED}" ] || die "--seed が必要"
+        [ "${PAIRS}" -ge 2 ] || die "--sessions-per-arm は 2 以上にしてください"
         py schedule --seed "${SEED}" --pairs "${PAIRS}"
         echo "子（run-probe.sh）へ渡す環境変数: SERVERS=fandhe WORKERS_LIST=\"${WORKERS_LIST}\" CONNS_LIST=\"${CONNS_LIST}\" PROBE_RUNS=1 EXCLUSIVE=0 FANDHE_BIN=<run-dir>/bin/arm-{A,B} OUT_DIR=<run-dir>/sessions/<連番>-<arm>"
         exit 0
@@ -125,6 +130,7 @@ case "${MODE}" in
         # shellcheck disable=SC2086
         py analyze --sessions "${RUN_DIR}/sessions.jsonl" --meta "${RUN_DIR}/meta.merged.json" --seed "${SEED}" ${AA_ANALYZE_ARGS:-} >"${OUT}.tmp"
         mv "${OUT}.tmp" "${OUT}"
+        rm -f "${RUN_DIR}/meta.merged.json"
         exit 0
         ;;
     run | resume | extend) ;;
@@ -171,6 +177,13 @@ for v in ${WORKERS_LIST} ${CONNS_LIST} "${DURATION_S}" "${WARMUP_S}"; do int_arg
 command -v jq >/dev/null 2>&1 || die "jq が必要"
 [ -x "${RUN_PROBE}" ] || [ -f "${RUN_PROBE}" ] || die "run-probe.sh が見つからない"
 
+if [ "${MODE}" = "resume" ]; then
+    # 静穏閾値は run 時の値へ固定する。現在の LOAD1_MAX と異なれば拒否する。
+    saved_load="$(jq -r '.environment.quiesce_load1_max // empty' "${RUN_DIR}/meta.json")"
+    [ -n "${saved_load}" ] || die "meta.json に quiesce_load1_max が無い"
+    [ -z "${LOAD1_MAX:-}" ] || [ "${LOAD1_MAX}" = "${saved_load}" ] || die "LOAD1_MAX（${LOAD1_MAX}）が run 時の ${saved_load} と異なる"
+    export LOAD1_MAX="${saved_load}"
+fi
 # shellcheck source=lib/exclusive.sh
 source "${AA_EXCLUSIVE_LIB:-${BENCH_DIR}/lib/exclusive.sh}"
 set -euo pipefail
@@ -189,13 +202,14 @@ fi
 mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/bin"
 
 if [ "${MODE}" = "run" ]; then
-        int_arg "--sessions-per-arm" "${PAIRS:-x}"
+    int_arg "--sessions-per-arm" "${PAIRS:-x}"
+    [ "${PAIRS}" -ge 2 ] || die "--sessions-per-arm は 2 以上にしてください"
     [ -n "${SEED}" ] || die "--seed が必要"
     SRC_BIN="${FANDHE_BIN:-}"
     if [ -z "${SRC_BIN}" ]; then
+        # common.sh は TARGET_URL 等を export するため、子へ伝播しないようサブシェルで取る。
         # shellcheck source=lib/common.sh
-        source "${BENCH_DIR}/lib/common.sh"
-        SRC_BIN="${BENCH_TARGET_DIR}/release/examples/core-bench"
+        SRC_BIN="$(source "${BENCH_DIR}/lib/common.sh" >/dev/null 2>&1; echo "${BENCH_TARGET_DIR}/release/examples/core-bench")"
     fi
     [ -x "${SRC_BIN}" ] || die "core-bench が無い。先に cargo build --release --example core-bench -p fandhe-backend-core"
     cp "${SRC_BIN}" "${RUN_DIR}/bin/arm-A"
@@ -243,6 +257,8 @@ while IFS=$'\t' read -r idx arm; do
         exit 2
     fi
     sdir="${RUN_DIR}/sessions/$(printf '%04d' "${idx}")-${arm}"
+    check_run_files  # 子の起動直前にも再検査（計測中の差し込みを拒否）
+    [ ! -L "${sdir}" ] || die "${sdir##*/} が symlink"
     echo "セッション ${idx}/${total} arm=${arm}" >&2
     if ! SERVERS=fandhe WORKERS_LIST="${WORKERS_LIST}" CONNS_LIST="${CONNS_LIST}" PROBE_RUNS=1 EXCLUSIVE=0 \
         PROBE_DURATION="${DURATION_S}" PROBE_WARMUP="${WARMUP_S}" FANDHE_BIN="${RUN_DIR}/bin/arm-${arm}" OUT_DIR="${sdir}" bash "${RUN_PROBE}" >"${RUN_DIR}/sessions/last.log" 2>&1; then

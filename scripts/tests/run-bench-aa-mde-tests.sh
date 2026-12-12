@@ -181,6 +181,19 @@ bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an2.json" >/dev/null 2>&1
 check "meta.merged.json が symlink なら analyze 拒否" [ $? -eq 2 ]
 check "analyze 拒否後も symlink 先は無傷" [ "$(cat "${TMP}/victim")" = keep ]
 rm -f "${RD}/meta.merged.json"
+# sessions/ 配下の symlink（子の書き込み先）は resume 拒否
+mkdir -p "${RD}/sessions/0099-A"; ln -s "${TMP}/victim" "${RD}/sessions/0099-A/result.json"
+bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
+check "sessions 配下に symlink があれば resume 拒否" [ $? -eq 2 ]
+check "sessions 配下 symlink の先は無傷" [ "$(cat "${TMP}/victim")" = keep ]
+rm -rf "${RD}/sessions/0099-A"
+# 静穏閾値は run 時の値へ固定
+LOAD1_MAX=9.9 bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
+check "LOAD1_MAX が run 時と異なる resume は拒否" [ $? -eq 2 ]
+bash "${AA}" run --run-dir "${TMP}/zero" --sessions-per-arm 0 --seed 1 >/dev/null 2>&1
+check "--sessions-per-arm 0 は拒否" [ $? -eq 2 ]
+check "拒否時に schedule.json が残らない" [ ! -e "${TMP}/zero/schedule.json" ]
+rm -f "${RD}/meta.merged.json"
 
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

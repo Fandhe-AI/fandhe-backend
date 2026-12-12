@@ -284,9 +284,10 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_
             break
     if chosen is None:
         chosen = result_stages[-1]
-    prim_m = [chosen["points"][k][PRIMARY]["m"] for k in chosen["points"]
-              if not chosen["points"][k][PRIMARY].get("insufficient")]
-    chosen_m = min(prim_m) if prim_m else chosen["m"]
+    per_point_m = {k: {mt: (None if v.get("insufficient") else v["m"]) for mt, v in ms.items()}
+                   for k, ms in chosen["points"].items()}
+    all_m = [x for ms in per_point_m.values() for x in ms.values()]
+    chosen_m = min(all_m) if all_m and None not in all_m else 0  # 0 = 一部の点・指標で未確定
     # 偽陽性率は確定した段でだけ求める（計算量のため）。
     n = chosen["n_per_arm"]
     for (w, c) in points:
@@ -312,7 +313,7 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_
             "stop_rule": {"stages_n_per_arm": STAGES_N, "shrink_stop": SHRINK_STOP,
                           "primary_metric": PRIMARY, "provisional": True},
             "sessions_per_arm": per_arm, "blocked_sessions": blocked,
-            "chosen_n_per_arm": n, "chosen_m": chosen_m, "target_reached": final_reached,
+            "chosen_n_per_arm": n, "chosen_m": chosen_m, "per_point_m": per_point_m, "nominal_m": chosen["m"], "target_reached": final_reached,
             "notes": [
                 "偽陽性率の部分標本は互いに重なるため、k/R は独立な試行の率ではない。",
                 "同一機・同一物理ノードの A/A であり、別ビルドのコード配置差は含まない。",
@@ -333,7 +334,9 @@ def pct(x):
 
 def render(doc):
     a = doc["analysis"]
-    st = next(s for s in doc["stages"] if s["n_per_arm"] == doc["chosen_stage"])
+    st = next((s for s in doc["stages"] if s["n_per_arm"] == doc["chosen_stage"]), None)
+    if st is None:
+        raise InputError("chosen_stage に対応する段が JSON に無い")
     env = doc.get("environment", {})
     L = []
     L.append("# A/A による MDE と S3 の Go 閾値（dev-box02）")
@@ -408,7 +411,18 @@ def render(doc):
     L.append("## 7. S3 への引き継ぎ")
     L.append("")
     L.append("- 各指標・点の T は上表のとおり（>=3xMDE、0.5% 刻み）。")
-    L.append("- T が有効なのは、同じ点・同じ手順で、系統ごとに m=%d セッション・交互順・静穏確認・飽和による除外を守って #1107 を測る場合だけ。" % a["chosen_m"])
+    L.append("- T が有効なのは、同じ点・同じ手順で、系統ごとに点・指標別の m セッション（下記）・交互順・静穏確認・飽和による除外を守って #1107 を測る場合だけ。")
+    nominal = a.get("nominal_m")
+    for k, ms in sorted(a.get("per_point_m", {}).items()):
+        for mt, mv in sorted(ms.items()):
+            if mv is None:
+                L.append("  - %s / %s: 有効な値が不足し T は無効（判定に使わない）" % (k, mt))
+            elif nominal is not None and mv < nominal:
+                L.append("  - %s / %s: m=%d（想定 %d 未満。除外により T の根拠が弱い）" % (k, mt, mv, nominal))
+            else:
+                L.append("  - %s / %s: m=%d" % (k, mt, mv))
+    if a["chosen_m"] == 0:
+        L.append("- 一部の点・指標で m を確定できないため、全体として T は引き継がない。")
     L.append("")
     L.append("## 環境")
     L.append("")
