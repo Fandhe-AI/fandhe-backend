@@ -1146,6 +1146,9 @@ fandhe-backend/
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
+│   ├── aa-mde.sh                       # dev-box02 の A/A（同一バイナリ 2 系統の独立セッション交互測定）で
+│   │                                    # MDE・S3 の Go 閾値 T を求める駆動（`lib/aa_mde.py` が解析、
+│   │                                    # セルフテストは `scripts/tests/run-bench-aa-mde-tests.sh`、イシュー #1073）
 │   ├── bench-open-loop.sh              # M1'（開ループ・到着率一定）計測雛形（イシュー #1084）。
 │   │                                    # oha `-q --latency-correction`、`MODE=aa`（A/A）・`MODE=co`
 │   │                                    # （SIGSTOP 注入の CO 検証）。TARGET_HOST はループバック限定。

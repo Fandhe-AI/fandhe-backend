@@ -53,6 +53,7 @@ cargo build --release --bin axum-ref
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `aa-mde.sh` | dev-box02 で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
 | `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
 | `bench-pipeline.sh` | M2（HTTP/1.1 pipelining、深さ 16）の計測雛形（イシュー #1084）。wrk + `lib/pipeline.lua`。wrk が無ければ案内して終了コード 2。事前検査で深さ分の応答が返ることを確認する |
 
@@ -1263,6 +1264,25 @@ major を上げたら新ファイルを足し、旧ファイルは過去の結�
 | 版 | 内容 |
 |----|------|
 | 1.0 | 初版（イシュー #1079） |
+
+## aa-mde.sh — A/A による MDE（イシュー #1073）
+
+同一の `core-bench` を A/B の 2 系統として、毎回サーバを再起動する独立セッションを交互順（シード付き）で測る。
+`spikes/probe-null/run-probe.sh` を 1 セッション 1 呼び出しで使い（ワーカ 1・2 × 接続 256）、解析は `lib/aa_mde.py`（標準ライブラリのみ）。
+
+```bash
+cargo build --release --example core-bench -p fandhe-backend-core
+bash benches/aa-mde.sh run --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 20 --seed 1 --max-sessions 16
+bash benches/aa-mde.sh resume --run-dir benches/out/aa-mde/<UTC> --max-sessions 16   # 全件まで繰り返す
+bash benches/aa-mde.sh extend --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 40     # 増測。続きは resume
+bash benches/aa-mde.sh analyze --run-dir benches/out/aa-mde/<UTC> --out benches/reports/issue1073-aa-mde.json
+bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >benches/reports/issue1073-aa-mde.md
+```
+
+- 静穏確認は毎セッション直前に必ず通す。未達は BLOCKED（exit 2）で、resume で続きから再開する。
+- 停止則は N=20→60（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
+- 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
+- 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`
 
 ## bench-reject.sh — M5 拒否経路（イシュー #1086）
 
