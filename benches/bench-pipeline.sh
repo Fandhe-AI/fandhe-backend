@@ -38,13 +38,15 @@ if ! [[ "${ENDPOINT}" =~ ^/[A-Za-z0-9._~/-]*$ ]]; then
     echo "エラー: ENDPOINT は / で始まる安全な文字のみ（現在: ${ENDPOINT}）" >&2
     exit 2
 fi
-if [ "${PRECHECK_ONLY}" != "1" ]; then
-    if ! command -v wrk >/dev/null 2>&1; then
-        echo "エラー: wrk が見つかりません。導入してください（例: brew install wrk / apt install wrk）。自動ダウンロードはしません" >&2
+# このスクリプトが使うツールだけを検査する（oha は不要）。欠落は前提エラー（2）。
+need_tools=(curl)
+if [ "${PRECHECK_ONLY}" != "1" ]; then need_tools+=(jq wrk); fi
+for tool in "${need_tools[@]}"; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+        echo "エラー: ${tool} が見つかりません。導入してください（例: brew install ${tool} / apt install ${tool}）。自動ダウンロードはしません" >&2
         exit 2
     fi
-fi
-check_dependencies
+done
 check_runs_minimum
 
 # 別のサーバが既にポートを占有していると、そのサーバを測定してしまうため先に拒否する。
@@ -56,10 +58,6 @@ fi
 trap stop_server EXIT
 start_server
 wait_for_health >/dev/null
-
-# timeout が無い環境では最終リクエストの Connection: close による切断に任せる。
-TIMEOUT_CMD=()
-if command -v timeout >/dev/null 2>&1; then TIMEOUT_CMD=(timeout 5); fi
 
 # 深さ D 本を 1 回の書き込みで送り、`HTTP/1.1 <status>` の応答行が D 本返るかを数える。
 pipeline_precheck() {
@@ -75,7 +73,17 @@ pipeline_precheck() {
     fi
     printf '%b' "${reqs}" >&3
     # 応答は本文の直後に次の応答行が続くため、行頭ではなく出現数で数える。
-    count="$(${TIMEOUT_CMD[@]+"${TIMEOUT_CMD[@]}"} cat <&3 2>/dev/null | grep -o 'HTTP/1\.1 [0-9][0-9][0-9]' | wc -l | tr -d ' ')"
+    # timeout コマンドに依存せず、バックグラウンドの監視で 5 秒後に読み取りを打ち切る。
+    local out cpid wpid
+    out="$(mktemp)"
+    cat <&3 >"${out}" 2>/dev/null &
+    cpid=$!
+    (sleep 5; kill "${cpid}" 2>/dev/null) >/dev/null 2>&1 &
+    wpid=$!
+    wait "${cpid}" 2>/dev/null || true
+    kill "${wpid}" 2>/dev/null || true
+    count="$(grep -ao 'HTTP/1\.1 [0-9][0-9][0-9]' "${out}" | wc -l | tr -d ' ')"
+    rm -f "${out}"
     exec 3<&- 3>&-
     echo "${count}"
 }
