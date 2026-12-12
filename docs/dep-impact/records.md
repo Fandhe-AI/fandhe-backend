@@ -8,6 +8,23 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — 依存込みの unsafe 計数と `deny.toml` の `bans`（アロケータ・io_uring・別ランタイム）
+
+- `scripts/unsafe-triage.sh` が公開 member から normal・build 辺で到達する依存 292 パッケージのソースも走査する
+  （`scripts/unsafe-deps-baseline.json`、unsafe を持つ crate 153 件・合計 48215 箇所。dev 辺・`publish = false`
+  起点は除く。windows 等の全 target を含むためホスト非依存）。テキスト走査の限界はスクリプト冒頭に記載
+- `deny.toml` の `[bans] deny` に mimalloc・jemalloc 系・snmalloc 系・io-uring・tokio-uring・rio・glommio・monoio・
+  may・compio・async-std・smol を追加。いずれも root の全 feature・全 target のグラフに無いことを
+  `cargo tree --workspace --all-features --target all -i` で確認済み。`async-io`・`polling`・`futures-lite` は
+  async-graphql 経由で既存のため対象外、`stats_alloc` は計測用のため対象外
+- 実測（cargo-deny 0.19.4）: root で `scripts/dep-audit.sh` と `benches/microbench` を root の deny.toml で検査し
+  いずれも bans ok。陰性: 外部の一時 crate が `io-uring` に依存すると `bans FAILED`。`wrappers = ["probe"]` で
+  直接の親を許可すると ok、別名の wrappers では FAILED
+- 結論: 公開クレートからの禁止は root `deny.toml` で実現できる。benches からだけ許す点は、`benches/refs`・
+  `benches/spikes` が root から exclude された別 workspace（専用 deny.toml）で構造上隔離され、root の bans は
+  効かないことで満たす。`benches/microbench` は root の deny.toml を再利用するため、候補が必要になったら
+  専用 deny.toml へ分けるか `wrappers` で許す
+
 ## 2026-12-12 — `benches/spikes/probe-null`（standalone workspace）に monoio とその推移依存を新規導入（上限プローブ、PR #1066 codex-review 指摘 P1 対応）
 
 `benches/spikes/probe-null`（`benches/microbench`・`benches/refs` と同パターンの standalone workspace、
