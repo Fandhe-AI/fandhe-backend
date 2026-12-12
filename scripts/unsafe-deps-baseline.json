@@ -1,0 +1,461 @@
+{
+  "aes": {
+    "unsafe_count": 110
+  },
+  "aho-corasick": {
+    "unsafe_count": 227
+  },
+  "async-io": {
+    "unsafe_count": 60
+  },
+  "asynk-strim": {
+    "unsafe_count": 8
+  },
+  "base64": {
+    "unsafe_count": 20
+  },
+  "bit-vec": {
+    "unsafe_count": 6
+  },
+  "bitflags": {
+    "unsafe_count": 21
+  },
+  "block-buffer": {
+    "unsafe_count": 25
+  },
+  "bumpalo": {
+    "unsafe_count": 205
+  },
+  "bytecheck": {
+    "unsafe_count": 122
+  },
+  "bytecheck_derive": {
+    "unsafe_count": 9
+  },
+  "byteorder": {
+    "unsafe_count": 36
+  },
+  "bytes": {
+    "unsafe_count": 153
+  },
+  "cc": {
+    "unsafe_count": 35
+  },
+  "chacha20": {
+    "unsafe_count": 66
+  },
+  "cipher": {
+    "unsafe_count": 2
+  },
+  "concurrent-queue": {
+    "unsafe_count": 17
+  },
+  "const-oid": {
+    "unsafe_count": 1
+  },
+  "core_detect": {
+    "unsafe_count": 7
+  },
+  "cpufeatures": {
+    "unsafe_count": 20
+  },
+  "crc32c": {
+    "unsafe_count": 14
+  },
+  "crc32fast": {
+    "unsafe_count": 23
+  },
+  "crossbeam-channel": {
+    "unsafe_count": 66
+  },
+  "crossbeam-utils": {
+    "unsafe_count": 80
+  },
+  "data-encoding": {
+    "unsafe_count": 6
+  },
+  "deranged": {
+    "unsafe_count": 71
+  },
+  "encoding_rs": {
+    "unsafe_count": 181
+  },
+  "errno": {
+    "unsafe_count": 12
+  },
+  "event-listener": {
+    "unsafe_count": 28
+  },
+  "event-listener-strategy": {
+    "unsafe_count": 1
+  },
+  "find-msvc-tools": {
+    "unsafe_count": 66
+  },
+  "flate2": {
+    "unsafe_count": 36
+  },
+  "form_urlencoded": {
+    "unsafe_count": 2
+  },
+  "futures-channel": {
+    "unsafe_count": 22
+  },
+  "futures-core": {
+    "unsafe_count": 5
+  },
+  "futures-executor": {
+    "unsafe_count": 9
+  },
+  "futures-macro": {
+    "unsafe_count": 2
+  },
+  "futures-sink": {
+    "unsafe_count": 2
+  },
+  "futures-task": {
+    "unsafe_count": 64
+  },
+  "futures-util": {
+    "unsafe_count": 135
+  },
+  "generic-array": {
+    "unsafe_count": 78
+  },
+  "getrandom": {
+    "unsafe_count": 165
+  },
+  "hashbrown": {
+    "unsafe_count": 465
+  },
+  "hermit-abi": {
+    "unsafe_count": 4
+  },
+  "http": {
+    "unsafe_count": 63
+  },
+  "httparse": {
+    "unsafe_count": 75
+  },
+  "hybrid-array": {
+    "unsafe_count": 37
+  },
+  "icu_collections": {
+    "unsafe_count": 15
+  },
+  "icu_locale_core": {
+    "unsafe_count": 5
+  },
+  "icu_normalizer": {
+    "unsafe_count": 35
+  },
+  "icu_provider": {
+    "unsafe_count": 19
+  },
+  "idna": {
+    "unsafe_count": 17
+  },
+  "indexmap": {
+    "unsafe_count": 12
+  },
+  "inout": {
+    "unsafe_count": 22
+  },
+  "itoa": {
+    "unsafe_count": 16
+  },
+  "js-sys": {
+    "unsafe_count": 28
+  },
+  "lazy_static": {
+    "unsafe_count": 2
+  },
+  "libc": {
+    "unsafe_count": 794
+  },
+  "linux-raw-sys": {
+    "unsafe_count": 6930
+  },
+  "log": {
+    "unsafe_count": 6
+  },
+  "md-5": {
+    "unsafe_count": 2
+  },
+  "memchr": {
+    "unsafe_count": 333
+  },
+  "memoffset": {
+    "unsafe_count": 6
+  },
+  "minimal-lexical": {
+    "unsafe_count": 42
+  },
+  "mio": {
+    "unsafe_count": 158
+  },
+  "munge": {
+    "unsafe_count": 74
+  },
+  "munge_macro": {
+    "unsafe_count": 8
+  },
+  "nix": {
+    "unsafe_count": 1036
+  },
+  "nom": {
+    "unsafe_count": 6
+  },
+  "num-bigint": {
+    "unsafe_count": 8
+  },
+  "num-traits": {
+    "unsafe_count": 1
+  },
+  "object": {
+    "unsafe_count": 14
+  },
+  "once_cell": {
+    "unsafe_count": 50
+  },
+  "percent-encoding": {
+    "unsafe_count": 4
+  },
+  "pin-project-lite": {
+    "unsafe_count": 12
+  },
+  "polling": {
+    "unsafe_count": 110
+  },
+  "potential_utf": {
+    "unsafe_count": 11
+  },
+  "powerfmt": {
+    "unsafe_count": 5
+  },
+  "proc-macro2": {
+    "unsafe_count": 6
+  },
+  "psm": {
+    "unsafe_count": 19
+  },
+  "ptr_meta": {
+    "unsafe_count": 24
+  },
+  "ptr_meta_derive": {
+    "unsafe_count": 2
+  },
+  "quinn-udp": {
+    "unsafe_count": 106
+  },
+  "r-efi": {
+    "unsafe_count": 327
+  },
+  "rancor": {
+    "unsafe_count": 30
+  },
+  "rand": {
+    "unsafe_count": 18
+  },
+  "rand_core": {
+    "unsafe_count": 2
+  },
+  "regex": {
+    "unsafe_count": 2
+  },
+  "regex-automata": {
+    "unsafe_count": 57
+  },
+  "rend": {
+    "unsafe_count": 44
+  },
+  "ring": {
+    "unsafe_count": 230
+  },
+  "rkyv": {
+    "unsafe_count": 786
+  },
+  "rkyv_derive": {
+    "unsafe_count": 41
+  },
+  "rtc-media": {
+    "unsafe_count": 14
+  },
+  "rtc-shared": {
+    "unsafe_count": 18
+  },
+  "rustix": {
+    "unsafe_count": 1611
+  },
+  "rustls-pki-types": {
+    "unsafe_count": 2
+  },
+  "ryu": {
+    "unsafe_count": 29
+  },
+  "scopeguard": {
+    "unsafe_count": 4
+  },
+  "semver": {
+    "unsafe_count": 47
+  },
+  "serde": {
+    "unsafe_count": 2
+  },
+  "serde_core": {
+    "unsafe_count": 2
+  },
+  "serde_json": {
+    "unsafe_count": 14
+  },
+  "serde_norway": {
+    "unsafe_count": 59
+  },
+  "sha1": {
+    "unsafe_count": 11
+  },
+  "sharded-slab": {
+    "unsafe_count": 61
+  },
+  "shlex": {
+    "unsafe_count": 6
+  },
+  "signal-hook-registry": {
+    "unsafe_count": 36
+  },
+  "simd-adler32": {
+    "unsafe_count": 36
+  },
+  "simdutf8": {
+    "unsafe_count": 136
+  },
+  "slab": {
+    "unsafe_count": 9
+  },
+  "smallvec": {
+    "unsafe_count": 82
+  },
+  "socket2": {
+    "unsafe_count": 235
+  },
+  "spin": {
+    "unsafe_count": 122
+  },
+  "stable_deref_trait": {
+    "unsafe_count": 25
+  },
+  "stacker": {
+    "unsafe_count": 20
+  },
+  "static_assertions_next": {
+    "unsafe_count": 1
+  },
+  "substring": {
+    "unsafe_count": 1
+  },
+  "subtle": {
+    "unsafe_count": 2
+  },
+  "symlink": {
+    "unsafe_count": 3
+  },
+  "syn": {
+    "unsafe_count": 83
+  },
+  "synstructure": {
+    "unsafe_count": 10
+  },
+  "thread_local": {
+    "unsafe_count": 27
+  },
+  "time": {
+    "unsafe_count": 272
+  },
+  "time-macros": {
+    "unsafe_count": 7
+  },
+  "tinystr": {
+    "unsafe_count": 22
+  },
+  "tokio": {
+    "unsafe_count": 1080
+  },
+  "toml_parser": {
+    "unsafe_count": 51
+  },
+  "tracing": {
+    "unsafe_count": 7
+  },
+  "tracing-core": {
+    "unsafe_count": 28
+  },
+  "tracing-subscriber": {
+    "unsafe_count": 25
+  },
+  "tungstenite": {
+    "unsafe_count": 5
+  },
+  "unicode-ident": {
+    "unsafe_count": 2
+  },
+  "unsafe-libyaml-norway": {
+    "unsafe_count": 236
+  },
+  "url": {
+    "unsafe_count": 1
+  },
+  "utf8_iter": {
+    "unsafe_count": 16
+  },
+  "utf_types": {
+    "unsafe_count": 31
+  },
+  "uuid": {
+    "unsafe_count": 25
+  },
+  "wasi": {
+    "unsafe_count": 62
+  },
+  "wasm-bindgen": {
+    "unsafe_count": 137
+  },
+  "wasm-bindgen-macro-support": {
+    "unsafe_count": 51
+  },
+  "winapi": {
+    "unsafe_count": 104
+  },
+  "windows-link": {
+    "unsafe_count": 12
+  },
+  "windows-sys": {
+    "unsafe_count": 28471
+  },
+  "winnow": {
+    "unsafe_count": 44
+  },
+  "writeable": {
+    "unsafe_count": 3
+  },
+  "yoke": {
+    "unsafe_count": 120
+  },
+  "yoke-derive": {
+    "unsafe_count": 11
+  },
+  "zeroize": {
+    "unsafe_count": 19
+  },
+  "zerotrie": {
+    "unsafe_count": 7
+  },
+  "zerovec": {
+    "unsafe_count": 241
+  },
+  "zerovec-derive": {
+    "unsafe_count": 10
+  },
+  "zmij": {
+    "unsafe_count": 70
+  }
+}

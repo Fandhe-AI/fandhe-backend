@@ -8,7 +8,9 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use fandhe_backend_http::date::HttpDate;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -170,17 +172,40 @@ pub(crate) fn serialize_101(accept_key: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// 現在時刻の `Date` ヘッダ値（RFC 9110 6.6.1）を作る。
+///
+/// 拒否経路専用で性能は問わないためキャッシュしない。時計が UNIX エポックより前を指す場合は
+/// 0 秒として扱う。`101 Switching Protocols`（1xx は `Date` が任意）には付けない。
+pub(crate) fn now_date() -> HttpDate {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    HttpDate::from_unix_secs(secs)
+}
+
 /// `400 Bad Request` 応答をシリアライズする（ハンドシェイク検証違反）。
+///
+/// 4xx のため `Date` を付ける（RFC 9110 6.6.1）。
 #[must_use]
 pub(crate) fn serialize_400() -> Vec<u8> {
-    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_vec()
+    format!(
+        "HTTP/1.1 400 Bad Request\r\nDate: {}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        now_date()
+    )
+    .into_bytes()
 }
 
 /// `426 Upgrade Required` 応答をシリアライズする（`Sec-WebSocket-Version`
 /// 不一致）。RFC 6455 4.4 に従い `Sec-WebSocket-Version: 13` を明示する。
+///
+/// 4xx のため `Date` を付ける（RFC 9110 6.6.1）。
 #[must_use]
 pub(crate) fn serialize_426() -> Vec<u8> {
-    b"HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_vec()
+    format!(
+        "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nDate: {}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        now_date()
+    )
+    .into_bytes()
 }
 
 /// アプリケーション定義の受理判定フック。
@@ -597,6 +622,36 @@ mod tests {
     fn serialize_400_is_well_formed() {
         let text = String::from_utf8(serialize_400()).unwrap();
         assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    }
+
+    /// `Date: <IMF-fixdate>\r\n` 行をちょうど 1 つ取り除く（書式も検証）。完全一致比較用。
+    fn strip_date(text: &str) -> String {
+        assert_eq!(text.matches("\r\nDate: ").count(), 1, "{text}");
+        let start = text.find("\r\nDate: ").unwrap() + 2;
+        let end = start + text[start..].find("\r\n").unwrap() + 2;
+        let value = &text[start + 6..end - 2];
+        assert!(value.len() == 29 && value.ends_with(" GMT"), "{value:?}");
+        format!("{}{}", &text[..start], &text[end..])
+    }
+
+    #[test]
+    fn rejection_4xx_have_exactly_one_date_and_101_has_none() {
+        assert_eq!(
+            strip_date(&String::from_utf8(serialize_400()).unwrap()),
+            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(
+            strip_date(&String::from_utf8(serialize_426()).unwrap()),
+            "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\n\
+             Connection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        // 1xx は Date が任意（MAY）。付けない方針（RFC 9110 6.6.1）。101 全体が Date なしで一致する。
+        let text = String::from_utf8(serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")).unwrap();
+        assert_eq!(
+            text,
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        );
     }
 
     #[test]

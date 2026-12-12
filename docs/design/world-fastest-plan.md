@@ -462,6 +462,7 @@ ADR は結果が出てから書く。各 ADR が答える問いだけを、こ�
 - 退行の警報は、人を呼ばずチケットにする。
 - 検知力は、A/A の偽陽性率と、過去の既知の退行を検出できた率で評価する。
 - 退行予算を置く場合、退行したら止めるという決めは、先に合意を取る。
+- 詳細設計は [`bench-regression-detection.md`](./bench-regression-detection.md)（イシュー #1092）。
 
 ## 8. 受入基準トレーサビリティ
 
@@ -526,7 +527,7 @@ v4 では、次の内容を事実として扱わない。
 - `SO_REUSEPORT` の振り分けを、攻撃者が特定のコアへ寄せられるか。
 - 標準ライブラリの `available_parallelism` が、cgroup の quota を考慮するか。
 - oha が pipelining に対応しているか。開ループ用のツールの選定。
-- `cargo deny` の `bans` で、benches からだけ許すことができるか。
+- `cargo deny` の `bans` で、benches からだけ許すことができるか。→ 確認済み（#1088）。root `deny.toml` の `bans` で公開側を禁止でき、benches は別 workspace の構造で隔離する。実測は `docs/dep-impact/records.md` の 2026-12-12 エントリ。
 - may-minihttp の unsafe の量、PGO / BOLT とビルドの来歴証明の相性、Date の遅延更新が unsafe 不要か。
 - 専有機の費用の額。
 - 別ビルドでのコード配置の違いが、±数 % 動かすか（A/A に含めて測る）。
