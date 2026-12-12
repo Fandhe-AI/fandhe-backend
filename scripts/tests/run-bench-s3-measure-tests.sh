@@ -127,7 +127,31 @@ analyze "${TMP}/unsat" >"${TMP}/unsat.json"
 check "M5 が未飽和の腕は Go にならない（退行も飽和値なしでは認定しない）" [ "$(verdict "${TMP}/unsat.json" derived-flags)" = undeterminable ]
 check "M5 の分母（正常経路）の飽和が欠測の腕は Go にならない" [ "$(verdict "${TMP}/unsat.json" sync-direct)" = undeterminable ]
 check "M5 が一部ラウンドでも未飽和なら Go にならない" [ "$(verdict "${TMP}/unsat.json" s3-time)" = undeterminable ]
+vrc=0; bash "${ROOT}/benches/validate-result.sh" "${TMP}/unsat/v1/"*.json >/dev/null 2>&1 || vrc=$?
+if [ "${vrc}" -eq 2 ]; then echo "SKIP: jsonschema が無く未飽和 M5 の v1 を検証できない"
+else check "未飽和・分母欠測・一部未飽和の M5 の v1 が結果スキーマの意味検査に適合する" [ "${vrc}" -eq 0 ]; fi
+jcheck "未飽和へ倒した M5 の errors 条件は値なし・未達で理由と整合する" "${TMP}/unsat/v1/s3-time.json" \
+    '[.cases[] | select(.metric == "M5" and .saturation.conditions.errors.value == null)] | length > 0 and all(.saturation.conditions.errors.met == false and (.saturation.unsaturated_reasons | index("errors") != null) and .result == null)'
 jcheck "未飽和の M5 の v1 は result が null" "${TMP}/unsat/v1/derived-flags.json" '[.cases[] | select(.metric == "M5") | .result] | all(. == null)'
+
+gen "${TMP}/basebad" '{"mult": {"derived-flags": {"cpu": 0.90}, "sync-direct": {"cpu": 0.90}, "s3-time": {"cpu": 0.90}}, "cfg": {"base": "mismatched"}, "ac18": {"base-aa": "fail"}}'
+analyze "${TMP}/basebad" >"${TMP}/basebad.json"
+check "基準腕 base の設定ダンプ不一致なら全項目が判定不能" [ "$(verdict "${TMP}/basebad.json" derived-flags)" = undeterminable ]
+check "基準腕 base-aa の AC18 不合格なら全項目が判定不能" [ "$(verdict "${TMP}/basebad.json" sync-direct)" = undeterminable ]
+gen "${TMP}/basemiss" '{"mult": {"derived-flags": {"cpu": 0.90}}}'
+jq 'del(.arms["base-aa"].ac18)' "${TMP}/basemiss/manifest.json" >"${TMP}/basemiss/m.tmp" && mv "${TMP}/basemiss/m.tmp" "${TMP}/basemiss/manifest.json"
+analyze "${TMP}/basemiss" >"${TMP}/basemiss.json"
+check "基準腕の AC18 が欠測なら判定不能" [ "$(verdict "${TMP}/basemiss.json" derived-flags)" = undeterminable ]
+
+mkdir -p "${TMP}/symout" "${TMP}/victim-dir"; echo keep >"${TMP}/victim-dir/victim"
+ln -s "${TMP}/victim-dir/victim" "${TMP}/symout/base.json"
+py analyze --sessions "${TMP}/go/sessions.jsonl" --m5 "${TMP}/go/m5.jsonl" --meta "${TMP}/go/meta.json" --manifest "${TMP}/go/manifest.json" \
+    --schedule "${TMP}/go/schedule.json" --seed t --out-dir "${TMP}/symout" --boot 100 >/dev/null 2>&1 && ng "出力先の symlink を拒否しない" || ok "出力ディレクトリ内の既存 symlink を拒否する"
+check "symlink の宛先は書き換えられない" [ "$(cat "${TMP}/victim-dir/victim")" = keep ]
+ln -sfn "${TMP}/victim-dir/nonexistent" "${TMP}/symout/base.json"
+py analyze --sessions "${TMP}/go/sessions.jsonl" --m5 "${TMP}/go/m5.jsonl" --meta "${TMP}/go/meta.json" --manifest "${TMP}/go/manifest.json" \
+    --schedule "${TMP}/go/schedule.json" --seed t --out-dir "${TMP}/symout" --boot 100 >/dev/null 2>&1 && ng "宛先なし symlink を拒否しない" || ok "宛先のない symlink も拒否する"
+check "宛先のない symlink 経由でファイルが作られない" [ ! -e "${TMP}/victim-dir/nonexistent" ]
 
 gen "${TMP}/nopin" '{"mult": {"derived-flags": {"cpu": 0.90}}, "server_cpus": "", "loadgen_cpus": ""}'
 analyze "${TMP}/nopin" >"${TMP}/nopin.json"
@@ -220,6 +244,7 @@ cat >"${TMP}/reject-stub.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 test "${SKIP_BUILD:-}" = 1 && test -x "${REJECT_SERVER_BIN}" && test -x "${REJECT_LOAD_BIN}" || { echo "外部バイナリ指定が渡っていない" >&2; exit 1; }
+case "${OUT_DIR}" in /*) ;; *) echo "OUT_DIR は絶対パス必須" >&2; exit 1 ;; esac
 mkdir -p "${OUT_DIR}"
 sat='{"status":"unsaturated","conditions":{"server_cpu":{"value":40,"threshold":95,"op":"ge","met":false},"rps_growth":{"value":1,"threshold":2,"op":"lt","met":true,"compared_with_connections":128},"loadgen_cpu":{"value":30,"threshold":70,"op":"lt","met":true},"errors":{"value":0,"threshold":0,"op":"eq","met":true,"non_2xx":0,"conn_errors":0}},"unsaturated_reasons":["server_cpu"]}'
 sweep='[{"connections":256,"rps":1000,"server_cpu_pct":40,"loadgen_cpu_pct":30,"non_2xx":0,"conn_errors":0}]'
@@ -253,6 +278,8 @@ bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1 && ok "完了済みの re
 echo x >>"${RUN}/bin/derived-flags/core-bench"
 bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1 && ng "バイナリ差し替えを検知しない" || ok "バイナリ差し替えを検知して resume を拒否する"
 
+(cd "${TMP}" && bash "${S3}" run --run-dir relrun --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 2 --max-sessions 16 >"${TMP}/rel.out" 2>&1); rc=$?
+check "相対パスの run-dir でも M5 まで進む" [ "${rc}" -eq 0 ] && [ -s "${TMP}/relrun/m5.jsonl" ]
 bash "${S3}" run --run-dir "${TMP}/run2/../x" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 1 >/dev/null 2>&1 && ng "run-dir の .. を拒否しない" || ok "run-dir の .. を拒否する"
 mkdir -p "${TMP}/real"; ln -s "${TMP}/real" "${TMP}/link"
 bash "${S3}" run --run-dir "${TMP}/link/r" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 1 >/dev/null 2>&1 && ng "run-dir の symlink を拒否しない" || ok "run-dir の symlink を拒否する"

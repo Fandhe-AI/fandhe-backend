@@ -276,15 +276,19 @@ def check_entry(name, kind, th, stat):
     return e
 
 
-def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET, m5_pinned=True):
+def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET, m5_pinned=True, base_arms=None):
+    base_arms = base_arms or {}
     pkey = "m13:w%dc%d:%s" % (JUDGE_POINT + (M13_JUDGE[0][0],))
     reasons = []
-    ac18 = (manifest_arm.get("ac18") or {}).get("status")
-    cfg = (manifest_arm.get("config_dump") or {}).get("status")
-    if cfg != "matched":
-        reasons.append("設定ダンプが golden と一致していない（%s）" % cfg)
-    if ac18 != "pass":
-        reasons.append("AC18（応答バイト列の一致）が通っていない（%s）" % ac18)
+    # 候補腕だけでなく、比較元（base）と閾値の元（base-aa）も同じ検査を通っていることを前提にする。
+    for who, ma in ((arm, manifest_arm), (BASE, base_arms.get(BASE)), (BASE_AA, base_arms.get(BASE_AA))):
+        ma = ma or {}
+        ac18 = (ma.get("ac18") or {}).get("status")
+        cfg = (ma.get("config_dump") or {}).get("status")
+        if cfg != "matched":
+            reasons.append("%s の設定ダンプが golden と一致していない（%s）" % (who, cfg))
+        if ac18 != "pass":
+            reasons.append("%s の AC18（応答バイト列の一致）が通っていない（%s）" % (who, ac18))
     th, st = ths.get(pkey), stats[arm].get(pkey)
     if th is None or not th.get("usable"):
         reasons.append("実行内 A/A から閾値を確定できない（%s）" % ((th or {}).get("reason") or "不明"))
@@ -360,6 +364,17 @@ def cond(value, thr, op, reason):
     return {"value": round(value, 2), "threshold": thr, "op": op, "met": met}
 
 
+def demote(sat, reason):
+    """飽和と記録された条件を、結果の主張に使えない未飽和へ倒す。errors 条件を「値なし・未達」に差し替え、
+    unsaturated_reasons を met=false の条件集合と一致させる（スキーマの意味検査と整合させる）。"""
+    conds = dict(sat.get("conditions") or {})
+    errors = conds.get("errors") or {}
+    conds["errors"] = {"value": None, "threshold": errors.get("threshold", 0), "op": errors.get("op", "eq"), "met": False,
+                       "unavailable_reason": reason, "non_2xx": errors.get("non_2xx", 0), "conn_errors": errors.get("conn_errors", 0)}
+    unmet = sorted(k for k, v in conds.items() if not v.get("met"))
+    return {"status": "unsaturated", "conditions": conds, "unsaturated_reasons": unmet}
+
+
 def leaf(x, reason="S3 計測ハーネスでは採取していない"):
     if isinstance(x, dict) and x.get("status") == "ok" and x.get("value") not in (None, ""):
         return str(x["value"])
@@ -427,8 +442,7 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
     if sat["status"] == "saturated" and cpu is not None and rps is not None:
         m1res = {"rps": round(rps, 2), "cpu_per_request_us": round(cpu, 4)}
     elif sat["status"] == "saturated":
-        sat = dict(sat, status="unsaturated", unsaturated_reasons=["errors"])
-        sat["conditions"] = dict(conds, errors=dict(conds["errors"], met=False))
+        sat = demote(sat, "M1 の CPU/req または RPS を得られない")
     cases.append({"id": "m1-" + arm, "target": arm, "metric": "M1", "axes": {"response_size": "plaintext_small", "connection_lifetime": "keep_alive"},
                   "load": load, "saturation": sat, "sweep": sweep, "latency": unav("S3 項目計測は遅延分布を採取しない"),
                   "perf_stat": unav("S3 項目計測は perf stat を採取しない"), "result": m1res, "raw": []})
@@ -450,8 +464,8 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
         # 全セッションで経路・分母とも飽和と明記されたときだけ result を出す（最終セッションだけで決めない）。
         saturated = (last["saturation"].get("status") == "saturated" and None not in (cpu5, rps5, ratio)
                      and all(m5_claimable(q) for q in recs) and len(recs) >= rounds5)
-        sat5 = last["saturation"] if saturated or last["saturation"].get("status") != "saturated" else {
-            "status": "unsaturated", "conditions": last["saturation"]["conditions"], "unsaturated_reasons": ["errors"]}
+        sat5 = (last["saturation"] if saturated or last["saturation"].get("status") != "saturated"
+                else demote(last["saturation"], "全セッションで経路と分母の飽和を確認できない"))
         cases.append({"id": "m5-%s-%s" % (arm, p.replace("_", "-")), "target": arm, "metric": "M5",
                       "axes": {"response_size": "plaintext_small", "connection_lifetime": "reconnect_each" if p in ("payload_too_large_413", "malformed_400") else "keep_alive"},
                       "load": {"model": "closed", "connections": last["connections"], "pipeline_depth": 1,
@@ -527,7 +541,8 @@ def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
     for arm, issue, name in ITEMS:
         if arm not in arms:
             continue
-        d = decide(arm, stats, ths, manifest["arms"][arm], rounds, m5_pinned=bool(h.get("server_cpus")) and bool(h.get("loadgen_cpus")))
+        d = decide(arm, stats, ths, manifest["arms"][arm], rounds, m5_pinned=bool(h.get("server_cpus")) and bool(h.get("loadgen_cpus")),
+                   base_arms=manifest["arms"])
         d.update({"id": arm, "issue": issue, "name": name, "arm": arm})
         items.append(d)
     items.append(dict(PRESERIALIZE))
@@ -651,6 +666,19 @@ def safe_out_dir(path):
         raise InputError("--out-dir が symlink")
 
 
+def write_no_follow(path, text):
+    """既存の symlink（宛先が無いものを含む）をたどらず書く。symlink は拒否する。"""
+    if os.path.islink(path):
+        raise InputError("出力先が symlink: " + os.path.basename(path))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o644)
+    except OSError as e:
+        raise InputError("書けない: %s" % e)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def main(argv):
     if len(argv) < 2:
         return usage()
@@ -694,8 +722,7 @@ def main(argv):
             v1 = doc.pop("_v1")
             safe_out_dir(need["--out-dir"])
             for a, d in v1.items():
-                with open(os.path.join(need["--out-dir"], a + ".json"), "w", encoding="utf-8") as f:
-                    f.write(aa.dump(d))
+                write_no_follow(os.path.join(need["--out-dir"], a + ".json"), aa.dump(d))
             sys.stdout.write(aa.dump(doc))
         elif cmd == "render":
             f = get_opt(args, "--input")

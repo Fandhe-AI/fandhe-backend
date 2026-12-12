@@ -146,6 +146,8 @@ esac
 # --- run / resume ---------------------------------------------------------------------------
 
 check_path "${RUN_DIR}" "--run-dir"
+# 子（bench-reject.sh）は絶対パスを要求するため、相対指定は絶対パスへ正規化する（.. は check_path で拒否済み）。
+case "${RUN_DIR}" in /*) ;; *) RUN_DIR="$(pwd)/${RUN_DIR#./}" ;; esac
 check_run_files
 int_arg "--max-sessions" "${MAXS}"
 command -v jq >/dev/null 2>&1 || die "jq が必要"
