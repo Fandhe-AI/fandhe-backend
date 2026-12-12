@@ -377,6 +377,17 @@ def assemble(run_dir, out, thr):
         raise Fail("commit が 40 桁の SHA でない")
     profile = smeta.get("profile") or {}
     lock = smeta.get("cargo_lock_sha256")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(lock)):
+        raise Fail("サーバ META の cargo_lock_sha256 が 64 桁の hex でない")
+    for k in ("lto", "codegen_units", "opt_level", "panic"):
+        if profile.get(k) is None:
+            raise Fail("サーバ META の profile.%s が無い" % k)
+    srv_w = str(smeta.get("workers_list", "")).split()
+    cli_w = str(args.get("workers_list", "")).split()
+    if sorted(srv_w) != sorted(cli_w):
+        raise Fail("サーバとクライアントの workers_list が食い違う（server=%s client=%s）" % (" ".join(srv_w), " ".join(cli_w)))
+    if str(ctx["server_nproc"]) not in srv_w:
+        raise Fail("workers_list にサーバ全コア（%d）のケースが無い" % ctx["server_nproc"])
     doc = {
         "schema": "fandhe-bench-result", "schema_version": "1.0",
         "run": {"id": "%s-%s-loadgen-ceiling" % (re.sub(r"[-:]", "", started), commit[:12]),
@@ -390,9 +401,9 @@ def assemble(run_dir, out, thr):
         "environment": env,
         "targets": [{"name": "probe-epoll", "kind": "fixed_response", "version": "0.0.0+" + commit[:12],
                      "source": "benches/spikes/probe-null",
-                     "lockfile": {"path": "benches/spikes/probe-null/Cargo.lock", "sha256": lock if re.fullmatch(r"[0-9a-f]{64}", str(lock)) else "0" * 64},
-                     "build": {"profile": "release", "lto": str(profile.get("lto", "unknown")), "codegen_units": int(profile.get("codegen_units", 16)),
-                               "opt_level": str(profile.get("opt_level", "3")), "panic": str(profile.get("panic", "unwind")),
+                     "lockfile": {"path": "benches/spikes/probe-null/Cargo.lock", "sha256": lock},
+                     "build": {"profile": "release", "lto": str(profile["lto"]), "codegen_units": int(profile["codegen_units"]),
+                               "opt_level": str(profile["opt_level"]), "panic": str(profile["panic"]),
                                "rustflags": str(smeta.get("rustflags", "")), "target_triple": str(smeta.get("target_triple", "unknown"))},
                      "features": [], "limits": {},
                      "limits_golden": {"status": "not_applicable", "reason": "固定応答サーバで fandhe の limits を持たない"},
@@ -436,7 +447,7 @@ def render(doc):
     best = max(pts, key=lambda x: x[1]["rps"]) if pts else None
     L += ["## (a) 生成機で観測した天井", ""]
     if best:
-        L.append("- 最大 RPS: %s（ケース %s、接続数 %d、生成機 CPU %s%%）" % (fmt(best[1]["rps"]), md(best[0]), best[1]["connections"], fmt(best[1]["loadgen_cpu_pct"], 1)))
+        L.append("- 最大 RPS: %s（ケース %s、接続数 %d、%s）" % (fmt(best[1]["rps"]), md(best[0]), best[1]["connections"], ("生成機 CPU %s%%" % fmt(best[1]["loadgen_cpu_pct"], 1)) if best[1]["loadgen_cpu_pct"] > 0 else "生成機 CPU は取得不可（0 は未取得の意味）"))
     L += ["", "## (b) 有効範囲（生成機 CPU < %s%%）" % fmt(thr_lg), "",
           "| ケース | 接続数 | RPS | 生成機 CPU %% | サーバ CPU %% |", "|---|---|---|---|---|"]
     ok = [(i, p) for i, p in pts if 0 < p["loadgen_cpu_pct"] < thr_lg]

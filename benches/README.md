@@ -1374,7 +1374,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 両 VM が `LGC-*` 行を標準出力に出し、`assemble` が時刻窓で突き合わせる（`run.sh` は無変更）。
 - 接続先・bind はプライベート IPv4 のみ。結果に IP・ホスト名・ホームのパスが混ざると出力しない（fail-closed）。
 - `--install-oha` は使い捨て VM 専用の明示 opt-in（oha 1.14.0 を `--locked` で導入）。手元・CI では自動導入しない。
-- 環境変数（client）: `CONNS_LIST` `DURATION` `WARMUP` `RUNS` `WORKERS_LIST` `PORT_BASE` `OPEN_CONNS` `RATE_START` `MAX_STAGES`
+- 環境変数（client）: `CONNS_LIST` `DURATION` `WARMUP` `RUNS` `WORKERS_LIST`（server の `--workers-list` と同じ集合にする。assemble が不一致を拒否） `PORT_BASE` `OPEN_CONNS` `RATE_START` `MAX_STAGES`
 - 終了コード: 0 成功 / 1 実行失敗・結果不正 / 2 前提・入力の誤り
 - セルフテスト: `bash scripts/tests/run-bench-loadgen-ceiling-tests.sh`
 

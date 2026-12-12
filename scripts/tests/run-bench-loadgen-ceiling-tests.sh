@@ -54,7 +54,7 @@ cm = [{"kind": "client", "nproc": 8, "machine_type": "c3-standard-8", "oha_versi
        "args": {"conns_list": "64 128 256", "duration_s": 15, "warmup_s": 3, "runs": 2, "open_connections": 1024, "workers_list": "1 8"}}]
 lines = ["LGC-META " + json.dumps(m) for m in cm] + ["LGC-POINT " + json.dumps(p) for p in pts]
 if sc == "leak":
-    lines.append("LGC-POINT " + json.dumps(dict(pts[0], t0_ms=1)).replace('"workers"', '"workers"'))
+    lines.append("LGC-POINT " + json.dumps(dict(pts[0], t0_ms=1)))
 lines.append("LGC-META " + json.dumps({"kind": "client_done", "finished_at": "2026-12-12T01:00:00Z"}))
 open(d + "/client.out", "w").write("\n".join(lines) + "\nnoise line\n")
 sm = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "workers_list": "1 8", "port_base": 3100,

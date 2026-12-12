@@ -60,7 +60,7 @@ clock_offset() {
 # --- server -------------------------------------------------------------------------------------
 
 cmd_server() {
-    local bind="" workers_list="1 2 4 8" port_base=3100 max_seconds=12600 dry=0
+    local bind="" workers_list="" port_base=3100 max_seconds=12600 dry=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --bind) bind="${2:-}"; shift 2 ;;
@@ -71,6 +71,10 @@ cmd_server() {
             *) die_usage "server: 未知の引数" ;;
         esac
     done
+    if [ -z "${workers_list}" ]; then
+        local np; np="$(getconf _NPROCESSORS_ONLN)"
+        workers_list="1 2 4"; [ "${np}" -le 4 ] || workers_list="${workers_list} ${np}"
+    fi
     list_of_uint workers-list "${workers_list}" 1 1024
     is_uint "${port_base}" 1024 60000 || die_usage "--port-base は 1024..60000"
     is_uint "${max_seconds}" 60 86400 || die_usage "--max-seconds は 60..86400"
@@ -195,10 +199,6 @@ cmd_client() {
     lo="${range%%[[:space:]]*}"; hi="${range##*[[:space:]]}"
     is_uint "${lo:-x}" 0 65535 && is_uint "${hi:-x}" 0 65535 && [ $((hi - lo)) -ge "${max_conns}" ] || die_usage "ip_local_port_range が最大接続数に足りない"
 
-    # shellcheck source=lib/cpu-probe.sh
-    source "${BENCH_DIR}/lib/cpu-probe.sh"
-    set -euo pipefail
-    local clk; clk="$(getconf CLK_TCK)"
 
     local tmp; tmp="$(mktemp -d)"
     # shellcheck disable=SC2064
@@ -218,22 +218,20 @@ cmd_client() {
 
     # oha を 1 回走らせ、`LGC-POINT` を出す。引数: ワーカ 接続数 秒 レート(空=閉ループ) 出力するか
     run_point() {
-        local wk="$1" cn="$2" dur="$3" rate="$4" emit="$5" url oha_args=() j0 j1 t0 t1 rc=0 out="${tmp}/oha.json"
+        local wk="$1" cn="$2" dur="$3" rate="$4" emit="$5" url oha_args=() t0 t1 rc=0 out="${tmp}/oha.json"
         url="http://${ip}:$((port_base + wk))/health"
         oha_args=(-z "${dur}s" -c "${cn}" --no-tui --output-format json)
         [ -z "${rate}" ] || oha_args+=(-q "${rate}" --latency-correction)
         cpu_snapshot "${tmp}/s0"
-        j0="$(probe_read_self_children_jiffies)"
         t0="$(now_ms)"
         timeout --kill-after=10s "$((dur + 60))s" oha "${oha_args[@]}" "${url}" >"${out}" 2>/dev/null || rc=$?
         t1="$(now_ms)"
-        j1="$(probe_read_self_children_jiffies)"
         cpu_snapshot "${tmp}/s1"
         if [ "${rc}" -ne 0 ] || ! jq -e '.summary' "${out}" >/dev/null 2>&1; then echo "エラー: oha が失敗した（exit ${rc}）" >&2; exit 1; fi
         [ "${emit}" = 1 ] || return 0
         read -r avg mx < <(cpu_diff "${tmp}/s0" "${tmp}/s1")
         jq -c --argjson wk "${wk}" --argjson cn "${cn}" --arg rate "${rate}" --argjson t0 "${t0}" --argjson t1 "${t1}" \
-            --argjson avg "${avg}" --argjson mx "${mx}" --argjson dj "$((j1 - j0))" --argjson clk "${clk}" --arg dl "${DEADLINE_ERR:-aborted due to deadline}" '
+            --argjson avg "${avg}" --argjson mx "${mx}" --arg dl "${DEADLINE_ERR:-aborted due to deadline}" '
             ((.statusCodeDistribution // {}) | to_entries) as $sc
             | ([$sc[] | select(.key | test("^2")) | .value] | add // 0) as $ok
             | ([$sc[] | select(.key | test("^2") | not) | .value] | add // 0) as $bad
@@ -244,8 +242,8 @@ cmd_client() {
                rps:($ok / .summary.total), non_2xx:$bad, conn_errors:$ce,
                lat:{p50_us:($lp.p50*1e6), p90_us:($lp.p90*1e6), p99_us:($lp.p99*1e6), p999_us:($lp["p99.9"]*1e6),
                     max_us:(.summary.slowest*1e6), count:($ok+$bad)},
-               lg_cpu_pct:$avg, lg_max_core_pct:$mx, oha_cores:($dj / $clk / .summary.total)}' "${out}" | sed 's/^/LGC-POINT /'
-        jq -r '.summary.requestsPerSec' "${out}" >"${tmp}/last_rps"
+               lg_cpu_pct:$avg, lg_max_core_pct:$mx}' "${out}" | sed 's/^/LGC-POINT /'
+        jq -r '([(.statusCodeDistribution // {}) | to_entries[] | select(.key | test("^2")) | .value] | add // 0) / .summary.total' "${out}" >"${tmp}/last_rps"
     }
 
     jq -nc --argjson nproc "$(getconf _NPROCESSORS_ONLN)" --arg mt "$(machine_type)" --arg oha "oha ${OHA_VERSION}" \
