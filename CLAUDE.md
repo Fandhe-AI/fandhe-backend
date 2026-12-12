@@ -1166,6 +1166,8 @@ fandhe-backend/
 │   ├── aa-mde.sh                       # dev-box02 の A/A（同一バイナリ 2 系統の独立セッション交互測定）で
 │   │                                    # MDE・S3 の Go 閾値 T を求める駆動（`lib/aa_mde.py` が解析、
 │   │                                    # セルフテストは `scripts/tests/run-bench-aa-mde-tests.sh`、イシュー #1073）
+│   │                                    # 2 台構成（serve/drive/assemble/build-arms、`lib/aa_remote.py`・
+│   │                                    # `lib/aa_mde_v2.py`、3 系統 A/A2/B・aa-mde/v2）はハーネスのみ、実測は未実施（イシュー #1090）
 │   ├── bench-open-loop.sh              # M1'（開ループ・到着率一定）計測雛形（イシュー #1084）。
 │   │                                    # oha `-q --latency-correction`、`MODE=aa`（A/A）・`MODE=co`
 │   │                                    # （SIGSTOP 注入の CO 検証）。TARGET_HOST はループバック限定。

@@ -1358,6 +1358,22 @@ bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >ben
 - 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
 - 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`
 
+### 2 台構成の A/A（イシュー #1090）
+
+3 系統（A・A2=A のコピー・B=配置 seed 違いの別ビルド）を、サーバ VM と生成機 VM に分けて測る。実測は未実施（ハーネスのみ。`benches/reports/issue1090-aa-mde-2host.md`）。
+
+```bash
+bash benches/aa-mde.sh build-arms --out-dir <D> --layout-seeds 1,2          # lld 必須。条件未達は止まる
+bash benches/aa-mde.sh serve ...   # サーバ VM（制御ポートはプライベート IPv4 のみ。run.sh の BENCH_SERVER_CMD から）
+bash benches/aa-mde.sh drive ...   # 生成機 VM（--tool closed|open|pipeline、開ループは --open-rate 必須）
+bash benches/aa-mde.sh assemble --client-out client.out --server-log server.log --run-dir <R>
+bash benches/aa-mde.sh analyze --run-dir <R> --out <json>   # meta の topology=two-host なら aa-mde/v2
+```
+
+- 解析は `lib/aa_mde_v2.py`。T = 3 x max(MDE_同一, MDE_別ビルド, |d_別ビルド|) を (b) 偽陽性率 5% 以下になるまで 0.5% ずつ上げ、上限 3 倍で「判定不能」。
+- 生成機律速（loadgen busy 70% 以上）・開ループの未達（達成率 98% 未満）は除外し、件数を記録する。
+- セルフテスト: `bash scripts/tests/run-bench-aa-mde-2host-tests.sh`（手動専用）
+
 ## loadgen-ceiling.sh — 負荷生成機の天井較正（イシュー #1089）
 
 サーバ側で probe-epoll（固定応答、ワーカ 1・2・4・nproc を別ポートで同時起動）を動かし、生成機の oha で

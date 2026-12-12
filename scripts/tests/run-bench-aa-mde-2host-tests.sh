@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# benches/aa-mde.sh の 2 台構成（serve/drive/assemble/build-arms）と aa_mde_v2.py のオフライン・セルフテスト（イシュー #1090）。
+# - 127.0.0.1 上で serve と drive を実際に通信させる。/proc・oha・wrk・cargo・nm はスタブ（Linux・実機非依存）
+# - 手動専用（CI 未配線）。実行: bash scripts/tests/run-bench-aa-mde-2host-tests.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+AA="${ROOT}/benches/aa-mde.sh"
+PY2="${ROOT}/benches/lib/aa_mde_v2.py"
+TMP="$(mktemp -d)"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "${TMP}"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+rc() { "$@" >/dev/null 2>&1; echo $?; }
+
+# --- 回帰: v1 の出力は不変 ---
+python3 -E "${ROOT}/benches/lib/aa_mde.py" render --input "${ROOT}/benches/reports/issue1073-aa-mde.json" | cmp -s - "${ROOT}/benches/reports/issue1073-aa-mde.md"
+check "v1 の render は #1073 のレポートとバイト一致" [ $? -eq 0 ]
+S1="$(bash "${AA}" --dry-run --sessions-per-arm 5 --seed 7)"
+check "2 系統の予定表は従来どおり A/B のみ" bash -c "! grep -q A2 <<<'${S1//\'/}'"
+A3="$(python3 -E "${ROOT}/benches/lib/aa_mde.py" schedule --seed 7 --pairs 5 --arms A,A2,B)"
+check "3 系統の予定表は各ブロックに全系統を含む" python3 -E -c '
+import json,sys
+o=json.loads(sys.argv[1])["order"]
+sys.exit(0 if len(o)==15 and all(sorted(x["arm"] for x in o if x["pair"]==p)==["A","A2","B"] for p in range(5)) else 1)' "${A3}"
+
+# --- スタブ ---
+PR="${TMP}/proc"
+mkdir -p "${PR}/0"
+echo "0.10 0.10 0.10 1/1 1" >"${PR}/loadavg"
+echo "cpu  1000 0 1000 100000 0 0 0 0 0 0" >"${PR}/stat"
+echo "0 (x) S 1 1 1 0 0 0 0 0 0 0 1000 0 0 0" >"${PR}/0/stat"
+mkdir -p "${PR}/sys/kernel/random" && echo "11111111-2222" >"${PR}/sys/kernel/random/boot_id"
+cat >"${TMP}/oha" <<'PYEOF'
+#!/usr/bin/env python3
+import json, os, random, sys
+pr = os.environ["FANDHE_BACKEND_AA_PROC_ROOT"]
+r = random.Random(os.urandom(4))
+def bump(path, fn):
+    t = open(path).read(); open(path, "w").write(fn(t))
+bump(pr + "/0/stat", lambda t: t.replace(" 1000 0 0 0", " %d 0 0 0" % (int(t.split(")")[1].split()[11]) + 1000 + r.randint(0, 20))) if False else
+     "0 (x) S 1 1 1 0 0 0 0 0 0 0 %d 0 0 0\n" % (int(t.split(")")[1].split()[11]) + 1000 + r.randint(0, 20)))
+def stat(t):
+    v = t.split()[1:]; v = [int(x) for x in v]; v[0] += 2000; v[3] += 4000
+    return "cpu  " + " ".join(map(str, v)) + "\n"
+bump(pr + "/stat", stat)
+rate = float(sys.argv[sys.argv.index("-q") + 1]) if "-q" in sys.argv else 0
+print(json.dumps({"summary": {"requestsPerSec": rate * 0.99 if rate else 1e5}, "statusCodeDistribution": {"200": 1000},
+                  "latencyPercentiles": {"p99": 0.002}}))
+PYEOF
+chmod +x "${TMP}/oha"
+BIN="${TMP}/bin"
+mkdir -p "${BIN}"
+cat >"${BIN}/arm-A" <<'PYEOF'
+#!/usr/bin/env python3
+import os, socket, time
+h, p = os.environ["BIND_ADDR"].split(":")
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((h, int(p))); s.listen(8)
+while True:
+    time.sleep(1)
+PYEOF
+cp "${BIN}/arm-A" "${BIN}/arm-A2"
+{ cat "${BIN}/arm-A"; echo "# b"; } >"${BIN}/arm-B"
+chmod +x "${BIN}"/arm-*
+export FANDHE_BACKEND_AA_PROC_ROOT="${PR}" AA_OHA="${TMP}/oha"
+PORT=$((20000 + RANDOM % 20000))
+COMMON=(--seed t --arms A,A2,B --pairs 20)
+
+# --- E2E: serve / drive / assemble / analyze / render ---
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 300 >"${TMP}/server.log" 2>&1 &
+SPID=$!
+sleep 1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) "${COMMON[@]}" --points 1x4 --duration 1 --warmup 0 >"${TMP}/client.out" 2>"${TMP}/client.err"
+check "drive が完走する（60 セッション）" [ "$(grep -c '^AAR-SESSION' "${TMP}/client.out")" -eq 60 ]
+wait "${SPID}"
+check "serve が BYE で正常終了する" [ $? -eq 0 ]
+check "server.log に同数のセッション記録" [ "$(grep -c '^AAR-SESSION' "${TMP}/server.log")" -eq 60 ]
+bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd" 2>/dev/null
+check "assemble が run-dir を組み立てる" [ $? -eq 0 ] 
+AA_ANALYZE_ARGS="--boot 200 --fp-reps 20 --fp-boot 100 --min-n 20" bash "${AA}" analyze --run-dir "${TMP}/rd" --out "${TMP}/out.json" 2>"${TMP}/an.err"
+check "2 台構成の analyze が v2 JSON を出す" [ "$(jq -r .schema "${TMP}/out.json" 2>/dev/null)" = "aa-mde/v2" ]
+AA_ANALYZE_ARGS="--boot 200 --fp-reps 20 --fp-boot 100 --min-n 20" bash "${AA}" analyze --run-dir "${TMP}/rd" --out "${TMP}/out2.json" 2>/dev/null
+check "解析は決定的（同じ入力から同じバイト列）" cmp -s "${TMP}/out.json" "${TMP}/out2.json"
+bash "${AA}" render --input "${TMP}/out.json" >"${TMP}/out.md"
+check "render が v2 の表を出す" grep -q "2 台構成 A/A" "${TMP}/out.md"
+check "出力にループバック IP が混入しない" bash -c "! grep -q '127\\.0\\.0' '${TMP}/out.json'"
+
+# --- 食い違い・異常系 ---
+tamper="${TMP}/server.tampered"
+python3 -E -c '
+import sys
+t = open(sys.argv[1]).read().replace("\"arm\": \"A\"", "\"arm\": \"B\"", 1)
+open(sys.argv[2], "w").write(t)' "${TMP}/server.log" "${tamper}"
+check "server.log の arm 改ざんは assemble が拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${tamper}" --run-dir "${TMP}/rd2")" -eq 1 ]
+check "パブリック IP の bind は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 8.8.8.8 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "パブリック IP への接続は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 8.8.8.8 --port 9 "${COMMON[@]}")" -eq 2 ]
+check "開ループは --open-rate が必須（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --tool open)" -eq 2 ]
+
+PORT=$((PORT + 3000))
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 60 >/dev/null 2>&1 &
+SPID=$!
+sleep 1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --seed other --arms A,A2,B --pairs 20 --points 1x4 --duration 1 --warmup 0 >/dev/null 2>&1
+check "予定表が食い違うと drive は exit 1（desync）" [ $? -eq 1 ]
+wait "${SPID}"
+check "desync 時に serve も失敗する" [ $? -eq 1 ]
+
+PORT=$((PORT + 3000))
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 60 >/dev/null 2>&1 &
+SPID=$!
+sleep 1
+python3 -E -c "
+import socket,sys
+s=socket.create_connection(('127.0.0.1',${PORT})); s.sendall(b'rm -rf /\n'); s.recv(100)"
+wait "${SPID}"
+check "語彙外の制御行で serve は exit 1" [ $? -eq 1 ]
+
+# 期限の 10 分前には新セッションを始めない
+PORT=$((PORT + 3000))
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 60 >/dev/null 2>&1 &
+SPID=$!
+sleep 1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" "${COMMON[@]}" --points 1x4 --duration 1 --warmup 0 --deadline-s 300 >"${TMP}/dl.out" 2>/dev/null
+check "期限 10 分前なら新セッションを始めず正常終了" bash -c "! grep -q '^AAR-SESSION' '${TMP}/dl.out' && grep -q 'AAR-STOP deadline' '${TMP}/dl.out'"
+wait "${SPID}" 2>/dev/null
+
+# --- build-arms（cargo・nm はスタブ）---
+printf '#!/usr/bin/env bash\nmkdir -p "${CARGO_TARGET_DIR}/release/examples"\necho "${RUSTFLAGS}" >"${CARGO_TARGET_DIR}/release/examples/core-bench"\n' >"${TMP}/cargo-ok"
+printf '#!/usr/bin/env bash\nmkdir -p "${CARGO_TARGET_DIR}/release/examples"\necho same >"${CARGO_TARGET_DIR}/release/examples/core-bench"\n' >"${TMP}/cargo-same"
+printf '#!/usr/bin/env bash\necho "0 T $(cksum <"$3" | cut -d" " -f1)"\n' >"${TMP}/nm-diff"
+printf '#!/usr/bin/env bash\necho "0 T f"\n' >"${TMP}/nm-same"
+printf '#!/usr/bin/env bash\nexit 1\n' >"${TMP}/cargo-fail"
+chmod +x "${TMP}"/cargo-* "${TMP}"/nm-*
+check "build-arms 成功: A/B が異なり A2 は A と同一" bash -c "AA_CARGO='${TMP}/cargo-ok' AA_NM='${TMP}/nm-diff' bash '${AA}' build-arms --out-dir '${TMP}/ba' --layout-seeds 1,2 2>/dev/null && jq -e '.sha256.A == .sha256.A2 and .sha256.A != .sha256.B' '${TMP}/ba/build-variant.json' >/dev/null"
+check "shuffle ビルド失敗は BLOCKED（exit 2）" [ "$(AA_CARGO="${TMP}/cargo-fail" rc bash "${AA}" build-arms --out-dir "${TMP}/bb" --layout-seeds 1,2)" -eq 2 ]
+check "A/B の sha256 一致は exit 1" [ "$(AA_CARGO="${TMP}/cargo-same" AA_NM="${TMP}/nm-diff" rc bash "${AA}" build-arms --out-dir "${TMP}/bc" --layout-seeds 1,2)" -eq 1 ]
+check "関数並びが同一なら exit 1" [ "$(AA_CARGO="${TMP}/cargo-ok" AA_NM="${TMP}/nm-same" rc bash "${AA}" build-arms --out-dir "${TMP}/bd" --layout-seeds 1,2)" -eq 1 ]
+
+# --- v2 解析（合成データ）---
+gen() {
+    python3 -E - "$@" <<'PYEOF'
+import json, os, random, sys
+d, shift_b, bound = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
+os.makedirs(d, exist_ok=True)
+rng = random.Random(3)
+order = []
+for p in range(20):
+    arms = ["A", "A2", "B"]; rng.shuffle(arms); order += arms
+with open(d + "/sessions.jsonl", "w") as f:
+    for i, arm in enumerate(order):
+        base = 10.0 * (1 + shift_b if arm == "B" else 1) * rng.lognormvariate(0, 0.01)
+        pt = {"workers": 1, "conns": 4, "tool": "closed", "valid": True, "worker_util": 0.97,
+              "loadgen_busy_pct": 95.0 if bound and i % bound == 0 else 30.0,
+              "server_cpu_us_per_req": base, "rps": 1e5 / base, "machine_cpu_us_per_req": base * 2, "p99_ms": base / 5}
+        f.write(json.dumps({"session": i, "arm": arm, "order_index": i, "points": [pt]}) + "\n")
+json.dump({"environment": {}, "harness": {"topology": "two-host"}}, open(d + "/meta.json", "w"))
+PYEOF
+}
+V2=(--seed t --compare A:A2 --compare A:B --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20)
+gen "${TMP}/g0" 0.0 0
+python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" "${V2[@]}" >"${TMP}/g0.json"
+check "差が無い合成データでは別ビルド比が 1 付近" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:B"].ratio | (. > 0.98 and . < 1.02)' "${TMP}/g0.json"
+gen "${TMP}/g1" 0.10 0
+python3 -E "${PY2}" analyze --sessions "${TMP}/g1/sessions.jsonl" --meta "${TMP}/g1/meta.json" "${V2[@]}" >"${TMP}/g1.json"
+check "別ビルドの既知のずれ 10% が d として T の下限を押し上げる" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req | (.verdict == "determined" and .t >= 0.28 and .d_build > 0.09)' "${TMP}/g1.json"
+gen "${TMP}/g2" 0.0 4
+python3 -E "${PY2}" analyze --sessions "${TMP}/g2/sessions.jsonl" --meta "${TMP}/g2/meta.json" "${V2[@]}" >"${TMP}/g2.json"
+check "loadgen_bound の除外が件数付きで記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].excluded_a.loadgen_bound > 0' "${TMP}/g2.json"
+check "ドリフト診断（Spearman・lag-1）が記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].drift_A | has("spearman_vs_order") and has("lag1_autocorr")' "${TMP}/g0.json"
+python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:Z --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
+check "未知の系統を比較に指定すると exit 1" [ $? -eq 1 ]
+
+check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
+if command -v shellcheck >/dev/null 2>&1; then
+    check "shellcheck" shellcheck -x -S warning "${AA}"
+fi
+
+echo "結果: PASS=${PASS} FAIL=${FAIL}"
+[ "${FAIL}" -eq 0 ]

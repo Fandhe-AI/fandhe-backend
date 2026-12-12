@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # aa-mde.sh: 同一バイナリ 2 系統（A/B）の独立セッションを交互に測り、A/A の MDE を求める。
 # - サブコマンド: run | resume | extend | analyze | render | --dry-run | --help
+#   2 台構成（A/A2/B の 3 系統・別ビルド・開ループ/pipelining。解析は aa-mde/v2）:
+#   build-arms --out-dir D --layout-seeds SA,SB   （A=seed SA / A2=A のコピー / B=seed SB。配置 shuffle、lld 必須）
+#   serve  ... サーバ VM。制御エージェントを起動（lib/aa_remote.py serve の引数をそのまま渡す）
+#   drive  ... 生成機 VM（aa_remote.py drive の引数。結果は標準出力の AAR-* 行）
+#   assemble --client-out F --server-log F --run-dir D [--server-boot-id H]  （手元で run-dir を組み立て、続けて analyze）
 #   run     --run-dir D --sessions-per-arm N --seed S [--max-sessions K]
 #   resume  --run-dir D [--max-sessions K]
 #   extend  --run-dir D --sessions-per-arm N （既存の予定表を保ったまま N へ延長。続きは resume）
@@ -25,6 +30,8 @@ die() {
     exit "${2:-2}"
 }
 py() { python3 -E "${PY}" "$@"; }
+PY2="${BENCH_DIR}/lib/aa_mde_v2.py"
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
@@ -79,8 +86,59 @@ int_arg() {
     [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は 0 以上の整数にしてください（現在: $2）"
 }
 
+# build-arms: 配置 seed だけが異なる 2 ビルド（A/B）と A のコピー（A2）を作る。条件を満たさなければ止める。
+# - リンカは lld 必須（--shuffle-sections を受理しなければ BLOCKED）。黙って同一ビルドへ戻さない
+# - A と B の sha256 一致、関数並びのハッシュ一致はいずれも exit 1（配置が変わっていない）
+build_arms() {
+    local out="" seeds="" a
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --out-dir) out="${2:-}"; shift 2 ;;
+            --layout-seeds) seeds="${2:-}"; shift 2 ;;
+            *) die "不明な引数 $1" ;;
+        esac
+    done
+    [ -n "${out}" ] && [[ "${seeds}" =~ ^[0-9]+,[0-9]+$ ]] || die "--out-dir と --layout-seeds（整数,整数）が必要"
+    check_run_dir "${out}"
+    local sa="${seeds%,*}" sb="${seeds#*,}" cargo="${AA_CARGO:-cargo}" nm="${AA_NM:-nm}"
+    [ "${sa}" != "${sb}" ] || die "配置 seed が同じ"
+    mkdir -p "${out}/bin"
+    for a in A B; do
+        local seed="${sa}"
+        [ "${a}" = A ] || seed="${sb}"
+        if ! RUSTFLAGS="-C link-arg=-fuse-ld=lld -C link-arg=-Wl,--shuffle-sections=.text*=${seed}" \
+            CARGO_TARGET_DIR="${out}/target-${a}" "${cargo}" build --release --example core-bench -p fandhe-backend-core >"${out}/build-${a}.log" 2>&1; then
+            die "配置 shuffle ビルドに失敗（lld 未導入または --shuffle-sections 非対応の可能性。BLOCKED）"
+        fi
+        cp "${out}/target-${a}/release/examples/core-bench" "${out}/bin/arm-${a}"
+    done
+    cp "${out}/bin/arm-A" "${out}/bin/arm-A2"
+    chmod +x "${out}"/bin/arm-*
+    local sha_a sha_b ord_a ord_b
+    sha_a="$(sha_of "${out}/bin/arm-A")"
+    sha_b="$(sha_of "${out}/bin/arm-B")"
+    [ "${sha_a}" != "${sha_b}" ] || die "A と B の sha256 が一致（配置が変わっていない）" 1
+    ord_a="$("${nm}" -n --defined-only "${out}/bin/arm-A" | awk '{print $3}' | cksum)"
+    ord_b="$("${nm}" -n --defined-only "${out}/bin/arm-B" | awk '{print $3}' | cksum)"
+    [ "${ord_a}" != "${ord_b}" ] || die "関数の並びが A と B で同一（配置が変わっていない）" 1
+    jq -n --arg a "${sha_a}" --arg b "${sha_b}" --arg sa "${sa}" --arg sb "${sb}" --arg oa "${ord_a%% *}" --arg ob "${ord_b%% *}" \
+        '{method: "lld --shuffle-sections=.text*", seeds: {A: $sa, B: $sb}, sha256: {A: $a, A2: $a, B: $b}, symbol_order_cksum: {A: $oa, B: $ob}}' \
+        >"${out}/build-variant.json"
+    echo "build-arms: ${out}/bin/arm-{A,A2,B} を作成" >&2
+}
+
 MODE="${1:-}"
 [ "$#" -gt 0 ] && shift
+REMOTE_PY="${BENCH_DIR}/lib/aa_remote.py"
+case "${MODE}" in
+    serve | drive | assemble)
+        exec python3 -I "${REMOTE_PY}" "${MODE}" "$@"
+        ;;
+    build-arms)
+        build_arms "$@"
+        exit $?
+        ;;
+esac
 RUN_DIR="" PAIRS="" SEED="${SEED_BOOT_DEFAULT_SEED}" MAXS=16 OUT="" INPUT=""
 if [ "${MODE}" = "--dry-run" ]; then
     MODE="dry-run"
@@ -114,7 +172,11 @@ case "${MODE}" in
         ;;
     render)
         [ -n "${INPUT}" ] || die "--input が必要"
-        py render --input "${INPUT}"
+        if [ "$(jq -r '.schema // empty' "${INPUT}" 2>/dev/null)" = "aa-mde/v2" ]; then
+            python3 -E "${PY2}" render --input "${INPUT}"
+        else
+            py render --input "${INPUT}"
+        fi
         exit $?
         ;;
     analyze)
@@ -127,6 +189,15 @@ case "${MODE}" in
         [ ! -f "${RUN_DIR}/blocked.jsonl" ] || blocked_events="$(grep -c . "${RUN_DIR}/blocked.jsonl" || true)"
         jq --slurpfile s "${RUN_DIR}/schedule.json" --argjson b "${blocked_events:-0}" \
             '.schedule = $s[0] | .harness.blocked_events = $b' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.merged.json"
+        if [ "$(jq -r '.harness.topology // empty' "${RUN_DIR}/meta.json")" = "two-host" ]; then
+            cmp_args=(--compare A:A2)
+            if jq -e '.harness.arms | index("B")' "${RUN_DIR}/meta.json" >/dev/null; then cmp_args+=(--compare A:B); fi
+            # shellcheck disable=SC2086
+            python3 -E "${PY2}" analyze --sessions "${RUN_DIR}/sessions.jsonl" --meta "${RUN_DIR}/meta.merged.json" --seed "${SEED}" "${cmp_args[@]}" ${AA_ANALYZE_ARGS:-} >"${OUT}.tmp"
+            mv "${OUT}.tmp" "${OUT}"
+            rm -f "${RUN_DIR}/meta.merged.json"
+            exit 0
+        fi
         # shellcheck disable=SC2086
         py analyze --sessions "${RUN_DIR}/sessions.jsonl" --meta "${RUN_DIR}/meta.merged.json" --seed "${SEED}" ${AA_ANALYZE_ARGS:-} >"${OUT}.tmp"
         mv "${OUT}.tmp" "${OUT}"
@@ -193,7 +264,6 @@ set -euo pipefail
 harness_dirty=false
 [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 
-sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 if [ "${MODE}" = "run" ]; then
     # run は新規の専用ディレクトリだけを受け付ける（既存の中身・symlink を引き継がない）。
     if [ -e "${RUN_DIR}" ]; then
