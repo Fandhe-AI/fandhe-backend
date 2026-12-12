@@ -1283,6 +1283,7 @@ bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >ben
 - 停止則は N=20→60（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
 - 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
 - 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`
+
 ## bench-reject.sh — M5 拒否経路（イシュー #1086）
 
 性能改善計画 v4 の指標 M5（拒否経路の RPS とリクエストあたり CPU）を計測し、結果 JSON スキーマ v1 で出す。
