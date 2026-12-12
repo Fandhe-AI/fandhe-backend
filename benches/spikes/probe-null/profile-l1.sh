@@ -10,12 +10,16 @@
 #   PROFILE_CONNS(256) PROFILE_RUNS(3) PROFILE_WARMUP(3) PROFILE_DURATION(10) PROFILE_PERF_DURATION(5)
 #   PERF_EVENT(cycles:u。user 限定の修飾子 :u 必須、それ以外は拒否) PERF_FREQ(4999) PROFILE_SERVER_CPU_BASE(0) PROFILE_OHA_CPUS(oha 用 CPU 集合。既定は
 #   サーバの次から 4 個) PROFILE_COMMIT(計測対象のコミット SHA) PROFILE_SUMMARIZE_ONLY(=1 で raw/ から summary のみ再生成)
+#   PROFILE_RECLASSIFY(=1 で raw/ の folded を現在の l1-buckets.tsv で分類し直して summary を再生成。
+#   OUT_DIR 必須。有効な run の folded（.folded.txt か .gz）が無ければ中止する。raw/*.json は書き換えない)
 # - 注意: perf record の負荷は µs/req に混ぜない（サンプル採取なしの区間で CPU 時間を測る）。
 #   privileged コンテナ等の計測専用環境で使う。出力に絶対パス・ホスト名を残さない。
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUMMARIZE_ONLY="${PROFILE_SUMMARIZE_ONLY:-0}"
+RECLASSIFY="${PROFILE_RECLASSIFY:-0}"
+[ "${RECLASSIFY}" != "1" ] || SUMMARIZE_ONLY=1
 if [ "${SUMMARIZE_ONLY}" = "1" ]; then
     # 再集計は計測環境の外でもできるよう、バイナリ・ツールの検査を飛ばす（jq だけを使う）。
     FANDHE_BIN="${FANDHE_BIN:-}"; TOKIO_BIN="${TOKIO_BIN:-}"
@@ -132,8 +136,37 @@ for w in ${WORKERS_LIST}; do [ "${w}" -le "${SERVER_MAX}" ] || SERVER_MAX="${w}"
 OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MAX + 3))}"
 [ "${SUMMARIZE_ONLY}" = "1" ] || [ $((CPU_BASE + SERVER_MAX + 4)) -le "${NCPU}" ] || die "CPU が足りません（サーバ ${SERVER_MAX} + oha 4 + base ${CPU_BASE} > ${NCPU}）"
 
+# 保存済みの folded を現在の分類規則で分け直し、計測値は raw/<tag>.json から引き継いだ run JSON を WORK に作る。
+# folded が無い有効 run は古い buckets で代用せず中止する。
+folded_of() { # raw_dir tag suffix out -> out に平文を展開。不在は 1 を返し、展開失敗は中止する
+    if [ -f "$1/$2.$3.txt" ]; then cp "$1/$2.$3.txt" "$4" || die "$1/$2.$3.txt のコピーに失敗しました"
+    elif [ -f "$1/$2.$3.txt.gz" ]; then gzip -dc "$1/$2.$3.txt.gz" >"$4" || die "$1/$2.$3.txt.gz の展開に失敗しました"
+    else return 1; fi
+}
+reclassify_runs() {
+    local raw="${OUT_DIR}/raw" f tag frac
+    for f in "${raw}"/*-r[0-9]*.json; do
+        tag="$(basename "${f}" .json)"
+        if [ "$(jq -r '.valid' "${f}")" != "true" ]; then
+            cp "${f}" "${WORK}/${tag}.json"; RUN_FILES+=("${WORK}/${tag}.json"); continue
+        fi
+        folded_of "${raw}" "${tag}" folded "${WORK}/folded.txt" || die "有効な run ${tag} の folded（raw/${tag}.folded.txt[.gz]）がありません。再分類できません"
+        frac="$(jq -r '.vdso_date_frac // 0' "${f}")"
+        if folded_of "${raw}" "${tag}" folded-fp "${WORK}/folded-fp.txt"; then frac="$(date_frac "${WORK}/folded-fp.txt")"; fi
+        "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${WORK}/folded.txt" >"${WORK}/class.json" || die "分類に失敗しました（${tag}）"
+        jq --argjson frac "${frac}" --slurpfile c "${WORK}/class.json" '
+            . + { vdso_date_frac: $frac, samples_total: $c[0].total_period,
+                  vdso_unresolved_share: ($c[0].vdso_unresolved_period / $c[0].total_period),
+                  buckets: $c[0].buckets }' "${f}" >"${WORK}/${tag}.json"
+        RUN_FILES+=("${WORK}/${tag}.json")
+        rm -f "${WORK}/folded.txt" "${WORK}/folded-fp.txt" "${WORK}/class.json"
+    done
+}
+
 RUN_FILES=()
-if [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
+if [ "${RECLASSIFY}" = "1" ]; then
+    reclassify_runs
+elif [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
     # 計測済みの raw/*.json から summary だけを作り直す（集計式を直したときなど。分類はやり直さない）。
     for f in "${OUT_DIR}"/raw/*-r[0-9]*.json; do RUN_FILES+=("${f}"); done
 else
@@ -208,7 +241,7 @@ else
     done
 fi
 
-if [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
+if [ "${SUMMARIZE_ONLY}" = "1" ]; then
     # 再集計では計測時の environment を使う（再集計した時点の環境・変数で証跡を上書きしない）。
     [ -f "${OUT_DIR}/raw/environment.json" ] || die "raw/environment.json がありません（計測時の環境を再現できないため再集計できません）"
     ENV_JSON="$(cat "${OUT_DIR}/raw/environment.json")"
@@ -233,7 +266,12 @@ ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu 
 printf '%s\n' "${ENV_JSON}" >"${OUT_DIR}/raw/environment.json"
 fi
 
-jq -s --argjson env "${ENV_JSON}" '
+# 分類をやり直さない再集計（SUMMARIZE_ONLY）の buckets は計測時の規則で分類済みのため、今の規則の sha256 は付けず null にする
+RULES_SHA=""
+if [ "${SUMMARIZE_ONLY}" != "1" ] || [ "${RECLASSIFY}" = "1" ]; then
+    RULES_SHA="$({ sha256sum "${SELF_DIR}/l1-buckets.tsv" 2>/dev/null || shasum -a 256 "${SELF_DIR}/l1-buckets.tsv"; } | awk '{print $1}')"
+fi
+jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([ "${RECLASSIFY}" = "1" ] && echo true || echo false)" '
   def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
               else (.[length / 2 - 1] + .[length / 2]) / 2 end;
   . as $all
@@ -242,6 +280,7 @@ jq -s --argjson env "${ENV_JSON}" '
       schema: "probe-null-l1-profile/v1",
       runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac})),
       environment: $env,
+      classification: {rules_sha256: (if $rules == "" then null else $rules end), reclassified: $recl},
       invalid_runs: ($all | map(select(.valid | not) | .tag)),
       cells: (
         $ok | group_by([.server, .workers]) | map(

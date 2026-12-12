@@ -76,5 +76,65 @@ for ev in cycles:u cpu-clock:u cycles:up; do
     if grep -q "PERF_EVENT は user 限定" <<<"${msg}"; then ng "PERF_EVENT=${ev} を受理する"; else ok "PERF_EVENT=${ev} を受理する"; fi
 done
 
+# profile-l1.sh: PROFILE_RECLASSIFY（保存済みの folded を現在の規則で分け直す。awk・jq・gzip のみ）
+RT="$(mktemp -d)"
+trap 'rm -rf "${RT}"' EXIT
+mkraw() { # dir: 疑似 OUT_DIR/raw を作る（古い buckets を持つ有効 run 2 件と無効 run 1 件）
+    mkdir -p "$1/raw"
+    echo '{"arch":"x86_64","perf_event":"cycles:u"}' >"$1/raw/environment.json"
+    cp "${FX}/l1-folded-fandhe.txt" "$1/raw/fandhe-w1-r1.folded.txt"
+    gzip -n -c "${FX}/l1-folded-fandhe.txt" >"$1/raw/tokio-w1-r1.folded.txt.gz"
+    for t in fandhe tokio; do
+        jq -n --arg t "${t}" '{tag: ($t + "-w1-r1"), valid: true, server: $t, workers: 1, run: 1, requests: 1000,
+            user_us_per_req: 10, sys_us_per_req: 2, vdso_date_frac: 0, samples_total: 1, vdso_unresolved_share: 0,
+            buckets: {stale_bucket: {share: 1, period: 1, top: []}}}' >"$1/raw/${t}-w1-r1.json"
+    done
+    echo '{"tag":"tokio-w1-r2","valid":false}' >"$1/raw/tokio-w1-r2.json"
+}
+hash_raw() { (cd "$1/raw" && cat -- *.json | cksum); }
+mkraw "${RT}/a"
+before="$(hash_raw "${RT}/a")"
+PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+rc=$?
+eq "再分類が成功する" "${rc}" "0"
+cell() { jq -r --arg s "$1" "$2" "${RT}/a/summary.json"; }
+eq "再分類: fandhe の runtime_io は修正後の規則の share（207/592）" \
+    "$(cell fandhe '.cells[] | select(.server == "fandhe") | .buckets.runtime_io.share * 592 | round')" "207"
+eq "再分類: gz の folded も読める（tokio の conn_loop 30/592）" \
+    "$(cell tokio '.cells[] | select(.server == "tokio") | .buckets.conn_loop.share * 592 | round')" "30"
+eq "再分類: 古い buckets が残らない" "$(jq '[.cells[].buckets | has("stale_bucket")] | any' "${RT}/a/summary.json")" "false"
+eq "再分類: user µs/req を引き継ぐ" "$(cell fandhe '.cells[] | select(.server == "fandhe") | .user_us_per_req')" "10"
+eq "再分類: 環境を引き継ぐ" "$(jq -r .environment.arch "${RT}/a/summary.json")" "x86_64"
+eq "再分類: 無効 run は invalid_runs" "$(jq -r '.invalid_runs | join(",")' "${RT}/a/summary.json")" "tokio-w1-r2"
+eq "再分類: classification.reclassified" "$(jq -r .classification.reclassified "${RT}/a/summary.json")" "true"
+eq "再分類: 規則の sha256 を記録する" "$(jq -r '.classification.rules_sha256 | length' "${RT}/a/summary.json")" "64"
+eq "再分類: raw/*.json を書き換えない" "$(hash_raw "${RT}/a")" "${before}"
+
+# 従来の再集計は分類をやり直さず、raw JSON の buckets をそのまま使う
+PROFILE_SUMMARIZE_ONLY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "再集計（SUMMARIZE_ONLY）は旧 buckets のまま" \
+    "$(jq -r '[.cells[].buckets | keys[]] | unique | join(",")' "${RT}/a/summary.json")" "stale_bucket"
+eq "再集計は reclassified=false" "$(jq -r .classification.reclassified "${RT}/a/summary.json")" "false"
+eq "再集計は rules_sha256 を null にする" "$(jq -r '.classification.rules_sha256 | tostring' "${RT}/a/summary.json")" "null"
+
+# fp の folded があれば date の按分率を計算し直す（葉 vDSO の 1 サンプルのうち date 経由が半分）
+printf '10\t__kernel_clock_gettime|[vdso][1];core::date::now|d.rs:1\n10\t__kernel_clock_gettime|[vdso][1];other\n' >"${RT}/a/raw/fandhe-w1-r1.folded-fp.txt"
+PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "再分類: fp folded から date 按分率を再計算" "$(jq -r '.runs[] | select(.tag == "fandhe-w1-r1") | .vdso_date_frac * 10 | round' "${RT}/a/summary.json")" "5"
+
+# fail-closed
+mkraw "${RT}/b"; rm -f "${RT}/b/raw/fandhe-w1-r1.folded.txt"
+if PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/b" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "有効 run の folded が無ければ中止する"
+else ok "有効 run の folded が無ければ中止する"; fi
+if [ -e "${RT}/b/summary.json" ]; then ng "中止時に summary を出さない"; else ok "中止時に summary を出さない"; fi
+mkraw "${RT}/c"; rm -f "${RT}/c/raw/environment.json"
+if PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/c" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "environment.json が無ければ中止する"
+else ok "environment.json が無ければ中止する"; fi
+if PROFILE_RECLASSIFY=1 bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "OUT_DIR 未指定を拒否する"
+else ok "OUT_DIR 未指定を拒否する"; fi
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

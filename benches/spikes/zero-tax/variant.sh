@@ -8,7 +8,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 
-die() { echo "variant.sh: $*" >&2; exit "${2:-2}"; }
+die() { echo "variant.sh: $1" >&2; exit "${2:-2}"; }
 
 [ $# -ge 2 ] || die "usage: variant.sh <check|test|test-negative|build> <item|base> [--out DIR]"
 cmd="$1"; item="$2"; shift 2
@@ -59,15 +59,16 @@ server_struct() { # $1=tree: Server 構造体の定義区間を出力
 }
 
 guard() { # $1=tree
-  local tree="$1" ref
+  local tree="$1" ref a b
   ref="$(mktemp -d)"
-  git -C "$repo" show "$base:crates/core/src/server.rs" > "$ref/server.rs"
-  mkdir -p "$ref/crates/core/src" && mv "$ref/server.rs" "$ref/crates/core/src/server.rs"
-  if [ "$(server_struct "$tree")" != "$(server_struct "$ref")" ]; then
-    rm -rf "$ref"
-    die "Server struct changed (flags must be derived, not stored)" 1
-  fi
-  rm -rf "$ref"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$ref'" RETURN
+  mkdir -p "$ref/crates/core/src"
+  git -C "$repo" show "$base:crates/core/src/server.rs" > "$ref/crates/core/src/server.rs"
+  a="$(server_struct "$tree")"; b="$(server_struct "$ref")"
+  # 抽出が空だと比較が素通しになる（fail-open）ため、定義が見つからなければ失敗させる。
+  [ -n "$a" ] && [ -n "$b" ] || die "Server struct definition not found (awk pattern stale)" 1
+  [ "$a" = "$b" ] || die "Server struct changed (flags must be derived, not stored)" 1
 }
 
 patch_files_ok() { # $@=patches: 触るファイルが crates/core/src 配下のみか
