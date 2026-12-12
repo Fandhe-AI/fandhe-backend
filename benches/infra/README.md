@@ -30,7 +30,7 @@ Terraform は使わず、`gcloud` だけで動きます。
 |---|---|---|
 | `BENCH_GCP_SERVER_MACHINE` / `BENCH_GCP_CLIENT_MACHINE` | `c3-standard-8` | `c3\|c4-(standard\|highcpu\|highmem)-N` のみ |
 | `BENCH_GCP_BOOT_DISK_TYPE` | c3: `pd-balanced`、c4: `hyperdisk-balanced` | c4 の既定は gcloud の help では確認できないため要実機確認 |
-| `BENCH_GCP_BOOT_DISK_SIZE` | `50GB` | |
+| `BENCH_GCP_BOOT_DISK_SIZE` | `50GB` | 10GB〜100GB のみ。種別は `pd-balanced` / `hyperdisk-balanced` のみ許可 |
 | `BENCH_GCP_IMAGE_FAMILY` / `BENCH_GCP_IMAGE_PROJECT` | `ubuntu-2404-lts-amd64` / `ubuntu-os-cloud` | |
 | `BENCH_GCP_NETWORK` / `BENCH_GCP_SUBNET` | `default` | |
 | `BENCH_GCP_EXTERNAL_IP` | `ephemeral` | `none` で `--no-address` |
@@ -38,11 +38,11 @@ Terraform は使わず、`gcloud` だけで動きます。
 | `BENCH_GCP_MAX_RUN_DURATION` | `4h` | VM 自身の上限（`^[0-9]+[hm]$`） |
 | `BENCH_RUN_TIMEOUT` | `210m` | 手元の計測期限。上の値より短く |
 | `BENCH_GCP_RUN_BUDGET_USD` | `10` | 1 回の上限。10 超は拒否 |
-| `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価 |
+| `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価。0.08 未満は拒否（費用上限の検査を弱められない） |
 | `BENCH_RUN_ID` | 自動生成 | ラベル・VM 名に使う |
 | `BENCH_GIT_REF` | `git rev-parse HEAD` | 40 桁 SHA |
 | `BENCH_SERVER_CMD` | なし | サーバ VM で背景起動するコマンド（待たずにクライアントへ進む） |
-| `BENCH_SERVER_PORT` | なし | 指定時、クライアントからサーバの内部 IP のこのポートへ到達できるまで最大 300 秒待つ（届かなければ失敗）。未指定ならクライアントのコマンド側でサーバの起動を待つこと |
+| `BENCH_SERVER_PORT` | なし | 指定時、クライアントからサーバの内部 IP のこのポートへ到達できるまで最大 300 秒待つ（届かなければ失敗）。未指定ならクライアントのコマンド側でサーバの起動を待つこと。1〜65535 のみ許可 |
 | `BENCH_GCP_BILLING_ACCOUNT` | なし | `budget-alert` と予算有無の警告にのみ使用 |
 
 ## 使い方
@@ -84,9 +84,9 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 ## 費用の見方
 
 - 見積もり = (サーバ vCPU + クライアント vCPU) x 単価 x `max-run-duration`。既定は
-  16 x 0.08 x 4h = 5.12 USD。見積もりが上限（10 USD）を超えると作成前に拒否します。
+  16 x 0.08 x 4h + ブートディスク 2 本（0.30 USD/GB-月で按分）= 約 5.28 USD。見積もりが上限（10 USD）を超えると作成前に拒否します。
   VM が `max-run-duration` で自己削除するため、見積もりが 1 回の費用上限の根拠になります
-  （ディスク・転送量は単価の安全側の上振れに含める想定）
+  （転送量は単価の安全側の上振れに含める想定）。同じ run-id の資源が既にある場合は、他の実行の資源を消さないよう作成を拒否します
 - 実費は請求コンソールのレポートを、ラベル `purpose=fandhe-bench` で絞って確認
 - 月 50 USD の予算アラート: 請求先アカウントの権限を持つ人が 1 回だけ設定します
 

@@ -63,6 +63,10 @@ instance_create_cmd() { # <run-id> <role> <machine>
 preflight() {
   bi_check_cost
   bi_warn_budget
+  # 同じ run-id の資源が既にあれば拒否する（後始末が他の実行の資源を消さないように、trap 有効化前に判定）
+  if ! bi_count_leftovers "$RUN_ID"; then
+    bi_die 2 "run-id=${RUN_ID} の資源が既に存在する（または確認できない）ため作成しません。別の run-id を指定してください"
+  fi
 }
 
 cmd_create() {
@@ -98,6 +102,20 @@ repo_url() {
   [[ "$url" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
     bi_die 2 "origin の URL から https の clone URL を作れません: ${url}"
   printf '%s' "$url"
+}
+
+# クライアントコマンドの timeout 秒数を標準出力へ。手元の watchdog の残り時間と VM の残り寿命の
+# 小さい方から 120 秒（timeout --kill-after の 30 秒 + 出力回収 scp 2 回ぶんの余裕 90 秒）を引く。
+# VM の残り寿命が足りなければ非 0 を返す。<deadline> は VM の自動削除時刻（epoch 秒、dry-run は空）
+compute_remain() {
+  local deadline="$1" remain=$((BI_WATCHDOG_SEC - SECONDS - 120))
+  if [[ -n "$deadline" ]]; then
+    local life=$((deadline - $(date +%s) - 120))
+    ((life >= 30)) || return 1
+    ((remain <= life)) || remain=$life
+  fi
+  ((remain >= 30)) || remain=30
+  printf '%d' "$remain"
 }
 
 cmd_measure() {
@@ -141,16 +159,6 @@ cmd_measure() {
   gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
-  # 手元の watchdog の残り時間から 120 秒引く（作成・bootstrap の経過 SECONDS に加え、
-  # timeout --kill-after の 30 秒と出力回収 scp 2 回ぶんの余裕 90 秒。期限切れ時も回収を間に合わせる）
-  local remain_s=$((BI_WATCHDOG_SEC - SECONDS - 120))
-  if [[ -n "$deadline" ]]; then
-    # VM の残り寿命（同じく 120 秒の余裕を引く）でも上限をかける。足りなければ失敗
-    local life_s=$((deadline - $(date +%s) - 120))
-    ((life_s >= 30)) || bi_die 1 "bootstrap 後の VM の残り寿命が足りないため計測しません（max-run-duration=${BI_MAX_RUN}）"
-    ((remain_s <= life_s)) || remain_s=$life_s
-  fi
-  ((remain_s >= 30)) || remain_s=30
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
     gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
   fi
@@ -159,11 +167,17 @@ cmd_measure() {
     joined="$(printf '%q ' "${client_cmd[@]}")"
     local rc=0
     if [[ -n "${BENCH_SERVER_PORT:-}" ]]; then
-      bi_require_match BENCH_SERVER_PORT "$BENCH_SERVER_PORT" '^[0-9]{1,5}$'
-      # サーバの起動（ビルド等）待ち。最大 300 秒待ち、届かなければ失敗扱い
-      gc_ssh "$cli" "for _ in \$(seq 1 150); do (exec 3<>/dev/tcp/${server_ip}/${BENCH_SERVER_PORT}) 2>/dev/null && exit 0; sleep 2; done; echo 'サーバ ${server_ip}:${BENCH_SERVER_PORT} に到達できません' >&2; exit 1" || rc=$?
+      # サーバの起動（ビルド等）待ち。接続試行 1 回 3 秒・全体 300 秒の実時間で打ち切り、届かなければ失敗扱い
+      # （ポートは設定読み込み時、IP は取得直後に形式検証済み）
+      gc_ssh "$cli" "timeout 300 bash -c 'while :; do timeout 3 bash -c \"exec 3<>/dev/tcp/${server_ip}/${BENCH_SERVER_PORT}\" 2>/dev/null && exit 0; sleep 2; done' || { echo 'サーバ ${server_ip}:${BENCH_SERVER_PORT} に到達できません' >&2; exit 1; }" || rc=$?
     fi
     if ((rc == 0)); then
+      # 待機・bootstrap の経過を反映するため、ここで残り時間を計算する
+      local remain_s
+      remain_s="$(compute_remain "$deadline")" || {
+        gc_scp_from "$srv" server.log "$out/server.log" || true
+        bi_die 1 "VM の残り寿命が足りないため計測しません（max-run-duration=${BI_MAX_RUN}）"
+      }
       gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
     fi
     # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）
@@ -197,7 +211,6 @@ cleanup() {
   set +e
   if [[ -n "$WATCHDOG_PID" ]]; then
     {
-      pkill -P "$WATCHDOG_PID"
       kill "$WATCHDOG_PID"
       wait "$WATCHDOG_PID"
     } 2>/dev/null
@@ -211,9 +224,13 @@ cleanup() {
 }
 
 start_watchdog() {
+  ((BI_DRY_RUN)) && return 0
   local parent=$$
   (
-    sleep "$BI_WATCHDOG_SEC"
+    sleep "$BI_WATCHDOG_SEC" &
+    local spid=$!
+    trap 'kill "$spid" 2>/dev/null; exit 0' TERM
+    wait "$spid"
     printf '[bench-infra] 計測期限（%s 秒）に達しました。中断します\n' "$BI_WATCHDOG_SEC" >&2
     kill -TERM "$parent"
   ) &

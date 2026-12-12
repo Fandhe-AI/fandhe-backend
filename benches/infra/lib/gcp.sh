@@ -18,7 +18,7 @@ bi_vcpus_of() { # machine type -> vCPU 数（末尾の数値）
 
 bi_duration_minutes() { # 例 4h / 210m -> 分
   local d="$1"
-  [[ "$d" =~ ^([0-9]+)([hm])$ ]] || return 1
+  [[ "$d" =~ ^([1-9][0-9]*)([hm])$ ]] || return 1
   if [[ "${BASH_REMATCH[2]}" == h ]]; then
     printf '%d' $((BASH_REMATCH[1] * 60))
   else
@@ -58,8 +58,15 @@ bi_load_config() {
   BI_SUBNET="${BENCH_GCP_SUBNET:-default}"
   BI_EXTERNAL_IP="${BENCH_GCP_EXTERNAL_IP:-ephemeral}"
   BI_PLACEMENT="${BENCH_GCP_COMPACT_PLACEMENT:-0}"
-  bi_require_match BENCH_GCP_BOOT_DISK_TYPE "$BI_DISK_TYPE" '^[a-z0-9-]{3,40}$'
-  bi_require_match BENCH_GCP_BOOT_DISK_SIZE "$BI_DISK_SIZE" '^[0-9]{2,4}GB$'
+  # ディスクは費用見積もりに含めるため、種別とサイズを許可リスト・上限で縛る
+  bi_require_match BENCH_GCP_BOOT_DISK_TYPE "$BI_DISK_TYPE" '^(pd-balanced|hyperdisk-balanced)$'
+  bi_require_match BENCH_GCP_BOOT_DISK_SIZE "$BI_DISK_SIZE" '^[1-9][0-9]{1,2}GB$'
+  BI_DISK_GB="${BI_DISK_SIZE%GB}"
+  ((BI_DISK_GB >= 10 && BI_DISK_GB <= 100)) || bi_die 2 "BENCH_GCP_BOOT_DISK_SIZE は 10GB〜100GB です: ${BI_DISK_SIZE}"
+  if [[ -n "${BENCH_SERVER_PORT:-}" ]]; then
+    bi_require_match BENCH_SERVER_PORT "$BENCH_SERVER_PORT" '^[1-9][0-9]{0,4}$'
+    ((BENCH_SERVER_PORT <= 65535)) || bi_die 2 "BENCH_SERVER_PORT は 1〜65535 です: ${BENCH_SERVER_PORT}"
+  fi
   bi_require_match BENCH_GCP_IMAGE_FAMILY "$BI_IMAGE_FAMILY" '^[a-z0-9-]{3,63}$'
   bi_require_match BENCH_GCP_IMAGE_PROJECT "$BI_IMAGE_PROJECT" '^[a-z][a-z0-9-]{4,28}[a-z0-9]$'
   bi_require_match BENCH_GCP_NETWORK "$BI_NETWORK" '^[a-z][a-z0-9-]{0,62}$'
@@ -69,8 +76,8 @@ bi_load_config() {
 
   BI_MAX_RUN="${BENCH_GCP_MAX_RUN_DURATION:-4h}"
   BI_TIMEOUT="${BENCH_RUN_TIMEOUT:-210m}"
-  bi_require_match BENCH_GCP_MAX_RUN_DURATION "$BI_MAX_RUN" '^[0-9]+[hm]$'
-  bi_require_match BENCH_RUN_TIMEOUT "$BI_TIMEOUT" '^[0-9]+[hm]$'
+  bi_require_match BENCH_GCP_MAX_RUN_DURATION "$BI_MAX_RUN" '^[1-9][0-9]*[hm]$'
+  bi_require_match BENCH_RUN_TIMEOUT "$BI_TIMEOUT" '^[1-9][0-9]*[hm]$'
   BI_MAX_RUN_MIN="$(bi_duration_minutes "$BI_MAX_RUN")"
   BI_TIMEOUT_MIN="$(bi_duration_minutes "$BI_TIMEOUT")"
   ((BI_MAX_RUN_MIN > 0 && BI_TIMEOUT_MIN > 0)) || bi_die 2 "時間は 1 分以上で指定してください"
@@ -81,6 +88,9 @@ bi_load_config() {
   BI_PRICE="${BENCH_GCP_USD_PER_VCPU_HOUR:-0.08}"
   bi_require_match BENCH_GCP_RUN_BUDGET_USD "$BI_BUDGET" '^[0-9]+(\.[0-9]+)?$'
   bi_require_match BENCH_GCP_USD_PER_VCPU_HOUR "$BI_PRICE" '^[0-9]+(\.[0-9]+)?$'
+  # 単価は既定（0.08）未満にできない。下げると費用上限の検査を無効化できてしまうため
+  awk -v p="$BI_PRICE" 'BEGIN{exit !(p>=0.08)}' ||
+    bi_die 2 "BENCH_GCP_USD_PER_VCPU_HOUR は 0.08 以上です（費用上限の検査を弱めないため）: ${BI_PRICE}"
   awk -v b="$BI_BUDGET" 'BEGIN{exit !(b>0 && b<=10)}' ||
     bi_die 2 "BENCH_GCP_RUN_BUDGET_USD は 0 超 10 以下（#1076 の上限）です: ${BI_BUDGET}"
 
@@ -105,17 +115,19 @@ bi_run_name_regex() { printf '^fandhe-bench-%s-(server|client|place)$' "$1"; }
 
 # 1 回の費用見積もり（USD）。VM が max-run-duration で自己削除するため、これが上限の根拠になる。
 bi_estimate_cost() {
-  awk -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v m="$BI_MAX_RUN_MIN" \
-    'BEGIN{printf "%.2f", v*p*m/60}'
+  # VM 2 台ぶんの vCPU 費用 + ブートディスク 2 本（安全側の 0.30 USD/GB-月、730 時間/月）
+  awk -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v m="$BI_MAX_RUN_MIN" -v g="$BI_DISK_GB" \
+    'BEGIN{printf "%.2f", v*p*m/60 + 2*g*0.30*(m/60)/730}'
 }
 
 bi_check_cost() {
   local est
   est="$(bi_estimate_cost)"
-  bi_log "費用見積もり: ${est} USD（上限 ${BI_BUDGET} USD。(${BI_SERVER_VCPUS}+${BI_CLIENT_VCPUS}) vCPU x ${BI_PRICE} USD/vCPU-h x ${BI_MAX_RUN}）"
+  bi_log "費用見積もり: ${est} USD（上限 ${BI_BUDGET} USD。(${BI_SERVER_VCPUS}+${BI_CLIENT_VCPUS}) vCPU x ${BI_PRICE} USD/vCPU-h x ${BI_MAX_RUN} + ディスク ${BI_DISK_SIZE} x 2）"
   if awk -v e="$est" -v b="$BI_BUDGET" 'BEGIN{exit !(e>b)}'; then
     local maxmin
-    maxmin="$(awk -v b="$BI_BUDGET" -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" 'BEGIN{printf "%d", b/(v*p)*60}')"
+    maxmin="$(awk -v b="$BI_BUDGET" -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v g="$BI_DISK_GB" \
+      'BEGIN{printf "%d", b/(v*p + 2*g*0.30/730)*60}')"
     bi_die 2 "見積もりが上限を超えるため作成しません。許容される最大は約 ${maxmin} 分です"
   fi
 }
@@ -173,27 +185,42 @@ bi_destroy_run() {
       bi_gc compute instances delete "$(bi_vm_name "$id" "$role")" --zone "$BENCH_GCP_ZONE" --delete-disks=all
     done
   else
+    local listed
+    listed="$(bi_find_instances "$id")" || {
+      bi_log "VM の検索に失敗しました。削除できていない可能性があります"
+      rc=1
+      listed=""
+    }
     while read -r name zone; do
       [[ -n "$name" ]] || continue
       found=1
       bi_gc compute instances delete "$name" --zone "$zone" --delete-disks=all || rc=1
-    done < <(bi_find_instances "$id")
+    done <<<"$listed"
     ((found)) || bi_log "ラベル bench-run=${id} の VM はありません"
   fi
   # 名前の接頭辞で残りのディスク・近接配置ポリシーも片付ける
   if ((BI_DRY_RUN)); then
     bi_gc compute resource-policies delete "$(bi_place_name "$id")" --region "$BI_REGION"
   else
-    local pol
+    local pol pols d dz disks
+    pols="$(bi_gc_out compute resource-policies list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name)')" || {
+      bi_log "近接配置ポリシーの検索に失敗しました"
+      rc=1
+      pols=""
+    }
     while read -r pol; do
       [[ -n "$pol" ]] || continue
       bi_gc compute resource-policies delete "$pol" --region "$BI_REGION" || rc=1
-    done < <(bi_gc_out compute resource-policies list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name)')
-    local d dz
+    done <<<"$pols"
+    disks="$(bi_gc_out compute disks list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,zone.basename())')" || {
+      bi_log "ディスクの検索に失敗しました"
+      rc=1
+      disks=""
+    }
     while read -r d dz; do
       [[ -n "$d" ]] || continue
       bi_gc compute disks delete "$d" --zone "$dz" || rc=1
-    done < <(bi_gc_out compute disks list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,zone.basename())')
+    done <<<"$disks"
   fi
   ((rc == 0)) || bi_log "警告: 削除に失敗した資源があります。'verify-clean' で確認し手動で削除してください"
   return "$rc"

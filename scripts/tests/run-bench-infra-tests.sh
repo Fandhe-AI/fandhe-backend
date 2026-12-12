@@ -64,7 +64,7 @@ check "dry-run: 両 VM に max-run-duration=4h" test "$(grep -c -- '--max-run-du
 check "dry-run: 両 VM に termination-action DELETE" test "$(grep -c -- '--instance-termination-action DELETE' <<<"${out}")" -eq 2
 check "dry-run: ラベル bench-run が両 VM に付く" test "$(grep -c 'bench-run=rtest' <<<"${out}")" -ge 2
 check "dry-run: zone が単一" test "$(grep -o -- '--zone [a-z0-9-]*' <<<"${out}" | sort -u | wc -l | tr -d ' ')" -eq 1
-check "dry-run: 費用見積もりを表示" grep -q '費用見積もり: 5.12 USD' <<<"${out}"
+check "dry-run: 費用見積もりを表示" grep -q '費用見積もり: 5.28 USD' <<<"${out}"
 check "dry-run: 後始末（delete と verify）を表示" grep -q 'instances delete fandhe-bench-rtest-server' <<<"${out}"
 
 # --- 入力検証（exit 2） ---
@@ -88,6 +88,14 @@ rej "予算 10 USD 超の指定" BENCH_GCP_RUN_BUDGET_USD=11
 rej "timeout が max-run 以上" BENCH_RUN_TIMEOUT=4h
 rej "不正な run-id" BENCH_RUN_ID='r;rm'
 rej "大文字の run-id" BENCH_RUN_ID=RTEST
+rej "不正ポート abc" BENCH_SERVER_PORT=abc
+rej "ポート 0" BENCH_SERVER_PORT=0
+rej "ポート 65536" BENCH_SERVER_PORT=65536
+rej "単価 0" BENCH_GCP_USD_PER_VCPU_HOUR=0
+rej "単価が下限未満" BENCH_GCP_USD_PER_VCPU_HOUR=0.01
+rej "ディスク 100GB 超" BENCH_GCP_BOOT_DISK_SIZE=500GB
+rej "ディスク種別が許可外" BENCH_GCP_BOOT_DISK_TYPE=pd-extreme
+rej "先頭 0 の時間（8 進数）" BENCH_GCP_MAX_RUN_DURATION=010h
 rej "watchdog 0 秒" BENCH_WATCHDOG_SECONDS=0
 rej "不正なプロジェクト" BENCH_GCP_PROJECT='a;b'
 
@@ -110,6 +118,21 @@ check "自動生成 run-id は作成失敗でも出力される" test -n "$(grep
 reset
 runner bash "${RUN}" create >/dev/null 2>&1
 check "create 成功時は削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
+
+# --- 既存 run-id との衝突・検索失敗 ---
+reset
+: >"${LOG}.vms"
+runner bash "${RUN}" create >/dev/null 2>&1
+check "既存 run-id の資源がある: create は exit 2" test $? -eq 2
+check "既存 run-id: 既存資源を削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
+check "既存 run-id: 作成しない" bash -c "! grep -q 'instances create' '${LOG}'"
+reset
+: >"${LOG}.vms"
+runner STUB_FAIL_ON="instances list" bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: 検索失敗は非 0（fail-closed）" test $? -ne 0
+reset
+runner BENCH_WATCHDOG_SECONDS=3 bash "${RUN}" --dry-run run -- true >/dev/null 2>&1
+check "dry-run は watchdog を起動しない（孤児 sleep なし）" test $? -eq 0
 
 # --- measure は VM の残り寿命を上限にする ---
 reset
@@ -155,11 +178,6 @@ runner BENCH_SERVER_PORT=8080 STUB_FAIL_ON="/dev/tcp/" bash "${RUN}" run -- true
 check "サーバ未到達: 非 0" test $? -ne 0
 check "サーバ未到達: クライアントのコマンドは走らない" bash -c "! grep -q 'BENCH_SERVER_IP=' '${LOG}'"
 check "サーバ未到達: 削除記録" cleanup_seen
-
-reset
-runner BENCH_SERVER_PORT=abc bash "${RUN}" run -- true >/dev/null 2>&1
-check "BENCH_SERVER_PORT 不正: 非 0" test $? -ne 0
-check "BENCH_SERVER_PORT 不正: 削除記録" cleanup_seen
 
 reset
 runner_bg STUB_SLEEP_ON="compute ssh" bash "${RUN}" run -- true
