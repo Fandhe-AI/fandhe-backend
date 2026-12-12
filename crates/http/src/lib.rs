@@ -16,7 +16,7 @@
 //! - リクエスト解析・検証: [`request`]・[`body`]・[`chunked`]・[`query`]・[`percent`]・[`form`]・
 //!   [`cookie`]・[`location`]・[`extensions`]
 //! - 接続処理: [`connection`]・[`buffer`]・[`socket`]（feature `net`）
-//! - レスポンス: [`response`]・[`error`]
+//! - レスポンス: [`response`]・[`date`]・[`error`]
 //!
 //! 実行時依存は tokio の `io-util` のみ（pay-for-what-you-use。`crates/http/Cargo.toml` 参照）。
 //! feature `net` を有効化すると tokio `net` が追加され、[`socket`] が公開される。
@@ -27,6 +27,7 @@ pub mod buffer;
 pub mod chunked;
 pub mod connection;
 pub mod cookie;
+pub mod date;
 pub mod error;
 pub mod extensions;
 pub mod form;
