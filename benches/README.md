@@ -976,7 +976,7 @@ may-minihttp は上流が `httparse` 結果の `transmute`・`get_unchecked` 等
 | 項目 | fandhe | xitca-web 0.8.3 | may_minihttp 0.1.11 |
 |------|--------|-----------------|---------------------|
 | 最大ヘッダ数 | 100（`MAX_HEADER_COUNT`） | 64 | 16（`MAX_HEADERS`、超過は解析エラー） |
-| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） | 上限なし（バッファは 32 KiB 単位で伸長） |
+| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） | 上限なし（バッファは 32 KiB 単位で伸長。設定・フックなし。単一の巨大ヘッダでメモリ枯渇しうるため `may-minihttp-ref` は `BIND_ADDR` がループバック以外なら起動を拒否する） |
 | body 上限 | 1 MiB（`MAX_BODY_BYTES`） | `Json` extractor 1 MiB | 上流は無し。`may-minihttp-ref` は `/echo` のみ 1 MiB（宣言長・読み取り量とも、超過は本文を読まず 500） |
 | keep-alive / ヘッド受信タイムアウト | 読み取り 30 秒（`DEFAULT_READ_TIMEOUT`） | 各 5 秒 | なし |
 | 接続あたりの最大リクエスト数・最大接続数 | 1,000 / 10,000 | 未確認（設定項目なし） | なし |

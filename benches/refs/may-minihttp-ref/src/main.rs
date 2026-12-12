@@ -24,6 +24,11 @@
 //!
 //! # 実行モデルと既知の制約
 //!
+//! - **リクエストヘッドの上限が無い**: 上流 0.1.11 の `HttpServer::start` は受信バッファを
+//!   32 KiB 単位で際限なく伸長し（`Service::call` 到達前）、設定・フックも公開されていない。
+//!   単一の巨大ヘッダでメモリを枯渇させられるため、本バイナリは計測専用とし、`BIND_ADDR` が
+//!   ループバック以外なら起動を拒否する（`is_loopback_addr`）。前段プロキシ等で上限を足すと
+//!   計測対象が変わるため行わない。この限界は `benches/README.md` に記録している
 //! - may のスタックフルコルーチン（ワーカ数は既定の論理コア数、`may::config()` は未変更）
 //! - `Server: M` と `Date` を常に付与する。上限は最大ヘッダ数 16。ヘッド・body の上限は
 //!   上流に無い（`Content-Length` が不正な値だと上流は panic しうる）
@@ -180,7 +185,24 @@ fn is_json_content_type(value: Option<&[u8]>) -> bool {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    essence == "application/json" || essence.ends_with("+json")
+    // `type "/" subtype` の構文を検証し、`application` 型の `json` / `+json` のみ受理する
+    // （axum の `Json` 抽出と同じ。`text/example+json` や `/` なしの値は拒否）。
+    let Some((ty, sub)) = essence.split_once('/') else {
+        return false;
+    };
+    let is_token = |t: &str| {
+        !t.is_empty()
+            && t.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"!#$&-^_.+%*'`|~".contains(&c))
+    };
+    ty == "application" && is_token(sub) && (sub == "json" || sub.ends_with("+json"))
+}
+
+/// `BIND_ADDR` がループバックか。上流にヘッド上限が無く（下記の既知の制約）、非ループバックへ
+/// 公開すると単一の巨大ヘッダでメモリを枯渇させられるため、ループバック以外は起動時に拒否する。
+fn is_loopback_addr(addr: &str) -> bool {
+    addr.parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback())
 }
 
 /// `POST /echo` の処理。JSON 以外の `Content-Type`・不正 JSON は 400 で拒否する
@@ -252,6 +274,11 @@ impl HttpService for Service {
 fn main() -> io::Result<()> {
     // 既定でループバックのみにバインドし、計測専用バイナリを外部公開しない。
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3007".to_string());
+    if !is_loopback_addr(&addr) {
+        return Err(io::Error::other(format!(
+            "BIND_ADDR={addr} はループバックではない（上流にヘッド上限が無いため拒否）"
+        )));
+    }
     let server = HttpServer(Service).start(&addr)?;
     println!("may-minihttp-ref listening on {addr}");
     // コルーチンの join 失敗（panic）は入出力エラーとして返す。
@@ -343,6 +370,32 @@ mod tests {
     }
 
     #[test]
+    fn json_content_type_requires_application_type() {
+        let ok = |v: &str| is_json_content_type(Some(v.as_bytes()));
+        assert!(ok("application/json"));
+        assert!(ok("application/vnd.api+json; charset=utf-8"));
+        for bad in [
+            "text/example+json",
+            "example+json",
+            "application/",
+            "application/x/json",
+            "/json",
+            "application/jsonx",
+            "application/ json",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn loopback_only_bind() {
+        assert!(is_loopback_addr("127.0.0.1:3007"));
+        assert!(is_loopback_addr("[::1]:3007"));
+        assert!(!is_loopback_addr("0.0.0.0:3007"));
+        assert!(!is_loopback_addr("localhost"));
+    }
+
+    #[test]
     fn routes_decode_percent_encoding() {
         check(route("GET", "/hello/A%20B"), 200, Some(TEXT), "Hello, A B!");
         check(
@@ -431,8 +484,45 @@ mod tests {
         c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .expect("timeout");
         c.write_all(big.as_bytes()).expect("write");
-        let mut buf = [0u8; 64];
-        let n = c.read(&mut buf).expect("read");
-        assert!(buf[..n].starts_with(b"HTTP/1.1 500"), "{:?}", &buf[..n]);
+        // 応答全体（ヘッドと `Content-Length` 分の本文）を読んで検証する。
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let n = c.read(&mut chunk).expect("read");
+            assert_ne!(n, 0, "closed before full response");
+            out.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&out);
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Content-Length: "))
+                    .map(|v| v.trim().parse::<usize>().expect("content-length"))
+                    .expect("Content-Length header");
+                if body.len() >= len {
+                    break;
+                }
+            }
+        }
+        let r = String::from_utf8(out).expect("utf-8 response");
+        assert!(
+            r.starts_with("HTTP/1.1 500 Internal Server Error\r\n"),
+            "{r}"
+        );
+        assert!(!r.contains("Content-Type:"), "{r}");
+        let (head, body) = r.split_once("\r\n\r\n").expect("head/body");
+        let len: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("Content-Length: "))
+            .expect("Content-Length")
+            .trim()
+            .parse()
+            .expect("len");
+        assert_eq!(body.len(), len, "{r}");
+        assert_eq!(len, 23, "{r}");
+        assert_eq!(body, "content-length rejected", "{r}");
+        assert!(
+            head.contains("Server: M\r\n") && head.contains("Date: "),
+            "{r}"
+        );
     }
 }
