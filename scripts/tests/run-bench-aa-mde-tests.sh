@@ -151,7 +151,12 @@ AA_TEST_BUSY="${TMP}/busy" bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "静穏未達は BLOCKED(exit 2) で記録して止まる" [ $? -eq 2 ]
 bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "resume で続きから全件そろう" [ "$(grep -c . "${RD}/sessions.jsonl")" -eq 4 ]
-AA_ANALYZE_ARGS="--min-n 2" bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an.json" >/dev/null 2>&1
+# analyze は最低段 N=20 を要する（min_n 未満の段は評価しない）。20 件/系統の別 run で検証する。
+RD2="${TMP}/run2"
+bash "${AA}" run --run-dir "${RD2}" --sessions-per-arm 20 --seed 3 --max-sessions 2 >/dev/null 2>&1
+AA_TEST_BUSY="${TMP}/busy" bash "${AA}" resume --run-dir "${RD2}" >/dev/null 2>&1
+bash "${AA}" resume --run-dir "${RD2}" --max-sessions 100 >/dev/null 2>&1
+AA_ANALYZE_ARGS="--min-n 2 --boot 200 --fp-reps 20 --fp-boot 100" bash "${AA}" analyze --run-dir "${RD2}" --out "${TMP}/an.json" >/dev/null 2>&1
 check "analyze が blocked.jsonl の件数を blocked_sessions へ反映する" bash -c "jq -e '.analysis.blocked_sessions == 1' '${TMP}/an.json' >/dev/null"
 check "meta に許可リスト外の環境項目を含まない" bash -c "! grep -q 'secret\|hostname' '${RD}/meta.json'"
 check "記録に絶対パス・.. を含まない" bash -c "! grep -q '/home\|\\.\\.' '${RD}/sessions.jsonl'"
@@ -194,6 +199,29 @@ bash "${AA}" run --run-dir "${TMP}/zero" --sessions-per-arm 0 --seed 1 >/dev/nul
 check "--sessions-per-arm 0 は拒否" [ $? -eq 2 ]
 check "拒否時に schedule.json が残らない" [ ! -e "${TMP}/zero/schedule.json" ]
 rm -f "${RD}/meta.merged.json"
+
+# --- 悪意ある schedule（arm / index）の拒否（パス脱出の防止） ---
+EVIL="${TMP}/evil"
+bash "${AA}" run --run-dir "${EVIL}" --sessions-per-arm 2 --seed 3 --max-sessions 0 >/dev/null 2>&1
+mkdir -p "${TMP}/victim-dir"
+jq '.order[0].arm = "A/../../../victim"' "${EVIL}/schedule.json" >"${EVIL}/s.tmp" && mv "${EVIL}/s.tmp" "${EVIL}/schedule.json"
+py check-schedule --file "${EVIL}/schedule.json" >/dev/null 2>&1
+check "py check-schedule は不正 arm を拒否" [ $? -eq 1 ]
+bash "${AA}" resume --run-dir "${EVIL}" >/dev/null 2>&1
+check "resume は不正 arm の schedule を拒否" [ $? -eq 2 ]
+check "不正 arm でも run-dir 外へ書かない" [ ! -e "${TMP}/victim-dir/points.jsonl" ] 
+jq '.order[0].arm = "A" | .order[1].index = 7' "${EVIL}/schedule.json" >"${EVIL}/s.tmp" && mv "${EVIL}/s.tmp" "${EVIL}/schedule.json"
+py check-schedule --file "${EVIL}/schedule.json" >/dev/null 2>&1
+check "py check-schedule は不正 index を拒否" [ $? -eq 1 ]
+
+# --- --min-n は解析段の下限（該当段が無ければ fail-closed） ---
+gen "${TMP}/minn" 40 0.002 0
+py analyze --sessions "${TMP}/minn/sessions.jsonl" --meta "${TMP}/minn/meta.json" --seed t --boot 200 --fp-reps 20 --fp-boot 100 --min-n 40 >"${TMP}/minn.json"
+check "--min-n 40 は N=40 未満の段を評価しない" python3 -E -c '
+import json,sys
+d=json.load(open(sys.argv[1])); sys.exit(0 if all(s["n_per_arm"]>=40 for s in d["stages"]) else 1)' "${TMP}/minn.json"
+py analyze --sessions "${TMP}/minn/sessions.jsonl" --meta "${TMP}/minn/meta.json" --seed t --boot 200 --fp-reps 20 --fp-boot 100 --min-n 45 >/dev/null 2>&1
+check "該当する評価段が無ければ fail-closed" [ $? -eq 1 ]
 
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

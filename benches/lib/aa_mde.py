@@ -135,6 +135,23 @@ def make_schedule(seed, pairs):
     return {"schema": SCHEMA + "-schedule", "seed": seed, "sessions_per_arm": pairs, "order": order}
 
 
+def validate_schedule(doc):
+    """予定表を検証する。index は位置と一致する整数、arm は "A" か "B" のみ（パス連結に使うため fail-closed）。"""
+    if not isinstance(doc, dict) or not isinstance(doc.get("order"), list) or not doc["order"]:
+        raise InputError("schedule の order が不正")
+    if len(doc["order"]) > 1000:
+        raise InputError("schedule の order が大きすぎる")
+    for pos, e in enumerate(doc["order"]):
+        if not isinstance(e, dict):
+            raise InputError("schedule の要素が object でない（%d）" % pos)
+        if not is_int(e.get("index")) or e["index"] != pos:
+            raise InputError("schedule の index が不正（%d）" % pos)
+        if e.get("arm") not in ("A", "B") or not isinstance(e.get("arm"), str):
+            raise InputError("schedule の arm が A/B でない（%d）" % pos)
+        if not is_int(e.get("pair")) or e["pair"] < 0:
+            raise InputError("schedule の pair が不正（%d）" % pos)
+
+
 def percentile(sorted_vals, q):
     idx = q * (len(sorted_vals) - 1)
     lo = math.floor(idx)
@@ -238,7 +255,10 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_
     avail = min(per_arm.values())
     if avail < min_n:
         raise InputError("系統あたりセッション数 %d が最低 N=%d に未達（未完了。計測を続けること）" % (avail, min_n))
-    stages = [n for n in stages if n <= avail] or [avail]
+    # 評価する段は min_n <= n <= avail のみ（min_n は解析段の下限。該当が無ければ fail-closed）。
+    stages = [n for n in stages if min_n <= n <= avail]
+    if not stages:
+        raise InputError("min_n=%d 以上かつ系統あたり %d 以下の評価段が無い（未完了。計測を続けるか --min-n を見直すこと）" % (min_n, avail))
     result_stages = []
     prev_mde = {}
     chosen = None
@@ -450,6 +470,7 @@ def usage():
     sys.stderr.write(
         "使い方: aa_mde.py schedule --seed S --pairs N\n"
         "        aa_mde.py analyze --sessions F --meta F --seed S [--boot N] [--fp-reps N] [--fp-boot N] [--util-min X] [--min-n N]\n"
+        "        aa_mde.py check-schedule --file F\n"
         "        aa_mde.py render --input F\n")
     return 2
 
@@ -484,6 +505,13 @@ def main(argv):
                 raise InputError("meta が object でない")
             sessions = load_sessions(sp)
             sys.stdout.write(dump(analyze(sessions, meta, seed, boot, fpr, fpb, util, STAGES_N, min_n)))
+        elif cmd == "check-schedule":
+            path = get_opt(args, "--file", None)
+            if not path:
+                return usage()
+            doc = parse_json(load_json_file(path))
+            check_strings(doc)
+            validate_schedule(doc)
         elif cmd == "render":
             path = get_opt(args, "--input", None)
             if not path:

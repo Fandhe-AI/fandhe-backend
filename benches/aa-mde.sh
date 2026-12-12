@@ -146,6 +146,7 @@ if [ "${MODE}" = "extend" ]; then
     command -v jq >/dev/null 2>&1 || die "jq が必要"
     [ -f "${RUN_DIR}/schedule.json" ] && [ -f "${RUN_DIR}/meta.json" ] || die "schedule.json / meta.json が無い（先に run）"
     seed="$(jq -r '.harness.seed // empty' "${RUN_DIR}/meta.json")"
+    py check-schedule --file "${RUN_DIR}/schedule.json" || die "schedule.json が不正"
     cur="$(jq -r '.sessions_per_arm' "${RUN_DIR}/schedule.json")"
     [ -n "${seed}" ] || die "meta.json に seed が無い"
     [ "${PAIRS}" -gt "${cur}" ] || die "--sessions-per-arm は現在の ${cur} より大きくしてください"
@@ -230,6 +231,7 @@ if [ "${MODE}" = "run" ]; then
           schedule: {}}' >"${RUN_DIR}/meta.json"
 else
     [ -f "${RUN_DIR}/schedule.json" ] || die "schedule.json が無い（先に run）"
+    py check-schedule --file "${RUN_DIR}/schedule.json" || die "schedule.json が不正（index/arm の検証に失敗）"
     # 計測に使う 2 系統のバイナリが run 時と同一であることを確かめる（差し替え検知）。
     want_sha="$(jq -r '.environment.binary_sha256 // empty' "${RUN_DIR}/meta.json")"
     [ -n "${want_sha}" ] || die "meta.json に binary_sha256 が無い"
@@ -246,6 +248,8 @@ acquire_exclusive_lock || die "専有ロックを取得できない（BLOCKED）
 done_count=0
 total="$(jq '.order | length' "${RUN_DIR}/schedule.json")"
 while IFS=$'\t' read -r idx arm; do
+    # 多重防御: 予定表の値はパスへ連結する前に再検査する。
+    [[ "${idx}" =~ ^[0-9]+$ ]] && [[ "${arm}" =~ ^[AB]$ ]] || die "schedule.json の index/arm が不正"
     found="$(jq -c --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/sessions.jsonl" 2>/dev/null || true)"
     if [ -n "${found}" ]; then
         continue
