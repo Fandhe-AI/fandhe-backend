@@ -410,7 +410,7 @@ index abd2ea1..928d60c 100644
 +    /// 時刻取得の回数を、同一スレッドのカウンタ差分から数える（`crate::clock::counter`）。
 +    ///
 +    /// keep-alive で `n` 本のリクエストを送り、クライアントの EOF で閉じさせて
-+    /// `(単調時計の回数, 壁時計の回数)` を返す。接続あたりの回数は、開始時の 2 回と
++    /// `(単調時計の回数, 壁時計の回数)` を返す。接続あたりの回数は、開始時の読み取り（この層では 2 回、01 適用後は 1 回）と
 +    /// EOF を読む最後の反復を含む。
 +    async fn clock_reads(server: &Server, n: usize) -> (u64, u64) {
 +        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -509,7 +509,7 @@ index abd2ea1..928d60c 100644
 +        }
 +    }
 +
-+    /// 2 本の keep-alive リクエストを送り、`shutdown_flag` を `before` で事前に立てた接続の
++    /// 2 本の keep-alive リクエストを送り、`shutdown_flag` を呼び出し側で事前に立てた接続の
 +    /// 応答全文を返す。
 +    async fn shutdown_roundtrip(server: &Server, flag: &Arc<AtomicBool>) -> String {
 +        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};

@@ -1197,6 +1197,11 @@ fandhe-backend/
 │   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
 │   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
 │   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
+│   ├── spikes/zero-tax/time/           # S3 時刻取得スパイク（イシュー #1105。接続ループの時刻取得を減らす。
+│   │                                    # `00-baseline-instrument.patch`〔計数・純関数化、挙動不変〕と
+│   │                                    # `01-share-now.patch`〔時刻の共有〕を `BASE_REV` へ一時展開して
+│   │                                    # 適用する。作業ツリーの `crates/` は変更しない、CI 非対象。
+│   │                                    # 実行は `run.sh`〔`--test` / `--count` / `--build-bench`〕）
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。

@@ -71,6 +71,8 @@ prepare() {
 }
 
 target="${CARGO_TARGET_DIR:-$tmp_root/target}"
+# ビルドは別ディレクトリで行うため、相対パスだと取り出し元とずれる。絶対パスへ揃える。
+case "$target" in /*) ;; *) target="$PWD/$target" ;; esac
 export CARGO_TARGET_DIR="$target"
 
 if [ "$layer" = base ] && [ "$do_count" -eq 1 ]; then
