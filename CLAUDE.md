@@ -1197,6 +1197,9 @@ fandhe-backend/
 │   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
 │   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
 │   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
+│   ├── spikes/zero-tax/                # S3 フレームワーク税のスパイク（イシュー #1103）。`crates/` は変更せず、
+│   │                                    # 項目ごとのパッチ（`derived-flags/` = 登録済み拡張点から導出したフラグで
+│   │                                    # 未登録処理を飛ばす）を `variant.sh` が BASE へ当てて検証・ビルドする。CI 非対象
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。
