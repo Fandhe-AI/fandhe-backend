@@ -298,6 +298,13 @@ t = v.render(doc)
 sys.exit(0 if "loadgen_bound=3" in t and "invalid=4" in t and "有効データ不足" in t else 1)' "${ROOT}"
 check "render: 有効データ不足の比較でも除外件数と理由（両系統）を出す" [ $? -eq 0 ]
 
+# --- schedule の件数上限（pairs × 系統数 <= MAX_SCHEDULE）---
+SCH=("${ROOT}/benches/lib/aa_mde.py" schedule --seed s)
+check "schedule: 3 系統 pairs=334（1002 件）は拒否し何も出力しない" bash -c "out=\$(python3 -E '${SCH[0]}' schedule --seed s --pairs 334 --arms A,A2,B 2>/dev/null); rc=\$?; [ \$rc -eq 2 ] && [ -z \"\$out\" ]"
+check "schedule: 3 系統 pairs=333（999 件）は受理" bash -c "python3 -E '${SCH[0]}' schedule --seed s --pairs 333 --arms A,A2,B | jq -e '.order | length == 999' >/dev/null"
+check "schedule: 2 系統 pairs=500（1000 件）は受理、501 は拒否（exit 2）" bash -c "python3 -E '${SCH[0]}' schedule --seed s --pairs 500 >/dev/null && [ \$(python3 -E '${SCH[0]}' schedule --seed s --pairs 501 >/dev/null 2>&1; echo \$?) -eq 2 ]"
+check "schedule: 全角数字の pairs は拒否（exit 2）" bash -c "python3 -E '${SCH[0]}' schedule --seed s --pairs ２ >/dev/null 2>&1; [ \$? -eq 2 ]"
+
 check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
 if command -v shellcheck >/dev/null 2>&1; then
     check "shellcheck" shellcheck -x -S warning "${AA}"

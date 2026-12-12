@@ -514,13 +514,18 @@ def main(argv):
     try:
         if cmd == "schedule":
             seed, pairs = get_opt(args, "--seed", None), get_opt(args, "--pairs", None)
-            if seed is None or pairs is None or not pairs.isdigit() or int(pairs) < 1 or int(pairs) > 500:
+            if seed is None or pairs is None or not (pairs.isascii() and pairs.isdigit()) or len(pairs) > 9 or int(pairs) < 1:
                 return usage()
             arms = get_opt(args, "--arms", None)
             arm_list = arms.split(",") if arms else None
             if arm_list and (len(set(arm_list)) != len(arm_list) or not all(ARM_RE.match(a) for a in arm_list)):
                 return usage()
-            sys.stdout.write(dump(make_schedule(seed, int(pairs), arm_list)))
+            # 生成前に総数（pairs × 系統数）を MAX_SCHEDULE と照合し、生成後も validate_schedule を通す
+            if int(pairs) * len(arm_list or ("A", "B")) > MAX_SCHEDULE:
+                return usage()
+            doc = make_schedule(seed, int(pairs), arm_list)
+            validate_schedule(doc)
+            sys.stdout.write(dump(doc))
         elif cmd == "analyze":
             sp, mp, seed = get_opt(args, "--sessions", None), get_opt(args, "--meta", None), get_opt(args, "--seed", None)
             if not (sp and mp and seed):
