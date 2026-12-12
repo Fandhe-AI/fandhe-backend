@@ -726,6 +726,13 @@ jobs:
       - name: run-dep-audit-accept-tests.sh（dep-audit-accept.sh のセルフテスト）
         run: bash scripts/tests/run-dep-audit-accept-tests.sh
 
+      # イシュー #1080: ベンチ比較実装のビルド設定（root と benches/refs の
+      # `[profile.bench-compare]`）の一致検査とそのセルフテスト。cargo ビルド不要。
+      - name: run-bench-build-profile-tests.sh（ビルド設定一致検査のセルフテスト）
+        run: bash scripts/tests/run-bench-build-profile-tests.sh
+      - name: build-compare.sh --check-only（ベンチ比較実装のビルド設定一致検査）
+        run: bash benches/build-compare.sh --check-only
+
       # TASK-13.1（#49）: extension-closure-check.sh（拡張点への変更影響範囲閉包の機械判定）
       # のセルフテスト。
       - name: run-extension-closure-tests.sh（extension-closure-check.sh のセルフテスト）

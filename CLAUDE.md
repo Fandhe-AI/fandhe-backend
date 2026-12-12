@@ -1130,6 +1130,10 @@ fandhe-backend/
 │   │                                    # 比較で退行を検知する。`--check`（ベースライン比較、
 │   │                                    # ci.yml `microbench` ジョブが使用）・
 │   │                                    # `--update-baseline`（レビュー承認前提）に対応
+│   ├── build-compare.sh                # 全比較実装を `bench-compare` プロファイル（LTO fat・
+│   │                                    # codegen-units=1・panic=unwind、イシュー #1080）でビルドし
+│   │                                    # 設定ダンプを出力。一致検査は `lib/build-profile.sh`
+│   │                                    # （`bench-compare.sh` が `BUILD_PROFILE_JSON` で照合）
 │   ├── bench-adversarial.sh            # M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・
 │   │                                    # 接続保持）の計測ハーネス（イシュー #1085）。loopback のリテラル
 │   │                                    # IP 限定のガード付き。結果 JSON（スキーマ v1）を出力し判定は持たない。
