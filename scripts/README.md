@@ -86,6 +86,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-infra-tests.sh` | `benches/infra/`（gcloud の 2 台構成作成・計測・削除）のオフライン・セルフテスト（gcloud スタブでの dry-run・trap 後始末・費用上限拒否。イシュー #1077） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-aa-mde-tests.sh` | `benches/aa-mde.sh` と `benches/lib/aa_mde.py` のオフライン・セルフテスト（合成データの解析・停止則・異常系・run/resume。イシュー #1073） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガードのセルフテスト（計測・ビルド不要。イシュー #1086） | CI からは呼ばれない（手動実行） |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |

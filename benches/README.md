@@ -54,6 +54,7 @@ cargo build --release --bin axum-ref
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
 | `aa-mde.sh` | dev-box02 で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
+| `infra/run.sh` | gcloud でサーバ + 負荷生成機の 2 台構成を作り・測り・消す。手動実行専用で、trap・VM 自身の上限・残存 0 件確認の多段停止を持つ（イシュー #1077）。詳細は [`infra/README.md`](infra/README.md) |
 | `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
 | `bench-pipeline.sh` | M2（HTTP/1.1 pipelining、深さ 16）の計測雛形（イシュー #1084）。wrk + `lib/pipeline.lua`。wrk が無ければ案内して終了コード 2。事前検査で深さ分の応答が返ることを確認する |
 

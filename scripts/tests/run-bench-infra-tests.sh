@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# benches/infra/run.sh のオフライン・セルフテスト（イシュー #1077）。
+# gcloud はスタブに差し替え、本物の GCP には一切触れない。手動実行専用（CI 非配線）。
+# 実行: bash scripts/tests/run-bench-infra-tests.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+RUN="${ROOT}/benches/infra/run.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+
+BIN="${TMP}/bin"
+LOG="${TMP}/calls.log"
+mkdir -p "${BIN}"
+# スタブ: 呼び出しを記録。VM は create/delete で状態を持つ。STUB_LEFTOVER=1 なら list が 1 件返す。STUB_FAIL_ON=<語> でその呼び出しを失敗、
+# STUB_SLEEP_ON=<語> でその呼び出しを 8 秒ブロックする。
+cat >"${BIN}/gcloud" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"${STUB_LOG}"
+case "$*" in *"${STUB_SLEEP_ON:-__none__}"*) sleep 8 ;; esac
+case "$*" in *"${STUB_FAIL_ON:-__none__}"*) exit 1 ;; esac
+STATE="${STUB_LOG}.vms"
+case "$*" in
+  *"instances create"*) : >"${STATE}" ;;
+  *"instances delete"*) rm -f "${STATE}" ;;
+  *"instances describe"*creationTimestamp*) printf "%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_MAX_RUN_SEC:-14400}" ;;
+  *"instances describe"*) echo 10.0.0.2 ;;
+  *" list "*)
+    # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
+    if [[ "$*" == *" AND "* && "$*" == *" OR "* ]]; then
+      f="${*#*--filter=}"
+      if [[ "$f" != *"("*") OR "* ]]; then echo "Parenthesis grouping is required when AND and OR are combined" >&2; exit 1; fi
+    fi
+    if [[ "${STUB_LEFTOVER:-0}" == 1 ]]; then echo "fandhe-bench-x-server"; fi
+    if [[ -e "${STATE}" && "$*" == *"instances list"* ]]; then echo "fandhe-bench-rtest-server asia-northeast1-b"; fi
+    ;;
+esac
+exit 0
+STUB
+chmod +x "${BIN}/gcloud"
+
+# 共通環境。PATH 先頭にスタブを置く（本物の gcloud より優先）。
+runner() { # runner <env...> -- <args...>
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+    BENCH_RUN_ID=rtest "$@"
+}
+# バックグラウンド起動（$! が bash 本体の PID になる。bash 起動時に無視される SIGINT は perl で既定へ戻す）
+runner_bg() {
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+    BENCH_RUN_ID=rtest "$@" >/dev/null 2>&1 &
+}
+reset() { : >"${LOG}"; rm -f "${LOG}.vms"; }
+
+# --- dry-run ---
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
+  bash "${RUN}" --dry-run run -- echo hi 2>&1)"
+check "dry-run は gcloud が PATH に無くても成功" test $? -eq 0
+check "dry-run: 両 VM に max-run-duration=4h" test "$(grep -c -- '--max-run-duration 4h' <<<"${out}")" -eq 2
+check "dry-run: 両 VM に termination-action DELETE" test "$(grep -c -- '--instance-termination-action DELETE' <<<"${out}")" -eq 2
+check "dry-run: ラベル bench-run が両 VM に付く" test "$(grep -c 'bench-run=rtest' <<<"${out}")" -ge 2
+check "dry-run: zone が単一" test "$(grep -o -- '--zone [a-z0-9-]*' <<<"${out}" | sort -u | wc -l | tr -d ' ')" -eq 1
+check "dry-run: 費用見積もりを表示" grep -q '費用見積もり: 5.28 USD' <<<"${out}"
+check "dry-run: 後始末（delete と verify）を表示" grep -q 'instances delete fandhe-bench-rtest-server' <<<"${out}"
+
+# --- 入力検証（exit 2） ---
+rej() { # rej <label> <env-assignments...>
+  local label="$1"
+  shift
+  reset
+  runner "$@" bash "${RUN}" create >/dev/null 2>&1
+  local rc=$?
+  check "拒否(exit 2): ${label}" test "${rc}" -eq 2
+  check "拒否時は gcloud を呼ばない: ${label}" test ! -s "${LOG}"
+}
+env -i PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" bash "${RUN}" create >/dev/null 2>&1
+check "拒否(exit 2): 必須環境変数なし" test $? -eq 2
+rej "c3/c4 以外" BENCH_GCP_SERVER_MACHINE=n2-standard-8
+rej "サーバが 8 vCPU でない" BENCH_GCP_SERVER_MACHINE=c3-standard-4
+rej "クライアントが 16 vCPU 超" BENCH_GCP_CLIENT_MACHINE=c3-standard-22
+rej "クライアントが 8 未満" BENCH_GCP_CLIENT_MACHINE=c3-standard-4
+rej "費用が上限超過" BENCH_GCP_MAX_RUN_DURATION=12h BENCH_RUN_TIMEOUT=11h
+rej "予算 10 USD 超の指定" BENCH_GCP_RUN_BUDGET_USD=11
+rej "timeout が max-run 以上" BENCH_RUN_TIMEOUT=4h
+rej "不正な run-id" BENCH_RUN_ID='r;rm'
+rej "大文字の run-id" BENCH_RUN_ID=RTEST
+rej "不正ポート abc" BENCH_SERVER_PORT=abc
+rej "ポート 0" BENCH_SERVER_PORT=0
+rej "ポート 65536" BENCH_SERVER_PORT=65536
+rej "単価 0" BENCH_GCP_USD_PER_VCPU_HOUR=0
+rej "単価が下限未満" BENCH_GCP_USD_PER_VCPU_HOUR=0.01
+rej "ディスク 100GB 超" BENCH_GCP_BOOT_DISK_SIZE=500GB
+rej "ディスク種別が許可外" BENCH_GCP_BOOT_DISK_TYPE=pd-extreme
+rej "先頭 0 の時間（8 進数）" BENCH_GCP_MAX_RUN_DURATION=010h
+rej "watchdog 0 秒" BENCH_WATCHDOG_SECONDS=0
+rej "不正なプロジェクト" BENCH_GCP_PROJECT='a;b'
+
+# --- 正常な create ---
+reset
+runner bash "${RUN}" create >/dev/null 2>&1
+check "create 成功" test $? -eq 0
+check "create: instances create が 2 回" test "$(grep -c 'instances create' "${LOG}")" -eq 2
+
+# --- 単独 create の失敗時後始末・run-id の事前出力 ---
+reset
+out="$(runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" create 2>/dev/null)"
+check "create 2 台目失敗: 非 0" test $? -ne 0
+check "create 2 台目失敗: 作成済み VM を削除" grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"
+check "create 2 台目失敗: run-id を出力" test "${out}" = rtest
+reset
+out="$(env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+  STUB_FAIL_ON="instances create" bash "${RUN}" create 2>/dev/null)"
+check "自動生成 run-id は作成失敗でも出力される" test -n "$(grep -E '^r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' <<<"${out}")"
+reset
+runner bash "${RUN}" create >/dev/null 2>&1
+check "create 成功時は削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
+
+# --- 所有ラベル（同時実行で他の実行の資源を消さない）・ポリシーの削除先リージョン ---
+reset
+runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" create >/dev/null 2>&1
+check "所有ラベル: 作成時に bench-owner を付ける" grep -q 'instances create fandhe-bench-rtest-server.*bench-owner=o[0-9a-f]\{16\}' "${LOG}"
+check "所有ラベル: 後始末の検索は自分の bench-owner に限定" grep -q 'instances list --filter=labels.bench-run=rtest AND labels.purpose=fandhe-bench AND labels.bench-owner=o[0-9a-f]\{16\}' "${LOG}"
+check "所有ラベル: 後始末は名前接頭辞でのディスク・ポリシー一括削除をしない" bash -c "! grep -q 'name~' '${LOG}' || ! grep -q 'disks delete' '${LOG}'"
+check "所有ラベル: ディスク検索は所有 VM のゾーンに限定" grep -q 'disks list --zones=asia-northeast1-b --filter=name="fandhe-bench-rtest-server"' "${LOG}"
+reset
+runner BENCH_GCP_COMPACT_PLACEMENT=1 STUB_FAIL_ON="instances create fandhe-bench-rtest-server" bash "${RUN}" create >/dev/null 2>&1
+check "ポリシー作成に成功した実行は自分のポリシーを削除" grep -q 'resource-policies delete fandhe-bench-rtest-place' "${LOG}"
+reset
+runner BENCH_GCP_COMPACT_PLACEMENT=1 STUB_FAIL_ON="resource-policies create" bash "${RUN}" create >/dev/null 2>&1
+check "ポリシー作成に失敗（他の実行と衝突）した実行はポリシーを削除しない" bash -c "! grep -q 'resource-policies delete' '${LOG}'"
+reset
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: ポリシー検索結果に region を含める" grep -q "resource-policies list .*value(name,region.basename())" "${LOG}"
+
+# --- 既存 run-id との衝突・検索失敗 ---
+reset
+: >"${LOG}.vms"
+runner bash "${RUN}" create >/dev/null 2>&1
+check "既存 run-id の資源がある: create は exit 2" test $? -eq 2
+check "既存 run-id: 既存資源を削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
+check "既存 run-id: 作成しない" bash -c "! grep -q 'instances create' '${LOG}'"
+reset
+: >"${LOG}.vms"
+runner STUB_FAIL_ON="instances list" bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: 検索失敗は非 0（fail-closed）" test $? -ne 0
+reset
+runner BENCH_WATCHDOG_SECONDS=3 bash "${RUN}" --dry-run run -- true >/dev/null 2>&1
+check "dry-run は watchdog を起動しない（孤児 sleep なし）" test $? -eq 0
+
+# --- measure は VM の残り寿命を上限にする ---
+reset
+runner STUB_CREATED_AGO=14300 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "残り寿命不足: measure は非 0" test $? -ne 0
+check "残り寿命不足: bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+reset
+runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "残り寿命 1000 秒: 成功" test $? -eq 0
+check "残り寿命から計測の timeout を算出" grep -Eq 'kill-after=30s 8[5-8][0-9]s' "${LOG}"
+
+reset
+runner STUB_MAX_RUN_SEC=3600 STUB_CREATED_AGO=3500 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "実際の max-run-duration（1h）で期限判定: 既定 4h の環境でも拒否" test $? -ne 0
+check "実際の max-run-duration: 拒否時は bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+reset
+runner STUB_MAX_RUN_SEC=none bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "稼働上限を取得できなければ fail-closed" test $? -ne 0
+
+# --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
+cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }
+cleanup_once() { test "$(grep -c 'instances delete fandhe-bench-rtest-server' "${LOG}")" -eq 1; }
+
+reset
+runner bash "${RUN}" run -- true >/dev/null 2>&1
+check "run 成功時に削除と確認が走る" cleanup_seen
+check "run 成功時 cleanup は 1 回" cleanup_once
+
+reset
+runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" run -- true >/dev/null 2>&1
+check "2 台目の作成失敗: 非 0 かつ削除が走る" test $? -ne 0
+check "2 台目の作成失敗: 削除記録" cleanup_seen
+
+reset
+runner STUB_FAIL_ON="compute ssh" bash "${RUN}" run -- true >/dev/null 2>&1
+rc=$?
+check "measure 失敗: 非 0" test "${rc}" -ne 0
+check "measure 失敗: 削除記録" cleanup_seen
+
+reset
+runner STUB_FAIL_ON="--command=cd ~/fandhe-backend && BENCH_SERVER_IP" bash "${RUN}" run -- true >/dev/null 2>&1
+check "計測コマンド失敗: 非 0" test $? -ne 0
+check "計測コマンド失敗でも client.out を回収する" grep -q 'compute scp fandhe-bench-rtest-client:client.out' "${LOG}"
+
+reset
+runner BENCH_SERVER_PORT=8080 bash "${RUN}" run -- true >/dev/null 2>&1
+check "BENCH_SERVER_PORT: 到達待ちが走る" grep -q '/dev/tcp/' "${LOG}"
+
+reset
+runner BENCH_SERVER_PORT=8080 STUB_FAIL_ON="/dev/tcp/" bash "${RUN}" run -- true >/dev/null 2>&1
+check "サーバ未到達: 非 0" test $? -ne 0
+check "サーバ未到達: クライアントのコマンドは走らない" bash -c "! grep -q 'BENCH_SERVER_IP=' '${LOG}'"
+check "サーバ未到達: 削除記録" cleanup_seen
+
+reset
+runner_bg STUB_SLEEP_ON="compute ssh" bash "${RUN}" run -- true
+pid=$!
+sleep 2
+kill -TERM "${pid}"
+wait "${pid}"
+check "SIGTERM: 143 で終了" test $? -eq 143
+check "SIGTERM: 削除記録" cleanup_seen
+
+reset
+# shellcheck disable=SC2016
+runner_bg STUB_SLEEP_ON="compute ssh" perl -e '$SIG{INT}="DEFAULT"; exec @ARGV' bash "${RUN}" run -- true
+pid=$!
+sleep 2
+kill -INT "${pid}"
+wait "${pid}"
+check "SIGINT: 130 で終了" test $? -eq 130
+check "SIGINT: 削除記録" cleanup_seen
+
+reset
+runner STUB_SLEEP_ON="compute ssh" BENCH_WATCHDOG_SECONDS=2 bash "${RUN}" run -- true >/dev/null 2>&1
+check "watchdog 期限切れ: 143 で終了" test $? -eq 143
+check "watchdog 期限切れ: 削除記録" cleanup_seen
+
+# --- verify-clean / destroy ---
+reset
+runner STUB_LEFTOVER=1 bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+check "verify-clean: 残存ありで exit 1" test $? -eq 1
+reset
+runner bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+check "verify-clean: 0 件で exit 0" test $? -eq 0
+reset
+runner bash "${RUN}" verify-clean --all >/dev/null 2>&1
+check "verify-clean --all: 0 件で exit 0" test $? -eq 0
+reset
+: >"${LOG}.vms"
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: 見つけた VM を zone 付きで削除" grep -q 'instances delete fandhe-bench-rtest-server --zone asia-northeast1-b' "${LOG}"
+reset
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy は対象 0 件でも成功（冪等）" test $? -eq 0
+
+# --- 未知サブコマンド・budget-alert ---
+runner bash "${RUN}" bogus >/dev/null 2>&1
+check "未知サブコマンドは exit 2" test $? -eq 2
+reset
+out="$(runner BENCH_GCP_BILLING_ACCOUNT=ABCDEF-123456-ABCDEF bash "${RUN}" budget-alert 2>&1)"
+check "budget-alert は既定で表示のみ" grep -q 'budget-amount=50USD' <<<"${out}"
+check "budget-alert は既定で gcloud を呼ばない" test ! -s "${LOG}"
+runner BENCH_GCP_BILLING_ACCOUNT=ABCDEF-123456-ABCDEF bash "${RUN}" budget-alert --aply >/dev/null 2>&1
+check "budget-alert の未知引数は exit 2" test $? -eq 2
+
+# --- 秘密情報・静的検査 ---
+check "秘密のパターンがリポジトリにない" test -z "$(grep -rEn -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '"type": *"service_account"' -e 'AIza[0-9A-Za-z_-]{35}' -e 'ya29\.' -e 'ghp_[A-Za-z0-9]{20}' "${ROOT}/benches/infra" || true)"
+if command -v shellcheck >/dev/null 2>&1; then
+  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${BASH_SOURCE[0]}"
+else
+  echo "SKIP: shellcheck 未導入（brew install shellcheck 等で導入）"
+fi
+
+echo "== PASS=${PASS} FAIL=${FAIL}"
+[[ "${FAIL}" -eq 0 ]]
