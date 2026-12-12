@@ -8,7 +8,7 @@
 # - 使い方: profile-l1.sh   （引数なし。結果は OUT_DIR の summary.json / summary.md）
 # - 環境変数: FANDHE_BIN TOKIO_BIN FANDHE_FP_BIN OUT_DIR PROFILE_PORT PROFILE_WORKERS(既定 "1 2")
 #   PROFILE_CONNS(256) PROFILE_RUNS(3) PROFILE_WARMUP(3) PROFILE_DURATION(10) PROFILE_PERF_DURATION(5)
-#   PERF_EVENT(cycles:u) PERF_FREQ(4999) PROFILE_SERVER_CPU_BASE(0) PROFILE_OHA_CPUS(oha 用 CPU 集合。既定は
+#   PERF_EVENT(cycles:u。user 限定の修飾子 :u 必須、それ以外は拒否) PERF_FREQ(4999) PROFILE_SERVER_CPU_BASE(0) PROFILE_OHA_CPUS(oha 用 CPU 集合。既定は
 #   サーバの次から 4 個) PROFILE_COMMIT(計測対象のコミット SHA) PROFILE_SUMMARIZE_ONLY(=1 で raw/ から summary のみ再生成)
 # - 注意: perf record の負荷は µs/req に混ぜない（サンプル採取なしの区間で CPU 時間を測る）。
 #   privileged コンテナ等の計測専用環境で使う。出力に絶対パス・ホスト名を残さない。
@@ -44,6 +44,15 @@ die() { echo "エラー: $*" >&2; exit 1; }
 validate_integer() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は非負整数である必要があります（現在: $2）"; }
 for v in PORT CONNS RUNS WARMUP DURATION PERF_DURATION PERF_FREQ CPU_BASE; do validate_integer "$v" "${!v}"; done
 for w in ${WORKERS_LIST}; do validate_integer PROFILE_WORKERS "${w}"; done
+# user 時間の内訳を user µs/req に掛けるため、PERF_EVENT は user 限定（修飾子に u を含み k・h を含まない）に限る。
+# 既定値・フォールバックだけでなく、環境変数で明示指定された値（cycles・cpu-clock 等の kernel を含むもの）も拒否する。
+is_user_only_event() {
+    local mod="${1##*:}"
+    [ "${mod}" != "$1" ] && [[ "${mod}" =~ ^[a-zA-Z]+$ ]] && [[ "${mod}" == *u* ]] && [[ "${mod}" != *[kh]* ]]
+}
+if [ "${SUMMARIZE_ONLY}" != "1" ]; then
+    is_user_only_event "${PERF_EVENT}" || die "PERF_EVENT は user 限定（例: cycles:u・cpu-clock:u）にしてください（現在: ${PERF_EVENT}。kernel を含む採取は user µs/req と整合しない）"
+fi
 command -v jq >/dev/null 2>&1 || die "jq が必要です"
 if [ "${SUMMARIZE_ONLY}" = "1" ]; then
     [ -d "${OUT_DIR}/raw" ] || die "OUT_DIR/raw がありません（${OUT_DIR}）"

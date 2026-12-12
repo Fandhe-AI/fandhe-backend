@@ -66,5 +66,15 @@ eq "perf-fold: 連鎖の順序と basename" "$(cut -f2 <<<"${folded}")" \
     "inner<u8>|a.rs:10;outer|b.rs:20;real_sym;recv|c.rs:5"
 if grep -q "/home/\|/Users/" <<<"${folded}"; then ng "perf-fold: 絶対パスが残らない"; else ok "perf-fold: 絶対パスが残らない"; fi
 
+# profile-l1.sh: PERF_EVENT は user 限定のみ受理（検査は perf・バイナリの有無より前）
+for ev in cycles cpu-clock cycles:k cycles:uk cycles:uh cycles:; do
+    msg="$(PERF_EVENT="${ev}" FANDHE_BIN=/nonexistent TOKIO_BIN=/nonexistent bash "${SPIKE}/profile-l1.sh" 2>&1 || true)"
+    if grep -q "user 限定" <<<"${msg}"; then ok "PERF_EVENT=${ev} を拒否する"; else ng "PERF_EVENT=${ev} を拒否する"; fi
+done
+for ev in cycles:u cpu-clock:u cycles:up; do
+    msg="$(PERF_EVENT="${ev}" FANDHE_BIN=/nonexistent TOKIO_BIN=/nonexistent bash "${SPIKE}/profile-l1.sh" 2>&1 || true)"
+    if grep -q "PERF_EVENT は user 限定" <<<"${msg}"; then ng "PERF_EVENT=${ev} を受理する"; else ok "PERF_EVENT=${ev} を受理する"; fi
+done
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]
