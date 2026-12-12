@@ -13,7 +13,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
 usage() {
   cat <<'USAGE'
-usage: env-manifest.sh [--nic IFACE] [--lock PATH]... 
+usage: env-manifest.sh [--nic IFACE] [--lock PATH]...
   --nic IFACE  対象 NIC（省略時は既定経路から推定）
   --lock PATH  ハッシュを採る追加の Cargo.lock（リポジトリ配下の通常ファイル。複数可）
 USAGE
