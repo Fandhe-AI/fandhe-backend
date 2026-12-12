@@ -215,7 +215,7 @@ index 18380d7..a1095cc 100644
  pub mod diagnostics;
  pub mod extension;
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index abd2ea1..41c7dde 100644
+index abd2ea1..474fdd1 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
 @@ -2194,7 +2194,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
@@ -402,7 +402,7 @@ index abd2ea1..41c7dde 100644
                          && !shutdown_flag.load(Ordering::Relaxed),
                      status: final_status,
                  });
-@@ -5100,4 +5113,225 @@ GET /c HTTP/1.1\r\n\r\n",
+@@ -5100,4 +5113,263 @@ GET /c HTTP/1.1\r\n\r\n",
              mw.statuses.lock().unwrap()
          );
      }
@@ -412,7 +412,7 @@ index abd2ea1..41c7dde 100644
 +    /// keep-alive で `n` 本のリクエストを送り、クライアントの EOF で閉じさせて
 +    /// `(単調時計の回数, 壁時計の回数)` を返す。接続あたりの回数は、開始時の読み取り（この層では 2 回、01 適用後は 1 回）と
 +    /// EOF を読む最後の反復を含む。
-+    async fn clock_reads(server: &Server, n: usize, expect: (&str, &str)) -> (u64, u64) {
++    async fn clock_reads(server: &Server, n: usize, expect: Expect) -> (u64, u64) {
 +        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 +        let mut request = Vec::new();
 +        for _ in 0..n {
@@ -430,16 +430,41 @@ index abd2ea1..41c7dde 100644
 +        let (out, ()) = tokio::join!(client_side, handle_connection(server, server_stream));
 +        let after = crate::clock::counter::snapshot();
 +        let text = String::from_utf8(out).unwrap();
-+        // 期待するステータス行・`Date` ヘッダが全応答にあり、末尾が期待する本文の終わりであること。
-+        assert_eq!(text.matches(expect.0).count(), n, "{text}");
-+        assert_eq!(text.matches("HTTP/1.1 ").count(), n, "{text}");
-+        assert_eq!(text.matches("\r\nDate: ").count(), n, "{text}");
-+        assert!(text.ends_with(expect.1), "{text}");
++        // 応答を 1 本ずつ分け、各応答がステータス行・`Date`・フレーミング・本文の末尾を備えること。
++        let mut starts = text
++            .match_indices("HTTP/1.1 ")
++            .map(|(i, _)| i)
++            .collect::<Vec<_>>();
++        assert_eq!(starts.len(), n, "{text}");
++        starts.push(text.len());
++        for w in starts.windows(2) {
++            let one = &text[w[0]..w[1]];
++            assert!(one.starts_with(expect.status), "{one}");
++            assert_eq!(one.matches("\r\nDate: ").count(), 1, "{one}");
++            for needle in expect.contains {
++                assert!(one.contains(needle), "{needle} が無い: {one}");
++            }
++            assert!(one.ends_with(expect.suffix), "{one}");
++        }
 +        (after.0 - before.0, after.1 - before.1)
 +    }
 +
++    /// 各応答が満たすべき形（ステータス行の先頭・含むべきヘッダ・末尾）。
++    #[derive(Clone, Copy)]
++    struct Expect {
++        status: &'static str,
++        contains: &'static [&'static str],
++        suffix: &'static str,
++    }
++
++    const EXPECT_OK_FIXED: Expect = Expect {
++        status: "HTTP/1.1 200 ",
++        contains: &["\r\nContent-Length: 2\r\n"],
++        suffix: "\r\n\r\nok",
++    };
++
 +    /// `(接続あたり単調, リクエストあたり単調, リクエストあたり壁時計)` を 1 本と 11 本の差分で求める。
-+    async fn clock_profile(server: &Server, expect: (&str, &str)) -> (u64, u64, u64) {
++    async fn clock_profile(server: &Server, expect: Expect) -> (u64, u64, u64) {
 +        let (m1, w1) = clock_reads(server, 1, expect).await;
 +        let (m11, w11) = clock_reads(server, 11, expect).await;
 +        assert_eq!((m11 - m1) % 10, 0, "リクエストあたりの回数が一定であること");
@@ -461,10 +486,7 @@ index abd2ea1..41c7dde 100644
 +            body: b"ok",
 +            calls: AtomicUsize::new(0),
 +        });
-+        assert_eq!(
-+            clock_profile(&server, ("HTTP/1.1 200 ", "\r\n\r\nok")).await,
-+            EXPECT_PLAIN
-+        );
++        assert_eq!(clock_profile(&server, EXPECT_OK_FIXED).await, EXPECT_PLAIN);
 +    }
 +
 +    #[tokio::test]
@@ -479,7 +501,7 @@ index abd2ea1..41c7dde 100644
 +                calls: AtomicUsize::new(0),
 +            });
 +        assert_eq!(
-+            clock_profile(&server, ("HTTP/1.1 200 ", "\r\n\r\nok")).await,
++            clock_profile(&server, EXPECT_OK_FIXED).await,
 +            EXPECT_MIDDLEWARE
 +        );
 +    }
@@ -494,7 +516,15 @@ index abd2ea1..41c7dde 100644
 +                calls: AtomicUsize::new(0),
 +            });
 +        assert_eq!(
-+            clock_profile(&server, ("HTTP/1.1 403 ", "\r\n\r\n")).await,
++            clock_profile(
++                &server,
++                Expect {
++                    status: "HTTP/1.1 403 ",
++                    contains: &["\r\nContent-Length: "],
++                    suffix: "\r\n\r\n",
++                }
++            )
++            .await,
 +            EXPECT_GATE_REJECT
 +        );
 +    }
@@ -507,7 +537,15 @@ index abd2ea1..41c7dde 100644
 +            chunks: vec![b"foo"],
 +        });
 +        assert_eq!(
-+            clock_profile(&server, ("HTTP/1.1 200 ", "0\r\n\r\n")).await,
++            clock_profile(
++                &server,
++                Expect {
++                    status: "HTTP/1.1 200 ",
++                    contains: &["\r\nTransfer-Encoding: chunked\r\n"],
++                    suffix: "\r\n\r\n3\r\nfoo\r\n0\r\n\r\n",
++                }
++            )
++            .await,
 +            EXPECT_STREAMING
 +        );
 +    }

@@ -18,7 +18,7 @@ index 70704ed..bf12d8a 100644
  #[inline]
  pub(crate) fn elapsed(start: Instant) -> Duration {
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index 928d60c..1a74853 100644
+index 474fdd1..bbf2df4 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
 @@ -2205,13 +2205,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
@@ -67,7 +67,7 @@ index 928d60c..1a74853 100644
                  server.max_connection_lifetime,
              )
              && !shutdown_flag.load(Ordering::Relaxed);
-@@ -5152,10 +5160,10 @@ GET /c HTTP/1.1\r\n\r\n",
+@@ -5181,10 +5189,10 @@ GET /c HTTP/1.1\r\n\r\n",
      }
  
      /// 期待値は `(接続あたり単調, リクエストあたり単調, リクエストあたり壁時計)`。
