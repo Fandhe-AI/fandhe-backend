@@ -20,6 +20,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ "$item" =~ ^[a-z0-9-]+$ ]] || die "invalid item name: $item"
+# 相対パスは cd 後の CARGO_TARGET_DIR で二重に解決されるため、先に絶対化する。
+if [ -n "$out" ] && [[ "$out" != /* ]]; then out="$PWD/$out"; fi
 
 # base は「パッチなし」。BASE は派生元の項目から読む（既定 derived-flags）。
 if [ "$item" = base ]; then
@@ -72,8 +74,13 @@ patch_files_ok() { # $@=patches: 触るファイルが crates/core/src 配下の
   local p f
   for p in "$@"; do
     while IFS= read -r f; do
-      case "$f" in crates/core/src/*) ;; *) die "patch touches outside crates/core/src: $f" 1 ;; esac
-    done < <(grep -E '^\+\+\+ b/' "$p" | sed 's#^+++ b/##')
+      case "$f" in
+        /dev/null) ;;
+        *..*) die "patch path contains '..': $f" 1 ;;
+        crates/core/src/*) ;;
+        *) die "patch touches outside crates/core/src: $f" 1 ;;
+      esac
+    done < <(grep -E '^(\+\+\+|---) ' "$p" | sed -E 's#^(\+\+\+|---) ##; s#\t.*$##; s#^[ab]/##')
   done
 }
 
@@ -114,6 +121,11 @@ case "$cmd" in
     [ -f "$neg" ] || die "no negative-control.patch for $item"
     patch_files_ok "$neg"
     dir="$(tree_for "$item" "$neg")"
+    # コンパイル・依存解決の失敗を「検出成功」と誤認しないよう、先にビルドだけ通す。
+    in_tree "$dir" cargo test --locked "${pkg[@]}" --features cors,compression --test extension_matrix --no-run \
+      || die "negative-control variant failed to build (not a detection)" 1
+    in_tree "$dir" cargo clippy --locked "${pkg[@]}" --features cors,compression --all-targets -- -D warnings \
+      || die "negative-control variant failed clippy (not a detection)" 1
     if in_tree "$dir" cargo test --locked "${pkg[@]}" --features cors,compression --test extension_matrix; then
       die "negative control was NOT detected by extension_matrix" 1
     fi
