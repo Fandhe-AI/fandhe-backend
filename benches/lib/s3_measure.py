@@ -55,7 +55,8 @@ M13_KEYS = {
     "workers", "conns", "valid", "invalid_reason", "worker_util", "oha_cores", "server_cpu_us_per_req",
     "rps", "machine_cpu_us_per_req", "p99_ms", "rss_hwm_kib", "rss_end_kib", "machine",
 }
-M5_KEYS = {"path", "rps", "cpu_per_request_us", "ratio_vs_healthy_rps", "saturated", "connections", "saturation", "sweep"}
+M5_KEYS = {"path", "rps", "cpu_per_request_us", "ratio_vs_healthy_rps", "saturated", "denominator_saturated", "connections",
+           "saturation", "sweep"}
 InputError = aa.InputError
 
 
@@ -188,13 +189,22 @@ def m13_values(sessions, arm, rounds, w, c, key, excl):
     return aa.usable(sessions, arm, rounds, w, c, key, UTIL_MIN, excl)
 
 
+def m5_claimable(p):
+    """M5 の行を主張に使えるか。経路と分母（正常経路）の双方が飽和と明記されている場合だけ真（欠測は偽）。"""
+    return p.get("saturated") is True and p.get("denominator_saturated") is True
+
+
 def m5_values(m5, arm, rounds, path, key):
+    """M5 の値。判定指標（CPU/req）は飽和と明記された行だけを数える（未飽和・欠測は除外し m 不足にする）。"""
     ss = sorted((s for s in m5 if s["arm"] == arm), key=lambda s: s["session"])[:rounds]
     vals = []
     for s in ss:
         p = next((q for q in s["paths"] if q["path"] == path), None)
-        if p is not None and p.get(key) is not None and p[key] > 0:
-            vals.append(p[key])
+        if p is None or p.get(key) is None or p[key] <= 0:
+            continue
+        if key == M5_JUDGE and not m5_claimable(p):
+            continue
+        vals.append(p[key])
     return vals
 
 
@@ -250,6 +260,10 @@ def check_entry(name, kind, th, stat):
     if th is None or not th.get("usable") or stat is None or stat.get("insufficient"):
         e.update({"status": "unevaluable", "reason": "A/A または比較の有効値が不足"})
         return e
+    # 腕・base の有効値が予定数に満たない指標は、少数の良い値だけで ok にしない。
+    if stat["n_item"] < th["expected_m"] or stat["n_base"] < th["expected_m"]:
+        e.update({"status": "unevaluable", "reason": "有効値が予定数 %d 未満" % th["expected_m"]})
+        return e
     worsen = stat["ratio"] - 1.0
     e.update({"worsening": worsen, "t_used": th["t_used"], "mde_run": th["mde_run"]})
     # 悪化が 0 以下（同値・改善）は退行にしない。
@@ -262,7 +276,7 @@ def check_entry(name, kind, th, stat):
     return e
 
 
-def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET):
+def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET, m5_pinned=True):
     pkey = "m13:w%dc%d:%s" % (JUDGE_POINT + (M13_JUDGE[0][0],))
     reasons = []
     ac18 = (manifest_arm.get("ac18") or {}).get("status")
@@ -298,6 +312,11 @@ def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET):
         checks.append(check_entry(label, k, ths.get(k), stats[arm].get(k)))
     for p in M5_PATHS:
         k = "m5:%s:%s" % (p, M5_JUDGE)
+        if not m5_pinned:
+            # コア固定（S3_SERVER_CPUS / S3_LOADGEN_CPUS）が無いと M5 は飽和しない。未飽和の値で非退行を認めない。
+            checks.append({"name": "M5 %s CPU/req" % p, "kind": k, "status": "unevaluable",
+                           "reason": "S3_SERVER_CPUS / S3_LOADGEN_CPUS が未指定で M5 の飽和を保証できない"})
+            continue
         checks.append(check_entry("M5 %s CPU/req" % p, k, ths.get(k), stats[arm].get(k)))
     bad = [c for c in checks if c["status"] == "regression"]
     if bad:
@@ -428,7 +447,9 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
         last = recs[-1] if recs else None
         if last is None or not isinstance(last.get("saturation"), dict) or not isinstance(last.get("sweep"), list) or not last["sweep"]:
             continue
-        saturated = last["saturation"].get("status") == "saturated" and None not in (cpu5, rps5, ratio)
+        # 全セッションで経路・分母とも飽和と明記されたときだけ result を出す（最終セッションだけで決めない）。
+        saturated = (last["saturation"].get("status") == "saturated" and None not in (cpu5, rps5, ratio)
+                     and all(m5_claimable(q) for q in recs) and len(recs) >= rounds5)
         sat5 = last["saturation"] if saturated or last["saturation"].get("status") != "saturated" else {
             "status": "unsaturated", "conditions": last["saturation"]["conditions"], "unsaturated_reasons": ["errors"]}
         cases.append({"id": "m5-%s-%s" % (arm, p.replace("_", "-")), "target": arm, "metric": "M5",
@@ -506,7 +527,7 @@ def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
     for arm, issue, name in ITEMS:
         if arm not in arms:
             continue
-        d = decide(arm, stats, ths, manifest["arms"][arm], rounds)
+        d = decide(arm, stats, ths, manifest["arms"][arm], rounds, m5_pinned=bool(h.get("server_cpus")) and bool(h.get("loadgen_cpus")))
         d.update({"id": arm, "issue": issue, "name": name, "arm": arm})
         items.append(d)
     items.append(dict(PRESERIALIZE))

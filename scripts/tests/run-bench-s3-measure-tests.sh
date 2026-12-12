@@ -38,6 +38,12 @@ sat = {"status": "unsaturated", "conditions": {
     "loadgen_cpu": {"value": 30.0, "threshold": 70, "op": "lt", "met": True},
     "errors": {"value": 0, "threshold": 0, "op": "eq", "met": True, "non_2xx": 0, "conn_errors": 0}},
     "unsaturated_reasons": ["server_cpu"]}
+sat_ok = {"status": "saturated", "conditions": {
+    "server_cpu": {"value": 97.0, "threshold": 95, "op": "ge", "met": True},
+    "rps_growth": {"value": 1.0, "threshold": 2, "op": "lt", "met": True, "compared_with_connections": 128},
+    "loadgen_cpu": {"value": 30.0, "threshold": 70, "op": "lt", "met": True},
+    "errors": {"value": 0, "threshold": 0, "op": "eq", "met": True, "non_2xx": 0, "conn_errors": 0}}}
+m5mode = cond.get("m5", {})        # 腕 -> "unsat" | "nodenom" | "partial"（未飽和・分母欠測・一部ラウンドだけ未飽和）
 sweep = [{"connections": 128, "rps": 1000.0, "server_cpu_pct": 40.0, "loadgen_cpu_pct": 30.0, "non_2xx": 0, "conn_errors": 0},
          {"connections": 256, "rps": 1005.0, "server_cpu_pct": 41.0, "loadgen_cpu_pct": 30.0, "non_2xx": 0, "conn_errors": 0}]
 sessions, m5, sched13, sched5 = [], [], [], []
@@ -60,8 +66,13 @@ for kind, store, sched in (("m13", sessions, sched13), ("m5", m5, sched5)):
                                 "rss_end_kib": 49000, "machine": {"busy_pct": 40.0, "softirq_pct": 5.0, "steal_pct": 0.0}})
                 sessions.append({"session": i, "arm": a, "order_index": i, "points": pts})
             else:
+                mode = m5mode.get(a)
+                bad = mode == "unsat" or (mode == "partial" and r == 0)
                 ps = [{"path": p, "rps": 1000.0 * ln(), "cpu_per_request_us": 3.0 * mu.get("m5", 1.0) * ln(),
-                       "ratio_vs_healthy_rps": 1.2, "saturated": False, "connections": 256, "saturation": sat, "sweep": sweep} for p in paths]
+                       "ratio_vs_healthy_rps": 1.2, "saturated": not bad, "connections": 256,
+                       "saturation": sat if bad else sat_ok, "sweep": sweep} for p in paths]
+                if mode != "nodenom":
+                    for q in ps: q["denominator_saturated"] = True
                 m5.append({"session": i, "arm": a, "paths": ps})
 def wl(name, rows):
     with open(os.path.join(d, name), "w") as f:
@@ -76,7 +87,8 @@ for a in arms:
 json.dump(man, open(os.path.join(d, "manifest.json"), "w"))
 json.dump({"schema": "s3-items/v1-schedule", "seed": "t", "arms": arms, "rounds_m13": R, "rounds_m5": R, "m13": sched13, "m5": sched5},
           open(os.path.join(d, "schedule.json"), "w"))
-json.dump({"harness": {"seed": "t", "duration_s": "10", "warmup_s": "2", "m5_duration_s": "10", "m5_warmup_s": "3", "dirty": False},
+json.dump({"harness": {"seed": "t", "duration_s": "10", "warmup_s": "2", "m5_duration_s": "10", "m5_warmup_s": "3", "dirty": False,
+                       "server_cpus": cond.get("server_cpus", "0-3"), "loadgen_cpus": cond.get("loadgen_cpus", "4-9")},
            "environment": {"ncpu": 8, "oha": "1.15.0", "jq": "jq-1.7", "rustc": "rustc 1.90.0"}, "env_manifest": {},
            "run_stamp": {"stamp": "20261213T000000Z", "started": "2026-12-13T00:00:00Z", "finished": "2026-12-13T01:00:00Z"}},
           open(os.path.join(d, "meta.json"), "w"))
@@ -109,6 +121,18 @@ check "改善しても p99 が T 以上悪化すれば No-Go（退行）" [ "$(v
 jcheck "RSS が同一（MDE 0）でも 0% の変化は退行にならない" "${TMP}/go.json" '.items[] | select(.id == "derived-flags") | .checks[] | select(.name | test("RSS")) | .status == "ok"'
 jcheck "T_run は最小 1 刻み（0.5%）" "${TMP}/go.json" '[.thresholds[] | select(.t_run != null) | .t_run] | min >= 0.005'
 jcheck "事前直列化は実施せずと記録される" "${TMP}/go.json" '.items[] | select(.id == "preserialize") | .status == "not_performed" and (.source | test("issue1106"))'
+
+gen "${TMP}/unsat" '{"mult": {"derived-flags": {"cpu": 0.90, "m5": 1.5}, "sync-direct": {"cpu": 0.90}, "s3-time": {"cpu": 0.90}}, "m5": {"derived-flags": "unsat", "sync-direct": "nodenom", "s3-time": "partial"}}'
+analyze "${TMP}/unsat" >"${TMP}/unsat.json"
+check "M5 が未飽和の腕は Go にならない（退行も飽和値なしでは認定しない）" [ "$(verdict "${TMP}/unsat.json" derived-flags)" = undeterminable ]
+check "M5 の分母（正常経路）の飽和が欠測の腕は Go にならない" [ "$(verdict "${TMP}/unsat.json" sync-direct)" = undeterminable ]
+check "M5 が一部ラウンドでも未飽和なら Go にならない" [ "$(verdict "${TMP}/unsat.json" s3-time)" = undeterminable ]
+jcheck "未飽和の M5 の v1 は result が null" "${TMP}/unsat/v1/derived-flags.json" '[.cases[] | select(.metric == "M5") | .result] | all(. == null)'
+
+gen "${TMP}/nopin" '{"mult": {"derived-flags": {"cpu": 0.90}}, "server_cpus": "", "loadgen_cpus": ""}'
+analyze "${TMP}/nopin" >"${TMP}/nopin.json"
+check "S3_SERVER_CPUS / S3_LOADGEN_CPUS 未指定なら Go にならない" [ "$(verdict "${TMP}/nopin.json" derived-flags)" = undeterminable ]
+jcheck "未指定時の M5 検査は unevaluable と記録される" "${TMP}/nopin.json" '.items[] | select(.id == "derived-flags") | [.checks[] | select(.name | test("^M5"))] | length == 6 and all(.status == "unevaluable")'
 
 gen "${TMP}/sus" '{"sd": 0.002, "mult": {"derived-flags": {"cpu": 0.90, "p99": 1.004}}}'
 analyze "${TMP}/sus" >"${TMP}/sus.json"

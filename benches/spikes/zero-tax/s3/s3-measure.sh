@@ -186,6 +186,9 @@ if [ "${MODE}" = "run" ]; then
     if [ -e "${RUN_DIR}" ]; then
         [ -d "${RUN_DIR}" ] && [ -z "$(ls -A "${RUN_DIR}")" ] || die "--run-dir は存在しないか空のディレクトリにしてください（run 済みなら resume）"
     fi
+    if [ -z "${SERVER_CPUS}" ] || [ -z "${LOADGEN_CPUS}" ]; then
+        echo "警告: S3_SERVER_CPUS / S3_LOADGEN_CPUS が未指定。M5 は飽和せず、非退行を評価できないため全項目が判定不能（保留）になる" >&2
+    fi
     mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/m5" "${RUN_DIR}/bin"
     cp "${ARMS_DIR}/manifest.json" "${RUN_DIR}/manifest.json"
     arms_csv="$(jq -r '.arm_order | join(",")' "${RUN_DIR}/manifest.json")"
@@ -306,7 +309,7 @@ while IFS=$'\t' read -r idx arm; do
       ($r[0].cases | map(select(.metric == "M5") | {key: .id, value: {saturation, sweep}}) | from_entries) as $c
       | {session: $i, arm: $arm, paths: [.paths[] | select(.metric == "M5")
           | . as $p | ($c["m5-reject-bench-" + ($p.path | gsub("_"; "-"))]) as $x
-          | {path: $p.path, rps, cpu_per_request_us, ratio_vs_healthy_rps, saturated, connections,
+          | {path: $p.path, rps, cpu_per_request_us, ratio_vs_healthy_rps, saturated, denominator_saturated, connections,
              saturation: $x.saturation, sweep: $x.sweep} | with_entries(select(.value != null))]}' "${sdir}/summary.json" >>"${RUN_DIR}/m5.jsonl"
     touch_finished
     done_count=$((done_count + 1))
