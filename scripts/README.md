@@ -73,6 +73,9 @@ req6-typescript-types.md` 参照）。
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
 | `coverage.sh` | コア（`fandhe-backend-core`・`fandhe-backend-http`。`axum-ref`・`fandhe-backend-plugin-*` は除外）の行カバレッジを計測し `--fail-under-lines 80` でゲートする | `.github/workflows/ci.yml` の `coverage` ジョブから呼ばれる |
 | `accept-task-11-5.sh` | TASK-11.5（#37）受け入れテスト一式（カバレッジ・doc 網羅率・AGENTS.md 各節・CI タイムアウト・依存方向一方向性）を PASS/FAIL/PENDING で判定する | CI からは呼ばれない。TASK-11.5 系イシューのローカル受け入れ確認を想定 |
+| `unbounded-limits-check.sh` | 公開クレートの非テストコードにある無制限値（`usize::MAX`・`Duration::MAX` 等）を検出する。許可リスト `unbounded-limits-allowlist.tsv`（理由必須・stale は失敗）。意味上の無制限（`0`=無制限・`None`・`saturating_*`）は検出しない | `ci.yml` の `limits-package-check` ジョブ |
+| `package-contents-check.sh` | 公開クレートの `cargo package --list` に benches・spikes・fuzz 等が混入していないか検査する。計測用名のファイルは許可リスト `package-contents-allowlist.tsv`（理由必須）。ローカルの未コミット変更下では `PACKAGE_CONTENTS_ALLOW_DIRTY=1` | 同上 |
+| `tests/run-unbounded-limits-tests.sh` / `tests/run-package-contents-tests.sh` | 上記 2 検査のセルフテスト（擬似入力で終了コードを検証） | 同上 |
 | `unsafe-deps-baseline.json` | 依存 crate の unsafe 件数ベースライン（クレート名キー・複数版は合算、コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する（crates のダウンロードが要る） |
 | `unstable-feature-check.sh` | workspace member の実験 feature（`unstable-*`）が default・他 feature・依存宣言・dev-dependency から有効化されていないことを `cargo tree --format {f}` で検査する。0 件でも検査は実行し、判定不能は FAIL | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-unstable-feature-tests.sh` | `unstable-feature-check.sh` のセルフテスト（一時 workspace で漏れ 6 経路の陰性・陽性・壊れた manifest の fail-closed を検証、オフライン） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |

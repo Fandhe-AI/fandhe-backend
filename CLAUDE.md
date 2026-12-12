@@ -1186,6 +1186,9 @@ fandhe-backend/
 │   ├── README.md                      # 使い方・前提ツール・CI との対応
 │   ├── help.sh                        # Make 非依存の操作一覧（`make help` と手動同期）
 │   ├── hooks.sh                       # lefthook install（`make hooks` / `make setup` から）
+│   ├── unbounded-limits-check.sh      # 非テストコードの無制限値検出 + 許可リスト、package-contents-check.sh は
+│   │                                    # `cargo package --list` への benches 等の混入検査（ci.yml `limits-package-check`、イシュー #1087。
+│   │                                    # 既定上限の golden は `crates/core/tests/limits_golden.rs`・`Server::limits`）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
 │   ├── unstable-feature-check.sh      # 実験 feature（`unstable-*`）の漏れ検査（`cargo tree --format {f}`、0 件でも実行・判定不能は FAIL、
 │   │                                    # ci.yml unsafe-triage ジョブ、イシュー #1088）。`unsafe-triage.sh` は依存 crate 込みの unsafe ラチェット

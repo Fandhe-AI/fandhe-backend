@@ -21,6 +21,8 @@
 
 ### Added
 
+- `fandhe-backend-core`: 既定の DoS 上限・タイムアウトを読み取る `Server::limits` / `ServerLimits` を追加
+  （イシュー #1087）。既定値は `crates/core/tests/golden/limits.golden` で固定される。既存の挙動は変わらず新規依存もない
 - `fandhe-backend-http`: `date::HttpDate`（`from_unix_secs` による IMF-fixdate の整形。純関数・
   スタック 29 バイト）と、`Date` を受け取る `Response::serialize_into_with_date` /
   `serialize_chunked_head_with_date` / `serialize_streaming_head_http10_with_date` を追加

@@ -332,6 +332,8 @@ PoC-9（`docs/spec/03-poc/ai-first-maintainability/README.md`）では、HTTP �
 - OWASP Top 10 観点（入力検証・認証認可・インジェクション・リソース枯渇・
   暗号/シークレット管理・可観測性）は
   [security.md](.claude/rules/security.md) を正とする
+- 既定の DoS 上限・タイムアウトを変える PR は `crates/core/tests/golden/limits.golden` を更新し、
+  変更理由を PR 本文に書く。非テストコードの無制限値は `limits-package-check` ジョブが検出する
 - pay-for-what-you-use（feature 無効時の依存・コード・`unsafe`・バイナリ増ゼロ）は
   [pay-for-what-you-use.md](.claude/rules/pay-for-what-you-use.md) を正とする
 - WebRTC（`plugin-webrtc` / `plugin-webrtc-proxy`）の安全性方針の詳細（プロセス分離等）は
