@@ -38,6 +38,30 @@ bash benches/spikes/zero-tax/run-1104.sh --build-bench /abs/dir # core-bench-bas
   `FallbackPolicy` 両方）とハンドラの実行回数 1 回を `tests/dispatch_direct.rs` で固定。
 - `Router::dispatch_direct` と `Dispatch::into_future` には最小の doc test を付けた。
 
+## #1103 導出フラグ分岐（S3 項目 1）
+
+`crates/` は変更せず、項目ごとの
+unified diff パッチを `variant.sh` が BASE コミットの書き出し先へ当てて検証・ビルドする。
+CI 非対象・公開クレート非変更。
+
+### 使い方
+
+```
+variant.sh check <item>          # 書き出し・適用・Server 構造体不変の確認
+variant.sh test <item>           # extension_matrix（4 構成）・limits_golden・core 全テスト・clippy
+variant.sh test-negative <item>  # わざと壊した版を extension_matrix が検出すること
+variant.sh build <item|base>     # core-bench を release ビルドしパスを出力
+```
+
+`base` はパッチなし。base と項目は同じ BASE から作るため差はパッチだけになる。
+出力は `target/`（gitignore）。
+
+### 項目
+
+| 項目 | イシュー | 内容 |
+|------|---------|------|
+| `derived-flags/` | #1103 | 登録済み拡張点から導出したフラグで未登録の処理を飛ばす |
+
 ## #1105 時刻取得の削減（S3 項目 3）
 
 接続ループの単調時計の読み取りを共有して減らす版。`time/` 配下に別のパッチ群と `run.sh` を持つ

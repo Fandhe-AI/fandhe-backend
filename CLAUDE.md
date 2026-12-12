@@ -1199,9 +1199,9 @@ fandhe-backend/
 │   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
 │   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
 │   ├── spikes/zero-tax/                # S3 の使い捨てスパイク群（patch と実行スクリプトで再現、CI 非対象。
-│   │                                    # イシュー #1104: 同期ハンドラを Box せず直接呼ぶ `dispatch_direct`、
-│   │                                    # `run-1104.sh` が一時ツリーへ patch を当てて検証・ビルドする。公開
-│   │                                    # クレートは変更しない）
+│   │                                    # 公開クレートは変更しない）。#1104: 同期ハンドラを Box せず直接呼ぶ
+│   │                                    # `dispatch_direct`（`run-1104.sh`）。#1103: 登録済み拡張点から導出した
+│   │                                    # フラグで未登録処理を飛ばす（`derived-flags/` を `variant.sh` が BASE へ当てる）
 │   ├── spikes/zero-tax/time/           # S3 時刻取得スパイク（イシュー #1105。接続ループの時刻取得を減らす。
 │   │                                    # `00-baseline-instrument.patch`〔計数・純関数化、挙動不変〕と
 │   │                                    # `01-share-now.patch`〔時刻の共有〕を `BASE_REV` へ一時展開して

@@ -1,0 +1,129 @@
+diff --git a/crates/core/src/plugin.rs b/crates/core/src/plugin.rs
+index 5e353c8..4d22a1e 100644
+--- a/crates/core/src/plugin.rs
++++ b/crates/core/src/plugin.rs
+@@ -486,6 +486,26 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
+     Response::new(response.status, response.body).with_content_type(response.content_type)
+ }
+ 
++/// [`finalize_response`] が適用する後処理が 1 つでも登録されているか。登録設定から毎回導出する。
++///
++/// `finalize_response` に後処理を足すときは本関数にも足すこと。漏れるとその後処理が
++/// 全リクエストで飛ぶ（fail-open）。
++#[inline]
++pub(crate) fn has_response_finalizers(server: &Server) -> bool {
++    #[allow(unused_mut)]
++    let mut any = false;
++    #[cfg(feature = "cors")]
++    {
++        any |= server.cors_config().is_some();
++    }
++    #[cfg(feature = "compression")]
++    {
++        any |= server.compression_config().is_some();
++    }
++    let _ = server;
++    any
++}
++
+ /// レスポンス後処理型シーム（CORS プラグインで新設、圧縮プラグインが第 2 インスタンス）。
+ ///
+ /// `handle_connection_with_permit`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
+diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
+index abd2ea1..6dbdd99 100644
+--- a/crates/core/src/server.rs
++++ b/crates/core/src/server.rs
+@@ -2321,12 +2321,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         // `docs/design/gate-request-extensions.md`）。空の間はヒープ確保なし。
+         debug_assert!(request.head.extensions().is_empty());
+         let mut gate_extensions = RequestExtensions::new();
+-        if let Some(rejection) = first_rejection(
+-            &server.gates,
+-            &request.head,
+-            &gate_ctx,
+-            &mut gate_extensions,
+-        ) {
++        // 分岐の可否は登録一覧から毎回導出する（別フラグを持つとずれて gate が飛ぶ fail-open になる）。
++        if !server.gates.is_empty()
++            && let Some(rejection) = first_rejection(
++                &server.gates,
++                &request.head,
++                &gate_ctx,
++                &mut gate_extensions,
++            )
++        {
+             let GateOutcome::Reject { response } = rejection else {
+                 unreachable!("first_rejection only returns Reject outcomes")
+             };
+@@ -2371,10 +2374,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
+             *request.head.extensions_mut() = gate_extensions;
+         }
+ 
+-        if server
+-            .upgrade_handlers
+-            .iter()
+-            .any(|handler| handler.matches(&request.head))
++        if !server.upgrade_handlers.is_empty()
++            && server
++                .upgrade_handlers
++                .iter()
++                .any(|handler| handler.matches(&request.head))
+         {
+             // graceful shutdown 後に Upgrade を許すと、その permit は
+             // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の
+@@ -2443,10 +2447,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         // 登録済みプラグイン（plugin-static 等）の応答を先取りできるように
+         // するためで、登録順に評価し最初の `Some` が勝つ（`crate::interceptor`
+         // モジュール doc の評価順序を参照）。
+-        let intercepted = server
+-            .interceptors
+-            .iter()
+-            .find_map(|interceptor| interceptor.intercept(&request.head, &request.body));
++        // 未登録なら走査を省く（登録一覧から導出、フラグは持たない）。
++        let intercepted = if server.interceptors.is_empty() {
++            None
++        } else {
++            server
++                .interceptors
++                .iter()
++                .find_map(|interceptor| interceptor.intercept(&request.head, &request.body))
++        };
+ 
+         // パスインターセプト型プラグイン（TASK-2.1 / #18）は既定 Handler より
+         // 先に評価する。`try_intercept` が `Some` を返した場合はプラグインが
+@@ -2531,19 +2540,28 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         // 適用し、`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
+         // 送出経路）は意図的に通さない（fail-closed、`finalize_response` と
+         // 同一の設計判断）。
+-        let response = server
+-            .interceptors
+-            .iter()
+-            .fold(response, |acc, interceptor| {
+-                interceptor.map_response(&request.head, acc)
+-            });
++        let response = if server.interceptors.is_empty() {
++            response
++        } else {
++            server
++                .interceptors
++                .iter()
++                .fold(response, |acc, interceptor| {
++                    interceptor.map_response(&request.head, acc)
++                })
++        };
+ 
+         // レスポンス後処理型シーム（イシュー #305、CORS プラグイン）。
+         // `try_intercept` 応答・既定 `Handler` 応答のどちらが確定した場合でも
+         // 同一の後処理を適用する（`crate::plugin::finalize_response` の doc を
+         // 参照）。`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
+         // 送出経路）は意図的に通さない。
+-        let response = crate::plugin::finalize_response(server, &request.head, response).await;
++        // 後処理が 1 つも登録されていなければ呼ばない（登録設定から導出、フラグは持たない）。
++        let response = if crate::plugin::has_response_finalizers(server) {
++            crate::plugin::finalize_response(server, &request.head, response).await
++        } else {
++            response
++        };
+ 
+         // 上の `keep_alive` は `on_request` 直後の経過時間で決まるため、`handle` が長引いて
+         // `max_connection_lifetime` を超えても `true` のままになり得る。「生存期間超過時は
