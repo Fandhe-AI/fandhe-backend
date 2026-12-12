@@ -8,7 +8,7 @@
 #   PROBE_PORT OUT_DIR EXCLUSIVE(=1 で専有ロック+静穏確認) FANDHE_BIN TOKIO_BIN EPOLL_BIN
 #   URING_BIN PROBE_TARGET_DIR JUDGE_WORKERS(既定 "1 2"、他は oha 律速の参考値)
 #   PERF_REQUIRED(=1 で perf 不可なら BLOCKED) NEIGHBOR_LOADAVG_CMD(隣接機の loadavg を
-#   1 行出すコマンド) NEIGHBOR_LABEL(既定 dev-box01) NEIGHBOR_REQUIRED(=1 で取得不可なら BLOCKED)
+#   1 行出すコマンド) NEIGHBOR_LABEL(表示用ラベル。既定 隣接機) NEIGHBOR_REQUIRED(=1 で取得不可なら BLOCKED)
 #   PROBE_RSS(=1 で各点へ rss_kib {hwm,end} を追加。既定 OFF で出力は不変)
 # - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED（専有ロック・静穏・perf・隣接機 load が得られない）
 # - 注意: oha とサーバは CPU を共有する。softirq はマシン全体（oha 含む）の値。
@@ -38,7 +38,7 @@ EXCLUSIVE="${EXCLUSIVE:-0}"
 JUDGE_WORKERS="${JUDGE_WORKERS:-1 2}"
 PERF_REQUIRED="${PERF_REQUIRED:-0}"
 NEIGHBOR_LOADAVG_CMD="${NEIGHBOR_LOADAVG_CMD:-}"
-NEIGHBOR_LABEL="${NEIGHBOR_LABEL:-dev-box01}"
+NEIGHBOR_LABEL="${NEIGHBOR_LABEL:-隣接機}"
 NEIGHBOR_REQUIRED="${NEIGHBOR_REQUIRED:-0}"
 # probe 側の実効出力先。明示の PROBE_TARGET_DIR を優先し、無ければ common.sh と同じ順
 # （CARGO_TARGET_DIR〔相対は WORKSPACE_ROOT 基準〕→ spike の manifest に対する cargo metadata → ${SPIKE_DIR}/target）で決める。

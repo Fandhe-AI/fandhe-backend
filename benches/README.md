@@ -56,7 +56,7 @@ cargo build --release --bin axum-ref
 | `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
 | `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 | `spikes/zero-tax/s3/s3-measure.sh` | S3 の 3 項目（導出フラグ・同期ハンドラ直接呼び出し・時刻取得の削減）を腕ごとの独立セッションで交互に測り、実行内 A/A の閾値で Go / No-Go を判定する（イシュー #1107）。腕のビルドと検査は同ディレクトリの `build-arms.sh`、手順は `spikes/zero-tax/s3/README.md`。`run-probe.sh` の `PROBE_RSS=1`（opt-in）と `bench-reject.sh` の `REJECT_SERVER_BIN`/`REJECT_LOAD_BIN`（`SKIP_BUILD=1` 時のみ）を使う |
-| `aa-mde.sh` | dev-box02 で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
+| `aa-mde.sh` | 同一機で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
 | `infra/run.sh` | gcloud でサーバ + 負荷生成機の 2 台構成を作り・測り・消す。手動実行専用で、trap・VM 自身の上限・残存 0 件確認の多段停止を持つ（イシュー #1077）。詳細は [`infra/README.md`](infra/README.md) |
 | `loadgen-ceiling.sh` | 2 台構成で負荷生成機の天井を較正する（イシュー #1089）。`server`・`client`・`assemble`・`render` の 4 サブコマンド。手動専用。詳細は「loadgen-ceiling.sh — 負荷生成機の天井較正」節 |
 | `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
