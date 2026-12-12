@@ -151,6 +151,8 @@ AA_TEST_BUSY="${TMP}/busy" bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "静穏未達は BLOCKED(exit 2) で記録して止まる" [ $? -eq 2 ]
 bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "resume で続きから全件そろう" [ "$(grep -c . "${RD}/sessions.jsonl")" -eq 4 ]
+bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an.json" >/dev/null 2>&1
+check "analyze が blocked.jsonl の件数を blocked_sessions へ反映する" bash -c "jq -e '.analysis.blocked_sessions == 1' '${TMP}/an.json' >/dev/null"
 check "meta に許可リスト外の環境項目を含まない" bash -c "! grep -q 'secret\|hostname' '${RD}/meta.json'"
 check "記録に絶対パス・.. を含まない" bash -c "! grep -q '/home\|\\.\\.' '${RD}/sessions.jsonl'"
 check "steal_pct が計算される" bash -c "grep -q '\"steal_pct\":1' '${RD}/sessions.jsonl'"

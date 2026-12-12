@@ -77,7 +77,10 @@ case "${MODE}" in
         [ -n "${OUT}" ] || die "--out が必要"
         jq -e . "${RUN_DIR}/meta.json" >/dev/null || die "meta.json が不正"
         [ -n "${SEED}" ] || SEED="$(jq -r '.harness.seed' "${RUN_DIR}/meta.json")"
-        jq --slurpfile s "${RUN_DIR}/schedule.json" '.schedule = $s[0]' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.merged.json"
+        blocked_events=0
+        [ ! -f "${RUN_DIR}/blocked.jsonl" ] || blocked_events="$(grep -c . "${RUN_DIR}/blocked.jsonl" || true)"
+        jq --slurpfile s "${RUN_DIR}/schedule.json" --argjson b "${blocked_events:-0}" \
+            '.schedule = $s[0] | .harness.blocked_events = $b' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.merged.json"
         # shellcheck disable=SC2086
         py analyze --sessions "${RUN_DIR}/sessions.jsonl" --meta "${RUN_DIR}/meta.merged.json" --seed "${SEED}" ${AA_ANALYZE_ARGS:-} >"${OUT}.tmp"
         mv "${OUT}.tmp" "${OUT}"
@@ -98,6 +101,10 @@ command -v jq >/dev/null 2>&1 || die "jq が必要"
 # shellcheck source=lib/exclusive.sh
 source "${AA_EXCLUSIVE_LIB:-${BENCH_DIR}/lib/exclusive.sh}"
 set -euo pipefail
+
+# run-dir がリポジトリ内でも dirty 判定に自分の成果物が混ざらないよう、作成より前に取る。
+harness_dirty=false
+[ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 
 mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/bin"
 
@@ -121,8 +128,6 @@ if [ "${MODE}" = "run" ]; then
     [ "${SHA_A}" = "${SHA_B}" ] || die "arm-A と arm-B の sha256 が一致しない" 1
     py schedule --seed "${SEED}" --pairs "${PAIRS}" >"${RUN_DIR}/schedule.json"
     harness_commit="$(git -C "${BENCH_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)"
-    harness_dirty=false
-    [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
     jq -n --arg sha "${SHA_A}" --arg commit "${harness_commit}" --argjson dirty "${harness_dirty}" \
         --arg seed "${SEED}" --argjson pairs "${PAIRS}" \
         --arg wl "${WORKERS_LIST}" --arg cl "${CONNS_LIST}" --arg load "${LOAD1_MAX}" \
@@ -139,7 +144,8 @@ acquire_exclusive_lock || die "専有ロックを取得できない（BLOCKED）
 done_count=0
 total="$(jq '.order | length' "${RUN_DIR}/schedule.json")"
 while IFS=$'\t' read -r idx arm; do
-    if jq -e --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/sessions.jsonl" 2>/dev/null | grep -q .; then
+    found="$(jq -c --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/sessions.jsonl" 2>/dev/null || true)"
+    if [ -n "${found}" ]; then
         continue
     fi
     [ "${done_count}" -lt "${MAXS}" ] || break

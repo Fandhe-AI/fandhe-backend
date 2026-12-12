@@ -284,7 +284,9 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
                 a, b, st["m"], st["t"], "%s:fp:%d:%s:%s" % (seed, n, key, metric), fp_reps, fp_boot)
             st["raw_a"] = a
             st["raw_b"] = b
-    blocked = sum(1 for s in sessions if s.get("blocked"))
+    # 静穏未達は blocked.jsonl に残り、analyze 側（aa-mde.sh）が件数を meta.harness へ渡す。
+    be = (meta.get("harness") or {}).get("blocked_events", 0)
+    blocked = be if isinstance(be, int) and not isinstance(be, bool) and be >= 0 else 0
     return {
         "schema": SCHEMA,
         "analysis": {
@@ -366,7 +368,7 @@ def render(doc):
     L.append("")
     L.append("## 4. 除外と BLOCKED")
     L.append("")
-    L.append("- BLOCKED（静穏未達）セッション: %d" % a["blocked_sessions"])
+    L.append("- BLOCKED（静穏未達）発生回数: %d" % a["blocked_sessions"])
     for key, ms in st["points"].items():
         e = ms[PRIMARY].get("excluded_a", {})
         L.append("- %s の A 系統の除外: %s" % (key, ", ".join("%s=%d" % kv for kv in sorted(e.items())) or "なし"))
