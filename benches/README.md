@@ -1364,8 +1364,8 @@ bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >ben
 
 ```bash
 bash benches/aa-mde.sh build-arms --out-dir <D> --layout-seeds 1,2          # lld 必須。条件未達は止まる
-bash benches/aa-mde.sh serve ...   # サーバ VM（制御ポートはプライベート IPv4 のみ。run.sh の BENCH_SERVER_CMD から）
-bash benches/aa-mde.sh drive ...   # 生成機 VM（--tool closed|open|pipeline、開ループは --open-rate 必須）
+bash benches/aa-mde.sh serve ...   # サーバ VM（--nonce 必須で drive と同値を HELLO で照合。制御ポートはプライベート IPv4 のみ。run.sh の BENCH_SERVER_CMD から）
+bash benches/aa-mde.sh drive ...   # 生成機 VM（--nonce 必須、--tool closed|open|pipeline、開ループは --open-rate 必須、--duration は 300 秒以下）
 bash benches/aa-mde.sh assemble --client-out client.out --server-log server.log --run-dir <R>
 bash benches/aa-mde.sh analyze --run-dir <R> --out <json>   # meta の topology=two-host なら aa-mde/v2
 ```
