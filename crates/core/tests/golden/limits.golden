@@ -1,0 +1,24 @@
+# 既定の DoS 上限・タイムアウトの golden（tests/limits_golden.rs が比較する）。
+# 値を変える場合は本ファイルを更新し、変更理由を PR 本文に書いてレビューを受けること。
+# 時間は _ms（ミリ秒）、サイズは bytes。キー名の辞書順。
+http_default_max_body_bytes = 1048576
+keep_alive = true
+max_body_bytes = 1048576
+max_chunk_count = 16384
+max_chunk_line_bytes = 256
+max_connection_lifetime_ms = 300000
+max_connections = 10000
+max_cookie_count = 100
+max_cookie_string_bytes = 8192
+max_form_bytes = 8192
+max_form_pairs = 256
+max_header_bytes = 16384
+max_header_count = 100
+max_query_bytes = 8192
+max_query_pairs = 256
+max_requests_per_connection = 1000
+read_timeout_ms = 30000
+rebind_backlog_drain_limit = 1024
+shutdown_grace_period_ms = 30000
+streaming_channel_capacity = 8
+write_timeout_ms = 30000

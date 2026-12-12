@@ -797,7 +797,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1108,6 +1108,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-body-alt"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9651d33437b8dd4aef73b2a13f23e24b4442c590cb29417b6d4038ca3fabdf4"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http 1.5.0",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "http-body-util"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1355,7 +1367,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2533,7 +2545,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2838,7 +2850,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2952,6 +2964,16 @@ checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-uring-xitca"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "386e07f466c294c29e5b322c2810f1f4360d060d9d4db16ac9f91f79b48db347"
+dependencies = [
+ "bytes",
  "tokio",
 ]
 
@@ -3502,6 +3524,101 @@ dependencies = [
  "rusticata-macros",
  "thiserror",
  "time",
+]
+
+[[package]]
+name = "xitca-http"
+version = "0.9.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "844138ed45fc1716e551b01d0f30c2d1c52aa72c83bd388bec0fc38bd7c59487"
+dependencies = [
+ "http 1.5.0",
+ "http-body-alt",
+ "httparse",
+ "pin-project-lite",
+ "socket2 0.6.5",
+ "tokio",
+ "tracing",
+ "xitca-io",
+ "xitca-router",
+ "xitca-service",
+ "xitca-unsafe-collection",
+]
+
+[[package]]
+name = "xitca-io"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f4c68b7fcd1ad3ed7984269050e5d79151dca8964635f0a8ebb23749005ceb"
+dependencies = [
+ "bytes",
+ "tokio",
+ "tokio-uring-xitca",
+ "xitca-unsafe-collection",
+]
+
+[[package]]
+name = "xitca-ref"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "xitca-web",
+]
+
+[[package]]
+name = "xitca-router"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39029311bd70b93f9a7df925ceb14c31010eca2e2d43a099f7ef55324c391b18"
+dependencies = [
+ "xitca-unsafe-collection",
+]
+
+[[package]]
+name = "xitca-server"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be04f30caeac45e8e8d7edea10fcbfedbe513cbaafdb18ef4abc901a66aeb771"
+dependencies = [
+ "socket2 0.6.5",
+ "tokio",
+ "tracing",
+ "xitca-io",
+ "xitca-service",
+ "xitca-unsafe-collection",
+]
+
+[[package]]
+name = "xitca-service"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7f9f7ff163aa7a466a40c6ee92571cbfba705f295bff4412854189454c54ed7"
+
+[[package]]
+name = "xitca-unsafe-collection"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "467b95b08735dcd7061be626d02aea062bc0b99918bc9de11b8fc15d901158ae"
+dependencies = [
+ "bytes",
+]
+
+[[package]]
+name = "xitca-web"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb9b96323a0ea16121784be216e7d6a880a4edc6e088faa7812977d8adec07e"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+ "serde_core",
+ "serde_json",
+ "tokio",
+ "xitca-http",
+ "xitca-server",
+ "xitca-service",
+ "xitca-unsafe-collection",
 ]
 
 [[package]]

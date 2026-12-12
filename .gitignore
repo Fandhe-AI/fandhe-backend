@@ -80,3 +80,5 @@ benches/out/
 # 再現のためコミットし、成果物は除外する。
 benches/reject/target/
 !benches/reject/Cargo.lock
+
+__pycache__/

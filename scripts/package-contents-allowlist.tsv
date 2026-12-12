@@ -1,0 +1,13 @@
+# 公開物検査（scripts/package-contents-check.sh）の許可リスト。
+# 書式: crate<TAB>path<TAB>理由（必須）。一致しなくなった stale エントリは検査が失敗する。
+fandhe-backend-core	examples/core-bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/compression_blocking_micro_bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/compression_e2e_bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/ws_nfr6.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/webrtc_nfr6.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/graphql_nfr6.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-core	examples/tracing_nfr.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-plugin-jwt	examples/jwt_dpop_bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-plugin-jwt	examples/jwt_verify_bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-plugin-hub-wiring	examples/jwt_cache_bench.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される
+fandhe-backend-plugin-tracing	examples/backpressure_probe.rs	計測用 example。既定の上限のセッターを呼ばず benches/*.sh から利用される

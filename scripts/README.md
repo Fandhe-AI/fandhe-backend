@@ -69,10 +69,16 @@ req6-typescript-types.md` 参照）。
 | `ci-cache-prune-generations.sh` | main スコープの Actions キャッシュから、同じ `<family>-<OS>` のビルドキャッシュの旧世代を削除し最新 1 件だけを残す（`--dry-run` / `--input` あり） | `.github/workflows/cache-prune.yml`（main への push で起動した CI の完了後、`workflow_run`）から呼ばれる。セルフテストは `tests/run-ci-cache-tests.sh` |
 | `openapi-two-stage.sh` | `gen-openapi` CLI（`fandhe-backend-plugin-openapi` の `gen-cli` feature）を `--check` 実行し `crates/plugin-openapi/openapi.json` の鮮度を検証してから `cargo build --workspace --all-features` を実行する（`--update` で in-place 再生成も可能） | `.github/workflows/ci.yml` の `openapi-two-stage` ジョブから呼ばれる |
 | `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
-| `unsafe-triage.sh` | workspace（`crates/*/src`・`crates/*/tests`）の `unsafe` 使用数を `unsafe-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `unsafe-triage.sh` | workspace（`crates/*/src`・`crates/*/tests`）の `unsafe` 使用数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
 | `coverage.sh` | コア（`fandhe-backend-core`・`fandhe-backend-http`。`axum-ref`・`fandhe-backend-plugin-*` は除外）の行カバレッジを計測し `--fail-under-lines 80` でゲートする | `.github/workflows/ci.yml` の `coverage` ジョブから呼ばれる |
 | `accept-task-11-5.sh` | TASK-11.5（#37）受け入れテスト一式（カバレッジ・doc 網羅率・AGENTS.md 各節・CI タイムアウト・依存方向一方向性）を PASS/FAIL/PENDING で判定する | CI からは呼ばれない。TASK-11.5 系イシューのローカル受け入れ確認を想定 |
+| `unbounded-limits-check.sh` | 公開クレートの非テストコードにある無制限値（`usize::MAX`・`Duration::MAX` 等）を検出する。許可リスト `unbounded-limits-allowlist.tsv`（理由必須・stale は失敗）。意味上の無制限（`0`=無制限・`None`・`saturating_*`）は検出しない | `ci.yml` の `limits-package-check` ジョブ |
+| `package-contents-check.sh` | 公開クレートの `cargo package --list` に benches・spikes・fuzz 等が混入していないか検査する。計測用名のファイルは許可リスト `package-contents-allowlist.tsv`（理由必須）。ローカルの未コミット変更下では `PACKAGE_CONTENTS_ALLOW_DIRTY=1` | 同上 |
+| `tests/run-unbounded-limits-tests.sh` / `tests/run-package-contents-tests.sh` | 上記 2 検査のセルフテスト（擬似入力で終了コードを検証） | 同上 |
+| `unsafe-deps-baseline.json` | 依存 crate の unsafe 件数ベースライン（クレート名キー・複数版は合算、コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する（crates のダウンロードが要る） |
+| `unstable-feature-check.sh` | workspace member の実験 feature（`unstable-*`）が default・他 feature・依存宣言・dev-dependency から有効化されていないことを `cargo tree --format {f}` で検査する。0 件でも検査は実行し、判定不能は FAIL | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `tests/run-unstable-feature-tests.sh` | `unstable-feature-check.sh` のセルフテスト（一時 workspace で漏れ 6 経路の陰性・陽性・壊れた manifest の fail-closed を検証、オフライン） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `unsafe-baseline.json` | `unsafe-triage.sh` のラチェット判定に使うクレート別ベースライン（コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する |
 | `tests/run-triage-tests.sh` | `audit-triage.sh` / `unsafe-triage.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `feature-flow-check.sh` | 実装変更（`crates/<name>/src/**/*.rs`）に同一クレートのテスト追加が伴うことを検証する（機能改修フロー、REQ-12(b)） | CI からは呼ばれない（必須ゲート化は #82）。セルフテストのみ CI 化 |
@@ -612,3 +618,7 @@ bash scripts/docs-site-visual.sh
 - CI 常設化はしない（chromium 常設を self-hosted runner に前提できないため、[[ci]] 規約の
   対象外）。実行結果は `docs/acceptance/issue399-docs-site-visual.md` に記録済み。
 
+## bench-adversarial.sh のセルフテスト
+
+`bash scripts/tests/run-bench-adversarial-tests.sh`（cargo・oha・外部ネットワーク非依存）。
+loopback ガード（シェル・クライアント）、time_to_close の計測と打ち切り、結果 JSON の組み立てを検証する。CI には配線しない。

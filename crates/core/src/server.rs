@@ -475,6 +475,43 @@ pub struct Server {
     static_files_config: Option<fandhe_backend_plugin_static::StaticFilesConfig>,
 }
 
+/// [`Server`] が持つ DoS 上限・タイムアウトの有効値（[`Server::limits`] の戻り値）。
+///
+/// 数値と真偽値のみで機密を含まない。既定値は `tests/golden/limits.golden` で固定され、
+/// 値を変える変更は golden の更新とレビューを伴う。
+///
+/// ```
+/// use fandhe_backend_core::Server;
+///
+/// let limits = Server::new().max_connections(64).limits();
+/// assert_eq!(limits.max_connections, 64);
+/// assert_eq!(Server::new().limits().max_body_bytes, 1024 * 1024);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerLimits {
+    /// 同時接続数の上限。設定値そのままで、`0` の最低 `1` への切り上げは [`Server::bind`] で行う。
+    pub max_connections: usize,
+    /// 1 接続あたりの総生存期間の上限。
+    pub max_connection_lifetime: Duration,
+    /// 1 接続あたりに処理するリクエスト数の上限。
+    pub max_requests_per_connection: usize,
+    /// body として許容する最大バイト数。
+    pub max_body_bytes: u64,
+    /// 読み取りタイムアウト。
+    pub read_timeout: Duration,
+    /// keep-alive を許可するか。
+    pub keep_alive: bool,
+    /// graceful shutdown の完了待ち上限。
+    pub shutdown_grace_period: Duration,
+    /// 書き出しタイムアウト（固定値。設定 API なし）。
+    pub write_timeout: Duration,
+    /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
+    pub rebind_backlog_drain_limit: usize,
+    /// ストリーミング応答の既定チャネル容量（固定値。設定 API なし）。
+    pub streaming_channel_capacity: usize,
+}
+
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -518,6 +555,23 @@ impl Server {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 現在有効な上限値を返す（読み取り専用）。
+    #[must_use]
+    pub fn limits(&self) -> ServerLimits {
+        ServerLimits {
+            max_connections: self.max_connections,
+            max_connection_lifetime: self.max_connection_lifetime,
+            max_requests_per_connection: self.max_requests_per_connection,
+            max_body_bytes: self.max_body_bytes,
+            read_timeout: self.read_timeout,
+            keep_alive: self.keep_alive_enabled,
+            shutdown_grace_period: self.shutdown_grace_period,
+            write_timeout: DEFAULT_WRITE_TIMEOUT,
+            rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
+            streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
+        }
     }
 
     /// 同時接続数の上限を設定する（既定 `DEFAULT_MAX_CONNECTIONS`）。
