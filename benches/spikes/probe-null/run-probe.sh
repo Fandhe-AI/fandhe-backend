@@ -9,6 +9,7 @@
 #   URING_BIN PROBE_TARGET_DIR JUDGE_WORKERS(既定 "1 2"、他は oha 律速の参考値)
 #   PERF_REQUIRED(=1 で perf 不可なら BLOCKED) NEIGHBOR_LOADAVG_CMD(隣接機の loadavg を
 #   1 行出すコマンド) NEIGHBOR_LABEL(表示用ラベル。既定 隣接機) NEIGHBOR_REQUIRED(=1 で取得不可なら BLOCKED)
+#   PROBE_RSS(=1 で各点へ rss_kib {hwm,end} を追加。既定 OFF で出力は不変)
 # - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED（専有ロック・静穏・perf・隣接機 load が得られない）
 # - 注意: oha とサーバは CPU を共有する。softirq はマシン全体（oha 含む）の値。
 set -euo pipefail
@@ -443,7 +444,12 @@ NCPU="$(nproc)"
 NCPU_STAT="$(grep -c '^cpu[0-9]' /proc/stat)"
 CLK_TCK="$(getconf CLK_TCK)"
 OUT_DIR="${OUT_DIR:-${SPIKE_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)}"
-mkdir -p "${OUT_DIR}/raw"
+# 出力先の経路・既存の配下に symlink があれば書かない（リンク先の切り詰めを防ぐ）。
+# shellcheck source=../../lib/safe-out.sh
+source "${BENCH_ROOT}/lib/safe-out.sh"
+OUT_DIR="$(safe_out_abs "${OUT_DIR}")" || { echo "エラー: OUT_DIR が不正（空または .. を含む）" >&2; exit 2; }
+safe_mkdir "${OUT_DIR}" OUT_DIR && safe_mkdir "${OUT_DIR}/raw" "OUT_DIR/raw" && safe_out_tree "${OUT_DIR}" OUT_DIR \
+    || { echo "エラー: OUT_DIR の経路または配下に symlink がある" >&2; exit 2; }
 trap stop_server EXIT
 
 # --- サーバ起動・停止 -----------------------------------------------------------------------
@@ -786,6 +792,12 @@ measure_point() {
         exit "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
     fi
 
+    # PROBE_RSS=1（opt-in、既定 OFF）のときだけ、停止前にサーバの VmHWM・VmRSS（KiB）を読む。
+    local rss_json="null"
+    if [ "${PROBE_RSS:-0}" = "1" ] && [ -r "/proc/${pid}/status" ]; then
+        rss_json="$(awk '/^VmHWM:/ { h = $2 } /^VmRSS:/ { r = $2 } END { if (h != "" && r != "") printf "{\"hwm\":%d,\"end\":%d}", h, r; else print "null" }' "/proc/${pid}/status" 2>/dev/null)" || rss_json="null"
+        [ -n "${rss_json}" ] || rss_json="null"
+    fi
     local alive=1
     kill -0 "${pid}" 2>/dev/null || alive=0
     stop_server
@@ -835,7 +847,8 @@ measure_point() {
         --argjson perf_u "${perf_u}" --argjson perf_k "${perf_k}" --argjson perf_events "${perf_events}" \
         --arg su0 "${su0}" --arg su1 "${su1}" --arg ext_share "${ext_share}" --argjson ext_cont "${ext_cont}" \
         --argjson ext_max "${EXT_CPU_MAX_PCT}" --arg la0 "${la0}" --arg la1 "${la1}" \
-        --arg nb0 "${nb0}" --arg nb1 "${nb1}" --arg nb_label "${NEIGHBOR_LABEL}" --arg nb_code "${nb_code}" '
+        --arg nb0 "${nb0}" --arg nb1 "${nb1}" --arg nb_label "${NEIGHBOR_LABEL}" --arg nb_code "${nb_code}" \
+        --argjson rss "${rss_json}" '
         ($oha[0]) as $o
         | ($st0 | split(" ") | map(tonumber)) as $a
         | ($st1 | split(" ") | map(tonumber)) as $b
@@ -898,7 +911,7 @@ measure_point() {
             perf: (if $perf_events == null and $perf_u == null and $perf_k == null then null
                    else {cycles_user: $perf_u, cycles_kernel: $perf_k, events: $perf_events,
                          user_kernel_ratio: (if ($perf_k // 0) > 0 then ($perf_u / $perf_k) else null end)} end)
-          }' >>"${OUT_DIR}/points.jsonl"
+          } + (if $rss == null then {} else {rss_kib: $rss} end)' >>"${OUT_DIR}/points.jsonl"
 }
 
 : >"${OUT_DIR}/points.jsonl"

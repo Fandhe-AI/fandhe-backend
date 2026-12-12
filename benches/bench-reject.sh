@@ -6,7 +6,8 @@
 #   --assemble は計測せず、組み立て済み入力から result.json 等を作って検証する（セルフテスト用）
 # - 環境変数: PATHS RUNS DURATION_S WARMUP_S CONNECTIONS_SWEEP SERVER_CPUS LOADGEN_CPUS
 #   SAT_SERVER_CPU_PCT SAT_RPS_GROWTH_PCT SAT_LOADGEN_CPU_PCT EXCLUSIVE SKIP_BUILD QUICK
-#   TARGET_HOST TARGET_PORT OUT_DIR
+#   TARGET_HOST TARGET_PORT OUT_DIR REJECT_SERVER_BIN REJECT_LOAD_BIN
+#   （SKIP_BUILD=1 のときだけ有効。絶対パスの実行可能ファイルを直接使う。S3 計測の腕ごとのバイナリ用）
 # - 終了コード: 0 成功 / 1 実行失敗・結果 JSON が不正 / 2 使い方・ガード違反
 # - 安全: 負荷は自分で起動した loopback のサーバにだけ向ける。外部 URL は受け付けない。
 set -euo pipefail
@@ -16,13 +17,16 @@ REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 CRATE_DIR="${BENCH_DIR}/reject"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/safe-out.sh
+source "${BENCH_DIR}/lib/safe-out.sh"
 
 # --- 組み立て（純関数の jq を呼ぶ）-------------------------------------------------------------
 
 # assemble <input.json> <out-dir>: result.json・summary.json・report.md を作り、スキーマ検証する。
 assemble() {
     local input="$1" out="$2" rc=0
-    mkdir -p "${out}"
+    out="$(safe_out_abs "${out}")" || die_usage "出力先が不正（空または .. を含む）"
+    safe_mkdir "${out}" "出力先" && safe_out_tree "${out}" "出力先" || die_usage "出力先の経路または配下に symlink がある"
     jq -f "${BENCH_DIR}/lib/reject-result.jq" "${input}" >"${out}/.assembled.json"
     jq '.result' "${out}/.assembled.json" >"${out}/result.json"
     jq '.summary' "${out}/.assembled.json" >"${out}/summary.json"
@@ -128,7 +132,9 @@ DIRTY=false
 [ -z "$(git -C "${REPO_ROOT}" status --porcelain --untracked-files=no 2>/dev/null)" ] || DIRTY=true
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SHA12}-reject"
 OUT_DIR="${OUT_DIR:-${BENCH_DIR}/out/${RUN_ID}}"
-mkdir -p "${OUT_DIR}/raw"
+OUT_DIR="$(safe_out_abs "${OUT_DIR}")" || die_usage "OUT_DIR が不正（空または .. を含む）"
+safe_mkdir "${OUT_DIR}" OUT_DIR && safe_mkdir "${OUT_DIR}/raw" "OUT_DIR/raw" && safe_out_tree "${OUT_DIR}" OUT_DIR \
+    || die_usage "OUT_DIR の経路または配下に symlink がある"
 STARTED_AT="$(NOW_UTC)"
 
 IS_LINUX=false
@@ -145,6 +151,17 @@ fi
 
 # --- ビルド ----------------------------------------------------------------------------------
 
+# 外部バイナリの指定は SKIP_BUILD=1 と対でだけ受け付ける。symlink・相対パスは拒否する。
+if [ -n "${REJECT_SERVER_BIN:-}${REJECT_LOAD_BIN:-}" ]; then
+    [ "${SKIP_BUILD}" = "1" ] || die_usage "REJECT_SERVER_BIN / REJECT_LOAD_BIN は SKIP_BUILD=1 のときだけ指定できる"
+    for v in REJECT_SERVER_BIN REJECT_LOAD_BIN; do
+        f="${!v:-}"
+        case "${f}" in /*) ;; *) die_usage "${v} は絶対パスで指定する" ;; esac
+        case "${f}" in *..*) die_usage "${v} に .. を含められない" ;; esac
+        [ -f "${f}" ] && [ -x "${f}" ] && [ ! -L "${f}" ] || die_usage "${v} が実行可能な通常ファイルでない（symlink 不可）: ${f}"
+    done
+fi
+
 MANIFEST="${CRATE_DIR}/Cargo.toml"
 if [ "${SKIP_BUILD}" != "1" ]; then
     cargo build --release --locked --manifest-path "${MANIFEST}" >&2
@@ -154,7 +171,11 @@ TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "${MAN
 case "${TARGET_DIR}" in /*) ;; *) TARGET_DIR="${CRATE_DIR}/${TARGET_DIR:-target}" ;; esac
 SERVER_BIN="${TARGET_DIR}/release/reject-server"
 LOAD_BIN="${TARGET_DIR}/release/reject-load"
-[ -x "${SERVER_BIN}" ] && [ -x "${LOAD_BIN}" ] || { echo "エラー: ビルド成果物が見つからない: ${TARGET_DIR}/release" >&2; exit 1; }
+if [ -n "${REJECT_SERVER_BIN:-}${REJECT_LOAD_BIN:-}" ]; then
+    SERVER_BIN="${REJECT_SERVER_BIN}"
+    LOAD_BIN="${REJECT_LOAD_BIN}"
+fi
+[ -x "${SERVER_BIN}" ] && [ -x "${LOAD_BIN}" ] || { echo "エラー: 実行可能なバイナリが見つからない: ${SERVER_BIN} / ${LOAD_BIN}" >&2; exit 1; }
 
 # --- サーバ起動・後始末 ----------------------------------------------------------------------
 

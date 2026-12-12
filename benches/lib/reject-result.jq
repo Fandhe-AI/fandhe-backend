@@ -12,8 +12,10 @@ def cid: gsub("_"; "-");
 def cond($value; $thr; $op; $reason):
   if $value == null
   then {value: null, threshold: $thr, op: $op, met: false, unavailable_reason: $reason}
-  else {value: ($value | round2), threshold: $thr, op: $op,
-        met: (if $op == "ge" then $value >= $thr elif $op == "lt" then $value < $thr else $value == $thr end)}
+  else ($value | round2) as $v
+       # met は出力する丸め後の値から計算する（出力値から再計算した結果と一致させる）。
+       | {value: $v, threshold: $thr, op: $op,
+          met: (if $op == "ge" then $v >= $thr elif $op == "lt" then $v < $thr else $v == $thr end)}
   end;
 
 # 飽和判定。pts は接続数昇順の点列、最後の点が主要値。

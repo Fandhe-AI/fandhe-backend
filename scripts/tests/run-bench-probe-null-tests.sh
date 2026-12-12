@@ -134,6 +134,13 @@ printf '100,,cycles:u,1,100\n200,,cycles:k,1,100\n' >"${TMP}/perf-good.csv"
 grep -Fq 'PERF_REQUIRED}" = "1" ] && [ -n "${perf_pid}" ]' "${PROBE}" \
     && ok "窓内の perf 取得失敗を BLOCKED にする配線がある" || ng "窓内の perf 確認が無い"
 
+# PROBE_RSS は opt-in（既定 OFF では points に rss_kib を足さない）
+grep -Fq 'if [ "${PROBE_RSS:-0}" = "1" ]' "${PROBE}" && grep -Fq 'if $rss == null then {} else {rss_kib: $rss} end' "${PROBE}" \
+    && ok "PROBE_RSS=1 のときだけ rss_kib を付ける配線がある" || ng "PROBE_RSS の配線が無い"
+rss_awk="$(sed -n "s/.*rss_json=\"\$(awk '\(.*\)' \"\/proc.*/\1/p" "${PROBE}")"
+printf 'Name:\tx\nVmHWM:\t  2048 kB\nVmRSS:\t  1024 kB\n' >"${TMP}/status"
+[ "$(awk "${rss_awk}" "${TMP}/status")" = '{"hwm":2048,"end":1024}' ] && ok "VmHWM/VmRSS の抽出" || ng "VmHWM/VmRSS の抽出（got: $(awk "${rss_awk}" "${TMP}/status")）"
+
 # 異常系
 bash "${PROBE}" --render "${TMP}/none.json" >/dev/null 2>&1 && ng "存在しない入力の render が成功" || ok "存在しない入力の render は失敗"
 bash "${PROBE}" --sanitize "${FX}/result-v2.json" >/dev/null 2>&1 && ng "引数不足の sanitize が成功" || ok "引数不足の sanitize は失敗"
