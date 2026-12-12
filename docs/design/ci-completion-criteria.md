@@ -40,7 +40,7 @@ individual ジョブ名を required status check として個別に登録する�
   - `doc`（TASK-11.2-2、#76: `missing_docs` + rustdoc lint の機械強制）
   - `dep-audit`（TASK-15.2、#17: 依存監査、REQ-15）
   - `limits-package-check`（イシュー #1087: 既定の DoS 上限の golden 固定・無制限値の検出・公開物への
-    benches 等の混入検査。`ci-complete` の `needs` と判定に組み込み、ruleset への個別登録は未実施）
+    benches 等の混入検査。`ci-complete` の `needs` と判定に組み込み、ruleset にも個別に登録済み）
 
   も CI 上の既存の品質ゲートであるため判定に含める。「CI が全て通過」を実質的な意味で
   満たすには、spec が明記した 3 条件だけでなくリポジトリが実際に運用している全ゲートを
@@ -94,7 +94,7 @@ checks.sh`、差分がある場合のみ書き込み）を実行する必要が�
   `scripts/setup-required-checks.sh` に追加済み。詳細・人間判断ダイヤル（承認数・
   strict policy）は `docs/design/review-gate.md` を参照。
 - #693 で、スクリプトの宛先を実際の運用 ruleset `main-protection` に一致させ、
-  required status check を `ci-complete` を含む 25 件（#693 時点。現行は 17 件。matrix 化した fmt/clippy/test〔ubuntu のみ〕・
+  required status check を `ci-complete` を含む 25 件（#693 時点。現行は 18 件。matrix 化した fmt/clippy/test〔ubuntu のみ〕・
   codex 系等）へ拡張した。実際の保護はこの時点までリポジトリの外
   （GitHub UI）で手作業運用されており、スクリプトの定義とは乖離していた
   （`docs/design/review-gate.md` §2・4.3 参照）。live との差分は
