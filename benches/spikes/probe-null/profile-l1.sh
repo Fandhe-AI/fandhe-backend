@@ -267,6 +267,8 @@ printf '%s\n' "${ENV_JSON}" >"${OUT_DIR}/raw/environment.json"
 fi
 
 RULES_SHA="$({ sha256sum "${SELF_DIR}/l1-buckets.tsv" 2>/dev/null || shasum -a 256 "${SELF_DIR}/l1-buckets.tsv"; } | awk '{print $1}')"
+# 分類をやり直さない再集計（SUMMARIZE_ONLY）の buckets は計測時の規則で分類済みのため、今の規則の sha256 は付けず null にする
+[ "${SUMMARIZE_ONLY}" != "1" ] || [ "${RECLASSIFY}" = "1" ] || RULES_SHA=""
 jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([ "${RECLASSIFY}" = "1" ] && echo true || echo false)" '
   def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
               else (.[length / 2 - 1] + .[length / 2]) / 2 end;
@@ -276,7 +278,7 @@ jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([
       schema: "probe-null-l1-profile/v1",
       runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac})),
       environment: $env,
-      classification: {rules_sha256: $rules, reclassified: $recl},
+      classification: {rules_sha256: (if $rules == "" then null else $rules end), reclassified: $recl},
       invalid_runs: ($all | map(select(.valid | not) | .tag)),
       cells: (
         $ok | group_by([.server, .workers]) | map(

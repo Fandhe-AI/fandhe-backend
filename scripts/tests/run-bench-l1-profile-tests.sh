@@ -115,6 +115,7 @@ PROFILE_SUMMARIZE_ONLY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/n
 eq "再集計（SUMMARIZE_ONLY）は旧 buckets のまま" \
     "$(jq -r '[.cells[].buckets | keys[]] | unique | join(",")' "${RT}/a/summary.json")" "stale_bucket"
 eq "再集計は reclassified=false" "$(jq -r .classification.reclassified "${RT}/a/summary.json")" "false"
+eq "再集計は rules_sha256 を null にする" "$(jq -r '.classification.rules_sha256 | tostring' "${RT}/a/summary.json")" "null"
 
 # fp の folded があれば date の按分率を計算し直す（葉 vDSO の 1 サンプルのうち date 経由が半分）
 printf '10\t__kernel_clock_gettime|[vdso][1];core::date::now|d.rs:1\n10\t__kernel_clock_gettime|[vdso][1];other\n' >"${RT}/a/raw/fandhe-w1-r1.folded-fp.txt"
