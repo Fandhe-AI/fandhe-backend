@@ -289,6 +289,49 @@ bash "${S3}" run --run-dir "${TMP}/run4" --arms-dir "${TMP}/arms" --rounds 2 --m
 DR="$(bash "${S3}" --dry-run --rounds 30 --m5-rounds 10 --seed 1 2>&1)"
 check "dry-run が見積りと環境変数を表示する" bash -c 'grep -q 見積り <<<"$0" && grep -q PROBE_RSS=1 <<<"$0"' "${DR}"
 
+# --- 出力先の symlink 拒否（親要素・中間ディレクトリ・既存の出力ファイル）---
+BA="${ROOT}/benches/spikes/zero-tax/s3/build-arms.sh"
+pyan() { py analyze --sessions "${TMP}/go/sessions.jsonl" --m5 "${TMP}/go/m5.jsonl" --meta "${TMP}/go/meta.json" --manifest "${TMP}/go/manifest.json" \
+    --schedule "${TMP}/go/schedule.json" --seed t --out-dir "$1" --boot 100; }
+unchanged() { [ "$(cat "$1")" = keep ]; }
+V="${TMP}/sv"; mkdir -p "${V}/real" "${V}/victim"; echo keep >"${V}/victim/f"
+# Python 解析 CLI: 親要素が symlink
+ln -s "${V}/real" "${V}/plink"
+pyan "${V}/plink/results" >/dev/null 2>&1 && ng "py: 親要素の symlink を拒否しない" || ok "py: 親要素が symlink の --out-dir を拒否する"
+check "py: 親要素 symlink の先に何も作られない" [ ! -e "${V}/real/results" ]
+# Python: 中間ディレクトリが symlink（宛先は別の既存ディレクトリ）
+mkdir -p "${V}/o1"; ln -s "${V}/victim" "${V}/o1/mid"
+pyan "${V}/o1/mid/sub" >/dev/null 2>&1 && ng "py: 中間 symlink を拒否しない" || ok "py: 中間ディレクトリが symlink の --out-dir を拒否する"
+check "py: 中間 symlink の先が書き換わらない" unchanged "${V}/victim/f" && check "py: 中間 symlink の先に結果が作られない" [ ! -e "${V}/victim/sub" ]
+# Python: 出力ディレクトリ自身が symlink
+ln -s "${V}/victim" "${V}/o2"
+pyan "${V}/o2" >/dev/null 2>&1 && ng "py: 出力先自身の symlink を拒否しない" || ok "py: 出力先自身が symlink なら拒否する"
+check "py: 出力先 symlink の先に結果が作られない" [ ! -e "${V}/victim/base.json" ]
+# Python: 既存の出力ファイルが symlink（宛先は既存ファイル）
+mkdir -p "${V}/o3"; ln -s "${V}/victim/f" "${V}/o3/base.json"
+pyan "${V}/o3" >/dev/null 2>&1 && ng "py: 出力ファイルの symlink を拒否しない" || ok "py: 既存の出力ファイルが symlink なら拒否する"
+check "py: 出力ファイル symlink の先が書き換わらない" unchanged "${V}/victim/f"
+# build-arms.sh: 親要素・arms・bin・既存断片ファイルが symlink
+bash "${BA}" finalize --out "${V}/plink/out" >/dev/null 2>&1 && ng "build-arms: 親要素の symlink を拒否しない" || ok "build-arms: --out の親要素が symlink なら拒否する"
+check "build-arms: 親要素 symlink の先に何も作られない" [ ! -e "${V}/real/out" ]
+for sub in arms bin; do
+    rm -rf "${V}/b-${sub}"; mkdir -p "${V}/b-${sub}"; mkdir -p "${V}/b-${sub}/$([ ${sub} = arms ] && echo bin || echo arms)"
+    ln -s "${V}/victim" "${V}/b-${sub}/${sub}"
+    bash "${BA}" finalize --out "${V}/b-${sub}" >/dev/null 2>&1 && ng "build-arms: ${sub} の symlink を拒否しない" || ok "build-arms: OUT/${sub} が symlink なら拒否する"
+    check "build-arms: ${sub} symlink の先が書き換わらない" unchanged "${V}/victim/f"
+done
+rm -rf "${V}/b-file"; mkdir -p "${V}/b-file/arms" "${V}/b-file/bin"; ln -s "${V}/victim/f" "${V}/b-file/arms/base.json"
+bash "${BA}" finalize --out "${V}/b-file" >/dev/null 2>&1 && ng "build-arms: 既存断片の symlink を拒否しない" || ok "build-arms: OUT/arms/base.json が symlink なら拒否する"
+check "build-arms: 断片 symlink の先が書き換わらない" unchanged "${V}/victim/f"
+# s3-measure.sh analyze: --v1-dir 配下の既存ファイルが symlink
+mkdir -p "${V}/v1d"; ln -s "${V}/victim/f" "${V}/v1d/base.json"
+bash "${S3}" analyze --run-dir "${RUN}" --out "${V}/an.json" --v1-dir "${V}/v1d" >/dev/null 2>&1 && ng "s3-measure: --v1-dir の symlink を拒否しない" || ok "s3-measure: --v1-dir 配下の symlink を拒否する"
+check "s3-measure: --v1-dir の symlink 先が書き換わらない" unchanged "${V}/victim/f"
+# bench-reject.sh --assemble: 出力先配下の既存ファイルが symlink
+mkdir -p "${V}/rj"; ln -s "${V}/victim/f" "${V}/rj/result.json"
+bash "${ROOT}/benches/bench-reject.sh" --assemble "${TMP}/go/sessions.jsonl" "${V}/rj" >/dev/null 2>&1 && ng "bench-reject: 出力先の symlink を拒否しない" || ok "bench-reject: 出力先配下の symlink を拒否する"
+check "bench-reject: symlink 先が書き換わらない" unchanged "${V}/victim/f"
+
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck -S warning "${S3}" "${ROOT}/benches/spikes/zero-tax/s3/build-arms.sh" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"

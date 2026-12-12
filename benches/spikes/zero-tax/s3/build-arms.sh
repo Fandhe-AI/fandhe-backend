@@ -13,10 +13,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ZT="$(cd "${HERE}/.." && pwd)"
 REPO="$(git -C "${HERE}" rev-parse --show-toplevel)"
 ARMS_TSV="${HERE}/arms.tsv"
+# shellcheck source=../../../lib/safe-out.sh
+source "${HERE}/../../../lib/safe-out.sh"
 PKG=(-p fandhe-backend-core)
 SETTER_RE='\.(max_connections|max_connection_lifetime|max_requests_per_connection|max_body_bytes|read_timeout|write_timeout|keep_alive|shutdown_grace_period|rebind_backlog_drain_limit|streaming_channel_capacity)\('
 
 die() { echo "build-arms.sh: $1" >&2; exit "${2:-2}"; }
+# 書き込み対象（ファイル・ディレクトリ）の経路に symlink が無いことを確かめる。書き込みの直前に必ず通す。
+guard() { safe_out_path "$1" "出力先 ${1##*/}" || die "出力先の検査に失敗: $1" 1; }
+gmkdir() { safe_mkdir "$1" "出力先 ${1##*/}" || die "出力先の作成・検査に失敗: $1" 1; }
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 CMD="${1:-}"; [ "$#" -gt 0 ] && shift
@@ -38,9 +43,11 @@ if [ "${CMD}" = list ]; then arm_names; exit 0; fi
 [ -n "${OUT}" ] || die "--out が必要"
 case "${OUT}" in /*) ;; *) die "--out は絶対パスで指定する" ;; esac
 case "${OUT}" in *..*) die "--out に .. を含められない" ;; esac
-if [ -e "${OUT}" ] && [ -L "${OUT}" ]; then die "--out が symlink"; fi
-mkdir -p "${OUT}/arms" "${OUT}/bin"
+gmkdir "${OUT}"
 WORK="${OUT}/work"
+gmkdir "${OUT}/arms"; gmkdir "${OUT}/bin"
+safe_out_tree "${OUT}/arms" "OUT/arms" && safe_out_tree "${OUT}/bin" "OUT/bin" || die "出力先配下に symlink がある" 1
+guard "${OUT}/manifest.json"; guard "${OUT}/manifest.json.base"
 
 base="$(tr -d '[:space:]' <"${ZT}/derived-flags/BASE")"
 [[ "${base}" =~ ^[0-9a-f]{40}$ ]] || die "BASE が 40 桁の SHA でない"
@@ -50,6 +57,7 @@ frag() { printf '%s/arms/%s.json' "${OUT}" "$1"; }
 merge_frag() { # <arm> <jq 式> [jq 引数...]: 腕の断片 JSON へ上書き統合する
     local arm="$1" expr="$2"; shift 2
     local f; f="$(frag "${arm}")"
+    guard "${f}"; guard "${f}.tmp"
     [ -f "${f}" ] || echo '{}' >"${f}"
     jq "$@" "${expr}" "${f}" >"${f}.tmp" && mv "${f}.tmp" "${f}"
 }
@@ -77,7 +85,9 @@ stage_prepare() { # <arm> <patch...>
     if [ -e "${WORK}" ] && [ -n "$(ls -A "${WORK}" 2>/dev/null)" ] && [ ! -f "${WORK}/.s3-arm" ]; then
         die "目印の無い空でない ${WORK} は消さない" 1
     fi
-    rm -rf "${WORK}"; mkdir -p "${WORK}"
+    guard "${WORK}"
+    rm -rf "${WORK}"; gmkdir "${WORK}"
+    guard "${WORK}/.s3-arm"
     echo "${arm}" >"${WORK}/.s3-arm"
     git -C "${REPO}" archive "${base}" | tar -x -C "${WORK}"
     local p pj=()
@@ -88,12 +98,14 @@ stage_prepare() { # <arm> <patch...>
         pj+=("$(jq -n --arg n "${p##*/}" --arg s "$(sha_of "${p}")" '{name: $n, sha256: $s}')")
     done
     # 依存を足すパッチは Cargo.lock の更新が要る。オフラインで更新し、行の削除がない（追記のみ）ことを確かめる。
+    guard "${WORK}/Cargo.lock"; guard "${WORK}/Cargo.lock.orig"
     cp "${WORK}/Cargo.lock" "${WORK}/Cargo.lock.orig"
     in_tree cargo metadata --offline --format-version 1 >/dev/null || die "Cargo.lock をオフラインで更新できない" 1
     if diff "${WORK}/Cargo.lock.orig" "${WORK}/Cargo.lock" | grep -q '^<'; then die "Cargo.lock の更新が追記のみでない" 1; fi
     rm -f "${WORK}/Cargo.lock.orig"
     local patches_json="[]"
     if [ "${#pj[@]}" -gt 0 ]; then patches_json="$(printf '%s\n' "${pj[@]}" | jq -s .)"; fi
+    guard "$(frag "${arm}")"
     echo '{}' >"$(frag "${arm}")"
     merge_frag "${arm}" '.patches = $p | .lock_sha256 = $l' --argjson p "${patches_json}" --arg l "$(sha_of "${WORK}/Cargo.lock")"
     echo "prepare OK: ${arm}" >&2
@@ -106,7 +118,8 @@ stage_build() { # <arm>
     require_tree "${arm}"
     in_tree cargo build --release --locked "${PKG[@]}" --example core-bench
     (cd "${WORK}/benches/reject" && CARGO_TARGET_DIR="${WORK}/target-reject" cargo build --release --locked)
-    mkdir -p "${OUT}/bin/${arm}"
+    gmkdir "${OUT}/bin/${arm}"
+    guard "${OUT}/bin/${arm}/core-bench"; guard "${OUT}/bin/${arm}/reject-server"; guard "${OUT}/bin/${arm}/reject-load"
     cp "${WORK}/target/release/examples/core-bench" "${OUT}/bin/${arm}/core-bench"
     cp "${WORK}/target-reject/release/reject-server" "${OUT}/bin/${arm}/reject-server"
     cp "${WORK}/target-reject/release/reject-load" "${OUT}/bin/${arm}/reject-load"
@@ -184,7 +197,8 @@ for a in "${order[@]}"; do
         "@copy:"*)
             src="${spec#@copy:}"
             [ -f "$(frag "${src}")" ] || die "${src} の断片が無い"
-            mkdir -p "${OUT}/bin/${a}"
+            gmkdir "${OUT}/bin/${a}"
+            guard "${OUT}/bin/${a}/core-bench"; guard "${OUT}/bin/${a}/reject-server"; guard "$(frag "${a}")"
             cp "${OUT}/bin/${src}/core-bench" "${OUT}/bin/${a}/core-bench"
             cp "${OUT}/bin/${src}/reject-server" "${OUT}/bin/${a}/reject-server"
             jq --arg s "${src}" '.copy_of = $s' "$(frag "${src}")" >"$(frag "${a}")" ;;
@@ -192,6 +206,7 @@ for a in "${order[@]}"; do
     esac
 done
 [ "$(sha_of "${OUT}/bin/base/core-bench")" = "$(sha_of "${OUT}/bin/base-aa/core-bench")" ] || die "base と base-aa が同一でない" 1
+guard "${OUT}/bin/reject-load"
 cp "${OUT}/bin/base/reject-load" "${OUT}/bin/reject-load"
 frags=()
 for a in "${order[@]}"; do frags+=("$(frag "${a}")"); done

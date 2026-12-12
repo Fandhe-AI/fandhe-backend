@@ -17,13 +17,16 @@ REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 CRATE_DIR="${BENCH_DIR}/reject"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/safe-out.sh
+source "${BENCH_DIR}/lib/safe-out.sh"
 
 # --- 組み立て（純関数の jq を呼ぶ）-------------------------------------------------------------
 
 # assemble <input.json> <out-dir>: result.json・summary.json・report.md を作り、スキーマ検証する。
 assemble() {
     local input="$1" out="$2" rc=0
-    mkdir -p "${out}"
+    out="$(safe_out_abs "${out}")" || die_usage "出力先が不正（空または .. を含む）"
+    safe_mkdir "${out}" "出力先" && safe_out_tree "${out}" "出力先" || die_usage "出力先の経路または配下に symlink がある"
     jq -f "${BENCH_DIR}/lib/reject-result.jq" "${input}" >"${out}/.assembled.json"
     jq '.result' "${out}/.assembled.json" >"${out}/result.json"
     jq '.summary' "${out}/.assembled.json" >"${out}/summary.json"
@@ -129,7 +132,9 @@ DIRTY=false
 [ -z "$(git -C "${REPO_ROOT}" status --porcelain --untracked-files=no 2>/dev/null)" ] || DIRTY=true
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SHA12}-reject"
 OUT_DIR="${OUT_DIR:-${BENCH_DIR}/out/${RUN_ID}}"
-mkdir -p "${OUT_DIR}/raw"
+OUT_DIR="$(safe_out_abs "${OUT_DIR}")" || die_usage "OUT_DIR が不正（空または .. を含む）"
+safe_mkdir "${OUT_DIR}" OUT_DIR && safe_mkdir "${OUT_DIR}/raw" "OUT_DIR/raw" && safe_out_tree "${OUT_DIR}" OUT_DIR \
+    || die_usage "OUT_DIR の経路または配下に symlink がある"
 STARTED_AT="$(NOW_UTC)"
 
 IS_LINUX=false

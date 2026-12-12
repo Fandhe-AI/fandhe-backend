@@ -16,6 +16,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_DIR="$(cd "${HERE}/../../.." && pwd)"
 PY="${BENCH_DIR}/lib/s3_measure.py"
+# shellcheck source=../../../lib/safe-out.sh
+source "${BENCH_DIR}/lib/safe-out.sh"
 RUN_PROBE="${S3_RUN_PROBE:-${BENCH_DIR}/spikes/probe-null/run-probe.sh}"
 BENCH_REJECT="${S3_BENCH_REJECT:-${BENCH_DIR}/bench-reject.sh}"
 WORKERS_LIST="${S3_WORKERS_LIST:-1 2}"
@@ -33,26 +35,16 @@ int_arg() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は 0 以上の整数にしてく�
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 # ".." と、親を含む全要素の symlink を拒否する（root 所有の OS 由来 symlink は許可）。
-reject_symlink_components() {
-    local p="$1" acc="" c
-    local IFS=/
-    [ "${p#/}" = "${p}" ] || acc="/"
-    for c in ${p}; do
-        [ -n "${c}" ] || continue
-        acc="${acc}${c}"
-        # shellcheck disable=SC2012
-        if [ -L "${acc}" ] && [ "$(ls -ld "${acc}" | awk '{print $3}')" != root ]; then
-            die "$2 の経路に symlink がある（${c}）"
-        fi
-        acc="${acc}/"
-    done
-}
-check_path() { # <path> <名前>
-    case "$1" in "" | *..*) die "$2 が不正（空または .. を含む）" ;; esac
-    reject_symlink_components "$1" "$2"
+# 出力先・入力先の検査と絶対パス化（共通実装は lib/safe-out.sh）。<変数名> を絶対パスへ置き換える。
+check_path() { # <変数名> <名前>
+    local v
+    v="$(safe_out_abs "${!1}" 2>/dev/null)" || die "$2 が不正（空または .. を含む）"
+    printf -v "$1" '%s' "${v}"
+    safe_out_path "${v}" "$2" || die "$2 の経路に symlink がある"
 }
 check_run_files() {
     local f
+    safe_out_tree "${RUN_DIR}" "run-dir" || die "run-dir 配下に symlink がある"
     for f in bin sessions m5 manifest.json sessions.jsonl m5.jsonl schedule.json meta.json meta.json.tmp meta.merged.json blocked.jsonl last.log; do
         [ ! -L "${RUN_DIR}/${f}" ] || die "run-dir 内の ${f} が symlink"
     done
@@ -113,9 +105,10 @@ case "${MODE}" in
         exit $?
         ;;
     analyze)
-        check_path "${RUN_DIR}" "--run-dir"; check_run_files
-        check_path "${OUT}" "--out"; check_path "${V1_DIR}" "--v1-dir"
-        [ ! -L "${OUT}" ] && [ ! -L "${OUT}.tmp" ] || die "--out または .tmp が symlink"
+        check_path RUN_DIR "--run-dir"; check_run_files
+        check_path OUT "--out"; check_path V1_DIR "--v1-dir"
+        safe_out_path "${OUT}.tmp" "--out の一時ファイル" || die "--out の一時ファイルの経路に symlink がある"
+        safe_out_tree "${V1_DIR}" "--v1-dir" || die "--v1-dir 配下に symlink がある"
         jq -e . "${RUN_DIR}/meta.json" >/dev/null || die "meta.json が不正"
         [ -n "${SEED}" ] || SEED="$(jq -r '.harness.seed' "${RUN_DIR}/meta.json")"
         blocked=0
@@ -145,9 +138,8 @@ esac
 
 # --- run / resume ---------------------------------------------------------------------------
 
-check_path "${RUN_DIR}" "--run-dir"
-# 子（bench-reject.sh）は絶対パスを要求するため、相対指定は絶対パスへ正規化する（.. は check_path で拒否済み）。
-case "${RUN_DIR}" in /*) ;; *) RUN_DIR="$(pwd)/${RUN_DIR#./}" ;; esac
+# 子（bench-reject.sh）は絶対パスを要求するため、check_path が相対指定を絶対パスへ正規化する。
+check_path RUN_DIR "--run-dir"
 check_run_files
 int_arg "--max-sessions" "${MAXS}"
 command -v jq >/dev/null 2>&1 || die "jq が必要"
@@ -180,7 +172,7 @@ harness_dirty=false
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 if [ "${MODE}" = "run" ]; then
-    check_path "${ARMS_DIR}" "--arms-dir"
+    check_path ARMS_DIR "--arms-dir"
     int_arg "--rounds" "${ROUNDS:-x}"; int_arg "--m5-rounds" "${ROUNDS5:-x}"
     [ "${ROUNDS}" -ge 3 ] && [ "${ROUNDS5}" -ge 3 ] || die "--rounds と --m5-rounds は 3 以上にしてください"
     [ -n "${SEED}" ] || die "--seed が必要"
@@ -191,7 +183,9 @@ if [ "${MODE}" = "run" ]; then
     if [ -z "${SERVER_CPUS}" ] || [ -z "${LOADGEN_CPUS}" ]; then
         echo "警告: S3_SERVER_CPUS / S3_LOADGEN_CPUS が未指定。M5 は飽和せず、非退行を評価できないため全項目が判定不能（保留）になる" >&2
     fi
-    mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/m5" "${RUN_DIR}/bin"
+    safe_mkdir "${RUN_DIR}" "--run-dir" && safe_mkdir "${RUN_DIR}/sessions" "run-dir/sessions" && safe_mkdir "${RUN_DIR}/m5" "run-dir/m5" \
+        && safe_mkdir "${RUN_DIR}/bin" "run-dir/bin" || die "run-dir の作成・検査に失敗" 1
+    check_run_files
     cp "${ARMS_DIR}/manifest.json" "${RUN_DIR}/manifest.json"
     arms_csv="$(jq -r '.arm_order | join(",")' "${RUN_DIR}/manifest.json")"
     [[ "${arms_csv}" =~ ^[a-z0-9,-]+$ ]] || die "manifest の arm_order が不正"
@@ -199,7 +193,7 @@ if [ "${MODE}" = "run" ]; then
     cp "${ARMS_DIR}/bin/reject-load" "${RUN_DIR}/bin/reject-load"
     [ "$(sha_of "${RUN_DIR}/bin/reject-load")" = "$(jq -r '.reject_load_sha256' "${RUN_DIR}/manifest.json")" ] || die "reject-load の sha256 が manifest と一致しない" 1
     for arm in ${arms_csv//,/ }; do
-        mkdir -p "${RUN_DIR}/bin/${arm}"
+        safe_mkdir "${RUN_DIR}/bin/${arm}" "run-dir/bin/${arm}" || die "run-dir/bin/${arm} の作成・検査に失敗" 1
         for b in core-bench reject-server; do
             cp "${ARMS_DIR}/bin/${arm}/${b}" "${RUN_DIR}/bin/${arm}/${b}"
             chmod +x "${RUN_DIR}/bin/${arm}/${b}"

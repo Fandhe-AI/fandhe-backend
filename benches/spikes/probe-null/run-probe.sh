@@ -444,7 +444,12 @@ NCPU="$(nproc)"
 NCPU_STAT="$(grep -c '^cpu[0-9]' /proc/stat)"
 CLK_TCK="$(getconf CLK_TCK)"
 OUT_DIR="${OUT_DIR:-${SPIKE_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)}"
-mkdir -p "${OUT_DIR}/raw"
+# 出力先の経路・既存の配下に symlink があれば書かない（リンク先の切り詰めを防ぐ）。
+# shellcheck source=../../lib/safe-out.sh
+source "${BENCH_ROOT}/lib/safe-out.sh"
+OUT_DIR="$(safe_out_abs "${OUT_DIR}")" || { echo "エラー: OUT_DIR が不正（空または .. を含む）" >&2; exit 2; }
+safe_mkdir "${OUT_DIR}" OUT_DIR && safe_mkdir "${OUT_DIR}/raw" "OUT_DIR/raw" && safe_out_tree "${OUT_DIR}" OUT_DIR \
+    || { echo "エラー: OUT_DIR の経路または配下に symlink がある" >&2; exit 2; }
 trap stop_server EXIT
 
 # --- サーバ起動・停止 -----------------------------------------------------------------------

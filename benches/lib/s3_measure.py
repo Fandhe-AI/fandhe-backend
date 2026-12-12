@@ -658,23 +658,54 @@ def usage():
     return 2
 
 
-def safe_out_dir(path):
-    if not path or ".." in path or os.path.islink(path):
-        raise InputError("--out-dir が不正（空・.. を含む・symlink）")
-    os.makedirs(path, exist_ok=True)
-    if os.path.islink(path):
-        raise InputError("--out-dir が symlink")
+def check_out_path(path):
+    """出力先の絶対パスを返す。".." を含む・空・経路の全要素（自身を含む）が symlink のものを拒否する。
+    /tmp や /var のように root 所有（OS が張った）symlink は許可する（利用者が差し替えられないため）。
+    共通実装のシェル版は lib/safe-out.sh の safe_out_path。"""
+    if not path or ".." in path.split("/"):
+        raise InputError("出力先が不正（空または .. を含む）")
+    ab = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    acc = ""
+    for c in ab.split("/"):
+        if not c:
+            continue
+        acc += "/" + c
+        try:
+            st = os.lstat(acc)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise InputError("出力先を調べられない: %s" % e)
+        if os.path.islink(acc) and st.st_uid != 0:
+            raise InputError("出力先の経路に symlink がある: " + acc)
+    return ab
 
 
-def write_no_follow(path, text):
-    """既存の symlink（宛先が無いものを含む）をたどらず書く。symlink は拒否する。"""
-    if os.path.islink(path):
-        raise InputError("出力先が symlink: " + os.path.basename(path))
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+def open_out_dir(path):
+    """出力ディレクトリを検査・作成し、symlink をたどらず開いたディレクトリ FD を返す。"""
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise InputError("この環境は O_NOFOLLOW / O_DIRECTORY を持たず、安全に書けない")
+    ab = check_out_path(path)
     try:
-        fd = os.open(path, flags, 0o644)
+        os.makedirs(ab, exist_ok=True)
     except OSError as e:
-        raise InputError("書けない: %s" % e)
+        raise InputError("出力先を作れない: %s" % e)
+    ab = check_out_path(ab)  # 作成後にもう一度（途中要素の差し替え対策）
+    try:
+        return os.open(ab, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise InputError("出力先を開けない: %s" % e)
+
+
+def write_in_dir(dir_fd, name, text):
+    """ディレクトリ FD 基準で、既存の symlink（宛先なしを含む）をたどらず書く。"""
+    if not name or "/" in name or name in (".", ".."):
+        raise InputError("出力ファイル名が不正")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+    try:
+        fd = os.open(name, flags, 0o644, dir_fd=dir_fd)
+    except OSError as e:
+        raise InputError("書けない（symlink の可能性）: %s: %s" % (name, e))
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
 
@@ -720,9 +751,12 @@ def main(argv):
                 note = note or "#1073 の同点・同指標の T（使用可のもの）を下限として使う"
             doc = analyze(sessions, m5, meta, manifest, sched, need["--seed"], boot, t_ref, note)
             v1 = doc.pop("_v1")
-            safe_out_dir(need["--out-dir"])
-            for a, d in v1.items():
-                write_no_follow(os.path.join(need["--out-dir"], a + ".json"), aa.dump(d))
+            dfd = open_out_dir(need["--out-dir"])
+            try:
+                for a, d in v1.items():
+                    write_in_dir(dfd, a + ".json", aa.dump(d))
+            finally:
+                os.close(dfd)
             sys.stdout.write(aa.dump(doc))
         elif cmd == "render":
             f = get_opt(args, "--input")
