@@ -75,4 +75,10 @@ _site/
 
 # 結果 JSON の生データ置き場（イシュー #1079）。run ごとに作り git に入れない。
 benches/out/
+
+# イシュー #1086: M5 拒否経路ハーネス（benches/reject、standalone crate）。Cargo.lock は
+# 再現のためコミットし、成果物は除外する。
+benches/reject/target/
+!benches/reject/Cargo.lock
+
 __pycache__/

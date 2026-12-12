@@ -68,6 +68,8 @@ fandhe-backend/
 │   │   │                            # （フレームワーク本体では扱わず、TLS はリバース
 │   │   │                            # プロキシ前提・multipart は raw body 受理のみ、
 │   │   │                            # イシュー #322。docs/spec 除外事項表 #8・#9 と対応）
+│   │   ├── bench-load-tools.md  # 開ループ（M1'）・pipelining（M2）の負荷ツール選定と A/A の方法
+│   │   │                            # （イシュー #1084。oha 採用・wrk 暫定・CO 実証）
 │   │   ├── bench-hosted-runner.md  # GitHub Actions 無料枠ホステッドランナーでの
 │   │   │                            # ベンチ運用方式（イシュー #611、ベンチ判定安定化
 │   │   │                            # ツリー #607 Phase 1。issue593 9 節が観測した共有
@@ -1084,6 +1086,13 @@ fandhe-backend/
 │   │                                    # 確定時の追撃・月次 `bench-pair-monthly` ジョブの
 │   │                                    # 無条件二次判定の 2 経路。二次判定の結果は
 │   │                                    # 一次判定・ジョブの成否を変更しない証跡専用）
+│   ├── bench-reject.sh                 # M5（拒否経路: gate 401/403/429・404・413・不正 400）の
+│   │                                    # RPS・CPU/req を正常経路との比つきで計測し、結果 JSON
+│   │                                    # スキーマ v1 で出すハーネス（イシュー #1086）。計測対象
+│   │                                    # `reject/`（standalone crate・`publish = false`、テスト用
+│   │                                    # `RequestGate` と生ソケット閉ループ負荷クライアントを含む）
+│   │                                    # は公開クレートへ影響しない。負荷は loopback のみ。
+│   │                                    # セルフテストは `scripts/tests/run-bench-reject-tests.sh`
 │   ├── bench-http.sh / bench-rss.sh / bench-footprint.sh  # RPS・負荷時 RSS・起動時間/バイナリサイズ計測。
 │                                        # `bench-http.sh` は `CPU_PROBE=1`（イシュー #613、
 │                                        # opt-in・既定 OFF）で `lib/cpu-probe.sh` 経由の
@@ -1141,6 +1150,16 @@ fandhe-backend/
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
+│   ├── aa-mde.sh                       # dev-box02 の A/A（同一バイナリ 2 系統の独立セッション交互測定）で
+│   │                                    # MDE・S3 の Go 閾値 T を求める駆動（`lib/aa_mde.py` が解析、
+│   │                                    # セルフテストは `scripts/tests/run-bench-aa-mde-tests.sh`、イシュー #1073）
+│   ├── bench-open-loop.sh              # M1'（開ループ・到着率一定）計測雛形（イシュー #1084）。
+│   │                                    # oha `-q --latency-correction`、`MODE=aa`（A/A）・`MODE=co`
+│   │                                    # （SIGSTOP 注入の CO 検証）。TARGET_HOST はループバック限定。
+│   │                                    # 選定は `docs/design/bench-load-tools.md`、結果は
+│   │                                    # `benches/reports/issue1084-load-tool-aa.md`
+│   ├── bench-pipeline.sh               # M2（pipelining 深さ 16）計測雛形（#1084）。wrk + `lib/pipeline.lua`、
+│   │                                    # wrk 未導入なら案内して終了（自動ダウンロードなし）
 │   ├── webrtc-dc-churn.sh              # 拒否データチャネルの大量開閉時の server RSS 長時間採取
 │   │                                    # （イシュー #887。`crates/plugin-webrtc/examples/
 │   │                                    # datachannel_churn.rs` の server/client 役を使い、
@@ -1204,7 +1223,7 @@ fandhe-backend/
 │   ├── setup-required-checks.sh       # main の実際の保護 ruleset `main-protection`（TASK-14.1、
 │   │                                    # #39・TASK-14.3、#41）の定義・適用・`--check` による
 │   │                                    # live 差分検出（イシュー #693。required status check
-│   │                                    # 17 件・PR 必須化・force push/削除禁止を対象）
+│   │                                    # 18 件・PR 必須化・force push/削除禁止を対象）
 │   ├── commit-msg-check.sh            # Conventional Commits 形式のシェル検証（lefthook の
 │   │                                    # commit-msg フックから呼ばれる。外部依存なし）
 │   ├── openapi-two-stage.sh           # gen-openapi --check → cargo build --all-features の 2 段階ビルド検証（TASK-3.2、#31）

@@ -1,0 +1,23 @@
+# M5 拒否経路ハーネス（イシュー #1086）。standalone workspace（空 `[workspace]`）・
+# `publish = false` で、公開クレートの依存グラフ・`cargo package` に現れない。
+# テスト用 `RequestGate` はここにだけ置き、公開クレートへ入れない。
+[package]
+name = "reject-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+# standalone のため root の profile は継承されない。計測用に lto=fat・codegen-units=1 を明示する
+# （値は結果 JSON の targets[].build に記録される）。
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[dependencies]
+fandhe-backend-core = { path = "../../crates/core" }
+fandhe-backend-routes = { path = "../../crates/routes" }
+fandhe-backend-http = { path = "../../crates/http" }
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros"] }
