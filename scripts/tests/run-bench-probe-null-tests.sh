@@ -98,6 +98,10 @@ bash "${PROBE}" --sanitize "${TMP}/sp2.json" "${TMP}/sp2-out.json" >/dev/null 2>
 jq '.environment.cpu_model = "/opt/bench\tzq9st/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/sp3.json"
 bash "${PROBE}" --sanitize "${TMP}/sp3.json" "${TMP}/sp3-out.json" >/dev/null 2>&1 \
     && ng "タブ区切りのパス断片で成功した" || ok "タブ区切りのパス断片は非 0"
+# 末尾要素に空白を含む未設定パス（後続に "/" なし）も失敗させる。
+jq '.environment.cpu_model = "/opt/bench/private result.json"' "${FX}/result-v2.json" >"${TMP}/sp4.json"
+bash "${PROBE}" --sanitize "${TMP}/sp4.json" "${TMP}/sp4-out.json" >/dev/null 2>&1 \
+    && ng "末尾要素に空白を含むパスで成功した" || ok "末尾要素に空白を含むパスは非 0"
 # 同一ファイル・ハードリンクは拒否し、入力を壊さない。
 cp "${FX}/result-v2-paths.json" "${TMP}/same.json"
 before="$(cksum <"${TMP}/same.json")"

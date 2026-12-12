@@ -364,9 +364,9 @@ sanitize_result() {
         rm -f "${tmp}"
         return 1
     fi
-    # 空白・タブ（連続を含む）で途切れた未知のパスの断片（<path> の直後に続く "x/y" 形）を、
-    # デコード後の文字列値で検査し、残れば失敗させる。
-    if ! jq -e '[.. | strings | select(test("<path>[ \\t]+[^ \\t]*/"))] | length == 0' "${tmp}" >/dev/null; then
+    # <path> の直後に空白と非空白が続く形は、空白入りの未知パスの断片と区別できないため
+    # デコード後の文字列値で検査し、残れば失敗させる（fail-closed）。
+    if ! jq -e '[.. | strings | select(test("<path>[ \\t]+[^ \\t]"))] | length == 0' "${tmp}" >/dev/null; then
         echo "エラー: 空白を含むパスの断片が残っている" >&2
         rm -f "${tmp}"
         return 1
