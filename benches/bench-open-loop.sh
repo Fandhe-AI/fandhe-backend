@@ -89,7 +89,7 @@ trap cleanup EXIT
 
 # $1 ポートでサーバを起動して /health を待つ。pid は LAST_PID と PIDS に入れる。
 ol_start() {
-    local port="$1" waited=0
+    local port="$1" deadline=$((SECONDS + 5))
     if [ ! -x "${TARGET_BIN}" ]; then
         echo "エラー: ${TARGET_BIN} が見つかりません。先に 'cargo build --release --bin axum-ref' を実行してください" >&2
         exit 1
@@ -102,14 +102,13 @@ ol_start() {
     BIND_ADDR="${TARGET_HOST}:${port}" "${TARGET_BIN}" >/dev/null 2>&1 &
     LAST_PID="$!"
     PIDS+=("${LAST_PID}")
-    until curl -s -o /dev/null -w '%{http_code}' "http://${TARGET_HOST}:${port}/health" 2>/dev/null | grep -q '^200$'; do
+    until curl -s --max-time 1 -o /dev/null -w '%{http_code}' "http://${TARGET_HOST}:${port}/health" 2>/dev/null | grep -q '^200$'; do
         if ! kill -0 "${LAST_PID}" 2>/dev/null; then
             echo "エラー: ポート ${port} のサーバが起動直後に終了しました" >&2
             exit 1
         fi
         sleep 0.05
-        waited=$((waited + 50))
-        if [ "${waited}" -ge 5000 ]; then
+        if [ "${SECONDS}" -ge "${deadline}" ]; then
             echo "エラー: ポート ${port} のサーバが 5 秒以内に起動しませんでした" >&2
             exit 1
         fi
