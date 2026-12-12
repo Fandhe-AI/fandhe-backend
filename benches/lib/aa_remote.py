@@ -31,7 +31,7 @@ MAX_WARMUP_S = 60
 CTL_TIMEOUT_S = 600
 NONCE = re.compile(r"^[0-9a-f]{8,64}$")
 DATA_PORT_SPAN = 1000
-VOCAB = re.compile(r"^(HELLO [0-9a-f]{8,64}|STATUS|START (\d{1,4}) ([A-Z][A-Z0-9]?) (\d{1,3})|BEGIN (\d{1,4})|END (\d{1,4})|STOP (\d{1,4})|BYE)$")
+VOCAB = re.compile(r"^(HELLO [0-9a-f]{8,64}|STATUS|START (\d{1,4}) ([A-Z][A-Z0-9]?) (\d{1,3}) (\d{1,5})|BEGIN (\d{1,4})|END (\d{1,4})|STOP (\d{1,4})|BYE)$")
 CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") and "SC_CLK_TCK" in os.sysconf_names else 100
 
 
@@ -213,6 +213,7 @@ def serve(args):
     deadline = time.time() + int(o["--max-seconds"])
     print("AAR-LISTEN ready", flush=True)
     begin = {}
+    seen_points = set()  # (idx, workers, conns)。同一計測点の再 START（重複記録）を拒否する
     try:
         conn = None
         while conn is None:
@@ -253,10 +254,11 @@ def serve(args):
             elif cmd == "STATUS":
                 f.write(("OK %.2f\n" % loadavg1()).encode())
             elif cmd == "START":
-                idx, arm, workers = int(m.group(2)), m.group(3), int(m.group(4))
-                if sched.get(idx) != arm or workers < 1:
+                idx, arm, workers, conns = int(m.group(2)), m.group(3), int(m.group(4)), int(m.group(5))
+                if sched.get(idx) != arm or workers < 1 or not 1 <= conns <= 65535 or (idx, workers, conns) in seen_points:
                     f.write(b"ERR desync\n")
                     raise Fail("予定表と食い違う START（idx=%d arm=%s）" % (idx, arm))
+                seen_points.add((idx, workers, conns))
                 stop_child()
                 exe = os.path.join(o["--bin-dir"], "arm-" + arm)
                 if os.path.islink(exe) or sha_file(exe) != shas[arm]:
@@ -270,17 +272,17 @@ def serve(args):
                 if not wait_port(o["--bind"], port):
                     f.write(b"ERR start\n")
                     raise Fail("サーバが起動しない")
-                begin[idx] = {"arm": arm, "workers": workers, "sha": shas[arm], "port": port}
+                begin[idx] = {"arm": arm, "workers": workers, "conns": conns, "sha": shas[arm], "port": port}
                 f.write(("READY %d %d %s\n" % (idx, port, shas[arm])).encode())
             elif cmd == "BEGIN":
-                idx = int(m.group(5))
+                idx = int(m.group(6))
                 if idx not in begin or child["p"] is None:
                     f.write(b"ERR order\n")
                     raise Fail("START なしの BEGIN")
                 begin[idx].update(j0=proc_pid_jiffies(child["p"].pid), c0=proc_stat_cpu(), t0=time.time())
                 f.write(b"OK\n")
             elif cmd == "END":
-                idx = int(m.group(6))
+                idx = int(m.group(7))
                 b = begin.get(idx)
                 if not b or "j0" not in b or child["p"] is None:
                     f.write(b"ERR order\n")
@@ -288,7 +290,7 @@ def serve(args):
                 wall = time.time() - b["t0"]
                 jj = proc_pid_jiffies(child["p"].pid) - b["j0"]
                 d = cpu_delta(b["c0"], proc_stat_cpu())
-                rec = {"idx": idx, "arm": b["arm"], "sha256": b["sha"], "workers": b["workers"],
+                rec = {"idx": idx, "arm": b["arm"], "sha256": b["sha"], "workers": b["workers"], "conns": b["conns"],
                        "server_jiffies": jj, "wall_s": wall, "busy_pct": d["busy_pct"],
                        "busy_jiffies": d["busy_jiffies"], "softirq_pct": d["softirq_pct"], "steal_pct": d["steal_pct"],
                        "worker_util": (jj / CLK / wall) / b["workers"] if wall > 0 else 0.0}
@@ -450,7 +452,7 @@ def drive(args):
                 if not quiesce(ctl, float(o["--load1-max"]), int(o["--quiesce-wait"])):
                     print("AAR-STOP blocked", flush=True)
                     raise Fail("静穏を確認できない（BLOCKED）", 2)
-                ready = ctl.ask("START %d %s %d" % (idx, arm, w)).split()
+                ready = ctl.ask("START %d %s %d %d" % (idx, arm, w, c)).split()
                 if ready[0] != "READY" or int(ready[1]) != idx:
                     raise Fail("READY が不正")
                 run_tool(o["--tool"], o["--server"], int(ready[2]), c, int(o["--duration"]), int(o["--warmup"]),
@@ -477,7 +479,10 @@ def drive(args):
                     pt["p99_ms"] = res["p99_ms"]
                 if "rate_ratio" in res:
                     pt["rate_ratio"] = res["rate_ratio"]
-                points.append({"__srv": {"sha256": srv["sha256"], "arm": srv["arm"], "idx": srv["idx"]}, **pt})
+                if srv["idx"] != idx or srv["arm"] != arm or srv["workers"] != w or srv["conns"] != c:
+                    raise Fail("END の応答が計測点（idx=%d workers=%d conns=%d）と食い違う" % (idx, w, c))
+                points.append({"__srv": {"sha256": srv["sha256"], "arm": srv["arm"], "idx": srv["idx"],
+                                         "workers": srv["workers"], "conns": srv["conns"]}, **pt})
             print("AAR-SESSION " + json.dumps({"session": idx, "arm": arm, "order_index": idx, "points": points},
                                               sort_keys=True), flush=True)
             done += 1
@@ -555,21 +560,35 @@ def assemble(args):
         raise Fail("AAR-META がちょうど 1 件必要")
     meta = metas[0]
     check_meta(meta)
+    # 計測点（idx, workers, conns）単位で client とサーバ記録を一対一で消費する。欠落・重複・不一致は拒否
     srv = {}
     for r in ssess:
-        srv.setdefault(r["idx"], []).append(r)
+        if not all(base.is_int(r.get(k)) for k in ("idx", "workers", "conns")) or not isinstance(r.get("arm"), str) \
+                or not isinstance(r.get("sha256"), str):
+            raise Fail("server.log の記録に idx/workers/conns/arm/sha256 が揃っていない")
+        key = (r["idx"], r["workers"], r["conns"])
+        if key in srv:
+            raise Fail("server.log に同一計測点の記録が重複（idx=%d workers=%d conns=%d）" % key)
+        srv[key] = r
     out_sessions = []
     for s in csess:
         pts = []
         for p in s["points"]:
             tag = p.pop("__srv")
-            if tag["idx"] != s["session"] or tag["arm"] != s["arm"]:
-                raise Fail("セッション %d: サーバ応答の idx/arm が食い違う" % s["session"])
-            match = [r for r in srv.get(s["session"], []) if r["arm"] == s["arm"] and r["sha256"] == tag["sha256"]]
-            if not match:
-                raise Fail("セッション %d: server.log と idx/arm/sha256 が突き合わない" % s["session"])
+            if not base.is_int(p.get("workers")) or not base.is_int(p.get("conns")):
+                raise Fail("セッション %d: 計測点に workers/conns が無い" % s["session"])
+            key = (s["session"], p["workers"], p["conns"])
+            r = srv.pop(key, None)
+            if r is None:
+                raise Fail("セッション %d: workers=%d conns=%d の server.log 記録が無い（欠落または重複）" % key)
+            if (tag.get("idx"), tag.get("arm"), tag.get("workers"), tag.get("conns")) != (key[0], s["arm"], key[1], key[2]) \
+                    or r["arm"] != s["arm"] or r["sha256"] != tag.get("sha256"):
+                raise Fail("セッション %d: workers=%d conns=%d の idx/arm/sha256 が突き合わない" % key)
             pts.append(p)
         out_sessions.append({**s, "points": pts})
+    if srv:
+        k = sorted(srv)[0]
+        raise Fail("server.log に client 側に対応のない記録が残る（idx=%d workers=%d conns=%d ほか %d 件）" % (k + (len(srv),)))
     shas = {}
     for r in ssess:
         if shas.setdefault(r["arm"], r["sha256"]) != r["sha256"]:

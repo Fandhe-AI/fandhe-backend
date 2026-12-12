@@ -183,14 +183,16 @@ def render(doc):
     for pk, ms in sorted(doc["cells"].items()):
         for metric, res in sorted(ms.items()):
             for cn, st in sorted(res["comparisons"].items()):
+                exa = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_a"].items())) or "なし"
+                exb = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_b"].items())) or "なし"
                 if st.get("insufficient"):
+                    # 有効データ不足でも除外件数と理由は必ず出す（省くのはドリフト診断のみ）
+                    L.append("- %s / %s / %s: 除外(先頭系統) %s、除外(後続系統) %s。ドリフト診断なし（有効データ不足）" % (pk, metric, cn, exa, exb))
                     continue
                 dr = ", ".join("%s: rho=%s lag1=%s" % (
                     k[6:], "n/a" if v["spearman_vs_order"] is None else "%.3f" % v["spearman_vs_order"],
                     "n/a" if v["lag1_autocorr"] is None else "%.3f" % v["lag1_autocorr"])
                     for k, v in sorted(st.items()) if k.startswith("drift_"))
-                exa = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_a"].items())) or "なし"
-                exb = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_b"].items())) or "なし"
                 L.append("- %s / %s / %s: 除外(先頭系統) %s、除外(後続系統) %s。%s" % (pk, metric, cn, exa, exb, dr))
     L += ["", "## 3. 限界と引き継ぎ", ""]
     L += ["- " + x for x in a["notes"]]

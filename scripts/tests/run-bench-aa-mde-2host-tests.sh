@@ -242,6 +242,62 @@ for b in bad:
 sys.exit(0 if n == len(bad) else 1)' "${ROOT}"
 check "assemble の AAR-META 検証（過大・非整数・不正 arms を拒否）" [ $? -eq 0 ]
 
+# --- 複数計測点の一対一照合（欠落・重複・条件不一致を拒否）---
+PORT=$((PORT + 5000))
+# shellcheck disable=SC2054  # カンマは arms の値の一部
+C2=(--seed t --arms A,A2,B --pairs 2 --nonce 0123456789abcdef)
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${C2[@]}" --max-seconds 300 >"${TMP}/s2.log" 2>&1 &
+SPID=$!
+sleep 1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" "${C2[@]}" --points "1x4 2x4" --duration 1 --warmup 0 >"${TMP}/c2.out" 2>/dev/null
+wait "${SPID}"
+check "複数点: server.log に計測点ごとの記録（6 セッション × 2 点）" [ "$(grep -c '^AAR-SESSION' "${TMP}/s2.log")" -eq 12 ]
+check "複数点: server.log の記録に workers と conns が入る" bash -c "grep '^AAR-SESSION' '${TMP}/s2.log' | head -1 | grep -q '\"conns\": 4' || grep '^AAR-SESSION' '${TMP}/s2.log' | head -1 | grep -q '\"conns\":4'"
+check "複数点: 正常な組は assemble が通る" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.out" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-m0")" -eq 0 ]
+mut() { # $1=drop|dup|conns  出力: ${TMP}/s2.$1
+    python3 -E -c '
+import sys, json
+mode, src, dst = sys.argv[1:4]
+out, done = [], False
+for ln in open(src):
+    if ln.startswith("AAR-SESSION ") and not done and json.loads(ln[12:])["workers"] == 2:
+        done = True
+        if mode == "drop":
+            continue
+        if mode == "dup":
+            out.append(ln)
+        if mode == "conns":
+            r = json.loads(ln[12:]); r["conns"] = 5; ln = "AAR-SESSION " + json.dumps(r, sort_keys=True) + "\n"
+    out.append(ln)
+open(dst, "w").write("".join(out))' "$1" "${TMP}/s2.log" "${TMP}/s2.$1"
+}
+for m in drop dup conns; do
+    mut "${m}"
+done
+check "複数点: workers=2 の server 記録が欠けると拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.out" --server-log "${TMP}/s2.drop" --run-dir "${TMP}/rd-m1")" -eq 1 ]
+check "複数点: 同一計測点の server 記録の重複は拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.out" --server-log "${TMP}/s2.dup" --run-dir "${TMP}/rd-m2")" -eq 1 ]
+check "複数点: conns 不一致は拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.out" --server-log "${TMP}/s2.conns" --run-dir "${TMP}/rd-m3")" -eq 1 ]
+python3 -E -c '
+import sys, json
+out, done = [], False
+for ln in open(sys.argv[1]):
+    if ln.startswith("AAR-SESSION ") and not done:
+        d = json.loads(ln[12:]); d["points"] = d["points"][:1]; done = True
+        ln = "AAR-SESSION " + json.dumps(d, sort_keys=True) + "\n"
+    out.append(ln)
+open(sys.argv[2], "w").write("".join(out))' "${TMP}/c2.out" "${TMP}/c2.short"
+check "複数点: client 側の計測点欠落（server に余り）も拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.short" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-m4")" -eq 1 ]
+# render: 有効データ不足でも除外件数と理由は出る
+python3 -E -c '
+import sys, json
+sys.path.insert(0, sys.argv[1] + "/benches/lib")
+import aa_mde_v2 as v
+doc = {"schema": v.SCHEMA, "harness": {}, "environment": {}, "analysis": {"chosen_n_per_arm": 0, "comparisons": ["A:A2"], "notes": []},
+       "cells": {"closed:w1c4": {"rps": {"verdict": "reference_only", "comparisons": {"A:A2": {"insufficient": True, "n_a": 1, "n_b": 2, "excluded_a": {"loadgen_bound": 3}, "excluded_b": {"invalid": 4}}}}}}}
+t = v.render(doc)
+sys.exit(0 if "loadgen_bound=3" in t and "invalid=4" in t and "有効データ不足" in t else 1)' "${ROOT}"
+check "render: 有効データ不足の比較でも除外件数と理由（両系統）を出す" [ $? -eq 0 ]
+
 check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
 if command -v shellcheck >/dev/null 2>&1; then
     check "shellcheck" shellcheck -x -S warning "${AA}"
