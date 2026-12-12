@@ -57,7 +57,8 @@ ignore = false
 multiple-versions = "warn"
 wildcards = "allow"
 # 公開クレートの依存グラフへ、計測・実験用のアロケータ・io_uring・別ランタイム系を入れない
-# （benches/refs・benches/spikes は別 workspace で、この設定の対象外）。
+# （benches/refs・benches/spikes は別 workspace で、この設定の対象外。benches/refs は
+# benches/refs/deny.toml で dep-audit.sh が別途監査する）。
 # `async-io`・`polling`・`futures-lite` は async-graphql 経由で既に存在するため対象にしない。
 deny = [
     # アロケータ
