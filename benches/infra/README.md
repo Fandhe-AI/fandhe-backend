@@ -1,0 +1,104 @@
+# benches/infra: gcloud で計測用 2 台構成を作って消す
+
+サーバ VM と負荷生成 VM を GCP に 1 回限りで作り、計測し、消します（イシュー #1077、
+ホスト判定は #1076）。**手動実行専用**で、CI・schedule・GitHub Actions には配線しません。
+Terraform は使わず、`gcloud` だけで動きます。
+
+## 構成（#1076 で承認された範囲）
+
+- c3 または c4 の固定 vCPU を 2 台。同一ゾーン、内部 IP で通信
+- サーバは 8 vCPU 固定、クライアントは 8〜16 vCPU でサーバ以上（範囲外は exit 2 で拒否。上書き手段なし）
+- 1 回 10 USD 以下、月 50 USD 以下。評価は同じ日・同じ VM での相対比較
+- 作る資源は VM 2 台（と任意の近接配置ポリシー 1 つ）だけ。ファイアウォール・NAT・静的 IP は作らない
+
+## 前提
+
+- `gcloud` を導入し、利用者自身が `gcloud auth login`（または ADC）で認証済みであること。
+  サービスアカウントの鍵ファイルは使いません。リポジトリに鍵・値は置きません
+- 権限: Compute Instance Admin (v1)・Service Account User・IAP-secured Tunnel User・
+  OS Login（`roles/compute.osAdminLogin`）。予算作成は請求先アカウントの Billing 権限
+- ネットワーク（本スクリプトは作りません）: IAP からの SSH（`35.235.240.0/20` の tcp:22）と、
+  VM 間の内部通信を許可するファイアウォール規則。外部 IP なしにするなら Cloud NAT
+  （`BENCH_GCP_EXTERNAL_IP=none`）
+- 計測対象の commit は **push 済み**であること（VM が clone する）
+
+## 環境変数
+
+必須（既定値なし。推測で値を埋めない）: `BENCH_GCP_PROJECT`、`BENCH_GCP_ZONE`。
+
+| 変数 | 既定 | 内容 |
+|---|---|---|
+| `BENCH_GCP_SERVER_MACHINE` / `BENCH_GCP_CLIENT_MACHINE` | `c3-standard-8` | `c3\|c4-(standard\|highcpu\|highmem)-N` のみ |
+| `BENCH_GCP_BOOT_DISK_TYPE` | c3: `pd-balanced`、c4: `hyperdisk-balanced` | c4 の既定は gcloud の help では確認できないため要実機確認 |
+| `BENCH_GCP_BOOT_DISK_SIZE` | `50GB` | |
+| `BENCH_GCP_IMAGE_FAMILY` / `BENCH_GCP_IMAGE_PROJECT` | `ubuntu-2404-lts-amd64` / `ubuntu-os-cloud` | |
+| `BENCH_GCP_NETWORK` / `BENCH_GCP_SUBNET` | `default` | |
+| `BENCH_GCP_EXTERNAL_IP` | `ephemeral` | `none` で `--no-address` |
+| `BENCH_GCP_COMPACT_PLACEMENT` | `0` | `1` で近接配置ポリシー（下記） |
+| `BENCH_GCP_MAX_RUN_DURATION` | `4h` | VM 自身の上限（`^[0-9]+[hm]$`） |
+| `BENCH_RUN_TIMEOUT` | `210m` | 手元の計測期限。上の値より短く |
+| `BENCH_GCP_RUN_BUDGET_USD` | `10` | 1 回の上限。10 超は拒否 |
+| `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価 |
+| `BENCH_RUN_ID` | 自動生成 | ラベル・VM 名に使う |
+| `BENCH_GIT_REF` | `git rev-parse HEAD` | 40 桁 SHA |
+| `BENCH_SERVER_CMD` | なし | サーバ VM で背景起動するコマンド |
+| `BENCH_GCP_BILLING_ACCOUNT` | なし | `budget-alert` と予算有無の警告にのみ使用 |
+
+## 使い方
+
+```bash
+export BENCH_GCP_PROJECT=<project> BENCH_GCP_ZONE=<zone>
+
+# 実行内容の確認だけ（gcloud を呼ばない）
+bash benches/infra/run.sh --dry-run run -- ./benches/bench-open-loop.sh
+
+# 一括（作成 -> 計測 -> 削除 -> 残存 0 件確認。trap で必ず後始末）
+bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
+```
+
+クライアントでは `BENCH_SERVER_IP`（サーバの内部 IP）が渡されます。結果は
+`benches/out/infra/<run-id>/`（client.out・server.log・env-manifest-*.json）へ回収されます。
+個別実行: `create` -> `measure <run-id> -- <cmd>` -> `destroy <run-id>` -> `verify-clean`。
+環境マニフェストは clone した木に `benches/lib/env-manifest.sh`（#1078）があれば実行し、
+無ければ「未導入」を明示した JSON を残します。
+
+## 確実な停止（多段）
+
+1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行
+2. **VM 自身の上限**: `--max-run-duration` + `--instance-termination-action=DELETE`。手元の機械やスクリプトが落ちても自動削除
+3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`
+4. **残存 0 件の確認**: `verify-clean`（ラベルと名前の接頭辞で instances・disks・addresses・resource-policies を確認）。
+   過去ランの消し忘れは `verify-clean --all` で検出
+
+GitHub Actions から起動する場合は、本スクリプトは手動実行前提なので、導入するなら
+`workflow_dispatch` 限定とし、`if: always()` の後始末ジョブで `destroy <run-id>` と
+`verify-clean <run-id>` を呼んでください（現状は未導入）。
+
+## 費用の見方
+
+- 見積もり = (サーバ vCPU + クライアント vCPU) x 単価 x `max-run-duration`。既定は
+  16 x 0.08 x 4h = 5.12 USD。見積もりが上限（10 USD）を超えると作成前に拒否します。
+  VM が `max-run-duration` で自己削除するため、見積もりが 1 回の費用上限の根拠になります
+  （ディスク・転送量は単価の安全側の上振れに含める想定）
+- 実費は請求コンソールのレポートを、ラベル `purpose=fandhe-bench` で絞って確認
+- 月 50 USD の予算アラート: 請求先アカウントの権限を持つ人が 1 回だけ設定します
+
+```bash
+BENCH_GCP_BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX bash benches/infra/run.sh budget-alert          # 表示のみ
+BENCH_GCP_BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX bash benches/infra/run.sh budget-alert --apply  # 実行
+```
+
+## 近接配置（compact placement）
+
+`BENCH_GCP_COMPACT_PLACEMENT=1` で `group-placement`（collocated）ポリシーを作り両 VM へ付けます。
+c3/c4 と `max-run-duration` を同時に使えるかは手元の help だけでは確認できなかったため、
+**既定は無効**です（同一ゾーン・同一サブネットは常に守ります）。有効化する前に小さく試してください。
+
+## 検証状況
+
+- gcloud 595.0.0 の `--help` でフラグを確認（`--max-run-duration`・`--instance-termination-action`・
+  `--labels`・`--resource-policies`・`--boot-disk-*`）。ブートディスクへのラベル付与は使わず、
+  名前の接頭辞（`fandhe-bench-<run-id>-`）で確認・削除します
+- オフラインのセルフテスト: `bash scripts/tests/run-bench-infra-tests.sh`（gcloud はスタブ）
+- **未検証**: 実 GCP での作成・自己削除・IAP 経由 SSH・c4 のディスク種別・近接配置との併用。
+  最初の実ランは人が手動で行い、直後に `verify-clean --all` で 0 件を確認してください

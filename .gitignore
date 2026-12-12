@@ -82,3 +82,13 @@ benches/reject/target/
 !benches/reject/Cargo.lock
 
 __pycache__/
+
+# イシュー #1077: benches/infra/（gcloud 2 台構成）に資格情報を置かない。
+# 認証は利用者の `gcloud auth login` に任せ、鍵・env ファイルはリポジトリ外に置く。
+benches/infra/**/*.env
+benches/infra/**/.env*
+benches/infra/**/*-key.json
+benches/infra/**/*credentials*.json
+benches/infra/**/*.pem
+benches/infra/**/*.p12
+benches/infra/**/.secrets/

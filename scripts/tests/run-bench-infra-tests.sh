@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# benches/infra/run.sh のオフライン・セルフテスト（イシュー #1077）。
+# gcloud はスタブに差し替え、本物の GCP には一切触れない。手動実行専用（CI 非配線）。
+# 実行: bash scripts/tests/run-bench-infra-tests.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+RUN="${ROOT}/benches/infra/run.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+
+BIN="${TMP}/bin"
+LOG="${TMP}/calls.log"
+mkdir -p "${BIN}"
+# スタブ: 呼び出しを記録。VM は create/delete で状態を持つ。STUB_LEFTOVER=1 なら list が 1 件返す。STUB_FAIL_ON=<語> でその呼び出しを失敗、
+# STUB_SLEEP_ON=<語> でその呼び出しを 8 秒ブロックする。
+cat >"${BIN}/gcloud" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"${STUB_LOG}"
+case "$*" in *"${STUB_SLEEP_ON:-__none__}"*) sleep 8 ;; esac
+case "$*" in *"${STUB_FAIL_ON:-__none__}"*) exit 1 ;; esac
+STATE="${STUB_LOG}.vms"
+case "$*" in
+  *"instances create"*) : >"${STATE}" ;;
+  *"instances delete"*) rm -f "${STATE}" ;;
+  *"instances describe"*) echo 10.0.0.2 ;;
+  *" list "*)
+    if [[ "${STUB_LEFTOVER:-0}" == 1 ]]; then echo "fandhe-bench-x-server"; fi
+    if [[ -e "${STATE}" && "$*" == *"instances list"* ]]; then echo "fandhe-bench-rtest-server asia-northeast1-b"; fi
+    ;;
+esac
+exit 0
+STUB
+chmod +x "${BIN}/gcloud"
+
+# 共通環境。PATH 先頭にスタブを置く（本物の gcloud より優先）。
+runner() { # runner <env...> -- <args...>
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+    BENCH_RUN_ID=rtest "$@"
+}
+# バックグラウンド起動（$! が bash 本体の PID になる。bash 起動時に無視される SIGINT は perl で既定へ戻す）
+runner_bg() {
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+    BENCH_RUN_ID=rtest "$@" >/dev/null 2>&1 &
+}
+reset() { : >"${LOG}"; rm -f "${LOG}.vms"; }
+
+# --- dry-run ---
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
+  bash "${RUN}" --dry-run run -- echo hi 2>&1)"
+check "dry-run は gcloud が PATH に無くても成功" test $? -eq 0
+check "dry-run: 両 VM に max-run-duration=4h" test "$(grep -c -- '--max-run-duration 4h' <<<"${out}")" -eq 2
+check "dry-run: 両 VM に termination-action DELETE" test "$(grep -c -- '--instance-termination-action DELETE' <<<"${out}")" -eq 2
+check "dry-run: ラベル bench-run が両 VM に付く" test "$(grep -c 'bench-run=rtest' <<<"${out}")" -ge 2
+check "dry-run: zone が単一" test "$(grep -o -- '--zone [a-z0-9-]*' <<<"${out}" | sort -u | wc -l | tr -d ' ')" -eq 1
+check "dry-run: 費用見積もりを表示" grep -q '費用見積もり: 5.12 USD' <<<"${out}"
+check "dry-run: 後始末（delete と verify）を表示" grep -q 'instances delete fandhe-bench-rtest-server' <<<"${out}"
+
+# --- 入力検証（exit 2） ---
+rej() { # rej <label> <env-assignments...>
+  local label="$1"
+  shift
+  reset
+  runner "$@" bash "${RUN}" create >/dev/null 2>&1
+  local rc=$?
+  check "拒否(exit 2): ${label}" test "${rc}" -eq 2
+  check "拒否時は gcloud を呼ばない: ${label}" test ! -s "${LOG}"
+}
+env -i PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" bash "${RUN}" create >/dev/null 2>&1
+check "拒否(exit 2): 必須環境変数なし" test $? -eq 2
+rej "c3/c4 以外" BENCH_GCP_SERVER_MACHINE=n2-standard-8
+rej "サーバが 8 vCPU でない" BENCH_GCP_SERVER_MACHINE=c3-standard-4
+rej "クライアントが 16 vCPU 超" BENCH_GCP_CLIENT_MACHINE=c3-standard-22
+rej "クライアントが 8 未満" BENCH_GCP_CLIENT_MACHINE=c3-standard-4
+rej "費用が上限超過" BENCH_GCP_MAX_RUN_DURATION=12h BENCH_RUN_TIMEOUT=11h
+rej "予算 10 USD 超の指定" BENCH_GCP_RUN_BUDGET_USD=11
+rej "timeout が max-run 以上" BENCH_RUN_TIMEOUT=4h
+rej "不正な run-id" BENCH_RUN_ID='r;rm'
+rej "大文字の run-id" BENCH_RUN_ID=RTEST
+rej "不正なプロジェクト" BENCH_GCP_PROJECT='a;b'
+
+# --- 正常な create ---
+reset
+runner bash "${RUN}" create >/dev/null 2>&1
+check "create 成功" test $? -eq 0
+check "create: instances create が 2 回" test "$(grep -c 'instances create' "${LOG}")" -eq 2
+
+# --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
+cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }
+cleanup_once() { test "$(grep -c 'instances delete fandhe-bench-rtest-server' "${LOG}")" -eq 1; }
+
+reset
+runner bash "${RUN}" run -- true >/dev/null 2>&1
+check "run 成功時に削除と確認が走る" cleanup_seen
+check "run 成功時 cleanup は 1 回" cleanup_once
+
+reset
+runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" run -- true >/dev/null 2>&1
+check "2 台目の作成失敗: 非 0 かつ削除が走る" test $? -ne 0
+check "2 台目の作成失敗: 削除記録" cleanup_seen
+
+reset
+runner STUB_FAIL_ON="compute ssh" bash "${RUN}" run -- true >/dev/null 2>&1
+rc=$?
+check "measure 失敗: 非 0" test "${rc}" -ne 0
+check "measure 失敗: 削除記録" cleanup_seen
+
+reset
+runner_bg STUB_SLEEP_ON="compute ssh" bash "${RUN}" run -- true
+pid=$!
+sleep 2
+kill -TERM "${pid}"
+wait "${pid}"
+check "SIGTERM: 143 で終了" test $? -eq 143
+check "SIGTERM: 削除記録" cleanup_seen
+
+reset
+# shellcheck disable=SC2016
+runner_bg STUB_SLEEP_ON="compute ssh" perl -e '$SIG{INT}="DEFAULT"; exec @ARGV' bash "${RUN}" run -- true
+pid=$!
+sleep 2
+kill -INT "${pid}"
+wait "${pid}"
+check "SIGINT: 130 で終了" test $? -eq 130
+check "SIGINT: 削除記録" cleanup_seen
+
+reset
+runner STUB_SLEEP_ON="compute ssh" BENCH_WATCHDOG_SECONDS=2 bash "${RUN}" run -- true >/dev/null 2>&1
+check "watchdog 期限切れ: 143 で終了" test $? -eq 143
+check "watchdog 期限切れ: 削除記録" cleanup_seen
+
+# --- verify-clean / destroy ---
+reset
+runner STUB_LEFTOVER=1 bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+check "verify-clean: 残存ありで exit 1" test $? -eq 1
+reset
+runner bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+check "verify-clean: 0 件で exit 0" test $? -eq 0
+reset
+runner bash "${RUN}" verify-clean --all >/dev/null 2>&1
+check "verify-clean --all: 0 件で exit 0" test $? -eq 0
+reset
+: >"${LOG}.vms"
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy: 見つけた VM を zone 付きで削除" grep -q 'instances delete fandhe-bench-rtest-server --zone asia-northeast1-b' "${LOG}"
+reset
+runner bash "${RUN}" destroy rtest >/dev/null 2>&1
+check "destroy は対象 0 件でも成功（冪等）" test $? -eq 0
+
+# --- 未知サブコマンド・budget-alert ---
+runner bash "${RUN}" bogus >/dev/null 2>&1
+check "未知サブコマンドは exit 2" test $? -eq 2
+reset
+out="$(runner BENCH_GCP_BILLING_ACCOUNT=ABCDEF-123456-ABCDEF bash "${RUN}" budget-alert 2>&1)"
+check "budget-alert は既定で表示のみ" grep -q 'budget-amount=50USD' <<<"${out}"
+check "budget-alert は既定で gcloud を呼ばない" test ! -s "${LOG}"
+
+# --- 秘密情報・静的検査 ---
+check "秘密のパターンがリポジトリにない" test -z "$(grep -rEn -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '"type": *"service_account"' -e 'AIza[0-9A-Za-z_-]{35}' -e 'ya29\.' -e 'ghp_[A-Za-z0-9]{20}' "${ROOT}/benches/infra" || true)"
+if command -v shellcheck >/dev/null 2>&1; then
+  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${BASH_SOURCE[0]}"
+else
+  echo "SKIP: shellcheck 未導入（brew install shellcheck 等で導入）"
+fi
+
+echo "== PASS=${PASS} FAIL=${FAIL}"
+[[ "${FAIL}" -eq 0 ]]

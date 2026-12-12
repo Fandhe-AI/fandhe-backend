@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# gcloud で計測用の 2 台構成（サーバ + 負荷生成機）を作り、測り、消す（イシュー #1077）。
+# 手動実行専用。使い方・費用・前提は benches/infra/README.md。
+# 終了コード: 0 成功 / 1 計測失敗または資源が残存 / 2 入力・前提エラー
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/gcp.sh
+source "$SCRIPT_DIR/lib/gcp.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方: run.sh [--dry-run] <サブコマンド> [引数]
+  create                 近接配置（任意）と VM 2 台を作る
+  measure <run-id> [-- <クライアントで実行するコマンド>]
+  destroy <run-id>       ラベルで探して削除（冪等）
+  verify-clean [<run-id>|--all]  残存資源が 0 件か確認（残れば exit 1）
+  run [-- <クライアントで実行するコマンド>]  create -> measure -> destroy -> verify-clean（trap で必ず後始末）
+  budget-alert [--apply] 月 50 USD の予算アラートを組み立てる（既定は表示のみ）
+必須環境変数: BENCH_GCP_PROJECT, BENCH_GCP_ZONE（既定値なし）。詳細は README。
+USAGE
+  exit 2
+}
+
+OUT_BASE="$REPO_ROOT/benches/out/infra"
+CLEANUP_DONE=0
+WATCHDOG_PID=""
+
+gc_ssh() { # <vm> <remote-command>
+  bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute ssh "$1" --zone "$BENCH_GCP_ZONE" \
+    --tunnel-through-iap --command="$2"
+}
+gc_scp_to() { # <local> <vm> <remote-path>
+  bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute scp "$1" "$2:$3" --zone "$BENCH_GCP_ZONE" --tunnel-through-iap
+}
+gc_scp_from() { # <vm> <remote-path> <local>
+  bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute scp "$1:$2" "$3" --zone "$BENCH_GCP_ZONE" --tunnel-through-iap
+}
+
+instance_create_cmd() { # <run-id> <role> <machine>
+  local id="$1" role="$2" machine="$3"
+  local args=(compute instances create "$(bi_vm_name "$id" "$role")"
+    --zone "$BENCH_GCP_ZONE" --machine-type "$machine"
+    --image-family "$BI_IMAGE_FAMILY" --image-project "$BI_IMAGE_PROJECT"
+    --boot-disk-size "$BI_DISK_SIZE" --boot-disk-type "$BI_DISK_TYPE" --boot-disk-auto-delete
+    --network "$BI_NETWORK" --subnet "$BI_SUBNET"
+    --labels "purpose=fandhe-bench,bench-run=${id},role=${role}"
+    --max-run-duration "$BI_MAX_RUN" --instance-termination-action DELETE
+    --provisioning-model STANDARD
+    --metadata enable-oslogin=TRUE
+    --shielded-secure-boot)
+  [[ "$BI_EXTERNAL_IP" == none ]] && args+=(--no-address)
+  if [[ "$BI_PLACEMENT" == 1 ]]; then
+    args+=(--resource-policies "$(bi_place_name "$id")" --maintenance-policy TERMINATE)
+  fi
+  bi_gc "${args[@]}"
+}
+
+cmd_create() {
+  local id="$1"
+  bi_check_cost
+  bi_warn_budget
+  if [[ "$BI_PLACEMENT" == 1 ]]; then
+    bi_gc compute resource-policies create group-placement "$(bi_place_name "$id")" \
+      --region "$BI_REGION" --collocation collocated --vm-count 2
+  fi
+  instance_create_cmd "$id" server "$BI_SERVER_MACHINE"
+  instance_create_cmd "$id" client "$BI_CLIENT_MACHINE"
+}
+
+bi_warn_budget() {
+  [[ -n "${BENCH_GCP_BILLING_ACCOUNT:-}" ]] || return 0
+  bi_require_match BENCH_GCP_BILLING_ACCOUNT "$BENCH_GCP_BILLING_ACCOUNT" '^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$'
+  ((BI_DRY_RUN)) && return 0
+  local out
+  out="$(gcloud billing budgets list --billing-account="$BENCH_GCP_BILLING_ACCOUNT" --format='value(displayName)' 2>/dev/null || true)"
+  [[ "$out" == *fandhe-bench* ]] || bi_log "警告: 予算アラート fandhe-bench-monthly が見つかりません。'budget-alert' で設定してください"
+}
+
+standalone_warning() {
+  local id="$1"
+  bi_log "VM は ${BI_MAX_RUN} 後に自動削除されます（--max-run-duration）。不要になったら即削除してください:"
+  bi_log "  BENCH_GCP_PROJECT=... BENCH_GCP_ZONE=${BENCH_GCP_ZONE} $0 destroy ${id}"
+}
+
+repo_url() {
+  local url
+  url="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
+  url="${url/#git@github.com:/https://github.com/}"
+  url="${url%.git}"
+  [[ "$url" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
+    bi_die 2 "origin の URL から https の clone URL を作れません: ${url}"
+  printf '%s' "$url"
+}
+
+cmd_measure() {
+  local id="$1"
+  shift
+  local client_cmd=("$@")
+  local sha="${BENCH_GIT_REF:-}"
+  [[ -n "$sha" ]] || sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+  bi_require_match BENCH_GIT_REF "$sha" '^[0-9a-f]{40}$'
+  local url srv cli
+  url="$(repo_url)"
+  srv="$(bi_vm_name "$id" server)"
+  cli="$(bi_vm_name "$id" client)"
+  local out="$OUT_BASE/$id"
+  ((BI_DRY_RUN)) || mkdir -p "$out"
+
+  local server_ip
+  server_ip="$(bi_gc_out compute instances describe "$srv" --zone "$BENCH_GCP_ZONE" \
+    --format='value(networkInterfaces[0].networkIP)')"
+  if ((BI_DRY_RUN)); then server_ip="<server-internal-ip>"; else
+    bi_require_match "サーバの内部 IP" "$server_ip" '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+  fi
+
+  local vm
+  for vm in "$srv" "$cli"; do
+    gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$vm" bootstrap.sh
+    gc_ssh "$vm" "bash ~/bootstrap.sh $sha $url"
+    gc_ssh "$vm" "cd ~/fandhe-backend && if [ -f benches/lib/env-manifest.sh ]; then bash benches/lib/env-manifest.sh; else echo '{\"unavailable\":{\"reason\":\"env-manifest（#1078）未導入\"}}'; fi > ~/env-manifest.json"
+  done
+  gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
+  gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
+
+  local remain_s=$((BI_WATCHDOG_SEC > 60 ? BI_WATCHDOG_SEC - 30 : 30))
+  if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
+    gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
+  fi
+  if ((${#client_cmd[@]} > 0)); then
+    local joined
+    joined="$(printf '%q ' "${client_cmd[@]}")"
+    gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1"
+    gc_scp_from "$cli" client.out "$out/client.out"
+  fi
+  gc_scp_from "$srv" server.log "$out/server.log" || true
+}
+
+cmd_destroy() { bi_destroy_run "$1"; }
+
+cmd_verify() {
+  local target="${1:-}" rc=0
+  [[ "$target" == "--all" ]] && target=""
+  bi_count_leftovers "$target" || rc=$?
+  if ((rc == 0)); then
+    bi_log "残存資源 0 件を確認しました"
+  else
+    bi_log "残存資源があります。'destroy' で削除してください"
+    return 1
+  fi
+}
+
+cleanup() {
+  local rc=$?
+  ((CLEANUP_DONE)) && exit "$rc"
+  CLEANUP_DONE=1
+  trap - EXIT INT TERM HUP
+  set +e
+  if [[ -n "$WATCHDOG_PID" ]]; then
+    {
+      pkill -P "$WATCHDOG_PID"
+      kill "$WATCHDOG_PID"
+      wait "$WATCHDOG_PID"
+    } 2>/dev/null
+  fi
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2>/dev/null
+  bi_log "後始末を実行します（run-id=${RUN_ID}）"
+  bi_destroy_run "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+  cmd_verify "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+  exit "$rc"
+}
+
+start_watchdog() {
+  local parent=$$
+  (
+    sleep "$BI_WATCHDOG_SEC"
+    printf '[bench-infra] 計測期限（%s 秒）に達しました。中断します\n' "$BI_WATCHDOG_SEC" >&2
+    kill -TERM "$parent"
+  ) &
+  WATCHDOG_PID=$!
+}
+
+cmd_run() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap cleanup EXIT
+  start_watchdog
+  cmd_create "$RUN_ID"
+  cmd_measure "$RUN_ID" "$@"
+}
+
+cmd_budget_alert() {
+  local apply=0
+  [[ "${1:-}" == "--apply" ]] && apply=1
+  [[ -n "${BENCH_GCP_BILLING_ACCOUNT:-}" ]] || bi_die 2 "BENCH_GCP_BILLING_ACCOUNT が未設定です"
+  bi_require_match BENCH_GCP_BILLING_ACCOUNT "$BENCH_GCP_BILLING_ACCOUNT" '^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$'
+  bi_log "請求先アカウントの権限を持つ人が 1 回だけ実行する作業です（既定は表示のみ、実行は --apply）"
+  local saved=$BI_DRY_RUN
+  ((apply)) || BI_DRY_RUN=1
+  bi_exec gcloud billing budgets create --billing-account="$BENCH_GCP_BILLING_ACCOUNT" \
+    --display-name=fandhe-bench-monthly --budget-amount=50USD \
+    --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
+  BI_DRY_RUN=$saved
+}
+
+main() {
+  while [[ "${1:-}" == --dry-run ]]; do
+    BI_DRY_RUN=1
+    shift
+  done
+  local sub="${1:-}"
+  [[ -n "$sub" ]] || usage
+  shift
+  case "$sub" in
+    create | measure | destroy | verify-clean | run | budget-alert) ;;
+    *) usage ;;
+  esac
+
+  bi_need_gcloud
+  bi_load_config
+  RUN_ID="${BENCH_RUN_ID:-}"
+
+  local client_args=()
+  case "$sub" in
+    create)
+      [[ $# -eq 0 ]] || usage
+      [[ -n "$RUN_ID" ]] || RUN_ID="$(bi_new_run_id)"
+      bi_validate_run_id "$RUN_ID"
+      cmd_create "$RUN_ID"
+      standalone_warning "$RUN_ID"
+      printf '%s\n' "$RUN_ID"
+      ;;
+    measure)
+      [[ $# -ge 1 ]] || usage
+      RUN_ID="$1"
+      shift
+      bi_validate_run_id "$RUN_ID"
+      if [[ $# -gt 0 ]]; then
+        [[ "$1" == -- ]] || usage
+        shift
+        client_args=("$@")
+      fi
+      cmd_measure "$RUN_ID" "${client_args[@]}"
+      ;;
+    destroy)
+      [[ $# -eq 1 ]] || usage
+      bi_validate_run_id "$1"
+      cmd_destroy "$1"
+      ;;
+    verify-clean)
+      [[ $# -le 1 ]] || usage
+      if [[ -n "${1:-}" && "$1" != --all ]]; then bi_validate_run_id "$1"; fi
+      cmd_verify "${1:-}" || exit 1
+      ;;
+    run)
+      if [[ $# -gt 0 ]]; then
+        [[ "$1" == -- ]] || usage
+        shift
+        client_args=("$@")
+      fi
+      [[ -n "$RUN_ID" ]] || RUN_ID="$(bi_new_run_id)"
+      bi_validate_run_id "$RUN_ID"
+      cmd_run "${client_args[@]}"
+      ;;
+    budget-alert)
+      [[ $# -le 1 ]] || usage
+      cmd_budget_alert "${1:-}"
+      ;;
+  esac
+}
+
+main "$@"

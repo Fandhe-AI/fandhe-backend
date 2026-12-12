@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# benches/infra/run.sh から source される共通関数（直接実行しない）。
+# 入力はすべて許可リスト正規表現で検証してから gcloud へ渡す（eval は使わない）。
+
+bi_log() { printf '[bench-infra] %s\n' "$*" >&2; }
+bi_die() { local code="$1"; shift; printf '[bench-infra] エラー: %s\n' "$*" >&2; exit "$code"; }
+
+# 検証済みの値だけを後段へ渡すための共通ヘルパ。第 3 引数以降は説明。
+bi_require_match() {
+  local name="$1" value="$2" regex="$3"
+  [[ "$value" =~ $regex ]] || bi_die 2 "${name} の形式が不正です（許可: ${regex}）"
+}
+
+bi_vcpus_of() { # machine type -> vCPU 数（末尾の数値）
+  printf '%s' "${1##*-}"
+}
+
+bi_duration_minutes() { # 例 4h / 210m -> 分
+  local d="$1"
+  [[ "$d" =~ ^([0-9]+)([hm])$ ]] || return 1
+  if [[ "${BASH_REMATCH[2]}" == h ]]; then
+    printf '%d' $((BASH_REMATCH[1] * 60))
+  else
+    printf '%d' "${BASH_REMATCH[1]}"
+  fi
+}
+
+# 環境変数の検証と既定値の確定。必須変数に既定値は置かない（誤プロジェクト防止）。
+bi_load_config() {
+  : "${BENCH_GCP_PROJECT:=}"
+  : "${BENCH_GCP_ZONE:=}"
+  [[ -n "$BENCH_GCP_PROJECT" ]] || bi_die 2 "BENCH_GCP_PROJECT が未設定です（既定値なし）"
+  [[ -n "$BENCH_GCP_ZONE" ]] || bi_die 2 "BENCH_GCP_ZONE が未設定です（既定値なし）"
+  bi_require_match BENCH_GCP_PROJECT "$BENCH_GCP_PROJECT" '^[a-z][a-z0-9-]{4,28}[a-z0-9]$'
+  bi_require_match BENCH_GCP_ZONE "$BENCH_GCP_ZONE" '^[a-z]+-[a-z]+[0-9]+-[a-z]$'
+  BI_REGION="${BENCH_GCP_ZONE%-*}"
+
+  BI_SERVER_MACHINE="${BENCH_GCP_SERVER_MACHINE:-c3-standard-8}"
+  BI_CLIENT_MACHINE="${BENCH_GCP_CLIENT_MACHINE:-c3-standard-8}"
+  local mt='^(c3|c4)-(standard|highcpu|highmem)-[0-9]+$'
+  bi_require_match BENCH_GCP_SERVER_MACHINE "$BI_SERVER_MACHINE" "$mt"
+  bi_require_match BENCH_GCP_CLIENT_MACHINE "$BI_CLIENT_MACHINE" "$mt"
+  BI_SERVER_VCPUS="$(bi_vcpus_of "$BI_SERVER_MACHINE")"
+  BI_CLIENT_VCPUS="$(bi_vcpus_of "$BI_CLIENT_MACHINE")"
+  ((BI_SERVER_VCPUS == 8)) || bi_die 2 "サーバは 8 vCPU 固定です（#1076 の承認範囲）: ${BI_SERVER_MACHINE}"
+  ((BI_CLIENT_VCPUS >= 8 && BI_CLIENT_VCPUS <= 16)) ||
+    bi_die 2 "クライアントは 8〜16 vCPU です（#1076 の承認範囲）: ${BI_CLIENT_MACHINE}"
+  ((BI_CLIENT_VCPUS >= BI_SERVER_VCPUS)) || bi_die 2 "クライアントの vCPU がサーバ未満です"
+
+  local default_disk=pd-balanced
+  [[ "$BI_SERVER_MACHINE" == c4-* || "$BI_CLIENT_MACHINE" == c4-* ]] && default_disk=hyperdisk-balanced
+  BI_DISK_TYPE="${BENCH_GCP_BOOT_DISK_TYPE:-$default_disk}"
+  BI_DISK_SIZE="${BENCH_GCP_BOOT_DISK_SIZE:-50GB}"
+  BI_IMAGE_FAMILY="${BENCH_GCP_IMAGE_FAMILY:-ubuntu-2404-lts-amd64}"
+  BI_IMAGE_PROJECT="${BENCH_GCP_IMAGE_PROJECT:-ubuntu-os-cloud}"
+  BI_NETWORK="${BENCH_GCP_NETWORK:-default}"
+  BI_SUBNET="${BENCH_GCP_SUBNET:-default}"
+  BI_EXTERNAL_IP="${BENCH_GCP_EXTERNAL_IP:-ephemeral}"
+  BI_PLACEMENT="${BENCH_GCP_COMPACT_PLACEMENT:-0}"
+  bi_require_match BENCH_GCP_BOOT_DISK_TYPE "$BI_DISK_TYPE" '^[a-z0-9-]{3,40}$'
+  bi_require_match BENCH_GCP_BOOT_DISK_SIZE "$BI_DISK_SIZE" '^[0-9]{2,4}GB$'
+  bi_require_match BENCH_GCP_IMAGE_FAMILY "$BI_IMAGE_FAMILY" '^[a-z0-9-]{3,63}$'
+  bi_require_match BENCH_GCP_IMAGE_PROJECT "$BI_IMAGE_PROJECT" '^[a-z][a-z0-9-]{4,28}[a-z0-9]$'
+  bi_require_match BENCH_GCP_NETWORK "$BI_NETWORK" '^[a-z][a-z0-9-]{0,62}$'
+  bi_require_match BENCH_GCP_SUBNET "$BI_SUBNET" '^[a-z][a-z0-9-]{0,62}$'
+  bi_require_match BENCH_GCP_EXTERNAL_IP "$BI_EXTERNAL_IP" '^(ephemeral|none)$'
+  bi_require_match BENCH_GCP_COMPACT_PLACEMENT "$BI_PLACEMENT" '^[01]$'
+
+  BI_MAX_RUN="${BENCH_GCP_MAX_RUN_DURATION:-4h}"
+  BI_TIMEOUT="${BENCH_RUN_TIMEOUT:-210m}"
+  bi_require_match BENCH_GCP_MAX_RUN_DURATION "$BI_MAX_RUN" '^[0-9]+[hm]$'
+  bi_require_match BENCH_RUN_TIMEOUT "$BI_TIMEOUT" '^[0-9]+[hm]$'
+  BI_MAX_RUN_MIN="$(bi_duration_minutes "$BI_MAX_RUN")"
+  BI_TIMEOUT_MIN="$(bi_duration_minutes "$BI_TIMEOUT")"
+  ((BI_MAX_RUN_MIN > 0 && BI_TIMEOUT_MIN > 0)) || bi_die 2 "時間は 1 分以上で指定してください"
+  ((BI_TIMEOUT_MIN < BI_MAX_RUN_MIN)) ||
+    bi_die 2 "BENCH_RUN_TIMEOUT は BENCH_GCP_MAX_RUN_DURATION より短くしてください"
+
+  BI_BUDGET="${BENCH_GCP_RUN_BUDGET_USD:-10}"
+  BI_PRICE="${BENCH_GCP_USD_PER_VCPU_HOUR:-0.08}"
+  bi_require_match BENCH_GCP_RUN_BUDGET_USD "$BI_BUDGET" '^[0-9]+(\.[0-9]+)?$'
+  bi_require_match BENCH_GCP_USD_PER_VCPU_HOUR "$BI_PRICE" '^[0-9]+(\.[0-9]+)?$'
+  awk -v b="$BI_BUDGET" 'BEGIN{exit !(b>0 && b<=10)}' ||
+    bi_die 2 "BENCH_GCP_RUN_BUDGET_USD は 0 超 10 以下（#1076 の上限）です: ${BI_BUDGET}"
+
+  BI_WATCHDOG_SEC="${BENCH_WATCHDOG_SECONDS:-$((BI_TIMEOUT_MIN * 60))}" # テスト専用の上書き
+  bi_require_match BENCH_WATCHDOG_SECONDS "$BI_WATCHDOG_SEC" '^[0-9]{1,6}$'
+}
+
+bi_new_run_id() {
+  local suffix
+  suffix="$(LC_ALL=C od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+  printf 'r%s-%s' "$(date +%Y%m%d-%H%M%S)" "$suffix"
+}
+
+bi_validate_run_id() {
+  bi_require_match BENCH_RUN_ID "$1" '^[a-z][a-z0-9-]{0,30}[a-z0-9]$'
+}
+
+bi_vm_name() { printf 'fandhe-bench-%s-%s' "$1" "$2"; } # run-id role
+bi_place_name() { printf 'fandhe-bench-%s-place' "$1"; }
+bi_run_name_regex() { printf '^fandhe-bench-%s-(server|client|place)$' "$1"; }
+
+# 1 回の費用見積もり（USD）。VM が max-run-duration で自己削除するため、これが上限の根拠になる。
+bi_estimate_cost() {
+  awk -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v m="$BI_MAX_RUN_MIN" \
+    'BEGIN{printf "%.2f", v*p*m/60}'
+}
+
+bi_check_cost() {
+  local est
+  est="$(bi_estimate_cost)"
+  bi_log "費用見積もり: ${est} USD（上限 ${BI_BUDGET} USD。(${BI_SERVER_VCPUS}+${BI_CLIENT_VCPUS}) vCPU x ${BI_PRICE} USD/vCPU-h x ${BI_MAX_RUN}）"
+  if awk -v e="$est" -v b="$BI_BUDGET" 'BEGIN{exit !(e>b)}'; then
+    local maxmin
+    maxmin="$(awk -v b="$BI_BUDGET" -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" 'BEGIN{printf "%d", b/(v*p)*60}')"
+    bi_die 2 "見積もりが上限を超えるため作成しません。許容される最大は約 ${maxmin} 分です"
+  fi
+}
+
+# --- gcloud 呼び出し ---
+BI_DRY_RUN=0
+
+bi_need_gcloud() {
+  ((BI_DRY_RUN)) && return 0
+  command -v gcloud >/dev/null 2>&1 ||
+    bi_die 2 "gcloud が見つかりません。https://cloud.google.com/sdk/docs/install を参照してください"
+}
+
+# 実行（dry-run では表示のみ）。子プロセスを wait するため、待機中でも trap が即座に動く。
+bi_exec() {
+  if ((BI_DRY_RUN)); then
+    printf '+ '
+    printf '%q ' "$@"
+    printf '\n'
+    return 0
+  fi
+  "$@" &
+  wait $!
+}
+
+# 標準出力を取得する（dry-run では空）。
+bi_capture() {
+  ((BI_DRY_RUN)) && return 0
+  "$@"
+}
+
+bi_gc() { bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
+bi_gc_out() { bi_capture gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
+
+# run-id に属する VM とその zone を返す（ラベル検索）。
+bi_find_instances() {
+  bi_gc_out compute instances list --filter="labels.bench-run=$1 AND labels.purpose=fandhe-bench" \
+    --format='value(name,zone.basename())'
+}
+
+bi_destroy_run() {
+  local id="$1" name zone rc=0 found=0
+  if ((BI_DRY_RUN)); then
+    for role in server client; do
+      bi_gc compute instances delete "$(bi_vm_name "$id" "$role")" --zone "$BENCH_GCP_ZONE" --delete-disks=all
+    done
+  else
+    while read -r name zone; do
+      [[ -n "$name" ]] || continue
+      found=1
+      bi_gc compute instances delete "$name" --zone "$zone" --delete-disks=all || rc=1
+    done < <(bi_find_instances "$id")
+    ((found)) || bi_log "ラベル bench-run=${id} の VM はありません"
+  fi
+  # 名前の接頭辞で残りのディスク・近接配置ポリシーも片付ける
+  if ((BI_DRY_RUN)); then
+    bi_gc compute resource-policies delete "$(bi_place_name "$id")" --region "$BI_REGION"
+  else
+    local pol
+    while read -r pol; do
+      [[ -n "$pol" ]] || continue
+      bi_gc compute resource-policies delete "$pol" --region "$BI_REGION" || rc=1
+    done < <(bi_gc_out compute resource-policies list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name)')
+    local d dz
+    while read -r d dz; do
+      [[ -n "$d" ]] || continue
+      bi_gc compute disks delete "$d" --zone "$dz" || rc=1
+    done < <(bi_gc_out compute disks list --filter="name~\"$(bi_run_name_regex "$id")\"" --format='value(name,zone.basename())')
+  fi
+  ((rc == 0)) || bi_log "警告: 削除に失敗した資源があります。'verify-clean' で確認し手動で削除してください"
+  return "$rc"
+}
+
+# 残存資源を数える。run-id 指定なら当該ランのみ、空なら purpose=fandhe-bench 全体。
+bi_count_leftovers() {
+  local id="${1:-}" lbl nre total=0 out
+  if [[ -n "$id" ]]; then
+    lbl="labels.bench-run=$id AND labels.purpose=fandhe-bench"
+    nre="$(bi_run_name_regex "$id")"
+  else
+    lbl="labels.purpose=fandhe-bench"
+    nre='^fandhe-bench-'
+  fi
+  if ((BI_DRY_RUN)); then
+    bi_gc compute instances list --filter="$lbl"
+    bi_gc compute disks list --filter="name~\"$nre\""
+    bi_gc compute addresses list --filter="name~\"$nre\""
+    bi_gc compute resource-policies list --filter="name~\"$nre\""
+    return 0
+  fi
+  local kind filter
+  for kind in "instances|$lbl" "disks|$lbl OR name~\"$nre\"" "addresses|$lbl OR name~\"$nre\"" "resource-policies|name~\"$nre\""; do
+    filter="${kind#*|}"
+    out="$(bi_gc_out compute "${kind%%|*}" list --filter="$filter" --format='value(name)')" || {
+      bi_log "確認に失敗しました（${kind%%|*}）。残存ありとして扱います"
+      return 99
+    }
+    if [[ -n "$out" ]]; then
+      printf '[bench-infra] 残存 %s:\n%s\n' "${kind%%|*}" "$out" >&2
+      total=$((total + $(printf '%s\n' "$out" | grep -c .)))
+    fi
+  done
+  return $((total > 0 ? 1 : 0))
+}
