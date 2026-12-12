@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# aa-mde.sh: 同一バイナリ 2 系統（A/B）の独立セッションを交互に測り、A/A の MDE を求める。
+# - サブコマンド: run | resume | analyze | render | --dry-run | --help
+#   run     --run-dir D --sessions-per-arm N --seed S [--max-sessions K]
+#   resume  --run-dir D [--max-sessions K]
+#   analyze --run-dir D --out FILE     （JSON 正本を作る）
+#   render  --input JSON               （md を標準出力）
+#   --dry-run --sessions-per-arm N --seed S （予定表と子への環境変数を表示。サーバは起動しない）
+# - 前提: Linux・oha・jq・python3・ビルド済み core-bench（FANDHE_BIN）・run-probe.sh
+# - 静穏確認は毎セッション直前に必ず通す。未達は BLOCKED（exit 2）で、resume で続きから再開する
+# - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED・前提エラー・使い方の誤り
+# - 環境変数: AA_WORKERS_LIST AA_CONNS_LIST AA_RUN_PROBE AA_EXCLUSIVE_LIB（後ろ 2 つはテスト用差し替え）
+set -euo pipefail
+
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="${BENCH_DIR}/lib/aa_mde.py"
+RUN_PROBE="${AA_RUN_PROBE:-${BENCH_DIR}/spikes/probe-null/run-probe.sh}"
+WORKERS_LIST="${AA_WORKERS_LIST:-1 2}"
+CONNS_LIST="${AA_CONNS_LIST:-256}"
+SEED_BOOT_DEFAULT_SEED="${AA_SEED:-}"
+
+die() {
+    echo "エラー: $*" >&2
+    exit "${2:-2}"
+}
+py() { python3 -E "${PY}" "$@"; }
+
+usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+# run-dir は ".." と symlink を拒否する（任意の場所への書き込み・差し替え防止）。
+check_run_dir() {
+    case "$1" in
+        "" | *..*) die "--run-dir が不正（空または .. を含む）" ;;
+    esac
+    [ ! -L "$1" ] || die "--run-dir が symlink"
+}
+
+int_arg() {
+    [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は 0 以上の整数にしてください（現在: $2）"
+}
+
+MODE="${1:-}"
+[ "$#" -gt 0 ] && shift
+RUN_DIR="" PAIRS="" SEED="${SEED_BOOT_DEFAULT_SEED}" MAXS=16 OUT="" INPUT=""
+if [ "${MODE}" = "--dry-run" ]; then
+    MODE="dry-run"
+fi
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --run-dir) RUN_DIR="${2:-}"; shift ;;
+        --sessions-per-arm) PAIRS="${2:-}"; shift ;;
+        --seed) SEED="${2:-}"; shift ;;
+        --max-sessions) MAXS="${2:-}"; shift ;;
+        --out) OUT="${2:-}"; shift ;;
+        --input) INPUT="${2:-}"; shift ;;
+        *) die "不明な引数 $1（--help 参照）" ;;
+    esac
+    shift
+done
+
+case "${MODE}" in
+    -h | --help | help) usage; exit 0 ;;
+    dry-run)
+        int_arg "--sessions-per-arm" "${PAIRS:-x}"
+        [ -n "${SEED}" ] || die "--seed が必要"
+        py schedule --seed "${SEED}" --pairs "${PAIRS}"
+        echo "子（run-probe.sh）へ渡す環境変数: SERVERS=fandhe WORKERS_LIST=\"${WORKERS_LIST}\" CONNS_LIST=\"${CONNS_LIST}\" PROBE_RUNS=1 EXCLUSIVE=0 FANDHE_BIN=<run-dir>/bin/arm-{A,B} OUT_DIR=<run-dir>/sessions/<連番>-<arm>"
+        exit 0
+        ;;
+    render)
+        [ -n "${INPUT}" ] || die "--input が必要"
+        py render --input "${INPUT}"
+        exit $?
+        ;;
+    analyze)
+        check_run_dir "${RUN_DIR}"
+        [ -n "${OUT}" ] || die "--out が必要"
+        jq -e . "${RUN_DIR}/meta.json" >/dev/null || die "meta.json が不正"
+        [ -n "${SEED}" ] || SEED="$(jq -r '.harness.seed' "${RUN_DIR}/meta.json")"
+        jq --slurpfile s "${RUN_DIR}/schedule.json" '.schedule = $s[0]' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.merged.json"
+        # shellcheck disable=SC2086
+        py analyze --sessions "${RUN_DIR}/sessions.jsonl" --meta "${RUN_DIR}/meta.merged.json" --seed "${SEED}" ${AA_ANALYZE_ARGS:-} >"${OUT}.tmp"
+        mv "${OUT}.tmp" "${OUT}"
+        exit 0
+        ;;
+    run | resume) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+# --- run / resume ---------------------------------------------------------------------------
+
+check_run_dir "${RUN_DIR}"
+int_arg "--max-sessions" "${MAXS}"
+for v in ${WORKERS_LIST} ${CONNS_LIST}; do int_arg "AA_WORKERS_LIST/AA_CONNS_LIST の要素" "${v}"; done
+command -v jq >/dev/null 2>&1 || die "jq が必要"
+[ -x "${RUN_PROBE}" ] || [ -f "${RUN_PROBE}" ] || die "run-probe.sh が見つからない"
+
+# shellcheck source=lib/exclusive.sh
+source "${AA_EXCLUSIVE_LIB:-${BENCH_DIR}/lib/exclusive.sh}"
+set -euo pipefail
+
+mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/bin"
+
+if [ "${MODE}" = "run" ]; then
+    [ ! -f "${RUN_DIR}/schedule.json" ] || die "既に run 済みです（resume を使う）"
+    int_arg "--sessions-per-arm" "${PAIRS:-x}"
+    [ -n "${SEED}" ] || die "--seed が必要"
+    SRC_BIN="${FANDHE_BIN:-}"
+    if [ -z "${SRC_BIN}" ]; then
+        # shellcheck source=lib/common.sh
+        source "${BENCH_DIR}/lib/common.sh"
+        SRC_BIN="${BENCH_TARGET_DIR}/release/examples/core-bench"
+    fi
+    [ -x "${SRC_BIN}" ] || die "core-bench が無い。先に cargo build --release --example core-bench -p fandhe-backend-core"
+    cp "${SRC_BIN}" "${RUN_DIR}/bin/arm-A"
+    cp "${SRC_BIN}" "${RUN_DIR}/bin/arm-B"
+    chmod +x "${RUN_DIR}/bin/arm-A" "${RUN_DIR}/bin/arm-B"
+    sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+    SHA_A="$(sha_of "${RUN_DIR}/bin/arm-A")"
+    SHA_B="$(sha_of "${RUN_DIR}/bin/arm-B")"
+    [ "${SHA_A}" = "${SHA_B}" ] || die "arm-A と arm-B の sha256 が一致しない" 1
+    py schedule --seed "${SEED}" --pairs "${PAIRS}" >"${RUN_DIR}/schedule.json"
+    harness_commit="$(git -C "${BENCH_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)"
+    harness_dirty=false
+    [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
+    jq -n --arg sha "${SHA_A}" --arg commit "${harness_commit}" --argjson dirty "${harness_dirty}" \
+        --arg seed "${SEED}" --argjson pairs "${PAIRS}" \
+        --arg wl "${WORKERS_LIST}" --arg cl "${CONNS_LIST}" --arg load "${LOAD1_MAX}" \
+        '{harness: {commit: $commit, dirty: $dirty, seed: $seed, sessions_per_arm: $pairs, workers_list: $wl, conns_list: $cl},
+          environment: {binary_sha256: $sha, quiesce_load1_max: $load},
+          schedule: {}}' >"${RUN_DIR}/meta.json"
+else
+    [ -f "${RUN_DIR}/schedule.json" ] || die "schedule.json が無い（先に run）"
+fi
+touch "${RUN_DIR}/sessions.jsonl"
+
+acquire_exclusive_lock || die "専有ロックを取得できない（BLOCKED）"
+
+done_count=0
+total="$(jq '.order | length' "${RUN_DIR}/schedule.json")"
+while IFS=$'\t' read -r idx arm; do
+    if jq -e --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/sessions.jsonl" 2>/dev/null | grep -q .; then
+        continue
+    fi
+    [ "${done_count}" -lt "${MAXS}" ] || break
+    if ! wait_for_quiescence; then
+        echo "BLOCKED: セッション ${idx} の直前に静穏を確認できない。resume で続きから再開できる" >&2
+        printf '{"session":%s,"arm":"%s","blocked":true,"points":[]}\n' "${idx}" "${arm}" >>"${RUN_DIR}/blocked.jsonl"
+        exit 2
+    fi
+    sdir="${RUN_DIR}/sessions/$(printf '%04d' "${idx}")-${arm}"
+    echo "セッション ${idx}/${total} arm=${arm}" >&2
+    if ! SERVERS=fandhe WORKERS_LIST="${WORKERS_LIST}" CONNS_LIST="${CONNS_LIST}" PROBE_RUNS=1 EXCLUSIVE=0 \
+        FANDHE_BIN="${RUN_DIR}/bin/arm-${arm}" OUT_DIR="${sdir}" bash "${RUN_PROBE}" >"${RUN_DIR}/sessions/last.log" 2>&1; then
+        echo "エラー: run-probe.sh が失敗（${RUN_DIR}/sessions/last.log）" >&2
+        exit 1
+    fi
+    load="$(awk -F= '$1 == "snapshot_loadavg1" { print $2 }' "${sdir}/raw/env-before.txt" 2>/dev/null || true)"
+    [[ "${load}" =~ ^[0-9.]+$ ]] || load=""
+    jq -c --argjson i "${idx}" --arg arm "${arm}" --arg load "${load}" '
+      def clean: if . == null then null else (tostring | gsub("[/~]"; "_") | gsub("\\.\\."; "_") | .[0:80]) end;
+      {session: $i, arm: $arm, order_index: $i,
+       loadavg_before: (if $load == "" then null else ($load | tonumber) end),
+       points: [.points[] | {
+         workers, conns, valid, invalid_reason: (.invalid_reason | clean),
+         worker_util, oha_cores, server_cpu_us_per_req, rps, machine_cpu_us_per_req, p99_ms,
+         machine: {busy_pct: .machine.busy_pct, softirq_pct: .machine.softirq_pct,
+                   steal_pct: (if (.machine.window_jiffies // 0) > 0 then 100 * .machine.delta_jiffies.steal / .machine.window_jiffies else null end)}
+       } | del(..|nulls)]}' "${sdir}/result.json" >>"${RUN_DIR}/sessions.jsonl"
+    # 環境は許可リストの項目だけを meta へ写す（ホスト名・IP・パスは含めない）。
+    jq --slurpfile r "${sdir}/result.json" '
+      .environment += ($r[0].environment | {commit, dirty, kernel, arch, cpu_model, ncpu, virtualization, governor, oha, jq, rustc, tokio, ulimit_n, somaxconn})
+      | .schedule = {file: "schedule.json"}' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
+    mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
+    done_count=$((done_count + 1))
+done < <(jq -r '.order[] | [.index, .arm] | @tsv' "${RUN_DIR}/schedule.json")
+
+release_exclusive_lock
+remaining=$((total - $(grep -c . "${RUN_DIR}/sessions.jsonl" || true)))
+echo "今回 ${done_count} 件を実行。残り ${remaining} 件" >&2
+exit 0

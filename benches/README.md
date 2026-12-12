@@ -52,6 +52,7 @@ cargo build --release --bin axum-ref
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `aa-mde.sh` | dev-box02 で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
@@ -1145,3 +1146,21 @@ major を上げたら新ファイルを足し、旧ファイルは過去の結�
 | 版 | 内容 |
 |----|------|
 | 1.0 | 初版（イシュー #1079） |
+
+## aa-mde.sh — A/A による MDE（イシュー #1073）
+
+同一の `core-bench` を A/B の 2 系統として、毎回サーバを再起動する独立セッションを交互順（シード付き）で測る。
+`spikes/probe-null/run-probe.sh` を 1 セッション 1 呼び出しで使い（ワーカ 1・2 × 接続 256）、解析は `lib/aa_mde.py`（標準ライブラリのみ）。
+
+```bash
+cargo build --release --example core-bench -p fandhe-backend-core
+bash benches/aa-mde.sh run --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 20 --seed 1 --max-sessions 16
+bash benches/aa-mde.sh resume --run-dir benches/out/aa-mde/<UTC> --max-sessions 16   # 全件まで繰り返す
+bash benches/aa-mde.sh analyze --run-dir benches/out/aa-mde/<UTC> --out benches/reports/issue1073-aa-mde.json
+bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >benches/reports/issue1073-aa-mde.md
+```
+
+- 静穏確認は毎セッション直前に必ず通す。未達は BLOCKED（exit 2）で、resume で続きから再開する。
+- 停止則は N=20→40（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
+- 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
+- 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`
