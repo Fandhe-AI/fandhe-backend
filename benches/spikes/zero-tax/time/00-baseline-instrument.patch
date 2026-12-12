@@ -215,7 +215,7 @@ index 18380d7..a1095cc 100644
  pub mod diagnostics;
  pub mod extension;
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index abd2ea1..928d60c 100644
+index abd2ea1..2669b7a 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
 @@ -2194,7 +2194,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
@@ -402,7 +402,7 @@ index abd2ea1..928d60c 100644
                          && !shutdown_flag.load(Ordering::Relaxed),
                      status: final_status,
                  });
-@@ -5100,4 +5113,189 @@ GET /c HTTP/1.1\r\n\r\n",
+@@ -5100,4 +5113,207 @@ GET /c HTTP/1.1\r\n\r\n",
              mw.statuses.lock().unwrap()
          );
      }
@@ -542,7 +542,11 @@ index abd2ea1..928d60c 100644
 +        let flag = Arc::new(AtomicBool::new(true));
 +        let out = shutdown_roundtrip(&server, &flag).await;
 +        assert_eq!(out.matches("HTTP/1.1 200").count(), 1);
-+        assert!(out.contains("Connection: close"));
++        assert!(
++            out.contains("Connection: close")
++                && out.contains("Content-Length: 2\r\n")
++                && out.ends_with("\r\n\r\nok")
++        );
 +    }
 +
 +    #[tokio::test]
@@ -551,7 +555,11 @@ index abd2ea1..928d60c 100644
 +        let server = Server::new().handler(ShutdownInHandler(Arc::clone(&flag)));
 +        let out = shutdown_roundtrip(&server, &flag).await;
 +        assert_eq!(out.matches("HTTP/1.1 200").count(), 1);
-+        assert!(out.contains("Connection: close"));
++        assert!(
++            out.contains("Connection: close")
++                && out.contains("Content-Length: 2\r\n")
++                && out.ends_with("\r\n\r\nok")
++        );
 +    }
 +
 +    #[tokio::test]
@@ -588,7 +596,17 @@ index abd2ea1..928d60c 100644
 +            (first, String::from_utf8(rest).unwrap())
 +        };
 +        let ((first, rest), ()) = tokio::join!(drive, run);
-+        assert!(!first.contains("Connection: close"), "{first}");
-+        assert!(rest.contains("Connection: close"), "{rest}");
++        assert!(
++            !first.contains("Connection: close")
++                && first.starts_with("HTTP/1.1 200")
++                && first.ends_with("\r\n\r\nok"),
++            "{first}"
++        );
++        assert!(
++            rest.contains("Connection: close")
++                && rest.starts_with("HTTP/1.1 200")
++                && rest.ends_with("\r\n\r\nok"),
++            "{rest}"
++        );
 +    }
  }
