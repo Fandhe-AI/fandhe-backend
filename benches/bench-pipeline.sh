@@ -82,7 +82,7 @@ pipeline_precheck() {
     wpid=$!
     wait "${cpid}" 2>/dev/null || true
     kill "${wpid}" 2>/dev/null || true
-    count="$(grep -ao 'HTTP/1\.1 [0-9][0-9][0-9]' "${out}" | wc -l | tr -d ' ')"
+    count="$(grep -ao 'HTTP/1\.1 200' "${out}" | wc -l | tr -d ' ')"
     rm -f "${out}"
     exec 3<&- 3>&-
     echo "${count}"
@@ -90,7 +90,7 @@ pipeline_precheck() {
 
 got="$(pipeline_precheck)" || exit 2
 if [ "${got}" != "${PIPELINE_DEPTH}" ]; then
-    echo "BLOCKED: 深さ ${PIPELINE_DEPTH} で送ったが応答が ${got} 本（pipelining が機能していない）" >&2
+    echo "BLOCKED: 深さ ${PIPELINE_DEPTH} で送ったが応答が ${got} 本（200 応答の本数。pipelining が機能していないか、ENDPOINT が成功を返していない）" >&2
     exit 2
 fi
 echo "事前検査 OK: 深さ ${PIPELINE_DEPTH} で ${got} 本の応答"
@@ -101,6 +101,11 @@ rps_list=()
 for i in $(seq 1 "${RUNS}"); do
     out="$(PIPELINE_DEPTH="${PIPELINE_DEPTH}" wrk -t"${THREADS}" -c"${CONNECTIONS}" -d"${DURATION}" \
         -s "${SCRIPT_DIR}/lib/pipeline.lua" "${TARGET_URL}${ENDPOINT}" </dev/null)"
+    # 非成功応答（2xx/3xx 以外）・ソケットエラーが 1 件でもあるセッションは採用しない。
+    if printf '%s\n' "${out}" | grep -Eq '^[[:space:]]*(Non-2xx or 3xx responses|Socket errors):'; then
+        echo "エラー: run ${i} に非成功応答またはソケットエラーがあります（計測無効）: $(printf '%s\n' "${out}" | grep -E 'Non-2xx or 3xx responses|Socket errors' | tr '\n' ' ')" >&2
+        exit 1
+    fi
     rps="$(printf '%s\n' "${out}" | awk '/^Requests\/sec:/ { print $2 }')"
     [[ "${rps}" =~ ^[0-9]+([.][0-9]+)?$ ]] || {
         echo "エラー: wrk の出力から Requests/sec を取得できません" >&2

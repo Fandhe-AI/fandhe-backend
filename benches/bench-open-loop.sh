@@ -323,8 +323,12 @@ run_co() {
         ol_oha "${rate}" "${CO_CONNECTIONS}" "${corr}" "${RAW_DIR}/co-${corr}.json" "${TARGET_PORT}" "${DURATION}" || true
         wait "${injector}" 2>/dev/null || true
         kill -CONT "${server_pid}" 2>/dev/null || true
-        line="$(ol_parse "${RAW_DIR}/co-${corr}.json")"
-        read -r a b c d <<<"${line}"
+        line="$(ol_parse "${RAW_DIR}/co-${corr}.json")" || exit 1
+        read -r a b c d bad <<<"${line}"
+        if [ "${bad}" != "0" ]; then
+            echo "エラー: CO 実証の補正=${corr} は無効（200 以外の応答・通信エラー・ステータス集計欠落が ${bad} 件）。生データ: ${RAW_DIR}/co-${corr}.json" >&2
+            exit 1
+        fi
         printf '補正=%s: p50=%s us p99=%s us max=%s us achieved=%s rps\n' "${corr}" "${a}" "${b}" "${d}" "${c}"
         if [ "${corr}" = "1" ]; then CO_P99_1="${b}"; CO_MAX_1="${d}"; else CO_P99_0="${b}"; CO_MAX_0="${d}"; fi
     done
