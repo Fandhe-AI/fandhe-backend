@@ -369,7 +369,7 @@ unsafe（大きな絶対量）は削減されず残る。この残余リスク�
 | 項目 | 値 |
 |------|-----|
 | 実行日時 | 2026-07-20T03:36:49Z（`snapshot_label=before`） |
-| OS / カーネル | Linux `dev-box02` 7.0.0-27-generic #27-Ubuntu SMP PREEMPT_DYNAMIC（`uname -a`） |
+| OS / カーネル | Linux `<計測機>` 7.0.0-27-generic #27-Ubuntu SMP PREEMPT_DYNAMIC（`uname -a`。ホスト名は伏せる） |
 | 論理コア数 | 12（`snapshot_nproc=12`） |
 | 対象コミット | `b6e3144476207695193b0abcfdb333a044b21084`（worktree `bench/nfr6-exclusive-remeasure` HEAD） |
 | loadavg1（計測直前 snapshot） | 0.21 |
