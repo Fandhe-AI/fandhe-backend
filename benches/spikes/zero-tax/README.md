@@ -36,3 +36,4 @@ bash benches/spikes/zero-tax/run-1104.sh --build-bench /abs/dir # core-bench-bas
   （`cors` / `compression` / 両方の各構成）。直接経路で `Ready` が返ったことも表明。golden は無変更。
 - `dispatch_direct` と `dispatch` の応答一致（静的・パラメータ・404・405・`options_fallback`・
   `FallbackPolicy` 両方）とハンドラの実行回数 1 回を `tests/dispatch_direct.rs` で固定。
+- `Router::dispatch_direct` と `Dispatch::into_future` には最小の doc test を付けた。

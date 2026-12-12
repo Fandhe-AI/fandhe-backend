@@ -1,10 +1,13 @@
 diff --git a/crates/core/examples/core-bench.rs b/crates/core/examples/core-bench.rs
-index 09345c8..264ed64 100644
+index 09345c8..67934cf 100644
 --- a/crates/core/examples/core-bench.rs
 +++ b/crates/core/examples/core-bench.rs
-@@ -128,7 +128,17 @@ impl Handler for BenchHandler {
-     // `return` を含む既存のルーティング分岐をそのまま保つため、即時呼び出し
-     // クロージャ（IIFE）で `Response` を組み立ててから包む。
+@@ -125,10 +125,20 @@ impl Handler for BenchHandler {
+     // 純粋な同期処理（ルーティング分岐 + JSON 直列化のみ）のため、`Response` を
+     // 同期的に組み立ててから `std::future::ready` で包む（ベンチ対象のロジック・
+     // 計測条件は変更しない、`docs/design/async-handler.md` 6 節の移行方針）。
+-    // `return` を含む既存のルーティング分岐をそのまま保つため、即時呼び出し
+-    // クロージャ（IIFE）で `Response` を組み立ててから包む。
      fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
 -        let response = (|| {
 +        Box::pin(std::future::ready(self.respond(head, body)))
@@ -16,6 +19,8 @@ index 09345c8..264ed64 100644
 +}
 +
 +impl BenchHandler {
++    // `return` を含む既存のルーティング分岐をそのまま保つため、即時呼び出し
++    // クロージャ（IIFE）で `Response` を組み立てる。
 +    fn respond(&self, head: &RequestHead, body: &[u8]) -> Response {
 +        (|| {
              let method = head.method();
@@ -217,10 +222,10 @@ index 53dceb2..02ddfaa 100644
 +# スパイク（#1104）: 同期ルートの alloc 差分計測専用。
 +stats_alloc = "0.1.10"
 diff --git a/crates/routes/src/lib.rs b/crates/routes/src/lib.rs
-index fa4705c..58ffc17 100644
+index fa4705c..d40dda2 100644
 --- a/crates/routes/src/lib.rs
 +++ b/crates/routes/src/lib.rs
-@@ -105,6 +105,69 @@ pub type RouteHandler = Box<dyn Fn(&RequestHead, &[u8]) -> HandlerFuture + Send
+@@ -105,6 +105,78 @@ pub type RouteHandler = Box<dyn Fn(&RequestHead, &[u8]) -> HandlerFuture + Send
  pub type ParamRouteHandler =
      Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> HandlerFuture + Send + Sync>;
  
@@ -247,6 +252,15 @@ index fa4705c..58ffc17 100644
 +
 +impl Dispatch {
 +    /// 従来の [`HandlerFuture`] へ変換する。`Ready` のときだけ Box を確保する。
++    ///
++    /// ```
++    /// use fandhe_backend_http::response::Response;
++    /// use fandhe_backend_routes::Dispatch;
++    ///
++    /// let fut = Dispatch::Ready(Response::empty(200)).into_future();
++    /// let res = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(fut);
++    /// assert_eq!(res.status, 200);
++    /// ```
 +    pub fn into_future(self) -> HandlerFuture {
 +        match self {
 +            Self::Ready(response) => Box::pin(std::future::ready(response)),
@@ -290,7 +304,7 @@ index fa4705c..58ffc17 100644
  /// OPTIONS プリフライトのフォールバックハンドラ型（[`Router::options_fallback`]、
  /// イシュー #304）。
  ///
-@@ -246,7 +309,7 @@ pub struct Router {
+@@ -246,7 +318,7 @@ pub struct Router {
      // lookup を線形化する HashDoS は成立しない（`.claude/rules/security.md`
      // A05 観点。実行時にユーザー入力由来のキーを挿入する map へ本パターンを
      // 転用しないこと）。
@@ -299,7 +313,7 @@ index fa4705c..58ffc17 100644
      // `{name}` セグメントを含むパターンルート（TASK-176、#176）。登録順を保持する
      // 必要があるため（miss 時に登録順で線形走査し最初の一致を採用する意味論）
      // `HashMap` ではなく `Vec` で保持する。静的 `routes` の完全一致が常に優先され、
-@@ -261,7 +324,7 @@ pub struct Router {
+@@ -261,7 +333,7 @@ pub struct Router {
      // 参照 1 回のみで、既定動作（404 / 405 + `Allow`）を完全に維持する
      // （後方互換、pay-for-what-you-use）。ポリシーは `FallbackPolicy` で 405 を
      // fallback に流すか個別に選択できる。
@@ -308,7 +322,7 @@ index fa4705c..58ffc17 100644
  }
  
  impl Router {
-@@ -324,20 +387,17 @@ impl Router {
+@@ -324,20 +396,17 @@ impl Router {
          path: impl Into<String>,
          handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
      ) -> Self {
@@ -334,7 +348,7 @@ index fa4705c..58ffc17 100644
          self
      }
  
-@@ -391,7 +451,10 @@ impl Router {
+@@ -391,7 +460,10 @@ impl Router {
          self.routes
              .entry(path.into().into_boxed_str())
              .or_default()
@@ -346,7 +360,7 @@ index fa4705c..58ffc17 100644
          self
      }
  
-@@ -458,15 +521,10 @@ impl Router {
+@@ -458,15 +530,10 @@ impl Router {
          handler: impl Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response + Send + Sync + 'static,
      ) -> Result<Self, RoutePatternError> {
          let segments = pattern::parse_pattern(&pattern.into())?;
@@ -363,7 +377,7 @@ index fa4705c..58ffc17 100644
          });
          Ok(self)
      }
-@@ -518,7 +576,7 @@ impl Router {
+@@ -518,7 +585,7 @@ impl Router {
          self.param_routes.push(ParamRoute {
              method: method.into(),
              segments,
@@ -372,7 +386,7 @@ index fa4705c..58ffc17 100644
          });
          Ok(self)
      }
-@@ -659,13 +717,8 @@ impl Router {
+@@ -659,13 +726,8 @@ impl Router {
          policy: FallbackPolicy,
          handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
      ) -> Self {
@@ -388,7 +402,7 @@ index fa4705c..58ffc17 100644
          self
      }
  
-@@ -867,6 +920,14 @@ impl Router {
+@@ -867,6 +929,32 @@ impl Router {
      /// assert!(text.contains("Allow: GET, POST\r\n"));
      /// ```
      pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
@@ -399,11 +413,29 @@ index fa4705c..58ffc17 100644
 +    ///
 +    /// ハンドラはこの呼び出し中に同期でちょうど 1 回実行される。非同期ハンドラは
 +    /// [`Dispatch::Pending`] で future だけを返す（lookup は 1 回）。
++    ///
++    /// ```
++    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
++    /// use fandhe_backend_http::response::Response;
++    /// use fandhe_backend_routes::{Dispatch, Router};
++    ///
++    /// let router = Router::new().route("GET", "/", |_h, _b| Response::empty(204));
++    /// let ParseOutcome::Complete { head, .. } =
++    ///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
++    /// else {
++    ///     unreachable!()
++    /// };
++    /// // 同期ハンドラは Box されず `Ready` で返る。
++    /// match router.dispatch_direct(&head, &[]) {
++    ///     Dispatch::Ready(res) => assert_eq!(res.status, 204),
++    ///     Dispatch::Pending(_) => unreachable!(),
++    /// }
++    /// ```
 +    pub fn dispatch_direct(&self, head: &RequestHead, body: &[u8]) -> Dispatch {
          // 1. 静的ルート（完全一致）を最優先で照合する。
          //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
          //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
-@@ -876,7 +937,7 @@ impl Router {
+@@ -876,7 +964,7 @@ impl Router {
              .get(head.path())
              .and_then(|methods| methods.get(head.method()))
          {
@@ -412,7 +444,7 @@ index fa4705c..58ffc17 100644
          }
  
          // 2. 静的ルートが miss した場合のみ、パラメータルートを登録順に線形走査する。
-@@ -895,7 +956,7 @@ impl Router {
+@@ -895,7 +983,7 @@ impl Router {
                      continue;
                  };
                  if param_route.method == head.method() {
@@ -421,7 +453,7 @@ index fa4705c..58ffc17 100644
                  }
                  param_methods.push(param_route.method.clone());
              }
-@@ -918,8 +979,8 @@ impl Router {
+@@ -918,8 +1006,8 @@ impl Router {
              // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
              // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
              return match &self.fallback {
@@ -432,7 +464,7 @@ index fa4705c..58ffc17 100644
              };
          }
  
-@@ -931,8 +992,10 @@ impl Router {
+@@ -931,8 +1019,10 @@ impl Router {
              // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
              // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
              return match &self.fallback {
@@ -445,7 +477,7 @@ index fa4705c..58ffc17 100644
              };
          };
  
-@@ -948,17 +1011,17 @@ impl Router {
+@@ -948,17 +1038,17 @@ impl Router {
          if head.method() == "OPTIONS"
              && let Some(fallback) = &self.options_fallback
          {
