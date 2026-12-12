@@ -1,0 +1,1745 @@
+# 拡張点 x finalize_response 組合せの応答 golden（tests/extension_matrix.rs が生成・照合）。
+# 正規化は Date の値と gzip 本文のみ。手で編集せず、再生成手順はテストの冒頭 doc を参照。
+
+=== scenario: sync
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+--- combos: mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+--- combos: mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+--- combos: mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+--- combos: mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>
+
+=== scenario: async
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- combos: mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- combos: mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- combos: mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|Connection: close\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- combos: mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|Connection: close\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>
+
+=== scenario: not_found
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+
+=== scenario: redirect
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+
+=== scenario: gate_reject
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|Connection: close\r\n
+|\r\n
+|denied
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+
+=== scenario: stream_http11
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|Connection: close\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|Connection: close\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|Connection: close\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|Connection: close\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+
+=== scenario: stream_http10
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Connection: close\r\n
+|\r\n
+|chunk-1chunk-2
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Connection: close\r\n
+|\r\n
+|chunk-1chunk-2
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Connection: close\r\n
+|\r\n
+|chunk-1chunk-2
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Connection: close\r\n
+|\r\n
+|chunk-1chunk-2
+
+=== scenario: upgrade
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz1 mw0.up0.gate1.ic0.cors0.gz0 mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz1 mw0.up0.gate1.ic0.cors1.gz0 mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic0.cors0.gz0 mw0.up1.gate0.ic0.cors0.gz1 mw0.up1.gate0.ic0.cors1.gz0 mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz1 mw0.up1.gate1.ic0.cors0.gz0 mw0.up1.gate1.ic0.cors0.gz1 mw0.up1.gate1.ic0.cors1.gz0 mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz1 mw0.up1.gate0.ic1.cors0.gz0 mw0.up1.gate0.ic1.cors0.gz1 mw0.up1.gate0.ic1.cors1.gz0 mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz1 mw0.up1.gate1.ic1.cors0.gz0 mw0.up1.gate1.ic1.cors0.gz1 mw0.up1.gate1.ic1.cors1.gz0 mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz1 mw0.up0.gate1.ic1.cors0.gz0 mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz1 mw0.up0.gate1.ic1.cors1.gz0 mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz1
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+
+=== scenario: pipeline
+--- combos: mw0.up0.gate0.ic0.cors0.gz0 mw1.up0.gate0.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors0.gz1 mw1.up0.gate0.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz0 mw1.up0.gate0.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic0.cors1.gz1 mw1.up0.gate0.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic0.cors0.gz0 mw1.up1.gate0.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic0.cors0.gz1 mw1.up1.gate0.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic0.cors1.gz0 mw1.up1.gate0.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic0.cors1.gz1 mw1.up1.gate0.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic0.cors0.gz0 mw1.up0.gate1.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic0.cors0.gz1 mw1.up0.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic0.cors1.gz0 mw1.up0.gate1.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic0.cors1.gz1 mw1.up0.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic0.cors0.gz0 mw1.up1.gate1.ic0.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic0.cors0.gz1 mw1.up1.gate1.ic0.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic0.cors1.gz0 mw1.up1.gate1.ic0.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic0.cors1.gz1 mw1.up1.gate1.ic0.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz0 mw1.up0.gate0.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors0.gz1 mw1.up0.gate0.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz0 mw1.up0.gate0.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate0.ic1.cors1.gz1 mw1.up0.gate0.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic1.cors0.gz0 mw1.up1.gate0.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic1.cors0.gz1 mw1.up1.gate0.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic1.cors1.gz0 mw1.up1.gate0.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate0.ic1.cors1.gz1 mw1.up1.gate0.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic1.cors0.gz0 mw1.up0.gate1.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic1.cors0.gz1 mw1.up0.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic1.cors1.gz0 mw1.up0.gate1.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up0.gate1.ic1.cors1.gz1 mw1.up0.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic1.cors0.gz0 mw1.up1.gate1.ic1.cors0.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic1.cors0.gz1 mw1.up1.gate1.ic1.cors0.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic1.cors1.gz0 mw1.up1.gate1.ic1.cors1.gz0
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssHTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 128\r\n
+|\r\n
+|async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n
+--- combos: mw0.up1.gate1.ic1.cors1.gz1 mw1.up1.gate1.ic1.cors1.gz1
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:sync:sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss>HTTP/1.1 403 Forbidden\r\n
+|Content-Length: 6\r\n
+|\r\n
+|deniedHTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Vary: Accept-Encoding\r\n
+|Content-Encoding: gzip\r\n
+|Content-Length: <GZIP-LEN>\r\n
+|\r\n
+|<GZIP:async:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>HTTP/1.1 302 Found\r\n
+|Location: /target\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 200 OK\r\n
+|Content-Type: text/plain\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Transfer-Encoding: chunked\r\n
+|\r\n
+|7\r\n
+|chunk-1\r\n
+|7\r\n
+|chunk-2\r\n
+|0\r\n
+|\r\n
+|HTTP/1.1 404 Not Found\r\n
+|X-Matrix-Mapped: 1\r\n
+|Access-Control-Allow-Origin: https://app.example.com\r\n
+|Vary: Origin\r\n
+|Content-Length: 0\r\n
+|\r\n
+|HTTP/1.1 501 Not Implemented\r\n
+|Content-Length: 0\r\n
+|Connection: close\r\n
+|\r\n

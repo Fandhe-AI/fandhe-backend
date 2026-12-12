@@ -1,0 +1,85 @@
+# probe-null（Phase P: 上限プローブ）
+
+固定バイト列を返すだけのサーバ 3 本と fandhe を、ワーカ数 × 接続数のスイープで比べ、
+層ごとに取れる分の**上限**を見るための計測専用 standalone workspace。
+判定・CI ゲートは持たない情報提供用（`benches/refs/` と同じ位置づけ）。公開 15 クレートには
+依存せず、root workspace の `exclude` に登録済みのため、公開クレートの依存ツリー・unsafe 計数に現れない。
+**CI の `dep-audit`・依存インパクト計測の対象外**（依存の記録・`cargo audit` の受容は
+`docs/dep-impact/records.md` の 2026-12-12 エントリ。unmaintained 警告 2 件 fxhash・pin-utils を受容、脆弱性 0 件）。
+Linux 以外では `probe-uring` は「Linux 専用」と表示して非 0 終了する stub になる。
+
+## 比較対象と、差が意味するもの
+
+| 名前 | 実体 | 差の読み方 |
+|---|---|---|
+| `fandhe` | `crates/core/examples/core-bench`（`GET /health`、ワーカ数は `TOKIO_WORKER_THREADS`） | 基準 |
+| `tokio` | `probe-tokio`: tokio multi-thread、1 か所で accept、接続ごと `spawn`（fandhe と同じ土台） | fandhe との差 = フレームワーク税（L1）の上限 |
+| `epoll` | `probe-epoll`: monoio の legacy ドライバ（mio 経由の epoll）、スレッドごとの実行枠 + `SO_REUSEPORT` | tokio との差 = 実行モデル（L3）の目安 |
+| `uring` | `probe-uring`: monoio の io_uring ドライバ、構成は `epoll` と同一 | epoll との差 = io_uring（L5）の目安 |
+
+応答は fandhe の `GET /health` 応答（`HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK`、
+Date・Server・Content-Type なし）と同一バイト列。`run-probe.sh --check-bytes` が、実サーバへ
+keep-alive の 2 リクエストを生ソケットで送って `cmp` する。4 本とも `\r\n\r\n` まで読んで 1 応答を返す
+最小処理（`TCP_NODELAY` 有効、read 1 回 + write 1 回、バッファ再利用）。
+
+### クレート選定
+
+monoio（0.2）の 1 本で legacy / io_uring の両ドライバを同じ API・同じ接続処理（`src/per_core.rs`）で
+動かせるため、epoll 版と io_uring 版の差を I/O 方式に絞れる。`FusionDriver` は io_uring 不可のとき
+黙って legacy に落ちるため使わず、ドライバを型で明示する。io_uring が使えなければ `probe-uring` は
+非 0 で終了する。
+
+### unsafe
+
+この spike の自前コードは 3 バイナリ・lib とも `#![forbid(unsafe_code)]`（unsafe なし）。
+unsafe は依存側（monoio・io-uring・nix・mio 等）にある。`SO_REUSEPORT` は monoio の
+`ListenerOpts::reuse_port` で設定する。
+
+### 読むときの限界
+
+- 「epoll 版」は素の epoll ではなく monoio legacy（mio）。tokio 版との差には、ランタイム実装の差
+  （スケジューラ、タスク構造、タイマ）も含まれる。L3 の純粋な効果ではなく目安。
+- `SO_REUSEPORT` の振り分けはカーネルのハッシュ。接続数が少ないと偏る（これも per-core の実態として計測に含まれる）。
+- 同一機計測。oha とサーバが CPU を共有するので、ワーカ数が論理 CPU の半分を超える点は参考値。
+  Docker Desktop / OrbStack の VM・arm64 での結果は絶対値に意味がなく、相対差だけが参考になる。
+- 固定応答サーバは「何もしない」下限であり、fandhe の実機能（ルーティング、拡張点、DoS 上限）を持たない。
+  差はそのぶん大きく出る側に偏る（= 取れる分の上限）。
+- fandhe の既定の上限・タイムアウトはそのまま。tokio 版・per-core 版は上限を持たない（`MAX_HEAD` のみ）。
+
+## 実行（Linux）
+
+```bash
+cargo build --release --example core-bench -p fandhe-backend-core
+cargo build --release --locked --manifest-path benches/spikes/probe-null/Cargo.toml
+oha --version   # 1.15.0 を推奨（CI と同じ）。jq・curl も必要
+
+bash benches/spikes/probe-null/run-probe.sh --check-bytes   # まず応答の一致確認
+EXCLUSIVE=1 bash benches/spikes/probe-null/run-probe.sh     # 本計測（専有ロック + 静穏確認）
+```
+
+出力は `benches/spikes/probe-null/out/<UTC 時刻>/`（`result.json` が正本、`result.md` はそこから生成、
+`raw/` に oha の JSON・perf・サーバログ）。`--render result.json` で Markdown を再生成できる。
+スイープは環境変数で変える（一覧は `run-probe.sh --help`）。既定は workers `1 2 4 8 12`、
+conns `64 256 1024`、各点 10 秒 + ウォームアップ 2 秒、1 run。結論を出すなら `PROBE_RUNS=3` 以上。
+
+### 記録するもの
+
+- RPS、p50/p99、完了数、非 2xx・接続エラー件数（1 件でもあればその run は `valid=false` で集約から除外）
+- サーバの utime+stime（`/proc/<pid>/stat`）とリクエストあたり CPU、使ったコア数 ÷ ワーカ数（飽和の目安）
+- マシン全体の `/proc/stat` のフィールド別差分（user/system/irq/softirq/steal…）、負荷生成（oha）側の CPU
+- perf stat の `cycles:u` / `cycles:k`（PMU が取れなければ理由付きで SKIP）
+- 環境: kernel・CPU・governor・ulimit・各ツールの版・コミット SHA・dirty 有無・サーバの実スレッド数
+
+io_uring が使えない場合（sysctl `kernel.io_uring_disabled`・seccomp 等）は `uring` を BLOCKED として
+理由を記録し、他は続行する。Docker では既定 seccomp が io_uring を止めることがあるため、
+確認用には `--security-opt seccomp=unconfined` を付ける。
+
+### 結果の読み方
+
+1. ワーカ数 1・2・4 の点で、`worker_util` が 1.0 近い（ワーカが飽和している）行だけを比べる。
+   飽和していない点の RPS 差は往復遅延の差であり、上限の比較にならない。
+2. 層ごとの上限は、同じ (workers, conns) での `fandhe → tokio → epoll → uring` の µs/req と
+   頭打ち時の RPS の差で読む。
+3. 8・12 ワーカは負荷生成と CPU を奪い合う参考値（表で `*` 印）。
+4. 曲線が早く寝る場合は共有状態の競合を疑う。
+5. `result.md` 末尾の判定表（計画の分岐表）を手で埋める。
