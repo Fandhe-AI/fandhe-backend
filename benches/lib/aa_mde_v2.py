@@ -189,8 +189,9 @@ def render(doc):
                     k[6:], "n/a" if v["spearman_vs_order"] is None else "%.3f" % v["spearman_vs_order"],
                     "n/a" if v["lag1_autocorr"] is None else "%.3f" % v["lag1_autocorr"])
                     for k, v in sorted(st.items()) if k.startswith("drift_"))
-                ex = ", ".join("%s=%d" % kv for kv in sorted({**st["excluded_a"]}.items())) or "なし"
-                L.append("- %s / %s / %s: 除外(先頭系統) %s。%s" % (pk, metric, cn, ex, dr))
+                exa = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_a"].items())) or "なし"
+                exb = ", ".join("%s=%d" % kv for kv in sorted(st["excluded_b"].items())) or "なし"
+                L.append("- %s / %s / %s: 除外(先頭系統) %s、除外(後続系統) %s。%s" % (pk, metric, cn, exa, exb, dr))
     L += ["", "## 3. 限界と引き継ぎ", ""]
     L += ["- " + x for x in a["notes"]]
     L.append("- S1・S3 の計測でも同じ回の中に A2 の番兵系統を 1 つ入れて自己点検することを推奨する。")

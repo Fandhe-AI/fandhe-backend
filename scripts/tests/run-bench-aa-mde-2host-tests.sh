@@ -96,6 +96,14 @@ t = open(sys.argv[1]).read().replace("\"arm\": \"A\"", "\"arm\": \"B\"", 1)
 open(sys.argv[2], "w").write(t)' "${TMP}/server.log" "${tamper}"
 check "server.log の arm 改ざんは assemble が拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${tamper}" --run-dir "${TMP}/rd2")" -eq 1 ]
 check "パブリック IP の bind は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 8.8.8.8 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 0.0.0.0 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 0.0.0.0 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 255.255.255.255 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 255.255.255.255 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 224.0.0.1 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 224.0.0.1 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 240.0.0.1 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 240.0.0.1 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 192.168.255.255 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 192.168.255.255 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "bind 100.64.0.1 は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 100.64.0.1 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
+check "--server 0.0.0.0 の drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 0.0.0.0 --port 9 "${COMMON[@]}")" -eq 2 ]
+check "許可 IP の判定（127.0.0.1・RFC1918 のみ）" python3 -I -c 'import sys; sys.path.insert(0, "'"${ROOT}"'/benches/lib"); import aa_remote as r; ok = ["127.0.0.1","10.1.2.3","172.16.0.5","172.31.0.5","192.168.1.1"]; ng = ["0.0.0.0","255.255.255.255","8.8.8.8","127.0.0.2","172.32.0.1","224.0.0.1","10.0.0.0","10.255.255.255","01.2.3.4","abc"]; sys.exit(0 if all(r.allowed_ip(x) for x in ok) and not any(r.allowed_ip(x) for x in ng) else 1)'
 check "パブリック IP への接続は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 8.8.8.8 --port 9 "${COMMON[@]}")" -eq 2 ]
 check "--nonce なしの drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
 check "--nonce なしの serve は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
@@ -191,6 +199,8 @@ check "別ビルドの既知のずれ 10% が d として T の下限を押し�
 gen "${TMP}/g2" 0.0 4
 python3 -E "${PY2}" analyze --sessions "${TMP}/g2/sessions.jsonl" --meta "${TMP}/g2/meta.json" "${V2[@]}" >"${TMP}/g2.json"
 check "loadgen_bound の除外が件数付きで記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].excluded_a.loadgen_bound > 0' "${TMP}/g2.json"
+python3 -E "${PY2}" render --input "${TMP}/g2.json" >"${TMP}/g2.md"
+check "render は除外件数を両系統とも併記する" grep -q "除外(先頭系統) .*除外(後続系統)" "${TMP}/g2.md"
 check "ドリフト診断（Spearman・lag-1）が記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].drift_A | has("spearman_vs_order") and has("lag1_autocorr")' "${TMP}/g0.json"
 python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:A2 --compare A:Z --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
 check "未知の系統を比較に指定すると exit 1" [ $? -eq 1 ]

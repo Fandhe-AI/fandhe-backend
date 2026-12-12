@@ -41,12 +41,26 @@ class Fail(Exception):
         self.code = code
 
 
+ALLOWED_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+ALLOWED_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
 def allowed_ip(s):
+    """許可は 127.0.0.1 と RFC1918 のホストアドレスの明示リストのみ。
+    0.0.0.0・ブロードキャスト・マルチキャスト・予約・公開 IP と、各ネットワークのネットワーク/ブロードキャストアドレスは拒否する。"""
     try:
         ip = ipaddress.IPv4Address(s)
     except ValueError:
         return False
-    return ip.is_private or ip.is_loopback
+    if str(ip) != s:  # 先頭ゼロ等の非正規表記は拒否
+        return False
+    if ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        return False
+    if ip == ipaddress.IPv4Address("127.0.0.1"):
+        return True
+    return any(ip in n and ip not in (n.network_address, n.broadcast_address) for n in ALLOWED_NETS)
 
 
 def need_ip(s, what):
@@ -136,10 +150,12 @@ def check_plan(o, ints):
     """serve・drive 共通の起動時検査（不正は終了コード 2）。
     idx は VOCAB の 4 桁に収まる必要があるため pairs × 系統数 < 10000 に限る。"""
     for k in ints:
-        if not o[k].isdigit() or len(o[k]) > 9:
+        if not (o[k].isascii() and o[k].isdigit()) or len(o[k]) > 9:
             raise Fail("%s は整数" % k, 2)
     if not 1 <= int(o["--port"]) <= 65535:
         raise Fail("--port は 1〜65535", 2)
+    if not o["--seed"] or len(o["--seed"]) > 128:
+        raise Fail("--seed は 1〜128 文字が必須", 2)
     arms = o["--arms"].split(",")
     if len(set(arms)) != len(arms) or not all(re.match(r"^[A-Z][A-Z0-9]?$", a) for a in arms):
         raise Fail("--arms は重複なしの系統名（大文字 1〜2 字）", 2)
@@ -375,18 +391,22 @@ def drive(args):
         raise Fail("--deadline-s は 1 以上", 2)
     if not 1 <= int(o["--duration"]) <= MAX_DURATION_S or int(o["--warmup"]) > MAX_WARMUP_S:
         raise Fail("--duration は 1〜%d 秒、--warmup は 0〜%d 秒" % (MAX_DURATION_S, MAX_WARMUP_S), 2)
-    if int(o["--pipeline-depth"]) < 1:
-        raise Fail("--pipeline-depth は 1 以上", 2)
+    if not 1 <= int(o["--pipeline-depth"]) <= 1024:
+        raise Fail("--pipeline-depth は 1〜1024", 2)
     if o["--tool"] not in ("closed", "open", "pipeline"):
         raise Fail("--tool は closed|open|pipeline", 2)
-    if o["--tool"] == "open" and not (o["--open-rate"].isdigit() and 1 <= int(o["--open-rate"]) <= 10**7):
+    if o["--tool"] == "open" and not (o["--open-rate"].isascii() and o["--open-rate"].isdigit() and 1 <= int(o["--open-rate"]) <= 10**7):
         raise Fail("開ループは --open-rate（1〜10000000 の整数）が必須", 2)
     pts = []
     for tok in o["--points"].split():
         m = re.match(r"^(\d{1,2})x(\d{1,5})$", tok)
         if not m:
             raise Fail("--points は <workers>x<conns> の空白区切り", 2)
+        if not (1 <= int(m.group(1)) <= 64 and 1 <= int(m.group(2)) <= 65535):
+            raise Fail("--points の workers は 1〜64、conns は 1〜65535", 2)
         pts.append((int(m.group(1)), int(m.group(2))))
+    if not pts:
+        raise Fail("--points が空", 2)
     sched = schedule_for(o["--seed"], arms, int(o["--pairs"]))
     t_start = time.time()
     deadline = t_start + int(o["--deadline-s"])
