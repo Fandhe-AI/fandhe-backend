@@ -46,6 +46,8 @@ ENV_PATTERNS = [
     r"CARGO_ENCODED_RUSTFLAGS",
     r"CARGO_BUILD_RUSTFLAGS",
     r"CARGO_BUILD_TARGET",
+    r"RUSTC",
+    r"CARGO_BUILD_RUSTC",
     r"CARGO_TARGET_.*_RUSTFLAGS",
 ]
 
@@ -110,6 +112,8 @@ def has_override(cfg):
     build = cfg.get("build", {})
     if isinstance(build, dict) and "rustflags" in build:
         return "build.rustflags"
+    if isinstance(build, dict) and "rustc" in build:
+        return "build.rustc"
     if isinstance(build, dict) and "target" in build:
         return "build.target"
     if isinstance(build, dict) and build.get("incremental") not in (None, False):
