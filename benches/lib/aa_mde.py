@@ -23,7 +23,7 @@ GO_FACTOR = 3.0
 T_STEP = 0.005
 T_TARGET = 0.05
 SHRINK_STOP = 0.10
-STAGES_N = [20, 30, 40]  # 系統ごとの総セッション数 N（m = N/2）
+STAGES_N = [20, 30, 40, 50, 60]  # 系統ごとの総セッション数 N（m = N/2）
 
 SESSION_KEYS = {"session", "arm", "order_index", "loadavg_before", "points"}
 POINT_KEYS = {
@@ -73,6 +73,10 @@ def check_strings(obj):
             check_strings(v)
 
 
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def check_number(v, what):
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise InputError(what + " は数値であること")
@@ -89,8 +93,10 @@ def load_sessions(path):
         check_strings(s)
         if not isinstance(s, dict) or set(s) - SESSION_KEYS:
             raise InputError("sessions.jsonl:%d 未知のキー" % ln)
-        if not isinstance(s.get("session"), int) or s.get("arm") not in ("A", "B"):
+        if not is_int(s.get("session")) or s.get("arm") not in ("A", "B"):
             raise InputError("sessions.jsonl:%d session/arm 不正" % ln)
+        if "order_index" in s and not is_int(s["order_index"]):
+            raise InputError("sessions.jsonl:%d order_index 不正" % ln)
         if s["session"] in seen:
             raise InputError("セッション重複: %d" % s["session"])
         seen.add(s["session"])
@@ -101,8 +107,10 @@ def load_sessions(path):
             if not isinstance(p, dict) or set(p) - POINT_KEYS:
                 raise InputError("points に未知のキー")
             for k in ("workers", "conns"):
-                if not isinstance(p.get(k), int) or p[k] < 1:
+                if not is_int(p.get(k)) or p[k] < 1:
                     raise InputError(k + " 不正")
+            if "valid" in p and not isinstance(p["valid"], bool):
+                raise InputError("valid は真偽値であること")
             for k in METRICS + ["worker_util", "oha_cores"]:
                 if p.get(k) is not None:
                     check_number(p[k], k)
@@ -220,7 +228,7 @@ def false_positive(a, b, m, t, seed_key, reps, boot):
     }
 
 
-def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
+def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_n=STAGES_N[0]):
     points = sorted({(p["workers"], p["conns"]) for s in sessions for p in s["points"]})
     if not points:
         raise InputError("点が無い")
@@ -228,6 +236,8 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
     for s in sessions:
         per_arm[s["arm"]] += 1
     avail = min(per_arm.values())
+    if avail < min_n:
+        raise InputError("系統あたりセッション数 %d が最低 N=%d に未達（未完了。計測を続けること）" % (avail, min_n))
     stages = [n for n in stages if n <= avail] or [avail]
     result_stages = []
     prev_mde = {}
@@ -242,19 +252,23 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
             key = "w%dc%d" % (w, c)
             entry["points"][key] = {}
             for metric in METRICS:
-                excl = {}
+                excl, excl_b = {}, {}
                 a = usable(sessions, "A", n, w, c, metric, util_min, excl)
-                b = usable(sessions, "B", n, w, c, metric, util_min, {})
+                b = usable(sessions, "B", n, w, c, metric, util_min, excl_b)
                 if len(a) < 3 or len(b) < 3:
-                    entry["points"][key][metric] = {"insufficient": True, "n_a": len(a), "n_b": len(b), "excluded_a": excl}
+                    entry["points"][key][metric] = {"insufficient": True, "n_a": len(a), "n_b": len(b), "excluded_a": excl, "excluded_b": excl_b}
                     if metric == PRIMARY:
                         t_ok = False
                         shrink_ok = False
                     continue
                 st = stage_stats(a, b, "%s:%d:%s:%s" % (seed, n, key, metric), boot, min(m, len(a), len(b)))
                 st["excluded_a"] = excl
+                st["excluded_b"] = excl_b
                 entry["points"][key][metric] = st
                 if metric == PRIMARY:
+                    if st["m"] < m:  # 除外で有効値が足りない点は確定させない
+                        t_ok = False
+                        shrink_ok = False
                     if st["t"] > T_TARGET + 1e-9:
                         t_ok = False
                     pm = prev_mde.get(key)
@@ -270,6 +284,9 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
             break
     if chosen is None:
         chosen = result_stages[-1]
+    prim_m = [chosen["points"][k][PRIMARY]["m"] for k in chosen["points"]
+              if not chosen["points"][k][PRIMARY].get("insufficient")]
+    chosen_m = min(prim_m) if prim_m else chosen["m"]
     # 偽陽性率は確定した段でだけ求める（計算量のため）。
     n = chosen["n_per_arm"]
     for (w, c) in points:
@@ -295,7 +312,7 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages):
             "stop_rule": {"stages_n_per_arm": STAGES_N, "shrink_stop": SHRINK_STOP,
                           "primary_metric": PRIMARY, "provisional": True},
             "sessions_per_arm": per_arm, "blocked_sessions": blocked,
-            "chosen_n_per_arm": n, "chosen_m": chosen["m"], "target_reached": final_reached,
+            "chosen_n_per_arm": n, "chosen_m": chosen_m, "target_reached": final_reached,
             "notes": [
                 "偽陽性率の部分標本は互いに重なるため、k/R は独立な試行の率ではない。",
                 "同一機・同一物理ノードの A/A であり、別ビルドのコード配置差は含まない。",
@@ -328,17 +345,17 @@ def render(doc):
     L.append("- 確定した系統あたりセッション数 N = %d（S3 の 1 比較あたり m = %d）。目標 T <= %s は%s。"
              % (a["chosen_n_per_arm"], a["chosen_m"], pct(a["t_target"]), "達成" if a["target_reached"] else "未達（5 節参照）"))
     L.append("")
-    L.append("| 点 | 指標 | 比 B/A | 95% 区間 | MDE_m | T（>=3xMDE） | 区間が 1 を除く率 (a) | 比が T 以上の率 (b) |")
-    L.append("|---|---|---:|---|---:|---:|---:|---:|")
+    L.append("| 点 | 指標 | m | 比 B/A | 95% 区間 | MDE_m | T（>=3xMDE） | 区間が 1 を除く率 (a) | 比が T 以上の率 (b) |")
+    L.append("|---|---|---:|---:|---|---:|---:|---:|---:|")
     for key, ms in st["points"].items():
         for metric in METRICS:
             s = ms[metric]
             if s.get("insufficient"):
-                L.append("| %s | %s | 有効データ不足 (A=%d, B=%d) | | | | | |" % (key, metric, s["n_a"], s["n_b"]))
+                L.append("| %s | %s | | 有効データ不足 (A=%d, B=%d) | | | | | |" % (key, metric, s["n_a"], s["n_b"]))
                 continue
             fp = s["false_positive"]
-            L.append("| %s | %s | %.4f | [%.4f, %.4f] | %s | %s | %d/%d | %d/%d |" % (
-                key, metric, s["ratio"], s["ci95"][0], s["ci95"][1], pct(s["mde"]), pct(s["t"]),
+            L.append("| %s | %s | %d | %.4f | [%.4f, %.4f] | %s | %s | %d/%d | %d/%d |" % (
+                key, metric, s["m"], s["ratio"], s["ci95"][0], s["ci95"][1], pct(s["mde"]), pct(s["t"]),
                 fp["ci_excludes_1"], fp["reps"], fp["ratio_ge_t"], fp["reps"]))
     L.append("")
     L.append("## 2. 手順")
@@ -351,7 +368,7 @@ def render(doc):
              % (a["boot_iters"], a["seed"]))
     L.append("- MDE_m = exp(2.80 x SE_m) - 1（両側 alpha=0.05、検出力 80%%）。偽陽性率は各系統 N 件から m 件を非復元で %d 回抜き（区間の反復 %d）、k/R で記録する。"
              % (a["fp_reps"], a["fp_boot_iters"]))
-    L.append("- 停止則（計測前に固定・暫定）: N=20 から 10 ずつ上限 40。主指標の全点で T <= %s、または MDE の縮みが 10%% 未満で確定。" % pct(a["t_target"]))
+    L.append("- 停止則（計測前に固定・暫定）: N=20 から 10 ずつ上限 60。主指標の全点で T <= %s、または MDE の縮みが 10%% 未満で確定。" % pct(a["t_target"]))
     L.append("- 生データ（セッションごとの抜き出し値）は JSON に含む。oha の生 JSON・サーバログはコミット対象外。")
     L.append("")
     L.append("## 3. MDE の推移（主指標 %s）" % PRIMARY)
@@ -370,8 +387,9 @@ def render(doc):
     L.append("")
     L.append("- BLOCKED（静穏未達）発生回数: %d" % a["blocked_sessions"])
     for key, ms in st["points"].items():
-        e = ms[PRIMARY].get("excluded_a", {})
-        L.append("- %s の A 系統の除外: %s" % (key, ", ".join("%s=%d" % kv for kv in sorted(e.items())) or "なし"))
+        for arm in ("a", "b"):
+            e = ms[PRIMARY].get("excluded_" + arm, {})
+            L.append("- %s の %s 系統の除外: %s" % (key, arm.upper(), ", ".join("%s=%d" % kv for kv in sorted(e.items())) or "なし"))
     L.append("")
     L.append("## 5. 届かない場合の方針")
     L.append("")
@@ -417,7 +435,7 @@ def get_opt(args, name, default):
 def usage():
     sys.stderr.write(
         "使い方: aa_mde.py schedule --seed S --pairs N\n"
-        "        aa_mde.py analyze --sessions F --meta F --seed S [--boot N] [--fp-reps N] [--fp-boot N] [--util-min X]\n"
+        "        aa_mde.py analyze --sessions F --meta F --seed S [--boot N] [--fp-reps N] [--fp-boot N] [--util-min X] [--min-n N]\n"
         "        aa_mde.py render --input F\n")
     return 2
 
@@ -441,14 +459,17 @@ def main(argv):
                 fpr = int(get_opt(args, "--fp-reps", "500"))
                 fpb = int(get_opt(args, "--fp-boot", "2000"))
                 util = float(get_opt(args, "--util-min", "0.9"))
+                min_n = int(get_opt(args, "--min-n", str(STAGES_N[0])))
             except ValueError:
+                return usage()
+            if boot < 2 or fpr < 1 or fpb < 2 or min_n < 2 or not math.isfinite(util) or util < 0:
                 return usage()
             meta = parse_json(load_json_file(mp))
             check_strings(meta)
             if not isinstance(meta, dict):
                 raise InputError("meta が object でない")
             sessions = load_sessions(sp)
-            sys.stdout.write(dump(analyze(sessions, meta, seed, boot, fpr, fpb, util, STAGES_N)))
+            sys.stdout.write(dump(analyze(sessions, meta, seed, boot, fpr, fpb, util, STAGES_N, min_n)))
         elif cmd == "render":
             path = get_opt(args, "--input", None)
             if not path:

@@ -16,7 +16,7 @@ ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
 ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
 check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
 py() { python3 -E "${PY}" "$@"; }
-SMALL=(--boot 300 --fp-reps 40 --fp-boot 200)
+SMALL=(--boot 300 --fp-reps 40 --fp-boot 200 --min-n 2)
 
 # gen <dir> <n_per_arm> <sd> <shift_b> [unsat_every]
 gen() {
@@ -151,7 +151,7 @@ AA_TEST_BUSY="${TMP}/busy" bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "静穏未達は BLOCKED(exit 2) で記録して止まる" [ $? -eq 2 ]
 bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
 check "resume で続きから全件そろう" [ "$(grep -c . "${RD}/sessions.jsonl")" -eq 4 ]
-bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an.json" >/dev/null 2>&1
+AA_ANALYZE_ARGS="--min-n 2" bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an.json" >/dev/null 2>&1
 check "analyze が blocked.jsonl の件数を blocked_sessions へ反映する" bash -c "jq -e '.analysis.blocked_sessions == 1' '${TMP}/an.json' >/dev/null"
 check "meta に許可リスト外の環境項目を含まない" bash -c "! grep -q 'secret\|hostname' '${RD}/meta.json'"
 check "記録に絶対パス・.. を含まない" bash -c "! grep -q '/home\|\\.\\.' '${RD}/sessions.jsonl'"

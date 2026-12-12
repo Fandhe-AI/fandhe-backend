@@ -29,10 +29,20 @@ usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0
 
 # run-dir は ".." と symlink を拒否する（任意の場所への書き込み・差し替え防止）。
 check_run_dir() {
-    case "$1" in
+    local p="$1"
+    case "${p}" in
         "" | *..*) die "--run-dir が不正（空または .. を含む）" ;;
     esac
-    [ ! -L "$1" ] || die "--run-dir が symlink"
+    while [ "${#p}" -gt 1 ] && [ "${p%/}" != "${p}" ]; do p="${p%/}"; done
+    [ ! -L "${p}" ] || die "--run-dir が symlink"
+}
+
+# 出力ファイルは ".." と、本体・一時ファイルの symlink を拒否する。
+check_out_path() {
+    case "$1" in
+        "" | *..* | */) die "--out が不正（空・.. を含む・末尾 /）" ;;
+    esac
+    [ ! -L "$1" ] && [ ! -L "$1.tmp" ] || die "--out または ${1##*/}.tmp が symlink"
 }
 
 int_arg() {
@@ -46,6 +56,10 @@ if [ "${MODE}" = "--dry-run" ]; then
     MODE="dry-run"
 fi
 while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --run-dir | --sessions-per-arm | --seed | --max-sessions | --out | --input)
+            [ "$#" -ge 2 ] || die "$1 には値が必要" ;;
+    esac
     case "$1" in
         --run-dir) RUN_DIR="${2:-}"; shift ;;
         --sessions-per-arm) PAIRS="${2:-}"; shift ;;
@@ -74,7 +88,7 @@ case "${MODE}" in
         ;;
     analyze)
         check_run_dir "${RUN_DIR}"
-        [ -n "${OUT}" ] || die "--out が必要"
+        check_out_path "${OUT}"
         jq -e . "${RUN_DIR}/meta.json" >/dev/null || die "meta.json が不正"
         [ -n "${SEED}" ] || SEED="$(jq -r '.harness.seed' "${RUN_DIR}/meta.json")"
         blocked_events=0
@@ -94,7 +108,18 @@ esac
 
 check_run_dir "${RUN_DIR}"
 int_arg "--max-sessions" "${MAXS}"
-for v in ${WORKERS_LIST} ${CONNS_LIST}; do int_arg "AA_WORKERS_LIST/AA_CONNS_LIST の要素" "${v}"; done
+DURATION_S="${PROBE_DURATION:-10}"
+WARMUP_S="${PROBE_WARMUP:-2}"
+if [ "${MODE}" = "resume" ]; then
+    # 計測条件は run 時に meta.json へ保存した値へ固定する（環境変数では上書きしない）。
+    [ -f "${RUN_DIR}/meta.json" ] || die "meta.json が無い（先に run）"
+    WORKERS_LIST="$(jq -r '.harness.workers_list // empty' "${RUN_DIR}/meta.json")"
+    CONNS_LIST="$(jq -r '.harness.conns_list // empty' "${RUN_DIR}/meta.json")"
+    DURATION_S="$(jq -r '.harness.duration_s // empty' "${RUN_DIR}/meta.json")"
+    WARMUP_S="$(jq -r '.harness.warmup_s // empty' "${RUN_DIR}/meta.json")"
+    [ -n "${WORKERS_LIST}" ] && [ -n "${CONNS_LIST}" ] && [ -n "${DURATION_S}" ] && [ -n "${WARMUP_S}" ] || die "meta.json に計測条件が無い"
+fi
+for v in ${WORKERS_LIST} ${CONNS_LIST} "${DURATION_S}" "${WARMUP_S}"; do int_arg "計測条件（workers/conns/duration/warmup）の要素" "${v}"; done
 command -v jq >/dev/null 2>&1 || die "jq が必要"
 [ -x "${RUN_PROBE}" ] || [ -f "${RUN_PROBE}" ] || die "run-probe.sh が見つからない"
 
@@ -106,6 +131,7 @@ set -euo pipefail
 harness_dirty=false
 [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/bin"
 
 if [ "${MODE}" = "run" ]; then
@@ -122,7 +148,6 @@ if [ "${MODE}" = "run" ]; then
     cp "${SRC_BIN}" "${RUN_DIR}/bin/arm-A"
     cp "${SRC_BIN}" "${RUN_DIR}/bin/arm-B"
     chmod +x "${RUN_DIR}/bin/arm-A" "${RUN_DIR}/bin/arm-B"
-    sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
     SHA_A="$(sha_of "${RUN_DIR}/bin/arm-A")"
     SHA_B="$(sha_of "${RUN_DIR}/bin/arm-B")"
     [ "${SHA_A}" = "${SHA_B}" ] || die "arm-A と arm-B の sha256 が一致しない" 1
@@ -131,11 +156,21 @@ if [ "${MODE}" = "run" ]; then
     jq -n --arg sha "${SHA_A}" --arg commit "${harness_commit}" --argjson dirty "${harness_dirty}" \
         --arg seed "${SEED}" --argjson pairs "${PAIRS}" \
         --arg wl "${WORKERS_LIST}" --arg cl "${CONNS_LIST}" --arg load "${LOAD1_MAX}" \
-        '{harness: {commit: $commit, dirty: $dirty, seed: $seed, sessions_per_arm: $pairs, workers_list: $wl, conns_list: $cl},
+        --arg dur "${DURATION_S}" --arg warm "${WARMUP_S}" \
+        '{harness: {commit: $commit, dirty: $dirty, seed: $seed, sessions_per_arm: $pairs, workers_list: $wl, conns_list: $cl,
+                    duration_s: $dur, warmup_s: $warm},
           environment: {binary_sha256: $sha, quiesce_load1_max: $load},
           schedule: {}}' >"${RUN_DIR}/meta.json"
 else
     [ -f "${RUN_DIR}/schedule.json" ] || die "schedule.json が無い（先に run）"
+    # 計測に使う 2 系統のバイナリが run 時と同一であることを確かめる（差し替え検知）。
+    want_sha="$(jq -r '.environment.binary_sha256 // empty' "${RUN_DIR}/meta.json")"
+    [ -n "${want_sha}" ] || die "meta.json に binary_sha256 が無い"
+    for arm in A B; do
+        [ -f "${RUN_DIR}/bin/arm-${arm}" ] && [ -x "${RUN_DIR}/bin/arm-${arm}" ] || die "bin/arm-${arm} が無い（resume 不可）" 1
+        have_sha="$(sha_of "${RUN_DIR}/bin/arm-${arm}")"
+        [ "${have_sha}" = "${want_sha}" ] || die "bin/arm-${arm} の sha256 が meta.json と一致しない" 1
+    done
 fi
 touch "${RUN_DIR}/sessions.jsonl"
 
@@ -157,7 +192,7 @@ while IFS=$'\t' read -r idx arm; do
     sdir="${RUN_DIR}/sessions/$(printf '%04d' "${idx}")-${arm}"
     echo "セッション ${idx}/${total} arm=${arm}" >&2
     if ! SERVERS=fandhe WORKERS_LIST="${WORKERS_LIST}" CONNS_LIST="${CONNS_LIST}" PROBE_RUNS=1 EXCLUSIVE=0 \
-        FANDHE_BIN="${RUN_DIR}/bin/arm-${arm}" OUT_DIR="${sdir}" bash "${RUN_PROBE}" >"${RUN_DIR}/sessions/last.log" 2>&1; then
+        PROBE_DURATION="${DURATION_S}" PROBE_WARMUP="${WARMUP_S}" FANDHE_BIN="${RUN_DIR}/bin/arm-${arm}" OUT_DIR="${sdir}" bash "${RUN_PROBE}" >"${RUN_DIR}/sessions/last.log" 2>&1; then
         echo "エラー: run-probe.sh が失敗（${RUN_DIR}/sessions/last.log）" >&2
         exit 1
     fi
