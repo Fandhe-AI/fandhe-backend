@@ -61,11 +61,15 @@ sysctl_item() { read_file_item "${PROC_ROOT}/sys/$1"; }
 
 cmd_version_item() {
   local cmd="$1"; shift
-  local out
+  local out rc=0
   if ! command -v "${cmd}" >/dev/null 2>&1; then item_na "コマンドなし: ${cmd}"; return 0; fi
-  # 終了コードと SIGPIPE は見ない（wrk -v は版の出力後に usage で exit 1 する）。全出力を取り、先頭 1 行だけ使う
-  out="$("${cmd}" "$@" 2>&1 </dev/null || true)"
+  out="$("${cmd}" "$@" 2>&1 </dev/null)" || rc=$?
   out="${out%%$'\n'*}"
+  # 非 0 終了はエラー出力を版として記録しない。例外は wrk のみ（-v は版を出力した後 usage で exit 1 する）
+  # ため、先頭が "wrk " で始まる場合に限り許容する
+  if [ "${rc}" -ne 0 ] && { [ "${cmd}" != "wrk" ] || [ "${out#wrk }" = "${out}" ]; }; then
+    item_na "版の取得に失敗（終了コード ${rc}）: ${cmd}"; return 0
+  fi
   if [ -z "${out}" ]; then
     item_na "版を取得できない: ${cmd}"; return 0
   fi
@@ -80,14 +84,15 @@ sha256_of() {
 
 # 全 CPU の同名ファイルの値の重複なし集合を item 化する。
 cpu_set_item() {
-  local rel="$1" f vals=() out
+  local rel="$1" f v vals=() out
   need_linux || return 0
   local any=0
   for f in "${SYS_ROOT}"/devices/system/cpu/cpu[0-9]*/"${rel}"; do
     [ -e "${f}" ] || continue
     any=1
     if [ ! -r "${f}" ]; then item_na "読み取り権限なし: ${f}"; return 0; fi
-    vals+=("$(tr -d '\n' <"${f}")")
+    if ! v="$(tr -d '\n' <"${f}" 2>/dev/null)"; then item_na "読み取り失敗: ${f}"; return 0; fi
+    vals+=("${v}")
   done
   if [ "${any}" = 0 ]; then item_na "存在しない: cpu*/${rel}（仮想環境など）"; return 0; fi
   out="$(printf '%s\n' "${vals[@]}" | sort -u | jq -R . | jq -sc .)"
