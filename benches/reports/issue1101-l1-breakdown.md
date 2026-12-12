@@ -13,7 +13,7 @@ fandhe（`core-bench` の `GET /health`）が固定応答の tokio 版（`probe-
 
 | 順位 | 候補 | 見込みの取り分（µs/req） | fandhe の CPU/req に対して | 差に対して（ワーカ 1 / 2。分母は user+sys の合計差 +1.40 / +0.95） | 判定 |
 |---|---|---|---|---|---|
-| 1 | #1105 時刻取得の削減 | 0.114 / 0.126 | 3.2% / 3.7% | 8% / 13% | **試す**（3% を超える唯一の候補） |
+| 1 | #1105 時刻取得の削減 | 0.114 / 0.126 | 3.2% / 3.7% | 8% / 13% | **試す**（暫定。3% を超える唯一の候補だが余裕は小さい。8 節） |
 | 2 | #1106 事前直列化 | 上限 0.024 / 0.030 | 上限 0.7% / 0.9% | 上限 2% / 3% | **試さない**（4 節の基準を下回る） |
 | 3 | #1104 同期ハンドラの直接呼び出し | 0.004 / 0.003 | 0.1% / 0.1% | 0.3% / 0.3% | 見送り推奨 |
 | 4 | #1103 導出フラグ | 0.1% 未満（ext のサンプルが 0 件） | 0.1% 未満 | 0.1% 未満 | 見送り推奨 |
@@ -48,7 +48,7 @@ S3 の 4 候補を合わせても取れるのは、上限で fandhe の CPU/req 
 - ビルド: 両者とも release（`lto = true`）+ `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`（生成コードは変わらない）。
   dwarf では vDSO の `clock_gettime` の呼び出し元を復元できないため、frame pointer 有効の `core-bench` で別に採った
   サンプルから date の割合（0.16〜0.18）を求めて按分した（`vdso_date_frac`）。
-- `perf-fold.awk` 以降の絶対パス・ホスト名は出力に残さない。perf.data と perf script の生出力は commit しない。
+- 出力（`summary.json`）には絶対パス・ホスト名を残さない。perf.data と perf script の生出力は commit しない。
 
 ## 4. 比較条件
 
@@ -97,7 +97,7 @@ date 2.2%・handler_box 0.2% で、候補の順位は変わらない。
 独立な突き合わせにはならない）。独立な確認として、呼び出し回数と date の割合を突き合わせた:
 
 - `perf stat -e probe_libc:clock_gettime`（libc の入口に uprobe）で数えると、fandhe は 1 リクエストあたり
-  **6.1 回**（4,267,382 回 ÷ 697,230 リクエスト）、tokio 版は 0.10 回。fandhe の内訳は
+  **6.1 回**（4,267,382 回 ÷ 697,230 リクエスト）、tokio 版は 0.10 回（この採取値は手元の 1 回分で、`summary.json` には含めていない）。fandhe の内訳は
   `server.rs` の `connection_started_at.elapsed()`・`tokio::time::Instant::now()`（2241 行）・
   `Instant::now()`（2297 行）等の Instant 系が約 5 回 + Date の `SystemTime::now` が 1 回（行番号は `04f9722f`）。
 - fp 採取から求めた date の割合 0.16〜0.18 ≒ 1/6 で、上の回数と整合する。
@@ -137,21 +137,21 @@ Content-Length の書き込みは残るため、実際の取り分はさらに�
 
 ## 9. 読むときの限界と再検討の条件
 
-- **arm64 の Docker VM**: µs の絶対値に意味はない。VM の `cycles:u` は PMU ではなく近似で、recv/send の syscall スタブに
-  サンプルが集まる（user サンプルの 3.5〜4 割）。runtime_io の比率はそのぶん大きく出る。他項目は相対比として読む。
+- **arm64 の Docker VM**: µs の絶対値に意味はない。VM の `cycles:u` は PMU による値とは限らず（VM で PMU が使えたかは未確認）、recv/send の syscall スタブに
+  サンプルが集まる（fandhe の user サンプルの 27〜28%、`summary.json` の `runtime_io.top` の recv+send の period から算出）。runtime_io の比率はそのぶん大きく出る。他項目は相対比として読む。
   `time` 項目は VM のクロックソース（`arch_sys_counter`）の vDSO の速さに依存し、x86_64（TSC）では小さくなる可能性がある。
 - 同一機計測（サーバと oha が同居、CPU は固定）。ワーカ 1 は 3 run 中 1 run が約 2 倍の外れ値だった（中央値で吸収）。
 - dwarf は vDSO の呼び出し元を復元できない（arm64 で確認、x86_64 は未確認）。按分は fp の割合に依存し、
   按分しない場合は date 2.3% が time に入る（time + date の合計 13.9% は変わらない）。
 - 規則を直す前の最初の run（date の按分が効いていない版）でも、parse 43.7%・runtime_io 38.4%・time+date 15.1% で、
-  本書の値と 2 pt 以内に収まった。
+  本書の値と 3 pt 以内（runtime_io が最大で 2.8 pt）に収まった。この最初の run の集計は証跡に残していない。
 - **再検討の条件**: dev-box02（x86_64、PMU あり）で `profile-l1.sh` を再実行し、#1105 が 3% を超えるか、順位が入れ替わるかを
   確かめる。#1071 の perf 込み本計測（`benches/reports/data/issue1071-probe-perf/`）は origin/main に未取り込みで、
   softirq の内訳は未取得。MDE が確定したら 2 節の基準を MDE の 3 倍へ差し替える。
 
 ## 10. 切り出し候補（本イシューでは実装しない）
 
-- パース（`parse_route`、user の 42.5%・差の 55%）: `from_utf8` が全体の約 9%、`find_subslice` の `memmem` が約 10%
+- パース（`parse_route`、user の 42.5%・差の 55%）: `from_utf8` が全体の約 8〜9%、`find_subslice` の `memmem` が約 10%
   （うち探索器の構築 `FinderBuilder::build_forward_with_ranker` が約 4%）、`is_tchar` が約 4%。呼び出しごとの
   探索器の構築と UTF-8 検証の重複は、S3 の 4 候補より大きい取り分の候補。
 - `probe-null` の `RESPONSE` と `run-probe.sh --check-bytes` を、Date 付き応答に合わせる（#1072 に関係）。
