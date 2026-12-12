@@ -18,7 +18,7 @@ die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # is_uint <値> <最小> <最大>
-is_uint() { [[ "$1" =~ ^[0-9]{1,9}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+is_uint() { [[ "$1" =~ ^(0|[1-9][0-9]{0,8})$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 # list_of_uint <名前> <値> <最小> <最大>: 空白区切りの整数列（1 個以上）を検証する
 list_of_uint() {
     local name="$1" v n=0
@@ -95,16 +95,18 @@ cmd_server() {
     local need=$((4096 * 2 + 256))
     [ "$(ulimit -n)" = unlimited ] || [ "$(ulimit -n)" -ge "${need}" ] || ulimit -n "${need}" 2>/dev/null || die_usage "ulimit -n を ${need} 以上にできない"
 
-    local pids=() sampler=""
     # shellcheck disable=SC2317
-    cleanup() { local p; for p in "${pids[@]}" ${sampler:+"${sampler}"}; do kill "${p}" 2>/dev/null || true; done; }
+    # EXIT トラップは関数を抜けた後に動き、ローカル変数を参照できないため、PID はグローバルへ置く。
+    SERVER_PIDS=() SERVER_SAMPLER=""
+    # shellcheck disable=SC2317
+    cleanup() { local p; for p in ${SERVER_PIDS[@]+"${SERVER_PIDS[@]}"} ${SERVER_SAMPLER:+"${SERVER_SAMPLER}"}; do kill "${p}" 2>/dev/null || true; done; }
     trap cleanup EXIT
     trap 'exit 143' TERM
     trap 'exit 130' INT
     local w
     for w in ${workers_list}; do
         PROBE_WORKERS="${w}" BIND_ADDR="${bind}:$((port_base + w))" "${bin}" >&2 &
-        pids+=("$!")
+        SERVER_PIDS+=("$!")
     done
     local tries
     for w in ${workers_list}; do
@@ -133,8 +135,8 @@ cmd_server() {
             sleep 1
         done
     ) &
-    sampler=$!
-    wait "${sampler}" || true
+    SERVER_SAMPLER=$!
+    wait "${SERVER_SAMPLER}" || true
 }
 
 # --- client -------------------------------------------------------------------------------------
@@ -297,14 +299,16 @@ cmd_assemble() {
     done
     [ -d "${run_dir}" ] && [ -n "${out}" ] || die_usage "assemble: --run-dir と --out が必要"
     command -v python3 >/dev/null 2>&1 || die_usage "python3 が必要"
-    python3 -I "${PY}" assemble --run-dir "${run_dir}" --out "${out}" ${extra[@]+"${extra[@]}"} || exit 1
-    local rc=0
-    bash "${BENCH_DIR}/validate-result.sh" "${out}" || rc=$?
+    # 検証に通るまで最終パスへ置かない（不正な JSON を残さない）。
+    local stage="${out}.staging.$$" rc=0
+    python3 -I "${PY}" assemble --run-dir "${run_dir}" --out "${stage}" ${extra[@]+"${extra[@]}"} || { rm -f "${stage}"; exit 1; }
+    bash "${BENCH_DIR}/validate-result.sh" "${stage}" || rc=$?
     case "${rc}" in
         0) ;;
         2) echo "警告: スキーマ検証の前提（python3 + jsonschema）がなく、検証していない（未検証）" >&2 ;;
-        *) echo "エラー: 結果 JSON がスキーマ v1 に適合しない" >&2; exit 1 ;;
+        *) rm -f "${stage}"; echo "エラー: 結果 JSON がスキーマ v1 に適合しない" >&2; exit 1 ;;
     esac
+    mv -f "${stage}" "${out}"
 }
 
 cmd_render() {

@@ -101,6 +101,8 @@ def clean_point(p):
     if p.get("model") not in ("closed", "open"):
         raise Fail("model が closed/open でない")
     lat = p.get("lat") or {}
+    if p["model"] == "open" and p.get("rate") is None:
+        raise Fail("open モデルの点に rate がない")
     return {
         "workers": int(num(p["workers"], "workers")),
         "model": p["model"],
@@ -172,13 +174,16 @@ def pick_eval_point(pts, thr):
     return n - 2, growth[-1]
 
 
-def conditions(P, growth, cmp_conns, thr, reasons, growth_reason):
+def conditions(P, growth, cmp_conns, thr, reasons, growth_reason, cmp_errors=0):
+    # 伸びの比較先（次の接続数の点）にエラーがあると、エラーによる RPS 低下を頭打ちと取り違えるため、
+    # エラー条件には評価点と比較先の両方を数える。
+    errs = P["non_2xx"] + P["conn_errors"] + cmp_errors
     return {
         "server_cpu": cond(P["server_cpu"], thr["server_cpu"], "ge", reasons["server"]),
         "rps_growth": dict(cond(growth, thr["rps_growth"], "lt", growth_reason), compared_with_connections=cmp_conns),
         "loadgen_cpu": cond(P["loadgen_cpu"], thr["loadgen_cpu"], "lt", reasons["loadgen"]),
-        "errors": {"value": P["non_2xx"] + P["conn_errors"], "threshold": 0, "op": "eq",
-                   "met": P["non_2xx"] + P["conn_errors"] == 0, "non_2xx": P["non_2xx"], "conn_errors": P["conn_errors"]},
+        "errors": {"value": errs, "threshold": 0, "op": "eq",
+                   "met": errs == 0, "non_2xx": P["non_2xx"], "conn_errors": P["conn_errors"]},
     }
 
 
@@ -216,7 +221,8 @@ def build_cases(points, samples, ctx, thr):
         i, g = pick_eval_point(pts, thr["rps_growth"])
         P = pts[i]
         cmp_conns = pts[i + 1]["connections"] if i + 1 < len(pts) else P["connections"]
-        conds = conditions(P, g, cmp_conns, thr, reasons, "接続数の比較点がない")
+        cmp_err = (pts[i + 1]["non_2xx"] + pts[i + 1]["conn_errors"]) if i + 1 < len(pts) else 0
+        conds = conditions(P, g, cmp_conns, thr, reasons, "接続数の比較点がない", cmp_err)
         sat = saturation_of(conds)
         result = None
         if sat["status"] == "saturated":
@@ -477,7 +483,7 @@ def render(doc):
             L.append("- サーバ飽和まで生成機に余裕あり（%s: サーバ CPU %s%% ≥ %s%%、生成機 CPU %s%% < %s%%）。" % (
                 md(key["id"]), fmt(sat["conditions"]["server_cpu"]["value"], 1), fmt(thr_srv),
                 fmt(sat["conditions"]["loadgen_cpu"]["value"], 1), fmt(thr_lg)))
-        elif "loadgen_cpu" in sat["unsaturated_reasons"]:
+        elif "loadgen_cpu" in sat["unsaturated_reasons"] and sat["conditions"]["loadgen_cpu"]["value"] is not None:
             verdict = "loadgen"
             L.append("- 生成機律速（%s: 生成機 CPU %s%% ≥ %s%%、サーバ CPU %s%%）。" % (
                 md(key["id"]), fmt(sat["conditions"]["loadgen_cpu"]["value"], 1), fmt(thr_lg), fmt(sat["conditions"]["server_cpu"]["value"], 1)))
