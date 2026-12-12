@@ -26,6 +26,7 @@ EXCLUDED = {
     "benches/spikes/per-core/Cargo.toml": "accept モデルのスパイクで比較実装ではない",
     "benches/spikes/handoff-check/Cargo.toml": "スパイクの検証用で比較実装ではない",
     "benches/spikes/probe-null/Cargo.toml": "上限プローブ用で比較実装ではない",
+    "benches/reject/Cargo.toml": "M5 拒否経路の単独ハーネスで他実装との比較実装ではない",
 }
 EXPECTED = {
     "inherits": "release",
