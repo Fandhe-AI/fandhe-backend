@@ -72,7 +72,7 @@ bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
    （利用者が明示する `destroy <run-id>` だけが run-id 全体を対象にします）
 2. **VM 自身の上限**: `--max-run-duration` + `--instance-termination-action=DELETE`。手元の機械やスクリプトが落ちても自動削除
 3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`（手元の watchdog の残り時間と、
-   VM の作成時刻 + `max-run-duration` から求めた残り寿命の小さい方から算出）。
+   VM の作成時刻 + VM に設定された実際の `max-run-duration`（describe の値。取得できなければ計測しない）から求めた残り寿命の小さい方から算出）。
    `measure` は残り寿命が 150 秒未満なら計測を始めず失敗します（`create` から時間が経った run-id への
    単独 `measure` は新しい run-id で作り直してください）。`BENCH_WATCHDOG_SECONDS` はセルフテスト専用の
    上書きで通常は設定しません（1 以上のみ許可）

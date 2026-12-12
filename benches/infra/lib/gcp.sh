@@ -168,14 +168,18 @@ bi_find_instances() {
     --format='value(name,zone.basename())'
 }
 
-# VM の自動削除時刻（epoch 秒）。作成時刻 + max-run-duration。dry-run では空。
+# VM の自動削除時刻（epoch 秒）。作成時刻 + VM に設定された実際の max-run-duration（今回の環境変数ではなく
+# describe の値を使う。別の設定で作られた VM でも正しい期限になる）。dry-run では空。取得できなければ失敗
 bi_vm_deadline() { # <vm>
-  local created
-  created="$(bi_gc_out compute instances describe "$1" --zone "$BENCH_GCP_ZONE" \
-    --format='value(creationTimestamp.date("%s"))')"
+  local out created secs
   ((BI_DRY_RUN)) && return 0
+  out="$(bi_gc_out compute instances describe "$1" --zone "$BENCH_GCP_ZONE" \
+    --format='value(creationTimestamp.date("%s"),scheduling.maxRunDuration.seconds)')" ||
+    bi_die 1 "${1} の稼働上限を取得できません"
+  read -r created secs <<<"$out"
   bi_require_match "${1} の作成時刻" "$created" '^[0-9]{9,11}$'
-  printf '%d' $((created + BI_MAX_RUN_MIN * 60))
+  bi_require_match "${1} の max-run-duration（秒）" "${secs:-}" '^[1-9][0-9]{0,6}$'
+  printf '%d' $((created + secs))
 }
 
 # 実行ごとの所有識別子（ラベル bench-owner）。同じ run-id の同時実行でも、後始末が他の実行の資源を消さないために使う
@@ -186,6 +190,7 @@ BI_POLICY_OWNED=0  # 今回の実行が近接配置ポリシーの作成に成�
 bi_destroy_run() {
   local id="$1" owner="${2:-}" name zone rc=0 found=0
   local -a owned_names=()
+  local -A owned_zone=()
   if ((BI_DRY_RUN)); then
     for role in server client; do
       bi_gc compute instances delete "$(bi_vm_name "$id" "$role")" --zone "$BENCH_GCP_ZONE" --delete-disks=all
@@ -202,6 +207,7 @@ bi_destroy_run() {
       [[ -n "$name" ]] || continue
       found=1
       owned_names+=("$name")
+      owned_zone[$name]="$zone"
       bi_gc compute instances delete "$name" --zone "$zone" --delete-disks=all || rc=1
     done <<<"$listed"
     ((found)) || bi_log "ラベル bench-run=${id} の VM はありません"
@@ -217,7 +223,8 @@ bi_destroy_run() {
         bi_gc compute resource-policies delete "$(bi_place_name "$id")" --region "$BI_REGION" || rc=1
       fi
       for name in "${owned_names[@]}"; do
-        disks="$(bi_gc_out compute disks list --filter="name=\"$name\"" --format='value(name,zone.basename())')" || {
+        # 検索は所有 VM のゾーンに限定する（VM 名はゾーン内で一意のため、同名ディスクはその VM の起動ディスク）
+        disks="$(bi_gc_out compute disks list --zones="${owned_zone[$name]}" --filter="name=\"$name\"" --format='value(name,zone.basename())')" || {
           bi_log "ディスクの検索に失敗しました"
           rc=1
           continue

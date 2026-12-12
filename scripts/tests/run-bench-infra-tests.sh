@@ -28,7 +28,7 @@ STATE="${STUB_LOG}.vms"
 case "$*" in
   *"instances create"*) : >"${STATE}" ;;
   *"instances delete"*) rm -f "${STATE}" ;;
-  *"instances describe"*creationTimestamp*) echo $(($(date +%s) - ${STUB_CREATED_AGO:-60})) ;;
+  *"instances describe"*creationTimestamp*) printf "%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_MAX_RUN_SEC:-14400}" ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
     # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
@@ -125,6 +125,7 @@ runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" c
 check "所有ラベル: 作成時に bench-owner を付ける" grep -q 'instances create fandhe-bench-rtest-server.*bench-owner=o[0-9a-f]\{16\}' "${LOG}"
 check "所有ラベル: 後始末の検索は自分の bench-owner に限定" grep -q 'instances list --filter=labels.bench-run=rtest AND labels.purpose=fandhe-bench AND labels.bench-owner=o[0-9a-f]\{16\}' "${LOG}"
 check "所有ラベル: 後始末は名前接頭辞でのディスク・ポリシー一括削除をしない" bash -c "! grep -q 'name~' '${LOG}' || ! grep -q 'disks delete' '${LOG}'"
+check "所有ラベル: ディスク検索は所有 VM のゾーンに限定" grep -q 'disks list --zones=asia-northeast1-b --filter=name="fandhe-bench-rtest-server"' "${LOG}"
 reset
 runner BENCH_GCP_COMPACT_PLACEMENT=1 STUB_FAIL_ON="instances create fandhe-bench-rtest-server" bash "${RUN}" create >/dev/null 2>&1
 check "ポリシー作成に成功した実行は自分のポリシーを削除" grep -q 'resource-policies delete fandhe-bench-rtest-place' "${LOG}"
@@ -159,6 +160,14 @@ reset
 runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "残り寿命 1000 秒: 成功" test $? -eq 0
 check "残り寿命から計測の timeout を算出" grep -Eq 'kill-after=30s 8[5-8][0-9]s' "${LOG}"
+
+reset
+runner STUB_MAX_RUN_SEC=3600 STUB_CREATED_AGO=3500 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "実際の max-run-duration（1h）で期限判定: 既定 4h の環境でも拒否" test $? -ne 0
+check "実際の max-run-duration: 拒否時は bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+reset
+runner STUB_MAX_RUN_SEC=none bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "稼働上限を取得できなければ fail-closed" test $? -ne 0
 
 # --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
 cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }
