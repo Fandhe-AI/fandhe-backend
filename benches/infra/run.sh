@@ -124,8 +124,9 @@ cmd_measure() {
   gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
-  # 手元の watchdog の残り時間から 30 秒引く（作成・bootstrap に使った時間を差し引く。SECONDS は run.sh 起動からの経過秒）
-  local remain_s=$((BI_WATCHDOG_SEC - SECONDS - 30))
+  # 手元の watchdog の残り時間から 120 秒引く（作成・bootstrap の経過 SECONDS に加え、
+  # timeout --kill-after の 30 秒と出力回収 scp 2 回ぶんの余裕 90 秒。期限切れ時も回収を間に合わせる）
+  local remain_s=$((BI_WATCHDOG_SEC - SECONDS - 120))
   ((remain_s >= 30)) || remain_s=30
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
     gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
@@ -134,7 +135,14 @@ cmd_measure() {
     local joined
     joined="$(printf '%q ' "${client_cmd[@]}")"
     local rc=0
-    gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
+    if [[ -n "${BENCH_SERVER_PORT:-}" ]]; then
+      bi_require_match BENCH_SERVER_PORT "$BENCH_SERVER_PORT" '^[0-9]{1,5}$'
+      # サーバの起動（ビルド等）待ち。最大 300 秒待ち、届かなければ失敗扱い
+      gc_ssh "$cli" "for _ in \$(seq 1 150); do (exec 3<>/dev/tcp/${server_ip}/${BENCH_SERVER_PORT}) 2>/dev/null && exit 0; sleep 2; done; echo 'サーバ ${server_ip}:${BENCH_SERVER_PORT} に到達できません' >&2; exit 1" || rc=$?
+    fi
+    if ((rc == 0)); then
+      gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
+    fi
     # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）
     gc_scp_from "$cli" client.out "$out/client.out" || true
     gc_scp_from "$srv" server.log "$out/server.log" || true

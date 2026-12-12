@@ -121,6 +121,21 @@ check "計測コマンド失敗: 非 0" test $? -ne 0
 check "計測コマンド失敗でも client.out を回収する" grep -q 'compute scp fandhe-bench-rtest-client:client.out' "${LOG}"
 
 reset
+runner BENCH_SERVER_PORT=8080 bash "${RUN}" run -- true >/dev/null 2>&1
+check "BENCH_SERVER_PORT: 到達待ちが走る" grep -q '/dev/tcp/' "${LOG}"
+
+reset
+runner BENCH_SERVER_PORT=8080 STUB_FAIL_ON="/dev/tcp/" bash "${RUN}" run -- true >/dev/null 2>&1
+check "サーバ未到達: 非 0" test $? -ne 0
+check "サーバ未到達: クライアントのコマンドは走らない" bash -c "! grep -q 'BENCH_SERVER_IP=' '${LOG}'"
+check "サーバ未到達: 削除記録" cleanup_seen
+
+reset
+runner BENCH_SERVER_PORT=abc bash "${RUN}" run -- true >/dev/null 2>&1
+check "BENCH_SERVER_PORT 不正: 非 0" test $? -ne 0
+check "BENCH_SERVER_PORT 不正: 削除記録" cleanup_seen
+
+reset
 runner_bg STUB_SLEEP_ON="compute ssh" bash "${RUN}" run -- true
 pid=$!
 sleep 2

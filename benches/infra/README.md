@@ -41,7 +41,8 @@ Terraform は使わず、`gcloud` だけで動きます。
 | `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価 |
 | `BENCH_RUN_ID` | 自動生成 | ラベル・VM 名に使う |
 | `BENCH_GIT_REF` | `git rev-parse HEAD` | 40 桁 SHA |
-| `BENCH_SERVER_CMD` | なし | サーバ VM で背景起動するコマンド |
+| `BENCH_SERVER_CMD` | なし | サーバ VM で背景起動するコマンド（待たずにクライアントへ進む） |
+| `BENCH_SERVER_PORT` | なし | 指定時、クライアントからサーバの内部 IP のこのポートへ到達できるまで最大 300 秒待つ（届かなければ失敗）。未指定ならクライアントのコマンド側でサーバの起動を待つこと |
 | `BENCH_GCP_BILLING_ACCOUNT` | なし | `budget-alert` と予算有無の警告にのみ使用 |
 
 ## 使い方
