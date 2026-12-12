@@ -38,10 +38,18 @@ eq "--vdso-date-frac 0.5: date に半分" "$(jq -r '.buckets.date.period' <<<"${
 eq "--vdso-date-frac 0.5: time に半分" "$(jq -r '.buckets.time.period' <<<"${half}")" "40"
 eq "share の合計は 1" "$(jq '[.buckets[].share] | add | . * 1000 | round' <<<"${half}")" "1000"
 
-bash "${SPIKE}/classify-l1.sh" --vdso-date-frac 2 "${FX}/l1-folded-fandhe.txt" >/dev/null 2>&1 \
-    && ng "範囲外の --vdso-date-frac を拒否する" || ok "範囲外の --vdso-date-frac を拒否する"
-bash "${SPIKE}/classify-l1.sh" "${FX}/no-such-file" >/dev/null 2>&1 \
-    && ng "存在しない入力を拒否する" || ok "存在しない入力を拒否する"
+for bad in 2 1.05 0.5abc -0.1 abc; do
+    if bash "${SPIKE}/classify-l1.sh" --vdso-date-frac "${bad}" "${FX}/l1-folded-fandhe.txt" >/dev/null 2>&1; then
+        ng "範囲外の --vdso-date-frac ${bad} を拒否する"
+    else
+        ok "範囲外の --vdso-date-frac ${bad} を拒否する"
+    fi
+done
+if bash "${SPIKE}/classify-l1.sh" "${FX}/no-such-file" >/dev/null 2>&1; then
+    ng "存在しない入力を拒否する"
+else
+    ok "存在しない入力を拒否する"
+fi
 
 # perf-fold.awk: インライン連鎖は葉→外、絶対パスは basename、連鎖なしの srcline は残る
 folded="$(awk -f "${SPIKE}/perf-fold.awk" "${FX}/perf-script-sample.txt")"

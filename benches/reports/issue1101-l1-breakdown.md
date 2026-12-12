@@ -44,7 +44,7 @@ S3 の 4 候補を合わせても取れるのは、上限で fandhe の CPU/req 
   再現手順は [README の「関数単位のプロファイル」](../spikes/probe-null/README.md)。
 - 環境（`summary.json` の `environment`）: OrbStack の privileged コンテナ（`rust:1-bookworm`、perf 6.1、
   kernel 7.0.14、aarch64、論理 CPU 16、`perf_event_paranoid=2`、clocksource `arch_sys_counter`）、oha 1.15.0。
-  サーバは `taskset` で CPU 0（ワーカ 2 は 0-1）、oha は CPU 2-5 に固定、接続 256、各 3 run（有効 3/3、非 2xx・エラーなし）。
+  サーバは `taskset` で CPU 0（ワーカ 2 は 0-1）、oha は CPU 2-5 に固定、接続 256、各 3 run（有効 3/3、非 2xx なし。-z 終了時の deadline による打ち切りは許容）。
 - ビルド: 両者とも release（`lto = true`）+ `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`（生成コードは変わらない）。
   dwarf では vDSO の `clock_gettime` の呼び出し元を復元できないため、frame pointer 有効の `core-bench` で別に採った
   サンプルから date の割合（0.16〜0.18）を求めて按分した（`vdso_date_frac`）。
@@ -93,7 +93,7 @@ CPU 時間は `/proc/<pid>/stat` の utime・stime の差分 ÷ 完了数（perf
 
 ワーカ 2 では parse と runtime_io の順が入れ替わるが（runtime_io 45.1%・parse 37.6%）、time 12.2%・serialize 2.4%・
 date 2.2%・handler_box 0.2% で、候補の順位は変わらない。
-項目の µs/req の合計は定義上 user µs/req に一致する（比率は同じ perf サンプルから出し、µs は別区間の utime から出すため、
+項目の µs/req の合計は user µs/req にほぼ一致する（share を項目ごとに run 間の中央値で取るため、合計は 1 から 0.3% 以内でずれる。比率は同じ perf サンプルから出し、µs は別区間の utime から出すため、
 独立な突き合わせにはならない）。独立な確認として、呼び出し回数と date の割合を突き合わせた:
 
 - `perf stat -e probe_libc:clock_gettime`（libc の入口に uprobe）で数えると、fandhe は 1 リクエストあたり

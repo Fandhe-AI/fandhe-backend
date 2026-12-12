@@ -23,10 +23,9 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "${INPUT}" ] && [ -f "${INPUT}" ] || { echo "エラー: 入力ファイルがありません" >&2; exit 1; }
 [ -f "${BUCKETS}" ] || { echo "エラー: 規則ファイルがありません" >&2; exit 1; }
-case "${FRAC}" in
-    0 | 1 | 0.[0-9]* | 1.0*) ;;
-    *) echo "エラー: --vdso-date-frac は 0 以上 1 以下の数" >&2; exit 1 ;;
-esac
+if ! [[ "${FRAC}" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]]; then
+    echo "エラー: --vdso-date-frac は 0 以上 1 以下の数" >&2; exit 1
+fi
 
 awk -F'\t' -v rules="${BUCKETS}" -v frac="${FRAC}" '
 BEGIN {
@@ -94,8 +93,7 @@ END {
       buckets: (
         [$rows[] | select(.[0] == "B")] | map({key: .[1], value: {
           period: (.[2] | tonumber),
-          share: ((.[2] | tonumber) / $total),
-          top: ([$rows[] | select(.[0] == "S" and .[1] == $rows[0][1])] | [])
+          share: ((.[2] | tonumber) / $total)
         }}) | from_entries
       )
     } as $base

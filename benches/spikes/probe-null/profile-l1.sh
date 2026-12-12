@@ -73,7 +73,8 @@ cpu_ticks() { awk '{print $14 + 0, $15 + 0}' "/proc/$1/stat"; }  # utime stime
 oha_cmd() { # seconds out.json
     taskset -c "${OHA_CPUS}" oha -z "$1s" -c "${CONNS}" --no-tui --output-format json "http://127.0.0.1:${PORT}/health" >"$2" 2>/dev/null
 }
-# oha の結果から完了数を返す。非 2xx・エラーが 1 件でもあれば空を返す（その run は無効）。
+# oha の結果から完了数を返す。非 2xx、または deadline 以外のエラーがあれば空を返す（その run は無効）。
+# -z 終了時に飛行中の要求が deadline で打ち切られるエラーは正常な終了として許容する。
 valid_count() {
     jq -r 'if ((.statusCodeDistribution | keys) == ["200"]) and ((.errorDistribution // {}) | keys | all(.[]; test("deadline")))
            then .statusCodeDistribution["200"] else empty end' "$1"
@@ -161,6 +162,11 @@ else
     done
 fi
 
+if [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
+    # 再集計では計測時の environment を使う（再集計した時点の環境・変数で証跡を上書きしない）。
+    [ -f "${OUT_DIR}/raw/environment.json" ] || die "raw/environment.json がありません（計測時の環境を再現できないため再集計できません）"
+    ENV_JSON="$(cat "${OUT_DIR}/raw/environment.json")"
+else
 LSCPU_MODEL="$(lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}')"
 { [ -n "${LSCPU_MODEL}" ] && [ "${LSCPU_MODEL}" != "-" ]; } || LSCPU_MODEL="$(awk -F: '/model name/ {gsub(/^ +/, "", $2); print $2; exit}' /proc/cpuinfo 2>/dev/null || true)"
 ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu "${LSCPU_MODEL:-unknown}" \
@@ -177,6 +183,8 @@ ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu 
       tracked_files_dirty: $dirty, workers: $workers, connections: $conns, runs: $runs,
       duration_s: $dur, perf_duration_s: $pdur, perf_freq_hz: $freq, fp_split: $fp,
       call_graph: "dwarf (+ fp for vDSO split)", oha_cpus: $oha_cpus}')"
+printf '%s\n' "${ENV_JSON}" >"${OUT_DIR}/raw/environment.json"
+fi
 
 jq -s --argjson env "${ENV_JSON}" '
   def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
