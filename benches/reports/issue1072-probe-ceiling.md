@@ -62,7 +62,7 @@
 
 計測機は速報と同じ計測機（10 vCPU の VM）とする（隣接 VM は同一物理ノードを共有するだけで、計測機ではなく負荷記録の対象）。perf は #1070 で `perf_event_paranoid=1` になっている。手順は次のとおり。
 
-1. `benches/spikes/probe-null/README.md` の perf 込み本計測を実行する（`EXCLUSIVE=1 PERF_REQUIRED=1 NEIGHBOR_REQUIRED=1 PROBE_RUNS=3 WORKERS_LIST='1 2 4 8' CONNS_LIST='256 1024' JUDGE_WORKERS='1 2' bash benches/spikes/probe-null/run-probe.sh`）。
+1. `benches/spikes/probe-null/README.md` の perf 込み本計測を実行する（`EXCLUSIVE=1 PERF_REQUIRED=1 NEIGHBOR_REQUIRED=1 NEIGHBOR_LOADAVG_CMD='<隣接機の /proc/loadavg を 1 行出すコマンド>' PROBE_RUNS=3 WORKERS_LIST='1 2 4 8' CONNS_LIST='256 1024' JUDGE_WORKERS='1 2' bash benches/spikes/probe-null/run-probe.sh`）。`NEIGHBOR_REQUIRED=1` では `NEIGHBOR_LOADAVG_CMD` が必須で、未設定だと計測開始前に BLOCKED（exit 2）で終了する。
 2. `run-probe.sh --sanitize` を通し、`benches/reports/data/issue1071-probe-perf/` に `result.json` と `result.md` だけを置く（`raw/` は commit しない）。
 3. `environment.commit` の時点の lock ハッシュ（`git show <commit>:Cargo.lock | shasum -a 256`）を取り、本書を生データへのリンク付き・perf 内訳付きの確定版へ更新する。
 
