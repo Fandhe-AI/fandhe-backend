@@ -29,7 +29,9 @@ die() { echo "noise-controls.sh: $1" >&2; usage >&2; exit 2; }
 is_uint() { [[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$1" -gt 0 ]; }
 
 # 許可する書き込み先（正規形 /sys・/proc 始まり）。状態ファイルの検証にも使う。
-ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net|fs)/[a-z0-9_/-]+)$'
+ALLOW_RE='^(/sys/devices/system/cpu/(cpu[0-9]+/cpufreq/scaling_governor|cpu[0-9]+/cpuidle/state[0-9]+/disable|intel_pstate/no_turbo|cpufreq/boost|smt/control)|/proc/irq/[0-9]+/smp_affinity_list|/proc/sys/(net/core/somaxconn|net/ipv4/ip_local_port_range|net/netfilter/nf_conntrack_max|fs/nr_open|fs/file-max))$'
+# 復元値の許可形式（英数・空白・カンマ・ハイフン・アンダースコアのみ、長さ上限あり）
+VALUE_RE=$'^[A-Za-z0-9_, \t-]{1,64}$'
 
 real_path() {
   case "$1" in
@@ -122,11 +124,27 @@ check_state_path_new() {
   [ ! -e "${STATE_FILE}" ] || die "状態ファイルが既に存在する（上書きしない）"
 }
 
+# 状態ファイルは実行ユーザー所有かつ group/other 書き込み不可でなければ拒否する（fail-closed）。
+check_state_owner_mode() {
+  local owner mode
+  if stat -c '%u %a' "${STATE_FILE}" >/dev/null 2>&1; then
+    read -r owner mode < <(stat -c '%u %a' "${STATE_FILE}")
+  else
+    read -r owner mode < <(stat -f '%u %Lp' "${STATE_FILE}")
+  fi
+  [[ "${owner}" =~ ^[0-9]+$ && "${mode}" =~ ^[0-7]{3,4}$ ]] || die "状態ファイルの所有者・権限を取得できない"
+  [ "${owner}" = "$(id -u)" ] || die "状態ファイルの所有者が実行ユーザーでない"
+  # 8 進の下 2 桁（group・other）に書き込みビット（2）があれば拒否
+  local gm="${mode: -2}"
+  [[ "${gm}" =~ [2367] ]] && die "状態ファイルが group/other 書き込み可"
+  return 0
+}
+
 do_apply() {
   local e p t rc=0
   require_root_linux; check_state_path_new
   build_plan
-  ( set -o noclobber
+  ( umask 077; set -o noclobber
     : >"${STATE_FILE}" ) || die "状態ファイルを作れない"
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"
@@ -149,20 +167,26 @@ do_restore() {
   [ "${MODE}" = restore-dry ] || require_root_linux
   [ -n "${STATE_FILE}" ] || die "--state-file が必要"
   [ -f "${STATE_FILE}" ] && [ ! -L "${STATE_FILE}" ] || die "状態ファイルが通常ファイルでない"
+  check_state_owner_mode
+  # 検証と書き戻しの間の差し替え（TOCTOU）を避けるため、1 回だけ読み込んだ内容を使う。
+  local -a lines=()
   while IFS= read -r line || [ -n "${line}" ]; do
     [ -n "${line}" ] || continue
-    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then continue; fi
-    p="${line%%$'\t'*}"
-    [[ "${p}" =~ ${ALLOW_RE} ]] || die "状態ファイルに許可外の行: ${p}"
-    [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
+    lines+=("${line}")
   done <"${STATE_FILE}"
+  for line in "${lines[@]+"${lines[@]}"}"; do
+    if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then continue; fi
+    [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
+    p="${line%%$'\t'*}"; v="${line#*$'\t'}"
+    [[ "${p}" =~ ${ALLOW_RE} ]] || die "状態ファイルに許可外の行: ${p}"
+    [[ "${v}" =~ ${VALUE_RE} ]] || die "状態ファイルの値が不正: ${p}"
+  done
   [ "${MODE}" = restore-dry ] && { echo "状態ファイル検証 OK"; return 0; }
   # smt/control を先に戻す。SMT 無効化で offline のままの兄弟 CPU のパスは、
   # smt/control を戻して online 化するまで存在せず、先に書くと失敗するため。
   local pass
   for pass in smt rest; do
-    while IFS= read -r line || [ -n "${line}" ]; do
-      [ -n "${line}" ] || continue
+    for line in "${lines[@]+"${lines[@]}"}"; do
       p="${line%%$'\t'*}"
       if [ "${pass}" = smt ]; then
         [ "${p}" = /sys/devices/system/cpu/smt/control ] || continue
@@ -175,7 +199,7 @@ do_restore() {
       fi
       v="${line#*$'\t'}"
       printf '%s' "${v}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き戻し失敗: ${p}" >&2; rc=1; }
-    done <"${STATE_FILE}"
+    done
   done
   return "${rc}"
 }

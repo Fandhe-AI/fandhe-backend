@@ -147,6 +147,16 @@ ncr --apply --state-file "${T}/st1" >/dev/null 2>&1; check "apply: 既存状態�
 ncr --restore --state-file "${T}/st1" >/dev/null 2>&1; check "restore: exit 0" 0 "$?"
 check "restore: 全 fixture が元に戻る" "${before}" "$(snap)"
 check "restore: irqbalance 起動" 1 "$(grep -c '^start irqbalance$' "${T}/sc.log")"
+# 状態ファイルの所有者・権限・値の検証（fail-closed）
+cp "${T}/st1" "${T}/st-perm"; chmod 666 "${T}/st-perm"
+ncr --restore --dry-run --state-file "${T}/st-perm" >/dev/null 2>&1; check "restore: other 書き込み可は exit 2" 2 "$?"
+chmod 620 "${T}/st-perm"
+ncr --restore --dry-run --state-file "${T}/st-perm" >/dev/null 2>&1; check "restore: group 書き込み可は exit 2" 2 "$?"
+# shellcheck disable=SC2016
+printf '/proc/sys/net/core/somaxconn\t$(id)\n' >"${T}/st-val"; chmod 600 "${T}/st-val"
+ncr --restore --dry-run --state-file "${T}/st-val" >/dev/null 2>&1; check "restore: 不正な値は exit 2" 2 "$?"
+printf '/proc/sys/net/core/somaxconn_x\t1\n' >"${T}/st-path"; chmod 600 "${T}/st-path"
+ncr --restore --dry-run --state-file "${T}/st-path" >/dev/null 2>&1; check "restore: 許可リスト外 sysctl は exit 2" 2 "$?"
 # smt/control の復元（2 パス: smt を先に戻し、残りを後に戻す）
 echo off >"${SYS}/devices/system/cpu/smt/control"; echo performance >"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 printf '/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor\tpowersave\n/sys/devices/system/cpu/smt/control\ton\n' >"${T}/st-smt"
