@@ -39,11 +39,12 @@ BEGIN {
     close(rules)
 }
 # ジェネリクス引数（`Foo<...>`）を除いた照合用の名前。型引数に含まれる別 crate の語で
-# 誤分類しないため。型の情報が要る規則だけ `@full:` で原文に対して照合する。
+# 誤分類しないため。turbofish（`f::<T>`）の型引数も除く。型の情報が要る規則だけ `@full:` で
+# 原文に対して照合する（`<T as Trait>::m` の先頭の型修飾は残す）。
 function bare(frame,   s, p) {
     s = frame
-    while (s ~ /[A-Za-z0-9_>]<[^<>]*>/) {
-        match(s, /[A-Za-z0-9_>]<[^<>]*>/)
+    while (s ~ /[A-Za-z0-9_>:]<[^<>]*>/) {
+        match(s, /[A-Za-z0-9_>:]<[^<>]*>/)
         s = substr(s, 1, RSTART) substr(s, RSTART + RLENGTH)
     }
     return s
@@ -53,9 +54,14 @@ function bucket_of(frame,   i, b) {
     for (i = 1; i <= nr; i++) if ((rfull[i] ? frame : b) ~ rx[i]) return rb[i]
     return ""
 }
-function strip(frame,   s) {   # 表示用: 行番号とジェネリクスを落とす
-    s = frame; sub(/\|[^|]*$/, "", s); sub(/<.*/, "", s)
-    return substr(s, 1, 80)
+function strip(frame,   s, t) {   # 表示用: 行番号とジェネリクスを落とす
+    s = frame; sub(/\|[^|]*$/, "", s)
+    t = bare(s)
+    # `<T as Trait>::method` は型修飾を落としてメソッド名を残す（空にしない）
+    while (t ~ /^<[^<>]*>/) sub(/^<[^<>]*>(::)?/, "", t)
+    sub(/<.*/, "", t)
+    if (t == "") t = s
+    return substr(t, 1, 80)
 }
 {
     period = $1; n = split($2, a, ";")
@@ -77,9 +83,10 @@ function strip(frame,   s) {   # 表示用: 行番号とジェネリクスを落
     sum[b] += period; sym[b SUBSEP top] += period
 }
 END {
-    sum["date"] += vdso_unres * frac; sum["time"] += vdso_unres * (1 - frac)
-    sym["date" SUBSEP "__kernel_clock_gettime(vDSO,呼び出し元復元不可)"] += vdso_unres * frac
-    sym["time" SUBSEP "__kernel_clock_gettime(vDSO,呼び出し元復元不可)"] += vdso_unres * (1 - frac)
+    # 未復元分は 0 でない割り当てだけ出す（date を持たない対象に period 0 の項目を作らない）
+    vd = vdso_unres * frac; vt = vdso_unres * (1 - frac)
+    if (vd > 0) { sum["date"] += vd; sym["date" SUBSEP "__kernel_clock_gettime(vDSO,呼び出し元復元不可)"] += vd }
+    if (vt > 0) { sum["time"] += vt; sym["time" SUBSEP "__kernel_clock_gettime(vDSO,呼び出し元復元不可)"] += vt }
     for (k in sym) { split(k, p, SUBSEP); print "S\t" p[1] "\t" sym[k] "\t" p[2] }
     for (b in sum) print "B\t" b "\t" sum[b]
     print "T\t" total "\t" vdso_unres + 0

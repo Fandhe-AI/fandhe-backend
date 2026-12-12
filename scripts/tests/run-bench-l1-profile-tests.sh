@@ -21,21 +21,29 @@ eq() { # desc actual expected
 
 out="$(bash "${SPIKE}/classify-l1.sh" "${FX}/l1-folded-fandhe.txt")"
 b() { jq -r --arg k "$1" '.buckets[$k].period // 0' <<<"${out}"; }
-eq "総量" "$(jq -r .total_period <<<"${out}")" "555"
+eq "総量" "$(jq -r .total_period <<<"${out}")" "592"
 eq "vDSO で呼び出し元が復元できない分" "$(jq -r .vdso_unresolved_period <<<"${out}")" "20"
 eq "RequestHead の破棄は parse_route（free の呼び出し元で決まる）" "$(b parse_route)" "140"
-eq "型引数の tokio 語で runtime_io に落ちない（recv の 200 だけ。parse_header_line の 40 は parse_route 側）" "$(b runtime_io)" "200"
+eq "runtime_io は recv の 200 と tokio の I/O readiness の 7 だけ（型引数の tokio 語・turbofish で落ちない）" "$(b runtime_io)" "207"
+eq "turbofish 付きの接続ループのフレームは conn_loop" "$(b conn_loop)" "30"
+eq "top の型修飾付きシンボルはメソッド名を残す（空にしない）" "$(jq -r '.buckets.conn_loop.top[0].sym' <<<"${out}")" "fmt"
+eq "top に空のシンボルが出ない" "$(jq '[.buckets[].top[] | select(.sym == "")] | length' <<<"${out}")" "0"
 eq "ready の malloc は handler_box" "$(b handler_box)" "100"
 eq "vDSO + date の呼び出し元は date" "$(b date)" "50"
 eq "未復元分は既定で time（30 + 20）" "$(b time)" "50"
 eq "Response の破棄は serialize" "$(b serialize)" "5"
 eq "規則に当たらないものは unclassified として出る" "$(b unclassified)" "10"
 sum="$(jq '[.buckets[].period] | add' <<<"${out}")"
-eq "項目の合計 = 総量（落ちるサンプルがない）" "${sum}" "555"
+eq "項目の合計 = 総量（落ちるサンプルがない）" "${sum}" "592"
 
 half="$(bash "${SPIKE}/classify-l1.sh" --vdso-date-frac 0.5 "${FX}/l1-folded-fandhe.txt")"
 eq "--vdso-date-frac 0.5: date に半分" "$(jq -r '.buckets.date.period' <<<"${half}")" "60"
 eq "--vdso-date-frac 0.5: time に半分" "$(jq -r '.buckets.time.period' <<<"${half}")" "40"
+nodate_in="$(mktemp)"
+printf '10\t__kernel_clock_gettime|[vdso][1];[unknown]\n5\trecv\n' >"${nodate_in}"
+nodate="$(bash "${SPIKE}/classify-l1.sh" "${nodate_in}")"
+rm -f "${nodate_in}"
+eq "date を持たない入力（未復元は全て time）では date の項目を出さない" "$(jq -r '.buckets | has("date")' <<<"${nodate}")" "false"
 eq "share の合計は 1" "$(jq '[.buckets[].share] | add | . * 1000 | round' <<<"${half}")" "1000"
 
 for bad in 2 1.05 0.5abc -0.1 abc; do

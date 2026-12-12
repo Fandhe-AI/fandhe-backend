@@ -9,7 +9,8 @@
 parse_route	@full:drop_glue<.*(RequestHead|RequestError)	所有ヘッドの破棄（確保は parse 側）
 serialize	@full:drop_glue<.*(Response|SendBuffer)	応答の破棄
 ext	finalize_response|try_intercept|map_response|on_response|Interceptor|RequestGate|Middleware|[|](plugin|extension|interceptor)\.rs	拡張点の判定と応答後処理
-handler_box	HandlerFuture|Box::pin|[|](handler|ready)\.rs|future::ready	ハンドラ future の Box 化と動的ディスパッチ
+runtime_io	tokio::io::ready|is_(read|write)_closed|is_(readable|writable)	tokio の I/O readiness（`ready.rs` という名前は core::future::ready と共通なのでシンボルで分ける）
+handler_box	HandlerFuture|Box::pin|[|]handler\.rs|future::ready	ハンドラ future の Box 化と動的ディスパッチ（core::future::ready のみ。I/O readiness は上で runtime_io）
 date	core::date::|SystemTime|HttpDate|[|]date\.rs	Date ヘッダ（#1162 で追加）
 runtime_io	scheduled_io|[|]driver\.rs|epoll|^(recv|send|__send|__recv)|poll_read|poll_write|read_buf|write_all|poll_evented|io_source|stateless_io_source|[|]stream\.rs|mio	ソケット I/O とリアクタ
 time	Instant|clock_gettime|[|]time\.rs|sleep\.rs|poll_elapsed|[|]entry\.rs|runtime::time|std::time|park_timeout	時刻取得とタイマ

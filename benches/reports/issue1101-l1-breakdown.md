@@ -145,6 +145,18 @@ Content-Length の書き込みは残るため、実際の取り分はさらに�
   按分しない場合は date 2.3% が time に入る（time + date の合計 13.9% は変わらない）。
 - 規則を直す前の最初の run（date の按分が効いていない版）でも、parse 43.7%・runtime_io 38.4%・time+date 15.1% で、
   本書の値と 3 pt 以内（runtime_io が最大で 2.8 pt）に収まった。この最初の run の集計は証跡に残していない。
+- **集計は分類規則の修正前の値**: `summary.json` は、レビューで見つかった次の 3 点を直す前の `classify-l1.sh` / `l1-buckets.tsv` で
+  集計した。生の folded スタックは commit しておらず手元で再集計できないため、**数値は直していない**。
+  影響の向きと大きさ:
+  (a) turbofish（`f::<T>`）の型引数が残り、接続ループ自身のフレームが `tokio::` に一致して `runtime_io` に入っていた。
+  `summary.json` の fandhe ワーカ 1 の `runtime_io.top` に、このフレームの葉サンプルが 48.2M period ある（同じ top の最大項目 recv の 317.7M の約 15%）。
+  修正後はこの分が `conn_loop` へ移りうるので、`runtime_io`（41.2%）は小さく、`conn_loop`（0.1%）は大きくなる方向。移る量は生データがなく確定できない。
+  `runtime_io` の差（+0.187 µs/req）と `conn_loop` の読みはこの不確かさを含む。
+  (b) `ready.rs` の basename 一致で、tokio の I/O readiness（`is_read_closed` 等）が `handler_box` に入っていた。
+  `handler_box` の 0.3% は上限で、実際はさらに小さい（#1104 の「見送り推奨」は強まる方向）。
+  (c) `top` の表示が `<T as Trait>::m` 形式で空文字列に潰れ、`date` に period 0 の項目が出ていた。表示のみで項目の合計には影響しない。
+  S3 の順位に使う `time` / `serialize` / `ext` の値は (a)(b) の規則に触れないため変わらない。
+  x86_64 での再実行時に修正後の規則で再集計する。
 - **再検討の条件**: x86_64 の計測機（PMU あり）で `profile-l1.sh` を再実行し、#1105 が 3% を超えるか、順位が入れ替わるかを
   確かめる。#1071 の perf 込み本計測（`benches/reports/data/issue1071-probe-perf/`）は origin/main に未取り込みで、
   softirq の内訳は未取得。MDE が確定したら 2 節の基準を MDE の 3 倍へ差し替える。

@@ -71,8 +71,10 @@ cleanup() {
 trap cleanup EXIT
 
 if [ "${SUMMARIZE_ONLY}" != "1" ] && ! perf stat -e "${PERF_EVENT}" -- true >/dev/null 2>&1; then
-    echo "警告: ${PERF_EVENT} が使えないため cpu-clock にします" >&2
-    PERF_EVENT="cpu-clock"
+    # user 時間の内訳を user µs/req に掛けるため、user 限定で採れないイベントへは落とさない。
+    echo "警告: ${PERF_EVENT} が使えないため cpu-clock:u を試します" >&2
+    PERF_EVENT="cpu-clock:u"
+    perf stat -e "${PERF_EVENT}" -- true >/dev/null 2>&1 || die "user 限定のイベント（cycles:u / cpu-clock:u）が使えないため計測を中止します（kernel を含む採取は user µs/req と整合しない）"
 fi
 
 start_server() { # bin workers  -> SERVER_PID
@@ -215,7 +217,8 @@ ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu 
       perf_event_paranoid: $paranoid, clocksource: $clock, oha: $oha, rustc: $rustc, commit: $sha,
       tracked_files_dirty: $dirty, workers: $workers, connections: $conns, runs: $runs,
       duration_s: $dur, perf_duration_s: $pdur, perf_freq_hz: $freq, fp_split: $fp,
-      call_graph: "dwarf (+ fp for vDSO split)", oha_cpus: $oha_cpus}')"
+      call_graph: (if $fp == "yes" then "dwarf (+ fp for vDSO split)" else "dwarf" end),
+      server_cpus: $server_cpus, oha_cpus: $oha_cpus}')"
 printf '%s\n' "${ENV_JSON}" >"${OUT_DIR}/raw/environment.json"
 fi
 

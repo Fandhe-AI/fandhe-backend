@@ -135,5 +135,5 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
 - dwarf は vDSO の `clock_gettime` の呼び出し元を復元できない環境がある（arm64 で確認）。その分は
   `FANDHE_FP_BIN`（frame pointer 有効）の fp 採取から求めた date の割合で date と time に按分する。
   なければ全て time に入る。
-- `cycles:u` が使えない VM では `cpu-clock`。arm64 の VM 上の値は項目の相対比だけが参考で、絶対値に意味はない。
+- `cycles:u` が使えない VM では `cpu-clock:u`（user 限定で採れなければ計測を中止する）。arm64 の VM 上の値は項目の相対比だけが参考で、絶対値に意味はない。
 - 自己テストは `scripts/tests/run-bench-l1-profile-tests.sh`（CI 非対象）。

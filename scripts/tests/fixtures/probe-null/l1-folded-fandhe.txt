@@ -7,3 +7,5 @@
 40	next<core::slice::iter::Iter<tokio::net::tcp::stream::TcpStream>>|iter.rs:1;parse_header_line|request.rs:792;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2274
 10	[unknown];[unknown]
 5	__libc_free|??:0;drop_glue<fandhe_backend_http::response::Response>|mod.rs:848;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2590
+30	<fandhe_backend_core::Foo as core::fmt::Debug>::fmt|x.rs:1;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2300
+7	is_read_closed|ready.rs:5;tokio::io::ready::Ready::is_read_closed|ready.rs:9;fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}|server.rs:2300
