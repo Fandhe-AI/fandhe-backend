@@ -111,7 +111,15 @@ stage_build() { # <arm>
     cp "${WORK}/target-reject/release/reject-server" "${OUT}/bin/${arm}/reject-server"
     cp "${WORK}/target-reject/release/reject-load" "${OUT}/bin/${arm}/reject-load"
     local triple; triple="$(rustc -vV | awk '/^host:/{print $2}')"
-    merge_frag "${arm}" '.core_bench_sha256 = $a | .reject_server_sha256 = $b | .reject_load_sha256 = $c | .build = {rustflags: $rf, target_triple: $t}' \
+    # core-bench は木の [profile.release]（未指定キーは cargo 既定: codegen-units=16・opt-level=3・panic=unwind）で
+    # ビルドされる。reject-server は benches/reject の別 profile（lto=fat・codegen-units=1）。結果 JSON の
+    # targets[].build は計測対象の core-bench 側の実条件を写す。
+    local prof; prof="$(awk '/^\[/ { in_r = ($0 == "[profile.release]"); next } in_r && /^[a-z-]+ *=/ { gsub(/[ "]/, ""); split($0, kv, "="); printf "%s\t%s\n", kv[1], kv[2] }' "${WORK}/Cargo.toml" \
+        | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries
+                    | {lto: (if .lto == "true" then "fat" elif .lto == "false" or .lto == null then "thin-local" else .lto end),
+                       codegen_units: (.["codegen-units"] // "16" | tonumber), opt_level: (.["opt-level"] // "3"), panic: (.panic // "unwind")}')"
+    merge_frag "${arm}" '.core_bench_sha256 = $a | .reject_server_sha256 = $b | .reject_load_sha256 = $c | .build = ($p + {rustflags: $rf, target_triple: $t})' \
+        --argjson p "${prof}" \
         --arg a "$(sha_of "${OUT}/bin/${arm}/core-bench")" --arg b "$(sha_of "${OUT}/bin/${arm}/reject-server")" \
         --arg c "$(sha_of "${OUT}/bin/${arm}/reject-load")" --arg rf "${RUSTFLAGS:-}" --arg t "${triple}"
     echo "build OK: ${arm}" >&2

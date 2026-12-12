@@ -244,7 +244,7 @@ def load_t_ref(path):
 
 # --- 判定 -------------------------------------------------------------------------------------
 
-def check_entry(name, kind, th, stat, higher_bad=True):
+def check_entry(name, kind, th, stat):
     """悪化の向きの比を T_used・MDE_run と比べる。評価不能は fail-closed に unevaluable。"""
     e = {"name": name, "kind": kind}
     if th is None or not th.get("usable") or stat is None or stat.get("insufficient"):
@@ -387,6 +387,8 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
         "rps_growth": dict(cond(None, 2, "lt", "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）"),
                            compared_with_connections=c),
         "loadgen_cpu": cond(lgv, 70, "lt", "負荷生成の CPU を取得できない"),
+        # スキーマ上 errors は non_2xx + conn_errors の和で、invalid は run-probe の無効点の数。
+        # 内訳を持たないため conn_errors 欄へ入れる（接続エラー数そのものではない）。
         "errors": {"value": invalid, "threshold": 0, "op": "eq", "met": invalid == 0, "non_2xx": 0, "conn_errors": invalid},
     }
     unmet = [k for k, v in conds.items() if not v["met"]]
@@ -440,7 +442,8 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
     build = ma.get("build") or {}
     target = {"name": arm, "kind": "fandhe", "version": str(manifest.get("version") or "0.0.0") + "+" + manifest["base"][:12],
               "source": "S3 スパイク（BASE + パッチ）", "lockfile": {"path": "Cargo.lock", "sha256": ma.get("lock_sha256") or manifest.get("lock_sha256")},
-              "build": {"profile": "release", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "unwind",
+              "build": {"profile": "release", "lto": str(build.get("lto", "fat")), "codegen_units": int(build.get("codegen_units", 16)),
+                        "opt_level": str(build.get("opt_level", "3")), "panic": str(build.get("panic", "unwind")),
                         "rustflags": build.get("rustflags", ""), "target_triple": build.get("target_triple", "unknown")},
               "features": [], "limits": (ma.get("config_dump") or {}).get("limits") or {},
               "limits_golden": {"status": (ma.get("config_dump") or {}).get("status") or "mismatched"},
