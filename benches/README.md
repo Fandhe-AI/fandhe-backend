@@ -49,6 +49,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
+| `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
@@ -1237,3 +1238,40 @@ major を上げたら新ファイルを足し、旧ファイルは過去の結�
 | 版 | 内容 |
 |----|------|
 | 1.0 | 初版（イシュー #1079） |
+
+## bench-reject.sh — M5 拒否経路（イシュー #1086）
+
+性能改善計画 v4 の指標 M5（拒否経路の RPS とリクエストあたり CPU）を計測し、結果 JSON スキーマ v1 で出す。
+拒否が正常応答より安いほど、攻撃を受けたときの余力が大きい。2 台構成での本計測・ベースライン採取は #1089〜#1091 の担当で、
+本ハーネスは単一機でも動くが、**コア分割なしの単一機の数値は未飽和になり、主張には使えない**。
+
+- 計測対象: `benches/reject/`（standalone crate、`publish = false`）の `reject-server`。テスト用 `RequestGate` と `GET /health` ハンドラだけを登録する。テスト用ゲートはこの crate にだけ置き、公開クレートへは入れない
+- 負荷: 同 crate の `reject-load`（生ソケットの閉ループ）。oha は不正バイト列や、ボディなしの過大 `Content-Length` を送れないため、全経路で同じツールを使うために自前とした
+- 経路（`resultM5.path` の 6 値）と接続寿命
+
+| 経路 | リクエスト | 期待 | 接続寿命 |
+|---|---|---|---|
+| `gate_401` / `gate_403` / `gate_429` | `GET /reject/{401,403,429}`（429 は `Retry-After`、401 は `WWW-Authenticate` 付き） | 401 / 403 / 429 | keep_alive |
+| `not_found_404` | `GET /not-found` | 404 | keep_alive |
+| `payload_too_large_413` | `POST /health` + `Content-Length: 1073741824`（ボディなし。`MAX_BODY_BYTES` 超過をボディ読み前に拒否） | 413 | reconnect_each（`Connection: close` の一発応答） |
+| `malformed_400` | ヘッダ行にコロンがない要求 | 400 | reconnect_each（同上） |
+
+- 比の分母: `healthy`（`GET /health` → 200）。ゲートを登録した構成での計測で、M1 の主張には使わない。gate・404 は keep_alive の正常と、413・400 は reconnect_each の正常と比べる。`ratio_vs_healthy` は **拒否 RPS ÷ 正常 RPS**
+- 期待外のステータスは `non_2xx` に数え（M5 では「期待ステータスと異なる応答数」と読む）、飽和判定の `errors` 条件に入る。keep_alive でサーバが 1 接続あたり 1,000 要求の上限で `Connection: close` を返すのは正常な張り直しで、エラーにしない
+- 使い方: `bash benches/bench-reject.sh`（`QUICK=1` で短縮）。出力は `benches/out/<run-id>/`（`result.json`・`summary.json`・`report.md`・`raw/`）。`summary.json` は未飽和でも rps・CPU/req・RPS 比・CPU 比を参考値として持つ（スキーマ外）。`result.json` は未飽和の主要値を `null` にする（スキーマどおり）
+- 環境変数: `PATHS`・`RUNS`（3）・`DURATION_S`（15）・`WARMUP_S`（5）・`CONNECTIONS_SWEEP`（`64 128 256`、2 点以上が必須）・`SERVER_CPUS`・`LOADGEN_CPUS`（Linux の taskset 用 CPU リスト）・`SAT_SERVER_CPU_PCT`（95）・`SAT_RPS_GROWTH_PCT`（2）・`SAT_LOADGEN_CPU_PCT`（70）・`EXCLUSIVE=1`（専有ロック）・`SKIP_BUILD=1`・`TARGET_HOST`/`TARGET_PORT`
+- 安全: 負荷は自分で起動した loopback のサーバにだけ向ける。`TARGET_HOST` は loopback のリテラル IP のみで、`TARGET_URL` は受け付けない。ポートが使用中なら中止する。無効化手段はない
+- 終了コード: 0 成功 / 1 実行失敗・結果 JSON が不正 / 2 使い方・ガード違反
+
+### CPU の求め方と既知の限界
+
+- CPU/req [µs] = サーバ pid の `utime+stime` の増分 ÷ `CLK_TCK` ÷ 完了数。Linux の `/proc` のみ。softirq は含まない
+- `server_cpu` 条件は `SERVER_CPUS` を指定したときだけ、そのコア群の `/proc/stat` から求める。`loadgen_cpu` は `LOADGEN_CPUS` 指定時に、負荷クライアントの `/proc/self/stat` から求める。未指定・非 Linux では値を `null`（理由付き）とし、未飽和になる。`sweep` の該当列は 0 になる（スキーマが数値を要求するため。判定は `conditions` を参照）
+- 正常側だけが未飽和でも、M5 側が飽和していれば比は出す。その場合は `harness.args.ratio_reference_saturated_all=false` で、`report.md` に「参考」と出る
+- macOS では CPU 系がすべて取得不可になり、RPS だけが出る。`reconnect_each` は一時ポートと TIME_WAIT で律速・エラー化しやすい（Linux でも `ip_local_port_range` と `tcp_tw_reuse` を `environment.sysctl` に記録する）
+- `environment` の microcode・turbo・cstate・nic・numa は env-manifest（#1078）が未導入のため取得不可。`limits_golden` は #1087 が未導入のため `not_applicable`
+- `latency`・`perf_stat` は M5 の対象外で、理由付きの `unavailable`
+
+### セルフテスト
+
+`bash scripts/tests/run-bench-reject-tests.sh`（手動実行、計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。

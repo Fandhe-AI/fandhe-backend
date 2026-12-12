@@ -1084,6 +1084,13 @@ fandhe-backend/
 │   │                                    # 確定時の追撃・月次 `bench-pair-monthly` ジョブの
 │   │                                    # 無条件二次判定の 2 経路。二次判定の結果は
 │   │                                    # 一次判定・ジョブの成否を変更しない証跡専用）
+│   ├── bench-reject.sh                 # M5（拒否経路: gate 401/403/429・404・413・不正 400）の
+│   │                                    # RPS・CPU/req を正常経路との比つきで計測し、結果 JSON
+│   │                                    # スキーマ v1 で出すハーネス（イシュー #1086）。計測対象
+│   │                                    # `reject/`（standalone crate・`publish = false`、テスト用
+│   │                                    # `RequestGate` と生ソケット閉ループ負荷クライアントを含む）
+│   │                                    # は公開クレートへ影響しない。負荷は loopback のみ。
+│   │                                    # セルフテストは `scripts/tests/run-bench-reject-tests.sh`
 │   ├── bench-http.sh / bench-rss.sh / bench-footprint.sh  # RPS・負荷時 RSS・起動時間/バイナリサイズ計測。
 │                                        # `bench-http.sh` は `CPU_PROBE=1`（イシュー #613、
 │                                        # opt-in・既定 OFF）で `lib/cpu-probe.sh` 経由の
