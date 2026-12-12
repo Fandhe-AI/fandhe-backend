@@ -201,7 +201,10 @@ run_open() {
         [ -n "${rate}" ] || continue
         local p50s=() p99s=() ach=() short_runs=0
         for i in $(seq 1 "${RUNS}"); do
-            line="$(ol_session "${rate}" "${TARGET_PORT}" "open-${rate}-${i}")"
+            if ! line="$(ol_session "${rate}" "${TARGET_PORT}" "open-${rate}-${i}")"; then
+                echo "判定不能: 無効セッションがあるため中止します（rate=${rate}、${i} 回目）" >&2
+                exit 3
+            fi
             read -r a b c _ <<<"${line}"
             p50s+=("${a}")
             p99s+=("${b}")
@@ -249,16 +252,27 @@ run_aa() {
     echo "== A/A（同一バイナリ、${AA_PAIRS} 組、目標 ${rate} rps、${OHA_VERSION}）"
     for pair in $(seq 1 "${AA_PAIRS}"); do
         order="$(ol_pair_order "${pair}")"
+        local pair_invalid=0 session_ok=1
         local a50="" a99="" aach="" b50="" b99="" bach="" first_p50="" second_p50=""
         for sys in ${order:0:1} ${order:1:1}; do
             if [ "${sys}" = "A" ]; then port="${TARGET_PORT}"; else port=$((TARGET_PORT + 1)); fi
             ol_start "${port}"
-            line="$(ol_session "${rate}" "${port}" "aa-${pair}-${sys}")"
+            session_ok=1
+            line="$(ol_session "${rate}" "${port}" "aa-${pair}-${sys}")" || session_ok=0
             ol_stop "${LAST_PID}"
+            if [ "${session_ok}" = "0" ]; then
+                pair_invalid=1
+                continue
+            fi
             read -r x y z _ <<<"${line}"
             if [ "${sys}" = "A" ]; then a50="${x}"; a99="${y}"; aach="${z}"; else b50="${x}"; b99="${y}"; bach="${z}"; fi
             if [ -z "${first_p50}" ]; then first_p50="${x}"; else second_p50="${x}"; fi
         done
+        if [ "${pair_invalid}" = "1" ]; then
+            excluded=$((excluded + 1))
+            printf 'pair %s (%s): 除外（無効セッションを含む）\n' "${pair}" "${order}"
+            continue
+        fi
         local va vb
         va="$(ol_achieved_verdict "${aach}" "${rate}")"
         vb="$(ol_achieved_verdict "${bach}" "${rate}")"
