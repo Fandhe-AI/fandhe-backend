@@ -1121,6 +1121,11 @@ fandhe-backend/
 │   │                                    # 比較で退行を検知する。`--check`（ベースライン比較、
 │   │                                    # ci.yml `microbench` ジョブが使用）・
 │   │                                    # `--update-baseline`（レビュー承認前提）に対応
+│   ├── bench-adversarial.sh            # M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・
+│   │                                    # 接続保持）の計測ハーネス（イシュー #1085）。loopback のリテラル
+│   │                                    # IP 限定のガード付き。結果 JSON（スキーマ v1）を出力し判定は持たない。
+│   │                                    # 攻撃クライアントは `lib/adversarial_client.py`、セルフテストは
+│   │                                    # `scripts/tests/run-bench-adversarial-tests.sh`
 │   ├── validate-result.sh              # 結果 JSON（`schema/bench-result-v1.schema.json`、イシュー #1079）の
 │   │                                    # スキーマ + 意味検査の入口（前提: python3 と pin 済み
 │   │                                    # `jsonschema`、自動導入なし）。サンプルは `schema/examples/v1/`
