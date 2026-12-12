@@ -40,8 +40,8 @@ mk_input() {
         non_2xx: $nerr, conn_errors: 0, raw: raw($k)});
     ($mode == "nocpu") as $nocpu
     | ($mode == "unsat") as $unsat
-    | (if $nocpu then null else 97 end) as $srv
-    | (if $nocpu then null else 40 end) as $lg
+    | (if $nocpu then null elif $mode == "edge_srv" then 94.999 else 97 end) as $srv
+    | (if $nocpu then null elif $mode == "edge_lg" then 69.996 else 40 end) as $lg
     | (if $nocpu then null else 8.2 end) as $cpu
     | (if $unsat then 50 else $srv end) as $srv2
     | {meta: {
@@ -91,6 +91,17 @@ r="$(jq '.cases[] | select(.id == "m5-reject-bench-gate-401") | .result.ratio_vs
 [[ "${r}" == "1.07" ]] && ok "sat: gate_401 の比 = 520000/486000 = 1.07" || ng "sat: gate_401 の比 ${r}"
 jq -e '.harness.args.ratio_reference_saturated_all == true' "${TMP}/sat/result.json" >/dev/null && ok "sat: 分母は全て飽和" || ng "sat: ratio_reference_saturated_all"
 grep -q 'gate_401' "${TMP}/sat/report.md" && ok "sat: report.md に経路が出る" || ng "sat: report.md"
+
+# (a2) 境界値: met は出力する丸め後の値から計算する（出力値から再計算した結果と一致する）
+run_assemble edge_srv "${TMP}/edge_srv"; expect_rc 0 $? "edge_srv: assemble"
+jq -e '[.cases[] | select(.metric == "M5") | .saturation.conditions.server_cpu] | all(.value == 95 and .met == true)' "${TMP}/edge_srv/result.json" >/dev/null \
+  && ok "94.999 は value=95 かつ met=true（丸め後の値で判定）" || ng "94.999 の境界で value と met が食い違う"
+run_assemble edge_lg "${TMP}/edge_lg"; expect_rc 0 $? "edge_lg: assemble"
+jq -e '[.cases[] | select(.metric == "M5") | .saturation.conditions.loadgen_cpu] | all(.value == 70 and .met == false)' "${TMP}/edge_lg/result.json" >/dev/null \
+  && ok "69.996 は value=70 かつ met=false（lt は丸め後の値で判定）" || ng "69.996 の境界で value と met が食い違う"
+if [[ ${CAN_VALIDATE} -eq 1 ]]; then
+  bash "${VAL}" "${TMP}/edge_srv/result.json" "${TMP}/edge_lg/result.json" >/dev/null 2>&1; expect_rc 0 $? "境界値の結果 JSON がスキーマ・意味検査に適合する"
+else skip "境界値: スキーマ検証（jsonschema なし）"; fi
 
 # (b) 未飽和（サーバ CPU 不足）
 run_assemble unsat "${TMP}/unsat"; rc=$?

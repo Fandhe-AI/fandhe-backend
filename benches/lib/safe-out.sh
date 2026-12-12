@@ -2,8 +2,9 @@
 # safe-out.sh: 出力先の symlink 脱出を防ぐ共通検査（source して使う。単体では実行しない）。
 # - 関数: safe_out_abs / safe_out_path / safe_mkdir / safe_out_tree。失敗は終了コード 1 と stderr のメッセージ。
 # - 経路の全要素（書き込み対象そのものを含む）が symlink でないことを要求する。
-#   realpath との一致検査と同じ趣旨だが、/tmp や /var のように OS（root）が張った symlink は許可する
-#   （macOS の /var -> /private/var など。root 所有 = 利用者が差し替えられない）。
+#   realpath との一致検査と同じ趣旨だが、macOS の既知のリンクだけは許可する: ルート直下の /tmp・/var・/etc で、
+#   リンク先が private/<同名> または /private/<同名> に厳密一致するもの。所有者は見ない。
+#   それ以外の symlink は、どこにあっても所有者を問わず拒否する。Python 版（s3_measure.py の os_known_link）と同じ規則。
 # - 検査と書き込みの間の差し替え（TOCTOU）は防げない。専有実行枠・利用者専用の出力先を前提にする。
 
 # safe_out_abs <path>: ".." を含む・空のパスを拒否し、相対パスを絶対パスにして出力する。
@@ -18,7 +19,7 @@ safe_out_abs() {
 
 # safe_out_path <path> <ラベル>: 絶対パス・".." 無し・全要素（対象自身を含む）が symlink でないこと。
 safe_out_path() {
-    local p="$1" label="${2:-出力先}" acc="" c owner
+    local p="$1" label="${2:-出力先}" acc="" c target first=1
     case "${p}" in
         "" | *..*) echo "${label} が不正（空または .. を含む）" >&2; return 1 ;;
         /*) ;;
@@ -29,13 +30,16 @@ safe_out_path() {
         [ -n "${c}" ] || continue
         acc="${acc}/${c}"
         if [ -L "${acc}" ]; then
-            # shellcheck disable=SC2012
-            owner="$(ls -ld "${acc}" | awk '{print $3}')"
-            if [ "${owner}" != root ]; then
+            target="$(readlink "${acc}")"
+            if [ "${first}" = 1 ] && { [ "${c}" = tmp ] || [ "${c}" = var ] || [ "${c}" = etc ]; } \
+                && { [ "${target}" = "private/${c}" ] || [ "${target}" = "/private/${c}" ]; }; then
+                :
+            else
                 echo "${label} の経路に symlink がある（${acc}）" >&2
                 return 1
             fi
         fi
+        first=0
     done
 }
 

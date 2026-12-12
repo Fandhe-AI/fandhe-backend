@@ -34,7 +34,6 @@ usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0
 int_arg() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は 0 以上の整数にしてください（現在: $2）"; }
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-# ".." と、親を含む全要素の symlink を拒否する（root 所有の OS 由来 symlink は許可）。
 # 出力先・入力先の検査と絶対パス化（共通実装は lib/safe-out.sh）。<変数名> を絶対パスへ置き換える。
 check_path() { # <変数名> <名前>
     local v

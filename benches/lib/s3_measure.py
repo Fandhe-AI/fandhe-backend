@@ -364,8 +364,10 @@ def m1_saturation(sessions, arm, rounds):
 def cond(value, thr, op, reason):
     if value is None:
         return {"value": None, "threshold": thr, "op": op, "met": False, "unavailable_reason": reason}
-    met = value >= thr if op == "ge" else value < thr
-    return {"value": round(value, 2), "threshold": thr, "op": op, "met": met}
+    # met は出力する丸め後の値から計算する（94.999 は value=95.0・met=true。出力値からの再計算と一致させる）。
+    v = round(value, 2)
+    met = v >= thr if op == "ge" else v < thr
+    return {"value": v, "threshold": thr, "op": op, "met": met}
 
 
 def demote(sat, reason):
@@ -662,10 +664,24 @@ def usage():
     return 2
 
 
+OS_KNOWN_LINKS = ("tmp", "var", "etc")
+
+
+def os_known_link(acc, name):
+    """ルート直下の macOS 既知リンク（/tmp・/var・/etc -> private/<同名>）だけを許可する。"""
+    if os.path.dirname(acc) != "/" or name not in OS_KNOWN_LINKS:
+        return False
+    try:
+        return os.readlink(acc) in ("private/" + name, "/private/" + name)
+    except OSError:
+        return False
+
+
 def check_out_path(path):
     """出力先の絶対パスを返す。".." を含む・空・経路の全要素（自身を含む）が symlink のものを拒否する。
-    /tmp や /var のように root 所有（OS が張った）symlink は許可する（利用者が差し替えられないため）。
-    共通実装のシェル版は lib/safe-out.sh の safe_out_path。"""
+    許可する symlink は OS 由来の固定リストだけ: ルート直下の /tmp・/var・/etc で、リンク先が
+    private/<同名> または /private/<同名> に厳密一致するもの（macOS の既知のリンク）。所有者は見ない。
+    シェル版は lib/safe-out.sh の safe_out_path で、同じ規則にそろえている。"""
     if not path or ".." in path.split("/"):
         raise InputError("出力先が不正（空または .. を含む）")
     ab = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
@@ -680,7 +696,7 @@ def check_out_path(path):
             continue
         except OSError as e:
             raise InputError("出力先を調べられない: %s" % e)
-        if os.path.islink(acc) and st.st_uid != 0:
+        if os.path.islink(acc) and not os_known_link(acc, c):
             raise InputError("出力先の経路に symlink がある: " + acc)
     return ab
 

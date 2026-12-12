@@ -179,6 +179,51 @@ jcheck "古い検査結果の理由が記録される" "${TMP}/stale.json" '.ite
 ); rc=$?
 check "Cargo.lock 検査: 同一・追記は通し、置換・削除は拒否し、diff のエラーは区別する（pipefail 下）" [ "${rc}" -eq 0 ]
 
+# --- 飽和条件の境界（met は出力する丸め後の値から計算する）---
+gen "${TMP}/edge" '{"mult": {"derived-flags": {"cpu": 0.90}}}'
+jq -c 'if .arm == "base" then .points |= map(.machine.busy_pct = 94.999) else . end' "${TMP}/edge/sessions.jsonl" >"${TMP}/edge/s.tmp" && mv "${TMP}/edge/s.tmp" "${TMP}/edge/sessions.jsonl"
+analyze "${TMP}/edge" >/dev/null
+jcheck "M1: busy 94.999 は value=95 かつ met=true" "${TMP}/edge/v1/base.json" \
+    '.cases[] | select(.metric == "M1") | .saturation.conditions.server_cpu | .value == 95 and .met == true'
+vrc=0; bash "${ROOT}/benches/validate-result.sh" "${TMP}/edge/v1/"*.json >/dev/null 2>&1 || vrc=$?
+if [ "${vrc}" -eq 2 ]; then echo "SKIP: jsonschema なし"; else check "M1 の境界値の結果 JSON が意味検査に適合する" [ "${vrc}" -eq 0 ]; fi
+check "cond: 値から再計算した met が出力の met と一致する（境界値の列挙）" python3 -E - "${PY}" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("s3m", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+for op, thr in (("ge", 95), ("lt", 70), ("lt", 2)):
+    for d in (-0.011, -0.006, -0.005, -0.004, -0.001, 0.0, 0.001, 0.004, 0.005, 0.006, 0.011):
+        c = m.cond(thr + d, thr, op, "r")
+        want = c["value"] >= thr if op == "ge" else c["value"] < thr
+        assert c["met"] == want, (op, thr, d, c)
+PYEOF
+
+# --- symlink の許可リスト（macOS 既知のルート直下リンクのみ。所有者は見ない）---
+SO="${ROOT}/benches/lib/safe-out.sh"
+check "許可リスト: 出力先検査に所有者（root）の判定が残っていない" bash -c "! grep -nE 'ls -ld|st_uid|owner' '${SO}' '${PY}'"
+W="${TMP}/sw"; mkdir -p "${W}/private/tmp"; ln -s private/tmp "${W}/tmp"
+bash -c "source '${SO}'; safe_out_path '${W}/tmp/x' t" >/dev/null 2>&1 && ng "ルート直下でない tmp -> private/tmp を拒否しない" || ok "ルート直下でない tmp -> private/tmp の symlink を拒否する"
+py analyze --sessions "${TMP}/go/sessions.jsonl" --m5 "${TMP}/go/m5.jsonl" --meta "${TMP}/go/meta.json" --manifest "${TMP}/go/manifest.json" \
+    --schedule "${TMP}/go/schedule.json" --seed t --out-dir "${W}/tmp/o" --boot 100 >/dev/null 2>&1 && ng "py: ルート直下でない既知名の symlink を拒否しない" || ok "py: ルート直下でない既知名の symlink を拒否する"
+bash -c "source '${SO}'; safe_out_path '/tmp/s3-test-x/y' t" >/dev/null 2>&1 && ok "許可リスト: /tmp 経由の正常系（シェル）" || ng "/tmp 経由の正常系（シェル）が拒否される"
+check "許可リスト: /tmp 経由の正常系（Python）と規則の単体検査" python3 -E - "${PY}" <<'PYEOF'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("s3m", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.check_out_path("/tmp/s3-test-x/y")
+rl = {"/tmp": "private/tmp", "/var": "/private/var", "/etc": "private/etc"}
+orig = os.readlink
+try:
+    os.readlink = lambda p: rl.get(p, "elsewhere")
+    assert m.os_known_link("/tmp", "tmp") and m.os_known_link("/var", "var") and m.os_known_link("/etc", "etc")
+    assert not m.os_known_link("/usr", "usr") and not m.os_known_link("/home", "home")   # 許可リスト外のルート直下
+    assert not m.os_known_link("/a/tmp", "tmp")                                         # ルート直下でない
+    rl["/tmp"] = "/elsewhere/tmp"
+    assert not m.os_known_link("/tmp", "tmp")                                           # リンク先が不一致
+    rl["/var"] = "private/tmp"
+    assert not m.os_known_link("/var", "var")                                           # 同名でないリンク先
+finally:
+    os.readlink = orig
+PYEOF
+
 gen "${TMP}/nopin" '{"mult": {"derived-flags": {"cpu": 0.90}}, "server_cpus": "", "loadgen_cpus": ""}'
 analyze "${TMP}/nopin" >"${TMP}/nopin.json"
 check "S3_SERVER_CPUS / S3_LOADGEN_CPUS 未指定なら Go にならない" [ "$(verdict "${TMP}/nopin.json" derived-flags)" = undeterminable ]
