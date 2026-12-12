@@ -80,9 +80,13 @@ def wl(name, rows):
 wl("sessions.jsonl", sessions); wl("m5.jsonl", m5)
 man = {"schema": "s3-arms/v1", "base": "0" * 39 + "1", "version": "0.6.1", "lock_sha256": "a" * 64, "arms": {}}
 for a in arms:
-    e = {"patches": [], "lock_sha256": "b" * 64, "build": {"rustflags": "", "target_triple": "x86_64-unknown-linux-gnu"},
+    sh = {"core_bench_sha256": "c" * 64, "reject_server_sha256": "d" * 64}
+    tested = dict(sh)
+    if a in cond.get("stale", []): tested["core_bench_sha256"] = "e" * 64      # 検査後に成果物が変わった
+    e = {"patches": [], "lock_sha256": "b" * 64, **sh, "build": {"rustflags": "", "target_triple": "x86_64-unknown-linux-gnu"},
          "ac18": {"status": cond.get("ac18", {}).get(a, "pass")},
          "config_dump": {"status": cond.get("cfg", {}).get(a, "matched"), "limits": {"max_body_bytes": 1048576, "keep_alive": True}}}
+    if a not in cond.get("notested", []): e["tested"] = tested
     man["arms"][a] = e
 json.dump(man, open(os.path.join(d, "manifest.json"), "w"))
 json.dump({"schema": "s3-items/v1-schedule", "seed": "t", "arms": arms, "rounds_m13": R, "rounds_m5": R, "m13": sched13, "m5": sched5},
@@ -152,6 +156,28 @@ ln -sfn "${TMP}/victim-dir/nonexistent" "${TMP}/symout/base.json"
 py analyze --sessions "${TMP}/go/sessions.jsonl" --m5 "${TMP}/go/m5.jsonl" --meta "${TMP}/go/meta.json" --manifest "${TMP}/go/manifest.json" \
     --schedule "${TMP}/go/schedule.json" --seed t --out-dir "${TMP}/symout" --boot 100 >/dev/null 2>&1 && ng "宛先なし symlink を拒否しない" || ok "宛先のない symlink も拒否する"
 check "宛先のない symlink 経由でファイルが作られない" [ ! -e "${TMP}/victim-dir/nonexistent" ]
+
+gen "${TMP}/stale" '{"mult": {"derived-flags": {"cpu": 0.90}, "sync-direct": {"cpu": 0.90}, "s3-time": {"cpu": 0.90}}, "stale": ["derived-flags", "base-aa"], "notested": ["sync-direct"]}'
+analyze "${TMP}/stale" >"${TMP}/stale.json"
+check "検査後に成果物が変わった腕（ハッシュ不一致）は Go にならない" [ "$(verdict "${TMP}/stale.json" derived-flags)" = undeterminable ]
+check "検査したハッシュの記録が無い腕は Go にならない" [ "$(verdict "${TMP}/stale.json" sync-direct)" = undeterminable ]
+check "基準腕の検査結果が古ければ全腕が判定不能" [ "$(verdict "${TMP}/stale.json" s3-time)" = undeterminable ]
+jcheck "古い検査結果の理由が記録される" "${TMP}/stale.json" '.items[] | select(.id == "derived-flags") | .reasons | map(test("再ビルド")) | any'
+
+# --- Cargo.lock の追記のみ検査（diff の終了コード 1 を正常扱いする）---
+( set -euo pipefail
+  # shellcheck source=/dev/null
+  source "${ROOT}/benches/spikes/zero-tax/s3/lock-check.sh"
+  L="${TMP}/lock"; mkdir -p "${L}"
+  printf 'a\nb\n' >"${L}/orig"
+  printf 'a\nb\n' >"${L}/same"; printf 'a\nb\nc\n' >"${L}/append"; printf 'a\nB\n' >"${L}/replace"; printf 'a\n' >"${L}/delete"
+  rc=0; lock_is_append_only "${L}/orig" "${L}/same" || rc=$?; [ "${rc}" -eq 0 ] || exit 11
+  rc=0; lock_is_append_only "${L}/orig" "${L}/append" || rc=$?; [ "${rc}" -eq 0 ] || exit 12
+  rc=0; lock_is_append_only "${L}/orig" "${L}/replace" || rc=$?; [ "${rc}" -eq 1 ] || exit 13
+  rc=0; lock_is_append_only "${L}/orig" "${L}/delete" || rc=$?; [ "${rc}" -eq 1 ] || exit 14
+  rc=0; lock_is_append_only "${L}/orig" "${L}/missing" 2>/dev/null || rc=$?; [ "${rc}" -eq 2 ] || exit 15
+); rc=$?
+check "Cargo.lock 検査: 同一・追記は通し、置換・削除は拒否し、diff のエラーは区別する（pipefail 下）" [ "${rc}" -eq 0 ]
 
 gen "${TMP}/nopin" '{"mult": {"derived-flags": {"cpu": 0.90}}, "server_cpus": "", "loadgen_cpus": ""}'
 analyze "${TMP}/nopin" >"${TMP}/nopin.json"

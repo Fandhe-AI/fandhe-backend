@@ -285,6 +285,10 @@ def decide(arm, stats, ths, manifest_arm, rounds, t_target=aa.T_TARGET, m5_pinne
         ma = ma or {}
         ac18 = (ma.get("ac18") or {}).get("status")
         cfg = (ma.get("config_dump") or {}).get("status")
+        # 検査（AC18・設定ダンプ）を行った成果物が、計測に使う成果物と同一であること。
+        want = {"core_bench_sha256": ma.get("core_bench_sha256"), "reject_server_sha256": ma.get("reject_server_sha256")}
+        if not all(want.values()) or ma.get("tested") != want:
+            reasons.append("%s の検査結果が現在の成果物のものか確認できない（検査後に再ビルドされた可能性）" % who)
         if cfg != "matched":
             reasons.append("%s の設定ダンプが golden と一致していない（%s）" % (who, cfg))
         if ac18 != "pass":

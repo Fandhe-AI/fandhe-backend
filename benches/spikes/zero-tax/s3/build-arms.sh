@@ -15,6 +15,8 @@ REPO="$(git -C "${HERE}" rev-parse --show-toplevel)"
 ARMS_TSV="${HERE}/arms.tsv"
 # shellcheck source=../../../lib/safe-out.sh
 source "${HERE}/../../../lib/safe-out.sh"
+# shellcheck source=lock-check.sh
+source "${HERE}/lock-check.sh"
 PKG=(-p fandhe-backend-core)
 SETTER_RE='\.(max_connections|max_connection_lifetime|max_requests_per_connection|max_body_bytes|read_timeout|write_timeout|keep_alive|shutdown_grace_period|rebind_backlog_drain_limit|streaming_channel_capacity)\('
 
@@ -101,7 +103,13 @@ stage_prepare() { # <arm> <patch...>
     guard "${WORK}/Cargo.lock"; guard "${WORK}/Cargo.lock.orig"
     cp "${WORK}/Cargo.lock" "${WORK}/Cargo.lock.orig"
     in_tree cargo metadata --offline --format-version 1 >/dev/null || die "Cargo.lock をオフラインで更新できない" 1
-    if diff "${WORK}/Cargo.lock.orig" "${WORK}/Cargo.lock" | grep -q '^<'; then die "Cargo.lock の更新が追記のみでない" 1; fi
+    local lrc=0
+    lock_is_append_only "${WORK}/Cargo.lock.orig" "${WORK}/Cargo.lock" || lrc=$?
+    case "${lrc}" in
+        0) ;;
+        1) die "Cargo.lock の更新が追記のみでない（削除・置換がある）" 1 ;;
+        *) die "Cargo.lock の差分を検査できない" 1 ;;
+    esac
     rm -f "${WORK}/Cargo.lock.orig"
     local patches_json="[]"
     if [ "${#pj[@]}" -gt 0 ]; then patches_json="$(printf '%s\n' "${pj[@]}" | jq -s .)"; fi
@@ -135,6 +143,8 @@ stage_build() { # <arm>
         --argjson p "${prof}" \
         --arg a "$(sha_of "${OUT}/bin/${arm}/core-bench")" --arg b "$(sha_of "${OUT}/bin/${arm}/reject-server")" \
         --arg c "$(sha_of "${OUT}/bin/${arm}/reject-load")" --arg rf "${RUSTFLAGS:-}" --arg t "${triple}"
+    # 成果物を作り直したので、以前の検査結果（AC18・設定ダンプ・検査した成果物のハッシュ）は無効。消す。
+    merge_frag "${arm}" 'del(.ac18, .config_dump, .tested)'
     echo "build OK: ${arm}" >&2
 }
 
@@ -165,13 +175,16 @@ stage_test() { # <arm>
         | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1] | if . == "true" then true elif . == "false" then false else tonumber end)}) | from_entries')"
     merge_frag "${arm}" '.config_dump = {status: $s, golden_test: $gt, setter_calls: $st, print_limits: $pl, golden_sha256: $gs, limits: $lim}' \
         --arg s "${status}" --arg gt "${gt}" --arg st "${setter}" --arg pl "${pl}" --arg gs "$(sha_of "${golden}")" --argjson lim "${limits}"
+    # 検査した成果物のハッシュを記録する（finalize と解析が現在の成果物と照合する）。
+    merge_frag "${arm}" '.tested = {core_bench_sha256: $a, reject_server_sha256: $b}' \
+        --arg a "$(sha_of "${OUT}/bin/${arm}/core-bench")" --arg b "$(sha_of "${OUT}/bin/${arm}/reject-server")"
     echo "test: ${arm} ac18=${st} config_dump=${status}" >&2
     [ "${st}" = pass ] && [ "${status}" = matched ] || die "${arm} の検査に失敗（ac18=${st}, config_dump=${status}）" 1
 }
 
 if [ "${CMD}" = arm ]; then
     [[ "${ARM}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "腕名が不正: ${ARM}"
-    arm_names | grep -qx "${ARM}" || die "arms.tsv に無い腕: ${ARM}"
+    grep -qx "${ARM}" <<<"$(arm_names)" || die "arms.tsv に無い腕: ${ARM}"
     spec="$(arm_field "${ARM}" 2)"
     case "${spec}" in "@copy:"*) die "${ARM} は ${spec#@copy:} のコピー。finalize で作る" ;; esac
     patches=()
@@ -202,7 +215,13 @@ for a in "${order[@]}"; do
             cp "${OUT}/bin/${src}/core-bench" "${OUT}/bin/${a}/core-bench"
             cp "${OUT}/bin/${src}/reject-server" "${OUT}/bin/${a}/reject-server"
             jq --arg s "${src}" '.copy_of = $s' "$(frag "${src}")" >"$(frag "${a}")" ;;
-        *) [ -f "$(frag "${a}")" ] && [ -x "${OUT}/bin/${a}/core-bench" ] || die "${a} が未ビルド（arm ${a} を先に実行）" ;;
+        *) [ -f "$(frag "${a}")" ] && [ -x "${OUT}/bin/${a}/core-bench" ] || die "${a} が未ビルド（arm ${a} を先に実行）"
+           # 検査済みの腕は、検査した成果物と現在の成果物が同一であること（古い検査結果を使い続けない）。
+           if [ "$(jq -r 'has("tested")' "$(frag "${a}")")" = true ]; then
+               [ "$(jq -r '.tested.core_bench_sha256 // empty' "$(frag "${a}")")" = "$(sha_of "${OUT}/bin/${a}/core-bench")" ] \
+                   && [ "$(jq -r '.tested.reject_server_sha256 // empty' "$(frag "${a}")")" = "$(sha_of "${OUT}/bin/${a}/reject-server")" ] \
+                   || die "${a} は検査後に成果物が変わっている（arm ${a} --stage test を再実行）" 1
+           fi ;;
     esac
 done
 [ "$(sha_of "${OUT}/bin/base/core-bench")" = "$(sha_of "${OUT}/bin/base-aa/core-bench")" ] || die "base と base-aa が同一でない" 1
