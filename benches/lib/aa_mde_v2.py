@@ -212,6 +212,9 @@ def main(argv):
             comps = [tuple(args[i + 1].split(":")) for i, v in enumerate(args) if v == "--compare" and i + 1 < len(args)]
             if not comps or any(len(c) != 2 or c[0] == c[1] for c in comps):
                 return 2
+            # same（A:A2）が必須。重複比較は同じ統計を二重に入れるため拒否
+            if ("A", "A2") not in comps or len(set(comps)) != len(comps):
+                return 2
             g = base.get_opt
             sp, mp, seed = g(args, "--sessions", None), g(args, "--meta", None), g(args, "--seed", None)
             if not (sp and mp and seed):

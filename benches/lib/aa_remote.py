@@ -132,16 +132,31 @@ def opts(args, spec):
     return out
 
 
+def check_plan(o, ints):
+    """serve・drive 共通の起動時検査（不正は終了コード 2）。
+    idx は VOCAB の 4 桁に収まる必要があるため pairs × 系統数 < 10000 に限る。"""
+    for k in ints:
+        if not o[k].isdigit() or len(o[k]) > 9:
+            raise Fail("%s は整数" % k, 2)
+    if not 1 <= int(o["--port"]) <= 65535:
+        raise Fail("--port は 1〜65535", 2)
+    arms = o["--arms"].split(",")
+    if len(set(arms)) != len(arms) or not all(re.match(r"^[A-Z][A-Z0-9]?$", a) for a in arms):
+        raise Fail("--arms は重複なしの系統名（大文字 1〜2 字）", 2)
+    if not 1 <= int(o["--pairs"]) or int(o["--pairs"]) * len(arms) >= 10000:
+        raise Fail("--pairs × 系統数 は 1 以上 9999 以下", 2)
+    return arms
+
+
 def serve(args):
     o = opts(args, {"--bind": "", "--port": "", "--data-port-base": "18080", "--bin-dir": "", "--seed": "",
                     "--arms": "A,A2,B", "--pairs": "", "--max-seconds": "14400", "--nonce": ""})
     need_ip(o["--bind"], "--bind")
     if not NONCE.match(o["--nonce"]):
         raise Fail("--nonce は 8〜64 桁の小文字 16 進が必須", 2)
-    for k in ("--port", "--data-port-base", "--pairs", "--max-seconds"):
-        if not o[k].isdigit():
-            raise Fail("%s は整数" % k, 2)
-    arms = o["--arms"].split(",")
+    arms = check_plan(o, ("--port", "--data-port-base", "--pairs", "--max-seconds"))
+    if not 1 <= int(o["--data-port-base"]) <= 65535 - DATA_PORT_SPAN or int(o["--max-seconds"]) < 1:
+        raise Fail("--data-port-base または --max-seconds が範囲外", 2)
     sched = schedule_for(o["--seed"], arms, int(o["--pairs"]))
     shas = {}
     for a in arms:
@@ -185,6 +200,7 @@ def serve(args):
         conn.settimeout(CTL_TIMEOUT_S)
         f = conn.makefile("rwb", buffering=0)
         hello = False
+        bye = False
         while time.time() < deadline:
             line = f.readline(MAX_LINE + 1)
             if not line:
@@ -253,7 +269,10 @@ def serve(args):
                 f.write(b"OK\n")
             elif cmd == "BYE":
                 f.write(b"OK\n")
+                bye = True
                 break
+        if not bye:
+            raise Fail("BYE を受けずに終了した（期限切れまたは切断）")
     finally:
         stop_child()
     return 0
@@ -288,7 +307,8 @@ def quiesce(ctl, load_max, wait_s):
         time.sleep(1)
 
 
-def run_tool(tool, ip, port, conns, dur, warm, rate, depth):
+def run_tool(tool, ip, port, conns, dur, warm, rate, depth, stage="measure"):
+    """stage=warm はウォームアップのみ、measure は本計測のみ（BEGIN/END の窓に warm を入れない）。"""
     url = "http://%s:%d/health" % (ip, port)
     oha, wrk = os.environ.get("AA_OHA", "oha"), os.environ.get("AA_WRK", "wrk")
     out = {}
@@ -301,8 +321,10 @@ def run_tool(tool, ip, port, conns, dur, warm, rate, depth):
         return r.stdout
 
     if tool in ("closed", "open"):
-        if warm:
-            sh([oha, "-z", "%ds" % warm, "-c", str(conns), "--no-tui", "--output-format", "json", url])
+        if stage == "warm":
+            if warm:
+                sh([oha, "-z", "%ds" % warm, "-c", str(conns), "--no-tui", "--output-format", "json", url])
+            return {}
         cmd = [oha, "-z", "%ds" % dur, "-c", str(conns), "--no-tui", "--output-format", "json"]
         if tool == "open":
             cmd += ["-q", str(rate), "--latency-correction"]
@@ -318,8 +340,10 @@ def run_tool(tool, ip, port, conns, dur, warm, rate, depth):
             out["rate_ratio"] = out["rps"] / rate
     else:
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pipeline.lua")
-        if warm:
-            sh([wrk, "-t1", "-c", str(conns), "-d", "%ds" % warm, "-s", script, url], {"PIPELINE_DEPTH": str(depth)})
+        if stage == "warm":
+            if warm:
+                sh([wrk, "-t1", "-c", str(conns), "-d", "%ds" % warm, "-s", script, url], {"PIPELINE_DEPTH": str(depth)})
+            return {}
         txt = sh([wrk, "-t2", "-c", str(conns), "-d", "%ds" % dur, "-s", script, url], {"PIPELINE_DEPTH": str(depth)})
         mr = re.search(r"Requests/sec:\s+([0-9.]+)", txt)
         mt = re.search(r"(\d+) requests in", txt)
@@ -340,24 +364,29 @@ def drive(args):
     need_ip(o["--server"], "--server")
     if not NONCE.match(o["--nonce"]):
         raise Fail("--nonce は 8〜64 桁の小文字 16 進が必須", 2)
-    for k in ("--duration", "--warmup", "--pipeline-depth"):
-        if not o[k].isdigit():
-            raise Fail("%s は整数" % k, 2)
+    arms = check_plan(o, ("--port", "--pairs", "--duration", "--warmup", "--pipeline-depth", "--deadline-s",
+                          "--quiesce-wait", "--max-sessions"))
+    try:
+        if not 0 < float(o["--load1-max"]) < 1e6:
+            raise ValueError
+    except ValueError:
+        raise Fail("--load1-max は正の数", 2)
+    if int(o["--deadline-s"]) < 1:
+        raise Fail("--deadline-s は 1 以上", 2)
     if not 1 <= int(o["--duration"]) <= MAX_DURATION_S or int(o["--warmup"]) > MAX_WARMUP_S:
         raise Fail("--duration は 1〜%d 秒、--warmup は 0〜%d 秒" % (MAX_DURATION_S, MAX_WARMUP_S), 2)
     if int(o["--pipeline-depth"]) < 1:
         raise Fail("--pipeline-depth は 1 以上", 2)
     if o["--tool"] not in ("closed", "open", "pipeline"):
         raise Fail("--tool は closed|open|pipeline", 2)
-    if o["--tool"] == "open" and not o["--open-rate"].isdigit():
-        raise Fail("開ループは --open-rate（整数）が必須", 2)
+    if o["--tool"] == "open" and not (o["--open-rate"].isdigit() and 1 <= int(o["--open-rate"]) <= 10**7):
+        raise Fail("開ループは --open-rate（1〜10000000 の整数）が必須", 2)
     pts = []
     for tok in o["--points"].split():
         m = re.match(r"^(\d{1,2})x(\d{1,5})$", tok)
         if not m:
             raise Fail("--points は <workers>x<conns> の空白区切り", 2)
         pts.append((int(m.group(1)), int(m.group(2))))
-    arms = o["--arms"].split(",")
     sched = schedule_for(o["--seed"], arms, int(o["--pairs"]))
     t_start = time.time()
     deadline = t_start + int(o["--deadline-s"])
@@ -390,6 +419,8 @@ def drive(args):
                 ready = ctl.ask("START %d %s %d" % (idx, arm, w)).split()
                 if ready[0] != "READY" or int(ready[1]) != idx:
                     raise Fail("READY が不正")
+                run_tool(o["--tool"], o["--server"], int(ready[2]), c, int(o["--duration"]), int(o["--warmup"]),
+                         int(o["--open-rate"] or 0), int(o["--pipeline-depth"]), "warm")
                 c0 = proc_stat_cpu()
                 ctl.ask("BEGIN %d" % idx)
                 res = run_tool(o["--tool"], o["--server"], int(ready[2]), c, int(o["--duration"]), int(o["--warmup"]),
@@ -449,6 +480,8 @@ def assemble(args):
     for k in ("--client-out", "--server-log"):
         if not os.path.isfile(o[k]):
             raise Fail("%s が無い" % k, 2)
+    if not re.match(r"^[0-9a-f]{64}$|^unknown$", o["--server-boot-id"]):
+        raise Fail("--server-boot-id は 64 桁の小文字 16 進または unknown", 2)
     rd = o["--run-dir"]
     if not rd or ".." in rd or os.path.islink(rd):
         raise Fail("--run-dir が不正（空・.. を含む・symlink）", 2)

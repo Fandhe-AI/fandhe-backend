@@ -99,6 +99,9 @@ check "パブリック IP の bind は拒否（exit 2）" [ "$(rc bash "${AA}" s
 check "パブリック IP への接続は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 8.8.8.8 --port 9 "${COMMON[@]}")" -eq 2 ]
 check "--nonce なしの drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
 check "--nonce なしの serve は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
+check "--pairs × 系統数が 10000 以上の drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 --seed t --arms A,A2,B --pairs 3334 --nonce 0123456789abcdef)" -eq 2 ]
+check "--arms 重複の serve は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" --seed t --arms A,A,B --pairs 20 --nonce 0123456789abcdef)" -eq 2 ]
+check "不正な --port の drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 99999 --seed t --arms A,A2,B --pairs 20 --nonce 0123456789abcdef)" -eq 2 ]
 check "duration が上限超過なら拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --duration 301)" -eq 2 ]
 mkdir -p "${TMP}/rd-existing" && touch "${TMP}/rd-existing/sessions.jsonl"
 check "既存の空でない run-dir への assemble は拒否（exit 2）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd-existing")" -eq 2 ]
@@ -189,7 +192,7 @@ gen "${TMP}/g2" 0.0 4
 python3 -E "${PY2}" analyze --sessions "${TMP}/g2/sessions.jsonl" --meta "${TMP}/g2/meta.json" "${V2[@]}" >"${TMP}/g2.json"
 check "loadgen_bound の除外が件数付きで記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].excluded_a.loadgen_bound > 0' "${TMP}/g2.json"
 check "ドリフト診断（Spearman・lag-1）が記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].drift_A | has("spearman_vs_order") and has("lag1_autocorr")' "${TMP}/g0.json"
-python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:Z --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
+python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:A2 --compare A:Z --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
 check "未知の系統を比較に指定すると exit 1" [ $? -eq 1 ]
 
 check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
