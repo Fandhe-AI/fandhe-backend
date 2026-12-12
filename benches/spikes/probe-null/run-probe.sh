@@ -335,21 +335,32 @@ fi
 
 # commit 用に結果 JSON から絶対パスを除く。残ったホームパス・IPv4・隣接機コマンド値は失敗。
 sanitize_result() {
-    local in="$1" out="$2"
+    local in="$1" out="$2" tmp
+    # 同一ファイル（symlink・ハードリンク含む）への出力は読み取り前に入力が空になるため拒否する。
+    if [ -e "${out}" ] && [ "${in}" -ef "${out}" ]; then
+        echo "エラー: --sanitize の入力と出力が同一ファイル（${in}）" >&2
+        return 1
+    fi
+    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${in}"; then
+        echo "エラー: NEIGHBOR_LOADAVG_CMD の値が入力に含まれる（置換前）" >&2
+        return 1
+    fi
+    tmp="$(mktemp "${out}.XXXXXX")" || return 1
     jq '
       def scrub: if type == "string" then gsub("(?<![A-Za-z0-9_.])(/[A-Za-z0-9._@+-]+)+"; "<path>") else . end;
-      walk(scrub)' "${in}" >"${out}" || { rm -f "${out}"; return 1; }
+      walk(scrub)' "${in}" >"${tmp}" || { rm -f "${tmp}"; return 1; }
     local pat='(/home/|/Users/|[0-9]{1,3}(\.[0-9]{1,3}){3})'
-    if grep -Eq "${pat}" "${out}"; then
-        echo "エラー: ホームパスまたは IPv4 の形の文字列が残っている（${out} を削除）" >&2
-        rm -f "${out}"
+    if grep -Eq "${pat}" "${tmp}"; then
+        echo "エラー: ホームパスまたは IPv4 の形の文字列が残っている" >&2
+        rm -f "${tmp}"
         return 1
     fi
-    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${out}"; then
-        echo "エラー: NEIGHBOR_LOADAVG_CMD の値が残っている（${out} を削除）" >&2
-        rm -f "${out}"
+    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${tmp}"; then
+        echo "エラー: NEIGHBOR_LOADAVG_CMD の値が残っている" >&2
+        rm -f "${tmp}"
         return 1
     fi
+    mv -f "${tmp}" "${out}"
 }
 
 if [ "${MODE}" = "sanitize" ]; then
@@ -722,6 +733,10 @@ measure_point() {
     nb1="$(read_neighbor_load)" || nb1=""
     if [ -n "${perf_pid}" ]; then
         wait "${perf_pid}" 2>/dev/null || true
+    fi
+    if [ "${NEIGHBOR_REQUIRED}" = "1" ] && { [ -z "${nb0}" ] || [ -z "${nb1}" ]; }; then
+        echo "BLOCKED: NEIGHBOR_REQUIRED=1 だが ${tag} の窓で隣接機の loadavg を取得できない" >&2
+        exit "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
     fi
 
     local alive=1

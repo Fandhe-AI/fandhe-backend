@@ -68,11 +68,27 @@ if bash "${PROBE}" --sanitize "${TMP}/home2.json" "${TMP}/home-out.json" 2>/dev/
 else
     ok "ホームパス残りは非 0"
 fi
-if NEIGHBOR_LOADAVG_CMD='ssh-secret-cmd' bash "${PROBE}" --sanitize <(jq '.environment.cpu_model = "ssh-secret-cmd"' "${FX}/result-v2.json") "${TMP}/cmd-out.json" 2>/dev/null; then
-    ng "NEIGHBOR_LOADAVG_CMD の値が残って成功した（陰性対照）"
-else
-    ok "NEIGHBOR_LOADAVG_CMD の値が残れば非 0"
-fi
+jq '.environment.cpu_model = "ssh-secret-cmd"' "${FX}/result-v2.json" >"${TMP}/cmd.json"
+err="$(NEIGHBOR_LOADAVG_CMD='ssh-secret-cmd' bash "${PROBE}" --sanitize "${TMP}/cmd.json" "${TMP}/cmd-out.json" 2>&1)" && rc=0 || rc=$?
+[ "${rc}" -eq 1 ] && ok "NEIGHBOR_LOADAVG_CMD の値が残れば非 0" || ng "NEIGHBOR_LOADAVG_CMD 陰性対照 rc=${rc}"
+[ ! -e "${TMP}/cmd-out.json" ] && ok "コマンド値混入時は出力が残らない" || ng "出力が残った"
+has "コマンド値混入のエラーメッセージ" "${err}" "NEIGHBOR_LOADAVG_CMD"
+# 絶対パス形のコマンドは置換で消えるため、置換前の入力でも検出する。
+jq '.environment.cpu_model = "x /proc/loadavg"' "${FX}/result-v2.json" >"${TMP}/cmdp.json"
+NEIGHBOR_LOADAVG_CMD='/proc/loadavg' bash "${PROBE}" --sanitize "${TMP}/cmdp.json" "${TMP}/cmdp-out.json" >/dev/null 2>&1 \
+    && ng "絶対パス形コマンドの混入で成功した" || ok "絶対パス形コマンドの混入は置換前に検出"
+# 同一ファイル・ハードリンクは拒否し、入力を壊さない。
+cp "${FX}/result-v2-paths.json" "${TMP}/same.json"
+before="$(cksum <"${TMP}/same.json")"
+bash "${PROBE}" --sanitize "${TMP}/same.json" "${TMP}/same.json" >/dev/null 2>&1 && ng "同一ファイル指定で成功した" || ok "同一ファイル指定は非 0"
+[ "$(cksum <"${TMP}/same.json")" = "${before}" ] && ok "同一ファイル指定で入力が無傷" || ng "入力が破壊された"
+ln "${TMP}/same.json" "${TMP}/same-hard.json"
+bash "${PROBE}" --sanitize "${TMP}/same.json" "${TMP}/same-hard.json" >/dev/null 2>&1 && ng "ハードリンク指定で成功した" || ok "ハードリンク指定は非 0"
+[ "$(cksum <"${TMP}/same.json")" = "${before}" ] && ok "ハードリンクで入力が無傷" || ng "ハードリンクで破壊"
+
+# NEIGHBOR_REQUIRED の窓内確認（スイープは実機が要るため配線の存在のみ静的に確認）
+grep -Fq 'NEIGHBOR_REQUIRED}" = "1" ] && { [ -z "${nb0}" ] || [ -z "${nb1}" ]; }' "${PROBE}" \
+    && ok "窓内の隣接機取得失敗を BLOCKED にする配線がある" || ng "窓内の隣接機確認が無い"
 
 # 異常系
 bash "${PROBE}" --render "${TMP}/none.json" >/dev/null 2>&1 && ng "存在しない入力の render が成功" || ok "存在しない入力の render は失敗"
