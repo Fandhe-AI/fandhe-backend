@@ -70,7 +70,7 @@ name: bench-schedule
 # workflow_dispatch 実行時は `bench-regression` ラベルで Issue を自動起票する
 # （improvement-proposal 規約の「自動レイヤ（承認不要）」に該当）。イシュー #539 で
 # ラベル冪等作成・重複判定・起票の共通部品
-# `Fandhe-AI/actions/idempotent-issue`（SHA 固定）呼び出しへ置換した（本文・タイトル
+# `Fandhe-AI/actions/idempotent-issue`（`@latest`）呼び出しへ置換した（本文・タイトル
 # 組み立てのみ本 workflow 側に残す 2 ステップ構成）。ci.yml dep-audit ジョブの
 # audit-triage 起票は advisory ID ごとの可変回数ループを伴うため置換対象外
 # （`ci.yml` 側コメント・`docs/design/bench-scheduled-run.md` 参照）。
