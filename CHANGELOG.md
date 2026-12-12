@@ -7,10 +7,27 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `fandhe-backend-core`・`fandhe-backend-plugin-websocket`: 応答に `Date` ヘッダ（IMF-fixdate、
+  RFC 9110 6.6.1）を付けるようになりました（イシュー #1064）。通常応答・chunked・HTTP/1.0
+  ストリーミング・gate 拒否・コアの一発応答（400・413・501・503 等）と、WebSocket ハンドシェイクの
+  400・426・フック拒否応答が対象です。1xx（101 を含む）には付けず、5xx には付けます。利用者が
+  `Response::with_header("Date", ...)` で設定した場合はその値を優先し、重複させません。応答が約 37 バイト
+  増えるため、バイト列を完全一致で比べているテストは `Date` 行を除く必要があります。新規依存・
+  `unsafe` はなく、時刻は秒単位で thread-local にキャッシュします（ヒープ確保なし）。
+  `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
+  `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
+
 ### Added
 
 - `fandhe-backend-core`: 既定の DoS 上限・タイムアウトを読み取る `Server::limits` / `ServerLimits` を追加
   （イシュー #1087）。既定値は `crates/core/tests/golden/limits.golden` で固定される。既存の挙動は変わらず新規依存もない
+- `fandhe-backend-http`: `date::HttpDate`（`from_unix_secs` による IMF-fixdate の整形。純関数・
+  スタック 29 バイト）と、`Date` を受け取る `Response::serialize_into_with_date` /
+  `serialize_chunked_head_with_date` / `serialize_streaming_head_http10_with_date` を追加
+  （イシュー #1064）。既存の直列化 API は `None` を渡す版への委譲で挙動は不変です。
+
 - `fandhe-backend-plugin-jwt`: トークンの有効期間（`exp - iat`）の上限を opt-in で検査する
   `JwtPolicy::with_max_lifetime` / `max_lifetime`、`PolicyError::MaxLifetimeTooShort`、
   `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、

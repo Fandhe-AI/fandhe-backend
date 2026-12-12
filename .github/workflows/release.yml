@@ -9,14 +9,15 @@
 # - ファイル名 `release.yml` と environment `crates-io-release`。crates.io の Trusted Publishing は
 #   この 2 つ（とリポジトリ）で照合する（`job_workflow_ref` は見ない）。公開対象の全クレートに
 #   この値で登録済み（Fandhe-AI/actions#420）。
-# - `uses:` の 40 桁 SHA 固定。Trusted Publishing は呼ばれる側のワークフローを区別しないため、
-#   可変参照にすると呼ばれる側の変更が本リポジトリの公開権限でそのまま動く（同設計 §7.2）。
-#   更新は本ファイルの PR で行い、呼ばれる側の差分をレビューする（AGENTS.md の @latest 規約の例外）。
 # - 起動は workflow_dispatch だけ。`v*` タグ push では起動しない。fork PR から公開の権限
 #   （ID トークン・environment）へ到達させないため `pull_request` も付けない（.claude/rules/ci.md）。
 # - `mode` の既定 `dry-run-only`。`publish` は `expected_sha`（承認したコミットの 40 桁 SHA）が
 #   実行コミットと一致するときだけ進み、environment `crates-io-release` の required reviewers の
 #   承認を待つ。AI・CI による自動 publish は行わない（feature-modification.md の自動マージ禁止と同一原則）。
+#
+# `uses:` は `@latest`（Fandhe-AI/actions は組織方針で `@latest`。2026-12-11 に 40 桁 SHA 固定の例外を
+# 撤回）。呼ばれる側は自分の `job.workflow_sha`（`@latest` の解決後の SHA）から tools を取得するため、
+# `@latest` で呼んでも解決後の SHA で動く。呼ばれる側の変更は次の公開から反映される。
 #
 # 公開対象は workspace の公開可能なメンバー 15 クレート（publish = false の axum-ref / ws-load-client を
 # 除く全部）。lockstep バージョニング（同 7 節）のため `crate` は `all` だけを選べる。呼ばれる側が
@@ -147,7 +148,7 @@ jobs:
       id-token: write
     # `uses:` のジョブには timeout-minutes を書けない。各ジョブの上限は呼ばれる側が持ち
     # （package 20 分・build / verify 30 分）、publish の上限は下の publish-timeout-minutes で渡す。
-    uses: Fandhe-AI/actions/.github/workflows/crates-release.yml@69747d9afa096e65ef66671f8a962e554e3c26f6
+    uses: Fandhe-AI/actions/.github/workflows/crates-release.yml@latest
     with:
       crates: ${{ inputs.crate != 'all' && inputs.crate || '' }}
       workspace: ${{ inputs.crate == 'all' }}

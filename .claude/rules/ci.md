@@ -199,7 +199,7 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
 
   キャッシュの保存（`Save ... (main only)`）は main への push だけで動き、そのとき判定は常に `run=true`
 - 省かないジョブ: `dep-audit`・`microbench`（依存の監査 `cargo audit`/`cargo deny` を含む）、
-  `unsafe-triage`（unsafe のラチェット・fail-closed の検査と、`AGENTS.md`・`ci.yml` などを読む
+  `unsafe-triage`（依存込みの unsafe のラチェット・実験 feature の漏れ検査・fail-closed の検査と、`AGENTS.md`・`ci.yml` などを読む
   セルフテスト群）、`actionlint`（workflow の検査）、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
   `webrtc-e2e`、`docs-site-build`、`limits-package-check`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。
   ツールの導入の step は省かない（「ホステッド前提への読み替え」）。迷ったら省かない
@@ -282,9 +282,9 @@ main への push（と `workflow_dispatch`）でだけ走らせる（2026-12-08 
     `cargo install` で導入するツールは `./.github/actions/cargo-tool-install-cached` を使う
     （`~/.cargo/bin/<tool>*` をバージョン込みキーでキャッシュし、導入検証は
     `Fandhe-AI/actions/cargo-tool-install` に委ねる）。素の `cargo install` をステップに書かない
-7. action のピン止めは既存と同じ（サードパーティはコミット SHA。`Fandhe-AI/actions` は `@latest`）
-    （例外: `release.yml` が呼ぶ `Fandhe-AI/actions` の `crates-release.yml` は 40 桁 SHA で固定し、更新は
-    `release.yml` の PR で行う。理由と権限・`timeout-minutes` の扱いは `AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」）
+7. action のピン止めは既存と同じ（サードパーティはコミット SHA。`Fandhe-AI/actions` は例外なく `@latest`。
+    `release.yml` の `crates-release.yml` も同じで、2026-12-11 に SHA 固定の例外を撤回した。
+    権限・`timeout-minutes` の扱いは `AGENTS.md`「Fandhe-AI/actions の参照方式（@latest）」）
 8. 処理の定義は `scripts/*.sh` に置き、ワークフローは呼ぶだけにする（ローカルで再現できること。
     [[makefile]] 参照）。lefthook と重複する検査は CI 側を正とする（[[git-hooks]]）
 9. 変更後は `actionlint`（`bash scripts/actionlint.sh`）を通し、PR の CI で前後の所要時間を比較する

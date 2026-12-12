@@ -642,11 +642,21 @@ jobs:
         with:
           toolchain: stable
 
-      - name: unsafe-triage.sh（baseline 比較・SAFETY コメント検査）
+      # 依存 crate の unsafe 計数（unsafe-triage.sh）が依存ソースを走査するため取得する。
+      - name: cargo fetch（依存ソースの取得）
+        run: cargo fetch --locked
+
+      - name: unsafe-triage.sh（baseline 比較・依存込みの unsafe ラチェット・SAFETY コメント検査）
         run: bash scripts/unsafe-triage.sh
+
+      - name: unstable-feature-check.sh（実験 feature の漏れ検査）
+        run: bash scripts/unstable-feature-check.sh
 
       - name: run-triage-tests.sh（audit/unsafe トリアージロジックのセルフテスト）
         run: bash scripts/tests/run-triage-tests.sh
+
+      - name: run-unstable-feature-tests.sh（実験 feature 漏れ検査のセルフテスト）
+        run: bash scripts/tests/run-unstable-feature-tests.sh
 
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh

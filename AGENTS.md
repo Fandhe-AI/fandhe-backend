@@ -718,7 +718,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   - `skills-lock.json` は Agent Skill の lock であり、ビルド・テストの依存の lock ではない。省く step が
     読むスクリプトとコードは `.agents/`・`.claude/`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md` を読まない
     （2026-11-28 に `git grep` で確認）。読むようにするときは、同じ PR で skip-globs から外す
-  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（unsafe のラチェットと
+  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（依存込みの unsafe のラチェットと実験 feature の漏れ検査、
     `AGENTS.md`・`ci.yml` を読むセルフテスト）、`actionlint`、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
     `webrtc-e2e`、`docs-site-build`、`microbench` は PR でも省かない。チェックサム検証・署名・権限の判定、
     シンボル検査、SHA 固定検査、シークレット・fork 経路に関する検査を弱めない（省く step の判定の条件・対象も
@@ -867,13 +867,13 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
 `Fandhe-AI/actions` への `@latest` 参照・SHA pin の除去を指摘しない。`latest` は上流の
 `.github/workflows/move-latest-tag.yml` が main への push ごとに付け替える。
 
-例外: `release.yml` が呼ぶ `Fandhe-AI/actions` の `crates-release.yml`（crates.io 公開の再利用
-ワークフロー）だけは 40 桁 SHA で固定し、SHA の更新は `release.yml` の PR で行う（`@latest` への統一・
-SHA pin の除去を求めない）。根拠は Fandhe-AI/actions の `docs/crates-release.md` §7.2: crates.io の
-Trusted Publishing は呼ばれる側のワークフローを区別しないため、可変参照だと呼ばれる側の変更が
-本リポジトリの公開権限のまま動く。呼び出しジョブの `permissions` はそのまま呼ばれる側の publish
-ジョブの権限になる。認証は `auth: oidc`（crates.io の Trusted Publishing）なので、呼び出しジョブ
-（`release`）だけが `contents: read` と `id-token: write` を持ち、それ以外の権限は足さない。
+`release.yml` が呼ぶ `Fandhe-AI/actions` の `crates-release.yml`（crates.io 公開の再利用ワークフロー）
+も同じく `@latest` で参照する。この 1 件だけ 2026-12-06 に 40 桁 SHA 固定の例外としていたが、
+2026-12-11 にオーナーが撤回した（Fandhe-AI 組織のものは安全とする判断）。`@latest` への統一を指摘しない。
+呼び出しジョブの `permissions` はそのまま呼ばれる側の publish ジョブの権限になる
+（Fandhe-AI/actions の `docs/crates-release.md` §7.2・§7.5）。認証は `auth: oidc`
+（crates.io の Trusted Publishing）なので、呼び出しジョブ（`release`）だけが `contents: read` と
+`id-token: write` を持ち、それ以外の権限は足さない。
 呼び出しジョブの `id-token: write` は OIDC のトークン交換に要る最小の権限で、指摘しない。
 同じワークフローのほかのジョブ（`verify`）とトップレベル（`{}`）に `id-token: write` を足す変更、
 呼び出しジョブにそれ以外の権限を足す変更、`secrets:`（`CARGO_REGISTRY_TOKEN` や `inherit`）を

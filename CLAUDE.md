@@ -153,7 +153,9 @@ fandhe-backend/
 │   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
 │   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
 │   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
-│   │   └── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
+│   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
+│   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
+│   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
 │   │                            # 利用側で差し替え可能な診断シンク `Server::diagnostics` へ
@@ -162,6 +164,8 @@ fandhe-backend/
 │   │                            # 採用した理由・panic 境界・grace 超過 2 箇所での通知順序
 │   │                            # 変更（強制クローズ確定後に通知）・将来の `tracing` 転送
 │   │                            # シンク同梱案を記録）
+│   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、イシュー #1064、
+│   │   │                        # PR #1162）の設計判断と拡張点閉包の理由記載
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
 │   │                        # チュートリアル、TASK-11.5 / #95）。「どう作るか」の docs/design/ とは
 │   │                        # 責務分離、「どう使うか」を扱う。`jwks-refresh.md`（JWKS 取り直し）・
@@ -1134,10 +1138,26 @@ fandhe-backend/
 │   │                                    # `--detach` / `--wait` で長時間実行。PASS/FAIL 判定を
 │   │                                    # 持たない情報提供用で CI には組み込まない。結果は
 │   │                                    # `benches/reports/issue887-webrtc-dc-churn.md`）
+│   ├── spikes/handoff-check/            # S1 前調査（イシュー #1097）の使い捨てスパイク（standalone workspace・
+│   │                                    # CI 非対象・公開クレート非依存）。accept したソケットを `into_std` /
+│   │                                    # `from_std` で別ランタイム（`LocalRuntime`）へ渡せるかを検証する。結果は
+│   │                                    # `benches/reports/issue1097-s1-handoff-preflight.md`
 │   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）
+│   ├── spikes/probe-null/              # 上限プローブ（イシュー #1065。固定応答サーバ 3 本
+│   │                                    # 〔tokio・monoio の epoll / io_uring〕と fandhe を、
+│   │                                    # リクエストあたり CPU と頭打ち時の RPS で比べ、
+│   │                                    # フレームワークの処理・実行モデル・io_uring の
+│   │                                    # 取り分の上限を見積もる。standalone workspace で
+│   │                                    # root workspace から exclude 済み、CI には組み込まない。
+│   │                                    # 実行は `run-probe.sh`〔Linux 前提〕）
+│   ├── spikes/per-core/                # S1 腕 (a)（`current_thread` × N + `SO_REUSEPORT`）・腕 (b)（1 か所で accept しワーカへ配る）のスパイク
+│   │                                    # （standalone crate・`publish = false`・CI 非対象、イシュー
+│   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
+│   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
+│   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。
@@ -1165,6 +1185,9 @@ fandhe-backend/
 │   │                                    # `cargo package --list` への benches 等の混入検査（ci.yml `limits-package-check`、イシュー #1087。
 │   │                                    # 既定上限の golden は `crates/core/tests/limits_golden.rs`・`Server::limits`）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
+│   ├── unstable-feature-check.sh      # 実験 feature（`unstable-*`）の漏れ検査（`cargo tree --format {f}`、0 件でも実行・判定不能は FAIL、
+│   │                                    # ci.yml unsafe-triage ジョブ、イシュー #1088）。`unsafe-triage.sh` は依存 crate 込みの unsafe ラチェット
+│   │                                    # （`unsafe-deps-baseline.json`）も担う。`deny.toml` の `bans` でアロケータ・io_uring・別ランタイムを禁止
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、
 │   │                                    # セルフテストは tests/run-ci-cache-tests.sh。方針は .claude/rules/ci.md）
