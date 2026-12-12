@@ -174,16 +174,21 @@ def pick_eval_point(pts, thr):
     return n - 2, growth[-1]
 
 
-def conditions(P, growth, cmp_conns, thr, reasons, growth_reason, cmp_errors=0):
-    # 伸びの比較先（次の接続数の点）にエラーがあると、エラーによる RPS 低下を頭打ちと取り違えるため、
-    # エラー条件には評価点と比較先の両方を数える。
-    errs = P["non_2xx"] + P["conn_errors"] + cmp_errors
+def conditions(P, growth, cmp_conns, thr, reasons, growth_reason, Q=None):
+    # 伸びの比較先 Q（次の接続数の点）がエラーや生成機の飽和を抱えていると、それによる RPS の頭打ちを
+    # サーバの飽和と取り違えるため、エラー件数は P と Q の合算、生成機 CPU は P と Q の大きい方で判定する
+    # （どちらかが取得不可なら取得不可）。
+    non_2xx = P["non_2xx"] + (Q["non_2xx"] if Q else 0)
+    conn_errors = P["conn_errors"] + (Q["conn_errors"] if Q else 0)
+    lg = P["loadgen_cpu"]
+    if Q is not None:
+        lg = None if lg is None or Q["loadgen_cpu"] is None else max(lg, Q["loadgen_cpu"])
+    errs = non_2xx + conn_errors
     return {
         "server_cpu": cond(P["server_cpu"], thr["server_cpu"], "ge", reasons["server"]),
         "rps_growth": dict(cond(growth, thr["rps_growth"], "lt", growth_reason), compared_with_connections=cmp_conns),
-        "loadgen_cpu": cond(P["loadgen_cpu"], thr["loadgen_cpu"], "lt", reasons["loadgen"]),
-        "errors": {"value": errs, "threshold": 0, "op": "eq",
-                   "met": errs == 0, "non_2xx": P["non_2xx"], "conn_errors": P["conn_errors"]},
+        "loadgen_cpu": cond(lg, thr["loadgen_cpu"], "lt", reasons["loadgen"]),
+        "errors": {"value": errs, "threshold": 0, "op": "eq", "met": errs == 0, "non_2xx": non_2xx, "conn_errors": conn_errors},
     }
 
 
@@ -221,8 +226,7 @@ def build_cases(points, samples, ctx, thr):
         i, g = pick_eval_point(pts, thr["rps_growth"])
         P = pts[i]
         cmp_conns = pts[i + 1]["connections"] if i + 1 < len(pts) else P["connections"]
-        cmp_err = (pts[i + 1]["non_2xx"] + pts[i + 1]["conn_errors"]) if i + 1 < len(pts) else 0
-        conds = conditions(P, g, cmp_conns, thr, reasons, "接続数の比較点がない", cmp_err)
+        conds = conditions(P, g, cmp_conns, thr, reasons, "接続数の比較点がない", pts[i + 1] if i + 1 < len(pts) else None)
         sat = saturation_of(conds)
         result = None
         if sat["status"] == "saturated":
