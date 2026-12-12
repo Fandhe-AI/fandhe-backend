@@ -1196,12 +1196,17 @@ fandhe-backend/
 │   │                                    # 実行は `run-probe.sh`〔Linux 前提〕）
 │   │                                    # イシュー #1101: `profile-l1.sh`（perf record の dwarf で fandhe と
 │   │                                    # tokio 版の user 時間を項目別に分け、`l1-buckets.tsv` の規則で
-│   │                                    # `classify-l1.sh` が集計する。結果は `benches/reports/issue1101-l1-breakdown.md`）
+│   │                                    # `classify-l1.sh` が集計する。保存済みの folded は `PROFILE_RECLASSIFY=1` で再採取なしに
+│   │                                    # 再分類できる（#1178）。結果は `benches/reports/issue1101-l1-breakdown.md`）
 │   ├── spikes/per-core/                # S1 腕 (a)（`current_thread` × N + `SO_REUSEPORT`）・腕 (b)（1 か所で accept しワーカへ配る）のスパイク
 │   │                                    # （standalone crate・`publish = false`・CI 非対象、イシュー
 │   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
 │   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
 │   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
+│   ├── spikes/zero-tax/                # S3 の使い捨てスパイク群（patch と実行スクリプトで再現、CI 非対象。
+│   │                                    # イシュー #1104: 同期ハンドラを Box せず直接呼ぶ `dispatch_direct`、
+│   │                                    # `run-1104.sh` が一時ツリーへ patch を当てて検証・ビルドする。公開
+│   │                                    # クレートは変更しない）
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。
