@@ -161,5 +161,26 @@ check "既存 run-dir への run は拒否" [ $? -eq 2 ]
 bash "${AA}" resume --run-dir "${TMP}/../x" >/dev/null 2>&1
 check ".. を含む run-dir は拒否" [ $? -eq 2 ]
 
+bash "${AA}" extend --run-dir "${RD}" --sessions-per-arm 3 >/dev/null 2>&1
+check "extend で予定表を延長できる" bash -c "jq -e '(.order|length) == 6' '${RD}/schedule.json' >/dev/null"
+bash "${AA}" resume --run-dir "${RD}" >/dev/null 2>&1
+check "延長後の resume で追加分も実行される" [ "$(grep -c . "${RD}/sessions.jsonl")" -eq 6 ]
+bash "${AA}" extend --run-dir "${RD}" --sessions-per-arm 3 >/dev/null 2>&1
+check "延長は現在値以下を拒否" [ $? -eq 2 ]
+# symlink 経由の書き込み拒否
+SD="${TMP}/sym"; mkdir -p "${SD}"
+echo keep >"${TMP}/victim"; mkdir -p "${SD}/real/bin"; ln -s "${TMP}/victim" "${SD}/real/bin/arm-A"
+bash "${AA}" run --run-dir "${SD}/real" --sessions-per-arm 2 --seed 3 >/dev/null 2>&1
+check "既存 run-dir（bin/arm-A が symlink）への run は拒否" [ $? -eq 2 ]
+check "symlink 先は無傷" [ "$(cat "${TMP}/victim")" = keep ]
+ln -s "${RD}" "${SD}/link"
+bash "${AA}" resume --run-dir "${SD}/link/sub" >/dev/null 2>&1
+check "親が symlink の run-dir は拒否" [ $? -eq 2 ]
+rm -f "${RD}/meta.merged.json"; ln -s "${TMP}/victim" "${RD}/meta.merged.json"
+bash "${AA}" analyze --run-dir "${RD}" --out "${TMP}/an2.json" >/dev/null 2>&1
+check "meta.merged.json が symlink なら analyze 拒否" [ $? -eq 2 ]
+check "analyze 拒否後も symlink 先は無傷" [ "$(cat "${TMP}/victim")" = keep ]
+rm -f "${RD}/meta.merged.json"
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

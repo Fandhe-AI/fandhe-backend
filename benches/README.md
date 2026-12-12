@@ -1248,11 +1248,12 @@ major を上げたら新ファイルを足し、旧ファイルは過去の結�
 cargo build --release --example core-bench -p fandhe-backend-core
 bash benches/aa-mde.sh run --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 20 --seed 1 --max-sessions 16
 bash benches/aa-mde.sh resume --run-dir benches/out/aa-mde/<UTC> --max-sessions 16   # 全件まで繰り返す
+bash benches/aa-mde.sh extend --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 40     # 増測。続きは resume
 bash benches/aa-mde.sh analyze --run-dir benches/out/aa-mde/<UTC> --out benches/reports/issue1073-aa-mde.json
 bash benches/aa-mde.sh render --input benches/reports/issue1073-aa-mde.json >benches/reports/issue1073-aa-mde.md
 ```
 
 - 静穏確認は毎セッション直前に必ず通す。未達は BLOCKED（exit 2）で、resume で続きから再開する。
-- 停止則は N=20→40（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
+- 停止則は N=20→60（10 刻み）で、主指標の T <= 5% または MDE の縮み 10% 未満で確定する（暫定）。
 - 結果 JSON は独自の `aa-mde/v1` で、結果 JSON スキーマ v1 の対象外（probe-null の `result.json` と同じ扱い）。
 - 同一機・同一物理ノードの限界はレポートに記載する。セルフテスト: `bash scripts/tests/run-bench-aa-mde-tests.sh`

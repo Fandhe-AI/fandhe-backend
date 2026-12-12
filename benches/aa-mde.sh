@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # aa-mde.sh: 同一バイナリ 2 系統（A/B）の独立セッションを交互に測り、A/A の MDE を求める。
-# - サブコマンド: run | resume | analyze | render | --dry-run | --help
+# - サブコマンド: run | resume | extend | analyze | render | --dry-run | --help
 #   run     --run-dir D --sessions-per-arm N --seed S [--max-sessions K]
 #   resume  --run-dir D [--max-sessions K]
+#   extend  --run-dir D --sessions-per-arm N （既存の予定表を保ったまま N へ延長。続きは resume）
 #   analyze --run-dir D --out FILE     （JSON 正本を作る）
 #   render  --input JSON               （md を標準出力）
 #   --dry-run --sessions-per-arm N --seed S （予定表と子への環境変数を表示。サーバは起動しない）
@@ -27,21 +28,46 @@ py() { python3 -E "${PY}" "$@"; }
 
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-# run-dir は ".." と symlink を拒否する（任意の場所への書き込み・差し替え防止）。
+# run-dir は ".." と、親を含む全要素の symlink を拒否する（任意の場所への書き込み防止）。
+# root 所有の symlink（/var 等の OS 由来）だけは許可する。
+reject_symlink_components() {
+    local p="$1" acc="" c
+    local IFS=/
+    [ "${p#/}" = "${p}" ] || acc="/"
+    for c in ${p}; do
+        [ -n "${c}" ] || continue
+        acc="${acc}${c}"
+        # shellcheck disable=SC2012
+        if [ -L "${acc}" ] && [ "$(ls -ld "${acc}" | awk '{print $3}')" != root ]; then
+            die "$2 の経路に symlink がある（${c}）"
+        fi
+        acc="${acc}/"
+    done
+}
+
 check_run_dir() {
     local p="$1"
     case "${p}" in
         "" | *..*) die "--run-dir が不正（空または .. を含む）" ;;
     esac
-    while [ "${#p}" -gt 1 ] && [ "${p%/}" != "${p}" ]; do p="${p%/}"; done
-    [ ! -L "${p}" ] || die "--run-dir が symlink"
+    reject_symlink_components "${p}" "--run-dir"
 }
 
-# 出力ファイルは ".." と、本体・一時ファイルの symlink を拒否する。
+# run-dir 内の書き込み対象が symlink でないことを確かめる。
+check_run_files() {
+    local f
+    for f in bin bin/arm-A bin/arm-B sessions sessions.jsonl schedule.json meta.json meta.json.tmp \
+        meta.merged.json blocked.jsonl sessions/last.log; do
+        [ ! -L "${RUN_DIR}/${f}" ] || die "run-dir 内の ${f} が symlink"
+    done
+}
+
+# 出力ファイルは ".." と、親を含む経路・本体・一時ファイルの symlink を拒否する。
 check_out_path() {
     case "$1" in
         "" | *..* | */) die "--out が不正（空・.. を含む・末尾 /）" ;;
     esac
+    reject_symlink_components "$1" "--out"
     [ ! -L "$1" ] && [ ! -L "$1.tmp" ] || die "--out または ${1##*/}.tmp が symlink"
 }
 
@@ -88,6 +114,7 @@ case "${MODE}" in
         ;;
     analyze)
         check_run_dir "${RUN_DIR}"
+        check_run_files
         check_out_path "${OUT}"
         jq -e . "${RUN_DIR}/meta.json" >/dev/null || die "meta.json が不正"
         [ -n "${SEED}" ] || SEED="$(jq -r '.harness.seed' "${RUN_DIR}/meta.json")"
@@ -100,13 +127,34 @@ case "${MODE}" in
         mv "${OUT}.tmp" "${OUT}"
         exit 0
         ;;
-    run | resume) ;;
+    run | resume | extend) ;;
     *) usage >&2; exit 2 ;;
 esac
 
 # --- run / resume ---------------------------------------------------------------------------
 
 check_run_dir "${RUN_DIR}"
+check_run_files
+if [ "${MODE}" = "extend" ]; then
+    int_arg "--sessions-per-arm" "${PAIRS:-x}"
+    command -v jq >/dev/null 2>&1 || die "jq が必要"
+    [ -f "${RUN_DIR}/schedule.json" ] && [ -f "${RUN_DIR}/meta.json" ] || die "schedule.json / meta.json が無い（先に run）"
+    seed="$(jq -r '.harness.seed // empty' "${RUN_DIR}/meta.json")"
+    cur="$(jq -r '.sessions_per_arm' "${RUN_DIR}/schedule.json")"
+    [ -n "${seed}" ] || die "meta.json に seed が無い"
+    [ "${PAIRS}" -gt "${cur}" ] || die "--sessions-per-arm は現在の ${cur} より大きくしてください"
+    ext="${RUN_DIR}/schedule.json.ext"
+    [ ! -L "${ext}" ] || die "schedule.json.ext が symlink"
+    py schedule --seed "${seed}" --pairs "${PAIRS}" >"${ext}"
+    # 既存の順序が先頭にそのまま残ることを確かめてから差し替える。
+    jq -e --slurpfile o "${RUN_DIR}/schedule.json" '.order[0:($o[0].order | length)] == $o[0].order' "${ext}" >/dev/null \
+        || { rm -f "${ext}"; die "延長後の予定表の先頭が既存と一致しない" 1; }
+    mv "${ext}" "${RUN_DIR}/schedule.json"
+    jq --argjson n "${PAIRS}" '.harness.sessions_per_arm = $n' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
+    mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
+    echo "予定表を系統あたり ${PAIRS} 件へ延長した。resume で続きを実行する" >&2
+    exit 0
+fi
 int_arg "--max-sessions" "${MAXS}"
 DURATION_S="${PROBE_DURATION:-10}"
 WARMUP_S="${PROBE_WARMUP:-2}"
@@ -132,11 +180,16 @@ harness_dirty=false
 [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+if [ "${MODE}" = "run" ]; then
+    # run は新規の専用ディレクトリだけを受け付ける（既存の中身・symlink を引き継がない）。
+    if [ -e "${RUN_DIR}" ]; then
+        [ -d "${RUN_DIR}" ] && [ -z "$(ls -A "${RUN_DIR}")" ] || die "--run-dir は存在しないか空のディレクトリにしてください（run 済みなら resume）"
+    fi
+fi
 mkdir -p "${RUN_DIR}/sessions" "${RUN_DIR}/bin"
 
 if [ "${MODE}" = "run" ]; then
-    [ ! -f "${RUN_DIR}/schedule.json" ] || die "既に run 済みです（resume を使う）"
-    int_arg "--sessions-per-arm" "${PAIRS:-x}"
+        int_arg "--sessions-per-arm" "${PAIRS:-x}"
     [ -n "${SEED}" ] || die "--seed が必要"
     SRC_BIN="${FANDHE_BIN:-}"
     if [ -z "${SRC_BIN}" ]; then
