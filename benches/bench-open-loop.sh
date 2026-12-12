@@ -135,12 +135,17 @@ ol_oha() {
     oha "${args[@]}" "http://${TARGET_HOST}:${port}${ENDPOINT}" </dev/null >"${out}" 2>/dev/null
 }
 
-# oha の JSON から「p50_us p99_us achieved_rps max_us」を出す。
+# oha の JSON から「p50_us p99_us achieved_rps max_us bad」を出す。
+# bad は 200 以外の応答数 + 通信エラー数。ステータス集計が無い場合も 1 とし、正常扱いにしない。
 ol_parse() {
     local out
     out="$(jq -r 'if (.latencyPercentiles.p50 // null) == null or (.latencyPercentiles.p99 // null) == null then empty else
         [ (.latencyPercentiles.p50 * 1e6), (.latencyPercentiles.p99 * 1e6),
-          .summary.requestsPerSec, (.summary.slowest * 1e6) ] | map(. * 100 | round / 100) | join(" ") end' "$1")" || out=""
+          .summary.requestsPerSec, (.summary.slowest * 1e6),
+          (if ((.statusCodeDistribution // {}) | length) == 0 then 1 else
+             ([(.statusCodeDistribution | to_entries[] | select(.key != "200") | .value)] | add // 0)
+             + ([(.errorDistribution // {} | to_entries[] | .value)] | add // 0) end)
+        ] | map(. * 100 | round / 100) | join(" ") end' "$1")" || out=""
     if [ -z "${out}" ]; then
         echo "エラー: $1 に有効なレイテンシ分位がありません（0 リクエストの可能性）" >&2
         return 1
@@ -148,13 +153,21 @@ ol_parse() {
     echo "${out}"
 }
 
-# ウォームアップ付きで 1 セッション計測し「p50 p99 achieved max」を出す。
+# ウォームアップ付きで 1 セッション計測し「p50 p99 achieved max bad」を出す。
+# 200 以外の応答や通信エラーがあるセッションは無効として stderr に通知し return 1（採用しない）。
 # $1 rate $2 port $3 label（生データのファイル名）
 ol_session() {
     local rate="$1" port="$2" label="$3"
     ol_oha "${rate}" "${CONNECTIONS}" 1 "${RAW_DIR}/warm.json" "${port}" "${WARMUP}" || true
     ol_oha "${rate}" "${CONNECTIONS}" 1 "${RAW_DIR}/${label}.json" "${port}" "${DURATION}"
-    ol_parse "${RAW_DIR}/${label}.json"
+    local line bad
+    line="$(ol_parse "${RAW_DIR}/${label}.json")" || return 1
+    bad="${line##* }"
+    if [ "${bad}" != "0" ]; then
+        echo "エラー: セッション ${label} は無効（200 以外の応答・通信エラー・ステータス集計欠落が ${bad} 件。rate=${rate}）。生データ: ${RAW_DIR}/${label}.json" >&2
+        return 1
+    fi
+    echo "${line}"
 }
 
 # 標準入力の数値列の中央値。
@@ -166,7 +179,7 @@ emit_json() {
 }
 
 run_open() {
-    local specs rate frac i line any_short=0 results=()
+    local specs rate frac i line any_short=0 results=() sv
     if [ -n "${RATES}" ]; then
         specs=""
         local IFS=','
@@ -187,29 +200,35 @@ run_open() {
     echo "== 開ループ計測（${OHA_VERSION}、接続数 ${CONNECTIONS}、窓 ${DURATION}、補正あり、RUNS=${RUNS}）"
     while IFS=: read -r rate frac; do
         [ -n "${rate}" ] || continue
-        local p50s=() p99s=() ach=()
+        local p50s=() p99s=() ach=() short_runs=0
         for i in $(seq 1 "${RUNS}"); do
             line="$(ol_session "${rate}" "${TARGET_PORT}" "open-${rate}-${i}")"
             read -r a b c _ <<<"${line}"
             p50s+=("${a}")
             p99s+=("${b}")
             ach+=("${c}")
+            # 中央値だけでは 1 セッションの大幅未達を隠すため、セッションごとにも判定する。
+            sv="$(ol_achieved_verdict "${c}" "${rate}")"
+            if [ "${sv}" != "OK" ]; then
+                short_runs=$((short_runs + 1))
+                echo "警告: rate=${rate} の ${i} 回目が到着率未達（achieved=${c} rps、生成機律速の疑い）" >&2
+            fi
         done
         local m50 m99 mach verdict
         m50="$(printf '%s\n' "${p50s[@]}" | med)"
         m99="$(printf '%s\n' "${p99s[@]}" | med)"
         mach="$(printf '%s\n' "${ach[@]}" | med)"
         verdict="$(ol_achieved_verdict "${mach}" "${rate}")"
-        [ "${verdict}" = "OK" ] || any_short=1
+        { [ "${verdict}" = "OK" ] && [ "${short_runs}" = "0" ]; } || any_short=1
         printf 'rate=%s rps (fraction=%s): p50=%s us p99=%s us achieved=%s rps [%s]\n' \
             "${rate}" "${frac}" "${m50}" "${m99}" "${mach}" \
             "$([ "${verdict}" = OK ] && echo 到達 || echo '未達（生成機律速の疑い）')"
         results+=("$(jq -n --argjson r "${rate}" --argjson f "${frac}" --argjson p50 "${m50}" --argjson p99 "${m99}" \
-            --argjson a "${mach}" --arg v "${verdict}" \
+            --argjson a "${mach}" --arg v "${verdict}" --argjson sr "${short_runs}" \
             --argjson p50r "$(printf '%s\n' "${p50s[@]}" | to_json_array)" \
             --argjson p99r "$(printf '%s\n' "${p99s[@]}" | to_json_array)" \
             '{load_fraction:$f, target_rate_rps:$r, achieved_rate_rps:$a, p50_us:$p50, p99_us:$p99,
-              achieved_verdict:$v, p50_us_runs:$p50r, p99_us_runs:$p99r}')")
+              achieved_verdict:$v, short_runs:$sr, p50_us_runs:$p50r, p99_us_runs:$p99r}')")
     done <<<"${specs}"
     emit_json "$(printf '%s\n' "${results[@]}" | jq -s --arg tool "${OHA_VERSION}" --argjson c "${CONNECTIONS}" --arg d "${DURATION}" \
         '{mode:"open", tool:$tool, connections:$c, duration:$d, corrected_for_coordinated_omission:true, results:.}')"
