@@ -216,6 +216,8 @@ cmd_client() {
     commit="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
     [ -z "$(git -C "${REPO_ROOT}" status --porcelain --untracked-files=no)" ] && dirty=false || dirty=true
 
+    # 成功応答が 0 件の点（全件接続エラー等）では oha の遅延が null になるため、遅延は 0 とし、
+    # 飽和判定は non_2xx / conn_errors 側で行う（null との乗算で jq が落ちてランが失われるのを防ぐ）。
     # oha を 1 回走らせ、`LGC-POINT` を出す。引数: ワーカ 接続数 秒 レート(空=閉ループ) 出力するか
     run_point() {
         local wk="$1" cn="$2" dur="$3" rate="$4" emit="$5" url oha_args=() t0 t1 rc=0 out="${tmp}/oha.json"
@@ -239,11 +241,11 @@ cmd_client() {
             | (.latencyPercentiles // {}) as $lp
             | {workers:$wk, model:(if $rate=="" then "closed" else "open" end), conns:$cn,
                rate:(if $rate=="" then null else ($rate|tonumber) end), t0_ms:$t0, t1_ms:$t1,
-               rps:($ok / .summary.total), non_2xx:$bad, conn_errors:$ce,
-               lat:{p50_us:($lp.p50*1e6), p90_us:($lp.p90*1e6), p99_us:($lp.p99*1e6), p999_us:($lp["p99.9"]*1e6),
-                    max_us:(.summary.slowest*1e6), count:($ok+$bad)},
+               rps:($ok / ([(.summary.total // 0), 1e-9] | max)), non_2xx:$bad, conn_errors:$ce,
+               lat:{p50_us:((($lp.p50 // 0)*1e6)), p90_us:((($lp.p90 // 0)*1e6)), p99_us:((($lp.p99 // 0)*1e6)), p999_us:((($lp["p99.9"] // 0)*1e6)),
+                    max_us:(((.summary.slowest // 0)*1e6)), count:($ok+$bad)},
                lg_cpu_pct:$avg, lg_max_core_pct:$mx}' "${out}" | sed 's/^/LGC-POINT /'
-        jq -r '([(.statusCodeDistribution // {}) | to_entries[] | select(.key | test("^2")) | .value] | add // 0) / .summary.total' "${out}" >"${tmp}/last_rps"
+        jq -r '([(.statusCodeDistribution // {}) | to_entries[] | select(.key | test("^2")) | .value] | add // 0) / ([(.summary.total // 0), 1e-9] | max)' "${out}" >"${tmp}/last_rps"
     }
 
     jq -nc --argjson nproc "$(getconf _NPROCESSORS_ONLN)" --arg mt "$(machine_type)" --arg oha "oha ${OHA_VERSION}" \
