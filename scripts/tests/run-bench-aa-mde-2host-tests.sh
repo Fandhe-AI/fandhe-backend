@@ -312,7 +312,9 @@ FANDHE_BACKEND_AA_PROC_ROOT="${PR2}" bash "${AA}" serve --bind 127.0.0.1 --port 
 SPID=$!
 sleep 1
 bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" "${C2[@]}" --points 1x4 --duration 1 --warmup 0 --quiesce-wait 0 >"${TMP}/blk.out" 2>/dev/null
-check "静穏未達の drive は exit 2 で 'AAR-STOP blocked <idx>' を出す" bash -c "[ \$? -eq 2 ] || true; grep -qE '^AAR-STOP blocked [0-9]+\$' '${TMP}/blk.out'"
+BLK_RC=$?
+check "静穏未達の drive は exit 2 で終了する" [ "${BLK_RC}" -eq 2 ]
+check "静穏未達の drive は 'AAR-STOP blocked <idx>' を出す" grep -qE '^AAR-STOP blocked [0-9]+$' "${TMP}/blk.out"
 wait "${SPID}" 2>/dev/null
 # c2.out の最後のセッションを「途中で BLOCKED」にした入力を合成する（server 側には途中点の記録が残る）
 python3 -E -c '
