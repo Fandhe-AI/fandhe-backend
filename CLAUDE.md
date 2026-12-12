@@ -1138,10 +1138,26 @@ fandhe-backend/
 │   │                                    # `--detach` / `--wait` で長時間実行。PASS/FAIL 判定を
 │   │                                    # 持たない情報提供用で CI には組み込まない。結果は
 │   │                                    # `benches/reports/issue887-webrtc-dc-churn.md`）
+│   ├── spikes/handoff-check/            # S1 前調査（イシュー #1097）の使い捨てスパイク（standalone workspace・
+│   │                                    # CI 非対象・公開クレート非依存）。accept したソケットを `into_std` /
+│   │                                    # `from_std` で別ランタイム（`LocalRuntime`）へ渡せるかを検証する。結果は
+│   │                                    # `benches/reports/issue1097-s1-handoff-preflight.md`
 │   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）
+│   ├── spikes/probe-null/              # 上限プローブ（イシュー #1065。固定応答サーバ 3 本
+│   │                                    # 〔tokio・monoio の epoll / io_uring〕と fandhe を、
+│   │                                    # リクエストあたり CPU と頭打ち時の RPS で比べ、
+│   │                                    # フレームワークの処理・実行モデル・io_uring の
+│   │                                    # 取り分の上限を見積もる。standalone workspace で
+│   │                                    # root workspace から exclude 済み、CI には組み込まない。
+│   │                                    # 実行は `run-probe.sh`〔Linux 前提〕）
+│   ├── spikes/per-core/                # S1 腕 (a)（`current_thread` × N + `SO_REUSEPORT`）・腕 (b)（1 か所で accept しワーカへ配る）のスパイク
+│   │                                    # （standalone crate・`publish = false`・CI 非対象、イシュー
+│   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
+│   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
+│   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。
