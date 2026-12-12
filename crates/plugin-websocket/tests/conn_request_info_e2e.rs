@@ -66,6 +66,17 @@ const EXPECTED_101_RESPONSE: &str = "HTTP/1.1 101 Switching Protocols\r\n\
 const EXPECTED_400_RESPONSE: &str =
     "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
+/// 応答から `Date: <IMF-fixdate>\r\n` 行をちょうど 1 つ取り除く。時刻依存を排した完全一致比較用
+/// （RFC 9110 6.6.1 により 4xx 応答には `Date` が付く）。書式（29 バイト・末尾 ` GMT`）も検証する。
+fn strip_date(response: &str) -> String {
+    let start = response.find("Date: ").expect("4xx 応答には Date が付く");
+    let end = start + response[start..].find("\r\n").expect("行終端") + 2;
+    let value = &response[start + 6..end - 2];
+    assert!(value.len() == 29 && value.ends_with(" GMT"), "{value:?}");
+    assert_eq!(response.matches("Date: ").count(), 1, "Date は 1 つだけ");
+    format!("{}{}", &response[..start], &response[end..])
+}
+
 /// 101 応答直後に想定外のバイト列（ボディ相当）が続いていないことを確認する。
 /// `WsMessageHandler`（本テストの `RecordAllPhases`）はメッセージ受信まで
 /// サーバー起点で能動送信しないため、クライアントが何も送っていない時点で
@@ -441,7 +452,8 @@ async fn handshake_failure_skips_open_and_close() {
     }
     let response = String::from_utf8(buf).unwrap();
     assert_eq!(
-        response, EXPECTED_400_RESPONSE,
+        strip_date(&response),
+        EXPECTED_400_RESPONSE,
         "400 response must match the exact status line, headers, and empty body"
     );
 

@@ -19,6 +19,17 @@
 //!
 //! [`Response::redirect`] は `with_header` を薄くラップしたヘルパで、新たな送出経路を増やさない。
 //! 検証なしで動的な値をヘッダとして送出する経路は、今後も追加しない。
+//!
+//! # `Date` ヘッダ（RFC 9110 6.6.1）
+//!
+//! 既存の `serialize*` は `Date` を出さない（sans-IO のため時計に触れない）。`*_with_date` 版へ
+//! [`HttpDate`] を渡すと `Date` を 1 つ付ける。コアの接続ループは全経路で付与する。方針は次のとおり。
+//!
+//! - 2xx・3xx・4xx は付ける（MUST）。5xx も付ける（MAY。経路を分けず単純にするため）
+//! - 1xx（WebSocket の 101 等）は付けない（MAY）。コアは 1xx の応答には `None` を渡す
+//! - 利用者が [`Response::with_header`] で `Date` を設定した場合はその値を優先し、重複させない
+
+use crate::date::HttpDate;
 
 /// `Allow` ヘッダ用の検証済みメソッド集合（TASK-177 / #177）。
 ///
@@ -683,14 +694,74 @@ impl Response {
     /// assert_eq!(buf, res.serialize(true));
     /// ```
     pub fn serialize_into(&self, keep_alive: bool, out: &mut Vec<u8>) {
+        self.serialize_into_with_date(keep_alive, None, out);
+    }
+
+    /// [`Response::serialize_into`] に `Date` ヘッダ（RFC 9110 6.6.1）を付ける版。
+    ///
+    /// `date` が `Some` のとき、`Date: <IMF-fixdate>` を `Content-Length` の直前へ 1 つ出す。
+    /// 利用者が [`Response::with_header`] で `Date`（大小無視）を設定済みの場合は重複させず、
+    /// 利用者の値を優先して自動付与をスキップする。`None` は [`Response::serialize_into`] と
+    /// 同一出力。時計には触れず、日付の決定は呼び出し側（`crates/core`）の責務。
+    ///
+    /// 1xx は `Date` が任意（MAY）、2xx・3xx・4xx は必須（MUST）、5xx は任意だが、本メソッドは
+    /// ステータスで分岐せず `Some` なら常に付ける。1xx を付けたくない呼び出し側は `None` を渡す。
+    /// `out.clear()` 契約は [`Response::serialize_into`] と同一。
+    ///
+    /// ```
+    /// use fandhe_backend_http::date::HttpDate;
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let date = HttpDate::from_unix_secs(784_111_777);
+    /// let mut buf = Vec::new();
+    /// Response::new(200, b"hi".to_vec()).serialize_into_with_date(true, Some(&date), &mut buf);
+    /// let text = String::from_utf8(buf).unwrap();
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 2\r\n\r\nhi"
+    /// );
+    ///
+    /// // 利用者設定の Date があれば重複させない。
+    /// let mut buf = Vec::new();
+    /// Response::empty(200)
+    ///     .with_header("date", "custom")
+    ///     .unwrap()
+    ///     .serialize_into_with_date(true, Some(&date), &mut buf);
+    /// let text = String::from_utf8(buf).unwrap();
+    /// assert_eq!(text, "HTTP/1.1 200 OK\r\ndate: custom\r\nContent-Length: 0\r\n\r\n");
+    /// ```
+    pub fn serialize_into_with_date(
+        &self,
+        keep_alive: bool,
+        date: Option<&HttpDate>,
+        out: &mut Vec<u8>,
+    ) {
         out.clear();
-        out.reserve(64 + self.body.len());
+        // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
+        let date_len = if date.is_some() { 37 } else { 0 };
+        out.reserve(64 + date_len + self.body.len());
         let reason = reason_phrase(self.status);
         out.extend_from_slice(b"HTTP/1.1 ");
         write_decimal(out, usize::from(self.status));
         out.push(b' ');
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
+        self.write_common_headers(out, date);
+        out.extend_from_slice(b"Content-Length: ");
+        write_decimal(out, self.body.len());
+        out.extend_from_slice(b"\r\n");
+        if !keep_alive {
+            out.extend_from_slice(b"Connection: close\r\n");
+        }
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(&self.body);
+    }
+
+    /// `Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く（3 直列化経路で共有）。
+    ///
+    /// 専用フィールド設定済みの同名ヘッダは重複を避けて飛ばす（専用側を優先）。`Date` は
+    /// 利用者が同名ヘッダを設定済みなら自動付与せず、利用者の値を優先する。
+    fn write_common_headers(&self, out: &mut Vec<u8>, date: Option<&HttpDate>) {
         if let Some(content_type) = self.content_type {
             out.extend_from_slice(b"Content-Type: ");
             out.extend_from_slice(content_type.as_bytes());
@@ -701,29 +772,25 @@ impl Response {
             out.extend_from_slice(allow.to_header_value().as_bytes());
             out.extend_from_slice(b"\r\n");
         }
+        let mut user_date = false;
         for (name, value) in &self.extra_headers {
-            // 専用フィールド（Content-Type / Allow）が設定済みの同名ヘッダは
-            // 重複出力を避けるためスキップし、専用フィールド側を優先する
-            // （`with_header` doc の「専用フィールドとの優先順位」を参照）。
             if self.content_type.is_some() && name.eq_ignore_ascii_case("content-type") {
                 continue;
             }
             if self.allow.is_some() && name.eq_ignore_ascii_case("allow") {
                 continue;
             }
+            user_date |= name.eq_ignore_ascii_case("date");
             out.extend_from_slice(name.as_bytes());
             out.extend_from_slice(b": ");
             out.extend_from_slice(value.as_bytes());
             out.extend_from_slice(b"\r\n");
         }
-        out.extend_from_slice(b"Content-Length: ");
-        write_decimal(out, self.body.len());
-        out.extend_from_slice(b"\r\n");
-        if !keep_alive {
-            out.extend_from_slice(b"Connection: close\r\n");
+        if let (Some(date), false) = (date, user_date) {
+            out.extend_from_slice(b"Date: ");
+            out.extend_from_slice(date.as_bytes());
+            out.extend_from_slice(b"\r\n");
         }
-        out.extend_from_slice(b"\r\n");
-        out.extend_from_slice(&self.body);
     }
 
     /// RFC 9112 §6.3 が「body を持ち得ない」と定める応答（1xx・204・304）かどうかを判定する。
@@ -781,6 +848,32 @@ impl Response {
     /// ```
     #[must_use]
     pub fn serialize_chunked_head(&self, keep_alive: bool) -> Vec<u8> {
+        self.serialize_chunked_head_with_date(keep_alive, None)
+    }
+
+    /// [`Response::serialize_chunked_head`] に `Date` ヘッダを付ける版。
+    ///
+    /// `date` の扱い（利用者設定の `Date` を優先して重複させない・`None` は従来出力）は
+    /// [`Response::serialize_into_with_date`] と同一。`Date` は `Transfer-Encoding` の直前に出す。
+    ///
+    /// ```
+    /// use fandhe_backend_http::date::HttpDate;
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let date = HttpDate::from_unix_secs(0);
+    /// let head = Response::empty(200).serialize_chunked_head_with_date(true, Some(&date));
+    /// let text = String::from_utf8(head).unwrap();
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn serialize_chunked_head_with_date(
+        &self,
+        keep_alive: bool,
+        date: Option<&HttpDate>,
+    ) -> Vec<u8> {
         debug_assert!(
             self.body.is_empty(),
             "serialize_chunked_head は self.body を送出しない契約（呼び出し元の誤用）"
@@ -792,28 +885,7 @@ impl Response {
         out.push(b' ');
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
-        if let Some(content_type) = self.content_type {
-            out.extend_from_slice(b"Content-Type: ");
-            out.extend_from_slice(content_type.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        if let Some(allow) = &self.allow {
-            out.extend_from_slice(b"Allow: ");
-            out.extend_from_slice(allow.to_header_value().as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        for (name, value) in &self.extra_headers {
-            if self.content_type.is_some() && name.eq_ignore_ascii_case("content-type") {
-                continue;
-            }
-            if self.allow.is_some() && name.eq_ignore_ascii_case("allow") {
-                continue;
-            }
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(b": ");
-            out.extend_from_slice(value.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
+        self.write_common_headers(&mut out, date);
         // RFC 9112 §6.3: 1xx・204・304 は body を持ち得ないため
         // `Transfer-Encoding` を含めない（呼び出し元の `write_streaming_response`
         // 側もこれらのステータスでは chunked body・終端チャンクの送出自体を
@@ -856,6 +928,28 @@ impl Response {
     /// ```
     #[must_use]
     pub fn serialize_streaming_head_http10(&self) -> Vec<u8> {
+        self.serialize_streaming_head_http10_with_date(None)
+    }
+
+    /// [`Response::serialize_streaming_head_http10`] に `Date` ヘッダを付ける版。
+    ///
+    /// `date` の扱いは [`Response::serialize_into_with_date`] と同一。`Date` は
+    /// `Connection: close` の直前に出す。
+    ///
+    /// ```
+    /// use fandhe_backend_http::date::HttpDate;
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let date = HttpDate::from_unix_secs(0);
+    /// let head = Response::empty(200).serialize_streaming_head_http10_with_date(Some(&date));
+    /// let text = String::from_utf8(head).unwrap();
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: close\r\n\r\n"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn serialize_streaming_head_http10_with_date(&self, date: Option<&HttpDate>) -> Vec<u8> {
         debug_assert!(
             self.body.is_empty(),
             "serialize_streaming_head_http10 は self.body を送出しない契約（呼び出し元の誤用）"
@@ -870,28 +964,7 @@ impl Response {
         out.push(b' ');
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
-        if let Some(content_type) = self.content_type {
-            out.extend_from_slice(b"Content-Type: ");
-            out.extend_from_slice(content_type.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        if let Some(allow) = &self.allow {
-            out.extend_from_slice(b"Allow: ");
-            out.extend_from_slice(allow.to_header_value().as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        for (name, value) in &self.extra_headers {
-            if self.content_type.is_some() && name.eq_ignore_ascii_case("content-type") {
-                continue;
-            }
-            if self.allow.is_some() && name.eq_ignore_ascii_case("allow") {
-                continue;
-            }
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(b": ");
-            out.extend_from_slice(value.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
+        self.write_common_headers(&mut out, date);
         out.extend_from_slice(b"Connection: close\r\n");
         out.extend_from_slice(b"\r\n");
         out
@@ -1014,6 +1087,96 @@ mod tests {
             text.matches("\r\nCache-Control: private=\"a,no-store\"\r\n")
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn with_date_none_is_identical_to_plain_serialize() {
+        let res = Response::empty(200)
+            .with_content_type("text/plain")
+            .with_header("X-A", "1")
+            .unwrap();
+        let mut buf = Vec::new();
+        res.serialize_into_with_date(true, None, &mut buf);
+        assert_eq!(buf, res.serialize(true));
+        assert_eq!(
+            res.serialize_chunked_head_with_date(true, None),
+            res.serialize_chunked_head(true)
+        );
+        assert_eq!(
+            res.serialize_streaming_head_http10_with_date(None),
+            res.serialize_streaming_head_http10()
+        );
+    }
+
+    #[test]
+    fn with_date_emits_exactly_one_date_on_all_three_paths() {
+        let date = HttpDate::from_unix_secs(784_111_777);
+        let res = Response::empty(200).with_content_type("text/plain");
+        let mut buf = Vec::new();
+        res.serialize_into_with_date(false, Some(&date), &mut buf);
+        // Content-Length 経路: ステータス行・全ヘッダ・空ボディまで完全一致。
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        // chunked ヘッド: 本文なしの経路のためヘッド終端の後は空。
+        assert_eq!(
+            String::from_utf8(res.serialize_chunked_head_with_date(false, Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nTransfer-Encoding: chunked\r\n\
+             Connection: close\r\n\r\n"
+        );
+        // HTTP/1.0 ストリーミングヘッド: 同上。
+        assert_eq!(
+            String::from_utf8(res.serialize_streaming_head_http10_with_date(Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn with_date_serializes_body_and_bodyless_statuses_exactly() {
+        let date = HttpDate::from_unix_secs(784_111_777);
+        let mut buf = Vec::new();
+        Response::new(200, b"hi".to_vec()).serialize_into_with_date(true, Some(&date), &mut buf);
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\
+             Content-Length: 2\r\n\r\nhi"
+        );
+        // 204・304 のチャンクヘッドは Transfer-Encoding を持たず、ヘッド終端の後が空。
+        for (status, reason) in [(204, "No Content"), (304, "Not Modified")] {
+            let head = Response::empty(status).serialize_chunked_head_with_date(true, Some(&date));
+            assert_eq!(
+                String::from_utf8(head).unwrap(),
+                format!(
+                    "HTTP/1.1 {status} {reason}\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn user_supplied_date_is_not_duplicated_on_all_three_paths() {
+        let date = HttpDate::from_unix_secs(0);
+        // 大小無視で重複判定する（`with_header` は名前を検証のうえそのまま保持する）。
+        let res = Response::empty(200).with_header("dAtE", "custom").unwrap();
+        let mut buf = Vec::new();
+        res.serialize_into_with_date(true, Some(&date), &mut buf);
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(
+            String::from_utf8(res.serialize_chunked_head_with_date(true, Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        assert_eq!(
+            String::from_utf8(res.serialize_streaming_head_http10_with_date(Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nConnection: close\r\n\r\n"
         );
     }
 
