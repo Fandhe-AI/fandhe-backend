@@ -85,6 +85,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-aa-mde-tests.sh` | `benches/aa-mde.sh` と `benches/lib/aa_mde.py` のオフライン・セルフテスト（合成データの解析・停止則・異常系・run/resume。イシュー #1073） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガードのセルフテスト（計測・ビルド不要。イシュー #1086） | CI からは呼ばれない（手動実行） |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |
 | `tests/run-review-gate-tests.sh` | レビューゲート運用（TASK-14.3）の受け入れテスト。`--offline` は lint 表・ci.yml 構成の存在確認のみ（CI 常設）、既定モードは deny lint 検出・ruleset 検証を含むフル層（受け入れ実施時に手動/任意実行） | `--offline` は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
@@ -156,7 +157,7 @@ bash scripts/setup-required-checks.sh --help
 - 対象は default branch（`~DEFAULT_BRANCH`）を保護する repository ruleset
   **`main-protection`**。イシュー #693 以前はスクリプトの宛先が存在しない
   `main-required-checks` になっており、実際の保護（`main-protection`、required status
-  check 25 件（#693 時点。現行は 17 件）・`required_review_thread_resolution: true`・squash マージのみ・
+  check 25 件（#693 時点。現行は 18 件）・`required_review_thread_resolution: true`・squash マージのみ・
   `bypass_actors` 空）とは別の ruleset を作ってしまう不整合があった。#693 で
   `main-protection` を正としてその全構成を定義に持つよう改めた。
 - **終了コード**: `0` = 一致（apply なら適用済みか変更不要）、`1` = 差分あり（`--check`
