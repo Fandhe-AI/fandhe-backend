@@ -3355,9 +3355,11 @@ mod tests {
             b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
-        assert!(response.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
-        // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。
-        assert_eq!(strip_date_lines(&response, 1).matches("Date").count(), 0);
+        // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。Date を除いた応答全体が一致する。
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
     }
 
     #[tokio::test]
@@ -3391,11 +3393,11 @@ mod tests {
             b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
-        assert!(
-            response.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
-            "shutdown 後の Upgrade は 503 で拒否されるはず（実際: {response}）"
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "shutdown 後の Upgrade は 503 で拒否されるはず"
         );
-        assert_eq!(strip_date_lines(&response, 1).matches("Date").count(), 0);
     }
 
     /// `on_request` 直後の `keep_alive` 算出時点では見えていなかった shutdown_flag を

@@ -164,12 +164,9 @@ async fn gated_rejection_response_is_correct_over_keep_alive_connection() {
         out.extend_from_slice(&buf[..n]);
     }
     let text = String::from_utf8(out).unwrap();
-    assert!(text.starts_with("HTTP/1.1 403"));
-    assert!(text.contains("Content-Length: 9\r\n"));
+    // 拒否応答にも Date が 1 つ付く。取り除いた残りが応答全体と完全一致する。
     assert_eq!(
-        text.matches("\r\nDate: ").count(),
-        1,
-        "拒否応答にも Date が 1 つ付く"
+        strip_date(text.as_bytes()),
+        Response::new(403, b"forbidden".to_vec()).serialize(false)
     );
-    assert!(text.ends_with("forbidden"));
 }

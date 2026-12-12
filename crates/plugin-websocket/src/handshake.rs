@@ -624,21 +624,34 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     }
 
-    /// `Date` 行（`Date: ` + 29 バイト + CRLF）がちょうど 1 つあることを確認する。
-    fn assert_one_date(text: &str) {
+    /// `Date: <IMF-fixdate>\r\n` 行をちょうど 1 つ取り除く（書式も検証）。完全一致比較用。
+    fn strip_date(text: &str) -> String {
         assert_eq!(text.matches("\r\nDate: ").count(), 1, "{text}");
-        let start = text.find("\r\nDate: ").unwrap() + 8;
-        let value = &text[start..text[start..].find("\r\n").unwrap() + start];
+        let start = text.find("\r\nDate: ").unwrap() + 2;
+        let end = start + text[start..].find("\r\n").unwrap() + 2;
+        let value = &text[start + 6..end - 2];
         assert!(value.len() == 29 && value.ends_with(" GMT"), "{value:?}");
+        format!("{}{}", &text[..start], &text[end..])
     }
 
     #[test]
     fn rejection_4xx_have_exactly_one_date_and_101_has_none() {
-        assert_one_date(&String::from_utf8(serialize_400()).unwrap());
-        assert_one_date(&String::from_utf8(serialize_426()).unwrap());
-        // 1xx は Date が任意（MAY）。付けない方針（RFC 9110 6.6.1）。
+        assert_eq!(
+            strip_date(&String::from_utf8(serialize_400()).unwrap()),
+            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(
+            strip_date(&String::from_utf8(serialize_426()).unwrap()),
+            "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\n\
+             Connection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        // 1xx は Date が任意（MAY）。付けない方針（RFC 9110 6.6.1）。101 全体が Date なしで一致する。
         let text = String::from_utf8(serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")).unwrap();
-        assert!(!text.contains("Date:"), "{text}");
+        assert_eq!(
+            text,
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        );
     }
 
     #[test]

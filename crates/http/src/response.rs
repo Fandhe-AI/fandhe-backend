@@ -716,7 +716,10 @@ impl Response {
     /// let mut buf = Vec::new();
     /// Response::new(200, b"hi".to_vec()).serialize_into_with_date(true, Some(&date), &mut buf);
     /// let text = String::from_utf8(buf).unwrap();
-    /// assert!(text.contains("Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 2\r\n"));
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 2\r\n\r\nhi"
+    /// );
     ///
     /// // 利用者設定の Date があれば重複させない。
     /// let mut buf = Vec::new();
@@ -725,8 +728,7 @@ impl Response {
     ///     .unwrap()
     ///     .serialize_into_with_date(true, Some(&date), &mut buf);
     /// let text = String::from_utf8(buf).unwrap();
-    /// assert_eq!(text.to_ascii_lowercase().matches("date:").count(), 1);
-    /// assert!(text.contains("date: custom\r\n"));
+    /// assert_eq!(text, "HTTP/1.1 200 OK\r\ndate: custom\r\nContent-Length: 0\r\n\r\n");
     /// ```
     pub fn serialize_into_with_date(
         &self,
@@ -861,7 +863,10 @@ impl Response {
     /// let date = HttpDate::from_unix_secs(0);
     /// let head = Response::empty(200).serialize_chunked_head_with_date(true, Some(&date));
     /// let text = String::from_utf8(head).unwrap();
-    /// assert!(text.contains("Date: Thu, 01 Jan 1970 00:00:00 GMT\r\nTransfer-Encoding: chunked\r\n"));
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n"
+    /// );
     /// ```
     #[must_use]
     pub fn serialize_chunked_head_with_date(
@@ -938,7 +943,10 @@ impl Response {
     /// let date = HttpDate::from_unix_secs(0);
     /// let head = Response::empty(200).serialize_streaming_head_http10_with_date(Some(&date));
     /// let text = String::from_utf8(head).unwrap();
-    /// assert!(text.contains("Date: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: close\r\n"));
+    /// assert_eq!(
+    ///     text,
+    ///     "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: close\r\n\r\n"
+    /// );
     /// ```
     #[must_use]
     pub fn serialize_streaming_head_http10_with_date(&self, date: Option<&HttpDate>) -> Vec<u8> {
@@ -1104,18 +1112,50 @@ mod tests {
     #[test]
     fn with_date_emits_exactly_one_date_on_all_three_paths() {
         let date = HttpDate::from_unix_secs(784_111_777);
-        let want = "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n";
         let res = Response::empty(200).with_content_type("text/plain");
         let mut buf = Vec::new();
         res.serialize_into_with_date(false, Some(&date), &mut buf);
-        let heads = [
+        // Content-Length 経路: ステータス行・全ヘッダ・空ボディまで完全一致。
+        assert_eq!(
             String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        // chunked ヘッド: 本文なしの経路のためヘッド終端の後は空。
+        assert_eq!(
             String::from_utf8(res.serialize_chunked_head_with_date(false, Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nTransfer-Encoding: chunked\r\n\
+             Connection: close\r\n\r\n"
+        );
+        // HTTP/1.0 ストリーミングヘッド: 同上。
+        assert_eq!(
             String::from_utf8(res.serialize_streaming_head_http10_with_date(Some(&date))).unwrap(),
-        ];
-        for text in heads {
-            assert_eq!(text.matches("Date:").count(), 1, "{text}");
-            assert!(text.contains(want), "{text}");
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+             Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn with_date_serializes_body_and_bodyless_statuses_exactly() {
+        let date = HttpDate::from_unix_secs(784_111_777);
+        let mut buf = Vec::new();
+        Response::new(200, b"hi".to_vec()).serialize_into_with_date(true, Some(&date), &mut buf);
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\
+             Content-Length: 2\r\n\r\nhi"
+        );
+        // 204・304 のチャンクヘッドは Transfer-Encoding を持たず、ヘッド終端の後が空。
+        for (status, reason) in [(204, "No Content"), (304, "Not Modified")] {
+            let head = Response::empty(status).serialize_chunked_head_with_date(true, Some(&date));
+            assert_eq!(
+                String::from_utf8(head).unwrap(),
+                format!(
+                    "HTTP/1.1 {status} {reason}\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n"
+                )
+            );
         }
     }
 
@@ -1126,20 +1166,18 @@ mod tests {
         let res = Response::empty(200).with_header("dAtE", "custom").unwrap();
         let mut buf = Vec::new();
         res.serialize_into_with_date(true, Some(&date), &mut buf);
-        let heads = [
+        assert_eq!(
             String::from_utf8(buf).unwrap(),
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(
             String::from_utf8(res.serialize_chunked_head_with_date(true, Some(&date))).unwrap(),
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        assert_eq!(
             String::from_utf8(res.serialize_streaming_head_http10_with_date(Some(&date))).unwrap(),
-        ];
-        for text in heads {
-            assert_eq!(
-                text.to_ascii_lowercase().matches("date:").count(),
-                1,
-                "{text}"
-            );
-            assert!(text.contains("dAtE: custom\r\n"), "{text}");
-            assert!(!text.contains("1970"), "{text}");
-        }
+            "HTTP/1.1 200 OK\r\ndAtE: custom\r\nConnection: close\r\n\r\n"
+        );
     }
 
     #[test]

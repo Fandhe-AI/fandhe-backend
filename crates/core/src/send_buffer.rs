@@ -103,11 +103,11 @@ mod tests {
         let wire = send_buf
             .serialize_response(&res, true, Some(&date))
             .to_vec();
-        let mut expected = Vec::new();
-        res.serialize_into_with_date(true, Some(&date), &mut expected);
-        assert_eq!(wire, expected);
-        let text = String::from_utf8(wire).unwrap();
-        assert!(text.contains("Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n"));
+        assert_eq!(
+            String::from_utf8(wire).unwrap(),
+            "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\
+             Content-Length: 7\r\n\r\npayload"
+        );
     }
 
     #[test]
