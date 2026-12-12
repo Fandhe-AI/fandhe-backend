@@ -6,7 +6,7 @@
 #              non_2xx, conn_errors, raw[]}（接続数の昇順。値は RUNS 回の中央値/合計済み）
 # meta.server_cpu_reason / loadgen_cpu_reason: 該当値が null のときの取得不可理由。
 
-def round2: . * 100 | round / 100;
+def round2: if . == null then null else . * 100 | round / 100 end;
 def cid: gsub("_"; "-");
 
 def cond($value; $thr; $op; $reason):

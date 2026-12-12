@@ -134,7 +134,7 @@ fi
 
 MANIFEST="${CRATE_DIR}/Cargo.toml"
 if [ "${SKIP_BUILD}" != "1" ]; then
-    cargo build --release --locked --manifest-path "${MANIFEST}" >&2 || cargo build --release --manifest-path "${MANIFEST}" >&2
+    cargo build --release --locked --manifest-path "${MANIFEST}" >&2
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-}"
 if [ -z "${TARGET_DIR}" ]; then
