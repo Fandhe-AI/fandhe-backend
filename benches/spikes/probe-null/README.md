@@ -108,3 +108,32 @@ io_uring が使えない場合（sysctl `kernel.io_uring_disabled`・seccomp 等
    L1 の差の内訳表（fandhe − tokio）は判定ワーカ数の行だけ出す。
 4. 曲線が早く寝る場合は共有状態の競合を疑う。
 5. `result.md` 末尾の判定表（計画の分岐表）を手で埋める。
+
+## 関数単位のプロファイル（#1101）
+
+fandhe と tokio 版の CPU 差を、perf record のサンプルで項目別（拡張点・ハンドラ Box・時刻・Date・
+直列化・パース・ランタイム I/O 等）に分ける。`perf stat` だけの `run-probe.sh` を補う。
+
+```bash
+# 計測専用の privileged コンテナ（Linux。macOS は OrbStack 等）で。perf と oha・jq が要る。
+RUSTFLAGS="-C force-frame-pointers=yes" CARGO_TARGET_DIR=<fp 用 target> \
+  CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+  cargo build --release --example core-bench -p fandhe-backend-core        # vDSO 按分用（任意）
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --example core-bench -p fandhe-backend-core
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+  cargo build --release --locked --manifest-path benches/spikes/probe-null/Cargo.toml --bin probe-tokio
+FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench> \
+  bash benches/spikes/probe-null/profile-l1.sh      # 結果は out/<UTC>/profile/summary.{json,md}
+```
+
+- サーバと oha を `taskset` で別 CPU に固定する。サンプル採取なしの区間で user / sys の µs/req を測り
+  （perf の負荷を混ぜない）、同条件で `perf record -g dwarf` を取って `perf-fold.awk` で畳む。
+- 分類は `l1-buckets.tsv`（上から最初に一致した規則。ジェネリクス引数を除いた名前と srcfile で照合、
+  どれにも当たらない葉は呼び出し元へ辿る）。`classify-l1.sh` が項目別の合計と上位シンボルを JSON にする。
+- debuginfo は `line-tables-only` で足りる（生成コードは変わらない）。LTO で拡張点の判定などは
+  インライン展開されるため、dwarf のインライン連鎖で分ける。
+- dwarf は vDSO の `clock_gettime` の呼び出し元を復元できない環境がある（arm64 で確認）。その分は
+  `FANDHE_FP_BIN`（frame pointer 有効）の fp 採取から求めた date の割合で date と time に按分する。
+  なければ全て time に入る。
+- `cycles:u` が使えない VM では `cpu-clock:u`（user 限定で採れなければ計測を中止する）。arm64 の VM 上の値は項目の相対比だけが参考で、絶対値に意味はない。
+- 自己テストは `scripts/tests/run-bench-l1-profile-tests.sh`（CI 非対象）。

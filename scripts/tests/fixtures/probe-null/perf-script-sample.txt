@@ -1,0 +1,10 @@
+tokio-rt-worker 11930     200040 
+	           42e40 real_sym
+  /home/x/src/a.rs:10
+	           42e40 inner<u8>
+  /home/x/src/a.rs:10 (inlined)
+	           42e40 outer
+  /home/x/src/b.rs:20 (inlined)
+	           ee264 recv
+  /usr/src/c.rs:5
+
