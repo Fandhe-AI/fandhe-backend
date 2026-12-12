@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 /// [`BodyWriter`] の doc を参照。小さすぎるとチャンクごとの往復コストが
 /// 増え、大きすぎるとバックプレッシャの効きが弱まりサーバ側バッファ上限が
 /// 緩む。8 は「数チャンク分のパイプライン化を許しつつ上限を小さく保つ」妥協値。
-const DEFAULT_CHANNEL_CAPACITY: usize = 8;
+pub(crate) const DEFAULT_CHANNEL_CAPACITY: usize = 8;
 
 /// [`BodyWriter`] から [`StreamingResponse`] へ送られる 1 メッセージ。
 ///

@@ -332,6 +332,8 @@ PoC-9（`docs/spec/03-poc/ai-first-maintainability/README.md`）では、HTTP �
 - OWASP Top 10 観点（入力検証・認証認可・インジェクション・リソース枯渇・
   暗号/シークレット管理・可観測性）は
   [security.md](.claude/rules/security.md) を正とする
+- 既定の DoS 上限・タイムアウトを変える PR は `crates/core/tests/golden/limits.golden` を更新し、
+  変更理由を PR 本文に書く。非テストコードの無制限値は `limits-package-check` ジョブが検出する
 - pay-for-what-you-use（feature 無効時の依存・コード・`unsafe`・バイナリ増ゼロ）は
   [pay-for-what-you-use.md](.claude/rules/pay-for-what-you-use.md) を正とする
 - WebRTC（`plugin-webrtc` / `plugin-webrtc-proxy`）の安全性方針の詳細（プロセス分離等）は
@@ -716,7 +718,7 @@ Codex は本ファイルを自動読込する。Codex code review は既定で P
   - `skills-lock.json` は Agent Skill の lock であり、ビルド・テストの依存の lock ではない。省く step が
     読むスクリプトとコードは `.agents/`・`.claude/`・`skills-lock.json`・`CLAUDE.md`・`AGENTS.md` を読まない
     （2026-11-28 に `git grep` で確認）。読むようにするときは、同じ PR で skip-globs から外す
-  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（unsafe のラチェットと
+  - 依存の監査（`dep-audit` の `cargo audit`・`cargo deny`）、`unsafe-triage`（依存込みの unsafe のラチェットと実験 feature の漏れ検査、
     `AGENTS.md`・`ci.yml` を読むセルフテスト）、`actionlint`、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
     `webrtc-e2e`、`docs-site-build`、`microbench` は PR でも省かない。チェックサム検証・署名・権限の判定、
     シンボル検査、SHA 固定検査、シークレット・fork 経路に関する検査を弱めない（省く step の判定の条件・対象も

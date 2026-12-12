@@ -39,6 +39,8 @@ individual ジョブ名を required status check として個別に登録する�
 - **判定対象**: REQ-14 が明記する 3 条件（`fmt` / `clippy` / `test`）に加え、
   - `doc`（TASK-11.2-2、#76: `missing_docs` + rustdoc lint の機械強制）
   - `dep-audit`（TASK-15.2、#17: 依存監査、REQ-15）
+  - `limits-package-check`（イシュー #1087: 既定の DoS 上限の golden 固定・無制限値の検出・公開物への
+    benches 等の混入検査。`ci-complete` の `needs` と判定に組み込み、ruleset への個別登録は未実施）
 
   も CI 上の既存の品質ゲートであるため判定に含める。「CI が全て通過」を実質的な意味で
   満たすには、spec が明記した 3 条件だけでなくリポジトリが実際に運用している全ゲートを

@@ -8,6 +8,40 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/refs` へ xitca-ref を追加（イシュー #1082、standalone workspace のみ）
+
+`benches/refs`（standalone workspace、root から exclude 済み）に比較対象 `xitca-ref` を追加した。
+root workspace の依存グラフ・公開 15 クレートには影響しない（`cargo tree --workspace` に
+xitca は現れない）。may-minihttp は比較対象にしない（理由は `benches/README.md`）。
+
+- 追加クレート: `xitca-ref`（`xitca-web =0.8.3` + `json` / `params` feature、`serde`、
+  `serde_json`）。`=` 完全一致で固定、推移依存は `Cargo.lock` で固定（git 依存なし）
+- `Cargo.lock`: 追加のみで、既存パッケージの版変更なし
+- unsafe（`cargo geiger` 0.13.0、2026-12-12）: xitca-ref は 34 パッケージで used の unsafe
+  関数 120・式 7,408（xitca 系 6 クレートは forbid で 0、`xitca-unsafe-collection` 2 / 237）。
+  参照実装自体は `#![forbid(unsafe_code)]`。詳細は `benches/README.md`「xitca-ref の出典と比較条件」
+- ライセンス: `xitca-web` は Apache-2.0。許可リストの追加は不要
+- 依存監査: `cargo deny ... check --config benches/refs/deny.toml` は `deny.toml` 無変更で
+  通過（advisories・bans・licenses・sources ok、2026-12-12 再確認）。xitca 由来の新規勧告はない
+- 受容した項目: なし
+
+## 2026-12-12 — 依存込みの unsafe 計数と `deny.toml` の `bans`（アロケータ・io_uring・別ランタイム）
+
+- `scripts/unsafe-triage.sh` が公開 member から normal・build 辺で到達する依存 292 パッケージのソースも走査する
+  （`scripts/unsafe-deps-baseline.json`、unsafe を持つ crate 153 件・合計 48215 箇所。dev 辺・`publish = false`
+  起点は除く。windows 等の全 target を含むためホスト非依存）。テキスト走査の限界はスクリプト冒頭に記載
+- `deny.toml` の `[bans] deny` に mimalloc・jemalloc 系・snmalloc 系・io-uring・tokio-uring・rio・glommio・monoio・
+  may・compio・async-std・smol を追加。いずれも root の全 feature・全 target のグラフに無いことを
+  `cargo tree --workspace --all-features --target all -i` で確認済み。`async-io`・`polling`・`futures-lite` は
+  async-graphql 経由で既存のため対象外、`stats_alloc` は計測用のため対象外
+- 実測（cargo-deny 0.19.4）: root で `scripts/dep-audit.sh` と `benches/microbench` を root の deny.toml で検査し
+  いずれも bans ok。陰性: 外部の一時 crate が `io-uring` に依存すると `bans FAILED`。`wrappers = ["probe"]` で
+  直接の親を許可すると ok、別名の wrappers では FAILED
+- 結論: 公開クレートからの禁止は root `deny.toml` で実現できる。benches からだけ許す点は、`benches/refs`・
+  `benches/spikes` が root から exclude された別 workspace（専用 deny.toml）で構造上隔離され、root の bans は
+  効かないことで満たす。`benches/microbench` は root の deny.toml を再利用するため、候補が必要になったら
+  専用 deny.toml へ分けるか `wrappers` で許す
+
 ## 2026-12-12 — `benches/spikes/probe-null`（standalone workspace）に monoio とその推移依存を新規導入（上限プローブ、PR #1066 codex-review 指摘 P1 対応）
 
 `benches/spikes/probe-null`（`benches/microbench`・`benches/refs` と同パターンの standalone workspace、

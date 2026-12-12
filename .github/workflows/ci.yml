@@ -642,11 +642,21 @@ jobs:
         with:
           toolchain: stable
 
-      - name: unsafe-triage.sh（baseline 比較・SAFETY コメント検査）
+      # 依存 crate の unsafe 計数（unsafe-triage.sh）が依存ソースを走査するため取得する。
+      - name: cargo fetch（依存ソースの取得）
+        run: cargo fetch --locked
+
+      - name: unsafe-triage.sh（baseline 比較・依存込みの unsafe ラチェット・SAFETY コメント検査）
         run: bash scripts/unsafe-triage.sh
+
+      - name: unstable-feature-check.sh（実験 feature の漏れ検査）
+        run: bash scripts/unstable-feature-check.sh
 
       - name: run-triage-tests.sh（audit/unsafe トリアージロジックのセルフテスト）
         run: bash scripts/tests/run-triage-tests.sh
+
+      - name: run-unstable-feature-tests.sh（実験 feature 漏れ検査のセルフテスト）
+        run: bash scripts/tests/run-unstable-feature-tests.sh
 
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh
@@ -1027,6 +1037,35 @@ jobs:
   # （scripts/fuzz.sh の PINNED_NIGHTLY と同じパターン）。schedule（日次 dep-audit のみを
   # 走らせる方針）からは除外する（無駄なジョブ実行を避ける原則、.claude/rules/ci.md）。
   # --------------------------------------------------
+  limits-package-check:
+    name: 既定上限・公開物の検査
+    # 非テストコードの無制限値と、公開物（cargo package --list）への benches・スパイク混入を検査する
+    # （イシュー #1087）。ビルドを伴わず registry index の取得のみのためキャッシュは使わない。
+    # 既定上限の golden 固定は test ジョブ内の crates/core/tests/limits_golden.rs が担う。
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+
+      - name: 無制限値の混入検査
+        run: bash scripts/unbounded-limits-check.sh
+
+      - name: 無制限値検査のセルフテスト
+        run: bash scripts/tests/run-unbounded-limits-tests.sh
+
+      - name: 公開物の混入検査（cargo package --list）
+        run: bash scripts/package-contents-check.sh
+
+      - name: 公開物検査のセルフテスト
+        run: bash scripts/tests/run-package-contents-tests.sh
+
   actionlint:
     name: actionlint（ワークフロー静的検証）
     # public 化に伴う組織 runner 方針（Fandhe-AI/actions リポジトリの docs/runner-policy.md）
@@ -1552,7 +1591,7 @@ jobs:
     # 影響しない）。
     # 完遂判定の対象外（required check としては pull_request/push イベントのみを想定する）。
     if: ${{ always() && github.event_name != 'schedule' }}
-    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build]
+    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build, limits-package-check]
     timeout-minutes: 5
     steps:
       - name: 完遂判定（全 needs ジョブが success であること）
@@ -1575,6 +1614,7 @@ jobs:
           RESULT_OPENAPI_TS: ${{ needs.openapi-ts.result }}
           RESULT_ACTIONLINT: ${{ needs.actionlint.result }}
           RESULT_DOCS_SITE_BUILD: ${{ needs.docs-site-build.result }}
+          RESULT_LIMITS_PACKAGE_CHECK: ${{ needs.limits-package-check.result }}
         run: |
           set -euo pipefail
           ok=1
@@ -1589,7 +1629,8 @@ jobs:
                       "openapi-two-stage:${RESULT_OPENAPI_TWO_STAGE}" \
                       "openapi-ts:${RESULT_OPENAPI_TS}" \
                       "actionlint:${RESULT_ACTIONLINT}" \
-                      "docs-site-build:${RESULT_DOCS_SITE_BUILD}"; do
+                      "docs-site-build:${RESULT_DOCS_SITE_BUILD}" \
+                      "limits-package-check:${RESULT_LIMITS_PACKAGE_CHECK}"; do
             job="${pair%%:*}"; result="${pair#*:}"
             echo "${job}: ${result}"
             # skipped / cancelled / failure はすべて未完遂として扱う（fail-closed）

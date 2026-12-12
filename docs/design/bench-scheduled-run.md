@@ -148,7 +148,7 @@ CI に常設されておらず**、2026-07-18 の再計測 PASS（`benches/repor
 2. `bench-regression` ラベルで Issue を自動起票する（`.claude/rules/
    improvement-proposal.md` の「自動レイヤ（承認不要）」に該当する、フレームワーク
    自身の自動監査機構）。ラベル冪等作成・重複判定・起票は共通部品
-   `Fandhe-AI/actions/idempotent-issue`（SHA 固定）呼び出しへ委譲する
+   `Fandhe-AI/actions/idempotent-issue`（`@latest`）呼び出しへ委譲する
    （イシュー #539。本 workflow 側はタイトル・本文の組み立てのみ担う 2 ステップ
    構成）。`ci.yml` dep-audit ジョブの `audit-triage` 起票は advisory ID ごとの
    可変回数ループを伴うため同置換の対象外（`ci.yml` 側に現行シェル実装を残置）。

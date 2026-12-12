@@ -153,7 +153,9 @@ fandhe-backend/
 │   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
 │   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
 │   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
-│   │   └── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
+│   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
+│   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
+│   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
 │   │                            # 利用側で差し替え可能な診断シンク `Server::diagnostics` へ
@@ -162,6 +164,8 @@ fandhe-backend/
 │   │                            # 採用した理由・panic 境界・grace 超過 2 箇所での通知順序
 │   │                            # 変更（強制クローズ確定後に通知）・将来の `tracing` 転送
 │   │                            # シンク同梱案を記録）
+│   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、イシュー #1064、
+│   │   │                        # PR #1162）の設計判断と拡張点閉包の理由記載
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
 │   │                        # チュートリアル、TASK-11.5 / #95）。「どう作るか」の docs/design/ とは
 │   │                        # 責務分離、「どう使うか」を扱う。`jwks-refresh.md`（JWKS 取り直し）・
@@ -1117,6 +1121,11 @@ fandhe-backend/
 │   │                                    # 比較で退行を検知する。`--check`（ベースライン比較、
 │   │                                    # ci.yml `microbench` ジョブが使用）・
 │   │                                    # `--update-baseline`（レビュー承認前提）に対応
+│   ├── bench-adversarial.sh            # M4 敵対的負荷（slowloris・読まない pipelining・巨大ヘッダ・
+│   │                                    # 接続保持）の計測ハーネス（イシュー #1085）。loopback のリテラル
+│   │                                    # IP 限定のガード付き。結果 JSON（スキーマ v1）を出力し判定は持たない。
+│   │                                    # 攻撃クライアントは `lib/adversarial_client.py`、セルフテストは
+│   │                                    # `scripts/tests/run-bench-adversarial-tests.sh`
 │   ├── validate-result.sh              # 結果 JSON（`schema/bench-result-v1.schema.json`、イシュー #1079）の
 │   │                                    # スキーマ + 意味検査の入口（前提: python3 と pin 済み
 │   │                                    # `jsonschema`、自動導入なし）。サンプルは `schema/examples/v1/`
@@ -1124,7 +1133,7 @@ fandhe-backend/
 │   │                                    # `benches/out/<run-id>/`。セルフテストは
 │   │                                    # `scripts/tests/run-bench-result-schema-tests.sh`
 │   ├── bench-compare.sh                # 他フレームワーク横並び比較（axum-ref / core-bench /
-│   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref を `NAME=BIN` で受け、
+│   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref・xitca-ref を `NAME=BIN` で受け、
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
@@ -1141,7 +1150,7 @@ fandhe-backend/
 │   │                                    # CI 非対象・公開クレート非依存）。accept したソケットを `into_std` /
 │   │                                    # `from_std` で別ランタイム（`LocalRuntime`）へ渡せるかを検証する。結果は
 │   │                                    # `benches/reports/issue1097-s1-handoff-preflight.md`
-│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex、standalone
+│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex / xitca-web、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）
@@ -1180,7 +1189,13 @@ fandhe-backend/
 │   ├── README.md                      # 使い方・前提ツール・CI との対応
 │   ├── help.sh                        # Make 非依存の操作一覧（`make help` と手動同期）
 │   ├── hooks.sh                       # lefthook install（`make hooks` / `make setup` から）
+│   ├── unbounded-limits-check.sh      # 非テストコードの無制限値検出 + 許可リスト、package-contents-check.sh は
+│   │                                    # `cargo package --list` への benches 等の混入検査（ci.yml `limits-package-check`、イシュー #1087。
+│   │                                    # 既定上限の golden は `crates/core/tests/limits_golden.rs`・`Server::limits`）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
+│   ├── unstable-feature-check.sh      # 実験 feature（`unstable-*`）の漏れ検査（`cargo tree --format {f}`、0 件でも実行・判定不能は FAIL、
+│   │                                    # ci.yml unsafe-triage ジョブ、イシュー #1088）。`unsafe-triage.sh` は依存 crate 込みの unsafe ラチェット
+│   │                                    # （`unsafe-deps-baseline.json`）も担う。`deny.toml` の `bans` でアロケータ・io_uring・別ランタイムを禁止
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、
 │   │                                    # セルフテストは tests/run-ci-cache-tests.sh。方針は .claude/rules/ci.md）
