@@ -170,7 +170,7 @@ if [ -n "${REJECT_SERVER_BIN:-}${REJECT_LOAD_BIN:-}" ]; then
     SERVER_BIN="${REJECT_SERVER_BIN}"
     LOAD_BIN="${REJECT_LOAD_BIN}"
 fi
-[ -x "${SERVER_BIN}" ] && [ -x "${LOAD_BIN}" ] || { echo "エラー: ビルド成果物が見つからない: ${TARGET_DIR}/release" >&2; exit 1; }
+[ -x "${SERVER_BIN}" ] && [ -x "${LOAD_BIN}" ] || { echo "エラー: 実行可能なバイナリが見つからない: ${SERVER_BIN} / ${LOAD_BIN}" >&2; exit 1; }
 
 # --- サーバ起動・後始末 ----------------------------------------------------------------------
 

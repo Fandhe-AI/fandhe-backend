@@ -127,6 +127,14 @@ gen "${TMP}/short" '{"mult": {"derived-flags": {"cpu": 0.90}}, "drop": {"derived
 analyze "${TMP}/short" >"${TMP}/short.json"
 check "有効セッション数が予定数に満たなければ判定不能" [ "$(verdict "${TMP}/short.json" derived-flags)" = undeterminable ]
 
+gen "${TMP}/excl" '{}'
+jq -c --argjson n "$(jq -s '[.[] | select(.arm == "base-aa")][0].session' "${TMP}/excl/sessions.jsonl")" \
+    'if .arm == "base-aa" and .session == $n then .points |= map(.worker_util = 0.1) else . end' "${TMP}/excl/sessions.jsonl" >"${TMP}/excl/s.tmp"
+mv "${TMP}/excl/s.tmp" "${TMP}/excl/sessions.jsonl"
+analyze "${TMP}/excl" >"${TMP}/excl.json"
+jcheck "base-aa の除外計数は 1 セッションにつき 1 回だけ数える" "${TMP}/excl.json" \
+    '[.excluded["base-aa"][] | .unsaturated] | all(. == 1)'
+
 # --- 決定性・T_ref・出力 ---
 analyze "${TMP}/go" >"${TMP}/go2.json"
 check "同じ入力から同じ JSON がバイト単位で出る" cmp -s "${TMP}/go.json" "${TMP}/go2.json"
@@ -201,7 +209,7 @@ release_exclusive_lock() { return 0; }
 wait_for_quiescence() { [ ! -f "${S3_TEST_BLOCK:-/nonexistent}" ]; }
 LOAD1_MAX=1.0
 EOF
-export S3_RUN_PROBE="${TMP}/probe-stub.sh" S3_BENCH_REJECT="${TMP}/reject-stub.sh" S3_EXCLUSIVE_LIB="${TMP}/excl.sh" S3_ANALYZE_ARGS="--boot 200"
+export S3_RUN_PROBE="${TMP}/probe-stub.sh" S3_BENCH_REJECT="${TMP}/reject-stub.sh" S3_EXCLUSIVE_LIB="${TMP}/excl.sh" S3_BOOT_ITERS=200
 export LOAD1_MAX=1.0
 RUN="${TMP}/run"
 bash "${S3}" run --run-dir "${RUN}" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 9 --max-sessions 4 >"${TMP}/run.out" 2>&1 || cat "${TMP}/run.out" >&2

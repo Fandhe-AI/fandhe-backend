@@ -331,9 +331,7 @@ def m1_saturation(sessions, arm, rounds):
             invalid += 1
         pts.append(p)
     busy = [p["machine"]["busy_pct"] for p in pts if (p.get("machine") or {}).get("busy_pct") is not None]
-    ncpu = None
-    lg = [100.0 * p["oha_cores"] / ncpu for p in pts if p.get("oha_cores") is not None] if ncpu else []
-    return pts, invalid, busy, lg
+    return pts, invalid, busy
 
 
 def cond(value, thr, op, reason):
@@ -379,7 +377,7 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
     w, c = JUDGE_POINT
     excl = {}
     ncpu = env.get("ncpu") if aa.is_int(env.get("ncpu")) and env.get("ncpu") > 0 else None
-    pts, invalid, busy, _ = m1_saturation(sessions, arm, rounds)
+    pts, invalid, busy = m1_saturation(sessions, arm, rounds)
     lg = [100.0 * p["oha_cores"] / ncpu for p in pts if ncpu and p.get("oha_cores") is not None]
     srv = median_of(busy)
     lgv = median_of(lg)
@@ -492,14 +490,15 @@ def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
 
     for sk, key, kind, extra in specs:
         base = vals(BASE, kind, key, extra)
+        aa_v = vals(BASE_AA, kind, key, extra)  # 除外計数が二重にならないよう 1 回だけ評価する
         n_expected = rounds5 if kind == "m5" else rounds
         if kind != "m13r":
             ref = t_ref.get(key) if kind == "m13" and key in t_ref else None
-            ths[sk] = threshold(base, vals(BASE_AA, kind, key, extra), n_expected, "%s:mde:%s" % (seed, sk), boot, ref)
+            ths[sk] = threshold(base, aa_v, n_expected, "%s:mde:%s" % (seed, sk), boot, ref)
         for a in arms:
             if a == BASE:
                 continue
-            stats[a][sk] = ratio_stats(base, vals(a, kind, key, extra), "%s:ci:%s:%s" % (seed, a, sk), boot)
+            stats[a][sk] = ratio_stats(base, aa_v if a == BASE_AA else vals(a, kind, key, extra), "%s:ci:%s:%s" % (seed, a, sk), boot)
     items = []
     for arm, issue, name in ITEMS:
         if arm not in arms:

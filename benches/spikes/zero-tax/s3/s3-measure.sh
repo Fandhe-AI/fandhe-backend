@@ -10,7 +10,7 @@
 # - 静穏確認は毎セッション直前に通す。未達は BLOCKED（exit 2）で、resume で続きから再開する
 # - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED・前提エラー・使い方の誤り
 # - 環境変数: S3_WORKERS_LIST S3_CONNS_LIST S3_M5_SWEEP S3_M5_PATHS S3_SERVER_CPUS S3_LOADGEN_CPUS
-#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB（後ろ 3 つはテスト用）
+#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB S3_BOOT_ITERS（後ろ 4 つはテスト用。S3_BOOT_ITERS は analyze のブートストラップ回数で整数のみ）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,7 +53,7 @@ check_path() { # <path> <名前>
 }
 check_run_files() {
     local f
-    for f in bin sessions m5 sessions.jsonl m5.jsonl schedule.json meta.json meta.json.tmp meta.merged.json blocked.jsonl last.log; do
+    for f in bin sessions m5 manifest.json sessions.jsonl m5.jsonl schedule.json meta.json meta.json.tmp meta.merged.json blocked.jsonl last.log; do
         [ ! -L "${RUN_DIR}/${f}" ] || die "run-dir 内の ${f} が symlink"
     done
     for f in sessions m5 bin; do
@@ -123,9 +123,10 @@ case "${MODE}" in
         jq --argjson b "${blocked:-0}" '.harness.blocked_events = $b' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.merged.json"
         targs=()
         [ -z "${T_REF}" ] || targs=(--t-ref "${T_REF}")
+        if [ -n "${S3_BOOT_ITERS:-}" ]; then int_arg S3_BOOT_ITERS "${S3_BOOT_ITERS}"; targs+=(--boot "${S3_BOOT_ITERS}"); fi
         py analyze --sessions "${RUN_DIR}/sessions.jsonl" --m5 "${RUN_DIR}/m5.jsonl" --meta "${RUN_DIR}/meta.merged.json" \
             --manifest "${RUN_DIR}/manifest.json" --schedule "${RUN_DIR}/schedule.json" --seed "${SEED}" --out-dir "${V1_DIR}" \
-            ${S3_ANALYZE_ARGS:-} "${targs[@]+"${targs[@]}"}" >"${OUT}.tmp"
+            "${targs[@]+"${targs[@]}"}" >"${OUT}.tmp"
         mv "${OUT}.tmp" "${OUT}"
         rm -f "${RUN_DIR}/meta.merged.json"
         # 腕ごとの結果 JSON をスキーマ v1 で検証する（前提がなければ検証していないと明示する）。
