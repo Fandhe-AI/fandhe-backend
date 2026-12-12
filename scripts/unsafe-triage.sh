@@ -213,9 +213,14 @@ while IFS=$'\t' read -r dname dver ddir; do
     [ -n "${dname}" ] || continue
     [ -d "${ddir}" ] || dep_fail "依存 ${dname} ${dver} のソースが見つかりません: ${ddir}（cargo fetch --locked を実行してください）"
     dep_scanned=$((dep_scanned + 1))
+    # 該当なし（grep 終了コード 1）と走査失敗（find 非 0・grep 2 以上・xargs 失敗）を区別する。
+    # grep 側で終了コード 1（該当なし）だけを 0 に読み替え、2 以上（読み取りエラー等）は xargs 経由で非 0 に残す。
+    scan_rc=0
     hits="$(find "${ddir}" -type f -name '*.rs' \
         -not -path "${ddir}/tests/*" -not -path "${ddir}/benches/*" -not -path "${ddir}/examples/*" -print0 \
-        | LC_ALL=C xargs -0 -r grep -HnE "${UNSAFE_PATTERN}" 2>/dev/null || true)"
+        | LC_ALL=C xargs -0 -r sh -c 'grep -HnE "$0" "$@"; rc=$?; [ "${rc}" -eq 1 ] && rc=0; exit "${rc}"' "${UNSAFE_PATTERN}"; \
+        exit_codes=("${PIPESTATUS[@]}"); [ "${exit_codes[0]}" -eq 0 ] && [ "${exit_codes[1]}" -eq 0 ])" || scan_rc=$?
+    [ "${scan_rc}" -eq 0 ] || dep_fail "依存 ${dname} ${dver} のソース走査に失敗しました（読み取りエラー等、判定不能）: ${ddir}"
     n="$(printf '%s' "${hits}" | grep -c . || true)"
     printf '%s\t%s\t%s\n' "${dname}" "${dver}" "${n}" >> "${DEPS_TSV}"
     if [ "${n}" -gt 0 ]; then
@@ -289,6 +294,13 @@ deps_decreased=0
 dep_names_out="$(jq -r --slurpfile b "${DEPS_BASELINE_FILE}" -n \
     --slurpfile c "${DEPS_JSON}" '($c[0] + $b[0]) | keys[]')" \
     || dep_fail "依存ベースライン ${DEPS_BASELINE_FILE} の解析に失敗しました（不正な JSON、判定不能）"
+# 比較前に両ベースラインの構造を検証する（各エントリの unsafe_count が非負整数のオブジェクト）。
+# 文字列・null だと整数比較が if 条件内でエラーになり増加検出を黙ってスキップするため（fail-closed）。
+for _f in "${DEPS_BASELINE_FILE}" "${DEPS_JSON}"; do
+    jq -e 'type == "object" and all(.[]; type == "object" and (.unsafe_count | type == "number" and . >= 0 and . == floor))' \
+        "${_f}" > /dev/null \
+        || dep_fail "依存ベースライン/計数 ${_f} の形式が不正です（各 crate に非負整数の unsafe_count が必要。判定不能）"
+done
 dep_names=()
 if [ -n "${dep_names_out}" ]; then
     mapfile -t dep_names <<< "${dep_names_out}"

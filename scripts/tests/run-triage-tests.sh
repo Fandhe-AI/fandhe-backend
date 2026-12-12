@@ -350,6 +350,22 @@ write_meta "${WD}" null depa:1.0.0:null
 echo '{ broken' > "${WD}/scripts/unsafe-deps-baseline.json"
 run_dep_case "${WD}"
 assert_exit_code "依存ベースラインが不正 JSON なら fail-closed で非 0" 1 "${CODE}"
+
+echo '{"depa":{"unsafe_count":"0"}}' > "${WD}/scripts/unsafe-deps-baseline.json"
+run_dep_case "${WD}"
+assert_exit_code "依存ベースラインの unsafe_count が文字列なら fail-closed で非 0" 1 "${CODE}"
+echo '{"depa":{"unsafe_count":null}}' > "${WD}/scripts/unsafe-deps-baseline.json"
+run_dep_case "${WD}"
+assert_exit_code "依存ベースラインの unsafe_count が null なら fail-closed で非 0" 1 "${CODE}"
+
+# 読めないソースディレクトリは「該当なし」でなく走査失敗として非 0（root 実行時は検証不能のため除外）
+if [ "$(id -u)" -ne 0 ]; then
+    echo '{}' > "${WD}/scripts/unsafe-deps-baseline.json"
+    chmod 000 "${WD}/deps/depa-1.0.0/src"
+    run_dep_case "${WD}"
+    chmod 755 "${WD}/deps/depa-1.0.0/src"
+    assert_exit_code "依存ソースが読めない場合は fail-closed で非 0" 1 "${CODE}"
+fi
 rm -rf "${WD}"
 
 echo
