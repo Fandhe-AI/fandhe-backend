@@ -65,9 +65,15 @@ bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
 
 ## 確実な停止（多段）
 
-1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行
+1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行。
+   単独の `create` も、途中（2 台目の作成失敗・中断）で失敗した場合は作成済みの資源をラベルで削除します
+   （成功時のみ残す）。run-id は作成前に標準出力へ出します
 2. **VM 自身の上限**: `--max-run-duration` + `--instance-termination-action=DELETE`。手元の機械やスクリプトが落ちても自動削除
-3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`（手元の watchdog の残り時間から算出）
+3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`（手元の watchdog の残り時間と、
+   VM の作成時刻 + `max-run-duration` から求めた残り寿命の小さい方から算出）。
+   `measure` は残り寿命が 150 秒未満なら計測を始めず失敗します（`create` から時間が経った run-id への
+   単独 `measure` は新しい run-id で作り直してください）。`BENCH_WATCHDOG_SECONDS` はセルフテスト専用の
+   上書きで通常は設定しません（1 以上のみ許可）
 4. **残存 0 件の確認**: `verify-clean`（ラベルと名前の接頭辞で instances・disks・addresses・resource-policies を確認）。
    過去ランの消し忘れは `verify-clean --all` で検出
 

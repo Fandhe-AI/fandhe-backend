@@ -28,6 +28,7 @@ STATE="${STUB_LOG}.vms"
 case "$*" in
   *"instances create"*) : >"${STATE}" ;;
   *"instances delete"*) rm -f "${STATE}" ;;
+  *"instances describe"*creationTimestamp*) echo $(($(date +%s) - ${STUB_CREATED_AGO:-60})) ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
     # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
@@ -87,6 +88,7 @@ rej "予算 10 USD 超の指定" BENCH_GCP_RUN_BUDGET_USD=11
 rej "timeout が max-run 以上" BENCH_RUN_TIMEOUT=4h
 rej "不正な run-id" BENCH_RUN_ID='r;rm'
 rej "大文字の run-id" BENCH_RUN_ID=RTEST
+rej "watchdog 0 秒" BENCH_WATCHDOG_SECONDS=0
 rej "不正なプロジェクト" BENCH_GCP_PROJECT='a;b'
 
 # --- 正常な create ---
@@ -94,6 +96,30 @@ reset
 runner bash "${RUN}" create >/dev/null 2>&1
 check "create 成功" test $? -eq 0
 check "create: instances create が 2 回" test "$(grep -c 'instances create' "${LOG}")" -eq 2
+
+# --- 単独 create の失敗時後始末・run-id の事前出力 ---
+reset
+out="$(runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" create 2>/dev/null)"
+check "create 2 台目失敗: 非 0" test $? -ne 0
+check "create 2 台目失敗: 作成済み VM を削除" grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"
+check "create 2 台目失敗: run-id を出力" test "${out}" = rtest
+reset
+out="$(env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+  STUB_FAIL_ON="instances create" bash "${RUN}" create 2>/dev/null)"
+check "自動生成 run-id は作成失敗でも出力される" test -n "$(grep -E '^r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' <<<"${out}")"
+reset
+runner bash "${RUN}" create >/dev/null 2>&1
+check "create 成功時は削除しない" bash -c "! grep -q 'instances delete' '${LOG}'"
+
+# --- measure は VM の残り寿命を上限にする ---
+reset
+runner STUB_CREATED_AGO=14300 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "残り寿命不足: measure は非 0" test $? -ne 0
+check "残り寿命不足: bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+reset
+runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "残り寿命 1000 秒: 成功" test $? -eq 0
+check "残り寿命から計測の timeout を算出" grep -Eq 'kill-after=30s 8[5-8][0-9]s' "${LOG}"
 
 # --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
 cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }

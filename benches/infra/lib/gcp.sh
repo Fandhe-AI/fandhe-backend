@@ -5,7 +5,8 @@
 bi_log() { printf '[bench-infra] %s\n' "$*" >&2; }
 bi_die() { local code="$1"; shift; printf '[bench-infra] エラー: %s\n' "$*" >&2; exit "$code"; }
 
-# 検証済みの値だけを後段へ渡すための共通ヘルパ。第 3 引数以降は説明。
+# 検証済みの値だけを後段へ渡すための共通ヘルパ。引数は <名前> <値> <許可正規表現> の 3 つ。
+# 値が正規表現に一致しなければ名前付きで exit 2 する。
 bi_require_match() {
   local name="$1" value="$2" regex="$3"
   [[ "$value" =~ $regex ]] || bi_die 2 "${name} の形式が不正です（許可: ${regex}）"
@@ -84,7 +85,8 @@ bi_load_config() {
     bi_die 2 "BENCH_GCP_RUN_BUDGET_USD は 0 超 10 以下（#1076 の上限）です: ${BI_BUDGET}"
 
   BI_WATCHDOG_SEC="${BENCH_WATCHDOG_SECONDS:-$((BI_TIMEOUT_MIN * 60))}" # テスト専用の上書き
-  bi_require_match BENCH_WATCHDOG_SECONDS "$BI_WATCHDOG_SEC" '^[0-9]{1,6}$'
+  # 0 だと即時に自プロセスを中断するため 1 以上のみ許可する
+  bi_require_match BENCH_WATCHDOG_SECONDS "$BI_WATCHDOG_SEC" '^[1-9][0-9]{0,5}$'
 }
 
 bi_new_run_id() {
@@ -152,6 +154,16 @@ bi_gc_out() { bi_capture gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
 bi_find_instances() {
   bi_gc_out compute instances list --filter="labels.bench-run=$1 AND labels.purpose=fandhe-bench" \
     --format='value(name,zone.basename())'
+}
+
+# VM の自動削除時刻（epoch 秒）。作成時刻 + max-run-duration。dry-run では空。
+bi_vm_deadline() { # <vm>
+  local created
+  created="$(bi_gc_out compute instances describe "$1" --zone "$BENCH_GCP_ZONE" \
+    --format='value(creationTimestamp.date("%s"))')"
+  ((BI_DRY_RUN)) && return 0
+  bi_require_match "${1} の作成時刻" "$created" '^[0-9]{9,11}$'
+  printf '%d' $((created + BI_MAX_RUN_MIN * 60))
 }
 
 bi_destroy_run() {

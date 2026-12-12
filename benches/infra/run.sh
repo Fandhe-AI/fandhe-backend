@@ -23,8 +23,10 @@ USAGE
   exit 2
 }
 
+MIN_LIFE_SEC=150 # 計測開始に要する VM の最小残り寿命（回収の余裕 120 秒 + 実行 30 秒）
 OUT_BASE="$REPO_ROOT/benches/out/infra"
 CLEANUP_DONE=0
+KEEP_ON_SUCCESS=0 # 1 なら正常終了時は資源を残す（単独 create 用。失敗・中断時は常に削除）
 WATCHDOG_PID=""
 
 gc_ssh() { # <vm> <remote-command>
@@ -57,10 +59,14 @@ instance_create_cmd() { # <run-id> <role> <machine>
   bi_gc "${args[@]}"
 }
 
-cmd_create() {
-  local id="$1"
+# 資源を作る前の検査（費用上限・予算アラート）。失敗しても作成済み資源は無いので後始末は不要
+preflight() {
   bi_check_cost
   bi_warn_budget
+}
+
+cmd_create() {
+  local id="$1"
   if [[ "$BI_PLACEMENT" == 1 ]]; then
     bi_gc compute resource-policies create group-placement "$(bi_place_name "$id")" \
       --region "$BI_REGION" --collocation collocated --vm-count 2
@@ -115,6 +121,17 @@ cmd_measure() {
     bi_require_match "サーバの内部 IP" "$server_ip" '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
   fi
 
+  # VM は作成から max-run-duration で自動削除される。早い方の削除時刻を計測の上限にする
+  local dl_srv dl_cli deadline=""
+  dl_srv="$(bi_vm_deadline "$srv")"
+  dl_cli="$(bi_vm_deadline "$cli")"
+  if ((!BI_DRY_RUN)); then
+    deadline=$((dl_srv < dl_cli ? dl_srv : dl_cli))
+    # bootstrap・出力回収の余裕を含め、最低限の寿命が無ければ計測を始めない
+    ((deadline - $(date +%s) >= MIN_LIFE_SEC)) ||
+      bi_die 1 "VM の残り寿命が ${MIN_LIFE_SEC} 秒未満のため計測を開始しません（max-run-duration=${BI_MAX_RUN}）。新しい run-id で作り直してください"
+  fi
+
   local vm
   for vm in "$srv" "$cli"; do
     gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$vm" bootstrap.sh
@@ -127,6 +144,12 @@ cmd_measure() {
   # 手元の watchdog の残り時間から 120 秒引く（作成・bootstrap の経過 SECONDS に加え、
   # timeout --kill-after の 30 秒と出力回収 scp 2 回ぶんの余裕 90 秒。期限切れ時も回収を間に合わせる）
   local remain_s=$((BI_WATCHDOG_SEC - SECONDS - 120))
+  if [[ -n "$deadline" ]]; then
+    # VM の残り寿命（同じく 120 秒の余裕を引く）でも上限をかける。足りなければ失敗
+    local life_s=$((deadline - $(date +%s) - 120))
+    ((life_s >= 30)) || bi_die 1 "bootstrap 後の VM の残り寿命が足りないため計測しません（max-run-duration=${BI_MAX_RUN}）"
+    ((remain_s <= life_s)) || remain_s=$life_s
+  fi
   ((remain_s >= 30)) || remain_s=30
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
     gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
@@ -168,6 +191,7 @@ cmd_verify() {
 cleanup() {
   local rc=$?
   ((CLEANUP_DONE)) && exit "$rc"
+  ((KEEP_ON_SUCCESS && rc == 0)) && exit 0
   CLEANUP_DONE=1
   trap - EXIT INT TERM HUP
   set +e
@@ -197,6 +221,7 @@ start_watchdog() {
 }
 
 cmd_run() {
+  preflight
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
@@ -247,9 +272,18 @@ main() {
       [[ $# -eq 0 ]] || usage
       [[ -n "$RUN_ID" ]] || RUN_ID="$(bi_new_run_id)"
       bi_validate_run_id "$RUN_ID"
+      # 作成前に run-id を出す（途中で失敗しても destroy の対象を特定できる）。
+      # 失敗・中断時は作成済みの資源をラベルで削除する（成功時のみ残す）
+      preflight
+      printf '%s\n' "$RUN_ID"
+      bi_log "run-id=${RUN_ID}"
+      KEEP_ON_SUCCESS=1
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      trap 'exit 129' HUP
+      trap cleanup EXIT
       cmd_create "$RUN_ID"
       standalone_warning "$RUN_ID"
-      printf '%s\n' "$RUN_ID"
       ;;
     measure)
       [[ $# -ge 1 ]] || usage
