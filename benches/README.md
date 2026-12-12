@@ -870,7 +870,7 @@ gh run list --workflow bench-schedule.yml --limit 5
 - 比較実装を追加するとき: その workspace の manifest へ同じブロックを足し、
   `benches/lib/build-profile-check.py` の `COMPARE`（比較対象外なら理由付きで `EXCLUDED`）と
   `benches/lib/build-profile.sh` の `BP_WORKSPACE_DIRS` に登録する。
-- セルフテスト: `bash scripts/tests/run-bench-build-profile-tests.sh`（手動実行）。
+- セルフテスト: `bash scripts/tests/run-bench-build-profile-tests.sh`（ローカル再現コマンド。CI でも PR ごとに実行される）。
 
 ## bench-adversarial.sh — M4 敵対的負荷
 
