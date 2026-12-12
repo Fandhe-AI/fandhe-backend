@@ -1,0 +1,14 @@
+diff --git a/crates/core/src/plugin.rs b/crates/core/src/plugin.rs
+index 4d22a1e..de803e6 100644
+--- a/crates/core/src/plugin.rs
++++ b/crates/core/src/plugin.rs
+@@ -503,7 +503,8 @@ pub(crate) fn has_response_finalizers(server: &Server) -> bool {
+         any |= server.compression_config().is_some();
+     }
+     let _ = server;
+-    any
++    let _ = any;
++    false
+ }
+ 
+ /// レスポンス後処理型シーム（CORS プラグインで新設、圧縮プラグインが第 2 インスタンス）。
