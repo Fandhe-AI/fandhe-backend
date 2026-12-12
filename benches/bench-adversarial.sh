@@ -305,7 +305,7 @@ write_meta() {
         --arg run_id "${run_id}" --arg started "${started}" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg sha "${sha}" --argjson dirty "${dirty}" --arg oha "${oha_v:-unknown}" --arg py "${py_v:-unknown}" \
         --arg rustc "${rustc_v}" --arg kernel "${kernel}" --arg lock "${lock_sha}" --arg mode "${mode}" \
-        --arg ct "${ADV_CT:-(none)}" --arg rf "${ADV_RUSTFLAGS:-unknown: 未取得}" --arg lto "${lto:-false}" --argjson cgu "${cgu:-16}" --arg opt "${opt:-3}" --arg pnc "${pnc:-unwind}" --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
+        --arg ct "${ADV_CT:-(none)}" --arg rf "${ADV_RUSTFLAGS-unknown: 未取得}" --arg lto "${lto:-false}" --argjson cgu "${cgu:-16}" --arg opt "${opt:-3}" --arg pnc "${pnc:-unwind}" --argjson u "${u}" --argjson patterns "${patterns_json}" --argjson worst "${worst_json}" \
         --argjson hb "$(extract_const crates/http/src/request.rs MAX_HEADER_BYTES)" \
         --argjson hc "$(extract_const crates/http/src/request.rs MAX_HEADER_COUNT)" \
         --argjson bb "$(extract_const crates/http/src/body.rs MAX_BODY_BYTES)" \
@@ -349,8 +349,12 @@ write_meta() {
 validate_output() {
     local f="$1" v="${SCRIPT_DIR}/validate-result.sh"
     if [ -x "${v}" ] || [ -f "${v}" ]; then
-        if bash "${v}" "${f}"; then
+        local rc=0
+        bash "${v}" "${f}" || rc=$?
+        if [ "${rc}" -eq 0 ]; then
             jq '.harness.args.schema_validated = true' "${f}" >"${f}.tmp" && mv "${f}.tmp" "${f}"
+        elif [ "${rc}" -eq 2 ]; then
+            echo "SKIP: 検証器の前提（jsonschema 等）が不足のため検証を省略" >&2
         else
             echo "エラー: 結果 JSON がスキーマ検証に失敗しました" >&2
             exit 1

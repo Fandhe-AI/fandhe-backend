@@ -202,11 +202,17 @@ async def _unread(loop, args, stats):
     batch = b"GET /hello/x HTTP/1.1\r\nHost: x\r\n\r\n" * args.pipeline_batch
     try:
         # 応答は読まない。書き込みが詰まったら待ち、サーバが閉じて RST になれば検知する
+        # 送信を取り消さず完了まで待つ（部分送信後の再送でリクエストが壊れるのを防ぐ）
         while time.monotonic() < deadline:
-            try:
-                await asyncio.wait_for(loop.sock_sendall(sock, batch), 1.0)
-            except asyncio.TimeoutError:
-                continue
+            send = asyncio.ensure_future(loop.sock_sendall(sock, batch))
+            while not send.done():
+                if time.monotonic() >= deadline:
+                    send.cancel()
+                    break
+                await asyncio.wait({send}, timeout=1.0)
+            if not send.done() or send.cancelled():
+                break
+            send.result()
             await asyncio.sleep(0.001)
         stats.not_closed += 1
     except OSError:
