@@ -372,7 +372,7 @@ index fa4705c..58ffc17 100644
          });
          Ok(self)
      }
-@@ -659,13 +717,7 @@ impl Router {
+@@ -659,13 +717,8 @@ impl Router {
          policy: FallbackPolicy,
          handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
      ) -> Self {
@@ -383,11 +383,12 @@ index fa4705c..58ffc17 100644
 -            Box::pin(std::future::ready(handler(head, body)))
 -        };
 -        self.fallback = Some((policy, Box::new(adapted)));
++        // A05（アクセス制御バイパス）対策上、fallback ハンドラは軽量処理のみを想定し同期契約のまま。
 +        self.fallback = Some((policy, Entry::Sync(Box::new(handler))));
          self
      }
  
-@@ -867,6 +919,14 @@ impl Router {
+@@ -867,6 +920,14 @@ impl Router {
      /// assert!(text.contains("Allow: GET, POST\r\n"));
      /// ```
      pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
@@ -402,7 +403,7 @@ index fa4705c..58ffc17 100644
          // 1. 静的ルート（完全一致）を最優先で照合する。
          //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
          //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
-@@ -876,7 +936,7 @@ impl Router {
+@@ -876,7 +937,7 @@ impl Router {
              .get(head.path())
              .and_then(|methods| methods.get(head.method()))
          {
@@ -411,7 +412,7 @@ index fa4705c..58ffc17 100644
          }
  
          // 2. 静的ルートが miss した場合のみ、パラメータルートを登録順に線形走査する。
-@@ -895,7 +955,7 @@ impl Router {
+@@ -895,7 +956,7 @@ impl Router {
                      continue;
                  };
                  if param_route.method == head.method() {
@@ -420,7 +421,7 @@ index fa4705c..58ffc17 100644
                  }
                  param_methods.push(param_route.method.clone());
              }
-@@ -918,8 +978,8 @@ impl Router {
+@@ -918,8 +979,8 @@ impl Router {
              // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
              // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
              return match &self.fallback {
@@ -431,7 +432,7 @@ index fa4705c..58ffc17 100644
              };
          }
  
-@@ -931,8 +991,10 @@ impl Router {
+@@ -931,8 +992,10 @@ impl Router {
              // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
              // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
              return match &self.fallback {
@@ -444,7 +445,7 @@ index fa4705c..58ffc17 100644
              };
          };
  
-@@ -948,17 +1010,17 @@ impl Router {
+@@ -948,17 +1011,17 @@ impl Router {
          if head.method() == "OPTIONS"
              && let Some(fallback) = &self.options_fallback
          {
