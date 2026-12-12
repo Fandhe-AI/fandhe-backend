@@ -20,6 +20,7 @@
 //! [`compare_with_baseline`] に集約する。
 #![forbid(unsafe_code)]
 
+use fandhe_backend_http::date::HttpDate;
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::{PathParams, Router};
@@ -170,7 +171,11 @@ fn run_once(router: &Router, request: &[u8]) {
     let body = &request[consumed..];
     let fut = router.dispatch(&head, body);
     let response = poll_to_completion(fut);
-    let serialized = response.serialize(true);
+    // コアの接続ループと同じく `Date` 付きで直列化する（`Date` はスタックの 29 バイトで、
+    // 時刻の取得・キャッシュは `crates/core` の責務のため固定値を渡す。イシュー #1064）。
+    let date = HttpDate::from_unix_secs(784_111_777);
+    let mut serialized = Vec::new();
+    response.serialize_into_with_date(true, Some(&date), &mut serialized);
     std::hint::black_box(&serialized);
 }
 

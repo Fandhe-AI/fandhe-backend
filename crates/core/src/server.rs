@@ -2227,7 +2227,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
             Ok(Err(err)) => {
                 if let Some(response) = error_response(&err) {
                     // エラー応答は常に接続クローズ（フェイルセーフ）。
-                    let _ = stream.write_all(&response.serialize(false)).await;
+                    let _ = stream
+                        .write_all(&serialize_close_with_date(&response))
+                        .await;
                 }
                 return;
             }
@@ -2282,7 +2284,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // この経路はループ内で `continue` するため `send_buf`
             // （接続単位再利用、イシュー #584）の再利用対象。
             if stream
-                .write_all(send_buf.serialize_response(&response, keep_alive))
+                .write_all(send_buf.serialize_response(
+                    &response,
+                    keep_alive,
+                    crate::date::for_status(response.status).as_ref(),
+                ))
                 .await
                 .is_err()
             {
@@ -2324,7 +2330,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
             if shutdown_flag.load(Ordering::Relaxed) {
                 let _ = stream
-                    .write_all(&Response::empty(503).serialize(false))
+                    .write_all(&serialize_close_with_date(&Response::empty(503)))
                     .await;
                 return;
             }
@@ -2370,7 +2376,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     // 意図的な仕様であり、Middleware 実装側は「on_request が
                     // 必ず on_response を伴う」と仮定しないこと。
                     let _ = stream
-                        .write_all(&Response::empty(501).serialize(false))
+                        .write_all(&serialize_close_with_date(&Response::empty(501)))
                         .await;
                     return;
                 }
@@ -2503,7 +2509,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
         // なくす。
         if stream
-            .write_all(send_buf.serialize_response(&response, keep_alive))
+            .write_all(send_buf.serialize_response(
+                &response,
+                keep_alive,
+                crate::date::for_status(response.status).as_ref(),
+            ))
             .await
             .is_err()
         {
@@ -2621,7 +2631,9 @@ where
 
     if head.version == HttpVersion::Http10 {
         // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
-        let head_bytes = head_response.serialize_streaming_head_http10();
+        let head_bytes = head_response.serialize_streaming_head_http10_with_date(
+            crate::date::for_status(final_status).as_ref(),
+        );
         let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
         if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
             .await
@@ -2712,7 +2724,10 @@ where
     let (head_response, mut body_encoder) =
         crate::plugin::prepare_streaming_compression(server, head, head_response);
 
-    let head_bytes = head_response.serialize_chunked_head(keep_alive);
+    let head_bytes = head_response.serialize_chunked_head_with_date(
+        keep_alive,
+        crate::date::for_status(final_status).as_ref(),
+    );
     let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
     if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
         .await
@@ -2856,6 +2871,20 @@ fn first_rejection(
 /// 400（RFC 9112 §6.3 のスマグリング対策の意味を明確化）。chunked デコード中の
 /// DoS 上限超過・構文エラーは `RequestError::Chunked` 経由でここに到達し、
 /// 総量超過は 413、それ以外（構文・チャンク総数・行長・trailer）は 400。
+/// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
+///
+/// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
+/// `for_status` が `None` を返す場合は付けない。
+fn serialize_close_with_date(response: &Response) -> Vec<u8> {
+    let mut out = Vec::new();
+    response.serialize_into_with_date(
+        false,
+        crate::date::for_status(response.status).as_ref(),
+        &mut out,
+    );
+    out
+}
+
 fn error_response(err: &RequestError) -> Option<Response> {
     match err {
         RequestError::Parse(ParseError::HeaderSectionTooLarge | ParseError::TooManyHeaders) => {
@@ -2897,6 +2926,26 @@ fn _assert_handle_connection_accepts_tcp_stream(
 
 #[cfg(test)]
 mod tests {
+    /// 応答テキストから `Date: <IMF-fixdate>\r\n` 行をちょうど `expected` 個取り除く。
+    /// 各行の書式（29 バイト・末尾 ` GMT`）も検証する。時刻依存の完全一致比較用。
+    fn strip_date_lines(text: &str, expected: usize) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        let mut found = 0;
+        while let Some(i) = rest.find("Date: ") {
+            out.push_str(&rest[..i]);
+            let line_end = rest[i..].find("\r\n").expect("行終端") + i + 2;
+            let value = &rest[i + 6..line_end - 2];
+            assert_eq!(value.len(), 29, "IMF-fixdate の長さ: {value:?}");
+            assert!(value.ends_with(" GMT"), "{value:?}");
+            found += 1;
+            rest = &rest[line_end..];
+        }
+        out.push_str(rest);
+        assert_eq!(found, expected, "Date 行の個数");
+        out
+    }
+
     use super::*;
     use crate::extension::{GateContext, GateOutcome, Middleware, RequestGate, UpgradeHandler};
     use std::sync::Mutex;
@@ -3307,6 +3356,8 @@ mod tests {
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+        // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。
+        assert_eq!(strip_date_lines(&response, 1).matches("Date").count(), 0);
     }
 
     #[tokio::test]
@@ -3344,6 +3395,7 @@ mod tests {
             response.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
             "shutdown 後の Upgrade は 503 で拒否されるはず（実際: {response}）"
         );
+        assert_eq!(strip_date_lines(&response, 1).matches("Date").count(), 0);
     }
 
     /// `on_request` 直後の `keep_alive` 算出時点では見えていなかった shutdown_flag を
@@ -4346,10 +4398,12 @@ GET /c HTTP/1.1\r\n\r\n",
         // 2 回分の応答がそのまま連結され、いずれも 204 のステータス行から
         // 始まること（desync していれば 2 回目の応答が別のバイト列から
         // 始まり "HTTP/1.1 204" に一致しなくなる）。
+        // `Date` は時刻依存のため、2 行とも IMF-fixdate 形式であることを確認して取り除く。
+        let without_date = strip_date_lines(&text, 2);
         let expected =
             "HTTP/1.1 204 No Content\r\n\r\nHTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
         assert_eq!(
-            text, expected,
+            without_date, expected,
             "204 応答 2 連続はヘッド 2 個のみで構成され、チャンク終端の \
              混入による desync があってはならない"
         );

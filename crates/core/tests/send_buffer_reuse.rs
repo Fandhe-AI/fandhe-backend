@@ -27,6 +27,23 @@ async fn spawn_server(server: Server) -> std::net::SocketAddr {
     addr
 }
 
+/// `Date: <IMF-fixdate>\r\n` 行（37 バイト）の長さ。
+const DATE_LINE_LEN: usize = "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n".len();
+
+/// 応答から `Date` 行をちょうど 1 つ取り除く（時刻依存を排除して完全一致比較するため）。
+/// 書式は IMF-fixdate（29 バイト・末尾 ` GMT`）であることも検証する。
+fn strip_date(wire: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(wire).expect("ASCII の応答");
+    let start = text.find("\r\nDate: ").expect("Date ヘッダがある") + 2;
+    let line_end = start + DATE_LINE_LEN;
+    let line = &text[start..line_end];
+    assert!(line.ends_with(" GMT\r\n"), "IMF-fixdate ではない: {line:?}");
+    assert_eq!(text.matches("\r\nDate: ").count(), 1, "Date は 1 つだけ");
+    let mut out = wire[..start].to_vec();
+    out.extend_from_slice(&wire[line_end..]);
+    out
+}
+
 /// ソケットから正確に `n` バイト読み取る（keep-alive 接続で次応答の先頭を
 /// 読み過ぎないよう、`Content-Length` から算出した応答全体の長さちょうどを
 /// 読む）。
@@ -64,11 +81,15 @@ async fn keep_alive_connection_reuses_send_buffer_without_stale_bytes() {
     let expected_first = Response::new(200, vec![b'A'; 4096]).serialize(true);
     let first = timeout(
         Duration::from_secs(2),
-        read_exact_bytes(&mut stream, expected_first.len()),
+        read_exact_bytes(&mut stream, expected_first.len() + DATE_LINE_LEN),
     )
     .await
     .expect("1 回目の応答がタイムアウトしないこと");
-    assert_eq!(first, expected_first, "1 回目の応答が期待バイト列と不一致");
+    assert_eq!(
+        strip_date(&first),
+        expected_first,
+        "1 回目の応答が期待バイト列と不一致"
+    );
 
     // 2 回目のリクエスト（同一接続、Connection: close で終端しテスト完了を
     // 単純化する）。
@@ -90,7 +111,8 @@ async fn keep_alive_connection_reuses_send_buffer_without_stale_bytes() {
     }
     let expected_second = Response::new(200, b"small-ok".to_vec()).serialize(false);
     assert_eq!(
-        second, expected_second,
+        strip_date(&second),
+        expected_second,
         "2 回目の応答に 1 回目の残留バイトが混入している（SendBuffer の \
          clear 契約違反、レスポンス分割につながる）"
     );
@@ -144,5 +166,10 @@ async fn gated_rejection_response_is_correct_over_keep_alive_connection() {
     let text = String::from_utf8(out).unwrap();
     assert!(text.starts_with("HTTP/1.1 403"));
     assert!(text.contains("Content-Length: 9\r\n"));
+    assert_eq!(
+        text.matches("\r\nDate: ").count(),
+        1,
+        "拒否応答にも Date が 1 つ付く"
+    );
     assert!(text.ends_with("forbidden"));
 }

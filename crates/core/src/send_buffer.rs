@@ -16,6 +16,7 @@
 //! 防止を参照）。`pub(crate)` に留め、`Vec<u8>` を包む薄いラッパーとして
 //! crate 内でのみ使う。
 
+use fandhe_backend_http::date::HttpDate;
 use fandhe_backend_http::response::Response;
 
 /// keep-alive 接続でレスポンス送信完了後に保持し続ける容量の上限。
@@ -46,8 +47,16 @@ impl SendBuffer {
     /// `Response::serialize_into` の契約どおり、呼び出し直後に内部バッファは
     /// `clear` されるため、前応答の残留バイトが混入することはない
     /// （レスポンス分割対策、`.claude/rules/security.md`）。
-    pub(crate) fn serialize_response(&mut self, response: &Response, keep_alive: bool) -> &[u8] {
-        response.serialize_into(keep_alive, &mut self.buf);
+    ///
+    /// `date` は `Date` ヘッダ値（`None` なら付けない）。呼び出し元は
+    /// [`crate::date::for_status`] で応答ステータスに応じた値を渡す。
+    pub(crate) fn serialize_response(
+        &mut self,
+        response: &Response,
+        keep_alive: bool,
+        date: Option<&HttpDate>,
+    ) -> &[u8] {
+        response.serialize_into_with_date(keep_alive, date, &mut self.buf);
         &self.buf
     }
 
@@ -82,8 +91,23 @@ mod tests {
     fn send_buffer_serialize_response_matches_response_serialize() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"payload".to_vec());
-        let wire = send_buf.serialize_response(&res, true).to_vec();
+        let wire = send_buf.serialize_response(&res, true, None).to_vec();
         assert_eq!(wire, res.serialize(true));
+    }
+
+    #[test]
+    fn send_buffer_serialize_response_inserts_the_given_date() {
+        let mut send_buf = SendBuffer::new();
+        let res = Response::new(200, b"payload".to_vec());
+        let date = HttpDate::from_unix_secs(784_111_777);
+        let wire = send_buf
+            .serialize_response(&res, true, Some(&date))
+            .to_vec();
+        let mut expected = Vec::new();
+        res.serialize_into_with_date(true, Some(&date), &mut expected);
+        assert_eq!(wire, expected);
+        let text = String::from_utf8(wire).unwrap();
+        assert!(text.contains("Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n"));
     }
 
     #[test]
@@ -92,12 +116,12 @@ mod tests {
         let first = Response::new(200, b"first response".to_vec());
         let second = Response::empty(404);
 
-        let first_wire = send_buf.serialize_response(&first, true).to_vec();
+        let first_wire = send_buf.serialize_response(&first, true, None).to_vec();
         assert_eq!(first_wire, first.serialize(true));
         let cap_after_first = send_buf.capacity();
         assert!(cap_after_first > 0);
 
-        let second_wire = send_buf.serialize_response(&second, true).to_vec();
+        let second_wire = send_buf.serialize_response(&second, true, None).to_vec();
         // 2 回目の直列化が 1 回目のバイト列を混入させない（clear 契約が
         // SendBuffer 経由でも効いていることを end-to-end で確認）。
         assert_eq!(second_wire, second.serialize(true));
@@ -112,7 +136,7 @@ mod tests {
         let mut send_buf = SendBuffer::new();
         let big_body = vec![0xabu8; MAX_RETAINED_CAPACITY * 2];
         let res = Response::new(200, big_body);
-        send_buf.serialize_response(&res, true);
+        send_buf.serialize_response(&res, true, None);
         assert!(send_buf.capacity() > MAX_RETAINED_CAPACITY);
 
         send_buf.shrink_if_oversized();
@@ -123,7 +147,7 @@ mod tests {
     fn send_buffer_shrink_if_oversized_keeps_capacity_at_or_below_threshold_untouched() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"small".to_vec());
-        send_buf.serialize_response(&res, true);
+        send_buf.serialize_response(&res, true, None);
         let cap_before = send_buf.capacity();
         assert!(cap_before <= MAX_RETAINED_CAPACITY);
 
