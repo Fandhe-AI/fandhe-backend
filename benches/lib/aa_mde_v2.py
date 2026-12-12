@@ -67,7 +67,7 @@ def stages_for(avail, min_n):
     return [n for n in base.STAGES_N if min_n <= n <= avail]
 
 
-def cell(sessions, comp, tool, w, c, metric, n, seed, boot, fp_reps, fp_boot, util_min):
+def cell(sessions, comp, tool, w, c, metric, n, seed, boot, util_min):
     x, y = comp
     ex, ey = {}, {}
     a = base.usable(sessions, x, n, w, c, metric, util_min, ex, tool)
@@ -107,7 +107,7 @@ def analyze(sessions, meta, seed, comps, boot, fp_reps, fp_boot, util_min, min_n
         for metric in metrics:
             res = {"comparisons": {}}
             for comp in comps:
-                st = cell(sessions, comp, tool, w, c, metric, n, seed, boot, fp_reps, fp_boot, util_min)
+                st = cell(sessions, comp, tool, w, c, metric, n, seed, boot, util_min)
                 res["comparisons"][":".join(comp)] = st
             sm = res["comparisons"][":".join(same)]
             bd = res["comparisons"][":".join(build)] if build else None

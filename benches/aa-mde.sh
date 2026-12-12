@@ -132,6 +132,14 @@ MODE="${1:-}"
 REMOTE_PY="${BENCH_DIR}/lib/aa_remote.py"
 case "${MODE}" in
     serve | drive | assemble)
+        if [ "${MODE}" = "assemble" ]; then
+            # run-dir は symlink 経路を拒否する（新規ディレクトリのみの検査は aa_remote.py assemble が行う）
+            prev=""
+            for a in "$@"; do
+                if [ "${prev}" = "--run-dir" ]; then check_run_dir "${a}"; fi
+                prev="${a}"
+            done
+        fi
         exec python3 -I "${REMOTE_PY}" "${MODE}" "$@"
         ;;
     build-arms)

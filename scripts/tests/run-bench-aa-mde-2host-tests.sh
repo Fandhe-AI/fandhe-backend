@@ -67,13 +67,13 @@ cp "${BIN}/arm-A" "${BIN}/arm-A2"
 chmod +x "${BIN}"/arm-*
 export FANDHE_BACKEND_AA_PROC_ROOT="${PR}" AA_OHA="${TMP}/oha"
 PORT=$((20000 + RANDOM % 20000))
-COMMON=(--seed t --arms A,A2,B --pairs 20)
+COMMON=(--seed t --arms A,A2,B --pairs 20 --nonce 0123456789abcdef)
 
 # --- E2E: serve / drive / assemble / analyze / render ---
 bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 300 >"${TMP}/server.log" 2>&1 &
 SPID=$!
 sleep 1
-bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) "${COMMON[@]}" --points 1x4 --duration 1 --warmup 0 >"${TMP}/client.out" 2>"${TMP}/client.err"
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" "${COMMON[@]}" --points 1x4 --duration 1 --warmup 0 >"${TMP}/client.out" 2>"${TMP}/client.err"
 check "drive が完走する（60 セッション）" [ "$(grep -c '^AAR-SESSION' "${TMP}/client.out")" -eq 60 ]
 wait "${SPID}"
 check "serve が BYE で正常終了する" [ $? -eq 0 ]
@@ -97,13 +97,20 @@ open(sys.argv[2], "w").write(t)' "${TMP}/server.log" "${tamper}"
 check "server.log の arm 改ざんは assemble が拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${tamper}" --run-dir "${TMP}/rd2")" -eq 1 ]
 check "パブリック IP の bind は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 8.8.8.8 --port 9 --bin-dir "${BIN}" "${COMMON[@]}")" -eq 2 ]
 check "パブリック IP への接続は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 8.8.8.8 --port 9 "${COMMON[@]}")" -eq 2 ]
+check "--nonce なしの drive は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
+check "--nonce なしの serve は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" --seed t --arms A,A2,B --pairs 20)" -eq 2 ]
+check "duration が上限超過なら拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --duration 301)" -eq 2 ]
+mkdir -p "${TMP}/rd-existing" && touch "${TMP}/rd-existing/sessions.jsonl"
+check "既存の空でない run-dir への assemble は拒否（exit 2）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd-existing")" -eq 2 ]
+ln -s "${TMP}/rd-existing" "${TMP}/rd-link"
+check "symlink の run-dir への assemble は拒否（exit 2）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd-link")" -eq 2 ]
 check "開ループは --open-rate が必須（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --tool open)" -eq 2 ]
 
 PORT=$((PORT + 3000))
 bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 60 >/dev/null 2>&1 &
 SPID=$!
 sleep 1
-bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --seed other --arms A,A2,B --pairs 20 --points 1x4 --duration 1 --warmup 0 >/dev/null 2>&1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" --seed other --arms A,A2,B --pairs 20 --nonce 0123456789abcdef --points 1x4 --duration 1 --warmup 0 >/dev/null 2>&1
 check "予定表が食い違うと drive は exit 1（desync）" [ $? -eq 1 ]
 wait "${SPID}"
 check "desync 時に serve も失敗する" [ $? -eq 1 ]
@@ -117,6 +124,18 @@ import socket,sys
 s=socket.create_connection(('127.0.0.1',${PORT})); s.sendall(b'rm -rf /\n'); s.recv(100)"
 wait "${SPID}"
 check "語彙外の制御行で serve は exit 1" [ $? -eq 1 ]
+
+# nonce 不一致の HELLO は serve が拒否して終了する
+PORT=$((PORT + 3000))
+bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 60 >/dev/null 2>&1 &
+SPID=$!
+sleep 1
+python3 -E -c "
+import socket
+s=socket.create_connection(('127.0.0.1',${PORT})); s.sendall(b'HELLO ffffffffffffffff\\n'); print(s.recv(100).decode().strip())" >"${TMP}/auth.out"
+wait "${SPID}"
+check "nonce 不一致の HELLO で serve は exit 1" [ $? -eq 1 ]
+check "nonce 不一致には ERR auth を返す" grep -q "ERR auth" "${TMP}/auth.out"
 
 # 期限の 10 分前には新セッションを始めない
 PORT=$((PORT + 3000))

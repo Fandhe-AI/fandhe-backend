@@ -8,6 +8,7 @@
 """
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -25,6 +26,10 @@ PROC = os.environ.get("FANDHE_BACKEND_AA_PROC_ROOT", "/proc")
 MAX_LINE = 256
 MAX_CLIENT_OUT = 16 * 1024 * 1024
 MAX_CLIENT_LINE = 64 * 1024
+MAX_DURATION_S = 300  # 負荷窓の上限（serve の制御接続の無通信タイムアウト CTL_TIMEOUT_S に収める）
+MAX_WARMUP_S = 60
+CTL_TIMEOUT_S = 600
+NONCE = re.compile(r"^[0-9a-f]{8,64}$")
 DATA_PORT_SPAN = 1000
 VOCAB = re.compile(r"^(HELLO [0-9a-f]{8,64}|STATUS|START (\d{1,4}) ([A-Z][A-Z0-9]?) (\d{1,3})|BEGIN (\d{1,4})|END (\d{1,4})|STOP (\d{1,4})|BYE)$")
 CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") and "SC_CLK_TCK" in os.sysconf_names else 100
@@ -131,6 +136,8 @@ def serve(args):
     o = opts(args, {"--bind": "", "--port": "", "--data-port-base": "18080", "--bin-dir": "", "--seed": "",
                     "--arms": "A,A2,B", "--pairs": "", "--max-seconds": "14400", "--nonce": ""})
     need_ip(o["--bind"], "--bind")
+    if not NONCE.match(o["--nonce"]):
+        raise Fail("--nonce は 8〜64 桁の小文字 16 進が必須", 2)
     for k in ("--port", "--data-port-base", "--pairs", "--max-seconds"):
         if not o[k].isdigit():
             raise Fail("%s は整数" % k, 2)
@@ -175,8 +182,9 @@ def serve(args):
             except socket.timeout:
                 continue
         srv.close()  # 同時接続は 1 本だけ
-        conn.settimeout(120)
+        conn.settimeout(CTL_TIMEOUT_S)
         f = conn.makefile("rwb", buffering=0)
+        hello = False
         while time.time() < deadline:
             line = f.readline(MAX_LINE + 1)
             if not line:
@@ -189,10 +197,19 @@ def serve(args):
                 f.write(b"ERR vocab\n")
                 raise Fail("語彙外の制御行")
             cmd = text.split(" ")[0]
-            if cmd == "HELLO":
+            if not hello:
+                # 最初の行は nonce 一致の HELLO のみ。不一致なら先着の別ホストでも制御を握れない
+                if cmd != "HELLO" or not hmac.compare_digest(text[6:].encode(), o["--nonce"].encode()):
+                    f.write(b"ERR auth\n")
+                    raise Fail("HELLO の nonce が一致しない（認証失敗）")
+                hello = True
                 f.write(b"OK\n")
+                continue
+            if cmd == "HELLO":
+                f.write(b"ERR order\n")
+                raise Fail("HELLO の重複")
             elif cmd == "STATUS":
-                f.write(("OK %.2f %.2f\n" % (loadavg1(), cpu_delta(proc_stat_cpu(), proc_stat_cpu())["steal_pct"])).encode())
+                f.write(("OK %.2f\n" % loadavg1()).encode())
             elif cmd == "START":
                 idx, arm, workers = int(m.group(2)), m.group(3), int(m.group(4))
                 if sched.get(idx) != arm or workers < 1:
@@ -308,17 +325,28 @@ def run_tool(tool, ip, port, conns, dur, warm, rate, depth):
         mt = re.search(r"(\d+) requests in", txt)
         if not mr or not mt:
             raise Fail("wrk の出力を解釈できない")
-        out = {"requests": int(mt.group(1)), "bad": len(re.findall(r"Non-2xx", txt)), "rps": float(mr.group(1)), "p99_ms": None}
+        bad = sum(int(x) for x in re.findall(r"Non-2xx or 3xx responses:\s+(\d+)", txt))
+        for se in re.findall(r"Socket errors:(.*)", txt):
+            bad += sum(int(x) for x in re.findall(r"\w+\s+(\d+)", se))
+        out = {"requests": int(mt.group(1)), "bad": bad, "rps": float(mr.group(1)), "p99_ms": None}
     return out
 
 
 def drive(args):
-    o = opts(args, {"--server": "", "--port": "", "--data-port-base": "18080", "--seed": "", "--arms": "A,A2,B",
+    o = opts(args, {"--server": "", "--port": "", "--seed": "", "--arms": "A,A2,B",
                     "--pairs": "", "--points": "1x256", "--tool": "closed", "--duration": "10", "--warmup": "2",
-                    "--open-rate": "", "--depth": "16", "--deadline-s": "12000", "--load1-max": "1.0",
-                    "--quiesce-wait": "120", "--max-sessions": "100000", "--nonce": "0123456789abcdef",
-                    "--pipeline-depth": "16"})
+                    "--open-rate": "", "--deadline-s": "12000", "--load1-max": "1.0",
+                    "--quiesce-wait": "120", "--max-sessions": "100000", "--nonce": "", "--pipeline-depth": "16"})
     need_ip(o["--server"], "--server")
+    if not NONCE.match(o["--nonce"]):
+        raise Fail("--nonce は 8〜64 桁の小文字 16 進が必須", 2)
+    for k in ("--duration", "--warmup", "--pipeline-depth"):
+        if not o[k].isdigit():
+            raise Fail("%s は整数" % k, 2)
+    if not 1 <= int(o["--duration"]) <= MAX_DURATION_S or int(o["--warmup"]) > MAX_WARMUP_S:
+        raise Fail("--duration は 1〜%d 秒、--warmup は 0〜%d 秒" % (MAX_DURATION_S, MAX_WARMUP_S), 2)
+    if int(o["--pipeline-depth"]) < 1:
+        raise Fail("--pipeline-depth は 1 以上", 2)
     if o["--tool"] not in ("closed", "open", "pipeline"):
         raise Fail("--tool は closed|open|pipeline", 2)
     if o["--tool"] == "open" and not o["--open-rate"].isdigit():
@@ -339,6 +367,10 @@ def drive(args):
             "points": ["%dx%d" % p for p in pts], "duration_s": int(o["--duration"]), "warmup_s": int(o["--warmup"]),
             "seed": o["--seed"], "arms": arms, "sessions_per_arm": int(o["--pairs"]),
             "quiesce_load1_max": float(o["--load1-max"])}
+    if o["--tool"] == "open":
+        meta["open_rate"] = int(o["--open-rate"])
+    if o["--tool"] == "pipeline":
+        meta["pipeline_depth"] = int(o["--pipeline-depth"])
     print("AAR-META " + json.dumps(meta, sort_keys=True), flush=True)
     per = int(o["--duration"]) + int(o["--warmup"]) + 8
     done = 0
@@ -418,8 +450,11 @@ def assemble(args):
         if not os.path.isfile(o[k]):
             raise Fail("%s が無い" % k, 2)
     rd = o["--run-dir"]
-    if not rd or ".." in rd:
-        raise Fail("--run-dir が不正", 2)
+    if not rd or ".." in rd or os.path.islink(rd):
+        raise Fail("--run-dir が不正（空・.. を含む・symlink）", 2)
+    # run は新規ディレクトリのみ（既存の成果物を黙って上書きしない）
+    if os.path.lexists(rd) and (not os.path.isdir(rd) or os.listdir(rd)):
+        raise Fail("--run-dir は存在しないか空のディレクトリに限る", 2)
     metas, csess = parse_aar(o["--client-out"], "client.out")
     _, ssess = parse_aar(o["--server-log"], "server.log")
     if len(metas) != 1:
@@ -458,7 +493,8 @@ def assemble(args):
                             "sessions_per_arm": meta["sessions_per_arm"], "points": meta["points"],
                             "client_boot_id_sha256": meta["client_boot_id_sha256"],
                             "server_boot_id_sha256": o["--server-boot-id"], "duration_s": meta["duration_s"],
-                            "warmup_s": meta["warmup_s"]},
+                            "warmup_s": meta["warmup_s"],
+                            **{k: meta[k] for k in ("open_rate", "pipeline_depth") if k in meta}},
                 "environment": {"binary_sha256_by_arm": shas, "quiesce_load1_max": meta["quiesce_load1_max"]},
                 "schedule": {"file": "schedule.json"}}
     base.check_strings(meta_doc)
