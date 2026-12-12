@@ -1,0 +1,84 @@
+diff --git a/crates/core/src/clock.rs b/crates/core/src/clock.rs
+index 70704ed..bf12d8a 100644
+--- a/crates/core/src/clock.rs
++++ b/crates/core/src/clock.rs
+@@ -37,14 +37,6 @@ pub(crate) fn now() -> Instant {
+     Instant::now()
+ }
+ 
+-/// tokio の単調時計を 1 回読む（`tokio::time::Instant::now` は std の時計を 1 回読む）。
+-#[inline]
+-pub(crate) fn tokio_now() -> tokio::time::Instant {
+-    #[cfg(test)]
+-    counter::bump_mono();
+-    tokio::time::Instant::now()
+-}
+-
+ /// `start` からの経過時間を、単調時計を 1 回読んで返す。
+ #[inline]
+ pub(crate) fn elapsed(start: Instant) -> Duration {
+diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
+index 928d60c..1a74853 100644
+--- a/crates/core/src/server.rs
++++ b/crates/core/src/server.rs
+@@ -2205,13 +2205,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
+     // 登録/解除が走ると、高 RPS・多接続下でロック競合源になるため）。初期 deadline は
+     // ループ先頭で必ず reset するため仮値でよい。`Sleep` は `!Unpin` のため
+     // `tokio::pin!` でスタック上に固定し、`Box::pin` の追加アロケーションを避ける。
+-    let sleep = tokio::time::sleep_until(crate::clock::tokio_now());
++    let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(connection_started_at));
+     tokio::pin!(sleep);
+ 
+     loop {
+         // 次のリクエストを読みに行く前に総生存期間の上限を確認する。これにより
+         // read_timeout より短い間隔で送信し続けるクライアントであっても、
+         // 接続が上限を超えて permit を占有し続けることはない。
++        // 以降の判定と deadline は、この 1 回の読み取りを共有する（read の前の区間）。
+         let loop_now = crate::clock::now();
+         if crate::clock::lifetime_exceeded(
+             connection_started_at,
+@@ -2230,7 +2231,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
+             server.max_connection_lifetime,
+         );
+         let deadline = crate::clock::read_deadline(
+-            crate::clock::tokio_now(),
++            tokio::time::Instant::from_std(loop_now),
+             server.read_timeout,
+             remaining_lifetime,
+             FAR_FUTURE_FALLBACK,
+@@ -2301,12 +2302,19 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         // 処理中のリクエストを完走させつつ、応答へ `Connection: close` を
+         // 付けてこの接続を閉じる（`handle_connection_with_permit` の doc・
+         // `BoundServer::run_until` の doc「accept 停止」を参照）。
++        // `on_request` が時間を使いうるため、Middleware 登録時だけ読み直す
++        // （`started_at` のままだと判定が実際より早い時刻になり緩む）。
++        let keep_alive_now = if server.middlewares.is_empty() {
++            started_at
++        } else {
++            crate::clock::now()
++        };
+         let keep_alive = server.keep_alive_enabled
+             && should_keep_alive(&request.head)
+             && requests_served < max_requests
+             && crate::clock::within_lifetime(
+                 connection_started_at,
+-                crate::clock::now(),
++                keep_alive_now,
+                 server.max_connection_lifetime,
+             )
+             && !shutdown_flag.load(Ordering::Relaxed);
+@@ -5152,10 +5160,10 @@ GET /c HTTP/1.1\r\n\r\n",
+     }
+ 
+     /// 期待値は `(接続あたり単調, リクエストあたり単調, リクエストあたり壁時計)`。
+-    const EXPECT_PLAIN: (u64, u64, u64) = (4, 5, 1);
+-    const EXPECT_MIDDLEWARE: (u64, u64, u64) = (4, 6, 1);
+-    const EXPECT_GATE_REJECT: (u64, u64, u64) = (4, 4, 1);
+-    const EXPECT_STREAMING: (u64, u64, u64) = (4, 11, 1);
++    const EXPECT_PLAIN: (u64, u64, u64) = (2, 3, 1);
++    const EXPECT_MIDDLEWARE: (u64, u64, u64) = (2, 5, 1);
++    const EXPECT_GATE_REJECT: (u64, u64, u64) = (2, 2, 1);
++    const EXPECT_STREAMING: (u64, u64, u64) = (2, 9, 1);
+ 
+     #[tokio::test]
+     async fn clock_reads_plain_response() {
