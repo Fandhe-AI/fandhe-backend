@@ -28,7 +28,7 @@ STATE="${STUB_LOG}.vms"
 case "$*" in
   *"instances create"*) : >"${STATE}" ;;
   *"instances delete"*) rm -f "${STATE}" ;;
-  *"instances describe"*creationTimestamp*) printf "%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_MAX_RUN_SEC:-14400}" ;;
+  *"instances describe"*creationTimestamp*) printf "%s%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_CREATED_FRAC:-}" "${STUB_MAX_RUN_SEC:-14400}" ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
     # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
@@ -160,6 +160,17 @@ reset
 runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "残り寿命 1000 秒: 成功" test $? -eq 0
 check "残り寿命から計測の timeout を算出" grep -Eq 'kill-after=30s 8[5-8][0-9]s' "${LOG}"
+
+reset
+runner STUB_CREATED_FRAC=.898 STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "作成時刻が小数秒付き（実 gcloud の %s 出力）でも期限判定できる" test $? -eq 0
+
+for bad in .invalid .898x . .8.9; do
+  reset
+  runner STUB_CREATED_FRAC="$bad" STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+  check "作成時刻の不正な小数部 '${bad}' を拒否" test $? -ne 0
+  check "作成時刻の不正な小数部 '${bad}' では bootstrap を始めない" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+done
 
 reset
 runner STUB_MAX_RUN_SEC=3600 STUB_CREATED_AGO=3500 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
