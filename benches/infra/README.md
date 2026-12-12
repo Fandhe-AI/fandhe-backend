@@ -66,7 +66,7 @@ bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
 
 1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行
 2. **VM 自身の上限**: `--max-run-duration` + `--instance-termination-action=DELETE`。手元の機械やスクリプトが落ちても自動削除
-3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`
+3. **期限**: 手元は watchdog（`BENCH_RUN_TIMEOUT`）、VM 上は `timeout`（手元の watchdog の残り時間から算出）
 4. **残存 0 件の確認**: `verify-clean`（ラベルと名前の接頭辞で instances・disks・addresses・resource-policies を確認）。
    過去ランの消し忘れは `verify-clean --all` で検出
 

@@ -30,6 +30,11 @@ case "$*" in
   *"instances delete"*) rm -f "${STATE}" ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
+    # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
+    if [[ "$*" == *" AND "* && "$*" == *" OR "* ]]; then
+      f="${*#*--filter=}"
+      if [[ "$f" != *"("*") OR "* ]]; then echo "Parenthesis grouping is required when AND and OR are combined" >&2; exit 1; fi
+    fi
     if [[ "${STUB_LEFTOVER:-0}" == 1 ]]; then echo "fandhe-bench-x-server"; fi
     if [[ -e "${STATE}" && "$*" == *"instances list"* ]]; then echo "fandhe-bench-rtest-server asia-northeast1-b"; fi
     ;;
@@ -111,6 +116,11 @@ check "measure 失敗: 非 0" test "${rc}" -ne 0
 check "measure 失敗: 削除記録" cleanup_seen
 
 reset
+runner STUB_FAIL_ON="--command=cd ~/fandhe-backend && BENCH_SERVER_IP" bash "${RUN}" run -- true >/dev/null 2>&1
+check "計測コマンド失敗: 非 0" test $? -ne 0
+check "計測コマンド失敗でも client.out を回収する" grep -q 'compute scp fandhe-bench-rtest-client:client.out' "${LOG}"
+
+reset
 runner_bg STUB_SLEEP_ON="compute ssh" bash "${RUN}" run -- true
 pid=$!
 sleep 2
@@ -159,6 +169,8 @@ reset
 out="$(runner BENCH_GCP_BILLING_ACCOUNT=ABCDEF-123456-ABCDEF bash "${RUN}" budget-alert 2>&1)"
 check "budget-alert は既定で表示のみ" grep -q 'budget-amount=50USD' <<<"${out}"
 check "budget-alert は既定で gcloud を呼ばない" test ! -s "${LOG}"
+runner BENCH_GCP_BILLING_ACCOUNT=ABCDEF-123456-ABCDEF bash "${RUN}" budget-alert --aply >/dev/null 2>&1
+check "budget-alert の未知引数は exit 2" test $? -eq 2
 
 # --- 秘密情報・静的検査 ---
 check "秘密のパターンがリポジトリにない" test -z "$(grep -rEn -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '"type": *"service_account"' -e 'AIza[0-9A-Za-z_-]{35}' -e 'ya29\.' -e 'ghp_[A-Za-z0-9]{20}' "${ROOT}/benches/infra" || true)"

@@ -124,15 +124,21 @@ cmd_measure() {
   gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
-  local remain_s=$((BI_WATCHDOG_SEC > 60 ? BI_WATCHDOG_SEC - 30 : 30))
+  # 手元の watchdog の残り時間から 30 秒引く（作成・bootstrap に使った時間を差し引く。SECONDS は run.sh 起動からの経過秒）
+  local remain_s=$((BI_WATCHDOG_SEC - SECONDS - 30))
+  ((remain_s >= 30)) || remain_s=30
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
     gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
   fi
   if ((${#client_cmd[@]} > 0)); then
     local joined
     joined="$(printf '%q ' "${client_cmd[@]}")"
-    gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1"
-    gc_scp_from "$cli" client.out "$out/client.out"
+    local rc=0
+    gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
+    # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）
+    gc_scp_from "$cli" client.out "$out/client.out" || true
+    gc_scp_from "$srv" server.log "$out/server.log" || true
+    return "$rc"
   fi
   gc_scp_from "$srv" server.log "$out/server.log" || true
 }
@@ -194,7 +200,11 @@ cmd_run() {
 
 cmd_budget_alert() {
   local apply=0
-  [[ "${1:-}" == "--apply" ]] && apply=1
+  case "${1:-}" in
+    "") ;;
+    --apply) apply=1 ;;
+    *) usage ;;
+  esac
   [[ -n "${BENCH_GCP_BILLING_ACCOUNT:-}" ]] || bi_die 2 "BENCH_GCP_BILLING_ACCOUNT が未設定です"
   bi_require_match BENCH_GCP_BILLING_ACCOUNT "$BENCH_GCP_BILLING_ACCOUNT" '^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$'
   bi_log "請求先アカウントの権限を持つ人が 1 回だけ実行する作業です（既定は表示のみ、実行は --apply）"

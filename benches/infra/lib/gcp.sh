@@ -205,7 +205,7 @@ bi_count_leftovers() {
     return 0
   fi
   local kind filter
-  for kind in "instances|$lbl" "disks|$lbl OR name~\"$nre\"" "addresses|$lbl OR name~\"$nre\"" "resource-policies|name~\"$nre\""; do
+  for kind in "instances|$lbl" "disks|($lbl) OR name~\"$nre\"" "addresses|($lbl) OR name~\"$nre\"" "resource-policies|name~\"$nre\""; do
     filter="${kind#*|}"
     out="$(bi_gc_out compute "${kind%%|*}" list --filter="$filter" --format='value(name)')" || {
       bi_log "確認に失敗しました（${kind%%|*}）。残存ありとして扱います"
