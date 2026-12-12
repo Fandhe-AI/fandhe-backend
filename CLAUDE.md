@@ -1059,6 +1059,8 @@ fandhe-backend/
 │   │                                    # （既定 0 では従来の `FAIL_RETRIES` 経路のまま
 │   │                                    # 後方互換。`bench-schedule.yml` の週次一次判定
 │   │                                    # ジョブから使用）
+│   ├── lib/env-manifest.sh / noise-controls.sh  # 計測環境マニフェスト JSON 採取と
+│   │                                    # ノイズ源固定の dry-run/apply/restore（イシュー #1078）
 │   ├── lib/cpu-probe.sh                # 外部 CPU 占有率プローブ（イシュー #613）。
 │   │                                    # `/proc/stat`（`steal` 込み）+ サーバ/oha 帰属
 │   │                                    # jiffies から計測窓の外部占有率を算出し、
