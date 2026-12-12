@@ -87,6 +87,17 @@ FANDHE_BIN='/opt/bench zq9sp/target/release/probe-uring' bash "${PROBE}" --sanit
     && ! grep -q 'zq9sp' "${TMP}/sp-out.json" && ok "空白入り設定パスは全体を置換" || ng "空白入り設定パスが残った"
 bash "${PROBE}" --sanitize "${TMP}/sp.json" "${TMP}/sp-out2.json" >/dev/null 2>&1 \
     && ng "未設定の空白入りパス断片で成功した" || ok "未設定の空白入りパス断片は非 0"
+# URING_BIN の空白入りパスも全体を置換する。
+jq '.environment.cpu_model = "/opt/bench zq9su/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/ub.json"
+URING_BIN='/opt/bench zq9su/target/release/probe-uring' bash "${PROBE}" --sanitize "${TMP}/ub.json" "${TMP}/ub-out.json" >/dev/null 2>&1 \
+    && ! grep -q 'zq9su' "${TMP}/ub-out.json" && ok "URING_BIN の空白入りパスを置換" || ng "URING_BIN の空白入りパスが残った"
+# 連続空白・タブで区切られた未設定パス断片は失敗させる。
+jq '.environment.cpu_model = "/opt/bench  zq9sd/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/sp2.json"
+bash "${PROBE}" --sanitize "${TMP}/sp2.json" "${TMP}/sp2-out.json" >/dev/null 2>&1 \
+    && ng "連続空白のパス断片で成功した" || ok "連続空白のパス断片は非 0"
+jq '.environment.cpu_model = "/opt/bench\tzq9st/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/sp3.json"
+bash "${PROBE}" --sanitize "${TMP}/sp3.json" "${TMP}/sp3-out.json" >/dev/null 2>&1 \
+    && ng "タブ区切りのパス断片で成功した" || ok "タブ区切りのパス断片は非 0"
 # 同一ファイル・ハードリンクは拒否し、入力を壊さない。
 cp "${FX}/result-v2-paths.json" "${TMP}/same.json"
 before="$(cksum <"${TMP}/same.json")"

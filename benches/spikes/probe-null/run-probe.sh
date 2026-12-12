@@ -349,8 +349,9 @@ sanitize_result() {
     tmp="$(mktemp "${out}.XXXXXX")" || return 1
     # 設定されたパス（空白入りを含む）は値全体を先に置換し、残りを正規表現で置換する。
     jq --arg p1 "${FANDHE_BIN:-}" --arg p2 "${TOKIO_BIN:-}" --arg p3 "${EPOLL_BIN:-}" \
-       --arg p4 "${OUT_DIR:-}" --arg p5 "${BENCH_TARGET_DIR:-}" '
-      def known: [$p1,$p2,$p3,$p4,$p5] | map(select(startswith("/"))) | sort_by(-length);
+       --arg p4 "${OUT_DIR:-}" --arg p5 "${BENCH_TARGET_DIR:-}" \
+       --arg p6 "${URING_BIN:-}" --arg p7 "${PROBE_TARGET_DIR:-}" '
+      def known: [$p1,$p2,$p3,$p4,$p5,$p6,$p7] | map(select(startswith("/"))) | sort_by(-length);
       def scrub:
         if type == "string" then
           (reduce known[] as $k (.; split($k) | join("<path>")))
@@ -363,8 +364,9 @@ sanitize_result() {
         rm -f "${tmp}"
         return 1
     fi
-    # 空白で途切れた未知のパスの断片（<path> の直後に続く "x/y" 形）が残れば失敗させる。
-    if grep -Eq '<path> [^ "]*/' "${tmp}"; then
+    # 空白・タブ（連続を含む）で途切れた未知のパスの断片（<path> の直後に続く "x/y" 形）を、
+    # デコード後の文字列値で検査し、残れば失敗させる。
+    if ! jq -e '[.. | strings | select(test("<path>[ \\t]+[^ \\t]*/"))] | length == 0' "${tmp}" >/dev/null; then
         echo "エラー: 空白を含むパスの断片が残っている" >&2
         rm -f "${tmp}"
         return 1
