@@ -63,6 +63,15 @@ bash benches/infra/run.sh run -- <クライアントで実行するコマンド>
 環境マニフェストは clone した木に `benches/lib/env-manifest.sh`（#1078）があれば実行し、
 無ければ「未導入」を明示した JSON を残します。
 
+### 負荷生成機の天井の較正（#1089）
+
+```bash
+BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
+  bash benches/infra/run.sh run -- bash benches/loadgen-ceiling.sh client --install-oha
+```
+
+続けて `loadgen-ceiling.sh assemble` と `render`（`benches/README.md` 参照）。計測する commit は push 済みであること。
+
 ## 確実な停止（多段）
 
 1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行。
