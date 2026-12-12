@@ -204,7 +204,43 @@ python3 -E "${PY2}" render --input "${TMP}/g2.json" >"${TMP}/g2.md"
 check "render は除外件数を両系統とも併記する" grep -q "除外(先頭系統) .*除外(後続系統)" "${TMP}/g2.md"
 check "ドリフト診断（Spearman・lag-1）が記録される" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req.comparisons["A:A2"].drift_A | has("spearman_vs_order") and has("lag1_autocorr")' "${TMP}/g0.json"
 python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:A2 --compare A:Z --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
-check "未知の系統を比較に指定すると exit 1" [ $? -eq 1 ]
+check "未知の系統を比較に指定すると exit 2（fail-closed）" [ $? -eq 2 ]
+python3 -E "${PY2}" analyze --sessions "${TMP}/g0/sessions.jsonl" --meta "${TMP}/g0/meta.json" --seed t --compare A:A2 --compare B:A --boot 200 --fp-reps 40 --fp-boot 100 --min-n 20 >/dev/null 2>&1
+check "A:A2 と A:B 以外の比較は exit 2" [ $? -eq 2 ]
+
+# --- 追加（レビュー対応）---
+mkdir -p "${TMP}/bs1" && echo x >"${TMP}/bs1/f"
+check "build-arms: 空でない既存 out-dir は拒否（exit 2）" [ "$(AA_CARGO="${TMP}/cargo-ok" AA_NM="${TMP}/nm-diff" rc bash "${AA}" build-arms --out-dir "${TMP}/bs1" --layout-seeds 1,2)" -eq 2 ]
+mkdir -p "${TMP}/bs2real" && ln -s "${TMP}/bs2real" "${TMP}/bs2"
+check "build-arms: symlink の out-dir は拒否（exit 2）" [ "$(AA_CARGO="${TMP}/cargo-ok" AA_NM="${TMP}/nm-diff" rc bash "${AA}" build-arms --out-dir "${TMP}/bs2" --layout-seeds 1,2)" -eq 2 ]
+mkdir -p "${TMP}/bs3" && echo keep >"${TMP}/victim" && ln -s "${TMP}/victim" "${TMP}/bs3/build-A.log"
+AA_CARGO="${TMP}/cargo-ok" AA_NM="${TMP}/nm-diff" bash "${AA}" build-arms --out-dir "${TMP}/bs3" --layout-seeds 1,2 >/dev/null 2>&1
+check "build-arms: 内部 symlink 経由でリンク先を壊さない" [ "$(cat "${TMP}/victim")" = keep ]
+check "build-arms: --out-dir の値欠落は exit 2" [ "$(rc bash "${AA}" build-arms --out-dir)" -eq 2 ]
+check "build-arms: --layout-seeds の値欠落は exit 2" [ "$(rc bash "${AA}" build-arms --layout-seeds)" -eq 2 ]
+check "serve: pairs×系統数が 1000 超は exit 2" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" --seed t --arms A,A2,B --pairs 334 --nonce 0123456789abcdef)" -eq 2 ]
+BIN2="${TMP}/bin2"; mkdir -p "${BIN2}"; cp "${BIN}"/arm-A "${BIN}"/arm-A2 "${BIN2}/"; cp "${BIN}/arm-A" "${BIN2}/arm-B"
+check "serve: A と B が同一バイナリなら拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN2}" "${COMMON[@]}")" -eq 2 ]
+BIN3="${TMP}/bin3"; mkdir -p "${BIN3}"; cp "${BIN}"/arm-A "${BIN}"/arm-B "${BIN3}/"; { cat "${BIN}/arm-A"; echo "# c"; } >"${BIN3}/arm-A2"; chmod +x "${BIN3}"/arm-*
+check "serve: A と A2 が不一致なら拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN3}" "${COMMON[@]}")" -eq 2 ]
+printf '%s\n' '{"session":0,"arm":"C","points":[{"workers":1,"conns":1}]}' >"${TMP}/v1s.jsonl"
+echo '{}' >"${TMP}/v1m.json"
+python3 -E "${ROOT}/benches/lib/aa_mde.py" analyze --sessions "${TMP}/v1s.jsonl" --meta "${TMP}/v1m.json" --seed t >/dev/null 2>"${TMP}/v1.err"
+V1RC=$?
+check "v1 analyze は A/B 以外の系統を InputError（exit 1）で拒否" [ "${V1RC}" -eq 1 ]
+check "v1 analyze の拒否は KeyError・Traceback を出さない" bash -c "! grep -qE 'KeyError|Traceback' '${TMP}/v1.err'"
+python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1] + "/benches/lib")
+import aa_remote as r
+ok = {"seed":"s","tool":"closed","client_boot_id_sha256":"x","points":["1x2"],"duration_s":1,"warmup_s":0,"quiesce_load1_max":1.0,"arms":["A","A2","B"],"sessions_per_arm":10}
+r.check_meta(ok)
+bad = [dict(ok, sessions_per_arm=10**9), dict(ok, sessions_per_arm="9"), dict(ok, sessions_per_arm=400), dict(ok, arms=["A","../x"]), dict(ok, arms="ABC"), dict(ok, arms=["A","A"]), dict(ok, seed=5)]
+n = 0
+for b in bad:
+    try: r.check_meta(b)
+    except r.Fail: n += 1
+sys.exit(0 if n == len(bad) else 1)' "${ROOT}"
+check "assemble の AAR-META 検証（過大・非整数・不正 arms を拒否）" [ $? -eq 0 ]
 
 check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
 if command -v shellcheck >/dev/null 2>&1; then

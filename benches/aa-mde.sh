@@ -93,16 +93,26 @@ build_arms() {
     local out="" seeds="" a
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --out-dir) out="${2:-}"; shift 2 ;;
-            --layout-seeds) seeds="${2:-}"; shift 2 ;;
+            --out-dir | --layout-seeds)
+                [ "$#" -ge 2 ] || die "$1 には値が必要"
+                if [ "$1" = --out-dir ]; then out="$2"; else seeds="$2"; fi
+                shift 2
+                ;;
             *) die "不明な引数 $1" ;;
         esac
     done
     [ -n "${out}" ] && [[ "${seeds}" =~ ^[0-9]+,[0-9]+$ ]] || die "--out-dir と --layout-seeds（整数,整数）が必要"
     check_run_dir "${out}"
+    # 出力先は新規または空の専用ディレクトリに限る（既存内容の symlink 経由で別ファイルを切り詰めさせない）
+    [ ! -L "${out}" ] || die "--out-dir が symlink"
+    if [ -e "${out}" ]; then
+        [ -d "${out}" ] || die "--out-dir がディレクトリでない"
+        [ -z "$(find "${out}" -mindepth 1 -print -quit)" ] || die "--out-dir は存在しないか空のディレクトリに限る"
+    fi
     local sa="${seeds%,*}" sb="${seeds#*,}" cargo="${AA_CARGO:-cargo}" nm="${AA_NM:-nm}"
     [ "${sa}" != "${sb}" ] || die "配置 seed が同じ"
     mkdir -p "${out}/bin"
+    [ ! -L "${out}/bin" ] || die "${out}/bin が symlink"
     for a in A B; do
         local seed="${sa}"
         [ "${a}" = A ] || seed="${sb}"

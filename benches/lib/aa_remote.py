@@ -44,7 +44,6 @@ class Fail(Exception):
 ALLOWED_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-ALLOWED_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
 def allowed_ip(s):
@@ -115,6 +114,16 @@ def cpu_delta(a, b):
             "steal_pct": 100.0 * d[7] / tot, "busy_jiffies": tot - d[3] - d[4], "total_jiffies": tot}
 
 
+def check_arm_hashes(shas):
+    """A/A の前提: A2 は A と同一バイナリ、B（あれば）は A と別バイナリ。満たさなければ開始しない。"""
+    if "A" not in shas or "A2" not in shas:
+        raise Fail("系統 A と A2 が必要（同一バイナリの A/A）", 2)
+    if shas["A"] != shas["A2"]:
+        raise Fail("A と A2 のバイナリのハッシュが一致しない", 2)
+    if "B" in shas and shas["B"] == shas["A"]:
+        raise Fail("A と B のバイナリのハッシュが一致する（別ビルドでない）", 2)
+
+
 def schedule_for(seed, arms, pairs):
     doc = base.make_schedule(seed, pairs, arms)
     base.validate_schedule(doc)
@@ -148,7 +157,7 @@ def opts(args, spec):
 
 def check_plan(o, ints):
     """serve・drive 共通の起動時検査（不正は終了コード 2）。
-    idx は VOCAB の 4 桁に収まる必要があるため pairs × 系統数 < 10000 に限る。"""
+    総数は予定表の上限 base.MAX_SCHEDULE（validate_schedule と共有）以下に限る。"""
     for k in ints:
         if not (o[k].isascii() and o[k].isdigit()) or len(o[k]) > 9:
             raise Fail("%s は整数" % k, 2)
@@ -159,8 +168,8 @@ def check_plan(o, ints):
     arms = o["--arms"].split(",")
     if len(set(arms)) != len(arms) or not all(re.match(r"^[A-Z][A-Z0-9]?$", a) for a in arms):
         raise Fail("--arms は重複なしの系統名（大文字 1〜2 字）", 2)
-    if not 1 <= int(o["--pairs"]) or int(o["--pairs"]) * len(arms) >= 10000:
-        raise Fail("--pairs × 系統数 は 1 以上 9999 以下", 2)
+    if not 1 <= int(o["--pairs"]) or int(o["--pairs"]) * len(arms) > base.MAX_SCHEDULE:
+        raise Fail("--pairs × 系統数 は 1 以上 %d 以下（予定表の上限）" % base.MAX_SCHEDULE, 2)
     return arms
 
 
@@ -180,6 +189,7 @@ def serve(args):
         if not os.path.isfile(p) or os.path.islink(p) or not os.access(p, os.X_OK):
             raise Fail("bin/arm-%s が無い" % a, 2)
         shas[a] = sha_file(p)
+    check_arm_hashes(shas)
     child = {"p": None}
 
     def stop_child():
@@ -248,10 +258,14 @@ def serve(args):
                     f.write(b"ERR desync\n")
                     raise Fail("予定表と食い違う START（idx=%d arm=%s）" % (idx, arm))
                 stop_child()
+                exe = os.path.join(o["--bin-dir"], "arm-" + arm)
+                if os.path.islink(exe) or sha_file(exe) != shas[arm]:
+                    f.write(b"ERR binary\n")
+                    raise Fail("系統 %s のバイナリが起動時から変わった（または symlink）" % arm, 2)
                 port = int(o["--data-port-base"]) + idx % DATA_PORT_SPAN
                 env = dict(os.environ, BIND_ADDR="%s:%d" % (o["--bind"], port),
                            TOKIO_WORKER_THREADS=str(workers), PROBE_WORKERS=str(workers))
-                child["p"] = subprocess.Popen([os.path.join(o["--bin-dir"], "arm-" + arm)], env=env,
+                child["p"] = subprocess.Popen([exe], env=env,
                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if not wait_port(o["--bind"], port):
                     f.write(b"ERR start\n")
@@ -495,6 +509,33 @@ def parse_aar(path, what):
 IP_LIKE = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
 
 
+def check_meta(meta):
+    """AAR-META は外部入力。make_schedule へ渡す前に型・上限・系統名を検査する。"""
+    if not isinstance(meta, dict):
+        raise Fail("AAR-META が object でない")
+    spa, arms = meta.get("sessions_per_arm"), meta.get("arms")
+    if not base.is_int(spa) or not 1 <= spa <= base.MAX_SCHEDULE:
+        raise Fail("AAR-META の sessions_per_arm が不正")
+    if not isinstance(arms, list) or not 1 <= len(arms) <= 8 or len(set(arms)) != len(arms) \
+            or not all(isinstance(a, str) and base.ARM_RE.match(a) for a in arms):
+        raise Fail("AAR-META の arms が不正")
+    if spa * len(arms) > base.MAX_SCHEDULE:
+        raise Fail("AAR-META の予定表が上限を超える")
+    if not isinstance(meta.get("seed"), str) or not 1 <= len(meta["seed"]) <= 128:
+        raise Fail("AAR-META の seed が不正")
+    for k in ("tool", "client_boot_id_sha256"):
+        if not isinstance(meta.get(k), str):
+            raise Fail("AAR-META の %s が不正" % k)
+    for k in ("duration_s", "warmup_s", "open_rate", "pipeline_depth"):
+        if k in meta and (not base.is_int(meta[k]) or meta[k] < 0):
+            raise Fail("AAR-META の %s が不正" % k)
+    if not isinstance(meta.get("points"), list) or not all(isinstance(x, str) for x in meta["points"]):
+        raise Fail("AAR-META の points が不正")
+    q = meta.get("quiesce_load1_max")
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not 0 < q < 1e6:
+        raise Fail("AAR-META の quiesce_load1_max が不正")
+
+
 def assemble(args):
     o = opts(args, {"--client-out": "", "--server-log": "", "--run-dir": "", "--server-boot-id": "unknown"})
     for k in ("--client-out", "--server-log"):
@@ -513,6 +554,7 @@ def assemble(args):
     if len(metas) != 1:
         raise Fail("AAR-META がちょうど 1 件必要")
     meta = metas[0]
+    check_meta(meta)
     srv = {}
     for r in ssess:
         srv.setdefault(r["idx"], []).append(r)
@@ -532,6 +574,10 @@ def assemble(args):
     for r in ssess:
         if shas.setdefault(r["arm"], r["sha256"]) != r["sha256"]:
             raise Fail("系統 %s の sha256 が途中で変わった" % r["arm"])
+    try:
+        check_arm_hashes(shas)
+    except Fail as e:
+        raise Fail("server.log: %s" % e)
     text = json.dumps(out_sessions)
     if IP_LIKE.search(text) or IP_LIKE.search(json.dumps(meta)):
         raise Fail("出力に IP アドレスが混入している（fail-closed）")
@@ -540,6 +586,7 @@ def assemble(args):
         for s in sorted(out_sessions, key=lambda x: x["session"]):
             f.write(json.dumps(s, sort_keys=True) + "\n")
     full = base.make_schedule(meta["seed"], meta["sessions_per_arm"], meta["arms"])
+    base.validate_schedule(full)
     with open(os.path.join(rd, "schedule.json"), "w") as f:
         f.write(base.dump(full))
     meta_doc = {"harness": {"topology": "two-host", "tool": meta["tool"], "seed": meta["seed"], "arms": meta["arms"],

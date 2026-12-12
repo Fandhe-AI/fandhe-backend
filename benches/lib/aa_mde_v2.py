@@ -127,9 +127,9 @@ def analyze(sessions, meta, seed, comps, boot, fp_reps, fp_boot, util_min, min_n
                     t += base.T_STEP
                 res.update({"t0": t0, "t": t if verdict == "determined" else None, "verdict": verdict,
                             "d_build": d if bd else None})
-                for s in valid:
+                for i, s in enumerate(valid):
                     s["false_positive"] = base.false_positive(
-                        s["a"], s["b"], s["m"], t0, "%s:fpa:%s:%s" % (seed, pk, metric), fp_reps, fp_boot)
+                        s["a"], s["b"], s["m"], t0, "%s:fpa:%s:%s:%d" % (seed, pk, metric, i), fp_reps, fp_boot)
             for comp in comps:
                 st = res["comparisons"][":".join(comp)]
                 if not st.get("insufficient"):
@@ -215,6 +215,9 @@ def main(argv):
                 return 2
             # same（A:A2）が必須。重複比較は同じ統計を二重に入れるため拒否
             if ("A", "A2") not in comps or len(set(comps)) != len(comps):
+                return 2
+            # 判定（T・偽陽性率）に使う比較は A:A2 と A:B のみ。他は黙って無視されるため拒否する
+            if any(c not in (("A", "A2"), ("A", "B")) for c in comps):
                 return 2
             g = base.get_opt
             sp, mp, seed = g(args, "--sessions", None), g(args, "--meta", None), g(args, "--seed", None)

@@ -33,6 +33,7 @@ POINT_KEYS = {
     "loadgen_busy_pct", "rate_ratio", "tool",
 }
 MACHINE_KEYS = {"busy_pct", "softirq_pct", "steal_pct"}
+MAX_SCHEDULE = 1000  # 予定表の総セッション数の上限（起動時検査 check_plan と共有）
 ARM_RE = re.compile(r"^[A-Z][A-Z0-9]?$")
 LOADGEN_BUSY_MAX = 70.0  # 生成機の CPU 使用率（%）。以上なら生成機律速として除外
 RATE_MET_MIN = 0.98  # 開ループで達成率がこれ未満なら除外
@@ -147,7 +148,7 @@ def validate_schedule(doc):
     """予定表を検証する。index は位置と一致する整数、arm は "A" か "B" のみ（パス連結に使うため fail-closed）。"""
     if not isinstance(doc, dict) or not isinstance(doc.get("order"), list) or not doc["order"]:
         raise InputError("schedule の order が不正")
-    if len(doc["order"]) > 1000:
+    if len(doc["order"]) > MAX_SCHEDULE:
         raise InputError("schedule の order が大きすぎる")
     for pos, e in enumerate(doc["order"]):
         if not isinstance(e, dict):
@@ -269,6 +270,8 @@ def analyze(sessions, meta, seed, boot, fp_reps, fp_boot, util_min, stages, min_
         raise InputError("点が無い")
     per_arm = {"A": 0, "B": 0}
     for s in sessions:
+        if s["arm"] not in per_arm:
+            raise InputError("v1 の analyze は系統 A/B のみ（%s は不可。3 系統は aa_mde_v2 を使う）" % s["arm"])
         per_arm[s["arm"]] += 1
     avail = min(per_arm.values())
     if avail < min_n:
