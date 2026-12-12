@@ -67,3 +67,8 @@ variant.sh build <item|base>     # core-bench を release ビルドしパスを�
 接続ループの単調時計の読み取りを共有して減らす版。`time/` 配下に別のパッチ群と `run.sh` を持つ
 （適用先は #1104 と同じ `BASE_REV`）。手順・結果は `time/README.md` と
 `benches/reports/issue1105-s3-time.md`。
+
+## #1107 項目ごとの計測
+
+3 項目（#1103・#1104・#1105）を腕として同じ手順で測り、M1・M3・M5 の比と Go / No-Go を出すハーネスは
+[s3/README.md](s3/README.md)。実測結果は実行後に `benches/reports/issue1107-s3-items.{json,md}` へ置く。

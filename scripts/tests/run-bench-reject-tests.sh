@@ -40,8 +40,8 @@ mk_input() {
         non_2xx: $nerr, conn_errors: 0, raw: raw($k)});
     ($mode == "nocpu") as $nocpu
     | ($mode == "unsat") as $unsat
-    | (if $nocpu then null else 97 end) as $srv
-    | (if $nocpu then null else 40 end) as $lg
+    | (if $nocpu then null elif $mode == "edge_srv" then 94.999 else 97 end) as $srv
+    | (if $nocpu then null elif $mode == "edge_lg" then 69.996 else 40 end) as $lg
     | (if $nocpu then null else 8.2 end) as $cpu
     | (if $unsat then 50 else $srv end) as $srv2
     | {meta: {
@@ -92,6 +92,17 @@ r="$(jq '.cases[] | select(.id == "m5-reject-bench-gate-401") | .result.ratio_vs
 jq -e '.harness.args.ratio_reference_saturated_all == true' "${TMP}/sat/result.json" >/dev/null && ok "sat: 分母は全て飽和" || ng "sat: ratio_reference_saturated_all"
 grep -q 'gate_401' "${TMP}/sat/report.md" && ok "sat: report.md に経路が出る" || ng "sat: report.md"
 
+# (a2) 境界値: met は出力する丸め後の値から計算する（出力値から再計算した結果と一致する）
+run_assemble edge_srv "${TMP}/edge_srv"; expect_rc 0 $? "edge_srv: assemble"
+jq -e '[.cases[] | select(.metric == "M5") | .saturation.conditions.server_cpu] | all(.value == 95 and .met == true)' "${TMP}/edge_srv/result.json" >/dev/null \
+  && ok "94.999 は value=95 かつ met=true（丸め後の値で判定）" || ng "94.999 の境界で value と met が食い違う"
+run_assemble edge_lg "${TMP}/edge_lg"; expect_rc 0 $? "edge_lg: assemble"
+jq -e '[.cases[] | select(.metric == "M5") | .saturation.conditions.loadgen_cpu] | all(.value == 70 and .met == false)' "${TMP}/edge_lg/result.json" >/dev/null \
+  && ok "69.996 は value=70 かつ met=false（lt は丸め後の値で判定）" || ng "69.996 の境界で value と met が食い違う"
+if [[ ${CAN_VALIDATE} -eq 1 ]]; then
+  bash "${VAL}" "${TMP}/edge_srv/result.json" "${TMP}/edge_lg/result.json" >/dev/null 2>&1; expect_rc 0 $? "境界値の結果 JSON がスキーマ・意味検査に適合する"
+else skip "境界値: スキーマ検証（jsonschema なし）"; fi
+
 # (b) 未飽和（サーバ CPU 不足）
 run_assemble unsat "${TMP}/unsat"; rc=$?
 expect_rc 0 "${rc}" "assemble unsat: exit 0"
@@ -136,6 +147,14 @@ guard "CONNECTIONS_SWEEP が上限超え" CONNECTIONS_SWEEP="64 99999"
 guard "RUNS が 0" RUNS=0
 guard "RUNS が非整数" RUNS=abc
 guard "SERVER_CPUS が不正" SERVER_CPUS="a;b"
+
+# (e1) 外部バイナリ指定（REJECT_*_BIN）のガード
+printf '#!/bin/sh\n' >"${TMP}/fake-bin"; chmod +x "${TMP}/fake-bin"; ln -s "${TMP}/fake-bin" "${TMP}/fake-link"
+guard "REJECT_*_BIN が SKIP_BUILD なし" REJECT_SERVER_BIN="${TMP}/fake-bin" REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_SERVER_BIN が相対パス" SKIP_BUILD=1 REJECT_SERVER_BIN=fake-bin REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_LOAD_BIN が symlink" SKIP_BUILD=1 REJECT_SERVER_BIN="${TMP}/fake-bin" REJECT_LOAD_BIN="${TMP}/fake-link"
+guard "REJECT_LOAD_BIN だけ指定" SKIP_BUILD=1 REJECT_LOAD_BIN="${TMP}/fake-bin"
+guard "REJECT_SERVER_BIN に .." SKIP_BUILD=1 REJECT_SERVER_BIN="${TMP}/../fake-bin" REJECT_LOAD_BIN="${TMP}/fake-bin"
 
 # (e2) CPU リスト展開は重複を排除する（分母・ワーカー数を taskset の実 CPU 数と一致させる）
 eval "$(sed -n '/^expand_cpus() {/,/^}/p;/^cpu_count() /p' "${SCRIPT}")"

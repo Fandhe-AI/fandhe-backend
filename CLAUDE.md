@@ -1214,6 +1214,11 @@ fandhe-backend/
 │   │                                    # `01-share-now.patch`〔時刻の共有〕を `BASE_REV` へ一時展開して
 │   │                                    # 適用する。作業ツリーの `crates/` は変更しない、CI 非対象。
 │   │                                    # 実行は `run.sh`〔`--test` / `--count` / `--build-bench`〕）
+│   ├── spikes/zero-tax/s3/             # S3 項目ごとの計測ハーネス（イシュー #1107）。`build-arms.sh` が各腕
+│   │                                    # （base・base-aa・derived-flags・sync-direct・s3-time）を同じ書き出し先で
+│   │                                    # ビルド・AC18/設定ダンプ検査し、`s3-measure.sh` が交互・実行内 A/A で
+│   │                                    # 測って Go / No-Go を判定する（解析は `benches/lib/s3_measure.py`）。
+│   │                                    # 実測値は未取得。セルフテストは `scripts/tests/run-bench-s3-measure-tests.sh`
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。

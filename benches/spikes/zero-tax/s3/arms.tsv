@@ -1,0 +1,6 @@
+# 腕の定義（タブ区切り）: 腕名 / 適用パッチ（zero-tax からの相対パス、カンマ区切り。- はなし。@copy:<腕> は同一バイナリの A/A 対照）/ 備考
+base	-	パッチなし
+base-aa	@copy:base	base と同一バイナリの A/A 対照
+derived-flags	derived-flags/derived-flags.patch	#1103 導出フラグ分岐
+sync-direct	patches/1104-sync-direct.patch	#1104 同期ハンドラの直接呼び出し
+s3-time	time/00-baseline-instrument.patch,time/01-share-now.patch	#1105 時刻取得の削減
