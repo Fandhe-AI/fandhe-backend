@@ -148,8 +148,17 @@ wait_for_health() {
     local timeout_ms="${1:-5000}"
     local elapsed_ms=0
     local interval_ms=5
+    local start_s="${SECONDS}"
+    local limit_s=$(((timeout_ms + 999) / 1000))
     while [ "${elapsed_ms}" -lt "${timeout_ms}" ]; do
-        if curl -s -o /dev/null -w '%{http_code}' "${TARGET_URL}/health" 2>/dev/null | grep -q '^200$'; then
+        # ループ回数だけでなく実経過時間でも打ち切る（curl 待ちで回数が進まない場合の無期限停止防止）。
+        if [ $((SECONDS - start_s)) -gt "${limit_s}" ]; then break; fi
+        # サーバプロセスが既に死んでいれば待たずに失敗する。
+        if [ -n "${SERVER_PID:-}" ] && ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+            echo "エラー: サーバプロセスが起動中に終了しました" >&2
+            return 1
+        fi
+        if curl -s --max-time 2 -o /dev/null -w '%{http_code}' "${TARGET_URL}/health" 2>/dev/null | grep -q '^200$'; then
             echo "${elapsed_ms}"
             return 0
         fi

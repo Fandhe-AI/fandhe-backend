@@ -17,8 +17,9 @@
 # ビルド: `cargo build --release --locked --manifest-path benches/refs/Cargo.toml`
 # （成果物は `benches/refs/target/release/{actix-ref,rocket-ref,hyper-ref,ntex-ref,xitca-ref}`）。`Cargo.lock` は
 # 比較結果の再現性のためコミット対象（`.gitignore` の例外）。依存監査は
-# `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
-# （本 workspace 専用の設定。評価記録は `docs/dep-impact/records.md`）。
+# `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ、`dep-audit-refs.sh` 経由）が
+# `benches/refs/deny.toml` で cargo deny / cargo audit を自動実行する
+# （評価記録は `docs/dep-impact/records.md`）。
 [workspace]
 resolver = "3"
 members = ["actix-ref", "rocket-ref", "hyper-ref", "ntex-ref", "xitca-ref"]
@@ -36,3 +37,21 @@ publish = false
 # RPS に影響するため、比較の公平性のために必ず揃える。
 [profile.release]
 lto = true
+
+# 比較ベンチ専用プロファイル（イシュー #1080）。`benches/build-compare.sh` が
+# `--profile bench-compare` でビルドし、全比較実装の最適化条件を固定する。
+# root `Cargo.toml` の同名ブロックとキー・値を完全一致させる（一致は
+# `benches/lib/build-profile.sh` が検査する）。`[profile.release]`（公開クレート・
+# 受け入れ判定の経路）は変えない。panic は `catch_unwind` 境界を保つため unwind。
+# `package.*` / `build-override` は置かない（検査が拒否する）。
+[profile.bench-compare]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = false
+debug-assertions = false
+overflow-checks = false
+incremental = false
+strip = "debuginfo"

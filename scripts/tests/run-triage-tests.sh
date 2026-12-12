@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # トリアージロジックのセルフテスト（TASK-12.1-1、#79）:
-# audit-triage.sh / unsafe-triage.sh の判定ロジックを、ネットワーク・cargo ビルドに
+# audit-triage.sh / unsafe-triage.sh / dep-audit-refs.sh（発見・ignore 導出）の判定ロジックを、ネットワーク・cargo ビルドに
 # 依存しないフィクスチャ・擬似クレートで検証する。ci.yml の unsafe-triage ジョブから
 # 呼ばれる（ビルド不要で軽量に完結させるための設計）。
 #
@@ -367,6 +367,128 @@ if [ "$(id -u)" -ne 0 ]; then
     assert_exit_code "依存ソースが読めない場合は fail-closed で非 0" 1 "${CODE}"
 fi
 rm -rf "${WD}"
+
+# ==================================================
+# dep-audit-refs.sh の対象発見・ignore 導出（#1083）。cargo-deny / cargo-audit は使わず
+# --list-targets / --print-advisory-ignores のオフラインモードだけを検証する。
+# ==================================================
+REFS_TMP="$(mktemp -d)"
+mk_pkg() { # <dir> <name>
+    mkdir -p "$1/src"
+    printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n' "$2" > "$1/Cargo.toml"
+    echo 'fn main() {}' > "$1/src/main.rs"
+}
+mk_ws() { # <dir> <members...>
+    local d="$1"; shift
+    mkdir -p "$d"
+    local m="" x
+    for x in "$@"; do m="${m}\"${x}\", "; mk_pkg "$d/$x" "$x"; done
+    printf '[workspace]\nresolver = "2"\nmembers = [%s]\n' "${m%, }" > "$d/Cargo.toml"
+    : > "$d/deny.toml"
+    : > "$d/Cargo.lock"
+}
+refs_list() { # <refs-root>; sets CODE, OUT
+    set +e
+    OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --refs-root "$1" --list-targets 2>&1)"
+    CODE=$?
+    set -e
+}
+
+echo "===== dep-audit-refs.sh: 対象発見 ====="
+R1="${REFS_TMP}/r1"; mk_ws "${R1}" a b
+refs_list "${R1}"
+assert_exit_code "正常な workspace は発見できる" 0 "${CODE}"
+assert_contains "root が 1 行出る" "${OUT}" "/r1"
+
+R2="${REFS_TMP}/r2"; mk_ws "${R2}" a; mk_pkg "${R2}/orphan" orphan
+refs_list "${R2}"
+assert_exit_code "members 未登録の ref は失敗" 1 "${CODE}"
+
+R3="${REFS_TMP}/r3"; mk_ws "${R3}" a; mk_ws "${R3}/nested" n
+refs_list "${R3}"
+assert_exit_code "入れ子の独立 workspace も対象に入る" 0 "${CODE}"
+assert_contains "入れ子の root が出る" "${OUT}" "/r3/nested"
+
+rm "${R3}/nested/deny.toml"
+refs_list "${R3}"
+assert_exit_code "deny.toml 欠落は失敗" 1 "${CODE}"
+
+R5="${REFS_TMP}/r5"; mk_ws "${R5}" a; rm "${R5}/Cargo.lock"
+refs_list "${R5}"
+assert_exit_code "Cargo.lock 欠落は失敗" 1 "${CODE}"
+
+R6="${REFS_TMP}/r6"; mk_ws "${R6}" a; mk_pkg "${R6}/target/x" x
+refs_list "${R6}"
+assert_exit_code "target/ 配下の Cargo.toml は無視される" 0 "${CODE}"
+
+R7="${REFS_TMP}/r7"; mkdir -p "${R7}"
+refs_list "${R7}"
+assert_exit_code "発見 0 件は失敗（空振り PASS 防止）" 1 "${CODE}"
+
+R8="${REFS_TMP}/r8"; mk_ws "${R8}" a; mkdir -p "${R8}/stray"; : > "${R8}/stray/Cargo.lock"
+refs_list "${R8}"
+assert_exit_code "root 以外の Cargo.lock は失敗" 1 "${CODE}"
+
+echo "===== dep-audit-refs.sh: ignore の導出 ====="
+ign() { # <toml 本文>; sets CODE, OUT
+    printf '%s\n' "$1" > "${REFS_TMP}/d.toml"
+    set +e
+    OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${REFS_TMP}/d.toml" 2>&1)"
+    CODE=$?
+    set -e
+}
+ign '[advisories]
+ignore = [{ id = "RUSTSEC-2026-0258", reason = "上流固定" }]'
+assert_exit_code "reason 付きは受理" 0 "${CODE}"
+assert_eq "ID が出る" "RUSTSEC-2026-0258" "${OUT}"
+ign '[advisories]
+ignore = [{ id = "RUSTSEC-2026-0258" }]'
+assert_exit_code "reason 欠落は失敗" 1 "${CODE}"
+ign '[advisories]
+ignore = [{ id = "RUSTSEC-2026-0258", reason = "  " }]'
+assert_exit_code "空の reason は失敗" 1 "${CODE}"
+ign '[advisories]
+ignore = ["RUSTSEC-2026-0258"]'
+assert_exit_code "文字列だけの要素は失敗" 1 "${CODE}"
+ign '[advisories]
+ignore = [{ id = "bad id; rm", reason = "x" }]'
+assert_exit_code "ID 形式違反は失敗" 1 "${CODE}"
+ign '[advisories
+ignore = ['
+assert_exit_code "TOML 構文エラーは失敗" 1 "${CODE}"
+ign '[advisories]
+ignore = []'
+assert_exit_code "空の ignore は成功" 0 "${CODE}"
+assert_eq "空の ignore は出力なし" "" "${OUT}"
+ign '[graph]
+all-features = true'
+assert_exit_code "[advisories] なしは成功" 0 "${CODE}"
+
+echo "===== dep-audit-refs.sh: cargo audit 出力の検証（fail-closed） ====="
+aj() { # <本文>; sets CODE
+    printf '%s' "$1" > "${REFS_TMP}/a.json"
+    set +e
+    bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --check-audit-json "${REFS_TMP}/a.json" >/dev/null 2>&1
+    CODE=$?
+    set -e
+}
+aj ''
+assert_exit_code "空の出力は失敗" 1 "${CODE}"
+aj '{}'
+assert_exit_code ".vulnerabilities 欠落は失敗" 1 "${CODE}"
+aj 'not json'
+assert_exit_code "JSON でない出力は失敗" 1 "${CODE}"
+aj '{"vulnerabilities":{"found":false,"count":0,"list":[]}}'
+assert_exit_code "有効な結果は成功" 0 "${CODE}"
+
+set +e
+OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --list-targets 2>&1)"; CODE=$?
+set -e
+assert_exit_code "実リポジトリの benches/refs を発見できる" 0 "${CODE}"
+assert_contains "実 root は benches/refs" "${OUT}" "benches/refs"
+OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/refs/deny.toml")"
+assert_contains "実 deny.toml の ignore を導出できる" "${OUT}" "RUSTSEC-2026-0258"
+rm -rf "${REFS_TMP}"
 
 echo
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="

@@ -105,6 +105,10 @@
             "integration_id": 15368
           },
           {
+            "context": "既定上限・公開物の検査",
+            "integration_id": 15368
+          },
+          {
             "context": "ai-review / ai-review-gate",
             "integration_id": 15368
           },

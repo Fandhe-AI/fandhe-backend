@@ -144,6 +144,17 @@ probe_read_pid_jiffies() {
     LC_NUMERIC=C awk '{ printf "%d\n", $1 + $2 }' <<<"${pair}"
 }
 
+# 指定 PID の累積 user / kernel jiffies を個別に読む（`probe_read_pid_jiffies` の内訳版）。
+#
+# - 引数: $1 PID
+# - 標準出力: "<utime> <stime>"。読み取り不能なら空文字で非 0 終了
+probe_read_pid_user_sys_jiffies() {
+    local pair
+    pair="$(_cpu_probe_read_pid_fields "$1" 12 13)" || { echo ""; return 1; }
+    [ -n "${pair}" ] || { echo ""; return 1; }
+    echo "${pair}"
+}
+
 # 呼び出し元シェル自身（`$$`）の待機済み子プロセス累積 CPU jiffies
 # （`/proc/self/stat` の cutime+cstime、proc(5)）を読む。
 #

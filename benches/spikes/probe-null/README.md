@@ -45,6 +45,7 @@ unsafe は依存側（monoio・io-uring・nix・mio 等）にある。`SO_REUSEP
 - 固定応答サーバは「何もしない」下限であり、fandhe の実機能（ルーティング、拡張点、DoS 上限）を持たない。
   差はそのぶん大きく出る側に偏る（= 取れる分の上限）。
 - fandhe の既定の上限・タイムアウトはそのまま。tokio 版・per-core 版は上限を持たない（`MAX_HEAD` のみ）。
+- `--sanitize` は実行時の設定値（各バイナリ・出力先・target のパス）を値全体で、それ以外は ASCII の絶対パスを置換する。設定値にない、空白や非 ASCII 文字を含むパスの断片が残る場合は置換せず失敗する（設定値として渡して再実行する）。
 
 ## 実行（Linux）
 
@@ -59,15 +60,38 @@ EXCLUSIVE=1 bash benches/spikes/probe-null/run-probe.sh     # 本計測（専有
 
 出力は `benches/spikes/probe-null/out/<UTC 時刻>/`（`result.json` が正本、`result.md` はそこから生成、
 `raw/` に oha の JSON・perf・サーバログ）。`--render result.json` で Markdown を再生成できる。
+schema は `probe-null/v2`（v1 の JSON も `--render` できる。欠けた値は `-`）。
 スイープは環境変数で変える（一覧は `run-probe.sh --help`）。既定は workers `1 2 4 8 12`、
 conns `64 256 1024`、各点 10 秒 + ウォームアップ 2 秒、1 run。結論を出すなら `PROBE_RUNS=3` 以上。
+
+perf 込みの本計測（user / kernel / softirq の内訳）。`perf_event_paranoid` は 1 以下にしておく
+（sysctl はこのスクリプトでは変えない）。`<...>` は運用者が埋める。
+
+```bash
+EXCLUSIVE=1 PERF_REQUIRED=1 NEIGHBOR_REQUIRED=1 \
+  NEIGHBOR_LOADAVG_CMD='<隣接機の /proc/loadavg を 1 行出すコマンド>' \
+  PROBE_RUNS=3 WORKERS_LIST='1 2 4 8' CONNS_LIST='256 1024' JUDGE_WORKERS='1 2' \
+  bash benches/spikes/probe-null/run-probe.sh
+```
+
+- `PERF_REQUIRED=1`: perf を使えなければ計測せず exit 2（BLOCKED）。
+- `NEIGHBOR_LOADAVG_CMD`: 計測窓の前後に 1 回ずつ実行する（窓内では実行しない）。先頭 3 値が数値でなければ
+  「未取得」と記録し、別の値で置き換えない。コマンド文字列は記録しない。
+- commit する結果は `run-probe.sh --sanitize out/<UTC>/result.json <出力先>/result.json` を通す
+  （絶対パスを `<path>` に置換し、ホームパス・IPv4 の形・コマンド値が残れば失敗）。
+  commit 先は `benches/reports/data/issue1071-probe-perf/`（`result.json` と `result.md` のみ。`raw/` は commit しない）。
 
 ### 記録するもの
 
 - RPS、p50/p99、完了数、非 2xx・接続エラー件数（1 件でもあればその run は `valid=false` で集約から除外）
-- サーバの utime+stime（`/proc/<pid>/stat`）とリクエストあたり CPU、使ったコア数 ÷ ワーカ数（飽和の目安）
+- サーバの utime・stime（`/proc/<pid>/stat`）の内訳とリクエストあたり CPU（µs/req）、使ったコア数 ÷ ワーカ数（飽和の目安）
+- user / kernel / softirq の比。softirq は `/proc/stat` の irq+softirq で**マシン全体**（oha 側を含み、プロセスに帰属できない）
 - マシン全体の `/proc/stat` のフィールド別差分（user/system/irq/softirq/steal…）、負荷生成（oha）側の CPU
-- perf stat の `cycles:u` / `cycles:k`（PMU が取れなければ理由付きで SKIP）
+- perf stat の `cycles:u` / `cycles:k`（`mode=pmu`）。PMU が使えない VM では software イベント
+  （task-clock 等、`mode=software`）にフォールバックし、user / kernel は `/proc` の値で出す。
+  使えないときは理由コード（`no_perf` / `paranoid` / `other`）付きで SKIP。`perf_event_paranoid` の値も記録する
+- 外部 CPU 占有率（`cpu-probe.sh`、`EXT_CPU_MAX_PCT` 超過の窓は汚染として記録のみ。除外・再計測はしない）
+- 計測窓の前後の load average（計測機・隣接機）と steal%
 - 環境: kernel・CPU・governor・ulimit・各ツールの版・コミット SHA・dirty 有無・サーバの実スレッド数
 
 io_uring が使えない場合（sysctl `kernel.io_uring_disabled`・seccomp 等）は `uring` を BLOCKED として
@@ -80,6 +104,7 @@ io_uring が使えない場合（sysctl `kernel.io_uring_disabled`・seccomp 等
    飽和していない点の RPS 差は往復遅延の差であり、上限の比較にならない。
 2. 層ごとの上限は、同じ (workers, conns) での `fandhe → tokio → epoll → uring` の µs/req と
    頭打ち時の RPS の差で読む。
-3. 8・12 ワーカは負荷生成と CPU を奪い合う参考値（表で `*` 印）。
+3. 8・12 ワーカは負荷生成と CPU を奪い合う参考値（表で `*` 印）。`JUDGE_WORKERS` 以外の点は oha 律速の参考値として `†` を付ける。
+   L1 の差の内訳表（fandhe − tokio）は判定ワーカ数の行だけ出す。
 4. 曲線が早く寝る場合は共有状態の競合を疑う。
 5. `result.md` 末尾の判定表（計画の分岐表）を手で埋める。

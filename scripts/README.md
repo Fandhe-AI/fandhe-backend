@@ -68,6 +68,7 @@ req6-typescript-types.md` 参照）。
 | `ci-cache-slim-target.sh` | ビルドキャッシュ保存前に target からワークスペース自身の成果物（lib・テスト・example・bin・incremental・`doc/`）を除き、第三者依存の成果物だけを残す（`--dry-run` あり） | `.github/workflows/ci.yml` のビルド系ジョブの `Slim cargo target for cache` ステップから呼ばれる（方針は `.claude/rules/ci.md`「キャッシュ方針」） |
 | `ci-cache-prune-generations.sh` | main スコープの Actions キャッシュから、同じ `<family>-<OS>` のビルドキャッシュの旧世代を削除し最新 1 件だけを残す（`--dry-run` / `--input` あり） | `.github/workflows/cache-prune.yml`（main への push で起動した CI の完了後、`workflow_run`）から呼ばれる。セルフテストは `tests/run-ci-cache-tests.sh` |
 | `openapi-two-stage.sh` | `gen-openapi` CLI（`fandhe-backend-plugin-openapi` の `gen-cli` feature）を `--check` 実行し `crates/plugin-openapi/openapi.json` の鮮度を検証してから `cargo build --workspace --all-features` を実行する（`--update` で in-place 再生成も可能） | `.github/workflows/ci.yml` の `openapi-two-stage` ジョブから呼ばれる |
+| `dep-audit-refs.sh` | `benches/refs` 配下の独立 workspace を自動発見し、各 `deny.toml` で `cargo deny check` と `cargo audit` を実行する（ignore の正本は `deny.toml`、`reason` 必須。`members` 未登録・`deny.toml` / `Cargo.lock` 欠落・発見 0 件は失敗） | `dep-audit.sh` から呼ばれる（#1083） |
 | `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
 | `unsafe-triage.sh` | workspace（`crates/*/src`・`crates/*/tests`）の `unsafe` 使用数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
@@ -84,6 +85,9 @@ req6-typescript-types.md` 参照）。
 | `feature-flow-check.sh` | 実装変更（`crates/<name>/src/**/*.rs`）に同一クレートのテスト追加が伴うことを検証する（機能改修フロー、REQ-12(b)） | CI からは呼ばれない（必須ゲート化は #82）。セルフテストのみ CI 化 |
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-aa-mde-tests.sh` | `benches/aa-mde.sh` と `benches/lib/aa_mde.py` のオフライン・セルフテスト（合成データの解析・停止則・異常系・run/resume。イシュー #1073） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガードのセルフテスト（計測・ビルド不要。イシュー #1086） | CI からは呼ばれない（手動実行） |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |
 | `tests/run-review-gate-tests.sh` | レビューゲート運用（TASK-14.3）の受け入れテスト。`--offline` は lint 表・ci.yml 構成の存在確認のみ（CI 常設）、既定モードは deny lint 検出・ruleset 検証を含むフル層（受け入れ実施時に手動/任意実行） | `--offline` は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `fuzz.sh` | `crates/http/fuzz`・`crates/plugin-jwt/fuzz`（cargo-fuzz、pinned nightly）の全 fuzz target を実行する。`--max-total-time` で 1 target あたりの実行秒数を切り替え、`--list` で target 名のみ列挙する（TASK-15.3-1、#87） | `.github/workflows/ci.yml` の `fuzz-smoke` ジョブから `--max-total-time 60` で呼ばれる |
@@ -155,7 +159,7 @@ bash scripts/setup-required-checks.sh --help
 - 対象は default branch（`~DEFAULT_BRANCH`）を保護する repository ruleset
   **`main-protection`**。イシュー #693 以前はスクリプトの宛先が存在しない
   `main-required-checks` になっており、実際の保護（`main-protection`、required status
-  check 25 件（#693 時点。現行は 17 件）・`required_review_thread_resolution: true`・squash マージのみ・
+  check 25 件（#693 時点。現行は 18 件）・`required_review_thread_resolution: true`・squash マージのみ・
   `bypass_actors` 空）とは別の ruleset を作ってしまう不整合があった。#693 で
   `main-protection` を正としてその全構成を定義に持つよう改めた。
 - **終了コード**: `0` = 一致（apply なら適用済みか変更不要）、`1` = 差分あり（`--check`
@@ -217,6 +221,8 @@ bash scripts/tests/run-review-gate-tests.sh            # フル層（受け入�
 ```bash
 bash scripts/dep-audit.sh
 ```
+
+- `benches/refs`（root から exclude された独立 workspace）は末尾で `dep-audit-refs.sh` が監査する（#1083）。
 
 - `cargo audit`（`audit-triage.sh` 経由）: コミット済みのルートの `Cargo.lock`（無い checkout に
   限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。lock があれば先に

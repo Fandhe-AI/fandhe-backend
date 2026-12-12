@@ -570,6 +570,17 @@ jobs:
           VULN_IDS_FILE="$(mktemp)"
           bash scripts/audit-triage.sh --output "${REPORT_FILE}" --vuln-ids-output "${VULN_IDS_FILE}" > /dev/null 2>&1 || true
 
+          # benches/refs の独立 workspace も同じ起票処理へ渡す（#1083）。
+          # refs 分のレポートと advisory ID を root 分へ連結・統合する。
+          REFS_REPORT="$(mktemp)"
+          REFS_IDS="$(mktemp)"
+          bash scripts/dep-audit-refs.sh --report-output "${REFS_REPORT}" --vuln-ids-output "${REFS_IDS}" > /dev/null 2>&1 || true
+          if [ -s "${REFS_IDS}" ]; then
+            cat "${REFS_REPORT}" >> "${REPORT_FILE}"
+            { cat "${VULN_IDS_FILE}"; cat "${REFS_IDS}"; } | sort -u > "${VULN_IDS_FILE}.merged"
+            mv "${VULN_IDS_FILE}.merged" "${VULN_IDS_FILE}"
+          fi
+
           if [ ! -s "${REPORT_FILE}" ] || [ ! -s "${VULN_IDS_FILE}" ]; then
             echo "vulnerability が検知されなかったため Issue 起票をスキップします"
             exit 0
@@ -714,6 +725,13 @@ jobs:
       # 他の軽量セルフテストと同列でここに相乗りさせる（ネットワーク・cargo ビルド不要）。
       - name: run-dep-audit-accept-tests.sh（dep-audit-accept.sh のセルフテスト）
         run: bash scripts/tests/run-dep-audit-accept-tests.sh
+
+      # イシュー #1080: ベンチ比較実装のビルド設定（root と benches/refs の
+      # `[profile.bench-compare]`）の一致検査とそのセルフテスト。cargo ビルド不要。
+      - name: run-bench-build-profile-tests.sh（ビルド設定一致検査のセルフテスト）
+        run: bash scripts/tests/run-bench-build-profile-tests.sh
+      - name: build-compare.sh --check-only（ベンチ比較実装のビルド設定一致検査）
+        run: bash benches/build-compare.sh --check-only
 
       # TASK-13.1（#49）: extension-closure-check.sh（拡張点への変更影響範囲閉包の機械判定）
       # のセルフテスト。

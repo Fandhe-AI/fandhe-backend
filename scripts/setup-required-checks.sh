@@ -89,9 +89,10 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 # 各 context の対応（ジョブ名を変更する際はここも同時に更新すること、上記運用手順参照）:
 #   ci-complete・cargo doc・cargo audit / cargo deny・unsafe 追加の検知トリアージ・
 #   pay-for-what-you-use・openapi 2 段階ビルド・openapi-typescript 連携・actionlint・fuzz smoke・
-#   WebRTC rebind e2e・決定的マイクロベンチ・cargo llvm-cov・docs サイトのビルド検証
+#   WebRTC rebind e2e・決定的マイクロベンチ・cargo llvm-cov・docs サイトのビルド検証・
+#   既定上限・公開物の検査
 #                              → ci.yml の同名ジョブ（ジョブ ID は `doc`・`dep-audit`・`unsafe-triage`・
-#                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build` 等。
+#                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build`・`limits-package-check` 等。
 #                                docs サイトのビルド検証を必須にしないと docs のリンク切れのままマージできる）
 #   ai-review / ai-review-gate → ai-review.yml（ジョブ ID `ai-review`）が呼ぶ ai-review-multi.yml の
 #                                集約ジョブ。codex・antigravity は needs で集約し、
@@ -118,6 +119,7 @@ pay-for-what-you-use 検証（cargo tree/geiger・バイナリサイズ）	15368
 unsafe 追加の検知トリアージ	15368
 決定的マイクロベンチ（alloc カウンタ、#615）	15368
 docs サイトのビルド検証（生成・リンク検査）	15368
+既定上限・公開物の検査	15368
 ai-review / ai-review-gate	15368
 cargo fmt --check (ubuntu-latest)	15368
 cargo clippy (ubuntu-latest)	15368
