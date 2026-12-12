@@ -21,7 +21,12 @@ PROFILE = "bench-compare"
 # 比較対象の manifest（ルート相対）。比較実装を足したらここへ登録し同じブロックを書く。
 COMPARE = ["Cargo.toml", "benches/refs/Cargo.toml"]
 # 比較実装ではない standalone workspace（理由付き）。
-EXCLUDED = {"benches/microbench/Cargo.toml": "alloc 計数用で比較実装ではない"}
+EXCLUDED = {
+    "benches/microbench/Cargo.toml": "alloc 計数用で比較実装ではない",
+    "benches/spikes/per-core/Cargo.toml": "accept モデルのスパイクで比較実装ではない",
+    "benches/spikes/handoff-check/Cargo.toml": "スパイクの検証用で比較実装ではない",
+    "benches/spikes/probe-null/Cargo.toml": "上限プローブ用で比較実装ではない",
+}
 EXPECTED = {
     "inherits": "release",
     "opt-level": "3",
