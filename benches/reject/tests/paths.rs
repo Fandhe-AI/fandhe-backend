@@ -21,16 +21,44 @@ async fn start() -> std::net::SocketAddr {
     addr
 }
 
-/// 応答 1 件（ヘッド + ボディ）を読む。
-async fn read_response(s: &mut TcpStream) -> (reject_bench::ResponseHead, Vec<u8>) {
+/// 応答 1 件のヘッド（小文字化したテキスト）・解析結果・ボディ。
+struct Resp {
+    head: reject_bench::ResponseHead,
+    text: String,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    /// ステータス・Content-Length・ボディを検証する（本サーバは Content-Type を付けない）。
+    fn check(&self, status: u16, expect_body: &[u8], name: &str) {
+        assert_eq!(self.head.status, status, "{name}");
+        assert!(
+            self.text.contains("\r\ncontent-length:"),
+            "{name}: {}",
+            self.text
+        );
+        assert_eq!(self.body.len(), self.head.content_length, "{name}");
+        assert_eq!(self.body, expect_body, "{name} のボディ");
+    }
+}
+
+/// 応答 1 件を読む。空行（CRLF CRLF）まで読み切ってからヘッドを検証し、
+/// `Content-Length` 分のボディを読み切る。余剰バイトがあれば失敗させる。
+async fn read_response(s: &mut TcpStream) -> Resp {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {
         if let HeadParse::Complete(h) = parse_response_head(&buf)
             && buf.len() >= h.head_len + h.content_length
         {
-            let body = buf[h.head_len..h.head_len + h.content_length].to_vec();
-            return (h, body);
+            assert_eq!(buf.len(), h.head_len + h.content_length, "余剰バイト");
+            let body = buf[h.head_len..].to_vec();
+            let text = String::from_utf8_lossy(&buf[..h.head_len]).to_ascii_lowercase();
+            return Resp {
+                head: h,
+                text,
+                body,
+            };
         }
         let n = s.read(&mut chunk).await.unwrap();
         assert!(n > 0, "応答の途中で EOF");
@@ -53,8 +81,10 @@ async fn every_path_returns_expected_status_and_lifetime() {
     for p in ALL_PATHS {
         let mut s = TcpStream::connect(addr).await.unwrap();
         s.write_all(&p.request_bytes(false)).await.unwrap();
-        let (h, body) = read_response(&mut s).await;
-        assert_eq!(h.status, p.expected_status(), "{}", p.name());
+        let r = read_response(&mut s).await;
+        let expect: &[u8] = if p == RejectPath::Healthy { b"OK" } else { b"" };
+        r.check(p.expected_status(), expect, p.name());
+        let h = &r.head;
         match p.natural_lifetime() {
             Lifetime::ReconnectEach => {
                 assert!(h.close, "{} は Connection: close のはず", p.name());
@@ -68,15 +98,9 @@ async fn every_path_returns_expected_status_and_lifetime() {
                 assert!(!h.close, "{} は keep-alive のはず", p.name());
                 // 同じ接続でもう 1 往復できる。
                 s.write_all(&p.request_bytes(false)).await.unwrap();
-                let (h2, _) = read_response(&mut s).await;
-                assert_eq!(h2.status, p.expected_status());
+                let r2 = read_response(&mut s).await;
+                r2.check(p.expected_status(), expect, p.name());
             }
-        }
-        assert_eq!(body.len(), h.content_length, "{}", p.name());
-        if p == RejectPath::Healthy {
-            assert_eq!(body, b"OK");
-        } else {
-            assert!(body.is_empty(), "{} の拒否応答のボディは空のはず", p.name());
         }
     }
 }
@@ -90,10 +114,9 @@ async fn gate_headers_are_present() {
     ] {
         let mut s = TcpStream::connect(addr).await.unwrap();
         s.write_all(&p.request_bytes(false)).await.unwrap();
-        let mut buf = vec![0u8; 2048];
-        let n = s.read(&mut buf).await.unwrap();
-        let text = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
-        assert!(text.contains(name), "{}: {text}", p.name());
+        let r = read_response(&mut s).await;
+        r.check(p.expected_status(), b"", p.name());
+        assert!(r.text.contains(name), "{}: {}", p.name(), r.text);
     }
 }
 
@@ -104,8 +127,7 @@ async fn healthy_with_connection_close_is_closed_by_server() {
     s.write_all(&RejectPath::Healthy.request_bytes(true))
         .await
         .unwrap();
-    let (h, body) = read_response(&mut s).await;
-    assert_eq!(h.status, 200);
-    assert!(h.close);
-    assert_eq!(body, b"OK");
+    let r = read_response(&mut s).await;
+    r.check(200, b"OK", "healthy");
+    assert!(r.head.close);
 }
