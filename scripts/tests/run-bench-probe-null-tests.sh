@@ -82,9 +82,9 @@ jq --arg v $'ssh "h" \'x\'\ncat /p' '.environment.cpu_model = $v' "${FX}/result-
 NEIGHBOR_LOADAVG_CMD=$'ssh "h" \'x\'\ncat /p' bash "${PROBE}" --sanitize "${TMP}/cmdq.json" "${TMP}/cmdq-out.json" >/dev/null 2>&1 \
     && ng "引用符・改行入りコマンドの混入で成功した" || ok "引用符・改行入りコマンドの混入は検出"
 # 空白を含む設定パスは全体を置換する。未設定の空白入りパスの断片は失敗させる。
-jq '.environment.cpu_model = "/opt/bench runs/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/sp.json"
-FANDHE_BIN='/opt/bench runs/target/release/probe-uring' bash "${PROBE}" --sanitize "${TMP}/sp.json" "${TMP}/sp-out.json" >/dev/null 2>&1 \
-    && ! grep -q 'runs' "${TMP}/sp-out.json" && ok "空白入り設定パスは全体を置換" || ng "空白入り設定パスが残った"
+jq '.environment.cpu_model = "/opt/bench zq9sp/target/release/probe-uring"' "${FX}/result-v2.json" >"${TMP}/sp.json"
+FANDHE_BIN='/opt/bench zq9sp/target/release/probe-uring' bash "${PROBE}" --sanitize "${TMP}/sp.json" "${TMP}/sp-out.json" >/dev/null 2>&1 \
+    && ! grep -q 'zq9sp' "${TMP}/sp-out.json" && ok "空白入り設定パスは全体を置換" || ng "空白入り設定パスが残った"
 bash "${PROBE}" --sanitize "${TMP}/sp.json" "${TMP}/sp-out2.json" >/dev/null 2>&1 \
     && ng "未設定の空白入りパス断片で成功した" || ok "未設定の空白入りパス断片は非 0"
 # 同一ファイル・ハードリンクは拒否し、入力を壊さない。
