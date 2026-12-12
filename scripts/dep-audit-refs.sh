@@ -11,6 +11,10 @@
 # ignore の正本は各 workspace の deny.toml `[advisories] ignore` のみ。cargo audit は
 # deny.toml を読まないため、同じ ID を --ignore へ導出して渡す。`reason` 必須。
 #
+# 監査モードの任意出力（schedule の自動 Issue 起票用、ci.yml が使う）:
+#   --report-output <file>    各 workspace の audit-triage レポートを連結して書く
+#   --vuln-ids-output <file>  vulnerability の advisory ID（重複なし）を書く
+#
 # モード: （既定）監査 / --list-targets（発見結果の出力のみ）/
 #         --print-advisory-ignores <deny.toml>（ignore ID の出力のみ）/
 #         --check-audit-json <file>（cargo audit の JSON 出力が有効か検査のみ）
@@ -24,10 +28,14 @@ cd "${REPO_ROOT}"
 REFS_ROOT="benches/refs"
 MODE="audit"
 DENY_ARG=""
+REPORT_OUT=""
+VULN_IDS_OUT=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --refs-root) REFS_ROOT="${2:-}"; shift 2 ;;
+        --report-output) REPORT_OUT="${2:-}"; [ -n "${REPORT_OUT}" ] || { echo "エラー: --report-output には値が必要です" >&2; exit 2; }; shift 2 ;;
+        --vuln-ids-output) VULN_IDS_OUT="${2:-}"; [ -n "${VULN_IDS_OUT}" ] || { echo "エラー: --vuln-ids-output には値が必要です" >&2; exit 2; }; shift 2 ;;
         --list-targets) MODE="list"; shift ;;
         --print-advisory-ignores) MODE="ignores"; DENY_ARG="${2:-}"; shift 2 ;;
         --check-audit-json) MODE="auditjson"; DENY_ARG="${2:-}"; shift 2 ;;
@@ -109,12 +117,14 @@ discover_workspaces() {
         echo "エラー: ${REFS_ROOT} がありません" >&2
         return 1
     fi
-    local base violations=0 toml out root
+    local base violations=0 toml out root errf
+    errf="$(mktemp)"
     base="$(cd "${REFS_ROOT}" && pwd -P)"
     local roots=()
     while IFS= read -r toml; do
-        if ! out="$(cargo metadata --no-deps --offline --format-version 1 --manifest-path "${toml}" 2>&1)"; then
-            echo "違反: ${toml} を workspace として解決できません（members への登録漏れの疑い）: ${out##*$'\n'}" >&2
+        # stderr は別ファイルへ分離し、stdout を純粋な JSON に保つ（警告で jq が壊れないように）
+        if ! out="$(cargo metadata --no-deps --offline --format-version 1 --manifest-path "${toml}" 2> "${errf}")"; then
+            echo "違反: ${toml} を workspace として解決できません（members への登録漏れの疑い）: $(tail -n 1 "${errf}")" >&2
             violations=$((violations + 1))
             continue
         fi
@@ -130,6 +140,7 @@ discover_workspaces() {
         roots+=("${root}")
     done < <(find "${base}" -mindepth 1 \( -name target -o -name '.*' \) -prune -o -name Cargo.toml -print | LC_ALL=C sort)
 
+    rm -f "${errf}"
     local uniq=()
     if [ "${#roots[@]}" -gt 0 ]; then
         while IFS= read -r root; do uniq+=("${root}"); done < <(printf '%s\n' "${roots[@]}" | LC_ALL=C sort -u)
@@ -182,6 +193,10 @@ check_command jq "OS のパッケージマネージャで jq を導入してく�
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
 
+report_all="${WORKDIR}/report-all.md"
+ids_all="${WORKDIR}/ids-all.txt"
+: > "${report_all}"
+: > "${ids_all}"
 targets_file="${WORKDIR}/targets.txt"
 discover_workspaces > "${targets_file}" || exit 1
 
@@ -218,8 +233,15 @@ while IFS= read -r root; do
         status=1
         continue
     fi
-    bash "${SCRIPT_DIR}/audit-triage.sh" --input "${WORKDIR}/audit-${n}.json" || status=1
+    bash "${SCRIPT_DIR}/audit-triage.sh" --input "${WORKDIR}/audit-${n}.json" \
+        --output "${WORKDIR}/report-${n}.md" --vuln-ids-output "${WORKDIR}/ids-${n}.txt" || status=1
+    { echo "## ${label}"; echo; cat "${WORKDIR}/report-${n}.md" 2>/dev/null || true; } >> "${report_all}"
+    cat "${WORKDIR}/ids-${n}.txt" >> "${ids_all}" 2>/dev/null || true
 done < "${targets_file}"
+
+# 自動 Issue 起票用の集約出力（失敗時も書く。ids が空なら起票側がスキップする）
+if [ -n "${REPORT_OUT}" ]; then cp "${report_all}" "${REPORT_OUT}"; fi
+if [ -n "${VULN_IDS_OUT}" ]; then LC_ALL=C sort -u "${ids_all}" | sed '/^$/d' > "${VULN_IDS_OUT}"; fi
 
 if [ "${status}" -ne 0 ]; then
     echo "==> dep-audit-refs.sh: benches/refs の監査が失敗しました" >&2
