@@ -24,11 +24,14 @@
 //!
 //! # 実行モデルと既知の制約
 //!
-//! - **リクエストヘッドの上限が無い**: 上流 0.1.11 の `HttpServer::start` は受信バッファを
-//!   32 KiB 単位で際限なく伸長し（`Service::call` 到達前）、設定・フックも公開されていない。
-//!   単一の巨大ヘッダでメモリを枯渇させられるため、本バイナリは計測専用とし、`BIND_ADDR` が
-//!   ループバック以外なら起動を拒否する（`is_loopback_addr`）。前段プロキシ等で上限を足すと
-//!   計測対象が変わるため行わない。この限界は `benches/README.md` に記録している
+//! - **リクエストヘッドの上限が無い（上流）**: 上流 0.1.11 の `HttpServer::start` は受信
+//!   バッファを 32 KiB 単位で際限なく伸長し（`Service::call` 到達前）、設定・フックも
+//!   公開されていない。このため既定では前段に防御層（`guard`、TCP 中継）を置き、ヘッドを
+//!   16 KiB（fandhe の `MAX_HEADER_BYTES` と同値）に制限して超過・曖昧な入力は上流へ渡さず
+//!   接続を閉じる。上流は `127.0.0.1` の空きポートへ束縛し外部から直接到達できない。
+//!   防御層は 1 ホップ分の遅延を足すため、数値は「防御層付き」の条件になる（`benches/README.md`）。
+//!   防御層なしの素の計測は `MAY_HEAD_GUARD=off`（ループバック束縛のみ許可）で行える。
+//!   いずれの場合も `BIND_ADDR` がループバック以外なら起動を拒否する（`is_loopback_addr`）
 //! - may のスタックフルコルーチン（ワーカ数は既定の論理コア数、`may::config()` は未変更）
 //! - `Server: M` と `Date` を常に付与する。上限は最大ヘッダ数 16。ヘッド・body の上限は
 //!   上流に無い（`Content-Length` が不正な値だと上流は panic しうる）
@@ -38,6 +41,8 @@
 //! - 未対応メソッド・未定義パスはいずれも 404（actix-ref と同じ）
 
 #![forbid(unsafe_code)]
+
+mod guard;
 
 use std::io::{self, Read};
 
@@ -279,12 +284,29 @@ fn main() -> io::Result<()> {
             "BIND_ADDR={addr} はループバックではない（上流にヘッド上限が無いため拒否）"
         )));
     }
-    let server = HttpServer(Service).start(&addr)?;
-    println!("may-minihttp-ref listening on {addr}");
-    // コルーチンの join 失敗（panic）は入出力エラーとして返す。
-    server
-        .join()
-        .map_err(|_| io::Error::other("server coroutine panicked"))
+    if std::env::var("MAY_HEAD_GUARD").is_ok_and(|v| v == "off") {
+        let server = HttpServer(Service).start(&addr)?;
+        println!("may-minihttp-ref listening on {addr} (head guard off)");
+        // コルーチンの join 失敗（panic）は入出力エラーとして返す。
+        return server
+            .join()
+            .map_err(|_| io::Error::other("server coroutine panicked"));
+    }
+    // 既定: 上流は空きポートのループバックへ束縛し、公開側は防御層が受ける。
+    let listener = std::net::TcpListener::bind(&addr)?;
+    let upstream = free_loopback_addr()?;
+    let _upstream_server = HttpServer(Service).start(upstream)?;
+    println!(
+        "may-minihttp-ref listening on {addr} (head guard {} B)",
+        guard::MAX_HEAD_BYTES
+    );
+    guard::serve(&listener, upstream);
+    Ok(())
+}
+
+/// 空きポートのループバックアドレスを得る（束縛して即解放。計測専用のため競合は許容）。
+fn free_loopback_addr() -> io::Result<std::net::SocketAddr> {
+    std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()
 }
 
 #[cfg(test)]
@@ -524,5 +546,38 @@ mod tests {
             head.contains("Server: M\r\n") && head.contains("Date: "),
             "{r}"
         );
+    }
+
+    #[test]
+    fn guard_relays_normal_and_closes_oversized_head() {
+        let upstream_port = TcpListener::bind("127.0.0.1:0")
+            .expect("bind")
+            .local_addr()
+            .expect("addr")
+            .port();
+        let upstream: std::net::SocketAddr = ([127, 0, 0, 1], upstream_port).into();
+        let _server = HttpServer(Service).start(upstream).expect("start");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || guard::serve(&listener, upstream));
+
+        let r = exchange(port, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 200 Ok\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\nOK"), "{r}");
+
+        // 空行の来ない巨大ヘッダは上流へ渡らず、接続が閉じられる（応答なし）。
+        let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("timeout");
+        let _ = c.write_all(b"GET / HTTP/1.1\r\nX: ");
+        let chunk = vec![b'a'; 4096];
+        for _ in 0..(guard::MAX_HEAD_BYTES / 4096 + 2) {
+            if c.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+        let mut sink = Vec::new();
+        let _ = c.read_to_end(&mut sink);
+        assert!(sink.is_empty(), "unexpected response: {sink:?}");
     }
 }
