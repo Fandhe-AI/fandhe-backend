@@ -138,9 +138,9 @@ OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MA
 
 # 保存済みの folded を現在の分類規則で分け直し、計測値は raw/<tag>.json から引き継いだ run JSON を WORK に作る。
 # folded が無い有効 run は古い buckets で代用せず中止する。
-folded_of() { # raw_dir tag suffix out -> out に平文を展開（無ければ失敗）
-    if [ -f "$1/$2.$3.txt" ]; then cp "$1/$2.$3.txt" "$4"
-    elif [ -f "$1/$2.$3.txt.gz" ]; then gzip -dc "$1/$2.$3.txt.gz" >"$4"
+folded_of() { # raw_dir tag suffix out -> out に平文を展開。不在は 1 を返し、展開失敗は中止する
+    if [ -f "$1/$2.$3.txt" ]; then cp "$1/$2.$3.txt" "$4" || die "$1/$2.$3.txt のコピーに失敗しました"
+    elif [ -f "$1/$2.$3.txt.gz" ]; then gzip -dc "$1/$2.$3.txt.gz" >"$4" || die "$1/$2.$3.txt.gz の展開に失敗しました"
     else return 1; fi
 }
 reclassify_runs() {
@@ -266,9 +266,11 @@ ENV_JSON="$(jq -n --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu 
 printf '%s\n' "${ENV_JSON}" >"${OUT_DIR}/raw/environment.json"
 fi
 
-RULES_SHA="$({ sha256sum "${SELF_DIR}/l1-buckets.tsv" 2>/dev/null || shasum -a 256 "${SELF_DIR}/l1-buckets.tsv"; } | awk '{print $1}')"
 # 分類をやり直さない再集計（SUMMARIZE_ONLY）の buckets は計測時の規則で分類済みのため、今の規則の sha256 は付けず null にする
-[ "${SUMMARIZE_ONLY}" != "1" ] || [ "${RECLASSIFY}" = "1" ] || RULES_SHA=""
+RULES_SHA=""
+if [ "${SUMMARIZE_ONLY}" != "1" ] || [ "${RECLASSIFY}" = "1" ]; then
+    RULES_SHA="$({ sha256sum "${SELF_DIR}/l1-buckets.tsv" 2>/dev/null || shasum -a 256 "${SELF_DIR}/l1-buckets.tsv"; } | awk '{print $1}')"
+fi
 jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([ "${RECLASSIFY}" = "1" ] && echo true || echo false)" '
   def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
               else (.[length / 2 - 1] + .[length / 2]) / 2 end;
