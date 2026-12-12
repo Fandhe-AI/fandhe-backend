@@ -2857,20 +2857,6 @@ fn first_rejection(
         })
 }
 
-/// [`RequestError`] を応答すべき HTTP ステータスへマッピングする。
-///
-/// `None` はエラー応答を送らず接続を閉じるべきケース（途中 EOF・I/O エラー）
-/// を意味する。マッピング根拠は本モジュール冒頭の doc・実装計画のセキュリティ
-/// 考慮（入力検証の全面依拠、フェイルセーフなクローズ）を参照。
-///
-/// chunked 関連（イシュー #181）: `Transfer-Encoding: chunked` 単独指定は
-/// `fandhe_backend_http::body::body_length` が受理し `RequestError` にならないため、ここ
-/// では現れない（200 系として通常どおり処理される）。`gzip` 等 chunked 以外の
-/// coding・複数 TE ヘッダは従来どおり `TransferEncodingUnsupported` として
-/// 501。`Content-Length` との共存は専用エラー `ContentLengthWithChunked` として
-/// 400（RFC 9112 §6.3 のスマグリング対策の意味を明確化）。chunked デコード中の
-/// DoS 上限超過・構文エラーは `RequestError::Chunked` 経由でここに到達し、
-/// 総量超過は 413、それ以外（構文・チャンク総数・行長・trailer）は 400。
 /// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
 ///
 /// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
@@ -2885,6 +2871,20 @@ fn serialize_close_with_date(response: &Response) -> Vec<u8> {
     out
 }
 
+/// [`RequestError`] を応答すべき HTTP ステータスへマッピングする。
+///
+/// `None` はエラー応答を送らず接続を閉じるべきケース（途中 EOF・I/O エラー）
+/// を意味する。マッピング根拠は本モジュール冒頭の doc・実装計画のセキュリティ
+/// 考慮（入力検証の全面依拠、フェイルセーフなクローズ）を参照。
+///
+/// chunked 関連（イシュー #181）: `Transfer-Encoding: chunked` 単独指定は
+/// `fandhe_backend_http::body::body_length` が受理し `RequestError` にならないため、ここ
+/// では現れない（200 系として通常どおり処理される）。`gzip` 等 chunked 以外の
+/// coding・複数 TE ヘッダは従来どおり `TransferEncodingUnsupported` として
+/// 501。`Content-Length` との共存は専用エラー `ContentLengthWithChunked` として
+/// 400（RFC 9112 §6.3 のスマグリング対策の意味を明確化）。chunked デコード中の
+/// DoS 上限超過・構文エラーは `RequestError::Chunked` 経由でここに到達し、
+/// 総量超過は 413、それ以外（構文・チャンク総数・行長・trailer）は 400。
 fn error_response(err: &RequestError) -> Option<Response> {
     match err {
         RequestError::Parse(ParseError::HeaderSectionTooLarge | ParseError::TooManyHeaders) => {
@@ -2926,6 +2926,12 @@ fn _assert_handle_connection_accepts_tcp_stream(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::extension::{GateContext, GateOutcome, Middleware, RequestGate, UpgradeHandler};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncReadExt;
+
     /// 応答テキストから `Date: <IMF-fixdate>\r\n` 行をちょうど `expected` 個取り除く。
     /// 各行の書式（29 バイト・末尾 ` GMT`）も検証する。時刻依存の完全一致比較用。
     fn strip_date_lines(text: &str, expected: usize) -> String {
@@ -2945,12 +2951,6 @@ mod tests {
         assert_eq!(found, expected, "Date 行の個数");
         out
     }
-
-    use super::*;
-    use crate::extension::{GateContext, GateOutcome, Middleware, RequestGate, UpgradeHandler};
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::AsyncReadExt;
 
     /// 呼び出し順・回数を記録するトイ `Middleware`。
     struct RecordingMiddleware {
