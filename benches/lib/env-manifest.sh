@@ -99,11 +99,16 @@ section_host() {
   ncpu="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)"
   if is_linux; then
     if command -v systemd-detect-virt >/dev/null 2>&1; then
-      virt="$(item_ok "$(systemd-detect-virt 2>/dev/null || true)")"
+      local vout
+      vout="$(systemd-detect-virt 2>/dev/null || true)"
+      if [ -n "${vout}" ]; then virt="$(item_ok "${vout}")"; else virt="$(item_na "systemd-detect-virt が出力を返さない")"; fi
     elif [ -e /.dockerenv ]; then virt="$(item_ok docker)"
     else virt="$(item_na "仮想化の判定手段なし")"; fi
     if [ -r "${PROC_ROOT}/cpuinfo" ]; then
-      cpu_model="$(item_ok "$(grep -m1 -E '^model name' "${PROC_ROOT}/cpuinfo" | cut -d: -f2- | sed -E 's/^[[:space:]]+//' || true)")"
+      local model
+      model="$({ grep -m1 -E '^model name' "${PROC_ROOT}/cpuinfo" || true; } | cut -d: -f2- | sed -E 's/^[[:space:]]+//')"
+      if [ -n "${model}" ]; then cpu_model="$(item_ok "${model}")"
+      else cpu_model="$(item_na "cpuinfo に model name 行なし（ARM 等）")"; fi
       ucode="$({ grep -E '^microcode' "${PROC_ROOT}/cpuinfo" || true; } | cut -d: -f2- | sed -E 's/^[[:space:]]+//' | sort -u | jq -R . | jq -sc .)"
       if [ "${ucode}" = "[]" ]; then ucode="$(item_na "cpuinfo に microcode 行なし")"; else ucode="$(item_ok_json "${ucode}")"; fi
     else
@@ -113,7 +118,10 @@ section_host() {
   else
     virt="$(item_na "Linux 以外（${OS_NAME}）")"
     ucode="$(item_na "Linux 以外（${OS_NAME}）")"
-    cpu_model="$(item_ok "$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)")"
+    local brand
+    brand="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+    if [ -n "${brand}" ]; then cpu_model="$(item_ok "${brand}")"
+    else cpu_model="$(item_na "sysctl machdep.cpu.brand_string を取得できない")"; fi
   fi
   jq -nc --arg os "${OS_NAME}" --arg kr "$(uname -r)" --arg kv "$(uname -v | cut -c1-200)" \
     --arg arch "$(uname -m)" --argjson n "${ncpu}" \
@@ -137,11 +145,20 @@ section_cpu_power() {
     else cstate_cmd="$(item_na "読み取り不可: ${PROC_ROOT}/cmdline")"; fi
     cs="${SYS_ROOT}/devices/system/cpu/cpu0/cpuidle"
     if [ -d "${cs}" ]; then
-      names="$(for d in "${cs}"/state[0-9]*; do
+      local d nm dv bad=""
+      names=""
+      for d in "${cs}"/state[0-9]*; do
         [ -d "${d}" ] || continue
-        printf '%s\t%s\t%s\n' "$(basename "${d}")" "$(cat "${d}/name" 2>/dev/null || echo ?)" "$(cat "${d}/disable" 2>/dev/null || echo ?)"
-      done | jq -R 'split("\t")|{state:.[0],name:.[1],disable:.[2]}' | jq -sc .)"
-      dis="$(item_ok_json "${names}")"
+        if ! nm="$(cat "${d}/name" 2>/dev/null)" || ! dv="$(cat "${d}/disable" 2>/dev/null)"; then
+          bad="${d}"; break
+        fi
+        names+="$(basename "${d}")"$'\t'"${nm}"$'\t'"${dv}"$'\n'
+      done
+      if [ -n "${bad}" ]; then dis="$(item_na "読み取り失敗: ${bad}")"
+      else
+        names="$(printf '%s' "${names}" | jq -R 'split("\t")|{state:.[0],name:.[1],disable:.[2]}' | jq -sc .)"
+        dis="$(item_ok_json "${names}")"
+      fi
     else dis="$(item_na "存在しない: cpu0/cpuidle（仮想環境など）")"; fi
   else
     cstate_cmd="$(need_linux || true)"; dis="$(need_linux || true)"
@@ -168,10 +185,16 @@ section_irq_numa() {
       if pgrep -x irqbalance >/dev/null 2>&1; then irqb="$(item_ok active)"; else irqb="$(item_ok inactive)"; fi
     else irqb="$(item_na "systemctl から状態を得られず pgrep もなし")"; fi
     if compgen -G "${SYS_ROOT}/devices/system/node/node[0-9]*" >/dev/null; then
-      nodes="$(for d in "${SYS_ROOT}"/devices/system/node/node[0-9]*; do
-        printf '%s\t%s\n' "$(basename "${d}")" "$(cat "${d}/cpulist" 2>/dev/null || echo ?)"
-      done | jq -R 'split("\t")|{node:.[0],cpulist:.[1]}' | jq -sc .)"
-      nodes="$(item_ok_json "${nodes}")"
+      local d cl nbad="" nrows=""
+      for d in "${SYS_ROOT}"/devices/system/node/node[0-9]*; do
+        if ! cl="$(cat "${d}/cpulist" 2>/dev/null)"; then nbad="${d}"; break; fi
+        nrows+="$(basename "${d}")"$'\t'"${cl}"$'\n'
+      done
+      if [ -n "${nbad}" ]; then nodes="$(item_na "読み取り失敗: ${nbad}/cpulist")"
+      else
+        nodes="$(printf '%s' "${nrows}" | jq -R 'split("\t")|{node:.[0],cpulist:.[1]}' | jq -sc .)"
+        nodes="$(item_ok_json "${nodes}")"
+      fi
     else nodes="$(item_na "存在しない: sys/devices/system/node")"; fi
     if [ -z "${nic}" ]; then aff="$(item_na "対象 NIC を特定できない")"
     elif [ ! -r "${PROC_ROOT}/interrupts" ]; then aff="$(item_na "読み取り不可: ${PROC_ROOT}/interrupts")"
@@ -179,10 +202,16 @@ section_irq_numa() {
       local irqs; irqs="$(awk -v nic="${nic}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t !~ /^[0-9]+$/ && (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_"))) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true)"
       if [ -z "${irqs}" ]; then aff="$(item_na "NIC ${nic} の IRQ が interrupts にない")"
       else
-        aff="$(for n in ${irqs}; do
-          printf '%s\t%s\n' "${n}" "$(cat "${PROC_ROOT}/irq/${n}/smp_affinity_list" 2>/dev/null || echo unreadable)"
-        done | jq -R 'split("\t")|{irq:.[0],affinity:.[1]}' | jq -sc .)"
-        aff="$(item_ok_json "${aff}")"
+        local n al abad="" arows=""
+        for n in ${irqs}; do
+          if ! al="$(cat "${PROC_ROOT}/irq/${n}/smp_affinity_list" 2>/dev/null)"; then abad="${n}"; break; fi
+          arows+="${n}"$'\t'"${al}"$'\n'
+        done
+        if [ -n "${abad}" ]; then aff="$(item_na "IRQ ${abad} の smp_affinity_list を読めない")"
+        else
+          aff="$(printf '%s' "${arows}" | jq -R 'split("\t")|{irq:.[0],affinity:.[1]}' | jq -sc .)"
+          aff="$(item_ok_json "${aff}")"
+        fi
       fi
     fi
   fi
@@ -190,8 +219,11 @@ section_irq_numa() {
   cpus="$(need_linux || true)"; mems="$(need_linux || true)"
   if is_linux; then
     if [ -r "${status_file}" ]; then
-      cpus="$(item_ok "$(grep -m1 '^Cpus_allowed_list' "${status_file}" | cut -f2 || true)")"
-      mems="$(item_ok "$(grep -m1 '^Mems_allowed_list' "${status_file}" | cut -f2 || true)")"
+      local cv mv
+      cv="$({ grep -m1 '^Cpus_allowed_list' "${status_file}" || true; } | cut -f2)"
+      mv="$({ grep -m1 '^Mems_allowed_list' "${status_file}" || true; } | cut -f2)"
+      if [ -n "${cv}" ]; then cpus="$(item_ok "${cv}")"; else cpus="$(item_na "Cpus_allowed_list 行なし")"; fi
+      if [ -n "${mv}" ]; then mems="$(item_ok "${mv}")"; else mems="$(item_na "Mems_allowed_list 行なし")"; fi
     else cpus="$(item_na "読み取り不可: ${status_file}")"; mems="${cpus}"; fi
   fi
   jq -nc --argjson i "${irqb}" --argjson a "${aff}" --argjson n "${nodes}" --argjson c "${cpus}" --argjson m "${mems}" \

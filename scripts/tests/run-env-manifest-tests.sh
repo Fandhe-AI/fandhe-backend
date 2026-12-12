@@ -206,5 +206,23 @@ check "apply: 復元不能時は状態ファイルを作らない" no "$([ -e "$
 check "apply: 復元不能時は governor を変えない" powersave "$(tr -d '\n' <"${SYS}/devices/system/cpu/cpu1/cpufreq/scaling_governor")"
 echo 0-3 >"${PRC}/irq/33/smp_affinity_list"
 
+# 取得失敗を正常な集合として記録しない（unavailable へ倒す）
+printf 'processor\t: 0\n' >"${PRC}/cpuinfo"
+OUT="$(run_linux --nic eth0)"
+check "cpuinfo に model name なしは unavailable" unavailable "$(jq -r '.host.cpu_model.status' <<<"${OUT}")"
+printf 'model name\t: Fixture CPU\nmicrocode\t: 0x1\n' >"${PRC}/cpuinfo"
+chmod 000 "${PRC}/irq/33/smp_affinity_list"
+if [ ! -r "${PRC}/irq/33/smp_affinity_list" ]; then
+  OUT="$(run_linux --nic eth0)"
+  check "IRQ affinity 読めないと unavailable" unavailable "$(jq -r '.irq_numa.nic_irq_affinity.status' <<<"${OUT}")"
+fi
+chmod 644 "${PRC}/irq/33/smp_affinity_list"
+# 状態ファイルの親ディレクトリが group/other 書き込み可なら拒否
+mkdir -p "${T}/open-dir"; chmod 777 "${T}/open-dir"
+ncr --apply --state-file "${T}/open-dir/st" --nic eth0 --irq-cores 2-3 >/dev/null 2>&1; check "apply: 書き込み可の親ディレクトリは exit 2" 2 "$?"
+check "apply: 拒否時は状態ファイルを作らない(親)" no "$([ -e "${T}/open-dir/st" ] && echo yes || echo no)"
+cp "${T}/good-state" "${T}/open-dir/st"
+ncr --restore --dry-run --state-file "${T}/open-dir/st" >/dev/null 2>&1; check "restore: 書き込み可の親ディレクトリは exit 2" 2 "$?"
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

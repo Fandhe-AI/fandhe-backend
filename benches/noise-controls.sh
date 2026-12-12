@@ -3,7 +3,8 @@
 # - 既定は dry-run（何も書かない）。--apply / --restore は Linux かつ root のときだけ書く
 # - 変更は揮発性の実行時設定のみ（再起動で戻る。/etc は触らない）
 # - NUMA 固定・fd 上限はプロセス単位のため適用せず --print-exec-prefix で起動接頭辞を出す
-# - 状態ファイル: 変更前の値を保存。symlink・既存ファイルは拒否。復元は許可パスの行のみ受理
+# - 状態ファイル: 変更前の値を保存。親ディレクトリは実行ユーザー所有・group/other 書込不可必須。
+#   symlink・既存ファイルは拒否。作成・復元とも 1 回開いた fd を使い回す。復元は許可パスの行のみ受理
 # - 終了コード: 0 成功 / 1 適用・復元の途中失敗 / 2 引数誤り・前提不足
 # - テスト用差し替え: FANDHE_BACKEND_NOISE_{SYS_ROOT,PROC_ROOT,OS,UID,SYSTEMCTL}
 set -euo pipefail
@@ -144,25 +145,35 @@ check_state_path_new() {
   [ ! -e "${STATE_FILE}" ] || die "状態ファイルが既に存在する（上書きしない）"
 }
 
-# 状態ファイルは実行ユーザー所有かつ group/other 書き込み不可でなければ拒否する（fail-closed）。
-check_state_owner_mode() {
-  local owner mode
-  if stat -c '%u %a' "${STATE_FILE}" >/dev/null 2>&1; then
-    read -r owner mode < <(stat -c '%u %a' "${STATE_FILE}")
+# 対象（パスまたは /dev/fd/N）が実行ユーザー所有かつ group/other 書き込み不可でなければ拒否する
+# （fail-closed）。stat は symlink を辿る（-L）ため、fd 指定なら開いた実体そのものを検査する。
+check_owner_mode() {
+  local target="$1" what="$2" owner mode
+  if stat -L -c '%u %a' "${target}" >/dev/null 2>&1; then
+    read -r owner mode < <(stat -L -c '%u %a' "${target}")
   else
-    read -r owner mode < <(stat -f '%u %Lp' "${STATE_FILE}")
+    read -r owner mode < <(stat -L -f '%u %Lp' "${target}")
   fi
-  [[ "${owner}" =~ ^[0-9]+$ && "${mode}" =~ ^[0-7]{3,4}$ ]] || die "状態ファイルの所有者・権限を取得できない"
-  [ "${owner}" = "$(id -u)" ] || die "状態ファイルの所有者が実行ユーザーでない"
+  [[ "${owner}" =~ ^[0-9]+$ && "${mode}" =~ ^[0-7]{3,4}$ ]] || die "${what}の所有者・権限を取得できない"
+  [ "${owner}" = "$(id -u)" ] || die "${what}の所有者が実行ユーザーでない"
   # 8 進の下 2 桁（group・other）に書き込みビット（2）があれば拒否
   local gm="${mode: -2}"
-  [[ "${gm}" =~ [2367] ]] && die "状態ファイルが group/other 書き込み可"
+  [[ "${gm}" =~ [2367] ]] && die "${what}が group/other 書き込み可"
   return 0
+}
+
+# 状態ファイルの親ディレクトリは信頼できるものに限る。第三者が書けるディレクトリでは、
+# 作成後にファイルや親を差し替えられ root が別ファイルへ追記・別ファイルから復元しうるため拒否する。
+check_state_parent() {
+  local dir
+  dir="$(dirname -- "${STATE_FILE}")"
+  [ -d "${dir}" ] && [ ! -L "${dir}" ] || die "状態ファイルの親ディレクトリが通常ディレクトリでない"
+  check_owner_mode "${dir}" "状態ファイルの親ディレクトリ"
 }
 
 do_apply() {
   local e p t rc=0
-  require_root_linux; check_state_path_new
+  require_root_linux; check_state_parent; check_state_path_new
   build_plan
   # 保存する現在値が復元時の検証を通らないなら、何も変更せずに拒否する（復元不能な適用を防ぐ）
   local cur
@@ -171,20 +182,24 @@ do_apply() {
     cur="$(current_of "${p}")"
     valid_state_value "${p}" "${cur}" || die "現在値が復元可能な形式でない（変更せず中止）: ${p}"
   done
-  ( umask 077; set -o noclobber
-    : >"${STATE_FILE}" ) || die "状態ファイルを作れない"
+  # 排他作成（noclobber = O_EXCL）したファイルの fd を保存完了まで保持し、以後はパスを開き直さない。
+  local old_umask; old_umask="$(umask)"; umask 077
+  set -o noclobber
+  { exec 9>"${STATE_FILE}"; } 2>/dev/null || { set +o noclobber; umask "${old_umask}"; die "状態ファイルを作れない"; }
+  set +o noclobber; umask "${old_umask}"
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"
-    printf '%s\t%s\n' "${p}" "$(current_of "${p}")" >>"${STATE_FILE}"
+    printf '%s\t%s\n' "${p}" "$(current_of "${p}")" >&9
   done
   if irqbalance_active; then
-    printf 'service\tirqbalance\tactive\n' >>"${STATE_FILE}"
+    printf 'service\tirqbalance\tactive\n' >&9
     "${SYSTEMCTL}" stop irqbalance || { echo "irqbalance 停止に失敗" >&2; rc=1; }
   fi
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"; t="${e#*$'\t'}"
     printf '%s' "${t}" >"$(real_path "${p}")" 2>/dev/null || { echo "書き込み失敗: ${p}" >&2; rc=1; }
   done
+  exec 9>&-
   return "${rc}"
 }
 
@@ -193,14 +208,22 @@ do_restore() {
   local line p v rc=0
   [ "${MODE}" = restore-dry ] || require_root_linux
   [ -n "${STATE_FILE}" ] || die "--state-file が必要"
-  [ -f "${STATE_FILE}" ] && [ ! -L "${STATE_FILE}" ] || die "状態ファイルが通常ファイルでない"
-  check_state_owner_mode
-  # 検証と書き戻しの間の差し替え（TOCTOU）を避けるため、1 回だけ読み込んだ内容を使う。
+  check_state_parent
+  [ ! -L "${STATE_FILE}" ] || die "状態ファイルが通常ファイルでない"
+  # 1 回だけ開いた fd に対して種別・所有者・権限の検査と読み込みを行う（パスの開き直しをしない）。
+  { exec 8<"${STATE_FILE}"; } 2>/dev/null || die "状態ファイルを開けない"
+  # Linux の /dev/fd/N は開いた実体を指す。fstat 相当を持たない BSD 系（macOS）では /dev/fd が
+  # 別実体の属性を返すためパスで検査する（書き込みを伴う --restore は Linux のみのため影響しない）。
+  local ftarget=/dev/fd/8
+  [ "$(uname -s)" = Linux ] || ftarget="${STATE_FILE}"
+  [ -f "${ftarget}" ] || die "状態ファイルが通常ファイルでない"
+  check_owner_mode "${ftarget}" "状態ファイル"
   local -a lines=()
   while IFS= read -r line || [ -n "${line}" ]; do
     [ -n "${line}" ] || continue
     lines+=("${line}")
-  done <"${STATE_FILE}"
+  done <&8
+  exec 8<&-
   for line in "${lines[@]+"${lines[@]}"}"; do
     if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then continue; fi
     [[ "${line}" == *$'\t'* ]] || die "状態ファイルの形式が不正"
