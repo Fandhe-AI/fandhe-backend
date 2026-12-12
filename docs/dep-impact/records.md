@@ -69,6 +69,40 @@ $ cargo deny --manifest-path benches/spikes/probe-null/Cargo.toml check --config
 $ cargo geiger --manifest-path benches/spikes/probe-null/Cargo.toml --locked --target x86_64-unknown-linux-gnu
 ```
 
+## 2026-12-12 — `benches/spikes/per-core` を新設（standalone・新規依存: core_affinity 0.8.3 と推移依存 num_cpus・libc、イシュー #1098）
+
+- 位置づけ: S1 腕 (a) のスパイク。空 `[workspace]`・`publish = false` の standalone で、公開クレート・root workspace の依存グラフ・`cargo package` に現れない（root の `cargo metadata` に `per-core-spike` が出ないことを確認）。
+- 依存: `fandhe-backend-{core,routes,http}`（path）・tokio（rt / rt-multi-thread / net / io-util / time / sync / signal / macros）・serde・serde_json・`core_affinity`（CPU 固定。unsafe は依存内に閉じ、自前コードは `#![forbid(unsafe_code)]`）。`cargo tree --locked` は 49 行。
+- 監査: `cargo deny check licenses bans` は ok、`cargo audit --file Cargo.lock`（34 crate）は脆弱性なし。
+
+## 2026-12-12 — `benches/spikes/handoff-check` を新設（新規依存: tokio-util 0.7.19 を standalone でのみ使用）
+
+S1 前調査（イシュー #1097）の使い捨てスパイクとして `benches/spikes/handoff-check`（standalone workspace、
+`publish = false`）を追加した。root workspace の依存グラフには現れない（root の `cargo metadata` に
+`handoff-check` なし）。`crates/` は無変更で、CI の `dep-audit` の対象外。
+
+- 依存は tokio 1.54.1（root と同じ版、`rt` / `rt-multi-thread` / `net` / `io-util` / `sync` / `time`）と
+  tokio-util 0.7.19（`rt` のみ。root の `Cargo.lock` には無く `benches/refs` と同じ版）。
+  `cargo tree --locked -e normal` は 29 行、`Cargo.lock` は 21 パッケージ
+- `cargo deny --manifest-path benches/spikes/handoff-check/Cargo.toml check --config deny.toml licenses bans`
+  は ok（`deny.toml` の許可リストに未使用の `ISC` があるという警告のみ）。`cargo audit --file
+  benches/spikes/handoff-check/Cargo.lock` は脆弱性なし
+- 自前コードは `#![forbid(unsafe_code)]`。pay-for-what-you-use への影響なし
+- tokio-util をコアへ入れるかは本記録の範囲外（`benches/reports/issue1097-s1-handoff-preflight.md` 7 節）
+
+## 2026-12-12 — `benches/refs` へ hyper-ref・ntex-ref を追加（新規依存: hyper 1.13.1・hyper-util 0.1.22・http-body-util 0.1.5・ntex 4.12.4 と推移依存）
+
+`benches/refs`（standalone workspace）に比較専用の `hyper-ref`・`ntex-ref` を追加した。root workspace
+の依存グラフには現れない（root の `cargo metadata` に `hyper-ref`・`ntex-ref` なし）。版は `=` 固定。
+
+- hyper は `http1`・`server` のみで h2 を引かない。ntex は `tokio` ランタイムのみ（`ws` 既定 feature なし）。
+  ntex-ref は HTTP/2 prior knowledge の要求を拒否する（実測）
+- `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml` は
+  advisories / bans / licenses / sources とも ok。ライセンスの追加なし
+- 新規受容: RUSTSEC-2025-0012（backoff）・RUSTSEC-2024-0384（instant）。いずれも unmaintained 通知で、
+  ntex-util 経由・修正版なし。`deny.toml` に理由と再検討トリガ付きで登録
+- 既存パッケージの更新: tokio 1.53.1 → 1.53.3（RUSTSEC-2026-0386 の解消）、libc 0.2.189 → 0.2.191（解決上の追従）
+
 ## 2026-12-11 — `benches/refs` の cookie 0.18.2 → 0.18.3 と RUSTSEC-2026-0594 の受容（`Cargo.lock` のみ・新規依存なし）
 
 `benches/refs`（standalone workspace）の `Cargo.lock` で cookie 0.18.2 → 0.18.3 だけを

@@ -72,3 +72,6 @@ node_modules/
 # docs サイト（setup-github-pages）
 tools/docs-site-gen/target/
 _site/
+
+# 結果 JSON の生データ置き場（イシュー #1079）。run ごとに作り git に入れない。
+benches/out/
