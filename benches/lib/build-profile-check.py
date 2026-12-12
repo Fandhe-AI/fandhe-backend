@@ -161,6 +161,9 @@ def check_env():
     # CARGO_INCREMENTAL は profile の incremental=false を上書きする。固定条件と同じ 0 だけ許す。
     if os.environ.get("CARGO_INCREMENTAL", "0") != "0":
         err("環境変数 CARGO_INCREMENTAL が 0 以外です（profile の incremental=false を上書きするため拒否）")
+    # CARGO_BUILD_INCREMENTAL は build.incremental と同じ。config 側と揃え false（または未設定）だけ許す。
+    if os.environ.get("CARGO_BUILD_INCREMENTAL", "false") != "false":
+        err("環境変数 CARGO_BUILD_INCREMENTAL が false 以外です（profile の incremental=false を上書きするため拒否）")
     for name in os.environ:
         if any(re.fullmatch(p, name) for p in ENV_PATTERNS):
             err(f"環境変数 {name} が設定されています（ビルド設定を上書きするため拒否）")

@@ -32,7 +32,7 @@ mkfix() {
     printf '[workspace]\n' >"${d}/benches/microbench/Cargo.toml"
     echo "${d}"
 }
-check_in() { ( unset RUSTC CARGO_BUILD_RUSTC RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_BENCH_COMPARE_LTO CARGO_PROFILE_RELEASE_LTO; export CARGO_HOME="$1/home"; REPO_ROOT="$1" bp_check ); }
+check_in() { ( unset RUSTC CARGO_BUILD_RUSTC CARGO_BUILD_INCREMENTAL RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_BENCH_COMPARE_LTO CARGO_PROFILE_RELEASE_LTO; export CARGO_HOME="$1/home"; REPO_ROOT="$1" bp_check ); }
 
 f="$(mkfix ok)"
 expect 0 "実 manifest と同一構成は一致" check_in "${f}"
@@ -67,6 +67,8 @@ expect 1 "CARGO_PROFILE_* 環境変数は拒否" env CARGO_PROFILE_BENCH_COMPARE
 expect 1 "RUSTFLAGS は拒否" env RUSTFLAGS="-C opt-level=1" bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
 expect 1 "RUSTC は拒否（記録する rustc と食い違うため）" env RUSTC=/bin/false bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
 expect 1 "CARGO_BUILD_RUSTC は拒否" env CARGO_BUILD_RUSTC=/bin/false bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
+expect 1 "CARGO_BUILD_INCREMENTAL=true は拒否" env CARGO_BUILD_INCREMENTAL=true bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
+expect 0 "CARGO_BUILD_INCREMENTAL=false は許容" env CARGO_BUILD_INCREMENTAL=false bash -c 'source "$1"; export REPO_ROOT="$2" CARGO_HOME="$2/home"; bp_check' _ "${ROOT}/benches/lib/build-profile.sh" "${f}"
 
 f="$(mkfix cfg)"
 mkdir -p "${f}/.cargo"
