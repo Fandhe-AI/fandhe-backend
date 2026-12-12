@@ -341,13 +341,21 @@ sanitize_result() {
         echo "エラー: --sanitize の入力と出力が同一ファイル（${in}）" >&2
         return 1
     fi
-    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${in}"; then
+    # 引用符・改行は JSON 内でエスケープされるため、文字列値をデコードしてから比較する。
+    if ! cmd_absent "${in}"; then
         echo "エラー: NEIGHBOR_LOADAVG_CMD の値が入力に含まれる（置換前）" >&2
         return 1
     fi
     tmp="$(mktemp "${out}.XXXXXX")" || return 1
-    jq '
-      def scrub: if type == "string" then gsub("(?<![A-Za-z0-9_.])(/[A-Za-z0-9._@+-]+)+"; "<path>") else . end;
+    # 設定されたパス（空白入りを含む）は値全体を先に置換し、残りを正規表現で置換する。
+    jq --arg p1 "${FANDHE_BIN:-}" --arg p2 "${TOKIO_BIN:-}" --arg p3 "${EPOLL_BIN:-}" \
+       --arg p4 "${OUT_DIR:-}" --arg p5 "${BENCH_TARGET_DIR:-}" '
+      def known: [$p1,$p2,$p3,$p4,$p5] | map(select(startswith("/"))) | sort_by(-length);
+      def scrub:
+        if type == "string" then
+          (reduce known[] as $k (.; split($k) | join("<path>")))
+          | gsub("(?<![A-Za-z0-9_.])(/[A-Za-z0-9._@+-]+)+"; "<path>")
+        else . end;
       walk(scrub)' "${in}" >"${tmp}" || { rm -f "${tmp}"; return 1; }
     local pat='(/home/|/Users/|[0-9]{1,3}(\.[0-9]{1,3}){3})'
     if grep -Eq "${pat}" "${tmp}"; then
@@ -355,12 +363,25 @@ sanitize_result() {
         rm -f "${tmp}"
         return 1
     fi
-    if [ -n "${NEIGHBOR_LOADAVG_CMD}" ] && grep -Fq -- "${NEIGHBOR_LOADAVG_CMD}" "${tmp}"; then
+    # 空白で途切れた未知のパスの断片（<path> の直後に続く "x/y" 形）が残れば失敗させる。
+    if grep -Eq '<path> [^ "]*/' "${tmp}"; then
+        echo "エラー: 空白を含むパスの断片が残っている" >&2
+        rm -f "${tmp}"
+        return 1
+    fi
+    if ! cmd_absent "${tmp}"; then
         echo "エラー: NEIGHBOR_LOADAVG_CMD の値が残っている" >&2
         rm -f "${tmp}"
         return 1
     fi
     mv -f "${tmp}" "${out}"
+}
+
+# NEIGHBOR_LOADAVG_CMD が JSON の文字列値（デコード後）・キーのどこにも含まれなければ 0。
+cmd_absent() {
+    [ -n "${NEIGHBOR_LOADAVG_CMD}" ] || return 0
+    jq -e --arg c "${NEIGHBOR_LOADAVG_CMD}" \
+        '[.. | (strings, (objects | keys[])) | select(contains($c))] | length == 0' "$1" >/dev/null
 }
 
 if [ "${MODE}" = "sanitize" ]; then
