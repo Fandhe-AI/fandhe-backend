@@ -193,7 +193,8 @@ def mde_from_se(se):
 
 
 def ceil_step(x):
-    return math.ceil(x / T_STEP - 1e-9) * T_STEP
+    """x を T_STEP の倍数へ切り上げる。下限は 1 刻み（ゼロ分散で MDE=0 でも T=0 にしない）。"""
+    return max(T_STEP, math.ceil(x / T_STEP - 1e-9) * T_STEP)
 
 
 def usable(sessions, arm, n, workers, conns, metric, util_min, excl, tool=None):

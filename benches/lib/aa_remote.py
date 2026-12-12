@@ -29,6 +29,7 @@ MAX_CLIENT_LINE = 64 * 1024
 MAX_DURATION_S = 300  # 負荷窓の上限（serve の制御接続の無通信タイムアウト CTL_TIMEOUT_S に収める）
 MAX_WARMUP_S = 60
 CTL_TIMEOUT_S = 600
+MAX_LONG_S = 7 * 24 * 3600  # 待機・期限系の引数の上限（1 週間）
 NONCE = re.compile(r"^[0-9a-f]{8,64}$")
 DATA_PORT_SPAN = 1000
 VOCAB = re.compile(r"^(HELLO [0-9a-f]{8,64}|STATUS|START (\d{1,4}) ([A-Z][A-Z0-9]?) (\d{1,3}) (\d{1,5})|BEGIN (\d{1,4})|END (\d{1,4})|STOP (\d{1,4})|BYE)$")
@@ -180,7 +181,7 @@ def serve(args):
     if not NONCE.match(o["--nonce"]):
         raise Fail("--nonce は 8〜64 桁の小文字 16 進が必須", 2)
     arms = check_plan(o, ("--port", "--data-port-base", "--pairs", "--max-seconds"))
-    if not 1 <= int(o["--data-port-base"]) <= 65535 - DATA_PORT_SPAN or int(o["--max-seconds"]) < 1:
+    if not 1 <= int(o["--data-port-base"]) <= 65535 - DATA_PORT_SPAN or not 1 <= int(o["--max-seconds"]) <= MAX_LONG_S:
         raise Fail("--data-port-base または --max-seconds が範囲外", 2)
     sched = schedule_for(o["--seed"], arms, int(o["--pairs"]))
     shas = {}
@@ -403,8 +404,8 @@ def drive(args):
             raise ValueError
     except ValueError:
         raise Fail("--load1-max は正の数", 2)
-    if int(o["--deadline-s"]) < 1:
-        raise Fail("--deadline-s は 1 以上", 2)
+    if not 1 <= int(o["--deadline-s"]) <= MAX_LONG_S or int(o["--quiesce-wait"]) > MAX_LONG_S:
+        raise Fail("--deadline-s は 1〜%d、--quiesce-wait は 0〜%d" % (MAX_LONG_S, MAX_LONG_S), 2)
     if not 1 <= int(o["--duration"]) <= MAX_DURATION_S or int(o["--warmup"]) > MAX_WARMUP_S:
         raise Fail("--duration は 1〜%d 秒、--warmup は 0〜%d 秒" % (MAX_DURATION_S, MAX_WARMUP_S), 2)
     if not 1 <= int(o["--pipeline-depth"]) <= 1024:
@@ -444,13 +445,13 @@ def drive(args):
             if done >= int(o["--max-sessions"]):
                 break
             if time.time() + per * len(pts) + 600 > deadline:
-                print("AAR-STOP deadline", flush=True)
+                print("AAR-STOP deadline %d" % idx, flush=True)
                 break
             arm = sched[idx]
             points = []
             for (w, c) in pts:
                 if not quiesce(ctl, float(o["--load1-max"]), int(o["--quiesce-wait"])):
-                    print("AAR-STOP blocked", flush=True)
+                    print("AAR-STOP blocked %d" % idx, flush=True)
                     raise Fail("静穏を確認できない（BLOCKED）", 2)
                 ready = ctl.ask("START %d %s %d %d" % (idx, arm, w, c)).split()
                 if ready[0] != "READY" or int(ready[1]) != idx:
@@ -499,7 +500,7 @@ def drive(args):
 def parse_aar(path, what):
     if os.path.getsize(path) > MAX_CLIENT_OUT:
         raise Fail("%s が 16 MiB を超える" % what)
-    metas, sess = [], []
+    metas, sess, stops = [], [], []
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
             if len(line) > MAX_CLIENT_LINE:
@@ -508,9 +509,15 @@ def parse_aar(path, what):
                 metas.append(base.parse_json(line[9:]))
             elif line.startswith("AAR-SESSION "):
                 sess.append(base.parse_json(line[12:]))
-    return metas, sess
+            elif line.startswith("AAR-STOP"):
+                m = STOP_LINE.match(line.rstrip("\n"))
+                if not m:
+                    raise Fail("%s に不正な AAR-STOP 行" % what)
+                stops.append((m.group(1), int(m.group(2))))
+    return metas, sess, stops
 
 
+STOP_LINE = re.compile(r"^AAR-STOP (blocked|deadline) (\d{1,4})$")
 IP_LIKE = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
 
 
@@ -554,8 +561,12 @@ def assemble(args):
     # run は新規ディレクトリのみ（既存の成果物を黙って上書きしない）
     if os.path.lexists(rd) and (not os.path.isdir(rd) or os.listdir(rd)):
         raise Fail("--run-dir は存在しないか空のディレクトリに限る", 2)
-    metas, csess = parse_aar(o["--client-out"], "client.out")
-    _, ssess = parse_aar(o["--server-log"], "server.log")
+    metas, csess, stops = parse_aar(o["--client-out"], "client.out")
+    _, ssess, sstops = parse_aar(o["--server-log"], "server.log")
+    if sstops:
+        raise Fail("server.log に AAR-STOP 行がある")
+    if len(stops) > 1:
+        raise Fail("client.out に AAR-STOP 行が複数ある")
     if len(metas) != 1:
         raise Fail("AAR-META がちょうど 1 件必要")
     meta = metas[0]
@@ -586,6 +597,21 @@ def assemble(args):
                 raise Fail("セッション %d: workers=%d conns=%d の idx/arm/sha256 が突き合わない" % key)
             pts.append(p)
         out_sessions.append({**s, "points": pts})
+    # 停止（BLOCKED・期限）の記録。停止時に進行中だったセッションの途中計測点のサーバ記録だけは余りとして許す
+    full = base.make_schedule(meta["seed"], meta["sessions_per_arm"], meta["arms"])
+    base.validate_schedule(full)
+    sched = {e["index"]: e["arm"] for e in full["order"]}
+    seen_sessions = set()
+    for s in out_sessions:
+        if not base.is_int(s.get("session")) or sched.get(s["session"]) != s.get("arm") or s["session"] in seen_sessions:
+            raise Fail("client のセッション %s が予定表（seed・arms・件数）と食い違う、または重複" % s.get("session"))
+        seen_sessions.add(s["session"])
+    stop = None
+    if stops:
+        stop = {"reason": stops[0][0], "session": stops[0][1]}
+        if stop["session"] not in sched or any(s["session"] == stop["session"] for s in out_sessions):
+            raise Fail("AAR-STOP のセッション番号が不正（予定表の外、または記録済み）")
+        srv = {k: v for k, v in srv.items() if k[0] != stop["session"]}
     if srv:
         k = sorted(srv)[0]
         raise Fail("server.log に client 側に対応のない記録が残る（idx=%d workers=%d conns=%d ほか %d 件）" % (k + (len(srv),)))
@@ -604,8 +630,6 @@ def assemble(args):
     with open(os.path.join(rd, "sessions.jsonl"), "w") as f:
         for s in sorted(out_sessions, key=lambda x: x["session"]):
             f.write(json.dumps(s, sort_keys=True) + "\n")
-    full = base.make_schedule(meta["seed"], meta["sessions_per_arm"], meta["arms"])
-    base.validate_schedule(full)
     with open(os.path.join(rd, "schedule.json"), "w") as f:
         f.write(base.dump(full))
     meta_doc = {"harness": {"topology": "two-host", "tool": meta["tool"], "seed": meta["seed"], "arms": meta["arms"],
@@ -613,10 +637,16 @@ def assemble(args):
                             "client_boot_id_sha256": meta["client_boot_id_sha256"],
                             "server_boot_id_sha256": o["--server-boot-id"], "duration_s": meta["duration_s"],
                             "warmup_s": meta["warmup_s"],
+                            **({"stop_reason": stop["reason"], "stop_session": stop["session"]} if stop else {}),
                             **{k: meta[k] for k in ("open_rate", "pipeline_depth") if k in meta}},
                 "environment": {"binary_sha256_by_arm": shas, "quiesce_load1_max": meta["quiesce_load1_max"]},
                 "schedule": {"file": "schedule.json"}}
     base.check_strings(meta_doc)
+    # BLOCKED の件数と理由は blocked.jsonl へ残す（analyze が件数を blocked_sessions へ反映する）
+    if stop and stop["reason"] == "blocked":
+        with open(os.path.join(rd, "blocked.jsonl"), "w") as f:
+            f.write(json.dumps({"session": stop["session"], "arm": sched[stop["session"]], "blocked": True,
+                                "reason": "quiesce", "points": []}, sort_keys=True) + "\n")
     with open(os.path.join(rd, "meta.json"), "w") as f:
         f.write(base.dump(meta_doc))
     print("assemble: %d セッション" % len(out_sessions), file=sys.stderr)

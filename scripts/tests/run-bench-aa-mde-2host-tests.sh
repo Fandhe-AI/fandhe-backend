@@ -305,6 +305,64 @@ check "schedule: 3 系統 pairs=333（999 件）は受理" bash -c "python3 -E '
 check "schedule: 2 系統 pairs=500（1000 件）は受理、501 は拒否（exit 2）" bash -c "python3 -E '${SCH[0]}' schedule --seed s --pairs 500 >/dev/null && [ \$(python3 -E '${SCH[0]}' schedule --seed s --pairs 501 >/dev/null 2>&1; echo \$?) -eq 2 ]"
 check "schedule: 全角数字の pairs は拒否（exit 2）" bash -c "python3 -E '${SCH[0]}' schedule --seed s --pairs ２ >/dev/null 2>&1; [ \$? -eq 2 ]"
 
+# --- 停止（BLOCKED）の読み取りと保存 ---
+PR2="${TMP}/proc2"; cp -R "${PR}" "${PR2}"; echo "9.00 9.00 9.00 1/1 1" >"${PR2}/loadavg"
+PORT=$((PORT + 7000))
+FANDHE_BACKEND_AA_PROC_ROOT="${PR2}" bash "${AA}" serve --bind 127.0.0.1 --port "${PORT}" --data-port-base $((PORT + 1)) --bin-dir "${BIN}" "${C2[@]}" --max-seconds 60 >/dev/null 2>&1 &
+SPID=$!
+sleep 1
+bash "${AA}" drive --server 127.0.0.1 --port "${PORT}" "${C2[@]}" --points 1x4 --duration 1 --warmup 0 --quiesce-wait 0 >"${TMP}/blk.out" 2>/dev/null
+check "静穏未達の drive は exit 2 で 'AAR-STOP blocked <idx>' を出す" bash -c "[ \$? -eq 2 ] || true; grep -qE '^AAR-STOP blocked [0-9]+\$' '${TMP}/blk.out'"
+wait "${SPID}" 2>/dev/null
+# c2.out の最後のセッションを「途中で BLOCKED」にした入力を合成する（server 側には途中点の記録が残る）
+python3 -E -c '
+import sys, json
+src, dst = sys.argv[1:3]
+lines = open(src).read().splitlines()
+ses = [i for i, l in enumerate(lines) if l.startswith("AAR-SESSION ")]
+last = json.loads(lines[ses[-1]][12:])
+out = lines[:ses[-1]] + ["AAR-STOP blocked %d" % last["session"]]
+open(dst, "w").write("\n".join(out) + "\n")' "${TMP}/c2.out" "${TMP}/c2.blocked"
+check "BLOCKED 停止を含む組を assemble が受理する" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.blocked" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b0")" -eq 0 ]
+check "blocked.jsonl に件数と理由が保存される" jq -e -s 'length == 1 and .[0].blocked == true and .[0].reason == "quiesce"' "${TMP}/rd-b0/blocked.jsonl"
+check "meta に停止理由が記録される" jq -e '.harness.stop_reason == "blocked"' "${TMP}/rd-b0/meta.json"
+sed '/^AAR-STOP/d' "${TMP}/c2.blocked" >"${TMP}/c2.nostop"
+check "STOP 行なしで server 側に余りがあれば拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.nostop" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b1")" -eq 1 ]
+{ cat "${TMP}/c2.out"; echo "AAR-STOP blocked 99"; } >"${TMP}/c2.badstop"
+check "予定表の外のセッション番号の STOP は拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.badstop" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b2")" -eq 1 ]
+{ cat "${TMP}/c2.out"; echo "AAR-STOP foo"; } >"${TMP}/c2.badline"
+check "不正な AAR-STOP 行は拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.badline" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b3")" -eq 1 ]
+# 20 件/系統の完走データ（rd）へ assemble が書いた blocked.jsonl を載せ、analyze と render への反映を確かめる
+bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd-b5" 2>/dev/null
+cp "${TMP}/rd-b0/blocked.jsonl" "${TMP}/rd-b5/blocked.jsonl"
+AA_ANALYZE_ARGS="--boot 100 --fp-reps 5 --fp-boot 50 --min-n 20" bash "${AA}" analyze --run-dir "${TMP}/rd-b5" --out "${TMP}/b5.json" 2>/dev/null
+check "analyze の blocked_sessions に反映される" jq -e '.analysis.blocked_sessions == 1' "${TMP}/b5.json"
+bash "${AA}" render --input "${TMP}/b5.json" 2>/dev/null | grep -q "BLOCKED（静穏未達）発生回数: 1"
+check "render が BLOCKED 件数と停止を表示する" [ $? -eq 0 ]
+
+# --- ゼロ分散でも正の閾値を探索できる ---
+python3 -E -c '
+import sys, json
+src, dst = sys.argv[1:3]
+import os; os.makedirs(dst, exist_ok=True)
+with open(src + "/sessions.jsonl") as f, open(dst + "/sessions.jsonl", "w") as g:
+    for ln in f:
+        d = json.loads(ln)
+        for p in d["points"]:
+            p.update({"server_cpu_us_per_req": 10.0, "rps": 1e4, "machine_cpu_us_per_req": 20.0, "p99_ms": 2.0})
+        g.write(json.dumps(d) + "\n")
+open(dst + "/meta.json", "w").write(open(src + "/meta.json").read())' "${TMP}/g0" "${TMP}/gz"
+python3 -E "${PY2}" analyze --sessions "${TMP}/gz/sessions.jsonl" --meta "${TMP}/gz/meta.json" "${V2[@]}" >"${TMP}/gz.json"
+check "ゼロ分散でも判定は determined で T は 1 刻み以上" jq -e '.cells["closed:w1c4"].server_cpu_us_per_req | (.verdict == "determined" and .t > 0 and .t0 > 0)' "${TMP}/gz.json"
+check "v1 の ceil_step も下限が 1 刻み" python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1] + "/benches/lib"); import aa_mde as m; sys.exit(0 if m.ceil_step(0.0) == m.T_STEP and m.ceil_step(0.051) > 0.05 else 1)' "${ROOT}"
+
+check "drive: --deadline-s の上限超過は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --deadline-s 999999999)" -eq 2 ]
+check "drive: --quiesce-wait の上限超過は拒否（exit 2）" [ "$(rc bash "${AA}" drive --server 127.0.0.1 --port 9 "${COMMON[@]}" --quiesce-wait 999999999)" -eq 2 ]
+check "serve: --max-seconds の上限超過は拒否（exit 2）" [ "$(rc bash "${AA}" serve --bind 127.0.0.1 --port 9 --bin-dir "${BIN}" "${COMMON[@]}" --max-seconds 999999999)" -eq 2 ]
+{ grep -v '^AAR-SESSION' "${TMP}/c2.out"; grep '^AAR-SESSION' "${TMP}/c2.out"; grep '^AAR-SESSION' "${TMP}/c2.out" | head -1; } >"${TMP}/c2.dupses"
+check "client のセッション重複は拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.dupses" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b6")" -eq 1 ]
+sed 's/"arm": "A"/"arm": "B"/' "${TMP}/c2.out" >"${TMP}/c2.armswap"
+check "client の arm が予定表と食い違えば拒否（exit 1）" [ "$(rc bash "${AA}" assemble --client-out "${TMP}/c2.armswap" --server-log "${TMP}/s2.log" --run-dir "${TMP}/rd-b7")" -eq 1 ]
 check "py_compile" python3 -m py_compile "${ROOT}/benches/lib/aa_remote.py" "${PY2}" "${ROOT}/benches/lib/aa_mde.py"
 if command -v shellcheck >/dev/null 2>&1; then
     check "shellcheck" shellcheck -x -S warning "${AA}"

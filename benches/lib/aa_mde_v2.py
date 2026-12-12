@@ -116,6 +116,7 @@ def analyze(sessions, meta, seed, comps, boot, fp_reps, fp_boot, util_min, min_n
                 res["verdict"] = "reference_only"
             else:
                 d = abs(bd["ratio"] - 1) if bd else 0.0
+                # ゼロ分散（MDE=d=0）でも T0 を 1 刻み以上にする（ceil_step の下限）。探索上限も正になる
                 t0 = base.ceil_step(base.GO_FACTOR * max(s["mde"] for s in valid + [{"mde": d}]))
                 t, verdict = t0, "undetermined"
                 while t <= t0 * T_MAX_FACTOR + 1e-9:
@@ -164,6 +165,8 @@ def render(doc):
          "> 本ファイルは `aa-mde.sh render` が JSON（正本）から生成する。数値は手で書き写さない。", "",
          "## 1. 結論", "",
          "- topology: %s、系統あたり N = %d、比較: %s" % (h.get("topology", "未記録"), a["chosen_n_per_arm"], ", ".join(a["comparisons"])),
+         "- BLOCKED（静穏未達）発生回数: %d。計測の停止: %s" % (
+             a.get("blocked_sessions", 0), ("%s（セッション %s で停止）" % (h["stop_reason"], h.get("stop_session"))) if h.get("stop_reason") else "なし"),
          "- 判定は「比が T 以上か」。(a) は併記のみ。T を確定できない項目は「判定不能（保留）」で No-Go と区別する。", "",
          "| 点 | 指標 | 比較 | m | 比 | MDE_m | (a) 区間が 1 を除く率 | (b) 比が T0 以上の率 | T | 判定 |",
          "|---|---|---|---:|---:|---:|---:|---:|---:|---|"]
