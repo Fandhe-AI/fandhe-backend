@@ -137,3 +137,17 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
   なければ全て time に入る。
 - `cycles:u` が使えない VM では `cpu-clock:u`（user 限定で採れなければ計測を中止する）。arm64 の VM 上の値は項目の相対比だけが参考で、絶対値に意味はない。
 - 自己テストは `scripts/tests/run-bench-l1-profile-tests.sh`（CI 非対象）。
+
+### 再分類と再採取（#1178）
+
+- `raw/<tag>.folded.txt`（fp は `.folded-fp.txt`。`gzip -n -9` した `.gz` も可）を残しておけば、分類規則を
+  直したあとに再採取なしで集計し直せる。perf・Linux は不要（jq と awk だけ）:
+  `PROFILE_RECLASSIFY=1 OUT_DIR=<計測済みの出力先> bash benches/spikes/probe-null/profile-l1.sh`
+  計測値（user / sys µs/req・環境）は `raw/*.json` と `raw/environment.json` から引き継ぎ、`raw/*.json` は書き換えない。
+  有効な run の folded が無ければ中止する（古い buckets では代用しない）。`summary.json` の
+  `classification` に使った規則の sha256 と `reclassified` を記録する。`PROFILE_SUMMARIZE_ONLY=1` は従来どおり分類をやり直さない。
+- x86_64 Linux での再採取: 上のビルド手順（`line-tables-only`、fp 版 core-bench）で作り、`PROFILE_COMMIT` に測る commit を固定して実行する。
+  採用前に `raw/environment.json` の `arch` が `x86_64`、`perf_event` が `cycles:u` であることを確かめる
+  （`cpu-clock:u` に落ちた場合は PMU がないので採用しない）。保存するのは `raw/` の folded（gzip）・`*-r<N>.json`・`environment.json`。
+- GCP（#1077 の `benches/infra/run.sh`）で行う場合は、C3/C4 の PMU を有効にする VM 作成指定と `OUT_DIR/raw` の回収が未整備。
+
