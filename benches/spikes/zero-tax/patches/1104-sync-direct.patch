@@ -1,0 +1,654 @@
+diff --git a/crates/core/examples/core-bench.rs b/crates/core/examples/core-bench.rs
+index 09345c8..264ed64 100644
+--- a/crates/core/examples/core-bench.rs
++++ b/crates/core/examples/core-bench.rs
+@@ -128,7 +128,17 @@ impl Handler for BenchHandler {
+     // `return` を含む既存のルーティング分岐をそのまま保つため、即時呼び出し
+     // クロージャ（IIFE）で `Response` を組み立ててから包む。
+     fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+-        let response = (|| {
++        Box::pin(std::future::ready(self.respond(head, body)))
++    }
++
++    fn handle_direct(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::Dispatch {
++        fandhe_backend_routes::Dispatch::Ready(self.respond(head, body))
++    }
++}
++
++impl BenchHandler {
++    fn respond(&self, head: &RequestHead, body: &[u8]) -> Response {
++        (|| {
+             let method = head.method();
+             let target = head.target();
+ 
+@@ -165,8 +175,7 @@ impl Handler for BenchHandler {
+             }
+ 
+             Response::empty(404)
+-        })();
+-        Box::pin(std::future::ready(response))
++        })()
+     }
+ }
+ 
+diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
+index abd2ea1..22ee58d 100644
+--- a/crates/core/src/server.rs
++++ b/crates/core/src/server.rs
+@@ -294,6 +294,32 @@ pub trait Handler: Send + Sync {
+     ) -> Option<crate::streaming::StreamingResponse> {
+         None
+     }
++
++    /// 同期ハンドラの応答を Box せずに返す opt-in 経路（スパイク）。
++    ///
++    /// 既定は [`Self::handle`] の future を [`Dispatch::Pending`] で返す（従来経路）。
++    /// 戻り値を `Option<Response>` にしないのは、非同期側で route lookup が 2 回走るのを避けるため。
++    ///
++    /// ```
++    /// use fandhe_backend_core::server::Handler;
++    /// use fandhe_backend_routes::Dispatch;
++    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
++    /// use fandhe_backend_http::response::Response;
++    ///
++    /// struct H;
++    /// impl Handler for H {
++    ///     fn handle(&self, _h: &fandhe_backend_http::request::RequestHead, _b: &[u8])
++    ///         -> fandhe_backend_routes::HandlerFuture {
++    ///         Box::pin(std::future::ready(Response::empty(200)))
++    ///     }
++    /// }
++    /// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
++    ///     else { unreachable!() };
++    /// assert!(matches!(H.handle_direct(&head, b""), Dispatch::Pending(_)));
++    /// ```
++    fn handle_direct(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::Dispatch {
++        fandhe_backend_routes::Dispatch::Pending(self.handle(head, body))
++    }
+ }
+ 
+ /// `fandhe_backend_routes::Router`（依存方向 `server → routes → http::*` の実体化、
+@@ -310,6 +336,10 @@ impl Handler for fandhe_backend_routes::Router {
+     fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+         self.dispatch(head, body)
+     }
++
++    fn handle_direct(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::Dispatch {
++        self.dispatch_direct(head, body)
++    }
+ }
+ 
+ /// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET
+@@ -2519,7 +2549,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         let response = match intercepted {
+             Some(response) => response,
+             None => match &server.handler {
+-                Some(handler) => handler.handle(&request.head, &request.body).await,
++                Some(handler) => match handler.handle_direct(&request.head, &request.body) {
++                    fandhe_backend_routes::Dispatch::Ready(response) => response,
++                    fandhe_backend_routes::Dispatch::Pending(future) => future.await,
++                },
+                 None => Response::empty(404),
+             },
+         };
+diff --git a/crates/core/tests/extension_matrix.rs b/crates/core/tests/extension_matrix.rs
+index ded9991..91b16e2 100644
+--- a/crates/core/tests/extension_matrix.rs
++++ b/crates/core/tests/extension_matrix.rs
+@@ -21,7 +21,7 @@ use fandhe_backend_core::{
+ };
+ use fandhe_backend_http::request::RequestHead;
+ use fandhe_backend_http::response::Response;
+-use fandhe_backend_routes::{HandlerFuture, Router};
++use fandhe_backend_routes::{Dispatch, HandlerFuture, Router};
+ use std::collections::BTreeMap;
+ use std::io::Read;
+ use std::sync::atomic::{AtomicUsize, Ordering};
+@@ -131,6 +131,25 @@ impl Handler for MatrixHandler {
+     }
+ }
+ 
++/// `handle_direct` を `Router` へ転送し、`Ready` で返った回数を数える（直接経路の通過証跡）。
++static DIRECT_READY: AtomicUsize = AtomicUsize::new(0);
++struct DirectMatrixHandler(Router);
++impl Handler for DirectMatrixHandler {
++    fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
++        self.0.handle(head, body)
++    }
++    fn handle_direct(&self, head: &RequestHead, body: &[u8]) -> Dispatch {
++        let d = self.0.handle_direct(head, body);
++        if matches!(d, Dispatch::Ready(_)) {
++            DIRECT_READY.fetch_add(1, Ordering::SeqCst);
++        }
++        d
++    }
++    fn handle_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingResponse> {
++        MatrixHandler(Router::new()).handle_streaming(head, body)
++    }
++}
++
+ fn matrix_router() -> Router {
+     Router::new()
+         .route("GET", "/sync", |_h, _b| {
+@@ -197,8 +216,13 @@ fn combos() -> Vec<Combo> {
+     out
+ }
+ 
+-fn build_server(c: Combo, obs: &Arc<Observed>) -> Server {
+-    let server = Server::new().handler(MatrixHandler(matrix_router()));
++fn build_server(c: Combo, obs: &Arc<Observed>, direct: bool) -> Server {
++    let server = Server::new();
++    let server = if direct {
++        server.handler(DirectMatrixHandler(matrix_router()))
++    } else {
++        server.handler(MatrixHandler(matrix_router()))
++    };
+     let server = if c.mw {
+         server.middleware(CountingMiddleware(obs.clone()))
+     } else {
+@@ -523,12 +547,12 @@ fn check_invariants(c: Combo, sc: &Scenario, resps: &[Resp], obs: &Observed) {
+ }
+ 
+ /// 現在の feature 構成で作れる全組合せ x シナリオの `(scenario, key, 描画)`。
+-async fn collect() -> Vec<(&'static str, String, String)> {
++async fn collect(direct: bool) -> Vec<(&'static str, String, String)> {
+     let mut out = Vec::new();
+     for sc in scenarios() {
+         for c in combos() {
+             let obs = Arc::new(Observed::default());
+-            let server = build_server(c, &obs);
++            let server = build_server(c, &obs, direct);
+             let raw = run(&server, &sc.request).await;
+             let resps = parse_responses(&raw).unwrap_or_else(|e| {
+                 panic!(
+@@ -606,10 +630,33 @@ fn write_golden(entries: &[(&'static str, String, String)]) -> String {
+     out
+ }
+ 
++/// 直接経路（`handle_direct`）でも応答が golden とバイト単位で一致する。
++#[tokio::test]
++async fn direct_path_responses_match_golden_for_all_combinations() {
++    let golden = parse_golden(GOLDEN);
++    let before = DIRECT_READY.load(Ordering::SeqCst);
++    let actual = collect(true).await;
++    assert!(
++        DIRECT_READY.load(Ordering::SeqCst) > before,
++        "直接経路の Ready が 1 度も返っていない"
++    );
++    let mut failures = Vec::new();
++    for (s, k, r) in &actual {
++        match golden.get(&(s.to_string(), k.clone())) {
++            Some(g) if g == r => {}
++            _ => failures.push(format!("{s} / {k}")),
++        }
++    }
++    assert!(
++        failures.is_empty(),
++        "直接経路が golden と異なる: {failures:?}"
++    );
++}
++
+ #[tokio::test]
+ async fn responses_match_golden_for_all_combinations() {
+     let golden = parse_golden(GOLDEN);
+-    let actual = collect().await;
++    let actual = collect(false).await;
+     let mut failures = Vec::new();
+     for (s, k, r) in &actual {
+         match golden.get(&(s.to_string(), k.clone())) {
+@@ -650,7 +697,7 @@ async fn regenerate_extension_matrix_golden() {
+             "全組合せを出すには --features cors,compression が必要（一部だけの golden は書かない）"
+         );
+     }
+-    let text = write_golden(&collect().await);
++    let text = write_golden(&collect(false).await);
+     let path = concat!(
+         env!("CARGO_MANIFEST_DIR"),
+         "/tests/golden/extension_matrix.golden"
+diff --git a/crates/routes/Cargo.toml b/crates/routes/Cargo.toml
+index 53dceb2..02ddfaa 100644
+--- a/crates/routes/Cargo.toml
++++ b/crates/routes/Cargo.toml
+@@ -34,3 +34,6 @@ rustc-hash = "2"
+ # みに絞り、`crates/core` の tokio 依存（本体機能）とは独立。
+ [dev-dependencies]
+ tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
++
++# スパイク（#1104）: 同期ルートの alloc 差分計測専用。
++stats_alloc = "0.1.10"
+diff --git a/crates/routes/src/lib.rs b/crates/routes/src/lib.rs
+index fa4705c..58ffc17 100644
+--- a/crates/routes/src/lib.rs
++++ b/crates/routes/src/lib.rs
+@@ -105,6 +105,69 @@ pub type RouteHandler = Box<dyn Fn(&RequestHead, &[u8]) -> HandlerFuture + Send
+ pub type ParamRouteHandler =
+     Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> HandlerFuture + Send + Sync>;
+ 
++/// [`Router::dispatch_direct`] の結果。同期ハンドラの応答は Box せずに運ぶ。
++///
++/// `Ready` は同期ハンドラ・内部生成の 404/405 の応答、`Pending` は非同期ハンドラの
++/// future。呼び出し元は `Ready` なら即座に応答を使い、`Pending` のときだけ await する。
++///
++/// ```
++/// use fandhe_backend_routes::Dispatch;
++/// use fandhe_backend_http::response::Response;
++///
++/// let d = Dispatch::Ready(Response::empty(204));
++/// let res = tokio::runtime::Builder::new_current_thread().build().unwrap()
++///     .block_on(d.into_future());
++/// assert_eq!(res.status, 204);
++/// ```
++pub enum Dispatch {
++    /// 同期で確定した応答。
++    Ready(Response),
++    /// 非同期ハンドラの future。
++    Pending(HandlerFuture),
++}
++
++impl Dispatch {
++    /// 従来の [`HandlerFuture`] へ変換する。`Ready` のときだけ Box を確保する。
++    pub fn into_future(self) -> HandlerFuture {
++        match self {
++            Self::Ready(response) => Box::pin(std::future::ready(response)),
++            Self::Pending(future) => future,
++        }
++    }
++}
++
++type SyncHandler = Box<dyn Fn(&RequestHead, &[u8]) -> Response + Send + Sync>;
++type SyncParamHandler = Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response + Send + Sync>;
++
++/// 登録ハンドラの内部表現。同期登録は Box 化した future を介さず保持する。
++pub(crate) enum Entry {
++    Sync(SyncHandler),
++    Async(RouteHandler),
++}
++
++impl Entry {
++    fn call(&self, head: &RequestHead, body: &[u8]) -> Dispatch {
++        match self {
++            Self::Sync(h) => Dispatch::Ready(h(head, body)),
++            Self::Async(h) => Dispatch::Pending(h(head, body)),
++        }
++    }
++}
++
++pub(crate) enum ParamEntry {
++    Sync(SyncParamHandler),
++    Async(ParamRouteHandler),
++}
++
++impl ParamEntry {
++    fn call(&self, head: &RequestHead, params: &PathParams<'_>, body: &[u8]) -> Dispatch {
++        match self {
++            Self::Sync(h) => Dispatch::Ready(h(head, params, body)),
++            Self::Async(h) => Dispatch::Pending(h(head, params, body)),
++        }
++    }
++}
++
+ /// OPTIONS プリフライトのフォールバックハンドラ型（[`Router::options_fallback`]、
+ /// イシュー #304）。
+ ///
+@@ -246,7 +309,7 @@ pub struct Router {
+     // lookup を線形化する HashDoS は成立しない（`.claude/rules/security.md`
+     // A05 観点。実行時にユーザー入力由来のキーを挿入する map へ本パターンを
+     // 転用しないこと）。
+-    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, RouteHandler>>,
++    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, Entry>>,
+     // `{name}` セグメントを含むパターンルート（TASK-176、#176）。登録順を保持する
+     // 必要があるため（miss 時に登録順で線形走査し最初の一致を採用する意味論）
+     // `HashMap` ではなく `Vec` で保持する。静的 `routes` の完全一致が常に優先され、
+@@ -261,7 +324,7 @@ pub struct Router {
+     // 参照 1 回のみで、既定動作（404 / 405 + `Allow`）を完全に維持する
+     // （後方互換、pay-for-what-you-use）。ポリシーは `FallbackPolicy` で 405 を
+     // fallback に流すか個別に選択できる。
+-    fallback: Option<(FallbackPolicy, RouteHandler)>,
++    fallback: Option<(FallbackPolicy, Entry)>,
+ }
+ 
+ impl Router {
+@@ -324,20 +387,17 @@ impl Router {
+         path: impl Into<String>,
+         handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
+     ) -> Self {
+-        // 同期ハンドラを [`RouteHandler`]（boxed-future 契約）へ適合させる
+-        // アダプタ（イシュー #315）。`handler` を `head`/`body` の借用付きで
+-        // 同期実行し、結果の `Response`（所有値）だけを `std::future::ready`
+-        // で包むため、返す future は借用を一切持ち越さない（`'static`）。
+-        let adapted = move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
+-            Box::pin(std::future::ready(handler(head, body)))
+-        };
++        // 同期ハンドラは future に包まずそのまま保持する（`dispatch_direct` が直接呼ぶ）。
+         // ネスト map（イシュー #583）: 外側 path の entry を用意してから内側 method
+         // へ insert する。同一 (method, path) の再登録は内側 `insert` の上書きで
+         // 従来どおり「後勝ち」を維持する（doc comment の既存契約）。
+         self.routes
+             .entry(path.into().into_boxed_str())
+             .or_default()
+-            .insert(method.into().into_boxed_str(), Box::new(adapted));
++            .insert(
++                method.into().into_boxed_str(),
++                Entry::Sync(Box::new(handler)),
++            );
+         self
+     }
+ 
+@@ -391,7 +451,10 @@ impl Router {
+         self.routes
+             .entry(path.into().into_boxed_str())
+             .or_default()
+-            .insert(method.into().into_boxed_str(), Box::new(adapted));
++            .insert(
++                method.into().into_boxed_str(),
++                Entry::Async(Box::new(adapted)),
++            );
+         self
+     }
+ 
+@@ -458,15 +521,10 @@ impl Router {
+         handler: impl Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response + Send + Sync + 'static,
+     ) -> Result<Self, RoutePatternError> {
+         let segments = pattern::parse_pattern(&pattern.into())?;
+-        // [`Router::route`] と同じ同期→boxed-future アダプタ（イシュー #315）。
+-        let adapted =
+-            move |head: &RequestHead, params: &PathParams<'_>, body: &[u8]| -> HandlerFuture {
+-                Box::pin(std::future::ready(handler(head, params, body)))
+-            };
+         self.param_routes.push(ParamRoute {
+             method: method.into(),
+             segments,
+-            handler: Box::new(adapted),
++            handler: ParamEntry::Sync(Box::new(handler)),
+         });
+         Ok(self)
+     }
+@@ -518,7 +576,7 @@ impl Router {
+         self.param_routes.push(ParamRoute {
+             method: method.into(),
+             segments,
+-            handler: Box::new(adapted),
++            handler: ParamEntry::Async(Box::new(adapted)),
+         });
+         Ok(self)
+     }
+@@ -659,13 +717,7 @@ impl Router {
+         policy: FallbackPolicy,
+         handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
+     ) -> Self {
+-        // `Router::route` と同一の同期→非同期アダプタ（イシュー #315）。fallback
+-        // ハンドラは A05（アクセス制御バイパス）対策上 CORS/404 本文組み立て
+-        // のみを想定した軽量処理であり、同期契約のまま `HandlerFuture` へ包む。
+-        let adapted = move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
+-            Box::pin(std::future::ready(handler(head, body)))
+-        };
+-        self.fallback = Some((policy, Box::new(adapted)));
++        self.fallback = Some((policy, Entry::Sync(Box::new(handler))));
+         self
+     }
+ 
+@@ -867,6 +919,14 @@ impl Router {
+     /// assert!(text.contains("Allow: GET, POST\r\n"));
+     /// ```
+     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
++        self.dispatch_direct(head, body).into_future()
++    }
++
++    /// [`Router::dispatch`] と同一のルーティング解決を行い、同期ハンドラの応答を Box せずに返す。
++    ///
++    /// ハンドラはこの呼び出し中に同期でちょうど 1 回実行される。非同期ハンドラは
++    /// [`Dispatch::Pending`] で future だけを返す（lookup は 1 回）。
++    pub fn dispatch_direct(&self, head: &RequestHead, body: &[u8]) -> Dispatch {
+         // 1. 静的ルート（完全一致）を最優先で照合する。
+         //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
+         //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
+@@ -876,7 +936,7 @@ impl Router {
+             .get(head.path())
+             .and_then(|methods| methods.get(head.method()))
+         {
+-            return handler(head, body);
++            return handler.call(head, body);
+         }
+ 
+         // 2. 静的ルートが miss した場合のみ、パラメータルートを登録順に線形走査する。
+@@ -895,7 +955,7 @@ impl Router {
+                     continue;
+                 };
+                 if param_route.method == head.method() {
+-                    return (param_route.handler)(head, &params, body);
++                    return param_route.handler.call(head, &params, body);
+                 }
+                 param_methods.push(param_route.method.clone());
+             }
+@@ -918,8 +978,8 @@ impl Router {
+             // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
+             // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
+             return match &self.fallback {
+-                Some((_, handler)) => handler(head, body),
+-                None => Box::pin(std::future::ready(Response::empty(404))),
++                Some((_, handler)) => handler.call(head, body),
++                None => Dispatch::Ready(Response::empty(404)),
+             };
+         }
+ 
+@@ -931,8 +991,10 @@ impl Router {
+             // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
+             // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
+             return match &self.fallback {
+-                Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) => handler(head, body),
+-                _ => Box::pin(std::future::ready(Response::empty(405))),
++                Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) => {
++                    handler.call(head, body)
++                }
++                _ => Dispatch::Ready(Response::empty(405)),
+             };
+         };
+ 
+@@ -948,17 +1010,17 @@ impl Router {
+         if head.method() == "OPTIONS"
+             && let Some(fallback) = &self.options_fallback
+         {
+-            return Box::pin(std::future::ready(fallback(head, &allow, body)));
++            return Dispatch::Ready(fallback(head, &allow, body));
+         }
+ 
+         // メソッド不一致（従来 405）を未マッチ共通フォールバックへ流すかは
+         // `FallbackPolicy` の明示選択に従う。既定（`NotFoundOnly`）では従来どおり
+         // `405 + Allow` を維持する（安全側、`FallbackPolicy` doc comment 参照）。
+         if let Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) = &self.fallback {
+-            return handler(head, body);
++            return handler.call(head, body);
+         }
+ 
+-        Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
++        Dispatch::Ready(Response::empty(405).with_allow(allow))
+     }
+ 
+     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック
+diff --git a/crates/routes/src/pattern.rs b/crates/routes/src/pattern.rs
+index 0772b44..e550f6d 100644
+--- a/crates/routes/src/pattern.rs
++++ b/crates/routes/src/pattern.rs
+@@ -168,7 +168,7 @@ pub enum Segment {
+ pub struct ParamRoute {
+     pub(crate) method: String,
+     pub(crate) segments: Vec<Segment>,
+-    pub(crate) handler: super::ParamRouteHandler,
++    pub(crate) handler: super::ParamEntry,
+ }
+ 
+ /// `pattern`（先頭 `/` を持つことが呼び出し元 [`parse_pattern`] で保証済み）を
+diff --git a/crates/routes/tests/alloc_sync_direct.rs b/crates/routes/tests/alloc_sync_direct.rs
+new file mode 100644
+index 0000000..b046c42
+--- /dev/null
++++ b/crates/routes/tests/alloc_sync_direct.rs
+@@ -0,0 +1,70 @@
++//! 同期ルートで `dispatch_direct` が旧経路（`dispatch` の future を poll）より
++//! ヒープ確保をちょうど 1 回減らすことを固定する（`stats_alloc`、`crates/http/tests/alloc_count.rs`
++//! と同方式）。1 ファイル 1 テスト。
++
++use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
++use fandhe_backend_http::response::Response;
++use fandhe_backend_routes::Router;
++use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
++use std::alloc::System;
++use std::future::Future;
++use std::task::{Context, Poll, Waker};
++
++#[global_allocator]
++static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
++
++fn alloc_delta<F: FnOnce()>(f: F) -> usize {
++    let region = Region::new(ALLOCATOR);
++    f();
++    region.change().allocations
++}
++
++fn poll_ready<F: Future>(f: F) -> F::Output {
++    let mut f = std::pin::pin!(f);
++    let mut cx = Context::from_waker(Waker::noop());
++    match f.as_mut().poll(&mut cx) {
++        Poll::Ready(v) => v,
++        Poll::Pending => panic!("future は即時 Ready のはず"),
++    }
++}
++
++#[test]
++fn dispatch_direct_saves_exactly_one_alloc_for_sync_routes() {
++    let router = Router::new()
++        .route("GET", "/s", |_h, _b| Response::empty(204))
++        .route_async("GET", "/a", |_h, _b| async { Response::empty(204) });
++    let make = |p: &str| {
++        let line = format!("GET {p} HTTP/1.1\r\n\r\n");
++        match parse_request_head(line.as_bytes()).unwrap() {
++            ParseOutcome::Complete { head, .. } => head,
++            ParseOutcome::Incomplete => unreachable!(),
++        }
++    };
++    let sync_head = make("/s");
++    let async_head = make("/a");
++
++    // ウォームアップ（遅延初期化を計測から除く）。
++    drop(poll_ready(router.dispatch(&sync_head, b"")));
++    drop(router.dispatch_direct(&sync_head, b""));
++
++    let old = alloc_delta(|| {
++        std::hint::black_box(poll_ready(router.dispatch(&sync_head, b"")));
++    });
++    let direct = alloc_delta(|| {
++        std::hint::black_box(router.dispatch_direct(&sync_head, b""));
++    });
++    println!("sync: old={old} direct={direct} saved={}", old - direct);
++    assert_eq!(old - direct, 1, "old={old} direct={direct}");
++
++    let async_old = alloc_delta(|| {
++        std::hint::black_box(poll_ready(router.dispatch(&async_head, b"")));
++    });
++    let async_direct = alloc_delta(|| {
++        let d = router.dispatch_direct(&async_head, b"");
++        if let fandhe_backend_routes::Dispatch::Pending(f) = d {
++            std::hint::black_box(poll_ready(f));
++        }
++    });
++    println!("async: old={async_old} direct={async_direct}");
++    assert_eq!(async_old, async_direct);
++}
+diff --git a/crates/routes/tests/dispatch_direct.rs b/crates/routes/tests/dispatch_direct.rs
+new file mode 100644
+index 0000000..6356339
+--- /dev/null
++++ b/crates/routes/tests/dispatch_direct.rs
+@@ -0,0 +1,92 @@
++//! `Router::dispatch_direct` が `dispatch` と同じ応答を返し、同期ハンドラを Box せず、
++//! ハンドラをちょうど 1 回だけ実行することを固定する。
++
++use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
++use fandhe_backend_http::response::Response;
++use fandhe_backend_routes::{Dispatch, FallbackPolicy, Router};
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++fn head(method: &str, target: &str) -> RequestHead {
++    let line = format!("{method} {target} HTTP/1.1\r\n\r\n");
++    match parse_request_head(line.as_bytes()).expect("parse") {
++        ParseOutcome::Complete { head, .. } => head,
++        ParseOutcome::Incomplete => panic!("expected Complete"),
++    }
++}
++
++fn is_ready(d: &Dispatch) -> bool {
++    matches!(d, Dispatch::Ready(_))
++}
++
++async fn resolve(d: Dispatch) -> Vec<u8> {
++    d.into_future().await.serialize(false)
++}
++
++async fn assert_same(router: &Router, method: &str, target: &str, ready: bool) {
++    let h = head(method, target);
++    let d = router.dispatch_direct(&h, b"");
++    assert_eq!(is_ready(&d), ready, "{method} {target}");
++    let direct = resolve(d).await;
++    let old = router.dispatch(&h, b"").await.serialize(false);
++    assert_eq!(direct, old, "{method} {target}");
++}
++
++fn build(policy: FallbackPolicy) -> Router {
++    Router::new()
++        .route("GET", "/s", |_h, _b| Response::new(200, b"s".to_vec()))
++        .route_async("GET", "/a", |_h, _b| async {
++            Response::new(200, b"a".to_vec())
++        })
++        .route_param("GET", "/p/{id}", |_h, p, _b| {
++            Response::new(200, p.get("id").unwrap_or("").as_bytes().to_vec())
++        })
++        .unwrap()
++        .route_param_async("GET", "/pa/{id}", |_h, _p, _b| async {
++            Response::empty(200)
++        })
++        .unwrap()
++        .options_fallback(|_h, allow, _b| Response::empty(204).with_allow(allow.clone()))
++        .fallback_with(policy, |_h, _b| Response::new(404, b"fb".to_vec()))
++}
++
++#[tokio::test]
++async fn direct_matches_dispatch_for_all_policies() {
++    for policy in [
++        FallbackPolicy::NotFoundOnly,
++        FallbackPolicy::IncludeMethodNotAllowed,
++    ] {
++        let r = build(policy);
++        assert_same(&r, "GET", "/s", true).await;
++        assert_same(&r, "GET", "/a", false).await;
++        assert_same(&r, "GET", "/p/7", true).await;
++        assert_same(&r, "GET", "/pa/7", false).await;
++        assert_same(&r, "GET", "/none", true).await;
++        assert_same(&r, "POST", "/s", true).await;
++        assert_same(&r, "OPTIONS", "/s", true).await;
++    }
++}
++
++#[tokio::test]
++async fn internal_404_405_are_ready_and_keep_allow() {
++    let r = Router::new().route("GET", "/s", |_h, _b| Response::empty(200));
++    assert_same(&r, "GET", "/missing", true).await;
++    assert_same(&r, "POST", "/s", true).await;
++    let d = r.dispatch_direct(&head("POST", "/s"), b"");
++    let text = String::from_utf8(resolve(d).await).unwrap();
++    assert!(text.contains("Allow: GET\r\n"));
++}
++
++#[tokio::test]
++async fn sync_handler_runs_exactly_once_during_dispatch_direct() {
++    let n = Arc::new(AtomicUsize::new(0));
++    let c = n.clone();
++    let r = Router::new().route("GET", "/s", move |_h, _b| {
++        c.fetch_add(1, Ordering::SeqCst);
++        Response::empty(200)
++    });
++    let d = r.dispatch_direct(&head("GET", "/s"), b"");
++    assert_eq!(n.load(Ordering::SeqCst), 1, "呼び出し中に同期実行される");
++    let _ = resolve(d).await;
++    assert_eq!(n.load(Ordering::SeqCst), 1);
++}
