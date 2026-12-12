@@ -41,7 +41,7 @@
    1,
    2
   ],
-  "neighbor_label": "dev-box01"
+  "neighbor_label": "隣接機"
  },
  "io_uring": {
   "status": "ok",
@@ -100,7 +100,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -153,7 +153,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -206,7 +206,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -259,7 +259,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -312,7 +312,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -365,7 +365,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -418,7 +418,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
@@ -471,7 +471,7 @@
    },
    "neighbor_load": {
     "status": "未取得",
-    "label": "dev-box01",
+    "label": "隣接機",
     "reason_code": "unset"
    },
    "perf": {
