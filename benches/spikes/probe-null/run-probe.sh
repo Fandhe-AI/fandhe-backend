@@ -462,6 +462,13 @@ perf_try() {
     PERF_OUT="$(perf stat -x, -e "$1" -- true 2>&1)" || rc=$?
     [ "${rc}" -eq 0 ] && ! printf '%s' "${PERF_OUT}" | grep -qi 'not supported\|not counted\|permission\|error\|no such'
 }
+# perf の出力 CSV（$1）に、必要イベント（$2、カンマ区切り）の数値が無いものを 1 行ずつ出す。
+perf_missing_events() {
+    local ev
+    for ev in ${2//,/ }; do
+        awk -F, -v e="${ev}" '$1 ~ /^[0-9]+([.][0-9]+)?$/ && $3 == e { f = 1 } END { exit !f }' "$1" 2>/dev/null || echo "${ev}"
+    done
+}
 # perf の可否を分類する。paranoid は /proc の値（2 以上）でも裏付ける。
 check_perf() {
     if ! command -v perf >/dev/null 2>&1; then
@@ -731,8 +738,19 @@ measure_point() {
     tb1="$(probe_read_total_jiffies)" || tb1=""
     la1="$(read_loadavg)" || la1=""
     nb1="$(read_neighbor_load)" || nb1=""
+    local perf_rc=0
     if [ -n "${perf_pid}" ]; then
-        wait "${perf_pid}" 2>/dev/null || true
+        wait "${perf_pid}" 2>/dev/null || perf_rc=$?
+    fi
+    if [ "${PERF_REQUIRED}" = "1" ] && [ -n "${perf_pid}" ]; then
+        local perf_missing
+        perf_missing="$(perf_missing_events "${perf_out}" "${PERF_EVENTS}")"
+        if [ "${perf_rc}" -ne 0 ] || [ -n "${perf_missing}" ]; then
+            echo "BLOCKED: PERF_REQUIRED=1 だが ${tag} の窓で perf を取得できない（exit ${perf_rc}、欠落: ${perf_missing:-なし}）" >&2
+            stop_server
+            SERVER_PID=""
+            exit "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
+        fi
     fi
     if [ "${NEIGHBOR_REQUIRED}" = "1" ] && { [ -z "${nb0}" ] || [ -z "${nb1}" ]; }; then
         echo "BLOCKED: NEIGHBOR_REQUIRED=1 だが ${tag} の窓で隣接機の loadavg を取得できない" >&2

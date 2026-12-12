@@ -90,6 +90,16 @@ bash "${PROBE}" --sanitize "${TMP}/same.json" "${TMP}/same-hard.json" >/dev/null
 grep -Fq 'NEIGHBOR_REQUIRED}" = "1" ] && { [ -z "${nb0}" ] || [ -z "${nb1}" ]; }' "${PROBE}" \
     && ok "窓内の隣接機取得失敗を BLOCKED にする配線がある" || ng "窓内の隣接機確認が無い"
 
+# PERF_REQUIRED の窓内確認: attach 失敗（数値なし・イベント欠落）を欠落として検出する
+eval "$(sed -n '/^perf_missing_events() {/,/^}/p' "${PROBE}")"
+printf '<not counted>,,cycles:u,0,100.00\n' >"${TMP}/perf-bad.csv"
+[ -n "$(perf_missing_events "${TMP}/perf-bad.csv" "cycles:u,cycles:k")" ] && ok "attach 失敗の perf 出力は欠落扱い" || ng "欠落を検出できない"
+printf '100,,cycles:u,1,100\n200,,cycles:k,1,100\n' >"${TMP}/perf-good.csv"
+[ -z "$(perf_missing_events "${TMP}/perf-good.csv" "cycles:u,cycles:k")" ] && ok "取得済みは欠落なし" || ng "取得済みを欠落扱い"
+[ -n "$(perf_missing_events "${TMP}/none.csv" "cycles:u")" ] && ok "出力ファイル無しは欠落扱い" || ng "ファイル無しを検出できない"
+grep -Fq 'PERF_REQUIRED}" = "1" ] && [ -n "${perf_pid}" ]' "${PROBE}" \
+    && ok "窓内の perf 取得失敗を BLOCKED にする配線がある" || ng "窓内の perf 確認が無い"
+
 # 異常系
 bash "${PROBE}" --render "${TMP}/none.json" >/dev/null 2>&1 && ng "存在しない入力の render が成功" || ok "存在しない入力の render は失敗"
 bash "${PROBE}" --sanitize "${FX}/result-v2.json" >/dev/null 2>&1 && ng "引数不足の sanitize が成功" || ok "引数不足の sanitize は失敗"
