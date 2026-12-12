@@ -1,7 +1,8 @@
 //! 全応答経路での `Date` ヘッダ付与（RFC 9110 6.6.1、イシュー #1064）の統合テスト。
 //!
-//! 時刻は実時計に依存するため値は検証せず、行数がちょうど 1 つであることと
-//! IMF-fixdate の書式（29 バイト・末尾 ` GMT`）だけを検証する。値の整形自体は
+//! 時刻は実時計に依存するため `Date` の値は検証せず、行がちょうど 1 つであることと
+//! IMF-fixdate の書式（29 バイト・末尾 ` GMT`）だけを確かめて取り除き、残りの応答全体
+//! （ステータス行・全ヘッダ・フレーミング・ボディ）を期待値と完全一致で比べる。値の整形自体は
 //! `fandhe_backend_http::date` の単体テストが固定値で検証している。
 
 use fandhe_backend_core::Server;
@@ -69,34 +70,53 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
     String::from_utf8(out).unwrap()
 }
 
-/// ヘッド部の `Date` 行がちょうど 1 つで、IMF-fixdate の書式であることを確認する。
-fn assert_one_imf_date(response: &str) {
-    let head = response.split("\r\n\r\n").next().unwrap();
-    let dates: Vec<&str> = head
-        .split("\r\n")
-        .filter_map(|l| l.strip_prefix("Date: "))
-        .collect();
+/// `Date` 行がヘッド部にちょうど 1 つで IMF-fixdate の書式であることを確認し、
+/// その行を取り除いた応答全体を返す。
+fn strip_date(response: &str) -> String {
+    let (head, body) = response.split_once("\r\n\r\n").expect("ヘッド終端");
+    let mut kept = Vec::new();
+    let mut dates = Vec::new();
+    for line in head.split("\r\n") {
+        match line.strip_prefix("Date: ") {
+            Some(d) => dates.push(d),
+            None => kept.push(line),
+        }
+    }
     assert_eq!(dates.len(), 1, "Date はちょうど 1 つ: {response}");
     let d = dates[0];
     assert_eq!(d.len(), 29, "{d:?}");
     assert!(d.ends_with(" GMT") && d.as_bytes()[3] == b',', "{d:?}");
+    format!("{}\r\n\r\n{body}", kept.join("\r\n"))
 }
+
+const GET_CLOSE: &[u8] = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
 
 #[tokio::test]
 async fn normal_response_has_one_date() {
     let server = Server::new().handler(TestHandler { status: 200 });
-    let r = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
-    assert!(r.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert_one_imf_date(&r);
+    let r = roundtrip(&server, GET_CLOSE).await;
+    assert_eq!(
+        strip_date(&r),
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
 }
 
 #[tokio::test]
 async fn redirect_client_error_and_server_error_have_one_date() {
-    for status in [204, 304, 404, 500, 503] {
+    for (status, reason) in [
+        (204, "No Content"),
+        (304, "Not Modified"),
+        (404, "Not Found"),
+        (500, "Internal Server Error"),
+        (503, "Service Unavailable"),
+    ] {
         let server = Server::new().handler(TestHandler { status });
-        let r = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
-        assert!(r.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
-        assert_one_imf_date(&r);
+        let r = roundtrip(&server, GET_CLOSE).await;
+        assert_eq!(
+            strip_date(&r),
+            format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            "{status}"
+        );
     }
 }
 
@@ -108,16 +128,20 @@ async fn chunked_streaming_response_has_one_date() {
         b"GET /stream HTTP/1.1\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert!(r.contains("Transfer-Encoding: chunked\r\n"), "{r}");
-    assert_one_imf_date(&r);
+    assert_eq!(
+        strip_date(&r),
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nchunk\r\n0\r\n\r\n"
+    );
 }
 
 #[tokio::test]
 async fn http10_streaming_response_has_one_date() {
     let server = Server::new().handler(TestHandler { status: 200 });
     let r = roundtrip(&server, b"GET /stream HTTP/1.0\r\n\r\n").await;
-    assert!(!r.contains("Transfer-Encoding"), "{r}");
-    assert_one_imf_date(&r);
+    assert_eq!(
+        strip_date(&r),
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nchunk"
+    );
 }
 
 #[tokio::test]
@@ -125,9 +149,11 @@ async fn gate_rejection_has_one_date() {
     let server = Server::new()
         .handler(TestHandler { status: 200 })
         .gate(RejectGate);
-    let r = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
-    assert!(r.starts_with("HTTP/1.1 403 "), "{r}");
-    assert_one_imf_date(&r);
+    let r = roundtrip(&server, GET_CLOSE).await;
+    assert_eq!(
+        strip_date(&r),
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno"
+    );
 }
 
 #[tokio::test]
@@ -135,15 +161,19 @@ async fn core_one_shot_error_responses_have_one_date() {
     let server = Server::new().handler(TestHandler { status: 200 });
     // 400（不正なリクエスト行）と 501（未対応の Transfer-Encoding）。
     let bad = roundtrip(&server, b"GARBAGE\r\n\r\n").await;
-    assert!(bad.starts_with("HTTP/1.1 400 "), "{bad}");
-    assert_one_imf_date(&bad);
+    assert_eq!(
+        strip_date(&bad),
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
     let te = roundtrip(
         &server,
         b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
     )
     .await;
-    assert!(te.starts_with("HTTP/1.1 501 "), "{te}");
-    assert_one_imf_date(&te);
+    assert_eq!(
+        strip_date(&te),
+        "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
 }
 
 #[tokio::test]
@@ -154,6 +184,9 @@ async fn user_supplied_date_is_kept_and_not_duplicated() {
         b"GET /user-date HTTP/1.1\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert_eq!(r.matches("Date:").count(), 1, "{r}");
-    assert!(r.contains("Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n"), "{r}");
+    // 利用者指定の値がそのまま 1 行だけ出る。
+    assert_eq!(
+        r,
+        "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
 }
