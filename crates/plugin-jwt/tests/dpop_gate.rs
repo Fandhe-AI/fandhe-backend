@@ -268,11 +268,15 @@ fn assert_response(r: &str, status: &str, content_type: &str, body: &str, other:
         "{r}"
     );
     assert_eq!(actual_body, body, "{r}");
+    // `Date`（RFC 9110 6.6.1）はコアが 1 つ付ける。値は時刻依存のため書式のみ検証する。
+    let dates = header_values(&lines, "Date");
+    assert_eq!(dates.len(), 1, "{r}");
+    assert!(dates[0].len() == 29 && dates[0].ends_with(" GMT"), "{r}");
     let mut names: Vec<String> = lines[1..]
         .iter()
         .filter_map(|l| l.split_once(": "))
         .map(|(n, _)| n.to_ascii_lowercase())
-        .filter(|n| n != "content-type" && n != "content-length")
+        .filter(|n| n != "content-type" && n != "content-length" && n != "date")
         .collect();
     names.sort();
     let mut want: Vec<String> = other.iter().map(|n| n.to_ascii_lowercase()).collect();

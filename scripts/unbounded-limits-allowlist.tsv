@@ -1,0 +1,7 @@
+# 無制限値検査（scripts/unbounded-limits-check.sh）の許可リスト。
+# 書式: path<TAB>行の内容（前後空白を除いた完全一致）<TAB>理由（必須）
+# 一致する検出が無くなったエントリ（stale）は検査が失敗するので、不要になったら削除する。
+crates/core/src/server.rs	let permit_total = u32::try_from(permit_count).unwrap_or(u32::MAX);	acquire_many_owned の u32 引数への変換。上限ではなく全 permit 回収数の切り詰め
+crates/plugin-jwt/src/auth.rs	.unwrap_or(u64::MAX)	時計異常時の番兵。exp を常に期限切れ側へ倒すフェイルクローズ
+crates/plugin-jwt/src/notify.rs	if now_unix == u64::MAX {	時計異常の番兵との比較。通知状態を保存しない
+crates/plugin-jwt/src/notify.rs	if next == u64::MAX && self.interval_secs > 0	番兵値の張り付き検知。上限値の緩和ではない

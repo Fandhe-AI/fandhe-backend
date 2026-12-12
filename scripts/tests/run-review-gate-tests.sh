@@ -143,11 +143,11 @@ else
     fi
 
     if [ -z "${NEEDS_LIST}" ]; then
-        for job in fmt clippy test doc coverage dep-audit unsafe-triage pay-for-what-you-use fuzz-smoke openapi-two-stage; do
+        for job in fmt clippy test doc coverage dep-audit unsafe-triage pay-for-what-you-use fuzz-smoke openapi-two-stage limits-package-check; do
             fail "ci-complete の needs 配列を抽出できない（'${job}' を確認できません）"
         done
     else
-        for job in fmt clippy test doc coverage dep-audit unsafe-triage pay-for-what-you-use fuzz-smoke openapi-two-stage; do
+        for job in fmt clippy test doc coverage dep-audit unsafe-triage pay-for-what-you-use fuzz-smoke openapi-two-stage limits-package-check; do
             found="no"
             IFS=',' read -ra needs_arr <<< "${NEEDS_LIST}"
             for item in "${needs_arr[@]}"; do

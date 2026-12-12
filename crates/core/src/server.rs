@@ -475,6 +475,43 @@ pub struct Server {
     static_files_config: Option<fandhe_backend_plugin_static::StaticFilesConfig>,
 }
 
+/// [`Server`] が持つ DoS 上限・タイムアウトの有効値（[`Server::limits`] の戻り値）。
+///
+/// 数値と真偽値のみで機密を含まない。既定値は `tests/golden/limits.golden` で固定され、
+/// 値を変える変更は golden の更新とレビューを伴う。
+///
+/// ```
+/// use fandhe_backend_core::Server;
+///
+/// let limits = Server::new().max_connections(64).limits();
+/// assert_eq!(limits.max_connections, 64);
+/// assert_eq!(Server::new().limits().max_body_bytes, 1024 * 1024);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerLimits {
+    /// 同時接続数の上限。設定値そのままで、`0` の最低 `1` への切り上げは [`Server::bind`] で行う。
+    pub max_connections: usize,
+    /// 1 接続あたりの総生存期間の上限。
+    pub max_connection_lifetime: Duration,
+    /// 1 接続あたりに処理するリクエスト数の上限。
+    pub max_requests_per_connection: usize,
+    /// body として許容する最大バイト数。
+    pub max_body_bytes: u64,
+    /// 読み取りタイムアウト。
+    pub read_timeout: Duration,
+    /// keep-alive を許可するか。
+    pub keep_alive: bool,
+    /// graceful shutdown の完了待ち上限。
+    pub shutdown_grace_period: Duration,
+    /// 書き出しタイムアウト（固定値。設定 API なし）。
+    pub write_timeout: Duration,
+    /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
+    pub rebind_backlog_drain_limit: usize,
+    /// ストリーミング応答の既定チャネル容量（固定値。設定 API なし）。
+    pub streaming_channel_capacity: usize,
+}
+
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -518,6 +555,23 @@ impl Server {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 現在有効な上限値を返す（読み取り専用）。
+    #[must_use]
+    pub fn limits(&self) -> ServerLimits {
+        ServerLimits {
+            max_connections: self.max_connections,
+            max_connection_lifetime: self.max_connection_lifetime,
+            max_requests_per_connection: self.max_requests_per_connection,
+            max_body_bytes: self.max_body_bytes,
+            read_timeout: self.read_timeout,
+            keep_alive: self.keep_alive_enabled,
+            shutdown_grace_period: self.shutdown_grace_period,
+            write_timeout: DEFAULT_WRITE_TIMEOUT,
+            rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
+            streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
+        }
     }
 
     /// 同時接続数の上限を設定する（既定 `DEFAULT_MAX_CONNECTIONS`）。
@@ -2227,7 +2281,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
             Ok(Err(err)) => {
                 if let Some(response) = error_response(&err) {
                     // エラー応答は常に接続クローズ（フェイルセーフ）。
-                    let _ = stream.write_all(&response.serialize(false)).await;
+                    let _ = stream
+                        .write_all(&serialize_close_with_date(&response))
+                        .await;
                 }
                 return;
             }
@@ -2282,7 +2338,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // この経路はループ内で `continue` するため `send_buf`
             // （接続単位再利用、イシュー #584）の再利用対象。
             if stream
-                .write_all(send_buf.serialize_response(&response, keep_alive))
+                .write_all(send_buf.serialize_response(
+                    &response,
+                    keep_alive,
+                    crate::date::for_status(response.status).as_ref(),
+                ))
                 .await
                 .is_err()
             {
@@ -2324,7 +2384,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
             if shutdown_flag.load(Ordering::Relaxed) {
                 let _ = stream
-                    .write_all(&Response::empty(503).serialize(false))
+                    .write_all(&serialize_close_with_date(&Response::empty(503)))
                     .await;
                 return;
             }
@@ -2370,7 +2430,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     // 意図的な仕様であり、Middleware 実装側は「on_request が
                     // 必ず on_response を伴う」と仮定しないこと。
                     let _ = stream
-                        .write_all(&Response::empty(501).serialize(false))
+                        .write_all(&serialize_close_with_date(&Response::empty(501)))
                         .await;
                     return;
                 }
@@ -2503,7 +2563,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
         // なくす。
         if stream
-            .write_all(send_buf.serialize_response(&response, keep_alive))
+            .write_all(send_buf.serialize_response(
+                &response,
+                keep_alive,
+                crate::date::for_status(response.status).as_ref(),
+            ))
             .await
             .is_err()
         {
@@ -2621,7 +2685,9 @@ where
 
     if head.version == HttpVersion::Http10 {
         // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
-        let head_bytes = head_response.serialize_streaming_head_http10();
+        let head_bytes = head_response.serialize_streaming_head_http10_with_date(
+            crate::date::for_status(final_status).as_ref(),
+        );
         let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
         if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
             .await
@@ -2712,7 +2778,10 @@ where
     let (head_response, mut body_encoder) =
         crate::plugin::prepare_streaming_compression(server, head, head_response);
 
-    let head_bytes = head_response.serialize_chunked_head(keep_alive);
+    let head_bytes = head_response.serialize_chunked_head_with_date(
+        keep_alive,
+        crate::date::for_status(final_status).as_ref(),
+    );
     let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
     if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
         .await
@@ -2842,6 +2911,20 @@ fn first_rejection(
         })
 }
 
+/// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
+///
+/// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
+/// `for_status` が `None` を返す場合は付けない。
+fn serialize_close_with_date(response: &Response) -> Vec<u8> {
+    let mut out = Vec::new();
+    response.serialize_into_with_date(
+        false,
+        crate::date::for_status(response.status).as_ref(),
+        &mut out,
+    );
+    out
+}
+
 /// [`RequestError`] を応答すべき HTTP ステータスへマッピングする。
 ///
 /// `None` はエラー応答を送らず接続を閉じるべきケース（途中 EOF・I/O エラー）
@@ -2902,6 +2985,26 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::AsyncReadExt;
+
+    /// 応答テキストから `Date: <IMF-fixdate>\r\n` 行をちょうど `expected` 個取り除く。
+    /// 各行の書式（29 バイト・末尾 ` GMT`）も検証する。時刻依存の完全一致比較用。
+    fn strip_date_lines(text: &str, expected: usize) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        let mut found = 0;
+        while let Some(i) = rest.find("Date: ") {
+            out.push_str(&rest[..i]);
+            let line_end = rest[i..].find("\r\n").expect("行終端") + i + 2;
+            let value = &rest[i + 6..line_end - 2];
+            assert_eq!(value.len(), 29, "IMF-fixdate の長さ: {value:?}");
+            assert!(value.ends_with(" GMT"), "{value:?}");
+            found += 1;
+            rest = &rest[line_end..];
+        }
+        out.push_str(rest);
+        assert_eq!(found, expected, "Date 行の個数");
+        out
+    }
 
     /// 呼び出し順・回数を記録するトイ `Middleware`。
     struct RecordingMiddleware {
@@ -3306,7 +3409,11 @@ mod tests {
             b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
-        assert!(response.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+        // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。Date を除いた応答全体が一致する。
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
     }
 
     #[tokio::test]
@@ -3340,9 +3447,10 @@ mod tests {
             b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
-        assert!(
-            response.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
-            "shutdown 後の Upgrade は 503 で拒否されるはず（実際: {response}）"
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "shutdown 後の Upgrade は 503 で拒否されるはず"
         );
     }
 
@@ -4346,10 +4454,12 @@ GET /c HTTP/1.1\r\n\r\n",
         // 2 回分の応答がそのまま連結され、いずれも 204 のステータス行から
         // 始まること（desync していれば 2 回目の応答が別のバイト列から
         // 始まり "HTTP/1.1 204" に一致しなくなる）。
+        // `Date` は時刻依存のため、2 行とも IMF-fixdate 形式であることを確認して取り除く。
+        let without_date = strip_date_lines(&text, 2);
         let expected =
             "HTTP/1.1 204 No Content\r\n\r\nHTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
         assert_eq!(
-            text, expected,
+            without_date, expected,
             "204 応答 2 連続はヘッド 2 個のみで構成され、チャンク終端の \
              混入による desync があってはならない"
         );
