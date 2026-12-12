@@ -116,6 +116,11 @@ printf '/proc/sys/fs/file-max\t1000\n' >"${T}/filemax-state"
 nc --restore --dry-run --state-file "${T}/filemax-state" >/dev/null 2>&1; check "file-max（ハイフン付き）の状態ファイルは exit 0" 0 "$?"
 nc --irq-cores 'a;b' --nic eth0 >/dev/null 2>&1; check "不正な --irq-cores は exit 2" 2 "$?"
 nc --somaxconn 0 >/dev/null 2>&1; check "不正な --somaxconn は exit 2" 2 "$?"
+nc --dry-run --nic nosuchnic --irq-cores 2-3 >/dev/null 2>&1; check "存在しない NIC は exit 2" 2 "$?"
+mkdir -p "${SYS}/class/net/2"
+NUMOUT="$(nc --dry-run --nic 2 --irq-cores 1 2>/dev/null)"; check "数字だけの NIC でも exit 0" 0 "$?"
+case "${NUMOUT}" in *"/proc/irq/"*) ng "数字だけの NIC が回数の列に一致して IRQ を計画に含む" ;; *) ok "数字だけの NIC は回数の列に一致しない" ;; esac
+rmdir "${SYS}/class/net/2"
 
 # 9. --apply / --restore の往復（fixture 上。root 判定と systemctl は環境変数で差し替え）
 ncr() { FANDHE_BACKEND_NOISE_UID=0 FANDHE_BACKEND_NOISE_SYSTEMCTL="${T}/fake-systemctl" nc "$@"; }

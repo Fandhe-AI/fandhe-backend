@@ -109,9 +109,9 @@ section_host() {
 section_cpu_power() {
   local turbo cstate_cmd cmdline smt_c smt_a cs names dis
   if ! is_linux; then turbo="$(need_linux)"; else
-    if [ -r "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo" ]; then
+    if [ -e "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo" ]; then
       turbo="$(read_file_item "${SYS_ROOT}/devices/system/cpu/intel_pstate/no_turbo")"
-    elif [ -r "${SYS_ROOT}/devices/system/cpu/cpufreq/boost" ]; then
+    elif [ -e "${SYS_ROOT}/devices/system/cpu/cpufreq/boost" ]; then
       turbo="$(read_file_item "${SYS_ROOT}/devices/system/cpu/cpufreq/boost")"
     else turbo="$(item_na "no_turbo / boost ともに存在しない")"; fi
   fi
@@ -157,7 +157,7 @@ section_irq_numa() {
     if [ -z "${nic}" ]; then aff="$(item_na "対象 NIC を特定できない")"
     elif [ ! -r "${PROC_ROOT}/interrupts" ]; then aff="$(item_na "読み取り不可: ${PROC_ROOT}/interrupts")"
     else
-      local irqs; irqs="$(awk -v nic="${nic}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_")) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true)"
+      local irqs; irqs="$(awk -v nic="${nic}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t !~ /^[0-9]+$/ && (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_"))) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true)"
       if [ -z "${irqs}" ]; then aff="$(item_na "NIC ${nic} の IRQ が interrupts にない")"
       else
         aff="$(for n in ${irqs}; do

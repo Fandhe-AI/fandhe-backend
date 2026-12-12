@@ -84,7 +84,7 @@ build_plan() {
   done
   [ "${SMT}" = off ] && plan_add "${cpu_base}/smt/control" off
   if [ -n "${IRQ_CORES}" ] && [ -n "${NIC}" ] && [ -r "${PROC_ROOT}/interrupts" ]; then
-    for n in $(awk -v nic="${NIC}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_")) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true); do
+    for n in $(awk -v nic="${NIC}" '{ for (i = 2; i <= NF; i++) { t = $i; if (t !~ /^[0-9]+$/ && (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_"))) { print; break } } }' "${PROC_ROOT}/interrupts" | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | grep -E '^[0-9]+$' || true); do
       plan_add "/proc/irq/${n}/smp_affinity_list" "${IRQ_CORES}"
     done
   fi
@@ -210,6 +210,7 @@ main() {
   done
   if [ "${PRINT_PREFIX}" = 1 ]; then print_exec_prefix; exit 0; fi
   if [ -n "${IRQ_CORES}" ] && [ -z "${NIC}" ]; then die "--irq-cores には --nic が必要"; fi
+  if [ -n "${IRQ_CORES}" ] && [ "${OS_NAME}" = Linux ] && [ ! -e "${SYS_ROOT}/class/net/${NIC}" ]; then die "NIC が存在しない"; fi
   if [ "${DRY}" = 1 ]; then
     case "${MODE}" in
       restore) MODE=restore-dry ;;
