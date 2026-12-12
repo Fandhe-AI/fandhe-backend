@@ -8,6 +8,23 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-12 — `benches/refs` へ xitca-ref を追加（イシュー #1082、standalone workspace のみ）
+
+`benches/refs`（standalone workspace、root から exclude 済み）に比較対象 `xitca-ref` を追加した。
+root workspace の依存グラフ・公開 15 クレートには影響しない（`cargo tree --workspace` に
+xitca は現れない）。may-minihttp は比較対象にしない（理由は `benches/README.md`）。
+
+- 追加クレート: `xitca-ref`（`xitca-web =0.8.3` + `json` / `params` feature、`serde`、
+  `serde_json`）。`=` 完全一致で固定、推移依存は `Cargo.lock` で固定（git 依存なし）
+- `Cargo.lock`: 追加のみで、既存パッケージの版変更なし
+- unsafe（`cargo geiger` 0.13.0、2026-12-12）: xitca-ref は 34 パッケージで used の unsafe
+  関数 120・式 7,408（xitca 系 6 クレートは forbid で 0、`xitca-unsafe-collection` 2 / 237）。
+  参照実装自体は `#![forbid(unsafe_code)]`。詳細は `benches/README.md`「xitca-ref の出典と比較条件」
+- ライセンス: `xitca-web` は Apache-2.0。許可リストの追加は不要
+- 依存監査: `cargo deny ... check --config benches/refs/deny.toml` は `deny.toml` 無変更で
+  通過（advisories・bans・licenses・sources ok、2026-12-12 再確認）。xitca 由来の新規勧告はない
+- 受容した項目: なし
+
 ## 2026-12-12 — 依存込みの unsafe 計数と `deny.toml` の `bans`（アロケータ・io_uring・別ランタイム）
 
 - `scripts/unsafe-triage.sh` が公開 member から normal・build 辺で到達する依存 292 パッケージのソースも走査する
