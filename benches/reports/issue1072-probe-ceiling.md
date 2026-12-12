@@ -58,6 +58,8 @@
 
 ## 残作業（dev-box02 での手順）
 
+計測機は未確定である（コミットメッセージは dev-box02、イシュー指定は dev-box01）。どちらで測るかを確定してから実行する。以下は dev-box02 で測る場合の手順。
+
 1. `benches/spikes/probe-null/README.md` の perf 込み本計測を実行する（`EXCLUSIVE=1 PERF_REQUIRED=1 NEIGHBOR_REQUIRED=1 PROBE_RUNS=3 WORKERS_LIST='1 2 4 8' CONNS_LIST='256 1024' JUDGE_WORKERS='1 2' bash benches/spikes/probe-null/run-probe.sh`）。
 2. `run-probe.sh --sanitize` を通し、`benches/reports/data/issue1071-probe-perf/` に `result.json` と `result.md` だけを置く（`raw/` は commit しない）。
 3. `environment.commit` の時点の lock ハッシュ（`git show <commit>:Cargo.lock | shasum -a 256`）を取り、本書を生データへのリンク付き・perf 内訳付きの確定版へ更新する。
