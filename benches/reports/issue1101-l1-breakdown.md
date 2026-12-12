@@ -1,7 +1,7 @@
 # L1 内訳プロファイル: fandhe と tokio 版の差を perf で分け、S3 の候補を順位付けする
 
 > 状態: **暫定（arm64 の Docker VM での計測）**。順位の根拠は項目の相対比で、µs の絶対値は参考。
-> x86_64 の実機（dev-box02）での再計測が残っている（9 章）。
+> x86_64 の計測機での再計測が残っている（9 章）。
 > 関連: [世界最速計画 15 章](../../docs/design/world-fastest-plan.md)（Phase P の速報）、
 > [上限プローブ README](../spikes/probe-null/README.md)、
 > 集計データ [`data/issue1101-l1-breakdown/summary.json`](data/issue1101-l1-breakdown/summary.json)。
@@ -145,7 +145,7 @@ Content-Length の書き込みは残るため、実際の取り分はさらに�
   按分しない場合は date 2.3% が time に入る（time + date の合計 13.9% は変わらない）。
 - 規則を直す前の最初の run（date の按分が効いていない版）でも、parse 43.7%・runtime_io 38.4%・time+date 15.1% で、
   本書の値と 3 pt 以内（runtime_io が最大で 2.8 pt）に収まった。この最初の run の集計は証跡に残していない。
-- **再検討の条件**: dev-box02（x86_64、PMU あり）で `profile-l1.sh` を再実行し、#1105 が 3% を超えるか、順位が入れ替わるかを
+- **再検討の条件**: x86_64 の計測機（PMU あり）で `profile-l1.sh` を再実行し、#1105 が 3% を超えるか、順位が入れ替わるかを
   確かめる。#1071 の perf 込み本計測（`benches/reports/data/issue1071-probe-perf/`）は origin/main に未取り込みで、
   softirq の内訳は未取得。MDE が確定したら 2 節の基準を MDE の 3 倍へ差し替える。
 
@@ -157,4 +157,4 @@ Content-Length の書き込みは残るため、実際の取り分はさらに�
 - `probe-null` の `RESPONSE` と `run-probe.sh --check-bytes` を、Date 付き応答に合わせる（#1072 に関係）。
 - `docs/design/world-fastest-plan.md` 3.2 節の `server.rs:2123-2520` は古い（`handle_connection_with_permit` は
   `04f9722f` で 2177 行付近から）。
-- dev-box02 での `profile-l1.sh` の再実行。
+- x86_64 の計測機での `profile-l1.sh` の再実行。
