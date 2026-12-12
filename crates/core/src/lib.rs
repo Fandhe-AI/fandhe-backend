@@ -77,6 +77,7 @@
 //! 使う（`run()` はその薄い委譲）。利用例は `crates/core/examples/graceful_shutdown.rs`、
 //! 設計判断は `docs/design/graceful-shutdown.md`。
 
+pub(crate) mod date;
 pub mod diagnostics;
 pub mod extension;
 pub mod interceptor;

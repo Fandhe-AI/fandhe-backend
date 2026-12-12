@@ -153,7 +153,7 @@ fandhe-backend/
 │   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
 │   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
 │   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
-│   │   └── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
+│   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
 │   │                            # 利用側で差し替え可能な診断シンク `Server::diagnostics` へ
@@ -162,6 +162,8 @@ fandhe-backend/
 │   │                            # 採用した理由・panic 境界・grace 超過 2 箇所での通知順序
 │   │                            # 変更（強制クローズ確定後に通知）・将来の `tracing` 転送
 │   │                            # シンク同梱案を記録）
+│   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、イシュー #1064、
+│   │   │                        # PR #1162）の設計判断と拡張点閉包の理由記載
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
 │   │                        # チュートリアル、TASK-11.5 / #95）。「どう作るか」の docs/design/ とは
 │   │                        # 責務分離、「どう使うか」を扱う。`jwks-refresh.md`（JWKS 取り直し）・
