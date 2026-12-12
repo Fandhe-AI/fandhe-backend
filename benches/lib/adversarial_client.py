@@ -19,6 +19,7 @@ import time
 
 PATTERNS = ("slowloris", "unread_pipelining", "huge_headers", "connection_hold")
 EXIT_GUARD = 2
+ALIVE_GAP_TOL_S = 0.5  # 接続張り直しの空きがこの秒数以下なら同一の保持区間として連結する
 
 
 def assert_loopback(host):
@@ -66,6 +67,8 @@ class Stats:
         self.aborted = False
         self.ready_epoch = None
         self.finished_epoch = None
+        self.alive = 0  # 現在開いている攻撃接続の数
+        self.alive_intervals = []  # 接続が 1 本以上開いていた区間 [開始, 終了]（epoch 秒）
         self.settled = 0
         self.all_settled = asyncio.Event()
 
@@ -76,6 +79,29 @@ class Stats:
             self.established += 1
         if self.settled >= self.total:
             self.all_settled.set()
+
+    def conn_open(self):
+        """攻撃接続の確立。0 -> 1 で区間を開始する（短い空きは同一区間として連結する）。"""
+        now = time.time()
+        if self.alive == 0:
+            iv = self.alive_intervals
+            if iv and now - iv[-1][1] <= ALIVE_GAP_TOL_S:
+                iv[-1][1] = None  # 直前区間を再開
+            else:
+                iv.append([now, None])
+        self.alive += 1
+
+    def conn_close(self):
+        """攻撃接続の切断（close・EOF/RST 検出後）。1 -> 0 で区間の終端時刻を記録する。"""
+        self.alive = max(0, self.alive - 1)
+        if self.alive == 0 and self.alive_intervals and self.alive_intervals[-1][1] is None:
+            self.alive_intervals[-1][1] = time.time()
+
+    def last_alive_epoch(self):
+        iv = self.alive_intervals
+        if not iv:
+            return None
+        return iv[-1][1] if iv[-1][1] is not None else time.time()
 
     def note_status(self, data):
         # 先頭の応答行だけを数える（ステータスコードのみ保存）
@@ -126,6 +152,7 @@ async def _slowloris(loop, args, stats):
         stats.settle(False)
         return
     stats.settle(True)
+    stats.conn_open()
     t0 = time.monotonic()
     deadline = t0 + args.close_wait_max  # 接続ごとの観測期限（確立遅延の影響を受けない）
     try:
@@ -138,6 +165,7 @@ async def _slowloris(loop, args, stats):
     except OSError:
         stats.close_ms.append((time.monotonic() - t0) * 1000)
     finally:
+        stats.conn_close()
         sock.close()
 
 
@@ -149,11 +177,13 @@ async def _hold(loop, args, stats):
         stats.settle(False)
         return
     stats.settle(True)
+    stats.conn_open()
     t0 = time.monotonic()
     deadline = t0 + args.close_wait_max
     try:
         await _wait_close(loop, sock, t0, deadline, stats)
     finally:
+        stats.conn_close()
         sock.close()
 
 
@@ -174,6 +204,7 @@ async def _huge(loop, args, stats, attack_end):
         if first:
             stats.settle(True)
             first = False
+        stats.conn_open()
         t0 = time.monotonic()
         # 張り直した接続ごとに観測期限を持つ（攻撃全体の期限は使わない）
         conn_deadline = t0 + args.close_wait_max
@@ -186,6 +217,7 @@ async def _huge(loop, args, stats, attack_end):
         except OSError:
             stats.close_ms.append((time.monotonic() - t0) * 1000)
         finally:
+            stats.conn_close()
             sock.close()
 
 
@@ -197,6 +229,7 @@ async def _unread(loop, args, stats):
         stats.settle(False)
         return
     stats.settle(True)
+    stats.conn_open()
     t0 = time.monotonic()
     deadline = t0 + args.close_wait_max
     batch = b"GET /hello/x HTTP/1.1\r\nHost: x\r\n\r\n" * args.pipeline_batch
@@ -218,6 +251,7 @@ async def _unread(loop, args, stats):
     except OSError:
         stats.close_ms.append((time.monotonic() - t0) * 1000)
     finally:
+        stats.conn_close()
         sock.close()
 
 
@@ -280,6 +314,9 @@ def cmd_attack(args):
         "aborted": stats.aborted,
         "ready_epoch": stats.ready_epoch,
         "finished_epoch": stats.finished_epoch,
+        # 攻撃接続が 1 本以上開いていた区間（finished_epoch は全タスク完了時刻で保持を保証しない）
+        "last_alive_epoch": stats.last_alive_epoch(),
+        "alive_intervals": [[round(a, 3), round(b, 3)] for a, b in stats.alive_intervals],
         "close_wait_max_s": args.close_wait_max,
         "elapsed_s": round(elapsed, 3),
         "close_ms_max": round(max(stats.close_ms), 3) if stats.close_ms else None,
@@ -334,6 +371,24 @@ def _victim(v):
     }
 
 
+def _window_covered(attack, window_path):
+    """被害者計測の全窓が攻撃接続の保持区間 1 つに収まるときだけ True。値の欠落・不正は False。"""
+    try:
+        w = _load(window_path)
+        start, end = float(w["start_epoch"]), float(w["end_epoch"])
+        last = attack["last_alive_epoch"]
+        ivs = attack["alive_intervals"]
+        if isinstance(last, bool) or not isinstance(last, (int, float)) or not isinstance(ivs, list):
+            return False
+        for iv in ivs:
+            if (not isinstance(iv, list) or len(iv) != 2
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in iv)):
+                return False
+        return any(a <= start and end <= b for a, b in ivs)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def assemble_case(run_dir, meta, pattern, trials):
     cid = f"m4-{meta['target_name']}-{pattern.replace('_', '-')}"
     rdir = f"raw/{cid}"
@@ -348,10 +403,10 @@ def assemble_case(run_dir, meta, pattern, trials):
     overlap_bad = 0
     for i, n in enumerate(trials):
         w = os.path.join(run_dir, rdir, f"victim-{n}.window.json")
-        fin = attacks[i].get("finished_epoch")
-        if victims[i] is None or fin is None or not os.path.exists(w) or fin < _load(w)["end_epoch"]:
-            if victims[i] is not None:
-                overlap_bad += 1
+        if victims[i] is None:
+            continue
+        if not _window_covered(attacks[i], w):
+            overlap_bad += 1
             victims[i] = None
     ttcs = [_trial_ttc(a) for a in attacks]
     if any(a.get("aborted") for a in attacks):

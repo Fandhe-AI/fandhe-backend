@@ -86,9 +86,11 @@ for p in slowloris unread_pipelining huge_headers connection_hold; do
     nc=0; mx=120.5
     if [ "${p}" = "slowloris" ]; then nc=2; mx=null; fi
     for t in 1 2 3; do
-        fin=2000; [ "${p}" = connection_hold ] && [ "${t}" = 3 ] && fin=1200  # 攻撃が被害者計測の終了前に尽きた試行
-        jq -n --arg p "${p}" --argjson nc "${nc}" --argjson mx "${mx}" --argjson fin "${fin}" \
-            '{pattern:$p,connections:4,pipeline_depth:1,closed:(4-$nc),not_closed:$nc,connect_errors:0,close_wait_max_s:15,elapsed_s:1,close_ms_max:$mx,close_ms_p50:1,first_response_status:{},ready_epoch:1000,finished_epoch:$fin}' \
+        # finished_epoch は常に窓の後（2000）。接続が実際に開いていた区間だけを変える
+        # （huge_headers 相当: 全接続が 1200 で閉じた後も再接続失敗でタスクだけ生き続ける）
+        alive_end=2000; [ "${p}" = connection_hold ] && [ "${t}" = 3 ] && alive_end=1200
+        jq -n --arg p "${p}" --argjson nc "${nc}" --argjson mx "${mx}" --argjson fin 2000 --argjson ae "${alive_end}" \
+            '{pattern:$p,connections:4,pipeline_depth:1,closed:(4-$nc),not_closed:$nc,connect_errors:0,close_wait_max_s:15,elapsed_s:1,close_ms_max:$mx,close_ms_p50:1,first_response_status:{},ready_epoch:1000,finished_epoch:$fin,last_alive_epoch:$ae,alive_intervals:[[1000,$ae]]}' \
             >"${RD}/raw/${cid}/attack-${t}.json"
         jq -n --argjson m "$((3000 + t * 100))" '{idle_kib:2000,max_kib:$m,method:"vmhwm"}' >"${RD}/raw/${cid}/rss-${t}.json"
         jq -n '{summary:{slowest:0.002},latencyPercentiles:{p50:0.0001,p90:0.0002,p99:0.0003,"p99.9":0.0004},statusCodeDistribution:{"200":10}}' \
@@ -124,6 +126,20 @@ if "${PY[@]}" "${CLIENT}" assemble --run-dir "${RD}" && jq -e '
 else
     ng "assemble"
 fi
+# fail-closed: last_alive_epoch / alive_intervals が無い・不正な試行は被害者計測を採用しない
+for bad in missing malformed; do
+    RD2="${TMP}/run-${bad}"
+    cp -R "${RD}" "${RD2}"
+    for t in 1 2 3; do
+        f="${RD2}/raw/m4-core-unread-pipelining/attack-${t}.json"
+        if [ "${bad}" = missing ]; then jq 'del(.last_alive_epoch, .alive_intervals)' "${f}" >"${f}.n"
+        else jq '.alive_intervals = "x" | .last_alive_epoch = null' "${f}" >"${f}.n"; fi
+        mv "${f}.n" "${f}"
+    done
+    if "${PY[@]}" "${CLIENT}" assemble --run-dir "${RD2}" && jq -e '
+        (.cases[] | select(.id=="m4-core-unread-pipelining") | .result.victim_p99_us | has("unavailable"))' \
+        "${RD2}/result.json" >/dev/null; then ok "assemble: 保持区間が ${bad} なら被害者計測を不採用"; else ng "assemble: 保持区間 ${bad}"; fi
+done
 if python3 -B -I -c 'import jsonschema' 2>/dev/null && [ -f "${ROOT}/benches/schema/bench-result-v1.schema.json" ]; then
     if python3 -B -I - "${ROOT}/benches/schema/bench-result-v1.schema.json" "${RD}/result.json" <<'PY'
 import json, sys, jsonschema
