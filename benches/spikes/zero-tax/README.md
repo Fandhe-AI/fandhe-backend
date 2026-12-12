@@ -61,3 +61,9 @@ variant.sh build <item|base>     # core-bench を release ビルドしパスを�
 | 項目 | イシュー | 内容 |
 |------|---------|------|
 | `derived-flags/` | #1103 | 登録済み拡張点から導出したフラグで未登録の処理を飛ばす |
+
+## #1105 時刻取得の削減（S3 項目 3）
+
+接続ループの単調時計の読み取りを共有して減らす版。`time/` 配下に別のパッチ群と `run.sh` を持つ
+（適用先は #1104 と同じ `BASE_REV`）。手順・結果は `time/README.md` と
+`benches/reports/issue1105-s3-time.md`。
