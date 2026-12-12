@@ -15,10 +15,20 @@
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FANDHE_BIN="${FANDHE_BIN:?FANDHE_BIN（core-bench）を指定してください}"
-TOKIO_BIN="${TOKIO_BIN:?TOKIO_BIN（probe-tokio）を指定してください}"
+SUMMARIZE_ONLY="${PROFILE_SUMMARIZE_ONLY:-0}"
+if [ "${SUMMARIZE_ONLY}" = "1" ]; then
+    # 再集計は計測環境の外でもできるよう、バイナリ・ツールの検査を飛ばす（jq だけを使う）。
+    FANDHE_BIN="${FANDHE_BIN:-}"; TOKIO_BIN="${TOKIO_BIN:-}"
+else
+    FANDHE_BIN="${FANDHE_BIN:?FANDHE_BIN（core-bench）を指定してください}"
+    TOKIO_BIN="${TOKIO_BIN:?TOKIO_BIN（probe-tokio）を指定してください}"
+fi
 FANDHE_FP_BIN="${FANDHE_FP_BIN:-}"
-OUT_DIR="${OUT_DIR:-${SELF_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)/profile}"
+if [ "${SUMMARIZE_ONLY}" = "1" ]; then
+    OUT_DIR="${OUT_DIR:?再集計では OUT_DIR（計測済みの出力先）を指定してください}"
+else
+    OUT_DIR="${OUT_DIR:-${SELF_DIR}/out/$(date -u +%Y%m%dT%H%M%SZ)/profile}"
+fi
 PORT="${PROFILE_PORT:-3100}"
 WORKERS_LIST="${PROFILE_WORKERS:-1 2}"
 CONNS="${PROFILE_CONNS:-256}"
@@ -34,23 +44,33 @@ die() { echo "エラー: $*" >&2; exit 1; }
 validate_integer() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は非負整数である必要があります（現在: $2）"; }
 for v in PORT CONNS RUNS WARMUP DURATION PERF_DURATION PERF_FREQ CPU_BASE; do validate_integer "$v" "${!v}"; done
 for w in ${WORKERS_LIST}; do validate_integer PROFILE_WORKERS "${w}"; done
-for t in perf oha jq awk taskset curl; do command -v "${t}" >/dev/null 2>&1 || die "${t} が必要です"; done
-[ "$(uname -s)" = "Linux" ] || die "Linux 専用です"
-for b in "${FANDHE_BIN}" "${TOKIO_BIN}"; do [ -x "${b}" ] || die "実行できないバイナリです: $(basename "${b}")"; done
-[ -z "${FANDHE_FP_BIN}" ] || [ -x "${FANDHE_FP_BIN}" ] || die "FANDHE_FP_BIN を実行できません"
+command -v jq >/dev/null 2>&1 || die "jq が必要です"
+if [ "${SUMMARIZE_ONLY}" = "1" ]; then
+    [ -d "${OUT_DIR}/raw" ] || die "OUT_DIR/raw がありません（${OUT_DIR}）"
+    compgen -G "${OUT_DIR}/raw/*-r[0-9]*.json" >/dev/null || die "OUT_DIR/raw に計測結果（*-r<N>.json）がありません"
+else
+    for t in perf oha awk taskset curl; do command -v "${t}" >/dev/null 2>&1 || die "${t} が必要です"; done
+    [ "$(uname -s)" = "Linux" ] || die "Linux 専用です"
+    for b in "${FANDHE_BIN}" "${TOKIO_BIN}"; do [ -x "${b}" ] || die "実行できないバイナリです: $(basename "${b}")"; done
+    [ -z "${FANDHE_FP_BIN}" ] || [ -x "${FANDHE_FP_BIN}" ] || die "FANDHE_FP_BIN を実行できません"
+fi
 
-NCPU="$(nproc)"
-CLK_TCK="$(getconf CLK_TCK)"
+NCPU=0
+[ "${SUMMARIZE_ONLY}" = "1" ] || NCPU="$(nproc)"
+CLK_TCK=100
+[ "${SUMMARIZE_ONLY}" = "1" ] || CLK_TCK="$(getconf CLK_TCK)"
 mkdir -p "${OUT_DIR}/raw"
 WORK="$(mktemp -d)"
 SERVER_PID=""
+OHA_BG=""
 cleanup() {
+    [ -z "${OHA_BG}" ] || kill "${OHA_BG}" 2>/dev/null || true
     [ -z "${SERVER_PID}" ] || kill "${SERVER_PID}" 2>/dev/null || true
     rm -rf "${WORK}"
 }
 trap cleanup EXIT
 
-if ! perf stat -e "${PERF_EVENT}" -- true >/dev/null 2>&1; then
+if [ "${SUMMARIZE_ONLY}" != "1" ] && ! perf stat -e "${PERF_EVENT}" -- true >/dev/null 2>&1; then
     echo "警告: ${PERF_EVENT} が使えないため cpu-clock にします" >&2
     PERF_EVENT="cpu-clock"
 fi
@@ -97,7 +117,7 @@ DIRTY="$({ git -c safe.directory='*' -C "${SELF_DIR}" status --porcelain --untra
 SERVER_MAX=0
 for w in ${WORKERS_LIST}; do [ "${w}" -le "${SERVER_MAX}" ] || SERVER_MAX="${w}"; done
 OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MAX + 3))}"
-[ $((CPU_BASE + SERVER_MAX + 4)) -le "${NCPU}" ] || die "CPU が足りません（サーバ ${SERVER_MAX} + oha 4 + base ${CPU_BASE} > ${NCPU}）"
+[ "${SUMMARIZE_ONLY}" = "1" ] || [ $((CPU_BASE + SERVER_MAX + 4)) -le "${NCPU}" ] || die "CPU が足りません（サーバ ${SERVER_MAX} + oha 4 + base ${CPU_BASE} > ${NCPU}）"
 
 RUN_FILES=()
 if [ "${PROFILE_SUMMARIZE_ONLY:-0}" = "1" ]; then
@@ -129,6 +149,13 @@ else
                 perf record -q -p "${SERVER_PID}" -e "${PERF_EVENT}" -F "${PERF_FREQ}" --call-graph dwarf,16384 \
                     -o "${WORK}/perf.data" -- sleep "${PERF_DURATION}" >/dev/null 2>&1 || die "perf record に失敗しました"
                 wait "${OHA_BG}" || true
+                OHA_BG=""
+                # perf の区間の oha も (1) と同じ基準（非 2xx・deadline 以外のエラーは無効）で検証する。
+                if [ -z "$(valid_count "${WORK}/oha2.json" || true)" ]; then
+                    echo "無効: ${tag}（perf 区間の oha が非 2xx またはエラー）" >&2
+                    jq -n --arg tag "${tag}" '{tag: $tag, valid: false}' >"${OUT_DIR}/raw/${tag}.json"
+                    RUN_FILES+=("${OUT_DIR}/raw/${tag}.json"); stop_server; continue
+                fi
                 fold_to "${WORK}/perf.data" "${WORK}/folded.txt"
                 frac=0
                 if [ "${server}" = "fandhe" ] && [ -n "${FANDHE_FP_BIN}" ]; then
@@ -140,6 +167,12 @@ else
                     perf record -q -p "${SERVER_PID}" -e "${PERF_EVENT}" -F "${PERF_FREQ}" --call-graph fp \
                         -o "${WORK}/perf-fp.data" -- sleep "${PERF_DURATION}" >/dev/null 2>&1 || die "perf record(fp) に失敗しました"
                     wait "${OHA_BG}" || true
+                    OHA_BG=""
+                    if [ -z "$(valid_count "${WORK}/oha3.json" || true)" ]; then
+                        echo "無効: ${tag}（fp 採取区間の oha が非 2xx またはエラー）" >&2
+                        jq -n --arg tag "${tag}" '{tag: $tag, valid: false}' >"${OUT_DIR}/raw/${tag}.json"
+                        RUN_FILES+=("${OUT_DIR}/raw/${tag}.json"); stop_server; continue
+                    fi
                     fold_to "${WORK}/perf-fp.data" "${WORK}/folded-fp.txt"
                     frac="$(date_frac "${WORK}/folded-fp.txt")"
                 fi

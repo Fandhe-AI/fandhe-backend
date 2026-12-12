@@ -24,7 +24,7 @@ b() { jq -r --arg k "$1" '.buckets[$k].period // 0' <<<"${out}"; }
 eq "総量" "$(jq -r .total_period <<<"${out}")" "555"
 eq "vDSO で呼び出し元が復元できない分" "$(jq -r .vdso_unresolved_period <<<"${out}")" "20"
 eq "RequestHead の破棄は parse_route（free の呼び出し元で決まる）" "$(b parse_route)" "140"
-eq "型引数の tokio 語で runtime_io に落ちない（parse_route 40 を含む）" "$(b runtime_io)" "200"
+eq "型引数の tokio 語で runtime_io に落ちない（recv の 200 だけ。parse_header_line の 40 は parse_route 側）" "$(b runtime_io)" "200"
 eq "ready の malloc は handler_box" "$(b handler_box)" "100"
 eq "vDSO + date の呼び出し元は date" "$(b date)" "50"
 eq "未復元分は既定で time（30 + 20）" "$(b time)" "50"
