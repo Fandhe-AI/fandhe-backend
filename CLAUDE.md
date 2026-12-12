@@ -1124,7 +1124,7 @@ fandhe-backend/
 │   │                                    # `benches/out/<run-id>/`。セルフテストは
 │   │                                    # `scripts/tests/run-bench-result-schema-tests.sh`
 │   ├── bench-compare.sh                # 他フレームワーク横並び比較（axum-ref / core-bench /
-│   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref・may-minihttp-ref・xitca-ref を `NAME=BIN` で受け、
+│   │                                    # `refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref・xitca-ref を `NAME=BIN` で受け、
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
@@ -1138,7 +1138,7 @@ fandhe-backend/
 │   │                                    # CI 非対象・公開クレート非依存）。accept したソケットを `into_std` /
 │   │                                    # `from_std` で別ランタイム（`LocalRuntime`）へ渡せるかを検証する。結果は
 │   │                                    # `benches/reports/issue1097-s1-handoff-preflight.md`
-│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex / may-minihttp / xitca-web、standalone
+│   ├── refs/                           # 他フレームワーク参照実装（actix-web / Rocket / hyper 素実装 / ntex / xitca-web、standalone
 │   │                                    # workspace。`microbench/` と同パターンで root workspace
 │   │                                    # から exclude 済み。受け入れ判定の baseline は axum-ref
 │   │                                    # のまま変えない）

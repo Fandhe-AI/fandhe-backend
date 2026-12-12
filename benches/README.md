@@ -855,7 +855,7 @@ Markdown の比較表を組み立てる。先頭に指定した対象を比率�
 ### 参照実装（`benches/refs/`）
 
 `benches/refs/` は actix-web（`actix-ref`）・Rocket（`rocket-ref`）・hyper 素実装（`hyper-ref`）・ntex（`ntex-ref`）・
-may-minihttp（`may-minihttp-ref`）・xitca-web（`xitca-ref`）の参照実装を持つ
+xitca-web（`xitca-ref`）の参照実装を持つ
 standalone workspace（`crates/http/fuzz`・`benches/microbench` と同パターン。root
 `Cargo.toml` の `[workspace] exclude` に登録済み）。root workspace の `cargo metadata` /
 `cargo tree` / `cargo geiger` にこれらの依存は一切現れず、公開対象クレートの依存監査・
@@ -914,48 +914,37 @@ Connection は keep-alive 継続中は付かない。なお `actix-ref` の `/he
 | 最大接続数 | 10,000 | なし | ntex 既定（`HttpServer::maxconn`） |
 | 接続寿命 | 300 s | なし | keep-alive 5 s |
 
-### may-minihttp-ref / xitca-ref の出典と比較条件（イシュー #1082）
+### xitca-ref の出典と比較条件（イシュー #1082）
 
-性能改善計画 v4（`docs/design/world-fastest-plan.md`「比較対象と公正さ」）が定める残り 2
-実装。どちらも自作せず、出典を版（コミット）で固定した上流の形を起点に、ハーネス契約の
-4 エンドポイントへ最小限だけ適合させている。
+性能改善計画 v4（`docs/design/world-fastest-plan.md`「比較対象と公正さ」）が定める比較対象の
+うち xitca-web。自作せず、出典を版（コミット）で固定した上流の形を起点に、ハーネス契約の
+4 エンドポイントへ最小限だけ適合させている。may-minihttp は下記の理由で比較対象にしない。
 
-| 項目 | may-minihttp-ref | xitca-ref |
-|------|------------------|-----------|
-| 採用版（`=` で固定） | `may_minihttp` 0.1.11（crates.io、2024-09-22 公開）、推移依存 `may` 0.3.53 | `xitca-web` 0.8.3（crates.io、2026-08-29 公開）、`xitca-http` 0.9.8 |
-| 出典 | `Xudong-Huang/may_minihttp` の `examples/techempower_no_db.rs`（最小ルータ）・`examples/post.rs`（body 読み取り）。crates.io 同版の vcs sha1 `562d87e54710bf2c9300027c85c59be85ea0ed8d` | `HFQR/xitca-web`（`web/`）の公式 Quick start 形。crates.io 同版の vcs sha1 `71c0e95c7e8bf150dfd1a9f4e7a3a1ee355a8a2e` |
-| 既定ポート | `127.0.0.1:3007` | `127.0.0.1:3008` |
-| 上流からの逸脱 | `/hello/{name}`・`/users/{id}`・`/echo`・400 応答を追加（上流例に無い）。サーバ構成は既定 | 同左（`json` / `params` feature の extractor で追加）。サーバ構成は既定 |
-| 採らなかった差分 | TechEmpower 版の `set_pool_capacity` / `set_stack_size` 調整 | 独自アロケータ・`io-uring`・ワーカ数調整。feature は既定 `http1` + `json` + `params` のみ（h2 / h3 / TLS なし） |
-| ライセンス | MIT OR Apache-2.0 | Apache-2.0 |
+| 項目 | xitca-ref |
+|------|-----------|
+| 採用版（`=` で固定） | `xitca-web` 0.8.3（crates.io、2026-08-29 公開）、`xitca-http` 0.9.8 |
+| 出典 | `HFQR/xitca-web`（`web/`）の公式 Quick start 形。crates.io 同版の vcs sha1 `71c0e95c7e8bf150dfd1a9f4e7a3a1ee355a8a2e` |
+| 既定ポート | `127.0.0.1:3008` |
+| 上流からの逸脱 | `/hello/{name}`・`/users/{id}`・`/echo`・400 応答を追加（`json` / `params` feature の extractor）。サーバ構成は既定 |
+| 採らなかった差分 | 独自アロケータ・`io-uring`・ワーカ数調整。feature は既定 `http1` + `json` + `params` のみ（h2 / h3 / TLS なし） |
+| ライセンス | Apache-2.0 |
 
-TechEmpower FrameworkBenchmarks の対応実装（`frameworks/Rust/may-minihttp`・
-`frameworks/Rust/xitca-web`）の Round 23 時点のコミットは固定していない。本記録は上流の
-公式例を出典とする（TFB 実装は DB 経路・独自アロケータ等を含み、「既定構成どうし」の方針と
-合わないため）。
+**may-minihttp を比較対象にしない理由**: (1) `may_minihttp` 0.1.11 はリクエストヘッドの
+受信バッファに上限が無く、上流 API に上限を設定する口も無い。(2) fork して上限を入れる、
+または前段に中継プロキシ（防御層）を足すと、「上流の既定どうし」の比較にならず、中継の
+コストが性能値に混ざって比較として成立しない。(3) 上流がヘッド上限を入れた時点で再検討する
+（イシュー #1082）。
 
-**保守状況（2026-12-12 時点）**: `may_minihttp` の crates.io 最終公開は 2024-09-22
-（0.1.11）、上流リポジトリの最終コミットは 2026-10-15、open issue 5 件。`may` は 0.3.53
-（2026-12-02）・最終コミット 2026-12-08 と活発だが、open issue #109「`go!` マクロが unsound」
-が未解決（本実装は `go!` を直接使わない）。`xitca-web` は 0.8.3（2026-08-29）、最終コミット
-2026-10-22。いずれも archived ではなく、RustSec の該当勧告は無い（`cargo audit`）。
+**保守状況（2026-12-12 時点）**: `xitca-web` は 0.8.3（2026-08-29）、最終コミット
+2026-10-22。archived ではなく、RustSec の該当勧告は無い（`cargo audit`）。
 
-**unsafe 量**（`cargo geiger` 0.13.0、2026-12-12、`--output-format Json`、各バイナリの
-依存ツリー全体。「used」はビルドに到達する分）:
-
-| 対象 | パッケージ数 | unsafe 関数（used） | unsafe 式（used） | `#![forbid(unsafe_code)]` のパッケージ |
-|------|-------------|--------------------|-------------------|--------------------------------------|
-| may-minihttp-ref | 41 | 131 | 10,740 | 3 |
-| xitca-ref | 34 | 120 | 7,408 | 8 |
-
-ランタイム固有部分の内訳（used の unsafe 関数 / 式）: may-minihttp は `may` 4 / 306、
-`may_queue` 0 / 368、`generator` 6 / 329（スタック切り替えにアセンブリを使う）、
-`may_minihttp` 0 / 27。xitca は `xitca-web`・`xitca-http`・`xitca-server`・`xitca-io`・
-`xitca-router`・`xitca-service` がいずれも forbid で 0、`xitca-unsafe-collection` 2 / 237、
-`tokio-uring-xitca` 0 / 30（io-uring は有効化せず、Linux 以外でも依存として解決される）。
-両者に共通する `tokio`・`memchr`・`bytes`・`socket2`・`httparse` が大きな割合を占める。
-may-minihttp は上流が `httparse` 結果の `transmute`・`get_unchecked` 等を自前コードで使う
-（ソース grep で `unsafe` ブロック等 13 件）。参照実装自体は両方 `#![forbid(unsafe_code)]`。
+**unsafe 量**（`cargo geiger` 0.13.0、2026-12-12、`--output-format Json`、バイナリの
+依存ツリー全体。「used」はビルドに到達する分）: 34 パッケージ、unsafe 関数（used）120・
+unsafe 式（used）7,408、`#![forbid(unsafe_code)]` のパッケージ 8。内訳は `xitca-web`・
+`xitca-http`・`xitca-server`・`xitca-io`・`xitca-router`・`xitca-service` がいずれも forbid で
+0、`xitca-unsafe-collection` 2 / 237、`tokio-uring-xitca` 0 / 30（io-uring は有効化せず、
+Linux 以外でも依存として解決される）。`tokio`・`memchr`・`bytes`・`socket2`・`httparse` が
+大きな割合を占める。参照実装自体は `#![forbid(unsafe_code)]`。
 
 **応答ヘッダの差**（実機の `curl -i` 採取、`GET /health`。名前は各実装の出力のまま）:
 
@@ -963,33 +952,28 @@ may-minihttp は上流が `httparse` 結果の `transmute`・`get_unchecked` 等
 |------|-------------|--------|----------|----------------------------|--------|
 | axum-ref | `200 OK` | あり | なし | `text/plain; charset=utf-8` | `content-length` |
 | actix-ref | `200 OK` | あり | なし | 同上 | `content-length` |
-| may-minihttp-ref | `200 Ok`（上流の固定文字列） | あり | `Server: M` | 同上（ヘッダ名は `Content-Type` で、末尾に付く） | `Content-Length` |
 | xitca-ref | `200 OK` | あり | なし | 同上 | `content-length` |
 | core-bench（fandhe） | `200 OK` | **なし**（#1064 で対応予定） | なし | なし | `Content-Length` |
 
 ヘッダの整合は上流に手を入れず、差をここに記録するにとどめる。fandhe に `Date` が入った後に
-この表を更新する。may-minihttp の `Server: M` と大文字小文字の差は応答サイズに微差を
-与えるため、比較結果を読むときの注記とする。
+この表を更新する。
 
 **DoS 上限の既定値**（変更せず既定のまま比較する。根拠は各版のソース）:
 
-| 項目 | fandhe | xitca-web 0.8.3 | may_minihttp 0.1.11 |
-|------|--------|-----------------|---------------------|
-| 最大ヘッダ数 | 100（`MAX_HEADER_COUNT`） | 64 | 16（`MAX_HEADERS`、超過は解析エラー） |
-| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） | 上流は上限なし（バッファは 32 KiB 単位で伸長。設定・フックなし）。`may-minihttp-ref` は既定で前段の防御層（TCP 中継、`src/guard.rs`）がヘッドを 16 KiB に制限し、超過・曖昧な入力（裸の LF、重複・不正 `Content-Length`、`Transfer-Encoding`）は上流へ渡さず接続を閉じる。1 ホップ分の遅延を足すため数値は「防御層付き」条件で、素の計測は `MAY_HEAD_GUARD=off`。いずれも `BIND_ADDR` がループバック以外なら起動を拒否する |
-| body 上限 | 1 MiB（`MAX_BODY_BYTES`） | `Json` extractor 1 MiB | 上流は無し。`may-minihttp-ref` は `/echo` のみ 1 MiB（宣言長・読み取り量とも、超過は本文を読まず 500） |
-| keep-alive / ヘッド受信タイムアウト | 読み取り 30 秒（`DEFAULT_READ_TIMEOUT`） | 各 5 秒 | なし |
-| 接続あたりの最大リクエスト数・最大接続数 | 1,000 / 10,000 | 未確認（設定項目なし） | なし |
+| 項目 | fandhe | xitca-web 0.8.3 |
+|------|--------|-----------------|
+| 最大ヘッダ数 | 100（`MAX_HEADER_COUNT`） | 64 |
+| リクエストヘッド / 読み取りバッファ | 16 KiB（`MAX_HEADER_BYTES`） | 1 MiB（`DEFAULT_READ_BUF_LIMIT`） |
+| body 上限 | 1 MiB（`MAX_BODY_BYTES`） | `Json` extractor 1 MiB |
+| keep-alive / ヘッド受信タイムアウト | 読み取り 30 秒（`DEFAULT_READ_TIMEOUT`） | 各 5 秒 |
+| 接続あたりの最大リクエスト数・最大接続数 | 1,000 / 10,000 | 未確認（設定項目なし） |
 
-上限が緩い構成（may-minihttp のヘッド・body 無制限、タイムアウトなし）の数値は、攻撃入力
-への耐性を比較した結果ではなく、既定構成の実測として読む。v4 の方針どおり、上限を緩めた
-構成の数値を最速の根拠にはしない。may_minihttp は不正な `Content-Length` で panic しうる
-（上流の `unwrap`）ほか、解析エラー時は 400 を返さず接続を閉じる。xitca-web は不正
-リクエストで `connection: close` 付きの 400 を返す。
+xitca-web は既定で fandhe より緩い上限（ヘッド 1 MiB）を持つ。この数値は攻撃入力への耐性を
+比較した結果ではなく、既定構成の実測として読む。v4 の方針どおり、上限を緩めた構成の数値を
+最速の根拠にはしない。xitca-web は不正リクエストで `connection: close` 付きの 400 を返す。
 
-**実行モデル**: may-minihttp は may のスタックフルコルーチン（ワーカ数は論理コア数、既定で
-ワーカをコアに固定）、xitca-web は worker スレッドごとの単一スレッドランタイム（論理コア数）。
-axum・fandhe の tokio マルチスレッドとは形が異なり、いずれも既定のまま比較する。
+**実行モデル**: xitca-web は worker スレッドごとの単一スレッドランタイム（論理コア数）。
+axum・fandhe の tokio マルチスレッドとは形が異なり、既定のまま比較する。
 
 ### 実行手順
 
@@ -1007,7 +991,6 @@ REPORT_MD=/tmp/compare.md ./benches/bench-compare.sh \
   rocket=benches/refs/target/release/rocket-ref \
   hyper=benches/refs/target/release/hyper-ref \
   ntex=benches/refs/target/release/ntex-ref \
-  may-minihttp=benches/refs/target/release/may-minihttp-ref \
   xitca-web=benches/refs/target/release/xitca-ref
 ```
 
