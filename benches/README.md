@@ -53,6 +53,8 @@ cargo build --release --bin axum-ref
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
+| `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
+| `bench-pipeline.sh` | M2（HTTP/1.1 pipelining、深さ 16）の計測雛形（イシュー #1084）。wrk + `lib/pipeline.lua`。wrk が無ければ案内して終了コード 2。事前検査で深さ分の応答が返ることを確認する |
 
 共通関数は `lib/common.sh` に集約している（サーバ起動/停止・前提ツール検査・中央値算出・
 `RESULT_JSON` 機械可読出力ヘルパー・数値バリデーション）。
@@ -1180,6 +1182,29 @@ bash benches/webrtc-dc-churn.sh --wait <OUT_DIR> 540
 client 役へ渡る `DURATION_SEC`・`CONCURRENCY`・`LABEL_BYTES`・`REPORT_INTERVAL_SEC`・
 `CLOSE_PC_AT_END`・`POST_CLOSE_IDLE_SEC`（既定値は example の doc 参照）。出力先に
 `rss.csv`・`client.csv`・`summary.txt`・`done` を書く（前回成果物が残る `OUT_DIR` は拒否する）。
+
+## 開ループ・pipelining 計測（イシュー #1084）
+
+ツール選定は `docs/design/bench-load-tools.md`、A/A と CO 実証の結果は
+`benches/reports/issue1084-load-tool-aa.md`。
+
+```bash
+cargo build --release --bin axum-ref
+RATES=2000,5000 RUNS=3 DURATION=5s ./benches/bench-open-loop.sh   # 到着率を直接指定
+M1_RPS=20000 ./benches/bench-open-loop.sh                          # M1 の 50/70/90% を自動展開
+MODE=aa ./benches/bench-open-loop.sh                               # 同一バイナリの A/A
+CO_CHECK=1 DURATION=10s ./benches/bench-open-loop.sh               # CO 補正の有無を比較
+./benches/bench-pipeline.sh                                        # 要 wrk（自動導入はしない）
+```
+
+- 終了コード: 0 正常 / 1 エラー / 2 引数・前提エラー / 3 到着率未達（生成機律速の疑い）。
+- 主な env: `RATES` / `M1_RPS` / `LOAD_FRACTIONS`（0.5,0.7,0.9） / `DURATION`（15s） / `WARMUP`（3s） /
+  `CONNECTIONS`（128） / `RUNS`（3 以上） / `TARGET_BIN` / `TARGET_HOST` / `TARGET_PORT` / `ENDPOINT`（/health） /
+  `RAW_DIR` / `RESULT_JSON` / `AA_PAIRS`（6） / `AA_RATE` / `AA_FRACTION`（0.5） / `CO_RATE` /
+  `CO_CONNECTIONS`（8） / `STOP_SECS`（1）。
+- `TARGET_HOST` はループバックのみ受け付ける。計測の判定は持たない雛形で、結果 JSON は
+  スキーマ v1 のフィールド名に寄せている（スキーマでの検証は未接続）。
+- 純粋なロジックのセルフテスト: `bash scripts/tests/run-bench-open-loop-tests.sh`（CI 未配線）。
 
 ## 結果 JSON スキーマ v1（イシュー #1079）
 

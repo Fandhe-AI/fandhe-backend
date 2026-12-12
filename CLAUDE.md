@@ -68,6 +68,8 @@ fandhe-backend/
 │   │   │                            # （フレームワーク本体では扱わず、TLS はリバース
 │   │   │                            # プロキシ前提・multipart は raw body 受理のみ、
 │   │   │                            # イシュー #322。docs/spec 除外事項表 #8・#9 と対応）
+│   │   ├── bench-load-tools.md  # 開ループ（M1'）・pipelining（M2）の負荷ツール選定と A/A の方法
+│   │   │                            # （イシュー #1084。oha 採用・wrk 暫定・CO 実証）
 │   │   ├── bench-hosted-runner.md  # GitHub Actions 無料枠ホステッドランナーでの
 │   │   │                            # ベンチ運用方式（イシュー #611、ベンチ判定安定化
 │   │   │                            # ツリー #607 Phase 1。issue593 9 節が観測した共有
@@ -1144,6 +1146,13 @@ fandhe-backend/
 │   │                                    # bench-http / bench-rss / bench-footprint を順に実行して
 │   │                                    # Markdown 比較表を出力）。PASS/FAIL 判定を持たない
 │   │                                    # 情報提供用で CI には組み込まない（記事・対外説明用）
+│   ├── bench-open-loop.sh              # M1'（開ループ・到着率一定）計測雛形（イシュー #1084）。
+│   │                                    # oha `-q --latency-correction`、`MODE=aa`（A/A）・`MODE=co`
+│   │                                    # （SIGSTOP 注入の CO 検証）。TARGET_HOST はループバック限定。
+│   │                                    # 選定は `docs/design/bench-load-tools.md`、結果は
+│   │                                    # `benches/reports/issue1084-load-tool-aa.md`
+│   ├── bench-pipeline.sh               # M2（pipelining 深さ 16）計測雛形（#1084）。wrk + `lib/pipeline.lua`、
+│   │                                    # wrk 未導入なら案内して終了（自動ダウンロードなし）
 │   ├── webrtc-dc-churn.sh              # 拒否データチャネルの大量開閉時の server RSS 長時間採取
 │   │                                    # （イシュー #887。`crates/plugin-webrtc/examples/
 │   │                                    # datachannel_churn.rs` の server/client 役を使い、
