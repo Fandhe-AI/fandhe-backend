@@ -61,11 +61,10 @@ server_struct() { # $1=tree: Server 構造体の定義区間を出力
 guard() { # $1=tree
   local tree="$1" ref a b
   ref="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$ref'" RETURN
   mkdir -p "$ref/crates/core/src"
   git -C "$repo" show "$base:crates/core/src/server.rs" > "$ref/crates/core/src/server.rs"
   a="$(server_struct "$tree")"; b="$(server_struct "$ref")"
+  rm -rf "$ref" # die は exit するため、判定の前に後始末を済ませる
   # 抽出が空だと比較が素通しになる（fail-open）ため、定義が見つからなければ失敗させる。
   [ -n "$a" ] && [ -n "$b" ] || die "Server struct definition not found (awk pattern stale)" 1
   [ "$a" = "$b" ] || die "Server struct changed (flags must be derived, not stored)" 1
