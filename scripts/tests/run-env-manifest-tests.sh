@@ -117,5 +117,40 @@ nc --restore --dry-run --state-file "${T}/filemax-state" >/dev/null 2>&1; check 
 nc --irq-cores 'a;b' --nic eth0 >/dev/null 2>&1; check "不正な --irq-cores は exit 2" 2 "$?"
 nc --somaxconn 0 >/dev/null 2>&1; check "不正な --somaxconn は exit 2" 2 "$?"
 
+# 9. --apply / --restore の往復（fixture 上。root 判定と systemctl は環境変数で差し替え）
+ncr() { FANDHE_BACKEND_NOISE_UID=0 FANDHE_BACKEND_NOISE_SYSTEMCTL="${T}/fake-systemctl" nc "$@"; }
+cat >"${T}/fake-systemctl" <<'SC'
+#!/usr/bin/env bash
+echo "$*" >>"${FAKE_SC_LOG}"
+[ "$1" = is-active ] && exit 0
+exit 0
+SC
+chmod +x "${T}/fake-systemctl"
+export FAKE_SC_LOG="${T}/sc.log"
+nc --apply --state-file "${T}/st0" >/dev/null 2>&1; check "非 root の --apply は exit 2" 2 "$?"
+echo 0 >"${SYS}/devices/system/cpu/smt/active"
+snap() { find "${T}/sys" "${T}/proc" -type f | sort | while read -r f; do printf '%s=%s\n' "${f}" "$(tr -s '[:space:]' ' ' <"${f}" | sed 's/ $//')"; done | cksum; }
+before="$(snap)"
+ncr --apply --state-file "${T}/st1" --nic eth0 --irq-cores 2-3 --somaxconn 8192 >/dev/null 2>&1; check "apply: exit 0" 0 "$?"
+check "apply: governor 書き込み" performance "$(cat "${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor")"
+check "apply: somaxconn 書き込み" 8192 "$(tr -d '\n' <"${PRC}/sys/net/core/somaxconn")"
+check "apply: irq 書き込み" 2-3 "$(tr -d '\n' <"${PRC}/irq/33/smp_affinity_list")"
+check "apply: 状態に port_range が保存" "/proc/sys/net/ipv4/ip_local_port_range	32768	60999" "$(grep ip_local_port_range "${T}/st1")"
+check "apply: irqbalance 行を保存" 1 "$(grep -c '^service	irqbalance	active$' "${T}/st1")"
+check "apply: irqbalance 停止" 1 "$(grep -c '^stop irqbalance$' "${T}/sc.log")"
+ncr --apply --state-file "${T}/st1" >/dev/null 2>&1; check "apply: 既存状態ファイルは上書きしない(exit 2)" 2 "$?"
+ncr --restore --state-file "${T}/st1" >/dev/null 2>&1; check "restore: exit 0" 0 "$?"
+check "restore: 全 fixture が元に戻る" "${before}" "$(snap)"
+check "restore: irqbalance 起動" 1 "$(grep -c '^start irqbalance$' "${T}/sc.log")"
+# smt/control の復元（2 パス: smt を先に戻し、残りを後に戻す）
+echo off >"${SYS}/devices/system/cpu/smt/control"; echo performance >"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+printf '/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor\tpowersave\n/sys/devices/system/cpu/smt/control\ton\n' >"${T}/st-smt"
+ncr --restore --state-file "${T}/st-smt" >/dev/null 2>&1; check "restore: smt 状態ファイルで exit 0" 0 "$?"
+check "restore: smt/control 復元" on "$(tr -d '\n' <"${SYS}/devices/system/cpu/smt/control")"
+check "restore: governor 復元" powersave "$(tr -d '\n' <"${SYS}/devices/system/cpu/cpu0/cpufreq/scaling_governor")"
+# 書き込み失敗は rc=1
+printf '/sys/devices/system/cpu/cpu7/cpufreq/scaling_governor\tpowersave\n' >"${T}/st-fail"
+ncr --restore --state-file "${T}/st-fail" >/dev/null 2>&1; check "restore: 書き込み失敗は exit 1" 1 "$?"
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [ "${FAIL}" -eq 0 ]

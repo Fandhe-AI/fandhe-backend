@@ -48,7 +48,10 @@ cmd_version_item() {
   local cmd="$1"; shift
   local out
   if ! command -v "${cmd}" >/dev/null 2>&1; then item_na "コマンドなし: ${cmd}"; return 0; fi
-  if ! out="$("${cmd}" "$@" 2>&1 | head -n1)" || [ -z "${out}" ]; then
+  # 終了コードと SIGPIPE は見ない（wrk -v は版の出力後に usage で exit 1 する）。全出力を取り、先頭 1 行だけ使う
+  out="$("${cmd}" "$@" 2>&1 </dev/null || true)"
+  out="${out%%$'\n'*}"
+  if [ -z "${out}" ]; then
     item_na "版を取得できない: ${cmd}"; return 0
   fi
   item_ok "${out}"
@@ -237,14 +240,14 @@ section_build() {
     hashes="$(jq -c --arg k "${rel}" --argjson v "${h}" '.[$k]=$v' <<<"${hashes}")"
   done
   if command -v rustc >/dev/null 2>&1; then
-    rv="$(rustc -vV | awk -F': ' '/^release:/{r=$2} /^commit-hash:/{c=$2} END{print r " (" c ")"}')"
+    rv="$(cd "${REPO_ROOT}" && rustc -vV | awk -F': ' '/^release:/{r=$2} /^commit-hash:/{c=$2} END{print r " (" c ")"}')"
     rv="$(item_ok "${rv}")"
   else rv="$(item_na "コマンドなし: rustc")"; fi
   if commit="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null)"; then
     commit="$(item_ok "${commit}")"
     if [ -z "$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)" ]; then dirty="$(item_ok_json false)"; else dirty="$(item_ok_json true)"; fi
   else commit="$(item_na "git 管理外または git なし")"; dirty="${commit}"; fi
-  jq -nc --argjson rv "${rv}" --argjson cv "$(cmd_version_item cargo --version)" --argjson h "${hashes}" \
+  jq -nc --argjson rv "${rv}" --argjson cv "$(cd "${REPO_ROOT}" && cmd_version_item cargo --version)" --argjson h "${hashes}" \
     --argjson c "${commit}" --argjson d "${dirty}" \
     '{rustc:$rv,cargo:$cv,cargo_lock_sha256:$h,git_commit:$c,git_dirty:$d}'
 }

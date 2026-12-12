@@ -5,12 +5,14 @@
 # - NUMA 固定・fd 上限はプロセス単位のため適用せず --print-exec-prefix で起動接頭辞を出す
 # - 状態ファイル: 変更前の値を保存。symlink・既存ファイルは拒否。復元は許可パスの行のみ受理
 # - 終了コード: 0 成功 / 1 適用・復元の途中失敗 / 2 引数誤り・前提不足
-# - テスト用差し替え: FANDHE_BACKEND_NOISE_{SYS_ROOT,PROC_ROOT,OS}
+# - テスト用差し替え: FANDHE_BACKEND_NOISE_{SYS_ROOT,PROC_ROOT,OS,UID,SYSTEMCTL}
 set -euo pipefail
 
 SYS_ROOT="${FANDHE_BACKEND_NOISE_SYS_ROOT:-/sys}"
 PROC_ROOT="${FANDHE_BACKEND_NOISE_PROC_ROOT:-/proc}"
 OS_NAME="${FANDHE_BACKEND_NOISE_OS:-$(uname -s)}"
+EUID_VALUE="${FANDHE_BACKEND_NOISE_UID:-$(id -u)}"
+SYSTEMCTL="${FANDHE_BACKEND_NOISE_SYSTEMCTL:-systemctl}"
 
 DRY=0 MODE=dry-run STATE_FILE="" IRQ_CORES="" NIC="" SMT=keep NUMA_NODE="" PRINT_PREFIX=0
 SOMAXCONN=65535 PORT_RANGE="1024 65535" NOFILE=1048576
@@ -97,7 +99,7 @@ build_plan() {
 current_of() { tr '\n' ' ' <"$(real_path "$1")" | sed -E 's/[[:space:]]+$//'; }
 
 irqbalance_active() {
-  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet irqbalance 2>/dev/null
+  command -v "${SYSTEMCTL}" >/dev/null 2>&1 && "${SYSTEMCTL}" is-active --quiet irqbalance 2>/dev/null
 }
 
 print_plan() {
@@ -111,7 +113,7 @@ print_plan() {
 
 require_root_linux() {
   [ "${OS_NAME}" = Linux ] || die "${MODE} は Linux のみ"
-  [ "$(id -u)" = 0 ] || die "${MODE} は root が必要"
+  [ "${EUID_VALUE}" = 0 ] || die "${MODE} は root が必要"
   [ -n "${STATE_FILE}" ] || die "--state-file が必要"
 }
 
@@ -132,7 +134,7 @@ do_apply() {
   done
   if irqbalance_active; then
     printf 'service\tirqbalance\tactive\n' >>"${STATE_FILE}"
-    systemctl stop irqbalance || { echo "irqbalance 停止に失敗" >&2; rc=1; }
+    "${SYSTEMCTL}" stop irqbalance || { echo "irqbalance 停止に失敗" >&2; rc=1; }
   fi
   for e in "${PLAN[@]+"${PLAN[@]}"}"; do
     p="${e%%$'\t'*}"; t="${e#*$'\t'}"
@@ -168,7 +170,7 @@ do_restore() {
         continue
       fi
       if [[ "${line}" == $'service\tirqbalance\tactive' ]]; then
-        systemctl start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
+        "${SYSTEMCTL}" start irqbalance || { echo "irqbalance 起動に失敗" >&2; rc=1; }
         continue
       fi
       v="${line#*$'\t'}"
