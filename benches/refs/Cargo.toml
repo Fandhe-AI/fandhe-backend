@@ -17,8 +17,9 @@
 # ビルド: `cargo build --release --locked --manifest-path benches/refs/Cargo.toml`
 # （成果物は `benches/refs/target/release/{actix-ref,rocket-ref,hyper-ref,ntex-ref,xitca-ref}`）。`Cargo.lock` は
 # 比較結果の再現性のためコミット対象（`.gitignore` の例外）。依存監査は
-# `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
-# （本 workspace 専用の設定。評価記録は `docs/dep-impact/records.md`）。
+# `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ、`dep-audit-refs.sh` 経由）が
+# `benches/refs/deny.toml` で cargo deny / cargo audit を自動実行する
+# （評価記録は `docs/dep-impact/records.md`）。
 [workspace]
 resolver = "3"
 members = ["actix-ref", "rocket-ref", "hyper-ref", "ntex-ref", "xitca-ref"]

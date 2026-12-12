@@ -6,7 +6,9 @@
 # `[advisories] ignore = []`・ライセンス許可リストは変更しない（本 workspace は
 # root から `[workspace] exclude` 済みで、公開クレートの依存グラフに一切現れない）。
 #
-# 実行: `cargo deny --manifest-path benches/refs/Cargo.toml check --config benches/refs/deny.toml`
+# 実行: `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ）が `scripts/dep-audit-refs.sh` 経由で
+# cargo deny / cargo audit を自動で回す。下の `[advisories] ignore` は cargo audit の ignore の
+# 正本でもあり、`reason` が無いと dep-audit が失敗する。
 # 評価結果・採否根拠は `docs/dep-impact/records.md`（2026-08-26 エントリ）参照。
 
 [graph]

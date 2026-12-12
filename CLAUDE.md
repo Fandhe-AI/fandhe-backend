@@ -1209,6 +1209,8 @@ fandhe-backend/
 │   │                                    # `cargo package --list` への benches 等の混入検査（ci.yml `limits-package-check`、イシュー #1087。
 │   │                                    # 既定上限の golden は `crates/core/tests/limits_golden.rs`・`Server::limits`）
 │   ├── dep-audit.sh                   # 全 feature 構成の cargo audit / cargo deny check（ci.yml dep-audit ジョブ）
+│   ├── dep-audit-refs.sh              # benches/refs 配下の独立 workspace を自動発見して cargo deny / cargo audit
+│   │                                    # （dep-audit.sh から呼ばれる。ignore の正本は各 deny.toml、reason 必須、#1083）
 │   ├── unstable-feature-check.sh      # 実験 feature（`unstable-*`）の漏れ検査（`cargo tree --format {f}`、0 件でも実行・判定不能は FAIL、
 │   │                                    # ci.yml unsafe-triage ジョブ、イシュー #1088）。`unsafe-triage.sh` は依存 crate 込みの unsafe ラチェット
 │   │                                    # （`unsafe-deps-baseline.json`）も担う。`deny.toml` の `bans` でアロケータ・io_uring・別ランタイムを禁止

@@ -570,6 +570,17 @@ jobs:
           VULN_IDS_FILE="$(mktemp)"
           bash scripts/audit-triage.sh --output "${REPORT_FILE}" --vuln-ids-output "${VULN_IDS_FILE}" > /dev/null 2>&1 || true
 
+          # benches/refs の独立 workspace も同じ起票処理へ渡す（#1083）。
+          # refs 分のレポートと advisory ID を root 分へ連結・統合する。
+          REFS_REPORT="$(mktemp)"
+          REFS_IDS="$(mktemp)"
+          bash scripts/dep-audit-refs.sh --report-output "${REFS_REPORT}" --vuln-ids-output "${REFS_IDS}" > /dev/null 2>&1 || true
+          if [ -s "${REFS_IDS}" ]; then
+            cat "${REFS_REPORT}" >> "${REPORT_FILE}"
+            { cat "${VULN_IDS_FILE}"; cat "${REFS_IDS}"; } | sort -u > "${VULN_IDS_FILE}.merged"
+            mv "${VULN_IDS_FILE}.merged" "${VULN_IDS_FILE}"
+          fi
+
           if [ ! -s "${REPORT_FILE}" ] || [ ! -s "${VULN_IDS_FILE}" ]; then
             echo "vulnerability が検知されなかったため Issue 起票をスキップします"
             exit 0

@@ -7,6 +7,8 @@
 # 変更は不要。cargo audit は scripts/audit-triage.sh 経由で実行し、指摘を「自動更新提案」
 # 「要エスカレーション」「情報（記録・監視）」に分類したトリアージレポートを生成させる
 # （フェイルクローズ動作・全 feature 構成の deny check は変わらない）。
+# root workspace から exclude された benches/refs の独立 workspace は dep-audit-refs.sh が
+# 同じく deny / audit で監査する（#1083）。
 #
 # 実装メモ（cargo-deny 0.19 時点の仕様確認結果）:
 # `cargo deny check` には `--features` / `--no-default-features` / `--all-features` の
@@ -65,7 +67,8 @@ else
 fi
 
 echo "==> scripts/audit-triage.sh（cargo audit 指摘のトリアージ）"
-bash "${SCRIPT_DIR}/audit-triage.sh"
+overall_status=0
+bash "${SCRIPT_DIR}/audit-triage.sh" || overall_status=1
 
 # --------------------------------------------------
 # cargo deny check（ライセンス・出所・重複）を feature 構成ごとに実行
@@ -97,8 +100,6 @@ run_deny_check() {
     cargo deny check -c deny.toml --metadata-path "${metadata_json}"
 }
 
-overall_status=0
-
 run_deny_check "no-default-features" --no-default-features || overall_status=1
 run_deny_check "default" || overall_status=1
 
@@ -108,9 +109,13 @@ done
 
 run_deny_check "all-features" --all-features || overall_status=1
 
+# root workspace から exclude された benches/refs の独立 workspace も監査する（#1083）
+echo "==> scripts/dep-audit-refs.sh（benches/refs の cargo deny / cargo audit）"
+bash "${SCRIPT_DIR}/dep-audit-refs.sh" || overall_status=1
+
 if [ "${overall_status}" -ne 0 ]; then
-    echo "==> dep-audit.sh: 1 件以上の構成で cargo deny check が失敗しました" >&2
+    echo "==> dep-audit.sh: root の cargo audit / cargo deny check、または benches/refs の監査が失敗しました" >&2
     exit 1
 fi
 
-echo "==> dep-audit.sh: 全構成で cargo audit / cargo deny check が正常終了しました"
+echo "==> dep-audit.sh: root 全構成と benches/refs で cargo audit / cargo deny check が正常終了しました"
