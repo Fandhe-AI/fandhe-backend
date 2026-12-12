@@ -63,6 +63,7 @@ dev-box02 での速度比較は #1107 の範囲で、本レポートは回数だ
 
 - 計数は `cfg(test)` の入口を通した回数で、libc の `clock_gettime` 回数ではない。perf の uprobe は
   macOS では使えず未計測。#1107 または Linux で `--build-bench` の 2 本に対し計測する。
+- read deadline の基準を tokio の時計から std の時計（`Instant::from_std(loop_now)`）へ変えている。tokio の `test-util`（`pause`・`start_paused`）で時間を止めると両時計がずれ、read タイムアウトが遅れる・即時に出るなど base と挙動が変わる。core のテストは使っていないが、下流が dev-dependencies で `test-util` を有効にすると feature 統合で core にも効く。「統合後は厳しい方向にしか変わらない」はこの条件では成り立たない。本実装 #1120 への申し送り（tokio の時計で基準を取るか、`test-util` 下の挙動を契約として固定する）。
 - 見込みの取り分（#1101 の `time` 項目 約 12% のうち回数比 3/5 を減らす）は未検証。
 - ストリーミング経路は対象外。
 - `rebind_serves_connection_racing_with_swap` は base でも macOS で不定期に落ちる（本変更と無関係）。

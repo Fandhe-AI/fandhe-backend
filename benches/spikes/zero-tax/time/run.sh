@@ -32,6 +32,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$layer" in base | instrument | time) ;; *) usage ;; esac
+# テスト後に cd するため、相対パスだと出力先がずれる。解析直後に絶対パスへ揃える。
+if [ -n "$bench_out" ]; then
+  case "$bench_out" in /*) ;; *) bench_out="$PWD/$bench_out" ;; esac
+fi
 
 rev="$(git -C "$repo" rev-parse --verify "${base_rev}^{commit}")"
 
