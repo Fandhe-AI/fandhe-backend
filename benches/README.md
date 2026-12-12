@@ -1217,7 +1217,7 @@ sudo bash benches/noise-controls.sh --restore --state-file /root/noise.state
 - プロセス単位の固定（適用対象外）: `noise-controls.sh --numa-node 0 --print-exec-prefix` が
   `ulimit -n N && numactl --cpunodebind=0 --membind=0 --` を出す。サーバ・負荷生成の起動時に前置する
 - 適用の前後で `env-manifest.sh` を採り、結果 JSON と一緒に保存する
-=======
+
 ## 結果 JSON スキーマ v1（イシュー #1079）
 
 今後のハーネスが出す結果の正本は JSON とし、数値が環境・設定から切り離されないようにする。
@@ -1275,4 +1275,3 @@ major を上げたら新ファイルを足し、旧ファイルは過去の結�
 | 版 | 内容 |
 |----|------|
 | 1.0 | 初版（イシュー #1079） |
->>>>>>> origin/main
