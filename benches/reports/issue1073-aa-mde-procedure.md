@@ -1,17 +1,46 @@
-# イシュー #1073 A/A 計測（MDE 算出）: 実測未了・実行手順
+# イシュー #1073 A/A 計測（MDE 算出）: 実測結果と実行手順
 
 ## 状態
 
-実測は未了。本コミットを作成した環境は macOS で dev-box02 ではなく、`aa-mde.sh` の前提（Linux・oha・静穏確認）を満たさない。
-したがって独立セッションの生データ・中央値比の区間・偽陽性率・MDE・S3 の Go 閾値は本書に記載しない（推測値は置かない）。
-駆動と解析の実装・セルフテスト（`bash scripts/tests/run-bench-aa-mde-tests.sh`、23 件 PASS）は完了している。
+実測済み（GCP の使い捨て VM 1 台での同一機 A/A、系統あたり N=60）。結果は次の 2 ファイルで、数値は手で書き写さない。
 
-## dev-box02 での手順
+- JSON（正本・セッション単位の生値を含む）: `benches/reports/issue1073-aa-mde.json`
+- 表（JSON から `aa-mde.sh render` で生成）: `benches/reports/issue1073-aa-mde.md`
+- 参考（別 VM での 1 回目、N=20 のみ）: `benches/reports/issue1073-aa-mde-run1-n20.json`
+
+## 計測環境（匿名表記）
+
+- GCP c3-standard-8（8 vCPU、Intel Xeon Platinum 8481C）の VM 1 台。asia-northeast1 の 1 ゾーン。サーバと oha を同一 VM で動かす（手順書どおりの同一機 A/A）
+- 使い捨て VM は `benches/infra/run.sh` で作成・削除（2 台構成の作成枠のうち 1 台だけ使い、もう 1 台は遊ばせた）。外部 IP なし・Cloud NAT 経由
+- 計測 commit は 950bc9d（`benches/lib/aa_mde.py`・`aa-mde.sh` は同 commit 時点。dirty なし）。同一バイナリ（sha256 一致）を A/B とした
+- 点は `w1c256`（ワーカ 1・接続 256）と `w2c256`（ワーカ 2・接続 256）。1 点 10 秒・ウォームアップ 2 秒、シード 1、静穏確認 loadavg <= 1.0
+- 所要時間は 120 セッション（A 60・B 60）で約 2 時間 52 分（実測の経過 10298 秒、うちビルド・静穏待ち含む）。概算費用は、VM 2 台（8 vCPU x 2）の稼働約 3 時間ぶん（別 VM での N=20 の 1 回目は約 1 時間半ぶんが別にかかった）。スクリプトの安全側単価での見積りは 5.28 USD（上限 10 USD）。実費は請求レポートで確認していない
+
+## 結果の要約（主指標 server_cpu_us_per_req、N=60・m=30）
+
+| 点 | m | 比 B/A | 95% 区間 | MDE | S3 の Go 閾値 T（>=3xMDE） |
+|---|---:|---:|---|---:|---:|
+| w1c256 | 30 | 0.9910 | [0.9834, 0.9995] | 1.63% | 5.00% |
+| w2c256 | 17 | 1.0068 | [0.9823, 1.0293] | 3.72% | 11.50% |
+
+- **確定できるのは w1c256 だけ**。T=5.00% で目標（T <= 5%）に届いた。ほかの指標の T は表（`issue1073-aa-mde.md`）を見ること（rps 5.50%、machine_cpu_us_per_req 4.50%、p99_ms 11.50%）
+- **w2c256 は確定できない**。60 セッション中 39（A）・43（B）が未飽和（worker_util < 0.9）で除外され、有効 m は 17 のみ。8 vCPU の同一機では oha 側が律速になり、サーバが飽和しない。T=11.50% は参考値で、S3 の判定には使わない（保留。2 台構成の #1090 で求め直す）
+- 停止則は N=20 から 10 ずつ上限 60 まで進み、N=60 で w1c256 が目標に到達したが、w2c256 は未達のまま上限に達した
+- N に対する MDE の推移（w1c256）: 20 で 3.90%、30 で 2.93%、40 で 2.37%、50 で 1.94%、60 で 1.63%（`issue1073-aa-mde.md` 3 節）
+
+## 注意すべき点（隠さず記録する）
+
+- **A/A の偽陽性率が名目 5% を大きく超えた。** w1c256 で、同一バイナリ同士なのに 95% 区間が 1 を除く率は server_cpu_us_per_req が 107/500、rps が 147/500、p99_ms が 55/500。セッション間の時間的ドリフト（同居 VM の負荷など）で、セッションが独立という仮定が崩れている可能性がある（原因は未切り分け）。このため **S3 の判定に「区間が 1 を除く」を使ってはならない**。使うのは「比が T 以上」であり、A/A では 500 回中 0 回しか超えなかった（(b) 列）
+- **別 VM の同条件（N=20）で MDE が大きく変わった。** 1 回目（別 VM、N=20）の w1c256 の MDE は 2.73%（T=8.50%）、2 回目（今回、N=20 段）は 3.90%（T=12.00%）。VM の個体差・時間帯によって 1.4 倍程度ぶれうる。T は「この 1 回の計測での値」で、環境が変われば求め直す
+- w2c256 の除外は上記のとおり。同一機のため、サーバが 2 ワーカで飽和しない点は 2 台構成でないと測れない
+- BLOCKED（静穏未達）は 0 回。steal の確認は JSON の各点にある
+
+## 手順（再現用。GCP VM で実施した流れを含む）
 
 1. core-bench をリリースビルドし `FANDHE_BIN` に指定する。
-2. `bash benches/aa-mde.sh run --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 20 --seed 1 --max-sessions 16`
-3. BLOCKED（exit 2）の間は `resume` を全件そろうまで繰り返す。
-4. `analyze --out benches/reports/issue1073-aa-mde.json`（正本）→ `render` で md を作る。
+2. `bash benches/aa-mde.sh run --run-dir benches/out/aa-mde/<UTC> --sessions-per-arm 60 --seed 1 --max-sessions 4`。続きは `resume`（BLOCKED の exit 2 は `resume` で再開）。
+3. `analyze --run-dir <dir> --out benches/reports/issue1073-aa-mde.json`（正本）→ `render --input` で md を作る。
+4. GCP で行う場合は `benches/infra/README.md` のとおり、VPC・IAP 用のファイアウォール・Cloud NAT を用意し、`create` -> 60〜90 秒待つ -> `measure` -> `destroy` -> `verify-clean`。クライアントコマンド側で oha 1.15.0 の導入と、`sessions.jsonl`・解析 JSON の標準出力への出力（回収）を行う。run-dir は VM と一緒に消える。
 5. 結果 JSON と md を `benches/reports/` に置く。
 
 ## 記録すべき限界と方針

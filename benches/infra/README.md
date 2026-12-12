@@ -109,5 +109,14 @@ c3/c4 と `max-run-duration` を同時に使えるかは手元の help だけで
   `--labels`・`--resource-policies`・`--boot-disk-*`）。ブートディスクへのラベル付与は使わず、
   名前の接頭辞（`fandhe-bench-<run-id>-`）で確認・削除します
 - オフラインのセルフテスト: `bash scripts/tests/run-bench-infra-tests.sh`（gcloud はスタブ）
-- **未検証**: 実 GCP での作成・自己削除・IAP 経由 SSH・c4 のディスク種別・近接配置との併用。
-  最初の実ランは人が手動で行い、直後に `verify-clean --all` で 0 件を確認してください
+- **実機で確認した**（c3-standard-8 を 2 台、同一ゾーン、IAP 経由 SSH、`BENCH_GCP_EXTERNAL_IP=none`）:
+  作成・IAP 経由 SSH・計測・回収・削除・`verify-clean`。以下は実機で分かった注意点
+  - 組織ポリシー（`constraints/compute.vmExternalIpAccess`）で外部 IP を付けられないプロジェクトがある。
+    その場合は `BENCH_GCP_EXTERNAL_IP=none` とし、VM 側の外向き通信（apt・GitHub・rustup）に Cloud NAT が要る
+  - ネットワーク（VPC・サブネット・ファイアウォール）と Cloud NAT は本スクリプトの対象外。
+    使う場合は `BENCH_GCP_NETWORK` / `BENCH_GCP_SUBNET` で指定する。ファイアウォールはサブネット内の通信と
+    IAP の tcp:22 だけを許可すればよい
+  - `create` 直後は VM が SSH を受け付けず `ssh` が 255 で失敗する。`create` と `measure` を分け、間に 60〜90 秒置くこと
+    （`run` を使う場合は `measure` 側の失敗を再試行する運用が要る。本スクリプトは待たない）
+  - `creationTimestamp.date("%s")` は小数秒付きで返るため、整数秒へ切り詰めて判定する
+- **未検証**: 自己削除（`--max-run-duration` の到達）・c4 のディスク種別・近接配置との併用

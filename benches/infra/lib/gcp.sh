@@ -177,6 +177,7 @@ bi_vm_deadline() { # <vm>
     --format='value(creationTimestamp.date("%s"),scheduling.maxRunDuration.seconds)')" ||
     bi_die 1 "${1} の稼働上限を取得できません"
   read -r created secs <<<"$out"
+  created="${created%%.*}" # 実機の gcloud は %s を小数秒付き（例 1797089433.898）で返すため整数秒へ切り詰める
   bi_require_match "${1} の作成時刻" "$created" '^[0-9]{9,11}$'
   bi_require_match "${1} の max-run-duration（秒）" "${secs:-}" '^[1-9][0-9]{0,6}$'
   printf '%d' $((created + secs))

@@ -359,7 +359,7 @@ def render(doc):
         raise InputError("chosen_stage に対応する段が JSON に無い")
     env = doc.get("environment", {})
     L = []
-    L.append("# A/A による MDE と S3 の Go 閾値（dev-box02）")
+    L.append("# A/A による MDE と S3 の Go 閾値（同一機 A/A）")
     L.append("")
     L.append("> 本ファイルは `aa-mde.sh render` が JSON（正本）から生成する。数値は手で書き写さない。")
     L.append("")
@@ -419,14 +419,14 @@ def render(doc):
     if a["target_reached"]:
         L.append("目標に到達したため追加措置なし。")
     else:
-        L.append("1. N を最大 60 まで増やす。2. 環境を締める（サーバと oha を taskset で別 CPU に固定。dev-box01 の負荷停止は人の作業）。"
+        L.append("1. N を最大 60 まで増やす。2. 環境を締める（サーバと oha を taskset で別 CPU に固定。同居する他 VM の負荷停止は人の作業）。"
                  "3. それでも届かなければ実測した 3xMDE を T とし、T 未満の項目は「判定不能（保留）」として No-Go と区別し、2 台構成（#1090・#1100）で再判定する。")
     L.append("")
     L.append("## 6. 同一機・同一物理ノードの限界")
     L.append("")
-    L.append("- dev-box02 は dev-box01 と同じ物理ノード上の VM。負荷生成とサーバが CPU・L3・メモリ帯域を奪い合い、VM 間通信は物理 NIC を通らず、PMU は制限される（`docs/design/bench-two-host-environment.md` 3 節）。")
-    L.append("- dev-box01 の負荷は dev-box02 の loadavg に現れない。手がかりは steal_pct だけ。")
-    L.append("- この MDE は dev-box02 でだけ有効。2 台構成では #1090 で求め直す。別ビルドのコード配置差は含まれないため、S3 の A/B では差が大きく出る側に偏りうる。")
+    L.append("- 計測機は物理ノードを他 VM と共有しうる VM。負荷生成とサーバが CPU・L3・メモリ帯域を奪い合い、VM 間通信は物理 NIC を通らず、PMU は制限される（`docs/design/bench-two-host-environment.md` 3 節）。")
+    L.append("- 同居する他 VM の負荷は計測機の loadavg に現れない。手がかりは steal_pct だけ。")
+    L.append("- この MDE は計測した環境（同一機・同一構成）でだけ有効。2 台構成では #1090 で求め直す。別ビルドのコード配置差は含まれないため、S3 の A/B では差が大きく出る側に偏りうる。")
     L.append("")
     L.append("## 7. S3 への引き継ぎ")
     L.append("")
