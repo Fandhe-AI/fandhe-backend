@@ -45,13 +45,19 @@ STUB
 chmod +x "${BIN}/gcloud"
 
 # 共通環境。PATH 先頭にスタブを置く（本物の gcloud より優先）。
+# 実際の計測の回収先。全テストの前後で一致することを最後に確かめる（作成・上書き・削除の検知）
+REAL="${ROOT}/benches/out/infra/rtest"
+snap_real() { if [[ -e "${REAL}" ]]; then find "${REAL}" -exec cksum {} + 2>/dev/null | sort; find "${REAL}" -type d | sort; else echo absent; fi; }
+REAL_BEFORE="$(snap_real)"
+# 回収先は一時ディレクトリへ隔離する（実際の計測の benches/out/infra/<run-id> に書き込まない・消さない）
+OUTB="${TMP}/out"
 runner() { # runner <env...> -- <args...>
-  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
     BENCH_RUN_ID=rtest "$@"
 }
 # バックグラウンド起動（$! が bash 本体の PID になる。bash 起動時に無視される SIGINT は perl で既定へ戻す）
 runner_bg() {
-  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+  env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
     BENCH_RUN_ID=rtest "$@" >/dev/null 2>&1 &
 }
 reset() { : >"${LOG}"; rm -f "${LOG}.vms"; }
@@ -180,6 +186,19 @@ reset
 runner STUB_MAX_RUN_SEC=none bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "稼働上限を取得できなければ fail-closed" test $? -ne 0
 
+# --- BENCH_SERVER_CMD の背景起動は ssh の出力を握らない（#1090 の実機で ssh が戻らなかった回帰） ---
+reset
+runner STUB_CREATED_AGO=13400 BENCH_SERVER_CMD='sleep 6' bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "BENCH_SERVER_CMD あり: measure 成功" test $? -eq 0
+srv_cmd="$(grep -- '--command=cd ~/fandhe-backend' "${LOG}" | grep nohup | head -1)"
+srv_cmd="${srv_cmd#*--command=}"
+check "BENCH_SERVER_CMD の起動コマンドを記録" test -n "${srv_cmd}"
+mkdir -p "${TMP}/home/fandhe-backend"
+t0=$SECONDS
+# ssh と同じく標準出力をパイプで受け、パイプが閉じるまで待つ。背景のサーバが出力を握れば 6 秒待たされる
+HOME="${TMP}/home" bash -c "${srv_cmd}" | cat >/dev/null
+check "サーバの背景起動は即座に戻る（出力を握らない）" test $((SECONDS - t0)) -lt 4
+
 # --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
 cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }
 cleanup_once() { test "$(grep -c 'instances delete fandhe-bench-rtest-server' "${LOG}")" -eq 1; }
@@ -249,6 +268,45 @@ check "verify-clean: 0 件で exit 0" test $? -eq 0
 reset
 runner bash "${RUN}" verify-clean --all >/dev/null 2>&1
 check "verify-clean --all: 0 件で exit 0" test $? -eq 0
+# 一覧の取得失敗（認証切れ等）を 0 件として扱わない（#1090 の実機で認証が切れた）
+for kind in "instances list" "disks list" "addresses list" "resource-policies list"; do
+  reset
+  runner STUB_FAIL_ON="${kind}" bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+  check "verify-clean: ${kind} の失敗は非 0（fail-closed）" test $? -ne 0
+  reset
+  runner STUB_FAIL_ON="${kind}" bash "${RUN}" verify-clean --all >/dev/null 2>&1
+  check "verify-clean --all: ${kind} の失敗は非 0（fail-closed）" test $? -ne 0
+done
+reset
+err="$(runner STUB_FAIL_ON="instances list" bash "${RUN}" destroy rtest 2>&1 >/dev/null)"
+check "destroy: 検索失敗時に「VM はありません」と言わない" bash -c "! grep -q 'VM はありません' <<<\"\${1}\"" _ "${err}"
+
+# --- measure の出力回収の失敗を成功扱いしない・前回の出力を残さない ---
+OUTD="${OUTB}/rtest"
+reset
+mkdir -p "${OUTD}" && echo stale >"${OUTD}/client.out" && echo stale >"${OUTD}/server.log"
+runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-client:client.out" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: client.out を回収できなければ非 0" test $? -ne 0
+check "measure: 前回の client.out を残さない" test ! -e "${OUTD}/client.out"
+reset
+runner STUB_CREATED_AGO=13400 BENCH_SERVER_CMD='true' STUB_FAIL_ON="compute scp fandhe-bench-rtest-server:server.log" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: サーバコマンドありで server.log を回収できなければ非 0" test $? -ne 0
+reset
+runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-server:server.log" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: サーバコマンドなしなら server.log が無くても成功" test $? -eq 0
+rm -rf "${OUTD}"
+
+# --- 回収先の隔離: 既定の benches/out/infra/<run-id> に触れない（PR #1192 のレビュー指摘） ---
+reset
+runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "BENCH_INFRA_OUT_BASE: 指定先へ回収する" test -d "${OUTB}/rtest"
+check "既定の回収先（benches/out/infra/rtest）を作成・変更・削除しない（全テスト通し）" test "$(snap_real)" = "${REAL_BEFORE}"
+reset
+runner BENCH_INFRA_OUT_BASE="relative/out" STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "BENCH_INFRA_OUT_BASE: 相対パスは exit 2" test $? -eq 2
+reset
+runner BENCH_INFRA_OUT_BASE="${TMP}/../x" STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "BENCH_INFRA_OUT_BASE: .. を含むパスは exit 2" test $? -eq 2
 reset
 : >"${LOG}.vms"
 runner bash "${RUN}" destroy rtest >/dev/null 2>&1

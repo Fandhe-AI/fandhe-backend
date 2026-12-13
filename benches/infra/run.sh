@@ -24,7 +24,9 @@ USAGE
 }
 
 MIN_LIFE_SEC=150 # 計測開始に要する VM の最小残り寿命（回収の余裕 120 秒 + 実行 30 秒）
-OUT_BASE="$REPO_ROOT/benches/out/infra"
+# 回収先。セルフテストは一時ディレクトリを指定し、実際の計測の成果物（同じ run-id）を上書き・削除しない
+OUT_BASE="${BENCH_INFRA_OUT_BASE:-$REPO_ROOT/benches/out/infra}"
+[[ "$OUT_BASE" == /* && "$OUT_BASE" != *..* ]] || bi_die 2 "BENCH_INFRA_OUT_BASE は .. を含まない絶対パスにしてください: ${OUT_BASE}"
 CLEANUP_DONE=0
 KEEP_ON_SUCCESS=0 # 1 なら正常終了時は資源を残す（単独 create 用。失敗・中断時は常に削除）
 WATCHDOG_PID=""
@@ -133,7 +135,8 @@ cmd_measure() {
   srv="$(bi_vm_name "$id" server)"
   cli="$(bi_vm_name "$id" client)"
   local out="$OUT_BASE/$id"
-  ((BI_DRY_RUN)) || mkdir -p "$out"
+  # 同じ run-id で measure を繰り返すとき、回収に失敗した前回の出力を今回のものと取り違えないよう先に消す
+  ((BI_DRY_RUN)) || { mkdir -p "$out" && rm -f "$out/client.out" "$out/server.log"; }
 
   local server_ip
   server_ip="$(bi_gc_out compute instances describe "$srv" --zone "$BENCH_GCP_ZONE" \
@@ -163,7 +166,9 @@ cmd_measure() {
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
-    gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
+    # 背景化するのは nohup だけにする。`cd && nohup ... &` だとリスト全体がサブシェルで背景化され、
+    # そのサブシェルが ssh の標準出力を握ったままになり、ssh がサーバの終了まで戻らない（#1090 の実機で判明）
+    gc_ssh "$srv" "cd ~/fandhe-backend || exit 1; nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
   fi
   if ((${#client_cmd[@]} > 0)); then
     local joined
@@ -183,9 +188,15 @@ cmd_measure() {
       }
       gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
     fi
-    # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）
-    gc_scp_from "$cli" client.out "$out/client.out" || true
-    gc_scp_from "$srv" server.log "$out/server.log" || true
+    # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）。回収の失敗は計測成功として扱わない
+    # （#1090 の実機で、認証切れで回収できないまま rc=0 になり、前回の出力が残って取り違えかけた）
+    gc_scp_from "$cli" client.out "$out/client.out" ||
+      { bi_log "client.out を回収できません（VM 上の ~/client.out は VM の削除まで残る）"; ((rc != 0)) || rc=1; }
+    # server.log はサーバコマンドを起動したときだけ存在する。無ければ回収の失敗は問わない
+    if ! gc_scp_from "$srv" server.log "$out/server.log" && [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
+      bi_log "server.log を回収できません"
+      ((rc != 0)) || rc=1
+    fi
     return "$rc"
   fi
   gc_scp_from "$srv" server.log "$out/server.log" || true
