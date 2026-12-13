@@ -283,8 +283,11 @@ runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-clien
 check "measure: client.out を回収できなければ非 0" test $? -ne 0
 check "measure: 前回の client.out を残さない" test ! -e "${OUTD}/client.out"
 reset
+runner STUB_CREATED_AGO=13400 BENCH_SERVER_CMD='true' STUB_FAIL_ON="compute scp fandhe-bench-rtest-server:server.log" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: サーバコマンドありで server.log を回収できなければ非 0" test $? -ne 0
+reset
 runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-server:server.log" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
-check "measure: server.log を回収できなければ非 0" test $? -ne 0
+check "measure: サーバコマンドなしなら server.log が無くても成功" test $? -eq 0
 rm -rf "${OUTD}"
 reset
 : >"${LOG}.vms"

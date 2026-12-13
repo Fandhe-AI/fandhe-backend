@@ -190,8 +190,11 @@ cmd_measure() {
     # （#1090 の実機で、認証切れで回収できないまま rc=0 になり、前回の出力が残って取り違えかけた）
     gc_scp_from "$cli" client.out "$out/client.out" ||
       { bi_log "client.out を回収できません（VM 上の ~/client.out は VM の削除まで残る）"; ((rc != 0)) || rc=1; }
-    gc_scp_from "$srv" server.log "$out/server.log" ||
-      { bi_log "server.log を回収できません"; ((rc != 0)) || rc=1; }
+    # server.log はサーバコマンドを起動したときだけ存在する。無ければ回収の失敗は問わない
+    if ! gc_scp_from "$srv" server.log "$out/server.log" && [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
+      bi_log "server.log を回収できません"
+      ((rc != 0)) || rc=1
+    fi
     return "$rc"
   fi
   gc_scp_from "$srv" server.log "$out/server.log" || true
