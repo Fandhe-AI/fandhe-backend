@@ -95,6 +95,8 @@ S = 2・L = 6（L / S = 3）が条件を満たす唯一の整数解に近く（S
 
 **A の実機確認の結果（再 smoke、`benches/reports/issue1107-s3-resmoke.md`）**: gate 3 経路と 404 は全セッションで飽和した（サーバ CPU 約 99.7%・負荷生成約 50%）。413・400（reconnect_each）はサーバ CPU が約 94.5% で止まって未飽和だった。負荷生成 CPU は約 65% で条件を満たしており、上の 1〜3（負荷生成の能力不足への対処）の前提に当たらない。次の一手は同レポートの 0.2 節。
 
+**413・400 の診断（`benches/reports/issue1107-s3-m5-reconnect-diag.md`）**: 原因は `reject-server` の accept ループが `#[tokio::main]` の main スレッド（worker ではない）で回り、接続を張り直すたびの受け渡しでサーバのコアが約 5% 空くこと。負荷生成の容量・IRQ・TIME_WAIT は原因ではなかった。accept ループを worker に載せると 413・400・分母とも飽和した（閾値は不変）。診断のスクリプトは `diag/`。
+
 M5 の飽和判定の閾値（95% / 70%）は変えない。`reject-server` のワーカ数は taskset の CPU 数に追従する（`bench-reject.sh` の `eff_threads` は負荷生成側の CPU 数）。
 サーバを 1 物理コア（2 vCPU）に置くと M5 の絶対 RPS は下がるが、M5 は項目間の相対比較であり、基準腕も同じ条件で測るため比は保たれる想定（これも実機未確認）。
 
