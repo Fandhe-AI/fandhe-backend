@@ -1,0 +1,8434 @@
+{
+ "analysis": {
+  "boot_iters": 10000,
+  "decision_rule": "go = 前提を満たし、主指標の改善幅 >= T_used、かつ非退行（悪化 < MDE_run）。T_used = max(T_run, T_ref)、T_run = 3 x MDE_run（0.5% 刻み・最小 1 刻み）。区間は判定に使わない。",
+  "go_factor": 3.0,
+  "judge_point": "w1c256",
+  "rounds_m13": 3,
+  "rounds_m5": 3,
+  "rules_version": "1",
+  "seed": "1107",
+  "t_ref": {
+   "machine_cpu_us_per_req": 0.045,
+   "p99_ms": 0.115,
+   "rps": 0.055,
+   "server_cpu_us_per_req": 0.05
+  },
+  "t_ref_note": "#1073 の同点・同指標の T（使用可のもの）を下限として使う",
+  "t_step": 0.005,
+  "t_target": 0.05,
+  "worker_util_min": 0.9
+ },
+ "arms": {
+  "base": {
+   "ac18": {
+    "configs": [
+     "pass:none",
+     "pass:cors",
+     "pass:compression",
+     "pass:cors,compression"
+    ],
+    "status": "pass"
+   },
+   "build": {
+    "codegen_units": 16,
+    "lto": "fat",
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "config_dump": {
+    "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+    "golden_test": "pass",
+    "limits": {
+     "http_default_max_body_bytes": 1048576,
+     "keep_alive": true,
+     "max_body_bytes": 1048576,
+     "max_chunk_count": 16384,
+     "max_chunk_line_bytes": 256,
+     "max_connection_lifetime_ms": 300000,
+     "max_connections": 10000,
+     "max_cookie_count": 100,
+     "max_cookie_string_bytes": 8192,
+     "max_form_bytes": 8192,
+     "max_form_pairs": 256,
+     "max_header_bytes": 16384,
+     "max_header_count": 100,
+     "max_query_bytes": 8192,
+     "max_query_pairs": 256,
+     "max_requests_per_connection": 1000,
+     "read_timeout_ms": 30000,
+     "rebind_backlog_drain_limit": 1024,
+     "shutdown_grace_period_ms": 30000,
+     "streaming_channel_capacity": 8,
+     "write_timeout_ms": 30000
+    },
+    "print_limits": "matched",
+    "setter_calls": "none",
+    "status": "matched"
+   },
+   "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+   "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+   "patches": [],
+   "reject_load_sha256": "9a52384559ec513db9883b789dffac78b9978246c2accb106e8f9fcaf67fa51c",
+   "reject_server_sha256": "9dd694ecd1b05aa7dfedb09ce3043b1fbe645ac4121fba69b80f54b49b1eac0f",
+   "tested": {
+    "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+    "reject_server_sha256": "9dd694ecd1b05aa7dfedb09ce3043b1fbe645ac4121fba69b80f54b49b1eac0f"
+   }
+  },
+  "base-aa": {
+   "ac18": {
+    "configs": [
+     "pass:none",
+     "pass:cors",
+     "pass:compression",
+     "pass:cors,compression"
+    ],
+    "status": "pass"
+   },
+   "build": {
+    "codegen_units": 16,
+    "lto": "fat",
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "config_dump": {
+    "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+    "golden_test": "pass",
+    "limits": {
+     "http_default_max_body_bytes": 1048576,
+     "keep_alive": true,
+     "max_body_bytes": 1048576,
+     "max_chunk_count": 16384,
+     "max_chunk_line_bytes": 256,
+     "max_connection_lifetime_ms": 300000,
+     "max_connections": 10000,
+     "max_cookie_count": 100,
+     "max_cookie_string_bytes": 8192,
+     "max_form_bytes": 8192,
+     "max_form_pairs": 256,
+     "max_header_bytes": 16384,
+     "max_header_count": 100,
+     "max_query_bytes": 8192,
+     "max_query_pairs": 256,
+     "max_requests_per_connection": 1000,
+     "read_timeout_ms": 30000,
+     "rebind_backlog_drain_limit": 1024,
+     "shutdown_grace_period_ms": 30000,
+     "streaming_channel_capacity": 8,
+     "write_timeout_ms": 30000
+    },
+    "print_limits": "matched",
+    "setter_calls": "none",
+    "status": "matched"
+   },
+   "copy_of": "base",
+   "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+   "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+   "patches": [],
+   "reject_load_sha256": "9a52384559ec513db9883b789dffac78b9978246c2accb106e8f9fcaf67fa51c",
+   "reject_server_sha256": "9dd694ecd1b05aa7dfedb09ce3043b1fbe645ac4121fba69b80f54b49b1eac0f",
+   "tested": {
+    "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+    "reject_server_sha256": "9dd694ecd1b05aa7dfedb09ce3043b1fbe645ac4121fba69b80f54b49b1eac0f"
+   }
+  },
+  "derived-flags": {
+   "ac18": {
+    "configs": [
+     "pass:none",
+     "pass:cors",
+     "pass:compression",
+     "pass:cors,compression"
+    ],
+    "status": "pass"
+   },
+   "build": {
+    "codegen_units": 16,
+    "lto": "fat",
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "config_dump": {
+    "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+    "golden_test": "pass",
+    "limits": {
+     "http_default_max_body_bytes": 1048576,
+     "keep_alive": true,
+     "max_body_bytes": 1048576,
+     "max_chunk_count": 16384,
+     "max_chunk_line_bytes": 256,
+     "max_connection_lifetime_ms": 300000,
+     "max_connections": 10000,
+     "max_cookie_count": 100,
+     "max_cookie_string_bytes": 8192,
+     "max_form_bytes": 8192,
+     "max_form_pairs": 256,
+     "max_header_bytes": 16384,
+     "max_header_count": 100,
+     "max_query_bytes": 8192,
+     "max_query_pairs": 256,
+     "max_requests_per_connection": 1000,
+     "read_timeout_ms": 30000,
+     "rebind_backlog_drain_limit": 1024,
+     "shutdown_grace_period_ms": 30000,
+     "streaming_channel_capacity": 8,
+     "write_timeout_ms": 30000
+    },
+    "print_limits": "matched",
+    "setter_calls": "none",
+    "status": "matched"
+   },
+   "core_bench_sha256": "de65adcc4df9b6ec4ab0a4d937d6472e7def3fec2726d412a4ecf7e10c81f540",
+   "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+   "patches": [
+    {
+     "name": "derived-flags.patch",
+     "sha256": "e0e8d30b3225d7e7ffea2ff5e4e71f867268b72cbb866066e2a09e949a4d70da"
+    }
+   ],
+   "reject_load_sha256": "9a52384559ec513db9883b789dffac78b9978246c2accb106e8f9fcaf67fa51c",
+   "reject_server_sha256": "f6ea282cbd45dd0cfce005984ee246597b9859065444c1226da9a7be6d42fded",
+   "tested": {
+    "core_bench_sha256": "de65adcc4df9b6ec4ab0a4d937d6472e7def3fec2726d412a4ecf7e10c81f540",
+    "reject_server_sha256": "f6ea282cbd45dd0cfce005984ee246597b9859065444c1226da9a7be6d42fded"
+   }
+  },
+  "s3-time": {
+   "ac18": {
+    "configs": [
+     "pass:none",
+     "pass:cors",
+     "pass:compression",
+     "pass:cors,compression"
+    ],
+    "status": "pass"
+   },
+   "build": {
+    "codegen_units": 16,
+    "lto": "fat",
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "config_dump": {
+    "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+    "golden_test": "pass",
+    "limits": {
+     "http_default_max_body_bytes": 1048576,
+     "keep_alive": true,
+     "max_body_bytes": 1048576,
+     "max_chunk_count": 16384,
+     "max_chunk_line_bytes": 256,
+     "max_connection_lifetime_ms": 300000,
+     "max_connections": 10000,
+     "max_cookie_count": 100,
+     "max_cookie_string_bytes": 8192,
+     "max_form_bytes": 8192,
+     "max_form_pairs": 256,
+     "max_header_bytes": 16384,
+     "max_header_count": 100,
+     "max_query_bytes": 8192,
+     "max_query_pairs": 256,
+     "max_requests_per_connection": 1000,
+     "read_timeout_ms": 30000,
+     "rebind_backlog_drain_limit": 1024,
+     "shutdown_grace_period_ms": 30000,
+     "streaming_channel_capacity": 8,
+     "write_timeout_ms": 30000
+    },
+    "print_limits": "matched",
+    "setter_calls": "none",
+    "status": "matched"
+   },
+   "core_bench_sha256": "9790010230dbb137f31b4338f068c2943c768b4feaf65c24156626bc176c9430",
+   "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+   "patches": [
+    {
+     "name": "00-baseline-instrument.patch",
+     "sha256": "3c56a37c0ba8cced24918bca45cf36d48a5ddaae80eeb5cdc196ae94c68fe917"
+    },
+    {
+     "name": "01-share-now.patch",
+     "sha256": "2917174fae78f724a88826a46135c36f2dfd8c1a5bf766a826713cfda0d6ce84"
+    }
+   ],
+   "reject_load_sha256": "9a52384559ec513db9883b789dffac78b9978246c2accb106e8f9fcaf67fa51c",
+   "reject_server_sha256": "8117ce66fa4582e40415a477c75d9632a835f421fdb825ca7be221edeaf25b75",
+   "tested": {
+    "core_bench_sha256": "9790010230dbb137f31b4338f068c2943c768b4feaf65c24156626bc176c9430",
+    "reject_server_sha256": "8117ce66fa4582e40415a477c75d9632a835f421fdb825ca7be221edeaf25b75"
+   }
+  },
+  "sync-direct": {
+   "ac18": {
+    "configs": [
+     "pass:none",
+     "pass:cors",
+     "pass:compression",
+     "pass:cors,compression"
+    ],
+    "status": "pass"
+   },
+   "build": {
+    "codegen_units": 16,
+    "lto": "fat",
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "config_dump": {
+    "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+    "golden_test": "pass",
+    "limits": {
+     "http_default_max_body_bytes": 1048576,
+     "keep_alive": true,
+     "max_body_bytes": 1048576,
+     "max_chunk_count": 16384,
+     "max_chunk_line_bytes": 256,
+     "max_connection_lifetime_ms": 300000,
+     "max_connections": 10000,
+     "max_cookie_count": 100,
+     "max_cookie_string_bytes": 8192,
+     "max_form_bytes": 8192,
+     "max_form_pairs": 256,
+     "max_header_bytes": 16384,
+     "max_header_count": 100,
+     "max_query_bytes": 8192,
+     "max_query_pairs": 256,
+     "max_requests_per_connection": 1000,
+     "read_timeout_ms": 30000,
+     "rebind_backlog_drain_limit": 1024,
+     "shutdown_grace_period_ms": 30000,
+     "streaming_channel_capacity": 8,
+     "write_timeout_ms": 30000
+    },
+    "print_limits": "matched",
+    "setter_calls": "none",
+    "status": "matched"
+   },
+   "core_bench_sha256": "0b01b4d8a97c5a9f28a1c5201cd85571e03be82d41c8299890537294841b579a",
+   "lock_sha256": "ea64141daf8a9748c561b785b9b2be40faa6bf7ed7ea6222983ac26306d2a793",
+   "patches": [
+    {
+     "name": "1104-sync-direct.patch",
+     "sha256": "f6e214641e1cca0720f21c450ba75ebf5ed43c0261d89039b816cbaec07aa37c"
+    }
+   ],
+   "reject_load_sha256": "9ffd1718ea9206352afaf28650443cef3956e048ee482f467923a107e7134aec",
+   "reject_server_sha256": "b237a5016ae39c5e9fe4c57e8e36f3e09e48c4e5555e326a4ff31d7f7f8cc25d",
+   "tested": {
+    "core_bench_sha256": "0b01b4d8a97c5a9f28a1c5201cd85571e03be82d41c8299890537294841b579a",
+    "reject_server_sha256": "b237a5016ae39c5e9fe4c57e8e36f3e09e48c4e5555e326a4ff31d7f7f8cc25d"
+   }
+  }
+ },
+ "environment": {
+  "arch": "x86_64",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+  "governor": "n/a",
+  "jq": "jq-1.7",
+  "kernel": "7.0.0-1021-gcp",
+  "ncpu": 8,
+  "oha": "oha 1.15.0",
+  "quiesce_load1_max": "1.0",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "somaxconn": "4096",
+  "tokio": "1.54.1",
+  "ulimit_n": "1048576",
+  "virtualization": "bare-metal-or-unknown"
+ },
+ "excluded": {
+  "base": {
+   "w1c256:machine_cpu_us_per_req": {},
+   "w1c256:p99_ms": {},
+   "w1c256:rps": {},
+   "w1c256:rss_hwm_kib": {},
+   "w1c256:server_cpu_us_per_req": {}
+  },
+  "base-aa": {
+   "w1c256:machine_cpu_us_per_req": {},
+   "w1c256:p99_ms": {},
+   "w1c256:rps": {},
+   "w1c256:rss_hwm_kib": {},
+   "w1c256:server_cpu_us_per_req": {}
+  },
+  "derived-flags": {
+   "w1c256:machine_cpu_us_per_req": {},
+   "w1c256:p99_ms": {},
+   "w1c256:rps": {},
+   "w1c256:rss_hwm_kib": {},
+   "w1c256:server_cpu_us_per_req": {}
+  },
+  "s3-time": {
+   "w1c256:machine_cpu_us_per_req": {},
+   "w1c256:p99_ms": {},
+   "w1c256:rps": {},
+   "w1c256:rss_hwm_kib": {},
+   "w1c256:server_cpu_us_per_req": {}
+  },
+  "sync-direct": {
+   "w1c256:machine_cpu_us_per_req": {},
+   "w1c256:p99_ms": {},
+   "w1c256:rps": {},
+   "w1c256:rss_hwm_kib": {},
+   "w1c256:server_cpu_us_per_req": {}
+  }
+ },
+ "harness": {
+  "blocked_events": 0,
+  "commit": "3f6caa20504c9333bfdca8c11b96d9029ed190fd",
+  "conns_list": "256",
+  "dirty": false,
+  "duration_s": "10",
+  "loadgen_cpus": "4-7",
+  "m5_duration_s": "10",
+  "m5_paths": "gate_401 gate_403 gate_429 not_found_404 payload_too_large_413 malformed_400",
+  "m5_sweep": "128 256",
+  "m5_warmup_s": "3",
+  "rounds_m13": 3,
+  "rounds_m5": 3,
+  "seed": "1107",
+  "server_cpus": "0-3",
+  "warmup_s": "2",
+  "workers_list": "1 2"
+ },
+ "items": [
+  {
+   "arm": "derived-flags",
+   "checks": [],
+   "id": "derived-flags",
+   "issue": 1103,
+   "name": "導出フラグ分岐",
+   "primary": {
+    "ci95": [
+     0.9796158088798371,
+     1.0506862739828615
+    ],
+    "improvement": -0.005819045334165551,
+    "mde_run": 0.030161303126881034,
+    "metric": "m13:w1c256:server_cpu_us_per_req",
+    "ratio": 1.0058190453341656,
+    "t_ref": 0.05,
+    "t_run": 0.095,
+    "t_used": 0.095
+   },
+   "reasons": [
+    "改善幅 -0.58% が T_used 9.50% 未満で、T_run 9.50% が目標 5% を超えるため判定不能（保留）"
+   ],
+   "verdict": "undeterminable"
+  },
+  {
+   "arm": "sync-direct",
+   "checks": [],
+   "id": "sync-direct",
+   "issue": 1104,
+   "name": "同期ハンドラの直接呼び出し",
+   "primary": {
+    "ci95": [
+     0.9700350796115756,
+     1.0177165456814077
+    ],
+    "improvement": 0.0094688125629252,
+    "mde_run": 0.030161303126881034,
+    "metric": "m13:w1c256:server_cpu_us_per_req",
+    "ratio": 0.9905311874370748,
+    "t_ref": 0.05,
+    "t_run": 0.095,
+    "t_used": 0.095
+   },
+   "reasons": [
+    "改善幅 0.95% が T_used 9.50% 未満で、T_run 9.50% が目標 5% を超えるため判定不能（保留）"
+   ],
+   "verdict": "undeterminable"
+  },
+  {
+   "arm": "s3-time",
+   "checks": [],
+   "id": "s3-time",
+   "issue": 1105,
+   "name": "時刻取得の削減",
+   "primary": {
+    "ci95": [
+     1.0044243163365716,
+     1.051729210231291
+    ],
+    "improvement": -0.01831665306776964,
+    "mde_run": 0.030161303126881034,
+    "metric": "m13:w1c256:server_cpu_us_per_req",
+    "ratio": 1.0183166530677696,
+    "t_ref": 0.05,
+    "t_run": 0.095,
+    "t_used": 0.095
+   },
+   "reasons": [
+    "改善幅 -1.83% が T_used 9.50% 未満で、T_run 9.50% が目標 5% を超えるため判定不能（保留）"
+   ],
+   "verdict": "undeterminable"
+  },
+  {
+   "evidence": "serialize の取り分の上限 ÷ CPU/req = 0.67%（ワーカ 1）・0.89%（ワーカ 2）",
+   "id": "preserialize",
+   "issue": 1106,
+   "name": "応答の事前直列化",
+   "reason": "取り分の上限が CPU/req の 1% 未満で判断基準を満たさないため実施しない（スパイクなし）",
+   "source": "benches/reports/issue1106-s3-preserialize-decision.md",
+   "status": "not_performed"
+  }
+ ],
+ "m1_saturation": {
+  "base": {
+   "conditions": {
+    "errors": {
+     "conn_errors": 0,
+     "met": true,
+     "non_2xx": 0,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70,
+     "value": 23.48
+    },
+    "rps_growth": {
+     "compared_with_connections": 256,
+     "met": false,
+     "op": "lt",
+     "threshold": 2,
+     "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+     "value": null
+    },
+    "server_cpu": {
+     "met": false,
+     "op": "ge",
+     "threshold": 95,
+     "value": 36.13
+    }
+   },
+   "status": "unsaturated",
+   "unsaturated_reasons": [
+    "server_cpu",
+    "rps_growth"
+   ]
+  },
+  "base-aa": {
+   "conditions": {
+    "errors": {
+     "conn_errors": 0,
+     "met": true,
+     "non_2xx": 0,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70,
+     "value": 23.49
+    },
+    "rps_growth": {
+     "compared_with_connections": 256,
+     "met": false,
+     "op": "lt",
+     "threshold": 2,
+     "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+     "value": null
+    },
+    "server_cpu": {
+     "met": false,
+     "op": "ge",
+     "threshold": 95,
+     "value": 36.35
+    }
+   },
+   "status": "unsaturated",
+   "unsaturated_reasons": [
+    "server_cpu",
+    "rps_growth"
+   ]
+  },
+  "derived-flags": {
+   "conditions": {
+    "errors": {
+     "conn_errors": 0,
+     "met": true,
+     "non_2xx": 0,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70,
+     "value": 23.14
+    },
+    "rps_growth": {
+     "compared_with_connections": 256,
+     "met": false,
+     "op": "lt",
+     "threshold": 2,
+     "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+     "value": null
+    },
+    "server_cpu": {
+     "met": false,
+     "op": "ge",
+     "threshold": 95,
+     "value": 35.57
+    }
+   },
+   "status": "unsaturated",
+   "unsaturated_reasons": [
+    "server_cpu",
+    "rps_growth"
+   ]
+  },
+  "s3-time": {
+   "conditions": {
+    "errors": {
+     "conn_errors": 0,
+     "met": true,
+     "non_2xx": 0,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70,
+     "value": 23.07
+    },
+    "rps_growth": {
+     "compared_with_connections": 256,
+     "met": false,
+     "op": "lt",
+     "threshold": 2,
+     "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+     "value": null
+    },
+    "server_cpu": {
+     "met": false,
+     "op": "ge",
+     "threshold": 95,
+     "value": 35.12
+    }
+   },
+   "status": "unsaturated",
+   "unsaturated_reasons": [
+    "server_cpu",
+    "rps_growth"
+   ]
+  },
+  "sync-direct": {
+   "conditions": {
+    "errors": {
+     "conn_errors": 0,
+     "met": true,
+     "non_2xx": 0,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70,
+     "value": 23.6
+    },
+    "rps_growth": {
+     "compared_with_connections": 256,
+     "met": false,
+     "op": "lt",
+     "threshold": 2,
+     "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+     "value": null
+    },
+    "server_cpu": {
+     "met": false,
+     "op": "ge",
+     "threshold": 95,
+     "value": 35.86
+    }
+   },
+   "status": "unsaturated",
+   "unsaturated_reasons": [
+    "server_cpu",
+    "rps_growth"
+   ]
+  }
+ },
+ "m5_sessions": [
+  {
+   "arm": "sync-direct",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.67,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.993,
+     "rps": 493197.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.84
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.02
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.81
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.29,
+       "non_2xx": 0,
+       "rps": 474136.3,
+       "server_cpu_pct": 92
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.84,
+       "non_2xx": 0,
+       "rps": 493197.2,
+       "server_cpu_pct": 94.81
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.49,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.007,
+     "rps": 499886.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.32
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.47
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.75
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.27,
+       "non_2xx": 0,
+       "rps": 483105.6,
+       "server_cpu_pct": 91.39
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.32,
+       "non_2xx": 0,
+       "rps": 499886.3,
+       "server_cpu_pct": 93.75
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.61,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 495246,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.17
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.24
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.5
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.04,
+       "non_2xx": 0,
+       "rps": 475118.7,
+       "server_cpu_pct": 91.98
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.17,
+       "non_2xx": 0,
+       "rps": 495246,
+       "server_cpu_pct": 94.5
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.59,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.001,
+     "rps": 496966.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.72
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.89
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.47
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.67,
+       "non_2xx": 0,
+       "rps": 478363.5,
+       "server_cpu_pct": 92.09
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.72,
+       "non_2xx": 0,
+       "rps": 496966.3,
+       "server_cpu_pct": 94.47
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 27,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 99262,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.51
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.09
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.72
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.22,
+       "non_2xx": 0,
+       "rps": 98187.8,
+       "server_cpu_pct": 65.95
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.51,
+       "non_2xx": 0,
+       "rps": 99262,
+       "server_cpu_pct": 66.72
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.57,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 0.996,
+     "rps": 99390.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.08
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.2
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.78
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.42,
+       "non_2xx": 0,
+       "rps": 98210.1,
+       "server_cpu_pct": 64.61
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.08,
+       "non_2xx": 0,
+       "rps": 99390.3,
+       "server_cpu_pct": 65.78
+      }
+     ]
+    }
+   ],
+   "session": 0
+  },
+  {
+   "arm": "s3-time",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.62,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.992,
+     "rps": 493228.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.17
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.99
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.2
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.62,
+       "non_2xx": 0,
+       "rps": 474320.1,
+       "server_cpu_pct": 91.69
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.17,
+       "non_2xx": 0,
+       "rps": 493228.6,
+       "server_cpu_pct": 94.2
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.45,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.01,
+     "rps": 502588.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.16
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.98
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.85
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.47,
+       "non_2xx": 0,
+       "rps": 483335.5,
+       "server_cpu_pct": 91.36
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.16,
+       "non_2xx": 0,
+       "rps": 502588.9,
+       "server_cpu_pct": 93.85
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.6,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.993,
+     "rps": 493723.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.42
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.42
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.08
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.44,
+       "non_2xx": 0,
+       "rps": 477386.9,
+       "server_cpu_pct": 91.61
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.42,
+       "non_2xx": 0,
+       "rps": 493723.8,
+       "server_cpu_pct": 94.08
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.55,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.999,
+     "rps": 497039.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.66
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.43
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.9
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.09,
+       "non_2xx": 0,
+       "rps": 480544.6,
+       "server_cpu_pct": 91.55
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.66,
+       "non_2xx": 0,
+       "rps": 497039.7,
+       "server_cpu_pct": 93.9
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.93,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 1.001,
+     "rps": 100326.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.1
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.54
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 67.52
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.39,
+       "non_2xx": 0,
+       "rps": 98807.2,
+       "server_cpu_pct": 66.4
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.1,
+       "non_2xx": 0,
+       "rps": 100326.5,
+       "server_cpu_pct": 67.52
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.53,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1,
+     "rps": 100230.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.14
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.21
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.39
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.32,
+       "non_2xx": 0,
+       "rps": 99028.1,
+       "server_cpu_pct": 65.4
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.14,
+       "non_2xx": 0,
+       "rps": 100230.6,
+       "server_cpu_pct": 66.39
+      }
+     ]
+    }
+   ],
+   "session": 1
+  },
+  {
+   "arm": "base",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.65,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.985,
+     "rps": 492696.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.84
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.12
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.44
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.27,
+       "non_2xx": 0,
+       "rps": 473208,
+       "server_cpu_pct": 91.89
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.84,
+       "non_2xx": 0,
+       "rps": 492696.9,
+       "server_cpu_pct": 94.44
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.48,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.002,
+     "rps": 501216.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.29
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.03
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.86
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.62,
+       "non_2xx": 0,
+       "rps": 481796.3,
+       "server_cpu_pct": 91.45
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.29,
+       "non_2xx": 0,
+       "rps": 501216.6,
+       "server_cpu_pct": 93.86
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.62,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 495550,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.54
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.18
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.71
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.1,
+       "non_2xx": 0,
+       "rps": 475654,
+       "server_cpu_pct": 91.94
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.54,
+       "non_2xx": 0,
+       "rps": 495550,
+       "server_cpu_pct": 94.71
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.58,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 495598.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.97
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.64
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.13
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.95,
+       "non_2xx": 0,
+       "rps": 478215.2,
+       "server_cpu_pct": 91.85
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.97,
+       "non_2xx": 0,
+       "rps": 495598.8,
+       "server_cpu_pct": 94.13
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.83,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.992,
+     "rps": 99362.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.45
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.6
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.34
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.07,
+       "non_2xx": 0,
+       "rps": 98766.6,
+       "server_cpu_pct": 65.83
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.45,
+       "non_2xx": 0,
+       "rps": 99362.1,
+       "server_cpu_pct": 66.34
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.49,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 99928.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.88
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.56
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.83
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.12,
+       "non_2xx": 0,
+       "rps": 99367.8,
+       "server_cpu_pct": 64.91
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.88,
+       "non_2xx": 0,
+       "rps": 99928.5,
+       "server_cpu_pct": 65.83
+      }
+     ]
+    }
+   ],
+   "session": 2
+  },
+  {
+   "arm": "base-aa",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.64,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.994,
+     "rps": 493939.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.97
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.55
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.53
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.24,
+       "non_2xx": 0,
+       "rps": 472431,
+       "server_cpu_pct": 91.89
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.97,
+       "non_2xx": 0,
+       "rps": 493939.1,
+       "server_cpu_pct": 94.53
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.45,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.009,
+     "rps": 501672.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.52
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.97
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.6
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.44,
+       "non_2xx": 0,
+       "rps": 482535.5,
+       "server_cpu_pct": 91.34
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.52,
+       "non_2xx": 0,
+       "rps": 501672.1,
+       "server_cpu_pct": 93.6
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.58,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 496270.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.02
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.4
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.17
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.19,
+       "non_2xx": 0,
+       "rps": 475354.8,
+       "server_cpu_pct": 92.06
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.02,
+       "non_2xx": 0,
+       "rps": 496270.2,
+       "server_cpu_pct": 94.17
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.55,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1,
+     "rps": 496886.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.04
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.18
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.06
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.04,
+       "non_2xx": 0,
+       "rps": 481562.1,
+       "server_cpu_pct": 91.9
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.04,
+       "non_2xx": 0,
+       "rps": 496886.3,
+       "server_cpu_pct": 94.06
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.91,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.993,
+     "rps": 99301.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.41
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.08
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.5
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 92.97,
+       "non_2xx": 0,
+       "rps": 98236,
+       "server_cpu_pct": 65.85
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.41,
+       "non_2xx": 0,
+       "rps": 99301.1,
+       "server_cpu_pct": 66.5
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.52,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 0.997,
+     "rps": 99714.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.74
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.58
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.73
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.14,
+       "non_2xx": 0,
+       "rps": 98167.1,
+       "server_cpu_pct": 64.49
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.74,
+       "non_2xx": 0,
+       "rps": 99714.1,
+       "server_cpu_pct": 65.73
+      }
+     ]
+    }
+   ],
+   "session": 3
+  },
+  {
+   "arm": "derived-flags",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.65,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.985,
+     "rps": 492327.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.72
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.01
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.29
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.5,
+       "non_2xx": 0,
+       "rps": 473354.5,
+       "server_cpu_pct": 91.54
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.72,
+       "non_2xx": 0,
+       "rps": 492327.3,
+       "server_cpu_pct": 94.29
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.46,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.004,
+     "rps": 501835.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.37
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.18
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.79
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 92.05,
+       "non_2xx": 0,
+       "rps": 481688.4,
+       "server_cpu_pct": 91.19
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.37,
+       "non_2xx": 0,
+       "rps": 501835.2,
+       "server_cpu_pct": 93.79
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.57,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 497488.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.29
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.11
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.41
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.14,
+       "non_2xx": 0,
+       "rps": 477826.5,
+       "server_cpu_pct": 92.05
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.29,
+       "non_2xx": 0,
+       "rps": 497488.1,
+       "server_cpu_pct": 94.41
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.53,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.996,
+     "rps": 498105.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.29
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.98
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.4,
+       "non_2xx": 0,
+       "rps": 478959.2,
+       "server_cpu_pct": 91.64
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.29,
+       "non_2xx": 0,
+       "rps": 498105.8,
+       "server_cpu_pct": 93.98
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.85,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 99251,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.5
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.39
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.33
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.14,
+       "non_2xx": 0,
+       "rps": 97887.2,
+       "server_cpu_pct": 65.49
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.5,
+       "non_2xx": 0,
+       "rps": 99251,
+       "server_cpu_pct": 66.33
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.42,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 0.994,
+     "rps": 99502.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.63
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.5
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.36
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.27,
+       "non_2xx": 0,
+       "rps": 99007.6,
+       "server_cpu_pct": 64.67
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.63,
+       "non_2xx": 0,
+       "rps": 99502.7,
+       "server_cpu_pct": 65.36
+      }
+     ]
+    }
+   ],
+   "session": 4
+  },
+  {
+   "arm": "sync-direct",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.61,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.997,
+     "rps": 495453.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.97
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.5
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.43
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.29,
+       "non_2xx": 0,
+       "rps": 474106.7,
+       "server_cpu_pct": 91.73
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.97,
+       "non_2xx": 0,
+       "rps": 495453.7,
+       "server_cpu_pct": 94.43
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.47,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.005,
+     "rps": 499466.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.67
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.13
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.55
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.57,
+       "non_2xx": 0,
+       "rps": 484285.5,
+       "server_cpu_pct": 91.38
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.67,
+       "non_2xx": 0,
+       "rps": 499466.5,
+       "server_cpu_pct": 93.55
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.6,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.994,
+     "rps": 494087.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.39
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.84
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.06
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.25,
+       "non_2xx": 0,
+       "rps": 475812.8,
+       "server_cpu_pct": 91.86
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.39,
+       "non_2xx": 0,
+       "rps": 494087.9,
+       "server_cpu_pct": 94.06
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.59,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.997,
+     "rps": 495498.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.99
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.97
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.32
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.3,
+       "non_2xx": 0,
+       "rps": 476597.5,
+       "server_cpu_pct": 91.63
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.99,
+       "non_2xx": 0,
+       "rps": 495498.8,
+       "server_cpu_pct": 94.32
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.84,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.997,
+     "rps": 98921.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.51
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.05
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.17
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.07,
+       "non_2xx": 0,
+       "rps": 97889.2,
+       "server_cpu_pct": 65.17
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.51,
+       "non_2xx": 0,
+       "rps": 98921.1,
+       "server_cpu_pct": 66.17
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.45,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.005,
+     "rps": 99749.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.93
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.97
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.67
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.09,
+       "non_2xx": 0,
+       "rps": 98787.1,
+       "server_cpu_pct": 64.49
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.93,
+       "non_2xx": 0,
+       "rps": 99749.6,
+       "server_cpu_pct": 65.67
+      }
+     ]
+    }
+   ],
+   "session": 5
+  },
+  {
+   "arm": "base",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.65,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.985,
+     "rps": 491960,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.49
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.96
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.31
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91,
+       "non_2xx": 0,
+       "rps": 473198.1,
+       "server_cpu_pct": 91.88
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 491960,
+       "server_cpu_pct": 94.31
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.49,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.002,
+     "rps": 500607.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.42
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.35
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.39,
+       "non_2xx": 0,
+       "rps": 479728.7,
+       "server_cpu_pct": 91.32
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.42,
+       "non_2xx": 0,
+       "rps": 500607.6,
+       "server_cpu_pct": 94
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.61,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 495135.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.12
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.41
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.39
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.3,
+       "non_2xx": 0,
+       "rps": 474207.8,
+       "server_cpu_pct": 91.72
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.12,
+       "non_2xx": 0,
+       "rps": 495135.3,
+       "server_cpu_pct": 94.39
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.57,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 496947.4,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.01
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.66
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.37
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.9,
+       "non_2xx": 0,
+       "rps": 479403.7,
+       "server_cpu_pct": 92
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.01,
+       "non_2xx": 0,
+       "rps": 496947.4,
+       "server_cpu_pct": 94.37
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.74,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 1.004,
+     "rps": 99299.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.99
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.2
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.21
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.19,
+       "non_2xx": 0,
+       "rps": 98120.3,
+       "server_cpu_pct": 65.06
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.99,
+       "non_2xx": 0,
+       "rps": 99299.7,
+       "server_cpu_pct": 66.21
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.31,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.012,
+     "rps": 100056.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.78
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.45
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.39
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 98624.1,
+       "server_cpu_pct": 64.38
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.78,
+       "non_2xx": 0,
+       "rps": 100056.1,
+       "server_cpu_pct": 65.39
+      }
+     ]
+    }
+   ],
+   "session": 6
+  },
+  {
+   "arm": "derived-flags",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.63,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.989,
+     "rps": 493247.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.82
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.55
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.22
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.49,
+       "non_2xx": 0,
+       "rps": 471784.1,
+       "server_cpu_pct": 91.66
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.82,
+       "non_2xx": 0,
+       "rps": 493247.5,
+       "server_cpu_pct": 94.22
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.48,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.003,
+     "rps": 500407.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.44
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.48
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.87
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.72,
+       "non_2xx": 0,
+       "rps": 478940,
+       "server_cpu_pct": 91.3
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.44,
+       "non_2xx": 0,
+       "rps": 500407.7,
+       "server_cpu_pct": 93.87
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.64,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.976,
+     "rps": 486664.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 92.97
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 2.71
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.69
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.32,
+       "non_2xx": 0,
+       "rps": 473823,
+       "server_cpu_pct": 91.65
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 92.97,
+       "non_2xx": 0,
+       "rps": 486664.3,
+       "server_cpu_pct": 93.69
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.56,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.002,
+     "rps": 499527.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.87
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.24
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.54
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.24,
+       "non_2xx": 0,
+       "rps": 479223.3,
+       "server_cpu_pct": 91.71
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.87,
+       "non_2xx": 0,
+       "rps": 499527.5,
+       "server_cpu_pct": 94.54
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.91,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 98826.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.83
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.21
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.23
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 92.99,
+       "non_2xx": 0,
+       "rps": 98619.2,
+       "server_cpu_pct": 65.87
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.83,
+       "non_2xx": 0,
+       "rps": 98826.5,
+       "server_cpu_pct": 66.23
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.46,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.01,
+     "rps": 99979.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.93
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.5
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.71
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 98500.7,
+       "server_cpu_pct": 64.35
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.93,
+       "non_2xx": 0,
+       "rps": 99979.3,
+       "server_cpu_pct": 65.71
+      }
+     ]
+    }
+   ],
+   "session": 7
+  },
+  {
+   "arm": "base-aa",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.67,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.993,
+     "rps": 492210.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.99
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.2
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.59
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.99,
+       "non_2xx": 0,
+       "rps": 472362.6,
+       "server_cpu_pct": 91.92
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.99,
+       "non_2xx": 0,
+       "rps": 492210.2,
+       "server_cpu_pct": 94.59
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.49,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.013,
+     "rps": 502074.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.21
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.23
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.26
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.07,
+       "non_2xx": 0,
+       "rps": 481720.6,
+       "server_cpu_pct": 91.58
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.21,
+       "non_2xx": 0,
+       "rps": 502074.7,
+       "server_cpu_pct": 94.26
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.59,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 1.002,
+     "rps": 496716.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.79
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.55
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.41
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.54,
+       "non_2xx": 0,
+       "rps": 475099.6,
+       "server_cpu_pct": 91.63
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.79,
+       "non_2xx": 0,
+       "rps": 496716.5,
+       "server_cpu_pct": 94.41
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.57,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.004,
+     "rps": 497621.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.24
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.77
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.37
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.69,
+       "non_2xx": 0,
+       "rps": 479540.1,
+       "server_cpu_pct": 91.81
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.24,
+       "non_2xx": 0,
+       "rps": 497621.9,
+       "server_cpu_pct": 94.37
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 27.06,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 98708.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.64
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.59
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.6
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 92.99,
+       "non_2xx": 0,
+       "rps": 98132.5,
+       "server_cpu_pct": 65.99
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.64,
+       "non_2xx": 0,
+       "rps": 98708.6,
+       "server_cpu_pct": 66.6
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.65,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.004,
+     "rps": 99548.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.14
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.01
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.17
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.22,
+       "non_2xx": 0,
+       "rps": 98552.7,
+       "server_cpu_pct": 65.22
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.14,
+       "non_2xx": 0,
+       "rps": 99548.6,
+       "server_cpu_pct": 66.17
+      }
+     ]
+    }
+   ],
+   "session": 8
+  },
+  {
+   "arm": "s3-time",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.6,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.986,
+     "rps": 492912.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.22
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.76
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.81
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.27,
+       "non_2xx": 0,
+       "rps": 475051.8,
+       "server_cpu_pct": 91.76
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.22,
+       "non_2xx": 0,
+       "rps": 492912.6,
+       "server_cpu_pct": 93.81
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.44,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.005,
+     "rps": 502463.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.49
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.65
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.69
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.55,
+       "non_2xx": 0,
+       "rps": 484779.9,
+       "server_cpu_pct": 91.28
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.49,
+       "non_2xx": 0,
+       "rps": 502463.2,
+       "server_cpu_pct": 93.69
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.58,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.989,
+     "rps": 494190.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.22
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.23
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.85
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.5,
+       "non_2xx": 0,
+       "rps": 474118.7,
+       "server_cpu_pct": 91.54
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.22,
+       "non_2xx": 0,
+       "rps": 494190.6,
+       "server_cpu_pct": 93.85
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.53,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1,
+     "rps": 499487,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.79
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.24
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.25
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.2,
+       "non_2xx": 0,
+       "rps": 479176.7,
+       "server_cpu_pct": 91.66
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.79,
+       "non_2xx": 0,
+       "rps": 499487,
+       "server_cpu_pct": 94.25
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 27.09,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 1,
+     "rps": 99382.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.86
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.09
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 67.36
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.27,
+       "non_2xx": 0,
+       "rps": 98310.6,
+       "server_cpu_pct": 66.67
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.86,
+       "non_2xx": 0,
+       "rps": 99382.3,
+       "server_cpu_pct": 67.36
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.73,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.003,
+     "rps": 99676.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.95
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.1
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.5
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.52,
+       "non_2xx": 0,
+       "rps": 98588.2,
+       "server_cpu_pct": 65.53
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.95,
+       "non_2xx": 0,
+       "rps": 99676.2,
+       "server_cpu_pct": 66.5
+      }
+     ]
+    }
+   ],
+   "session": 9
+  },
+  {
+   "arm": "derived-flags",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.64,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.99,
+     "rps": 492481.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.92
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.46
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.31
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.42,
+       "non_2xx": 0,
+       "rps": 471432.4,
+       "server_cpu_pct": 91.45
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.92,
+       "non_2xx": 0,
+       "rps": 492481.8,
+       "server_cpu_pct": 94.31
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.47,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.01,
+     "rps": 502147.4,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.47
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.29
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.02
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.32,
+       "non_2xx": 0,
+       "rps": 481497.8,
+       "server_cpu_pct": 91.46
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.47,
+       "non_2xx": 0,
+       "rps": 502147.4,
+       "server_cpu_pct": 94.02
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.61,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 495083.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.99
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.78
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.39
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.32,
+       "non_2xx": 0,
+       "rps": 477050.3,
+       "server_cpu_pct": 91.82
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.99,
+       "non_2xx": 0,
+       "rps": 495083.9,
+       "server_cpu_pct": 94.39
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.53,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.005,
+     "rps": 499684.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.92
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.46
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.26
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.14,
+       "non_2xx": 0,
+       "rps": 478367.8,
+       "server_cpu_pct": 91.6
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.92,
+       "non_2xx": 0,
+       "rps": 499684.9,
+       "server_cpu_pct": 94.26
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 27.28,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.994,
+     "rps": 99144.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.89
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.71
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 67.61
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.17,
+       "non_2xx": 0,
+       "rps": 98447.3,
+       "server_cpu_pct": 67.1
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.89,
+       "non_2xx": 0,
+       "rps": 99144.7,
+       "server_cpu_pct": 67.61
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.85,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 0.997,
+     "rps": 99449.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.73
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.15
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.58
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 98316.9,
+       "server_cpu_pct": 65.66
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.73,
+       "non_2xx": 0,
+       "rps": 99449.5,
+       "server_cpu_pct": 66.58
+      }
+     ]
+    }
+   ],
+   "session": 10
+  },
+  {
+   "arm": "s3-time",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.58,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.994,
+     "rps": 495477.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.39
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.31
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.16
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.42,
+       "non_2xx": 0,
+       "rps": 474997.4,
+       "server_cpu_pct": 91.41
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.39,
+       "non_2xx": 0,
+       "rps": 495477.6,
+       "server_cpu_pct": 94.16
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.4,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.011,
+     "rps": 504070.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.54
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.63
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.57
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.82,
+       "non_2xx": 0,
+       "rps": 481786.7,
+       "server_cpu_pct": 90.98
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.54,
+       "non_2xx": 0,
+       "rps": 504070.8,
+       "server_cpu_pct": 93.57
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.57,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.992,
+     "rps": 494457.4,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.49
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.95
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.84
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.62,
+       "non_2xx": 0,
+       "rps": 475659.4,
+       "server_cpu_pct": 91.16
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.49,
+       "non_2xx": 0,
+       "rps": 494457.4,
+       "server_cpu_pct": 93.84
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.54,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.995,
+     "rps": 496185.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.67
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.23
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.78
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.15,
+       "non_2xx": 0,
+       "rps": 480638.6,
+       "server_cpu_pct": 91.53
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.67,
+       "non_2xx": 0,
+       "rps": 496185.8,
+       "server_cpu_pct": 93.78
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.89,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 99299.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.69
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.67
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.6
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.19,
+       "non_2xx": 0,
+       "rps": 98641.8,
+       "server_cpu_pct": 66.06
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.69,
+       "non_2xx": 0,
+       "rps": 99299.9,
+       "server_cpu_pct": 66.6
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.43,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.008,
+     "rps": 100354.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.93
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.13
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.15
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.42,
+       "non_2xx": 0,
+       "rps": 99229.9,
+       "server_cpu_pct": 65.14
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.93,
+       "non_2xx": 0,
+       "rps": 100354.6,
+       "server_cpu_pct": 66.15
+      }
+     ]
+    }
+   ],
+   "session": 11
+  },
+  {
+   "arm": "base",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.69,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.982,
+     "rps": 490424.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.89
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.11
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.51
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.9,
+       "non_2xx": 0,
+       "rps": 471078.3,
+       "server_cpu_pct": 91.82
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.89,
+       "non_2xx": 0,
+       "rps": 490424.2,
+       "server_cpu_pct": 94.51
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.48,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 0.999,
+     "rps": 498844.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.27
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.75
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.58
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.57,
+       "non_2xx": 0,
+       "rps": 480811.4,
+       "server_cpu_pct": 91.41
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.27,
+       "non_2xx": 0,
+       "rps": 498844.5,
+       "server_cpu_pct": 93.58
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.64,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.99,
+     "rps": 494112.7,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.82
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.16
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.53
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.12,
+       "non_2xx": 0,
+       "rps": 474376.1,
+       "server_cpu_pct": 91.95
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.82,
+       "non_2xx": 0,
+       "rps": 494112.7,
+       "server_cpu_pct": 94.53
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.55,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 0.999,
+     "rps": 498744.8,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.99
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.27
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.4
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.22,
+       "non_2xx": 0,
+       "rps": 478332.4,
+       "server_cpu_pct": 91.68
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.99,
+       "non_2xx": 0,
+       "rps": 498744.8,
+       "server_cpu_pct": 94.4
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.88,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 99335.2,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.63
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.26
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.48
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 92.84,
+       "non_2xx": 0,
+       "rps": 98098.3,
+       "server_cpu_pct": 65.22
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.63,
+       "non_2xx": 0,
+       "rps": 99335.2,
+       "server_cpu_pct": 66.48
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.46,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.003,
+     "rps": 99863.1,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.74
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.96
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.8
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 98911.4,
+       "server_cpu_pct": 64.82
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.74,
+       "non_2xx": 0,
+       "rps": 99863.1,
+       "server_cpu_pct": 65.8
+      }
+     ]
+    }
+   ],
+   "session": 12
+  },
+  {
+   "arm": "base-aa",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.64,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 493081.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.64
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.3
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.31
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.1,
+       "non_2xx": 0,
+       "rps": 472755.4,
+       "server_cpu_pct": 91.83
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.64,
+       "non_2xx": 0,
+       "rps": 493081.3,
+       "server_cpu_pct": 94.31
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.47,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.01,
+     "rps": 502529.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.16
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.01
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.04
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.24,
+       "non_2xx": 0,
+       "rps": 483174.4,
+       "server_cpu_pct": 91.53
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.16,
+       "non_2xx": 0,
+       "rps": 502529.9,
+       "server_cpu_pct": 94.04
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.62,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.992,
+     "rps": 493515,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.94
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.8
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.24
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.22,
+       "non_2xx": 0,
+       "rps": 475452.2,
+       "server_cpu_pct": 91.8
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.94,
+       "non_2xx": 0,
+       "rps": 493515,
+       "server_cpu_pct": 94.24
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.57,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.002,
+     "rps": 498338.9,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.49
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.28
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.51
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 90.84,
+       "non_2xx": 0,
+       "rps": 477894.8,
+       "server_cpu_pct": 92.03
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.49,
+       "non_2xx": 0,
+       "rps": 498338.9,
+       "server_cpu_pct": 94.51
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.87,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.992,
+     "rps": 98569.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.61
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 0.62
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.07
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.44,
+       "non_2xx": 0,
+       "rps": 97957.8,
+       "server_cpu_pct": 65.28
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.61,
+       "non_2xx": 0,
+       "rps": 98569.5,
+       "server_cpu_pct": 66.07
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.37,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.003,
+     "rps": 99707.5,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.18
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.19
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.5
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.47,
+       "non_2xx": 0,
+       "rps": 98534.2,
+       "server_cpu_pct": 64.61
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.18,
+       "non_2xx": 0,
+       "rps": 99707.5,
+       "server_cpu_pct": 65.5
+      }
+     ]
+    }
+   ],
+   "session": 13
+  },
+  {
+   "arm": "sync-direct",
+   "paths": [
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.63,
+     "denominator_saturated": false,
+     "path": "gate_401",
+     "ratio_vs_healthy_rps": 0.988,
+     "rps": 492384.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.92
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.49
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.21
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.2,
+       "non_2xx": 0,
+       "rps": 475801.5,
+       "server_cpu_pct": 91.8
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.92,
+       "non_2xx": 0,
+       "rps": 492384.3,
+       "server_cpu_pct": 94.21
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.45,
+     "denominator_saturated": false,
+     "path": "gate_403",
+     "ratio_vs_healthy_rps": 1.007,
+     "rps": 501528.4,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.59
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.64
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 93.65
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.4,
+       "non_2xx": 0,
+       "rps": 483930.7,
+       "server_cpu_pct": 91.56
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.59,
+       "non_2xx": 0,
+       "rps": 501528.4,
+       "server_cpu_pct": 93.65
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.6,
+     "denominator_saturated": false,
+     "path": "gate_429",
+     "ratio_vs_healthy_rps": 0.991,
+     "rps": 493896.4,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 94.07
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 3.92
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.02
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.35,
+       "non_2xx": 0,
+       "rps": 475253,
+       "server_cpu_pct": 91.9
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 94.07,
+       "non_2xx": 0,
+       "rps": 493896.4,
+       "server_cpu_pct": 94.02
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 7.55,
+     "denominator_saturated": false,
+     "path": "not_found_404",
+     "ratio_vs_healthy_rps": 1.004,
+     "rps": 500225,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.67
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": false,
+        "op": "lt",
+        "threshold": 2,
+        "value": 4.4
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 94.57
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "rps_growth",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 91.02,
+       "non_2xx": 0,
+       "rps": 479138.7,
+       "server_cpu_pct": 91.72
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.67,
+       "non_2xx": 0,
+       "rps": 500225,
+       "server_cpu_pct": 94.57
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.75,
+     "denominator_saturated": false,
+     "path": "payload_too_large_413",
+     "ratio_vs_healthy_rps": 0.998,
+     "rps": 99496.3,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.46
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.07
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 66.43
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.04,
+       "non_2xx": 0,
+       "rps": 98445.1,
+       "server_cpu_pct": 64.86
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.46,
+       "non_2xx": 0,
+       "rps": 99496.3,
+       "server_cpu_pct": 66.43
+      }
+     ]
+    },
+    {
+     "connections": 256,
+     "cpu_per_request_us": 26.25,
+     "denominator_saturated": false,
+     "path": "malformed_400",
+     "ratio_vs_healthy_rps": 1.006,
+     "rps": 100340.6,
+     "saturated": false,
+     "saturation": {
+      "conditions": {
+       "errors": {
+        "conn_errors": 0,
+        "met": true,
+        "non_2xx": 0,
+        "op": "eq",
+        "threshold": 0,
+        "value": 0
+       },
+       "loadgen_cpu": {
+        "met": false,
+        "op": "lt",
+        "threshold": 70,
+        "value": 93.96
+       },
+       "rps_growth": {
+        "compared_with_connections": 128,
+        "met": true,
+        "op": "lt",
+        "threshold": 2,
+        "value": 1.22
+       },
+       "server_cpu": {
+        "met": false,
+        "op": "ge",
+        "threshold": 95,
+        "value": 65.55
+       }
+      },
+      "status": "unsaturated",
+      "unsaturated_reasons": [
+       "server_cpu",
+       "loadgen_cpu"
+      ]
+     },
+     "sweep": [
+      {
+       "conn_errors": 0,
+       "connections": 128,
+       "loadgen_cpu_pct": 93.44,
+       "non_2xx": 0,
+       "rps": 99134.3,
+       "server_cpu_pct": 64.77
+      },
+      {
+       "conn_errors": 0,
+       "connections": 256,
+       "loadgen_cpu_pct": 93.96,
+       "non_2xx": 0,
+       "rps": 100340.6,
+       "server_cpu_pct": 65.55
+      }
+     ]
+    }
+   ],
+   "session": 14
+  }
+ ],
+ "schedule": {
+  "arms": [
+   "base",
+   "base-aa",
+   "derived-flags",
+   "sync-direct",
+   "s3-time"
+  ],
+  "m13": [
+   {
+    "arm": "derived-flags",
+    "index": 0,
+    "round": 0
+   },
+   {
+    "arm": "base",
+    "index": 1,
+    "round": 0
+   },
+   {
+    "arm": "s3-time",
+    "index": 2,
+    "round": 0
+   },
+   {
+    "arm": "sync-direct",
+    "index": 3,
+    "round": 0
+   },
+   {
+    "arm": "base-aa",
+    "index": 4,
+    "round": 0
+   },
+   {
+    "arm": "base-aa",
+    "index": 5,
+    "round": 1
+   },
+   {
+    "arm": "derived-flags",
+    "index": 6,
+    "round": 1
+   },
+   {
+    "arm": "s3-time",
+    "index": 7,
+    "round": 1
+   },
+   {
+    "arm": "sync-direct",
+    "index": 8,
+    "round": 1
+   },
+   {
+    "arm": "base",
+    "index": 9,
+    "round": 1
+   },
+   {
+    "arm": "s3-time",
+    "index": 10,
+    "round": 2
+   },
+   {
+    "arm": "sync-direct",
+    "index": 11,
+    "round": 2
+   },
+   {
+    "arm": "base",
+    "index": 12,
+    "round": 2
+   },
+   {
+    "arm": "base-aa",
+    "index": 13,
+    "round": 2
+   },
+   {
+    "arm": "derived-flags",
+    "index": 14,
+    "round": 2
+   }
+  ],
+  "m5": [
+   {
+    "arm": "sync-direct",
+    "index": 0,
+    "round": 0
+   },
+   {
+    "arm": "s3-time",
+    "index": 1,
+    "round": 0
+   },
+   {
+    "arm": "base",
+    "index": 2,
+    "round": 0
+   },
+   {
+    "arm": "base-aa",
+    "index": 3,
+    "round": 0
+   },
+   {
+    "arm": "derived-flags",
+    "index": 4,
+    "round": 0
+   },
+   {
+    "arm": "sync-direct",
+    "index": 5,
+    "round": 1
+   },
+   {
+    "arm": "base",
+    "index": 6,
+    "round": 1
+   },
+   {
+    "arm": "derived-flags",
+    "index": 7,
+    "round": 1
+   },
+   {
+    "arm": "base-aa",
+    "index": 8,
+    "round": 1
+   },
+   {
+    "arm": "s3-time",
+    "index": 9,
+    "round": 1
+   },
+   {
+    "arm": "derived-flags",
+    "index": 10,
+    "round": 2
+   },
+   {
+    "arm": "s3-time",
+    "index": 11,
+    "round": 2
+   },
+   {
+    "arm": "base",
+    "index": 12,
+    "round": 2
+   },
+   {
+    "arm": "base-aa",
+    "index": 13,
+    "round": 2
+   },
+   {
+    "arm": "sync-direct",
+    "index": 14,
+    "round": 2
+   }
+  ],
+  "rounds_m13": 3,
+  "rounds_m5": 3,
+  "schema": "s3-items/v1-schedule",
+  "seed": "1107"
+ },
+ "schema": "s3-items/v1",
+ "sessions": [
+  {
+   "arm": "derived-flags",
+   "loadavg_before": 0.87,
+   "order_index": 0,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.56500177116543,
+      "softirq_pct": 7.8049356476561575,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.539242015918084,
+     "oha_cores": 1.8512241054613927,
+     "p99_ms": 2.0468499999999996,
+     "rps": 171660.28103403407,
+     "rss_end_kib": 5452,
+     "rss_hwm_kib": 5452,
+     "server_cpu_us_per_req": 5.83476776226757,
+     "valid": true,
+     "worker_util": 0.9435028248587567,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 66.27257799671592,
+      "softirq_pct": 12.97208538587849,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.391516935597792,
+     "oha_cores": 3.538932633420838,
+     "p99_ms": 1.322931,
+     "rps": 328980.75617313734,
+     "rss_end_kib": 5608,
+     "rss_hwm_kib": 5644,
+     "server_cpu_us_per_req": 6.066709501220481,
+     "valid": true,
+     "worker_util": 0.8735783027121649,
+     "workers": 2
+    }
+   ],
+   "session": 0
+  },
+  {
+   "arm": "base",
+   "loadavg_before": 0.75,
+   "order_index": 1,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.62995078509491,
+      "softirq_pct": 8.823529411764707,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.097766147451058,
+     "oha_cores": 1.8850141376060296,
+     "p99_ms": 1.9735099999999999,
+     "rps": 172659.2197139357,
+     "rss_end_kib": 5348,
+     "rss_hwm_kib": 5348,
+     "server_cpu_us_per_req": 5.80101141386627,
+     "valid": true,
+     "worker_util": 0.9443920829406208,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 66.32831259550316,
+      "softirq_pct": 13.163064833005894,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.32208642043053,
+     "oha_cores": 3.5506108202443167,
+     "p99_ms": 1.298797,
+     "rps": 331470.6836662835,
+     "rss_end_kib": 5616,
+     "rss_hwm_kib": 5616,
+     "server_cpu_us_per_req": 6.017917474934891,
+     "valid": true,
+     "worker_util": 0.8708551483420566,
+     "workers": 2
+    }
+   ],
+   "session": 1
+  },
+  {
+   "arm": "s3-time",
+   "loadavg_before": 0.69,
+   "order_index": 2,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 34.486435256486196,
+      "softirq_pct": 7.356948228882834,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.384439165212488,
+     "oha_cores": 1.77285579641849,
+     "p99_ms": 2.041602,
+     "rps": 167395.99758306783,
+     "rss_end_kib": 5332,
+     "rss_hwm_kib": 5332,
+     "server_cpu_us_per_req": 5.98989779550262,
+     "valid": true,
+     "worker_util": 0.945334590009434,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 63.29936163064173,
+      "softirq_pct": 12.22981296897749,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 19.48862697933523,
+     "oha_cores": 3.212765957446816,
+     "p99_ms": 1.496413,
+     "rps": 289800.8415433435,
+     "rss_end_kib": 5504,
+     "rss_hwm_kib": 5504,
+     "server_cpu_us_per_req": 6.8996359847221855,
+     "valid": true,
+     "worker_util": 0.8869680851063851,
+     "workers": 2
+    }
+   ],
+   "session": 2
+  },
+  {
+   "arm": "sync-direct",
+   "loadavg_before": 0.77,
+   "order_index": 3,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.85506904284197,
+      "softirq_pct": 8.237932255399505,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.404386157383087,
+     "oha_cores": 1.8709981167608278,
+     "p99_ms": 1.948904,
+     "rps": 174466.52365694716,
+     "rss_end_kib": 5644,
+     "rss_hwm_kib": 5644,
+     "server_cpu_us_per_req": 5.746082724112981,
+     "valid": true,
+     "worker_util": 0.9444444444444441,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 65.62294001318392,
+      "softirq_pct": 13.063063063063064,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.492786791450406,
+     "oha_cores": 3.4802804557405533,
+     "p99_ms": 1.412687,
+     "rps": 322740.6977680771,
+     "rss_end_kib": 5568,
+     "rss_hwm_kib": 5568,
+     "server_cpu_us_per_req": 6.182838644320519,
+     "valid": true,
+     "worker_util": 0.8751095530236572,
+     "workers": 2
+    }
+   ],
+   "session": 3
+  },
+  {
+   "arm": "base-aa",
+   "loadavg_before": 0.7,
+   "order_index": 4,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.37959279194945,
+      "softirq_pct": 8.68242452609408,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.59011468370043,
+     "oha_cores": 1.8747645951035572,
+     "p99_ms": 1.878205,
+     "rps": 176683.76725353103,
+     "rss_end_kib": 5524,
+     "rss_hwm_kib": 5524,
+     "server_cpu_us_per_req": 5.6691202679536286,
+     "valid": true,
+     "worker_util": 0.9435028248587466,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 64.5168439716312,
+      "softirq_pct": 12.522163120567376,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.843783994953412,
+     "oha_cores": 3.3726872246696304,
+     "p99_ms": 1.4504139999999999,
+     "rps": 308763.6741350023,
+     "rss_end_kib": 5716,
+     "rss_hwm_kib": 5716,
+     "server_cpu_us_per_req": 6.473302643405501,
+     "valid": true,
+     "worker_util": 0.881057268722474,
+     "workers": 2
+    }
+   ],
+   "session": 4
+  },
+  {
+   "arm": "base-aa",
+   "loadavg_before": 0.71,
+   "order_index": 5,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.35209967697277,
+      "softirq_pct": 8.837101984310106,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.942045655132357,
+     "oha_cores": 1.8791821561338307,
+     "p99_ms": 2.0281320000000003,
+     "rps": 175549.1569216371,
+     "rss_end_kib": 5460,
+     "rss_hwm_kib": 5460,
+     "server_cpu_us_per_req": 5.711162104759682,
+     "valid": true,
+     "worker_util": 0.9321561338289971,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 66.80865373837014,
+      "softirq_pct": 12.902141015581213,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.2957564282263,
+     "oha_cores": 3.5433422698838077,
+     "p99_ms": 1.396265,
+     "rps": 325537.0043971501,
+     "rss_end_kib": 5584,
+     "rss_hwm_kib": 5584,
+     "server_cpu_us_per_req": 6.127236548781828,
+     "valid": true,
+     "worker_util": 0.8918677390527213,
+     "workers": 2
+    }
+   ],
+   "session": 5
+  },
+  {
+   "arm": "derived-flags",
+   "loadavg_before": 0.79,
+   "order_index": 6,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 34.679502230570556,
+      "softirq_pct": 7.36088283634656,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.641329203088485,
+     "oha_cores": 1.8070829450139765,
+     "p99_ms": 2.036102,
+     "rps": 167368.20855536312,
+     "rss_end_kib": 5500,
+     "rss_hwm_kib": 5500,
+     "server_cpu_us_per_req": 5.983957976132249,
+     "valid": true,
+     "worker_util": 0.9338303821062426,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 65.77407740774078,
+      "softirq_pct": 12.758775877587759,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.840901063031612,
+     "oha_cores": 3.443049327354232,
+     "p99_ms": 1.4734990000000001,
+     "rps": 310034.45998179395,
+     "rss_end_kib": 5716,
+     "rss_hwm_kib": 5716,
+     "server_cpu_us_per_req": 6.4392953000234625,
+     "valid": true,
+     "worker_util": 0.8959641255605308,
+     "workers": 2
+    }
+   ],
+   "session": 6
+  },
+  {
+   "arm": "s3-time",
+   "loadavg_before": 0.73,
+   "order_index": 7,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.11904761904762,
+      "softirq_pct": 7.107142857142857,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.282307369644535,
+     "oha_cores": 1.8454288407163228,
+     "p99_ms": 1.9781019999999998,
+     "rps": 170620.44378745972,
+     "rss_end_kib": 5456,
+     "rss_hwm_kib": 5456,
+     "server_cpu_us_per_req": 5.870126096401297,
+     "valid": true,
+     "worker_util": 0.9443920829406309,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 67.49498551370627,
+      "softirq_pct": 13.360820147091598,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.35337195106616,
+     "oha_cores": 3.6024955436720054,
+     "p99_ms": 1.29492,
+     "rps": 329778.4512377214,
+     "rss_end_kib": 5552,
+     "rss_hwm_kib": 5552,
+     "server_cpu_us_per_req": 6.05112824604245,
+     "valid": true,
+     "worker_util": 0.889928698752226,
+     "workers": 2
+    }
+   ],
+   "session": 7
+  },
+  {
+   "arm": "sync-direct",
+   "loadavg_before": 0.69,
+   "order_index": 8,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.60109615155487,
+      "softirq_pct": 7.482425831049684,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.284434811129373,
+     "oha_cores": 1.8878416588124185,
+     "p99_ms": 1.98225,
+     "rps": 172831.54963971337,
+     "rss_end_kib": 5512,
+     "rss_hwm_kib": 5512,
+     "server_cpu_us_per_req": 5.796185970800412,
+     "valid": true,
+     "worker_util": 0.9443920829406107,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 65.52616769836804,
+      "softirq_pct": 12.988182329769273,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.76037185621989,
+     "oha_cores": 3.4189794091316497,
+     "p99_ms": 1.466328,
+     "rps": 310132.7764452926,
+     "rss_end_kib": 5496,
+     "rss_hwm_kib": 5496,
+     "server_cpu_us_per_req": 6.4414262007185785,
+     "valid": true,
+     "worker_util": 0.8948075201432532,
+     "workers": 2
+    }
+   ],
+   "session": 8
+  },
+  {
+   "arm": "base",
+   "loadavg_before": 0.71,
+   "order_index": 9,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.0275207869774,
+      "softirq_pct": 7.600421595034548,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.462746432864762,
+     "oha_cores": 1.8407821229050263,
+     "p99_ms": 2.0198270000000003,
+     "rps": 171219.3572365689,
+     "rss_end_kib": 5436,
+     "rss_hwm_kib": 5436,
+     "server_cpu_us_per_req": 5.844269200701312,
+     "valid": true,
+     "worker_util": 0.932029795158286,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 62.71773112996873,
+      "softirq_pct": 12.125949084412683,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 19.394506075414487,
+     "oha_cores": 3.2035398230088625,
+     "p99_ms": 1.479221,
+     "rps": 289391.7360055362,
+     "rss_end_kib": 5776,
+     "rss_hwm_kib": 5776,
+     "server_cpu_us_per_req": 6.91255139095243,
+     "valid": true,
+     "worker_util": 0.8858407079646053,
+     "workers": 2
+    }
+   ],
+   "session": 9
+  },
+  {
+   "arm": "s3-time",
+   "loadavg_before": 0.69,
+   "order_index": 10,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.514345696291116,
+      "softirq_pct": 7.930954047119197,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.95172312960142,
+     "oha_cores": 1.847157502329913,
+     "p99_ms": 1.9547089999999998,
+     "rps": 169552.36720969074,
+     "rss_end_kib": 5628,
+     "rss_hwm_kib": 5628,
+     "server_cpu_us_per_req": 5.907266527376231,
+     "valid": true,
+     "worker_util": 0.9338303821062426,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 67.65099175395588,
+      "softirq_pct": 13.360820147091598,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.15350370695084,
+     "oha_cores": 3.624220837043627,
+     "p99_ms": 1.233362,
+     "rps": 334211.5290880307,
+     "rss_end_kib": 5600,
+     "rss_hwm_kib": 5600,
+     "server_cpu_us_per_req": 5.968439037897196,
+     "valid": true,
+     "worker_util": 0.8886910062333022,
+     "workers": 2
+    }
+   ],
+   "session": 10
+  },
+  {
+   "arm": "sync-direct",
+   "loadavg_before": 0.68,
+   "order_index": 11,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.28464067637388,
+      "softirq_pct": 8.513386566463128,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.500161409255718,
+     "oha_cores": 1.8946378174976692,
+     "p99_ms": 1.916138,
+     "rps": 176511.35241240214,
+     "rss_end_kib": 5444,
+     "rss_hwm_kib": 5444,
+     "server_cpu_us_per_req": 5.669146139373777,
+     "valid": true,
+     "worker_util": 0.94167450611478,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 65.38799736205759,
+      "softirq_pct": 13.156737744559244,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.630033342404605,
+     "oha_cores": 3.454385964912253,
+     "p99_ms": 1.4130939999999999,
+     "rps": 319123.6150007633,
+     "rss_end_kib": 5772,
+     "rss_hwm_kib": 5772,
+     "server_cpu_us_per_req": 6.260117103961473,
+     "valid": true,
+     "worker_util": 0.8767543859649053,
+     "workers": 2
+    }
+   ],
+   "session": 11
+  },
+  {
+   "arm": "base",
+   "loadavg_before": 0.76,
+   "order_index": 12,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.13297309996476,
+      "softirq_pct": 8.328438858216845,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.483729786568905,
+     "oha_cores": 1.8787593984962632,
+     "p99_ms": 1.6099370000000002,
+     "rps": 175854.60122933896,
+     "rss_end_kib": 5508,
+     "rss_hwm_kib": 5508,
+     "server_cpu_us_per_req": 5.69528519055333,
+     "valid": true,
+     "worker_util": 0.941729323308282,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 63.57674780482383,
+      "softirq_pct": 12.27075691897299,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 19.164905974692942,
+     "oha_cores": 3.292144748455383,
+     "p99_ms": 1.502269,
+     "rps": 298226.16199860873,
+     "rss_end_kib": 5788,
+     "rss_hwm_kib": 5788,
+     "server_cpu_us_per_req": 6.7010160750674626,
+     "valid": true,
+     "worker_util": 0.882612533097958,
+     "workers": 2
+    }
+   ],
+   "session": 12
+  },
+  {
+   "arm": "base-aa",
+   "loadavg_before": 0.62,
+   "order_index": 13,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 35.59141060624036,
+      "softirq_pct": 7.462332423775062,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.167509686767342,
+     "oha_cores": 1.8795860771401902,
+     "p99_ms": 1.8521379999999998,
+     "rps": 174675.63392668206,
+     "rss_end_kib": 5592,
+     "rss_hwm_kib": 5592,
+     "server_cpu_us_per_req": 5.733948235380292,
+     "valid": true,
+     "worker_util": 0.9426152398871225,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 66.82337139019477,
+      "softirq_pct": 13.409447056189837,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.418228925319482,
+     "oha_cores": 3.5415549597855054,
+     "p99_ms": 1.398893,
+     "rps": 323928.01735467865,
+     "rss_end_kib": 5676,
+     "rss_hwm_kib": 5676,
+     "server_cpu_us_per_req": 6.167175816032436,
+     "valid": true,
+     "worker_util": 0.8932082216264479,
+     "workers": 2
+    }
+   ],
+   "session": 13
+  },
+  {
+   "arm": "derived-flags",
+   "loadavg_before": 0.65,
+   "order_index": 14,
+   "points": [
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 36.095439586271745,
+      "softirq_pct": 8.262811471556182,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 17.546806721152617,
+     "oha_cores": 1.87958607714015,
+     "p99_ms": 1.6376069999999998,
+     "rps": 174964.22098683205,
+     "rss_end_kib": 5324,
+     "rss_hwm_kib": 5324,
+     "server_cpu_us_per_req": 5.725138500356535,
+     "valid": true,
+     "worker_util": 0.9426152398871023,
+     "workers": 1
+    },
+    {
+     "conns": 256,
+     "invalid_reason": "",
+     "machine": {
+      "busy_pct": 64.40490661951597,
+      "softirq_pct": 12.841197922422367,
+      "steal_pct": 0
+     },
+     "machine_cpu_us_per_req": 18.850354770275047,
+     "oha_cores": 3.369393139841721,
+     "p99_ms": 1.493831,
+     "rps": 308950.32044464647,
+     "rss_end_kib": 5688,
+     "rss_hwm_kib": 5688,
+     "server_cpu_us_per_req": 6.455955408625428,
+     "valid": true,
+     "worker_util": 0.8777484608619257,
+     "workers": 2
+    }
+   ],
+   "session": 14
+  }
+ ],
+ "stats": {
+  "base": {},
+  "base-aa": {
+   "m13:w1c256:machine_cpu_us_per_req": {
+    "ci95": [
+     0.948598271570951,
+     1.0274469553864425
+    ],
+    "median_base": 17.483729786568905,
+    "median_item": 17.59011468370043,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0060847941732234
+   },
+   "m13:w1c256:p99_ms": {
+    "ci95": [
+     0.9169785333100308,
+     1.2597586116723822
+    ],
+    "median_base": 1.9735099999999999,
+    "median_item": 1.878205,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9517078707480581
+   },
+   "m13:w1c256:rps": {
+    "ci95": [
+     0.9932957835938602,
+     1.0319146742819043
+    ],
+    "median_base": 172659.2197139357,
+    "median_item": 175549.1569216371,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0167378099616662
+   },
+   "m13:w1c256:rss_hwm_kib": {
+    "ci95": [
+     0.9912854030501089,
+     1.0456245325355273
+    ],
+    "median_base": 5436,
+    "median_item": 5524,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0161883738042679
+   },
+   "m13:w1c256:server_cpu_us_per_req": {
+    "ci95": [
+     0.9700306528099928,
+     1.0067886055804707
+    ],
+    "median_base": 5.80101141386627,
+    "median_item": 5.711162104759682,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9845114407305217
+   },
+   "m13:w2c256:p99_ms": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:rps": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:server_cpu_us_per_req": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:rps": {
+    "ci95": [
+     0.9990121715805397,
+     1.0071670606793057
+    ],
+    "median_base": 491960,
+    "median_item": 493081.3,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0022792503455564
+   },
+   "m5:gate_403:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_403:rps": {
+    "ci95": [
+     1.0009087887352495,
+     1.0073878733753705
+    ],
+    "median_base": 500607.6,
+    "median_item": 502074.7,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0029306386878665
+   },
+   "m5:gate_429:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_429:rps": {
+    "ci95": [
+     0.9958934517203107,
+     1.0052696479973091
+    ],
+    "median_base": 495135.3,
+    "median_item": 496270.2,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0022921007651848
+   },
+   "m5:malformed_400:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:malformed_400:rps": {
+    "ci95": [
+     0.9949278454786865,
+     0.9985079573936719
+    ],
+    "median_base": 99928.5,
+    "median_item": 99707.5,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9977884187193844
+   },
+   "m5:not_found_404:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:not_found_404:rps": {
+    "ci95": [
+     0.9962736453593101,
+     1.005528867301535
+    ],
+    "median_base": 496947.4,
+    "median_item": 497621.9,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0013572865055738
+   },
+   "m5:payload_too_large_413:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:payload_too_large_413:rps": {
+    "ci95": [
+     0.9920231154534777,
+     1.0000140987334303
+    ],
+    "median_base": 99335.2,
+    "median_item": 98708.6,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9936920648471036
+   }
+  },
+  "derived-flags": {
+   "m13:w1c256:machine_cpu_us_per_req": {
+    "ci95": [
+     0.9691385043334955,
+     1.0102264996465637
+    ],
+    "median_base": 17.483729786568905,
+    "median_item": 17.546806721152617,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0036077504830903
+   },
+   "m13:w1c256:p99_ms": {
+    "ci95": [
+     0.8107659715411268,
+     1.2713851535805434
+    ],
+    "median_base": 1.9735099999999999,
+    "median_item": 2.036102,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0317160794726148
+   },
+   "m13:w1c256:rps": {
+    "ci95": [
+     0.9517419924491575,
+     1.0218717311564778
+    ],
+    "median_base": 172659.2197139357,
+    "median_item": 171660.28103403407,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9942143913220697
+   },
+   "m13:w1c256:rss_hwm_kib": {
+    "ci95": [
+     0.9665940450254176,
+     1.0284218399401646
+    ],
+    "median_base": 5436,
+    "median_item": 5452,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.002943340691685
+   },
+   "m13:w1c256:server_cpu_us_per_req": {
+    "ci95": [
+     0.9796158088798371,
+     1.0506862739828615
+    ],
+    "median_base": 5.80101141386627,
+    "median_item": 5.83476776226757,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0058190453341656
+   },
+   "m13:w2c256:p99_ms": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:rps": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:server_cpu_us_per_req": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:rps": {
+    "ci95": [
+     0.9992498430576688,
+     1.0057568529448588
+    ],
+    "median_base": 491960,
+    "median_item": 492481.8,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0010606553378323
+   },
+   "m5:gate_403:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_403:rps": {
+    "ci95": [
+     0.9983861268760852,
+     1.006621101365255
+    ],
+    "median_base": 500607.6,
+    "median_item": 501835.2,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0024522200621806
+   },
+   "m5:gate_429:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_429:rps": {
+    "ci95": [
+     0.9820690142266169,
+     1.0068312350603414
+    ],
+    "median_base": 495135.3,
+    "median_item": 495083.9,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9998961899908975
+   },
+   "m5:malformed_400:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:malformed_400:rps": {
+    "ci95": [
+     0.9939374011179728,
+     1.0011635929587606
+    ],
+    "median_base": 99928.5,
+    "median_item": 99502.7,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9957389533516464
+   },
+   "m5:not_found_404:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:not_found_404:rps": {
+    "ci95": [
+     0.9987187836344359,
+     1.0082447737968696
+    ],
+    "median_base": 496947.4,
+    "median_item": 499527.5,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.005191897573063
+   },
+   "m5:payload_too_large_413:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:payload_too_large_413:rps": {
+    "ci95": [
+     0.9946096147323777,
+     0.9995095654871062
+    ],
+    "median_base": 99335.2,
+    "median_item": 99144.7,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9980822508033406
+   }
+  },
+  "s3-time": {
+   "m13:w1c256:machine_cpu_us_per_req": {
+    "ci95": [
+     0.9549414678495349,
+     1.0280011336485082
+    ],
+    "median_base": 17.483729786568905,
+    "median_item": 17.384439165212488,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9943209702638682
+   },
+   "m13:w1c256:p99_ms": {
+    "ci95": [
+     0.9677606052399536,
+     1.2681253986957253
+    ],
+    "median_base": 1.9735099999999999,
+    "median_item": 1.9781019999999998,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0023268187138652
+   },
+   "m13:w1c256:rps": {
+    "ci95": [
+     0.9519000151992615,
+     0.9965020692824954
+    ],
+    "median_base": 172659.2197139357,
+    "median_item": 169552.36720969074,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9820058696582064
+   },
+   "m13:w1c256:rss_hwm_kib": {
+    "ci95": [
+     0.9680464778503994,
+     1.0523560209424083
+    ],
+    "median_base": 5436,
+    "median_item": 5456,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0036791758646064
+   },
+   "m13:w1c256:server_cpu_us_per_req": {
+    "ci95": [
+     1.0044243163365716,
+     1.051729210231291
+    ],
+    "median_base": 5.80101141386627,
+    "median_item": 5.907266527376231,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0183166530677696
+   },
+   "m13:w2c256:p99_ms": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:rps": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:server_cpu_us_per_req": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:rps": {
+    "ci95": [
+     1.0004377945142338,
+     1.010304140782612
+    ],
+    "median_base": 491960,
+    "median_item": 493228.6,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0025786649321082
+   },
+   "m5:gate_403:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_403:rps": {
+    "ci95": [
+     1.0024871482708275,
+     1.0104768119123293
+    ],
+    "median_base": 500607.6,
+    "median_item": 502588.9,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.003957790492993
+   },
+   "m5:gate_429:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_429:rps": {
+    "ci95": [
+     0.9963148017354454,
+     1.0006976141273034
+    ],
+    "median_base": 495135.3,
+    "median_item": 494190.6,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9980920366614943
+   },
+   "m5:malformed_400:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:malformed_400:rps": {
+    "ci95": [
+     0.9962031300440451,
+     1.004921737859129
+    ],
+    "median_base": 99928.5,
+    "median_item": 100230.6,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0030231615605159
+   },
+   "m5:not_found_404:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:not_found_404:rps": {
+    "ci95": [
+     0.9948691194374357,
+     1.0078454588671322
+    ],
+    "median_base": 496947.4,
+    "median_item": 497039.7,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.000185733942868
+   },
+   "m5:payload_too_large_413:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:payload_too_large_413:rps": {
+    "ci95": [
+     0.9993740067893089,
+     1.0103404139186725
+    ],
+    "median_base": 99335.2,
+    "median_item": 99382.3,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0004741521635836
+   }
+  },
+  "sync-direct": {
+   "m13:w1c256:machine_cpu_us_per_req": {
+    "ci95": [
+     0.9550590205611516,
+     1.00214255967896
+    ],
+    "median_base": 17.483729786568905,
+    "median_item": 17.404386157383087,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9954618591024685
+   },
+   "m13:w1c256:p99_ms": {
+    "ci95": [
+     0.9486644153187376,
+     1.2312593598383041
+    ],
+    "median_base": 1.9735099999999999,
+    "median_item": 1.948904,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9875318594787967
+   },
+   "m13:w1c256:rps": {
+    "ci95": [
+     0.9828093688280404,
+     1.0309076921047042
+    ],
+    "median_base": 172659.2197139357,
+    "median_item": 174466.52365694716,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0104674627048926
+   },
+   "m13:w1c256:rss_hwm_kib": {
+    "ci95": [
+     0.9883805374001452,
+     1.055347793567689
+    ],
+    "median_base": 5436,
+    "median_item": 5512,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.013980868285504
+   },
+   "m13:w1c256:server_cpu_us_per_req": {
+    "ci95": [
+     0.9700350796115756,
+     1.0177165456814077
+    ],
+    "median_base": 5.80101141386627,
+    "median_item": 5.746082724112981,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9905311874370748
+   },
+   "m13:w2c256:p99_ms": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:rps": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m13:w2c256:server_cpu_us_per_req": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_401:rps": {
+    "ci95": [
+     0.999365532845853,
+     1.0102554074615404
+    ],
+    "median_base": 491960,
+    "median_item": 493197.2,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0025148386047646
+   },
+   "m5:gate_403:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_403:rps": {
+    "ci95": [
+     0.9965082960141385,
+     1.0053802337201272
+    ],
+    "median_base": 500607.6,
+    "median_item": 499886.3,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9985591509198023
+   },
+   "m5:gate_429:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:gate_429:rps": {
+    "ci95": [
+     0.9966631016042781,
+     1.0022936062967012
+    ],
+    "median_base": 495135.3,
+    "median_item": 494087.9,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9978846186082876
+   },
+   "m5:malformed_400:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:malformed_400:rps": {
+    "ci95": [
+     0.9933457330437624,
+     1.004781545936387
+    ],
+    "median_base": 99928.5,
+    "median_item": 99749.6,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9982097199497642
+   },
+   "m5:not_found_404:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:not_found_404:rps": {
+    "ci95": [
+     0.9934916614669467,
+     1.0093345665889426
+    ],
+    "median_base": 496947.4,
+    "median_item": 496966.3,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 1.0000380321941518
+   },
+   "m5:payload_too_large_413:cpu_per_request_us": {
+    "insufficient": true,
+    "n_base": 0,
+    "n_item": 0
+   },
+   "m5:payload_too_large_413:rps": {
+    "ci95": [
+     0.9955616880078018,
+     1.001979864994557
+    ],
+    "median_base": 99335.2,
+    "median_item": 99262,
+    "n_base": 3,
+    "n_item": 3,
+    "ratio": 0.9992631010960868
+   }
+  }
+ },
+ "thresholds": {
+  "m13:w1c256:machine_cpu_us_per_req": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.06433136296746911,
+   "reason": "",
+   "t_ref": 0.045,
+   "t_run": 0.195,
+   "t_used": 0.195,
+   "usable": true
+  },
+  "m13:w1c256:p99_ms": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.32785140209693653,
+   "reason": "",
+   "t_ref": 0.115,
+   "t_run": 0.985,
+   "t_used": 0.985,
+   "usable": true
+  },
+  "m13:w1c256:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.03052154031750809,
+   "reason": "",
+   "t_ref": 0.055,
+   "t_run": 0.095,
+   "t_used": 0.095,
+   "usable": true
+  },
+  "m13:w1c256:rss_hwm_kib": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.038669568481696004,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.12,
+   "t_used": 0.12,
+   "usable": true
+  },
+  "m13:w1c256:server_cpu_us_per_req": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.030161303126881034,
+   "reason": "",
+   "t_ref": 0.05,
+   "t_run": 0.095,
+   "t_used": 0.095,
+   "usable": true
+  },
+  "m5:gate_401:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:gate_401:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.0059786725585762035,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.02,
+   "t_used": 0.02,
+   "usable": true
+  },
+  "m5:gate_403:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:gate_403:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.005323309247788677,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.02,
+   "t_used": 0.02,
+   "usable": true
+  },
+  "m5:gate_429:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:gate_429:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.007983016434101486,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.025,
+   "t_used": 0.025,
+   "usable": true
+  },
+  "m5:malformed_400:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:malformed_400:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.0027962514740231814,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.01,
+   "t_used": 0.01,
+   "usable": true
+  },
+  "m5:not_found_404:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:not_found_404:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.0070009638598664825,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.025,
+   "t_used": 0.025,
+   "usable": true
+  },
+  "m5:payload_too_large_413:cpu_per_request_us": {
+   "expected_m": 3,
+   "m_aa": 0,
+   "m_base": 0,
+   "reason": "A/A の有効値が 3 未満",
+   "t_ref": null,
+   "usable": false
+  },
+  "m5:payload_too_large_413:rps": {
+   "expected_m": 3,
+   "m_aa": 3,
+   "m_base": 3,
+   "mde_run": 0.008115410649974564,
+   "reason": "",
+   "t_ref": null,
+   "t_run": 0.025,
+   "t_used": 0.025,
+   "usable": true
+  }
+ },
+ "smoke": {
+  "label": "GCP smoke（3 ラウンド、参考値）",
+  "caveat": "3 ラウンド（M1/M3・M5 とも）の smoke。下の Go / No-Go 表と比はすべて参考値で、項目の判定ではない。本番の実行可否を決める材料として出す。",
+  "sections": [
+   {
+    "title": "0. smoke の結論",
+    "notes": [
+     "M5 は飽和しなかった（0 / 90 の経路×セッションで「飽和」かつ「分母飽和」が 0 件）。S3_SERVER_CPUS=0-3・S3_LOADGEN_CPUS=4-7 の 1 台構成では、どの経路でも負荷生成側の CPU が 93〜95% に張り付き（条件は 70% 未満）、サーバ CPU も 95% に届かない（413・400 は約 66%）。",
+     "この VM（c3-standard-8）では cpu N と cpu N+4 が同じ物理コアの SMT の兄弟で、0-3 と 4-7 の分け方はサーバの 4 vCPU と負荷生成の 4 vCPU が 4 つの物理コアをすべて共有する配置になる（下表）。",
+     "このまま本番（30 / 10 ラウンド）を回しても M5 はすべて未飽和になり、README の規則どおり非退行を評価できず、全項目が判定不能（保留）になる見込みが高い。本番の前に M5 の構成（CPU の割り当て、または 2 台構成での M5）を決め直す必要がある。",
+     "M1/M3 は 3 ラウンドで実行内 A/A の MDE_run が主指標（w1c256 の CPU/req）で 3.02%、T_run は 9.50%。3 項目とも改善幅が T_used 未満で判定不能（保留）。ラウンド数を増やせば MDE は下がる見込みだが、本番の値は未確認。",
+     "構成: 計測は 1 台（サーバ VM、c3-standard-8、asia-northeast1-b、外部 IP なし・Cloud NAT 経由）で行った。benches/infra/run.sh は常に 2 台作るため、作成直後に未使用の負荷生成 VM を削除した。計測本体は VM 上で切り離して実行し、結果を手元へ回収して sha256 とファイル数を照合してから VM を削除した。",
+     "静穏待ち: BLOCKED は 0 件。腕のビルドと検査（AC18・設定ダンプ）は全腕で通過した。",
+     "再ビルドの再現性: 計測後に同じ VM・同じパスで base を再ビルドし、core-bench と reject-server の sha256 が一致した（core_bench same=true reject_server same=true）。別の VM での一致は未確認。"
+    ],
+    "tables": [
+     {
+      "title": "M5 の飽和条件の実測範囲（接続 256、全腕・全セッション）",
+      "header": [
+       "経路",
+       "サーバ CPU %（条件 >= 95）",
+       "負荷生成 CPU %（条件 < 70）",
+       "RPS の伸び %（128→256、条件 < 2）"
+      ],
+      "rows": [
+       [
+        "gate_401",
+        "93.81〜94.81",
+        "93.49〜94.39",
+        "3.49〜4.55"
+       ],
+       [
+        "gate_403",
+        "93.55〜94.26",
+        "94.16〜94.67",
+        "3.13〜4.63"
+       ],
+       [
+        "gate_429",
+        "93.69〜94.71",
+        "92.97〜94.49",
+        "2.71〜4.55"
+       ],
+       [
+        "malformed_400",
+        "65.36〜66.58",
+        "93.63〜94.18",
+        "0.50〜1.58"
+       ],
+       [
+        "not_found_404",
+        "93.78〜94.57",
+        "93.49〜94.67",
+        "3.18〜4.46"
+       ],
+       [
+        "payload_too_large_413",
+        "66.07〜67.61",
+        "93.41〜94.10",
+        "0.21〜1.54"
+       ]
+      ]
+     },
+     {
+      "title": "CPU トポロジ（thread_siblings_list）",
+      "header": [
+       "cpu",
+       "兄弟",
+       "割り当て"
+      ],
+      "rows": [
+       [
+        "cpu0",
+        "0,4",
+        "サーバ"
+       ],
+       [
+        "cpu1",
+        "1,5",
+        "サーバ"
+       ],
+       [
+        "cpu2",
+        "2,6",
+        "サーバ"
+       ],
+       [
+        "cpu3",
+        "3,7",
+        "サーバ"
+       ],
+       [
+        "cpu4",
+        "0,4",
+        "負荷生成"
+       ],
+       [
+        "cpu5",
+        "1,5",
+        "負荷生成"
+       ],
+       [
+        "cpu6",
+        "2,6",
+        "負荷生成"
+       ],
+       [
+        "cpu7",
+        "3,7",
+        "負荷生成"
+       ]
+      ]
+     },
+     {
+      "title": "各系統の主要な値（中央値、参考値。M1/M3 は w1c256、M5 は接続 256・未飽和）",
+      "header": [
+       "腕",
+       "CPU/req (us)",
+       "比（対 base）",
+       "RPS",
+       "p99 (ms)",
+       "RSS hwm (KiB)",
+       "M5 gate_401 RPS / CPU/req (us)",
+       "M5 413 RPS / CPU/req (us)"
+      ],
+      "rows": [
+       [
+        "base",
+        "5.801",
+        "1.0000",
+        "172659",
+        "1.974",
+        "5436",
+        "491960 / 7.65",
+        "99335 / 26.83"
+       ],
+       [
+        "base-aa",
+        "5.711",
+        "0.9845",
+        "175549",
+        "1.878",
+        "5524",
+        "493081 / 7.64",
+        "98709 / 26.91"
+       ],
+       [
+        "derived-flags",
+        "5.835",
+        "1.0058",
+        "171660",
+        "2.036",
+        "5452",
+        "492482 / 7.64",
+        "99145 / 26.91"
+       ],
+       [
+        "sync-direct",
+        "5.746",
+        "0.9905",
+        "174467",
+        "1.949",
+        "5512",
+        "493197 / 7.63",
+        "99262 / 26.84"
+       ],
+       [
+        "s3-time",
+        "5.907",
+        "1.0183",
+        "169552",
+        "1.978",
+        "5456",
+        "493229 / 7.60",
+        "99382 / 26.93"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "title": "0.1 本番の判断材料（3 回に分ける案）",
+    "notes": [
+     "実測の 1 セッションあたりの実時間（静穏待ちを含む）: M1/M3 86.7 秒、M5 325.0 秒。README の見積り（静穏待ちを除く）より長い。",
+     "本番（--rounds 30 --m5-rounds 10）は M1/M3 150 件・M5 50 件で、計測だけで約 8.1 時間。1 回で回すと max-run-duration が 9 時間前後になり、道具の費用見積り（2 台 x 単価 x 時間）が 1 回の上限 10 USD を超えるため run.sh が作成を拒否する。",
+     "3 回に分けると 1 回あたり計測約 2.7 時間 + 準備・ビルド・回収約 14 分で約 2.9 時間。max-run-duration は 4h を推奨（道具の見積りは 2 台ぶんで約 5.3 USD、上限内）。",
+     "費用（概算、道具の安全側単価 0.08 USD/vCPU-時、未使用 VM を即削除して 1 台ぶん）: 1 回あたり約 2.00 USD + Cloud NAT（時間料とデータ処理、数十セント以下の見込み・単価は未確認）、3 回で約 6.00 USD。実際の単価はこれより低い見込み。",
+     "--max-sessions は腕の数（5）の倍数にし、ラウンドの途中で分割しない。予定表は M1/M3 を先に全件、続いて M5 を回すため、1・2 回目は主に M1/M3、3 回目が M5 になる。"
+    ],
+    "tables": [
+     {
+      "title": "実行をまたいで再開するのに足りない引き継ぎ処理",
+      "header": [
+       "不足",
+       "内容"
+      ],
+      "rows": [
+       [
+        "バイナリの持ち越し",
+        "resume は run-dir/bin の sha256 が manifest と一致することを要求する。smoke の回収物は bin を除いており、次の VM へ run-dir/bin（または arms-dir）を戻す手順がない。同じパスでの再ビルドは同じ VM では一致したが、別 VM では未確認"
+       ],
+       [
+        "実行の区別",
+        "sessions.jsonl・m5.jsonl に、どの実行（VM）で測ったかの欄がない。meta.json の environment はセッションごとに上書きされ、env_manifest は run 時の 1 回だけ"
+       ],
+       [
+        "同一 VM の前提",
+        "実行ごとに別の VM・物理ホストになり、「同じ VM での相対比較」の前提が崩れる。実行間の差は MDE に混ざり、検出できない"
+       ],
+       [
+        "切り離し実行と監視",
+        "run.sh measure はクライアントのコマンドを 1 本の ssh で同期実行する。数時間の実行では認証切れ・切断で計測ごと失われうる。VM 上で切り離して走らせ、短い ssh で状態を見る手段は道具にない（今回は手元の使い捨てスクリプトで行った）"
+       ],
+       [
+        "回収と照合",
+        "run-dir の回収・sha256 とファイル数の照合・次の実行への展開は道具にない"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "title": "0.2 実際にかかった時間と費用（概算）",
+    "notes": [
+     "全体（Cloud Router 作成から後始末の確認まで）: 約 119 分。うち VM 作成から計測開始まで 4.7 分（SSH 受付待ち 90 秒を含む）、oha 1.15.0 の導入 1.6 分、4 腕のビルドと検査 4.3 分、計測 104.5 分（M1/M3 21.7 分、M5 81.2 分）、再ビルドの確認 0.7 分。",
+     "費用（概算）: 計測 VM 約 1.97 時間で約 1.34 USD（安全側単価）、作成直後に削除した負荷生成 VM は数分で約 0.05 USD 以下、Cloud NAT は数十セント以下の見込み。合計 2 USD 未満と見込む。請求の確定値は未確認。",
+     "後始末: VM、Cloud NAT、Cloud Router の順で削除し、instances・disks・addresses・resource-policies・routers の 5 種がすべて 0 件（各一覧の終了コード 0・エラー出力なし）であることを確認した。",
+     "運用上の注意: 計測本体を起動した ssh が切り離しに失敗して計測の終了まで戻らず、計測中の 10 分ごとの認証確認は実施できなかった（認証は計測後も有効で、回収・後始末は成功した）。"
+    ]
+   }
+  ]
+ }
+}
