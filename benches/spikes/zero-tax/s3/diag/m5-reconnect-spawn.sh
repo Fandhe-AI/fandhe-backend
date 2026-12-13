@@ -12,6 +12,8 @@ B="${HOME}/bin-base"; V="${HOME}/bin-spawn"; mkdir -p "$B" "$V"
 cp "${REPO}/benches/reject/target/release/reject-server" "${REPO}/benches/reject/target/release/reject-load" "$B/"
 f="${REPO}/benches/reject/src/bin/reject-server.rs"
 grep -q '^    bound.run().await$' "$f"
+# 書き換えた source はビルドの成否によらず戻す。
+trap 'git -C "${REPO}" checkout -- benches/reject/src/bin/reject-server.rs' EXIT
 sed -i 's|^    bound.run().await$|    tokio::spawn(async move { bound.run().await }).await.map_err(std::io::Error::other)?|' "$f"
 cargo build --release --locked --manifest-path "${REPO}/benches/reject/Cargo.toml" >"${HOME}/build-spawn.log" 2>&1
 cp "${REPO}/benches/reject/target/release/reject-server" "$V/"
@@ -29,5 +31,7 @@ for k in base spawn; do
     taskset -c 7 bash "${REPO}/benches/bench-reject.sh" >"${HOME}/m5diag2/harness-$k.log" 2>&1 || echo "harness $k rc=$?" >>"${HOME}/m5diag2/errors.txt"
 done
 cp "${HOME}/bins.sha256" "${HOME}/m5diag2/"
+# 診断スクリプトが出力ごとに作る tar は、まとめの tar に二重に入れない。
+rm -f "${HOME}/m5diag2/spawn.tar.gz" "${HOME}/m5diag2/base.tar.gz"
 tar -C "${HOME}" -czf "${HOME}/m5diag2.tar.gz" m5diag2
 echo "完了"

@@ -13,11 +13,14 @@
 - **確かめ方**: accept ループを worker に載せる変種（`tokio::spawn(async move { bound.run().await })` を await するだけ。他は同一）で、413・400・分母（healthy の reconnect_each）とも
   サーバ CPU が 94.5〜95.0% → 98.9% になり、実ハーネス（`bench-reject.sh`、接続 128・256、3 回の中央値）で 3 経路とも「飽和」かつ「分母飽和」になった。
   CPU/req はほぼ変わらない（413 で 20.61 → 20.87 us、+1.3%）。逆に worker を 1 本にすると（main + worker 1 本）空きは 31% に増えた。
-- **候補ごとの判定**: 負荷生成の容量不足・接続数・TIME_WAIT とポート・IRQ と RPS の割り当て・steal・ゲストの haltpoll は、いずれも原因ではなかった（2 節）。
-- **直し方の推奨**: M5 の測り方として、`benches/reject` の `reject-server` で accept ループを worker に載せる（2 行の変更）。閾値（95% / 70%）は変えない。
-  変更は全腕に同じに効き、判定を甘くしない（4 節）。ただし負荷生成 CPU が 68〜69% になり条件（70% 未満）との余裕が 1〜2 ポイントしかないため、本番の前に M5 だけの短い smoke で
-  セッションごとの余裕を確かめることを推す。道具の変更なので本 PR には含めず、別 issue の候補として 5 節に書いた。
-- **Go の見込み**: 上の変更で 413・400 の CPU/req は非退行の評価に使えるようになり、Go を出せない構造上の理由は無くなる見込み。ただし Go には主指標の改善幅が T_used 以上であることも要り、
+- **候補ごとの判定**: 依頼の 5 候補のうち原因は「サーバの accept ループの構造」。accept 待ちの idle はその結果として現れる。ハンドシェイク・TIME_WAIT、負荷生成の発行の間欠、IRQ・RPS の割り当ては原因ではなかった。
+  steal・ゲストの haltpoll・負荷生成の容量も違った（3.1 節の表）。
+- **直し方の推奨**: M5 の測り方として、`benches/reject` の `reject-server` で accept ループを worker に載せる（1 行の変更）。閾値（95% / 70%）は変えない。
+  変更は全腕に同じに効き、判定を甘くしない（4 節）。ただし負荷生成 CPU が 67.8〜69.7% になり、条件（70% 未満）との余裕は最も狭い 400 で 0.3 ポイントしかない。
+  道具の変更なので本 PR には含めず、別 issue の候補として 5 節に書いた。
+- **Go の見込み**: 上の変更を入れたうえで、M5 だけの smoke で 400 と分母（healthy の reconnect_each）の負荷生成 CPU が全セッションで 70% 未満に収まると確かめられれば、
+  413・400 の CPU/req は非退行の評価に使えるようになり、Go を出せない構造上の理由は無くなる。smoke で 70% を超えるセッションが出れば、この変更だけでは足りない。
+  また Go には主指標の改善幅が T_used 以上であることも要り、
   再 smoke の改善幅は -0.06〜1.22%（T_used 9.50%）だった。M5 を直しても、3 項目が Go になる見込みは低い（No-Go か判定不能になる見込みが高い）。
 
 ## 1. 何をしたか
@@ -28,7 +31,7 @@
   計測窓の前後で `/proc/stat`（CPU ごと）・`/proc/softirqs`・`/proc/interrupts`・`/proc/net/netstat`・`/proc/schedstat`・サーバのスレッドごとの CPU を取り、差分を見た。
   `mpstat`・`ss -s`・perf（`perf record -C 0,4` と `perf stat`）も使った。観測のプロセスは負荷生成側の cpu 7 に固定し、サーバのコアに載せていない。
 - 2 回に分けた: 1 回目は現行バイナリ（base）で候補を 1 つずつ確かめた（25 実験）。2 回目は accept ループを worker に載せた変種（spawn）を同じ診断と実ハーネスで測り、base と比べた。
-- 診断のスクリプトは `benches/spikes/zero-tax/s3/diag/` に置いた（3 節の末尾）。
+- 診断のスクリプトは `benches/spikes/zero-tax/s3/diag/` に置いた（7 節）。
 
 ## 2. 結果
 
@@ -99,6 +102,10 @@
   空きの原因ではない。spawn でも同程度に出て、接続 1024 では conn_errors が 133 件出た（SYN の再送待ちと見られる）。接続数は現行の 256 を超えて上げない方がよい。
 - **IRQ の割り当て**: gVNIC・NVMe のハード割り込みは cpu 0,4 を含む割り当てだが、計測窓の差分では server・負荷生成とも 1 リクエストあたり 0.001 件未満で、ループバックの経路には関わらない。
   ループバックの受信処理（NET_RX softirq）は送信側の CPU で走る（サーバのコアで 2.04 回/req、負荷生成のコアで 4.07 回/req）。
+- **listen の backlog は 128**: `ss -ltn` の Send-Q が 128（somaxconn 4096 ではなく、listener 側の指定）。接続 256 は backlog を超えるので、ハーネスの 256 の点はすでに SYN の取りこぼしを含んで回っている。
+  エラー 0 で済んでいるのは、再送が負荷生成の要求タイムアウト（2 秒）に収まっているためで、本番でも接続数を上げると conn_errors が出うる（飽和条件のエラー 0 を満たさなくなる）。
+- **softirq の扱い**: サーバプロセスの utime+stime から求めた CPU（CPU/req x RPS）は、コアの busy（softirq 込み）とほぼ一致する（413 base で 93.9% と 94.6%、keep-alive で 100.0% と 99.8%）。
+  このカーネルでは softirq の時間がそのとき動いていたプロセスの時間に入っている。`bench-reject.sh` の CPU_METHOD の注記「softirq は含まない」はこの環境では当たらない（5 節の候補 3）。
 - **TIME_WAIT**: 計測の途中で約 2 万。`tcp_tw_reuse=2`（ループバックで再利用可）の既定で conn_errors は 0。ポートの枯渇は起きていない。
 
 ## 3. 原因の説明
@@ -115,18 +122,29 @@
   - 接続数・負荷生成の並列度・TIME_WAIT の設定・haltpoll は空きを変えない。lo の RPS は空きを変えるが、測っているもの（どの CPU が受信処理を払うか）が変わる（2.2）。
 - keep-alive の経路は accept がほぼ起きず（main の割合 0.1%）、2 本の worker が休まず動くので、gate・404 は 99.7% まで飽和する。
 
+### 3.1 依頼の候補ごとの判定
+
+| 候補 | 判定 | 根拠 |
+|---|---|---|
+| accept 待ちの idle | 結果として現れる（根本は下の accept ループの構造） | 空きは HLT（perf 5.0%）。accept ループを worker に載せると 1% に減る |
+| TCP のハンドシェイク・TIME_WAIT の処理（softirq の CPU） | 原因ではない | softirq は送信側の CPU で走り、サーバのコアの softirq は 22% で keep-alive（28%）より少ない。`tcp_tw_reuse=1`・ポート拡大で変化なし |
+| 再接続による負荷生成の発行の間欠 | 原因ではない | 接続 128〜2048 で RPS・空きとも変わらない。接続 128 は listen のあふれも 0 で、空きは同じ 5.17%。負荷生成のコアは 34% 空いている |
+| ゲストの IRQ・RPS の割り当て | 原因ではない | ハード割り込みは 1 リクエストあたり 0.001 件未満、irq 0%。lo の RPS は既定（無効）。RPS を変えると空きは動くが、受信処理を払う CPU が変わり別のものを測る |
+| サーバの accept ループの構造 | **原因** | accept ループが main（`block_on`）スレッドで回り、worker との受け渡しで空きが出る。spawn・worker 1 本・1 vCPU の 3 つの対照で一貫 |
+| （そのほか）steal・haltpoll・負荷生成の容量 | 原因ではない | steal 0%。cpuidle のドライバは none で `guest_halt_poll_ns=0` も変化なし。負荷生成はコア単位でも 66% |
+
 ## 4. 直し方の案と妥当性
 
 | 案 | 内容 | 413・400 の飽和の見込み | 判定を甘くするか | 推奨 |
 |---|---|---|---|---|
-| **A: accept ループを worker に載せる** | `benches/reject/src/bin/reject-server.rs` の `bound.run().await` を `tokio::spawn(async move { bound.run().await }).await.map_err(std::io::Error::other)?` に変える | 実ハーネスで 3 経路とも飽和（サーバ 98.9%） | 甘くしない。閾値は不変。全腕が同じ `reject-server` の main を使うため比は保たれ、A/A も同じ条件で取り直す。CPU/req は +1.1〜1.3%（gate・keep-alive は +0.7% 以内） | **推す** |
+| **A: accept ループを worker に載せる** | `benches/reject/src/bin/reject-server.rs` の 1 行、`bound.run().await` を `tokio::spawn(async move { bound.run().await }).await.map_err(std::io::Error::other)?` に変える | 実ハーネスで 3 経路とも飽和（サーバ 98.9%） | 甘くしない。閾値は不変。全腕が同じ `reject-server` の main を使うため比は保たれ、A/A も同じ条件で取り直す。CPU/req は +1.1〜1.3%（gate・keep-alive は +0.8% 以内） | **推す** |
 | B: worker を増やす | `TOKIO_WORKER_THREADS=3` か `4` | 95.9〜96.1% で閾値はぎりぎり越える | 閾値は不変だが、CPU 数より多いスレッドで CPU/req が +3% 増え、RPS は減る。余裕が 1 ポイントしかない | 推さない |
 | C: reconnect_each だけ閾値を下げる | 例: サーバ CPU 94% 以上 | 現状の値で通る | **甘くする**。原因がサーバ側の構造的な空きと分かった以上、閾値で吸収する理由がない | 推さない |
 | D: lo の RPS・IRQ の割り当てを変える | `rps_cpus` をサーバか負荷生成へ | サーバへ寄せると 97.6% だが RPS が半分 | 受信処理を払う CPU が変わり、CPU/req が 18.2 か 38.9 us になる。別のものを測ることになる | 推さない |
 | E: 接続数・負荷生成の並列度を上げる | 接続 512〜2048、`--threads 12` | 変わらないか悪化 | - | 推さない |
 
-- **A の注意点（負荷生成の余裕）**: サーバが速くなる分、負荷生成も同じだけ働き、負荷生成（ハーネスの値）が 68.0〜69.05% になる（条件 70% 未満）。今回の 4 回（診断 3 回 + ハーネス 1 回）ではすべて
-  条件内だったが、余裕は 1〜2 ポイントしかない。本番（M5 は 50 セッション）の前に、A を入れた M5 だけの smoke（例: `--m5-rounds 3`）で、セッションごとの負荷生成の値の幅を確かめることを推す。
+- **A の注意点（負荷生成の余裕）**: サーバが速くなる分、負荷生成も同じだけ働く。負荷生成の値はハーネスで 67.99〜69.05%、診断で 67.8〜69.7%（400 が 69.7%）で、条件（70% 未満）は
+  すべて満たしたが、余裕は 0.3〜2 ポイントしかない。本番（M5 は 50 セッション）の前に、A を入れた M5 だけの smoke（例: `--m5-rounds 3`）で、特に 400 と分母の負荷生成の値の幅を確かめることが必要。
   そこで 70% を超えるセッションが出るなら、閾値は変えずに、負荷生成のコアを増やす方向（8 vCPU の制約上はサーバ 1 物理コアが最小なので、VM 型の変更の承認が要る）を次に考える。
 - **A の注意点（他との違い）**: 利用者の典型の書き方（`#[tokio::main]` で `run().await`）や M1/M3 の `core-bench` とは accept ループの置き場所が変わる。M5 は「拒否経路のコストを項目間で比べる」計測で、
   accept ループの置き場所はハーネスの都合であり比べる対象ではないので、計測の目的には反しない。ただし A の前後の M5 の数値（再 smoke まで）は混ぜて使わない。
@@ -141,6 +159,7 @@
    負荷生成の値に余裕があること、(3) `s3/README.md` の M5 の節と再 smoke のレポートに「A の前後の M5 は混ぜない」を書く。測り方の変更で全腕の M5 の値が変わるため、この PR とは分けて判断してほしい。
 2. **フレームワーク側の観測（`crates/core`）**: `BoundServer::run()` を `#[tokio::main]` の中でそのまま await すると accept ループが `block_on` のスレッドで回る。1 物理コアで接続を張り直す負荷では、
    worker に載せた場合より RPS が約 3〜4% 低く、約 5% の CPU が空く。doc で「`tokio::spawn` して await する」書き方を勧めるか、`run()` の中で worker に載せるかの検討。公開 API・挙動の話なので別途判断が要る。
+3. **`bench-reject.sh` の CPU の注記**: CPU_METHOD の「CPU/req は softirq を含まない」は、このカーネル（`IRQ_TIME_ACCOUNTING` が効いていないと見られる）では当たらない（2.5 節）。注記を直すか、カーネルの設定を env に記録する。
 
 ## 6. 限界
 
@@ -149,8 +168,9 @@
 - perf は計測窓の一部（8 秒）を、perf 自身の負荷を含めて取った。HLT の割合は idle の内訳の目安で、受け渡しの経路をスレッドの起床単位で追ったものではない（起床の連鎖は、tokio の `block_on` の
   仕組みと、worker 1 本・1 vCPU・spawn の 3 つの対照実験から推した）。
 - c3-standard-8・サーバ 1 物理コアの条件での結果。サーバのコアを増やすと受け渡しの空きの出方は変わりうる。
-- 実行した診断スクリプトと、コミットしたスクリプトには小さな差がある: 実行時は環境の記録の前にスクリプトを cpu 7 に固定したため `nproc` が 1 と記録された（コミット版は記録の後に固定する）。
-  出力の tar の置き場所と、spawn のスクリプトから診断スクリプトを呼ぶ経路も直した。計測の手順は同じ。
+- **コミットしたスクリプトは、この形では実行していない**。VM を消した後に次を直した（計測の手順・実験の内容は同じ）: 環境の記録の前にスクリプトを cpu 7 に固定していたため `nproc` が 1 と記録された
+  （記録の後に固定するよう変更）、出力の tar の置き場所、spawn のスクリプトから診断スクリプトを呼ぶ経路、spawn のスクリプトで書き換えた source をビルド失敗時にも戻す trap、まとめの tar から
+  診断ごとの tar を除くこと。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
 
 ## 7. 再現の手順
 
@@ -159,7 +179,8 @@
 bash benches/spikes/zero-tax/s3/diag/m5-reconnect-diag.sh ~/m5diag     # 1 回目（base、約 12 分。sysstat・perf を apt で入れる）
 bash benches/spikes/zero-tax/s3/diag/m5-reconnect-spawn.sh             # 2 回目（spawn の変種と実ハーネス、約 23 分）
 # 手元で（生データは手元に置くだけでコミットしない）:
-python3 -I benches/spikes/zero-tax/s3/diag/m5-reconnect-analyze.py <展開した m5diag> <要約 json>
+python3 -I benches/spikes/zero-tax/s3/diag/m5-reconnect-analyze.py <展開した m5diag> <要約 json>       # 表を見る
+python3 -I benches/spikes/zero-tax/s3/diag/m5-reconnect-report-json.py <m5diag> <m5diag2> benches/reports/issue1107-s3-m5-reconnect-diag.json  # 正本 JSON
 ```
 
 ## 8. 時間・費用・後始末
