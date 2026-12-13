@@ -262,6 +262,30 @@ check "verify-clean: 0 件で exit 0" test $? -eq 0
 reset
 runner bash "${RUN}" verify-clean --all >/dev/null 2>&1
 check "verify-clean --all: 0 件で exit 0" test $? -eq 0
+# 一覧の取得失敗（認証切れ等）を 0 件として扱わない（#1090 の実機で認証が切れた）
+for kind in "instances list" "disks list" "addresses list" "resource-policies list"; do
+  reset
+  runner STUB_FAIL_ON="${kind}" bash "${RUN}" verify-clean rtest >/dev/null 2>&1
+  check "verify-clean: ${kind} の失敗は非 0（fail-closed）" test $? -ne 0
+  reset
+  runner STUB_FAIL_ON="${kind}" bash "${RUN}" verify-clean --all >/dev/null 2>&1
+  check "verify-clean --all: ${kind} の失敗は非 0（fail-closed）" test $? -ne 0
+done
+reset
+err="$(runner STUB_FAIL_ON="instances list" bash "${RUN}" destroy rtest 2>&1 >/dev/null)"
+check "destroy: 検索失敗時に「VM はありません」と言わない" bash -c "! grep -q 'VM はありません' <<<\"\${1}\"" _ "${err}"
+
+# --- measure の出力回収の失敗を成功扱いしない・前回の出力を残さない ---
+OUTD="${ROOT}/benches/out/infra/rtest"
+reset
+mkdir -p "${OUTD}" && echo stale >"${OUTD}/client.out" && echo stale >"${OUTD}/server.log"
+runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-client:client.out" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: client.out を回収できなければ非 0" test $? -ne 0
+check "measure: 前回の client.out を残さない" test ! -e "${OUTD}/client.out"
+reset
+runner STUB_CREATED_AGO=13400 STUB_FAIL_ON="compute scp fandhe-bench-rtest-server:server.log" bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "measure: server.log を回収できなければ非 0" test $? -ne 0
+rm -rf "${OUTD}"
 reset
 : >"${LOG}.vms"
 runner bash "${RUN}" destroy rtest >/dev/null 2>&1

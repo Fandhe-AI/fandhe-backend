@@ -133,7 +133,8 @@ cmd_measure() {
   srv="$(bi_vm_name "$id" server)"
   cli="$(bi_vm_name "$id" client)"
   local out="$OUT_BASE/$id"
-  ((BI_DRY_RUN)) || mkdir -p "$out"
+  # 同じ run-id で measure を繰り返すとき、回収に失敗した前回の出力を今回のものと取り違えないよう先に消す
+  ((BI_DRY_RUN)) || { mkdir -p "$out" && rm -f "$out/client.out" "$out/server.log"; }
 
   local server_ip
   server_ip="$(bi_gc_out compute instances describe "$srv" --zone "$BENCH_GCP_ZONE" \
@@ -185,9 +186,12 @@ cmd_measure() {
       }
       gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
     fi
-    # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）
-    gc_scp_from "$cli" client.out "$out/client.out" || true
-    gc_scp_from "$srv" server.log "$out/server.log" || true
+    # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）。回収の失敗は計測成功として扱わない
+    # （#1090 の実機で、認証切れで回収できないまま rc=0 になり、前回の出力が残って取り違えかけた）
+    gc_scp_from "$cli" client.out "$out/client.out" ||
+      { bi_log "client.out を回収できません（VM 上の ~/client.out は VM の削除まで残る）"; ((rc != 0)) || rc=1; }
+    gc_scp_from "$srv" server.log "$out/server.log" ||
+      { bi_log "server.log を回収できません"; ((rc != 0)) || rc=1; }
     return "$rc"
   fi
   gc_scp_from "$srv" server.log "$out/server.log" || true

@@ -212,7 +212,8 @@ bi_destroy_run() {
       owned_zone[$name]="$zone"
       bi_gc compute instances delete "$name" --zone "$zone" --delete-disks=all || rc=1
     done <<<"$listed"
-    ((found)) || bi_log "ラベル bench-run=${id} の VM はありません"
+    # 検索に失敗した場合は「無い」と言わない（確認できていないため）
+    ((found || rc)) || bi_log "ラベル bench-run=${id} の VM はありません"
   fi
   # 残りのディスク・近接配置ポリシーも片付ける
   if ((BI_DRY_RUN)); then
