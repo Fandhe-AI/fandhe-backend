@@ -423,13 +423,18 @@ esac
 exit 0
 FCEOF
 chmod +x "${FC}/bin/cargo"
-if FAKE_CARGO_LOG="${FC}/log" PATH="${FC}/bin:${PATH}" bash "${BA}" arm base --stage prepare --out "${FC}/out" >/dev/null 2>&1; then
-    ok "build-arms: 空の registry でも prepare が通る"
+# prepare は BASE コミットを git archive するため、BASE が無い（shallow clone 等）なら理由付きで SKIP する。
+if ! git -C "${ROOT}" cat-file -e "$(tr -d '[:space:]' <"${ROOT}/benches/spikes/zero-tax/derived-flags/BASE")^{commit}" 2>/dev/null; then
+    skip "build-arms: BASE コミットがローカルに無く、空の registry での prepare を検査できない"
 else
-    ng "build-arms: 空の registry で prepare が失敗する（cargo fetch が無い）"
+    if FAKE_CARGO_LOG="${FC}/log" PATH="${FC}/bin:${PATH}" bash "${BA}" arm base --stage prepare --out "${FC}/out" >/dev/null 2>&1; then
+        ok "build-arms: 空の registry でも prepare が通る"
+    else
+        ng "build-arms: 空の registry で prepare が失敗する（cargo fetch が無い）"
+    fi
+    check "build-arms: fetch --locked が metadata --offline より先に呼ばれる" \
+        bash -c 'grep -n . "$0" | grep -E "^[0-9]+:fetch --locked$" -q && [ "$(grep -n "^fetch" "$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "^metadata" "$0" | head -1 | cut -d: -f1)" ]' "${FC}/log"
 fi
-check "build-arms: fetch --locked が metadata --offline より先に呼ばれる" \
-    bash -c 'grep -n . "$0" | grep -E "^[0-9]+:fetch --locked$" -q && [ "$(grep -n "^fetch" "$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "^metadata" "$0" | head -1 | cut -d: -f1)" ]' "${FC}/log"
 
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
