@@ -369,6 +369,7 @@
   "usable": 90,
   "total": 90,
   "all_cpu_conditions_met": true,
+  "missing": {},
   "violations": [],
   "server_cpu_pct_min": 98.74,
   "loadgen_cpu_pct_max": 69.71,

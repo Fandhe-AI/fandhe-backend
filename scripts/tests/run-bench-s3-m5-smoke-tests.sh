@@ -123,6 +123,56 @@ bash "${SM}" summarize --out-dir "${TMP}/r6" --out "${TMP}/s9.json" --notes "${T
 MD="$(bash "${SM}" render --input "${TMP}/s9.json" 2>&1)"
 check "render: 判定に使える件数・余裕・違反の表・注記を出す" bash -c 'grep -q "\*\*87 / 90\*\*" <<<"$0" && grep -q "\-0.10 ポイント" <<<"$0" && grep -q "条件を外れた経路×セッション" <<<"$0" && grep -q "## 時間と費用" <<<"$0" && grep -q "追記の行" <<<"$0" && grep -q "混ぜない" <<<"$0"' "${MD}"
 
+# --- 出力先の symlink 拒否（PR #1206 レビュー指摘）---
+V="${TMP}/sv"; mkdir -p "${V}/real" "${V}/victim"; echo keep >"${V}/victim/f"
+unchanged() { [ "$(cat "$1")" = keep ]; }
+ln -s "${V}/real" "${V}/plink"
+check "run: --out-dir の親要素が symlink なら拒否（exit 2）" [ "$(rc run --out-dir "${V}/plink/out")" -eq 2 ]
+check "run: 親要素 symlink の先に何も作られない" [ ! -e "${V}/real/out" ]
+ln -s "${V}/victim" "${V}/olink"
+check "run: --out-dir 自身が symlink なら拒否" [ "$(rc run --out-dir "${V}/olink")" -eq 2 ]
+check "run: --out-dir symlink の先に何も作られない" [ ! -e "${V}/victim/m5" ] && check "run: --out-dir symlink の先に env.json が無い" [ ! -e "${V}/victim/env.json" ]
+mkdir -p "${V}/o3"; ln -s "${V}/victim/f" "${V}/o3/schedule.json.tmp"
+check "run: 既存の一時ファイルが symlink なら拒否" [ "$(rc run --out-dir "${V}/o3")" -ne 0 ]
+check "run: 一時ファイル symlink の先が書き換わらない" unchanged "${V}/victim/f"
+mkdir -p "${V}/o4"; ln -s "${V}/victim/f" "${V}/o4/m5.jsonl"
+check "run: 既存の m5.jsonl が symlink なら拒否" [ "$(rc run --out-dir "${V}/o4")" -ne 0 ]
+check "run: m5.jsonl symlink の先が書き換わらない" unchanged "${V}/victim/f"
+ln -s "${V}/victim/f" "${V}/s.json.tmp"
+check "summarize: 既存の --out の一時ファイルが symlink なら拒否" [ "$(rc bash "${SM}" summarize --out-dir "${TMP}/r1" --out "${V}/s.json")" -eq 2 ]
+check "summarize: 一時ファイル symlink の先が書き換わらない" unchanged "${V}/victim/f"
+ln -s "${V}/victim/f" "${V}/s2.json"
+check "summarize: 既存の --out が symlink なら拒否" [ "$(rc bash "${SM}" summarize --out-dir "${TMP}/r1" --out "${V}/s2.json")" -eq 2 ]
+check "summarize: --out symlink の先が書き換わらない" unchanged "${V}/victim/f"
+check "summarize: --out の親要素が symlink なら拒否" [ "$(rc bash "${SM}" summarize --out-dir "${TMP}/r1" --out "${V}/plink/s.json")" -eq 2 ]
+check "summarize: 親要素 symlink の先に何も作られない" [ ! -e "${V}/real/s.json" ] && check "summarize: 親要素 symlink の先に一時ファイルも無い" [ ! -e "${V}/real/s.json.tmp" ]
+
+# --- 再開条件の照合は予定表を書く前（PR #1206 レビュー指摘）---
+before="$(sha_of "${TMP}/r1/schedule.json")"
+bash "${SM}" run --arms-dir "${A}" --out-dir "${TMP}/r1" --rounds 4 --seed 2 --server-cpus 0,4 --loadgen-cpus 1-3,5-7 >/dev/null 2>&1
+check "再開: 条件が違えば既存の schedule.json を書き換えない" [ "$(sha_of "${TMP}/r1/schedule.json")" = "${before}" ]
+cp -R "${TMP}/r1" "${TMP}/r9"; jq -c '.m5 |= reverse' "${TMP}/r1/schedule.json" >"${TMP}/r9/schedule.json"; before="$(sha_of "${TMP}/r9/schedule.json")"
+check "再開: 既存の schedule.json が今回の予定表と違えば拒否（exit 1）" [ "$(rc run --out-dir "${TMP}/r9")" -eq 1 ]
+check "再開: 違う schedule.json を上書きしない" [ "$(sha_of "${TMP}/r9/schedule.json")" = "${before}" ]
+
+# --- 欠落は fail-closed・null の描画（PR #1206 レビュー指摘）---
+cp -R "${TMP}/r1" "${TMP}/r10"
+jq -c 'if .session == 0 then .paths |= map(select(.path != "malformed_400")) else . end' "${TMP}/r1/m5.jsonl" >"${TMP}/r10/m5.jsonl"
+bash "${SM}" summarize --out-dir "${TMP}/r10" --out "${TMP}/s10.json" >/dev/null 2>&1
+jcheck "summarize: 1 経路でも欠落があれば条件を満たしたと扱わない" "${TMP}/s10.json" '.overall.all_cpu_conditions_met == false and .overall.missing.malformed_400 == 1 and (.overall.violations | length) == 0'
+cp -R "${TMP}/r1" "${TMP}/r11"
+jq -c 'if .session == 0 then .paths |= map(select(.lifetime != "reconnect_each" or .metric == "M5")) else . end' "${TMP}/r1/m5.jsonl" >"${TMP}/r11/m5.jsonl"
+bash "${SM}" summarize --out-dir "${TMP}/r11" --out "${TMP}/s11.json" >/dev/null 2>&1
+jcheck "summarize: 分母の欠落も条件を満たしたと扱わない" "${TMP}/s11.json" '.overall.all_cpu_conditions_met == false and .overall.missing["healthy.reconnect_each"] == 1'
+run --out-dir "${TMP}/r12" --max-sessions 0 >/dev/null 2>&1
+check "summarize: 記録 0 件でも異常終了しない" [ "$(rc bash "${SM}" summarize --out-dir "${TMP}/r12" --out "${TMP}/s12.json")" -eq 0 ]
+check "render: 記録 0 件でも異常終了せず、欠損は「-」で出す" bash -c 'out="$(bash "$0" render --input "$1")" && grep -q "最小 -%" <<<"${out}" && grep -q "\*\*- ポイント\*\*" <<<"${out}" && grep -q "満たさなかった" <<<"${out}"' "${SM}" "${TMP}/s12.json"
+cp -R "${TMP}/r1" "${TMP}/r13"
+jq -c 'if .session == 0 then .paths |= map(if .path == "gate_401" then .server_cpu_pct = null | .errors = null else . end) else . end' "${TMP}/r1/m5.jsonl" >"${TMP}/r13/m5.jsonl"
+bash "${SM}" summarize --out-dir "${TMP}/r13" --out "${TMP}/s13.json" >/dev/null 2>&1
+check "render: 欠損値（null）を含む違反の行でも異常終了しない" bash -c 'bash "$0" render --input "$1" | grep -q "| gate_401 | keep_alive | - |"' "${SM}" "${TMP}/s13.json"
+jcheck "summarize: CPU の値が欠損した記録は違反として数える" "${TMP}/s13.json" '.overall.all_cpu_conditions_met == false and (.overall.violations | length) == 1'
+
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck -S warning "${SM}" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"
 else

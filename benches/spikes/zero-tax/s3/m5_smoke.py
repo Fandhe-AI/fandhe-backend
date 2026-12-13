@@ -85,7 +85,7 @@ def summarize(out_dir, notes_path):
             "rps_growth_pct": rng([p["rps_growth_pct"] for _, p in items]),
             "rps": rng([p["rps"] for _, p in items]),
             "cpu_per_request_us": rng([p["cpu_per_request_us"] for _, p in items]),
-            "errors_max": max([p["errors"] for _, p in items], default=None),
+            "errors_max": max([p["errors"] for _, p in items if p.get("errors") is not None], default=None),
             "cpu_condition_met": sum(1 for _, p in items if cpu_ok(p)),
             "unmet": unmet,
         }
@@ -130,7 +130,10 @@ def summarize(out_dir, notes_path):
         "by_arm": by_arm,
         "overall": {
             "usable": usable, "total": total,
-            "all_cpu_conditions_met": len(rows) == planned and planned > 0 and not violations,
+            # 欠落は満たしたと扱わない（fail-closed）: 6 経路と分母 2 種のすべてで件数が予定セッション数に一致し、全件が条件を満たすこと
+            "all_cpu_conditions_met": planned > 0 and len(rows) == planned and not violations
+                and all(v["n"] == planned and v["cpu_condition_met"] == planned for v in list(paths.values()) + list(denoms.values())),
+            "missing": {k: planned - v["n"] for k, v in list(paths.items()) + [("healthy." + k, v) for k, v in denoms.items()] if v["n"] != planned},
             "violations": violations,
             "server_cpu_pct_min": srv_min,
             "loadgen_cpu_pct_max": lg_max,
@@ -145,8 +148,13 @@ def summarize(out_dir, notes_path):
     sys.stdout.write("\n")
 
 
+def fn(x, fmt="%.2f"):
+    """数値の整形。None（記録 0 件・欠損）は「-」。"""
+    return "-" if x is None else fmt % x
+
+
 def fr(x, fmt="%.2f"):
-    if x is None:
+    if x is None or x.get("min") is None or x.get("max") is None:
         return "-"
     return (fmt % x["min"]) + "〜" + (fmt % x["max"]) if x["min"] != x["max"] else fmt % x["min"]
 
@@ -167,11 +175,13 @@ def render(path):
     w("## 0. 結論")
     w("")
     w("- 判定に使える（飽和かつ分母飽和）経路×セッション: **%d / %d**（前回の再 smoke は 60 / 90）。" % (o["usable"], o["total"]))
+    if o.get("missing"):
+        w("- 予定セッション数に届かない経路（欠落数）: %s。欠落があるため条件を満たしたとは扱わない。" % ", ".join("%s=%d" % kv for kv in o["missing"].items()))
     verdict = "満たした" if o["all_cpu_conditions_met"] else "満たさなかった"
     w("- 確認の条件（M5 の 6 経路と分母 2 種の全セッションで、サーバ CPU >= %d%% かつ負荷生成 CPU < %d%%）: **%s**（記録 %d / 予定 %d セッション、条件を外れた経路×セッション %d 件）。"
       % (d["thresholds"]["server_cpu_pct_min"], d["thresholds"]["loadgen_cpu_pct_lt"], verdict, s["recorded"], s["planned"], len(o["violations"])))
-    w("- サーバ CPU の最小 %.2f%%、負荷生成 CPU の最大 %.2f%%。70%% の条件に対する余裕は **%.2f ポイント**（全経路・全セッション・分母を含む最大値から）。"
-      % (o["server_cpu_pct_min"], o["loadgen_cpu_pct_max"], o["loadgen_margin_pt"]))
+    w("- サーバ CPU の最小 %s%%、負荷生成 CPU の最大 %s%%。70%% の条件に対する余裕は **%s ポイント**（全経路・全セッション・分母を含む最大値から）。"
+      % (fn(o["server_cpu_pct_min"]), fn(o["loadgen_cpu_pct_max"]), fn(o["loadgen_margin_pt"])))
     for line in d.get("notes", {}).get("conclusion", []):
         w("- " + line)
     w("")
@@ -183,11 +193,11 @@ def render(path):
     for k, v in d["paths"].items():
         unmet = ", ".join("%s=%d" % kv for kv in sorted(v["unmet"].items())) or "なし"
         w("| %s | %s | %d | %d | %d | %s | %s | %s | %s | %d | %s |" % (k, lt.get(k, "keep_alive"), v["n"], v["saturated"], v["usable"],
-          fr(v["server_cpu_pct"]), fr(v["loadgen_cpu_pct"]), fr(v["rps_growth_pct"]), v["errors_max"], v["cpu_condition_met"], unmet))
+          fr(v["server_cpu_pct"]), fr(v["loadgen_cpu_pct"]), fr(v["rps_growth_pct"]), fn(v["errors_max"], "%d"), v["cpu_condition_met"], unmet))
     for k, v in d["denominators"].items():
         unmet = ", ".join("%s=%d" % kv for kv in sorted(v["unmet"].items())) or "なし"
         w("| 分母 healthy | %s | %d | %d | - | %s | %s | %s | %s | %d | %s |" % (k, v["n"], v["saturated"],
-          fr(v["server_cpu_pct"]), fr(v["loadgen_cpu_pct"]), fr(v["rps_growth_pct"]), v["errors_max"], v["cpu_condition_met"], unmet))
+          fr(v["server_cpu_pct"]), fr(v["loadgen_cpu_pct"]), fr(v["rps_growth_pct"]), fn(v["errors_max"], "%d"), v["cpu_condition_met"], unmet))
     w("")
     w("## 2. 系統ごと")
     w("")
@@ -209,7 +219,7 @@ def render(path):
         w("| セッション | 系統 | ラウンド | 経路 | 接続の張り方 | サーバ CPU % | 負荷生成 CPU % |")
         w("|---|---|---|---|---|---|---|")
         for x in o["violations"]:
-            w("| %d | %s | %d | %s | %s | %s | %s |" % (x["session"], x["arm"], x["round"], x["path"], x["lifetime"], x["server_cpu_pct"], x["loadgen_cpu_pct"]))
+            w("| %d | %s | %d | %s | %s | %s | %s |" % (x["session"], x["arm"], x["round"], x["path"], x["lifetime"], fn(x["server_cpu_pct"]), fn(x["loadgen_cpu_pct"])))
         w("")
     h = e["harness"]
     w("## 3. 手順と環境")
@@ -229,7 +239,7 @@ def render(path):
     w("- 環境: %s・%s、%s、vCPU %s、kernel %s、%s。CPU の割り当て: サーバ %s / 負荷生成 %s（トポロジ検査済み、`lscpu` の短縮ハッシュ %s）。"
       % (env.get("machine_type") or "不明", env.get("zone") or "不明", env.get("cpu_model") or "不明", env.get("ncpu") or "不明",
          env.get("kernel") or "不明", env.get("rustc") or "不明", e["cpus"]["server"], e["cpus"]["loadgen"], e["cpus"]["topology_sha256_16"]))
-    w("- 計測の時刻（UTC）: %s 〜 %s。" % (s["started"], s["finished"]))
+    w("- 計測の時刻（UTC）: %s 〜 %s。" % (s["started"] or "-", s["finished"] or "-"))
     w("")
     for title, lines in d.get("notes", {}).get("sections", []):
         w("## " + title)

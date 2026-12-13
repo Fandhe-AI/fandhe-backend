@@ -28,6 +28,10 @@ WORKER_LINE="accept loop thread: tokio-rt-worker"
 
 die() { echo "m5-smoke.sh: $1" >&2; exit "${2:-2}"; }
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+# shellcheck source=../../../lib/safe-out.sh
+source "${BENCH_DIR}/lib/safe-out.sh"
+# 書き込み先の検査（全パス要素に symlink が無いこと）。書き込み・mkdir・削除の直前に必ず通す。
+guard() { safe_out_path "$1" "$2" || die "$2 の経路に symlink がある（または不正）" "${3:-2}"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -55,6 +59,9 @@ done
 case "${CMD}" in
     summarize)
         [ -n "${OUT_DIR}" ] && [ -n "${OUT}" ] || die "--out-dir と --out が必要"
+        OUT="$(safe_out_abs "${OUT}")" || die "--out が不正（空または .. を含む）"
+        guard "${OUT}" "--out"; guard "${OUT}.tmp" "--out の一時ファイル"
+        guard "$(dirname "${OUT}")" "--out の親"
         nargs=()
         [ -z "${NOTES}" ] || nargs=(--notes "${NOTES}")
         python3 -I "${SMOKEPY}" summarize --out-dir "${OUT_DIR}" "${nargs[@]+"${nargs[@]}"}" >"${OUT}.tmp" || { rm -f "${OUT}.tmp"; die "summarize に失敗" 1; }
@@ -81,6 +88,8 @@ esac
 case "${ARMS_DIR}${OUT_DIR}" in *..*) die "パスに .. を含められない" ;; esac
 case "${ARMS_DIR}" in /*) ;; *) die "--arms-dir は絶対パス" ;; esac
 case "${OUT_DIR}" in /*) ;; *) die "--out-dir は絶対パス" ;; esac
+guard "${OUT_DIR}" "--out-dir"
+safe_out_tree "${OUT_DIR}" "--out-dir" || die "--out-dir 配下に symlink がある"
 [ -f "${ARMS_DIR}/manifest.json" ] || die "${ARMS_DIR}/manifest.json が無い（build-arms.sh finalize を先に）"
 [ -x "${ARMS_DIR}/bin/reject-load" ] || die "bin/reject-load が無い"
 for a in ${ARMS//,/ }; do
@@ -102,14 +111,6 @@ python3 -E "${S3PY}" check-topology --server "${SCPU}" --loadgen "${LCPU}" --top
     || { [ -z "${tmp_topo}" ] || rm -f "${tmp_topo}"; die "CPU の割り当てがトポロジの検査に失敗（計測を始めない）"; }
 TOPO_SHA="$(sha_of "${topo_file}" | cut -c1-16)"
 [ -z "${tmp_topo}" ] || rm -f "${tmp_topo}"
-
-mkdir -p "${OUT_DIR}/m5"
-[ ! -L "${OUT_DIR}" ] && [ -z "$(find "${OUT_DIR}" -type l -print -quit)" ] || die "--out-dir 配下に symlink がある"
-touch "${OUT_DIR}/m5.jsonl"
-
-# 予定表（s3-measure.sh と同じ生成器の M5 部分。M1/M3 の --rounds は予定表の M5 の順に影響しない最小値）
-python3 -E "${S3PY}" schedule --seed "${SEED}" --rounds 3 --m5-rounds "${ROUNDS}" --arms "${ARMS}" >"${OUT_DIR}/schedule.json.tmp"
-mv "${OUT_DIR}/schedule.json.tmp" "${OUT_DIR}/schedule.json"
 
 # メタデータサーバの型・ゾーン（プロジェクト番号を含むパスで返るため、最後の要素だけを残す）
 md() {
@@ -136,14 +137,31 @@ env_json="$(jq -cn --arg commit "${commit}" --argjson dirty "${dirty}" --arg see
      binaries: {base: $man[0].base, reject_load_sha256: $man[0].reject_load_sha256,
                 reject_src: ([$man[0].arms[] | .reject_src] | unique),
                 reject_server_sha256: ($man[0].arms | map_values(.reject_server_sha256))}}')"
+guard "${OUT_DIR}/env.json" "--out-dir/env.json"
 if [ -f "${OUT_DIR}/env.json" ]; then
     # 再開: 計測の条件（commit・シード・ラウンド・CPU・バイナリ）が同じであること
     same="$(jq -n --argjson a "$(jq -c 'del(.started)' "${OUT_DIR}/env.json")" --argjson b "${env_json}" \
         '[$a, $b] | map({harness, cpus, binaries}) | .[0] == .[1]')"
     [ "${same}" = true ] || die "既存の env.json と条件（commit・シード・ラウンド・CPU・バイナリ）が違う。別の --out-dir を使う" 1
-else
-    jq --arg now "$(now_utc)" '.started = $now' <<<"${env_json}" >"${OUT_DIR}/env.json"
 fi
+
+# 予定表（s3-measure.sh と同じ生成器の M5 部分。M1/M3 の --rounds は予定表の M5 の順に影響しない最小値）。
+# 条件の照合（上）を通った後にだけ書く。既存の予定表は書き換えず、内容が同じことだけを確かめる。
+sched="$(python3 -E "${S3PY}" schedule --seed "${SEED}" --rounds 3 --m5-rounds "${ROUNDS}" --arms "${ARMS}")" || die "予定表を作れない" 1
+safe_mkdir "${OUT_DIR}" "--out-dir" && safe_mkdir "${OUT_DIR}/m5" "--out-dir/m5" || die "--out-dir の作成・検査に失敗"
+safe_out_tree "${OUT_DIR}" "--out-dir" || die "--out-dir 配下に symlink がある"
+for f in env.json env.json.tmp schedule.json schedule.json.tmp m5.jsonl last.log; do guard "${OUT_DIR}/${f}" "--out-dir/${f}"; done
+if [ -f "${OUT_DIR}/schedule.json" ]; then
+    [ "$(jq -cS . "${OUT_DIR}/schedule.json" 2>/dev/null)" = "$(jq -cS . <<<"${sched}")" ] || die "既存の schedule.json が今回の予定表と違う。別の --out-dir を使う" 1
+else
+    printf '%s\n' "${sched}" >"${OUT_DIR}/schedule.json.tmp"
+    mv "${OUT_DIR}/schedule.json.tmp" "${OUT_DIR}/schedule.json"
+fi
+if [ ! -f "${OUT_DIR}/env.json" ]; then
+    jq --arg now "$(now_utc)" '.started = $now' <<<"${env_json}" >"${OUT_DIR}/env.json.tmp"
+    mv "${OUT_DIR}/env.json.tmp" "${OUT_DIR}/env.json"
+fi
+touch "${OUT_DIR}/m5.jsonl"
 
 # shellcheck source=../../../lib/exclusive.sh
 source "${S3_EXCLUSIVE_LIB:-${BENCH_DIR}/lib/exclusive.sh}"
@@ -163,6 +181,8 @@ while IFS=$'\t' read -r idx arm round; do
     load="$(awk '{ print $1 }' /proc/loadavg 2>/dev/null || true)"
     [[ "${load}" =~ ^[0-9.]+$ ]] || load=""
     sdir="${OUT_DIR}/m5/$(printf '%04d' "${idx}")-${arm}"
+    guard "${sdir}" "セッションの出力先" 1
+    for f in m5.jsonl last.log; do guard "${OUT_DIR}/${f}" "--out-dir/${f}" 1; done
     # 記録の無いディレクトリは書きかけ。消して測り直す。
     [ ! -e "${sdir}" ] || { echo "書きかけの ${sdir##*/} を消して測り直す" >&2; rm -rf "${sdir}"; }
     echo "M5 セッション ${idx} arm=${arm} round=${round}" >&2
