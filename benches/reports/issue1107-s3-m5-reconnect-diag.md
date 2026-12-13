@@ -25,8 +25,9 @@
 
 ## 1. 何をしたか
 
-- 環境: GCP c3-standard-8 を 1 台（asia-northeast1-b、外部 IP なし・Cloud NAT 経由）。cpu N と N+4 が SMT 兄弟。再 smoke と同じ割り当て（サーバ cpu 0,4 = 1 物理コア、
-  負荷生成 cpu 1-3,5-7 = 3 物理コア）。カーネル 7.0.0-1021-gcp、tokio 1.54.2、commit e545f3713f6b（main）。
+- 環境: GCP c3-standard-8 を 1 台（asia-northeast1-b、外部 IP なし・Cloud NAT 経由。型とゾーンは VM 作成時の指定で、生データには記録がないため正本 JSON の `environment.machine` は「不明」）。cpu N と N+4 が SMT 兄弟。再 smoke と同じ割り当て（サーバ cpu 0,4 = 1 物理コア、
+  負荷生成 cpu 1-3,5-7 = 3 物理コア）。カーネル 7.0.0-1021-gcp（`env.txt`）、tokio 1.54.2（1 回目の `build.log`）、commit e545f3713f6b（ハーネスの `result.json` の `run.commit_sha`、dirty なし）。
+  これらと sysctl・cpuidle などの値の出典は、正本 JSON の `environment.sources` に書いてある。
 - 道具: `reject-server` / `reject-load` を `bench-reject.sh` と同じ release ビルドで使い、1 実験ごとにサーバを起動し直した（ウォームアップ 5 秒 + 計測 15 秒）。
   計測窓の前後で `/proc/stat`（CPU ごと）・`/proc/softirqs`・`/proc/interrupts`・`/proc/net/netstat`・`/proc/schedstat`・サーバのスレッドごとの CPU を取り、差分を見た。
   `mpstat`・`ss -s`・perf（`perf record -C 0,4` と `perf stat`）も使った。観測のプロセスは負荷生成側の cpu 7 に固定し、サーバのコアに載せていない。
@@ -171,7 +172,7 @@
 - c3-standard-8・サーバ 1 物理コアの条件での結果。サーバのコアを増やすと受け渡しの空きの出方は変わりうる。
 - **コミットしたスクリプトは、この形では実行していない**。VM を消した後に次を直した（計測の手順・実験の内容は同じ）: 環境の記録の前にスクリプトを cpu 7 に固定していたため `nproc` が 1 と記録された
   （記録の後に固定するよう変更）、出力の tar の置き場所、spawn のスクリプトから診断スクリプトを呼ぶ経路、spawn のスクリプトで書き換えた source をビルド失敗時にも戻す trap、まとめの tar から
-  診断ごとの tar を除くこと。さらに、実験ごとに `lg_cpus.txt`（実際の `LG_CPUS`）を記録するようにした（今回の生データには無く、各出力の `env.txt` の `lg_cpus=1-3,5-7` を使った）。同様に、実験ごとの負荷生成スレッド数（`lg_threads.txt`）と `OBS_CPU`（`env.txt` の `obs_cpu=`）も記録するようにし、RPS を寄せる `rps_srv`・`rps_lg` のマスクは `SRV_CPUS`・`LG_CPUS` から導く（既定で 11・ee と一致、32 以上の CPU は拒否）。今回の生データにはスレッド数は `diag.log`、`OBS_CPU` の記録は無く、後者はスクリプトの既定値 7 と仮定した（正本 JSON の `observer_cpu` にその旨を記載）。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
+  診断ごとの tar を除くこと。環境の版・設定（kernel・OS・VM の型・zone・tokio・commit・dirty・vCPU 数）も `env.txt` へ記録するようにし、正本 JSON は記録のない項目を固定値で埋めず「不明」とする（今回の生データで記録のなかった OS・VM の型は「不明」、tokio・commit・rustc・CPU 型は既存の `build.log`・`result.json` から出典付きで取った）。ハーネスの `SERVER_CPUS`・`LOADGEN_CPUS` も `harness-<base|spawn>.args` に記録する（今回の生データには無く「不明」）。さらに、実験ごとに `lg_cpus.txt`（実際の `LG_CPUS`）を記録するようにした（今回の生データには無く、各出力の `env.txt` の `lg_cpus=1-3,5-7` を使った）。同様に、実験ごとの負荷生成スレッド数（`lg_threads.txt`）と `OBS_CPU`（`env.txt` の `obs_cpu=`）も記録するようにし、RPS を寄せる `rps_srv`・`rps_lg` のマスクは `SRV_CPUS`・`LG_CPUS` から導く（既定で 11・ee と一致、32 以上の CPU は拒否）。今回の生データにはスレッド数は `diag.log`、`OBS_CPU` の記録は無く、後者はスクリプトの既定値 7 と仮定した（正本 JSON の `observer_cpu` にその旨を記載）。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
 
 ## 7. 再現の手順
 

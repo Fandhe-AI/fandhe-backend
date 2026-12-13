@@ -41,9 +41,25 @@ else
 fi
 [ -x "${BIN}/reject-server" ] && [ -x "${BIN}/reject-load" ]
 
+# 実行時の版・VM の型を取る。取れないものは unknown（正本 JSON 側で「不明」として扱う。値を仮定しない）。
+gce_meta() { curl -s -m 2 -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1" 2>/dev/null | sed 's|.*/||' || true; }
+tokio_ver="$(awk '$0 == "name = \"tokio\"" { getline; gsub(/"/, "", $3); print $3; exit }' "${REPO}/benches/reject/Cargo.lock" 2>/dev/null || true)"
+git_commit="$(git -C "${REPO}" rev-parse HEAD 2>/dev/null || true)"
+git_dirty=unknown
+if [ -n "${git_commit}" ]; then
+    if [ -z "$(git -C "${REPO}" status --porcelain 2>/dev/null)" ]; then git_dirty=false; else git_dirty=true; fi
+fi
+
 # --- 環境の記録 ---------------------------------------------------------------------------------
 {
     echo "kernel=$(uname -r)"
+    echo "os=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"' | tr ' ' '_' | grep . || echo unknown)"
+    echo "machine_type=$(gce_meta instance/machine-type)"
+    echo "zone=$(gce_meta instance/zone)"
+    echo "vcpus=$(nproc --all)"
+    echo "tokio=${tokio_ver:-unknown}"
+    echo "commit=${git_commit:-unknown}"
+    echo "dirty=${git_dirty}"
     echo "nproc=$(nproc) lg_n=${LG_N} srv_cpus=${SRV_CPUS} lg_cpus=${LG_CPUS} obs_cpu=${OBS_CPU} dur=${DUR} warm=${WARM}"
     echo "have_perf=${HAVE_PERF}"
     echo "cpuidle_driver=$(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null || echo none)"
