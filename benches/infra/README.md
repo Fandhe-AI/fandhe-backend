@@ -73,6 +73,23 @@ BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
 
 続けて `loadgen-ceiling.sh assemble` と `render`（`benches/README.md` 参照）。計測する commit は push 済みであること。
 
+### 数時間の計測を切り離して走らせる（#1196）
+
+`run` / `measure` はクライアントのコマンドを 1 本の ssh で同期実行するため、数時間の計測には向かない（認証切れ・切断で計測ごと失われうる）。
+サーバ VM 1 台で数時間走らせる用途向けに、次のサブコマンドを持つ。いずれも `create` 済みの run-id を渡す（`BENCH_GIT_REF` は `prepare` で使う）。
+
+| サブコマンド | 内容 |
+|---|---|
+| `prepare <run-id>` | サーバ VM に clone して導入する（`measure` の準備部分のみ） |
+| `detach <run-id> <名前> -- <コマンド>` | 切り離して起動し、起動確認（pid ファイル）だけして戻る。背景化は `nohup` だけで、`cd ... && nohup ... &` とは書かない（`&&` のリスト全体が背景化されて ssh が出力を握り、計測の終了まで戻らない）。期限は `BENCH_RUN_TIMEOUT` と VM の残り寿命（回収の余裕 900 秒を引く）の小さい方 |
+| `status <run-id> <名前>` | 短い ssh で状態（`none` / `running` / `exited`+`rc` / `lost`）を表示。exit 0=終了（rc 0）、3=実行中、1=rc 非 0・異常終了・ジョブ無し |
+| `exec <run-id> -- <コマンド>` | 短いコマンドを同期実行して標準出力を返す（作業ディレクトリは `~/fandhe-backend`） |
+| `put <run-id> <手元のファイル> <VM 上のパス>` / `get <run-id> <VM 上のパス> <手元のファイル>` | `~` 直下の相対パスで送受信する。`get` は既存の手元ファイルを上書きしない |
+
+状態は VM の `~/detached/<名前>/`（`pid`・`started`・`out.log`・終了後に `rc`・`finished`）に残り、同じ名前のジョブが残っていれば `detach` は拒否する。
+S3 での使い方は `benches/spikes/zero-tax/s3/README.md`「本番を 3 回の VM 実行に分ける」。オフラインのセルフテスト（偽の gcloud で ssh が出力を握らないことまで検査）は
+`scripts/tests/run-bench-s3-handoff-tests.sh`。**実機では未確認**: IAP 越しの `get` にかかる時間・自己削除（`--max-run-duration`）との競合。
+
 ## 確実な停止（多段）
 
 1. **trap**: `run` は INT/TERM/HUP/EXIT で `destroy` -> `verify-clean` を必ず実行。

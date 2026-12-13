@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # s3-measure.sh: S3 の各スパイクを腕ごとの独立セッションで交互に測り、項目ごとに Go / No-Go を判定する。
 # - サブコマンド: run | resume | analyze | render | --dry-run | --help
-#   run     --run-dir D --arms-dir A --rounds N --m5-rounds M --seed S [--max-sessions K]
-#   resume  --run-dir D [--max-sessions K]
+#   run     --run-dir D --arms-dir A --rounds N --m5-rounds M --seed S [--max-sessions K] [--run-sessions K]
+#   resume  --run-dir D [--max-sessions K] [--run-sessions K] [--next-run]
+#     --max-sessions   この呼び出しで実行する件数の上限（既定 16）
+#     --run-sessions   この実行（VM）で記録する件数の合計の上限。BLOCKED 後に同じ値で resume しても次の実行のぶんまで走らない
+#     --next-run       別の VM へ持ち越した後の最初の resume に付ける（実行番号を 1 進める）。VM の識別は boot_id の短縮ハッシュ。
+#                      同じ VM なら付けず（別 VM なのに付け忘れると拒否）、同じ VM に付けると拒否する
 #   analyze --run-dir D --out FILE --v1-dir DIR [--t-ref FILE]   （JSON 正本と腕ごとの結果 JSON v1 を作る）
 #   render  --input JSON                                         （md を標準出力）
 #   --dry-run --rounds N --m5-rounds M --seed S [--arms a,b,..]  （予定表・環境変数・時間見積り。計測しない）
@@ -10,7 +14,7 @@
 # - 静穏確認は毎セッション直前に通す。未達は BLOCKED（exit 2）で、resume で続きから再開する
 # - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED・前提エラー・使い方の誤り
 # - 環境変数: S3_WORKERS_LIST S3_CONNS_LIST S3_M5_SWEEP S3_M5_PATHS S3_SERVER_CPUS S3_LOADGEN_CPUS
-#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB S3_BOOT_ITERS S3_LSCPU_FILE（後ろ 5 つはテスト用。S3_LSCPU_FILE は `lscpu -p=CPU,CORE,SOCKET` の出力 fixture。S3_BOOT_ITERS は analyze のブートストラップ回数で整数のみ）
+#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB S3_BOOT_ITERS S3_LSCPU_FILE S3_BOOT_ID_FILE（後ろ 6 つはテスト用。S3_LSCPU_FILE は `lscpu -p=CPU,CORE,SOCKET` の出力 fixture、S3_BOOT_ID_FILE は boot_id の fixture。S3_BOOT_ITERS は analyze のブートストラップ回数で整数のみ）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,11 +60,13 @@ check_run_files() {
 
 MODE="${1:-}"
 [ "$#" -gt 0 ] && shift
+NEXT_RUN=0 RUN_SESSIONS=""
 RUN_DIR="" ARMS_DIR="" ROUNDS="" ROUNDS5="" SEED="" MAXS=16 OUT="" INPUT="" V1_DIR="" T_REF="" ARMS="${ARMS_DEFAULT}"
 [ "${MODE}" != "--dry-run" ] || MODE="dry-run"
 while [ "$#" -gt 0 ]; do
+    if [ "$1" = --next-run ]; then NEXT_RUN=1; shift; continue; fi
     case "$1" in
-        --run-dir | --arms-dir | --rounds | --m5-rounds | --seed | --max-sessions | --out | --input | --v1-dir | --t-ref | --arms)
+        --run-dir | --arms-dir | --rounds | --m5-rounds | --seed | --max-sessions | --run-sessions | --out | --input | --v1-dir | --t-ref | --arms)
             [ "$#" -ge 2 ] || die "$1 には値が必要" ;;
     esac
     case "$1" in
@@ -70,6 +76,7 @@ while [ "$#" -gt 0 ]; do
         --m5-rounds) ROUNDS5="$2" ;;
         --seed) SEED="$2" ;;
         --max-sessions) MAXS="$2" ;;
+        --run-sessions) RUN_SESSIONS="$2" ;;
         --out) OUT="$2" ;;
         --input) INPUT="$2" ;;
         --v1-dir) V1_DIR="$2" ;;
@@ -141,6 +148,8 @@ esac
 check_path RUN_DIR "--run-dir"
 check_run_files
 int_arg "--max-sessions" "${MAXS}"
+[ -z "${RUN_SESSIONS}" ] || int_arg "--run-sessions" "${RUN_SESSIONS}"
+[ "${MODE}" = resume ] || [ "${NEXT_RUN}" = 0 ] || die "--next-run は resume にだけ付けられる"
 command -v jq >/dev/null 2>&1 || die "jq が必要"
 [ -f "${RUN_PROBE}" ] && [ -f "${BENCH_REJECT}" ] || die "run-probe.sh / bench-reject.sh が見つからない"
 DURATION_S="${PROBE_DURATION:-10}"; WARMUP_S="${PROBE_WARMUP:-2}"
@@ -164,6 +173,7 @@ done
 [[ "${SERVER_CPUS}${LOADGEN_CPUS}" =~ ^[0-9,-]*$ ]] || die "S3_SERVER_CPUS / S3_LOADGEN_CPUS は数字・, ・- のみ"
 # サーバ・負荷生成の CPU 集合が SMT の兄弟（同じ物理コア）を共有しないことを、計測を始める前に検査する（#1195）。
 # resume は別の VM で再開されうるため、run 時の値でも必ず現在のトポロジで検査し直す。トポロジを読めなければ失敗する。
+TOPO_SHA=""
 if [ -n "${SERVER_CPUS}" ] && [ -n "${LOADGEN_CPUS}" ]; then
     topo_file="${S3_LSCPU_FILE:-}"
     if [ -z "${topo_file}" ]; then
@@ -171,9 +181,11 @@ if [ -n "${SERVER_CPUS}" ] && [ -n "${LOADGEN_CPUS}" ]; then
         topo_file="$(mktemp)"
         lscpu -p=CPU,CORE,SOCKET >"${topo_file}" 2>/dev/null || { rm -f "${topo_file}"; die "lscpu -p の実行に失敗しトポロジを読めない"; }
         py check-topology --server "${SERVER_CPUS}" --loadgen "${LOADGEN_CPUS}" --topology "${topo_file}" || { rm -f "${topo_file}"; die "CPU の割り当てがトポロジの検査に失敗（計測を始めない）"; }
+        TOPO_SHA="$(sha_of "${topo_file}" | cut -c1-16)"
         rm -f "${topo_file}"
     else
         py check-topology --server "${SERVER_CPUS}" --loadgen "${LOADGEN_CPUS}" --topology "${topo_file}" || die "CPU の割り当てがトポロジの検査に失敗（計測を始めない）"
+        TOPO_SHA="$(sha_of "${topo_file}" | cut -c1-16)"
     fi
 fi
 # shellcheck source=../../../lib/exclusive.sh
@@ -183,6 +195,21 @@ set -euo pipefail
 harness_dirty=false
 [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# この VM の識別子（boot_id の sha256 先頭 16 桁。boot_id 自体は成果物に残さない）。読めなければ失敗する。
+boot_hash() {
+    local f="${S3_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+    [ -f "${f}" ] && [ -s "${f}" ] || die "boot_id を読めない（${f}）。VM を識別できないため実行番号を付けられない"
+    sha_of "${f}" | cut -c1-16
+}
+# env-manifest（実行ごとに採取し、実行番号に紐づける）。採取できなければ {}。
+env_manifest_json() {
+    if [ -f "${BENCH_DIR}/lib/env-manifest.sh" ]; then
+        bash "${BENCH_DIR}/lib/env-manifest.sh" 2>/dev/null | jq -c '{host: (.host // {} | {kernel_release, cpu_model, microcode, virtualization, logical_cpus}),
+            cpu_power: (.cpu_power // {} | {governor, turbo, cstate_states, smt_control}), irq_numa: (.irq_numa // {} | {numa_nodes})}' 2>/dev/null || echo '{}'
+    else
+        echo '{}'
+    fi
+}
 
 if [ "${MODE}" = "run" ]; then
     check_path ARMS_DIR "--arms-dir"
@@ -220,20 +247,20 @@ if [ "${MODE}" = "run" ]; then
         [ "$(sha_of "${RUN_DIR}/bin/base/${b}")" = "$(sha_of "${RUN_DIR}/bin/base-aa/${b}")" ] || die "base と base-aa の ${b} が同一でない" 1
     done
     py schedule --seed "${SEED}" --rounds "${ROUNDS}" --m5-rounds "${ROUNDS5}" --arms "${arms_csv}" >"${RUN_DIR}/schedule.json"
-    envm="{}"
-    if [ -f "${BENCH_DIR}/lib/env-manifest.sh" ]; then
-        envm="$(bash "${BENCH_DIR}/lib/env-manifest.sh" 2>/dev/null | jq -c '{host: (.host // {} | {kernel_release, cpu_model, microcode, virtualization, logical_cpus}),
-            cpu_power: (.cpu_power // {} | {governor, turbo, cstate_states, smt_control}), irq_numa: (.irq_numa // {} | {numa_nodes})}' 2>/dev/null || echo '{}')"
-    fi
+    envm="$(env_manifest_json)"
+    RUN_NO=1
+    boot="$(boot_hash)"
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     jq -n --arg commit "$(git -C "${BENCH_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)" --argjson dirty "${harness_dirty}" \
         --arg seed "${SEED}" --argjson r "${ROUNDS}" --argjson r5 "${ROUNDS5}" --arg wl "${WORKERS_LIST}" --arg cl "${CONNS_LIST}" \
         --arg dur "${DURATION_S}" --arg warm "${WARMUP_S}" --arg sw "${M5_SWEEP}" --arg pa "${M5_PATHS}" --arg d5 "${M5_DURATION}" --arg w5 "${M5_WARMUP}" \
-        --arg scpu "${SERVER_CPUS}" --arg lcpu "${LOADGEN_CPUS}" --arg load "${LOAD1_MAX}" --arg stamp "${stamp}" --arg now "$(now_utc)" --argjson em "${envm}" '
+        --arg scpu "${SERVER_CPUS}" --arg lcpu "${LOADGEN_CPUS}" --arg load "${LOAD1_MAX}" --arg stamp "${stamp}" --arg now "$(now_utc)" --argjson em "${envm}" \
+        --arg boot "${boot}" --arg topo "${TOPO_SHA}" '
         {harness: {commit: $commit, dirty: $dirty, seed: $seed, rounds_m13: $r, rounds_m5: $r5, workers_list: $wl, conns_list: $cl,
                    duration_s: $dur, warmup_s: $warm, m5_sweep: $sw, m5_paths: $pa, m5_duration_s: $d5, m5_warmup_s: $w5,
                    server_cpus: $scpu, loadgen_cpus: $lcpu},
          environment: {quiesce_load1_max: $load}, env_manifest: $em,
+         runs: [{run: 1, boot: $boot, topology_sha256_16: (if $topo == "" then null else $topo end), started: $now, finished: $now, env_manifest: $em}],
          run_stamp: {stamp: $stamp, started: $now, finished: $now}}' >"${RUN_DIR}/meta.json"
 else
     for f in schedule.json meta.json manifest.json; do [ -f "${RUN_DIR}/${f}" ] || die "${f} が無い（先に run）"; done
@@ -247,6 +274,28 @@ else
         done
     done
     [ "$(sha_of "${RUN_DIR}/bin/reject-load")" = "$(jq -r '.reject_load_sha256' "${RUN_DIR}/manifest.json")" ] || die "reject-load の sha256 が一致しない" 1
+    # 記録が欠けたまま続けると、測定済みのセッションを重複して測ってしまう。欠落は黙って作り直さず拒否する。
+    for f in sessions.jsonl m5.jsonl; do [ -f "${RUN_DIR}/${f}" ] || die "${f} が無い（持ち越しの欠落。resume 不可）" 1; done
+    # 実行（VM）番号。meta.runs と記録の整合を、測る前に検査する。
+    jq -e '(.runs | type == "array") and (.runs | length) > 0' "${RUN_DIR}/meta.json" >/dev/null 2>&1 || die "meta.json に runs が無い（実行番号に対応する前の形式。resume 不可）" 1
+    py check-runs --meta "${RUN_DIR}/meta.json" --sessions "${RUN_DIR}/sessions.jsonl" --m5 "${RUN_DIR}/m5.jsonl" --schedule "${RUN_DIR}/schedule.json" \
+        || die "実行番号の検査に失敗（連番・重複・順序。resume 不可）" 1
+    boot="$(boot_hash)"
+    last_run="$(jq -r '.runs[-1].run' "${RUN_DIR}/meta.json")"
+    last_boot="$(jq -r '.runs[-1].boot' "${RUN_DIR}/meta.json")"
+    if [ "${NEXT_RUN}" = 1 ]; then
+        [ "$(jq --arg b "${boot}" '[.runs[] | select(.boot == $b)] | length' "${RUN_DIR}/meta.json")" = 0 ] \
+            || die "--next-run だが、この VM は既に実行（run=${last_run} 以前）で使われている。同じ VM の続きなら --next-run を付けない" 1
+        RUN_NO=$((last_run + 1))
+        jq --argjson n "${RUN_NO}" --arg b "${boot}" --arg t "${TOPO_SHA}" --arg now "$(now_utc)" --argjson em "$(env_manifest_json)" \
+            '.runs += [{run: $n, boot: $b, topology_sha256_16: (if $t == "" then null else $t end), started: $now, finished: $now, env_manifest: $em}]' \
+            "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
+        mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
+        echo "実行 ${RUN_NO} を開始（持ち越し後の最初の resume）" >&2
+    else
+        [ "${boot}" = "${last_boot}" ] || die "この VM は実行 ${last_run} の VM と異なる。持ち越し後の最初の resume には --next-run を付ける" 1
+        RUN_NO="${last_run}"
+    fi
 fi
 touch "${RUN_DIR}/sessions.jsonl" "${RUN_DIR}/m5.jsonl"
 
@@ -254,13 +303,16 @@ acquire_exclusive_lock || die "専有ロックを取得できない（BLOCKED）
 trap 'release_exclusive_lock >/dev/null 2>&1 || true' EXIT
 
 done_count=0
+# この実行（VM）で既に記録した件数（BLOCKED 後の resume で --run-sessions の残りだけを回すため）
+run_done="$(cat "${RUN_DIR}/sessions.jsonl" "${RUN_DIR}/m5.jsonl" | jq -s --argjson r "${RUN_NO}" '[.[] | select(.run == $r)] | length')"
+within_limits() { [ "${done_count}" -lt "${MAXS}" ] && { [ -z "${RUN_SESSIONS}" ] || [ "${run_done}" -lt "${RUN_SESSIONS}" ]; }; }
 block() { # <session> <arm> <kind>
     echo "BLOCKED: ${3} セッション ${1} の直前に静穏を確認できない。resume で続きから再開できる" >&2
     printf '{"session":%s,"arm":"%s","kind":"%s","blocked":true}\n' "$1" "$2" "$3" >>"${RUN_DIR}/blocked.jsonl"
     exit 2
 }
 touch_finished() {
-    jq --arg now "$(now_utc)" '.run_stamp.finished = $now' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
+    jq --arg now "$(now_utc)" '.run_stamp.finished = $now | .runs[-1].finished = $now' "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
     mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
 }
 
@@ -268,7 +320,7 @@ touch_finished() {
 while IFS=$'\t' read -r idx arm; do
     [[ "${idx}" =~ ^[0-9]+$ ]] && [[ "${arm}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "schedule.json の index/arm が不正"
     [ -z "$(jq -c --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/sessions.jsonl" 2>/dev/null || true)" ] || continue
-    [ "${done_count}" -lt "${MAXS}" ] || break
+    within_limits || break
     wait_for_quiescence || block "${idx}" "${arm}" m13
     sdir="${RUN_DIR}/sessions/$(printf '%04d' "${idx}")-${arm}"
     check_run_files
@@ -281,9 +333,9 @@ while IFS=$'\t' read -r idx arm; do
     fi
     load="$(awk -F= '$1 == "snapshot_loadavg1" { print $2 }' "${sdir}/raw/env-before.txt" 2>/dev/null || true)"
     [[ "${load}" =~ ^[0-9.]+$ ]] || load=""
-    jq -c --argjson i "${idx}" --arg arm "${arm}" --arg load "${load}" '
+    jq -c --argjson i "${idx}" --arg arm "${arm}" --arg load "${load}" --argjson run "${RUN_NO}" '
       def clean: if . == null then null else (tostring | gsub("[/~]"; "_") | gsub("\\.\\."; "_") | .[0:80]) end;
-      {session: $i, arm: $arm, order_index: $i, loadavg_before: (if $load == "" then null else ($load | tonumber) end),
+      {session: $i, arm: $arm, run: $run, order_index: $i, loadavg_before: (if $load == "" then null else ($load | tonumber) end),
        points: [.points[] | {
          workers, conns, valid, invalid_reason: (.invalid_reason | clean), worker_util, oha_cores, server_cpu_us_per_req, rps,
          machine_cpu_us_per_req, p99_ms, rss_hwm_kib: .rss_kib.hwm, rss_end_kib: .rss_kib.end,
@@ -291,18 +343,20 @@ while IFS=$'\t' read -r idx arm; do
                    steal_pct: (if (.machine.window_jiffies // 0) > 0 then 100 * .machine.delta_jiffies.steal / .machine.window_jiffies else null end)}
        } | del(..|nulls)]}' "${sdir}/result.json" >>"${RUN_DIR}/sessions.jsonl"
     jq --slurpfile r "${sdir}/result.json" '
-      .environment += ($r[0].environment | {kernel, arch, cpu_model, ncpu, virtualization, governor, oha, jq, rustc, tokio, ulimit_n, somaxconn})' \
+      ($r[0].environment | {kernel, arch, cpu_model, ncpu, virtualization, governor, oha, jq, rustc, tokio, ulimit_n, somaxconn}) as $e
+      | .environment += $e | .runs[-1].environment = $e' \
         "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
     mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
     touch_finished
     done_count=$((done_count + 1))
+    run_done=$((run_done + 1))
 done < <(jq -r '.m13[] | [.index, .arm] | @tsv' "${RUN_DIR}/schedule.json")
 
 # M5 セッション。
 while IFS=$'\t' read -r idx arm; do
     [[ "${idx}" =~ ^[0-9]+$ ]] && [[ "${arm}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "schedule.json の index/arm が不正"
     [ -z "$(jq -c --argjson i "${idx}" 'select(.session == $i)' "${RUN_DIR}/m5.jsonl" 2>/dev/null || true)" ] || continue
-    [ "${done_count}" -lt "${MAXS}" ] || break
+    within_limits || break
     wait_for_quiescence || block "${idx}" "${arm}" m5
     sdir="${RUN_DIR}/m5/$(printf '%04d' "${idx}")-${arm}"
     check_run_files
@@ -314,14 +368,15 @@ while IFS=$'\t' read -r idx arm; do
         bash "${BENCH_REJECT}" >"${RUN_DIR}/last.log" 2>&1; then
         die "bench-reject.sh が失敗（${RUN_DIR}/last.log）" 1
     fi
-    jq -c --argjson i "${idx}" --arg arm "${arm}" --slurpfile r "${sdir}/result.json" '
+    jq -c --argjson i "${idx}" --arg arm "${arm}" --argjson run "${RUN_NO}" --slurpfile r "${sdir}/result.json" '
       ($r[0].cases | map(select(.metric == "M5") | {key: .id, value: {saturation, sweep}}) | from_entries) as $c
-      | {session: $i, arm: $arm, paths: [.paths[] | select(.metric == "M5")
+      | {session: $i, arm: $arm, run: $run, paths: [.paths[] | select(.metric == "M5")
           | . as $p | ($c["m5-reject-bench-" + ($p.path | gsub("_"; "-"))]) as $x
           | {path: $p.path, rps, cpu_per_request_us, ratio_vs_healthy_rps, saturated, denominator_saturated, connections,
              saturation: $x.saturation, sweep: $x.sweep} | with_entries(select(.value != null))]}' "${sdir}/summary.json" >>"${RUN_DIR}/m5.jsonl"
     touch_finished
     done_count=$((done_count + 1))
+    run_done=$((run_done + 1))
 done < <(jq -r '.m5[] | [.index, .arm] | @tsv' "${RUN_DIR}/schedule.json")
 
 remaining=$(( $(jq '(.m13 | length) + (.m5 | length)' "${RUN_DIR}/schedule.json") - $(grep -c . "${RUN_DIR}/sessions.jsonl" || true) - $(grep -c . "${RUN_DIR}/m5.jsonl" || true) ))
