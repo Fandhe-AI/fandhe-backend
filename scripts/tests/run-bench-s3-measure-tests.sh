@@ -342,9 +342,9 @@ bash "${S3}" run --run-dir "${RUN}" --arms-dir "${TMP}/arms" --rounds 3 --m5-rou
 check "run は --max-sessions で打ち切る" [ "$(grep -c . "${RUN}/sessions.jsonl")" -eq 4 ]
 touch "${TMP}/block"
 S3_TEST_BLOCK="${TMP}/block" bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1; rc=$?
-check "静穏未達は BLOCKED（exit 2）で記録される" [ "${rc}" -eq 2 ] && [ -s "${RUN}/blocked.jsonl" ]
+if [ "${rc}" -eq 2 ] && [ -s "${RUN}/blocked.jsonl" ]; then ok "静穏未達は BLOCKED（exit 2）で記録される"; else ng "静穏未達は BLOCKED（exit 2）で記録される"; fi
 bash "${S3}" resume --run-dir "${RUN}" --max-sessions 100 >/dev/null 2>&1
-check "resume で全セッションが揃う" [ "$(grep -c . "${RUN}/sessions.jsonl")" -eq 15 ] && [ "$(grep -c . "${RUN}/m5.jsonl")" -eq 15 ]
+if [ "$(grep -c . "${RUN}/sessions.jsonl")" -eq 15 ] && [ "$(grep -c . "${RUN}/m5.jsonl")" -eq 15 ]; then ok "resume で全セッションが揃う"; else ng "resume で全セッションが揃う"; fi
 jcheck "M1/M3 の記録に RSS が入る" "${RUN}/sessions.jsonl" -s 'all(.[]; all(.points[]; .rss_hwm_kib == 50000))'
 jcheck "M5 の記録に飽和と掃引が入る" "${RUN}/m5.jsonl" -s 'all(.[]; all(.paths[]; (.saturation.status != null) and (.sweep | length) > 0))'
 bash "${S3}" analyze --run-dir "${RUN}" --out "${TMP}/run.json" --v1-dir "${TMP}/run-v1" >/dev/null 2>"${TMP}/an.err"; rc=$?
@@ -356,7 +356,7 @@ echo x >>"${RUN}/bin/derived-flags/core-bench"
 bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1 && ng "バイナリ差し替えを検知しない" || ok "バイナリ差し替えを検知して resume を拒否する"
 
 (cd "${TMP}" && bash "${S3}" run --run-dir relrun --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 2 --max-sessions 16 >"${TMP}/rel.out" 2>&1); rc=$?
-check "相対パスの run-dir でも M5 まで進む" [ "${rc}" -eq 0 ] && [ -s "${TMP}/relrun/m5.jsonl" ]
+if [ "${rc}" -eq 0 ] && [ -s "${TMP}/relrun/m5.jsonl" ]; then ok "相対パスの run-dir でも M5 まで進む"; else ng "相対パスの run-dir でも M5 まで進む"; fi
 bash "${S3}" run --run-dir "${TMP}/run2/../x" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 1 >/dev/null 2>&1 && ng "run-dir の .. を拒否しない" || ok "run-dir の .. を拒否する"
 mkdir -p "${TMP}/real"; ln -s "${TMP}/real" "${TMP}/link"
 bash "${S3}" run --run-dir "${TMP}/link/r" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 1 >/dev/null 2>&1 && ng "run-dir の symlink を拒否しない" || ok "run-dir の symlink を拒否する"
@@ -501,21 +501,29 @@ check "run: 拒否時は run-probe / bench-reject が一度も呼ばれない" [
 check "run: 拒否時は run-dir が作られない" [ ! -e "${TMP}/trun-bad" ]
 check "run: 拒否理由に SMT の兄弟が出る" grep -q "SMT の兄弟" "${TMP}/topo-run.out"
 s3run "${TMP}/trun-empty" "${TOPO}/empty" 0,4 1,5 --max-sessions 2; rc=$?
-check "run: トポロジを読めなければ失敗し、計測を始めない" [ "${rc}" -ne 0 ] && [ ! -s "${TMP}/calls" ]
+if [ "${rc}" -ne 0 ] && [ ! -s "${TMP}/calls" ]; then ok "run: トポロジを読めなければ失敗し、計測を始めない"; else ng "run: トポロジを読めなければ失敗し、計測を始めない"; fi
 s3run "${TMP}/trun-ok" "${TOPO}/n4" 0,4 1-3,5-7 --max-sessions 1; rc=$?
-check "run: 物理コア単位の割り当ては通り、計測が始まる" [ "${rc}" -eq 0 ] && [ -s "${TMP}/calls" ]
+if [ "${rc}" -eq 0 ] && [ -s "${TMP}/calls" ]; then ok "run: 物理コア単位の割り当ては通り、計測が始まる"; else ng "run: 物理コア単位の割り当ては通り、計測が始まる"; fi
 n_calls="$(grep -c . "${TMP}/calls")"
 # resume は別 VM で再開されうる。run 時に通った割り当ても、現在のトポロジで検査し直す。
 S3_LSCPU_FILE="${TOPO}/n4" S3_RUN_PROBE="${TMP}/probe-mark.sh" S3_BENCH_REJECT="${TMP}/reject-mark.sh" bash "${S3}" resume --run-dir "${TMP}/trun-ok" >/dev/null 2>&1; rc=$?
-check "resume: 同じトポロジなら続きから再開できる" [ "${rc}" -eq 0 ] && [ "$(grep -c . "${TMP}/calls")" -gt "${n_calls}" ]
+if [ "${rc}" -eq 0 ] && [ "$(grep -c . "${TMP}/calls")" -gt "${n_calls}" ]; then ok "resume: 同じトポロジなら続きから再開できる"; else ng "resume: 同じトポロジなら続きから再開できる"; fi
 s3run "${TMP}/trun-ok2" "${TOPO}/n4" 0,4 1-3,5-7 --max-sessions 1
 n_calls="$(grep -c . "${TMP}/calls")"
 mk_topo moved 0,0,0 1,1,0 2,2,0 3,3,0 4,1,0 5,0,0 6,2,0 7,3,0
 S3_LSCPU_FILE="${TOPO}/moved" S3_RUN_PROBE="${TMP}/probe-mark.sh" S3_BENCH_REJECT="${TMP}/reject-mark.sh" bash "${S3}" resume --run-dir "${TMP}/trun-ok2" >/dev/null 2>&1; rc=$?
-check "resume: 再開先のトポロジで兄弟がまたがれば拒否し、計測しない" [ "${rc}" -ne 0 ] && [ "$(grep -c . "${TMP}/calls")" -eq "${n_calls}" ]
+if [ "${rc}" -ne 0 ] && [ "$(grep -c . "${TMP}/calls")" -eq "${n_calls}" ]; then ok "resume: 再開先のトポロジで兄弟がまたがれば拒否し、計測しない"; else ng "resume: 再開先のトポロジで兄弟がまたがれば拒否し、計測しない"; fi
 # CPU 未指定は従来どおり警告のまま通す（M5 が判定不能になるだけで、検査対象がない）。
 s3run "${TMP}/trun-nopin" "${TOPO}/n4" "" "" --max-sessions 1; rc=$?
-check "run: CPU 未指定は従来どおり警告で通る" [ "${rc}" -eq 0 ] && grep -q "警告" "${TMP}/topo-run.out"
+if [ "${rc}" -eq 0 ] && grep -q "警告" "${TMP}/topo-run.out"; then ok "run: CPU 未指定は従来どおり警告で通る"; else ng "run: CPU 未指定は従来どおり警告で通る"; fi
+
+# 入力サイズ上限（8 MiB）が read_json など全呼び出し元で効くこと（read_text の重複定義で失われた回帰、#1197）。
+python3 -E -c "import sys; sys.stdout.write(' ' * (8 * 1024 * 1024 + 1))" >"${TMP}/big.json"
+py check-schedule --file "${TMP}/big.json" --arms "${ARMS}" >/dev/null 2>"${TMP}/big.err"; rc=$?
+check "8 MiB 超の入力は拒否し、理由に上限が出る" grep -q "8 MiB" "${TMP}/big.err"
+check "8 MiB 超の入力は終了コード 1" [ "${rc}" -eq 1 ]
+check "py: read_text の重複定義がない" bash -c "[ \$(grep -c '^def read_text' '${PY}') -eq 1 ]"
+check "py: usage に全サブコマンドが載る" bash -c "for c in schedule check-schedule check-topology analyze render; do python3 -E '${PY}' 2>&1 | grep -q \"s3_measure.py \$c\" || exit 1; done"
 
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then

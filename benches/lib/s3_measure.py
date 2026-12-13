@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """S3 の項目ごとの計測（#1107）の予定表・解析・判定・腕ごとの結果 JSON・md 生成。
 
-- サブコマンド: schedule / check-schedule / analyze / render（標準ライブラリのみ。`python3 -E` で起動する）
+- サブコマンド: schedule / check-schedule / check-topology / analyze / render（標準ライブラリのみ。`python3 -E` で起動する）
 - 統計の定義（反復・シード・GO_FACTOR・T_STEP・T_TARGET）は aa_mde.py と共有する
 - 同じ入力・シードからはバイト単位で同じ出力になる
 - 終了コード: 0 成功 / 1 入力不正 / 2 使い方の誤り
@@ -704,6 +704,7 @@ def usage():
     sys.stderr.write(
         "使い方: s3_measure.py schedule --seed S --rounds N --m5-rounds N --arms a,b,...\n"
         "        s3_measure.py check-schedule --file F --arms a,b,...\n"
+        "        s3_measure.py check-topology --server CPUS --loadgen CPUS --topology F   （F は lscpu -p=CPU,CORE,SOCKET の出力）\n"
         "        s3_measure.py analyze --sessions F --m5 F --meta F --manifest F --schedule F --seed S --out-dir D [--t-ref F] [--boot N]\n"
         "        s3_measure.py render --input F\n")
     return 2
@@ -826,14 +827,6 @@ def check_topology(server, loadgen, topo_text):
     if shared:
         desc = ["socket%d/core%d(%s)" % (k[0], k[1], ",".join("cpu%d" % c for c in sorted(topo) if topo[c] == k)) for k in shared]
         raise InputError("SMT の兄弟がサーバと負荷生成にまたがっている: %s" % " ".join(desc))
-
-
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError as e:
-        raise InputError("読めない: %s: %s" % (path, e))
 
 
 def main(argv):
