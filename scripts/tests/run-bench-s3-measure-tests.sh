@@ -438,6 +438,12 @@ rm -rf "${TMP}/runs-leg"; cp -R "${RN}" "${TMP}/runs-leg"; jq 'del(.runs)' "${RN
 S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-leg" >/dev/null 2>&1 && ng "resume: runs の無い meta.json を拒否しない" || ok "resume: runs の無い meta.json を拒否する"
 rm -rf "${TMP}/runs-bad"; cp -R "${RN}" "${TMP}/runs-bad"; jq '.runs[1].run = 3' "${RN}/meta.json" >"${TMP}/runs-bad/meta.json"
 S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-bad" >/dev/null 2>&1 && ng "resume: 実行番号の欠番を拒否しない" || ok "resume: 実行番号の欠番を拒否する"
+# /proc の boot_id は stat の大きさが 0（`-s` が偽）。同じ性質のパイプ（プロセス置換）で読めることを確かめる（#1107 の実機で踏んだ）
+rm -rf "${TMP}/runs-proc"; S3_BOOT_ID_FILE=<(printf 'boot-aaaa\n') s3r run --run-dir "${TMP}/runs-proc" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 0 >/dev/null 2>&1; rc=$?
+if [ "${rc}" -eq 0 ] && [ "$(jq -r '.runs[0].boot' "${TMP}/runs-proc/meta.json")" = "$(jq -r '.runs[0].boot' "${RN}/meta.json")" ]; then ok "大きさ 0 と報告される boot_id（/proc 相当）を読み、ファイルと同じ短縮ハッシュになる"; else ng "大きさ 0 と報告される boot_id（/proc 相当）を読めない"; fi
+if [ -r /proc/sys/kernel/random/boot_id ]; then
+    rm -rf "${TMP}/runs-realproc"; (unset S3_BOOT_ID_FILE; s3r run --run-dir "${TMP}/runs-realproc" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 0 >/dev/null 2>&1) && ok "実際の /proc の boot_id を読める" || ng "実際の /proc の boot_id を読めない"
+fi
 S3_BOOT_ID_FILE="${TMP}/nonexistent" s3r run --run-dir "${TMP}/runs-noboot" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 >/dev/null 2>&1 && ng "boot_id を読めないのに run が通る" || ok "boot_id を読めなければ run を拒否する（VM を識別できない）"
 
 (cd "${TMP}" && bash "${S3}" run --run-dir relrun --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 2 --max-sessions 16 >"${TMP}/rel.out" 2>&1); rc=$?

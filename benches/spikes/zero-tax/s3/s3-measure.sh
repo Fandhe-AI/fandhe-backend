@@ -196,10 +196,12 @@ harness_dirty=false
 [ -z "$(git -C "${BENCH_DIR}" status --porcelain 2>/dev/null || true)" ] || harness_dirty=true
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # この VM の識別子（boot_id の sha256 先頭 16 桁。boot_id 自体は成果物に残さない）。読めなければ失敗する。
+# /proc のファイルは stat の大きさが 0 なので `-s` では判定できない（#1107 の実機で、常に「読めない」になった）。中身を 1 回だけ読み、空でないことで判定する。
 boot_hash() {
-    local f="${S3_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
-    [ -f "${f}" ] && [ -s "${f}" ] || die "boot_id を読めない（${f}）。VM を識別できないため実行番号を付けられない"
-    sha_of "${f}" | cut -c1-16
+    local f="${S3_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" id
+    id="$(cat "${f}" 2>/dev/null || true)"
+    [ -n "${id}" ] || die "boot_id を読めない（${f}）。VM を識別できないため実行番号を付けられない"
+    if command -v sha256sum >/dev/null 2>&1; then printf '%s\n' "${id}" | sha256sum | cut -c1-16; else printf '%s\n' "${id}" | shasum -a 256 | cut -c1-16; fi
 }
 # 実行の環境（計測の種類によらず、実行の開始時に採取する。M5 だけの実行でも欠けないようにするため）。取れない項目は null。
 env_snapshot_json() {
