@@ -259,6 +259,12 @@ analyze "${TMP}/go" >"${TMP}/go2.json"
 check "同じ入力から同じ JSON がバイト単位で出る" cmp -s "${TMP}/go.json" "${TMP}/go2.json"
 py render --input "${TMP}/go.json" >"${TMP}/go.md"; check "render が成功" [ $? -eq 0 ]
 check "md に結論と実施しなかった項目がある" bash -c "grep -q '^## 1. 結論' '${TMP}/go.md' && grep -q '^## 8. 実施しなかった項目' '${TMP}/go.md' && grep -q '応答の事前直列化' '${TMP}/go.md'"
+check "md に M5 の飽和の集計がある" bash -c "grep -q '^### M5 の飽和' '${TMP}/go.md' && grep -qE '^\| gate_401 \| base \| [0-9]+ \|' '${TMP}/go.md'"
+check "smoke が無ければ付帯節を出さない" bash -c "! grep -q 'smoke' '${TMP}/go.md'"
+jq '.smoke = {label: "smoke（参考値）", caveat: "3 ラウンドの参考値で判定ではない",
+  sections: [{title: "0. 位置づけ", notes: ["n1"], tables: [{title: "時間", header: ["段", "分"], rows: [["build", 42]]}]}]}' "${TMP}/go.json" >"${TMP}/smoke.json"
+py render --input "${TMP}/smoke.json" >"${TMP}/smoke.md"
+check "smoke の付帯節を JSON から描く" bash -c "head -1 '${TMP}/smoke.md' | grep -q 'smoke（参考値）' && grep -q '^## 0. 位置づけ' '${TMP}/smoke.md' && grep -q '^| build | 42 |$' '${TMP}/smoke.md' && grep -q '3 ラウンドの参考値で判定ではない' '${TMP}/smoke.md'"
 analyze "${TMP}/go" --t-ref "${ROOT}/benches/reports/issue1073-aa-mde.json" >"${TMP}/ref.json"
 jcheck "T_ref を読むと w1c256 の主指標の T_used が T_ref 以上になる" "${TMP}/ref.json" '.thresholds["m13:w1c256:server_cpu_us_per_req"] | .t_ref == 0.05 and .t_used >= 0.05'
 jcheck "T_ref の無い指標は T_ref が null" "${TMP}/ref.json" '.thresholds["m13:w1c256:rss_hwm_kib"].t_ref == null'
@@ -402,6 +408,33 @@ check "s3-measure: --v1-dir の symlink 先が書き換わらない" unchanged "
 mkdir -p "${V}/rj"; ln -s "${V}/victim/f" "${V}/rj/result.json"
 bash "${ROOT}/benches/bench-reject.sh" --assemble "${TMP}/go/sessions.jsonl" "${V}/rj" >/dev/null 2>&1 && ng "bench-reject: 出力先の symlink を拒否しない" || ok "bench-reject: 出力先配下の symlink を拒否する"
 check "bench-reject: symlink 先が書き換わらない" unchanged "${V}/victim/f"
+
+# build-arms.sh prepare: registry のキャッシュが空の計測機でも、パッチ前に依存を取得してから
+# `cargo metadata --offline` に進む（#1107。fetch 無しでは空の CARGO_HOME で prepare が必ず失敗した）。
+# 偽の cargo は fetch が済むまで metadata --offline を失敗させ、空の registry を模す。
+FC="${TMP}/fakecargo"; mkdir -p "${FC}/bin"
+cat >"${FC}/bin/cargo" <<'FCEOF'
+#!/usr/bin/env bash
+echo "$*" >>"${FAKE_CARGO_LOG}"
+case "$1" in
+    fetch) [ "$2" = --locked ] && touch "${FAKE_CARGO_LOG}.fetched" ;;
+    metadata) [ -f "${FAKE_CARGO_LOG}.fetched" ] || { echo "offline: no matching package" >&2; exit 101; } ;;
+esac
+exit 0
+FCEOF
+chmod +x "${FC}/bin/cargo"
+# prepare は BASE コミットを git archive するため、BASE が無い（shallow clone 等）なら理由付きで SKIP する。
+if ! git -C "${ROOT}" cat-file -e "$(tr -d '[:space:]' <"${ROOT}/benches/spikes/zero-tax/derived-flags/BASE")^{commit}" 2>/dev/null; then
+    skip "build-arms: BASE コミットがローカルに無く、空の registry での prepare を検査できない"
+else
+    if FAKE_CARGO_LOG="${FC}/log" PATH="${FC}/bin:${PATH}" bash "${BA}" arm base --stage prepare --out "${FC}/out" >/dev/null 2>&1; then
+        ok "build-arms: 空の registry でも prepare が通る"
+    else
+        ng "build-arms: 空の registry で prepare が失敗する（cargo fetch が無い）"
+    fi
+    check "build-arms: fetch --locked が metadata --offline より先に呼ばれる" \
+        bash -c 'grep -n . "$0" | grep -E "^[0-9]+:fetch --locked$" -q && [ "$(grep -n "^fetch" "$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "^metadata" "$0" | head -1 | cut -d: -f1)" ]' "${FC}/log"
+fi
 
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then

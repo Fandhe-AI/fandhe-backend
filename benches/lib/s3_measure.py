@@ -579,11 +579,48 @@ VERDICT_JA = {"go": "Go", "no_go": "No-Go", "no_go_regression": "No-Go（退行�
               "undeterminable": "判定不能（保留）"}
 
 
+def m5_saturation_rows(m5):
+    """M5 の飽和を経路 x 腕で数える（主張に使えるのは saturated かつ denominator_saturated の行だけ）。"""
+    agg = {}
+    for s in m5:
+        for p in s.get("paths", []):
+            r = agg.setdefault((p["path"], s["arm"]), {"n": 0, "sat": 0, "den": 0, "claim": 0, "reasons": {}})
+            r["n"] += 1
+            r["sat"] += 1 if p.get("saturated") is True else 0
+            r["den"] += 1 if p.get("denominator_saturated") is True else 0
+            r["claim"] += 1 if m5_claimable(p) else 0
+            for why in (p.get("saturation") or {}).get("unsaturated_reasons", []):
+                r["reasons"][why] = r["reasons"].get(why, 0) + 1
+    return [(k[0], k[1], v) for k, v in sorted(agg.items())]
+
+
+def render_smoke(smoke):
+    """付帯情報（smoke の位置づけ・実測時間・費用・本番見積り）を JSON の smoke から描く。数値は JSON の値をそのまま使う。"""
+    L = []
+    for sec in smoke.get("sections", []):
+        L += ["## %s" % sec["title"], ""]
+        L += ["- %s" % n for n in sec.get("notes", [])]
+        if sec.get("notes"):
+            L.append("")
+        for t in sec.get("tables", []):
+            if t.get("title"):
+                L += ["**%s**" % t["title"], ""]
+            L.append("| " + " | ".join(t["header"]) + " |")
+            L.append("|" + "|".join("---" for _ in t["header"]) + "|")
+            L += ["| " + " | ".join(str(c) for c in row) + " |" for row in t["rows"]]
+            L.append("")
+    return L
+
+
 def render(doc):
     a = doc["analysis"]
-    L = ["# S3 項目ごとの計測（#1107）", "",
-         "> 本ファイルは `s3-measure.sh render` が JSON（正本）から生成する。数値は手で書き写さない。", "",
-         "## 1. 結論", "",
+    smoke = doc.get("smoke")
+    title = "# S3 項目ごとの計測（#1107）" + ("— %s" % smoke["label"] if smoke else "")
+    L = [title, "",
+         "> 本ファイルは `s3-measure.sh render` が JSON（正本）から生成する。数値は手で書き写さない。", ""]
+    if smoke:
+        L += ["> **%s**" % smoke["caveat"], ""] + render_smoke(smoke)
+    L += ["## 1. 結論", "",
          "| 項目 | イシュー | 判定 | 改善幅 | T_used | 根拠 |", "|---|---|---|---:|---:|---|"]
     for it in doc["items"]:
         if it.get("status") == "not_performed":
@@ -628,6 +665,14 @@ def render(doc):
           "判定は主指標（CPU/req、worker_util >= %.1f のセッションのみ）で行い、worker_util は飽和の代理指標にすぎない。" % a["worker_util_min"], ""]
     for arm, s in sorted(doc["m1_saturation"].items()):
         L.append("- %s: %s（%s）" % (arm, s["status"], ", ".join(s.get("unsaturated_reasons", [])) or "なし"))
+    rows = m5_saturation_rows(doc.get("m5_sessions", []))
+    if rows:
+        L += ["", "### M5 の飽和（経路 x 腕、セッション数）", "",
+              "主張に使えるのは「飽和」かつ「分母飽和」（正常経路も飽和）のセッションだけ。未達の条件は bench-reject の飽和条件の名前。", "",
+              "| 経路 | 腕 | n | 飽和 | 分母飽和 | 主張に使える | 未達の条件（件数） |", "|---|---|---:|---:|---:|---:|---|"]
+        for path, arm, r in rows:
+            L.append("| %s | %s | %d | %d | %d | %d | %s |" % (path, arm, r["n"], r["sat"], r["den"], r["claim"],
+                                                         ", ".join("%s=%d" % kv for kv in sorted(r["reasons"].items())) or "なし"))
     L += ["", "## 7. 設定ダンプと AC18", "", "| 腕 | 設定ダンプ | AC18 | パッチ |", "|---|---|---|---|"]
     for arm, m in sorted(doc["arms"].items()):
         L.append("| %s | %s | %s | %s |" % (arm, (m.get("config_dump") or {}).get("status", "未記録"), (m.get("ac18") or {}).get("status", "未記録"),
