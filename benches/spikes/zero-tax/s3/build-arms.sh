@@ -92,6 +92,15 @@ stage_prepare() { # <arm> <patch...>
     guard "${WORK}/.s3-arm"
     echo "${arm}" >"${WORK}/.s3-arm"
     git -C "${REPO}" archive "${base}" | tar -x -C "${WORK}"
+    # M5 のハーネス（benches/reject）は計測の道具で、腕の比較対象ではない。BASE の木のものを使うと
+    # ハーネスの変更（#1202 の accept ループを worker に載せる変更など）が腕のバイナリに入らない。
+    # ハーネスの commit（HEAD）の benches/reject で置き換え、その tree の id を断片に記録する。
+    local harness reject_tree
+    harness="$(git -C "${REPO}" rev-parse HEAD)" || die "ハーネスの commit を読めない" 1
+    reject_tree="$(git -C "${REPO}" rev-parse "${harness}:benches/reject")" || die "ハーネスの commit に benches/reject が無い" 1
+    guard "${WORK}/benches/reject"
+    rm -rf "${WORK}/benches/reject"
+    git -C "${REPO}" archive "${harness}" benches/reject | tar -x -C "${WORK}" || die "ハーネスの benches/reject を展開できない" 1
     # 新しい計測機は registry のキャッシュが空で、後段の `cargo metadata --offline` が解決に失敗する。
     # パッチを当てる前の BASE の Cargo.lock（--locked）どおりに依存を先に取得しておく（#1107。空の CARGO_HOME で再現）。
     in_tree cargo fetch --locked >/dev/null || die "BASE の依存を取得できない（cargo fetch --locked）" 1
@@ -118,7 +127,8 @@ stage_prepare() { # <arm> <patch...>
     if [ "${#pj[@]}" -gt 0 ]; then patches_json="$(printf '%s\n' "${pj[@]}" | jq -s .)"; fi
     guard "$(frag "${arm}")"
     echo '{}' >"$(frag "${arm}")"
-    merge_frag "${arm}" '.patches = $p | .lock_sha256 = $l' --argjson p "${patches_json}" --arg l "$(sha_of "${WORK}/Cargo.lock")"
+    merge_frag "${arm}" '.patches = $p | .lock_sha256 = $l | .reject_src = {commit: $hc, tree: $rt}' --argjson p "${patches_json}" \
+        --arg l "$(sha_of "${WORK}/Cargo.lock")" --arg hc "${harness}" --arg rt "${reject_tree}"
     echo "prepare OK: ${arm}" >&2
 }
 
@@ -228,6 +238,11 @@ for a in "${order[@]}"; do
     esac
 done
 [ "$(sha_of "${OUT}/bin/base/core-bench")" = "$(sha_of "${OUT}/bin/base-aa/core-bench")" ] || die "base と base-aa が同一でない" 1
+# 全腕の M5 のハーネス（benches/reject）が同じ tree であること（腕の間でハーネスが混ざらない）。
+rs_frags=()
+for a in $(arm_names); do rs_frags+=("$(frag "${a}")"); done
+jq -se '[.[].reject_src] | (unique | length) == 1 and ((.[0].tree // "") | test("^[0-9a-f]{40}$"))' "${rs_frags[@]}" >/dev/null 2>&1 \
+    || die "腕の間で benches/reject の出どころ（reject_src）が無いか一致しない（arm を作り直す）" 1
 guard "${OUT}/bin/reject-load"
 cp "${OUT}/bin/base/reject-load" "${OUT}/bin/reject-load"
 frags=()

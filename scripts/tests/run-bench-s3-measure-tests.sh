@@ -526,6 +526,13 @@ else
     fi
     check "build-arms: fetch --locked が metadata --offline より先に呼ばれる" \
         bash -c 'grep -n . "$0" | grep -E "^[0-9]+:fetch --locked$" -q && [ "$(grep -n "^fetch" "$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "^metadata" "$0" | head -1 | cut -d: -f1)" ]' "${FC}/log"
+    # #1202: 腕の M5 のハーネス（benches/reject）は BASE ではなくハーネスの commit のものを使う。
+    # BASE の木のままだと accept ループを worker に載せる変更が腕の reject-server に入らない（GCP smoke の準備で発見）。
+    check "build-arms: 腕の benches/reject はハーネスの commit のもの" \
+        bash -c 'mkdir -p "$2" && git -C "$0" archive HEAD benches/reject | tar -x -C "$2" && diff -r "$2/benches/reject" "$1/benches/reject" >/dev/null' "${ROOT}" "${FC}/out/work" "${FC}/harness-reject"
+    check "build-arms: 腕の reject-server.rs が worker で accept ループを回す版" grep -q run_on_worker "${FC}/out/work/benches/reject/src/bin/reject-server.rs"
+    jcheck "build-arms: 断片に benches/reject の出どころ（commit・tree）を記録する" "${FC}/out/arms/base.json" \
+        --arg c "$(git -C "${ROOT}" rev-parse HEAD)" --arg t "$(git -C "${ROOT}" rev-parse HEAD:benches/reject)" '.reject_src == {commit: $c, tree: $t}'
 fi
 
 # --- CPU トポロジ検査（#1195）: SMT の兄弟がサーバと負荷生成にまたがる割り当てを計測前に拒否する ---
