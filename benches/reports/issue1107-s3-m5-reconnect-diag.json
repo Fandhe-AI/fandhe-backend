@@ -1,0 +1,1893 @@
+{
+ "schema": "issue1107-s3-m5-reconnect-diag/v1",
+ "issue": 1107,
+ "environment": {
+  "machine": "不明",
+  "vcpus": 8,
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+  "topology": "SMT 兄弟（lscpu.txt の (CORE, SOCKET) が同じ CPU）: (0,4) (1,5) (2,6) (3,7)",
+  "server_cpus": "0,4（1 物理コア）",
+  "loadgen_cpus": "1-3,5-7（3 物理コア。各実験の loadgen_cpus_source（lg_cpus.txt か env.txt）の記録から、実験間で一様であることを検査済み）",
+  "observer_cpu": "7（生データに記録なし。スクリプトの既定値と仮定）",
+  "observer_cpu_note": "診断スクリプト・mpstat・perf の後処理を載せた CPU",
+  "os": "不明",
+  "kernel": "7.0.0-1021-gcp",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "tokio": "1.54.2",
+  "commit": "e545f3713f6b9575cd79a8021927e0ec6690dae4",
+  "dirty": false,
+  "duration_s": 15,
+  "warmup_s": 5,
+  "cpuidle": "driver=none、governor=menu",
+  "haltpoll": {
+   "guest_halt_poll_allow_shrink": "Y",
+   "guest_halt_poll_grow": "2",
+   "guest_halt_poll_grow_start": "50000",
+   "guest_halt_poll_ns": "200000",
+   "guest_halt_poll_shrink": "2"
+  },
+  "lo_rps_cpus": "00",
+  "rps_sock_flow_entries": "0",
+  "smt": "on",
+  "clocksource": "tsc",
+  "sysctl": {
+   "kernel.sched_autogroup_enabled": "1",
+   "net.core.netdev_max_backlog": "1000",
+   "net.core.somaxconn": "4096",
+   "net.ipv4.ip_local_port_range": "32768 60999",
+   "net.ipv4.tcp_fin_timeout": "60",
+   "net.ipv4.tcp_max_syn_backlog": "2048",
+   "net.ipv4.tcp_max_tw_buckets": "131072",
+   "net.ipv4.tcp_tw_reuse": "2"
+  },
+  "steal_pct": "全実験の server_cores・loadgen_cores の steal の最大値 0.00",
+  "sources": {
+   "machine": "生データに記録なし",
+   "sysctl.kernel.sched_autogroup_enabled": "env.txt の kernel.sched_autogroup_enabled",
+   "sysctl.net.core.netdev_max_backlog": "env.txt の net.core.netdev_max_backlog",
+   "sysctl.net.core.somaxconn": "env.txt の net.core.somaxconn",
+   "sysctl.net.ipv4.ip_local_port_range": "env.txt の net.ipv4.ip_local_port_range",
+   "sysctl.net.ipv4.tcp_fin_timeout": "env.txt の net.ipv4.tcp_fin_timeout",
+   "sysctl.net.ipv4.tcp_max_syn_backlog": "env.txt の net.ipv4.tcp_max_syn_backlog",
+   "sysctl.net.ipv4.tcp_max_tw_buckets": "env.txt の net.ipv4.tcp_max_tw_buckets",
+   "sysctl.net.ipv4.tcp_tw_reuse": "env.txt の net.ipv4.tcp_tw_reuse",
+   "sysctl": "env.txt の各キー",
+   "vcpus": "lscpu.txt の CPU 行数",
+   "cpu_model": "harness-*/result.json の environment.cpu_model",
+   "os": "生データに記録なし",
+   "kernel": "env.txt の kernel",
+   "rustc": "harness-*/result.json の environment.rustc",
+   "tokio": "R1 の build.log の Downloaded tokio",
+   "commit": "harness-*/result.json の run.commit_sha（base・spawn 一致。診断自体のコミットは記録なし）",
+   "dirty": "harness-*/result.json の run.dirty",
+   "cpuidle_driver": "env.txt の cpuidle_driver",
+   "cpuidle_governor": "env.txt の cpuidle_governor",
+   "haltpoll.guest_halt_poll_allow_shrink": "env.txt の haltpoll.guest_halt_poll_allow_shrink",
+   "haltpoll.guest_halt_poll_grow": "env.txt の haltpoll.guest_halt_poll_grow",
+   "haltpoll.guest_halt_poll_grow_start": "env.txt の haltpoll.guest_halt_poll_grow_start",
+   "haltpoll.guest_halt_poll_ns": "env.txt の haltpoll.guest_halt_poll_ns",
+   "haltpoll.guest_halt_poll_shrink": "env.txt の haltpoll.guest_halt_poll_shrink",
+   "lo_rps_cpus": "env.txt の lo_rps_cpus",
+   "rps_sock_flow_entries": "env.txt の rps_sock_flow_entries",
+   "smt": "env.txt の smt",
+   "clocksource": "env.txt の clocksource",
+   "observer_cpu": "生データに記録なし（スクリプトの既定値 7 と仮定）"
+  }
+ },
+ "definitions": {
+  "server_cores_pct": "サーバのコア（各実験の server_cpus）の /proc/stat 差分の内訳。busy=user+nice+system+irq+softirq（bench-reject.sh の server_cpu_pct と同じ定義）",
+  "loadgen_cores_pct": "負荷生成のコア（各実験の loadgen_cpus）の /proc/stat 差分の内訳（softirq を含むコア単位の値）",
+  "loadgen_proc_pct": "reject-load の utime+stime /(経過秒 x loadgen_cpus の CPU 数)（bench-reject.sh の loadgen_cpu_pct とほぼ同じ定義）",
+  "server_proc_cpu_us_per_req": "reject-server の全スレッドの utime+stime / 完了数（M5 の CPU/req と同じ定義）",
+  "main_thread_share_of_server_cpu_pct": "reject-server の CPU のうち main スレッド（#[tokio::main] の block_on。accept ループが乗る）の割合",
+  "main_thread_vol_ctxsw_per_req": "/proc/<pid>/status の voluntary_ctxt_switches（main スレッドだけの値）の増分 / 完了数",
+  "server_threads": "reject-server の総スレッド数（/proc/<pid>/status の Threads。計測窓の終わり。CPU を使っていない main も数える）",
+  "server_binary": "base = 現行の reject-server。spawn = main で bound.run() を tokio::spawn して await する変種（それ以外は同一）"
+ },
+ "experiments": [
+  {
+   "name": "ka_401_c256",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "gate_401",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 277698.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.8,
+    "user": 26.42,
+    "system": 45.09,
+    "softirq": 28.29,
+    "irq": 0.0,
+    "idle": 0.2,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.2,
+    "4": 0.2
+   },
+   "loadgen_cores_pct": {
+    "busy": 51.66,
+    "softirq": 12.99,
+    "idle": 47.03,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 49.42,
+   "server_proc_cpu_us_per_req": 7.2,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.1,
+   "main_thread_vol_ctxsw_per_req": 0.0005,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0035
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 10
+  },
+  {
+   "name": "ka_401_c256_srv1",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "gate_401",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 188151.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.8,
+    "user": 24.93,
+    "system": 45.48,
+    "softirq": 29.39,
+    "irq": 0.0,
+    "idle": 0.2,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.2
+   },
+   "loadgen_cores_pct": {
+    "busy": 32.19,
+    "softirq": 7.18,
+    "idle": 67.8,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 31.74,
+   "server_proc_cpu_us_per_req": 5.311,
+   "server_threads": 2,
+   "main_thread_share_of_server_cpu_pct": 0.1,
+   "main_thread_vol_ctxsw_per_req": 0.0006,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0039
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 158
+  },
+  {
+   "name": "ka_401_c256_tokio4",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "gate_401",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=4",
+   "setup": null,
+   "rps": 277386.3,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.53,
+    "user": 26.74,
+    "system": 44.42,
+    "softirq": 28.37,
+    "irq": 0.0,
+    "idle": 0.47,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.47,
+    "4": 0.47
+   },
+   "loadgen_cores_pct": {
+    "busy": 50.99,
+    "softirq": 12.43,
+    "idle": 49.01,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 48.93,
+   "server_proc_cpu_us_per_req": 7.201,
+   "server_threads": 5,
+   "main_thread_share_of_server_cpu_pct": 0.2,
+   "main_thread_vol_ctxsw_per_req": 0.0006,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0035
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 2177
+  },
+  {
+   "name": "ka_health_c256",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "healthy",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 282601.5,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.73,
+    "user": 25.21,
+    "system": 45.53,
+    "softirq": 29.0,
+    "irq": 0.0,
+    "idle": 0.27,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.27,
+    "4": 0.27
+   },
+   "loadgen_cores_pct": {
+    "busy": 52.29,
+    "softirq": 13.03,
+    "idle": 47.7,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 49.99,
+   "server_proc_cpu_us_per_req": 7.072,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.1,
+   "main_thread_vol_ctxsw_per_req": 0.0005,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0032
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 166
+  },
+  {
+   "name": "perf_ka_401",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "gate_401",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 276428.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.73,
+    "user": 27.18,
+    "system": 44.57,
+    "softirq": 27.98,
+    "irq": 0.0,
+    "idle": 0.27,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.27,
+    "4": 0.27
+   },
+   "loadgen_cores_pct": {
+    "busy": 50.92,
+    "softirq": 12.75,
+    "idle": 48.91,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 48.28,
+   "server_proc_cpu_us_per_req": 7.226,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.1,
+   "main_thread_vol_ctxsw_per_req": 0.0005,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0036
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 2011
+  },
+  {
+   "name": "perf_re_413",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 89777.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.81,
+    "user": 23.43,
+    "system": 49.05,
+    "softirq": 22.33,
+    "irq": 0.0,
+    "idle": 5.19,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.06,
+    "4": 5.33
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.38,
+    "softirq": 20.56,
+    "idle": 33.62,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.22,
+   "server_proc_cpu_us_per_req": 20.941,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.4,
+   "main_thread_vol_ctxsw_per_req": 0.0094,
+   "net_rx_softirq_per_req": {
+    "server": 2.0347,
+    "loadgen": 4.0568
+   },
+   "listen_overflows": 2129,
+   "tw_recycled": 94250
+  },
+  {
+   "name": "re_400_c256",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "malformed_400",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 92659.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.78,
+    "user": 21.4,
+    "system": 50.59,
+    "softirq": 22.79,
+    "irq": 0.0,
+    "idle": 5.22,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.34,
+    "4": 5.1
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.99,
+    "softirq": 21.23,
+    "idle": 33.01,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 66.22,
+   "server_proc_cpu_us_per_req": 20.289,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 24.0,
+   "main_thread_vol_ctxsw_per_req": 0.0085,
+   "net_rx_softirq_per_req": {
+    "server": 2.037,
+    "loadgen": 4.0584
+   },
+   "listen_overflows": 2232,
+   "tw_recycled": 98880
+  },
+  {
+   "name": "re_413_c1024",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 1024,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90856.5,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.76,
+    "user": 23.58,
+    "system": 49.41,
+    "softirq": 21.77,
+    "irq": 0.0,
+    "idle": 5.24,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.35,
+    "4": 5.14
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.39,
+    "softirq": 20.95,
+    "idle": 33.61,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.91,
+   "server_proc_cpu_us_per_req": 20.692,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.5,
+   "main_thread_vol_ctxsw_per_req": 0.0086,
+   "net_rx_softirq_per_req": {
+    "server": 2.0338,
+    "loadgen": 4.0508
+   },
+   "listen_overflows": 18606,
+   "tw_recycled": 93165
+  },
+  {
+   "name": "re_413_c128",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 128,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90569.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.83,
+    "user": 23.54,
+    "system": 49.16,
+    "softirq": 22.13,
+    "irq": 0.0,
+    "idle": 5.17,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.17,
+    "4": 5.17
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.91,
+    "softirq": 20.82,
+    "idle": 34.09,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.34,
+   "server_proc_cpu_us_per_req": 20.772,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.3,
+   "main_thread_vol_ctxsw_per_req": 0.0087,
+   "net_rx_softirq_per_req": {
+    "server": 2.0382,
+    "loadgen": 4.0662
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 105111
+  },
+  {
+   "name": "re_413_c2048",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 2048,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90320.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.54,
+    "user": 23.3,
+    "system": 48.92,
+    "softirq": 22.32,
+    "irq": 0.0,
+    "idle": 5.46,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.37,
+    "4": 5.55
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.35,
+    "softirq": 20.9,
+    "idle": 33.65,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.86,
+   "server_proc_cpu_us_per_req": 20.778,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.6,
+   "main_thread_vol_ctxsw_per_req": 0.0086,
+   "net_rx_softirq_per_req": {
+    "server": 2.0323,
+    "loadgen": 4.0409
+   },
+   "listen_overflows": 42520,
+   "tw_recycled": 88987
+  },
+  {
+   "name": "re_413_c256_a",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90064.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.6,
+    "user": 22.94,
+    "system": 49.32,
+    "softirq": 22.35,
+    "irq": 0.0,
+    "idle": 5.4,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.29,
+    "4": 5.51
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.61,
+    "softirq": 20.77,
+    "idle": 34.39,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.21,
+   "server_proc_cpu_us_per_req": 20.844,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.3,
+   "main_thread_vol_ctxsw_per_req": 0.0087,
+   "net_rx_softirq_per_req": {
+    "server": 2.0377,
+    "loadgen": 4.065
+   },
+   "listen_overflows": 2216,
+   "tw_recycled": 103975
+  },
+  {
+   "name": "re_413_c256_b",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90720.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.82,
+    "user": 23.3,
+    "system": 49.33,
+    "softirq": 22.19,
+    "irq": 0.0,
+    "idle": 5.18,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 4.97,
+    "4": 5.4
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.8,
+    "softirq": 20.79,
+    "idle": 34.2,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.21,
+   "server_proc_cpu_us_per_req": 20.752,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.4,
+   "main_thread_vol_ctxsw_per_req": 0.0087,
+   "net_rx_softirq_per_req": {
+    "server": 2.0387,
+    "loadgen": 4.0663
+   },
+   "listen_overflows": 2301,
+   "tw_recycled": 106482
+  },
+  {
+   "name": "re_413_c256_c",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 89598.6,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.94,
+    "user": 23.61,
+    "system": 49.65,
+    "softirq": 21.69,
+    "irq": 0.0,
+    "idle": 5.06,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.39,
+    "4": 4.72
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.73,
+    "softirq": 20.52,
+    "idle": 34.27,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 64.86,
+   "server_proc_cpu_us_per_req": 21.027,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 24.1,
+   "main_thread_vol_ctxsw_per_req": 0.0096,
+   "net_rx_softirq_per_req": {
+    "server": 2.0335,
+    "loadgen": 4.0553
+   },
+   "listen_overflows": 2274,
+   "tw_recycled": 89696
+  },
+  {
+   "name": "re_413_c256_lgthr12",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 12,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 87895.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 91.36,
+    "user": 23.18,
+    "system": 48.46,
+    "softirq": 19.71,
+    "irq": 0.0,
+    "idle": 8.64,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 9.0,
+    "4": 8.29
+   },
+   "loadgen_cores_pct": {
+    "busy": 53.01,
+    "softirq": 17.84,
+    "idle": 46.99,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 55.96,
+   "server_proc_cpu_us_per_req": 20.631,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 24.3,
+   "main_thread_vol_ctxsw_per_req": 0.0191,
+   "net_rx_softirq_per_req": {
+    "server": 2.0113,
+    "loadgen": 4.0152
+   },
+   "listen_overflows": 2011,
+   "tw_recycled": 26668
+  },
+  {
+   "name": "re_413_c256_nohalt",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": "guest_halt_poll_ns=0",
+   "rps": 90169.3,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.59,
+    "user": 23.46,
+    "system": 48.98,
+    "softirq": 22.15,
+    "irq": 0.0,
+    "idle": 5.41,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.56,
+    "4": 5.27
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.76,
+    "softirq": 20.89,
+    "idle": 34.24,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.27,
+   "server_proc_cpu_us_per_req": 20.813,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.3,
+   "main_thread_vol_ctxsw_per_req": 0.0089,
+   "net_rx_softirq_per_req": {
+    "server": 2.037,
+    "loadgen": 4.0632
+   },
+   "listen_overflows": 2307,
+   "tw_recycled": 102212
+  },
+  {
+   "name": "re_413_c256_rpslg",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": "lo の RPS を負荷生成のコア（cpu 1-3,5-7）へ",
+   "rps": 100015.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 92.72,
+    "user": 29.98,
+    "system": 59.82,
+    "softirq": 2.93,
+    "irq": 0.0,
+    "idle": 7.28,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 7.07,
+    "4": 7.49
+   },
+   "loadgen_cores_pct": {
+    "busy": 94.63,
+    "softirq": 50.48,
+    "idle": 5.37,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 91.07,
+   "server_proc_cpu_us_per_req": 18.204,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 29.8,
+   "main_thread_vol_ctxsw_per_req": 0.0498,
+   "net_rx_softirq_per_req": {
+    "server": 0.3733,
+    "loadgen": 3.5142
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 98
+  },
+  {
+   "name": "re_413_c256_rpssrv",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": "lo の RPS をサーバのコア（cpu 0,4）へ",
+   "rps": 49142.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 97.62,
+    "user": 12.84,
+    "system": 24.5,
+    "softirq": 60.29,
+    "irq": 0.0,
+    "idle": 2.38,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 2.35,
+    "4": 2.41
+   },
+   "loadgen_cores_pct": {
+    "busy": 20.81,
+    "softirq": 1.35,
+    "idle": 79.18,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 20.42,
+   "server_proc_cpu_us_per_req": 38.921,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 25.5,
+   "main_thread_vol_ctxsw_per_req": 0.0105,
+   "net_rx_softirq_per_req": {
+    "server": 1.6578,
+    "loadgen": 0.5212
+   },
+   "listen_overflows": 3600,
+   "tw_recycled": 138269
+  },
+  {
+   "name": "re_413_c256_srv1",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 67496.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.87,
+    "user": 23.7,
+    "system": 50.87,
+    "softirq": 25.3,
+    "irq": 0.0,
+    "idle": 0.13,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.13
+   },
+   "loadgen_cores_pct": {
+    "busy": 51.41,
+    "softirq": 16.08,
+    "idle": 48.59,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 50.67,
+   "server_proc_cpu_us_per_req": 14.707,
+   "server_threads": 2,
+   "main_thread_share_of_server_cpu_pct": 22.1,
+   "main_thread_vol_ctxsw_per_req": 0.0151,
+   "net_rx_softirq_per_req": {
+    "server": 2.002,
+    "loadgen": 4.0052
+   },
+   "listen_overflows": 1982,
+   "tw_recycled": 8102
+  },
+  {
+   "name": "re_413_c256_tokio3",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=3",
+   "setup": null,
+   "rps": 89618.0,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 95.91,
+    "user": 23.19,
+    "system": 50.0,
+    "softirq": 22.71,
+    "irq": 0.0,
+    "idle": 4.09,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 4.2,
+    "4": 3.99
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.52,
+    "softirq": 21.03,
+    "idle": 34.48,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 64.73,
+   "server_proc_cpu_us_per_req": 21.238,
+   "server_threads": 4,
+   "main_thread_share_of_server_cpu_pct": 23.7,
+   "main_thread_vol_ctxsw_per_req": 0.0092,
+   "net_rx_softirq_per_req": {
+    "server": 2.039,
+    "loadgen": 4.0638
+   },
+   "listen_overflows": 2317,
+   "tw_recycled": 108118
+  },
+  {
+   "name": "re_413_c256_tokio4_a",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=4",
+   "setup": null,
+   "rps": 88582.9,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 96.06,
+    "user": 23.55,
+    "system": 50.19,
+    "softirq": 22.32,
+    "irq": 0.0,
+    "idle": 3.94,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 4.12,
+    "4": 3.76
+   },
+   "loadgen_cores_pct": {
+    "busy": 64.39,
+    "softirq": 20.47,
+    "idle": 35.6,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 63.69,
+   "server_proc_cpu_us_per_req": 21.517,
+   "server_threads": 5,
+   "main_thread_share_of_server_cpu_pct": 23.6,
+   "main_thread_vol_ctxsw_per_req": 0.0113,
+   "net_rx_softirq_per_req": {
+    "server": 2.0428,
+    "loadgen": 4.0697
+   },
+   "listen_overflows": 2249,
+   "tw_recycled": 117435
+  },
+  {
+   "name": "re_413_c256_tokio4_b",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=4",
+   "setup": null,
+   "rps": 88688.5,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 96.09,
+    "user": 23.3,
+    "system": 50.53,
+    "softirq": 22.27,
+    "irq": 0.0,
+    "idle": 3.91,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 3.56,
+    "4": 4.26
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.01,
+    "softirq": 20.6,
+    "idle": 34.99,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 64.05,
+   "server_proc_cpu_us_per_req": 21.506,
+   "server_threads": 5,
+   "main_thread_share_of_server_cpu_pct": 23.6,
+   "main_thread_vol_ctxsw_per_req": 0.0112,
+   "net_rx_softirq_per_req": {
+    "server": 2.0411,
+    "loadgen": 4.0662
+   },
+   "listen_overflows": 2228,
+   "tw_recycled": 112754
+  },
+  {
+   "name": "re_413_c256_tokio4_c",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=4",
+   "setup": null,
+   "rps": 88902.6,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 95.91,
+    "user": 23.29,
+    "system": 50.71,
+    "softirq": 21.91,
+    "irq": 0.0,
+    "idle": 4.09,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 4.13,
+    "4": 4.06
+   },
+   "loadgen_cores_pct": {
+    "busy": 64.5,
+    "softirq": 20.65,
+    "idle": 35.5,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 63.78,
+   "server_proc_cpu_us_per_req": 21.402,
+   "server_threads": 5,
+   "main_thread_share_of_server_cpu_pct": 23.8,
+   "main_thread_vol_ctxsw_per_req": 0.0114,
+   "net_rx_softirq_per_req": {
+    "server": 2.0394,
+    "loadgen": 4.0658
+   },
+   "listen_overflows": 2332,
+   "tw_recycled": 109739
+  },
+  {
+   "name": "re_413_c256_twwide",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": "tcp_tw_reuse=1・ip_local_port_range=1024-65535",
+   "rps": 90808.3,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 95.1,
+    "user": 23.45,
+    "system": 48.83,
+    "softirq": 22.83,
+    "irq": 0.0,
+    "idle": 4.9,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 4.9,
+    "4": 4.89
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.33,
+    "softirq": 21.02,
+    "idle": 33.66,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.54,
+   "server_proc_cpu_us_per_req": 20.769,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.4,
+   "main_thread_vol_ctxsw_per_req": 0.0085,
+   "net_rx_softirq_per_req": {
+    "server": 2.0374,
+    "loadgen": 4.0647
+   },
+   "listen_overflows": 2267,
+   "tw_recycled": 104077
+  },
+  {
+   "name": "re_413_c512",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 512,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90648.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.67,
+    "user": 23.33,
+    "system": 48.46,
+    "softirq": 22.88,
+    "irq": 0.0,
+    "idle": 5.33,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.26,
+    "4": 5.4
+   },
+   "loadgen_cores_pct": {
+    "busy": 66.23,
+    "softirq": 20.82,
+    "idle": 33.77,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.65,
+   "server_proc_cpu_us_per_req": 20.725,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.3,
+   "main_thread_vol_ctxsw_per_req": 0.0087,
+   "net_rx_softirq_per_req": {
+    "server": 2.0343,
+    "loadgen": 4.0559
+   },
+   "listen_overflows": 7759,
+   "tw_recycled": 93930
+  },
+  {
+   "name": "re_health_c256",
+   "pass": 1,
+   "server_binary": "base",
+   "path": "healthy",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 89854.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.47,
+    "user": 22.46,
+    "system": 49.91,
+    "softirq": 22.11,
+    "irq": 0.0,
+    "idle": 5.53,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.53,
+    "4": 5.52
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.12,
+    "softirq": 20.51,
+    "idle": 34.88,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 64.92,
+   "server_proc_cpu_us_per_req": 20.856,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 24.1,
+   "main_thread_vol_ctxsw_per_req": 0.009,
+   "net_rx_softirq_per_req": {
+    "server": 2.0375,
+    "loadgen": 4.0607
+   },
+   "listen_overflows": 2275,
+   "tw_recycled": 100201
+  },
+  {
+   "name": "ka_401_c256",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "gate_401",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 276993.9,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 99.8,
+    "user": 26.8,
+    "system": 44.91,
+    "softirq": 28.1,
+    "irq": 0.0,
+    "idle": 0.2,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.2,
+    "4": 0.2
+   },
+   "loadgen_cores_pct": {
+    "busy": 50.94,
+    "softirq": 12.89,
+    "idle": 49.06,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 48.89,
+   "server_proc_cpu_us_per_req": 7.218,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 1.0011,
+    "loadgen": 1.0035
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 87
+  },
+  {
+   "name": "re_400_c256",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "malformed_400",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 96681.3,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.96,
+    "user": 22.45,
+    "system": 51.79,
+    "softirq": 24.72,
+    "irq": 0.0,
+    "idle": 1.04,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.8,
+    "4": 1.27
+   },
+   "loadgen_cores_pct": {
+    "busy": 71.17,
+    "softirq": 22.99,
+    "idle": 28.83,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 69.67,
+   "server_proc_cpu_us_per_req": 20.287,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.034,
+    "loadgen": 4.0565
+   },
+   "listen_overflows": 2541,
+   "tw_recycled": 95600
+  },
+  {
+   "name": "re_413_c1024",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 1024,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 94698.5,
+   "conn_errors": 133,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.93,
+    "user": 24.14,
+    "system": 50.98,
+    "softirq": 23.81,
+    "irq": 0.0,
+    "idle": 1.07,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 1.67,
+    "4": 0.47
+   },
+   "loadgen_cores_pct": {
+    "busy": 70.58,
+    "softirq": 22.2,
+    "idle": 29.42,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 69.08,
+   "server_proc_cpu_us_per_req": 20.704,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.0336,
+    "loadgen": 4.0541
+   },
+   "listen_overflows": 21942,
+   "tw_recycled": 96826
+  },
+  {
+   "name": "re_413_c256_a",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 93614.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.9,
+    "user": 24.26,
+    "system": 50.8,
+    "softirq": 23.83,
+    "irq": 0.0,
+    "idle": 1.1,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 1.34,
+    "4": 0.87
+   },
+   "loadgen_cores_pct": {
+    "busy": 69.62,
+    "softirq": 22.3,
+    "idle": 30.38,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 68.01,
+   "server_proc_cpu_us_per_req": 20.944,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.0371,
+    "loadgen": 4.0659
+   },
+   "listen_overflows": 2691,
+   "tw_recycled": 106172
+  },
+  {
+   "name": "re_413_c256_b",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 93398.1,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.86,
+    "user": 24.32,
+    "system": 50.15,
+    "softirq": 24.39,
+    "irq": 0.0,
+    "idle": 1.14,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.8,
+    "4": 1.47
+   },
+   "loadgen_cores_pct": {
+    "busy": 69.3,
+    "softirq": 22.13,
+    "idle": 30.7,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 67.79,
+   "server_proc_cpu_us_per_req": 20.978,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.0381,
+    "loadgen": 4.0661
+   },
+   "listen_overflows": 2589,
+   "tw_recycled": 107455
+  },
+  {
+   "name": "re_413_c256_c",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 94016.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.93,
+    "user": 24.2,
+    "system": 50.8,
+    "softirq": 23.93,
+    "irq": 0.0,
+    "idle": 1.07,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.94,
+    "4": 1.2
+   },
+   "loadgen_cores_pct": {
+    "busy": 69.84,
+    "softirq": 22.46,
+    "idle": 30.16,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 68.37,
+   "server_proc_cpu_us_per_req": 20.869,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.0369,
+    "loadgen": 4.0653
+   },
+   "listen_overflows": 2772,
+   "tw_recycled": 106847
+  },
+  {
+   "name": "re_health_c256",
+   "pass": 2,
+   "server_binary": "spawn",
+   "path": "healthy",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 95065.5,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 98.93,
+    "user": 23.72,
+    "system": 50.65,
+    "softirq": 24.56,
+    "irq": 0.0,
+    "idle": 1.07,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 0.73,
+    "4": 1.4
+   },
+   "loadgen_cores_pct": {
+    "busy": 70.47,
+    "softirq": 22.54,
+    "idle": 29.53,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 68.92,
+   "server_proc_cpu_us_per_req": 20.631,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 0.0,
+   "main_thread_vol_ctxsw_per_req": 0.0,
+   "net_rx_softirq_per_req": {
+    "server": 2.035,
+    "loadgen": 4.06
+   },
+   "listen_overflows": 2672,
+   "tw_recycled": 100368
+  },
+  {
+   "name": "re_413_c256_a",
+   "pass": 2,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90673.6,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.89,
+    "user": 23.39,
+    "system": 48.72,
+    "softirq": 22.77,
+    "irq": 0.0,
+    "idle": 5.11,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.11,
+    "4": 5.11
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.99,
+    "softirq": 20.85,
+    "idle": 34.01,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.45,
+   "server_proc_cpu_us_per_req": 20.77,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.4,
+   "main_thread_vol_ctxsw_per_req": 0.0086,
+   "net_rx_softirq_per_req": {
+    "server": 2.0386,
+    "loadgen": 4.0656
+   },
+   "listen_overflows": 2220,
+   "tw_recycled": 105922
+  },
+  {
+   "name": "re_413_c256_b",
+   "pass": 2,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": null,
+   "setup": null,
+   "rps": 90668.7,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 94.78,
+    "user": 23.46,
+    "system": 48.76,
+    "softirq": 22.56,
+    "irq": 0.0,
+    "idle": 5.22,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 5.11,
+    "4": 5.33
+   },
+   "loadgen_cores_pct": {
+    "busy": 65.78,
+    "softirq": 21.01,
+    "idle": 34.22,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 65.19,
+   "server_proc_cpu_us_per_req": 20.735,
+   "server_threads": 3,
+   "main_thread_share_of_server_cpu_pct": 23.2,
+   "main_thread_vol_ctxsw_per_req": 0.0087,
+   "net_rx_softirq_per_req": {
+    "server": 2.0378,
+    "loadgen": 4.0649
+   },
+   "listen_overflows": 2229,
+   "tw_recycled": 104023
+  },
+  {
+   "name": "re_413_c256_tokio1",
+   "pass": 2,
+   "server_binary": "base",
+   "path": "payload_too_large_413",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "loadgen_threads": 6,
+   "server_cpus": "0,4",
+   "loadgen_cpus": "1-3,5-7",
+   "loadgen_cpus_source": "env.txt",
+   "server_env": "TOKIO_WORKER_THREADS=1",
+   "setup": null,
+   "rps": 74632.9,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cores_pct": {
+    "busy": 69.03,
+    "user": 16.7,
+    "system": 36.3,
+    "softirq": 16.03,
+    "irq": 0.0,
+    "idle": 30.97,
+    "steal": 0.0
+   },
+   "server_per_cpu_idle_pct": {
+    "0": 19.32,
+    "4": 42.63
+   },
+   "loadgen_cores_pct": {
+    "busy": 56.54,
+    "softirq": 17.16,
+    "idle": 43.43,
+    "steal": 0.0
+   },
+   "loadgen_proc_pct": 55.02,
+   "server_proc_cpu_us_per_req": 18.339,
+   "server_threads": 2,
+   "main_thread_share_of_server_cpu_pct": 27.7,
+   "main_thread_vol_ctxsw_per_req": 0.0167,
+   "net_rx_softirq_per_req": {
+    "server": 2.0354,
+    "loadgen": 4.0529
+   },
+   "listen_overflows": 0,
+   "tw_recycled": 68081
+  }
+ ],
+ "harness": {
+  "base": [
+   {
+    "path": "healthy",
+    "lifetime": "keep_alive",
+    "status": "saturated",
+    "server_cpu_pct": 99.73,
+    "loadgen_cpu_pct": 49.67,
+    "rps_growth_pct": 0.74,
+    "errors": 0,
+    "rps": 283131.87,
+    "cpu_per_request_us": 7.05,
+    "denominator_saturated": null
+   },
+   {
+    "path": "healthy",
+    "lifetime": "reconnect_each",
+    "status": "unsaturated",
+    "server_cpu_pct": 94.71,
+    "loadgen_cpu_pct": 65.81,
+    "rps_growth_pct": 0.19,
+    "errors": 0,
+    "rps": 91901.93,
+    "cpu_per_request_us": 20.43,
+    "denominator_saturated": null
+   },
+   {
+    "path": "gate_401",
+    "lifetime": "keep_alive",
+    "status": "saturated",
+    "server_cpu_pct": 99.77,
+    "loadgen_cpu_pct": 49.25,
+    "rps_growth_pct": 0.36,
+    "errors": 0,
+    "rps": 278087.4,
+    "cpu_per_request_us": 7.18,
+    "denominator_saturated": true
+   },
+   {
+    "path": "payload_too_large_413",
+    "lifetime": "reconnect_each",
+    "status": "unsaturated",
+    "server_cpu_pct": 94.96,
+    "loadgen_cpu_pct": 65.79,
+    "rps_growth_pct": 0.22,
+    "errors": 0,
+    "rps": 91357,
+    "cpu_per_request_us": 20.61,
+    "denominator_saturated": false
+   },
+   {
+    "path": "malformed_400",
+    "lifetime": "reconnect_each",
+    "status": "unsaturated",
+    "server_cpu_pct": 94.73,
+    "loadgen_cpu_pct": 66.54,
+    "rps_growth_pct": 0,
+    "errors": 0,
+    "rps": 93512.67,
+    "cpu_per_request_us": 20.08,
+    "denominator_saturated": false
+   }
+  ],
+  "spawn": [
+   {
+    "path": "healthy",
+    "lifetime": "keep_alive",
+    "status": "saturated",
+    "server_cpu_pct": 99.77,
+    "loadgen_cpu_pct": 49.04,
+    "rps_growth_pct": 0.38,
+    "errors": 0,
+    "rps": 281130.8,
+    "cpu_per_request_us": 7.1,
+    "denominator_saturated": null
+   },
+   {
+    "path": "healthy",
+    "lifetime": "reconnect_each",
+    "status": "saturated",
+    "server_cpu_pct": 98.93,
+    "loadgen_cpu_pct": 68.31,
+    "rps_growth_pct": -0.09,
+    "errors": 0,
+    "rps": 94939.6,
+    "cpu_per_request_us": 20.65,
+    "denominator_saturated": null
+   },
+   {
+    "path": "gate_401",
+    "lifetime": "keep_alive",
+    "status": "saturated",
+    "server_cpu_pct": 99.8,
+    "loadgen_cpu_pct": 48.65,
+    "rps_growth_pct": 0.58,
+    "errors": 0,
+    "rps": 277238.93,
+    "cpu_per_request_us": 7.2,
+    "denominator_saturated": true
+   },
+   {
+    "path": "payload_too_large_413",
+    "lifetime": "reconnect_each",
+    "status": "saturated",
+    "server_cpu_pct": 98.92,
+    "loadgen_cpu_pct": 67.99,
+    "rps_growth_pct": 0.01,
+    "errors": 0,
+    "rps": 93931.6,
+    "cpu_per_request_us": 20.87,
+    "denominator_saturated": true
+   },
+   {
+    "path": "malformed_400",
+    "lifetime": "reconnect_each",
+    "status": "saturated",
+    "server_cpu_pct": 98.92,
+    "loadgen_cpu_pct": 69.05,
+    "rps_growth_pct": -0.11,
+    "errors": 0,
+    "rps": 96473.6,
+    "cpu_per_request_us": 20.32,
+    "denominator_saturated": true
+   }
+  ]
+ },
+ "perf": {
+  "perf_ka_401": {
+   "samples_by_comm_pct": {
+    "tokio-rt-worker": 99.83,
+    "reject-server": 0.14
+   },
+   "halt_pct": null,
+   "events_2s_on_server_cpus": {
+    "sched:sched_switch": 606,
+    "sched:sched_wakeup": 449,
+    "irq:softirq_entry": 551223,
+    "irq_vectors:reschedule_entry": 0,
+    "irq_vectors:call_function_single_entry": 2
+   }
+  },
+  "perf_re_413": {
+   "samples_by_comm_pct": {
+    "tokio-rt-worker": 71.75,
+    "reject-server": 21.99,
+    "swapper": 5.48,
+    "ksoftirqd/0": 0.43,
+    "ksoftirqd/4": 0.34
+   },
+   "halt_pct": 5.04,
+   "events_2s_on_server_cpus": {
+    "sched:sched_switch": 12588,
+    "sched:sched_wakeup": 7521,
+    "irq:softirq_entry": 407008,
+    "irq_vectors:reschedule_entry": 0,
+    "irq_vectors:call_function_single_entry": 3514
+   }
+  }
+ },
+ "perf_note": "perf record -C 0,4 -g -F 997 を 8 秒（計測窓の 3 秒目から）、続けて perf stat を 2 秒。同じ回の rps・CPU は perf の負荷を含む",
+ "harness_note": "benches/bench-reject.sh（paths=gate_401 healthy malformed_400 payload_too_large_413、connections_sweep=128 256、runs=3、duration_s=15、warmup_s=5、base: 不明（harness の SERVER_CPUS・LOADGEN_CPUS は生データに記録なし）、spawn: 不明（harness の SERVER_CPUS・LOADGEN_CPUS は生データに記録なし））を base と spawn で 1 回ずつ。値は接続数の最大の点（3 回の中央値）。rps_growth は小さい接続数の点から大きい点への増加率（出典: result.json の conditions.rps_growth.compared_with_connections）"
+}
