@@ -175,7 +175,7 @@
 - 腕のバイナリ（`arms/*.json` の `reject-server` の sha256）。変更前後でバイナリが変わる。
 - `reject-server` の起動時の出力 `accept loop thread: tokio-rt-worker`（変更前のバイナリには無い）。
 
-M5 だけの smoke（負荷生成 CPU が全セッションで 70% 未満か）は未実施で、費用承認後に行う（手順は `s3/README.md` の該当節）。
+M5 だけの smoke（負荷生成 CPU が全セッションで 70% 未満か）は `issue1202-m5-smoke.md` で実施した。15 セッションの全経路と分母が飽和し、負荷生成 CPU の最大は 400 の 69.71%（余裕 0.29 ポイント）だった。
 
 ## 6. 限界
 

@@ -125,21 +125,34 @@ S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7   # cpu0 と cpu4 が同じ物理コ�
 **この変更より前の M5（再 smoke `issue1107-s3-resmoke.md` まで）の値と、変更後の M5 は混ぜない。** サーバの accept の経路が変わるため、全系統の M5 の絶対値と CPU/req が変わる。
 プール、比の算出、T_ref の下限への流用、run-dir の持ち越し（`resume`・`--next-run`）を、変更前後をまたいで行わない。
 区別の手段: 計測の `meta.json` の `harness.commit`（`s3-measure.sh run` が記録するハーネスの commit。`resume` は commit の不一致を拒否する）と、
-`arms/*.json` の `reject-server` のバイナリ sha256。変更前の run-dir に変更後の腕のバイナリは混ざらず、変更後の M5 は `harness.commit` が本変更以降の run だけを指す。
+`arms/*.json` の `reject-server` のバイナリ sha256 と `reject_src`（benches/reject の出どころ）。変更前の run-dir に変更後の腕のバイナリは混ざらず、変更後の M5 は `harness.commit` が本変更以降の run だけを指す。
 
 ### 負荷生成 CPU の余裕と M5 だけの smoke
 
 変更後の負荷生成 CPU は 67.8〜69.7% に上がり、条件の 70% との余裕が小さい（400 接続で 0.3 ポイント）。実機で全セッションが 70% 未満に収まるかは未確認で、
-収まらなければ M5 の飽和が成立しない（その M5 は非退行の根拠にならず、判定不能になる）。本番の前に M5 だけの smoke で確かめる（1 USD 未満の見込み。実施は費用承認後）:
+収まらなければ M5 の飽和が成立しない（その M5 は非退行の根拠にならず、判定不能になる）。本番の前に M5 だけの smoke で確かめる（`m5-smoke.sh`、#1202）。結果は `benches/reports/issue1202-m5-smoke.{json,md}`。
 
 ```sh
-# 計測機（手順節と同じ VM の準備）で、変更後の reject-server / reject-load を M5 のハーネスへ直接渡す（M1/M3 は回さない。s3-measure.sh は --rounds 3 以上を要求する）
-S3_SERVER=<finalize 済みの arms/ の reject-server>; S3_LOAD=<同 reject-load>
-SKIP_BUILD=1 REJECT_SERVER_BIN="$S3_SERVER" REJECT_LOAD_BIN="$S3_LOAD" SERVER_CPUS=0,4 LOADGEN_CPUS=1-3,5-7 RUNS=3 bash benches/bench-reject.sh
+# 計測機（手順節と同じ VM の準備）で、腕をビルドしてから M5 だけを全系統で測る（M1/M3 は回さない）
+for a in base derived-flags sync-direct s3-time; do bash benches/spikes/zero-tax/s3/build-arms.sh arm "$a" --out ~/s3-arms; done
+bash benches/spikes/zero-tax/s3/build-arms.sh finalize --out ~/s3-arms
+bash benches/spikes/zero-tax/s3/m5-smoke.sh run --arms-dir ~/s3-arms --out-dir ~/m5smoke --rounds 3 --seed 1 --server-cpus 0,4 --loadgen-cpus 1-3,5-7
+# 手元で（回収した out-dir から）
+bash benches/spikes/zero-tax/s3/m5-smoke.sh summarize --out-dir <out-dir> --out benches/reports/issue1202-m5-smoke.json [--notes <注記 JSON>]
+bash benches/spikes/zero-tax/s3/m5-smoke.sh render --input benches/reports/issue1202-m5-smoke.json > benches/reports/issue1202-m5-smoke.md
 ```
 
-確認する点: 413・400・gate 系・404 の全セッションで、サーバ CPU >= 95% かつ負荷生成 CPU < 70%。1 件でも満たさなければ、割り当て（本 README「CPU の割り当て」の次善）の見直しへ進み、
-閾値は動かさない。結果 JSON の経路×セッションごとの `server_cpu_pct` / `loadgen_cpu_pct` を見る（手順は未実機検証）。
+- `m5-smoke.sh run` は `s3-measure.sh` の予定表の M5 部分と同じ順（シード付き無作為順）で、本番の M5 セッションと同じ子の条件（RUNS=1・接続 128 256・10 秒・ウォームアップ 3 秒・6 経路）で
+  `bench-reject.sh` を呼ぶ。毎セッションの直前に静穏確認を通し、記録済みのセッションは飛ばす（同じコマンドで再開できる）。飽和の閾値（`SAT_*`）は子へ渡さない。
+- サーバの出力に `accept loop thread: tokio-rt-worker` が無いセッションがあれば止まる（変更前の reject-server を測らない）。
+- 以前の手順（`bench-reject.sh` を 1 つの腕で `RUNS=3` で呼ぶ）は、子の条件が本番と違い、CPU が RUNS の中央値にまとめられてセッションごとの値が見えなかったため置き換えた。
+- `build-arms.sh` は以前、BASE の木の `benches/reject`（変更前の accept ループ）で腕の reject-server を作っていた。M5 のハーネスはハーネスの commit のものを使うように直し、
+  出どころ（commit と tree）を `arms/*.json` の `reject_src` に記録する（finalize は全腕で一致することを検査する）。
+
+確認する点: 413・400・gate 系・404 と分母（healthy の keep_alive・reconnect_each）の全セッションで、サーバ CPU >= 95% かつ負荷生成 CPU < 70%。1 件でも満たさなければ、
+割り当て（本 README「CPU の割り当て」の次善）の見直しへ進み、閾値は動かさない。
+
+**実機の結果（`benches/reports/issue1202-m5-smoke.md`）**: 5 系統 x 3 ラウンド（15 セッション）で、判定に使える経路×セッションは 90 / 90。全経路と分母がサーバ CPU 98.74% 以上・負荷生成 CPU 69.71% 以下で条件を満たした。余裕の最小は 400 の 0.29 ポイントで、本番（50 セッション）で 70% を超えるセッションが出た場合の扱いは同レポートの 5 節。
 
 ## 本番を 3 回の VM 実行に分ける（#1196）
 
