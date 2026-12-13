@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """S3 の項目ごとの計測（#1107）の予定表・解析・判定・腕ごとの結果 JSON・md 生成。
 
-- サブコマンド: schedule / check-schedule / analyze / render（標準ライブラリのみ。`python3 -E` で起動する）
+- サブコマンド: schedule / check-schedule / check-topology / analyze / render（標準ライブラリのみ。`python3 -E` で起動する）
 - 統計の定義（反復・シード・GO_FACTOR・T_STEP・T_TARGET）は aa_mde.py と共有する
 - 同じ入力・シードからはバイト単位で同じ出力になる
 - 終了コード: 0 成功 / 1 入力不正 / 2 使い方の誤り
@@ -704,6 +704,7 @@ def usage():
     sys.stderr.write(
         "使い方: s3_measure.py schedule --seed S --rounds N --m5-rounds N --arms a,b,...\n"
         "        s3_measure.py check-schedule --file F --arms a,b,...\n"
+        "        s3_measure.py check-topology --server CPUS --loadgen CPUS --topology F   （F は lscpu -p=CPU,CORE,SOCKET の出力）\n"
         "        s3_measure.py analyze --sessions F --m5 F --meta F --manifest F --schedule F --seed S --out-dir D [--t-ref F] [--boot N]\n"
         "        s3_measure.py render --input F\n")
     return 2
@@ -775,6 +776,59 @@ def write_in_dir(dir_fd, name, text):
         f.write(text)
 
 
+def parse_cpu_list(text, name):
+    """CPU リスト（例 0-3,6）を整数の集合へ展開する。形式不正・逆順の範囲・空は拒否する。"""
+    if not re.fullmatch(r"[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*", text or ""):
+        raise InputError("%s が CPU リスト形式でない: %r" % (name, text))
+    out = set()
+    for part in text.split(","):
+        lo, _, hi = part.partition("-")
+        lo, hi = int(lo), int(hi or lo)
+        if hi < lo or hi - lo > 4095:
+            raise InputError("%s の範囲が不正: %s" % (name, part))
+        out.update(range(lo, hi + 1))
+    return out
+
+
+def parse_lscpu_topology(text):
+    """`lscpu -p=CPU,CORE,SOCKET` の出力を {cpu: (socket, core)} へ読む。読めない行があれば拒否する（fail-closed）。"""
+    topo = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        cols = line.split(",")
+        if len(cols) != 3 or not all(re.fullmatch(r"[0-9]+", c) for c in cols):
+            raise InputError("トポロジの行を読めない: %r" % line)
+        cpu, core, sock = (int(c) for c in cols)
+        if cpu in topo:
+            raise InputError("トポロジに cpu%d が重複している" % cpu)
+        topo[cpu] = (sock, core)
+    if not topo:
+        raise InputError("トポロジが空（lscpu の出力を読めない）")
+    return topo
+
+
+def check_topology(server, loadgen, topo_text):
+    """サーバと負荷生成の CPU 集合が物理コアを共有しないことを検査する。
+
+    SMT の兄弟（同じ (SOCKET, CORE) の論理 CPU）が両集合にまたがると、負荷生成がサーバの
+    実行資源を食い、M5 の飽和条件（サーバ >= 95%・負荷生成 < 70%）が成立しない（#1195）。
+    """
+    s, l = parse_cpu_list(server, "S3_SERVER_CPUS"), parse_cpu_list(loadgen, "S3_LOADGEN_CPUS")
+    both = sorted(s & l)
+    if both:
+        raise InputError("サーバと負荷生成の CPU が重複している: %s" % ",".join(map(str, both)))
+    topo = parse_lscpu_topology(topo_text)
+    missing = sorted((s | l) - set(topo))
+    if missing:
+        raise InputError("トポロジに無い CPU を指定している: %s" % ",".join(map(str, missing)))
+    shared = sorted({topo[c] for c in s} & {topo[c] for c in l})
+    if shared:
+        desc = ["socket%d/core%d(%s)" % (k[0], k[1], ",".join("cpu%d" % c for c in sorted(topo) if topo[c] == k)) for k in shared]
+        raise InputError("SMT の兄弟がサーバと負荷生成にまたがっている: %s" % " ".join(desc))
+
+
 def main(argv):
     if len(argv) < 2:
         return usage()
@@ -823,6 +877,11 @@ def main(argv):
             finally:
                 os.close(dfd)
             sys.stdout.write(aa.dump(doc))
+        elif cmd == "check-topology":
+            sc, lc, tf = get_opt(args, "--server"), get_opt(args, "--loadgen"), get_opt(args, "--topology")
+            if not (sc and lc and tf):
+                return usage()
+            check_topology(sc, lc, read_text(tf))
         elif cmd == "render":
             f = get_opt(args, "--input")
             if not f:
