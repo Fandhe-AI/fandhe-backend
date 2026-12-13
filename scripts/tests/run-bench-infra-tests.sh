@@ -180,6 +180,19 @@ reset
 runner STUB_MAX_RUN_SEC=none bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "稼働上限を取得できなければ fail-closed" test $? -ne 0
 
+# --- BENCH_SERVER_CMD の背景起動は ssh の出力を握らない（#1090 の実機で ssh が戻らなかった回帰） ---
+reset
+runner STUB_CREATED_AGO=13400 BENCH_SERVER_CMD='sleep 6' bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "BENCH_SERVER_CMD あり: measure 成功" test $? -eq 0
+srv_cmd="$(grep -- '--command=cd ~/fandhe-backend' "${LOG}" | grep nohup | head -1)"
+srv_cmd="${srv_cmd#*--command=}"
+check "BENCH_SERVER_CMD の起動コマンドを記録" test -n "${srv_cmd}"
+mkdir -p "${TMP}/home/fandhe-backend"
+t0=$SECONDS
+# ssh と同じく標準出力をパイプで受け、パイプが閉じるまで待つ。背景のサーバが出力を握れば 6 秒待たされる
+HOME="${TMP}/home" bash -c "${srv_cmd}" | cat >/dev/null
+check "サーバの背景起動は即座に戻る（出力を握らない）" test $((SECONDS - t0)) -lt 4
+
 # --- trap: 失敗・シグナル・期限切れでも必ず削除される ---
 cleanup_seen() { grep -q 'instances delete fandhe-bench-rtest-server' "${LOG}"; }
 cleanup_once() { test "$(grep -c 'instances delete fandhe-bench-rtest-server' "${LOG}")" -eq 1; }

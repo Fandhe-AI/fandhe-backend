@@ -163,7 +163,9 @@ cmd_measure() {
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
-    gc_ssh "$srv" "cd ~/fandhe-backend && nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
+    # 背景化するのは nohup だけにする。`cd && nohup ... &` だとリスト全体がサブシェルで背景化され、
+    # そのサブシェルが ssh の標準出力を握ったままになり、ssh がサーバの終了まで戻らない（#1090 の実機で判明）
+    gc_ssh "$srv" "cd ~/fandhe-backend || exit 1; nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
   fi
   if ((${#client_cmd[@]} > 0)); then
     local joined
