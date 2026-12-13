@@ -38,7 +38,8 @@ for a in base derived-flags sync-direct s3-time; do bash benches/spikes/zero-tax
 bash benches/spikes/zero-tax/s3/build-arms.sh finalize --out "$OUT"
 # 2. 計測（--max-sessions で分割できる。BLOCKED は exit 2 で、resume で続きから再開）
 S3=benches/spikes/zero-tax/s3/s3-measure.sh
-S3_SERVER_CPUS=0-3 S3_LOADGEN_CPUS=4-7 bash $S3 run --run-dir "$RUN" --arms-dir "$OUT" --rounds 30 --m5-rounds 10 --seed 1
+# CPU の値は c3-standard-8 の例。トポロジから導く（下の「CPU の割り当て」）
+S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7 bash $S3 run --run-dir "$RUN" --arms-dir "$OUT" --rounds 30 --m5-rounds 10 --seed 1
 bash $S3 resume --run-dir "$RUN"
 # 3. 解析と描画
 bash $S3 analyze --run-dir "$RUN" --out benches/reports/issue1107-s3-items.json --v1-dir benches/reports/data/issue1107-s3-items \
@@ -48,8 +49,65 @@ bash $S3 render --input benches/reports/issue1107-s3-items.json > benches/report
 
 `--dry-run --rounds 30 --m5-rounds 10 --seed 1` で予定表・子への環境変数・時間見積りを確認できる（静穏待ちとビルドを除き、M1/M3 約 75 分と M5 の計 3 時間前後）。
 GCP の c3-standard-8 での smoke（3 ラウンド）の実測では、静穏待ちを含む 1 セッションが M1/M3 約 87 秒・M5 約 325 秒で、本番の計測は約 8 時間になる。
-同じ smoke で `S3_SERVER_CPUS=0-3` / `S3_LOADGEN_CPUS=4-7`（SMT の兄弟どうし）では M5 が飽和しなかった（`benches/reports/issue1107-s3-smoke.md`）。
+同じ smoke で `S3_SERVER_CPUS=0-3` / `S3_LOADGEN_CPUS=4-7` では M5 が飽和しなかった（`benches/reports/issue1107-s3-smoke.md`）。原因と対処は次節。
 `build-arms.sh` の prepare は BASE の依存を `cargo fetch --locked` で取得するため、ネットワークが要る。
+
+## CPU の割り当て（M5 の飽和、#1195）
+
+### 何が起きたか
+
+c3-standard-8 の smoke（#1107）では cpu N と cpu N+4 が同じ物理コアの SMT 兄弟で、`0-3` / `4-7` の分け方は
+サーバの 4 vCPU と負荷生成の 4 vCPU が 4 物理コアをすべて共有した。結果は負荷生成 93〜95%（条件 70% 未満）・サーバ 66〜95%（条件 95% 以上）で、
+90 件の経路×セッションに飽和が 0 件だった。
+
+### 必要な容量比（smoke の実測から）
+
+飽和にはサーバ CPU >= 95% かつ負荷生成 CPU < 70% が要る。サーバが S vCPU で 95% 飽和するとき、負荷生成は同じ RPS を出すために
+（負荷生成の使用量 / サーバの使用量）の比 x 0.95 x S の vCPU を使う。これを L vCPU の 70% 未満に収めるには L > 0.95 x 比 / 0.70 x S。
+smoke の値（4 vCPU ずつ・SMT 共有下）から:
+
+| 経路 | サーバ使用量（vCPU） | 負荷生成使用量（vCPU） | 比 | 必要な L / S |
+|---|---|---|---|---|
+| 413・400 | 約 2.7（66〜68% x 4） | 約 3.7（93〜94% x 4） | 約 1.4 | 約 1.9 以上 |
+| gate 系・404 | 約 3.8（94% x 4） | 約 3.8（93〜95% x 4） | 約 1.0 | 約 1.4 以上 |
+
+つまり同数の vCPU で分ける対称な割り当て（4 : 4）では、物理コアを分けても足りない見込み。8 vCPU では物理コア単位（2 vCPU 刻み）の
+S = 2・L = 6（L / S = 3）が条件を満たす唯一の整数解に近く（S = 2・L = 4 は 2 で 413 の下限にぎりぎり）、サーバ 1 物理コアの非対称な割り当てになる。
+この比は SMT 共有による劣化を含む値から出した概算で、**実機では未確認**。
+
+### 候補の比較
+
+| | A: 物理コア単位 | B: 負荷生成を別 VM（2 台構成） | C: より大きい VM 型 |
+|---|---|---|---|
+| M5 の見込み | 上の比から S = 2・L = 6（1 : 3 物理コア）で満たす見込み。SMT の干渉は消えるが実機未確認 | 負荷生成が 1 台ぶんの余裕を使える。ネットワーク往復が入り、実機未確認 | 余裕は増えるが A と同じ比の問題は残る（vCPU 数を増やすだけでは比は自動では満たされない） |
+| 費用（1 回 10 USD 以下） | 現行と同じ。smoke の実測で 1 回約 2 USD（安全側単価で約 5.3 USD の見積り、`benches/infra/README.md`） | run.sh は常に 2 台作る前提で、現行の見積りと同じ。ただし道具の改修が要る | run.sh の見積り式は 2 台 x vCPU x 0.08 x 時間。VM 型の許可パターンは `benches/infra/README.md` のとおりで、具体的な型の有無・単価は未確認。vCPU を 2.75 倍（22）にすると 4 時間で 14 USD 超となり上限を超える見込み |
+| 道具の改修 | 割り当ての検査のみ（本 PR） | `bench-reject.sh` が同一ホストでの `taskset` と `/proc` 前提で、リモートのサーバを測れない。大きな改修 | なし（型の指定のみ） |
+| #1196（VM をまたぐ再開）への影響 | 影響は小さい。再開先でトポロジが変わりうるので、resume でも検査し直す（本 PR で実装） | 再開時に 2 台の復元・疎通・再ビルド一致が要り、#1196 の範囲が広がる | VM 型が変わる再開は MDE に混ざる。型を固定する取り決めが要る |
+
+### 決定
+
+**既定は A**（物理コア単位。サーバ 1 物理コア、残りを負荷生成）。理由は、費用と道具の改修が最小で、smoke が示した直接の原因（SMT 兄弟の共有）を除き、
+必要な容量比も満たす見込みがあるため。実機で未確認のため、次の順で次善へ進む。
+
+1. A の実機確認（smoke）で M5 が飽和しなければ、サーバ・負荷生成の vCPU 比を見直す（物理コア単位のまま）。
+2. それでも足りなければ C（同系統で vCPU を増やす。費用の上限を再計算してから）。
+3. B は `bench-reject.sh` のリモート対応が要るため最後。
+
+M5 の飽和判定の閾値（95% / 70%）は変えない。`reject-server` のワーカ数は taskset の CPU 数に追従する（`bench-reject.sh` の `eff_threads` は負荷生成側の CPU 数）。
+サーバを 1 物理コア（2 vCPU）に置くと M5 の絶対 RPS は下がるが、M5 は項目間の相対比較であり、基準腕も同じ条件で測るため比は保たれる想定（これも実機未確認）。
+
+### トポロジの導出と検査（道具）
+
+物理コアは `lscpu -p=CPU,CORE,SOCKET` の (SOCKET, CORE) の組で識別する（N+4 の決め打ちはしない）。例（c3-standard-8）:
+
+```sh
+lscpu -p=CPU,CORE,SOCKET | grep -v '^#' | sort -t, -k3,3n -k2,2n   # 同じ (SOCKET, CORE) の CPU が SMT の兄弟
+S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7   # cpu0 と cpu4 が同じ物理コアのとき
+```
+
+`s3-measure.sh` の `run` / `resume` は、`S3_SERVER_CPUS` と `S3_LOADGEN_CPUS` が両方指定されたとき、計測を始める前に次を検査し、1 つでも当てはまれば失敗する
+（resume も現在の VM のトポロジで検査し直す）: 集合の重複、(SOCKET, CORE) が両集合にまたがる、トポロジに無い CPU、`lscpu` が無い・出力が空・読めない行がある。
+検査の fixture は環境変数 `S3_LSCPU_FILE`（`lscpu -p=CPU,CORE,SOCKET` の出力）で差し替える（テスト用）。
 
 ## 検査と限界
 

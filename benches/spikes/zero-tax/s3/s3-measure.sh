@@ -10,7 +10,7 @@
 # - 静穏確認は毎セッション直前に通す。未達は BLOCKED（exit 2）で、resume で続きから再開する
 # - 終了コード: 0 成功 / 1 失敗 / 2 BLOCKED・前提エラー・使い方の誤り
 # - 環境変数: S3_WORKERS_LIST S3_CONNS_LIST S3_M5_SWEEP S3_M5_PATHS S3_SERVER_CPUS S3_LOADGEN_CPUS
-#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB S3_BOOT_ITERS（後ろ 4 つはテスト用。S3_BOOT_ITERS は analyze のブートストラップ回数で整数のみ）
+#   PROBE_DURATION PROBE_WARMUP S3_M5_DURATION S3_M5_WARMUP S3_RUN_PROBE S3_BENCH_REJECT S3_EXCLUSIVE_LIB S3_BOOT_ITERS S3_LSCPU_FILE（後ろ 5 つはテスト用。S3_LSCPU_FILE は `lscpu -p=CPU,CORE,SOCKET` の出力 fixture。S3_BOOT_ITERS は analyze のブートストラップ回数で整数のみ）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -162,6 +162,20 @@ for v in ${WORKERS_LIST} ${CONNS_LIST} ${M5_SWEEP} "${DURATION_S}" "${WARMUP_S}"
     int_arg "計測条件の要素" "${v}"
 done
 [[ "${SERVER_CPUS}${LOADGEN_CPUS}" =~ ^[0-9,-]*$ ]] || die "S3_SERVER_CPUS / S3_LOADGEN_CPUS は数字・, ・- のみ"
+# サーバ・負荷生成の CPU 集合が SMT の兄弟（同じ物理コア）を共有しないことを、計測を始める前に検査する（#1195）。
+# resume は別の VM で再開されうるため、run 時の値でも必ず現在のトポロジで検査し直す。トポロジを読めなければ失敗する。
+if [ -n "${SERVER_CPUS}" ] && [ -n "${LOADGEN_CPUS}" ]; then
+    topo_file="${S3_LSCPU_FILE:-}"
+    if [ -z "${topo_file}" ]; then
+        command -v lscpu >/dev/null 2>&1 || die "lscpu が無くトポロジを読めない（Linux の計測機で実行する）"
+        topo_file="$(mktemp)"
+        lscpu -p=CPU,CORE,SOCKET >"${topo_file}" 2>/dev/null || { rm -f "${topo_file}"; die "lscpu -p の実行に失敗しトポロジを読めない"; }
+        py check-topology --server "${SERVER_CPUS}" --loadgen "${LOADGEN_CPUS}" --topology "${topo_file}" || { rm -f "${topo_file}"; die "CPU の割り当てがトポロジの検査に失敗（計測を始めない）"; }
+        rm -f "${topo_file}"
+    else
+        py check-topology --server "${SERVER_CPUS}" --loadgen "${LOADGEN_CPUS}" --topology "${topo_file}" || die "CPU の割り当てがトポロジの検査に失敗（計測を始めない）"
+    fi
+fi
 # shellcheck source=../../../lib/exclusive.sh
 source "${S3_EXCLUSIVE_LIB:-${BENCH_DIR}/lib/exclusive.sh}"
 set -euo pipefail
