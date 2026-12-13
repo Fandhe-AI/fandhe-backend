@@ -161,10 +161,11 @@ bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA 
 # --- 実行 2（別の VM。持ち越して続きから）---
 new_vm s3-1107-run2
 bash $S3/s3-handoff.sh push "$BENCH_RUN_ID" --tar "$KEEP/s3-run-1.tar" --manifest "$KEEP/s3-run-1.manifest" --summary "$KEEP/s3-run-1.summary.json"
-bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh next --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest \
+bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh next --install-oha --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest \
   --expect-tar-sha256 "$(jq -r .tar_sha256 "$KEEP/s3-run-1.summary.json")" --run-sessions 55
 wait_job
 bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA destroy "$BENCH_RUN_ID" && bash $INFRA verify-clean "$BENCH_RUN_ID"
+# oha は bootstrap で入らないため、新しい VM で始める first・next とも --install-oha を付ける（版が違えば入れ直し、無ければ止まる）。
 # 実行 3 は run-id を s3-1107-run3 にし、s3-run-2.* を渡して --run-sessions 30。
 
 # --- 全実行の後: 回収物から run-dir を復元して解析 ---

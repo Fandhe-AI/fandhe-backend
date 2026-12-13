@@ -17,6 +17,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_SH="${S3_HANDOFF_RUN_SH:-${HERE}/../../../infra/run.sh}"
+# shellcheck source-path=SCRIPTDIR source=../../../lib/safe-out.sh
+source "${HERE}/../../../lib/safe-out.sh"
 CARRY="${HERE}/s3-carry.sh"
 VM_DIR="benches/spikes/zero-tax/s3"
 
@@ -77,15 +79,21 @@ case "${CMD}" in
         [ "${state}" = exited ] || die "ジョブの状態が exited でない（state=${state:-不明}）。回収しない" 1
         [ "${job_rc}" = 0 ] || echo "警告: ジョブは rc=${job_rc} で終了した（BLOCKED は 2、timeout は 124）。ここまでの記録を回収する" >&2
         summary="$(run exec "${RUN_ID}" -- bash "${VM_DIR}/s3-vm.sh" pack | tail -n 1)" || die "VM での梱包に失敗"
-        jq -e '(.run | type == "number") and (.files | type == "number") and (.tar_sha256 | test("^[0-9a-f]{64}$"))' <<<"${summary}" >/dev/null \
+        jq -e '(.run | type == "number" and . >= 1 and . == floor) and (.files | type == "number") and (.tar_sha256 | test("^[0-9a-f]{64}$"))' <<<"${summary}" >/dev/null \
             || die "VM の要約が不正: ${summary}"
         n="$(jq -r '.run' <<<"${summary}")"
-        mkdir -p "${OUT}"
-        t="${OUT}/s3-run-${n}.tar"; m="${OUT}/s3-run-${n}.manifest"
-        [ ! -e "${t}" ] && [ ! -e "${m}" ] || die "回収先に s3-run-${n}.tar または記録が既にある（上書きしない）"
+        [[ "${n}" =~ ^[1-9][0-9]*$ ]] || die "VM の要約の run が正の整数でない: ${n}"
+        # 回収先は .. ・symlink を拒否して作る（safe-out.sh）
+        OUT="$(safe_out_abs "${OUT}")" || die "--out-dir が不正（空または .. を含む）" 2
+        safe_mkdir "${OUT}" "--out-dir" || die "--out-dir の作成・検査に失敗" 2
+        safe_out_tree "${OUT}" "--out-dir" || die "--out-dir 配下に symlink がある" 2
+        t="${OUT}/s3-run-${n}.tar"; m="${OUT}/s3-run-${n}.manifest"; sm="${OUT}/s3-run-${n}.summary.json"
+        for f in "${t}" "${m}" "${sm}"; do
+            [ ! -e "${f}" ] && [ ! -L "${f}" ] || die "回収先に ${f##*/} が既にある（上書きしない）"
+        done
         # 一時名で受け、照合に通ってから最終名へ移す（失敗した回収を最終名で残さない。同じコマンドをそのまま再実行できる）
-        rm -f "${t}.partial" "${m}.partial" "${OUT}/s3-run-${n}.summary.json.partial"
-        fail() { rm -f "${t}.partial" "${m}.partial" "${OUT}/s3-run-${n}.summary.json.partial"; die "$1"; }
+        rm -f "${t}.partial" "${m}.partial" "${sm}.partial"
+        fail() { rm -f "${t}.partial" "${m}.partial" "${sm}.partial"; die "$1"; }
         run get "${RUN_ID}" "s3-out/s3-run-${n}.tar" "${t}.partial" || fail "tar を回収できない（同じコマンドを再実行できる）"
         run get "${RUN_ID}" "s3-out/s3-run-${n}.manifest" "${m}.partial" || fail "記録を回収できない（同じコマンドを再実行できる）"
         want="$(jq -r '.tar_sha256' <<<"${summary}")"
@@ -96,8 +104,8 @@ case "${CMD}" in
                 || fail "件数が VM の報告と一致しない（${k}）"
         done
         [ "$(tar -tf "${t}.partial" | grep -c .)" = "$(jq -r '.files' <<<"${summary}")" ] || fail "tar のファイル数が VM の報告と一致しない"
-        printf '%s\n' "${summary}" >"${OUT}/s3-run-${n}.summary.json.partial"
-        mv "${t}.partial" "${t}" && mv "${m}.partial" "${m}" && mv "${OUT}/s3-run-${n}.summary.json.partial" "${OUT}/s3-run-${n}.summary.json"
+        printf '%s\n' "${summary}" >"${sm}.partial"
+        mv "${t}.partial" "${t}" && mv "${m}.partial" "${m}" && mv "${sm}.partial" "${sm}"
         echo "回収・照合 OK: 実行 ${n}（$(jq -r '"\(.files) ファイル、M1/M3 \(.m13) 件・M5 \(.m5) 件"' <<<"${summary}")）。VM を削除してよい" >&2
         ;;
     *) usage ;;

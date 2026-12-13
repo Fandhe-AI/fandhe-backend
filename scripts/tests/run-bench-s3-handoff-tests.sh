@@ -53,10 +53,12 @@ case "${sub}" in
     home="${FAKE_ROOT}/${vm}"; mkdir -p "${home}"
     # 実機の ~/fandhe-backend は実ディレクトリ（その親が HOME）。benches だけをリポジトリへの symlink にして同じ配置にする
     [[ -e "${home}/fandhe-backend/benches" ]] || { mkdir -p "${home}/fandhe-backend"; ln -s "${REPO_ROOT}/benches" "${home}/fandhe-backend/benches"; }
+    # detach.sh は bash -lc で走る。ログインシェルが PATH を並べ替えても偽の oha・cargo が先頭に残るようにする
+    printf 'export PATH="%s:$PATH"\n' "$(dirname "$0")" >"${home}/.bash_profile"
     [[ -s "${home}/boot_id" ]] || echo "boot-${vm}" >"${home}/boot_id"
     errf="$(mktemp)"
     # 実物の ssh と同じく、標準出力のパイプを握った背景ジョブがあれば閉じるまで戻らない
-    (cd "${home}" && HOME="${home}" S3_BOOT_ID_FILE="${home}/boot_id" bash -c "${cmd}" 2>"${errf}") | cat
+    (cd "${home}" && HOME="${home}" S3_BOOT_ID_FILE="${home}/boot_id" bash -c "${cmd}" 2>"${errf}") | { if [[ -n "${STUB_SED:-}" ]]; then sed -E "${STUB_SED}"; else cat; fi; }
     rc=${PIPESTATUS[0]}
     cat "${errf}" >&2; rm -f "${errf}"
     exit "${rc}" ;;
@@ -77,6 +79,11 @@ if ! command -v timeout >/dev/null 2>&1; then
     printf '#!/usr/bin/env bash\nwhile [[ "$1" == --* ]]; do shift; done\nsecs="${1%%s}"; shift\nexec perl -e '"'"'alarm shift; exec @ARGV'"'"' "$secs" "$@"\n' >"${BIN}/timeout"
     chmod +x "${BIN}/timeout"
 fi
+# 偽の oha / cargo。oha の版は ${TMP}/oha-version に持つ（空・別の版なら「無い」と同じ）。cargo install --locked oha は版を入れ直す
+printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && cat "%s/oha-version" 2>/dev/null\nexit 0\n' "${TMP}" >"${BIN}/oha"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/cargo.log"\n[[ "$*" == "install --locked oha --version 1.15.0" ]] && echo "oha 1.15.0" >"%s/oha-version"\nexit 0\n' "${TMP}" "${TMP}" >"${BIN}/cargo"
+chmod +x "${BIN}/oha" "${BIN}/cargo"
+echo "oha 1.15.0" >"${TMP}/oha-version"
 export STUB_LOG="${LOG}" FAKE_ROOT="${FAKE}" REPO_ROOT="${ROOT}" STUB_FAIL_ONCE_MARK="${TMP}/fail-once.mark"
 export PATH="${BIN}:${PATH}"
 export BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b
@@ -239,6 +246,7 @@ check "最終: 回収物から run-dir を復元できる" test $? -eq 0
 bash "${S3}" analyze --run-dir "${TMP}/final" --out "${TMP}/final.json" --v1-dir "${TMP}/final-v1" >/dev/null 2>&1
 check "最終: analyze が通り、実行ごとの件数が 10・0 / 5・5 / 0・10 になる" jq -e '.runs == [{run:1,m13_sessions:10,m5_sessions:0},{run:2,m13_sessions:5,m5_sessions:5},{run:3,m13_sessions:0,m5_sessions:10}]' "${TMP}/final.json"
 check "書きかけのセッションディレクトリは持ち越し先で消され、測り直される（junk が残らず、記録は 1 行）" bash -c "[ ! -e '${TMP}/final/sessions/0011-${PARTIAL_ARM}/raw/junk' ] && [ -s '${TMP}/final/sessions/0011-${PARTIAL_ARM}/result.json' ] && [ \"\$(jq -c 'select(.session == 11)' '${TMP}/final/sessions.jsonl' | grep -c .)\" -eq 1 ]"
+check "最終: 計測の種類によらず、全実行（M5 だけの実行 3 を含む）に環境が採取され、最新の実行の値が environment に入る" jq -e '(.runs | all(.environment.kernel != null and .environment.ncpu != null and .environment.rustc != null or .environment.kernel != null)) and .environment.kernel == .runs[-1].environment.kernel' "${TMP}/final/meta.json"
 check "最終: 3 つの VM の boot が互いに異なる" jq -e '[.runs[].boot] | unique | length == 3' "${TMP}/final/meta.json"
 check "成果物に run-id・VM 名・boot_id の生値が無い" bash -c '! grep -rIE "fandhe-bench-r[0-9]|boot-fandhe" "$0" "$1" "$2"' "${TMP}/final" "${TMP}/final.json" "${TMP}/final-v1"
 check "全 30 セッションが重複なく 1 回ずつ測られた（偽の計測の呼び出し回数）" test "$(grep -c . "${S3_TEST_CALLS}")" -eq 30
@@ -387,6 +395,43 @@ rs detach r4 s3 -- bash benches/spikes/zero-tax/s3/s3-vm.sh next --tar ../s3-car
 sleep 3
 rs status r4 s3 >"${TMP}/st.out" 2>&1; rc=$?
 check "s3-vm next: 破損した持ち越しでは rc 非 0 で終わり、計測を 1 件も始めない" bash -c "[ ${rc} -eq 1 ] && ! grep -q '^rc=0' '${TMP}/st.out' && [ \"\$(grep -c . '${S3_TEST_CALLS}')\" -eq ${n_before} ]"
+
+# oha: bootstrap は入れないので、新しい VM の next も first と同じく版を確認し、無ければ止まる／--install-oha で導入する
+mkdir -p "$(vm_of r7)/s3-carry"; cp "${OUT}/s3-run-1.tar" "${OUT}/s3-run-1.manifest" "$(vm_of r7)/s3-carry/"
+NEXT=(bash benches/spikes/zero-tax/s3/s3-vm.sh next --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest --expect-tar-sha256 "${want1}" --run-sessions 5)
+: >"${TMP}/cargo.log"; echo "oha 1.14.0" >"${TMP}/oha-version"; n_before="$(grep -c . "${S3_TEST_CALLS}")"
+rs detach r7 s3 -- "${NEXT[@]}" >/dev/null 2>&1; sleep 3
+rs status r7 s3 >"${TMP}/st.out" 2>&1; rc=$?
+check "next: oha が無い・版が違う VM では --install-oha なしで止まり、計測も展開もしない" bash -c "[ ${rc} -eq 1 ] && grep -q 'oha 1.15.0' '${TMP}/st.out' && [ ! -s '${TMP}/cargo.log' ] && [ ! -e '$(vm_of r7)/s3-run' ] && [ \"\$(grep -c . '${S3_TEST_CALLS}')\" -eq ${n_before} ]"
+rs detach r7 s3i -- "${NEXT[@]}" --install-oha >/dev/null 2>&1
+for _ in $(seq 1 60); do st="$(rs status r7 s3i 2>/dev/null | sed -n 's/^state=//p')"; [ "${st}" = exited ] && break; sleep 1; done
+check "next --install-oha: 版が違えば cargo で 1.15.0 を導入してから再開する" bash -c "grep -q 'install --locked oha --version 1.15.0' '${TMP}/cargo.log' && [ \"\$(cat '${TMP}/oha-version')\" = 'oha 1.15.0' ] && [ \"\$(grep -c . '$(vm_of r7)/s3-run/sessions.jsonl')\" -eq 15 ]"
+echo "oha 1.15.0" >"${TMP}/oha-version"
+echo "oha 1.14.0" >"${TMP}/oha-version"; rm -rf "$(vm_of r8)"
+rs detach r8 s3 -- bash benches/spikes/zero-tax/s3/s3-vm.sh first --rounds 3 --m5-rounds 3 --seed 7 --run-sessions 1 >/dev/null 2>&1; sleep 3
+rs status r8 s3 >"${TMP}/st.out" 2>&1; rc=$?
+check "first: oha の版が違えば --install-oha なしで止まる（既存の挙動）" bash -c "[ ${rc} -eq 1 ] && [ ! -e '$(vm_of r8)/s3-run' ]"
+echo "oha 1.15.0" >"${TMP}/oha-version"
+
+# 回収先（--out-dir）の検査: symlink・既存ファイルの上書きを拒否する。要約の run は正の整数だけ
+mkdir -p "${TMP}/real-out"; ln -s "${TMP}/real-out" "${TMP}/link-out"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/link-out" >/dev/null 2>&1; rc=$?
+check "collect: --out-dir が symlink なら拒否し、リンク先に書かない" bash -c "[ ${rc} -ne 0 ] && [ -z \"\$(ls -A '${TMP}/real-out')\" ]"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/link-out/sub" >/dev/null 2>&1; rc=$?
+check "collect: --out-dir の親が symlink でも拒否する" bash -c "[ ${rc} -ne 0 ] && [ -z \"\$(ls -A '${TMP}/real-out')\" ]"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/a/../b" >/dev/null 2>&1
+check "collect: --out-dir の .. を拒否する" test $? -ne 0
+mkdir -p "${TMP}/c-sum"; echo precious >"${TMP}/c-sum/s3-run-3.summary.json"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c-sum" >/dev/null 2>&1; rc=$?
+check "collect: 既存の summary.json は上書きしない（tar を先に回収もしない）" bash -c "[ ${rc} -ne 0 ] && [ \"\$(cat '${TMP}/c-sum/s3-run-3.summary.json')\" = precious ] && [ ! -e '${TMP}/c-sum/s3-run-3.tar' ]"
+mkdir -p "${TMP}/c-dang"; ln -s "${TMP}/dangling-target" "${TMP}/c-dang/s3-run-3.tar"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c-dang" >/dev/null 2>&1; rc=$?
+check "collect: 出力名の symlink（リンク切れ）を拒否し、リンク先を作らない" bash -c "[ ${rc} -ne 0 ] && [ ! -e '${TMP}/dangling-target' ]"
+for bad in '"run":0' '"run":-1' '"run":1.5' '"run":"..\/x"'; do
+    rm -rf "${TMP}/c-run"
+    STUB_SED="s/\"run\":[0-9]+/${bad}/" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c-run" >/dev/null 2>&1; rc=$?
+    check "collect: VM の要約の run が正の整数でなければ拒否する（${bad}）" bash -c "[ ${rc} -ne 0 ] && [ -z \"\$(ls -A '${TMP}/c-run' 2>/dev/null)\" ]"
+done
 
 # 回収の失敗（回収できなかったときは非 0）
 bash "${HANDOFF}" collect r4 --out-dir "${TMP}/c4" >/dev/null 2>&1

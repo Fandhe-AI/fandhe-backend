@@ -136,6 +136,7 @@ case "${CMD}" in
         n_files="$(grep -c . "${TMP}/files")"
         m13="$(grep -c . "${RUN_DIR}/sessions.jsonl" || true)"; m5n="$(grep -c . "${RUN_DIR}/m5.jsonl" || true)"
         while IFS= read -r f; do printf '%s  %s\n' "$(sha_of "${RUN_DIR}/${f}")" "${f}"; done <"${TMP}/files" >"${TMP}/body"
+        for f in "${tarf}" "${mani}"; do [ ! -L "${f}" ] || die "出力先の ${f##*/} が symlink（上書きしない）"; done
         if [ -e "${tarf}" ] || [ -e "${mani}" ]; then
             # 回収の再試行（scp の失敗・認証切れの後など）のため、既存の梱包が今の run-dir と一致するなら要約を出し直す。
             # 一致しない（古い・壊れている・片方だけ）なら上書きせず失敗する。

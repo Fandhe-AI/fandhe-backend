@@ -201,6 +201,18 @@ boot_hash() {
     [ -f "${f}" ] && [ -s "${f}" ] || die "boot_id を読めない（${f}）。VM を識別できないため実行番号を付けられない"
     sha_of "${f}" | cut -c1-16
 }
+# 実行の環境（計測の種類によらず、実行の開始時に採取する。M5 だけの実行でも欠けないようにするため）。取れない項目は null。
+env_snapshot_json() {
+    local cpu ncpu
+    cpu="$(lscpu 2>/dev/null | awk -F: '/^Model name/ { sub(/^[ \t]+/, "", $2); print $2; exit }')"
+    [ -n "${cpu}" ] || cpu="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+    ncpu="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+    jq -cn --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --arg cpu "${cpu}" --arg ncpu "${ncpu}" \
+        --arg oha "$(oha --version 2>/dev/null | awk '{ print $2 }')" --arg jq "$(jq --version 2>/dev/null)" --arg rustc "$(rustc --version 2>/dev/null)" '
+        def nz: if . == "" then null else . end;
+        {kernel: ($kernel | nz), arch: ($arch | nz), cpu_model: ($cpu | nz), ncpu: ($ncpu | if test("^[0-9]+$") then tonumber else null end),
+         oha: ($oha | nz), jq: ($jq | nz), rustc: ($rustc | nz)}'
+}
 # env-manifest（実行ごとに採取し、実行番号に紐づける）。採取できなければ {}。
 env_manifest_json() {
     if [ -f "${BENCH_DIR}/lib/env-manifest.sh" ]; then
@@ -250,17 +262,18 @@ if [ "${MODE}" = "run" ]; then
     envm="$(env_manifest_json)"
     RUN_NO=1
     boot="$(boot_hash)"
+    envs="$(env_snapshot_json)"
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     jq -n --arg commit "$(git -C "${BENCH_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)" --argjson dirty "${harness_dirty}" \
         --arg seed "${SEED}" --argjson r "${ROUNDS}" --argjson r5 "${ROUNDS5}" --arg wl "${WORKERS_LIST}" --arg cl "${CONNS_LIST}" \
         --arg dur "${DURATION_S}" --arg warm "${WARMUP_S}" --arg sw "${M5_SWEEP}" --arg pa "${M5_PATHS}" --arg d5 "${M5_DURATION}" --arg w5 "${M5_WARMUP}" \
         --arg scpu "${SERVER_CPUS}" --arg lcpu "${LOADGEN_CPUS}" --arg load "${LOAD1_MAX}" --arg stamp "${stamp}" --arg now "$(now_utc)" --argjson em "${envm}" \
-        --arg boot "${boot}" --arg topo "${TOPO_SHA}" '
+        --arg boot "${boot}" --arg topo "${TOPO_SHA}" --argjson envs "${envs}" '
         {harness: {commit: $commit, dirty: $dirty, seed: $seed, rounds_m13: $r, rounds_m5: $r5, workers_list: $wl, conns_list: $cl,
                    duration_s: $dur, warmup_s: $warm, m5_sweep: $sw, m5_paths: $pa, m5_duration_s: $d5, m5_warmup_s: $w5,
                    server_cpus: $scpu, loadgen_cpus: $lcpu},
-         environment: {quiesce_load1_max: $load}, env_manifest: $em,
-         runs: [{run: 1, boot: $boot, topology_sha256_16: (if $topo == "" then null else $topo end), started: $now, finished: $now, env_manifest: $em}],
+         environment: ({quiesce_load1_max: $load} + $envs), env_manifest: $em,
+         runs: [{run: 1, boot: $boot, topology_sha256_16: (if $topo == "" then null else $topo end), started: $now, finished: $now, env_manifest: $em, environment: $envs}],
          run_stamp: {stamp: $stamp, started: $now, finished: $now}}' >"${RUN_DIR}/meta.json"
 else
     for f in schedule.json meta.json manifest.json; do [ -f "${RUN_DIR}/${f}" ] || die "${f} が無い（先に run）"; done
@@ -294,8 +307,9 @@ else
         [ -n "${saved_commit}" ] && [ "${saved_commit}" = "${cur_commit}" ] \
             || die "ハーネスの commit が run 時（${saved_commit:-不明}）と異なる（${cur_commit}）。3 回とも同じ BENCH_GIT_REF を使う" 1
         RUN_NO=$((last_run + 1))
-        jq --argjson n "${RUN_NO}" --arg b "${boot}" --arg t "${TOPO_SHA}" --arg now "$(now_utc)" --argjson em "$(env_manifest_json)" \
-            '.runs += [{run: $n, boot: $b, topology_sha256_16: (if $t == "" then null else $t end), started: $now, finished: $now, env_manifest: $em}]' \
+        jq --argjson n "${RUN_NO}" --arg b "${boot}" --arg t "${TOPO_SHA}" --arg now "$(now_utc)" --argjson em "$(env_manifest_json)" --argjson envs "$(env_snapshot_json)" \
+            '.runs += [{run: $n, boot: $b, topology_sha256_16: (if $t == "" then null else $t end), started: $now, finished: $now, env_manifest: $em, environment: $envs}]
+             | .environment += $envs' \
             "${RUN_DIR}/meta.json" >"${RUN_DIR}/meta.json.tmp"
         mv "${RUN_DIR}/meta.json.tmp" "${RUN_DIR}/meta.json"
         echo "実行 ${RUN_NO} を開始（持ち越し後の最初の resume）" >&2

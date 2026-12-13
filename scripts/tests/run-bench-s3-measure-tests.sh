@@ -421,6 +421,14 @@ rm -rf "${TMP}/runs-cm"; cp -R "${TMP}/runs-part" "${TMP}/runs-cm"; jq '.harness
 n3="$(grep -c . "${TMP}/rcalls")"
 S3_BOOT_ID_FILE="${TMP}/boot-c" s3r resume --run-dir "${TMP}/runs-cm" --next-run >/dev/null 2>&1; rc=$?
 check "resume --next-run: ハーネスの commit が run 時と異なれば拒否し、計測しない" bash -c "[ ${rc} -ne 0 ] && [ \"\$(grep -c . '${TMP}/rcalls')\" -eq ${n3} ]"
+# 実行ごとの環境は、計測の種類によらず実行の開始時に採取する（件数 0 の実行でも、実行 N の値で environment が更新される）
+mkdir -p "${TMP}/shim"
+printf '#!/bin/sh\nif [ "$1" = "-r" ]; then cat "%s/uname-r"; else exec /usr/bin/uname "$@"; fi\n' "${TMP}" >"${TMP}/shim/uname"; chmod +x "${TMP}/shim/uname"
+rm -rf "${TMP}/runs-env"
+echo kernel-one >"${TMP}/uname-r"; PATH="${TMP}/shim:${PATH}" S3_BOOT_ID_FILE="${TMP}/boot-a" s3r run --run-dir "${TMP}/runs-env" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 0 >/dev/null 2>&1
+jcheck "run: 実行 1 の開始時に環境が採取される（セッション 0 件でも）" "${TMP}/runs-env/meta.json" '.runs[0].environment.kernel == "kernel-one" and .environment.kernel == "kernel-one" and .runs[0].environment.ncpu != null'
+echo kernel-two >"${TMP}/uname-r"; PATH="${TMP}/shim:${PATH}" S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-env" --next-run --run-sessions 0 >/dev/null 2>&1
+jcheck "resume --next-run: 計測する種類によらず、実行 2 の環境が runs と environment に入る（実行 1 の値のまま残らない）" "${TMP}/runs-env/meta.json" '.runs[1].environment.kernel == "kernel-two" and .runs[0].environment.kernel == "kernel-one" and .environment.kernel == "kernel-two"'
 # 欠落: sessions.jsonl / m5.jsonl が無いまま resume すると、測定済みのセッションを重複して測る。拒否する。
 rm -rf "${TMP}/runs-miss"; cp -R "${RN}" "${TMP}/runs-miss"; rm "${TMP}/runs-miss/sessions.jsonl"
 n2="$(grep -c . "${TMP}/rcalls")"
