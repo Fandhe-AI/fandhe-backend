@@ -140,26 +140,32 @@ S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7   # cpu0 と cpu4 が同じ物理コ�
 
 ```sh
 export BENCH_GCP_PROJECT=<project> BENCH_GCP_ZONE=<zone> BENCH_GCP_MAX_RUN_DURATION=4h BENCH_RUN_TIMEOUT=225m
-export BENCH_GIT_REF=<40 桁の SHA>            # 3 回で同じ値。push 済みであること
+export BENCH_GIT_REF=<40 桁の SHA>            # 3 回で同じ値。push 済みであること。--next-run は run 時の commit と違えば拒否する
 INFRA=benches/infra/run.sh; S3=benches/spikes/zero-tax/s3; KEEP=benches/out/s3-1107; mkdir -p "$KEEP"
 
+# run-id は自分で決めて固定する（create が標準出力へ出す値を捕まえる運用にしない。gcloud の出力が混ざりうる）。
+# VM の SSH は create 直後は受け付けないため待つ（infra README）。create の出力は捨て、失敗は終了コードで見る。
+new_vm() { export BENCH_RUN_ID="$1"; bash $INFRA create >/dev/null && sleep 90 && bash $INFRA prepare "$BENCH_RUN_ID"; }
+# 切り離したジョブの終了を待つ。status の終了コード: 0=終了（rc 0） / 3=実行中 / 1=rc 非 0・異常・ジョブ無し（ここで止めて原因を見る）
+wait_job() { local rc; while :; do bash $S3/s3-handoff.sh status "$BENCH_RUN_ID" "${1:-s3}"; rc=$?; [ "$rc" -eq 3 ] || return "$rc"; sleep 600; done; }
+
 # --- 実行 1（空の VM。腕のビルドから）---
-ID=$(bash $INFRA create)           # run-id を標準出力へ。VM の SSH 受付まで 60〜90 秒待つ
-bash $INFRA prepare "$ID"          # BENCH_GIT_REF を clone して導入
+new_vm s3-1107-run1
 # CPU の値は c3-standard-8 の例（物理コア単位。上の「CPU の割り当て」でトポロジから導く）
-bash $INFRA detach "$ID" s3 -- bash $S3/s3-vm.sh first --install-oha --rounds 30 --m5-rounds 10 --seed 1 \
+bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh first --install-oha --rounds 30 --m5-rounds 10 --seed 1 \
   --run-sessions 115 --server-cpus 0,4 --loadgen-cpus 1-3,5-7
-bash $S3/s3-handoff.sh status "$ID"                      # 10 分ごとなど。0=終了 / 3=実行中 / 1=異常・rc 非 0
-bash $S3/s3-handoff.sh collect "$ID" --out-dir "$KEEP"   # 梱包 -> 回収 -> 件数と sha256 の照合。非 0 なら VM を消さない
-bash $INFRA destroy "$ID" && bash $INFRA verify-clean "$ID"   # collect が成功してから
+wait_job
+# 回収と照合が通ってから削除する（&&）。collect が失敗したら VM は消さず、同じ collect をやり直せる（VM は max-run-duration で自動削除されるまで残る）
+bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA destroy "$BENCH_RUN_ID" && bash $INFRA verify-clean "$BENCH_RUN_ID"
 
 # --- 実行 2（別の VM。持ち越して続きから）---
-ID=$(bash $INFRA create); bash $INFRA prepare "$ID"
-bash $S3/s3-handoff.sh push "$ID" --tar "$KEEP/s3-run-1.tar" --manifest "$KEEP/s3-run-1.manifest" --summary "$KEEP/s3-run-1.summary.json"
-bash $INFRA detach "$ID" s3 -- bash $S3/s3-vm.sh next --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest \
+new_vm s3-1107-run2
+bash $S3/s3-handoff.sh push "$BENCH_RUN_ID" --tar "$KEEP/s3-run-1.tar" --manifest "$KEEP/s3-run-1.manifest" --summary "$KEEP/s3-run-1.summary.json"
+bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh next --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest \
   --expect-tar-sha256 "$(jq -r .tar_sha256 "$KEEP/s3-run-1.summary.json")" --run-sessions 55
-bash $S3/s3-handoff.sh collect "$ID" --out-dir "$KEEP"; bash $INFRA destroy "$ID"
-# 実行 3 は s3-run-2.* を渡し --run-sessions 30。
+wait_job
+bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA destroy "$BENCH_RUN_ID" && bash $INFRA verify-clean "$BENCH_RUN_ID"
+# 実行 3 は run-id を s3-1107-run3 にし、s3-run-2.* を渡して --run-sessions 30。
 
 # --- 全実行の後: 回収物から run-dir を復元して解析 ---
 bash $S3/s3-carry.sh unpack --tar "$KEEP/s3-run-3.tar" --manifest "$KEEP/s3-run-3.manifest" \
@@ -168,7 +174,10 @@ bash $S3/s3-measure.sh analyze --run-dir "$KEEP/run" --out benches/reports/issue
   --t-ref benches/reports/issue1073-aa-mde.json
 ```
 
-- 計測が BLOCKED（静穏未達、rc 2）で止まったら、**同じ VM で**別名のジョブとして `s3-vm.sh again --run-sessions <同じ値>` を起こす（実行番号は進まない）。`collect` の最後の引数にジョブ名を渡す。
+- 計測が BLOCKED（静穏未達、rc 2）や期限（rc 124）で止まったら、**同じ VM で**別名のジョブとして `s3-vm.sh again --run-sessions <同じ値>` を起こす（実行番号は進まない。`wait_job` と `collect` の引数にジョブ名を渡す）。
+  止まったとき書きかけのセッションディレクトリが残るが、次の `resume` が消して測り直す。
+- 実行が予定の件数に届かなかったまま VM を手放すとき（`collect` は rc 非 0 のジョブも回収する）は、`collect` の要約（累計の M1/M3 件数・M5 件数）から残りを数え直し、
+  次の実行の `--run-sessions` を決め直す（腕の数 5 の倍数のまま）。件数が合わないまま `analyze` に進まない（予定数に満たない腕は判定不能になる）。
 - 切り離しは `benches/infra/run.sh detach`（`nohup` だけを背景化し、起動確認だけして戻る）で行う。ssh は計測の終了まで握らない。状態は VM の `~/detached/<名前>/` に残る。
 - 解析（`analyze`）は、実行番号の連続性（1..N）・セッションの重複なし・予定表の順で実行番号が戻らないことを検査する。結果 JSON に実行ごとの件数（`runs`）が入り、md に複数の VM にまたがる旨の限界が載る。
 

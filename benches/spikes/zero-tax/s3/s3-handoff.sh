@@ -82,17 +82,22 @@ case "${CMD}" in
         n="$(jq -r '.run' <<<"${summary}")"
         mkdir -p "${OUT}"
         t="${OUT}/s3-run-${n}.tar"; m="${OUT}/s3-run-${n}.manifest"
-        run get "${RUN_ID}" "s3-out/s3-run-${n}.tar" "${t}" || die "tar を回収できない"
-        run get "${RUN_ID}" "s3-out/s3-run-${n}.manifest" "${m}" || die "記録を回収できない"
+        [ ! -e "${t}" ] && [ ! -e "${m}" ] || die "回収先に s3-run-${n}.tar または記録が既にある（上書きしない）"
+        # 一時名で受け、照合に通ってから最終名へ移す（失敗した回収を最終名で残さない。同じコマンドをそのまま再実行できる）
+        rm -f "${t}.partial" "${m}.partial" "${OUT}/s3-run-${n}.summary.json.partial"
+        fail() { rm -f "${t}.partial" "${m}.partial" "${OUT}/s3-run-${n}.summary.json.partial"; die "$1"; }
+        run get "${RUN_ID}" "s3-out/s3-run-${n}.tar" "${t}.partial" || fail "tar を回収できない（同じコマンドを再実行できる）"
+        run get "${RUN_ID}" "s3-out/s3-run-${n}.manifest" "${m}.partial" || fail "記録を回収できない（同じコマンドを再実行できる）"
         want="$(jq -r '.tar_sha256' <<<"${summary}")"
-        bash "${CARRY}" verify --tar "${t}" --manifest "${m}" --expect-tar-sha256 "${want}" || die "回収物の照合に失敗（sha256・一覧）"
+        bash "${CARRY}" verify --tar "${t}.partial" --manifest "${m}.partial" --expect-tar-sha256 "${want}" || fail "回収物の照合に失敗（sha256・一覧）"
         # 件数: 記録の見出しと VM の報告（別経路の標準出力）が一致すること
         for k in files m13 m5 run; do
-            [ "$(awk -F= -v k="${k}" '$0 == "---" { exit } $1 == k { print $2 }' "${m}")" = "$(jq -r --arg k "${k}" '.[$k]' <<<"${summary}")" ] \
-                || die "件数が VM の報告と一致しない（${k}）"
+            [ "$(awk -F= -v k="${k}" '$0 == "---" { exit } $1 == k { print $2 }' "${m}.partial")" = "$(jq -r --arg k "${k}" '.[$k]' <<<"${summary}")" ] \
+                || fail "件数が VM の報告と一致しない（${k}）"
         done
-        [ "$(tar -tf "${t}" | grep -c .)" = "$(jq -r '.files' <<<"${summary}")" ] || die "tar のファイル数が VM の報告と一致しない"
-        printf '%s\n' "${summary}" >"${OUT}/s3-run-${n}.summary.json"
+        [ "$(tar -tf "${t}.partial" | grep -c .)" = "$(jq -r '.files' <<<"${summary}")" ] || fail "tar のファイル数が VM の報告と一致しない"
+        printf '%s\n' "${summary}" >"${OUT}/s3-run-${n}.summary.json.partial"
+        mv "${t}.partial" "${t}" && mv "${m}.partial" "${m}" && mv "${OUT}/s3-run-${n}.summary.json.partial" "${OUT}/s3-run-${n}.summary.json"
         echo "回収・照合 OK: 実行 ${n}（$(jq -r '"\(.files) ファイル、M1/M3 \(.m13) 件・M5 \(.m5) 件"' <<<"${summary}")）。VM を削除してよい" >&2
         ;;
     *) usage ;;

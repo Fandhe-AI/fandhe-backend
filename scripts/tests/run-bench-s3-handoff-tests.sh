@@ -38,6 +38,8 @@ cat >"${BIN}/gcloud" <<'STUB'
 echo "$*" >>"${STUB_LOG}"
 args=("$@")
 case "$*" in *"${STUB_FAIL_ON:-__none__}"*) exit 1 ;; esac
+# 1 回だけ失敗する（認証切れ・切断の再現）。印のファイルがあれば 2 回目以降は通す
+if [[ -n "${STUB_FAIL_ONCE:-}" && "$*" == *"${STUB_FAIL_ONCE}"* && ! -e "${STUB_FAIL_ONCE_MARK}" ]]; then : >"${STUB_FAIL_ONCE_MARK}"; exit 1; fi
 sub=""
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[$i]}" in ssh | scp | describe) sub="${args[$i]}"; idx=$i; break ;; esac
@@ -70,7 +72,12 @@ esac
 exit 0
 STUB
 chmod +x "${BIN}/gcloud"
-export STUB_LOG="${LOG}" FAKE_ROOT="${FAKE}" REPO_ROOT="${ROOT}"
+# coreutils の timeout が無い mac でも動かす（detach.sh が使う。--kill-after は無視し、期限は alarm で代用）
+if ! command -v timeout >/dev/null 2>&1; then
+    printf '#!/usr/bin/env bash\nwhile [[ "$1" == --* ]]; do shift; done\nsecs="${1%%s}"; shift\nexec perl -e '"'"'alarm shift; exec @ARGV'"'"' "$secs" "$@"\n' >"${BIN}/timeout"
+    chmod +x "${BIN}/timeout"
+fi
+export STUB_LOG="${LOG}" FAKE_ROOT="${FAKE}" REPO_ROOT="${ROOT}" STUB_FAIL_ONCE_MARK="${TMP}/fail-once.mark"
 export PATH="${BIN}:${PATH}"
 export BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b
 export BENCH_INFRA_OUT_BASE="${TMP}/infra-out"
@@ -191,6 +198,9 @@ waitfor r1 60
 check "実行 1: ジョブが終了する" test $? -eq 0
 bash "${HANDOFF}" status r1 >"${TMP}/hs.out" 2>&1; rc=$?
 check "handoff status: 終了 rc 0 と run-dir の件数" bash -c "[ ${rc} -eq 0 ] && grep -q '\"m13\":10' '${TMP}/hs.out'"
+# 計測が timeout 等で止まると、記録（jsonl の行）の無い書きかけのセッションディレクトリが残る。持ち越しても次の VM が消して測り直す
+PARTIAL_ARM="$(jq -r '.m13[] | select(.index == 11) | .arm' "$(vm_of r1)/s3-run/schedule.json")"
+mkdir -p "$(vm_of r1)/s3-run/sessions/0011-${PARTIAL_ARM}/raw"; echo junk >"$(vm_of r1)/s3-run/sessions/0011-${PARTIAL_ARM}/raw/junk"
 rs detach r1 busy -- sleep 5 >/dev/null 2>&1
 bash "${HANDOFF}" collect r1 --out-dir "${TMP}/c-busy" busy >/dev/null 2>&1; rc=$?
 check "collect: 実行中のジョブは回収しない" bash -c "[ ${rc} -ne 0 ] && [ ! -e '${TMP}/c-busy/s3-run-1.tar' ]"
@@ -228,6 +238,7 @@ bash "${CARRY}" unpack --tar "${OUT}/s3-run-3.tar" --manifest "${OUT}/s3-run-3.m
 check "最終: 回収物から run-dir を復元できる" test $? -eq 0
 bash "${S3}" analyze --run-dir "${TMP}/final" --out "${TMP}/final.json" --v1-dir "${TMP}/final-v1" >/dev/null 2>&1
 check "最終: analyze が通り、実行ごとの件数が 10・0 / 5・5 / 0・10 になる" jq -e '.runs == [{run:1,m13_sessions:10,m5_sessions:0},{run:2,m13_sessions:5,m5_sessions:5},{run:3,m13_sessions:0,m5_sessions:10}]' "${TMP}/final.json"
+check "書きかけのセッションディレクトリは持ち越し先で消され、測り直される（junk が残らず、記録は 1 行）" bash -c "[ ! -e '${TMP}/final/sessions/0011-${PARTIAL_ARM}/raw/junk' ] && [ -s '${TMP}/final/sessions/0011-${PARTIAL_ARM}/result.json' ] && [ \"\$(jq -c 'select(.session == 11)' '${TMP}/final/sessions.jsonl' | grep -c .)\" -eq 1 ]"
 check "最終: 3 つの VM の boot が互いに異なる" jq -e '[.runs[].boot] | unique | length == 3' "${TMP}/final/meta.json"
 check "成果物に run-id・VM 名・boot_id の生値が無い" bash -c '! grep -rIE "fandhe-bench-r[0-9]|boot-fandhe" "$0" "$1" "$2"' "${TMP}/final" "${TMP}/final.json" "${TMP}/final-v1"
 check "全 30 セッションが重複なく 1 回ずつ測られた（偽の計測の呼び出し回数）" test "$(grep -c . "${S3_TEST_CALLS}")" -eq 30
@@ -380,12 +391,24 @@ check "s3-vm next: 破損した持ち越しでは rc 非 0 で終わり、計測
 # 回収の失敗（回収できなかったときは非 0）
 bash "${HANDOFF}" collect r4 --out-dir "${TMP}/c4" >/dev/null 2>&1
 check "collect: 計測が rc 非 0 で終わり run-dir が無い VM（梱包できない）は非 0" test $? -ne 0
-STUB_FAIL_ON="scp fandhe-bench-r3-server:s3-out/s3-run-3.tar" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c5" >/dev/null 2>&1; rc=$?
-check "collect: tar の scp が失敗したら非 0" test "${rc}" -ne 0
-rm -rf "${FAKE}/fandhe-bench-r3-server/s3-out"
-STUB_CORRUPT_GET=".tar" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c6" >/dev/null 2>&1; rc=$?
-check "collect: 回収した tar が壊れていたら（sha256 不一致）非 0" test "${rc}" -ne 0
-rm -rf "${FAKE}/fandhe-bench-r3-server/s3-out"
+rm -rf "${TMP}/c5"
+STUB_FAIL_ONCE="scp fandhe-bench-r3-server:s3-out/s3-run-3.tar" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c5" >/dev/null 2>&1; rc=$?
+check "collect: tar の scp が失敗したら非 0 で、最終名のファイルを残さない" bash -c "[ ${rc} -ne 0 ] && ! ls '${TMP}/c5' | grep -q 's3-run-3'"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c5" >/dev/null 2>&1
+check "collect: 手作業なしで同じコマンドを再実行すれば成功する（VM 側の梱包は作り直さず再利用）" bash -c "[ -s '${TMP}/c5/s3-run-3.tar' ] && [ -s '${TMP}/c5/s3-run-3.summary.json' ] && [ -z \"\$(ls '${TMP}/c5' | grep partial)\" ]"
+rm -f "${STUB_FAIL_ONCE_MARK}"; rm -rf "${TMP}/c5b"
+STUB_FAIL_ONCE="scp fandhe-bench-r3-server:s3-out/s3-run-3.manifest" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c5b" >/dev/null 2>&1; rc=$?
+check "collect: tar だけ届いて記録の回収が失敗しても非 0 で、最終名を残さない" bash -c "[ ${rc} -ne 0 ] && ! ls '${TMP}/c5b' | grep -q 's3-run-3'"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c5b" >/dev/null 2>&1
+check "collect: 再実行で成功する" test $? -eq 0
+STUB_CORRUPT_GET=".tar.partial" bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c6" >/dev/null 2>&1; rc=$?
+check "collect: 回収した tar が壊れていたら（sha256 不一致）非 0 で、最終名を残さない" bash -c "[ ${rc} -ne 0 ] && ! ls '${TMP}/c6' | grep -q 's3-run-3'"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c6" >/dev/null 2>&1
+check "collect: 壊れた回収の後の再実行で成功する" test $? -eq 0
+# 古い梱包（run-dir が梱包後に変わった）は上書きも再利用もしない
+echo late >>"$(vm_of r3)/s3-run/last.log"
+bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c9" >/dev/null 2>&1; rc=$?
+check "collect: VM 側の既存の梱包が現在の run-dir と一致しなければ非 0（古い梱包を回収しない）" bash -c "[ ${rc} -ne 0 ] && [ ! -e '${TMP}/c9/s3-run-3.tar' ]"
 bash "${HANDOFF}" collect r3 --out-dir "${TMP}/c7" nojob >/dev/null 2>&1; rc=$?
 check "collect: ジョブが無い（state=none）なら回収しない" bash -c "[ ${rc} -ne 0 ] && [ ! -e '${TMP}/c7/s3-run-3.tar' ]"
 rm -f "${FAKE}/fandhe-bench-r3-server/detached/s3/rc"

@@ -2,6 +2,7 @@
 # s3-carry.sh: S3 の run-dir を次の VM へ持ち越す（梱包・照合・展開）。VM 上でも手元でも動く。
 # - サブコマンド:
 #   pack   --run-dir D --out-dir O          D を O/s3-run-<N>.tar と O/s3-run-<N>.manifest（記録）にする。N は meta.runs の最後の実行番号。
+#                                           O に同じ梱包が既にあり現在の D と一致すれば、作り直さず要約だけ出す（回収の再試行用）。一致しなければ失敗
 #                                           標準出力に要約 JSON（run / files / m13 / m5 / tar_sha256）を 1 行出す
 #   verify --tar T --manifest M [--expect-tar-sha256 H]
 #                                           T が記録 M と一致するか（tar の sha256・種別・一覧・件数）。展開しない
@@ -132,15 +133,29 @@ case "${CMD}" in
         while IFS= read -r f; do safe_rel "${f}" || die "梱包できないパス（使える文字は英数字・._/-）: ${f}"; done <"${TMP}/files"
         safe_mkdir "${OUT_DIR}" "--out-dir" || die "出力先の作成・検査に失敗"
         tarf="${OUT_DIR}/s3-run-${run_no}.tar"; mani="${OUT_DIR}/s3-run-${run_no}.manifest"
-        [ ! -e "${tarf}" ] && [ ! -e "${mani}" ] || die "出力先に ${tarf##*/} または記録が既にある（上書きしない）"
-        COPYFILE_DISABLE=1 tar -cf "${tarf}" -C "${RUN_DIR}" -T "${TMP}/files"
         n_files="$(grep -c . "${TMP}/files")"
         m13="$(grep -c . "${RUN_DIR}/sessions.jsonl" || true)"; m5n="$(grep -c . "${RUN_DIR}/m5.jsonl" || true)"
-        tsha="$(sha_of "${tarf}")"
-        {
-            printf 's3-carry/v1\nrun=%s\nfiles=%s\nm13=%s\nm5=%s\ntar_sha256=%s\n---\n' "${run_no}" "${n_files}" "${m13}" "${m5n}" "${tsha}"
-            while IFS= read -r f; do printf '%s  %s\n' "$(sha_of "${RUN_DIR}/${f}")" "${f}"; done <"${TMP}/files"
-        } >"${mani}"
+        while IFS= read -r f; do printf '%s  %s\n' "$(sha_of "${RUN_DIR}/${f}")" "${f}"; done <"${TMP}/files" >"${TMP}/body"
+        if [ -e "${tarf}" ] || [ -e "${mani}" ]; then
+            # 回収の再試行（scp の失敗・認証切れの後など）のため、既存の梱包が今の run-dir と一致するなら要約を出し直す。
+            # 一致しない（古い・壊れている・片方だけ）なら上書きせず失敗する。
+            [ -f "${tarf}" ] && [ -f "${mani}" ] || die "出力先に ${tarf##*/} と記録の片方だけがある（上書きしない。消してから再実行する）"
+            do_verify "${tarf}" "${mani}" ""
+            [ "$(mani_get "${mani}" run)" = "${run_no}" ] && [ "$(mani_get "${mani}" m13)" = "${m13}" ] && [ "$(mani_get "${mani}" m5)" = "${m5n}" ] \
+                && [ "$(mani_body "${mani}")" = "$(cat "${TMP}/body")" ] \
+                || die "出力先の既存の梱包が現在の run-dir と一致しない（上書きしない。古い梱包なら消してから再実行する）"
+            tsha="$(mani_get "${mani}" tar_sha256)"
+        else
+            # 書きかけを最終名で残さないため、一時名で作ってから移す（tar を先、記録を最後に）
+            rm -f "${tarf}.partial" "${mani}.partial"
+            COPYFILE_DISABLE=1 tar -cf "${tarf}.partial" -C "${RUN_DIR}" -T "${TMP}/files" || { rm -f "${tarf}.partial"; die "tar の作成に失敗"; }
+            tsha="$(sha_of "${tarf}.partial")"
+            {
+                printf 's3-carry/v1\nrun=%s\nfiles=%s\nm13=%s\nm5=%s\ntar_sha256=%s\n---\n' "${run_no}" "${n_files}" "${m13}" "${m5n}" "${tsha}"
+                cat "${TMP}/body"
+            } >"${mani}.partial"
+            mv "${tarf}.partial" "${tarf}" && mv "${mani}.partial" "${mani}"
+        fi
         jq -cn --argjson run "${run_no}" --argjson files "${n_files}" --argjson m13 "${m13}" --argjson m5 "${m5n}" --arg t "${tsha}" \
             '{run: $run, files: $files, m13: $m13, m5: $m5, tar_sha256: $t}'
         ;;

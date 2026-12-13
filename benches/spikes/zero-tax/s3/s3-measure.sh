@@ -280,12 +280,19 @@ else
     jq -e '(.runs | type == "array") and (.runs | length) > 0' "${RUN_DIR}/meta.json" >/dev/null 2>&1 || die "meta.json に runs が無い（実行番号に対応する前の形式。resume 不可）" 1
     py check-runs --meta "${RUN_DIR}/meta.json" --sessions "${RUN_DIR}/sessions.jsonl" --m5 "${RUN_DIR}/m5.jsonl" --schedule "${RUN_DIR}/schedule.json" \
         || die "実行番号の検査に失敗（連番・重複・順序。resume 不可）" 1
+    # 空ディレクトリは tar に入らないため、持ち越し先に sessions/・m5/ が無いことがある（M5 を始める実行など）。作り直す。
+    safe_mkdir "${RUN_DIR}/sessions" "run-dir/sessions" && safe_mkdir "${RUN_DIR}/m5" "run-dir/m5" || die "run-dir の作成・検査に失敗" 1
     boot="$(boot_hash)"
     last_run="$(jq -r '.runs[-1].run' "${RUN_DIR}/meta.json")"
     last_boot="$(jq -r '.runs[-1].boot' "${RUN_DIR}/meta.json")"
     if [ "${NEXT_RUN}" = 1 ]; then
         [ "$(jq --arg b "${boot}" '[.runs[] | select(.boot == $b)] | length' "${RUN_DIR}/meta.json")" = 0 ] \
             || die "--next-run だが、この VM は既に実行（run=${last_run} 以前）で使われている。同じ VM の続きなら --next-run を付けない" 1
+        # ハーネスが run 時と同じ commit であること（実行の間に BENCH_GIT_REF が動くと、ハーネスが黙って変わる）
+        saved_commit="$(jq -r '.harness.commit // empty' "${RUN_DIR}/meta.json")"
+        cur_commit="$(git -C "${BENCH_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)"
+        [ -n "${saved_commit}" ] && [ "${saved_commit}" = "${cur_commit}" ] \
+            || die "ハーネスの commit が run 時（${saved_commit:-不明}）と異なる（${cur_commit}）。3 回とも同じ BENCH_GIT_REF を使う" 1
         RUN_NO=$((last_run + 1))
         jq --argjson n "${RUN_NO}" --arg b "${boot}" --arg t "${TOPO_SHA}" --arg now "$(now_utc)" --argjson em "$(env_manifest_json)" \
             '.runs += [{run: $n, boot: $b, topology_sha256_16: (if $t == "" then null else $t end), started: $now, finished: $now, env_manifest: $em}]' \
@@ -325,6 +332,8 @@ while IFS=$'\t' read -r idx arm; do
     sdir="${RUN_DIR}/sessions/$(printf '%04d' "${idx}")-${arm}"
     check_run_files
     [ ! -L "${sdir}" ] || die "${sdir##*/} が symlink"
+    # 記録（jsonl の行）が無いのに残っているディレクトリは、timeout 等で止まった書きかけ。消して測り直す。
+    [ ! -e "${sdir}" ] || { echo "書きかけの ${sdir##*/} を消して測り直す" >&2; rm -rf "${sdir}"; }
     echo "M1/M3 セッション ${idx} arm=${arm}" >&2
     if ! SERVERS=fandhe WORKERS_LIST="${WORKERS_LIST}" CONNS_LIST="${CONNS_LIST}" PROBE_RUNS=1 EXCLUSIVE=0 PROBE_RSS=1 \
         PROBE_DURATION="${DURATION_S}" PROBE_WARMUP="${WARMUP_S}" FANDHE_BIN="${RUN_DIR}/bin/${arm}/core-bench" OUT_DIR="${sdir}" \
@@ -361,6 +370,8 @@ while IFS=$'\t' read -r idx arm; do
     sdir="${RUN_DIR}/m5/$(printf '%04d' "${idx}")-${arm}"
     check_run_files
     [ ! -L "${sdir}" ] || die "${sdir##*/} が symlink"
+    # 記録（jsonl の行）が無いのに残っているディレクトリは、timeout 等で止まった書きかけ。消して測り直す。
+    [ ! -e "${sdir}" ] || { echo "書きかけの ${sdir##*/} を消して測り直す" >&2; rm -rf "${sdir}"; }
     echo "M5 セッション ${idx} arm=${arm}" >&2
     if ! SKIP_BUILD=1 RUNS=1 EXCLUSIVE=0 CONNECTIONS_SWEEP="${M5_SWEEP}" PATHS="${M5_PATHS}" DURATION_S="${M5_DURATION}" WARMUP_S="${M5_WARMUP}" \
         REJECT_SERVER_BIN="${RUN_DIR}/bin/${arm}/reject-server" REJECT_LOAD_BIN="${RUN_DIR}/bin/reject-load" \

@@ -406,6 +406,21 @@ py check-runs --meta "${RN}/meta.json" --sessions "${TMP}/s-back.jsonl" --m5 "${
 jq -c 'if .session == 2 then del(.run) else . end' "${RN}/sessions.jsonl" >"${TMP}/s-norun.jsonl"
 py check-runs --meta "${RN}/meta.json" --sessions "${TMP}/s-norun.jsonl" --m5 "${RN}/m5.jsonl" --schedule "${RN}/schedule.json" >/dev/null 2>&1 && ng "check-runs: run の欠けた記録を拒否する" || ok "check-runs: run の欠けた記録を拒否する"
 jq 'del(.runs)' "${RN}/meta.json" >"${TMP}/m-legacy.json"; cr "${TMP}/m-legacy.json" && ng "check-runs: meta.runs 無しで記録に run があるのを拒否する" || ok "check-runs: meta.runs 無しで記録に run があるのを拒否する"
+# 持ち越し先に空ディレクトリ（sessions/・m5/）が無くても、resume が作り直す（tar は空ディレクトリを運ばない）
+rm -rf "${TMP}/runs-nodir"; cp -R "${RN}" "${TMP}/runs-nodir"; rm -rf "${TMP}/runs-nodir/m5" "${TMP}/runs-nodir/sessions"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-nodir" >/dev/null 2>&1
+check "resume: sessions/・m5/ が無くても作り直して続けられる" [ -d "${TMP}/runs-nodir/m5" ] && [ -d "${TMP}/runs-nodir/sessions" ]
+# 書きかけのセッションディレクトリ（記録の行が無い）は消して測り直す
+rm -rf "${TMP}/runs-part"; S3_BOOT_ID_FILE="${TMP}/boot-a" s3r run --run-dir "${TMP}/runs-part" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 3 >/dev/null 2>&1
+parm="$(jq -r '.m13[] | select(.index == 3) | .arm' "${TMP}/runs-part/schedule.json")"
+mkdir -p "${TMP}/runs-part/sessions/0003-${parm}/raw"; echo junk >"${TMP}/runs-part/sessions/0003-${parm}/raw/junk"
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${TMP}/runs-part" --run-sessions 4 >/dev/null 2>&1
+check "resume: 書きかけのセッションディレクトリを消して測り直し、記録は 1 行になる" bash -c "[ ! -e '${TMP}/runs-part/sessions/0003-${parm}/raw/junk' ] && [ \"\$(jq -c 'select(.session == 3)' '${TMP}/runs-part/sessions.jsonl' | grep -c .)\" -eq 1 ]"
+# --next-run: ハーネスの commit が run 時と違えば拒否する（BENCH_GIT_REF が実行の間に動いた場合）
+rm -rf "${TMP}/runs-cm"; cp -R "${TMP}/runs-part" "${TMP}/runs-cm"; jq '.harness.commit = "deadbeef"' "${TMP}/runs-part/meta.json" >"${TMP}/runs-cm/meta.json"
+n3="$(grep -c . "${TMP}/rcalls")"
+S3_BOOT_ID_FILE="${TMP}/boot-c" s3r resume --run-dir "${TMP}/runs-cm" --next-run >/dev/null 2>&1; rc=$?
+check "resume --next-run: ハーネスの commit が run 時と異なれば拒否し、計測しない" bash -c "[ ${rc} -ne 0 ] && [ \"\$(grep -c . '${TMP}/rcalls')\" -eq ${n3} ]"
 # 欠落: sessions.jsonl / m5.jsonl が無いまま resume すると、測定済みのセッションを重複して測る。拒否する。
 rm -rf "${TMP}/runs-miss"; cp -R "${RN}" "${TMP}/runs-miss"; rm "${TMP}/runs-miss/sessions.jsonl"
 n2="$(grep -c . "${TMP}/rcalls")"
