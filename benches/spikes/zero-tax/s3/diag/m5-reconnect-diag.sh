@@ -4,7 +4,7 @@
 # 使い方（VM の ~/fandhe-backend で）: bash benches/spikes/zero-tax/s3/diag/m5-reconnect-diag.sh [<出力ディレクトリ>]
 #   既定の出力は ~/m5diag。終了時に <出力の親>/<出力名>.tar.gz を作る。結果: benches/reports/issue1107-s3-m5-reconnect-diag.md
 # 環境変数 BIN_DIR を指定するとビルドせずにそのディレクトリの reject-server・reject-load を使う。
-# 環境変数: SRV_CPUS（既定 0,4）LG_CPUS（既定 1-3,5-7）DUR（既定 15）WARM（既定 5）ONLY（実験名の正規表現）
+# 環境変数: SRV_CPUS（既定 0,4）LG_CPUS（既定 1-3,5-7）OBS_CPU（既定 7）DUR（既定 15）WARM（既定 5）ONLY（実験名の正規表現）
 set -euo pipefail
 
 REPO="${HOME}/fandhe-backend"
@@ -16,6 +16,7 @@ WARM="${WARM:-5}"
 ONLY="${ONLY:-.}"
 ADDR="127.0.0.1:3010"
 LG_N="$(taskset -c "${LG_CPUS}" nproc)"
+OBS_CPU="${OBS_CPU:-7}"
 
 mkdir -p "${OUT}"
 ulimit -n 65536 || ulimit -n "$(ulimit -Hn)"
@@ -43,7 +44,7 @@ fi
 # --- 環境の記録 ---------------------------------------------------------------------------------
 {
     echo "kernel=$(uname -r)"
-    echo "nproc=$(nproc) lg_n=${LG_N} srv_cpus=${SRV_CPUS} lg_cpus=${LG_CPUS} dur=${DUR} warm=${WARM}"
+    echo "nproc=$(nproc) lg_n=${LG_N} srv_cpus=${SRV_CPUS} lg_cpus=${LG_CPUS} obs_cpu=${OBS_CPU} dur=${DUR} warm=${WARM}"
     echo "have_perf=${HAVE_PERF}"
     echo "cpuidle_driver=$(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null || echo none)"
     echo "cpuidle_governor=$(cat /sys/devices/system/cpu/cpuidle/current_governor_ro 2>/dev/null || cat /sys/devices/system/cpu/cpuidle/current_governor 2>/dev/null || echo none)"
@@ -65,7 +66,6 @@ for d in /proc/irq/[0-9]*; do
 done >"${OUT}/irq-affinity.txt"
 
 # 以降、このスクリプト自身と観測の子プロセスは OBS_CPU（負荷生成側）に固定する。
-OBS_CPU="${OBS_CPU:-7}"
 taskset -cp "${OBS_CPU}" $$ >/dev/null
 
 # --- 1 回の計測 ---------------------------------------------------------------------------------
@@ -115,6 +115,7 @@ run_exp() {
     log "${name}: ${path} ${lt} c=${conns} threads=${threads} env=${senv:-none} setup=${setup:-none} perf=${perf} srv=${srv}"
     echo "${srv}" >"${d}/srv_cpus.txt"
     echo "${LG_CPUS}" >"${d}/lg_cpus.txt"
+    echo "${threads}" >"${d}/lg_threads.txt"
     # shellcheck disable=SC2086
     env BIND_ADDR="${ADDR}" ${senv} taskset -c "${srv}" "${BIN}/reject-server" >"${d}/server.log" 2>&1 &
     SERVER_PID=$!
@@ -153,8 +154,21 @@ run_exp() {
 }
 
 # 実験用の設定（restore で既定へ戻る）
-rps_srv() { echo 11 | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus >/dev/null; }
-rps_lg() { echo ee | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus >/dev/null; }
+# CPU リスト（"0,4"・"1-3,5-7"）を RPS の 16 進マスクにする。32 以上の CPU は桁の扱いが変わるので拒否する。
+cpu_mask() {
+    local part a b c mask=0
+    local IFS=,
+    for part in $1; do
+        a="${part%-*}"; b="${part#*-}"
+        for ((c = a; c <= b; c++)); do
+            [ "${c}" -lt 32 ] || { log "cpu_mask: CPU ${c} は 32 以上（未対応）"; return 1; }
+            mask=$((mask | (1 << c)))
+        done
+    done
+    printf '%x' "${mask}"
+}
+rps_srv() { cpu_mask "${SRV_CPUS}" | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus >/dev/null; }
+rps_lg() { cpu_mask "${LG_CPUS}" | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus >/dev/null; }
 tw_wide() { sudo sysctl -q -w net.ipv4.tcp_tw_reuse=1; sudo sysctl -q -w net.ipv4.ip_local_port_range="1024 65535"; }
 no_haltpoll() { echo 0 | sudo tee /sys/module/haltpoll/parameters/guest_halt_poll_ns >/dev/null; }
 

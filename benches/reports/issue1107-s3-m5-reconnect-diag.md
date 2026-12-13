@@ -171,7 +171,7 @@
 - c3-standard-8・サーバ 1 物理コアの条件での結果。サーバのコアを増やすと受け渡しの空きの出方は変わりうる。
 - **コミットしたスクリプトは、この形では実行していない**。VM を消した後に次を直した（計測の手順・実験の内容は同じ）: 環境の記録の前にスクリプトを cpu 7 に固定していたため `nproc` が 1 と記録された
   （記録の後に固定するよう変更）、出力の tar の置き場所、spawn のスクリプトから診断スクリプトを呼ぶ経路、spawn のスクリプトで書き換えた source をビルド失敗時にも戻す trap、まとめの tar から
-  診断ごとの tar を除くこと。さらに、実験ごとに `lg_cpus.txt`（実際の `LG_CPUS`）を記録するようにした（今回の生データには無く、各出力の `env.txt` の `lg_cpus=1-3,5-7` を使った）。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
+  診断ごとの tar を除くこと。さらに、実験ごとに `lg_cpus.txt`（実際の `LG_CPUS`）を記録するようにした（今回の生データには無く、各出力の `env.txt` の `lg_cpus=1-3,5-7` を使った）。同様に、実験ごとの負荷生成スレッド数（`lg_threads.txt`）と `OBS_CPU`（`env.txt` の `obs_cpu=`）も記録するようにし、RPS を寄せる `rps_srv`・`rps_lg` のマスクは `SRV_CPUS`・`LG_CPUS` から導く（既定で 11・ee と一致、32 以上の CPU は拒否）。今回の生データにはスレッド数は `diag.log`、`OBS_CPU` の記録は無く、後者はスクリプトの既定値 7 と仮定した（正本 JSON の `observer_cpu` にその旨を記載）。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
 
 ## 7. 再現の手順
 
