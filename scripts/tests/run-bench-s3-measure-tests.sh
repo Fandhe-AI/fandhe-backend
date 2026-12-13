@@ -259,6 +259,12 @@ analyze "${TMP}/go" >"${TMP}/go2.json"
 check "同じ入力から同じ JSON がバイト単位で出る" cmp -s "${TMP}/go.json" "${TMP}/go2.json"
 py render --input "${TMP}/go.json" >"${TMP}/go.md"; check "render が成功" [ $? -eq 0 ]
 check "md に結論と実施しなかった項目がある" bash -c "grep -q '^## 1. 結論' '${TMP}/go.md' && grep -q '^## 8. 実施しなかった項目' '${TMP}/go.md' && grep -q '応答の事前直列化' '${TMP}/go.md'"
+check "md に M5 の飽和の集計がある" bash -c "grep -q '^### M5 の飽和' '${TMP}/go.md' && grep -qE '^\| gate_401 \| base \| [0-9]+ \|' '${TMP}/go.md'"
+check "smoke が無ければ付帯節を出さない" bash -c "! grep -q 'smoke' '${TMP}/go.md'"
+jq '.smoke = {label: "smoke（参考値）", caveat: "3 ラウンドの参考値で判定ではない",
+  sections: [{title: "0. 位置づけ", notes: ["n1"], tables: [{title: "時間", header: ["段", "分"], rows: [["build", 42]]}]}]}' "${TMP}/go.json" >"${TMP}/smoke.json"
+py render --input "${TMP}/smoke.json" >"${TMP}/smoke.md"
+check "smoke の付帯節を JSON から描く" bash -c "head -1 '${TMP}/smoke.md' | grep -q 'smoke（参考値）' && grep -q '^## 0. 位置づけ' '${TMP}/smoke.md' && grep -q '^| build | 42 |$' '${TMP}/smoke.md' && grep -q '3 ラウンドの参考値で判定ではない' '${TMP}/smoke.md'"
 analyze "${TMP}/go" --t-ref "${ROOT}/benches/reports/issue1073-aa-mde.json" >"${TMP}/ref.json"
 jcheck "T_ref を読むと w1c256 の主指標の T_used が T_ref 以上になる" "${TMP}/ref.json" '.thresholds["m13:w1c256:server_cpu_us_per_req"] | .t_ref == 0.05 and .t_used >= 0.05'
 jcheck "T_ref の無い指標は T_ref が null" "${TMP}/ref.json" '.thresholds["m13:w1c256:rss_hwm_kib"].t_ref == null'
