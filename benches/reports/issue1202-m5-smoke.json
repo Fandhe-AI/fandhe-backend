@@ -1,0 +1,2983 @@
+{
+ "schema": "s3-m5-smoke-report/v1",
+ "environment": {
+  "schema": "s3-m5-smoke/v1",
+  "harness": {
+   "commit": "ad6806659016535b93724144b6c664d042cfbc36",
+   "dirty": false,
+   "seed": "1",
+   "rounds": 3,
+   "arms": [
+    "base",
+    "base-aa",
+    "derived-flags",
+    "sync-direct",
+    "s3-time"
+   ],
+   "child_env": {
+    "RUNS": 1,
+    "CONNECTIONS_SWEEP": "128 256",
+    "PATHS": "gate_401 gate_403 gate_429 not_found_404 payload_too_large_413 malformed_400",
+    "DURATION_S": 10,
+    "WARMUP_S": 3,
+    "SAT": "既定（95 / 70 / 2）"
+   }
+  },
+  "cpus": {
+   "server": "0,4",
+   "loadgen": "1-3,5-7",
+   "topology_sha256_16": "1b9b0cea384e7bfb"
+  },
+  "environment": {
+   "machine_type": "c3-standard-8",
+   "zone": "asia-northeast1-b",
+   "kernel": "7.0.0-1021-gcp",
+   "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+   "ncpu": 8,
+   "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "binaries": {
+   "base": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+   "reject_load_sha256": "dec00418be86c82b7b3714cc19afe43f0b82e1db93d6c3c4541f0f7aa49e929e",
+   "reject_src": [
+    {
+     "commit": "ad6806659016535b93724144b6c664d042cfbc36",
+     "tree": "61ab507d1a14e5a6a0a18db31bc1c6fcf03f6837"
+    }
+   ],
+   "reject_server_sha256": {
+    "base": "f55feb9a39b9ab43998c2cdbcb532b35c945256679aef1119a8c56b1c6509866",
+    "base-aa": "f55feb9a39b9ab43998c2cdbcb532b35c945256679aef1119a8c56b1c6509866",
+    "derived-flags": "b6ddfb9761fba0a2a4fa92c5e3036805f3368d9256694c7654b0f951d159f9e9",
+    "sync-direct": "89575a58305afbae01f720272245129fc67d33a9ff591ea0767fc8b145c8464c",
+    "s3-time": "62f85f72d787016fa7c10f6ade1312d58a8555c431506d4777760f1db842337b"
+   }
+  },
+  "started": "2026-12-13T15:50:33Z"
+ },
+ "thresholds": {
+  "server_cpu_pct_min": 95,
+  "loadgen_cpu_pct_lt": 70,
+  "rps_growth_pct_lt": 2
+ },
+ "sessions": {
+  "planned": 15,
+  "recorded": 15,
+  "loadavg_before": {
+   "min": 0.65,
+   "max": 0.93
+  },
+  "started": "2026-12-13T15:52:03Z",
+  "finished": "2026-12-13T17:12:14Z"
+ },
+ "paths": {
+  "gate_401": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 99.6,
+    "max": 99.7
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.48,
+    "max": 49.81
+   },
+   "rps_growth_pct": {
+    "min": -0.35,
+    "max": 0.28
+   },
+   "rps": {
+    "min": 276447.5,
+    "max": 281773.3
+   },
+   "cpu_per_request_us": {
+    "min": 7.09,
+    "max": 7.22
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "gate_403": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 99.6,
+    "max": 99.75
+   },
+   "loadgen_cpu_pct": {
+    "min": 49.91,
+    "max": 50.91
+   },
+   "rps_growth_pct": {
+    "min": -0.3,
+    "max": 0.14
+   },
+   "rps": {
+    "min": 286298.6,
+    "max": 291464.9
+   },
+   "cpu_per_request_us": {
+    "min": 6.84,
+    "max": 6.98
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "gate_429": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 99.6,
+    "max": 99.7
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.33,
+    "max": 49.84
+   },
+   "rps_growth_pct": {
+    "min": -0.35,
+    "max": 0.28
+   },
+   "rps": {
+    "min": 277949.4,
+    "max": 282865.1
+   },
+   "cpu_per_request_us": {
+    "min": 7.06,
+    "max": 7.18
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "not_found_404": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 99.6,
+    "max": 99.8
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.73,
+    "max": 49.99
+   },
+   "rps_growth_pct": {
+    "min": -0.49,
+    "max": 0.3
+   },
+   "rps": {
+    "min": 280945.2,
+    "max": 285977.9
+   },
+   "cpu_per_request_us": {
+    "min": 6.98,
+    "max": 7.1
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "payload_too_large_413": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 98.75,
+    "max": 98.9
+   },
+   "loadgen_cpu_pct": {
+    "min": 68.12,
+    "max": 68.56
+   },
+   "rps_growth_pct": {
+    "min": -0.53,
+    "max": 0.43
+   },
+   "rps": {
+    "min": 93328.2,
+    "max": 94229.8
+   },
+   "cpu_per_request_us": {
+    "min": 20.78,
+    "max": 20.98
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "malformed_400": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 98.74,
+    "max": 98.9
+   },
+   "loadgen_cpu_pct": {
+    "min": 69.17,
+    "max": 69.71
+   },
+   "rps_growth_pct": {
+    "min": -0.24,
+    "max": 0.22
+   },
+   "rps": {
+    "min": 95856.7,
+    "max": 96785.5
+   },
+   "cpu_per_request_us": {
+    "min": 20.2,
+    "max": 20.43
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  }
+ },
+ "denominators": {
+  "keep_alive": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 99.6,
+    "max": 99.8
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.64,
+    "max": 49.83
+   },
+   "rps_growth_pct": {
+    "min": -0.45,
+    "max": 0.08
+   },
+   "rps": {
+    "min": 281313.2,
+    "max": 285444.9
+   },
+   "cpu_per_request_us": {
+    "min": 6.99,
+    "max": 7.1
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  },
+  "reconnect_each": {
+   "n": 15,
+   "saturated": 15,
+   "usable": 15,
+   "server_cpu_pct": {
+    "min": 98.74,
+    "max": 98.9
+   },
+   "loadgen_cpu_pct": {
+    "min": 68.41,
+    "max": 68.97
+   },
+   "rps_growth_pct": {
+    "min": -0.26,
+    "max": 0.11
+   },
+   "rps": {
+    "min": 94463.4,
+    "max": 95080.1
+   },
+   "cpu_per_request_us": {
+    "min": 20.59,
+    "max": 20.74
+   },
+   "errors_max": 0,
+   "cpu_condition_met": 15,
+   "unmet": {}
+  }
+ },
+ "by_arm": {
+  "base": {
+   "sessions": 3,
+   "usable": 18,
+   "n": 18,
+   "server_cpu_pct": {
+    "min": 98.74,
+    "max": 99.8
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.48,
+    "max": 69.71
+   }
+  },
+  "base-aa": {
+   "sessions": 3,
+   "usable": 18,
+   "n": 18,
+   "server_cpu_pct": {
+    "min": 98.8,
+    "max": 99.75
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.73,
+    "max": 69.67
+   }
+  },
+  "derived-flags": {
+   "sessions": 3,
+   "usable": 18,
+   "n": 18,
+   "server_cpu_pct": {
+    "min": 98.75,
+    "max": 99.8
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.64,
+    "max": 69.67
+   }
+  },
+  "sync-direct": {
+   "sessions": 3,
+   "usable": 18,
+   "n": 18,
+   "server_cpu_pct": {
+    "min": 98.74,
+    "max": 99.75
+   },
+   "loadgen_cpu_pct": {
+    "min": 48.33,
+    "max": 69.61
+   }
+  },
+  "s3-time": {
+   "sessions": 3,
+   "usable": 18,
+   "n": 18,
+   "server_cpu_pct": {
+    "min": 98.74,
+    "max": 99.8
+   },
+   "loadgen_cpu_pct": {
+    "min": 49.43,
+    "max": 69.56
+   }
+  }
+ },
+ "overall": {
+  "usable": 90,
+  "total": 90,
+  "all_cpu_conditions_met": true,
+  "missing": {},
+  "violations": [],
+  "server_cpu_pct_min": 98.74,
+  "loadgen_cpu_pct_max": 69.71,
+  "loadgen_margin_pt": 0.29
+ },
+ "sessions_detail": [
+  {
+   "session": 0,
+   "arm": "sync-direct",
+   "round": 0,
+   "loadavg_before": 0.74,
+   "started": "2026-12-13T15:52:03Z",
+   "finished": "2026-12-13T15:55:32Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281799.7,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.23,
+     "rps_growth_pct": -0.14,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94482.3,
+     "cpu_per_request_us": 20.71,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.84,
+     "loadgen_cpu_pct": 68.41,
+     "rps_growth_pct": -0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 277622.6,
+     "cpu_per_request_us": 7.19,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 48.96,
+     "rps_growth_pct": -0.13,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 286896.1,
+     "cpu_per_request_us": 6.96,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.93,
+     "rps_growth_pct": -0.28,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278376.8,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 48.98,
+     "rps_growth_pct": -0.32,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281932.1,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.46,
+     "rps_growth_pct": -0.25,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93352.6,
+     "cpu_per_request_us": 20.96,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.12,
+     "rps_growth_pct": -0.53,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 95856.7,
+     "cpu_per_request_us": 20.42,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.36,
+     "rps_growth_pct": 0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 1,
+   "arm": "derived-flags",
+   "round": 0,
+   "loadavg_before": 0.93,
+   "started": "2026-12-13T15:57:28Z",
+   "finished": "2026-12-13T16:00:57Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282907.3,
+     "cpu_per_request_us": 7.04,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 48.64,
+     "rps_growth_pct": -0.3,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94565.1,
+     "cpu_per_request_us": 20.72,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 68.54,
+     "rps_growth_pct": 0.02,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 277914,
+     "cpu_per_request_us": 7.18,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 49.06,
+     "rps_growth_pct": -0.17,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 288591.4,
+     "cpu_per_request_us": 6.92,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.31,
+     "rps_growth_pct": -0.01,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279965.2,
+     "cpu_per_request_us": 7.13,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.04,
+     "rps_growth_pct": -0.03,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 283958.2,
+     "cpu_per_request_us": 7.03,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.48,
+     "rps_growth_pct": 0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93886.8,
+     "cpu_per_request_us": 20.85,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.75,
+     "loadgen_cpu_pct": 68.34,
+     "rps_growth_pct": -0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96551.3,
+     "cpu_per_request_us": 20.28,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 69.61,
+     "rps_growth_pct": -0.02,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 2,
+   "arm": "s3-time",
+   "round": 0,
+   "loadavg_before": 0.86,
+   "started": "2026-12-13T16:02:57Z",
+   "finished": "2026-12-13T16:06:26Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 284903.8,
+     "cpu_per_request_us": 7,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 49.83,
+     "rps_growth_pct": -0.09,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94837.5,
+     "cpu_per_request_us": 20.66,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 68.84,
+     "rps_growth_pct": -0.01,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281773.3,
+     "cpu_per_request_us": 7.09,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.43,
+     "rps_growth_pct": 0.28,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 291464.9,
+     "cpu_per_request_us": 6.84,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.89,
+     "rps_growth_pct": 0.13,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282865.1,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.79,
+     "rps_growth_pct": 0.28,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 285977.9,
+     "cpu_per_request_us": 6.98,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.99,
+     "rps_growth_pct": -0.05,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94217.2,
+     "cpu_per_request_us": 20.78,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.47,
+     "rps_growth_pct": -0.3,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96732.9,
+     "cpu_per_request_us": 20.23,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.22,
+     "rps_growth_pct": -0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 3,
+   "arm": "base",
+   "round": 0,
+   "loadavg_before": 0.81,
+   "started": "2026-12-13T16:08:26Z",
+   "finished": "2026-12-13T16:11:55Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282481,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.19,
+     "rps_growth_pct": -0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94762.2,
+     "cpu_per_request_us": 20.66,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.59,
+     "rps_growth_pct": -0.11,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278219.4,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.21,
+     "rps_growth_pct": -0.14,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287051.8,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.99,
+     "rps_growth_pct": -0.28,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279178.2,
+     "cpu_per_request_us": 7.15,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.01,
+     "rps_growth_pct": -0.35,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281609.1,
+     "cpu_per_request_us": 7.09,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.26,
+     "rps_growth_pct": -0.46,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94103.6,
+     "cpu_per_request_us": 20.8,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 68.49,
+     "rps_growth_pct": 0.14,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96568,
+     "cpu_per_request_us": 20.28,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.71,
+     "rps_growth_pct": 0.19,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 4,
+   "arm": "base-aa",
+   "round": 0,
+   "loadavg_before": 0.65,
+   "started": "2026-12-13T16:13:55Z",
+   "finished": "2026-12-13T16:17:24Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282884.7,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.75,
+     "loadgen_cpu_pct": 49.34,
+     "rps_growth_pct": 0.08,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94469.3,
+     "cpu_per_request_us": 20.74,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 68.62,
+     "rps_growth_pct": -0.26,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278144.3,
+     "cpu_per_request_us": 7.18,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.18,
+     "rps_growth_pct": 0.03,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287237.6,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.99,
+     "rps_growth_pct": -0.04,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279254.7,
+     "cpu_per_request_us": 7.15,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.34,
+     "rps_growth_pct": -0.12,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281573.4,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 48.73,
+     "rps_growth_pct": -0.49,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93916.5,
+     "cpu_per_request_us": 20.86,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.84,
+     "loadgen_cpu_pct": 68.47,
+     "rps_growth_pct": -0.08,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96321.4,
+     "cpu_per_request_us": 20.32,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.84,
+     "loadgen_cpu_pct": 69.61,
+     "rps_growth_pct": 0,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 5,
+   "arm": "sync-direct",
+   "round": 1,
+   "loadavg_before": 0.79,
+   "started": "2026-12-13T16:19:24Z",
+   "finished": "2026-12-13T16:22:53Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281716.1,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 49.04,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94517.7,
+     "cpu_per_request_us": 20.69,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.74,
+     "loadgen_cpu_pct": 68.52,
+     "rps_growth_pct": -0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 276447.5,
+     "cpu_per_request_us": 7.22,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 48.96,
+     "rps_growth_pct": -0.35,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287172.9,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.75,
+     "loadgen_cpu_pct": 50.44,
+     "rps_growth_pct": -0.26,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278070.3,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 48.33,
+     "rps_growth_pct": -0.21,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281547.5,
+     "cpu_per_request_us": 7.09,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.14,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93577,
+     "cpu_per_request_us": 20.91,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.84,
+     "loadgen_cpu_pct": 68.17,
+     "rps_growth_pct": -0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96073.7,
+     "cpu_per_request_us": 20.37,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 69.19,
+     "rps_growth_pct": 0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 6,
+   "arm": "s3-time",
+   "round": 1,
+   "loadavg_before": 0.85,
+   "started": "2026-12-13T16:24:53Z",
+   "finished": "2026-12-13T16:28:22Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 285437.6,
+     "cpu_per_request_us": 6.99,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.69,
+     "rps_growth_pct": 0.08,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94876.1,
+     "cpu_per_request_us": 20.63,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.69,
+     "rps_growth_pct": 0.02,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 280900.8,
+     "cpu_per_request_us": 7.1,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.59,
+     "rps_growth_pct": -0.04,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 290564.8,
+     "cpu_per_request_us": 6.86,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 50.38,
+     "rps_growth_pct": -0.11,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282372.4,
+     "cpu_per_request_us": 7.07,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.73,
+     "rps_growth_pct": 0.04,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 285584.9,
+     "cpu_per_request_us": 6.99,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.91,
+     "rps_growth_pct": 0.3,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93791.4,
+     "cpu_per_request_us": 20.88,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.41,
+     "rps_growth_pct": 0,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96279.3,
+     "cpu_per_request_us": 20.33,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 69.56,
+     "rps_growth_pct": -0.12,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 7,
+   "arm": "base",
+   "round": 1,
+   "loadavg_before": 0.79,
+   "started": "2026-12-13T16:30:22Z",
+   "finished": "2026-12-13T16:33:51Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282094.9,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.8,
+     "loadgen_cpu_pct": 49.24,
+     "rps_growth_pct": 0.01,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94517.3,
+     "cpu_per_request_us": 20.71,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 68.66,
+     "rps_growth_pct": -0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 276937.9,
+     "cpu_per_request_us": 7.2,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 48.48,
+     "rps_growth_pct": -0.25,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 286458.2,
+     "cpu_per_request_us": 6.97,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.91,
+     "rps_growth_pct": -0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 277949.4,
+     "cpu_per_request_us": 7.18,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.14,
+     "rps_growth_pct": -0.2,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 280945.2,
+     "cpu_per_request_us": 7.1,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.01,
+     "rps_growth_pct": -0.37,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93608.3,
+     "cpu_per_request_us": 20.91,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 68.34,
+     "rps_growth_pct": -0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 95922.1,
+     "cpu_per_request_us": 20.43,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 69.52,
+     "rps_growth_pct": -0.24,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 8,
+   "arm": "base-aa",
+   "round": 1,
+   "loadavg_before": 0.8,
+   "started": "2026-12-13T16:35:51Z",
+   "finished": "2026-12-13T16:39:20Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281814.2,
+     "cpu_per_request_us": 7.09,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.23,
+     "rps_growth_pct": -0.17,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94463.4,
+     "cpu_per_request_us": 20.74,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.56,
+     "rps_growth_pct": 0.11,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 277545.1,
+     "cpu_per_request_us": 7.19,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.14,
+     "rps_growth_pct": -0.21,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 286650.9,
+     "cpu_per_request_us": 6.97,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.19,
+     "rps_growth_pct": -0.16,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278587.2,
+     "cpu_per_request_us": 7.16,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.23,
+     "rps_growth_pct": -0.25,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281393.9,
+     "cpu_per_request_us": 7.09,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.09,
+     "rps_growth_pct": -0.3,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93328.2,
+     "cpu_per_request_us": 20.98,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 68.16,
+     "rps_growth_pct": 0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 95892,
+     "cpu_per_request_us": 20.41,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.8,
+     "loadgen_cpu_pct": 69.42,
+     "rps_growth_pct": 0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 9,
+   "arm": "derived-flags",
+   "round": 1,
+   "loadavg_before": 0.75,
+   "started": "2026-12-13T16:41:20Z",
+   "finished": "2026-12-13T16:44:49Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 283197.1,
+     "cpu_per_request_us": 7.04,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.26,
+     "rps_growth_pct": -0.21,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94604.3,
+     "cpu_per_request_us": 20.7,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.61,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278382.6,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.08,
+     "rps_growth_pct": -0.09,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287664,
+     "cpu_per_request_us": 6.94,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.13,
+     "rps_growth_pct": 0.08,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279698.4,
+     "cpu_per_request_us": 7.13,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.39,
+     "rps_growth_pct": -0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 283597.4,
+     "cpu_per_request_us": 7.04,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.36,
+     "rps_growth_pct": -0.07,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93759.1,
+     "cpu_per_request_us": 20.88,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.24,
+     "rps_growth_pct": -0.16,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96151.4,
+     "cpu_per_request_us": 20.36,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.37,
+     "rps_growth_pct": 0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 10,
+   "arm": "sync-direct",
+   "round": 2,
+   "loadavg_before": 0.8,
+   "started": "2026-12-13T16:46:49Z",
+   "finished": "2026-12-13T16:50:18Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281313.2,
+     "cpu_per_request_us": 7.1,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.13,
+     "rps_growth_pct": -0.45,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94643.5,
+     "cpu_per_request_us": 20.71,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 68.59,
+     "rps_growth_pct": 0.11,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 276455.5,
+     "cpu_per_request_us": 7.22,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 48.81,
+     "rps_growth_pct": -0.31,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 286298.6,
+     "cpu_per_request_us": 6.98,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.16,
+     "rps_growth_pct": -0.3,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278061.9,
+     "cpu_per_request_us": 7.18,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.04,
+     "rps_growth_pct": -0.25,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 281941.2,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.26,
+     "rps_growth_pct": -0.12,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93983.6,
+     "cpu_per_request_us": 20.83,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.34,
+     "rps_growth_pct": 0,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96426.5,
+     "cpu_per_request_us": 20.3,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.75,
+     "loadgen_cpu_pct": 69.61,
+     "rps_growth_pct": -0.11,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 11,
+   "arm": "base",
+   "round": 2,
+   "loadavg_before": 0.72,
+   "started": "2026-12-13T16:52:18Z",
+   "finished": "2026-12-13T16:55:47Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282089,
+     "cpu_per_request_us": 7.08,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.09,
+     "rps_growth_pct": -0.14,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94567.6,
+     "cpu_per_request_us": 20.72,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.61,
+     "rps_growth_pct": 0.05,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 277827.1,
+     "cpu_per_request_us": 7.19,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 48.96,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287131,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.93,
+     "rps_growth_pct": -0.16,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279809.7,
+     "cpu_per_request_us": 7.14,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.29,
+     "rps_growth_pct": -0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282653.3,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.43,
+     "rps_growth_pct": 0.2,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94088.8,
+     "cpu_per_request_us": 20.82,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.39,
+     "rps_growth_pct": 0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96297,
+     "cpu_per_request_us": 20.31,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.74,
+     "loadgen_cpu_pct": 69.29,
+     "rps_growth_pct": -0.19,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 12,
+   "arm": "base-aa",
+   "round": 2,
+   "loadavg_before": 0.81,
+   "started": "2026-12-13T16:57:47Z",
+   "finished": "2026-12-13T17:01:16Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282513.9,
+     "cpu_per_request_us": 7.07,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.75,
+     "loadgen_cpu_pct": 49.24,
+     "rps_growth_pct": -0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94816,
+     "cpu_per_request_us": 20.66,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.54,
+     "rps_growth_pct": 0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278340.9,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.33,
+     "rps_growth_pct": -0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287153.4,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 50.36,
+     "rps_growth_pct": -0.19,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279596,
+     "cpu_per_request_us": 7.14,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.65,
+     "loadgen_cpu_pct": 49.19,
+     "rps_growth_pct": -0.12,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282885.9,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.54,
+     "rps_growth_pct": -0.17,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 93935.1,
+     "cpu_per_request_us": 20.85,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.84,
+     "loadgen_cpu_pct": 68.51,
+     "rps_growth_pct": -0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96701.6,
+     "cpu_per_request_us": 20.24,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.67,
+     "rps_growth_pct": 0,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 13,
+   "arm": "derived-flags",
+   "round": 2,
+   "loadavg_before": 0.73,
+   "started": "2026-12-13T17:03:16Z",
+   "finished": "2026-12-13T17:06:45Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 283398.5,
+     "cpu_per_request_us": 7.05,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.8,
+     "loadgen_cpu_pct": 49.36,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94760.6,
+     "cpu_per_request_us": 20.65,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.64,
+     "rps_growth_pct": -0.09,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 278252.3,
+     "cpu_per_request_us": 7.17,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.14,
+     "rps_growth_pct": 0.04,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 287416.7,
+     "cpu_per_request_us": 6.95,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 50.14,
+     "rps_growth_pct": -0.26,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 279843.4,
+     "cpu_per_request_us": 7.13,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.21,
+     "rps_growth_pct": -0.1,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 283613.7,
+     "cpu_per_request_us": 7.03,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.36,
+     "rps_growth_pct": -0.18,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94229.8,
+     "cpu_per_request_us": 20.79,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.9,
+     "loadgen_cpu_pct": 68.42,
+     "rps_growth_pct": 0.16,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96632.1,
+     "cpu_per_request_us": 20.25,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 69.67,
+     "rps_growth_pct": 0.01,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  },
+  {
+   "session": 14,
+   "arm": "s3-time",
+   "round": 2,
+   "loadavg_before": 0.81,
+   "started": "2026-12-13T17:08:45Z",
+   "finished": "2026-12-13T17:12:14Z",
+   "accept_loop_thread": "tokio-rt-worker",
+   "paths": [
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 285444.9,
+     "cpu_per_request_us": 6.99,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.83,
+     "rps_growth_pct": 0.08,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "healthy",
+     "metric": "M1",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 95080.1,
+     "cpu_per_request_us": 20.59,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": null,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.97,
+     "rps_growth_pct": 0.01,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_401",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 280725.5,
+     "cpu_per_request_us": 7.11,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.81,
+     "rps_growth_pct": 0.06,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_403",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 290978.1,
+     "cpu_per_request_us": 6.87,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.75,
+     "loadgen_cpu_pct": 50.91,
+     "rps_growth_pct": 0.14,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "gate_429",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 282662.8,
+     "cpu_per_request_us": 7.06,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 49.84,
+     "rps_growth_pct": 0.15,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "not_found_404",
+     "metric": "M5",
+     "lifetime": "keep_alive",
+     "connections": 256,
+     "rps": 285110.2,
+     "cpu_per_request_us": 7,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 99.8,
+     "loadgen_cpu_pct": 49.88,
+     "rps_growth_pct": -0.19,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "payload_too_large_413",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 94205.9,
+     "cpu_per_request_us": 20.78,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.85,
+     "loadgen_cpu_pct": 68.56,
+     "rps_growth_pct": 0.43,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    },
+    {
+     "path": "malformed_400",
+     "metric": "M5",
+     "lifetime": "reconnect_each",
+     "connections": 256,
+     "rps": 96785.5,
+     "cpu_per_request_us": 20.2,
+     "saturated": true,
+     "unsaturated_reasons": [],
+     "denominator_saturated": true,
+     "server_cpu_pct": 98.74,
+     "loadgen_cpu_pct": 69.17,
+     "rps_growth_pct": 0.22,
+     "errors": 0,
+     "thresholds": {
+      "server_cpu": 95,
+      "loadgen_cpu": 70,
+      "rps_growth": 2
+     }
+    }
+   ]
+  }
+ ],
+ "notes": {
+  "conclusion": [
+   "#1202 の受け入れ条件の最後（M5 だけの GCP smoke）は満たした。5 系統 x 3 ラウンド = 15 セッションの全経路（413・400・gate 3 経路・404）と分母 2 種が、サーバ CPU >= 95% かつ負荷生成 CPU < 70% で、4 条件（RPS の伸び・エラー 0 を含む）の飽和も全件で成立した。",
+   "ただし余裕は薄い。400 の負荷生成 CPU は 15 セッションで 69.17〜69.71%（中央付近 69.5%、ばらつきは約 0.2 ポイント）で、本番の M5（50 セッション）では 70% に届くセッションが出うる（5 節）。",
+   "smoke の準備で道具の不具合を 1 件見つけて直した: build-arms.sh が BASE の木の benches/reject（変更前の accept ループ）で腕の reject-server を作っており、#1205 の変更が腕に入らなかった（4 節）。"
+  ],
+  "sections": [
+   [
+    "4. 見つけて直した道具の不具合",
+    [
+     "build-arms.sh は BASE（derived-flags/BASE、#1205 より前の commit）を git archive してから腕をビルドするため、M5 のハーネス benches/reject も BASE のものになっていた。#1205 の変更（accept ループを worker に載せる）は腕の reject-server に入らず、そのまま本番を回すと変更前の M5 を測ることになっていた。",
+     "直し方: benches/reject をハーネスの commit（HEAD）のもので置き換え、その commit と tree を腕の断片（reject_src）に記録する。finalize は全腕の reject_src が一致することを検査する。回帰テスト（scripts/tests/run-bench-s3-measure-tests.sh の 3 件）は修正前のコードで失敗することを確かめた。",
+     "README の M5 だけの smoke の手順（bench-reject.sh を 1 つの腕で RUNS=3 で呼ぶ）は、本番の M5 と子の条件が違い、CPU が RUNS の中央値にまとめられてセッションごとの値が見えないため、m5-smoke.sh に置き換えた（セルフテストは scripts/tests/run-bench-s3-m5-smoke-tests.sh）。",
+     "今回の全セッションで、サーバの起動時の出力が accept loop thread: tokio-rt-worker だった（m5-smoke.sh が毎セッション検査する）。"
+    ]
+   ],
+   [
+    "5. 70% の余裕と本番への申し送り",
+    [
+     "余裕の最小は 400 の 0.29 ポイント（次いで分母 healthy reconnect_each が 1.03 ポイント、413 が 1.44 ポイント）。gate 系・404 は約 49% で余裕が大きい。",
+     "400 の 15 値（69.17〜69.71%）から見ると、本番の 50 セッションでは最大値が 70% 付近まで寄る見込みで、超えるセッションが数件出る可能性は否定できない。超えたセッションの 400 は未飽和になり、その腕の 400 の CPU/req は非退行の評価から外れる（閾値は変えない）。",
+     "割り当ての見直し案（本 smoke では条件を満たしたため、実施はしない）: c3-standard-8 ではサーバ 1 物理コア（cpu 0,4）が最小で、負荷生成はすでに残り 3 物理コア全部（L / S = 3）を使っている。物理コア単位のまま負荷生成を増やす余地はない。",
+     "本番で 70% 超が出た場合の次善は、(a) サーバ 8 vCPU 固定の承認範囲（#1076）を見直して負荷生成側だけ大きい構成にするか、(b) 400・413 の比較を 70% 超のセッションを除いた有効数で評価し、有効数が予定に満たなければ判定不能（保留）と明記する、のどちらか。(a) は承認と費用の再計算が要り、(b) は既存の規則（未飽和は使わない）の範囲内で、道具の変更は要らない。先に (b) で本番を回し、有効数が足りないときに (a) を判断するのを推す。",
+     "変更前の M5（再 smoke・診断の base）と本結果は混ぜない（冒頭の注記のとおり）。"
+    ]
+   ],
+   [
+    "6. 時間・費用・後始末",
+    [
+     "時間: Cloud Router の作成から後始末の確認まで約 97 分（15:42〜17:18 UTC）。内訳は VM の作成と未使用の負荷生成 VM の削除 約 3 分、prepare 約 2 分、腕 4 本のビルド 267 秒、計測 15 セッション 約 80 分（1 セッション約 5.3 分、静穏待ちを含む）、回収と照合 約 1 分、削除と確認 約 1 分。",
+     "VM の稼働: サーバ VM 約 96 分、未使用の負荷生成 VM 約 2.5 分。Cloud NAT 約 96 分。BENCH_GCP_MAX_RUN_DURATION は 2h（自動削除の予定時刻はジョブ終了の約 25 分後で、使わずに済んだ）。",
+     "費用（概算）: 道具の安全側単価（0.08 USD/vCPU-時）で VM 約 1.05 USD、Cloud NAT は 0.1 USD 未満の見込みで、合計 1.1 USD 前後。事前の見積りは道具の安全側で 2.64 USD（上限 10 USD）。目安の 1 USD 未満はわずかに超えた可能性がある（M5 15 セッションに約 80 分かかるため）。請求の確定値は未確認。",
+     "後始末: 回収（VM での梱包と手元の sha256 の照合）の後、VM、Cloud NAT、Cloud Router の順に削除し、instances・disks・addresses・resource-policies・routers の 5 種がすべて 0 件（各一覧の終了コード 0・エラー出力なし）であることを確かめた。ネットワーク・サブネット・ファイアウォールは残した。",
+     "認証: 手元のループで 10 分ごとに gcloud auth print-access-token を確かめ、10 回すべて成功した。計測は detach で走らせ、ssh は握っていない。"
+    ]
+   ]
+  ]
+ }
+}
