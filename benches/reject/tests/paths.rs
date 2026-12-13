@@ -136,3 +136,23 @@ async fn healthy_with_connection_close_is_closed_by_server() {
     r.check(200, b"OK", "healthy");
     assert!(r.head.close);
 }
+
+/// accept ループが main スレッドではなく tokio の worker 上で回る（#1202）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_loop_runs_on_worker_thread() {
+    let main_name = std::thread::current().name().map(str::to_owned);
+    let bound = Server::new()
+        .gate(TestRejectGate)
+        .handler(HealthHandler)
+        .bind("127.0.0.1:0")
+        .await
+        .unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = tokio::spawn(reject_bench::run_on_worker(bound.run(), move |name| {
+        let _ = tx.send(name.map(str::to_owned));
+    }));
+    let name = rx.await.unwrap().expect("worker スレッドは名前を持つ");
+    assert!(name.contains("worker"), "{name}");
+    assert_ne!(Some(name), main_name);
+    handle.abort();
+}
