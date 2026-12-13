@@ -403,6 +403,28 @@ mkdir -p "${V}/rj"; ln -s "${V}/victim/f" "${V}/rj/result.json"
 bash "${ROOT}/benches/bench-reject.sh" --assemble "${TMP}/go/sessions.jsonl" "${V}/rj" >/dev/null 2>&1 && ng "bench-reject: 出力先の symlink を拒否しない" || ok "bench-reject: 出力先配下の symlink を拒否する"
 check "bench-reject: symlink 先が書き換わらない" unchanged "${V}/victim/f"
 
+# build-arms.sh prepare: registry のキャッシュが空の計測機でも、パッチ前に依存を取得してから
+# `cargo metadata --offline` に進む（#1107。fetch 無しでは空の CARGO_HOME で prepare が必ず失敗した）。
+# 偽の cargo は fetch が済むまで metadata --offline を失敗させ、空の registry を模す。
+FC="${TMP}/fakecargo"; mkdir -p "${FC}/bin"
+cat >"${FC}/bin/cargo" <<'FCEOF'
+#!/usr/bin/env bash
+echo "$*" >>"${FAKE_CARGO_LOG}"
+case "$1" in
+    fetch) [ "$2" = --locked ] && touch "${FAKE_CARGO_LOG}.fetched" ;;
+    metadata) [ -f "${FAKE_CARGO_LOG}.fetched" ] || { echo "offline: no matching package" >&2; exit 101; } ;;
+esac
+exit 0
+FCEOF
+chmod +x "${FC}/bin/cargo"
+if FAKE_CARGO_LOG="${FC}/log" PATH="${FC}/bin:${PATH}" bash "${BA}" arm base --stage prepare --out "${FC}/out" >/dev/null 2>&1; then
+    ok "build-arms: 空の registry でも prepare が通る"
+else
+    ng "build-arms: 空の registry で prepare が失敗する（cargo fetch が無い）"
+fi
+check "build-arms: fetch --locked が metadata --offline より先に呼ばれる" \
+    bash -c 'grep -n . "$0" | grep -E "^[0-9]+:fetch --locked$" -q && [ "$(grep -n "^fetch" "$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "^metadata" "$0" | head -1 | cut -d: -f1)" ]' "${FC}/log"
+
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck -S warning "${S3}" "${ROOT}/benches/spikes/zero-tax/s3/build-arms.sh" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"

@@ -92,6 +92,9 @@ stage_prepare() { # <arm> <patch...>
     guard "${WORK}/.s3-arm"
     echo "${arm}" >"${WORK}/.s3-arm"
     git -C "${REPO}" archive "${base}" | tar -x -C "${WORK}"
+    # 新しい計測機は registry のキャッシュが空で、後段の `cargo metadata --offline` が解決に失敗する。
+    # パッチを当てる前の BASE の Cargo.lock（--locked）どおりに依存を先に取得しておく（#1107。空の CARGO_HOME で再現）。
+    in_tree cargo fetch --locked >/dev/null || die "BASE の依存を取得できない（cargo fetch --locked）" 1
     local p pj=()
     if [ "$#" -gt 0 ]; then patch_paths_ok "$@"; fi
     for p in "$@"; do
