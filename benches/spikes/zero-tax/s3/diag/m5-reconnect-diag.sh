@@ -114,6 +114,7 @@ run_exp() {
     [ -z "${setup}" ] || "${setup}"
     log "${name}: ${path} ${lt} c=${conns} threads=${threads} env=${senv:-none} setup=${setup:-none} perf=${perf} srv=${srv}"
     echo "${srv}" >"${d}/srv_cpus.txt"
+    echo "${LG_CPUS}" >"${d}/lg_cpus.txt"
     # shellcheck disable=SC2086
     env BIND_ADDR="${ADDR}" ${senv} taskset -c "${srv}" "${BIN}/reject-server" >"${d}/server.log" 2>&1 &
     SERVER_PID=$!

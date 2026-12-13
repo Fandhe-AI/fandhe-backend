@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 import sys
 
 FIELDS = ["user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"]
@@ -19,6 +20,25 @@ def expand(lst):
         else:
             out.append(int(part))
     return sorted(set(out))
+
+
+def read_lg_cpus(d):
+    """負荷生成の CPU リスト（実験時の LG_CPUS）を生データから読む。記録がなければ失敗させる（既定値を仮定しない）。
+
+    優先順: 実験ディレクトリの lg_cpus.txt → 出力ディレクトリ（実験の 1 つ上）の env.txt の `lg_cpus=`。
+    戻り値は (CPU リスト文字列, 出典)。
+    """
+    p = os.path.join(d, "lg_cpus.txt")
+    if os.path.exists(p):
+        v = open(p).read().strip()
+        if v:
+            return v, "lg_cpus.txt"
+    p = os.path.join(os.path.dirname(os.path.abspath(d)), "env.txt")
+    if os.path.exists(p):
+        m = re.search(r"\blg_cpus=(\S+)", open(p).read())
+        if m:
+            return m.group(1), "env.txt"
+    raise SystemExit(f"{d}: 負荷生成の CPU（LG_CPUS）の記録がない（lg_cpus.txt も親の env.txt の lg_cpus= もない）")
 
 
 def read_stat(p):
@@ -113,7 +133,11 @@ def analyze(d, name):
     load = json.load(open(os.path.join(d, "load.json")))
     s0, s1 = read_stat(os.path.join(d, "stat.0")), read_stat(os.path.join(d, "stat.1"))
     allc = sorted(s0)
-    lg = [c for c in expand("1-3,5-7") if c in allc]
+    lg_spec, lg_source = read_lg_cpus(d)
+    lg = expand(lg_spec)
+    missing = [c for c in lg if c not in allc]
+    if missing or not lg or set(lg) & set(srv):
+        raise SystemExit(f"{d}: LG_CPUS={lg_spec} が不正（/proc/stat にない CPU {missing}、またはサーバの CPU {srv} と重なる）")
     idle_other = [c for c in allc if c not in srv and c not in lg]
     done = load["completed"]
     res = {
@@ -122,6 +146,9 @@ def analyze(d, name):
         "lifetime": load["lifetime"],
         "connections": load["connections"],
         "server_cpus": srv,
+        "loadgen_cpus": lg_spec,
+        "loadgen_cpu_count": len(lg),
+        "loadgen_cpus_source": lg_source,
         "rps": round(done / load["duration_s"], 1),
         "completed": done,
         "conn_errors": load["conn_errors"],
@@ -133,13 +160,13 @@ def analyze(d, name):
     }
     if idle_other:
         res["other_cores"] = pct_breakdown(s0, s1, idle_other)
-    # 負荷生成プロセス（ハーネスの loadgen_cpu_pct と同じ定義: jiffies / (elapsed x 実効スレッド数)）
+    # 負荷生成プロセス（ハーネスの loadgen_cpu_pct と同じ定義: jiffies / (elapsed x 負荷生成の CPU 数)）
     if load.get("cpu_jiffies") is not None:
-        res["loadgen_proc_pct_of_6cpu"] = round(load["cpu_jiffies"] / 100 / (load["elapsed_s"] * len(lg)) * 100, 2)
+        res["loadgen_proc_pct"] = round(load["cpu_jiffies"] / 100 / (load["elapsed_s"] * len(lg)) * 100, 2)
     t0, t1 = read_threads(os.path.join(d, "threads.0")), read_threads(os.path.join(d, "threads.1"))
     sj = sum(t1[k]["jiffies"] - t0[k]["jiffies"] for k in t1 if k in t0)
     res["server_proc_cpu_us_per_req"] = round(sj / 100 / done * 1e6, 3) if done else None
-    res["server_threads"] = [
+    res["server_active_threads"] = [
         {
             "comm": t1[k]["comm"],
             "jiffies": t1[k]["jiffies"] - t0[k]["jiffies"],
@@ -151,7 +178,7 @@ def analyze(d, name):
         if k in t0 and (t1[k]["jiffies"] - t0[k]["jiffies"]) > 0
     ]
     st0, st1 = read_status(os.path.join(d, "status.0")), read_status(os.path.join(d, "status.1"))
-    res["server_threads_n"] = st1.get("Threads")
+    res["server_threads_n"] = st1["Threads"]
     res["vol_ctxsw_per_req"] = round((st1["voluntary_ctxt_switches"] - st0["voluntary_ctxt_switches"]) / done, 4) if done else None
     res["nonvol_ctxsw_per_req"] = round((st1["nonvoluntary_ctxt_switches"] - st0["nonvoluntary_ctxt_switches"]) / done, 4) if done else None
     # softirq・割り込み（リクエストあたり、サーバのコア / 負荷生成のコア別）
@@ -198,7 +225,7 @@ def main():
     for r in rows:
         s, l = r["server_cores"], r["loadgen_cores"]
         print(
-            f"{r['name']:24} {r['rps']:8.0f} {s['busy']:8.2f} {s['idle']:8.2f} {s['steal']:7.2f} {s['softirq']:8.2f} {l['busy']:7.2f} {l['idle']:7.2f} {l['softirq']:7.2f} {r.get('loadgen_proc_pct_of_6cpu', 0):6.1f} {r['server_proc_cpu_us_per_req']:7.2f} {r['vol_ctxsw_per_req']:6.3f} {r['conn_errors']:5d}"
+            f"{r['name']:24} {r['rps']:8.0f} {s['busy']:8.2f} {s['idle']:8.2f} {s['steal']:7.2f} {s['softirq']:8.2f} {l['busy']:7.2f} {l['idle']:7.2f} {l['softirq']:7.2f} {r.get('loadgen_proc_pct', 0):6.1f} {r['server_proc_cpu_us_per_req']:7.2f} {r['vol_ctxsw_per_req']:6.3f} {r['conn_errors']:5d}"
         )
 
 

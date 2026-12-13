@@ -38,7 +38,8 @@
 ### 2.1 主な実験（接続 256、サーバ cpu 0,4）
 
 サーバ CPU = サーバのコアの /proc/stat の busy（user+nice+system+irq+softirq、`bench-reject.sh` の server_cpu_pct と同じ定義）。負荷生成（コア）は負荷生成のコアの busy、
-負荷生成（proc）は `reject-load` の utime+stime /(経過秒 x 6)（ハーネスの loadgen_cpu_pct とほぼ同じ定義）。main の割合はサーバの CPU のうち main スレッドの分。
+負荷生成（proc）は `reject-load` の utime+stime /(経過秒 x 負荷生成の CPU 数。この実験では 6)（ハーネスの loadgen_cpu_pct とほぼ同じ定義）。main の割合はサーバの CPU のうち main スレッドの分。正本 JSON の `server_threads` は総スレッド数（`/proc/<pid>/status` の Threads。main + worker 2 本 = 3、`TOKIO_WORKER_THREADS` や spawn でも CPU を使わない main を含む）。
+負荷生成の CPU 数・集計対象は、各実験の `LG_CPUS` の記録（`lg_cpus.txt`、古い生データは出力ディレクトリの `env.txt` の `lg_cpus=`）から取り、記録がなければ集計は失敗する。
 
 | 実験 | 回数 | RPS | サーバ CPU % | うち softirq | idle % | 負荷生成（コア）% | 負荷生成（proc）% | CPU/req (us) | main の割合 % |
 |---|---:|---:|---|---:|---|---|---|---|---:|
@@ -170,7 +171,7 @@
 - c3-standard-8・サーバ 1 物理コアの条件での結果。サーバのコアを増やすと受け渡しの空きの出方は変わりうる。
 - **コミットしたスクリプトは、この形では実行していない**。VM を消した後に次を直した（計測の手順・実験の内容は同じ）: 環境の記録の前にスクリプトを cpu 7 に固定していたため `nproc` が 1 と記録された
   （記録の後に固定するよう変更）、出力の tar の置き場所、spawn のスクリプトから診断スクリプトを呼ぶ経路、spawn のスクリプトで書き換えた source をビルド失敗時にも戻す trap、まとめの tar から
-  診断ごとの tar を除くこと。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
+  診断ごとの tar を除くこと。さらに、実験ごとに `lg_cpus.txt`（実際の `LG_CPUS`）を記録するようにした（今回の生データには無く、各出力の `env.txt` の `lg_cpus=1-3,5-7` を使った）。shellcheck は通している。集計（`m5-reconnect-analyze.py`）と JSON の組み立て（`m5-reconnect-report-json.py`）は、手元の生データで正本 JSON と同じ出力になることを確かめた。
 
 ## 7. 再現の手順
 
