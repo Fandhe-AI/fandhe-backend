@@ -88,7 +88,7 @@ BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
 
 状態は VM の `~/detached/<名前>/`（`pid`・`started`・`out.log`・終了後に `rc`・`finished`）に残り、同じ名前のジョブが残っていれば `detach` は拒否する。
 S3 での使い方は `benches/spikes/zero-tax/s3/README.md`「本番を 3 回の VM 実行に分ける」。オフラインのセルフテスト（偽の gcloud で ssh が出力を握らないことまで検査）は
-`scripts/tests/run-bench-s3-handoff-tests.sh`。**実機では未確認**: IAP 越しの `get` にかかる時間・自己削除（`--max-run-duration`）との競合。
+`scripts/tests/run-bench-s3-handoff-tests.sh`。IAP 越しの `get` は実機で 11〜12 MB の tar を含む回収が約 10 秒だった（`benches/reports/issue1107-s3-resmoke.md`）。**実機では未確認**: 自己削除（`--max-run-duration`）との競合。
 
 ## 確実な停止（多段）
 

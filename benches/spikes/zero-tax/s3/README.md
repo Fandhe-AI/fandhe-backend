@@ -93,6 +93,8 @@ S = 2・L = 6（L / S = 3）が条件を満たす唯一の整数解に近く（S
 2. それでも足りなければ C（同系統で vCPU を増やす。費用の上限を再計算してから）。
 3. B は `bench-reject.sh` のリモート対応が要るため最後。
 
+**A の実機確認の結果（再 smoke、`benches/reports/issue1107-s3-resmoke.md`）**: gate 3 経路と 404 は全セッションで飽和した（サーバ CPU 約 99.7%・負荷生成約 50%）。413・400（reconnect_each）はサーバ CPU が約 94.5% で止まって未飽和だった。負荷生成 CPU は約 65% で条件を満たしており、上の 1〜3（負荷生成の能力不足への対処）の前提に当たらない。次の一手は同レポートの 0.2 節。
+
 M5 の飽和判定の閾値（95% / 70%）は変えない。`reject-server` のワーカ数は taskset の CPU 数に追従する（`bench-reject.sh` の `eff_threads` は負荷生成側の CPU 数）。
 サーバを 1 物理コア（2 vCPU）に置くと M5 の絶対 RPS は下がるが、M5 は項目間の相対比較であり、基準腕も同じ条件で測るため比は保たれる想定（これも実機未確認）。
 
@@ -194,7 +196,7 @@ bash $S3/s3-measure.sh analyze --run-dir "$KEEP/run" --out benches/reports/issue
   別の VM かどうかは `boot_id` の sha256 先頭 16 桁（`runs[].boot`）で見分ける。別の VM での最初の `resume` には `--next-run` が要り（`s3-vm.sh next` が付ける）、
   同じ VM に付けた場合・付け忘れた場合はどちらも拒否する。`meta.json` の `runs[]` に実行ごとの env-manifest・CPU トポロジの短縮ハッシュ・環境が残る。
 - 限界: 実行ごとに別の VM・物理ホストになり、「同じ VM での相対比較」の前提が崩れる。実行間の差は `MDE_run` に混ざって検出できない。ラウンド（全腕 1 回ずつ）を 1 つの実行の中に収めるのはそのためで、
-  実行をまたぐのは M1/M3 と M5 の境（実行 2）だけにする。別の VM でのバイナリの動作・IAP 越しの回収時間・自己期限の余裕は、実機では未確認。
+  実行をまたぐのは M1/M3 と M5 の境（実行 2）だけにする。別の VM でのバイナリの動作・IAP 越しの回収時間・自己期限の余裕は、再 smoke（2 回の VM 実行）で確認した（tar は 11〜12 MB、collect は約 10 秒、ジョブ終了時の VM の残り寿命は 80 分以上。`benches/reports/issue1107-s3-resmoke.md` 0.3 節）。
 - オフラインのセルフテスト: `bash scripts/tests/run-bench-s3-handoff-tests.sh`（偽の gcloud で 3 つの VM を通す。持ち越し・再開・回収・照合・拒否）
 
 ## 検査と限界
