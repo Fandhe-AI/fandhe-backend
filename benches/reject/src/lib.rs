@@ -268,6 +268,30 @@ pub fn is_loopback_addr(addr: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// accept ループ（`fut`）を tokio の worker に載せて待つ。
+///
+/// `#[tokio::main]` の本体で直接 `.await` すると main スレッドで回り、接続を毎回張り直す経路では
+/// main と worker の受け渡しで vCPU が空く（#1202）。`on_thread` には worker 上で最初に
+/// 実行された時点のスレッド名を渡す（起動時の確認・テスト用）。
+/// `fut` の panic は呼び出し側へそのまま伝播し、エラーは `io::Result` として返す。
+pub async fn run_on_worker<F>(
+    fut: F,
+    on_thread: impl FnOnce(Option<&str>) + Send + 'static,
+) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>> + Send + 'static,
+{
+    let task = tokio::spawn(async move {
+        on_thread(std::thread::current().name());
+        fut.await
+    });
+    match task.await {
+        Ok(r) => r,
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(e) => Err(std::io::Error::other(e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

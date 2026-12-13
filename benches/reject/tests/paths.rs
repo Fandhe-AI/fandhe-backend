@@ -136,3 +136,43 @@ async fn healthy_with_connection_close_is_closed_by_server() {
     r.check(200, b"OK", "healthy");
     assert!(r.head.close);
 }
+
+/// `run_on_worker` に渡した Future とコールバックが、呼び出し元（テストスレッド）とは別の
+/// tokio worker 上で動く（#1202）。ヘルパー内の `tokio::spawn` を外すと落ちる。
+/// 外側で spawn せず、テストスレッドから直接 await する。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_loop_runs_on_worker_thread() {
+    use std::sync::{Arc, Mutex};
+    type Seen = Vec<(&'static str, std::thread::ThreadId, Option<String>)>;
+    let caller = std::thread::current().id();
+    let seen: Arc<Mutex<Seen>> = Arc::default();
+    let (s1, s2) = (seen.clone(), seen.clone());
+    reject_bench::run_on_worker(
+        async move {
+            let t = std::thread::current();
+            s1.lock()
+                .unwrap()
+                .push(("future", t.id(), t.name().map(str::to_owned)));
+            Ok(())
+        },
+        move |name| {
+            s2.lock().unwrap().push((
+                "callback",
+                std::thread::current().id(),
+                name.map(str::to_owned),
+            ));
+        },
+    )
+    .await
+    .unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    for (what, id, name) in seen.iter() {
+        assert_ne!(*id, caller, "{what} が呼び出し元スレッドで動いた");
+        let name = name.as_deref().expect("worker スレッドは名前を持つ");
+        assert!(
+            name.starts_with("tokio") && name.contains("worker"),
+            "{what}: {name}"
+        );
+    }
+}

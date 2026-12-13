@@ -163,6 +163,20 @@
    worker に載せた場合より RPS が約 3〜4% 低く、約 5% の CPU が空く。doc で「`tokio::spawn` して await する」書き方を勧めるか、`run()` の中で worker に載せるかの検討。公開 API・挙動の話なので別途判断が要る。
 3. **`bench-reject.sh` の CPU の注記**: CPU_METHOD の「CPU/req は softirq を含まない」は、このカーネル（`IRQ_TIME_ACCOUNTING` が効いていないと見られる）では当たらない（2.5 節）。注記を直すか、カーネルの設定を env に記録する。
 
+### 5.1 案 A の実施（#1202）と変更前の M5 の扱い
+
+案 A は #1202（PR #1205）で実施した（`reject_bench::run_on_worker`。起動時に `accept loop thread: <名前>` を出力し、テストで worker 上での実行を検証する）。閾値（95% / 70%）は変えていない。
+**この変更より前の M5（再 smoke `issue1107-s3-resmoke.md` まで、および本レポートの base の値）と、変更後の M5 は混ぜない。** 全腕の M5 の絶対値と CPU/req が変わるため、
+プール・比の算出・T_ref の下限への流用・run-dir の持ち越し（`resume`）を変更前後でまたがない。本レポートの JSON（生成スクリプトの出力）の値は変更前のバイナリの診断結果で、そのまま変えない。
+
+区別の付け方（変更後の M5 は次のいずれでも変更前と見分けられる）:
+
+- `s3-measure.sh run` が `meta.json` の `harness.commit` に記録するハーネスの commit。#1205 の merge commit 以降なら変更後で、`resume` は commit の不一致を拒否する。
+- 腕のバイナリ（`arms/*.json` の `reject-server` の sha256）。変更前後でバイナリが変わる。
+- `reject-server` の起動時の出力 `accept loop thread: tokio-rt-worker`（変更前のバイナリには無い）。
+
+M5 だけの smoke（負荷生成 CPU が全セッションで 70% 未満か）は未実施で、費用承認後に行う（手順は `s3/README.md` の該当節）。
+
 ## 6. 限界
 
 - 1 台・1 回の VM の実験で、各実験は 15 秒。基準（413 base）は 5 回、spawn の 413 と worker 4 本は 3 回、ほかは 1 回。1 ポイント未満の差は 1 回の実験では区別できない（TIME_WAIT の設定の 95.10% など）。

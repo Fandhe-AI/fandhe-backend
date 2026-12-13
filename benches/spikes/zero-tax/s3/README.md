@@ -113,6 +113,34 @@ S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7   # cpu0 と cpu4 が同じ物理コ�
 （resume も現在の VM のトポロジで検査し直す）: 集合の重複、(SOCKET, CORE) が両集合にまたがる、トポロジに無い CPU、`lscpu` が無い・出力が空・読めない行がある。
 検査の fixture は環境変数 `S3_LSCPU_FILE`（`lscpu -p=CPU,CORE,SOCKET` の出力）で差し替える（テスト用）。
 
+## reject-server の accept ループ変更と M5 の値の扱い（#1202）
+
+413・400（接続を毎回張り直す経路）がサーバ CPU 95% に届かない原因の診断（PR #1201、`benches/reports/issue1107-s3-m5-reconnect-diag.md`）を受け、
+`reject-server` の accept ループを main スレッドから tokio の worker へ移した（`reject_bench::run_on_worker`）。終了の扱い（エラー・panic の伝播）は変更前と同じ。
+起動時に標準出力へ `accept loop thread: <スレッド名>` を出し、worker 上で回っていることを `benches/reject/tests/paths.rs` の
+`accept_loop_runs_on_worker_thread` が検証する。判定の閾値（サーバ 95% / 負荷生成 70%）は変えない。全系統が同じサーバを使うので判定は甘くならない。
+
+### 変更前の M5 の値と混ぜない
+
+**この変更より前の M5（再 smoke `issue1107-s3-resmoke.md` まで）の値と、変更後の M5 は混ぜない。** サーバの accept の経路が変わるため、全系統の M5 の絶対値と CPU/req が変わる。
+プール、比の算出、T_ref の下限への流用、run-dir の持ち越し（`resume`・`--next-run`）を、変更前後をまたいで行わない。
+区別の手段: 計測の `meta.json` の `harness.commit`（`s3-measure.sh run` が記録するハーネスの commit。`resume` は commit の不一致を拒否する）と、
+`arms/*.json` の `reject-server` のバイナリ sha256。変更前の run-dir に変更後の腕のバイナリは混ざらず、変更後の M5 は `harness.commit` が本変更以降の run だけを指す。
+
+### 負荷生成 CPU の余裕と M5 だけの smoke
+
+変更後の負荷生成 CPU は 67.8〜69.7% に上がり、条件の 70% との余裕が小さい（400 接続で 0.3 ポイント）。実機で全セッションが 70% 未満に収まるかは未確認で、
+収まらなければ M5 の飽和が成立しない（その M5 は非退行の根拠にならず、判定不能になる）。本番の前に M5 だけの smoke で確かめる（1 USD 未満の見込み。実施は費用承認後）:
+
+```sh
+# 計測機（手順節と同じ VM の準備）で、変更後の reject-server / reject-load を M5 のハーネスへ直接渡す（M1/M3 は回さない。s3-measure.sh は --rounds 3 以上を要求する）
+S3_SERVER=<finalize 済みの arms/ の reject-server>; S3_LOAD=<同 reject-load>
+SKIP_BUILD=1 REJECT_SERVER_BIN="$S3_SERVER" REJECT_LOAD_BIN="$S3_LOAD" SERVER_CPUS=0,4 LOADGEN_CPUS=1-3,5-7 RUNS=3 bash benches/bench-reject.sh
+```
+
+確認する点: 413・400・gate 系・404 の全セッションで、サーバ CPU >= 95% かつ負荷生成 CPU < 70%。1 件でも満たさなければ、割り当て（本 README「CPU の割り当て」の次善）の見直しへ進み、
+閾値は動かさない。結果 JSON の経路×セッションごとの `server_cpu_pct` / `loadgen_cpu_pct` を見る（手順は未実機検証）。
+
 ## 本番を 3 回の VM 実行に分ける（#1196）
 
 本番（`--rounds 30 --m5-rounds 10`）は M1/M3 150 件・M5 50 件で、計測だけで約 8.1 時間かかる。1 回で回すと `max-run-duration` が 9 時間前後になり、
