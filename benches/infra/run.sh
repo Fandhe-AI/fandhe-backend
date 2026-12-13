@@ -24,7 +24,9 @@ USAGE
 }
 
 MIN_LIFE_SEC=150 # 計測開始に要する VM の最小残り寿命（回収の余裕 120 秒 + 実行 30 秒）
-OUT_BASE="$REPO_ROOT/benches/out/infra"
+# 回収先。セルフテストは一時ディレクトリを指定し、実際の計測の成果物（同じ run-id）を上書き・削除しない
+OUT_BASE="${BENCH_INFRA_OUT_BASE:-$REPO_ROOT/benches/out/infra}"
+[[ "$OUT_BASE" == /* && "$OUT_BASE" != *..* ]] || bi_die 2 "BENCH_INFRA_OUT_BASE は .. を含まない絶対パスにしてください: ${OUT_BASE}"
 CLEANUP_DONE=0
 KEEP_ON_SUCCESS=0 # 1 なら正常終了時は資源を残す（単独 create 用。失敗・中断時は常に削除）
 WATCHDOG_PID=""
