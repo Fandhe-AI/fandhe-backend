@@ -337,6 +337,9 @@ LOAD1_MAX=1.0
 EOF
 export S3_RUN_PROBE="${TMP}/probe-stub.sh" S3_BENCH_REJECT="${TMP}/reject-stub.sh" S3_EXCLUSIVE_LIB="${TMP}/excl.sh" S3_BOOT_ITERS=200
 export LOAD1_MAX=1.0
+# VM の識別（boot_id）。テストでは fixture で与える（Linux 以外でも動かすため）。
+printf 'boot-aaaa\n' >"${TMP}/boot-a"; printf 'boot-bbbb\n' >"${TMP}/boot-b"; printf 'boot-cccc\n' >"${TMP}/boot-c"
+export S3_BOOT_ID_FILE="${TMP}/boot-a"
 RUN="${TMP}/run"
 bash "${S3}" run --run-dir "${RUN}" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 9 --max-sessions 4 >"${TMP}/run.out" 2>&1 || cat "${TMP}/run.out" >&2
 check "run は --max-sessions で打ち切る" [ "$(grep -c . "${RUN}/sessions.jsonl")" -eq 4 ]
@@ -354,6 +357,88 @@ jcheck "最小ラウンド数ではいずれの項目も Go にならない（�
 bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1 && ok "完了済みの resume は成功" || ng "完了済みの resume が失敗"
 echo x >>"${RUN}/bin/derived-flags/core-bench"
 bash "${S3}" resume --run-dir "${RUN}" >/dev/null 2>&1 && ng "バイナリ差し替えを検知しない" || ok "バイナリ差し替えを検知して resume を拒否する"
+
+# --- 実行（VM）番号の記録と検証（#1196） ---
+printf '#!/usr/bin/env bash\necho x >>"%s/rcalls"\nexec bash "%s/probe-stub.sh"\n' "${TMP}" "${TMP}" >"${TMP}/probe-cnt.sh"
+printf '#!/usr/bin/env bash\necho x >>"%s/rcalls"\nexec bash "%s/reject-stub.sh"\n' "${TMP}" "${TMP}" >"${TMP}/reject-cnt.sh"
+RN="${TMP}/runs"
+s3r() { S3_RUN_PROBE="${TMP}/probe-cnt.sh" S3_BENCH_REJECT="${TMP}/reject-cnt.sh" bash "${S3}" "$@"; }
+: >"${TMP}/rcalls"
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r run --run-dir "${RN}" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 6 >/dev/null 2>&1
+jcheck "run: 記録に run=1 が入り、--run-sessions で 6 件で止まる" "${RN}/sessions.jsonl" -s 'length == 6 and all(.[]; .run == 1)'
+jcheck "run: meta.runs に実行 1 と boot の短縮ハッシュが入る（boot_id の生値は無い）" "${RN}/meta.json" '(.runs | length) == 1 and .runs[0].run == 1 and (.runs[0].boot | test("^[0-9a-f]{16}$"))'
+check "run: boot_id の生値を成果物に残さない" bash -c '! grep -rq "boot-aaaa" "$0"' "${RN}"
+n0="$(grep -c . "${TMP}/rcalls")"
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${RN}" --run-sessions 6 >/dev/null 2>&1
+check "resume: 同じ VM で --run-sessions が実行済みなら何も測らない" [ "$(grep -c . "${TMP}/rcalls")" -eq "${n0}" ]
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${RN}" --run-sessions 8 >/dev/null 2>&1
+jcheck "resume: 同じ VM なら実行番号は 1 のまま、残りの 2 件だけ進む" "${RN}/sessions.jsonl" -s 'length == 8 and all(.[]; .run == 1)'
+n1="$(grep -c . "${TMP}/rcalls")"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${RN}" --run-sessions 5 >"${TMP}/e1.out" 2>&1; rc=$?
+if [ "${rc}" -ne 0 ] && [ "$(grep -c . "${TMP}/rcalls")" -eq "${n1}" ] && grep -q -- '--next-run' "${TMP}/e1.out"; then ok "resume: 別 VM で --next-run が無ければ拒否し、計測しない"; else ng "resume: 別 VM で --next-run が無ければ拒否し、計測しない"; fi
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${RN}" --next-run --run-sessions 5 >/dev/null 2>&1; rc=$?
+if [ "${rc}" -ne 0 ] && [ "$(grep -c . "${TMP}/rcalls")" -eq "${n1}" ]; then ok "resume: 同じ VM に --next-run を付けると拒否する（実行番号を水増しできない）"; else ng "resume: 同じ VM に --next-run を付けると拒否する"; fi
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${RN}" --next-run --run-sessions 5 >/dev/null 2>&1
+jcheck "resume --next-run: 実行 2 が meta.runs に追加される" "${RN}/meta.json" '(.runs | map(.run)) == [1, 2] and .runs[0].boot != .runs[1].boot'
+jcheck "resume --next-run: 以降の記録は run=2 で、実行 2 は 5 件" "${RN}/sessions.jsonl" -s '([.[] | select(.run == 2)] | length) == 5 and ([.[] | select(.run == 1)] | length) == 8'
+jcheck "resume --next-run: 実行ごとの環境（トポロジ・env）が番号に紐づく" "${RN}/meta.json" '.runs[1] | has("env_manifest") and has("topology_sha256_16") and has("started") and (.environment.kernel != null)'
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${RN}" --next-run >/dev/null 2>&1; rc=$?
+check "resume --next-run: 以前の実行で使った VM に戻る（boot 重複）のを拒否する" [ "${rc}" -ne 0 ]
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${RN}" >/dev/null 2>&1; rc=$?
+check "resume: 現在の実行（2）と異なる VM からの --next-run 無し resume を拒否する" [ "${rc}" -ne 0 ]
+bash "${S3}" run --run-dir "${TMP}/nr" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --next-run >/dev/null 2>&1 && ng "run に --next-run を付けて通る" || ok "run に --next-run を付けると拒否する"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${RN}" --run-sessions 100 --max-sessions 100 >/dev/null 2>&1
+check "resume: 実行 2 で全セッションが揃う" [ "$(grep -c . "${RN}/sessions.jsonl")" -eq 15 ] && [ "$(grep -c . "${RN}/m5.jsonl")" -eq 15 ]
+S3_BOOT_ID_FILE="${TMP}/boot-b" bash "${S3}" analyze --run-dir "${RN}" --out "${TMP}/runs.json" --v1-dir "${TMP}/runs-v1" >/dev/null 2>&1; rc=$?
+check "analyze: 複数の実行にまたがる記録を解析できる" [ "${rc}" -eq 0 ]
+jcheck "analyze: runs の件数が出る（実行 1 = 8・0、実行 2 = 7・15）" "${TMP}/runs.json" '.runs == [{run: 1, m13_sessions: 8, m5_sessions: 0}, {run: 2, m13_sessions: 7, m5_sessions: 15}]'
+check "render: 複数の実行にまたがる旨の限界を書く" bash -c 'bash "$0" render --input "$1" | grep -q "複数の実行（VM）にまたがる"' "${S3}" "${TMP}/runs.json"
+check "成果物に run-id・VM 名の形（fandhe-bench-）が無い" bash -c '! grep -rq "fandhe-bench-" "$0" "$1"' "${RN}" "${TMP}/runs.json"
+# 検証の異常系（check-runs）。meta.runs と記録を壊して、いずれも拒否されること。
+cr() { py check-runs --meta "$1" --sessions "${RN}/sessions.jsonl" --m5 "${RN}/m5.jsonl" --schedule "${RN}/schedule.json" >/dev/null 2>&1; }
+check "check-runs: 正常な記録は通る" cr "${RN}/meta.json"
+jq '.runs[1].run = 3' "${RN}/meta.json" >"${TMP}/m-gap.json"; cr "${TMP}/m-gap.json" && ng "check-runs: 実行番号の欠番を拒否する" || ok "check-runs: 実行番号の欠番を拒否する"
+jq '.runs[1].run = 1' "${RN}/meta.json" >"${TMP}/m-dup.json"; cr "${TMP}/m-dup.json" && ng "check-runs: 実行番号の重複を拒否する" || ok "check-runs: 実行番号の重複を拒否する"
+jq '.runs[1].boot = .runs[0].boot' "${RN}/meta.json" >"${TMP}/m-boot.json"; cr "${TMP}/m-boot.json" && ng "check-runs: 同じ VM が 2 つの実行になるのを拒否する" || ok "check-runs: 同じ VM が 2 つの実行になるのを拒否する"
+jq '.runs |= .[0:1]' "${RN}/meta.json" >"${TMP}/m-short.json"; cr "${TMP}/m-short.json" && ng "check-runs: meta に無い run の記録を拒否する" || ok "check-runs: meta に無い run の記録を拒否する"
+jq -c 'if .session == 2 then .run = 2 elif .session == 3 then .run = 1 else . end' "${RN}/sessions.jsonl" >"${TMP}/s-back.jsonl"
+py check-runs --meta "${RN}/meta.json" --sessions "${TMP}/s-back.jsonl" --m5 "${RN}/m5.jsonl" --schedule "${RN}/schedule.json" >/dev/null 2>&1 && ng "check-runs: 予定表の順で run が戻るのを拒否する" || ok "check-runs: 予定表の順で run が戻るのを拒否する"
+jq -c 'if .session == 2 then del(.run) else . end' "${RN}/sessions.jsonl" >"${TMP}/s-norun.jsonl"
+py check-runs --meta "${RN}/meta.json" --sessions "${TMP}/s-norun.jsonl" --m5 "${RN}/m5.jsonl" --schedule "${RN}/schedule.json" >/dev/null 2>&1 && ng "check-runs: run の欠けた記録を拒否する" || ok "check-runs: run の欠けた記録を拒否する"
+jq 'del(.runs)' "${RN}/meta.json" >"${TMP}/m-legacy.json"; cr "${TMP}/m-legacy.json" && ng "check-runs: meta.runs 無しで記録に run があるのを拒否する" || ok "check-runs: meta.runs 無しで記録に run があるのを拒否する"
+# 持ち越し先に空ディレクトリ（sessions/・m5/）が無くても、resume が作り直す（tar は空ディレクトリを運ばない）
+rm -rf "${TMP}/runs-nodir"; cp -R "${RN}" "${TMP}/runs-nodir"; rm -rf "${TMP}/runs-nodir/m5" "${TMP}/runs-nodir/sessions"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-nodir" >/dev/null 2>&1
+check "resume: sessions/・m5/ が無くても作り直して続けられる" [ -d "${TMP}/runs-nodir/m5" ] && [ -d "${TMP}/runs-nodir/sessions" ]
+# 書きかけのセッションディレクトリ（記録の行が無い）は消して測り直す
+rm -rf "${TMP}/runs-part"; S3_BOOT_ID_FILE="${TMP}/boot-a" s3r run --run-dir "${TMP}/runs-part" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 3 >/dev/null 2>&1
+parm="$(jq -r '.m13[] | select(.index == 3) | .arm' "${TMP}/runs-part/schedule.json")"
+mkdir -p "${TMP}/runs-part/sessions/0003-${parm}/raw"; echo junk >"${TMP}/runs-part/sessions/0003-${parm}/raw/junk"
+S3_BOOT_ID_FILE="${TMP}/boot-a" s3r resume --run-dir "${TMP}/runs-part" --run-sessions 4 >/dev/null 2>&1
+check "resume: 書きかけのセッションディレクトリを消して測り直し、記録は 1 行になる" bash -c "[ ! -e '${TMP}/runs-part/sessions/0003-${parm}/raw/junk' ] && [ \"\$(jq -c 'select(.session == 3)' '${TMP}/runs-part/sessions.jsonl' | grep -c .)\" -eq 1 ]"
+# --next-run: ハーネスの commit が run 時と違えば拒否する（BENCH_GIT_REF が実行の間に動いた場合）
+rm -rf "${TMP}/runs-cm"; cp -R "${TMP}/runs-part" "${TMP}/runs-cm"; jq '.harness.commit = "deadbeef"' "${TMP}/runs-part/meta.json" >"${TMP}/runs-cm/meta.json"
+n3="$(grep -c . "${TMP}/rcalls")"
+S3_BOOT_ID_FILE="${TMP}/boot-c" s3r resume --run-dir "${TMP}/runs-cm" --next-run >/dev/null 2>&1; rc=$?
+check "resume --next-run: ハーネスの commit が run 時と異なれば拒否し、計測しない" bash -c "[ ${rc} -ne 0 ] && [ \"\$(grep -c . '${TMP}/rcalls')\" -eq ${n3} ]"
+# 実行ごとの環境は、計測の種類によらず実行の開始時に採取する（件数 0 の実行でも、実行 N の値で environment が更新される）
+mkdir -p "${TMP}/shim"
+printf '#!/bin/sh\nif [ "$1" = "-r" ]; then cat "%s/uname-r"; else exec /usr/bin/uname "$@"; fi\n' "${TMP}" >"${TMP}/shim/uname"; chmod +x "${TMP}/shim/uname"
+rm -rf "${TMP}/runs-env"
+echo kernel-one >"${TMP}/uname-r"; PATH="${TMP}/shim:${PATH}" S3_BOOT_ID_FILE="${TMP}/boot-a" s3r run --run-dir "${TMP}/runs-env" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 --run-sessions 0 >/dev/null 2>&1
+jcheck "run: 実行 1 の開始時に環境が採取される（セッション 0 件でも）" "${TMP}/runs-env/meta.json" '.runs[0].environment.kernel == "kernel-one" and .environment.kernel == "kernel-one" and .runs[0].environment.ncpu != null'
+echo kernel-two >"${TMP}/uname-r"; PATH="${TMP}/shim:${PATH}" S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-env" --next-run --run-sessions 0 >/dev/null 2>&1
+jcheck "resume --next-run: 計測する種類によらず、実行 2 の環境が runs と environment に入る（実行 1 の値のまま残らない）" "${TMP}/runs-env/meta.json" '.runs[1].environment.kernel == "kernel-two" and .runs[0].environment.kernel == "kernel-one" and .environment.kernel == "kernel-two"'
+# 欠落: sessions.jsonl / m5.jsonl が無いまま resume すると、測定済みのセッションを重複して測る。拒否する。
+rm -rf "${TMP}/runs-miss"; cp -R "${RN}" "${TMP}/runs-miss"; rm "${TMP}/runs-miss/sessions.jsonl"
+n2="$(grep -c . "${TMP}/rcalls")"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-miss" >/dev/null 2>&1; rc=$?
+if [ "${rc}" -ne 0 ] && [ ! -e "${TMP}/runs-miss/sessions.jsonl" ] && [ "$(grep -c . "${TMP}/rcalls")" -eq "${n2}" ]; then ok "resume: sessions.jsonl の欠落を拒否する（作り直さず、計測しない）"; else ng "resume: sessions.jsonl の欠落を拒否する"; fi
+rm -rf "${TMP}/runs-leg"; cp -R "${RN}" "${TMP}/runs-leg"; jq 'del(.runs)' "${RN}/meta.json" >"${TMP}/runs-leg/meta.json"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-leg" >/dev/null 2>&1 && ng "resume: runs の無い meta.json を拒否しない" || ok "resume: runs の無い meta.json を拒否する"
+rm -rf "${TMP}/runs-bad"; cp -R "${RN}" "${TMP}/runs-bad"; jq '.runs[1].run = 3' "${RN}/meta.json" >"${TMP}/runs-bad/meta.json"
+S3_BOOT_ID_FILE="${TMP}/boot-b" s3r resume --run-dir "${TMP}/runs-bad" >/dev/null 2>&1 && ng "resume: 実行番号の欠番を拒否しない" || ok "resume: 実行番号の欠番を拒否する"
+S3_BOOT_ID_FILE="${TMP}/nonexistent" s3r run --run-dir "${TMP}/runs-noboot" --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 5 >/dev/null 2>&1 && ng "boot_id を読めないのに run が通る" || ok "boot_id を読めなければ run を拒否する（VM を識別できない）"
 
 (cd "${TMP}" && bash "${S3}" run --run-dir relrun --arms-dir "${TMP}/arms" --rounds 3 --m5-rounds 3 --seed 2 --max-sessions 16 >"${TMP}/rel.out" 2>&1); rc=$?
 if [ "${rc}" -eq 0 ] && [ -s "${TMP}/relrun/m5.jsonl" ]; then ok "相対パスの run-dir でも M5 まで進む"; else ng "相対パスの run-dir でも M5 まで進む"; fi
@@ -527,7 +612,7 @@ check "py: usage に全サブコマンドが載る" bash -c "for c in schedule c
 
 bash -n "${S3}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
-    shellcheck -S warning "${S3}" "${ROOT}/benches/spikes/zero-tax/s3/build-arms.sh" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"
+    shellcheck -S warning "${S3}" "${ROOT}/benches/spikes/zero-tax/s3/build-arms.sh" "${ROOT}/benches/spikes/zero-tax/s3/s3-carry.sh" "${ROOT}/benches/spikes/zero-tax/s3/s3-vm.sh" "${ROOT}/benches/spikes/zero-tax/s3/s3-handoff.sh" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"
 else skip "shellcheck なし"; fi
 
 echo "結果: PASS=${PASS} FAIL=${FAIL} SKIP=${SKIP}"

@@ -1219,6 +1219,11 @@ fandhe-backend/
 │   │                                    # ビルド・AC18/設定ダンプ検査し、`s3-measure.sh` が交互・実行内 A/A で
 │   │                                    # 測って Go / No-Go を判定する（解析は `benches/lib/s3_measure.py`）。
 │   │                                    # 実測値は未取得。セルフテストは `scripts/tests/run-bench-s3-measure-tests.sh`
+│   │                                    # イシュー #1196 で本番を 3 回の VM 実行に分ける道具を追加（`s3-carry.sh`
+│   │                                    # = run-dir の梱包・照合・展開、`s3-vm.sh` = VM 側の 1 回ぶん、`s3-handoff.sh`
+│   │                                    # = 手元の持ち越し・回収・照合、`s3-measure.sh --next-run` / `--run-sessions`
+│   │                                    # = 匿名の実行番号、`benches/infra/run.sh` の detach / status / exec / put / get
+│   │                                    # = 切り離し計測）。セルフテストは `scripts/tests/run-bench-s3-handoff-tests.sh`
 │   └── microbench/                     # 決定的マイクロベンチ本体（standalone crate、
 │                                        # `crates/http/fuzz` と同パターンで root workspace
 │                                        # から exclude 済み、イシュー #615）。

@@ -95,6 +95,54 @@ def check_dict_keys(d, allowed, what):
         raise InputError(what + " に未知のキー")
 
 
+def check_run_field(rec, what):
+    """記録の実行番号は 1 以上の整数であること（欄が無い記録は持ち越しに対応する前の形式として許す）。"""
+    if "run" in rec and (not aa.is_int(rec["run"]) or rec["run"] < 1):
+        raise InputError(what + " の run が 1 以上の整数でない")
+
+
+def check_runs(meta, sessions, m5, sched):
+    """実行（VM）番号の連続性・重複・順序を検査し、実行ごとの件数を返す。
+
+    - meta.runs の run が 1..K の連続、boot（VM の起動識別子の短縮ハッシュ）が実行間で重複しない。
+    - 全記録が run を持ち meta.runs に存在する。記録を予定表の順（M1/M3 の全件、続いて M5）に並べて run が減らない。
+    - meta.runs が無い（持ち越しに対応する前の形式）のに記録が run を持つ場合は不整合として拒否する。
+    meta.runs が無く記録にも run が無ければ None を返す（実行の区別なし）。
+    """
+    runs = meta.get("runs")
+    have = [r for r in list(sessions) + list(m5) if "run" in r]
+    if runs is None:
+        if have:
+            raise InputError("記録に run があるのに meta.json に runs が無い")
+        return None
+    if not isinstance(runs, list) or not runs:
+        raise InputError("meta.runs が空または配列でない")
+    boots = set()
+    for i, r in enumerate(runs, 1):
+        if not isinstance(r, dict) or r.get("run") != i or isinstance(r.get("run"), bool):
+            raise InputError("実行番号が 1 から連続していない（%d 番目が %r）" % (i, r.get("run") if isinstance(r, dict) else r))
+        boot = r.get("boot")
+        if not isinstance(boot, str) or not re.fullmatch(r"[0-9a-f]{16}", boot):
+            raise InputError("実行 %d の boot が不正" % i)
+        if boot in boots:
+            raise InputError("実行 %d が別の実行と同じ VM（boot 重複）" % i)
+        boots.add(boot)
+    if len(have) != len(sessions) + len(m5):
+        raise InputError("run の無い記録がある（meta.runs があるのに run が欠けている）")
+    k = len(runs)
+    for r in sessions + m5:
+        if r["run"] > k:
+            raise InputError("記録の run=%d が meta.runs（1..%d）に無い" % (r["run"], k))
+    order = sorted(sessions, key=lambda r: r["session"]) + sorted(m5, key=lambda r: r["session"])
+    prev = 0
+    for r in order:
+        if r["run"] < prev:
+            raise InputError("セッション %d の run=%d が前のセッションより小さい（予定表の順で run が戻っている）" % (r["session"], r["run"]))
+        prev = r["run"]
+    return [{"run": i, "m13_sessions": sum(1 for r in sessions if r["run"] == i), "m5_sessions": sum(1 for r in m5 if r["run"] == i)}
+            for i in range(1, k + 1)]
+
+
 def load_m13(path, arms):
     out, seen = [], set()
     for ln, line in enumerate(read_text(path).splitlines(), 1):
@@ -102,7 +150,8 @@ def load_m13(path, arms):
             continue
         s = aa.parse_json(line)
         aa.check_strings(s)
-        check_dict_keys(s, {"session", "arm", "order_index", "loadavg_before", "points"}, "sessions.jsonl:%d" % ln)
+        check_dict_keys(s, {"session", "arm", "order_index", "loadavg_before", "points", "run"}, "sessions.jsonl:%d" % ln)
+        check_run_field(s, "sessions.jsonl:%d" % ln)
         if not aa.is_int(s.get("session")) or s.get("arm") not in arms:
             raise InputError("sessions.jsonl:%d session/arm 不正" % ln)
         if s["session"] in seen:
@@ -136,7 +185,8 @@ def load_m5(path, arms):
             continue
         s = aa.parse_json(line)
         aa.check_strings(s)
-        check_dict_keys(s, {"session", "arm", "paths"}, "m5.jsonl:%d" % ln)
+        check_dict_keys(s, {"session", "arm", "paths", "run"}, "m5.jsonl:%d" % ln)
+        check_run_field(s, "m5.jsonl:%d" % ln)
         if not aa.is_int(s.get("session")) or s.get("arm") not in arms or not isinstance(s.get("paths"), list):
             raise InputError("m5.jsonl:%d session/arm/paths 不正" % ln)
         if s["session"] in seen:
@@ -505,6 +555,7 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
 def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
     arms = sched["arms"]
     rounds, rounds5 = sched["rounds_m13"], sched["rounds_m5"]
+    runs = check_runs(meta, sessions, m5, sched)
     h = meta.get("harness") or {}
     w, c = JUDGE_POINT
     stats = {a: {} for a in arms}
@@ -565,6 +616,7 @@ def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
         "arms": {a: {k: v for k, v in manifest["arms"][a].items()} for a in arms},
         "thresholds": ths, "stats": stats, "excluded": excl, "items": items, "m1_saturation": sat_m1,
         "schedule": sched, "environment": meta.get("environment", {}), "harness": h,
+        **({"runs": runs} if runs is not None else {}),
         "sessions": sessions, "m5_sessions": m5, "_v1": v1,
     }
 
@@ -636,6 +688,9 @@ def render(doc):
           "- M1/M3: %d ラウンド、点 %s（判定は %s のみ。他は参考）。M5: %d ラウンド。" % (a["rounds_m13"], "ワーカ x 接続の固定 2 点", a["judge_point"], a["rounds_m5"]),
           "- 閾値: T_run = ceil_0.5%%(%g x MDE_run)（最小 1 刻み）、T_used = max(T_run, T_ref)。T_ref は #1073 の同点・同指標の T（使用可のものだけ）。" % a["go_factor"],
           "- %s" % a["decision_rule"], "- 区間（95%）は記録するが判定に使わない。A/A で区間判定の偽陽性が高かったため。", ""]
+    if doc.get("runs"):
+        L += ["- 実行（VM）: %d 回に分けて測った。件数（M1/M3・M5）: %s。実行番号は匿名の連番で、実行ごとの環境は meta.json にある。" % (
+            len(doc["runs"]), "、".join("実行 %d = %d・%d" % (r["run"], r["m13_sessions"], r["m5_sessions"]) for r in doc["runs"])), ""]
     if a.get("t_ref_note"):
         L += ["- T_ref: " + a["t_ref_note"], ""]
     L += ["## 3. 閾値（実行内 A/A）", "", "| 指標 | m(base) | m(A/A) | MDE_run | T_run | T_ref | T_used | 使用可 |", "|---|---:|---:|---:|---:|---:|---:|---|"]
@@ -685,7 +740,11 @@ def render(doc):
           "- 同一機・同一物理ノードの計測で、負荷生成とサーバが CPU を奪い合う。同居する他 VM の負荷は loadavg に現れない。",
           "- T_ref は別環境（GCP）の値で、下限として使うのは安全側だが、この環境の MDE ではない。実行内 A/A の T_run が主である。",
           "- 腕ごとのビルドはコード配置が異なる。A/A（同一バイナリ）はこの差を含まないため、差が大きく出る側に偏りうる。",
-          "- 上限を緩めた構成の数値は根拠に使っていない（設定ダンプが golden と一致しない腕は Go にならない）。", ""]
+          "- 上限を緩めた構成の数値は根拠に使っていない（設定ダンプが golden と一致しない腕は Go にならない）。"]
+    if len(doc.get("runs") or []) > 1:
+        L.append("- 複数の実行（VM）にまたがる。実行ごとに別の VM・物理ホストになり、「同じ VM での相対比較」の前提が崩れる。"
+                 "実行間の差は MDE_run に混ざり、検出できない。ラウンド（全腕 1 回ずつ）は 1 つの実行の中に収める（実行をまたぐのは M1/M3 と M5 の境のみ）。")
+    L.append("")
     return "\n".join(L) + "\n"
 
 
@@ -706,6 +765,7 @@ def usage():
         "        s3_measure.py check-schedule --file F --arms a,b,...\n"
         "        s3_measure.py check-topology --server CPUS --loadgen CPUS --topology F   （F は lscpu -p=CPU,CORE,SOCKET の出力）\n"
         "        s3_measure.py analyze --sessions F --m5 F --meta F --manifest F --schedule F --seed S --out-dir D [--t-ref F] [--boot N]\n"
+        "        s3_measure.py check-runs --meta F --sessions F --m5 F --schedule F   （実行番号の連続性・重複・順序）\n"
         "        s3_measure.py render --input F\n")
     return 2
 
@@ -877,6 +937,16 @@ def main(argv):
             finally:
                 os.close(dfd)
             sys.stdout.write(aa.dump(doc))
+        elif cmd == "check-runs":
+            need = {k: get_opt(args, k) for k in ("--meta", "--sessions", "--m5", "--schedule")}
+            if not all(need.values()):
+                return usage()
+            sched = read_json(need["--schedule"])
+            arms = parse_arms(",".join(sched.get("arms", [])))
+            meta = read_json(need["--meta"])
+            if not isinstance(meta, dict):
+                raise InputError("meta が object でない")
+            check_runs(meta, load_m13(need["--sessions"], arms), load_m5(need["--m5"], arms), sched)
         elif cmd == "check-topology":
             sc, lc, tf = get_opt(args, "--server"), get_opt(args, "--loadgen"), get_opt(args, "--topology")
             if not (sc and lc and tf):

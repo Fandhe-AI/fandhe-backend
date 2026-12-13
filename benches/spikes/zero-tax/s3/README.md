@@ -109,6 +109,94 @@ S3_SERVER_CPUS=0,4 S3_LOADGEN_CPUS=1-3,5-7   # cpu0 と cpu4 が同じ物理コ�
 （resume も現在の VM のトポロジで検査し直す）: 集合の重複、(SOCKET, CORE) が両集合にまたがる、トポロジに無い CPU、`lscpu` が無い・出力が空・読めない行がある。
 検査の fixture は環境変数 `S3_LSCPU_FILE`（`lscpu -p=CPU,CORE,SOCKET` の出力）で差し替える（テスト用）。
 
+## 本番を 3 回の VM 実行に分ける（#1196）
+
+本番（`--rounds 30 --m5-rounds 10`）は M1/M3 150 件・M5 50 件で、計測だけで約 8.1 時間かかる。1 回で回すと `max-run-duration` が 9 時間前後になり、
+`benches/infra/run.sh` の費用見積り（1 回 10 USD 以下）を超えて作成を拒否される。そこで 1 回あたり約 2.9 時間（計測約 2.7 時間 + 準備・ビルド・回収約 14 分）の
+3 回の実行（VM）に分け、実行の間は run-dir を持ち越して `resume` で続ける。数値は smoke（`benches/reports/issue1107-s3-smoke.md`）の実測による概算で、
+本番の所要時間は静穏待ちで変わる。
+
+### 推奨値と件数の割り振り
+
+| 設定 | 推奨値（1 回） |
+|---|---|
+| `BENCH_GCP_MAX_RUN_DURATION` | `4h`（道具の見積りは 2 台ぶんで約 5.3 USD、上限内） |
+| `BENCH_RUN_TIMEOUT` | `225m`（`4h` より短くする。切り離しジョブの期限は、これと VM の残り寿命から回収の余裕 900 秒を引いた値の小さい方） |
+| `BENCH_GIT_REF` | 3 回とも**同じ 40 桁 SHA を明示する**（既定は手元の HEAD で、回の間に動くとハーネスが黙って変わる） |
+
+セッション件数は `--run-sessions`（その実行で記録する件数の合計）で決める。**腕の数（5）の倍数にし、ラウンドの途中で分割しない**。予定表は M1/M3 を全件先に、
+続いて M5 を回すので、件数の割り振りは次のとおりになる（smoke の実測時間による）。
+
+| 実行 | `--run-sessions` | M1/M3 件数 | M5 件数 | 計測時間 (h) |
+|---|---:|---:|---:|---:|
+| 1 | 115 | 115 | 0 | 2.77 |
+| 2 | 55 | 35 | 20 | 2.65 |
+| 3 | 30 | 0 | 30 | 2.71 |
+
+### 手順（実行 1 と実行 2・3）
+
+`create` は VM を 2 台作るが、S3 は 1 台（サーバ VM）だけで測る（負荷生成は同じ VM の別 CPU 集合）。もう 1 台は使わない（費用の見積りには含まれる）。
+外部 IP を付けられないプロジェクトでは `BENCH_GCP_EXTERNAL_IP=none` と Cloud NAT が要る（`benches/infra/README.md`）。
+
+```sh
+export BENCH_GCP_PROJECT=<project> BENCH_GCP_ZONE=<zone> BENCH_GCP_MAX_RUN_DURATION=4h BENCH_RUN_TIMEOUT=225m
+export BENCH_GIT_REF=<40 桁の SHA>            # 3 回で同じ値。push 済みであること。--next-run は run 時の commit と違えば拒否する
+INFRA=benches/infra/run.sh; S3=benches/spikes/zero-tax/s3; KEEP=benches/out/s3-1107; mkdir -p "$KEEP"
+
+# run-id は自分で決めて固定する（create が標準出力へ出す値を捕まえる運用にしない。gcloud の出力が混ざりうる）。
+# VM の SSH は create 直後は受け付けないため待つ（infra README）。create の出力は捨て、失敗は終了コードで見る。
+new_vm() { export BENCH_RUN_ID="$1"; bash $INFRA create >/dev/null && sleep 90 && bash $INFRA prepare "$BENCH_RUN_ID"; }
+# 切り離したジョブの終了を待つ。status の終了コード: 0=終了（rc 0） / 3=実行中 / 1=rc 非 0・異常・ジョブ無し（ここで止めて原因を見る）
+wait_job() { local rc; while :; do bash $S3/s3-handoff.sh status "$BENCH_RUN_ID" "${1:-s3}"; rc=$?; [ "$rc" -eq 3 ] || return "$rc"; sleep 600; done; }
+
+# --- 実行 1（空の VM。腕のビルドから）---
+new_vm s3-1107-run1
+# CPU の値は c3-standard-8 の例（物理コア単位。上の「CPU の割り当て」でトポロジから導く）
+bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh first --install-oha --rounds 30 --m5-rounds 10 --seed 1 \
+  --run-sessions 115 --server-cpus 0,4 --loadgen-cpus 1-3,5-7
+wait_job
+# 回収と照合が通ってから削除する（&&）。collect が失敗したら VM は消さず、同じ collect をやり直せる（VM は max-run-duration で自動削除されるまで残る）
+bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA destroy "$BENCH_RUN_ID" && bash $INFRA verify-clean "$BENCH_RUN_ID"
+
+# --- 実行 2（別の VM。持ち越して続きから）---
+new_vm s3-1107-run2
+bash $S3/s3-handoff.sh push "$BENCH_RUN_ID" --tar "$KEEP/s3-run-1.tar" --manifest "$KEEP/s3-run-1.manifest" --summary "$KEEP/s3-run-1.summary.json"
+bash $INFRA detach "$BENCH_RUN_ID" s3 -- bash $S3/s3-vm.sh next --install-oha --tar ../s3-carry/s3-run-1.tar --manifest ../s3-carry/s3-run-1.manifest \
+  --expect-tar-sha256 "$(jq -r .tar_sha256 "$KEEP/s3-run-1.summary.json")" --run-sessions 55
+wait_job
+bash $S3/s3-handoff.sh collect "$BENCH_RUN_ID" --out-dir "$KEEP" && bash $INFRA destroy "$BENCH_RUN_ID" && bash $INFRA verify-clean "$BENCH_RUN_ID"
+# oha は bootstrap で入らないため、新しい VM で始める first・next とも --install-oha を付ける（版が違えば入れ直し、無ければ止まる）。
+# 実行 3 は run-id を s3-1107-run3 にし、s3-run-2.* を渡して --run-sessions 30。
+
+# --- 全実行の後: 回収物から run-dir を復元して解析 ---
+bash $S3/s3-carry.sh unpack --tar "$KEEP/s3-run-3.tar" --manifest "$KEEP/s3-run-3.manifest" \
+  --expect-tar-sha256 "$(jq -r .tar_sha256 "$KEEP/s3-run-3.summary.json")" --run-dir "$KEEP/run"
+bash $S3/s3-measure.sh analyze --run-dir "$KEEP/run" --out benches/reports/issue1107-s3-items.json --v1-dir benches/reports/data/issue1107-s3-items \
+  --t-ref benches/reports/issue1073-aa-mde.json
+```
+
+- 計測が BLOCKED（静穏未達、rc 2）や期限（rc 124）で止まったら、**同じ VM で**別名のジョブとして `s3-vm.sh again --run-sessions <同じ値>` を起こす（実行番号は進まない。`wait_job` と `collect` の引数にジョブ名を渡す）。
+  止まったとき書きかけのセッションディレクトリが残るが、次の `resume` が消して測り直す。
+- 実行が予定の件数に届かなかったまま VM を手放すとき（`collect` は rc 非 0 のジョブも回収する）は、`collect` の要約（累計の M1/M3 件数・M5 件数）から残りを数え直し、
+  次の実行の `--run-sessions` を決め直す（腕の数 5 の倍数のまま）。件数が合わないまま `analyze` に進まない（予定数に満たない腕は判定不能になる）。
+- 切り離しは `benches/infra/run.sh detach`（`nohup` だけを背景化し、起動確認だけして戻る）で行う。ssh は計測の終了まで握らない。状態は VM の `~/detached/<名前>/` に残る。
+- 解析（`analyze`）は、実行番号の連続性（1..N）・セッションの重複なし・予定表の順で実行番号が戻らないことを検査する。結果 JSON に実行ごとの件数（`runs`）が入り、md に複数の VM にまたがる旨の限界が載る。
+
+### 持ち越しの照合（fail-closed）
+
+- 基準は **run-dir の外**の記録（`s3-run-<N>.manifest` と、回収時に別経路（VM の標準出力）で受け取った `tar_sha256`（`s3-run-<N>.summary.json`））。run-dir 内の `manifest.json` だけを基準にすると、
+  `bin/` と `manifest.json` を揃えて差し替えられても気づけない。
+- `s3-carry.sh unpack` は展開の前に tar の sha256・要素の種別（通常ファイルのみ。symlink・`..`・絶対パスを拒否）・一覧（記録と過不足なし）を照合し、
+  展開の後に全ファイルの sha256・件数・`bin/` と `manifest.json` の一致・実行番号の検査を行う。1 つでも不一致・欠落なら run-dir を空に戻して非 0 で終わる。
+  VM 上の `s3-vm.sh next` は、これに通らなければ計測を始めない。
+- `resume` は `sessions.jsonl` / `m5.jsonl` の欠落（作り直すと測定済みのセッションを重複して測る）、`meta.json` の `runs` の欠落・不連続・重複、バイナリの欠落・不一致を拒否する。
+- 実行番号は匿名の連番（1, 2, 3 …）で、`sessions.jsonl` / `m5.jsonl` の各記録の `run` と `meta.json` の `runs` に残る。run-id・ホスト名は成果物に残さない。
+  別の VM かどうかは `boot_id` の sha256 先頭 16 桁（`runs[].boot`）で見分ける。別の VM での最初の `resume` には `--next-run` が要り（`s3-vm.sh next` が付ける）、
+  同じ VM に付けた場合・付け忘れた場合はどちらも拒否する。`meta.json` の `runs[]` に実行ごとの env-manifest・CPU トポロジの短縮ハッシュ・環境が残る。
+- 限界: 実行ごとに別の VM・物理ホストになり、「同じ VM での相対比較」の前提が崩れる。実行間の差は `MDE_run` に混ざって検出できない。ラウンド（全腕 1 回ずつ）を 1 つの実行の中に収めるのはそのためで、
+  実行をまたぐのは M1/M3 と M5 の境（実行 2）だけにする。別の VM でのバイナリの動作・IAP 越しの回収時間・自己期限の余裕は、実機では未確認。
+- オフラインのセルフテスト: `bash scripts/tests/run-bench-s3-handoff-tests.sh`（偽の gcloud で 3 つの VM を通す。持ち越し・再開・回収・照合・拒否）
+
 ## 検査と限界
 
 - `build-arms.sh` は全腕を同じ絶対パス（`OUT/work`）に作り直し、target も木の中に置く。同一パス・同一入力のビルドの再現性は、初回の `core_bench_sha256`（`arms/base.json`）を控えたうえで `build-arms.sh arm base` を再実行し、上書き後の値と比べて確かめられる（自動検査はせず、確認結果は未記録）。

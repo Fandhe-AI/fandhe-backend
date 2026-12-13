@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gcloud で計測用の 2 台構成（サーバ + 負荷生成機）を作り、測り、消す（イシュー #1077）。
 # 手動実行専用。使い方・費用・前提は benches/infra/README.md。
-# 終了コード: 0 成功 / 1 計測失敗または資源が残存 / 2 入力・前提エラー
+# 終了コード: 0 成功 / 1 計測失敗または資源が残存 / 2 入力・前提エラー（status のみ 3 = 実行中）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,6 +17,13 @@ usage() {
   destroy <run-id>       ラベルで探して削除（冪等）
   verify-clean [<run-id>|--all]  残存資源が 0 件か確認（残れば exit 1）
   run [-- <クライアントで実行するコマンド>]  create -> measure -> destroy -> verify-clean（trap で必ず後始末）
+  --- サーバ VM を 1 台だけ使い、数時間の計測を切り離して走らせる（S3 の本番。benches/spikes/zero-tax/s3/README.md）---
+  prepare <run-id>                      サーバ VM に BENCH_GIT_REF を clone して導入する（measure の準備部分のみ）
+  detach <run-id> <名前> -- <コマンド>  サーバ VM で切り離して起動し、起動確認だけして戻る（ssh は計測の終了を待たない）
+  status <run-id> <名前>                状態を短い ssh で表示。exit 0=終了（rc 0）/ 3=実行中 / 1=異常終了・rc 非 0・ジョブ無し
+  exec <run-id> -- <コマンド>           サーバ VM で短いコマンドを同期実行し標準出力を返す
+  put <run-id> <手元のファイル> <VM 上のパス>  手元のファイルを VM のホームへ送る
+  get <run-id> <VM 上のパス> <手元のファイル>  VM のファイルを手元へ回収する（既存ファイルは上書きしない）
   budget-alert [--apply] 月 50 USD の予算アラートを組み立てる（既定は表示のみ）
 必須環境変数: BENCH_GCP_PROJECT, BENCH_GCP_ZONE（既定値なし）。詳細は README。
 USAGE
@@ -202,6 +209,96 @@ cmd_measure() {
   gc_scp_from "$srv" server.log "$out/server.log" || true
 }
 
+# --- サーバ VM 1 台を使う切り離し計測（S3 の本番、#1196） ---
+
+# VM の自動削除の前に、回収（梱包 + scp 2 回）へ充てる余裕（秒）。IAP 越しの転送時間は実機で未確認のため大きめに取る
+COLLECT_MARGIN_SEC=900
+MIN_DETACH_SEC=600
+
+# <name> を検証して名前を返す
+detach_name() { bi_require_match "ジョブ名" "$1" '^[a-z0-9][a-z0-9-]{0,31}$'; }
+# VM 上のパス: ホーム直下の相対パス（英数字・._/-、.. なし、先頭は . でも / でもない英数字または _）
+vm_path() { # <名前> <値>
+  bi_require_match "$1" "$2" '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'
+  [[ "$2" != *..* ]] || bi_die 2 "$1 に .. を含められません"
+}
+
+cmd_prepare() {
+  local id="$1" sha="${BENCH_GIT_REF:-}" url srv
+  [[ -n "$sha" ]] || sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+  bi_require_match BENCH_GIT_REF "$sha" '^[0-9a-f]{40}$'
+  url="$(repo_url)"
+  srv="$(bi_vm_name "$id" server)"
+  gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$srv" bootstrap.sh
+  gc_ssh "$srv" "bash ~/bootstrap.sh $sha $url"
+}
+
+# 切り離して起動する。背景化するのは nohup だけで、`cd ... && nohup ... &` とは書かない
+# （&& のリスト全体が背景化され、ssh の標準出力を握ったまま ssh が計測の終了まで戻らなくなる。#1090・#1107 の実機で 2 回踏んだ）
+cmd_detach() {
+  local id="$1" name="$2"
+  shift 2
+  detach_name "$name"
+  local srv deadline="" remain=$((BI_TIMEOUT_MIN * 60)) joined
+  srv="$(bi_vm_name "$id" server)"
+  if ((!BI_DRY_RUN)); then
+    deadline="$(bi_vm_deadline "$srv")"
+    local life=$((deadline - $(date +%s) - COLLECT_MARGIN_SEC))
+    ((life >= MIN_DETACH_SEC)) ||
+      bi_die 1 "VM の残り寿命が回収の余裕（${COLLECT_MARGIN_SEC} 秒）を引くと ${MIN_DETACH_SEC} 秒未満のため起動しません（max-run-duration=${BI_MAX_RUN}）"
+    ((remain <= life)) || remain=$life
+  fi
+  joined="$(printf '%q ' "$@")"
+  local start="mkdir -p ~/detached; mkdir ~/detached/${name} || { echo 'ジョブ ${name} の状態が既にあります（回収済みなら別の名前を使う）' >&2; exit 1; }
+cd ~/fandhe-backend || exit 1
+nohup bash benches/infra/remote/detach.sh ${name} ${remain} -- ${joined} > ~/detached/${name}/launch.log 2>&1 < /dev/null &
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -s ~/detached/${name}/pid ] && exit 0; sleep 1; done
+echo '切り離したジョブが起動しませんでした（~/detached/${name}/launch.log を確認）' >&2
+exit 1"
+  gc_ssh "$srv" "$start"
+  bi_log "切り離して起動しました（名前=${name}、timeout ${remain} 秒）。状態: bash benches/infra/run.sh status ${id} ${name}"
+}
+
+cmd_status() {
+  local id="$1" name="$2" out rc=0 state
+  detach_name "$name"
+  ((BI_DRY_RUN)) && {
+    gc_ssh "$(bi_vm_name "$id" server)" "bash ~/fandhe-backend/benches/infra/remote/detach-status.sh ${name}"
+    return 0
+  }
+  out="$(gc_ssh "$(bi_vm_name "$id" server)" "bash ~/fandhe-backend/benches/infra/remote/detach-status.sh ${name}")" || rc=$?
+  ((rc == 0)) || bi_die 1 "状態を取得できません（ssh の終了コード ${rc}）"
+  printf '%s\n' "$out"
+  state="$(sed -n 's/^state=//p' <<<"$out" | head -1)"
+  case "$state" in
+    running) return 3 ;;
+    exited) [[ "$(sed -n 's/^rc=//p' <<<"$out" | head -1)" == 0 ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_exec() {
+  local id="$1" joined
+  shift
+  (($# > 0)) || usage
+  joined="$(printf '%q ' "$@")"
+  gc_ssh "$(bi_vm_name "$id" server)" "cd ~/fandhe-backend || exit 1; bash -lc $(printf '%q' "$joined")"
+}
+
+cmd_put() {
+  local id="$1" src="$2" dst="$3"
+  vm_path "VM 上のパス" "$dst"
+  ((BI_DRY_RUN)) || [[ -f "$src" && ! -L "$src" ]] || bi_die 2 "手元のファイルが無い（または symlink）: ${src}"
+  gc_scp_to "$src" "$(bi_vm_name "$id" server)" "$dst"
+}
+
+cmd_get() {
+  local id="$1" src="$2" dst="$3"
+  vm_path "VM 上のパス" "$src"
+  ((BI_DRY_RUN)) || [[ ! -e "$dst" && ! -L "$dst" ]] || bi_die 2 "回収先に既にファイルがあります（上書きしない）: ${dst}"
+  gc_scp_from "$(bi_vm_name "$id" server)" "$src" "$dst"
+}
+
 cmd_destroy() { bi_destroy_run "$1"; }
 
 cmd_verify() {
@@ -290,7 +387,7 @@ main() {
   [[ -n "$sub" ]] || usage
   shift
   case "$sub" in
-    create | measure | destroy | verify-clean | run | budget-alert) ;;
+    create | measure | destroy | verify-clean | run | budget-alert | prepare | detach | status | exec | put | get) ;;
     *) usage ;;
   esac
 
@@ -353,6 +450,31 @@ main() {
     budget-alert)
       [[ $# -le 1 ]] || usage
       cmd_budget_alert "${1:-}"
+      ;;
+    prepare)
+      [[ $# -eq 1 ]] || usage
+      bi_validate_run_id "$1"
+      cmd_prepare "$1"
+      ;;
+    detach)
+      [[ $# -ge 4 && "$3" == -- ]] || usage
+      bi_validate_run_id "$1"
+      cmd_detach "$1" "$2" "${@:4}"
+      ;;
+    status)
+      [[ $# -eq 2 ]] || usage
+      bi_validate_run_id "$1"
+      cmd_status "$1" "$2" || exit $?
+      ;;
+    exec)
+      [[ $# -ge 3 && "$2" == -- ]] || usage
+      bi_validate_run_id "$1"
+      cmd_exec "$1" "${@:3}"
+      ;;
+    put | get)
+      [[ $# -eq 3 ]] || usage
+      bi_validate_run_id "$1"
+      "cmd_${sub}" "$1" "$2" "$3"
       ;;
   esac
 }

@@ -89,6 +89,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-l1-profile-tests.sh` | L1 プロファイル（`benches/spikes/probe-null/classify-l1.sh`・`perf-fold.awk`）の分類・按分・畳み込み・保存済み folded の再分類モード（`PROFILE_RECLASSIFY`）のセルフテスト（手作りの folded 入力のみ、awk と jq だけで動く。イシュー #1101） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-loadgen-ceiling-tests.sh` | `benches/loadgen-ceiling.sh`（負荷生成機の天井較正、イシュー #1089）の入力検証・assemble・render のオフライン・セルフテスト（合成データ。oha・gcloud は使わない） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-infra-tests.sh` | `benches/infra/`（gcloud の 2 台構成作成・計測・削除）のオフライン・セルフテスト（gcloud スタブでの dry-run・trap 後始末・費用上限拒否。イシュー #1077） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-s3-handoff-tests.sh` | S3 の本番を複数の VM 実行に分ける道具（`benches/infra/run.sh` の detach / status / exec / put / get、`benches/spikes/zero-tax/s3/` の `s3-carry.sh`・`s3-vm.sh`・`s3-handoff.sh`、`s3-measure.sh --next-run`）のオフライン・セルフテスト（偽の gcloud で 3 つの VM を通す。イシュー #1196） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-aa-mde-tests.sh` | `benches/aa-mde.sh` と `benches/lib/aa_mde.py` のオフライン・セルフテスト（合成データの解析・停止則・異常系・run/resume。イシュー #1073） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-aa-mde-2host-tests.sh` | `aa-mde.sh` の 2 台構成（serve/drive/assemble/build-arms）と `aa_mde_v2.py` のオフライン・セルフテスト（127.0.0.1 で実通信。イシュー #1090） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガードのセルフテスト（計測・ビルド不要。イシュー #1086） | CI からは呼ばれない（手動実行） |

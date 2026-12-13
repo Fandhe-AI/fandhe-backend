@@ -328,7 +328,7 @@ check "budget-alert の未知引数は exit 2" test $? -eq 2
 # --- 秘密情報・静的検査 ---
 check "秘密のパターンがリポジトリにない" test -z "$(grep -rEn -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '"type": *"service_account"' -e 'AIza[0-9A-Za-z_-]{35}' -e 'ya29\.' -e 'ghp_[A-Za-z0-9]{20}' "${ROOT}/benches/infra" || true)"
 if command -v shellcheck >/dev/null 2>&1; then
-  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${BASH_SOURCE[0]}"
+  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${ROOT}/benches/infra/remote/detach.sh" "${ROOT}/benches/infra/remote/detach-status.sh" "${BASH_SOURCE[0]}"
 else
   echo "SKIP: shellcheck 未導入（brew install shellcheck 等で導入）"
 fi
