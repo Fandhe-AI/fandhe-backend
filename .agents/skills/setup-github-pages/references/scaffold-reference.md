@@ -1,4 +1,4 @@
-<!-- source: skills/setup-github-pages/scripts/scaffold.py（このスキル自身の実装。挙動の正は tests/test_rebrand.py） -->
+<!-- source: このスキルの scripts/scaffold.py（このスキル自身の実装。挙動の正は tests/test_rebrand.py） -->
 <!-- 最終確認日: 2026-10-05 -->
 <!-- 取得状況: ✅ 実装とテストで確認済み -->
 
