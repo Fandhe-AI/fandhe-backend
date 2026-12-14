@@ -51,7 +51,7 @@ A/A（base 同士）の差は 1% 前後（browser_15h は 853〜855）で、ノ�
 - 参照実装（`parse_head_impl(buf, false)` = 常に span 単位検証）との差分テスト: 手書き 20 件
   （不正 UTF-8 の各種・版違反との優先順位・終端なし・終端後の不正バイト）、ヘッダ 100 本目・101 本目
   境界、決定的変異 6 万入力。
-- fuzz corpus（`parse_request_head`・`head_semantics`）の全件再生。seed 6 件を追加。
+- fuzz corpus（`parse_request_head`・`head_semantics`）の全件再生。不正 UTF-8 の seed は、差分の生バイトが AI レビューの diff 取得を妨げるため corpus に追加せず、`bulk_utf8_matches_reference_on_handwritten_cases` に `\x` エスケープ（ASCII）で持つ。
 - fuzz（libFuzzer + ASan、nightly-2026-07-15、macOS arm64）: `parse_request_head` 約 3135 万回・
   `head_semantics` 約 1369 万回（各 120 秒）、クラッシュ・パニック 0 件。全 target の smoke は CI の
   `fuzz-smoke` に任せる。
