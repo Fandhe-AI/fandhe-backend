@@ -57,7 +57,7 @@
 
 ## 7. 計測
 
-ローカル（darwin）の結果は `benches/reports/issue1203-accept-on-worker.md`。GCP 実機での改善幅の
-確認は費用承認が要るため未実施。
+ローカル（darwin）の結果は `benches/reports/issue1203-accept-on-worker.md`。Linux 実機（GCP）での
+RPS A/B はユーザー承認済みで、本 PR のマージ前に実施する予定（未実施）。
 **受け入れ条件「接続を毎回張り直す負荷で RPS が下がらない（改善幅を記録）」は未達**（darwin の
-ポート枯渇で `reconnect_each` が判定不能。後続の計測 Issue での切り出しは人の承認待ち）。
+ポート枯渇で `reconnect_each` が判定不能。GCP の計測結果を確認してからマージする）。

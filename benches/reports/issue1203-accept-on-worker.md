@@ -19,11 +19,12 @@ keep_alive は両者のノイズ幅内で、退行は見られない。
 
 - `reconnect_each` は darwin の ephemeral port 枯渇（`conn_errors` が約 2 万）で rps が 50〜26,000 に
   散り、比較に使えない。改善幅の判定はできていない。
-- GCP c3-standard-8（1 物理コア）での再確認は費用承認が要るため**未検証**。手順は
+- GCP c3-standard-8（1 物理コア）での再確認は**未実施**（ユーザー承認済みで、本 PR のマージ前に実施する予定）。手順は
   `benches/spikes/zero-tax/s3/diag/m5-reconnect-diag.sh` の流れに従う。
 - A を入れた core を使う M5 の腕のバイナリは sha256 が変わる（`harness.commit` で区別する）。
 
 ## 受け入れ条件の状況
 
 「接続を毎回張り直す負荷で、変更前より RPS が下がらない（改善幅を記録する）」は**未達**
-（`reconnect_each` が判定不能、GCP は未検証）。Linux 実機の A/B は後続で実施する（GCP、ユーザー承認済み）。結果を確認してからマージする。
+（`reconnect_each` が判定不能、GCP は未実施）。Linux 実機（GCP）での RPS A/B はユーザー承認済みで、
+本 PR のマージ前に実施する予定（未実施）。結果を確認してからマージする。
