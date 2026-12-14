@@ -1,8 +1,8 @@
 # S3 項目ごとの計測（#1107）
 
 S3 の各スパイクを項目ごとに測り、M1・M3・M5 の比と Go / No-Go を出すハーネス。
-公開クレート（`crates/`）は変更しない。**この置き場のコードは実計測の手段で、実測値はまだない**
-（実測結果は `benches/reports/issue1107-s3-items.{json,md}` に、実行後に置く）。
+公開クレート（`crates/`）は変更しない。この置き場のコードは実計測の手段。
+本番（30 ラウンド・M5 10 ラウンド、3 回の VM 実行）の実測結果は `benches/reports/issue1107-s3-production.{json,md}`（腕ごとの v1 は `benches/reports/data/issue1107-s3-production/`）。
 
 ## 項目
 
