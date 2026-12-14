@@ -689,3 +689,9 @@ alloc 回数ベースでの効果自体は #591/#592 実装時点で
 | fuzz smoke 実行で問題なし | PASS（14.1、7 target 全正常終了） |
 | 専有ベンチで前後比較を実施し `benches/reports/` に記録。見込みとの差異があれば原因分析を添付 | 実施・記録済み（14.2・14.3、`issue593-p1-zero-copy-bench.md`）。機械判定は FAIL のまま、原因分析（host contention ノイズの可能性とその限界）を添付して記録（未達自体は完遂判定を妨げないが、原因記録は必須であり満たしている） |
 | REQ-1/NFR-1 の既存受け入れ基準に非退行 | **判定不能**。機械判定 FAIL を覆すだけの根拠が現状の計測環境にはなく、隔離環境での再計測が必須の残作業（`issue593-p1-zero-copy-bench.md` 6・7 節） |
+
+## 追記（イシュー #1215）
+
+`parse_request_head` は `memmem` の探索器（`\r\n\r\n`・`\r\n`）を静的に 1 回だけ構築する。
+method・ヘッダ名は tchar（ASCII）検査済みのため span 単位の UTF-8 検証を省き、target・値のみ
+検証する（全体検証は従来どおり）。計測は `benches/reports/issue1215-parse-route.md`。

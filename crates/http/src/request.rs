@@ -15,6 +15,7 @@
 //! でのみ `&str` を取得させる。
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use crate::extensions::RequestExtensions;
 
@@ -463,7 +464,7 @@ impl std::error::Error for ParseError {}
 pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
     const TERMINATOR: &[u8] = b"\r\n\r\n";
 
-    let terminator_pos = find_subslice(buf, TERMINATOR);
+    let terminator_pos = TERMINATOR_FINDER.find(buf);
 
     let header_end = match terminator_pos {
         Some(pos) => {
@@ -508,7 +509,7 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
     // 容量を検査前に確保できてしまう（並行接続によるメモリ枯渇 DoS の増幅）。
     // `MAX_HEADER_COUNT` で上限クランプしてから確保することで、最終的に `TooManyHeaders` として
     // 拒否されるリクエストでも確保量を定数上限内に抑える（fail-closed、[[security]]）。
-    let header_count = count_subslice(header_section, b"\r\n");
+    let header_count = CRLF_FINDER.find_iter(header_section).count();
     let capacity = header_count.min(MAX_HEADER_COUNT);
     let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
     for line_range in lines {
@@ -525,7 +526,8 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
 
     // ヘッド部全体を 1 回だけコピーして所有バッファ化する。各 span（method /
     // target / ヘッダ名・値）は既に `parse_request_line` / `parse_header_line`
-    // 内で個別に UTF-8 検証済み（alloc なしの `str::from_utf8` 検証のみ）。
+    // 内で検証済み（method・ヘッダ名は tchar（ASCII）検査、target・値は
+    // alloc なしの `str::from_utf8` 検証）。
     // ここでの全体検証は、区切りバイト（SP・`:`・OWS・`\r\n`）がすべて ASCII
     // であるため span 検証通過後は実質到達不能だが、`.expect()` を避け
     // フェイルクローズに `Result` を伝播する防御的二重チェック
@@ -558,25 +560,20 @@ fn shift_range(range: &Range<usize>, offset: usize) -> Range<usize> {
     (range.start + offset)..(range.end + offset)
 }
 
-/// `haystack` 中に `needle` が出現する回数を数える。
-///
-/// [`parse_request_head`] がヘッダ本数の事前算出（`Vec::with_capacity`）に
-/// 使う。`memchr::memmem::find_iter` に委譲し、`find_subslice` 同様バック
-/// トラックのない O(haystack + needle) の探索で完了する。
-fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
-    if needle.is_empty() {
-        return 0;
-    }
-    memchr::memmem::find_iter(haystack, needle).count()
-}
+/// ヘッド終端 `\r\n\r\n` の探索器。リクエストごとの構築を避けるため 1 回だけ作る。
+static TERMINATOR_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n\r\n"));
+
+/// ヘッダ行区切り `\r\n` の探索器（行分割とヘッダ本数の事前算出で共有）。
+/// 探索は `memmem` のため最悪でも O(haystack) で、状態を持たず入力に依存しない。
+static CRLF_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n"));
 
 /// `haystack` 中で `needle` が最初に現れる位置を返す（見つからなければ `None`）。
 ///
-/// [`parse_request_head`]（ヘッド終端 `\r\n\r\n` 探索）・[`CrlfSplit`]（ヘッダ行区切り
-/// `\r\n` 探索）から呼ばれるホットパス。`memchr::memmem::find`（SIMD 最適化された
-/// Two-Way 法）に委譲する。正規表現やバックトラックを伴わない最悪計算量 O(haystack + needle)
-/// の探索で、病的入力による計算量爆発（ReDoS 相当）を起こさない。空 needle は
-/// `memmem::find` が `Some(0)` を返し得るため、明示的に `None` を返すガードを置く。
+/// 本番経路は静的な探索器（[`TERMINATOR_FINDER`] / [`CRLF_FINDER`]）を使う。これは
+/// 探索器を都度構築する `memmem::find` の挙動を参照実装と突き合わせるテスト用。
+#[cfg(test)]
 pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
@@ -615,7 +612,7 @@ impl Iterator for CrlfSplit<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let start = self.pos?;
         let rest = &self.section[start..];
-        match find_subslice(rest, b"\r\n") {
+        match CRLF_FINDER.find(rest) {
             Some(rel_pos) => {
                 let end = start + rel_pos;
                 self.pos = Some(end + 2);
@@ -738,9 +735,10 @@ fn parse_request_line(
 
     let http_version = parse_version(version)?;
 
-    // span 単位の UTF-8 検証（alloc なし）。`RequestHead::buf` 構築時の全体
-    // 検証（`parse_request_head`）と役割分担する 2 段構成（設計文書 6.3 節）。
-    if std::str::from_utf8(method).is_err() || std::str::from_utf8(target).is_err() {
+    // method は上で tchar（ASCII）検査済みのため UTF-8 検証は不要。target のみ
+    // span 単位で検証する（`RequestHead::buf` 構築時の全体検証と 2 段構成、
+    // 設計文書 6.3 節）。
+    if std::str::from_utf8(target).is_err() {
         return Err(ParseError::InvalidRequestLine);
     }
 
@@ -799,9 +797,9 @@ fn parse_header_line(line: &[u8]) -> Result<(Range<usize>, Range<usize>), ParseE
         return Err(ParseError::InvalidHeader);
     }
 
-    // span 単位の UTF-8 検証（alloc なし）。`RequestHead::buf` 構築時の全体
-    // 検証（`parse_request_head`）と役割分担する 2 段構成（設計文書 6.3 節）。
-    if std::str::from_utf8(name).is_err() || std::str::from_utf8(value).is_err() {
+    // name は上で tchar（ASCII）検査済みのため UTF-8 検証は不要。value のみ
+    // span 単位で検証する（全体検証と 2 段構成、設計文書 6.3 節）。
+    if std::str::from_utf8(value).is_err() {
         return Err(ParseError::InvalidHeader);
     }
 
@@ -1342,6 +1340,43 @@ mod tests {
         );
     }
 
+    /// 静的探索器版 [`split_by_crlf`] が、逐次 `find_subslice` 版と同じ行範囲を返す。
+    #[test]
+    fn split_by_crlf_matches_sequential_reference() {
+        fn reference(section: &[u8]) -> Vec<Range<usize>> {
+            let mut out = Vec::new();
+            let mut start = 0;
+            loop {
+                match find_subslice(&section[start..], b"\r\n") {
+                    Some(rel) => {
+                        out.push(start..start + rel);
+                        start += rel + 2;
+                    }
+                    None => {
+                        out.push(start..section.len());
+                        return out;
+                    }
+                }
+            }
+        }
+        let cases: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"a\r\nb",
+            b"a\rb\nc",
+            b"a\r\r\nb",
+            b"a\r\n",
+            b"a\r",
+            b"\r\n\r\n\r\n",
+            b"\n\r\n\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: y",
+        ];
+        for case in cases {
+            let got: Vec<_> = split_by_crlf(case).collect();
+            assert_eq!(got, reference(case), "{case:?}");
+        }
+    }
+
     #[test]
     fn find_subslice_empty_needle_is_none() {
         assert_eq!(find_subslice(b"abc", b""), None);
@@ -1412,7 +1447,7 @@ mod tests {
 
     #[test]
     fn headers_vec_capacity_matches_header_count() {
-        // ヘッダ本数の事前算出（`count_subslice`）が実際のヘッダ本数と一致し、
+        // ヘッダ本数の事前算出（`CRLF_FINDER.find_iter(..).count()`）が実際のヘッダ本数と一致し、
         // 過不足なく `Vec::with_capacity` されることを固定する（イシュー #591、
         // 性能改善ツリー #579 Phase 3 の alloc 定数化の前提）。
         let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
