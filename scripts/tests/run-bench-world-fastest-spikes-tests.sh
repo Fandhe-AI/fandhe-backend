@@ -41,7 +41,7 @@ for s in "-0.44%" "0.12%" "0.36%" "5.00%" "1.54%"; do
     check "md に ${s}" grep -qF -- "${s}" "${REP}/world-fastest-spikes.md"
 done
 check "#1106 が実施せずで載る" grep -q "実施せず" "${REP}/world-fastest-spikes.md"
-check "md に #1213 でなく集約元 #1106 の出典" grep -q "issue1106-s3-preserialize-decision.md" "${REP}/world-fastest-spikes.md"
+check "md に #1106 の出典（issue1106 md のパス）が載る" grep -q "issue1106-s3-preserialize-decision.md" "${REP}/world-fastest-spikes.md"
 
 # 未飽和の不引用
 check "JSON に unsaturated / insufficient の basis がない" bash -c "! grep -E '\"saturation\": \"(unsaturated|insufficient)' '${REP}/world-fastest-spikes.json'"
@@ -90,6 +90,26 @@ fx f5 'd["arms"]["base"]["ac18"]["status"]="fail"'
 expect_rc 1 "AC18 不合格は拒否" py build-s3 --root "${TMP}/f5"
 fx f6 'd["analysis"]["worker_util_min"]=0.5'
 expect_rc 1 "worker_util_min < 0.9 は拒否" py build-s3 --root "${TMP}/f6"
+
+M5P='d["smoke"]["data"]["m5"]["by_path"]'
+M5K="$(python3 -E -c "import json;print(next(iter(json.load(open('${REP}/issue1107-s3-production.json'))['smoke']['data']['m5']['by_path'])))")"
+fx g1 "${M5P}"'["'"${M5K}"'"].pop("claimable");'"${M5P}"'["'"${M5K}"'"].pop("n")'
+check "claimable/n 両欠落の M5 経路は載らない（fail-closed）" bash -c "cd '${TMP}' && python3 -E '${PY}' build-s3 --root g1 | python3 -E -c \"import json,sys;r=json.load(sys.stdin)['spikes']['s3']['m5_reference']['rows'];sys.exit(1 if any(x['path']=='${M5K}' for x in r) else 0)\""
+fx g2 "${M5P}"'["'"${M5K}"'"]["claimable"]="x";'"${M5P}"'["'"${M5K}"'"]["n"]="x"'
+check "claimable/n 非数値の M5 経路は載らない" bash -c "cd '${TMP}' && python3 -E '${PY}' build-s3 --root g2 | python3 -E -c \"import json,sys;r=json.load(sys.stdin)['spikes']['s3']['m5_reference']['rows'];sys.exit(1 if any(x['path']=='${M5K}' for x in r) else 0)\""
+fx g3 "${M5P}"'["'"${M5K}"'"]["claimable"]=0;'"${M5P}"'["'"${M5K}"'"]["n"]=0'
+check "n=0 の M5 経路は載らない" bash -c "cd '${TMP}' && python3 -E '${PY}' build-s3 --root g3 | python3 -E -c \"import json,sys;r=json.load(sys.stdin)['spikes']['s3']['m5_reference']['rows'];sys.exit(1 if any(x['path']=='${M5K}' for x in r) else 0)\""
+mut "$J" 's3["m5_reference"]["rows"][0]["sessions"]={}' >"${TMP}/m6.json"
+expect_rc 1 "render: sessions の claimable/n 欠落は拒否" python3 -E "${PY}" render --input "${TMP}/m6.json"
+mut "$J" 's3["m5_reference"]["rows"][0]["sessions"]={"claimable":0,"n":0}' >"${TMP}/m7.json"
+expect_rc 1 "render: n=0 は拒否" python3 -E "${PY}" render --input "${TMP}/m7.json"
+fx h1 'd["thresholds"]=[]'
+expect_rc 1 "thresholds が list でもトレースバックにならず終了コード 1" py build-s3 --root "${TMP}/h1"
+check "型想定外のエラーは「エラー:」形式" bash -c "python3 -E '${PY}' build-s3 --root '${TMP}/h1' 2>&1 >/dev/null | grep -q '^エラー: '"
+fx h2 'd["items"]=5'
+expect_rc 1 "items が数値でも終了コード 1" py build-s3 --root "${TMP}/h2"
+fx h3 'd["smoke"]=[]'
+expect_rc 1 "smoke が list でも終了コード 1" py build-s3 --root "${TMP}/h3"
 
 # #1108 との共存: --base の他の節を保持する
 echo '{"schema":"world-fastest-spikes/v1","spikes":{"s1":{"x":1}}}' >"${TMP}/base.json"

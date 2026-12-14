@@ -690,7 +690,7 @@
             "saturation": "profile_provisional",
             "source": {
               "file": "benches/reports/issue1106-s3-preserialize-decision.md",
-              "json_path": "25 行目の表"
+              "json_path": "表の行「取り分の上限 ÷ CPU/req」"
             }
           },
           "evidence": "serialize の取り分の上限 ÷ CPU/req = 0.67%（ワーカ 1）・0.89%（ワーカ 2）",
@@ -758,7 +758,7 @@
         "t_run": 0.05,
         "t_used": 0.05
       },
-      "title": "フレームワーク税（S3）"
+      "title": "フレームワーク税"
     }
   }
 }

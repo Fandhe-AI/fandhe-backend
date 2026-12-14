@@ -77,6 +77,15 @@ def num(x, what):
     return x
 
 
+def is_count(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def session_counts_ok(claimable, n):
+    """claimable と n がともに int で n > 0 かつ claimable == n のときだけ真（欠落・非数値は偽）。"""
+    return is_count(claimable) and is_count(n) and n > 0 and claimable == n
+
+
 def basis(rel, path, saturation):
     return {"source": {"file": rel, "json_path": path}, "saturation": saturation}
 
@@ -171,13 +180,14 @@ def build_s3(root, base_doc=None):
             continue
         ev = it.get("evidence", "")
         need(it.get("source") == PRESERIALIZE_MD, "#1106 の出典パスが想定と違う")
-        need("0.67%" in md_text and "0.89%" in md_text, "#1106 の判断メモに 0.67% / 0.89% がない")
+        row = [ln for ln in md_text.splitlines() if ln.startswith("| 取り分の上限 ÷ CPU/req |")]
+        need(len(row) == 1 and "0.67%" in row[0] and "0.89%" in row[0], "#1106 の判断メモの表に「取り分の上限 ÷ CPU/req」の行（0.67% / 0.89%）がない")
         need("0.67%" in ev and "0.89%" in ev, "#1106 の根拠が出典 JSON にない")
         not_performed.append({
             "id": it["id"], "issue": it["issue"], "name": it["name"],
             "reason": it["reason"], "evidence": ev, "source": it["source"],
             "note": "arm64 の Docker VM での暫定プロファイル由来。飽和スループットの計測ではない。x86_64 での再採取は #1178",
-            "basis": basis(PRESERIALIZE_MD, "25 行目の表", "profile_provisional"),
+            "basis": basis(PRESERIALIZE_MD, "表の行「取り分の上限 ÷ CPU/req」", "profile_provisional"),
         })
     need(len(not_performed) == 1, "#1106 の記録がない")
 
@@ -186,7 +196,7 @@ def build_s3(root, base_doc=None):
     m5 = []
     for path in M5_PATHS:
         bp = m5by.get(path, {})
-        if not bp or bp.get("claimable") != bp.get("n"):
+        if not isinstance(bp, dict) or not session_counts_ok(bp.get("claimable"), bp.get("n")):
             continue
         for arm in ITEM_ARMS:
             st = prod.get("stats", {}).get(arm, {}).get(f"m5:{path}:{M5_METRIC}")
@@ -203,7 +213,7 @@ def build_s3(root, base_doc=None):
     h = prod.get("harness", {})
     e = prod.get("environment", {})
     s3 = {
-        "title": "フレームワーク税（S3）",
+        "title": "フレームワーク税",
         "issues": [1103, 1104, 1105, 1106, 1107],
         "decision_rule": an.get("decision_rule"),
         "analysis": {k: an.get(k) for k in ("judge_point", "rounds_m13", "go_factor", "t_step", "t_target", "worker_util_min")},
@@ -282,7 +292,7 @@ def check_citations(doc):
     need(PRIMARY == s3.get("primary_metric"), "主指標が想定と違う")
     for ref in s3.get("m5_reference", {}).get("rows", []):
         s = ref.get("sessions", {})
-        need(s.get("claimable") == s.get("n"), f"M5 の飽和が不足した経路は載せられない: {ref.get('path')}")
+        need(session_counts_ok(s.get("claimable"), s.get("n")), f"M5 の飽和が不足した経路は載せられない: {ref.get('path')}")
     for nc in s3.get("not_cited", []):
         need(not _has_number(nc), "not_cited に数値を載せない")
 
@@ -416,7 +426,7 @@ def main(argv):
             raw = open(opts["--input"], "rb").read(MAX_INPUT_BYTES + 1)
             need(len(raw) <= MAX_INPUT_BYTES, "入力が大きすぎる")
             sys.stdout.write(render(json.loads(raw)))
-    except (Fail, ValueError, OSError, KeyError, TypeError) as e:
+    except (Fail, ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as e:
         sys.stderr.write(f"エラー: {e}\n")
         return 1
     return 0
