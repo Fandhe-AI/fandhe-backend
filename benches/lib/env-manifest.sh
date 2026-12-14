@@ -232,7 +232,11 @@ section_irq_numa() {
     else
       local irqs n arows="" abad=""
       local pci=""
-      [ ! -L "${SYS_ROOT}/class/net/${nic}/device" ] || pci="$(basename "$(readlink "${SYS_ROOT}/class/net/${nic}/device")")"
+      # 取れなければ空のまま続行する（set -e で全体を止めない。リンク先が - 始まりでも basename が失敗しない）
+      if [ -L "${SYS_ROOT}/class/net/${nic}/device" ]; then
+        pci="$(readlink -- "${SYS_ROOT}/class/net/${nic}/device" 2>/dev/null || true)"
+        pci="$(basename -- "${pci}" 2>/dev/null || true)"
+      fi
       [[ "${pci}" =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$ ]] || pci=""
       irqs="$(nic_irqs_of "${nic}" "${CAP_OUT}" "${pci}")"
       if [ -z "${irqs}" ]; then aff="$(item_na "NIC ${nic} の IRQ が interrupts にない")"

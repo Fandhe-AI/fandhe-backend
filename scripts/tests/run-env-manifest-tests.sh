@@ -71,6 +71,10 @@ check "gve: PCI アドレスで IRQ を照合" '["41:0","42:1"]' "$(jq -c '[.irq
 rm "${G}/sys/class/net/ens3/device"
 OUTG="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${G}/sys" FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${G}/proc" bash "${EM}" --nic ens3)"
 check "gve: PCI アドレス不明なら従来どおり unavailable" unavailable "$(jq -r '.irq_numa.nic_irq_affinity.status' <<<"${OUTG}")"
+# device のリンク先が「-」始まりでも basename / readlink が失敗せず、PCI 不明として処理を続ける
+ln -s -- "-weird" "${G}/sys/class/net/ens3/device"
+OUTG="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${G}/sys" FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${G}/proc" bash "${EM}" --nic ens3)"
+check "gve: device のリンク先が - 始まりでも継続し unavailable" unavailable "$(jq -r '.irq_numa.nic_irq_affinity.status' <<<"${OUTG}")"
 check "nic rx queues" 1 "$(jq -r '.nic.rx_queues.value' <<<"${OUT}")"
 
 # 3. 取得不可は理由付き・件数一致
