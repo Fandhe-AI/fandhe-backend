@@ -48,6 +48,17 @@ bi_load_config() {
     bi_die 2 "クライアントは 8〜16 vCPU です（#1076 の承認範囲）: ${BI_CLIENT_MACHINE}"
   ((BI_CLIENT_VCPUS >= BI_SERVER_VCPUS)) || bi_die 2 "クライアントの vCPU がサーバ未満です"
 
+  # PMU（perf の HW カウンタ）は C4 のみ（C3 は非対応）。enhanced は 144/288 vCPU 型等に限られ承認範囲では使えない
+  BI_SERVER_PMU="${BENCH_GCP_SERVER_PMU:-}"
+  BI_CLIENT_PMU="${BENCH_GCP_CLIENT_PMU:-}"
+  bi_validate_pmu BENCH_GCP_SERVER_PMU "$BI_SERVER_PMU" "$BI_SERVER_MACHINE"
+  bi_validate_pmu BENCH_GCP_CLIENT_PMU "$BI_CLIENT_PMU" "$BI_CLIENT_MACHINE"
+  # CPU 固定の一覧（measure の taskset 用）。範囲外の番号は VM 上で失敗させず、手元で拒否する
+  BI_SERVER_CPUS="${BENCH_SERVER_CPUS:-}"
+  BI_CLIENT_CPUS="${BENCH_CLIENT_CPUS:-}"
+  bi_validate_cpus BENCH_SERVER_CPUS "$BI_SERVER_CPUS" "$BI_SERVER_VCPUS"
+  bi_validate_cpus BENCH_CLIENT_CPUS "$BI_CLIENT_CPUS" "$BI_CLIENT_VCPUS"
+
   local default_disk=pd-balanced
   [[ "$BI_SERVER_MACHINE" == c4-* || "$BI_CLIENT_MACHINE" == c4-* ]] && default_disk=hyperdisk-balanced
   BI_DISK_TYPE="${BENCH_GCP_BOOT_DISK_TYPE:-$default_disk}"
@@ -97,6 +108,51 @@ bi_load_config() {
   BI_WATCHDOG_SEC="${BENCH_WATCHDOG_SECONDS:-$((BI_TIMEOUT_MIN * 60))}" # テスト専用の上書き
   # 0 だと即時に自プロセスを中断するため 1 以上のみ許可する
   bi_require_match BENCH_WATCHDOG_SECONDS "$BI_WATCHDOG_SEC" '^[1-9][0-9]{0,5}$'
+}
+
+# <名前> <値> <マシン種>。空は未指定として許可
+bi_validate_pmu() {
+  local name="$1" value="$2" machine="$3"
+  [[ -n "$value" ]] || return 0
+  bi_require_match "$name" "$value" '^(architectural|standard|enhanced)$'
+  [[ "$value" != enhanced ]] ||
+    bi_die 2 "${name}=enhanced は C4 の 144/288 vCPU 型等に限られ、承認範囲（8〜16 vCPU）では使えません"
+  [[ "$machine" == c4-* ]] || bi_die 2 "${name} は C4 系のマシン種のみ対応です（C3 は非対応）: ${machine}"
+}
+
+# <名前> <値> <vCPU 数>。例 0-3,6。空は未指定として許可
+bi_validate_cpus() {
+  local name="$1" value="$2" vcpus="$3" part lo hi
+  [[ -n "$value" ]] || return 0
+  bi_require_match "$name" "$value" '^[0-9]{1,3}(-[0-9]{1,3})?(,[0-9]{1,3}(-[0-9]{1,3})?){0,63}$'
+  local -a parts
+  IFS=, read -r -a parts <<<"$value"
+  for part in "${parts[@]}"; do
+    lo=$((10#${part%-*}))
+    hi=$((10#${part#*-}))
+    ((lo <= hi)) || bi_die 2 "${name} の範囲が逆順です: ${part}"
+    ((hi < vcpus)) || bi_die 2 "${name} の CPU 番号が範囲外です（0〜$((vcpus - 1))）: ${part}"
+  done
+}
+
+# VM に設定された PMU を小文字で返す（none / unknown を含む）。取得できなければ unknown（dry-run も）
+bi_vm_pmu() { # <vm>
+  local out
+  ((BI_DRY_RUN)) && {
+    printf 'unknown'
+    return 0
+  }
+  out="$(bi_gc_out compute instances describe "$1" --zone "$BENCH_GCP_ZONE" \
+    --format='value(advancedMachineFeatures.performanceMonitoringUnit)' 2>/dev/null)" || {
+    printf 'unknown'
+    return 0
+  }
+  if [[ "$out" =~ ^(ARCHITECTURAL|STANDARD|ENHANCED)?$ ]]; then
+    out="$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]')"
+    printf '%s' "${out:-none}"
+  else
+    printf 'unknown'
+  fi
 }
 
 bi_new_run_id() {

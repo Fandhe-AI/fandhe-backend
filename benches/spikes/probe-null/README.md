@@ -149,4 +149,4 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
 - x86_64 Linux での再採取: 上のビルド手順（`line-tables-only`、fp 版 core-bench）で作り、`PROFILE_COMMIT` に測る commit を固定して実行する。
   採用前に `raw/environment.json` の `arch` が `x86_64`、`perf_event` が `cycles:u` であることを確かめる
   （`cpu-clock:u` に落ちた場合は PMU がないので採用しない）。保存するのは `raw/` の folded（gzip）・`*-r<N>.json`・`environment.json`。
-- GCP（#1077 の `benches/infra/run.sh`）で行う場合は、C3/C4 の PMU を有効にする VM 作成指定と `OUT_DIR/raw` の回収が未整備。
+- GCP（#1077 の `benches/infra/run.sh`）で行う場合は、C4 の PMU 指定（`BENCH_GCP_SERVER_PMU`）と `collect-profile` での `raw/` 回収が使える（`benches/infra/README.md`「HW カウンタ付きの L1 内訳」。C3 は PMU 非対応）。

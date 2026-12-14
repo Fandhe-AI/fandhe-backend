@@ -44,6 +44,8 @@ Terraform は使わず、`gcloud` だけで動きます。
 | `BENCH_INFRA_OUT_BASE` | `benches/out/infra` | 回収先の親ディレクトリ（`..` を含まない絶対パスのみ）。セルフテストが一時ディレクトリを指定し、実際の計測の成果物に触れないために使う。measure は開始時に `<親>/<run-id>/` の前回の client.out・server.log を消す |
 | `BENCH_SERVER_CMD` | なし | サーバ VM で背景起動するコマンド（待たずにクライアントへ進む） |
 | `BENCH_SERVER_PORT` | なし | 指定時、クライアントからサーバの内部 IP のこのポートへ到達できるまで最大 300 秒待つ（届かなければ失敗）。未指定ならクライアントのコマンド側でサーバの起動を待つこと。1〜65535 のみ許可 |
+| `BENCH_GCP_SERVER_PMU` / `BENCH_GCP_CLIENT_PMU` | なし | perf の HW カウンタ用に `--performance-monitoring-unit` を付ける。`architectural` / `standard` のみ、その役割のマシン種が `c4-*` のときだけ（C3 は非対応、`enhanced` は 144/288 vCPU 型等に限られ 8〜16 vCPU では使えない）。未指定ならフラグを付けない |
+| `BENCH_SERVER_CPUS` / `BENCH_CLIENT_CPUS` | なし | `measure` / `run` でサーバ・クライアントのコマンドを `taskset -c <一覧>` で包む（例 `0-3,6`。その VM の vCPU 範囲外・逆順は拒否）。未指定なら従来どおり |
 | `BENCH_GCP_BILLING_ACCOUNT` | なし | `budget-alert` と予算有無の警告にのみ使用 |
 
 ## 使い方
@@ -86,6 +88,8 @@ BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
 | `exec <run-id> -- <コマンド>` | 短いコマンドを同期実行して標準出力を返す（作業ディレクトリは `~/fandhe-backend`） |
 | `put <run-id> <手元のファイル> <VM 上のパス>` / `get <run-id> <VM 上のパス> <手元のファイル>` | `~` 直下の相対パスで送受信する。`get` は既存の手元ファイルを上書きしない |
 
+| `collect-profile <run-id> <VM 上の OUT_DIR> [server\|client]` | `profile-l1.sh` の `raw/`（と `summary.json` / `summary.md`）を VM 上で tar に梱包し、件数と sha256 を照合して `<OUT_BASE>/<run-id>/profile-l1/` へ回収する。tar は通常ファイルのみ・名前の許可パターンを展開前に検査する。回収先が既にあれば拒否（上書きしない）。失敗時は何も残さず再実行できる |
+
 状態は VM の `~/detached/<名前>/`（`pid`・`started`・`out.log`・終了後に `rc`・`finished`）に残り、同じ名前のジョブが残っていれば `detach` は拒否する。
 S3 での使い方は `benches/spikes/zero-tax/s3/README.md`「本番を 3 回の VM 実行に分ける」。オフラインのセルフテスト（偽の gcloud で ssh が出力を握らないことまで検査）は
 `scripts/tests/run-bench-s3-handoff-tests.sh`。IAP 越しの `get` は実機で 11〜12 MB の tar を含む回収が約 10 秒だった（`benches/reports/issue1107-s3-resmoke.md`）。**実機では未確認**: 自己削除（`--max-run-duration`）との競合。
@@ -115,6 +119,25 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 `bash benches/infra/run.sh run -- ...` のサーバコマンドに `aa-mde.sh serve`、クライアントに `aa-mde.sh drive` を指定する。
 回収した client.out・server.log は `aa-mde.sh assemble` で run-dir にする。手順と判定規則は `benches/reports/issue1090-aa-mde-2host.md`。
 
+## HW カウンタ付きの L1 内訳（#1214）
+
+1. `BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard bash benches/infra/run.sh create`、60〜90 秒待って `prepare <run-id>`
+2. `exec` で perf を導入し（例 `sudo apt-get install -y linux-tools-$(uname -r)`）、`perf_event_paranoid` を調整してビルドする（手順は `benches/spikes/probe-null/README.md`）
+3. `detach <run-id> l1 -- env OUT_DIR=$HOME/profile-l1 PROFILE_COMMIT=<sha> bash benches/spikes/probe-null/profile-l1.sh`、`status` で終了を確認
+4. `collect-profile <run-id> profile-l1`、`destroy` → `verify-clean`
+5. 採用前に回収した `raw/environment.json` の `perf_event` が `cycles:u` であること、`infra-config.json` の `pmu.server.observed` を確かめる
+
+`measure` は PMU を指定したのに VM の実測が違うとき、計測せず失敗する。回収先には設定ダンプ `infra-config.json`（PMU の要求と実測・CPU 固定。プロジェクト ID・IP は含めない）も書く。
+
+## A/A の CPU 固定（#1214）
+
+`BENCH_SERVER_CPUS` / `BENCH_CLIENT_CPUS` は `measure` / `run` のサーバ起動・クライアント実行・環境マニフェスト生成を `taskset` で包む
+（子プロセスの oha・サーバにも継承される。`detach` / `exec` は対象外で、必要ならコマンド側に `taskset` を書く）。
+
+- `exec -- lscpu -e` で SMT の兄弟スレッドを確かめてから集合を選ぶ
+- `BENCH_SERVER_CMD` 内のビルドも固定した CPU で走り遅くなる。固定なしの smoke でビルドし、同じ VM 組での本計測の `measure` だけ固定する
+- 制御エージェント（serve / drive）も同じ集合に載る（計測窓の間はほぼ待機のみ）。NIC の IRQ は固定しない（env-manifest の `nic_irq_affinity` に記録）
+
 ## 費用の見方
 
 - 見積もり = (サーバ vCPU + クライアント vCPU) x 単価 x `max-run-duration`。既定は
@@ -140,7 +163,7 @@ c3/c4 と `max-run-duration` を同時に使えるかは手元の help だけで
 - gcloud 595.0.0 の `--help` でフラグを確認（`--max-run-duration`・`--instance-termination-action`・
   `--labels`・`--resource-policies`・`--boot-disk-*`）。ブートディスクへのラベル付与は使わず、
   名前の接頭辞（`fandhe-bench-<run-id>-`）で確認・削除します
-- オフラインのセルフテスト: `bash scripts/tests/run-bench-infra-tests.sh`（gcloud はスタブ）
+- オフラインのセルフテスト: `bash scripts/tests/run-bench-infra-tests.sh`・`bash scripts/tests/run-bench-infra-profile-collect-tests.sh`（gcloud はスタブ）
 - **実機で確認した**（c3-standard-8 を 2 台、同一ゾーン、IAP 経由 SSH、`BENCH_GCP_EXTERNAL_IP=none`）:
   作成・IAP 経由 SSH・計測・回収・削除・`verify-clean`。以下は実機で分かった注意点
   - 組織ポリシー（`constraints/compute.vmExternalIpAccess`）で外部 IP を付けられないプロジェクトがある。
@@ -151,4 +174,5 @@ c3/c4 と `max-run-duration` を同時に使えるかは手元の help だけで
   - `create` 直後は VM が SSH を受け付けず `ssh` が 255 で失敗する。`create` と `measure` を分け、間に 60〜90 秒置くこと
     （`run` を使う場合は `measure` 側の失敗を再試行する運用が要る。本スクリプトは待たない）
   - `creationTimestamp.date("%s")` は小数秒付きで返るため、整数秒へ切り詰めて判定する
+- **未検証（#1214 の追加分）**: PMU 有効 VM と `--max-run-duration`・近接配置の併用、C4 の PMU 対応ゾーン、IAP 越しの `collect-profile` の所要時間、CPU 固定での A/A（公式文書は C4 の architectural / standard を対応とするのみ）
 - **未検証**: 自己削除（`--max-run-duration` の到達）・c4 のディスク種別・近接配置との併用
