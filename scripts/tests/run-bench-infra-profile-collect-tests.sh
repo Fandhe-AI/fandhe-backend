@@ -96,6 +96,17 @@ check "正常系: 環境変数由来の項目は null" grep -q '"boot_disk_type"
 check "正常系: VM 上の tar を削除する" test ! -e "${VMH}/profile-collect.tar"
 check "正常系: 一時ディレクトリが残らない" bash -c "! ls -A '${OUTB}/rtest' | grep -q '^\\.profile-l1'"
 
+# run_id は引数の run-id で記録する（BENCH_RUN_ID 未設定・別値でも）
+fresh
+env -u BENCH_RUN_ID PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" STUB_VMS="${VMS}" BENCH_INFRA_OUT_BASE="${OUTB}" \
+  BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b bash "${RUN}" collect-profile rtest prof >/dev/null 2>&1
+check "BENCH_RUN_ID 未設定でも run_id は引数と一致" grep -q '"run_id": "rtest"' "${DEST}/infra-config.json"
+fresh
+runner BENCH_RUN_ID='x"y' bash "${RUN}" collect-profile rtest prof >/dev/null 2>&1
+check "BENCH_RUN_ID が別値でも run_id は引数と一致" grep -q '"run_id": "rtest"' "${DEST}/infra-config.json"
+fresh
+runner bash "${RUN}" collect-profile rtest prof >/dev/null 2>&1
+
 # 上書きしない
 echo keep >"${DEST}/keep.txt"
 runner bash "${RUN}" collect-profile rtest prof >/dev/null 2>&1

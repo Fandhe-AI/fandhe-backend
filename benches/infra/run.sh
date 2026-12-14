@@ -374,7 +374,9 @@ fetch_and_verify() { # <vm> <tmpd> <件数> <sha256> <dest>
   [[ -z "$bad" && "$names" != *..* ]] || { bi_log "tar に許可外のパスが含まれます"; return 1; }
   mkdir "$tmpd/x" && tar -xf "$tmpd/p.tar" -C "$tmpd/x" --no-same-owner || return 1
   safe_out_tree "$tmpd/x" "展開結果" || return 1
-  mv "$tmpd/x" "$dest"
+  # mkdir は排他的（既にあれば失敗）。mv で dest/x へ入れてしまう競合（TOCTOU）を避けるため中身を移す
+  mkdir "$dest" || { bi_log "回収先が直前に作られました（上書きしない）"; return 1; }
+  if ! mv "$tmpd"/x/* "$dest"/; then rm -rf "$dest"; return 1; fi
 }
 
 # profile-l1.sh の OUT_DIR（raw/ と summary.*）を VM 上で tar に梱包し、件数と sha256 を照合して手元へ回収する。
@@ -596,7 +598,8 @@ main() {
       ;;
     collect-profile)
       [[ $# -ge 2 && $# -le 3 ]] || usage
-      bi_validate_run_id "$1"
+      RUN_ID="$1"
+      bi_validate_run_id "$RUN_ID"
       cmd_collect_profile "$1" "$2" "${3:-server}"
       ;;
     put | get)
