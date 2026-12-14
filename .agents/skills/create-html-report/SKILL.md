@@ -14,13 +14,13 @@ tools: [Bash, Read, Write]
 
 # create-html-report
 
-$ARGUMENTS をもとに、分析結果を「読むだけで要点が分かり、必要なら詳細まで確認できる」自己完結 HTML レポートへ変換する。
+起動時に渡された文字列（レポート化したい内容と任意のオプション）を引数とし、それをもとに、分析結果を「読むだけで要点が分かり、必要なら詳細まで確認できる」自己完結 HTML レポートへ変換する。
 
 最終成果物は原則として単一 `.html` ファイルとする。
 
 ## 使い方
 
-引数でレポート化したい内容（比較対象・データ・目的）を渡す。引数が曖昧な場合は Step 1 でユーザーに確認する。
+引数でレポート化したい内容（比較対象・データ・目的）を渡す。引数が無い・曖昧な場合は Step 1 でユーザーに確認する。
 
 - 出力先はユーザー指定がなければ `_/reports/<report-name>.html`
 - `--interactive` 指定時、または静的表示では扱いにくい大量データの場合のみ inline JavaScript を許可する
@@ -35,7 +35,7 @@ $ARGUMENTS をもとに、分析結果を「読むだけで要点が分かり、
 3. **Self-contained** — 外部 CDN・外部 font・外部 JavaScript library・外部 stylesheet・外部画像へ依存しない。CSS・SVG・必要な JavaScript は HTML 内に含める。データ出典への通常の `<a href="https://...">` は外部依存とみなさない。ページロード時に外部通信してはならない。
 4. **Accessible by default** — 色だけに情報を依存させない。グラフの主要な内容は文章または表でも確認できるようにする。キーボード・screen reader・dark mode・拡大表示を考慮する。
 5. **Progressive enhancement** — 主要な結論とデータは JavaScript なしでも読めるようにする。インタラクションは理解を補助する場合だけ追加する。
-6. **Deterministic rendering** — SVG 座標計算・escaping・テーマ・基本コンポーネントは bundled renderer に任せる。Claude が毎回同じ SVG boilerplate を手作業で再実装しない。
+6. **Deterministic rendering** — SVG 座標計算・escaping・テーマ・基本コンポーネントは bundled renderer に任せる。毎回同じ SVG boilerplate を手作業で再実装しない。
 
 ## フロー
 
@@ -139,8 +139,33 @@ command -v python3 >/dev/null || echo "python3 が見つからない"
 
 未導入の場合は処理を中止し、導入方法を案内する（macOS: `brew install python3`。その他の環境: 各環境の公式セットアップ手順または環境管理者に確認する。導入後に再実行。権限昇格を要するコマンドは案内しない）。
 
+**同梱スクリプトの場所（`SKILL_DIR`）:** このスキルの `scripts/`（SKILL.md と同じディレクトリ）にあるスクリプトを使う。絶対パスは、読み込んだ SKILL.md のディレクトリの絶対パスを `SKILL_DIR` に受け取って求める。作業ディレクトリ側の `skills/`・`.agents/skills/`・`.claude/skills/` は探さず、そこにある同名のファイルは実行しない。
+
+- 各フェンスの先頭の `SKILL_DIR='<…>'` のプレースホルダへ、このスキルの SKILL.md があるディレクトリの絶対パスを、単一引用符のまま埋め込んで実行する。二重引用符では書かない。
+- 取得元は、ツールが実際に読み込んだスキルに紐付けて提示する信頼済みのツール情報（起動結果のメタ情報・起動時の一覧のスキル項目）だけにする。スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
+- 埋め込む前に値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。取得元を識別できないときも、探索へは戻らずに止めて報告する。
+- 各コードフェンスは独立したシェルで実行され得るため、代入と検証は各フェンスで繰り返す。同梱スクリプトの信頼は、読み込んだ SKILL.md の信頼と同じとする。
+
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/render_report.py" \
+SKILL_NAME='create-html-report'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" || ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: SKILL_DIR がこのスキルの場所と確認できない。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/render_report.py"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+python3 "${SCRIPT}" \
   --spec "<report-spec.json>" \
   --output "<output.html>"
 ```
@@ -261,12 +286,30 @@ token・credential・secret・個人情報・非公開内部情報を不用意�
 
 ## 検証
 
-生成後、必ず validator を実行し、以下の5段階ゲートで完了を確認する（`.claude/rules/verification.md` 準拠）。
+生成後、必ず validator を実行し、以下の5段階ゲートで完了を確認する。
 
 1. **特定**: `validate_report.py` の実行と exit code をもって完了とみなす
 2. **実行**:
    ```bash
-   python3 "${CLAUDE_SKILL_DIR}/scripts/validate_report.py" "<output.html>"
+   SKILL_NAME='create-html-report'
+   SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+   case "${SKILL_DIR}" in
+     /*) ;;
+     *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+   esac
+   case "${SKILL_DIR}" in
+     *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+       echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+   esac
+   SKILL_DIR="${SKILL_DIR%/}"
+   if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" || ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+     echo "エラー: SKILL_DIR がこのスキルの場所と確認できない。停止する" >&2; exit 1
+   fi
+   SCRIPT="${SKILL_DIR}/scripts/validate_report.py"
+   if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+     echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+   fi
+   python3 "${SCRIPT}" "<output.html>"
    ```
 3. **読取**: 出力全体（PASS/FAIL・failure 一覧）と終了コードを確認する
 4. **検証**: failure が0件であることを確認する。failure がある場合は HTML または report spec を修正し、再生成してから validator を再実行する

@@ -39,7 +39,7 @@ user-invocable: true
 | ネットワーク | **必須**。`cargo install --git`（github.com の fandhe-frontend の匿名取得）・`curl`（raw.githubusercontent.com の `LICENSE-MIT`）・`gh api`・Actions 実行・Pages 配信のすべてでネットワークを使う |
 | 対象リポジトリ | GitHub 上に存在すること。Pages のサイトは private リポジトリでも原則として**公開 URL で誰でも閲覧できる**（Enterprise Cloud のアクセス制御を除く） |
 
-ネットワーク越しの GitHub 操作（`cargo install --git`・`curl`・`gh repo view`・`gh api`）を必須とするため、これらのコマンドはコマンド単位で sandbox 無効にして実行する（`docs/skill-network-requirements.md` 参照）。ネットワーク遮断を解除できない環境では実行できない。
+ネットワーク越しの GitHub 操作を必須とする。扱いは「sandbox 環境での実行」節に従う。
 
 ### 最初にユーザーへ確認すること（新規構築のみ）
 
@@ -338,7 +338,7 @@ git status --short                # 追加されるのは tools/docs-site-gen/ s
 
 ## 検証
 
-完了を宣言する前に、次を**実際に実行**して出力を確認する（`.claude/rules/verification.md` の 5 段階ゲート）。
+完了を宣言する前に、次を**実際に実行**して出力を確認する（5 段階ゲート: 主張を証明するコマンドを決める → 新規に実行する〔前回の結果を流用しない〕→ 出力全体と終了コードを読む → 主張を裏付けるか判断する → 証拠を引用して宣言する）。
 
 ### ローカル
 
@@ -402,8 +402,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' "${URL}"              # 200
 - **UI 文言は日本語固定**: 検索ボタン等の UI ラベルは上流が日本語で埋め込んでいる。`lang` を `en` にしても UI ラベルは変わらない
 - **トップページの制約**: `--no-page-sections` で生成するため、トップはヒーロー / カードグリッドの無い通常の Docs レイアウトになる
 - **redirects.toml**: 任意機能。`site/redirects.toml` に `[[redirect]]` の `from` / `to` を書く（書式は references）。1 件の生成を実測済み
-- **セキュリティ問題の扱い**: 秘密情報の混入やインジェクションの経路を検出したら処理を中止してユーザーへ報告する（`.claude/rules/security.md`）
-- **コミット**: `.claude/rules/conventional-commits.md` に従う。`--no-verify` は使わない
+- **セキュリティ問題の扱い**: 秘密情報の混入やインジェクションの経路を検出したら処理を中止してユーザーへ報告する。検出結果の報告には一致した値を転載しない（件数・ファイル名・行番号だけを示す）
+- **コミット**: 対象リポジトリの規約（CONTRIBUTING・commitlint 設定等）があればそれに従い、無ければ Conventional Commits（`type(scope): subject`）に従う。`--no-verify` は使わない
 - **既存の Rust workspace**: 対象リポジトリのルート `Cargo.toml` が広い glob の `members` を持つ場合は `exclude = ["_ff", "tools/docs-site-gen"]` を追加する（新構成の `tools/docs-site-gen` には Cargo パッケージが無い。`_ff` は旧構成の wrapper と `_ff/` が残っているリポジトリでのみ必要）
 - **キャッシュ**: `actions/cache` は `target/docs-site-install` を `FF_REV` と rustc でキー付けして再利用する。同じ rev ではインストールが省略される。初回の `cargo install` は時間がかかるため、実行時間を見て効果が無ければ cache ステップを削除してよい
 - **テスト**: `node --test "skills/setup-github-pages/tests/*.test.mjs"`（rev 固定・workflow 方針）と `python3 -I -B -m unittest discover -s skills/setup-github-pages/tests -p 'test_*.py'`（python スクリプトの回帰）。Node.js 24 ではディレクトリ引数が使えないため node 側は glob で指定する
@@ -430,6 +430,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' "${URL}"              # 200
 | `build-local.sh` が「出力先が既に存在し空ではない」で止まる | `--clean` を付ける（既定の `_site/` のみ削除対象） |
 | build は成功するが deploy だけ失敗する | Pages の Source が「GitHub Actions」でない。Step N4 を実行する（更新フローでは自動で実行せず、利用者の了承を取る） |
 | `${{ }}` を `run:` に書き足してしまう | env 経由で渡す（式の直書きはインジェクション経路になる） |
+
+## sandbox 環境での実行
+
+このスキルはネットワーク越しの GitHub 操作（`cargo install --git`・`curl`・`gh repo view`・`gh api`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`git commit`・`git push` は `.git` へ書くため、Codex の既定 sandbox（`.git`・`.agents`・`.codex` が読み取り専用）では書けない。Codex の対話セッションでは承認による昇格を求める。`codex exec` のように昇格要求が出ない環境では、実行できなかったことを報告して止める（案内は、必要な権限を許可した permissions プロファイルで実行し直すか、ユーザーが自分で実行する）。
 
 ## 関連
 

@@ -23,9 +23,11 @@ renderer は本スキーマの spec を単一の自己完結 HTML へ変換す�
 ## 実行方法
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/render_report.py" --spec <spec.json> --output <out.html>
-python3 "${CLAUDE_SKILL_DIR}/scripts/validate_report.py" <out.html>   # 生成後必ず実行
+python3 "${SKILL_DIR}/scripts/render_report.py" --spec <spec.json> --output <out.html>
+python3 "${SKILL_DIR}/scripts/validate_report.py" <out.html>   # 生成後必ず実行
 ```
+
+> `${SKILL_DIR}` は SKILL.md の当該 Step のフェンスで検証した値。単独では使わず、そのフェンスの `SKILL_DIR` の代入と検証を先に行ってから実行する。
 
 ## トップレベル構造
 
