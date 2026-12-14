@@ -57,7 +57,8 @@
 
 ## 7. 計測
 
-ローカル（darwin）の結果は `benches/reports/issue1203-accept-on-worker.md`。Linux 実機（GCP）での
-RPS A/B はユーザー承認済みで、本 PR のマージ前に実施する予定（未実施）。
-**受け入れ条件「接続を毎回張り直す負荷で RPS が下がらない（改善幅を記録）」は未達**（darwin の
-ポート枯渇で `reconnect_each` が判定不能。GCP の計測結果を確認してからマージする）。
+結果は `benches/reports/issue1203-accept-on-worker.md`（正本 JSON は同名の `.json`）。
+GCP の c3-standard-8（サーバは 1 物理コア、ループバック）で `core-bench` を A/B し、接続を毎回張り直す
+負荷の RPS は変更後が +4.32%（10 ラウンドの対ごとの中央値、範囲 +3.88〜+5.19%、エラー 0）。
+受け入れ条件「接続を毎回張り直す負荷で RPS が下がらない（改善幅を記録）」は**充足**。
+keep-alive は −0.14%（範囲 −0.67〜+0.19%）で、ばらつきと分けられない大きさ。

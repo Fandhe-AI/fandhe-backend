@@ -1,0 +1,677 @@
+{
+ "issue": 1203,
+ "description": "accept ループの worker 化（PR #1211）の Linux 実機 A/B。生成: benches/spikes/accept-ab/accept-ab-summarize.py",
+ "environment": {
+  "host": "サーバ VM（c3-standard-8、asia-northeast1、1 台。サーバと負荷生成は同じ VM の別 CPU 集合、ループバック）",
+  "a_sha": "8f899ba021445472061286555217490ab134deca",
+  "b_sha": "70f94d8cda9e4c5806aa44e60eb721b238d3701d",
+  "sha256_core_bench_a": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+  "sha256_core_bench_b": "3dfa3c07eaefdf37a8dedd1a30ab235882dc00fa0618ccb4827124400f771405",
+  "sha256_reject_load": "a4bd786a3c3c01423813da38525baede7dbd1f880fece5d3ea1dec2119b26ef0",
+  "tokio_a": "1.54.1",
+  "tokio_b": "1.54.1",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "kernel": "7.0.0-1021-gcp",
+  "os": "Ubuntu 24.04.5 LTS",
+  "machine_type": "c3-standard-8",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+  "vcpus": "8",
+  "srv_cpus": "0,4",
+  "lg_cpus": "1-3,5-7",
+  "dur": "15",
+  "warm": "5",
+  "conns": "256",
+  "rounds": "10",
+  "lifetimes": "reconnect_each,keep_alive",
+  "net.core.somaxconn": "4096",
+  "net.ipv4.ip_local_port_range": "32768",
+  "net.ipv4.tcp_tw_reuse": "2",
+  "net.ipv4.tcp_fin_timeout": "60",
+  "smt": "on"
+ },
+ "server": "crates/core/examples/core-bench（#[tokio::main] で bound.run().await）",
+ "load": "benches/reject の reject-load --path healthy（A・B で同じバイナリ）",
+ "conditions": {
+  "keep_alive": {
+   "a": {
+    "rps": {
+     "n": 10,
+     "median": 283752.3335,
+     "min": 283314.333,
+     "max": 284899.533
+    },
+    "server_cpu_busy": {
+     "n": 10,
+     "median": 0.9983355524120915,
+     "min": 0.9976682211858761,
+     "max": 0.9986679986679987
+    },
+    "main_thread_share": {
+     "n": 10,
+     "median": 0.0013333333333333333,
+     "min": 0.0010003334444814939,
+     "max": 0.0013351134846461949
+    },
+    "conn_errors": 0,
+    "unexpected_status": 0,
+    "listen_overflows": {
+     "n": 10,
+     "median": 0.0,
+     "min": 0,
+     "max": 8
+    }
+   },
+   "b": {
+    "rps": {
+     "n": 10,
+     "median": 283402.767,
+     "min": 281909.6,
+     "max": 283943.0
+    },
+    "server_cpu_busy": {
+     "n": 10,
+     "median": 0.9983352754657682,
+     "min": 0.9980006664445185,
+     "max": 0.9986679986679987
+    },
+    "main_thread_share": {
+     "n": 10,
+     "median": 0.0,
+     "min": 0.0,
+     "max": 0.0
+    },
+    "conn_errors": 0,
+    "unexpected_status": 0,
+    "listen_overflows": {
+     "n": 10,
+     "median": 0.0,
+     "min": 0,
+     "max": 0
+    }
+   },
+   "paired_b_over_a_minus_1": {
+    "n": 10,
+    "median": -0.001428587617500643,
+    "min": -0.006723327430485426,
+    "max": 0.0018776723493194591
+   },
+   "paired_values": [
+    -0.0012619868331354978,
+    -0.0009431969093588455,
+    -0.005524986241377872,
+    -0.0004555563411826613,
+    -0.004139504592024612,
+    -0.006723327430485426,
+    0.00012771016627932674,
+    0.0018776723493194591,
+    -0.0027521833849472044,
+    -0.001595188401865788
+   ],
+   "pooled_median_b_over_a_minus_1": -0.0012319422916746703
+  },
+  "reconnect_each": {
+   "a": {
+    "rps": {
+     "n": 10,
+     "median": 91296.76699999999,
+     "min": 90548.733,
+     "max": 91715.267
+    },
+    "server_cpu_busy": {
+     "n": 10,
+     "median": 0.9478985758944077,
+     "min": 0.9460118425635667,
+     "max": 0.9510175922731977
+    },
+    "main_thread_share": {
+     "n": 10,
+     "median": 0.23902255645697343,
+     "min": 0.23829787234042554,
+     "max": 0.23951670220326937
+    },
+    "conn_errors": 0,
+    "unexpected_status": 0,
+    "listen_overflows": {
+     "n": 10,
+     "median": 2216.0,
+     "min": 2169,
+     "max": 2380
+    }
+   },
+   "b": {
+    "rps": {
+     "n": 10,
+     "median": 95225.2,
+     "min": 94795.067,
+     "max": 95796.067
+    },
+    "server_cpu_busy": {
+     "n": 10,
+     "median": 0.9896355722282832,
+     "min": 0.9889632107023412,
+     "max": 0.990304246071548
+    },
+    "main_thread_share": {
+     "n": 10,
+     "median": 0.0,
+     "min": 0.0,
+     "max": 0.0
+    },
+    "conn_errors": 0,
+    "unexpected_status": 0,
+    "listen_overflows": {
+     "n": 10,
+     "median": 2638.5,
+     "min": 2543,
+     "max": 2745
+    }
+   },
+   "paired_b_over_a_minus_1": {
+    "n": 10,
+    "median": 0.04317687310409912,
+    "min": 0.03883487378754236,
+    "max": 0.05189765603898633
+   },
+   "paired_values": [
+    0.03883487378754236,
+    0.04033397188950105,
+    0.04801697360027535,
+    0.03905129557110687,
+    0.04358220907453392,
+    0.05189765603898633,
+    0.04277153713366433,
+    0.04507577106386407,
+    0.04679825031088347,
+    0.04204659446418457
+   ],
+   "pooled_median_b_over_a_minus_1": 0.04302926740001656
+  }
+ },
+ "verdict": {
+  "rule": "reconnect_each の各ラウンドの B/A-1 の中央値 >= 0 かつ conn_errors・unexpected_status が 0",
+  "pass": true,
+  "errors": 0
+ },
+ "sessions": [
+  {
+   "round": 1,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283943.533,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9986679986679987,
+   "main_thread_share": 0.001333777925975325,
+   "server_ticks": 2999,
+   "listen_overflows": 7
+  },
+  {
+   "round": 1,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283585.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983344437041972,
+   "main_thread_share": 0.0,
+   "server_ticks": 3000,
+   "listen_overflows": 0
+  },
+  {
+   "round": 1,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91251.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9478985758944077,
+   "main_thread_share": 0.23829787234042554,
+   "server_ticks": 2820,
+   "listen_overflows": 2169
+  },
+  {
+   "round": 1,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 94795.067,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9899732620320856,
+   "main_thread_share": 0.0,
+   "server_ticks": 2945,
+   "listen_overflows": 2543
+  },
+  {
+   "round": 2,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 284211.067,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983366600133067,
+   "main_thread_share": 0.0010003334444814939,
+   "server_ticks": 2999,
+   "listen_overflows": 0
+  },
+  {
+   "round": 2,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283943.0,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9980026631158455,
+   "main_thread_share": 0.0,
+   "server_ticks": 2999,
+   "listen_overflows": 0
+  },
+  {
+   "round": 2,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91296.067,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9482758620689655,
+   "main_thread_share": 0.23856788372917406,
+   "server_ticks": 2821,
+   "listen_overflows": 2244
+  },
+  {
+   "round": 2,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 94978.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.990304246071548,
+   "main_thread_share": 0.0,
+   "server_ticks": 2945,
+   "listen_overflows": 2700
+  },
+  {
+   "round": 3,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 284899.533,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9986671109630123,
+   "main_thread_share": 0.0013333333333333333,
+   "server_ticks": 3000,
+   "listen_overflows": 0
+  },
+  {
+   "round": 3,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283325.467,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9980026631158455,
+   "main_thread_share": 0.0,
+   "server_ticks": 2996,
+   "listen_overflows": 0
+  },
+  {
+   "round": 3,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91235.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9468011126564673,
+   "main_thread_share": 0.23872113676731793,
+   "server_ticks": 2815,
+   "listen_overflows": 2215
+  },
+  {
+   "round": 3,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95616.667,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9893012370444667,
+   "main_thread_share": 0.0,
+   "server_ticks": 2943,
+   "listen_overflows": 2596
+  },
+  {
+   "round": 4,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283609.267,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9980033277870216,
+   "main_thread_share": 0.001001001001001001,
+   "server_ticks": 2997,
+   "listen_overflows": 0
+  },
+  {
+   "round": 4,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283480.067,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9980006664445185,
+   "main_thread_share": 0.0,
+   "server_ticks": 2998,
+   "listen_overflows": 0
+  },
+  {
+   "round": 4,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91715.267,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9505703422053232,
+   "main_thread_share": 0.23912274495932084,
+   "server_ticks": 2827,
+   "listen_overflows": 2204
+  },
+  {
+   "round": 4,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95296.867,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9899497487437185,
+   "main_thread_share": 0.0,
+   "server_ticks": 2943,
+   "listen_overflows": 2588
+  },
+  {
+   "round": 5,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 284156.467,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983349983349983,
+   "main_thread_share": 0.0013333333333333333,
+   "server_ticks": 3000,
+   "listen_overflows": 0
+  },
+  {
+   "round": 5,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 282980.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983349983349983,
+   "main_thread_share": 0.0,
+   "server_ticks": 2998,
+   "listen_overflows": 0
+  },
+  {
+   "round": 5,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91203.867,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9461805555555556,
+   "main_thread_share": 0.23836589698046182,
+   "server_ticks": 2815,
+   "listen_overflows": 2217
+  },
+  {
+   "round": 5,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95178.733,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9893012370444667,
+   "main_thread_share": 0.0,
+   "server_ticks": 2943,
+   "listen_overflows": 2676
+  },
+  {
+   "round": 6,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283817.8,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.998003992015968,
+   "main_thread_share": 0.0010003334444814939,
+   "server_ticks": 2999,
+   "listen_overflows": 0
+  },
+  {
+   "round": 6,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 281909.6,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983361064891847,
+   "main_thread_share": 0.0,
+   "server_ticks": 2998,
+   "listen_overflows": 0
+  },
+  {
+   "round": 6,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 90548.733,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9460118425635667,
+   "main_thread_share": 0.23951670220326937,
+   "server_ticks": 2814,
+   "listen_overflows": 2195
+  },
+  {
+   "round": 6,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95248.0,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9896390374331551,
+   "main_thread_share": 0.0,
+   "server_ticks": 2942,
+   "listen_overflows": 2640
+  },
+  {
+   "round": 7,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283454.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983361064891847,
+   "main_thread_share": 0.0013333333333333333,
+   "server_ticks": 3000,
+   "listen_overflows": 3
+  },
+  {
+   "round": 7,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283490.533,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9983361064891847,
+   "main_thread_share": 0.0,
+   "server_ticks": 3000,
+   "listen_overflows": 0
+  },
+  {
+   "round": 7,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91297.467,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.949844344517468,
+   "main_thread_share": 0.2392920353982301,
+   "server_ticks": 2825,
+   "listen_overflows": 2217
+  },
+  {
+   "round": 7,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95202.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9892976588628762,
+   "main_thread_share": 0.0,
+   "server_ticks": 2944,
+   "listen_overflows": 2637
+  },
+  {
+   "round": 8,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283364.667,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9976682211858761,
+   "main_thread_share": 0.0013351134846461949,
+   "server_ticks": 2996,
+   "listen_overflows": 8
+  },
+  {
+   "round": 8,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283896.733,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.998335552596538,
+   "main_thread_share": 0.0,
+   "server_ticks": 2999,
+   "listen_overflows": 0
+  },
+  {
+   "round": 8,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91354.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9478985758944077,
+   "main_thread_share": 0.238922367954626,
+   "server_ticks": 2821,
+   "listen_overflows": 2297
+  },
+  {
+   "round": 8,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95472.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9889632107023412,
+   "main_thread_share": 0.0,
+   "server_ticks": 2941,
+   "listen_overflows": 2663
+  },
+  {
+   "round": 9,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283314.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9976682211858761,
+   "main_thread_share": 0.001334668001334668,
+   "server_ticks": 2997,
+   "listen_overflows": 0
+  },
+  {
+   "round": 9,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 282534.6,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9986679986679987,
+   "main_thread_share": 0.0,
+   "server_ticks": 3000,
+   "listen_overflows": 0
+  },
+  {
+   "round": 9,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91513.4,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9510175922731977,
+   "main_thread_share": 0.23947647683056245,
+   "server_ticks": 2827,
+   "listen_overflows": 2189
+  },
+  {
+   "round": 9,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95796.067,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9896321070234114,
+   "main_thread_share": 0.0,
+   "server_ticks": 2943,
+   "listen_overflows": 2745
+  },
+  {
+   "round": 10,
+   "lifetime": "keep_alive",
+   "arm": "a",
+   "rps": 283686.867,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9986679986679987,
+   "main_thread_share": 0.00133422281521014,
+   "server_ticks": 2998,
+   "listen_overflows": 0
+  },
+  {
+   "round": 10,
+   "lifetime": "keep_alive",
+   "arm": "b",
+   "rps": 283234.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.998335552596538,
+   "main_thread_share": 0.0,
+   "server_ticks": 2999,
+   "listen_overflows": 0
+  },
+  {
+   "round": 10,
+   "lifetime": "reconnect_each",
+   "arm": "a",
+   "rps": 91354.2,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9478804725503822,
+   "main_thread_share": 0.23917672107877927,
+   "server_ticks": 2818,
+   "listen_overflows": 2380
+  },
+  {
+   "round": 10,
+   "lifetime": "reconnect_each",
+   "arm": "b",
+   "rps": 95195.333,
+   "conn_errors": 0,
+   "unexpected_status": 0,
+   "server_cpu_busy": 0.9899699097291875,
+   "main_thread_share": 0.0,
+   "server_ticks": 2943,
+   "listen_overflows": 2636
+  }
+ ]
+}
