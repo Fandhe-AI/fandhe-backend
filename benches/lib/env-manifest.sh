@@ -193,8 +193,15 @@ section_cpu_power() {
 }
 
 # /proc/interrupts の本文から NIC の IRQ 番号を取り出す（純変換。数字だけの NIC 名は回数の列と区別する）。
+# 引数: NIC 名、interrupts の内容、NIC の PCI アドレス（任意。例 0000:00:03.0）。
+# 名前が NIC 名で始まる IRQ を返す。無ければ、名前が「@pci:<PCI アドレス>」で終わる IRQ を返す
+# （gve 等は IRQ 名に NIC 名を含まず gve-ntfy-blk0@pci:0000:00:03.0 の形になる）。
 nic_irqs_of() {
-  awk -v nic="$1" '{ for (i = 2; i <= NF; i++) { t = $i; if (t !~ /^[0-9]+$/ && (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_"))) { print; break } } }' <<<"$2" \
+  awk -v nic="$1" -v pci="${3:-}" '
+    { for (i = 2; i <= NF; i++) { t = $i
+        if (t !~ /^[0-9]+$/ && (t == nic || (substr(t, 1, length(nic) + 1) == nic "-") || (substr(t, 1, length(nic) + 1) == nic "_"))) { byname[++nn] = $0; break }
+        if (pci != "" && length(t) > length(pci) + 5 && substr(t, length(t) - length(pci) - 4) == "@pci:" pci) { bypci[++np] = $0; break } } }
+    END { if (nn) for (k = 1; k <= nn; k++) print byname[k]; else for (k = 1; k <= np; k++) print bypci[k] }' <<<"$2" \
     | sed -E 's/^[[:space:]]*([0-9]+):.*/\1/' | { grep -E '^[0-9]+$' || true; }
 }
 
@@ -224,7 +231,14 @@ section_irq_numa() {
     elif ! capture_file "${PROC_ROOT}/interrupts"; then aff="$(item_na "${CAP_ERR}")"
     else
       local irqs n arows="" abad=""
-      irqs="$(nic_irqs_of "${nic}" "${CAP_OUT}")"
+      local pci=""
+      # 取れなければ空のまま続行する（set -e で全体を止めない。リンク先が - 始まりでも basename が失敗しない）
+      if [ -L "${SYS_ROOT}/class/net/${nic}/device" ]; then
+        pci="$(readlink -- "${SYS_ROOT}/class/net/${nic}/device" 2>/dev/null || true)"
+        pci="$(basename -- "${pci}" 2>/dev/null || true)"
+      fi
+      [[ "${pci}" =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$ ]] || pci=""
+      irqs="$(nic_irqs_of "${nic}" "${CAP_OUT}" "${pci}")"
       if [ -z "${irqs}" ]; then aff="$(item_na "NIC ${nic} の IRQ が interrupts にない")"
       else
         for n in ${irqs}; do

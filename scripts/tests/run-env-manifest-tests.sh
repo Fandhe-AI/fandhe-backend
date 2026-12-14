@@ -58,6 +58,23 @@ check "port_range" "32768 60999" "$(jq -r '.limits.ip_local_port_range.value' <<
 check "Cpus_allowed_list" 0-3 "$(jq -r '.irq_numa.process_cpu_affinity.value' <<<"${OUT}")"
 check "nic irq affinity" 33 "$(jq -r '.irq_numa.nic_irq_affinity.value[0].irq' <<<"${OUT}")"
 check "nic irq は別 NIC（eth01）を含まない" 1 "$(jq -r '.irq_numa.nic_irq_affinity.value | length' <<<"${OUT}")"
+
+# 2b. IRQ 名に NIC 名を含まないドライバ（gve 等）は、NIC の PCI アドレスで照合する（#1090）
+G="${T}/gve"; mkdir -p "${G}/sys/class/net/ens3" "${G}/sys/devices/pci0000:00/0000:00:03.0" "${G}/proc/irq/41" "${G}/proc/irq/42" "${G}/proc/irq/43" "${G}/proc/self"
+ln -s "../../../devices/pci0000:00/0000:00:03.0" "${G}/sys/class/net/ens3/device"
+echo 1460 >"${G}/sys/class/net/ens3/mtu"
+cp "${PRC}/self/status" "${G}/proc/self/status"
+echo 0 >"${G}/proc/irq/41/smp_affinity_list"; echo 1 >"${G}/proc/irq/42/smp_affinity_list"; echo 0-7 >"${G}/proc/irq/43/smp_affinity_list"
+printf ' 41:  5 0  PCI-MSIX-0000:00:03.0 0-edge gve-ntfy-blk0@pci:0000:00:03.0\n 42:  0 5  PCI-MSIX-0000:00:03.0 1-edge gve-ntfy-blk1@pci:0000:00:03.0\n 43:  0 0  PCI-MSIX-0000:00:04.0 0-edge nvme0q0@pci:0000:00:04.0\n' >"${G}/proc/interrupts"
+OUTG="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${G}/sys" FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${G}/proc" bash "${EM}" --nic ens3)"
+check "gve: PCI アドレスで IRQ を照合" '["41:0","42:1"]' "$(jq -c '[.irq_numa.nic_irq_affinity.value[] | "\(.irq):\(.affinity)"]' <<<"${OUTG}")"
+rm "${G}/sys/class/net/ens3/device"
+OUTG="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${G}/sys" FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${G}/proc" bash "${EM}" --nic ens3)"
+check "gve: PCI アドレス不明なら従来どおり unavailable" unavailable "$(jq -r '.irq_numa.nic_irq_affinity.status' <<<"${OUTG}")"
+# device のリンク先が「-」始まりでも basename / readlink が失敗せず、PCI 不明として処理を続ける
+ln -s -- "-weird" "${G}/sys/class/net/ens3/device"
+OUTG="$(FANDHE_BACKEND_ENV_MANIFEST_OS=Linux FANDHE_BACKEND_ENV_MANIFEST_SYS_ROOT="${G}/sys" FANDHE_BACKEND_ENV_MANIFEST_PROC_ROOT="${G}/proc" bash "${EM}" --nic ens3)"
+check "gve: device のリンク先が - 始まりでも継続し unavailable" unavailable "$(jq -r '.irq_numa.nic_irq_affinity.status' <<<"${OUTG}")"
 check "nic rx queues" 1 "$(jq -r '.nic.rx_queues.value' <<<"${OUT}")"
 
 # 3. 取得不可は理由付き・件数一致
