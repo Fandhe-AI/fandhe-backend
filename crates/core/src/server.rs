@@ -1787,7 +1787,8 @@ impl BoundServer {
     /// # 実行スレッド
     ///
     /// accept・rebind・最終 drain のループは `tokio::spawn` した worker タスクで回る
-    /// （`#[tokio::main]` の本体で直接 await しても main スレッドでは回らない）。
+    /// （multi_thread ランタイムなら `#[tokio::main]` の本体で直接 await しても worker で回る。
+    /// current_thread ランタイムでは spawn したタスクも呼び出しスレッドで動く）。
     /// `shutdown` は呼び出し側 Future で poll し、完了をタスクへ中継する。利用者側での
     /// spawn は不要だが害もない。外部キャンセル時はタスクを abort するため、listener が
     /// 閉じるのはランタイムが abort を処理した時点（非同期）になる。
@@ -5167,6 +5168,7 @@ GET /c HTTP/1.1\r\n\r\n",
             mw.statuses.lock().unwrap()
         );
     }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn run_on_worker_runs_loop_on_other_thread_and_relays_shutdown() {
         let caller = std::thread::current().id();

@@ -10,8 +10,8 @@
 ### Changed
 
 - `fandhe-backend-core`: `BoundServer::run` / `run_until` の accept ループを tokio の worker タスクで
-  回すようにしました（イシュー #1203）。`#[tokio::main]` の本体で直接 await しても main スレッドでは
-  回りません。シグネチャは不変で、利用者のコード変更は不要・新規依存なしです。外部キャンセル時に
+  回すようにしました（イシュー #1203）。multi_thread ランタイムでは `#[tokio::main]` の本体で直接
+  await しても worker で回ります（current_thread ランタイムでは従来どおり呼び出しスレッドです）。シグネチャは不変で、利用者のコード変更は不要・新規依存なしです。外部キャンセル時に
   listener が閉じるのは、ランタイムが abort を処理した時点になります
   （`docs/design/accept-loop-on-worker.md`）。
 - `fandhe-backend-core`・`fandhe-backend-plugin-websocket`: 応答に `Date` ヘッダ（IMF-fixdate、
