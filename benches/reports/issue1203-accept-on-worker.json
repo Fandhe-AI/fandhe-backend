@@ -89,6 +89,7 @@
      "max": 0
     }
    },
+   "unpaired_rounds": [],
    "paired_b_over_a_minus_1": {
     "n": 10,
     "median": -0.001428587617500643,
@@ -166,6 +167,7 @@
      "max": 2745
     }
    },
+   "unpaired_rounds": [],
    "paired_b_over_a_minus_1": {
     "n": 10,
     "median": 0.04317687310409912,
@@ -188,9 +190,10 @@
   }
  },
  "verdict": {
-  "rule": "reconnect_each の各ラウンドの B/A-1 の中央値 >= 0 かつ conn_errors・unexpected_status が 0",
+  "rule": "reconnect_each の各ラウンドの B/A-1 の中央値 >= 0、全条件の全セッションで conn_errors・unexpected_status が 0、全条件の全ラウンドが A・B の対",
   "pass": true,
-  "errors": 0
+  "errors": 0,
+  "unpaired_rounds": 0
  },
  "sessions": [
   {

@@ -21,8 +21,10 @@
 - 順序: 10 ラウンド。ラウンドごとに A→B / B→A を入れ替え、サーバはセッションごとに起動し直す。
 - 環境: Ubuntu 24.04.5 LTS、カーネル 7.0.0-1021-gcp、Intel Xeon Platinum 8481C、SMT on、
   rustc 1.100.1、tokio 1.54.1（A・B 同じ）、`tcp_tw_reuse=2`、`ip_local_port_range` 32768–60999。
-- 判定規則（計測前に固定）: `reconnect_each` の各ラウンドの B/A−1 の中央値が 0 以上、かつ全セッションで
-  `conn_errors`・`unexpected_status` が 0 なら充足。
+- 判定規則（計測前に固定）: `reconnect_each` の各ラウンドの B/A−1 の中央値が 0 以上、かつ全条件
+  （`keep_alive` を含む）の全セッションで `conn_errors`・`unexpected_status` が 0 なら充足。集計スクリプトは
+  当初エラーを `reconnect_each` だけで数えていたため全条件を数えるよう直し、A・B の対が欠けたラウンドも
+  不合格にした。生データを再集計しても判定は変わらない（エラー 0、対の欠け 0）。
 - 手順: `benches/spikes/accept-ab/accept-ab.sh`（VM 上）→ `accept-ab-summarize.py`。正本は
   `benches/reports/issue1203-accept-on-worker.json`（生データの tar はコミットしない）。
 

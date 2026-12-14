@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """accept-ab.sh の出力ディレクトリを集計し、要約 JSON を標準出力へ出す（#1203）。
 
-- 判定（事前に固定）: reconnect_each の各ラウンドの B/A-1 の中央値が 0 以上、
-  全セッションで conn_errors・unexpected_status が 0 なら pass
+- 判定（事前に固定）: reconnect_each の各ラウンドの B/A-1 の中央値が 0 以上、全条件の全セッションで
+  conn_errors・unexpected_status が 0、全条件の全ラウンドが A・B の対になっていれば pass
 - main スレッドの割合（main の CPU 時間 / サーバ全スレッドの CPU 時間）で accept の実行スレッドを推定する
 - 出力にホスト名・パス・IP は含めない
 使い方: accept-ab-summarize.py <出力ディレクトリ> | --self-test
@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import shutil
 import statistics
 import sys
 import tempfile
@@ -105,20 +106,26 @@ def summarize(rows):
             if r["lifetime"] == lt:
                 by_round.setdefault(r["round"], {})[r["arm"]] = r["rps"]
         paired = [v["b"] / v["a"] - 1 for _, v in sorted(by_round.items()) if "a" in v and "b" in v and v["a"] > 0]
+        # 対にならないラウンド（片方の腕の欠落・A の rps 0）は除外せず数えて判定に使う
+        cond["unpaired_rounds"] = sorted(k for k, v in by_round.items() if not ("a" in v and "b" in v and v["a"] > 0))
         cond["paired_b_over_a_minus_1"] = _stats(paired)
         cond["paired_values"] = paired
         cond["pooled_median_b_over_a_minus_1"] = (
             cond["b"]["rps"]["median"] / cond["a"]["rps"]["median"] - 1
             if cond["a"]["rps"] and cond["b"]["rps"] else None)
         out["conditions"][lt] = cond
-    re_ = out["conditions"].get("reconnect_each")
-    if re_ and re_["paired_b_over_a_minus_1"]:
-        errors = sum(re_[a]["conn_errors"] + re_[a]["unexpected_status"] for a in ("a", "b"))
-        ok = re_["paired_b_over_a_minus_1"]["median"] >= 0 and errors == 0
-        out["verdict"] = {
-            "rule": "reconnect_each の各ラウンドの B/A-1 の中央値 >= 0 かつ conn_errors・unexpected_status が 0",
-            "pass": ok, "errors": errors,
-        }
+    if not rows:
+        return out
+    # エラーと対の欠落は全条件の全セッションから数える（主条件だけを見ない）
+    errors = sum(r["conn_errors"] + r["unexpected_status"] for r in rows)
+    unpaired = sum(len(c["unpaired_rounds"]) for c in out["conditions"].values())
+    paired = (out["conditions"].get("reconnect_each") or {}).get("paired_b_over_a_minus_1")
+    out["verdict"] = {
+        "rule": "reconnect_each の各ラウンドの B/A-1 の中央値 >= 0、全条件の全セッションで"
+                " conn_errors・unexpected_status が 0、全条件の全ラウンドが A・B の対",
+        "pass": bool(paired) and paired["median"] >= 0 and errors == 0 and unpaired == 0,
+        "errors": errors, "unpaired_rounds": unpaired,
+    }
     return out
 
 
@@ -162,6 +169,19 @@ def self_test():
         _write(p2, json.dumps({"rps": 200000.0, "conn_errors": 0, "unexpected_status": 0}))
         v = summarize(load_sessions(tmp))["verdict"]
         assert v["pass"] is False and v["errors"] == 1, v
+        _write(p, json.dumps({"rps": 200000.0, "conn_errors": 0, "unexpected_status": 0}))
+        assert summarize(load_sessions(tmp))["verdict"]["pass"] is True
+        # 参考条件（keep_alive）のエラーも判定に入る
+        pk = os.path.join(tmp, "sessions", "r03-keep_alive-a", "load.json")
+        _write(pk, json.dumps({"rps": 300000.0, "conn_errors": 0, "unexpected_status": 2}))
+        v = summarize(load_sessions(tmp))["verdict"]
+        assert v["pass"] is False and v["errors"] == 2, v
+        _write(pk, json.dumps({"rps": 300000.0, "conn_errors": 0, "unexpected_status": 0}))
+        # 片方の腕が欠けたラウンドは除外せず不合格にする
+        shutil.rmtree(os.path.join(tmp, "sessions", "r02-keep_alive-b"))
+        s = summarize(load_sessions(tmp))
+        assert s["conditions"]["keep_alive"]["unpaired_rounds"] == [2], s
+        assert s["verdict"]["pass"] is False and s["verdict"]["unpaired_rounds"] == 1, s
     print("self-test: ok")
 
 
