@@ -1,0 +1,766 @@
+{
+  "cases": [
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m1-sync-direct",
+      "latency": {
+        "unavailable": {
+          "reason": "S3 項目計測は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 30,
+        "warmup_s": 2.0
+      },
+      "metric": "M1",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": null,
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 23.39
+          },
+          "rps_growth": {
+            "compared_with_connections": 256,
+            "met": false,
+            "op": "lt",
+            "threshold": 2,
+            "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+            "value": null
+          },
+          "server_cpu": {
+            "met": false,
+            "op": "ge",
+            "threshold": 95,
+            "value": 35.62
+          }
+        },
+        "status": "unsaturated",
+        "unsaturated_reasons": [
+          "server_cpu",
+          "rps_growth"
+        ]
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 23.39,
+          "non_2xx": 0,
+          "rps": 174684.12,
+          "server_cpu_pct": 35.62
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m3-sync-direct",
+      "latency": {
+        "unavailable": {
+          "reason": "S3 項目計測は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 30,
+        "warmup_s": 2.0
+      },
+      "metric": "M3",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 5.7311,
+        "p99_us": 1931.39,
+        "rss_under_load_kib": 5472.0
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 23.39
+          },
+          "rps_growth": {
+            "compared_with_connections": 256,
+            "met": false,
+            "op": "lt",
+            "threshold": 2,
+            "unavailable_reason": "接続数の比較点がない（単一点計測。#1073 と同じ手順を保つため点を足さない）",
+            "value": null
+          },
+          "server_cpu": {
+            "met": false,
+            "op": "ge",
+            "threshold": 95,
+            "value": 35.62
+          }
+        },
+        "status": "not_applicable"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 23.39,
+          "non_2xx": 0,
+          "rps": 174684.12,
+          "server_cpu_pct": 35.62
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-gate-401",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 7.165,
+        "path": "gate_401",
+        "ratio_vs_healthy": 0.985,
+        "rps": 278839.55
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 49.06
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.06
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 99.7
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 48.13,
+          "non_2xx": 0,
+          "rps": 278249.7,
+          "server_cpu_pct": 98.95
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 49.06,
+          "non_2xx": 0,
+          "rps": 278412.6,
+          "server_cpu_pct": 99.7
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-gate-403",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 6.925,
+        "path": "gate_403",
+        "ratio_vs_healthy": 1.019,
+        "rps": 288302.4
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 49.94
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.32
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 99.7
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 49.41,
+          "non_2xx": 0,
+          "rps": 287099.8,
+          "server_cpu_pct": 98.75
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 49.94,
+          "non_2xx": 0,
+          "rps": 288010,
+          "server_cpu_pct": 99.7
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-gate-429",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 7.125,
+        "path": "gate_429",
+        "ratio_vs_healthy": 0.99,
+        "rps": 280132.55
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 48.76
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.08
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 99.7
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 48.11,
+          "non_2xx": 0,
+          "rps": 279270.5,
+          "server_cpu_pct": 98.9
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 48.76,
+          "non_2xx": 0,
+          "rps": 279495.9,
+          "server_cpu_pct": 99.7
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "keep_alive",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-not-found-404",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 7.055,
+        "path": "not_found_404",
+        "ratio_vs_healthy": 1.0,
+        "rps": 282863.35
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 49.28
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.18
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 99.8
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 48.78,
+          "non_2xx": 0,
+          "rps": 282078.9,
+          "server_cpu_pct": 98.85
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 49.28,
+          "non_2xx": 0,
+          "rps": 282597.1,
+          "server_cpu_pct": 99.8
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "reconnect_each",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-payload-too-large-413",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 20.69,
+        "path": "payload_too_large_413",
+        "ratio_vs_healthy": 0.993,
+        "rps": 94669.0
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 67.99
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.01
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 98.9
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 68.48,
+          "non_2xx": 0,
+          "rps": 94741.8,
+          "server_cpu_pct": 98.9
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 67.99,
+          "non_2xx": 0,
+          "rps": 94750.2,
+          "server_cpu_pct": 98.9
+        }
+      ],
+      "target": "sync-direct"
+    },
+    {
+      "axes": {
+        "connection_lifetime": "reconnect_each",
+        "response_size": "plaintext_small"
+      },
+      "id": "m5-sync-direct-malformed-400",
+      "latency": {
+        "unavailable": {
+          "reason": "M5 は遅延分布を採取しない"
+        }
+      },
+      "load": {
+        "connections": 256,
+        "duration_s": 10.0,
+        "model": "closed",
+        "pipeline_depth": 1,
+        "runs": 10,
+        "warmup_s": 3.0
+      },
+      "metric": "M5",
+      "perf_stat": {
+        "unavailable": {
+          "reason": "S3 項目計測は perf stat を採取しない"
+        }
+      },
+      "raw": [],
+      "result": {
+        "cpu_per_request_us": 20.16,
+        "path": "malformed_400",
+        "ratio_vs_healthy": 1.018,
+        "rps": 97146.3
+      },
+      "saturation": {
+        "conditions": {
+          "errors": {
+            "conn_errors": 0,
+            "met": true,
+            "non_2xx": 0,
+            "op": "eq",
+            "threshold": 0,
+            "value": 0
+          },
+          "loadgen_cpu": {
+            "met": true,
+            "op": "lt",
+            "threshold": 70,
+            "value": 69.31
+          },
+          "rps_growth": {
+            "compared_with_connections": 128,
+            "met": true,
+            "op": "lt",
+            "threshold": 2,
+            "value": 0.32
+          },
+          "server_cpu": {
+            "met": true,
+            "op": "ge",
+            "threshold": 95,
+            "value": 98.8
+          }
+        },
+        "status": "saturated"
+      },
+      "sweep": [
+        {
+          "conn_errors": 0,
+          "connections": 128,
+          "loadgen_cpu_pct": 69.69,
+          "non_2xx": 0,
+          "rps": 97310.4,
+          "server_cpu_pct": 98.9
+        },
+        {
+          "conn_errors": 0,
+          "connections": 256,
+          "loadgen_cpu_pct": 69.31,
+          "non_2xx": 0,
+          "rps": 97622.5,
+          "server_cpu_pct": 98.8
+        }
+      ],
+      "target": "sync-direct"
+    }
+  ],
+  "environment": {
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+    "cstate": {
+      "unavailable": {
+        "reason": "存在しない: cpu0/cpuidle（仮想環境など）"
+      }
+    },
+    "governor": {
+      "unavailable": {
+        "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+      }
+    },
+    "kernel": "7.0.0-1021-gcp",
+    "microcode": "['0xffffffff']",
+    "nic": {
+      "unavailable": {
+        "reason": "S3 計測ハーネスでは採取していない（同一機 loopback 計測）"
+      }
+    },
+    "numa": "[{'node': 'node0', 'cpulist': '0-7'}]",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "smt": "on",
+    "sysctl": {},
+    "tool_versions": {
+      "jq": "jq-1.7",
+      "oha": "1.15.0"
+    },
+    "turbo": {
+      "unavailable": {
+        "reason": "no_turbo / boost ともに存在しない"
+      }
+    }
+  },
+  "harness": {
+    "args": {
+      "rounds_m13": 30,
+      "rounds_m5": 10,
+      "seed": "1"
+    },
+    "load_tool": {
+      "name": "oha",
+      "version": "1.15.0"
+    },
+    "script": "benches/spikes/zero-tax/s3/s3-measure.sh"
+  },
+  "run": {
+    "commit_sha": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+    "dirty": false,
+    "finished_at": "2026-12-14T02:44:18Z",
+    "id": "20261213T181739Z-0285e25a6fcc-s3-sync-direct",
+    "started_at": "2026-12-13T18:17:39Z"
+  },
+  "schema": "fandhe-bench-result",
+  "schema_version": "1.0",
+  "targets": [
+    {
+      "build": {
+        "codegen_units": 16,
+        "lto": "fat",
+        "opt_level": "3",
+        "panic": "unwind",
+        "profile": "release",
+        "rustflags": "",
+        "target_triple": "x86_64-unknown-linux-gnu"
+      },
+      "features": [],
+      "kind": "fandhe",
+      "limits": {
+        "http_default_max_body_bytes": 1048576,
+        "keep_alive": true,
+        "max_body_bytes": 1048576,
+        "max_chunk_count": 16384,
+        "max_chunk_line_bytes": 256,
+        "max_connection_lifetime_ms": 300000,
+        "max_connections": 10000,
+        "max_cookie_count": 100,
+        "max_cookie_string_bytes": 8192,
+        "max_form_bytes": 8192,
+        "max_form_pairs": 256,
+        "max_header_bytes": 16384,
+        "max_header_count": 100,
+        "max_query_bytes": 8192,
+        "max_query_pairs": 256,
+        "max_requests_per_connection": 1000,
+        "read_timeout_ms": 30000,
+        "rebind_backlog_drain_limit": 1024,
+        "shutdown_grace_period_ms": 30000,
+        "streaming_channel_capacity": 8,
+        "write_timeout_ms": 30000
+      },
+      "limits_golden": {
+        "status": "matched"
+      },
+      "lockfile": {
+        "path": "Cargo.lock",
+        "sha256": "ea64141daf8a9748c561b785b9b2be40faa6bf7ed7ea6222983ac26306d2a793"
+      },
+      "name": "sync-direct",
+      "response_headers": {
+        "content_type": "text/plain",
+        "date": true
+      },
+      "source": "S3 スパイク（BASE + パッチ）",
+      "version": "0.6.1+0285e25a6fcc"
+    }
+  ]
+}
