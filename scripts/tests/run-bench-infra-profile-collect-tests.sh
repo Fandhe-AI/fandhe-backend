@@ -55,7 +55,7 @@ case "${sub}" in
     vm="${src%%:*}"
     cp "${STUB_VMS}/${vm}/${src#*:}" "${dst}"
     ;;
-  "compute instances") echo STANDARD ;;
+  "compute instances") if [[ "${rest[*]}" == *machineType* ]]; then echo c4-standard-8; else echo STANDARD; fi ;;
 esac
 exit 0
 STUB
@@ -91,6 +91,8 @@ done
 check "正常系: 回収したファイルが元と一致" test "${same}" -eq 1
 check "正常系: infra-config.json がある" test -f "${DEST}/infra-config.json"
 check "正常系: infra-config.json に PMU 実測が入る" grep -q '"observed": "standard"' "${DEST}/infra-config.json"
+check "正常系: マシン種は VM の実測値" grep -q '"server_machine": "c4-standard-8"' "${DEST}/infra-config.json"
+check "正常系: 環境変数由来の項目は null" grep -q '"boot_disk_type": null' "${DEST}/infra-config.json"
 check "正常系: VM 上の tar を削除する" test ! -e "${VMH}/profile-collect.tar"
 check "正常系: 一時ディレクトリが残らない" bash -c "! ls -A '${OUTB}/rtest' | grep -q '^\\.profile-l1'"
 

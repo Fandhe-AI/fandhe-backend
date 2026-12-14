@@ -87,7 +87,6 @@ BENCH_SERVER_CMD='bash benches/loadgen-ceiling.sh server' \
 | `status <run-id> <名前>` | 短い ssh で状態（`none` / `running` / `exited`+`rc` / `lost`）を表示。exit 0=終了（rc 0）、3=実行中、1=rc 非 0・異常終了・ジョブ無し |
 | `exec <run-id> -- <コマンド>` | 短いコマンドを同期実行して標準出力を返す（作業ディレクトリは `~/fandhe-backend`） |
 | `put <run-id> <手元のファイル> <VM 上のパス>` / `get <run-id> <VM 上のパス> <手元のファイル>` | `~` 直下の相対パスで送受信する。`get` は既存の手元ファイルを上書きしない |
-
 | `collect-profile <run-id> <VM 上の OUT_DIR> [server\|client]` | `profile-l1.sh` の `raw/`（と `summary.json` / `summary.md`）を VM 上で tar に梱包し、件数と sha256 を照合して `<OUT_BASE>/<run-id>/profile-l1/` へ回収する。tar は通常ファイルのみ・名前の許可パターンを展開前に検査する。回収先が既にあれば拒否（上書きしない）。失敗時は何も残さず再実行できる |
 
 状態は VM の `~/detached/<名前>/`（`pid`・`started`・`out.log`・終了後に `rc`・`finished`）に残り、同じ名前のジョブが残っていれば `detach` は拒否する。
@@ -123,11 +122,11 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 
 1. `BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard bash benches/infra/run.sh create`、60〜90 秒待って `prepare <run-id>`
 2. `exec` で perf を導入し（例 `sudo apt-get install -y linux-tools-$(uname -r)`）、`perf_event_paranoid` を調整してビルドする（手順は `benches/spikes/probe-null/README.md`）
-3. `detach <run-id> l1 -- env OUT_DIR=$HOME/profile-l1 PROFILE_COMMIT=<sha> bash benches/spikes/probe-null/profile-l1.sh`、`status` で終了を確認
+3. `detach <run-id> l1 -- env 'OUT_DIR=$HOME/profile-l1' PROFILE_COMMIT=<sha> bash benches/spikes/probe-null/profile-l1.sh`（`$HOME` は VM 側で展開させるためシングルクォートにする）、`status` で終了を確認
 4. `collect-profile <run-id> profile-l1`、`destroy` → `verify-clean`
 5. 採用前に回収した `raw/environment.json` の `perf_event` が `cycles:u` であること、`infra-config.json` の `pmu.server.observed` を確かめる
 
-`measure` は PMU を指定したのに VM の実測が違うとき、計測せず失敗する。回収先には設定ダンプ `infra-config.json`（PMU の要求と実測・CPU 固定。プロジェクト ID・IP は含めない）も書く。
+`measure` は PMU を指定したのに VM の実測が違うとき、計測せず失敗する。回収先には設定ダンプ `infra-config.json`（マシン種と PMU は VM の実測値、`collect-profile` ではディスク種別・配置・稼働上限・イメージ・PMU の要求は VM から取れないため null。プロジェクト ID・IP は含めない）も書く。
 
 ## A/A の CPU 固定（#1214）
 

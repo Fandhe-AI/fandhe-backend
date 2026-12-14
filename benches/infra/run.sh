@@ -143,17 +143,24 @@ json_str_or_null() { if [[ -n "$1" ]]; then printf '"%s"' "$1"; else printf 'nul
 
 # 手元に設計の設定ダンプを書く。<path> <git-ref> <server の PMU 実測> <client の PMU 実測> <cpu_pinning の適用範囲>
 # プロジェクト ID・IP は含めない。PMU は describe で実測した値
+# マシン種・PMU は VM の実測値を書く。ディスク種別・配置・稼働上限・イメージは VM から取れないため、
+# 今回の呼び出しの環境変数（作成時と同じとは限らない）を書く measure でだけ記録し、collect-profile では null にする
 write_infra_config() {
-  local path="$1" ref="$2" ps="$3" pc="$4" scope="$5" tmp
+  local path="$1" ref="$2" ps="$3" pc="$4" scope="$5" ms="$6" mc="$7" tmp
   [[ ! -L "$path" ]] || bi_die 2 "設定ダンプの書き込み先が symlink です: ${path}"
   tmp="$(mktemp "${path}.XXXXXX")"
   {
     printf '{\n  "schema": "bench-infra-config/v1",\n  "run_id": "%s",\n  "git_ref": %s,\n' "$RUN_ID" "$(json_str_or_null "$ref")"
-    printf '  "server_machine": "%s",\n  "client_machine": "%s",\n' "$BI_SERVER_MACHINE" "$BI_CLIENT_MACHINE"
-    printf '  "boot_disk_type": "%s",\n  "image_family": "%s",\n' "$BI_DISK_TYPE" "$BI_IMAGE_FAMILY"
-    printf '  "compact_placement": %s,\n  "max_run_duration": "%s",\n' "$BI_PLACEMENT" "$BI_MAX_RUN"
+    printf '  "server_machine": %s,\n  "client_machine": %s,\n' "$(json_str_or_null "$ms")" "$(json_str_or_null "$mc")"
+    if [[ "$scope" == none ]]; then
+      printf '  "boot_disk_type": null,\n  "image_family": null,\n  "compact_placement": null,\n  "max_run_duration": null,\n'
+    else
+      printf '  "boot_disk_type": "%s",\n  "image_family": "%s",\n' "$BI_DISK_TYPE" "$BI_IMAGE_FAMILY"
+      printf '  "compact_placement": %s,\n  "max_run_duration": "%s",\n' "$BI_PLACEMENT" "$BI_MAX_RUN"
+    fi
     printf '  "pmu": {\n    "server": {"requested": %s, "observed": "%s"},\n    "client": {"requested": %s, "observed": "%s"}\n  },\n' \
-      "$(json_str_or_null "$BI_SERVER_PMU")" "$ps" "$(json_str_or_null "$BI_CLIENT_PMU")" "$pc"
+      "$(json_str_or_null "$([[ "$scope" == none ]] || printf '%s' "$BI_SERVER_PMU")")" "$ps" \
+      "$(json_str_or_null "$([[ "$scope" == none ]] || printf '%s' "$BI_CLIENT_PMU")")" "$pc"
     printf '  "cpu_pinning": {"scope": "%s", "server": %s, "client": %s}\n}\n' "$scope" \
       "$(json_str_or_null "$BI_SERVER_CPUS")" "$(json_str_or_null "$BI_CLIENT_CPUS")"
   } >"$tmp"
@@ -196,6 +203,18 @@ cmd_measure() {
       bi_die 1 "VM の残り寿命が ${MIN_LIFE_SEC} 秒未満のため計測を開始しません（max-run-duration=${BI_MAX_RUN}）。新しい run-id で作り直してください"
   fi
 
+  # PMU は作成時の指定ではなく VM の実測値で照合する（create と measure は別の呼び出しになりうる）。
+  # 不一致なら clone・導入の前に失敗させる
+  local pmu_srv pmu_cli
+  pmu_srv="$(bi_vm_pmu "$srv")"
+  pmu_cli="$(bi_vm_pmu "$cli")"
+  if ((!BI_DRY_RUN)); then
+    [[ -z "$BI_SERVER_PMU" || "$pmu_srv" == "$BI_SERVER_PMU" ]] ||
+      bi_die 1 "サーバ VM が PMU=${BI_SERVER_PMU} で作られていません（実測: ${pmu_srv}）"
+    [[ -z "$BI_CLIENT_PMU" || "$pmu_cli" == "$BI_CLIENT_PMU" ]] ||
+      bi_die 1 "クライアント VM が PMU=${BI_CLIENT_PMU} で作られていません（実測: ${pmu_cli}）"
+  fi
+
   local vm pin
   for vm in "$srv" "$cli"; do
     pin=""
@@ -208,16 +227,9 @@ cmd_measure() {
   gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
-  # PMU は作成時の指定ではなく VM の実測値で照合する（create と measure は別の呼び出しになりうる）
-  local pmu_srv pmu_cli
-  pmu_srv="$(bi_vm_pmu "$srv")"
-  pmu_cli="$(bi_vm_pmu "$cli")"
   if ((!BI_DRY_RUN)); then
-    [[ -z "$BI_SERVER_PMU" || "$pmu_srv" == "$BI_SERVER_PMU" ]] ||
-      bi_die 1 "サーバ VM が PMU=${BI_SERVER_PMU} で作られていません（実測: ${pmu_srv}）"
-    [[ -z "$BI_CLIENT_PMU" || "$pmu_cli" == "$BI_CLIENT_PMU" ]] ||
-      bi_die 1 "クライアント VM が PMU=${BI_CLIENT_PMU} で作られていません（実測: ${pmu_cli}）"
-    write_infra_config "$out/infra-config.json" "$sha" "$pmu_srv" "$pmu_cli" measure
+    write_infra_config "$out/infra-config.json" "$sha" "$pmu_srv" "$pmu_cli" measure \
+      "$(bi_vm_machine "$srv")" "$(bi_vm_machine "$cli")"
   fi
 
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
@@ -400,11 +412,12 @@ echo \"files=\$n sha256=\$h\""
   ((rc == 0)) || bi_die 1 "回収・照合に失敗しました（回収先は作っていません。同じコマンドを再実行できます）"
   [[ -f "$dest/raw/environment.json" ]] || bi_log "警告: raw/environment.json がありません（途中終了の可能性）"
   compgen -G "$dest/raw/*-r[0-9]*.json" >/dev/null || bi_log "警告: raw/*-r<N>.json が 0 件です"
-  local pmu_obs ps=unknown pc=unknown
+  local pmu_obs mach_obs ps=unknown pc=unknown ms="" mc=""
   pmu_obs="$(bi_vm_pmu "$vm")"
-  if [[ "$role" == server ]]; then ps="$pmu_obs"; else pc="$pmu_obs"; fi
+  mach_obs="$(bi_vm_machine "$vm")"
+  if [[ "$role" == server ]]; then ps="$pmu_obs" ms="$mach_obs"; else pc="$pmu_obs" mc="$mach_obs"; fi
   BI_SERVER_CPUS="" BI_CLIENT_CPUS=""
-  write_infra_config "$dest/infra-config.json" "" "$ps" "$pc" none
+  write_infra_config "$dest/infra-config.json" "" "$ps" "$pc" none "$ms" "$mc"
   gc_ssh "$vm" "rm -f ~/profile-collect.tar ~/profile-collect.list" || bi_log "警告: VM 上の tar を削除できません"
   bi_log "回収しました: ${dest}"
 }

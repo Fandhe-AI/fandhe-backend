@@ -155,6 +155,18 @@ bi_vm_pmu() { # <vm>
   fi
 }
 
+# VM の実際のマシン種を返す。取得できない・形が不正なら unknown（dry-run も）
+bi_vm_machine() { # <vm>
+  local out
+  ((BI_DRY_RUN)) && {
+    printf 'unknown'
+    return 0
+  }
+  out="$(bi_gc_out compute instances describe "$1" --zone "$BENCH_GCP_ZONE" \
+    --format='value(machineType.basename())' 2>/dev/null)" || out=""
+  if [[ "$out" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then printf '%s' "$out"; else printf 'unknown'; fi
+}
+
 bi_new_run_id() {
   local suffix
   suffix="$(LC_ALL=C od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"

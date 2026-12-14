@@ -29,6 +29,7 @@ case "$*" in
   *"instances create"*) : >"${STATE}" ;;
   *"instances delete"*) rm -f "${STATE}" ;;
   *"instances describe"*creationTimestamp*) printf "%s%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_CREATED_FRAC:-}" "${STUB_MAX_RUN_SEC:-14400}" ;;
+  *"instances describe"*machineType*) printf "%s\n" "${STUB_MACHINE_OBSERVED:-c3-standard-8}" ;;
   *"instances describe"*performanceMonitoringUnit*) printf "%s\n" "${STUB_PMU_OBSERVED:-}" ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
@@ -388,11 +389,13 @@ reset
 runner STUB_CREATED_AGO=13400 BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard STUB_PMU_OBSERVED=STANDARD \
   BENCH_SERVER_CPUS=0-3 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "PMU 実測が一致すれば成功" test $? -eq 0
+check "設定ダンプ: マシン種は VM の実測値" test "$(cfgq 'd["server_machine"]')" = c3-standard-8
 check "設定ダンプ: 指定が反映される" test "$(cfgq 'd["pmu"]["server"]["observed"], d["cpu_pinning"]["server"], d["cpu_pinning"]["scope"]')" = "('standard', '0-3', 'measure')"
 reset
 runner STUB_CREATED_AGO=13400 BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard STUB_PMU_OBSERVED= \
   bash "${RUN}" measure rtest -- true >/dev/null 2>&1
 check "PMU 実測が一致しなければ非 0" test $? -ne 0
+check "PMU 不一致: bootstrap より前に失敗する" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
 check "PMU 不一致: クライアントのコマンドを実行しない" bash -c "! grep -q 'BENCH_SERVER_IP=' '${LOG}'"
 rm -rf "${OUTB}/rtest"
 out="$(runner STUB_CREATED_AGO=13400 bash "${RUN}" --dry-run measure rtest -- true 2>&1)"
