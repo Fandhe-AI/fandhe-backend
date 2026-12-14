@@ -19,6 +19,7 @@ CRATE_DIR="${BENCH_DIR}/reject"
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 # shellcheck source=lib/safe-out.sh
 source "${BENCH_DIR}/lib/safe-out.sh"
+# shellcheck source=lib/irq-time-accounting.sh
 source "${BENCH_DIR}/lib/irq-time-accounting.sh"
 
 # --- 組み立て（純関数の jq を呼ぶ）-------------------------------------------------------------
