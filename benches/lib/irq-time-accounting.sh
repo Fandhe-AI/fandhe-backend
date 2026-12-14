@@ -3,9 +3,9 @@
 # 証拠であって判定ではない（TSC 不安定による実行時の無効化は判定できない）。常に 0 で返す。
 
 # irq_time_accounting_evidence <kernel_release> <boot_dir> <proc_root>
-# 出力例: "CONFIG_IRQ_TIME_ACCOUNTING=y; tsc=noirqtime: なし"。両方読めなければ空文字。
+# 出力例: "CONFIG_IRQ_TIME_ACCOUNTING=y; tsc=noirqtime: なし"。両方読めなければ空文字。片方だけ読めたときは読めない側を「不明」と記す。
 irq_time_accounting_evidence() {
-    local rel="$1" boot="$2" proc="$3" cfg="" cfg_line="" cmdline="" state noirq
+    local rel="$1" boot="$2" proc="$3" cfg="" cfg_line="" cmdline="" cmd_ok=0 state noirq
     case "${rel}" in
         "" | *[!A-Za-z0-9._+-]*) rel="" ;;
     esac
@@ -14,8 +14,11 @@ irq_time_accounting_evidence() {
     elif [ -r "${proc}/config.gz" ]; then
         cfg="$(gzip -dc "${proc}/config.gz" 2>/dev/null || true)"
     fi
-    [ -r "${proc}/cmdline" ] && cmdline="$(tr '\0' '\n' <"${proc}/cmdline" 2>/dev/null | tr ' ' '\n' || true)"
-    if [ -z "${cfg}" ] && [ -z "${cmdline}" ]; then
+    if [ -r "${proc}/cmdline" ]; then
+        cmd_ok=1
+        cmdline="$(tr '\0' '\n' <"${proc}/cmdline" 2>/dev/null | tr ' ' '\n' || true)"
+    fi
+    if [ -z "${cfg}" ] && [ "${cmd_ok}" -eq 0 ]; then
         return 0
     fi
     if [ -z "${cfg}" ]; then
@@ -28,7 +31,9 @@ irq_time_accounting_evidence() {
             *) state="CONFIG_IRQ_TIME_ACCOUNTING: 設定行なし" ;;
         esac
     fi
-    if printf '%s\n' "${cmdline}" | grep -qx 'tsc=noirqtime'; then noirq="あり"; else noirq="なし"; fi
+    if [ "${cmd_ok}" -eq 0 ]; then
+        noirq="不明（cmdline を読めない）"
+    elif printf '%s\n' "${cmdline}" | grep -qx 'tsc=noirqtime'; then noirq="あり"; else noirq="なし"; fi
     printf '%s; tsc=noirqtime: %s\n' "${state}" "${noirq}"
     return 0
 }
