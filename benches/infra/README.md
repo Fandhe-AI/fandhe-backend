@@ -136,6 +136,8 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 - `exec -- lscpu -e` で SMT の兄弟スレッドを確かめてから集合を選ぶ
 - `BENCH_SERVER_CMD` 内のビルドも固定した CPU で走り遅くなる。固定なしの smoke でビルドし、同じ VM 組での本計測の `measure` だけ固定する
 - 制御エージェント（serve / drive）も同じ集合に載る（計測窓の間はほぼ待機のみ）。NIC の IRQ は固定しない（env-manifest の `nic_irq_affinity` に記録）
+- ワーカ 2 の A/A では、固定しないとワーカが論理 CPU 0 に載るかで rps が約 10% の 2 群に分かれた（c3-standard-8、#1090 の 8 節）。CPU 0 を含まない別コアの 2 CPU（例 `1,2`）に固定すると 1 群になり T = 2.5% だった
+- gve の NIC は IRQ 名に NIC 名を含まない（`gve-ntfy-blk<N>@pci:<PCI アドレス>`）。env-manifest の `nic_irq_affinity` は NIC 名で見つからないとき NIC の PCI アドレスで照合する（#1090 で修正。以前は「IRQ が interrupts にない」になっていた）
 
 ## 費用の見方
 
