@@ -500,6 +500,8 @@ fandhe-backend/
 │   │                                    # `docs/design/zero-copy-request-head.md`）。1 リクエスト
 │   │                                    # あたりの追加ヒープアロケーションがヘッダ本数 N に
 │   │                                    # 依存しない定数個（`buf` 1 + `headers` 1）になったことを
+│   │                                    # イシュー #1221 でヘッド部の UTF-8 検証を先頭 1 回へ集約し `is_tchar` を表引き化、
+│   │                                    # `crates/http` へ `#![forbid(unsafe_code)]` を追加（差分テスト・corpus 再生で等価性を固定）。
 │   │                                    # `crates/http/tests/alloc_count.rs`（`GlobalAlloc`
 │   │                                    # を実装する計測専用 dev-dependency `stats_alloc`
 │   │                                    # 経由で N=1/N=30 の alloc 差分を直接計測する常設

@@ -695,3 +695,10 @@ alloc 回数ベースでの効果自体は #591/#592 実装時点で
 `parse_request_head` は `memmem` の探索器（`\r\n\r\n`・`\r\n`）を静的に 1 回だけ構築する。
 method・ヘッダ名は tchar（ASCII）検査済みのため span 単位の UTF-8 検証を省き、target・値のみ
 検証する（全体検証は従来どおり）。計測は `benches/reports/issue1215-parse-route.md`。
+
+## 追記（イシュー #1221）
+
+6.3 節の「span 検証と全体検証の 2 段構成」は、ヘッド部全体を先頭で 1 回検証する構成へ変えた。
+通れば span 検証と末尾の再検証を省く。失敗時は span 単位の検証経路でエラーの種別と優先順位を
+従来どおり決める。`unsafe`（`from_utf8_unchecked`）は使わず、`crates/http` は
+`#![forbid(unsafe_code)]`。計測は `benches/reports/issue1215-parse-route.md`。
