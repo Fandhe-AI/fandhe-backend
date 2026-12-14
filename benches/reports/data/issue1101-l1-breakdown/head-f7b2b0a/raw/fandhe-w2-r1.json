@@ -1,0 +1,119 @@
+{
+  "tag": "fandhe-w2-r1",
+  "valid": true,
+  "server": "fandhe",
+  "workers": 2,
+  "run": 1,
+  "requests": 4698292,
+  "user_us_per_req": 1.264289235322113,
+  "sys_us_per_req": 2.9627788140881837,
+  "vdso_date_frac": 0.1219,
+  "samples_total": 2777745511,
+  "vdso_unresolved_share": 0.005282378800323439,
+  "buckets": {
+    "runtime_io": {
+      "period": 862367258,
+      "share": 0.31045581914721343,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 816041650
+        },
+        {
+          "sym": "__send",
+          "period": 33712540
+        },
+        {
+          "sym": "recv",
+          "period": 11989001
+        },
+        {
+          "sym": "poll_readiness",
+          "period": 296773
+        },
+        {
+          "sym": "epoll_wait",
+          "period": 223529
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 758232958,
+      "share": 0.2729670356760051,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 522178755
+        },
+        {
+          "sym": "malloc",
+          "period": 135648673
+        },
+        {
+          "sym": "cfree",
+          "period": 99340336
+        },
+        {
+          "sym": "pow",
+          "period": 638471
+        },
+        {
+          "sym": "__close",
+          "period": 226683
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 102336,
+      "share": 0.00003684138795103609,
+      "top": [
+        {
+          "sym": "is_tchar",
+          "period": 102336
+        }
+      ]
+    },
+    "time": {
+      "period": 1.15517E+9,
+      "share": 0.41586603071644745,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 1111124725
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 31067493
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 1.28845E+7
+        },
+        {
+          "sym": "checked_sub_instant",
+          "period": 88590
+        }
+      ]
+    },
+    "date": {
+      "period": 1.78865E+6,
+      "share": 0.0006439214798176664,
+      "top": [
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 1.78865E+6
+        }
+      ]
+    },
+    "conn_loop": {
+      "period": 89047,
+      "share": 0.000032057292378790566,
+      "top": [
+        {
+          "sym": "as_pin_mut",
+          "period": 89047
+        }
+      ]
+    }
+  }
+}

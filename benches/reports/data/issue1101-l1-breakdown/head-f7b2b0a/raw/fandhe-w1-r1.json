@@ -1,0 +1,149 @@
+{
+  "tag": "fandhe-w1-r1",
+  "valid": true,
+  "server": "fandhe",
+  "workers": 1,
+  "run": 1,
+  "requests": 2537660,
+  "user_us_per_req": 0.949693812409858,
+  "sys_us_per_req": 2.983063136905653,
+  "vdso_date_frac": 0.1108,
+  "samples_total": 1368693950,
+  "vdso_unresolved_share": 0.0058391797523471185,
+  "buckets": {
+    "serialize": {
+      "period": 148682,
+      "share": 0.00010863056711838319,
+      "top": [
+        {
+          "sym": "serialize_into_with_date",
+          "period": 148682
+        }
+      ]
+    },
+    "runtime_io": {
+      "period": 455608904,
+      "share": 0.3328785839960789,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 429759786
+        },
+        {
+          "sym": "__send",
+          "period": 19361323
+        },
+        {
+          "sym": "recv",
+          "period": 5494324
+        },
+        {
+          "sym": "epoll_wait",
+          "period": 559119
+        },
+        {
+          "sym": "find_in_chunk",
+          "period": 178219
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 288884864,
+      "share": 0.21106607799354998,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 176526131
+        },
+        {
+          "sym": "malloc",
+          "period": 63706188
+        },
+        {
+          "sym": "cfree",
+          "period": 47989418
+        },
+        {
+          "sym": "posix_memalign",
+          "period": 387004
+        },
+        {
+          "sym": "pow",
+          "period": 188210
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 840166,
+      "share": 0.0006138450454902647,
+      "top": [
+        {
+          "sym": "get",
+          "period": 328732
+        },
+        {
+          "sym": "parse_header_line",
+          "period": 166960
+        },
+        {
+          "sym": "{closure#2}",
+          "period": 133497
+        },
+        {
+          "sym": "check_range",
+          "period": 123064
+        },
+        {
+          "sym": "index",
+          "period": 87913
+        }
+      ]
+    },
+    "time": {
+      "period": 6.21936E+8,
+      "share": 0.4544010733736348,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 596008808
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 18515951
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 7.10653E+6
+        },
+        {
+          "sym": "sub_timespec",
+          "period": 304340
+        }
+      ]
+    },
+    "date": {
+      "period": 885519,
+      "share": 0.0006469810142727671,
+      "top": [
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 885519
+        }
+      ]
+    },
+    "conn_loop": {
+      "period": 390185,
+      "share": 0.0002850783405596262,
+      "top": [
+        {
+          "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+          "period": 290907
+        },
+        {
+          "sym": "as_pin_mut",
+          "period": 99278
+        }
+      ]
+    }
+  }
+}

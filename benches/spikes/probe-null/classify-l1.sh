@@ -67,9 +67,13 @@ function strip(frame,   s, t) {   # 表示用: 行番号とジェネリクスを
     period = $1; n = split($2, a, ";")
     total += period
     b = ""; top = strip(a[1])
-    if (a[1] ~ /^(__kernel_clock_gettime|__vdso_clock_gettime)/) {
+    # x86_64 の perf は vDSO のシンボルを解決できず `[unknown]|[vdso][<off>]` と出すことがある（GCP c4 で確認）。これも葉が vDSO として扱う
+    if (a[1] ~ /^(__kernel_clock_gettime|__vdso_clock_gettime|\[unknown\]\|\[vdso\])/) {
         # 葉が vDSO: 呼び出し元が復元できたときだけ date / time を採る。誤った巻き戻しを避ける。
-        for (i = 2; i <= n; i++) {
+        # date の呼び出しは SystemTime::now 等の time 側のフレームを挟むため、直近 6 フレーム以内に date があれば date
+        # とする（profile-l1.sh の date_frac と同じ窓）
+        for (i = 2; i <= n && i <= 7; i++) if (bucket_of(a[i]) == "date") { b = "date"; break }
+        if (b == "") for (i = 2; i <= n; i++) {
             if (a[i] == "" || a[i] ~ /^(clock_gettime|__kernel_clock_gettime|\[unknown\])/) continue
             c = bucket_of(a[i])
             if (c == "date" || c == "time") b = c

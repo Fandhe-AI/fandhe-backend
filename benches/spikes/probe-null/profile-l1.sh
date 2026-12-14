@@ -12,6 +12,10 @@
 #   サーバの次から 4 個) PROFILE_COMMIT(計測対象のコミット SHA) PROFILE_SUMMARIZE_ONLY(=1 で raw/ から summary のみ再生成)
 #   PROFILE_RECLASSIFY(=1 で raw/ の folded を現在の l1-buckets.tsv で分類し直して summary を再生成。
 #   OUT_DIR 必須。有効な run の folded（.folded.txt か .gz）が無ければ中止する。raw/*.json は書き換えない)
+#   PROFILE_FP_CLASSIFY(=1 で fp の folded がある run（fandhe）は fp の folded を分類する。既定 0 は dwarf。
+#   dwarf はサンプルを取りこぼすことがあり（GCP c4 で period の合計が fp の約 3 割の run があった）、項目の比率が偏る)
+#   raw/ の folded は同じスタックの period を合計して畳み gzip で保存する（<tag>.folded[-fp].txt.gz。分類と date の
+#   按分は period の合計しか使わないため結果は変わらない。1 サンプル 1 行のままだと fp で 1 run 数百 MB になる）
 # - 注意: perf record の負荷は µs/req に混ぜない（サンプル採取なしの区間で CPU 時間を測る）。
 #   privileged コンテナ等の計測専用環境で使う。出力に絶対パス・ホスト名を残さない。
 set -euo pipefail
@@ -19,6 +23,7 @@ set -euo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUMMARIZE_ONLY="${PROFILE_SUMMARIZE_ONLY:-0}"
 RECLASSIFY="${PROFILE_RECLASSIFY:-0}"
+FP_CLASSIFY="${PROFILE_FP_CLASSIFY:-0}"
 [ "${RECLASSIFY}" != "1" ] || SUMMARIZE_ONLY=1
 if [ "${SUMMARIZE_ONLY}" = "1" ]; then
     # 再集計は計測環境の外でもできるよう、バイナリ・ツールの検査を飛ばす（jq だけを使う）。
@@ -45,8 +50,13 @@ PERF_FREQ="${PERF_FREQ:-4999}"
 CPU_BASE="${PROFILE_SERVER_CPU_BASE:-0}"
 
 die() { echo "エラー: $*" >&2; exit 1; }
+if [ "${SUMMARIZE_ONLY}" != "1" ] && compgen -G "${OUT_DIR}/raw/*-r[0-9]*" >/dev/null; then
+    # 既存の計測先へ再採取すると、新しい gzip と古い平文・旧 run の json が共存して別時点の値を混ぜる。
+    die "OUT_DIR/raw に既存の run 出力（*-r<N>*）があります。再採取は空の OUT_DIR で行ってください"
+fi
 validate_integer() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は非負整数である必要があります（現在: $2）"; }
 for v in PORT CONNS RUNS WARMUP DURATION PERF_DURATION PERF_FREQ CPU_BASE; do validate_integer "$v" "${!v}"; done
+[[ "${FP_CLASSIFY}" =~ ^[01]$ ]] || die "PROFILE_FP_CLASSIFY は 0 か 1 です（現在: ${FP_CLASSIFY}）"
 for w in ${WORKERS_LIST}; do validate_integer PROFILE_WORKERS "${w}"; done
 # user 時間の内訳を user µs/req に掛けるため、PERF_EVENT は user 限定（修飾子に u を含み k・h を含まない）に限る。
 # 既定値・フォールバックだけでなく、環境変数で明示指定された値（cycles・cpu-clock 等の kernel を含むもの）も拒否する。
@@ -119,11 +129,19 @@ valid_count() {
 fold_to() { # perf.data out.folded
     perf script -i "$1" -F comm,tid,period,ip,sym,srcline --inline 2>/dev/null | awk -f "${SELF_DIR}/perf-fold.awk" >"$2"
 }
+# folded を同じスタックで畳んで gzip で保存する（period の合計は変えない）。
+save_folded() { # in.txt out.gz
+    "${SELF_DIR}/fold-agg.sh" "$1" "$2" || die "folded の保存に失敗しました（$(basename "$2")）"
+}
+# 分類する folded を選ぶ（PROFILE_FP_CLASSIFY=1 かつ fp の folded があれば fp）。選んだ方の名前を返す
+class_source() { # folded.txt folded-fp.txt
+    if [ "${FP_CLASSIFY}" = "1" ] && [ -f "$2" ]; then echo fp; else echo dwarf; fi
+}
 # fp の folded から date の割合を求める（葉が vDSO の clock_gettime のサンプルのうち、直近の呼び出し元
 # 6 フレーム以内に date があるもの。fp では呼び出し元が空名のフレームを挟むことがある）。
 date_frac() {
     awk -F'\t' '
-      { n = split($2, a, ";"); if (a[1] !~ /^(__kernel_clock_gettime|__vdso_clock_gettime)/) next
+      { n = split($2, a, ";"); if (a[1] !~ /^(__kernel_clock_gettime|__vdso_clock_gettime|\[unknown\]\|\[vdso\])/) next
         tot += $1
         for (i = 2; i <= n && i <= 7; i++) if (a[i] ~ /core::date::/) { d += $1; break } }
       END { if (tot > 0) printf "%.4f", d / tot; else printf "0" }' "$1"
@@ -139,6 +157,8 @@ OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MA
 # 保存済みの folded を現在の分類規則で分け直し、計測値は raw/<tag>.json から引き継いだ run JSON を WORK に作る。
 # folded が無い有効 run は古い buckets で代用せず中止する。
 folded_of() { # raw_dir tag suffix out -> out に平文を展開。不在は 1 を返し、展開失敗は中止する
+    # 平文と gz の共存は新旧の混在を疑うべき状態なので、どちらかを優先せず中止する。
+    if [ -f "$1/$2.$3.txt" ] && [ -f "$1/$2.$3.txt.gz" ]; then die "$1/$2.$3.txt と .txt.gz が共存しています（新旧が混在している可能性。どちらかを除去してください）"; fi
     if [ -f "$1/$2.$3.txt" ]; then cp "$1/$2.$3.txt" "$4" || die "$1/$2.$3.txt のコピーに失敗しました"
     elif [ -f "$1/$2.$3.txt.gz" ]; then gzip -dc "$1/$2.$3.txt.gz" >"$4" || die "$1/$2.$3.txt.gz の展開に失敗しました"
     else return 1; fi
@@ -153,9 +173,11 @@ reclassify_runs() {
         folded_of "${raw}" "${tag}" folded "${WORK}/folded.txt" || die "有効な run ${tag} の folded（raw/${tag}.folded.txt[.gz]）がありません。再分類できません"
         frac="$(jq -r '.vdso_date_frac // 0' "${f}")"
         if folded_of "${raw}" "${tag}" folded-fp "${WORK}/folded-fp.txt"; then frac="$(date_frac "${WORK}/folded-fp.txt")"; fi
-        "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${WORK}/folded.txt" >"${WORK}/class.json" || die "分類に失敗しました（${tag}）"
-        jq --argjson frac "${frac}" --slurpfile c "${WORK}/class.json" '
-            . + { vdso_date_frac: $frac, samples_total: $c[0].total_period,
+        src="$(class_source "${WORK}/folded.txt" "${WORK}/folded-fp.txt")"
+        cin="${WORK}/folded.txt"; [ "${src}" = fp ] && cin="${WORK}/folded-fp.txt"
+        "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${cin}" >"${WORK}/class.json" || die "分類に失敗しました（${tag}）"
+        jq --argjson frac "${frac}" --arg src "${src}" --slurpfile c "${WORK}/class.json" '
+            . + { vdso_date_frac: $frac, classified_from: $src, samples_total: $c[0].total_period,
                   vdso_unresolved_share: ($c[0].vdso_unresolved_period / $c[0].total_period),
                   buckets: $c[0].buckets }' "${f}" >"${WORK}/${tag}.json"
         RUN_FILES+=("${WORK}/${tag}.json")
@@ -223,15 +245,17 @@ else
                     frac="$(date_frac "${WORK}/folded-fp.txt")"
                 fi
                 stop_server
-                cp "${WORK}/folded.txt" "${OUT_DIR}/raw/${tag}.folded.txt"
-                [ ! -f "${WORK}/folded-fp.txt" ] || cp "${WORK}/folded-fp.txt" "${OUT_DIR}/raw/${tag}.folded-fp.txt"
-                "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${WORK}/folded.txt" >"${WORK}/class.json"
-                jq -n --arg tag "${tag}" --arg server "${server}" --argjson workers "${workers}" --argjson run "${run}" \
+                save_folded "${WORK}/folded.txt" "${OUT_DIR}/raw/${tag}.folded.txt.gz"
+                [ ! -f "${WORK}/folded-fp.txt" ] || save_folded "${WORK}/folded-fp.txt" "${OUT_DIR}/raw/${tag}.folded-fp.txt.gz"
+                src="$(class_source "${WORK}/folded.txt" "${WORK}/folded-fp.txt")"
+                cin="${WORK}/folded.txt"; [ "${src}" = fp ] && cin="${WORK}/folded-fp.txt"
+                "${SELF_DIR}/classify-l1.sh" --vdso-date-frac "${frac}" "${cin}" >"${WORK}/class.json"
+                jq -n --arg tag "${tag}" --arg server "${server}" --argjson workers "${workers}" --argjson run "${run}" --arg src "${src}" \
                     --argjson u "$((u1 - u0))" --argjson s "$((s1 - s0))" --argjson cnt "${cnt}" --argjson hz "${CLK_TCK}" \
                     --argjson frac "${frac}" --slurpfile c "${WORK}/class.json" '
                     { tag: $tag, valid: true, server: $server, workers: $workers, run: $run, requests: $cnt,
                       user_us_per_req: ($u / $hz * 1e6 / $cnt), sys_us_per_req: ($s / $hz * 1e6 / $cnt),
-                      vdso_date_frac: $frac, samples_total: $c[0].total_period,
+                      vdso_date_frac: $frac, classified_from: $src, samples_total: $c[0].total_period,
                       vdso_unresolved_share: ($c[0].vdso_unresolved_period / $c[0].total_period),
                       buckets: $c[0].buckets }' >"${OUT_DIR}/raw/${tag}.json"
                 RUN_FILES+=("${OUT_DIR}/raw/${tag}.json")
@@ -276,11 +300,17 @@ jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([
               else (.[length / 2 - 1] + .[length / 2]) / 2 end;
   . as $all
   | ($all | map(select(.valid))) as $ok
+  # fp_classify は現在の環境変数ではなく、各 run が実際に分類に使った入力（classified_from）から導く。
+  # fandhe の run 間で食い違えば混在なのでエラー、分類元が記録されていなければ null。
+  | ([$ok[] | select(.server == "fandhe") | .classified_from] | unique) as $fsrc
+  | (if ($fsrc | length) > 1 then error("fandhe の run 間で classified_from が食い違います: \($fsrc)")
+     elif ($fsrc | length) == 0 or $fsrc[0] == null then null else ($fsrc[0] == "fp") end) as $fpc
   | {
       schema: "probe-null-l1-profile/v1",
-      runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac})),
+      runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac, classified_from, samples_total})),
       environment: $env,
-      classification: {rules_sha256: (if $rules == "" then null else $rules end), reclassified: $recl},
+      classification: {rules_sha256: (if $rules == "" then null else $rules end), reclassified: $recl,
+                       fp_classify: $fpc},
       invalid_runs: ($all | map(select(.valid | not) | .tag)),
       cells: (
         $ok | group_by([.server, .workers]) | map(
