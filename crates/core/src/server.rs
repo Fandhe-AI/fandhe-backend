@@ -1783,7 +1783,32 @@ impl BoundServer {
     /// detached で残ることがあるが、`run_until` の復帰には影響しない（`crate::plugin::try_handle_upgrade`
     /// の doc「世代キャンセルシグナル」・`docs/design/ws-cancellation-propagation.md`・
     /// `crates/core/tests/ws_cancellation.rs` を参照）。
+    ///
+    /// # 実行スレッド
+    ///
+    /// accept・rebind・最終 drain のループは `tokio::spawn` した worker タスクで回る
+    /// （`#[tokio::main]` の本体で直接 await しても main スレッドでは回らない）。
+    /// `shutdown` は呼び出し側 Future で poll し、完了をタスクへ中継する。利用者側での
+    /// spawn は不要だが害もない。外部キャンセル時はタスクを abort するため、listener が
+    /// 閉じるのはランタイムが abort を処理した時点（非同期）になる。
+    /// 設計は `docs/design/accept-loop-on-worker.md`。
     pub async fn run_until<F>(self, shutdown: F) -> io::Result<()>
+    where
+        F: Future<Output = ()>,
+    {
+        run_on_worker_with_shutdown(shutdown, |stop| {
+            self.run_loop(async move {
+                // 送信側の drop は shutdown ではない（外部キャンセルは abort で止める）。
+                if stop.await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            })
+        })
+        .await
+    }
+
+    /// `run_until` の本体。所有値だけを持つため `tokio::spawn` できる。
+    async fn run_loop<F>(self, shutdown: F) -> io::Result<()>
     where
         F: Future<Output = ()>,
     {
@@ -2071,6 +2096,48 @@ impl BoundServer {
         }
 
         Ok(())
+    }
+}
+
+/// drop 時にタスクを abort する `JoinHandle` のラッパー。
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// `make(stop)` が返すループを tokio worker タスクで回し、`shutdown` 完了を `stop` へ中継する。
+/// - 前提: tokio ランタイム上で呼ぶ。`shutdown` は呼び出し側で poll する（`Send`/`'static` 不要）
+/// - 戻り値: ループの結果。panic は呼び出し側へ再送出し、cancel は `io::Error` にする
+/// - 外側の Future が drop されたらタスクを abort する
+async fn run_on_worker_with_shutdown<F, M, Fut>(shutdown: F, make: M) -> io::Result<()>
+where
+    F: Future<Output = ()>,
+    M: FnOnce(oneshot::Receiver<()>) -> Fut,
+    Fut: Future<Output = io::Result<()>> + Send + 'static,
+{
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let mut handle = AbortOnDrop(tokio::spawn(make(stop_rx)));
+    let mut stop_tx = Some(stop_tx);
+    let mut shutdown = std::pin::pin!(shutdown);
+    let joined = std::future::poll_fn(|cx| {
+        if stop_tx.is_some()
+            && shutdown.as_mut().poll(cx).is_ready()
+            && let Some(tx) = stop_tx.take()
+        {
+            let _ = tx.send(());
+        }
+        Pin::new(&mut handle.0).poll(cx)
+    })
+    .await;
+    match joined {
+        Ok(result) => result,
+        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+        Err(err) => Err(io::Error::other(format!(
+            "accept ループが中断されました: {err}"
+        ))),
     }
 }
 
@@ -5099,5 +5166,58 @@ GET /c HTTP/1.1\r\n\r\n",
              呼ばないはず: {:?}",
             mw.statuses.lock().unwrap()
         );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_on_worker_runs_loop_on_other_thread_and_relays_shutdown() {
+        let caller = std::thread::current().id();
+        let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+        let result = run_on_worker_with_shutdown(std::future::ready(()), |stop| async move {
+            tid_tx.send(std::thread::current()).unwrap();
+            stop.await.unwrap();
+            Ok(())
+        })
+        .await;
+        assert!(result.is_ok());
+        let worker = tid_rx.recv().unwrap();
+        assert_ne!(worker.id(), caller);
+        assert!(worker.name().unwrap_or("").contains("worker"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_on_worker_propagates_panic() {
+        let handle = tokio::spawn(async {
+            run_on_worker_with_shutdown(std::future::pending::<()>(), |_stop| async {
+                panic!("boom");
+                #[allow(unreachable_code)]
+                Ok(())
+            })
+            .await
+        });
+        let err = handle.await.unwrap_err();
+        assert!(err.is_panic());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_on_worker_aborts_task_when_outer_future_dropped() {
+        struct Flag(Arc<AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = Flag(Arc::clone(&dropped));
+        let outer = run_on_worker_with_shutdown(std::future::pending::<()>(), |_stop| async move {
+            let _guard = guard;
+            std::future::pending::<io::Result<()>>().await
+        });
+        let _ = tokio::time::timeout(Duration::from_millis(100), outer).await;
+        for _ in 0..100 {
+            if dropped.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("ループタスクが abort されなかった");
     }
 }
