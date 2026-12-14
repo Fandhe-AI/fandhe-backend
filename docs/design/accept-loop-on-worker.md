@@ -44,6 +44,10 @@
 - 外部キャンセル時に listener が閉じるのは、drop と同時ではなくランタイムが abort を処理した時点。
 - shutdown 完了から中継がタスクへ届くまでの短い窓で accept が 1 件入りうる。その接続は
   既存の `shutdown_flag` 契約（1 リクエストで `Connection: close`、Upgrade は 503）に合流する。
+- ループが別タスクになるため、呼び出し側の文脈は引き継がれない。`TASK_LOCAL.scope(v, bound.run())` の
+  tokio `task_local` と `.instrument(span)` の tracing span は accept ループから見えず、そこから呼ばれる
+  診断シンク（`Diagnostics`）は参照できない（未設定の `task_local` の `with` は panic する）。
+  必要な値はシンクの構築時に捕捉すること。
 - shutdown > rebind > accept の優先順位はタスク内で保たれる。
 
 ## 6. 他の設計との関係
@@ -55,3 +59,5 @@
 
 ローカル（darwin）の結果は `benches/reports/issue1203-accept-on-worker.md`。GCP 実機での改善幅の
 確認は費用承認が要るため未実施。
+**受け入れ条件「接続を毎回張り直す負荷で RPS が下がらない（改善幅を記録）」は未達**（darwin の
+ポート枯渇で `reconnect_each` が判定不能。後続の計測 Issue での切り出しは人の承認待ち）。

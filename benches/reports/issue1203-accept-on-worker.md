@@ -22,3 +22,8 @@ keep_alive は両者のノイズ幅内で、退行は見られない。
 - GCP c3-standard-8（1 物理コア）での再確認は費用承認が要るため**未検証**。手順は
   `benches/spikes/zero-tax/s3/diag/m5-reconnect-diag.sh` の流れに従う。
 - A を入れた core を使う M5 の腕のバイナリは sha256 が変わる（`harness.commit` で区別する）。
+
+## 受け入れ条件の状況
+
+「接続を毎回張り直す負荷で、変更前より RPS が下がらない（改善幅を記録する）」は**未達**
+（`reconnect_each` が判定不能、GCP は未検証）。Linux 実機での A/B を後続で行う必要がある。

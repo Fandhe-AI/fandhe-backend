@@ -1790,7 +1790,9 @@ impl BoundServer {
     /// （multi_thread ランタイムなら `#[tokio::main]` の本体で直接 await しても worker で回る。
     /// current_thread ランタイムでは spawn したタスクも呼び出しスレッドで動く）。
     /// `shutdown` は呼び出し側 Future で poll し、完了をタスクへ中継する。利用者側での
-    /// spawn は不要だが害もない。外部キャンセル時はタスクを abort するため、listener が
+    /// spawn は不要だが害もない。ループは別タスクになるため、呼び出し側の文脈（`task_local!` の
+    /// `scope`、`tracing` の `Instrument` span）は accept ループへ引き継がれず、そこから呼ばれる
+    /// 診断シンクは参照できない（未設定の `task_local` の `with` は panic する）。外部キャンセル時はタスクを abort するため、listener が
     /// 閉じるのはランタイムが abort を処理した時点（非同期）になる。
     /// 設計は `docs/design/accept-loop-on-worker.md`。
     pub async fn run_until<F>(self, shutdown: F) -> io::Result<()>
