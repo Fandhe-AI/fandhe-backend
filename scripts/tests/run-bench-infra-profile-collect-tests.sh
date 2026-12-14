@@ -42,7 +42,8 @@ case "${sub}" in
     out="$(cd "${vh}" && HOME="${vh}" bash -c "${cmd}")" || exit $?
     if [[ -n "${STUB_TAR_OVERRIDE:-}" ]]; then
       cp "${STUB_TAR_OVERRIDE}" "${vh}/profile-collect.tar"
-      out="files=${STUB_FILES:-1} sha256=$(shasum -a 256 "${vh}/profile-collect.tar" | cut -d' ' -f1)"
+      if command -v sha256sum >/dev/null 2>&1; then th="$(sha256sum "${vh}/profile-collect.tar" | cut -d' ' -f1)"; else th="$(shasum -a 256 "${vh}/profile-collect.tar" | cut -d' ' -f1)"; fi
+      out="files=${STUB_FILES:-1} sha256=${th}"
     fi
     [[ -z "${STUB_SHA_BAD:-}" ]] || out="$(sed -E 's/sha256=[0-9a-f]{64}/sha256=0000000000000000000000000000000000000000000000000000000000000000/' <<<"${out}")"
     [[ -z "${STUB_FILES_BAD:-}" ]] || out="$(sed -E 's/files=[0-9]+/files=99/' <<<"${out}")"
@@ -77,8 +78,6 @@ fresh() {
   echo x >"${VMH}/prof/raw/sub/x.txt"
   echo '{}' >"${VMH}/prof/summary.json"
 }
-leftover() { find "${OUTB}" -mindepth 1 | grep -v "^${OUTB}/rtest$" | grep -q .; }
-nothing_left() { ! find "${OUTB}" -mindepth 1 -not -path "${OUTB}/rtest" | grep -q .; }
 
 # 正常系
 fresh

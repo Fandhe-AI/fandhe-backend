@@ -392,9 +392,9 @@ cmd_collect_profile() {
 rm -f \$HOME/profile-collect.tar
 [ -d \"\$d\" ] && [ ! -L \"\$d\" ] && [ -d \"\$d/raw\" ] && [ ! -L \"\$d/raw\" ] || { echo 'raw/ がありません' >&2; exit 1; }
 cd \"\$d\" || exit 1
-{ find raw -type f; for f in summary.json summary.md; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && echo \"\$f\"; done; } | LC_ALL=C sort > \$HOME/profile-collect.list
-tar -cf \$HOME/profile-collect.tar -T \$HOME/profile-collect.list || exit 1
-n=\$(wc -l < \$HOME/profile-collect.list | tr -d ' ')
+{ find raw -type f -print0; for f in summary.json summary.md; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && printf '%s\\0' \"\$f\"; done; } | LC_ALL=C sort -z > \$HOME/profile-collect.list
+tar --null -cf \$HOME/profile-collect.tar -T \$HOME/profile-collect.list || exit 1
+n=\$(tr -cd '\\0' < \$HOME/profile-collect.list | wc -c | tr -d ' ')
 if command -v sha256sum >/dev/null 2>&1; then h=\$(sha256sum \$HOME/profile-collect.tar | cut -d' ' -f1); else h=\$(shasum -a 256 \$HOME/profile-collect.tar | cut -d' ' -f1); fi
 echo \"files=\$n sha256=\$h\""
   if ((BI_DRY_RUN)); then

@@ -122,7 +122,7 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 
 1. `BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard bash benches/infra/run.sh create`、60〜90 秒待って `prepare <run-id>`
 2. `exec` で perf を導入し（例 `sudo apt-get install -y linux-tools-$(uname -r)`）、`perf_event_paranoid` を調整してビルドする（手順は `benches/spikes/probe-null/README.md`）
-3. `detach <run-id> l1 -- env 'OUT_DIR=$HOME/profile-l1' PROFILE_COMMIT=<sha> bash benches/spikes/probe-null/profile-l1.sh`（`$HOME` は VM 側で展開させるためシングルクォートにする）、`status` で終了を確認
+3. `detach <run-id> l1 -- bash -lc 'OUT_DIR=$HOME/profile-l1 PROFILE_COMMIT=<sha> bash benches/spikes/probe-null/profile-l1.sh'`（引数は `printf %q` で保護されるため、`$HOME` は VM 側の `bash -lc` に展開させる）、`status` で終了を確認
 4. `collect-profile <run-id> profile-l1`、`destroy` → `verify-clean`
 5. 採用前に回収した `raw/environment.json` の `perf_event` が `cycles:u` であること、`infra-config.json` の `pmu.server.observed` を確かめる
 
