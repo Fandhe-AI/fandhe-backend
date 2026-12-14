@@ -150,6 +150,34 @@ if PROFILE_FP_CLASSIFY=yes PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}
     ng "PROFILE_FP_CLASSIFY の不正値を拒否する"
 else ok "PROFILE_FP_CLASSIFY の不正値を拒否する"; fi
 
+# 再分類しない再集計の fp_classify は環境変数ではなく保存済み run の classified_from から導く（#1219）
+mkraw "${RT}/d"
+for t in fandhe tokio; do
+    jq '. + {classified_from: (if .server == "fandhe" then "fp" else "dwarf" end)}' "${RT}/d/raw/${t}-w1-r1.json" >"${RT}/d/x.json" && mv "${RT}/d/x.json" "${RT}/d/raw/${t}-w1-r1.json"
+done
+PROFILE_FP_CLASSIFY=0 PROFILE_SUMMARIZE_ONLY=1 OUT_DIR="${RT}/d" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "再集計: 保存済みが fp なら環境変数 0 でも fp_classify=true" "$(jq -r .classification.fp_classify "${RT}/d/summary.json")" "true"
+jq '.classified_from = "dwarf"' "${RT}/d/raw/fandhe-w1-r1.json" >"${RT}/d/x.json" && mv "${RT}/d/x.json" "${RT}/d/raw/fandhe-w1-r1.json"
+PROFILE_FP_CLASSIFY=1 PROFILE_SUMMARIZE_ONLY=1 OUT_DIR="${RT}/d" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "再集計: 保存済みが dwarf なら環境変数 1 でも fp_classify=false" "$(jq -r .classification.fp_classify "${RT}/d/summary.json")" "false"
+# fandhe の run 間で classified_from が食い違えば中止する
+mkdir -p "${RT}/d/raw" && jq '.tag = "fandhe-w1-r2" | .run = 2 | .classified_from = "fp"' "${RT}/d/raw/fandhe-w1-r1.json" >"${RT}/d/raw/fandhe-w1-r2.json"
+if PROFILE_SUMMARIZE_ONLY=1 OUT_DIR="${RT}/d" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "再集計: run 間で classified_from が食い違えば中止する"
+else ok "再集計: run 間で classified_from が食い違えば中止する"; fi
+
+# 平文と gz の folded が共存する OUT_DIR は優先せず中止する（新旧混在の防止）
+mkraw "${RT}/e"
+gzip -n -c "${FX}/l1-folded-fandhe.txt" >"${RT}/e/raw/fandhe-w1-r1.folded.txt.gz"
+if PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/e" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "再分類: 平文と gz が共存すれば中止する"
+else ok "再分類: 平文と gz が共存すれば中止する"; fi
+# 再採取（通常モード）は既存の run 出力がある OUT_DIR を、ツール検査より前に拒否する
+msg="$(FANDHE_BIN=/nonexistent TOKIO_BIN=/nonexistent OUT_DIR="${RT}/e" bash "${SPIKE}/profile-l1.sh" 2>&1 || true)"
+if grep -q "既存の run 出力" <<<"${msg}"; then
+    ok "再採取: 既存の run 出力がある OUT_DIR を拒否する"
+else ng "再採取: 既存の run 出力がある OUT_DIR を拒否する"; fi
+
 # fold-agg.sh: 同じスタックを畳んでも period の合計・分類が変わらない
 printf '3\ta;b\n4\tc\n5\ta;b\n' >"${RT}/f.txt"
 bash "${SPIKE}/fold-agg.sh" "${RT}/f.txt" "${RT}/f.gz"

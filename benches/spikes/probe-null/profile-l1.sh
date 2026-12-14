@@ -50,6 +50,10 @@ PERF_FREQ="${PERF_FREQ:-4999}"
 CPU_BASE="${PROFILE_SERVER_CPU_BASE:-0}"
 
 die() { echo "エラー: $*" >&2; exit 1; }
+if [ "${SUMMARIZE_ONLY}" != "1" ] && compgen -G "${OUT_DIR}/raw/*-r[0-9]*" >/dev/null; then
+    # 既存の計測先へ再採取すると、新しい gzip と古い平文・旧 run の json が共存して別時点の値を混ぜる。
+    die "OUT_DIR/raw に既存の run 出力（*-r<N>*）があります。再採取は空の OUT_DIR で行ってください"
+fi
 validate_integer() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 は非負整数である必要があります（現在: $2）"; }
 for v in PORT CONNS RUNS WARMUP DURATION PERF_DURATION PERF_FREQ CPU_BASE; do validate_integer "$v" "${!v}"; done
 [[ "${FP_CLASSIFY}" =~ ^[01]$ ]] || die "PROFILE_FP_CLASSIFY は 0 か 1 です（現在: ${FP_CLASSIFY}）"
@@ -153,6 +157,8 @@ OHA_CPUS="${PROFILE_OHA_CPUS:-$((CPU_BASE + SERVER_MAX))-$((CPU_BASE + SERVER_MA
 # 保存済みの folded を現在の分類規則で分け直し、計測値は raw/<tag>.json から引き継いだ run JSON を WORK に作る。
 # folded が無い有効 run は古い buckets で代用せず中止する。
 folded_of() { # raw_dir tag suffix out -> out に平文を展開。不在は 1 を返し、展開失敗は中止する
+    # 平文と gz の共存は新旧の混在を疑うべき状態なので、どちらかを優先せず中止する。
+    if [ -f "$1/$2.$3.txt" ] && [ -f "$1/$2.$3.txt.gz" ]; then die "$1/$2.$3.txt と .txt.gz が共存しています（新旧が混在している可能性。どちらかを除去してください）"; fi
     if [ -f "$1/$2.$3.txt" ]; then cp "$1/$2.$3.txt" "$4" || die "$1/$2.$3.txt のコピーに失敗しました"
     elif [ -f "$1/$2.$3.txt.gz" ]; then gzip -dc "$1/$2.$3.txt.gz" >"$4" || die "$1/$2.$3.txt.gz の展開に失敗しました"
     else return 1; fi
@@ -289,12 +295,16 @@ RULES_SHA=""
 if [ "${SUMMARIZE_ONLY}" != "1" ] || [ "${RECLASSIFY}" = "1" ]; then
     RULES_SHA="$({ sha256sum "${SELF_DIR}/l1-buckets.tsv" 2>/dev/null || shasum -a 256 "${SELF_DIR}/l1-buckets.tsv"; } | awk '{print $1}')"
 fi
-jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([ "${RECLASSIFY}" = "1" ] && echo true || echo false)" \
-    --argjson fpc "$([ "${FP_CLASSIFY}" = "1" ] && echo true || echo false)" '
+jq -s --argjson env "${ENV_JSON}" --arg rules "${RULES_SHA}" --argjson recl "$([ "${RECLASSIFY}" = "1" ] && echo true || echo false)" '
   def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length / 2) | floor]
               else (.[length / 2 - 1] + .[length / 2]) / 2 end;
   . as $all
   | ($all | map(select(.valid))) as $ok
+  # fp_classify は現在の環境変数ではなく、各 run が実際に分類に使った入力（classified_from）から導く。
+  # fandhe の run 間で食い違えば混在なのでエラー、分類元が記録されていなければ null。
+  | ([$ok[] | select(.server == "fandhe") | .classified_from] | unique) as $fsrc
+  | (if ($fsrc | length) > 1 then error("fandhe の run 間で classified_from が食い違います: \($fsrc)")
+     elif ($fsrc | length) == 0 or $fsrc[0] == null then null else ($fsrc[0] == "fp") end) as $fpc
   | {
       schema: "probe-null-l1-profile/v1",
       runs: ($ok | map({tag, requests, user_us_per_req, sys_us_per_req, vdso_date_frac, classified_from, samples_total})),

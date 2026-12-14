@@ -145,7 +145,7 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
   `PROFILE_RECLASSIFY=1 OUT_DIR=<計測済みの出力先> bash benches/spikes/probe-null/profile-l1.sh`
   計測値（user / sys µs/req・環境）は `raw/*.json` と `raw/environment.json` から引き継ぎ、`raw/*.json` は書き換えない。
   有効な run の folded が無ければ中止する（古い buckets では代用しない）。`summary.json` の
-  `classification` に使った規則の sha256 と `reclassified` を記録する。`PROFILE_SUMMARIZE_ONLY=1` は従来どおり分類をやり直さない。
+  `classification` に使った規則の sha256 と `reclassified` を記録する。`PROFILE_SUMMARIZE_ONLY=1` は従来どおり分類をやり直さない。`classification.fp_classify` は環境変数ではなく保存済み run の `classified_from` から導く（fandhe の run 間で食い違えば中止）。採取は既存の `raw/*-r<N>*` がある OUT_DIR を拒否し、平文と gz の folded が共存する場合の再分類も中止する。
 - x86_64 Linux での再採取: 上のビルド手順（`line-tables-only`、fp 版 core-bench）で作り、`PROFILE_COMMIT` に測る commit を固定して実行する。
   採用前に `raw/environment.json` の `arch` が `x86_64`、`perf_event` が `cycles:u` であることを確かめる
   （`cpu-clock:u` に落ちた場合は PMU がないので採用しない）。保存するのは `raw/` の folded（gzip）・`*-r<N>.json`・`environment.json`。
