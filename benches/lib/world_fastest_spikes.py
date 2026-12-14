@@ -132,6 +132,8 @@ def build_s3(root, base_doc=None):
     sources.append({"path": PRESERIALIZE_MD, "sha256": hashlib.sha256(md_raw).hexdigest()})
     md_text = md_raw.decode("utf-8", "replace")
 
+    # 飽和の代理（worker_util）を出典の値で検査してからラベルを付ける（fail-closed）
+    need(num(an.get("worker_util_min"), "worker_util_min") >= 0.9, "worker_util_min が 0.9 未満（未飽和）の計測は引用できない")
     items = []
     sat = "proxy_worker_util>=0.9"
     for idx, it in enumerate(prod.get("items", [])):

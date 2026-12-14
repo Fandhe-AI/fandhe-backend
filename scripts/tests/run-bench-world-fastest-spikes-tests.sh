@@ -88,6 +88,8 @@ fx f4 'd["arms"]["base"]["lock_sha256"]="0"*64'
 expect_rc 1 "lock sha 不一致は拒否" py build-s3 --root "${TMP}/f4"
 fx f5 'd["arms"]["base"]["ac18"]["status"]="fail"'
 expect_rc 1 "AC18 不合格は拒否" py build-s3 --root "${TMP}/f5"
+fx f6 'd["analysis"]["worker_util_min"]=0.5'
+expect_rc 1 "worker_util_min < 0.9 は拒否" py build-s3 --root "${TMP}/f6"
 
 # #1108 との共存: --base の他の節を保持する
 echo '{"schema":"world-fastest-spikes/v1","spikes":{"s1":{"x":1}}}' >"${TMP}/base.json"
