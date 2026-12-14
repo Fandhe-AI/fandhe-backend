@@ -49,7 +49,7 @@ mk_input() {
         finished_at: "2026-12-12T00:10:00Z", commit_sha: "0123456789abcdef0123456789abcdef01234567", dirty: false,
         load_tool_version: "0.0.0+0123456789ab",
         environment: {kernel: "6.8.0-stub", microcode: {unavailable: {reason: "stub"}}, cpu_model: "stub", governor: "performance",
-                      turbo: {unavailable: {reason: "stub"}}, cstate: {unavailable: {reason: "stub"}}, smt: "off",
+                      turbo: {unavailable: {reason: "stub"}}, cstate: {unavailable: {reason: "stub"}}, smt: "off", irq_time_accounting: "CONFIG_IRQ_TIME_ACCOUNTING=y; tsc=noirqtime: なし",
                       nic: {unavailable: {reason: "stub"}}, numa: {unavailable: {reason: "stub"}}, rustc: "rustc stub",
                       sysctl: {}, tool_versions: {jq: "jq-stub"}},
         target: {name: "reject-bench", kind: "fandhe", version: "0.0.0-stub", source: "stub",
@@ -163,10 +163,43 @@ for c in "2,2:1" "2-3,3:2" "0-2,5:4" "3,1,1-2:3"; do
   [[ "${got}" == "${c##*:}" ]] && ok "cpu_count ${c%%:*} = ${got}" || ng "cpu_count ${c%%:*} (got ${got}, want ${c##*:})"
 done
 
+# (e3) softirq 計上の証拠の読み取り（fixture。常に 0 で返す）
+# shellcheck source=../../benches/lib/irq-time-accounting.sh
+source "${ROOT}/benches/lib/irq-time-accounting.sh"
+IB="${TMP}/irq/boot"; IP="${TMP}/irq/proc"; mkdir -p "${IB}" "${IP}"
+chk() { # <名前> <期待部分文字列> <出力>
+  [[ "$3" == *"$2"* ]] && ok "irq: $1" || ng "irq: $1 (got '$3')"
+}
+printf 'CONFIG_X=y\nCONFIG_IRQ_TIME_ACCOUNTING=y\n' >"${IB}/config-6.1.0-t"
+printf 'quiet splash\n' >"${IP}/cmdline"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"; rc=$?
+expect_rc 0 "${rc}" "irq: rc"
+chk "y + noirqtime なし" "CONFIG_IRQ_TIME_ACCOUNTING=y; tsc=noirqtime: なし" "${out}"
+printf '# CONFIG_IRQ_TIME_ACCOUNTING is not set\n' >"${IB}/config-6.1.0-t"
+printf 'quiet\0tsc=noirqtime\0' >"${IP}/cmdline"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"
+chk "not set + noirqtime あり（NUL 区切り）" "not set）; tsc=noirqtime: あり" "${out}"
+rm -f "${IB}/config-6.1.0-t"
+printf 'CONFIG_IRQ_TIME_ACCOUNTING=y\n' | gzip >"${IP}/config.gz"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"
+chk "config.gz へフォールバック" "CONFIG_IRQ_TIME_ACCOUNTING=y" "${out}"
+out="$(irq_time_accounting_evidence '../x' "${IB}" "${IP}")"
+chk "不正な release でも config.gz から読む" "CONFIG_IRQ_TIME_ACCOUNTING=y" "${out}"
+rm -f "${IP}/cmdline"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"
+chk "cmdline を読めなければ noirqtime は不明" "tsc=noirqtime: 不明（cmdline を読めない）" "${out}"
+rm -f "${IP}/config.gz"
+printf 'quiet\n' >"${IP}/cmdline"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"
+chk "config を読めなければ config は不明" "CONFIG_IRQ_TIME_ACCOUNTING: 不明（config を読めない）; tsc=noirqtime: なし" "${out}"
+rm -f "${IP}/cmdline"
+out="$(irq_time_accounting_evidence 6.1.0-t "${IB}" "${IP}")"; rc=$?
+[[ -z "${out}" && ${rc} -eq 0 ]] && ok "irq: 何も読めなければ空・rc 0" || ng "irq: 空のはず (got '${out}' rc=${rc})"
+
 # (f) 構文
 bash -n "${SCRIPT}" && ok "bash -n" || ng "bash -n"
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck -S warning "${SCRIPT}" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"
+  shellcheck -S warning "${SCRIPT}" "${ROOT}/benches/lib/irq-time-accounting.sh" "${BASH_SOURCE[0]}" >/dev/null 2>&1 && ok "shellcheck" || ng "shellcheck"
 else skip "shellcheck なし"; fi
 
 echo "結果: PASS=${PASS} FAIL=${FAIL} SKIP=${SKIP}"

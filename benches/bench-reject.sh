@@ -19,6 +19,8 @@ CRATE_DIR="${BENCH_DIR}/reject"
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 # shellcheck source=lib/safe-out.sh
 source "${BENCH_DIR}/lib/safe-out.sh"
+# shellcheck source=lib/irq-time-accounting.sh
+source "${BENCH_DIR}/lib/irq-time-accounting.sh"
 
 # --- 組み立て（純関数の jq を呼ぶ）-------------------------------------------------------------
 
@@ -356,6 +358,8 @@ CPU_MODEL="$(awk -F': *' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/nu
 [ -n "${CPU_MODEL}" ] || CPU_MODEL="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
 GOVERNOR="$(read_first /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
 SMT="$(read_first /sys/devices/system/cpu/smt/control)"
+IRQ_ACCT=""
+[ "${IS_LINUX:-}" = "true" ] && IRQ_ACCT="$(irq_time_accounting_evidence "${KERNEL}" /boot /proc)"
 RUSTC_V="$(rustc --version 2>/dev/null || true)"
 HOST_TRIPLE="$(rustc -vV 2>/dev/null | awk '/^host:/{print $2}')"
 SYSCTL_JSON="$(jq -n \
@@ -369,12 +373,13 @@ ENV_JSON="$(jq -n \
     --argjson governor "$(env_or_unavail "${GOVERNOR}" "cpufreq の governor を読めない")" \
     --argjson smt "$(env_or_unavail "${SMT}" "SMT の状態を読めない")" \
     --argjson rustc "$(env_or_unavail "${RUSTC_V}" "rustc がない")" \
+    --argjson irqacct "$(env_or_unavail "${IRQ_ACCT}" "カーネル設定と /proc/cmdline を読めない（Linux 以外を含む）")" \
     --argjson unavail "$(env_or_unavail "" "env-manifest（#1078）未導入のため採取していない")" \
     --argjson sysctl "${SYSCTL_JSON}" \
     --arg jqv "$(jq --version 2>/dev/null || true)" --arg curlv "$(curl --version 2>/dev/null | head -n1 | cut -d' ' -f1,2)" \
     --arg loadv "0.0.0+${SHA12}" \
     '{kernel: $kernel, microcode: $unavail, cpu_model: $cpu_model, governor: $governor, turbo: $unavail,
-      cstate: $unavail, smt: $smt, nic: $unavail, numa: $unavail, rustc: $rustc, sysctl: $sysctl,
+      cstate: $unavail, smt: $smt, nic: $unavail, numa: $unavail, rustc: $rustc, irq_time_accounting: $irqacct, sysctl: $sysctl,
       tool_versions: {jq: $jqv, curl: $curlv, "reject-load": $loadv}}')"
 WS_VERSION="$(awk -F'"' '/^version *=/{print $2; exit}' "${REPO_ROOT}/Cargo.toml")"
 TARGET_JSON="$(jq -n --arg ver "${WS_VERSION}+${SHA12}" --arg lsha "$(sha256_of "${CRATE_DIR}/Cargo.lock")" \
@@ -386,7 +391,7 @@ TARGET_JSON="$(jq -n --arg ver "${WS_VERSION}+${SHA12}" --arg lsha "$(sha256_of 
      features: [], limits: $limits,
      limits_golden: {status: "not_applicable", reason: "limits golden（#1087）が未導入"},
      response_headers: {date: $date, content_type: $ct}}')"
-CPU_METHOD="CPU/req=サーバ pid の utime+stime 増分/CLK_TCK/完了数（softirq は含まない）。server_cpu=SERVER_CPUS の /proc/stat、loadgen_cpu=負荷クライアントの /proc/self/stat"
+CPU_METHOD="CPU/req=サーバ pid の utime+stime 増分/CLK_TCK/完了数。softirq を含むかはカーネルの IRQ 時間計上で変わる（無効なら含みうる。#1107 の診断のカーネルでは含んでいた。ksoftirqd 分は含まない）。environment.irq_time_accounting 参照。server_cpu=SERVER_CPUS の /proc/stat、loadgen_cpu=負荷クライアントの /proc/self/stat"
 
 jq -s -n --arg run_id "${RUN_ID}" --arg started "${STARTED_AT}" --arg finished "${FINISHED_AT}" \
     --arg sha "${COMMIT_SHA}" --argjson dirty "${DIRTY}" --arg loadv "0.0.0+${SHA12}" \

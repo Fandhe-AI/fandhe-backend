@@ -1421,10 +1421,11 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 ### CPU の求め方と既知の限界
 
-- CPU/req [µs] = サーバ pid の `utime+stime` の増分 ÷ `CLK_TCK` ÷ 完了数。Linux の `/proc` のみ。softirq は含まない
+- CPU/req [µs] = サーバ pid の `utime+stime` の増分 ÷ `CLK_TCK` ÷ 完了数。Linux の `/proc` のみ。割り込み文脈で処理された softirq の時間が含まれるかは、カーネルの IRQ 時間計上（`CONFIG_IRQ_TIME_ACCOUNTING`。x86 では `tsc=noirqtime` や TSC 不安定でも実行時に無効になりうる）で変わる。無効なら tick 時に動いていたプロセスの stime に入るため含みうる。有効なら含まない。ksoftirqd で処理された分はどちらでも含まない。#1107 の診断（カーネル 7.0.0-1021-gcp）では含んでいた（CPU/req × RPS がコアの softirq 込みの busy とほぼ一致。[レポート](reports/issue1107-s3-m5-reconnect-diag.md) 2.5 節）。loopback では受信処理（NET_RX）が送信側の CPU で走るため、含まれた softirq には相手（負荷生成）の受信処理の一部が入る。確かめるには、専有コア（`SERVER_CPUS` 指定）で CPU/req × RPS を `server_cpu` と比べる（ほぼ一致すれば含んでいる）。計上の設定は `environment.irq_time_accounting` に記録する
 - `server_cpu` 条件は `SERVER_CPUS` を指定したときだけ、そのコア群の `/proc/stat` から求める。`loadgen_cpu` は `LOADGEN_CPUS` 指定時に、負荷クライアントの `/proc/self/stat` から求める。未指定・非 Linux では値を `null`（理由付き）とし、未飽和になる。`sweep` の該当列は 0 になる（スキーマが数値を要求するため。判定は `conditions` を参照）
 - 正常側だけが未飽和でも、M5 側が飽和していれば比は出す。その場合は `harness.args.ratio_reference_saturated_all=false` で、`report.md` に「参考」と出る
 - macOS では CPU 系がすべて取得不可になり、RPS だけが出る。`reconnect_each` は一時ポートと TIME_WAIT で律速・エラー化しやすい（Linux でも `ip_local_port_range` と `tcp_tw_reuse` を `environment.sysctl` に記録する）
+- `environment.irq_time_accounting`（スキーマ外の追加キー）は `CONFIG_IRQ_TIME_ACCOUNTING` と `tsc=noirqtime` の有無を 1 行で記録する。config を読めない環境では「不明」、何も読めなければ理由付きの取得不可
 - `environment` の microcode・turbo・cstate・nic・numa は env-manifest（#1078）が未導入のため取得不可。`limits_golden` は #1087 が未導入のため `not_applicable`
 - `latency`・`perf_stat` は M5 の対象外で、理由付きの `unavailable`
 

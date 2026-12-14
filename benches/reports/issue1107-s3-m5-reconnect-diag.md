@@ -161,7 +161,7 @@
    負荷生成の値に余裕があること、(3) `s3/README.md` の M5 の節と再 smoke のレポートに「A の前後の M5 は混ぜない」を書く。測り方の変更で全腕の M5 の値が変わるため、この PR とは分けて判断してほしい。
 2. **フレームワーク側の観測（`crates/core`）**: `BoundServer::run()` を `#[tokio::main]` の中でそのまま await すると accept ループが `block_on` のスレッドで回る。1 物理コアで接続を張り直す負荷では、
    worker に載せた場合より RPS が約 3〜4% 低く、約 5% の CPU が空く。doc で「`tokio::spawn` して await する」書き方を勧めるか、`run()` の中で worker に載せるかの検討。公開 API・挙動の話なので別途判断が要る。
-3. **`bench-reject.sh` の CPU の注記**: CPU_METHOD の「CPU/req は softirq を含まない」は、このカーネル（`IRQ_TIME_ACCOUNTING` が効いていないと見られる）では当たらない（2.5 節）。注記を直すか、カーネルの設定を env に記録する。
+3. **`bench-reject.sh` の CPU の注記**: CPU_METHOD の「CPU/req は softirq を含まない」は、このカーネル（`IRQ_TIME_ACCOUNTING` が効いていないと見られる）では当たらない（2.5 節）。注記を直すか、カーネルの設定を env に記録する。対応は #1204（注記を条件付きの記述に直し、`environment.irq_time_accounting` を記録）。
 
 ### 5.1 案 A の実施（#1202）と変更前の M5 の扱い
 
