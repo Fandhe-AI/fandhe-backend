@@ -9,6 +9,18 @@
 
 ### Changed
 
+- `fandhe-backend-core`: `BoundServer::run` / `run_until` の accept ループを tokio の worker タスクで
+  回すようにしました（イシュー #1203）。multi_thread ランタイムでは `#[tokio::main]` の本体で直接
+  await しても worker で回ります（current_thread ランタイムでは従来どおり呼び出しスレッドです）。
+  シグネチャは不変・新規依存なしで、ほとんどの利用者はコード変更が不要です。ただし accept ループが
+  呼び出し側とは別タスクになったため、呼び出し側の文脈は accept ループへ引き継がれません。
+  - 移行上の注意: `bound.run()` を `task_local!` の `scope` や tracing の `Instrument` span の中で
+    await している場合、accept ループとそこから呼ばれる診断シンク（`Server::diagnostics`）は
+    その値・span を参照できません。未設定の `task_local` を `with` で参照するシンクは panic します
+    （シンクの panic は握りつぶされ通知が失われます）。task_local・span に頼るシンクは、構築時に
+    値を捕捉して保持する形へ移してください。
+  - 外部キャンセル（`select!` 等で Future を drop）したとき listener が閉じるのは、ランタイムが
+    abort を処理した時点になります（`docs/design/accept-loop-on-worker.md`）。
 - `fandhe-backend-core`・`fandhe-backend-plugin-websocket`: 応答に `Date` ヘッダ（IMF-fixdate、
   RFC 9110 6.6.1）を付けるようになりました（イシュー #1064）。通常応答・chunked・HTTP/1.0
   ストリーミング・gate 拒否・コアの一発応答（400・413・501・503 等）と、WebSocket ハンドシェイクの

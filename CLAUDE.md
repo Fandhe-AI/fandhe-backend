@@ -99,6 +99,10 @@ fandhe-backend/
 │   │                            # #499（10 節）でキャンセルの適用範囲を受信待ちから
 │   │                            # ユーザーハンドラ実行中・返信/Close 送出中へ拡大し、
 │   │                            # `race_cancel` による即時打ち切り意味論を採用）
+│   │   ├── accept-loop-on-worker.md  # `run` / `run_until` の accept ループを tokio worker
+│   │   │                        # タスクで回す設計（イシュー #1203。shutdown は呼び出し側で
+│   │   │                        # poll して oneshot で中継、外部キャンセルは abort、
+│   │   │                        # シグネチャ不変）
 │   │   ├── per-core-runtime-decision.md  # P5 per-core accept モデルの採否検討
 │   │   │                        # （イシュー #589、親 #581 Phase 2、ルート #579。
 │   │   │                        # actix-web/ntex 帯（約 54 万 RPS）到達に必要な構造を、
