@@ -1,0 +1,764 @@
+{
+  "generated_by": "python3 -E benches/lib/world_fastest_spikes.py build-s3 --root .",
+  "schema": "world-fastest-spikes/v1",
+  "spikes": {
+    "s3": {
+      "analysis": {
+        "go_factor": 3.0,
+        "judge_point": "w1c256",
+        "rounds_m13": 30,
+        "t_step": 0.005,
+        "t_target": 0.05,
+        "worker_util_min": 0.9
+      },
+      "arms": {
+        "base": {
+          "ac18": "pass",
+          "config_dump": {
+            "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+            "status": "matched"
+          },
+          "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+          "env_manifest": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "file": "benches/reports/data/issue1107-s3-production/base.json",
+            "json_path": "environment",
+            "kernel": "7.0.0-1021-gcp"
+          },
+          "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+          "measured_build_commit": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+          "patches": [],
+          "result_file": {
+            "path": "benches/reports/data/issue1107-s3-production/base.json",
+            "sha256": "cb25cf07d6ec96ac8b440e31b696c9136a6de9354e0238d61702b09cb33bd9d7"
+          }
+        },
+        "base-aa": {
+          "ac18": "pass",
+          "config_dump": {
+            "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+            "status": "matched"
+          },
+          "core_bench_sha256": "7f92496109fa43d87ef49d075608db1c752419eaf6e7f3ebd83672cc81dc44ee",
+          "env_manifest": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "file": "benches/reports/data/issue1107-s3-production/base-aa.json",
+            "json_path": "environment",
+            "kernel": "7.0.0-1021-gcp"
+          },
+          "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+          "measured_build_commit": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+          "patches": [],
+          "result_file": {
+            "path": "benches/reports/data/issue1107-s3-production/base-aa.json",
+            "sha256": "9fb7eb3d32b56995cbedd2f82846c211af37475f79a40c20b985ec4effb49cfe"
+          }
+        },
+        "derived-flags": {
+          "ac18": "pass",
+          "config_dump": {
+            "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+            "status": "matched"
+          },
+          "core_bench_sha256": "de65adcc4df9b6ec4ab0a4d937d6472e7def3fec2726d412a4ecf7e10c81f540",
+          "env_manifest": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "file": "benches/reports/data/issue1107-s3-production/derived-flags.json",
+            "json_path": "environment",
+            "kernel": "7.0.0-1021-gcp"
+          },
+          "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+          "measured_build_commit": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+          "patches": [
+            {
+              "name": "derived-flags.patch",
+              "sha256": "e0e8d30b3225d7e7ffea2ff5e4e71f867268b72cbb866066e2a09e949a4d70da"
+            }
+          ],
+          "result_file": {
+            "path": "benches/reports/data/issue1107-s3-production/derived-flags.json",
+            "sha256": "203f50da81c6a23d437c1c9aa1baa926de636a2e3974fc130607cd74189b0617"
+          }
+        },
+        "s3-time": {
+          "ac18": "pass",
+          "config_dump": {
+            "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+            "status": "matched"
+          },
+          "core_bench_sha256": "9790010230dbb137f31b4338f068c2943c768b4feaf65c24156626bc176c9430",
+          "env_manifest": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "file": "benches/reports/data/issue1107-s3-production/s3-time.json",
+            "json_path": "environment",
+            "kernel": "7.0.0-1021-gcp"
+          },
+          "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+          "measured_build_commit": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+          "patches": [
+            {
+              "name": "00-baseline-instrument.patch",
+              "sha256": "3c56a37c0ba8cced24918bca45cf36d48a5ddaae80eeb5cdc196ae94c68fe917"
+            },
+            {
+              "name": "01-share-now.patch",
+              "sha256": "2917174fae78f724a88826a46135c36f2dfd8c1a5bf766a826713cfda0d6ce84"
+            }
+          ],
+          "result_file": {
+            "path": "benches/reports/data/issue1107-s3-production/s3-time.json",
+            "sha256": "a9290f38ab6cd8540bed2c5a18fe2a7bb3c5c9fd9aa73e5c7cb3dfe1925b5ae0"
+          }
+        },
+        "sync-direct": {
+          "ac18": "pass",
+          "config_dump": {
+            "golden_sha256": "975b38e5041d7a2dd218742fdf97e6bfd8c3e0f095a78f26feccf4860814d456",
+            "status": "matched"
+          },
+          "core_bench_sha256": "0b01b4d8a97c5a9f28a1c5201cd85571e03be82d41c8299890537294841b579a",
+          "env_manifest": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "file": "benches/reports/data/issue1107-s3-production/sync-direct.json",
+            "json_path": "environment",
+            "kernel": "7.0.0-1021-gcp"
+          },
+          "lock_sha256": "ea64141daf8a9748c561b785b9b2be40faa6bf7ed7ea6222983ac26306d2a793",
+          "measured_build_commit": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b",
+          "patches": [
+            {
+              "name": "1104-sync-direct.patch",
+              "sha256": "f6e214641e1cca0720f21c450ba75ebf5ed43c0261d89039b816cbaec07aa37c"
+            }
+          ],
+          "result_file": {
+            "path": "benches/reports/data/issue1107-s3-production/sync-direct.json",
+            "sha256": "503774e883416c88e65bd18c17cb3ce7871fc8bce571a055650195aadf8e4fe7"
+          }
+        }
+      },
+      "decision_rule": "go = 前提を満たし、主指標の改善幅 >= T_used、かつ非退行（悪化 < MDE_run）。T_used = max(T_run, T_ref)、T_run = 3 x MDE_run（0.5% 刻み・最小 1 刻み）。区間は判定に使わない。",
+      "environment": {
+        "arch": "x86_64",
+        "commits": {
+          "harness": "09005c60dab2bc71c3b0bbf205099787d4defd92",
+          "measured_build": "0285e25a6fcc54fb5fa1fe2472033b50a136bd3b"
+        },
+        "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+        "harness_dirty": false,
+        "kernel": "7.0.0-1021-gcp",
+        "machine": "c3-standard-8",
+        "ncpu": 8,
+        "oha": "1.15.0",
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+        "tokio": "1.54.1",
+        "topology_sha256_16": "1b9b0cea384e7bfb (3 回とも同じ)",
+        "zone": "asia-northeast1-b"
+      },
+      "issues": [
+        1103,
+        1104,
+        1105,
+        1106,
+        1107
+      ],
+      "items": [
+        {
+          "arm": "derived-flags",
+          "basis": {
+            "saturation": "proxy_worker_util>=0.9",
+            "source": {
+              "file": "benches/reports/issue1107-s3-production.json",
+              "json_path": "items[0].primary"
+            }
+          },
+          "ci95": [
+            0.9929727342852123,
+            1.0141039798233968
+          ],
+          "id": "derived-flags",
+          "improvement": -0.004380865239818066,
+          "issue": 1103,
+          "m": {
+            "expected": 30,
+            "n_base": 30,
+            "n_item": 30
+          },
+          "mde_run": 0.015413546397036848,
+          "name": "導出フラグ分岐",
+          "ratio": 1.004380865239818,
+          "reasons": [
+            "改善幅 -0.44% が T_used 5.00% 未満"
+          ],
+          "t_used": 0.05,
+          "verdict": "no_go"
+        },
+        {
+          "arm": "sync-direct",
+          "basis": {
+            "saturation": "proxy_worker_util>=0.9",
+            "source": {
+              "file": "benches/reports/issue1107-s3-production.json",
+              "json_path": "items[1].primary"
+            }
+          },
+          "ci95": [
+            0.9858068985902212,
+            1.0127115158889282
+          ],
+          "id": "sync-direct",
+          "improvement": 0.0012055141282087956,
+          "issue": 1104,
+          "m": {
+            "expected": 30,
+            "n_base": 30,
+            "n_item": 30
+          },
+          "mde_run": 0.015413546397036848,
+          "name": "同期ハンドラの直接呼び出し",
+          "ratio": 0.9987944858717912,
+          "reasons": [
+            "改善幅 0.12% が T_used 5.00% 未満"
+          ],
+          "t_used": 0.05,
+          "verdict": "no_go"
+        },
+        {
+          "arm": "s3-time",
+          "basis": {
+            "saturation": "proxy_worker_util>=0.9",
+            "source": {
+              "file": "benches/reports/issue1107-s3-production.json",
+              "json_path": "items[2].primary"
+            }
+          },
+          "ci95": [
+            0.9848709773710088,
+            1.0088155145287498
+          ],
+          "id": "s3-time",
+          "improvement": 0.003605863471617843,
+          "issue": 1105,
+          "m": {
+            "expected": 30,
+            "n_base": 30,
+            "n_item": 30
+          },
+          "mde_run": 0.015413546397036848,
+          "name": "時刻取得の削減",
+          "ratio": 0.9963941365283822,
+          "reasons": [
+            "改善幅 0.36% が T_used 5.00% 未満"
+          ],
+          "t_used": 0.05,
+          "verdict": "no_go"
+        }
+      ],
+      "limitations": [
+        "同一機の loopback 計測（負荷生成とサーバが同じ VM）",
+        "T_ref は別の計測（#1073）由来の下限で、本計測の A/A とは独立",
+        "3 回の VM 実行にまたがる（セッション 115 / 55 / 30 を持ち越して結合）。VM 間差は個別に検証していない",
+        "実行（VM）ごとの meta.json は未収録のため、実行ごとの環境マニフェストは紐付けていない",
+        "95% 区間は記録のみで判定に使わない"
+      ],
+      "m5_reference": {
+        "note": "判定に入らない参考値。claimable が n と一致した経路だけを載せる",
+        "rows": [
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:gate_401:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9979035639412999,
+              1.0049157303370786
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_401",
+            "ratio": 1.0014025245441796,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:gate_401:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              1.0006992884823072,
+              1.0077301475755447
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_401",
+            "ratio": 1.0049088359046283,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:gate_401:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9894884372810091,
+              0.9950877192982456
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_401",
+            "ratio": 0.9922861150070127,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:gate_403:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9971056439942112,
+              1.0028943560057886
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_403",
+            "ratio": 1.0007235890014472,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:gate_403:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9985528219971057,
+              1.0036231884057971
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_403",
+            "ratio": 1.0021707670043414,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:gate_403:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9862716763005781,
+              0.9905933429811866
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_403",
+            "ratio": 0.9884225759768451,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:gate_429:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9971850809289232,
+              1.0028169014084507
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_429",
+            "ratio": 0.9999999999999999,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:gate_429:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9985935302390998,
+              1.0056258790436006
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_429",
+            "ratio": 1.00210970464135,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:gate_429:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9887482419127989,
+              0.9915492957746479
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "gate_429",
+            "ratio": 0.990154711673699,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:not_found_404:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9936079545454546,
+              0.9992872416250891
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "not_found_404",
+            "ratio": 0.9957386363636364,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:not_found_404:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9992897727272727,
+              1.0056980056980056
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "not_found_404",
+            "ratio": 1.0021306818181819,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:not_found_404:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9872159090909091,
+              0.99215965787598
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "not_found_404",
+            "ratio": 0.9886363636363636,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:payload_too_large_413:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9937409725565719,
+              1.0036258158085567
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "payload_too_large_413",
+            "ratio": 0.9983104030895487,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:payload_too_large_413:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9954293961991821,
+              1.0019365770999757
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "payload_too_large_413",
+            "ratio": 0.9987931450639633,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:payload_too_large_413:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9913336543090995,
+              0.9975822050290136
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "payload_too_large_413",
+            "ratio": 0.9946898382814386,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "derived-flags",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.derived-flags.m5:malformed_400:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9935659490225193,
+              1.0027281746031746
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "malformed_400",
+            "ratio": 0.9990099009900989,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "sync-direct",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.sync-direct.m5:malformed_400:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9938317295830249,
+              1.0004960317460319
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "malformed_400",
+            "ratio": 0.9980198019801979,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          },
+          {
+            "arm": "s3-time",
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1107-s3-production.json",
+                "json_path": "stats.s3-time.m5:malformed_400:cpu_per_request_us"
+              }
+            },
+            "ci95": [
+              0.9894036471168063,
+              0.998015873015873
+            ],
+            "metric": "cpu_per_request_us",
+            "n_item": 10,
+            "path": "malformed_400",
+            "ratio": 0.9938118811881186,
+            "sessions": {
+              "claimable": 50,
+              "n": 50
+            }
+          }
+        ]
+      },
+      "not_cited": [
+        {
+          "reason": "飽和 4 条件のうち RPS の伸びを評価できず常に未飽和（result は null）。数値を引用しない",
+          "what": "M1 の単一点計測"
+        },
+        {
+          "reason": "worker_util の条件を満たすセッションが不足し、比が出ていない",
+          "what": "w2c256（ワーカ 2）の各指標"
+        },
+        {
+          "reason": "M1 スループットにあたり、未飽和のため引用しない",
+          "what": "m13 系の rps"
+        },
+        {
+          "reason": "判定の CPU/req は worker_util >= 0.9 のセッションを飽和の代理として使う（M1 の飽和判定ではない）",
+          "what": "判定の根拠の飽和"
+        },
+        {
+          "reason": "人の判断に残す（出典 0 節）。本ファイルは確定しない",
+          "what": "M1・w2c256 を受け入れ条件の充足とみなすか"
+        }
+      ],
+      "not_performed": [
+        {
+          "basis": {
+            "saturation": "profile_provisional",
+            "source": {
+              "file": "benches/reports/issue1106-s3-preserialize-decision.md",
+              "json_path": "25 行目の表"
+            }
+          },
+          "evidence": "serialize の取り分の上限 ÷ CPU/req = 0.67%（ワーカ 1）・0.89%（ワーカ 2）",
+          "id": "preserialize",
+          "issue": 1106,
+          "name": "応答の事前直列化",
+          "note": "arm64 の Docker VM での暫定プロファイル由来。飽和スループットの計測ではない。x86_64 での再採取は #1178",
+          "reason": "取り分の上限が CPU/req の 1% 未満で判断基準を満たさないため実施しない（スパイクなし）",
+          "source": "benches/reports/issue1106-s3-preserialize-decision.md"
+        }
+      ],
+      "primary_metric": "m13:w1c256:server_cpu_us_per_req",
+      "sources": [
+        {
+          "path": "benches/reports/data/issue1107-s3-production/base-aa.json",
+          "sha256": "9fb7eb3d32b56995cbedd2f82846c211af37475f79a40c20b985ec4effb49cfe"
+        },
+        {
+          "path": "benches/reports/data/issue1107-s3-production/base.json",
+          "sha256": "cb25cf07d6ec96ac8b440e31b696c9136a6de9354e0238d61702b09cb33bd9d7"
+        },
+        {
+          "path": "benches/reports/data/issue1107-s3-production/derived-flags.json",
+          "sha256": "203f50da81c6a23d437c1c9aa1baa926de636a2e3974fc130607cd74189b0617"
+        },
+        {
+          "path": "benches/reports/data/issue1107-s3-production/s3-time.json",
+          "sha256": "a9290f38ab6cd8540bed2c5a18fe2a7bb3c5c9fd9aa73e5c7cb3dfe1925b5ae0"
+        },
+        {
+          "path": "benches/reports/data/issue1107-s3-production/sync-direct.json",
+          "sha256": "503774e883416c88e65bd18c17cb3ce7871fc8bce571a055650195aadf8e4fe7"
+        },
+        {
+          "path": "benches/reports/issue1073-aa-mde.json",
+          "sha256": "c9c68bf50d56216067806641663f52e86d989fde3ee921b7fc16759ebbe89e66"
+        },
+        {
+          "path": "benches/reports/issue1106-s3-preserialize-decision.md",
+          "sha256": "35f1e9b73da57c7327e70c3b788802f088a77c6a9d7241fccbe449e8e098ee99"
+        },
+        {
+          "path": "benches/reports/issue1107-s3-production.json",
+          "sha256": "5cc17b3d9071f02ae63735b57b11d256d6fe41ff7940face42daff74fc8cf734"
+        }
+      ],
+      "threshold": {
+        "basis": {
+          "saturation": "proxy_worker_util>=0.9",
+          "source": {
+            "file": "benches/reports/issue1107-s3-production.json",
+            "json_path": "thresholds.m13:w1c256:server_cpu_us_per_req"
+          }
+        },
+        "expected_m": 30,
+        "m_aa": 30,
+        "m_base": 30,
+        "mde_run": 0.015413546397036848,
+        "t_ref": 0.05,
+        "t_ref_source": {
+          "issue": 1073,
+          "path": "benches/reports/issue1073-aa-mde.json",
+          "sha256": "c9c68bf50d56216067806641663f52e86d989fde3ee921b7fc16759ebbe89e66"
+        },
+        "t_run": 0.05,
+        "t_used": 0.05
+      },
+      "title": "フレームワーク税（S3）"
+    }
+  }
+}

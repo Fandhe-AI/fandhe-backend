@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# benches/lib/world_fastest_spikes.py のオフライン・セルフテスト（手動専用、CI 未配線）。
+# 実行: bash scripts/tests/run-bench-world-fastest-spikes-tests.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PY="${ROOT}/benches/lib/world_fastest_spikes.py"
+REP="${ROOT}/benches/reports"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+PASS=0 FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+py() { python3 -E "${PY}" "$@"; }
+rc() { "$@" >/dev/null 2>&1; echo $?; }
+expect_rc() { local want="$1" name="$2"; shift 2; local got; got="$(rc "$@")"; if [ "$got" = "$want" ]; then ok "$name"; else ng "$name (rc=$got)"; fi; }
+
+# 再現性: 出典から作った JSON・md がコミット済みとバイト一致する
+py build-s3 --root "${ROOT}" >"${TMP}/s.json"
+check "build-s3 がコミット済み JSON とバイト一致" cmp -s "${TMP}/s.json" "${REP}/world-fastest-spikes.json"
+py render --input "${REP}/world-fastest-spikes.json" >"${TMP}/s.md"
+check "render がコミット済み md とバイト一致" cmp -s "${TMP}/s.md" "${REP}/world-fastest-spikes.md"
+py build-s3 --root "${ROOT}" >"${TMP}/s2.json"
+check "決定性（2 回の出力が同一）" cmp -s "${TMP}/s.json" "${TMP}/s2.json"
+
+# 出典との照合
+python3 -E - "${ROOT}" <<'PYEOF' && ok "3 項目の数値・判定が出典と一致" || ng "3 項目の数値・判定が出典と一致"
+import json, sys
+r = sys.argv[1]
+w = json.load(open(r + "/benches/reports/world-fastest-spikes.json"))["spikes"]["s3"]
+p = json.load(open(r + "/benches/reports/issue1107-s3-production.json"))
+src = [i for i in p["items"] if i.get("status") != "not_performed"]
+assert len(w["items"]) == len(src) == 3
+for a, b in zip(w["items"], src):
+    pr = b["primary"]
+    assert (a["improvement"], a["t_used"], a["mde_run"], a["verdict"]) == (pr["improvement"], pr["t_used"], pr["mde_run"], b["verdict"])
+    assert a["m"]["n_item"] == a["m"]["expected"] == 30
+PYEOF
+for s in "-0.44%" "0.12%" "0.36%" "5.00%" "1.54%"; do
+    check "md に ${s}" grep -qF -- "${s}" "${REP}/world-fastest-spikes.md"
+done
+check "#1106 が実施せずで載る" grep -q "実施せず" "${REP}/world-fastest-spikes.md"
+check "md に #1213 でなく集約元 #1106 の出典" grep -q "issue1106-s3-preserialize-decision.md" "${REP}/world-fastest-spikes.md"
+
+# 未飽和の不引用
+check "JSON に unsaturated / insufficient の basis がない" bash -c "! grep -E '\"saturation\": \"(unsaturated|insufficient)' '${REP}/world-fastest-spikes.json'"
+mut() { python3 -E - "$1" "$2" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+s3 = d["spikes"]["s3"]
+exec(sys.argv[2])
+json.dump(d, sys.stdout)
+PYEOF
+}
+J="${REP}/world-fastest-spikes.json"
+mut "$J" 's3["items"][0]["basis"]["saturation"]="unsaturated"' >"${TMP}/m1.json"
+expect_rc 1 "未飽和の数値は render が拒否" python3 -E "${PY}" render --input "${TMP}/m1.json"
+mut "$J" 's3["items"][0]["id"]="m13:w1c256:rps"' >"${TMP}/m2.json"
+expect_rc 1 "m13 の rps 引用は拒否" python3 -E "${PY}" render --input "${TMP}/m2.json"
+mut "$J" 's3["m5_reference"]["rows"][0]["sessions"]["claimable"]=1' >"${TMP}/m3.json"
+expect_rc 1 "claimable < n の M5 は拒否" python3 -E "${PY}" render --input "${TMP}/m3.json"
+mut "$J" 's3["not_cited"][0]["reason"]=12.5' >"${TMP}/m4.json"
+expect_rc 1 "not_cited の数値は拒否" python3 -E "${PY}" render --input "${TMP}/m4.json"
+mut "$J" 'd["spikes"]["zzz"]={}' >"${TMP}/m5.json"
+expect_rc 1 "未知の節は拒否" python3 -E "${PY}" render --input "${TMP}/m5.json"
+
+# fail-closed（出典を壊した合成 root）
+fx() { # fx <name> <python 変更式>: 出典を複製して prod JSON を変更
+    local d="${TMP}/$1"
+    mkdir -p "${d}/benches/reports" && cp -R "${REP}/data" "${d}/benches/reports/data"
+    cp "${REP}"/issue1107-s3-production.json "${REP}"/issue1106-s3-preserialize-decision.md "${REP}"/issue1073-aa-mde.json "${d}/benches/reports/"
+    python3 -E - "${d}/benches/reports/issue1107-s3-production.json" "$2" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+exec(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))
+PYEOF
+}
+K='d["thresholds"]["m13:w1c256:server_cpu_us_per_req"]'
+fx f1 "${K}"'["usable"]=False'
+expect_rc 1 "usable: false は拒否" py build-s3 --root "${TMP}/f1"
+fx f2 "${K}"'["m_aa"]=29'
+expect_rc 1 "m_aa < expected_m は拒否" py build-s3 --root "${TMP}/f2"
+fx f3 'd["arms"]["sync-direct"]["config_dump"]["status"]="mismatch"'
+expect_rc 1 "設定ダンプ不一致は拒否" py build-s3 --root "${TMP}/f3"
+fx f4 'd["arms"]["base"]["lock_sha256"]="0"*64'
+expect_rc 1 "lock sha 不一致は拒否" py build-s3 --root "${TMP}/f4"
+fx f5 'd["arms"]["base"]["ac18"]["status"]="fail"'
+expect_rc 1 "AC18 不合格は拒否" py build-s3 --root "${TMP}/f5"
+
+# #1108 との共存: --base の他の節を保持する
+echo '{"schema":"world-fastest-spikes/v1","spikes":{"s1":{"x":1}}}' >"${TMP}/base.json"
+py build-s3 --root "${ROOT}" --base "${TMP}/base.json" >"${TMP}/merged.json"
+check "--base の s1 を保持" python3 -E -c "
+import json,sys
+m=json.load(open('${TMP}/merged.json'))['spikes']
+sys.exit(0 if m['s1']=={'x':1} and m['s3']==json.load(open('${J}'))['spikes']['s3'] else 1)"
+
+# 入力検査
+echo '{' >"${TMP}/bad.json"
+expect_rc 1 "不正 JSON" py render --input "${TMP}/bad.json"
+head -c $((8 * 1024 * 1024 + 1)) /dev/zero | tr '\0' ' ' >"${TMP}/big.json"
+expect_rc 1 "8 MiB 超" py render --input "${TMP}/big.json"
+expect_rc 1 "root 外（..）の拒否" py build-s3 --root "${ROOT}/benches/lib"
+expect_rc 2 "引数なしは使い方の誤り" py
+expect_rc 2 "未知のオプション" py render --foo bar
+check "セルの | がエスケープされる" python3 -E -c "
+import importlib.util
+s=importlib.util.spec_from_file_location('w','${PY}');m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+assert m.esc('a|b\nc\`d')=='a\\\\|b c\'d'
+try: m.safe_path('/tmp','../x'); raise SystemExit(1)
+except m.Fail: pass
+try: m.safe_path('/tmp','/etc/passwd'); raise SystemExit(1)
+except m.Fail: pass"
+
+echo "結果: PASS=${PASS} FAIL=${FAIL}"
+[ "${FAIL}" -eq 0 ]
