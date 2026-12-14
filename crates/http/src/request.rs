@@ -639,13 +639,8 @@ impl Iterator for CrlfSplit<'_> {
     }
 }
 
-/// RFC 9110 の tchar（token 構成文字）判定。
-///
-/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
-/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
-/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
-/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
-pub(crate) fn is_tchar(b: u8) -> bool {
+/// tchar 判定の定義（表 [`TCHAR_TABLE`] の生成元）。
+const fn tchar_slow(b: u8) -> bool {
     matches!(
         b,
         b'!' | b'#'
@@ -663,6 +658,27 @@ pub(crate) fn is_tchar(b: u8) -> bool {
             | b'|'
             | b'~'
     ) || b.is_ascii_alphanumeric()
+}
+
+/// `tchar_slow` を全 256 値で評価した表（const 評価）。
+static TCHAR_TABLE: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = tchar_slow(i as u8);
+        i += 1;
+    }
+    t
+};
+
+/// RFC 9110 の tchar（token 構成文字）判定。
+///
+/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
+/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
+/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
+/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
+pub(crate) fn is_tchar(b: u8) -> bool {
+    TCHAR_TABLE[b as usize]
 }
 
 /// 制御文字（DoS・インジェクション対策で拒否する対象）判定。
@@ -1615,6 +1631,13 @@ mod tests {
                     let _ = crate::connection::should_keep_alive(&head);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tchar_table_matches_definition_for_all_bytes() {
+        for b in 0..=255u8 {
+            assert_eq!(is_tchar(b), tchar_slow(b), "byte {b:#x}");
         }
     }
 }
