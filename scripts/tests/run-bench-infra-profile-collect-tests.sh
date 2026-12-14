@@ -92,6 +92,7 @@ check "正常系: infra-config.json がある" test -f "${DEST}/infra-config.jso
 check "正常系: infra-config.json に PMU 実測が入る" grep -q '"observed": "standard"' "${DEST}/infra-config.json"
 check "正常系: マシン種は VM の実測値" grep -q '"server_machine": "c4-standard-8"' "${DEST}/infra-config.json"
 check "正常系: 環境変数由来の項目は null" grep -q '"boot_disk_type": null' "${DEST}/infra-config.json"
+check "正常系: VM 上で gzip 圧縮して梱包する（無圧縮の数 GB を IAP で運ばない）" grep -q -- "tar --null -czf" "${LOG}"
 check "正常系: VM 上の tar を削除する" test ! -e "${VMH}/profile-collect.tar"
 check "正常系: 一時ディレクトリが残らない" bash -c "! ls -A '${OUTB}/rtest' | grep -q '^\\.profile-l1'"
 
@@ -131,7 +132,7 @@ mk_tar() { # <名前> <種別 file|link|dir> <tar パス>
   python3 -I - "$1" "$2" "$3" <<'PY'
 import sys, tarfile, io
 name, kind, out = sys.argv[1:4]
-with tarfile.open(out, "w") as t:
+with tarfile.open(out, "w:gz") as t:
     ti = tarfile.TarInfo(name)
     if kind == "file":
         data = b"x"

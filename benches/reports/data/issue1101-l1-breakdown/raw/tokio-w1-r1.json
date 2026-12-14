@@ -1,0 +1,107 @@
+{
+  "tag": "tokio-w1-r1",
+  "valid": true,
+  "server": "tokio",
+  "workers": 1,
+  "run": 1,
+  "requests": 2785652,
+  "user_us_per_req": 0.28000626065280226,
+  "sys_us_per_req": 3.2954582984522114,
+  "vdso_date_frac": 0,
+  "samples_total": 543594277,
+  "vdso_unresolved_share": 0.0003886924659436766,
+  "buckets": {
+    "runtime_io": {
+      "period": 520825114,
+      "share": 0.9581136815389982,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 471872694
+        },
+        {
+          "sym": "__send",
+          "period": 21130200
+        },
+        {
+          "sym": "recv",
+          "period": 8242632
+        },
+        {
+          "sym": "drop",
+          "period": 2087123
+        },
+        {
+          "sym": "probe_tokio::serve::{closure#0}",
+          "period": 1857269
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 4456640,
+      "share": 0.008198467475771456,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 4242708
+        },
+        {
+          "sym": "__pow_finite@plt",
+          "period": 106507
+        },
+        {
+          "sym": "wrapping_shl",
+          "period": 53819
+        },
+        {
+          "sym": "compiler_builtins::float::conv::int_to_float::u128_to_f64_bits",
+          "period": 53606
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 7163399,
+      "share": 0.013177841090479325,
+      "top": [
+        {
+          "sym": "try_fold",
+          "period": 4443388
+        },
+        {
+          "sym": "eq",
+          "period": 1492247
+        },
+        {
+          "sym": "map",
+          "period": 1067164
+        },
+        {
+          "sym": "{closure#0}",
+          "period": 160600
+        }
+      ]
+    },
+    "time": {
+      "period": 11149124,
+      "share": 0.02051000989475097,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 9192941
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 1691912
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 211291
+        },
+        {
+          "sym": "<<core::cmp::Ordering>::is_ge as core::ops::function::FnOnce<(core::cmp::Orderin",
+          "period": 52980
+        }
+      ]
+    }
+  }
+}

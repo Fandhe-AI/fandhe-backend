@@ -1,0 +1,207 @@
+{
+  "tag": "fandhe-w2-r3",
+  "valid": true,
+  "server": "fandhe",
+  "workers": 2,
+  "run": 3,
+  "requests": 4087183,
+  "user_us_per_req": 1.5193838886098323,
+  "sys_us_per_req": 3.359281930855555,
+  "vdso_date_frac": 0.1188,
+  "samples_total": 1787885461,
+  "vdso_unresolved_share": 0.006448329186340421,
+  "buckets": {
+    "serialize": {
+      "period": 22661930,
+      "share": 0.012675269470184478,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 15159658
+        },
+        {
+          "sym": "fandhe_backend_http::response::write_decimal",
+          "period": 2426126
+        },
+        {
+          "sym": "append_elements_unreserved",
+          "period": 1548305
+        },
+        {
+          "sym": "fandhe_backend_http::response::reason_phrase",
+          "period": 673284
+        },
+        {
+          "sym": "write_common_headers",
+          "period": 655353
+        }
+      ]
+    },
+    "runtime_io": {
+      "period": 186488469,
+      "share": 0.10430672046278248,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 33704968
+        },
+        {
+          "sym": "{closure#1}",
+          "period": 26121528
+        },
+        {
+          "sym": "core::str::converts::from_utf8",
+          "period": 17897199
+        },
+        {
+          "sym": "remaining_mut",
+          "period": 8758395
+        },
+        {
+          "sym": "load",
+          "period": 8595889
+        }
+      ]
+    },
+    "handler_box": {
+      "period": 2631703,
+      "share": 0.0014719639805829822,
+      "top": [
+        {
+          "sym": "poll",
+          "period": 1965463
+        },
+        {
+          "sym": "take",
+          "period": 666240
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 1297056835,
+      "share": 0.7254697592733542,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 1252401090
+        },
+        {
+          "sym": "build_forward_with_ranker::",
+          "period": 12423763
+        },
+        {
+          "sym": "handle",
+          "period": 6218764
+        },
+        {
+          "sym": "malloc",
+          "period": 5079586
+        },
+        {
+          "sym": "with_pair_impl",
+          "period": 2643344
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 110711429,
+      "share": 0.06192311052078073,
+      "top": [
+        {
+          "sym": "find_raw",
+          "period": 11021961
+        },
+        {
+          "sym": "parse_header_line",
+          "period": 10746357
+        },
+        {
+          "sym": "{closure#2}",
+          "period": 10155020
+        },
+        {
+          "sym": "next",
+          "period": 8590908
+        },
+        {
+          "sym": "get",
+          "period": 8382770
+        }
+      ]
+    },
+    "time": {
+      "period": 7.64302E+7,
+      "share": 0.04274893535811353,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 52604708
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 1.01592E+7
+        },
+        {
+          "sym": "sub_timespec",
+          "period": 3265923
+        },
+        {
+          "sym": "cfree",
+          "period": 2197481
+        },
+        {
+          "sym": "now",
+          "period": 1752005
+        }
+      ]
+    },
+    "date": {
+      "period": 2.46993E+6,
+      "share": 0.0013814811149135465,
+      "top": [
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 1.36963E+6
+        },
+        {
+          "sym": "current",
+          "period": 440737
+        },
+        {
+          "sym": "{closure#1}",
+          "period": 434764
+        },
+        {
+          "sym": "call_once",
+          "period": 224796
+        }
+      ]
+    },
+    "conn_loop": {
+      "period": 89434983,
+      "share": 0.050022769887047035,
+      "top": [
+        {
+          "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+          "period": 50861569
+        },
+        {
+          "sym": "as_pin_mut",
+          "period": 21849453
+        },
+        {
+          "sym": "load",
+          "period": 8395318
+        },
+        {
+          "sym": "reset",
+          "period": 2851469
+        },
+        {
+          "sym": "time",
+          "period": 2188725
+        }
+      ]
+    }
+  }
+}

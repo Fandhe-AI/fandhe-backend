@@ -1,0 +1,211 @@
+{
+  "tag": "fandhe-w1-r3",
+  "valid": true,
+  "server": "fandhe",
+  "workers": 1,
+  "run": 3,
+  "requests": 2233784,
+  "user_us_per_req": 1.1102237279880238,
+  "sys_us_per_req": 3.366484852608847,
+  "vdso_date_frac": 0.1783,
+  "samples_total": 4623027080,
+  "vdso_unresolved_share": 0.00112549567847221,
+  "buckets": {
+    "serialize": {
+      "period": 71568063,
+      "share": 0.015480779532876974,
+      "top": [
+        {
+          "sym": "fandhe_backend_http::response::write_decimal",
+          "period": 13914400
+        },
+        {
+          "sym": "[unknown]",
+          "period": 12429637
+        },
+        {
+          "sym": "write_common_headers",
+          "period": 10527541
+        },
+        {
+          "sym": "serialize_into_with_date",
+          "period": 8924487
+        },
+        {
+          "sym": "append_elements_unreserved",
+          "period": 4776963
+        }
+      ]
+    },
+    "runtime_io": {
+      "period": 1505551248,
+      "share": 0.3256635148241442,
+      "top": [
+        {
+          "sym": "core::str::converts::from_utf8",
+          "period": 237946757
+        },
+        {
+          "sym": "{closure#1}",
+          "period": 115185664
+        },
+        {
+          "sym": "[unknown]",
+          "period": 110275526
+        },
+        {
+          "sym": "{async_fn#0}",
+          "period": 90262076
+        },
+        {
+          "sym": "lock",
+          "period": 65710863
+        }
+      ]
+    },
+    "handler_box": {
+      "period": 26709748,
+      "share": 0.005777545218272872,
+      "top": [
+        {
+          "sym": "poll",
+          "period": 25348954
+        },
+        {
+          "sym": "take",
+          "period": 1360794
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 936525061,
+      "share": 0.20257832039348556,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 545090532
+        },
+        {
+          "sym": "build_forward_with_ranker::",
+          "period": 160217786
+        },
+        {
+          "sym": "handle",
+          "period": 47744772
+        },
+        {
+          "sym": "new",
+          "period": 30148012
+        },
+        {
+          "sym": "next",
+          "period": 21514661
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 1175755430,
+      "share": 0.2543258799167579,
+      "top": [
+        {
+          "sym": "find_raw",
+          "period": 128569322
+        },
+        {
+          "sym": "parse_header_line",
+          "period": 118989882
+        },
+        {
+          "sym": "{closure#2}",
+          "period": 104388559
+        },
+        {
+          "sym": "{closure#1}",
+          "period": 101390813
+        },
+        {
+          "sym": "get",
+          "period": 89622597
+        }
+      ]
+    },
+    "time": {
+      "period": 2.85249E+8,
+      "share": 0.06170178003802651,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 145583584
+        },
+        {
+          "sym": "sub_timespec",
+          "period": 46696205
+        },
+        {
+          "sym": "now",
+          "period": 23744032
+        },
+        {
+          "sym": "partial_cmp",
+          "period": 12889263
+        },
+        {
+          "sym": "cfree",
+          "period": 7186729
+        }
+      ]
+    },
+    "date": {
+      "period": 1.83399E+7,
+      "share": 0.003967076048362667,
+      "top": [
+        {
+          "sym": "current",
+          "period": 6145225
+        },
+        {
+          "sym": "{closure#1}",
+          "period": 4356941
+        },
+        {
+          "sym": "fandhe_backend_core::date::for_status",
+          "period": 3951454
+        },
+        {
+          "sym": "call_once fandhe_backend_http::date::HttpDate, ()>",
+          "period": 2180128
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 927730
+        }
+      ]
+    },
+    "conn_loop": {
+      "period": 603328522,
+      "share": 0.13050508066675656,
+      "top": [
+        {
+          "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+          "period": 407779415
+        },
+        {
+          "sym": "load",
+          "period": 57590382
+        },
+        {
+          "sym": "as_pin_mut",
+          "period": 47985757
+        },
+        {
+          "sym": "extend_expiration",
+          "period": 27962785
+        },
+        {
+          "sym": "reset",
+          "period": 26380454
+        }
+      ]
+    }
+  }
+}
