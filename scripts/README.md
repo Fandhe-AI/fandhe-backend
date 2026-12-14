@@ -85,6 +85,7 @@ req6-typescript-types.md` 参照）。
 | `feature-flow-check.sh` | 実装変更（`crates/<name>/src/**/*.rs`）に同一クレートのテスト追加が伴うことを検証する（機能改修フロー、REQ-12(b)） | CI からは呼ばれない（必須ゲート化は #82）。セルフテストのみ CI 化 |
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-infra-profile-collect-tests.sh` | `benches/infra/run.sh collect-profile`（raw の梱包・sha256/件数/tar 種別・パス照合・上書き拒否）のオフライン・セルフテスト（偽 gcloud。イシュー #1214） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-l1-profile-tests.sh` | L1 プロファイル（`benches/spikes/probe-null/classify-l1.sh`・`perf-fold.awk`）の分類・按分・畳み込み・保存済み folded の再分類モード（`PROFILE_RECLASSIFY`）のセルフテスト（手作りの folded 入力のみ、awk と jq だけで動く。イシュー #1101） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-loadgen-ceiling-tests.sh` | `benches/loadgen-ceiling.sh`（負荷生成機の天井較正、イシュー #1089）の入力検証・assemble・render のオフライン・セルフテスト（合成データ。oha・gcloud は使わない） | CI からは呼ばれない（手動実行） |

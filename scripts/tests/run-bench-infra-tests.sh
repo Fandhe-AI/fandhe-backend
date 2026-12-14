@@ -29,6 +29,8 @@ case "$*" in
   *"instances create"*) : >"${STATE}" ;;
   *"instances delete"*) rm -f "${STATE}" ;;
   *"instances describe"*creationTimestamp*) printf "%s%s\t%s\n" $(($(date +%s) - ${STUB_CREATED_AGO:-60})) "${STUB_CREATED_FRAC:-}" "${STUB_MAX_RUN_SEC:-14400}" ;;
+  *"instances describe"*machineType*) printf "%s\n" "${STUB_MACHINE_OBSERVED:-c3-standard-8}" ;;
+  *"instances describe"*performanceMonitoringUnit*) printf "%s\n" "${STUB_PMU_OBSERVED:-}" ;;
   *"instances describe"*) echo 10.0.0.2 ;;
   *" list "*)
     # 実 gcloud 同様、AND と OR を括弧なしで混在させたフィルタは失敗させる
@@ -43,6 +45,14 @@ esac
 exit 0
 STUB
 chmod +x "${BIN}/gcloud"
+# 偽の taskset: 引数を記録して後続コマンドを実行する（macOS には無い）
+cat >"${BIN}/taskset" <<'STUB'
+#!/usr/bin/env bash
+echo "taskset $*" >>"${STUB_LOG}.taskset"
+shift 2
+exec "$@"
+STUB
+chmod +x "${BIN}/taskset"
 
 # 共通環境。PATH 先頭にスタブを置く（本物の gcloud より優先）。
 # 実際の計測の回収先。全テストの前後で一致することを最後に確かめる（作成・上書き・削除の検知）
@@ -314,6 +324,82 @@ check "destroy: 見つけた VM を zone 付きで削除" grep -q 'instances del
 reset
 runner bash "${RUN}" destroy rtest >/dev/null 2>&1
 check "destroy は対象 0 件でも成功（冪等）" test $? -eq 0
+
+# --- PMU（#1214）---
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
+  BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard bash "${RUN}" --dry-run create 2>&1)"
+check "PMU: サーバの作成にだけフラグが付く" test "$(grep -c -- '--performance-monitoring-unit standard' <<<"${out}")" -eq 1
+check "PMU: フラグはサーバの create 行" grep -q 'instances create fandhe-bench-rtest-server.*--performance-monitoring-unit standard' <<<"${out}"
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
+  BENCH_GCP_CLIENT_MACHINE=c4-standard-16 BENCH_GCP_CLIENT_PMU=architectural bash "${RUN}" --dry-run create 2>&1)"
+check "PMU: クライアント側の指定は client の create 行" grep -q 'instances create fandhe-bench-rtest-client.*--performance-monitoring-unit architectural' <<<"${out}"
+check "PMU: 未指定ならサーバ行に付かない" bash -c "! grep 'instances create fandhe-bench-rtest-server' <<<\"\${1}\" | grep -q performance" _ "${out}"
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest bash "${RUN}" --dry-run run -- echo hi 2>&1)"
+check "既定: PMU フラグも taskset も出ない" bash -c "! grep -qE 'performance-monitoring|taskset' <<<\"\${1}\"" _ "${out}"
+rej "PMU: C3 との組み合わせ" BENCH_GCP_SERVER_PMU=standard
+rej "PMU: enhanced" BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=enhanced
+rej "PMU: 大文字" BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=STANDARD
+rej "PMU: 注入" BENCH_GCP_SERVER_MACHINE=c4-standard-8 'BENCH_GCP_SERVER_PMU=standard;rm'
+rej "PMU: クライアントが C3" BENCH_GCP_CLIENT_PMU=standard
+
+# --- CPU 固定（#1214）---
+rej "CPU: サーバ 8（範囲外）" BENCH_SERVER_CPUS=8
+rej "CPU: 逆順の範囲" BENCH_SERVER_CPUS=3-1
+rej "CPU: 空要素" BENCH_SERVER_CPUS=0,,1
+rej "CPU: 負数" BENCH_SERVER_CPUS=-1
+rej "CPU: 文字" BENCH_SERVER_CPUS=a
+rej "CPU: 注入" 'BENCH_SERVER_CPUS=0-1;rm'
+rej "CPU: 先頭 0 の範囲外（08-09）" BENCH_SERVER_CPUS=08-09
+rej "CPU: C3 クライアントで 8" BENCH_CLIENT_CPUS=8
+reset
+runner BENCH_CLIENT_CPUS=15 BENCH_GCP_CLIENT_MACHINE=c4-standard-16 bash "${RUN}" create >/dev/null 2>&1
+check "CPU: C4 16 vCPU のクライアントで 15 は受理" test $? -eq 0
+reset
+runner BENCH_SERVER_CPUS=00-07 bash "${RUN}" create >/dev/null 2>&1
+check "CPU: 先頭 0 付きでも範囲内なら受理" test $? -eq 0
+
+reset
+rm -f "${LOG}.taskset"
+runner STUB_CREATED_AGO=13400 BENCH_SERVER_CPUS=0-1 BENCH_CLIENT_CPUS=2,3 BENCH_SERVER_CMD='sleep 6' STUB_PMU_OBSERVED= \
+  bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "CPU 固定: measure 成功" test $? -eq 0
+check "CPU 固定: サーバ起動が taskset 付き" grep -q 'nohup taskset -c 0-1 bash -lc' "${LOG}"
+check "CPU 固定: クライアントが timeout の内側で taskset 付き" grep -Eq 'timeout --kill-after=30s [0-9]+s taskset -c 2,3 bash -lc' "${LOG}"
+check "CPU 固定: env-manifest もサーバ側で固定" grep -q 'taskset -c 0-1 bash benches/lib/env-manifest.sh' "${LOG}"
+check "CPU 固定: env-manifest もクライアント側で固定" grep -q 'taskset -c 2,3 bash benches/lib/env-manifest.sh' "${LOG}"
+srv_cmd="$(grep -- '--command=cd ~/fandhe-backend' "${LOG}" | grep nohup | head -1)"
+srv_cmd="${srv_cmd#*--command=}"
+t0=$SECONDS
+HOME="${TMP}/home" PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" bash -c "${srv_cmd}" | cat >/dev/null
+check "CPU 固定: サーバの背景起動は即座に戻る" test $((SECONDS - t0)) -lt 4
+sleep 1
+check "CPU 固定: 偽 taskset が -c 0-1 を受けた" grep -q 'taskset -c 0-1 bash' "${LOG}.taskset"
+
+# --- 設定ダンプ（#1214）---
+reset
+rm -rf "${OUTB}/rtest"
+runner STUB_CREATED_AGO=13400 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+cfg="${OUTB}/rtest/infra-config.json"
+check "設定ダンプが書かれる" test -f "${cfg}"
+cfgq() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "${cfg}" "$1"; }
+check "設定ダンプ: 既定では pinning が null" test "$(cfgq 'd["cpu_pinning"]["server"]')" = None
+check "設定ダンプ: 既定では PMU 要求が null・実測は none" test "$(cfgq 'd["pmu"]["server"]["requested"], d["pmu"]["server"]["observed"]')" = "(None, 'none')"
+check "設定ダンプ: プロジェクト ID と IP を含まない" bash -c "! grep -qE 'example-proj|10\.0\.0\.2' '${cfg}'"
+reset
+runner STUB_CREATED_AGO=13400 BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard STUB_PMU_OBSERVED=STANDARD \
+  BENCH_SERVER_CPUS=0-3 bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "PMU 実測が一致すれば成功" test $? -eq 0
+check "設定ダンプ: マシン種は VM の実測値" test "$(cfgq 'd["server_machine"]')" = c3-standard-8
+check "設定ダンプ: 指定が反映される" test "$(cfgq 'd["pmu"]["server"]["observed"], d["cpu_pinning"]["server"], d["cpu_pinning"]["scope"]')" = "('standard', '0-3', 'measure')"
+reset
+runner STUB_CREATED_AGO=13400 BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard STUB_PMU_OBSERVED= \
+  bash "${RUN}" measure rtest -- true >/dev/null 2>&1
+check "PMU 実測が一致しなければ非 0" test $? -ne 0
+check "PMU 不一致: bootstrap より前に失敗する" bash -c "! grep -q 'bootstrap.sh' '${LOG}'"
+check "PMU 不一致: クライアントのコマンドを実行しない" bash -c "! grep -q 'BENCH_SERVER_IP=' '${LOG}'"
+rm -rf "${OUTB}/rtest"
+out="$(runner STUB_CREATED_AGO=13400 bash "${RUN}" --dry-run measure rtest -- true 2>&1)"
+check "dry-run は設定ダンプを作らない" test ! -e "${OUTB}/rtest/infra-config.json"
 
 # --- 未知サブコマンド・budget-alert ---
 runner bash "${RUN}" bogus >/dev/null 2>&1

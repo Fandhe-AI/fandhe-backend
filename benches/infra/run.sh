@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/gcp.sh
 source "$SCRIPT_DIR/lib/gcp.sh"
+# shellcheck source-path=SCRIPTDIR/../.. source=benches/lib/safe-out.sh
+source "$REPO_ROOT/benches/lib/safe-out.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -24,6 +26,9 @@ usage() {
   exec <run-id> -- <コマンド>           サーバ VM で短いコマンドを同期実行し標準出力を返す
   put <run-id> <手元のファイル> <VM 上のパス>  手元のファイルを VM のホームへ送る
   get <run-id> <VM 上のパス> <手元のファイル>  VM のファイルを手元へ回収する（既存ファイルは上書きしない）
+  collect-profile <run-id> <VM 上の OUT_DIR> [server|client]  profile-l1.sh の raw/ と summary を梱包・照合して回収する
+任意の環境変数: BENCH_GCP_{SERVER,CLIENT}_PMU（architectural|standard。C4 のみ）、
+  BENCH_{SERVER,CLIENT}_CPUS（measure の taskset 固定。例 0-3,6）
   budget-alert [--apply] 月 50 USD の予算アラートを組み立てる（既定は表示のみ）
 必須環境変数: BENCH_GCP_PROJECT, BENCH_GCP_ZONE（既定値なし）。詳細は README。
 USAGE
@@ -63,6 +68,9 @@ instance_create_cmd() { # <run-id> <role> <machine>
     --metadata enable-oslogin=TRUE
     --shielded-secure-boot)
   [[ "$BI_EXTERNAL_IP" == none ]] && args+=(--no-address)
+  local pmu="$BI_SERVER_PMU"
+  [[ "$role" == client ]] && pmu="$BI_CLIENT_PMU"
+  [[ -z "$pmu" ]] || args+=(--performance-monitoring-unit "$pmu")
   if [[ "$BI_PLACEMENT" == 1 ]]; then
     args+=(--resource-policies "$(bi_place_name "$id")" --maintenance-policy TERMINATE)
   fi
@@ -130,6 +138,38 @@ compute_remain() {
   printf '%d' "$remain"
 }
 
+# JSON の文字列または null（値は検証済みの安全文字のみ）
+json_str_or_null() { if [[ -n "$1" ]]; then printf '"%s"' "$1"; else printf 'null'; fi; }
+
+# 手元に設計の設定ダンプを書く。<path> <git-ref> <server の PMU 実測> <client の PMU 実測> <cpu_pinning の適用範囲>
+# プロジェクト ID・IP は含めない。PMU は describe で実測した値
+# マシン種・PMU は VM の実測値を書く。ディスク種別・配置・稼働上限・イメージは VM から取れないため、
+# 今回の呼び出しの環境変数（作成時と同じとは限らない）を書く measure でだけ記録し、collect-profile では null にする
+write_infra_config() {
+  local path="$1" ref="$2" ps="$3" pc="$4" scope="$5" ms="$6" mc="$7" tmp
+  [[ ! -L "$path" ]] || bi_die 2 "設定ダンプの書き込み先が symlink です: ${path}"
+  tmp="$(mktemp "${path}.XXXXXX")"
+  {
+    printf '{\n  "schema": "bench-infra-config/v1",\n  "run_id": "%s",\n  "git_ref": %s,\n' "$RUN_ID" "$(json_str_or_null "$ref")"
+    printf '  "server_machine": %s,\n  "client_machine": %s,\n' "$(json_str_or_null "$ms")" "$(json_str_or_null "$mc")"
+    if [[ "$scope" == none ]]; then
+      printf '  "boot_disk_type": null,\n  "image_family": null,\n  "compact_placement": null,\n  "max_run_duration": null,\n'
+    else
+      printf '  "boot_disk_type": "%s",\n  "image_family": "%s",\n' "$BI_DISK_TYPE" "$BI_IMAGE_FAMILY"
+      printf '  "compact_placement": %s,\n  "max_run_duration": "%s",\n' "$BI_PLACEMENT" "$BI_MAX_RUN"
+    fi
+    printf '  "pmu": {\n    "server": {"requested": %s, "observed": "%s"},\n    "client": {"requested": %s, "observed": "%s"}\n  },\n' \
+      "$(json_str_or_null "$([[ "$scope" == none ]] || printf '%s' "$BI_SERVER_PMU")")" "$ps" \
+      "$(json_str_or_null "$([[ "$scope" == none ]] || printf '%s' "$BI_CLIENT_PMU")")" "$pc"
+    printf '  "cpu_pinning": {"scope": "%s", "server": %s, "client": %s}\n}\n' "$scope" \
+      "$(json_str_or_null "$BI_SERVER_CPUS")" "$(json_str_or_null "$BI_CLIENT_CPUS")"
+  } >"$tmp"
+  mv "$tmp" "$path" || {
+    rm -f "$tmp"
+    bi_die 1 "設定ダンプを書けません: ${path}"
+  }
+}
+
 cmd_measure() {
   local id="$1"
   shift
@@ -163,19 +203,39 @@ cmd_measure() {
       bi_die 1 "VM の残り寿命が ${MIN_LIFE_SEC} 秒未満のため計測を開始しません（max-run-duration=${BI_MAX_RUN}）。新しい run-id で作り直してください"
   fi
 
-  local vm
+  # PMU は作成時の指定ではなく VM の実測値で照合する（create と measure は別の呼び出しになりうる）。
+  # 不一致なら clone・導入の前に失敗させる
+  local pmu_srv pmu_cli
+  pmu_srv="$(bi_vm_pmu "$srv")"
+  pmu_cli="$(bi_vm_pmu "$cli")"
+  if ((!BI_DRY_RUN)); then
+    [[ -z "$BI_SERVER_PMU" || "$pmu_srv" == "$BI_SERVER_PMU" ]] ||
+      bi_die 1 "サーバ VM が PMU=${BI_SERVER_PMU} で作られていません（実測: ${pmu_srv}）"
+    [[ -z "$BI_CLIENT_PMU" || "$pmu_cli" == "$BI_CLIENT_PMU" ]] ||
+      bi_die 1 "クライアント VM が PMU=${BI_CLIENT_PMU} で作られていません（実測: ${pmu_cli}）"
+  fi
+
+  local vm pin
   for vm in "$srv" "$cli"; do
+    pin=""
+    if [[ "$vm" == "$srv" && -n "$BI_SERVER_CPUS" ]]; then pin="taskset -c ${BI_SERVER_CPUS} "; fi
+    if [[ "$vm" == "$cli" && -n "$BI_CLIENT_CPUS" ]]; then pin="taskset -c ${BI_CLIENT_CPUS} "; fi
     gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$vm" bootstrap.sh
     gc_ssh "$vm" "bash ~/bootstrap.sh $sha $url"
-    gc_ssh "$vm" "cd ~/fandhe-backend && if [ -f benches/lib/env-manifest.sh ]; then bash benches/lib/env-manifest.sh; else echo '{\"unavailable\":{\"reason\":\"env-manifest（#1078）未導入\"}}'; fi > ~/env-manifest.json"
+    gc_ssh "$vm" "cd ~/fandhe-backend && if [ -f benches/lib/env-manifest.sh ]; then ${pin}bash benches/lib/env-manifest.sh; else echo '{\"unavailable\":{\"reason\":\"env-manifest（#1078）未導入\"}}'; fi > ~/env-manifest.json"
   done
   gc_scp_from "$srv" env-manifest.json "$out/env-manifest-server.json"
   gc_scp_from "$cli" env-manifest.json "$out/env-manifest-client.json"
 
+  if ((!BI_DRY_RUN)); then
+    write_infra_config "$out/infra-config.json" "$sha" "$pmu_srv" "$pmu_cli" measure \
+      "$(bi_vm_machine "$srv")" "$(bi_vm_machine "$cli")"
+  fi
+
   if [[ -n "${BENCH_SERVER_CMD:-}" ]]; then
     # 背景化するのは nohup だけにする。`cd && nohup ... &` だとリスト全体がサブシェルで背景化され、
     # そのサブシェルが ssh の標準出力を握ったままになり、ssh がサーバの終了まで戻らない（#1090 の実機で判明）
-    gc_ssh "$srv" "cd ~/fandhe-backend || exit 1; nohup bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
+    gc_ssh "$srv" "cd ~/fandhe-backend || exit 1; nohup ${BI_SERVER_CPUS:+taskset -c ${BI_SERVER_CPUS} }bash -lc $(printf '%q' "$BENCH_SERVER_CMD") > ~/server.log 2>&1 < /dev/null &"
   fi
   if ((${#client_cmd[@]} > 0)); then
     local joined
@@ -193,7 +253,7 @@ cmd_measure() {
         gc_scp_from "$srv" server.log "$out/server.log" || true
         bi_die 1 "VM の残り寿命が足りないため計測しません（max-run-duration=${BI_MAX_RUN}）"
       }
-      gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
+      gc_ssh "$cli" "cd ~/fandhe-backend && BENCH_SERVER_IP=${server_ip} timeout --kill-after=30s ${remain_s}s ${BI_CLIENT_CPUS:+taskset -c ${BI_CLIENT_CPUS} }bash -lc $(printf '%q' "$joined") > ~/client.out 2>&1" || rc=$?
     fi
     # 失敗しても VM が消える前に出力を回収する（失敗原因の調査用）。回収の失敗は計測成功として扱わない
     # （#1090 の実機で、認証切れで回収できないまま rc=0 になり、前回の出力が残って取り違えかけた）
@@ -299,6 +359,71 @@ cmd_get() {
   gc_scp_from "$(bi_vm_name "$id" server)" "$src" "$dst"
 }
 
+# collect-profile の本体: 受信・sha256・tar の種別と名前・件数を照合してから展開し、<dest> へ移す
+fetch_and_verify() { # <vm> <tmpd> <件数> <sha256> <dest>
+  local vm="$1" tmpd="$2" want_n="$3" want_h="$4" dest="$5" got_h names bad listing
+  gc_scp_from "$vm" profile-collect.tar "$tmpd/p.tar" || { bi_log "tar を回収できません"; return 1; }
+  if command -v sha256sum >/dev/null 2>&1; then got_h="$(sha256sum "$tmpd/p.tar" | cut -d' ' -f1)"; else got_h="$(shasum -a 256 "$tmpd/p.tar" | cut -d' ' -f1)"; fi
+  [[ "$got_h" == "$want_h" ]] || { bi_log "sha256 が一致しません"; return 1; }
+  # 通常ファイル以外（ディレクトリ・symlink・ハードリンク・デバイス）と許可外の名前を拒否する
+  listing="$(tar -tvf "$tmpd/p.tar")" || return 1
+  if grep -qv '^-' <<<"$listing"; then bi_log "tar に通常ファイル以外が含まれます"; return 1; fi
+  names="$(tar -tf "$tmpd/p.tar")" || return 1
+  [[ "$(printf '%s\n' "$names" | grep -c .)" == "$want_n" ]] || { bi_log "件数が一致しません"; return 1; }
+  bad="$(printf '%s\n' "$names" | grep -Ev '^(raw/[A-Za-z0-9._][A-Za-z0-9._/-]*|summary\.(json|md))$' || true)"
+  [[ -z "$bad" && "$names" != *..* ]] || { bi_log "tar に許可外のパスが含まれます"; return 1; }
+  mkdir "$tmpd/x" && tar -xf "$tmpd/p.tar" -C "$tmpd/x" --no-same-owner || return 1
+  safe_out_tree "$tmpd/x" "展開結果" || return 1
+  # mkdir は排他的（既にあれば失敗）。mv で dest/x へ入れてしまう競合（TOCTOU）を避けるため中身を移す
+  mkdir "$dest" || { bi_log "回収先が直前に作られました（上書きしない）"; return 1; }
+  if ! mv "$tmpd"/x/* "$dest"/; then rm -rf "$dest"; return 1; fi
+}
+
+# profile-l1.sh の OUT_DIR（raw/ と summary.*）を VM 上で tar に梱包し、件数と sha256 を照合して手元へ回収する。
+# - 前提: <VM 上の OUT_DIR> はホーム直下の相対パス。回収先 OUT_BASE/<run-id>/profile-l1 が既にあれば拒否する
+# - 終了コード: 0 成功 / 1 回収・照合失敗（回収先は作らない） / 2 入力エラー
+cmd_collect_profile() {
+  local id="$1" dir="$2" role="${3:-server}" vm dest tmpd report rc=0
+  vm_path "VM 上の OUT_DIR" "$dir"
+  [[ "$role" == server || "$role" == client ]] || bi_die 2 "役割は server か client です: ${role}"
+  vm="$(bi_vm_name "$id" "$role")"
+  dest="$OUT_BASE/$id/profile-l1"
+  local pack="d=\$HOME/${dir}
+rm -f \$HOME/profile-collect.tar
+[ -d \"\$d\" ] && [ ! -L \"\$d\" ] && [ -d \"\$d/raw\" ] && [ ! -L \"\$d/raw\" ] || { echo 'raw/ がありません' >&2; exit 1; }
+cd \"\$d\" || exit 1
+{ find raw -type f -print0; for f in summary.json summary.md; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && printf '%s\\0' \"\$f\"; done; } | LC_ALL=C sort -z > \$HOME/profile-collect.list
+tar --null -cf \$HOME/profile-collect.tar -T \$HOME/profile-collect.list || exit 1
+n=\$(tr -cd '\\0' < \$HOME/profile-collect.list | wc -c | tr -d ' ')
+if command -v sha256sum >/dev/null 2>&1; then h=\$(sha256sum \$HOME/profile-collect.tar | cut -d' ' -f1); else h=\$(shasum -a 256 \$HOME/profile-collect.tar | cut -d' ' -f1); fi
+echo \"files=\$n sha256=\$h\""
+  if ((BI_DRY_RUN)); then
+    gc_ssh "$vm" "$pack"
+    gc_scp_from "$vm" profile-collect.tar "$OUT_BASE/$id/profile-collect.tar"
+    return 0
+  fi
+  safe_mkdir "$OUT_BASE/$id" "回収先" || bi_die 2 "回収先の検査に失敗しました"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || bi_die 2 "回収先が既にあります（上書きしない）: ${dest}"
+  report="$(gc_ssh "$vm" "$pack")" || bi_die 1 "VM 上の梱包に失敗しました（raw/ が無い可能性）"
+  report="$(printf '%s\n' "$report" | tail -1)"
+  [[ "$report" =~ ^files=([1-9][0-9]{0,5})\ sha256=([0-9a-f]{64})$ ]] || bi_die 1 "梱包の報告が不正です"
+  local want_n="${BASH_REMATCH[1]}" want_h="${BASH_REMATCH[2]}"
+  tmpd="$(mktemp -d "$OUT_BASE/$id/.profile-l1.XXXXXX")" || bi_die 1 "一時ディレクトリを作れません"
+  fetch_and_verify "$vm" "$tmpd" "$want_n" "$want_h" "$dest" || rc=1
+  rm -rf "$tmpd"
+  ((rc == 0)) || bi_die 1 "回収・照合に失敗しました（回収先は作っていません。同じコマンドを再実行できます）"
+  [[ -f "$dest/raw/environment.json" ]] || bi_log "警告: raw/environment.json がありません（途中終了の可能性）"
+  compgen -G "$dest/raw/*-r[0-9]*.json" >/dev/null || bi_log "警告: raw/*-r<N>.json が 0 件です"
+  local pmu_obs mach_obs ps=unknown pc=unknown ms="" mc=""
+  pmu_obs="$(bi_vm_pmu "$vm")"
+  mach_obs="$(bi_vm_machine "$vm")"
+  if [[ "$role" == server ]]; then ps="$pmu_obs" ms="$mach_obs"; else pc="$pmu_obs" mc="$mach_obs"; fi
+  BI_SERVER_CPUS="" BI_CLIENT_CPUS=""
+  write_infra_config "$dest/infra-config.json" "" "$ps" "$pc" none "$ms" "$mc"
+  gc_ssh "$vm" "rm -f ~/profile-collect.tar ~/profile-collect.list" || bi_log "警告: VM 上の tar を削除できません"
+  bi_log "回収しました: ${dest}"
+}
+
 cmd_destroy() { bi_destroy_run "$1"; }
 
 cmd_verify() {
@@ -387,7 +512,7 @@ main() {
   [[ -n "$sub" ]] || usage
   shift
   case "$sub" in
-    create | measure | destroy | verify-clean | run | budget-alert | prepare | detach | status | exec | put | get) ;;
+    create | measure | destroy | verify-clean | run | budget-alert | prepare | detach | status | exec | put | get | collect-profile) ;;
     *) usage ;;
   esac
 
@@ -470,6 +595,12 @@ main() {
       [[ $# -ge 3 && "$2" == -- ]] || usage
       bi_validate_run_id "$1"
       cmd_exec "$1" "${@:3}"
+      ;;
+    collect-profile)
+      [[ $# -ge 2 && $# -le 3 ]] || usage
+      RUN_ID="$1"
+      bi_validate_run_id "$RUN_ID"
+      cmd_collect_profile "$1" "$2" "${3:-server}"
       ;;
     put | get)
       [[ $# -eq 3 ]] || usage
