@@ -12,6 +12,7 @@
 import hashlib
 import json
 import os
+import math
 import re
 import sys
 
@@ -58,13 +59,21 @@ def read_bytes(root, rel):
 def load_json(root, rel):
     raw = read_bytes(root, rel)
     try:
-        return json.loads(raw), hashlib.sha256(raw).hexdigest()
+        return loads(raw), hashlib.sha256(raw).hexdigest()
     except ValueError:
         raise Fail(f"JSON が不正: {rel}")
 
 
+def _reject_constant(name):
+    raise Fail(f"JSON に非有限の数値（{name}）がある")
+
+
+def loads(raw):
+    return json.loads(raw, parse_constant=_reject_constant)
+
+
 def dump(obj):
-    return json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    return json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
 def need(cond, msg):
@@ -73,7 +82,7 @@ def need(cond, msg):
 
 
 def num(x, what):
-    need(isinstance(x, (int, float)) and not isinstance(x, bool), f"数値でない: {what}")
+    need(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x), f"有限の数値でない: {what}")
     return x
 
 
@@ -84,6 +93,16 @@ def is_count(x):
 def session_counts_ok(claimable, n):
     """claimable と n がともに int で n > 0 かつ claimable == n のときだけ真（欠落・非数値は偽）。"""
     return is_count(claimable) and is_count(n) and n > 0 and claimable == n
+
+
+def pos_int(x, what):
+    need(is_count(x) and x > 0, f"正の整数でない: {what}")
+    return x
+
+
+def sha_hex(x, what):
+    need(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) is not None, f"sha256（64 桁 hex）でない: {what}")
+    return x
 
 
 def basis(rel, path, saturation):
@@ -97,7 +116,8 @@ def build_s3(root, base_doc=None):
     th = prod.get("thresholds", {}).get(PRIMARY)
     need(isinstance(th, dict), "主指標の閾値がない")
     need(th.get("usable") is True, "主指標の閾値が usable でない")
-    need(th.get("m_base") == th.get("expected_m") == th.get("m_aa"), "m_base/m_aa が expected_m と一致しない")
+    expected_m = pos_int(th.get("expected_m"), "expected_m")
+    need(pos_int(th.get("m_base"), "m_base") == expected_m == pos_int(th.get("m_aa"), "m_aa"), "m_base/m_aa が expected_m と一致しない")
     an = prod.get("analysis", {})
     arms_src = prod.get("arms", {})
 
@@ -113,7 +133,7 @@ def build_s3(root, base_doc=None):
         res, res_sha = load_json(root, rel)
         sources.append({"path": rel, "sha256": res_sha})
         locks = [t.get("lockfile", {}).get("sha256") for t in res.get("targets", [])]
-        need(locks == [a.get("lock_sha256")], f"lock の sha256 が結果ファイルと不一致: {arm}")
+        need(len(locks) == 1 and sha_hex(locks[0], f"結果ファイルの lock: {arm}") == sha_hex(a.get("lock_sha256"), f"出典の lock_sha256: {arm}"), f"lock の sha256 が結果ファイルと不一致: {arm}")
         commit = res.get("run", {}).get("commit_sha")
         need(isinstance(commit, str) and commit, f"run.commit_sha がない: {arm}")
         commits.add(commit)
@@ -152,11 +172,11 @@ def build_s3(root, base_doc=None):
         need(arm in ITEM_ARMS, f"未知の腕: {arm}")
         p = it.get("primary", {})
         need(p.get("metric") == PRIMARY, f"主指標が一致しない: {arm}")
-        need(p.get("t_used") == th.get("t_used"), f"t_used が閾値と不一致: {arm}")
+        need(num(p.get("t_used"), "t_used") == num(th.get("t_used"), "閾値の t_used"), f"t_used が閾値と不一致: {arm}")
         need(it.get("verdict") in ("go", "no_go", "no_go_regression", "hold_regression_suspect", "undeterminable"), f"verdict が不正: {arm}")
         st = prod.get("stats", {}).get(arm, {}).get(PRIMARY)
         need(isinstance(st, dict) and not st.get("insufficient"), f"主指標の統計が不足: {arm}")
-        need(st.get("n_item") == th["expected_m"], f"m が予定数と一致しない: {arm}")
+        need(pos_int(st.get("n_item"), f"n_item: {arm}") == th["expected_m"] and pos_int(st.get("n_base"), f"n_base: {arm}") == th["expected_m"], f"m が予定数と一致しない: {arm}")
         items.append({
             "id": it["id"],
             "issue": it["issue"],
@@ -200,7 +220,7 @@ def build_s3(root, base_doc=None):
             continue
         for arm in ITEM_ARMS:
             st = prod.get("stats", {}).get(arm, {}).get(f"m5:{path}:{M5_METRIC}")
-            if not isinstance(st, dict) or st.get("insufficient"):
+            if not isinstance(st, dict) or st.get("insufficient") or not is_count(st.get("n_item")):
                 continue
             m5.append({
                 "path": path, "arm": arm, "metric": M5_METRIC,
@@ -417,7 +437,7 @@ def main(argv):
             if "--base" in opts:
                 raw = open(opts["--base"], "rb").read(MAX_INPUT_BYTES + 1)
                 need(len(raw) <= MAX_INPUT_BYTES, "--base が大きすぎる")
-                base = json.loads(raw)
+                base = loads(raw)
             sys.stdout.write(dump(build_s3(opts["--root"], base)))
         else:
             if "--input" not in opts:
@@ -425,7 +445,7 @@ def main(argv):
                 return 2
             raw = open(opts["--input"], "rb").read(MAX_INPUT_BYTES + 1)
             need(len(raw) <= MAX_INPUT_BYTES, "入力が大きすぎる")
-            sys.stdout.write(render(json.loads(raw)))
+            sys.stdout.write(render(loads(raw)))
     except (Fail, ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as e:
         sys.stderr.write(f"エラー: {e}\n")
         return 1
