@@ -233,7 +233,7 @@ def build_s3(root, base_doc=None):
         "limitations": [
             "同一機の loopback 計測（負荷生成とサーバが同じ VM）",
             "T_ref は別の計測（#1073）由来の下限で、本計測の A/A とは独立",
-            "3 回の VM 実行にまたがる（セッション 115 / 55 / 30 を持ち越して結合）。VM 間差は個別に検証していない",
+            "複数回の VM 実行にまたがる（持ち越して結合。実行ごとのセッション数は出典 issue1107-s3-production.md を参照）。VM 間差は個別に検証していない",
             "実行（VM）ごとの meta.json は未収録のため、実行ごとの環境マニフェストは紐付けていない",
             "95% 区間は記録のみで判定に使わない",
         ],
@@ -246,9 +246,6 @@ def build_s3(root, base_doc=None):
         doc["spikes"] = dict(base_doc.get("spikes", {}))
     doc["spikes"]["s3"] = s3
     return doc
-
-
-NUMERIC_FREE = ("not_cited",)
 
 
 def _has_number(o):
@@ -335,7 +332,14 @@ def render_s3(s3):
         rows.append([arm, a["config_dump"]["status"], short(a["config_dump"]["golden_sha256"]), a["ac18"], short(a["lock_sha256"]),
                      ", ".join(p["name"] for p in a["patches"]) or "なし", "%s（%s）" % (a["result_file"]["path"], short(a["result_file"]["sha256"]))])
     L += table(["腕", "設定ダンプ", "golden sha256（先頭 16 桁）", "AC18", "lock sha256（先頭 16 桁）", "パッチ", "結果ファイル（sha256 先頭 16 桁）"], rows)
-    L += ["", "lock の sha256 は sync-direct だけが他の腕と異なる（腕ごとに紐付ける）。", ""]
+    locks = {}
+    for arm, a in s3["arms"].items():
+        locks.setdefault(a["lock_sha256"], []).append(arm)
+    if len(locks) == 1:
+        lock_note = "lock の sha256 は全腕で同一。"
+    else:
+        lock_note = "lock の sha256 は腕によって異なる: " + "; ".join("%s = %s" % (short(h), ", ".join(v)) for h, v in locks.items()) + "。"
+    L += ["", lock_note + "（腕ごとに紐付ける）", ""]
     e = s3["environment"]
     L += ["### 環境マニフェスト", ""]
     L += table(["項目", "値"], [

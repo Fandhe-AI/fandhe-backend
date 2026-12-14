@@ -39,7 +39,7 @@
 | s3-time | matched | 975b38e5041d7a2d | pass | 56cfa8a985e675f7 | 00-baseline-instrument.patch, 01-share-now.patch | benches/reports/data/issue1107-s3-production/s3-time.json（a9290f38ab6cd854） |
 | sync-direct | matched | 975b38e5041d7a2d | pass | ea64141daf8a9748 | 1104-sync-direct.patch | benches/reports/data/issue1107-s3-production/sync-direct.json（503774e883416c88） |
 
-lock の sha256 は sync-direct だけが他の腕と異なる（腕ごとに紐付ける）。
+lock の sha256 は腕によって異なる: 56cfa8a985e675f7 = base, base-aa, derived-flags, s3-time; ea64141daf8a9748 = sync-direct。（腕ごとに紐付ける）
 
 ### 環境マニフェスト
 
@@ -101,7 +101,7 @@ lock の sha256 は sync-direct だけが他の腕と異なる（腕ごとに紐
 
 - 同一機の loopback 計測（負荷生成とサーバが同じ VM）
 - T_ref は別の計測（#1073）由来の下限で、本計測の A/A とは独立
-- 3 回の VM 実行にまたがる（セッション 115 / 55 / 30 を持ち越して結合）。VM 間差は個別に検証していない
+- 複数回の VM 実行にまたがる（持ち越して結合。実行ごとのセッション数は出典 issue1107-s3-production.md を参照）。VM 間差は個別に検証していない
 - 実行（VM）ごとの meta.json は未収録のため、実行ごとの環境マニフェストは紐付けていない
 - 95% 区間は記録のみで判定に使わない
 

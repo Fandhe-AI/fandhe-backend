@@ -102,7 +102,7 @@ echo '{' >"${TMP}/bad.json"
 expect_rc 1 "不正 JSON" py render --input "${TMP}/bad.json"
 head -c $((8 * 1024 * 1024 + 1)) /dev/zero | tr '\0' ' ' >"${TMP}/big.json"
 expect_rc 1 "8 MiB 超" py render --input "${TMP}/big.json"
-expect_rc 1 "root 外（..）の拒否" py build-s3 --root "${ROOT}/benches/lib"
+expect_rc 1 "出典が root 配下に無いと失敗" py build-s3 --root "${ROOT}/benches/lib"
 expect_rc 2 "引数なしは使い方の誤り" py
 expect_rc 2 "未知のオプション" py render --foo bar
 check "セルの | がエスケープされる" python3 -E -c "
