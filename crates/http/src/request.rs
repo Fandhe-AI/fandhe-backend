@@ -1446,7 +1446,7 @@ mod tests {
 
     #[test]
     fn headers_vec_capacity_matches_header_count() {
-        // ヘッダ本数の事前算出（`count_subslice`）が実際のヘッダ本数と一致し、
+        // ヘッダ本数の事前算出（`CRLF_FINDER.find_iter(..).count()`）が実際のヘッダ本数と一致し、
         // 過不足なく `Vec::with_capacity` されることを固定する（イシュー #591、
         // 性能改善ツリー #579 Phase 3 の alloc 定数化の前提）。
         let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
