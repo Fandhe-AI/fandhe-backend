@@ -47,6 +47,49 @@ async fn health() -> &'static str {
     "OK"
 }
 
+/// 大応答軸（#1091）の固定 JSON 本文（約 3 KB）。全比較実装で同じ生成手順・同じバイト列にする。
+fn large_body() -> String {
+    let mut s = String::from("[");
+    for i in 0..24u32 {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            r#"{{"id":{i},"name":"item-{i:03}","description":"fixed payload for the large response axis","tags":["alpha","beta","gamma"],"active":true,"score":{}.5}}"#,
+            i * 7
+        ));
+    }
+    s.push(']');
+    s
+}
+
+/// 大応答軸（#1091）の追加レスポンスヘッダ 10 本。全比較実装で同一。
+const LARGE_HEADERS: [(&str, &str); 10] = [
+    ("cache-control", "public, max-age=300"),
+    ("etag", "\"bench-large-v1\""),
+    ("vary", "Accept-Encoding"),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "no-referrer"),
+    ("strict-transport-security", "max-age=31536000"),
+    ("content-security-policy", "default-src 'none'"),
+    ("permissions-policy", "geolocation=()"),
+    ("x-request-id", "0123456789abcdef0123456789abcdef"),
+];
+
+/// 大応答の本文キャッシュ。起動後 1 回だけ生成する。
+static LARGE_BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `GET /bench/large`: 約 3 KB の JSON + 追加ヘッダ 10 本（#1091 の大応答軸）。
+async fn large() -> HttpResponse {
+    let mut res = HttpResponse::Ok();
+    res.content_type("application/json");
+    for (name, value) in LARGE_HEADERS {
+        res.insert_header((name, value));
+    }
+    res.body(LARGE_BODY.get_or_init(large_body).as_str())
+}
+
 /// 挨拶文字列を返すだけの軽量エンドポイント（RPS 計測のベースライン用）。
 async fn hello(name: web::Path<String>) -> String {
     format!("Hello, {name}!")
@@ -83,6 +126,7 @@ async fn echo(body: Result<web::Json<EchoBody>, actix_web::Error>) -> impl Respo
 /// ルート定義。本体（`main`）とテストの両方から呼ばれる共通の組み立て口。
 fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/health", web::get().to(health))
+        .route("/bench/large", web::get().to(large))
         .route("/hello/{name}", web::get().to(hello))
         .route("/users/{id}", web::get().to(get_user))
         .route("/echo", web::post().to(echo));
@@ -126,6 +170,31 @@ mod tests {
             .get(CONTENT_TYPE)
             .map(|v| v.to_str().expect("content-type is ascii").to_string());
         assert_eq!(content_type.as_deref(), expected_content_type);
+        let actual = test::read_body(resp).await;
+        assert_eq!(std::str::from_utf8(&actual).expect("utf-8 body"), body);
+    }
+
+    #[actix_web::test]
+    async fn routes_large_has_json_body_and_extra_headers() {
+        let app = test::init_service(App::new().configure(configure)).await;
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::get().uri("/bench/large").to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        for (name, value) in LARGE_HEADERS {
+            let actual = resp.headers().get(name).expect(name).to_str().unwrap();
+            assert_eq!(actual, value, "{name}");
+        }
+        assert_response_body(resp, &large_body()).await;
+    }
+
+    async fn assert_response_body(resp: ServiceResponse, body: &str) {
+        assert_eq!(
+            resp.headers().get(CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
         let actual = test::read_body(resp).await;
         assert_eq!(std::str::from_utf8(&actual).expect("utf-8 body"), body);
     }

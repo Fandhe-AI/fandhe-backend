@@ -53,6 +53,55 @@ struct ErrorBody {
     error: String,
 }
 
+/// 大応答軸（#1091）の固定 JSON 本文（約 3 KB）。全比較実装で同じ生成手順・同じバイト列にする。
+fn large_body() -> String {
+    let mut s = String::from("[");
+    for i in 0..24u32 {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            r#"{{"id":{i},"name":"item-{i:03}","description":"fixed payload for the large response axis","tags":["alpha","beta","gamma"],"active":true,"score":{}.5}}"#,
+            i * 7
+        ));
+    }
+    s.push(']');
+    s
+}
+
+/// 大応答軸（#1091）の追加レスポンスヘッダ 10 本。全比較実装で同一。
+const LARGE_HEADERS: [(&str, &str); 10] = [
+    ("cache-control", "public, max-age=300"),
+    ("etag", "\"bench-large-v1\""),
+    ("vary", "Accept-Encoding"),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "no-referrer"),
+    ("strict-transport-security", "max-age=31536000"),
+    ("content-security-policy", "default-src 'none'"),
+    ("permissions-policy", "geolocation=()"),
+    ("x-request-id", "0123456789abcdef0123456789abcdef"),
+];
+
+/// 大応答の本文キャッシュ。起動後 1 回だけ生成する。
+static LARGE_BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `GET /bench/large`: 約 3 KB の JSON + 追加ヘッダ 10 本（#1091 の大応答軸）。
+async fn large() -> impl IntoResponse {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    for (name, value) in LARGE_HEADERS {
+        headers.insert(
+            axum::http::HeaderName::from_static(name),
+            axum::http::HeaderValue::from_static(value),
+        );
+    }
+    (headers, LARGE_BODY.get_or_init(large_body).as_str())
+}
+
 /// ヘルスチェック用エンドポイント。
 ///
 /// `benches/*.sh` がサーバ起動完了を検知するためにポーリングする対象でもある
@@ -152,6 +201,7 @@ async fn ws_echo_session(mut socket: WebSocket) {
 fn app() -> Router {
     let router = Router::new()
         .route("/health", get(health))
+        .route("/bench/large", get(large))
         .route("/hello/{name}", get(hello))
         .route("/users/{id}", get(get_user))
         .route("/echo", post(echo));
@@ -193,6 +243,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn routes_large_has_json_body_and_extra_headers() {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/bench/large")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("content-type").unwrap(),
+            "application/json"
+        );
+        for (name, value) in LARGE_HEADERS {
+            assert_eq!(response.headers().get(name).unwrap(), value, "{name}");
+        }
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), large_body().as_bytes());
     }
 
     #[tokio::test]
