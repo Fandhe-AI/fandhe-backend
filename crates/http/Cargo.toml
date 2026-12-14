@@ -8,6 +8,8 @@ description = "fandhe-backend の HTTP/1.1 プリミティブ（sans-IO パー�
 # イシュー #94 の公開判断に基づき `publish = false` を解除済み。
 # 公開手順は docs/design/crates-io-release.md を参照。
 readme = "../../README.md"
+# 計測専用 example は公開物に含めない（scripts/package-contents-check.sh、イシュー #1215）。
+exclude = ["examples/parse_head_bench.rs"]
 keywords = ["http", "parser", "server", "web", "framework"]
 categories = ["web-programming", "web-programming::http-server", "network-programming", "asynchronous"]
 
