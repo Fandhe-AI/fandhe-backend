@@ -1,0 +1,733 @@
+{
+  "schema": "probe-null-l1-profile/v1",
+  "runs": [
+    {
+      "tag": "fandhe-w1-r1",
+      "requests": 2537660,
+      "user_us_per_req": 0.949693812409858,
+      "sys_us_per_req": 2.983063136905653,
+      "vdso_date_frac": 0.0042,
+      "classified_from": "fp",
+      "samples_total": 4708618941
+    },
+    {
+      "tag": "fandhe-w1-r2",
+      "requests": 2533311,
+      "user_us_per_req": 0.9671137890294559,
+      "sys_us_per_req": 2.976342028278407,
+      "vdso_date_frac": 0.0059,
+      "classified_from": "fp",
+      "samples_total": 4707691861
+    },
+    {
+      "tag": "fandhe-w1-r3",
+      "requests": 2518613,
+      "user_us_per_req": 0.9727576249308647,
+      "sys_us_per_req": 2.989740781930372,
+      "vdso_date_frac": 0.0060,
+      "classified_from": "fp",
+      "samples_total": 4613017555
+    },
+    {
+      "tag": "fandhe-w2-r1",
+      "requests": 4698292,
+      "user_us_per_req": 1.264289235322113,
+      "sys_us_per_req": 2.9627788140881837,
+      "vdso_date_frac": 0.0064,
+      "classified_from": "fp",
+      "samples_total": 11487339718
+    },
+    {
+      "tag": "fandhe-w2-r2",
+      "requests": 4671792,
+      "user_us_per_req": 1.2885847657601195,
+      "sys_us_per_req": 2.964601163750441,
+      "vdso_date_frac": 0.0052,
+      "classified_from": "fp",
+      "samples_total": 11413774822
+    },
+    {
+      "tag": "fandhe-w2-r3",
+      "requests": 4650385,
+      "user_us_per_req": 1.28161431795432,
+      "sys_us_per_req": 2.988999835497491,
+      "vdso_date_frac": 0.0048,
+      "classified_from": "fp",
+      "samples_total": 11476024734
+    },
+    {
+      "tag": "tokio-w1-r1",
+      "requests": 3211221,
+      "user_us_per_req": 0.2927235465886652,
+      "sys_us_per_req": 2.8120144954209008,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 1080391117
+    },
+    {
+      "tag": "tokio-w1-r2",
+      "requests": 3210565,
+      "user_us_per_req": 0.2709803414663774,
+      "sys_us_per_req": 2.834392077406936,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 1512774821
+    },
+    {
+      "tag": "tokio-w1-r3",
+      "requests": 3223789,
+      "user_us_per_req": 0.26986877863284475,
+      "sys_us_per_req": 2.8227653856998707,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 1496151955
+    },
+    {
+      "tag": "tokio-w2-r1",
+      "requests": 5166074,
+      "user_us_per_req": 0.46844083147086163,
+      "sys_us_per_req": 3.2035932896044463,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 3880067986
+    },
+    {
+      "tag": "tokio-w2-r2",
+      "requests": 5172487,
+      "user_us_per_req": 0.4775265747405455,
+      "sys_us_per_req": 3.2034879932999347,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 2324046379
+    },
+    {
+      "tag": "tokio-w2-r3",
+      "requests": 5079180,
+      "user_us_per_req": 0.4941742564744703,
+      "sys_us_per_req": 3.1875223953472807,
+      "vdso_date_frac": 0,
+      "classified_from": "dwarf",
+      "samples_total": 3907251619
+    }
+  ],
+  "environment": {
+    "kernel": "7.0.0-1021-gcp",
+    "arch": "x86_64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+    "logical_cpus": 8,
+    "perf": "7.0.14",
+    "perf_event": "cycles:u",
+    "perf_event_paranoid": "1",
+    "clocksource": "tsc",
+    "oha": "1.15.0",
+    "rustc": "1.100.1",
+    "commit": "f7b2b0a96542930f9123067c605865955ea68343",
+    "tracked_files_dirty": 0,
+    "workers": "1 2",
+    "connections": 256,
+    "runs": 3,
+    "duration_s": 10,
+    "perf_duration_s": 5,
+    "perf_freq_hz": 4999,
+    "fp_split": "yes",
+    "call_graph": "dwarf (+ fp for vDSO split)",
+    "server_cpus": "0+workers",
+    "oha_cpus": "2,3,6,7"
+  },
+  "classification": {
+    "rules_sha256": "18e688d0711db8aa63ab6c2c4d29611d3e8ddf5033cf1f4226432dfe11c09a1a",
+    "reclassified": true,
+    "fp_classify": true
+  },
+  "invalid_runs": [],
+  "cells": [
+    {
+      "server": "fandhe",
+      "workers": 1,
+      "valid_runs": 3,
+      "user_us_per_req": 0.9671137890294559,
+      "sys_us_per_req": 2.983063136905653,
+      "vdso_unresolved_share": 0.10621034955068581,
+      "buckets": {
+        "conn_loop": {
+          "share": 0.16742981686952357,
+          "top": [
+            {
+              "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+              "period": 392025156
+            },
+            {
+              "sym": "handle",
+              "period": 60649444
+            },
+            {
+              "sym": "as_pin_mut",
+              "period": 53956491
+            },
+            {
+              "sym": "[unknown]",
+              "period": 53718854
+            },
+            {
+              "sym": "load",
+              "period": 39503967
+            }
+          ],
+          "us_per_req": 0.16192368458919285
+        },
+        "date": {
+          "share": 0.024600816850782612,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 90797190
+            },
+            {
+              "sym": "{closure#1}",
+              "period": 6792725
+            },
+            {
+              "sym": "current",
+              "period": 6031642
+            },
+            {
+              "sym": "fandhe_backend_core::date::for_status",
+              "period": 5444348
+            },
+            {
+              "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+              "period": 2.07581E+6
+            }
+          ],
+          "us_per_req": 0.023791789197780057
+        },
+        "handler_box": {
+          "share": 0.006040101661828599,
+          "top": [
+            {
+              "sym": "poll",
+              "period": 23906001
+            },
+            {
+              "sym": "take",
+              "period": 3573796
+            }
+          ],
+          "us_per_req": 0.005841465604294169
+        },
+        "parse_route": {
+          "share": 0.2926315635784637,
+          "top": [
+            {
+              "sym": "next",
+              "period": 149424954
+            },
+            {
+              "sym": "{closure#1}",
+              "period": 139949954
+            },
+            {
+              "sym": "parse_header_line",
+              "period": 133414329
+            },
+            {
+              "sym": "get",
+              "period": 96110617
+            },
+            {
+              "sym": "{closure#2}",
+              "period": 93171746
+            }
+          ],
+          "us_per_req": 0.28300802024198213
+        },
+        "runtime_io": {
+          "share": 0.33820306447622867,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 460891904
+            },
+            {
+              "sym": "core::str::converts::from_utf8",
+              "period": 160061182
+            },
+            {
+              "sym": "{closure#1}",
+              "period": 98956150
+            },
+            {
+              "sym": "register_by_ref",
+              "period": 60603915
+            },
+            {
+              "sym": "compare_exchange",
+              "period": 58688730
+            }
+          ],
+          "us_per_req": 0.3270808471469789
+        },
+        "serialize": {
+          "share": 0.032593048738137745,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 79220872
+            },
+            {
+              "sym": "serialize_into_with_date",
+              "period": 19332406
+            },
+            {
+              "sym": "fandhe_backend_http::response::write_decimal",
+              "period": 15517366
+            },
+            {
+              "sym": "append_elements_unreserved",
+              "period": 7391454
+            },
+            {
+              "sym": "cfree",
+              "period": 5822940
+            }
+          ],
+          "us_per_req": 0.03152118686116212
+        },
+        "time": {
+          "share": 0.1362979855384487,
+          "top": [
+            {
+              "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+              "period": 4.92164E+8
+            },
+            {
+              "sym": "sub_timespec",
+              "period": 48617093
+            },
+            {
+              "sym": "now",
+              "period": 25754134
+            },
+            {
+              "sym": "clock_gettime",
+              "period": 17188090
+            },
+            {
+              "sym": "cmp",
+              "period": 11133577
+            }
+          ],
+          "us_per_req": 0.1318156612311711
+        }
+      }
+    },
+    {
+      "server": "fandhe",
+      "workers": 2,
+      "valid_runs": 3,
+      "user_us_per_req": 1.28161431795432,
+      "sys_us_per_req": 2.964601163750441,
+      "vdso_unresolved_share": 0.08484645668086757,
+      "buckets": {
+        "conn_loop": {
+          "share": 0.21172550196186338,
+          "top": [
+            {
+              "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+              "period": 1109803926
+            },
+            {
+              "sym": "as_pin_mut",
+              "period": 610654197
+            },
+            {
+              "sym": "handle",
+              "period": 136494275
+            },
+            {
+              "sym": "load",
+              "period": 125382607
+            },
+            {
+              "sym": "[unknown]",
+              "period": 85033056
+            }
+          ],
+          "us_per_req": 0.27135043479038956
+        },
+        "date": {
+          "share": 0.020263375636603957,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 184839759
+            },
+            {
+              "sym": "fandhe_backend_core::date::for_status",
+              "period": 11768945
+            },
+            {
+              "sym": "current",
+              "period": 11339439
+            },
+            {
+              "sym": "{closure#1}",
+              "period": 10054764
+            },
+            {
+              "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+              "period": 6.37843E+6
+            }
+          ],
+          "us_per_req": 0.025969832345958364
+        },
+        "handler_box": {
+          "share": 0.004776357342417,
+          "top": [
+            {
+              "sym": "poll",
+              "period": 45247539
+            },
+            {
+              "sym": "take",
+              "period": 7783426
+            }
+          ],
+          "us_per_req": 0.0061214479577078726
+        },
+        "parse_route": {
+          "share": 0.2315602938800456,
+          "top": [
+            {
+              "sym": "{closure#1}",
+              "period": 273704945
+            },
+            {
+              "sym": "next",
+              "period": 260606972
+            },
+            {
+              "sym": "parse_header_line",
+              "period": 233987726
+            },
+            {
+              "sym": "get",
+              "period": 194576762
+            },
+            {
+              "sym": "{closure#2}",
+              "period": 187141726
+            }
+          ],
+          "us_per_req": 0.29677098810637653
+        },
+        "runtime_io": {
+          "share": 0.3771654837215864,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 842874930
+            },
+            {
+              "sym": "{closure#1}",
+              "period": 644099636
+            },
+            {
+              "sym": "core::str::converts::from_utf8",
+              "period": 309904348
+            },
+            {
+              "sym": "remaining_mut",
+              "period": 292701216
+            },
+            {
+              "sym": "load",
+              "period": 201257931
+            }
+          ],
+          "us_per_req": 0.4833806841757522
+        },
+        "serialize": {
+          "share": 0.04696158116523627,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 345024473
+            },
+            {
+              "sym": "fandhe_backend_http::response::write_decimal",
+              "period": 54875544
+            },
+            {
+              "sym": "serialize_into_with_date",
+              "period": 31559118
+            },
+            {
+              "sym": "append_elements_unreserved",
+              "period": 18415481
+            },
+            {
+              "sym": "cfree",
+              "period": 16078758
+            }
+          ],
+          "us_per_req": 0.06018663481514072
+        },
+        "time": {
+          "share": 0.11051646100189727,
+          "top": [
+            {
+              "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+              "period": 9.90251E+8
+            },
+            {
+              "sym": "sub_timespec",
+              "period": 96322451
+            },
+            {
+              "sym": "now",
+              "period": 43055750
+            },
+            {
+              "sym": "clock_gettime",
+              "period": 32695893
+            },
+            {
+              "sym": "checked_sub_instant",
+              "period": 20973920
+            }
+          ],
+          "us_per_req": 0.14163947878967179
+        }
+      }
+    },
+    {
+      "server": "tokio",
+      "workers": 1,
+      "valid_runs": 3,
+      "user_us_per_req": 0.2709803414663774,
+      "sys_us_per_req": 2.8227653856998707,
+      "vdso_unresolved_share": 0,
+      "buckets": {
+        "parse_route": {
+          "share": 0.16541487057709992,
+          "top": [
+            {
+              "sym": "try_fold",
+              "period": 74617176
+            },
+            {
+              "sym": "eq",
+              "period": 30286416
+            },
+            {
+              "sym": "map",
+              "period": 19919815
+            },
+            {
+              "sym": "{closure#0}",
+              "period": 1106797
+            },
+            {
+              "sym": "[unknown]",
+              "period": 60238
+            }
+          ],
+          "us_per_req": 0.04482417811259916
+        },
+        "runtime_io": {
+          "share": 0.8252560275536985,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 569031076
+            },
+            {
+              "sym": "lock",
+              "period": 33082884
+            },
+            {
+              "sym": "drop",
+              "period": 32826074
+            },
+            {
+              "sym": "probe_tokio::serve::{closure#0}",
+              "period": 27361343
+            },
+            {
+              "sym": "__send",
+              "period": 25668437
+            }
+          ],
+          "us_per_req": 0.2236281601436874
+        },
+        "time": {
+          "share": 0.010007252097171175,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 4993065
+            },
+            {
+              "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+              "period": 4438723
+            },
+            {
+              "sym": "clock_gettime",
+              "period": 1770018
+            },
+            {
+              "sym": "compare_exchange",
+              "period": 367258
+            },
+            {
+              "sym": "sub_timespec",
+              "period": 244483
+            }
+          ],
+          "us_per_req": 0.0027117685904315663
+        },
+        "unclassified": {
+          "share": 0.0007608257250336665,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 1330326
+            },
+            {
+              "sym": "compiler_builtins::float::conv::int_to_float::signed::",
+              "period": 239169
+            },
+            {
+              "sym": "pow",
+              "period": 122300
+            },
+            {
+              "sym": "__pow_finite@plt",
+              "period": 121151
+            },
+            {
+              "sym": "wrapping_shl",
+              "period": 120741
+            }
+          ],
+          "us_per_req": 0.0002061688147660271
+        }
+      }
+    },
+    {
+      "server": "tokio",
+      "workers": 2,
+      "valid_runs": 3,
+      "user_us_per_req": 0.4775265747405455,
+      "sys_us_per_req": 3.2034879932999347,
+      "vdso_unresolved_share": 0,
+      "buckets": {
+        "parse_route": {
+          "share": 0.13066207778556177,
+          "top": [
+            {
+              "sym": "try_fold",
+              "period": 268197895
+            },
+            {
+              "sym": "eq",
+              "period": 99109867
+            },
+            {
+              "sym": "map",
+              "period": 69879530
+            },
+            {
+              "sym": "{closure#0}",
+              "period": 69708730
+            },
+            {
+              "sym": "read_room",
+              "period": 81723
+            }
+          ],
+          "us_per_req": 0.06239461445342203
+        },
+        "runtime_io": {
+          "share": 0.8493233327071914,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 978875674
+            },
+            {
+              "sym": "run",
+              "period": 297764911
+            },
+            {
+              "sym": "probe_tokio::serve::{closure#0}",
+              "period": 286225717
+            },
+            {
+              "sym": "load",
+              "period": 237191999
+            },
+            {
+              "sym": "poll_readiness",
+              "period": 145236763
+            }
+          ],
+          "us_per_req": 0.40557446191488983
+        },
+        "time": {
+          "share": 0.017956702885463305,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 49603376
+            },
+            {
+              "sym": "compare_exchange",
+              "period": 6200477
+            },
+            {
+              "sym": "clock_gettime",
+              "period": 5538372
+            },
+            {
+              "sym": "now",
+              "period": 2093950
+            },
+            {
+              "sym": "sub_timespec",
+              "period": 1830442
+            }
+          ],
+          "us_per_req": 0.008574802822528961
+        },
+        "unclassified": {
+          "share": 0.0020578866217835392,
+          "top": [
+            {
+              "sym": "[unknown]",
+              "period": 3106954
+            },
+            {
+              "sym": "compiler_builtins::float::conv::int_to_float::signed::",
+              "period": 2255264
+            },
+            {
+              "sym": "compiler_builtins::float::conv::int_to_float::u128_to_f64_bits",
+              "period": 902612
+            },
+            {
+              "sym": "call",
+              "period": 624159
+            },
+            {
+              "sym": "compiler_builtins::float::conv::int_to_float::m_adj::",
+              "period": 312745
+            }
+          ],
+          "us_per_req": 0.0009826955497046859
+        }
+      }
+    }
+  ]
+}

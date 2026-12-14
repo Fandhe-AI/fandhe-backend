@@ -149,4 +149,12 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
 - x86_64 Linux での再採取: 上のビルド手順（`line-tables-only`、fp 版 core-bench）で作り、`PROFILE_COMMIT` に測る commit を固定して実行する。
   採用前に `raw/environment.json` の `arch` が `x86_64`、`perf_event` が `cycles:u` であることを確かめる
   （`cpu-clock:u` に落ちた場合は PMU がないので採用しない）。保存するのは `raw/` の folded（gzip）・`*-r<N>.json`・`environment.json`。
+- 計測時の `raw/` の folded は、同じスタックの period を合計して畳んだ `.folded[-fp].txt.gz` で保存する（`fold-agg.sh`。
+  分類と date の按分は period の合計しか使わないため結果は変わらない。1 サンプル 1 行のままだと fp で 1 run 数百 MB になり、IAP 越しに回収できなかった）。
+- x86_64（GCP c4、PMU 有効）では dwarf の採取がサンプルを取りこぼすことがある（period の合計が fp の約 3 割の run があり、
+  vDSO の葉の比率が 9〜60% に振れた）。`PROFILE_FP_CLASSIFY=1` で、fp の folded がある run（fandhe）は fp を分類する
+  （run ごとの `classified_from` と `summary.json` の `classification.fp_classify` に記録）。fp 版は `-C force-frame-pointers=yes` の別ビルドで、
+  dwarf のインライン連鎖は perf script の `--inline` で同じく復元される。tokio 版は fp 版を作らないため dwarf のまま。
+- x86_64 の perf は vDSO のシンボルを解決できず `[unknown]|[vdso][<off>]` と出すことがある。`classify-l1.sh` と date の按分はこれも葉が vDSO として扱う。
+  葉が vDSO のときは、直近 6 フレーム以内に date のフレームがあれば date とする（`SystemTime::now` 等の time 側のフレームを挟むため）。
 - GCP（#1077 の `benches/infra/run.sh`）で行う場合は、C4 の PMU 指定（`BENCH_GCP_SERVER_PMU`）と `collect-profile` での `raw/` 回収が使える（`benches/infra/README.md`「HW カウンタ付きの L1 内訳」。C3 は PMU 非対応）。

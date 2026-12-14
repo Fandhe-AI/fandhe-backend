@@ -366,20 +366,20 @@ fetch_and_verify() { # <vm> <tmpd> <件数> <sha256> <dest>
   if command -v sha256sum >/dev/null 2>&1; then got_h="$(sha256sum "$tmpd/p.tar" | cut -d' ' -f1)"; else got_h="$(shasum -a 256 "$tmpd/p.tar" | cut -d' ' -f1)"; fi
   [[ "$got_h" == "$want_h" ]] || { bi_log "sha256 が一致しません"; return 1; }
   # 通常ファイル以外（ディレクトリ・symlink・ハードリンク・デバイス）と許可外の名前を拒否する
-  listing="$(tar -tvf "$tmpd/p.tar")" || return 1
+  listing="$(tar -tvzf "$tmpd/p.tar")" || return 1
   if grep -qv '^-' <<<"$listing"; then bi_log "tar に通常ファイル以外が含まれます"; return 1; fi
-  names="$(tar -tf "$tmpd/p.tar")" || return 1
+  names="$(tar -tzf "$tmpd/p.tar")" || return 1
   [[ "$(printf '%s\n' "$names" | grep -c .)" == "$want_n" ]] || { bi_log "件数が一致しません"; return 1; }
   bad="$(printf '%s\n' "$names" | grep -Ev '^(raw/[A-Za-z0-9._][A-Za-z0-9._/-]*|summary\.(json|md))$' || true)"
   [[ -z "$bad" && "$names" != *..* ]] || { bi_log "tar に許可外のパスが含まれます"; return 1; }
-  mkdir "$tmpd/x" && tar -xf "$tmpd/p.tar" -C "$tmpd/x" --no-same-owner || return 1
+  mkdir "$tmpd/x" && tar -xzf "$tmpd/p.tar" -C "$tmpd/x" --no-same-owner || return 1
   safe_out_tree "$tmpd/x" "展開結果" || return 1
   # mkdir は排他的（既にあれば失敗）。mv で dest/x へ入れてしまう競合（TOCTOU）を避けるため中身を移す
   mkdir "$dest" || { bi_log "回収先が直前に作られました（上書きしない）"; return 1; }
   if ! mv "$tmpd"/x/* "$dest"/; then rm -rf "$dest"; return 1; fi
 }
 
-# profile-l1.sh の OUT_DIR（raw/ と summary.*）を VM 上で tar に梱包し、件数と sha256 を照合して手元へ回収する。
+# profile-l1.sh の OUT_DIR（raw/ と summary.*）を VM 上で gzip 圧縮の tar に梱包し（folded は数 GB になり、無圧縮では IAP 越しの転送が終わらない）、件数と sha256 を照合して手元へ回収する。
 # - 前提: <VM 上の OUT_DIR> はホーム直下の相対パス。回収先 OUT_BASE/<run-id>/profile-l1 が既にあれば拒否する
 # - 終了コード: 0 成功 / 1 回収・照合失敗（回収先は作らない） / 2 入力エラー
 cmd_collect_profile() {
@@ -393,7 +393,7 @@ rm -f \$HOME/profile-collect.tar
 [ -d \"\$d\" ] && [ ! -L \"\$d\" ] && [ -d \"\$d/raw\" ] && [ ! -L \"\$d/raw\" ] || { echo 'raw/ がありません' >&2; exit 1; }
 cd \"\$d\" || exit 1
 { find raw -type f -print0; for f in summary.json summary.md; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && printf '%s\\0' \"\$f\"; done; } | LC_ALL=C sort -z > \$HOME/profile-collect.list
-tar --null -cf \$HOME/profile-collect.tar -T \$HOME/profile-collect.list || exit 1
+tar --null -czf \$HOME/profile-collect.tar -T \$HOME/profile-collect.list || exit 1
 n=\$(tr -cd '\\0' < \$HOME/profile-collect.list | wc -c | tr -d ' ')
 if command -v sha256sum >/dev/null 2>&1; then h=\$(sha256sum \$HOME/profile-collect.tar | cut -d' ' -f1); else h=\$(shasum -a 256 \$HOME/profile-collect.tar | cut -d' ' -f1); fi
 echo \"files=\$n sha256=\$h\""

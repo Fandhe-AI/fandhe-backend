@@ -122,6 +122,45 @@ printf '10\t__kernel_clock_gettime|[vdso][1];core::date::now|d.rs:1\n10\t__kerne
 PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
 eq "再分類: fp folded から date 按分率を再計算" "$(jq -r '.runs[] | select(.tag == "fandhe-w1-r1") | .vdso_date_frac * 10 | round' "${RT}/a/summary.json")" "5"
 
+# x86_64 の perf はシンボル未解決の vDSO を `[unknown]|[vdso][<off>]` と出す。葉が vDSO として扱われ、date の按分に入る（#1178）
+printf '10\t[unknown]|[vdso][99a];core::date::now|d.rs:1\n10\t[unknown]|[vdso][99a];other\n' >"${RT}/a/raw/fandhe-w1-r1.folded-fp.txt"
+PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "再分類: x86_64 の未解決 vDSO の葉も date 按分率に入る" "$(jq -r '.runs[] | select(.tag == "fandhe-w1-r1") | .vdso_date_frac * 10 | round' "${RT}/a/summary.json")" "5"
+printf '30\t[unknown]|[vdso][99a]\n10\t[unknown]|[vdso][9ce];[unknown];core::date::now|d.rs:1\n5\t[unknown]\n' >"${RT}/x86.txt"
+x86="$(bash "${SPIKE}/classify-l1.sh" "${RT}/x86.txt")"
+eq "分類: 呼び出し元の無い x86_64 の vDSO の葉は未復元（vdso_unresolved）" "$(jq -r .vdso_unresolved_period <<<"${x86}")" "30"
+eq "分類: [unknown] を飛ばした呼び出し元が date なら date" "$(jq -r .buckets.date.period <<<"${x86}")" "10"
+printf '9\t[unknown]|[vdso][99a];std::sys::pal::unix::time::Timespec::now|time.rs:1;std::time::SystemTime::now|time.rs:2;core::date::now|d.rs:1\n4\t[unknown]|[vdso][99a];std::sys::pal::unix::time::Timespec::now|time.rs:1;std::time::Instant::now|time.rs:3\n' >"${RT}/x86b.txt"
+x86b="$(bash "${SPIKE}/classify-l1.sh" "${RT}/x86b.txt")"
+eq "分類: vDSO の葉で time 側のフレームを挟んでも 6 フレーム以内の date は date" "$(jq -r .buckets.date.period <<<"${x86b}")" "9"
+eq "分類: date を経由しない vDSO の葉は time" "$(jq -r .buckets.time.period <<<"${x86b}")" "4"
+eq "分類: dso の無い [unknown] は unclassified のまま" "$(jq -r .buckets.unclassified.period <<<"${x86}")" "5"
+
+# PROFILE_FP_CLASSIFY=1: fp の folded がある run は fp を分類し、無い run（tokio）は dwarf のまま（#1178）
+printf '7\trecv\n3\tparse_request_head|r.rs:1\n' >"${RT}/a/raw/fandhe-w1-r1.folded-fp.txt"
+PROFILE_FP_CLASSIFY=1 PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "fp 分類: 成功する" "$?" "0"
+eq "fp 分類: fandhe は fp から（runtime_io 7/10）" "$(cell fandhe '.cells[] | select(.server == "fandhe") | .buckets.runtime_io.share * 10 | round')" "7"
+eq "fp 分類: fandhe の run に classified_from=fp" "$(jq -r '.runs[] | select(.tag == "fandhe-w1-r1") | .classified_from' "${RT}/a/summary.json")" "fp"
+eq "fp 分類: fp の無い tokio は dwarf" "$(jq -r '.runs[] | select(.tag == "tokio-w1-r1") | .classified_from' "${RT}/a/summary.json")" "dwarf"
+eq "fp 分類: summary に fp_classify=true" "$(jq -r .classification.fp_classify "${RT}/a/summary.json")" "true"
+PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1
+eq "既定（PROFILE_FP_CLASSIFY 未指定）は dwarf" "$(jq -r '.runs[] | select(.tag == "fandhe-w1-r1") | .classified_from' "${RT}/a/summary.json")" "dwarf"
+if PROFILE_FP_CLASSIFY=yes PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/a" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then
+    ng "PROFILE_FP_CLASSIFY の不正値を拒否する"
+else ok "PROFILE_FP_CLASSIFY の不正値を拒否する"; fi
+
+# fold-agg.sh: 同じスタックを畳んでも period の合計・分類が変わらない
+printf '3\ta;b\n4\tc\n5\ta;b\n' >"${RT}/f.txt"
+bash "${SPIKE}/fold-agg.sh" "${RT}/f.txt" "${RT}/f.gz"
+eq "fold-agg: 同じスタックの period を合計して畳む" "$(gzip -dc "${RT}/f.gz" | tr '\t\n' ':|')" "8:a;b|4:c|"
+eq "fold-agg: 同じ入力から同じバイト列" "$(bash "${SPIKE}/fold-agg.sh" "${RT}/f.txt" "${RT}/g.gz"; cmp -s "${RT}/f.gz" "${RT}/g.gz" && echo same)" "same"
+eq "fold-agg: 畳む前後で分類が同じ" \
+    "$(bash "${SPIKE}/classify-l1.sh" "${FX}/l1-folded-fandhe.txt" | jq -c .buckets)" \
+    "$(bash "${SPIKE}/fold-agg.sh" "${FX}/l1-folded-fandhe.txt" "${RT}/h.gz"; gzip -dc "${RT}/h.gz" >"${RT}/h.txt"; bash "${SPIKE}/classify-l1.sh" "${RT}/h.txt" | jq -c .buckets)"
+if bash "${SPIKE}/fold-agg.sh" "${RT}/no-such" "${RT}/x.gz" 2>/dev/null; then ng "fold-agg: 入力が無ければ失敗"; else ok "fold-agg: 入力が無ければ失敗"; fi
+eq "fold-agg: 失敗時に出力を残さない" "$([ -e "${RT}/x.gz" ] && echo yes || echo no)" "no"
+
 # fail-closed
 mkraw "${RT}/b"; rm -f "${RT}/b/raw/fandhe-w1-r1.folded.txt"
 if PROFILE_RECLASSIFY=1 OUT_DIR="${RT}/b" bash "${SPIKE}/profile-l1.sh" >/dev/null 2>&1; then

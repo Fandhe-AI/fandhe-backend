@@ -1,0 +1,119 @@
+{
+  "tag": "fandhe-w2-r3",
+  "valid": true,
+  "server": "fandhe",
+  "workers": 2,
+  "run": 3,
+  "requests": 4650385,
+  "user_us_per_req": 1.28161431795432,
+  "sys_us_per_req": 2.988999835497491,
+  "vdso_date_frac": 0.1780,
+  "samples_total": 2750163696,
+  "vdso_unresolved_share": 0.004259818430822599,
+  "buckets": {
+    "runtime_io": {
+      "period": 828708169,
+      "share": 0.301330488147059,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 779059717
+        },
+        {
+          "sym": "__send",
+          "period": 37426756
+        },
+        {
+          "sym": "recv",
+          "period": 11107243
+        },
+        {
+          "sym": "epoll_wait",
+          "period": 690332
+        },
+        {
+          "sym": "poll_readiness",
+          "period": 127546
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 779519057,
+      "share": 0.2834446030008244,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 519029409
+        },
+        {
+          "sym": "malloc",
+          "period": 152775812
+        },
+        {
+          "sym": "cfree",
+          "period": 106339033
+        },
+        {
+          "sym": "__pow_finite@plt",
+          "period": 921947
+        },
+        {
+          "sym": "pow",
+          "period": 452856
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 102390,
+      "share": 0.00003723051109609295,
+      "top": [
+        {
+          "sym": "get",
+          "period": 102390
+        }
+      ]
+    },
+    "time": {
+      "period": 1.13947E+9,
+      "share": 0.41432806405571865,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 1099949173
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 29891280
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 9.62989E+6
+        }
+      ]
+    },
+    "date": {
+      "period": 2.08531E+6,
+      "share": 0.0007582494100380271,
+      "top": [
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 2.08531E+6
+        }
+      ]
+    },
+    "conn_loop": {
+      "period": 278429,
+      "share": 0.00010124088264453622,
+      "top": [
+        {
+          "sym": "fandhe_backend_core::server::handle_connection_with_permit::::{closure#0}",
+          "period": 178409
+        },
+        {
+          "sym": "[unknown]",
+          "period": 100020
+        }
+      ]
+    }
+  }
+}

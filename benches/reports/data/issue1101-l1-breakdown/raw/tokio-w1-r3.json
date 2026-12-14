@@ -1,0 +1,115 @@
+{
+  "tag": "tokio-w1-r3",
+  "valid": true,
+  "server": "tokio",
+  "workers": 1,
+  "run": 3,
+  "requests": 3202370,
+  "user_us_per_req": 0.2716737915980977,
+  "sys_us_per_req": 2.8416454063709065,
+  "vdso_date_frac": 0,
+  "samples_total": 765942136,
+  "vdso_unresolved_share": 0.000240640893530892,
+  "buckets": {
+    "runtime_io": {
+      "period": 704927135,
+      "share": 0.9203399341383146,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 547750770
+        },
+        {
+          "sym": "__send",
+          "period": 26177852
+        },
+        {
+          "sym": "lock",
+          "period": 11364114
+        },
+        {
+          "sym": "probe_tokio::serve::{closure#0}",
+          "period": 11334424
+        },
+        {
+          "sym": "drop",
+          "period": 10579806
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 4276583,
+      "share": 0.005583428302213159,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 3675877
+        },
+        {
+          "sym": "pow",
+          "period": 303559
+        },
+        {
+          "sym": "compiler_builtins::float::conv::int_to_float::signed::",
+          "period": 176771
+        },
+        {
+          "sym": "from_bits",
+          "period": 60817
+        },
+        {
+          "sym": "__pow_finite@plt",
+          "period": 59559
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 45120935,
+      "share": 0.05890906490095487,
+      "top": [
+        {
+          "sym": "try_fold",
+          "period": 25362044
+        },
+        {
+          "sym": "eq",
+          "period": 10961960
+        },
+        {
+          "sym": "map",
+          "period": 8126821
+        },
+        {
+          "sym": "{closure#0}",
+          "period": 670110
+        }
+      ]
+    },
+    "time": {
+      "period": 11617483,
+      "share": 0.015167572658517378,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 8675500
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 2104909
+        },
+        {
+          "sym": "__kernel_clock_gettime(vDSO,呼び出し元復元不可)",
+          "period": 184317
+        },
+        {
+          "sym": "now",
+          "period": 118923
+        },
+        {
+          "sym": "sub_timespec",
+          "period": 118054
+        }
+      ]
+    }
+  }
+}

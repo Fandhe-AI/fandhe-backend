@@ -1,0 +1,119 @@
+{
+  "tag": "tokio-w2-r1",
+  "valid": true,
+  "server": "tokio",
+  "workers": 2,
+  "run": 1,
+  "requests": 5166074,
+  "user_us_per_req": 0.46844083147086163,
+  "sys_us_per_req": 3.2035932896044463,
+  "vdso_date_frac": 0,
+  "samples_total": 3880067986,
+  "vdso_unresolved_share": 0,
+  "buckets": {
+    "runtime_io": {
+      "period": 3295432273,
+      "share": 0.8493233327071914,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 978875674
+        },
+        {
+          "sym": "run",
+          "period": 297764911
+        },
+        {
+          "sym": "probe_tokio::serve::{closure#0}",
+          "period": 286225717
+        },
+        {
+          "sym": "load",
+          "period": 237191999
+        },
+        {
+          "sym": "poll_readiness",
+          "period": 145236763
+        }
+      ]
+    },
+    "unclassified": {
+      "period": 7984740,
+      "share": 0.0020578866217835392,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 3106954
+        },
+        {
+          "sym": "compiler_builtins::float::conv::int_to_float::signed::",
+          "period": 2255264
+        },
+        {
+          "sym": "compiler_builtins::float::conv::int_to_float::u128_to_f64_bits",
+          "period": 902612
+        },
+        {
+          "sym": "call",
+          "period": 624159
+        },
+        {
+          "sym": "compiler_builtins::float::conv::int_to_float::m_adj::",
+          "period": 312745
+        }
+      ]
+    },
+    "parse_route": {
+      "period": 506977745,
+      "share": 0.13066207778556177,
+      "top": [
+        {
+          "sym": "try_fold",
+          "period": 268197895
+        },
+        {
+          "sym": "eq",
+          "period": 99109867
+        },
+        {
+          "sym": "map",
+          "period": 69879530
+        },
+        {
+          "sym": "{closure#0}",
+          "period": 69708730
+        },
+        {
+          "sym": "read_room",
+          "period": 81723
+        }
+      ]
+    },
+    "time": {
+      "period": 69673228,
+      "share": 0.017956702885463305,
+      "top": [
+        {
+          "sym": "[unknown]",
+          "period": 49603376
+        },
+        {
+          "sym": "compare_exchange",
+          "period": 6200477
+        },
+        {
+          "sym": "clock_gettime",
+          "period": 5538372
+        },
+        {
+          "sym": "now",
+          "period": 2093950
+        },
+        {
+          "sym": "sub_timespec",
+          "period": 1830442
+        }
+      ]
+    }
+  }
+}
