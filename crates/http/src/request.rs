@@ -526,7 +526,8 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
 
     // ヘッド部全体を 1 回だけコピーして所有バッファ化する。各 span（method /
     // target / ヘッダ名・値）は既に `parse_request_line` / `parse_header_line`
-    // 内で個別に UTF-8 検証済み（alloc なしの `str::from_utf8` 検証のみ）。
+    // 内で検証済み（method・ヘッダ名は tchar（ASCII）検査、target・値は
+    // alloc なしの `str::from_utf8` 検証）。
     // ここでの全体検証は、区切りバイト（SP・`:`・OWS・`\r\n`）がすべて ASCII
     // であるため span 検証通過後は実質到達不能だが、`.expect()` を避け
     // フェイルクローズに `Result` を伝播する防御的二重チェック
