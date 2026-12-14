@@ -516,6 +516,8 @@ fandhe-backend/
 │   │                                    # できるようにし、重複するルート登録・両方への
 │   │                                    # fallback/options_fallback 登録は `RouterMergeError`
 │   │                                    # でフェイルクローズに検出する（イシュー #722）。
+│   │                                    # イシュー #1221 でヘッド部の UTF-8 検証を先頭 1 回へ集約し `is_tchar` を表引き化、
+│   │                                    # `crates/http` へ `#![forbid(unsafe_code)]` を追加（差分テスト・corpus 再生で等価性を固定）。
 │   │                                    # イシュー #829 で `Response::with_vary`（全 Vary 行と `*` を
 │   │                                    # 考慮し重複なく足す）/ `with_no_store`（何度呼んでも 1 つ）を
 │   │                                    # 加法的に追加。plugin 側の移行は #830。
