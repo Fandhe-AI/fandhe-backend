@@ -11,6 +11,7 @@
 """
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -32,8 +33,12 @@ import loadgen_ceiling as lgc  # noqa: E402
 
 Fail = lgc.Fail
 MARK = re.compile(r"^BL-([A-Z]+) (.*)$")
-IMPLS = ("fandhe", "axum", "hyper", "actix")
-SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large")}
+# tokio / arm-a / arm-b は S1（イシュー #1100）の `benches/spikes/per-core`（--arm baseline / a / b）。
+IMPLS = ("fandhe", "axum", "hyper", "actix", "tokio", "arm-a", "arm-b")
+S1_IMPLS = ("tokio", "arm-a", "arm-b")
+SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large"),
+         # AC13 用（S1 のスパイクの --ac13 だけが持つ）: 25 ms の非同期待ち、128 KiB を gzip（spawn_blocking 圧縮）
+         "slow": ("slow_async_25ms", "/slow"), "compress": ("gzip_128k_spawn_blocking", "/compress")}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
 FRACTIONS = (0.5, 0.7, 0.9)
@@ -411,8 +416,10 @@ def cpu_diff(s0, s1):
     return avg, mx
 
 
-def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60):
+def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60, headers=()):
     cmd = [oha, "-z", "%ds" % secs, "-c", str(conns), "--no-tui", "--output-format", "json"]
+    for h in headers:
+        cmd += ["-H", h]
     if rate:
         cmd += ["-q", str(int(rate)), "--latency-correction"]
     if not keepalive:
@@ -435,6 +442,62 @@ def parse_oha(text, dur):
     return {"rps": ok / total, "non_2xx": bad, "conn_errors": ce, "ok": ok,
             "lat": {"p50_us": us(lp.get("p50")), "p90_us": us(lp.get("p90")), "p99_us": us(lp.get("p99")),
                     "p999_us": us(lp.get("p99.9")), "max_us": us((j.get("summary") or {}).get("slowest")), "count": ok + bad}}
+
+
+class WsHolder:
+    """長時間の WebSocket 接続を n 本張って保持し、interval 秒ごとに Ping を送る（AC13 の長時間 WebSocket 条件）。"""
+
+    def __init__(self, ip, port, n, interval=5.0):
+        self.socks, self.alive, self.fail, self.dead = [], True, 0, set()
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = ("GET /ws HTTP/1.1\r\nHost: bench\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % key).encode()
+        for _ in range(n):
+            try:
+                s = socket.create_connection((ip, port), timeout=10)
+                s.sendall(req)
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    d = s.recv(4096)
+                    if not d:
+                        break
+                    buf += d
+                if not buf.startswith(b"HTTP/1.1 101"):
+                    s.close()
+                    self.fail += 1
+                    continue
+                s.setblocking(False)
+                self.socks.append(s)
+            except OSError:
+                self.fail += 1
+        self.interval = interval
+        self.th = threading.Thread(target=self._loop, daemon=True)
+        self.th.start()
+
+    def _loop(self):
+        ping = bytes([0x89, 0x80]) + os.urandom(4)  # マスク付きの空 Ping
+        while self.alive:
+            for s in self.socks:
+                try:
+                    s.send(ping)
+                except (OSError, BlockingIOError):
+                    pass
+                try:
+                    if s.recv(65536) == b"":
+                        self.dead.add(id(s))
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    self.dead.add(id(s))
+            time.sleep(self.interval)
+
+    def close(self):
+        self.alive = False
+        for s in self.socks:
+            try:
+                s.close()
+            except OSError:
+                pass
 
 
 class Ctl:
@@ -473,7 +536,7 @@ def cmd_drive(a):
         oha = found
     ver = subprocess.run([oha, "--version"], capture_output=True, text=True).stdout.strip()
     max_c = max(conns + [a.open_conns])
-    need = max_c * 2 + 256
+    need = max_c * 2 + a.ws_hold + 256
     try:
         import resource
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -510,7 +573,7 @@ def cmd_drive(a):
 
     def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
-        cmd = run_oha(oha, url, secs, c, rate, lf == "ka")
+        cmd = run_oha(oha, url, secs, c, rate, lf == "ka", headers=("Accept-Encoding: gzip",) if size == "compress" else ())
         s0 = snap_cpu()
         t0 = now_ms()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -534,6 +597,10 @@ def cmd_drive(a):
         return r
 
     for impl in impls:
+        holder = None
+        if a.ws_hold > 0:
+            holder = WsHolder(a.server_ip, a.port_base + IMPLS.index(impl), a.ws_hold)
+            emit("META", {"kind": "ws_hold", "impl": impl, "held": len(holder.socks), "failed": holder.fail})
         for size, lf in cells:
             print("[%s %s-%s]" % (impl, size, lf), file=sys.stderr, flush=True)
             by = {}
@@ -564,6 +631,10 @@ def cmd_drive(a):
                     if a.warmup > 0:
                         point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
                     point(impl, size, lf, "open", a.open_conns, rate, a.duration)
+        if holder is not None:
+            alive = sum(1 for s in holder.socks if id(s) not in holder.dead)
+            holder.close()
+            emit("META", {"kind": "ws_hold_done", "impl": impl, "sockets_at_end": alive})
     ctl.ask("BYE")
     emit("META", {"kind": "client_done", "finished_at": now_utc()})
     return 0
@@ -577,12 +648,19 @@ def cmd_build_info(a):
     root = Path(a.repo)
     with open(root / "Cargo.toml", "rb") as f:
         cargo = tomllib.load(f)
-    prof = (cargo.get("profile") or {})
-    rel, bc = prof.get("release") or {}, prof.get("bench-compare") or {}
-    merged = dict(rel)
-    merged.update({k: v for k, v in bc.items() if k != "inherits"})
+    s1 = bool(getattr(a, "s1", False))
+    if s1:
+        # S1 のスパイクは standalone で、自前の [profile.release] でビルドする（bench-compare ではない）。
+        with open(root / "benches/spikes/per-core/Cargo.toml", "rb") as f:
+            prof = tomllib.load(f).get("profile") or {}
+        merged = dict(prof.get("release") or {})
+    else:
+        prof = (cargo.get("profile") or {})
+        rel, bc = prof.get("release") or {}, prof.get("bench-compare") or {}
+        merged = dict(rel)
+        merged.update({k: v for k, v in bc.items() if k != "inherits"})
     lto = merged.get("lto", False)
-    profile = {"lto": "fat" if lto is True or lto == "fat" else str(lto), "codegen_units": merged.get("codegen-units", 16),
+    profile = {"name": "release" if s1 else "bench-compare", "lto": "fat" if lto is True or lto == "fat" else str(lto), "codegen_units": merged.get("codegen-units", 16),
                "opt_level": str(merged.get("opt-level", 3)), "panic": str(merged.get("panic", "unwind"))}
     ws_ver = cargo["workspace"]["package"]["version"]
     sha12 = a.commit[:12]
@@ -605,13 +683,16 @@ def cmd_build_info(a):
             "axum": ("crates/axum-ref（本リポジトリ）", "Cargo.lock", "axum %s" % lock_version(root / "Cargo.lock", "axum", "axum-ref")),
             "hyper": ("benches/refs/hyper-ref（本リポジトリ）", "benches/refs/Cargo.lock", "hyper %s" % lock_version(root / "benches/refs/Cargo.lock", "hyper", "hyper-ref")),
             "actix": ("benches/refs/actix-ref（本リポジトリ）", "benches/refs/Cargo.lock", "actix-web %s" % lock_version(root / "benches/refs/Cargo.lock", "actix-web", "actix-ref"))}
+    spike = ("benches/spikes/per-core（本リポジトリ、S1 のスパイク）", "benches/spikes/per-core/Cargo.lock", "per-core-spike+%s" % sha12)
+    for n in S1_IMPLS:
+        info[n] = spike
     impls = {}
     for kv in a.bins.split(","):
         n, _, path = kv.partition("=")
         src_s, lock, ver = info[n]
         e = {"version": ver, "source": src_s, "lock_path": lock, "lock_sha256": lgc.sha256_of(root / lock), "bin_sha256": lgc.sha256_of(path),
              "limits": {}, "limits_golden": {"status": "not_applicable", "reason": "参照実装は上流の既定設定のまま（#1080 の比較条件）。fandhe の golden は fandhe のみが対象"}}
-        if n == "fandhe":
+        if n == "fandhe" or n in S1_IMPLS:
             e["limits"] = limits
             e["limits_golden"] = {"status": "matched" if golden_ok else "mismatched",
                                   **({} if golden_ok else {"reason": "limits_golden テスト=%s、Server の設定呼び出し無し=%s" % (a.golden_test, setters_free)})}
@@ -741,9 +822,9 @@ def impl_targets(smeta, bmeta, commit):
         if not b:
             raise Fail("build.json に %s が無い" % n)
         lock = b["lock_sha256"]
-        out.append({"name": n, "kind": "fandhe" if n == "fandhe" else "reference", "version": str(b["version"]),
+        out.append({"name": n, "kind": "fandhe" if (n == "fandhe" or n in S1_IMPLS) else "reference", "version": str(b["version"]),
                     "source": b["source"], "lockfile": {"path": b["lock_path"], "sha256": lock},
-                    "build": {"profile": "bench-compare", "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),
+                    "build": {"profile": str(bmeta["profile"].get("name", "bench-compare")), "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),
                               "opt_level": str(bmeta["profile"]["opt_level"]), "panic": str(bmeta["profile"]["panic"]),
                               "rustflags": str(bmeta.get("rustflags", "")), "target_triple": str(bmeta.get("target_triple", "unknown"))},
                     "features": [], "limits": b.get("limits") or {},
@@ -1070,6 +1151,7 @@ def main(argv):
     d.add_argument("--runs", type=int, default=3)
     d.add_argument("--open-conns", type=int, default=256)
     d.add_argument("--open-runs", type=int, default=2)
+    d.add_argument("--ws-hold", type=int, default=0, help="各実装の計測中に保持する長時間 WebSocket 接続数（AC13、S1 の --ac13 サーバのみ）")
     d.add_argument("--perf-secs", type=int, default=8)
     d.add_argument("--wait-server", type=int, default=900)
     d.add_argument("--oha", default="oha")
@@ -1079,6 +1161,7 @@ def main(argv):
     b.add_argument("--commit", required=True)
     b.add_argument("--golden-test", choices=("pass", "fail", "skipped"), required=True)
     b.add_argument("--profile-dump", default="")
+    b.add_argument("--s1", action="store_true")
     b.add_argument("--out", required=True)
     a = sub.add_parser("assemble")
     a.add_argument("--run-dir", required=True)

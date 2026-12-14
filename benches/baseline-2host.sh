@@ -13,7 +13,7 @@ BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 PY="${BENCH_DIR}/lib/baseline_2host.py"
 OHA_VERSION="1.15.0"
-BUILD_DIR="${HOME}/baseline-build"
+BUILD_DIR="${BASELINE_BUILD_DIR:-${HOME}/baseline-build}"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -52,6 +52,41 @@ cmd_build() {
     python3 -I "${PY}" build-info --repo "${REPO_ROOT}" --bins "${bins}" --commit "$(git rev-parse HEAD)" --golden-test "${golden}" \
         --profile-dump "${BUILD_DIR}/build-profile.json" --out "${BUILD_DIR}/build.json"
     echo "build 完了（golden テスト: ${golden}）"
+}
+
+# build-s1: S1（イシュー #1100）のスパイク（benches/spikes/per-core）を 1 回ビルドし、基準 tokio・腕 a・腕 b の起動ラッパーを
+# 通常用（plain）と AC13 用（ac13）の 2 組で作る。ワーカ数は S1_WORKERS（既定 2、CPU 固定 1,2 と合わせる）。
+# 使い方: BASELINE_BUILD_DIR=~/s1-build/plain bash benches/baseline-2host.sh serve ...（ac13 も同様）
+cmd_build_s1() {
+    load_cargo_env
+    [ "$(uname -s)" = Linux ] || die_usage "build-s1 は Linux のサーバ VM で実行する"
+    local root="${HOME}/s1-build" w="${S1_WORKERS:-2}"
+    sudo apt-get install -y -qq "linux-tools-$(uname -r)" linux-tools-common >&2 || echo "警告: perf を導入できない" >&2
+    sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >&2 || echo "警告: perf 用の sysctl を設定できない" >&2
+    cd "${REPO_ROOT}"
+    local golden=pass
+    cargo test --locked -p fandhe-backend-core --test limits_golden >&2 || golden=fail
+    (cd benches/spikes/per-core && cargo build --release --locked >&2)
+    local bin="${REPO_ROOT}/benches/spikes/per-core/target/release/per-core-spike" mode arm name kv pin ac
+    [ -x "${bin}" ] || die_usage "per-core-spike が無い"
+    for mode in plain ac13; do
+        mkdir -p "${root}/${mode}"
+        local bins=""
+        ac=""; [ "${mode}" = ac13 ] && ac="--ac13"
+        for kv in tokio:baseline arm-a:a arm-b:b; do
+            name="${kv%%:*}"; arm="${kv#*:}"
+            pin="--pin"; [ "${arm}" = baseline ] && pin=""
+            cat >"${root}/${mode}/${name}" <<WRAP
+#!/usr/bin/env bash
+exec ${bin} --arm ${arm} --workers ${w} ${pin} ${ac} --count-requests "\${S1_COUNT:-off}" --stats-file "\${HOME}/s1-stats-${name}.json" --stats-interval-secs 1 --bind "\${BIND_ADDR}"
+WRAP
+            chmod +x "${root}/${mode}/${name}"
+            bins="${bins:+${bins},}${name}=${root}/${mode}/${name}"
+        done
+        echo "${bins}" >"${root}/${mode}/bins"
+        python3 -I "${PY}" build-info --s1 --repo "${REPO_ROOT}" --bins "${bins}" --commit "$(git rev-parse HEAD)" --golden-test "${golden}" --out "${root}/${mode}/build.json"
+    done
+    echo "build-s1 完了（golden テスト: ${golden}）"
 }
 
 cmd_serve() {
@@ -147,6 +182,7 @@ cmd_render() {
 
 case "${1:-}" in
     build) shift; cmd_build "$@" ;;
+    build-s1) shift; cmd_build_s1 "$@" ;;
     serve) shift; cmd_serve "$@" ;;
     drive) shift; cmd_drive "$@" ;;
     m5) shift; cmd_m5 "$@" ;;

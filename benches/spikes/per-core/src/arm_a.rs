@@ -7,10 +7,9 @@
 //! 待機する差分がある。README 参照）。
 
 use crate::cli::{Config, ConnLimit};
-use crate::handler::{BenchHandler, CountingHandler};
 use crate::limits::{ACCEPT_ERROR_BACKOFF_MS, LISTEN_BACKLOG, MAX_CONNECTIONS, per_worker_permits};
 use crate::stats::{ActiveGuard, WorkerStats};
-use fandhe_backend_core::{Server, handle_connection_with_peer_addr};
+use fandhe_backend_core::handle_connection_with_peer_addr;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -121,7 +120,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
         };
         let st = Arc::clone(&stats[id]);
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
-        let count = cfg.count_requests;
+        let count = (cfg.count_requests, cfg.ac13);
         let stop = arm.shutdown.subscribe();
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let t = std::thread::Builder::new()
@@ -164,7 +163,7 @@ async fn worker(
     socket: TcpSocket,
     permits: Arc<Semaphore>,
     st: Arc<WorkerStats>,
-    count: bool,
+    count: (bool, bool),
     ready: mpsc::Sender<io::Result<()>>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -177,11 +176,11 @@ async fn worker(
     };
     let _ = ready.send(Ok(()));
     // 上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を構造的に保つ）。
-    let server = Arc::new(if count {
-        Server::new().handler(CountingHandler::new(BenchHandler, Arc::clone(&st)))
-    } else {
-        Server::new().handler(BenchHandler)
-    });
+    let server = Arc::new(crate::handler::build_server(
+        count.1,
+        count.0,
+        Arc::clone(&st),
+    ));
     loop {
         // accept → permit の順。待機中の listener が共有枠を占有しないようにする。
         let accepted = tokio::select! {

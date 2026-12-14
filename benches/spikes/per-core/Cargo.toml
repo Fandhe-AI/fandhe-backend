@@ -16,7 +16,7 @@ license = "MIT OR Apache-2.0"
 lto = true
 
 [dependencies]
-fandhe-backend-core = { path = "../../../crates/core" }
+fandhe-backend-core = { path = "../../../crates/core", features = ["websocket", "compression"] }
 fandhe-backend-routes = { path = "../../../crates/routes" }
 fandhe-backend-http = { path = "../../../crates/http", features = ["net"] }
 tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros"] }

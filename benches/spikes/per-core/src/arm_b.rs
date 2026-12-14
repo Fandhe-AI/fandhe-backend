@@ -6,7 +6,6 @@
 //! どの失敗経路でも drop で回収される。満杯のワーカは飛ばし、全滅なら接続を閉じる。
 
 use crate::cli::{Config, Dispatch, WorkerRt};
-use crate::handler::{BenchHandler, CountingHandler};
 use crate::handoff::{AcceptorStats, HandoffStats};
 use crate::limits::{ACCEPT_ERROR_BACKOFF_MS, HANDOFF_CAPACITY, LISTEN_BACKLOG, MAX_CONNECTIONS};
 use crate::stats::{ActiveGuard, WorkerStats};
@@ -134,7 +133,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
         senders.push(tx);
         let (st, hs) = (Arc::clone(&stats[id]), Arc::clone(&handoff[id]));
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
-        let (count, rt_kind) = (cfg.count_requests, cfg.worker_rt);
+        let (count, rt_kind) = ((cfg.count_requests, cfg.ac13), cfg.worker_rt);
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let stop = threads.shutdown.subscribe();
         threads.handles.push(
@@ -209,18 +208,18 @@ fn run_worker(
     rx: tmpsc::Receiver<Msg>,
     st: Arc<WorkerStats>,
     hs: Arc<HandoffStats>,
-    count: bool,
+    count: (bool, bool),
     ready: Ready,
     stop: Stop,
 ) {
     let mut b = tokio::runtime::Builder::new_current_thread();
     b.enable_all();
     // 上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を構造的に保つ）。
-    let server = Arc::new(if count {
-        Server::new().handler(CountingHandler::new(BenchHandler, Arc::clone(&st)))
-    } else {
-        Server::new().handler(BenchHandler)
-    });
+    let server = Arc::new(crate::handler::build_server(
+        count.1,
+        count.0,
+        Arc::clone(&st),
+    ));
     match kind {
         WorkerRt::CurrentThread => match b.build() {
             Ok(rt) => {
