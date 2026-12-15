@@ -314,6 +314,15 @@ def perf_run(pid, secs, tag):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def close_ctl_conn(f, c):
+    """制御接続を閉じる。`makefile` のファイルオブジェクトがソケットを保持するため、両方を閉じないと対向に EOF が届かない。"""
+    for o in (f, c):
+        try:
+            o.close()
+        except OSError:
+            pass
+
+
 def cmd_serve(a):
     if not allowed_ip(a.bind):
         raise Fail("bind はプライベート IPv4（試験用に 127.0.0.1）のみ")
@@ -434,7 +443,7 @@ def cmd_serve(a):
                 except (OSError, ValueError):
                     pass
                 finally:
-                    c.close()
+                    close_ctl_conn(f, c)
 
         threading.Thread(target=ctl, daemon=True).start()
         end = time.time() + a.max_seconds

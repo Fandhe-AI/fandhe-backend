@@ -309,5 +309,20 @@ class CtlReconnect(unittest.TestCase):
         ls.close()
 
 
+class CtlClose(unittest.TestCase):
+    def test_closing_both_file_and_socket_delivers_eof_to_the_peer(self):
+        import socket
+        a, peer = socket.socketpair()
+        f = a.makefile("rw", encoding="utf-8", newline="\n")
+        a.close()  # 修正前の挙動: makefile が保持するためソケットは閉じず、対向に EOF が届かない
+        with self.assertRaises(socket.timeout):
+            peer.settimeout(0.3)
+            peer.recv(1)
+        b.close_ctl_conn(f, a)
+        peer.settimeout(5)
+        self.assertEqual(peer.recv(1), b"")
+        peer.close()
+
+
 if __name__ == "__main__":
     unittest.main()
