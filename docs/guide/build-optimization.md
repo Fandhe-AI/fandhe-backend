@@ -12,9 +12,9 @@ BOLT とアロケータの扱いをまとめます。**効果の小さい項目�
 | 項目 | 推奨 | 効果 | 代償 | 出典 |
 |------|------|------|------|------|
 | LTO fat・`codegen-units = 1` | 推奨（`templates/app` に入っている） | 未測定 | ビルド時間の増加 | なし（未測定） |
-| PGO | 任意 | CPU/req が最大で約 1.5% 減（PGO 単独）。確定とは言えない小ささ | 学習手順、profdata の保管、rustc 更新ごとの採り直し | `benches/reports/issue1139-pgo-bolt.md` |
+| PGO | 任意 | CPU/req が最大で約 1.5% 減（PGO 単独）。確定とは言えない小ささ | 学習手順、profdata の保管、rustc 更新ごとの採り直し | [issue1139-pgo-bolt.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md) |
 | BOLT | 非推奨 | 単独では効果を確定できない | ファイルサイズ 4.4 倍、再現に実行時パスの固定が要る | 同上 |
-| アロケータ（mimalloc・jemalloc） | 任意 | 大きい応答でのみ CPU/req が 7〜9% 減。小さい応答は差を検出できない | RSS 増、unsafe と C 本体の増分、バイナリサイズ増 | `benches/reports/issue1140-allocator.md` |
+| アロケータ（mimalloc・jemalloc） | 任意 | 大きい応答でのみ CPU/req が 7〜9% 減。小さい応答は差を検出できない | RSS 増、unsafe と C 本体の増分、バイナリサイズ増 | [issue1140-allocator.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md) |
 
 ## 推奨ビルド設定
 
@@ -29,9 +29,10 @@ codegen-units = 1
 - `lto = "fat"` はクレート間をまたぐ最適化（インライン化など）を有効にします。`codegen-units = 1` は
   コード生成を単一の単位にして最適化の機会を増やします。代償はリンク時間とビルド時間の増加です
 - **この 2 つ自体の効果は測っていません。** 出典の PGO・アロケータの計測は
-  `bench-compare` profile（LTO fat・`codegen-units = 1`）で行っています。受け入れ判定
-  （`bench-accept.sh`）は `cargo build --release` でビルドしており設定が異なるため、数値を再現・比較する
-  ときは対象の計測がどちらの設定かをそろえてください
+  `bench-compare` profile（LTO fat・`codegen-units = 1`）で行っています。リポジトリ直下の
+  `[profile.release]`（受け入れ判定 `bench-accept.sh` が使う）は `lto = true`（fat と同じ）で、
+  `codegen-units` だけが既定（16）のままです。数値を再現・比較するときは、対象の計測がどちらの設定かを
+  そろえてください
 - `opt-level` は release 既定（3）のままで構いません
 - **`panic = "abort"` にしないでください。** コアは診断シンクなど利用側コードの panic を
   `catch_unwind` で境界内に留めます。`abort` では捕捉できず、1 件の panic でプロセス全体が落ちます。
@@ -76,6 +77,7 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
 
    ```bash
    PORT=3000 ./target/$HOST/release/fandhe-backend-template-app &
+   APP_PID=$!
    until curl -s -o /dev/null http://127.0.0.1:3000/todos; do sleep 0.1; done
    for i in $(seq 1 300); do
      curl -s -X POST http://127.0.0.1:3000/todos -d '{"title":"t"}' >/dev/null
@@ -88,8 +90,11 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
    SIGINT（Ctrl+C）で `run_until` を抜けて終了します。SIGKILL や、テンプレートが処理しない SIGTERM では
    書かれません。自分のアプリで SIGTERM を使うなら、`run_until` に SIGTERM の待機を渡してください。
 
+   終了を待ってから次へ進みます（書き出しの完了前に統合すると、プロファイルが欠けます）。
+
    ```bash
-   kill -INT %1   # または `fg` で前面に戻してから Ctrl+C
+   kill -INT "$APP_PID"
+   wait "$APP_PID"
    ```
 
 5. プロファイルを統合します。
@@ -98,8 +103,10 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
    "$PROFDATA" merge -o "$PGO_DIR/merged.profdata" "$PGO_DIR"
    ```
 
-6. プロファイルを使って再ビルドします。`-pgo-warn-missing-function` は、プロファイルが使われなかった
-   関数を警告で知らせます（`main` の `lang_start` など数件は出ます。大量に出る場合は学習が合っていません）。
+6. プロファイルを使って再ビルドします。`-pgo-warn-missing-function` は、プロファイルに記録のない関数を
+   警告で知らせます。`templates/app` を上の学習負荷で試すと約 200 件出ました（rustc 1.100.1・macOS
+   aarch64。大半は学習で通らない OpenAPI 配信やエラー経路の関数）。件数は学習の範囲と依存の構成で
+   変わるため、件数ではなく、本番で重い経路の関数（自分のハンドラなど）が警告に含まれていないかを見てください。
 
    ```bash
    RUSTFLAGS="-Cprofile-use=$PGO_DIR/merged.profdata -Cllvm-args=-pgo-warn-missing-function" \
@@ -116,7 +123,7 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
 - rustc を更新したら採り直してください。古い profdata は黙って効かなくなることがあります
 - コードを変えた関数のプロファイルは使われません。コードが大きく変わったら採り直します
 
-出典: `benches/reports/issue1139-pgo-bolt.md`
+出典: [`benches/reports/issue1139-pgo-bolt.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md)
 
 ## BOLT は非推奨
 
@@ -129,19 +136,25 @@ BOLT（リンク後のバイナリのレイアウト最適化）は手順を載�
 - 署名・来歴の対象は BOLT 後のバイナリにする必要があります。Linux の ELF 専用で、`--emit-relocs` 付きの
   リンクが前提です。BOLT のツールの入手経路も来歴の入力になります
 
-試す場合は `benches/reports/issue1139-pgo-bolt.md` と計測スクリプト `benches/pgo-bolt.sh` を参照してください。
+試す場合は [`benches/reports/issue1139-pgo-bolt.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md) と計測スクリプト
+[`benches/pgo-bolt.sh`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/pgo-bolt.sh) を参照してください。
 
 ## アロケータの選択肢
 
 フレームワークは、アロケータを既定の依存に入れません（依存と unsafe を増やさないため）。使いたい場合は
-自分の `Cargo.toml` に依存を足し、`main.rs` で `#[global_allocator]` を 1 行書きます。
+自分の `Cargo.toml` に依存を足し、`main.rs` で `#[global_allocator]` を書きます。どちらか一方だけです
+（`#[global_allocator]` はバイナリ全体で 1 つ）。
+
+mimalloc（`Cargo.toml` に `mimalloc = "0.1"`）:
 
 ```rust,ignore
-// mimalloc
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
 
-// jemalloc（tikv-jemallocator）
+jemalloc（`Cargo.toml` に `tikv-jemallocator = "0.8"`）:
+
+```rust,ignore
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 ```
@@ -168,9 +181,10 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 計測した版は mimalloc 0.1.52、tikv-jemallocator 0.8.0（既定設定、チューニングなし）で、条件はワーカ 2・
 固定 CPU 2・接続 256 の 1 点です。コア数が多い環境や実アプリのアロケーション傾向では未確認です。
 
-出典: `benches/reports/issue1140-allocator.md`
+出典: [`benches/reports/issue1140-allocator.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)
 
 ## 関連
 
 - テンプレート: [`templates/app/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/templates/app)
-- 数値の出典（測定条件・限界を含む）: `benches/reports/issue1139-pgo-bolt.md`・`benches/reports/issue1140-allocator.md`
+- 数値の出典（測定条件・限界を含む）: [`benches/reports/issue1139-pgo-bolt.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md)・
+  [`benches/reports/issue1140-allocator.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)
