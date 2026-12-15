@@ -168,6 +168,7 @@ fn ac13_slow_waits_and_returns_ok() {
     let (head, body) = get_bytes(run.local_addr, "/slow", "");
     assert!(t0.elapsed() >= std::time::Duration::from_millis(25));
     assert!(head.starts_with("http/1.1 200 ok"), "{head}");
+    assert_eq!(header(&head, "content-type"), None, "{head}");
     assert_eq!(header(&head, "content-length"), Some("2"), "{head}");
     assert_eq!(body, b"OK");
 }
