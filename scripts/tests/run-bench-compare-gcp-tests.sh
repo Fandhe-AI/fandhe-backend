@@ -40,7 +40,7 @@ cat >"${TMP}/run.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "run.sh $*" >>"${T_LOG}"
 case "$1" in
-  create) : >"${T_STATE}"; echo "$BENCH_RUN_ID" ;;
+  create) : >"${T_STATE}"; echo "single_vm=${BENCH_GCP_SINGLE_VM:-}" >>"${T_LOG}"; echo "$BENCH_RUN_ID" ;;
   status)
     [[ "${T_STATUS:-}" != hang ]] || sleep 300
     case "${T_STATUS:-done}" in
@@ -52,7 +52,7 @@ case "$1" in
     cp -R "${T_FIX}" "${T_TARDIR}/" 2>/dev/null
     [[ "${T_TAINT:-0}" != 1 ]] || echo "/home/someone/x" >>"${T_TARDIR}/compare-out/compare.md"
     tar -C "${T_TARDIR}" -cf "$4" compare-out ;;
-  destroy) rm -f "${T_STATE}"; [[ "${T_FAIL_AFTER_DESTROY:-0}" != 1 ]] || : >"${T_LISTFAIL}" ;;
+  destroy) [[ "${T_DESTROY_HANG:-0}" != 1 ]] || sleep 300; rm -f "${T_STATE}"; [[ "${T_FAIL_AFTER_DESTROY:-0}" != 1 ]] || : >"${T_LISTFAIL}" ;;
   verify-clean) [[ ! -e "${T_STATE}" ]] || exit 1 ;;
 esac
 exit 0
@@ -92,6 +92,7 @@ order() { # <name> <先> <後>: 先のパターンが後より前に現れる
 run_case ok T_STATUS=done
 check "成功: 終了コード 0" test "$(rc_of ok)" = 0
 check "成功: destroy -> verify-clean の順に呼ぶ" order ok "run.sh destroy" "run.sh verify-clean"
+check "成功: クライアント VM を作らない（BENCH_GCP_SINGLE_VM=1 を run.sh へ渡す）" grep -q "single_vm=1" "${TMP}/ok.log"
 check "成功: NAT・Router を作り、消す" bash -c "grep -q 'routers nats create bench-nat' '${TMP}/ok.log' && grep -q 'routers delete bench-router' '${TMP}/ok.log'"
 check "成功: NAT 削除 -> Router 削除の順" order ok "nats delete bench-nat" "routers delete bench-router"
 check "成功: 5 種（instances/disks/addresses/resource-policies/routers）を list で確認する" bash -c "for k in instances disks addresses resource-policies routers; do grep -q \"compute \$k list\" '${TMP}/ok.log' || exit 1; done"
@@ -122,6 +123,9 @@ check "SIGINT: NAT・Router も消す" bash -c "grep -q 'routers delete bench-ro
 run_case dl T_STATUS=running BENCH_COMPARE_DEADLINE_SEC=3
 check "期限切れ: 非 0" test "$(rc_of dl)" != 0
 check "期限切れ: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.sh destroy' '${TMP}/dl.log' && grep -q 'run.sh verify-clean' '${TMP}/dl.log'"
+
+run_case ch T_STATUS=done T_DESTROY_HANG=1 BENCH_COMPARE_CLEANUP_TIMEOUT_SEC=2
+check "destroy が停止: 上限で打ち切り、NAT・Router 削除と残存確認へ進み、非 0" bash -c "[ \"\$(cat '${TMP}/ch.rc')\" != 0 ] && grep -q 'routers delete bench-router' '${TMP}/ch.log' && grep -q 'run.sh verify-clean' '${TMP}/ch.log'"
 
 run_case lf T_STATUS=done T_FAIL_AFTER_DESTROY=1
 run_case hg T_STATUS=hang BENCH_COMPARE_DEADLINE_SEC=4

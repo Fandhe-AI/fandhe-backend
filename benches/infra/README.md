@@ -34,6 +34,7 @@ Terraform は使わず、`gcloud` だけで動きます。
 | `BENCH_GCP_IMAGE_FAMILY` / `BENCH_GCP_IMAGE_PROJECT` | `ubuntu-2404-lts-amd64` / `ubuntu-os-cloud` | |
 | `BENCH_GCP_NETWORK` / `BENCH_GCP_SUBNET` | `default` | |
 | `BENCH_GCP_EXTERNAL_IP` | `ephemeral` | `none` で `--no-address` |
+| `BENCH_GCP_SINGLE_VM` | `0` | `1` で `create` がサーバ VM だけを作る（クライアント不要の用途。近接配置とは併用不可。費用見積もりもサーバ分のみ） |
 | `BENCH_GCP_COMPACT_PLACEMENT` | `0` | `1` で近接配置ポリシー（下記） |
 | `BENCH_GCP_MAX_RUN_DURATION` | `4h` | VM 自身の上限（`^[0-9]+[hm]$`） |
 | `BENCH_RUN_TIMEOUT` | `210m` | 手元の計測期限。上の値より短く |
@@ -184,6 +185,7 @@ bash benches/infra/compare-gcp.sh             # 本番（既定の RUNS=5・DURA
    `list` の失敗は「残っている」として扱い、非 0 で終了する。開始前に残りがあれば他の資源に触れず止まる
 5. 月 50 USD の予算アラートは `budget-alert` サブコマンド（上記。請求先アカウントの権限が要る）
 
+`compare-gcp.sh` は `BENCH_GCP_SINGLE_VM=1` で create するため、クライアント VM は作らない（server と oha を同一 VM で動かす用途のため）。
 NAT・Router は `BENCH_GCP_EXTERNAL_IP=none` のとき既定で今回の実行用に作って消す（`BENCH_COMPARE_NAT=0` で作らない）。
 オフラインのセルフテスト（偽の gcloud・偽の run.sh で上の 4 経路と確認失敗・匿名化検査を確認）: `bash scripts/tests/run-bench-compare-gcp-tests.sh`。
 

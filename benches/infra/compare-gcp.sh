@@ -59,6 +59,7 @@ DEADLINE_MIN="${BENCH_COMPARE_DEADLINE_MIN:-170}"
 HIST_BASE="${BENCH_COMPARE_HISTORY_DIR:-$REPO_ROOT/benches/reports/data/compare-gcp}" # 後者の上書きはセルフテスト用
 NET="${BENCH_GCP_NETWORK:-default}"
 export BENCH_GCP_MAX_RUN_DURATION="${BENCH_GCP_MAX_RUN_DURATION:-3h}" # 必ず短い上限寿命を付ける（run.sh の既定 4h より短く）
+export BENCH_GCP_SINGLE_VM=1 # server と oha を同一 VM で動かすため、クライアント VM は作らない
 export BENCH_RUN_TIMEOUT="${BENCH_RUN_TIMEOUT:-165m}"
 [[ "$RAW_BASE" == /* && "$RAW_BASE" != *..* ]] || die 2 "BENCH_COMPARE_RAW_DIR は .. を含まない絶対パスにしてください"
 # シンボリックリンク経由の脱出を防ぐため、実パスへ正規化してから、リポジトリ自体・配下の両方を拒否する
@@ -104,8 +105,17 @@ NAT_MINE=0
 ROUTER_MINE=0
 DONE=0
 
+# 時間上限（強制終了つき）を付ける外部コマンドの実行。後始末の 1 つが止まっても、後続の削除と確認へ進むため。
+# timeout が無ければ作成前に拒否する（後始末に上限を付けられない環境では始めない）
+if command -v timeout >/dev/null 2>&1; then TMO=timeout; elif command -v gtimeout >/dev/null 2>&1; then TMO=gtimeout; else TMO=""; fi
+[[ -n "$TMO" || "${BENCH_COMPARE_TEST_NO_TIMEOUT_OK:-0}" == 1 ]] || die 2 "timeout（coreutils）が必要です"
+CLEAN_TMO="${BENCH_COMPARE_CLEANUP_TIMEOUT_SEC:-600}" # 後始末の各コマンドの上限（セルフテストは短く上書き）
+[[ "$CLEAN_TMO" =~ ^[1-9][0-9]{0,4}$ ]] || die 2 "後始末の上限秒が不正です"
 gc() { gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
 infra() { bash "$RUN_SH" "$@"; }
+# 後始末用: 上限（30 秒の猶予後に KILL）つきで実行する
+cgc() { "$TMO" --kill-after=30 "$CLEAN_TMO" gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
+cinfra() { "$TMO" --kill-after=30 "$CLEAN_TMO" bash "$RUN_SH" "$@"; }
 
 # 匿名化した履歴（リポジトリ内）を置く。許可リストの JSON・Markdown だけを、秘密情報の検査を通ってから置く
 # 引数: <回収物のディレクトリ（compare-out の中身）>
@@ -166,17 +176,17 @@ fi
 # ルータ・近接配置ポリシーが 0 件であることを確かめる。list の失敗は「残っている」として扱う。
 verify_zero() {
   local bad=0 out kind
-  infra verify-clean "$RUN_ID" || bad=1
-  infra verify-clean --all || bad=1
+  cinfra verify-clean "$RUN_ID" || bad=1
+  cinfra verify-clean --all || bad=1
   for kind in instances disks addresses resource-policies routers; do
     if [[ "$kind" == addresses ]]; then
-      out="$(gc compute addresses list --filter='NOT purpose=NAT_AUTO' --format='value(name)' 2>/dev/null)" || {
+      out="$(cgc compute addresses list --filter='NOT purpose=NAT_AUTO' --format='value(name)' 2>/dev/null)" || {
         log "確認に失敗しました（${kind}）。残存ありとして扱います"
         bad=1
         continue
       }
     else
-      out="$(gc compute "$kind" list --format='value(name)' 2>/dev/null)" || {
+      out="$(cgc compute "$kind" list --format='value(name)' 2>/dev/null)" || {
         log "確認に失敗しました（${kind}）。残存ありとして扱います"
         bad=1
         continue
@@ -201,16 +211,16 @@ cleanup() {
   if [[ -n "${CREATED:-}" ]]; then
     # 失敗時も、消す前に VM 上のログを時間上限付きで回収する
     if ((rc != 0)) && [[ ! -s "$WORK/out.log" ]]; then
-      timeout 120 bash "$RUN_SH" exec "$RUN_ID" -- bash -c 'tail -n 300 ~/detached/compare/out.log' >"$WORK/out.log" 2>/dev/null
+      "$TMO" --kill-after=30 120 bash "$RUN_SH" exec "$RUN_ID" -- bash -c 'tail -n 300 ~/detached/compare/out.log' >"$WORK/out.log" 2>/dev/null
       if [[ -s "$WORK/out.log" ]]; then
         mkdir -p "$RAW_BASE/failed-$STAMP-$$" && cp "$WORK/out.log" "$RAW_BASE/failed-$STAMP-$$/out.log"
         log "失敗時の out.log を保存しました: $RAW_BASE/failed-$STAMP-$$/out.log"
       fi
     fi
-    infra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+    cinfra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
   fi
-  ((NAT_MINE)) && { gc compute routers nats delete bench-nat --router bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
-  ((ROUTER_MINE)) && { gc compute routers delete bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
+  ((NAT_MINE)) && { cgc compute routers nats delete bench-nat --router bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
+  ((ROUTER_MINE)) && { cgc compute routers delete bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
   if verify_zero; then
     log "残存資源 0 件を確認しました"
   else
@@ -234,10 +244,11 @@ trap cleanup EXIT
   wait "$spid"
   printf '[compare-gcp] 手元の期限（%s 秒）に達しました。中断して後始末へ移ります\n' "$DEADLINE_SEC" >&2
   # bash は前面の子プロセスが終わるまで trap を実行しないため、止まっている子孫（ssh 等。自分自身を除く）を先に止める
+  me=$BASHPID # コマンド置換の外で保持する（置換内の BASHPID は別の値になる）
   tree() {
     local c
     for c in $(pgrep -P "$1" 2>/dev/null); do
-      [[ "$c" == "$BASHPID" ]] && continue
+      [[ "$c" == "$me" ]] && continue
       tree "$c"
       echo "$c"
     done

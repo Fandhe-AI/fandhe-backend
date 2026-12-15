@@ -121,6 +121,11 @@ runner bash "${RUN}" create >/dev/null 2>&1
 check "create 成功" test $? -eq 0
 check "create: instances create が 2 回" test "$(grep -c 'instances create' "${LOG}")" -eq 2
 
+reset
+runner BENCH_GCP_SINGLE_VM=1 bash "${RUN}" create >/dev/null 2>&1
+check "BENCH_GCP_SINGLE_VM=1: instances create は 1 回（server のみ）" bash -c "[ \"\$(grep -c 'instances create' '${LOG}')\" -eq 1 ] && grep -q 'instances create fandhe-bench-rtest-server' '${LOG}'"
+rej "SINGLE_VM と近接配置の併用" BENCH_GCP_SINGLE_VM=1 BENCH_GCP_COMPACT_PLACEMENT=1
+
 # --- 単独 create の失敗時後始末・run-id の事前出力 ---
 reset
 out="$(runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" create 2>/dev/null)"
