@@ -26,6 +26,7 @@ echo '{}' >"${FIX}/env-manifest.json"
 echo '{"binaries":[{"name":"axum-ref","path":"target/bench-compare/axum-ref"}]}' >"${FIX}/build-profile.json"
 echo '{"oha":"oha 1.15.0"}' >"${FIX}/job-config.json"
 echo '# 比較表' >"${FIX}/compare.md"
+echo '{"schema":"bench-compare-gcp/v1","date_utc":"20260101","git_sha":"0123456789abcdef0123456789abcdef01234567","machine":"c3-standard-8"}' >"${FIX}/run-config.json"
 
 cat >"${BIN}/gcloud" <<'STUB'
 #!/usr/bin/env bash
@@ -135,6 +136,17 @@ check "開始前の残存: 非 0 で create しない" bash -c "[ $? -ne 0 ] || 
 check "リポジトリ内の回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${ROOT}/benches/x' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
 check "成功: 履歴の footprint はバイナリの絶対パスをリポジトリ相対へ置き換える" bash -c "grep -q '\"target/bench-compare/axum-ref\"' '${TMP}'/ok.hist/*/results/axum-footprint.json"
 check "--publish-from: 回収済みの未加工から履歴だけを置く（gcloud を呼ばない）" bash -c "rm -f '${TMP}/pf.log'; T_LOG='${TMP}/pf.log' BENCH_COMPARE_HISTORY_DIR='${TMP}/pf.hist' bash '${WRAP}' --publish-from='${FIX}' >/dev/null 2>&1 && ls '${TMP}'/pf.hist/*/run-config.json >/dev/null && [ ! -e '${TMP}/pf.log' ]"
+ln -s "${ROOT}/benches" "${TMP}/linkout"
+check "シンボリックリンク経由でリポジトリ内を指す回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${TMP}/linkout' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "--publish-from: 保存先と run-config は回収物のメタデータ（日付・SHA）を使う" bash -c "[ -f '${TMP}'/pf.hist/20260101-0123456789ab/run-config.json ]"
+check "リポジトリのルート自体の回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${ROOT}' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "拒否した回収先ディレクトリを残さない" bash -c "[ ! -e '${ROOT}/benches/x' ]"
+# 匿名化の grep が実行エラー（終了コード 2）になったら、履歴を置かず失敗する（fail-closed）
+mkdir -p "${TMP}/grepbin"
+REAL_GREP="$(command -v grep)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" -rEq "*) exit 2 ;; esac\nexec %s "$@"\n' "${REAL_GREP}" >"${TMP}/grepbin/grep"
+chmod +x "${TMP}/grepbin/grep"
+check "検査 grep の実行エラー: 履歴を置かず非 0" bash -c "PATH='${TMP}/grepbin':\$PATH BENCH_COMPARE_HISTORY_DIR='${TMP}/ge.hist' bash '${WRAP}' --publish-from='${FIX}' >/dev/null 2>&1; rc=\$?; [ \$rc -ne 0 ] && [ ! -e '${TMP}/ge.hist' ]"
 check "dry-run は gcloud を呼ばない" bash -c "T_LOG='${TMP}/dry.log' T_LISTFAIL=x bash '${WRAP}' --dry-run >/dev/null 2>&1; [ ! -e '${TMP}/dry.log' ]"
 
 echo "合計: PASS=${PASS} FAIL=${FAIL}"
