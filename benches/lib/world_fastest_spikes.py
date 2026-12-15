@@ -959,7 +959,7 @@ def render_s1(s1):
     t_rps, go = mde["t"]["rps"], mde["go_threshold_rps"]
     L = [f"## S1 {esc(s1['title'])}", ""]
     c = s1["conclusion"]
-    L += ["### 結論", "", f"- 判定: **{esc(c['label'])}**（総合判定コード `{c['decision']}`）", f"- {esc(c['note'])}"]
+    L += ["### 結論", "", f"- 判定: **{esc(c['label'])}**（総合判定コード `{esc(c['decision'])}`）", f"- {esc(c['note'])}"]
     L += [f"- Go 条件: M1 の RPS が基準比で T の {mde['go_factor']} 倍（{pct(go)}）以上（接続寿命ごと）かつ AC13 の 4 条件で悪化なし。T = {pct(t_rps)}（MDE、別の VM 組の A/A）", ""]
     L += table(["腕", "M1 が全寿命で Go 閾値以上", "AC13 で悪化なし", "Go"], [[ARM_LABEL[k], yn(c["arms"][k]["m1_meets_go_all_lifetimes"]), yn(c["arms"][k]["ac13_no_regression"]), yn(c["arms"][k]["go"])] for k in ("arm-a", "arm-b")])
     L += ["", "### 構成", ""]
@@ -1017,7 +1017,7 @@ def render_s1(s1):
     env = s1["provenance"]["environment"]
     L += ["", "環境マニフェストの要約（S1・#1100）:", ""]
     L += table(["役割", "CPU", "カーネル", "NIC"], [["サーバ", env["server"]["cpu_model"], env["server"]["kernel"], env["server"]["nic"]], ["負荷生成", env["loadgen"]["cpu_model"], env["loadgen"]["kernel"], env["loadgen"]["nic"]]])
-    L += ["", f"MDE の出典: {s1['mde']['source']['file']}（sha256 {short(s1['mde']['source']['sha256'])}）。{esc(s1['mde']['note'])}。", ""]
+    L += ["", f"MDE の出典: {esc(s1['mde']['source']['file'])}（sha256 {short(s1['mde']['source']['sha256'])}）。{esc(s1['mde']['note'])}。", ""]
     L += ["### 引用しなかった計測", ""] + [f"- {esc(x['what'])}: {esc(x['reason'])}" for x in s1["not_cited"]]
     L += ["", "### 限界", ""] + [f"- {esc(x)}" for x in s1["limitations"]]
     L += ["", "### 出典", ""] + table(["パス", "sha256"], [[x["path"], x["sha256"]] for x in s1["sources"]])

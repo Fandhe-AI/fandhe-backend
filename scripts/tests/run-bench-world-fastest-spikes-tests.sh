@@ -265,7 +265,7 @@ expect_rc 1 "S1: #1097 の結論表の行が消えると拒否" py build-s1 --ro
 fs1 p8 json issue1100/compress.json '[p.update(conn_errors=1) for c in d["cases"] if c["id"]=="m1-arm-a-compress-ka" for p in c["sweep"] if p["connections"]==256]'
 expect_rc 1 "S1: c=256 の点にエラーがあると拒否" py build-s1 --root "${TMP}/p8"
 fs1 p9 json issue1100/main.json '[c["result"].update(achieved_rate_rps=1.0) for c in d["cases"] if c["id"]=="m1p-arm-a-small-ka-f90"]'
-check "S1: M1' の達成率 97% 未満の点は載らない" bash -c 'python3 -E "$1" build-s1 --root "$2" | python3 -E -c "
+check "S1: M1' の達成率 98% 未満の点は載らない" bash -c 'python3 -E "$1" build-s1 --root "$2" | python3 -E -c "
 import json,sys
 rows=json.load(sys.stdin)[\"spikes\"][\"s1\"][\"m1p\"][\"rows\"]
 sys.exit(1 if any(r[\"impl\"]==\"arm-a\" and r[\"lifetime\"]==\"keep_alive\" and r[\"load_fraction\"]==0.9 for r in rows) else 0)"' _ "${PY}" "${TMP}/p9"
