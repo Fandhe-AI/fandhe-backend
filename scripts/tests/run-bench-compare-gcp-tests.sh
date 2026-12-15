@@ -63,7 +63,10 @@ export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b BENCH_G
 export BENCH_COMPARE_RUN_SH="${TMP}/run.sh" BENCH_COMPARE_TEST_SKIP_PUSH_CHECK=1
 BENCH_GIT_REF="$(git -C "${ROOT}" rev-parse HEAD)"
 export BENCH_COMPARE_BOOT_SEC=0 BENCH_COMPARE_POLL_SEC=1 BENCH_GIT_REF
-export T_FIX="${FIX}" T_TARDIR="${TMP}/tardir"
+# VM の実際の回収物には run-config.json が無い（ラッパーが回収後に未加工側へ書く）ため、tar 用はそれを除いた複製を使う
+rm -rf "${TMP}/fixvm" && cp -R "${TMP}/fix" "${TMP}/fixvm" && rm -f "${TMP}/fixvm/compare-out/run-config.json"
+jq --arg c "${BENCH_GIT_REF}" '.git.commit = $c' "${TMP}/fixvm/compare-out/build-profile.json" >"${TMP}/bp.tmp" && mv "${TMP}/bp.tmp" "${TMP}/fixvm/compare-out/build-profile.json"
+export T_FIX="${TMP}/fixvm/compare-out" T_TARDIR="${TMP}/tardir"
 
 # 1 試行を実行する。引数: <名前> [環境変数 ...]。rc は ${TMP}/rc、ログは ${TMP}/calls.log
 run_case() {

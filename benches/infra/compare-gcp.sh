@@ -293,5 +293,5 @@ log "未加工の回収物を保存しました: $RAW"
 # VM 上の実行ログも未加工側にだけ残す（ホームのパスを含むためリポジトリには置かない）
 infra exec "$RUN_ID" -- bash -c 'cat ~/detached/compare/out.log' >"$RAW/job.log" 2>/dev/null || log "警告: 実行ログを回収できません"
 
-if ((HISTORY)); then publish_history "$WORK/x/compare-out"; fi
+if ((HISTORY)); then publish_history "$RAW"; fi
 log "計測は成功しました。後始末へ進みます"
