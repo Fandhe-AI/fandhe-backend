@@ -164,6 +164,9 @@ fandhe-backend/
 │   │   │                            # unsafe 方針との衝突と ADR-4 の要否・選択肢ごとの費用リスクと推奨
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
 │   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
+│   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案（イシュー #1093）。M1〜M5 の定義・
+│   │   │                            # 飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値（選択肢と推奨案）・
+│   │   │                            # 退行予算。ベースライン（#1091）と A/A（#1090）の数値が根拠。未承認（承認は #1094）
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
