@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# bench-alarm-issue.sh: 退行検知の警報を、人を呼ばない issue として起票する（層 3・4 の共通部品）。
+# - 使い方:
+#     --layer 3 --verdict FAIL|BLOCKED|INCONCLUSIVE|BUDGET --indicator <指標> --verdict-file <verdict.json> [--entry <履歴名>] [--apply]
+#     --layer 3|4 --verdict BLOCKED --indicator <指標> --reason <理由コード> [--apply]   （verdict.json が無いときの BLOCKED）
+#     --layer 3|4 --verdict BLOCKED --indicator <指標> --recover [--apply]                （BLOCKED の回復コメント）
+# - 本文は固定の文面と、検証した値（判定・理由コード・commit SHA・セル・指標名・数値・履歴名）だけから組み立てる。
+#   手書きの自由文（本文ファイル・detail 欄）は受け付けない。指標名も既知の一覧に限る
+# - 既定は表示のみ（dry-run）。`--apply` のときだけ gh を書き込みで呼ぶ
+# - 抑止キー: タイトル `[層N/判定] 指標` の完全一致。open の同名 issue があれば新規起票せずコメントで追記する
+# - メンション・assignee・外部通知は付けない。組み立てた本文にも識別子の検査をかける（多層防御）
+# - 検索に失敗したら起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
+# - 終了コード: 0 成功 / 1 gh の失敗 / 2 入力・前提エラー
+# - テスト用: BENCH_ALARM_GH（gh の差し替え）
+set -euo pipefail
+
+GH="${BENCH_ALARM_GH:-gh}"
+LABEL="bench-regression"
+# 指標名の一覧（タイトルに入るので自由入力にしない）。層 3 は判定器の既定セル、層 4 はスイープ
+INDICATORS=("M1 small keep-alive c256" "sweep M1-M5")
+REASONS="unavailable build_failed env_drift loadgen_limit unsaturated mde_stale insufficient_history"
+die() {
+    echo "[bench-alarm-issue] エラー: $2" >&2
+    exit "$1"
+}
+
+layer="" verdict="" indicator="" vfile="" entry="" reason="" apply=0 recover=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --apply) apply=1; shift ;;
+        --recover) recover=1; shift ;;
+        --layer | --verdict | --indicator | --verdict-file | --entry | --reason)
+            [ "$#" -ge 2 ] || die 2 "$1 には値が必要"
+            case "$1" in
+                --layer) layer="$2" ;; --verdict) verdict="$2" ;; --indicator) indicator="$2" ;;
+                --verdict-file) vfile="$2" ;; --entry) entry="$2" ;; --reason) reason="$2" ;;
+            esac
+            shift 2
+            ;;
+        *) die 2 "不明な引数 $1" ;;
+    esac
+done
+[[ "${layer}" =~ ^[34]$ ]] || die 2 "--layer は 3 か 4（層 2 は bench-schedule.yml の idempotent-issue が起票する）"
+case "${verdict}" in FAIL | BLOCKED | INCONCLUSIVE | BUDGET) ;; *) die 2 "--verdict は FAIL|BLOCKED|INCONCLUSIVE|BUDGET" ;; esac
+ok_ind=0
+for i in "${INDICATORS[@]}"; do [ "${indicator}" != "${i}" ] || ok_ind=1; done
+[ "${ok_ind}" = 1 ] || die 2 "--indicator は既知の指標名に限る（$(printf '"%s" ' "${INDICATORS[@]}")）"
+[ -z "${entry}" ] || [[ "${entry}" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}(-[0-9]+)?$ ]] || die 2 "--entry は履歴エントリ名の形式に限る"
+modes=$(( recover + (${#vfile} > 0 ? 1 : 0) + (${#reason} > 0 ? 1 : 0) ))
+[ "${modes}" = 1 ] || die 2 "--verdict-file・--reason・--recover のどれか 1 つを指定する"
+
+if [ "${recover}" = 1 ]; then
+    [ "${verdict}" = BLOCKED ] || die 2 "--recover は BLOCKED のみ"
+    body="層${layer} の計測が回復し、判定を出せました。この issue は人が確認して閉じてください（自動では閉じません）。"
+elif [ -n "${reason}" ]; then
+    [ "${verdict}" = BLOCKED ] || die 2 "--reason は BLOCKED のみ"
+    [[ " ${REASONS} " == *" ${reason} "* ]] || die 2 "--reason は BLOCKED の理由コード（${REASONS}）"
+    # shellcheck disable=SC2016 # バッククォートは Markdown のコード表記で、展開しない
+    body="$(printf '層%s の判定: BLOCKED（計測できず、合否は出していません）\n\n理由コード: `%s`（意味は docs/design/bench-regression-detection.md 12.4）\n' "${layer}" "${reason}")"
+else
+    [ "${layer}" = 3 ] || die 2 "--verdict-file は層 3 のみ"
+    [ -f "${vfile}" ] && [ ! -L "${vfile}" ] || die 2 "--verdict-file が通常ファイルでない"
+    [ "$(wc -c <"${vfile}")" -le 1048576 ] || die 2 "--verdict-file が大きすぎる"
+    # verdict.json から、型と形を検証した値だけを取り出して表にする。どれかが合わなければ全体を拒否する
+    body="$(jq -r --arg want "${verdict}" --arg reasons "${REASONS} none data_inconsistent identical_binary" '
+      def sha: if type == "string" and test("^[0-9a-f]{40}$") then .[0:12] elif . == null then "なし" else error("commit") end;
+      def num: if type == "number" then (. * 10000 | round / 10000 | tostring) elif . == null then "-" else error("数値") end;
+      def int: if type == "number" and . == floor and . >= 0 and . < 100000 then tostring else error("整数") end;
+      def enum($xs): . as $x | if type == "string" and ($xs | index($x)) != null then . else error("列挙") end;
+      def boolstr: if type == "boolean" then tostring elif . == null then "-" else error("真偽") end;
+      if .schema != "fandhe-bench-verdict" or .version != 1 then error("schema") else . end
+      | (.verdict | enum(["PASS", "FAIL", "BLOCKED", "INCONCLUSIVE"])) as $v
+      | if $want == "BUDGET" then (if (.budget.exceeded == true) then . else error("予算超過でない") end)
+        elif $v != $want then error("判定がタイトルと違う") else . end
+      | (.reason | enum($reasons | split(" "))) as $r
+      | "層 3（専有機）の判定: \($v)（理由コード: `\($r)`）",
+        "",
+        "- commit: cur=`\(.commits.cur | sha)` base=`\(.commits.base | sha)` prev=`\(.commits.prev | sha)`",
+        "- 累積予算（Phase 基準比 \((.budget.limit // 0.025) | num)）の超過: \(.budget.exceeded | boolstr)（記録と起票のみ。自動では止めない）",
+        "",
+        "| セル | 指標 | 状態 | 比（対 直前 C、無ければ基準 A） | T | 対 Phase 基準 | 予算超過 |",
+        "|---|---|---|---|---|---|---|",
+        ( .judged_cells[] as $c
+          | $c.metrics | to_entries[]
+          | "| w\($c.workers | int) c\($c.conns | int) | \(.key | enum(["server_cpu_us_per_req", "rps"])) | \(.value.status | enum(["PASS", "FAIL", "BLOCKED"])) | \(.value.ratio_vs_ref | num) | \(.value.t | num) | \(.value.ratio_vs_base | num) | \(.value.budget_exceeded | boolstr) |" )
+    ' "${vfile}" 2>/dev/null)" || die 2 "--verdict-file の値が検証を通らない（形・型・判定の不一致）"
+    if [ -n "${entry}" ]; then
+        body="${body}"$'\n\n'"履歴: \`benches/reports/data/regress-dedicated/${entry}/\`（verdict.json・sessions.jsonl）"
+    else
+        body="${body}"$'\n\n'"履歴: \`benches/reports/data/regress-dedicated/\`"
+    fi
+fi
+title="[層${layer}/${verdict}] ${indicator}"
+# 組み立てた後の検査（多層防御）: IP アドレス・計測 VM の名前と run-id・内部 DNS 名・ホームのパス・メール・メンション
+pat='/home/|/Users/|(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}|(^|[^0-9A-Za-z_:])([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?([^0-9A-Za-z_:]|$)|fandhe-bench-r[0-9]{8}|(^|[^0-9])r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|[A-Za-z0-9-]+\.(internal|local)([^A-Za-z0-9-]|$)|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[a-z]{2,}|(^|[^A-Za-z0-9_`])@[A-Za-z0-9_-]+'
+if grep -Eq -- "${pat}" <<<"${title}"$'\n'"${body}"; then die 2 "組み立てた本文に識別子らしき文字列がある。送らない"; fi
+echo "[bench-alarm-issue] タイトル: ${title}" >&2
+# 検索は指標名のフレーズで行い、絞り込みはタイトルの完全一致で行う（検索構文は角括弧・非 ASCII の区別が保証されないため）
+found="$("${GH}" issue list --state open --label "${LABEL}" --search "in:title \"${indicator}\"" --json number,title --limit 100)" ||
+    die 1 "issue の検索に失敗した（起票も追記もしない）"
+num="$(jq -r --arg t "${title}" '[.[] | select(.title == $t)] | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
+    die 1 "検索結果を解釈できない"
+
+if [ "${recover}" = 1 ]; then
+    [ -n "${num}" ] || { echo "[bench-alarm-issue] 回復コメントの対象となる open issue はない" >&2; exit 0; }
+    action="comment"
+elif [ -n "${num}" ]; then
+    action="comment"
+else
+    action="create"
+fi
+if [ "${apply}" = 0 ]; then
+    echo "[bench-alarm-issue] dry-run: ${action}${num:+ #${num}}（--apply で実行）" >&2
+    printf '%s\n' "${body}"
+    exit 0
+fi
+if [ "${action}" = create ]; then
+    "${GH}" issue create --title "${title}" --label "${LABEL}" --body "${body}" || die 1 "起票に失敗した"
+else
+    "${GH}" issue comment "${num}" --body "${body}" || die 1 "コメントに失敗した"
+fi
