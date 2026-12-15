@@ -9,9 +9,12 @@
 #   runner などの命名規則もリポジトリに置かないため、ここには持たない
 # - 出力は `path:line:区分` のみ。一致した値は出さない（報告に秘密を再掲しない）
 # - 既知の誤検知は benches/publish-audit-allowlist.tsv（パス・区分・理由。理由が空なら拒否）で個別に除外する
-# - *.gz は展開して走査する。gzip の形式（先頭 1f 8b）なのに展開できないものと、読めないファイルは
-#   `path:0:unreadable` で失敗。gzip の形式でない .gz は平文として走査する
-# - ファイルの列挙（git ls-files・find）が一部でも失敗したら 2 で終わる（未走査をヒットなしにしない）
+# - gzip は拡張子によらず先頭のマジック（1f 8b）で判定して展開し走査する。展開できない gzip・読めない
+#   ファイル・展開に対応しない圧縮形式（bzip2・xz・zstd・zip のマジック）は `path:0:unreadable` で失敗。
+#   gzip でないものは拡張子が .gz でも平文として走査する
+# - internal-ip・internal-host・pci-addr・run-id・billing-account は大文字小文字を区別せず照合する
+#   （--extra-pattern-file と同じ）。secret・gcp-resource・home-path は区別する（形式・誤検知の都合）
+# - ファイルの列挙（git ls-files・find）が一部でも失敗、または 0 件なら 2 で終わる（未走査をヒットなしにしない）
 # - 走査の各段（展開・grep・除外・整列・読み出し）は一時ファイル経由で終了状態を確かめる。grep の
 #   一致なし（1）は正常、実行エラー（2 以上）と後続段の失敗は `path:0:unreadable` で失敗にする
 # - --tracked で追跡ファイルが symlink・欠落・通常ファイル以外なら `path:0:symlink` / `path:0:missing` で失敗
@@ -101,26 +104,27 @@ if [ -n "${EXTRA}" ]; then
 fi
 
 HITS=0
-# is_gzip <実パス>: 先頭 2 バイトが gzip のマジック（1f 8b）なら 0、そうでなければ 1、読めなければ 2
-is_gzip() {
+# file_kind <実パス>: 先頭 10 バイトのマジックで種別を KIND へ入れる（拡張子は見ない）。
+#   gzip / unsupported（bzip2・xz・zstd・zip。展開しないので走査できない）/ plain。読めなければ非 0
+KIND=plain
+file_kind() {
     local m
-    m="$(LC_ALL=C od -An -N2 -tx1 -- "$1" 2>/dev/null)" || return 2
+    m="$(LC_ALL=C od -An -N10 -tx1 -- "$1" 2>/dev/null)" || return 1
     m="${m//[[:space:]]/}"
-    [ "${m}" = 1f8b ]
+    case "${m}" in
+        1f8b*) KIND=gzip ;;
+        fd377a585a00* | 28b52ffd* | 504b0304* | 504b0506* | 504b0708* | 425a683[1-9]314159265359*) KIND=unsupported ;;
+        *) KIND=plain ;;
+    esac
 }
-# stream <実パス>: *.gz は展開して出す。展開・読み出しに失敗したら非 0
+# stream <実パス>: gzip は拡張子によらず展開して出す。展開・読み出しに失敗したら、または展開できない
+# 圧縮形式なら非 0。gzip の形式でない .gz は平文として走査する
 stream() {
-    local rc
-    case "$1" in
-        # gzip の形式なら展開の失敗を失敗として返す（破損を平文扱いにして素通りさせない）。
-        # gzip の形式でない .gz は平文として走査する
-        *.gz)
-            is_gzip "$1"; rc=$?
-            case "${rc}" in
-                0) gzip -dc -- "$1" 2>/dev/null ;;
-                1) cat -- "$1" 2>/dev/null ;;
-                *) return 1 ;;
-            esac ;;
+    file_kind "$1" || return 1
+    case "${KIND}" in
+        # 破損した gzip を平文扱いにして素通りさせない（展開の失敗は失敗として返す）
+        gzip) gzip -dc -- "$1" 2>/dev/null ;;
+        unsupported) return 1 ;;
         *) cat -- "$1" 2>/dev/null ;;
     esac
 }
@@ -159,7 +163,11 @@ scan_file() {
         allowed "${shown}" "${cat}" && continue
         opts=-naE
         [ "${is_email}" = 1 ] && opts=-naoE
-        [ "${cat}" = extra ] && opts=-naiE
+        # 大文字小文字を区別しない区分（DNS 名・16 進表記は大文字でも同じものを指す）。鍵・トークン系（secret）と
+        # GCP の ID（gcp-resource）は小文字限定の形式、home-path は API パス（/users/42 等）の誤検知を避けるため区別する
+        case "${cat}" in
+            extra | internal-ip | internal-host | pci-addr | run-id | billing-account) opts=-naiE ;;
+        esac
         if ! match_lines "${WORK}/s" "${opts}" "${pat}" "${is_email}"; then
             echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return 0
         fi
@@ -178,6 +186,7 @@ if [ "${MODE}" = tracked ]; then
     cd "${ROOT}" || exit 2
     # 列挙を先に済ませて終了状態を確かめる（プロセス置換では失敗が失われるため）
     git ls-files -z benches/ >"${LIST}" || { echo "git ls-files に失敗した" >&2; exit 2; }
+    [ -s "${LIST}" ] || { echo "走査対象が 0 件（追跡ファイルの列挙が空）" >&2; exit 2; }
     # 読み出しのリダイレクトが失敗すると while は非 0 になる（本体は常に 0）。未走査を通さない
     if ! while IFS= read -r -d '' f; do
         # 追跡されているのに走査できないもの（symlink・欠落・通常ファイル以外。sparse checkout 等）は
@@ -200,6 +209,7 @@ else
     safe_out_tree "${DIR}" "--dir" || exit 2
     # 読めないサブディレクトリがあると find は非 0 を返す。その場合は未走査があるので失敗にする
     find "${DIR}" -type f -print0 >"${LIST}" || { echo "--dir の列挙に失敗した（読めないディレクトリがある）" >&2; exit 2; }
+    [ -s "${LIST}" ] || { echo "走査対象が 0 件（--dir にファイルが無い）" >&2; exit 2; }
     # 並べ替えもプロセス置換にせず結果を確かめる
     sort -z "${LIST}" >"${WORK}/sorted" || { echo "--dir の一覧の並べ替えに失敗した" >&2; exit 2; }
     if ! while IFS= read -r -d '' f; do

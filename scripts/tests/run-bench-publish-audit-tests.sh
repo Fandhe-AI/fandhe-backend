@@ -73,6 +73,11 @@ printf 'raw/ip.txt\tinternal-ip\t\n' >"${AL}"
 PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" >/dev/null 2>&1
 [ $? -eq 2 ] && ok "理由が空の許可行は 2" || ng "理由が空の許可行を拒否しない"
 
+# 走査対象が 0 件なら 2（空の列挙をヒットなしにしない）
+mkdir -p "${T}/emptydir"
+run --dir "${T}/emptydir" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "ファイルが無い --dir は 2" || ng "ファイルが無い --dir を通す"
+
 # symlink・不正な引数
 ln -s "${D2}/a.txt" "${D2}/link"
 run --dir "${D2}" >/dev/null 2>&1
@@ -118,6 +123,31 @@ printf 'host 10.1.2''.3\n' | gzip -c | head -c 12 >"${D3}/broken.gz"
 B="$(run --dir "${D3}" 2>/dev/null)"; rc=$?
 { [ "${rc}" -eq 1 ] && printf '%s\n' "${B}" | grep -qx 'broken.gz:0:unreadable'; } && ok "壊れた gzip は unreadable で 1" || ng "壊れた gzip を見逃す"
 rm "${D3}/broken.gz"
+# 拡張子によらず gzip を展開する（大文字拡張子・拡張子なし）
+printf 'host 10.1.2''.3\n' | gzip -c >"${D3}/upper.GZ"
+printf 'a\nhost 10.1.2''.3\n' | gzip -c >"${D3}/noext"
+B="$(run --dir "${D3}" 2>/dev/null)"
+{ printf '%s\n' "${B}" | grep -qx 'upper.GZ:1:internal-ip' && printf '%s\n' "${B}" | grep -qx 'noext:2:internal-ip'; } \
+    && ok "拡張子なし・大文字拡張子の gzip も展開して走査" || ng "拡張子に頼って gzip を平文扱いにする"
+rm "${D3}/upper.GZ" "${D3}/noext"
+# 展開に対応しない圧縮形式は平文扱いにせず unreadable で失敗
+printf '\375''7zXZ\000clean\n' >"${D3}/fmt.xz"
+printf '(\265''/\375clean\n' >"${D3}/fmt.zst"
+printf 'PK\003''\004clean\n' >"${D3}/fmt.zip"
+printf 'BZh9\061''\101\131\046\123\131clean\n' >"${D3}/fmt.bz2"
+B="$(run --dir "${D3}" 2>/dev/null)"; rc=$?
+n=0
+for f in fmt.xz fmt.zst fmt.zip fmt.bz2; do printf '%s\n' "${B}" | grep -qx "${f}:0:unreadable" && n=$((n + 1)); done
+{ [ "${rc}" -eq 1 ] && [ "${n}" -eq 4 ]; } \
+    && ok "xz・zstd・zip・bzip2 は unreadable で 1" || ng "対応しない圧縮形式を見逃す"
+rm "${D3}"/fmt.*
+# 大文字小文字を区別して見逃さない
+printf 'h Foo.INTER''NAL x\nvm Fandhe-Bench-R1-SER''VER\nid R2026''1201-120000-AB12 end\npci 1A2B:00:03''.0\n' >"${D3}/case.txt"
+B="$(run --dir "${D3}" 2>/dev/null)"
+{ printf '%s\n' "${B}" | grep -qx 'case.txt:1:internal-host' && printf '%s\n' "${B}" | grep -qx 'case.txt:2:internal-host' \
+    && printf '%s\n' "${B}" | grep -qx 'case.txt:3:run-id' && printf '%s\n' "${B}" | grep -qx 'case.txt:4:pci-addr'; } \
+    && ok "大文字表記のホスト名・run-id・PCI も検出" || ng "大文字表記を見逃す"
+rm "${D3}/case.txt"
 # 同じ行に同じ区分が複数あっても 1 行で出す
 printf 'a 10.1.2''.3 b 10.4.5''.6\n' >"${D3}/dup.txt"
 B="$(run --dir "${D3}" 2>/dev/null)"
