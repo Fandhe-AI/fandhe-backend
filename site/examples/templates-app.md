@@ -13,6 +13,7 @@
 - 静的ファイル配信（`Server::static_files`、`static/index.html` の素の HTML+JS UI）
 - OpenAPI スキーマ配信（`Server::openapi_with`、手書き `openapi.json`）
 - 404 fallback（`Router::fallback`、JSON エラーボディ）
+- release profile の推奨ビルド設定（LTO fat・`codegen-units = 1`。[推奨ビルド設定と PGO](../../docs/guide/build-optimization.md)）
 - graceful shutdown（`BoundServer::run_until` + `Server::shutdown_grace_period`）
 
 ## 起動方法
