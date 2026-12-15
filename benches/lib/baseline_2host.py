@@ -343,7 +343,7 @@ def cmd_serve(a):
                 try:
                     for line in f:
                         line = line.strip()
-                        m = re.fullmatch(r"PERF ([a-z]{3,8}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
+                        m = re.fullmatch(r"PERF ([a-z][a-z-]{2,7}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
                         if line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
@@ -723,6 +723,9 @@ def parse_log(path):
             elif kind == "PROC":
                 p = body.split()
                 out[kind].append((int(p[0]), p[1], int(p[2]), int(p[3]), int(p[4])))
+            elif kind == "PERF" and body.strip() == "ERR":
+                # サーバが PERF 要求を受け付けなかった（実装名が不正等）。欠測として残す。
+                out[kind].append({"unavailable": "サーバが PERF 要求を拒否した"})
             else:
                 out[kind].append(lgc.loads(body))
         except (ValueError, IndexError) as e:
