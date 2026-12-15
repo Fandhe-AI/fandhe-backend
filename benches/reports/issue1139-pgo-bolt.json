@@ -186,6 +186,7 @@
    {
     "a": "fandhe-bolt",
     "b": "fandhe-bolt-rerun",
+    "caveat": "出力パスが違う 2 回の実行の比較。BOLT は出力の `.note.bolt_info` に実行時のコマンドライン（パスを含む）を残すため、非決定性の証拠ではない（本文参照）",
     "diff_bytes": 162,
     "expect": "same",
     "identical": false,
@@ -195,6 +196,7 @@
    {
     "a": "fandhe-bolt",
     "b": "fandhe-bolt-p2",
+    "caveat": "fdata 自体が異なる（出力パスの差も含む）",
     "diff_bytes": null,
     "expect": "same",
     "identical": false,
@@ -213,6 +215,7 @@
    {
     "a": "fandhe-pgobolt",
     "b": "fandhe-pgobolt-rerun",
+    "caveat": "出力パスが違う 2 回の実行の比較。BOLT は出力の `.note.bolt_info` に実行時のコマンドライン（パスを含む）を残すため、非決定性の証拠ではない（本文参照）",
     "diff_bytes": null,
     "expect": "same",
     "identical": false,
@@ -222,6 +225,7 @@
    {
     "a": "fandhe-pgobolt",
     "b": "fandhe-pgobolt-p2",
+    "caveat": "fdata 自体が異なる（出力パスの差も含む）",
     "diff_bytes": 324642,
     "expect": "same",
     "identical": false,

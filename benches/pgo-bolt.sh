@@ -62,7 +62,7 @@ bld() {
 
 wait_port() {
     local i
-    for i in $(seq 1 100); do
+    for _ in $(seq 1 100); do
         if (exec 3<>"/dev/tcp/127.0.0.1/${TRAIN_PORT}") 2>/dev/null; then return 0; fi
         sleep 0.2
     done
@@ -71,7 +71,7 @@ wait_port() {
 
 # train <bin> <label>: 計装バイナリを CPU 固定で起動し、学習負荷（keep-alive・毎回張り直し x 小・大の応答）をかけ、SIGTERM で正常終了させる。
 train() {
-    local bin="$1" label="$2" log="${WORK}/logs/train-$2.log" pid i rc=0
+    local bin="$1" label="$2" log="${WORK}/logs/train-$2.log" pid rc=0
     BIND_ADDR="127.0.0.1:${TRAIN_PORT}" RUST_BACKTRACE=0 taskset -c "${SERVER_CPUS}" "${bin}" >"${log}" 2>&1 &
     pid=$!
     wait_port || { kill -KILL "${pid}" 2>/dev/null || true; echo "学習: サーバが起動しない（${label}）" >&2; return 1; }
@@ -178,6 +178,16 @@ stage_pgo() {
     fact pgo_missing_function_warnings "$(cat "${WORK}/logs/pgo-missing-count.txt" 2>/dev/null || echo 0)"
 }
 
+# bolt_run <入力バイナリ> <fdata> <出力> <ログ>: BOLT は出力の `.note.bolt_info` に実行時のコマンドライン（入力・出力・fdata のパス）を残す。
+# パスが違うだけで出力が変わり再現性の比較が壊れるため、固定のディレクトリ・固定の相対パスで同じ argv にして実行する（イシュー #1139）。
+bolt_run() {
+    local in="$1" fd="$2" out="$3" lg="$4" tmp="${WORK}/bolt-tmp"
+    mkdir -p "${tmp}"
+    cp "${in}" "${tmp}/in.bin" && cp "${fd}" "${tmp}/in.fdata" || return 1
+    (cd "${tmp}" && "${BOLT_BIN}" in.bin -o out.bin -data=in.fdata "${BOLT_OPTS[@]}") >"${lg}" 2>&1 || return 1
+    mv "${tmp}/out.bin" "${out}"
+}
+
 # bolt_one <src-name> <out-name> <label>: 計装 -> 学習 2 回 -> 最適化（同じ fdata で 2 回、再採取の fdata で 1 回）。
 bolt_one() {
     local src="$1" out="$2" label="$3" srcbin instr
@@ -190,9 +200,9 @@ bolt_one() {
     "${BOLT_BIN}" "${srcbin}" -instrument --instrumentation-file="${WORK}/fdata/${label}-2.fdata" -o "${instr}2" >"${WORK}/logs/bolt-instr2-${label}.log" 2>&1 || return 1
     train "${instr}2" "${label}-2" || return 1
     [ -s "${WORK}/fdata/${label}-1.fdata" ] && [ -s "${WORK}/fdata/${label}-2.fdata" ] || { echo "fdata が空（${label}）" >&2; return 1; }
-    "${BOLT_BIN}" "${srcbin}" -o "${WORK}/bin/${out}" -data="${WORK}/fdata/${label}-1.fdata" "${BOLT_OPTS[@]}" >"${WORK}/logs/bolt-opt-${label}.log" 2>&1 || return 1
-    "${BOLT_BIN}" "${srcbin}" -o "${WORK}/bin/${out}-rerun" -data="${WORK}/fdata/${label}-1.fdata" "${BOLT_OPTS[@]}" >"${WORK}/logs/bolt-opt-${label}-rerun.log" 2>&1 || return 1
-    "${BOLT_BIN}" "${srcbin}" -o "${WORK}/bin/${out}-p2" -data="${WORK}/fdata/${label}-2.fdata" "${BOLT_OPTS[@]}" >"${WORK}/logs/bolt-opt-${label}-p2.log" 2>&1 || return 1
+    bolt_run "${srcbin}" "${WORK}/fdata/${label}-1.fdata" "${WORK}/bin/${out}" "${WORK}/logs/bolt-opt-${label}.log" || return 1
+    bolt_run "${srcbin}" "${WORK}/fdata/${label}-1.fdata" "${WORK}/bin/${out}-rerun" "${WORK}/logs/bolt-opt-${label}-rerun.log" || return 1
+    bolt_run "${srcbin}" "${WORK}/fdata/${label}-2.fdata" "${WORK}/bin/${out}-p2" "${WORK}/logs/bolt-opt-${label}-p2.log" || return 1
     reg_file "${out}" "${WORK}/bin/${out}"
     reg_file "${out}-rerun" "${WORK}/bin/${out}-rerun"
     reg_file "${out}-p2" "${WORK}/bin/${out}-p2"

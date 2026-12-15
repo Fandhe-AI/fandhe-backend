@@ -548,6 +548,9 @@ def cmd_drive(a):
 
     for rnd in range(a.round_start, a.round_start + a.rounds):
         cur_round[0] = rnd
+        # 制御接続を無通信にしない（perf を取らない設定では通信が最初の STATUS だけで、サーバ側の 600 秒の無通信切断に当たる）。
+        if ctl.ask("STATUS") != "OK":
+            raise Fail("サーバの制御接続が応答しない")
         for impl in round_order(impls, rnd):
             for size, lf in cells:
                 print("[r%d %s %s-%s]" % (rnd, impl, size, lf), file=sys.stderr, flush=True)
@@ -579,7 +582,14 @@ def cmd_drive(a):
                         if a.warmup > 0:
                             point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
                         point(impl, size, lf, "open", a.open_conns, rate, a.duration)
-    ctl.ask("BYE")
+    try:
+        ctl.ask("BYE")
+    except OSError:
+        # 制御接続が長い無通信（サーバ側の 600 秒の無通信切断）で閉じていた場合は張り直して止める。
+        try:
+            Ctl(a.server_ip, a.ctl_port).ask("BYE")
+        except OSError:
+            print("警告: サーバへ BYE を送れなかった（max-seconds か外部の停止に任せる）", file=sys.stderr, flush=True)
     emit("META", {"kind": "client_done", "finished_at": now_utc()})
     return 0
 
