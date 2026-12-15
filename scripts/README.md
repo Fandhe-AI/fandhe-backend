@@ -94,7 +94,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-s3-m5-smoke-tests.sh` | S3 の M5 だけの smoke（`benches/spikes/zero-tax/s3/m5-smoke.sh`）のオフライン・セルフテスト（偽の bench-reject で、子の条件が本番の M5 と同じこと・accept ループが worker でないサーバを止めること・70% 超のセッションを違反として残すことを検査。イシュー #1202） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-aa-mde-tests.sh` | `benches/aa-mde.sh` と `benches/lib/aa_mde.py` のオフライン・セルフテスト（合成データの解析・停止則・異常系・run/resume。イシュー #1073） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-aa-mde-2host-tests.sh` | `aa-mde.sh` の 2 台構成（serve/drive/assemble/build-arms）と `aa_mde_v2.py` のオフライン・セルフテスト（127.0.0.1 で実通信。イシュー #1090） | CI からは呼ばれない（手動実行） |
-| `tests/run-bench-world-fastest-spikes-tests.sh` | `benches/lib/world_fastest_spikes.py`（S3 スパイク結果の集約・md 生成・未飽和の引用検査・パス検査）のセルフテスト（合成データとコミット済み JSON のみ。イシュー #1213） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-world-fastest-spikes-tests.sh` | `benches/lib/world_fastest_spikes.py`（S1・S3 スパイク結果の集約・md 生成・未飽和の引用検査・パス検査）のセルフテスト（合成データとコミット済み JSON のみ。イシュー #1213・#1108） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガード・softirq 計上の証拠読み取りのセルフテスト（計測・ビルド不要。イシュー #1086・#1204） | CI からは呼ばれない（手動実行） |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |
 | `tests/run-review-gate-tests.sh` | レビューゲート運用（TASK-14.3）の受け入れテスト。`--offline` は lint 表・ci.yml 構成の存在確認のみ（CI 常設）、既定モードは deny lint 検出・ruleset 検証を含むフル層（受け入れ実施時に手動/任意実行） | `--offline` は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
