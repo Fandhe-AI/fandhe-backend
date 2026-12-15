@@ -4,9 +4,9 @@
 
 ## 実施
 
-- 対象 commit: `f79859759c2da5afa30be301d8aa94f917a97c33`（main）に本変更を足したもの
-- `bash benches/publish-audit.sh --tracked`（`benches/` の追跡ファイル 316 件超。`*.gz` は展開して走査）
-- 目視確認: 未実施（スクリプト走査のみ。`reports/data/**`・`infra/**`・`reports/*.md` はスクリプトの区分で走査した結果だけを根拠とした）
+- 対象 commit: `280ee48e`（main、#1236 時点）に本変更を足したもの。main 取り込み後に `--tracked` を再実行し、結果（ヒットなし）が変わらないことを確認した
+- `bash benches/publish-audit.sh --tracked`（`benches/` の追跡ファイル 358 件。`*.gz` は展開して走査）
+- 目視確認: 一部実施。`reports/data/compare-gcp/*/` の `env-manifest.json`・`run-config.json`・`job-config.json` を読み、プロジェクト ID・アカウント・内部アドレスが無いこと（マシン種別・カーネル・CPU 型番のみ）と、`infra/` と `reports/data/` を project-id・サービスアカウント・メール・プライベート IP の語で grep して該当が無い（`infra/run.sh` の git URL 変換のみ）ことを確認した。他の `reports/*.md` と生データ全件の通読は未実施で、スクリプト走査の結果だけを根拠とする
 
 ## ヒットと判定（13 件。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
 
