@@ -49,6 +49,39 @@ struct ErrorBody {
     error: String,
 }
 
+/// 大応答軸（#1091）の固定 JSON 本文（約 3 KB）。全比較実装で同じ生成手順・同じバイト列にする。
+fn large_body() -> String {
+    let mut s = String::from("[");
+    for i in 0..24u32 {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            r#"{{"id":{i},"name":"item-{i:03}","description":"fixed payload for the large response axis","tags":["alpha","beta","gamma"],"active":true,"score":{}.5}}"#,
+            i * 7
+        ));
+    }
+    s.push(']');
+    s
+}
+
+/// 大応答軸（#1091）の追加レスポンスヘッダ 10 本。全比較実装で同一。
+const LARGE_HEADERS: [(&str, &str); 10] = [
+    ("cache-control", "public, max-age=300"),
+    ("etag", "\"bench-large-v1\""),
+    ("vary", "Accept-Encoding"),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "no-referrer"),
+    ("strict-transport-security", "max-age=31536000"),
+    ("content-security-policy", "default-src 'none'"),
+    ("permissions-policy", "geolocation=()"),
+    ("x-request-id", "0123456789abcdef0123456789abcdef"),
+];
+
+/// 大応答（#1091）の本文キャッシュ。起動後 1 回だけ生成する。
+static LARGE_BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// axum-ref と機能等価な 4 エンドポイントをプレフィックスマッチで振り分ける
 /// `Handler`（`fandhe_backend_core::server::Handler` 拡張点の実装。
 /// モジュール冒頭の doc「このバイナリの役割」を参照）。
@@ -70,6 +103,19 @@ impl BenchHandler {
 
     fn health() -> Response {
         Response::new(200, b"OK".to_vec())
+    }
+
+    /// `GET /bench/large`: 約 3 KB の JSON + 追加ヘッダ 10 本（#1091 の大応答軸）。
+    fn large() -> Response {
+        let body = LARGE_BODY.get_or_init(large_body).as_bytes().to_vec();
+        let mut res = Response::new(200, body).with_content_type("application/json");
+        for (name, value) in LARGE_HEADERS {
+            res = match res.with_header(name, value) {
+                Ok(r) => r,
+                Err(_) => return Response::empty(500),
+            };
+        }
+        res
     }
 
     fn hello(name: &str) -> Response {
@@ -135,6 +181,14 @@ impl Handler for BenchHandler {
             if target == "/health" {
                 return if method == "GET" {
                     Self::health()
+                } else {
+                    Response::empty(405)
+                };
+            }
+
+            if target == "/bench/large" {
+                return if method == "GET" {
+                    Self::large()
                 } else {
                     Response::empty(405)
                 };
@@ -212,6 +266,34 @@ mod tests {
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 200);
         assert_eq!(body_str(&response), "OK");
+    }
+
+    #[tokio::test]
+    async fn large_returns_json_body_and_extra_headers() {
+        let head = head_of("GET /bench/large HTTP/1.1\r\n\r\n");
+        let response = BenchHandler.handle(&head, b"").await;
+        assert_eq!(status_of(&response), 200);
+        assert_eq!(body_str(&response), large_body());
+        let wire = String::from_utf8(response.serialize(true)).unwrap();
+        assert!(wire.contains("Content-Type: application/json\r\n"));
+        // Content-Length は実際の本文のバイト数と一致する（ワイヤ上の値で検証する）
+        assert!(wire.contains(&format!("Content-Length: {}\r\n", large_body().len())));
+        for (name, value) in LARGE_HEADERS {
+            assert!(
+                wire.to_ascii_lowercase()
+                    .contains(&format!("{name}: {}\r\n", value.to_ascii_lowercase())),
+                "{name} が応答に無い"
+            );
+        }
+        let head = head_of("POST /bench/large HTTP/1.1\r\n\r\n");
+        let r405 = BenchHandler.handle(&head, b"").await;
+        assert_eq!(status_of(&r405), 405);
+        assert!(r405.body.is_empty());
+        let wire = String::from_utf8(r405.serialize(true))
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(wire.contains("content-length: 0\r\n"), "{wire}");
+        assert!(!wire.contains("content-type:"), "{wire}");
     }
 
     #[tokio::test]

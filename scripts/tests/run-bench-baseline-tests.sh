@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# run-bench-baseline-tests.sh: benches/baseline-2host.sh・lib/baseline_2host.py のオフライン検査（手動実行、イシュー #1091）。
+# - 合成入力で CPU 窓の集計・パーサ・版の解決を確かめる。gcloud・oha・実サーバは使わない
+# - 終了コード: 0 全 PASS / 1 FAIL あり
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FAIL=0
+if python3 -I "${ROOT}/scripts/tests/test_bench_baseline_2host.py" -v; then echo "PASS: baseline_2host.py の単体検査"; else echo "FAIL: baseline_2host.py の単体検査"; FAIL=1; fi
+if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
+if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
+# M5 ラッパー: 空白・引用符・$ を含むバイナリパスでも、そのバイナリを引数ごと exec し、--print-limits は {} を返す
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+mkdir -p "${T}/sp ace"
+BIN="${T}/sp ace/b'in\$x"
+# shellcheck disable=SC2016 # 生成するスクリプト側で展開させる
+printf '#!/bin/sh\necho "got:$#:$1"\n' >"${BIN}"
+chmod +x "${BIN}"
+# shellcheck disable=SC1090
+if (source "${ROOT}/benches/baseline-2host.sh"; write_m5_wrapper "${T}/wrap" "${BIN}") \
+    && [ "$("${T}/wrap" a b)" = "got:2:a" ] && [ "$("${T}/wrap" --print-limits)" = "{}" ]; then
+    echo "PASS: M5 ラッパーがバイナリパスをエスケープする"
+else
+    echo "FAIL: M5 ラッパーがバイナリパスをエスケープしない"; FAIL=1
+fi
+# source しただけでは振り分けを実行しない（未知のサブコマンド扱いで終了しない）
+if (source "${ROOT}/benches/baseline-2host.sh") >/dev/null 2>&1; then echo "PASS: source では振り分けない"; else echo "FAIL: source で振り分けが走る"; FAIL=1; fi
+exit "${FAIL}"

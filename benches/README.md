@@ -50,6 +50,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
+| `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
@@ -1433,3 +1434,18 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 ### セルフテスト
 
 `bash scripts/tests/run-bench-reject-tests.sh`（手動実行、計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。
+
+## baseline-2host.sh — 全比較実装のベースライン（イシュー #1091）
+
+計画 v4 Phase 0 の項 9。サーバ VM（c3-standard-8）と負荷生成 VM（c4-standard-16）の 2 台構成で、比較実装を同条件で測る。**手動専用**（CI・schedule には配線しない）。VM の作成・削除は `benches/infra/run.sh`。
+
+- 対象: `fandhe`（`crates/core/examples/core-bench`）・`axum`（`crates/axum-ref`）・`hyper`（`benches/refs/hyper-ref`）・`actix`（`benches/refs/actix-ref`）。全て `bench-compare` プロファイル（LTO fat・codegen-units 1・panic unwind、#1080）でビルドする。選定理由と除外した実装は `benches/reports/issue1091-baseline.md`
+- 軸: 応答サイズ 2（`GET /health` の 2 バイト = `plaintext_small`、`GET /bench/large` の約 3.5 KB の JSON + 追加ヘッダ 10 本 = `json_headers_kb`）x 接続寿命 2（`keep_alive`、毎回張り直し `reconnect_each` = oha の `--disable-keepalive`）。`/bench/large` は 4 実装とも同じ本文・同じヘッダで、起動時に実装間で一致（`/bench/large` は status・Content-Type・Content-Length・本文・追加ヘッダの名前と値、`/health` は status・Content-Length・本文、404・不正リクエストの status）を検査し、不一致なら計測せず中止する。結果は META に残し、`assemble` も全スライス通して再検査する
+- サーバは 4 実装を別ポートで同時に起動し、`taskset` で同じ CPU 集合（既定 `1,2`。#1090 の A/A で T = 2.5% を求めた条件）に固定する。同時に動くのは 1 実装の負荷だけ
+- M1: 接続数 64・128・256・512 の掃引。飽和 4 条件（固定 CPU の**最小コア** busy >= 95%、次の接続数への RPS の伸び < 3%、生成機 CPU < 70%、エラー 0）を満たした点だけ RPS と CPU/req を出す。CPU/req はサーバ VM の**マシン全体**（user+nice+sys+irq+softirq）を完了数で割る（計画 v4 4.1 節）。固定 CPU のみの値も併記する
+- M1': 同じセルの評価点の RPS の 50%・70%・90% を到着率にした開ループ（oha `-q` + `--latency-correction`、接続 256）。スキーマ v1 は M1p の基準 M1 が飽和していることを要求するため、基準が未飽和のセルの開ループは `.ext.json` の `m1p_unsaturated_reference` にだけ残す
+- perf: c3 は PMU が使えないため HW カウンタは取らない。固定 CPU の `/proc/stat`（user・sys・softirq・irq・steal・idle）と、評価点の追加 1 窓での `perf record -e cpu-clock`（サーバプロセスのみ。kernel 割合と上位シンボル）を残す
+- M5: サーバ VM の loopback で `bench-reject.sh` を実装ごとに実行する（`REJECT_SERVER_BIN` に実装を exec する薄いラッパーを渡す）。4 実装で共通に測れる経路は `not_found_404` と `malformed_400` のみ。gate 401/403/429 と 413 は fandhe の `reject-server`（`fandhe-reject-server` 名）だけで測る（結果 JSON では `targets` に `fandhe-reject-server` を足し、M5 のケースと `.ext.json` の `m5_rows` に取り込む）（他実装には対応する拒否機構・既定の上限が無く、同じ条件にならないため）
+- 設定ダンプ（AC8）: `build.json` に golden のハッシュ・`limits_golden` テストの結果・ビルド設定・Cargo.lock のハッシュを残す。fandhe は golden テストの通過と `core-bench` が `Server::new().handler(..)` 以外の設定を呼ばないことで `matched` とする（`core-bench` に `--print-limits` は無い）。参照実装は上流の既定のままで `not_applicable`
+- サブコマンド: `build`（サーバ VM）・`serve`（サーバ VM、`BENCH_SERVER_CMD`）・`drive`（生成機、`run.sh measure` のクライアントコマンド、`--install-oha` で oha 1.15.0 を導入し `tcp_tw_reuse` と一時ポート範囲を設定）・`m5`（サーバ VM、`detach`）・`assemble`・`render`。出力は `BL-*` 行（`client-<n>.out`・`server-<n>.log`）で、`assemble` が結果 JSON（正本）と `.ext.json`（補助。スキーマ外）を作り、`validate-result.sh` で検証する
+- 手順（VM の作成から削除まで）と結果は `benches/reports/issue1091-baseline.md`。生データ（`client-*.out`・`server-*.log`・環境マニフェスト・M5 の raw）は git に入れず、`run.raw_archive`（tar.gz の名前・sha256）で結果 JSON に記録する

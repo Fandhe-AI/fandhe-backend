@@ -1,0 +1,328 @@
+"""benches/lib/baseline_2host.py のオフライン検査（標準ライブラリのみ。計測・gcloud・oha は使わない）。"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "benches" / "lib"))
+import baseline_2host as b  # noqa: E402
+
+
+def cpu_rows(t0, busy_core1, busy_core2, secs=12):
+    """1 秒ごとの BL-CPU 行。busy_* は 1 秒あたりの busy jiffies（100 = 1 コア全部）。"""
+    rows = []
+    c = {"cpu": [0] * 8, "cpu1": [0] * 8, "cpu2": [0] * 8}
+    for s in range(secs + 1):
+        ts = t0 + s * 1000
+        for k, busy in (("cpu1", busy_core1), ("cpu2", busy_core2)):
+            c[k][0] += busy  # user
+            c[k][3] += 100 - busy  # idle
+        c["cpu"][0] += busy_core1 + busy_core2
+        c["cpu"][3] += 800 - busy_core1 - busy_core2
+        for k in ("cpu", "cpu1", "cpu2"):
+            rows.append((ts, k) + tuple(c[k]))
+    return rows
+
+
+class WindowStats(unittest.TestCase):
+    def test_min_core_and_cpu_per_request(self):
+        rows = cpu_rows(1_000_000, 98, 96)
+        w = b.window_stats(rows, [], "fandhe", 1_000_000, 1_012_000, ["cpu1", "cpu2"])
+        self.assertAlmostEqual(w["min_core_pct"], 96.0, places=3)
+        self.assertAlmostEqual(w["dt_s"], 10.0, places=3)
+        self.assertEqual(w["busy_all_jiffies"], (98 + 96) * 10)
+        run = {"rps": 1000.0, "t0_ms": 1_000_000, "t1_ms": 1_012_000, "conns": 64, "non_2xx": 0, "conn_errors": 0, "lg_cpu_pct": 10.0,
+               "lat": {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}}
+        agg = b.aggregate([run], rows, [], ["cpu1", "cpu2"], "fandhe")
+        # 1940 jiffies / 100 Hz = 19.4 s の CPU を 10 s x 1000 rps = 10000 件で割る = 1940 µs
+        self.assertAlmostEqual(agg["cpu_us"], 1940.0, places=1)
+        self.assertAlmostEqual(agg["pinned_cpu_us"], 1940.0, places=1)
+
+    def test_too_few_samples_is_unavailable(self):
+        rows = cpu_rows(1_000_000, 50, 50, secs=2)
+        self.assertIsNone(b.window_stats(rows, [], "fandhe", 1_000_000, 1_002_000, ["cpu1", "cpu2"]))
+
+    def test_missing_pinned_core_is_unavailable(self):
+        rows = [r for r in cpu_rows(1_000_000, 50, 50) if r[1] != "cpu2"]
+        self.assertIsNone(b.window_stats(rows, [], "fandhe", 1_000_000, 1_012_000, ["cpu1", "cpu2"]))
+
+
+class Parsers(unittest.TestCase):
+    def test_parse_cpus(self):
+        self.assertEqual(b.parse_cpus("1,2"), [1, 2])
+        self.assertEqual(b.parse_cpus("0-2,5"), [0, 1, 2, 5])
+        for bad in ("", "2-1", "a", "1,,2", "1 2"):
+            with self.assertRaises(b.Fail):
+                b.parse_cpus(bad)
+
+    def test_allowed_ip(self):
+        self.assertTrue(b.allowed_ip("10.1.2.3"))
+        self.assertTrue(b.allowed_ip("127.0.0.1"))
+        self.assertFalse(b.allowed_ip("8.8.8.8"))
+        self.assertFalse(b.allowed_ip("0.0.0.0"))
+
+    def test_parse_oha_excludes_deadline_abort_from_errors(self):
+        j = {"summary": {"total": 10.0, "slowest": 0.5}, "statusCodeDistribution": {"200": 900, "404": 3},
+             "errorDistribution": {"aborted due to deadline": 7, "connection reset": 2},
+             "latencyPercentiles": {"p50": 0.001, "p90": 0.002, "p99": 0.003, "p99.9": 0.004}}
+        r = b.parse_oha(json.dumps(j), 10)
+        self.assertEqual((r["non_2xx"], r["conn_errors"]), (3, 2))
+        self.assertAlmostEqual(r["rps"], 90.0)
+        self.assertAlmostEqual(r["lat"]["p99_us"], 3000.0)
+
+    def test_lock_version_uses_dependent_package(self):
+        lock = ('[[package]]\nname = "hyper"\nversion = "0.14.32"\n\n[[package]]\nname = "hyper"\nversion = "1.13.1"\n\n'
+                '[[package]]\nname = "hyper-ref"\nversion = "0.0.0"\ndependencies = [\n "hyper 1.13.1",\n "tokio",\n]\n\n')
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "Cargo.lock")
+            Path(p).write_text(lock)
+            self.assertEqual(b.lock_version(p, "hyper", "hyper-ref"), "1.13.1")
+            self.assertIsNone(b.lock_version(p, "hyper", "missing-pkg"))
+            self.assertEqual(b.lock_version(p, "tokio"), None)
+
+
+class Markers(unittest.TestCase):
+    def test_parse_log_rejects_garbage_and_ignores_other_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.out"
+            p.write_text('noise\nBL-POINT {"a":1}\nBL-CPU 1 cpu 1 2 3 4 5 6 7 8\n')
+            r = b.parse_log(p)
+            self.assertEqual(r["POINT"], [{"a": 1}])
+            self.assertEqual(r["CPU"], [(1, "cpu", 1, 2, 3, 4, 5, 6, 7, 8)])
+            p.write_text("BL-CPU x cpu 1\n")
+            with self.assertRaises(b.Fail):
+                b.parse_log(p)
+            p.write_text('BL-POINT {"a":1,"a":2}\n')
+            with self.assertRaises(b.Fail):
+                b.parse_log(p)
+
+
+def impl_parity(**over):
+    """4 実装が一致している正常な parity（実測の形）。over は large に上書きする値。"""
+    large = {"status": 200, "headers": ["content-length", "content-type", "x-request-id"], "header_values": {"content-length": "10", "content-type": "application/json", "x-request-id": "r"},
+             "has_date": True, "content_type": "application/json", "content_length": "10", "body_sha256": "ab" * 32, "body_bytes": 10}
+    large.update(over)
+    small = {"status": 200, "headers": ["content-length"], "has_date": True, "content_type": "(none)", "content_length": "2", "body_sha256": "cd" * 32, "body_bytes": 2}
+    return {"small": small, "large": large, "not_found_status": 404, "malformed_status": 400}
+
+
+class Parity(unittest.TestCase):
+    def test_matching_impls_pass_and_small_content_type_may_differ(self):
+        a, b_ = impl_parity(), impl_parity()
+        b_["small"] = dict(b_["small"], content_type="text/plain; charset=utf-8", headers=["content-length", "content-type"])
+        b.check_parity({"fandhe": a, "axum": b_})
+
+    def test_mismatch_aborts(self):
+        base = impl_parity()
+        cases = {
+            "large.body_sha256": impl_parity(body_sha256="ef" * 32),
+            "large.status": impl_parity(status=201),
+            "large.content_type": impl_parity(content_type="text/plain"),
+            "large.headers": impl_parity(headers=["content-length", "content-type"]),
+            "large.header_values": impl_parity(header_values={"content-length": "10", "content-type": "application/json", "x-request-id": "other"}),
+        }
+        for what, other in cases.items():
+            with self.assertRaises(b.Fail, msg=what) as cm:
+                b.check_parity({"fandhe": base, "axum": other})
+            self.assertIn(what, str(cm.exception))
+        small_diff = impl_parity()
+        small_diff["small"] = dict(small_diff["small"], body_sha256="00" * 32)
+        with self.assertRaises(b.Fail):
+            b.check_parity({"fandhe": base, "axum": small_diff})
+        st = dict(impl_parity(), not_found_status=200)
+        with self.assertRaises(b.Fail):
+            b.check_parity({"fandhe": base, "axum": st})
+
+    def test_content_length_must_match_body(self):
+        with self.assertRaises(b.Fail):
+            b.check_parity({"fandhe": impl_parity(content_length="11")})
+
+    def test_missing_response_and_empty_are_rejected(self):
+        with self.assertRaises(b.Fail):
+            b.check_parity({})
+        with self.assertRaises(b.Fail):
+            b.check_parity({"fandhe": impl_parity(), "axum": {"small": None, "large": None}})
+
+
+class StalePid(unittest.TestCase):
+    def proc_with(self, d, pid, argv):
+        (Path(d) / str(pid)).mkdir()
+        (Path(d) / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+
+    def test_rejects_unsafe_pids(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.proc_with(d, 4242, ["python3", "-I", "/x/baseline_2host.py", "serve"])
+            for bad in ("0", "1", "-1", "-4242", "", "abc", "12 34", str(os.getpid())):
+                self.assertIsNone(b.stale_serve_pid(bad, d), bad)
+            self.assertEqual(b.stale_serve_pid("4242\n", d), 4242)
+
+    def test_requires_serve_cmdline(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.proc_with(d, 5000, ["sleep", "100"])
+            self.proc_with(d, 5001, ["python3", "-I", "/x/baseline_2host.py", "drive"])
+            self.assertIsNone(b.stale_serve_pid("5000", d))
+            self.assertIsNone(b.stale_serve_pid("5001", d))
+            self.assertIsNone(b.stale_serve_pid("5002", d))
+
+
+class LogValidation(unittest.TestCase):
+    def test_short_or_negative_rows_are_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.log"
+            for line in ("BL-CPU 1 cpu 1 2 3", "BL-CPU 1 cpu 1 2 3 4 5 6 7 8 9", "BL-CPU 1 cpu 1 2 3 4 5 -6 7 8", "BL-CPU 1 foo 1 2 3 4 5 6 7 8",
+                         "BL-PROC 1 fandhe 1 2", "BL-PROC 1 fandhe 1 -2 3"):
+                p.write_text(line + "\n")
+                with self.assertRaises(b.Fail, msg=line):
+                    b.parse_log(p)
+            p.write_text("BL-PROC 1 fandhe 1 2 3\n")
+            self.assertEqual(b.parse_log(p)["PROC"], [(1, "fandhe", 1, 2, 3)])
+
+    def test_assemble_rejects_missing_server_meta(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "client-1.out").write_text('BL-META {"kind":"client","commit":"x"}\nBL-META {"kind":"client_done"}\n')
+            (Path(d) / "server-1.log").write_text("BL-CPU 1 cpu 1 2 3 4 5 6 7 8\n")
+            with self.assertRaises(b.Fail) as cm:
+                b.assemble(d, str(Path(d) / "o.json"), str(Path(d) / "o.ext.json"), b.THR)
+            self.assertIn("server META", str(cm.exception))
+
+
+class Outputs(unittest.TestCase):
+    def test_write_atomic_creates_parent_and_keeps_temp_beside_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "a" / "b" / "side.json"
+            b.write_atomic(target, "x\n")
+            self.assertEqual(target.read_text(), "x\n")
+            self.assertEqual([f.name for f in target.parent.iterdir()], ["side.json"])
+            b.write_atomic(target, "y\n")
+            self.assertEqual(target.read_text(), "y\n")
+
+    def test_slice_server_raw_follows_the_measuring_slice(self):
+        raw = {"1": {"path": "server-1.log", "sha256": "a" * 64, "bytes": 1}, "2": {"path": "server-2.log", "sha256": "b" * 64, "bytes": 2}}
+        self.assertEqual(b.slice_server_raw([{"_slice": "2"}, {"_slice": "2"}], raw)["path"], "server-2.log")
+        self.assertEqual(b.slice_server_raw([{"_slice": "1"}], raw)["path"], "server-1.log")
+        for bad in ([{"_slice": "1"}, {"_slice": "2"}], [{"_slice": "9"}], [{}]):
+            with self.assertRaises(b.Fail):
+                b.slice_server_raw(bad, raw)
+
+
+class M5Reject(unittest.TestCase):
+    def m5_dir(self, d, names):
+        for n in names:
+            (Path(d) / "m5" / n).mkdir(parents=True)
+            case = {"id": "m5-reject-bench-gate-401", "target": "reject-bench", "metric": "M5", "raw": [{"path": "raw/x.json", "sha256": "0" * 64, "bytes": 1}]}
+            doc = {"targets": [{"name": "reject-bench", "kind": "fandhe"}], "cases": [case]}
+            (Path(d) / "m5" / n / "result.json").write_text(json.dumps(doc))
+            (Path(d) / "m5" / n / "summary.json").write_text(json.dumps({"paths": [{"path": "gate_401", "metric": "M5"}]}))
+
+    def test_reject_server_results_and_target_are_aggregated(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.m5_dir(d, ["fandhe", "fandhe-reject-server"])
+            cases, rows = b.m5_cases(d, ["fandhe", "axum"], "m5")
+            self.assertEqual(sorted(c["target"] for c in cases), ["fandhe", "fandhe-reject-server"])
+            self.assertEqual(len({c["id"] for c in cases}), 2)
+            self.assertIn("fandhe-reject-server", {r["impl"] for r in rows})
+            self.assertEqual([c["raw"][0]["path"] for c in cases if c["target"] == "fandhe-reject-server"], ["m5/fandhe-reject-server/raw/x.json"])
+            ts = b.m5_targets(d)
+            self.assertEqual([t["name"] for t in ts], ["fandhe-reject-server"])
+
+    def test_no_reject_server_dir_yields_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.m5_dir(d, ["fandhe"])
+            self.assertEqual(b.m5_targets(d), [])
+
+
+def slice_metas(impls=("fandhe axum", "hyper actix"), **over):
+    cm = [{"kind": "client", "commit": "a" * 40, "dirty": False, "nproc": 16, "machine_type": "c4-standard-16", "oha_version": "oha 1.15.0",
+           "args": {"impls": i, "cells": "small-ka", "conns": "64 128", "duration_s": 10, "warmup_s": 2, "runs": 3, "open_connections": 256, "open_runs": 2}} for i in impls]
+    sm = [{"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "cpus": "1,2", "port_base": 3200, "impls": ["fandhe", "axum", "hyper", "actix"],
+           "lscpu_topology": "0,0,0"} for _ in impls]
+    return cm, sm
+
+
+class Slices(unittest.TestCase):
+    def test_consistent_slices_pass(self):
+        b.check_slices(*slice_metas())
+
+    def test_mismatched_conditions_are_rejected(self):
+        for mutate, what in ((lambda c, s: c[1]["args"].update(duration_s=30), "args"), (lambda c, s: c[1]["args"].update(runs=5), "args"),
+                             (lambda c, s: c[1].update(commit="b" * 40), "commit"), (lambda c, s: c[1].update(machine_type="c4-standard-8"), "machine_type"),
+                             (lambda c, s: s[1].update(cpus="3,4"), "cpus"), (lambda c, s: s[1].update(nproc=4), "nproc"),
+                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base")):
+            c, s = slice_metas()
+            mutate(c, s)
+            with self.assertRaises(b.Fail, msg=what) as cm:
+                b.check_slices(c, s)
+            self.assertIn(what, str(cm.exception))
+
+    def test_duplicate_impl_and_count_mismatch_are_rejected(self):
+        c, s = slice_metas(impls=("fandhe axum", "axum hyper"))
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s)
+        c, s = slice_metas()
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s[:1])
+        c, s = slice_metas(impls=("fandhe axum", "hyper nope"))
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s)
+
+
+class PerfKernel(unittest.TestCase):
+    def test_kernel_modules_count_as_kernel(self):
+        p = {"tag": "x", "dso": [{"dso": "[kernel.kallsyms]", "pct": 60.0, "samples": 6}, {"dso": "[gve]", "pct": 3.5, "samples": 1},
+                                 {"dso": "[sch_fq_codel]", "pct": 0.5, "samples": 1}, {"dso": "core-bench", "pct": 30.0, "samples": 3},
+                                 {"dso": "[vdso]", "pct": 6.0, "samples": 1}]}
+        r = b.reclassify_perf(p)
+        self.assertAlmostEqual(r["kernel_pct"], 64.0)
+        self.assertAlmostEqual(r["user_pct"], 36.0)
+        self.assertTrue(b.is_kernel_dso("[kernel.kallsyms]") and b.is_kernel_dso("[gve]") and b.is_kernel_dso("nf_tables.ko"))
+        self.assertFalse(b.is_kernel_dso("libc.so.6") or b.is_kernel_dso("[vdso]") or b.is_kernel_dso("actix-ref"))
+        self.assertEqual(b.reclassify_perf({"tag": "t", "unavailable": "perf が無い"}), {"tag": "t", "unavailable": "perf が無い"})
+
+
+class CtlReconnect(unittest.TestCase):
+    def test_ask_reconnects_when_server_closed_the_idle_connection(self):
+        import socket
+        import threading
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(2)
+        port = ls.getsockname()[1]
+
+        def serve():
+            for reply in ("OK", "BYE"):
+                c, _ = ls.accept()
+                f = c.makefile("rw", encoding="utf-8", newline="\n")
+                f.readline()
+                f.write(reply + "\n")
+                f.flush()
+                f.close()
+                c.close()  # サーバの無通信タイムアウトで閉じた状況
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        ctl = b.Ctl("127.0.0.1", port)
+        self.assertEqual(ctl.ask("STATUS"), "OK")
+        self.assertEqual(ctl.ask("BYE"), "BYE")
+        th.join(5)
+        ls.close()
+
+
+class CtlClose(unittest.TestCase):
+    def test_closing_both_file_and_socket_delivers_eof_to_the_peer(self):
+        import socket
+        a, peer = socket.socketpair()
+        f = a.makefile("rw", encoding="utf-8", newline="\n")
+        a.close()  # 修正前の挙動: makefile が保持するためソケットは閉じず、対向に EOF が届かない
+        with self.assertRaises(socket.timeout):
+            peer.settimeout(0.3)
+            peer.recv(1)
+        b.close_ctl_conn(f, a)
+        peer.settimeout(5)
+        self.assertEqual(peer.recv(1), b"")
+        peer.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
