@@ -233,7 +233,35 @@ async fn main() -> std::io::Result<()> {
     let server = Server::new().handler(BenchHandler);
     let bound = server.bind(&addr).await?;
     println!("core-bench listening on {}", bound.local_addr()?);
-    bound.run().await
+    // SIGTERM / SIGINT で `run_until` を抜けて正常終了する。計装ビルド（PGO の `-Cprofile-generate`・
+    // BOLT の `-instrument`）はプロセスの正常終了時にだけプロファイルを書き出すため、シグナルで
+    // 即死すると採取が空になる（イシュー #1139）。計測対象の処理経路（受理・ハンドラ）は変えない。
+    bound.run_until(shutdown_signal()).await
+}
+
+/// SIGTERM か SIGINT（Ctrl-C）のどちらかを受けるまで待つ。シグナルの登録に失敗したら即座に抜けず
+/// 待ち続ける（登録失敗で意図せず停止すると計測が崩れるため。プロセスは従来どおり強制終了で止められる）。
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(mut term), Ok(mut int)) => {
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = int.recv() => {}
+                }
+            }
+            _ => std::future::pending::<()>().await,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 #[cfg(test)]

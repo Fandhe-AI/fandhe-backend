@@ -51,6 +51,7 @@ cargo build --release --bin axum-ref
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
+| `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
@@ -1449,3 +1450,13 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 設定ダンプ（AC8）: `build.json` に golden のハッシュ・`limits_golden` テストの結果・ビルド設定・Cargo.lock のハッシュを残す。fandhe は golden テストの通過と `core-bench` が `Server::new().handler(..)` 以外の設定を呼ばないことで `matched` とする（`core-bench` に `--print-limits` は無い）。参照実装は上流の既定のままで `not_applicable`
 - サブコマンド: `build`（サーバ VM）・`serve`（サーバ VM、`BENCH_SERVER_CMD`）・`drive`（生成機、`run.sh measure` のクライアントコマンド、`--install-oha` で oha 1.15.0 を導入し `tcp_tw_reuse` と一時ポート範囲を設定）・`m5`（サーバ VM、`detach`）・`assemble`・`render`。出力は `BL-*` 行（`client-<n>.out`・`server-<n>.log`）で、`assemble` が結果 JSON（正本）と `.ext.json`（補助。スキーマ外）を作り、`validate-result.sh` で検証する
 - 手順（VM の作成から削除まで）と結果は `benches/reports/issue1091-baseline.md`。生データ（`client-*.out`・`server-*.log`・環境マニフェスト・M5 の raw）は git に入れず、`run.raw_archive`（tar.gz の名前・sha256）で結果 JSON に記録する
+
+## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）
+
+`baseline-2host.sh`（#1091）の 2 台構成の上で、fandhe（`core-bench`）の 5 変種を測る。**手動専用**。結果・採否・来歴への影響は `benches/reports/issue1139-pgo-bolt.md`。
+
+- 変種: `fandhe`（base）・`fandhe-aa`（base の byte 単位で同一のコピー。同じセッション内の A/A）・`fandhe-pgo`・`fandhe-bolt`・`fandhe-pgobolt`。全て `bench-compare` プロファイルで、違いは `RUSTFLAGS` と BOLT の後処理だけ（`-Clink-arg=-Wl,--emit-relocs` は全変種共通）
+- `build`（サーバ VM、1 回で全変種）: PGO は `-Cprofile-generate` の計装ビルドを loopback の学習負荷（keep-alive・毎回張り直し x 小・大の応答）で走らせ SIGTERM で正常終了させ、`llvm-profdata merge` で統合して `-Cprofile-use` で再ビルドする。BOLT は `llvm-bolt -instrument`（c3 は PMU が無く LBR を使えない）。PGO+BOLT は PGO バイナリを計装する。再現性の対照（クリーン target での再ビルド・同じプロファイルでの再ビルド・プロファイルの再採取・同じ fdata での再最適化）の sha256 は `build.json` の `pairs` に残る
+- 測定: `BENCH_SERVER_CMD='bash benches/pgo-bolt.sh serve --max-seconds N'` + `bash benches/baseline-2host.sh drive --install-oha --impls "fandhe fandhe-aa fandhe-pgo fandhe-bolt fandhe-pgobolt" --cells "small-ka large-ka" --conns 128 --runs 3 --open-runs 0 --perf-secs 0 --rounds 5 [--round-start K]`。ラウンドごとに測定順を回し（後半は逆順）、順序・ドリフトを位置で均す
+- `analyze --session DIR ... --build-json build.json --out out.json`（`DIR` は client.out と server.log を持つ）、`render --input out.json`。比 = 同ラウンド・同セルの 変種 / base、中央値の 90% ブートストラップ区間、A/A から MDE と実効閾値 T_eff（`max(2.5%, ceil_0.5%(3 x max(MDE, |d_AA|)))`）を求める。有効ラウンドが 5 未満なら判定しない
+- オフライン検査: `bash scripts/tests/run-bench-baseline-tests.sh`
