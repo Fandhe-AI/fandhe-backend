@@ -2,8 +2,9 @@
 
 イシュー #1092。性能改善計画 v4（[`world-fastest-plan.md`](./world-fastest-plan.md)）7 章の
 退行検知 4 層と、受入基準 AC17（層に分けた運用・専有機が使えないときは合否を出さず
-BLOCKED）の詳細設計。**設計のみ**で、コード・CI・ラベル・リポジトリ設定は変えない。
-退行予算（7 章）は**案・未合意**であり、採否は ADR-1（#1093 草案・#1094 承認）が決める。
+BLOCKED）の詳細設計。1〜11 章は設計時（#1092）の記録で、コード・CI の変更は伴わなかった。
+退行予算（7 章）は ADR-1（#1094、2026-12-15 承認）で標準案に決まった。運用開始（#1130）で
+変えた点・具体化した点は 12 章に書き、12 章と食い違う箇所は 12 章を優先する。
 
 ## 1. 背景・位置づけ・範囲
 
@@ -33,7 +34,7 @@ BLOCKED）の詳細設計。**設計のみ**で、コード・CI・ラベル・�
 | 対象 | per-request の alloc 回数・バイト数（`benches/microbench/`）。命令数は未実装（下記） | 既存の axum 比（p95・RPS 等）。run 内の比のみ | fandhe の M1・M1'（開ループ）・M3・M4・M5。M2 は計測のみ（v4 決定 1）。axum を併走させるかは案 | axum・hyper・actix-web・ntex・may-minihttp・xitca-web × M1〜M5 × 応答サイズ 2 × 接続寿命 2 |
 | 頻度・契機 | PR・push ごと（ci.yml の `microbench`、`ci-complete` の needs） | 既存 `bench-schedule.yml` の週次・月次。増やさない（`.claude/rules/ci.md`） | 案: 当面は隔週〜週次。夜間は費用承認（#1076）後。契機は専有機側か `workflow_dispatch`（運用開始後は手元からの手動実行のみ。12 章） | 必要なときの手動実行（定期実行は置かない、#1171） |
 | 実行場所 | ホステッド | ホステッド | 専有機 2 台（[`bench-two-host-environment.md`](./bench-two-host-environment.md)） | 専有機 |
-| 判定方法 | しきい値ゼロのラチェット（ベースライン比較） | 既存の方式 1（axum 比）を主、FAIL 時の帰属に方式 2（交互ペア）。run をまたぐ絶対値は比べない | 直近 K run（schema v1 の JSON）の基準との比。ブートストラップ区間が悪化側にあり、点推定が MDE の k 倍を超えたら FAIL、ノイズ帯の内側は INCONCLUSIVE | 比較対象との相対位置をローカルで自己検証する根拠（外部への主張には使わない、#1172）。退行の判定ではない。飽和が必須 |
+| 判定方法 | しきい値ゼロのラチェット（ベースライン比較） | 既存の方式 1（axum 比）を主、FAIL 時の帰属に方式 2（交互ペア）。run をまたぐ絶対値は比べない | 設計時の案: 直近 K run（schema v1 の JSON）の基準との比。ブートストラップ区間が悪化側にあり、点推定が MDE の k 倍を超えたら FAIL、ノイズ帯の内側は INCONCLUSIVE。運用では同じ run 内の比（K=1）へ変えた（12.2） | 比較対象との相対位置をローカルで自己検証する根拠（外部への主張には使わない、#1172）。退行の判定ではない。飽和が必須 |
 | 効力 | PR の合否（構造的退行クラスのみ） | 大きな退行（20% 級）の**警報**。M1〜M5 の合否ではない | **M1〜M5 の実時間退行の合否を出すのはこの層だけ** | 未飽和・BLOCKED なら自己検証の結果として扱わない。README・リリースノートで外部へ性能を主張する数値には使わない |
 | 出力 | CI の成否 | 既存の起票（5 章） | 判定 + 起票 | 比較表 + 起票 |
 
@@ -106,7 +107,7 @@ BLOCKED）の詳細設計。**設計のみ**で、コード・CI・ラベル・�
     「未評価」とし、合格扱いにしない。
 - 評価の実行と記録は #1130 と #1145 が担う。
 
-## 7. 退行予算の案（案・未合意）
+## 7. 退行予算の案（設計時は未合意。#1094 で標準案に決定）
 
 採否は ADR-1（#1093・#1094）が決める。合意までは**記録だけ**で運用し、止める規則を自動で
 適用しない。
@@ -173,7 +174,8 @@ BLOCKED）の詳細設計。**設計のみ**で、コード・CI・ラベル・�
 
 ## 12. 運用開始（#1130）
 
-3〜9 章の設計を運用へ移した記録。既存の章の値・規則は変えず、変更・具体化した点だけを書く。
+3〜9 章の設計を運用へ移した記録。3〜9 章の本文は設計時の記録として残し、運用で変えた点
+（層 3 の K・判定の仕方・INCONCLUSIVE の意味など）と具体化した点だけをここに書く。食い違う箇所はこの章を優先する。
 ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行予算は標準案、判定は c=256 同士の比を主、
 用途は手元での自己検証に限る。ADR-1 8.1 節の actix との非劣性判定は #1237、履歴からの変化点検知は #1145 が担う。
 
@@ -193,7 +195,9 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 - GCP の使い捨て VM は run ごとに VM の組が変わるため、前回の絶対値との比較は VM 差を退行と誤認する。
   `benches/infra/README.md` の「同じ日・同じ VM での相対比較」に合わせ、判定は同じ run 内の比だけで行う。
   3 節の K（履歴の run 数）は K=1 とし、比較に使える基準（Phase 基準の履歴 1 件）が無ければ BLOCKED（`insufficient_history`）にする。
-- 系統は A=Phase 基準の commit、A2=A のコピー（番兵）、B=計測対象、C=直前の判定済み commit（任意）。
+- 系統は A=Phase 基準の commit、A2=A のコピー（番兵）、B=計測対象、C=直前の判定済み（PASS または FAIL）commit（任意）。
+  FAIL した commit も次回の C になる（1 変更あたりの判定は変更の単位で見るため）。FAIL の issue は人が閉じるまで残り、
+  FAIL した分の悪化は B/A の累積（`budget.exceeded`）で引き続き見える。FAIL を C にしたくないときは `--prev-sha` で指定する。
   T は A:A2 だけから出す（`aa_mde_v2.py` と同じ 3 x MDE を、偽陽性率 5% 以下になるまで 0.5% ずつ上げる）。
   B を T に含めると、退行 d があるとき T が 3d に達して FAIL できなくなるため、含めない（テストで固定）。
 - 判定: 1 変更あたりは B/C（C が無ければ B/A）が T 以上に悪化したら FAIL（CPU/req は上昇、RPS は低下の向き）。悪化が T 未満・改善は PASS。
@@ -213,10 +217,11 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
   `regression_judge.py validate-verdict` が許可リスト方式で検証する（未知のキー・exit_code の不整合・PASS に BLOCKED のセルが
   混ざる・判定対象 0 件の PASS・ホスト名や IP らしき文字列を拒否）。
 - 履歴は `benches/reports/data/regress-dedicated/<UTC 日付>-<UTC 時刻 HHMMSS>-<SHA12>/`（`verdict.json`・`job-config.json`・`sessions.jsonl`・
-  `meta.json`・匿名化した `env-manifest.json`）。#1145 はこの `sessions.jsonl` と `verdict.json` を読む。
+  `meta.json`・`env-manifest.json`。env-manifest は採取側で hostname・IP 等を入れない形式で、加工はせず、置く前の識別子の検査だけを通す）。#1145 はこの `sessions.jsonl` と `verdict.json` を読む。
   未加工の回収物はリポジトリの外（既定 `~/.local/share/fandhe-regress-dedicated/`、リポジトリ内は拒否）。コミットは手動。
   BLOCKED も履歴に残す（連続 BLOCKED を数えるため）。置く前に識別子の検査を通し、通らなければ置かずに失敗する。
 - `env_drift`: 履歴の Phase 基準の `env-manifest.json` と、今回の `cpu_power`・`sysctl`・`limits` が異なれば BLOCKED。
+  Phase 基準にマニフェストがあるのに今回のものを回収できなかった場合も BLOCKED（比べられないものを一致扱いにしない）。
   実機の VM では未検証（GCP の実マニフェストでは `cpu_power` の一部が取れない。両方が同じ「取れない」なら一致として扱う）。
 
 ### 12.4 BLOCKED の理由コードと発生条件（実装したもの）

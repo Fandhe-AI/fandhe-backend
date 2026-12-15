@@ -35,6 +35,8 @@ echo "run.sh $*" >>"${T_LOG}"
 d="${BENCH_INFRA_OUT_BASE}/${BENCH_RUN_ID}"
 mkdir -p "${d}"
 [[ -z "${T_SERVER_LOG:-}" ]] || echo "${T_SERVER_LOG}" >"${d}/server.log"
+[[ -z "${T_ENV:-}" ]] || echo "${T_ENV}" >"${d}/env-manifest-server.json"
+: >"${d}/client.out"
 exit "${T_RUN_RC:-1}"
 STUB
 chmod +x "${TMP}/gcloud" "${TMP}/alarm.sh" "${TMP}/run.sh"
@@ -95,12 +97,12 @@ check "不明なサブコマンドを拒否" bash -c "bash '${RD}' nope >/dev/nu
 
 # 履歴に識別子が混ざる場合は置かない
 mkdir -p "${TMP}/leak.hist"
-check "履歴の検査: プロジェクト ID が混ざったら置かない" bash -c "
+check "履歴の検査: プロジェクト ID が混ざったら置かず exit 2（FAIL の 1 と区別する）" bash -c "
   log() { :; }; die() { exit \$1; }
   eval \"\$(sed -n '/^publish_history()/,/^}/p' '${RD}')\"
   echo '{\"p\":\"testproj-12345\"}' >'${TMP}/j.json'; echo '{}' >'${TMP}/v.json'
   ( BENCH_GCP_PROJECT=testproj-12345 HIST='${TMP}/leak.hist' publish_history '${TMP}/v.json' ${HEAD_SHA} '' '' '${TMP}/j.json' ) 2>/dev/null; rc=\$?
-  [ \$rc = 1 ] && [ -z \"\$(ls '${TMP}/leak.hist')\" ]"
+  [ \$rc = 2 ] && [ -z \"\$(ls '${TMP}/leak.hist')\" ]"
 
 # 履歴の名前は時刻（秒）を含み、verdict に created_utc が入る
 mkdir -p "${TMP}/stamp.hist"
@@ -165,6 +167,45 @@ check "mark-phase-base: publish_history の実エントリ名を受け付ける"
   n=\$(ls '${TMP}/mark.hist')
   REGRESS_HISTORY_DIR='${TMP}/mark.hist' bash '${RD}' mark-phase-base \"\$n\" >/dev/null 2>&1 &&
   [ \"\$(jq -r .phase_base '${TMP}/mark.hist'/*/verdict.json)\" = true ]"
+
+# run の計測後の経路（偽 run.sh・偽 assemble）: Phase 基準と環境マニフェストの照合、判定、履歴への保存
+cat >"${TMP}/aa.sh" <<'STUB'
+#!/usr/bin/env bash
+# assemble --client-out F --server-log F --run-dir D だけを受ける偽物。合成の run-dir を写す
+[ "$1" = assemble ] || exit 2
+mkdir -p "$7"
+cp "${T_RUNDIR}/sessions.jsonl" "${T_RUNDIR}/meta.json" "$7/"
+STUB
+chmod +x "${TMP}/aa.sh"
+mk_phase_hist() { # <dir> [<env-manifest の中身>]
+    local e="$1/20260101-000000-${BASE_SHA:0:12}"
+    mkdir -p "${e}"
+    jq --arg b "${BASE_SHA}" '.commits = {base: $b, cur: $b, prev: null} | .phase_base = true' "${TMP}/jp.json" >"${e}/verdict.json"
+    [ -z "${2:-}" ] || echo "$2" >"${e}/env-manifest.json"
+}
+# shellcheck disable=SC2012 # 履歴エントリ名は英数字と - だけ
+latest_reason() { jq -r .reason "$(ls -d "${TMP}/$1.hist"/* | sort | tail -1)/verdict.json"; }
+ENVJ='{"cpu_power":{"status":"ok","value":"performance"},"sysctl":{"x":1},"limits":{"n":65536}}'
+ENVK='{"cpu_power":{"status":"ok","value":"powersave"},"sysctl":{"x":1},"limits":{"n":65536}}'
+export REGRESS_AA_SH="${TMP}/aa.sh" T_RUNDIR="${RDIR}"
+
+mk_phase_hist "${TMP}/envmiss.hist" "${ENVJ}"
+CASE_ARGS="run" case_run envmiss T_RUN_RC=0
+check "Phase 基準にマニフェストがあり今回が無ければ BLOCKED env_drift（一致扱いにしない）" bash -c "$(declare -f rc_is latest_reason); TMP='${TMP}'; rc_is envmiss 2 && [ \"\$(latest_reason envmiss)\" = env_drift ]"
+
+mk_phase_hist "${TMP}/envdiff.hist" "${ENVJ}"
+CASE_ARGS="run" case_run envdiff T_RUN_RC=0 T_ENV="${ENVK}"
+check "環境マニフェストが基準と違えば BLOCKED env_drift" bash -c "$(declare -f rc_is latest_reason); TMP='${TMP}'; rc_is envdiff 2 && [ \"\$(latest_reason envdiff)\" = env_drift ]"
+
+mk_phase_hist "${TMP}/full.hist" "${ENVJ}"
+CASE_ARGS="run --alarm" case_run full T_RUN_RC=0 T_ENV="${ENVJ}"
+check "計測後の経路: 履歴の基準と比べて FAIL（exit 1）を出し、sessions 付きで履歴へ置いて警報する" bash -c "
+  $(declare -f rc_is); TMP='${TMP}'; rc_is full 1 || exit 1
+  e=\$(ls -d '${TMP}/full.hist'/* | sort | tail -1)
+  [ \"\$(jq -r .verdict \"\$e/verdict.json\")\" = FAIL ] && [ -s \"\$e/sessions.jsonl\" ] && [ -f \"\$e/env-manifest.json\" ] &&
+  [ \"\$(jq -r .commits.base \"\$e/verdict.json\")\" = '${BASE_SHA}' ] &&
+  grep -q 'alarm --layer 3 --verdict FAIL .*--apply' '${TMP}/full.log'"
+unset REGRESS_AA_SH T_RUNDIR
 
 # build-arms-commits（偽 cargo・一時 git リポジトリ）
 G="${TMP}/g"

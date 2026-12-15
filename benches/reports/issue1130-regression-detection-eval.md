@@ -55,3 +55,6 @@
 python3 -I benches/lib/regression_judge.py eval-inject --input benches/reports/issue1090-aa-mde-2host-w2-pin01.json --reps 200 --seed eval1130
 python3 -I benches/lib/regression_judge.py eval-inject --input benches/reports/issue1090-aa-mde-2host-run1.json --reps 200 --seed eval1130
 ```
+
+各コマンドの出力（`{reps, null, inject}`）は、`issue1130-regression-detection-eval.json` の `sources.<入力ファイル名>` と一致する
+（2026-12-15 に再実行して一致を確認）。同 JSON の `schema`・`params` は、この 2 つを束ねるときに付けた説明用の外枠で、コマンドは出さない。

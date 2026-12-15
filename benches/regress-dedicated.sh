@@ -13,8 +13,8 @@
 # 必須環境変数（run）: BENCH_GCP_PROJECT / BENCH_GCP_ZONE。任意: BENCH_GIT_REF（cur、既定 HEAD。push 済みの 40 桁 SHA）、
 #   REGRESS_RAW_DIR（未加工の回収先。リポジトリ外。既定 ~/.local/share/fandhe-regress-dedicated）、
 #   REGRESS_PAIRS（系統あたりのセッション数、既定 24）、REGRESS_POINTS（既定 "2x256"）、REGRESS_DURATION / REGRESS_WARMUP、
-#   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）
-# 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・入力・前提エラー / 3 INCONCLUSIVE
+#   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）。テスト用の差し替え: REGRESS_{RUN_SH,ALARM_SH,AA_SH,GCLOUD,HISTORY_DIR}
+# 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・入力・前提エラー・履歴の保存失敗 / 3 INCONCLUSIVE（1 は退行の FAIL にだけ使う）
 # 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は run.sh に任せる。
 # 内部（VM 上で run.sh から呼ばれる）: vm-server / vm-drive
 set -euo pipefail
@@ -22,7 +22,7 @@ set -euo pipefail
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 JUDGE="${BENCH_DIR}/lib/regression_judge.py"
-AA="${BENCH_DIR}/aa-mde.sh"
+AA="${REGRESS_AA_SH:-${BENCH_DIR}/aa-mde.sh}"
 RUN_SH="${REGRESS_RUN_SH:-${BENCH_DIR}/infra/run.sh}"
 ALARM="${REGRESS_ALARM_SH:-${REPO_ROOT}/scripts/bench-alarm-issue.sh}"
 HIST="${REGRESS_HISTORY_DIR:-${BENCH_DIR}/reports/data/regress-dedicated}"
@@ -117,6 +117,7 @@ vm_drive() {
     tmp="$(mktemp)"
     end=$((SECONDS + wait_s))
     while :; do
+        # shellcheck disable=SC2016 # $1・$2 は子の bash で展開する
         mark="$(timeout 5 bash -c 'exec 3<>/dev/tcp/$1/$2; IFS= read -r -t 3 l <&3; echo "$l"' _ "${ip}" "${FAIL_PORT}" 2>/dev/null || true)"
         case "${mark}" in
             REGRESS-IDENTICAL-BINARY) rm -f "${tmp}"; echo "${mark}"; exit 3 ;;
@@ -149,15 +150,15 @@ publish_history() { # <verdict.json> <cur-sha> <run-dir|""> <env-manifest|""> <j
     dest="${HIST}/${stamp}"
     [ ! -e "${dest}" ] || dest="${dest}-$$"
     stage="$(mktemp -d)"
-    jq --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.created_utc = $t' "${verdict}" >"${stage}/verdict.json" || { rm -rf "${stage}"; die 1 "verdict に時刻を足せない"; }
+    jq --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.created_utc = $t' "${verdict}" >"${stage}/verdict.json" || { rm -rf "${stage}"; die 2 "verdict に時刻を足せない"; }
     cp "${job}" "${stage}/job-config.json"
     [ -z "${rd}" ] || { cp "${rd}/sessions.jsonl" "${stage}/sessions.jsonl"; cp "${rd}/meta.json" "${stage}/meta.json"; }
     [ -z "${env}" ] || cp "${env}" "${stage}/env-manifest.json"
-    pat="/home/|/Users/|fandhe-bench-r[0-9]{8}|r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|${BENCH_GCP_PROJECT:-__none__}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|@[A-Za-z0-9.-]+\.[a-z]{2,}"
+    pat="/home/|/Users/|fandhe-bench-r[0-9]{8}|r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|${BENCH_GCP_PROJECT:-__none__}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|@[A-Za-z0-9.-]+\.[a-z]{2,}"
     grep -rEq -- "${pat}" "${stage}" >/dev/null 2>&1 || grc=$?
     if [ "${grc}" -ne 1 ]; then
         rm -rf "${stage}"
-        die 1 "履歴に識別子らしき文字列が含まれる、または検査が実行できないため置かない（grep rc=${grc}）"
+        die 2 "履歴に識別子らしき文字列が含まれる、または検査が実行できないため置かない（grep rc=${grc}）"
     fi
     mkdir -p "${HIST}"
     cp -R "${stage}" "${dest}"
@@ -325,7 +326,7 @@ cmd_run() {
         if [ -f "${out}/server.log" ] && grep -q '^REGRESS-IDENTICAL-BINARY' "${out}/server.log"; then
             judge_py blocked --reason unavailable --cur-sha "${cur}" --base-sha "${base}" --out "${vfile}" >/dev/null || true
             jq '.verdict="INCONCLUSIVE" | .exit_code=3 | .reason="identical_binary" | .detail="cur が base と同一バイナリ"' "${vfile}" >"${vfile}.n" && mv "${vfile}.n" "${vfile}"
-            judge_py validate-verdict --input "${vfile}" || die 1 "verdict の検証に失敗"
+            judge_py validate-verdict --input "${vfile}" || die 2 "verdict の検証に失敗"
             publish_history "${vfile}" "${cur}" "" "" "${job}"
             log "cur が base と同一バイナリのため計測しなかった（履歴には残す。異常ではないので警報は出さない）"
             exit 3
@@ -343,10 +344,12 @@ cmd_run() {
     local phase_dir
     phase_dir="$(jq -r '.phase_base_entry // empty' <<<"${hs}")"
     [ -z "${phase_dir}" ] || [ ! -f "${HIST}/${phase_dir}/env-manifest.json" ] || benv="${HIST}/${phase_dir}/env-manifest.json"
+    # 基準にマニフェストがあるのに今回のものが無ければ、比べられないので env_drift にする（一致扱いにしない）
+    [ -z "${benv}" ] || [ -n "${env}" ] || blocked env_drift "今回の環境マニフェストを回収できず、Phase 基準と比べられない"
     local jrc=0 phase_flag=""
     [ "${phase}" = 0 ] || phase_flag=1
     judge_py judge --run-dir "${rd}" --out "${vfile}" --base-sha "${base}" --cur-sha "${cur}" --seed "${seed}" \
-        ${prev:+--prev-sha "${prev}"} ${env:+${benv:+--env-manifest "${env}" --base-env-manifest "${benv}"}} \
+        ${prev:+--prev-sha "${prev}"} ${benv:+--env-manifest "${env}" --base-env-manifest "${benv}"} \
         ${phase_flag:+--phase-base} || jrc=$?
     [ -s "${vfile}" ] || die 2 "判定器が verdict を出さなかった（rc=${jrc}）"
     publish_history "${vfile}" "${cur}" "${rd}" "${env}" "${job}"
