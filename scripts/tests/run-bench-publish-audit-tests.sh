@@ -113,6 +113,28 @@ printf 'host 10.1.2''.3\n' >"${D3}/x.gz"
 B="$(run --dir "${D3}" 2>/dev/null)"
 printf '%s\n' "${B}" | grep -qx 'x.gz:1:internal-ip' && ok "gzip でない .gz は平文で走査" || ng "gzip でない .gz を走査しない"
 rm "${D3}/x.gz"
+# gzip の形式なのに壊れている .gz は平文扱いにせず unreadable で失敗
+printf 'host 10.1.2''.3\n' | gzip -c | head -c 12 >"${D3}/broken.gz"
+B="$(run --dir "${D3}" 2>/dev/null)"; rc=$?
+{ [ "${rc}" -eq 1 ] && printf '%s\n' "${B}" | grep -qx 'broken.gz:0:unreadable'; } && ok "壊れた gzip は unreadable で 1" || ng "壊れた gzip を見逃す"
+rm "${D3}/broken.gz"
+# 同じ行に同じ区分が複数あっても 1 行で出す
+printf 'a 10.1.2''.3 b 10.4.5''.6\n' >"${D3}/dup.txt"
+B="$(run --dir "${D3}" 2>/dev/null)"
+[ "$(printf '%s\n' "${B}" | grep -cx 'dup.txt:1:internal-ip')" -eq 1 ] && ok "同じ行・同じ区分は 1 件" || ng "同じ行・同じ区分が重複する"
+rm "${D3}/dup.txt"
+# 読めないサブディレクトリがあれば列挙の失敗として 2
+mkdir -p "${D3}/sub"
+printf 'clean\n' >"${D3}/sub/s.txt"
+chmod 000 "${D3}/sub"
+if [ -r "${D3}/sub" ]; then
+    echo "SKIP: 読めないディレクトリ（権限が効かない実行ユーザー）"
+else
+    run --dir "${D3}" >/dev/null 2>&1
+    [ $? -eq 2 ] && ok "読めないサブディレクトリは 2" || ng "読めないサブディレクトリを見逃す"
+fi
+chmod 700 "${D3}/sub"
+rm -rf "${D3}/sub"
 printf 'clean\n' >"${D3}/u.txt"
 chmod 000 "${D3}/u.txt"
 if [ -r "${D3}/u.txt" ]; then

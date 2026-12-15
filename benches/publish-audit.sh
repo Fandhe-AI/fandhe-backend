@@ -8,13 +8,18 @@
 #   1 行 1 個で書き --extra-pattern-file で渡す（ファイルはコミットしない）
 # - 出力は `path:line:区分` のみ。一致した値は出さない（報告に秘密を再掲しない）
 # - 既知の誤検知は benches/publish-audit-allowlist.tsv（パス・区分・理由。理由が空なら拒否）で個別に除外する
-# - *.gz は展開して走査する（gzip でなければ平文として走査）。読めないファイルは `path:0:unreadable` で失敗
+# - *.gz は展開して走査する。gzip の形式（先頭 1f 8b）なのに展開できないものと、読めないファイルは
+#   `path:0:unreadable` で失敗。gzip の形式でない .gz は平文として走査する
+# - ファイルの列挙（git ls-files・find）が一部でも失敗したら 2 で終わる（未走査をヒットなしにしない）
+# - 環境変数 PUBLISH_AUDIT_ALLOWLIST で許可リストを差し替えられる（セルフテスト用）。差し替えたときは
+#   標準エラーに出す。公開判断の監査では使わず、使った場合は監査記録に書く
 # - 許可リストの粒度はパス×区分。許可済みファイルに後から同区分の値が入っても検出されない
 # - 終了コード: 0 ヒットなし / 1 ヒットあり / 2 使い方・前提の誤り
 # shellcheck disable=SC2034 # PAT_<区分> は間接参照で使う
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ALLOWLIST="${PUBLISH_AUDIT_ALLOWLIST:-${ROOT}/benches/publish-audit-allowlist.tsv}"
+[ -z "${PUBLISH_AUDIT_ALLOWLIST:-}" ] || echo "注意: 許可リストを PUBLISH_AUDIT_ALLOWLIST で差し替えている" >&2
 # shellcheck disable=SC1091
 source "${ROOT}/benches/lib/safe-out.sh"
 
@@ -82,11 +87,16 @@ if [ -n "${EXTRA}" ]; then
 fi
 
 HITS=0
-# stream <実パス>: *.gz は展開して出す
+# is_gzip <実パス>: 先頭 2 バイトが gzip のマジック（1f 8b）なら 0
+is_gzip() {
+    [ "$(LC_ALL=C od -An -N2 -tx1 -- "$1" 2>/dev/null | tr -d ' \n')" = 1f8b ]
+}
+# stream <実パス>: *.gz は展開して出す。展開・読み出しに失敗したら非 0
 stream() {
     case "$1" in
-        # gzip でない .gz は平文として走査する（展開失敗をヒットなしにしない）
-        *.gz) if gzip -t -- "$1" 2>/dev/null; then gzip -dc -- "$1" 2>/dev/null; else cat -- "$1" 2>/dev/null; fi ;;
+        # gzip の形式なら展開の失敗を失敗として返す（破損を平文扱いにして素通りさせない）。
+        # gzip の形式でない .gz は平文として走査する
+        *.gz) if is_gzip "$1"; then gzip -dc -- "$1" 2>/dev/null; else cat -- "$1" 2>/dev/null; fi ;;
         *) cat -- "$1" 2>/dev/null ;;
     esac
 }
@@ -113,26 +123,32 @@ scan_file() {
         else
             while IFS= read -r line; do
                 echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
-            done < <(stream "${real}" | grep -na${icase}E -- "${pat}" | cut -d: -f1)
+            done < <(stream "${real}" | grep -na${icase}E -- "${pat}" | cut -d: -f1 | sort -un)
         fi
     done
 }
 
+LIST="$(mktemp)" || exit 2
+trap 'rm -f "${LIST}"' EXIT
 if [ "${MODE}" = tracked ]; then
     cd "${ROOT}" || exit 2
+    # 列挙を先に済ませて終了状態を確かめる（プロセス置換では失敗が失われるため）
+    git ls-files -z benches/ >"${LIST}" || { echo "git ls-files に失敗した" >&2; exit 2; }
     while IFS= read -r -d '' f; do
         [ -f "${f}" ] && [ ! -L "${f}" ] || continue
         scan_file "${f}" "${f}"
-    done < <(git ls-files -z benches/)
+    done <"${LIST}"
 else
     # 末尾スラッシュを落とす（表示パスを相対に保ち、許可リストと照合できるようにする）
     while [ "${DIR}" != / ] && [ "${DIR%/}" != "${DIR}" ]; do DIR="${DIR%/}"; done
     safe_out_path "${DIR}" "--dir" || exit 2
     [ -d "${DIR}" ] || { echo "--dir がディレクトリでない" >&2; exit 2; }
     safe_out_tree "${DIR}" "--dir" || exit 2
+    # 読めないサブディレクトリがあると find は非 0 を返す。その場合は未走査があるので失敗にする
+    find "${DIR}" -type f -print0 >"${LIST}" || { echo "--dir の列挙に失敗した（読めないディレクトリがある）" >&2; exit 2; }
     while IFS= read -r -d '' f; do
         scan_file "${f}" "${f#"${DIR}"/}"
-    done < <(find "${DIR}" -type f -print0 | sort -z)
+    done < <(sort -z "${LIST}")
 fi
 
 if [ "${HITS}" -gt 0 ]; then

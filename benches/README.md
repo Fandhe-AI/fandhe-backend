@@ -1495,7 +1495,9 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 監査は値を出さず `path:line:区分` だけを出す。ヒットの判断に迷うものは公開しない
 - 大きな tar.gz は `run.raw_archive`（名前と sha256）で結果 JSON に記録する。外部保管先は未確定
 - #1091 の生データは内部 IP・ホスト名・VM のホームのパスを含み、git に入れていない。同じ手順で再計測できる
-- 追跡ファイル全体の監査は `bash benches/publish-audit.sh --tracked`（実施記録は `reports/issue1142-publish-audit.md`）。CI には未配線
+- `benches/` の追跡ファイルの監査は `bash benches/publish-audit.sh --tracked`（実施記録は `reports/issue1142-publish-audit.md`）。`benches/` の外は対象外。CI には未配線
+- 環境変数 `PUBLISH_AUDIT_ALLOWLIST` は許可リストを差し替える（セルフテスト用。差し替えると標準エラーに出る）。公開判断の監査では使わず、使った場合は監査記録に書く
+- 列挙の失敗（読めないディレクトリ等）は 2、gzip の形式なのに展開できないファイル・読めないファイルは `unreadable` で 1。どちらも未走査をヒットなしにしない
 
 ### 前提
 
