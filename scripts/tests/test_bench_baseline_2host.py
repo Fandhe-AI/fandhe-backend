@@ -406,5 +406,21 @@ class WsHold(unittest.TestCase):
         self.assertEqual(b.ws_hold_summary([{"kind": "client"}]), [])
 
 
+class S1OpenRow(unittest.TestCase):
+    def test_open_row_uses_the_same_representative_run_as_the_result_json(self):
+        import s1_summary
+
+        def run(rps, p99):
+            return {"rps": rps, "t0_ms": 1, "t1_ms": 2, "conns": 256, "non_2xx": 0, "conn_errors": 0,
+                    "lat": {"p50_us": 1, "p90_us": 1, "p99_us": p99, "p999_us": 1, "max_us": 1, "count": 1}}
+        runs = [run(100.0, 5000.0), run(300.0, 12000.0), run(200.0, 9000.0)]
+        r = s1_summary.open_row(runs, {"CPU": [], "PROC": []}, ["cpu1"], "tokio")
+        # RPS 順の中央（200）の試行の p99。p99 順の中央（9000 ではなく 5000/12000 のどちらか）に引きずられない
+        self.assertEqual(r["lat"]["p99_us"], 9000.0)
+        self.assertEqual(r["rps"], 200.0)
+        runs = [run(100.0, 5000.0), run(300.0, 12000.0)]
+        self.assertEqual(s1_summary.open_row(runs, {"CPU": [], "PROC": []}, ["cpu1"], "tokio")["lat"]["p99_us"], 5000.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,11 @@ def stats_skew(path):
     return out
 
 
+def open_row(runs, server_log, pinned, impl):
+    """開ループの 1 行。代表試行の選び方は結果 JSON と同じ `aggregate`（RPS の中央の試行の遅延、RPS は中央値）に揃える。"""
+    return b.aggregate(runs, server_log["CPU"], server_log["PROC"], pinned, impl)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--client", required=True)
@@ -73,8 +78,7 @@ def main():
         for p in opens:
             og.setdefault((p["impl"], p["size"], p["life"], p["rate"]), []).append(p)
         for (impl, size, life, rate), runs in sorted(og.items(), key=lambda kv: (kv[0][1], kv[0][2], b.IMPLS.index(kv[0][0]), kv[0][3])):
-            runs = sorted(runs, key=lambda r: r["lat"]["p99_us"])
-            r = runs[(len(runs) - 1) // 2]
+            r = open_row(runs, s, pinned, impl)
             print("| %s | %s | %s | %d | %.0f | %.0f | %.0f |" % (impl, b.SIZES[size][0], b.LIFES[life], rate, r["rps"], r["lat"]["p50_us"], r["lat"]["p99_us"]))
     sk = stats_skew(a.stats)
     if sk:

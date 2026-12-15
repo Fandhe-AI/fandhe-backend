@@ -146,7 +146,7 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 
 ## AC13・偏り・少接続の閉ループと開ループの表
 
-各表の RPS・p99・RSS はスライス内の 2〜3 回の中央値（p50/p99 は代表の 1 回）。エラー列は oha の接続エラーと非 2xx の合計。
+各表の RPS・p99・RSS はスライス内の 2〜3 回の中央値（p50/p99 は RPS の中央の試行の値で、結果 JSON と同じ選び方。開ループの表も同じ）。エラー列は oha の接続エラーと非 2xx の合計。
 
 ### slow（25 ms の非同期ハンドラ）
 
@@ -163,15 +163,15 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 
 | 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |
 |---|---|---|---|---|---|---|
-| tokio | slow_async_25ms | keep_alive | 4816 | 4803 | 25862 | 26882 |
+| tokio | slow_async_25ms | keep_alive | 4816 | 4803 | 25853 | 27046 |
 | tokio | slow_async_25ms | keep_alive | 6742 | 6723 | 25789 | 26966 |
 | tokio | slow_async_25ms | keep_alive | 8669 | 8645 | 25918 | 27214 |
 | arm-a | slow_async_25ms | keep_alive | 4819 | 4806 | 26272 | 26882 |
-| arm-a | slow_async_25ms | keep_alive | 6747 | 6729 | 26318 | 26792 |
-| arm-a | slow_async_25ms | keep_alive | 8675 | 8650 | 25869 | 26985 |
+| arm-a | slow_async_25ms | keep_alive | 6747 | 6729 | 26357 | 26862 |
+| arm-a | slow_async_25ms | keep_alive | 8675 | 8651 | 25869 | 26985 |
 | arm-b | slow_async_25ms | keep_alive | 4824 | 4811 | 26342 | 26824 |
 | arm-b | slow_async_25ms | keep_alive | 6753 | 6734 | 26281 | 27075 |
-| arm-b | slow_async_25ms | keep_alive | 8683 | 8659 | 25724 | 26917 |
+| arm-b | slow_async_25ms | keep_alive | 8683 | 8659 | 25790 | 31249 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
@@ -201,13 +201,13 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 |---|---|---|---|---|---|---|
 | tokio | gzip_128k_spawn_blocking | keep_alive | 3068 | 3067 | 727 | 1588 |
 | tokio | gzip_128k_spawn_blocking | keep_alive | 4295 | 4294 | 834 | 2238 |
-| tokio | gzip_128k_spawn_blocking | keep_alive | 5523 | 5522 | 1003 | 2619 |
-| arm-a | gzip_128k_spawn_blocking | keep_alive | 3087 | 3086 | 763 | 1911 |
+| tokio | gzip_128k_spawn_blocking | keep_alive | 5523 | 5522 | 985 | 2739 |
+| arm-a | gzip_128k_spawn_blocking | keep_alive | 3087 | 3086 | 763 | 2026 |
 | arm-a | gzip_128k_spawn_blocking | keep_alive | 4322 | 4321 | 818 | 2600 |
-| arm-a | gzip_128k_spawn_blocking | keep_alive | 5558 | 5557 | 1261 | 5010 |
+| arm-a | gzip_128k_spawn_blocking | keep_alive | 5558 | 5557 | 1462 | 12249 |
 | arm-b | gzip_128k_spawn_blocking | keep_alive | 3121 | 3120 | 729 | 1689 |
 | arm-b | gzip_128k_spawn_blocking | keep_alive | 4370 | 4369 | 923 | 2548 |
-| arm-b | gzip_128k_spawn_blocking | keep_alive | 5619 | 5617 | 1267 | 4904 |
+| arm-b | gzip_128k_spawn_blocking | keep_alive | 5619 | 5617 | 1272 | 7289 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
@@ -229,15 +229,15 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 
 | 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |
 |---|---|---|---|---|---|---|
-| tokio | plaintext_small | keep_alive | 107203 | 107173 | 463 | 8133 |
-| tokio | plaintext_small | keep_alive | 150085 | 150050 | 612 | 16068 |
-| tokio | plaintext_small | keep_alive | 192967 | 192911 | 822 | 32688 |
+| tokio | plaintext_small | keep_alive | 107203 | 107173 | 506 | 10052 |
+| tokio | plaintext_small | keep_alive | 150085 | 150042 | 616 | 37616 |
+| tokio | plaintext_small | keep_alive | 192967 | 192913 | 822 | 32688 |
 | arm-a | plaintext_small | keep_alive | 90658 | 90631 | 358 | 2177 |
-| arm-a | plaintext_small | keep_alive | 126921 | 126877 | 506 | 9425 |
-| arm-a | plaintext_small | keep_alive | 163185 | 163138 | 585 | 16744 |
-| arm-b | plaintext_small | keep_alive | 90334 | 90307 | 345 | 1910 |
-| arm-b | plaintext_small | keep_alive | 126468 | 126426 | 516 | 9819 |
-| arm-b | plaintext_small | keep_alive | 162602 | 162549 | 608 | 17115 |
+| arm-a | plaintext_small | keep_alive | 126921 | 126886 | 506 | 9425 |
+| arm-a | plaintext_small | keep_alive | 163185 | 163132 | 602 | 32065 |
+| arm-b | plaintext_small | keep_alive | 90334 | 90308 | 345 | 1910 |
+| arm-b | plaintext_small | keep_alive | 126468 | 126423 | 511 | 23158 |
+| arm-b | plaintext_small | keep_alive | 162602 | 162551 | 608 | 17115 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
@@ -265,15 +265,15 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 
 | 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |
 |---|---|---|---|---|---|---|
-| tokio | plaintext_small | keep_alive | 115961 | 115925 | 514 | 9776 |
+| tokio | plaintext_small | keep_alive | 115961 | 115926 | 514 | 9776 |
 | tokio | plaintext_small | keep_alive | 162346 | 162293 | 684 | 20302 |
-| tokio | plaintext_small | keep_alive | 208731 | 208661 | 979 | 41759 |
+| tokio | plaintext_small | keep_alive | 208731 | 208672 | 979 | 41759 |
 | arm-a | plaintext_small | keep_alive | 123736 | 123694 | 510 | 10962 |
-| arm-a | plaintext_small | keep_alive | 173231 | 173193 | 658 | 27049 |
-| arm-a | plaintext_small | keep_alive | 222726 | 220561 | 986 | 120805 |
-| arm-b | plaintext_small | keep_alive | 127574 | 127539 | 513 | 9609 |
-| arm-b | plaintext_small | keep_alive | 178604 | 178547 | 676 | 19820 |
-| arm-b | plaintext_small | keep_alive | 229634 | 227923 | 1207 | 126035 |
+| arm-a | plaintext_small | keep_alive | 173231 | 173184 | 656 | 32761 |
+| arm-a | plaintext_small | keep_alive | 222726 | 220443 | 1072 | 126657 |
+| arm-b | plaintext_small | keep_alive | 127574 | 127538 | 510 | 16074 |
+| arm-b | plaintext_small | keep_alive | 178604 | 178552 | 676 | 19820 |
+| arm-b | plaintext_small | keep_alive | 229634 | 227708 | 1241 | 131829 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
@@ -301,15 +301,15 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 
 | 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |
 |---|---|---|---|---|---|---|
-| tokio | plaintext_small | keep_alive | 114543 | 114506 | 523 | 12041 |
-| tokio | plaintext_small | keep_alive | 160360 | 160310 | 653 | 20064 |
-| tokio | plaintext_small | keep_alive | 206177 | 206117 | 943 | 36528 |
-| arm-a | plaintext_small | keep_alive | 122716 | 122676 | 509 | 20360 |
-| arm-a | plaintext_small | keep_alive | 171803 | 171744 | 634 | 22829 |
-| arm-a | plaintext_small | keep_alive | 220889 | 218522 | 1013 | 117488 |
-| arm-b | plaintext_small | keep_alive | 126846 | 126809 | 516 | 16790 |
+| tokio | plaintext_small | keep_alive | 114543 | 114506 | 483 | 15304 |
+| tokio | plaintext_small | keep_alive | 160360 | 160315 | 653 | 20064 |
+| tokio | plaintext_small | keep_alive | 206177 | 206116 | 988 | 47975 |
+| arm-a | plaintext_small | keep_alive | 122716 | 122677 | 509 | 20360 |
+| arm-a | plaintext_small | keep_alive | 171803 | 171746 | 634 | 22829 |
+| arm-a | plaintext_small | keep_alive | 220889 | 218418 | 1047 | 127094 |
+| arm-b | plaintext_small | keep_alive | 126846 | 126807 | 492 | 25219 |
 | arm-b | plaintext_small | keep_alive | 177585 | 177543 | 685 | 25066 |
-| arm-b | plaintext_small | keep_alive | 228323 | 226379 | 1279 | 128757 |
+| arm-b | plaintext_small | keep_alive | 228323 | 226355 | 1236 | 128942 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
@@ -347,14 +347,14 @@ WebSocket 保持: {"impl": "arm-b", "sockets_at_end": 2000}
 | 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |
 |---|---|---|---|---|---|---|
 | tokio | plaintext_small | keep_alive | 8782 | 8779 | 151 | 203 |
-| tokio | plaintext_small | keep_alive | 12295 | 12292 | 162 | 236 |
-| tokio | plaintext_small | keep_alive | 15808 | 15803 | 177 | 266 |
+| tokio | plaintext_small | keep_alive | 12295 | 12292 | 165 | 241 |
+| tokio | plaintext_small | keep_alive | 15808 | 15803 | 175 | 267 |
 | arm-a | plaintext_small | keep_alive | 8611 | 8609 | 146 | 199 |
 | arm-a | plaintext_small | keep_alive | 12056 | 12053 | 155 | 230 |
 | arm-a | plaintext_small | keep_alive | 15501 | 15497 | 161 | 256 |
-| arm-b | plaintext_small | keep_alive | 8515 | 8512 | 144 | 193 |
-| arm-b | plaintext_small | keep_alive | 11922 | 11919 | 156 | 232 |
-| arm-b | plaintext_small | keep_alive | 15328 | 15324 | 170 | 274 |
+| arm-b | plaintext_small | keep_alive | 8515 | 8513 | 144 | 193 |
+| arm-b | plaintext_small | keep_alive | 11922 | 11919 | 156 | 237 |
+| arm-b | plaintext_small | keep_alive | 15328 | 15324 | 169 | 329 |
 
 ワーカ別の accepted（接続の偏り。max/mean = 1 が均等）:
 
