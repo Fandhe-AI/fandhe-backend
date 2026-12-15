@@ -124,15 +124,18 @@ cmd_run() {
     if [ "${have}" = "${want}" ]; then
         echo "ビルド済み（commit が一致）。ビルドを省く" >&2
     else
+        # 切り離しジョブ名はビルドごとに一意にする（~/detached/<名前> が残っていると detach は同名を拒否するため、再ビルドできなくなる）
+        local job
+        job="build-$(date +%s)"
         bash "${runsh}" prepare "${id}"
-        bash "${runsh}" detach "${id}" build -- bash benches/baseline-2host.sh build
+        bash "${runsh}" detach "${id}" "${job}" -- bash benches/baseline-2host.sh build
         while :; do
             rc=0
-            bash "${runsh}" status "${id}" build || rc=$?
+            bash "${runsh}" status "${id}" "${job}" || rc=$?
             [ "${rc}" -ne 3 ] && break
             sleep 20
         done
-        [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- bash -lc 'tail -30 "$HOME/detached/build/out.log"' || true; die_usage "ビルドが失敗した"; }
+        [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- bash -lc 'tail -30 "$HOME/detached/'"${job}"'/out.log"' || true; die_usage "ビルドが失敗した"; }
         bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
     fi
     bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' >"${ref}.tmp"
