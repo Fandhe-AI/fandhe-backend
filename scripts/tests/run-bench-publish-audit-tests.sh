@@ -145,6 +145,20 @@ else
 fi
 chmod 600 "${D3}/u.txt"
 
+# --tracked: 追跡ファイルの欠落・symlink は飛ばさず失敗（一時リポジトリにスクリプトを写して検査）
+R="${T}/repo"
+mkdir -p "${R}/benches/lib"
+cp "${AUDIT}" "${R}/benches/publish-audit.sh"
+cp "${ROOT}/benches/lib/safe-out.sh" "${R}/benches/lib/safe-out.sh"
+printf 'clean\n' >"${R}/benches/a.txt"
+printf 'clean\n' >"${R}/benches/b.txt"
+ln -s a.txt "${R}/benches/link"
+git -C "${R}" init -q && git -C "${R}" add -A
+rm "${R}/benches/b.txt"
+B="$(PUBLISH_AUDIT_ALLOWLIST="${EMPTY_AL}" bash "${R}/benches/publish-audit.sh" --tracked 2>/dev/null)"; rc=$?
+{ [ "${rc}" -eq 1 ] && printf '%s\n' "${B}" | grep -qx 'benches/b.txt:0:missing' && printf '%s\n' "${B}" | grep -qx 'benches/link:0:symlink'; } \
+    && ok "--tracked は欠落・symlink を失敗にする" || ng "--tracked が欠落・symlink を飛ばす"
+
 # 追跡ファイル（許可リスト適用後はヒットなし）
 bash "${AUDIT}" --tracked >/dev/null 2>&1 && ok "--tracked はヒットなし" || ng "--tracked にヒットが残る"
 

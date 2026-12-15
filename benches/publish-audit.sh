@@ -11,6 +11,7 @@
 # - *.gz は展開して走査する。gzip の形式（先頭 1f 8b）なのに展開できないものと、読めないファイルは
 #   `path:0:unreadable` で失敗。gzip の形式でない .gz は平文として走査する
 # - ファイルの列挙（git ls-files・find）が一部でも失敗したら 2 で終わる（未走査をヒットなしにしない）
+# - --tracked で追跡ファイルが symlink・欠落・通常ファイル以外なら `path:0:symlink` / `path:0:missing` で失敗
 # - 環境変数 PUBLISH_AUDIT_ALLOWLIST で許可リストを差し替えられる（セルフテスト用）。差し替えたときは
 #   標準エラーに出す。公開判断の監査では使わず、使った場合は監査記録に書く
 # - 許可リストの粒度はパス×区分。許可済みファイルに後から同区分の値が入っても検出されない
@@ -135,8 +136,15 @@ if [ "${MODE}" = tracked ]; then
     # 列挙を先に済ませて終了状態を確かめる（プロセス置換では失敗が失われるため）
     git ls-files -z benches/ >"${LIST}" || { echo "git ls-files に失敗した" >&2; exit 2; }
     while IFS= read -r -d '' f; do
-        [ -f "${f}" ] && [ ! -L "${f}" ] || continue
-        scan_file "${f}" "${f}"
+        # 追跡されているのに走査できないもの（symlink・欠落・通常ファイル以外。sparse checkout 等）は
+        # 黙って飛ばさず失敗にする
+        if [ -L "${f}" ]; then
+            echo "${f}:0:symlink"; HITS=$((HITS + 1))
+        elif [ ! -f "${f}" ]; then
+            echo "${f}:0:missing"; HITS=$((HITS + 1))
+        else
+            scan_file "${f}" "${f}"
+        fi
     done <"${LIST}"
 else
     # 末尾スラッシュを落とす（表示パスを相対に保ち、許可リストと照合できるようにする）

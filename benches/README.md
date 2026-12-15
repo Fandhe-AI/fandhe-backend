@@ -1497,7 +1497,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - #1091 の生データは内部 IP・ホスト名・VM のホームのパスを含み、git に入れていない。同じ手順で再計測できる
 - `benches/` の追跡ファイルの監査は `bash benches/publish-audit.sh --tracked`（実施記録は `reports/issue1142-publish-audit.md`）。`benches/` の外は対象外。CI には未配線
 - 環境変数 `PUBLISH_AUDIT_ALLOWLIST` は許可リストを差し替える（セルフテスト用。差し替えると標準エラーに出る）。公開判断の監査では使わず、使った場合は監査記録に書く
-- 列挙の失敗（読めないディレクトリ等）は 2、gzip の形式なのに展開できないファイル・読めないファイルは `unreadable` で 1。どちらも未走査をヒットなしにしない
+- 列挙の失敗（読めないディレクトリ等）は 2、gzip の形式なのに展開できないファイル・読めないファイルは `unreadable`、`--tracked` で欠落・symlink の追跡ファイルは `missing`・`symlink` で 1。いずれも未走査をヒットなしにしない
 
 ### 前提
 
