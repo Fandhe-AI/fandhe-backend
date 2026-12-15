@@ -29,6 +29,15 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# 推奨ビルド設定。出典の PGO・アロケータの計測は `bench-compare` profile
+# （LTO fat・`codegen-units = 1`）で行った。この設定自体の効果は測っておらず、代償はリンク・ビルド
+# 時間の増加。`panic` は書かない（既定の unwind のまま）。コアが診断シンク等の
+# panic を `catch_unwind` で境界内に留めるため、`abort` にしてはならない。
+# PGO・アロケータの手順は docs/guide/build-optimization.md を参照。
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # root workspace（リポジトリ直下 Cargo.toml の members）から意図的に切り離す。
 # templates/app は「フレームワーク利用者へ配布される独立プロジェクトの雛形」
 # であり、root workspace に巻き込まれると独立プロジェクトとしての

@@ -33,6 +33,8 @@ Guides セクションは fandhe-backend を**使う**ための利用者向け�
 - [ゲートの値を WebSocket で使う](../docs/guide/ws-gate-extensions.md) —
   `RequestGate` の検証結果を WebSocket のフックとハンドラから読む方法と、セッション中は
   `exp` を再検証しない既知の限界
+- [推奨ビルド設定と PGO](../docs/guide/build-optimization.md) —
+  release profile の推奨設定、PGO の手順、BOLT・アロケータの効果と代償（効果の小さい項目はそう書く）
 
 GitHub 上の実体は
 [`docs/guide/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/docs/guide)

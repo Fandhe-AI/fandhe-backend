@@ -81,6 +81,11 @@ title = "ゲートの値を WebSocket で使う"
 source = "docs/guide/ws-gate-extensions.md"
 path = "/guides/ws-gate-extensions/"
 
+[[section.page]]
+title = "推奨ビルド設定と PGO"
+source = "docs/guide/build-optimization.md"
+path = "/guides/build-optimization/"
+
 [[section]]
 title = "Examples"
 index_path = "/examples/"

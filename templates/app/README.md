@@ -26,6 +26,17 @@ cargo run
 既定で `127.0.0.1:3000` に bind する（`PORT` 環境変数で上書き可能）。
 ブラウザで <http://127.0.0.1:3000/index.html> を開くと ToDo UI が表示される。
 
+## リリースビルド
+
+```bash
+cargo build --release
+```
+
+`Cargo.toml` の `[profile.release]` に推奨ビルド設定（`lto = "fat"`・`codegen-units = 1`）を
+入れている。`panic` は既定の unwind のままにする（コアが `catch_unwind` で利用側コードの panic を
+境界内に留めるため）。PGO の手順・アロケータの選択肢は
+[`docs/guide/build-optimization.md`](../../docs/guide/build-optimization.md) を参照。
+
 ## エンドポイント一覧
 
 | メソッド | パス | 説明 |
