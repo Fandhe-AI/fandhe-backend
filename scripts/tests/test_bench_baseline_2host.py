@@ -422,5 +422,13 @@ class S1OpenRow(unittest.TestCase):
         self.assertEqual(s1_summary.open_row(runs, {"CPU": [], "PROC": []}, ["cpu1"], "tokio")["lat"]["p99_us"], 5000.0)
 
 
+class S1OpenTitle(unittest.TestCase):
+    def test_open_title_shows_the_measured_connections(self):
+        import s1_summary
+        self.assertIn("接続 512、", s1_summary.open_title([{"conns": 512}, {"conns": 512}]))
+        self.assertNotIn("256", s1_summary.open_title([{"conns": 512}]))
+        self.assertIn("接続 128・256、", s1_summary.open_title([{"conns": 256}, {"conns": 128}]))
+
+
 if __name__ == "__main__":
     unittest.main()

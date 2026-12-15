@@ -40,6 +40,12 @@ def stats_skew(path):
     return out
 
 
+def open_title(opens):
+    """開ループ表の見出し。接続数は POINT に記録された実測値から出す（`--open-conns` の変更に追随する）。"""
+    conns = "・".join(str(c) for c in sorted({p["conns"] for p in opens}))
+    return "開ループ（到着率は各セルの閉ループ基準 RPS の 50/70/90%%、接続 %s、p50 / p99 は CO 補正あり）" % conns
+
+
 def open_row(runs, server_log, pinned, impl):
     """開ループの 1 行。代表試行の選び方は結果 JSON と同じ `aggregate`（RPS の中央の試行の遅延、RPS は中央値）に揃える。"""
     return b.aggregate(runs, server_log["CPU"], server_log["PROC"], pinned, impl)
@@ -71,7 +77,7 @@ def main():
             f(g["lat"]["p999_us"], 0), f(rss, 1), g["non_2xx"] + g["conn_errors"], f(g["server_cpu"], 1)))
     opens = [p for p in pts if p["model"] == "open"]
     if opens:
-        print("\n開ループ（到着率は各セルの閉ループ基準 RPS の 50/70/90%、接続 256、p50 / p99 は CO 補正あり）:\n")
+        print("\n%s:\n" % open_title(opens))
         print("| 実装 | 応答 | 寿命 | 到着率 | 達成 | p50（µs） | p99（µs） |")
         print("|---|---|---|---|---|---|---|")
         og = {}
