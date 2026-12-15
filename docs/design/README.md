@@ -254,6 +254,10 @@
   （イシュー #1067・#1069、2026-12-12 承認）。層 P・L0〜L6、指標 M1〜M5、受入基準
   AC1〜AC18、Phase P〜5、退行検知、決定 9 件、対象外（L2・S2・ADR-2 は保留）を記録し、
   Phase と Issue ツリーの対応表を持つ
+- [`sans-io-io-uring-decision-input.md`](./sans-io-io-uring-decision-input.md): sans-IO 化（L4）と
+  io_uring（L5）に進むかの判断材料（イシュー #1115、決定は #1116）。上限プローブ確定版と S1・S3 の
+  数値に基づく io_uring の取り分の見積もり、unsafe 方針との衝突・ADR-4 の要否、選択肢ごとの
+  費用・リスクと判定規則付きの推奨（現状の材料では 3 を推奨、再開条件つき）
 - [`bench-regression-detection.md`](./bench-regression-detection.md): 退行検知 4 層（決定的指標・
   実時間の粗い検知・M1〜M5 フル・全比較対象のスイープ）の定義、BLOCKED の規則、警報の
   チケット化、検知力の評価方法、退行予算の案（イシュー #1092。案・未合意、採否は ADR-1）
