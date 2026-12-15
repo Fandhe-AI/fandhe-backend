@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# adr1-judge.sh: ADR-1（docs/design/world-fastest-benchmark-definition.md）8.1 節の判定手順を回す（イシュー #1237）。手動専用（CI には配線しない）。
+# 手順: 事前のスイープ（fandhe・actix、c=64〜512）→ セルごとに fandhe・fandhe-aa（同一バイナリの番兵）・actix を交互の独立セッション
+# （毎回サーバを再起動、CPU 1,2 固定・ワーカ 2・c=256）で N 回ずつ → 条件 1・4 で除外 → セル・全体の判定。
+# - prepare:     サーバ VM。`baseline-2host.sh build` の後に、番兵 fandhe-aa（fandhe の byte 同一のコピー）を作り判定用の bins を作る
+# - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
+# - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 24 セッション、c=256
+# - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
+# - run <run-id> --out-dir D [--cells "..."]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
+#                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
+# - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
+#                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
+# - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
+# - 環境変数: ADR1_SESSIONS（系統あたりのセッション数、既定 24。8.1 節は N >= 20、除外 1〜4 件の余裕を見る）
+set -euo pipefail
+
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="${BENCH_DIR}/lib/adr1_judge.py"
+BASELINE="${BENCH_DIR}/baseline-2host.sh"
+BUILD_DIR="${BASELINE_BUILD_DIR:-${HOME}/baseline-build}"
+SESSIONS="${ADR1_SESSIONS:-24}"
+CELLS_DEFAULT="small-rc large-ka large-rc small-ka" # T が未測定のセルを先に（途中で止まっても必須分が残る）
+
+die_usage() { echo "エラー: $*" >&2; exit 2; }
+usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
+[[ "${SESSIONS}" =~ ^[0-9]{1,4}$ ]] || die_usage "ADR1_SESSIONS は整数"
+
+cmd_prepare() {
+    [ -r "${BUILD_DIR}/bins" ] || die_usage "先に baseline-2host.sh build を実行する（${BUILD_DIR}/bins が無い）"
+    local kv fandhe="" actix=""
+    local kvs=()
+    IFS=',' read -r -a kvs <"${BUILD_DIR}/bins"
+    for kv in "${kvs[@]}"; do
+        case "${kv%%=*}" in
+            fandhe) fandhe="${kv#*=}" ;;
+            actix) actix="${kv#*=}" ;;
+        esac
+    done
+    [ -x "${fandhe}" ] && [ -x "${actix}" ] || die_usage "bins に fandhe・actix の実行ファイルが無い"
+    mkdir -p "${BUILD_DIR}/judge"
+    rm -f "${BUILD_DIR}/judge/fandhe-aa"
+    cp "${fandhe}" "${BUILD_DIR}/judge/fandhe-aa"
+    chmod +x "${BUILD_DIR}/judge/fandhe-aa"
+    cmp -s "${fandhe}" "${BUILD_DIR}/judge/fandhe-aa" || die_usage "番兵が fandhe と byte 同一でない"
+    printf 'fandhe=%s,fandhe-aa=%s,actix=%s\n' "${fandhe}" "${BUILD_DIR}/judge/fandhe-aa" "${actix}" >"${BUILD_DIR}/bins-judge"
+    echo "prepare 完了（fandhe-aa は fandhe と byte 同一）"
+}
+
+cmd_serve() {
+    local cpus="${BASELINE_SERVER_CPUS:-1,2}" ip
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    [ -n "${ip}" ] || die_usage "自分の内部 IP を取得できない"
+    [ -r "${BUILD_DIR}/bins-judge" ] || die_usage "先に prepare を実行する"
+    ulimit -n 65536 2>/dev/null || true
+    local topo
+    topo="$(lscpu -p=CPU,CORE,SOCKET 2>/dev/null | grep -v '^#' | tr '\n' ' ' || true)"
+    exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${cpus}" --bins "$(cat "${BUILD_DIR}/bins-judge")" --topology "${topo}" "$@"
+}
+
+cmd_drive() {
+    exec bash "${BASELINE}" drive --impls "fandhe fandhe-aa actix" --conns 256 --sessions "${SESSIONS}" --runs 1 --open-runs 0 --perf-secs 0 "$@"
+}
+
+cmd_sweep_drive() {
+    exec bash "${BASELINE}" drive --impls "fandhe actix" --conns "64 128 256 512" --runs 3 --open-runs 0 --perf-secs 0 "$@"
+}
+
+cmd_judge() { python3 -I "${PY}" judge "$@"; }
+
+# --- run: 作成済みの VM 組で全体を回す ----------------------------------------------------------
+
+cmd_run() {
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --out-dir) out="${2:-}"; shift 2 ;;
+            --cells) cells="${2:-}"; shift 2 ;;
+            --dry-run) dry=1; shift ;;
+            -*) die_usage "run: 未知の引数 $1" ;;
+            *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
+        esac
+    done
+    [[ "${id}" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die_usage "run: run-id が不正"
+    case "${out}" in "" | *..*) die_usage "run: --out-dir が不正（空または .. を含む）" ;; /*) ;; *) die_usage "run: --out-dir は絶対パス" ;; esac
+    local c
+    for c in ${cells}; do
+        case "${c}" in small-ka | large-ka | small-rc | large-rc) ;; *) die_usage "run: 未知のセル ${c}" ;; esac
+    done
+    local runsh="${BENCH_DIR}/infra/run.sh" base="${BENCH_INFRA_OUT_BASE:-${BENCH_DIR}/out/infra}"
+    local plan=(
+        "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
+        "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions" "judge -> ${out}/adr1-judge.json")
+    if [ "${dry}" = 1 ]; then
+        printf '計画: %s\n' "${plan[@]}"
+        return 0
+    fi
+    [ ! -e "${out}" ] || [ -z "$(ls -A "${out}")" ] || die_usage "run: --out-dir は空か未作成にする（既存の生データを上書きしない）"
+    mkdir -p "${out}/sweep" "${out}/sessions"
+    bash "${runsh}" prepare "${id}"
+    bash "${runsh}" detach "${id}" build -- bash benches/baseline-2host.sh build
+    local rc
+    while :; do
+        rc=0
+        bash "${runsh}" status "${id}" build || rc=$?
+        [ "${rc}" -ne 3 ] && break
+        sleep 20
+    done
+    [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- 'tail -30 ~/detached/build/out.log' || true; die_usage "ビルドが失敗した"; }
+    bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
+    # 事前のスイープ（1 回）。--install-oha は初回の drive だけ
+    BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
+        bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
+    cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
+    cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
+    local k=0
+    for c in ${cells}; do
+        k=$((k + 1))
+        BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
+            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}"
+        cp "${base}/${id}/client.out" "${out}/sessions/client-${k}.out"
+        cp "${base}/${id}/server.log" "${out}/sessions/server-${k}.log"
+    done
+    cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
+    cmd_judge --sweep-dir "${out}/sweep" --run-dir "${out}/sessions" --out "${out}/adr1-judge.json" --cells "${cells}"
+}
+
+case "${1:-}" in
+    prepare) shift; cmd_prepare "$@" ;;
+    serve) shift; cmd_serve "$@" ;;
+    drive) shift; cmd_drive "$@" ;;
+    sweep-drive) shift; cmd_sweep_drive "$@" ;;
+    run) shift; cmd_run "$@" ;;
+    judge) shift; cmd_judge "$@" ;;
+    preflight | render) python3 -I "${PY}" "$@" ;;
+    -h | --help) usage ;;
+    *) die_usage "サブコマンドは prepare / serve / drive / sweep-drive / run / judge / preflight / render" ;;
+esac

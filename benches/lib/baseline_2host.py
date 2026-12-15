@@ -388,21 +388,44 @@ def cmd_serve(a):
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
     names = [n for n in IMPLS if n in bins]
+    # RESTART（イシュー #1237、毎回サーバを再起動する独立セッション）と監視ループの競合を避けるロック
+    proc_lock = threading.Lock()
+
+    def launch(n):
+        env = child_env("%s:%d" % (a.bind, ports[n]), os.environ)
+        return subprocess.Popen(["taskset", "-c", a.cpus, bins[n]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def wait_ready(n):
+        """ポートへ接続できるまで待つ。起動直後に終了したら Fail、待ち切れなければ False。"""
+        for _ in range(300):
+            if procs[n].poll() is not None:
+                raise Fail("%s が起動直後に終了した" % n)
+            try:
+                socket.create_connection((a.bind, ports[n]), timeout=1).close()
+                return True
+            except OSError:
+                time.sleep(0.1)
+        return False
+
+    def restart(n):
+        """実装 n を止めて同じ CPU 固定で起こし直し、ポートへ接続できてから返す。"""
+        with proc_lock:
+            p = procs[n]
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            procs[n] = launch(n)
+            return wait_ready(n)
+
     try:
         for n in names:
             ports[n] = a.port_base + IMPLS.index(n)
-            env = child_env("%s:%d" % (a.bind, ports[n]), os.environ)
-            procs[n] = subprocess.Popen(["taskset", "-c", a.cpus, bins[n]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            procs[n] = launch(n)
         for n in names:
-            for _ in range(300):
-                if procs[n].poll() is not None:
-                    raise Fail("%s が起動直後に終了した" % n)
-                try:
-                    socket.create_connection((a.bind, ports[n]), timeout=1).close()
-                    break
-                except OSError:
-                    time.sleep(0.1)
-            else:
+            if not wait_ready(n):
                 raise Fail("%s が起動しない" % n)
         parity = {n: probe_impl(a.bind, ports[n]) for n in names}
         check_parity(parity)
@@ -451,6 +474,7 @@ def cmd_serve(a):
                     for line in f:
                         line = line.strip()
                         m = re.fullmatch(r"PERF ([a-z][a-z0-9-]{2,13}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
+                        mr = re.fullmatch(r"RESTART ([a-z][a-z0-9-]{2,13})", line)
                         if line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
@@ -458,6 +482,12 @@ def cmd_serve(a):
                             f.flush()
                             stop.set()
                             break
+                        elif mr and mr.group(1) in procs:
+                            try:
+                                ok = restart(mr.group(1))
+                            except Fail:
+                                ok = False
+                            f.write("OK\n" if ok else "ERR\n")
                         elif m and m.group(1) in procs and 3 <= int(m.group(2)) <= 60:
                             r = perf_run(procs[m.group(1)].pid, int(m.group(2)), m.group(3))
                             r["impl"] = m.group(1)
@@ -474,9 +504,10 @@ def cmd_serve(a):
         threading.Thread(target=ctl, daemon=True).start()
         end = time.time() + a.max_seconds
         while not stop.is_set() and time.time() < end:
-            for n in names:
-                if procs[n].poll() is not None:
-                    raise Fail("%s が計測中に終了した（rc=%s）" % (n, procs[n].returncode))
+            with proc_lock:
+                for n in names:
+                    if procs[n].poll() is not None:
+                        raise Fail("%s が計測中に終了した（rc=%s）" % (n, procs[n].returncode))
             stop.wait(1.0)
     finally:
         for p in procs.values():
@@ -652,6 +683,21 @@ def round_order(impls, rnd):
     return list(reversed(order)) if (rnd // n) % 2 == 1 else order
 
 
+def session_rounds(a, ctl, impls, cells, c, point, cur_round):
+    """セッションモードの本体。セルごとに a.sessions 回、各回で impls の順序を回転・反転させて RESTART → 警告 → 1 窓。
+    RESTART が失敗したら止める（古いプロセスの数値を新しいセッションとして記録しない、フェイルクローズ）。"""
+    for size, lf in cells:
+        for rnd in range(a.round_start, a.round_start + a.sessions):
+            cur_round[0] = rnd
+            for impl in round_order(impls, rnd):
+                print("[session %d %s %s-%s]" % (rnd, impl, size, lf), file=sys.stderr, flush=True)
+                if ctl.ask("RESTART %s" % impl) != "OK":
+                    raise Fail("%s の再起動に失敗した（セッション %d）" % (impl, rnd))
+                if a.warmup > 0:
+                    point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
+                point(impl, size, lf, "closed", c, None, a.duration)
+
+
 def cmd_drive(a):
     if not allowed_ip(a.server_ip):
         raise Fail("--server-ip がプライベート IPv4（試験用に 127.0.0.1）でない")
@@ -709,7 +755,7 @@ def cmd_drive(a):
     emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "oha_version": ver, "commit": commit, "dirty": dirty,
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
-                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold}})
+                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions}})
 
     cur_round = [0]
 
@@ -737,6 +783,19 @@ def cmd_drive(a):
         if emit_it:
             emit("POINT", {k: v for k, v in r.items() if k != "ok"})
         return r
+
+    if a.sessions > 0:
+        # 判定用のセッションモード（イシュー #1237、ADR-1 の 8.1 節手順 2）。接続数は 1 点（c=256）だけを測り、
+        # 実装ごとに毎回サーバを再起動して「ウォームアップ → 1 窓」を独立セッションとして交互に回す。
+        if len(conns) != 1:
+            raise Fail("--sessions は --conns を 1 点だけ指定する（c=256 固定の判定用）")
+        session_rounds(a, ctl, impls, cells, conns[0], point, cur_round)
+        emit("META", {"kind": "client_done", "finished_at": now_utc()})
+        try:
+            ctl.ask("BYE")
+        except OSError:
+            pass
+        return 0
 
     for rnd in range(a.round_start, a.round_start + a.rounds):
         cur_round[0] = rnd
@@ -1486,6 +1545,7 @@ def main(argv):
     d.add_argument("--open-runs", type=int, default=2)
     d.add_argument("--ws-hold", type=int, default=0, help="各実装の計測中に保持する長時間 WebSocket 接続数（AC13、S1 の --ac13 サーバのみ）")
     d.add_argument("--perf-secs", type=int, default=8)
+    d.add_argument("--sessions", type=int, default=0, help="判定用セッションモード（イシュー #1237）。0 で無効。実装ごとに毎回再起動して c 1 点を測るセッション数")
     d.add_argument("--rounds", type=int, default=1)
     d.add_argument("--round-start", type=int, default=0)
     d.add_argument("--wait-server", type=int, default=900)

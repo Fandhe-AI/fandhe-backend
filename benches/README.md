@@ -50,6 +50,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
+| `adr1-judge.sh` | ADR-1 の 8.1 節の判定手順（事前のスイープ → 交互の独立セッション N >= 20 → 条件 1・4 で除外 → セル・全体の判定）を回し、セルごとの判定・除外理由・T を結果 JSON に残す（イシュー #1237）。手動専用。詳細は「adr1-judge.sh」節 |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
 | `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
@@ -1462,6 +1463,18 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - `alloc-compare.sh summarize --run-dir <dir>` が `client-<n>.out`・`server-<n>.log`（n = ラウンド）から比較表を出す。差は「同じラウンド内の glibc に対する比」の中央値。T = 2.5%（#1090）と A/A の差の大きい方より小さい差は「検出できない」とする
 - `alloc-unsafe.sh`: 「feature あり − なし」の依存差分について、`scripts/unsafe-triage.sh` と同じパターンの Rust の unsafe 箇所数・cargo geiger・同梱 C/C++ の行数を表にする（C 本体は Rust の unsafe 計数に入らない）
 - オフライン検査: `scripts/tests/run-bench-baseline-tests.sh`
+
+## adr1-judge.sh — ADR-1 の判定手順（イシュー #1237）
+
+`docs/design/world-fastest-benchmark-definition.md`（ADR-1）8.1 節の判定手順を回す。**手動専用**（CI には配線しない）。結果・手順は `benches/reports/issue1237-adr1-judge.md`。
+
+- 流れ: 事前のスイープ（fandhe・actix、c=64〜512、3 窓の中央値）で飽和 4 条件（P = c=256、Q = c=512）を確かめる → セルごとに fandhe・番兵 `fandhe-aa`（fandhe と byte 同一のコピー）・actix を交互の独立セッションで N 回ずつ測る（毎回サーバを再起動、CPU 1,2 固定、c=256 固定、1 セッション 1 窓）→ 条件 1（固定 CPU の最小コア busy >= 95%）と条件 4（非 2xx・接続エラー 0）で除外 → セル・全体の判定
+- 判定は fail-closed: 採用が系統あたり 20 未満（`unsaturated`）、T が判定不能（`mde_stale`）、事前のスイープの欠落・fandhe 側の未飽和、生成機 CPU が 70% 以上のセッションが 1 つでもある（回全体で `loadgen_limit`）は PASS にしない。比較先の actix が未飽和のセルは対象外で、対象のセルが 0 なら BLOCKED。終了コードは 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
+- 1 コマンド: `bash benches/adr1-judge.sh run <run-id> --out-dir <絶対パス>`（VM 組は作成済み、`BENCH_GCP_*`・`BENCH_GIT_REF`・`BENCH_INFRA_OUT_BASE` を設定。ビルド → スイープ → セル別セッション → 回収 → 判定。VM・Cloud NAT の作成と削除は `benches/infra/README.md` の手順で呼び出し側が行う。`--dry-run` で計画だけ表示）。生データは `--out-dir` に残し、リポジトリには入れない
+- 手元での再判定: `bash benches/adr1-judge.sh judge --sweep-dir <スイープの生ログ> --run-dir <セッションの生ログ> --out <JSON>`（`--sweep-dir` の代わりに `baseline-2host.sh assemble` の結果 JSON を `--sweep` で渡せる）、`render --input <JSON>` で md
+- セッションモードは `baseline_2host.py` の `serve`（制御語 `RESTART <実装>`）・`drive --sessions N`（`--conns` 1 点）。T は番兵と fandhe の A/A から `aa_mde_v2.py` の規則（B なし）で、RPS・CPU/req（マシン全体）それぞれ求め、大きい方を目標の比較に使う。CPU/req は窓の両端 1 秒を削ったマシン全体の busy から求める
+- 結果 JSON（`adr1-judge/v1`）: `overall`（判定・理由コード・対象外のセル）、`cells[]`（判定・理由コード・系統別の採用数と除外の理由・生値・T・比と区間）、`preflight`（4 条件の値）、`sessions`（全セッションの値）、`raw`（生ログの sha256）
+- オフライン検査: `scripts/tests/run-bench-baseline-tests.sh`（`test_bench_adr1_judge.py`）
 
 ## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）
 

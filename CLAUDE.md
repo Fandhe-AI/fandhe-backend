@@ -1211,6 +1211,12 @@ fandhe-backend/
 │   │                                    # `lib/baseline_2host.py` が serve・drive・assemble・render を持ち、
 │   │                                    # 結果は結果 JSON スキーマ v1。結果・手順は `benches/reports/
 │   │                                    # issue1091-baseline.md`。CI には組み込まない）
+│   ├── adr1-judge.sh                   # ADR-1 の 8.1 節の判定手順を回す手動専用ハーネス（イシュー #1237）。
+│   │                                    # `lib/adr1_judge.py`（事前のスイープの 4 条件・条件 1・4 の除外・番兵 `fandhe-aa`
+│   │                                    # による T・セル別/全体の判定。fail-closed、終了コード 0/1/2/4）と、
+│   │                                    # `baseline_2host.py` のセッションモード（`serve` の `RESTART`・`drive --sessions`）を
+│   │                                    # 使う。`run <run-id> --out-dir D` で VM 組に対し一括実行。結果は
+│   │                                    # `benches/reports/issue1237-adr1-judge.md`。CI には組み込まない
 │   ├── alloc-compare.sh / alloc-unsafe.sh  # グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を
 │   │                                    # 2 台構成で前後比較し、依存側の unsafe 増分を数える手動専用ハーネス
 │   │                                    # （イシュー #1140。計測用バイナリは `benches/refs/alloc-ref`、公開クレートの
