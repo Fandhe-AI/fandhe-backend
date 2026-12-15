@@ -1,0 +1,1785 @@
+{
+ "schema": "fandhe-bench-result",
+ "schema_version": "1.0",
+ "run": {
+  "id": "20261215T004857Z-34860c036933-baseline-1091",
+  "started_at": "2026-12-15T00:48:57Z",
+  "finished_at": "2026-12-15T00:56:34Z",
+  "commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+  "dirty": false
+ },
+ "harness": {
+  "script": "benches/baseline-2host.sh",
+  "load_tool": {
+   "name": "oha",
+   "version": "1.15.0"
+  },
+  "args": {
+   "impls": "tokio arm-a arm-b",
+   "cells": "compress-ka",
+   "conns": "64 128 256",
+   "duration_s": 10,
+   "warmup_s": 2,
+   "runs": 2,
+   "open_connections": 256,
+   "open_runs": 2,
+   "topology": "two_host",
+   "server_cpus": "1,2",
+   "thr_server_cpu_pct": 95.0,
+   "thr_rps_growth_pct": 3.0,
+   "thr_loadgen_cpu_pct": 70.0,
+   "ws_hold": 0
+  }
+ },
+ "environment": {
+  "kernel": "7.0.0-1021-gcp",
+  "microcode": "0xffffffff",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+  "governor": {
+   "unavailable": {
+    "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+   }
+  },
+  "turbo": {
+   "unavailable": {
+    "reason": "no_turbo / boost ともに存在しない"
+   }
+  },
+  "cstate": "args=",
+  "smt": "control=on active=1",
+  "nic": "driver=gve speed=23000 mtu=1460 rx_queues=8 tx_queues=8",
+  "numa": "cpulist=0-7 node=node0",
+  "rustc": {
+   "unavailable": {
+    "reason": "コマンドなし: rustc"
+   }
+  },
+  "sysctl": {
+   "kernel.sched_autogroup_enabled": "1",
+   "net.core.busy_poll": "0",
+   "net.core.busy_read": "0",
+   "net.core.rmem_max": "4194304",
+   "net.core.wmem_max": "4194304",
+   "net.ipv4.tcp_rmem": "4096 131072 33554432",
+   "net.ipv4.tcp_wmem": "4096 16384 4194304",
+   "limits.fs_file_max": "9223372036854775807",
+   "limits.fs_nr_open": "1048576",
+   "limits.ip_local_port_range": "32768 60999",
+   "limits.netdev_max_backlog": "1000",
+   "limits.nf_conntrack_count": "0",
+   "limits.nf_conntrack_max": "262144",
+   "limits.nofile_hard": "1048576",
+   "limits.nofile_soft": "1024",
+   "limits.somaxconn": "4096",
+   "limits.tcp_max_syn_backlog": "2048",
+   "limits.tcp_tw_reuse": "2"
+  },
+  "tool_versions": {
+   "bash": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+   "ethtool": "ethtool version 6.7",
+   "jq": "jq-1.7",
+   "numactl": "2.0.18",
+   "oha": {
+    "unavailable": {
+     "reason": "コマンドなし: oha"
+    }
+   },
+   "perf": "perf version 7.0.14",
+   "wrk": {
+    "unavailable": {
+     "reason": "コマンドなし: wrk"
+    }
+   }
+  },
+  "loadgen": {
+   "kernel": "7.0.0-1021-gcp",
+   "microcode": "0xffffffff",
+   "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+   "governor": {
+    "unavailable": {
+     "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+    }
+   },
+   "turbo": {
+    "unavailable": {
+     "reason": "no_turbo / boost ともに存在しない"
+    }
+   },
+   "cstate": "args= states=disable=0 name=POLL state=state0,disable=0 name=C1 state=state1,disable=0 name=C1E state=state2,disable=0 name=C6 state=state3",
+   "smt": "control=on active=1",
+   "nic": "driver=gve speed=23000 mtu=1460 rx_queues=16 tx_queues=16",
+   "numa": "cpulist=0-15 node=node0",
+   "rustc": {
+    "unavailable": {
+     "reason": "コマンドなし: rustc"
+    }
+   },
+   "sysctl": {
+    "kernel.sched_autogroup_enabled": "1",
+    "net.core.busy_poll": "0",
+    "net.core.busy_read": "0",
+    "net.core.rmem_max": "4194304",
+    "net.core.wmem_max": "4194304",
+    "net.ipv4.tcp_rmem": "4096 131072 33554432",
+    "net.ipv4.tcp_wmem": "4096 16384 4194304",
+    "limits.fs_file_max": "9223372036854775807",
+    "limits.fs_nr_open": "1048576",
+    "limits.ip_local_port_range": "1024 65535",
+    "limits.netdev_max_backlog": "1000",
+    "limits.nf_conntrack_count": "0",
+    "limits.nf_conntrack_max": "262144",
+    "limits.nofile_hard": "1048576",
+    "limits.nofile_soft": "1024",
+    "limits.somaxconn": "4096",
+    "limits.tcp_max_syn_backlog": "4096",
+    "limits.tcp_tw_reuse": "1"
+   },
+   "tool_versions": {
+    "bash": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+    "ethtool": "ethtool version 6.7",
+    "jq": "jq-1.7",
+    "numactl": "2.0.18",
+    "oha": {
+     "unavailable": {
+      "reason": "コマンドなし: oha"
+     }
+    },
+    "perf": "perf version 7.0.14",
+    "wrk": {
+     "unavailable": {
+      "reason": "コマンドなし: wrk"
+     }
+    }
+   }
+  },
+  "machine_types": {
+   "server": "c3-standard-8",
+   "client": "c4-standard-16"
+  },
+  "server_nproc": 8,
+  "client_nproc": 16,
+  "clock": {
+   "server_offset_s": -8.31e-07,
+   "client_offset_s": 9.4e-08,
+   "note": "NTP との差。null は chronyc で取得できなかったことを表す"
+  }
+ },
+ "targets": [
+  {
+   "name": "tokio",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [
+    "compression",
+    "websocket"
+   ],
+   "limits": {
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "shutdown_grace_period_ms": 30000,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  },
+  {
+   "name": "arm-a",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [
+    "compression",
+    "websocket"
+   ],
+   "limits": {
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "shutdown_grace_period_ms": 30000,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  },
+  {
+   "name": "arm-b",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [
+    "compression",
+    "websocket"
+   ],
+   "limits": {
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "shutdown_grace_period_ms": 30000,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  }
+ ],
+ "cases": [
+  {
+   "id": "m1-tokio-compress-ka",
+   "target": "tokio",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 64,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "saturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.21,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 0.22,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 0.51,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 6136.85,
+     "server_cpu_pct": 99.21,
+     "loadgen_cpu_pct": 0.48,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 6150.16,
+     "server_cpu_pct": 99.71,
+     "loadgen_cpu_pct": 0.51,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 6056.29,
+     "server_cpu_pct": 99.64,
+     "loadgen_cpu_pct": 0.54,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 10137.238,
+     "p90_us": 14918.335,
+     "p99_us": 23998.485,
+     "p999_us": 38826.004,
+     "max_us": 87332.44799999999,
+     "count": 60973
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 90.5,
+     "sys": 8.57,
+     "softirq": 0.43,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 0.5
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    }
+   },
+   "result": {
+    "rps": 6136.85,
+    "cpu_per_request_us": 325.26
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1-arm-a-compress-ka",
+   "target": "arm-a",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 64,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "saturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 100.0,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": -1.44,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 0.46,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 6175.67,
+     "server_cpu_pct": 100.0,
+     "loadgen_cpu_pct": 0.43,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 6086.56,
+     "server_cpu_pct": 100.0,
+     "loadgen_cpu_pct": 0.46,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 5940.28,
+     "server_cpu_pct": 99.86,
+     "loadgen_cpu_pct": 0.51,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 8907.059,
+     "p90_us": 16152.44,
+     "p99_us": 32044.271999999997,
+     "p999_us": 44463.12,
+     "max_us": 66480.596,
+     "count": 61619
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 92.22,
+     "sys": 7.24,
+     "softirq": 0.54,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 0.0
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    }
+   },
+   "result": {
+    "rps": 6175.67,
+    "cpu_per_request_us": 325.45
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1-arm-b-compress-ka",
+   "target": "arm-b",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 64,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "saturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.93,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": -1.31,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 0.46,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 6243.77,
+     "server_cpu_pct": 99.93,
+     "loadgen_cpu_pct": 0.46,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 6162.12,
+     "server_cpu_pct": 100.0,
+     "loadgen_cpu_pct": 0.43,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 6025.75,
+     "server_cpu_pct": 99.71,
+     "loadgen_cpu_pct": 0.55,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 9969.835,
+     "p90_us": 12132.435000000001,
+     "p99_us": 32549.214,
+     "p999_us": 42913.894,
+     "max_us": 54700.347,
+     "count": 62239
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 93.33,
+     "sys": 6.17,
+     "softirq": 0.46,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 0.04
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    }
+   },
+   "result": {
+    "rps": 6243.77,
+    "cpu_per_request_us": 320.96
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-tokio-compress-ka-f50",
+   "target": "tokio",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 3068,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 46.8,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.46,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 3067.16,
+     "server_cpu_pct": 46.8,
+     "loadgen_cpu_pct": 0.46,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 726.994,
+     "p90_us": 1052.73,
+     "p99_us": 1588.39,
+     "p999_us": 3956.901,
+     "max_us": 12517.670999999998,
+     "count": 30679
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-tokio-compress-ka",
+    "load_fraction": 0.5,
+    "target_rate_rps": 3068,
+    "achieved_rate_rps": 3067.16,
+    "p50_us": 726.99,
+    "p99_us": 1588.39
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-tokio-compress-ka-f70",
+   "target": "tokio",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 4295,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 68.71,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.99,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 4293.79,
+     "server_cpu_pct": 68.71,
+     "loadgen_cpu_pct": 0.99,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 833.845,
+     "p90_us": 1456.47,
+     "p99_us": 2238.077,
+     "p999_us": 4055.1850000000004,
+     "max_us": 14556.012999999999,
+     "count": 42949
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-tokio-compress-ka",
+    "load_fraction": 0.7,
+    "target_rate_rps": 4295,
+    "achieved_rate_rps": 4293.79,
+    "p50_us": 833.84,
+    "p99_us": 2238.08
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-tokio-compress-ka-f90",
+   "target": "tokio",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 5523,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 88.49,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 1.15,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 5521.55,
+     "server_cpu_pct": 88.49,
+     "loadgen_cpu_pct": 1.15,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 985.297,
+     "p90_us": 1334.875,
+     "p99_us": 2739.171,
+     "p999_us": 11083.83,
+     "max_us": 33295.533,
+     "count": 55228
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-tokio-compress-ka",
+    "load_fraction": 0.9,
+    "target_rate_rps": 5523,
+    "achieved_rate_rps": 5521.55,
+    "p50_us": 985.3,
+    "p99_us": 2739.17
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-a-compress-ka-f50",
+   "target": "arm-a",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 3087,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 50.34,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.31,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 3086.26,
+     "server_cpu_pct": 50.34,
+     "loadgen_cpu_pct": 0.31,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 763.404,
+     "p90_us": 1269.4920000000002,
+     "p99_us": 2025.9470000000001,
+     "p999_us": 5230.581,
+     "max_us": 12141.318,
+     "count": 30866
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-a-compress-ka",
+    "load_fraction": 0.5,
+    "target_rate_rps": 3087,
+    "achieved_rate_rps": 3086.26,
+    "p50_us": 763.4,
+    "p99_us": 2025.95
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-a-compress-ka-f70",
+   "target": "arm-a",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 4322,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 67.17,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.9,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 4320.62,
+     "server_cpu_pct": 67.17,
+     "loadgen_cpu_pct": 0.9,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 817.538,
+     "p90_us": 1565.4899999999998,
+     "p99_us": 2599.867,
+     "p999_us": 6916.567999999999,
+     "max_us": 16057.86,
+     "count": 43214
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-a-compress-ka",
+    "load_fraction": 0.7,
+    "target_rate_rps": 4322,
+    "achieved_rate_rps": 4320.62,
+    "p50_us": 817.54,
+    "p99_us": 2599.87
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-a-compress-ka-f90",
+   "target": "arm-a",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 5558,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 84.83,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.98,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 5556.62,
+     "server_cpu_pct": 84.83,
+     "loadgen_cpu_pct": 0.98,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 1462.4370000000001,
+     "p90_us": 3209.45,
+     "p99_us": 12249.419,
+     "p999_us": 29928.735,
+     "max_us": 50621.429000000004,
+     "count": 55577
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-a-compress-ka",
+    "load_fraction": 0.9,
+    "target_rate_rps": 5558,
+    "achieved_rate_rps": 5556.62,
+    "p50_us": 1462.44,
+    "p99_us": 12249.42
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-b-compress-ka-f50",
+   "target": "arm-b",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 3121,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 48.36,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.47,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 3120.02,
+     "server_cpu_pct": 48.36,
+     "loadgen_cpu_pct": 0.47,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 729.441,
+     "p90_us": 1096.816,
+     "p99_us": 1688.669,
+     "p999_us": 4923.289,
+     "max_us": 11139.315999999999,
+     "count": 31206
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-b-compress-ka",
+    "load_fraction": 0.5,
+    "target_rate_rps": 3121,
+    "achieved_rate_rps": 3120.02,
+    "p50_us": 729.44,
+    "p99_us": 1688.67
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-b-compress-ka-f70",
+   "target": "arm-b",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 4370,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 70.83,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 0.66,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 4368.94,
+     "server_cpu_pct": 70.83,
+     "loadgen_cpu_pct": 0.66,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 923.4,
+     "p90_us": 1557.4409999999998,
+     "p99_us": 2547.832,
+     "p999_us": 3788.652,
+     "max_us": 6616.452,
+     "count": 43695
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-b-compress-ka",
+    "load_fraction": 0.7,
+    "target_rate_rps": 4370,
+    "achieved_rate_rps": 4368.94,
+    "p50_us": 923.4,
+    "p99_us": 2547.83
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1p-arm-b-compress-ka-f90",
+   "target": "arm-b",
+   "metric": "M1p",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "open",
+    "connections": 256,
+    "rate_rps": 5619,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 2
+   },
+   "saturation": {
+    "status": "not_applicable",
+    "conditions": {
+     "server_cpu": {
+      "value": 89.54,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "開ループの段は接続数を変えないため RPS の伸びを測らない",
+      "compared_with_connections": 256
+     },
+     "loadgen_cpu": {
+      "value": 1.15,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    }
+   },
+   "sweep": [
+    {
+     "connections": 256,
+     "rps": 5617.0,
+     "server_cpu_pct": 89.54,
+     "loadgen_cpu_pct": 1.15,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 1271.943,
+     "p90_us": 2446.6090000000004,
+     "p99_us": 7289.217,
+     "p999_us": 21016.764,
+     "max_us": 53419.456,
+     "count": 56181
+    },
+    "corrected_for_coordinated_omission": true,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "M1' は遅延が対象で、perf は M1 の点で採取する"
+    }
+   },
+   "result": {
+    "reference_case": "m1-arm-b-compress-ka",
+    "load_fraction": 0.9,
+    "target_rate_rps": 5619,
+    "achieved_rate_rps": 5617.0,
+    "p50_us": 1271.94,
+    "p99_us": 7289.22
+   },
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "97c52f2d51ee917ba3ad94028268df894191e0bbdfa05b53d672e971897c8e35",
+     "bytes": 15564
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "0a159af06d05e2b45a52c9a9334261e1ca6b1705c68a5ab5871a547cac93047b",
+     "bytes": 147457
+    },
+    {
+     "path": "build.json",
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  }
+ ]
+}

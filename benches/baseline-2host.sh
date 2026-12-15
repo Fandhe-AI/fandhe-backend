@@ -13,7 +13,7 @@ BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 PY="${BENCH_DIR}/lib/baseline_2host.py"
 OHA_VERSION="1.15.0"
-BUILD_DIR="${HOME}/baseline-build"
+BUILD_DIR="${BASELINE_BUILD_DIR:-${HOME}/baseline-build}"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -52,6 +52,57 @@ cmd_build() {
     python3 -I "${PY}" build-info --repo "${REPO_ROOT}" --bins "${bins}" --commit "$(git rev-parse HEAD)" --golden-test "${golden}" \
         --profile-dump "${BUILD_DIR}/build-profile.json" --out "${BUILD_DIR}/build.json"
     echo "build 完了（golden テスト: ${golden}）"
+}
+
+# build-s1: S1（イシュー #1100）のスパイク（benches/spikes/per-core）を 1 回ビルドし、基準 tokio・腕 a・腕 b の起動ラッパーを
+# 通常用（plain）と AC13 用（ac13）の 2 組で作る。ワーカ数は S1_WORKERS（既定 2、CPU 固定 1,2 と合わせる）。
+# 使い方: BASELINE_BUILD_DIR=~/s1-build/plain bash benches/baseline-2host.sh serve ...（ac13 も同様）
+# S1 用のラッパー: per-core-spike を腕・ワーカ数・固定の有無つきで exec する。
+# バイナリのパスは %q でエスケープし、ワーカ数は正の整数だけを受け付ける（環境変数をそのままシェルへ埋め込まない）
+write_s1_wrapper() { # <ラッパーのパス> <バイナリのパス> <腕 a|b|baseline> <ワーカ数> <pin 0|1> <ac13 0|1> <統計ファイルの名前>
+    local wrap="$1" bin="$2" arm="$3" workers="$4" pin="$5" ac="$6" name="$7"
+    case "${arm}" in a | b | baseline) ;; *) die_usage "S1 の腕は a / b / baseline" ;; esac
+    [[ "${workers}" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "S1_WORKERS は正の整数（1〜9999）: ${workers}"
+    [[ "${name}" =~ ^[a-z0-9-]{1,20}$ ]] || die_usage "S1 の実装名が不正: ${name}"
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'exec %q --arm %s --workers %s' "${bin}" "${arm}" "${workers}"
+        [ "${pin}" = 1 ] && printf ' --pin'
+        [ "${ac}" = 1 ] && printf ' --ac13'
+        # shellcheck disable=SC2016 # ラッパー側で展開させるため単一引用符で書く
+        printf ' --count-requests "${S1_COUNT:-off}" --stats-file "${HOME}/s1-stats-%s.json" --stats-interval-secs 1 --bind "${BIND_ADDR}"\n' "${name}"
+    } >"${wrap}"
+    chmod +x "${wrap}"
+}
+
+cmd_build_s1() {
+    load_cargo_env
+    [ "$(uname -s)" = Linux ] || die_usage "build-s1 は Linux のサーバ VM で実行する"
+    local root="${HOME}/s1-build" w="${S1_WORKERS:-2}"
+    [[ "${w}" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "S1_WORKERS は正の整数（1〜9999）: ${w}"
+    sudo apt-get install -y -qq "linux-tools-$(uname -r)" linux-tools-common >&2 || echo "警告: perf を導入できない" >&2
+    sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >&2 || echo "警告: perf 用の sysctl を設定できない" >&2
+    cd "${REPO_ROOT}"
+    local golden=pass
+    cargo test --locked -p fandhe-backend-core --test limits_golden >&2 || golden=fail
+    (cd benches/spikes/per-core && cargo build --release --locked >&2)
+    local bin="${REPO_ROOT}/benches/spikes/per-core/target/release/per-core-spike" mode arm name kv pin ac
+    [ -x "${bin}" ] || die_usage "per-core-spike が無い"
+    for mode in plain ac13; do
+        mkdir -p "${root}/${mode}"
+        local bins=""
+        ac=0; [ "${mode}" = ac13 ] && ac=1
+        for kv in tokio:baseline arm-a:a arm-b:b; do
+            name="${kv%%:*}"; arm="${kv#*:}"
+            pin=1; [ "${arm}" = baseline ] && pin=0
+            write_s1_wrapper "${root}/${mode}/${name}" "${bin}" "${arm}" "${w}" "${pin}" "${ac}" "${name}"
+            bins="${bins:+${bins},}${name}=${root}/${mode}/${name}"
+        done
+        echo "${bins}" >"${root}/${mode}/bins"
+        python3 -I "${PY}" build-info --s1 --repo "${REPO_ROOT}" --bins "${bins}" --commit "$(git rev-parse HEAD)" --golden-test "${golden}" \
+            --spike-bin "${bin}" --workers "${w}" --out "${root}/${mode}/build.json"
+    done
+    echo "build-s1 完了（golden テスト: ${golden}）"
 }
 
 cmd_serve() {
@@ -158,6 +209,7 @@ cmd_render() {
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 case "${1:-}" in
     build) shift; cmd_build "$@" ;;
+    build-s1) shift; cmd_build_s1 "$@" ;;
     serve) shift; cmd_serve "$@" ;;
     drive) shift; cmd_drive "$@" ;;
     m5) shift; cmd_m5 "$@" ;;

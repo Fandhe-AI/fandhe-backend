@@ -98,6 +98,63 @@ impl Handler for BenchHandler {
     }
 }
 
+/// `--ac13` 用: 通常の 4 エンドポイントに、AC13 の負荷条件用の 2 つを足す。
+/// - `GET /slow`: 非同期に 25 ms 待ってから 200（遅い非同期ハンドラ）
+/// - `GET /compress`: 128 KiB の圧縮しやすい本文（`spawn_blocking` 圧縮のしきい値 64 KiB を超える）
+pub struct Ac13Handler;
+
+/// 圧縮しやすい 128 KiB の本文。
+fn compress_body() -> Vec<u8> {
+    let line = b"the quick brown fox jumps over the lazy dog 0123456789\n";
+    let mut v = Vec::with_capacity(128 * 1024);
+    while v.len() < 128 * 1024 {
+        v.extend_from_slice(line);
+    }
+    v.truncate(128 * 1024);
+    v
+}
+
+impl Handler for Ac13Handler {
+    fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+        match (head.method(), head.target()) {
+            ("GET", "/slow") => Box::pin(async {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                Response::new(200, b"OK".to_vec())
+            }),
+            ("GET", "/compress") => Box::pin(async {
+                Response::new(200, compress_body()).with_content_type("text/plain")
+            }),
+            _ => Box::pin(std::future::ready(route(head, body))),
+        }
+    }
+}
+
+/// 3 腕共通の `Server` 組み立て。上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を保つ）。
+/// `ac13` のときだけ WebSocket（`/ws`、既定のエコー）と圧縮（既定設定）を登録する。
+pub fn build_server(ac13: bool, count: bool, st: Arc<WorkerStats>) -> fandhe_backend_core::Server {
+    use fandhe_backend_core::Server;
+    if ac13 {
+        // 件数の計数は AC13 でも `count` に従う（Ac13Handler を CountingHandler で包む）。
+        let s = if count {
+            Server::new().handler(CountingHandler::new(Ac13Handler, st))
+        } else {
+            Server::new().handler(Ac13Handler)
+        };
+        return s
+            .websocket(
+                fandhe_backend_core::plugin_websocket::WebSocketConfig::default().with_path("/ws"),
+            )
+            .compression(
+                fandhe_backend_core::plugin_compression::CompressionConfig::builder().build(),
+            );
+    }
+    if count {
+        Server::new().handler(CountingHandler::new(BenchHandler, st))
+    } else {
+        Server::new().handler(BenchHandler)
+    }
+}
+
 /// 処理件数をワーカ別に数えてから委譲するラッパー。
 pub struct CountingHandler<H> {
     inner: H,
