@@ -1200,6 +1200,10 @@ fandhe-backend/
 │   │                                    # `lib/baseline_2host.py` が serve・drive・assemble・render を持ち、
 │   │                                    # 結果は結果 JSON スキーマ v1。結果・手順は `benches/reports/
 │   │                                    # issue1091-baseline.md`。CI には組み込まない）
+│   ├── alloc-compare.sh / alloc-unsafe.sh  # グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を
+│   │                                    # 2 台構成で前後比較し、依存側の unsafe 増分を数える手動専用ハーネス
+│   │                                    # （イシュー #1140。計測用バイナリは `benches/refs/alloc-ref`、公開クレートの
+│   │                                    # 依存には入れない。結果は `benches/reports/issue1140-allocator.md`）
 │   ├── pgo-bolt.sh                     # fandhe の PGO・BOLT の効果を 2 台構成（GCP）で測り、ビルドの
 │   │                                    # 再現性・来歴への影響を記録する手動専用ハーネス（イシュー #1139）。
 │   │                                    # `build`（計装ビルド・学習・プロファイル・再ビルド・再現性の対照）・

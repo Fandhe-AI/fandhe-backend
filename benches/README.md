@@ -51,6 +51,7 @@ cargo build --release --bin axum-ref
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
+| `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
 | `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
@@ -1450,6 +1451,17 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 設定ダンプ（AC8）: `build.json` に golden のハッシュ・`limits_golden` テストの結果・ビルド設定・Cargo.lock のハッシュを残す。fandhe は golden テストの通過と `core-bench` が `Server::new().handler(..)` 以外の設定を呼ばないことで `matched` とする（`core-bench` に `--print-limits` は無い）。参照実装は上流の既定のままで `not_applicable`
 - サブコマンド: `build`（サーバ VM）・`serve`（サーバ VM、`BENCH_SERVER_CMD`）・`drive`（生成機、`run.sh measure` のクライアントコマンド、`--install-oha` で oha 1.15.0 を導入し `tcp_tw_reuse` と一時ポート範囲を設定）・`m5`（サーバ VM、`detach`）・`assemble`・`render`。出力は `BL-*` 行（`client-<n>.out`・`server-<n>.log`）で、`assemble` が結果 JSON（正本）と `.ext.json`（補助。スキーマ外）を作り、`validate-result.sh` で検証する
 - 手順（VM の作成から削除まで）と結果は `benches/reports/issue1091-baseline.md`。生データ（`client-*.out`・`server-*.log`・環境マニフェスト・M5 の raw）は git に入れず、`run.raw_archive`（tar.gz の名前・sha256）で結果 JSON に記録する
+
+## alloc-compare.sh — アロケータの比較（イシュー #1140）
+
+計画 v4 の L6b。グローバルアロケータの選択肢の効果を M1（飽和時の RPS・CPU/req）と M3（p99・負荷時 RSS）で測り、依存側の unsafe 増分を記録する。**手動専用**（CI には配線しない）。結果と再現手順は `benches/reports/issue1140-allocator.md`。
+
+- 計測用バイナリは `benches/refs/alloc-ref`（`benches/refs` の独立 workspace のメンバー）。`crates/core/examples/core-bench.rs` を `build.rs` が複製して取り込み、`#[global_allocator]` の 1 行だけを feature（`mimalloc` / `jemalloc`、なしがシステムアロケータの対照）で切り替える。公開クレート・root の `Cargo.lock` には何も足さない（推奨は「利用者が自分のバイナリで同じ 1 行を書く」形）
+- 腕は 4 つ: `glibc`（対照）・`glibcaa`（同一バイナリの A/A 対、実行内のノイズ幅）・`mimalloc`・`jemalloc`。すべて同じ `Cargo.lock`・`bench-compare` プロファイルでビルドする
+- ハーネスは #1091 の `baseline-2host.sh` を再利用する（`BL_IMPLS` で腕の名前を差し替え）。サーバは 4 腕を別ポートで同時起動し CPU 1,2 に固定、同時に負荷を受けるのは 1 腕だけ。**ラウンドごとにサーバを起動し直し**（RSS を他ラウンドの履歴から切り離す）、腕の順を入れ替える
+- `alloc-compare.sh summarize --run-dir <dir>` が `client-<n>.out`・`server-<n>.log`（n = ラウンド）から比較表を出す。差は「同じラウンド内の glibc に対する比」の中央値。T = 2.5%（#1090）と A/A の差の大きい方より小さい差は「検出できない」とする
+- `alloc-unsafe.sh`: 「feature あり − なし」の依存差分について、`scripts/unsafe-triage.sh` と同じパターンの Rust の unsafe 箇所数・cargo geiger・同梱 C/C++ の行数を表にする（C 本体は Rust の unsafe 計数に入らない）
+- オフライン検査: `scripts/tests/run-bench-baseline-tests.sh`
 
 ## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）
 

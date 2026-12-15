@@ -38,6 +38,11 @@ IMPLS = ("fandhe", "axum", "hyper", "actix", "tokio", "arm-a", "arm-b")
 # イシュー #1139: fandhe のビルド変種（A/A 用の同一バイナリ・PGO・BOLT・PGO+BOLT）。末尾に足すだけで既存のポート割り当ては変えない。
 VARIANTS = ("fandhe-aa", "fandhe-pgo", "fandhe-bolt", "fandhe-pgobolt")
 IMPLS = IMPLS + VARIANTS
+# 環境変数 BL_IMPLS（カンマ区切り）で腕の名前を丸ごと差し替えられる（アロケータ比較 #1140 用。ポートは並び順で割り当てる）。
+if os.environ.get("BL_IMPLS"):
+    IMPLS = tuple(os.environ["BL_IMPLS"].split(","))
+    if not all(re.fullmatch(r"[a-z][a-z0-9-]{2,13}", n) for n in IMPLS) or len(set(IMPLS)) != len(IMPLS):
+        raise SystemExit("BL_IMPLS の名前は [a-z][a-z0-9-]{2,13} で重複なし")
 S1_IMPLS = ("tokio", "arm-a", "arm-b")
 SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large"),
          # AC13 用（S1 のスパイクの --ac13 だけが持つ）: 25 ms の非同期待ち、128 KiB を gzip（spawn_blocking 圧縮）
@@ -445,7 +450,7 @@ def cmd_serve(a):
                 try:
                     for line in f:
                         line = line.strip()
-                        m = re.fullmatch(r"PERF ([a-z][a-z-]{2,7}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
+                        m = re.fullmatch(r"PERF ([a-z][a-z0-9-]{2,13}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
                         if line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
