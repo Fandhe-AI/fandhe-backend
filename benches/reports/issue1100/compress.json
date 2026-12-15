@@ -182,10 +182,11 @@
     "rustflags": "",
     "target_triple": "x86_64-unknown-linux-gnu"
    },
-   "features": [],
+   "features": [
+    "compression",
+    "websocket"
+   ],
    "limits": {
-    "http_default_max_body_bytes": 1048576,
-    "keep_alive": true,
     "max_body_bytes": 1048576,
     "max_chunk_count": 16384,
     "max_chunk_line_bytes": 256,
@@ -201,9 +202,7 @@
     "max_query_pairs": 256,
     "max_requests_per_connection": 1000,
     "read_timeout_ms": 30000,
-    "rebind_backlog_drain_limit": 1024,
     "shutdown_grace_period_ms": 30000,
-    "streaming_channel_capacity": 8,
     "write_timeout_ms": 30000
    },
    "limits_golden": {
@@ -232,10 +231,11 @@
     "rustflags": "",
     "target_triple": "x86_64-unknown-linux-gnu"
    },
-   "features": [],
+   "features": [
+    "compression",
+    "websocket"
+   ],
    "limits": {
-    "http_default_max_body_bytes": 1048576,
-    "keep_alive": true,
     "max_body_bytes": 1048576,
     "max_chunk_count": 16384,
     "max_chunk_line_bytes": 256,
@@ -251,9 +251,7 @@
     "max_query_pairs": 256,
     "max_requests_per_connection": 1000,
     "read_timeout_ms": 30000,
-    "rebind_backlog_drain_limit": 1024,
     "shutdown_grace_period_ms": 30000,
-    "streaming_channel_capacity": 8,
     "write_timeout_ms": 30000
    },
    "limits_golden": {
@@ -282,10 +280,11 @@
     "rustflags": "",
     "target_triple": "x86_64-unknown-linux-gnu"
    },
-   "features": [],
+   "features": [
+    "compression",
+    "websocket"
+   ],
    "limits": {
-    "http_default_max_body_bytes": 1048576,
-    "keep_alive": true,
     "max_body_bytes": 1048576,
     "max_chunk_count": 16384,
     "max_chunk_line_bytes": 256,
@@ -301,9 +300,7 @@
     "max_query_pairs": 256,
     "max_requests_per_connection": 1000,
     "read_timeout_ms": 30000,
-    "rebind_backlog_drain_limit": 1024,
     "shutdown_grace_period_ms": 30000,
-    "streaming_channel_capacity": 8,
     "write_timeout_ms": 30000
    },
    "limits_golden": {
@@ -439,8 +436,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -577,8 +574,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -715,8 +712,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -832,8 +829,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -949,8 +946,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1066,8 +1063,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1183,8 +1180,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1300,8 +1297,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1417,8 +1414,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1534,8 +1531,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1651,8 +1648,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",
@@ -1768,8 +1765,8 @@
     },
     {
      "path": "build.json",
-     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
-     "bytes": 4173
+     "sha256": "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d",
+     "bytes": 4136
     },
     {
      "path": "env-manifest-server.json",

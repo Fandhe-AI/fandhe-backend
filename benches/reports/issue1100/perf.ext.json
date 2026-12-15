@@ -369,8 +369,8 @@
    "perf": {
     "tag": "tokio-small-ka",
     "samples": 19779,
-    "kernel_pct": 63.15,
-    "user_pct": 36.85,
+    "kernel_pct": 67.11,
+    "user_pct": 32.89,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -467,8 +467,8 @@
    "perf": {
     "tag": "tokio-small-rc",
     "samples": 19292,
-    "kernel_pct": 69.93,
-    "user_pct": 30.07,
+    "kernel_pct": 73.55,
+    "user_pct": 26.45,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -565,8 +565,8 @@
    "perf": {
     "tag": "arm-a-small-ka",
     "samples": 19806,
-    "kernel_pct": 64.27,
-    "user_pct": 35.73,
+    "kernel_pct": 68.23,
+    "user_pct": 31.77,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -658,8 +658,8 @@
    "perf": {
     "tag": "arm-a-small-rc",
     "samples": 19631,
-    "kernel_pct": 71.25,
-    "user_pct": 28.75,
+    "kernel_pct": 75.34,
+    "user_pct": 24.66,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -741,8 +741,8 @@
    "perf": {
     "tag": "arm-b-small-ka",
     "samples": 19957,
-    "kernel_pct": 64.23,
-    "user_pct": 35.77,
+    "kernel_pct": 68.55,
+    "user_pct": 31.45,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -834,8 +834,8 @@
    "perf": {
     "tag": "arm-b-small-rc",
     "samples": 19432,
-    "kernel_pct": 70.73,
-    "user_pct": 29.27,
+    "kernel_pct": 74.26,
+    "user_pct": 25.74,
     "dso": [
      {
       "dso": "[kernel.kallsyms]",
@@ -912,8 +912,8 @@
   {
    "tag": "tokio-small-ka",
    "samples": 19779,
-   "kernel_pct": 63.15,
-   "user_pct": 36.85,
+   "kernel_pct": 67.11,
+   "user_pct": 32.89,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -998,8 +998,8 @@
   {
    "tag": "tokio-small-rc",
    "samples": 19292,
-   "kernel_pct": 69.93,
-   "user_pct": 30.07,
+   "kernel_pct": 73.55,
+   "user_pct": 26.45,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -1084,8 +1084,8 @@
   {
    "tag": "arm-a-small-ka",
    "samples": 19806,
-   "kernel_pct": 64.27,
-   "user_pct": 35.73,
+   "kernel_pct": 68.23,
+   "user_pct": 31.77,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -1165,8 +1165,8 @@
   {
    "tag": "arm-a-small-rc",
    "samples": 19631,
-   "kernel_pct": 71.25,
-   "user_pct": 28.75,
+   "kernel_pct": 75.34,
+   "user_pct": 24.66,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -1236,8 +1236,8 @@
   {
    "tag": "arm-b-small-ka",
    "samples": 19957,
-   "kernel_pct": 64.23,
-   "user_pct": 35.77,
+   "kernel_pct": 68.55,
+   "user_pct": 31.45,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -1317,8 +1317,8 @@
   {
    "tag": "arm-b-small-rc",
    "samples": 19432,
-   "kernel_pct": 70.73,
-   "user_pct": 29.27,
+   "kernel_pct": 74.26,
+   "user_pct": 25.74,
    "dso": [
     {
      "dso": "[kernel.kallsyms]",
@@ -1387,6 +1387,6 @@
   }
  ],
  "build_profile": null,
- "limits_note": "fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975b38e5041d7a2d）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。",
+ "limits_note": "S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 975b38e5041d7a2d）の項目を照合し、あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（http_default_max_body_bytes, keep_alive, rebind_backlog_drain_limit, streaming_channel_capacity）は照合していない。有効な feature（compression, websocket）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。",
  "server_topology": "0,0,0 1,1,0 2,2,0 3,3,0 4,0,0 5,1,0 6,2,0 7,3,0 "
 }

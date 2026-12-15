@@ -770,6 +770,20 @@ def spike_limits_status(golden, dump, setter_free, golden_test):
     return "matched", None
 
 
+def apply_spike_limits(entry, golden, dump, setter_free, golden_test, features):
+    """S1 の 1 実装の build.json 項目（limits・limits_golden・features）をスパイクの設定ダンプから埋める。"""
+    status, reason = spike_limits_status(golden, dump, setter_free, golden_test)
+    entry["limits"] = {k: dump[k] for k in sorted(golden) if dump and k in dump}
+    entry["limits_golden"] = {"status": status, **({"reason": reason} if reason else {})}
+    entry["features"] = list(features)
+
+
+def s1_limits_note(golden_sha16, uncovered, features):
+    return ("S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 %s）の項目を照合し、"
+            "あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（%s）は照合していない。"
+            "有効な feature（%s）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。" % (golden_sha16, ", ".join(uncovered) or "なし", ", ".join(features) or "なし"))
+
+
 def spike_dump(a, impl):
     """スパイクの `--print-config` の出力（項目 → 値）。実行できなければ None。"""
     spike_bin = getattr(a, "spike_bin", "") or ""
@@ -838,18 +852,11 @@ def cmd_build_info(a):
             e["limits_golden"] = {"status": "matched" if golden_ok else "mismatched",
                                   **({} if golden_ok else {"reason": "limits_golden テスト=%s、Server の設定呼び出し無し=%s" % (a.golden_test, setters_free)})}
         elif n in S1_IMPLS:
-            dump = spike_dump(a, n)
-            status, reason = spike_limits_status(limits, dump, spike_setter_free, a.golden_test)
-            e["limits"] = {k: dump[k] for k in sorted(limits) if dump and k in dump}
-            e["limits_golden"] = {"status": status, **({"reason": reason} if reason else {})}
-            e["features"] = spike_features
+            apply_spike_limits(e, limits, spike_dump(a, n), spike_setter_free, a.golden_test, spike_features)
         impls[n] = e
     doc = {"profile": profile, "rustflags": os.environ.get("RUSTFLAGS", ""), "target_triple": triple, "impls": impls,
            "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setter_free": setters_free,
-           "limits_note": ("S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 %s）の項目を照合し、"
-                           "あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（%s）は照合していない。"
-                           "有効な feature（%s）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。"
-                           % (lgc.sha256_of(golden)[:16], ", ".join(sorted(set(limits) - set(spike_dump(a, "arm-a") or {}))) or "なし", ", ".join(spike_features) or "なし")) if s1 else
+           "limits_note": s1_limits_note(lgc.sha256_of(golden)[:16], sorted(set(limits) - set(spike_dump(a, "arm-a") or {})), spike_features) if s1 else
                           ("fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
                            "golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。" % lgc.sha256_of(golden)[:16]),
            "dump": json.loads(Path(a.profile_dump).read_text(encoding="utf-8")) if a.profile_dump and Path(a.profile_dump).is_file() else None}

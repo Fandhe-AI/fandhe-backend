@@ -14,7 +14,7 @@ S1（コアごとの実行モデル）の腕 (a)（OS スレッドごとの `cur
 - M1（keep-alive の `/health`）: 基準 232.6k RPS（8.48 µs/req）に対し、腕 (a) 251.2k（+8.0%、8.16 µs）、腕 (b) 257.4k（+10.7%、8.06 µs）。c=128 で比べると (a) +6.2%、(b) +8.3%。(b) は (a) より約 2.5%（= T）高い。
 - M1（毎回張り直す `/health`）: 基準 67.4k に対し、(a) 74.7k（+10.9%）、(b) 67.2k（-0.2%）。**(a) は (b) より約 11% 高い**。(b) は 1 か所の accept から配る構成で、接続の確立が律速のセルでは基準と変わらなかった。
 - 「腕の差が MDE 以下なら (b)」の規則: keep-alive の (a)-(b) 差は T = 2.5% とほぼ同じ（3 倍の 7.5% を大きく下回る）が、接続を張り直すセルでは (a) が (b) を約 11% 上回り、3T を超える。よって規則は単一の腕を指さない（keep-alive のみなら (b)、接続の張り直しが多い負荷なら (a)）。「差が T の 3 倍以上」の Go 条件を満たすのは、keep-alive では基準に対する (b)（+10.7%、c=128 では +8.3%）で、(a) は +8.0%（c=128 で +6.2%）と境界。
-- 設定ダンプは 3 者とも既定の上限（golden 一致、上限を緩めた構成の数値は使っていない）。
+- 設定ダンプは 3 者とも既定の上限（スパイク自身の設定ダンプで golden と一致、上限を緩めた構成の数値は使っていない）。
 
 ## AC13（退行条件）の結果
 
@@ -112,7 +112,7 @@ S1（コアごとの実行モデル）の腕 (a)（OS スレッドごとの `cur
 - arm-a: limits_golden=matched、build=release lto=fat cgu=16、version=per-core-spike+34860c036933
 - arm-b: limits_golden=matched、build=release lto=fat cgu=16、version=per-core-spike+34860c036933
 
-fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975b38e5041d7a2d）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、golden テストの通過（既定値の固定）と core-bench の Server 構築が \`Server::new().handler(..)\` のみで設定 setter を呼ばないことの 2 点で matched とした。
+S1 の 3 腕の上限は、スパイク自身の設定ダンプ（\`per-core-spike --print-config\`）で golden（sha256 975b38e5041d7a2d）の項目を照合し、あわせて golden テストの通過とスパイクの \`build_server\` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（http_default_max_body_bytes, keep_alive, rebind_backlog_drain_limit, streaming_channel_capacity）は照合していない。有効な feature（compression, websocket）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。
 
 ## 環境
 
@@ -122,16 +122,16 @@ fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975
 
 ## perf の内訳（perf スライス、keep-alive・毎回張り直しとも接続 128）（user / kernel）
 
-c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU の /proc/stat の内訳（M1 の評価点、%）と、(2) `perf record -e cpu-clock` のサンプルの kernel 割合（サーバプロセスのみ。softirq の一部は含まない）を示す。
+c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU の /proc/stat の内訳（M1 の評価点、%）と、(2) `perf record -e cpu-clock` のサンプルの kernel 割合（サーバプロセスのみ。softirq の一部は含まない。カーネルモジュール（`[gve]`・`[sch_fq_codel]` 等）の分も kernel に数える）を示す。
 
 | 実装 | 応答 | 接続寿命 | user% | sys% | softirq% | irq% | steal% | idle% | perf kernel% | perf user% | 主な user 側シンボル（上位 3） |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| tokio | plaintext_small | keep_alive | 34.4 | 45.0 | 19.8 | 0.0 | 0.0 | 0.8 | 63.1 | 36.9 | fandhe_backend_http::request::parse_requ 4.8%; fandhe_backend_core::server::handle_conn 4.8%; 0x000000000000099a 1.8% |
-| tokio | plaintext_small | reconnect_each | 26.4 | 43.5 | 29.0 | 0.0 | 0.0 | 1.1 | 69.9 | 30.1 | fandhe_backend_http::request::parse_requ 2.2%; fandhe_backend_core::server::handle_conn 2.2%; \<fandhe_backend_core::server::BoundServe 1.6% |
-| arm-a | plaintext_small | keep_alive | 31.6 | 47.3 | 20.9 | 0.0 | 0.0 | 0.2 | 64.3 | 35.7 | fandhe_backend_http::request::parse_requ 5.3%; fandhe_backend_core::server::handle_conn 3.4%; 0x000000000000099a 2.3% |
-| arm-a | plaintext_small | reconnect_each | 23.4 | 43.7 | 32.3 | 0.0 | 0.0 | 0.6 | 71.2 | 28.8 | fandhe_backend_http::request::parse_requ 2.5% |
-| arm-b | plaintext_small | keep_alive | 31.2 | 48.1 | 20.7 | 0.0 | 0.0 | 0.0 | 64.2 | 35.8 | fandhe_backend_http::request::parse_requ 5.6%; fandhe_backend_core::server::handle_conn 3.4%; 0x000000000000099a 2.0% |
-| arm-b | plaintext_small | reconnect_each | 24.8 | 44.4 | 30.3 | 0.0 | 0.0 | 0.5 | 70.7 | 29.3 | fandhe_backend_http::request::parse_requ 2.3% |
+| tokio | plaintext_small | keep_alive | 34.4 | 45.0 | 19.8 | 0.0 | 0.0 | 0.8 | 67.1 | 32.9 | fandhe_backend_http::request::parse_requ 4.8%; fandhe_backend_core::server::handle_conn 4.8%; 0x000000000000099a 1.8% |
+| tokio | plaintext_small | reconnect_each | 26.4 | 43.5 | 29.0 | 0.0 | 0.0 | 1.1 | 73.5 | 26.4 | fandhe_backend_http::request::parse_requ 2.2%; fandhe_backend_core::server::handle_conn 2.2%; \<fandhe_backend_core::server::BoundServe 1.6% |
+| arm-a | plaintext_small | keep_alive | 31.6 | 47.3 | 20.9 | 0.0 | 0.0 | 0.2 | 68.2 | 31.8 | fandhe_backend_http::request::parse_requ 5.3%; fandhe_backend_core::server::handle_conn 3.4%; 0x000000000000099a 2.3% |
+| arm-a | plaintext_small | reconnect_each | 23.4 | 43.7 | 32.3 | 0.0 | 0.0 | 0.6 | 75.3 | 24.7 | fandhe_backend_http::request::parse_requ 2.5% |
+| arm-b | plaintext_small | keep_alive | 31.2 | 48.1 | 20.7 | 0.0 | 0.0 | 0.0 | 68.5 | 31.4 | fandhe_backend_http::request::parse_requ 5.6%; fandhe_backend_core::server::handle_conn 3.4%; 0x000000000000099a 2.0% |
+| arm-b | plaintext_small | reconnect_each | 24.8 | 44.4 | 30.3 | 0.0 | 0.0 | 0.5 | 74.3 | 25.7 | fandhe_backend_http::request::parse_requ 2.3% |
 
 プロセス単位の user / sys（µs/req、`/proc/<pid>/stat` の増分）:
 
@@ -416,10 +416,11 @@ WebSocket 保持: {"impl": "arm-b", "sockets_at_end": 2000}
 
 - **単発**。VM は 1 組・1 日、各点は 3 回（AC13 は 2 回、`skew2` は 8 回）の中央値。差が 5% 前後の比較は T = 2.5% の 2 倍程度で、順位を断定しない。#1091 とは別の VM 組のため、#1091 の絶対値（fandhe）とは直接比べない。
 - 基準 `tokio` は fandhe の `BoundServer::run` ではなく、スパイクの `--arm baseline`（同じバイナリ・同じハンドラで `Server::bind().run()` を呼ぶ）。fandhe 本体（`core-bench`）とは別に測った値。
-- 設定ダンプの `matched` は、golden テストの通過とスパイクが上限の setter を呼ばないことによる（スパイクの上限は `src/limits.rs` に複製）。`--ac13` の構成だけ WebSocket と圧縮を登録する（上限には影響しない）。
+- 設定ダンプの `matched` は、スパイク自身の `--print-config`（`src/limits.rs`。core の定数の写しはテストで server.rs と照合）の値を golden の項目と突き合わせ、golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめたことによる。ダンプに無い golden の項目（`http_default_max_body_bytes`・`keep_alive`・`rebind_backlog_drain_limit`・`streaming_channel_capacity`）は照合していない。`--ac13` の構成だけ WebSocket と圧縮を登録する（上限には影響しない）。
 - M1' の到着率は各腕の自分の M1 の 50/70/90% で、腕ごとに異なる（(a)・(b) は基準より高い）。90% の p99 は腕間で比べない。50%（約 12 万 RPS 台で近い）の p99 はスライスにより、基準 9.6〜12 ms、(a) 11〜22 ms、(b) 9.6〜17 ms と散らばり、腕の差とは読まない。
 - c=16384 は 3 者とも既定の同時接続上限（1 万）に当たり、クライアント側のエラーが残る（飽和の 4 条件の「エラー 0」を満たさない）。このため M1 としての数値ではなく相対比較のみ。
-- PMU は c3 に無いため perf は `cpu-clock` のみ。3 者の kernel 割合は 63〜64%（keep-alive）・70〜71%（毎回張り直し）でほぼ同じ。
+- PMU は c3 に無いため perf は `cpu-clock` のみ。3 者の kernel 割合（カーネルモジュールを含む）は 67〜69%（keep-alive）・74〜75%（毎回張り直し）でほぼ同じ。
 - 特定ワーカへの偏りを意図的に作れていない（上記）。ハンドラ内の `tokio::spawn` は未測定。
+- 結果 JSON は、レビュー指摘（上限の照合・feature の記録・perf のカーネルモジュール分類）を反映して生データから再生成した。`build.json` は VM が作ったものの上限・feature の項目だけを、現行ソースのスパイク（`limits.rs` は計測時のコミットから変更なし）の設定ダンプで再評価して差し替えたもので、結果 JSON の `build.json` の sha256 は VM 上のファイルと違う。
 - 各スライスの記録上の commit が 2 種ある（前半はハーネス修正前、後半は修正後）。違いは実装名 `arm-a` / `arm-b` の PERF 要求の受け付けだけで、計測の対象バイナリは同じ。`main` の perf は `perf` スライスで測り直した。
 - 生データ（`client-*.out`・`server-*.log`・統計・環境マニフェスト）は git に入れない。
