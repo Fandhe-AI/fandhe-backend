@@ -87,7 +87,7 @@ slice_impls() { # <スライス>
 slice_drive_args() {
     local common="--open-runs 0 --perf-secs 0"
     case "$1" in
-        aa) echo "--cells small-ka\ small-rc\ spawn-ka --conns 128 --duration 8 --runs 3 --rounds 3 ${common}" ;;
+        aa) echo "--cells small-ka\ small-rc\ spawn-ka\ spawn4-ka --conns 128 --duration 8 --runs 3 --rounds 3 ${common}" ;;
         ctrl) echo "--cells small-ka --conns 128\ 256 --duration 8 --runs 4 ${common}" ;;
         ws) echo "--cells small-ka --conns 128\ 256 --duration 8 --runs 4 --ws-hold 2000 ${common}" ;;
         blk) echo "--cells compress-ka --conns 256 --duration 10 --runs 3 ${common}" ;;
