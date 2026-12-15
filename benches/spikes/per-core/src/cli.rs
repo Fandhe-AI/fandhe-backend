@@ -255,6 +255,21 @@ mod tests {
     }
 
     #[test]
+    fn max_connections_and_blocking_threads() {
+        let c = p(&[]).unwrap();
+        assert_eq!((c.max_connections, c.blocking_threads), (None, None));
+        let c = p(&["--max-connections", "40000", "--blocking-threads", "2"]).unwrap();
+        assert_eq!(
+            (c.max_connections, c.blocking_threads),
+            (Some(40000), Some(2))
+        );
+        assert!(p(&["--max-connections", "0"]).is_err());
+        assert!(p(&["--max-connections", "1000001"]).is_err());
+        assert!(p(&["--blocking-threads", "0"]).is_err());
+        assert!(p(&["--blocking-threads", "x"]).is_err());
+    }
+
+    #[test]
     fn rejects_bad_input() {
         assert!(p(&["--workers", "0"]).is_err());
         assert!(p(&["--workers", "1025"]).is_err());
