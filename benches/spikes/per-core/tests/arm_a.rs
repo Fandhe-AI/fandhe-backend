@@ -88,6 +88,47 @@ fn serves_fixed_responses_and_counts() {
     assert!(run.failure.try_recv().is_err());
 }
 
+/// `--ac13` でも `--count-requests on` が効き、AC13 のハンドラが処理した件数を数える。
+#[test]
+fn ac13_counts_requests_when_enabled() {
+    let on = Config {
+        ac13: true,
+        count_requests: true,
+        ..cfg(2)
+    };
+    let run = arm_a::start(&on).unwrap();
+    let n = 16u64;
+    for _ in 0..n {
+        assert_wire(
+            &get(run.local_addr, "/health"),
+            "HTTP/1.1 200 OK",
+            None,
+            "OK",
+        );
+    }
+    let req: u64 = run
+        .stats
+        .iter()
+        .map(|s| s.requests.load(Ordering::Relaxed))
+        .sum();
+    assert_eq!(req, n);
+    drop(run);
+    // off のときは数えない（従来どおり）。
+    let off = Config {
+        ac13: true,
+        count_requests: false,
+        ..cfg(2)
+    };
+    let run = arm_a::start(&off).unwrap();
+    get(run.local_addr, "/health");
+    let req: u64 = run
+        .stats
+        .iter()
+        .map(|s| s.requests.load(Ordering::Relaxed))
+        .sum();
+    assert_eq!(req, 0);
+}
+
 #[test]
 fn config_dump_matches_server_defaults() {
     let c = cfg(4);

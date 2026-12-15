@@ -276,6 +276,8 @@ mod tests {
         assert_eq!(body_str(&response), large_body());
         let wire = String::from_utf8(response.serialize(true)).unwrap();
         assert!(wire.contains("Content-Type: application/json\r\n"));
+        // Content-Length は実際の本文のバイト数と一致する（ワイヤ上の値で検証する）
+        assert!(wire.contains(&format!("Content-Length: {}\r\n", large_body().len())));
         for (name, value) in LARGE_HEADERS {
             assert!(
                 wire.to_ascii_lowercase()

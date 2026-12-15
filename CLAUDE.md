@@ -1180,6 +1180,11 @@ fandhe-backend/
 │   │                                    # `benches/reports/issue1084-load-tool-aa.md`
 │   ├── bench-pipeline.sh               # M2（pipelining 深さ 16）計測雛形（#1084）。wrk + `lib/pipeline.lua`、
 │   │                                    # wrk 未導入なら案内して終了（自動ダウンロードなし）
+│   ├── baseline-2host.sh               # 2 台構成（GCP）で比較実装 4 種（fandhe・axum・hyper・actix）の
+│   │                                    # M1・M1'・M5 と perf の内訳を取る手動専用ハーネス（イシュー #1091。
+│   │                                    # `lib/baseline_2host.py` が serve・drive・assemble・render を持ち、
+│   │                                    # 結果は結果 JSON スキーマ v1。結果・手順は `benches/reports/
+│   │                                    # issue1091-baseline.md`。CI には組み込まない）
 │   ├── webrtc-dc-churn.sh              # 拒否データチャネルの大量開閉時の server RSS 長時間採取
 │   │                                    # （イシュー #887。`crates/plugin-webrtc/examples/
 │   │                                    # datachannel_churn.rs` の server/client 役を使い、

@@ -151,6 +151,7 @@ mod tests {
     //! axum-ref と同じ 4 エンドポイントの機能等価性を、AGENTS.md「アサーション網羅性」に
     //! 従いステータス・`Content-Type`・ボディの 3 点で検証する（比較条件の担保）。
     use super::*;
+    use actix_web::body::{BodySize, MessageBody};
     use actix_web::dev::ServiceResponse;
     use actix_web::http::StatusCode;
     use actix_web::http::header::CONTENT_TYPE;
@@ -187,7 +188,49 @@ mod tests {
             let actual = resp.headers().get(name).expect(name).to_str().unwrap();
             assert_eq!(actual, value, "{name}");
         }
+        // Content-Length は送出時に本文の既知サイズから付くため、プロセス内の応答では
+        // ヘッダ値でなく本文サイズ（`BodySize::Sized`）が実際の本文のバイト数と一致することで検証する
+        let expected_len = large_body().len() as u64;
+        assert!(matches!(
+            resp.response().body().size(),
+            BodySize::Sized(n) if n == expected_len
+        ));
         assert_response_body(resp, &large_body()).await;
+    }
+
+    /// 実際に bind したサーバへ生ソケットで GET し、応答ヘッダの `Content-Length` が本文のバイト数と一致することを確かめる。
+    /// プロセス内の `test::call_service` は送出前なので `Content-Length` ヘッダを持たない。
+    #[actix_web::test]
+    async fn large_content_length_header_matches_body_on_the_wire() {
+        use std::io::{Read, Write};
+        let server = HttpServer::new(|| App::new().configure(configure))
+            .workers(1)
+            .bind(("127.0.0.1", 0))
+            .expect("bind");
+        let addr = server.addrs()[0];
+        let server = server.run();
+        let handle = server.handle();
+        actix_web::rt::spawn(server);
+        let raw = actix_web::rt::task::spawn_blocking(move || {
+            let mut s = std::net::TcpStream::connect(addr).expect("connect");
+            s.write_all(b"GET /bench/large HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                .expect("write");
+            let mut buf = Vec::new();
+            s.read_to_end(&mut buf).expect("read");
+            buf
+        })
+        .await
+        .expect("join");
+        handle.stop(true).await;
+        let text = String::from_utf8(raw).expect("utf-8 response");
+        let (head, body) = text.split_once("\r\n\r\n").expect("head/body");
+        let content_length = head
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .map(|(_, v)| v.trim().to_string());
+        assert_eq!(content_length, Some(body.len().to_string()));
+        assert_eq!(body, large_body());
     }
 
     async fn assert_response_body(resp: ServiceResponse, body: &str) {

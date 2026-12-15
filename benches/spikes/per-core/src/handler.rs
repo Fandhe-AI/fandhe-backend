@@ -134,7 +134,12 @@ impl Handler for Ac13Handler {
 pub fn build_server(ac13: bool, count: bool, st: Arc<WorkerStats>) -> fandhe_backend_core::Server {
     use fandhe_backend_core::Server;
     if ac13 {
-        let s = Server::new().handler(Ac13Handler);
+        // 件数の計数は AC13 でも `count` に従う（Ac13Handler を CountingHandler で包む）。
+        let s = if count {
+            Server::new().handler(CountingHandler::new(Ac13Handler, st))
+        } else {
+            Server::new().handler(Ac13Handler)
+        };
         return s
             .websocket(
                 fandhe_backend_core::plugin_websocket::WebSocketConfig::default().with_path("/ws"),

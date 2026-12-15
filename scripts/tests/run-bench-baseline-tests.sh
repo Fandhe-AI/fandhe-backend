@@ -8,4 +8,40 @@ FAIL=0
 if python3 -I "${ROOT}/scripts/tests/test_bench_baseline_2host.py" -v; then echo "PASS: baseline_2host.py の単体検査"; else echo "FAIL: baseline_2host.py の単体検査"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
+# M5 ラッパー: 空白・引用符・$ を含むバイナリパスでも、そのバイナリを引数ごと exec し、--print-limits は {} を返す
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+mkdir -p "${T}/sp ace"
+BIN="${T}/sp ace/b'in\$x"
+# shellcheck disable=SC2016 # 生成するスクリプト側で展開させる
+printf '#!/bin/sh\necho "got:$#:$1"\n' >"${BIN}"
+chmod +x "${BIN}"
+# shellcheck disable=SC1090
+if (source "${ROOT}/benches/baseline-2host.sh"; write_m5_wrapper "${T}/wrap" "${BIN}") \
+    && [ "$("${T}/wrap" a b)" = "got:2:a" ] && [ "$("${T}/wrap" --print-limits)" = "{}" ]; then
+    echo "PASS: M5 ラッパーがバイナリパスをエスケープする"
+else
+    echo "FAIL: M5 ラッパーがバイナリパスをエスケープしない"; FAIL=1
+fi
+# source しただけでは振り分けを実行しない（未知のサブコマンド扱いで終了しない）
+if (source "${ROOT}/benches/baseline-2host.sh") >/dev/null 2>&1; then echo "PASS: source では振り分けない"; else echo "FAIL: source で振り分けが走る"; FAIL=1; fi
+# S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
+cat >"${T}/sp ace/spike" <<'SPIKE'
+#!/bin/sh
+echo "$*"
+SPIKE
+chmod +x "${T}/sp ace/spike"
+if (source "${ROOT}/benches/baseline-2host.sh"; write_s1_wrapper "${T}/s1w" "${T}/sp ace/spike" a 2 1 1 arm-a) \
+    && [ "$(BIND_ADDR=127.0.0.1:9 HOME=/h "${T}/s1w")" = "--arm a --workers 2 --pin --ac13 --count-requests off --stats-file /h/s1-stats-arm-a.json --stats-interval-secs 1 --bind 127.0.0.1:9" ]; then
+    echo "PASS: S1 ラッパーがパスをエスケープし引数を組み立てる"
+else
+    echo "FAIL: S1 ラッパーの組み立てが不正"; FAIL=1
+fi
+for bad in "2; touch ${T}/pwned" "0" "-1" "abc" "" "10000"; do
+    if (source "${ROOT}/benches/baseline-2host.sh"; write_s1_wrapper "${T}/s1bad" "${T}/sp ace/spike" a "${bad}" 0 0 arm-a) >/dev/null 2>&1; then
+        echo "FAIL: S1 ラッパーが不正なワーカ数を受け付けた: ${bad}"; FAIL=1
+    fi
+done
+if [ -e "${T}/pwned" ]; then echo "FAIL: ワーカ数経由でコマンドが実行された"; FAIL=1; else echo "PASS: S1 ラッパーが不正なワーカ数を拒否する"; fi
+if (source "${ROOT}/benches/baseline-2host.sh"; write_s1_wrapper "${T}/s1bad" "${T}/sp ace/spike" evil 2 0 0 arm-a) >/dev/null 2>&1; then echo "FAIL: 不正な腕を受け付けた"; FAIL=1; else echo "PASS: S1 ラッパーが不正な腕を拒否する"; fi
 exit "${FAIL}"
