@@ -219,8 +219,9 @@ cleanup() {
     fi
     cinfra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
   fi
-  ((NAT_MINE)) && { cgc compute routers nats delete bench-nat --router bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
-  ((ROUTER_MINE)) && { cgc compute routers delete bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
+  # 作成に至らなかった場合は「見つからない」で失敗しうるため、削除の失敗では rc を変えず、残存確認（verify_zero）で判定する
+  ((NAT_MINE)) && { cgc compute routers nats delete bench-nat --router bench-router --region "$REGION" || log "NAT の削除は失敗または対象なし（残存確認で判定します）"; }
+  ((ROUTER_MINE)) && { cgc compute routers delete bench-router --region "$REGION" || log "Router の削除は失敗または対象なし（残存確認で判定します）"; }
   if verify_zero; then
     log "残存資源 0 件を確認しました"
   else
@@ -262,11 +263,13 @@ WATCHDOG_PID=$!
 CREATED=""
 verify_zero || die 1 "開始前にプロジェクトへ資源が残っています。触れずに止めます"
 if [[ "${BENCH_GCP_EXTERNAL_IP:-ephemeral}" == none && "$NAT" == 1 ]]; then
-  gc compute routers create bench-router --network "$NET" --region "$REGION"
+  # 作成結果が不明になりうる（通信断・期限切れ）ため、作成を試みる前に後始末の対象として記録する。
+  # 開始前に 0 件を確認済みなので、同名の他者の資源を消すことはない
   ROUTER_MINE=1
+  NAT_MINE=1
+  gc compute routers create bench-router --network "$NET" --region "$REGION"
   gc compute routers nats create bench-nat --router bench-router --region "$REGION" \
     --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
-  NAT_MINE=1
 fi
 
 START=$SECONDS

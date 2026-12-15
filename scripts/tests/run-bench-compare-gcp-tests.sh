@@ -31,6 +31,7 @@ echo '{"schema":"bench-compare-gcp/v1","date_utc":"20260101","git_sha":"01234567
 cat >"${BIN}/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >>"${T_LOG}"
+[[ -z "${T_GC_FAIL_ON:-}" || "$*" != *"${T_GC_FAIL_ON}"* ]] || exit 1
 case "$*" in
   *" list "*) [[ -e "${T_LISTFAIL}" ]] && exit 1; exit 0 ;;
 esac
@@ -126,6 +127,9 @@ check "期限切れ: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.s
 
 run_case ch T_STATUS=done T_DESTROY_HANG=1 BENCH_COMPARE_CLEANUP_TIMEOUT_SEC=2
 check "destroy が停止: 上限で打ち切り、NAT・Router 削除と残存確認へ進み、非 0" bash -c "[ \"\$(cat '${TMP}/ch.rc')\" != 0 ] && grep -q 'routers delete bench-router' '${TMP}/ch.log' && grep -q 'run.sh verify-clean' '${TMP}/ch.log'"
+
+run_case rc2 T_STATUS=done T_GC_FAIL_ON="routers create"
+check "Router 作成が失敗（結果不明）でも削除を試みる" bash -c "[ \"\$(cat '${TMP}/rc2.rc')\" != 0 ] && grep -q 'routers delete bench-router' '${TMP}/rc2.log'"
 
 run_case lf T_STATUS=done T_FAIL_AFTER_DESTROY=1
 run_case hg T_STATUS=hang BENCH_COMPARE_DEADLINE_SEC=4
