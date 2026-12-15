@@ -30,6 +30,20 @@ def pct(a, base):
     return None if a is None or not base else 100.0 * (a - base) / base
 
 
+def run_invalid_reason(run, cpu_rows, proc_rows, pinned, impl):
+    """反復 1 回の計測窓が M1 の飽和条件を満たさない理由。満たせば None。"""
+    w = b.window_stats(cpu_rows, proc_rows, impl, run["t0_ms"], run["t1_ms"], pinned)
+    why = []
+    if w is None or w["min_core_pct"] < b.THR["server_cpu"]:
+        why.append("サーバ未飽和")
+    lg = run.get("lg_cpu_pct")
+    if lg is None or lg >= b.THR["loadgen_cpu"]:
+        why.append("生成機 CPU 不足")
+    if run["non_2xx"] or run["conn_errors"]:
+        why.append("エラーあり")
+    return "、".join(why) if why else None
+
+
 def collect(run_dir):
     d = Path(run_dir)
     rounds = sorted(int(p.stem.split("-", 1)[1]) for p in d.glob("client-*.out"))
@@ -53,7 +67,12 @@ def collect(run_dir):
                 continue
             by.setdefault((p["impl"], p["size"], p["life"], p["conns"]), []).append(p)
         for key, runs in by.items():
-            agg = b.aggregate(runs, s["CPU"], s["PROC"], pinned, key[0])
+            # 反復（oha の 1 回）ごとに飽和条件を確かめ、無効な反復は集約から外す（外した件数は表に出す）
+            valid = [r for r in runs if run_invalid_reason(r, s["CPU"], s["PROC"], pinned, key[0]) is None]
+            agg = b.aggregate(valid or runs, s["CPU"], s["PROC"], pinned, key[0])
+            agg["runs_excluded"] = len(runs) - len(valid)
+            agg["runs_total"] = len(runs)
+            agg["all_invalid"] = not valid
             agg["order"] = sm[0]["impls"]
             cells.setdefault(key, {})[n] = agg
     return rounds, cells, meta
@@ -77,6 +96,7 @@ def summarize(rounds, cells):
                "rss_kb_median": med([a["rss_kb"] for a in per.values()]),
                "rss_kb_max": max([a["rss_kb"] for a in per.values() if a["rss_kb"]] or [0]) or None,
                "loadgen_cpu": med([a["loadgen_cpu"] for a in per.values()]),
+               "runs_excluded": sum(a["runs_excluded"] for a in per.values()), "runs_total": sum(a["runs_total"] for a in per.values()),
                "errors": sum(a["non_2xx"] + a["conn_errors"] for a in per.values())}
         d = {}
         excluded = {}
@@ -112,6 +132,8 @@ def invalid_reason(row):
     row は 1 ラウンドの集計（aggregate の戻り値）でも、ラウンド中央値の行（summarize の値）でもよい。"""
     server = row["server_cpu_min_core"] if "server_cpu_min_core" in row else row["server_cpu"]
     errors = row["errors"] if "errors" in row else row["non_2xx"] + row["conn_errors"]
+    if row.get("all_invalid"):
+        return "全反復が無効"
     why = []
     if server is None or server < b.THR["server_cpu"]:
         why.append("サーバ未飽和")
@@ -150,7 +172,7 @@ def render(rounds, res, meta, conns_main):
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
-            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], invalid_reason(r) or "有効"))
+            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or "有効") + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
     L.append("")
     L.append("「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= %.0f%%、生成機 CPU < %.0f%%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す" % (b.THR["server_cpu"], b.THR["loadgen_cpu"]))
     L += ["", "### 判定の目安（接続数 %d の点）" % conns_main, "",

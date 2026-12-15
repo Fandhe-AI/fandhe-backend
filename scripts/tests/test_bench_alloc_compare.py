@@ -81,7 +81,7 @@ class Summarize(unittest.TestCase):
             res = ac.summarize(rounds, cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
             self.assertEqual((mi["n"], mi["rounds_total"]), (3, 4))
-            self.assertIn("ラウンド4: サーバ未飽和", mi["excluded"][0])
+            self.assertIn("ラウンド4: 全反復が無効", mi["excluded"][0])
             self.assertIn("除外 1: ラウンド4", ac.render(rounds, res, meta, 256))
             # 有効が 2 ラウンドしかなければ判定しない
             for f in Path(d).glob("*-3.*"):
@@ -90,6 +90,27 @@ class Summarize(unittest.TestCase):
             rounds, cells, meta = ac.collect(d)
             text = ac.render(rounds, ac.summarize(rounds, cells), meta, 256)
             self.assertIn("参考のみ（A/A の有効ラウンドが 2/4", text)
+
+    def test_invalid_run_is_dropped_before_aggregation(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2, 3):
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
+            # ラウンド 1 の mimalloc の唯一の反復を生成機 CPU 過多にすると、そのラウンドは全反復無効になりペアから外れる
+            p = Path(d) / "client-1.out"
+            lines = []
+            for ln in p.read_text().splitlines():
+                if ln.startswith("BL-POINT ") and '"impl": "mimalloc"' in ln.replace('"impl":"mimalloc"', '"impl": "mimalloc"'):
+                    o = json.loads(ln[len("BL-POINT "):])
+                    o["lg_cpu_pct"] = 90.0
+                    ln = "BL-POINT " + json.dumps(o)
+                lines.append(ln)
+            p.write_text("\n".join(lines) + "\n")
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
+            self.assertEqual((mi["n"], mi["rounds_total"]), (2, 3))
+            self.assertIn("全反復が無効", mi["excluded"][0])
+            self.assertIn("反復除外 1/3", ac.render(rounds, res, meta, 256))
 
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
