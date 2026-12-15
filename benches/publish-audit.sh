@@ -5,7 +5,9 @@
 # - 検出区分: secret / internal-ip / internal-host / home-path / email / mac-addr / pci-addr
 # - 出力は `path:line:区分` のみ。一致した値は出さない（報告に秘密を再掲しない）
 # - 既知の誤検知は benches/publish-audit-allowlist.tsv（パス・区分・理由。理由が空なら拒否）で個別に除外する
-# - *.gz は展開して走査する。終了コード: 0 ヒットなし / 1 ヒットあり / 2 使い方・前提の誤り
+# - *.gz は展開して走査する（gzip でなければ平文として走査）。読めないファイルは `path:0:unreadable` で失敗
+# - 許可リストの粒度はパス×区分。許可済みファイルに後から同区分の値が入っても検出されない
+# - 終了コード: 0 ヒットなし / 1 ヒットあり / 2 使い方・前提の誤り
 # shellcheck disable=SC2034 # PAT_<区分> は間接参照で使う
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,20 +66,29 @@ allowed() {
 EXTRA_PAT=""
 if [ -n "${EXTRA}" ]; then
     [ -f "${EXTRA}" ] || { echo "--extra-pattern-file が無い: ${EXTRA}" >&2; exit 2; }
-    EXTRA_PAT="$(paste -sd'|' "${EXTRA}")"
+    # 空行・# 行を除く（空の選択肢 a|| は grep を失敗させ extra 区分が黙って飛ぶため）
+    EXTRA_PAT="$(grep -vE '^[[:space:]]*($|#)' "${EXTRA}" | paste -sd'|' -)"
+    [ -n "${EXTRA_PAT}" ] || { echo "--extra-pattern-file に有効なパターンが無い" >&2; exit 2; }
+    printf '' | grep -E -- "${EXTRA_PAT}" >/dev/null 2>&1
+    [ $? -le 1 ] || { echo "--extra-pattern-file のパターンが grep -E で不正" >&2; exit 2; }
 fi
 
 HITS=0
 # stream <実パス>: *.gz は展開して出す
 stream() {
     case "$1" in
-        *.gz) gzip -dc -- "$1" 2>/dev/null ;;
-        *) cat -- "$1" ;;
+        # gzip でない .gz は平文として走査する（展開失敗をヒットなしにしない）
+        *.gz) if gzip -t -- "$1" 2>/dev/null; then gzip -dc -- "$1" 2>/dev/null; else cat -- "$1" 2>/dev/null; fi ;;
+        *) cat -- "$1" 2>/dev/null ;;
     esac
 }
 # scan_file <実パス> <表示パス>
 scan_file() {
     local real="$1" shown="$2" cat pat line
+    # 読めない・展開できないファイルはヒットなし扱いにせず unreadable として失敗にする
+    if ! stream "${real}" >/dev/null; then
+        echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return
+    fi
     for cat in "${CATS[@]}" email extra; do
         case "${cat}" in
             email) pat="${PAT_email}" ;;

@@ -75,6 +75,31 @@ rm "${D2}/link"
 XOUT="$(run --dir "${D2}" --extra-pattern-file "${T}/extra.txt" 2>/dev/null)"
 printf '%s\n' "${XOUT}" | grep -qx 'b.txt:1:extra' && ok "追加パターンを検出" || ng "追加パターンを検出しない"
 
+# 空行入りの追加パターンでも extra 区分が動く
+printf 'my-secret-project\n\n' >"${T}/extra2.txt"
+XOUT="$(run --dir "${D2}" --extra-pattern-file "${T}/extra2.txt" 2>/dev/null)"
+printf '%s\n' "${XOUT}" | grep -qx 'b.txt:1:extra' && ok "空行入りの追加パターンを検出" || ng "空行入りの追加パターンで検出が飛ぶ"
+printf '\n\n' >"${T}/extra3.txt"
+run --dir "${D2}" --extra-pattern-file "${T}/extra3.txt" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "有効行なしの追加パターンは 2" || ng "有効行なしの追加パターンを拒否しない"
+
+# 読めない入力は fail-closed
+D3="${T}/bad"
+mkdir -p "${D3}"
+printf 'host 10.1.2''.3\n' >"${D3}/x.gz"
+B="$(run --dir "${D3}" 2>/dev/null)"
+printf '%s\n' "${B}" | grep -qx 'x.gz:1:internal-ip' && ok "gzip でない .gz は平文で走査" || ng "gzip でない .gz を走査しない"
+rm "${D3}/x.gz"
+printf 'clean\n' >"${D3}/u.txt"
+chmod 000 "${D3}/u.txt"
+if [ -r "${D3}/u.txt" ]; then
+    echo "SKIP: 読めないファイル（権限が効かない実行ユーザー）"
+else
+    B="$(run --dir "${D3}" 2>/dev/null)"; rc=$?
+    { [ "${rc}" -eq 1 ] && printf '%s\n' "${B}" | grep -qx 'u.txt:0:unreadable'; } && ok "読めないファイルは unreadable で 1" || ng "読めないファイルを見逃す"
+fi
+chmod 600 "${D3}/u.txt"
+
 # 追跡ファイル（許可リスト適用後はヒットなし）
 bash "${AUDIT}" --tracked >/dev/null 2>&1 && ok "--tracked はヒットなし" || ng "--tracked にヒットが残る"
 
