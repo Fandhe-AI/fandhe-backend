@@ -322,6 +322,17 @@ def perf_run(pid, secs, tag):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def child_env(bind_addr, environ):
+    """サーバの子プロセスへ渡す環境。環境変数は限定して渡し、S1 の `S1_COUNT`（リクエスト計数の on/off）だけは検証して明示的に渡す。"""
+    env = {"BIND_ADDR": bind_addr, "PATH": environ.get("PATH", "/usr/bin:/bin"), "HOME": environ.get("HOME", "/"), "RUST_BACKTRACE": "0"}
+    count = environ.get("S1_COUNT")
+    if count is not None:
+        if count not in ("on", "off"):
+            raise Fail("S1_COUNT は on か off: %r" % count)
+        env["S1_COUNT"] = count
+    return env
+
+
 def cmd_serve(a):
     if not allowed_ip(a.bind):
         raise Fail("bind はプライベート IPv4（試験用に 127.0.0.1）のみ")
@@ -363,8 +374,7 @@ def cmd_serve(a):
     try:
         for n in names:
             ports[n] = a.port_base + IMPLS.index(n)
-            env = {"BIND_ADDR": "%s:%d" % (a.bind, ports[n]), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/"),
-                   "RUST_BACKTRACE": "0"}
+            env = child_env("%s:%d" % (a.bind, ports[n]), os.environ)
             procs[n] = subprocess.Popen(["taskset", "-c", a.cpus, bins[n]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for n in names:
             for _ in range(300):
@@ -581,15 +591,40 @@ class WsHolder:
 
 
 class Ctl:
+    """サーバの制御ポートへの接続。サーバは無通信 600 秒で接続を閉じる（perf を使わない・PERF の間隔が長い等）ため、
+    切れていたら 1 回だけ張り直して要求を再送する。"""
+
     def __init__(self, ip, port):
-        self.s = socket.create_connection((ip, port), timeout=10)
+        self.ip, self.port = ip, port
+        self._open()
+
+    def _open(self):
+        self.s = socket.create_connection((self.ip, self.port), timeout=10)
         self.s.settimeout(600)
         self.f = self.s.makefile("rw", encoding="utf-8", newline="\n")
 
-    def ask(self, line):
+    def _close(self):
+        for o in (self.f, self.s):
+            try:
+                o.close()
+            except OSError:
+                pass
+
+    def _once(self, line):
         self.f.write(line + "\n")
         self.f.flush()
         return self.f.readline().strip()
+
+    def ask(self, line):
+        try:
+            r = self._once(line)
+        except OSError:
+            r = ""
+        if r:
+            return r
+        self._close()
+        self._open()
+        return self._once(line)
 
 
 def cmd_drive(a):

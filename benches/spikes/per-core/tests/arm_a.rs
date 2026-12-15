@@ -129,6 +129,84 @@ fn ac13_counts_requests_when_enabled() {
     assert_eq!(req, 0);
 }
 
+/// 生のバイト列で GET し、(ヘッダ部（小文字化）, 本文) を返す。圧縮応答の本文は UTF-8 でないため `read_to_end` で受ける。
+fn get_bytes(addr: std::net::SocketAddr, path: &str, extra: &str) -> (String, Vec<u8>) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: x\r\n{extra}Connection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let sep = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("head/body separator");
+    let head = String::from_utf8(raw[..sep].to_vec())
+        .unwrap()
+        .to_ascii_lowercase();
+    (head, raw[sep + 4..].to_vec())
+}
+
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines()
+        .filter_map(|l| l.split_once(": "))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+/// AC13 の `/slow`: 25 ms 以上待ってから 200・本文 `OK`・Content-Length 2 を返す。
+#[test]
+fn ac13_slow_waits_and_returns_ok() {
+    let run = arm_a::start(&Config {
+        ac13: true,
+        ..cfg(2)
+    })
+    .unwrap();
+    let t0 = std::time::Instant::now();
+    let (head, body) = get_bytes(run.local_addr, "/slow", "");
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(25));
+    assert!(head.starts_with("http/1.1 200 ok"), "{head}");
+    assert_eq!(header(&head, "content-length"), Some("2"), "{head}");
+    assert_eq!(body, b"OK");
+}
+
+/// AC13 の `/compress`: 128 KiB の `text/plain`。圧縮を要求しなければそのまま、gzip を許可すれば gzip で返る。
+#[test]
+fn ac13_compress_body_and_gzip() {
+    let run = arm_a::start(&Config {
+        ac13: true,
+        ..cfg(2)
+    })
+    .unwrap();
+    let (head, body) = get_bytes(run.local_addr, "/compress", "");
+    assert!(head.starts_with("http/1.1 200 ok"), "{head}");
+    assert_eq!(header(&head, "content-type"), Some("text/plain"), "{head}");
+    assert_eq!(header(&head, "content-encoding"), None, "{head}");
+    assert_eq!(body.len(), 128 * 1024);
+    assert_eq!(
+        header(&head, "content-length"),
+        Some(body.len().to_string().as_str()),
+        "{head}"
+    );
+
+    let (head, gz) = get_bytes(run.local_addr, "/compress", "Accept-Encoding: gzip\r\n");
+    assert!(head.starts_with("http/1.1 200 ok"), "{head}");
+    assert_eq!(header(&head, "content-encoding"), Some("gzip"), "{head}");
+    assert_eq!(header(&head, "content-type"), Some("text/plain"), "{head}");
+    assert_eq!(
+        header(&head, "content-length"),
+        Some(gz.len().to_string().as_str()),
+        "{head}"
+    );
+    assert!(gz.len() < 128 * 1024 / 4, "圧縮されていない: {}", gz.len());
+    assert_eq!(&gz[..2], &[0x1f, 0x8b], "gzip のマジックでない");
+    // gzip の末尾 4 バイト（ISIZE）は展開後のバイト数（下位 32 ビット、リトルエンディアン）。
+    let isize = u32::from_le_bytes(gz[gz.len() - 4..].try_into().unwrap());
+    assert_eq!(isize as usize, 128 * 1024);
+}
+
 #[test]
 fn config_dump_matches_server_defaults() {
     let c = cfg(4);

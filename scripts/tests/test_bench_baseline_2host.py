@@ -342,5 +342,44 @@ class Refs(unittest.TestCase):
             b.build_refs([r, dict(r, rps=2.0)])
 
 
+class CtlReconnect(unittest.TestCase):
+    def test_ask_reconnects_when_server_closed_the_idle_connection(self):
+        import socket
+        import threading
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(2)
+        port = ls.getsockname()[1]
+
+        def serve():
+            for reply in ("OK", "BYE"):
+                c, _ = ls.accept()
+                f = c.makefile("rw", encoding="utf-8", newline="\n")
+                f.readline()
+                f.write(reply + "\n")
+                f.flush()
+                f.close()
+                c.close()  # サーバの無通信タイムアウトで閉じた状況
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        ctl = b.Ctl("127.0.0.1", port)
+        self.assertEqual(ctl.ask("STATUS"), "OK")
+        self.assertEqual(ctl.ask("BYE"), "BYE")
+        th.join(5)
+        ls.close()
+
+
+class ChildEnv(unittest.TestCase):
+    def test_s1_count_is_validated_and_passed(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h", "SECRET_TOKEN": "x"}
+        e = b.child_env("10.0.0.1:3200", dict(base, S1_COUNT="on"))
+        self.assertEqual((e["S1_COUNT"], e["BIND_ADDR"]), ("on", "10.0.0.1:3200"))
+        self.assertNotIn("SECRET_TOKEN", e)
+        self.assertNotIn("S1_COUNT", b.child_env("10.0.0.1:3200", base))
+        for bad in ("yes", "", "on; id", "ON"):
+            with self.assertRaises(b.Fail):
+                b.child_env("10.0.0.1:3200", dict(base, S1_COUNT=bad))
+
+
 if __name__ == "__main__":
     unittest.main()
