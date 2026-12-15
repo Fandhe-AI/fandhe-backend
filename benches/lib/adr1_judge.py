@@ -176,8 +176,7 @@ def sweep_env_from_json(sdoc):
     put("client_machine_type", mt.get("client"), str)
     if tool.get("name") == "oha" and tool.get("version"):
         out["oha_version"] = ["oha %s" % tool["version"]]
-    if hargs.get("runs") is not None and hargs.get("runs") != SWEEP_WINDOWS:
-        out["runs_mismatch"] = [hargs.get("runs")]
+    put("runs", hargs.get("runs"))
     return out
 
 
@@ -228,7 +227,7 @@ def preflight_from_logs(run_dir, cells=CELLS):
                 pts[conns] = norm_point({"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],
                                          "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]})
             out[(impl, cell)] = sweep_entry(pts)
-    return out, raws, collect_meta(cmetas, smetas)
+    return out, raws, dict(collect_meta(cmetas, smetas), runs=[SWEEP_WINDOWS])  # 窓数は上の検査で確認済み
 
 
 def collect_meta(cmetas, smetas):
@@ -237,6 +236,8 @@ def collect_meta(cmetas, smetas):
         "server_cpus": sorted({m["cpus"] for m in smetas}),
         "server_machine_type": sorted({str(m.get("machine_type")) for m in smetas}),
         "client_machine_type": sorted({str(m.get("machine_type")) for m in cmetas}),
+        "server_vm": sorted({str(m.get("vm_id")) for m in smetas}),
+        "client_vm": sorted({str(m.get("vm_id")) for m in cmetas}),
         "oha_version": sorted({str(m.get("oha_version")) for m in cmetas}),
         "commit": sorted({str(m.get("commit")) for m in cmetas}),
         "duration_s": sorted({m["args"].get("duration_s") for m in cmetas}),
@@ -247,12 +248,13 @@ def collect_meta(cmetas, smetas):
 
 
 EXPECT_CPUS = "1,2"
-COMPARED = ("server_cpus", "server_machine_type", "client_machine_type", "oha_version", "commit", "duration_s", "warmup_s")
+VM_KEYS = ("server_vm", "client_vm")  # 同じ VM 組か（再作成の検知）。結果 JSON のスイープには無いため、確認なしを明示したときだけ省ける
+COMPARED = ("server_cpus", "server_machine_type", "client_machine_type", "oha_version", "commit", "duration_s", "warmup_s") + VM_KEYS
 
 
-def check_provenance(sess_env, sweep_env, build_info, allow_dirty):
+def check_provenance(sess_env, sweep_env, build_info, allow_dirty, allow_unverified_vm=False):
     """同じ VM 組・同じ版・同じ構成（8.1 節 手順 1・2）であることを確かめる。確認できない・食い違うときは判定を拒否する。"""
-    for k in ("server_cpus", "server_machine_type", "client_machine_type", "oha_version", "commit", "duration_s", "warmup_s", "dirty"):
+    for k in COMPARED + ("dirty",):
         if len(sess_env[k]) != 1:
             raise InputFail("セッションのスライス間で %s が一致しない: %s" % (k, sess_env[k]))
     if sess_env["server_cpus"] != [EXPECT_CPUS]:
@@ -269,9 +271,11 @@ def check_provenance(sess_env, sweep_env, build_info, allow_dirty):
     # 事前のスイープも同じ VM 組・版・構成でなければならない。比べる項目が 1 つでも欠ければ拒否する（欠測を一致扱いにしない）
     if sweep_env is None:
         raise InputFail("事前のスイープの来歴が無い")
-    if "runs_mismatch" in sweep_env:
-        raise InputFail("事前のスイープの窓数が %d でない: %s" % (SWEEP_WINDOWS, sweep_env["runs_mismatch"]))
+    if sweep_env.get("runs") != [SWEEP_WINDOWS]:
+        raise InputFail("事前のスイープの窓数（runs）が %d であると確認できない（欠測または不一致: %s）" % (SWEEP_WINDOWS, sweep_env.get("runs")))
     for k in COMPARED:
+        if k in VM_KEYS and allow_unverified_vm and k not in sweep_env:
+            continue
         if k not in sweep_env or len(sweep_env[k]) != 1 or str(sweep_env[k][0]) == "None":
             raise InputFail("事前のスイープの %s が確認できない（欠測または複数値: %s）" % (k, sweep_env.get(k)))
         if sweep_env[k] != sess_env[k]:
@@ -521,7 +525,7 @@ def build_result(a):
         build_info = lgc.loads(Path(a.build_info).read_text(encoding="utf-8"))
         sweep_raw.append({"path": "build-ref.json", "sha256": sha256_of(a.build_info), "bytes": Path(a.build_info).stat().st_size})
     recs, raws, env = load_sessions(a.run_dir)
-    check_provenance(env, sweep_env, build_info, a.allow_dirty)
+    check_provenance(env, sweep_env, build_info, a.allow_dirty, a.allow_unverified_vm)
     cells = a.cells.split()
     res_cells, ov = run_judge(recs, pre, cells, a.seed, a.boot, a.fp_reps)
     raws += sweep_raw
@@ -532,7 +536,8 @@ def build_result(a):
                          "loadgen_cpu_max_pct": LOADGEN_MAX, "t_recheck": T_RECHECK, "seed": a.seed, "boot": a.boot, "fp_reps": a.fp_reps,
                          "goal": "案 A: RPS 比 >= 1 - T かつ CPU/req 比 <= 1 + T（CPU/req はマシン全体の busy）"},
            "preflight": {"%s/%s" % k: v for k, v in sorted(pre.items())},
-           "cells": res_cells, "environment": dict(env, sweep=sweep_env, build=build_info),
+           "cells": res_cells, "environment": dict(env, sweep=sweep_env, build=build_info,
+                                                      vm_identity="unverified（--allow-unverified-vm）" if a.allow_unverified_vm and "server_vm" not in sweep_env else "verified"),
            "sessions": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}
                         for r in sorted(recs, key=lambda x: (x["cell"], x["session"], x["impl"]))],
            "raw": raws}
@@ -625,6 +630,8 @@ def main(argv):
     j.add_argument("--out", required=True)
     j.add_argument("--build-info", default="", help="prepare が書く build-ref.json（commit とバイナリの sha256）。あれば commit を照合し結果に残す")
     j.add_argument("--allow-dirty", action="store_true", help="作業ツリーが dirty の記録を受け付ける（既定は拒否）")
+    j.add_argument("--allow-unverified-vm", action="store_true",
+                   help="結果 JSON のスイープ（VM の識別子を持たない）を、同じ VM 組かの確認なしで受け付ける。結果に unverified と残す。生ログのスイープには不要")
     j.add_argument("--cells", default=" ".join(CELLS))
     j.add_argument("--seed", default="adr1-1237")
     j.add_argument("--boot", type=int, default=10000)

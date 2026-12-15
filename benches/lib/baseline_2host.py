@@ -117,6 +117,18 @@ def machine_type():
         return None
 
 
+def vm_identity():
+    """GCE の instance id の sha256 先頭 16 桁。VM を作り直したかの照合に使う（生の ID はログに残さない）。取得できなければ None。"""
+    try:
+        import hashlib
+        import urllib.request
+        req = urllib.request.Request("http://metadata.google.internal/computeMetadata/v1/instance/id", headers={"Metadata-Flavor": "Google"})
+        t = urllib.request.urlopen(req, timeout=2).read().decode().strip()
+        return hashlib.sha256(t.encode()).hexdigest()[:16] if re.fullmatch(r"[0-9]{1,30}", t) else None
+    except Exception:
+        return None
+
+
 def clock_offset():
     if not shutil.which("chronyc"):
         return None
@@ -429,7 +441,7 @@ def cmd_serve(a):
                 raise Fail("%s が起動しない" % n)
         parity = {n: probe_impl(a.bind, ports[n]) for n in names}
         check_parity(parity)
-        meta = {"kind": "server", "nproc": nproc, "machine_type": machine_type(), "cpus": a.cpus, "impls": names, "port_base": a.port_base,
+        meta = {"kind": "server", "nproc": nproc, "machine_type": machine_type(), "vm_id": vm_identity(), "cpus": a.cpus, "impls": names, "port_base": a.port_base,
                 "parity": parity, "clock_offset_s": clock_offset(), "started_at": now_utc(),
                 "lscpu_topology": a.topology or None}
         emit("META", meta)
@@ -752,7 +764,7 @@ def cmd_drive(a):
         raise Fail("サーバの制御ポートに接続できない（待機上限）")
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip())
-    emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "oha_version": ver, "commit": commit, "dirty": dirty,
+    emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "vm_id": vm_identity(), "oha_version": ver, "commit": commit, "dirty": dirty,
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
                            "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions}})

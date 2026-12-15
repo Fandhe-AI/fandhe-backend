@@ -13,7 +13,7 @@ import adr1_judge as j  # noqa: E402
 LAT = {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}
 
 
-def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256):
+def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a")):
     """specs: [(impl, cell, session, rps, busy_pct, errors, lg_cpu[, conns])]（conns を省くと引数の conns）。busy_pct は固定 CPU 2 本の busy（%）で、
     マシン全体の busy は 2 本分と同じとする（cpu_us = 2 * busy% * CLK / rps に相当）。"""
     t = 1_000_000
@@ -36,8 +36,8 @@ def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns
         cnt["cpu"][3] += 800 - 2 * busy
         for key in ("cpu", "cpu1", "cpu2"):
             rows.append("BL-CPU %d %s %s" % (ts, key, " ".join(str(x) for x in cnt[key])))
-    smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {}}
-    cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "oha_version": "oha 1.15.0", "commit": commit, "dirty": dirty,
+    smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "vm_id": vm[0], "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {}}
+    cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "vm_id": vm[1], "oha_version": "oha 1.15.0", "commit": commit, "dirty": dirty,
              "args": {"impls": "fandhe fandhe-aa actix", "cells": "x", "conns": "256", "duration_s": 10, "warmup_s": 2, "runs": 3,
                       "open_connections": 256, "open_runs": 0, "perf_secs": 0, "ws_hold": 0, "sessions": 24}}
     out = ["BL-META " + json.dumps(cmeta)] + ["BL-POINT " + json.dumps({k_: v for k_, v in p.items() if k_ != "_busy"}) for p in pts]
@@ -107,7 +107,7 @@ class Judge(unittest.TestCase):
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(sweep or sweep_doc()))
         out = self.d / "out.json"
-        rc = j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(out), "--cells", cells, "--boot", "400", "--fp-reps", "60", *extra_args])
+        rc = j.main(["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(out), "--cells", cells, "--boot", "400", "--fp-reps", "60", *extra_args])
         return rc, (json.loads(out.read_text()) if out.exists() else None)
 
     def test_pass_when_equal(self):
@@ -191,7 +191,7 @@ class Judge(unittest.TestCase):
         log.write_text("\n".join(l for l in log.read_text().splitlines() if not l.startswith("BL-CPU")) + "\n")
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(sweep_doc()))
-        rc = j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
+        rc = j.main(["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
         doc = json.loads((self.d / "o.json").read_text())
         self.assertEqual((rc, doc["cells"][0]["arms"]["fandhe"]["excluded_by_reason"]), (2, {"no_cpu_samples": 24}))
 
@@ -200,7 +200,7 @@ class Judge(unittest.TestCase):
         write_slice(self.d / "run", specs_for("small-ka", wobble=0.1), **kw)
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(sweep_doc()))
-        return j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka",
+        return j.main(["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka",
                        "--boot", "200", "--fp-reps", "30", *kw.pop("extra", ())])
 
     def test_provenance_mismatches_are_refused(self):
@@ -218,7 +218,7 @@ class Judge(unittest.TestCase):
         write_slice(self.d / "run", specs_for("small-ka", wobble=0.1))
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(sweep_doc()))
-        args = ["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]
+        args = ["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]
         self.assertEqual(j.main(args + ["--build-info", str(bi)]), 4)
         bi.write_text(json.dumps({"commit": "a" * 40, "sha256": {"fandhe": "x"}}))
         self.assertEqual(j.main(args + ["--build-info", str(bi)]), 0)
@@ -238,8 +238,8 @@ class Judge(unittest.TestCase):
 
     def test_input_errors_exit_4(self):
         self.assertEqual(j.main(["judge", "--run-dir", str(self.d), "--out", str(self.d / "o.json")]), 4)
-        self.assertEqual(j.main(["judge", "--sweep", str(self.d / "none"), "--run-dir", str(self.d), "--out", str(self.d / "o.json")]), 4)
-        self.assertEqual(j.main(["judge", "--sweep", "a", "--run-dir", str(self.d), "--out", str(self.d / "o.json"), "--cells", "bogus"]), 4)
+        self.assertEqual(j.main(["judge", "--allow-unverified-vm", "--sweep", str(self.d / "none"), "--run-dir", str(self.d), "--out", str(self.d / "o.json")]), 4)
+        self.assertEqual(j.main(["judge", "--allow-unverified-vm", "--sweep", "a", "--run-dir", str(self.d), "--out", str(self.d / "o.json"), "--cells", "bogus"]), 4)
 
 
 def sweep_specs(cells=("small-ka",), drop=None, windows=3, rps_by=None):
@@ -306,6 +306,29 @@ class SweepLogs(unittest.TestCase):
             # 欠けたスイープは判定せず入力不正
             write_slice(sw, sweep_specs(drop=("fandhe", "small-ka", 64)))
             self.assertEqual(j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(out), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]), 4)
+
+    def test_recreated_vm_between_sweep_and_sessions_is_refused(self):
+        # 同じマシン種で VM を作り直して --resume した場合（スイープは旧 VM、セッションは新 VM）は、再計測を要求して拒否する
+        for kw in ({"vm": ("sv0000000000000b", "cl0000000000000a")}, {"vm": ("sv0000000000000a", "cl0000000000000b")}, {"vm": ("None", "cl0000000000000a")}):
+            with tempfile.TemporaryDirectory() as t:
+                sw, run = Path(t) / "sweep", Path(t) / "run"
+                sw.mkdir()
+                run.mkdir()
+                write_slice(sw, sweep_specs(), **kw)
+                write_slice(run, specs_for("small-ka", wobble=0.1))
+                rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(Path(t) / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
+                self.assertEqual(rc, 4, kw)
+
+    def test_sessions_from_different_vms_are_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            sw, run = Path(t) / "sweep", Path(t) / "run"
+            sw.mkdir()
+            run.mkdir()
+            write_slice(sw, sweep_specs())
+            write_slice(run, specs_for("small-ka", n=12, wobble=0.1), k="1")
+            write_slice(run, specs_for("large-ka", n=12, wobble=0.1), k="2", vm=("sv0000000000000b", "cl0000000000000a"))
+            rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(Path(t) / "o.json"), "--cells", "small-ka large-ka", "--boot", "200", "--fp-reps", "30"])
+            self.assertEqual(rc, 4)
 
     def test_sweep_logs_with_other_commit_or_dirty_are_refused(self):
         for kw in ({"commit": "b" * 40}, {"dirty": True}, {"cpus": "0,1"}):
@@ -384,7 +407,7 @@ class SweepJsonProvenance(unittest.TestCase):
     def rc(self, doc):
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(doc))
-        return j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "100", "--fp-reps", "20"])
+        return j.main(["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "100", "--fp-reps", "20"])
 
     def test_matching_sweep_passes(self):
         self.assertEqual(self.rc(sweep_doc()), 0)
@@ -400,10 +423,19 @@ class SweepJsonProvenance(unittest.TestCase):
         self.assertEqual(self.rc(sweep_doc(machine_types={"client": "c4-standard-8"})), 4)
         self.assertEqual(self.rc(sweep_doc(tool={"name": "oha", "version": "1.14.0"})), 4)
 
+    def test_json_sweep_without_vm_identity_is_refused_unless_allowed(self):
+        # 結果 JSON は VM の識別子を持たないため、同じ VM 組かを確認できない。明示したときだけ受け付け、結果に unverified を残す
+        sw = self.d / "sweep.json"
+        sw.write_text(json.dumps(sweep_doc()))
+        args = ["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "100", "--fp-reps", "20"]
+        self.assertEqual(j.main(args), 4)
+        self.assertEqual(j.main(args + ["--allow-unverified-vm"]), 0)
+        self.assertIn("unverified", json.loads((self.d / "o.json").read_text())["environment"]["vm_identity"])
+
     def test_missing_fields_are_refused(self):
         for path in (("run", "commit_sha"), ("run", "dirty"), ("harness", "args", "server_cpus"), ("harness", "args", "duration_s"),
                      ("harness", "args", "warmup_s"), ("environment", "machine_types", "server"), ("environment", "machine_types", "client"),
-                     ("harness", "load_tool")):
+                     ("harness", "args", "runs"), ("harness", "load_tool")):
             doc = sweep_doc()
             node = doc
             for k in path[:-1]:
@@ -422,7 +454,7 @@ class TRecorded(unittest.TestCase):
                 (d / "run").mkdir()
                 write_slice(d / "run", specs_for("small-ka", wobble=0.1))
                 (d / "sw.json").write_text(json.dumps(sweep))
-                j.main(["judge", "--sweep", str(d / "sw.json"), "--run-dir", str(d / "run"), "--out", str(d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
+                j.main(["judge", "--allow-unverified-vm", "--sweep", str(d / "sw.json"), "--run-dir", str(d / "run"), "--out", str(d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
                 c = json.loads((d / "o.json").read_text())["cells"][0]
                 self.assertEqual(c["reason_code"], code)
                 self.assertEqual(c["t"]["rps"]["verdict"], "determined")
@@ -435,7 +467,7 @@ class TRecorded(unittest.TestCase):
             (d / "run").mkdir()
             write_slice(d / "run", specs_for("small-ka", n=10, wobble=0.1))
             (d / "sw.json").write_text(json.dumps(sweep_doc()))
-            j.main(["judge", "--sweep", str(d / "sw.json"), "--run-dir", str(d / "run"), "--out", str(d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
+            j.main(["judge", "--allow-unverified-vm", "--sweep", str(d / "sw.json"), "--run-dir", str(d / "run"), "--out", str(d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
             c = json.loads((d / "o.json").read_text())["cells"][0]
             self.assertEqual((c["t"], c["reason_code"]), ({}, "unsaturated"))
 
