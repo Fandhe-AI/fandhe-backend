@@ -1,23 +1,30 @@
-//! 受け入れ検証用のダミー hub サービス。
+//! TASK-9.5（#65）: 受け入れ検証用のダミー hub サービス。
 //!
-//! マルチテナントの `GET /items`・`GET /items/{id}`・`POST /items` を持つ最小サーバ。JWT (RS256) 検証・
-//! `org_id` 抽出・スコープ強制のコードはハンドラに書かず、
-//! [`fandhe_backend_plugin_hub_wiring`] の [`TenantGate`]（`RequestGate` 拡張点）と
-//! [`Authenticator`]（ゲートと共有するキャッシュ）だけで賄う
-//! （越境クエリは全件データ層で 404。`scripts/accept/hub-wiring-accept.sh` の判定 A・B が検証する）。
+//! PoC-6 手書き実装（3 エンドポイント・207 行の JWT 検証 + `org_id` 抽出 +
+//! テナントスコープ強制コード）を模した、マルチテナントの `GET /items`・
+//! `GET /items/{id}`・`POST /items` を持つ最小サーバ。JWT (RS256) 検証・
+//! `org_id` 抽出・スコープ強制のコードはハンドラに一切書かず、
+//! [`fandhe_backend_plugin_hub_wiring`] が提供する [`TenantGate`]（`RequestGate` 拡張点）と
+//! [`Authenticator`]（ゲートと共有するキャッシュ、TASK-9.3 / #63）のみで賄う
+//! （越境クエリは全件データ層で 404、`scripts/accept/hub-wiring-accept.sh` の
+//! 判定 A・B が本ファイルを対象に検証する）。
 //!
-//! # 配線マーカー
+//! # 配線マーカー（`scripts/accept/hub-wiring-accept.sh` 判定 B が LOC 集計）
 //!
-//! `// --- wiring:begin ---` 〜 `// --- wiring:end ---` の区間が、利用側サービスが新たに
-//! 書く配線コードそのもの（`scripts/accept/hub-wiring-accept.sh` 判定 B が LOC 集計する）。
-//! 検証ポリシー + JWKS 注入 + ゲート登録の十数行のみで済む。
+//! `// --- wiring:begin ---` 〜 `// --- wiring:end ---` の区間が、利用側サービス
+//! （hub サービス）が新たに書く必要のある配線コードそのもの。PoC-6 の 207 行
+//! （3 エンドポイント × 手書き JWT 検証・クレーム抽出・境界チェック）に対し、
+//! ここでは JWKS 注入 + ゲート登録の数行のみで済む。
 //!
-//! # `FANDHE_BACKEND_HUB_GATE=off`
+//! # `FANDHE_BACKEND_HUB_GATE=off`（NFR-6 「無関係パスへの影響」計測用、`benches/hub-nfr6-bench.sh`）
 //!
-//! 設定すると `TenantGate` を登録せずに起動する（`benches/hub-nfr6-bench.sh` がリンクコストとゲート登録
-//! コストを分離計測するための切り替え）。この構成でも `/items` 系は各ハンドラが `require_org`
-//! （`Authenticator::authenticate` 委譲）で認証を強制するため、有効なトークンなしでは `401` になる。
-//! NFR-6 計測の対象は認証を要さない `GET /` のみ。
+//! 環境変数 `FANDHE_BACKEND_HUB_GATE=off` を設定すると `TenantGate` を登録せずに起動する
+//! （本クレート・依存自体はリンクされたまま。ビルド成果物としてのリンク
+//! コストとゲート登録コストを分離計測するための切り替え）。`GET /items` 系は
+//! この構成でもルート自体は登録済みのままだが、各ハンドラが `require_org`
+//! （`Authenticator::authenticate` 委譲）で認証を強制するため、有効なトークン
+//! なしに叩くと `401` になる（ゲート未登録＝認証なしで通る、という意味では
+//! ない）。NFR-6 計測は認証を要さない `GET /`（無関係パス）のみを対象にする。
 //!
 //! ```bash
 //! cargo run --release -p fandhe-backend-plugin-hub-wiring --example hub_service_demo
@@ -35,10 +42,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fandhe_backend_core::Server;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
-use fandhe_backend_plugin_hub_wiring::jwt::{
-    Algorithm, AllowedAlgorithms, Audiences, Issuer, JwtPolicy, TokenType,
-};
-use fandhe_backend_plugin_hub_wiring::{AuthError, Authenticator, TenantGate, TenantGateConfig};
+use fandhe_backend_plugin_hub_wiring::{Authenticator, TenantGate, TenantGateConfig, TokenError};
 use fandhe_backend_routes::Router;
 use ring::rand::SystemRandom;
 use ring::signature::{self, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
@@ -47,8 +51,6 @@ use ring::signature::{self, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
 /// （`tests/fixtures/README.md`、`.claude/rules/security.md` シークレット混入防止）。
 const DEMO_PKCS8: &[u8] = include_bytes!("../tests/fixtures/test-rsa-2048.pk8");
 const DEMO_KID: &str = "hub-demo-kid-1";
-const DEMO_ISS: &str = "https://hub-demo.example";
-const DEMO_AUD: &str = "hub-demo-api";
 
 /// マルチテナントのダミーデータ 1 件（TASK-9.5 の越境遮断検証対象）。
 #[derive(Clone)]
@@ -110,10 +112,8 @@ fn jwks_json_for(keypair: &RsaKeyPair, kid: &str) -> String {
 /// 受け入れテスト本体（`tests/hub_acceptance.rs`）は自前でトークンを組み立てて
 /// おり本関数には依存しない。
 fn demo_token(keypair: &RsaKeyPair, org_id: &str) -> String {
-    let header = format!(r#"{{"alg":"RS256","typ":"at+jwt","kid":"{DEMO_KID}"}}"#);
-    let payload = format!(
-        r#"{{"iss":"{DEMO_ISS}","aud":"{DEMO_AUD}","org_id":"{org_id}","exp":9999999999}}"#
-    );
+    let header = format!(r#"{{"alg":"RS256","typ":"JWT","kid":"{DEMO_KID}"}}"#);
+    let payload = format!(r#"{{"org_id":"{org_id}","exp":9999999999}}"#);
     let header_b64 = URL_SAFE_NO_PAD.encode(header);
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload);
     let signing_input = format!("{header_b64}.{payload_b64}");
@@ -132,23 +132,30 @@ fn demo_token(keypair: &RsaKeyPair, org_id: &str) -> String {
 }
 
 /// ゲート通過済みリクエストから `org_id` を取り出す。JWT 検証・クレーム抽出は
-/// 自前実装せず [`Authenticator::authenticate`]（本クレート提供）へ委譲する。
-/// `FANDHE_BACKEND_HUB_GATE=off` 構成（ゲート未登録）で `/items` 系へ直接到達した場合も
-/// ここで検証が走り、失敗時はハンドラ単体でフェイルクローズを維持する（防御的多層化）。
-/// ステータスは [`TenantGate::check`]（`src/gate.rs`）の判定ポリシーと完全に一致させる
-/// （`org_id` クレーム欠落・空は `403`、それ以外の検証失敗は `401`。緩めると
-/// `FANDHE_BACKEND_HUB_GATE=off` 構成でのみステータスが食い違う）。
+/// 一切自前実装せず [`Authenticator::authenticate`]（本クレート提供）へ委譲する
+/// （TASK-9.5 の削減対象そのもの）。`FANDHE_BACKEND_HUB_GATE=off` 構成で `/items` 系へ
+/// 直接到達した場合（ゲート未登録）はここで検証が走り、失敗時はハンドラ単体でも
+/// フェイルクローズを維持する防御的多層化として応答を返す。ステータス
+/// マッピングは [`TenantGate::check`]（`src/gate.rs`）の判定ポリシーと完全に
+/// 一致させる（`org_id` クレーム欠落・空は `403`、それ以外の検証失敗は `401`。
+/// ここで独自に緩めると `FANDHE_BACKEND_HUB_GATE=off` 構成でのみステータスが食い違う
+/// 不整合を生むため、Cursor Bugbot 指摘対応で修正、PR #163）。
 fn require_org(authenticator: &Authenticator, head: &RequestHead) -> Result<String, Response> {
     authenticator
         .authenticate(head)
-        .map(|claims| claims.org_id().to_owned())
+        .map(|claims| claims.org_id)
         .map_err(|err| match err {
-            AuthError::MissingOrgId => {
+            TokenError::MissingOrgId => {
                 Response::new(403, br#"{"error":"tenant_scope_required"}"#.to_vec())
                     .with_content_type("application/json")
             }
-            // 検証失敗のすべて（`AuthError` は `#[non_exhaustive]`）は 401。
-            _ => Response::new(401, br#"{"error":"invalid_token"}"#.to_vec())
+            TokenError::MissingToken
+            | TokenError::Malformed
+            | TokenError::InvalidAlgorithm
+            | TokenError::MissingKeyId
+            | TokenError::UnknownKeyId
+            | TokenError::InvalidSignature
+            | TokenError::Expired => Response::new(401, br#"{"error":"invalid_token"}"#.to_vec())
                 .with_content_type("application/json"),
         })
 }
@@ -249,13 +256,7 @@ async fn main() -> std::io::Result<()> {
     // --- wiring:begin ---
     // hub サービス側が新規に書く配線コードはこの区間のみ（PoC-6 の 207 行相当を
     // 代替、`scripts/accept/hub-wiring-accept.sh` 判定 B が本区間の LOC を集計）。
-    let policy = JwtPolicy::new(
-        Issuer::new(DEMO_ISS).expect("valid issuer"),
-        Audiences::single(DEMO_AUD).expect("valid audience"),
-        AllowedAlgorithms::only(Algorithm::Rs256),
-        TokenType::AccessToken,
-    );
-    let config = TenantGateConfig::from_jwks_json(&jwks_json, policy).expect("valid demo jwks");
+    let config = TenantGateConfig::from_jwks_json(&jwks_json).expect("valid demo jwks");
     let authenticator = config.authenticator();
     let mut server = Server::new();
     if env::var("FANDHE_BACKEND_HUB_GATE").as_deref() != Ok("off") {
@@ -270,7 +271,7 @@ async fn main() -> std::io::Result<()> {
 
     // bind 成功後にのみ readiness をログ出力する（`minimal` 例と同一方針）。
     // bind 前に出力すると、bind 失敗時にも "listening" 行が残る／レースする
-    // クライアントが connection refused になり得る。
+    // クライアントが connection refused になり得る（Cursor Bugbot 指摘対応）。
     let bound = server.bind("127.0.0.1:3100").await?;
     println!("hub_service_demo: listening on http://127.0.0.1:3100");
     println!("try: curl -i -H 'Authorization: Bearer {token}' http://127.0.0.1:3100/items");

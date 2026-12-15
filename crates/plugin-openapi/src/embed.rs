@@ -1,21 +1,33 @@
-//! `GET /openapi.json` / `GET /openapi.yaml` の実サービング向け静的埋め込み実体。
+//! `GET /openapi.json` / `GET /openapi.yaml` 実サービング（TASK-2.1、#18・
+//! #279）向けの静的埋め込み実体（TASK-3.2、#31）。
 //!
-//! [`OPENAPI_JSON`] / [`OPENAPI_YAML`] は、`gen-openapi` CLI が単一のスキーマ源 [`crate::ApiDoc`] から
-//! 生成してコミットする `openapi.json` / `openapi.yaml` を `include_str!` で埋め込んだ文字列定数。
-//! リクエスト処理経路は実行時に `ApiDoc::openapi()` を呼ばずこの定数を返すだけで済む
-//! （PoC-4 成功基準 3、実行時コストゼロ）。
+//! # 役割・責務境界
+//! [`OPENAPI_JSON`] / [`OPENAPI_YAML`] は `crates/plugin-openapi/openapi.json` /
+//! `openapi.yaml`（`gen-openapi` CLI が単一のスキーマ源 [`crate::ApiDoc`] から生成し、
+//! リポジトリにコミットする成果物）をコンパイル時に `include_str!` で文字列定数へ
+//! 埋め込んだものである。サーバーのリクエスト処理経路では実行時に `ApiDoc::openapi()`
+//! を呼ばずこの定数を返すだけで済み、PoC-4 成功基準 3（実行時コストゼロ）を満たす。
 //!
-//! # 接続契約
-//! 本クレートはハンドラを持たない。`crates/core/src/plugin.rs` の `try_intercept` が
-//! `Server::openapi()` の明示登録後に限り、両定数を `Content-Type: application/json` /
-//! `application/yaml` で返す薄いハンドラとして配線している（`openapi` feature、opt-in）。
+//! # 接続契約（TASK-2.1 との関係）
+//! `GET /openapi.json` を実サービングする HTTP ハンドラの配線は TASK-2.1（#256、
+//! サーバ側 feature `openapi = ["dep:fandhe-backend-plugin-openapi"]`）で完了した。
+//! `GET /openapi.yaml` も同一の opt-in 挙動で #279 にて追加した。本クレートは
+//! いずれもハンドラを持たない。`crates/core/src/plugin.rs` の `try_intercept` が
+//! `Server::openapi()` の明示登録後に限り、両定数を `Content-Type: application/json`
+//! / `application/yaml` で返すだけの薄いハンドラとして配線している。
+//! 実装との齟齬照合（宣言した path と `crates/routes` の実ルーティングの一致確認）は
+//! TASK-3.3（#32）のスコープ。
 //!
 //! # 鮮度保証（fail-closed）
-//! 生成物のコミットは [`ApiDoc`] 変更後の再生成漏れで陳腐化しうる（OWASP A08）。次の 2 段で
-//! json/yaml 両方を検知する。
-//! 1. `embedded_json_matches_current_api_doc` / `embedded_yaml_matches_current_api_doc` テスト
-//!    （後者は `to_yaml()` を要するため `gen-cli` feature 限定。CI は `--all-features`）
-//! 2. CI の `scripts/openapi-two-stage.sh` stage 1（`gen-openapi --check`）
+//! `openapi.json` / `openapi.yaml` は生成物のコミットであるため [`ApiDoc`] の変更後に
+//! 再生成し忘れると陳腐化しうる（OWASP A08、`.claude/rules/security.md`）。次の 2 段の
+//! ゲートで json/yaml 両方を検知する。
+//! 1. 本モジュールの `embedded_json_matches_current_api_doc` /
+//!    `embedded_yaml_matches_current_api_doc` テスト（`cargo test` 常設。後者は
+//!    `to_yaml()` を要するため `gen-cli` feature 限定、CI は `--all-features` 実行
+//!    のため常設実行される）
+//! 2. CI の 2 段階ビルド（`scripts/openapi-two-stage.sh` stage 1、`gen-openapi --check`
+//!    が json/yaml 両方を検証する）
 //!
 //! [`ApiDoc`]: crate::ApiDoc
 
@@ -38,7 +50,7 @@ pub const OPENAPI_JSON: &str = include_str!("../openapi.json");
 /// コンパイル時に埋め込まれた OpenAPI 定義（YAML、末尾改行付き）。
 ///
 /// `crates/plugin-openapi/openapi.yaml` の内容そのもの。仕様
-/// （`docs/spec/archive/04-requirements.pre-behavior.md`）が「GET /openapi.json（GET /openapi.yaml も
+/// （`docs/spec/04-requirements.md`）が「GET /openapi.json（GET /openapi.yaml も
 /// 同等に提供）」と明記することを受け、[`OPENAPI_JSON`] と同一の [`crate::ApiDoc`] を
 /// スキーマ源として `gen-openapi` CLI（`gen-cli` feature、TASK-3.2、#31。YAML 対応は
 /// #279）が生成する。本クレートの通常ビルド（`gen-cli` 無効）には YAML 変換依存

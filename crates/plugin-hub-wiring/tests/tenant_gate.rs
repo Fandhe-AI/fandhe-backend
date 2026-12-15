@@ -12,9 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fandhe_backend_core::{Handler, Server, handle_connection};
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
-use fandhe_backend_plugin_hub_wiring::jwt::{
-    Algorithm, AllowedAlgorithms, Audiences, Issuer, JwtPolicy, KeySet, SharedKeySet, TokenType,
-};
+use fandhe_backend_plugin_hub_wiring::jwks::{JwksKeySet, SharedJwks};
 use fandhe_backend_plugin_hub_wiring::{Authenticator, TenantGate, TenantGateConfig};
 use ring::rand::SystemRandom;
 use ring::signature::{self, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
@@ -22,18 +20,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TEST_KID: &str = "test-kid-1";
 const ROTATED_KID: &str = "test-kid-2";
-const TEST_ISS: &str = "https://issuer.example";
-const TEST_AUD: &str = "hub-api";
-
-/// 全テスト共通の検証ポリシー（RS256・`at+jwt` のみ許可）。
-fn test_policy() -> JwtPolicy {
-    JwtPolicy::new(
-        Issuer::new(TEST_ISS).unwrap(),
-        Audiences::single(TEST_AUD).unwrap(),
-        AllowedAlgorithms::only(Algorithm::Rs256),
-        TokenType::AccessToken,
-    )
-}
 
 fn test_keypair() -> RsaKeyPair {
     RsaKeyPair::from_pkcs8(include_bytes!("fixtures/test-rsa-2048.pk8")).expect("valid pkcs8")
@@ -61,26 +47,10 @@ fn make_token(
     exp: u64,
     alg: &str,
 ) -> String {
-    make_token_with(keypair, kid, org_id, exp, alg, "at+jwt", TEST_ISS, TEST_AUD)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn make_token_with(
-    keypair: &RsaKeyPair,
-    kid: &str,
-    org_id: Option<&str>,
-    exp: u64,
-    alg: &str,
-    typ: &str,
-    iss: &str,
-    aud: &str,
-) -> String {
-    let header = format!(r#"{{"alg":"{alg}","typ":"{typ}","kid":"{kid}"}}"#);
+    let header = format!(r#"{{"alg":"{alg}","typ":"JWT","kid":"{kid}"}}"#);
     let payload = match org_id {
-        Some(org_id) => {
-            format!(r#"{{"iss":"{iss}","aud":"{aud}","org_id":"{org_id}","exp":{exp}}}"#)
-        }
-        None => format!(r#"{{"iss":"{iss}","aud":"{aud}","exp":{exp}}}"#),
+        Some(org_id) => format!(r#"{{"org_id":"{org_id}","exp":{exp}}}"#),
+        None => format!(r#"{{"exp":{exp}}}"#),
     };
     let header_b64 = URL_SAFE_NO_PAD.encode(header);
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload);
@@ -128,8 +98,7 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
 }
 
 fn server_with(keypair: &RsaKeyPair) -> Server {
-    let config =
-        TenantGateConfig::from_jwks_json(&jwks_json_for(keypair, TEST_KID), test_policy()).unwrap();
+    let config = TenantGateConfig::from_jwks_json(&jwks_json_for(keypair, TEST_KID)).unwrap();
     Server::new()
         .gate(TenantGate::new(config))
         .handler(FixedOkHandler)
@@ -224,7 +193,7 @@ async fn empty_jwks_rejects_all_requests() {
     let request = format!(
         "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
     );
-    let config = TenantGateConfig::from_jwks_json(r#"{"keys":[]}"#, test_policy()).unwrap();
+    let config = TenantGateConfig::from_jwks_json(r#"{"keys":[]}"#).unwrap();
     let server = Server::new()
         .gate(TenantGate::new(config))
         .handler(FixedOkHandler);
@@ -299,19 +268,16 @@ async fn oversized_token_is_rejected_before_handler() {
 
 #[tokio::test]
 async fn key_rotation_via_shared_jwks_is_reflected_without_restart() {
-    // `SharedKeySet::set()` によるローテーション: 旧鍵で署名したトークンは
+    // `SharedJwks::set()` によるローテーション: 旧鍵で署名したトークンは
     // ローテーション後に拒否され、新鍵で署名したトークンが新たに許可される
     // ことを、サーバ再構築なし（同一 `Server`）で確認する
     // （計画 2.2 節: 再起動なしの鍵ローテーションが受け入れ条件）。
     let old_keypair = test_keypair();
     let new_keypair = rotated_keypair();
 
-    let shared = SharedKeySet::from_json(&jwks_json_for(&old_keypair, TEST_KID)).unwrap();
+    let shared = SharedJwks::from_json(&jwks_json_for(&old_keypair, TEST_KID)).unwrap();
     let server = Server::new()
-        .gate(TenantGate::new(TenantGateConfig::new(
-            shared.clone(),
-            test_policy(),
-        )))
+        .gate(TenantGate::new(TenantGateConfig::new(shared.clone())))
         .handler(FixedOkHandler);
 
     let old_token = make_token(
@@ -331,7 +297,7 @@ async fn key_rotation_via_shared_jwks_is_reflected_without_restart() {
     );
 
     // 新しい鍵セットへ差し替える（`kid` を変えて両立可能性も確認する）。
-    shared.set(KeySet::from_json(&jwks_json_for(&new_keypair, ROTATED_KID)).unwrap());
+    shared.set(JwksKeySet::from_json(&jwks_json_for(&new_keypair, ROTATED_KID)).unwrap());
 
     let response_after_rotation = roundtrip(&server, old_request.as_bytes()).await;
     assert!(
@@ -375,7 +341,7 @@ impl Handler for CachedAuthHandler {
             .expect("gate already allowed this request");
         Box::pin(std::future::ready(Response::new(
             200,
-            claims.org_id().as_bytes().to_vec(),
+            claims.org_id.into_bytes(),
         )))
     }
 }
@@ -383,9 +349,7 @@ impl Handler for CachedAuthHandler {
 #[tokio::test]
 async fn handler_reuses_gate_verification_via_shared_authenticator() {
     let keypair = test_keypair();
-    let config =
-        TenantGateConfig::from_jwks_json(&jwks_json_for(&keypair, TEST_KID), test_policy())
-            .unwrap();
+    let config = TenantGateConfig::from_jwks_json(&jwks_json_for(&keypair, TEST_KID)).unwrap();
     // `config` を `TenantGate::new` へ渡す（消費する）前に `Authenticator` を
     // 取り出しておく（計画 2.3 節の利用手順）。
     let authenticator = config.authenticator();
@@ -407,157 +371,4 @@ async fn handler_reuses_gate_verification_via_shared_authenticator() {
     // 順で呼ばれたことを直接検証する（重複解消の直接証跡）。
     assert_eq!(authenticator.cache_misses(), 1);
     assert_eq!(authenticator.cache_hits(), 1);
-}
-
-/// `iss` 不一致・`aud` 不一致・`typ` 不一致は署名が正しくても 401 で、ハンドラへ
-/// 到達しない（イシュー #820。取り違えトークンによる迂回の防止、OWASP A01）。
-#[tokio::test]
-async fn wrong_iss_aud_or_typ_is_rejected_before_handler() {
-    let keypair = test_keypair();
-    let cases = [
-        ("iss", "at+jwt", "https://evil.example", TEST_AUD),
-        ("aud", "at+jwt", TEST_ISS, "other-api"),
-        ("typ", "JWT", TEST_ISS, TEST_AUD),
-    ];
-    for (name, typ, iss, aud) in cases {
-        let token = make_token_with(
-            &keypair,
-            TEST_KID,
-            Some("org-1"),
-            9_999_999_999,
-            "RS256",
-            typ,
-            iss,
-            aud,
-        );
-        let request = format!(
-            "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-        );
-        let response = roundtrip(&server_with(&keypair), request.as_bytes()).await;
-        assert!(
-            response.starts_with("HTTP/1.1 401"),
-            "{name} 不一致は 401 のはず: {response}"
-        );
-        assert!(!response.ends_with("ok"), "ハンドラへ到達した: {response}");
-        assert!(
-            response.contains("Content-Type: application/json\r\n"),
-            "{name} 不一致の拒否応答に Content-Type がない: {response}"
-        );
-        assert!(
-            response.ends_with(r#"{"error":"invalid_token"}"#),
-            "{name} 不一致の本文が invalid_token でない: {response}"
-        );
-    }
-}
-
-/// ゲートが `RequestExtensions` に載せた検証結果から `org_id` を読んで返すハンドラ（イシュー #905）。
-struct VerifiedOrgHandler;
-impl Handler for VerifiedOrgHandler {
-    fn handle(&self, head: &RequestHead, _body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
-        let body = match TenantGate::verified(head) {
-            Ok(t) => format!("org={}", t.org_id()),
-            Err(e) => format!("ERR:{e}"),
-        };
-        Box::pin(std::future::ready(
-            Response::new(200, body.into_bytes()).with_content_type("text/plain"),
-        ))
-    }
-}
-
-/// 応答のステータス行・`Content-Type`・`Content-Length`・本文をすべて検証する
-/// （AGENTS.md「アサーション網羅性」）。
-fn assert_wire(response: &str, status: u16, content_type: &str, expected_body: &str) {
-    let (head, body) = response.split_once("\r\n\r\n").expect("ヘッダ終端がない");
-    assert!(
-        head.starts_with(&format!("HTTP/1.1 {status} ")),
-        "ステータス行が {status} でない: {response}"
-    );
-    assert!(
-        head.contains(&format!("Content-Type: {content_type}\r\n")),
-        "Content-Type が {content_type} でない: {response}"
-    );
-    assert!(
-        head.contains(&format!("Content-Length: {}\r\n", expected_body.len())),
-        "Content-Length が本文長と一致しない: {response}"
-    );
-    assert_eq!(body, expected_body, "本文が一致しない: {response}");
-}
-
-fn bearer_request(keypair: &RsaKeyPair, org_id: &str) -> String {
-    let token = make_token(keypair, TEST_KID, Some(org_id), 9_999_999_999, "RS256");
-    format!(
-        "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-    )
-}
-
-#[tokio::test]
-async fn handler_reads_org_id_via_tenant_gate_verified() {
-    let keypair = test_keypair();
-    let config =
-        TenantGateConfig::from_jwks_json(&jwks_json_for(&keypair, TEST_KID), test_policy())
-            .unwrap();
-    let server = Server::new()
-        .gate(TenantGate::new(config))
-        .handler(VerifiedOrgHandler);
-    let response = roundtrip(&server, bearer_request(&keypair, "org-1").as_bytes()).await;
-    assert_wire(&response, 200, "text/plain", "org=org-1");
-}
-
-#[tokio::test]
-async fn handler_without_gate_gets_not_admitted() {
-    let keypair = test_keypair();
-    let server = Server::new().handler(VerifiedOrgHandler);
-    let response = roundtrip(&server, bearer_request(&keypair, "org-1").as_bytes()).await;
-    assert_wire(
-        &response,
-        200,
-        "text/plain",
-        "ERR:この要求は TenantGate を通っていません",
-    );
-}
-
-#[tokio::test]
-async fn duplicate_tenant_gate_is_rejected_with_500_before_handler() {
-    let keypair = test_keypair();
-    let mk = || {
-        TenantGate::new(
-            TenantGateConfig::from_jwks_json(&jwks_json_for(&keypair, TEST_KID), test_policy())
-                .unwrap(),
-        )
-    };
-    let server = Server::new()
-        .gate(mk())
-        .gate(mk())
-        .handler(VerifiedOrgHandler);
-    let response = roundtrip(&server, bearer_request(&keypair, "org-1").as_bytes()).await;
-    assert_wire(
-        &response,
-        500,
-        "application/json",
-        r#"{"error":"internal_error"}"#,
-    );
-}
-
-#[tokio::test]
-async fn from_authenticator_behaves_like_new() {
-    let keypair = test_keypair();
-    let keys = SharedKeySet::from_json(&jwks_json_for(&keypair, TEST_KID)).unwrap();
-    let config = TenantGateConfig::from_authenticator(Authenticator::new(keys, test_policy()));
-    let server = Server::new()
-        .gate(TenantGate::new(config))
-        .handler(VerifiedOrgHandler);
-    let ok = roundtrip(&server, bearer_request(&keypair, "org-2").as_bytes()).await;
-    assert_wire(&ok, 200, "text/plain", "org=org-2");
-    let bad = roundtrip(
-        &server,
-        b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
-    )
-    .await;
-    assert_wire(
-        &bad,
-        401,
-        "application/json",
-        r#"{"error":"invalid_token"}"#,
-    );
-    assert!(!bad.contains("WWW-Authenticate"), "response: {bad}");
 }

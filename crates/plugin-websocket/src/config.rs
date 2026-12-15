@@ -31,36 +31,6 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// （[`WebSocketConfig::with_close_grace`]）へ切り出した。
 const DEFAULT_CLOSE_GRACE: Duration = Duration::from_secs(10);
 
-/// [`WebSocketConfig::with_outbound_capacity`] が受け付ける送信キュー容量の
-/// 上限（イシュー #709）。
-///
-/// `tokio::sync::mpsc::channel` は内部の `Semaphore::MAX_PERMITS`
-/// （`usize::MAX >> 3` 相当）を超える容量で panic するため、`crate::handler::channel`
-/// が接続ごとに呼ぶ `mpsc::channel(capacity)` がライブラリ境界で panic しない
-/// よう、構築時（本モジュール）に有限の上限で弾く（`.claude/rules/coding-rust.md`
-/// の「panic はライブラリ境界を越えさせない」）。
-///
-/// 値は既定値（8）の 512 倍。送信キューは接続ごとに保持するため、実質的な
-/// メモリ上限は「本値 × メッセージサイズ × 同時接続数」で決まり、この上限を
-/// 有界に保つことは接続数に対するリソース枯渇 DoS 対策でもある
-/// （`.claude/rules/security.md`）。CDP 互換サーバーのような短時間バーストの
-/// 吸収には十分な余裕を持たせつつ、無制限に近い値は許可しない。将来値を
-/// 引き上げる場合は非破壊変更で行える。
-pub const MAX_OUTBOUND_CAPACITY: usize = 4096;
-
-/// サーバー起点 Ping keepalive の設定（イシュー #713）。
-///
-/// `WebSocketConfig::ping` に保持し、`crate::session::run_session_inner` が
-/// `interval` ごとに Ping を送出し `pong_timeout` 以内に Pong が届かない
-/// 接続を切断する死活監視の入力になる。`outbound_capacity` と同じ理由
-/// （直接代入による構築時検証の迂回防止）で `WebSocketConfig::ping` 自体も
-/// `pub(crate)` にとどめ、`with_ping_interval` 経由でのみ設定させる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PingKeepalive {
-    pub(crate) interval: Duration,
-    pub(crate) pong_timeout: Duration,
-}
-
 /// WebSocket アップグレードを受け付けるパス・DoS 安全側のフレーム制限。
 ///
 /// `Default` はアップグレード対象パスを `/ws` とし、`max_message_size` /
@@ -79,12 +49,6 @@ pub(crate) struct PingKeepalive {
 #[derive(Clone)]
 pub struct WebSocketConfig {
     /// WebSocket アップグレードを受け付ける request-target（既定 `/ws`）。
-    ///
-    /// [`with_path_pattern`][Self::with_path_pattern] でパターンを登録した
-    /// 場合、実際の照合（`crate::handshake::matches`）はパターン側が優先
-    /// され、この `path` フィールドを直接読み替えても判定には反映されない
-    /// （診断・`Debug` 用の文字列表現にとどまる。パターン登録時は
-    /// `with_path_pattern` に渡した元の文字列をそのまま保持する）。
     pub path: String,
     /// 受信メッセージ（フレーム結合後）の最大バイト数（既定 1 MiB）。
     /// 超過した接続は tokio-tungstenite 側がプロトコルエラーとして
@@ -95,29 +59,19 @@ pub struct WebSocketConfig {
     /// クライアントからのフレーム受信が一定時間ないアイドル状態を検知し
     /// 切断するまでの猶予（既定 `Some(60 秒)`、fail-safe: 既定で有効）。
     ///
-    /// `crate::session::run_session` がこの値でフレーム受信を `tokio::time::timeout` し、発火時は正常な Close ハンドシェイクで切断する。
-    /// `None` で無効化できるが、[`without_idle_timeout`][Self::without_idle_timeout] による明示操作に限る。
-    ///
-    /// # リセット条件
-    ///
-    /// 期限は Text / Binary / Ping / Pong のどれでもクライアントから 1 フレーム受信するたびに延長される
-    /// （更新はハンドラ処理・返信送出の完了後なので処理時間は算入しない）。**サーバー起点の送出では延長されない**:
-    /// push（`WsSender::send` / `try_send`）・サーバー起点 Ping・`WsOutcome::Reply` のいずれもリセットしない。
-    /// そのため push するだけの受信専用クライアントは、このフィールドだけでは生存していても切断される。
-    ///
-    /// # Ping keepalive との併用
-    ///
-    /// 受信専用クライアントも死活監視するなら [`with_ping_interval`][Self::with_ping_interval] を併用し、
-    /// **`interval + pong_timeout` を本フィールドより小さく**する（例: 既定 60 秒に `with_ping_interval(30s, 10s)`）。
-    /// Pong の受信が期限を延長し、Pong を返さない対向は `CloseReason::PongTimeout` で先に切断される
-    /// （`docs/design/ws-connection-context-and-close.md` 13 節）。`interval` が本フィールド以上だと最初の Ping の
-    /// 前に切断される。本フィールドは無効化しないことを推奨する。
+    /// `crate::session::run_session` がこの値でフレーム受信を
+    /// `tokio::time::timeout` し、発火時は正常な Close ハンドシェイクで
+    /// 切断する（Issue #175）。`None` にするとアイドルタイムアウトを無効化
+    /// する（[`without_idle_timeout`][Self::without_idle_timeout] による
+    /// 明示操作でのみ無効化を許し、暗黙に保護が外れないようにする）。
     pub idle_timeout: Option<Duration>,
     /// Close handshake（サーバ側からの Close フレーム送出 → クライアント
     /// 応答またはEOF待ち）を打ち切るまでの猶予（既定 10 秒）。
     ///
-    /// アイドルタイムアウト発火時・コアからのキャンセル発火時の両経路で共有される
-    /// `crate::session::close_and_drain` がこの値で `tokio::time::timeout` する。
+    /// アイドルタイムアウト発火時（`idle_timeout`）・コアからのキャンセル
+    /// シグナル発火時（イシュー #492）の両経路で共有される
+    /// `crate::session::close_and_drain` がこの値で
+    /// `tokio::time::timeout` する。
     ///
     /// **`Option<Duration>` にしていない（無効化不可）**: この上限は
     /// 「Close 応答を返さないクライアントが接続を無期限保持する」二次的な
@@ -140,33 +94,6 @@ pub struct WebSocketConfig {
     /// 複数ハンドラの合成）の余地を狭めるため、`pub(crate)` にとどめ
     /// [`with_handler`][Self::with_handler] 経由でのみ差し替えを許す。
     pub(crate) handler: Arc<dyn WsMessageHandler>,
-    /// [`with_path_pattern`][Self::with_path_pattern] で登録されたパス
-    /// パターン（イシュー #675）。`None`（既定）のときは `path` との完全
-    /// 一致で照合する（`crate::handshake::matches` を参照）。
-    pub(crate) pattern: Option<crate::pattern::PathPattern>,
-    /// サーバー起点送信キュー（`crate::handler::WsSender`）の容量（イシュー
-    /// #709、既定 [`crate::handler::DEFAULT_OUTBOUND_CAPACITY`] = 8）。
-    ///
-    /// `pub` にせず [`with_outbound_capacity`][Self::with_outbound_capacity]
-    /// 経由でのみ設定させる（直接代入だと 0・`MAX_OUTBOUND_CAPACITY` 超の
-    /// 検証を迂回でき、`crate::handler::channel` の `mpsc::channel` 呼び出しで
-    /// panic する余地が残るため。`handler`/`pattern` と同じ非公開フィールド +
-    /// アクセサの方針）。
-    pub(crate) outbound_capacity: usize,
-    /// サーバー起点 Ping keepalive（イシュー #713）。`None`（既定）は無効
-    /// （後方互換。既存の `idle_timeout` のみによる死活監視から挙動を
-    /// 変えない）。[`with_ping_interval`][Self::with_ping_interval] で
-    /// 有効化する。
-    pub(crate) ping: Option<PingKeepalive>,
-    /// ハンドシェイクの受理判定フック（イシュー #716）。`None`（既定）は
-    /// 無効で、RFC 6455 検証（`crate::handshake::validate`）を通過した
-    /// 要求はそのまま 101 応答を送出する（後方互換、既存の挙動は変わらない）。
-    ///
-    /// `dyn WsHandshakeCheck` の直接構築を許すと将来の表現変更の余地を
-    /// 狭めるため、`handler`/`pattern` と同じく `pub(crate)` にとどめ
-    /// [`with_handshake_check`][Self::with_handshake_check] 経由でのみ
-    /// 設定させる。
-    pub(crate) handshake_check: Option<Arc<dyn crate::handshake::WsHandshakeCheck>>,
 }
 
 impl fmt::Debug for WebSocketConfig {
@@ -178,13 +105,6 @@ impl fmt::Debug for WebSocketConfig {
             .field("idle_timeout", &self.idle_timeout)
             .field("close_grace", &self.close_grace)
             .field("handler", &self.handler.name())
-            .field("pattern", &self.pattern)
-            .field("outbound_capacity", &self.outbound_capacity)
-            .field("ping", &self.ping)
-            // クロージャ本体・キャプチャした値は出力せず、登録有無のみを
-            // 示す（`.claude/rules/security.md`「ログに機密を出さない」。
-            // `handler` フィールドと同型の判断）。
-            .field("handshake_check", &self.handshake_check.is_some())
             .finish()
     }
 }
@@ -198,124 +118,16 @@ impl Default for WebSocketConfig {
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             close_grace: DEFAULT_CLOSE_GRACE,
             handler: default_handler(),
-            pattern: None,
-            outbound_capacity: crate::handler::DEFAULT_OUTBOUND_CAPACITY,
-            ping: None,
-            handshake_check: None,
         }
     }
 }
 
-/// [`WebSocketConfig::with_outbound_capacity`] が返す構築時検証エラー
-/// （イシュー #709）。
-///
-/// 将来 variant を追加しても非破壊変更として扱うため
-/// `#[non_exhaustive]` を付ける（`crate::handler::WsCloseError` と同一方針）。
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutboundCapacityError {
-    /// 容量に 0 を指定した（`tokio::sync::mpsc::channel(0)` は panic するため
-    /// 構築時に拒否する）。
-    Zero,
-    /// 容量が [`MAX_OUTBOUND_CAPACITY`] を超えている。
-    TooLarge,
-}
-
-impl fmt::Display for OutboundCapacityError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let msg = match self {
-            Self::Zero => "websocket outbound capacity must be at least 1",
-            Self::TooLarge => "websocket outbound capacity exceeds maximum",
-        };
-        write!(f, "{msg}")
-    }
-}
-
-impl std::error::Error for OutboundCapacityError {}
-
-/// [`WebSocketConfig::with_ping_interval`] が返す構築時検証エラー
-/// （イシュー #713）。`OutboundCapacityError` と同一方針（`#[non_exhaustive]`・
-/// panic しない fail-closed 契約）。
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PingIntervalError {
-    /// `interval` に `Duration::ZERO` を指定した。Ping を送り続けるビジー
-    /// ループ（サーバー自身への DoS）になるため構築時に拒否する。
-    ZeroInterval,
-    /// `pong_timeout` に `Duration::ZERO` を指定した。最初に送出した Ping の
-    /// 応答を待つ間もなく即座に全接続が切断される誤設定になるため構築時に
-    /// 拒否する。
-    ZeroPongTimeout,
-}
-
-impl fmt::Display for PingIntervalError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let msg = match self {
-            Self::ZeroInterval => "websocket ping interval must not be zero",
-            Self::ZeroPongTimeout => "websocket pong timeout must not be zero",
-        };
-        write!(f, "{msg}")
-    }
-}
-
-impl std::error::Error for PingIntervalError {}
-
 impl WebSocketConfig {
     /// アップグレード対象パスを指定した設定を作る（他フィールドは既定値）。
-    ///
-    /// 以前 [`with_path_pattern`][Self::with_path_pattern] で登録された
-    /// パターンがあれば破棄し、完全一致契約へ確実に戻す（イシュー #675。
-    /// 呼び出し順に関わらず「最後に呼ばれた方が有効」という直感的な契約を
-    /// 保つ）。
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();
-        self.pattern = None;
         self
-    }
-
-    /// アップグレード対象パスを `{name}` パラメータ付きパターンとして登録する。
-    ///
-    /// `{`/`}` を含まない文字列は完全一致で、[`with_path`][Self::with_path] と同じ挙動になる
-    /// （[`crate::pattern::PathPattern::parse`] の契約）。`{name}` を含む場合は構築時に検証した
-    /// [`crate::pattern::PathPattern`] を保持し、`crate::handshake::matches` は完全一致より優先して照合する。
-    /// 複数の設定をコア側 `Server::websocket`（`fandhe-backend-core`、`websocket` feature）へ登録すると
-    /// 複数パターンを扱える。**登録順に最初に一致した設定を使う**契約はコア側（`crates/core/src/plugin.rs`
-    /// の `try_handle_upgrade`）が担う。後から [`with_path`][Self::with_path] を呼ぶとパターンは破棄される。
-    ///
-    /// # Errors
-    ///
-    /// `pattern` が [`crate::pattern::PathPattern::parse`] の検証（先頭スラッシュ・名前の文字集合・重複・
-    /// セグメント数上限）に違反すると [`crate::pattern::PathPatternError`] を返す（panic しない fail-closed）。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_path_pattern("/devtools/page/{id}")
-    ///     .unwrap();
-    /// assert_eq!(config.path, "/devtools/page/{id}");
-    /// ```
-    ///
-    /// 不正なパターンは `Err` になる（先頭スラッシュなし）:
-    ///
-    /// ```
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let result = WebSocketConfig::default().with_path_pattern("devtools/{id}");
-    /// assert!(result.is_err());
-    /// ```
-    pub fn with_path_pattern(
-        mut self,
-        pattern: impl Into<String>,
-    ) -> Result<Self, crate::pattern::PathPatternError> {
-        let pattern = pattern.into();
-        let parsed = crate::pattern::PathPattern::parse(&pattern)?;
-        self.path = pattern;
-        self.pattern = Some(parsed);
-        Ok(self)
     }
 
     /// 受信メッセージの最大バイト数を指定する。
@@ -334,12 +146,6 @@ impl WebSocketConfig {
 
     /// アイドルタイムアウトを指定した値に変更する。
     ///
-    /// クライアントからのフレーム受信でのみリセットされ、サーバー起点の
-    /// push・Ping 送出では延長されない（[`idle_timeout`][Self::idle_timeout]
-    /// フィールドの doc「リセット条件」節を参照）。
-    /// [`with_ping_interval`][Self::with_ping_interval] と併用する場合の
-    /// 推奨設定・誤設定時の挙動も同節を参照。
-    ///
     /// # Examples
     ///
     /// ```
@@ -348,23 +154,6 @@ impl WebSocketConfig {
     ///
     /// let config = WebSocketConfig::default().with_idle_timeout(Duration::from_secs(30));
     /// assert_eq!(config.idle_timeout, Some(Duration::from_secs(30)));
-    /// ```
-    ///
-    /// 推奨設定（`interval + pong_timeout < idle_timeout`）で
-    /// `with_ping_interval` と組み合わせる例（イシュー #714）:
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_idle_timeout(Duration::from_secs(60))
-    ///     .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-    ///     .unwrap();
-    /// assert!(
-    ///     config.ping_interval().unwrap() + config.pong_timeout().unwrap()
-    ///         < config.idle_timeout.unwrap()
-    /// );
     /// ```
     #[must_use]
     pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
@@ -416,13 +205,10 @@ impl WebSocketConfig {
     ///
     /// # Examples
     ///
-    /// `futures-util` を一切 import せずに実装できる（イシュー #723。
-    /// [`BoxFuture`][crate::BoxFuture] は `futures_util::future::BoxFuture`
-    /// と同一の型を持つ本クレート独自の型エイリアス）。
-    ///
     /// ```
-    /// use fandhe_backend_plugin_websocket::{BoxFuture, WebSocketConfig};
+    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
     /// use fandhe_backend_plugin_websocket::handler::{WsMessage, WsMessageHandler, WsOutcome};
+    /// use futures_util::future::BoxFuture;
     ///
     /// struct Uppercase;
     ///
@@ -460,445 +246,5 @@ impl WebSocketConfig {
     #[must_use]
     pub fn handler_name(&self) -> &'static str {
         self.handler.name()
-    }
-
-    /// サーバー起点送信キュー（[`crate::handler::WsSender`]）の容量を指定する（既定 8）。
-    ///
-    /// 満杯時、[`WsSender::send`][crate::handler::WsSender::send] は空くまで待ち、
-    /// [`WsSender::try_send`][crate::handler::WsSender::try_send] は待たずに `Full` エラーを返す。
-    /// キューは接続ごとに保持するため、メモリ上限の目安は「本値 × メッセージサイズ × 同時接続数」
-    /// （`.claude/rules/security.md`）。
-    ///
-    /// # Errors
-    ///
-    /// 0 は [`OutboundCapacityError::Zero`]、[`MAX_OUTBOUND_CAPACITY`] 超は
-    /// [`OutboundCapacityError::TooLarge`] を返す（panic しない fail-closed 契約）。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_outbound_capacity(64)
-    ///     .unwrap();
-    /// assert_eq!(config.outbound_capacity(), 64);
-    /// ```
-    ///
-    /// 0 は拒否される:
-    ///
-    /// ```
-    /// use fandhe_backend_plugin_websocket::{OutboundCapacityError, WebSocketConfig};
-    ///
-    /// let err = WebSocketConfig::default().with_outbound_capacity(0).unwrap_err();
-    /// assert_eq!(err, OutboundCapacityError::Zero);
-    /// ```
-    ///
-    /// 上限超も拒否される:
-    ///
-    /// ```
-    /// use fandhe_backend_plugin_websocket::{
-    ///     MAX_OUTBOUND_CAPACITY, OutboundCapacityError, WebSocketConfig,
-    /// };
-    ///
-    /// let err = WebSocketConfig::default()
-    ///     .with_outbound_capacity(MAX_OUTBOUND_CAPACITY + 1)
-    ///     .unwrap_err();
-    /// assert_eq!(err, OutboundCapacityError::TooLarge);
-    /// ```
-    pub fn with_outbound_capacity(
-        mut self,
-        capacity: usize,
-    ) -> Result<Self, OutboundCapacityError> {
-        if capacity == 0 {
-            return Err(OutboundCapacityError::Zero);
-        }
-        if capacity > MAX_OUTBOUND_CAPACITY {
-            return Err(OutboundCapacityError::TooLarge);
-        }
-        self.outbound_capacity = capacity;
-        Ok(self)
-    }
-
-    /// 現在設定されている送信キュー容量（[`with_outbound_capacity`][Self::with_outbound_capacity]）。
-    /// `outbound_capacity` フィールドは
-    /// `pub(crate)` のため、外部から確認する手段として公開する。
-    #[must_use]
-    pub fn outbound_capacity(&self) -> usize {
-        self.outbound_capacity
-    }
-
-    /// サーバー起点 Ping による死活監視を有効化する（既定は無効）。
-    ///
-    /// `interval` ごとに Ping を送り、`pong_timeout` 以内に Pong が届かなければ正常な Close ハンドシェイクで
-    /// 切断する（[`crate::handler::CloseReason::PongTimeout`]）。Ping の 8 バイト big-endian 単調増加番号と
-    /// 一致する Pong だけが期限を解除し、不一致の Pong は無視する。期限切れは受信待ちで読めるフレームが尽きた
-    /// 時点で判定し（未応答の Ping が続いても期限は延長されない）、1 回の送出が `pong_timeout` を超えてブロック
-    /// した場合も同じ理由で終了する。受信専用クライアントの死活監視は本設定が担う（[`idle_timeout`][Self::idle_timeout]）。
-    ///
-    /// # Errors
-    ///
-    /// `interval` が 0 なら [`PingIntervalError::ZeroInterval`]（ビジーループ防止）、`pong_timeout` が 0 なら
-    /// [`PingIntervalError::ZeroPongTimeout`]（最初の Ping で全接続が切れる誤設定の防止）を返す（fail-closed）。
-    /// `pong_timeout >= interval` は拒否しない。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-    ///     .unwrap();
-    /// assert_eq!(config.ping_interval(), Some(Duration::from_secs(30)));
-    /// assert_eq!(config.pong_timeout(), Some(Duration::from_secs(10)));
-    /// ```
-    ///
-    /// `interval` に 0 を指定すると拒否される:
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::{PingIntervalError, WebSocketConfig};
-    ///
-    /// let err = WebSocketConfig::default()
-    ///     .with_ping_interval(Duration::ZERO, Duration::from_secs(10))
-    ///     .unwrap_err();
-    /// assert_eq!(err, PingIntervalError::ZeroInterval);
-    /// ```
-    ///
-    /// `pong_timeout` に 0 を指定すると拒否される:
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::{PingIntervalError, WebSocketConfig};
-    ///
-    /// let err = WebSocketConfig::default()
-    ///     .with_ping_interval(Duration::from_secs(30), Duration::ZERO)
-    ///     .unwrap_err();
-    /// assert_eq!(err, PingIntervalError::ZeroPongTimeout);
-    /// ```
-    pub fn with_ping_interval(
-        mut self,
-        interval: Duration,
-        pong_timeout: Duration,
-    ) -> Result<Self, PingIntervalError> {
-        if interval == Duration::ZERO {
-            return Err(PingIntervalError::ZeroInterval);
-        }
-        if pong_timeout == Duration::ZERO {
-            return Err(PingIntervalError::ZeroPongTimeout);
-        }
-        self.ping = Some(PingKeepalive {
-            interval,
-            pong_timeout,
-        });
-        Ok(self)
-    }
-
-    /// サーバー起点 Ping による死活監視を明示的に無効化する
-    /// （[`without_idle_timeout`][Self::without_idle_timeout] と対称、
-    /// イシュー #713）。既定も無効のため通常は呼ぶ必要はない。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-    ///     .unwrap()
-    ///     .without_ping_interval();
-    /// assert_eq!(config.ping_interval(), None);
-    /// ```
-    #[must_use]
-    pub fn without_ping_interval(mut self) -> Self {
-        self.ping = None;
-        self
-    }
-
-    /// 現在設定されている Ping keepalive の送出間隔
-    /// （[`with_ping_interval`][Self::with_ping_interval]）。`ping` フィールドは
-    /// `pub(crate)` のため、外部から確認する手段として公開する。
-    #[must_use]
-    pub fn ping_interval(&self) -> Option<Duration> {
-        self.ping.map(|p| p.interval)
-    }
-
-    /// 現在設定されている Ping keepalive の Pong 待機上限
-    /// （[`with_ping_interval`][Self::with_ping_interval]）。
-    #[must_use]
-    pub fn pong_timeout(&self) -> Option<Duration> {
-        self.ping.map(|p| p.pong_timeout)
-    }
-
-    /// ハンドシェイクの受理判定フックを登録する（イシュー #716）。
-    ///
-    /// `check` は RFC 6455 検証（`crate::handshake::validate`）を通過した
-    /// upgrade 要求について、101 応答を送出する直前に一度だけ同期で呼ばれる。
-    /// `Err(response)` を返すと `response` を（`crate::handshake::normalize_rejection`
-    /// による正規化を経て）クライアントへ送出し、upgrade しない。
-    /// [`crate::handshake::WsHandshakeCheck`] の doc に契約（同期・
-    /// 非ブロッキング・panic しない）を記載しているので必ず確認すること。
-    ///
-    /// 後から呼んだものが有効（複数回呼ぶと最後の登録のみが残る）。
-    ///
-    /// # Examples
-    ///
-    /// `Origin` ヘッダを検査し、許可されていない場合は `403` で拒否する例:
-    ///
-    /// ```
-    /// use fandhe_backend_http::response::Response;
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, WsHandshakeContext};
-    ///
-    /// let config = WebSocketConfig::default().with_handshake_check(
-    ///     |ctx: &WsHandshakeContext<'_>| match ctx.header("origin") {
-    ///         Some("https://example.com") => Ok(()),
-    ///         _ => Err(Response::empty(403)),
-    ///     },
-    /// );
-    /// assert!(config.has_handshake_check());
-    /// ```
-    #[must_use]
-    pub fn with_handshake_check<C>(mut self, check: C) -> Self
-    where
-        C: crate::handshake::WsHandshakeCheck,
-    {
-        self.handshake_check = Some(Arc::new(check));
-        self
-    }
-
-    /// ハンドシェイクの受理判定フックが登録済みかを返す（診断・テスト用）。
-    #[must_use]
-    pub fn has_handshake_check(&self) -> bool {
-        self.handshake_check.is_some()
-    }
-
-    /// ハンドシェイクの受理判定フックの登録を解除する（既定の状態に戻す）。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_http::response::Response;
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, WsHandshakeContext};
-    ///
-    /// let config = WebSocketConfig::default()
-    ///     .with_handshake_check(|_ctx: &WsHandshakeContext<'_>| Err(Response::empty(403)))
-    ///     .without_handshake_check();
-    /// assert!(!config.has_handshake_check());
-    /// ```
-    #[must_use]
-    pub fn without_handshake_check(mut self) -> Self {
-        self.handshake_check = None;
-        self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn with_path_pattern_accepts_valid_pattern_and_updates_path() {
-        let config = WebSocketConfig::default()
-            .with_path_pattern("/devtools/page/{id}")
-            .unwrap();
-        assert_eq!(config.path, "/devtools/page/{id}");
-        assert!(config.pattern.is_some());
-    }
-
-    #[test]
-    fn with_path_pattern_rejects_invalid_pattern() {
-        let err = WebSocketConfig::default()
-            .with_path_pattern("devtools/{id}")
-            .unwrap_err();
-        assert_eq!(err, crate::pattern::PathPatternError::MissingLeadingSlash);
-    }
-
-    #[test]
-    fn with_path_after_with_path_pattern_resets_to_exact_match() {
-        let config = WebSocketConfig::default()
-            .with_path_pattern("/devtools/page/{id}")
-            .unwrap()
-            .with_path("/ws");
-        assert!(config.pattern.is_none());
-        assert_eq!(config.path, "/ws");
-    }
-
-    #[test]
-    fn default_outbound_capacity_is_8() {
-        assert_eq!(
-            WebSocketConfig::default().outbound_capacity(),
-            crate::handler::DEFAULT_OUTBOUND_CAPACITY
-        );
-        assert_eq!(WebSocketConfig::default().outbound_capacity(), 8);
-    }
-
-    #[test]
-    fn with_outbound_capacity_accepts_valid_values() {
-        for capacity in [1, 16, MAX_OUTBOUND_CAPACITY] {
-            let config = WebSocketConfig::default()
-                .with_outbound_capacity(capacity)
-                .unwrap();
-            assert_eq!(config.outbound_capacity(), capacity);
-        }
-    }
-
-    #[test]
-    fn with_outbound_capacity_rejects_zero() {
-        let err = WebSocketConfig::default()
-            .with_outbound_capacity(0)
-            .unwrap_err();
-        assert_eq!(err, OutboundCapacityError::Zero);
-    }
-
-    #[test]
-    fn with_outbound_capacity_rejects_over_max() {
-        let err = WebSocketConfig::default()
-            .with_outbound_capacity(MAX_OUTBOUND_CAPACITY + 1)
-            .unwrap_err();
-        assert_eq!(err, OutboundCapacityError::TooLarge);
-
-        let err = WebSocketConfig::default()
-            .with_outbound_capacity(usize::MAX)
-            .unwrap_err();
-        assert_eq!(err, OutboundCapacityError::TooLarge);
-    }
-
-    #[test]
-    fn debug_includes_outbound_capacity() {
-        let config = WebSocketConfig::default()
-            .with_outbound_capacity(32)
-            .unwrap();
-        assert!(format!("{config:?}").contains("outbound_capacity: 32"));
-    }
-
-    #[test]
-    fn outbound_capacity_error_display_is_fixed_text() {
-        assert_eq!(
-            OutboundCapacityError::Zero.to_string(),
-            "websocket outbound capacity must be at least 1"
-        );
-        assert_eq!(
-            OutboundCapacityError::TooLarge.to_string(),
-            "websocket outbound capacity exceeds maximum"
-        );
-    }
-
-    #[test]
-    fn default_ping_interval_is_disabled() {
-        let config = WebSocketConfig::default();
-        assert_eq!(config.ping_interval(), None);
-        assert_eq!(config.pong_timeout(), None);
-    }
-
-    #[test]
-    fn with_ping_interval_accepts_valid_values() {
-        let config = WebSocketConfig::default()
-            .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-            .unwrap();
-        assert_eq!(config.ping_interval(), Some(Duration::from_secs(30)));
-        assert_eq!(config.pong_timeout(), Some(Duration::from_secs(10)));
-    }
-
-    #[test]
-    fn with_ping_interval_rejects_zero_interval() {
-        let err = WebSocketConfig::default()
-            .with_ping_interval(Duration::ZERO, Duration::from_secs(10))
-            .unwrap_err();
-        assert_eq!(err, PingIntervalError::ZeroInterval);
-    }
-
-    #[test]
-    fn with_ping_interval_rejects_zero_pong_timeout() {
-        let err = WebSocketConfig::default()
-            .with_ping_interval(Duration::from_secs(30), Duration::ZERO)
-            .unwrap_err();
-        assert_eq!(err, PingIntervalError::ZeroPongTimeout);
-    }
-
-    #[test]
-    fn with_ping_interval_allows_pong_timeout_ge_interval() {
-        // pong_timeout >= interval は拒否しない（設計上「延長しない」で意味を
-        // 定める。構築時検証としては値の大小関係を制約しない）。
-        let config = WebSocketConfig::default()
-            .with_ping_interval(Duration::from_secs(5), Duration::from_secs(30))
-            .unwrap();
-        assert_eq!(config.ping_interval(), Some(Duration::from_secs(5)));
-        assert_eq!(config.pong_timeout(), Some(Duration::from_secs(30)));
-    }
-
-    #[test]
-    fn without_ping_interval_resets_to_disabled() {
-        let config = WebSocketConfig::default()
-            .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-            .unwrap()
-            .without_ping_interval();
-        assert_eq!(config.ping_interval(), None);
-    }
-
-    #[test]
-    fn debug_includes_ping() {
-        let config = WebSocketConfig::default()
-            .with_ping_interval(Duration::from_secs(30), Duration::from_secs(10))
-            .unwrap();
-        let debug = format!("{config:?}");
-        assert!(debug.contains("ping"));
-    }
-
-    #[test]
-    fn ping_interval_error_display_is_fixed_text() {
-        assert_eq!(
-            PingIntervalError::ZeroInterval.to_string(),
-            "websocket ping interval must not be zero"
-        );
-        assert_eq!(
-            PingIntervalError::ZeroPongTimeout.to_string(),
-            "websocket pong timeout must not be zero"
-        );
-    }
-
-    #[test]
-    fn has_handshake_check_defaults_to_false() {
-        // 未登録時は既存の挙動（RFC 6455 検証通過で無条件 101）を変えない
-        // （イシュー #716、後方互換）。
-        assert!(!WebSocketConfig::default().has_handshake_check());
-    }
-
-    #[test]
-    fn with_handshake_check_registers_hook() {
-        let config = WebSocketConfig::default()
-            .with_handshake_check(|_ctx: &crate::handshake::WsHandshakeContext<'_>| Ok(()));
-        assert!(config.has_handshake_check());
-    }
-
-    #[test]
-    fn without_handshake_check_clears_hook() {
-        let config = WebSocketConfig::default()
-            .with_handshake_check(|_ctx: &crate::handshake::WsHandshakeContext<'_>| Ok(()))
-            .without_handshake_check();
-        assert!(!config.has_handshake_check());
-    }
-
-    #[test]
-    fn clone_shares_handshake_check() {
-        // `Arc` 経由の共有のため、clone 後も同じフックが有効であること
-        // （`handler`/`pattern` と同型の契約）。
-        let config = WebSocketConfig::default()
-            .with_handshake_check(|_ctx: &crate::handshake::WsHandshakeContext<'_>| Ok(()));
-        let cloned = config.clone();
-        assert!(cloned.has_handshake_check());
-    }
-
-    #[test]
-    fn debug_does_not_leak_handshake_check_closure_and_shows_registration_bool() {
-        let config = WebSocketConfig::default().with_handshake_check(
-            |_ctx: &crate::handshake::WsHandshakeContext<'_>| -> Result<(), fandhe_backend_http::response::Response> {
-                unreachable!()
-            },
-        );
-        let debug = format!("{config:?}");
-        assert!(debug.contains("handshake_check: true"));
     }
 }

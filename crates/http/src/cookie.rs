@@ -1,6 +1,30 @@
-//! Cookie の読み取りパーサ（[`parse_cookie_header`]）と構築時検証済みの書き込み型（[`SetCookie`]）。
+//! Cookie 関連のヘルパ（読み取りパーサ・構築時検証済み書き込み型）。
 //!
-//! # 読み取り側
+//! 本モジュールは 2 つの独立した責務を持つ。
+//!
+//! - **読み取り**（[`parse_cookie_header`]、イシュー #309）: [`crate::request::RequestHead::header`] /
+//!   [`crate::request::RequestHead::headers`] は生ヘッダ値を返すのみで、
+//!   `Cookie: k=v; k2=v2` を key-value 組へ分解する処理は呼び出し元の責務
+//!   だった（[`crate::query`]・[`crate::form`] と同型の未整備領域）。本モジュール
+//!   はその分解処理を RFC 6265 の cookie-pair 構文に準拠する形で提供し、
+//!   セッション・認証実装（今後のプラグイン）が個別に自前 split を実装するのを防ぐ。
+//! - **書き込み**（[`SetCookie`]、イシュー #303）: [`crate::response::Response::with_header`]
+//!   は CR/LF/NUL・制御文字のみを拒否する汎用ヘッダ検証であり、RFC 6265 の
+//!   cookie-name / cookie-value の文法（`;` や `,` を含む値がヘッダ構造を壊す等）
+//!   までは検証しない。[`SetCookie`] は axum の `CookieJar` 相当の最小サブセット
+//!   として構築時検証済みの専用型を提供し、
+//!   [`crate::response::Response::with_set_cookie`] の唯一の入力とすることで、
+//!   `with_header` と同一のフェイルクローズ設計思想を cookie 属性に拡張する
+//!   （`response.rs` モジュール冒頭 doc の「構築時検証済み専用型」パターンの
+//!   第 2 号、[`crate::response::AllowedMethods`] と同型）。
+//!
+//! # 読み取り側: 呼び出し契約
+//!
+//! [`parse_cookie_header`] は単一 `Cookie` ヘッダ値（1 本）を入力に取る
+//! sans-IO 純関数。複数 `Cookie` ヘッダが届いた場合の結合は
+//! [`crate::request::RequestHead::cookies`] が担う（受け入れ条件 2）。
+//!
+//! # 読み取り側: 構文仕様（RFC 6265 §4.1.1 cookie-pair 準拠）
 //!
 //! ```text
 //! cookie-pair   = cookie-name "=" cookie-value
@@ -10,21 +34,39 @@
 //!                 （CTL・SP・DQUOTE・カンマ・セミコロン・バックスラッシュを除く）
 //! ```
 //!
-//! - 入力: 単一 `Cookie` ヘッダ値（sans-IO）。複数ヘッダの結合は [`crate::request::RequestHead::cookies`]
-//! - 構文: RFC 6265 §4.1.1 の cookie-pair。pair 前後は OWS（SP / HTAB）だけ trim する（`str::trim()` は NBSP 等の Unicode 空白も除去する）
-//! - fail-closed: 構文違反の pair は読み飛ばさず [`CookieError::InvalidCookiePair`] を返す
-//!   （壊した pair の陰に正規 pair を隠す解析不一致の防止。`.claude/rules/security.md`）
-//! - 上限・非デコード: 組数・全長は分解前に検査し超過時は部分結果を返さない。デコード・同名の採否・接頭辞の信頼判断（接頭辞は未検証）は呼び出し元の責務
+//! - `cookie-name` は空を許容しない（空名は構文違反）
+//! - `cookie-value` は空を許容する（`k=` は valid）
+//! - DQUOTE で囲んだ値は両端の引用符を除去した内側を返す（除去する契約）
+//! - pair 前後の OWS（RFC 9110 §5.6.3、SP `0x20` / HTAB `0x09` のみ）は trim する。
+//!   `str::trim()` の Unicode 空白全般 trim は使わない（NBSP・BOM 等を誤って除去し
+//!   fail-closed 契約を弱めるため、`crate::request::trim_ows_str`（private ヘルパ）を使う）
 //!
-//! # 書き込み側
+//! # 読み取り側: 不正組の扱い（fail-closed。受け入れ条件 1）
 //!
-//! - 入力型: [`SetCookie`] は [`crate::response::Response::with_set_cookie`] の唯一の入力で、RFC 6265 の文法違反を構築時に拒否する
-//! - 接頭辞: 条件を満たさない接頭辞付き cookie はブラウザに黙って無視されるため型として作れない。
-//!   `__Host-` は `Secure`・`Path=/`・`Domain` なし（[`SetCookie::host_prefixed`]）、`__Secure-` は `Secure`
-//!   （[`SetCookie::secure_prefixed`]）。[`SetCookie::new`] は接頭辞付き名を拒否する。
-//!   **`Domain` 属性を足すときは `__Host-` で拒否する不変条件も同時に実装する**
-//! - セッション: [`SetCookie::session`] は `HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/` が既定で `SameSite=None` は表せない。
-//!   [`SetCookie::session_removal`] は同属性に `Max-Age=0` を足す。`Domain` / `Expires` / `Partitioned` は範囲外
+//! 構文違反の pair（`=` 欠落・空名・tchar 違反・cookie-octet 違反・空 pair）を
+//! 検出した場合は **明示スキップではなく [`CookieError::InvalidCookiePair`] を
+//! 返す**。他パーサ（[`crate::query`] 等）と異なり Cookie は認証・セッション
+//! 情報を運ぶことが多く、構文違反を暗黙に読み飛ばすと「攻撃者が意図的に
+//! 壊した pair の陰に正規 pair を隠す」類の解析不一致（smuggling）を招きうる
+//! ため、境界検証の穴を作らない fail-closed を採る（`.claude/rules/security.md`）。
+//!
+//! # 読み取り側: DoS 耐性（`.claude/rules/security.md` リソース枯渇対策）
+//!
+//! [`crate::query`] と同じ「分解前に上限を検査し fail-closed で拒否する」
+//! 方針を踏襲する。[`parse_cookie_header`] は組数・全長の 2 上限を検証し、
+//! 超過時は部分結果を返さない。
+//!
+//! # 読み取り側: 非デコード契約
+//!
+//! % デコードは行わない（[`crate::query`]・
+//! [`crate::request::RequestHead::path`] と同じ「無正規化のまま返す」契約）。
+//! デコード・信頼判断・同名 Cookie の採否（first-wins 等）・`__Host-`/
+//! `__Secure-` プレフィックス検証は呼び出し元の責務とする。
+//!
+//! # 書き込み側: スコープ外
+//!
+//! `Domain` / `Expires` / `Partitioned` 属性は最小サブセット方針によりスコープ外
+//! （必要になった時点で別イシュー化する、`.claude/rules/out-of-scope-tracking.md`）。
 
 /// 単一 `Cookie` ヘッダから許容する cookie-pair 数の上限。
 ///
@@ -42,11 +84,7 @@ pub const MAX_COOKIE_STRING_BYTES: usize = 8 * 1024;
 
 /// [`parse_cookie_header`]（読み取り側）・[`SetCookie`]（書き込み側）が
 /// 返しうるエラー。
-///
-/// `#[non_exhaustive]`: 将来 variant が増えうるため、外部からの `match` には
-/// `_ =>` アームが必要。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum CookieError {
     /// Cookie 文字列（累積を含む）が [`MAX_COOKIE_STRING_BYTES`] を超過した。
     CookieStringTooLarge,
@@ -71,21 +109,6 @@ pub enum CookieError {
     /// 絞ったつもりでも実際には絞られない不整合を招くため、構築時点で
     /// フェイルクローズに拒否する）。
     InvalidPath,
-    /// [`SetCookie::new`]（書き込み側）: `__Host-` / `__Secure-` 接頭辞
-    /// （ASCII 大文字小文字無視）で始まる名前が渡された。条件
-    /// （`Secure`・`Path=/`）を構築時に強制する [`SetCookie::host_prefixed`] /
-    /// [`SetCookie::secure_prefixed`] を使う必要がある。
-    ReservedPrefix,
-    /// [`SetCookie::host_prefixed`] / [`SetCookie::secure_prefixed`]（書き込み側）:
-    /// 名前が対応する接頭辞で始まらない（`__Host-` 名を `secure_prefixed` に
-    /// 渡した場合も該当し、`__Host-` の追加条件を欠く cookie を作れない）。
-    PrefixMismatch,
-    /// [`SetCookie::path`]（書き込み側）: `__Host-` cookie に `/` 以外の
-    /// `Path` を指定した。
-    HostPrefixPath,
-    /// [`SessionSameSite::try_from`]（書き込み側）: セッション Cookie に
-    /// `SameSite=None` が指定された。
-    SessionSameSiteNone,
 }
 
 impl std::fmt::Display for CookieError {
@@ -98,14 +121,6 @@ impl std::fmt::Display for CookieError {
             CookieError::InvalidValue => "cookie 値が RFC 6265 cookie-octet の範囲外の文字を含む",
             CookieError::InvalidPath => {
                 "Path 属性値が RFC 6265 path-value の範囲外の文字を含む、または '/' で始まらない"
-            }
-            CookieError::ReservedPrefix => {
-                "cookie 名が __Host-/__Secure- 接頭辞で始まる（host_prefixed / secure_prefixed を使うこと）"
-            }
-            CookieError::PrefixMismatch => "cookie 名が専用構築関数に対応する接頭辞で始まらない",
-            CookieError::HostPrefixPath => "__Host- cookie の Path 属性は '/' のみ許可される",
-            CookieError::SessionSameSiteNone => {
-                "セッション cookie では SameSite=None を指定できない"
             }
         };
         f.write_str(msg)
@@ -131,7 +146,7 @@ fn is_cookie_octet(b: u8) -> bool {
 /// 単一の cookie-pair（`name=value` の 1 組）を検証・分解する（読み取り側）。
 ///
 /// 前後の OWS は呼び出し元（[`parse_cookie_header`]）が trim 済みの前提。
-/// 名前は tchar 1 文字以上、値は cookie-octet のみ（空可）。DQUOTE 囲みは引用符を除去して返す。
+/// DQUOTE 囲みの値は引用符を除去した内側を返す。
 ///
 /// `pub(crate)`: [`crate::request::RequestHead::cookies`] が複数 `Cookie`
 /// ヘッダを跨る累積 DoS 上限をチェックしたうえで、ヘッダごとの `&str` を
@@ -155,11 +170,18 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 
 /// 単一 `Cookie` ヘッダ値を cookie-pair の列へ分解する sans-IO 純関数（読み取り側）。
 ///
-/// `;` 区切りで分割し、各 pair 前後の OWS を trim して `parse_cookie_pair` で検証する。
-/// 区切りは `"; "`（RFC 6265 §5.4 のサーバ側寛容化）・`";"` 単独のどちらも受理する。
-/// 上限超過・構文違反は `Vec` を構築せず `Err`（fail-closed。モジュール doc「読み取り側」参照）。戻り値は入力の借用。
+/// `;` 区切りで pair を分割し、各 pair 前後の OWS を trim してから
+/// `parse_cookie_pair` で検証する。区切りは `"; "`（RFC 6265 §5.4 の
+/// サーバ側寛容化）・`";"` 単独のいずれも受理する。
+///
+/// 上限超過・構文違反時は `Vec` を一切構築せず `Err` を返す（fail-closed。
+/// モジュール doc の「読み取り側: 不正組の扱い」「読み取り側: DoS 耐性」節を参照）。
+///
+/// 戻り値は入力 `value` への借用（ゼロコピー）。
 ///
 /// # Examples
+///
+/// 複数 pair を `"; "` 区切りで分解する:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::parse_cookie_header;
@@ -168,7 +190,8 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 /// assert_eq!(pairs, vec![("a", "1"), ("b", "2")]);
 /// ```
 ///
-/// DQUOTE 囲みの値は引用符を除去して返す（内側は cookie-octet のみ。SP は DQUOTE 内でも不可）:
+/// DQUOTE で囲んだ値は引用符を除去して返す（内側は SP を含まない cookie-octet
+/// のみで構成する必要がある。SP は DQUOTE 内でも cookie-octet ではない）:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::parse_cookie_header;
@@ -185,7 +208,7 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 /// assert_eq!(parse_cookie_header("k=").unwrap(), vec![("k", "")]);
 /// ```
 ///
-/// 不正な pair は読み飛ばさずエラーを返す（fail-closed）:
+/// 不正な pair は明示スキップせずエラーを返す（fail-closed）:
 ///
 /// ```
 /// use fandhe_backend_http::cookie::{parse_cookie_header, CookieError};
@@ -249,63 +272,6 @@ impl SameSite {
     }
 }
 
-/// セッション Cookie 用の `SameSite`（`Lax` / `Strict` のみ、イシュー #827）。
-///
-/// `SameSite=None` を表す variant を持たないため、[`SetCookie::session_with`] の
-/// 入口でクロスサイト送出を許可する設定を型として作れない。実行時に得た
-/// [`SameSite`] からは `TryFrom` で変換でき、`None` は
-/// [`CookieError::SessionSameSiteNone`] で拒否する。
-///
-/// ```
-/// use fandhe_backend_http::cookie::{CookieError, SameSite, SessionSameSite};
-///
-/// assert_eq!(SessionSameSite::default(), SessionSameSite::Lax);
-/// assert_eq!(
-///     SessionSameSite::try_from(SameSite::None).unwrap_err(),
-///     CookieError::SessionSameSiteNone
-/// );
-/// assert_eq!(
-///     SessionSameSite::try_from(SameSite::Strict).unwrap(),
-///     SessionSameSite::Strict
-/// );
-/// ```
-///
-/// `None` variant は存在しない:
-///
-/// ```compile_fail
-/// use fandhe_backend_http::cookie::SessionSameSite;
-/// let _ = SessionSameSite::None;
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SessionSameSite {
-    /// `SameSite=Lax`（既定）。
-    #[default]
-    Lax,
-    /// `SameSite=Strict`。
-    Strict,
-}
-
-impl From<SessionSameSite> for SameSite {
-    fn from(v: SessionSameSite) -> Self {
-        match v {
-            SessionSameSite::Lax => SameSite::Lax,
-            SessionSameSite::Strict => SameSite::Strict,
-        }
-    }
-}
-
-impl TryFrom<SameSite> for SessionSameSite {
-    type Error = CookieError;
-
-    fn try_from(v: SameSite) -> Result<Self, Self::Error> {
-        match v {
-            SameSite::Lax => Ok(Self::Lax),
-            SameSite::Strict => Ok(Self::Strict),
-            SameSite::None => Err(CookieError::SessionSameSiteNone),
-        }
-    }
-}
-
 /// 構築時検証済みの `Set-Cookie` 1 件（書き込み側、イシュー #303）。
 ///
 /// フィールドは非公開で、唯一の構築経路が [`SetCookie::new`] であることにより
@@ -322,33 +288,6 @@ pub struct SetCookie {
     same_site: Option<SameSite>,
     path: Option<String>,
     max_age: Option<i64>,
-    /// 接頭辞付き名前なら `Some`。`Some` の値は接頭辞の条件を満たす不変条件を持つ。
-    prefix: Option<CookiePrefix>,
-}
-
-/// cookie 名接頭辞（RFC 6265bis）。`SetCookie` 内部専用で、条件の強制対象を示す。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CookiePrefix {
-    Host,
-    Secure,
-}
-
-const HOST_PREFIX: &[u8] = b"__Host-";
-const SECURE_PREFIX: &[u8] = b"__Secure-";
-
-/// 名前の接頭辞を ASCII 大文字小文字無視で判定する。バイト列比較のため
-/// 文字境界での panic は起きない。
-fn detect_prefix(name: &str) -> Option<CookiePrefix> {
-    let b = name.as_bytes();
-    if b.len() >= HOST_PREFIX.len() && b[..HOST_PREFIX.len()].eq_ignore_ascii_case(HOST_PREFIX) {
-        Some(CookiePrefix::Host)
-    } else if b.len() >= SECURE_PREFIX.len()
-        && b[..SECURE_PREFIX.len()].eq_ignore_ascii_case(SECURE_PREFIX)
-    {
-        Some(CookiePrefix::Secure)
-    } else {
-        None
-    }
 }
 
 /// RFC 6265 path-value: CTL（`0x00`–`0x1F`, `0x7F`）と `;`（`0x3B`）を除く
@@ -368,10 +307,6 @@ impl SetCookie {
     /// - `value`: 全バイトが RFC 6265 cookie-octet
     ///   （`is_cookie_octet` 参照）。空値は許可する（RFC 6265 上
     ///   cookie-value は空でありうる）。違反は [`CookieError::InvalidValue`]
-    ///
-    /// `__Host-` / `__Secure-` で始まる名前（ASCII 大文字小文字無視）は
-    /// [`CookieError::ReservedPrefix`] で拒否する。接頭辞の条件を構築時に強制する
-    /// [`SetCookie::host_prefixed`] / [`SetCookie::secure_prefixed`] を使うこと。
     ///
     /// 既定では `HttpOnly` / `Secure` / `SameSite` / `Path` / `Max-Age` の
     /// いずれも設定しない。**セッション ID 等のシークレットを載せる cookie
@@ -394,209 +329,27 @@ impl SetCookie {
     ///     SetCookie::new("session\r\nX-Evil", "v").unwrap_err(),
     ///     CookieError::InvalidName
     /// );
-    ///
-    /// // 接頭辞付き名前は専用関数経由でのみ構築できる。
-    /// assert_eq!(
-    ///     SetCookie::new("__Host-sid", "v").unwrap_err(),
-    ///     CookieError::ReservedPrefix
-    /// );
     /// ```
     pub fn new(name: impl Into<String>, value: impl Into<String>) -> Result<Self, CookieError> {
         let name = name.into();
         let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        if detect_prefix(&name).is_some() {
-            return Err(CookieError::ReservedPrefix);
-        }
-        Ok(Self::build(name, value, None))
-    }
 
-    /// 名前（tchar）→ 値（cookie-octet）の共通検証。全構築経路で共有し、
-    /// 検証順序のずれ・バイパス経路を作らない。
-    fn validate_name_value(name: &str, value: &str) -> Result<(), CookieError> {
         if name.is_empty() || !name.bytes().all(crate::request::is_tchar) {
             return Err(CookieError::InvalidName);
         }
         if !value.bytes().all(is_cookie_octet) {
             return Err(CookieError::InvalidValue);
         }
-        Ok(())
-    }
 
-    fn build(name: String, value: String, prefix: Option<CookiePrefix>) -> Self {
-        let (secure, path) = match prefix {
-            Some(CookiePrefix::Host) => (true, Some("/".to_string())),
-            Some(CookiePrefix::Secure) => (true, None),
-            None => (false, None),
-        };
-        Self {
+        Ok(Self {
             name,
             value,
             http_only: false,
-            secure,
+            secure: false,
             same_site: None,
-            path,
+            path: None,
             max_age: None,
-            prefix,
-        }
-    }
-
-    /// セッション Cookie を安全な既定値で構築する（イシュー #827）。
-    ///
-    /// `HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/` を付与する。`Max-Age` は
-    /// 付けない（ブラウザのセッション寿命。永続化するなら [`SetCookie::max_age`]）。
-    /// 名前・値の検証は [`SetCookie::new`] と共通。`__Host-` / `__Secure-` 名も
-    /// 受け付ける（既定値が接頭辞の条件を満たす。必須化はしない）。
-    /// 発行後に [`SetCookie::path`] で `Path` を変えた場合は、削除用
-    /// ([`SetCookie::session_removal`]) にも同じ `path` を付けること。
-    /// TLS はリバースプロキシで終端する前提（`Secure` は外せない）。
-    /// 既知の限界: 後から汎用の [`SetCookie::same_site`] で `SameSite::None` を
-    /// 指定する明示的な opt-out は可能（型による排除は本関数の入口のみ）。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::{CookieError, SetCookie};
-    ///
-    /// assert_eq!(
-    ///     SetCookie::session("sid", "abc").unwrap().to_header_value(),
-    ///     "sid=abc; Path=/; SameSite=Lax; Secure; HttpOnly"
-    /// );
-    /// // __Host- 名との組み合わせ（Path は '/' のみ許可）
-    /// let c = SetCookie::session("__Host-sid", "abc").unwrap();
-    /// assert_eq!(c.to_header_value(), "__Host-sid=abc; Path=/; SameSite=Lax; Secure; HttpOnly");
-    /// assert_eq!(c.path("/api").unwrap_err(), CookieError::HostPrefixPath);
-    /// assert_eq!(SetCookie::session("", "abc").unwrap_err(), CookieError::InvalidName);
-    /// assert_eq!(SetCookie::session("sid", "a;b").unwrap_err(), CookieError::InvalidValue);
-    /// ```
-    pub fn session(name: impl Into<String>, value: impl Into<String>) -> Result<Self, CookieError> {
-        Self::session_with(name, value, SessionSameSite::Lax)
-    }
-
-    /// [`SetCookie::session`] の `SameSite` 指定版。`SameSite=None` は型で排除される。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::{SessionSameSite, SetCookie};
-    ///
-    /// assert_eq!(
-    ///     SetCookie::session_with("sid", "abc", SessionSameSite::Strict)
-    ///         .unwrap()
-    ///         .to_header_value(),
-    ///     "sid=abc; Path=/; SameSite=Strict; Secure; HttpOnly"
-    /// );
-    /// ```
-    pub fn session_with(
-        name: impl Into<String>,
-        value: impl Into<String>,
-        same_site: SessionSameSite,
-    ) -> Result<Self, CookieError> {
-        let name = name.into();
-        let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        let prefix = detect_prefix(&name);
-        let mut c = Self::build(name, value, prefix);
-        c.http_only = true;
-        c.secure = true;
-        c.path = Some("/".to_string());
-        c.same_site = Some(same_site.into());
-        Ok(c)
-    }
-
-    /// [`SetCookie::session`] で発行した Cookie の削除用 `Set-Cookie` を構築する。
-    ///
-    /// 発行用と同じ属性に `Max-Age=0` を加え、値は空にする（RFC 6265 5.2.2:
-    /// delta-seconds が 0 以下なら直ちに失効する）。発行用の構築関数に構造的に
-    /// 依存するため、既定値が変わっても属性は食い違わない。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::SetCookie;
-    ///
-    /// assert_eq!(
-    ///     SetCookie::session_removal("sid").unwrap().to_header_value(),
-    ///     "sid=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
-    /// );
-    /// ```
-    pub fn session_removal(name: impl Into<String>) -> Result<Self, CookieError> {
-        Self::session_removal_with(name, SessionSameSite::Lax)
-    }
-
-    /// [`SetCookie::session_removal`] の `SameSite` 指定版（発行時と同じ値を渡すこと）。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::{SessionSameSite, SetCookie};
-    ///
-    /// assert_eq!(
-    ///     SetCookie::session_removal_with("sid", SessionSameSite::Strict)
-    ///         .unwrap()
-    ///         .to_header_value(),
-    ///     "sid=; Path=/; Max-Age=0; SameSite=Strict; Secure; HttpOnly"
-    /// );
-    /// ```
-    pub fn session_removal_with(
-        name: impl Into<String>,
-        same_site: SessionSameSite,
-    ) -> Result<Self, CookieError> {
-        Self::session_with(name, "", same_site).map(|c| c.max_age(0))
-    }
-
-    /// `__Host-` 接頭辞付き cookie を構築する（`Secure` と `Path=/` を自動付与）。
-    ///
-    /// `name` は接頭辞を含む完全な名前（ASCII 大文字小文字無視で `__Host-` 一致、
-    /// 名前は与えたまま保持）。名前・値の基本検証は [`SetCookie::new`] と同一で、
-    /// 接頭辞が一致しなければ [`CookieError::PrefixMismatch`]。以後の
-    /// [`SetCookie::path`] は `/` のみ許可される。`Domain` 属性は存在しないため
-    /// 「Domain なし」の条件は型で満たされる。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::{CookieError, SetCookie};
-    ///
-    /// let cookie = SetCookie::host_prefixed("__Host-sid", "abc").unwrap().http_only();
-    /// assert_eq!(cookie.to_header_value(), "__Host-sid=abc; Path=/; Secure; HttpOnly");
-    ///
-    /// assert_eq!(
-    ///     SetCookie::host_prefixed("sid", "abc").unwrap_err(),
-    ///     CookieError::PrefixMismatch
-    /// );
-    /// ```
-    pub fn host_prefixed(
-        name: impl Into<String>,
-        value: impl Into<String>,
-    ) -> Result<Self, CookieError> {
-        let name = name.into();
-        let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        if detect_prefix(&name) != Some(CookiePrefix::Host) {
-            return Err(CookieError::PrefixMismatch);
-        }
-        Ok(Self::build(name, value, Some(CookiePrefix::Host)))
-    }
-
-    /// `__Secure-` 接頭辞付き cookie を構築する（`Secure` を自動付与）。
-    ///
-    /// `name` は接頭辞を含む完全な名前（ASCII 大文字小文字無視で `__Secure-` 一致）。
-    /// 一致しなければ [`CookieError::PrefixMismatch`]。`__Host-` 名は一致しないため、
-    /// `__Host-` の追加条件（`Path=/`）を欠く cookie はこの関数でも作れない。
-    ///
-    /// ```
-    /// use fandhe_backend_http::cookie::{CookieError, SetCookie};
-    ///
-    /// let cookie = SetCookie::secure_prefixed("__Secure-sid", "abc").unwrap();
-    /// assert_eq!(cookie.to_header_value(), "__Secure-sid=abc; Secure");
-    ///
-    /// assert_eq!(
-    ///     SetCookie::secure_prefixed("__Host-sid", "abc").unwrap_err(),
-    ///     CookieError::PrefixMismatch
-    /// );
-    /// ```
-    pub fn secure_prefixed(
-        name: impl Into<String>,
-        value: impl Into<String>,
-    ) -> Result<Self, CookieError> {
-        let name = name.into();
-        let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        if detect_prefix(&name) != Some(CookiePrefix::Secure) {
-            return Err(CookieError::PrefixMismatch);
-        }
-        Ok(Self::build(name, value, Some(CookiePrefix::Secure)))
+        })
     }
 
     /// `HttpOnly` 属性を付与する（JavaScript からの cookie 読み取りを禁止し、
@@ -667,14 +420,8 @@ impl SetCookie {
     /// （ブラウザからは指定した `Path` が効いていないように見える不整合が
     /// 生じる）ため、構築時点でフェイルクローズに拒否する。
     ///
-    /// `__Host-` cookie（[`SetCookie::host_prefixed`]）は `/` のみ許可し、
-    /// それ以外は [`CookieError::HostPrefixPath`]（検証順は path-value 検証が先）。
-    ///
     /// ```
     /// use fandhe_backend_http::cookie::{CookieError, SetCookie};
-    ///
-    /// let err = SetCookie::host_prefixed("__Host-sid", "v").unwrap().path("/api").unwrap_err();
-    /// assert_eq!(err, CookieError::HostPrefixPath);
     ///
     /// let cookie = SetCookie::new("session", "abc").unwrap().path("/api").unwrap();
     /// assert_eq!(cookie.to_header_value(), "session=abc; Path=/api");
@@ -691,9 +438,6 @@ impl SetCookie {
         let path = path.into();
         if path.is_empty() || !path.starts_with('/') || !path.bytes().all(is_path_value) {
             return Err(CookieError::InvalidPath);
-        }
-        if self.prefix == Some(CookiePrefix::Host) && path != "/" {
-            return Err(CookieError::HostPrefixPath);
         }
         self.path = Some(path);
         Ok(self)
@@ -1012,255 +756,6 @@ mod tests {
             CookieError::InvalidCookiePair.to_string(),
             "cookie pair violates RFC 6265 cookie-pair syntax"
         );
-        assert!(CookieError::ReservedPrefix.to_string().contains("__Host-"));
-        assert!(CookieError::PrefixMismatch.to_string().contains("接頭辞"));
-        assert!(CookieError::HostPrefixPath.to_string().contains("'/'"));
-        assert!(
-            CookieError::SessionSameSiteNone
-                .to_string()
-                .contains("SameSite=None")
-        );
-    }
-
-    // --- セッション Cookie（イシュー #827） ---
-
-    #[test]
-    fn session_emits_secure_defaults_without_max_age() {
-        let v = SetCookie::session("sid", "abc").unwrap().to_header_value();
-        assert_eq!(v, "sid=abc; Path=/; SameSite=Lax; Secure; HttpOnly");
-        assert!(!v.contains("Max-Age"));
-    }
-
-    #[test]
-    fn session_with_strict_emits_strict() {
-        let v = SetCookie::session_with("sid", "abc", SessionSameSite::Strict)
-            .unwrap()
-            .to_header_value();
-        assert_eq!(v, "sid=abc; Path=/; SameSite=Strict; Secure; HttpOnly");
-    }
-
-    #[test]
-    fn session_same_site_rejects_none_via_try_from() {
-        assert_eq!(
-            SessionSameSite::try_from(SameSite::None).unwrap_err(),
-            CookieError::SessionSameSiteNone
-        );
-        assert_eq!(
-            SessionSameSite::try_from(SameSite::Lax),
-            Ok(SessionSameSite::Lax)
-        );
-        assert_eq!(
-            SessionSameSite::try_from(SameSite::Strict),
-            Ok(SessionSameSite::Strict)
-        );
-    }
-
-    #[test]
-    fn session_removal_matches_session_attributes_with_max_age_zero() {
-        for ss in [SessionSameSite::Lax, SessionSameSite::Strict] {
-            let issued = SetCookie::session_with("sid", "abc", ss)
-                .unwrap()
-                .to_header_value();
-            let removed = SetCookie::session_removal_with("sid", ss)
-                .unwrap()
-                .to_header_value();
-            let expected = issued.replacen("sid=abc", "sid=", 1).replacen(
-                "; Path=/",
-                "; Path=/; Max-Age=0",
-                1,
-            );
-            assert_eq!(removed, expected);
-        }
-    }
-
-    #[test]
-    fn session_validates_name_and_value() {
-        assert_eq!(
-            SetCookie::session("", "a").unwrap_err(),
-            CookieError::InvalidName
-        );
-        assert_eq!(
-            SetCookie::session("a b", "a").unwrap_err(),
-            CookieError::InvalidName
-        );
-        assert_eq!(
-            SetCookie::session("sid", "a;b").unwrap_err(),
-            CookieError::InvalidValue
-        );
-        assert_eq!(
-            SetCookie::session("sid", "a\r\nb").unwrap_err(),
-            CookieError::InvalidValue
-        );
-        assert_eq!(
-            SetCookie::session_removal("").unwrap_err(),
-            CookieError::InvalidName
-        );
-    }
-
-    #[test]
-    fn session_accepts_host_prefixed_name_and_keeps_host_constraints() {
-        for n in ["__Host-sid", "__host-sid"] {
-            let c = SetCookie::session(n, "abc").unwrap();
-            assert_eq!(
-                c.to_header_value(),
-                format!("{n}=abc; Path=/; SameSite=Lax; Secure; HttpOnly")
-            );
-            assert_eq!(
-                c.clone().path("/api").unwrap_err(),
-                CookieError::HostPrefixPath
-            );
-            assert!(c.path("/").is_ok());
-        }
-    }
-
-    #[test]
-    fn session_accepts_secure_prefixed_name() {
-        let c = SetCookie::session("__Secure-sid", "abc").unwrap();
-        assert_eq!(
-            c.to_header_value(),
-            "__Secure-sid=abc; Path=/; SameSite=Lax; Secure; HttpOnly"
-        );
-        assert!(c.path("/api").is_ok());
-    }
-
-    #[test]
-    fn session_removal_with_host_prefixed_name() {
-        assert_eq!(
-            SetCookie::session_removal("__Host-sid")
-                .unwrap()
-                .to_header_value(),
-            "__Host-sid=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
-        );
-    }
-
-    // --- cookie 接頭辞（イシュー #810） ---
-
-    #[test]
-    fn new_rejects_prefixed_names_case_insensitively() {
-        for n in [
-            "__Host-a",
-            "__Secure-a",
-            "__host-a",
-            "__HOST-a",
-            "__secure-a",
-            "__SECURE-a",
-            "__hOsT-a",
-            "__Host-",
-            "__Secure-",
-        ] {
-            assert_eq!(
-                SetCookie::new(n, "v").unwrap_err(),
-                CookieError::ReservedPrefix,
-                "{n}"
-            );
-        }
-    }
-
-    #[test]
-    fn new_accepts_lookalike_names() {
-        for n in [
-            "_Host-a",
-            "__Hostx",
-            "x__Host-a",
-            "__Host_a",
-            "__Secure_a",
-            "__Hos",
-        ] {
-            assert!(SetCookie::new(n, "v").is_ok(), "{n}");
-        }
-    }
-
-    #[test]
-    fn non_ascii_name_does_not_panic() {
-        assert_eq!(
-            SetCookie::new("__Hoé-a", "v").unwrap_err(),
-            CookieError::InvalidName
-        );
-        assert_eq!(
-            SetCookie::host_prefixed("é__Host-a", "v").unwrap_err(),
-            CookieError::InvalidName
-        );
-    }
-
-    #[test]
-    fn host_prefixed_sets_secure_and_root_path() {
-        let c = SetCookie::host_prefixed("__Host-sid", "abc").unwrap();
-        assert_eq!(c.to_header_value(), "__Host-sid=abc; Path=/; Secure");
-        let c = c.http_only().same_site(SameSite::Lax).max_age(60);
-        assert_eq!(
-            c.to_header_value(),
-            "__Host-sid=abc; Path=/; Max-Age=60; SameSite=Lax; Secure; HttpOnly"
-        );
-        // 大文字小文字違いでも構築でき、名前は与えたまま出力される。
-        let c = SetCookie::host_prefixed("__host-sid", "abc").unwrap();
-        assert_eq!(c.to_header_value(), "__host-sid=abc; Path=/; Secure");
-    }
-
-    #[test]
-    fn host_prefixed_path_only_root() {
-        let c = SetCookie::host_prefixed("__Host-sid", "v").unwrap();
-        assert!(c.clone().path("/").is_ok());
-        assert_eq!(
-            c.clone().path("/api").unwrap_err(),
-            CookieError::HostPrefixPath
-        );
-        assert_eq!(
-            c.clone().path("/a/").unwrap_err(),
-            CookieError::HostPrefixPath
-        );
-        assert_eq!(c.path("/a;b").unwrap_err(), CookieError::InvalidPath);
-    }
-
-    #[test]
-    fn prefixed_constructors_reject_mismatch() {
-        for n in ["__Secure-x", "x", "__Host"] {
-            assert_eq!(
-                SetCookie::host_prefixed(n, "v").unwrap_err(),
-                CookieError::PrefixMismatch
-            );
-        }
-        for n in ["__Host-x", "x"] {
-            assert_eq!(
-                SetCookie::secure_prefixed(n, "v").unwrap_err(),
-                CookieError::PrefixMismatch
-            );
-        }
-    }
-
-    #[test]
-    fn secure_prefixed_always_secure_once() {
-        let c = SetCookie::secure_prefixed("__Secure-sid", "abc").unwrap();
-        assert_eq!(c.to_header_value(), "__Secure-sid=abc; Secure");
-        let c = c.secure().same_site(SameSite::None);
-        assert_eq!(
-            c.to_header_value(),
-            "__Secure-sid=abc; SameSite=None; Secure"
-        );
-        let c = SetCookie::secure_prefixed("__Secure-sid", "v")
-            .unwrap()
-            .path("/api")
-            .unwrap();
-        assert_eq!(c.to_header_value(), "__Secure-sid=v; Path=/api; Secure");
-    }
-
-    #[test]
-    fn prefixed_constructors_validate_name_and_value() {
-        assert_eq!(
-            SetCookie::host_prefixed("", "v").unwrap_err(),
-            CookieError::InvalidName
-        );
-        assert_eq!(
-            SetCookie::host_prefixed("__Host-a", "a;b").unwrap_err(),
-            CookieError::InvalidValue
-        );
-        assert_eq!(
-            SetCookie::secure_prefixed("__Secure-a\r\n", "v").unwrap_err(),
-            CookieError::InvalidName
-        );
-        assert_eq!(
-            SetCookie::secure_prefixed("__Secure-a", "a,b").unwrap_err(),
-            CookieError::InvalidValue
-        );
     }
 
     #[test]
@@ -1405,8 +900,9 @@ mod tests {
 
     /// RFC 6265 5.2.4 のクッキーパス抽出アルゴリズムにより、`/` で始まらない
     /// `Path` 属性値はユーザーエージェント側でデフォルトパスへフォールバック
-    /// され黙って無視される。cookie スコープを絞ったつもりで絞られない不整合を
-    /// 防ぐため、構築時点で拒否することを確認する。
+    /// され黙って無視される（Cursor Bugbot 指摘、PR #328）。呼び出し側が
+    /// cookie スコープを絞ったつもりでも実際には絞られない不整合を防ぐため、
+    /// 構築時点で拒否することを確認する。
     #[test]
     fn path_rejects_values_not_starting_with_slash() {
         assert_eq!(

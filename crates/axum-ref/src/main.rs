@@ -2,22 +2,33 @@
 //!
 //! # このクレートの役割
 //!
-//! REQ-1 の axum 比基準（RPS・p95/p99・アイドル RSS・バイナリサイズ・起動時間）の
-//! 比較対象として `benches/*.sh` から起動される。エンドポイント集合・レスポンス形式・
-//! エラー応答は `docs/spec/03-poc/fullscratch-performance/axum-ref`（PoC-2）と等価に
-//! 保ち、axum だけ現行安定版（0.8 系、`/{name}` 構文。PoC は 0.7・`/:name`）へ追随する。
+//! `docs/spec/05-tasks.md` TASK-1.2 の成果物。TASK-1.6（最小コア受け入れテスト）が
+//! REQ-1 の axum 比基準（RPS・p95/p99・アイドル RSS・バイナリサイズ・起動時間）を
+//! 検証する際の比較対象として、`crates/core` 側のフルスクラッチ実装が揃うまで
+//! `benches/*.sh` から起動される。エンドポイント集合・レスポンス形式・エラー応答は
+//! `docs/spec/03-poc/fullscratch-performance/axum-ref`（PoC-2）と等価に保ち、
+//! 機能等価性を維持したまま axum バージョンのみ現行安定版（0.8 系）へ追随する
+//! （PoC は axum 0.7・`/:name` パス構文、本クレートは axum 0.8・`/{name}` 構文）。
 //!
 //! # workspace 内での位置づけ
 //!
-//! `crates/core` と独立し、依存はここで完結する（.claude/rules/pay-for-what-you-use.md）。
-//! `cargo tree -p fandhe-backend-core` に axum/tokio 等が現れないことが前提。
-//! workspace の依存方向規約（依存方向: server → routes → http::*）の**外側**にあり、
-//! workspace 内 path 依存を持ってはならない（検証は `scripts/dep-direction-check.sh`）。
+//! `crates/core` とは完全に独立したバイナリクレートであり、依存はここで完結する
+//! （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
+//! `cargo tree -p fandhe-backend-core` で axum/tokio 等が現れないことを
+//! 検証可能にしておくことが本クレート追加の前提条件。
+//!
+//! workspace 全体の依存方向規約（依存方向: server → routes → http::*、
+//! `docs/spec/04-requirements.md` REQ-1 / `docs/spec/05-tasks.md` TASK-11.1）との関係では、
+//! 本クレートはこの依存グラフの**外側**にある独立比較専用バイナリであり、workspace 内
+//! path 依存を一切持たない（持ってはならない）。依存方向の機械検証は
+//! `scripts/dep-direction-check.sh`（TASK-1.5 / TASK-11.1）が担う。
 //!
 //! # セキュリティ考慮
 //!
-//! 既定バインドは `127.0.0.1:3001`（ループバック限定）。環境変数 `BIND_ADDR`（`host:port`）
-//! で上書きできるが、外部公開は呼び出し側の責任で明示的に指定すること。
+//! 計測専用バイナリのため既定バインドは `127.0.0.1:3001`（ループバック限定）とし、
+//! 外部公開しない。環境変数 `BIND_ADDR`（`host:port` 形式）でホスト・ポートの
+//! 両方を上書き可能。外部公開したい場合は呼び出し側の責任で明示的に指定すること
+//! （計測専用バイナリという前提を壊さないよう、通常のベンチ実行では既定値のまま使う）。
 
 use axum::{
     Router,
@@ -51,55 +62,6 @@ struct UserResponse {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: String,
-}
-
-/// 大応答軸（#1091）の固定 JSON 本文（約 3 KB）。全比較実装で同じ生成手順・同じバイト列にする。
-fn large_body() -> String {
-    let mut s = String::from("[");
-    for i in 0..24u32 {
-        if i > 0 {
-            s.push(',');
-        }
-        s.push_str(&format!(
-            r#"{{"id":{i},"name":"item-{i:03}","description":"fixed payload for the large response axis","tags":["alpha","beta","gamma"],"active":true,"score":{}.5}}"#,
-            i * 7
-        ));
-    }
-    s.push(']');
-    s
-}
-
-/// 大応答軸（#1091）の追加レスポンスヘッダ 10 本。全比較実装で同一。
-const LARGE_HEADERS: [(&str, &str); 10] = [
-    ("cache-control", "public, max-age=300"),
-    ("etag", "\"bench-large-v1\""),
-    ("vary", "Accept-Encoding"),
-    ("x-content-type-options", "nosniff"),
-    ("x-frame-options", "DENY"),
-    ("referrer-policy", "no-referrer"),
-    ("strict-transport-security", "max-age=31536000"),
-    ("content-security-policy", "default-src 'none'"),
-    ("permissions-policy", "geolocation=()"),
-    ("x-request-id", "0123456789abcdef0123456789abcdef"),
-];
-
-/// 大応答の本文キャッシュ。起動後 1 回だけ生成する。
-static LARGE_BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// `GET /bench/large`: 約 3 KB の JSON + 追加ヘッダ 10 本（#1091 の大応答軸）。
-async fn large() -> impl IntoResponse {
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert(
-        axum::http::header::CONTENT_TYPE,
-        axum::http::HeaderValue::from_static("application/json"),
-    );
-    for (name, value) in LARGE_HEADERS {
-        headers.insert(
-            axum::http::HeaderName::from_static(name),
-            axum::http::HeaderValue::from_static(value),
-        );
-    }
-    (headers, LARGE_BODY.get_or_init(large_body).as_str())
 }
 
 /// ヘルスチェック用エンドポイント。
@@ -201,7 +163,6 @@ async fn ws_echo_session(mut socket: WebSocket) {
 fn app() -> Router {
     let router = Router::new()
         .route("/health", get(health))
-        .route("/bench/large", get(large))
         .route("/hello/{name}", get(hello))
         .route("/users/{id}", get(get_user))
         .route("/echo", post(echo));
@@ -243,38 +204,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn routes_large_has_json_body_and_extra_headers() {
-        let response = app()
-            .oneshot(
-                Request::builder()
-                    .uri("/bench/large")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.headers().get("content-type").unwrap(),
-            "application/json"
-        );
-        for (name, value) in LARGE_HEADERS {
-            assert_eq!(response.headers().get(name).unwrap(), value, "{name}");
-        }
-        let expected_len = large_body().len();
-        assert_eq!(
-            response.headers().get("content-length").unwrap(),
-            &expected_len.to_string(),
-            "content-length"
-        );
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert_eq!(body.as_ref(), large_body().as_bytes());
-        assert_eq!(body.len(), expected_len);
     }
 
     #[tokio::test]

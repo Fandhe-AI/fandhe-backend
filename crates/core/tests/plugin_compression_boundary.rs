@@ -1,15 +1,27 @@
-//! `compression` feature 配線の統合テスト（feature 有効側）。
+//! `compression` feature（イシュー #321）配線の統合テスト（feature 有効側）。
 //!
-//! `crate::plugin::finalize_response`（非公開シーム）経由で `apply_compression` が実リクエスト応答へ
-//! 適用されることを、`tokio::io::duplex` で駆動する `handle_connection` を通して確認する:
-//! - `Server::compression(config)` 登録 + `Accept-Encoding: gzip` → `Content-Encoding: gzip` で、
-//!   解凍後 body が元と同一（応答同一性）
-//! - 未登録・`Accept-Encoding` なし・閾値未満・対象外 `Content-Type` → 無圧縮
-//! - `try_intercept` 応答（`graphql` feature 併用）にも同一の後処理が適用される
-//! - ストリーミング応答（`Handler::handle_streaming`）は既定（`compress_streaming` 未設定 = `false`）では
-//!   圧縮対象外（設計判断の回帰防止）
-//! - `compress_streaming(true)`（opt-in）を登録した場合のみ、`crate::plugin::prepare_streaming_compression`
-//!   経由で chunked 応答がチャンク単位に gzip 圧縮され、dechunk + gunzip で元の送出データを復元できる
+//! `crate::plugin::finalize_response`（非公開シーム）経由で
+//! `fandhe_backend_plugin_compression::apply_compression` が実リクエスト
+//! 応答へ適用されることを、`tokio::io::duplex` で駆動する
+//! `handle_connection` を通して確認する:
+//!
+//! - `Server::compression(config)` 登録 + `Accept-Encoding: gzip` →
+//!   `Content-Encoding: gzip` + 解凍後 body が元と同一（応答同一性、
+//!   受け入れ基準）
+//! - `Server::compression` 未登録 → 無圧縮（設定登録型プラグインの
+//!   フォールスルー）
+//! - `Accept-Encoding` なし → 無圧縮
+//! - 閾値未満・対象外 `Content-Type` → 無圧縮
+//! - `try_intercept` 応答（`graphql` feature 併用時のパスインターセプト型
+//!   プラグイン応答）にも同一の後処理が適用されることを確認する
+//!   （`crate::plugin::finalize_response` の doc の利点を実証）
+//! - ストリーミング応答（`Handler::handle_streaming`）は既定
+//!   （`compress_streaming` 未設定 = `false`）では圧縮対象外であることを
+//!   確認する（設計判断の回帰防止）
+//! - `compress_streaming(true)`（イシュー #461、opt-in）を明示登録した
+//!   場合のみ、`crate::plugin::prepare_streaming_compression` 経由で
+//!   chunked ストリーミング応答がチャンク単位に gzip 圧縮され、
+//!   dechunk + gunzip で元の送出データ全体を復元できることを確認する
 //!
 //! feature 無効時の陰性対照は `plugin_compression_boundary_disabled.rs` を参照。
 
@@ -176,100 +188,15 @@ async fn cors_and_compression_apply_in_sequence() {
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(head.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"));
     assert!(head.contains("Content-Encoding: gzip\r\n"));
-    // CORS が先に `Vary: Origin` を確定していても、圧縮側の `Vary: Accept-Encoding` が
-    // 欠落しないこと（両方の Vary トークンが別ヘッダ行として共存する）。
+    // イシュー #461 レビュー指摘の回帰確認: CORS が先に `Vary: Origin` を
+    // 確定していても、圧縮側の `Vary: Accept-Encoding` が欠落しないこと
+    // （両方の Vary トークンが別ヘッダ行として共存する）。
     assert!(head.contains("Vary: Origin\r\n"), "head: {head}");
     assert!(head.contains("Vary: Accept-Encoding\r\n"), "head: {head}");
 
     let mut decoder = flate2::read::GzDecoder::new(body.as_slice());
     let mut decoded = String::new();
     decoder.read_to_string(&mut decoded).unwrap();
-    assert_eq!(decoded, "x".repeat(2048));
-}
-
-#[cfg(feature = "cors")]
-#[tokio::test]
-async fn cors_and_compression_do_not_duplicate_vary_tokens() {
-    // イシュー #830: ハンドラが `Vary: Cookie` を宣言していても、CORS と圧縮が
-    // `Response::with_vary` 経由で足す `Origin` / `Accept-Encoding` を含め、
-    // 各トークンはちょうど 1 回だけ現れる。
-    use fandhe_backend_plugin_cors::CorsConfig;
-
-    fn vary_tokens(head: &str) -> Vec<String> {
-        head.lines()
-            .filter_map(|l| {
-                let (name, value) = l.split_once(':')?;
-                name.eq_ignore_ascii_case("vary").then_some(value)
-            })
-            .flat_map(|v| v.split(',').map(|t| t.trim().to_ascii_lowercase()))
-            .collect()
-    }
-
-    let cors_config = CorsConfig::builder()
-        .allow_origin("https://app.example.com")
-        .build()
-        .unwrap();
-    let compression_config = CompressionConfig::builder().min_size(1).build();
-    let router = Router::new()
-        .route("GET", "/vary-cookie", |_head, _body| {
-            Response::new(200, "x".repeat(2048).into_bytes())
-                .with_content_type("text/plain")
-                .with_header("Vary", "Cookie")
-                .unwrap()
-        })
-        .route("GET", "/vary-all", |_head, _body| {
-            Response::new(200, "x".repeat(2048).into_bytes())
-                .with_content_type("text/plain")
-                .with_header("Vary", "Cookie, Origin, Accept-Encoding")
-                .unwrap()
-        });
-    let server = Server::new()
-        .handler(router)
-        .cors(cors_config)
-        .compression(compression_config);
-
-    let request = b"GET /vary-cookie HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
-    let raw = roundtrip_raw(&server, request).await;
-    let (head, body) = split_response(&raw);
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
-    assert!(
-        head.contains("Content-Type: text/plain\r\n"),
-        "head: {head}"
-    );
-    assert!(
-        head.contains(&format!("Content-Length: {}\r\n", body.len())),
-        "head: {head}"
-    );
-    assert!(head.contains("Content-Encoding: gzip\r\n"), "head: {head}");
-    let tokens = vary_tokens(&head);
-    for t in ["cookie", "origin", "accept-encoding"] {
-        assert_eq!(tokens.iter().filter(|x| *x == t).count(), 1, "head: {head}");
-    }
-    let mut decoded = String::new();
-    flate2::read::GzDecoder::new(body.as_slice())
-        .read_to_string(&mut decoded)
-        .unwrap();
-    assert_eq!(decoded, "x".repeat(2048));
-
-    // 既に全トークンを宣言済みなら、どちらも行を足さない。
-    let request = b"GET /vary-all HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
-    let raw = roundtrip_raw(&server, request).await;
-    let (head, body) = split_response(&raw);
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
-    assert!(
-        head.contains("Content-Type: text/plain\r\n"),
-        "head: {head}"
-    );
-    assert!(
-        head.contains(&format!("Content-Length: {}\r\n", body.len())),
-        "head: {head}"
-    );
-    assert!(head.contains("Content-Encoding: gzip\r\n"), "head: {head}");
-    assert_eq!(head.matches("Vary:").count(), 1, "head: {head}");
-    let mut decoded = String::new();
-    flate2::read::GzDecoder::new(body.as_slice())
-        .read_to_string(&mut decoded)
-        .unwrap();
     assert_eq!(decoded, "x".repeat(2048));
 }
 
@@ -601,9 +528,14 @@ async fn streaming_response_compress_streaming_enabled_roundtrips_multi_chunk() 
 #[cfg(feature = "cors")]
 #[tokio::test]
 async fn streaming_response_cors_and_compress_streaming_both_apply_vary_tokens() {
-    // `Server::cors` + `Server::compression(compress_streaming(true))` を併用し、許可 Origin 付き
-    // リクエストがストリーミング応答に来た場合でも `Vary: Origin`（CORS、`finalize_streaming_head`）と
-    // `Vary: Accept-Encoding`（圧縮、`prepare_streaming_compression`）の両方が別ヘッダ行として付与されること。
+    // イシュー #461 レビュー指摘の回帰確認（ストリーミング経路）:
+    // `Server::cors` + `Server::compression(compress_streaming(true))` を
+    // 併用し、許可 Origin 付きリクエストがストリーミング応答に来た場合でも
+    // `Vary: Origin`（CORS、`finalize_streaming_head`）と
+    // `Vary: Accept-Encoding`（圧縮、`prepare_streaming_compression`）の
+    // 両方が別ヘッダ行として付与されること。修正前は圧縮側が
+    // `response.header("vary").is_none()` で早期スキップし、
+    // `Accept-Encoding` が欠落していた。
     use fandhe_backend_plugin_cors::CorsConfig;
 
     let cors_config = CorsConfig::builder()

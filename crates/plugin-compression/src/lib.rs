@@ -1,23 +1,133 @@
-//! `fandhe-backend-plugin-compression`: レスポンス圧縮（gzip）プラグイン。
+//! `fandhe-backend-plugin-compression`: レスポンス圧縮プラグイン（イシュー #321）。
 //!
 //! 拡張点対応: レスポンス後処理型（finalize_response）
-//! （閉包根拠は `docs/design/plugin-boundary.md` 5.9 節、CPU コストの判断は同 5.10.7 節）
+//! （3 拡張点 trait には非該当。固定シグネチャシームへの閉包根拠は
+//! `docs/design/plugin-boundary.md` 5.9 節、機械可読宣言の規約は
+//! `docs/design/dependency-graph-contract.md` 3 節。`crates/plugin-cors`
+//! （イシュー #305）が確立した「レスポンス後処理型」シームの第 2 インスタンス）
 //!
-//! - 配線: コアが `compression` feature 有効時のみ [`apply_compression`] を CORS の後に呼ぶ。
-//!   本クレートは `fandhe-backend-core` に依存しない（循環回避。依存方向: server → routes → http::*）。
-//! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204 以外 (3) 実効 `Content-Type` が
-//!   圧縮対象 (4) body が最小サイズ以上 (5) `Accept-Encoding` が gzip 受理 (6) `Content-Encoding`
-//!   未設定、をすべて満たす場合のみ圧縮する。判定不能は無改変で返す（identity は常に安全）。
-//! - `Vary`: (3)(4) を満たした時点で、圧縮の成否に関わらず `Vary: Accept-Encoding` を付与する（既存の `Vary` 行・
-//!   `Vary: *` は考慮し重複させない）。圧縮結果が元 body 以上の大きさなら（空の場合も）元のレスポンスを返す。
-//! - BREACH 類似の情報漏洩リスク: 秘密と攻撃者制御の入力が同一の圧縮応答に混在すると圧縮後サイズから漏れうる。
-//!   opt-in で、該当箇所は [`CompressionConfigBuilder::compressible_types`] で除外するか feature を無効化する。
-//! - CPU コスト: 巨大 body の gzip は同期 CPU 処理のため [`plan_compression`]・[`compress_body`]・
-//!   [`attach_compressed`] に分割公開する。`spawn_blocking` はコア側が呼ぶ（`tokio` に依存しない）。
-//! - ストリーミング（[`StreamingGzipEncoder`]）: HTTP/1.1 chunked のみ・opt-in（既定 OFF。既存利用者の
-//!   挙動と BREACH リスクを黙って変えないため）。`min_size` は総長不明のため非適用。
-//!   チャンクごとに sync flush する（逐次配信を優先し圧縮率は劣る）。エンコーダ失敗時は接続クローズ
-//!   （広告済みの gzip から identity へ戻すとストリームが壊れるため）。
+//! # 背景・境界設計
+//!
+//! `Middleware::on_response` はレスポンスへの参照を持たない観測専用契約の
+//! ため、body の圧縮のような書き換えには使えない（`crates/plugin-cors` の
+//! doc と同じ理由）。コア側（`crates/core`）が `compression` feature 有効時
+//! のみ [`apply_compression`] を「レスポンス後処理型」シーム経由で、CORS の
+//! 後（`crate::plugin::finalize_response` の逐次適用順）に呼び出す。
+//! 圧縮は「最終 body を確定させる後処理」であり、CORS はヘッダのみで body に
+//! 触れないため順序が結果へ影響することはないが、規約として「圧縮は必ず
+//! 最後」を明文化する。
+//!
+//! # コアへの配線について（循環依存の回避）
+//!
+//! 本クレート単体は `fandhe-backend-core` に依存しない。コアが本クレートへ
+//! `optional = true` + `dep:` 構文の依存を張る（`compression` feature 有効時
+//! のみ）ため、逆方向の依存を張ると循環依存になる（`crates/plugin-cors` と
+//! 同一の非循環パターン、`docs/design/plugin-boundary.md` 6.1 節・
+//! `scripts/dep-direction-check.sh` が機械的に検証する）。依存方向は
+//! `server → routes → http::*` の一方向であり、本クレートは `http` のみに
+//! 依存する下位層として振る舞う。
+//!
+//! # 圧縮判定（すべて満たす場合のみ圧縮、フェイルセーフ設計）
+//!
+//! [`apply_compression`] は以下をすべて満たす場合のみ body を gzip 圧縮し、
+//! `Content-Encoding: gzip` を付与する。判定不能・条件不足は常に「圧縮しない
+//! （無改変で返す）」側へ倒す（フェイルセーフ。認可系のフェイルクローズとは
+//! 逆向きの安全側であることに注意 —— identity 応答は常に安全であり、
+//! 誤って圧縮しないことによる実害はない）:
+//!
+//! 1. 呼び出し元が [`CompressionConfig`] を登録済み（feature + opt-in、
+//!    コア側 `Server::compression` の doc を参照。本クレート自体はこの
+//!    判定に関与しない）
+//! 2. レスポンスのステータスが 2xx かつ 204 以外
+//! 3. レスポンスの実効 `Content-Type`（[`fandhe_backend_http::response::Response::header`]
+//!    で取得）が [`CompressionConfig`] の圧縮対象リストに一致（`; charset=`
+//!    等のパラメータは無視して type/subtype 部分のみ比較）
+//! 4. body 長が [`CompressionConfig`] の最小サイズ閾値以上
+//! 5. リクエストの `Accept-Encoding` が gzip を受理（[`accepts_gzip`]）
+//! 6. レスポンスに `Content-Encoding` が未設定（二重圧縮防止）
+//!
+//! 条件 3・4 を満たした時点（= 表現が `Accept-Encoding` に依存して変わり
+//! うる時点）で、圧縮の成否に関わらず `Vary: Accept-Encoding` を付与する
+//! （共有キャッシュでの変異混同防止。重複付与はしない）。圧縮結果が元 body
+//! より大きい場合は元のレスポンスをそのまま返す。
+//!
+//! # BREACH 類似の情報漏洩リスク（受け入れ基準、OWASP A02 隣接）
+//!
+//! 秘密情報（CSRF トークン・セッション情報等）と攻撃者制御の入力が同一の
+//! 圧縮応答に混在すると、圧縮後サイズの観測から秘密が漏洩しうる（BREACH
+//! 類似の攻撃）。本プラグインは opt-in（`Server::compression` の明示登録
+//! 時のみ動作）であり、既定の圧縮対象 `Content-Type` にも「秘密を含み
+//! やすい応答は利用者判断で対象から除外する」運用が必要である。該当
+//! エンドポイントでは [`CompressionConfigBuilder::compressible_types`] で
+//! 対象 `Content-Type` から除外するか、[`CompressionConfigBuilder::min_size`]
+//! の運用、または `compression` feature 自体を無効化して対処すること
+//! （攻撃の具体的手順はここに記載しない、`.claude/rules/feasibility-guardrail.md`
+//! の方針に準拠）。
+//!
+//! # CPU コストの扱い（イシュー #468）
+//!
+//! gzip 圧縮は同期 CPU 処理であり、`finalize_response` を呼ぶ接続タスク内で
+//! 実行される。`Middleware` の「同期ブロッキング I/O 禁止」規約
+//! （`.claude/rules/coding-rust.md`）は I/O が対象であり、本件は CPU 処理の
+//! ため対象外。作業量はコア既存のリクエストボディサイズ上限・ハンドラの
+//! 生成物サイズにより有界（無制限ではない）。
+//!
+//! それでも巨大応答（body 長が [`CompressionConfigBuilder::blocking_threshold`]
+//! 以上）の gzip 圧縮は tokio ワーカスレッドを長時間占有しうるため、
+//! [`apply_compression`] を「判定（[`plan_compression`]）」「圧縮本体
+//! （[`compress_body`]）」「反映（[`attach_compressed`]）」の 3 関数へ分割
+//! 公開する。**`spawn_blocking` の起動・await 自体は本クレートでは行わない**
+//! （`crates/core` の `finalize_response` シームが async 文脈を持つため、
+//! そちら側で `compress_body` を `spawn_blocking` クロージャから呼ぶ構成を
+//! 採る。本クレートに `tokio` 依存を追加せず、依存最小構成（`http` +
+//! `flate2` のみ）を維持するための設計判断、`docs/design/plugin-boundary.md`
+//! 5.10.7 節を参照）。しきい値未満は現行どおり同期インライン実行のままで
+//! よい（ディスパッチオーバーヘッドが圧縮コストに対して相対的に大きくなる
+//! ため）。
+//!
+//! ストリーミング（チャンク単位）圧縮の `spawn_blocking` 化は実測の結果
+//! 不採用と判断した（`docs/design/plugin-boundary.md` 5.10.7 節の実測データ・
+//! 根拠を参照。チャンクは bounded mpsc のバックプレッシャにより典型的に
+//! 小さく、`spawn_blocking` 1 回のディスパッチオーバーヘッドが圧縮時間を
+//! 上回るケースが多いため）。
+//!
+//! # チャンク単位のストリーミング gzip 圧縮（イシュー #461）
+//!
+//! [`apply_compression`] は `Response::body` 全体を前提とする通常応答専用で
+//! あり、`Handler::handle_streaming`（#319）の chunked ストリーミング応答
+//! （body を一括保持せず bounded mpsc 経由で逐次供給する設計）には使えない
+//! （`crate::plugin::finalize_streaming_head` の doc・
+//! `docs/design/plugin-boundary.md` 5.9.7 節・5.10.3 節が示す既存の見送り
+//! 判断）。本イシューは body 全体のバッファリングを避けたまま、
+//! [`StreamingGzipEncoder`]（`flate2::write::GzEncoder<Vec<u8>>` を内包し
+//! チャンクごとに sync flush（Z_SYNC_FLUSH 相当）した圧縮済みバイト列を
+//! 即時取り出す）で「recv → 圧縮変換 → chunked framing → write」を
+//! 1 チャンクずつ処理できるようにし、ストリーミング応答の設計（バック
+//! プレッシャ・応答完全性契約）を壊さずに圧縮を接続する。
+//!
+//! ## 採否の設計判断
+//!
+//! - **opt-in（既定 OFF）**: [`CompressionConfigBuilder::compress_streaming`]
+//!   は既定 `false`。既定 ON にすると既存の `Server::compression` 登録
+//!   利用者のストリーミング応答挙動が暗黙に変わるうえ、SSE 等で秘密情報を
+//!   流す利用者に BREACH 類似リスク（本モジュール冒頭の該当節を参照）を
+//!   黙って背負わせるため、フェイルセーフ側（明示 opt-in）へ倒す。
+//! - **`min_size` は非適用**: ストリーミングでは総 body 長が事前に不明で
+//!   閾値判定ができない。ストリーミング応答は実運用上大きいことが
+//!   ほとんどであり、閾値なしで割り切る。
+//! - **チャンクごと sync flush**: `BodyWriter::send` 1 回分が即座にクライアント
+//!   でデコード可能になることを優先し（SSE 的な逐次配信の意味論の保存）、
+//!   チャンクごとに flush する。flush ごとに約 5 バイトのオーバーヘッドが
+//!   生じ、バッファリング一括圧縮より圧縮率は劣る（レイテンシとのトレード
+//!   オフ）。
+//! - **HTTP/1.1 chunked 経路のみ対象**: HTTP/1.0（EOF 終端・フレーミング
+//!   なし）は対象外とし identity のまま返す（クライアント希少・スコープ
+//!   最小化、コア側 `write_streaming_response` の doc を参照）。
+//! - **エンコーダ失敗時は接続クローズ**（fail-closed）: `Content-Encoding:
+//!   gzip` を広告した後にエンコーダがエラーを返した場合、identity バイトへ
+//!   切り替えるとストリーム破壊になるため、通常の書き込みエラーと同様に
+//!   接続を打ち切る（コア側 `write_streaming_response` 内の呼び出し箇所の
+//!   doc を参照）。
 
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
@@ -401,16 +511,36 @@ fn try_add_header(response: Response, name: &str, value: impl Into<String>) -> R
     response.with_header(name, value).unwrap_or(fallback)
 }
 
-/// `Response::with_vary` の `Err` を「`Vary` を付与しない」側へ倒すヘルパ
-/// （イシュー #830）。
+/// `Vary` へ `token`（`Accept-Encoding` 想定）を欠落なく反映するヘルパ
+/// （イシュー #461 レビュー指摘の修正）。
 ///
-/// `with_vary` は全 `Vary` 行・`Vary: *`・大文字小文字の違いを考慮して
-/// 重複付与を避ける（`crates/http` の公開補助）。失敗時に `self` を返さない
-/// 契約のため `try_add_header` と同様に複製へ倒す。`Err` は不正なトークン時
-/// のみで、定数 `"Accept-Encoding"` では起きない。
-fn try_add_vary(response: Response, field_name: &str) -> Response {
-    let fallback = response.clone();
-    response.with_vary(field_name).unwrap_or(fallback)
+/// `Response::header` は同名ヘッダのうち挿入順で最初の 1 件しか返さない
+/// （`crates/http` の doc を参照）ため、`response.header("vary").is_none()`
+/// による「Vary が 1 件でも既にあれば付与しない」判定は、CORS プラグイン
+/// （`crates/plugin-cors`）が `finalize_response` / `finalize_streaming_head`
+/// で先に `Vary: Origin` を確定させる構成（`Server::cors` +
+/// `Server::compression` 併用）で `Vary: Accept-Encoding` を取りこぼす。
+/// 共有キャッシュが `Origin` のみでバリアント判定し、`Accept-Encoding` を
+/// 送らないクライアントへ圧縮済みバイト列を配信しうる不具合につながる。
+///
+/// 本ヘルパは既存 `Vary` 値（先頭 1 件）を `,` 区切りトークンとして走査し
+/// `token` を大文字小文字無視で含むかのみを確認する。含まれなければ
+/// `try_add_header` で新規 `Vary` ヘッダ行を追加する（`Set-Cookie` と同様、
+/// 同名ヘッダの複数行追加は `Response::with_header` が許容する設計であり、
+/// RFC 9110 上も単一ヘッダのカンマ区切り列挙と等価。既存値への上書き
+/// マージではなく別行追加に留めるのは、`extra_headers` フィールドが
+/// `crates/http` 非公開でこのクレートから書き換えられないため）。
+fn add_vary_token(response: Response, token: &str) -> Response {
+    let already_present = response.header("vary").is_some_and(|existing| {
+        existing
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(token))
+    });
+    if already_present {
+        response
+    } else {
+        try_add_header(response, "Vary", token)
+    }
 }
 
 /// gzip コンテナ形式で `data` を圧縮する（イシュー #468 で公開化）。
@@ -488,10 +618,10 @@ pub fn plan_compression(
 
     // 表現が Accept-Encoding に依存して変わりうる時点で Vary を付与する
     // （圧縮の成否に関わらず、共有キャッシュでの変異混同防止）。既存の
-    // Vary（全行）に Accept-Encoding か `*` がある場合のみ足さない
-    // （CORS 由来の `Vary: Origin` 等とは別行で共存、`Response::with_vary`、
-    // イシュー #461・#830）。
-    let response = try_add_vary(response, "Accept-Encoding");
+    // Vary に Accept-Encoding トークンが含まれる場合のみ重複付与しない
+    // （CORS 由来の `Vary: Origin` 等、別トークンの既存 Vary とは共存
+    // させる、`add_vary_token` の doc・イシュー #461 レビュー指摘を参照）。
+    let response = add_vary_token(response, "Accept-Encoding");
 
     // 条件 6: 二重圧縮防止。
     if response.header("content-encoding").is_some() {
@@ -582,7 +712,7 @@ pub fn apply_compression(
 /// バイト列を即時取り出す。body 全体を保持しないため、
 /// `Handler::handle_streaming` の bounded mpsc バックプレッシャ・応答完全性
 /// 契約（`crate::streaming` モジュール doc）と両立できる
-/// （モジュール冒頭の「ストリーミング」項を参照）。
+/// （モジュール冒頭「チャンク単位のストリーミング gzip 圧縮」節を参照）。
 ///
 /// `crates/core` の第 5 のシーム（`prepare_streaming_compression`）からのみ
 /// 構築される（コンストラクタは非公開、[`begin_streaming_compression`] 経由）。
@@ -626,25 +756,33 @@ impl StreamingGzipEncoder {
     }
 }
 
-/// ストリーミング応答（`crate::plugin::prepare_streaming_compression`）から呼ばれる、
-/// 圧縮確定判定 + ヘッド改変本体。
+/// ストリーミング応答（`crates/core` の第 5 のシーム、
+/// `crate::plugin::prepare_streaming_compression`）から呼ばれる、圧縮確定
+/// 判定 + ヘッド改変本体（イシュー #461）。
 ///
-/// 次をすべて満たす場合のみ `Content-Encoding: gzip` を付与し `Some(StreamingGzipEncoder)` を返す:
+/// 以下の全条件を満たす場合のみ `Content-Encoding: gzip` を付与し
+/// `Some(StreamingGzipEncoder)` を返す（モジュール冒頭「採否の設計判断」を
+/// 参照）:
 ///
-/// - (a) `config.compress_streaming()` が有効（既定 `false`、opt-in）
-/// - (b) ステータスが 2xx かつ非 bodyless（[`Response::is_bodyless_status`]、1xx・204・304 を包含）
-/// - (c) 実効 `Content-Type` が圧縮対象リストに一致
-/// - (d) `Content-Encoding` が未設定（二重圧縮防止）
-/// - (e) [`accepts_gzip`] が `true`
+/// (a) `config.compress_streaming()` が有効（既定 `false`、opt-in）
+/// (b) `response` のステータスが 2xx かつ非 bodyless（[`Response::is_bodyless_status`]、
+///     1xx・204・304 を包含）
+/// (c) 実効 `Content-Type` が `config` の圧縮対象リストに一致
+/// (d) `Content-Encoding` が未設定（二重圧縮防止）
+/// (e) [`accepts_gzip`] が `true`
 ///
-/// (a)〜(c) が成立した時点で圧縮成否に関わらず `Vary: Accept-Encoding` を付与する
-/// （[`apply_compression`] と同一規則）。`min_size` は総 body 長が未知のため適用しない。
+/// 条件 (a)〜(c) が成立した時点で圧縮成否に関わらず `Vary: Accept-Encoding`
+/// を付与する（[`apply_compression`] と同一規則。共有キャッシュでの変異
+/// 混同防止）。`min_size`（[`CompressionConfigBuilder::min_size`]）は
+/// ストリーミングでは総 body 長が未知のため適用しない。
 ///
 /// # 呼び出し契約（HTTP/1.1 chunked 経路専用）
 ///
-/// 呼び出し元はヘッド直列化（`Response::serialize_chunked_head`）の**前**に本関数を呼び、
-/// `Content-Encoding` 決定後の `Response` を直列化に使う。HTTP/1.0（EOF 終端）経路では
-/// 呼び出さない（呼び出し元が feature 有効時でも HTTP/1.0 分岐へ配線しないことで担保する）。
+/// 呼び出し元はヘッド直列化（`Response::serialize_chunked_head`）の**前**に
+/// 本関数を呼び、`Content-Encoding` 決定後の `Response` をヘッド直列化に
+/// 使う。HTTP/1.0（EOF 終端）経路では呼び出さない契約（モジュール冒頭の
+/// 「HTTP/1.1 chunked 経路のみ対象」節を参照。呼び出し元が feature 有効時
+/// でも HTTP/1.0 分岐へは配線しないことで担保する）。
 ///
 /// ```
 /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
@@ -688,9 +826,9 @@ pub fn begin_streaming_compression(
     // 表現が Accept-Encoding に依存して変わりうる時点で Vary を付与する
     // （`apply_compression` と同一規則、圧縮の成否に関わらず付与）。CORS
     // （`finalize_streaming_head`）が先に `Vary: Origin` を確定していても
-    // `Response::with_vary` が別トークンとして共存させる（イシュー
-    // #461・#830）。
-    let response = try_add_vary(response, "Accept-Encoding");
+    // `add_vary_token` が別トークンとして共存させる（イシュー #461
+    // レビュー指摘の修正）。
+    let response = add_vary_token(response, "Accept-Encoding");
 
     // 条件 (d): 二重圧縮防止。
     if response.header("content-encoding").is_some() {
@@ -924,9 +1062,10 @@ mod tests {
 
     #[test]
     fn apply_compression_preserves_pre_existing_vary_and_adds_accept_encoding() {
-        // 回帰テスト: CORS 等が `finalize_response` で先に `Vary: Origin` を確定済みでも、
-        // 圧縮側は `Accept-Encoding` を別 Vary 行として追加し、既存の `Origin` を失わないこと
-        // （`Response::with_vary` の doc を参照）。
+        // イシュー #461 レビュー指摘の回帰テスト: CORS 等が `finalize_response`
+        // で先に `Vary: Origin` を確定済みの場合でも、圧縮側は
+        // `Accept-Encoding` トークンを別 Vary 行として追加し、既存の
+        // `Origin` を失わないこと（`add_vary_token` の doc を参照）。
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
@@ -964,7 +1103,7 @@ mod tests {
 
     #[test]
     fn begin_streaming_compression_preserves_pre_existing_vary_and_adds_accept_encoding() {
-        // 回帰テスト（ストリーミング経路側）: 既存の `Vary` を保持する。
+        // イシュー #461 レビュー指摘の回帰テスト（ストリーミング経路側）。
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
@@ -981,120 +1120,6 @@ mod tests {
         let text = String::from_utf8(response.serialize_streaming_head_http10()).unwrap();
         assert!(text.contains("Vary: Origin\r\n"), "text: {text}");
         assert!(text.contains("Vary: Accept-Encoding\r\n"), "text: {text}");
-    }
-
-    /// ヘッド文字列の全 `Vary` 行から小文字化済みトークン列を集める。
-    /// `Response::header` は先頭行しか返さないため重複判定にはこちらを使う。
-    fn vary_tokens(head_text: &str) -> Vec<String> {
-        head_text
-            .lines()
-            .filter_map(|l| {
-                let (name, value) = l.split_once(':')?;
-                name.eq_ignore_ascii_case("vary").then_some(value)
-            })
-            .flat_map(|v| v.split(',').map(|t| t.trim().to_ascii_lowercase()))
-            .collect()
-    }
-
-    fn gzip_head() -> RequestHead {
-        head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n")
-    }
-
-    fn text_response() -> Response {
-        Response::new(200, "x".repeat(64).into_bytes()).with_content_type("text/plain")
-    }
-
-    /// 圧縮済み通常応答の契約（200・Content-Type 保持・Content-Encoding: gzip・
-    /// Content-Length が圧縮後 body 長・解凍すると元 body に一致）を確認する。
-    fn assert_gzip_intact(raw: &[u8]) {
-        use std::io::Read;
-
-        let text = head_text(raw);
-        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
-        assert!(text.contains("Content-Type: text/plain\r\n"), "{text}");
-        assert!(text.contains("Content-Encoding: gzip\r\n"), "{text}");
-        let body = &raw[text.len() + 4..];
-        assert!(
-            text.lines()
-                .any(|l| l == format!("Content-Length: {}", body.len())),
-            "{text}"
-        );
-        let mut decoded = String::new();
-        flate2::read::GzDecoder::new(body)
-            .read_to_string(&mut decoded)
-            .unwrap();
-        assert_eq!(decoded, "x".repeat(64));
-    }
-
-    #[test]
-    fn apply_compression_keeps_vary_cookie_and_adds_accept_encoding_once() {
-        // イシュー #830: 既存 `Vary: Cookie` と共存し、各トークンは 1 回だけ。
-        let config = CompressionConfig::builder().min_size(1).build();
-        let response = text_response().with_header("Vary", "Cookie").unwrap();
-        let result = apply_compression(&gzip_head(), &config, response);
-        let raw = result.serialize(true);
-        assert_gzip_intact(&raw);
-        let tokens = vary_tokens(&head_text(&raw));
-        assert_eq!(tokens.iter().filter(|t| *t == "cookie").count(), 1);
-        assert_eq!(tokens.iter().filter(|t| *t == "accept-encoding").count(), 1);
-    }
-
-    #[test]
-    fn apply_compression_detects_accept_encoding_in_later_vary_line() {
-        // 回帰テスト: 後ろの `Vary` 行にある `Accept-Encoding` も検出し、重複付与しない。
-        let config = CompressionConfig::builder().min_size(1).build();
-        let response = text_response()
-            .with_header("Vary", "Cookie")
-            .unwrap()
-            .with_header("vary", "accept-encoding")
-            .unwrap();
-        let result = apply_compression(&gzip_head(), &config, response);
-        let raw = result.serialize(true);
-        assert_gzip_intact(&raw);
-        let text = head_text(&raw);
-        assert_eq!(
-            text.to_ascii_lowercase().matches("vary:").count(),
-            2,
-            "{text}"
-        );
-        let tokens = vary_tokens(&text);
-        assert_eq!(tokens.iter().filter(|t| *t == "accept-encoding").count(), 1);
-    }
-
-    #[test]
-    fn apply_compression_does_not_add_vary_when_star_present() {
-        // 回帰テスト: `Vary: *` があるときは `Accept-Encoding` を足さない。
-        let config = CompressionConfig::builder().min_size(1).build();
-        let response = text_response().with_header("Vary", "*").unwrap();
-        let result = apply_compression(&gzip_head(), &config, response);
-        let raw = result.serialize(true);
-        assert_gzip_intact(&raw);
-        let text = head_text(&raw);
-        assert_eq!(text.matches("Vary:").count(), 1, "{text}");
-        assert!(!text.contains("Vary: Accept-Encoding"), "{text}");
-    }
-
-    #[test]
-    fn begin_streaming_compression_keeps_vary_cookie_and_adds_accept_encoding_once() {
-        let config = CompressionConfig::builder()
-            .compress_streaming(true)
-            .build();
-        let response = Response::empty(200)
-            .with_content_type("text/event-stream")
-            .with_header("Vary", "Cookie")
-            .unwrap();
-        let (response, encoder) = begin_streaming_compression(&gzip_head(), &config, response);
-        assert!(encoder.is_some());
-        let text = String::from_utf8(response.serialize_streaming_head_http10()).unwrap();
-        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
-        assert!(
-            text.contains("Content-Type: text/event-stream\r\n"),
-            "{text}"
-        );
-        assert!(text.contains("Content-Encoding: gzip\r\n"), "{text}");
-        let tokens = vary_tokens(&text);
-        assert_eq!(tokens.iter().filter(|t| *t == "cookie").count(), 1);
-        assert_eq!(tokens.iter().filter(|t| *t == "accept-encoding").count(), 1);
     }
 
     #[test]

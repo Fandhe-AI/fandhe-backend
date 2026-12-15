@@ -44,30 +44,52 @@ impl TracingLayer {
         }
     }
 
-    /// レスポンス送出後にコアの `Middleware::on_response` から呼ばれる記録エントリポイント。
+    /// レスポンス送出後にコアの `Middleware::on_response` から呼ばれる記録エントリ
+    /// ポイント。
     ///
-    /// 応答時の 1 イベントに集約し、span は作らない（subscriber コールバック数を減らすため）。
-    /// サンプリング対象外（[`Sampler::should_sample`] が `false`）なら即座に返り、`tracing`
-    /// マクロ呼び出し自体を避けて有効化コストをサンプリング間隔に応じて按分する。
+    /// サンプリング対象外（[`Sampler::should_sample`] が `false`）の場合は何もせず
+    /// 即座に返る（`tracing` マクロ呼び出し自体を避けることで、有効化コストを
+    /// サンプリング間隔に応じて按分する。PoC-10 の「非同期 I/O 化だけでは不十分」
+    /// という知見に対する最小限の対策）。
     ///
-    /// 記録するのは method・path・elapsed_ms の 3 フィールドだけで、ヘッダ値・ボディ・
-    /// クエリ文字列は一切記録しない（`.claude/rules/security.md` のログインジェクション・PII 観点）。
-    /// `RequestHead` の `Display` / `Debug` を経由せず構造化フィールドとして値を直接渡すため、
+    /// 記録内容は method・path・elapsed_ms の 3 フィールドに限定する
+    /// （`.claude/rules/security.md` のログインジェクション・PII 観点。ヘッダ値・
+    /// ボディ・クエリ文字列は一切記録しない）。`RequestHead` の `Display` /
+    /// `Debug` を経由せず、`tracing` の構造化フィールドとして値を直接渡すため、
     /// 制御文字混入によるログフォーマット崩壊のリスクがない。
     ///
-    /// `RequestHead::target` はクエリ文字列（`?` 以降。例: `/login?token=SECRET`）を含みうる。
-    /// トークン・API キー等の機密情報が乗ることが多いため、`path` として記録する前に `?` 以降を
-    /// 必ず除去する。
+    /// `fandhe_backend_http::request::RequestHead::target` は HTTP リクエストラインの
+    /// request-target をそのまま保持しており、クエリ文字列（`?` 以降）を含みうる
+    /// （例: `/login?token=SECRET`）。クエリ文字列にはトークン・API キー等の機密情報
+    /// が乗ることが多いため、`path` フィールドとして記録する前に `?` 以降を必ず
+    /// 除去する（レビュー指摘対応。「クエリ文字列は一切記録しない」という本 doc
+    /// comment・`crate` doc の契約を実コードで担保する）。
     ///
-    /// 判定順序: ① クエリ文字列除去 → ② `exclude_paths` 完全一致照合 → ③ [`Sampler::should_sample`]。
-    /// 除外照合をサンプラーより前に置くのは、高頻度パス（ヘルスチェック等）で `AtomicU64` の
-    /// `fetch_add` を発生させずコストを文字列比較のみに抑え、サンプリング周期の消費による他パスの
-    /// 記録密度の歪みを防ぐため。クエリ除去を照合より前に置くのは、`/health?probe=1` も除外対象に
-    /// するため（[`TracingConfig::exclude_paths`] の契約）。
+    /// 記録は応答時の 1 イベントに統合する（TASK-10.2 / #57）。
+    ///
+    /// PoC-10 代表構成と同粒度だった旧実装（span 1 つ + 受理・応答の 2 イベント）
+    /// は、採択 1 件あたり subscriber コールバックが 4 回（`on_new_span` +
+    /// enter/exit + イベント 2 件）発生していた。span 自体を廃止し単一イベントへ
+    /// 落とすことで 1 コールバックに削減し、TASK-10.4（性能再検証）の前提となる
+    /// 記録コスト削減を図る。旧 span に載せていた method・path はイベントの
+    /// 構造化フィールドへ移すため、統合による情報欠落はない（"request accepted"
+    /// イベントは固有フィールドを持たず、統合による情報損失は実質ゼロ）。
+    ///
+    /// 判定順序（TASK-10.3 / #58）: ① クエリ文字列除去 → ② `exclude_paths`
+    /// 完全一致照合 → ③ [`Sampler::should_sample`]。除外照合をサンプラー判定
+    /// より前に置くのは、(a) ヘルスチェック等の高頻度パスで `AtomicU64`
+    /// カウンタの `fetch_add` すら発生させずコストを文字列比較のみに抑える
+    /// ため、(b) 高頻度パスがサンプリング周期を消費して他パスの記録密度を
+    /// 歪めるのを防ぐため。クエリ除去を照合より前に置くのは、
+    /// `/health?probe=1` のようなクエリ付きリクエストも除外対象にするため
+    /// （「クエリ文字列除去後のパスと照合する」という [`TracingConfig::exclude_paths`]
+    /// の契約）。
     pub fn record_response(&self, head: &RequestHead, elapsed: Duration) {
         // クエリ文字列（機密情報を含みうる）を除いた path 部分のみを以降で使う。
-        let target = head.target();
-        let path = target.split_once('?').map_or(target, |(path, _query)| path);
+        let path = head
+            .target
+            .split_once('?')
+            .map_or(head.target.as_str(), |(path, _query)| path);
 
         // 除外対象パスはサンプラーのカウンタを消費する前に即座に return する
         // （本メソッドの doc「判定順序」を参照）。
@@ -80,7 +102,7 @@ impl TracingLayer {
         }
 
         tracing::info!(
-            method = %head.method(),
+            method = %head.method,
             path = %path,
             elapsed_ms = elapsed.as_secs_f64() * 1000.0,
             "request completed"
@@ -200,7 +222,7 @@ mod tests {
         assert_eq!(span_count.load(Ordering::Relaxed), 0);
     }
 
-    /// 回帰テスト: クエリ文字列（機密情報を含みうる）が
+    /// レビュー指摘（High）対応の回帰テスト: クエリ文字列（機密情報を含みうる）が
     /// `path` フィールドに記録されないことを検証する。`?` 以降が確実に除去され、
     /// `lib.rs` / 本ファイルの「クエリ文字列は一切記録しない」契約が実コードで
     /// 担保されていることを保証する。
@@ -217,7 +239,7 @@ mod tests {
             ParseOutcome::Complete { head, .. } => head,
             other => panic!("unexpected outcome: {other:?}"),
         };
-        assert_eq!(head.target(), "/login?token=SECRET123&user=alice");
+        assert_eq!(head.target, "/login?token=SECRET123&user=alice");
 
         subscriber::with_default(subscriber, || {
             layer.record_response(&head, Duration::from_millis(1));

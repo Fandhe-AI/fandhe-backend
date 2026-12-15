@@ -1,23 +1,15 @@
 //! HTTP/1.1 リクエストライン・ヘッダの sans-IO パーサ。
 //!
-//! [`parse_request_head`] はソケット I/O を持たない純関数（`&[u8]` → 構造体）。ソケット読み取り
-//! ループと責務を分離でき、I/O なしでそのまま fuzz・doc test・単体テストに供せる。
+//! [`parse_request_head`] はソケット I/O を一切持たない純関数（`&[u8]` → 構造体）
+//! として実装する。理由は 3 つ:
+//! 1. ソケット読み取りループ（TASK-1.3-2 / #67）と責務を分離できる
+//! 2. I/O なしでそのまま fuzz（TASK-15.3 / #51）に供せる
+//! 3. doc test・単体テストが書きやすく AI ファースト保守性に適う
 //!
-//! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の意味解釈は
-//! 本モジュールの責務外。`headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、
-//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる。
-//!
-//! [`RequestHead`] はヒープアロケーションをヘッダ本数 N に依存しない定数個へ抑えるため、
-//! ヘッド部を 1 個の所有バッファ（`Box<str>`）へコピーし、method / target / 各ヘッダ名・値は
-//! そのバッファへの `Range<usize>` として保持する（設計は
-//! `docs/design/zero-copy-request-head.md` の案 B。ライフタイムパラメータは持ち込まない）。
-//! フィールドは非公開で、[`RequestHead::method`] / [`RequestHead::target`] のアクセサ経由
-//! でのみ `&str` を取得させる。
-
-use std::ops::Range;
-use std::sync::LazyLock;
-
-use crate::extensions::RequestExtensions;
+//! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の
+//! 意味解釈は本モジュールの責務外（TASK-1.3-2 / #67 が担う）。本モジュールは
+//! `headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、#67 が
+//! 重複 `Content-Length` 等の意味検証をできる構造にとどめる。
 
 /// リクエストヘッド（リクエストライン + ヘッダ + 空行）として許容するバイト数上限。
 ///
@@ -46,121 +38,22 @@ pub enum HttpVersion {
 
 /// パース済みリクエストヘッド（body は含まない）。
 ///
-/// body の読み取りは呼び出し元（ソケット I/O 層）の責務。
-///
-/// # 内部表現
-///
-/// `method` / `target` / 各ヘッダ名・値は個別の `String` ではなく、ヘッド部全体を 1 回だけ
-/// コピーした所有バッファ `buf`（`Box<str>`、構築時に UTF-8 検証済み）への `Range<usize>` として
-/// 保持する。1 リクエストあたりの追加ヒープアロケーションは `buf` 1 + `headers`（`Vec`）1 の
-/// **ヘッダ本数 N に依存しない定数個**になる。
-///
-/// `Range` の境界はすべて UTF-8 文字境界であることをパース時の不変条件とする（区切りバイト
-/// （SP・`:`・OWS・`\r\n`）は ASCII で UTF-8 継続バイト `0x80..=0xBF` と重ならないため、
-/// マルチバイト文字の途中を切らない）。
-///
-/// `method` / `target` は非公開で、[`RequestHead::method`] / [`RequestHead::target`] 経由でのみ
-/// `&str` を取得させる。ヘッダも非公開で出現順を保ち、[`RequestHead::header`] /
-/// [`RequestHead::headers`] 経由でのみアクセスさせる。`version` は `Copy` 型のため `pub`。
-#[derive(Debug, Clone)]
+/// body の読み取りは呼び出し元（ソケット I/O 層、TASK-1.3-2 / #67）の責務。
+/// ヘッダは出現順を保持したまま保持し、[`RequestHead::header`] /
+/// [`RequestHead::headers`] 経由でのみアクセスさせる（フィールドは非公開）。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestHead {
-    /// ヘッド部（リクエストライン + ヘッダ、末尾の空行 `\r\n\r\n` を含まない）の
-    /// 所有コピー。構築時に UTF-8 として検証済み。以下の各 `Range` はすべて
-    /// この文字列のバイトオフセットを指す。
-    buf: Box<str>,
-    /// `buf` 中の method の範囲（RFC 9110 tchar のみで構成される token として検証済み）。
-    method: Range<usize>,
-    /// `buf` 中の request-target の範囲（SP・制御文字を含まないことを検証済み）。
-    target: Range<usize>,
+    /// リクエストメソッド（RFC 9110 tchar のみで構成される token として検証済み）。
+    pub method: String,
+    /// request-target（SP・制御文字を含まないことを検証済み）。
+    pub target: String,
     /// リクエストバージョン（HTTP/1.0 または HTTP/1.1 のみ）。
     pub version: HttpVersion,
-    /// 出現順を保持したヘッダ列（`buf` 中の (名前, 値) の範囲。名前は大小文字を
-    /// 区別せず比較する契約）。
-    headers: Vec<(Range<usize>, Range<usize>)>,
-    /// `RequestGate` が入れたリクエスト単位の値（イシュー #924）。パーサは常に
-    /// 空で構築する。`PartialEq` の比較対象には含めない。
-    extensions: RequestExtensions,
+    /// 出現順を保持したヘッダ列（名前は大小文字を区別せず比較する契約）。
+    headers: Vec<(String, String)>,
 }
 
 impl RequestHead {
-    /// ゲートがこのリクエスト用に入れた値の拡張領域を返す（イシュー #924）。
-    ///
-    /// パーサが構築した直後は常に空で、コアが全ゲート通過後にのみ値を移す。
-    /// 後段（ハンドラ等）は `&RequestHead` しか持たないため読み取り専用になる。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
-    ///
-    /// let ParseOutcome::Complete { head, .. } =
-    ///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
-    /// else { unreachable!() };
-    /// assert!(head.extensions().is_empty());
-    /// ```
-    #[must_use]
-    pub fn extensions(&self) -> &RequestExtensions {
-        &self.extensions
-    }
-
-    /// 拡張領域への可変参照を返す。
-    ///
-    /// 本番経路で書き込むのはコアだけ（全ゲート通過後に器を移す）。`&RequestHead`
-    /// しか受け取らない後段は書けない。ハンドラの単体テストで値を仕込む用途にも使う。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
-    ///
-    /// let ParseOutcome::Complete { mut head, .. } =
-    ///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
-    /// else { unreachable!() };
-    /// head.extensions_mut().insert(42_u32).unwrap();
-    /// assert_eq!(head.extensions().get::<u32>(), Some(&42));
-    /// ```
-    pub fn extensions_mut(&mut self) -> &mut RequestExtensions {
-        &mut self.extensions
-    }
-
-    /// リクエストメソッドを返す（RFC 9110 tchar のみで構成される token として検証済み）。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_http::request::parse_request_head;
-    ///
-    /// let buf = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
-    /// let outcome = parse_request_head(buf).unwrap();
-    /// let head = match outcome {
-    ///     fandhe_backend_http::request::ParseOutcome::Complete { head, .. } => head,
-    ///     _ => unreachable!(),
-    /// };
-    /// assert_eq!(head.method(), "GET");
-    /// ```
-    pub fn method(&self) -> &str {
-        &self.buf[self.method.clone()]
-    }
-
-    /// request-target を返す（SP・制御文字を含まないことを検証済み、無正規化・非デコード）。
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use fandhe_backend_http::request::parse_request_head;
-    ///
-    /// let buf = b"GET /items HTTP/1.1\r\nHost: example.com\r\n\r\n";
-    /// let outcome = parse_request_head(buf).unwrap();
-    /// let head = match outcome {
-    ///     fandhe_backend_http::request::ParseOutcome::Complete { head, .. } => head,
-    ///     _ => unreachable!(),
-    /// };
-    /// assert_eq!(head.target(), "/items");
-    /// ```
-    pub fn target(&self) -> &str {
-        &self.buf[self.target.clone()]
-    }
-
     /// 大文字小文字を無視して先頭一致するヘッダ値を取得する。
     ///
     /// 同名ヘッダが複数存在する場合は最初の 1 件のみを返す。全件が必要な
@@ -185,8 +78,8 @@ impl RequestHead {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
-            .find(|(k, _)| self.buf[k.clone()].eq_ignore_ascii_case(name))
-            .map(|(_, v)| &self.buf[v.clone()])
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// 全ヘッダを出現順に走査するイテレータを返す。
@@ -209,9 +102,7 @@ impl RequestHead {
     /// assert_eq!(all, vec![("X-A", "1"), ("X-B", "2"), ("X-A", "3")]);
     /// ```
     pub fn headers(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.headers
-            .iter()
-            .map(move |(k, v)| (&self.buf[k.clone()], &self.buf[v.clone()]))
+        self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// `target` からクエリ文字列を除いたパス部分を返す。
@@ -242,10 +133,9 @@ impl RequestHead {
     /// assert_eq!(head.query(), Some("q=x&limit=10"));
     /// ```
     pub fn path(&self) -> &str {
-        let target = self.target();
-        match target.split_once('?') {
+        match self.target.split_once('?') {
             Some((path, _)) => path,
-            None => target,
+            None => self.target.as_str(),
         }
     }
 
@@ -270,18 +160,28 @@ impl RequestHead {
     /// assert_eq!(head.query(), None);
     /// ```
     pub fn query(&self) -> Option<&str> {
-        self.target().split_once('?').map(|(_, query)| query)
+        self.target.split_once('?').map(|(_, query)| query)
     }
 
-    /// 全 `Cookie` ヘッダ（大小文字無視）を出現順に結合し、cookie-pair の列へ分解する。
+    /// 全 `Cookie` ヘッダ（大小文字無視）を出現順に結合し、cookie-pair の列へ
+    /// 分解する。
     ///
-    /// 複数ヘッダは `"; "` で結合してから分解した場合と同一の結果を返す（RFC 6265bis の想定）。
+    /// RFC 6265 は UA に単一 `Cookie` ヘッダ送出を求めるが、複数到達時は
+    /// `"; "` で結合してから分解した場合と同一の結果を返す仕様とする
+    /// （RFC 6265bis の想定に整合、イシュー #309 受け入れ条件 2）。
     ///
-    /// - 上限: `MAX_COOKIE_COUNT` / `MAX_COOKIE_STRING_BYTES`（[`crate::cookie`]）は**複数ヘッダの
-    ///   累積値**へ適用する（分割送信で迂回させない。fail-closed、`.claude/rules/security.md`）
-    /// - ヘッダ無し: 空の `Vec`（未送信は構文違反ではなく、`parse_cookie_header` の空文字列エラーとは別）
-    /// - 不正な cookie-pair: スキップせず [`crate::cookie::CookieError::InvalidCookiePair`]
-    ///   （fail-closed。[`crate::cookie`] モジュール doc の「読み取り側」節を参照）
+    /// [`crate::cookie::MAX_COOKIE_COUNT`] / [`crate::cookie::MAX_COOKIE_STRING_BYTES`]
+    /// の 2 上限は**複数ヘッダに跨る累積値**へ適用する。ヘッダを分割して
+    /// 送ることで上限を迂回できてしまう抜け道を防ぐため（fail-closed、
+    /// `.claude/rules/security.md`）。
+    ///
+    /// `Cookie` ヘッダが 1 本も無い場合は空の `Vec` を返す（エラーにしない。
+    /// 未送信は構文違反ではないため [`crate::cookie::parse_cookie_header`]
+    /// の「空文字列はエラー」契約とは区別する）。
+    ///
+    /// 不正な cookie-pair を含む場合は明示スキップではなく
+    /// [`crate::cookie::CookieError::InvalidCookiePair`] を返す（fail-closed。
+    /// [`crate::cookie`] モジュール doc の「不正組の扱い」節を参照）。
     ///
     /// # Examples
     ///
@@ -339,7 +239,7 @@ impl RequestHead {
         // 文字列を連結すると戻り値の借用元がこの関数のローカル変数になり
         // `&self` ライフタイムへ結び付けられなくなる（借用エラー）。
         // そこで連結済みバイト長・組数のみを計算して累積上限を検証し
-        // （迂回防止、`crate::cookie` モジュール doc「読み取り側」節）、
+        // （迂回防止、`crate::cookie` モジュール doc「DoS 耐性」節）、
         // 各ヘッダは個別に `crate::cookie::parse_cookie_pair` へ通す。
         // pair は `;` 区切りセグメント単位で完結し境界を跨がないため、
         // 個別ヘッダ処理と一括連結処理の結果は同一になる。
@@ -361,24 +261,6 @@ impl RequestHead {
             .collect()
     }
 }
-
-/// 意味的等価性で比較する（`derive` は使わない）。
-///
-/// `buf` は OWS（ヘッダ値前後の SP/HTAB）の量が違うだけでバイト列が不一致になりうる
-/// （`trim_ows` 適用後の値は等価）。`derive(PartialEq)` で `buf` を直接比較すると意味的に
-/// 等価なヘッドが不等と判定されるため、[`RequestHead::method`]・[`RequestHead::target`]・
-/// `version`・[`RequestHead::headers`] のアクセサ経由で、内部表現に関わらず値の等価性のみを
-/// 判定する。ワイヤ上の値ではない [`RequestHead::extensions`] は比較対象に含めない。
-impl PartialEq for RequestHead {
-    fn eq(&self, other: &Self) -> bool {
-        self.method() == other.method()
-            && self.target() == other.target()
-            && self.version == other.version
-            && self.headers().eq(other.headers())
-    }
-}
-
-impl Eq for RequestHead {}
 
 /// [`parse_request_head`] の成功時の結果。
 #[derive(Debug, PartialEq, Eq)]
@@ -452,8 +334,8 @@ impl std::error::Error for ParseError {}
 /// let buf = b"POST /items HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nbody";
 /// match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, consumed } => {
-///         assert_eq!(head.method(), "POST");
-///         assert_eq!(head.target(), "/items");
+///         assert_eq!(head.method, "POST");
+///         assert_eq!(head.target, "/items");
 ///         assert_eq!(head.version, HttpVersion::Http11);
 ///         // "body" はヘッダ終端より後ろにあるため consumed に含まれない。
 ///         assert_eq!(&buf[consumed..], b"body");
@@ -462,15 +344,9 @@ impl std::error::Error for ParseError {}
 /// }
 /// ```
 pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
-    parse_head_impl(buf, true)
-}
-
-/// [`parse_request_head`] の本体。`use_bulk_utf8` が `false` のときは常に span 単位の
-/// UTF-8 検証経路を通る（差分テストの参照実装。本番は `true`）。
-fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, ParseError> {
     const TERMINATOR: &[u8] = b"\r\n\r\n";
 
-    let terminator_pos = TERMINATOR_FINDER.find(buf);
+    let terminator_pos = find_subslice(buf, TERMINATOR);
 
     let header_end = match terminator_pos {
         Some(pos) => {
@@ -489,74 +365,24 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     };
 
     let header_section = &buf[..header_end];
-    // ヘッド部全体を 1 回だけ UTF-8 検証する。通れば、区切り（SP・`:`・OWS・`\r\n`）が
-    // すべて ASCII のため各 span も有効な UTF-8 で、span ごとの検証は不要。失敗時は
-    // span 単位の検証経路でエラーの種別と優先順位を従来どおり決める。
-    let validated: Option<&str> = if use_bulk_utf8 {
-        std::str::from_utf8(header_section).ok()
-    } else {
-        None
-    };
-    let spans_checked = validated.is_some();
     let mut lines = split_by_crlf(header_section);
 
-    // リクエストライン・ヘッダ行の解析は `header_section` 内のバイトオフセット
-    // （= 後で構築する `RequestHead::buf` 内のオフセットと一致）を `Range` で
-    // 返す。各行パーサは行の先頭を 0 とした相対 `Range` を返すため、
-    // `shift_range` で行の絶対開始位置を加算して `header_section` 全体基準へ
-    // 揃える（イシュー #591。`buf` は `header_section` をそのままコピーする
-    // ため、この絶対オフセットがそのまま `RequestHead` の Range になる）。
-    let request_line_range = lines.next().ok_or(ParseError::InvalidRequestLine)?;
-    let request_line = &header_section[request_line_range.clone()];
-    let (method_rel, target_rel, version) = parse_request_line(request_line, spans_checked)?;
-    let method = shift_range(&method_rel, request_line_range.start);
-    let target = shift_range(&target_rel, request_line_range.start);
+    let request_line = lines.next().ok_or(ParseError::InvalidRequestLine)?;
+    let (method, target, version) = parse_request_line(request_line)?;
 
-    // ヘッダ本数は「ヘッド部全体の `\r\n` 出現数」と一致する（リクエストライン
-    // ～最初のヘッダの間・各ヘッダ間の区切りが 1 個ずつ、末尾ヘッダの後ろに
-    // 区切りは無い（`header_section` は終端の空行を含まない）ため）。事前に
-    // 数えて `Vec::with_capacity` することで、ヘッダ本数 N に応じた再確保を
-    // 排除し alloc 回数を定数化する（設計文書 5.1 節の実測根拠）。
-    //
-    // `header_count` は最大 16 KiB の未信頼なヘッダ部に含まれる `\r\n` を
-    // 単純カウントした値であり、`MAX_HEADER_COUNT` 検査（下のループ内）より
-    // 前に確保処理へ渡すと、多数の空行等を送るだけで上限 100 件を大きく超える
-    // 容量を検査前に確保できてしまう（並行接続によるメモリ枯渇 DoS の増幅）。
-    // `MAX_HEADER_COUNT` で上限クランプしてから確保することで、最終的に `TooManyHeaders` として
-    // 拒否されるリクエストでも確保量を定数上限内に抑える（fail-closed、[[security]]）。
-    let header_count = CRLF_FINDER.find_iter(header_section).count();
-    let capacity = header_count.min(MAX_HEADER_COUNT);
-    let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
-    for line_range in lines {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for line in lines {
         if headers.len() >= MAX_HEADER_COUNT {
             return Err(ParseError::TooManyHeaders);
         }
-        let line = &header_section[line_range.clone()];
-        let (name_rel, value_rel) = parse_header_line(line, spans_checked)?;
-        headers.push((
-            shift_range(&name_rel, line_range.start),
-            shift_range(&value_rel, line_range.start),
-        ));
+        headers.push(parse_header_line(line)?);
     }
 
-    // ヘッド部全体を 1 回だけコピーして所有バッファ化する。一括検証に失敗した
-    // 経路では span 検証を通過していても `Err` を返す（`.expect()` を避けた
-    // フェイルクローズ、設計文書 6.3 節）。
-    let buf: Box<str> = match validated {
-        Some(s) => Box::from(s),
-        None => match std::str::from_utf8(header_section) {
-            Ok(s) => Box::from(s),
-            Err(_) => return Err(ParseError::InvalidHeader),
-        },
-    };
-
     let head = RequestHead {
-        buf,
         method,
         target,
         version,
         headers,
-        extensions: RequestExtensions::new(),
     };
     Ok(ParseOutcome::Complete {
         head,
@@ -564,83 +390,63 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     })
 }
 
-/// `range` の開始・終了双方に `offset` を加算した `Range` を返す。
-///
-/// 各行パーサ（[`parse_request_line`] / [`parse_header_line`]）が返す
-/// span はその行の先頭を 0 とした相対オフセットのため、[`parse_request_head`]
-/// が行の絶対開始位置（`header_section` 基準）を加算して揃える。
-fn shift_range(range: &Range<usize>, offset: usize) -> Range<usize> {
-    (range.start + offset)..(range.end + offset)
-}
-
-/// ヘッド終端 `\r\n\r\n` の探索器。リクエストごとの構築を避けるため 1 回だけ作る。
-static TERMINATOR_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
-    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n\r\n"));
-
-/// ヘッダ行区切り `\r\n` の探索器（行分割とヘッダ本数の事前算出で共有）。
-/// 探索は `memmem` のため最悪でも O(haystack) で、状態を持たず入力に依存しない。
-static CRLF_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
-    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n"));
-
 /// `haystack` 中で `needle` が最初に現れる位置を返す（見つからなければ `None`）。
 ///
-/// 本番経路は静的な探索器（[`TERMINATOR_FINDER`] / [`CRLF_FINDER`]）を使う。これは
-/// 探索器を都度構築する `memmem::find` の挙動を参照実装と突き合わせるテスト用。
-#[cfg(test)]
+/// 正規表現やバックトラックを伴わない単純な線形走査であり、病的入力による
+/// 計算量爆発（ReDoS 相当）を起こさない。
 pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
-    memchr::memmem::find(haystack, needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
-/// ヘッダ部（末尾の空行を含まない）を `\r\n` 区切りで分割し、各行の
-/// `section` 内 `Range<usize>` を返すイテレータを返す。
+/// ヘッダ部（末尾の空行を含まない）を `\r\n` 区切りで分割するイテレータを返す。
 ///
 /// 分割はリテラル `\r\n` の出現位置でのみ行う。bare LF・bare CR はどの区切り
 /// にも一致しないため区切られずセグメント内に残り、後続の tchar / 制御文字
 /// 検証（[`parse_request_line`] / [`parse_header_line`]）で拒否される。これに
 /// より obs-fold（継続行）も、先頭が SP/HTAB で始まる非 token セグメントとして
 /// 自然に拒否される。
-///
-/// スライス（`&[u8]`）ではなく `Range<usize>` を返す。呼び出し元（[`parse_request_head`]）が
-/// `header_section` 内の絶対オフセットとしてそのまま `RequestHead::buf` の `Range` に転用する。
-fn split_by_crlf(section: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+fn split_by_crlf(section: &[u8]) -> impl Iterator<Item = &[u8]> {
     CrlfSplit {
-        section,
-        pos: Some(0),
+        rest: Some(section),
     }
 }
 
-/// [`split_by_crlf`] の内部イテレータ実装。オフセット追跡型（`section` 自体は
-/// 縮小せず、走査開始位置 `pos` のみを進める）。
+/// [`split_by_crlf`] の内部イテレータ実装。
 struct CrlfSplit<'a> {
-    section: &'a [u8],
-    pos: Option<usize>,
+    rest: Option<&'a [u8]>,
 }
 
-impl Iterator for CrlfSplit<'_> {
-    type Item = Range<usize>;
+impl<'a> Iterator for CrlfSplit<'a> {
+    type Item = &'a [u8];
 
     fn next(&mut self) -> Option<Self::Item> {
-        let start = self.pos?;
-        let rest = &self.section[start..];
-        match CRLF_FINDER.find(rest) {
-            Some(rel_pos) => {
-                let end = start + rel_pos;
-                self.pos = Some(end + 2);
-                Some(start..end)
+        let rest = self.rest?;
+        match find_subslice(rest, b"\r\n") {
+            Some(pos) => {
+                let (line, tail) = (&rest[..pos], &rest[pos + 2..]);
+                self.rest = Some(tail);
+                Some(line)
             }
             None => {
-                self.pos = None;
-                Some(start..self.section.len())
+                self.rest = None;
+                Some(rest)
             }
         }
     }
 }
 
-/// tchar 判定の定義（表 [`TCHAR_TABLE`] の生成元）。
-const fn tchar_slow(b: u8) -> bool {
+/// RFC 9110 の tchar（token 構成文字）判定。
+///
+/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
+/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
+/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
+/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
+pub(crate) fn is_tchar(b: u8) -> bool {
     matches!(
         b,
         b'!' | b'#'
@@ -660,27 +466,6 @@ const fn tchar_slow(b: u8) -> bool {
     ) || b.is_ascii_alphanumeric()
 }
 
-/// `tchar_slow` を全 256 値で評価した表（const 評価）。
-static TCHAR_TABLE: [bool; 256] = {
-    let mut t = [false; 256];
-    let mut i = 0;
-    while i < 256 {
-        t[i] = tchar_slow(i as u8);
-        i += 1;
-    }
-    t
-};
-
-/// RFC 9110 の tchar（token 構成文字）判定。
-///
-/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
-/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
-/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
-/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
-pub(crate) fn is_tchar(b: u8) -> bool {
-    TCHAR_TABLE[b as usize]
-}
-
 /// 制御文字（DoS・インジェクション対策で拒否する対象）判定。
 ///
 /// `allow_htab` が `true` の場合のみ HTAB（0x09）を許容する
@@ -692,68 +477,24 @@ fn is_forbidden_ctl(b: u8, allow_htab: bool) -> bool {
     b < 0x20 || b == 0x7F
 }
 
-/// `line` を SP（`0x20`）区切りで分割し、各セグメントの `line` 内先頭
-/// オフセットとスライスの組を返すイテレータを返す。
-///
-/// 連続する SP（例: `"GET  /"`）は間に長さ 0 のセグメントを生む（`str::split`
-/// 同様、区切り文字を併合しない）。[`parse_request_line`] はこの性質を利用し、
-/// 「3 要素固定・各要素非空」を検証する。
-fn split_by_sp_with_offset(line: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
-    SpSplit { line, pos: Some(0) }
-}
-
-/// [`split_by_sp_with_offset`] の内部イテレータ実装。
-struct SpSplit<'a> {
-    line: &'a [u8],
-    pos: Option<usize>,
-}
-
-impl<'a> Iterator for SpSplit<'a> {
-    type Item = (usize, &'a [u8]);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let start = self.pos?;
-        match self.line[start..].iter().position(|&b| b == b' ') {
-            Some(rel_pos) => {
-                let end = start + rel_pos;
-                self.pos = Some(end + 1);
-                Some((start, &self.line[start..end]))
-            }
-            None => {
-                self.pos = None;
-                Some((start, &self.line[start..]))
-            }
-        }
-    }
-}
-
 /// リクエストライン 1 行を `(method, target, version)` に分解する。
-///
-/// `method` / `target` は `line` 先頭を 0 とした相対 `Range<usize>` で返す
-/// （呼び出し元 [`parse_request_head`] が `header_section` 内の絶対位置へ
-/// シフトする、イシュー #591）。`version` はその場で [`HttpVersion`] へ変換
-/// するため所有権を要さず `Range` を返す必要がない。
-fn parse_request_line(
-    line: &[u8],
-    utf8_checked: bool,
-) -> Result<(Range<usize>, Range<usize>, HttpVersion), ParseError> {
+fn parse_request_line(line: &[u8]) -> Result<(String, String, HttpVersion), ParseError> {
     if line.iter().any(|&b| is_forbidden_ctl(b, false)) {
         return Err(ParseError::InvalidRequestLine);
     }
 
-    let mut parts = split_by_sp_with_offset(line);
-    let method = parts.next().filter(|(_, s)| !s.is_empty());
-    let target = parts.next().filter(|(_, s)| !s.is_empty());
-    let version = parts.next().filter(|(_, s)| !s.is_empty());
+    let mut parts = line.split(|&b| b == b' ');
+    let method = parts.next().filter(|s| !s.is_empty());
+    let target = parts.next().filter(|s| !s.is_empty());
+    let version = parts.next().filter(|s| !s.is_empty());
     // 4 要素目が存在する（= SP が 3 個以上ある）場合は 3 要素固定に違反する。
     if parts.next().is_some() {
         return Err(ParseError::InvalidRequestLine);
     }
-    let ((method_start, method), (target_start, target), (_, version)) =
-        match (method, target, version) {
-            (Some(m), Some(t), Some(v)) => (m, t, v),
-            _ => return Err(ParseError::InvalidRequestLine),
-        };
+    let (method, target, version) = match (method, target, version) {
+        (Some(m), Some(t), Some(v)) => (m, t, v),
+        _ => return Err(ParseError::InvalidRequestLine),
+    };
 
     if !method.iter().all(|&b| is_tchar(b)) {
         return Err(ParseError::InvalidRequestLine);
@@ -765,16 +506,10 @@ fn parse_request_line(
 
     let http_version = parse_version(version)?;
 
-    // method は tchar（ASCII）検査済み。target は一括検証済み（`utf8_checked`）でなければ
-    // span 単位で検証する（設計文書 6.3 節）。
-    if !utf8_checked && std::str::from_utf8(target).is_err() {
-        return Err(ParseError::InvalidRequestLine);
-    }
+    let method = String::from_utf8(method.to_vec()).map_err(|_| ParseError::InvalidRequestLine)?;
+    let target = String::from_utf8(target.to_vec()).map_err(|_| ParseError::InvalidRequestLine)?;
 
-    let method_range = method_start..(method_start + method.len());
-    let target_range = target_start..(target_start + target.len());
-
-    Ok((method_range, target_range, http_version))
+    Ok((method, target, http_version))
 }
 
 /// バージョン token（例: `HTTP/1.1`）を [`HttpVersion`] に変換する。
@@ -805,14 +540,7 @@ fn parse_version(version: &[u8]) -> Result<HttpVersion, ParseError> {
 ///   `String`（= 有効な UTF-8 保証）であることに従い、最終的に厳密な UTF-8 として
 ///   検証する。マルチバイト列として不正な生の obs-text（例: 単独の `0xE9`）は
 ///   [`ParseError::InvalidHeader`] として拒否する
-///
-/// `name` / `value` は `line` 先頭を 0 とした相対 `Range<usize>` で返す
-/// （呼び出し元 [`parse_request_head`] が `header_section` 内の絶対位置へ
-/// シフトする、イシュー #591）。
-fn parse_header_line(
-    line: &[u8],
-    utf8_checked: bool,
-) -> Result<(Range<usize>, Range<usize>), ParseError> {
+fn parse_header_line(line: &[u8]) -> Result<(String, String), ParseError> {
     let colon_pos = line
         .iter()
         .position(|&b| b == b':')
@@ -823,35 +551,26 @@ fn parse_header_line(
         return Err(ParseError::InvalidHeader);
     }
 
-    let value_rel = trim_ows_range(value_raw);
-    let value = &value_raw[value_rel.clone()];
+    let value = trim_ows(value_raw);
     if value.iter().any(|&b| is_forbidden_ctl(b, true)) {
         return Err(ParseError::InvalidHeader);
     }
 
-    // name は tchar（ASCII）検査済み。value は一括検証済み（`utf8_checked`）でなければ
-    // span 単位で検証する（設計文書 6.3 節）。
-    if !utf8_checked && std::str::from_utf8(value).is_err() {
-        return Err(ParseError::InvalidHeader);
-    }
+    let name = String::from_utf8(name.to_vec()).map_err(|_| ParseError::InvalidHeader)?;
+    let value = String::from_utf8(value.to_vec()).map_err(|_| ParseError::InvalidHeader)?;
 
-    let name_range = 0..colon_pos;
-    let value_start = colon_pos + 1 + value_rel.start;
-    let value_end = colon_pos + 1 + value_rel.end;
-
-    Ok((name_range, value_start..value_end))
+    Ok((name, value))
 }
 
-/// 前後の OWS（SP `0x20` / HTAB `0x09`）を取り除いた範囲を `bytes` 内の相対
-/// `Range<usize>` として返す。
-fn trim_ows_range(bytes: &[u8]) -> Range<usize> {
+/// 前後の OWS（SP `0x20` / HTAB `0x09`）を取り除く。
+fn trim_ows(bytes: &[u8]) -> &[u8] {
     let is_ows = |b: &u8| *b == b' ' || *b == b'\t';
     let start = bytes.iter().position(|b| !is_ows(b)).unwrap_or(bytes.len());
     let end = bytes
         .iter()
         .rposition(|b| !is_ows(b))
         .map_or(start, |p| p + 1);
-    start..end
+    &bytes[start..end]
 }
 
 /// `&str` 版の OWS（SP `0x20` / HTAB `0x09`）trim。
@@ -880,44 +599,12 @@ mod tests {
         }
     }
 
-    /// パーサは常に空の拡張領域で構築する（クライアント入力から器へ値が入らない）。
-    #[test]
-    fn parsed_head_has_empty_extensions() {
-        let (head, _) = complete(b"GET / HTTP/1.1\r\nX-Test-User: alice\r\n\r\n");
-        assert!(head.extensions().is_empty());
-    }
-
-    /// 拡張領域は `PartialEq` の比較対象外、`Debug` は値を出さない、`Clone` は共有する。
-    #[test]
-    fn extensions_are_ignored_by_eq_and_hidden_from_debug() {
-        let raw = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
-        let (plain, _) = complete(raw);
-        let (mut with_ext, _) = complete(raw);
-        with_ext
-            .extensions_mut()
-            .insert(String::from("super-secret-claims"))
-            .unwrap();
-        assert_eq!(plain, with_ext);
-        assert!(!format!("{with_ext:?}").contains("super-secret"));
-        let cloned = with_ext.clone();
-        assert_eq!(
-            cloned.extensions().get::<String>().map(String::as_str),
-            Some("super-secret-claims")
-        );
-    }
-
-    #[test]
-    fn request_head_is_send_sync() {
-        fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<RequestHead>();
-    }
-
     #[test]
     fn get_without_headers() {
         let buf = b"GET / HTTP/1.1\r\n\r\n";
         let (head, consumed) = complete(buf);
-        assert_eq!(head.method(), "GET");
-        assert_eq!(head.target(), "/");
+        assert_eq!(head.method, "GET");
+        assert_eq!(head.target, "/");
         assert_eq!(head.version, HttpVersion::Http11);
         assert_eq!(head.headers().count(), 0);
         assert_eq!(consumed, buf.len());
@@ -927,8 +614,8 @@ mod tests {
     fn get_with_multiple_headers() {
         let buf = b"GET /path HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n\r\n";
         let (head, consumed) = complete(buf);
-        assert_eq!(head.method(), "GET");
-        assert_eq!(head.target(), "/path");
+        assert_eq!(head.method, "GET");
+        assert_eq!(head.target, "/path");
         assert_eq!(head.header("host"), Some("example.com"));
         assert_eq!(head.header("Accept"), Some("*/*"));
         assert_eq!(consumed, buf.len());
@@ -938,7 +625,7 @@ mod tests {
     fn post_with_body_is_not_consumed() {
         let buf = b"POST /items HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd";
         let (head, consumed) = complete(buf);
-        assert_eq!(head.method(), "POST");
+        assert_eq!(head.method, "POST");
         assert_eq!(head.header("content-length"), Some("4"));
         assert_eq!(&buf[consumed..], b"abcd");
     }
@@ -954,7 +641,7 @@ mod tests {
     fn consumed_excludes_pipelined_next_request() {
         let buf = b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
         let (head, consumed) = complete(buf);
-        assert_eq!(head.target(), "/a");
+        assert_eq!(head.target, "/a");
         assert_eq!(&buf[consumed..], b"GET /b HTTP/1.1\r\n\r\n");
     }
 
@@ -1309,336 +996,5 @@ mod tests {
             head.cookies().unwrap_err(),
             crate::cookie::CookieError::CookieStringTooLarge
         );
-    }
-
-    /// [`find_subslice`] を memmem ベースへ変更する前の参照実装
-    /// （イシュー #586）。差分テストでのみ使用し、新実装との返値完全一致を
-    /// 検証する（リクエストスマグリング防止: ヘッド終端位置が 1 バイトでも
-    /// ずれるとヘッダ/ボディ境界の解釈差につながるため）。
-    fn find_subslice_reference(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-        if needle.is_empty() || haystack.len() < needle.len() {
-            return None;
-        }
-        haystack
-            .windows(needle.len())
-            .position(|window| window == needle)
-    }
-
-    #[test]
-    fn find_subslice_matches_reference_implementation() {
-        let needle_variants: &[&[u8]] = &[b"\r\n\r\n", b"\r\n", b"X"];
-        let cases: &[&[u8]] = &[
-            b"",
-            b"\r",
-            b"\r\n",
-            b"\r\n\r",
-            b"\r\n\r\n",
-            b"a\r\n\r\nb",
-            b"\r\r\r\r",
-            b"\r\n\r\r\n\r\n",
-            b"\r\n\r\nX",
-            b"X\r\n\r\n",
-            b"\r\n\r",
-            b"\n\r\n\r\n",
-            b"aaaa",
-            b"\r\n\r\n\r\n\r\n",
-        ];
-        for needle in needle_variants {
-            for case in cases {
-                assert_eq!(
-                    find_subslice(case, needle),
-                    find_subslice_reference(case, needle),
-                    "haystack={case:?} needle={needle:?}"
-                );
-            }
-        }
-
-        // needle が haystack と同長・haystack より長いケース
-        let haystack = b"\r\n\r\n";
-        assert_eq!(
-            find_subslice(haystack, b"\r\n\r\n"),
-            find_subslice_reference(haystack, b"\r\n\r\n")
-        );
-        assert_eq!(
-            find_subslice(haystack, b"\r\n\r\n\r\n"),
-            find_subslice_reference(haystack, b"\r\n\r\n\r\n")
-        );
-
-        // 空 needle・空 haystack
-        assert_eq!(find_subslice(b"", b""), find_subslice_reference(b"", b""));
-        assert_eq!(
-            find_subslice(b"abc", b""),
-            find_subslice_reference(b"abc", b"")
-        );
-    }
-
-    /// 静的探索器版 [`split_by_crlf`] が、逐次 `find_subslice` 版と同じ行範囲を返す。
-    #[test]
-    fn split_by_crlf_matches_sequential_reference() {
-        fn reference(section: &[u8]) -> Vec<Range<usize>> {
-            let mut out = Vec::new();
-            let mut start = 0;
-            loop {
-                match find_subslice(&section[start..], b"\r\n") {
-                    Some(rel) => {
-                        out.push(start..start + rel);
-                        start += rel + 2;
-                    }
-                    None => {
-                        out.push(start..section.len());
-                        return out;
-                    }
-                }
-            }
-        }
-        let cases: &[&[u8]] = &[
-            b"",
-            b"a",
-            b"a\r\nb",
-            b"a\rb\nc",
-            b"a\r\r\nb",
-            b"a\r\n",
-            b"a\r",
-            b"\r\n\r\n\r\n",
-            b"\n\r\n\n",
-            b"GET / HTTP/1.1\r\nHost: h\r\nX: y",
-        ];
-        for case in cases {
-            let got: Vec<_> = split_by_crlf(case).collect();
-            assert_eq!(got, reference(case), "{case:?}");
-        }
-    }
-
-    #[test]
-    fn find_subslice_empty_needle_is_none() {
-        assert_eq!(find_subslice(b"abc", b""), None);
-        assert_eq!(find_subslice(b"", b""), None);
-    }
-
-    #[test]
-    fn parse_request_head_terminator_split_across_reads() {
-        // ヘッド終端 `\r\n\r\n` が読み取り単位の境界をまたぐケース（バッファ
-        // 分割着弾）を固定する。1 回目は終端直前の `\r` までしか届かず
-        // Incomplete、`\n` 到着後の 2 回目で Complete になることを検証する
-        // （memmem 化後も探索対象バッファ全体を都度再走査する前提は不変）。
-        let full = b"GET /x HTTP/1.1\r\nHost: h\r\n\r\n";
-        let split_at = full.len() - 1; // 末尾の `\n` の直前で分割
-        let (head_part, _) = full.split_at(split_at);
-
-        assert!(matches!(
-            parse_request_head(head_part),
-            Ok(ParseOutcome::Incomplete)
-        ));
-
-        let (head, consumed) = complete(full);
-        assert_eq!(head.method(), "GET");
-        assert_eq!(head.target(), "/x");
-        assert_eq!(consumed, full.len());
-    }
-
-    #[test]
-    fn method_and_target_utf8_boundary_case() {
-        // method / target 単独では非 ASCII は tchar / 制御文字検証で事実上
-        // 拒否されるが、target は非 ASCII を許容しうる経路（tchar 検証は
-        // method のみに適用）のため、マルチバイト UTF-8 を含む target で
-        // アクセサが文字境界 panic しないことを固定する（イシュー #591、
-        // `RequestHead::buf` の `Range` インデックスが UTF-8 境界を破壊
-        // しない不変条件の回帰防止）。
-        let buf = "GET /caf\u{e9} HTTP/1.1\r\nHost: h\r\n\r\n".as_bytes();
-        let (head, _) = complete(buf);
-        assert_eq!(head.target(), "/caf\u{e9}");
-    }
-
-    #[test]
-    fn invalid_utf8_in_target_is_rejected() {
-        // 単独の 0xE9（有効な UTF-8 マルチバイト列を構成しない）を target に
-        // 混入した場合、span 単位の UTF-8 検証（`parse_request_line`）で
-        // 拒否されることを固定する（設計文書 6.3 節の 2 段検証のうち
-        // span 検証側の回帰防止）。
-        let buf = b"GET /a\xE9b HTTP/1.1\r\nHost: h\r\n\r\n";
-        assert_eq!(parse_request_head(buf), Err(ParseError::InvalidRequestLine));
-    }
-
-    #[test]
-    fn partial_eq_is_semantic_not_byte_identical() {
-        // `buf`（ヘッド部の生バイト列コピー）は OWS 量の違いでバイト列として
-        // 不一致になりうるが、`PartialEq` はアクセサ経由の意味的等価性で
-        // 比較する（`derive` を使わない手動実装、イシュー #591）。ヘッダ値の
-        // 前後 OWS 量だけが異なる 2 つのヘッドが等価と判定されることを固定する。
-        let a = complete(b"GET / HTTP/1.1\r\nX-A: value\r\n\r\n").0;
-        let b = complete(b"GET / HTTP/1.1\r\nX-A:   value  \r\n\r\n").0;
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn partial_eq_detects_header_value_difference() {
-        let a = complete(b"GET / HTTP/1.1\r\nX-A: 1\r\n\r\n").0;
-        let b = complete(b"GET / HTTP/1.1\r\nX-A: 2\r\n\r\n").0;
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn headers_vec_capacity_matches_header_count() {
-        // ヘッダ本数の事前算出（`CRLF_FINDER.find_iter(..).count()`）が実際のヘッダ本数と一致し、
-        // 過不足なく `Vec::with_capacity` されることを固定する（イシュー #591、
-        // 性能改善ツリー #579 Phase 3 の alloc 定数化の前提）。
-        let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
-        let (head, _) = complete(buf);
-        assert_eq!(head.headers().count(), 3);
-    }
-
-    // ---- 一括 UTF-8 検証と span 単位検証の差分テスト（イシュー #1221） ----
-
-    /// 参照実装（常に span 単位検証）と本番経路の結果・アクセサ動作が一致することを確かめる。
-    fn assert_same_as_reference(buf: &[u8]) {
-        let fast = parse_head_impl(buf, true);
-        let reference = parse_head_impl(buf, false);
-        assert_eq!(fast, reference, "input: {buf:?}");
-        if let Ok(ParseOutcome::Complete { head, .. }) = &fast {
-            // 範囲インデックスが文字境界に乗ることをアクセサ呼び出しで確かめる。
-            let _ = head.method();
-            let _ = head.target();
-            for (n, v) in head.headers() {
-                assert!(head.header(n).is_some());
-                let _ = v;
-            }
-        }
-    }
-
-    #[test]
-    fn bulk_utf8_matches_reference_on_handwritten_cases() {
-        let cases: &[&[u8]] = &[
-            b"GET /\xff HTTP/2.0\r\n\r\n",
-            b"GET / HTTP/1.\xff\r\n\r\n",
-            b"GET /\xff HTTP/1.1\r\n\r\n",
-            b"G\xffT / HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-\xff: a\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-A: a\xffb\r\n\r\n",
-            b"GET / HTTP/1.1\r\nbad line\xff\r\nX: 1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xff\r\nbad line\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x01\xff\r\n\r\n",
-            b"GET /\xe3\x81 HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xe3\x81 \r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xc0\xaf\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xed\xa0\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xf4\x90\x80\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x80\r\n\r\n",
-            b"GET /\xe6\x97\xa5\xe6\x9c\xac HTTP/1.1\r\nX:\t\xf0\x9f\x98\x80\ta\tb \r\n\r\n",
-            b"GET / HTTP/1.1\r\nHost: a\r\n\r\n\xff\xff",
-            b"GET / HTTP/1.1\r\nX: \xff",
-            b"GET / HTTP/1.1\r\n\r\n",
-            b"\xff",
-        ];
-        for c in cases {
-            assert_same_as_reference(c);
-        }
-        // 終端なしで上限超過
-        let mut big = b"GET / HTTP/1.1\r\nX: \xff".to_vec();
-        big.resize(MAX_HEADER_BYTES + 8, b'a');
-        assert_same_as_reference(&big);
-    }
-
-    #[test]
-    fn bulk_utf8_error_priority_with_header_count_limit() {
-        for bad_at in [1usize, 100, 101, 102] {
-            let mut buf = b"GET / HTTP/1.1\r\n".to_vec();
-            for i in 1..=105usize {
-                if i == bad_at {
-                    buf.extend_from_slice(b"X: \xff\r\n");
-                } else {
-                    buf.extend_from_slice(b"X: a\r\n");
-                }
-            }
-            buf.extend_from_slice(b"\r\n");
-            assert_same_as_reference(&buf);
-            let r = parse_request_head(&buf);
-            let expected = if bad_at <= MAX_HEADER_COUNT {
-                ParseError::InvalidHeader
-            } else {
-                ParseError::TooManyHeaders
-            };
-            assert_eq!(r, Err(expected), "bad_at={bad_at}");
-        }
-    }
-
-    #[test]
-    fn bulk_utf8_matches_reference_on_mutations() {
-        let seeds: &[&[u8]] = &[
-            b"GET /a/b?c=d HTTP/1.1\r\nHost: example.com\r\nX-A:  v \r\n\r\nbody",
-            b"POST /\xe6\x97\xa5 HTTP/1.0\r\nX: \xf0\x9f\x98\x80\r\nY:\t1\r\n\r\n",
-            b"GET / HTTP/1.1\r\n\r\n",
-        ];
-        let inserts: &[&[u8]] = &[
-            b"\r\n",
-            b" ",
-            b":",
-            b"\t",
-            b"\xff",
-            b"\xe3\x81",
-            b"\x80",
-            b"\xc0\xaf",
-            b"\r",
-            b"\n",
-            b"\0",
-        ];
-        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        for seed in seeds {
-            for _ in 0..20_000 {
-                let mut v = seed.to_vec();
-                for _ in 0..(1 + next() % 3) {
-                    if v.is_empty() {
-                        break;
-                    }
-                    let pos = (next() as usize) % v.len();
-                    match next() % 4 {
-                        0 => v[pos] = 0x80 | (next() as u8),
-                        1 => {
-                            let ins = inserts[(next() as usize) % inserts.len()];
-                            v.splice(pos..pos, ins.iter().copied());
-                        }
-                        2 => {
-                            v.remove(pos);
-                        }
-                        _ => v.truncate(pos),
-                    }
-                }
-                assert_same_as_reference(&v);
-            }
-        }
-    }
-
-    /// fuzz corpus（`parse_request_head` / `head_semantics`）を差分テストで再生する。
-    #[test]
-    fn bulk_utf8_matches_reference_on_fuzz_corpus() {
-        for target in ["parse_request_head", "head_semantics"] {
-            let dir = format!("{}/fuzz/corpus/{target}", env!("CARGO_MANIFEST_DIR"));
-            // crates.io 配布物には fuzz/ が含まれないため、無ければスキップする。
-            let Ok(read) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let entries: Vec<_> = read.collect();
-            for entry in entries {
-                let path = entry.expect("dir entry").path();
-                let data = std::fs::read(&path).expect("read corpus file");
-                assert_same_as_reference(&data);
-                if let Ok(ParseOutcome::Complete { head, .. }) = parse_request_head(&data) {
-                    let _ = crate::body::body_length(&head);
-                    let _ = crate::connection::should_keep_alive(&head);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn tchar_table_matches_definition_for_all_bytes() {
-        for b in 0..=255u8 {
-            assert_eq!(is_tchar(b), tchar_slow(b), "byte {b:#x}");
-        }
     }
 }

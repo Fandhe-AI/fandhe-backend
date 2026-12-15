@@ -8,8 +8,7 @@
 #   - crates/routes  : ルーティング（TASK-1.5、#14 で新設）。依存方向は
 #                       `server` → `routes` → `http::*` の一方向であり、
 #                       `scripts/dep-direction-check.sh` が機械的に保証する
-#   - crates/plugin-*: websocket / graphql / openapi / webrtc / hub-wiring / tracing / jwt / csrf
-#                       （hub-wiring・jwt・csrf は Gate 型で core の feature を持たない）。
+#   - crates/plugin-*: websocket / graphql / openapi / webrtc / hub-wiring / tracing。
 #                       Cargo feature + `dep:` 構文で着脱可能にし、無効時は依存・コード・
 #                       unsafe をゼロにする（TASK-2.1 以降）
 #   - crates/axum-ref: axum を性能・フットプリント比較の参照実装として運用する（TASK-1.2）
@@ -27,12 +26,6 @@ members = ["crates/*"]
 # .claude/rules/pay-for-what-you-use.md）。`scripts/fuzz.sh` が独立
 # workspace として `cargo +<pinned-nightly> fuzz` 経由でのみビルド・実行する。
 #
-# `crates/plugin-jwt/fuzz` は JWT 解析部（JWKS・トークン）の cargo-fuzz 専用クレート
-# （イシュー #818、設計は docs/design/jwt-verify-plugin.md 2.8 節）。`crates/http/fuzz`
-# と同じ理由（libfuzzer-sys・nightly 前提、root workspace の `cargo metadata` /
-# `cargo tree` / `cargo geiger` への fuzz 専用依存の混入防止）で独立 workspace 化し、
-# `scripts/fuzz.sh` 経由でのみビルド・実行する。
-#
 # `crates/plugin-webrtc/tests-e2e` は `RebindHandle::rebind` 経由の実接続
 # force-close e2e テスト専用クレート（イシュー #507）。core（`webrtc` feature）と
 # plugin-webrtc を同時に参照するため、root workspace に含めると `cargo metadata`
@@ -40,61 +33,43 @@ members = ["crates/*"]
 # pay-for-what-you-use 検証（`scripts/pay-for-what-you-use-check.sh` (c) `cargo
 # geiger` 検証）を偽陽性 FAIL させる（PR #506）。同じく独立 workspace として
 # `scripts/webrtc-e2e.sh` 経由でのみビルド・実行する。
-#
-# `benches/microbench` は決定的マイクロベンチ（per-request alloc カウンタ、
-# イシュー #615）専用クレート。上記 2 クレートと同じ理由（root workspace の
-# `cargo metadata`/`cargo tree`/`cargo geiger` へ計測専用依存
-# （`stats_alloc`・`serde_json`）を混入させず、公開対象クレートの依存グラフに
-# 一切影響させない）で独立 workspace 化する。`benches/microbench.sh` 経由での
-# みビルド・実行する（CI は `.github/workflows/ci.yml` の `microbench` ジョブ）。
-exclude = ["crates/http/fuzz", "crates/plugin-jwt/fuzz", "crates/plugin-webrtc/tests-e2e", "benches/microbench", "benches/refs", "benches/spikes/probe-null"]
+exclude = ["crates/http/fuzz", "crates/plugin-webrtc/tests-e2e"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Fandhe-AI/fandhe-backend"
 # lockstep バージョニング（docs/design/crates-io-release.md 7 節）の一元管理点
-# （イシュー #452）。公開対象 15 クレート（http / routes / core / plugin-* 12 種）と
-# 恒久非公開 2 クレート（axum-ref / ws-load-client）はすべて
+# （イシュー #452）。公開対象 13 クレート（http / routes / core / plugin-* 10 種）と
+# 恒久非公開 3 クレート（axum-ref / docs-site / ws-load-client）はすべて
 # `version.workspace = true` でこの値を継承する。次回バンプはこの 1 行 +
 # 下記 `[workspace.dependencies]` の `version` 値のみを書き換えればよい
-# （`crates/http/fuzz`・`crates/plugin-jwt/fuzz` は独立 workspace のため対象外、本ファイル冒頭のコメント参照）。
-version = "0.6.1"
+# （`crates/http/fuzz` は独立 workspace のため対象外、本ファイル冒頭のコメント参照）。
+version = "0.3.0"
 
-# workspace 内 path 依存の一元管理点（イシュー #452）。公開対象 15 クレート
-# （http / routes / core / plugin-* 12 種）を内部依存として参照する各クレートの
+# workspace 内 path 依存の一元管理点（イシュー #452）。公開対象 13 クレート
+# （http / routes / core / plugin-* 10 種）を内部依存として参照する各クレートの
 # Cargo.toml は `{ workspace = true }`（optional なものは
 # `{ workspace = true, optional = true }`）でここを継承し、`path = "../.."` +
-# `version = "0.6.1"` 併記の重複記述を排除する。バンプ時は本表の 15 行の
+# `version = "0.3.0"` 併記の重複記述を排除する。バンプ時は本表の 13 行の
 # `version` 値を上記 `[workspace.package] version` と揃えて書き換える
 # （`crates/plugin-hub-wiring` の dev-dependency `fandhe-backend-routes` は
 # publish 時に strip される dev 専用の version なし path 依存であり、公開
 # 成果物の内容を変えないため意図的に本表へ含めない）。
 [workspace.dependencies]
-fandhe-backend-http = { path = "crates/http", version = "0.6.1" }
-fandhe-backend-routes = { path = "crates/routes", version = "0.6.1" }
-fandhe-backend-core = { path = "crates/core", version = "0.6.1" }
-fandhe-backend-plugin-compression = { path = "crates/plugin-compression", version = "0.6.1" }
-fandhe-backend-plugin-cors = { path = "crates/plugin-cors", version = "0.6.1" }
-# plugin-csrf（REQ-17、#825）。
-fandhe-backend-plugin-csrf = { path = "crates/plugin-csrf", version = "0.6.1" }
-fandhe-backend-plugin-graphql = { path = "crates/plugin-graphql", version = "0.6.1" }
-fandhe-backend-plugin-hub-wiring = { path = "crates/plugin-hub-wiring", version = "0.6.1" }
-fandhe-backend-plugin-jwt = { path = "crates/plugin-jwt", version = "0.6.1" }
-fandhe-backend-plugin-openapi = { path = "crates/plugin-openapi", version = "0.6.1" }
-fandhe-backend-plugin-static = { path = "crates/plugin-static", version = "0.6.1" }
-fandhe-backend-plugin-tracing = { path = "crates/plugin-tracing", version = "0.6.1" }
-fandhe-backend-plugin-webrtc = { path = "crates/plugin-webrtc", version = "0.6.1" }
-fandhe-backend-plugin-webrtc-proxy = { path = "crates/plugin-webrtc-proxy", version = "0.6.1" }
-fandhe-backend-plugin-websocket = { path = "crates/plugin-websocket", version = "0.6.1" }
-
-# plugin-jwt（REQ-16）と plugin-hub-wiring が共有する外部依存（イシュー #813）。
-# 版指定は hub-wiring と同一で、workspace の `Cargo.lock` に新しい crate・版を
-# 増やさない（docs/design/jwt-verify-plugin.md 2.7 節）。暗号は `ring` のみ。
-ring = "0.17"
-base64 = "0.22"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+fandhe-backend-http = { path = "crates/http", version = "0.3.0" }
+fandhe-backend-routes = { path = "crates/routes", version = "0.3.0" }
+fandhe-backend-core = { path = "crates/core", version = "0.3.0" }
+fandhe-backend-plugin-compression = { path = "crates/plugin-compression", version = "0.3.0" }
+fandhe-backend-plugin-cors = { path = "crates/plugin-cors", version = "0.3.0" }
+fandhe-backend-plugin-graphql = { path = "crates/plugin-graphql", version = "0.3.0" }
+fandhe-backend-plugin-hub-wiring = { path = "crates/plugin-hub-wiring", version = "0.3.0" }
+fandhe-backend-plugin-openapi = { path = "crates/plugin-openapi", version = "0.3.0" }
+fandhe-backend-plugin-static = { path = "crates/plugin-static", version = "0.3.0" }
+fandhe-backend-plugin-tracing = { path = "crates/plugin-tracing", version = "0.3.0" }
+fandhe-backend-plugin-webrtc = { path = "crates/plugin-webrtc", version = "0.3.0" }
+fandhe-backend-plugin-webrtc-proxy = { path = "crates/plugin-webrtc-proxy", version = "0.3.0" }
+fandhe-backend-plugin-websocket = { path = "crates/plugin-websocket", version = "0.3.0" }
 
 # workspace 全体の lint 既定値。各クレートの Cargo.toml で
 # `[lints] workspace = true` を指定して継承する。
@@ -150,41 +125,3 @@ multiple_unsafe_ops_per_block = "deny"
 # フルスクラッチコア）に同一のリリース最適化条件を適用し、比較のノイズ要因を減らす。
 [profile.release]
 lto = true
-
-# 比較ベンチ専用プロファイル（イシュー #1080）。`benches/build-compare.sh` が
-# `--profile bench-compare` でビルドし、全比較実装の最適化条件を固定する。
-# `benches/refs/Cargo.toml` の同名ブロックとキー・値を完全一致させる（一致は
-# `benches/lib/build-profile.sh` が検査する）。`[profile.release]`（公開クレート・
-# 受け入れ判定の経路）は変えない。panic は `catch_unwind` 境界を保つため unwind。
-# `package.*` / `build-override` は置かない（検査が拒否する）。
-[profile.bench-compare]
-inherits = "release"
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-panic = "unwind"
-debug = false
-debug-assertions = false
-overflow-checks = false
-incremental = false
-strip = "debuginfo"
-
-# 依存クレート（workspace メンバー以外）のデバッグ情報を行番号のみにする。
-# 依存グラフ全体の full debuginfo（統合テスト・example の各バイナリへ静的リンクされる）が
-# ローカルの `target/` の容量とリンク時間を押し上げる。開発時に依存の内部変数・型を
-# デバッガで追う必要は薄いため、それを諦めて両方を減らす。
-# - 残るもの: panic 位置・バックトレースの file:line・プロファイラの行番号
-# - 失うもの: デバッガ（lldb / gdb）で依存クレートの変数・型を見る機能のみ
-# - `"*"` はメンバー以外にだけ効くため、本リポのクレートは full debuginfo のまま
-# - 依存のビルドスクリプト・proc-macro（`build-override` 側の既定は debuginfo なし）にも
-#   適用され行番号付きになる（`build-override` より `package."*"` が優先されるため
-#   打ち消せない）。増分は依存本体の削減に比べて小さい
-# - `test` プロファイルは `dev` を継承するため `cargo test` にも効く。`release`・
-#   `bench`（`release` 継承）は既定どおり debuginfo なしで影響しない。独立 workspace
-#   （`exclude` の fuzz・tests-e2e・microbench）には本ファイルの profile は効かない
-# CI は workflow env `CARGO_PROFILE_DEV_DEBUG=line-tables-only` でメンバーを含む全体を
-# 行番号のみにしている（`.github/workflows/ci.yml` の env 節）。依存に対する値は本設定と
-# 同じで矛盾しない。本設定を変えたら ci.yml のビルドキャッシュキーの版を上げる
-# （`.claude/rules/ci.md`「キャッシュ方針」4 節）。
-[profile.dev.package."*"]
-debug = "line-tables-only"

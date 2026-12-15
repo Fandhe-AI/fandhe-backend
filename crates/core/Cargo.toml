@@ -29,28 +29,11 @@ workspace = true
 # - `sync`: accept ループの同時接続数上限（`tokio::sync::Semaphore`、
 #   リソース枯渇 DoS 対策、.claude/rules/security.md）
 #
-# `handle_connection_with_permit` の read タイムアウトは接続単位 `Sleep` の
-# deadline 方式（イシュー #585）で実装しているが、read アーム優先の
-# ポーリング順序は `tokio::select!`（`macros` feature 要）ではなく
-# `std::future::poll_fn`（std、追加 feature 不要）で明示的に組んでいる。
-# 依存グラフを増やさず（`scripts/accept/core-deps-unsafe-audit.sh` の
-# 依存数比検証への影響を避ける）、`tokio::select!` の内部ポーリング順序に
-# 暗黙依存しない構造にする狙い。
-#
 # fandhe-backend-routes（crates/routes、TASK-1.5 / #14）は依存方向グラフ上のエッジ
 # `server → routes` を実体化する唯一の workspace 内依存追加。外部 crates.io
 # 依存はここでも増えない（fandhe-backend-routes 自体が fandhe-backend-http のみに依存する中間層）。
-#
-# `fandhe-backend-http` の `net` feature（既定 off）: コアは実ソケットの
-# accept を担う唯一のクレートであり、accept 直後に `fandhe_backend_http::
-# socket::configure_stream`（TCP_NODELAY 設定、TASK-1.3-3 / #68）を常時呼ぶ
-# 契約（イシュー #587）。コア自身が上記 tokio 依存で `net` feature を無条件
-# 必須化しているため、ここで `net` を有効化しても依存グラフに新規外部依存
-# （`mio` 等）は一切増えない。`fandhe-backend-http` を単体利用する場合の
-# 既定 off（`net` 未指定）は不変（pay-for-what-you-use、
-# .claude/rules/pay-for-what-you-use.md）。
 [dependencies]
-fandhe-backend-http = { workspace = true, features = ["net"] }
+fandhe-backend-http = { workspace = true }
 fandhe-backend-routes = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync"] }
 
@@ -299,7 +282,7 @@ required-features = ["compression"]
 # 呼ばれる）。`test = true`（`core-bench` と同一理由）により
 # `#[cfg(test)] mod tests`（`BLOCKING_THRESHOLD`/`LARGE_BODY_SIZE` パーサ・
 # ルータ構築の fail-closed 検証）を `cargo test` の対象へ含める
-# （PR #474 のレビュー指摘対応。従来は `[[example]]` 既定の `test = false` で
+# （PR #474 Bugbot 指摘対応。従来は `[[example]]` 既定の `test = false` で
 # 未検証のまま CI green を通過していた）。
 [[example]]
 name = "compression_e2e_bench"
