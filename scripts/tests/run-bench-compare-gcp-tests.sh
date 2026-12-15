@@ -42,6 +42,7 @@ echo "run.sh $*" >>"${T_LOG}"
 case "$1" in
   create) : >"${T_STATE}"; echo "$BENCH_RUN_ID" ;;
   status)
+    [[ "${T_STATUS:-}" != hang ]] || sleep 300
     case "${T_STATUS:-done}" in
       done) echo state=exited; echo rc=0 ;;
       fail) echo state=exited; echo rc=1; exit 1 ;;
@@ -123,6 +124,8 @@ check "期限切れ: 非 0" test "$(rc_of dl)" != 0
 check "期限切れ: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.sh destroy' '${TMP}/dl.log' && grep -q 'run.sh verify-clean' '${TMP}/dl.log'"
 
 run_case lf T_STATUS=done T_FAIL_AFTER_DESTROY=1
+run_case hg T_STATUS=hang BENCH_COMPARE_DEADLINE_SEC=4
+check "ssh 停止中の期限切れ: 期限で中断し、destroy と verify-clean を呼ぶ" bash -c "[ \"\$(cat '${TMP}/hg.rc')\" != 0 ] && grep -q 'run.sh destroy' '${TMP}/hg.log' && grep -q 'run.sh verify-clean' '${TMP}/hg.log'"
 check "確認（list）の失敗: 計測が成功でも非 0" test "$(rc_of lf)" != 0
 check "確認（list）の失敗: 残存ありと表示する" grep -q "残存" "${TMP}/lf.out"
 

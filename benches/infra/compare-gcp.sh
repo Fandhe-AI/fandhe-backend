@@ -196,6 +196,7 @@ cleanup() {
   DONE=1
   trap - EXIT INT TERM HUP
   set +e
+  kill "${WATCHDOG_PID:-}" 2>/dev/null
   log "後始末を実行します"
   if [[ -n "${CREATED:-}" ]]; then
     # 失敗時も、消す前に VM 上のログを時間上限付きで回収する
@@ -223,6 +224,28 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap cleanup EXIT
+
+# 手元の期限を処理全体に適用する監視。prepare 内の apt・clone や status の ssh が止まっても、
+# 期限で親へ TERM を送り、実行中の子プロセスも止めて後始末（cleanup）へ移す。
+(
+  sleep "$DEADLINE_SEC" &
+  spid=$!
+  trap 'kill "$spid" 2>/dev/null; exit 0' TERM
+  wait "$spid"
+  printf '[compare-gcp] 手元の期限（%s 秒）に達しました。中断して後始末へ移ります\n' "$DEADLINE_SEC" >&2
+  # bash は前面の子プロセスが終わるまで trap を実行しないため、止まっている子孫（ssh 等。自分自身を除く）を先に止める
+  tree() {
+    local c
+    for c in $(pgrep -P "$1" 2>/dev/null); do
+      [[ "$c" == "$BASHPID" ]] && continue
+      tree "$c"
+      echo "$c"
+    done
+  }
+  for c in $(tree "$$"); do kill -TERM "$c" 2>/dev/null; done
+  kill -TERM "$$" 2>/dev/null
+) &
+WATCHDOG_PID=$!
 
 # 開始前: 既存の資源があれば他の実行のものに触れず止まる（NAT・Router を含む）
 CREATED=""
