@@ -1,0 +1,692 @@
+{
+ "schema": "fandhe-bench-result",
+ "schema_version": "1.0",
+ "run": {
+  "id": "20261215T013735Z-1f146ebb0851-baseline-1091",
+  "started_at": "2026-12-15T01:37:35Z",
+  "finished_at": "2026-12-15T01:43:18Z",
+  "commit_sha": "1f146ebb0851868592a5a95f913dc173903f1455",
+  "dirty": false
+ },
+ "harness": {
+  "script": "benches/baseline-2host.sh",
+  "load_tool": {
+   "name": "oha",
+   "version": "1.15.0"
+  },
+  "args": {
+   "impls": "tokio arm-a arm-b",
+   "cells": "compress-ka",
+   "conns": "2",
+   "duration_s": 10,
+   "warmup_s": 1,
+   "runs": 8,
+   "open_connections": 256,
+   "open_runs": 1,
+   "topology": "two_host",
+   "server_cpus": "1,2",
+   "thr_server_cpu_pct": 95.0,
+   "thr_rps_growth_pct": 3.0,
+   "thr_loadgen_cpu_pct": 70.0
+  }
+ },
+ "environment": {
+  "kernel": "7.0.0-1021-gcp",
+  "microcode": "0xffffffff",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+  "governor": {
+   "unavailable": {
+    "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+   }
+  },
+  "turbo": {
+   "unavailable": {
+    "reason": "no_turbo / boost ともに存在しない"
+   }
+  },
+  "cstate": "args=",
+  "smt": "control=on active=1",
+  "nic": "driver=gve speed=23000 mtu=1460 rx_queues=8 tx_queues=8",
+  "numa": "cpulist=0-7 node=node0",
+  "rustc": {
+   "unavailable": {
+    "reason": "コマンドなし: rustc"
+   }
+  },
+  "sysctl": {
+   "kernel.sched_autogroup_enabled": "1",
+   "net.core.busy_poll": "0",
+   "net.core.busy_read": "0",
+   "net.core.rmem_max": "4194304",
+   "net.core.wmem_max": "4194304",
+   "net.ipv4.tcp_rmem": "4096 131072 33554432",
+   "net.ipv4.tcp_wmem": "4096 16384 4194304",
+   "limits.fs_file_max": "9223372036854775807",
+   "limits.fs_nr_open": "1048576",
+   "limits.ip_local_port_range": "32768 60999",
+   "limits.netdev_max_backlog": "1000",
+   "limits.nf_conntrack_count": "0",
+   "limits.nf_conntrack_max": "262144",
+   "limits.nofile_hard": "1048576",
+   "limits.nofile_soft": "1024",
+   "limits.somaxconn": "4096",
+   "limits.tcp_max_syn_backlog": "2048",
+   "limits.tcp_tw_reuse": "2"
+  },
+  "tool_versions": {
+   "bash": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+   "ethtool": "ethtool version 6.7",
+   "jq": "jq-1.7",
+   "numactl": "2.0.18",
+   "oha": {
+    "unavailable": {
+     "reason": "コマンドなし: oha"
+    }
+   },
+   "perf": "perf version 7.0.14",
+   "wrk": {
+    "unavailable": {
+     "reason": "コマンドなし: wrk"
+    }
+   }
+  },
+  "loadgen": {
+   "kernel": "7.0.0-1021-gcp",
+   "microcode": "0xffffffff",
+   "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+   "governor": {
+    "unavailable": {
+     "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+    }
+   },
+   "turbo": {
+    "unavailable": {
+     "reason": "no_turbo / boost ともに存在しない"
+    }
+   },
+   "cstate": "args= states=disable=0 name=POLL state=state0,disable=0 name=C1 state=state1,disable=0 name=C1E state=state2,disable=0 name=C6 state=state3",
+   "smt": "control=on active=1",
+   "nic": "driver=gve speed=23000 mtu=1460 rx_queues=16 tx_queues=16",
+   "numa": "cpulist=0-15 node=node0",
+   "rustc": {
+    "unavailable": {
+     "reason": "コマンドなし: rustc"
+    }
+   },
+   "sysctl": {
+    "kernel.sched_autogroup_enabled": "1",
+    "net.core.busy_poll": "0",
+    "net.core.busy_read": "0",
+    "net.core.rmem_max": "4194304",
+    "net.core.wmem_max": "4194304",
+    "net.ipv4.tcp_rmem": "4096 131072 33554432",
+    "net.ipv4.tcp_wmem": "4096 16384 4194304",
+    "limits.fs_file_max": "9223372036854775807",
+    "limits.fs_nr_open": "1048576",
+    "limits.ip_local_port_range": "1024 65535",
+    "limits.netdev_max_backlog": "1000",
+    "limits.nf_conntrack_count": "0",
+    "limits.nf_conntrack_max": "262144",
+    "limits.nofile_hard": "1048576",
+    "limits.nofile_soft": "1024",
+    "limits.somaxconn": "4096",
+    "limits.tcp_max_syn_backlog": "4096",
+    "limits.tcp_tw_reuse": "1"
+   },
+   "tool_versions": {
+    "bash": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+    "ethtool": "ethtool version 6.7",
+    "jq": "jq-1.7",
+    "numactl": "2.0.18",
+    "oha": {
+     "unavailable": {
+      "reason": "コマンドなし: oha"
+     }
+    },
+    "perf": "perf version 7.0.14",
+    "wrk": {
+     "unavailable": {
+      "reason": "コマンドなし: wrk"
+     }
+    }
+   }
+  },
+  "machine_types": {
+   "server": "c3-standard-8",
+   "client": "c4-standard-16"
+  },
+  "server_nproc": 8,
+  "client_nproc": 16,
+  "clock": {
+   "server_offset_s": -2.368e-06,
+   "client_offset_s": 2.303e-06,
+   "note": "NTP との差。null は chronyc で取得できなかったことを表す"
+  }
+ },
+ "targets": [
+  {
+   "name": "tokio",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [],
+   "limits": {
+    "http_default_max_body_bytes": 1048576,
+    "keep_alive": true,
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "rebind_backlog_drain_limit": 1024,
+    "shutdown_grace_period_ms": 30000,
+    "streaming_channel_capacity": 8,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  },
+  {
+   "name": "arm-a",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [],
+   "limits": {
+    "http_default_max_body_bytes": 1048576,
+    "keep_alive": true,
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "rebind_backlog_drain_limit": 1024,
+    "shutdown_grace_period_ms": 30000,
+    "streaming_channel_capacity": 8,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  },
+  {
+   "name": "arm-b",
+   "kind": "fandhe",
+   "version": "per-core-spike+34860c036933",
+   "source": "benches/spikes/per-core（本リポジトリ、S1 のスパイク）",
+   "lockfile": {
+    "path": "benches/spikes/per-core/Cargo.lock",
+    "sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 16,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [],
+   "limits": {
+    "http_default_max_body_bytes": 1048576,
+    "keep_alive": true,
+    "max_body_bytes": 1048576,
+    "max_chunk_count": 16384,
+    "max_chunk_line_bytes": 256,
+    "max_connection_lifetime_ms": 300000,
+    "max_connections": 10000,
+    "max_cookie_count": 100,
+    "max_cookie_string_bytes": 8192,
+    "max_form_bytes": 8192,
+    "max_form_pairs": 256,
+    "max_header_bytes": 16384,
+    "max_header_count": 100,
+    "max_query_bytes": 8192,
+    "max_query_pairs": 256,
+    "max_requests_per_connection": 1000,
+    "read_timeout_ms": 30000,
+    "rebind_backlog_drain_limit": 1024,
+    "shutdown_grace_period_ms": 30000,
+    "streaming_channel_capacity": 8,
+    "write_timeout_ms": 30000
+   },
+   "limits_golden": {
+    "status": "matched"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
+  }
+ ],
+ "cases": [
+  {
+   "id": "m1-tokio-compress-ka",
+   "target": "tokio",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 2,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 1,
+    "runs": 8
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 65.7,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "接続数の比較点がない",
+      "compared_with_connections": 2
+     },
+     "loadgen_cpu": {
+      "value": 0.26,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "server_cpu",
+     "rps_growth"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 2,
+     "rps": 4009.37,
+     "server_cpu_pct": 65.7,
+     "loadgen_cpu_pct": 0.26,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 452.247,
+     "p90_us": 668.622,
+     "p99_us": 843.39,
+     "p999_us": 1003.1899999999999,
+     "max_us": 2632.485,
+     "count": 40100
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 59.61,
+     "sys": 5.75,
+     "softirq": 0.43,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 34.08
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "df917385f18b987dbed1e193d73023989f2ae72c9c8134b9ff775621bb8df8f1",
+     "bytes": 13508
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    },
+    {
+     "path": "build.json",
+     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
+     "bytes": 4173
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1-arm-a-compress-ka",
+   "target": "arm-a",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 2,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 1,
+    "runs": 8
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 50.64,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "接続数の比較点がない",
+      "compared_with_connections": 2
+     },
+     "loadgen_cpu": {
+      "value": 0.31,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "server_cpu",
+     "rps_growth"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 2,
+     "rps": 3947.83,
+     "server_cpu_pct": 50.64,
+     "loadgen_cpu_pct": 0.31,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 400.65000000000003,
+     "p90_us": 736.6640000000001,
+     "p99_us": 1034.8670000000002,
+     "p999_us": 1446.7,
+     "max_us": 2745.07,
+     "count": 39477
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 54.6,
+     "sys": 2.58,
+     "softirq": 0.32,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 42.58
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "df917385f18b987dbed1e193d73023989f2ae72c9c8134b9ff775621bb8df8f1",
+     "bytes": 13508
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    },
+    {
+     "path": "build.json",
+     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
+     "bytes": 4173
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  },
+  {
+   "id": "m1-arm-b-compress-ka",
+   "target": "arm-b",
+   "metric": "M1",
+   "axes": {
+    "response_size": "json_headers_kb",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 2,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 1,
+    "runs": 8
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 72.94,
+      "threshold": 95.0,
+      "op": "ge",
+      "met": false
+     },
+     "rps_growth": {
+      "value": null,
+      "threshold": 3.0,
+      "op": "lt",
+      "met": false,
+      "unavailable_reason": "接続数の比較点がない",
+      "compared_with_connections": 2
+     },
+     "loadgen_cpu": {
+      "value": 0.38,
+      "threshold": 70.0,
+      "op": "lt",
+      "met": true
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "server_cpu",
+     "rps_growth"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 2,
+     "rps": 5091.29,
+     "server_cpu_pct": 72.94,
+     "loadgen_cpu_pct": 0.38,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "summary": {
+     "p50_us": 378.95399999999995,
+     "p90_us": 397.402,
+     "p99_us": 627.41,
+     "p999_us": 856.3779999999999,
+     "max_us": 2001.9590000000003,
+     "count": 50924
+    },
+    "corrected_for_coordinated_omission": false,
+    "hdr": {
+     "unavailable": {
+      "reason": "oha 1.14.0 は HDR ヒストグラムを出力しない"
+     }
+    }
+   },
+   "perf_stat": {
+    "counters": {},
+    "cpu_breakdown_pct": {
+     "user": 69.98,
+     "sys": 2.59,
+     "softirq": 0.62,
+     "irq": 0.0,
+     "steal": 0.0,
+     "idle": 26.86
+    },
+    "raw": {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "client-1.out",
+     "sha256": "df917385f18b987dbed1e193d73023989f2ae72c9c8134b9ff775621bb8df8f1",
+     "bytes": 13508
+    },
+    {
+     "path": "server-1.log",
+     "sha256": "8d930ae001eb948b6d9ef20b05695ccc425c4d4037e21f3a663a083463ff9d2c",
+     "bytes": 111901
+    },
+    {
+     "path": "build.json",
+     "sha256": "66555107d8879defddfdd6e6b7c448e5a522adb5be5d5b6339c063cb520d1b99",
+     "bytes": 4173
+    },
+    {
+     "path": "env-manifest-server.json",
+     "sha256": "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86",
+     "bytes": 6176
+    },
+    {
+     "path": "env-manifest-client.json",
+     "sha256": "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045",
+     "bytes": 7655
+    }
+   ]
+  }
+ ]
+}

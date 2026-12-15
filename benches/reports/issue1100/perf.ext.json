@@ -1,0 +1,1392 @@
+{
+ "m1p_unsaturated_reference": [
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.5,
+   "target_rate_rps": 117478,
+   "achieved_rate_rps": 117443.33,
+   "p50_us": 529.26,
+   "p99_us": 18274.33,
+   "reference_rps": 234956.22,
+   "reference_case": "m1-tokio-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.7,
+   "target_rate_rps": 164469,
+   "achieved_rate_rps": 164416.8,
+   "p50_us": 680.4,
+   "p99_us": 36849.38,
+   "reference_rps": 234956.22,
+   "reference_case": "m1-tokio-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.9,
+   "target_rate_rps": 211460,
+   "achieved_rate_rps": 207359.55,
+   "p50_us": 1018.32,
+   "p99_us": 67705.46,
+   "reference_rps": 234956.22,
+   "reference_case": "m1-tokio-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 33922,
+   "achieved_rate_rps": 33910.97,
+   "p50_us": 672.44,
+   "p99_us": 1377.81,
+   "reference_rps": 67845.05,
+   "reference_case": "m1-tokio-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 47491,
+   "achieved_rate_rps": 47480.24,
+   "p50_us": 846.04,
+   "p99_us": 7142.26,
+   "reference_rps": 67845.05,
+   "reference_case": "m1-tokio-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "tokio",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 61060,
+   "achieved_rate_rps": 61045.88,
+   "p50_us": 958.47,
+   "p99_us": 24234.14,
+   "reference_rps": 67845.05,
+   "reference_case": "m1-tokio-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.5,
+   "target_rate_rps": 127803,
+   "achieved_rate_rps": 127760.17,
+   "p50_us": 506.29,
+   "p99_us": 30546.34,
+   "reference_rps": 255607.29,
+   "reference_case": "m1-arm-a-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.7,
+   "target_rate_rps": 178925,
+   "achieved_rate_rps": 178864.29,
+   "p50_us": 684.82,
+   "p99_us": 19122.19,
+   "reference_rps": 255607.29,
+   "reference_case": "m1-arm-a-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.9,
+   "target_rate_rps": 230046,
+   "achieved_rate_rps": 227853.33,
+   "p50_us": 1218.53,
+   "p99_us": 132709.8,
+   "reference_rps": 255607.29,
+   "reference_case": "m1-arm-a-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 37430,
+   "achieved_rate_rps": 37418.0,
+   "p50_us": 669.15,
+   "p99_us": 1565.29,
+   "reference_rps": 74861.25,
+   "reference_case": "m1-arm-a-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 52402,
+   "achieved_rate_rps": 52389.37,
+   "p50_us": 874.78,
+   "p99_us": 4059.07,
+   "reference_rps": 74861.25,
+   "reference_case": "m1-arm-a-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-a",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 67375,
+   "achieved_rate_rps": 67356.94,
+   "p50_us": 831.88,
+   "p99_us": 20503.8,
+   "reference_rps": 74861.25,
+   "reference_case": "m1-arm-a-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.5,
+   "target_rate_rps": 128700,
+   "achieved_rate_rps": 128658.47,
+   "p50_us": 512.29,
+   "p99_us": 10355.87,
+   "reference_rps": 257400.42,
+   "reference_case": "m1-arm-b-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.7,
+   "target_rate_rps": 180180,
+   "achieved_rate_rps": 180123.59,
+   "p50_us": 689.56,
+   "p99_us": 26243.56,
+   "reference_rps": 257400.42,
+   "reference_case": "m1-arm-b-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "ka",
+   "load_fraction": 0.9,
+   "target_rate_rps": 231660,
+   "achieved_rate_rps": 228310.22,
+   "p50_us": 1323.22,
+   "p99_us": 184589.24,
+   "reference_rps": 257400.42,
+   "reference_case": "m1-arm-b-small-ka",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 34126,
+   "achieved_rate_rps": 34115.12,
+   "p50_us": 691.55,
+   "p99_us": 1448.9,
+   "reference_rps": 68252.13,
+   "reference_case": "m1-arm-b-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 47776,
+   "achieved_rate_rps": 47760.47,
+   "p50_us": 895.1,
+   "p99_us": 6726.2,
+   "reference_rps": 68252.13,
+   "reference_case": "m1-arm-b-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "arm-b",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 61426,
+   "achieved_rate_rps": 61409.55,
+   "p50_us": 946.95,
+   "p99_us": 23382.4,
+   "reference_rps": 68252.13,
+   "reference_case": "m1-arm-b-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  }
+ ],
+ "parity": {
+  "tokio": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-a": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-b": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  }
+ },
+ "ext": {
+  "m1-tokio-small-ka": {
+   "cpu_pinned_us_per_req": 8.42,
+   "cpu_machine_us_per_req_reference": 8.62,
+   "proc_split": {
+    "user_us_per_req": 2.9292002253813108,
+    "sys_us_per_req": 5.496902056341697
+   },
+   "rss_kb_max": 6536,
+   "perf": {
+    "tag": "tokio-small-ka",
+    "samples": 19779,
+    "kernel_pct": 63.15,
+    "user_pct": 36.85,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 63.15,
+      "samples": 12491
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 24.55,
+      "samples": 4856
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 5.83,
+      "samples": 1153
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.9,
+      "samples": 771
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.46,
+      "samples": 487
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.06,
+      "samples": 11
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.05,
+      "samples": 10
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.29,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 4.83,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 4.76,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.41,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 1.94,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.83,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 1.78,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.71,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "tokio"
+   },
+   "sweep_cpu_us": [
+    8.62
+   ]
+  },
+  "m1-tokio-small-rc": {
+   "cpu_pinned_us_per_req": 28.9,
+   "cpu_machine_us_per_req_reference": 32.08,
+   "proc_split": {
+    "user_us_per_req": 7.656866915669517,
+    "sys_us_per_req": 20.90913657740522
+   },
+   "rss_kb_max": 7036,
+   "perf": {
+    "tag": "tokio-small-rc",
+    "samples": 19292,
+    "kernel_pct": 69.93,
+    "user_pct": 30.07,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 69.93,
+      "samples": 13490
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 17.23,
+      "samples": 3324
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 8.22,
+      "samples": 1586
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.59,
+      "samples": 692
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.96,
+      "samples": 185
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.05,
+      "samples": 9
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 6
+     }
+    ],
+    "top": [
+     {
+      "pct": 8.39,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 2.81,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.47,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.24,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 2.23,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 1.83,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     },
+     {
+      "pct": 1.73,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.61,
+      "dso": "per-core-spike",
+      "sym": "<fandhe_backend_core::server::BoundServer>::run_loop::<<fandhe_backend_core::server::BoundServer>::run_until<core::future::pending::Pending<()>>::{closure#0}::{closure#0}::{closure#0}>::{closure#0}"
+     }
+    ],
+    "impl": "tokio"
+   },
+   "sweep_cpu_us": [
+    32.08
+   ]
+  },
+  "m1-arm-a-small-ka": {
+   "cpu_pinned_us_per_req": 7.8,
+   "cpu_machine_us_per_req_reference": 8.17,
+   "proc_split": {
+    "user_us_per_req": 2.462563679136939,
+    "sys_us_per_req": 5.330668599084127
+   },
+   "rss_kb_max": 6660,
+   "perf": {
+    "tag": "arm-a-small-ka",
+    "samples": 19806,
+    "kernel_pct": 64.27,
+    "user_pct": 35.73,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 64.27,
+      "samples": 12730
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 22.2,
+      "samples": 4396
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 6.58,
+      "samples": 1304
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.91,
+      "samples": 775
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.98,
+      "samples": 591
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.05,
+      "samples": 10
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.9,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.33,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 3.43,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.65,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.3,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 1.95,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.84,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     },
+     {
+      "pct": 1.65,
+      "dso": "per-core-spike",
+      "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+     }
+    ],
+    "impl": "arm-a"
+   },
+   "sweep_cpu_us": [
+    8.17
+   ]
+  },
+  "m1-arm-a-small-rc": {
+   "cpu_pinned_us_per_req": 26.52,
+   "cpu_machine_us_per_req_reference": 29.76,
+   "proc_split": {
+    "user_us_per_req": 6.157626138907505,
+    "sys_us_per_req": 20.09330634801396
+   },
+   "rss_kb_max": 8536,
+   "perf": {
+    "tag": "arm-a-small-rc",
+    "samples": 19631,
+    "kernel_pct": 71.25,
+    "user_pct": 28.75,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 71.25,
+      "samples": 13987
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 14.69,
+      "samples": 2884
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 9.06,
+      "samples": 1778
+     },
+     {
+      "dso": "[gve]",
+      "pct": 4.04,
+      "samples": 794
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.91,
+      "samples": 179
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.05,
+      "samples": 9
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.05,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.13,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.49,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 2.16,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.08,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.77,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "arm-a"
+   },
+   "sweep_cpu_us": [
+    29.76
+   ]
+  },
+  "m1-arm-b-small-ka": {
+   "cpu_pinned_us_per_req": 7.77,
+   "cpu_machine_us_per_req_reference": 8.02,
+   "proc_split": {
+    "user_us_per_req": 2.416598507887458,
+    "sys_us_per_req": 5.347573405003973
+   },
+   "rss_kb_max": 5984,
+   "perf": {
+    "tag": "arm-b-small-ka",
+    "samples": 19957,
+    "kernel_pct": 64.23,
+    "user_pct": 35.77,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 64.23,
+      "samples": 12819
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 22.57,
+      "samples": 4505
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 6.15,
+      "samples": 1228
+     },
+     {
+      "dso": "[gve]",
+      "pct": 4.22,
+      "samples": 843
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.72,
+      "samples": 543
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.1,
+      "samples": 19
+     }
+    ],
+    "top": [
+     {
+      "pct": 10.07,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.64,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 3.4,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.4,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.05,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 1.99,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.83,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     },
+     {
+      "pct": 1.63,
+      "dso": "per-core-spike",
+      "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+     }
+    ],
+    "impl": "arm-b"
+   },
+   "sweep_cpu_us": [
+    8.02
+   ]
+  },
+  "m1-arm-b-small-rc": {
+   "cpu_pinned_us_per_req": 29.16,
+   "cpu_machine_us_per_req_reference": 32.18,
+   "proc_split": {
+    "user_us_per_req": 7.117202856178947,
+    "sys_us_per_req": 21.644346989356542
+   },
+   "rss_kb_max": 7624,
+   "perf": {
+    "tag": "arm-b-small-rc",
+    "samples": 19432,
+    "kernel_pct": 70.73,
+    "user_pct": 29.27,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 70.73,
+      "samples": 13745
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 14.97,
+      "samples": 2909
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 9.57,
+      "samples": 1860
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.47,
+      "samples": 675
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 1.19,
+      "samples": 231
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.06,
+      "samples": 12
+     }
+    ],
+    "top": [
+     {
+      "pct": 8.25,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.22,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.36,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.35,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 2.29,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 1.97,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "arm-b"
+   },
+   "sweep_cpu_us": [
+    32.18
+   ]
+  }
+ },
+ "m5_rows": [],
+ "perf": [
+  {
+   "tag": "tokio-small-ka",
+   "samples": 19779,
+   "kernel_pct": 63.15,
+   "user_pct": 36.85,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 63.15,
+     "samples": 12491
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 24.55,
+     "samples": 4856
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 5.83,
+     "samples": 1153
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.9,
+     "samples": 771
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.46,
+     "samples": 487
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.06,
+     "samples": 11
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.05,
+     "samples": 10
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.29,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 4.83,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 4.76,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.41,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 1.94,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.83,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 1.78,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.71,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "tokio"
+  },
+  {
+   "tag": "tokio-small-rc",
+   "samples": 19292,
+   "kernel_pct": 69.93,
+   "user_pct": 30.07,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 69.93,
+     "samples": 13490
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 17.23,
+     "samples": 3324
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 8.22,
+     "samples": 1586
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.59,
+     "samples": 692
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.96,
+     "samples": 185
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.05,
+     "samples": 9
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 6
+    }
+   ],
+   "top": [
+    {
+     "pct": 8.39,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 2.81,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.47,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.24,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 2.23,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 1.83,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    },
+    {
+     "pct": 1.73,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.61,
+     "dso": "per-core-spike",
+     "sym": "<fandhe_backend_core::server::BoundServer>::run_loop::<<fandhe_backend_core::server::BoundServer>::run_until<core::future::pending::Pending<()>>::{closure#0}::{closure#0}::{closure#0}>::{closure#0}"
+    }
+   ],
+   "impl": "tokio"
+  },
+  {
+   "tag": "arm-a-small-ka",
+   "samples": 19806,
+   "kernel_pct": 64.27,
+   "user_pct": 35.73,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 64.27,
+     "samples": 12730
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 22.2,
+     "samples": 4396
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 6.58,
+     "samples": 1304
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.91,
+     "samples": 775
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.98,
+     "samples": 591
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.05,
+     "samples": 10
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.9,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.33,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 3.43,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.65,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.3,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 1.95,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.84,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    },
+    {
+     "pct": 1.65,
+     "dso": "per-core-spike",
+     "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+    }
+   ],
+   "impl": "arm-a"
+  },
+  {
+   "tag": "arm-a-small-rc",
+   "samples": 19631,
+   "kernel_pct": 71.25,
+   "user_pct": 28.75,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 71.25,
+     "samples": 13987
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 14.69,
+     "samples": 2884
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 9.06,
+     "samples": 1778
+    },
+    {
+     "dso": "[gve]",
+     "pct": 4.04,
+     "samples": 794
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.91,
+     "samples": 179
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.05,
+     "samples": 9
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.05,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.13,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.49,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 2.16,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.08,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.77,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "arm-a"
+  },
+  {
+   "tag": "arm-b-small-ka",
+   "samples": 19957,
+   "kernel_pct": 64.23,
+   "user_pct": 35.77,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 64.23,
+     "samples": 12819
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 22.57,
+     "samples": 4505
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 6.15,
+     "samples": 1228
+    },
+    {
+     "dso": "[gve]",
+     "pct": 4.22,
+     "samples": 843
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.72,
+     "samples": 543
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.1,
+     "samples": 19
+    }
+   ],
+   "top": [
+    {
+     "pct": 10.07,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.64,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 3.4,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.4,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.05,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 1.99,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.83,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    },
+    {
+     "pct": 1.63,
+     "dso": "per-core-spike",
+     "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+    }
+   ],
+   "impl": "arm-b"
+  },
+  {
+   "tag": "arm-b-small-rc",
+   "samples": 19432,
+   "kernel_pct": 70.73,
+   "user_pct": 29.27,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 70.73,
+     "samples": 13745
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 14.97,
+     "samples": 2909
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 9.57,
+     "samples": 1860
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.47,
+     "samples": 675
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 1.19,
+     "samples": 231
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.06,
+     "samples": 12
+    }
+   ],
+   "top": [
+    {
+     "pct": 8.25,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.22,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.36,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.35,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 2.29,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 1.97,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "arm-b"
+  }
+ ],
+ "build_profile": null,
+ "limits_note": "fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975b38e5041d7a2d）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。",
+ "server_topology": "0,0,0 1,1,0 2,2,0 3,3,0 4,0,0 5,1,0 6,2,0 7,3,0 "
+}

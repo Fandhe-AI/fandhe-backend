@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benches" / "lib"))
 import baseline_2host as b  # noqa: E402
+import s1_summary  # noqa: E402,F401
 
 
 def cpu_rows(t0, busy_core1, busy_core2, secs=12):
@@ -98,6 +99,31 @@ class Markers(unittest.TestCase):
             p.write_text('BL-POINT {"a":1,"a":2}\n')
             with self.assertRaises(b.Fail):
                 b.parse_log(p)
+
+
+class S1Summary(unittest.TestCase):
+    def test_stats_skew_reads_only_stats_lines_per_impl(self):
+        import s1_summary
+        txt = ("== /x/s1-stats-arm-a.json\n"
+               '{"kind":"stats","per_worker":[{"accepted":10,"peak_active":3},{"accepted":30,"peak_active":4}],"skew":{"accepted_max_over_mean":1.5}}\n'
+               '{"kind":"acceptor","accepted":40}\n'
+               "== /x/s1-stats-tokio.json\n"
+               '{"kind":"stats","per_worker":[{"accepted":null,"peak_active":null}],"skew":{"accepted_max_over_mean":null}}\n')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "stats.txt"
+            p.write_text(txt)
+            r = s1_summary.stats_skew(str(p))
+        self.assertEqual(r["arm-a"]["accepted"], [10, 30])
+        self.assertEqual(r["arm-a"]["skew"], 1.5)
+        self.assertIsNone(r["tokio"]["skew"])
+        self.assertEqual(s1_summary.stats_skew(""), {})
+
+    def test_s1_impls_and_cells_are_registered(self):
+        for n in ("tokio", "arm-a", "arm-b"):
+            self.assertIn(n, b.IMPLS)
+        for s in ("slow", "compress"):
+            self.assertIn(s, b.SIZES)
+            self.assertIn(b.SCHEMA_SIZE[s], ("plaintext_small", "json_headers_kb"))
 
 
 if __name__ == "__main__":

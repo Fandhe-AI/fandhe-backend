@@ -39,6 +39,9 @@ S1_IMPLS = ("tokio", "arm-a", "arm-b")
 SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large"),
          # AC13 用（S1 のスパイクの --ac13 だけが持つ）: 25 ms の非同期待ち、128 KiB を gzip（spawn_blocking 圧縮）
          "slow": ("slow_async_25ms", "/slow"), "compress": ("gzip_128k_spawn_blocking", "/compress")}
+# スキーマ v1 の response_size は 2 値の列挙のため、AC13 用のセルは近い区分に寄せる（実際の負荷はケース id の size で区別する）。
+# slow: 本文 2 バイト（plaintext_small）、compress: 本文 128 KiB（json_headers_kb の側）。
+SCHEMA_SIZE = {"slow": "plaintext_small", "compress": "json_headers_kb"}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
 FRACTIONS = (0.5, 0.7, 0.9)
@@ -940,7 +943,7 @@ def assemble(run_dir, out, ext_out, thr):
                 ref_ids[(impl, size, lf)] = cid
                 cases.append({
                     "id": cid, "target": impl, "metric": "M1",
-                    "axes": {"response_size": SIZES[size][0], "connection_lifetime": LIFES[lf]},
+                    "axes": {"response_size": SCHEMA_SIZE.get(size, SIZES[size][0]), "connection_lifetime": LIFES[lf]},
                     "load": {"model": "closed", "connections": P["connections"], "pipeline_depth": 1, "duration_s": duration, "warmup_s": warmup, "runs": runs},
                     "saturation": sat, "sweep": [lgc.sweep_pt(x) for x in pts],
                     "latency": lgc.latency_of(P["lat"], False), "perf_stat": pstat, "result": result, "raw": raw,
@@ -971,7 +974,7 @@ def assemble(run_dir, out, ext_out, thr):
                         continue
                     cases.append({
                         "id": case_id("m1p", impl, size, lf, "-f%d" % round(frac * 100)), "target": impl, "metric": "M1p",
-                        "axes": {"response_size": SIZES[size][0], "connection_lifetime": LIFES[lf]},
+                        "axes": {"response_size": SCHEMA_SIZE.get(size, SIZES[size][0]), "connection_lifetime": LIFES[lf]},
                         "load": {"model": "open", "connections": P["connections"], "rate_rps": rate, "pipeline_depth": 1,
                                  "duration_s": duration, "warmup_s": warmup, "runs": len(runs_f)},
                         "saturation": {"status": "not_applicable", "conditions": conds},
