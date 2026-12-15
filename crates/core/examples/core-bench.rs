@@ -102,6 +102,11 @@ impl BenchHandler {
     }
 
     fn health() -> Response {
+        // 検知力評価用の注入（#1130、一時ブランチのみ・マージしない）: リクエストあたり約 0.75 us を空回しする
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_nanos(750) {
+            std::hint::spin_loop();
+        }
         Response::new(200, b"OK".to_vec())
     }
 
@@ -175,8 +180,8 @@ impl Handler for BenchHandler {
     // クロージャ（IIFE）で `Response` を組み立ててから包む。
     fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
         let response = (|| {
-            let method = head.method();
-            let target = head.target();
+            let method = head.method.as_str();
+            let target = head.target.as_str();
 
             if target == "/health" {
                 return if method == "GET" {
