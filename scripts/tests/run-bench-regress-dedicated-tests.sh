@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# benches/regress-dedicated.sh・aa-mde.sh build-arms-commits のオフライン・セルフテスト（イシュー #1130）。
+# gcloud・run.sh・cargo は偽物に差し替え、本物の GCP には一切触れない。
+# 実行: bash scripts/tests/run-bench-regress-dedicated-tests.sh
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+RD="${ROOT}/benches/regress-dedicated.sh"
+AA="${ROOT}/benches/aa-mde.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+
+HEAD_SHA="$(git -C "${ROOT}" rev-parse HEAD)"
+BASE_SHA="$(git -C "${ROOT}" rev-parse HEAD~1 2>/dev/null || echo "${HEAD_SHA}")"
+[ "${BASE_SHA}" != "${HEAD_SHA}" ] || BASE_SHA="$(printf 'a%.0s' $(seq 40))"
+
+cat >"${TMP}/gcloud" <<'STUB'
+#!/usr/bin/env bash
+echo "gcloud $*" >>"${T_LOG}"
+case "$*" in *"auth list"*) echo "someone-test"; exit 0 ;; esac
+exit 0
+STUB
+cat >"${TMP}/alarm.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "alarm $*" >>"${T_LOG}"
+exit 0
+STUB
+cat >"${TMP}/run.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "run.sh $*" >>"${T_LOG}"
+d="${BENCH_INFRA_OUT_BASE}/${BENCH_RUN_ID}"
+mkdir -p "${d}"
+[[ -z "${T_SERVER_LOG:-}" ]] || echo "${T_SERVER_LOG}" >"${d}/server.log"
+exit "${T_RUN_RC:-1}"
+STUB
+chmod +x "${TMP}/gcloud" "${TMP}/alarm.sh" "${TMP}/run.sh"
+
+export REGRESS_GCLOUD="${TMP}/gcloud" REGRESS_RUN_SH="${TMP}/run.sh" REGRESS_ALARM_SH="${TMP}/alarm.sh"
+export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b REGRESS_TEST_SKIP_PUSH_CHECK=1 BENCH_GIT_REF="${HEAD_SHA}"
+
+# 名前ごとに新しい履歴・回収先を使う（名前は重複させない）
+case_run() { # <name> [env...]（引数は CASE_ARGS）
+    local name="$1"
+    shift
+    export T_LOG="${TMP}/${name}.log"
+    : >"${T_LOG}"
+    # shellcheck disable=SC2086
+    env "$@" REGRESS_HISTORY_DIR="${TMP}/${name}.hist" REGRESS_RAW_DIR="${TMP}/${name}.raw" bash "${RD}" ${CASE_ARGS} >"${TMP}/${name}.out" 2>"${TMP}/${name}.err"
+    echo $? >"${TMP}/${name}.rc"
+}
+reason_is() { [ "$(jq -r .reason "${TMP}/$1".hist/*/verdict.json)" = "$2" ]; }
+rc_is() { [ "$(cat "${TMP}/$1.rc")" = "$2" ]; }
+
+CASE_ARGS="run --dry-run --base-sha ${BASE_SHA}" case_run dry
+check "dry-run は rc=0 で gcloud・run.sh を呼ばない" bash -c "[ \"\$(cat '${TMP}/dry.rc')\" = 0 ] && ! grep -Eq 'gcloud|run.sh' '${TMP}/dry.log'"
+
+CASE_ARGS="run" case_run nobase
+check "基準なしは exit 2 で BLOCKED insufficient_history を履歴へ残す" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is nobase 2 && reason_is nobase insufficient_history"
+
+CASE_ARGS="run --base-sha ${BASE_SHA}" case_run nogc REGRESS_GCLOUD=/nonexistent/gcloud
+check "gcloud なしは BLOCKED unavailable（計測しない）" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is nogc 2 && reason_is nogc unavailable && ! grep -q 'run.sh' '${TMP}/nogc.log'"
+
+CASE_ARGS="run --base-sha ${BASE_SHA}" case_run fail T_RUN_RC=1
+check "run.sh 失敗は BLOCKED unavailable" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is fail 2 && reason_is fail unavailable"
+CASE_ARGS="run --base-sha ${BASE_SHA}" case_run bf T_RUN_RC=1 T_SERVER_LOG=REGRESS-BUILD-FAILED
+check "ビルド失敗は BLOCKED build_failed" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is bf 2 && reason_is bf build_failed"
+CASE_ARGS="run --base-sha ${BASE_SHA}" case_run ident T_RUN_RC=3 T_SERVER_LOG=REGRESS-IDENTICAL-BINARY
+check "同一バイナリは INCONCLUSIVE exit 3" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is ident 3 && reason_is ident identical_binary"
+check "run.sh を run サブコマンドで呼び、回収先はリポジトリ外" bash -c "grep -q 'run.sh run' '${TMP}/fail.log' && [ -d '${TMP}/fail.raw' ]"
+check "1 回目の BLOCKED では警報を出さない" bash -c "! grep -q '^alarm' '${TMP}/fail.log'"
+
+# 連続 BLOCKED が N 回に達したら警報（--alarm は --apply を渡す）
+mkdir -p "${TMP}/seed.hist"
+for i in 1 2; do
+    mkdir -p "${TMP}/seed.hist/2026010${i}-aaaaaaaaaaaa"
+    cp "${TMP}"/fail.hist/*/verdict.json "${TMP}/seed.hist/2026010${i}-aaaaaaaaaaaa/verdict.json"
+done
+export T_LOG="${TMP}/streak.log"
+: >"${T_LOG}"
+REGRESS_HISTORY_DIR="${TMP}/seed.hist" REGRESS_RAW_DIR="${TMP}/streak.raw" T_RUN_RC=1 bash "${RD}" run --base-sha "${BASE_SHA}" --alarm >/dev/null 2>&1
+check "連続 BLOCKED が 3 回に達したら警報（--apply）を出す" grep -q 'alarm --layer 3 --verdict BLOCKED .*--apply' "${TMP}/streak.log"
+
+export T_LOG="${TMP}/misc.log"
+: >"${T_LOG}"
+check "リポジトリ内の回収先を拒否" bash -c "REGRESS_HISTORY_DIR='${TMP}/m.hist' REGRESS_RAW_DIR='${ROOT}/benches/out-x' T_RUN_RC=1 bash '${RD}' run --base-sha '${BASE_SHA}' >/dev/null 2>&1; [ \$? = 2 ]"
+check "リポジトリ内に回収先を作らない" bash -c "[ ! -e '${ROOT}/benches/out-x' ]"
+check "ペア数が小さすぎる設定を拒否" bash -c "REGRESS_PAIRS=10 REGRESS_HISTORY_DIR='${TMP}/m.hist' bash '${RD}' run --dry-run --base-sha '${BASE_SHA}' >/dev/null 2>&1; [ \$? = 2 ]"
+check "見積もりが VM の上限寿命を超える設定を拒否" bash -c "REGRESS_PAIRS=400 REGRESS_HISTORY_DIR='${TMP}/m.hist' REGRESS_RAW_DIR='${TMP}/m.raw' bash '${RD}' run --base-sha '${BASE_SHA}' >/dev/null 2>&1; [ \$? = 2 ]"
+check "不正な base SHA を拒否" bash -c "REGRESS_HISTORY_DIR='${TMP}/m.hist' bash '${RD}' run --base-sha zz >/dev/null 2>&1; [ \$? = 2 ]"
+check "不明なサブコマンドを拒否" bash -c "bash '${RD}' nope >/dev/null 2>&1; [ \$? = 2 ]"
+
+# 履歴に識別子が混ざる場合は置かない
+mkdir -p "${TMP}/leak.hist"
+check "履歴の検査: プロジェクト ID が混ざったら置かない" bash -c "
+  log() { :; }; die() { exit \$1; }
+  eval \"\$(sed -n '/^publish_history()/,/^}/p' '${RD}')\"
+  echo '{\"p\":\"testproj-12345\"}' >'${TMP}/j.json'; echo '{}' >'${TMP}/v.json'
+  ( BENCH_GCP_PROJECT=testproj-12345 HIST='${TMP}/leak.hist' publish_history '${TMP}/v.json' ${HEAD_SHA} '' '' '${TMP}/j.json' ) 2>/dev/null; rc=\$?
+  [ \$rc = 1 ] && [ -z \"\$(ls '${TMP}/leak.hist')\" ]"
+
+# judge サブコマンド（合成データ）
+RDIR="${TMP}/rundir"
+mkdir -p "${RDIR}"
+python3 -I - "${RDIR}" <<'PY'
+import json, random, sys
+rng = random.Random(1)
+with open(sys.argv[1] + "/sessions.jsonl", "w") as f:
+    i = 0
+    for k in range(24):
+        for arm in ("A", "A2", "B"):
+            fct = 1.10 if arm == "B" else 1.0
+            f.write(json.dumps({"session": i, "arm": arm, "order_index": i, "points": [{"workers": 2, "conns": 256, "tool": "closed",
+                "valid": True, "worker_util": 0.95, "loadgen_busy_pct": 20.0,
+                "server_cpu_us_per_req": 8.0 * fct * (1 + rng.uniform(-0.005, 0.005)),
+                "rps": 245000 / fct * (1 + rng.uniform(-0.005, 0.005))}]}) + "\n")
+            i += 1
+with open(sys.argv[1] + "/meta.json", "w") as f:
+    json.dump({"harness": {}, "environment": {}}, f)
+PY
+bash "${RD}" judge --run-dir "${RDIR}" --base-sha "${BASE_SHA}" --cur-sha "${HEAD_SHA}" >"${TMP}/j.out" 2>/dev/null
+JRC=$?
+check "judge は +10% 退行で exit 1 と FAIL" bash -c "[ ${JRC} = 1 ] && [ \"\$(jq -r .verdict '${TMP}/j.out')\" = FAIL ]"
+
+# build-arms-commits（偽 cargo・一時 git リポジトリ）
+G="${TMP}/g"
+mkdir -p "${G}/benches/lib"
+cp "${AA}" "${G}/benches/aa-mde.sh"
+cp "${ROOT}"/benches/lib/*.py "${G}/benches/lib/"
+(cd "${G}" && git init -q . && git config user.email t@example.invalid && git config user.name t &&
+    echo one >f.txt && git add -A && git commit -qm one && echo two >f.txt && git commit -qam two &&
+    echo same >g.txt && git add -A && git commit -qm three) >/dev/null 2>&1
+S1="$(git -C "${G}" rev-parse HEAD~2)"
+S2="$(git -C "${G}" rev-parse HEAD~1)"
+S3="$(git -C "${G}" rev-parse HEAD)"
+cat >"${TMP}/cargo" <<'STUB'
+#!/usr/bin/env bash
+[[ ! -f fail.txt ]] || exit 1
+mkdir -p "${CARGO_TARGET_DIR}/release/examples"
+cp f.txt "${CARGO_TARGET_DIR}/release/examples/core-bench"
+STUB
+chmod +x "${TMP}/cargo"
+export AA_CARGO="${TMP}/cargo"
+GAA="${G}/benches/aa-mde.sh"
+bash "${GAA}" build-arms-commits --out-dir "${TMP}/o1" --base "${S1}" --cur "${S2}" >/dev/null 2>&1
+check "build-arms-commits: A/A2/B を作る（A2 は A と同一、B は別）" bash -c "[ -x '${TMP}/o1/bin/arm-B' ] && cmp -s '${TMP}/o1/bin/arm-A' '${TMP}/o1/bin/arm-A2' && ! cmp -s '${TMP}/o1/bin/arm-A' '${TMP}/o1/bin/arm-B'"
+check "build-arms-commits: worktree を後始末する" bash -c "[ \"\$(git -C '${G}' worktree list | grep -c 'wt-')\" = 0 ]"
+bash "${GAA}" build-arms-commits --out-dir "${TMP}/o2" --base "${S2}" --cur "${S3}" >/dev/null 2>&1
+ZRC=$?
+check "build-arms-commits: cur が base と同一バイナリなら exit 3" [ "${ZRC}" -eq 3 ]
+bash "${GAA}" build-arms-commits --out-dir "${TMP}/o3" --base "${S1}" --cur "${S2}" --prev "${S1}" >/dev/null 2>&1
+check "build-arms-commits: prev が base と同じなら C を作らない" bash -c "[ ! -e '${TMP}/o3/bin/arm-C' ]"
+bash "${GAA}" build-arms-commits --out-dir "${TMP}/o4" --base "${S1}" --cur "${S2}" --prev "${S3}" >/dev/null 2>&1
+check "build-arms-commits: prev があれば C を作る" bash -c "[ -x '${TMP}/o4/bin/arm-C' ]"
+check "build-arms-commits: 不正な SHA は exit 2" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o5' --base zz --cur '${S2}' >/dev/null 2>&1; [ \$? = 2 ]"
+check "build-arms-commits: 存在しない commit は exit 2" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o6' --base '$(printf 'c%.0s' $(seq 40))' --cur '${S2}' >/dev/null 2>&1; [ \$? = 2 ]"
+echo fail >"${G}/fail.txt"
+(cd "${G}" && git add -A && git commit -qm fail) >/dev/null 2>&1
+S4="$(git -C "${G}" rev-parse HEAD)"
+check "build-arms-commits: ビルド失敗は exit 4" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o7' --base '${S1}' --cur '${S4}' >/dev/null 2>&1; [ \$? = 4 ]"
+mkdir -p "${TMP}/o8"
+echo x >"${TMP}/o8/x"
+check "build-arms-commits: 空でない出力先を拒否" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o8' --base '${S1}' --cur '${S2}' >/dev/null 2>&1; [ \$? = 2 ]"
+
+echo "結果: PASS=${PASS} FAIL=${FAIL}"
+[[ "${FAIL}" -eq 0 ]]

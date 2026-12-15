@@ -3,6 +3,8 @@
 # - サブコマンド: run | resume | extend | analyze | render | --dry-run | --help
 #   2 台構成（A/A2/B の 3 系統・別ビルド・開ループ/pipelining。解析は aa-mde/v2）:
 #   build-arms --out-dir D --layout-seeds SA,SB   （A=seed SA / A2=A のコピー / B=seed SB。配置 shuffle、lld 必須）
+#   build-arms-commits --out-dir D --base SHA --cur SHA [--prev SHA]   （A=base / A2=A のコピー / B=cur / C=prev を各 commit からビルド。
+#                                            cur が base と同一バイナリなら exit 3。prev が base と同じ SHA なら C は作らない）
 #   serve  ... サーバ VM。制御エージェントを起動（lib/aa_remote.py serve の引数をそのまま渡す）
 #   drive  ... 生成機 VM（aa_remote.py drive の引数。結果は標準出力の AAR-* 行）
 #   assemble --client-out F --server-log F --run-dir D [--server-boot-id H]  （手元で run-dir を組み立て、続けて analyze）
@@ -137,6 +139,69 @@ build_arms() {
     echo "build-arms: ${out}/bin/arm-{A,A2,B} を作成" >&2
 }
 
+# build-arms-commits: commit ごとにビルドして系統を作る（層 3 の退行判定用。注意: B・C は別 commit なので配置 shuffle はしない）。
+# - SHA は 40 桁の小文字 16 進のみ。リポジトリに存在する commit に限る
+# - B が A と同一バイナリなら計測しても意味がないため exit 3（呼び出し側が INCONCLUSIVE として記録する）
+# shellcheck disable=SC2317,SC2329
+abc_cleanup() {
+    local l
+    for l in A B C; do
+        "${ABC_GIT}" -C "${ABC_REPO}" worktree remove --force "${ABC_OUT}/wt-${l}" >/dev/null 2>&1 || true
+    done
+    "${ABC_GIT}" -C "${ABC_REPO}" worktree prune >/dev/null 2>&1 || true
+}
+build_arms_commits() {
+    local out="" base="" cur="" prev=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --out-dir | --base | --cur | --prev)
+                [ "$#" -ge 2 ] || die "$1 には値が必要"
+                case "$1" in --out-dir) out="$2" ;; --base) base="$2" ;; --cur) cur="$2" ;; --prev) prev="$2" ;; esac
+                shift 2
+                ;;
+            *) die "不明な引数 $1" ;;
+        esac
+    done
+    local s
+    for s in "${base}" "${cur}" "${prev}"; do
+        [ -z "${s}" ] || [[ "${s}" =~ ^[0-9a-f]{40}$ ]] || die "SHA は 40 桁の小文字 16 進"
+    done
+    [ -n "${out}" ] && [ -n "${base}" ] && [ -n "${cur}" ] || die "--out-dir・--base・--cur が必要"
+    check_run_dir "${out}"
+    [ ! -L "${out}" ] || die "--out-dir が symlink"
+    if [ -e "${out}" ]; then
+        [ -d "${out}" ] && [ -z "$(find "${out}" -mindepth 1 -print -quit)" ] || die "--out-dir は存在しないか空のディレクトリに限る"
+    fi
+    local repo cargo="${AA_CARGO:-cargo}" git_bin="${AA_GIT:-git}"
+    repo="$("${git_bin}" -C "${BENCH_DIR}" rev-parse --show-toplevel)" || die "リポジトリを特定できない"
+    mkdir -p "${out}/bin"
+    local label sha wt
+    local -a labels=(A:"${base}" B:"${cur}")
+    [ -z "${prev}" ] || [ "${prev}" = "${base}" ] || labels+=(C:"${prev}")
+    ABC_REPO="${repo}" ABC_OUT="${out}" ABC_GIT="${git_bin}"
+    trap abc_cleanup EXIT
+    for sha in "${labels[@]}"; do
+        label="${sha%%:*}"
+        sha="${sha#*:}"
+        "${git_bin}" -C "${repo}" cat-file -e "${sha}^{commit}" 2>/dev/null || die "commit ${sha} がリポジトリに無い"
+        wt="${out}/wt-${label}"
+        "${git_bin}" -C "${repo}" worktree add --detach "${wt}" "${sha}" >/dev/null 2>&1 || die "worktree を作れない（${label}）"
+        if ! (cd "${wt}" && CARGO_TARGET_DIR="${out}/target" "${cargo}" build --release --example core-bench -p fandhe-backend-core >"${out}/build-${label}.log" 2>&1); then
+            die "ビルドに失敗（${label}。BLOCKED build_failed）" 4
+        fi
+        cp "${out}/target/release/examples/core-bench" "${out}/bin/arm-${label}"
+    done
+    cp "${out}/bin/arm-A" "${out}/bin/arm-A2"
+    chmod +x "${out}"/bin/arm-*
+    local sha_a sha_b
+    sha_a="$(sha_of "${out}/bin/arm-A")"
+    sha_b="$(sha_of "${out}/bin/arm-B")"
+    jq -n --arg b "${base}" --arg c "${cur}" --arg p "${prev}" --arg a "${sha_a}" --arg bb "${sha_b}" \
+        '{commits: {base: $b, cur: $c, prev: (if $p == "" then null else $p end)}, sha256: {A: $a, A2: $a, B: $bb}}' >"${out}/build-commits.json"
+    [ "${sha_a}" != "${sha_b}" ] || die "cur が base と同一バイナリ（計測しない）" 3
+    echo "build-arms-commits: ${out}/bin/arm-* を作成" >&2
+}
+
 MODE="${1:-}"
 [ "$#" -gt 0 ] && shift
 REMOTE_PY="${BENCH_DIR}/lib/aa_remote.py"
@@ -154,6 +219,10 @@ case "${MODE}" in
         ;;
     build-arms)
         build_arms "$@"
+        exit $?
+        ;;
+    build-arms-commits)
+        build_arms_commits "$@"
         exit $?
         ;;
 esac

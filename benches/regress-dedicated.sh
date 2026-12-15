@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# regress-dedicated.sh: 層 3（専有機 2 台での退行判定）を手元から手動で実行し、結果を履歴に残す。
+# 手動専用。定期実行・GitHub Actions には配線しない（.claude/rules/ci.md）。設計は
+# docs/design/bench-regression-detection.md 12 章、手順・費用は benches/infra/README.md。
+#
+# 使い方:
+#   run [--dry-run] [--base-sha SHA] [--prev-sha SHA] [--phase-base] [--alarm]
+#       VM を作って A（base）・A2（A のコピー）・B（cur）・C（prev、任意）を測り、判定して履歴へ保存する
+#   judge --run-dir D --base-sha SHA --cur-sha SHA [--prev-sha SHA] [--phase-base] [--cells w:c,..]
+#       assemble 済みの run-dir だけで判定する（GCP に触れない）
+#   history          履歴の要約（基準 commit・直前・連続 BLOCKED 数）を JSON で表示する
+#   mark-phase-base <履歴エントリ名>   PASS の履歴エントリを Phase 基準に指定する
+# 必須環境変数（run）: BENCH_GCP_PROJECT / BENCH_GCP_ZONE。任意: BENCH_GIT_REF（cur、既定 HEAD。push 済みの 40 桁 SHA）、
+#   REGRESS_RAW_DIR（未加工の回収先。リポジトリ外。既定 ~/.local/share/fandhe-regress-dedicated）、
+#   REGRESS_PAIRS（系統あたりのセッション数、既定 24）、REGRESS_POINTS（既定 "2x256"）、REGRESS_DURATION / REGRESS_WARMUP、
+#   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）
+# 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・入力・前提エラー / 3 INCONCLUSIVE
+# 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は run.sh に任せる。
+# 内部（VM 上で run.sh から呼ばれる）: vm-server / vm-drive
+set -euo pipefail
+
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
+JUDGE="${BENCH_DIR}/lib/regression_judge.py"
+AA="${BENCH_DIR}/aa-mde.sh"
+RUN_SH="${REGRESS_RUN_SH:-${BENCH_DIR}/infra/run.sh}"
+ALARM="${REGRESS_ALARM_SH:-${REPO_ROOT}/scripts/bench-alarm-issue.sh}"
+HIST="${REGRESS_HISTORY_DIR:-${BENCH_DIR}/reports/data/regress-dedicated}"
+BLOCKED_N="${REGRESS_BLOCKED_ALARM_N:-3}"
+INDICATOR="M1 small keep-alive c256"
+
+log() { printf '[regress-dedicated] %s\n' "$*" >&2; }
+die() {
+    local code="$1"
+    shift
+    printf '[regress-dedicated] エラー: %s\n' "$*" >&2
+    exit "$code"
+}
+judge_py() { python3 -I "${JUDGE}" "$@"; }
+is_sha() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
+need_uint() { [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "$1 は正の整数にしてください（${2}）"; }
+
+# ---- VM 上で動く部分 ----
+
+vm_server() {
+    local base="" cur="" prev="" seed="" arms="" pairs="" nonce=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --base) base="$2" ;; --cur) cur="$2" ;; --prev) prev="$2" ;; --seed) seed="$2" ;;
+            --arms) arms="$2" ;; --pairs) pairs="$2" ;; --nonce) nonce="$2" ;;
+            *) die 2 "vm-server: 不明な引数 $1" ;;
+        esac
+        shift 2
+    done
+    local out="${HOME}/regress-arms" rc=0 ip
+    local -a extra=()
+    [ -z "${prev}" ] || extra=(--prev "${prev}")
+    bash "${AA}" build-arms-commits --out-dir "${out}" --base "${base}" --cur "${cur}" ${extra[@]+"${extra[@]}"} || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) echo "REGRESS-IDENTICAL-BINARY"; exit 3 ;;
+        *) echo "REGRESS-BUILD-FAILED"; exit "${rc}" ;;
+    esac
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    [ -n "${ip}" ] || die 2 "自分の内部 IP を取得できない"
+    ulimit -n 65536 2>/dev/null || true
+    exec bash "${AA}" serve --bind "${ip}" --port 3300 --bin-dir "${out}/bin" --seed "${seed}" --arms "${arms}" \
+        --pairs "${pairs}" --nonce "${nonce}" --max-seconds 14000
+}
+
+vm_drive() {
+    local seed="" arms="" pairs="" nonce="" points="" duration="" warmup="" wait_s="" deadline=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --seed) seed="$2" ;; --arms) arms="$2" ;; --pairs) pairs="$2" ;; --nonce) nonce="$2" ;;
+            --points) points="$2" ;; --duration) duration="$2" ;; --warmup) warmup="$2" ;;
+            --wait-s) wait_s="$2" ;; --deadline-s) deadline="$2" ;;
+            *) die 2 "vm-drive: 不明な引数 $1" ;;
+        esac
+        shift 2
+    done
+    local ip="${BENCH_SERVER_IP:-}"
+    [ -n "${ip}" ] || die 2 "BENCH_SERVER_IP が未設定"
+    # shellcheck disable=SC1091
+    [ ! -f "${HOME}/.cargo/env" ] || source "${HOME}/.cargo/env"
+    if [ "$(oha --version 2>/dev/null || true)" != "oha 1.15.0" ]; then
+        cargo install --locked oha --version 1.15.0 >&2
+    fi
+    sudo sysctl -q net.ipv4.tcp_tw_reuse=1 "net.ipv4.ip_local_port_range=1024 65535" >&2 || true
+    # serve は制御接続を 1 本しか受けないため、到達確認はせず AAR-META が出るまで drive を再試行する
+    local tmp end rc
+    tmp="$(mktemp)"
+    end=$((SECONDS + wait_s))
+    while :; do
+        rc=0
+        bash "${AA}" drive --server "${ip}" --port 3300 --seed "${seed}" --arms "${arms}" --pairs "${pairs}" --nonce "${nonce}" \
+            --points "${points}" --duration "${duration}" --warmup "${warmup}" --deadline-s "${deadline}" \
+            --quiesce-wait 600 >"${tmp}" || rc=$?
+        if grep -q '^AAR-META ' "${tmp}"; then
+            cat "${tmp}"
+            rm -f "${tmp}"
+            exit "${rc}"
+        fi
+        if [ "${SECONDS}" -ge "${end}" ]; then
+            rm -f "${tmp}"
+            die 2 "サーバへ接続できないまま待機上限に達した"
+        fi
+        sleep 45
+    done
+}
+
+# ---- 手元で動く部分 ----
+
+# 履歴へ置く。許可リストの形式だけを、秘密情報の検査を通ってから置く（通らなければ置かずに失敗する）
+publish_history() { # <verdict.json> <cur-sha> <run-dir|""> <env-manifest|""> <job-config.json>
+    local verdict="$1" cur="$2" rd="$3" env="$4" job="$5" stamp dest stage pat grc=0
+    stamp="$(date -u +%Y%m%d)-${cur:0:12}"
+    dest="${HIST}/${stamp}"
+    [ ! -e "${dest}" ] || dest="${dest}-$$"
+    stage="$(mktemp -d)"
+    cp "${verdict}" "${stage}/verdict.json"
+    cp "${job}" "${stage}/job-config.json"
+    [ -z "${rd}" ] || { cp "${rd}/sessions.jsonl" "${stage}/sessions.jsonl"; cp "${rd}/meta.json" "${stage}/meta.json"; }
+    [ -z "${env}" ] || cp "${env}" "${stage}/env-manifest.json"
+    pat="/home/|/Users/|fandhe-bench-r[0-9]{8}|r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|${BENCH_GCP_PROJECT:-__none__}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|@[A-Za-z0-9.-]+\.[a-z]{2,}"
+    grep -rEq -- "${pat}" "${stage}" >/dev/null 2>&1 || grc=$?
+    if [ "${grc}" -ne 1 ]; then
+        rm -rf "${stage}"
+        die 1 "履歴に識別子らしき文字列が含まれる、または検査が実行できないため置かない（grep rc=${grc}）"
+    fi
+    mkdir -p "${HIST}"
+    cp -R "${stage}" "${dest}"
+    rm -rf "${stage}"
+    log "履歴を置いた: ${dest}（コミットは手動）"
+}
+
+# 警報。FAIL・INCONCLUSIVE は常に、BLOCKED は連続 BLOCKED_N 回以上で、PASS は BLOCKED の回復コメント
+raise_alarm() { # <verdict> <apply: 0|1> <detail>
+    local v="$1" apply="$2" detail="$3" body streak ap=()
+    [ "${apply}" = 0 ] || ap=(--apply)
+    body="$(mktemp)"
+    printf '層 3（専有機）の判定: %s\n\n%s\n\n履歴と判定の詳細は benches/reports/data/regress-dedicated/ を参照してください。\n' "${v}" "${detail}" >"${body}"
+    case "${v}" in
+        FAIL | INCONCLUSIVE) bash "${ALARM}" --layer 3 --verdict "${v}" --indicator "${INDICATOR}" --body-file "${body}" ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）" ;;
+        BLOCKED)
+            streak="$(judge_py history --dir "${HIST}" | jq -r .consecutive_blocked)"
+            if [ "${streak}" -ge "${BLOCKED_N}" ]; then
+                bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --body-file "${body}" ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）"
+            else
+                log "連続 BLOCKED ${streak} 回（${BLOCKED_N} 回で警報）"
+            fi
+            ;;
+        PASS) bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --recover ${ap[@]+"${ap[@]}"} || log "回復コメントに失敗" ;;
+    esac
+    rm -f "${body}"
+}
+
+cmd_history() { judge_py history --dir "${HIST}"; }
+
+cmd_mark() {
+    local name="${1:-}" f
+    [[ "${name}" =~ ^[0-9]{8}-[0-9a-f]{12}(-[0-9]+)?$ ]] || die 2 "履歴エントリ名が不正"
+    f="${HIST}/${name}/verdict.json"
+    [ -f "${f}" ] && [ ! -L "${f}" ] || die 2 "${f} が無い"
+    [ "$(jq -r .verdict "${f}")" = PASS ] || die 2 "PASS のエントリだけを Phase 基準にできる"
+    jq '.phase_base = true' "${f}" >"${f}.tmp"
+    judge_py validate-verdict --input "${f}.tmp" || { rm -f "${f}.tmp"; die 2 "検証に失敗"; }
+    mv "${f}.tmp" "${f}"
+    log "${name} を Phase 基準にした"
+}
+
+cmd_judge() {
+    local rd="" base="" cur="" prev="" cells="" phase=0 out
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --phase-base) phase=1; shift; continue ;;
+            --run-dir) rd="$2" ;; --base-sha) base="$2" ;; --cur-sha) cur="$2" ;; --prev-sha) prev="$2" ;; --cells) cells="$2" ;;
+            *) die 2 "judge: 不明な引数 $1" ;;
+        esac
+        shift 2
+    done
+    if [ -z "${rd}" ] || ! is_sha "${base}" || ! is_sha "${cur}"; then die 2 "--run-dir・--base-sha・--cur-sha（40 桁）が必要"; fi
+    out="$(mktemp)"
+    local rc=0
+    local -a ex=()
+    [ "${phase}" = 0 ] || ex+=(--phase-base)
+    [ -z "${prev}" ] || ex+=(--prev-sha "${prev}")
+    [ -z "${cells}" ] || ex+=(--cells "${cells}")
+    judge_py judge --run-dir "${rd}" --out "${out}" --base-sha "${base}" --cur-sha "${cur}" ${ex[@]+"${ex[@]}"} || rc=$?
+    cat "${out}"
+    rm -f "${out}"
+    return "${rc}"
+}
+
+cmd_run() {
+    local dry=0 base="" prev="" phase=0 alarm=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry=1; shift ;; --phase-base) phase=1; shift ;; --alarm) alarm=1; shift ;;
+            --base-sha) base="${2:-}"; shift 2 ;; --prev-sha) prev="${2:-}"; shift 2 ;;
+            *) die 2 "run: 不明な引数 $1" ;;
+        esac
+    done
+    local cur="${BENCH_GIT_REF:-$(git -C "${REPO_ROOT}" rev-parse HEAD)}"
+    is_sha "${cur}" || die 2 "BENCH_GIT_REF は 40 桁の SHA にしてください"
+    local pairs="${REGRESS_PAIRS:-24}" points="${REGRESS_POINTS:-2x256}" dur="${REGRESS_DURATION:-10}" warm="${REGRESS_WARMUP:-2}"
+    need_uint REGRESS_PAIRS "${pairs}"
+    need_uint REGRESS_DURATION "${dur}"
+    [[ "${warm}" =~ ^[0-9]{1,2}$ ]] || die 2 "REGRESS_WARMUP が不正"
+    [[ "${points}" =~ ^[0-9]{1,2}x[0-9]{1,5}( [0-9]{1,2}x[0-9]{1,5})*$ ]] || die 2 "REGRESS_POINTS が不正"
+    [ "${pairs}" -ge 22 ] || die 2 "REGRESS_PAIRS は 22 以上（除外を見込んでも系統あたり 20 件を確保するため）"
+
+    # 履歴から基準・直前を選ぶ
+    local hs hbase hprev
+    hs="$(judge_py history --dir "${HIST}")" || die 2 "履歴を読めない（壊れた履歴は握りつぶさない）"
+    hbase="$(jq -r '.base_sha // empty' <<<"${hs}")"
+    hprev="$(jq -r '.prev_sha // empty' <<<"${hs}")"
+    [ -n "${base}" ] || base="${hbase}"
+    [ -n "${prev}" ] || prev="${hprev}"
+    local -a arms_l=(A A2 B)
+    [ -z "${prev}" ] || [ "${prev}" = "${base}" ] || [ "${prev}" = "${cur}" ] || arms_l+=(C)
+    [ "${prev}" != "${cur}" ] || prev=""
+    local arms
+    arms="$(IFS=,; echo "${arms_l[*]}")"
+    local est=$((pairs * ${#arms_l[@]} * $(wc -w <<<"${points}") * (dur + warm + 10) + 2400))
+    local seed nonce run_id
+    seed="r$(date -u +%Y%m%d)"
+    nonce="$(LC_ALL=C od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    run_id="r$(date +%Y%m%d-%H%M%S)-$(LC_ALL=C od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+
+    if [ "${dry}" = 1 ]; then
+        log "dry-run: gcloud は呼びません"
+        log "cur=${cur} base=${base:-<履歴なし>} prev=${prev:-<なし>} 系統=${arms} 系統あたり=${pairs} 点=${points}"
+        log "見積もり時間 約 ${est} 秒（VM 上限 4h = 14400 秒）。run.sh run -- vm-drive、サーバは vm-server"
+        return 0
+    fi
+
+    local tmpd job vfile
+    tmpd="$(mktemp -d)"
+    trap 'rm -rf "${tmpd}"' EXIT
+    job="${tmpd}/job-config.json"
+    vfile="${tmpd}/verdict.json"
+    jq -n --arg arms "${arms}" --argjson pairs "${pairs}" --arg points "${points}" --argjson d "${dur}" --argjson w "${warm}" \
+        '{schema:"regress-dedicated-job/v1", layer:3, arms:$arms, sessions_per_arm:$pairs, points:$points, duration_s:$d, warmup_s:$w}' >"${job}"
+
+    # BLOCKED を履歴へ残して返す（PASS に丸めない）
+    blocked() { # <reason> <detail>
+        judge_py blocked --reason "$1" --detail "$2" ${base:+--base-sha "${base}"} --cur-sha "${cur}" ${prev:+--prev-sha "${prev}"} --out "${vfile}" || true
+        publish_history "${vfile}" "${cur}" "" "" "${job}"
+        raise_alarm BLOCKED "${alarm}" "$2"
+        log "BLOCKED（${1}）: $2"
+        exit 2
+    }
+
+    [ -n "${base}" ] || blocked insufficient_history "基準 commit が履歴に無い。--base-sha で明示し、PASS 後に --phase-base を付けて基準を作る"
+    is_sha "${base}" || die 2 "--base-sha は 40 桁の SHA"
+    [ -z "${prev}" ] || is_sha "${prev}" || die 2 "--prev-sha は 40 桁の SHA"
+    [ "${est}" -le 13500 ] || die 2 "見積もり ${est} 秒が VM の上限寿命（4h）に収まらない。REGRESS_PAIRS・REGRESS_POINTS を減らす"
+    [ "${base}" != "${cur}" ] || die 2 "base と cur が同じ commit"
+    local s
+    for s in "${base}" "${cur}" ${prev:+"${prev}"}; do
+        [ "${REGRESS_TEST_SKIP_PUSH_CHECK:-0}" = 1 ] || [ -n "$(git -C "${REPO_ROOT}" branch -r --contains "${s}" 2>/dev/null)" ] || die 2 "commit ${s} は origin に push されていない。VM は GitHub から取得する"
+    done
+
+    local gcl="${REGRESS_GCLOUD:-gcloud}"
+    command -v "${gcl}" >/dev/null 2>&1 || blocked unavailable "gcloud が無い"
+    [ -n "${BENCH_GCP_PROJECT:-}" ] && [ -n "${BENCH_GCP_ZONE:-}" ] || blocked unavailable "BENCH_GCP_PROJECT / BENCH_GCP_ZONE が未設定"
+    [ -n "$("${gcl}" auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)" ] || blocked unavailable "gcloud の認証が無効"
+
+    local raw_base="${REGRESS_RAW_DIR:-${HOME}/.local/share/fandhe-regress-dedicated}" raw_real repo_real
+    [[ "${raw_base}" == /* && "${raw_base}" != *..* ]] || die 2 "REGRESS_RAW_DIR は .. を含まない絶対パス"
+    repo_real="$(cd "${REPO_ROOT}" && pwd -P)"
+    case "${raw_base}" in "${repo_real}" | "${repo_real}"/*) die 2 "REGRESS_RAW_DIR はリポジトリの外にしてください" ;; esac
+    mkdir -p "${raw_base}"
+    raw_real="$(cd "${raw_base}" && pwd -P)"
+    repo_real="$(cd "${REPO_ROOT}" && pwd -P)"
+    case "${raw_real}" in "${repo_real}" | "${repo_real}"/*) die 2 "REGRESS_RAW_DIR はリポジトリの外にしてください" ;; esac
+
+    export BENCH_RUN_ID="${run_id}" BENCH_INFRA_OUT_BASE="${raw_real}" BENCH_GIT_REF="${cur}"
+    export BENCH_GCP_MAX_RUN_DURATION="${BENCH_GCP_MAX_RUN_DURATION:-4h}"
+    local server_cmd
+    server_cmd="bash benches/regress-dedicated.sh vm-server --base ${base} --cur ${cur} ${prev:+--prev ${prev} }--seed ${seed} --arms ${arms} --pairs ${pairs} --nonce ${nonce}"
+    export BENCH_SERVER_CMD="${server_cmd}"
+    log "計測を開始する（run-id=${run_id}、見積もり約 ${est} 秒）"
+    local rc=0
+    bash "${RUN_SH}" run -- bash benches/regress-dedicated.sh vm-drive --seed "${seed}" --arms "${arms}" --pairs "${pairs}" \
+        --nonce "${nonce}" --points "${points}" --duration "${dur}" --warmup "${warm}" --wait-s 3600 --deadline-s $((est + 1200)) || rc=$?
+    local out="${raw_real}/${run_id}"
+    if [ "${rc}" -ne 0 ]; then
+        if [ -f "${out}/server.log" ] && grep -q '^REGRESS-IDENTICAL-BINARY' "${out}/server.log"; then
+            judge_py blocked --reason unavailable --cur-sha "${cur}" --base-sha "${base}" --out "${vfile}" >/dev/null || true
+            jq '.verdict="INCONCLUSIVE" | .exit_code=3 | .reason="identical_binary" | .detail="cur が base と同一バイナリ"' "${vfile}" >"${vfile}.n" && mv "${vfile}.n" "${vfile}"
+            judge_py validate-verdict --input "${vfile}" || die 1 "verdict の検証に失敗"
+            publish_history "${vfile}" "${cur}" "" "" "${job}"
+            raise_alarm INCONCLUSIVE "${alarm}" "cur が base と同一バイナリのため計測しなかった"
+            exit 3
+        fi
+        if [ -f "${out}/server.log" ] && grep -q '^REGRESS-BUILD-FAILED' "${out}/server.log"; then
+            blocked build_failed "VM 上のビルドに失敗した"
+        fi
+        blocked unavailable "run.sh が失敗した（rc=${rc}）。VM の後始末結果は run.sh の出力を確認する"
+    fi
+
+    local rd="${out}/run"
+    bash "${AA}" assemble --client-out "${out}/client.out" --server-log "${out}/server.log" --run-dir "${rd}" || blocked unavailable "回収物の組み立てに失敗した（assemble）"
+    local env="${out}/env-manifest-server.json" benv=""
+    [ -f "${env}" ] || env=""
+    local phase_dir
+    phase_dir="$(jq -r '.phase_base_entry // empty' <<<"${hs}")"
+    [ -z "${phase_dir}" ] || [ ! -f "${HIST}/${phase_dir}/env-manifest.json" ] || benv="${HIST}/${phase_dir}/env-manifest.json"
+    local jrc=0 phase_flag=""
+    [ "${phase}" = 0 ] || phase_flag=1
+    judge_py judge --run-dir "${rd}" --out "${vfile}" --base-sha "${base}" --cur-sha "${cur}" --seed "${seed}" \
+        ${prev:+--prev-sha "${prev}"} ${env:+${benv:+--env-manifest "${env}" --base-env-manifest "${benv}"}} \
+        ${phase_flag:+--phase-base} || jrc=$?
+    [ -s "${vfile}" ] || die 2 "判定器が verdict を出さなかった（rc=${jrc}）"
+    publish_history "${vfile}" "${cur}" "${rd}" "${env}" "${job}"
+    local verdict
+    verdict="$(jq -r .verdict "${vfile}")"
+    raise_alarm "${verdict}" "${alarm}" "判定: ${verdict}（理由: $(jq -r .reason "${vfile}")）。cur=${cur:0:12} base=${base:0:12}。累積予算超過: $(jq -r '.budget.exceeded // false' "${vfile}")"
+    log "判定: ${verdict}"
+    exit "${jrc}"
+}
+
+main() {
+    local sub="${1:-}"
+    [ -n "${sub}" ] || { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+    shift
+    case "${sub}" in
+        run) cmd_run "$@" ;;
+        judge) cmd_judge "$@" ;;
+        history) cmd_history ;;
+        mark-phase-base) cmd_mark "$@" ;;
+        vm-server) vm_server "$@" ;;
+        vm-drive) vm_drive "$@" ;;
+        -h | --help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2 ;;
+        *) die 2 "不明なサブコマンド ${sub}" ;;
+    esac
+}
+main "$@"
