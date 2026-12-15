@@ -8,7 +8,7 @@
   旧文書への状態と参照の追記は #1112 が行う（本書では旧文書を変更しない）。
 - 数値の正本は `benches/reports/world-fastest-spikes.json`。本書の数値は
   [`world-fastest-spikes.md`](../../benches/reports/world-fastest-spikes.md)（以下「S1 レポート」）にある値だけを引用し、
-  手で再計算した値は作らない。
+  手で再計算した値は作らない（10 章の許容差の案は S1 の値の倍数として導いた案であり、S1 の計測値ではない）。
 
 ## 2. 結論（要約）
 
@@ -50,7 +50,7 @@ c=128 の基準比は keep_alive が (a) +6.2% / (b) +8.3%、reconnect_each が 
 - keep-alive で (b) +10.7% は (a) +8.0% と T 以内の差で、Go 閾値を超える。
 - listener が 1 本のままで、rebind を all-or-nothing にしやすい（計画 4.4 節）。`SO_REUSEPORT` の OS 依存と相乗りのリスクがない。
 - WebSocket 保持中の c=256 の p99 は (b) が対照比 x1.019、(a) が x1.205（悪化の可能性あり。単発・要追試）。
-- 2 接続の圧縮スライスでワーカ別 accepted の偏りの比（max/mean）は (b) 1.008、(a) 1.024。ただし 7 章のとおり、寄せた負荷は作れていない。
+- ワーカ 2 の圧縮スライス（飽和）でワーカ別 accepted の偏りの比（max/mean）は (b) 1.008、(a) 1.024。ただし 7 章のとおり、寄せた負荷は作れていない。
 
 ### 3.3 採らない側の理由
 
