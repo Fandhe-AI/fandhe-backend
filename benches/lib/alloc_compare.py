@@ -70,6 +70,8 @@ def collect(run_dir):
             # 反復（oha の 1 回）ごとに飽和条件を確かめ、無効な反復は集約から外す（外した件数は表に出す）
             valid = [r for r in runs if run_invalid_reason(r, s["CPU"], s["PROC"], pinned, key[0]) is None]
             agg = b.aggregate(valid or runs, s["CPU"], s["PROC"], pinned, key[0])
+            # aggregate は RPS 順で中央の反復のレイテンシを採るため、p99 は有効な反復の p99 自体の中央値で置き直す
+            agg["p99_us"] = statistics.median([r["lat"]["p99_us"] for r in (valid or runs)])
             agg["runs_excluded"] = len(runs) - len(valid)
             agg["runs_total"] = len(runs)
             agg["all_invalid"] = not valid
@@ -91,7 +93,7 @@ def summarize(rounds, cells):
                "rps": med([a["rps"] for a in per.values()]),
                "cpu_us": med([a["cpu_us"] for a in per.values()]),
                "pinned_cpu_us": med([a["pinned_cpu_us"] for a in per.values()]),
-               "p99_us": med([a["lat"]["p99_us"] for a in per.values()]),
+               "p99_us": med([a["p99_us"] for a in per.values()]),
                "server_cpu_min_core": med([a["server_cpu"] for a in per.values()]),
                "rss_kb_median": med([a["rss_kb"] for a in per.values()]),
                "rss_kb_max": max([a["rss_kb"] for a in per.values() if a["rss_kb"]] or [0]) or None,
@@ -112,7 +114,7 @@ def summarize(rounds, cells):
                     excluded.setdefault(metric, []).append("ラウンド%d: %s" % (n, bad))
                     continue
                 if key == "p99":
-                    x, y = a["lat"]["p99_us"], c["lat"]["p99_us"]
+                    x, y = a["p99_us"], c["p99_us"]
                 else:
                     x, y = a[key], c[key]
                 r = pct(x, y)

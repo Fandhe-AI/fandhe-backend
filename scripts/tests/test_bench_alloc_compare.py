@@ -112,6 +112,24 @@ class Summarize(unittest.TestCase):
             self.assertIn("全反復が無効", mi["excluded"][0])
             self.assertIn("反復除外 1/3", ac.render(rounds, res, meta, 256))
 
+    def test_p99_is_median_of_run_p99(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})
+            p = Path(d) / "client-1.out"
+            out = []
+            for ln in p.read_text().splitlines():
+                if ln.startswith("BL-POINT ") and '"impl": "glibc"' in ln.replace('"impl":"glibc"', '"impl": "glibc"'):
+                    o = json.loads(ln[len("BL-POINT "):])
+                    # 同じ窓に反復を 3 つ足す。RPS 順の中央の反復の p99 は 500 だが、p99 の中央値は 700
+                    for rps, p99 in ((900.0, 700), (1100.0, 900), (1000.0, 500)):
+                        q = dict(o, rps=rps, lat=dict(o["lat"], p99_us=p99))
+                        out.append("BL-POINT " + json.dumps(q))
+                    continue
+                out.append(ln)
+            p.write_text("\n".join(out) + "\n")
+            rounds, cells, meta = ac.collect(d)
+            self.assertEqual(cells[("glibc", "small", "ka", 256)][1]["p99_us"], 700)
+
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})
