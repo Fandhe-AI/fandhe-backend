@@ -33,6 +33,8 @@ INCONC_REASONS = ("data_inconsistent", "identical_binary")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 CELL = re.compile(r"^[1-9][0-9]{0,1}:[1-9][0-9]{0,4}$")
 ENV_KEYS = ("cpu_power", "sysctl", "limits")
+# 設定ではなく実行時に変わる値（使用量など）。環境の一致の判定からは外す
+ENV_VOLATILE = {"limits": ("nf_conntrack_count",)}
 HOSTLIKE = re.compile(r"/home/|/Users/|(^|[^0-9.])(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?|@[A-Za-z0-9.-]+\.[a-z]{2,}")
 
 
@@ -129,6 +131,10 @@ def judge(sessions, meta, p):
     sh = (meta.get("environment") or {}).get("binary_sha256_by_arm") or {}
     if not {"A", "A2", "B"} <= set(arms):
         return finish("BLOCKED", "insufficient_history", {"detail": "系統 A・A2・B が揃わない"})
+    prev_sha = (p.get("shas") or {}).get("prev")
+    if prev_sha and prev_sha != (p.get("shas") or {}).get("base") and "C" not in arms:
+        # 直前を指定したのに C が無いとき、黙って B/A に切り替えない
+        return finish("BLOCKED", "insufficient_history", {"detail": "直前の commit を指定したが系統 C が無い"})
     if sh and (sh.get("A") != sh.get("A2") or sh.get("B") == sh.get("A")):
         return finish("INCONCLUSIVE", "data_inconsistent", {"detail": "A と A2 が非同一、または B が A と同一バイナリ"})
     if p.get("env_drift"):
@@ -147,9 +153,13 @@ def judge(sessions, meta, p):
         for mname in DEFERRED:
             out["not_judged"].append({"cell": "%s:w%dc%d:%s" % (tool, w, c, mname), "reason": "adr1_deferred"})
     out["not_measured"] = ["m3_rss", "m4_doc_worst_total", "m5_reject_path_cpu"]
+    present = {"%d:%d" % (w, c) for (tool, w, c) in keys if tool == "closed"}
+    missing = sorted(set(want or []) - present)
+    for x in missing:
+        out["not_judged"].append({"cell": "closed:w%sc%s" % tuple(x.split(":")), "reason": "missing"})
     if not selected:
         return finish("BLOCKED", "unsaturated", {"detail": "判定対象のセルが 0 件"})
-    fail, blocked = False, []
+    fail, blocked = False, (["unsaturated"] if missing else [])
     for (w, c) in selected:
         cell, f, b = judge_cell(sessions, "closed", w, c, arms, p["seed"], p["boot"], p["fp_reps"])
         out["judged_cells"].append(cell)
@@ -191,12 +201,19 @@ def validate_verdict(d):
         raise Bad("PASS/FAIL の理由は none")
     if d["verdict"] == "PASS" and not d.get("judged_cells"):
         raise Bad("判定対象 0 件の PASS は不可")
-    for k, v in (d.get("commits") or {}).items():
+    commits = d.get("commits")
+    if not isinstance(commits, dict) or not SHA.match(str(commits.get("cur"))):
+        raise Bad("commits.cur が無い")
+    for k, v in commits.items():
         if k not in ("base", "cur", "prev") or not (v is None or SHA.match(str(v))):
             raise Bad("commits が不正")
+    if not isinstance(d.get("judged_cells", []), list):
+        raise Bad("judged_cells が不正")
     for cl in d.get("judged_cells", []):
+        if not isinstance(cl, dict) or not isinstance(cl.get("metrics"), dict) or set(cl["metrics"]) != set(JUDGED):
+            raise Bad("judged_cells の各セルには判定指標（%s）がすべて要る" % ",".join(JUDGED))
         for r in cl["metrics"].values():
-            if r.get("status") not in ("PASS", "FAIL", "BLOCKED"):
+            if not isinstance(r, dict) or r.get("status") not in ("PASS", "FAIL", "BLOCKED"):
                 raise Bad("セルの status が不正")
     if d["verdict"] == "PASS" and any(r.get("status") != "PASS" for cl in d["judged_cells"] for r in cl["metrics"].values()):
         raise Bad("PASS なのに PASS でないセルがある（丸め禁止）")
@@ -243,7 +260,13 @@ def env_drift(cur_path, base_path):
     if not cur_path or not base_path:
         return None
     cur, ref = (json.loads(base.load_json_file(x)) for x in (cur_path, base_path))
-    diff = [k for k in ENV_KEYS if cur.get(k) != ref.get(k)]
+    def cfg(doc, k):
+        v = doc.get(k)
+        if isinstance(v, dict) and k in ENV_VOLATILE:
+            v = {kk: vv for kk, vv in v.items() if kk not in ENV_VOLATILE[k]}
+        return v
+
+    diff = [k for k in ENV_KEYS if cfg(cur, k) != cfg(ref, k)]
     return "環境マニフェストが基準と異なる: %s" % ",".join(diff) if diff else None
 
 
@@ -331,6 +354,13 @@ def opt(args, name, default=None):
     return default
 
 
+def req(args, name):
+    v = opt(args, name)
+    if v is None:
+        raise Bad("%s が必要" % name)
+    return v
+
+
 def sha_arg(args, name, required):
     v = opt(args, name)
     if v is None:
@@ -380,6 +410,7 @@ def main(argv):
             sys.stderr.write("判定: %s（%s）\n" % (v["verdict"], v["reason"]))
             return v["exit_code"]
         if cmd == "blocked":
+            out_path = req(a, "--out")
             reason = opt(a, "--reason")
             if reason not in REASONS[:-1]:
                 raise Bad("--reason は BLOCKED の理由コード")
@@ -389,17 +420,17 @@ def main(argv):
                  "not_judged": [], "not_measured": [], "budget": {}, "params": {}, "verdict": "BLOCKED",
                  "exit_code": 2, "reason": reason, "detail": opt(a, "--detail", "計測に至らなかった")}
             validate_verdict(v)
-            with open(opt(a, "--out"), "w") as f:
+            with open(out_path, "w") as f:
                 f.write(dump(v))
             return 2
         if cmd == "validate-verdict":
-            validate_verdict(json.loads(base.load_json_file(opt(a, "--input"))))
+            validate_verdict(json.loads(base.load_json_file(req(a, "--input"))))
             return 0
         if cmd == "history":
-            sys.stdout.write(dump(history_summary(opt(a, "--dir"))))
+            sys.stdout.write(dump(history_summary(req(a, "--dir"))))
             return 0
         if cmd in ("eval-aa", "eval-inject"):
-            doc = json.loads(base.load_json_file(opt(a, "--input")))
+            doc = json.loads(base.load_json_file(req(a, "--input")))
             sessions = doc["sessions"]
             keys = sorted({(q["workers"], q["conns"]) for s in sessions for q in s["points"] if q.get("tool", "closed") == "closed"})
             deltas = [{"name": n} for n in ("mde1", "mde2", "mde3", "t", "pct20")] if cmd == "eval-inject" else []

@@ -53,7 +53,7 @@ s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind((ip, int(sys.argv[3])))
 s.listen(4)
-end = time.time() + 900
+end = time.time() + int(sys.argv[4])
 while time.time() < end:
     s.settimeout(max(0.5, end - time.time()))
     try:
@@ -64,7 +64,7 @@ while time.time() < end:
         c.sendall(marker)
     finally:
         c.close()
-' "$1" "$2" "${FAIL_PORT}" || true
+' "$1" "$2" "${FAIL_PORT}" "${REGRESS_FAIL_NOTIFY_S:-900}" || true
 }
 
 vm_server() {

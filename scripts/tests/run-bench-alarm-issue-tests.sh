@@ -37,6 +37,8 @@ t() { # 名前 期待rc ログに含む(空可) ログに含まない(空可) --
 A=(--layer 3 --verdict FAIL --indicator "M1 small c256" --body-file "${TMP}/body.md")
 
 t "既定は dry-run で書き込まない" 0 "issue list" "issue create" -- "${A[@]}"
+t "検索は指標名をフレーズ（二重引用符）で渡す" 0 'in:title "M1 small c256"' "" -- "${A[@]}"
+t "指標名の二重引用符を拒否（フレーズを壊さない）" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator 'M1 "x' --body-file "${TMP}/body.md"
 t "--apply で新規起票（ラベル付き）" 0 "issue create --title [層3/FAIL] M1 small c256 --label bench-regression" "" -- "${A[@]}" --apply
 echo '[{"number":7,"title":"[層3/FAIL] M1 small c256"}]' >"${TMP}/list.json"
 t "同名の open があればコメント追記" 0 "issue comment 7" "issue create" -- "${A[@]}" --apply

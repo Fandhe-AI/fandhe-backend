@@ -175,6 +175,8 @@ build_arms_commits() {
     local repo cargo="${AA_CARGO:-cargo}" git_bin="${AA_GIT:-git}"
     repo="$("${git_bin}" -C "${BENCH_DIR}" rev-parse --show-toplevel)" || die "リポジトリを特定できない"
     mkdir -p "${out}/bin"
+    # worktree へ cd してからビルドするため、相対パスの出力先は呼び出し時の場所を基準に絶対パスへ直す
+    out="$(cd "${out}" && pwd -P)" || die "--out-dir を解決できない"
     local label sha wt
     local -a labels=(A:"${base}" B:"${cur}")
     [ -z "${prev}" ] || [ "${prev}" = "${base}" ] || labels+=(C:"${prev}")

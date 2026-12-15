@@ -222,6 +222,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
   BLOCKED も履歴に残す（連続 BLOCKED を数えるため）。置く前に識別子の検査を通し、通らなければ置かずに失敗する。
 - `env_drift`: 履歴の Phase 基準の `env-manifest.json` と、今回の `cpu_power`・`sysctl`・`limits` が異なれば BLOCKED。
   Phase 基準にマニフェストがあるのに今回のものを回収できなかった場合も BLOCKED（比べられないものを一致扱いにしない）。
+  `limits.nf_conntrack_count` のような実行時の使用量は設定ではないため比べない。
   実機の VM では未検証（GCP の実マニフェストでは `cpu_power` の一部が取れない。両方が同じ「取れない」なら一致として扱う）。
 
 ### 12.4 BLOCKED の理由コードと発生条件（実装したもの）
@@ -232,9 +233,9 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 | `build_failed` | VM 上のビルド失敗 |
 | `env_drift` | 12.3 |
 | `loadgen_limit` | 生成機の CPU が 70% 以上のセッションがある |
-| `unsaturated` | 採用セッションが 20 件未満、worker 使用率 0.9 未満で除外、判定対象 0 件 |
+| `unsaturated` | 採用セッションが 20 件未満、worker 使用率 0.9 未満で除外、判定対象 0 件、`--cells` で指定したセルがデータに無い |
 | `mde_stale` | この run の A:A2 から T を確定できない（T0 の 3 倍まで上げても偽陽性率 5% 以下にならない） |
-| `insufficient_history` | 基準が履歴に無い、または系統 A・A2・B が揃わない |
+| `insufficient_history` | 基準が履歴に無い、系統 A・A2・B が揃わない、または直前（base と異なる）を指定したのに系統 C が無い |
 
 連続 N=3 回（`REGRESS_BLOCKED_ALARM_N`）の BLOCKED で `[層3/BLOCKED] ...` を起票する。直前の判定が BLOCKED だった PASS にだけ回復コメントを付ける（自動では閉じない）。cur が base と同一バイナリの INCONCLUSIVE は履歴に残すが警報は出さない。
 BLOCKED は再試行しない。層 3 が BLOCKED のとき、層 2 の結果で代わりに判定しない。

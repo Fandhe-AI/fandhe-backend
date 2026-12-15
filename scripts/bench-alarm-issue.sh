@@ -48,8 +48,9 @@ if grep -Eq -- "${pat}" <<<"${body}"; then die 2 "本文にホスト名・IP・�
 
 title="[層${layer}/${verdict}] ${indicator}"
 echo "[bench-alarm-issue] タイトル: ${title}" >&2
-# 検索結果の絞り込みは完全一致で行う（検索構文は角括弧・非 ASCII の区別が保証されないため）
-found="$("${GH}" issue list --state open --label "${LABEL}" --search "in:title ${indicator}" --json number,title --limit 100)" ||
+# 検索は指標名のフレーズで行い、絞り込みはタイトルの完全一致で行う（検索構文は角括弧・非 ASCII の区別が保証されないため）。
+# 指標名は二重引用符を含められない（上の検証）ので、フレーズの引用は壊れない
+found="$("${GH}" issue list --state open --label "${LABEL}" --search "in:title \"${indicator}\"" --json number,title --limit 100)" ||
     die 1 "issue の検索に失敗した（起票も追記もしない）"
 num="$(jq -r --arg t "${title}" '[.[] | select(.title == $t)] | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
     die 1 "検索結果を解釈できない"

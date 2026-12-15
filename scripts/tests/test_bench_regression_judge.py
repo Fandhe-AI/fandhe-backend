@@ -109,10 +109,56 @@ class Judge(unittest.TestCase):
         self.assertIn("adr1_deferred", reasons)
         self.assertIn("m4_doc_worst_total", v["not_measured"])
 
+    def test_requested_cell_missing_is_blocked(self):
+        # 指定したセルが無いとき、残りのセルだけで PASS にしない
+        v = run(mk(), cells=["2:256", "4:256"])
+        self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "unsaturated"))
+        self.assertIn({"cell": "closed:w4c256", "reason": "missing"}, v["not_judged"])
+        rj.validate_verdict(v)
+
+    def test_prev_without_c_is_blocked(self):
+        # 直前を指定したのに C が無いとき、黙って B/A に切り替えない
+        v = run(mk(), shas={"base": "a" * 40, "cur": "b" * 40, "prev": "c" * 40})
+        self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "insufficient_history"))
+        self.assertEqual(run(mk(), shas={"base": "a" * 40, "cur": "b" * 40, "prev": "a" * 40})["verdict"], "PASS")
+
+
+class EnvDrift(unittest.TestCase):
+    def drift(self, cur, ref):
+        with tempfile.TemporaryDirectory() as t:
+            paths = []
+            for name, doc in (("c.json", cur), ("r.json", ref)):
+                paths.append(os.path.join(t, name))
+                with open(paths[-1], "w") as f:
+                    json.dump(doc, f)
+            return rj.env_drift(*paths)
+
+    def test_runtime_counter_is_ignored(self):
+        a = {"cpu_power": {}, "sysctl": {}, "limits": {"nofile_soft": 1, "nf_conntrack_count": 5}}
+        b = {"cpu_power": {}, "sysctl": {}, "limits": {"nofile_soft": 1, "nf_conntrack_count": 900}}
+        self.assertIsNone(self.drift(a, b))
+
+    def test_setting_change_is_drift(self):
+        a = {"cpu_power": {}, "sysctl": {}, "limits": {"nofile_soft": 1}}
+        b = {"cpu_power": {}, "sysctl": {}, "limits": {"nofile_soft": 2}}
+        self.assertIn("limits", self.drift(a, b))
+
 
 class Validate(unittest.TestCase):
     def good(self):
         return run(mk())
+
+    def test_rejects_cell_without_metrics(self):
+        d = self.good()
+        d["judged_cells"][0]["metrics"] = {}
+        with self.assertRaises(rj.Bad):
+            rj.validate_verdict(d)
+
+    def test_rejects_missing_cur_commit(self):
+        d = self.good()
+        d["commits"] = {"base": "a" * 40}
+        with self.assertRaises(rj.Bad):
+            rj.validate_verdict(d)
 
     def test_rejects_unknown_key(self):
         d = self.good()
@@ -225,6 +271,14 @@ class Cli(unittest.TestCase):
             bad = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py"), "judge", "--run-dir", t, "--out", out,
                                   "--base-sha", "zz", "--cur-sha", "b" * 40], capture_output=True, text=True)
             self.assertEqual(bad.returncode, 2)
+
+    def test_missing_required_option_is_exit_2(self):
+        # 必須オプションが無いときもトレースバックではなく終了コード 2
+        for args in (["blocked", "--reason", "unavailable", "--cur-sha", "b" * 40], ["validate-verdict"], ["history"],
+                     ["eval-aa"]):
+            r = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py")] + args, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, (args, r.stderr))
+            self.assertNotIn("Traceback", r.stderr)
 
 
 if __name__ == "__main__":

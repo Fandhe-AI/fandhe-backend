@@ -126,11 +126,12 @@ check "サーバの失敗の印を受けた vm_drive は待たずに終了する
   log() { :; }; die() { exit \$1; }; AA=/nonexistent; FAIL_PORT=${FP}
   eval \"\$(sed -n '/^fail_notify()/,/^}/p' '${RD}')\"
   eval \"\$(sed -n '/^vm_drive()/,/^}/p' '${RD}')\"
-  ( fail_notify 127.0.0.1 REGRESS-BUILD-FAILED ) & fp=\$!
-  sleep 1
+  ( REGRESS_FAIL_NOTIFY_S=60 fail_notify 127.0.0.1 REGRESS-BUILD-FAILED ) >/dev/null 2>&1 & fp=\$!
+  for _ in \$(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/${FP}) 2>/dev/null && break; sleep 0.2; done  # 待ち受けの開始を待つ
   mkdir -p '${TMP}/fakebin'; printf '#!/bin/sh\necho oha 1.15.0\n' >'${TMP}/fakebin/oha'; chmod +x '${TMP}/fakebin/oha'
   out=\$(PATH='${TMP}/fakebin':\$PATH BENCH_SERVER_IP=127.0.0.1 HOME='${TMP}' vm_drive --seed s --arms A --pairs 1 --nonce n --points 1 --duration 1 --warmup 1 --wait-s 600 --deadline-s 10 2>/dev/null); rc=\$?
-  kill \$fp 2>/dev/null; pkill -f 'REGRESS-BUILD-FAILED' 2>/dev/null
+  # 子の python だけを止める（pkill -f の名前一致はこの検査自身の bash も殺す）。止め損ねても 60 秒で自分で終わる
+  pkill -P \$fp 2>/dev/null; kill \$fp 2>/dev/null; wait \$fp 2>/dev/null
   [ \$rc = 1 ] && [ \"\$out\" = REGRESS-BUILD-FAILED ]"
 
 # judge サブコマンド（合成データ）
@@ -243,6 +244,8 @@ echo fail >"${G}/fail.txt"
 (cd "${G}" && git add -A && git commit -qm fail) >/dev/null 2>&1
 S4="$(git -C "${G}" rev-parse HEAD)"
 check "build-arms-commits: ビルド失敗は exit 4" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o7' --base '${S1}' --cur '${S4}' >/dev/null 2>&1; [ \$? = 4 ]"
+(cd "${TMP}" && bash "${GAA}" build-arms-commits --out-dir o9 --base "${S1}" --cur "${S2}" >/dev/null 2>&1)
+check "build-arms-commits: 相対パスの出力先でも呼び出し時の場所を基準に作る" bash -c "[ -x '${TMP}/o9/bin/arm-B' ] && [ -x '${TMP}/o9/bin/arm-A2' ]"
 mkdir -p "${TMP}/o8"
 echo x >"${TMP}/o8/x"
 check "build-arms-commits: 空でない出力先を拒否" bash -c "bash '${GAA}' build-arms-commits --out-dir '${TMP}/o8' --base '${S1}' --cur '${S2}' >/dev/null 2>&1; [ \$? = 2 ]"
