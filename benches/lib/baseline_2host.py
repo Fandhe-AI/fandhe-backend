@@ -333,6 +333,15 @@ def child_env(bind_addr, environ):
     return env
 
 
+def close_ctl_conn(f, c):
+    """制御接続を閉じる。`makefile` のファイルオブジェクトがソケットを保持するため、両方を閉じないと対向に EOF が届かない。"""
+    for o in (f, c):
+        try:
+            o.close()
+        except OSError:
+            pass
+
+
 def cmd_serve(a):
     if not allowed_ip(a.bind):
         raise Fail("bind はプライベート IPv4（試験用に 127.0.0.1）のみ")
@@ -452,7 +461,7 @@ def cmd_serve(a):
                 except (OSError, ValueError):
                     pass
                 finally:
-                    c.close()
+                    close_ctl_conn(f, c)
 
         threading.Thread(target=ctl, daemon=True).start()
         end = time.time() + a.max_seconds
@@ -684,7 +693,7 @@ def cmd_drive(a):
     emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "oha_version": ver, "commit": commit, "dirty": dirty,
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
-                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs}})
+                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold}})
 
     def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
@@ -1079,6 +1088,19 @@ def m5_cases(run_dir, impls, raw_prefix):
     return cases, rows
 
 
+def ws_hold_summary(metas):
+    """WebSocket 保持の条件と結果（実装ごとの指定本数・保持できた本数・失敗・終了時の生存数）。保持しない計測では空。"""
+    done = {m.get("impl"): m for m in metas if m.get("kind") == "ws_hold_done"}
+    out = []
+    for m in metas:
+        if m.get("kind") != "ws_hold":
+            continue
+        n = m["impl"]
+        out.append({"impl": n, "requested": int(m["held"]) + int(m["failed"]), "held": int(m["held"]), "failed": int(m["failed"]),
+                    "sockets_at_end": (done.get(n) or {}).get("sockets_at_end")})
+    return out
+
+
 def build_refs(ref_list):
     """開ループの基準（セルごとの M1 の RPS）。同じセルの基準が複数あれば、後のもので前を黙って上書きせず拒否する。"""
     refs = {}
@@ -1193,6 +1215,7 @@ def assemble(run_dir, out, ext_out, thr):
     duration, warmup, runs = args["duration_s"], args["warmup_s"], int(args["runs"])
     sm["PERF"] = [reclassify_perf(p) for p in sm["PERF"]]
     perf_by = {p.get("tag"): p for p in sm["PERF"] if isinstance(p, dict)}
+    ws_hold = ws_hold_summary(cm["META"])
     reasons = {"server": "計測窓内のサーバ CPU サンプルが 2 点未満、または固定 CPU の値を欠く", "loadgen": "負荷生成機の CPU を採取できない"}
     cases = []
     by = {}
@@ -1281,12 +1304,12 @@ def assemble(run_dir, out, ext_out, thr):
                     "args": {"impls": " ".join(n for n in IMPLS if n in {x for m in cmetas for x in str(m["args"]["impls"]).split()}), "cells": args["cells"], "conns": args["conns"], "duration_s": duration, "warmup_s": warmup,
                              "runs": runs, "open_connections": args["open_connections"], "open_runs": args["open_runs"], "topology": "two_host",
                              "server_cpus": smeta["cpus"], "thr_server_cpu_pct": thr["server_cpu"], "thr_rps_growth_pct": thr["rps_growth"],
-                             "thr_loadgen_cpu_pct": thr["loadgen_cpu"]}},
+                             "thr_loadgen_cpu_pct": thr["loadgen_cpu"], "ws_hold": max([w["requested"] for w in ws_hold] or [0])}},
         "environment": env, "targets": impl_targets(smeta, bmeta, commit) + m5_targets(d), "cases": cases,
     }
     if (d / "raw_archive.json").is_file():
         doc["run"]["raw_archive"] = lgc.loads((d / "raw_archive.json").read_text(encoding="utf-8"))
-    side = {"m1p_unsaturated_reference": unsat_open, "parity": smeta["parity"], "ext": ext, "m5_rows": m5rows, "perf": [p for p in sm["PERF"] if isinstance(p, dict)],
+    side = {"ws_hold": ws_hold, "m1p_unsaturated_reference": unsat_open, "parity": smeta["parity"], "ext": ext, "m5_rows": m5rows, "perf": [p for p in sm["PERF"] if isinstance(p, dict)],
             "build_profile": {k: v for k, v in (bmeta.get("dump") or {}).items() if k != "schema"} or None, "limits_note": bmeta.get("limits_note"), "server_topology": smeta.get("lscpu_topology")}
     text = json.dumps(dict(doc, extensions=side), ensure_ascii=False, indent=1) + "\n"
     for pat in LEAK:
@@ -1398,6 +1421,9 @@ def render(doc, side):
                                                                       doc["harness"]["args"]["conns"], doc["harness"]["args"]["duration_s"], doc["harness"]["args"]["warmup_s"], doc["harness"]["args"]["runs"])]
     unav = sorted(k for k, v in env.items() if isinstance(v, dict) and "unavailable" in v)
     L.append("- 取得不可の項目: %s" % (", ".join(md(x) for x in unav) if unav else "なし"))
+    for w in side.get("ws_hold") or []:
+        L.append("- WebSocket 保持（%s）: 指定 %s 本、保持 %s 本、失敗 %s 本、計測終了時の生存 %s 本" % (md(w["impl"]), w["requested"], w["held"], w["failed"],
+                                                                               "-" if w.get("sockets_at_end") is None else w["sockets_at_end"]))
     return "\n".join(L) + "\n"
 
 

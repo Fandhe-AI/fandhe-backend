@@ -27,7 +27,8 @@
    "server_cpus": "1,2",
    "thr_server_cpu_pct": 95.0,
    "thr_rps_growth_pct": 3.0,
-   "thr_loadgen_cpu_pct": 70.0
+   "thr_loadgen_cpu_pct": 70.0,
+   "ws_hold": 2000
   }
  },
  "environment": {

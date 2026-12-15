@@ -381,5 +381,30 @@ class ChildEnv(unittest.TestCase):
                 b.child_env("10.0.0.1:3200", dict(base, S1_COUNT=bad))
 
 
+class CtlClose(unittest.TestCase):
+    def test_closing_both_file_and_socket_delivers_eof_to_the_peer(self):
+        import socket
+        a, peer = socket.socketpair()
+        f = a.makefile("rw", encoding="utf-8", newline="\n")
+        a.close()  # 修正前の挙動: makefile が保持するためソケットは閉じず、対向に EOF が届かない
+        with self.assertRaises(socket.timeout):
+            peer.settimeout(0.3)
+            peer.recv(1)
+        b.close_ctl_conn(f, a)
+        peer.settimeout(5)
+        self.assertEqual(peer.recv(1), b"")
+        peer.close()
+
+
+class WsHold(unittest.TestCase):
+    def test_summary_keeps_requested_held_failed_and_alive(self):
+        metas = [{"kind": "client"}, {"kind": "ws_hold", "impl": "tokio", "held": 1990, "failed": 10}, {"kind": "ws_hold_done", "impl": "tokio", "sockets_at_end": 1900},
+                 {"kind": "ws_hold", "impl": "arm-a", "held": 2000, "failed": 0}]
+        s = b.ws_hold_summary(metas)
+        self.assertEqual(s[0], {"impl": "tokio", "requested": 2000, "held": 1990, "failed": 10, "sockets_at_end": 1900})
+        self.assertEqual(s[1]["sockets_at_end"], None)
+        self.assertEqual(b.ws_hold_summary([{"kind": "client"}]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
