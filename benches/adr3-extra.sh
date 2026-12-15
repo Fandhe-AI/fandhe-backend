@@ -49,11 +49,13 @@ topo_cpus() { # <ワーカ数>
     echo "${out}"
 }
 
+# S1（#1100）と同じ CPU 1,2 の固定（T = 2.5% が成り立つ条件）を 2 ワーカのスライスで保つ。3 ワーカ以上は 1,2,3、6 ワーカは
+# SMT の相方を含む導出（topo_cpus。物理 4 コアのうち cpu0 のコアを OS 用に空け、残り 3 コアの両スレッドを使う）。
 slice_cpus() { # <スライス>
     case "$1" in
-        aa | ctrl | ws | blk | mc | skew) topo_cpus 2 ;;
-        scale1) topo_cpus 1 ;;
-        scale3 | thr) topo_cpus 3 ;;
+        aa | ctrl | ws | blk | mc | skew) echo "1,2" ;;
+        scale1) echo "1" ;;
+        scale3 | thr) echo "1,2,3" ;;
         scale6) topo_cpus 6 ;;
         *) die_usage "未知のスライス: $1" ;;
     esac
@@ -85,7 +87,7 @@ slice_impls() { # <スライス>
 slice_drive_args() {
     local common="--open-runs 0 --perf-secs 0"
     case "$1" in
-        aa) echo "--cells small-ka\ small-rc\ spawn-ka\ spawn4-ka --conns 128 --duration 8 --runs 4 ${common}" ;;
+        aa) echo "--cells small-ka\ small-rc\ spawn-ka --conns 128 --duration 8 --runs 3 --rounds 3 ${common}" ;;
         ctrl) echo "--cells small-ka --conns 128\ 256 --duration 8 --runs 4 ${common}" ;;
         ws) echo "--cells small-ka --conns 128\ 256 --duration 8 --runs 4 --ws-hold 2000 ${common}" ;;
         blk) echo "--cells compress-ka --conns 256 --duration 10 --runs 3 ${common}" ;;
@@ -93,7 +95,7 @@ slice_drive_args() {
         scale1) echo "--cells small-ka\ small-rc --conns 128 --duration 8 --runs 4 ${common}" ;;
         scale3) echo "--cells small-ka\ small-rc --conns 256\ 512 --duration 8 --runs 4 ${common}" ;;
         scale6) echo "--cells small-ka\ small-rc --conns 512\ 1024 --duration 8 --runs 4 ${common}" ;;
-        thr) echo "--cells small-ka --conns 128 --duration 8 --runs 4 --open-runs 2 --open-conns 128 --perf-secs 0" ;;
+        thr) echo "--cells small-ka --conns 128 --duration 8 --runs 3 --rounds 2 --open-runs 2 --open-conns 128 --perf-secs 0" ;;
         *) die_usage "未知のスライス: $1" ;;
     esac
 }
@@ -118,8 +120,8 @@ slice_ctl_port() { echo $((3500 + $(slice_index "$1"))); }
 # --- build ---------------------------------------------------------------------------------
 
 # 起動ラッパー。バイナリのパスは %q でエスケープし、数値は検証してから埋め込む（環境変数をそのままシェルへ埋め込まない）。
-write_wrapper() { # <ラッパーのパス> <名前> <spec>
-    local wrap="$1" name="$2" spec="$3" arm workers pin bt mc quota rest
+write_wrapper() { # <ラッパーのパス> <名前> <spec> <スライス>
+    local wrap="$1" name="$2" spec="$3" slice="$4" arm workers pin bt mc quota rest
     IFS=: read -r _ arm workers pin bt mc quota <<<"${spec}"
     rest=""
     case "${arm}" in a | b | baseline) ;; *) die_usage "腕が不正: ${arm}" ;; esac
@@ -140,7 +142,7 @@ write_wrapper() { # <ラッパーのパス> <名前> <spec>
         fi
         printf 'exec %q --arm %s --workers %s --ac13%s' "${SPIKE_BIN}" "${arm}" "${workers}" "${rest}"
         # shellcheck disable=SC2016 # ラッパー側で展開させるため単一引用符で書く
-        printf ' --count-requests "${S1_COUNT:-off}" --stats-file "${HOME}/adr3-stats-%s.json" --stats-interval-secs 1 --bind "${BIND_ADDR}"\n' "${name}"
+        printf ' --count-requests "${S1_COUNT:-off}" --stats-file "${HOME}/adr3-stats-%s-%s.json" --stats-interval-secs 1 --bind "${BIND_ADDR}"\n' "${slice}" "${name}"
     } >"${wrap}"
     chmod +x "${wrap}"
 }
@@ -159,7 +161,7 @@ cmd_build() {
         bins=""
         for spec in $(slice_impls "${s}"); do
             name="${spec%%:*}"
-            write_wrapper "${BUILD_ROOT}/${s}/${name}" "${name}" "${spec}"
+            write_wrapper "${BUILD_ROOT}/${s}/${name}" "${name}" "${spec}" "${s}"
             bins="${bins:+${bins},}${name}=${BUILD_ROOT}/${s}/${name}"
         done
         echo "${bins}" >"${BUILD_ROOT}/${s}/bins"
@@ -202,7 +204,28 @@ except OSError:
 PY
 }
 
+# サーバの制御ポートが応答するまで待つ（最大 5 分）。
+wait_ctl() { # <ip> <ctl-port>
+    local i
+    for i in $(seq 1 60); do
+        if python3 -I -c "import socket,sys; c=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=3); c.sendall(b'STATUS\n'); sys.exit(0 if c.recv(8).startswith(b'OK') else 1)" "$1" "$2" 2>/dev/null; then return 0; fi
+        sleep 5
+    done
+    return 1
+}
+
+# ADR3_FAST=1 は動作確認用（秒数・回数を最小にする。結果は計測として使わない）
+fast_args() { # <drive 引数の文字列> -> 縮めた文字列
+    if [ "${ADR3_FAST:-0}" = 1 ]; then
+        sed -E 's/--duration [0-9]+/--duration 2/; s/--runs [0-9]+/--runs 1/; s/--rounds [0-9]+/--rounds 1/; s/--open-runs [0-9]+/--open-runs 1/; s/--ws-hold [0-9]+/--ws-hold 20/' <<<"$1"
+    else
+        echo "$1"
+    fi
+}
+
 skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）。サーバへは ctl の STATUS だけ送る
+    local SK_SECS=10
+    [ "${ADR3_FAST:-0}" = 1 ] && SK_SECS=2
     local ip="$1" base="$2" names="$3" idx=0 n port rep label args t0 t1 out
     local -a labels=(
         "sat-spread|--mode spread --conns 64 --path /health"
@@ -224,7 +247,7 @@ skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）�
                 # 基準（multi-thread）はワーカ名が揃わず寄せられないため spread のみ
                 [ "${n}" = tokio ] && [[ "${label}" == *-skew ]] && continue
                 t0="$(date +%s%3N)"
-                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs 10 --warmup 2 ${args} 2>&1 | tail -n 1)" || out='{"error":"skew-client failed"}'
+                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || out='{"error":"skew-client failed"}'
                 t1="$(date +%s%3N)"
                 printf 'SK-RESULT {"impl":"%s","rep":%s,"label":"%s","t0_ms":%s,"t1_ms":%s,"result":%s}\n' "${n}" "${rep}" "${label}" "${t0}" "${t1}" "${out}"
             done
@@ -254,13 +277,8 @@ cmd_drive() {
         base="$(slice_port_base "${s}")"
         echo "SLICE-BEGIN ${s} $(date +%s%3N)"
         if [ "${s}" = skew ]; then
-            # サーバの起動を待ってから（STATUS が返るまで）、偏りの計測を実行する
-            local ok=0 i
-            for i in $(seq 1 60); do
-                if python3 -I -c "import socket,sys; c=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=3); c.sendall(b'STATUS\n'); sys.exit(0 if c.recv(8).startswith(b'OK') else 1)" "${ip}" "${ctl}" 2>/dev/null; then ok=1; break; fi
-                sleep 5
-            done
-            [ "${ok}" = 1 ] || { echo "警告: ${s} のサーバに接続できない" >&2; rc=1; echo "SLICE-END ${s} $(date +%s%3N)"; continue; }
+            # サーバの起動を待ってから、偏りの計測を実行する
+            wait_ctl "${ip}" "${ctl}" || { echo "警告: ${s} のサーバに接続できない" >&2; rc=1; echo "SLICE-END ${s} $(date +%s%3N)"; continue; }
             skew_run "${ip}" "${base}" "${names}" || rc=1
             send_bye "${ip}" "${ctl}"
         else
@@ -268,7 +286,17 @@ cmd_drive() {
             [ "${install_oha}" = 1 ] && extra+=(--install-oha) && install_oha=0
             # スライスの drive 引数は `\ ` で値内の空白を保護した文字列。eval で単語に戻す。
             local dargs
-            dargs="$(slice_drive_args "${s}")"
+            dargs="$(fast_args "$(slice_drive_args "${s}")")"
+            if [ "${s}" = blk ]; then
+                # spawn_blocking スレッドの許可 CPU 一覧（ワーカの固定が継承されるか）。計測の前に各実装から 1 回取る
+                if wait_ctl "${ip}" "${ctl}"; then
+                    local bi=0 bn
+                    for bn in ${names}; do
+                        echo "BAFF ${bn} $(curl -s --max-time 5 "http://${ip}:$((base + bi))/baff" || echo error)"
+                        bi=$((bi + 1))
+                    done
+                fi
+            fi
             (
                 export BL_IMPLS
                 BL_IMPLS="$(echo "${names}" | tr ' ' ',')"

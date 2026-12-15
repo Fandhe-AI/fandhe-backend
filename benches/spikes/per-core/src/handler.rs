@@ -127,6 +127,24 @@ impl Handler for Ac13Handler {
                 let name = std::thread::current().name().unwrap_or("?").to_string();
                 Box::pin(std::future::ready(Response::new(200, name.into_bytes())))
             }
+            // `spawn_blocking` スレッドが許される CPU 一覧（`Cpus_allowed_list`）。ワーカの固定が blocking スレッドへ継承されるかの確認用。
+            ("GET", "/baff") => Box::pin(async {
+                let body = tokio::task::spawn_blocking(|| {
+                    let name = std::thread::current().name().unwrap_or("?").to_string();
+                    let allowed = std::fs::read_to_string("/proc/thread-self/status")
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+                                .map(|v| v.trim().to_string())
+                        })
+                        .unwrap_or_default();
+                    format!("{name} {allowed}")
+                })
+                .await
+                .unwrap_or_default();
+                Response::new(200, body.into_bytes())
+            }),
             ("GET", "/spawn") => Box::pin(async {
                 let _ = tokio::spawn(async { 1u8 }).await;
                 Response::new(200, b"OK".to_vec())

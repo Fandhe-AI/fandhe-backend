@@ -229,10 +229,23 @@ async fn main() {
             let mut lat: Vec<u32> = Vec::new();
             let mut errs = 0u64;
             let mut on_conn = 0u32;
+            let mut reconnects = 0u64;
             let mut next =
                 start + period.map_or(Duration::ZERO, |p| p.mul_f64(i as f64 / kept_n as f64));
             tokio::time::sleep_until(start.into()).await;
             loop {
+                if on_conn >= PER_CONN {
+                    match acquire(&addr, skew, &target, &held).await {
+                        Ok(n) => c = n,
+                        Err(e) => {
+                            errs += 1;
+                            eprintln!("reconnect failed: {e}");
+                            break;
+                        }
+                    }
+                    on_conn = 0;
+                    reconnects += 1;
+                }
                 let sched = if let Some(p) = period {
                     let s = next;
                     next += p;
@@ -245,17 +258,6 @@ async fn main() {
                 };
                 if sched >= end {
                     break;
-                }
-                if on_conn >= PER_CONN {
-                    match acquire(&addr, skew, &target, &held).await {
-                        Ok(n) => c = n,
-                        Err(e) => {
-                            errs += 1;
-                            eprintln!("reconnect failed: {e}");
-                            break;
-                        }
-                    }
-                    on_conn = 0;
                 }
                 on_conn += 1;
                 match c.get(&r).await {
@@ -273,15 +275,17 @@ async fn main() {
                     }
                 }
             }
-            (lat, errs)
+            (lat, errs, reconnects)
         }));
     }
     let mut all: Vec<u32> = Vec::new();
     let mut errors = 0u64;
+    let mut reconnects = 0u64;
     for t in tasks {
-        if let Ok((l, e)) = t.await {
+        if let Ok((l, e, r)) = t.await {
             all.extend(l);
             errors += e;
+            reconnects += r;
         }
     }
     let held_n = held_shared.lock().map_or(0, |h| h.len());
@@ -294,7 +298,7 @@ async fn main() {
         .collect::<Vec<_>>()
         .join(",");
     println!(
-        "{{\"mode\":\"{}\",\"target\":\"{}\",\"path\":\"{}\",\"conns_requested\":{},\"conns_used\":{},\"conns_opened\":{},\"held_idle\":{},\"rate\":{},\"secs\":{},\"requests\":{},\"errors\":{},\"rps\":{:.1},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"p999_us\":{},\"max_us\":{},\"placement\":{{{}}}}}",
+        "{{\"mode\":\"{}\",\"target\":\"{}\",\"path\":\"{}\",\"conns_requested\":{},\"conns_used\":{},\"conns_opened\":{},\"held_idle\":{},\"reconnects\":{},\"rate\":{},\"secs\":{},\"requests\":{},\"errors\":{},\"rps\":{:.1},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"p999_us\":{},\"max_us\":{},\"placement\":{{{}}}}}",
         if a.skew { "skew" } else { "spread" },
         a.target,
         a.path,
@@ -302,6 +306,7 @@ async fn main() {
         kept_n,
         opened,
         held_n,
+        reconnects,
         a.rate.map_or("null".to_string(), |r| format!("{r}")),
         a.secs,
         n,
