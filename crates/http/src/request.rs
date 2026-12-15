@@ -15,7 +15,6 @@
 //! でのみ `&str` を取得させる。
 
 use std::ops::Range;
-use std::sync::LazyLock;
 
 use crate::extensions::RequestExtensions;
 
@@ -462,15 +461,9 @@ impl std::error::Error for ParseError {}
 /// }
 /// ```
 pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
-    parse_head_impl(buf, true)
-}
-
-/// [`parse_request_head`] の本体。`use_bulk_utf8` が `false` のときは常に span 単位の
-/// UTF-8 検証経路を通る（差分テストの参照実装。本番は `true`）。
-fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, ParseError> {
     const TERMINATOR: &[u8] = b"\r\n\r\n";
 
-    let terminator_pos = TERMINATOR_FINDER.find(buf);
+    let terminator_pos = find_subslice(buf, TERMINATOR);
 
     let header_end = match terminator_pos {
         Some(pos) => {
@@ -489,15 +482,6 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     };
 
     let header_section = &buf[..header_end];
-    // ヘッド部全体を 1 回だけ UTF-8 検証する。通れば、区切り（SP・`:`・OWS・`\r\n`）が
-    // すべて ASCII のため各 span も有効な UTF-8 で、span ごとの検証は不要。失敗時は
-    // span 単位の検証経路でエラーの種別と優先順位を従来どおり決める。
-    let validated: Option<&str> = if use_bulk_utf8 {
-        std::str::from_utf8(header_section).ok()
-    } else {
-        None
-    };
-    let spans_checked = validated.is_some();
     let mut lines = split_by_crlf(header_section);
 
     // リクエストライン・ヘッダ行の解析は `header_section` 内のバイトオフセット
@@ -508,7 +492,7 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     // ため、この絶対オフセットがそのまま `RequestHead` の Range になる）。
     let request_line_range = lines.next().ok_or(ParseError::InvalidRequestLine)?;
     let request_line = &header_section[request_line_range.clone()];
-    let (method_rel, target_rel, version) = parse_request_line(request_line, spans_checked)?;
+    let (method_rel, target_rel, version) = parse_request_line(request_line)?;
     let method = shift_range(&method_rel, request_line_range.start);
     let target = shift_range(&target_rel, request_line_range.start);
 
@@ -524,7 +508,7 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     // 容量を検査前に確保できてしまう（並行接続によるメモリ枯渇 DoS の増幅）。
     // `MAX_HEADER_COUNT` で上限クランプしてから確保することで、最終的に `TooManyHeaders` として
     // 拒否されるリクエストでも確保量を定数上限内に抑える（fail-closed、[[security]]）。
-    let header_count = CRLF_FINDER.find_iter(header_section).count();
+    let header_count = count_subslice(header_section, b"\r\n");
     let capacity = header_count.min(MAX_HEADER_COUNT);
     let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
     for line_range in lines {
@@ -532,22 +516,23 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
             return Err(ParseError::TooManyHeaders);
         }
         let line = &header_section[line_range.clone()];
-        let (name_rel, value_rel) = parse_header_line(line, spans_checked)?;
+        let (name_rel, value_rel) = parse_header_line(line)?;
         headers.push((
             shift_range(&name_rel, line_range.start),
             shift_range(&value_rel, line_range.start),
         ));
     }
 
-    // ヘッド部全体を 1 回だけコピーして所有バッファ化する。一括検証に失敗した
-    // 経路では span 検証を通過していても `Err` を返す（`.expect()` を避けた
-    // フェイルクローズ、設計文書 6.3 節）。
-    let buf: Box<str> = match validated {
-        Some(s) => Box::from(s),
-        None => match std::str::from_utf8(header_section) {
-            Ok(s) => Box::from(s),
-            Err(_) => return Err(ParseError::InvalidHeader),
-        },
+    // ヘッド部全体を 1 回だけコピーして所有バッファ化する。各 span（method /
+    // target / ヘッダ名・値）は既に `parse_request_line` / `parse_header_line`
+    // 内で個別に UTF-8 検証済み（alloc なしの `str::from_utf8` 検証のみ）。
+    // ここでの全体検証は、区切りバイト（SP・`:`・OWS・`\r\n`）がすべて ASCII
+    // であるため span 検証通過後は実質到達不能だが、`.expect()` を避け
+    // フェイルクローズに `Result` を伝播する防御的二重チェック
+    // （設計文書 6.3 節）。
+    let buf: Box<str> = match std::str::from_utf8(header_section) {
+        Ok(s) => Box::from(s),
+        Err(_) => return Err(ParseError::InvalidHeader),
     };
 
     let head = RequestHead {
@@ -573,20 +558,25 @@ fn shift_range(range: &Range<usize>, offset: usize) -> Range<usize> {
     (range.start + offset)..(range.end + offset)
 }
 
-/// ヘッド終端 `\r\n\r\n` の探索器。リクエストごとの構築を避けるため 1 回だけ作る。
-static TERMINATOR_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
-    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n\r\n"));
-
-/// ヘッダ行区切り `\r\n` の探索器（行分割とヘッダ本数の事前算出で共有）。
-/// 探索は `memmem` のため最悪でも O(haystack) で、状態を持たず入力に依存しない。
-static CRLF_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
-    LazyLock::new(|| memchr::memmem::Finder::new(b"\r\n"));
+/// `haystack` 中に `needle` が出現する回数を数える。
+///
+/// [`parse_request_head`] がヘッダ本数の事前算出（`Vec::with_capacity`）に
+/// 使う。`memchr::memmem::find_iter` に委譲し、`find_subslice` 同様バック
+/// トラックのない O(haystack + needle) の探索で完了する。
+fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    memchr::memmem::find_iter(haystack, needle).count()
+}
 
 /// `haystack` 中で `needle` が最初に現れる位置を返す（見つからなければ `None`）。
 ///
-/// 本番経路は静的な探索器（[`TERMINATOR_FINDER`] / [`CRLF_FINDER`]）を使う。これは
-/// 探索器を都度構築する `memmem::find` の挙動を参照実装と突き合わせるテスト用。
-#[cfg(test)]
+/// [`parse_request_head`]（ヘッド終端 `\r\n\r\n` 探索）・[`CrlfSplit`]（ヘッダ行区切り
+/// `\r\n` 探索）から呼ばれるホットパス。`memchr::memmem::find`（SIMD 最適化された
+/// Two-Way 法）に委譲する。正規表現やバックトラックを伴わない最悪計算量 O(haystack + needle)
+/// の探索で、病的入力による計算量爆発（ReDoS 相当）を起こさない。空 needle は
+/// `memmem::find` が `Some(0)` を返し得るため、明示的に `None` を返すガードを置く。
 pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
@@ -625,7 +615,7 @@ impl Iterator for CrlfSplit<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let start = self.pos?;
         let rest = &self.section[start..];
-        match CRLF_FINDER.find(rest) {
+        match find_subslice(rest, b"\r\n") {
             Some(rel_pos) => {
                 let end = start + rel_pos;
                 self.pos = Some(end + 2);
@@ -639,8 +629,13 @@ impl Iterator for CrlfSplit<'_> {
     }
 }
 
-/// tchar 判定の定義（表 [`TCHAR_TABLE`] の生成元）。
-const fn tchar_slow(b: u8) -> bool {
+/// RFC 9110 の tchar（token 構成文字）判定。
+///
+/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
+/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
+/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
+/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
+pub(crate) fn is_tchar(b: u8) -> bool {
     matches!(
         b,
         b'!' | b'#'
@@ -658,27 +653,6 @@ const fn tchar_slow(b: u8) -> bool {
             | b'|'
             | b'~'
     ) || b.is_ascii_alphanumeric()
-}
-
-/// `tchar_slow` を全 256 値で評価した表（const 評価）。
-static TCHAR_TABLE: [bool; 256] = {
-    let mut t = [false; 256];
-    let mut i = 0;
-    while i < 256 {
-        t[i] = tchar_slow(i as u8);
-        i += 1;
-    }
-    t
-};
-
-/// RFC 9110 の tchar（token 構成文字）判定。
-///
-/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
-/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
-/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
-/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
-pub(crate) fn is_tchar(b: u8) -> bool {
-    TCHAR_TABLE[b as usize]
 }
 
 /// 制御文字（DoS・インジェクション対策で拒否する対象）判定。
@@ -735,7 +709,6 @@ impl<'a> Iterator for SpSplit<'a> {
 /// するため所有権を要さず `Range` を返す必要がない。
 fn parse_request_line(
     line: &[u8],
-    utf8_checked: bool,
 ) -> Result<(Range<usize>, Range<usize>, HttpVersion), ParseError> {
     if line.iter().any(|&b| is_forbidden_ctl(b, false)) {
         return Err(ParseError::InvalidRequestLine);
@@ -765,9 +738,9 @@ fn parse_request_line(
 
     let http_version = parse_version(version)?;
 
-    // method は tchar（ASCII）検査済み。target は一括検証済み（`utf8_checked`）でなければ
-    // span 単位で検証する（設計文書 6.3 節）。
-    if !utf8_checked && std::str::from_utf8(target).is_err() {
+    // span 単位の UTF-8 検証（alloc なし）。`RequestHead::buf` 構築時の全体
+    // 検証（`parse_request_head`）と役割分担する 2 段構成（設計文書 6.3 節）。
+    if std::str::from_utf8(method).is_err() || std::str::from_utf8(target).is_err() {
         return Err(ParseError::InvalidRequestLine);
     }
 
@@ -809,10 +782,7 @@ fn parse_version(version: &[u8]) -> Result<HttpVersion, ParseError> {
 /// `name` / `value` は `line` 先頭を 0 とした相対 `Range<usize>` で返す
 /// （呼び出し元 [`parse_request_head`] が `header_section` 内の絶対位置へ
 /// シフトする、イシュー #591）。
-fn parse_header_line(
-    line: &[u8],
-    utf8_checked: bool,
-) -> Result<(Range<usize>, Range<usize>), ParseError> {
+fn parse_header_line(line: &[u8]) -> Result<(Range<usize>, Range<usize>), ParseError> {
     let colon_pos = line
         .iter()
         .position(|&b| b == b':')
@@ -829,9 +799,9 @@ fn parse_header_line(
         return Err(ParseError::InvalidHeader);
     }
 
-    // name は tchar（ASCII）検査済み。value は一括検証済み（`utf8_checked`）でなければ
-    // span 単位で検証する（設計文書 6.3 節）。
-    if !utf8_checked && std::str::from_utf8(value).is_err() {
+    // span 単位の UTF-8 検証（alloc なし）。`RequestHead::buf` 構築時の全体
+    // 検証（`parse_request_head`）と役割分担する 2 段構成（設計文書 6.3 節）。
+    if std::str::from_utf8(name).is_err() || std::str::from_utf8(value).is_err() {
         return Err(ParseError::InvalidHeader);
     }
 
@@ -1372,43 +1342,6 @@ mod tests {
         );
     }
 
-    /// 静的探索器版 [`split_by_crlf`] が、逐次 `find_subslice` 版と同じ行範囲を返す。
-    #[test]
-    fn split_by_crlf_matches_sequential_reference() {
-        fn reference(section: &[u8]) -> Vec<Range<usize>> {
-            let mut out = Vec::new();
-            let mut start = 0;
-            loop {
-                match find_subslice(&section[start..], b"\r\n") {
-                    Some(rel) => {
-                        out.push(start..start + rel);
-                        start += rel + 2;
-                    }
-                    None => {
-                        out.push(start..section.len());
-                        return out;
-                    }
-                }
-            }
-        }
-        let cases: &[&[u8]] = &[
-            b"",
-            b"a",
-            b"a\r\nb",
-            b"a\rb\nc",
-            b"a\r\r\nb",
-            b"a\r\n",
-            b"a\r",
-            b"\r\n\r\n\r\n",
-            b"\n\r\n\n",
-            b"GET / HTTP/1.1\r\nHost: h\r\nX: y",
-        ];
-        for case in cases {
-            let got: Vec<_> = split_by_crlf(case).collect();
-            assert_eq!(got, reference(case), "{case:?}");
-        }
-    }
-
     #[test]
     fn find_subslice_empty_needle_is_none() {
         assert_eq!(find_subslice(b"abc", b""), None);
@@ -1479,166 +1412,11 @@ mod tests {
 
     #[test]
     fn headers_vec_capacity_matches_header_count() {
-        // ヘッダ本数の事前算出（`CRLF_FINDER.find_iter(..).count()`）が実際のヘッダ本数と一致し、
+        // ヘッダ本数の事前算出（`count_subslice`）が実際のヘッダ本数と一致し、
         // 過不足なく `Vec::with_capacity` されることを固定する（イシュー #591、
         // 性能改善ツリー #579 Phase 3 の alloc 定数化の前提）。
         let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.headers().count(), 3);
-    }
-
-    // ---- 一括 UTF-8 検証と span 単位検証の差分テスト（イシュー #1221） ----
-
-    /// 参照実装（常に span 単位検証）と本番経路の結果・アクセサ動作が一致することを確かめる。
-    fn assert_same_as_reference(buf: &[u8]) {
-        let fast = parse_head_impl(buf, true);
-        let reference = parse_head_impl(buf, false);
-        assert_eq!(fast, reference, "input: {buf:?}");
-        if let Ok(ParseOutcome::Complete { head, .. }) = &fast {
-            // 範囲インデックスが文字境界に乗ることをアクセサ呼び出しで確かめる。
-            let _ = head.method();
-            let _ = head.target();
-            for (n, v) in head.headers() {
-                assert!(head.header(n).is_some());
-                let _ = v;
-            }
-        }
-    }
-
-    #[test]
-    fn bulk_utf8_matches_reference_on_handwritten_cases() {
-        let cases: &[&[u8]] = &[
-            b"GET /\xff HTTP/2.0\r\n\r\n",
-            b"GET / HTTP/1.\xff\r\n\r\n",
-            b"GET /\xff HTTP/1.1\r\n\r\n",
-            b"G\xffT / HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-\xff: a\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-A: a\xffb\r\n\r\n",
-            b"GET / HTTP/1.1\r\nbad line\xff\r\nX: 1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xff\r\nbad line\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x01\xff\r\n\r\n",
-            b"GET /\xe3\x81 HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xe3\x81 \r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xc0\xaf\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xed\xa0\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xf4\x90\x80\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x80\r\n\r\n",
-            b"GET /\xe6\x97\xa5\xe6\x9c\xac HTTP/1.1\r\nX:\t\xf0\x9f\x98\x80\ta\tb \r\n\r\n",
-            b"GET / HTTP/1.1\r\nHost: a\r\n\r\n\xff\xff",
-            b"GET / HTTP/1.1\r\nX: \xff",
-            b"GET / HTTP/1.1\r\n\r\n",
-            b"\xff",
-        ];
-        for c in cases {
-            assert_same_as_reference(c);
-        }
-        // 終端なしで上限超過
-        let mut big = b"GET / HTTP/1.1\r\nX: \xff".to_vec();
-        big.resize(MAX_HEADER_BYTES + 8, b'a');
-        assert_same_as_reference(&big);
-    }
-
-    #[test]
-    fn bulk_utf8_error_priority_with_header_count_limit() {
-        for bad_at in [1usize, 100, 101, 102] {
-            let mut buf = b"GET / HTTP/1.1\r\n".to_vec();
-            for i in 1..=105usize {
-                if i == bad_at {
-                    buf.extend_from_slice(b"X: \xff\r\n");
-                } else {
-                    buf.extend_from_slice(b"X: a\r\n");
-                }
-            }
-            buf.extend_from_slice(b"\r\n");
-            assert_same_as_reference(&buf);
-            let r = parse_request_head(&buf);
-            let expected = if bad_at <= MAX_HEADER_COUNT {
-                ParseError::InvalidHeader
-            } else {
-                ParseError::TooManyHeaders
-            };
-            assert_eq!(r, Err(expected), "bad_at={bad_at}");
-        }
-    }
-
-    #[test]
-    fn bulk_utf8_matches_reference_on_mutations() {
-        let seeds: &[&[u8]] = &[
-            b"GET /a/b?c=d HTTP/1.1\r\nHost: example.com\r\nX-A:  v \r\n\r\nbody",
-            b"POST /\xe6\x97\xa5 HTTP/1.0\r\nX: \xf0\x9f\x98\x80\r\nY:\t1\r\n\r\n",
-            b"GET / HTTP/1.1\r\n\r\n",
-        ];
-        let inserts: &[&[u8]] = &[
-            b"\r\n",
-            b" ",
-            b":",
-            b"\t",
-            b"\xff",
-            b"\xe3\x81",
-            b"\x80",
-            b"\xc0\xaf",
-            b"\r",
-            b"\n",
-            b"\0",
-        ];
-        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        for seed in seeds {
-            for _ in 0..20_000 {
-                let mut v = seed.to_vec();
-                for _ in 0..(1 + next() % 3) {
-                    if v.is_empty() {
-                        break;
-                    }
-                    let pos = (next() as usize) % v.len();
-                    match next() % 4 {
-                        0 => v[pos] = 0x80 | (next() as u8),
-                        1 => {
-                            let ins = inserts[(next() as usize) % inserts.len()];
-                            v.splice(pos..pos, ins.iter().copied());
-                        }
-                        2 => {
-                            v.remove(pos);
-                        }
-                        _ => v.truncate(pos),
-                    }
-                }
-                assert_same_as_reference(&v);
-            }
-        }
-    }
-
-    /// fuzz corpus（`parse_request_head` / `head_semantics`）を差分テストで再生する。
-    #[test]
-    fn bulk_utf8_matches_reference_on_fuzz_corpus() {
-        for target in ["parse_request_head", "head_semantics"] {
-            let dir = format!("{}/fuzz/corpus/{target}", env!("CARGO_MANIFEST_DIR"));
-            // crates.io 配布物には fuzz/ が含まれないため、無ければスキップする。
-            let Ok(read) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let entries: Vec<_> = read.collect();
-            for entry in entries {
-                let path = entry.expect("dir entry").path();
-                let data = std::fs::read(&path).expect("read corpus file");
-                assert_same_as_reference(&data);
-                if let Ok(ParseOutcome::Complete { head, .. }) = parse_request_head(&data) {
-                    let _ = crate::body::body_length(&head);
-                    let _ = crate::connection::should_keep_alive(&head);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn tchar_table_matches_definition_for_all_bytes() {
-        for b in 0..=255u8 {
-            assert_eq!(is_tchar(b), tchar_slow(b), "byte {b:#x}");
-        }
     }
 }
