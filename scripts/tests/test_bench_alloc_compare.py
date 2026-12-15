@@ -182,6 +182,13 @@ class Summarize(unittest.TestCase):
             self.assertTrue(res["mimalloc|small|ka|256"]["growth_unverified"])
             self.assertFalse(res["glibc|small|ka|256"]["growth_unverified"])
 
+    def test_validity_label_always_shown(self):
+        row = {"all_invalid": False, "server_cpu_min_core": 99.0, "loadgen_cpu": 20.0, "errors": 0, "runs_excluded": 0, "runs_total": 3,
+               "growth_unverified": True}
+        self.assertEqual(ac.validity_label(row, "（RPS 伸び未検証）"), "有効（RPS 伸び未検証）")
+        row.update(growth_unverified=False, runs_excluded=1)
+        self.assertEqual(ac.validity_label(row, "（RPS 伸び未検証）"), "有効（反復除外 1/3）")
+
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})

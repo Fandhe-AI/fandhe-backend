@@ -169,6 +169,14 @@ def invalid_reason(row):
     return "、".join(why) if why else None
 
 
+def validity_label(row, no_growth):
+    """表の「有効」列。無効なら理由、有効なら「有効」（RPS 伸び未検証の注記つき）。反復除外があれば件数を後ろに足す。"""
+    label = invalid_reason(row) or ("有効" + (no_growth if row["growth_unverified"] else ""))
+    if row["runs_excluded"]:
+        label += "（反復除外 %d/%d）" % (row["runs_excluded"], row["runs_total"])
+    return label
+
+
 def f(v, nd=0):
     return "-" if v is None else ("%.*f" % (nd, v))
 
@@ -200,7 +208,7 @@ def render(rounds, res, meta, conns_main):
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
-            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or ("有効" + (no_growth if r["growth_unverified"] else ""))) + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
+            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], validity_label(r, no_growth)))
     L.append("")
     if single:
         L.append("**評価点より大きい接続数の計測が無く、飽和条件のうち「次の接続数への RPS の伸び < 3%」を検証できない点がある。その点の判定は参考（M1 の飽和の確認は最小コア busy で代用）。伸びが 3% 以上の点は無効として比率から外す**")
