@@ -1,0 +1,14 @@
+{
+  "runs": 5,
+  "duration": "15s",
+  "connections": 128,
+  "idle_rss_kb": 11704,
+  "trial_medians_kb": [
+    13628,
+    14720,
+    16388,
+    16500,
+    16684
+  ],
+  "load_rss_kb_median": 16388
+}

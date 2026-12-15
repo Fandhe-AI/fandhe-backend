@@ -1,7 +1,1661 @@
 {
-  "generated_by": "python3 -E benches/lib/world_fastest_spikes.py build-s3 --root .",
+  "generated_by": "python3 -E benches/lib/world_fastest_spikes.py build --root .",
   "schema": "world-fastest-spikes/v1",
   "spikes": {
+    "s1": {
+      "ac13": {
+        "c16384": {
+          "name": "c=16384 の大量接続",
+          "reason": "3 者とも既定の同時接続上限に当たり、クライアント側のエラーが出て飽和 4 条件を満たさない。数値を主張に使わない",
+          "verdict": "悪化（RPS・CPU/req。出典 md の判定）",
+          "worse": {
+            "arm-a": true,
+            "arm-b": true
+          }
+        },
+        "compress": {
+          "arms": {
+            "arm-a": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/compress.json",
+                  "json_path": "cases[id=m1-arm-a-compress-ka].sweep[connections=256]"
+                }
+              },
+              "p99_ratio_vs_base": 3.572102566353233,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### compress（」の表（arm-a、接続 256）",
+              "p99_us": 325565.0,
+              "rps": 5940.28,
+              "rss_mib": 139.3,
+              "rss_ratio_vs_base": 1.5075757575757576,
+              "worse": true
+            },
+            "arm-b": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/compress.json",
+                  "json_path": "cases[id=m1-arm-b-compress-ka].sweep[connections=256]"
+                }
+              },
+              "p99_ratio_vs_base": 3.8313492281190684,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### compress（」の表（arm-b、接続 256）",
+              "p99_us": 349193.0,
+              "rps": 6025.75,
+              "rss_mib": 139.5,
+              "rss_ratio_vs_base": 1.5097402597402596,
+              "worse": true
+            },
+            "tokio": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/compress.json",
+                  "json_path": "cases[id=m1-tokio-compress-ka].sweep[connections=256]"
+                }
+              },
+              "p99_ratio_vs_base": 1.0,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### compress（」の表（tokio、接続 256）",
+              "p99_us": 91141.0,
+              "rps": 6056.29,
+              "rss_mib": 92.4,
+              "rss_ratio_vs_base": 1.0,
+              "worse": false
+            }
+          },
+          "name": "spawn_blocking 圧縮（128 KiB の gzip）の c=256"
+        },
+        "slow": {
+          "name": "遅い非同期ハンドラ（25 ms）",
+          "reason": "サーバ CPU が低く飽和していない。数値を主張に使わない",
+          "verdict": "悪化なし（出典 md の判定）",
+          "worse": {
+            "arm-a": false,
+            "arm-b": false
+          }
+        },
+        "t_p99": 0.04,
+        "ws": {
+          "arms": {
+            "arm-a": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ws.json",
+                  "json_path": "cases[id=m1-arm-a-small-ka].sweep[connections=256]"
+                }
+              },
+              "control_basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ctrl.json",
+                  "json_path": "cases[id=m1-arm-a-small-ka].sweep[connections=256]"
+                }
+              },
+              "ctrl_p99_source": "benches/reports/issue1100-s1-2host.md の「### 対照（」の表（arm-a、接続 256）",
+              "ctrl_p99_us": 1757.0,
+              "ctrl_rss_mib": 8.5,
+              "p99_ratio_vs_ctrl": 1.2048947068867388,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### 長時間 WebSocket」の表（arm-a、接続 256）",
+              "p99_us": 2117.0,
+              "rps": 247962.03,
+              "rss_mib": 295.5,
+              "worse": true
+            },
+            "arm-b": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ws.json",
+                  "json_path": "cases[id=m1-arm-b-small-ka].sweep[connections=256]"
+                }
+              },
+              "control_basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ctrl.json",
+                  "json_path": "cases[id=m1-arm-b-small-ka].sweep[connections=256]"
+                }
+              },
+              "ctrl_p99_source": "benches/reports/issue1100-s1-2host.md の「### 対照（」の表（arm-b、接続 256）",
+              "ctrl_p99_us": 1173.0,
+              "ctrl_rss_mib": 7.5,
+              "p99_ratio_vs_ctrl": 1.0187553282182438,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### 長時間 WebSocket」の表（arm-b、接続 256）",
+              "p99_us": 1195.0,
+              "rps": 253142.8,
+              "rss_mib": 294.3,
+              "worse": false
+            },
+            "tokio": {
+              "basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ws.json",
+                  "json_path": "cases[id=m1-tokio-small-ka].sweep[connections=256]"
+                }
+              },
+              "control_basis": {
+                "saturation": "saturated_point",
+                "source": {
+                  "file": "benches/reports/issue1100/ctrl.json",
+                  "json_path": "cases[id=m1-tokio-small-ka].sweep[connections=256]"
+                }
+              },
+              "ctrl_p99_source": "benches/reports/issue1100-s1-2host.md の「### 対照（」の表（tokio、接続 256）",
+              "ctrl_p99_us": 1645.0,
+              "ctrl_rss_mib": 8.3,
+              "p99_ratio_vs_ctrl": 1.0006079027355623,
+              "p99_source": "benches/reports/issue1100-s1-2host.md の「### 長時間 WebSocket」の表（tokio、接続 256）",
+              "p99_us": 1646.0,
+              "rps": 237143.8,
+              "rss_mib": 295.1,
+              "worse": false
+            }
+          },
+          "name": "長時間 WebSocket 保持中の c=256（対照は WebSocket なしの同構成）"
+        }
+      },
+      "arm_diff": [
+        {
+          "a_over_b": -0.024216796507733784,
+          "beyond_go_threshold": false,
+          "lifetime": "keep_alive",
+          "rule_result": "arm-b",
+          "within_t": true
+        },
+        {
+          "a_over_b": 0.11172041125231114,
+          "beyond_go_threshold": true,
+          "lifetime": "reconnect_each",
+          "rule_result": "undecided",
+          "within_t": false
+        }
+      ],
+      "conclusion": {
+        "arms": {
+          "arm-a": {
+            "ac13_no_regression": false,
+            "go": false,
+            "m1_meets_go_all_lifetimes": true
+          },
+          "arm-b": {
+            "ac13_no_regression": false,
+            "go": false,
+            "m1_meets_go_all_lifetimes": false
+          }
+        },
+        "decision": "hold",
+        "label": "判定保留（どちらの腕も現状では採れない）",
+        "note": "規則「(a)-(b) の差が MDE 以下なら (b)」は寿命ごとに評価した。keep-alive は (b)、接続を張り直すセルでは (a) が (b) を上回り単一の腕を指さない",
+        "rule_arm_b_if_difference_within_t": {
+          "keep_alive": "arm-b",
+          "reconnect_each": "undecided"
+        },
+        "source": {
+          "file": "benches/reports/issue1100-s1-2host.md",
+          "row": "「結論（採る腕の判定）」"
+        }
+      },
+      "confirmations": [
+        {
+          "basis": {
+            "saturation": "preflight",
+            "source": {
+              "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+              "row": "結論の表"
+            }
+          },
+          "item": "腕 (b) で accept したソケットを別のランタイムへ移して登録できるか",
+          "source": {
+            "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+            "row": "結論の表「ソケットの受け渡し」"
+          },
+          "status": "確認済み（可）"
+        },
+        {
+          "basis": {
+            "saturation": "preflight",
+            "source": {
+              "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+              "row": "結論の表"
+            }
+          },
+          "item": "`LocalRuntime` を安定 API として扱えるか",
+          "source": {
+            "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+            "row": "結論の表「`LocalRuntime`」"
+          },
+          "status": "確認済み（採用可。tokio の最低版を 1.51 以上にする条件付き）"
+        },
+        {
+          "basis": {
+            "saturation": "preflight",
+            "source": {
+              "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+              "row": "結論の表"
+            }
+          },
+          "item": "`tokio_util::task::LocalPoolHandle` を安定 API として扱えるか",
+          "source": {
+            "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+            "row": "結論の表「`LocalPoolHandle`」"
+          },
+          "status": "条件付き（スパイクでは使用可。本実装は tokio-util が 0.7 系のため新規依存になる）"
+        },
+        {
+          "basis": {
+            "saturation": "preflight",
+            "source": {
+              "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+              "row": "結論の表"
+            }
+          },
+          "item": "#589 の `LocalSet` 案",
+          "source": {
+            "file": "benches/reports/issue1097-s1-handoff-preflight.md",
+            "row": "結論の表「#589 の `LocalSet` 案」、6 節"
+          },
+          "status": "腕 (b) に帰着"
+        },
+        {
+          "basis": {
+            "saturation": "text_only",
+            "source": {
+              "file": "benches/reports/issue1100-s1-2host.md",
+              "row": "「偏り」の節"
+            }
+          },
+          "item": "`SO_REUSEPORT` の振り分けを特定のコアへ寄せられるか",
+          "source": {
+            "file": "benches/reports/issue1100-s1-2host.md",
+            "row": "「偏り」の節"
+          },
+          "status": "未確認（寄せる手段が無く、意図的な偏りは作れていない）"
+        },
+        {
+          "basis": {
+            "saturation": "text_only",
+            "source": {
+              "file": "benches/reports/issue1100-s1-2host.md",
+              "row": "「確かめたこと」の節"
+            }
+          },
+          "item": "ハンドラ内の `tokio::spawn`",
+          "source": {
+            "file": "benches/reports/issue1100-s1-2host.md",
+            "row": "「確かめたこと」の節"
+          },
+          "status": "未実施（計測用ハンドラが使わない）"
+        },
+        {
+          "basis": {
+            "saturation": "text_only",
+            "source": {
+              "file": "benches/reports/issue1100-s1-2host.md",
+              "row": "「確かめたこと」の節"
+            }
+          },
+          "item": "接続を張り直す負荷での共有セマフォの費用",
+          "source": {
+            "file": "benches/reports/issue1100-s1-2host.md",
+            "row": "「確かめたこと」の節"
+          },
+          "status": "律速になった証拠は出ていない（perf の上位 user シンボルにも出ない）"
+        },
+        {
+          "basis": {
+            "saturation": "text_only",
+            "source": {
+              "file": "docs/design/world-fastest-plan.md",
+              "row": "S1 の「あわせて確かめるもの」"
+            }
+          },
+          "item": "利用者のランタイム上の資源",
+          "source": {
+            "file": "docs/design/world-fastest-plan.md",
+            "row": "S1 の「あわせて確かめるもの」"
+          },
+          "status": "未実施（#1100 の計測は扱っていない）"
+        },
+        {
+          "basis": {
+            "saturation": "text_only",
+            "source": {
+              "file": "docs/design/world-fastest-plan.md",
+              "row": "13 節"
+            }
+          },
+          "item": "`available_parallelism` が cgroup の quota を考慮するか",
+          "source": {
+            "file": "docs/design/world-fastest-plan.md",
+            "row": "13 節"
+          },
+          "status": "未確認（S1 の範囲外）"
+        }
+      ],
+      "issues": [
+        1097,
+        1098,
+        1099,
+        1100
+      ],
+      "limitations": [
+        "単発の計測で、1 つの VM 組・1 日。腕の差は同日・同 VM 組の相対比較としてだけ読む",
+        "MDE（T）は別の VM 組の A/A で、#1100 の計測内に A/A はない",
+        "基準は `core-bench` ではなく、スパイクの `--arm baseline`（同じバイナリ・同じ接続処理）",
+        "結果ファイルの run.commit_sha は 2 種ある（同じ lock・同じ version のビルドを使う）",
+        "生データは git になく、AC13 の c=256 の p99・RSS とワーカ別の偏りは出典 md の表から取った（RPS は JSON の sweep と照合）",
+        "`build.json` は上限・feature の項目を再評価して差し替えたもので、各結果ファイルの raw の sha256 は差し替え後を指す",
+        "ワーカ 2 の比較で、コア数を増やしたときの傾向（#579 の 12 コア）は未計測",
+        "tier の旧値は概数で、新値とは条件が違う"
+      ],
+      "m1": {
+        "c128_rows": [
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-tokio-small-ka].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "tokio",
+            "lifetime": "keep_alive",
+            "rps": 238445.46
+          },
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-a-small-ka].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "rps": 253211.23
+          },
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-b-small-ka].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "rps": 258135.96
+          },
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-tokio-small-rc].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "tokio",
+            "lifetime": "reconnect_each",
+            "rps": 67769.13
+          },
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-a-small-rc].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "rps": 75429.2
+          },
+          {
+            "basis": {
+              "saturation": "saturated_point",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-b-small-rc].sweep[connections=128]"
+              }
+            },
+            "connections": 128,
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "rps": 68794.11
+          }
+        ],
+        "gains": [
+          {
+            "cpu_per_request_change": -0.037735849056603765,
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "meets_go": true,
+            "rps_gain": 0.0798171659606064,
+            "rps_gain_c128": 0.06192514632067225
+          },
+          {
+            "cpu_per_request_change": -0.04952830188679247,
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "meets_go": true,
+            "rps_gain": 0.10661585698135512,
+            "rps_gain_c128": 0.08257863244701746
+          },
+          {
+            "cpu_per_request_change": -0.06289308176100628,
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "meets_go": true,
+            "rps_gain": 0.10937776195319548,
+            "rps_gain_c128": 0.11303184798152177
+          },
+          {
+            "cpu_per_request_change": 0.012578616352201255,
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "meets_go": false,
+            "rps_gain": -0.0021072288278639606,
+            "rps_gain_c128": 0.015124585486046449
+          }
+        ],
+        "rows": [
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-tokio-small-ka].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 8.48,
+            "impl": "tokio",
+            "lifetime": "keep_alive",
+            "rps": 232593.45
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-a-small-ka].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 8.16,
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "rps": 251158.4
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-b-small-ka].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 8.06,
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "rps": 257391.6
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-tokio-small-rc].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 31.8,
+            "impl": "tokio",
+            "lifetime": "reconnect_each",
+            "rps": 67377.59
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-a-small-rc].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 29.8,
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "rps": 74747.2
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1-arm-b-small-rc].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 32.2,
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "rps": 67235.61
+          }
+        ]
+      },
+      "m1p": {
+        "note": "開ループの参考行（判定に使わない）。達成率が 98% 以上の点だけを載せる",
+        "rows": [
+          {
+            "achieved_rate_rps": 116260.71,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-ka-f50].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.5,
+            "p50_us": 528.14,
+            "p99_us": 9591.89,
+            "target_rate_rps": 116296
+          },
+          {
+            "achieved_rate_rps": 162772.95,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-ka-f70].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.7,
+            "p50_us": 688.73,
+            "p99_us": 19257.25,
+            "target_rate_rps": 162815
+          },
+          {
+            "achieved_rate_rps": 209268.11,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-ka-f90].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.9,
+            "p50_us": 1007.68,
+            "p99_us": 78109.39,
+            "target_rate_rps": 209334
+          },
+          {
+            "achieved_rate_rps": 33676.97,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-rc-f50].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.5,
+            "p50_us": 661.17,
+            "p99_us": 1247.6,
+            "target_rate_rps": 33688
+          },
+          {
+            "achieved_rate_rps": 47152.86,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-rc-f70].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.7,
+            "p50_us": 827.59,
+            "p99_us": 4086.98,
+            "target_rate_rps": 47164
+          },
+          {
+            "achieved_rate_rps": 60622.11,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-tokio-small-rc-f90].result"
+              }
+            },
+            "impl": "tokio",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.9,
+            "p50_us": 990.55,
+            "p99_us": 19356.39,
+            "target_rate_rps": 60639
+          },
+          {
+            "achieved_rate_rps": 125540.41,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-ka-f50].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.5,
+            "p50_us": 524.39,
+            "p99_us": 21570.9,
+            "target_rate_rps": 125579
+          },
+          {
+            "achieved_rate_rps": 175760.97,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-ka-f70].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.7,
+            "p50_us": 668.19,
+            "p99_us": 22541.88,
+            "target_rate_rps": 175810
+          },
+          {
+            "achieved_rate_rps": 223306.32,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-ka-f90].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.9,
+            "p50_us": 1140.08,
+            "p99_us": 156190.49,
+            "target_rate_rps": 226042
+          },
+          {
+            "achieved_rate_rps": 37362.57,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-rc-f50].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.5,
+            "p50_us": 666.85,
+            "p99_us": 1997.85,
+            "target_rate_rps": 37373
+          },
+          {
+            "achieved_rate_rps": 52306.36,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-rc-f70].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.7,
+            "p50_us": 866.66,
+            "p99_us": 5166.39,
+            "target_rate_rps": 52323
+          },
+          {
+            "achieved_rate_rps": 67256.62,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-a-small-rc-f90].result"
+              }
+            },
+            "impl": "arm-a",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.9,
+            "p50_us": 847.92,
+            "p99_us": 44146.87,
+            "target_rate_rps": 67272
+          },
+          {
+            "achieved_rate_rps": 128669.48,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-ka-f50].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.5,
+            "p50_us": 509.9,
+            "p99_us": 10157.46,
+            "target_rate_rps": 128695
+          },
+          {
+            "achieved_rate_rps": 180114.6,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-ka-f70].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.7,
+            "p50_us": 682.14,
+            "p99_us": 48261.92,
+            "target_rate_rps": 180174
+          },
+          {
+            "achieved_rate_rps": 229163.27,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-ka-f90].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "keep_alive",
+            "load_fraction": 0.9,
+            "p50_us": 1309.56,
+            "p99_us": 166463.15,
+            "target_rate_rps": 231652
+          },
+          {
+            "achieved_rate_rps": 33605.93,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-rc-f50].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.5,
+            "p50_us": 699.94,
+            "p99_us": 2556.72,
+            "target_rate_rps": 33617
+          },
+          {
+            "achieved_rate_rps": 47048.93,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-rc-f70].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.7,
+            "p50_us": 897.09,
+            "p99_us": 6143.79,
+            "target_rate_rps": 47064
+          },
+          {
+            "achieved_rate_rps": 60497.24,
+            "basis": {
+              "saturation": "open_loop_ref_saturated",
+              "source": {
+                "file": "benches/reports/issue1100/main.json",
+                "json_path": "cases[id=m1p-arm-b-small-rc-f90].result"
+              }
+            },
+            "impl": "arm-b",
+            "lifetime": "reconnect_each",
+            "load_fraction": 0.9,
+            "p50_us": 999.98,
+            "p99_us": 21814.15,
+            "target_rate_rps": 60512
+          }
+        ]
+      },
+      "mde": {
+        "basis": {
+          "saturation": "mde_determined",
+          "source": {
+            "file": "benches/reports/issue1090-aa-mde-2host-w2-pin12.json",
+            "json_path": "cells[closed:w2c256]"
+          }
+        },
+        "cell": "closed:w2c256",
+        "go_factor": 3.0,
+        "go_threshold_rps": 0.07500000000000001,
+        "note": "別の VM 組で測った A/A（同じ条件: ワーカ 2・サーバ CPU 1,2 固定）。#1100 の計測内に A2 の番兵はない",
+        "source": {
+          "file": "benches/reports/issue1090-aa-mde-2host-w2-pin12.json",
+          "sha256": "2ac89f05c8db23202902c5415aa1bcc8a68c2fbe0cd7b0b666eb63f8d0b851fe"
+        },
+        "t": {
+          "machine_cpu_us_per_req": 0.025,
+          "p99_ms": 0.04,
+          "rps": 0.025,
+          "server_cpu_us_per_req": 0.025
+        }
+      },
+      "not_cited": [
+        {
+          "reason": "飽和 4 条件を満たさない（status: unsaturated）ため RPS・CPU/req・p99 を引用しない",
+          "what": "c16384.json の M1 case"
+        },
+        {
+          "reason": "飽和 4 条件を満たさない（status: unsaturated）ため RPS・CPU/req・p99 を引用しない",
+          "what": "slow.json の M1 case"
+        },
+        {
+          "reason": "飽和 4 条件を満たさない（status: unsaturated）ため RPS・CPU/req・p99 を引用しない",
+          "what": "skew.json の M1 case"
+        },
+        {
+          "reason": "飽和 4 条件を満たさない（status: unsaturated）ため RPS・CPU/req・p99 を引用しない",
+          "what": "skew2.json の M1 case"
+        },
+        {
+          "reason": "飽和 4 条件を満たさない（status: unsaturated）ため RPS・CPU/req・p99 を引用しない",
+          "what": "perf.json の M1 case"
+        },
+        {
+          "reason": "サーバ CPU が低く未飽和。偏りは意図して作れていない",
+          "what": "少接続（2・4 本）の RPS の散らばりと accepted の偏りの比（skew / skew2）"
+        },
+        {
+          "reason": "開ループの p99 は T を確定できていない（#1090）。参考行として載せるが比較しない",
+          "what": "開ループ（M1'）の p99 の腕間比較"
+        },
+        {
+          "reason": "未飽和",
+          "what": "#1091 の axum・hyper の再接続セル"
+        }
+      ],
+      "provenance": {
+        "environment": {
+          "loadgen": {
+            "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+            "kernel": "7.0.0-1021-gcp",
+            "nic": "driver=gve speed=23000 mtu=1460 rx_queues=16 tx_queues=16"
+          },
+          "machine_types": {
+            "client": "c4-standard-16",
+            "server": "c3-standard-8"
+          },
+          "server": {
+            "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+            "kernel": "7.0.0-1021-gcp",
+            "nic": "driver=gve speed=23000 mtu=1460 rx_queues=8 tx_queues=8"
+          }
+        },
+        "files": [
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/main.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+            "run_dirty": false,
+            "sha256": "ac8fe74718464b3f5fff178002b34db6d1f68c7316f7cc4b423c93a52af42480",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/compress.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+            "run_dirty": false,
+            "sha256": "4ad70258ff47018b5a7656fb5f4b1d458834b69ba27c5c871a1a4219be0ac90b",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/ctrl.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+            "run_dirty": false,
+            "sha256": "514d266eb454c086accbfc0c9661270d5502a7131f87017e4e3e353d88163193",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/ws.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "1f146ebb0851868592a5a95f913dc173903f1455",
+            "run_dirty": false,
+            "sha256": "5bd52e35e501acbaa7bd3bf59f7bd601ff8105224d0f5b8832443ada774052d9",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/c16384.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+            "run_dirty": false,
+            "sha256": "2e25001c441f123cc86921397e5bfe621fcf0d185b67920745f59068149dd5db",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/slow.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "34860c036933b2d5376d2974dec1991b5930d9e9",
+            "run_dirty": false,
+            "sha256": "aebd0b0bc152e5b64315a83300919718678caf60d77f09cf03e1ca6d8549de2c",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/skew.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "1f146ebb0851868592a5a95f913dc173903f1455",
+            "run_dirty": false,
+            "sha256": "77ee007630fabb7b919660f426b98f1acc67d265a60deb00a544271e4d1d9a8a",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/skew2.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "1f146ebb0851868592a5a95f913dc173903f1455",
+            "run_dirty": false,
+            "sha256": "4bc3fee60b4345fc2aa05b38c58ee2ad63a956bef762e3080dbeb2e8afbe07f6",
+            "version": "per-core-spike+34860c036933"
+          },
+          {
+            "build": {
+              "codegen_units": 16,
+              "lto": "fat",
+              "opt_level": "3",
+              "panic": "unwind",
+              "profile": "release",
+              "rustflags": "",
+              "target_triple": "x86_64-unknown-linux-gnu"
+            },
+            "features": [
+              "compression",
+              "websocket"
+            ],
+            "file": "benches/reports/issue1100/perf.json",
+            "limits_golden": "matched",
+            "lock_sha256": "89ca1ea8ddd68363781bb10cc40aebaf34514822ee0c295553b85ba46a52f22e",
+            "raw_sha256": {
+              "build.json": [
+                "437aeb0f3b05805f2394bb6443b371158c6e9e4cc81c493adb59ea3f8688171d"
+              ],
+              "env-manifest-client.json": [
+                "1b6b95eb8440f9d3e833c0135a84f0e0e9cd887ac85496e8f668f8c7e590c045"
+              ],
+              "env-manifest-server.json": [
+                "4e1a3bdff74d68ccf2f488461408966e549186935d2342b7e733603b95bbdf86"
+              ]
+            },
+            "run_commit_sha": "1f146ebb0851868592a5a95f913dc173903f1455",
+            "run_dirty": false,
+            "sha256": "08deca47de9bbbf7c00c409749edd4a9f7b003b5f93cf0a02eda60d54240cd25",
+            "version": "per-core-spike+34860c036933"
+          }
+        ],
+        "mde": {
+          "file": "benches/reports/issue1090-aa-mde-2host-w2-pin12.json",
+          "harness": {
+            "points": [
+              "2x256"
+            ],
+            "sessions_per_arm": 20,
+            "tool": "closed",
+            "topology": "two-host"
+          },
+          "sha256": "2ac89f05c8db23202902c5415aa1bcc8a68c2fbe0cd7b0b666eb63f8d0b851fe"
+        }
+      },
+      "skew": {
+        "rows": [
+          {
+            "accepted": [
+              2236,
+              2344
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/compress.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### compress（」の節の「ワーカ別 accepted」の表（arm-a）"
+              }
+            },
+            "impl": "arm-a",
+            "max_over_mean": 1.023580786026201,
+            "slice": "compress"
+          },
+          {
+            "accepted": [
+              2257,
+              2295
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/compress.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### compress（」の節の「ワーカ別 accepted」の表（arm-b）"
+              }
+            },
+            "impl": "arm-b",
+            "max_over_mean": 1.008347978910369,
+            "slice": "compress"
+          },
+          {
+            "accepted": [
+              17177,
+              16771
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/ctrl.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### 対照（」の節の「ワーカ別 accepted」の表（arm-a）"
+              }
+            },
+            "impl": "arm-a",
+            "max_over_mean": 1.0119594674207613,
+            "slice": "ctrl"
+          },
+          {
+            "accepted": [
+              17752,
+              17137
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/ctrl.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### 対照（」の節の「ワーカ別 accepted」の表（arm-b）"
+              }
+            },
+            "impl": "arm-b",
+            "max_over_mean": 1.0176273323970306,
+            "slice": "ctrl"
+          },
+          {
+            "accepted": [
+              17711,
+              18112
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/ws.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### 長時間 WebSocket」の節の「ワーカ別 accepted」の表（arm-a）"
+              }
+            },
+            "impl": "arm-a",
+            "max_over_mean": 1.011193925690199,
+            "slice": "ws"
+          },
+          {
+            "accepted": [
+              18373,
+              17962
+            ],
+            "basis": {
+              "saturation": "saturated_slice",
+              "slice_json": "benches/reports/issue1100/ws.json",
+              "source": {
+                "file": "benches/reports/issue1100-s1-2host.md",
+                "row": "「### 長時間 WebSocket」の節の「ワーカ別 accepted」の表（arm-b）"
+              }
+            },
+            "impl": "arm-b",
+            "max_over_mean": 1.0113114077335903,
+            "slice": "ws"
+          }
+        ]
+      },
+      "sources": [
+        {
+          "path": "benches/reports/issue1090-aa-mde-2host-w2-pin12.json",
+          "sha256": "2ac89f05c8db23202902c5415aa1bcc8a68c2fbe0cd7b0b666eb63f8d0b851fe"
+        },
+        {
+          "path": "benches/reports/issue1091-baseline.json",
+          "sha256": "c66b81d2ecb9dbd93916ca6f60b919c24907361632b901900ef2d901f23ea4ee"
+        },
+        {
+          "path": "benches/reports/issue1097-s1-handoff-preflight.md",
+          "sha256": "251216bdc564fcbab7796f08b4031536ec7da6f9d6bf25479cb10b343102d404"
+        },
+        {
+          "path": "benches/reports/issue1100-s1-2host.md",
+          "sha256": "1f3aa20728f27ed712b0080bea6c0d8368c73dfbb9552087ace01307a6c3a4c3"
+        },
+        {
+          "path": "benches/reports/issue1100/c16384.json",
+          "sha256": "2e25001c441f123cc86921397e5bfe621fcf0d185b67920745f59068149dd5db"
+        },
+        {
+          "path": "benches/reports/issue1100/compress.json",
+          "sha256": "4ad70258ff47018b5a7656fb5f4b1d458834b69ba27c5c871a1a4219be0ac90b"
+        },
+        {
+          "path": "benches/reports/issue1100/ctrl.json",
+          "sha256": "514d266eb454c086accbfc0c9661270d5502a7131f87017e4e3e353d88163193"
+        },
+        {
+          "path": "benches/reports/issue1100/main.json",
+          "sha256": "ac8fe74718464b3f5fff178002b34db6d1f68c7316f7cc4b423c93a52af42480"
+        },
+        {
+          "path": "benches/reports/issue1100/perf.json",
+          "sha256": "08deca47de9bbbf7c00c409749edd4a9f7b003b5f93cf0a02eda60d54240cd25"
+        },
+        {
+          "path": "benches/reports/issue1100/skew.json",
+          "sha256": "77ee007630fabb7b919660f426b98f1acc67d265a60deb00a544271e4d1d9a8a"
+        },
+        {
+          "path": "benches/reports/issue1100/skew2.json",
+          "sha256": "4bc3fee60b4345fc2aa05b38c58ee2ad63a956bef762e3080dbeb2e8afbe07f6"
+        },
+        {
+          "path": "benches/reports/issue1100/slow.json",
+          "sha256": "aebd0b0bc152e5b64315a83300919718678caf60d77f09cf03e1ca6d8549de2c"
+        },
+        {
+          "path": "benches/reports/issue1100/ws.json",
+          "sha256": "5bd52e35e501acbaa7bd3bf59f7bd601ff8105224d0f5b8832443ada774052d9"
+        },
+        {
+          "path": "docs/design/per-core-runtime-decision.md",
+          "sha256": "65827d93306a7ec940b6c0ee73a9647a3a85460e6c1f8a3334c1340eab9798a6"
+        },
+        {
+          "path": "docs/design/world-fastest-plan.md",
+          "sha256": "f4a20ea2c5c5388e8c97220bc15963450a78a7b2603628cc8e24883de3a19666"
+        }
+      ],
+      "targeted_worker_p99": {
+        "reason": "特定のワーカへ接続を寄せる手段がなく、意図的な偏りを作れていない（出典 md）",
+        "status": "not_performed"
+      },
+      "tier_replacement": {
+        "conditions": {
+          "new": "#1091: 2 台構成（サーバ c3-standard-8・生成機 c4-standard-16）・サーバ CPU 2 コア固定・oha・各セルの評価点（飽和 4 条件を満たす点。接続数は表のとおり）",
+          "old": "#579: 同一機の localhost・12 コア・oha 64 接続・閉ループ。飽和判定なし。概数",
+          "reading": "条件が違うため絶対値の差ではなく actix 比で読む。固定 CPU が 2 コアのため、12 コアの旧値との絶対比較は意味を持たない"
+        },
+        "new_only_rows": [
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1091-baseline.json",
+                "json_path": "cases[id=m1-fandhe-small-rc].result"
+              }
+            },
+            "connections": 64,
+            "cpu_per_request_us": 32.26,
+            "impl": "fandhe",
+            "lifetime": "reconnect_each",
+            "rps": 66877.06
+          },
+          {
+            "basis": {
+              "saturation": "saturated",
+              "source": {
+                "file": "benches/reports/issue1091-baseline.json",
+                "json_path": "cases[id=m1-actix-small-rc].result"
+              }
+            },
+            "connections": 128,
+            "cpu_per_request_us": 32.7,
+            "impl": "actix",
+            "lifetime": "reconnect_each",
+            "rps": 66823.94
+          }
+        ],
+        "not_replaced": [
+          "ntex・poem・salvo は #1091 の計測対象外で未計測（旧値のまま置き換えない）",
+          "axum・hyper の再接続セルは未飽和のため新値なし",
+          "旧値に再接続の値はなく、再接続の置き換え対象はない"
+        ],
+        "provenance": {
+          "environment": {
+            "loadgen": {
+              "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+              "kernel": "7.0.0-1021-gcp",
+              "nic": "driver=gve speed=23000 mtu=1460 rx_queues=16 tx_queues=16"
+            },
+            "machine_types": {
+              "client": "c4-standard-16",
+              "server": "c3-standard-8"
+            },
+            "server": {
+              "cpu_model": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz",
+              "kernel": "7.0.0-1021-gcp",
+              "nic": "driver=gve speed=23000 mtu=1460 rx_queues=8 tx_queues=8"
+            }
+          },
+          "file": "benches/reports/issue1091-baseline.json",
+          "raw_sha256": {
+            "build.json": [
+              "1eec60a8a25368cf2450e9b96057af91abb1a54c0aa0790df2095dbe78e45cb4"
+            ],
+            "env-manifest-client.json": [
+              "795b9355a5919e07d4b307974f576bc6a0d2150389dc6f14f5fae7029d31810d"
+            ],
+            "env-manifest-server.json": [
+              "f764cfa2cce876a0b377c39930e219d20623a7a6435bf5932d9731e27b867862"
+            ]
+          },
+          "run_commit_sha": "dfbebca2c4e792dcbede640370346dcd4ce12b79",
+          "run_dirty": false,
+          "sha256": "c66b81d2ecb9dbd93916ca6f60b919c24907361632b901900ef2d901f23ea4ee",
+          "targets": {
+            "actix": {
+              "limits_golden": "not_applicable",
+              "lock_sha256": "adeac11c6cfa10b99aa289fe5aa85097e854cc2f55bb41493b2ffdcb12eff5f6",
+              "version": "actix-web 4.20.0"
+            },
+            "axum": {
+              "limits_golden": "not_applicable",
+              "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+              "version": "axum 0.8.9"
+            },
+            "fandhe": {
+              "limits_golden": "matched",
+              "lock_sha256": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f",
+              "version": "0.6.1+dfbebca2c4e7"
+            },
+            "hyper": {
+              "limits_golden": "not_applicable",
+              "lock_sha256": "adeac11c6cfa10b99aa289fe5aa85097e854cc2f55bb41493b2ffdcb12eff5f6",
+              "version": "hyper 1.13.1"
+            }
+          }
+        },
+        "rows": [
+          {
+            "change": -0.5253997592592592,
+            "impl": "actix",
+            "label": "actix-web（tier 1 の代表）",
+            "new": {
+              "basis": {
+                "saturation": "saturated",
+                "source": {
+                  "file": "benches/reports/issue1091-baseline.json",
+                  "json_path": "cases[id=m1-actix-small-ka].result"
+                }
+              },
+              "connections": 64,
+              "cpu_per_request_us": 7.93,
+              "rps": 256284.13
+            },
+            "new_vs_actix": 1.0,
+            "old": {
+              "basis": {
+                "saturation": "superseded",
+                "source": {
+                  "file": "docs/design/per-core-runtime-decision.md",
+                  "row": "1 節の表・本文"
+                }
+              },
+              "rps": 540000,
+              "source": {
+                "file": "docs/design/per-core-runtime-decision.md",
+                "row": "1 節の表・本文"
+              },
+              "text": "約 54 万 RPS（概数）"
+            },
+            "old_vs_actix": 1.0
+          },
+          {
+            "change": -0.32679233618233616,
+            "impl": "hyper",
+            "label": "hyper 素実装",
+            "new": {
+              "basis": {
+                "saturation": "saturated",
+                "source": {
+                  "file": "benches/reports/issue1091-baseline.json",
+                  "json_path": "cases[id=m1-hyper-small-ka].result"
+                }
+              },
+              "connections": 128,
+              "cpu_per_request_us": 8.47,
+              "rps": 236295.89
+            },
+            "new_vs_actix": 0.9220075000352148,
+            "old": {
+              "basis": {
+                "saturation": "superseded",
+                "source": {
+                  "file": "docs/design/per-core-runtime-decision.md",
+                  "row": "1 節の表・本文"
+                }
+              },
+              "rps": 351000,
+              "source": {
+                "file": "docs/design/per-core-runtime-decision.md",
+                "row": "1 節の表・本文"
+              },
+              "text": "35.1 万 RPS（概数）"
+            },
+            "old_vs_actix": 0.65
+          },
+          {
+            "change": -0.22669984227129336,
+            "impl": "fandhe",
+            "label": "fandhe-backend",
+            "new": {
+              "basis": {
+                "saturation": "saturated",
+                "source": {
+                  "file": "benches/reports/issue1091-baseline.json",
+                  "json_path": "cases[id=m1-fandhe-small-ka].result"
+                }
+              },
+              "connections": 128,
+              "cpu_per_request_us": 8.25,
+              "rps": 245136.15
+            },
+            "new_vs_actix": 0.956501481383182,
+            "old": {
+              "basis": {
+                "saturation": "superseded",
+                "source": {
+                  "file": "docs/design/per-core-runtime-decision.md",
+                  "row": "1 節の表・本文"
+                }
+              },
+              "rps": 317000,
+              "source": {
+                "file": "docs/design/per-core-runtime-decision.md",
+                "row": "1 節の表・本文"
+              },
+              "text": "31.7 万 RPS（概数）"
+            },
+            "old_vs_actix": 0.587037037037037
+          },
+          {
+            "change": -0.3645313496932515,
+            "impl": "axum",
+            "label": "axum",
+            "new": {
+              "basis": {
+                "saturation": "saturated",
+                "source": {
+                  "file": "benches/reports/issue1091-baseline.json",
+                  "json_path": "cases[id=m1-axum-small-ka].result"
+                }
+              },
+              "connections": 128,
+              "cpu_per_request_us": 9.66,
+              "rps": 207162.78
+            },
+            "new_vs_actix": 0.8083324550763248,
+            "old": {
+              "basis": {
+                "saturation": "superseded",
+                "source": {
+                  "file": "docs/design/per-core-runtime-decision.md",
+                  "row": "1 節の表・本文"
+                }
+              },
+              "rps": 326000,
+              "source": {
+                "file": "docs/design/per-core-runtime-decision.md",
+                "row": "1 節の表・本文"
+              },
+              "text": "32.6 万 RPS（概数）"
+            },
+            "old_vs_actix": 0.6037037037037037
+          }
+        ],
+        "separate_from_s1_arms": "S1 の 3 者（#1100）は別の VM 組の計測なので、本表と同じ表に混ぜない",
+        "title": "#589 の tier 比較（#579 の localhost 値）を飽和時の 2 台構成の値で置き換える"
+      },
+      "title": "実行モデル",
+      "topology": {
+        "connections": "64 128 256 512",
+        "kind": "two_host",
+        "load_tool": {
+          "name": "oha",
+          "version": "1.15.0"
+        },
+        "loadgen": "c4-standard-16",
+        "note": "2 台構成（GCP 内部 IP 経由）。S3（同一機の loopback）の数値とは条件が違うため比較しない",
+        "server": "c3-standard-8",
+        "server_cpus": "1,2",
+        "workers": 2
+      }
+    },
     "s3": {
       "analysis": {
         "go_factor": 3.0,

@@ -121,6 +121,13 @@ fandhe-backend/
 │   │   │                        # 結論（軸 A 単独案は否定せず、opt-in feature 化案の
 │   │   │                        # 第一候補として再検討条件に明記）。fail-closed 原則を
 │   │   │                        # 根拠に記録
+│   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2）の草案（イシュー
+│   │   │                        # #1110、承認は #1111）。冒頭に承認してほしいこと（腕の選択・
+│   │   │                        # 障害の契約・ワーカ単位の接続上限・`AC-L3-3` の許容差）の
+│   │   │                        # 推奨と根拠を置く。S1 の総合判定「保留（hold）」を踏まえ腕は
+│   │   │                        # 保留を推奨（決まらない場合の第一候補は腕 (b)）。Go になった
+│   │   │                        # 場合の設計（ランタイムの所有・対応 OS・`unstable-per-core` と
+│   │   │                        # 切り戻し）と判定を覆すのに要る計測を記録。#589 の旧判断を上書きする予定
 │   │   ├── zero-copy-request-head.md  # P1 ヘッダゼロコピー化（`RequestHead` の Range
 │   │   │                        # 保持）の設計検討（イシュー #588、性能改善ツリー #579
 │   │   │                        # Phase 2。公開 API 影響の全量調査（72 参照ファイル）・
@@ -159,8 +166,14 @@ fandhe-backend/
 │   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
 │   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
 │   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
+│   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの
+│   │   │                            # 判断材料（イシュー #1115、決定は #1116）。io_uring の取り分の見積もり・
+│   │   │                            # unsafe 方針との衝突と ADR-4 の要否・選択肢ごとの費用リスクと推奨
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
 │   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
+│   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案（イシュー #1093）。M1〜M5 の定義・
+│   │   │                            # 飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値（選択肢と推奨案）・
+│   │   │                            # 退行予算。ベースライン（#1091）と A/A（#1090）の数値が根拠。未承認（承認は #1094）
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
 │   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
 │   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
@@ -1147,6 +1160,12 @@ fandhe-backend/
 │   │                                    # probe-epoll を固定応答サーバとして oha の接続数掃引と到着率の段階を
 │   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
 │   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
+│   ├── infra/compare-gcp.sh            # bench-compare.sh を手元から GCP の使い捨て VM で 1 回回し、
+│   │                                    # 結果の履歴を保存する手動専用ラッパー（イシュー #1171。
+│   │                                    # `infra/run.sh` の create/prepare/detach/status/get/destroy を
+│   │                                    # 束ね、VM 上の本体は `infra/remote/compare-job.sh`。trap で
+│   │                                    # 回収 -> VM -> NAT・Router 削除 -> 残存 0 件確認。履歴は未加工を
+│   │                                    # リポジトリ外、匿名化済み JSON を `reports/data/compare-gcp/` へ）
 │   ├── microbench.sh                   # 決定的マイクロベンチ（`microbench/`、per-request
 │   │                                    # alloc カウンタ）のビルド・実行・ベースライン比較
 │   │                                    # ラッパー（イシュー #615）。実時間ベンチ（VM ノイズ
@@ -1191,6 +1210,17 @@ fandhe-backend/
 │   │                                    # `lib/baseline_2host.py` が serve・drive・assemble・render を持ち、
 │   │                                    # 結果は結果 JSON スキーマ v1。結果・手順は `benches/reports/
 │   │                                    # issue1091-baseline.md`。CI には組み込まない）
+│   ├── alloc-compare.sh / alloc-unsafe.sh  # グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を
+│   │                                    # 2 台構成で前後比較し、依存側の unsafe 増分を数える手動専用ハーネス
+│   │                                    # （イシュー #1140。計測用バイナリは `benches/refs/alloc-ref`、公開クレートの
+│   │                                    # 依存には入れない。結果は `benches/reports/issue1140-allocator.md`）
+│   ├── pgo-bolt.sh                     # fandhe の PGO・BOLT の効果を 2 台構成（GCP）で測り、ビルドの
+│   │                                    # 再現性・来歴への影響を記録する手動専用ハーネス（イシュー #1139）。
+│   │                                    # `build`（計装ビルド・学習・プロファイル・再ビルド・再現性の対照）・
+│   │                                    # `serve`・`analyze`・`render`（`lib/pgo_bolt.py`）。負荷側は
+│   │                                    # `baseline-2host.sh drive --rounds N`（ラウンド内で測定順を回す）。
+│   │                                    # `core-bench` は SIGTERM/SIGINT で正常終了する（計装バイナリの
+│   │                                    # プロファイル書き出しに必要）。結果は `benches/reports/issue1139-pgo-bolt.md`
 │   ├── webrtc-dc-churn.sh              # 拒否データチャネルの大量開閉時の server RSS 長時間採取
 │   │                                    # （イシュー #887。`crates/plugin-webrtc/examples/
 │   │                                    # datachannel_churn.rs` の server/client 役を使い、

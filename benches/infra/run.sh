@@ -96,7 +96,11 @@ cmd_create() {
     BI_POLICY_OWNED=1 # 作成に成功した場合のみ（名前衝突で失敗したポリシーは他の実行のもの）
   fi
   instance_create_cmd "$id" server "$BI_SERVER_MACHINE"
-  instance_create_cmd "$id" client "$BI_CLIENT_MACHINE"
+  if [[ "$BI_SINGLE_VM" == 1 ]]; then
+    bi_log "BENCH_GCP_SINGLE_VM=1: クライアント VM は作りません"
+  else
+    instance_create_cmd "$id" client "$BI_CLIENT_MACHINE"
+  fi
 }
 
 bi_warn_budget() {

@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      11596,
+      11900,
+      11772,
+      12120,
+      11736
+    ],
+    "median": 11772
+  },
+  "binary_size_bytes": 6036640,
+  "target_bin": "benches/refs/target/bench-compare/ntex-ref"
+}

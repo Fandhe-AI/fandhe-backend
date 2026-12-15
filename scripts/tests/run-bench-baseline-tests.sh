@@ -6,6 +6,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FAIL=0
 if python3 -I "${ROOT}/scripts/tests/test_bench_baseline_2host.py" -v; then echo "PASS: baseline_2host.py の単体検査"; else echo "FAIL: baseline_2host.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_pgo_bolt.py" -v; then echo "PASS: pgo_bolt.py の単体検査"; else echo "FAIL: pgo_bolt.py の単体検査"; FAIL=1; fi
+if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
 # M5 ラッパー: 空白・引用符・$ を含むバイナリパスでも、そのバイナリを引数ごと exec し、--print-limits は {} を返す
@@ -25,6 +27,11 @@ else
 fi
 # source しただけでは振り分けを実行しない（未知のサブコマンド扱いで終了しない）
 if (source "${ROOT}/benches/baseline-2host.sh") >/dev/null 2>&1; then echo "PASS: source では振り分けない"; else echo "FAIL: source で振り分けが走る"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_alloc_compare.py" -v; then echo "PASS: alloc_compare.py の単体検査（#1140）"; else echo "FAIL: alloc_compare.py の単体検査"; FAIL=1; fi
+for s in alloc-compare.sh alloc-unsafe.sh; do
+    if bash -n "${ROOT}/benches/${s}"; then echo "PASS: ${s} の構文"; else echo "FAIL: ${s} の構文"; FAIL=1; fi
+done
+if bash "${ROOT}/benches/alloc-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: alloc-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: alloc-compare.sh が未知サブコマンドを拒否"; fi
 # S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
 cat >"${T}/sp ace/spike" <<'SPIKE'
 #!/bin/sh

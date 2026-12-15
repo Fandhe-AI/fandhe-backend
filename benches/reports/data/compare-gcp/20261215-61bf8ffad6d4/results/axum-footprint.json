@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      3776,
+      3724,
+      3704,
+      3656,
+      3716
+    ],
+    "median": 3716
+  },
+  "binary_size_bytes": 1314840,
+  "target_bin": "target/bench-compare/axum-ref"
+}

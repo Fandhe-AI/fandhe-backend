@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      6024,
+      5900,
+      5944,
+      5940,
+      5944
+    ],
+    "median": 5944
+  },
+  "binary_size_bytes": 4163864,
+  "target_bin": "benches/refs/target/bench-compare/rocket-ref"
+}

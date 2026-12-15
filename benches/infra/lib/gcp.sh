@@ -84,6 +84,10 @@ bi_load_config() {
   bi_require_match BENCH_GCP_SUBNET "$BI_SUBNET" '^[a-z][a-z0-9-]{0,62}$'
   bi_require_match BENCH_GCP_EXTERNAL_IP "$BI_EXTERNAL_IP" '^(ephemeral|none)$'
   bi_require_match BENCH_GCP_COMPACT_PLACEMENT "$BI_PLACEMENT" '^[01]$'
+  # 1 なら create はサーバ VM だけを作る（bench-compare のようにサーバ 1 台で完結する用途。費用見積もりもサーバ分のみ）
+  BI_SINGLE_VM="${BENCH_GCP_SINGLE_VM:-0}"
+  bi_require_match BENCH_GCP_SINGLE_VM "$BI_SINGLE_VM" '^[01]$'
+  [[ "$BI_SINGLE_VM" == 0 || "$BI_PLACEMENT" == 0 ]] || bi_die 2 "BENCH_GCP_SINGLE_VM=1 は近接配置と併用できません"
 
   BI_MAX_RUN="${BENCH_GCP_MAX_RUN_DURATION:-4h}"
   BI_TIMEOUT="${BENCH_RUN_TIMEOUT:-210m}"
@@ -184,8 +188,10 @@ bi_run_name_regex() { printf '^fandhe-bench-%s-(server|client|place)$' "$1"; }
 # 1 回の費用見積もり（USD）。VM が max-run-duration で自己削除するため、これが上限の根拠になる。
 bi_estimate_cost() {
   # VM 2 台ぶんの vCPU 費用 + ブートディスク 2 本（安全側の 0.30 USD/GB-月、730 時間/月）
-  awk -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v m="$BI_MAX_RUN_MIN" -v g="$BI_DISK_GB" \
-    'BEGIN{printf "%.2f", v*p*m/60 + 2*g*0.30*(m/60)/730}'
+  local n=2 v=$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))
+  [[ "${BI_SINGLE_VM:-0}" == 0 ]] || { n=1; v=$BI_SERVER_VCPUS; }
+  awk -v v="$v" -v n="$n" -v p="$BI_PRICE" -v m="$BI_MAX_RUN_MIN" -v g="$BI_DISK_GB" \
+    'BEGIN{printf "%.2f", v*p*m/60 + n*g*0.30*(m/60)/730}'
 }
 
 bi_check_cost() {
@@ -195,7 +201,7 @@ bi_check_cost() {
   if awk -v e="$est" -v b="$BI_BUDGET" 'BEGIN{exit !(e>b)}'; then
     local maxmin
     maxmin="$(awk -v b="$BI_BUDGET" -v v="$((BI_SERVER_VCPUS + BI_CLIENT_VCPUS))" -v p="$BI_PRICE" -v g="$BI_DISK_GB" \
-      'BEGIN{printf "%d", b/(v*p + 2*g*0.30/730)*60}')"
+      'BEGIN{printf "%d", b/(v*p + 2*g*0.30/730)*60}')" # 2 台前提の安全側（単一 VM では実際はもっと長く許される）
     bi_die 2 "見積もりが上限を超えるため作成しません。許容される最大は約 ${maxmin} 分です"
   fi
 }

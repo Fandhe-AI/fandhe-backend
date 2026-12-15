@@ -1,0 +1,26 @@
+[package]
+name = "alloc-ref"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "グローバルアロケータ比較用の計測バイナリ（イシュー #1140、benches/alloc-compare.sh）"
+
+# `crates/core/examples/core-bench.rs` を build.rs で取り込み、`#[global_allocator]` の 1 行だけを
+# feature で切り替える。アロケータは本クレート（計測用バイナリ）にだけ入れ、公開クレートの依存には
+# 足さない（pay-for-what-you-use）。feature なしが対照（システムアロケータ）。
+# 版は `=` で固定する。
+[features]
+default = []
+mimalloc = ["dep:mimalloc"]
+jemalloc = ["dep:tikv-jemallocator"]
+
+[dependencies]
+fandhe-backend-core = { path = "../../../crates/core" }
+fandhe-backend-http = { path = "../../../crates/http" }
+fandhe-backend-routes = { path = "../../../crates/routes" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+mimalloc = { version = "=0.1.52", default-features = false, optional = true }
+tikv-jemallocator = { version = "=0.8.0", optional = true }

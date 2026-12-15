@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      3884,
+      3900,
+      3888,
+      3912,
+      3888
+    ],
+    "median": 3888
+  },
+  "binary_size_bytes": 1406816,
+  "target_bin": "benches/refs/target/bench-compare/xitca-ref"
+}
