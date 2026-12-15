@@ -95,7 +95,7 @@ slice_drive_args() {
         scale1) echo "--cells small-ka\ small-rc --conns 128 --duration 8 --runs 4 ${common}" ;;
         scale3) echo "--cells small-ka\ small-rc --conns 256\ 512 --duration 8 --runs 4 ${common}" ;;
         scale6) echo "--cells small-ka\ small-rc --conns 512\ 1024 --duration 8 --runs 4 ${common}" ;;
-        thr) echo "--cells small-ka --conns 128 --duration 8 --runs 3 --rounds 2 --open-runs 2 --open-conns 128 --perf-secs 0" ;;
+        thr) echo "--cells small-ka --conns 128 --duration 8 --runs 3 --rounds 4 --open-runs 2 --open-conns 128 --perf-secs 0" ;;
         *) die_usage "未知のスライス: $1" ;;
     esac
 }
@@ -173,6 +173,28 @@ cmd_build() {
 
 # --- serve ---------------------------------------------------------------------------------
 
+# CPU limit の cgroup（スライスの quota 付き実装）。前回の計数が残らないよう起動前に消し、終了後に cpu.stat を `CGSTAT` 行で server.log へ残す。
+cg_reset() { # <スライス>
+    local spec name quota
+    for spec in $(slice_impls "$1"); do
+        IFS=: read -r name _ _ _ _ _ quota <<<"${spec}"
+        [ "${quota}" = - ] || sudo rmdir "/sys/fs/cgroup/adr3-${name}" 2>/dev/null || true
+    done
+}
+cg_report() { # <スライス>
+    local spec name quota f np nt tu
+    for spec in $(slice_impls "$1"); do
+        IFS=: read -r name _ _ _ _ _ quota <<<"${spec}"
+        [ "${quota}" != - ] || continue
+        f="/sys/fs/cgroup/adr3-${name}/cpu.stat"
+        [ -r "${f}" ] || { echo "CGSTAT $1 ${name} unavailable"; continue; }
+        np="$(awk '$1=="nr_periods"{print $2}' "${f}")"
+        nt="$(awk '$1=="nr_throttled"{print $2}' "${f}")"
+        tu="$(awk '$1=="throttled_usec"{print $2}' "${f}")"
+        echo "CGSTAT $1 ${name} quota_pct=${quota} nr_periods=${np:-0} nr_throttled=${nt:-0} throttled_usec=${tu:-0}"
+    done
+}
+
 cmd_serve() {
     [ $# -ge 1 ] || die_usage "serve: スライスを 1 つ以上"
     local s cpus rc=0
@@ -180,12 +202,14 @@ cmd_serve() {
         cpus="$(slice_cpus "${s}")"
         echo "[serve ${s} cpus=${cpus}]" >&2
         # 失敗しても次のスライスへ進む（クライアントは BYE を送るか、drive 側の待機上限で諦める）
+        cg_reset "${s}"
         (
             export BL_IMPLS
             BL_IMPLS="$(slice_names "${s}" | tr ' ' ',')"
             export BASELINE_BUILD_DIR="${BUILD_ROOT}/${s}" BASELINE_SERVER_CPUS="${cpus}"
             bash "${B2H}" serve --max-seconds 3000 --port-base "$(slice_port_base "${s}")" --ctl-port "$(slice_ctl_port "${s}")"
         ) || { echo "警告: serve ${s} が失敗（rc=$?）" >&2; rc=1; }
+        cg_report "${s}"
     done
     return "${rc}"
 }
@@ -217,7 +241,7 @@ wait_ctl() { # <ip> <ctl-port>
 # ADR3_FAST=1 は動作確認用（秒数・回数を最小にする。結果は計測として使わない）
 fast_args() { # <drive 引数の文字列> -> 縮めた文字列
     if [ "${ADR3_FAST:-0}" = 1 ]; then
-        sed -E 's/--duration [0-9]+/--duration 2/; s/--runs [0-9]+/--runs 1/; s/--rounds [0-9]+/--rounds 1/; s/--open-runs [0-9]+/--open-runs 1/; s/--ws-hold [0-9]+/--ws-hold 20/' <<<"$1"
+        sed -E 's/--duration [0-9]+/--duration 2/; s/--runs [0-9]+/--runs 1/; s/--rounds [0-9]+/--rounds 1/; s/--open-runs [1-9][0-9]*/--open-runs 1/; s/--ws-hold [0-9]+/--ws-hold 20/' <<<"$1"
     else
         echo "$1"
     fi

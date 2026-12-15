@@ -60,6 +60,21 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(t[0]["reps"][0]["core_busy_pct"]["cpu1"], 100.0)
             self.assertEqual(t[0]["reps"][0]["reconnects"], 3)
 
+    def test_cgstat_and_open_aa(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "server.log"
+            log.write_text("BL-CPU x\nCGSTAT thr tokio-w3 quota_pct=200 nr_periods=100 nr_throttled=42 throttled_usec=3800029\nCGSTAT thr arm-a-w2 unavailable\n")
+            cg = s.parse_cgstat(log)
+            self.assertEqual(cg["thr"]["tokio-w3"]["nr_throttled"], 42)
+            self.assertEqual(cg["thr"]["arm-a-w2"], {"unavailable": True})
+            rows = [{"impl": "tokio-w3", "cell": "small-ka", "fraction": 0.5, "rate": 1000.0, "p99_us": 1000.0, "p99_by_run": [1000.0]},
+                    {"impl": "tokio-w3-aa", "cell": "small-ka", "fraction": 0.5, "rate": 990.0, "p99_us": 1100.0, "p99_by_run": [1100.0]}]
+            o = s.open_aa_stats(rows)
+            self.assertEqual(len(o), 1)
+            self.assertEqual(o[0]["pair"], "tokio-w3-aa/tokio-w3")
+            self.assertAlmostEqual(o[0]["p99_pct"], 10.0, places=1)
+            self.assertAlmostEqual(o[0]["rate_pct"], -1.0, places=1)
+
     def test_redact(self):
         r = s.redact({"hostname": "x", "net": {"ip": "10.1.2.3 and /home/alice/x"}, "vm": "fandhe-bench-abc-server", "kernel": "6.8"})
         self.assertEqual(r["hostname"], "<redacted>")
@@ -115,6 +130,8 @@ class ScriptTest(unittest.TestCase):
     def test_fast_args(self):
         r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--duration 8 --runs 4 --rounds 3 --ws-hold 2000"' % ROOT], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "--duration 2 --runs 1 --rounds 1 --ws-hold 20")
+        r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--open-runs 0 --perf-secs 0"' % ROOT], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "--open-runs 0 --perf-secs 0")
 
 
 if __name__ == "__main__":

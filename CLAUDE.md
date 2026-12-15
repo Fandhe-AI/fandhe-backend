@@ -1255,6 +1255,16 @@ fandhe-backend/
 │   │                                    # #1098・#1099）。core-bench と同一ハンドラ・既定上限で動かし、設定
 │   │                                    # ダンプとワーカ別統計を出す。`--arm baseline` で現行経路も同一
 │   │                                    # バイナリから動かせる。腕 (b) は `--arm b`
+│   │                                    # イシュー #1238 で `--max-connections`・`--blocking-threads` と計測補助
+│   │                                    # エンドポイント（`/wid`・`/baff`・`/spawn`・`/spawn4`）を追加した
+│   ├── spikes/skew-client/             # 特定ワーカへ寄せた負荷（`AC-L3-2`、イシュー #1238）の計測用クライアント
+│   │                                    # （standalone crate・`publish = false`・CI 非対象。`/wid` で接続の行き先を
+│   │                                    # 調べ、狙ったワーカへ着いた接続だけで負荷をかける。依存は tokio のみ）
+│   ├── adr3-extra.sh                    # ADR-3（`docs/design/per-core-runtime-v2.md`）を判断し直すための追加計測
+│   │                                    # （イシュー #1238）の build / serve / drive。スライス（aa・ctrl・ws・blk・mc・
+│   │                                    # scale1/3/6・thr・skew）ごとに実装名・ワーカ数・CPU 固定・cgroup の CPU 上限を
+│   │                                    # 切り替える。手動専用（CI 非対象）。集計は `lib/adr3_summary.py`、結果は
+│   │                                    # `benches/reports/issue1238-adr3-extra.md`
 │   ├── spikes/zero-tax/                # S3 の使い捨てスパイク群（patch と実行スクリプトで再現、CI 非対象。
 │   │                                    # 公開クレートは変更しない）。#1104: 同期ハンドラを Box せず直接呼ぶ
 │   │                                    # `dispatch_direct`（`run-1104.sh`）。#1103: 登録済み拡張点から導出した

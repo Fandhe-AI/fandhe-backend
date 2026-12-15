@@ -74,6 +74,20 @@ def parse_cpu(path):
     return rows
 
 
+def parse_cgstat(path):
+    """server.log の `CGSTAT <スライス> <実装> quota_pct=.. nr_periods=.. nr_throttled=.. throttled_usec=..` 行。{slice: {impl: {...}}}。"""
+    out = {}
+    if not path or not Path(path).is_file():
+        return out
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^CGSTAT (\S+) (\S+) (.*)$", line.rstrip())
+        if not m:
+            continue
+        kv = dict(re.findall(r"(\w+)=(\d+)", m.group(3)))
+        out.setdefault(m.group(1), {})[m.group(2)] = {k: int(v) for k, v in kv.items()} if kv else {"unavailable": True}
+    return out
+
+
 def core_busy(rows, t0, t1):
     """窓 [t0+1s, t1-1s] の CPU（cpuN）ごとの busy%。窓にサンプルが 2 点未満なら空。"""
     lo, hi = t0 + 1000, t1 - 1000
@@ -166,6 +180,24 @@ def aa_stats(rows):
     return out
 
 
+def open_aa_stats(rows):
+    """開ループの A/A: 同じ構成の 2 インスタンスの p99 の比（A2/A - 1、%）を負荷率ごとに出す。到着率は各インスタンスの閉ループ基準の割合で、
+    2 本の到着率は僅かに違う（`rate_pct` に差を残す）。"""
+    by = {(r["impl"], r["cell"], r["fraction"]): r for r in rows}
+    out = []
+    for a, b in AA_PAIRS:
+        for (impl, cell, frac), ra in sorted(by.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or 0)):
+            if impl != a or (b, cell, frac) not in by:
+                continue
+            rb = by[(b, cell, frac)]
+            if not ra["p99_us"] or not ra["rate"]:
+                continue
+            out.append({"pair": "%s/%s" % (b, a), "cell": cell, "fraction": frac,
+                        "p99_pct": r1(100.0 * (rb["p99_us"] / ra["p99_us"] - 1)), "rate_pct": r1(100.0 * (rb["rate"] / ra["rate"] - 1)),
+                        "p99_by_run": [ra["p99_by_run"], rb["p99_by_run"]]})
+    return out
+
+
 def sk_table(sk, cpu_rows):
     g = {}
     for e in sk:
@@ -233,6 +265,26 @@ def render(doc):
             for r in s["aa"]:
                 L.append("| %s | %s | %d | %s | %s | %s |" % (r["pair"], r["cell"], r["conns"], fmt(r["rps_pct"], 1), fmt(r["p99_pct"], 1),
                                                          " ; ".join("r%s %s / %s" % (x["round"], fmt(x["rps_pct"], 1), fmt(x["p99_pct"], 1)) for x in r["per_round"])))
+        if s.get("open_aa"):
+            L.append("")
+            L.append("開ループの A/A（p99 の 2 本目 / 1 本目 - 1、%）")
+            L.append("")
+            L.append("| 組 | セル | 到着率/基準 | p99 | 到着率の差 | p99 の各回（1 本目 ; 2 本目） |")
+            L.append("|---|---|---|---|---|---|")
+            for r in s["open_aa"]:
+                L.append("| %s | %s | %s | %s | %s | %s ; %s |" % (r["pair"], r["cell"], r["fraction"], fmt(r["p99_pct"], 1), fmt(r["rate_pct"], 1),
+                                                          "/".join(fmt(x) for x in r["p99_by_run"][0]), "/".join(fmt(x) for x in r["p99_by_run"][1])))
+        if s.get("cgstat"):
+            L.append("")
+            L.append("cgroup の `cpu.stat`（スライス全体の累計）")
+            L.append("")
+            L.append("| 実装 | quota（1 コア = 100） | nr_periods | nr_throttled | throttled 秒 |")
+            L.append("|---|---|---|---|---|")
+            for impl, c in s["cgstat"].items():
+                if c.get("unavailable"):
+                    L.append("| %s | - | - | - | 取得できず |" % impl)
+                else:
+                    L.append("| %s | %s | %s | %s | %.1f |" % (impl, c.get("quota_pct"), c.get("nr_periods"), c.get("nr_throttled"), c.get("throttled_usec", 0) / 1e6))
         if s["sk"]:
             L.append("")
             L.append("| 実装 | 条件 | RPS（中央値） | p99 µs | p99.9 µs | 各回のコア別 busy% | 行き先 | 張り直し |")
@@ -262,10 +314,13 @@ def main():
         name, _, rest = spec.partition("=")
         cpath, _, spath = rest.partition(":")
         cpu_rows = parse_cpu(spath)
+        cg = parse_cgstat(spath)
         for sname, s in parse_client(cpath).items():
             closed = closed_table(s["points"])
-            doc["slices"][sname] = {"run": name, "t0_ms": s["t0"], "t1_ms": s["t1"], "closed": closed, "open": open_table(s["points"], s["refs"]),
-                                    "aa": aa_stats(closed), "sk": sk_table(s["sk"], cpu_rows), "baff": s["baff"], "complete": s["t1"] is not None}
+            opened = open_table(s["points"], s["refs"])
+            doc["slices"][sname] = {"run": name, "t0_ms": s["t0"], "t1_ms": s["t1"], "closed": closed, "open": opened,
+                                    "aa": aa_stats(closed), "open_aa": open_aa_stats(opened), "sk": sk_table(s["sk"], cpu_rows), "baff": s["baff"],
+                                    "cgstat": cg.get(sname, {}), "complete": s["t1"] is not None}
     for spec in a.manifest:
         name, _, path = spec.partition("=")
         try:
