@@ -189,7 +189,8 @@ fandhe-backend/
 │   │                        # チュートリアル、TASK-11.5 / #95）。「どう作るか」の docs/design/ とは
 │   │                        # 責務分離、「どう使うか」を扱う。`jwks-refresh.md`（JWKS 取り直し）・
 │   │                        # `dpop.md`（DPoP 結合トークンの検証、イシュー #907）・
-│                            # `ws-gate-extensions.md`（ゲートの値を WebSocket で使う、イシュー #935）を含む
+│                            # `ws-gate-extensions.md`（ゲートの値を WebSocket で使う、イシュー #935）・
+│                            # `build-optimization.md`（推奨ビルド設定・PGO・アロケータ）を含む
 │   ├── dep-impact/         # 依存インパクト（依存数・バイナリサイズ・unsafe 件数）記録台帳（TASK-15.2）
 │   └── acceptance/         # REQ-1 等・NFR-7 等の受け入れ検証結果レポート（TASK-1.6-2 で追加、
 │                            # NFR-7 分は #263、NFR-6 分は #282 で追加）。issue399-docs-site-visual.md は
@@ -989,7 +990,8 @@ fandhe-backend/
 │                                        # 組み合わせた実運用形 ToDo API 雛形。root workspace
 │                                        # 非メンバー（`[workspace] members = ["."]` の standalone
 │                                        # workspace）+ `publish = false`。依存は `version` + `path`
-│                                        # 併記で、リポジトリ内では常に最新実装に対して検証する
+│                                        # 併記で、リポジトリ内では常に最新実装に対して検証する。
+│                                        # release profile は LTO fat・`codegen-units = 1`（`panic` は unwind のまま）
 ├── examples/               # Next.js 流 `with-<feature>` 独立サンプル群（イシュー #365）。
 │                            # 1 サンプル = 1 機能で、各サンプルは templates/app と同じ
 │                            # standalone workspace 構成（root workspace 非メンバー・
