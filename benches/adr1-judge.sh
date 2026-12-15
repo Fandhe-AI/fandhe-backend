@@ -6,7 +6,7 @@
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 24 セッション、c=256
 # - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
-# - run <run-id> --out-dir D [--cells "..."]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
+# - run <run-id> --out-dir D [--cells "..."] [--resume]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
 #                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
@@ -70,12 +70,13 @@ cmd_judge() { python3 -I "${PY}" judge "$@"; }
 # --- run: 作成済みの VM 組で全体を回す ----------------------------------------------------------
 
 cmd_run() {
-    local id="" out="" cells="${CELLS_DEFAULT}" dry=0
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
             --cells) cells="${2:-}"; shift 2 ;;
             --dry-run) dry=1; shift ;;
+            --resume) resume=1; shift ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
         esac
@@ -94,27 +95,35 @@ cmd_run() {
         printf '計画: %s\n' "${plan[@]}"
         return 0
     fi
-    [ ! -e "${out}" ] || [ -z "$(ls -A "${out}")" ] || die_usage "run: --out-dir は空か未作成にする（既存の生データを上書きしない）"
+    # 既定は空か未作成の --out-dir だけ。--resume は同じ --out-dir の続き（回収済みの部分はやり直さない）
+    [ "${resume}" = 1 ] || [ ! -e "${out}" ] || [ -z "$(ls -A "${out}")" ] || die_usage "run: --out-dir は空か未作成にする（既存の生データを上書きしない。続きは --resume）"
     mkdir -p "${out}/sweep" "${out}/sessions"
-    bash "${runsh}" prepare "${id}"
-    bash "${runsh}" detach "${id}" build -- bash benches/baseline-2host.sh build
     local rc
-    while :; do
-        rc=0
-        bash "${runsh}" status "${id}" build || rc=$?
-        [ "${rc}" -ne 3 ] && break
-        sleep 20
-    done
-    [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- 'tail -30 ~/detached/build/out.log' || true; die_usage "ビルドが失敗した"; }
-    bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
+    if bash "${runsh}" exec "${id}" -- bash -lc 'test -r "$HOME/baseline-build/bins-judge"' >/dev/null 2>&1; then
+        echo "ビルド済み（bins-judge がある）。ビルドを省く" >&2
+    else
+        bash "${runsh}" prepare "${id}"
+        bash "${runsh}" detach "${id}" build -- bash benches/baseline-2host.sh build
+        while :; do
+            rc=0
+            bash "${runsh}" status "${id}" build || rc=$?
+            [ "${rc}" -ne 3 ] && break
+            sleep 20
+        done
+        [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- 'tail -30 ~/detached/build/out.log' || true; die_usage "ビルドが失敗した"; }
+        bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
+    fi
     # 事前のスイープ（1 回）。--install-oha は初回の drive だけ
-    BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
-        bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
-    cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
-    cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
+    if [ ! -s "${out}/sweep/client-1.out" ]; then
+        BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
+            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
+        cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
+        cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
+    fi
     local k=0
     for c in ${cells}; do
         k=$((k + 1))
+        [ ! -s "${out}/sessions/client-${k}.out" ] || continue
         BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}"
         cp "${base}/${id}/client.out" "${out}/sessions/client-${k}.out"
