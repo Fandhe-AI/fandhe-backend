@@ -315,7 +315,7 @@ def cmd_render(a):
         w("| 変種 | 指標 | n | 比の中央値 | 90% 区間 | 範囲（ラウンド別 min〜max） | 判定（T_eff） |")
         w("|---|---|---|---|---|---|---|")
         names = [("cpu_us", "CPU/req（マシン全体）"), ("pinned_cpu_us", "CPU/req（固定 CPU のみ）"), ("user_us", "user CPU/req（プロセス）"),
-                 ("sys_us", "sys CPU/req（プロセス）"), ("rps", "RPS")]
+                 ("sys_us", "sys CPU/req（プロセス）"), ("rps", "RPS"), ("rss_kb", "負荷時 RSS（最大）")]
         for v, row in [("fandhe-aa", {m: c["aa_all"][m] for m in c["aa_all"]})] + list(c["variants"].items()):
             for m, mname in names:
                 s = row.get(m)
@@ -353,11 +353,11 @@ def cmd_render(a):
             fi = b["files"].get(name, {})
             w("| %s | %s | %s | %s |" % (name, fi.get("bytes", "-"), b["text_bytes"].get(name, "-"), (fi.get("sha256") or "-")[:16]))
         w("")
-        w("| 比較 | 期待 | 結果 | 異なるバイト数（同じ長さのとき） |")
-        w("|---|---|---|---|")
+        w("| 比較 | 期待 | 結果 | 異なるバイト数（同じ長さのとき） | 注 |")
+        w("|---|---|---|---|---|")
         for p in b["pairs"]:
-            w("| %s | %s | %s | %s |" % (p["label"], {"same": "同一", "differ": "差異（変種が適用済み）"}.get(p["expect"], p["expect"]),
-                                        "同一" if p["identical"] else "差異", "-" if p.get("diff_bytes") in (None, 0) else p["diff_bytes"]))
+            w("| %s | %s | %s | %s | %s |" % (p["label"], {"same": "同一", "differ": "差異（変種が適用済み）"}.get(p["expect"], p["expect"]),
+                                        "同一" if p["identical"] else "差異", "-" if p.get("diff_bytes") in (None, 0) else p["diff_bytes"], p.get("caveat", "")))
         w("")
         w("段階の終了コード: " + ", ".join("%s=%d" % (s["name"], s["rc"]) for s in b["stages"]) + "\n")
     print("\n".join(o))

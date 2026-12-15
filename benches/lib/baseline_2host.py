@@ -777,7 +777,14 @@ def cmd_drive(a):
                 alive = sum(1 for s in holder.socks if id(s) not in holder.dead)
                 holder.close()
                 emit("META", {"kind": "ws_hold_done", "impl": impl, "sockets_at_end": alive})
-    ctl.ask("BYE")
+    try:
+        ctl.ask("BYE")
+    except OSError:
+        # 制御接続が長い無通信（サーバ側の 600 秒の無通信切断）で閉じていた場合は張り直して止める。
+        try:
+            Ctl(a.server_ip, a.ctl_port).ask("BYE")
+        except OSError:
+            print("警告: サーバへ BYE を送れなかった（max-seconds か外部の停止に任せる）", file=sys.stderr, flush=True)
     emit("META", {"kind": "client_done", "finished_at": now_utc()})
     return 0
 
