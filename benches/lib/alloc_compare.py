@@ -93,7 +93,8 @@ def growth_reason(cells, key, n):
         return "未検証"
     nxt = cells[(arm, size, life, higher[0])].get(n)
     cur = cells[key].get(n)
-    if not nxt or not cur or not cur["rps"]:
+    # 比較先・評価点のどちらかが無効な計測（全反復無効など）なら、その RPS は伸びの根拠にしない
+    if not nxt or not cur or not cur["rps"] or invalid_reason(nxt) or invalid_reason(cur):
         return "未検証"
     g = 100.0 * (nxt["rps"] - cur["rps"]) / cur["rps"]
     return "RPS 伸び %.1f%%（閾値 %.0f%%）" % (g, b.THR["rps_growth"]) if g >= b.THR["rps_growth"] else None

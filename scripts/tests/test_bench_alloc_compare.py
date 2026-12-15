@@ -161,6 +161,27 @@ class Summarize(unittest.TestCase):
             self.assertEqual(mi["n"], 0)
             self.assertIn("RPS 伸び", mi["excluded"][0])
 
+    def test_invalid_next_point_keeps_growth_unverified(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2, 3):
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
+                self._add_conns512(d, n, 1000.0)
+                # 512 側の mimalloc を生成機 CPU 過多（全反復無効）にし、RPS も低下させる
+                p = Path(d) / ("client-%d.out" % n)
+                out = []
+                for ln in p.read_text().splitlines():
+                    if ln.startswith("BL-POINT "):
+                        o = json.loads(ln[len("BL-POINT "):])
+                        if o["impl"] == "mimalloc" and o["conns"] == 512:
+                            o.update(lg_cpu_pct=95.0, rps=500.0)
+                            ln = "BL-POINT " + json.dumps(o)
+                    out.append(ln)
+                p.write_text("\n".join(out) + "\n")
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            self.assertTrue(res["mimalloc|small|ka|256"]["growth_unverified"])
+            self.assertFalse(res["glibc|small|ka|256"]["growth_unverified"])
+
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})
