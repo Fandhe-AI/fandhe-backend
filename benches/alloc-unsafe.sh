@@ -4,7 +4,7 @@
 # scripts/unsafe-triage.sh と同じパターンで Rust ソースの unsafe を数え、同梱 C/C++ の規模と
 # cargo geiger の値を併記して Markdown を標準出力へ出す。
 # - Rust の unsafe 計数は同梱 C/C++ 本体を数えない。C 側の行数を別に出し、過小に読まれないようにする
-# - 前提: cargo（--locked で fetch 済み）・jq・python3。cargo geiger は任意（未導入なら geiger 列を「未導入」にする）
+# - 前提: cargo（--locked で fetch 済み）・jq・python3。cargo geiger は任意（未導入・取得失敗なら geiger 列と合計を「未導入」にし、0 件と読ませない）
 # - 終了コード: 0 成功 / 1 実行失敗 / 2 前提エラー
 set -euo pipefail
 
@@ -67,15 +67,21 @@ for f in "${FEATURES[@]}"; do
         [ -n "${name}" ] || continue
         d="$(src_dir "${name}" "${ver}")"
         r="$(count_rust "${d}")"; c="$(count_c "${d}")"
-        g="$(jq -r --arg k "${name} ${ver#v}" '.[$k] // "-"' <<<"${gm}")"
-        if printf '%s\n' "${added_n}" | grep -qxF "${name} ${ver}"; then
-            kind="リンク"; tl_r=$((tl_r + r)); tl_c=$((tl_c + c)); [ "${g}" = "-" ] || tl_g=$((tl_g + g))
+        if [ "${gm}" = '{}' ]; then
+            g="未導入"
         else
-            kind="ビルド時"; tb_r=$((tb_r + r)); [ "${g}" = "-" ] || tb_g=$((tb_g + g))
+            g="$(jq -r --arg k "${name} ${ver#v}" '.[$k] // "対象外"' <<<"${gm}")"
+        fi
+        if printf '%s\n' "${added_n}" | grep -qxF "${name} ${ver}"; then
+            kind="リンク"; tl_r=$((tl_r + r)); tl_c=$((tl_c + c)); case "${g}" in ""|*[!0-9]*) ;; *) tl_g=$((tl_g + g)) ;; esac
+        else
+            kind="ビルド時"; tb_r=$((tb_r + r)); case "${g}" in ""|*[!0-9]*) ;; *) tb_g=$((tb_g + g)) ;; esac
         fi
         echo "| ${name} | ${ver#v} | ${kind} | ${r} | ${g} | ${c} |"
     done <<<"${added_a}"
+    if [ "${gm}" = '{}' ]; then tl_g="未導入"; tb_g="未導入"; fi
     echo "| **リンク合計** | | | **${tl_r}** | **${tl_g}** | **${tl_c}** |"
+    if [ "${gm}" != '{}' ]; then tb_g="対象外"; fi
     echo "| ビルド時合計 | | | ${tb_r} | ${tb_g} | - |"
     echo
 done

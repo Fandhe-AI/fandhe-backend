@@ -427,7 +427,7 @@ def cmd_serve(a):
                 try:
                     for line in f:
                         line = line.strip()
-                        m = re.fullmatch(r"PERF ([a-z]{3,8}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
+                        m = re.fullmatch(r"PERF ([a-z][a-z0-9]{2,11}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
                         if line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
