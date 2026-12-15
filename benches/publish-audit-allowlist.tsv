@@ -10,3 +10,4 @@ benches/spikes/zero-tax/s3/m5-smoke.sh	internal-host	GCE の公開仕様のメ�
 benches/lib/env-manifest.sh	pci-addr	コメント内の書式例で実機の値ではない
 benches/reject/src/lib.rs	internal-ip	loopback 判定の否定テスト用リテラル（RFC1918 の例示値）
 benches/reports/issue480-target-dir-investigation.md	home-path	GitHub Actions ホステッドランナーの標準パス（runner ユーザーのホーム）と開発コンテナの一般的な説明で、個人のホームではない
+benches/reports/issue480-target-dir-investigation.md	internal-host	調査対象の self-hosted runner の識別名（run 記録上の呼称）で、接続先・IP・認証情報は含まない。既に履歴に公開済みの値で、公開前監査で目視確認済み

@@ -6,9 +6,9 @@
 
 - 対象 commit: `f79859759c2da5afa30be301d8aa94f917a97c33`（main）に本変更を足したもの
 - `bash benches/publish-audit.sh --tracked`（`benches/` の追跡ファイル 316 件超。`*.gz` は展開して走査）
-- 目視: `reports/data/**`・`infra/**`・`reports/*.md` のコマンド例は、上のスクリプトの区分で走査した結果のみを根拠とした。目視確認は未実施（スクリプト走査のみ）
+- 目視確認: 未実施（スクリプト走査のみ。`reports/data/**`・`infra/**`・`reports/*.md` はスクリプトの区分で走査した結果だけを根拠とした）
 
-## ヒットと判定（12 件、すべて誤検知。許可リストに理由付きで登録）
+## ヒットと判定（13 件。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
 
 | パス:行 | 区分 | 判定 |
 |---------|------|------|
@@ -17,8 +17,9 @@
 | `lib/baseline_2host.py:104`・`loadgen-ceiling.sh:51`・`spikes/accept-ab/accept-ab.sh:87`・`spikes/zero-tax/s3/diag/m5-reconnect-diag.sh:45`・`spikes/zero-tax/s3/m5-smoke.sh:118` | internal-host | GCE のメタデータサーバ名（公開仕様） |
 | `lib/env-manifest.sh:196` | pci-addr | コメント内の書式例 |
 | `reports/issue480-target-dir-investigation.md:12,36,60` | home-path | GitHub Actions ランナーの標準パス・一般的な説明 |
+| `reports/issue480-target-dir-investigation.md:8,35,62` | internal-host | self-hosted runner の実在の識別名（接続先・IP・認証情報は含まない）。当初パターンの漏れで検出できず、再監査で追加し、既に履歴に公開済みの値として許可 |
 
-本物の漏えい（秘密・鍵・実 IP・実ホスト名・個人情報）は検出されなかった。
+秘密・鍵・実 IP・個人情報の漏えいは検出されなかった。実ホスト名は上表のとおり runner の識別名 1 件（既存の露出）があり、接続情報を伴わないため許可した。
 
 ## その他の確認
 
