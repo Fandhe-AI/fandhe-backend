@@ -42,6 +42,31 @@ need_uint() { [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "$1 は正の整数にし
 
 # ---- VM 上で動く部分 ----
 
+# サーバ側が計測を始められないとき、クライアントの vm_drive が待ち続けないよう、失敗の印を専用ポート
+# （計測の制御ポートとは別）で一定時間返す。印は固定の 2 種だけで、接続ごとに 1 行返して閉じる
+FAIL_PORT=3301
+fail_notify() { # <ip> <marker>
+    python3 -I -c '
+import socket, sys, time
+ip, marker = sys.argv[1], sys.argv[2].encode() + b"\n"
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((ip, int(sys.argv[3])))
+s.listen(4)
+end = time.time() + 900
+while time.time() < end:
+    s.settimeout(max(0.5, end - time.time()))
+    try:
+        c, _ = s.accept()
+    except OSError:
+        continue
+    try:
+        c.sendall(marker)
+    finally:
+        c.close()
+' "$1" "$2" "${FAIL_PORT}" || true
+}
+
 vm_server() {
     local base="" cur="" prev="" seed="" arms="" pairs="" nonce=""
     while [ "$#" -gt 0 ]; do
@@ -56,13 +81,13 @@ vm_server() {
     local -a extra=()
     [ -z "${prev}" ] || extra=(--prev "${prev}")
     bash "${AA}" build-arms-commits --out-dir "${out}" --base "${base}" --cur "${cur}" ${extra[@]+"${extra[@]}"} || rc=$?
-    case "${rc}" in
-        0) ;;
-        3) echo "REGRESS-IDENTICAL-BINARY"; exit 3 ;;
-        *) echo "REGRESS-BUILD-FAILED"; exit "${rc}" ;;
-    esac
     ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "${ip}" ] || die 2 "自分の内部 IP を取得できない"
+    case "${rc}" in
+        0) ;;
+        3) echo "REGRESS-IDENTICAL-BINARY"; fail_notify "${ip}" REGRESS-IDENTICAL-BINARY; exit 3 ;;
+        *) echo "REGRESS-BUILD-FAILED"; fail_notify "${ip}" REGRESS-BUILD-FAILED; exit "${rc}" ;;
+    esac
     ulimit -n 65536 2>/dev/null || true
     exec bash "${AA}" serve --bind "${ip}" --port 3300 --bin-dir "${out}/bin" --seed "${seed}" --arms "${arms}" \
         --pairs "${pairs}" --nonce "${nonce}" --max-seconds 14000
@@ -88,10 +113,15 @@ vm_drive() {
     fi
     sudo sysctl -q net.ipv4.tcp_tw_reuse=1 "net.ipv4.ip_local_port_range=1024 65535" >&2 || true
     # serve は制御接続を 1 本しか受けないため、到達確認はせず AAR-META が出るまで drive を再試行する
-    local tmp end rc
+    local tmp end rc mark
     tmp="$(mktemp)"
     end=$((SECONDS + wait_s))
     while :; do
+        mark="$(timeout 5 bash -c 'exec 3<>/dev/tcp/$1/$2; IFS= read -r -t 3 l <&3; echo "$l"' _ "${ip}" "${FAIL_PORT}" 2>/dev/null || true)"
+        case "${mark}" in
+            REGRESS-IDENTICAL-BINARY) rm -f "${tmp}"; echo "${mark}"; exit 3 ;;
+            REGRESS-BUILD-FAILED) rm -f "${tmp}"; echo "${mark}"; exit 1 ;;
+        esac
         rc=0
         bash "${AA}" drive --server "${ip}" --port 3300 --seed "${seed}" --arms "${arms}" --pairs "${pairs}" --nonce "${nonce}" \
             --points "${points}" --duration "${duration}" --warmup "${warmup}" --deadline-s "${deadline}" \
@@ -114,11 +144,12 @@ vm_drive() {
 # 履歴へ置く。許可リストの形式だけを、秘密情報の検査を通ってから置く（通らなければ置かずに失敗する）
 publish_history() { # <verdict.json> <cur-sha> <run-dir|""> <env-manifest|""> <job-config.json>
     local verdict="$1" cur="$2" rd="$3" env="$4" job="$5" stamp dest stage pat grc=0
-    stamp="$(date -u +%Y%m%d)-${cur:0:12}"
+    # 名前は同じ日の複数回でも時刻順に並ぶよう秒まで入れる（履歴は名前順で読む）
+    stamp="$(date -u +%Y%m%d-%H%M%S)-${cur:0:12}"
     dest="${HIST}/${stamp}"
     [ ! -e "${dest}" ] || dest="${dest}-$$"
     stage="$(mktemp -d)"
-    cp "${verdict}" "${stage}/verdict.json"
+    jq --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.created_utc = $t' "${verdict}" >"${stage}/verdict.json" || { rm -rf "${stage}"; die 1 "verdict に時刻を足せない"; }
     cp "${job}" "${stage}/job-config.json"
     [ -z "${rd}" ] || { cp "${rd}/sessions.jsonl" "${stage}/sessions.jsonl"; cp "${rd}/meta.json" "${stage}/meta.json"; }
     [ -z "${env}" ] || cp "${env}" "${stage}/env-manifest.json"
@@ -135,8 +166,8 @@ publish_history() { # <verdict.json> <cur-sha> <run-dir|""> <env-manifest|""> <j
 }
 
 # 警報。FAIL・INCONCLUSIVE は常に、BLOCKED は連続 BLOCKED_N 回以上で、PASS は BLOCKED の回復コメント
-raise_alarm() { # <verdict> <apply: 0|1> <detail>
-    local v="$1" apply="$2" detail="$3" body streak ap=()
+raise_alarm() { # <verdict> <apply: 0|1> <detail> [<今回より前の連続 BLOCKED 数>]
+    local v="$1" apply="$2" detail="$3" was_blocked="${4:-0}" body streak ap=()
     [ "${apply}" = 0 ] || ap=(--apply)
     body="$(mktemp)"
     printf '層 3（専有機）の判定: %s\n\n%s\n\n履歴と判定の詳細は benches/reports/data/regress-dedicated/ を参照してください。\n' "${v}" "${detail}" >"${body}"
@@ -150,7 +181,11 @@ raise_alarm() { # <verdict> <apply: 0|1> <detail>
                 log "連続 BLOCKED ${streak} 回（${BLOCKED_N} 回で警報）"
             fi
             ;;
-        PASS) bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --recover ${ap[@]+"${ap[@]}"} || log "回復コメントに失敗" ;;
+        PASS)
+            # 直前の判定が BLOCKED だったときだけ回復を知らせる（open の issue は人が閉じるまで残るため、毎回は付けない）
+            [ "${was_blocked}" -ge 1 ] || { rm -f "${body}"; return 0; }
+            bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --recover ${ap[@]+"${ap[@]}"} || log "回復コメントに失敗"
+            ;;
     esac
     rm -f "${body}"
 }
@@ -292,7 +327,7 @@ cmd_run() {
             jq '.verdict="INCONCLUSIVE" | .exit_code=3 | .reason="identical_binary" | .detail="cur が base と同一バイナリ"' "${vfile}" >"${vfile}.n" && mv "${vfile}.n" "${vfile}"
             judge_py validate-verdict --input "${vfile}" || die 1 "verdict の検証に失敗"
             publish_history "${vfile}" "${cur}" "" "" "${job}"
-            raise_alarm INCONCLUSIVE "${alarm}" "cur が base と同一バイナリのため計測しなかった"
+            log "cur が base と同一バイナリのため計測しなかった（履歴には残す。異常ではないので警報は出さない）"
             exit 3
         fi
         if [ -f "${out}/server.log" ] && grep -q '^REGRESS-BUILD-FAILED' "${out}/server.log"; then
@@ -317,7 +352,7 @@ cmd_run() {
     publish_history "${vfile}" "${cur}" "${rd}" "${env}" "${job}"
     local verdict
     verdict="$(jq -r .verdict "${vfile}")"
-    raise_alarm "${verdict}" "${alarm}" "判定: ${verdict}（理由: $(jq -r .reason "${vfile}")）。cur=${cur:0:12} base=${base:0:12}。累積予算超過: $(jq -r '.budget.exceeded // false' "${vfile}")"
+    raise_alarm "${verdict}" "${alarm}" "判定: ${verdict}（理由: $(jq -r .reason "${vfile}")）。cur=${cur:0:12} base=${base:0:12}。累積予算超過: $(jq -r '.budget.exceeded // false' "${vfile}")" "$(jq -r '.consecutive_blocked // 0' <<<"${hs}")"
     log "判定: ${verdict}"
     exit "${jrc}"
 }

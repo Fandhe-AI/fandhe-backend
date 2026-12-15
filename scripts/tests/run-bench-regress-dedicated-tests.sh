@@ -102,6 +102,35 @@ check "履歴の検査: プロジェクト ID が混ざったら置かない" ba
   ( BENCH_GCP_PROJECT=testproj-12345 HIST='${TMP}/leak.hist' publish_history '${TMP}/v.json' ${HEAD_SHA} '' '' '${TMP}/j.json' ) 2>/dev/null; rc=\$?
   [ \$rc = 1 ] && [ -z \"\$(ls '${TMP}/leak.hist')\" ]"
 
+# 履歴の名前は時刻（秒）を含み、verdict に created_utc が入る
+mkdir -p "${TMP}/stamp.hist"
+check "履歴の名前に時刻が入り created_utc が付く" bash -c "
+  log() { :; }; die() { exit \$1; }
+  eval \"\$(sed -n '/^publish_history()/,/^}/p' '${RD}')\"
+  echo '{}' >'${TMP}/j2.json'; echo '{\"verdict\":\"PASS\"}' >'${TMP}/v2.json'
+  ( BENCH_GCP_PROJECT=testproj-12345 HIST='${TMP}/stamp.hist' publish_history '${TMP}/v2.json' ${HEAD_SHA} '' '' '${TMP}/j2.json' ) 2>/dev/null
+  n=\$(ls '${TMP}/stamp.hist'); [[ \"\$n\" =~ ^[0-9]{8}-[0-9]{6}-${HEAD_SHA:0:12}\$ ]] && jq -e '.created_utc' '${TMP}/stamp.hist'/*/verdict.json >/dev/null"
+
+# 回復コメントは直前が BLOCKED のときだけ
+check "PASS の回復コメントは直前が BLOCKED のときだけ" bash -c "
+  log() { :; }; ALARM='${TMP}/alarm.sh'; INDICATOR=x; BLOCKED_N=3; T_LOG='${TMP}/rec.log'; export T_LOG; : >\"\$T_LOG\"
+  eval \"\$(sed -n '/^raise_alarm()/,/^}/p' '${RD}')\"
+  raise_alarm PASS 0 d 0; ! grep -q recover \"\$T_LOG\" || exit 1
+  raise_alarm PASS 0 d 2; grep -q -- --recover \"\$T_LOG\""
+
+# サーバ失敗の印: vm_drive が待ち続けず即終了する
+FP=33011
+check "サーバの失敗の印を受けた vm_drive は待たずに終了する" bash -c "
+  log() { :; }; die() { exit \$1; }; AA=/nonexistent; FAIL_PORT=${FP}
+  eval \"\$(sed -n '/^fail_notify()/,/^}/p' '${RD}')\"
+  eval \"\$(sed -n '/^vm_drive()/,/^}/p' '${RD}')\"
+  ( fail_notify 127.0.0.1 REGRESS-BUILD-FAILED ) & fp=\$!
+  sleep 1
+  mkdir -p '${TMP}/fakebin'; printf '#!/bin/sh\necho oha 1.15.0\n' >'${TMP}/fakebin/oha'; chmod +x '${TMP}/fakebin/oha'
+  out=\$(PATH='${TMP}/fakebin':\$PATH BENCH_SERVER_IP=127.0.0.1 HOME='${TMP}' vm_drive --seed s --arms A --pairs 1 --nonce n --points 1 --duration 1 --warmup 1 --wait-s 600 --deadline-s 10 2>/dev/null); rc=\$?
+  kill \$fp 2>/dev/null; pkill -f 'REGRESS-BUILD-FAILED' 2>/dev/null
+  [ \$rc = 1 ] && [ \"\$out\" = REGRESS-BUILD-FAILED ]"
+
 # judge サブコマンド（合成データ）
 RDIR="${TMP}/rundir"
 mkdir -p "${RDIR}"

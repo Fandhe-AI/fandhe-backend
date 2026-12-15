@@ -170,6 +170,14 @@ class History(unittest.TestCase):
             s = rj.history_summary(t)
             self.assertEqual((s["base_sha"], s["prev_sha"], s["consecutive_blocked"]), ("c" * 40, "d" * 40, 2))
 
+    def test_same_day_entries_order_by_time_not_sha(self):
+        # 同じ日は名前の時刻部分で並ぶ。SHA の辞書順（ffff が 0000 より後）に引きずられない
+        with tempfile.TemporaryDirectory() as t:
+            self.put(t, "20260101-120000-ffffffffffff", "BLOCKED", "f" * 40)
+            self.put(t, "20260101-130000-000000000000", "PASS", "0" * 40)
+            s = rj.history_summary(t)
+            self.assertEqual((s["prev_sha"], s["consecutive_blocked"]), ("0" * 40, 0))
+
     def test_empty_history_has_no_base(self):
         with tempfile.TemporaryDirectory() as t:
             s = rj.history_summary(t)

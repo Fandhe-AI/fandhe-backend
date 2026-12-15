@@ -212,7 +212,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 - `bench-result-v1.schema.json` は変えず、判定は別ファイル `verdict.json`（型名 `fandhe-bench-verdict`、版 1）に書く。
   `regression_judge.py validate-verdict` が許可リスト方式で検証する（未知のキー・exit_code の不整合・PASS に BLOCKED のセルが
   混ざる・判定対象 0 件の PASS・ホスト名や IP らしき文字列を拒否）。
-- 履歴は `benches/reports/data/regress-dedicated/<UTC 日付>-<SHA12>/`（`verdict.json`・`job-config.json`・`sessions.jsonl`・
+- 履歴は `benches/reports/data/regress-dedicated/<UTC 日付>-<UTC 時刻 HHMMSS>-<SHA12>/`（`verdict.json`・`job-config.json`・`sessions.jsonl`・
   `meta.json`・匿名化した `env-manifest.json`）。#1145 はこの `sessions.jsonl` と `verdict.json` を読む。
   未加工の回収物はリポジトリの外（既定 `~/.local/share/fandhe-regress-dedicated/`、リポジトリ内は拒否）。コミットは手動。
   BLOCKED も履歴に残す（連続 BLOCKED を数えるため）。置く前に識別子の検査を通し、通らなければ置かずに失敗する。
@@ -231,7 +231,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 | `mde_stale` | この run の A:A2 から T を確定できない（T0 の 3 倍まで上げても偽陽性率 5% 以下にならない） |
 | `insufficient_history` | 基準が履歴に無い、または系統 A・A2・B が揃わない |
 
-連続 N=3 回（`REGRESS_BLOCKED_ALARM_N`）の BLOCKED で `[層3/BLOCKED] ...` を起票する。PASS に戻ったら回復コメントを付ける（自動では閉じない）。
+連続 N=3 回（`REGRESS_BLOCKED_ALARM_N`）の BLOCKED で `[層3/BLOCKED] ...` を起票する。直前の判定が BLOCKED だった PASS にだけ回復コメントを付ける（自動では閉じない）。cur が base と同一バイナリの INCONCLUSIVE は履歴に残すが警報は出さない。
 BLOCKED は再試行しない。層 3 が BLOCKED のとき、層 2 の結果で代わりに判定しない。
 
 ### 12.5 他の引き渡し事項の処理
