@@ -1491,7 +1491,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 生データの方針:
 - git に入れるのは `reports/data/<topic>/` 配下で、1 ファイル 1 MiB 以下を目安にし、大きいものは gzip にする。コミット前に `bash benches/publish-audit.sh --dir <run-dir> --extra-pattern-file <リポジトリ外のファイル>` を通し、ヒットしたファイルはコミットしない（値を置換した場合は `raw[].sha256` との対応が崩れるので記録する）
-- 形式で拾えない自分の値（GCP プロジェクト ID・請求アカウント ID・gcloud のアカウント・ユーザー名・ホスト名・VM 名・run-id）は、リポジトリ外（例: `mktemp` で作ったファイル）に 1 行 1 個で書いて `--extra-pattern-file` に渡す。各行は固定文字列で、大文字小文字を区別せずに照合する。例: `gcloud config get-value project >"$f"`（値を画面やリポジトリに書かない）。使い終わったら消す
+- 形式で拾えない自分の値（GCP プロジェクト ID・請求アカウント ID・gcloud のアカウント・ユーザー名・ホスト名・self-hosted runner の名前・VM 名・run-id）は、リポジトリ外（例: `mktemp` で作ったファイル）に 1 行 1 個で書いて `--extra-pattern-file` に渡す。各行は固定文字列で、大文字小文字を区別せずに照合する。例: `gcloud config get-value project >"$f"`（値を画面やリポジトリに書かない）。使い終わったら消す。runner などの命名規則はリポジトリに置かないため、監査スクリプトの既定パターンには入れていない
 - 監査は値を出さず `path:line:区分` だけを出す。ヒットの判断に迷うものは公開しない
 - 大きな tar.gz は `run.raw_archive`（名前と sha256）で結果 JSON に記録する。外部保管先は未確定
 - #1091 の生データは内部 IP・ホスト名・VM のホームのパスを含み、git に入れていない。同じ手順で再計測できる
