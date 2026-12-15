@@ -23,7 +23,7 @@ mkdir -p "${FIX}/results"
 echo '{"endpoints":[]}' >"${FIX}/results/axum-http.json"
 echo '{"target_bin":"/home/someuser/fandhe-backend/target/bench-compare/axum-ref"}' >"${FIX}/results/axum-footprint.json"
 echo '{}' >"${FIX}/env-manifest.json"
-echo '{"binaries":[{"name":"axum-ref","path":"target/bench-compare/axum-ref"}]}' >"${FIX}/build-profile.json"
+echo '{"git":{"commit":"0123456789abcdef0123456789abcdef01234567"},"binaries":[{"name":"axum-ref","path":"target/bench-compare/axum-ref"}]}' >"${FIX}/build-profile.json"
 echo '{"oha":"oha 1.15.0"}' >"${FIX}/job-config.json"
 echo '# 比較表' >"${FIX}/compare.md"
 echo '{"schema":"bench-compare-gcp/v1","date_utc":"20260101","git_sha":"0123456789abcdef0123456789abcdef01234567","machine":"c3-standard-8"}' >"${FIX}/run-config.json"
@@ -131,7 +131,8 @@ check "識別子らしき文字列: 未加工は残す" bash -c "ls '${TMP}/tt.r
 export T_LOG="${TMP}/pre.log" T_STATE="${TMP}/pre.state" T_LISTFAIL="${TMP}/pre.listfail"
 : >"${TMP}/pre.state"
 env BENCH_COMPARE_RAW_DIR="${TMP}/pre.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/pre.hist" bash "${WRAP}" >"${TMP}/pre.out" 2>&1
-check "開始前の残存: 非 0 で create しない" bash -c "[ $? -ne 0 ] || true; ! grep -q 'run.sh create' '${TMP}/pre.log'"
+pre_rc=$?
+check "開始前の残存: 非 0 で create しない" bash -c "[ ${pre_rc} -ne 0 ] && ! grep -q 'run.sh create' '${TMP}/pre.log'"
 
 check "リポジトリ内の回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${ROOT}/benches/x' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
 check "成功: 履歴の footprint はバイナリの絶対パスをリポジトリ相対へ置き換える" bash -c "grep -q '\"target/bench-compare/axum-ref\"' '${TMP}'/ok.hist/*/results/axum-footprint.json"
@@ -147,6 +148,9 @@ REAL_GREP="$(command -v grep)"
 printf '#!/usr/bin/env bash\ncase " $* " in *" -rEq "*) exit 2 ;; esac\nexec %s "$@"\n' "${REAL_GREP}" >"${TMP}/grepbin/grep"
 chmod +x "${TMP}/grepbin/grep"
 check "検査 grep の実行エラー: 履歴を置かず非 0" bash -c "PATH='${TMP}/grepbin':\$PATH BENCH_COMPARE_HISTORY_DIR='${TMP}/ge.hist' bash '${WRAP}' --publish-from='${FIX}' >/dev/null 2>&1; rc=\$?; [ \$rc -ne 0 ] && [ ! -e '${TMP}/ge.hist' ]"
+mkdir -p "${TMP}/mis" && cp -R "${FIX}/." "${TMP}/mis/" && echo '{"git_sha":"ffffffffffffffffffffffffffffffffffffffff","date_utc":"20260101"}' >"${TMP}/mis/run-config.json"
+check "--publish-from: build-profile の commit と食い違う run-config は拒否" bash -c "BENCH_COMPARE_HISTORY_DIR='${TMP}/mis.hist' bash '${WRAP}' --publish-from='${TMP}/mis' >/dev/null 2>&1; [ \$? -ne 0 ] && [ ! -e '${TMP}/mis.hist' ]"
+check "不正なプロジェクト ID は拒否" bash -c "BENCH_GCP_PROJECT='a.*' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
 check "dry-run は gcloud を呼ばない" bash -c "T_LOG='${TMP}/dry.log' T_LISTFAIL=x bash '${WRAP}' --dry-run >/dev/null 2>&1; [ ! -e '${TMP}/dry.log' ]"
 
 echo "合計: PASS=${PASS} FAIL=${FAIL}"

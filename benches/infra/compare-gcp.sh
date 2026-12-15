@@ -47,6 +47,10 @@ done
 
 : "${BENCH_GCP_PROJECT:?BENCH_GCP_PROJECT が未設定です}"
 : "${BENCH_GCP_ZONE:?BENCH_GCP_ZONE が未設定です}"
+# 検査用の正規表現へそのまま展開されるため、run.sh（lib/gcp.sh）と同じ許可リストで先に検証する
+[[ "$BENCH_GCP_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die 2 "BENCH_GCP_PROJECT の形式が不正です"
+[[ "$BENCH_GCP_ZONE" =~ ^[a-z]+-[a-z]+[0-9]+-[a-z]$ ]] || die 2 "BENCH_GCP_ZONE の形式が不正です"
+[[ "${BENCH_GCP_NETWORK:-default}" =~ ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die 2 "BENCH_GCP_NETWORK の形式が不正です"
 REGION="${BENCH_GCP_ZONE%-*}"
 NAT="${BENCH_COMPARE_NAT:-1}"
 HISTORY="${BENCH_COMPARE_HISTORY:-1}"
@@ -112,6 +116,9 @@ publish_history() {
   [[ "$stamp" =~ ^[0-9]{8}-[0-9a-f]{12}$ ]] || die 2 "run-config.json の日付・SHA が不正です"
   dest="$HIST_BASE/$stamp"
   [[ ! -e "$dest" ]] || dest="${dest}-$$"
+  # 回収物の build-profile.json に記録された commit と run-config.json の SHA が一致しなければ拒否する
+  [[ "$(jq -r '.git_sha' "$src/run-config.json")" == "$(jq -r '.git.commit' "$src/build-profile.json")" ]] ||
+    die 2 "run-config.json の SHA が build-profile.json の commit と一致しません"
   stage="$WORK/stage"
   mkdir -p "$stage/results"
   cp "$src"/results/*.json "$stage/results/"
@@ -266,8 +273,9 @@ done
 
 infra get "$RUN_ID" compare-out.tar "$WORK/compare-out.tar"
 # 回収物の検査: 通常ファイルとディレクトリのみ・許可パターンのみ・.. なし
-[[ -z "$(tar -tvf "$WORK/compare-out.tar" | grep -Ev '^[-d]' || true)" ]] || die 1 "tar に通常ファイル・ディレクトリ以外が含まれます"
-names="$(tar -tf "$WORK/compare-out.tar")"
+listing="$(tar -tvf "$WORK/compare-out.tar")" || die 1 "回収した tar を読めません"
+[[ -z "$(grep -Ev '^[-d]' <<<"$listing" || true)" ]] || die 1 "tar に通常ファイル・ディレクトリ以外が含まれます"
+names="$(tar -tf "$WORK/compare-out.tar")" || die 1 "回収した tar を読めません"
 bad="$(grep -Ev '^compare-out/?$|^compare-out/results/?$|^compare-out/(results/)?[A-Za-z0-9][A-Za-z0-9._-]*\.(json|md|txt)$' <<<"$names" || true)"
 [[ -z "$bad" && "$names" != *..* ]] || die 1 "tar に許可外のパスが含まれます"
 mkdir "$WORK/x" && tar -xf "$WORK/compare-out.tar" -C "$WORK/x" --no-same-owner
