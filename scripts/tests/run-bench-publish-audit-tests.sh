@@ -28,14 +28,23 @@ printf -- '-----BEGIN RSA PRIV''ATE KEY-----\n' >"${D}/raw/secret.txt"
 printf 'addr 10.1.2''.3 end\n' >"${D}/raw/ip.txt"
 printf 'host x.inter''nal\n' >"${D}/raw/host.txt"
 printf 'vm fandhe-bench-r1-ser''ver\n' >"${D}/raw/vm.txt"
-printf 'path /home/al''ice/x\n' >"${D}/raw/home.txt"
-printf 'mail al''ice@example.com\n' >"${D}/raw/mail.txt"
-printf 'mac 02:42:ac:11:00:02\n' >"${D}/raw/mac.txt"
+printf 'path /ho''me/alice/x\n' >"${D}/raw/home.txt"
+printf 'mail alice@exam''ple.com\n' >"${D}/raw/mail.txt"
+printf 'mac 02:42:ac:11'':00:02\n' >"${D}/raw/mac.txt"
 printf 'pci 0000:00:03''.0\n' >"${D}/raw/pci.txt"
 printf 'a\nline 10.9.8''.7 x\n' | gzip -c >"${D}/raw/in.txt.gz"
+printf 'api AIza''%s\n' "$(printf 'A%.0s' $(seq 35))" >"${D}/raw/apikey.txt"
+printf 'ula fd12:3456''::1 ll fe8''0::1\n' >"${D}/raw/ip6.txt"
+printf 'host macbook.loc''al\n' >"${D}/raw/local.txt"
+printf 'dir -Users-al''ice-proj\n' >"${D}/raw/dash.txt"
+printf 'vm r2026''1201-120000-ab12 end\n' >"${D}/raw/runid.txt"
+printf 'bill 0123''45-6789AB-CDEF01\n' >"${D}/raw/bill.txt"
+printf 'url proj''ects/my-project-1/zones\n' >"${D}/raw/proj.txt"
 OUT="$(run --dir "${D}" 2>/dev/null)"
 for want in raw/secret.txt:1:secret raw/ip.txt:1:internal-ip raw/host.txt:1:internal-host raw/vm.txt:1:internal-host \
-    raw/home.txt:1:home-path raw/mail.txt:1:email raw/mac.txt:1:mac-addr raw/pci.txt:1:pci-addr raw/in.txt.gz:2:internal-ip; do
+    raw/home.txt:1:home-path raw/mail.txt:1:email raw/mac.txt:1:mac-addr raw/pci.txt:1:pci-addr raw/in.txt.gz:2:internal-ip \
+    raw/apikey.txt:1:secret raw/ip6.txt:1:internal-ip raw/local.txt:1:internal-host raw/dash.txt:1:home-path \
+    raw/runid.txt:1:run-id raw/bill.txt:1:billing-account raw/proj.txt:1:gcp-resource; do
     if printf '%s\n' "${OUT}" | grep -qxF "${want}"; then ok "検出 ${want}"; else ng "未検出 ${want}"; fi
 done
 run --dir "${D}" >/dev/null 2>&1
@@ -46,8 +55,8 @@ if printf '%s\n' "${OUT}" | grep -qE 'alice|10\.1\.2|example\.com|02:42'; then n
 # 許可対象外（noreply・git の ssh URL・ループバック）
 D2="${T}/ok"
 mkdir -p "${D2}"
-printf 'Co-Authored-By: x <noreply@anthropic.com>\ngit@github.com:o/r.git\n127.0.0.1 0.0.0.0 35.235.240.0\n' >"${D2}/a.txt"
-run --dir "${D2}" >/dev/null 2>&1 && ok "noreply・ssh URL・ループバック・IAP は対象外" || ng "対象外が検出された"
+printf 'Co-Authored-By: x <noreply@anthropic.com>\ngit''@github.com:o/r.git\n127.0.0.1 0.0.0.0 35.235.240.0\n~/.local/share/x ::1 sha 0123456789abcdef\n' >"${D2}/a.txt"
+run --dir "${D2}" >/dev/null 2>&1 && ok "noreply・ssh URL・ループバック・IAP・~/.local は対象外" || ng "対象外が検出された"
 
 # 許可リスト
 AL="${T}/al.tsv"
@@ -86,6 +95,13 @@ printf '%s\n' "${XOUT}" | grep -qx 'b.txt:1:extra' && ok "追加パターンを�
 printf 'my-secret-project\n\n' >"${T}/extra2.txt"
 XOUT="$(run --dir "${D2}" --extra-pattern-file "${T}/extra2.txt" 2>/dev/null)"
 printf '%s\n' "${XOUT}" | grep -qx 'b.txt:1:extra' && ok "空行入りの追加パターンを検出" || ng "空行入りの追加パターンで検出が飛ぶ"
+# 追加パターンは固定文字列（+ や . を正規表現にしない）で、大文字小文字を区別しない
+printf 'u+t@exa''mple.org\nMy-Host\n' >"${T}/extra4.txt"
+printf 'mail U+T@EXA''MPLE.ORG\nhost my-host\nmail uut@exampleXorg\n' >"${D2}/c.txt"
+XOUT="$(run --dir "${D2}" --extra-pattern-file "${T}/extra4.txt" 2>/dev/null)"
+{ printf '%s\n' "${XOUT}" | grep -qx 'c.txt:1:extra' && printf '%s\n' "${XOUT}" | grep -qx 'c.txt:2:extra' && ! printf '%s\n' "${XOUT}" | grep -qx 'c.txt:3:extra'; } \
+    && ok "追加パターンは固定文字列・大小無視" || ng "追加パターンが固定文字列・大小無視で照合されない"
+rm "${D2}/c.txt"
 printf '\n\n' >"${T}/extra3.txt"
 run --dir "${D2}" --extra-pattern-file "${T}/extra3.txt" >/dev/null 2>&1
 [ $? -eq 2 ] && ok "有効行なしの追加パターンは 2" || ng "有効行なしの追加パターンを拒否しない"

@@ -53,7 +53,7 @@ cargo build --release --bin axum-ref
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
-| `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
+| `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス・`benches/infra` の run-id・請求アカウント ID・`projects/<id>`。プロジェクト ID 等の自分の値は `--extra-pattern-file` で渡す）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
 | `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
 | `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
@@ -1490,7 +1490,9 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | 生データ | git 管理は `reports/data/<topic>/` のみ。それ以外は `benches/out/`（git 管理外） | 下記の方針 |
 
 生データの方針:
-- git に入れるのは `reports/data/<topic>/` 配下で、1 ファイル 1 MiB 以下を目安にし、大きいものは gzip にする。コミット前に `bash benches/publish-audit.sh --dir <run-dir>` を通し、ヒットしたファイルはコミットしない（値を置換した場合は `raw[].sha256` との対応が崩れるので記録する）
+- git に入れるのは `reports/data/<topic>/` 配下で、1 ファイル 1 MiB 以下を目安にし、大きいものは gzip にする。コミット前に `bash benches/publish-audit.sh --dir <run-dir> --extra-pattern-file <リポジトリ外のファイル>` を通し、ヒットしたファイルはコミットしない（値を置換した場合は `raw[].sha256` との対応が崩れるので記録する）
+- 形式で拾えない自分の値（GCP プロジェクト ID・請求アカウント ID・gcloud のアカウント・ユーザー名・ホスト名・VM 名・run-id）は、リポジトリ外（例: `mktemp` で作ったファイル）に 1 行 1 個で書いて `--extra-pattern-file` に渡す。各行は固定文字列で、大文字小文字を区別せずに照合する。例: `gcloud config get-value project >"$f"`（値を画面やリポジトリに書かない）。使い終わったら消す
+- 監査は値を出さず `path:line:区分` だけを出す。ヒットの判断に迷うものは公開しない
 - 大きな tar.gz は `run.raw_archive`（名前と sha256）で結果 JSON に記録する。外部保管先は未確定
 - #1091 の生データは内部 IP・ホスト名・VM のホームのパスを含み、git に入れていない。同じ手順で再計測できる
 - 追跡ファイル全体の監査は `bash benches/publish-audit.sh --tracked`（実施記録は `reports/issue1142-publish-audit.md`）。CI には未配線

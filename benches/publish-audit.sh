@@ -2,7 +2,10 @@
 # publish-audit.sh: 計測の成果物を公開してよいかを調べる監査（イシュー #1142。手動実行専用）。
 # - 使い方: publish-audit.sh --tracked | --dir <絶対パス> [--extra-pattern-file <file>]
 #   --tracked: `git ls-files benches/` の全件。--dir: 生データの run ディレクトリ（symlink を含むと拒否）
-# - 検出区分: secret / internal-ip / internal-host / home-path / email / mac-addr / pci-addr
+# - 検出区分: secret / internal-ip / internal-host / home-path / email / mac-addr / pci-addr /
+#   run-id（benches/infra の形式）/ billing-account / gcp-resource（projects/<id>）
+# - GCP プロジェクト ID・自分のユーザー名・ホスト名など形式で拾えない値は、リポジトリ外のファイルに
+#   1 行 1 個で書き --extra-pattern-file で渡す（ファイルはコミットしない）
 # - 出力は `path:line:区分` のみ。一致した値は出さない（報告に秘密を再掲しない）
 # - 既知の誤検知は benches/publish-audit-allowlist.tsv（パス・区分・理由。理由が空なら拒否）で個別に除外する
 # - *.gz は展開して走査する（gzip でなければ平文として走査）。読めないファイルは `path:0:unreadable` で失敗
@@ -33,14 +36,18 @@ done
 
 # 区分 -> ERE。検出パターン自体が自分に一致しないよう、鍵系は断片をつなぐ
 P_PRIV='-----BEGIN [A-Z ]*PRIV''ATE KEY-----'
-CATS=(secret internal-ip internal-host home-path mac-addr pci-addr)
-PAT_secret="${P_PRIV}|\"private""_key\"|gh[ps]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|ya29\\.[A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,}"
+CATS=(secret internal-ip internal-host home-path mac-addr pci-addr run-id billing-account gcp-resource)
+PAT_secret="${P_PRIV}|\"private""_key\"|gh[ps]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|ya29\\.[A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
 OCT='[0-9]{1,3}'
-PAT_internal_ip="(^|[^0-9.])(10(\\.${OCT}){3}|192\\.168(\\.${OCT}){2}|172\\.(1[6-9]|2[0-9]|3[01])(\\.${OCT}){2}|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\\.${OCT}){2}|169\\.254(\\.${OCT}){2})([^0-9]|$)"
-PAT_internal_host='[A-Za-z0-9-]\.internal([^A-Za-z0-9_-]|$)|fandhe-bench-[a-z0-9-]+-(server|client)|fandhe-server-[0-9]+(-runner-[0-9]+)?'
-PAT_home_path='/(home|Users)/[A-Za-z0-9._-]+'
+PAT_internal_ip="(^|[^0-9.])(10(\\.${OCT}){3}|192\\.168(\\.${OCT}){2}|172\\.(1[6-9]|2[0-9]|3[01])(\\.${OCT}){2}|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\\.${OCT}){2}|169\\.254(\\.${OCT}){2})([^0-9]|$)|(^|[^0-9A-Za-z:])([Ff][Ee]80:|[Ff][Dd][0-9A-Fa-f]{2}:[0-9A-Fa-f]{0,4}:)"
+PAT_internal_host='[A-Za-z0-9-]\.(internal|local|lan|home\.arpa)([^A-Za-z0-9_-]|$)|fandhe-bench-[a-z0-9-]+-(server|client)|fandhe-server-[0-9]+(-runner-[0-9]+)?'
+# ダッシュ区切り（-Users-<name>-）はツールがパスを 1 語に潰した形
+PAT_home_path='/(home|Users)/[A-Za-z0-9._-]+|-(home|Users)-[A-Za-z0-9._]+-'
 PAT_mac_addr='([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}'
 PAT_pci_addr='(^|[^0-9A-Fa-f:])[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]([^0-9]|$)'
+PAT_run_id='(^|[^0-9A-Za-z])r20[0-9]{6}-[0-9]{6}-[0-9a-f]{4}([^0-9a-f]|$)'
+PAT_billing_account='(^|[^0-9A-Fa-f-])[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}([^0-9A-Fa-f-]|$)'
+PAT_gcp_resource='projects/[a-z][a-z0-9-]{4,28}[a-z0-9]'
 PAT_email='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 
 # allowlist: path<TAB>区分<TAB>理由。理由が空・列不足は拒否（黙った除外をしない）
@@ -66,8 +73,9 @@ allowed() {
 EXTRA_PAT=""
 if [ -n "${EXTRA}" ]; then
     [ -f "${EXTRA}" ] || { echo "--extra-pattern-file が無い: ${EXTRA}" >&2; exit 2; }
+    # 各行は固定文字列として扱い（メールの + や . を正規表現にしない）、大文字小文字を区別せず照合する。
     # 空行・# 行を除く（空の選択肢 a|| は grep を失敗させ extra 区分が黙って飛ぶため）
-    EXTRA_PAT="$(grep -vE '^[[:space:]]*($|#)' "${EXTRA}" | paste -sd'|' -)"
+    EXTRA_PAT="$(grep -vE '^[[:space:]]*($|#)' "${EXTRA}" | sed 's/[][\\.*^$+?(){}|]/\\&/g' | paste -sd'|' -)"
     [ -n "${EXTRA_PAT}" ] || { echo "--extra-pattern-file に有効なパターンが無い" >&2; exit 2; }
     printf '' | grep -E -- "${EXTRA_PAT}" >/dev/null 2>&1
     [ $? -le 1 ] || { echo "--extra-pattern-file のパターンが grep -E で不正" >&2; exit 2; }
@@ -84,7 +92,7 @@ stream() {
 }
 # scan_file <実パス> <表示パス>
 scan_file() {
-    local real="$1" shown="$2" cat pat line
+    local real="$1" shown="$2" cat pat line icase
     # 読めない・展開できないファイルはヒットなし扱いにせず unreadable として失敗にする
     if ! stream "${real}" >/dev/null; then
         echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return
@@ -95,6 +103,7 @@ scan_file() {
             extra) pat="${EXTRA_PAT}"; [ -n "${pat}" ] || continue ;;
             *) local v="PAT_${cat//-/_}"; pat="${!v}" ;;
         esac
+        icase=""; [ "${cat}" = extra ] && icase=i
         allowed "${shown}" "${cat}" && continue
         if [ "${cat}" = email ]; then
             # noreply と git の ssh URL は個人情報ではない
@@ -104,7 +113,7 @@ scan_file() {
         else
             while IFS= read -r line; do
                 echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
-            done < <(stream "${real}" | grep -naE -- "${pat}" | cut -d: -f1)
+            done < <(stream "${real}" | grep -na${icase}E -- "${pat}" | cut -d: -f1)
         fi
     done
 }

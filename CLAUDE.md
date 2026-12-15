@@ -1118,7 +1118,9 @@ fandhe-backend/
 │   │                                    # は公開クレートへ影響しない。負荷は loopback のみ。
 │   │                                    # セルフテストは `scripts/tests/run-bench-reject-tests.sh`
 │   ├── publish-audit.sh                # 計測成果物の公開前監査（イシュー #1142）。秘密・内部 IP・
-│   │                                    # 内部ホスト名・ホームのパス・メール・MAC/PCI を検出し、値は出さず
+│   │                                    # 内部ホスト名・ホームのパス・メール・MAC/PCI・run-id・請求アカウント ID・
+│   │                                    # `projects/<id>` を検出し（自分のプロジェクト ID 等は
+│   │                                    # `--extra-pattern-file` でリポジトリ外から渡す）、値は出さず
 │   │                                    # `path:line:区分` のみ出す（許可リストは理由必須）。再現手順は
 │   │                                    # `benches/README.md`「再現手順と公開物」節
 │   ├── bench-http.sh / bench-rss.sh / bench-footprint.sh  # RPS・負荷時 RSS・起動時間/バイナリサイズ計測。
