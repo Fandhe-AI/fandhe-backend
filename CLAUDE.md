@@ -159,6 +159,9 @@ fandhe-backend/
 │   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
 │   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
 │   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
+│   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの
+│   │   │                            # 判断材料（イシュー #1115、決定は #1116）。io_uring の取り分の見積もり・
+│   │   │                            # unsafe 方針との衝突と ADR-4 の要否・選択肢ごとの費用リスクと推奨
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
 │   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
