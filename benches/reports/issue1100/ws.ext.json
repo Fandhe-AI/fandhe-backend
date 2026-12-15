@@ -1,0 +1,684 @@
+{
+ "ws_hold": [
+  {
+   "impl": "tokio",
+   "requested": 2000,
+   "held": 2000,
+   "failed": 0,
+   "sockets_at_end": 2000
+  },
+  {
+   "impl": "arm-a",
+   "requested": 2000,
+   "held": 2000,
+   "failed": 0,
+   "sockets_at_end": 2000
+  },
+  {
+   "impl": "arm-b",
+   "requested": 2000,
+   "held": 2000,
+   "failed": 0,
+   "sockets_at_end": 2000
+  }
+ ],
+ "m1p_unsaturated_reference": [],
+ "parity": {
+  "tokio": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-a": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-b": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  }
+ },
+ "ext": {
+  "m1-tokio-small-ka": {
+   "cpu_pinned_us_per_req": 8.54,
+   "cpu_machine_us_per_req_reference": 8.73,
+   "proc_split": {
+    "user_us_per_req": 3.0226111389616337,
+    "sys_us_per_req": 5.483236225344241
+   },
+   "rss_kb_max": 299704,
+   "perf": {
+    "tag": "tokio-small-ka",
+    "samples": 15545,
+    "kernel_pct": 64.43,
+    "user_pct": 35.57,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 60.89,
+      "samples": 9465
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 25.57,
+      "samples": 3975
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 6.79,
+      "samples": 1056
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.47,
+      "samples": 539
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 3.12,
+      "samples": 485
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.09,
+      "samples": 14
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.07,
+      "samples": 11
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.44,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.11,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 4.89,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.39,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 2.2,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 1.96,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.54,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "tokio"
+   },
+   "sweep_cpu_us": [
+    8.73,
+    8.56,
+    8.61
+   ]
+  },
+  "m1-arm-a-small-ka": {
+   "cpu_pinned_us_per_req": 8.08,
+   "cpu_machine_us_per_req_reference": 8.44,
+   "proc_split": {
+    "user_us_per_req": 2.6135794438019753,
+    "sys_us_per_req": 5.443178804551737
+   },
+   "rss_kb_max": 299368,
+   "perf": {
+    "tag": "arm-a-small-ka",
+    "samples": 15829,
+    "kernel_pct": 67.78,
+    "user_pct": 32.22,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 63.68,
+      "samples": 10080
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 22.29,
+      "samples": 3529
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 7.15,
+      "samples": 1132
+     },
+     {
+      "dso": "[gve]",
+      "pct": 4.06,
+      "samples": 643
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.77,
+      "samples": 438
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 7
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.27,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.17,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 3.44,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.43,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.02,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 1.79,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.75,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     },
+     {
+      "pct": 1.66,
+      "dso": "per-core-spike",
+      "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+     }
+    ],
+    "impl": "arm-a"
+   },
+   "sweep_cpu_us": [
+    8.44,
+    8.32,
+    8.27
+   ]
+  },
+  "m1-arm-b-small-ka": {
+   "cpu_pinned_us_per_req": 7.89,
+   "cpu_machine_us_per_req_reference": 8.08,
+   "proc_split": {
+    "user_us_per_req": 2.552860755947297,
+    "sys_us_per_req": 5.324781181229052
+   },
+   "rss_kb_max": 299012,
+   "perf": {
+    "tag": "arm-b-small-ka",
+    "samples": 15968,
+    "kernel_pct": 67.59,
+    "user_pct": 32.41,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 63.55,
+      "samples": 10148
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 22.91,
+      "samples": 3658
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 6.46,
+      "samples": 1031
+     },
+     {
+      "dso": "[gve]",
+      "pct": 4.0,
+      "samples": 639
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 3.04,
+      "samples": 485
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 7
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.92,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.57,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 3.24,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.32,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.17,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 2.08,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.78,
+      "dso": "per-core-spike",
+      "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+     },
+     {
+      "pct": 1.71,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "arm-b"
+   },
+   "sweep_cpu_us": [
+    8.08,
+    8.0,
+    8.06
+   ]
+  },
+  "m1p-tokio-small-ka-f50": {
+   "reference_rps": 229086.33,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-ka-f70": {
+   "reference_rps": 229086.33,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-ka-f90": {
+   "reference_rps": 229086.33,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f50": {
+   "reference_rps": 245433.14,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f70": {
+   "reference_rps": 245433.14,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f90": {
+   "reference_rps": 245433.14,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f50": {
+   "reference_rps": 253693.07,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f70": {
+   "reference_rps": 253693.07,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f90": {
+   "reference_rps": 253693.07,
+   "reference_saturated": true
+  }
+ },
+ "m5_rows": [],
+ "perf": [
+  {
+   "tag": "tokio-small-ka",
+   "samples": 15545,
+   "kernel_pct": 64.43,
+   "user_pct": 35.57,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 60.89,
+     "samples": 9465
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 25.57,
+     "samples": 3975
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 6.79,
+     "samples": 1056
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.47,
+     "samples": 539
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 3.12,
+     "samples": 485
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.09,
+     "samples": 14
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.07,
+     "samples": 11
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.44,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.11,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 4.89,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.39,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 2.2,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 1.96,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.54,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "tokio"
+  },
+  {
+   "tag": "arm-a-small-ka",
+   "samples": 15829,
+   "kernel_pct": 67.78,
+   "user_pct": 32.22,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 63.68,
+     "samples": 10080
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 22.29,
+     "samples": 3529
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 7.15,
+     "samples": 1132
+    },
+    {
+     "dso": "[gve]",
+     "pct": 4.06,
+     "samples": 643
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.77,
+     "samples": 438
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 7
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.27,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.17,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 3.44,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.43,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.02,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 1.79,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.75,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    },
+    {
+     "pct": 1.66,
+     "dso": "per-core-spike",
+     "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+    }
+   ],
+   "impl": "arm-a"
+  },
+  {
+   "tag": "arm-b-small-ka",
+   "samples": 15968,
+   "kernel_pct": 67.59,
+   "user_pct": 32.41,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 63.55,
+     "samples": 10148
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 22.91,
+     "samples": 3658
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 6.46,
+     "samples": 1031
+    },
+    {
+     "dso": "[gve]",
+     "pct": 4.0,
+     "samples": 639
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 3.04,
+     "samples": 485
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 7
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.92,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.57,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 3.24,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.32,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.17,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 2.08,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.78,
+     "dso": "per-core-spike",
+     "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+    },
+    {
+     "pct": 1.71,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "arm-b"
+  }
+ ],
+ "build_profile": null,
+ "limits_note": "S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 975b38e5041d7a2d）の項目を照合し、あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（http_default_max_body_bytes, keep_alive, rebind_backlog_drain_limit, streaming_channel_capacity）は照合していない。有効な feature（compression, websocket）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。",
+ "server_topology": "0,0,0 1,1,0 2,2,0 3,3,0 4,0,0 5,1,0 6,2,0 7,3,0 "
+}
