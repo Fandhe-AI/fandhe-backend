@@ -8,13 +8,13 @@
 - `bash benches/publish-audit.sh --tracked`（`benches/` の追跡ファイル 358 件。`*.gz` は展開して走査）
 - 目視確認: 一部実施。`reports/data/compare-gcp/*/` の `env-manifest.json`・`run-config.json`・`job-config.json` を読み、プロジェクト ID・アカウント・内部アドレスが無いこと（マシン種別・カーネル・CPU 型番のみ）と、`infra/` と `reports/data/` を project-id・サービスアカウント・メール・プライベート IP の語で grep して該当が無い（`infra/run.sh` の git URL 変換のみ）ことを確認した。他の `reports/*.md` と生データ全件の通読は未実施で、スクリプト走査の結果だけを根拠とする
 
-## ヒットと判定（13 件。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
+## ヒットと判定（15 行。区分・パス単位では 13 組。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
 
 | パス:行 | 区分 | 判定 |
 |---------|------|------|
-| `lib/aa_remote.py:45`・`lib/baseline_2host.py:52` | internal-ip | 許可ネットワークの CIDR 定数 |
+| `lib/aa_remote.py:45`・`lib/baseline_2host.py:60` | internal-ip | 許可ネットワークの CIDR 定数 |
 | `reject/src/lib.rs:402` | internal-ip | loopback 判定の否定テスト用リテラル |
-| `lib/baseline_2host.py:104`・`loadgen-ceiling.sh:51`・`spikes/accept-ab/accept-ab.sh:87`・`spikes/zero-tax/s3/diag/m5-reconnect-diag.sh:45`・`spikes/zero-tax/s3/m5-smoke.sh:118` | internal-host | GCE のメタデータサーバ名（公開仕様） |
+| `lib/baseline_2host.py:112`・`loadgen-ceiling.sh:51`・`spikes/accept-ab/accept-ab.sh:87`・`spikes/zero-tax/s3/diag/m5-reconnect-diag.sh:45`・`spikes/zero-tax/s3/m5-smoke.sh:118` | internal-host | GCE のメタデータサーバ名（公開仕様） |
 | `lib/env-manifest.sh:196` | pci-addr | コメント内の書式例 |
 | `reports/issue480-target-dir-investigation.md:12,36,60` | home-path | GitHub Actions ランナーの標準パス・一般的な説明 |
 | `reports/issue480-target-dir-investigation.md:8,35,62` | internal-host | self-hosted runner の実在の識別名（接続先・IP・認証情報は含まない）。当初パターンの漏れで検出できず、再監査で追加し、既に履歴に公開済みの値として許可 |

@@ -116,6 +116,8 @@ if [ "${MODE}" = tracked ]; then
         scan_file "${f}" "${f}"
     done < <(git ls-files -z benches/)
 else
+    # 末尾スラッシュを落とす（表示パスを相対に保ち、許可リストと照合できるようにする）
+    while [ "${DIR}" != / ] && [ "${DIR%/}" != "${DIR}" ]; do DIR="${DIR%/}"; done
     safe_out_path "${DIR}" "--dir" || exit 2
     [ -d "${DIR}" ] || { echo "--dir がディレクトリでない" >&2; exit 2; }
     safe_out_tree "${DIR}" "--dir" || exit 2
