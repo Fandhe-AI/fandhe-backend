@@ -34,10 +34,12 @@ die() {
 
 DRY=0
 SMOKE=0
+PUBLISH_FROM=""
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
     --smoke) SMOKE=1 ;;
+    --publish-from=*) PUBLISH_FROM="${a#*=}" ;;
     -h | --help) sed -n '2,20p' "$0" >&2; exit 2 ;;
     *) die 2 "不明な引数: $a" ;;
   esac
@@ -90,6 +92,42 @@ DONE=0
 
 gc() { gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
 infra() { bash "$RUN_SH" "$@"; }
+
+# 匿名化した履歴（リポジトリ内）を置く。許可リストの JSON・Markdown だけを、秘密情報の検査を通ってから置く
+# 引数: <回収物のディレクトリ（compare-out の中身）>
+publish_history() {
+  local src="$1" dest stage pat f
+  dest="$HIST_BASE/$STAMP"
+  [[ ! -e "$dest" ]] || dest="${dest}-$$"
+  stage="$WORK/stage"
+  mkdir -p "$stage/results"
+  cp "$src"/results/*.json "$stage/results/"
+  for f in env-manifest.json build-profile.json job-config.json compare.md; do cp "$src/$f" "$stage/$f"; done
+  jq -n --arg sm "${BENCH_GCP_SERVER_MACHINE:-c3-standard-8}" --arg img "${BENCH_GCP_IMAGE_FAMILY:-ubuntu-2404-lts-amd64}" \
+    --arg max "$BENCH_GCP_MAX_RUN_DURATION" --arg sha "$SHA" --arg day "$DAY" \
+    '{schema:"bench-compare-gcp/v1", date_utc:$day, git_sha:$sha, machine:$sm, image_family:$img, max_run_duration:$max,
+      note:"単発。同一 VM・逐次実行。同日・同 VM の相対比較としてだけ読む"}' >"$stage/run-config.json"
+  # footprint の JSON は計測したバイナリの絶対パスを持つ。VM のユーザー名を含むため、リポジトリ相対へ置き換える
+  find "$stage" -name '*.json' -exec sed -E -i.bak 's#/home/[^/"]+/fandhe-backend/##g' {} +
+  find "$stage" -name '*.bak' -delete
+  # fail-closed の検査: 識別子・内部アドレス・ホームのパスが 1 つでもあれば置かない
+  pat="/home/|/Users/|fandhe-bench-r[0-9]{8}|r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|${BENCH_GCP_PROJECT}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|@[A-Za-z0-9.-]+\.[a-z]{2,}"
+  if grep -rEn -- "$pat" "$stage" >/dev/null 2>&1; then
+    grep -rEln -- "$pat" "$stage" | sed "s#^$stage/##" >&2
+    die 1 "履歴に識別子らしき文字列が含まれるため、リポジトリへは置きません"
+  fi
+  mkdir -p "$(dirname "$dest")"
+  cp -R "$stage" "$dest"
+  log "匿名化した履歴を置きました: ${dest}（コミットは手動）"
+}
+
+# 既に回収済みの未加工ディレクトリから、履歴の置き直しだけを行う（GCP には触れない）
+if [[ -n "$PUBLISH_FROM" ]]; then
+  [[ -d "$PUBLISH_FROM/results" ]] || die 2 "回収物のディレクトリではありません: ${PUBLISH_FROM}"
+  publish_history "$PUBLISH_FROM"
+  rm -rf "$WORK"
+  exit 0
+fi
 
 if ((DRY)); then
   log "dry-run: 実行内容だけ表示します（gcloud は呼びません）"
@@ -228,27 +266,5 @@ log "未加工の回収物を保存しました: $RAW"
 # VM 上の実行ログも未加工側にだけ残す（ホームのパスを含むためリポジトリには置かない）
 infra exec "$RUN_ID" -- bash -c 'cat ~/detached/compare/out.log' >"$RAW/job.log" 2>/dev/null || log "警告: 実行ログを回収できません"
 
-# 匿名化した履歴（リポジトリ内）。許可リストの JSON・Markdown だけを、秘密情報の検査を通ってから置く
-if ((HISTORY)); then
-  dest="$HIST_BASE/$STAMP"
-  [[ ! -e "$dest" ]] || dest="${dest}-$$"
-  stage="$WORK/stage"
-  mkdir -p "$stage/results"
-  src="$WORK/x/compare-out"
-  cp "$src"/results/*.json "$stage/results/"
-  for f in env-manifest.json build-profile.json job-config.json compare.md; do cp "$src/$f" "$stage/$f"; done
-  jq -n --arg sm "${BENCH_GCP_SERVER_MACHINE:-c3-standard-8}" --arg img "${BENCH_GCP_IMAGE_FAMILY:-ubuntu-2404-lts-amd64}" \
-    --arg max "$BENCH_GCP_MAX_RUN_DURATION" --arg sha "$SHA" --arg day "$DAY" \
-    '{schema:"bench-compare-gcp/v1", date_utc:$day, git_sha:$sha, machine:$sm, image_family:$img, max_run_duration:$max,
-      note:"単発。同一 VM・逐次実行。同日・同 VM の相対比較としてだけ読む"}' >"$stage/run-config.json"
-  # fail-closed の検査: 識別子・内部アドレス・ホームのパスが 1 つでもあれば置かない
-  pat="/home/|/Users/|fandhe-bench-|${RUN_ID}|${BENCH_GCP_PROJECT}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|@[A-Za-z0-9.-]+\.[a-z]{2,}"
-  if grep -rEn -- "$pat" "$stage" >/dev/null 2>&1; then
-    grep -rEln -- "$pat" "$stage" | sed "s#^$stage/##" >&2
-    die 1 "履歴に識別子らしき文字列が含まれるため、リポジトリへは置きません（未加工の保存先: ${RAW}）"
-  fi
-  mkdir -p "$(dirname "$dest")"
-  cp -R "$stage" "$dest"
-  log "匿名化した履歴を置きました: ${dest}（コミットは手動）"
-fi
+if ((HISTORY)); then publish_history "$WORK/x/compare-out"; fi
 log "計測は成功しました。後始末へ進みます"

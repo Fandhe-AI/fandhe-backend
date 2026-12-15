@@ -21,6 +21,7 @@ mkdir -p "${BIN}"
 FIX="${TMP}/fix/compare-out"
 mkdir -p "${FIX}/results"
 echo '{"endpoints":[]}' >"${FIX}/results/axum-http.json"
+echo '{"target_bin":"/home/someuser/fandhe-backend/target/bench-compare/axum-ref"}' >"${FIX}/results/axum-footprint.json"
 echo '{}' >"${FIX}/env-manifest.json"
 echo '{"binaries":[{"name":"axum-ref","path":"target/bench-compare/axum-ref"}]}' >"${FIX}/build-profile.json"
 echo '{"oha":"oha 1.15.0"}' >"${FIX}/job-config.json"
@@ -132,6 +133,8 @@ env BENCH_COMPARE_RAW_DIR="${TMP}/pre.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/pre
 check "開始前の残存: 非 0 で create しない" bash -c "[ $? -ne 0 ] || true; ! grep -q 'run.sh create' '${TMP}/pre.log'"
 
 check "リポジトリ内の回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${ROOT}/benches/x' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "成功: 履歴の footprint はバイナリの絶対パスをリポジトリ相対へ置き換える" bash -c "grep -q '\"target/bench-compare/axum-ref\"' '${TMP}'/ok.hist/*/results/axum-footprint.json"
+check "--publish-from: 回収済みの未加工から履歴だけを置く（gcloud を呼ばない）" bash -c "rm -f '${TMP}/pf.log'; T_LOG='${TMP}/pf.log' BENCH_COMPARE_HISTORY_DIR='${TMP}/pf.hist' bash '${WRAP}' --publish-from='${FIX}' >/dev/null 2>&1 && ls '${TMP}'/pf.hist/*/run-config.json >/dev/null && [ ! -e '${TMP}/pf.log' ]"
 check "dry-run は gcloud を呼ばない" bash -c "T_LOG='${TMP}/dry.log' T_LISTFAIL=x bash '${WRAP}' --dry-run >/dev/null 2>&1; [ ! -e '${TMP}/dry.log' ]"
 
 echo "合計: PASS=${PASS} FAIL=${FAIL}"
