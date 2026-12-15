@@ -21,6 +21,7 @@ import baseline_2host as b  # noqa: E402
 CONTROL = "glibc"
 AA = "glibcaa"
 T_PCT = 2.5
+MIN_VALID_ROUNDS = 3  # 有効なペアがこれ未満なら判定せず参考のみ
 SIZE_LABEL = {"small": "plaintext_small", "large": "json_headers_kb"}
 LIFE_LABEL = {"ka": "keep_alive", "rc": "reconnect_each"}
 
@@ -78,11 +79,17 @@ def summarize(rounds, cells):
                "loadgen_cpu": med([a["loadgen_cpu"] for a in per.values()]),
                "errors": sum(a["non_2xx"] + a["conn_errors"] for a in per.values())}
         d = {}
+        excluded = {}
         for metric, key, lower_better in (("cpu_us", "cpu_us", True), ("rps", "rps", False), ("p99_us", "p99", True), ("rss_kb", "rss_kb", True)):
             ratios = []
             for n, a in per.items():
                 c = ctl.get(n)
                 if not c:
+                    continue
+                # 対照・比較腕のどちらかのラウンドが飽和条件を満たさなければ、そのペアは比率に入れない
+                bad = invalid_reason(a) or invalid_reason(c)
+                if bad:
+                    excluded.setdefault(metric, []).append("ラウンド%d: %s" % (n, bad))
                     continue
                 if key == "p99":
                     x, y = a["lat"]["p99_us"], c["lat"]["p99_us"]
@@ -91,22 +98,26 @@ def summarize(rounds, cells):
                 r = pct(x, y)
                 if r is not None:
                     ratios.append(r)
-            if ratios:
-                d[metric] = {"median_pct": statistics.median(ratios), "per_round_pct": ratios,
-                             "same_sign": max(sum(1 for r in ratios if r > 0), sum(1 for r in ratios if r < 0)), "n": len(ratios)}
+            if ratios or excluded.get(metric):
+                d[metric] = {"median_pct": statistics.median(ratios) if ratios else None, "per_round_pct": ratios,
+                             "same_sign": max(sum(1 for r in ratios if r > 0), sum(1 for r in ratios if r < 0)), "n": len(ratios),
+                             "rounds_total": len(per), "excluded": excluded.get(metric, [])}
         row["vs_control"] = d
         out["%s|%s|%s|%d" % (arm, size, life, conns)] = row
     return out
 
 
 def invalid_reason(row):
-    """M1 の飽和条件（サーバ固定 CPU の最小コア busy、生成機の余力、エラー 0）を満たさない理由。満たせば None。"""
+    """M1 の飽和条件（サーバ固定 CPU の最小コア busy、生成機の余力、エラー 0）を満たさない理由。満たせば None。
+    row は 1 ラウンドの集計（aggregate の戻り値）でも、ラウンド中央値の行（summarize の値）でもよい。"""
+    server = row["server_cpu_min_core"] if "server_cpu_min_core" in row else row["server_cpu"]
+    errors = row["errors"] if "errors" in row else row["non_2xx"] + row["conn_errors"]
     why = []
-    if row["server_cpu_min_core"] is None or row["server_cpu_min_core"] < b.THR["server_cpu"]:
+    if server is None or server < b.THR["server_cpu"]:
         why.append("サーバ未飽和")
     if row["loadgen_cpu"] is None or row["loadgen_cpu"] >= b.THR["loadgen_cpu"]:
         why.append("生成機 CPU 不足")
-    if row["errors"]:
+    if errors:
         why.append("エラーあり")
     return "、".join(why) if why else None
 
@@ -133,7 +144,7 @@ def render(rounds, res, meta, conns_main):
         arm, size, life, conns = k.split("|")
         r = res[k]
         d = r["vs_control"]
-        ss = "%d/%d" % (d["cpu_us"]["same_sign"], d["cpu_us"]["n"]) if "cpu_us" in d and arm != CONTROL else "-"
+        ss = "%d/%d（全%d）" % (d["cpu_us"]["same_sign"], d["cpu_us"]["n"], d["cpu_us"]["rounds_total"]) if "cpu_us" in d and arm != CONTROL else "-"
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             SIZE_LABEL[size], LIFE_LABEL[life], conns, arm, f(r["rps"]), f(r["cpu_us"], 2),
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
@@ -154,23 +165,19 @@ def render(rounds, res, meta, conns_main):
             if not (aa and mi and je):
                 continue
 
-            def bad(arm):
-                """対照と当該腕のどちらかが無効（未飽和・生成機不足・エラー）なら理由を返す。"""
-                why = [invalid_reason(res["%s|%s|%s|%d" % (n, size, life, conns_main)]) for n in (CONTROL, arm)]
-                why = [w for w in why if w]
-                return "、".join(why) if why else None
-
-            def verdict(x, arm):
+            def verdict(x):
                 m = x["median_pct"]
-                reason = bad(arm)
-                if reason:
-                    return "参考のみ（%s）" % reason
+                if aa["n"] < MIN_VALID_ROUNDS:
+                    return "参考のみ（A/A の有効ラウンドが %d/%d）" % (aa["n"], aa["rounds_total"])
+                if x["n"] < MIN_VALID_ROUNDS:
+                    return "参考のみ（有効ラウンド %d/%d、除外: %s）" % (x["n"], x["rounds_total"], "、".join(x["excluded"]))
                 if abs(m) < max(T_PCT, abs(aa["median_pct"])):
                     return "差を検出できない"
                 same = x["same_sign"] == x["n"]
-                return ("改善" if m < 0 else "悪化") + ("（全ラウンド同符号）" if same else "（符号が割れた、断定しない）")
+                note = "" if not x["excluded"] else "、除外 %d: %s" % (len(x["excluded"]), "、".join(x["excluded"]))
+                return ("改善" if m < 0 else "悪化") + (("（有効 %d ラウンドとも同符号%s）" if same else "（符号が割れた、断定しない。有効 %d ラウンド%s）") % (x["n"], note))
             L.append("| %s | %s | %s | %s | %s | mimalloc: %s / jemalloc: %s |" % (
-                SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi, "mimalloc"), verdict(je, "jemalloc")))
+                SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi), verdict(je)))
     return "\n".join(L)
 
 

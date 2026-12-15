@@ -55,7 +55,7 @@ class Summarize(unittest.TestCase):
             self.assertAlmostEqual(res["glibcaa|small|ka|256"]["vs_control"]["cpu_us"]["median_pct"], 0.0, places=6)
             self.assertEqual(res["mimalloc|small|ka|256"]["rss_kb_max"], 10200)
             text = ac.render(rounds, res, meta, 256)
-            self.assertIn("mimalloc: 改善（全ラウンド同符号） / jemalloc: 差を検出できない", text)
+            self.assertIn("mimalloc: 改善（有効 3 ラウンドとも同符号） / jemalloc: 差を検出できない", text)
 
     def test_unsaturated_point_is_excluded_from_verdict(self):
         with tempfile.TemporaryDirectory() as d:
@@ -66,8 +66,30 @@ class Summarize(unittest.TestCase):
             res = ac.summarize(rounds, cells)
             self.assertIn("サーバ未飽和", ac.invalid_reason(res["glibc|small|ka|256"]))
             text = ac.render(rounds, res, meta, 256)
-            self.assertIn("参考のみ（サーバ未飽和", text)
+            self.assertIn("参考のみ（A/A の有効ラウンドが 0/2", text)
             self.assertNotIn("改善", text)
+
+    def test_invalid_round_pair_is_excluded_from_ratios(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2, 3, 4):
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
+            # ラウンド 4 だけ未飽和にして置き換える（全腕 busy 100 = 各コア 50%）
+            for f in Path(d).glob("*-4.*"):
+                f.unlink()
+            write_round(d, 4, {"glibc": 100, "glibcaa": 100, "mimalloc": 90, "jemalloc": 100})
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
+            self.assertEqual((mi["n"], mi["rounds_total"]), (3, 4))
+            self.assertIn("ラウンド4: サーバ未飽和", mi["excluded"][0])
+            self.assertIn("除外 1: ラウンド4", ac.render(rounds, res, meta, 256))
+            # 有効が 2 ラウンドしかなければ判定しない
+            for f in Path(d).glob("*-3.*"):
+                f.unlink()
+            write_round(d, 3, {"glibc": 100, "glibcaa": 100, "mimalloc": 90, "jemalloc": 100})
+            rounds, cells, meta = ac.collect(d)
+            text = ac.render(rounds, ac.summarize(rounds, cells), meta, 256)
+            self.assertIn("参考のみ（A/A の有効ラウンドが 2/4", text)
 
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:

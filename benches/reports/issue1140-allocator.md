@@ -5,7 +5,7 @@
 
 ## 結論（断定を避けた読み）
 
-- **効く条件は限られる**。大応答（約 3.5 KB の JSON + 追加ヘッダ 10 本、keep-alive）だけで、CPU/req は mimalloc で約 7%、jemalloc で約 9% 低く、RPS は +8〜10%、p99 は約 8〜10% 低い。6 ラウンドとも同符号で、A/A の差（-0.4%）と T（2.5%）を大きく超える
+- **効く条件は限られる**。大応答（約 3.5 KB の JSON + 追加ヘッダ 10 本、keep-alive）だけで、CPU/req は mimalloc で約 7%、jemalloc で約 9% 低く、RPS は +8〜10%、p99 は約 8〜10% 低い。有効 6 ラウンドとも同符号で、A/A の差（-0.4%）と T（2.5%）を大きく超える
 - 2 バイトの応答（keep-alive）は差を検出できない（-0.4〜+0.2%、符号も割れる）。毎回張り直す接続は mimalloc -2.5%・jemalloc -1.8% と 6/6 ラウンドで同符号だが、T = 2.5% 付近かそれ未満で、効果ありとは言わない（参考）
 - **RSS はアロケータで違う**。負荷時の最大 RSS は、mimalloc が glibc より +33〜58%（9.3 → 14.5 MiB など、絶対値は 3〜6 MiB 増）、jemalloc は +4%〜-12% で一定の向きがない。大応答で効く分のメモリを mimalloc は払っている
 - **unsafe の増分**: 実行バイナリにリンクされる依存の Rust の unsafe は mimalloc で 35 箇所、jemalloc で 133 箇所（geiger の used は 19 と 47）。さらに C 本体が mimalloc で約 4.4 万行、jemalloc で約 10.6 万行同梱され、これは Rust の unsafe 計数に入らない。バイナリサイズは +16.5%（mimalloc）・+54.8%（jemalloc）
@@ -35,17 +35,17 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 | 応答 | 接続寿命 | 接続数 | 腕 | RPS | CPU/req（µs） | CPU/req 差 | RPS 差 | p99（µs） | p99 差 | 最大 RSS（MiB） | RSS 差 | 同符号（CPU） | 飽和（最小コア%） | 生成機 CPU% | エラー | 有効 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | json_headers_kb | keep_alive | 256 | glibc | 156083 | 13.12 | - | - | 2524 | - | 9.3 | - | - | 100.0 | 17.6 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | glibcaa | 157316 | 13.02 | -0.4% | +0.4% | 2509 | -0.5% | 9.7 | +1.7% | 5/6 | 100.0 | 17.8 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | mimalloc | 169327 | 12.11 | -7.2% | +8.0% | 2309 | -7.8% | 14.5 | +57.2% | 6/6 | 100.0 | 18.8 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | jemalloc | 171819 | 11.94 | -8.9% | +10.0% | 2282 | -9.8% | 9.8 | +3.9% | 6/6 | 100.0 | 19.1 | 0 | 有効 |
+| json_headers_kb | keep_alive | 256 | glibcaa | 157316 | 13.02 | -0.4% | +0.4% | 2509 | -0.5% | 9.7 | +1.7% | 5/6（全6） | 100.0 | 17.8 | 0 | 有効 |
+| json_headers_kb | keep_alive | 256 | mimalloc | 169327 | 12.11 | -7.2% | +8.0% | 2309 | -7.8% | 14.5 | +57.2% | 6/6（全6） | 100.0 | 18.8 | 0 | 有効 |
+| json_headers_kb | keep_alive | 256 | jemalloc | 171819 | 11.94 | -8.9% | +10.0% | 2282 | -9.8% | 9.8 | +3.9% | 6/6（全6） | 100.0 | 19.1 | 0 | 有効 |
 | plaintext_small | keep_alive | 256 | glibc | 237235 | 8.57 | - | - | 1627 | - | 7.2 | - | - | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | glibcaa | 236446 | 8.61 | +0.3% | -0.2% | 1641 | +0.6% | 7.5 | +2.3% | 5/6 | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | mimalloc | 236295 | 8.59 | +0.2% | -0.4% | 1635 | +0.4% | 13.1 | +58.3% | 3/6 | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | jemalloc | 238087 | 8.55 | -0.4% | +0.4% | 1629 | +0.0% | 6.9 | -5.6% | 4/6 | 100.0 | 19.9 | 0 | 有効 |
+| plaintext_small | keep_alive | 256 | glibcaa | 236446 | 8.61 | +0.3% | -0.2% | 1641 | +0.6% | 7.5 | +2.3% | 5/6（全6） | 100.0 | 19.9 | 0 | 有効 |
+| plaintext_small | keep_alive | 256 | mimalloc | 236295 | 8.59 | +0.2% | -0.4% | 1635 | +0.4% | 13.1 | +58.3% | 3/6（全6） | 100.0 | 19.9 | 0 | 有効 |
+| plaintext_small | keep_alive | 256 | jemalloc | 238087 | 8.55 | -0.4% | +0.4% | 1629 | +0.0% | 6.9 | -5.6% | 4/6（全6） | 100.0 | 19.9 | 0 | 有効 |
 | plaintext_small | reconnect_each | 256 | glibc | 66527 | 32.97 | - | - | 2989 | - | 9.1 | - | - | 99.3 | 25.7 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | glibcaa | 66163 | 33.11 | +0.6% | -0.4% | 3013 | +0.7% | 9.0 | -0.6% | 5/6 | 99.3 | 25.6 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | mimalloc | 68916 | 32.12 | -2.5% | +3.6% | 2933 | -1.8% | 11.7 | +32.5% | 6/6 | 99.7 | 26.8 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | jemalloc | 68066 | 32.44 | -1.8% | +2.4% | 2959 | -0.9% | 7.7 | -11.8% | 6/6 | 99.6 | 26.4 | 0 | 有効 |
+| plaintext_small | reconnect_each | 256 | glibcaa | 66163 | 33.11 | +0.6% | -0.4% | 3013 | +0.7% | 9.0 | -0.6% | 5/6（全6） | 99.3 | 25.6 | 0 | 有効 |
+| plaintext_small | reconnect_each | 256 | mimalloc | 68916 | 32.12 | -2.5% | +3.6% | 2933 | -1.8% | 11.7 | +32.5% | 6/6（全6） | 99.7 | 26.8 | 0 | 有効 |
+| plaintext_small | reconnect_each | 256 | jemalloc | 68066 | 32.44 | -1.8% | +2.4% | 2959 | -0.9% | 7.7 | -11.8% | 6/6（全6） | 99.6 | 26.4 | 0 | 有効 |
 
 「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= 95%、生成機 CPU < 70%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す
 
@@ -57,20 +57,14 @@ T = 2.5%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同�
 |---|---|---|---|---|---|
 | plaintext_small | keep_alive | +0.3% | +0.2% | -0.4% | mimalloc: 差を検出できない / jemalloc: 差を検出できない |
 | plaintext_small | reconnect_each | +0.6% | -2.5% | -1.8% | mimalloc: 差を検出できない / jemalloc: 差を検出できない |
-| json_headers_kb | keep_alive | -0.4% | -7.2% | -8.9% | mimalloc: 改善（全ラウンド同符号） / jemalloc: 改善（全ラウンド同符号） |
+| json_headers_kb | keep_alive | -0.4% | -7.2% | -8.9% | mimalloc: 改善（有効 6 ラウンドとも同符号） / jemalloc: 改善（有効 6 ラウンドとも同符号） |
 
-読み方: CPU/req はサーバ VM のマシン全体（user+nice+sys+irq+softirq）を完了数で割った値。A/A の差の絶対値が最大でも 0.6%（6 ラウンドの中央値）で、実行内のノイズは T = 2.5%（#1090）より十分小さかった。
+読み方: CPU/req はサーバ VM のマシン全体（user+nice+sys+irq+softirq）を完了数で割った値。今回は 6 ラウンド x 12 点がすべて飽和条件を満たし、除外したペアは 0 件。A/A の差の絶対値が最大でも 0.6%（6 ラウンドの中央値）で、実行内のノイズは T = 2.5%（#1090）より十分小さかった。
 
 ## 依存側の unsafe 増分
 
-
 対象: benches/refs の alloc-ref（feature なしが対照）。Rust の unsafe は scripts/unsafe-triage.sh と同じ正規表現で数えたソース上の箇所数（テスト・例も含む）。
-geiger 列は cargo geiger 0.13 の used unsafe（関数・式・impl・trait・メソッドの合計）。geiger は新しい構文のファイルを解析できず過小になりうる。
-**C/C++ 本体は Rust の unsafe 計数に入らない**ため、同梱の C/C++ の行数（空行・コメント込み）を別に示す。
-区分「リンク」はバイナリに入る依存、「ビルド時」は build.rs の道具で実行バイナリには入らない。
-
-対象: benches/refs の alloc-ref（feature なしが対照）。Rust の unsafe は scripts/unsafe-triage.sh と同じ正規表現で数えたソース上の箇所数（テスト・例も含む）。
-geiger 列は cargo geiger 0.13 の used unsafe（関数・式・impl・trait・メソッドの合計）。geiger は新しい構文のファイルを解析できず過小になりうる。
+geiger 列は cargo geiger 0.13 の used unsafe（関数・式・impl・trait・メソッドの合計。geiger が報告しない build 専用の依存は「対象外」、未導入なら「未導入」）。geiger は新しい構文のファイルを解析できず過小になりうる。
 **C/C++ 本体は Rust の unsafe 計数に入らない**ため、同梱の C/C++ の行数（空行・コメント込み）を別に示す。
 区分「リンク」はバイナリに入る依存、「ビルド時」は build.rs の道具で実行バイナリには入らない。
 
