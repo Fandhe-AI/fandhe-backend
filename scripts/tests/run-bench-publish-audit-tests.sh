@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# run-bench-publish-audit-tests.sh: benches/publish-audit.sh のオフライン検査（手動実行、イシュー #1142）。
+# - 偽の秘密・内部情報は実行時に一時ディレクトリへ作る（リポジトリには置かない）
+# - 終了コード: 0 全 PASS / 1 FAIL あり
+# shellcheck disable=SC2015 # A && ok || ng は ok が失敗しない前提の判定表記
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+AUDIT="${ROOT}/benches/publish-audit.sh"
+FAIL=0
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+T="$(cd "${T}" && pwd -P)"
+ok() { echo "PASS: $1"; }
+ng() { echo "FAIL: $1"; FAIL=1; }
+EMPTY_AL="${T}/empty.tsv"
+: >"${EMPTY_AL}"
+run() { PUBLISH_AUDIT_ALLOWLIST="${EMPTY_AL}" bash "${AUDIT}" "$@"; }
+
+bash -n "${AUDIT}" && ok "構文" || ng "構文"
+
+D="${T}/run"
+mkdir -p "${D}/raw"
+printf 'clean line\n' >"${D}/raw/clean.txt"
+if run --dir "${D}" >/dev/null 2>&1; then ok "ヒットなしは 0"; else ng "ヒットなしが 0 でない"; fi
+
+# 各区分の入力（断片をつないで、このファイル自体が検出されないようにする）
+printf -- '-----BEGIN RSA PRIV''ATE KEY-----\n' >"${D}/raw/secret.txt"
+printf 'addr 10.1.2''.3 end\n' >"${D}/raw/ip.txt"
+printf 'host x.inter''nal\n' >"${D}/raw/host.txt"
+printf 'vm fandhe-bench-r1-ser''ver\n' >"${D}/raw/vm.txt"
+printf 'path /home/al''ice/x\n' >"${D}/raw/home.txt"
+printf 'mail al''ice@example.com\n' >"${D}/raw/mail.txt"
+printf 'mac 02:42:ac:11:00:02\n' >"${D}/raw/mac.txt"
+printf 'pci 0000:00:03''.0\n' >"${D}/raw/pci.txt"
+printf 'a\nline 10.9.8''.7 x\n' | gzip -c >"${D}/raw/in.txt.gz"
+OUT="$(run --dir "${D}" 2>/dev/null)"
+for want in raw/secret.txt:1:secret raw/ip.txt:1:internal-ip raw/host.txt:1:internal-host raw/vm.txt:1:internal-host \
+    raw/home.txt:1:home-path raw/mail.txt:1:email raw/mac.txt:1:mac-addr raw/pci.txt:1:pci-addr raw/in.txt.gz:2:internal-ip; do
+    if printf '%s\n' "${OUT}" | grep -qxF "${want}"; then ok "検出 ${want}"; else ng "未検出 ${want}"; fi
+done
+run --dir "${D}" >/dev/null 2>&1
+[ $? -eq 1 ] && ok "ヒットありは 1" || ng "ヒットありが 1 でない"
+
+# 値は出力しない
+if printf '%s\n' "${OUT}" | grep -qE 'alice|10\.1\.2|example\.com|02:42'; then ng "出力に値が含まれる"; else ok "出力に値を含まない"; fi
+# 許可対象外（noreply・git の ssh URL・ループバック）
+D2="${T}/ok"
+mkdir -p "${D2}"
+printf 'Co-Authored-By: x <noreply@anthropic.com>\ngit@github.com:o/r.git\n127.0.0.1 0.0.0.0 35.235.240.0\n' >"${D2}/a.txt"
+run --dir "${D2}" >/dev/null 2>&1 && ok "noreply・ssh URL・ループバック・IAP は対象外" || ng "対象外が検出された"
+
+# 許可リスト
+AL="${T}/al.tsv"
+printf 'raw/ip.txt\tinternal-ip\t検査用の理由\n' >"${AL}"
+if PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" 2>/dev/null | grep -q 'raw/ip.txt:1:internal-ip'; then ng "許可リストで除外されない"; else ok "許可リストで除外"; fi
+printf 'raw/ip.txt\tinternal-ip\t\n' >"${AL}"
+PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "理由が空の許可行は 2" || ng "理由が空の許可行を拒否しない"
+
+# symlink・不正な引数
+ln -s "${D2}/a.txt" "${D2}/link"
+run --dir "${D2}" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "symlink を含む --dir は 2" || ng "symlink を拒否しない"
+run --dir "relative/path" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "相対パスの --dir は 2" || ng "相対パスを拒否しない"
+run --bogus >/dev/null 2>&1
+[ $? -eq 2 ] && ok "未知の引数は 2" || ng "未知の引数を拒否しない"
+run >/dev/null 2>&1
+[ $? -eq 2 ] && ok "モード未指定は 2" || ng "モード未指定を拒否しない"
+
+# 追加パターン
+printf 'my-secret-project\n' >"${T}/extra.txt"
+printf 'x my-secret-project y\n' >"${D2}/b.txt"
+rm "${D2}/link"
+XOUT="$(run --dir "${D2}" --extra-pattern-file "${T}/extra.txt" 2>/dev/null)"
+printf '%s\n' "${XOUT}" | grep -qx 'b.txt:1:extra' && ok "追加パターンを検出" || ng "追加パターンを検出しない"
+
+# 追跡ファイル（許可リスト適用後はヒットなし）
+bash "${AUDIT}" --tracked >/dev/null 2>&1 && ok "--tracked はヒットなし" || ng "--tracked にヒットが残る"
+
+exit "${FAIL}"

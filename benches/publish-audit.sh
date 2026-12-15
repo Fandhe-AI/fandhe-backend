@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# publish-audit.sh: 計測の成果物を公開してよいかを調べる監査（イシュー #1142。手動実行専用）。
+# - 使い方: publish-audit.sh --tracked | --dir <絶対パス> [--extra-pattern-file <file>]
+#   --tracked: `git ls-files benches/` の全件。--dir: 生データの run ディレクトリ（symlink を含むと拒否）
+# - 検出区分: secret / internal-ip / internal-host / home-path / email / mac-addr / pci-addr
+# - 出力は `path:line:区分` のみ。一致した値は出さない（報告に秘密を再掲しない）
+# - 既知の誤検知は benches/publish-audit-allowlist.tsv（パス・区分・理由。理由が空なら拒否）で個別に除外する
+# - *.gz は展開して走査する。終了コード: 0 ヒットなし / 1 ヒットあり / 2 使い方・前提の誤り
+# shellcheck disable=SC2034 # PAT_<区分> は間接参照で使う
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ALLOWLIST="${PUBLISH_AUDIT_ALLOWLIST:-${ROOT}/benches/publish-audit-allowlist.tsv}"
+# shellcheck disable=SC1091
+source "${ROOT}/benches/lib/safe-out.sh"
+
+usage() {
+    echo "使い方: $0 --tracked | --dir <絶対パス> [--extra-pattern-file <file>]" >&2
+    exit 2
+}
+
+MODE="" DIR="" EXTRA=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tracked) MODE=tracked; shift ;;
+        --dir) [ $# -ge 2 ] || usage; MODE=dir; DIR="$2"; shift 2 ;;
+        --extra-pattern-file) [ $# -ge 2 ] || usage; EXTRA="$2"; shift 2 ;;
+        *) usage ;;
+    esac
+done
+[ -n "${MODE}" ] || usage
+
+# 区分 -> ERE。検出パターン自体が自分に一致しないよう、鍵系は断片をつなぐ
+P_PRIV='-----BEGIN [A-Z ]*PRIV''ATE KEY-----'
+CATS=(secret internal-ip internal-host home-path mac-addr pci-addr)
+PAT_secret="${P_PRIV}|\"private""_key\"|gh[ps]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|ya29\\.[A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,}"
+OCT='[0-9]{1,3}'
+PAT_internal_ip="(^|[^0-9.])(10(\\.${OCT}){3}|192\\.168(\\.${OCT}){2}|172\\.(1[6-9]|2[0-9]|3[01])(\\.${OCT}){2}|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\\.${OCT}){2}|169\\.254(\\.${OCT}){2})([^0-9]|$)"
+PAT_internal_host='[A-Za-z0-9-]\.internal([^A-Za-z0-9_-]|$)|fandhe-bench-[a-z0-9-]+-(server|client)'
+PAT_home_path='/(home|Users)/[A-Za-z0-9._-]+'
+PAT_mac_addr='([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}'
+PAT_pci_addr='(^|[^0-9A-Fa-f:])[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]([^0-9]|$)'
+PAT_email='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
+
+# allowlist: path<TAB>区分<TAB>理由。理由が空・列不足は拒否（黙った除外をしない）
+declare -a AL_KEYS=()
+if [ -f "${ALLOWLIST}" ]; then
+    n=0
+    while IFS=$'\t' read -r a_path a_cat a_reason || [ -n "${a_path}${a_cat}" ]; do
+        n=$((n + 1))
+        case "${a_path}" in "" | "#"*) continue ;; esac
+        if [ -z "${a_cat}" ] || [ -z "${a_reason// /}" ]; then
+            echo "許可リスト ${n} 行目: 区分または理由が空" >&2
+            exit 2
+        fi
+        AL_KEYS+=("${a_path}"$'\t'"${a_cat}")
+    done <"${ALLOWLIST}"
+fi
+allowed() {
+    local k="$1"$'\t'"$2" e
+    for e in ${AL_KEYS[@]+"${AL_KEYS[@]}"}; do [ "${e}" = "${k}" ] && return 0; done
+    return 1
+}
+
+EXTRA_PAT=""
+if [ -n "${EXTRA}" ]; then
+    [ -f "${EXTRA}" ] || { echo "--extra-pattern-file が無い: ${EXTRA}" >&2; exit 2; }
+    EXTRA_PAT="$(paste -sd'|' "${EXTRA}")"
+fi
+
+HITS=0
+# stream <実パス>: *.gz は展開して出す
+stream() {
+    case "$1" in
+        *.gz) gzip -dc -- "$1" 2>/dev/null ;;
+        *) cat -- "$1" ;;
+    esac
+}
+# scan_file <実パス> <表示パス>
+scan_file() {
+    local real="$1" shown="$2" cat pat line
+    for cat in "${CATS[@]}" email extra; do
+        case "${cat}" in
+            email) pat="${PAT_email}" ;;
+            extra) pat="${EXTRA_PAT}"; [ -n "${pat}" ] || continue ;;
+            *) local v="PAT_${cat//-/_}"; pat="${!v}" ;;
+        esac
+        allowed "${shown}" "${cat}" && continue
+        if [ "${cat}" = email ]; then
+            # noreply と git の ssh URL は個人情報ではない
+            while IFS= read -r line; do
+                echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
+            done < <(stream "${real}" | grep -naoE -- "${pat}" | grep -vE ':(noreply@|git@github\.com)' | cut -d: -f1 | sort -un)
+        else
+            while IFS= read -r line; do
+                echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
+            done < <(stream "${real}" | grep -naE -- "${pat}" | cut -d: -f1)
+        fi
+    done
+}
+
+if [ "${MODE}" = tracked ]; then
+    cd "${ROOT}" || exit 2
+    while IFS= read -r -d '' f; do
+        [ -f "${f}" ] && [ ! -L "${f}" ] || continue
+        scan_file "${f}" "${f}"
+    done < <(git ls-files -z benches/)
+else
+    safe_out_path "${DIR}" "--dir" || exit 2
+    [ -d "${DIR}" ] || { echo "--dir がディレクトリでない" >&2; exit 2; }
+    safe_out_tree "${DIR}" "--dir" || exit 2
+    while IFS= read -r -d '' f; do
+        scan_file "${f}" "${f#"${DIR}"/}"
+    done < <(find "${DIR}" -type f -print0 | sort -z)
+fi
+
+if [ "${HITS}" -gt 0 ]; then
+    echo "監査: ${HITS} 件のヒット（値は出力しない）" >&2
+    exit 1
+fi
+echo "監査: ヒットなし" >&2
+exit 0

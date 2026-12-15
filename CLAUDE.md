@@ -1101,6 +1101,10 @@ fandhe-backend/
 │   │                                    # `RequestGate` と生ソケット閉ループ負荷クライアントを含む）
 │   │                                    # は公開クレートへ影響しない。負荷は loopback のみ。
 │   │                                    # セルフテストは `scripts/tests/run-bench-reject-tests.sh`
+│   ├── publish-audit.sh                # 計測成果物の公開前監査（イシュー #1142）。秘密・内部 IP・
+│   │                                    # 内部ホスト名・ホームのパス・メール・MAC/PCI を検出し、値は出さず
+│   │                                    # `path:line:区分` のみ出す（許可リストは理由必須）。再現手順は
+│   │                                    # `benches/README.md`「再現手順と公開物」節
 │   ├── bench-http.sh / bench-rss.sh / bench-footprint.sh  # RPS・負荷時 RSS・起動時間/バイナリサイズ計測。
 │                                        # `bench-http.sh` は `CPU_PROBE=1`（イシュー #613、
 │                                        # opt-in・既定 OFF）で `lib/cpu-probe.sh` 経由の
