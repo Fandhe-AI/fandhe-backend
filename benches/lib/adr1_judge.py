@@ -113,8 +113,9 @@ def preflight_from_logs(run_dir):
         c, s = bl.parse_log(cp), bl.parse_log(sp)
         sm = [m for m in s["META"] if m.get("kind") == "server"]
         cm = [m for m in c["META"] if m.get("kind") == "client"]
-        if len(sm) != 1 or len(cm) != 1:
-            raise InputFail("server META・client META がそれぞれちょうど 1 件必要")
+        done = [m for m in c["META"] if m.get("kind") == "client_done"]
+        if len(sm) != 1 or len(cm) != 1 or len(done) != 1:
+            raise InputFail("%s: server META・client META・client_done がそれぞれちょうど 1 件必要（未完了のスイープか）" % cp.name)
         cmetas.append(cm[0])
         smetas.append(sm[0])
         pinned = ["cpu%d" % x for x in bl.parse_cpus(sm[0]["cpus"])]

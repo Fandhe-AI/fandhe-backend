@@ -221,6 +221,24 @@ class Judge(unittest.TestCase):
         self.assertEqual(j.main(["judge", "--sweep", "a", "--run-dir", str(self.d), "--out", str(self.d / "o.json"), "--cells", "bogus"]), 4)
 
 
+class SweepLogs(unittest.TestCase):
+    def test_incomplete_sweep_logs_are_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            write_slice(t, specs_for("small-ka", n=2))
+            cl = Path(t) / "client-1.out"
+            cl.write_text("\n".join(l for l in cl.read_text().splitlines() if "client_done" not in l) + "\n")
+            with self.assertRaises(j.InputFail):
+                j.preflight_from_logs(t)
+
+    def test_complete_logs_without_sweep_points_are_missing_not_saturated(self):
+        with tempfile.TemporaryDirectory() as t:
+            write_slice(t, specs_for("small-ka", n=2))
+            pre, raws, meta = j.preflight_from_logs(t)
+            self.assertEqual(pre[("fandhe", "small-ka")]["status"], "missing")
+            self.assertEqual(meta["server_cpus"], ["1,2"])
+            self.assertEqual(len(raws), 2)
+
+
 class Preflight(unittest.TestCase):
     def test_statuses(self):
         pre = j.preflight(sweep_doc(unsat={("actix", "large-rc")}, missing={("fandhe", "small-rc")}))

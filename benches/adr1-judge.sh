@@ -91,13 +91,14 @@ cmd_run() {
     [[ "${id}" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die_usage "run: run-id が不正"
     case "${out}" in "" | *..*) die_usage "run: --out-dir が不正（空または .. を含む）" ;; /*) ;; *) die_usage "run: --out-dir は絶対パス" ;; esac
     local c
+    [ -n "${cells//[[:space:]]/}" ] || die_usage "run: --cells が空"
     for c in ${cells}; do
         case "${c}" in small-ka | large-ka | small-rc | large-rc) ;; *) die_usage "run: 未知のセル ${c}" ;; esac
     done
     local runsh="${BENCH_DIR}/infra/run.sh" base="${BENCH_INFRA_OUT_BASE:-${BENCH_DIR}/out/infra}"
     local plan=(
         "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
-        "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions" "judge -> ${out}/adr1-judge.json")
+        "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
     if [ "${dry}" = 1 ]; then
         printf '計画: %s\n' "${plan[@]}"
         return 0
@@ -121,7 +122,7 @@ cmd_run() {
             [ "${rc}" -ne 3 ] && break
             sleep 20
         done
-        [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- 'tail -30 ~/detached/build/out.log' || true; die_usage "ビルドが失敗した"; }
+        [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- bash -lc 'tail -30 "$HOME/detached/build/out.log"' || true; die_usage "ビルドが失敗した"; }
         bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
     fi
     bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' >"${ref}.tmp"
@@ -136,15 +137,14 @@ cmd_run() {
         cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
         slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log" || die_usage "スイープのログが完了していない"
     fi
-    local k=0
+    # セッションの回収ファイル名はセル名（--resume で --cells の順序・対象を変えても別セルと取り違えない）
     for c in ${cells}; do
-        k=$((k + 1))
-        ! slice_done "${out}/sessions/client-${k}.out" "${out}/sessions/server-${k}.log" || continue
+        ! slice_done "${out}/sessions/client-${c}.out" "${out}/sessions/server-${c}.log" || continue
         BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
-            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}"
-        cp "${base}/${id}/client.out" "${out}/sessions/client-${k}.out"
-        cp "${base}/${id}/server.log" "${out}/sessions/server-${k}.log"
-        slice_done "${out}/sessions/client-${k}.out" "${out}/sessions/server-${k}.log" || die_usage "セル ${c} のログが完了していない"
+            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}" --sessions "${SESSIONS}"
+        cp "${base}/${id}/client.out" "${out}/sessions/client-${c}.out"
+        cp "${base}/${id}/server.log" "${out}/sessions/server-${c}.log"
+        slice_done "${out}/sessions/client-${c}.out" "${out}/sessions/server-${c}.log" || die_usage "セル ${c} のログが完了していない"
     done
     cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
     cmd_judge --sweep-dir "${out}/sweep" --run-dir "${out}/sessions" --build-info "${ref}" --out "${out}/adr1-judge.json" --cells "${cells}"
