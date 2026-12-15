@@ -1,0 +1,3929 @@
+{
+ "m1p_unsaturated_reference": [
+  {
+   "impl": "axum",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 26427,
+   "achieved_rate_rps": 26404.79,
+   "p50_us": 739.55,
+   "p99_us": 1534.22,
+   "reference_rps": 52855.05,
+   "reference_case": "m1-axum-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "axum",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 36998,
+   "achieved_rate_rps": 36988.39,
+   "p50_us": 946.2,
+   "p99_us": 8215.24,
+   "reference_rps": 52855.05,
+   "reference_case": "m1-axum-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "axum",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 47569,
+   "achieved_rate_rps": 47559.37,
+   "p50_us": 1523.56,
+   "p99_us": 13717.33,
+   "reference_rps": 52855.05,
+   "reference_case": "m1-axum-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "axum",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 20834,
+   "achieved_rate_rps": 20827.09,
+   "p50_us": 682.73,
+   "p99_us": 1387.25,
+   "reference_rps": 41668.96,
+   "reference_case": "m1-axum-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "axum",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 29168,
+   "achieved_rate_rps": 29146.8,
+   "p50_us": 934.35,
+   "p99_us": 5831.49,
+   "reference_rps": 41668.96,
+   "reference_case": "m1-axum-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "axum",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 37502,
+   "achieved_rate_rps": 37495.02,
+   "p50_us": 1012.13,
+   "p99_us": 9841.77,
+   "reference_rps": 41668.96,
+   "reference_case": "m1-axum-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 31548,
+   "achieved_rate_rps": 31537.44,
+   "p50_us": 730.15,
+   "p99_us": 1531.88,
+   "reference_rps": 63096.29,
+   "reference_case": "m1-hyper-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 44167,
+   "achieved_rate_rps": 44156.57,
+   "p50_us": 954.02,
+   "p99_us": 3912.16,
+   "reference_rps": 63096.29,
+   "reference_case": "m1-hyper-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "small",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 56786,
+   "achieved_rate_rps": 56721.11,
+   "p50_us": 1552.78,
+   "p99_us": 66115.09,
+   "reference_rps": 63096.29,
+   "reference_case": "m1-hyper-small-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.5,
+   "target_rate_rps": 28299,
+   "achieved_rate_rps": 28271.93,
+   "p50_us": 755.51,
+   "p99_us": 1502.84,
+   "reference_rps": 56598.45,
+   "reference_case": "m1-hyper-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.7,
+   "target_rate_rps": 39618,
+   "achieved_rate_rps": 39608.18,
+   "p50_us": 951.25,
+   "p99_us": 2894.31,
+   "reference_rps": 56598.45,
+   "reference_case": "m1-hyper-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  },
+  {
+   "impl": "hyper",
+   "size": "large",
+   "life": "rc",
+   "load_fraction": 0.9,
+   "target_rate_rps": 50938,
+   "achieved_rate_rps": 50925.29,
+   "p50_us": 1156.76,
+   "p99_us": 13332.09,
+   "reference_rps": 56598.45,
+   "reference_case": "m1-hyper-large-rc",
+   "reference_saturated": false,
+   "non_2xx": 0,
+   "conn_errors": 0
+  }
+ ],
+ "parity": {
+  "fandhe": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 200,
+    "headers": [
+     "cache-control",
+     "connection",
+     "content-length",
+     "content-security-policy",
+     "content-type",
+     "etag",
+     "permissions-policy",
+     "referrer-policy",
+     "strict-transport-security",
+     "vary",
+     "x-content-type-options",
+     "x-frame-options",
+     "x-request-id"
+    ],
+    "has_date": true,
+    "content_type": "application/json",
+    "content_length": "3478",
+    "body_sha256": "808f08106cc533bc37edcfd1d48fed9dd9d0f27ac132691b9ecb15431cc4ac0f",
+    "body_bytes": 3478
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "axum": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length",
+     "content-type"
+    ],
+    "has_date": true,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 200,
+    "headers": [
+     "cache-control",
+     "connection",
+     "content-length",
+     "content-security-policy",
+     "content-type",
+     "etag",
+     "permissions-policy",
+     "referrer-policy",
+     "strict-transport-security",
+     "vary",
+     "x-content-type-options",
+     "x-frame-options",
+     "x-request-id"
+    ],
+    "has_date": true,
+    "content_type": "application/json",
+    "content_length": "3478",
+    "body_sha256": "808f08106cc533bc37edcfd1d48fed9dd9d0f27ac132691b9ecb15431cc4ac0f",
+    "body_bytes": 3478
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "hyper": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 200,
+    "headers": [
+     "cache-control",
+     "connection",
+     "content-length",
+     "content-security-policy",
+     "content-type",
+     "etag",
+     "permissions-policy",
+     "referrer-policy",
+     "strict-transport-security",
+     "vary",
+     "x-content-type-options",
+     "x-frame-options",
+     "x-request-id"
+    ],
+    "has_date": true,
+    "content_type": "application/json",
+    "content_length": "3478",
+    "body_sha256": "808f08106cc533bc37edcfd1d48fed9dd9d0f27ac132691b9ecb15431cc4ac0f",
+    "body_bytes": 3478
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "actix": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length",
+     "content-type"
+    ],
+    "has_date": true,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 200,
+    "headers": [
+     "cache-control",
+     "connection",
+     "content-length",
+     "content-security-policy",
+     "content-type",
+     "etag",
+     "permissions-policy",
+     "referrer-policy",
+     "strict-transport-security",
+     "vary",
+     "x-content-type-options",
+     "x-frame-options",
+     "x-request-id"
+    ],
+    "has_date": true,
+    "content_type": "application/json",
+    "content_length": "3478",
+    "body_sha256": "808f08106cc533bc37edcfd1d48fed9dd9d0f27ac132691b9ecb15431cc4ac0f",
+    "body_bytes": 3478
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  }
+ },
+ "ext": {
+  "m1-fandhe-small-ka": {
+   "cpu_pinned_us_per_req": 8.08,
+   "cpu_machine_us_per_req_reference": 8.25,
+   "proc_split": {
+    "user_us_per_req": 2.666353293883858,
+    "sys_us_per_req": 5.401108608279023
+   },
+   "rss_kb_max": 5524,
+   "perf": {
+    "tag": "fandhe-small-ka",
+    "samples": 15829,
+    "kernel_pct": 63.98,
+    "user_pct": 36.02,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 63.98,
+      "samples": 10127
+     },
+     {
+      "dso": "core-bench",
+      "pct": 23.98,
+      "samples": 3796
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 5.55,
+      "samples": 878
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.58,
+      "samples": 567
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.85,
+      "samples": 451
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 7
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.02,
+      "samples": 3
+     }
+    ],
+    "top": [
+     {
+      "pct": 12.07,
+      "dso": "core-bench",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 9.67,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 2.2,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.17,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 2.12,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 1.81,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     },
+     {
+      "pct": 1.68,
+      "dso": "core-bench",
+      "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+     },
+     {
+      "pct": 1.62,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.54,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__alloc_skb"
+     }
+    ],
+    "impl": "fandhe"
+   },
+   "sweep_cpu_us": [
+    8.41,
+    8.25,
+    8.32,
+    8.41
+   ]
+  },
+  "m1-fandhe-small-rc": {
+   "cpu_pinned_us_per_req": 29.21,
+   "cpu_machine_us_per_req_reference": 32.26,
+   "proc_split": {
+    "user_us_per_req": 7.937279547039018,
+    "sys_us_per_req": 20.952711062344935
+   },
+   "rss_kb_max": 14192,
+   "perf": {
+    "tag": "fandhe-small-rc",
+    "samples": 15373,
+    "kernel_pct": 69.47,
+    "user_pct": 30.53,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 69.47,
+      "samples": 10679
+     },
+     {
+      "dso": "core-bench",
+      "pct": 17.34,
+      "samples": 2666
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 8.65,
+      "samples": 1329
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.53,
+      "samples": 542
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.95,
+      "samples": 146
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.05,
+      "samples": 7
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 4
+     }
+    ],
+    "top": [
+     {
+      "pct": 8.01,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 4.83,
+      "dso": "core-bench",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.87,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.55,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.89,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.75,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     },
+     {
+      "pct": 1.65,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__fget_files"
+     },
+     {
+      "pct": 1.6,
+      "dso": "core-bench",
+      "sym": "<fandhe_backend_core::server::BoundServer>::run_loop::<<fandhe_backend_core::server::BoundServer>::run_until<core::future::pending::Pending<()>>::{closure#0}::{closure#0}::{closure#0}>::{closure#0}"
+     }
+    ],
+    "impl": "fandhe"
+   },
+   "sweep_cpu_us": [
+    32.26,
+    32.25,
+    32.29,
+    32.35
+   ]
+  },
+  "m1-fandhe-large-ka": {
+   "cpu_pinned_us_per_req": 12.42,
+   "cpu_machine_us_per_req_reference": 12.82,
+   "proc_split": {
+    "user_us_per_req": 5.8963171342893785,
+    "sys_us_per_req": 6.4886412299714165
+   },
+   "rss_kb_max": 7772,
+   "perf": {
+    "tag": "fandhe-large-ka",
+    "samples": 15728,
+    "kernel_pct": 49.3,
+    "user_pct": 50.7,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 49.3,
+      "samples": 7754
+     },
+     {
+      "dso": "core-bench",
+      "pct": 26.52,
+      "samples": 4171
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 19.17,
+      "samples": 3015
+     },
+     {
+      "dso": "[gve]",
+      "pct": 2.99,
+      "samples": 470
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 1.91,
+      "samples": 300
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.06,
+      "samples": 10
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.05,
+      "samples": 8
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.1,
+      "dso": "core-bench",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 8.86,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 8.02,
+      "dso": "core-bench",
+      "sym": "<core_bench::BenchHandler as fandhe_backend_core::server::Handler>::handle"
+     },
+     {
+      "pct": 3.64,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 2.28,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.63,
+      "dso": "[kernel.kallsyms]",
+      "sym": "kernel_init_pages"
+     }
+    ],
+    "impl": "fandhe"
+   },
+   "sweep_cpu_us": [
+    12.82,
+    12.53,
+    12.57,
+    12.62
+   ]
+  },
+  "m1-fandhe-large-rc": {
+   "cpu_pinned_us_per_req": 33.51,
+   "cpu_machine_us_per_req_reference": 36.73,
+   "proc_split": {
+    "user_us_per_req": 11.12940646868771,
+    "sys_us_per_req": 22.063560192310725
+   },
+   "rss_kb_max": 14192,
+   "perf": {
+    "tag": "fandhe-large-rc",
+    "samples": 15443,
+    "kernel_pct": 63.68,
+    "user_pct": 36.32,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 63.68,
+      "samples": 9834
+     },
+     {
+      "dso": "core-bench",
+      "pct": 18.38,
+      "samples": 2838
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 13.81,
+      "samples": 2133
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.22,
+      "samples": 497
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.84,
+      "samples": 130
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.04,
+      "samples": 6
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 5
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.75,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.94,
+      "dso": "core-bench",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.34,
+      "dso": "core-bench",
+      "sym": "<core_bench::BenchHandler as fandhe_backend_core::server::Handler>::handle"
+     },
+     {
+      "pct": 2.33,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.31,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.96,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.64,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     },
+     {
+      "pct": 1.6,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     }
+    ],
+    "impl": "fandhe"
+   },
+   "sweep_cpu_us": [
+    36.73,
+    36.4,
+    36.56,
+    36.33
+   ]
+  },
+  "m1-axum-small-ka": {
+   "cpu_pinned_us_per_req": 9.54,
+   "cpu_machine_us_per_req_reference": 9.66,
+   "proc_split": {
+    "user_us_per_req": 4.202256642952568,
+    "sys_us_per_req": 5.347389887796053
+   },
+   "rss_kb_max": 8260,
+   "perf": {
+    "tag": "axum-small-ka",
+    "samples": 15688,
+    "kernel_pct": 53.2,
+    "user_pct": 46.8,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 53.2,
+      "samples": 8346
+     },
+     {
+      "dso": "axum-ref",
+      "pct": 29.98,
+      "samples": 4703
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 13.2,
+      "samples": 2071
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.1,
+      "samples": 487
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.44,
+      "samples": 69
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.04,
+      "samples": 7
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 5
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.03,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.74,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write"
+     },
+     {
+      "pct": 2.82,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+     },
+     {
+      "pct": 2.59,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 2.22,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+     },
+     {
+      "pct": 1.96,
+      "dso": "libc.so.6",
+      "sym": "cfree"
+     },
+     {
+      "pct": 1.81,
+      "dso": "axum-ref",
+      "sym": "<hyper_util::server::conn::auto::UpgradeableConnection<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper_util::rt::tokio::TokioExecutor> as core::future::future::Future>::poll"
+     },
+     {
+      "pct": 1.77,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.68,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     }
+    ],
+    "impl": "axum"
+   },
+   "sweep_cpu_us": [
+    9.84,
+    9.66,
+    9.89,
+    9.88
+   ]
+  },
+  "m1-axum-small-rc": {
+   "cpu_pinned_us_per_req": 34.95,
+   "cpu_machine_us_per_req_reference": 37.78,
+   "proc_split": {
+    "user_us_per_req": 12.681275281213715,
+    "sys_us_per_req": 21.955023833254046
+   },
+   "rss_kb_max": 22064,
+   "perf": {
+    "tag": "axum-small-rc",
+    "samples": 14373,
+    "kernel_pct": 61.63,
+    "user_pct": 38.37,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 61.63,
+      "samples": 8858
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 18.07,
+      "samples": 2597
+     },
+     {
+      "dso": "axum-ref",
+      "pct": 17.43,
+      "samples": 2505
+     },
+     {
+      "dso": "[gve]",
+      "pct": 2.66,
+      "samples": 383
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.17,
+      "samples": 25
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.02,
+      "samples": 3
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.01,
+      "samples": 2
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.13,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.91,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.17,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 2.14,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.13,
+      "dso": "[kernel.kallsyms]",
+      "sym": "finish_task_switch.isra.0"
+     },
+     {
+      "pct": 2.08,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.59,
+      "dso": "axum-ref",
+      "sym": "<axum::serve::Serve<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>>::run::{closure#0}"
+     },
+     {
+      "pct": 1.5,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "axum"
+   },
+   "sweep_cpu_us": [
+    37.79,
+    37.78,
+    37.85,
+    37.77
+   ]
+  },
+  "m1-axum-large-ka": {
+   "cpu_pinned_us_per_req": 14.35,
+   "cpu_machine_us_per_req_reference": 14.55,
+   "proc_split": {
+    "user_us_per_req": 7.21196133443976,
+    "sys_us_per_req": 7.202570759785542
+   },
+   "rss_kb_max": 20080,
+   "perf": {
+    "tag": "axum-large-ka",
+    "samples": 15057,
+    "kernel_pct": 48.32,
+    "user_pct": 51.68,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 48.32,
+      "samples": 7276
+     },
+     {
+      "dso": "axum-ref",
+      "pct": 31.05,
+      "samples": 4675
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 17.46,
+      "samples": 2629
+     },
+     {
+      "dso": "[gve]",
+      "pct": 2.68,
+      "samples": 404
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.39,
+      "samples": 58
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.05,
+      "samples": 8
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.05,
+      "samples": 7
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.13,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 2.72,
+      "dso": "axum-ref",
+      "sym": "<axum_ref::large as axum::handler::Handler<((),), ()>>::call::{closure#0}"
+     },
+     {
+      "pct": 2.69,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.51,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write"
+     },
+     {
+      "pct": 2.31,
+      "dso": "axum-ref",
+      "sym": "<http::header::map::HeaderMap>::insert::<http::header::name::HeaderName>"
+     },
+     {
+      "pct": 2.3,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+     },
+     {
+      "pct": 2.15,
+      "dso": "[kernel.kallsyms]",
+      "sym": "finish_task_switch.isra.0"
+     },
+     {
+      "pct": 2.12,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 1.89,
+      "dso": "axum-ref",
+      "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+     },
+     {
+      "pct": 1.79,
+      "dso": "libc.so.6",
+      "sym": "realloc"
+     },
+     {
+      "pct": 1.72,
+      "dso": "libc.so.6",
+      "sym": "cfree"
+     },
+     {
+      "pct": 1.69,
+      "dso": "axum-ref",
+      "sym": "<http::header::map::HeaderMap>::try_insert_phase_two"
+     }
+    ],
+    "impl": "axum"
+   },
+   "sweep_cpu_us": [
+    14.55,
+    14.56,
+    14.42,
+    14.45
+   ]
+  },
+  "m1-axum-large-rc": {
+   "cpu_pinned_us_per_req": 41.97,
+   "cpu_machine_us_per_req_reference": 45.01,
+   "proc_split": {
+    "user_us_per_req": 17.22999733019992,
+    "sys_us_per_req": 24.594707918655157
+   },
+   "rss_kb_max": 22064,
+   "perf": {
+    "tag": "axum-large-rc",
+    "samples": 13470,
+    "kernel_pct": 57.19,
+    "user_pct": 42.81,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 57.19,
+      "samples": 7703
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 21.8,
+      "samples": 2936
+     },
+     {
+      "dso": "axum-ref",
+      "pct": 18.37,
+      "samples": 2474
+     },
+     {
+      "dso": "[gve]",
+      "pct": 2.48,
+      "samples": 334
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.12,
+      "samples": 16
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.03,
+      "samples": 4
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.02,
+      "samples": 3
+     }
+    ],
+    "top": [
+     {
+      "pct": 5.87,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 5.58,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.7,
+      "dso": "[kernel.kallsyms]",
+      "sym": "finish_task_switch.isra.0"
+     },
+     {
+      "pct": 2.45,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 2.03,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 1.98,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     }
+    ],
+    "impl": "axum"
+   },
+   "sweep_cpu_us": [
+    45.01,
+    45.77,
+    45.57,
+    45.67
+   ]
+  },
+  "m1-hyper-small-ka": {
+   "cpu_pinned_us_per_req": 8.37,
+   "cpu_machine_us_per_req_reference": 8.47,
+   "proc_split": {
+    "user_us_per_req": 2.584860514238633,
+    "sys_us_per_req": 5.772326547134125
+   },
+   "rss_kb_max": 5696,
+   "perf": {
+    "tag": "hyper-small-ka",
+    "samples": 15685,
+    "kernel_pct": 64.35,
+    "user_pct": 35.65,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 64.35,
+      "samples": 10093
+     },
+     {
+      "dso": "hyper-ref",
+      "pct": 22.08,
+      "samples": 3464
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 9.37,
+      "samples": 1470
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.54,
+      "samples": 555
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.56,
+      "samples": 88
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.06,
+      "samples": 9
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.04,
+      "samples": 6
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.08,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 2.12,
+      "dso": "hyper-ref",
+      "sym": "hyper_ref::serve::{closure#0}::{closure#0}"
+     },
+     {
+      "pct": 2.09,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 2.07,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 1.94,
+      "dso": "hyper-ref",
+      "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+     },
+     {
+      "pct": 1.91,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 1.72,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.65,
+      "dso": "hyper-ref",
+      "sym": "<hyper::proto::h1::io::Buffered<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>::poll_flush"
+     },
+     {
+      "pct": 1.6,
+      "dso": "hyper-ref",
+      "sym": "<hyper::proto::h1::conn::Conn<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+     },
+     {
+      "pct": 1.56,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "hyper"
+   },
+   "sweep_cpu_us": [
+    8.7,
+    8.47,
+    8.46,
+    8.43
+   ]
+  },
+  "m1-hyper-small-rc": {
+   "cpu_pinned_us_per_req": 27.82,
+   "cpu_machine_us_per_req_reference": 30.79,
+   "proc_split": {
+    "user_us_per_req": 6.537683353622949,
+    "sys_us_per_req": 20.59297732326299
+   },
+   "rss_kb_max": 13900,
+   "perf": {
+    "tag": "hyper-small-rc",
+    "samples": 13469,
+    "kernel_pct": 72.57,
+    "user_pct": 27.43,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 72.57,
+      "samples": 9775
+     },
+     {
+      "dso": "hyper-ref",
+      "pct": 13.18,
+      "samples": 1775
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 10.13,
+      "samples": 1364
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.73,
+      "samples": 503
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.32,
+      "samples": 43
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 6
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.02,
+      "samples": 3
+     }
+    ],
+    "top": [
+     {
+      "pct": 8.11,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.73,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 3.1,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.26,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.83,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "hyper"
+   },
+   "sweep_cpu_us": [
+    31.08,
+    30.79,
+    30.95,
+    31.1
+   ]
+  },
+  "m1-hyper-large-ka": {
+   "cpu_pinned_us_per_req": 11.2,
+   "cpu_machine_us_per_req_reference": 11.48,
+   "proc_split": {
+    "user_us_per_req": 4.461506660114978,
+    "sys_us_per_req": 6.637358865736647
+   },
+   "rss_kb_max": 13384,
+   "perf": {
+    "tag": "hyper-large-ka",
+    "samples": 15665,
+    "kernel_pct": 57.42,
+    "user_pct": 42.58,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 57.42,
+      "samples": 8995
+     },
+     {
+      "dso": "hyper-ref",
+      "pct": 26.52,
+      "samples": 4155
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 12.22,
+      "samples": 1914
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.43,
+      "samples": 538
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.32,
+      "samples": 50
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 7
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.04,
+      "samples": 6
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.13,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.47,
+      "dso": "hyper-ref",
+      "sym": "<hyper::proto::h1::conn::Conn<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+     },
+     {
+      "pct": 2.79,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.56,
+      "dso": "hyper-ref",
+      "sym": "hyper_ref::handle::{closure#0}"
+     },
+     {
+      "pct": 2.29,
+      "dso": "hyper-ref",
+      "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+     },
+     {
+      "pct": 2.16,
+      "dso": "hyper-ref",
+      "sym": "<http::header::map::HeaderMap>::try_insert2::<http::header::name::HeaderName>"
+     },
+     {
+      "pct": 1.86,
+      "dso": "[kernel.kallsyms]",
+      "sym": "kernel_init_pages"
+     },
+     {
+      "pct": 1.83,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 1.6,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_copy_from_iter"
+     },
+     {
+      "pct": 1.57,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     }
+    ],
+    "impl": "hyper"
+   },
+   "sweep_cpu_us": [
+    11.78,
+    11.48,
+    11.58,
+    11.84
+   ]
+  },
+  "m1-hyper-large-rc": {
+   "cpu_pinned_us_per_req": 31.55,
+   "cpu_machine_us_per_req_reference": 34.85,
+   "proc_split": {
+    "user_us_per_req": 8.62551010944768,
+    "sys_us_per_req": 22.52216528578005
+   },
+   "rss_kb_max": 13904,
+   "perf": {
+    "tag": "hyper-large-rc",
+    "samples": 13827,
+    "kernel_pct": 69.13,
+    "user_pct": 30.87,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 69.13,
+      "samples": 9559
+     },
+     {
+      "dso": "hyper-ref",
+      "pct": 15.04,
+      "samples": 2079
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 12.2,
+      "samples": 1687
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.27,
+      "samples": 452
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.31,
+      "samples": 43
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.04,
+      "samples": 6
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.01,
+      "samples": 1
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.8,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 4.05,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.46,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 1.84,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     },
+     {
+      "pct": 1.63,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     }
+    ],
+    "impl": "hyper"
+   },
+   "sweep_cpu_us": [
+    34.94,
+    34.85,
+    34.96,
+    35.04
+   ]
+  },
+  "m1-actix-small-ka": {
+   "cpu_pinned_us_per_req": 7.8,
+   "cpu_machine_us_per_req_reference": 7.93,
+   "proc_split": {
+    "user_us_per_req": 2.768286505036993,
+    "sys_us_per_req": 5.085528420437347
+   },
+   "rss_kb_max": 6732,
+   "perf": {
+    "tag": "actix-small-ka",
+    "samples": 15986,
+    "kernel_pct": 61.57,
+    "user_pct": 38.43,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 61.57,
+      "samples": 9842
+     },
+     {
+      "dso": "actix-ref",
+      "pct": 26.91,
+      "samples": 4302
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 7.54,
+      "samples": 1206
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.83,
+      "samples": 613
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.09,
+      "samples": 14
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.06,
+      "samples": 9
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.8,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 2.25,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.2,
+      "dso": "actix-ref",
+      "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::decoder::Decoder>::decode"
+     },
+     {
+      "pct": 2.18,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.54,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "actix"
+   },
+   "sweep_cpu_us": [
+    7.93,
+    8.15,
+    8.29,
+    8.35
+   ]
+  },
+  "m1-actix-small-rc": {
+   "cpu_pinned_us_per_req": 29.6,
+   "cpu_machine_us_per_req_reference": 32.7,
+   "proc_split": {
+    "user_us_per_req": 7.196503979001116,
+    "sys_us_per_req": 22.091879269957673
+   },
+   "rss_kb_max": 12588,
+   "perf": {
+    "tag": "actix-small-rc",
+    "samples": 15124,
+    "kernel_pct": 71.36,
+    "user_pct": 28.64,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 71.36,
+      "samples": 10793
+     },
+     {
+      "dso": "actix-ref",
+      "pct": 14.95,
+      "samples": 2261
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 10.13,
+      "samples": 1532
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.46,
+      "samples": 524
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.07,
+      "samples": 10
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.03,
+      "samples": 4
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.81,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.25,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 3.19,
+      "dso": "[kernel.kallsyms]",
+      "sym": "finish_task_switch.isra.0"
+     },
+     {
+      "pct": 2.77,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.27,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.77,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "actix"
+   },
+   "sweep_cpu_us": [
+    32.85,
+    32.7,
+    32.97,
+    33.01
+   ]
+  },
+  "m1-actix-large-ka": {
+   "cpu_pinned_us_per_req": 11.5,
+   "cpu_machine_us_per_req_reference": 11.74,
+   "proc_split": {
+    "user_us_per_req": 5.125135297253628,
+    "sys_us_per_req": 6.570284964339281
+   },
+   "rss_kb_max": 12780,
+   "perf": {
+    "tag": "actix-large-ka",
+    "samples": 15986,
+    "kernel_pct": 53.88,
+    "user_pct": 46.12,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 53.88,
+      "samples": 8613
+     },
+     {
+      "dso": "actix-ref",
+      "pct": 30.18,
+      "samples": 4824
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 12.16,
+      "samples": 1944
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.71,
+      "samples": 593
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 7
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.03,
+      "samples": 5
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.52,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.22,
+      "dso": "actix-ref",
+      "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::encoder::Encoder<actix_http::h1::Message<(actix_http::responses::response::Response<()>, actix_http::body::size::BodySize)>>>::encode"
+     },
+     {
+      "pct": 2.92,
+      "dso": "actix-ref",
+      "sym": "actix_web::handler::handler_service::<actix_ref::large, ()>::{closure#0}::{closure#0}"
+     },
+     {
+      "pct": 2.75,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.43,
+      "dso": "actix-ref",
+      "sym": "<actix_http::header::map::HeaderMap>::insert"
+     },
+     {
+      "pct": 1.94,
+      "dso": "[kernel.kallsyms]",
+      "sym": "kernel_init_pages"
+     },
+     {
+      "pct": 1.7,
+      "dso": "libc.so.6",
+      "sym": "malloc"
+     },
+     {
+      "pct": 1.61,
+      "dso": "actix-ref",
+      "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::decoder::Decoder>::decode"
+     },
+     {
+      "pct": 1.56,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     }
+    ],
+    "impl": "actix"
+   },
+   "sweep_cpu_us": [
+    12.16,
+    11.74,
+    11.82,
+    11.97
+   ]
+  },
+  "m1-actix-large-rc": {
+   "cpu_pinned_us_per_req": 32.85,
+   "cpu_machine_us_per_req_reference": 36.24,
+   "proc_split": {
+    "user_us_per_req": 9.577130790372234,
+    "sys_us_per_req": 22.888130293952884
+   },
+   "rss_kb_max": 12796,
+   "perf": {
+    "tag": "actix-large-rc",
+    "samples": 14660,
+    "kernel_pct": 66.75,
+    "user_pct": 33.25,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 66.75,
+      "samples": 9785
+     },
+     {
+      "dso": "actix-ref",
+      "pct": 17.75,
+      "samples": 2602
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 12.11,
+      "samples": 1775
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.29,
+      "samples": 482
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 0.08,
+      "samples": 11
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 5
+     }
+    ],
+    "top": [
+     {
+      "pct": 7.86,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.38,
+      "dso": "[kernel.kallsyms]",
+      "sym": "finish_task_switch.isra.0"
+     },
+     {
+      "pct": 2.47,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 2.27,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.14,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.64,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "actix"
+   },
+   "sweep_cpu_us": [
+    36.24,
+    36.14,
+    36.7,
+    36.57
+   ]
+  },
+  "m1p-fandhe-small-ka-f50": {
+   "reference_rps": 245136.15,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-small-ka-f70": {
+   "reference_rps": 245136.15,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-small-ka-f90": {
+   "reference_rps": 245136.15,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-small-rc-f50": {
+   "reference_rps": 66877.06,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-small-rc-f70": {
+   "reference_rps": 66877.06,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-small-rc-f90": {
+   "reference_rps": 66877.06,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-ka-f50": {
+   "reference_rps": 159042.94,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-ka-f70": {
+   "reference_rps": 159042.94,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-ka-f90": {
+   "reference_rps": 159042.94,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-rc-f50": {
+   "reference_rps": 58388.21,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-rc-f70": {
+   "reference_rps": 58388.21,
+   "reference_saturated": true
+  },
+  "m1p-fandhe-large-rc-f90": {
+   "reference_rps": 58388.21,
+   "reference_saturated": true
+  },
+  "m1p-axum-small-ka-f50": {
+   "reference_rps": 207162.78,
+   "reference_saturated": true
+  },
+  "m1p-axum-small-ka-f70": {
+   "reference_rps": 207162.78,
+   "reference_saturated": true
+  },
+  "m1p-axum-small-ka-f90": {
+   "reference_rps": 207162.78,
+   "reference_saturated": true
+  },
+  "m1p-axum-large-ka-f50": {
+   "reference_rps": 132995.82,
+   "reference_saturated": true
+  },
+  "m1p-axum-large-ka-f70": {
+   "reference_rps": 132995.82,
+   "reference_saturated": true
+  },
+  "m1p-axum-large-ka-f90": {
+   "reference_rps": 132995.82,
+   "reference_saturated": true
+  },
+  "m1p-hyper-small-ka-f50": {
+   "reference_rps": 236295.89,
+   "reference_saturated": true
+  },
+  "m1p-hyper-small-ka-f70": {
+   "reference_rps": 236295.89,
+   "reference_saturated": true
+  },
+  "m1p-hyper-small-ka-f90": {
+   "reference_rps": 236295.89,
+   "reference_saturated": true
+  },
+  "m1p-hyper-large-ka-f50": {
+   "reference_rps": 175766.45,
+   "reference_saturated": true
+  },
+  "m1p-hyper-large-ka-f70": {
+   "reference_rps": 175766.45,
+   "reference_saturated": true
+  },
+  "m1p-hyper-large-ka-f90": {
+   "reference_rps": 175766.45,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-ka-f50": {
+   "reference_rps": 256284.13,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-ka-f70": {
+   "reference_rps": 256284.13,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-ka-f90": {
+   "reference_rps": 256284.13,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-rc-f50": {
+   "reference_rps": 66823.94,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-rc-f70": {
+   "reference_rps": 66823.94,
+   "reference_saturated": true
+  },
+  "m1p-actix-small-rc-f90": {
+   "reference_rps": 66823.94,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-ka-f50": {
+   "reference_rps": 173927.02,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-ka-f70": {
+   "reference_rps": 173927.02,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-ka-f90": {
+   "reference_rps": 173927.02,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-rc-f50": {
+   "reference_rps": 58690.66,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-rc-f70": {
+   "reference_rps": 58690.66,
+   "reference_saturated": true
+  },
+  "m1p-actix-large-rc-f90": {
+   "reference_rps": 58690.66,
+   "reference_saturated": true
+  }
+ },
+ "m5_rows": [
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 358303.3,
+   "cpu_per_request_us": 5.57,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 343148.3
+    },
+    {
+     "connections": 128,
+     "rps": 346137.7
+    },
+    {
+     "connections": 256,
+     "rps": 358303.3
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 99845.1,
+   "cpu_per_request_us": 19.37,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 98909.8
+    },
+    {
+     "connections": 128,
+     "rps": 99606.2
+    },
+    {
+     "connections": 256,
+     "rps": 99845.1
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "path": "not_found_404",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 359035.4,
+   "cpu_per_request_us": 5.55,
+   "ratio_vs_healthy_rps": 1.002,
+   "cpu_ratio_healthy_over_reject": 1.004,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 346396
+    },
+    {
+     "connections": 128,
+     "rps": 349988.2
+    },
+    {
+     "connections": 256,
+     "rps": 359035.4
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "path": "malformed_400",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 99809.8,
+   "cpu_per_request_us": 19.35,
+   "ratio_vs_healthy_rps": 1,
+   "cpu_ratio_healthy_over_reject": 1.001,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 98915.5
+    },
+    {
+     "connections": 128,
+     "rps": 99119.8
+    },
+    {
+     "connections": 256,
+     "rps": 99809.8
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 280515.9,
+   "cpu_per_request_us": 7.11,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 275737.7
+    },
+    {
+     "connections": 128,
+     "rps": 279103.3
+    },
+    {
+     "connections": 256,
+     "rps": 280515.9
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 73793.7,
+   "cpu_per_request_us": 23.28,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "server_cpu",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 67106.5
+    },
+    {
+     "connections": 128,
+     "rps": 73802.2
+    },
+    {
+     "connections": 256,
+     "rps": 73793.7
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "path": "not_found_404",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 298914.3,
+   "cpu_per_request_us": 6.67,
+   "ratio_vs_healthy_rps": 1.066,
+   "cpu_ratio_healthy_over_reject": 1.066,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 292584.4
+    },
+    {
+     "connections": 128,
+     "rps": 295930.3
+    },
+    {
+     "connections": 256,
+     "rps": 298914.3
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "path": "malformed_400",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 73415.4,
+   "cpu_per_request_us": 22.28,
+   "ratio_vs_healthy_rps": 0.995,
+   "cpu_ratio_healthy_over_reject": 1.045,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "server_cpu",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 68741.1
+    },
+    {
+     "connections": 128,
+     "rps": 73682.9
+    },
+    {
+     "connections": 256,
+     "rps": 73415.4
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 340602.8,
+   "cpu_per_request_us": 5.84,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 324612.3
+    },
+    {
+     "connections": 128,
+     "rps": 328566.3
+    },
+    {
+     "connections": 256,
+     "rps": 340602.8
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 81448.1,
+   "cpu_per_request_us": 16.8,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "server_cpu",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 84245.4
+    },
+    {
+     "connections": 128,
+     "rps": 81857
+    },
+    {
+     "connections": 256,
+     "rps": 81448.1
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "path": "not_found_404",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 345193.2,
+   "cpu_per_request_us": 5.77,
+   "ratio_vs_healthy_rps": 1.013,
+   "cpu_ratio_healthy_over_reject": 1.013,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 325418.5
+    },
+    {
+     "connections": 128,
+     "rps": 330096.4
+    },
+    {
+     "connections": 256,
+     "rps": 345193.2
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "path": "malformed_400",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 85854.9,
+   "cpu_per_request_us": 16.32,
+   "ratio_vs_healthy_rps": 1.054,
+   "cpu_ratio_healthy_over_reject": 1.029,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "server_cpu",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 86962.4
+    },
+    {
+     "connections": 128,
+     "rps": 85078.4
+    },
+    {
+     "connections": 256,
+     "rps": 85854.9
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 349413.6,
+   "cpu_per_request_us": 5.71,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 349089.5
+    },
+    {
+     "connections": 128,
+     "rps": 348102.1
+    },
+    {
+     "connections": 256,
+     "rps": 349413.6
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 95987.1,
+   "cpu_per_request_us": 19.5,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 94141
+    },
+    {
+     "connections": 128,
+     "rps": 94509
+    },
+    {
+     "connections": 256,
+     "rps": 95987.1
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "path": "not_found_404",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 351808.4,
+   "cpu_per_request_us": 5.67,
+   "ratio_vs_healthy_rps": 1.007,
+   "cpu_ratio_healthy_over_reject": 1.007,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 347970.3
+    },
+    {
+     "connections": 128,
+     "rps": 347919
+    },
+    {
+     "connections": 256,
+     "rps": 351808.4
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "path": "malformed_400",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 89493.6,
+   "cpu_per_request_us": 18.09,
+   "ratio_vs_healthy_rps": 0.932,
+   "cpu_ratio_healthy_over_reject": 1.078,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "server_cpu",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 86230.2
+    },
+    {
+     "connections": 128,
+     "rps": 89028.1
+    },
+    {
+     "connections": 256,
+     "rps": 89493.6
+    }
+   ],
+   "impl": "actix"
+  }
+ ],
+ "perf": [
+  {
+   "tag": "fandhe-small-ka",
+   "samples": 15829,
+   "kernel_pct": 63.98,
+   "user_pct": 36.02,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 63.98,
+     "samples": 10127
+    },
+    {
+     "dso": "core-bench",
+     "pct": 23.98,
+     "samples": 3796
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 5.55,
+     "samples": 878
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.58,
+     "samples": 567
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.85,
+     "samples": 451
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 7
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.02,
+     "samples": 3
+    }
+   ],
+   "top": [
+    {
+     "pct": 12.07,
+     "dso": "core-bench",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 9.67,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 2.2,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.17,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 2.12,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 1.81,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    },
+    {
+     "pct": 1.68,
+     "dso": "core-bench",
+     "sym": "<memchr::arch::x86_64::avx2::packedpair::Finder>::find_impl"
+    },
+    {
+     "pct": 1.62,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.54,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__alloc_skb"
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "tag": "fandhe-large-ka",
+   "samples": 15728,
+   "kernel_pct": 49.3,
+   "user_pct": 50.7,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 49.3,
+     "samples": 7754
+    },
+    {
+     "dso": "core-bench",
+     "pct": 26.52,
+     "samples": 4171
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 19.17,
+     "samples": 3015
+    },
+    {
+     "dso": "[gve]",
+     "pct": 2.99,
+     "samples": 470
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 1.91,
+     "samples": 300
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.06,
+     "samples": 10
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.05,
+     "samples": 8
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.1,
+     "dso": "core-bench",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 8.86,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 8.02,
+     "dso": "core-bench",
+     "sym": "<core_bench::BenchHandler as fandhe_backend_core::server::Handler>::handle"
+    },
+    {
+     "pct": 3.64,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 2.28,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.63,
+     "dso": "[kernel.kallsyms]",
+     "sym": "kernel_init_pages"
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "tag": "fandhe-small-rc",
+   "samples": 15373,
+   "kernel_pct": 69.47,
+   "user_pct": 30.53,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 69.47,
+     "samples": 10679
+    },
+    {
+     "dso": "core-bench",
+     "pct": 17.34,
+     "samples": 2666
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 8.65,
+     "samples": 1329
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.53,
+     "samples": 542
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.95,
+     "samples": 146
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.05,
+     "samples": 7
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 4
+    }
+   ],
+   "top": [
+    {
+     "pct": 8.01,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 4.83,
+     "dso": "core-bench",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.87,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.55,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.89,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.75,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    },
+    {
+     "pct": 1.65,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__fget_files"
+    },
+    {
+     "pct": 1.6,
+     "dso": "core-bench",
+     "sym": "<fandhe_backend_core::server::BoundServer>::run_loop::<<fandhe_backend_core::server::BoundServer>::run_until<core::future::pending::Pending<()>>::{closure#0}::{closure#0}::{closure#0}>::{closure#0}"
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "tag": "fandhe-large-rc",
+   "samples": 15443,
+   "kernel_pct": 63.68,
+   "user_pct": 36.32,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 63.68,
+     "samples": 9834
+    },
+    {
+     "dso": "core-bench",
+     "pct": 18.38,
+     "samples": 2838
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 13.81,
+     "samples": 2133
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.22,
+     "samples": 497
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.84,
+     "samples": 130
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.04,
+     "samples": 6
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 5
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.75,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.94,
+     "dso": "core-bench",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.34,
+     "dso": "core-bench",
+     "sym": "<core_bench::BenchHandler as fandhe_backend_core::server::Handler>::handle"
+    },
+    {
+     "pct": 2.33,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.31,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.96,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.64,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    },
+    {
+     "pct": 1.6,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    }
+   ],
+   "impl": "fandhe"
+  },
+  {
+   "tag": "axum-small-ka",
+   "samples": 15688,
+   "kernel_pct": 53.2,
+   "user_pct": 46.8,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 53.2,
+     "samples": 8346
+    },
+    {
+     "dso": "axum-ref",
+     "pct": 29.98,
+     "samples": 4703
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 13.2,
+     "samples": 2071
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.1,
+     "samples": 487
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.44,
+     "samples": 69
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.04,
+     "samples": 7
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 5
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.03,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.74,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write"
+    },
+    {
+     "pct": 2.82,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+    },
+    {
+     "pct": 2.59,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 2.22,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+    },
+    {
+     "pct": 1.96,
+     "dso": "libc.so.6",
+     "sym": "cfree"
+    },
+    {
+     "pct": 1.81,
+     "dso": "axum-ref",
+     "sym": "<hyper_util::server::conn::auto::UpgradeableConnection<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper_util::rt::tokio::TokioExecutor> as core::future::future::Future>::poll"
+    },
+    {
+     "pct": 1.77,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.68,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "tag": "axum-large-ka",
+   "samples": 15057,
+   "kernel_pct": 48.32,
+   "user_pct": 51.68,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 48.32,
+     "samples": 7276
+    },
+    {
+     "dso": "axum-ref",
+     "pct": 31.05,
+     "samples": 4675
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 17.46,
+     "samples": 2629
+    },
+    {
+     "dso": "[gve]",
+     "pct": 2.68,
+     "samples": 404
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.39,
+     "samples": 58
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.05,
+     "samples": 8
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.05,
+     "samples": 7
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.13,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 2.72,
+     "dso": "axum-ref",
+     "sym": "<axum_ref::large as axum::handler::Handler<((),), ()>>::call::{closure#0}"
+    },
+    {
+     "pct": 2.69,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.51,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper_util::service::glue::TowerToHyperService<tower::util::map_request::MapRequest<axum::routing::Router, axum::serve::handle_connection<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>::{closure#0}::{closure#2}>>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write"
+    },
+    {
+     "pct": 2.31,
+     "dso": "axum-ref",
+     "sym": "<http::header::map::HeaderMap>::insert::<http::header::name::HeaderName>"
+    },
+    {
+     "pct": 2.3,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+    },
+    {
+     "pct": 2.15,
+     "dso": "[kernel.kallsyms]",
+     "sym": "finish_task_switch.isra.0"
+    },
+    {
+     "pct": 2.12,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 1.89,
+     "dso": "axum-ref",
+     "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+    },
+    {
+     "pct": 1.79,
+     "dso": "libc.so.6",
+     "sym": "realloc"
+    },
+    {
+     "pct": 1.72,
+     "dso": "libc.so.6",
+     "sym": "cfree"
+    },
+    {
+     "pct": 1.69,
+     "dso": "axum-ref",
+     "sym": "<http::header::map::HeaderMap>::try_insert_phase_two"
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "tag": "axum-small-rc",
+   "samples": 14373,
+   "kernel_pct": 61.63,
+   "user_pct": 38.37,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 61.63,
+     "samples": 8858
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 18.07,
+     "samples": 2597
+    },
+    {
+     "dso": "axum-ref",
+     "pct": 17.43,
+     "samples": 2505
+    },
+    {
+     "dso": "[gve]",
+     "pct": 2.66,
+     "samples": 383
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.17,
+     "samples": 25
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.02,
+     "samples": 3
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.01,
+     "samples": 2
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.13,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.91,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.17,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 2.14,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.13,
+     "dso": "[kernel.kallsyms]",
+     "sym": "finish_task_switch.isra.0"
+    },
+    {
+     "pct": 2.08,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.59,
+     "dso": "axum-ref",
+     "sym": "<axum::serve::Serve<tokio::net::tcp::listener::TcpListener, axum::routing::Router, axum::routing::Router>>::run::{closure#0}"
+    },
+    {
+     "pct": 1.5,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "tag": "axum-large-rc",
+   "samples": 13470,
+   "kernel_pct": 57.19,
+   "user_pct": 42.81,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 57.19,
+     "samples": 7703
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 21.8,
+     "samples": 2936
+    },
+    {
+     "dso": "axum-ref",
+     "pct": 18.37,
+     "samples": 2474
+    },
+    {
+     "dso": "[gve]",
+     "pct": 2.48,
+     "samples": 334
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.12,
+     "samples": 16
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.03,
+     "samples": 4
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.02,
+     "samples": 3
+    }
+   ],
+   "top": [
+    {
+     "pct": 5.87,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 5.58,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.7,
+     "dso": "[kernel.kallsyms]",
+     "sym": "finish_task_switch.isra.0"
+    },
+    {
+     "pct": 2.45,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 2.03,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 1.98,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    }
+   ],
+   "impl": "axum"
+  },
+  {
+   "tag": "hyper-small-ka",
+   "samples": 15685,
+   "kernel_pct": 64.35,
+   "user_pct": 35.65,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 64.35,
+     "samples": 10093
+    },
+    {
+     "dso": "hyper-ref",
+     "pct": 22.08,
+     "samples": 3464
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 9.37,
+     "samples": 1470
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.54,
+     "samples": 555
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.56,
+     "samples": 88
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.06,
+     "samples": 9
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.04,
+     "samples": 6
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.08,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 2.12,
+     "dso": "hyper-ref",
+     "sym": "hyper_ref::serve::{closure#0}::{closure#0}"
+    },
+    {
+     "pct": 2.09,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 2.07,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 1.94,
+     "dso": "hyper-ref",
+     "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+    },
+    {
+     "pct": 1.91,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 1.72,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.65,
+     "dso": "hyper-ref",
+     "sym": "<hyper::proto::h1::io::Buffered<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper::proto::h1::encode::EncodedBuf<bytes::bytes::Bytes>>>::poll_flush"
+    },
+    {
+     "pct": 1.6,
+     "dso": "hyper-ref",
+     "sym": "<hyper::proto::h1::conn::Conn<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+    },
+    {
+     "pct": 1.56,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "tag": "hyper-large-ka",
+   "samples": 15665,
+   "kernel_pct": 57.42,
+   "user_pct": 42.58,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 57.42,
+     "samples": 8995
+    },
+    {
+     "dso": "hyper-ref",
+     "pct": 26.52,
+     "samples": 4155
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 12.22,
+     "samples": 1914
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.43,
+     "samples": 538
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.32,
+     "samples": 50
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 7
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.04,
+     "samples": 6
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.13,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.47,
+     "dso": "hyper-ref",
+     "sym": "<hyper::proto::h1::conn::Conn<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::write_head"
+    },
+    {
+     "pct": 2.79,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.56,
+     "dso": "hyper-ref",
+     "sym": "hyper_ref::handle::{closure#0}"
+    },
+    {
+     "pct": 2.29,
+     "dso": "hyper-ref",
+     "sym": "<hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse"
+    },
+    {
+     "pct": 2.16,
+     "dso": "hyper-ref",
+     "sym": "<http::header::map::HeaderMap>::try_insert2::<http::header::name::HeaderName>"
+    },
+    {
+     "pct": 1.86,
+     "dso": "[kernel.kallsyms]",
+     "sym": "kernel_init_pages"
+    },
+    {
+     "pct": 1.83,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 1.6,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_copy_from_iter"
+    },
+    {
+     "pct": 1.57,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "tag": "hyper-small-rc",
+   "samples": 13469,
+   "kernel_pct": 72.57,
+   "user_pct": 27.43,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 72.57,
+     "samples": 9775
+    },
+    {
+     "dso": "hyper-ref",
+     "pct": 13.18,
+     "samples": 1775
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 10.13,
+     "samples": 1364
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.73,
+     "samples": 503
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.32,
+     "samples": 43
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 6
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.02,
+     "samples": 3
+    }
+   ],
+   "top": [
+    {
+     "pct": 8.11,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.73,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 3.1,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.26,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.83,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "tag": "hyper-large-rc",
+   "samples": 13827,
+   "kernel_pct": 69.13,
+   "user_pct": 30.87,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 69.13,
+     "samples": 9559
+    },
+    {
+     "dso": "hyper-ref",
+     "pct": 15.04,
+     "samples": 2079
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 12.2,
+     "samples": 1687
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.27,
+     "samples": 452
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.31,
+     "samples": 43
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.04,
+     "samples": 6
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.01,
+     "samples": 1
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.8,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 4.05,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.46,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 1.84,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    },
+    {
+     "pct": 1.63,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    }
+   ],
+   "impl": "hyper"
+  },
+  {
+   "tag": "actix-small-ka",
+   "samples": 15986,
+   "kernel_pct": 61.57,
+   "user_pct": 38.43,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 61.57,
+     "samples": 9842
+    },
+    {
+     "dso": "actix-ref",
+     "pct": 26.91,
+     "samples": 4302
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 7.54,
+     "samples": 1206
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.83,
+     "samples": 613
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.09,
+     "samples": 14
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.06,
+     "samples": 9
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.8,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 2.25,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.2,
+     "dso": "actix-ref",
+     "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::decoder::Decoder>::decode"
+    },
+    {
+     "pct": 2.18,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.54,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "tag": "actix-large-ka",
+   "samples": 15986,
+   "kernel_pct": 53.88,
+   "user_pct": 46.12,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 53.88,
+     "samples": 8613
+    },
+    {
+     "dso": "actix-ref",
+     "pct": 30.18,
+     "samples": 4824
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 12.16,
+     "samples": 1944
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.71,
+     "samples": 593
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 7
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.03,
+     "samples": 5
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.52,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.22,
+     "dso": "actix-ref",
+     "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::encoder::Encoder<actix_http::h1::Message<(actix_http::responses::response::Response<()>, actix_http::body::size::BodySize)>>>::encode"
+    },
+    {
+     "pct": 2.92,
+     "dso": "actix-ref",
+     "sym": "actix_web::handler::handler_service::<actix_ref::large, ()>::{closure#0}::{closure#0}"
+    },
+    {
+     "pct": 2.75,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.43,
+     "dso": "actix-ref",
+     "sym": "<actix_http::header::map::HeaderMap>::insert"
+    },
+    {
+     "pct": 1.94,
+     "dso": "[kernel.kallsyms]",
+     "sym": "kernel_init_pages"
+    },
+    {
+     "pct": 1.7,
+     "dso": "libc.so.6",
+     "sym": "malloc"
+    },
+    {
+     "pct": 1.61,
+     "dso": "actix-ref",
+     "sym": "<actix_http::h1::codec::Codec as tokio_util::codec::decoder::Decoder>::decode"
+    },
+    {
+     "pct": 1.56,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "tag": "actix-small-rc",
+   "samples": 15124,
+   "kernel_pct": 71.36,
+   "user_pct": 28.64,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 71.36,
+     "samples": 10793
+    },
+    {
+     "dso": "actix-ref",
+     "pct": 14.95,
+     "samples": 2261
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 10.13,
+     "samples": 1532
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.46,
+     "samples": 524
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.07,
+     "samples": 10
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.03,
+     "samples": 4
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.81,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.25,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 3.19,
+     "dso": "[kernel.kallsyms]",
+     "sym": "finish_task_switch.isra.0"
+    },
+    {
+     "pct": 2.77,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.27,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.77,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "actix"
+  },
+  {
+   "tag": "actix-large-rc",
+   "samples": 14660,
+   "kernel_pct": 66.75,
+   "user_pct": 33.25,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 66.75,
+     "samples": 9785
+    },
+    {
+     "dso": "actix-ref",
+     "pct": 17.75,
+     "samples": 2602
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 12.11,
+     "samples": 1775
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.29,
+     "samples": 482
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 0.08,
+     "samples": 11
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 5
+    }
+   ],
+   "top": [
+    {
+     "pct": 7.86,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.38,
+     "dso": "[kernel.kallsyms]",
+     "sym": "finish_task_switch.isra.0"
+    },
+    {
+     "pct": 2.47,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 2.27,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.14,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.64,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "actix"
+  }
+ ],
+ "build_profile": {
+  "profile": "bench-compare",
+  "settings": {
+   "inherits": "release",
+   "opt-level": "3",
+   "lto": "fat",
+   "codegen-units": 1,
+   "panic": "unwind",
+   "debug": false,
+   "debug-assertions": false,
+   "overflow-checks": false,
+   "incremental": false,
+   "strip": "debuginfo"
+  },
+  "workspaces": [
+   {
+    "manifest": "Cargo.toml",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25);binary: rustc;commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf;commit-date: 2026-11-25;host: x86_64-unknown-linux-gnu;release: 1.100.1;LLVM version: 23.1.5;"
+   },
+   {
+    "manifest": "benches/refs/Cargo.toml",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25);binary: rustc;commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf;commit-date: 2026-11-25;host: x86_64-unknown-linux-gnu;release: 1.100.1;LLVM version: 23.1.5;"
+   }
+  ],
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "git": {
+   "commit": "dfbebca2c4e792dcbede640370346dcd4ce12b79",
+   "dirty": false
+  },
+  "binaries": [
+   {
+    "name": "core-bench",
+    "path": "target/bench-compare/examples/core-bench",
+    "sha256": "0ff01dfa772af0f8a02ff5e07ee0adbc18ded38dd1b023fea2671ea6f585f4c3"
+   },
+   {
+    "name": "axum-ref",
+    "path": "target/bench-compare/axum-ref",
+    "sha256": "052e9dbaf80fd322e4eee4d61f49929c2975961e96f9a84a0d2df3eebaa18fc9"
+   },
+   {
+    "name": "hyper-ref",
+    "path": "benches/refs/target/bench-compare/hyper-ref",
+    "sha256": "d07f1ef717d015bd9e4b04b529b46802454e1fe4fe43633b8cf00afba348f4c2"
+   },
+   {
+    "name": "actix-ref",
+    "path": "benches/refs/target/bench-compare/actix-ref",
+    "sha256": "80f8db68769af7219f977003a9ce4219a44baac2ec68c3db4371829dbc757690"
+   }
+  ]
+ },
+ "limits_note": "fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975b38e5041d7a2d）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。",
+ "server_topology": "0,0,0 1,1,0 2,2,0 3,3,0 4,0,0 5,1,0 6,2,0 7,3,0 "
+}

@@ -813,11 +813,7 @@ def assemble(run_dir, out, ext_out, thr):
     for name in ("build.json", "env-manifest-server.json", "env-manifest-client.json", "infra-config.json"):
         if (d / name).is_file():
             raw.append({"path": name, "sha256": lgc.sha256_of(d / name), "bytes": (d / name).stat().st_size})
-    m5_files = sorted((d / "m5").rglob("*.json")) if (d / "m5").is_dir() else []
-    for f in m5_files:
-        raw.append({"path": str(f.relative_to(d)), "sha256": lgc.sha256_of(f), "bytes": f.stat().st_size})
-    for f in sorted((d / "m5").rglob("raw/**/*.json")) if (d / "m5").is_dir() else []:
-        pass
+    # M5 のファイルは各 M5 ケース自身の raw 参照にだけ載せる（全ケースへ 200 件超を載せると結果 JSON が上限を超える）。
     commit = cmeta["commit"]
     if not re.fullmatch(r"[0-9a-f]{40}", str(commit)):
         raise Fail("commit が 40 桁の SHA でない")
@@ -919,7 +915,7 @@ def assemble(run_dir, out, ext_out, thr):
     if (d / "raw_archive.json").is_file():
         doc["run"]["raw_archive"] = lgc.loads((d / "raw_archive.json").read_text(encoding="utf-8"))
     side = {"m1p_unsaturated_reference": unsat_open, "parity": smeta["parity"], "ext": ext, "m5_rows": m5rows, "perf": [p for p in sm["PERF"] if isinstance(p, dict)],
-            "build_profile": bmeta.get("dump"), "limits_note": bmeta.get("limits_note"), "server_topology": smeta.get("lscpu_topology")}
+            "build_profile": {k: v for k, v in (bmeta.get("dump") or {}).items() if k != "schema"} or None, "limits_note": bmeta.get("limits_note"), "server_topology": smeta.get("lscpu_topology")}
     text = json.dumps(dict(doc, extensions=side), ensure_ascii=False, indent=1) + "\n"
     for pat in LEAK:
         if pat.search(text):
