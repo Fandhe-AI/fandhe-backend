@@ -257,3 +257,6 @@
 - [`bench-regression-detection.md`](./bench-regression-detection.md): 退行検知 4 層（決定的指標・
   実時間の粗い検知・M1〜M5 フル・全比較対象のスイープ）の定義、BLOCKED の規則、警報の
   チケット化、検知力の評価方法、退行予算の案（イシュー #1092。案・未合意、採否は ADR-1）
+- [`world-fastest-benchmark-definition.md`](./world-fastest-benchmark-definition.md): ADR-1 草案
+  （イシュー #1093。M1〜M5 の定義・飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値の
+  選択肢と推奨案・退行予算。ベースライン #1091・A/A #1090 の数値を根拠にする。未承認、承認は #1094）
