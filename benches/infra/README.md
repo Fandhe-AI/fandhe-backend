@@ -128,7 +128,7 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 export BENCH_GCP_PROJECT=... BENCH_GCP_ZONE=...   # 必須。cur の commit は push 済みであること
 bash benches/regress-dedicated.sh run --dry-run --base-sha <40 桁 SHA>             # 実行計画と見積もりだけ（gcloud を呼ばない）
 bash benches/regress-dedicated.sh run --base-sha <基準 SHA> --phase-base           # 初回: 基準を作る（PASS のときだけ Phase 基準になる）
-bash benches/regress-dedicated.sh run [--alarm]                                    # 以後: 履歴の基準・直前と比べる。--alarm で警報を実際に起票
+bash benches/regress-dedicated.sh run [--alarm]                                    # 以後: 履歴の基準・直前の PASS と比べる。--alarm で警報を実際に起票
 bash benches/regress-dedicated.sh history                                          # 基準・直前・連続 BLOCKED 数
 ```
 

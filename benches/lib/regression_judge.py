@@ -241,11 +241,12 @@ def load_history(hdir):
 
 
 def history_summary(hdir):
-    """基準 commit（最新の phase_base）と直前の判定済み commit、連続 BLOCKED 数を返す。"""
+    """基準 commit（最新の phase_base）と直前の PASS の commit、連続 BLOCKED 数を返す。"""
     items = load_history(hdir)
     phase = next((n for n, d in reversed(items) if d.get("phase_base")), None)
     phase_sha = next((d["commits"]["cur"] for n, d in reversed(items) if d.get("phase_base")), None)
-    prev = next((d["commits"]["cur"] for n, d in reversed(items) if d["verdict"] in ("PASS", "FAIL")), None)
+    # 直前（C）は最新の PASS に限る。FAIL した commit を基準へ繰り入れると、その上の変更が PASS になり退行が埋もれる
+    prev = next((d["commits"]["cur"] for n, d in reversed(items) if d["verdict"] == "PASS"), None)
     streak = 0
     for _, d in reversed(items):
         if d["verdict"] != "BLOCKED":

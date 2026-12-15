@@ -163,32 +163,38 @@ publish_history() { # <verdict.json> <cur-sha> <run-dir|""> <env-manifest|""> <j
     mkdir -p "${HIST}"
     cp -R "${stage}" "${dest}"
     rm -rf "${stage}"
+    HIST_ENTRY="$(basename "${dest}")"
     log "履歴を置いた: ${dest}（コミットは手動）"
 }
 
-# 警報。FAIL・INCONCLUSIVE は常に、BLOCKED は連続 BLOCKED_N 回以上で、PASS は BLOCKED の回復コメント
-raise_alarm() { # <verdict> <apply: 0|1> <detail> [<今回より前の連続 BLOCKED 数>]
-    local v="$1" apply="$2" detail="$3" was_blocked="${4:-0}" body streak ap=()
+# 警報。FAIL・INCONCLUSIVE は常に、BLOCKED は連続 BLOCKED_N 回以上で、PASS は BLOCKED の回復コメント。
+# 判定とは独立に、累積予算の超過（budget.exceeded）は PASS でも [層3/BUDGET] で起票する（ADR-1 の退行予算、自動停止はしない）。
+# 本文は bench-alarm-issue.sh が verdict.json の検証済みの値だけから組み立てる（自由文は渡さない）
+raise_alarm() { # <verdict> <apply: 0|1> <verdict.json> [<今回より前の連続 BLOCKED 数>]
+    local v="$1" apply="$2" vf="$3" was_blocked="${4:-0}" streak ap=() ent=()
     [ "${apply}" = 0 ] || ap=(--apply)
-    body="$(mktemp)"
-    printf '層 3（専有機）の判定: %s\n\n%s\n\n履歴と判定の詳細は benches/reports/data/regress-dedicated/ を参照してください。\n' "${v}" "${detail}" >"${body}"
+    [ -z "${HIST_ENTRY:-}" ] || ent=(--entry "${HIST_ENTRY}")
+    local -a common=(--layer 3 --indicator "${INDICATOR}")
     case "${v}" in
-        FAIL | INCONCLUSIVE) bash "${ALARM}" --layer 3 --verdict "${v}" --indicator "${INDICATOR}" --body-file "${body}" ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）" ;;
+        FAIL | INCONCLUSIVE) bash "${ALARM}" "${common[@]}" --verdict "${v}" --verdict-file "${vf}" ${ent[@]+"${ent[@]}"} ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）" ;;
         BLOCKED)
             streak="$(judge_py history --dir "${HIST}" | jq -r .consecutive_blocked)"
             if [ "${streak}" -ge "${BLOCKED_N}" ]; then
-                bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --body-file "${body}" ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）"
+                bash "${ALARM}" "${common[@]}" --verdict BLOCKED --verdict-file "${vf}" ${ent[@]+"${ent[@]}"} ${ap[@]+"${ap[@]}"} || log "警報の起票に失敗（判定は変えない）"
             else
                 log "連続 BLOCKED ${streak} 回（${BLOCKED_N} 回で警報）"
             fi
             ;;
         PASS)
             # 直前の判定が BLOCKED だったときだけ回復を知らせる（open の issue は人が閉じるまで残るため、毎回は付けない）
-            [ "${was_blocked}" -ge 1 ] || { rm -f "${body}"; return 0; }
-            bash "${ALARM}" --layer 3 --verdict BLOCKED --indicator "${INDICATOR}" --recover ${ap[@]+"${ap[@]}"} || log "回復コメントに失敗"
+            if [ "${was_blocked}" -ge 1 ]; then
+                bash "${ALARM}" "${common[@]}" --verdict BLOCKED --recover ${ap[@]+"${ap[@]}"} || log "回復コメントに失敗"
+            fi
             ;;
     esac
-    rm -f "${body}"
+    if [ "$(jq -r '.budget.exceeded // false' "${vf}")" = true ]; then
+        bash "${ALARM}" "${common[@]}" --verdict BUDGET --verdict-file "${vf}" ${ent[@]+"${ent[@]}"} ${ap[@]+"${ap[@]}"} || log "予算超過の起票に失敗（判定は変えない）"
+    fi
 }
 
 cmd_history() { judge_py history --dir "${HIST}"; }
@@ -283,7 +289,7 @@ cmd_run() {
     blocked() { # <reason> <detail>
         judge_py blocked --reason "$1" --detail "$2" ${base:+--base-sha "${base}"} --cur-sha "${cur}" ${prev:+--prev-sha "${prev}"} --out "${vfile}" || true
         publish_history "${vfile}" "${cur}" "" "" "${job}"
-        raise_alarm BLOCKED "${alarm}" "$2"
+        raise_alarm BLOCKED "${alarm}" "${vfile}"
         log "BLOCKED（${1}）: $2"
         exit 2
     }
@@ -355,7 +361,7 @@ cmd_run() {
     publish_history "${vfile}" "${cur}" "${rd}" "${env}" "${job}"
     local verdict
     verdict="$(jq -r .verdict "${vfile}")"
-    raise_alarm "${verdict}" "${alarm}" "判定: ${verdict}（理由: $(jq -r .reason "${vfile}")）。cur=${cur:0:12} base=${base:0:12}。累積予算超過: $(jq -r '.budget.exceeded // false' "${vfile}")" "$(jq -r '.consecutive_blocked // 0' <<<"${hs}")"
+    raise_alarm "${verdict}" "${alarm}" "${vfile}" "$(jq -r '.consecutive_blocked // 0' <<<"${hs}")"
     log "判定: ${verdict}"
     exit "${jrc}"
 }

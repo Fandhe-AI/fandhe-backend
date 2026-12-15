@@ -84,7 +84,7 @@ done
 export T_LOG="${TMP}/streak.log"
 : >"${T_LOG}"
 REGRESS_HISTORY_DIR="${TMP}/seed.hist" REGRESS_RAW_DIR="${TMP}/streak.raw" T_RUN_RC=1 bash "${RD}" run --base-sha "${BASE_SHA}" --alarm >/dev/null 2>&1
-check "連続 BLOCKED が 3 回に達したら警報（--apply）を出す" grep -q 'alarm --layer 3 --verdict BLOCKED .*--apply' "${TMP}/streak.log"
+check "連続 BLOCKED が 3 回に達したら警報（--apply）を出し、本文は verdict.json から作らせる" grep -Eq 'alarm --layer 3 --indicator .* --verdict BLOCKED --verdict-file [^ ]+ --entry [0-9]{8}-[0-9]{6}-[0-9a-f]{12}.* --apply' "${TMP}/streak.log"
 
 export T_LOG="${TMP}/misc.log"
 : >"${T_LOG}"
@@ -117,8 +117,17 @@ check "履歴の名前に時刻が入り created_utc が付く" bash -c "
 check "PASS の回復コメントは直前が BLOCKED のときだけ" bash -c "
   log() { :; }; ALARM='${TMP}/alarm.sh'; INDICATOR=x; BLOCKED_N=3; T_LOG='${TMP}/rec.log'; export T_LOG; : >\"\$T_LOG\"
   eval \"\$(sed -n '/^raise_alarm()/,/^}/p' '${RD}')\"
-  raise_alarm PASS 0 d 0; ! grep -q recover \"\$T_LOG\" || exit 1
-  raise_alarm PASS 0 d 2; grep -q -- --recover \"\$T_LOG\""
+  echo '{\"budget\":{\"exceeded\":false}}' >'${TMP}/vp.json'
+  raise_alarm PASS 0 '${TMP}/vp.json' 0; ! grep -q -- '--recover\\|--verdict' \"\$T_LOG\" || exit 1
+  raise_alarm PASS 0 '${TMP}/vp.json' 2; grep -q -- --recover \"\$T_LOG\""
+
+# 累積予算の超過は PASS でも起票する（判定とは独立）
+check "PASS でも budget.exceeded なら [層3/BUDGET] を起票する" bash -c "
+  log() { :; }; ALARM='${TMP}/alarm.sh'; INDICATOR=x; BLOCKED_N=3; T_LOG='${TMP}/bud.log'; export T_LOG; : >\"\$T_LOG\"
+  eval \"\$(sed -n '/^raise_alarm()/,/^}/p' '${RD}')\"
+  echo '{\"budget\":{\"exceeded\":true}}' >'${TMP}/vb.json'
+  raise_alarm PASS 1 '${TMP}/vb.json' 0
+  grep -q -- '--verdict BUDGET --verdict-file ${TMP}/vb.json .*--apply' \"\$T_LOG\" && ! grep -q -- '--verdict FAIL' \"\$T_LOG\""
 
 # サーバ失敗の印: vm_drive が待ち続けず即終了する
 FP=33011
@@ -156,6 +165,16 @@ PY
 bash "${RD}" judge --run-dir "${RDIR}" --base-sha "${BASE_SHA}" --cur-sha "${HEAD_SHA}" >"${TMP}/j.out" 2>/dev/null
 JRC=$?
 check "judge は +10% 退行で exit 1 と FAIL" bash -c "[ ${JRC} = 1 ] && [ \"\$(jq -r .verdict '${TMP}/j.out')\" = FAIL ]"
+
+# 判定器の出力をそのまま本物の警報スクリプト（dry-run・偽 gh）へ渡せること（形の食い違いを防ぐ）
+printf '#!/bin/sh\necho "[]"\n' >"${TMP}/gh-empty"
+chmod +x "${TMP}/gh-empty"
+python3 -I "${ROOT}/benches/lib/regression_judge.py" blocked --reason unavailable --cur-sha "${HEAD_SHA}" --detail "x" --out "${TMP}/jb.json" 2>/dev/null
+check "判定器の verdict（FAIL・BLOCKED）から警報の本文を組み立てられる" bash -c "
+  BENCH_ALARM_GH='${TMP}/gh-empty' bash '${ROOT}/scripts/bench-alarm-issue.sh' --layer 3 --verdict FAIL --indicator 'M1 small keep-alive c256' --verdict-file '${TMP}/j.out' >'${TMP}/ab.out' 2>/dev/null &&
+  grep -q '| w2 c256 | server_cpu_us_per_req | FAIL |' '${TMP}/ab.out' &&
+  BENCH_ALARM_GH='${TMP}/gh-empty' bash '${ROOT}/scripts/bench-alarm-issue.sh' --layer 3 --verdict BUDGET --indicator 'M1 small keep-alive c256' --verdict-file '${TMP}/j.out' >/dev/null 2>&1 &&
+  BENCH_ALARM_GH='${TMP}/gh-empty' bash '${ROOT}/scripts/bench-alarm-issue.sh' --layer 3 --verdict BLOCKED --indicator 'M1 small keep-alive c256' --verdict-file '${TMP}/jb.json' >/dev/null 2>&1"
 
 # mark-phase-base は publish_history が作る実名（秒入り）のエントリを受け付ける
 mkdir -p "${TMP}/mark.hist"
@@ -200,12 +219,13 @@ check "環境マニフェストが基準と違えば BLOCKED env_drift" bash -c 
 
 mk_phase_hist "${TMP}/full.hist" "${ENVJ}"
 CASE_ARGS="run --alarm" case_run full T_RUN_RC=0 T_ENV="${ENVJ}"
-check "計測後の経路: 履歴の基準と比べて FAIL（exit 1）を出し、sessions 付きで履歴へ置いて警報する" bash -c "
+check "計測後の経路: 履歴の基準と比べて FAIL（exit 1）を出し、sessions 付きで履歴へ置いて FAIL と予算超過を警報する" bash -c "
   $(declare -f rc_is); TMP='${TMP}'; rc_is full 1 || exit 1
   e=\$(ls -d '${TMP}/full.hist'/* | sort | tail -1)
   [ \"\$(jq -r .verdict \"\$e/verdict.json\")\" = FAIL ] && [ -s \"\$e/sessions.jsonl\" ] && [ -f \"\$e/env-manifest.json\" ] &&
   [ \"\$(jq -r .commits.base \"\$e/verdict.json\")\" = '${BASE_SHA}' ] &&
-  grep -q 'alarm --layer 3 --verdict FAIL .*--apply' '${TMP}/full.log'"
+  grep -q 'alarm --layer 3 --indicator .* --verdict FAIL --verdict-file .*--apply' '${TMP}/full.log' &&
+  grep -q 'alarm --layer 3 --indicator .* --verdict BUDGET --verdict-file .*--apply' '${TMP}/full.log'"
 unset REGRESS_AA_SH T_RUNDIR
 
 # build-arms-commits（偽 cargo・一時 git リポジトリ）

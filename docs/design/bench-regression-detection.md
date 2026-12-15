@@ -184,9 +184,9 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 | 層 | 入口 | 頻度・場所 | 判定 | 警報 |
 |---|---|---|---|---|
 | 1 | `ci.yml` の `microbench`（`benches/microbench.sh --check`） | PR・push ごと、ホステッド | alloc のラチェット（PR の赤）。命令数は導入しない（12.5） | 起票しない |
-| 2 | `bench-schedule.yml`（既存の週次・月次 cron と `workflow_dispatch`） | ホステッド。新しい定期実行は足さない | 既存の p95 比判定。FAIL 候補の帯（> 1.21）を「20% 級」の警報と読み替える。値は変えない | タイトル `[層2/<判定>] ...`。同じ層 2 の open issue があれば起票しない |
-| 3 | `benches/regress-dedicated.sh run`（手元から `benches/infra/run.sh` 経由） | 専有機 2 台。手動のみ | M1 の合否はこの層だけが出す | `scripts/bench-alarm-issue.sh`（既定は表示のみ、`--alarm` で起票） |
-| 4 | `benches/baseline-2host.sh` を `run.sh` 経由で回す（新しいコードは作らない） | リリース前と各 Phase の終わり、専有機 | 退行の判定はしない。未飽和・BLOCKED は結果として扱わない | `[層4/BLOCKED]` を `bench-alarm-issue.sh --layer 4` で手動起票できる |
+| 2 | `bench-schedule.yml`（既存の週次・月次 cron と `workflow_dispatch`） | ホステッド。既存の cron は変えず、新しい定期実行は足さない | 既存の p95 比判定。FAIL 候補の帯（> 1.21）を「20% 級」の警報と読み替える。値は変えない | タイトル `[層2/<判定>] ...`。同じ層 2 の open issue があれば起票しない |
+| 3 | `benches/regress-dedicated.sh run`（手元から `benches/infra/run.sh` 経由） | 専有機 2 台。手動のみ | M1 の合否はこの層だけが出す | `scripts/bench-alarm-issue.sh`（既定は表示のみ、`--alarm` で起票。FAIL・INCONCLUSIVE・連続 BLOCKED と、PASS を含む累積予算の超過 `[層3/BUDGET]`） |
+| 4 | `benches/baseline-2host.sh` を `run.sh` 経由で回す（新しいコードは作らない） | リリース前と各 Phase の終わり、専有機 | 退行の判定はしない。未飽和・BLOCKED は結果として扱わない | `[層4/BLOCKED]` を `bench-alarm-issue.sh --layer 4 --reason <理由コード>` で手動起票できる |
 
 層 4 の `compare-gcp.sh`（1 台構成）は飽和の条件を満たせないため参考値とし、外部への主張には使わない（#1172）。
 
@@ -195,13 +195,15 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 - GCP の使い捨て VM は run ごとに VM の組が変わるため、前回の絶対値との比較は VM 差を退行と誤認する。
   `benches/infra/README.md` の「同じ日・同じ VM での相対比較」に合わせ、判定は同じ run 内の比だけで行う。
   3 節の K（履歴の run 数）は K=1 とし、比較に使える基準（Phase 基準の履歴 1 件）が無ければ BLOCKED（`insufficient_history`）にする。
-- 系統は A=Phase 基準の commit、A2=A のコピー（番兵）、B=計測対象、C=直前の判定済み（PASS または FAIL）commit（任意）。
-  FAIL した commit も次回の C になる（1 変更あたりの判定は変更の単位で見るため）。FAIL の issue は人が閉じるまで残り、
-  FAIL した分の悪化は B/A の累積（`budget.exceeded`）で引き続き見える。FAIL を C にしたくないときは `--prev-sha` で指定する。
+- 系統は A=Phase 基準の commit、A2=A のコピー（番兵）、B=計測対象、C=直前の PASS の commit（任意）。
+  FAIL した commit は次回の基準（C）にしない。FAIL を基準へ繰り入れると、その上の変更が PASS になり退行が埋もれるため。
+  Phase 基準より後に PASS が無ければ C は Phase 基準と同じ commit になり、C を作らずに B/A で判定する。
+  FAIL を意図して受け入れる場合は、人が `run --base-sha <commit> --phase-base` で Phase 基準を作り直す。
   T は A:A2 だけから出す（`aa_mde_v2.py` と同じ 3 x MDE を、偽陽性率 5% 以下になるまで 0.5% ずつ上げる）。
   B を T に含めると、退行 d があるとき T が 3d に達して FAIL できなくなるため、含めない（テストで固定）。
 - 判定: 1 変更あたりは B/C（C が無ければ B/A）が T 以上に悪化したら FAIL（CPU/req は上昇、RPS は低下の向き）。悪化が T 未満・改善は PASS。
-  累積は B/A が 2.5% を超えたら `budget.exceeded` を記録する（7 章。合否には混ぜない）。
+  累積は B/A が 2.5% を超えたら `budget.exceeded` を記録し、判定が PASS でも `[層3/BUDGET] ...` を起票する
+  （記録と起票。ADR-1 の退行予算〔標準案〕を守るため。合否には混ぜず、自動では止めない）。
   区間が 1 を含むかは判定に使わない。INCONCLUSIVE はデータ不整合（A と A2 の不一致・cur が base と同一バイナリ）だけで出す。
   全体は FAIL > BLOCKED > PASS、判定対象 0 件は BLOCKED。
 - 既定の判定対象は M1 small keep-alive（closed、c=256）の CPU/req と RPS。`--cells` で他のセルも指定できる。
@@ -243,14 +245,18 @@ BLOCKED は再試行しない。層 3 が BLOCKED のとき、層 2 の結果で
 ### 12.5 他の引き渡し事項の処理
 
 - 抑止キー: 層 3・4 は `scripts/bench-alarm-issue.sh`（タイトル `[層N/判定] 指標` の完全一致、ラベルは `bench-regression` を共通）。
-  検索失敗は起票せず異常終了する。メンション・assignee・外部通知は付けず、タイトルか本文に IP（公開・内部、IPv4・IPv6〔省略表記を含む〕）・VM 名・内部 DNS 名・ホームのパス・メールがあれば送らない。
+  判定は FAIL・INCONCLUSIVE・BLOCKED・BUDGET（累積予算の超過）で、指標名は既知の一覧に限る。検索失敗は起票せず異常終了する。
+- 警報の本文: 固定の文面と、`verdict.json` から型・形を検証して取り出した値（判定・理由コード・commit SHA 先頭 12 桁・セル・
+  指標名・数値・履歴名）だけで組み立てる。本文ファイルや `detail` 欄のような自由文は受け付けない（ホスト名などを
+  拒否リストで漏れなく見分けることはできないため、入口で自由文を断つ）。多層防御として、組み立てた本文にも識別子の検査をかける。
+  メンション・assignee・外部通知は付けない。
   層 2 は既存の `idempotent-issue` をそのまま使い、タイトルに `[層2/<判定>]` を付け、検索条件を「タイトルに `REQ-1/NFR-1` を含む open issue」へ絞った
   （層 3 の open issue が層 2 の警報を隠さないため）。層 2 内の判定別の抑止は従来どおりできない（既知の限界）。
 - 命令数（iai-callgrind）: 導入しない。`deterministic-microbench.md` 2.3 節の理由（新しい外部依存、valgrind と runner の版の一致、前例なし）が
   今も有効で、ホステッドでの valgrind の決定性も未確認。再検討の条件は「alloc を伴わない CPU 退行を層 3 で見落とした事例が出たとき」。
 - しきい値の統合: 層 2 の独立した 20% の基準は置かない。既存の FAIL 候補の帯（> 1.21）を読み替えるだけで、spec の値（<= 1.10、M=0.10）も変えない。
-- 退行予算: 標準案の数値を記録する（`budget.exceeded`）。止める基準 B（ホットパスの PR のマージを止める）の自動化は承認に含まれていないため
-  実装せず、止める判断は人が行う。
+- 退行予算: 標準案の数値を記録し、超過したら PASS でも起票する（`budget.exceeded`、`[層3/BUDGET]`）。止める基準 B（ホットパスの PR の
+  マージを止める）の自動化は承認に含まれていないため実装せず、止める判断は起票を見た人が行う。
 - 検知力の評価: `benches/reports/issue1130-regression-detection-eval.md`。偽陽性率はデータ上 0/200、注入の検出率はシミュレーション。
   実機での注入（6 章 (b)）と過去の改善コミットの逆向き適用（6 章 (a)）は費用承認が要るため未評価（実機未実施）。
 - 層 3 の初回の実機運用は未実施。実機で初めて確かめる項目: `env_drift` の固定値、4 系統の `serve`/`drive`、VM 上のビルド時間と 4h 上限への収まり。

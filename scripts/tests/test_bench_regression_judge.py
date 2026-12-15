@@ -199,7 +199,8 @@ class Validate(unittest.TestCase):
 
 class History(unittest.TestCase):
     def put(self, root, name, verdict, cur, phase=False):
-        d = run(mk()) if verdict == "PASS" else run(mk(n=5))
+        d = {"PASS": lambda: run(mk()), "FAIL": lambda: run(mk(shift_b=0.10))}.get(verdict, lambda: run(mk(n=5)))()
+        self.assertEqual(d["verdict"], verdict)
         d["commits"] = {"base": "a" * 40, "cur": cur, "prev": None}
         if phase:
             d["phase_base"] = True
@@ -215,6 +216,24 @@ class History(unittest.TestCase):
             self.put(t, "20260104-ddd", "BLOCKED", "f" * 40)
             s = rj.history_summary(t)
             self.assertEqual((s["base_sha"], s["prev_sha"], s["consecutive_blocked"]), ("c" * 40, "d" * 40, 2))
+
+    def test_fail_commit_is_not_next_reference(self):
+        # FAIL した commit は次回の直前（C）にしない。直前の PASS を使う
+        with tempfile.TemporaryDirectory() as t:
+            self.put(t, "20260101-000000-aaaaaaaaaaaa", "PASS", "c" * 40, phase=True)
+            self.put(t, "20260102-000000-bbbbbbbbbbbb", "PASS", "d" * 40)
+            self.put(t, "20260103-000000-cccccccccccc", "FAIL", "e" * 40)
+            s = rj.history_summary(t)
+            self.assertEqual((s["base_sha"], s["prev_sha"]), ("c" * 40, "d" * 40))
+
+    def test_only_phase_base_then_fail_uses_phase_base(self):
+        # Phase 基準の後が FAIL だけなら、直前は Phase 基準の commit（呼び出し側で C を作らず B/A になる）
+        with tempfile.TemporaryDirectory() as t:
+            self.put(t, "20260101-000000-aaaaaaaaaaaa", "PASS", "c" * 40, phase=True)
+            self.put(t, "20260102-000000-bbbbbbbbbbbb", "FAIL", "e" * 40)
+            self.put(t, "20260103-000000-cccccccccccc", "FAIL", "f" * 40)
+            s = rj.history_summary(t)
+            self.assertEqual((s["base_sha"], s["prev_sha"]), ("c" * 40, "c" * 40))
 
     def test_same_day_entries_order_by_time_not_sha(self):
         # 同じ日は名前の時刻部分で並ぶ。SHA の辞書順（ffff が 0000 より後）に引きずられない
