@@ -51,58 +51,29 @@ fandhe-backend/
 ├── docs/
 │   ├── spec/               # 仕様書 submodule（要件・タスク・ロードマップ）
 │   ├── design/             # リポジトリ側設計ドキュメント（実装フェーズの設計判断を記録）
-│   │   ├── crates-io-release.md  # crates.io 公開手順（名前確保・所有権・リリース CI、イシュー #94）
-│   │   ├── interceptor-extension-point.md  # ユーザー向けインターセプト・レスポンス改変
-│   │   │                            # 拡張点 `Interceptor` の設計判断（イシュー #420。3 拡張点で
-│   │   │                            # 表現できない根拠・評価順序・fail-closed 除外を記録）
-│   │   ├── finalize-seam-public-api.md  # `finalize_response` / `finalize_streaming_head`
-│   │   │                            # （レスポンス後処理型シーム）の公開 API 化の採否検討
-│   │   │                            # （イシュー #462。`Interceptor::map_response` との棲み分け・
-│   │   │                            # 不採用根拠・再検討条件を記録。結論は不採用）
+│   │   ├── crates-io-release.md  # crates.io 公開手順（名前確保・所有権・リリース CI）
+│   │   ├── interceptor-extension-point.md  # ユーザー向けインターセプト・レスポンス改変拡張点
+│   │   │                            # `Interceptor` の設計判断（イシュー #420）
+│   │   ├── finalize-seam-public-api.md  # `finalize_response` /
+│   │   │                            # `finalize_streaming_head`（レスポンス後処理型シーム）の公開
+│   │   │                            # API 化の採否検討（イシュー #462）
 │   │   ├── docs-site-redesign.md  # （1〜13 節は移行前の自前生成器の設計記録。現行の
 │   │   │                            # 運用手順は 14 節）GitHub Pages docs サイト刷新設計（イシュー #388、
 │   │   │                            # 親 #384。3 カラムレイアウト・依存ゼロ全文検索・
 │   │   │                            # 公開範囲規約（issue/TASK 番号記述の docs/design/ への
 │   │   │                            # 集約）を fandhe-frontend 設計正典から翻訳、#389〜#399 の根拠）
-│   │   ├── v1-scope-tls-multipart.md  # TLS 終端・multipart/form-data の v1 スコープ方針
-│   │   │                            # （フレームワーク本体では扱わず、TLS はリバース
-│   │   │                            # プロキシ前提・multipart は raw body 受理のみ、
-│   │   │                            # イシュー #322。docs/spec 除外事項表 #8・#9 と対応）
-│   │   ├── bench-load-tools.md  # 開ループ（M1'）・pipelining（M2）の負荷ツール選定と A/A の方法
-│   │   │                            # （イシュー #1084。oha 採用・wrk 暫定・CO 実証）
-│   │   ├── bench-hosted-runner.md  # GitHub Actions 無料枠ホステッドランナーでの
-│   │   │                            # ベンチ運用方式（イシュー #611、ベンチ判定安定化
-│   │   │                            # ツリー #607 Phase 1。issue593 9 節が観測した共有
-│   │   │                            # self-hosted ホスト固有の p95 判定不安定性が、週次
-│   │   │                            # ベンチ（`bench-schedule.yml`）移行後（#554）の全 run
-│   │   │                            # （成功・失敗を問わず母集団を列挙、n=3 が全数）では
-│   │   │                            # 再現しないことを確認し、axum 比判定を主判定として
-│   │   │                            # 維持しつつ、その構造的弱点（baseline・core が同方向に
-│   │   │                            # 悪化する run を検知できない）を明示的な受容条件・
-│   │   │                            # 再検討トリガ付きで残存リスクとして記録した上で、
-│   │   │                            # 交互ペア測定（#613、方式 1 FAIL 時の退行帰属限定）・
-│   │   │                            # 決定的計測（#615、カデンツ未確定）・しきい値再設計
-│   │   │                            # （#612）の役割分担を確定）
-│   │   ├── ws-cancellation-propagation.md  # WS 委譲タスクへのキャンセル伝播機構の設計
-│   │                            # （イシュー #490、REQ-4。最終 graceful shutdown（#313）・
-│   │                            # rebind 世代 drain（#485/#488）双方の grace 超過
-│   │                            # 強制クローズ対象外にある WebSocket 委譲セッション
-│   │                            # へキャンセルを伝播する機構を設計。世代別
-│   │                            # `tokio::sync::watch` + 委譲境界はキャンセル
-│   │                            # `Future` として受け渡す方式を採用、`UpgradeHandler`
-│   │                            # シグネチャ変更は不要（3 層構造）、
-│   │                            # `fandhe_backend_plugin_websocket::handle_upgrade`
-│   │                            # は breaking change として扱う方針を記録。コード
-│   │                            # 実装は #491（コア配線）・#492（plugin-websocket
-│   │                            # の Close ハンドシェイク実装）・#493（両経路の
-│   │                            # 統合テスト・既知の限界 doc 更新）で完了済み。
-│   │                            # #499（10 節）でキャンセルの適用範囲を受信待ちから
-│   │                            # ユーザーハンドラ実行中・返信/Close 送出中へ拡大し、
-│   │                            # `race_cancel` による即時打ち切り意味論を採用）
-│   │   ├── accept-loop-on-worker.md  # `run` / `run_until` の accept ループを tokio worker
-│   │   │                        # タスクで回す設計（イシュー #1203。shutdown は呼び出し側で
-│   │   │                        # poll して oneshot で中継、外部キャンセルは abort、
-│   │   │                        # シグネチャ不変）
+│   │   ├── v1-scope-tls-multipart.md  # TLS 終端・multipart/form-data の v1
+│   │   │                            # スコープ方針（フレームワーク本体では扱わず、TLS
+│   │   │                            # はリバースプロキシ前提・multipart は raw body 受理のみ）
+│   │   ├── bench-load-tools.md  # 開ループ（M1'）・pipelining（M2）の負荷ツール選定と A/A
+│   │   │                            # の方法（イシュー #1084）
+│   │   ├── bench-hosted-runner.md  # GitHub Actions
+│   │   │                            # 無料枠ホステッドランナーでのベンチ運用方式（イシュー #611、
+│   │   │                            # ベンチ判定安定化ツリー #607 Phase 1）
+│   │   ├── ws-cancellation-propagation.md  # WS 委譲タスクへのキャンセル伝播機構の設計（イシュー
+│   │                            # #490、REQ-4）
+│   │   ├── accept-loop-on-worker.md  # `run` / `run_until` の accept ループを tokio
+│   │   │                        # workerタスクで回す設計（イシュー #1203）
 │   │   ├── per-core-runtime-decision.md  # P5 per-core accept モデルの採否検討
 │   │   │                        # （イシュー #589、親 #581 Phase 2、ルート #579。
 │   │   │                        # actix-web/ntex 帯（約 54 万 RPS）到達に必要な構造を、
@@ -124,84 +95,33 @@ fandhe-backend/
 │   │   │                        # （`per-core-runtime-v2.md`）で上書き、結論は保留」
 │   │   │                        # （#1111・#1112。上書きは根拠 4 と再検討条件のみ、
 │   │   │                        # 本文は旧判断の記録として残す）
-│   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2、承認済み・結論は保留）（イシュー
-│   │   │                        # #1110、承認は #1111）。冒頭に承認してほしいこと（腕の選択・
-│   │   │                        # 障害の契約・ワーカ単位の接続上限・`AC-L3-3` の許容差）の
-│   │   │                        # 推奨と根拠を置く。S1 の総合判定「保留（hold）」を踏まえ腕は
-│   │   │                        # 保留を推奨（決まらない場合の第一候補は腕 (b)）。Go になった
-│   │   │                        # 場合の設計（ランタイムの所有・対応 OS・`unstable-per-core` と
-│   │   │                        # 切り戻し）と判定を覆すのに要る計測を記録。#589 の旧判断を上書きする予定
-│   │   ├── zero-copy-request-head.md  # P1 ヘッダゼロコピー化（`RequestHead` の Range
-│   │   │                        # 保持）の設計検討（イシュー #588、性能改善ツリー #579
-│   │   │                        # Phase 2。公開 API 影響の全量調査（72 参照ファイル）・
-│   │   │                        # ライフタイム設計 3 案比較（借用+Range／所有バッファ
-│   │   │                        # +Range／Cow）・段階移行 3 案比較・alloc プロファイル
-│   │   │                        # 実測（現状 N=10 ヘッダで 27 alloc/req → 採用案で
-│   │   │                        # 定数 2 alloc/req 見込み）・fuzz/DoS 上限/UTF-8 検証の
-│   │   │                        # 不変条件・`unsafe` 不使用方針を記録。採用案は所有
-│   │   │                        # ヘッドバッファ + `Range<usize>` 保持（ライフタイム
-│   │   │                        # パラメータ非導入、4 拡張点 trait シグネチャ無変更）。
-│   │   │                        # Phase 3 実装 issue（#590〜#593）の受け入れ基準確定
-│   │   │                        # まで含む、ドラフト・PR レビューで最終承認、コード
-│   │   │                        # 変更は Phase 3（ユーザー承認後）が担う）
+│   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2、承認済み・結論は保留）。
+│   │   ├── zero-copy-request-head.md  # P1 ヘッダゼロコピー化（`RequestHead` の Range保持）
+│   │   │                        # の設計検討（イシュー #588、性能改善ツリー #579 Phase 2）
 │   │   ├── deterministic-microbench.md  # 決定的マイクロベンチ（per-request alloc カウンタ）
 │   │   │                        # の方式選定・カデンツ確定（イシュー #615、
-│   │   │                        # `docs/design/bench-hosted-runner.md` Phase 1 が
-│   │   │                        # 「方式 3」として導入を指定した引き渡し事項への対応）。
-│   │   │                        # `stats_alloc`（`crates/http/tests/alloc_count.rs` の
-│   │   │                        # 先例、PR #602 レビュー指摘 P0 対応）を採用し
-│   │   │                        # `benches/microbench/` を `#![forbid(unsafe_code)]` に
-│   │   │                        # できた経緯・iai-callgrind 見送り根拠・`crates/core`
-│   │   │                        # 非同期経路を対象外とする既知の限界・toolchain 差異時の
-│   │   │                        # ベースライン更新運用・カデンツ「ci.yml で PR/push
-│   │   │                        # 毎回実行」の確定を記録
-│   │   ├── jwt-verify-plugin.md  # 汎用 JWT 検証プラグイン（REQ-16、イシュー #811）の
-│   │   │                            # 設計記録（設計のみ）。Gate 型配置・必須引数ポリシー型・
-│   │   │                            # RS256/ES256 の JWK 分類・hub-wiring 移行方針・
-│   │   │                            # REQ-16 受け入れ基準と Phase 2・3 issue の対応表
-│   │   │                            # 8 章に `jwks-refresh`（JWKS の取り直し、#893）の設計と Phase 1 の対応表
-│   │   │                            # 9 章に `dpop`（DPoP 結合トークンの検証、#900）の設計と Phase 2 の対応表
+│   │   │                        # `docs/design/bench-hosted-runner.md` Phase 1 が「方式
+│   │   │                        # 3」として導入を指定した引き渡し事項への対応）。
+│   │   ├── jwt-verify-plugin.md  # 汎用 JWT 検証プラグイン（REQ-16）の設計記録（設計のみ）。
 │   │   ├── bench-two-host-environment.md  # 2 台構成計測環境（クラウド metal / 自前常設）の構成案・
 │   │   │                            # 費用見積もり・損益分岐・鍵の方針（イシュー #1075、設計のみ・承認待ち）
-│   │   ├── world-fastest-plan.md  # 世界最速に向けた性能改善計画 v4（2026-12-12 承認、ルート
-│   │   │                            # #1067、イシュー #1069）の正本。層 P・L0〜L6、指標 M1〜M5・
-│   │   │                            # 飽和の 4 条件・採否の規則、受入基準 AC1〜AC18（L3 条件付きの
-│   │   │                            # AC12・AC-L3-1〜7 を含む）、Phase P/0/0'/1〜5、退行検知 4 層、
-│   │   │                            # 決定 9 件、推測・未確認の一覧を記録。L2・S2・ADR-2 と Go・C++
-│   │   │                            # 比較実装は対象外（保留）。Phase と Issue ツリーの対応表を含む
-│   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの
-│   │   │                            # 判断材料（イシュー #1115、決定は #1116）。io_uring の取り分の見積もり・
-│   │   │                            # unsafe 方針との衝突と ADR-4 の要否・選択肢ごとの費用リスクと推奨
+│   │   ├── world-fastest-plan.md  # 世界最速に向けた性能改善計画 v4（2026-12-12 承認、ルート#1067）
+│   │   │                            # の正本。
+│   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの判断材料。
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
-│   │   │                            # 検知力の評価・退行予算の案（イシュー #1092）。12 章は運用開始（#1130）の記録
-│   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案（イシュー #1093）。M1〜M5 の定義・
-│   │   │                            # 飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値（選択肢と推奨案）・
-│   │   │                            # 退行予算。ベースライン（#1091）と A/A（#1090）の数値が根拠。未承認（承認は #1094）
-│   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・
-│   │                            # TCP_NODELAY 設定失敗・graceful shutdown / rebind の
-│   │                            # grace 超過強制クローズの 4 箇所）を `eprintln!` 直書きから
-│   │                            # 利用側で差し替え可能な診断シンク `Server::diagnostics` へ
-│   │                            # 移行した設計（イシュー #720。`tracing` / `log` への外部
-│   │                            # 依存追加案と比較し、新規依存ゼロの trait 登録口方式を
-│   │                            # 採用した理由・panic 境界・grace 超過 2 箇所での通知順序
-│   │                            # 変更（強制クローズ確定後に通知）・将来の `tracing` 転送
-│   │                            # シンク同梱案を記録）
-│   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、イシュー #1064、
-│   │   │                        # PR #1162）の設計判断と拡張点閉包の理由記載
+│   │   │                            # 検知力の評価・退行予算の案。
+│   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案。
+│   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・TCP_NODELAY 設定失敗・
+│   │                            # graceful shutdown / rebind のgrace 超過強制クローズの 4 箇所）を
+│   │                            # `eprintln!` 直書きから利用側で差し替え可能な診断シンク
+│   │                            # `Server::diagnostics` へ移行した設計（イシュー #720）
+│   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、PR #1162）
+│   │   │                        # の設計判断と拡張点閉包の理由記載
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
-│   │                        # チュートリアル、TASK-11.5 / #95）。「どう作るか」の docs/design/ とは
-│   │                        # 責務分離、「どう使うか」を扱う。`jwks-refresh.md`（JWKS 取り直し）・
-│   │                        # `dpop.md`（DPoP 結合トークンの検証、イシュー #907）・
-│                            # `ws-gate-extensions.md`（ゲートの値を WebSocket で使う、イシュー #935）・
-│                            # `build-optimization.md`（推奨ビルド設定・PGO・アロケータ）を含む
+│   │                        # チュートリアル、TASK-11.5 / #95）。
 │   ├── dep-impact/         # 依存インパクト（依存数・バイナリサイズ・unsafe 件数）記録台帳（TASK-15.2）
-│   └── acceptance/         # REQ-1 等・NFR-7 等の受け入れ検証結果レポート（TASK-1.6-2 で追加、
-│                            # NFR-7 分は #263、NFR-6 分は #282 で追加）。issue399-docs-site-visual.md は
-│                            # docs サイト刷新（親 #384）の視覚確認・受け入れレポート（イシュー #399。
-│                            # ライト/ダーク × 複数解像度のスクリーンショット証跡 `assets/issue399/`・
-│                            # 実ブラウザ描画でのみ発見できた CSS カスケード順序バグの検出・修正記録）。
-│                            # req16-jwt-verify.md は REQ-16 の受け入れ結果で、末尾に追加要件
-│                            # `jwks-refresh`（#897）と `dpop`（#907）の追補を持つ
+│   └── acceptance/         # REQ-1 等・NFR-7 等の受け入れ検証結果レポート（TASK-1.6-2 で追加、NFR-7
+│                            # 分は #263、NFR-6 分は #282 で追加）。
 ├── Cargo.toml             # cargo workspace ルート（TASK-1.1 で構築、resolver = "3"）。
 │                            # `[workspace.package] version` + `[workspace.dependencies]`
 │                            # （内部 15 クレートを path + version で定義）で lockstep
