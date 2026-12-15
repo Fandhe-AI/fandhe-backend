@@ -53,10 +53,14 @@ echo '[]' >"${TMP}/list.json"
 t "回復の対象なしは何もしない" 0 "" "issue comment" -- --layer 3 --verdict BLOCKED --indicator "M1 small c256" --recover --apply
 t "回復は FAIL では使えない" 2 "" "" -- "${A[@]}" --recover
 
-for bad in "host /home/user/x" "ip 10.1.2.3 です" "mail a@example.com" "cc @someone お願い"; do
+for bad in "host /home/user/x" "ip 10.1.2.3 です" "公開 IP 203.0.113.7 です" "v6 2001:db8:0:1::5" "v6 fe80::1" \
+    "vm fandhe-bench-r20261215-server" "run r20261215-101010-abcd" "dns srv.c.proj.internal" "mail a@example.com" "cc @someone お願い"; do
   echo "${bad}" >"${TMP}/b2.md"
   t "本文の秘密情報・メンションを拒否: ${bad}" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator x --body-file "${TMP}/b2.md" --apply
 done
+t "指標名（タイトル）の IP も拒否" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator "M1 10.1.2.3" --body-file "${TMP}/body.md" --apply
+echo '判定: FAIL（理由: none）。cur=0123456789ab base=fedcba987654。累積予算超過: false。時刻 07:50:52 版 1.15.0' >"${TMP}/b3.md"
+t "通常の本文（SHA・時刻・版）は誤検知しない" 0 "issue create" "" -- --layer 3 --verdict FAIL --indicator "M1 small keep-alive c256" --body-file "${TMP}/b3.md" --apply
 t "不正な層" 2 "" "" -- --layer 9 --verdict FAIL --indicator x --body-file "${TMP}/body.md"
 t "不正な判定" 2 "" "" -- --layer 3 --verdict PASS --indicator x --body-file "${TMP}/body.md"
 t "不正な指標名" 2 "" "" -- --layer 3 --verdict FAIL --indicator 'x;rm' --body-file "${TMP}/body.md"
