@@ -1,11 +1,11 @@
-# ADR-3: per-core 実行モデル v2（草案）
+# ADR-3: per-core 実行モデル v2（承認済み、結論は保留）
 
 ## 1. 状態と位置づけ
 
-- 状態: **草案**。承認・採る腕の確定・`AC-L3-3` の値の決定は #1111（人の作業）が行う。
+- 状態: **承認済み（#1111、2026-12-15）。選択肢 (A) 保留**。腕の選択は確定せず、追加計測（#1238）の後に再判定する。`AC-L3-3` の許容差はスロットリング下の A/A の T(p99) 以内（測るまでの暫定値 4.00%）。
 - 本書は性能改善計画 v4（[`world-fastest-plan.md`](./world-fastest-plan.md)）の Phase 2「ADR-3」にあたり、
-  [`per-core-runtime-decision.md`](./per-core-runtime-decision.md)（#589）の旧判断を上書きする予定の文書である。
-  旧文書への状態と参照の追記は #1112 が行う（本書では旧文書を変更しない）。
+  [`per-core-runtime-decision.md`](./per-core-runtime-decision.md)（#589）の旧判断の一部（根拠 4 と再検討条件）を上書きする文書である。
+  旧文書には状態と本書への参照を追記済み（#1112）。
 - 数値の正本は [`world-fastest-spikes.json`](../../benches/reports/world-fastest-spikes.json)。本書の数値は原則として
   [`world-fastest-spikes.md`](../../benches/reports/world-fastest-spikes.md)（以下「S1 レポート」）の値を引用する。
   S1 レポートに無い値は、その出典の [`issue1100-s1-2host.md`](../../benches/reports/issue1100-s1-2host.md)（以下「出典 md」）から
