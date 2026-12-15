@@ -224,6 +224,13 @@ mod tests {
         handle.stop(true).await;
         let text = String::from_utf8(raw).expect("utf-8 response");
         let (head, body) = text.split_once("\r\n\r\n").expect("head/body");
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        let content_type = head
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.trim().to_string());
+        assert_eq!(content_type.as_deref(), Some("application/json"));
         let content_length = head
             .lines()
             .filter_map(|l| l.split_once(':'))
