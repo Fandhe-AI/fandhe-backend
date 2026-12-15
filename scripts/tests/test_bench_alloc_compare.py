@@ -55,7 +55,7 @@ class Summarize(unittest.TestCase):
             self.assertAlmostEqual(res["glibcaa|small|ka|256"]["vs_control"]["cpu_us"]["median_pct"], 0.0, places=6)
             self.assertEqual(res["mimalloc|small|ka|256"]["rss_kb_max"], 10200)
             text = ac.render(rounds, res, meta, 256)
-            self.assertIn("mimalloc: 改善（有効 3 ラウンドとも同符号） / jemalloc: 差を検出できない", text)
+            self.assertIn("mimalloc: 参考: 改善（有効 3 ラウンドとも同符号） / jemalloc: 参考: 差を検出できない", text)
 
     def test_unsaturated_point_is_excluded_from_verdict(self):
         with tempfile.TemporaryDirectory() as d:

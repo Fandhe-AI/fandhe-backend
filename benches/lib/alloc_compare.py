@@ -155,6 +155,9 @@ def fp(v):
 
 
 def render(rounds, res, meta, conns_main):
+    # M1 の飽和 4 条件のうち「次の接続数への RPS の伸び < 3%」は接続数の掃引が要る。単一点なら検証できず、判定は参考にとどめる
+    single = len({int(k.split("|")[3]) for k in res}) < 2
+    no_growth = "（RPS 伸びは単一点のため未検証）" if single else ""
     L = ["## 結果（%d ラウンド、腕の並びはラウンドごとに入れ替え）" % len(rounds), ""]
     sm, cm = meta["server"], meta["client"]
     L.append("- サーバ %s・固定 CPU %s、負荷生成 %s、oha %s。各点は %ss x %s 回の中央値、点ごとに先頭 %ss の暖機" % (
@@ -174,8 +177,10 @@ def render(rounds, res, meta, conns_main):
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
-            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or "有効") + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
+            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or ("有効" + no_growth)) + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
     L.append("")
+    if single:
+        L.append("**接続数が 1 点のため、飽和条件のうち「次の接続数への RPS の伸び < 3%」を検証できない。判定はすべて参考（M1 の飽和の確認は最小コア busy で代用）**")
     L.append("「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= %.0f%%、生成機 CPU < %.0f%%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す" % (b.THR["server_cpu"], b.THR["loadgen_cpu"]))
     L += ["", "### 判定の目安（接続数 %d の点）" % conns_main, "",
           "T = %.1f%%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同一バイナリ（glibcaa）の差で、この実行のノイズ幅を示す。" % T_PCT, "",
@@ -189,6 +194,8 @@ def render(rounds, res, meta, conns_main):
             if not (aa and mi and je):
                 continue
 
+            no_growth_note = "参考: " if single else ""
+
             def verdict(x):
                 m = x["median_pct"]
                 if aa["n"] < MIN_VALID_ROUNDS:
@@ -196,10 +203,10 @@ def render(rounds, res, meta, conns_main):
                 if x["n"] < MIN_VALID_ROUNDS:
                     return "参考のみ（有効ラウンド %d/%d、除外: %s）" % (x["n"], x["rounds_total"], "、".join(x["excluded"]))
                 if abs(m) < max(T_PCT, abs(aa["median_pct"])):
-                    return "差を検出できない"
+                    return no_growth_note + "差を検出できない"
                 same = x["same_sign"] == x["n"]
                 note = "" if not x["excluded"] else "、除外 %d: %s" % (len(x["excluded"]), "、".join(x["excluded"]))
-                return ("改善" if m < 0 else "悪化") + (("（有効 %d ラウンドとも同符号%s）" if same else "（符号が割れた、断定しない。有効 %d ラウンド%s）") % (x["n"], note))
+                return no_growth_note + ("改善" if m < 0 else "悪化") + (("（有効 %d ラウンドとも同符号%s）" if same else "（符号が割れた、断定しない。有効 %d ラウンド%s）") % (x["n"], note))
             L.append("| %s | %s | %s | %s | %s | mimalloc: %s / jemalloc: %s |" % (
                 SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi), verdict(je)))
     return "\n".join(L)

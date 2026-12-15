@@ -22,7 +22,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 - サーバ c3-standard-8（固定 CPU 1,2、tokio の worker は 2）、負荷生成 c4-standard-16、同一サブネットの内部 IP、oha 1.15.0。GCP の asia-northeast1-b
 - 計測用バイナリ `benches/refs/alloc-ref`: `crates/core/examples/core-bench.rs` を build.rs が複製して取り込み、`#[global_allocator]` の 1 行だけを feature で切り替える。**全腕が同じ Cargo.lock・`bench-compare` プロファイル**（LTO fat・codegen-units 1）。mimalloc 0.1.52（`libmimalloc-sys` 0.1.49、既定 feature のみで `secure` は無効）、tikv-jemallocator 0.8.0（jemalloc 5.4.0、既定の設定。`background_threads` 等のチューニングは未実施）
 - 腕: `glibc`（対照）・`glibcaa`（glibc と同一バイナリのコピー、実行内の A/A）・`mimalloc`・`jemalloc`。4 腕を別ポートで同時起動し、同時に負荷を受けるのは 1 腕だけ
-- 6 ラウンド。**ラウンドごとにサーバを起動し直し**、腕の順を入れ替えた（ラテン方陣 4 + 逆順 2）。各点は接続 256・10 秒 x 3 回の中央値（点ごとに 2 秒の暖機）。接続 256 は #1091 で 4 実装とも飽和した点。飽和は最小コア busy で確認（全点 99.3% 以上、下表）
+- 6 ラウンド。**ラウンドごとにサーバを起動し直し**、腕の順を入れ替えた（ラテン方陣 4 + 逆順 2）。各点は接続 256・10 秒 x 3 回の中央値（点ごとに 2 秒の暖機）。接続 256 は #1091 で 4 実装とも飽和した点。飽和は最小コア busy で確認（全点 99.3% 以上、下表。RPS の伸びは単一点のため未検証）
 - セル: `plaintext_small` keep-alive、`json_headers_kb` keep-alive、`plaintext_small` 毎回張り直し。差は「同じラウンド内の glibc に対する比」の中央値（符号がそろったラウンド数を併記）
 - RSS: 負荷窓内の `VmRSS` の最大（1 秒間隔）。プロセスは 1 ラウンド内で 3 セルを順に（small-ka → large-ka → small-rc）受けるため、後のセルの RSS には前のセルで確保した分が残りうる。**セル間の RSS の絶対値は比べない**（同じセルの腕間の比だけを読む）
 - バイナリサイズ: glibc 1,002,344 / mimalloc 1,167,320 / jemalloc 1,551,936 バイト（`bench-compare`、`strip = debuginfo`）。ビルドは同一 commit で VM 上
@@ -34,19 +34,20 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 | 応答 | 接続寿命 | 接続数 | 腕 | RPS | CPU/req（µs） | CPU/req 差 | RPS 差 | p99（µs） | p99 差 | 最大 RSS（MiB） | RSS 差 | 同符号（CPU） | 飽和（最小コア%） | 生成機 CPU% | エラー | 有効 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| json_headers_kb | keep_alive | 256 | glibc | 156083 | 13.12 | - | - | 2521 | - | 9.3 | - | - | 100.0 | 17.6 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | glibcaa | 157316 | 13.02 | -0.4% | +0.4% | 2505 | -0.6% | 9.7 | +1.7% | 5/6（全6） | 100.0 | 17.8 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | mimalloc | 169327 | 12.11 | -7.2% | +8.0% | 2312 | -7.9% | 14.5 | +57.2% | 6/6（全6） | 100.0 | 18.8 | 0 | 有効 |
-| json_headers_kb | keep_alive | 256 | jemalloc | 171819 | 11.94 | -8.9% | +10.0% | 2282 | -9.7% | 9.8 | +3.9% | 6/6（全6） | 100.0 | 19.1 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | glibc | 237235 | 8.57 | - | - | 1622 | - | 7.2 | - | - | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | glibcaa | 236446 | 8.61 | +0.3% | -0.2% | 1636 | +0.5% | 7.5 | +2.3% | 5/6（全6） | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | mimalloc | 236295 | 8.59 | +0.2% | -0.4% | 1638 | +1.0% | 13.1 | +58.3% | 3/6（全6） | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | keep_alive | 256 | jemalloc | 238087 | 8.55 | -0.4% | +0.4% | 1622 | -0.0% | 6.9 | -5.6% | 4/6（全6） | 100.0 | 19.9 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | glibc | 66527 | 32.97 | - | - | 2999 | - | 9.1 | - | - | 99.3 | 25.7 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | glibcaa | 66163 | 33.11 | +0.6% | -0.4% | 3015 | +0.4% | 9.0 | -0.6% | 5/6（全6） | 99.3 | 25.6 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | mimalloc | 68916 | 32.12 | -2.5% | +3.6% | 2923 | -2.5% | 11.7 | +32.5% | 6/6（全6） | 99.7 | 26.8 | 0 | 有効 |
-| plaintext_small | reconnect_each | 256 | jemalloc | 68066 | 32.44 | -1.8% | +2.4% | 2950 | -1.7% | 7.7 | -11.8% | 6/6（全6） | 99.6 | 26.4 | 0 | 有効 |
+| json_headers_kb | keep_alive | 256 | glibc | 156083 | 13.12 | - | - | 2521 | - | 9.3 | - | - | 100.0 | 17.6 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| json_headers_kb | keep_alive | 256 | glibcaa | 157316 | 13.02 | -0.4% | +0.4% | 2505 | -0.6% | 9.7 | +1.7% | 5/6（全6） | 100.0 | 17.8 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| json_headers_kb | keep_alive | 256 | mimalloc | 169327 | 12.11 | -7.2% | +8.0% | 2312 | -7.9% | 14.5 | +57.2% | 6/6（全6） | 100.0 | 18.8 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| json_headers_kb | keep_alive | 256 | jemalloc | 171819 | 11.94 | -8.9% | +10.0% | 2282 | -9.7% | 9.8 | +3.9% | 6/6（全6） | 100.0 | 19.1 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | keep_alive | 256 | glibc | 237235 | 8.57 | - | - | 1622 | - | 7.2 | - | - | 100.0 | 19.9 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | keep_alive | 256 | glibcaa | 236446 | 8.61 | +0.3% | -0.2% | 1636 | +0.5% | 7.5 | +2.3% | 5/6（全6） | 100.0 | 19.9 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | keep_alive | 256 | mimalloc | 236295 | 8.59 | +0.2% | -0.4% | 1638 | +1.0% | 13.1 | +58.3% | 3/6（全6） | 100.0 | 19.9 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | keep_alive | 256 | jemalloc | 238087 | 8.55 | -0.4% | +0.4% | 1622 | -0.0% | 6.9 | -5.6% | 4/6（全6） | 100.0 | 19.9 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | reconnect_each | 256 | glibc | 66527 | 32.97 | - | - | 2999 | - | 9.1 | - | - | 99.3 | 25.7 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | reconnect_each | 256 | glibcaa | 66163 | 33.11 | +0.6% | -0.4% | 3015 | +0.4% | 9.0 | -0.6% | 5/6（全6） | 99.3 | 25.6 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | reconnect_each | 256 | mimalloc | 68916 | 32.12 | -2.5% | +3.6% | 2923 | -2.5% | 11.7 | +32.5% | 6/6（全6） | 99.7 | 26.8 | 0 | 有効（RPS 伸びは単一点のため未検証） |
+| plaintext_small | reconnect_each | 256 | jemalloc | 68066 | 32.44 | -1.8% | +2.4% | 2950 | -1.7% | 7.7 | -11.8% | 6/6（全6） | 99.6 | 26.4 | 0 | 有効（RPS 伸びは単一点のため未検証） |
 
+**接続数が 1 点のため、飽和条件のうち「次の接続数への RPS の伸び < 3%」を検証できない。判定はすべて参考（M1 の飽和の確認は最小コア busy で代用）**
 「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= 95%、生成機 CPU < 70%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す
 
 #### 判定の目安（接続数 256 の点）
@@ -55,9 +56,9 @@ T = 2.5%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同�
 
 | 応答 | 接続寿命 | A/A の CPU/req 差 | mimalloc の CPU/req 差 | jemalloc の CPU/req 差 | 読み |
 |---|---|---|---|---|---|
-| plaintext_small | keep_alive | +0.3% | +0.2% | -0.4% | mimalloc: 差を検出できない / jemalloc: 差を検出できない |
-| plaintext_small | reconnect_each | +0.6% | -2.5% | -1.8% | mimalloc: 差を検出できない / jemalloc: 差を検出できない |
-| json_headers_kb | keep_alive | -0.4% | -7.2% | -8.9% | mimalloc: 改善（有効 6 ラウンドとも同符号） / jemalloc: 改善（有効 6 ラウンドとも同符号） |
+| plaintext_small | keep_alive | +0.3% | +0.2% | -0.4% | mimalloc: 参考: 差を検出できない / jemalloc: 参考: 差を検出できない |
+| plaintext_small | reconnect_each | +0.6% | -2.5% | -1.8% | mimalloc: 参考: 差を検出できない / jemalloc: 参考: 差を検出できない |
+| json_headers_kb | keep_alive | -0.4% | -7.2% | -8.9% | mimalloc: 参考: 改善（有効 6 ラウンドとも同符号） / jemalloc: 参考: 改善（有効 6 ラウンドとも同符号） |
 
 読み方: p99 は有効な反復（3 回）の p99 自体の中央値をラウンド値とし、それをラウンド間で中央値にした。CPU/req はサーバ VM のマシン全体（user+nice+sys+irq+softirq）を完了数で割った値。今回は 6 ラウンド x 12 点（各 3 反復）がすべて飽和条件を満たし、除外した反復・ペアは 0 件。判定は反復ごとの窓で飽和条件を確かめ、無効な反復を外してから集約し、さらにラウンドごとの有効性でペアを外す。A/A の差の絶対値が最大でも 0.6%（6 ラウンドの中央値）で、実行内のノイズは T = 2.5%（#1090）より十分小さかった。
 
@@ -116,7 +117,7 @@ geiger 列は cargo geiger 0.13 の used unsafe（関数・式・impl・trait・
 ## 限界
 
 - **単発**（VM は 1 組・1 日）。絶対値は VM 組で動く。6 ラウンドの同符号と A/A の小ささを根拠に大応答の改善は読めるが、他の VM 組・他の日での再現は未確認
-- 接続数は 256 の 1 点（#1091 で飽和した点）。応答は 3 種のみで、実アプリのアロケーションパターン（JSON 処理・DB 結果・TLS 等）は含まない。`core-bench` のハンドラは単純で、アロケータの差が出やすい構成は大応答の組み立て（`Vec` と追加ヘッダ）に限られる
+- 接続数は 256 の 1 点。M1 の飽和 4 条件のうち「次の接続数への RPS の伸び < 3%」は本計測では検証していない（最小コア busy 99.3% 以上・生成機 CPU 20% 前後・エラー 0 は確認）。間接の根拠は #1091 の掃引（`core-bench`、接続 128 → 256 の RPS 伸びは小応答 keep-alive で +0.2%、大応答で +0.1%、毎回張り直しで 0.0%）だが、アロケータ入りのバイナリでの掃引は未実施で、そのため判定は参考として読む。応答は 3 種のみで、実アプリのアロケーションパターン（JSON 処理・DB 結果・TLS 等）は含まない。`core-bench` のハンドラは単純で、アロケータの差が出やすい構成は大応答の組み立て（`Vec` と追加ヘッダ）に限られる
 - ワーカ 2・固定 CPU 1,2 の条件のみ。コア数が多い環境でのアロケータの競合・キャッシュ（mimalloc・jemalloc は共にスレッドローカル）の効き方は未確認
 - mimalloc の `secure`・jemalloc の `background_threads`・`dirty_decay_ms` 等のチューニング、snmalloc 等の他候補は未実施（計画の範囲は mimalloc・jemalloc）
 - RSS は 1 秒間隔のサンプルの最大で、プロセス内のセルの順序の影響を受ける（上記）。アイドル時 RSS・長時間稼働後の RSS の増加（断片化）は測っていない
