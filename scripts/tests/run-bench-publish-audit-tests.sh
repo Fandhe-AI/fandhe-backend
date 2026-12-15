@@ -52,11 +52,14 @@ run --dir "${D2}" >/dev/null 2>&1 && ok "noreply・ssh URL・ループバック�
 # 許可リスト
 AL="${T}/al.tsv"
 printf 'raw/ip.txt\tinternal-ip\t検査用の理由\n' >"${AL}"
-if PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" 2>/dev/null | grep -q 'raw/ip.txt:1:internal-ip'; then ng "許可リストで除外されない"; else ok "許可リストで除外"; fi
+AOUT="$(PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" 2>/dev/null)"
+if printf '%s\n' "${AOUT}" | grep -q 'raw/ip.txt:1:internal-ip'; then ng "許可リストで除外されない"; else ok "許可リストで除外"; fi
 # 末尾スラッシュ付きの --dir でも表示は相対パスで、許可リストが効く
 printf 'raw/ip.txt\tinternal-ip\t検査用の理由\n' >"${AL}"
-if PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}/" 2>/dev/null | grep -q 'raw/ip.txt:1:internal-ip'; then ng "末尾スラッシュで許可が効かない"; else ok "末尾スラッシュでも許可リストが効く"; fi
-if run --dir "${D}/" 2>/dev/null | grep -q '^raw/ip.txt:1:internal-ip$'; then ok "末尾スラッシュでも相対パス表示"; else ng "末尾スラッシュで表示が相対でない"; fi
+AOUT="$(PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}/" 2>/dev/null)"
+if printf '%s\n' "${AOUT}" | grep -q 'raw/ip.txt:1:internal-ip'; then ng "末尾スラッシュで許可が効かない"; else ok "末尾スラッシュでも許可リストが効く"; fi
+AOUT="$(run --dir "${D}/" 2>/dev/null)"
+if printf '%s\n' "${AOUT}" | grep -q '^raw/ip.txt:1:internal-ip$'; then ok "末尾スラッシュでも相対パス表示"; else ng "末尾スラッシュで表示が相対でない"; fi
 printf 'raw/ip.txt\tinternal-ip\t\n' >"${AL}"
 PUBLISH_AUDIT_ALLOWLIST="${AL}" bash "${AUDIT}" --dir "${D}" >/dev/null 2>&1
 [ $? -eq 2 ] && ok "理由が空の許可行は 2" || ng "理由が空の許可行を拒否しない"

@@ -8,7 +8,7 @@
 - `bash benches/publish-audit.sh --tracked`（`benches/` の追跡ファイル 358 件。`*.gz` は展開して走査）
 - 目視確認: 一部実施。`reports/data/compare-gcp/*/` の `env-manifest.json`・`run-config.json`・`job-config.json` を読み、プロジェクト ID・アカウント・内部アドレスが無いこと（マシン種別・カーネル・CPU 型番のみ）と、`infra/` と `reports/data/` を project-id・サービスアカウント・メール・プライベート IP の語で grep して該当が無い（`infra/run.sh` の git URL 変換のみ）ことを確認した。他の `reports/*.md` と生データ全件の通読は未実施で、スクリプト走査の結果だけを根拠とする
 
-## ヒットと判定（15 行。区分・パス単位では 13 組。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
+## ヒットと判定（15 行。区分・パス単位では 11 組。内部ホスト名 1 件は実在の識別名で、理由付きで許可）
 
 | パス:行 | 区分 | 判定 |
 |---------|------|------|
