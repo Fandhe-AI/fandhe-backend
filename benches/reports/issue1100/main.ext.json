@@ -1,0 +1,588 @@
+{
+ "ws_hold": [],
+ "m1p_unsaturated_reference": [],
+ "parity": {
+  "tokio": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-a": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  },
+  "arm-b": {
+   "small": {
+    "status": 200,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "2",
+    "body_sha256": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+    "body_bytes": 2
+   },
+   "large": {
+    "status": 404,
+    "headers": [
+     "connection",
+     "content-length"
+    ],
+    "has_date": true,
+    "content_type": "(none)",
+    "content_length": "0",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_bytes": 0
+   },
+   "not_found_status": 404,
+   "malformed_status": 400
+  }
+ },
+ "ext": {
+  "m1-tokio-small-ka": {
+   "cpu_pinned_us_per_req": 8.39,
+   "cpu_machine_us_per_req_reference": 8.48,
+   "proc_split": {
+    "user_us_per_req": 3.0999005711371463,
+    "sys_us_per_req": 5.316238684664824
+   },
+   "rss_kb_max": 5584,
+   "perf": {
+    "tag": "tokio-small-ka",
+    "samples": 15535,
+    "kernel_pct": 66.01,
+    "user_pct": 33.99,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 62.39,
+      "samples": 9693
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 24.8,
+      "samples": 3852
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 6.3,
+      "samples": 978
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.59,
+      "samples": 557
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 2.85,
+      "samples": 442
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.05,
+      "samples": 8
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.03,
+      "samples": 5
+     }
+    ],
+    "top": [
+     {
+      "pct": 9.44,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 5.14,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 4.93,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 2.23,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.14,
+      "dso": "[vdso]",
+      "sym": "0x000000000000099a"
+     },
+     {
+      "pct": 2.09,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.85,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__tcp_transmit_skb"
+     }
+    ],
+    "impl": "tokio"
+   },
+   "sweep_cpu_us": [
+    8.48,
+    8.48,
+    8.53,
+    8.64
+   ]
+  },
+  "m1-tokio-small-rc": {
+   "cpu_pinned_us_per_req": 29.09,
+   "cpu_machine_us_per_req_reference": 31.8,
+   "proc_split": {
+    "user_us_per_req": 7.985219223700753,
+    "sys_us_per_req": 20.731926476383162
+   },
+   "rss_kb_max": 9948,
+   "perf": {
+    "tag": "tokio-small-rc",
+    "samples": 15415,
+    "kernel_pct": 73.61,
+    "user_pct": 26.39,
+    "dso": [
+     {
+      "dso": "[kernel.kallsyms]",
+      "pct": 70.24,
+      "samples": 10827
+     },
+     {
+      "dso": "per-core-spike",
+      "pct": 16.28,
+      "samples": 2509
+     },
+     {
+      "dso": "libc.so.6",
+      "pct": 9.05,
+      "samples": 1395
+     },
+     {
+      "dso": "[gve]",
+      "pct": 3.33,
+      "samples": 513
+     },
+     {
+      "dso": "[vdso]",
+      "pct": 1.01,
+      "samples": 156
+     },
+     {
+      "dso": "libm.so.6",
+      "pct": 0.06,
+      "samples": 9
+     },
+     {
+      "dso": "[sch_fq_codel]",
+      "pct": 0.04,
+      "samples": 6
+     }
+    ],
+    "top": [
+     {
+      "pct": 8.5,
+      "dso": "[kernel.kallsyms]",
+      "sym": "handle_softirqs"
+     },
+     {
+      "pct": 3.11,
+      "dso": "[kernel.kallsyms]",
+      "sym": "__raw_callee_save___pv_queued_spin_unlock"
+     },
+     {
+      "pct": 2.45,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_unlock_irqrestore"
+     },
+     {
+      "pct": 1.99,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_http::request::parse_request_head"
+     },
+     {
+      "pct": 1.97,
+      "dso": "[kernel.kallsyms]",
+      "sym": "do_syscall_64"
+     },
+     {
+      "pct": 1.91,
+      "dso": "per-core-spike",
+      "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+     },
+     {
+      "pct": 1.78,
+      "dso": "[kernel.kallsyms]",
+      "sym": "_raw_spin_lock"
+     }
+    ],
+    "impl": "tokio"
+   },
+   "sweep_cpu_us": [
+    31.8,
+    31.59,
+    31.96,
+    31.6
+   ]
+  },
+  "m1-arm-a-small-ka": {
+   "cpu_pinned_us_per_req": 7.94,
+   "cpu_machine_us_per_req_reference": 8.16,
+   "proc_split": {
+    "user_us_per_req": 2.659164527659694,
+    "sys_us_per_req": 5.2125741646284185
+   },
+   "rss_kb_max": 5676,
+   "perf": null,
+   "sweep_cpu_us": [
+    8.16,
+    8.22,
+    8.23,
+    8.27
+   ]
+  },
+  "m1-arm-a-small-rc": {
+   "cpu_pinned_us_per_req": 26.52,
+   "cpu_machine_us_per_req_reference": 29.8,
+   "proc_split": {
+    "user_us_per_req": 6.1304524951977735,
+    "sys_us_per_req": 20.06668699929251
+   },
+   "rss_kb_max": 10524,
+   "perf": null,
+   "sweep_cpu_us": [
+    29.8,
+    29.46,
+    29.81,
+    30.31
+   ]
+  },
+  "m1-arm-b-small-ka": {
+   "cpu_pinned_us_per_req": 7.78,
+   "cpu_machine_us_per_req_reference": 8.06,
+   "proc_split": {
+    "user_us_per_req": 2.4363967624392355,
+    "sys_us_per_req": 5.3737292147999005
+   },
+   "rss_kb_max": 5124,
+   "perf": null,
+   "sweep_cpu_us": [
+    8.06,
+    7.96,
+    8.0,
+    8.08
+   ]
+  },
+  "m1-arm-b-small-rc": {
+   "cpu_pinned_us_per_req": 29.1,
+   "cpu_machine_us_per_req_reference": 32.2,
+   "proc_split": {
+    "user_us_per_req": 7.359324024191089,
+    "sys_us_per_req": 21.33519349539736
+   },
+   "rss_kb_max": 9592,
+   "perf": null,
+   "sweep_cpu_us": [
+    32.2,
+    32.09,
+    32.05,
+    32.68
+   ]
+  },
+  "m1p-tokio-small-ka-f50": {
+   "reference_rps": 232593.45,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-ka-f70": {
+   "reference_rps": 232593.45,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-ka-f90": {
+   "reference_rps": 232593.45,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-rc-f50": {
+   "reference_rps": 67377.59,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-rc-f70": {
+   "reference_rps": 67377.59,
+   "reference_saturated": true
+  },
+  "m1p-tokio-small-rc-f90": {
+   "reference_rps": 67377.59,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f50": {
+   "reference_rps": 251158.4,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f70": {
+   "reference_rps": 251158.4,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-ka-f90": {
+   "reference_rps": 251158.4,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-rc-f50": {
+   "reference_rps": 74747.2,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-rc-f70": {
+   "reference_rps": 74747.2,
+   "reference_saturated": true
+  },
+  "m1p-arm-a-small-rc-f90": {
+   "reference_rps": 74747.2,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f50": {
+   "reference_rps": 257391.6,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f70": {
+   "reference_rps": 257391.6,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-ka-f90": {
+   "reference_rps": 257391.6,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-rc-f50": {
+   "reference_rps": 67235.61,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-rc-f70": {
+   "reference_rps": 67235.61,
+   "reference_saturated": true
+  },
+  "m1p-arm-b-small-rc-f90": {
+   "reference_rps": 67235.61,
+   "reference_saturated": true
+  }
+ },
+ "m5_rows": [],
+ "perf": [
+  {
+   "tag": "tokio-small-ka",
+   "samples": 15535,
+   "kernel_pct": 66.01,
+   "user_pct": 33.99,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 62.39,
+     "samples": 9693
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 24.8,
+     "samples": 3852
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 6.3,
+     "samples": 978
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.59,
+     "samples": 557
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 2.85,
+     "samples": 442
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.05,
+     "samples": 8
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.03,
+     "samples": 5
+    }
+   ],
+   "top": [
+    {
+     "pct": 9.44,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 5.14,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 4.93,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 2.23,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.14,
+     "dso": "[vdso]",
+     "sym": "0x000000000000099a"
+    },
+    {
+     "pct": 2.09,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.85,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__tcp_transmit_skb"
+    }
+   ],
+   "impl": "tokio"
+  },
+  {
+   "tag": "tokio-small-rc",
+   "samples": 15415,
+   "kernel_pct": 73.61,
+   "user_pct": 26.39,
+   "dso": [
+    {
+     "dso": "[kernel.kallsyms]",
+     "pct": 70.24,
+     "samples": 10827
+    },
+    {
+     "dso": "per-core-spike",
+     "pct": 16.28,
+     "samples": 2509
+    },
+    {
+     "dso": "libc.so.6",
+     "pct": 9.05,
+     "samples": 1395
+    },
+    {
+     "dso": "[gve]",
+     "pct": 3.33,
+     "samples": 513
+    },
+    {
+     "dso": "[vdso]",
+     "pct": 1.01,
+     "samples": 156
+    },
+    {
+     "dso": "libm.so.6",
+     "pct": 0.06,
+     "samples": 9
+    },
+    {
+     "dso": "[sch_fq_codel]",
+     "pct": 0.04,
+     "samples": 6
+    }
+   ],
+   "top": [
+    {
+     "pct": 8.5,
+     "dso": "[kernel.kallsyms]",
+     "sym": "handle_softirqs"
+    },
+    {
+     "pct": 3.11,
+     "dso": "[kernel.kallsyms]",
+     "sym": "__raw_callee_save___pv_queued_spin_unlock"
+    },
+    {
+     "pct": 2.45,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_unlock_irqrestore"
+    },
+    {
+     "pct": 1.99,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_http::request::parse_request_head"
+    },
+    {
+     "pct": 1.97,
+     "dso": "[kernel.kallsyms]",
+     "sym": "do_syscall_64"
+    },
+    {
+     "pct": 1.91,
+     "dso": "per-core-spike",
+     "sym": "fandhe_backend_core::server::handle_connection_with_permit::<tokio::net::tcp::stream::TcpStream>::{closure#0}"
+    },
+    {
+     "pct": 1.78,
+     "dso": "[kernel.kallsyms]",
+     "sym": "_raw_spin_lock"
+    }
+   ],
+   "impl": "tokio"
+  }
+ ],
+ "build_profile": null,
+ "limits_note": "S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 975b38e5041d7a2d）の項目を照合し、あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（http_default_max_body_bytes, keep_alive, rebind_backlog_drain_limit, streaming_channel_capacity）は照合していない。有効な feature（compression, websocket）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。",
+ "server_topology": "0,0,0 1,1,0 2,2,0 3,3,0 4,0,0 5,1,0 6,2,0 7,3,0 "
+}

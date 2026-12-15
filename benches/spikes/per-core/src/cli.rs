@@ -74,6 +74,8 @@ pub struct Config {
     pub stats_interval_secs: u64,
     pub stats_file: Option<PathBuf>,
     pub print_config: bool,
+    /// AC13 用の追加エンドポイント（`/slow`・`/compress`・`/ws`）と WebSocket・圧縮の登録を有効にする（#1100）。
+    pub ac13: bool,
 }
 
 impl Default for Config {
@@ -90,6 +92,7 @@ impl Default for Config {
             stats_interval_secs: 0,
             stats_file: None,
             print_config: false,
+            ac13: false,
         }
     }
 }
@@ -169,6 +172,7 @@ pub fn parse<I: IntoIterator<Item = String>>(
             }
             "--stats-file" => cfg.stats_file = Some(PathBuf::from(val("--stats-file")?)),
             "--print-config" => cfg.print_config = true,
+            "--ac13" => cfg.ac13 = true,
             other => return Err(format!("unknown argument: {other}")),
         }
     }

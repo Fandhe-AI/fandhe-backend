@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benches" / "lib"))
 import baseline_2host as b  # noqa: E402
+import s1_summary  # noqa: E402,F401
 
 
 def cpu_rows(t0, busy_core1, busy_core2, secs=12):
@@ -98,6 +99,31 @@ class Markers(unittest.TestCase):
             p.write_text('BL-POINT {"a":1,"a":2}\n')
             with self.assertRaises(b.Fail):
                 b.parse_log(p)
+
+
+class S1Summary(unittest.TestCase):
+    def test_stats_skew_reads_only_stats_lines_per_impl(self):
+        import s1_summary
+        txt = ("== /x/s1-stats-arm-a.json\n"
+               '{"kind":"stats","per_worker":[{"accepted":10,"peak_active":3},{"accepted":30,"peak_active":4}],"skew":{"accepted_max_over_mean":1.5}}\n'
+               '{"kind":"acceptor","accepted":40}\n'
+               "== /x/s1-stats-tokio.json\n"
+               '{"kind":"stats","per_worker":[{"accepted":null,"peak_active":null}],"skew":{"accepted_max_over_mean":null}}\n')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "stats.txt"
+            p.write_text(txt)
+            r = s1_summary.stats_skew(str(p))
+        self.assertEqual(r["arm-a"]["accepted"], [10, 30])
+        self.assertEqual(r["arm-a"]["skew"], 1.5)
+        self.assertIsNone(r["tokio"]["skew"])
+        self.assertEqual(s1_summary.stats_skew(""), {})
+
+    def test_s1_impls_and_cells_are_registered(self):
+        for n in ("tokio", "arm-a", "arm-b"):
+            self.assertIn(n, b.IMPLS)
+        for s in ("slow", "compress"):
+            self.assertIn(s, b.SIZES)
+            self.assertIn(b.SCHEMA_SIZE[s], ("plaintext_small", "json_headers_kb"))
 
 
 def impl_parity(**over):
@@ -282,6 +308,40 @@ class PerfKernel(unittest.TestCase):
         self.assertEqual(b.reclassify_perf({"tag": "t", "unavailable": "perf が無い"}), {"tag": "t", "unavailable": "perf が無い"})
 
 
+class SpikeLimits(unittest.TestCase):
+    GOLDEN = {"max_body_bytes": 1048576, "read_timeout_ms": 30000, "keep_alive": True}
+    DUMP = "read_timeout_ms = 30000  # source: mirrored\nmax_body_bytes = 1048576  # source: http-const\nspike.arm = a  # source: spike\n"
+
+    def test_dump_parser_keeps_plain_keys_only(self):
+        d = b.parse_spike_dump(self.DUMP)
+        self.assertEqual(d, {"read_timeout_ms": 30000, "max_body_bytes": 1048576})
+
+    def test_matched_only_when_everything_is_verified(self):
+        d = b.parse_spike_dump(self.DUMP)
+        self.assertEqual(b.spike_limits_status(self.GOLDEN, d, True, "pass"), ("matched", None))
+        for args, why in (((self.GOLDEN, None, True, "pass"), "ダンプ"), ((self.GOLDEN, d, True, "fail"), "limits_golden"), ((self.GOLDEN, d, False, "pass"), "build_server"),
+                          ((self.GOLDEN, dict(d, max_body_bytes=1), True, "pass"), "max_body_bytes"), ((self.GOLDEN, {"spike_only": 1}, True, "pass"), "共通")):
+            status, reason = b.spike_limits_status(*args)
+            self.assertEqual(status, "mismatched", why)
+            self.assertIn(why, reason)
+
+    def test_build_server_setter_detection(self):
+        ok = "pub fn build_server(a: bool) -> Server {\n    Server::new().handler(H)\n}\n"
+        self.assertTrue(b.build_server_setter_free(ok))
+        self.assertFalse(b.build_server_setter_free(ok.replace(".handler(H)", ".handler(H).max_body_bytes(1)")))
+        self.assertFalse(b.build_server_setter_free(ok.replace(".handler(H)", ".handler(H).read_timeout(1)")))
+        self.assertFalse(b.build_server_setter_free("fn other() {}\n"))
+        self.assertTrue(b.build_server_setter_free((ROOT / "benches/spikes/per-core/src/handler.rs").read_text(encoding="utf-8")))
+
+
+class Refs(unittest.TestCase):
+    def test_duplicate_reference_cells_are_rejected(self):
+        r = {"impl": "tokio", "size": "small", "life": "ka", "rps": 1.0}
+        self.assertEqual(len(b.build_refs([r, dict(r, impl="arm-a")])), 2)
+        with self.assertRaises(b.Fail):
+            b.build_refs([r, dict(r, rps=2.0)])
+
+
 class CtlReconnect(unittest.TestCase):
     def test_ask_reconnects_when_server_closed_the_idle_connection(self):
         import socket
@@ -309,6 +369,18 @@ class CtlReconnect(unittest.TestCase):
         ls.close()
 
 
+class ChildEnv(unittest.TestCase):
+    def test_s1_count_is_validated_and_passed(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h", "SECRET_TOKEN": "x"}
+        e = b.child_env("10.0.0.1:3200", dict(base, S1_COUNT="on"))
+        self.assertEqual((e["S1_COUNT"], e["BIND_ADDR"]), ("on", "10.0.0.1:3200"))
+        self.assertNotIn("SECRET_TOKEN", e)
+        self.assertNotIn("S1_COUNT", b.child_env("10.0.0.1:3200", base))
+        for bad in ("yes", "", "on; id", "ON"):
+            with self.assertRaises(b.Fail):
+                b.child_env("10.0.0.1:3200", dict(base, S1_COUNT=bad))
+
+
 class CtlClose(unittest.TestCase):
     def test_closing_both_file_and_socket_delivers_eof_to_the_peer(self):
         import socket
@@ -322,6 +394,40 @@ class CtlClose(unittest.TestCase):
         peer.settimeout(5)
         self.assertEqual(peer.recv(1), b"")
         peer.close()
+
+
+class WsHold(unittest.TestCase):
+    def test_summary_keeps_requested_held_failed_and_alive(self):
+        metas = [{"kind": "client"}, {"kind": "ws_hold", "impl": "tokio", "held": 1990, "failed": 10}, {"kind": "ws_hold_done", "impl": "tokio", "sockets_at_end": 1900},
+                 {"kind": "ws_hold", "impl": "arm-a", "held": 2000, "failed": 0}]
+        s = b.ws_hold_summary(metas)
+        self.assertEqual(s[0], {"impl": "tokio", "requested": 2000, "held": 1990, "failed": 10, "sockets_at_end": 1900})
+        self.assertEqual(s[1]["sockets_at_end"], None)
+        self.assertEqual(b.ws_hold_summary([{"kind": "client"}]), [])
+
+
+class S1OpenRow(unittest.TestCase):
+    def test_open_row_uses_the_same_representative_run_as_the_result_json(self):
+        import s1_summary
+
+        def run(rps, p99):
+            return {"rps": rps, "t0_ms": 1, "t1_ms": 2, "conns": 256, "non_2xx": 0, "conn_errors": 0,
+                    "lat": {"p50_us": 1, "p90_us": 1, "p99_us": p99, "p999_us": 1, "max_us": 1, "count": 1}}
+        runs = [run(100.0, 5000.0), run(300.0, 12000.0), run(200.0, 9000.0)]
+        r = s1_summary.open_row(runs, {"CPU": [], "PROC": []}, ["cpu1"], "tokio")
+        # RPS 順の中央（200）の試行の p99。p99 順の中央（9000 ではなく 5000/12000 のどちらか）に引きずられない
+        self.assertEqual(r["lat"]["p99_us"], 9000.0)
+        self.assertEqual(r["rps"], 200.0)
+        runs = [run(100.0, 5000.0), run(300.0, 12000.0)]
+        self.assertEqual(s1_summary.open_row(runs, {"CPU": [], "PROC": []}, ["cpu1"], "tokio")["lat"]["p99_us"], 5000.0)
+
+
+class S1OpenTitle(unittest.TestCase):
+    def test_open_title_shows_the_measured_connections(self):
+        import s1_summary
+        self.assertIn("接続 512、", s1_summary.open_title([{"conns": 512}, {"conns": 512}]))
+        self.assertNotIn("256", s1_summary.open_title([{"conns": 512}]))
+        self.assertIn("接続 128・256、", s1_summary.open_title([{"conns": 256}, {"conns": 128}]))
 
 
 if __name__ == "__main__":

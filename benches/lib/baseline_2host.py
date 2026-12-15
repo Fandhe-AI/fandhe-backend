@@ -11,6 +11,7 @@
 """
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -32,11 +33,18 @@ import loadgen_ceiling as lgc  # noqa: E402
 
 Fail = lgc.Fail
 MARK = re.compile(r"^BL-([A-Z]+) (.*)$")
-# 既定は比較実装 4 種。環境変数 BL_IMPLS（カンマ区切り）で腕の名前を差し替えられる（アロケータ比較 #1140 用。ポートは並び順で割り当てる）。
-IMPLS = tuple(os.environ.get("BL_IMPLS", "fandhe,axum,hyper,actix").split(","))
-if not all(re.fullmatch(r"[a-z][a-z0-9]{2,11}", n) for n in IMPLS) or len(set(IMPLS)) != len(IMPLS):
-    raise SystemExit("BL_IMPLS の名前は [a-z][a-z0-9]{2,11} で重複なし")
-SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large")}
+# tokio / arm-a / arm-b は S1（イシュー #1100）の `benches/spikes/per-core`（--arm baseline / a / b）。
+# 既定は上の 7 腕。環境変数 BL_IMPLS（カンマ区切り）で腕の名前を差し替えられる（アロケータ比較 #1140 用。ポートは並び順で割り当てる）。
+IMPLS = tuple(os.environ.get("BL_IMPLS", "fandhe,axum,hyper,actix,tokio,arm-a,arm-b").split(","))
+if not all(re.fullmatch(r"[a-z][a-z0-9-]{2,11}", n) for n in IMPLS) or len(set(IMPLS)) != len(IMPLS):
+    raise SystemExit("BL_IMPLS の名前は [a-z][a-z0-9-]{2,11} で重複なし")
+S1_IMPLS = ("tokio", "arm-a", "arm-b")
+SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large"),
+         # AC13 用（S1 のスパイクの --ac13 だけが持つ）: 25 ms の非同期待ち、128 KiB を gzip（spawn_blocking 圧縮）
+         "slow": ("slow_async_25ms", "/slow"), "compress": ("gzip_128k_spawn_blocking", "/compress")}
+# スキーマ v1 の response_size は 2 値の列挙のため、AC13 用のセルは近い区分に寄せる（実際の負荷はケース id の size で区別する）。
+# slow: 本文 2 バイト（plaintext_small）、compress: 本文 128 KiB（json_headers_kb の側）。
+SCHEMA_SIZE = {"slow": "plaintext_small", "compress": "json_headers_kb"}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
 FRACTIONS = (0.5, 0.7, 0.9)
@@ -317,6 +325,17 @@ def perf_run(pid, secs, tag):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def child_env(bind_addr, environ):
+    """サーバの子プロセスへ渡す環境。環境変数は限定して渡し、S1 の `S1_COUNT`（リクエスト計数の on/off）だけは検証して明示的に渡す。"""
+    env = {"BIND_ADDR": bind_addr, "PATH": environ.get("PATH", "/usr/bin:/bin"), "HOME": environ.get("HOME", "/"), "RUST_BACKTRACE": "0"}
+    count = environ.get("S1_COUNT")
+    if count is not None:
+        if count not in ("on", "off"):
+            raise Fail("S1_COUNT は on か off: %r" % count)
+        env["S1_COUNT"] = count
+    return env
+
+
 def close_ctl_conn(f, c):
     """制御接続を閉じる。`makefile` のファイルオブジェクトがソケットを保持するため、両方を閉じないと対向に EOF が届かない。"""
     for o in (f, c):
@@ -367,8 +386,7 @@ def cmd_serve(a):
     try:
         for n in names:
             ports[n] = a.port_base + IMPLS.index(n)
-            env = {"BIND_ADDR": "%s:%d" % (a.bind, ports[n]), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/"),
-                   "RUST_BACKTRACE": "0"}
+            env = child_env("%s:%d" % (a.bind, ports[n]), os.environ)
             procs[n] = subprocess.Popen(["taskset", "-c", a.cpus, bins[n]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for n in names:
             for _ in range(300):
@@ -427,7 +445,7 @@ def cmd_serve(a):
                 try:
                     for line in f:
                         line = line.strip()
-                        m = re.fullmatch(r"PERF ([a-z][a-z0-9]{2,11}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
+                        m = re.fullmatch(r"PERF ([a-z][a-z0-9-]{2,11}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
                         if line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
@@ -500,8 +518,10 @@ def cpu_diff(s0, s1):
     return avg, mx
 
 
-def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60):
+def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60, headers=()):
     cmd = [oha, "-z", "%ds" % secs, "-c", str(conns), "--no-tui", "--output-format", "json"]
+    for h in headers:
+        cmd += ["-H", h]
     if rate:
         cmd += ["-q", str(int(rate)), "--latency-correction"]
     if not keepalive:
@@ -524,6 +544,62 @@ def parse_oha(text, dur):
     return {"rps": ok / total, "non_2xx": bad, "conn_errors": ce, "ok": ok,
             "lat": {"p50_us": us(lp.get("p50")), "p90_us": us(lp.get("p90")), "p99_us": us(lp.get("p99")),
                     "p999_us": us(lp.get("p99.9")), "max_us": us((j.get("summary") or {}).get("slowest")), "count": ok + bad}}
+
+
+class WsHolder:
+    """長時間の WebSocket 接続を n 本張って保持し、interval 秒ごとに Ping を送る（AC13 の長時間 WebSocket 条件）。"""
+
+    def __init__(self, ip, port, n, interval=5.0):
+        self.socks, self.alive, self.fail, self.dead = [], True, 0, set()
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = ("GET /ws HTTP/1.1\r\nHost: bench\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % key).encode()
+        for _ in range(n):
+            try:
+                s = socket.create_connection((ip, port), timeout=10)
+                s.sendall(req)
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    d = s.recv(4096)
+                    if not d:
+                        break
+                    buf += d
+                if not buf.startswith(b"HTTP/1.1 101"):
+                    s.close()
+                    self.fail += 1
+                    continue
+                s.setblocking(False)
+                self.socks.append(s)
+            except OSError:
+                self.fail += 1
+        self.interval = interval
+        self.th = threading.Thread(target=self._loop, daemon=True)
+        self.th.start()
+
+    def _loop(self):
+        ping = bytes([0x89, 0x80]) + os.urandom(4)  # マスク付きの空 Ping
+        while self.alive:
+            for s in self.socks:
+                try:
+                    s.send(ping)
+                except (OSError, BlockingIOError):
+                    pass
+                try:
+                    if s.recv(65536) == b"":
+                        self.dead.add(id(s))
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    self.dead.add(id(s))
+            time.sleep(self.interval)
+
+    def close(self):
+        self.alive = False
+        for s in self.socks:
+            try:
+                s.close()
+            except OSError:
+                pass
 
 
 class Ctl:
@@ -587,7 +663,7 @@ def cmd_drive(a):
         oha = found
     ver = subprocess.run([oha, "--version"], capture_output=True, text=True).stdout.strip()
     max_c = max(conns + [a.open_conns])
-    need = max_c * 2 + 256
+    need = max_c * 2 + a.ws_hold + 256
     try:
         import resource
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -620,11 +696,11 @@ def cmd_drive(a):
     emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "oha_version": ver, "commit": commit, "dirty": dirty,
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
-                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs}})
+                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold}})
 
     def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
-        cmd = run_oha(oha, url, secs, c, rate, lf == "ka")
+        cmd = run_oha(oha, url, secs, c, rate, lf == "ka", headers=("Accept-Encoding: gzip",) if size == "compress" else ())
         s0 = snap_cpu()
         t0 = now_ms()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -648,6 +724,10 @@ def cmd_drive(a):
         return r
 
     for impl in impls:
+        holder = None
+        if a.ws_hold > 0:
+            holder = WsHolder(a.server_ip, a.port_base + IMPLS.index(impl), a.ws_hold)
+            emit("META", {"kind": "ws_hold", "impl": impl, "held": len(holder.socks), "failed": holder.fail})
         for size, lf in cells:
             print("[%s %s-%s]" % (impl, size, lf), file=sys.stderr, flush=True)
             by = {}
@@ -678,6 +758,10 @@ def cmd_drive(a):
                     if a.warmup > 0:
                         point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
                     point(impl, size, lf, "open", a.open_conns, rate, a.duration)
+        if holder is not None:
+            alive = sum(1 for s in holder.socks if id(s) not in holder.dead)
+            holder.close()
+            emit("META", {"kind": "ws_hold_done", "impl": impl, "sockets_at_end": alive})
     ctl.ask("BYE")
     emit("META", {"kind": "client_done", "finished_at": now_utc()})
     return 0
@@ -686,17 +770,98 @@ def cmd_drive(a):
 # --- build-info -----------------------------------------------------------------------------
 
 
+SPIKE_ARM = {"tokio": "baseline", "arm-a": "a", "arm-b": "b"}
+SETTER_RE = re.compile(r"\.(read_timeout|write_timeout|max_[a-z_]+|shutdown_grace_period|keep_alive|limits?|connection_lifetime|streaming_[a-z_]+|rebind_[a-z_]+)\(")
+
+
+def parse_golden(text):
+    out = {}
+    for ln in text.splitlines():
+        m = re.fullmatch(r"([a-z_]+) = (.+)", ln.strip())
+        if m:
+            v = m.group(2)
+            out[m.group(1)] = True if v == "true" else False if v == "false" else int(v) if re.fullmatch(r"-?[0-9]+", v) else v
+    return out
+
+
+def parse_spike_dump(text):
+    """per-core-spike の `--print-config`（`key = value  # source: ...`）から、スパイク固有でない項目を取る。"""
+    out = {}
+    for ln in text.splitlines():
+        m = re.fullmatch(r"([a-z_]+) = (\S+)(?:\s+#.*)?", ln.strip())
+        if m:
+            v = m.group(2)
+            out[m.group(1)] = True if v == "true" else False if v == "false" else int(v) if re.fullmatch(r"-?[0-9]+", v) else v
+    return out
+
+
+def build_server_setter_free(handler_src):
+    """スパイクの `build_server` が上限・タイムアウト系の設定メソッドを呼ばず、既定値のままか。"""
+    m = re.search(r"pub fn build_server\b.*?\n\}\n", handler_src, re.S)
+    return bool(m) and "Server::new()" in m.group(0) and not SETTER_RE.search(m.group(0))
+
+
+def spike_limits_status(golden, dump, setter_free, golden_test):
+    """S1 のスパイクの limits_golden 判定。スパイク自身の設定ダンプで golden の項目を照合し、検証できなければ matched にしない。"""
+    if dump is None:
+        return "mismatched", "スパイクの設定ダンプ（--print-config）を取得できず、上限を検証できない"
+    diffs = ["%s: golden=%s ダンプ=%s" % (k, golden[k], dump[k]) for k in sorted(golden) if k in dump and golden[k] != dump[k]]
+    if golden_test != "pass":
+        return "mismatched", "limits_golden テスト=%s" % golden_test
+    if not setter_free:
+        return "mismatched", "スパイクの build_server が上限系の設定メソッドを呼んでいる、または Server::new() を確認できない"
+    if diffs:
+        return "mismatched", "ダンプが golden と違う: " + "; ".join(diffs[:5])
+    if not set(golden) & set(dump):
+        return "mismatched", "ダンプと golden に共通の項目が無い"
+    return "matched", None
+
+
+def apply_spike_limits(entry, golden, dump, setter_free, golden_test, features):
+    """S1 の 1 実装の build.json 項目（limits・limits_golden・features）をスパイクの設定ダンプから埋める。"""
+    status, reason = spike_limits_status(golden, dump, setter_free, golden_test)
+    entry["limits"] = {k: dump[k] for k in sorted(golden) if dump and k in dump}
+    entry["limits_golden"] = {"status": status, **({"reason": reason} if reason else {})}
+    entry["features"] = list(features)
+
+
+def s1_limits_note(golden_sha16, uncovered, features):
+    return ("S1 の 3 腕の上限は、スパイク自身の設定ダンプ（`per-core-spike --print-config`）で golden（sha256 %s）の項目を照合し、"
+            "あわせて golden テストの通過とスパイクの `build_server` が上限系の設定メソッドを呼ばないことを確かめた。ダンプに無い golden の項目（%s）は照合していない。"
+            "有効な feature（%s）はビルド時の指定で、既定の構成（plain）では WebSocket・圧縮を登録しない。" % (golden_sha16, ", ".join(uncovered) or "なし", ", ".join(features) or "なし"))
+
+
+def spike_dump(a, impl):
+    """スパイクの `--print-config` の出力（項目 → 値）。実行できなければ None。"""
+    spike_bin = getattr(a, "spike_bin", "") or ""
+    if not spike_bin or impl not in SPIKE_ARM:
+        return None
+    try:
+        r = subprocess.run([spike_bin, "--arm", SPIKE_ARM[impl], "--workers", str(getattr(a, "workers", 2)), "--print-config"], capture_output=True, text=True, timeout=20,
+                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "BIND_ADDR": "127.0.0.1:0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_spike_dump(r.stdout) if r.returncode == 0 else None
+
+
 def cmd_build_info(a):
     import tomllib
     root = Path(a.repo)
     with open(root / "Cargo.toml", "rb") as f:
         cargo = tomllib.load(f)
-    prof = (cargo.get("profile") or {})
-    rel, bc = prof.get("release") or {}, prof.get("bench-compare") or {}
-    merged = dict(rel)
-    merged.update({k: v for k, v in bc.items() if k != "inherits"})
+    s1 = bool(getattr(a, "s1", False))
+    if s1:
+        # S1 のスパイクは standalone で、自前の [profile.release] でビルドする（bench-compare ではない）。
+        with open(root / "benches/spikes/per-core/Cargo.toml", "rb") as f:
+            prof = tomllib.load(f).get("profile") or {}
+        merged = dict(prof.get("release") or {})
+    else:
+        prof = (cargo.get("profile") or {})
+        rel, bc = prof.get("release") or {}, prof.get("bench-compare") or {}
+        merged = dict(rel)
+        merged.update({k: v for k, v in bc.items() if k != "inherits"})
     lto = merged.get("lto", False)
-    profile = {"lto": "fat" if lto is True or lto == "fat" else str(lto), "codegen_units": merged.get("codegen-units", 16),
+    profile = {"name": "release" if s1 else "bench-compare", "lto": "fat" if lto is True or lto == "fat" else str(lto), "codegen_units": merged.get("codegen-units", 16),
                "opt_level": str(merged.get("opt-level", 3)), "panic": str(merged.get("panic", "unwind"))}
     ws_ver = cargo["workspace"]["package"]["version"]
     sha12 = a.commit[:12]
@@ -706,12 +871,7 @@ def cmd_build_info(a):
     except (StopIteration, OSError):
         triple = "unknown"
     golden = root / "crates/core/tests/golden/limits.golden"
-    limits = {}
-    for ln in golden.read_text(encoding="utf-8").splitlines():
-        m = re.fullmatch(r"([a-z_]+) = (.+)", ln.strip())
-        if m:
-            v = m.group(2)
-            limits[m.group(1)] = True if v == "true" else False if v == "false" else int(v) if re.fullmatch(r"-?[0-9]+", v) else v
+    limits = parse_golden(golden.read_text(encoding="utf-8"))
     src = (root / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
     setters_free = len(re.findall(r"Server::new\(\)", src.split("#[cfg(test)]")[0])) == 1 and "Server::new().handler(BenchHandler);" in src
     golden_ok = a.golden_test == "pass" and setters_free
@@ -719,6 +879,15 @@ def cmd_build_info(a):
             "axum": ("crates/axum-ref（本リポジトリ）", "Cargo.lock", "axum %s" % lock_version(root / "Cargo.lock", "axum", "axum-ref")),
             "hyper": ("benches/refs/hyper-ref（本リポジトリ）", "benches/refs/Cargo.lock", "hyper %s" % lock_version(root / "benches/refs/Cargo.lock", "hyper", "hyper-ref")),
             "actix": ("benches/refs/actix-ref（本リポジトリ）", "benches/refs/Cargo.lock", "actix-web %s" % lock_version(root / "benches/refs/Cargo.lock", "actix-web", "actix-ref"))}
+    spike_setter_free, spike_features = False, []
+    if s1:
+        spike_setter_free = build_server_setter_free((root / "benches/spikes/per-core/src/handler.rs").read_text(encoding="utf-8"))
+        with open(root / "benches/spikes/per-core/Cargo.toml", "rb") as f:
+            dep = (tomllib.load(f).get("dependencies") or {}).get("fandhe-backend-core") or {}
+        spike_features = sorted(dep.get("features", [])) if isinstance(dep, dict) else []
+    spike = ("benches/spikes/per-core（本リポジトリ、S1 のスパイク）", "benches/spikes/per-core/Cargo.lock", "per-core-spike+%s" % sha12)
+    for n in S1_IMPLS:
+        info[n] = spike
     impls = {}
     for kv in a.bins.split(","):
         n, _, path = kv.partition("=")
@@ -729,11 +898,14 @@ def cmd_build_info(a):
             e["limits"] = limits
             e["limits_golden"] = {"status": "matched" if golden_ok else "mismatched",
                                   **({} if golden_ok else {"reason": "limits_golden テスト=%s、Server の設定呼び出し無し=%s" % (a.golden_test, setters_free)})}
+        elif n in S1_IMPLS:
+            apply_spike_limits(e, limits, spike_dump(a, n), spike_setter_free, a.golden_test, spike_features)
         impls[n] = e
     doc = {"profile": profile, "rustflags": os.environ.get("RUSTFLAGS", ""), "target_triple": triple, "impls": impls,
            "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setter_free": setters_free,
-           "limits_note": "fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
-                          "golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。" % lgc.sha256_of(golden)[:16],
+           "limits_note": s1_limits_note(lgc.sha256_of(golden)[:16], sorted(set(limits) - set(spike_dump(a, "arm-a") or {})), spike_features) if s1 else
+                          ("fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
+                           "golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。" % lgc.sha256_of(golden)[:16]),
            "dump": json.loads(Path(a.profile_dump).read_text(encoding="utf-8")) if a.profile_dump and Path(a.profile_dump).is_file() else None}
     Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 0
@@ -766,6 +938,9 @@ def parse_log(path):
                 if min(vals) < 0:
                     raise ValueError("負の値がある: %r" % body[:60])
                 out[kind].append((int(p[0]), p[1]) + vals)
+            elif kind == "PERF" and body.strip() == "ERR":
+                # サーバが PERF 要求を受け付けなかった（実装名が不正等）。欠測として残す。
+                out[kind].append({"unavailable": "サーバが PERF 要求を拒否した"})
             else:
                 out[kind].append(lgc.loads(body))
         except (ValueError, IndexError) as e:
@@ -865,12 +1040,12 @@ def impl_targets(smeta, bmeta, commit):
         if not b:
             raise Fail("build.json に %s が無い" % n)
         lock = b["lock_sha256"]
-        out.append({"name": n, "kind": "fandhe" if n == "fandhe" else "reference", "version": str(b["version"]),
+        out.append({"name": n, "kind": "fandhe" if (n == "fandhe" or n in S1_IMPLS) else "reference", "version": str(b["version"]),
                     "source": b["source"], "lockfile": {"path": b["lock_path"], "sha256": lock},
-                    "build": {"profile": "bench-compare", "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),
+                    "build": {"profile": str(bmeta["profile"].get("name", "bench-compare")), "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),
                               "opt_level": str(bmeta["profile"]["opt_level"]), "panic": str(bmeta["profile"]["panic"]),
                               "rustflags": str(bmeta.get("rustflags", "")), "target_triple": str(bmeta.get("target_triple", "unknown"))},
-                    "features": [], "limits": b.get("limits") or {},
+                    "features": list(b.get("features") or []), "limits": b.get("limits") or {},
                     "limits_golden": b["limits_golden"],
                     "response_headers": {"date": bool(((smeta["parity"].get(n) or {}).get("small") or {}).get("has_date")),
                                          "content_type": str(((smeta["parity"].get(n) or {}).get("small") or {}).get("content_type", "(none)"))}})
@@ -914,6 +1089,30 @@ def m5_cases(run_dir, impls, raw_prefix):
         for p in summ.get("paths", []):
             rows.append(dict(p, impl=n))
     return cases, rows
+
+
+def ws_hold_summary(metas):
+    """WebSocket 保持の条件と結果（実装ごとの指定本数・保持できた本数・失敗・終了時の生存数）。保持しない計測では空。"""
+    done = {m.get("impl"): m for m in metas if m.get("kind") == "ws_hold_done"}
+    out = []
+    for m in metas:
+        if m.get("kind") != "ws_hold":
+            continue
+        n = m["impl"]
+        out.append({"impl": n, "requested": int(m["held"]) + int(m["failed"]), "held": int(m["held"]), "failed": int(m["failed"]),
+                    "sockets_at_end": (done.get(n) or {}).get("sockets_at_end")})
+    return out
+
+
+def build_refs(ref_list):
+    """開ループの基準（セルごとの M1 の RPS）。同じセルの基準が複数あれば、後のもので前を黙って上書きせず拒否する。"""
+    refs = {}
+    for r in ref_list:
+        key = (r["impl"], r["size"], r["life"])
+        if key in refs:
+            raise Fail("同じセル %s の開ループ基準（REF）が複数ある（スライスをまたぐ重複計測か）" % "/".join(str(x) for x in key))
+        refs[key] = r
+    return refs
 
 
 def check_slices(cmetas, smetas):
@@ -1019,6 +1218,7 @@ def assemble(run_dir, out, ext_out, thr):
     duration, warmup, runs = args["duration_s"], args["warmup_s"], int(args["runs"])
     sm["PERF"] = [reclassify_perf(p) for p in sm["PERF"]]
     perf_by = {p.get("tag"): p for p in sm["PERF"] if isinstance(p, dict)}
+    ws_hold = ws_hold_summary(cm["META"])
     reasons = {"server": "計測窓内のサーバ CPU サンプルが 2 点未満、または固定 CPU の値を欠く", "loadgen": "負荷生成機の CPU を採取できない"}
     cases = []
     by = {}
@@ -1054,13 +1254,13 @@ def assemble(run_dir, out, ext_out, thr):
                 ref_ids[(impl, size, lf)] = cid
                 cases.append({
                     "id": cid, "target": impl, "metric": "M1",
-                    "axes": {"response_size": SIZES[size][0], "connection_lifetime": LIFES[lf]},
+                    "axes": {"response_size": SCHEMA_SIZE.get(size, SIZES[size][0]), "connection_lifetime": LIFES[lf]},
                     "load": {"model": "closed", "connections": P["connections"], "pipeline_depth": 1, "duration_s": duration, "warmup_s": warmup, "runs": runs},
                     "saturation": sat, "sweep": [lgc.sweep_pt(x) for x in pts],
                     "latency": lgc.latency_of(P["lat"], False), "perf_stat": pstat, "result": result, "raw": raw,
                     "_ext": {"cpu_pinned_us_per_req": r2(P["pinned_cpu_us"]), "cpu_machine_us_per_req_reference": r2(P["cpu_us"]),
                              "proc_split": P["proc_split"], "rss_kb_max": P["rss_kb"], "perf": pf, "sweep_cpu_us": [r2(x["cpu_us"]) for x in pts]}})
-    refs = {(r["impl"], r["size"], r["life"]): r for r in cm["REF"]}
+    refs = build_refs(cm["REF"])
     unsat_open = []
     for impl in smeta["impls"]:
         for size in SIZES:
@@ -1085,7 +1285,7 @@ def assemble(run_dir, out, ext_out, thr):
                         continue
                     cases.append({
                         "id": case_id("m1p", impl, size, lf, "-f%d" % round(frac * 100)), "target": impl, "metric": "M1p",
-                        "axes": {"response_size": SIZES[size][0], "connection_lifetime": LIFES[lf]},
+                        "axes": {"response_size": SCHEMA_SIZE.get(size, SIZES[size][0]), "connection_lifetime": LIFES[lf]},
                         "load": {"model": "open", "connections": P["connections"], "rate_rps": rate, "pipeline_depth": 1,
                                  "duration_s": duration, "warmup_s": warmup, "runs": len(runs_f)},
                         "saturation": {"status": "not_applicable", "conditions": conds},
@@ -1107,12 +1307,12 @@ def assemble(run_dir, out, ext_out, thr):
                     "args": {"impls": " ".join(n for n in IMPLS if n in {x for m in cmetas for x in str(m["args"]["impls"]).split()}), "cells": args["cells"], "conns": args["conns"], "duration_s": duration, "warmup_s": warmup,
                              "runs": runs, "open_connections": args["open_connections"], "open_runs": args["open_runs"], "topology": "two_host",
                              "server_cpus": smeta["cpus"], "thr_server_cpu_pct": thr["server_cpu"], "thr_rps_growth_pct": thr["rps_growth"],
-                             "thr_loadgen_cpu_pct": thr["loadgen_cpu"]}},
+                             "thr_loadgen_cpu_pct": thr["loadgen_cpu"], "ws_hold": max([w["requested"] for w in ws_hold] or [0])}},
         "environment": env, "targets": impl_targets(smeta, bmeta, commit) + m5_targets(d), "cases": cases,
     }
     if (d / "raw_archive.json").is_file():
         doc["run"]["raw_archive"] = lgc.loads((d / "raw_archive.json").read_text(encoding="utf-8"))
-    side = {"m1p_unsaturated_reference": unsat_open, "parity": smeta["parity"], "ext": ext, "m5_rows": m5rows, "perf": [p for p in sm["PERF"] if isinstance(p, dict)],
+    side = {"ws_hold": ws_hold, "m1p_unsaturated_reference": unsat_open, "parity": smeta["parity"], "ext": ext, "m5_rows": m5rows, "perf": [p for p in sm["PERF"] if isinstance(p, dict)],
             "build_profile": {k: v for k, v in (bmeta.get("dump") or {}).items() if k != "schema"} or None, "limits_note": bmeta.get("limits_note"), "server_topology": smeta.get("lscpu_topology")}
     text = json.dumps(dict(doc, extensions=side), ensure_ascii=False, indent=1) + "\n"
     for pat in LEAK:
@@ -1224,6 +1424,9 @@ def render(doc, side):
                                                                       doc["harness"]["args"]["conns"], doc["harness"]["args"]["duration_s"], doc["harness"]["args"]["warmup_s"], doc["harness"]["args"]["runs"])]
     unav = sorted(k for k, v in env.items() if isinstance(v, dict) and "unavailable" in v)
     L.append("- 取得不可の項目: %s" % (", ".join(md(x) for x in unav) if unav else "なし"))
+    for w in side.get("ws_hold") or []:
+        L.append("- WebSocket 保持（%s）: 指定 %s 本、保持 %s 本、失敗 %s 本、計測終了時の生存 %s 本" % (md(w["impl"]), w["requested"], w["held"], w["failed"],
+                                                                               "-" if w.get("sockets_at_end") is None else w["sockets_at_end"]))
     return "\n".join(L) + "\n"
 
 
@@ -1254,6 +1457,7 @@ def main(argv):
     d.add_argument("--runs", type=int, default=3)
     d.add_argument("--open-conns", type=int, default=256)
     d.add_argument("--open-runs", type=int, default=2)
+    d.add_argument("--ws-hold", type=int, default=0, help="各実装の計測中に保持する長時間 WebSocket 接続数（AC13、S1 の --ac13 サーバのみ）")
     d.add_argument("--perf-secs", type=int, default=8)
     d.add_argument("--wait-server", type=int, default=900)
     d.add_argument("--oha", default="oha")
@@ -1263,6 +1467,9 @@ def main(argv):
     b.add_argument("--commit", required=True)
     b.add_argument("--golden-test", choices=("pass", "fail", "skipped"), required=True)
     b.add_argument("--profile-dump", default="")
+    b.add_argument("--s1", action="store_true")
+    b.add_argument("--spike-bin", default="")
+    b.add_argument("--workers", type=int, default=2)
     b.add_argument("--out", required=True)
     a = sub.add_parser("assemble")
     a.add_argument("--run-dir", required=True)
