@@ -3,6 +3,7 @@
 # 手順: 事前のスイープ（fandhe・actix、c=64〜512）→ セルごとに fandhe・fandhe-aa（同一バイナリの番兵）・actix を交互の独立セッション
 # （毎回サーバを再起動、CPU 1,2 固定・ワーカ 2・c=256）で N 回ずつ → 条件 1・4 で除外 → セル・全体の判定。
 # - prepare:     サーバ VM。`baseline-2host.sh build` の後に、番兵 fandhe-aa（fandhe の byte 同一のコピー）を作り判定用の bins を作る
+# - verify-build: サーバ VM。prepare の来歴（commit・実行ファイルと build-profile.json の sha256）を実物と照合し、通れば commit を出す
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 24 セッション、c=256
 # - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
@@ -48,9 +49,17 @@ cmd_prepare() {
     # 来歴: ビルドした commit とバイナリの sha256。run が再利用時に要求 commit と照合し、judge が計測の commit と照合して結果に残す
     local commit
     commit="$(git -C "${BENCH_DIR}" rev-parse HEAD)"
-    printf '{"commit": "%s", "sha256": {"fandhe": "%s", "fandhe-aa": "%s", "actix": "%s"}}\n' "${commit}" \
+    [ -r "${BUILD_DIR}/build-profile.json" ] || die_usage "build-profile.json が無い（baseline-2host.sh build が完了していない）"
+    printf '{"commit": "%s", "build_profile_sha256": "%s", "sha256": {"fandhe": "%s", "fandhe-aa": "%s", "actix": "%s"}}\n' "${commit}" \
+        "$(sha256_of "${BUILD_DIR}/build-profile.json")" \
         "$(sha256_of "${fandhe}")" "$(sha256_of "${BUILD_DIR}/judge/fandhe-aa")" "$(sha256_of "${actix}")" >"${BUILD_DIR}/judge/build-ref.json"
     echo "prepare 完了（fandhe-aa は fandhe と byte 同一）"
+}
+
+# verify-build: サーバ VM。保存した来歴（build-ref.json）と実バイナリ・ビルドプロファイルを照合し、再利用してよいときだけ commit を出す
+cmd_verify_build() {
+    [ -r "${BUILD_DIR}/bins-judge" ] && [ -r "${BUILD_DIR}/judge/build-ref.json" ] || die_usage "verify-build: 先に prepare を実行する"
+    python3 -I "${PY}" verify-build --ref "${BUILD_DIR}/judge/build-ref.json" --bins "$(cat "${BUILD_DIR}/bins-judge")" --profile "${BUILD_DIR}/build-profile.json"
 }
 
 cmd_serve() {
@@ -108,9 +117,10 @@ cmd_run() {
     mkdir -p "${out}/sweep" "${out}/sessions"
     local rc want have ref="${out}/build-ref.json"
     want="${BENCH_GIT_REF:-$(git -C "${BENCH_DIR}" rev-parse HEAD)}"
-    # ビルド済みでも、要求する commit と一致するときだけ再利用する（別の commit のバイナリを新しい版の測定値にしない）
-    have="$(bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' 2>/dev/null |
-        python3 -I -c 'import json,sys; print(json.load(sys.stdin)["commit"])' 2>/dev/null || true)"
+    # ビルド済みでも、要求する commit と一致し、かつ来歴の照合に通るときだけ再利用する（別の commit のバイナリを新しい版の測定値にしない）
+    # さらに、保存済みの sha256 と実バイナリ・ビルドプロファイルが一致し、番兵が byte 同一のままであることを VM 上で確かめる
+    # （別構成で上書きされていれば検証が失敗し、再ビルドへ進む）
+    have="$(bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh verify-build 2>/dev/null || true)"
     if [ "${have}" = "${want}" ]; then
         echo "ビルド済み（commit が一致）。ビルドを省く" >&2
     else
@@ -152,6 +162,7 @@ cmd_run() {
 
 case "${1:-}" in
     prepare) shift; cmd_prepare "$@" ;;
+    verify-build) shift; cmd_verify_build "$@" ;;
     serve) shift; cmd_serve "$@" ;;
     drive) shift; cmd_drive "$@" ;;
     sweep-drive) shift; cmd_sweep_drive "$@" ;;
@@ -159,5 +170,5 @@ case "${1:-}" in
     judge) shift; cmd_judge "$@" ;;
     preflight | render) python3 -I "${PY}" "$@" ;;
     -h | --help) usage ;;
-    *) die_usage "サブコマンドは prepare / serve / drive / sweep-drive / run / judge / preflight / render" ;;
+    *) die_usage "サブコマンドは prepare / verify-build / serve / drive / sweep-drive / run / judge / preflight / render" ;;
 esac

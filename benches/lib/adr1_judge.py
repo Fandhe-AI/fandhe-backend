@@ -72,6 +72,65 @@ def eval_conditions(p, q):
     return {"status": "unsaturated" if unmet else "saturated", "reasons": unmet, "conditions": conds}
 
 
+SWEEP_CONNS = (64, 128, 256, 512)
+SWEEP_WINDOWS = 3  # 各点は 3 窓の中央値（8.1 節 手順 1）
+GROWTH_MAX = 3.0
+
+
+def norm_point(x):
+    """スイープの点を共通の形にする。x は rps / server_cpu_pct / loadgen_cpu_pct / non_2xx / conn_errors を持つ。"""
+    return {"rps": x["rps"], "server_cpu_pct": x["server_cpu_pct"], "loadgen_cpu_pct": x["loadgen_cpu_pct"],
+            "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]}
+
+
+def point_saturation(pts, conns):
+    """c=conns の点が飽和点か。4.1 節の 4 条件を、評価点 P とその比較先の点で見る（`loadgen_ceiling.conditions` と同じ合算・大きい方の規則）。
+    最後の点（c=512）には次の点が無いので、直前の点からの伸びが 3% 未満（平らな部分に着いている）ことを条件 2 とし、
+    条件 3・4 は直前の点との合算・大きい方で見る。条件 1 は常にその点自身の値。"""
+    i = SWEEP_CONNS.index(conns)
+    p = pts[conns]
+    if i + 1 < len(SWEEP_CONNS):
+        a, b = p, pts[SWEEP_CONNS[i + 1]]
+    else:
+        a, b = pts[SWEEP_CONNS[i - 1]], p
+    try:
+        growth = (b["rps"] / a["rps"] - 1.0) * 100.0
+        errs = a["non_2xx"] + a["conn_errors"] + b["non_2xx"] + b["conn_errors"]
+        lg = max(a["loadgen_cpu_pct"], b["loadgen_cpu_pct"])
+        srv = p["server_cpu_pct"]
+        if srv is None or lg is None:
+            raise TypeError("欠測")
+    except (KeyError, TypeError, ZeroDivisionError):
+        return {"saturated": False, "reasons": ["missing"]}
+    unmet = [name for name, ok in (("server_cpu", srv >= MIN_CORE_MIN), ("rps_growth", growth < GROWTH_MAX),
+                                   ("loadgen_cpu", lg < LOADGEN_MAX), ("errors", errs == 0)) if not ok]
+    return {"saturated": not unmet, "reasons": unmet}
+
+
+def sweep_entry(pts):
+    """(実装, セル) の事前のスイープ。pts は {接続数: 点}。P=256・Q=512 の 4 条件（判定用）と、飽和を確認できた点だけの最大 RPS（報告用、手順 7）を作る。
+    c=64・128・256・512 がそろわなければ missing（判定に使わない）。"""
+    if not all(c in pts for c in SWEEP_CONNS):
+        ent = {"status": "missing", "reasons": ["sweep に c=%s の点がそろっていない" % "・".join(str(c) for c in SWEEP_CONNS)], "conditions": {}}
+        ent["rps_by_conns"] = {str(c): pts[c].get("rps") for c in sorted(pts)}
+        return ent
+    ent = eval_conditions(pts[P_CONNS], pts[Q_CONNS])
+    ent["rps_by_conns"] = {str(c): pts[c].get("rps") for c in sorted(pts)}
+    sat = {c: point_saturation(pts, c) for c in SWEEP_CONNS}
+    ent["point_saturation"] = {str(c): v for c, v in sat.items()}
+    ok = [pts[c]["rps"] for c in SWEEP_CONNS if sat[c]["saturated"] and isinstance(pts[c].get("rps"), (int, float))]
+    ent["saturated_peak_rps"] = max(ok) if ok else None
+    return ent
+
+
+def cell_of(axes):
+    for c in CELLS:
+        s, lf = c.split("-")
+        if axes.get("response_size") == SIZE_AXIS[s] and axes.get("connection_lifetime") == LIFE_AXIS[lf]:
+            return c
+    return None
+
+
 def preflight(doc):
     """baseline_2host.py の結果 JSON から (実装, セル) ごとに P=256・Q=512 の 4 条件を評価する。
     条件 1・4 は P の点の値（エラーは P と Q の合算）、条件 2・3 はこの事前のスイープでだけ評価する（8.1 節）。"""
@@ -80,27 +139,52 @@ def preflight(doc):
         # M5 の healthy 行も metric=M1 で同じ軸を持つため、2 台構成の M1 のケース id（m1-）に限る
         if case.get("metric") != "M1" or not str(case.get("id", "")).startswith("m1-") or case.get("target") not in (TARGET, REFERENCE):
             continue
-        axes = case.get("axes") or {}
-        cell = None
-        for c in CELLS:
-            s, lf = c.split("-")
-            if axes.get("response_size") == SIZE_AXIS[s] and axes.get("connection_lifetime") == LIFE_AXIS[lf]:
-                cell = c
+        cell = cell_of(case.get("axes") or {})
         if cell is None:
             continue
-        pts = {p.get("connections"): p for p in case.get("sweep") or []}
-        if P_CONNS not in pts or Q_CONNS not in pts:
-            ent = {"status": "missing", "reasons": ["sweep に c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
+        pts = {}
+        for p in case.get("sweep") or []:
+            try:
+                pts[p["connections"]] = norm_point(p)
+            except (KeyError, TypeError):
+                pts[p.get("connections") if isinstance(p, dict) else None] = {}
+        pts = {c: v for c, v in pts.items() if isinstance(c, int)}
+        if all(all(k in v for k in ("rps", "server_cpu_pct", "loadgen_cpu_pct", "non_2xx", "conn_errors")) for v in pts.values()):
+            out[(case["target"], cell)] = sweep_entry(pts)
         else:
-            ent = eval_conditions(pts[P_CONNS], pts[Q_CONNS])
-        ent["rps_by_conns"] = {str(c): pt.get("rps") for c, pt in sorted(pts.items()) if isinstance(c, int)}
-        out[(case["target"], cell)] = ent
+            out[(case["target"], cell)] = {"status": "missing", "reasons": ["sweep の点に必要な値が無い"], "conditions": {}}
     return out
 
 
-def preflight_from_logs(run_dir):
+def sweep_env_from_json(sdoc):
+    """結果 JSON から、セッションと照合する条件を取り出す。無い項目は入れない（check_provenance が欠測として拒否する）。"""
+    run, env = sdoc.get("run") or {}, sdoc.get("environment") or {}
+    h = sdoc.get("harness") or {}
+    hargs, tool = h.get("args") or {}, h.get("load_tool") or {}
+    mt = env.get("machine_types") or {}
+    out = {}
+
+    def put(k, v, f=lambda x: x):
+        if v is not None and not isinstance(v, dict):
+            out[k] = [f(v)]
+    put("commit", run.get("commit_sha"), str)
+    put("dirty", run.get("dirty"), bool)
+    put("server_cpus", hargs.get("server_cpus"), str)
+    put("duration_s", hargs.get("duration_s"))
+    put("warmup_s", hargs.get("warmup_s"))
+    put("server_machine_type", mt.get("server"), str)
+    put("client_machine_type", mt.get("client"), str)
+    if tool.get("name") == "oha" and tool.get("version"):
+        out["oha_version"] = ["oha %s" % tool["version"]]
+    if hargs.get("runs") is not None and hargs.get("runs") != SWEEP_WINDOWS:
+        out["runs_mismatch"] = [hargs.get("runs")]
+    return out
+
+
+def preflight_from_logs(run_dir, cells=CELLS):
     """事前のスイープの生ログ（baseline_2host.py drive の通常モードの client-<n>.out / server-<n>.log）から直接評価する。
-    各点は `baseline_2host.aggregate`（3 窓の中央値）で、結果 JSON の組み立て（build.json・環境マニフェスト）を要しない。"""
+    各点は `baseline_2host.aggregate`（3 窓の中央値）で、結果 JSON の組み立て（build.json・環境マニフェスト）を要しない。
+    判定するセルでは、fandhe・actix の c=64・128・256・512 が各ちょうど 3 窓そろっていなければ拒否する（手順 1 の事前のスイープを完了していない入力）。"""
     d = Path(run_dir)
     clients = sorted(d.glob("client-*.out"))
     if not clients:
@@ -126,19 +210,24 @@ def preflight_from_logs(run_dir):
             if pt["model"] == "closed":
                 pts_by.setdefault((pt["impl"], "%s-%s" % (pt["size"], pt["life"]), pt["conns"]), []).append(pt)
         raws += [{"path": f.name, "sha256": sha256_of(f), "bytes": f.stat().st_size} for f in (cp, sp)]
+    for impl in (TARGET, REFERENCE):
+        for cell in cells:
+            for conns in SWEEP_CONNS:
+                n = len(pts_by.get((impl, cell, conns), []))
+                if n != SWEEP_WINDOWS:
+                    raise InputFail("事前のスイープが不完全: %s / %s / c=%d の窓が %d 件（%d 件必要）" % (impl, cell, conns, n, SWEEP_WINDOWS))
     agg = {k: bl.aggregate(v, cpu, proc, pinned, k[0]) for k, v in pts_by.items()}
     out = {}
     for impl in (TARGET, REFERENCE):
         for cell in CELLS:
-            p, q = agg.get((impl, cell, P_CONNS)), agg.get((impl, cell, Q_CONNS))
-            if p is None or q is None:
-                ent = {"status": "missing", "reasons": ["スイープに c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
-            else:
-                conv = lambda x: {"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],  # noqa: E731
-                                  "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]}
-                ent = eval_conditions(conv(p), conv(q))
-            ent["rps_by_conns"] = {str(k[2]): v["rps"] for k, v in sorted(agg.items()) if k[0] == impl and k[1] == cell}
-            out[(impl, cell)] = ent
+            if cell not in cells:
+                continue
+            pts = {}
+            for conns in SWEEP_CONNS:
+                x = agg[(impl, cell, conns)]
+                pts[conns] = norm_point({"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],
+                                         "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]})
+            out[(impl, cell)] = sweep_entry(pts)
     return out, raws, collect_meta(cmetas, smetas)
 
 
@@ -174,12 +263,23 @@ def check_provenance(sess_env, sweep_env, build_info, allow_dirty):
         raise InputFail("commit が 40 桁の SHA でない")
     if sess_env["dirty"] != [False] and not allow_dirty:
         raise InputFail("作業ツリーが dirty の記録がある（--allow-dirty で明示したときだけ受け付ける）")
-    if sweep_env is not None:
-        for k in COMPARED:
-            if k in sweep_env and sweep_env[k] != sess_env[k]:
-                raise InputFail("事前のスイープとセッションで %s が一致しない（スイープ %s、セッション %s）" % (k, sweep_env[k], sess_env[k]))
-        if sweep_env.get("dirty") not in (None, [False]) and not allow_dirty:
-            raise InputFail("事前のスイープの作業ツリーが dirty の記録がある")
+    for k in COMPARED:
+        if any(str(v) == "None" for v in sess_env[k]):
+            raise InputFail("セッションの %s が記録されていない" % k)
+    # 事前のスイープも同じ VM 組・版・構成でなければならない。比べる項目が 1 つでも欠ければ拒否する（欠測を一致扱いにしない）
+    if sweep_env is None:
+        raise InputFail("事前のスイープの来歴が無い")
+    if "runs_mismatch" in sweep_env:
+        raise InputFail("事前のスイープの窓数が %d でない: %s" % (SWEEP_WINDOWS, sweep_env["runs_mismatch"]))
+    for k in COMPARED:
+        if k not in sweep_env or len(sweep_env[k]) != 1 or str(sweep_env[k][0]) == "None":
+            raise InputFail("事前のスイープの %s が確認できない（欠測または複数値: %s）" % (k, sweep_env.get(k)))
+        if sweep_env[k] != sess_env[k]:
+            raise InputFail("事前のスイープとセッションで %s が一致しない（スイープ %s、セッション %s）" % (k, sweep_env[k], sess_env[k]))
+    if sweep_env.get("dirty") not in (None, [False]) and not allow_dirty:
+        raise InputFail("事前のスイープの作業ツリーが dirty の記録がある")
+    if sweep_env.get("dirty") is None:
+        raise InputFail("事前のスイープの dirty が確認できない")
     if build_info is not None and build_info.get("commit") != sess_env["commit"][0]:
         raise InputFail("ビルドの commit（%s）が計測の commit と一致しない" % build_info.get("commit"))
 
@@ -310,13 +410,18 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
                              "median_cpu_us": statistics.median([r["cpu_us"] for r in adopted]) if adopted else None,
                              "median_min_core_pct": statistics.median([r["min_core_pct"] for r in adopted]) if adopted else None}
     pf = res["preflight"]
-    peaks = {}
-    for impl in (TARGET, REFERENCE):
-        vals = [v for v in (pf[impl].get("rps_by_conns") or {}).values() if isinstance(v, (int, float))]
-        peaks[impl] = max(vals) if vals else None
+    peaks = {impl: pf[impl].get("saturated_peak_rps") for impl in (TARGET, REFERENCE)}
     res["sweep_peak"] = {"fandhe_rps": peaks[TARGET], "actix_rps": peaks[REFERENCE],
                          "ratio": peaks[TARGET] / peaks[REFERENCE] if peaks[TARGET] and peaks[REFERENCE] else None,
-                         "note": "事前のスイープ（c=64〜512）の最大 RPS 同士の比。単発値で区間なし（8.1 節 手順 7）"}
+                         "note": "事前のスイープ（c=64〜512）で飽和を確認できた点だけの最大 RPS 同士の比。単発値で区間なし（8.1 節 手順 7）"}
+    # T は判定と独立に、番兵と対象の A/A（採用がともに N_MIN 以上）がそろえば必ず求めて残す（事前のスイープが未飽和・欠落でも、A/A の生データから T を記録できるように）
+    if len(arms[TARGET]) >= N_MIN and len(arms[SENTINEL]) >= N_MIN:
+        for metric, _ in METRICS:
+            key = "rps" if metric == "rps" else "cpu_us"
+            res["t"][metric] = derive_t([r[key] for r in arms[TARGET]], [r[key] for r in arms[SENTINEL]], "%s:%s:%s" % (seed, cell, metric), boot, fp_reps)
+        if all(t["verdict"] == "determined" for t in res["t"].values()):
+            res["t_used"] = max(t["t"] for t in res["t"].values())
+            res["t_exceeds_5pct"] = res["t_used"] > T_RECHECK
     # 手順 1: fandhe 側の欠落・未飽和は BLOCKED、比較先 actix の未飽和は対象外（8.3 節）。BLOCKED を優先する
     if pf[TARGET]["status"] == "missing" or pf[REFERENCE]["status"] == "missing":
         return _fin(res, "BLOCKED", "preflight_missing", "事前のスイープに必要な点が無い")
@@ -330,15 +435,10 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
     if short:
         return _fin(res, "BLOCKED", "unsaturated", "採用セッションが %d 未満の系統: %s（条件 1・4 による除外後）" % (N_MIN, ",".join(
             "%s=%d" % (i, len(arms[i])) for i in short)))
-    for metric, _ in METRICS:
-        key = "rps" if metric == "rps" else "cpu_us"
-        res["t"][metric] = derive_t([r[key] for r in arms[TARGET]], [r[key] for r in arms[SENTINEL]], "%s:%s:%s" % (seed, cell, metric), boot, fp_reps)
     undetermined = [m for m, t in res["t"].items() if t["verdict"] != "determined"]
     if undetermined:
         return _fin(res, "BLOCKED", "mde_stale", "T が判定不能の指標: %s（番兵 A/A の偽陽性率が 5%% 以下にならない）" % ",".join(undetermined))
-    t_used = max(t["t"] for t in res["t"].values())
-    res["t_used"] = t_used
-    res["t_exceeds_5pct"] = t_used > T_RECHECK
+    t_used = res["t_used"]
     f_rps, a_rps = [r["rps"] for r in arms[TARGET]], [r["rps"] for r in arms[REFERENCE]]
     f_cpu, a_cpu = [r["cpu_us"] for r in arms[TARGET]], [r["cpu_us"] for r in arms[REFERENCE]]
     rps_r = statistics.median(f_rps) / statistics.median(a_rps)
@@ -412,10 +512,9 @@ def build_result(a):
         sdoc = lgc.loads(Path(a.sweep).read_text(encoding="utf-8"))
         pre = preflight(sdoc)
         sweep_raw = [{"path": "sweep.json", "sha256": sha256_of(a.sweep), "bytes": Path(a.sweep).stat().st_size}]
-        hargs = (sdoc.get("harness") or {}).get("args") or {}
-        sweep_env = {"commit": [str((sdoc.get("run") or {}).get("commit_sha"))], "server_cpus": [str(hargs.get("server_cpus"))]}
+        sweep_env = sweep_env_from_json(sdoc)
     else:
-        pre, sweep_raw, sweep_env = preflight_from_logs(a.sweep_dir)
+        pre, sweep_raw, sweep_env = preflight_from_logs(a.sweep_dir, a.cells.split())
         sweep_raw = [dict(r, path="sweep/" + r["path"]) for r in sweep_raw]
     build_info = None
     if a.build_info:
@@ -438,6 +537,31 @@ def build_result(a):
                         for r in sorted(recs, key=lambda x: (x["cell"], x["session"], x["impl"]))],
            "raw": raws}
     return doc
+
+
+def verify_build(ref_path, bins, profile_path):
+    """prepare が書いた build-ref.json と、VM 上の実バイナリ・ビルド構成を照合する。再利用してよいときだけ commit を返す。
+    fandhe-aa が fandhe と byte 同一であること（番兵の前提）、3 つの実行ファイルとビルドプロファイルの sha256 が保存値と一致することを要求する。"""
+    ref = lgc.loads(Path(ref_path).read_text(encoding="utf-8"))
+    kv = dict(x.split("=", 1) for x in bins.split(",") if "=" in x)
+    want = ref.get("sha256") or {}
+    for name in (TARGET, SENTINEL, REFERENCE):
+        if name not in kv or name not in want:
+            raise InputFail("%s のバイナリまたは保存済みハッシュが無い" % name)
+        f = Path(kv[name])
+        if not f.is_file():
+            raise InputFail("%s の実行ファイルが無い" % name)
+        if sha256_of(f) != want[name]:
+            raise InputFail("%s の sha256 が build-ref.json と一致しない（別の構成で上書きされた可能性）" % name)
+    if want[TARGET] != want[SENTINEL] or sha256_of(kv[TARGET]) != sha256_of(kv[SENTINEL]):
+        raise InputFail("番兵 %s が %s と byte 同一でない" % (SENTINEL, TARGET))
+    pf = Path(profile_path)
+    if not ref.get("build_profile_sha256") or not pf.is_file() or sha256_of(pf) != ref["build_profile_sha256"]:
+        raise InputFail("ビルドプロファイル（build-profile.json）が build-ref.json の記録と一致しない")
+    c = str(ref.get("commit"))
+    if not (len(c) == 40 and all(ch in "0123456789abcdef" for ch in c)):
+        raise InputFail("build-ref.json の commit が 40 桁の SHA でない")
+    return c
 
 
 def dump(doc):
@@ -510,8 +634,15 @@ def main(argv):
     p.add_argument("--sweep-dir", default="")
     r = sub.add_parser("render")
     r.add_argument("--input", required=True)
+    v = sub.add_parser("verify-build")
+    v.add_argument("--ref", required=True)
+    v.add_argument("--bins", required=True, help="fandhe=PATH,fandhe-aa=PATH,actix=PATH")
+    v.add_argument("--profile", required=True, help="build-profile.json")
     ns = ap.parse_args(argv)
     try:
+        if ns.cmd == "verify-build":
+            print(verify_build(ns.ref, ns.bins, ns.profile))
+            return 0
         if ns.cmd == "preflight":
             if bool(ns.sweep) == bool(ns.sweep_dir):
                 raise InputFail("--sweep と --sweep-dir はどちらか一方だけ指定する")
