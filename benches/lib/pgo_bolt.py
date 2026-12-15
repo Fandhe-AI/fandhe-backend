@@ -122,6 +122,7 @@ def collect(session_dirs, cpus):
     pinned = ["cpu%d" % c for c in bl.parse_cpus(cpus)]
     cells = {}
     parity = {}
+    conns_seen = set()
     for d in session_dirs:
         cl = bl.parse_log(os.path.join(d, "client.out"))
         sv = bl.parse_log(os.path.join(d, "server.log"))
@@ -133,6 +134,7 @@ def collect(session_dirs, cpus):
             if p.get("model") != "closed":
                 continue
             bl.clean(p)
+            conns_seen.add(p["conns"])
             groups.setdefault((p["impl"], p["size"], p["life"], int(p.get("round", 0))), []).append(p)
         for key, runs in groups.items():
             agg = bl.aggregate(runs, sv["CPU"], sv["PROC"], pinned, key[0])
@@ -140,6 +142,10 @@ def collect(session_dirs, cpus):
                 raise Fail("同じ (impl,cell,round) が複数のセッションにある: %s" % (key,))
             agg["n_runs"] = len(runs)
             cells[key] = agg
+    # 集計キーに接続数を持たないため、複数の接続数（drive の既定の掃引）が混ざる入力は受け付けない。
+    # `--conns` に評価点 1 つだけを指定して測る（イシュー #1139）。
+    if len(conns_seen) > 1:
+        raise Fail("接続数が複数ある（%s）。drive は --conns に 1 つだけ指定して測る" % sorted(conns_seen))
     return cells, parity
 
 
@@ -256,13 +262,15 @@ def cmd_analyze(a):
             aa[m] = summarize(rs, rng)
         mde = None
         d_aa = None
-        t_eff = a.t_ref
+        t_eff = None
         s = aa.get("cpu_us")
-        if s and s["ci90"]:
+        # A/A の有効ラウンドが下限未満なら、ノイズの較正ができていないため実効閾値を求めず、確定判定をしない。
+        calibrated = bool(s and s["ci90"] and s["n"] >= MIN_ROUNDS)
+        if calibrated:
             mde = (s["ci90"][1] - s["ci90"][0]) / 2 * 100
             d_aa = abs(s["median"] - 1) * 100
             t_eff = max(a.t_ref, ceil_half(3 * max(mde, d_aa)))
-        crow["aa"] = {"cpu_us": s, "mde_pct": mde, "d_aa_pct": d_aa, "t_eff_pct": t_eff}
+        crow["aa"] = {"cpu_us": s, "mde_pct": mde, "d_aa_pct": d_aa, "t_eff_pct": t_eff, "calibrated": calibrated}
         crow["aa_all"] = aa
         for v in ("fandhe-pgo", "fandhe-bolt", "fandhe-pgobolt"):
             if v not in present:
@@ -275,9 +283,10 @@ def cmd_analyze(a):
                 if m == "cpu_us":
                     excl = ex
             row["excluded_rounds"] = excl
-            row["verdict_cpu_per_req"] = verdict(row["cpu_us"], t_eff)
+            uncal = "判定不能（A/A の有効ラウンドが %d 未満で、ノイズを較正できない）" % MIN_ROUNDS
+            row["verdict_cpu_per_req"] = verdict(row["cpu_us"], t_eff) if calibrated else uncal
             row["verdict_vs_t_ref"] = verdict(row["cpu_us"], a.t_ref)
-            row["verdict_rps"] = verdict(row["rps"], t_eff, lower_is_better=False)
+            row["verdict_rps"] = verdict(row["rps"], t_eff, lower_is_better=False) if calibrated else uncal
             crow["variants"][v] = row
         result["cells"].append(crow)
     # 応答パリティ（変種が base と同じ応答を返すか）。
@@ -310,8 +319,9 @@ def cmd_render(a):
     for c in d["cells"]:
         aa = c["aa"]
         w("### %s\n" % c["label"])
-        w("ラウンド数 %d。A/A（同一バイナリ）: CPU/req 比の中央値 %s、MDE（区間の半幅）%s%%、|d_AA| %s%%、**実効閾値 T_eff = %s%%**。\n" % (
-            len(c["rounds"]), pct(aa["cpu_us"]["median"]) if aa["cpu_us"] else "-", f(aa["mde_pct"]), f(aa["d_aa_pct"]), f(aa["t_eff_pct"], 1)))
+        w("ラウンド数 %d。A/A（同一バイナリ）: CPU/req 比の中央値 %s、MDE（区間の半幅）%s%%、|d_AA| %s%%、**実効閾値 T_eff = %s%%**%s。\n" % (
+            len(c["rounds"]), pct(aa["cpu_us"]["median"]) if aa["cpu_us"] else "-", f(aa["mde_pct"]), f(aa["d_aa_pct"]), f(aa["t_eff_pct"], 1),
+            "" if aa.get("calibrated", True) else "（A/A の有効ラウンドが不足のため較正できず、確定判定しない）"))
         w("| 変種 | 指標 | n | 比の中央値 | 90% 区間 | 範囲（ラウンド別 min〜max） | 判定（T_eff） |")
         w("|---|---|---|---|---|---|---|")
         names = [("cpu_us", "CPU/req（マシン全体）"), ("pinned_cpu_us", "CPU/req（固定 CPU のみ）"), ("user_us", "user CPU/req（プロセス）"),

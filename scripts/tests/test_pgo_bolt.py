@@ -110,6 +110,33 @@ class Analyze(unittest.TestCase):
         self.assertIn("errors", pb.valid_point(dict(good, non_2xx=1)))
         self.assertIn("cpu_unavailable", pb.valid_point(dict(good, cpu_us=None)))
 
+    def test_aa_with_too_few_rounds_blocks_confirmed_verdict(self):
+        # 変種側は 10 ラウンドあっても、A/A が 4 ラウンドしかなければ確定判定しない。
+        tmp = tempfile.mkdtemp()
+        s = os.path.join(tmp, "s1")
+        write_session(s, {"fandhe": 1.0, "fandhe-aa": 1.0, "fandhe-pgo": 0.90}, 10)
+        pts = [l for l in Path(s, "client.out").read_text().splitlines()]
+        keep = [l for l in pts if not (l.startswith("BL-POINT") and '"impl": "fandhe-aa"' in l and int(json.loads(l[len("BL-POINT "):])["round"]) >= 4)]
+        Path(s, "client.out").write_text("\n".join(keep) + "\n")
+        out = os.path.join(tmp, "o.json")
+        a = type("A", (), {"session": [s], "server_cpus": "1,2", "t_ref": 2.5, "build_json": "", "out": out})()
+        self.assertEqual(pb.cmd_analyze(a), 0)
+        c = json.loads(Path(out).read_text())["cells"][0]
+        self.assertFalse(c["aa"]["calibrated"])
+        self.assertTrue(c["variants"]["fandhe-pgo"]["verdict_cpu_per_req"].startswith("判定不能"))
+
+    def test_mixed_connection_counts_are_rejected(self):
+        tmp = tempfile.mkdtemp()
+        s = os.path.join(tmp, "s1")
+        write_session(s, {"fandhe": 1.0, "fandhe-aa": 1.0}, 2)
+        lines = Path(s, "client.out").read_text().splitlines()
+        first = json.loads(lines[0][len("BL-POINT "):])
+        first["conns"] = 64
+        lines[0] = "BL-POINT " + json.dumps(first)
+        Path(s, "client.out").write_text("\n".join(lines) + "\n")
+        with self.assertRaises(pb.Fail):
+            pb.collect([s], "1,2")
+
     def test_ceil_half(self):
         self.assertEqual(pb.ceil_half(2.5), 2.5)
         self.assertEqual(pb.ceil_half(2.51), 3.0)
