@@ -286,7 +286,14 @@ mod tests {
             );
         }
         let head = head_of("POST /bench/large HTTP/1.1\r\n\r\n");
-        assert_eq!(status_of(&BenchHandler.handle(&head, b"").await), 405);
+        let r405 = BenchHandler.handle(&head, b"").await;
+        assert_eq!(status_of(&r405), 405);
+        assert!(r405.body.is_empty());
+        let wire = String::from_utf8(r405.serialize(true))
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(wire.contains("content-length: 0\r\n"), "{wire}");
+        assert!(!wire.contains("content-type:"), "{wire}");
     }
 
     #[tokio::test]
