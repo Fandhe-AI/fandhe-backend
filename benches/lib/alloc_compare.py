@@ -75,6 +75,7 @@ def summarize(rounds, cells):
                "server_cpu_min_core": med([a["server_cpu"] for a in per.values()]),
                "rss_kb_median": med([a["rss_kb"] for a in per.values()]),
                "rss_kb_max": max([a["rss_kb"] for a in per.values() if a["rss_kb"]] or [0]) or None,
+               "loadgen_cpu": med([a["loadgen_cpu"] for a in per.values()]),
                "errors": sum(a["non_2xx"] + a["conn_errors"] for a in per.values())}
         d = {}
         for metric, key, lower_better in (("cpu_us", "cpu_us", True), ("rps", "rps", False), ("p99_us", "p99", True), ("rss_kb", "rss_kb", True)):
@@ -98,6 +99,18 @@ def summarize(rounds, cells):
     return out
 
 
+def invalid_reason(row):
+    """M1 の飽和条件（サーバ固定 CPU の最小コア busy、生成機の余力、エラー 0）を満たさない理由。満たせば None。"""
+    why = []
+    if row["server_cpu_min_core"] is None or row["server_cpu_min_core"] < b.THR["server_cpu"]:
+        why.append("サーバ未飽和")
+    if row["loadgen_cpu"] is None or row["loadgen_cpu"] >= b.THR["loadgen_cpu"]:
+        why.append("生成機 CPU 不足")
+    if row["errors"]:
+        why.append("エラーあり")
+    return "、".join(why) if why else None
+
+
 def f(v, nd=0):
     return "-" if v is None else ("%.*f" % (nd, v))
 
@@ -113,20 +126,22 @@ def render(rounds, res, meta, conns_main):
         sm.get("machine_type"), sm.get("cpus"), cm.get("machine_type"), cm.get("oha_version"),
         cm["args"]["duration_s"], cm["args"]["runs"], cm["args"]["warmup_s"]))
     L.append("- 差は同じラウンド内の glibc に対する比の中央値（CPU/req・p99・RSS は負なら良い、RPS は正なら良い）。「同符号」は符号がそろったラウンド数 / 全ラウンド数")
-    L += ["", "| 応答 | 接続寿命 | 接続数 | 腕 | RPS | CPU/req（µs） | CPU/req 差 | RPS 差 | p99（µs） | p99 差 | 最大 RSS（MiB） | RSS 差 | 同符号（CPU） | 飽和（最小コア%） |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "| 応答 | 接続寿命 | 接続数 | 腕 | RPS | CPU/req（µs） | CPU/req 差 | RPS 差 | p99（µs） | p99 差 | 最大 RSS（MiB） | RSS 差 | 同符号（CPU） | 飽和（最小コア%） | 生成機 CPU% | エラー | 有効 |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     keys = sorted(res, key=lambda k: (k.split("|")[1], k.split("|")[2], int(k.split("|")[3]), ["glibc", "glibcaa", "mimalloc", "jemalloc"].index(k.split("|")[0])))
     for k in keys:
         arm, size, life, conns = k.split("|")
         r = res[k]
         d = r["vs_control"]
         ss = "%d/%d" % (d["cpu_us"]["same_sign"], d["cpu_us"]["n"]) if "cpu_us" in d and arm != CONTROL else "-"
-        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             SIZE_LABEL[size], LIFE_LABEL[life], conns, arm, f(r["rps"]), f(r["cpu_us"], 2),
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
-            ss, f(r["server_cpu_min_core"], 1)))
+            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], invalid_reason(r) or "有効"))
+    L.append("")
+    L.append("「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= %.0f%%、生成機 CPU < %.0f%%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す" % (b.THR["server_cpu"], b.THR["loadgen_cpu"]))
     L += ["", "### 判定の目安（接続数 %d の点）" % conns_main, "",
           "T = %.1f%%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同一バイナリ（glibcaa）の差で、この実行のノイズ幅を示す。" % T_PCT, "",
           "| 応答 | 接続寿命 | A/A の CPU/req 差 | mimalloc の CPU/req 差 | jemalloc の CPU/req 差 | 読み |", "|---|---|---|---|---|---|"]
@@ -138,14 +153,24 @@ def render(rounds, res, meta, conns_main):
             aa, mi, je = g(AA), g("mimalloc"), g("jemalloc")
             if not (aa and mi and je):
                 continue
-            def verdict(x):
+
+            def bad(arm):
+                """対照と当該腕のどちらかが無効（未飽和・生成機不足・エラー）なら理由を返す。"""
+                why = [invalid_reason(res["%s|%s|%s|%d" % (n, size, life, conns_main)]) for n in (CONTROL, arm)]
+                why = [w for w in why if w]
+                return "、".join(why) if why else None
+
+            def verdict(x, arm):
                 m = x["median_pct"]
+                reason = bad(arm)
+                if reason:
+                    return "参考のみ（%s）" % reason
                 if abs(m) < max(T_PCT, abs(aa["median_pct"])):
                     return "差を検出できない"
                 same = x["same_sign"] == x["n"]
                 return ("改善" if m < 0 else "悪化") + ("（全ラウンド同符号）" if same else "（符号が割れた、断定しない）")
             L.append("| %s | %s | %s | %s | %s | mimalloc: %s / jemalloc: %s |" % (
-                SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi), verdict(je)))
+                SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi, "mimalloc"), verdict(je, "jemalloc")))
     return "\n".join(L)
 
 

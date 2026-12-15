@@ -46,20 +46,32 @@ class Summarize(unittest.TestCase):
     def test_relative_difference_and_verdict(self):
         with tempfile.TemporaryDirectory() as d:
             for n in (1, 2, 3):
-                write_round(d, n, {"glibc": 190, "glibcaa": 190, "mimalloc": 170, "jemalloc": 190})
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
             rounds, cells, meta = ac.collect(d)
             res = ac.summarize(rounds, cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
-            self.assertAlmostEqual(mi["median_pct"], -100.0 * 20 / 190, places=3)
+            self.assertAlmostEqual(mi["median_pct"], -5.0, places=3)
             self.assertEqual((mi["same_sign"], mi["n"]), (3, 3))
             self.assertAlmostEqual(res["glibcaa|small|ka|256"]["vs_control"]["cpu_us"]["median_pct"], 0.0, places=6)
             self.assertEqual(res["mimalloc|small|ka|256"]["rss_kb_max"], 10200)
             text = ac.render(rounds, res, meta, 256)
             self.assertIn("mimalloc: 改善（全ラウンド同符号） / jemalloc: 差を検出できない", text)
 
+    def test_unsaturated_point_is_excluded_from_verdict(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2):
+                # busy 120 は 2 コア分（各 60%）で飽和条件（最小コア 95% 以上）を満たさない
+                write_round(d, n, {"glibc": 120, "glibcaa": 120, "mimalloc": 100, "jemalloc": 120})
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            self.assertIn("サーバ未飽和", ac.invalid_reason(res["glibc|small|ka|256"]))
+            text = ac.render(rounds, res, meta, 256)
+            self.assertIn("参考のみ（サーバ未飽和", text)
+            self.assertNotIn("改善", text)
+
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
-            write_round(d, 1, {"glibc": 190, "glibcaa": 190, "mimalloc": 190, "jemalloc": 190})
+            write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})
             p = Path(d) / "client-1.out"
             p.write_text(p.read_text().replace('BL-META {"kind":"client_done"}\n', ""))
             with self.assertRaises(ac.b.Fail):
