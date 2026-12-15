@@ -254,6 +254,18 @@
   （イシュー #1067・#1069、2026-12-12 承認）。層 P・L0〜L6、指標 M1〜M5、受入基準
   AC1〜AC18、Phase P〜5、退行検知、決定 9 件、対象外（L2・S2・ADR-2 は保留）を記録し、
   Phase と Issue ツリーの対応表を持つ
+- [`sans-io-io-uring-decision-input.md`](./sans-io-io-uring-decision-input.md): sans-IO 化（L4）と
+  io_uring（L5）に進むかの判断材料（イシュー #1115、決定は #1116）。上限プローブ確定版と S1・S3 の
+  数値に基づく io_uring の取り分の見積もり、unsafe 方針との衝突・ADR-4 の要否、選択肢ごとの
+  費用・リスクと判定規則付きの推奨（現状の材料では 3 を推奨、再開条件つき）
+- [`per-core-runtime-v2.md`](./per-core-runtime-v2.md): ADR-3（per-core 実行モデル v2）の草案
+  （イシュー #1110、承認は #1111）。S1 の総合判定「保留（hold）」を踏まえ、承認してほしいこと
+  （腕の選択・障害の契約・ワーカ単位の接続上限・`AC-L3-3` の許容差・#589 の上書き）の推奨と根拠、
+  腕が決まらない場合の第一候補（腕 (b)）、判定を覆すのに要る計測、不採用の選択肢を記録。
+  `per-core-runtime-decision.md`（#589）の旧判断を上書きする予定
 - [`bench-regression-detection.md`](./bench-regression-detection.md): 退行検知 4 層（決定的指標・
   実時間の粗い検知・M1〜M5 フル・全比較対象のスイープ）の定義、BLOCKED の規則、警報の
   チケット化、検知力の評価方法、退行予算の案（イシュー #1092。案・未合意、採否は ADR-1）
+- [`world-fastest-benchmark-definition.md`](./world-fastest-benchmark-definition.md): ADR-1 草案
+  （イシュー #1093。M1〜M5 の定義・飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値の
+  選択肢と推奨案・退行予算。ベースライン #1091・A/A #1090 の数値を根拠にする。未承認、承認は #1094）

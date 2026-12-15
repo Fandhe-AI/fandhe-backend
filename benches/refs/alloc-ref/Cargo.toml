@@ -19,7 +19,7 @@ jemalloc = ["dep:tikv-jemallocator"]
 fandhe-backend-core = { path = "../../../crates/core" }
 fandhe-backend-http = { path = "../../../crates/http" }
 fandhe-backend-routes = { path = "../../../crates/routes" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 mimalloc = { version = "=0.1.52", default-features = false, optional = true }

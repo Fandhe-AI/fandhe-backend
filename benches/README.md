@@ -52,10 +52,11 @@ cargo build --release --bin axum-ref
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
+| `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
-| `lib/world_fastest_spikes.py` | スパイク結果の集約。`build-s3` が #1107 の結果から `reports/world-fastest-spikes.json`（正本）を作り、`render` が md を生成する。未飽和の計測は引用せず違反は終了コード 1。セルフテスト: `scripts/tests/run-bench-world-fastest-spikes-tests.sh`（手動専用、イシュー #1213） |
+| `lib/world_fastest_spikes.py` | スパイク結果の集約。`build`（S1・S3 の全節。正規の手順）/ `build-s1` / `build-s3` が #1100・#1107 の結果から `reports/world-fastest-spikes.json`（正本）を作り、`render` が md を生成する。S1 は #589 の tier 比較の置き換え表を含む。未飽和の計測は引用せず違反は終了コード 1。セルフテスト: `scripts/tests/run-bench-world-fastest-spikes-tests.sh`（手動専用、イシュー #1213・#1108） |
 | `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
 | `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 | `spikes/zero-tax/s3/s3-measure.sh` | S3 の 3 項目（導出フラグ・同期ハンドラ直接呼び出し・時刻取得の削減）を腕ごとの独立セッションで交互に測り、実行内 A/A の閾値で Go / No-Go を判定する（イシュー #1107）。腕のビルドと検査は同ディレクトリの `build-arms.sh`、手順は `spikes/zero-tax/s3/README.md`。`run-probe.sh` の `PROBE_RSS=1`（opt-in）と `bench-reject.sh` の `REJECT_SERVER_BIN`/`REJECT_LOAD_BIN`（`SKIP_BUILD=1` 時のみ）を使う |
@@ -1461,3 +1462,13 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - `alloc-compare.sh summarize --run-dir <dir>` が `client-<n>.out`・`server-<n>.log`（n = ラウンド）から比較表を出す。差は「同じラウンド内の glibc に対する比」の中央値。T = 2.5%（#1090）と A/A の差の大きい方より小さい差は「検出できない」とする
 - `alloc-unsafe.sh`: 「feature あり − なし」の依存差分について、`scripts/unsafe-triage.sh` と同じパターンの Rust の unsafe 箇所数・cargo geiger・同梱 C/C++ の行数を表にする（C 本体は Rust の unsafe 計数に入らない）
 - オフライン検査: `scripts/tests/run-bench-baseline-tests.sh`
+
+## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）
+
+`baseline-2host.sh`（#1091）の 2 台構成の上で、fandhe（`core-bench`）の 5 変種を測る。**手動専用**。結果・採否・来歴への影響は `benches/reports/issue1139-pgo-bolt.md`。
+
+- 変種: `fandhe`（base）・`fandhe-aa`（base の byte 単位で同一のコピー。同じセッション内の A/A）・`fandhe-pgo`・`fandhe-bolt`・`fandhe-pgobolt`。全て `bench-compare` プロファイルで、違いは `RUSTFLAGS` と BOLT の後処理だけ（`-Clink-arg=-Wl,--emit-relocs` は全変種共通）
+- `build`（サーバ VM、1 回で全変種）: PGO は `-Cprofile-generate` の計装ビルドを loopback の学習負荷（keep-alive・毎回張り直し x 小・大の応答）で走らせ SIGTERM で正常終了させ、`llvm-profdata merge` で統合して `-Cprofile-use` で再ビルドする。BOLT は `llvm-bolt -instrument`（c3 は PMU が無く LBR を使えない）。PGO+BOLT は PGO バイナリを計装する。再現性の対照（クリーン target での再ビルド・同じプロファイルでの再ビルド・プロファイルの再採取・同じ fdata での再最適化）の sha256 は `build.json` の `pairs` に残る
+- 測定: `BENCH_SERVER_CMD='bash benches/pgo-bolt.sh serve --max-seconds N'` + `bash benches/baseline-2host.sh drive --install-oha --impls "fandhe fandhe-aa fandhe-pgo fandhe-bolt fandhe-pgobolt" --cells "small-ka large-ka" --conns 128 --runs 3 --open-runs 0 --perf-secs 0 --rounds 5 [--round-start K]`。ラウンドごとに測定順を回し（後半は逆順）、順序・ドリフトを位置で均す
+- `analyze --session DIR ... --build-json build.json --out out.json`（`DIR` は client.out と server.log を持つ）、`render --input out.json`。比 = 同ラウンド・同セルの 変種 / base、中央値の 90% ブートストラップ区間、A/A から MDE と実効閾値 T_eff（`max(2.5%, ceil_0.5%(3 x max(MDE, |d_AA|)))`）を求める。有効ラウンドが 5 未満（変種側、または A/A 側）なら確定判定しない。接続数が複数ある入力（`--conns` に複数を指定した drive の出力）は拒否する
+- オフライン検査: `bash scripts/tests/run-bench-baseline-tests.sh`

@@ -425,6 +425,8 @@ ADR は結果が出てから書く。各 ADR が答える問いだけを、こ�
   - 障害の契約（ワーカの停止、panic の隔離、遅延の検知）。
   - ワーカ単位の接続数の上限（全体の上限 `max_connections` の内訳）を設けるか。
   - #589 との関係。新しい ADR で上書きし、旧文書（`per-core-runtime-decision.md`）には状態と参照を付ける（決定 4）。
+  - 草案: [`per-core-runtime-v2.md`](./per-core-runtime-v2.md)（#1110。承認は #1111）。
+- L4・L5 に進むかの判断材料: [`sans-io-io-uring-decision-input.md`](./sans-io-io-uring-decision-input.md)（#1115。決定は #1116）。
 - **ADR-4 unsafe-policy-exceptions**（L5 に進む場合のみ）: unsafe 方針の例外、撤退基準、依存の選定根拠。
 - **L6b の記録**: アロケータの unsafe の増分、PGO / BOLT とビルドの来歴（署名・再現性）への影響。
 
