@@ -239,8 +239,8 @@ MDE の出典: benches/reports/issue1090-aa-mde-2host-w2-pin12.json（sha256 2ac
 | benches/reports/issue1100/skew2.json | 4bc3fee60b4345fc2aa05b38c58ee2ad63a956bef762e3080dbeb2e8afbe07f6 |
 | benches/reports/issue1100/slow.json | aebd0b0bc152e5b64315a83300919718678caf60d77f09cf03e1ca6d8549de2c |
 | benches/reports/issue1100/ws.json | 5bd52e35e501acbaa7bd3bf59f7bd601ff8105224d0f5b8832443ada774052d9 |
-| docs/design/per-core-runtime-decision.md | 65827d93306a7ec940b6c0ee73a9647a3a85460e6c1f8a3334c1340eab9798a6 |
-| docs/design/world-fastest-plan.md | f4a20ea2c5c5388e8c97220bc15963450a78a7b2603628cc8e24883de3a19666 |
+| docs/design/per-core-runtime-decision.md | ee6ec5991c0ce3913b761b23f9177fad3f70dae16a5b4086fc00610c5ea4c4b7 |
+| docs/design/world-fastest-plan.md | 1bcf75b2ead9d11884cb760d116ca83cf133636f4ea863a09896fb9d44ce2e7e |
 
 ## S3 フレームワーク税
 
