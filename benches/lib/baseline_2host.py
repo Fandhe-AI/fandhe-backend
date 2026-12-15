@@ -33,6 +33,9 @@ import loadgen_ceiling as lgc  # noqa: E402
 Fail = lgc.Fail
 MARK = re.compile(r"^BL-([A-Z]+) (.*)$")
 IMPLS = ("fandhe", "axum", "hyper", "actix")
+# イシュー #1139: fandhe のビルド変種（A/A 用の同一バイナリ・PGO・BOLT・PGO+BOLT）。末尾に足すだけでポート割り当ては既存を変えない。
+VARIANTS = ("fandhe-aa", "fandhe-pgo", "fandhe-bolt", "fandhe-pgobolt")
+IMPLS = IMPLS + VARIANTS
 SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large")}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
@@ -449,6 +452,14 @@ class Ctl:
         return self.f.readline().strip()
 
 
+def round_order(impls, rnd):
+    """ラウンドごとに実装の測定順を回し（回転）、後半は逆順にして、順序・ドリフトの影響を位置で均す（イシュー #1139）。"""
+    n = len(impls)
+    k = rnd % n
+    order = impls[k:] + impls[:k]
+    return list(reversed(order)) if (rnd // n) % 2 == 1 else order
+
+
 def cmd_drive(a):
     if not allowed_ip(a.server_ip):
         raise Fail("--server-ip がプライベート IPv4（試験用に 127.0.0.1）でない")
@@ -508,6 +519,8 @@ def cmd_drive(a):
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
                            "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs}})
 
+    cur_round = [0]
+
     def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
         cmd = run_oha(oha, url, secs, c, rate, lf == "ka")
@@ -528,42 +541,44 @@ def cmd_drive(a):
         r = parse_oha(out, secs)
         avg, mx = cpu_diff(s0, s1)
         r.update({"impl": impl, "size": size, "life": lf, "model": model, "conns": c, "rate": rate, "t0_ms": t0, "t1_ms": t1,
-                  "lg_cpu_pct": avg, "lg_max_core_pct": mx})
+                  "lg_cpu_pct": avg, "lg_max_core_pct": mx, "round": cur_round[0]})
         if emit_it:
             emit("POINT", {k: v for k, v in r.items() if k != "ok"})
         return r
 
-    for impl in impls:
-        for size, lf in cells:
-            print("[%s %s-%s]" % (impl, size, lf), file=sys.stderr, flush=True)
-            by = {}
-            for c in conns:
-                if a.warmup > 0:
-                    point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
-                for _ in range(a.runs):
-                    r = point(impl, size, lf, "closed", c, None, a.duration)
-                    by.setdefault(c, []).append(r["rps"])
-            pts = [{"rps": statistics.median(by[c]), "connections": c} for c in conns]
-            i, _g = lgc.pick_eval_point(pts, THR["rps_growth"])
-            ref = pts[i]
-            emit("REF", {"impl": impl, "size": size, "life": lf, "conns": ref["connections"], "rps": ref["rps"]})
-            if a.perf_secs > 0:
-                tag = "%s-%s-%s" % (impl, size, lf)
-
-                def trigger(tag=tag, impl=impl):
-                    time.sleep(2.0)
-                    emit("PERF", ctl.ask("PERF %s %d %s" % (impl, a.perf_secs, tag)))
-
-                th = threading.Thread(target=trigger)
-                th.start()
-                point(impl, size, lf, "closed", ref["connections"], None, a.perf_secs + 6, emit_it=False)
-                th.join()
-            for frac in FRACTIONS:
-                rate = max(1, int(ref["rps"] * frac))
-                for _ in range(a.open_runs):
+    for rnd in range(a.round_start, a.round_start + a.rounds):
+        cur_round[0] = rnd
+        for impl in round_order(impls, rnd):
+            for size, lf in cells:
+                print("[r%d %s %s-%s]" % (rnd, impl, size, lf), file=sys.stderr, flush=True)
+                by = {}
+                for c in conns:
                     if a.warmup > 0:
-                        point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
-                    point(impl, size, lf, "open", a.open_conns, rate, a.duration)
+                        point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
+                    for _ in range(a.runs):
+                        r = point(impl, size, lf, "closed", c, None, a.duration)
+                        by.setdefault(c, []).append(r["rps"])
+                pts = [{"rps": statistics.median(by[c]), "connections": c} for c in conns]
+                i, _g = lgc.pick_eval_point(pts, THR["rps_growth"])
+                ref = pts[i]
+                emit("REF", {"impl": impl, "size": size, "life": lf, "conns": ref["connections"], "rps": ref["rps"]})
+                if a.perf_secs > 0:
+                    tag = "%s-%s-%s" % (impl, size, lf)
+
+                    def trigger(tag=tag, impl=impl):
+                        time.sleep(2.0)
+                        emit("PERF", ctl.ask("PERF %s %d %s" % (impl, a.perf_secs, tag)))
+
+                    th = threading.Thread(target=trigger)
+                    th.start()
+                    point(impl, size, lf, "closed", ref["connections"], None, a.perf_secs + 6, emit_it=False)
+                    th.join()
+                for frac in FRACTIONS:
+                    rate = max(1, int(ref["rps"] * frac))
+                    for _ in range(a.open_runs):
+                        if a.warmup > 0:
+                            point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
+                        point(impl, size, lf, "open", a.open_conns, rate, a.duration)
     ctl.ask("BYE")
     emit("META", {"kind": "client_done", "finished_at": now_utc()})
     return 0
@@ -1067,6 +1082,8 @@ def main(argv):
     d.add_argument("--open-conns", type=int, default=256)
     d.add_argument("--open-runs", type=int, default=2)
     d.add_argument("--perf-secs", type=int, default=8)
+    d.add_argument("--rounds", type=int, default=1)
+    d.add_argument("--round-start", type=int, default=0)
     d.add_argument("--wait-server", type=int, default=900)
     d.add_argument("--oha", default="oha")
     b = sub.add_parser("build-info")

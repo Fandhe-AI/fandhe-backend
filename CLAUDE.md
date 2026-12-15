@@ -1185,6 +1185,13 @@ fandhe-backend/
 │   │                                    # `lib/baseline_2host.py` が serve・drive・assemble・render を持ち、
 │   │                                    # 結果は結果 JSON スキーマ v1。結果・手順は `benches/reports/
 │   │                                    # issue1091-baseline.md`。CI には組み込まない）
+│   ├── pgo-bolt.sh                     # fandhe の PGO・BOLT の効果を 2 台構成（GCP）で測り、ビルドの
+│   │                                    # 再現性・来歴への影響を記録する手動専用ハーネス（イシュー #1139）。
+│   │                                    # `build`（計装ビルド・学習・プロファイル・再ビルド・再現性の対照）・
+│   │                                    # `serve`・`analyze`・`render`（`lib/pgo_bolt.py`）。負荷側は
+│   │                                    # `baseline-2host.sh drive --rounds N`（ラウンド内で測定順を回す）。
+│   │                                    # `core-bench` は SIGTERM/SIGINT で正常終了する（計装バイナリの
+│   │                                    # プロファイル書き出しに必要）。結果は `benches/reports/issue1139-pgo-bolt.md`
 │   ├── webrtc-dc-churn.sh              # 拒否データチャネルの大量開閉時の server RSS 長時間採取
 │   │                                    # （イシュー #887。`crates/plugin-webrtc/examples/
 │   │                                    # datachannel_churn.rs` の server/client 役を使い、
