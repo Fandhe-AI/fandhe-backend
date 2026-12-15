@@ -13,14 +13,14 @@ import adr1_judge as j  # noqa: E402
 LAT = {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}
 
 
-def write_slice(d, specs, k="1", cpus="1,2", ncore_busy=None):
+def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256):
     """specs: [(impl, cell, session, rps, busy_pct, errors, lg_cpu)]。busy_pct は固定 CPU 2 本の busy（%）で、
     マシン全体の busy は 2 本分と同じとする（cpu_us = 2 * busy% * CLK / rps に相当）。"""
     t = 1_000_000
     pts = []
     for (impl, cell, sess, rps, busy, errs, lg) in specs:
         size, life = cell.split("-")
-        pts.append({"impl": impl, "size": size, "life": life, "model": "closed", "conns": 256, "rate": None, "t0_ms": t, "t1_ms": t + 10_000,
+        pts.append({"impl": impl, "size": size, "life": life, "model": "closed", "conns": conns, "rate": None, "t0_ms": t, "t1_ms": t + 10_000,
                     "lg_cpu_pct": lg, "lg_max_core_pct": lg, "round": sess, "rps": rps, "non_2xx": errs, "conn_errors": 0, "lat": LAT, "_busy": busy})
         t += 14_000
     end = t
@@ -36,7 +36,7 @@ def write_slice(d, specs, k="1", cpus="1,2", ncore_busy=None):
         for key in ("cpu", "cpu1", "cpu2"):
             rows.append("BL-CPU %d %s %s" % (ts, key, " ".join(str(x) for x in cnt[key])))
     smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {}}
-    cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "oha_version": "oha 1.15.0", "commit": "a" * 40, "dirty": False,
+    cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "oha_version": "oha 1.15.0", "commit": commit, "dirty": dirty,
              "args": {"impls": "fandhe fandhe-aa actix", "cells": "x", "conns": "256", "duration_s": 10, "warmup_s": 2, "runs": 3,
                       "open_connections": 256, "open_runs": 0, "perf_secs": 0, "ws_hold": 0, "sessions": 24}}
     out = ["BL-META " + json.dumps(cmeta)] + ["BL-POINT " + json.dumps({k_: v for k_, v in p.items() if k_ != "_busy"}) for p in pts]
@@ -71,7 +71,7 @@ def sweep_doc(unsat=(), missing=()):
     # M5 の healthy 行（同じ軸・metric=M1）は無視される
     cases.append({"id": "m5-fandhe-healthy", "target": "fandhe", "metric": "M1", "axes": {"response_size": "plaintext_small", "connection_lifetime": "keep_alive"},
                   "sweep": [{"connections": 64}]})
-    return {"cases": cases}
+    return {"cases": cases, "run": {"commit_sha": "a" * 40}, "harness": {"args": {"server_cpus": "1,2"}}}
 
 
 class Judge(unittest.TestCase):
@@ -173,6 +173,40 @@ class Judge(unittest.TestCase):
         rc = j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
         doc = json.loads((self.d / "o.json").read_text())
         self.assertEqual((rc, doc["cells"][0]["arms"]["fandhe"]["excluded_by_reason"]), (2, {"no_cpu_samples": 24}))
+
+    def judge_with(self, **kw):
+        (self.d / "run").mkdir(exist_ok=True)
+        write_slice(self.d / "run", specs_for("small-ka", wobble=0.1), **kw)
+        sw = self.d / "sweep.json"
+        sw.write_text(json.dumps(sweep_doc()))
+        return j.main(["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka",
+                       "--boot", "200", "--fp-reps", "30", *kw.pop("extra", ())])
+
+    def test_provenance_mismatches_are_refused(self):
+        # 別版のスイープ、c=256 以外のセッション、固定 CPU の違い、dirty は判定せず入力不正（exit 4）にする
+        self.assertEqual(self.judge_with(commit="b" * 40), 4)
+        self.assertEqual(self.judge_with(conns=64), 4)
+        self.assertEqual(self.judge_with(cpus="0,1"), 4)
+        self.assertEqual(self.judge_with(dirty=True), 4)
+        self.assertEqual(self.judge_with(), 0)
+
+    def test_build_info_commit_must_match(self):
+        bi = self.d / "build-ref.json"
+        bi.write_text(json.dumps({"commit": "c" * 40, "sha256": {}}))
+        (self.d / "run").mkdir(exist_ok=True)
+        write_slice(self.d / "run", specs_for("small-ka", wobble=0.1))
+        sw = self.d / "sweep.json"
+        sw.write_text(json.dumps(sweep_doc()))
+        args = ["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]
+        self.assertEqual(j.main(args + ["--build-info", str(bi)]), 4)
+        bi.write_text(json.dumps({"commit": "a" * 40, "sha256": {"fandhe": "x"}}))
+        self.assertEqual(j.main(args + ["--build-info", str(bi)]), 0)
+
+    def test_sweep_peak_ratio_is_reported(self):
+        rc, doc = self.run_judge(specs_for("small-ka", wobble=0.1))
+        sp = doc["cells"][0]["sweep_peak"]
+        self.assertAlmostEqual(sp["ratio"], 1.0)
+        self.assertIn("区間なし", sp["note"])
 
     def test_leak_is_refused_and_render_works(self):
         rc, doc = self.run_judge(specs_for("small-ka", wobble=0.1))

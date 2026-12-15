@@ -90,9 +90,11 @@ def preflight(doc):
             continue
         pts = {p.get("connections"): p for p in case.get("sweep") or []}
         if P_CONNS not in pts or Q_CONNS not in pts:
-            out[(case["target"], cell)] = {"status": "missing", "reasons": ["sweep に c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
+            ent = {"status": "missing", "reasons": ["sweep に c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
         else:
-            out[(case["target"], cell)] = eval_conditions(pts[P_CONNS], pts[Q_CONNS])
+            ent = eval_conditions(pts[P_CONNS], pts[Q_CONNS])
+        ent["rps_by_conns"] = {str(c): pt.get("rps") for c, pt in sorted(pts.items()) if isinstance(c, int)}
+        out[(case["target"], cell)] = ent
     return out
 
 
@@ -103,15 +105,18 @@ def preflight_from_logs(run_dir):
     clients = sorted(d.glob("client-*.out"))
     if not clients:
         raise InputFail("スイープの client-<n>.out が無い")
-    pts_by, cpu, proc, raws, pinned = {}, [], [], [], None
+    pts_by, cpu, proc, raws, pinned, cmetas, smetas = {}, [], [], [], None, [], []
     for cp in clients:
         sp = d / ("server-%s.log" % cp.stem.split("-", 1)[1])
         if not sp.is_file():
             raise InputFail("%s の組の server ログが無い" % cp.name)
         c, s = bl.parse_log(cp), bl.parse_log(sp)
         sm = [m for m in s["META"] if m.get("kind") == "server"]
-        if len(sm) != 1:
-            raise InputFail("server META がちょうど 1 件必要")
+        cm = [m for m in c["META"] if m.get("kind") == "client"]
+        if len(sm) != 1 or len(cm) != 1:
+            raise InputFail("server META・client META がそれぞれちょうど 1 件必要")
+        cmetas.append(cm[0])
+        smetas.append(sm[0])
         pinned = ["cpu%d" % x for x in bl.parse_cpus(sm[0]["cpus"])]
         cpu += s["CPU"]
         proc += s["PROC"]
@@ -126,12 +131,56 @@ def preflight_from_logs(run_dir):
         for cell in CELLS:
             p, q = agg.get((impl, cell, P_CONNS)), agg.get((impl, cell, Q_CONNS))
             if p is None or q is None:
-                out[(impl, cell)] = {"status": "missing", "reasons": ["スイープに c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
-                continue
-            conv = lambda x: {"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],  # noqa: E731
-                              "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]}
-            out[(impl, cell)] = eval_conditions(conv(p), conv(q))
-    return out, raws
+                ent = {"status": "missing", "reasons": ["スイープに c=%d・c=%d の点が無い" % (P_CONNS, Q_CONNS)], "conditions": {}}
+            else:
+                conv = lambda x: {"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],  # noqa: E731
+                                  "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]}
+                ent = eval_conditions(conv(p), conv(q))
+            ent["rps_by_conns"] = {str(k[2]): v["rps"] for k, v in sorted(agg.items()) if k[0] == impl and k[1] == cell}
+            out[(impl, cell)] = ent
+    return out, raws, collect_meta(cmetas, smetas)
+
+
+def collect_meta(cmetas, smetas):
+    """ログの META から来歴・構成を集める。値は系統・スライスをまたいで 1 通りでなければならない（検査は check_provenance）。"""
+    return {
+        "server_cpus": sorted({m["cpus"] for m in smetas}),
+        "server_machine_type": sorted({str(m.get("machine_type")) for m in smetas}),
+        "client_machine_type": sorted({str(m.get("machine_type")) for m in cmetas}),
+        "oha_version": sorted({str(m.get("oha_version")) for m in cmetas}),
+        "commit": sorted({str(m.get("commit")) for m in cmetas}),
+        "duration_s": sorted({m["args"].get("duration_s") for m in cmetas}),
+        "warmup_s": sorted({m["args"].get("warmup_s") for m in cmetas}),
+        "conns": sorted({str(m["args"].get("conns")) for m in cmetas}),
+        "dirty": sorted({bool(m.get("dirty")) for m in cmetas}),
+    }
+
+
+EXPECT_CPUS = "1,2"
+COMPARED = ("server_cpus", "server_machine_type", "client_machine_type", "oha_version", "commit", "duration_s", "warmup_s")
+
+
+def check_provenance(sess_env, sweep_env, build_info, allow_dirty):
+    """同じ VM 組・同じ版・同じ構成（8.1 節 手順 1・2）であることを確かめる。確認できない・食い違うときは判定を拒否する。"""
+    for k in ("server_cpus", "server_machine_type", "client_machine_type", "oha_version", "commit", "duration_s", "warmup_s", "dirty"):
+        if len(sess_env[k]) != 1:
+            raise InputFail("セッションのスライス間で %s が一致しない: %s" % (k, sess_env[k]))
+    if sess_env["server_cpus"] != [EXPECT_CPUS]:
+        raise InputFail("サーバの固定 CPU が %s でない: %s" % (EXPECT_CPUS, sess_env["server_cpus"]))
+    if sess_env["conns"] != [str(P_CONNS)]:
+        raise InputFail("セッションの接続数が c=%d 固定でない: %s" % (P_CONNS, sess_env["conns"]))
+    if not (len(sess_env["commit"][0]) == 40 and all(ch in "0123456789abcdef" for ch in sess_env["commit"][0])):
+        raise InputFail("commit が 40 桁の SHA でない")
+    if sess_env["dirty"] != [False] and not allow_dirty:
+        raise InputFail("作業ツリーが dirty の記録がある（--allow-dirty で明示したときだけ受け付ける）")
+    if sweep_env is not None:
+        for k in COMPARED:
+            if k in sweep_env and sweep_env[k] != sess_env[k]:
+                raise InputFail("事前のスイープとセッションで %s が一致しない（スイープ %s、セッション %s）" % (k, sweep_env[k], sess_env[k]))
+        if sweep_env.get("dirty") not in (None, [False]) and not allow_dirty:
+            raise InputFail("事前のスイープの作業ツリーが dirty の記録がある")
+    if build_info is not None and build_info.get("commit") != sess_env["commit"][0]:
+        raise InputFail("ビルドの commit（%s）が計測の commit と一致しない" % build_info.get("commit"))
 
 
 # --- セッションの読み込み -------------------------------------------------------------------
@@ -165,6 +214,8 @@ def load_sessions(run_dir):
             bl.clean(pt)
             if pt["model"] != "closed":
                 raise InputFail("閉ループ以外の POINT がある")
+            if pt["conns"] != P_CONNS:
+                raise InputFail("c=%d 以外の POINT がある（c=%d）" % (P_CONNS, pt["conns"]))
             ws = bl.window_stats(s["CPU"], s["PROC"], pt["impl"], pt["t0_ms"], pt["t1_ms"], pinned)
             rec = {"impl": pt["impl"], "cell": "%s-%s" % (pt["size"], pt["life"]), "session": pt["round"], "slice": k,
                    "conns": pt["conns"], "rps": pt["rps"], "non_2xx": pt["non_2xx"], "conn_errors": pt["conn_errors"],
@@ -182,18 +233,7 @@ def load_sessions(run_dir):
         if key in seen:
             raise InputFail("同じ (実装, セル, セッション) の記録が重複: %s" % (key,))
         seen.add(key)
-    env = {
-        "server_cpus": sorted({m["cpus"] for m in smetas}),
-        "server_machine_type": sorted({str(m.get("machine_type")) for m in smetas}),
-        "client_machine_type": sorted({str(m.get("machine_type")) for m in cmetas}),
-        "oha_version": sorted({str(m.get("oha_version")) for m in cmetas}),
-        "commit": sorted({str(m.get("commit")) for m in cmetas}),
-        "duration_s": sorted({m["args"].get("duration_s") for m in cmetas}),
-        "warmup_s": sorted({m["args"].get("warmup_s") for m in cmetas}),
-        "conns": sorted({m["args"].get("conns") for m in cmetas}),
-        "dirty": sorted({bool(m.get("dirty")) for m in cmetas}),
-    }
-    return recs, raws, env
+    return recs, raws, collect_meta(cmetas, smetas)
 
 
 # --- 除外（手順 4） -------------------------------------------------------------------------
@@ -269,6 +309,13 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
                              "median_cpu_us": statistics.median([r["cpu_us"] for r in adopted]) if adopted else None,
                              "median_min_core_pct": statistics.median([r["min_core_pct"] for r in adopted]) if adopted else None}
     pf = res["preflight"]
+    peaks = {}
+    for impl in (TARGET, REFERENCE):
+        vals = [v for v in (pf[impl].get("rps_by_conns") or {}).values() if isinstance(v, (int, float))]
+        peaks[impl] = max(vals) if vals else None
+    res["sweep_peak"] = {"fandhe_rps": peaks[TARGET], "actix_rps": peaks[REFERENCE],
+                         "ratio": peaks[TARGET] / peaks[REFERENCE] if peaks[TARGET] and peaks[REFERENCE] else None,
+                         "note": "事前のスイープ（c=64〜512）の最大 RPS 同士の比。単発値で区間なし（8.1 節 手順 7）"}
     # 手順 1: fandhe 側の欠落・未飽和は BLOCKED、比較先 actix の未飽和は対象外（8.3 節）。BLOCKED を優先する
     if pf[TARGET]["status"] == "missing" or pf[REFERENCE]["status"] == "missing":
         return _fin(res, "BLOCKED", "preflight_missing", "事前のスイープに必要な点が無い")
@@ -361,12 +408,20 @@ def build_result(a):
     if bool(a.sweep) == bool(a.sweep_dir):
         raise InputFail("--sweep（結果 JSON）と --sweep-dir（生ログ）はどちらか一方だけ指定する")
     if a.sweep:
-        pre = preflight(lgc.loads(Path(a.sweep).read_text(encoding="utf-8")))
+        sdoc = lgc.loads(Path(a.sweep).read_text(encoding="utf-8"))
+        pre = preflight(sdoc)
         sweep_raw = [{"path": "sweep.json", "sha256": sha256_of(a.sweep), "bytes": Path(a.sweep).stat().st_size}]
+        hargs = (sdoc.get("harness") or {}).get("args") or {}
+        sweep_env = {"commit": [str((sdoc.get("run") or {}).get("commit_sha"))], "server_cpus": [str(hargs.get("server_cpus"))]}
     else:
-        pre, sweep_raw = preflight_from_logs(a.sweep_dir)
+        pre, sweep_raw, sweep_env = preflight_from_logs(a.sweep_dir)
         sweep_raw = [dict(r, path="sweep/" + r["path"]) for r in sweep_raw]
+    build_info = None
+    if a.build_info:
+        build_info = lgc.loads(Path(a.build_info).read_text(encoding="utf-8"))
+        sweep_raw.append({"path": "build-ref.json", "sha256": sha256_of(a.build_info), "bytes": Path(a.build_info).stat().st_size})
     recs, raws, env = load_sessions(a.run_dir)
+    check_provenance(env, sweep_env, build_info, a.allow_dirty)
     cells = a.cells.split()
     res_cells, ov = run_judge(recs, pre, cells, a.seed, a.boot, a.fp_reps)
     raws += sweep_raw
@@ -377,7 +432,7 @@ def build_result(a):
                          "loadgen_cpu_max_pct": LOADGEN_MAX, "t_recheck": T_RECHECK, "seed": a.seed, "boot": a.boot, "fp_reps": a.fp_reps,
                          "goal": "案 A: RPS 比 >= 1 - T かつ CPU/req 比 <= 1 + T（CPU/req はマシン全体の busy）"},
            "preflight": {"%s/%s" % k: v for k, v in sorted(pre.items())},
-           "cells": res_cells, "environment": env,
+           "cells": res_cells, "environment": dict(env, sweep=sweep_env, build=build_info),
            "sessions": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}
                         for r in sorted(recs, key=lambda x: (x["cell"], x["session"], x["impl"]))],
            "raw": raws}
@@ -424,7 +479,12 @@ def render(doc):
             L.append("- %s / %s の事前のスイープ: %s%s" % (c["cell"], impl, p["status"], "（%s）" % ",".join(p["reasons"]) if p["reasons"] else ""))
         if c.get("t_exceeds_5pct"):
             L.append("- %s: T が 5%% を超えた（10 章の再検討条件）" % c["cell"])
-    L += ["", "## 4. 環境", ""]
+    L += ["", "## 4. 飽和点の最大値同士の比（事前のスイープ、単発値・区間なし）", "", "| セル | fandhe 最大 RPS | actix 最大 RPS | 比 |", "|---|---:|---:|---:|"]
+    for c in doc["cells"]:
+        sp = c.get("sweep_peak")
+        if sp and sp["ratio"] is not None:
+            L.append("| %s | %.0f | %.0f | %.4f |" % (c["cell"], sp["fandhe_rps"], sp["actix_rps"], sp["ratio"]))
+    L += ["", "## 5. 環境", ""]
     for k, v in sorted(doc["environment"].items()):
         L.append("- %s: %s" % (k, v))
     return "\n".join(L) + "\n"
@@ -438,6 +498,8 @@ def main(argv):
     j.add_argument("--sweep-dir", default="", help="事前のスイープの生ログ（client-<n>.out / server-<n>.log）の置き場。--sweep の代わり")
     j.add_argument("--run-dir", required=True, help="client-<n>.out / server-<n>.log（drive --sessions の出力）の置き場")
     j.add_argument("--out", required=True)
+    j.add_argument("--build-info", default="", help="prepare が書く build-ref.json（commit とバイナリの sha256）。あれば commit を照合し結果に残す")
+    j.add_argument("--allow-dirty", action="store_true", help="作業ツリーが dirty の記録を受け付ける（既定は拒否）")
     j.add_argument("--cells", default=" ".join(CELLS))
     j.add_argument("--seed", default="adr1-1237")
     j.add_argument("--boot", type=int, default=10000)

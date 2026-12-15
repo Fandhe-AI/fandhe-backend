@@ -25,6 +25,8 @@ die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 [[ "${SESSIONS}" =~ ^[0-9]{1,4}$ ]] || die_usage "ADR1_SESSIONS は整数"
 
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
 cmd_prepare() {
     [ -r "${BUILD_DIR}/bins" ] || die_usage "先に baseline-2host.sh build を実行する（${BUILD_DIR}/bins が無い）"
     local kv fandhe="" actix=""
@@ -43,6 +45,11 @@ cmd_prepare() {
     chmod +x "${BUILD_DIR}/judge/fandhe-aa"
     cmp -s "${fandhe}" "${BUILD_DIR}/judge/fandhe-aa" || die_usage "番兵が fandhe と byte 同一でない"
     printf 'fandhe=%s,fandhe-aa=%s,actix=%s\n' "${fandhe}" "${BUILD_DIR}/judge/fandhe-aa" "${actix}" >"${BUILD_DIR}/bins-judge"
+    # 来歴: ビルドした commit とバイナリの sha256。run が再利用時に要求 commit と照合し、judge が計測の commit と照合して結果に残す
+    local commit
+    commit="$(git -C "${BENCH_DIR}" rev-parse HEAD)"
+    printf '{"commit": "%s", "sha256": {"fandhe": "%s", "fandhe-aa": "%s", "actix": "%s"}}\n' "${commit}" \
+        "$(sha256_of "${fandhe}")" "$(sha256_of "${BUILD_DIR}/judge/fandhe-aa")" "$(sha256_of "${actix}")" >"${BUILD_DIR}/judge/build-ref.json"
     echo "prepare 完了（fandhe-aa は fandhe と byte 同一）"
 }
 
@@ -98,9 +105,13 @@ cmd_run() {
     # 既定は空か未作成の --out-dir だけ。--resume は同じ --out-dir の続き（回収済みの部分はやり直さない）
     [ "${resume}" = 1 ] || [ ! -e "${out}" ] || [ -z "$(ls -A "${out}")" ] || die_usage "run: --out-dir は空か未作成にする（既存の生データを上書きしない。続きは --resume）"
     mkdir -p "${out}/sweep" "${out}/sessions"
-    local rc
-    if bash "${runsh}" exec "${id}" -- bash -lc 'test -r "$HOME/baseline-build/bins-judge"' >/dev/null 2>&1; then
-        echo "ビルド済み（bins-judge がある）。ビルドを省く" >&2
+    local rc want have ref="${out}/build-ref.json"
+    want="${BENCH_GIT_REF:-$(git -C "${BENCH_DIR}" rev-parse HEAD)}"
+    # ビルド済みでも、要求する commit と一致するときだけ再利用する（別の commit のバイナリを新しい版の測定値にしない）
+    have="$(bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' 2>/dev/null |
+        python3 -I -c 'import json,sys; print(json.load(sys.stdin)["commit"])' 2>/dev/null || true)"
+    if [ "${have}" = "${want}" ]; then
+        echo "ビルド済み（commit が一致）。ビルドを省く" >&2
     else
         bash "${runsh}" prepare "${id}"
         bash "${runsh}" detach "${id}" build -- bash benches/baseline-2host.sh build
@@ -113,24 +124,30 @@ cmd_run() {
         [ "${rc}" -eq 0 ] || { bash "${runsh}" exec "${id}" -- 'tail -30 ~/detached/build/out.log' || true; die_usage "ビルドが失敗した"; }
         bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh prepare
     fi
-    # 事前のスイープ（1 回）。--install-oha は初回の drive だけ
-    if [ ! -s "${out}/sweep/client-1.out" ]; then
+    bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' >"${ref}.tmp"
+    [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${ref}.tmp")" = "${want}" ] || die_usage "ビルドの commit が要求（${want}）と一致しない"
+    mv "${ref}.tmp" "${ref}"
+    # 回収済みの判定は client・server の両ログがそろい、client が完了 META を持つものだけ（途中で切れた組はやり直す）
+    slice_done() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
+    if ! slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log"; then
         BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
         cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
         cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
+        slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log" || die_usage "スイープのログが完了していない"
     fi
     local k=0
     for c in ${cells}; do
         k=$((k + 1))
-        [ ! -s "${out}/sessions/client-${k}.out" ] || continue
+        ! slice_done "${out}/sessions/client-${k}.out" "${out}/sessions/server-${k}.log" || continue
         BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}"
         cp "${base}/${id}/client.out" "${out}/sessions/client-${k}.out"
         cp "${base}/${id}/server.log" "${out}/sessions/server-${k}.log"
+        slice_done "${out}/sessions/client-${k}.out" "${out}/sessions/server-${k}.log" || die_usage "セル ${c} のログが完了していない"
     done
     cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
-    cmd_judge --sweep-dir "${out}/sweep" --run-dir "${out}/sessions" --out "${out}/adr1-judge.json" --cells "${cells}"
+    cmd_judge --sweep-dir "${out}/sweep" --run-dir "${out}/sessions" --build-info "${ref}" --out "${out}/adr1-judge.json" --cells "${cells}"
 }
 
 case "${1:-}" in
