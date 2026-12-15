@@ -515,15 +515,40 @@ def parse_oha(text, dur):
 
 
 class Ctl:
+    """サーバの制御ポートへの接続。サーバは無通信 600 秒で接続を閉じる（perf を使わない・PERF の間隔が長い等）ため、
+    切れていたら 1 回だけ張り直して要求を再送する。"""
+
     def __init__(self, ip, port):
-        self.s = socket.create_connection((ip, port), timeout=10)
+        self.ip, self.port = ip, port
+        self._open()
+
+    def _open(self):
+        self.s = socket.create_connection((self.ip, self.port), timeout=10)
         self.s.settimeout(600)
         self.f = self.s.makefile("rw", encoding="utf-8", newline="\n")
 
-    def ask(self, line):
+    def _close(self):
+        for o in (self.f, self.s):
+            try:
+                o.close()
+            except OSError:
+                pass
+
+    def _once(self, line):
         self.f.write(line + "\n")
         self.f.flush()
         return self.f.readline().strip()
+
+    def ask(self, line):
+        try:
+            r = self._once(line)
+        except OSError:
+            r = ""
+        if r:
+            return r
+        self._close()
+        self._open()
+        return self._once(line)
 
 
 def cmd_drive(a):

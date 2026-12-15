@@ -282,5 +282,32 @@ class PerfKernel(unittest.TestCase):
         self.assertEqual(b.reclassify_perf({"tag": "t", "unavailable": "perf が無い"}), {"tag": "t", "unavailable": "perf が無い"})
 
 
+class CtlReconnect(unittest.TestCase):
+    def test_ask_reconnects_when_server_closed_the_idle_connection(self):
+        import socket
+        import threading
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(2)
+        port = ls.getsockname()[1]
+
+        def serve():
+            for reply in ("OK", "BYE"):
+                c, _ = ls.accept()
+                f = c.makefile("rw", encoding="utf-8", newline="\n")
+                f.readline()
+                f.write(reply + "\n")
+                f.flush()
+                f.close()
+                c.close()  # サーバの無通信タイムアウトで閉じた状況
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        ctl = b.Ctl("127.0.0.1", port)
+        self.assertEqual(ctl.ask("STATUS"), "OK")
+        self.assertEqual(ctl.ask("BYE"), "BYE")
+        th.join(5)
+        ls.close()
+
+
 if __name__ == "__main__":
     unittest.main()
