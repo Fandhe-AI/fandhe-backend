@@ -154,6 +154,18 @@ bash "${RD}" judge --run-dir "${RDIR}" --base-sha "${BASE_SHA}" --cur-sha "${HEA
 JRC=$?
 check "judge は +10% 退行で exit 1 と FAIL" bash -c "[ ${JRC} = 1 ] && [ \"\$(jq -r .verdict '${TMP}/j.out')\" = FAIL ]"
 
+# mark-phase-base は publish_history が作る実名（秒入り）のエントリを受け付ける
+mkdir -p "${TMP}/mark.hist"
+jq '.verdict="PASS" | .exit_code=0 | .reason="none" | (.judged_cells[].metrics[]).status="PASS"' "${TMP}/j.out" >"${TMP}/jp.json" 2>/dev/null
+echo '{}' >"${TMP}/jm.json"
+check "mark-phase-base: publish_history の実エントリ名を受け付ける" bash -c "
+  log() { :; }; die() { exit \$1; }
+  eval \"\$(sed -n '/^publish_history()/,/^}/p' '${RD}')\"
+  ( HIST='${TMP}/mark.hist' publish_history '${TMP}/jp.json' ${HEAD_SHA} '' '' '${TMP}/jm.json' ) 2>/dev/null || exit 1
+  n=\$(ls '${TMP}/mark.hist')
+  REGRESS_HISTORY_DIR='${TMP}/mark.hist' bash '${RD}' mark-phase-base \"\$n\" >/dev/null 2>&1 &&
+  [ \"\$(jq -r .phase_base '${TMP}/mark.hist'/*/verdict.json)\" = true ]"
+
 # build-arms-commits（偽 cargo・一時 git リポジトリ）
 G="${TMP}/g"
 mkdir -p "${G}/benches/lib"

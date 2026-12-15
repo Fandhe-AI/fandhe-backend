@@ -194,7 +194,7 @@ cmd_history() { judge_py history --dir "${HIST}"; }
 
 cmd_mark() {
     local name="${1:-}" f
-    [[ "${name}" =~ ^[0-9]{8}-[0-9a-f]{12}(-[0-9]+)?$ ]] || die 2 "履歴エントリ名が不正"
+    [[ "${name}" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}(-[0-9]+)?$ ]] || die 2 "履歴エントリ名が不正"
     f="${HIST}/${name}/verdict.json"
     [ -f "${f}" ] && [ ! -L "${f}" ] || die 2 "${f} が無い"
     [ "$(jq -r .verdict "${f}")" = PASS ] || die 2 "PASS のエントリだけを Phase 基準にできる"
