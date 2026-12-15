@@ -12,6 +12,8 @@
 # - *.gz は展開して走査する。gzip の形式（先頭 1f 8b）なのに展開できないものと、読めないファイルは
 #   `path:0:unreadable` で失敗。gzip の形式でない .gz は平文として走査する
 # - ファイルの列挙（git ls-files・find）が一部でも失敗したら 2 で終わる（未走査をヒットなしにしない）
+# - 走査の各段（展開・grep・除外・整列・読み出し）は一時ファイル経由で終了状態を確かめる。grep の
+#   一致なし（1）は正常、実行エラー（2 以上）と後続段の失敗は `path:0:unreadable` で失敗にする
 # - --tracked で追跡ファイルが symlink・欠落・通常ファイル以外なら `path:0:symlink` / `path:0:missing` で失敗
 # - 環境変数 PUBLISH_AUDIT_ALLOWLIST で許可リストを差し替えられる（セルフテスト用）。差し替えたときは
 #   標準エラーに出す。公開判断の監査では使わず、使った場合は監査記録に書く
@@ -24,6 +26,10 @@ ALLOWLIST="${PUBLISH_AUDIT_ALLOWLIST:-${ROOT}/benches/publish-audit-allowlist.ts
 [ -z "${PUBLISH_AUDIT_ALLOWLIST:-}" ] || echo "注意: 許可リストを PUBLISH_AUDIT_ALLOWLIST で差し替えている" >&2
 # shellcheck disable=SC1091
 source "${ROOT}/benches/lib/safe-out.sh"
+# 走査の中間結果は一時ファイルに置き、段ごとに終了状態を確かめる（パイプ・プロセス置換では
+# 途中の失敗が親へ伝わらず、未走査を「ヒットなし」にしてしまうため）
+WORK="$(mktemp -d)" || { echo "一時ディレクトリを作れない" >&2; exit 2; }
+trap 'rm -rf "${WORK}"' EXIT
 
 usage() {
     echo "使い方: $0 --tracked | --dir <絶対パス> [--extra-pattern-file <file>]" >&2
@@ -60,6 +66,7 @@ PAT_email='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # allowlist: path<TAB>区分<TAB>理由。理由が空・列不足は拒否（黙った除外をしない）
 declare -a AL_KEYS=()
 if [ -f "${ALLOWLIST}" ]; then
+    [ -r "${ALLOWLIST}" ] || { echo "許可リストを読めない" >&2; exit 2; }
     n=0
     while IFS=$'\t' read -r a_path a_cat a_reason || [ -n "${a_path}${a_cat}" ]; do
         n=$((n + 1))
@@ -82,61 +89,97 @@ if [ -n "${EXTRA}" ]; then
     [ -f "${EXTRA}" ] || { echo "--extra-pattern-file が無い: ${EXTRA}" >&2; exit 2; }
     # 各行は固定文字列として扱い（メールの + や . を正規表現にしない）、大文字小文字を区別せず照合する。
     # 空行・# 行を除く（空の選択肢 a|| は grep を失敗させ extra 区分が黙って飛ぶため）
-    EXTRA_PAT="$(grep -vE '^[[:space:]]*($|#)' "${EXTRA}" | sed 's/[][\\.*^$+?(){}|]/\\&/g' | paste -sd'|' -)"
+    # 段ごとに終了状態を確かめる（grep -v は有効行が 0 件だと 1。2 以上は実行エラー）
+    grep -vE '^[[:space:]]*($|#)' "${EXTRA}" >"${WORK}/x1"
+    [ $? -le 1 ] || { echo "--extra-pattern-file を読めない" >&2; exit 2; }
+    sed 's/[][\\.*^$+?(){}|]/\\&/g' "${WORK}/x1" >"${WORK}/x2" || { echo "--extra-pattern-file の加工に失敗" >&2; exit 2; }
+    paste -sd'|' "${WORK}/x2" >"${WORK}/x3" || { echo "--extra-pattern-file の結合に失敗" >&2; exit 2; }
+    EXTRA_PAT="$(cat "${WORK}/x3")" || { echo "--extra-pattern-file の読み出しに失敗" >&2; exit 2; }
     [ -n "${EXTRA_PAT}" ] || { echo "--extra-pattern-file に有効なパターンが無い" >&2; exit 2; }
     printf '' | grep -E -- "${EXTRA_PAT}" >/dev/null 2>&1
     [ $? -le 1 ] || { echo "--extra-pattern-file のパターンが grep -E で不正" >&2; exit 2; }
 fi
 
 HITS=0
-# is_gzip <実パス>: 先頭 2 バイトが gzip のマジック（1f 8b）なら 0
+# is_gzip <実パス>: 先頭 2 バイトが gzip のマジック（1f 8b）なら 0、そうでなければ 1、読めなければ 2
 is_gzip() {
-    [ "$(LC_ALL=C od -An -N2 -tx1 -- "$1" 2>/dev/null | tr -d ' \n')" = 1f8b ]
+    local m
+    m="$(LC_ALL=C od -An -N2 -tx1 -- "$1" 2>/dev/null)" || return 2
+    m="${m//[[:space:]]/}"
+    [ "${m}" = 1f8b ]
 }
 # stream <実パス>: *.gz は展開して出す。展開・読み出しに失敗したら非 0
 stream() {
+    local rc
     case "$1" in
         # gzip の形式なら展開の失敗を失敗として返す（破損を平文扱いにして素通りさせない）。
         # gzip の形式でない .gz は平文として走査する
-        *.gz) if is_gzip "$1"; then gzip -dc -- "$1" 2>/dev/null; else cat -- "$1" 2>/dev/null; fi ;;
+        *.gz)
+            is_gzip "$1"; rc=$?
+            case "${rc}" in
+                0) gzip -dc -- "$1" 2>/dev/null ;;
+                1) cat -- "$1" 2>/dev/null ;;
+                *) return 1 ;;
+            esac ;;
         *) cat -- "$1" 2>/dev/null ;;
     esac
 }
-# scan_file <実パス> <表示パス>
+# match_lines <入力ファイル> <grep のオプション> <パターン> <email なら 1>: 一致した行番号を重複なしで
+# ${WORK}/lines へ書く。一致なし（grep の 1）は成功で空、実行エラー（2 以上）と後続段の失敗は 1 を返す
+match_lines() {
+    local in="$1" opts="$2" pat="$3" is_email="$4" rc
+    grep "${opts}" -- "${pat}" "${in}" >"${WORK}/g1" 2>/dev/null
+    rc=$?
+    [ "${rc}" -le 1 ] || return 1
+    if [ "${is_email}" = 1 ]; then
+        # noreply と git の ssh URL は個人情報ではない（grep -o の出力は 行番号:一致文字列）
+        grep -vE ':(noreply@|git@github\.com)' "${WORK}/g1" >"${WORK}/g2" 2>/dev/null
+        rc=$?
+        [ "${rc}" -le 1 ] || return 1
+        mv -f "${WORK}/g2" "${WORK}/g1" || return 1
+    fi
+    cut -d: -f1 "${WORK}/g1" >"${WORK}/g3" || return 1
+    sort -un "${WORK}/g3" >"${WORK}/lines" || return 1
+}
+# scan_file <実パス> <表示パス>。走査のどの段が失敗しても unreadable として失敗にする（常に 0 を返す）
 scan_file() {
-    local real="$1" shown="$2" cat pat line icase
-    # 読めない・展開できないファイルはヒットなし扱いにせず unreadable として失敗にする
-    if ! stream "${real}" >/dev/null; then
-        echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return
+    local real="$1" shown="$2" cat pat line opts is_email v
+    # 読めない・展開できないファイルはヒットなし扱いにせず unreadable として失敗にする。
+    # 展開結果は 1 度だけ作り、全区分で使い回す
+    if ! stream "${real}" >"${WORK}/s"; then
+        echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return 0
     fi
     for cat in "${CATS[@]}" email extra; do
+        is_email=0
         case "${cat}" in
-            email) pat="${PAT_email}" ;;
+            email) pat="${PAT_email}"; is_email=1 ;;
             extra) pat="${EXTRA_PAT}"; [ -n "${pat}" ] || continue ;;
-            *) local v="PAT_${cat//-/_}"; pat="${!v}" ;;
+            *) v="PAT_${cat//-/_}"; pat="${!v}" ;;
         esac
-        icase=""; [ "${cat}" = extra ] && icase=i
         allowed "${shown}" "${cat}" && continue
-        if [ "${cat}" = email ]; then
-            # noreply と git の ssh URL は個人情報ではない
-            while IFS= read -r line; do
-                echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
-            done < <(stream "${real}" | grep -naoE -- "${pat}" | grep -vE ':(noreply@|git@github\.com)' | cut -d: -f1 | sort -un)
-        else
-            while IFS= read -r line; do
-                echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
-            done < <(stream "${real}" | grep -na${icase}E -- "${pat}" | cut -d: -f1 | sort -un)
+        opts=-naE
+        [ "${is_email}" = 1 ] && opts=-naoE
+        [ "${cat}" = extra ] && opts=-naiE
+        if ! match_lines "${WORK}/s" "${opts}" "${pat}" "${is_email}"; then
+            echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return 0
+        fi
+        # 行番号の読み出しに失敗したら（リダイレクトの失敗を含む）未走査として失敗にする
+        if ! while IFS= read -r line; do
+            echo "${shown}:${line}:${cat}"; HITS=$((HITS + 1))
+        done <"${WORK}/lines"; then
+            echo "${shown}:0:unreadable"; HITS=$((HITS + 1)); return 0
         fi
     done
+    return 0
 }
 
-LIST="$(mktemp)" || exit 2
-trap 'rm -f "${LIST}"' EXIT
+LIST="${WORK}/list"
 if [ "${MODE}" = tracked ]; then
     cd "${ROOT}" || exit 2
     # 列挙を先に済ませて終了状態を確かめる（プロセス置換では失敗が失われるため）
     git ls-files -z benches/ >"${LIST}" || { echo "git ls-files に失敗した" >&2; exit 2; }
-    while IFS= read -r -d '' f; do
+    # 読み出しのリダイレクトが失敗すると while は非 0 になる（本体は常に 0）。未走査を通さない
+    if ! while IFS= read -r -d '' f; do
         # 追跡されているのに走査できないもの（symlink・欠落・通常ファイル以外。sparse checkout 等）は
         # 黙って飛ばさず失敗にする
         if [ -L "${f}" ]; then
@@ -146,7 +189,9 @@ if [ "${MODE}" = tracked ]; then
         else
             scan_file "${f}" "${f}"
         fi
-    done <"${LIST}"
+    done <"${LIST}"; then
+        echo "走査対象の一覧を読めない" >&2; exit 2
+    fi
 else
     # 末尾スラッシュを落とす（表示パスを相対に保ち、許可リストと照合できるようにする）
     while [ "${DIR}" != / ] && [ "${DIR%/}" != "${DIR}" ]; do DIR="${DIR%/}"; done
@@ -155,9 +200,13 @@ else
     safe_out_tree "${DIR}" "--dir" || exit 2
     # 読めないサブディレクトリがあると find は非 0 を返す。その場合は未走査があるので失敗にする
     find "${DIR}" -type f -print0 >"${LIST}" || { echo "--dir の列挙に失敗した（読めないディレクトリがある）" >&2; exit 2; }
-    while IFS= read -r -d '' f; do
+    # 並べ替えもプロセス置換にせず結果を確かめる
+    sort -z "${LIST}" >"${WORK}/sorted" || { echo "--dir の一覧の並べ替えに失敗した" >&2; exit 2; }
+    if ! while IFS= read -r -d '' f; do
         scan_file "${f}" "${f#"${DIR}"/}"
-    done < <(sort -z "${LIST}")
+    done <"${WORK}/sorted"; then
+        echo "走査対象の一覧を読めない" >&2; exit 2
+    fi
 fi
 
 if [ "${HITS}" -gt 0 ]; then

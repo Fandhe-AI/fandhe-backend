@@ -145,6 +145,48 @@ else
 fi
 chmod 600 "${D3}/u.txt"
 
+# 走査パイプラインの途中の失敗は監査の失敗にする（PATH の先頭に置いた偽コマンドで再現する）。
+# 偽コマンドは引数に <trigger> を含むときだけ終了コード 2 で落ち、それ以外は本物へ渡す
+SHIM="${T}/shim"
+mkdir -p "${SHIM}"
+make_shim() { # <コマンド名> <落とす引数>
+    local real
+    real="$(command -v "$1")"
+    # shellcheck disable=SC2016 # 偽コマンドの本文は展開させない
+    printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && exit 2; done\nexec "%s" "$@"\n' "$2" "${real}" >"${SHIM}/$1"
+    chmod +x "${SHIM}/$1"
+}
+D5="${T}/pipe"
+mkdir -p "${D5}"
+printf 'clean line\n' >"${D5}/c.txt"
+printf 'clean line\n' | gzip -c >"${D5}/c2.txt.gz"
+shim_case() { # <名前> <コマンド> <落とす引数> <期待する終了コード> <期待する出力行（空なら不問）>
+    local out rc
+    rm -f "${SHIM}"/*
+    make_shim "$2" "$3"
+    out="$(PATH="${SHIM}:${PATH}" PUBLISH_AUDIT_ALLOWLIST="${EMPTY_AL}" bash "${AUDIT}" --dir "${D5}" 2>/dev/null)"; rc=$?
+    if [ "${rc}" -eq "$4" ] && { [ -z "$5" ] || printf '%s\n' "${out}" | grep -qx "$5"; }; then ok "$1"; else ng "$1（終了コード ${rc}）"; fi
+}
+shim_case "email 走査の grep 失敗は unreadable で 1" grep -naoE 1 'c.txt:0:unreadable'
+shim_case "通常区分の grep 失敗は unreadable で 1" grep -naE 1 'c.txt:0:unreadable'
+shim_case "gz の走査でも grep 失敗は unreadable で 1" grep -naoE 1 'c2.txt.gz:0:unreadable'
+shim_case "行番号の整列（sort -un）の失敗は unreadable で 1" sort -un 1 'c.txt:0:unreadable'
+shim_case "一覧の並べ替え（sort -z）の失敗は 2" sort -z 2 ''
+shim_case "email の除外段（grep -vE）の失敗は unreadable で 1" grep -vE 1 'c.txt:0:unreadable'
+# grep の一致なし（1）は失敗にしない（除外段が空入力でも 0 になること）
+rm -f "${SHIM}"/*
+PUBLISH_AUDIT_ALLOWLIST="${EMPTY_AL}" bash "${AUDIT}" --dir "${D5}" >/dev/null 2>&1 && ok "一致なしは 0" || ng "一致なしが失敗になる"
+# 読めない追加パターンファイルは 2
+printf 'x\n' >"${T}/extra5.txt"
+chmod 000 "${T}/extra5.txt"
+if [ -r "${T}/extra5.txt" ]; then
+    echo "SKIP: 読めない追加パターンファイル（権限が効かない実行ユーザー）"
+else
+    run --dir "${D5}" --extra-pattern-file "${T}/extra5.txt" >/dev/null 2>&1
+    [ $? -eq 2 ] && ok "読めない追加パターンファイルは 2" || ng "読めない追加パターンファイルを見逃す"
+fi
+chmod 600 "${T}/extra5.txt"
+
 # --tracked: 追跡ファイルの欠落・symlink は飛ばさず失敗（一時リポジトリにスクリプトを写して検査）
 R="${T}/repo"
 mkdir -p "${R}/benches/lib"
