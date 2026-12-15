@@ -76,6 +76,7 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
 
    ```bash
    PORT=3000 ./target/$HOST/release/fandhe-backend-template-app &
+   until curl -s -o /dev/null http://127.0.0.1:3000/todos; do sleep 0.1; done
    for i in $(seq 1 300); do
      curl -s -X POST http://127.0.0.1:3000/todos -d '{"title":"t"}' >/dev/null
      curl -s http://127.0.0.1:3000/todos >/dev/null
