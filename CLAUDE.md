@@ -173,7 +173,7 @@ fandhe-backend/
 │   │   │                            # 判断材料（イシュー #1115、決定は #1116）。io_uring の取り分の見積もり・
 │   │   │                            # unsafe 方針との衝突と ADR-4 の要否・選択肢ごとの費用リスクと推奨
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
-│   │   │                            # 検知力の評価・退行予算の案（イシュー #1092、設計のみ。予算は未合意）
+│   │   │                            # 検知力の評価・退行予算の案（イシュー #1092）。12 章は運用開始（#1130）の記録
 │   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案（イシュー #1093）。M1〜M5 の定義・
 │   │   │                            # 飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値（選択肢と推奨案）・
 │   │   │                            # 退行予算。ベースライン（#1091）と A/A（#1090）の数値が根拠。未承認（承認は #1094）
@@ -1161,6 +1161,9 @@ fandhe-backend/
 │   │                                    # probe-epoll を固定応答サーバとして oha の接続数掃引と到着率の段階を
 │   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
 │   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
+│   ├── regress-dedicated.sh            # 層 3（専有機 2 台の退行判定）を手元から手動で実行し、判定を履歴
+│   │                                    # （`reports/data/regress-dedicated/`）に残す（イシュー #1130）。BLOCKED は計測せず記録
+│   ├── lib/regression_judge.py         # 層 3 の判定器（同 run 内の比、T は A:A2 のみ、verdict.json の検証、検知力評価）
 │   ├── infra/compare-gcp.sh            # bench-compare.sh を手元から GCP の使い捨て VM で 1 回回し、
 │   │                                    # 結果の履歴を保存する手動専用ラッパー（イシュー #1171。
 │   │                                    # `infra/run.sh` の create/prepare/detach/status/get/destroy を
@@ -1306,6 +1309,7 @@ fandhe-backend/
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、
 │   │                                    # セルフテストは tests/run-ci-cache-tests.sh。方針は .claude/rules/ci.md）
+│   ├── bench-alarm-issue.sh           # 退行警報を人を呼ばない issue として起票（層 3・4、完全一致のタイトルで重複抑止、既定は表示のみ、#1130）
 │   ├── dep-impact.sh                  # 依存クレート数・バイナリサイズ・unsafe 件数の計測（markdown 出力）
 │   ├── setup-required-checks.sh       # main の実際の保護 ruleset `main-protection`（TASK-14.1、
 │   │                                    # #39・TASK-14.3、#41）の定義・適用・`--check` による

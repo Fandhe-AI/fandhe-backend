@@ -295,18 +295,18 @@ jobs:
 
           case "${BENCH_STATUS}" in
             1)
-              title_prefix="bench-regression: REQ-1/NFR-1 性能退行を検知"
+              title_prefix="[層2/FAIL] bench-regression: REQ-1/NFR-1 性能退行を検知"
               verdict="FAIL（退行確定。MAJORITY_TRIALS=3 の多数決で FAIL が過半数）"
               ;;
             3)
               # イシュー #614: 判定不能帯・多数決不成立を PASS/FAIL いずれへも
               # 丸めず、専用タイトルで区別する（`docs/design/bench-p95-criteria.md`
               # 3.1 節「INCONCLUSIVE を PASS へ丸めない」不変条件）。
-              title_prefix="bench-regression: REQ-1/NFR-1 判定不能（要再計測・INCONCLUSIVE）"
+              title_prefix="[層2/INCONCLUSIVE] bench-regression: REQ-1/NFR-1 判定不能（要再計測・INCONCLUSIVE）"
               verdict="INCONCLUSIVE（p95 が判定不能帯に収まる、または多数決が割れて確定できない。二次判定（追撃）の結果を参照して再計測要否を判断すること）"
               ;;
             *)
-              title_prefix="bench-regression: REQ-1/NFR-1 計測が BLOCKED（計測不能）"
+              title_prefix="[層2/BLOCKED] bench-regression: REQ-1/NFR-1 計測が BLOCKED（計測不能）"
               verdict="BLOCKED（専有ロック取得不能・ビルド失敗・静穏未達・baseline / CORE_BIN バイナリ未整備のいずれか。計測不能自体も継続検証体制の喪失として扱う）"
               ;;
           esac
@@ -388,7 +388,7 @@ jobs:
           label: bench-regression
           label-color: B60205
           label-description: "週次ベンチ（bench-schedule.yml）の REQ-1/NFR-1 退行・計測不能・判定不能検知（イシュー #285、#614）"
-          search-query: bench-regression
+          search-query: '"REQ-1/NFR-1" in:title'
           title: ${{ steps.bench_issue_body.outputs.title }}
           body-file: ${{ runner.temp }}/bench-issue-body.md
 
@@ -562,25 +562,25 @@ jobs:
           set -euo pipefail
 
           if [ "${REF_RESOLVED:-false}" != "true" ]; then
-            title_prefix="bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（参照コミット未解決）"
+            title_prefix="[層2/BLOCKED] bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（参照コミット未解決）"
             verdict="BLOCKED（直近の成功 run が見つからない、または現 SHA と同一のため参照コミットを解決できませんでした）"
             pair_status_num=2
           elif [ "${PAIR_OUTCOME}" != "success" ]; then
-            title_prefix="bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（pre 環境構築失敗）"
+            title_prefix="[層2/BLOCKED] bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（pre 環境構築失敗）"
             verdict="BLOCKED（参照コミットの checkout または pre バイナリのビルドが失敗し、bench-pair.sh 自体を実行できませんでした）"
             pair_status_num=2
           else
             case "${PAIR_STATUS}" in
               1)
-                title_prefix="bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）で退行を検知"
+                title_prefix="[層2/FAIL] bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）で退行を検知"
                 verdict="FAIL（交互ペア測定〔前月以降の直近成功 run 比〕で退行を検出）"
                 ;;
               3)
-                title_prefix="bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が判定不能（要再計測・INCONCLUSIVE）"
+                title_prefix="[層2/INCONCLUSIVE] bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が判定不能（要再計測・INCONCLUSIVE）"
                 verdict="INCONCLUSIVE（採用ペア数が最低ペア数を下回る等で確定できません）"
                 ;;
               *)
-                title_prefix="bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（計測不能）"
+                title_prefix="[層2/BLOCKED] bench-regression: REQ-1/NFR-1 月次二次判定（方式 2）が BLOCKED（計測不能）"
                 verdict="BLOCKED（bench-pair.sh 自体の計測不能。終了コード ${PAIR_STATUS}）"
                 ;;
             esac
@@ -637,7 +637,7 @@ jobs:
           label: bench-regression
           label-color: B60205
           label-description: "週次ベンチ（bench-schedule.yml）の REQ-1/NFR-1 退行・計測不能・判定不能検知（イシュー #285、#614）"
-          search-query: bench-regression
+          search-query: '"REQ-1/NFR-1" in:title'
           title: ${{ steps.issue_body.outputs.title }}
           body-file: ${{ runner.temp }}/bench-pair-issue-body.md
 
