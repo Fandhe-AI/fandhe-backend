@@ -2542,6 +2542,251 @@
     }
    ],
    "impl": "actix"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 362311.8,
+   "cpu_per_request_us": 5.51,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 346444.2
+    },
+    {
+     "connections": 128,
+     "rps": 349032.1
+    },
+    {
+     "connections": 256,
+     "rps": 362311.8
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "healthy",
+   "metric": "M1",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 100527.4,
+   "cpu_per_request_us": 19.28,
+   "ratio_vs_healthy_rps": null,
+   "cpu_ratio_healthy_over_reject": null,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": null,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 99370.5
+    },
+    {
+     "connections": 128,
+     "rps": 99781.2
+    },
+    {
+     "connections": 256,
+     "rps": 100527.4
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "gate_401",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 358180.1,
+   "cpu_per_request_us": 5.57,
+   "ratio_vs_healthy_rps": 0.989,
+   "cpu_ratio_healthy_over_reject": 0.99,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344642.7
+    },
+    {
+     "connections": 128,
+     "rps": 347698.8
+    },
+    {
+     "connections": 256,
+     "rps": 358180.1
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "gate_403",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 365733,
+   "cpu_per_request_us": 5.45,
+   "ratio_vs_healthy_rps": 1.009,
+   "cpu_ratio_healthy_over_reject": 1.011,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 347763.4
+    },
+    {
+     "connections": 128,
+     "rps": 353838.4
+    },
+    {
+     "connections": 256,
+     "rps": 365733
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "gate_429",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 358752.7,
+   "cpu_per_request_us": 5.54,
+   "ratio_vs_healthy_rps": 0.99,
+   "cpu_ratio_healthy_over_reject": 0.994,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344485.6
+    },
+    {
+     "connections": 128,
+     "rps": 348319.9
+    },
+    {
+     "connections": 256,
+     "rps": 358752.7
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "not_found_404",
+   "metric": "M5",
+   "lifetime": "keep_alive",
+   "connections": 256,
+   "rps": 361790.2,
+   "cpu_per_request_us": 5.52,
+   "ratio_vs_healthy_rps": 0.999,
+   "cpu_ratio_healthy_over_reject": 0.998,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "rps_growth",
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344459.3
+    },
+    {
+     "connections": 128,
+     "rps": 348765
+    },
+    {
+     "connections": 256,
+     "rps": 361790.2
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "payload_too_large_413",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 100118.1,
+   "cpu_per_request_us": 19.37,
+   "ratio_vs_healthy_rps": 0.996,
+   "cpu_ratio_healthy_over_reject": 0.995,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 99301.2
+    },
+    {
+     "connections": 128,
+     "rps": 99614.9
+    },
+    {
+     "connections": 256,
+     "rps": 100118.1
+    }
+   ],
+   "impl": "fandhe-reject-server"
+  },
+  {
+   "path": "malformed_400",
+   "metric": "M5",
+   "lifetime": "reconnect_each",
+   "connections": 256,
+   "rps": 99804.2,
+   "cpu_per_request_us": 19.37,
+   "ratio_vs_healthy_rps": 0.993,
+   "cpu_ratio_healthy_over_reject": 0.995,
+   "saturated": false,
+   "unsaturated_reasons": [
+    "loadgen_cpu"
+   ],
+   "denominator_saturated": false,
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 98845.7
+    },
+    {
+     "connections": 128,
+     "rps": 99514.2
+    },
+    {
+     "connections": 256,
+     "rps": 99804.2
+    }
+   ],
+   "impl": "fandhe-reject-server"
   }
  ],
  "perf": [

@@ -151,6 +151,7 @@ mod tests {
     //! axum-ref と同じ 4 エンドポイントの機能等価性を、AGENTS.md「アサーション網羅性」に
     //! 従いステータス・`Content-Type`・ボディの 3 点で検証する（比較条件の担保）。
     use super::*;
+    use actix_web::body::{BodySize, MessageBody};
     use actix_web::dev::ServiceResponse;
     use actix_web::http::StatusCode;
     use actix_web::http::header::CONTENT_TYPE;
@@ -187,6 +188,13 @@ mod tests {
             let actual = resp.headers().get(name).expect(name).to_str().unwrap();
             assert_eq!(actual, value, "{name}");
         }
+        // Content-Length は送出時に本文の既知サイズから付くため、プロセス内の応答では
+        // ヘッダ値でなく本文サイズ（`BodySize::Sized`）が実際の本文のバイト数と一致することで検証する
+        let expected_len = large_body().len() as u64;
+        assert!(matches!(
+            resp.response().body().size(),
+            BodySize::Sized(n) if n == expected_len
+        ));
         assert_response_body(resp, &large_body()).await;
     }
 

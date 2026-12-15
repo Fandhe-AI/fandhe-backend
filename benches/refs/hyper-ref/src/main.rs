@@ -271,6 +271,9 @@ mod tests {
         assert_eq!(st, 200);
         assert_eq!(b, large_body());
         assert_eq!(header(&h, "content-type"), Some("application/json"));
+        // Content-Length は実際の本文のバイト数と一致する
+        let expected_len = large_body().len().to_string();
+        assert_eq!(header(&h, "content-length"), Some(expected_len.as_str()));
         for (name, value) in LARGE_HEADERS {
             assert_eq!(header(&h, name), Some(value), "{name}");
         }

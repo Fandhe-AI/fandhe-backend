@@ -184,6 +184,12 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 | hyper | malformed_400 | reconnect_each | 256 | 85855 | 16.32 | 1.054 | いいえ | いいえ |
 | actix | not_found_404 | keep_alive | 256 | 351808 | 5.67 | 1.007 | いいえ | いいえ |
 | actix | malformed_400 | reconnect_each | 256 | 89494 | 18.09 | 0.932 | いいえ | いいえ |
+| fandhe-reject-server | gate_401 | keep_alive | 256 | 358180 | 5.57 | 0.989 | いいえ | いいえ |
+| fandhe-reject-server | gate_403 | keep_alive | 256 | 365733 | 5.45 | 1.009 | いいえ | いいえ |
+| fandhe-reject-server | gate_429 | keep_alive | 256 | 358753 | 5.54 | 0.990 | いいえ | いいえ |
+| fandhe-reject-server | not_found_404 | keep_alive | 256 | 361790 | 5.52 | 0.999 | いいえ | いいえ |
+| fandhe-reject-server | payload_too_large_413 | reconnect_each | 256 | 100118 | 19.37 | 0.996 | いいえ | いいえ |
+| fandhe-reject-server | malformed_400 | reconnect_each | 256 | 99804 | 19.37 | 0.993 | いいえ | いいえ |
 
 「飽和」が「いいえ」の行は参考値で、主張に使わない。
 
@@ -196,12 +202,17 @@ c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU
 | hyper | 200 / 2 B / (none) | 200 / 808f08106cc5 / 13 | あり | 404 | 400 |
 | actix | 200 / 2 B / text/plain; charset=utf-8 | 200 / 808f08106cc5 / 13 | あり | 404 | 400 |
 
+起動時（`serve`）に 4 実装の応答を比べ、不一致なら計測せず中止する。比べる項目は、`/bench/large` が status・Content-Type・Content-Length（本文のバイト数と一致）・本文の sha256 とバイト数・追加ヘッダの名前と値、`/health` が status・Content-Length・本文、404 と不正リクエストの status。`/health` の Content-Type とヘッダ集合は #1080 の比較条件で各実装の既定のままなので比べない（上表のとおり差がある）。
+
+今回の生データ（2 スライス x 4 実装、計 8 件の記録）を同じ検査（`check_parity`）で再検査し、全て一致した（`/bench/large` の本文 sha256・Content-Length 3478・ヘッダ名 13 個）。ただし今回の生データはヘッダの値を記録していない（起動時の検査に値の比較を足す前の計測）。値の比較は次回以降の計測から効き、今回の追加ヘッダの値の一致は 4 実装のテスト（`LARGE_HEADERS` の各値を検証）が担保する。
+
 ## 設定ダンプ（AC8）
 
 - fandhe: limits_golden=matched、build=bench-compare lto=fat cgu=1、version=0.6.1+dfbebca2c4e7
 - axum: limits_golden=not_applicable（参照実装は上流の既定設定のまま（#1080 の比較条件）。fandhe の golden は fandhe のみが対象）、build=bench-compare lto=fat cgu=1、version=axum 0.8.9
 - hyper: limits_golden=not_applicable（参照実装は上流の既定設定のまま（#1080 の比較条件）。fandhe の golden は fandhe のみが対象）、build=bench-compare lto=fat cgu=1、version=hyper 1.13.1
 - actix: limits_golden=not_applicable（参照実装は上流の既定設定のまま（#1080 の比較条件）。fandhe の golden は fandhe のみが対象）、build=bench-compare lto=fat cgu=1、version=actix-web 4.20.0
+- fandhe-reject-server: limits_golden=not_applicable（limits golden（#1087）が未導入）、build=release lto=fat cgu=1、version=0.6.1+dfbebca2c4e7
 
 fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975b38e5041d7a2d）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、golden テストの通過（既定値の固定）と core-bench の Server 構築が \`Server::new().handler(..)\` のみで設定 setter を呼ばないことの 2 点で matched とした。
 
@@ -213,15 +224,19 @@ fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 975
 
 ## 再現手順
 
-前提: `gcloud` の認証済みプロジェクト、`bench-net` / `bench-subnet`、Cloud NAT と Cloud Router（外部 IP なしの VM が apt・crates.io に出るため）、`BENCH_GCP_EXTERNAL_IP=none`。`BENCH_GCP_MAX_RUN_DURATION` は必ず短く（3h）。
+前提: `gcloud` の認証済みプロジェクト（`BENCH_GCP_PROJECT`・`BENCH_GCP_ZONE`）、`bench-net` / `bench-subnet`、Cloud NAT と Cloud Router（外部 IP なしの VM が apt・crates.io に出るため。`run.sh` は作らない）、`BENCH_GCP_EXTERNAL_IP=none`。`BENCH_GCP_MAX_RUN_DURATION` は必ず短く（3h）。以下の `run.sh` は `benches/infra/run.sh`。
 
-1. VM 作成: `BENCH_GCP_SERVER_MACHINE=c3-standard-8 BENCH_GCP_CLIENT_MACHINE=c4-standard-16 BENCH_GIT_REF=<push 済みの commit> benches/infra/run.sh create`、60〜90 秒待つ
-2. `run.sh prepare <run-id>`、続けて `run.sh detach <run-id> build -- bash benches/baseline-2host.sh build`
-3. 計測（長いので実装を 2 つずつのスライスに分ける。各 `measure` は前の `client.out` / `server.log` を消すため、終わるたびに回収する）:
-   `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`、続けて `--impls "hyper actix"`（`--install-oha` は初回のみ）
-4. M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`（約 38 分）、`run.sh get <run-id> baseline-m5.tar.gz <出力先>`
-5. 後片付け: VM、Cloud NAT、Cloud Router の順に削除し、`gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空（終了コード 0・標準エラー空）であることを確認する
-6. 手元で `baseline-2host.sh assemble --run-dir <dir> --out <json>`（スキーマ検証込み）、`render --input <json>`
+1. VM 作成: `BENCH_GCP_SERVER_MACHINE=c3-standard-8 BENCH_GCP_CLIENT_MACHINE=c4-standard-16 BENCH_GIT_REF=<push 済みの commit> benches/infra/run.sh create`。標準出力の `<run-id>` を控え、60〜90 秒待つ
+2. ビルド: `run.sh prepare <run-id>`、続けて `run.sh detach <run-id> build -- bash benches/baseline-2host.sh build`。`run.sh status <run-id> build` が終了（exit 0）になるまで待つ
+3. M1・M1'（長いので実装を 2 つずつのスライスに分ける。各 `measure` は回収先の前の `client.out` / `server.log` を消すため、終わるたびに次の手順 4 の回収をする）:
+   - スライス 1: `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`
+   - スライス 2: 同じ形で `--impls "hyper actix"`（`--install-oha` は初回のみ）
+4. 成果物の回収と配置（以後の `<dir>` は手元の作業ディレクトリ。リポジトリの外に置く。生データには VM のホームのパス・内部 IP・ホスト名が含まれるため、git に入れない・そのままコピーしない）:
+   - 各 `measure` の後、`benches/out/infra/<run-id>/` の `client.out` を `<dir>/client-<n>.out`、`server.log` を `<dir>/server-<n>.log` へ移す（`<n>` = 1, 2。同じ `n` の組が 1 スライス）。`env-manifest-server.json`・`env-manifest-client.json`（と `infra-config.json`）も `<dir>` へ置く
+   - `run.sh get <run-id> baseline-build/build.json <dir>/build.json`
+   - M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`（約 38 分、`status` で終了を確認）、`run.sh get <run-id> baseline-m5.tar.gz <dir>/baseline-m5.tar.gz`、`mkdir <dir>/m5 && tar -xzf <dir>/baseline-m5.tar.gz -C <dir>/m5 --strip-components=1`（`<dir>/m5/<実装>/` と `<dir>/m5/fandhe-reject-server/` ができる）
+5. VM の削除: `run.sh destroy <run-id>`、続けて `run.sh verify-clean <run-id>`（残存 0 件で exit 0）。Cloud NAT と Cloud Router を手動で作っていれば、その順に削除する。最後に `gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空（終了コード 0・標準エラー空）であることを確認する。計測が失敗・中断しても VM は `--max-run-duration` で自動削除されるが、確認は省かない
+6. 手元で結果 JSON を作る: `benches/baseline-2host.sh assemble --run-dir <dir> --out benches/reports/issue1091-baseline.json`（`.ext.json` も同じ場所に出る。スキーマ検証込み。実装間の応答の不一致・server META の欠落・ログの列不足・機密らしい文字列の混入は失敗する）、`benches/baseline-2host.sh render --input benches/reports/issue1091-baseline.json`（数値は JSON から生成し手で写さない）
 
 実時間の目安: ビルド 5 分、M1・M1' が 2 スライスで約 65 分、M5 約 38 分（VM 稼働は約 2 時間 10 分）。VM + ディスク + NAT の費用は 5 USD 未満の見込み。
 

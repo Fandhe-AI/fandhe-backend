@@ -264,10 +264,17 @@ mod tests {
         for (name, value) in LARGE_HEADERS {
             assert_eq!(response.headers().get(name).unwrap(), value, "{name}");
         }
+        let expected_len = large_body().len();
+        assert_eq!(
+            response.headers().get("content-length").unwrap(),
+            &expected_len.to_string(),
+            "content-length"
+        );
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
         assert_eq!(body.as_ref(), large_body().as_bytes());
+        assert_eq!(body.len(), expected_len);
     }
 
     #[tokio::test]

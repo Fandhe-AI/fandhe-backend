@@ -86,6 +86,18 @@ cmd_drive() {
     exec python3 -I "${PY}" drive --server-ip "${ip}" --oha "$(command -v oha)" ${args[@]+"${args[@]}"}
 }
 
+# M5 用のラッパー: 実装のバイナリを exec する。バイナリのパスは %q でシェル用にエスケープして埋め込む
+write_m5_wrapper() { # <ラッパーのパス> <バイナリのパス>
+    local wrap="$1" bin="$2"
+    {
+        printf '#!/usr/bin/env bash\n'
+        # shellcheck disable=SC2016 # ラッパー側で展開させるため単一引用符で書く
+        printf 'if [ "${1:-}" = "--print-limits" ]; then echo %s; exit 0; fi\n' "'{}'"
+        printf 'exec %q "$@"\n' "${bin}"
+    } >"${wrap}"
+    chmod +x "${wrap}"
+}
+
 cmd_m5() {
     load_cargo_env
     [ -r "${BUILD_DIR}/bins" ] || die_usage "先に build を実行する"
@@ -94,15 +106,12 @@ cmd_m5() {
     rm -rf "${out}" && mkdir -p "${out}/wrap"
     pkill -f 'baseline_2host.py serve' 2>/dev/null || true
     sleep 2
-    local kv name bin i=0
-    for kv in $(tr ',' ' ' <"${BUILD_DIR}/bins"); do
+    local kv name bin i=0 kvs=()
+    # 空白で分割しない（パスに空白があっても壊れない）。区切りは , のみ
+    IFS=',' read -r -a kvs <"${BUILD_DIR}/bins"
+    for kv in "${kvs[@]}"; do
         name="${kv%%=*}"; bin="${kv#*=}"
-        cat >"${out}/wrap/${name}" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = "--print-limits" ]; then echo '{}'; exit 0; fi
-exec ${bin} "\$@"
-EOF
-        chmod +x "${out}/wrap/${name}"
+        write_m5_wrapper "${out}/wrap/${name}" "${bin}"
         echo "[m5 ${name}]" >&2
         (cd "${REPO_ROOT}" && SKIP_BUILD=1 REJECT_SERVER_BIN="${out}/wrap/${name}" REJECT_LOAD_BIN="${load}" SERVER_CPUS="${server_cpus}" \
             LOADGEN_CPUS="${loadgen_cpus}" PATHS="not_found_404 malformed_400" RUNS="${M5_RUNS:-3}" DURATION_S="${M5_DURATION:-10}" WARMUP_S="${M5_WARMUP:-2}" \
@@ -145,6 +154,8 @@ cmd_render() {
     python3 -I "${PY}" render --input "$2"
 }
 
+# 直接実行のときだけ振り分ける（セルフテストは source して関数を呼ぶ）
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 case "${1:-}" in
     build) shift; cmd_build "$@" ;;
     serve) shift; cmd_serve "$@" ;;

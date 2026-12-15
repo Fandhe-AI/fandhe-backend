@@ -300,6 +300,39 @@
     "date": true,
     "content_type": "text/plain; charset=utf-8"
    }
+  },
+  {
+   "name": "fandhe-reject-server",
+   "kind": "fandhe",
+   "version": "0.6.1+dfbebca2c4e7",
+   "source": "benches/reject（本リポジトリ）",
+   "lockfile": {
+    "path": "benches/reject/Cargo.lock",
+    "sha256": "d112138a639691419356fe6607b0e8514742a780f1b2a943db03f0f7c2b0040d"
+   },
+   "build": {
+    "profile": "release",
+    "lto": "fat",
+    "codegen_units": 1,
+    "opt_level": "3",
+    "panic": "unwind",
+    "rustflags": "",
+    "target_triple": "x86_64-unknown-linux-gnu"
+   },
+   "features": [],
+   "limits": {
+    "max_body_bytes": 1048576,
+    "max_header_bytes": 16384,
+    "max_header_count": 100
+   },
+   "limits_golden": {
+    "status": "not_applicable",
+    "reason": "limits golden（#1087）が未導入"
+   },
+   "response_headers": {
+    "date": true,
+    "content_type": "(none)"
+   }
   }
  ],
  "cases": [
@@ -1660,9 +1693,9 @@
      "idle": 0.75
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -1819,9 +1852,9 @@
      "idle": 10.94
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": null,
@@ -1972,9 +2005,9 @@
      "idle": 0.65
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -2131,9 +2164,9 @@
      "idle": 8.91
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": null,
@@ -2284,9 +2317,9 @@
      "idle": 0.06
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -2440,9 +2473,9 @@
      "idle": 0.72
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -2596,9 +2629,9 @@
      "idle": 0.0
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -2752,9 +2785,9 @@
      "idle": 2.87
     },
     "raw": {
-     "path": "server-1.log",
-     "sha256": "3e1a8400ea2f670365dcd8ca97e78184d3b6d19c1e9e578e030bac459a9298d7",
-     "bytes": 642152
+     "path": "server-2.log",
+     "sha256": "ade02017a394a29f161c2bf33d636aae3a99fe18d2721b9047ef0ab36fbc9fc5",
+     "bytes": 635144
     }
    },
    "result": {
@@ -9553,6 +9586,1099 @@
      "path": "m5/actix/raw/malformed_400/run-256-1.json",
      "sha256": "bd3d0e2307211bd904a68f40f6e8b2084ed694e1eb54b744b00d01fec2925d85",
      "bytes": 589
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m1-health-keep-alive",
+   "target": "fandhe-reject-server",
+   "metric": "M1",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.75,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 3.8,
+      "threshold": 2,
+      "op": "lt",
+      "met": false,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 84.67,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "rps_growth",
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 346444.2,
+     "server_cpu_pct": 97.34,
+     "loadgen_cpu_pct": 79.92,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 349032.1,
+     "server_cpu_pct": 97.9,
+     "loadgen_cpu_pct": 81,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 362311.8,
+     "server_cpu_pct": 99.75,
+     "loadgen_cpu_pct": 84.67,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-64-1.json",
+     "sha256": "c2b99d6cc61b8f4cc90d8f7e6af0fd39ab53878623b77be5d221fcdbdd6779bc",
+     "bytes": 576
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-64-3.json",
+     "sha256": "1613086c01bd777e9ab9d3c53dcd1214bcbda60e07c00d1b96bbc30269d85f59",
+     "bytes": 577
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-64-2.json",
+     "sha256": "e12fe432b63b8cd2b768b7268d1858c4aa6cbc66c119ccba2e5d933831f9410e",
+     "bytes": 577
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-128-1.json",
+     "sha256": "df07106e3fd8110420385851f8be0d46e1a24370c3cb04a827af13163e80fd5e",
+     "bytes": 578
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-128-2.json",
+     "sha256": "04f5b1335094e407bb1479da0ae1b1ba23dc719309104ef3e92bc5edf06a80b2",
+     "bytes": 579
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-128-3.json",
+     "sha256": "ac405a9a1a55f857f592563db6d1baac2e3a08fc4bb3328db764e0028d8815d9",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-256-3.json",
+     "sha256": "1c2923137fd68a8038bf05d39361c1cfd2af8b8803f5d33b9193ef0b426b53e7",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-256-1.json",
+     "sha256": "9170220a6b5f7af1ccb5edc86fc29e9f93790945c1507eadcf06a0a8b44e937b",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.keep_alive/run-256-2.json",
+     "sha256": "a39efe9d014ad8f0e001f1a0bf007810929e2f01d9d026e2c6cfe54e83c5a176",
+     "bytes": 580
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m1-health-reconnect-each",
+   "target": "fandhe-reject-server",
+   "metric": "M1",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "reconnect_each"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 98.18,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 0.75,
+      "threshold": 2,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 98.61,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 99370.5,
+     "server_cpu_pct": 98.29,
+     "loadgen_cpu_pct": 97.85,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 99781.2,
+     "server_cpu_pct": 98.14,
+     "loadgen_cpu_pct": 98.42,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 100527.4,
+     "server_cpu_pct": 98.18,
+     "loadgen_cpu_pct": 98.61,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-64-2.json",
+     "sha256": "2068ff8d3cc7ca0bfcb52e176374a46a6eba2704c04a297276507e3ff1291607",
+     "bytes": 582
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-64-1.json",
+     "sha256": "568205a515ae87bc1505630404a082628dd4c4c80a9a23c8b1b0cf8772a6508c",
+     "bytes": 582
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-64-3.json",
+     "sha256": "7cec70001230db404f0c4a1570dcae568c851f1e54924a36757d519f055413ee",
+     "bytes": 582
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-128-1.json",
+     "sha256": "adca95ccb56fae7796254db7a05034319a56d438176d407524e23c1a04ecebd6",
+     "bytes": 583
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-128-3.json",
+     "sha256": "6dd70f262ddbe1eb0dfac1f68c3ddfed868388a83b1c21d3c49890f7f6ead68a",
+     "bytes": 583
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-128-2.json",
+     "sha256": "8c881d9375e364cbb246b57fd080ba0602b54e00e41239368ca92f894b4be896",
+     "bytes": 583
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-256-1.json",
+     "sha256": "4212ee3dd2e261a071030427d3f010200da128efde5f4e5d95f71c96ff5c97b0",
+     "bytes": 583
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-256-3.json",
+     "sha256": "ccf3875fb42fef8e63e8883cebe2ee483114e9d5fb9a67a9e5558e7f2f6d75d5",
+     "bytes": 587
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/healthy.reconnect_each/run-256-2.json",
+     "sha256": "cb05ea472b791eea671d62c174f8f7f1289a22f0f4c76607bea61ae05b993a0d",
+     "bytes": 587
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-gate-401",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.6,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 3.01,
+      "threshold": 2,
+      "op": "lt",
+      "met": false,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 84.47,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "rps_growth",
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344642.7,
+     "server_cpu_pct": 97.39,
+     "loadgen_cpu_pct": 80.25,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 347698.8,
+     "server_cpu_pct": 98.1,
+     "loadgen_cpu_pct": 81.07,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 358180.1,
+     "server_cpu_pct": 99.6,
+     "loadgen_cpu_pct": 84.47,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-64-3.json",
+     "sha256": "3e42f1c57dadb647d8a2f32e627cd2e899c76c5d88c346d47824690dc3332d8e",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-64-1.json",
+     "sha256": "f954c81489f6e3d3385e63fc0ddb46a190c47b40f38d5031aa4e6d669f0f9e81",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-64-2.json",
+     "sha256": "ec887c34097b6e25e9fe251ecc6f17585c3a7f79371fcb722de3a921f93cbe27",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-128-1.json",
+     "sha256": "5dda9857542a1637c43b3374f65977388553f94bd333185c9cad4ae558d24018",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-128-2.json",
+     "sha256": "9369b8670bd6fd9d13b91b251cd7fd59d1a482ef5776b24410076f17719b962f",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-128-3.json",
+     "sha256": "b32f055b0ca3a686fe3a7bc45d3c5ad5adfad037d6e37876195531881dfec8af",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-256-2.json",
+     "sha256": "04479dae274c6e44d739c74e81c56be04331fd72d41cb8e4f1b27605c8f0ad2e",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-256-3.json",
+     "sha256": "054cb2ba9373cc555e84daff7fe88b603f54dfa05875fcfa63803083c0546ff9",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_401/run-256-1.json",
+     "sha256": "aaf758ad78ce3a949d1452dc53b3e245b3fc399a50061bb67ce0da74d97a2e34",
+     "bytes": 581
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-gate-403",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.7,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 3.36,
+      "threshold": 2,
+      "op": "lt",
+      "met": false,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 84.84,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "rps_growth",
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 347763.4,
+     "server_cpu_pct": 96.6,
+     "loadgen_cpu_pct": 80.55,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 353838.4,
+     "server_cpu_pct": 97.95,
+     "loadgen_cpu_pct": 81.59,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 365733,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 84.84,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-64-2.json",
+     "sha256": "c65d7a1c440ba74e69d74d69688154f2c9914994bab1a6176a9f803bd5afa0e7",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-64-1.json",
+     "sha256": "08dc38e31df44de08e1be9491ea17b8d759f8b94e8b9978836024e12947bb78f",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-64-3.json",
+     "sha256": "735de4f8a813dfb8191f9f03fa8863fefdee3c387b76c6ded1b35b337c810731",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-128-3.json",
+     "sha256": "d3d7ec2dd27574a16737c092abac00a478d937bfb10e929ecf554799413af4e1",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-128-2.json",
+     "sha256": "87d5beef919156bdbb02f98ccdf3bf884d402a2e4c19ceb0a7459877cba769da",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-128-1.json",
+     "sha256": "913c093c4d49b629e758e3168c6af8499b8971ae3482491057fc6a8b21285dcf",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-256-1.json",
+     "sha256": "a8eb372f47a0d84684bf9c01890ef66f06146195573ded1617eadf4446908a5c",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-256-3.json",
+     "sha256": "c1f3b69207b45dcb2eea64f6e08f0211f7cef6571d69a0ab347c3524c3e73af0",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_403/run-256-2.json",
+     "sha256": "48599a05ae6498ecad904400eab66734e5b3c5586a27f8683ee26259c46c93b0",
+     "bytes": 581
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-gate-429",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.1,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 3,
+      "threshold": 2,
+      "op": "lt",
+      "met": false,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 84.52,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "rps_growth",
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344485.6,
+     "server_cpu_pct": 97.34,
+     "loadgen_cpu_pct": 80.27,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 348319.9,
+     "server_cpu_pct": 98.04,
+     "loadgen_cpu_pct": 81.62,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 358752.7,
+     "server_cpu_pct": 99.1,
+     "loadgen_cpu_pct": 84.52,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-64-3.json",
+     "sha256": "1c721e35915012431aa5dcd170abfe9c79f0dc77eea6aacc0bbdfa28ce7b17ef",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-64-1.json",
+     "sha256": "c4d0b5f83b3e25beeb6684772352649b9d3958a3796dae990373f183d9b32a05",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-64-2.json",
+     "sha256": "cfe5990e166f71c8a292649b6f9ecc9229958c66f1ce7d7acd9ade6a118524d5",
+     "bytes": 580
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-128-2.json",
+     "sha256": "a40defb2b225f372c94134029f7aeb04863351d51bef567b32fb633fe88875d0",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-128-3.json",
+     "sha256": "f3f52fae43d94a7c00352f9de153b41ec3605fbb025935b0c355e914c219a0dc",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-128-1.json",
+     "sha256": "c452fe2f329ac04a7a08ee7d1735ec87cfe5ffdb83bc94a3c9f474d437e400d2",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-256-3.json",
+     "sha256": "a97b78f203f2e52628c16a35ab3625b821cfd3edd31f8ce096c463ba1964e8b8",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-256-2.json",
+     "sha256": "b35adce6bd61348c94757c4d08ca888e2000dc32050d09e8caa4c7d53a356d7d",
+     "bytes": 581
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/gate_429/run-256-1.json",
+     "sha256": "f843be8c7ad83fcad681fbf0455bbec839c297ac7c25291da3bb0ada01778efb",
+     "bytes": 581
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-not-found-404",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "keep_alive"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 99.7,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 3.73,
+      "threshold": 2,
+      "op": "lt",
+      "met": false,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 84.39,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "rps_growth",
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 344459.3,
+     "server_cpu_pct": 97.14,
+     "loadgen_cpu_pct": 79.85,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 348765,
+     "server_cpu_pct": 97.99,
+     "loadgen_cpu_pct": 80.8,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 361790.2,
+     "server_cpu_pct": 99.7,
+     "loadgen_cpu_pct": 84.39,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-64-3.json",
+     "sha256": "d5839e07170ba7efc2bc1af253d62e02cba9d3136d4cc044b337fab2e8a22852",
+     "bytes": 586
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-64-1.json",
+     "sha256": "f344bf627eb70c64b15a502a4c2d8c457ceb77b58dfa035885154098b5441386",
+     "bytes": 585
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-64-2.json",
+     "sha256": "5777d8e310088d3e0210cf7ffc963c0825bc9c14ca78615b87e8ae379f1303dd",
+     "bytes": 585
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-128-3.json",
+     "sha256": "889d15f7daab23b803a8ca16e947d4b4db6c2ce890a7636be626c03516ac3a2f",
+     "bytes": 588
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-128-2.json",
+     "sha256": "1f520f1b27d514a47a4d36746102e8c2a1196d8e9ecc039df19c310d5fe42815",
+     "bytes": 588
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-128-1.json",
+     "sha256": "e5b436bc92e8800dbbffdad1700031590d683834fb69c815cc672ead7a72f7b4",
+     "bytes": 588
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-256-1.json",
+     "sha256": "ddb013d5541c13c1c40b347c6c5c488fa9c93644bf0c38e6f41da08a0e463e3a",
+     "bytes": 588
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-256-2.json",
+     "sha256": "a54fbcce503ecc7b8a764f7e241d38ccbb7d74a737755dba253b1452f70d7140",
+     "bytes": 588
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/not_found_404/run-256-3.json",
+     "sha256": "e614b8bb51cd8eaf607c852b62c050990f26470eb49669d3b733433e2c8d7fe5",
+     "bytes": 588
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-payload-too-large-413",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "reconnect_each"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 98.38,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 0.51,
+      "threshold": 2,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 98.59,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 99301.2,
+     "server_cpu_pct": 98.23,
+     "loadgen_cpu_pct": 98.02,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 99614.9,
+     "server_cpu_pct": 98.23,
+     "loadgen_cpu_pct": 98.37,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 100118.1,
+     "server_cpu_pct": 98.38,
+     "loadgen_cpu_pct": 98.59,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-64-2.json",
+     "sha256": "eb03a2fd5469dd555056b4444790df1c6beaf59ab8cfa9af7c784014e6dd5b77",
+     "bytes": 598
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-64-1.json",
+     "sha256": "8c10909e57ceaa3ee726eacd870d7c28bfaa49ae39cd9ffcae5e01974c15c382",
+     "bytes": 598
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-64-3.json",
+     "sha256": "1f984fcf00e1c2ab2801cce8a71fe74c611f36827428b7d0747fe034dd89dc40",
+     "bytes": 598
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-128-1.json",
+     "sha256": "a9fac13071d80e13dc0fe8c67aed925ce085a6cd85000476a0138606211c776a",
+     "bytes": 599
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-128-3.json",
+     "sha256": "566511825d3b6e59cc0d8970a659707239ccb506062d24feb99b52cf54cab84c",
+     "bytes": 601
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-128-2.json",
+     "sha256": "9c091ba583291bf45c4273f6eea36c87d180c66b7338bea7fe749f2f13604d48",
+     "bytes": 600
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-256-3.json",
+     "sha256": "de85addd85d1cce9f3b5a36bb1d29a0a7f2e2dbf845a79e80a716815114236b6",
+     "bytes": 601
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-256-2.json",
+     "sha256": "1485ace416add75aaee6d40dfbef1152d75a852287f919a52cf7f187d60d382d",
+     "bytes": 605
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/payload_too_large_413/run-256-1.json",
+     "sha256": "e965cf62ab38734459c6c81f6fcebf26a2ada3923faa4031badad23196357a76",
+     "bytes": 605
+    }
+   ]
+  },
+  {
+   "id": "fandhe-reject-server-m5-malformed-400",
+   "target": "fandhe-reject-server",
+   "metric": "M5",
+   "axes": {
+    "response_size": "plaintext_small",
+    "connection_lifetime": "reconnect_each"
+   },
+   "load": {
+    "model": "closed",
+    "connections": 256,
+    "pipeline_depth": 1,
+    "duration_s": 10,
+    "warmup_s": 2,
+    "runs": 3
+   },
+   "saturation": {
+    "status": "unsaturated",
+    "conditions": {
+     "server_cpu": {
+      "value": 98.28,
+      "threshold": 95,
+      "op": "ge",
+      "met": true
+     },
+     "rps_growth": {
+      "value": 0.29,
+      "threshold": 2,
+      "op": "lt",
+      "met": true,
+      "compared_with_connections": 128
+     },
+     "loadgen_cpu": {
+      "value": 98.53,
+      "threshold": 70,
+      "op": "lt",
+      "met": false
+     },
+     "errors": {
+      "value": 0,
+      "threshold": 0,
+      "op": "eq",
+      "met": true,
+      "non_2xx": 0,
+      "conn_errors": 0
+     }
+    },
+    "unsaturated_reasons": [
+     "loadgen_cpu"
+    ]
+   },
+   "sweep": [
+    {
+     "connections": 64,
+     "rps": 98845.7,
+     "server_cpu_pct": 98.27,
+     "loadgen_cpu_pct": 97.85,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 128,
+     "rps": 99514.2,
+     "server_cpu_pct": 98.23,
+     "loadgen_cpu_pct": 98.39,
+     "non_2xx": 0,
+     "conn_errors": 0
+    },
+    {
+     "connections": 256,
+     "rps": 99804.2,
+     "server_cpu_pct": 98.28,
+     "loadgen_cpu_pct": 98.53,
+     "non_2xx": 0,
+     "conn_errors": 0
+    }
+   ],
+   "latency": {
+    "unavailable": {
+     "reason": "M5 は RPS と CPU/req が対象で、HDR 遅延は採取しない"
+    }
+   },
+   "perf_stat": {
+    "unavailable": {
+     "reason": "perf stat は本ハーネスの対象外（2 台構成の本計測で採取する）"
+    }
+   },
+   "result": null,
+   "raw": [
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-64-1.json",
+     "sha256": "328bd0ce1adb4fd520fe4340e45f483184fd87d827a1171cce2d6e358d3297b7",
+     "bytes": 592
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-64-2.json",
+     "sha256": "2d9e0ab39de90538292704ca61caaff874268d3e9d940d216c864e2c2c56b59b",
+     "bytes": 592
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-64-3.json",
+     "sha256": "95f3c78eec5614bc4d8ade9bcfc1eda797ac91409a9891c70143f25ac2dcd012",
+     "bytes": 592
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-128-1.json",
+     "sha256": "fb93eb6fbc75b35e99fdeca97d370fed91f0cf96e7219c74c532d75fcbd5cc2c",
+     "bytes": 593
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-128-2.json",
+     "sha256": "760462b1fb323447fc55e41100c0af2e999268edcff58fa0fb7d231dac75338f",
+     "bytes": 593
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-128-3.json",
+     "sha256": "a089bdb63a731499aacc3674f62521d3b930ffbd94027c550506cf96ccc81945",
+     "bytes": 593
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-256-1.json",
+     "sha256": "a91f4928e84d0cdc39d2a766a7986fa113263afcb572dd403fd35fe7db325a7e",
+     "bytes": 593
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-256-2.json",
+     "sha256": "04830e16eaec6c9afbf71fdf3c691664f94ebab806817929e80978345bd36830",
+     "bytes": 593
+    },
+    {
+     "path": "m5/fandhe-reject-server/raw/malformed_400/run-256-3.json",
+     "sha256": "1d0336ae06c28e038fcc69ceb804cec134320d4aa517463def81d6d25076b8d4",
+     "bytes": 593
     }
    ]
   }

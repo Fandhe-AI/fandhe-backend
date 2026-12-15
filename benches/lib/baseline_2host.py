@@ -180,13 +180,68 @@ def probe_impl(ip, port):
         if r is None:
             return None
         st, h, b = r
-        return {"status": st, "headers": sorted(k for k in h if k != "date"), "has_date": "date" in h,
+        return {"status": st, "headers": sorted(k for k in h if k != "date"), "header_values": {k: h[k] for k in sorted(h) if k != "date"},
+                "has_date": "date" in h,
                 "content_type": h.get("content-type", "(none)"), "content_length": h.get("content-length"),
                 "body_sha256": hashlib.sha256(b).hexdigest(), "body_bytes": len(b)}
     bad = http_probe(ip, port, b"GET /health HTTP/1.1\r\nHost: bench\r\nNoColonHeader\r\nConnection: close\r\n\r\n")
     nf = http_probe(ip, port, b"GET /not-found HTTP/1.1\r\nHost: bench\r\nConnection: close\r\n\r\n")
     return {"small": get("/health"), "large": get("/bench/large"),
             "not_found_status": nf[0] if nf else None, "malformed_status": bad[0] if bad else None}
+
+
+def check_parity(parity):
+    """実装間の応答の同等性を検査し、不一致なら Fail（先頭の実装を基準にする）。
+
+    - `/bench/large`: status・Content-Type・Content-Length・本文（sha256・バイト数）・追加ヘッダの名前と値（記録があるとき）の全てが一致すること
+    - `/health`: status・Content-Length・本文のみ。Content-Type とヘッダ集合は #1080 の比較条件で各実装の既定のままなので比べない
+    - 404・不正リクエストのステータスも一致すること
+    """
+    if not parity:
+        raise Fail("応答の同等性を検査する実装が無い")
+    for n, p in parity.items():
+        if not p or not p.get("small") or not p.get("large"):
+            raise Fail("%s の応答を取得できない（/health・/bench/large）" % n)
+        lg = p["large"]
+        if lg.get("content_length") != str(lg.get("body_bytes")):
+            raise Fail("%s の /bench/large の Content-Length（%s）が本文のバイト数（%s）と違う" % (n, lg.get("content_length"), lg.get("body_bytes")))
+    names = list(parity)
+    ref_n = names[0]
+    ref = parity[ref_n]
+    checks = (("small", ("status", "content_length", "body_sha256", "body_bytes")),
+              ("large", ("status", "content_type", "content_length", "body_sha256", "body_bytes", "headers", "header_values")))
+    for n in names[1:]:
+        cur = parity[n]
+        diffs = []
+        for size, keys in checks:
+            for k in keys:
+                if ref[size].get(k) != cur[size].get(k):
+                    diffs.append("%s.%s" % (size, k))
+        for k in ("not_found_status", "malformed_status"):
+            if ref.get(k) != cur.get(k):
+                diffs.append(k)
+        if diffs:
+            raise Fail("%s の応答が %s と一致しない: %s" % (n, ref_n, ", ".join(diffs)))
+
+
+def stale_serve_pid(text, proc_root=None):
+    """pidfile の内容から、前回の serve を止めてよい PID を返す。安全に特定できなければ None。
+
+    1 以下（0 は自分のプロセスグループ、負数は別のグループ）・自分自身・cmdline が serve でないものは対象にしない。
+    """
+    root = PROC if proc_root is None else proc_root
+    if not re.fullmatch(r"[0-9]{1,9}", text.strip()):
+        return None
+    pid = int(text.strip())
+    if pid <= 1 or pid == os.getpid():
+        return None
+    try:
+        argv = Path(root, str(pid), "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    if not any(a.endswith(b"baseline_2host.py") for a in argv) or b"serve" not in argv:
+        return None
+    return pid
 
 
 def lock_version(lock_path, name, via=None):
@@ -260,9 +315,11 @@ def cmd_serve(a):
     pidfile = Path(a.pidfile)
     if pidfile.exists():
         try:
-            old = int(pidfile.read_text().strip())
-            os.killpg(old, signal.SIGTERM)
-            time.sleep(2)
+            old = stale_serve_pid(pidfile.read_text())
+            # serve は setpgrp() で自分がグループの先頭になる。先頭でなければ別のグループなので送らない
+            if old is not None and os.getpgid(old) == old:
+                os.killpg(old, signal.SIGTERM)
+                time.sleep(2)
         except (ValueError, ProcessLookupError, PermissionError, OSError):
             pass
     os.setpgrp()
@@ -294,6 +351,7 @@ def cmd_serve(a):
             else:
                 raise Fail("%s が起動しない" % n)
         parity = {n: probe_impl(a.bind, ports[n]) for n in names}
+        check_parity(parity)
         meta = {"kind": "server", "nproc": nproc, "machine_type": machine_type(), "cpus": a.cpus, "impls": names, "port_base": a.port_base,
                 "parity": parity, "clock_offset_s": clock_offset(), "started_at": now_utc(),
                 "lscpu_topology": a.topology or None}
@@ -638,10 +696,20 @@ def parse_log(path):
         try:
             if kind == "CPU":
                 p = body.split()
-                out[kind].append((int(p[0]), p[1]) + tuple(int(x) for x in p[2:10]))
+                if len(p) != 10 or not re.fullmatch(r"cpu[0-9]*", p[1]):
+                    raise ValueError("列が 10 でない、または CPU 名が不正: %r" % body[:60])
+                vals = tuple(int(x) for x in p[2:10])
+                if min(vals) < 0:
+                    raise ValueError("負の値がある: %r" % body[:60])
+                out[kind].append((int(p[0]), p[1]) + vals)
             elif kind == "PROC":
                 p = body.split()
-                out[kind].append((int(p[0]), p[1], int(p[2]), int(p[3]), int(p[4])))
+                if len(p) != 5:
+                    raise ValueError("列が 5 でない: %r" % body[:60])
+                vals = (int(p[2]), int(p[3]), int(p[4]))
+                if min(vals) < 0:
+                    raise ValueError("負の値がある: %r" % body[:60])
+                out[kind].append((int(p[0]), p[1]) + vals)
             else:
                 out[kind].append(lgc.loads(body))
         except (ValueError, IndexError) as e:
@@ -753,9 +821,25 @@ def impl_targets(smeta, bmeta, commit):
     return out
 
 
+REJECT_TARGET = "fandhe-reject-server"
+
+
+def m5_targets(run_dir):
+    """専用 reject-server の target 定義。M5 の result.json 自身の targets 先頭を、結果 JSON 内で一意な名前に付け替える。"""
+    rp = Path(run_dir) / "m5" / REJECT_TARGET / "result.json"
+    if not rp.is_file():
+        return []
+    doc = lgc.loads(rp.read_text(encoding="utf-8"))
+    if not doc.get("targets"):
+        raise Fail("%s の result.json に targets が無い" % REJECT_TARGET)
+    t = json.loads(json.dumps(doc["targets"][0]))
+    t["name"] = REJECT_TARGET
+    return [t]
+
+
 def m5_cases(run_dir, impls, raw_prefix):
     cases, rows = [], []
-    for n in impls:
+    for n in list(impls) + [REJECT_TARGET]:
         d = Path(run_dir) / "m5" / n
         rp = d / "result.json"
         if not rp.is_file():
@@ -776,6 +860,31 @@ def m5_cases(run_dir, impls, raw_prefix):
     return cases, rows
 
 
+def slice_server_raw(runs, srv_raw_of):
+    """評価点の計測が走ったスライスのサーバログの raw 参照を返す（別スライスのログを根拠にしない）。"""
+    slices = {r.get("_slice") for r in runs}
+    if len(slices) != 1 or next(iter(slices)) not in srv_raw_of:
+        raise Fail("評価点の計測が単一のスライスに対応しない（スライス: %s）" % sorted(str(s) for s in slices))
+    return dict(srv_raw_of[next(iter(slices))])
+
+
+def write_atomic(path, text):
+    """親ディレクトリを作り、同じディレクトリ内の一時ファイル経由で置き換える（別ファイルシステムでも rename が失敗しない）。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".bl-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def assemble(run_dir, out, ext_out, thr):
     d = Path(run_dir)
     slices = sorted(d.glob("client-*.out"))
@@ -784,24 +893,33 @@ def assemble(run_dir, out, ext_out, thr):
     cm = {"META": [], "POINT": [], "PERF": [], "REF": []}
     sm = {"META": [], "CPU": [], "PROC": [], "PERF": []}
     raw = []
+    srv_raw_of = {}
     for cp in slices:
         k = cp.stem.split("-", 1)[1]
         sp = d / ("server-%s.log" % k)
         if not sp.is_file():
             raise Fail("server-%s.log が無い" % k)
         c, s = parse_log(cp), parse_log(sp)
+        for pt in c["POINT"]:
+            if isinstance(pt, dict):
+                pt["_slice"] = k
         for key in cm:
             cm[key] += c[key]
         for key in sm:
             sm[key] += s[key]
         for f in (cp, sp):
             raw.append({"path": f.name, "sha256": lgc.sha256_of(f), "bytes": f.stat().st_size})
+        srv_raw_of[k] = raw[-1]
     cmetas = [m for m in cm["META"] if m.get("kind") == "client"]
     done = [m for m in cm["META"] if m.get("kind") == "client_done"]
     smetas = [m for m in sm["META"] if m.get("kind") == "server"]
     if not cmetas or len(done) != len(cmetas):
         raise Fail("client META と client_done の数が合わない（未完了のスライスがある）")
+    if not smetas:
+        raise Fail("server META が無い（server-<n>.log に BL-META の server 行が無い）")
     cmeta, smeta = cmetas[0], smetas[0]
+    # 実装間の応答の一致を、全スライス通して検査する（スライスが違っても同じ実装は同じ応答でなければならない）
+    check_parity({"%s@%d" % (n, i): p for i, m in enumerate(smetas) for n, p in m["parity"].items()})
     if len({m["commit"] for m in cmetas}) != 1:
         raise Fail("スライス間で commit が違う")
     pinned = ["cpu%d" % c for c in parse_cpus(smeta["cpus"])]
@@ -847,7 +965,7 @@ def assemble(run_dir, out, ext_out, thr):
                     result = {"rps": r2(P["rps"]), "cpu_per_request_us": r2(P["cpu_us"])}
                 tag = "%s-%s-%s" % (impl, size, lf)
                 pf = perf_by.get(tag)
-                srv_raw = next(r for r in raw if r["path"].startswith("server-"))
+                srv_raw = slice_server_raw(grp[P["connections"]], srv_raw_of)
                 if P["breakdown"]:
                     pstat = {"counters": {}, "cpu_breakdown_pct": {k: r2(v) for k, v in P["breakdown"].items()}, "raw": dict(srv_raw)}
                 else:
@@ -910,7 +1028,7 @@ def assemble(run_dir, out, ext_out, thr):
                              "runs": runs, "open_connections": args["open_connections"], "open_runs": args["open_runs"], "topology": "two_host",
                              "server_cpus": smeta["cpus"], "thr_server_cpu_pct": thr["server_cpu"], "thr_rps_growth_pct": thr["rps_growth"],
                              "thr_loadgen_cpu_pct": thr["loadgen_cpu"]}},
-        "environment": env, "targets": impl_targets(smeta, bmeta, commit), "cases": cases,
+        "environment": env, "targets": impl_targets(smeta, bmeta, commit) + m5_targets(d), "cases": cases,
     }
     if (d / "raw_archive.json").is_file():
         doc["run"]["raw_archive"] = lgc.loads((d / "raw_archive.json").read_text(encoding="utf-8"))
@@ -920,18 +1038,8 @@ def assemble(run_dir, out, ext_out, thr):
     for pat in LEAK:
         if pat.search(text):
             raise Fail("出力に機密らしい文字列が混入している（%s）。出力しない" % pat.pattern[:30])
-    outp = Path(out)
-    outp.parent.mkdir(parents=True, exist_ok=True)
-    pure = json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=str(outp.parent), prefix=".bl-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(pure)
-    os.replace(tmp, outp)
-    ext_path = Path(ext_out)
-    fd, tmp = tempfile.mkstemp(dir=str(outp.parent), prefix=".bl-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(side, ensure_ascii=False, indent=1) + "\n")
-    os.replace(tmp, ext_path)
+    write_atomic(out, json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
+    write_atomic(ext_out, json.dumps(side, ensure_ascii=False, indent=1) + "\n")
 
 
 # --- render ---------------------------------------------------------------------------------
@@ -947,7 +1055,7 @@ def render(doc, side):
          "> 数値は結果 JSON（`.json` が正本、補助は `.ext.json`）から `baseline-2host.sh render` で生成した。同日・同 VM 組の相対比較としてだけ読む。", ""]
     cases = {c["id"]: c for c in doc["cases"]}
     m1 = [c for c in doc["cases"] if c["metric"] == "M1" and c["id"].startswith("m1-")]
-    impls = [t["name"] for t in doc["targets"]]
+    impls = [t["name"] for t in doc["targets"] if t["name"] in side["parity"]]
     L += ["## M1 飽和時の処理能力", "",
           "飽和 4 条件（サーバ固定 CPU の最小コア busy >= %s%%、RPS の伸び < %s%%、生成機 CPU < %s%%、エラー 0）を満たした点だけ数値を載せる。未飽和は理由を示す。" % (
               fmt(doc["harness"]["args"]["thr_server_cpu_pct"]), fmt(doc["harness"]["args"]["thr_rps_growth_pct"]), fmt(doc["harness"]["args"]["thr_loadgen_cpu_pct"])), "",
