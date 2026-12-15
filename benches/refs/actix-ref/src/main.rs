@@ -198,6 +198,41 @@ mod tests {
         assert_response_body(resp, &large_body()).await;
     }
 
+    /// 実際に bind したサーバへ生ソケットで GET し、応答ヘッダの `Content-Length` が本文のバイト数と一致することを確かめる。
+    /// プロセス内の `test::call_service` は送出前なので `Content-Length` ヘッダを持たない。
+    #[actix_web::test]
+    async fn large_content_length_header_matches_body_on_the_wire() {
+        use std::io::{Read, Write};
+        let server = HttpServer::new(|| App::new().configure(configure))
+            .workers(1)
+            .bind(("127.0.0.1", 0))
+            .expect("bind");
+        let addr = server.addrs()[0];
+        let server = server.run();
+        let handle = server.handle();
+        actix_web::rt::spawn(server);
+        let raw = actix_web::rt::task::spawn_blocking(move || {
+            let mut s = std::net::TcpStream::connect(addr).expect("connect");
+            s.write_all(b"GET /bench/large HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                .expect("write");
+            let mut buf = Vec::new();
+            s.read_to_end(&mut buf).expect("read");
+            buf
+        })
+        .await
+        .expect("join");
+        handle.stop(true).await;
+        let text = String::from_utf8(raw).expect("utf-8 response");
+        let (head, body) = text.split_once("\r\n\r\n").expect("head/body");
+        let content_length = head
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .map(|(_, v)| v.trim().to_string());
+        assert_eq!(content_length, Some(body.len().to_string()));
+        assert_eq!(body, large_body());
+    }
+
     async fn assert_response_body(resp: ServiceResponse, body: &str) {
         assert_eq!(
             resp.headers().get(CONTENT_TYPE).unwrap(),
