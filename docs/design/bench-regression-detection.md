@@ -243,7 +243,7 @@ BLOCKED は再試行しない。層 3 が BLOCKED のとき、層 2 の結果で
 ### 12.5 他の引き渡し事項の処理
 
 - 抑止キー: 層 3・4 は `scripts/bench-alarm-issue.sh`（タイトル `[層N/判定] 指標` の完全一致、ラベルは `bench-regression` を共通）。
-  検索失敗は起票せず異常終了する。メンション・assignee・外部通知は付けず、タイトルか本文に IP（公開・内部、IPv4・IPv6）・VM 名・内部 DNS 名・ホームのパス・メールがあれば送らない。
+  検索失敗は起票せず異常終了する。メンション・assignee・外部通知は付けず、タイトルか本文に IP（公開・内部、IPv4・IPv6〔省略表記を含む〕）・VM 名・内部 DNS 名・ホームのパス・メールがあれば送らない。
   層 2 は既存の `idempotent-issue` をそのまま使い、タイトルに `[層2/<判定>]` を付け、検索条件を「タイトルに `REQ-1/NFR-1` を含む open issue」へ絞った
   （層 3 の open issue が層 2 の警報を隠さないため）。層 2 内の判定別の抑止は従来どおりできない（既知の限界）。
 - 命令数（iai-callgrind）: 導入しない。`deterministic-microbench.md` 2.3 節の理由（新しい外部依存、valgrind と runner の版の一致、前例なし）が
