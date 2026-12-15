@@ -137,6 +137,12 @@ cmd_run() {
     fi
     bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/baseline-build/judge/build-ref.json"' >"${ref}.tmp"
     [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${ref}.tmp")" = "${want}" ] || die_usage "ビルドの commit が要求（${want}）と一致しない"
+    # 続き（--resume）では、回収済みのスイープ・セッションを測ったビルド（プロファイル・全バイナリのハッシュ・commit）と現在のビルドが
+    # 同一であることを確かめる。別構成で作り直されていれば、旧構成の生ログと混ぜず、新しい --out-dir でスイープから測り直す
+    if [ -e "${ref}" ] && ! cmp -s "${ref}" "${ref}.tmp"; then
+        rm -f "${ref}.tmp"
+        die_usage "run: 回収済みのログを測ったビルドの来歴（build-ref.json）と現在のビルドが一致しない。新しい --out-dir でスイープから測り直す"
+    fi
     mv "${ref}.tmp" "${ref}"
     # 回収済みの判定は client・server の両ログがそろい、client が完了 META を持つものだけ（途中で切れた組はやり直す）
     slice_done() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
