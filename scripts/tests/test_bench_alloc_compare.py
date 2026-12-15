@@ -130,6 +130,37 @@ class Summarize(unittest.TestCase):
             rounds, cells, meta = ac.collect(d)
             self.assertEqual(cells[("glibc", "small", "ka", 256)][1]["p99_us"], 700)
 
+    def _add_conns512(self, d, n, rps):
+        p = Path(d) / ("client-%d.out" % n)
+        out = []
+        for ln in p.read_text().splitlines():
+            out.append(ln)
+            if ln.startswith("BL-POINT "):
+                o = json.loads(ln[len("BL-POINT "):])
+                out.append("BL-POINT " + json.dumps(dict(o, conns=512, rps=rps)))
+        p.write_text("\n".join(out) + "\n")
+
+    def test_rps_growth_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2, 3):
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
+                self._add_conns512(d, n, 1010.0)  # 256 -> 512 で +1%（飽和）
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            self.assertEqual(res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]["n"], 3)
+            self.assertFalse(res["mimalloc|small|ka|256"]["growth_unverified"])
+            # 512 側は次の接続数が無いので未検証
+            self.assertTrue(res["mimalloc|small|ka|512"]["growth_unverified"])
+        with tempfile.TemporaryDirectory() as d:
+            for n in (1, 2, 3):
+                write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
+                self._add_conns512(d, n, 1100.0)  # +10% は未飽和
+            rounds, cells, meta = ac.collect(d)
+            res = ac.summarize(rounds, cells)
+            mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
+            self.assertEqual(mi["n"], 0)
+            self.assertIn("RPS 伸び", mi["excluded"][0])
+
     def test_incomplete_round_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             write_round(d, 1, {"glibc": 200, "glibcaa": 200, "mimalloc": 200, "jemalloc": 200})

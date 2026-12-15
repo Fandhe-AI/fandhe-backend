@@ -85,6 +85,20 @@ def med(vals):
     return statistics.median(vals) if vals else None
 
 
+def growth_reason(cells, key, n):
+    """次の接続数への RPS の伸びが閾値以上なら理由を返す。次の接続数が無い（検証不能）なら "未検証"、通れば None。"""
+    arm, size, life, conns = key
+    higher = sorted(c for (a, sz, lf, c) in cells if (a, sz, lf) == (arm, size, life) and c > conns)
+    if not higher:
+        return "未検証"
+    nxt = cells[(arm, size, life, higher[0])].get(n)
+    cur = cells[key].get(n)
+    if not nxt or not cur or not cur["rps"]:
+        return "未検証"
+    g = 100.0 * (nxt["rps"] - cur["rps"]) / cur["rps"]
+    return "RPS 伸び %.1f%%（閾値 %.0f%%）" % (g, b.THR["rps_growth"]) if g >= b.THR["rps_growth"] else None
+
+
 def summarize(rounds, cells):
     out = {}
     for (arm, size, life, conns), per in sorted(cells.items()):
@@ -102,6 +116,7 @@ def summarize(rounds, cells):
                "errors": sum(a["non_2xx"] + a["conn_errors"] for a in per.values())}
         d = {}
         excluded = {}
+        unverified = False
         for metric, key, lower_better in (("cpu_us", "cpu_us", True), ("rps", "rps", False), ("p99_us", "p99", True), ("rss_kb", "rss_kb", True)):
             ratios = []
             for n, a in per.items():
@@ -110,6 +125,12 @@ def summarize(rounds, cells):
                     continue
                 # 対照・比較腕のどちらかのラウンドが飽和条件を満たさなければ、そのペアは比率に入れない
                 bad = invalid_reason(a) or invalid_reason(c)
+                if not bad:
+                    gr = [growth_reason(cells, (arm, size, life, conns), n), growth_reason(cells, (CONTROL, size, life, conns), n)]
+                    # 検証不能（次の接続数が無い）は除外せず、行に「未検証」を残す。伸びが閾値以上なら飽和していないので除外する
+                    bad = next((g for g in gr if g and g != "未検証"), None)
+                    if not bad and "未検証" in gr:
+                        unverified = True
                 if bad:
                     excluded.setdefault(metric, []).append("ラウンド%d: %s" % (n, bad))
                     continue
@@ -125,6 +146,7 @@ def summarize(rounds, cells):
                              "same_sign": max(sum(1 for r in ratios if r > 0), sum(1 for r in ratios if r < 0)), "n": len(ratios),
                              "rounds_total": len(per), "excluded": excluded.get(metric, [])}
         row["vs_control"] = d
+        row["growth_unverified"] = unverified
         out["%s|%s|%s|%d" % (arm, size, life, conns)] = row
     return out
 
@@ -156,8 +178,8 @@ def fp(v):
 
 def render(rounds, res, meta, conns_main):
     # M1 の飽和 4 条件のうち「次の接続数への RPS の伸び < 3%」は接続数の掃引が要る。単一点なら検証できず、判定は参考にとどめる
-    single = len({int(k.split("|")[3]) for k in res}) < 2
-    no_growth = "（RPS 伸びは単一点のため未検証）" if single else ""
+    single = any(r["growth_unverified"] for r in res.values())
+    no_growth = "（RPS 伸び未検証）"
     L = ["## 結果（%d ラウンド、腕の並びはラウンドごとに入れ替え）" % len(rounds), ""]
     sm, cm = meta["server"], meta["client"]
     L.append("- サーバ %s・固定 CPU %s、負荷生成 %s、oha %s。各点は %ss x %s 回の中央値、点ごとに先頭 %ss の暖機" % (
@@ -177,10 +199,10 @@ def render(rounds, res, meta, conns_main):
             fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
             f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
-            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or ("有効" + no_growth)) + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
+            ss, f(r["server_cpu_min_core"], 1), f(r["loadgen_cpu"], 1), r["errors"], (invalid_reason(r) or ("有効" + (no_growth if r["growth_unverified"] else ""))) + ("（反復除外 %d/%d）" % (r["runs_excluded"], r["runs_total"]) if r["runs_excluded"] else "")))
     L.append("")
     if single:
-        L.append("**接続数が 1 点のため、飽和条件のうち「次の接続数への RPS の伸び < 3%」を検証できない。判定はすべて参考（M1 の飽和の確認は最小コア busy で代用）**")
+        L.append("**評価点より大きい接続数の計測が無く、飽和条件のうち「次の接続数への RPS の伸び < 3%」を検証できない点がある。その点の判定は参考（M1 の飽和の確認は最小コア busy で代用）。伸びが 3% 以上の点は無効として比率から外す**")
     L.append("「有効」は M1 の飽和条件（サーバ固定 CPU の最小コア busy >= %.0f%%、生成機 CPU < %.0f%%、エラー 0）を満たす点。満たさない点は理由付きで参考値に留め、下の判定から外す" % (b.THR["server_cpu"], b.THR["loadgen_cpu"]))
     L += ["", "### 判定の目安（接続数 %d の点）" % conns_main, "",
           "T = %.1f%%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同一バイナリ（glibcaa）の差で、この実行のノイズ幅を示す。" % T_PCT, "",
@@ -194,7 +216,7 @@ def render(rounds, res, meta, conns_main):
             if not (aa and mi and je):
                 continue
 
-            no_growth_note = "参考: " if single else ""
+            no_growth_note = "参考: " if any(res["%s|%s|%s|%d" % (n_, size, life, conns_main)]["growth_unverified"] for n_ in (CONTROL, "mimalloc", "jemalloc")) else ""
 
             def verdict(x):
                 m = x["median_pct"]
