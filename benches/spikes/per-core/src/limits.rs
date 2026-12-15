@@ -35,16 +35,17 @@ fn e(value: impl ToString, source: &'static str) -> Entry {
 
 /// `max_connections` の実効総数（per-worker は `ceil(総数 / N)` × N）。
 pub fn effective_max_connections(cfg: &Config) -> usize {
+    let total = cfg.max_connections.unwrap_or(MAX_CONNECTIONS);
     match cfg.conn_limit {
-        ConnLimit::Shared => MAX_CONNECTIONS,
+        ConnLimit::Shared => total,
         // baseline はワーカ別上限を適用しない（cli が組み合わせを拒否する。念のため）。
-        ConnLimit::PerWorker if cfg.arm == crate::cli::Arm::Baseline => MAX_CONNECTIONS,
-        ConnLimit::PerWorker => per_worker_permits(cfg.workers) * cfg.workers,
+        ConnLimit::PerWorker if cfg.arm == crate::cli::Arm::Baseline => total,
+        ConnLimit::PerWorker => per_worker_permits(total, cfg.workers) * cfg.workers,
     }
 }
 
-pub fn per_worker_permits(workers: usize) -> usize {
-    MAX_CONNECTIONS.div_ceil(workers.max(1))
+pub fn per_worker_permits(total: usize, workers: usize) -> usize {
+    total.div_ceil(workers.max(1))
 }
 
 /// `pin_applied` は起動後にしか分からないため呼び出し側が渡す（出力前は `None`）。

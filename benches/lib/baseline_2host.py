@@ -46,10 +46,12 @@ if os.environ.get("BL_IMPLS"):
 S1_IMPLS = ("tokio", "arm-a", "arm-b")
 SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large"),
          # AC13 用（S1 のスパイクの --ac13 だけが持つ）: 25 ms の非同期待ち、128 KiB を gzip（spawn_blocking 圧縮）
-         "slow": ("slow_async_25ms", "/slow"), "compress": ("gzip_128k_spawn_blocking", "/compress")}
+         "slow": ("slow_async_25ms", "/slow"), "compress": ("gzip_128k_spawn_blocking", "/compress"),
+         # ハンドラ内の tokio::spawn（イシュー #1238、`--ac13` のスパイクだけが持つ）: 1 本を await / 4 本を join
+         "spawn": ("handler_spawn_1", "/spawn"), "spawn4": ("handler_spawn_4", "/spawn4")}
 # スキーマ v1 の response_size は 2 値の列挙のため、AC13 用のセルは近い区分に寄せる（実際の負荷はケース id の size で区別する）。
 # slow: 本文 2 バイト（plaintext_small）、compress: 本文 128 KiB（json_headers_kb の側）。
-SCHEMA_SIZE = {"slow": "plaintext_small", "compress": "json_headers_kb"}
+SCHEMA_SIZE = {"slow": "plaintext_small", "compress": "json_headers_kb", "spawn": "plaintext_small", "spawn4": "plaintext_small"}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
 FRACTIONS = (0.5, 0.7, 0.9)

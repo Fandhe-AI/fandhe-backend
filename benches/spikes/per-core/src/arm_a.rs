@@ -94,7 +94,9 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
         sockets.push(make_socket(addr)?);
     }
 
-    let shared = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let shared = Arc::new(Semaphore::new(
+        cfg.max_connections.unwrap_or(MAX_CONNECTIONS),
+    ));
     let stats: Vec<_> = (0..cfg.workers).map(|_| WorkerStats::new()).collect();
     let core_ids = if cfg.pin {
         core_affinity::get_core_ids().unwrap_or_default()
@@ -116,11 +118,15 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
     for (id, socket) in sockets.into_iter().enumerate() {
         let permits = match cfg.conn_limit {
             ConnLimit::Shared => Arc::clone(&shared),
-            ConnLimit::PerWorker => Arc::new(Semaphore::new(per_worker_permits(cfg.workers))),
+            ConnLimit::PerWorker => Arc::new(Semaphore::new(per_worker_permits(
+                cfg.max_connections.unwrap_or(MAX_CONNECTIONS),
+                cfg.workers,
+            ))),
         };
         let st = Arc::clone(&stats[id]);
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
         let count = (cfg.count_requests, cfg.ac13);
+        let blocking = cfg.blocking_threads;
         let stop = arm.shutdown.subscribe();
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let t = std::thread::Builder::new()
@@ -134,10 +140,12 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
                         st.cpu.store(c.id as u64, Ordering::Relaxed);
                     }
                 }
-                let rt = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                let mut rb = tokio::runtime::Builder::new_current_thread();
+                rb.enable_all();
+                if let Some(n) = blocking {
+                    rb.max_blocking_threads(n);
+                }
+                let rt = match rb.build() {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
