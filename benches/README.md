@@ -53,7 +53,7 @@ cargo build --release --bin axum-ref
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
-| `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須）。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
+| `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
