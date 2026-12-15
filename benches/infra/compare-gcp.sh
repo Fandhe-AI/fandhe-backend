@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# bench-compare.sh を手元から GCP の使い捨て VM で 1 回回し、結果の履歴を保存する（イシュー #1171）。
+# 手動実行専用。GitHub Actions・定期実行には配線しない。使い方・費用・保存先は benches/infra/README.md。
+#
+# 使い方: compare-gcp.sh [--dry-run] [--smoke]
+#   --smoke  2 対象・RUNS=3・DURATION=5s で短く通す（oha・ポート・パス・保存経路の確認用。履歴には保存しない）
+# 必須環境変数: BENCH_GCP_PROJECT / BENCH_GCP_ZONE（run.sh と同じ。既定値なし）
+# 任意:
+#   BENCH_GIT_REF            計測する push 済みの 40 桁 SHA（既定: HEAD）
+#   BENCH_COMPARE_RAW_DIR    未加工の回収物の保存先（リポジトリ外の絶対パス。既定: ~/.local/share/fandhe-bench-compare）
+#   BENCH_COMPARE_HISTORY    1（既定）なら匿名化した JSON を benches/reports/data/compare-gcp/ へ置く。0 で置かない
+#   BENCH_COMPARE_NAT        1（既定）なら Cloud Router + NAT をこの実行用に作り、終了時に消す
+#                            （BENCH_GCP_EXTERNAL_IP=none の VM が apt・GitHub・crates.io へ出るため）。0 なら作らない
+#   BENCH_COMPARE_DEADLINE_MIN  手元の期限（分、既定 170。VM の上限寿命 BENCH_GCP_MAX_RUN_DURATION より短くする）
+#   RUNS / DURATION / CONNECTIONS  bench-compare.sh の既定（5 / 15s / 128）を継承
+# 終了コード: 0 成功 / 1 計測失敗・保存失敗・資源が残存 / 2 入力・前提エラー
+#
+# 確実な停止: 作成より前に trap を張り、成功・失敗・Ctrl-C・期限切れのいずれでも
+# 回収 -> VM 削除 -> NAT・Router 削除 -> 残存 0 件の確認を行う。確認に失敗した場合（list の失敗を含む）は非 0 で終了する。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+RUN_SH="${BENCH_COMPARE_RUN_SH:-$SCRIPT_DIR/run.sh}" # セルフテストが差し替える
+JOB="compare"
+
+log() { printf '[compare-gcp] %s\n' "$*" >&2; }
+die() {
+  local code="$1"
+  shift
+  printf '[compare-gcp] エラー: %s\n' "$*" >&2
+  exit "$code"
+}
+
+DRY=0
+SMOKE=0
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --smoke) SMOKE=1 ;;
+    -h | --help) sed -n '2,20p' "$0" >&2; exit 2 ;;
+    *) die 2 "不明な引数: $a" ;;
+  esac
+done
+
+: "${BENCH_GCP_PROJECT:?BENCH_GCP_PROJECT が未設定です}"
+: "${BENCH_GCP_ZONE:?BENCH_GCP_ZONE が未設定です}"
+REGION="${BENCH_GCP_ZONE%-*}"
+NAT="${BENCH_COMPARE_NAT:-1}"
+HISTORY="${BENCH_COMPARE_HISTORY:-1}"
+RAW_BASE="${BENCH_COMPARE_RAW_DIR:-$HOME/.local/share/fandhe-bench-compare}"
+DEADLINE_MIN="${BENCH_COMPARE_DEADLINE_MIN:-170}"
+HIST_BASE="${BENCH_COMPARE_HISTORY_DIR:-$REPO_ROOT/benches/reports/data/compare-gcp}" # 後者の上書きはセルフテスト用
+NET="${BENCH_GCP_NETWORK:-default}"
+export BENCH_GCP_MAX_RUN_DURATION="${BENCH_GCP_MAX_RUN_DURATION:-3h}" # 必ず短い上限寿命を付ける（run.sh の既定 4h より短く）
+export BENCH_RUN_TIMEOUT="${BENCH_RUN_TIMEOUT:-165m}"
+[[ "$RAW_BASE" == /* && "$RAW_BASE" != *..* ]] || die 2 "BENCH_COMPARE_RAW_DIR は .. を含まない絶対パスにしてください"
+[[ "$RAW_BASE" != "$REPO_ROOT"/* ]] || die 2 "BENCH_COMPARE_RAW_DIR はリポジトリの外にしてください"
+[[ "$DEADLINE_MIN" =~ ^[1-9][0-9]{0,3}$ ]] || die 2 "BENCH_COMPARE_DEADLINE_MIN が不正です"
+# 待ち秒数（BENCH_COMPARE_{BOOT,POLL}_SEC はセルフテスト専用の上書き。通常は設定しない）
+BOOT_SEC="${BENCH_COMPARE_BOOT_SEC:-90}"
+POLL_SEC="${BENCH_COMPARE_POLL_SEC:-120}"
+[[ "$BOOT_SEC" =~ ^[0-9]{1,4}$ && "$POLL_SEC" =~ ^[1-9][0-9]{0,3}$ ]] || die 2 "待ち秒数が不正です"
+DEADLINE_SEC="${BENCH_COMPARE_DEADLINE_SEC:-$((DEADLINE_MIN * 60))}" # BENCH_COMPARE_DEADLINE_SEC はセルフテスト専用
+[[ "$DEADLINE_SEC" =~ ^[1-9][0-9]{0,6}$ ]] || die 2 "期限が不正です"
+[[ "$NAT" =~ ^[01]$ && "$HISTORY" =~ ^[01]$ ]] || die 2 "BENCH_COMPARE_NAT / BENCH_COMPARE_HISTORY は 0 か 1 です"
+
+SHA="${BENCH_GIT_REF:-$(git -C "$REPO_ROOT" rev-parse HEAD)}"
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die 2 "BENCH_GIT_REF は 40 桁の SHA にしてください"
+export BENCH_GIT_REF="$SHA"
+if ((!DRY)) && [[ "${BENCH_COMPARE_TEST_SKIP_PUSH_CHECK:-0}" != 1 ]]; then # 後者はセルフテスト専用
+  # VM は GitHub から clone する。push 済みでなければ別の木を測ってしまうため拒否する
+  [[ -n "$(git -C "$REPO_ROOT" branch -r --contains "$SHA" 2>/dev/null)" ]] ||
+    die 2 "commit ${SHA} は origin に push されていません。push してから実行してください"
+fi
+
+if ((SMOKE)); then
+  export RUNS="${RUNS:-3}" DURATION="${DURATION:-5s}" COMPARE_ONLY="${COMPARE_ONLY:-axum fandhe-backend}"
+  HISTORY=0
+fi
+
+RUN_ID="r$(date +%Y%m%d-%H%M%S)-$(LC_ALL=C od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+export BENCH_RUN_ID="$RUN_ID"
+DAY="$(date -u +%Y%m%d)"
+STAMP="${DAY}-${SHA:0:12}"
+WORK="$(mktemp -d)"
+NAT_MINE=0
+ROUTER_MINE=0
+DONE=0
+
+gc() { gcloud --project "$BENCH_GCP_PROJECT" --quiet "$@"; }
+infra() { bash "$RUN_SH" "$@"; }
+
+if ((DRY)); then
+  log "dry-run: 実行内容だけ表示します（gcloud は呼びません）"
+  log "run-id=${RUN_ID} sha=${SHA} smoke=${SMOKE} nat=${NAT} history=${HISTORY} 上限寿命=${BENCH_GCP_MAX_RUN_DURATION}"
+  for s in "create" "prepare ${RUN_ID}" "detach ${RUN_ID} ${JOB} -- bash benches/infra/remote/compare-job.sh" \
+    "status ${RUN_ID} ${JOB}（完了まで定期確認）" "get ${RUN_ID} compare-out.tar <手元>" "destroy ${RUN_ID}" "verify-clean ${RUN_ID}"; do
+    log "  run.sh ${s}"
+  done
+  rm -rf "$WORK"
+  exit 0
+fi
+
+# 残存の確認。run-id の資源・purpose ラベルの資源に加え、プロジェクト内の VM・ディスク・外部 IP（NAT 自動割当を除く）・
+# ルータ・近接配置ポリシーが 0 件であることを確かめる。list の失敗は「残っている」として扱う。
+verify_zero() {
+  local bad=0 out kind
+  infra verify-clean "$RUN_ID" || bad=1
+  infra verify-clean --all || bad=1
+  for kind in instances disks addresses resource-policies routers; do
+    if [[ "$kind" == addresses ]]; then
+      out="$(gc compute addresses list --filter='NOT purpose=NAT_AUTO' --format='value(name)' 2>/dev/null)" || {
+        log "確認に失敗しました（${kind}）。残存ありとして扱います"
+        bad=1
+        continue
+      }
+    else
+      out="$(gc compute "$kind" list --format='value(name)' 2>/dev/null)" || {
+        log "確認に失敗しました（${kind}）。残存ありとして扱います"
+        bad=1
+        continue
+      }
+    fi
+    if [[ -n "$out" ]]; then
+      log "残存 ${kind}: $(printf '%s' "$out" | grep -c .) 件"
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+
+cleanup() {
+  local rc=$?
+  ((DONE)) && exit "$rc"
+  DONE=1
+  trap - EXIT INT TERM HUP
+  set +e
+  log "後始末を実行します"
+  if [[ -n "${CREATED:-}" ]]; then
+    # 失敗時も、消す前に VM 上のログを時間上限付きで回収する
+    if ((rc != 0)) && [[ ! -s "$WORK/out.log" ]]; then
+      timeout 120 bash "$RUN_SH" exec "$RUN_ID" -- bash -c 'tail -n 300 ~/detached/compare/out.log' >"$WORK/out.log" 2>/dev/null
+      if [[ -s "$WORK/out.log" ]]; then
+        mkdir -p "$RAW_BASE/failed-$STAMP-$$" && cp "$WORK/out.log" "$RAW_BASE/failed-$STAMP-$$/out.log"
+        log "失敗時の out.log を保存しました: $RAW_BASE/failed-$STAMP-$$/out.log"
+      fi
+    fi
+    infra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+  fi
+  ((NAT_MINE)) && { gc compute routers nats delete bench-nat --router bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
+  ((ROUTER_MINE)) && { gc compute routers delete bench-router --region "$REGION" || rc=$((rc == 0 ? 1 : rc)); }
+  if verify_zero; then
+    log "残存資源 0 件を確認しました"
+  else
+    log "残存資源があります。手動で確認・削除してください"
+    rc=$((rc == 0 ? 1 : rc))
+  fi
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap cleanup EXIT
+
+# 開始前: 既存の資源があれば他の実行のものに触れず止まる（NAT・Router を含む）
+CREATED=""
+verify_zero || die 1 "開始前にプロジェクトへ資源が残っています。触れずに止めます"
+if [[ "${BENCH_GCP_EXTERNAL_IP:-ephemeral}" == none && "$NAT" == 1 ]]; then
+  gc compute routers create bench-router --network "$NET" --region "$REGION"
+  ROUTER_MINE=1
+  gc compute routers nats create bench-nat --router bench-router --region "$REGION" \
+    --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
+  NAT_MINE=1
+fi
+
+START=$SECONDS
+CREATED=1
+infra create >/dev/null
+log "VM の起動を待ちます（${BOOT_SEC} 秒）"
+sleep "$BOOT_SEC"
+# 作成直後は ssh が 255 で落ちることがあるため prepare は数回再試行する
+ok=0
+for i in 1 2 3 4; do
+  if infra prepare "$RUN_ID"; then ok=1; break; fi
+  log "prepare 失敗（${i}/4）。しばらく待って再試行"
+  sleep "$BOOT_SEC"
+done
+((ok)) || die 1 "prepare に失敗しました"
+
+env_args=()
+for v in RUNS DURATION CONNECTIONS COMPARE_ONLY; do
+  [[ -z "${!v:-}" ]] || env_args+=("$v=${!v}")
+done
+infra detach "$RUN_ID" "$JOB" -- env "${env_args[@]+"${env_args[@]}"}" bash benches/infra/remote/compare-job.sh
+
+bad_ssh=0
+while true; do
+  ((SECONDS - START < DEADLINE_SEC)) || die 1 "手元の期限（${DEADLINE_MIN} 分）に達しました"
+  sleep "$POLL_SEC"
+  rc=0
+  out="$(infra status "$RUN_ID" "$JOB" 2>&1)" || rc=$?
+  if ((rc == 3)); then bad_ssh=0; continue; fi
+  if grep -q '^state=' <<<"$out"; then
+    bad_ssh=0
+    if ((rc == 0)); then break; fi
+    die 1 "VM 上の計測が失敗しました（$(grep -E '^(state|rc)=' <<<"$out" | tr '\n' ' ')）"
+  fi
+  bad_ssh=$((bad_ssh + 1))
+  ((bad_ssh < 6)) || die 1 "状態を取得できません（6 回連続）"
+done
+
+infra get "$RUN_ID" compare-out.tar "$WORK/compare-out.tar"
+# 回収物の検査: 通常ファイルとディレクトリのみ・許可パターンのみ・.. なし
+[[ -z "$(tar -tvf "$WORK/compare-out.tar" | grep -Ev '^[-d]' || true)" ]] || die 1 "tar に通常ファイル・ディレクトリ以外が含まれます"
+names="$(tar -tf "$WORK/compare-out.tar")"
+bad="$(grep -Ev '^compare-out/?$|^compare-out/results/?$|^compare-out/(results/)?[A-Za-z0-9][A-Za-z0-9._-]*\.(json|md|txt)$' <<<"$names" || true)"
+[[ -z "$bad" && "$names" != *..* ]] || die 1 "tar に許可外のパスが含まれます"
+mkdir "$WORK/x" && tar -xf "$WORK/compare-out.tar" -C "$WORK/x" --no-same-owner
+
+# 未加工のまま、リポジトリ外へ保存する
+RAW="$RAW_BASE/$STAMP"
+[[ ! -e "$RAW" ]] || RAW="$RAW_BASE/$STAMP-$$"
+mkdir -p "$RAW"
+cp -R "$WORK/x/compare-out/." "$RAW/"
+log "未加工の回収物を保存しました: $RAW"
+# VM 上の実行ログも未加工側にだけ残す（ホームのパスを含むためリポジトリには置かない）
+infra exec "$RUN_ID" -- bash -c 'cat ~/detached/compare/out.log' >"$RAW/job.log" 2>/dev/null || log "警告: 実行ログを回収できません"
+
+# 匿名化した履歴（リポジトリ内）。許可リストの JSON・Markdown だけを、秘密情報の検査を通ってから置く
+if ((HISTORY)); then
+  dest="$HIST_BASE/$STAMP"
+  [[ ! -e "$dest" ]] || dest="${dest}-$$"
+  stage="$WORK/stage"
+  mkdir -p "$stage/results"
+  src="$WORK/x/compare-out"
+  cp "$src"/results/*.json "$stage/results/"
+  for f in env-manifest.json build-profile.json job-config.json compare.md; do cp "$src/$f" "$stage/$f"; done
+  jq -n --arg sm "${BENCH_GCP_SERVER_MACHINE:-c3-standard-8}" --arg img "${BENCH_GCP_IMAGE_FAMILY:-ubuntu-2404-lts-amd64}" \
+    --arg max "$BENCH_GCP_MAX_RUN_DURATION" --arg sha "$SHA" --arg day "$DAY" \
+    '{schema:"bench-compare-gcp/v1", date_utc:$day, git_sha:$sha, machine:$sm, image_family:$img, max_run_duration:$max,
+      note:"単発。同一 VM・逐次実行。同日・同 VM の相対比較としてだけ読む"}' >"$stage/run-config.json"
+  # fail-closed の検査: 識別子・内部アドレス・ホームのパスが 1 つでもあれば置かない
+  pat="/home/|/Users/|fandhe-bench-|${RUN_ID}|${BENCH_GCP_PROJECT}|(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.|@[A-Za-z0-9.-]+\.[a-z]{2,}"
+  if grep -rEn -- "$pat" "$stage" >/dev/null 2>&1; then
+    grep -rEln -- "$pat" "$stage" | sed "s#^$stage/##" >&2
+    die 1 "履歴に識別子らしき文字列が含まれるため、リポジトリへは置きません（未加工の保存先: ${RAW}）"
+  fi
+  mkdir -p "$(dirname "$dest")"
+  cp -R "$stage" "$dest"
+  log "匿名化した履歴を置きました: ${dest}（コミットは手動）"
+fi
+log "計測は成功しました。後始末へ進みます"

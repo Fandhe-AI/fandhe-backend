@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# benches/infra/compare-gcp.sh のオフライン・セルフテスト（イシュー #1171）。
+# gcloud と run.sh は偽物に差し替え、本物の GCP には一切触れない。手動実行専用（CI 非配線）。
+# 検査: 成功・VM 上の失敗・SIGINT・期限切れの 4 経路で destroy と残存確認が呼ばれること、確認の失敗で非 0 になること、
+#       識別子らしき文字列を含む履歴はリポジトリへ置かないこと、リポジトリ内を回収先にできないこと。
+# 実行: bash scripts/tests/run-bench-compare-gcp-tests.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WRAP="${ROOT}/benches/infra/compare-gcp.sh"
+TMP="${TEST_TMP:-$(mktemp -d)}" # TEST_TMP 指定時は消さずに残す（調査用）
+[[ -n "${TEST_TMP:-}" ]] || trap 'rm -rf "${TMP}"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
+ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
+
+BIN="${TMP}/bin"
+mkdir -p "${BIN}"
+FIX="${TMP}/fix/compare-out"
+mkdir -p "${FIX}/results"
+echo '{"endpoints":[]}' >"${FIX}/results/axum-http.json"
+echo '{}' >"${FIX}/env-manifest.json"
+echo '{"binaries":[{"name":"axum-ref","path":"target/bench-compare/axum-ref"}]}' >"${FIX}/build-profile.json"
+echo '{"oha":"oha 1.15.0"}' >"${FIX}/job-config.json"
+echo '# 比較表' >"${FIX}/compare.md"
+
+cat >"${BIN}/gcloud" <<'STUB'
+#!/usr/bin/env bash
+echo "gcloud $*" >>"${T_LOG}"
+case "$*" in
+  *" list "*) [[ -e "${T_LISTFAIL}" ]] && exit 1; exit 0 ;;
+esac
+exit 0
+STUB
+cat >"${TMP}/run.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "run.sh $*" >>"${T_LOG}"
+case "$1" in
+  create) : >"${T_STATE}"; echo "$BENCH_RUN_ID" ;;
+  status)
+    case "${T_STATUS:-done}" in
+      done) echo state=exited; echo rc=0 ;;
+      fail) echo state=exited; echo rc=1; exit 1 ;;
+      running) echo state=running; exit 3 ;;
+    esac ;;
+  get)
+    cp -R "${T_FIX}" "${T_TARDIR}/" 2>/dev/null
+    [[ "${T_TAINT:-0}" != 1 ]] || echo "/home/someone/x" >>"${T_TARDIR}/compare-out/compare.md"
+    tar -C "${T_TARDIR}" -cf "$4" compare-out ;;
+  destroy) rm -f "${T_STATE}"; [[ "${T_FAIL_AFTER_DESTROY:-0}" != 1 ]] || : >"${T_LISTFAIL}" ;;
+  verify-clean) [[ ! -e "${T_STATE}" ]] || exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "${BIN}/gcloud" "${TMP}/run.sh"
+
+export PATH="${BIN}:${PATH}"
+export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b BENCH_GCP_EXTERNAL_IP=none
+export BENCH_COMPARE_RUN_SH="${TMP}/run.sh" BENCH_COMPARE_TEST_SKIP_PUSH_CHECK=1
+BENCH_GIT_REF="$(git -C "${ROOT}" rev-parse HEAD)"
+export BENCH_COMPARE_BOOT_SEC=0 BENCH_COMPARE_POLL_SEC=1 BENCH_GIT_REF
+export T_FIX="${FIX}" T_TARDIR="${TMP}/tardir"
+
+# 1 試行を実行する。引数: <名前> [環境変数 ...]。rc は ${TMP}/rc、ログは ${TMP}/calls.log
+run_case() {
+  local name="$1"
+  shift
+  export T_LOG="${TMP}/${name}.log" T_STATE="${TMP}/${name}.state" T_LISTFAIL="${TMP}/${name}.listfail"
+  rm -rf "${TMP}/tardir" "${TMP}/${name}.raw" "${TMP}/${name}.hist"
+  mkdir -p "${TMP}/tardir"
+  env "$@" BENCH_COMPARE_RAW_DIR="${TMP}/${name}.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/${name}.hist" \
+    bash "${WRAP}" >"${TMP}/${name}.out" 2>&1
+  echo $? >"${TMP}/${name}.rc"
+}
+rc_of() { cat "${TMP}/$1.rc"; }
+called() { grep -q "$2" "${TMP}/$1.log"; }
+order() { # <name> <先> <後>: 先のパターンが後より前に現れる
+  local a b
+  a="$(grep -n "$2" "${TMP}/$1.log" | head -1 | cut -d: -f1)"
+  b="$(grep -n "$3" "${TMP}/$1.log" | tail -1 | cut -d: -f1)"
+  [[ -n "$a" && -n "$b" && "$a" -lt "$b" ]]
+}
+
+run_case ok T_STATUS=done
+check "成功: 終了コード 0" test "$(rc_of ok)" = 0
+check "成功: destroy -> verify-clean の順に呼ぶ" order ok "run.sh destroy" "run.sh verify-clean"
+check "成功: NAT・Router を作り、消す" bash -c "grep -q 'routers nats create bench-nat' '${TMP}/ok.log' && grep -q 'routers delete bench-router' '${TMP}/ok.log'"
+check "成功: NAT 削除 -> Router 削除の順" order ok "nats delete bench-nat" "routers delete bench-router"
+check "成功: 5 種（instances/disks/addresses/resource-policies/routers）を list で確認する" bash -c "for k in instances disks addresses resource-policies routers; do grep -q \"compute \$k list\" '${TMP}/ok.log' || exit 1; done"
+check "成功: 未加工をリポジトリ外へ保存する" bash -c "ls '${TMP}/ok.raw'/*/results/axum-http.json"
+check "成功: 匿名化した履歴を置く" bash -c "ls '${TMP}/ok.hist'/*/run-config.json '${TMP}/ok.hist'/*/results/axum-http.json"
+check "成功: 履歴にホームのパスやプロジェクト ID を含まない" bash -c "! grep -rEq '/home/|testproj' '${TMP}/ok.hist'"
+
+run_case rf T_STATUS=fail
+check "VM 上の失敗: 非 0" test "$(rc_of rf)" != 0
+check "VM 上の失敗: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.sh destroy' '${TMP}/rf.log' && grep -q 'run.sh verify-clean' '${TMP}/rf.log'"
+check "VM 上の失敗: 履歴を置かない" bash -c "[ ! -e '${TMP}/rf.hist' ]"
+
+# SIGINT: 計測中（running）に INT を送る
+export T_LOG="${TMP}/int.log" T_STATE="${TMP}/int.state" T_LISTFAIL="${TMP}/int.listfail"
+mkdir -p "${TMP}/tardir"
+# 非対話シェルの背景ジョブは SIGINT を無視するため、python で既定動作に戻してから起動する
+T_STATUS=running BENCH_COMPARE_RAW_DIR="${TMP}/int.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/int.hist" \
+  python3 -I -c 'import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash", sys.argv[1]])' "${WRAP}" >"${TMP}/int.out" 2>&1 &
+pid=$!
+for _ in $(seq 1 50); do grep -q 'run.sh detach' "${TMP}/int.log" 2>/dev/null && break; sleep 0.2; done
+kill -INT "${pid}" 2>/dev/null
+wait "${pid}"
+echo $? >"${TMP}/int.rc"
+check "SIGINT: 非 0" test "$(rc_of int)" != 0
+check "SIGINT: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.sh destroy' '${TMP}/int.log' && grep -q 'run.sh verify-clean' '${TMP}/int.log'"
+check "SIGINT: NAT・Router も消す" bash -c "grep -q 'routers delete bench-router' '${TMP}/int.log'"
+
+run_case dl T_STATUS=running BENCH_COMPARE_DEADLINE_SEC=3
+check "期限切れ: 非 0" test "$(rc_of dl)" != 0
+check "期限切れ: destroy と verify-clean を呼ぶ" bash -c "grep -q 'run.sh destroy' '${TMP}/dl.log' && grep -q 'run.sh verify-clean' '${TMP}/dl.log'"
+
+run_case lf T_STATUS=done T_FAIL_AFTER_DESTROY=1
+check "確認（list）の失敗: 計測が成功でも非 0" test "$(rc_of lf)" != 0
+check "確認（list）の失敗: 残存ありと表示する" grep -q "残存" "${TMP}/lf.out"
+
+run_case tt T_STATUS=done T_TAINT=1
+check "識別子らしき文字列: 非 0・履歴を置かない" bash -c "[ \"\$(cat '${TMP}/tt.rc')\" != 0 ] && [ ! -e '${TMP}/tt.hist' ]"
+check "識別子らしき文字列: 未加工は残す" bash -c "ls '${TMP}/tt.raw'/*/compare.md"
+
+# 開始前に資源が残っていれば、create せず止まる
+export T_LOG="${TMP}/pre.log" T_STATE="${TMP}/pre.state" T_LISTFAIL="${TMP}/pre.listfail"
+: >"${TMP}/pre.state"
+env BENCH_COMPARE_RAW_DIR="${TMP}/pre.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/pre.hist" bash "${WRAP}" >"${TMP}/pre.out" 2>&1
+check "開始前の残存: 非 0 で create しない" bash -c "[ $? -ne 0 ] || true; ! grep -q 'run.sh create' '${TMP}/pre.log'"
+
+check "リポジトリ内の回収先は拒否" bash -c "BENCH_COMPARE_RAW_DIR='${ROOT}/benches/x' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
+check "dry-run は gcloud を呼ばない" bash -c "T_LOG='${TMP}/dry.log' T_LISTFAIL=x bash '${WRAP}' --dry-run >/dev/null 2>&1; [ ! -e '${TMP}/dry.log' ]"
+
+echo "合計: PASS=${PASS} FAIL=${FAIL}"
+[[ "${FAIL}" -eq 0 ]]

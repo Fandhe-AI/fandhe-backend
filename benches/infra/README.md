@@ -139,6 +139,54 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 - ワーカ 2 の A/A では、固定しないとワーカが論理 CPU 0 に載るかで rps が約 10% の 2 群に分かれた（c3-standard-8、#1090 の 8 節）。CPU 0 を含まない別コアの 2 CPU（例 `1,2`）に固定すると 1 群になり T = 2.5% だった
 - gve の NIC は IRQ 名に NIC 名を含まない（`gve-ntfy-blk<N>@pci:<PCI アドレス>`）。env-manifest の `nic_irq_affinity` は NIC 名で見つからないとき NIC の PCI アドレスで照合する（#1090 で修正。以前は「IRQ が interrupts にない」になっていた）
 
+## bench-compare を GCP で 1 回回して履歴を残す（#1171）
+
+`benches/bench-compare.sh`（axum・fandhe-backend・actix-web・rocket・hyper・ntex・xitca の横並び）を、使い捨て VM で 1 回だけ実行し、
+結果の履歴を残す。**手元の端末から手動で実行する**（GitHub Actions・定期実行には配線しない。2026-12-12 の決定）。
+
+```bash
+export BENCH_GCP_PROJECT=<project> BENCH_GCP_ZONE=<zone> BENCH_GCP_EXTERNAL_IP=none \
+  BENCH_GCP_NETWORK=<network> BENCH_GCP_SUBNET=<subnet>
+bash benches/infra/compare-gcp.sh --dry-run   # 実行内容だけ表示（gcloud を呼ばない）
+bash benches/infra/compare-gcp.sh --smoke     # 2 対象・RUNS=3・DURATION=5s で短く通す（履歴は置かない）
+bash benches/infra/compare-gcp.sh             # 本番（既定の RUNS=5・DURATION=15s・CONNECTIONS=128）
+```
+
+計測する commit は **push 済み**であること（VM が GitHub から clone する。未 push は拒否）。流れは `create` -> 90 秒待ち -> `prepare`
+-> `detach`（`remote/compare-job.sh`）-> `status` を 120 秒ごと -> `get` -> `destroy` -> 残存 0 件の確認。
+`remote/compare-job.sh` が VM 上で oha 1.15.0 を導入し、`build-compare.sh` で全対象を同一プロファイルでビルドし、
+`bench-compare.sh` に `NAME=BIN` を `build-profile.json` から導出して渡す（直書きしない）。
+
+### 同じ条件で動かしている根拠
+
+- 全対象を **同一 VM・同一 oha・同一パラメータ（RUNS / DURATION / CONNECTIONS）で逐次**計測する（同時起動しない。対象の切替間に `SETTLE_SECS`）
+- 全バイナリを `bench-compare` プロファイル（LTO fat・codegen-units=1・panic=unwind）でビルドし、`build-profile.json` の sha256 と照合する
+  （不一致は計測しない。`benches/build-compare.sh` / `BUILD_PROFILE_JSON`）
+- 先頭の対象（axum）を基準（=1.00）に相対値を出す。判定（PASS/FAIL）は持たない
+- **制約**: server と oha が同じ VM（c3-standard-8）に同居するため、絶対値は 2 台構成（#1091）より低く、対象間の相対比較としてだけ読む。
+  VM は 1 回・1 日の単発で、VM 組が変わると絶対値は動く。順位の僅差は断定しない
+
+### 保存先（履歴）
+
+- **未加工の回収物**（実行ログ含む）: リポジトリの外。既定 `~/.local/share/fandhe-bench-compare/<UTC 日付>-<SHA 12 桁>/`
+  （`BENCH_COMPARE_RAW_DIR` で変更。リポジトリ内は拒否）。VM 上のホームのパスなどを含みうるため公開しない
+- **匿名化した履歴**: `benches/reports/data/compare-gcp/<UTC 日付>-<SHA 12 桁>/`（`compare.md`・`results/*.json`・`env-manifest.json`・
+  `build-profile.json`・`job-config.json`・`run-config.json`）。許可リストのファイルだけを置き、`/home/`・プロジェクト ID・VM 名・run-id・
+  内部 IP・メールらしき文字列が 1 つでもあれば **置かずに失敗する**（未加工側は残る）。コミットは手動
+- GCS は使わない（バケット名が識別子になり、後始末の対象も増えるため）。公開リーダーボードと他者からの提出の受け付けは対象外
+
+### 確実な停止
+
+1. 作成より前に trap を張り、成功・失敗・Ctrl-C・期限切れのすべてで（失敗時は VM 上のログを回収してから）VM -> NAT -> Router の順に削除する
+2. VM 自身の上限（`BENCH_GCP_MAX_RUN_DURATION`、既定 3h。`instance-termination-action=DELETE`）
+3. 手元の期限（`BENCH_COMPARE_DEADLINE_MIN`、既定 170 分）と VM 上の timeout（`BENCH_RUN_TIMEOUT`、既定 165m）
+4. 終了時と開始前に、プロジェクト内の VM・ディスク・外部 IP（NAT の自動割当を除く）・近接配置ポリシー・ルータが 0 件であることを確認する。
+   `list` の失敗は「残っている」として扱い、非 0 で終了する。開始前に残りがあれば他の資源に触れず止まる
+5. 月 50 USD の予算アラートは `budget-alert` サブコマンド（上記。請求先アカウントの権限が要る）
+
+NAT・Router は `BENCH_GCP_EXTERNAL_IP=none` のとき既定で今回の実行用に作って消す（`BENCH_COMPARE_NAT=0` で作らない）。
+オフラインのセルフテスト（偽の gcloud・偽の run.sh で上の 4 経路と確認失敗・匿名化検査を確認）: `bash scripts/tests/run-bench-compare-gcp-tests.sh`。
+
 ## 費用の見方
 
 - 見積もり = (サーバ vCPU + クライアント vCPU) x 単価 x `max-run-duration`。既定は
