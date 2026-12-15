@@ -1,0 +1,19 @@
+{
+  "oha": "oha 1.15.0",
+  "runs": "5",
+  "duration": "15s",
+  "connections": "128",
+  "script": "bench-compare.sh",
+  "kernel": "Linux 7.0.0-1021-gcp",
+  "nproc": 8,
+  "targets": [
+    "axum",
+    "fandhe-backend",
+    "actix-web",
+    "rocket",
+    "hyper",
+    "ntex",
+    "xitca"
+  ],
+  "placement": "server と oha を同一 VM に同居"
+}

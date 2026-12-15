@@ -1,0 +1,68 @@
+{
+  "schema": "fandhe-bench-build-profile/1",
+  "profile": "bench-compare",
+  "settings": {
+    "inherits": "release",
+    "opt-level": "3",
+    "lto": "fat",
+    "codegen-units": 1,
+    "panic": "unwind",
+    "debug": false,
+    "debug-assertions": false,
+    "overflow-checks": false,
+    "incremental": false,
+    "strip": "debuginfo"
+  },
+  "workspaces": [
+    {
+      "manifest": "Cargo.toml",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25);binary: rustc;commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf;commit-date: 2026-11-25;host: x86_64-unknown-linux-gnu;release: 1.100.1;LLVM version: 23.1.5;"
+    },
+    {
+      "manifest": "benches/refs/Cargo.toml",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25);binary: rustc;commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf;commit-date: 2026-11-25;host: x86_64-unknown-linux-gnu;release: 1.100.1;LLVM version: 23.1.5;"
+    }
+  ],
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "git": {
+    "commit": "61bf8ffad6d4f17741bfc584b8bae129670f2e83",
+    "dirty": false
+  },
+  "binaries": [
+    {
+      "name": "axum-ref",
+      "path": "target/bench-compare/axum-ref",
+      "sha256": "1ae388e5e9ce080f046b16971616e3f4d810b9b5b7de9505343f5f59f71fd9d7"
+    },
+    {
+      "name": "core-bench",
+      "path": "target/bench-compare/examples/core-bench",
+      "sha256": "8c821f7f45a747b6ab35e9beba11c378c5d11da13f24b3b955732893f1098e4f"
+    },
+    {
+      "name": "actix-ref",
+      "path": "benches/refs/target/bench-compare/actix-ref",
+      "sha256": "357c7e019301949cf0b46897766229dc964f8816a243ec234b1a034df38708b8"
+    },
+    {
+      "name": "rocket-ref",
+      "path": "benches/refs/target/bench-compare/rocket-ref",
+      "sha256": "3a60be3a6fe2b49b1cdc0ce9909dd9c25e96a5247192fecf92f22c1e70cf530a"
+    },
+    {
+      "name": "hyper-ref",
+      "path": "benches/refs/target/bench-compare/hyper-ref",
+      "sha256": "beaf889149acea69895a2671114f485393c1c80b23a4b314675ae8acbea1d909"
+    },
+    {
+      "name": "ntex-ref",
+      "path": "benches/refs/target/bench-compare/ntex-ref",
+      "sha256": "8110aaf92948dbb4816ca5650189e2c91785ae3c65f7f5a4d32cefbc1fe9adad"
+    },
+    {
+      "name": "xitca-ref",
+      "path": "benches/refs/target/bench-compare/xitca-ref",
+      "sha256": "9c7f866d9975861cf1ceefd1802b01edf99b385fd5cfbc9172fdff2317b42403"
+    }
+  ]
+}

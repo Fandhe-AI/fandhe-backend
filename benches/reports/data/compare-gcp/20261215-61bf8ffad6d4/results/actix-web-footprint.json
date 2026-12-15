@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      10912,
+      10812,
+      10948,
+      10904,
+      10892
+    ],
+    "median": 10904
+  },
+  "binary_size_bytes": 4676248,
+  "target_bin": "benches/refs/target/bench-compare/actix-ref"
+}

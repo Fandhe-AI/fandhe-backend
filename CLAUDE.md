@@ -1156,6 +1156,12 @@ fandhe-backend/
 │   │                                    # probe-epoll を固定応答サーバとして oha の接続数掃引と到着率の段階を
 │   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
 │   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
+│   ├── infra/compare-gcp.sh            # bench-compare.sh を手元から GCP の使い捨て VM で 1 回回し、
+│   │                                    # 結果の履歴を保存する手動専用ラッパー（イシュー #1171。
+│   │                                    # `infra/run.sh` の create/prepare/detach/status/get/destroy を
+│   │                                    # 束ね、VM 上の本体は `infra/remote/compare-job.sh`。trap で
+│   │                                    # 回収 -> VM -> NAT・Router 削除 -> 残存 0 件確認。履歴は未加工を
+│   │                                    # リポジトリ外、匿名化済み JSON を `reports/data/compare-gcp/` へ）
 │   ├── microbench.sh                   # 決定的マイクロベンチ（`microbench/`、per-request
 │   │                                    # alloc カウンタ）のビルド・実行・ベースライン比較
 │   │                                    # ラッパー（イシュー #615）。実時間ベンチ（VM ノイズ

@@ -1,0 +1,25 @@
+{
+  "runs": 5,
+  "startup_ms": {
+    "raw": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "median": 0
+  },
+  "idle_rss_kb": {
+    "raw": [
+      3556,
+      3536,
+      3584,
+      3516,
+      3568
+    ],
+    "median": 3556
+  },
+  "binary_size_bytes": 1043360,
+  "target_bin": "benches/refs/target/bench-compare/hyper-ref"
+}
