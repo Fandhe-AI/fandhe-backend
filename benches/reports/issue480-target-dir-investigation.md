@@ -5,7 +5,7 @@
 
 ## 1. 事象
 
-run 30729910081（2026-08-02、runner: `fandhe-server-2-runner-1`）で、
+run 30729910081（2026-08-02、runner: self-hosted runner A。runner の名前はイシュー #1142 の公開前監査で伏せた）で、
 `cargo build --release` が成功した直後に `bench-accept.sh` が
 
 ```
@@ -32,7 +32,7 @@ run 30729910081（2026-08-02、runner: `fandhe-server-2-runner-1`）で、
 
 同時間帯（02:00〜04:00Z）に fandhe-backend の他 run は存在しない（`gh run
 list` で確認）。同一ホストの別 runner インスタンス
-`fandhe-server-2-runner-4` で fandhe-frontend の release ジョブが並行実行
+self-hosted runner B で fandhe-frontend の release ジョブが並行実行
 されていたが、作業ディレクトリは `/home/runner/work/fandhe-frontend/` で
 別リポジトリ・別パスのため、直接の削除主体ではない。
 
@@ -59,7 +59,7 @@ list` で確認）。同一ホストの別 runner インスタンス
 | 週次 run ログ 2 回分（2026-07-26・2026-08-02） | 両方とも `git clean -ffdx` の削除対象が `Cargo.lock` のみで `target/` が一度も検出されていない | 「target/ 配下に成果物が生成されていない」という推定と整合 |
 | 本調査環境（`.claude/worktrees/` の開発コンテナ）での実測 | `CARGO_TARGET_DIR` 環境変数は未設定、`cargo metadata --no-deps` の `target_directory` は `<worktree>/target`、`/cargo-target` は存在しない、`~/.cargo/config.toml` も存在しない | **この環境は self-hosted runner とは別のホスト・別のユーザー namespace（`/home/fandhe/...` であり runner ログの `/home/runner/...` とは異なる）であるため、ここでの不在は runner 側の注入を否定する証拠にはならない**（非対称性: 一致すれば強い確証になるが、不一致は「別環境だから」で説明できてしまう） |
 
-**確認できなかったこと**: runner 実機（`fandhe-server-2-runner-1` 等）へ
+**確認できなかったこと**: runner 実機（self-hosted runner A 等）へ
 直接アクセスして `CARGO_TARGET_DIR` の実値・`/opt/actions-runner*/.env`・
 `~/.cargo/config.toml` の `build.target-dir` 設定を確認することは、本調査
 環境（別ホストの隔離された開発コンテナ）からはできなかった。また、本
