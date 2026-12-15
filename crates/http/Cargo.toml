@@ -15,7 +15,8 @@ categories = ["web-programming", "web-programming::http-server", "network-progra
 
 # workspace の lint 既定（unsafe_code / missing_docs を warn）を継承する。
 # CI の `cargo clippy -- -D warnings` と組み合わせて実質 deny として機能する
-# （.claude/rules/coding-rust.md・.claude/rules/security.md）。
+# （.claude/rules/coding-rust.md・.claude/rules/security.md）。加えて `src/lib.rs` の
+# `#![forbid(unsafe_code)]` で本クレートへの `unsafe` 混入をコンパイルエラーにする。
 [lints]
 workspace = true
 
