@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""アロケータ比較（イシュー #1140）の集計。入口は benches/alloc-compare.sh summarize。
+
+- 入力: run ディレクトリの client-<n>.out と server-<n>.log（n = ラウンド。baseline-2host の serve / drive の出力）
+- 出力: 腕 x セル x 接続数の M1（RPS・CPU/req）・M3（p99・負荷時 RSS）と、対照（glibc）に対する差を Markdown と JSON で出す
+- ラウンドごとに集計してから中央値を取る。差は「同じラウンド内の腕の比」の中央値で、符号がそろったラウンド数も出す
+- 同一バイナリの A/A 対（glibcaa）の差を実行内のノイズ幅として並べる。#1090 の T（2 サーバ CPU 固定で 2.5%）と合わせて読む
+- 標準ライブラリのみ。終了コード: 0 成功 / 1 失敗
+"""
+
+import argparse
+import json
+import statistics
+import sys
+import os
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import baseline_2host as b  # noqa: E402
+
+CONTROL = "glibc"
+AA = "glibcaa"
+T_PCT = 2.5
+SIZE_LABEL = {"small": "plaintext_small", "large": "json_headers_kb"}
+LIFE_LABEL = {"ka": "keep_alive", "rc": "reconnect_each"}
+
+
+def pct(a, base):
+    return None if a is None or not base else 100.0 * (a - base) / base
+
+
+def collect(run_dir):
+    d = Path(run_dir)
+    rounds = sorted(int(p.stem.split("-", 1)[1]) for p in d.glob("client-*.out"))
+    if not rounds:
+        raise b.Fail("client-<n>.out が無い")
+    cells = {}  # (arm, size, life, conns) -> {round: aggregate}
+    meta = {"server": None, "client": None}
+    for n in rounds:
+        c = b.parse_log(d / ("client-%d.out" % n))
+        s = b.parse_log(d / ("server-%d.log" % n))
+        sm = [m for m in s["META"] if m.get("kind") == "server"]
+        cm = [m for m in c["META"] if m.get("kind") == "client"]
+        done = [m for m in c["META"] if m.get("kind") == "client_done"]
+        if not sm or not cm or not done:
+            raise b.Fail("ラウンド %d が未完了（META または client_done が無い）" % n)
+        meta["server"], meta["client"] = sm[0], cm[0]
+        pinned = ["cpu%d" % x for x in b.parse_cpus(sm[0]["cpus"])]
+        by = {}
+        for p in (b.clean(p) for p in c["POINT"]):
+            if p["model"] != "closed":
+                continue
+            by.setdefault((p["impl"], p["size"], p["life"], p["conns"]), []).append(p)
+        for key, runs in by.items():
+            agg = b.aggregate(runs, s["CPU"], s["PROC"], pinned, key[0])
+            agg["order"] = sm[0]["impls"]
+            cells.setdefault(key, {})[n] = agg
+    return rounds, cells, meta
+
+
+def med(vals):
+    vals = [v for v in vals if v is not None]
+    return statistics.median(vals) if vals else None
+
+
+def summarize(rounds, cells):
+    out = {}
+    for (arm, size, life, conns), per in sorted(cells.items()):
+        ctl = cells.get((CONTROL, size, life, conns), {})
+        row = {"rounds": sorted(per),
+               "rps": med([a["rps"] for a in per.values()]),
+               "cpu_us": med([a["cpu_us"] for a in per.values()]),
+               "pinned_cpu_us": med([a["pinned_cpu_us"] for a in per.values()]),
+               "p99_us": med([a["lat"]["p99_us"] for a in per.values()]),
+               "server_cpu_min_core": med([a["server_cpu"] for a in per.values()]),
+               "rss_kb_median": med([a["rss_kb"] for a in per.values()]),
+               "rss_kb_max": max([a["rss_kb"] for a in per.values() if a["rss_kb"]] or [0]) or None,
+               "errors": sum(a["non_2xx"] + a["conn_errors"] for a in per.values())}
+        d = {}
+        for metric, key, lower_better in (("cpu_us", "cpu_us", True), ("rps", "rps", False), ("p99_us", "p99", True), ("rss_kb", "rss_kb", True)):
+            ratios = []
+            for n, a in per.items():
+                c = ctl.get(n)
+                if not c:
+                    continue
+                if key == "p99":
+                    x, y = a["lat"]["p99_us"], c["lat"]["p99_us"]
+                else:
+                    x, y = a[key], c[key]
+                r = pct(x, y)
+                if r is not None:
+                    ratios.append(r)
+            if ratios:
+                d[metric] = {"median_pct": statistics.median(ratios), "per_round_pct": ratios,
+                             "same_sign": max(sum(1 for r in ratios if r > 0), sum(1 for r in ratios if r < 0)), "n": len(ratios)}
+        row["vs_control"] = d
+        out["%s|%s|%s|%d" % (arm, size, life, conns)] = row
+    return out
+
+
+def f(v, nd=0):
+    return "-" if v is None else ("%.*f" % (nd, v))
+
+
+def fp(v):
+    return "-" if v is None else "%+.1f%%" % v
+
+
+def render(rounds, res, meta, conns_main):
+    L = ["## 結果（%d ラウンド、腕の並びはラウンドごとに入れ替え）" % len(rounds), ""]
+    sm, cm = meta["server"], meta["client"]
+    L.append("- サーバ %s・固定 CPU %s、負荷生成 %s、oha %s。各点は %ss x %s 回の中央値、点ごとに先頭 %ss の暖機" % (
+        sm.get("machine_type"), sm.get("cpus"), cm.get("machine_type"), cm.get("oha_version"),
+        cm["args"]["duration_s"], cm["args"]["runs"], cm["args"]["warmup_s"]))
+    L.append("- 差は同じラウンド内の glibc に対する比の中央値（CPU/req・p99・RSS は負なら良い、RPS は正なら良い）。「同符号」は符号がそろったラウンド数 / 全ラウンド数")
+    L += ["", "| 応答 | 接続寿命 | 接続数 | 腕 | RPS | CPU/req（µs） | CPU/req 差 | RPS 差 | p99（µs） | p99 差 | 最大 RSS（MiB） | RSS 差 | 同符号（CPU） | 飽和（最小コア%） |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    keys = sorted(res, key=lambda k: (k.split("|")[1], k.split("|")[2], int(k.split("|")[3]), ["glibc", "glibcaa", "mimalloc", "jemalloc"].index(k.split("|")[0])))
+    for k in keys:
+        arm, size, life, conns = k.split("|")
+        r = res[k]
+        d = r["vs_control"]
+        ss = "%d/%d" % (d["cpu_us"]["same_sign"], d["cpu_us"]["n"]) if "cpu_us" in d and arm != CONTROL else "-"
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            SIZE_LABEL[size], LIFE_LABEL[life], conns, arm, f(r["rps"]), f(r["cpu_us"], 2),
+            fp(d.get("cpu_us", {}).get("median_pct")) if arm != CONTROL else "-", fp(d.get("rps", {}).get("median_pct")) if arm != CONTROL else "-",
+            f(r["p99_us"]), fp(d.get("p99_us", {}).get("median_pct")) if arm != CONTROL else "-",
+            f(r["rss_kb_max"] / 1024.0 if r["rss_kb_max"] else None, 1), fp(d.get("rss_kb", {}).get("median_pct")) if arm != CONTROL else "-",
+            ss, f(r["server_cpu_min_core"], 1)))
+    L += ["", "### 判定の目安（接続数 %d の点）" % conns_main, "",
+          "T = %.1f%%（#1090 の 2 ワーカ・サーバ CPU 固定の A/A）。A/A は同一バイナリ（glibcaa）の差で、この実行のノイズ幅を示す。" % T_PCT, "",
+          "| 応答 | 接続寿命 | A/A の CPU/req 差 | mimalloc の CPU/req 差 | jemalloc の CPU/req 差 | 読み |", "|---|---|---|---|---|---|"]
+    for size in ("small", "large"):
+        for life in ("ka", "rc"):
+            def g(arm):
+                r = res.get("%s|%s|%s|%d" % (arm, size, life, conns_main))
+                return None if not r else r["vs_control"].get("cpu_us")
+            aa, mi, je = g(AA), g("mimalloc"), g("jemalloc")
+            if not (aa and mi and je):
+                continue
+            def verdict(x):
+                m = x["median_pct"]
+                if abs(m) < max(T_PCT, abs(aa["median_pct"])):
+                    return "差を検出できない"
+                same = x["same_sign"] == x["n"]
+                return ("改善" if m < 0 else "悪化") + ("（全ラウンド同符号）" if same else "（符号が割れた、断定しない）")
+            L.append("| %s | %s | %s | %s | %s | mimalloc: %s / jemalloc: %s |" % (
+                SIZE_LABEL[size], LIFE_LABEL[life], fp(aa["median_pct"]), fp(mi["median_pct"]), fp(je["median_pct"]), verdict(mi), verdict(je)))
+    return "\n".join(L)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="alloc_compare.py")
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--json-out", default="")
+    ap.add_argument("--conns", type=int, default=256, help="判定の目安に使う接続数")
+    a = ap.parse_args(argv)
+    try:
+        rounds, cells, meta = collect(a.run_dir)
+    except b.Fail as e:
+        print("エラー: %s" % e, file=sys.stderr)
+        return 1
+    res = summarize(rounds, cells)
+    if a.json_out:
+        Path(a.json_out).write_text(json.dumps({"rounds": rounds, "cells": res}, ensure_ascii=False, indent=1) + "\n")
+    print(render(rounds, res, meta, a.conns))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

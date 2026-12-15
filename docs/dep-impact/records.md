@@ -8,6 +8,15 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-15 — `benches/refs` へ alloc-ref を追加（イシュー #1140、standalone workspace のみ）
+
+- 新規依存（`benches/refs` の standalone workspace のみ、optional feature）: `mimalloc` 0.1.52（`libmimalloc-sys` 0.1.49、C 同梱）・`tikv-jemallocator` 0.8.0（`tikv-jemalloc-sys` 0.8.0+5.4.0、C 同梱）。
+  build 時のみ `cc`・`find-msvc-tools`・`shlex`。いずれも feature 指定のあるビルドにだけ入り、feature なし（対照）では入らない
+- 公開クレートへの波及なし: root の `Cargo.lock`・`crates/**` は無変更。`benches/refs` は root から exclude された別 workspace で、
+  root `deny.toml` の `bans`（mimalloc・jemalloc 系）の対象外（構造上の隔離、上の「依存込みの unsafe 計数と `deny.toml` の `bans`」の方針どおり）
+- 依存側の unsafe 増分は `benches/alloc-unsafe.sh` で計測し、数値は `benches/reports/issue1140-allocator.md` に記録
+- 監査: `scripts/dep-audit-refs.sh`（`benches/refs/deny.toml`・cargo audit）が新メンバーも自動発見して検査する
+
 ## 2026-12-12 — `benches/refs` へ xitca-ref を追加（イシュー #1082、standalone workspace のみ）
 
 `benches/refs`（standalone workspace、root から exclude 済み）に比較対象 `xitca-ref` を追加した。

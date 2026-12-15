@@ -25,4 +25,9 @@ else
 fi
 # source しただけでは振り分けを実行しない（未知のサブコマンド扱いで終了しない）
 if (source "${ROOT}/benches/baseline-2host.sh") >/dev/null 2>&1; then echo "PASS: source では振り分けない"; else echo "FAIL: source で振り分けが走る"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_alloc_compare.py" -v; then echo "PASS: alloc_compare.py の単体検査（#1140）"; else echo "FAIL: alloc_compare.py の単体検査"; FAIL=1; fi
+for s in alloc-compare.sh alloc-unsafe.sh; do
+    if bash -n "${ROOT}/benches/${s}"; then echo "PASS: ${s} の構文"; else echo "FAIL: ${s} の構文"; FAIL=1; fi
+done
+if bash "${ROOT}/benches/alloc-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: alloc-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: alloc-compare.sh が未知サブコマンドを拒否"; fi
 exit "${FAIL}"

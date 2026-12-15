@@ -32,7 +32,10 @@ import loadgen_ceiling as lgc  # noqa: E402
 
 Fail = lgc.Fail
 MARK = re.compile(r"^BL-([A-Z]+) (.*)$")
-IMPLS = ("fandhe", "axum", "hyper", "actix")
+# 既定は比較実装 4 種。環境変数 BL_IMPLS（カンマ区切り）で腕の名前を差し替えられる（アロケータ比較 #1140 用。ポートは並び順で割り当てる）。
+IMPLS = tuple(os.environ.get("BL_IMPLS", "fandhe,axum,hyper,actix").split(","))
+if not all(re.fullmatch(r"[a-z][a-z0-9]{2,11}", n) for n in IMPLS) or len(set(IMPLS)) != len(IMPLS):
+    raise SystemExit("BL_IMPLS の名前は [a-z][a-z0-9]{2,11} で重複なし")
 SIZES = {"small": ("plaintext_small", "/health"), "large": ("json_headers_kb", "/bench/large")}
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
