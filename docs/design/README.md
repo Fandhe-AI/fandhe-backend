@@ -179,7 +179,9 @@
   `SessionDrain`（#498）の 4 並行機構に影響範囲を限定できる。軸 B を伴う一般形のみ
   全公開契約・13 公開クレートの breaking change に波及し影響範囲を限定できないため、
   軸 A + 軸 B の一般形を不採用と結論（軸 A 単独案は否定せず、opt-in feature 化案の
-  第一候補として再検討条件に明記）。fail-closed 原則を根拠に記録）
+  第一候補として再検討条件に明記）。fail-closed 原則を根拠に記録。状態は「一部を ADR-3
+  （`per-core-runtime-v2.md`）で上書き、結論は保留」で、上書きは根拠 4 と再検討条件のみ、
+  #1111・#1112）
 - [`zero-copy-request-head.md`](./zero-copy-request-head.md): P1 ヘッダゼロコピー化
   （`RequestHead` の Range 保持）の設計検討（イシュー #588、性能改善ツリー #579 Phase 2。
   `RequestHead` の公開 API 全量調査（72 参照ファイル）・ライフタイム設計 3 案比較
