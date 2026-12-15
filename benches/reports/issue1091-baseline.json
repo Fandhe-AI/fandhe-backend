@@ -15,7 +15,7 @@
    "version": "1.15.0"
   },
   "args": {
-   "impls": "fandhe axum",
+   "impls": "fandhe axum hyper actix",
    "cells": "small-ka large-ka small-rc large-rc",
    "conns": "64 128 256 512",
    "duration_s": 10,

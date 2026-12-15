@@ -244,6 +244,25 @@ def stale_serve_pid(text, proc_root=None):
     return pid
 
 
+USER_BRACKETED = ("[vdso]", "[vsyscall]", "[heap]", "[stack]", "[anon]", "[uprobes]")
+
+
+def is_kernel_dso(name):
+    """perf の dso 名がカーネル側か。カーネル本体（`[kernel.kallsyms]`）に加え、モジュール（`[gve]`・`[sch_fq_codel]` や `*.ko`）も含める。"""
+    n = str(name)
+    if n.startswith("[kernel") or n.endswith(".ko") or ".ko." in n:
+        return True
+    return n.startswith("[") and n.endswith("]") and n not in USER_BRACKETED
+
+
+def reclassify_perf(p):
+    """dso の一覧から kernel / user の割合を、カーネルモジュールも kernel に含めて求め直す（記録済みのサンプルにも使う）。"""
+    if not isinstance(p, dict) or not p.get("dso"):
+        return p
+    kern = sum(x["pct"] for x in p["dso"] if is_kernel_dso(x["dso"]))
+    return dict(p, kernel_pct=round(kern, 2), user_pct=round(100.0 - kern, 2))
+
+
 def lock_version(lock_path, name, via=None):
     """Cargo.lock から name の版を返す。複数版があるときは via（依存元パッケージ）の dependencies に書かれた版を使う。"""
     try:
@@ -286,7 +305,7 @@ def perf_run(pid, secs, tag):
             m = re.match(r"^\s*([0-9.]+)%\s+(\d+)\s+(\S+)\s+\[[.kH]\]\s+(.+?)\s*$", ln)
             if m:
                 top.append({"pct": float(m.group(1)), "dso": m.group(3), "sym": m.group(4)})
-        kern = sum(x["pct"] for x in dso if x["dso"].startswith("[kernel"))
+        kern = sum(x["pct"] for x in dso if is_kernel_dso(x["dso"]))
         return {"tag": tag, "samples": tot, "kernel_pct": round(kern, 2), "user_pct": round(100.0 - kern, 2) if dso else None,
                 "dso": dso[:12], "top": top[:20]}
     except subprocess.TimeoutExpired:
@@ -860,6 +879,30 @@ def m5_cases(run_dir, impls, raw_prefix):
     return cases, rows
 
 
+def check_slices(cmetas, smetas):
+    """全スライスの共通条件（コミット・マシン・固定 CPU・計測時間・反復数など）を照合し、違えば Fail。スライスごとに違ってよいのは実装の組だけ。"""
+    if len(cmetas) != len(smetas):
+        raise Fail("client META（%d）と server META（%d）の数が合わない" % (len(cmetas), len(smetas)))
+
+    def same(items, getter, what):
+        vals = [json.dumps(getter(m), sort_keys=True) for m in items]
+        if len(set(vals)) > 1:
+            raise Fail("スライス間で %s が違う: %s" % (what, " / ".join(vals)))
+    for key in ("commit", "dirty", "nproc", "machine_type", "oha_version"):
+        same(cmetas, lambda m, k=key: m.get(k), "client の %s" % key)
+    same(cmetas, lambda m: {k: v for k, v in (m.get("args") or {}).items() if k != "impls"}, "client の計測条件（args）")
+    for key in ("nproc", "machine_type", "cpus", "port_base", "impls", "lscpu_topology"):
+        same(smetas, lambda m, k=key: m.get(k), "server の %s" % key)
+    seen = {}
+    for i, m in enumerate(cmetas):
+        for n in str((m.get("args") or {}).get("impls", "")).split():
+            if n in seen:
+                raise Fail("実装 %s が複数のスライス（%s と %d）で計測されている" % (n, seen[n], i))
+            seen[n] = i
+            if n not in (smetas[0].get("impls") or []):
+                raise Fail("実装 %s が server の起動した実装に無い" % n)
+
+
 def slice_server_raw(runs, srv_raw_of):
     """評価点の計測が走ったスライスのサーバログの raw 参照を返す（別スライスのログを根拠にしない）。"""
     slices = {r.get("_slice") for r in runs}
@@ -920,8 +963,7 @@ def assemble(run_dir, out, ext_out, thr):
     cmeta, smeta = cmetas[0], smetas[0]
     # 実装間の応答の一致を、全スライス通して検査する（スライスが違っても同じ実装は同じ応答でなければならない）
     check_parity({"%s@%d" % (n, i): p for i, m in enumerate(smetas) for n, p in m["parity"].items()})
-    if len({m["commit"] for m in cmetas}) != 1:
-        raise Fail("スライス間で commit が違う")
+    check_slices(cmetas, smetas)
     pinned = ["cpu%d" % c for c in parse_cpus(smeta["cpus"])]
     nproc = int(smeta["nproc"])
     points = [clean(p) for p in cm["POINT"]]
@@ -938,6 +980,7 @@ def assemble(run_dir, out, ext_out, thr):
     env = lgc.build_env(lgc.read_json_file(d / "env-manifest-server.json"), lgc.read_json_file(d / "env-manifest-client.json"), smeta, cmeta)
     args = cmeta["args"]
     duration, warmup, runs = args["duration_s"], args["warmup_s"], int(args["runs"])
+    sm["PERF"] = [reclassify_perf(p) for p in sm["PERF"]]
     perf_by = {p.get("tag"): p for p in sm["PERF"] if isinstance(p, dict)}
     reasons = {"server": "計測窓内のサーバ CPU サンプルが 2 点未満、または固定 CPU の値を欠く", "loadgen": "負荷生成機の CPU を採取できない"}
     cases = []
@@ -1024,7 +1067,7 @@ def assemble(run_dir, out, ext_out, thr):
         "run": {"id": "%s-%s-baseline-1091" % (re.sub(r"[-:]", "", started), commit[:12]), "started_at": started, "finished_at": finished,
                 "commit_sha": commit, "dirty": any(bool(m.get("dirty")) for m in cmetas)},
         "harness": {"script": "benches/baseline-2host.sh", "load_tool": {"name": "oha", "version": str(cmeta.get("oha_version", "")).replace("oha ", "")},
-                    "args": {"impls": args["impls"], "cells": args["cells"], "conns": args["conns"], "duration_s": duration, "warmup_s": warmup,
+                    "args": {"impls": " ".join(n for n in IMPLS if n in {x for m in cmetas for x in str(m["args"]["impls"]).split()}), "cells": args["cells"], "conns": args["conns"], "duration_s": duration, "warmup_s": warmup,
                              "runs": runs, "open_connections": args["open_connections"], "open_runs": args["open_runs"], "topology": "two_host",
                              "server_cpus": smeta["cpus"], "thr_server_cpu_pct": thr["server_cpu"], "thr_rps_growth_pct": thr["rps_growth"],
                              "thr_loadgen_cpu_pct": thr["loadgen_cpu"]}},
@@ -1104,7 +1147,7 @@ def render(doc, side):
         if "cpu_breakdown_pct" not in ps:
             continue
         b = ps["cpu_breakdown_pct"]
-        tops = [t for t in (pf.get("top") or []) if not str(t["dso"]).startswith("[kernel")][:3]
+        tops = [t for t in (pf.get("top") or []) if not is_kernel_dso(t["dso"])][:3]
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             md(c["target"]), c["axes"]["response_size"], c["axes"]["connection_lifetime"], fmt(b["user"], 1), fmt(b["sys"], 1), fmt(b["softirq"], 1),
             fmt(b["irq"], 1), fmt(b["steal"], 1), fmt(b["idle"], 1), fmt(pf.get("kernel_pct"), 1), fmt(pf.get("user_pct"), 1),

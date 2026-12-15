@@ -130,26 +130,26 @@
 
 ## perf の内訳（user / kernel）
 
-c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU の /proc/stat の内訳（M1 の評価点、%）と、(2) `perf record -e cpu-clock` のサンプルの kernel 割合（サーバプロセスのみ。softirq の一部は含まない）を示す。
+c3 は PMU が使えないため HW カウンタは取らない。(1) 固定 CPU の /proc/stat の内訳（M1 の評価点、%）と、(2) `perf record -e cpu-clock` のサンプルの kernel 割合（サーバプロセスのみ。softirq の一部は含まない。カーネルモジュール（`[gve]`・`[sch_fq_codel]` 等）の分も kernel に数える）を示す。
 
 | 実装 | 応答 | 接続寿命 | user% | sys% | softirq% | irq% | steal% | idle% | perf kernel% | perf user% | 主な user 側シンボル（上位 3） |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| fandhe | plaintext_small | keep_alive | 32.7 | 46.1 | 21.3 | 0.0 | 0.0 | 0.8 | 64.0 | 36.0 | fandhe_backend_core::server::handle_conn 12.1%; 0x000000000000099a 2.1%; \<memchr::arch::x86_64::avx2::packedpair: 1.7% |
-| fandhe | plaintext_small | reconnect_each | 26.8 | 43.4 | 28.6 | 0.0 | 0.0 | 1.4 | 69.5 | 30.5 | fandhe_backend_core::server::handle_conn 4.8%; \<fandhe_backend_core::server::BoundServe 1.6% |
-| fandhe | json_headers_kb | keep_alive | 46.9 | 31.7 | 20.0 | 0.0 | 0.0 | 1.0 | 49.3 | 50.7 | fandhe_backend_core::server::handle_conn 9.1%; \<core_bench::BenchHandler as fandhe_back 8.0%; malloc 3.6% |
-| fandhe | json_headers_kb | reconnect_each | 32.9 | 38.7 | 27.2 | 0.0 | 0.0 | 1.2 | 63.7 | 36.3 | fandhe_backend_core::server::handle_conn 3.9%; \<core_bench::BenchHandler as fandhe_back 2.3%; malloc 1.6% |
-| axum | plaintext_small | keep_alive | 43.5 | 37.8 | 18.1 | 0.0 | 0.0 | 0.7 | 53.2 | 46.8 | \<hyper::proto::h1::dispatch::Dispatcher\< 3.7%; \<hyper::proto::h1::role::Server as hyper 2.8%; malloc 2.6% |
-| axum | plaintext_small | reconnect_each | 33.7 | 37.2 | 22.9 | 0.0 | 0.0 | 6.0 | 61.6 | 38.4 | malloc 2.2%; \<axum::serve::Serve\<tokio::net::tcp::lis 1.6% |
-| axum | json_headers_kb | keep_alive | 48.6 | 31.8 | 17.9 | 0.0 | 0.0 | 2.0 | 48.3 | 51.7 | \<axum_ref::large as axum::handler::Handl 2.7%; \<hyper::proto::h1::dispatch::Dispatcher\< 2.5%; \<http::header::map::HeaderMap\>::insert:: 2.3% |
-| axum | json_headers_kb | reconnect_each | 36.5 | 34.9 | 19.0 | 0.0 | 0.0 | 9.5 | 57.2 | 42.8 | malloc 2.5% |
-| hyper | plaintext_small | keep_alive | 30.7 | 47.2 | 21.1 | 0.0 | 0.0 | 0.8 | 64.3 | 35.6 | hyper_ref::serve::{closure#0}::{closure# 2.1%; \<hyper::proto::h1::role::Server as hyper 1.9%; malloc 1.9% |
-| hyper | plaintext_small | reconnect_each | 20.9 | 40.9 | 26.7 | 0.0 | 0.0 | 10.9 | 72.6 | 27.4 | - |
-| hyper | json_headers_kb | keep_alive | 39.8 | 39.3 | 19.9 | 0.0 | 0.0 | 0.7 | 57.4 | 42.6 | \<hyper::proto::h1::conn::Conn\<hyper_util 3.5%; hyper_ref::handle::{closure#0} 2.6%; \<hyper::proto::h1::role::Server as hyper 2.3% |
-| hyper | json_headers_kb | reconnect_each | 24.6 | 40.2 | 26.3 | 0.0 | 0.0 | 8.9 | 69.1 | 30.9 | - |
-| actix | plaintext_small | keep_alive | 34.7 | 46.2 | 19.0 | 0.0 | 0.0 | 0.1 | 61.6 | 38.4 | \<actix_http::h1::codec::Codec as tokio_u 2.2% |
-| actix | plaintext_small | reconnect_each | 24.3 | 45.4 | 29.2 | 0.0 | 0.0 | 0.7 | 71.4 | 28.6 | - |
-| actix | json_headers_kb | keep_alive | 44.0 | 34.6 | 22.2 | 0.0 | 0.0 | 0.0 | 53.9 | 46.1 | \<actix_http::h1::codec::Codec as tokio_u 3.2%; actix_web::handler::handler_service::\<ac 2.9%; \<actix_http::header::map::HeaderMap\>::in 2.4% |
-| actix | json_headers_kb | reconnect_each | 28.4 | 41.5 | 27.1 | 0.0 | 0.0 | 2.9 | 66.8 | 33.2 | - |
+| fandhe | plaintext_small | keep_alive | 32.7 | 46.1 | 21.3 | 0.0 | 0.0 | 0.8 | 67.6 | 32.4 | fandhe_backend_core::server::handle_conn 12.1%; 0x000000000000099a 2.1%; \<memchr::arch::x86_64::avx2::packedpair: 1.7% |
+| fandhe | plaintext_small | reconnect_each | 26.8 | 43.4 | 28.6 | 0.0 | 0.0 | 1.4 | 73.0 | 27.0 | fandhe_backend_core::server::handle_conn 4.8%; \<fandhe_backend_core::server::BoundServe 1.6% |
+| fandhe | json_headers_kb | keep_alive | 46.9 | 31.7 | 20.0 | 0.0 | 0.0 | 1.0 | 52.3 | 47.7 | fandhe_backend_core::server::handle_conn 9.1%; \<core_bench::BenchHandler as fandhe_back 8.0%; malloc 3.6% |
+| fandhe | json_headers_kb | reconnect_each | 32.9 | 38.7 | 27.2 | 0.0 | 0.0 | 1.2 | 66.9 | 33.1 | fandhe_backend_core::server::handle_conn 3.9%; \<core_bench::BenchHandler as fandhe_back 2.3%; malloc 1.6% |
+| axum | plaintext_small | keep_alive | 43.5 | 37.8 | 18.1 | 0.0 | 0.0 | 0.7 | 56.3 | 43.7 | \<hyper::proto::h1::dispatch::Dispatcher\< 3.7%; \<hyper::proto::h1::role::Server as hyper 2.8%; malloc 2.6% |
+| axum | plaintext_small | reconnect_each | 33.7 | 37.2 | 22.9 | 0.0 | 0.0 | 6.0 | 64.3 | 35.7 | malloc 2.2%; \<axum::serve::Serve\<tokio::net::tcp::lis 1.6% |
+| axum | json_headers_kb | keep_alive | 48.6 | 31.8 | 17.9 | 0.0 | 0.0 | 2.0 | 51.0 | 49.0 | \<axum_ref::large as axum::handler::Handl 2.7%; \<hyper::proto::h1::dispatch::Dispatcher\< 2.5%; \<http::header::map::HeaderMap\>::insert:: 2.3% |
+| axum | json_headers_kb | reconnect_each | 36.5 | 34.9 | 19.0 | 0.0 | 0.0 | 9.5 | 59.7 | 40.3 | malloc 2.5% |
+| hyper | plaintext_small | keep_alive | 30.7 | 47.2 | 21.1 | 0.0 | 0.0 | 0.8 | 68.0 | 32.0 | hyper_ref::serve::{closure#0}::{closure# 2.1%; \<hyper::proto::h1::role::Server as hyper 1.9%; malloc 1.9% |
+| hyper | plaintext_small | reconnect_each | 20.9 | 40.9 | 26.7 | 0.0 | 0.0 | 10.9 | 76.3 | 23.7 | - |
+| hyper | json_headers_kb | keep_alive | 39.8 | 39.3 | 19.9 | 0.0 | 0.0 | 0.7 | 60.9 | 39.1 | \<hyper::proto::h1::conn::Conn\<hyper_util 3.5%; hyper_ref::handle::{closure#0} 2.6%; \<hyper::proto::h1::role::Server as hyper 2.3% |
+| hyper | json_headers_kb | reconnect_each | 24.6 | 40.2 | 26.3 | 0.0 | 0.0 | 8.9 | 72.4 | 27.6 | - |
+| actix | plaintext_small | keep_alive | 34.7 | 46.2 | 19.0 | 0.0 | 0.0 | 0.1 | 65.5 | 34.5 | \<actix_http::h1::codec::Codec as tokio_u 2.2% |
+| actix | plaintext_small | reconnect_each | 24.3 | 45.4 | 29.2 | 0.0 | 0.0 | 0.7 | 74.9 | 25.1 | - |
+| actix | json_headers_kb | keep_alive | 44.0 | 34.6 | 22.2 | 0.0 | 0.0 | 0.0 | 57.6 | 42.4 | \<actix_http::h1::codec::Codec as tokio_u 3.2%; actix_web::handler::handler_service::\<ac 2.9%; \<actix_http::header::map::HeaderMap\>::in 2.4% |
+| actix | json_headers_kb | reconnect_each | 28.4 | 41.5 | 27.1 | 0.0 | 0.0 | 2.9 | 70.1 | 29.9 | - |
 
 プロセス単位の user / sys（µs/req、`/proc/<pid>/stat` の増分）:
 

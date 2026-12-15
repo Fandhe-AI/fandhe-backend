@@ -234,5 +234,53 @@ class M5Reject(unittest.TestCase):
             self.assertEqual(b.m5_targets(d), [])
 
 
+def slice_metas(impls=("fandhe axum", "hyper actix"), **over):
+    cm = [{"kind": "client", "commit": "a" * 40, "dirty": False, "nproc": 16, "machine_type": "c4-standard-16", "oha_version": "oha 1.15.0",
+           "args": {"impls": i, "cells": "small-ka", "conns": "64 128", "duration_s": 10, "warmup_s": 2, "runs": 3, "open_connections": 256, "open_runs": 2}} for i in impls]
+    sm = [{"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "cpus": "1,2", "port_base": 3200, "impls": ["fandhe", "axum", "hyper", "actix"],
+           "lscpu_topology": "0,0,0"} for _ in impls]
+    return cm, sm
+
+
+class Slices(unittest.TestCase):
+    def test_consistent_slices_pass(self):
+        b.check_slices(*slice_metas())
+
+    def test_mismatched_conditions_are_rejected(self):
+        for mutate, what in ((lambda c, s: c[1]["args"].update(duration_s=30), "args"), (lambda c, s: c[1]["args"].update(runs=5), "args"),
+                             (lambda c, s: c[1].update(commit="b" * 40), "commit"), (lambda c, s: c[1].update(machine_type="c4-standard-8"), "machine_type"),
+                             (lambda c, s: s[1].update(cpus="3,4"), "cpus"), (lambda c, s: s[1].update(nproc=4), "nproc"),
+                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base")):
+            c, s = slice_metas()
+            mutate(c, s)
+            with self.assertRaises(b.Fail, msg=what) as cm:
+                b.check_slices(c, s)
+            self.assertIn(what, str(cm.exception))
+
+    def test_duplicate_impl_and_count_mismatch_are_rejected(self):
+        c, s = slice_metas(impls=("fandhe axum", "axum hyper"))
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s)
+        c, s = slice_metas()
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s[:1])
+        c, s = slice_metas(impls=("fandhe axum", "hyper nope"))
+        with self.assertRaises(b.Fail):
+            b.check_slices(c, s)
+
+
+class PerfKernel(unittest.TestCase):
+    def test_kernel_modules_count_as_kernel(self):
+        p = {"tag": "x", "dso": [{"dso": "[kernel.kallsyms]", "pct": 60.0, "samples": 6}, {"dso": "[gve]", "pct": 3.5, "samples": 1},
+                                 {"dso": "[sch_fq_codel]", "pct": 0.5, "samples": 1}, {"dso": "core-bench", "pct": 30.0, "samples": 3},
+                                 {"dso": "[vdso]", "pct": 6.0, "samples": 1}]}
+        r = b.reclassify_perf(p)
+        self.assertAlmostEqual(r["kernel_pct"], 64.0)
+        self.assertAlmostEqual(r["user_pct"], 36.0)
+        self.assertTrue(b.is_kernel_dso("[kernel.kallsyms]") and b.is_kernel_dso("[gve]") and b.is_kernel_dso("nf_tables.ko"))
+        self.assertFalse(b.is_kernel_dso("libc.so.6") or b.is_kernel_dso("[vdso]") or b.is_kernel_dso("actix-ref"))
+        self.assertEqual(b.reclassify_perf({"tag": "t", "unavailable": "perf が無い"}), {"tag": "t", "unavailable": "perf が無い"})
+
+
 if __name__ == "__main__":
     unittest.main()
