@@ -22,8 +22,6 @@
 //! feature `net` を有効化すると tokio `net` が追加され、[`socket`] が公開される。
 //! エラー型は依存最小化のため `thiserror` 等を使わず手実装している。
 
-#![forbid(unsafe_code)]
-
 pub mod body;
 pub mod buffer;
 pub mod chunked;
