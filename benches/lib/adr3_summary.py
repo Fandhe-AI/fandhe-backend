@@ -220,7 +220,7 @@ def sk_table(sk, cpu_rows):
 def redact(obj):
     """環境マニフェストから、ホスト名・IP・ホームのパス・ユーザー名・VM 名・実行 ID・プロジェクトを伏せる。"""
     if isinstance(obj, dict):
-        drop = re.compile(r"host|user|project|account|email|instance|vm_?name|run_?id|zone_?url|self_?link|ssh|fingerprint|machine_?id|boot_?id|serial", re.I)
+        drop = re.compile(r"host_?name|user|project|account|email|instance|vm_?name|run_?id|zone_?url|self_?link|ssh|fingerprint|machine_?id|boot_?id|serial", re.I)
         return {k: ("<redacted>" if drop.search(k) else redact(v)) for k, v in obj.items()}
     if isinstance(obj, list):
         return [redact(v) for v in obj]

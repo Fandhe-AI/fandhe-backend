@@ -76,7 +76,7 @@ class SummaryTest(unittest.TestCase):
             self.assertAlmostEqual(o[0]["rate_pct"], -1.0, places=1)
 
     def test_redact(self):
-        r = s.redact({"hostname": "x", "net": {"ip": "10.1.2.3 and /home/alice/x"}, "vm": "fandhe-bench-abc-server", "kernel": "6.8"})
+        r = s.redact({"hostname": "x", "net": {"ip": "192.0.2.3 and /home/alice/x"}, "vm": "fandhe-bench-abc-server", "kernel": "6.8"})
         self.assertEqual(r["hostname"], "<redacted>")
         self.assertEqual(r["net"]["ip"], "<ip> and /<home>/x")
         self.assertEqual(r["vm"], "<vm>")
