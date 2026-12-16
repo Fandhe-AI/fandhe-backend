@@ -67,7 +67,7 @@
 ### 2.4 S1 との組み合わせ
 
 - プローブの epoll 版・io_uring 版は、どちらも monoio の thread-per-core ドライバである。io_uring の上積みは、L3（per-core）の構造を採ることを前提にした値になる。tokio multi-thread のまま io_uring に載せ替えた値ではない。
-- S1（2 台構成、サーバ c3・2 コア固定・ワーカ 2、#1100）で、per-core の腕 (a)・(b) は tokio multi-thread の基準に対し次の差だった。総合判定は `hold`（c=16384 の大量接続と `spawn_blocking` 圧縮で悪化）で、ADR-3（#1110）は未決。
+- S1（2 台構成、サーバ c3・2 コア固定・ワーカ 2、#1100）で、per-core の腕 (a)・(b) は tokio multi-thread の基準に対し次の差だった。総合判定は `hold`（c=16384 の大量接続と `spawn_blocking` 圧縮で悪化）。ADR-3（#1110）は本書の作成時点では未決で、その後 2026-12-16 に腕 (b) の実験実装へ進むと判定された。
   - keep-alive の `/health`: RPS +8.0%（(a)）・+10.7%（(b)）
   - 毎回張り直す `/health`: (a) +10.9%、(b) −0.2%
 - S1 の飽和点では、kernel 側が CPU の大半を占める（perf の kernel 割合は keep-alive 67〜69%、毎回張り直し 74〜75%。`/proc/stat` の sys 43〜48%・softirq 20〜32%）。2 台構成でも kernel 経路を削る余地はある。ただし、**io_uring がそれをどれだけ削るかは 2 台構成で一度も測っていない**。
