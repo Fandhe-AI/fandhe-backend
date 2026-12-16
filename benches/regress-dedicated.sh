@@ -12,7 +12,7 @@
 #   mark-phase-base <履歴エントリ名>   PASS の履歴エントリを Phase 基準に指定する
 # 必須環境変数（run）: BENCH_GCP_PROJECT / BENCH_GCP_ZONE。任意: BENCH_GIT_REF（cur、既定 HEAD。push 済みの 40 桁 SHA）、
 #   REGRESS_RAW_DIR（未加工の回収先。リポジトリ外。既定 ~/.local/share/fandhe-regress-dedicated）、
-#   REGRESS_PAIRS（系統あたりのセッション数、既定 24）、REGRESS_POINTS（既定 "2x256"）、REGRESS_DURATION / REGRESS_WARMUP、
+#   REGRESS_PAIRS（系統あたりのセッション数、既定 24）、REGRESS_POINTS（既定 "1x256"。2x256 は実機で未飽和になった、設計 12.2）、REGRESS_DURATION / REGRESS_WARMUP、
 #   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）。テスト用の差し替え: REGRESS_{RUN_SH,ALARM_SH,AA_SH,GCLOUD,HISTORY_DIR}
 # 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・入力・前提エラー・履歴の保存失敗 / 3 INCONCLUSIVE（1 は退行の FAIL にだけ使う）
 # 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は run.sh に任せる。
@@ -245,7 +245,7 @@ cmd_run() {
     done
     local cur="${BENCH_GIT_REF:-$(git -C "${REPO_ROOT}" rev-parse HEAD)}"
     is_sha "${cur}" || die 2 "BENCH_GIT_REF は 40 桁の SHA にしてください"
-    local pairs="${REGRESS_PAIRS:-24}" points="${REGRESS_POINTS:-2x256}" dur="${REGRESS_DURATION:-10}" warm="${REGRESS_WARMUP:-2}"
+    local pairs="${REGRESS_PAIRS:-24}" points="${REGRESS_POINTS:-1x256}" dur="${REGRESS_DURATION:-10}" warm="${REGRESS_WARMUP:-2}"
     need_uint REGRESS_PAIRS "${pairs}"
     need_uint REGRESS_DURATION "${dur}"
     [[ "${warm}" =~ ^[0-9]{1,2}$ ]] || die 2 "REGRESS_WARMUP が不正"

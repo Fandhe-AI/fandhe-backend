@@ -124,7 +124,7 @@
 │   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
 │   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
 │   ├── regress-dedicated.sh            # 層 3（専有機 2 台の退行判定）を手元から手動で実行し、判定を履歴
-│   │                                    # （`reports/data/regress-dedicated/`）に残す（イシュー #1130）。BLOCKED は計測せず記録
+│   │                                    # （`reports/data/regress-dedicated/`）に残す。検知力の評価の再判定データは `reports/data/issue1130-eval/`（イシュー #1130）。BLOCKED は計測せず記録
 │   ├── lib/regression_judge.py         # 層 3 の判定器（同 run 内の比、T は A:A2 のみ、verdict.json の検証、検知力評価）
 │   ├── infra/compare-gcp.sh            # bench-compare.sh を手元から GCP の使い捨て VM で 1 回回し、
 │   │                                    # 結果の履歴を保存する手動専用ラッパー（イシュー #1171。

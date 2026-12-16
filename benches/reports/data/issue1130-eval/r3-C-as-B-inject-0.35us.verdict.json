@@ -1,0 +1,112 @@
+{
+  "arms": [
+    "A",
+    "A2",
+    "B"
+  ],
+  "budget": {
+    "exceeded": true,
+    "items": [
+      {
+        "conns": 256,
+        "metric": "server_cpu_us_per_req",
+        "workers": 1
+      },
+      {
+        "conns": 256,
+        "metric": "rps",
+        "workers": 1
+      }
+    ],
+    "limit": 0.025,
+    "note": "記録と起票のみ。自動停止はしない"
+  },
+  "commits": {
+    "base": "1b70ae50cb191483f65b2fc6812a234383e6ff0a",
+    "cur": "5663230afcf07360bff09622d26ae84f142ca2f1",
+    "prev": null
+  },
+  "exit_code": 1,
+  "judged_cells": [
+    {
+      "conns": 256,
+      "metrics": {
+        "rps": {
+          "budget_cum": 0.025,
+          "budget_exceeded": true,
+          "ci95_vs_ref": [
+            0.9270031376406304,
+            0.9439629346966495
+          ],
+          "excluded": {
+            "A": {},
+            "A2": {},
+            "B": {}
+          },
+          "mde": 0.017532769083342892,
+          "n": {
+            "A": 24,
+            "A2": 24,
+            "B": 24
+          },
+          "ratio_vs_base": 0.9370486084349722,
+          "ratio_vs_ref": 0.9370486084349722,
+          "ref_arm": "A",
+          "status": "FAIL",
+          "t": 0.055
+        },
+        "server_cpu_us_per_req": {
+          "budget_cum": 0.025,
+          "budget_exceeded": true,
+          "ci95_vs_ref": [
+            1.0594660032691756,
+            1.0779051168120837
+          ],
+          "excluded": {
+            "A": {},
+            "A2": {},
+            "B": {}
+          },
+          "mde": 0.017825020556867965,
+          "n": {
+            "A": 24,
+            "A2": 24,
+            "B": 24
+          },
+          "ratio_vs_base": 1.065791880750535,
+          "ratio_vs_ref": 1.065791880750535,
+          "ref_arm": "A",
+          "status": "FAIL",
+          "t": 0.055
+        }
+      },
+      "workers": 1
+    }
+  ],
+  "layer": 3,
+  "not_judged": [
+    {
+      "cell": "closed:w1c256:p99_ms",
+      "reason": "adr1_deferred"
+    },
+    {
+      "cell": "closed:w1c256:machine_cpu_us_per_req",
+      "reason": "adr1_deferred"
+    }
+  ],
+  "not_measured": [
+    "m3_rss",
+    "m4_doc_worst_total",
+    "m5_reject_path_cpu"
+  ],
+  "params": {
+    "boot": 2000,
+    "fp_reps": 500,
+    "min_sessions": 20,
+    "seed": "regress"
+  },
+  "reason": "none",
+  "schema": "fandhe-bench-verdict",
+  "verdict": "FAIL",
+  "version": 1
+}

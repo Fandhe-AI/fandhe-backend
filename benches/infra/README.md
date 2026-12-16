@@ -39,6 +39,7 @@ M1〜M5 を通しで再現する手順は [`../README.md`](../README.md) の「�
 | `BENCH_GCP_COMPACT_PLACEMENT` | `0` | `1` で近接配置ポリシー（下記） |
 | `BENCH_GCP_MAX_RUN_DURATION` | `4h` | VM 自身の上限（`^[0-9]+[hm]$`） |
 | `BENCH_RUN_TIMEOUT` | `210m` | 手元の計測期限。上の値より短く |
+| `BENCH_IAP_WAIT_SEC` / `BENCH_IAP_POLL_SEC` | `600` / `15` | 作成直後の VM へ IAP で入れるまで待つ上限・間隔（秒）。非負整数のみ、それぞれ 3600・600 以下。不正値は VM の作成前に拒否 |
 | `BENCH_GCP_RUN_BUDGET_USD` | `10` | 1 回の上限。10 超は拒否 |
 | `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価。0.08 未満は拒否（費用上限の検査を弱められない） |
 | `BENCH_RUN_ID` | 自動生成 | ラベル・VM 名に使う |
@@ -137,7 +138,12 @@ bash benches/regress-dedicated.sh history                                       
 - 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は `run.sh` の多段停止に任せる。
 - 見積もりは既定（24 件 x 3〜4 系統 x 1 点）で約 1.1 時間分。上限寿命 4h に収まらない設定は作成前に拒否する。
 - 層 4（全比較対象のスイープ）はリリース前と各 Phase の終わりに `benches/baseline-2host.sh` を `run.sh` 経由で回す。退行の判定はしない。
-- 実機での初回運用は未実施（未検証）。
+- 実機で回した結果は `benches/reports/issue1130-regression-detection-eval.md` 3.2 節。計測点の既定は `1x256`
+  （`2x256` は未飽和で BLOCKED になった）。サーバ CPU の固定は `BENCH_SERVER_CPUS=1,2`、生成機は c4-standard-16 を使った。
+- **run の実行中は `benches/` 配下のスクリプト（`run.sh`・`regress-dedicated.sh`・`aa-mde.sh`）を編集しない。** bash はスクリプトを逐次読むので、
+  書き換えると計測後の後処理が構文エラーで落ちる（実際に起きた）。編集は run の終了後に行う。
+- 作成直後の VM は IAP が引けず、最初の ssh・scp が `Failed to lookup instance` で落ちることがある。`run.sh` は最初の転送の前に
+  疎通を待つ（`BENCH_IAP_WAIT_SEC` 既定 600 秒・最大 3600、`BENCH_IAP_POLL_SEC` 既定 15 秒・最大 600。非負整数のみ許可し、不正値は VM の作成前に拒否）。
 
 ## HW カウンタ付きの L1 内訳（#1214）
 

@@ -51,6 +51,16 @@ gc_ssh() { # <vm> <remote-command>
 gc_scp_to() { # <local> <vm> <remote-path>
   bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute scp "$1" "$2:$3" --zone "$BENCH_GCP_ZONE" --tunnel-through-iap
 }
+# 作成直後の VM は IAP がインスタンスを引けず ssh・scp が即座に失敗することがある
+# （'Failed to lookup instance'、実機で 2 回連続して確認、#1130）。最初の転送の前に疎通を待つ
+wait_iap_ready() { # <vm>
+  ((BI_DRY_RUN)) && { gc_ssh "$1" true; return 0; }
+  local end=$((SECONDS + BI_IAP_WAIT_SEC))
+  until gc_ssh "$1" true >/dev/null 2>&1; do
+    ((SECONDS < end)) || bi_die 1 "$1 へ IAP 経由で接続できないまま待機上限に達した"
+    sleep "${BI_IAP_POLL_SEC}"
+  done
+}
 gc_scp_from() { # <vm> <remote-path> <local>
   bi_exec gcloud --project "$BENCH_GCP_PROJECT" --quiet compute scp "$1:$2" "$3" --zone "$BENCH_GCP_ZONE" --tunnel-through-iap
 }
@@ -224,6 +234,7 @@ cmd_measure() {
     pin=""
     if [[ "$vm" == "$srv" && -n "$BI_SERVER_CPUS" ]]; then pin="taskset -c ${BI_SERVER_CPUS} "; fi
     if [[ "$vm" == "$cli" && -n "$BI_CLIENT_CPUS" ]]; then pin="taskset -c ${BI_CLIENT_CPUS} "; fi
+    wait_iap_ready "$vm"
     gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$vm" bootstrap.sh
     gc_ssh "$vm" "bash ~/bootstrap.sh $sha $url"
     gc_ssh "$vm" "cd ~/fandhe-backend && if [ -f benches/lib/env-manifest.sh ]; then ${pin}bash benches/lib/env-manifest.sh; else echo '{\"unavailable\":{\"reason\":\"env-manifest（#1078）未導入\"}}'; fi > ~/env-manifest.json"
@@ -293,6 +304,7 @@ cmd_prepare() {
   bi_require_match BENCH_GIT_REF "$sha" '^[0-9a-f]{40}$'
   url="$(repo_url)"
   srv="$(bi_vm_name "$id" server)"
+  wait_iap_ready "$srv"
   gc_scp_to "$SCRIPT_DIR/remote/bootstrap.sh" "$srv" bootstrap.sh
   gc_ssh "$srv" "bash ~/bootstrap.sh $sha $url"
 }

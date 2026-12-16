@@ -1,0 +1,316 @@
+{
+  "manifest_version": 1,
+  "generated_at": "2026-12-16T16:42:43Z",
+  "host": {
+    "os": "Linux",
+    "kernel_release": {
+      "status": "ok",
+      "value": "7.0.0-1021-gcp"
+    },
+    "kernel_version": {
+      "status": "ok",
+      "value": "#23~24.04.1-Ubuntu SMP PREEMPT Wed Dec  2 17:45:10 UTC 2026"
+    },
+    "arch": {
+      "status": "ok",
+      "value": "x86_64"
+    },
+    "logical_cpus": {
+      "status": "ok",
+      "value": 8
+    },
+    "virtualization": {
+      "status": "ok",
+      "value": "google"
+    },
+    "cpu_model": {
+      "status": "ok",
+      "value": "Intel(R) Xeon(R) Platinum 8481C CPU @ 2.70GHz"
+    },
+    "microcode": {
+      "status": "ok",
+      "value": [
+        "0xffffffff"
+      ]
+    }
+  },
+  "cpu_power": {
+    "governor": {
+      "status": "unavailable",
+      "reason": "存在しない: cpu*/cpufreq/scaling_governor（仮想環境など）"
+    },
+    "turbo": {
+      "status": "unavailable",
+      "reason": "no_turbo / boost ともに存在しない"
+    },
+    "cstate_kernel_args": {
+      "status": "ok",
+      "value": []
+    },
+    "cstate_states": {
+      "status": "unavailable",
+      "reason": "存在しない: cpu0/cpuidle（仮想環境など）"
+    },
+    "smt_control": {
+      "status": "ok",
+      "value": "on"
+    },
+    "smt_active": {
+      "status": "ok",
+      "value": "1"
+    }
+  },
+  "irq_numa": {
+    "irqbalance": {
+      "status": "ok",
+      "value": "inactive"
+    },
+    "nic_irq_affinity": {
+      "status": "ok",
+      "value": [
+        {
+          "irq": "31",
+          "affinity": "0"
+        },
+        {
+          "irq": "32",
+          "affinity": "1"
+        },
+        {
+          "irq": "33",
+          "affinity": "2"
+        },
+        {
+          "irq": "34",
+          "affinity": "3"
+        },
+        {
+          "irq": "35",
+          "affinity": "4"
+        },
+        {
+          "irq": "36",
+          "affinity": "5"
+        },
+        {
+          "irq": "37",
+          "affinity": "6"
+        },
+        {
+          "irq": "38",
+          "affinity": "7"
+        },
+        {
+          "irq": "39",
+          "affinity": "0"
+        },
+        {
+          "irq": "40",
+          "affinity": "1"
+        },
+        {
+          "irq": "41",
+          "affinity": "2"
+        },
+        {
+          "irq": "42",
+          "affinity": "3"
+        },
+        {
+          "irq": "43",
+          "affinity": "4"
+        },
+        {
+          "irq": "44",
+          "affinity": "5"
+        },
+        {
+          "irq": "45",
+          "affinity": "6"
+        },
+        {
+          "irq": "46",
+          "affinity": "7"
+        },
+        {
+          "irq": "47",
+          "affinity": "0-7"
+        }
+      ]
+    },
+    "numa_nodes": {
+      "status": "ok",
+      "value": [
+        {
+          "node": "node0",
+          "cpulist": "0-7"
+        }
+      ]
+    },
+    "process_cpu_affinity": {
+      "status": "ok",
+      "value": "1-2"
+    },
+    "process_mems_allowed": {
+      "status": "ok",
+      "value": "0"
+    }
+  },
+  "limits": {
+    "nofile_soft": {
+      "status": "ok",
+      "value": "1024"
+    },
+    "nofile_hard": {
+      "status": "ok",
+      "value": "1048576"
+    },
+    "fs_file_max": {
+      "status": "ok",
+      "value": "9223372036854775807"
+    },
+    "fs_nr_open": {
+      "status": "ok",
+      "value": "1048576"
+    },
+    "somaxconn": {
+      "status": "ok",
+      "value": "4096"
+    },
+    "ip_local_port_range": {
+      "status": "ok",
+      "value": "32768 60999"
+    },
+    "nf_conntrack_max": {
+      "status": "ok",
+      "value": "262144"
+    },
+    "nf_conntrack_count": {
+      "status": "ok",
+      "value": "0"
+    },
+    "tcp_max_syn_backlog": {
+      "status": "ok",
+      "value": "2048"
+    },
+    "netdev_max_backlog": {
+      "status": "ok",
+      "value": "1000"
+    },
+    "tcp_tw_reuse": {
+      "status": "ok",
+      "value": "2"
+    }
+  },
+  "nic": {
+    "driver": {
+      "status": "ok",
+      "value": "gve"
+    },
+    "firmware": {
+      "status": "unavailable",
+      "reason": "ethtool -i に firmware-version の値なし"
+    },
+    "speed": {
+      "status": "ok",
+      "value": "23000"
+    },
+    "mtu": {
+      "status": "ok",
+      "value": "1460"
+    },
+    "rx_queues": {
+      "status": "ok",
+      "value": "8"
+    },
+    "tx_queues": {
+      "status": "ok",
+      "value": "8"
+    }
+  },
+  "sysctl": {
+    "net.core.rmem_max": {
+      "status": "ok",
+      "value": "4194304"
+    },
+    "net.core.wmem_max": {
+      "status": "ok",
+      "value": "4194304"
+    },
+    "net.core.busy_poll": {
+      "status": "ok",
+      "value": "0"
+    },
+    "net.core.busy_read": {
+      "status": "ok",
+      "value": "0"
+    },
+    "net.ipv4.tcp_rmem": {
+      "status": "ok",
+      "value": "4096 131072 33554432"
+    },
+    "net.ipv4.tcp_wmem": {
+      "status": "ok",
+      "value": "4096 16384 4194304"
+    },
+    "kernel.sched_autogroup_enabled": {
+      "status": "ok",
+      "value": "1"
+    }
+  },
+  "build": {
+    "rustc": {
+      "status": "unavailable",
+      "reason": "コマンドなし: rustc"
+    },
+    "cargo": {
+      "status": "unavailable",
+      "reason": "コマンドなし: cargo"
+    },
+    "cargo_lock_sha256": {
+      "Cargo.lock": {
+        "status": "ok",
+        "value": "56cfa8a985e675f72ba7876bcf101f60ce7f485aac6f03a10309383553e0f12f"
+      }
+    },
+    "git_commit": {
+      "status": "ok",
+      "value": "1b70ae50cb191483f65b2fc6812a234383e6ff0a"
+    },
+    "git_dirty": {
+      "status": "ok",
+      "value": false
+    }
+  },
+  "tools": {
+    "oha": {
+      "status": "unavailable",
+      "reason": "コマンドなし: oha"
+    },
+    "wrk": {
+      "status": "unavailable",
+      "reason": "コマンドなし: wrk"
+    },
+    "jq": {
+      "status": "ok",
+      "value": "jq-1.7"
+    },
+    "perf": {
+      "status": "ok",
+      "value": "perf version 7.0.14"
+    },
+    "bash": {
+      "status": "ok",
+      "value": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)"
+    },
+    "numactl": {
+      "status": "ok",
+      "value": "2.0.18"
+    },
+    "ethtool": {
+      "status": "ok",
+      "value": "ethtool version 6.7"
+    }
+  },
+  "unavailable_count": 8
+}
