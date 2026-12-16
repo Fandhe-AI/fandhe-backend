@@ -3,7 +3,7 @@
 //! - hyper（接続レベル）: 受理した要求列と「最後にエラー応答で閉じたか」を比べる
 //! - httparse（ヘッド部）: 先頭要求の Complete / Partial / 拒否と method・target を比べる
 //!
-//! 意図した差は `allowed_difference` の許可リスト（D1〜D13。D11・D14 は入力でなく結果で判定する）に当たる特徴が入力にあるときだけ許す。
+//! 意図した差は `allowed_difference` の許可リスト（D1〜D13。D11・D14・D15 は入力でなく結果で判定する）に当たる特徴が入力にあるときだけ許す。
 //! どの行にも当たらない差は panic（fail-closed）。一覧と根拠は `docs/design/fuzzing.md`。
 
 #![no_main]
@@ -188,10 +188,25 @@ fuzz_target!(|data: &[u8]| {
         && theirs_reqs.len() == ours_reqs.len() + 1
         && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
         && lower_has_cl(&input);
+    // D15: 要求の後ろの空行のみの末尾。fandhe は 400 で閉じ、hyper は無視する。末尾の CR/LF を
+    // 除いた入力で fandhe が同じ要求列・エラーなしになるときだけ許す。
+    let trailing_blank_lines = ours_reqs == theirs_reqs && ours_err && !theirs_err && {
+        let end = input
+            .iter()
+            .rposition(|&b| b != b'\r' && b != b'\n')
+            .map_or(0, |i| i + 1);
+        let mut trimmed = case.clone();
+        trimmed.chunks = vec![input[..end].to_vec()];
+        let again = observe_new(&trimmed);
+        end < input.len()
+            && fandhe_requests(&again.events) == ours_reqs
+            && !error_closed(&again.written)
+    };
     if (ours_reqs != theirs_reqs || ours_err != theirs_err)
         && allowed.is_empty()
         && !truncated_eof
         && !short_body_eof
+        && !trailing_blank_lines
     {
         panic!(
             "unexpected difference vs hyper: input={input:?}\n fandhe={ours_reqs:?} err={ours_err}\n hyper={theirs_reqs:?} err={theirs_err}"

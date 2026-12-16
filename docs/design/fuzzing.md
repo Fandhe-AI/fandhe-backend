@@ -227,7 +227,7 @@ libFuzzer が追記する corpus は作業用ディレクトリへ出力させ�
 
 ### 参照実装と凍結の範囲
 
-- `crates/core/src/legacy_connection.rs`（`cfg(any(test, feature = "__conn-diff"))`。本番ビルドには入らない）が、
+- `crates/core/src/legacy_connection.rs`（`cfg(any(test, fuzzing))`。本番ビルドには入らない）が、
   #1256 直前の接続ループ（`handle_connection_with_permit`・`write_streaming_response` ほか）の凍結コピー。
   現時点では新経路と同一コードで、後続（N ワーカ・sans-IO 載せ替え・L2 再開）が接続ループを
   書き換えたときの基準になる
@@ -278,6 +278,7 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 | D12 | 終端 CRLFCRLF 前の不正（fandhe は Incomplete、httparse は即 Err） | 実装方針 |
 | D13 | 要求行の前の空行（fandhe は 400） | RFC 9112 2.2 |
 | D14 | Content-Length に満たないボディでの EOF（hyper は要求を先に渡す。入力でなく結果で判定: fandhe が応答せず閉じ、fandhe の要求列が hyper の要求列の接頭辞で、hyper の方がちょうど 1 件長いとき） | 実装方針 |
+| D15 | 要求の後ろの空行のみの末尾（fandhe は 400 で閉じ、hyper は無視する。結果で判定: 末尾の CR/LF を除いた入力では要求列が同じでエラーなしになるとき） | RFC 9112 2.2 |
 
 D7 の target 文字集合の緩さは不具合の可能性があり、別イシューでの判断候補（本 PR では直さない）。
 

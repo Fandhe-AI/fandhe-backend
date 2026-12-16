@@ -35,11 +35,10 @@ libfuzzer-sys = "0.4"
 path = ".."
 
 # 接続レベルの差分 fuzz（イシュー #1124）用。core は本 fuzz クレートだけが依存する
-# （独立 workspace のため本体の依存グラフ・バイナリに影響しない）。`test-util` は
-# 仮想時間（`tokio::time::pause`）に使い、feature 統合で core 側にも効く。
+# （独立 workspace のため本体の依存グラフ・バイナリに影響しない）。差分ハーネスは core 側の
+# `cfg(fuzzing)`（cargo-fuzz が付与）でだけ公開され、`tokio/test-util` は下の tokio 依存が統合で供給する。
 [dependencies.fandhe-backend-core]
 path = "../../core"
-features = ["__conn-diff"]
 
 [dependencies.tokio]
 version = "1"

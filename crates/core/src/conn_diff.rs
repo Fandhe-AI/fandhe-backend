@@ -5,10 +5,10 @@
 //! - 観測: [`Observation`]（要求列・応答バイト・閉じた時点）
 //! - 時間は仮想時間。stall の read timeout も決定的に終わる
 //!
-//! `cfg(any(test, feature = "__conn-diff"))` のみ。詳細は `docs/design/fuzzing.md` を参照。
+//! `cfg(any(test, fuzzing))` のみ。詳細は `docs/design/fuzzing.md` を参照。
 
-// fuzz クレート向けの公開面は feature `__conn-diff` でのみ使われる。
-#![cfg_attr(not(feature = "__conn-diff"), allow(dead_code))]
+// fuzz クレート向けの公開面は `cfg(fuzzing)` でのみ使われる。
+#![cfg_attr(not(fuzzing), allow(dead_code))]
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -427,10 +427,11 @@ pub fn assert_equivalent(case: &ConnCase) {
         new.events, old.events,
         "request/event sequence differs: {case:?}"
     );
-    assert_eq!(
+    assert!(
+        new.written == old.written,
+        "response bytes differ: new={:?} old={:?} case={case:?}",
         String::from_utf8_lossy(&new.written),
         String::from_utf8_lossy(&old.written),
-        "response bytes differ: {case:?}"
     );
     assert_eq!(
         new.consumed, old.consumed,
@@ -543,22 +544,42 @@ mod tests {
         String::from_utf8_lossy(&observe_new(&ConnCase::from_bytes(&seed)).written).into_owned()
     }
 
+    const BAD: &str = "HTTP/1.1 400 Bad Request\r\nDate: <date>\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    fn ok(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nDate: <date>\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
     #[test]
     fn seed_expectations_cl_te_and_bare_lf_close_with_400() {
         for name in ["cl_te_conflict", "bare_lf", "obs_fold"] {
-            let w = written_str(name);
-            assert!(w.contains("400 Bad Request"), "{name}: {w}");
+            assert_eq!(written_str(name), BAD, "{name}");
         }
     }
 
     #[test]
     fn seed_expectations_keepalive_and_body_framing() {
-        let w = written_str("http10_keep_alive");
-        assert!(w.contains("200 OK"), "{w}");
-        let w = written_str("handler_ignores_body");
-        assert_eq!(w.matches("200 OK").count(), 2, "{w}");
-        let w = written_str("expect_100_continue");
-        assert!(!w.contains("100 Continue") && w.contains("200 OK"), "{w}");
+        // ステータス行・ヘッダ・ボディまで完全一致で確かめる。
+        assert_eq!(
+            written_str("http10_keep_alive"),
+            format!(
+                "{}{}{}",
+                ok("len=0"),
+                ok("len=0"),
+                ok("len=0").replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n")
+            )
+        );
+        assert_eq!(
+            written_str("handler_ignores_body"),
+            format!("{}{}", ok("fixed"), ok("fixed"))
+        );
+        assert_eq!(
+            written_str("expect_100_continue"),
+            format!("{}{}", ok("len=4"), ok("len=0"))
+        );
     }
 
     #[test]

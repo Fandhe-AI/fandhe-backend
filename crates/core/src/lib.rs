@@ -77,7 +77,7 @@
 //! 使う（`run()` はその薄い委譲）。利用例は `crates/core/examples/graceful_shutdown.rs`、
 //! 設計判断は `docs/design/graceful-shutdown.md`。
 
-#[cfg(any(test, feature = "__conn-diff"))]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod conn_diff;
 pub(crate) mod date;
 pub mod diagnostics;
@@ -345,8 +345,8 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// fuzz クレート向けの公開面（非公開 feature `__conn-diff` のみ。通常ビルドには存在しない）。
-#[cfg(feature = "__conn-diff")]
+/// fuzz クレート向けの公開面（cargo-fuzz の `cfg(fuzzing)` のみ。feature では公開されない）。
+#[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod __fuzz {
     pub use crate::conn_diff::{

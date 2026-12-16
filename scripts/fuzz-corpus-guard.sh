@@ -45,7 +45,7 @@ fi
 status=0
 
 # 追加（A）以外の変更を縮小・改変として拒否する。
-bad="$(git diff --name-status --find-renames "${BASE}" HEAD -- 'crates/*/fuzz/corpus/**' | grep -v '^A' || true)"
+bad="$(git diff --name-status --find-renames --diff-filter=a "${BASE}" HEAD -- 'crates/*/fuzz/corpus/**')"
 if [ -n "${bad}" ]; then
     echo "エラー: コーパスの削除・変更・改名は禁止です（追加のみ許可）:" >&2
     echo "${bad}" >&2

@@ -138,10 +138,6 @@ fandhe-backend-plugin-static = { workspace = true, optional = true }
 # コード・依存・unsafe とも一切バイナリに含まれない。
 [features]
 default = []
-# 接続レベルの差分 fuzz（#1124）専用の非公開 feature。`crates/http/fuzz` だけが有効にする。
-# 仮想時間（`tokio::time::pause`）に `tokio/test-util` が要るため、ここでだけ有効化する
-# （無効時は依存・コードとも増えない）。利用者は有効にしない。
-__conn-diff = ["tokio/test-util"]
 webrtc-proxy = ["dep:fandhe-backend-plugin-webrtc-proxy"]
 # TASK-8.1（#26）。`webrtc-proxy` と同時に `--all-features` で有効化されても
 # 依存グラフ上は独立（`crate::plugin::try_intercept` の doc・
