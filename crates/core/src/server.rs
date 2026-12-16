@@ -1474,8 +1474,8 @@ where
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
 /// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれる。回収した接続は
-/// 旧世代（差し替え前の `current_shutdown_flag`・`current_cancel`）としてサーブし、旧世代
-/// `join_set` へ積むことで [`spawn_generation_drain`] の grace 付き drain 対象に合流する
+/// 旧世代（差し替え前の現行世代）としてサーブし、`crate::workers::Coordinator::dispatch` で
+/// 旧世代の接続集合へ積むことで `crate::workers::spawn_generation_drain` の grace 付き drain 対象に合流する
 /// （`docs/design/rebind.md` 7 節を参照）。
 ///
 /// # 有界性（DoS 対策、`.claude/rules/security.md`）
@@ -1627,7 +1627,7 @@ impl BoundServer {
     ///
     /// どちらの経路でも `Server::shutdown_grace_period` + ε 以内に必ず `Ok(())` で戻る。
     /// `run_until` の `Future` が呼び出し側の `tokio::select!` 等で外部キャンセルされても、
-    /// `CancelSafeJoinSet`（型 doc を参照）により in-flight 接続は abort されず独立タスクとして完走する。
+    /// `crate::workers::CancelSafeJoinSet`（型 doc を参照）により in-flight 接続は abort されず独立タスクとして完走する。
     ///
     /// # 稼働中の再バインド（`rebind`）
     ///
@@ -1678,7 +1678,7 @@ impl BoundServer {
     /// 503 拒否は shutdown_flag 受信「後」に到着した Upgrade にのみ適用される。受信前に Upgrade へ
     /// 委譲済みの WebSocket 専用タスクは `JoinSet` の外にあるため、grace 超過時の強制 abort 対象に
     /// ならない（in-flight 完了待ちは permit 回収のタイムアウトなので、`run_until` 自体は
-    /// grace + ε 以内に必ず戻る）。`current_shutdown_flag.store(true, ...)` の直後に世代キャンセル
+    /// grace + ε 以内に必ず戻る）。`Coordinator::shutdown` が `shutdown_flag` を立てた直後に世代キャンセル
     /// （`crate::plugin::GenerationCancel::fire`）を発火して委譲済みタスクへ伝播し、
     /// `fandhe_backend_plugin_websocket::handle_upgrade` は close code 1001 Going Away の正常終端
     /// （`WebSocketConfig::close_grace`、既定 10 秒が上限）を行う。応答しないクライアントのタスクは

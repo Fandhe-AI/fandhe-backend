@@ -59,7 +59,7 @@ impl GenerationCancel {
     }
 
     /// この世代のキャンセルを発火する。最終 shutdown は
-    /// `current_shutdown_flag.store(true, ...)` の直後、rebind は
+    /// `Coordinator::shutdown` 内で `shutdown_flag` を立てた直後、rebind は
     /// `spawn_generation_drain` が生成する drain タスクの冒頭で 1 回だけ
     /// 呼ぶ（設計 5.2 節「drain 開始時に 1 回だけ発火する」）。複数回
     /// 呼んでも冪等（`true` を送り続けるだけ）。

@@ -523,7 +523,7 @@ feature ゲート）という独立した新シームを追加した。`Generati
 
 発火タイミングは本設計 5.2 節の WS 側と統一する:
 
-- **最終 shutdown**: `current_cancel.fire()`（`crates/core/src/server.rs`）の直後で
+- **最終 shutdown**: `Coordinator::shutdown` 内の世代キャンセル発火（`crates/core/src/workers.rs`）の直後で
   `session_drain.fire(true)` を呼ぶ（`drain_for_shutdown` 相当。以降の新規登録を
   拒否する）
 - **rebind**: `spawn_generation_drain` の drain タスク冒頭、`old_cancel.fire()` と
