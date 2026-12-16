@@ -57,8 +57,8 @@ description: >
 4. 不要な `needs` を作らない（直列化すると wall-clock が伸びる。集約は `ci-complete` のみ）
 5. checkout は既定の `fetch-depth: 1`、submodule は必要なジョブだけ取得する（例外: changed-paths で
     step を省くジョブは `fetch-depth: 2`、履歴を要する `unsafe-triage` は `fetch-depth: 0`。
-    「変更検知による step の省略」）
-6. ビルドを伴うなら「キャッシュ方針」の 3 ステップ（`Cache cargo registry and target`
+    `ci.md`「変更検知による step の省略」）
+6. ビルドを伴うなら `ci-cache.md`「キャッシュ方針」の 3 ステップ（`Cache cargo registry and target`
     = `actions/cache/restore`、`Slim cargo target for cache`、`Save ... (main only)` =
     `actions/cache/save`）を既存ジョブからコピーして付ける。
     `cargo install` で導入するツールは `./.github/actions/cargo-tool-install-cached` を使う
