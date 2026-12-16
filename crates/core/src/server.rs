@@ -360,13 +360,13 @@ pub struct Server {
     keep_alive_enabled: bool,
     /// graceful shutdown（[`BoundServer::run_until`]）の in-flight 完了待ち
     /// 上限（イシュー #313）。既定は `DEFAULT_SHUTDOWN_GRACE_PERIOD`。
-    shutdown_grace_period: Duration,
+    pub(crate) shutdown_grace_period: Duration,
     /// ライブラリ内部の実行時診断（accept 失敗・grace 超過強制クローズ等）の
     /// 送信先（イシュー #720）。既定は [`crate::diagnostics::StderrDiagnostics`]
     /// （現行の `eprintln!` 出力と完全互換）。`Arc` で保持するのは、
     /// `spawn_generation_drain`（detached `tokio::spawn` タスク）へ `Server`
     /// 全体ではなくシンクだけを安価に `clone` して渡すため。
-    diagnostics: std::sync::Arc<dyn crate::diagnostics::Diagnostics>,
+    pub(crate) diagnostics: std::sync::Arc<dyn crate::diagnostics::Diagnostics>,
     /// `diagnostics` が既定シンク（[`crate::diagnostics::StderrDiagnostics`]、
     /// `Server::diagnostics` 未呼び出し）のままかどうか。`Server::diagnostics` 呼び出しで `false` に
     /// 固定する（一度カスタムシンクへ差し替えたら、以後 `StderrDiagnostics`
@@ -379,7 +379,7 @@ pub struct Server {
     /// 「有界時間だけ待って fire-and-forget へフォールバックする」経路を
     /// 分岐するために使う（`docs/design/diagnostics-sink.md` 9 節・該当
     /// 箇所の doc コメントを参照）。
-    diagnostics_is_default: bool,
+    pub(crate) diagnostics_is_default: bool,
     /// `webrtc-proxy` feature（TASK-2.1 / #18）有効時のみ意味を持つ設定。
     /// `crate::plugin::try_intercept` がこのフィールドを参照して `POST
     /// /rtc/offer` を上流へ中継するかどうかを判定する。feature 無効時は
@@ -1740,9 +1740,6 @@ impl BoundServer {
             Arc::clone(&server),
             Arc::clone(&connection_limit),
             permit_total,
-            server.shutdown_grace_period,
-            Arc::clone(&server.diagnostics),
-            server.diagnostics_is_default,
             shutdown_flag,
             session_drain,
             SingleWorker::new(),

@@ -147,25 +147,11 @@ impl WorkerSet for SingleWorker {
     fn stop(&mut self) {}
 }
 
-/// [`JoinSet`] をラップし、外部キャンセルによる `Drop` 時は `abort_all` では
-/// なく `detach_all` する。
+/// [`JoinSet`] をラップし、`Drop` 時は `abort_all` ではなく `detach_all` する。
 ///
-/// `tokio::task::JoinSet::drop` は保持中の未完了タスクを全て `abort` する。
-/// `BoundServer::run_until` 内部では、grace 超過時に明示的な
-/// [`JoinSet::shutdown`] 呼び出しで意図的に abort する（フェイルクローズ、
-/// `run_until` の doc「上限超過時は強制クローズ」）が、それ以外の経路では
-/// `join_set` は使い切られて空になってから関数を抜ける（`join_next` で
-/// 全件回収済み）ため、通常完了時の `Drop` は無 op になる。
-///
-/// 問題になるのは、`run_until` が返す `Future` 自体が呼び出し側の
-/// `tokio::select!` 等で外部キャンセルされ、accept ループや in-flight 完了
-/// 待ちの途中で打ち切られるケースである。この場合 `join_set` にはまだ
-/// 未完了タスクが残っており、素の `JoinSet::drop` だと全 in-flight
-/// コネクションを即座に abort してしまう。これは「`run()` の cancel は
-/// accept 停止のみで、処理中のリクエストは継続する」挙動の退行になるため、本ラッパーで `Drop` を
-/// `detach_all`（タスクを JoinSet の追跡から外すだけで abort しない）に
-/// 差し替え、外部キャンセル時も in-flight 接続をそのまま独立タスクとして
-/// 完走させる。
+/// `run_until` の `Future` が外部で cancel されても、in-flight 接続を abort せず完走させる
+/// （`run()` の cancel は accept 停止のみ）。強制 abort は `force_close` 経由の
+/// `JoinSet::shutdown` だけが行う。詳細は `docs/design/graceful-shutdown.md`。
 pub(crate) struct CancelSafeJoinSet(JoinSet<()>);
 
 impl std::ops::Deref for CancelSafeJoinSet {
@@ -199,25 +185,12 @@ async fn within_grace<F: Future>(grace: Duration, fut: F) -> Option<F::Output> {
     }
 }
 
-/// `rebind()` で listener を差し替える際、差し替え直前までに accept 済みだった「旧世代」の
-/// コネクションタスク一式（`old_join_set`）を、`run_until` をブロックせず背景タスクで drain する。
+/// `rebind()` で切り離した旧世代を、`run_until` をブロックせず背景タスクで drain する。
 ///
-/// `run_until` の最終 graceful shutdown と同じ「grace 期間内に全タスク完了を待ち、超過分は
-/// 強制クローズ」の手順を世代単位で適用する。`old_join_set` は accept ループから切り離された
-/// 時点で新規タスクが追加されないため、「完了済みタスクを尽くす」だけで安全に drain できる。
-///
-/// 生成する `tokio::spawn` タスクは detached（`JoinHandle` を保持しない）。旧世代の各接続が握る
-/// permit は現行世代と共有の `connection_limit` セマフォ由来（`Server::bind` の doc「セマフォは
-/// 世代を跨いで単一共有」）のため、最終 shutdown の `acquire_many_owned(permit_total)` が
-/// この背景タスクの完了（または強制クローズ）を暗黙に待つ。
-///
-/// - `old_cancel`: この世代に対応する [`crate::plugin::GenerationCancel`]。drain タスク冒頭で
-///   1 回だけ発火し（`docs/design/ws-cancellation-propagation.md` 5.2 節）、この世代の WS
-///   委譲タスクへキャンセルを伝播する。`websocket` feature 無効時 `fire()` は no-op（型 doc を参照）
-/// - `session_drain`: [`crate::plugin::SessionDrain`]（WS 以外の長時間委譲プラグイン向け、同 10 節）。
-///   WebRTC セッションは世代非依存のレジストリで管理されるため、`run_until` 全体で共有する
-///   1 個のインスタンスを受け取り、`fire(false)`（以降の新規登録は拒否しないスナップショット
-///   drain）を同じタイミングで呼ぶ
+/// grace 内に完了を待ち、超過分は強制クローズして `RebindDrainGraceExceeded` を通知する。
+/// 旧世代の permit は現行世代と共有のセマフォ由来のため、最終 shutdown が暗黙に完了を待つ。
+/// 冒頭で `old_cancel.fire()` と `session_drain.fire(false)` を 1 回ずつ呼ぶ。
+/// 詳細は `docs/design/ws-cancellation-propagation.md` 5.2 節・`docs/design/graceful-shutdown.md`。
 pub(crate) fn spawn_generation_drain<W: WorkerSet>(
     mut old_generation: W::Generation,
     old_cancel: GenerationCancel,
@@ -257,25 +230,21 @@ pub(crate) struct Coordinator<W: WorkerSet> {
 }
 
 impl<W: WorkerSet> Coordinator<W> {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         server: Arc<Server>,
         connection_limit: Arc<Semaphore>,
         permit_total: u32,
-        grace: Duration,
-        diagnostics: Arc<dyn crate::diagnostics::Diagnostics>,
-        diagnostics_is_default: bool,
         shutdown_flag: Arc<AtomicBool>,
         session_drain: SessionDrain,
         workers: W,
     ) -> Self {
         Self {
+            grace: server.shutdown_grace_period,
+            diagnostics: Arc::clone(&server.diagnostics),
+            diagnostics_is_default: server.diagnostics_is_default,
             server,
             connection_limit,
             permit_total,
-            grace,
-            diagnostics,
-            diagnostics_is_default,
             shutdown_flag,
             cancel: GenerationCancel::new(),
             session_drain,
@@ -359,19 +328,8 @@ impl<W: WorkerSet> Coordinator<W> {
     }
 
     async fn notify_shutdown_grace_exceeded(&self) {
-        // 通知の確定経路は既定シンクとカスタムシンクで分ける
-        // （`docs/design/diagnostics-sink.md` 9 節）。強制クローズは上の
-        // `force_close` で確定済みのため、どちらでもフェイルクローズの
-        // 安全性は損なわれない。
-        //
-        // - 既定シンク（`StderrDiagnostics`、同期 `eprintln!` 1 行）: 返却前に必ず `emit` を
-        //   同期で完了させる。`report` は非ブロッキング契約の対象外（`crate::diagnostics`
-        //   モジュール doc）だが一瞬で完了するため、「shutdown_grace_period + ε 以内に
-        //   戻る」契約を破らず、通知を確定的に保証できる
-        // - カスタムシンク: 非ブロッキング契約は利用者が負う（`crate::diagnostics::
-        //   Diagnostics`）。契約違反（`report` 内で停止・長時間ブロック）が `run_until` を
-        //   ハングさせないよう、通知を OS スレッドへ切り離し、完了を
-        //   `SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待ってから返す（超過時は fire-and-forget）
+        // 既定シンクは同期 emit、カスタムシンクは OS スレッドへ切り離して有界待ち
+        // （`docs/design/diagnostics-sink.md` 9 節）。
         let grace = self.grace;
         if self.diagnostics_is_default {
             crate::diagnostics::emit(
@@ -379,29 +337,11 @@ impl<W: WorkerSet> Coordinator<W> {
                 crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace },
             );
         } else {
-            // 切り離し先は `tokio::spawn` ではなく OS スレッド。detached な tokio タスクは
-            // ランタイムが以後もポーリングして初めて実行されるが、`run_until` を最後の
-            // await として呼ぶ典型的な使い方ではその直後にランタイムが shutdown し
-            // （特に `current_thread`）、通知が 1 度もポーリングされず失われる。
-            // `emit` は同期関数で `.await` 点を持たないため、タスクにする必要はない。
-            //
-            // OS スレッドでも、呼び出し元が返却直後にプロセスを終了するとスレッドが
-            // スケジュールされず通知が届かないことがある。そのため完了を
-            // `SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待ってから返す。ブロッキング I/O のシンクが
-            // 待機内に完了しなくても待機を打ち切って返し（fire-and-forget）、
-            // 「grace + ε 以内に必ず戻る」契約は破らない（`shutdown_grace_exceeded_sink_
-            // blocking_does_not_delay_run_until_return` で検証）。完了通知は `oneshot`
-            // （同期 `Sender::send` だけで済み、受信側のみ非同期に待てる）。
+            // tokio タスクでなく OS スレッドへ切り離し、`SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待つ
+            // （理由は `docs/design/diagnostics-sink.md` 9 節）。
             let diagnostics = Arc::clone(&self.diagnostics);
             let (notified_tx, notified_rx) = oneshot::channel::<()>();
-            // `std::thread::spawn` はスレッド生成失敗時に panic する
-            // ため `Builder::spawn` の `Result` を使う（panic を
-            // ライブラリ境界の外へ漏らさない）。生成に失敗した場合は
-            // クロージャごと `notified_tx` が drop されて下の待機は
-            // 即座に終わり、通知は行わずに `Ok(())` を返す。インライン
-            // 実行へフォールバックしないのは、停止したシンクで
-            // `run_until` の返却を遅らせないため（リソース枯渇時に
-            // 1 行の通知を諦めるほうを選ぶ）。
+            // 生成失敗は panic させず `Result` で受け、通知を諦める（インライン実行しない）。
             let _spawned = std::thread::Builder::new()
                 .name("fandhe-shutdown-diagnostics".to_owned())
                 .spawn(move || {
@@ -409,9 +349,7 @@ impl<W: WorkerSet> Coordinator<W> {
                         &*diagnostics,
                         crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace },
                     );
-                    // 受信側が待機を打ち切って drop 済みでも `send`
-                    // はエラーを返すだけで panic しない（無視して
-                    // よい）。
+                    // 受信側が drop 済みでも `send` は panic しない。
                     let _ = notified_tx.send(());
                 });
             let _ = tokio::time::timeout(SHUTDOWN_NOTIFY_FLUSH_WAIT, notified_rx).await;
