@@ -2765,7 +2765,7 @@ fn error_response(err: &RequestError) -> Option<Response> {
     }
 }
 
-#[cfg(any(test, fuzzing))]
+#[cfg(any(test, feature = "__conn-diff"))]
 #[path = "legacy_connection.rs"]
 pub(crate) mod legacy_connection;
 

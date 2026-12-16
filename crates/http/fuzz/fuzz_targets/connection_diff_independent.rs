@@ -3,7 +3,7 @@
 //! - hyper（接続レベル）: 受理した要求列と「最後にエラー応答で閉じたか」を比べる
 //! - httparse（ヘッド部）: 先頭要求の Complete / Partial / 拒否と method・target を比べる
 //!
-//! 意図した差は `allowed_difference` の許可リスト（D1〜D14）に当たる特徴が入力にあるときだけ許す。
+//! 意図した差は `allowed_difference` の許可リスト（D1〜D13。D11・D14 は入力でなく結果で判定する）に当たる特徴が入力にあるときだけ許す。
 //! どの行にも当たらない差は panic（fail-closed）。一覧と根拠は `docs/design/fuzzing.md`。
 
 #![no_main]
@@ -53,10 +53,12 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
         ids.push("D6");
     }
     // D7: 文字集合（非 ASCII・制御文字・RFC 3986 外の記号。fandhe の target は緩い）と origin-form 以外の target
-    let odd_byte = input
-        .iter()
-        .any(|&b| b >= 0x80 || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t') || b == 0x7f
-            || b"<>\"{}|\\^`#".contains(&b));
+    let odd_byte = input.iter().any(|&b| {
+        b >= 0x80
+            || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')
+            || b == 0x7f
+            || b"<>\"{}|\\^`#".contains(&b)
+    });
     let odd_target = lower.split(|&b| b == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         line.windows(5).any(|w| w == b"http/")
@@ -84,12 +86,14 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     if input.starts_with(b"\r\n") || has(b"\r\n\r\n\r\n") {
         ids.push("D13");
     }
-    // D14: Content-Length に満たない body での EOF（fandhe は body を読み切るまで
-    // ハンドラを呼ばず silent close。hyper は要求を先に渡す）
-    if has(b"content-length") {
-        ids.push("D14");
-    }
     ids
+}
+
+fn lower_has_cl(input: &[u8]) -> bool {
+    let needle = b"content-length";
+    input
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 fn error_closed(written: &[u8]) -> bool {
@@ -133,9 +137,9 @@ fn hyper_observe(case: &ConnCase) -> (Vec<String>, bool) {
                         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
                     ));
                 }
-                Ok::<_, std::convert::Infallible>(hyper::Response::new(
-                    http_body_util::Full::new(hyper::body::Bytes::from_static(b"ok")),
-                ))
+                Ok::<_, std::convert::Infallible>(hyper::Response::new(http_body_util::Full::new(
+                    hyper::body::Bytes::from_static(b"ok"),
+                )))
             }
         });
         let conn = hyper::server::conn::http1::Builder::new()
@@ -176,7 +180,18 @@ fuzz_target!(|data: &[u8]| {
     let (theirs_reqs, theirs_err) = hyper_observe(&case);
     // D11: 途中 EOF（切れた要求）。fandhe は応答せず閉じ、hyper は 400 を返す。
     let truncated_eof = ours_reqs == theirs_reqs && !ours_err && theirs_err;
-    if (ours_reqs != theirs_reqs || ours_err != theirs_err) && allowed.is_empty() && !truncated_eof
+    // D14: Content-Length に満たない body での EOF。fandhe は body を読み切るまでハンドラを
+    // 呼ばず応答せずに閉じ、hyper は要求を先に渡す。入力に Content-Length があるだけでは
+    // 許可せず、結果が「fandhe が応答せず閉じ、hyper の要求列が fandhe の要求列を接頭辞に
+    // 持って長い」ときだけ許す（CL 起因のフレーミング差は他の場合に検出する）。
+    let short_body_eof = !ours_err
+        && ours_reqs.len() < theirs_reqs.len()
+        && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
+        && lower_has_cl(&input);
+    if (ours_reqs != theirs_reqs || ours_err != theirs_err)
+        && allowed.is_empty()
+        && !truncated_eof
+        && !short_body_eof
     {
         panic!(
             "unexpected difference vs hyper: input={input:?}\n fandhe={ours_reqs:?} err={ours_err}\n hyper={theirs_reqs:?} err={theirs_err}"
@@ -202,7 +217,8 @@ fuzz_target!(|data: &[u8]| {
     if !agree && allowed.is_empty() {
         panic!(
             "unexpected head difference vs httparse: input={input:?}\n fandhe={:?}\n httparse={theirs:?}",
-            ours.as_ref().map(|o| matches!(o, ParseOutcome::Complete { .. }))
+            ours.as_ref()
+                .map(|o| matches!(o, ParseOutcome::Complete { .. }))
         );
     }
 });

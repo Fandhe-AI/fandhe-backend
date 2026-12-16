@@ -5,10 +5,10 @@
 //! - 観測: [`Observation`]（要求列・応答バイト・閉じた時点）
 //! - 時間は仮想時間。stall の read timeout も決定的に終わる
 //!
-//! `cfg(any(test, fuzzing))` のみ。詳細は `docs/design/fuzzing.md` を参照。
+//! `cfg(any(test, feature = "__conn-diff"))` のみ。詳細は `docs/design/fuzzing.md` を参照。
 
-// fuzz クレート向けの公開面は `cfg(fuzzing)` でのみ使われる。
-#![cfg_attr(not(fuzzing), allow(dead_code))]
+// fuzz クレート向けの公開面は feature `__conn-diff` でのみ使われる。
+#![cfg_attr(not(feature = "__conn-diff"), allow(dead_code))]
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};

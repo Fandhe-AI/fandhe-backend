@@ -697,7 +697,8 @@ jobs:
         with:
           toolchain: stable
 
-      # キャッシュは restore のみ（保存は main への push だけ、ci-cache.md）。
+      # キャッシュは restore のみ（保存は main への push だけ、ci-cache.md）。保存する側は ci.yml の
+      # fuzz-smoke なので、同じキーで読む（fuzz-long 専用キーの保存ジョブは無い）。
       - name: Cache cargo registry and fuzz target
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -706,9 +707,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             crates/http/fuzz/target
-          key: fuzz-long-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**', 'scripts/fuzz.sh') }}
+          key: fuzz-smoke-${{ runner.os }}-v2-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**', 'scripts/fuzz.sh') }}
           restore-keys: |
-            fuzz-long-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-
+            fuzz-smoke-${{ runner.os }}-v2-${{ steps.toolchain.outputs.cachekey }}-
 
       - name: Ensure pinned nightly (scripts/fuzz.sh)
         run: |
