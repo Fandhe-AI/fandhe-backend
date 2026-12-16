@@ -30,8 +30,8 @@ use fandhe_backend_http::response::Response;
 
 use crate::server::Server;
 
-/// 世代（`shutdown_flag` + `CancelSafeJoinSet` のペア、`crates/core/src/server.rs` の
-/// `BoundServer::run_until` を参照）ごとに 1 個保持するキャンセル発火源
+/// 世代（`shutdown_flag` + `CancelSafeJoinSet` のペア、`crates/core/src/workers.rs` の
+/// `Coordinator` を参照）ごとに 1 個保持するキャンセル発火源
 /// （`docs/design/ws-cancellation-propagation.md` 5.1 節）。
 ///
 /// 最終 graceful shutdown・rebind 世代 drain の両経路が同一の世代構造体（同一 `watch::Sender`）を
@@ -59,7 +59,7 @@ impl GenerationCancel {
     }
 
     /// この世代のキャンセルを発火する。最終 shutdown は
-    /// `current_shutdown_flag.store(true, ...)` の直後、rebind は
+    /// `Coordinator::shutdown` 内で `shutdown_flag` を立てた直後、rebind は
     /// `spawn_generation_drain` が生成する drain タスクの冒頭で 1 回だけ
     /// 呼ぶ（設計 5.2 節「drain 開始時に 1 回だけ発火する」）。複数回
     /// 呼んでも冪等（`true` を送り続けるだけ）。

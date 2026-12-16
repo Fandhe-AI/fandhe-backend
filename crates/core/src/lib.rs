@@ -85,6 +85,7 @@ pub(crate) mod plugin;
 pub(crate) mod send_buffer;
 pub mod server;
 pub mod streaming;
+pub(crate) mod workers;
 
 // 3 拡張点はクレート直下からも参照できるよう re-export する。プラグイン側
 // （`crates/plugin-*`）はこの再エクスポート経由で `fandhe_backend_core::Middleware`
