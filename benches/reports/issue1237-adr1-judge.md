@@ -19,7 +19,7 @@ ADR-1（`docs/design/world-fastest-benchmark-definition.md`）8.1 節の判定�
 
 - 判定の根拠は、案 A（RPS 比 ≥ 1 − T かつ CPU/req 比 ≤ 1 + T）。small-rc の「参考」は、採用 24 セッションの中央値の比
   （fandhe 68285 / actix 68553 RPS、CPU/req 31.62 / 32.10 µs）で、判定には使っていない。BLOCKED のセルに比は付かない（フェイルクローズ）。
-- 区間（90%）は参考で、判定は比と目標の比較だけ（8.1 節 手順 6）。
+- 区間（95%、JSON の `ci95`）は参考で、判定は比と目標の比較だけ（8.1 節 手順 6）。
 
 ## 2. small-rc が BLOCKED になった理由（未達の項目）
 
