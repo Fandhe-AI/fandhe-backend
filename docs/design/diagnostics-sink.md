@@ -258,7 +258,7 @@ impl Server {
   破棄されうる。これは通知（既定シンクの `eprintln!` を含む）が届かない
   ことを意味し、「返却前に `eprintln!` が実行されていた」旧挙動との
   互換性を破る。対応として、通知スレッドの完了を
-  `SHUTDOWN_NOTIFY_FLUSH_WAIT`（`crates/core/src/server.rs`、200ms）
+  `SHUTDOWN_NOTIFY_FLUSH_WAIT`（`crates/core/src/workers.rs`、200ms）
   だけ待ってから `run_until` を返すようにした（完了通知は
   `tokio::sync::oneshot` チャネルで受け取る）。既定シンク（同期
   `eprintln!` 1 行）や大半の妥当なカスタムシンクはこの待機時間内に確実に

@@ -266,7 +266,7 @@ async fn run_backward_compatible_after_run_until_delegation() {
 
 /// `run_until` の Future が呼び出し側の `tokio::select!` で drop されても、in-flight 接続が abort されないこと。
 ///
-/// 内部の `JoinSet` が素の `Drop` だと全接続を abort してしまう。`CancelSafeJoinSet`（`server.rs` の doc）で
+/// 内部の `JoinSet` が素の `Drop` だと全接続を abort してしまう。`CancelSafeJoinSet`（`workers.rs` の doc）で
 /// これを防ぎ、accept 済みで未完結の接続が独立タスクとして完走できることを確認する。
 #[tokio::test]
 async fn run_until_future_cancelled_externally_lets_in_flight_connection_complete() {
