@@ -1,7 +1,7 @@
 # 退行検知 4 層の検知力の評価（イシュー #1130）
 
 `docs/design/bench-regression-detection.md` 6 章の評価。数値の正本は `issue1130-regression-detection-eval.json`
-（層 3 の 2 データ分。生成コマンドは末尾）。層 1・2 は 2026-12-15 に手元で確認した値。
+（`sources` は層 3 の 2 データ分のシミュレーション、`real_runs` は実機の run。生成コマンドは末尾）。層 1・2 は 2026-12-15 に手元で確認した値。
 
 ## 1. 要約
 
@@ -9,16 +9,29 @@
 |---|---|---|---|
 | 1 | 構造上 0（決定的な比較。しきい値ゼロのラチェット） | 注入 1 件（`get_health` の alloc を 1 回分）を検出。盲点あり（4 節） | 実測（手元の模擬注入） |
 | 2 | 未評価 | 未評価 | 標本不足（2 節） |
-| 3 | 0/200（B を別ビルドとして扱った null）。ルール・オブ・スリーの上限は約 1.5% | シミュレーションのみ（3 節）。実機での注入は未評価（実機未実施） | 部分 |
+| 3 | 0/200（B を別ビルドとして扱った null、データ上）。ルール・オブ・スリーの上限は約 1.5%。**実機の A/A での偽陽性率は未評価**（実機の PASS 1 件は改善側の変更で、null の標本ではない） | 実機の注入 2 件（CPU/req +6.6%・+19.3%）を 2/2 検出（n=2、率としては標本不足）。データ上のシミュレーションも併記（3 節） | 部分（実機の注入 n=2。過去の改善の逆向き適用は測れず、4b 節） |
 
 ## 2. 層 2
 
-- `bench-schedule.yml` の直近 40 run（schedule 25、`workflow_dispatch` 15）は schedule 2 件が failure、残りは success。
-  failure 2 件が退行か計測不能（BLOCKED）かは、本評価では run のログを分類していないため区別していない。
-- 既知の退行の標本は #476 の 1 件と issue593 の境界 FAIL のみで、設計 6 章の規定数に満たない。
-  「未評価」とし、合格扱いにしない。
+2026-12-15 に `gh run list --workflow bench-schedule.yml`（直近 40 run）と該当 issue で分類した。
+
+| 区分 | 件数 | 内訳 |
+|---|---|---|
+| schedule・成功 | 23 | 2026-08-09 以降の週次。起票なし（誤警報 0） |
+| workflow_dispatch・成功 | 15 | 2026-08-08〜08-12 の較正ラン |
+| schedule・failure | 2 | 2026-07-26（run のログは保持期限切れで取得できず、分類不能）、2026-08-02 |
+
+- 2026-08-02 の failure は #476 として起票された。#476 のトリアージは「性能計測は 1 度も行われておらず（`axum-ref` バイナリが見つからず
+  `bench-accept.sh` が即時終了）、退行ではなく環境問題の**誤起票**」と結論した（原因の修正は #478）。
+  よって層 2 の実績は「本物の退行の検出 0 件・誤起票 1 件（インフラ起因、修正済み）・修正後の schedule 成功 23 連続」で、
+  偽陽性率は「修正後 0/23」（A/A ではなく実コードが変わる週次なので厳密な A/A 率ではない）。
+- 既知の退行の標本は #476 が本物でなかったため、層 2 が本物の退行を検出した実例は無い。
+  検出率は**算出できない（標本 0 件）**。「未評価」とし、合格扱いにしない。
+- 層 2 への注入（`bench-schedule.yml` を退行したコードに対して回す）は行っていない。GCP の費用枠の外で、ワークフローの追加・実行にもなるため未評価とする。
 
 ## 3. 層 3
+
+### 3.1 データ上のシミュレーション
 
 方法。#1090 の 3 系統データ（A・A2・B、B は配置 shuffle の別ビルド）を使い、採用可能なセッションを系統ごとに復元抽出して
 200 回繰り返した。T は A:A2 から出し（B を含めない）、B を判定する。
@@ -38,8 +51,49 @@
   この場合は判定が成立しても粗い検知にとどまり、T の大きさ自体を結果に併記する（`verdict.json` の `t`）。
 - 偽陽性率の目標（5% 以下、案）は 0/200 で満たす。ただし標本は #1090 の 2 つの VM 組だけで、VM 組が変わる実機の run では未確認。
 
-未評価（実機未実施）。実機で退行を注入して測る評価（6 章 (b)）と、過去の改善コミット（#583・#584・#586・#591）を逆向きに当てる評価（同 (a)）。
-どちらも専有機 2 台と費用承認（#1076）が要る。1 回の見積もりは `benches/infra/README.md` の費用の見方（約 5〜6 USD）。
+### 3.2 実機の運用と注入（2026-12-16 UTC、GCP 専有機 2 台）
+
+**手動専用・環境差で揺れる観測値**。VM 組が run ごとに別なので、T も run ごとに違う（下表の 4.0% と 5.5%）。断定には使わない。
+
+| run | 条件 | 結果 |
+|---|---|---|
+| 0 | 同 `2x256`、サーバ・生成機とも c3-standard-8（固定なし）、base=`8f899ba0`・cur=`7b815366`（PR #1241 head） | **BLOCKED（`unsaturated`）**。採用 A 15・A2 14・B 7。`data/issue1130-eval/r1c-2x256-unpinned.*` に再判定の値 |
+| 1 | `2x256`、サーバ c3-standard-8（CPU 1,2 固定）・生成機 c4-standard-16、base=`9141700c`・cur=`1b70ae50`、系統あたり 24 | **BLOCKED（`unsaturated`）**。採用 A 19・A2 13・B 13。`worker_util` の中央値 0.91（A）・0.90（B）で下限 0.9 の直上 |
+| 2 | **`1x256`**、run 1 と同じマシン種・固定、同じ base・cur、`--phase-base` | **PASS**。3 系統とも 24/24 採用。T 4.0%（MDE 1.2%）。RPS 比 1.065（95% 区間 1.058〜1.071）、CPU/req 比 0.937（0.932〜0.943）。履歴に残り Phase 基準になった |
+| 3 | `1x256`、base は履歴から自動（`1b70ae50`）、cur=注入 20（下記）、`--prev-sha` に注入 5 | 全体 **FAIL**（終了コード 1）。T 5.5%（MDE 約 1.8%）。下の 2 行 |
+
+- run 0 は、実行中に `benches/infra/run.sh` を書き換えたため、計測の後処理（bash の逐次読み込み）が構文エラーで落ち、
+  履歴は `unavailable` の BLOCKED になった。回収物（72 セッション）は無事だったので、手元で組み立て直して再判定した
+  （計測のやり直しはしていない）。実行中にスクリプトを書き換えない運用を `benches/infra/README.md` に足した。
+- 専有機に届かず落ちた 2 回（IAP 未伝播）は、計測せず BLOCKED（`unavailable`）にする判定として正しく動いた（AC17 の実機での確認）。
+  ただし原因が `run.sh` の待機不足（今回の PR で修正）で、履歴にあると連続 BLOCKED の回数を 2 つ押し上げて将来の警報を早めるため、履歴には置かず
+  回収物をリポジトリ外に残した。run 0 の再判定は上記のとおり別に残した。
+- `2x256` が未飽和になるのは、マシン種や固定の有無を変えても同じだった。C3/C4 の違い・固定の有無ではなく、ワーカ 2 でこの負荷（c=256）
+  だと各ワーカの使用率が 0.9 付近に留まるためと見られる（原因は未確認）。既定を `1x256` にした（設計 12.2）。
+- run 2 の PASS は、本物の変更の組（PR #1211・#1217・#1222 などを含む `9141700c`→`1b70ae50`）で、改善側の差（RPS +6.5%、CPU/req −6.3%）。
+  退行ではないので PASS は妥当。「本物の退行を見逃さなかった」ことの証拠ではない。
+
+注入（評価専用ブランチ。main へは入れない。ブランチ名は `eval/1130-inject-20`・`eval/1130-inject-5`）。`crates/core/examples/core-bench.rs` の
+`health()` の先頭に、`Instant` が `INJECT_SPIN_NS` を過ぎるまで `spin_loop` する処理を足しただけの 7 行差分。
+
+```rust
+const INJECT_SPIN_NS: u128 = 1400; // 注入 20。注入 5 は 350
+let t = std::time::Instant::now();
+while t.elapsed().as_nanos() < INJECT_SPIN_NS {
+    std::hint::spin_loop();
+}
+```
+
+| 注入 | 実際の悪化（対 基準 A） | 判定 | 備考 |
+|---|---|---|---|
+| 注入 20（1.4 µs 相当） | CPU/req +19.3%、RPS −16.2% | **FAIL**（公式の run 3 判定。対 C の比は CPU/req 1.119・RPS 0.894） | T の 3.5 倍。累積予算（2.5%）超過も記録 |
+| 注入 5（0.35 µs 相当） | CPU/req +6.6%（区間 +5.9〜+7.8%）、RPS −6.3%（区間 −7.3〜−5.6%） | **FAIL**（C を B に読み替えた再判定。`data/issue1130-eval/r3-C-as-B-inject-0.35us.verdict.json`） | T の 1.2 倍、MDE の約 3.7 倍。T に近く、別の VM 組では取りこぼす可能性がある |
+
+- 注入 5 の再判定は、run 3 の回収物から、系統 B を落として C を B に付け替え（`binary_sha256_by_arm` も同様）、
+  `regress-dedicated.sh judge --base-sha <1b70ae50> --cur-sha <注入 5>` で判定した。run が公式に出した判定ではなく、手元の再判定である。
+- **検出できた注入は 2 件のみ（n=2）で、検出率としては規定数に満たない。** T（3×MDE）未満の退行は設計上検出しない。
+  T の 0.5〜1 倍の注入は測っていない。層 3 の検出下限は run ごとに 4〜5.5% 程度という観測にとどまる。
+
 
 ## 4. 層 1
 
@@ -48,6 +102,21 @@
   公開クレートへの注入はしていない。
 - 盲点（再掲）: alloc を伴わない CPU 退行、`crates/core` の非同期経路、realloc の計上漏れ（#619）。
   この盲点を層 3 の M1 判定が補う。命令数は導入しない（設計 12.5）。
+
+## 4b. 測れなかったもの（理由）
+
+- **過去の改善コミットを逆向きに当てる評価（設計 6 章 (a)）**: 候補の `5436becb`（#598 find_subslice の memchr 化）・
+  `9803bf8e`（#595 応答直列化バッファの再利用）・`1044d3a0`（#596 静的ルート lookup）を現在の main へ `git revert` したところ、
+  3 件とも競合（3〜5 ファイル）した。#584・#586 に相当する commit は PR として引けなかった。手で作り直すと注入と同じ性質になるため、
+  実機での注入（3.2 節）で代えた。検出率は「未評価」のまま。
+- **層 2 への注入**: `bench-schedule.yml` を退行したコードに対して回すことになり、ワークフローの実行と費用が要る。未評価。
+- **MDE の 1 倍・2 倍の注入**: T 未満の退行は検出しない設計であることをデータ上のシミュレーション（3.1 節）で示したにとどまり、実機では測っていない。
+
+## 4c. 費用（見積り）
+
+安全側の単価（0.08 USD/vCPU・時間）で、VM の稼働時間から見積もった。実費ではなく上振れ側で、請求コンソールの確認は人の作業。
+前回の稼働（run 0 と IAP 未伝播で落ちた 2 回、約 55 分・16 vCPU）約 1.2 USD、今回の 3 run（約 43・35・37 分・24 vCPU）約 3.7 USD、
+Cloud NAT・Router・ディスクは僅少で、合計は約 5 USD（上限 8 USD の内）。
 
 ## 5. 再現
 
@@ -58,3 +127,22 @@ python3 -I benches/lib/regression_judge.py eval-inject --input benches/reports/i
 
 各コマンドの出力（`{reps, null, inject}`）は、`issue1130-regression-detection-eval.json` の `sources.<入力ファイル名>` と一致する
 （2026-12-15 に再実行して一致を確認）。同 JSON の `schema`・`params` は、この 2 つを束ねるときに付けた説明用の外枠で、コマンドは出さない。
+
+### 実機の run の再現（3.2 節）
+
+履歴 `benches/reports/data/regress-dedicated/` の 3 件（BLOCKED・PASS・FAIL）は、`verdict.json`・`sessions.jsonl`・`meta.json` から再判定できる。
+
+```bash
+bash benches/regress-dedicated.sh judge --run-dir benches/reports/data/regress-dedicated/<エントリ> \
+  --base-sha <base> --cur-sha <cur> [--prev-sha <prev>]
+```
+
+実機の run は、専有機 2 台（サーバ c3-standard-8 の CPU 1,2 固定・生成機 c4-standard-16）で、手順は `benches/infra/README.md` と同じ。
+
+```bash
+REGRESS_POINTS=1x256 BENCH_SERVER_CPUS=1,2 BENCH_GCP_SERVER_MACHINE=c3-standard-8 BENCH_GCP_CLIENT_MACHINE=c4-standard-16 \
+  BENCH_GCP_EXTERNAL_IP=none BENCH_GIT_REF=<cur の 40 桁 SHA> \
+  bash benches/regress-dedicated.sh run --base-sha <base> [--prev-sha <prev>] [--phase-base]
+```
+
+外部 IP なしにするため、実行前に Cloud NAT と Router を作り、終了後に VM → NAT → Router の順に消す（`benches/infra/README.md`）。

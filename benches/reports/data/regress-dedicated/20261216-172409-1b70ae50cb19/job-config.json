@@ -1,0 +1,9 @@
+{
+  "schema": "regress-dedicated-job/v1",
+  "layer": 3,
+  "arms": "A,A2,B",
+  "sessions_per_arm": 24,
+  "points": "2x256",
+  "duration_s": 10,
+  "warmup_s": 2
+}

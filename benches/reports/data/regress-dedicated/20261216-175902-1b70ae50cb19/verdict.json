@@ -1,0 +1,103 @@
+{
+  "arms": [
+    "A",
+    "A2",
+    "B"
+  ],
+  "budget": {
+    "exceeded": false,
+    "items": [],
+    "limit": 0.025,
+    "note": "記録と起票のみ。自動停止はしない"
+  },
+  "commits": {
+    "base": "9141700c68931746185b252b7f90e1c2d4a5f24e",
+    "cur": "1b70ae50cb191483f65b2fc6812a234383e6ff0a",
+    "prev": null
+  },
+  "exit_code": 0,
+  "judged_cells": [
+    {
+      "conns": 256,
+      "metrics": {
+        "rps": {
+          "budget_cum": 0.025,
+          "budget_exceeded": false,
+          "ci95_vs_ref": [
+            1.0576046726463653,
+            1.0711450931969941
+          ],
+          "excluded": {
+            "A": {},
+            "A2": {},
+            "B": {}
+          },
+          "mde": 0.012043304029548896,
+          "n": {
+            "A": 24,
+            "A2": 24,
+            "B": 24
+          },
+          "ratio_vs_base": 1.0653167937591965,
+          "ratio_vs_ref": 1.0653167937591965,
+          "ref_arm": "A",
+          "status": "PASS",
+          "t": 0.04
+        },
+        "server_cpu_us_per_req": {
+          "budget_cum": 0.025,
+          "budget_exceeded": false,
+          "ci95_vs_ref": [
+            0.931788333915394,
+            0.9428858552992799
+          ],
+          "excluded": {
+            "A": {},
+            "A2": {},
+            "B": {}
+          },
+          "mde": 0.011767622613411577,
+          "n": {
+            "A": 24,
+            "A2": 24,
+            "B": 24
+          },
+          "ratio_vs_base": 0.9370285747539336,
+          "ratio_vs_ref": 0.9370285747539336,
+          "ref_arm": "A",
+          "status": "PASS",
+          "t": 0.04
+        }
+      },
+      "workers": 1
+    }
+  ],
+  "layer": 3,
+  "not_judged": [
+    {
+      "cell": "closed:w1c256:p99_ms",
+      "reason": "adr1_deferred"
+    },
+    {
+      "cell": "closed:w1c256:machine_cpu_us_per_req",
+      "reason": "adr1_deferred"
+    }
+  ],
+  "not_measured": [
+    "m3_rss",
+    "m4_doc_worst_total",
+    "m5_reject_path_cpu"
+  ],
+  "params": {
+    "boot": 2000,
+    "fp_reps": 500,
+    "min_sessions": 20,
+    "seed": "r20261216"
+  },
+  "phase_base": true,
+  "reason": "none",
+  "schema": "fandhe-bench-verdict",
+  "verdict": "PASS",
+  "version": 1,
+  "created_utc": "2026-12-16T17:59:02Z"
+}

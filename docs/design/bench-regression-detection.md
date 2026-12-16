@@ -207,6 +207,15 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
   区間が 1 を含むかは判定に使わない。INCONCLUSIVE はデータ不整合（A と A2 の不一致・cur が base と同一バイナリ）だけで出す。
   全体は FAIL > BLOCKED > PASS、判定対象 0 件は BLOCKED。
 - 既定の判定対象は M1 small keep-alive（closed、c=256）の CPU/req と RPS。`--cells` で他のセルも指定できる。
+  計測点の既定は `1x256`（ワーカ 1・接続 256）。実機での 3 回の観測に基づく（条件は `benches/reports/issue1130-regression-detection-eval.md` 3.2 節）。
+  - `2x256` は、サーバ c3-standard-8・クライアント c3-standard-8（固定なし）でも、サーバ CPU 固定（1,2）・クライアント c4-standard-16 でも、
+    `worker_util` の系統別の中央値が 0.90〜0.91（固定なしは A 0.907・A2 0.906・B 0.899、固定ありは A 0.911 前後・B 0.903）で、判定器の下限 0.9 の直上か直下に張り付いた。系統あたり 24 件のうち採用は 7〜19 件で、BLOCKED（`unsaturated`）になった。
+    除外は下限をまたぐ個体に偏る（B は下限を下回りやすい）ため、下限を下げて成立させることはしない（フェイルクローズ）。
+  - `1x256`（サーバ CPU 固定 1,2・クライアント c4-standard-16）は 3 系統とも 24/24 が採用され、T は 4.0%（MDE 約 1.2%）だった。#1090 の A/A でも 60/60 が採用だった。
+  - **ADR-1 の目標値と予算（案 A、累積 2.5%）は「CPU 2 個固定・ワーカ 2」の構成にだけ適用すると決めている**（`world-fastest-benchmark-definition.md` 4 章）。
+    層 3 の既定 `1x256` はワーカ 1 で、その代用の計測点である。2.5% の予算をこの代用セルに当てることが ADR-1 の趣旨に沿うかは未判断で、
+    人の判断を要する（#1130 の PR で報告）。ワーカ 2 で判定したいなら、未飽和の原因を調べて `2x256` を成立させる必要がある。
+  - `2x256` は `REGRESS_POINTS` で明示したときだけ測る。サーバ CPU の固定は `BENCH_SERVER_CPUS` で行う（`benches/infra/README.md`）。
   p99・M3・M4・M5・開ループは ADR-1 9 章で予算の適用が保留されているため記録のみとし、`judged:false`（`adr1_deferred`）と
   `not_measured` に列挙する（PASS に数えない）。M2 は対象外。
 - 1 系統あたりの採用セッションが 20 件を下回れば BLOCKED（`unsaturated`）。除外を見込み、既定は 24 件を予定する（下限 22）。
@@ -225,7 +234,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 - `env_drift`: 履歴の Phase 基準の `env-manifest.json` と、今回の `cpu_power`・`sysctl`・`limits` が異なれば BLOCKED。
   Phase 基準にマニフェストがあるのに今回のものを回収できなかった場合も BLOCKED（比べられないものを一致扱いにしない）。
   `limits.nf_conntrack_count` のような実行時の使用量は設定ではないため比べない。
-  実機の VM では未検証（GCP の実マニフェストでは `cpu_power` の一部が取れない。両方が同じ「取れない」なら一致として扱う）。
+  実機では、別の VM 組の 2 run（Phase 基準と注入の run）で一致して通った。GCP の実マニフェストでは `cpu_power` の一部が取れないが、両方が同じ「取れない」なら一致として扱う。
 
 ### 12.4 BLOCKED の理由コードと発生条件（実装したもの）
 
@@ -257,6 +266,9 @@ BLOCKED は再試行しない。層 3 が BLOCKED のとき、層 2 の結果で
 - しきい値の統合: 層 2 の独立した 20% の基準は置かない。既存の FAIL 候補の帯（> 1.21）を読み替えるだけで、spec の値（<= 1.10、M=0.10）も変えない。
 - 退行予算: 標準案の数値を記録し、超過したら PASS でも起票する（`budget.exceeded`、`[層3/BUDGET]`）。止める基準 B（ホットパスの PR の
   マージを止める）の自動化は承認に含まれていないため実装せず、止める判断は起票を見た人が行う。
-- 検知力の評価: `benches/reports/issue1130-regression-detection-eval.md`。偽陽性率はデータ上 0/200、注入の検出率はシミュレーション。
-  実機での注入（6 章 (b)）と過去の改善コミットの逆向き適用（6 章 (a)）は費用承認が要るため未評価（実機未実施）。
-- 層 3 の初回の実機運用は未実施。実機で初めて確かめる項目: `env_drift` の固定値、4 系統の `serve`/`drive`、VM 上のビルド時間と 4h 上限への収まり。
+- 検知力の評価: `benches/reports/issue1130-regression-detection-eval.md`。偽陽性率はデータ上 0/200、実機の本物の変更 1 件は PASS。
+  実機の注入 2 件（CPU/req +6.6%・+19.3%）を検出した（n=2、検出率としては標本不足）。過去の改善コミットの逆向き適用（6 章 (a)）は
+  現在の main へ revert が競合して測れず、層 2 への注入は未評価。
+- 層 3 の初回の実機運用（2026-12-16）: 4 系統の `serve`/`drive`・VM 上のビルド・Phase 基準の `env-manifest.json` との照合（別の VM 組で一致）・
+  履歴からの基準の選択は実機で動いた（直前 C は評価のため `--prev-sha` で手渡しており、「最新の PASS から自動で選ぶ」経路は実機では未確認）。VM 上のビルドを含む 1 run は 35〜45 分で、4h 上限に収まる。
+  未確認: 連続 BLOCKED の警報の実起票（`--alarm` は使っていない）。

@@ -24,6 +24,14 @@ cat >"${BIN}/gcloud" <<'STUB'
 echo "$*" >>"${STUB_LOG}"
 case "$*" in *"${STUB_SLEEP_ON:-__none__}"*) sleep 8 ;; esac
 case "$*" in *"${STUB_FAIL_ON:-__none__}"*) exit 1 ;; esac
+# STUB_SSH_FAIL_FIRST=<n>: 最初の n 回の compute ssh だけ 255 で失敗する（作成直後の IAP 未伝播の模擬）
+case "$*" in *"compute ssh"*)
+  if [[ -n "${STUB_SSH_FAIL_FIRST:-}" ]]; then
+    c="$(cat "${STUB_LOG}.sshn" 2>/dev/null || echo 0)"
+    echo $((c + 1)) >"${STUB_LOG}.sshn"
+    [[ "${c}" -ge "${STUB_SSH_FAIL_FIRST}" ]] || exit 255
+  fi ;;
+esac
 STATE="${STUB_LOG}.vms"
 case "$*" in
   *"instances create"*) : >"${STATE}" ;;
@@ -63,14 +71,14 @@ REAL_BEFORE="$(snap_real)"
 OUTB="${TMP}/out"
 runner() { # runner <env...> -- <args...>
   env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
-    BENCH_RUN_ID=rtest "$@"
+    BENCH_RUN_ID=rtest BENCH_IAP_WAIT_SEC=0 "$@"
 }
 # バックグラウンド起動（$! が bash 本体の PID になる。bash 起動時に無視される SIGINT は perl で既定へ戻す）
 runner_bg() {
   env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
-    BENCH_RUN_ID=rtest "$@" >/dev/null 2>&1 &
+    BENCH_RUN_ID=rtest BENCH_IAP_WAIT_SEC=0 "$@" >/dev/null 2>&1 &
 }
-reset() { : >"${LOG}"; rm -f "${LOG}.vms"; }
+reset() { : >"${LOG}"; rm -f "${LOG}.vms" "${LOG}.sshn"; }
 
 # --- dry-run ---
 out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
@@ -227,6 +235,25 @@ reset
 runner STUB_FAIL_ON="instances create fandhe-bench-rtest-client" bash "${RUN}" run -- true >/dev/null 2>&1
 check "2 台目の作成失敗: 非 0 かつ削除が走る" test $? -ne 0
 check "2 台目の作成失敗: 削除記録" cleanup_seen
+
+# 作成直後の IAP 未伝播（最初の ssh が数回失敗）は待って成功する。待機上限 0 なら失敗する（#1130）
+reset
+runner STUB_SSH_FAIL_FIRST=2 BENCH_IAP_WAIT_SEC=30 BENCH_IAP_POLL_SEC=0 bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 未伝播: 待機すれば成功する" test $? -eq 0
+reset
+runner STUB_SSH_FAIL_FIRST=2 bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 未伝播: 待機上限 0 なら失敗し削除が走る" test $? -ne 0
+check "IAP 未伝播: 失敗時の削除記録" cleanup_seen
+# 待機の設定値は非負整数だけ許す（算術展開へ渡す前に拒否し、VM も作らない）
+reset
+inj="a[\$(touch ${TMP}/iap-inj)]"
+runner BENCH_IAP_WAIT_SEC="${inj}" bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 待機: 不正値は拒否される" test $? -ne 0
+check "IAP 待機: 不正値では VM を作らない" test "$(grep -c 'instances create' "${LOG}")" -eq 0
+check "IAP 待機: 注入文字列は実行されない" test ! -e "${TMP}/iap-inj"
+reset
+runner BENCH_IAP_WAIT_SEC=99999 bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 待機: 上限超過は拒否される" test $? -ne 0
 
 reset
 runner STUB_FAIL_ON="compute ssh" bash "${RUN}" run -- true >/dev/null 2>&1
