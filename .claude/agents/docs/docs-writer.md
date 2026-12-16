@@ -11,7 +11,7 @@ tools: [Read, Grep, Glob, Bash, Edit, Write]
 
 ## 責務
 
-- `CLAUDE.md`（Sub-agents / Rules / Skills 一覧・リポジトリ構造ツリー）の更新
+- `CLAUDE.md`（Sub-agents / Rules / Skills 一覧・リポジトリ構造ツリー。ツリーの詳細は `docs/repo-structure/` 配下の該当ファイルを更新し、CLAUDE.md には各エントリの冒頭だけを残す）の更新
 - `AGENTS.md`・`README.md` の実装差分への追随
 - クレート・モジュールの doc comment（`///` `//!`）の整合確認と補強提案
 
