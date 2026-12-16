@@ -77,6 +77,8 @@
 //! 使う（`run()` はその薄い委譲）。利用例は `crates/core/examples/graceful_shutdown.rs`、
 //! 設計判断は `docs/design/graceful-shutdown.md`。
 
+#[cfg(any(test, fuzzing))]
+pub(crate) mod conn_diff;
 pub(crate) mod date;
 pub mod diagnostics;
 pub mod extension;
@@ -341,6 +343,16 @@ pub use fandhe_backend_plugin_webrtc_proxy as plugin_webrtc_proxy;
 #[must_use]
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// fuzz クレート向けの公開面（`cfg(fuzzing)` のみ。通常ビルドには存在しない）。
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod __fuzz {
+    pub use crate::conn_diff::{
+        ConnCase, Observation, ScriptedStream, StreamProbe, assert_equivalent, observe_legacy,
+        observe_new,
+    };
 }
 
 #[cfg(test)]

@@ -1,0 +1,208 @@
+//! 独立した実装との差分 fuzz（イシュー #1124）。
+//!
+//! - hyper（接続レベル）: 受理した要求列と「最後にエラー応答で閉じたか」を比べる
+//! - httparse（ヘッド部）: 先頭要求の Complete / Partial / 拒否と method・target を比べる
+//!
+//! 意図した差は `allowed_difference` の許可リスト（D1〜D14）に当たる特徴が入力にあるときだけ許す。
+//! どの行にも当たらない差は panic（fail-closed）。一覧と根拠は `docs/design/fuzzing.md`。
+
+#![no_main]
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use fandhe_backend_core::__fuzz::{ConnCase, ScriptedStream, observe_new};
+use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+use http_body_util::BodyExt;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use libfuzzer_sys::fuzz_target;
+
+/// 入力に含まれる許可リストの行 ID を返す（空なら許可しない）。
+fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
+    let lower: Vec<u8> = input.iter().map(u8::to_ascii_lowercase).collect();
+    let has = |needle: &[u8]| lower.windows(needle.len()).any(|w| w == needle);
+    let count = |needle: &[u8]| lower.windows(needle.len()).filter(|w| *w == needle).count();
+    let mut ids = Vec::new();
+    // D1: bare LF（RFC 9112 2.2。fandhe は拒否、httparse / hyper は受理しうる）
+    if input
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\n' && (i == 0 || input[i - 1] != b'\r'))
+    {
+        ids.push("D1");
+    }
+    // D2: obs-fold（継続行）
+    if has(b"\n ") || has(b"\n\t") {
+        ids.push("D2");
+    }
+    // D3: Content-Length と Transfer-Encoding の併存（RFC 9112 6.1）
+    if has(b"content-length") && has(b"transfer-encoding") {
+        ids.push("D3");
+    }
+    // D4: Expect
+    if has(b"expect:") {
+        ids.push("D4");
+    }
+    // D5: HTTP/1.0
+    if has(b"http/1.0") {
+        ids.push("D5");
+    }
+    // D6: 上限（ヘッダ数・ヘッダ部の大きさ）
+    if input.iter().filter(|&&b| b == b'\n').count() >= 32 || input.len() > 4096 {
+        ids.push("D6");
+    }
+    // D7: 文字集合（非 ASCII・制御文字・RFC 3986 外の記号。fandhe の target は緩い）と origin-form 以外の target
+    let odd_byte = input
+        .iter()
+        .any(|&b| b >= 0x80 || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t') || b == 0x7f
+            || b"<>\"{}|\\^`#".contains(&b));
+    let odd_target = lower.split(|&b| b == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        line.windows(5).any(|w| w == b"http/")
+            && line
+                .split(|&b| b == b' ')
+                .nth(1)
+                .is_some_and(|t| !t.starts_with(b"/"))
+    });
+    if odd_byte || odd_target {
+        ids.push("D7");
+    }
+    // D8: chunked（拡張・trailer・サイズの解釈）
+    if has(b"chunked") {
+        ids.push("D8");
+    }
+    // D9: ヘッダ名と区切りの空白（`Name :`・行頭空白）
+    if has(b" :") || has(b"\t:") {
+        ids.push("D9");
+    }
+    // D10: Content-Length の重複
+    if count(b"content-length") >= 2 {
+        ids.push("D10");
+    }
+    // D13: 要求行の前の空行（RFC 9112 2.2: 受信側は無視してよい。fandhe は 400）
+    if input.starts_with(b"\r\n") || has(b"\r\n\r\n\r\n") {
+        ids.push("D13");
+    }
+    // D14: Content-Length に満たない body での EOF（fandhe は body を読み切るまで
+    // ハンドラを呼ばず silent close。hyper は要求を先に渡す）
+    if has(b"content-length") {
+        ids.push("D14");
+    }
+    ids
+}
+
+fn error_closed(written: &[u8]) -> bool {
+    let needle = b"HTTP/1.1 ";
+    written
+        .windows(needle.len() + 1)
+        .rposition(|w| w.starts_with(needle))
+        .is_some_and(|i| matches!(written[i + needle.len()], b'4' | b'5'))
+}
+
+fn hyper_observe(case: &ConnCase) -> (Vec<String>, bool) {
+    let (stream, probe) = ScriptedStream::from_case(case);
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen2 = Arc::clone(&seen);
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+    else {
+        return (Vec::new(), false);
+    };
+    rt.block_on(async {
+        tokio::time::pause();
+        let service = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+            let seen = Arc::clone(&seen2);
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body
+                    .collect()
+                    .await
+                    .map(|c| c.to_bytes())
+                    .unwrap_or_default();
+                let target = parts
+                    .uri
+                    .path_and_query()
+                    .map_or_else(|| parts.uri.to_string(), |pq| pq.to_string());
+                if let Ok(mut s) = seen.lock() {
+                    s.push(format!(
+                        "{} {} body={}",
+                        parts.method,
+                        target,
+                        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                    ));
+                }
+                Ok::<_, std::convert::Infallible>(hyper::Response::new(
+                    http_body_util::Full::new(hyper::body::Bytes::from_static(b"ok")),
+                ))
+            }
+        });
+        let conn = hyper::server::conn::http1::Builder::new()
+            .half_close(true)
+            .serve_connection(TokioIo::new(stream), service);
+        let _ = tokio::time::timeout(Duration::from_secs(3600), conn).await;
+    });
+    drop(rt);
+    let list = seen.lock().map(|s| s.clone()).unwrap_or_default();
+    (list, error_closed(&probe.written()))
+}
+
+fn fandhe_requests(events: &[String]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| e.strip_prefix("handle "))
+        .map(|rest| {
+            // "METHOD TARGET VERSION body=.." -> "METHOD TARGET body=.."
+            let mut it = rest.splitn(3, ' ');
+            let (m, t, tail) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next());
+            let body = tail.and_then(|x| x.split_once(' ')).map_or("", |(_, b)| b);
+            format!("{m} {t} {body}")
+        })
+        .collect()
+}
+
+fuzz_target!(|data: &[u8]| {
+    // 比較できる範囲に絞る: ハンドラは記録型、送信後は EOF、keep-alive 有効、上限は既定。
+    let mut case = ConnCase::from_bytes(data);
+    case.flags = 0;
+    let input: Vec<u8> = case.chunks.concat();
+    let allowed = allowed_difference(&input);
+
+    // hyper との接続レベル比較。
+    let ours = observe_new(&case);
+    let ours_reqs = fandhe_requests(&ours.events);
+    let ours_err = error_closed(&ours.written);
+    let (theirs_reqs, theirs_err) = hyper_observe(&case);
+    // D11: 途中 EOF（切れた要求）。fandhe は応答せず閉じ、hyper は 400 を返す。
+    let truncated_eof = ours_reqs == theirs_reqs && !ours_err && theirs_err;
+    if (ours_reqs != theirs_reqs || ours_err != theirs_err) && allowed.is_empty() && !truncated_eof
+    {
+        panic!(
+            "unexpected difference vs hyper: input={input:?}\n fandhe={ours_reqs:?} err={ours_err}\n hyper={theirs_reqs:?} err={theirs_err}"
+        );
+    }
+
+    // httparse とのヘッド部比較（先頭要求のみ）。
+    let mut headers = [httparse::EMPTY_HEADER; 100];
+    let mut req = httparse::Request::new(&mut headers);
+    let theirs = req.parse(&input);
+    let ours = parse_request_head(&input);
+    let agree = match (&ours, &theirs) {
+        (Ok(ParseOutcome::Complete { head, .. }), Ok(httparse::Status::Complete(_))) => {
+            req.method == Some(head.method()) && req.path == Some(head.target())
+        }
+        (Ok(ParseOutcome::Incomplete), Ok(httparse::Status::Partial)) => true,
+        (Err(_), Err(_)) => true,
+        // D12: fandhe は終端 CRLFCRLF が揃うまで検証せず Incomplete を返す。httparse は
+        // 先頭の不正を即座に Err とする。要求は受理されないため最終結果は同じ。
+        (Ok(ParseOutcome::Incomplete), Err(_)) => true,
+        _ => false,
+    };
+    if !agree && allowed.is_empty() {
+        panic!(
+            "unexpected head difference vs httparse: input={input:?}\n fandhe={:?}\n httparse={theirs:?}",
+            ours.as_ref().map(|o| matches!(o, ParseOutcome::Complete { .. }))
+        );
+    }
+});

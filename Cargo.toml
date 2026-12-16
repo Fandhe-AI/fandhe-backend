@@ -115,6 +115,8 @@ missing_docs = "warn"
 # edition 2024 のデフォルトは既に deny だが、workspace lints 表に明記して
 # 将来 edition が変わっても意図が読み取れるようにする。
 unsafe_op_in_unsafe_fn = "deny"
+# cargo-fuzz が付ける `--cfg fuzzing` を既知の cfg として宣言する。
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 
 # 危険な `unsafe` パターンをビルド段階で機械的にブロックする多層防御（TASK-14.2、#40、
 # REQ-14、PoC-9: docs/spec/03-poc/ai-first-maintainability/README.md）。

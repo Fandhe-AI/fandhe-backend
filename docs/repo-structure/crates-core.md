@@ -4,7 +4,8 @@
 
 ```
 ├── crates/                # cargo workspace
-│   ├── core                           # 最小コア。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
+│   ├── core                           # 最小コア（`src/legacy_connection.rs`・`src/conn_diff.rs` は
+│   │                                    # `cfg(any(test, fuzzing))` の旧経路凍結コピーと差分ハーネス、#1124）。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
 │   │                                    # （TASK-8.1、#26）・`websocket`（TASK-4.1、#22）・
 │   │                                    # `graphql`（TASK-2.4、#21）・`openapi`（TASK-2.1、#256）・
 │   │                                    # `cors`（イシュー #305）・`compression`

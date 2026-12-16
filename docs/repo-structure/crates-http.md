@@ -144,7 +144,8 @@
 │   │                                    # `RequestHead::extensions()` / `extensions_mut()` を加法的に追加
 │   │                                    # （ゲートが入れたリクエスト単位の値の器。パーサは常に空で構築、
 │   │                                    # `Debug` は件数のみ、`PartialEq` の比較対象外）
-│   │   └── fuzz/                      # cargo-fuzz 専用クレート（root workspace から exclude、TASK-15.3-1、#87）
+│   │   └── fuzz/                      # cargo-fuzz 専用クレート（root workspace から exclude、TASK-15.3-1、#87）。
+│   │                                    # `connection_diff_*` は接続レベルの差分 fuzz（core・hyper・httparse に依存、#1124）
 │   ├── plugin-webrtc-proxy            # WebRTC シグナリングプロキシプラグイン（別プロセス切り出し型、
 │   │                                    # TASK-8.2-2、#74。`crates/core` の `webrtc-proxy` feature 経由で配線、TASK-2.1、#18）
 │   ├── plugin-webrtc                  # in-process WebRTC プラグイン（`webrtc-rs` 0.21 系を直接依存、TASK-8.1、#26。

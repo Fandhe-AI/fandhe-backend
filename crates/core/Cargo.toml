@@ -191,6 +191,7 @@ tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt-multi-thread",
     "signal",
+    "test-util",
 ] }
 async-graphql = { version = "7", default-features = false, features = ["dynamic-schema"] }
 # `crates/core/tests/plugin_tracing_boundary.rs`（`#![cfg(feature = "tracing")]`

@@ -84,7 +84,8 @@ on:
       mode:
         description: >-
           primary（週次一次判定、axum 比・多数決）/ pair（月次二次判定、
-          直近成功 run との交互ペア測定）。schedule 実行時は cron 文字列
+          直近成功 run との交互ペア測定）/ fuzz（接続差分 fuzz の長時間版、イシュー #1124）。
+          schedule 実行時は cron 文字列
           （github.event.schedule）で自動判別するため本 input は無視される。
         required: false
         default: primary
@@ -92,6 +93,7 @@ on:
         options:
           - primary
           - pair
+          - fuzz
 
 permissions:
   contents: read
@@ -670,3 +672,98 @@ jobs:
           fi
           echo "bench-pair.sh 終了コード: ${PAIR_STATUS}"
           exit "${PAIR_STATUS}"
+
+  fuzz-long:
+    name: 接続差分 fuzz（週次・長時間版、イシュー #1124）
+    # 週次 cron（`0 2 * * 0`）を共用する（新しい workflow・cron を増やさない。
+    # .claude/rules/ci-jobs.md）。PR 側の短時間版は ci.yml の fuzz-smoke が担う。
+    # `github.event.schedule` の比較文字列は `on:` の cron と同時に揃える。
+    # required チェックにはしない（`ci-complete` の対象外）。
+    if: |
+      github.event.schedule == '0 2 * * 0' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'fuzz')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+
+      - name: Setup Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+
+      # キャッシュは restore のみ（保存は main への push だけ、ci-cache.md）。
+      - name: Cache cargo registry and fuzz target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/http/fuzz/target
+          key: fuzz-long-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**', 'scripts/fuzz.sh') }}
+          restore-keys: |
+            fuzz-long-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-
+
+      - name: Ensure pinned nightly (scripts/fuzz.sh)
+        run: |
+          set -euo pipefail
+          pinned="$(grep -oP '(?<=^PINNED_NIGHTLY=")[^"]+' scripts/fuzz.sh)"
+          if ! rustup toolchain list | grep -qF "${pinned}"; then
+            rustup toolchain install "${pinned}" --profile minimal
+          fi
+
+      - name: Ensure cargo-fuzz 0.13.2
+        uses: ./.github/actions/cargo-tool-install-cached
+        with:
+          tool: cargo-fuzz
+          version: 0.13.2
+
+      - name: scripts/fuzz.sh（接続差分 2 target、各 1800 秒）
+        id: fuzz
+        run: >-
+          bash scripts/fuzz.sh --max-total-time 1800
+          --target connection_diff_legacy --target connection_diff_independent
+
+      # 再現入力を残す。入力のバイト列は Issue 本文へ貼らず artifacts に置く。
+      - name: Upload crash artifacts
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-long-artifacts
+          path: crates/http/fuzz/artifacts/
+          if-no-files-found: warn
+
+      - name: Compose issue body
+        id: issue_body
+        if: failure() && steps.fuzz.outcome == 'failure'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body_file="${RUNNER_TEMP}/fuzz-long-issue-body.md"
+          {
+            echo "週次の接続差分 fuzz（bench-schedule.yml の fuzz-long ジョブ）が差分またはクラッシュを検出しました。"
+            echo
+            echo "- 実行: ${RUN_URL}"
+            echo "- 再現入力: 上記 run の artifacts \`fuzz-long-artifacts\`"
+            echo "- 再現: \`cd crates/http/fuzz && cargo +<PINNED_NIGHTLY> fuzz run <target> artifacts/<target>/<crash-file>\`"
+            echo "- 手順・許可リスト: docs/design/fuzzing.md の「接続レベルの差分 fuzz」節"
+          } >"${body_file}"
+          echo "title=[fuzz-long] 接続差分 fuzz が差分を検出" >>"${GITHUB_OUTPUT}"
+
+      - name: fuzz 失敗時の Issue 起票
+        if: failure() && steps.issue_body.outcome == 'success'
+        uses: Fandhe-AI/actions/idempotent-issue@latest
+        with:
+          label: fuzz-crash
+          label-color: B60205
+          label-description: "週次 fuzz（bench-schedule.yml fuzz-long）の差分・クラッシュ検知（イシュー #1124）"
+          search-query: '"[fuzz-long]" in:title'
+          title: ${{ steps.issue_body.outputs.title }}
+          body-file: ${{ runner.temp }}/fuzz-long-issue-body.md
