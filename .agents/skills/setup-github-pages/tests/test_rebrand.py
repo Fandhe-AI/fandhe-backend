@@ -118,7 +118,9 @@ class RepoNameTest(unittest.TestCase):
     def test_check_repo_script_matches_common(self):
         """check_repo は scripts/check_repo.sh の 1 か所だけに定義し、SKILL.md は source して使う。"""
         sh = (SCRIPTS / "check_repo.sh").read_text(encoding="utf-8")
-        md = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        # コマンドのフェンスは references/update-steps.md・new-setup-steps.md へ移した。SKILL.md と移動先の合算で照合する
+        md = "\n".join((SKILL / rel).read_text(encoding="utf-8")
+                       for rel in ("SKILL.md", "references/update-steps.md", "references/new-setup-steps.md"))
         self.assertNotIn("check_repo()", md, "SKILL.md に check_repo の定義が重複している")
         self.assertGreaterEqual(md.count('source "${SKILL_DIR}/scripts/check_repo.sh"'), 3)
         for owner, repo, ok in self.CASES:
@@ -1878,7 +1880,9 @@ class ScaffoldHardeningTest(unittest.TestCase):
     def test_skill_md_scaffold_options_exist_in_argparse(self):
         md = (SKILL / "SKILL.md").read_text(encoding="utf-8") + "\n" + \
             (SKILL / "references" / "scaffold-reference.md").read_text(encoding="utf-8") + "\n" + \
-            (SKILL / "references" / "update-recovery.md").read_text(encoding="utf-8")
+            (SKILL / "references" / "update-recovery.md").read_text(encoding="utf-8") + "\n" + \
+            (SKILL / "references" / "update-steps.md").read_text(encoding="utf-8") + "\n" + \
+            (SKILL / "references" / "new-setup-steps.md").read_text(encoding="utf-8")
         r = subprocess.run([sys.executable, str(SCRIPTS / "scaffold.py"), "-h"], capture_output=True, text=True)
         known = set(re.findall(r"--[a-z][a-z-]*", r.stdout))
         # scaffold.py を含む論理行（バックスラッシュ継続を結合）と、共通節「scaffold.py の概要と終了コード」

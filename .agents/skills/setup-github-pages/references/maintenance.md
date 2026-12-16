@@ -53,7 +53,7 @@
 追跡 Issue: [https://github.com/Fandhe-AI/fandhe-frontend/issues/3713](https://github.com/Fandhe-AI/fandhe-frontend/issues/3713)（トラッキング。2026-10-05 時点で open）
 
 - 未完了: [#3723](https://github.com/Fandhe-AI/fandhe-frontend/issues/3723) と [#3727](https://github.com/Fandhe-AI/fandhe-frontend/issues/3727)（試行用リポジトリでの CI デプロイ確認。スキル側 #57・#58 に対応）
-- 未取り込み: [#3739](https://github.com/Fandhe-AI/fandhe-frontend/issues/3739)（lang 別クローム文言・リポジトリリンク表示・`--help`）は現 FF_REV `b3e31ef` には未取り込み（マージコミット `65242a4` は 1 コミット先）。次回の FF_REV 更新時に取り込み、SKILL.md の「UI 文言は日本語固定」を再確認する
+- 未取り込み: [#3739](https://github.com/Fandhe-AI/fandhe-frontend/issues/3739)（lang 別クローム文言・リポジトリリンク表示・`--help`）は現 FF_REV `b3e31ef` には未取り込み（マージコミット `65242a4` は 1 コミット先）。次回の FF_REV 更新時に取り込み、references/operation-notes.md の「UI 文言は日本語固定」の項を再確認する
 - 各 Issue の状態は `gh issue view <n> -R Fandhe-AI/fandhe-frontend` で再確認する。FF_REV 更新時は上流の `crates/docs-site/src/` の変更も見比べる
 
 ## 簡素化の設計判断（決定記録・2026-10-05）
