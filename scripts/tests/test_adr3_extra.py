@@ -127,6 +127,26 @@ class ScriptTest(unittest.TestCase):
                 r = self.run_sh('write_wrapper "%s" nm-xyz "%s" aa' % (w, spec))
                 self.assertEqual(r.returncode, 2, spec)
 
+    def test_wrapper_rejects_bad_slice_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "w"
+            for sl in ('a";rm', "A", "x y", "1aa"):
+                r = self.run_sh('write_wrapper "%s" nm-xyz nm-xyz:a:2:1:-:-:- "%s"' % (w, sl))
+                self.assertEqual(r.returncode, 2, sl)
+
+    def test_drive_args_become_array_without_eval(self):
+        # 値内の空白（`\ `）が 1 要素に保たれること。cmd_drive は eval を使わない
+        r = self.run_sh('IFS=" " read -a a <<<"$(slice_drive_args aa)"; printf "[%s]\\n" "${a[@]}"')
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("[small-ka small-rc spawn-ka spawn4-ka]", r.stdout)
+        body = (ROOT / "benches" / "adr3-extra.sh").read_text()
+        self.assertNotRegex(body, r"(?m)^\s*eval\s", "cmd_drive が eval を使っている")
+
+    def test_skew_failure_propagates(self):
+        r = self.run_sh('SKEW_BIN=false ADR3_FAST=1; skew_run 192.0.2.1 3200 "arm-a"')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("skew-client failed", r.stdout)
+
     def test_fast_args(self):
         r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--duration 8 --runs 4 --rounds 3 --ws-hold 2000"' % ROOT], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "--duration 2 --runs 1 --rounds 1 --ws-hold 20")

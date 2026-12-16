@@ -125,6 +125,7 @@ write_wrapper() { # <ラッパーのパス> <名前> <spec> <スライス>
     IFS=: read -r _ arm workers pin bt mc quota <<<"${spec}"
     rest=""
     case "${arm}" in a | b | baseline) ;; *) die_usage "腕が不正: ${arm}" ;; esac
+    [[ "${slice}" =~ ^[a-z][a-z0-9]{1,9}$ ]] || die_usage "スライス名が不正: ${slice}"
     [[ "${workers}" =~ ^[1-9][0-9]{0,2}$ ]] || die_usage "ワーカ数が不正: ${workers}"
     [[ "${name}" =~ ^[a-z][a-z0-9-]{2,13}$ ]] || die_usage "実装名が不正: ${name}"
     { [ "${bt}" = - ] || [[ "${bt}" =~ ^[1-9][0-9]{0,3}$ ]]; } || die_usage "blocking-threads が不正: ${bt}"
@@ -250,7 +251,7 @@ fast_args() { # <drive 引数の文字列> -> 縮めた文字列
 skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）。サーバへは ctl の STATUS だけ送る
     local SK_SECS=10
     [ "${ADR3_FAST:-0}" = 1 ] && SK_SECS=2
-    local ip="$1" base="$2" names="$3" idx=0 n port rep label args t0 t1 out
+    local ip="$1" base="$2" names="$3" idx=0 n port rep label args t0 t1 out sk_fail=0
     local -a labels=(
         "sat-spread|--mode spread --conns 64 --path /health"
         "sat-skew|--mode skew --conns 64 --path /health"
@@ -271,12 +272,14 @@ skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）�
                 # 基準（multi-thread）はワーカ名が揃わず寄せられないため spread のみ
                 [ "${n}" = tokio ] && [[ "${label}" == *-skew ]] && continue
                 t0="$(date +%s%3N)"
-                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || out='{"error":"skew-client failed"}'
+                # 失敗は結果行（error）に残して続行し、最後に非 0 で返す（全計測が失敗しても drive が 0 で終わらない）
+                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || { out='{"error":"skew-client failed"}'; sk_fail=1; }
                 t1="$(date +%s%3N)"
                 printf 'SK-RESULT {"impl":"%s","rep":%s,"label":"%s","t0_ms":%s,"t1_ms":%s,"result":%s}\n' "${n}" "${rep}" "${label}" "${t0}" "${t1}" "${out}"
             done
         done
     done
+    return "${sk_fail}"
 }
 
 cmd_drive() {
@@ -308,9 +311,12 @@ cmd_drive() {
         else
             local -a extra=()
             [ "${install_oha}" = 1 ] && extra+=(--install-oha) && install_oha=0
-            # スライスの drive 引数は `\ ` で値内の空白を保護した文字列。eval で単語に戻す。
+            # スライスの drive 引数は `\ ` で値内の空白を保護した文字列。`read -a`（-r なし）が `\ ` を解いて配列に戻す（eval は使わない）。
             local dargs
+            local -a darr=()
             dargs="$(fast_args "$(slice_drive_args "${s}")")"
+            # shellcheck disable=SC2162 # -r を付けると `\ ` が解けない
+            IFS=' ' read -a darr <<<"${dargs}"
             if [ "${s}" = blk ]; then
                 # spawn_blocking スレッドの許可 CPU 一覧（ワーカの固定が継承されるか）。計測の前に各実装から 1 回取る
                 if wait_ctl "${ip}" "${ctl}"; then
@@ -324,8 +330,7 @@ cmd_drive() {
             (
                 export BL_IMPLS
                 BL_IMPLS="$(echo "${names}" | tr ' ' ',')"
-                # shellcheck disable=SC2086
-                eval "bash \"${B2H}\" drive ${extra[*]:-} --impls \"${names}\" --port-base ${base} --ctl-port ${ctl} --wait-server 300 ${dargs}"
+                bash "${B2H}" drive ${extra[@]+"${extra[@]}"} --impls "${names}" --port-base "${base}" --ctl-port "${ctl}" --wait-server 300 "${darr[@]}"
             ) || { echo "警告: drive ${s} が失敗（rc=$?）" >&2; rc=1; send_bye "${ip}" "${ctl}"; }
         fi
         echo "SLICE-END ${s} $(date +%s%3N)"
