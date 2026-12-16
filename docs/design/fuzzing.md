@@ -277,7 +277,7 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 | D11 | 途中 EOF（fandhe は応答せず閉じ、hyper は 400） | 実装方針 |
 | D12 | 終端 CRLFCRLF 前の不正（fandhe は Incomplete、httparse は即 Err） | 実装方針 |
 | D13 | 要求行の前の空行（fandhe は 400） | RFC 9112 2.2 |
-| D14 | Content-Length に満たないボディでの EOF（hyper は要求を先に渡す。入力でなく結果で判定: fandhe が応答せず閉じ、fandhe の要求列が hyper の要求列の接頭辞のとき） | 実装方針 |
+| D14 | Content-Length に満たないボディでの EOF（hyper は要求を先に渡す。入力でなく結果で判定: fandhe が応答せず閉じ、fandhe の要求列が hyper の要求列の接頭辞で、hyper の方がちょうど 1 件長いとき） | 実装方針 |
 
 D7 の target 文字集合の緩さは不具合の可能性があり、別イシューでの判断候補（本 PR では直さない）。
 

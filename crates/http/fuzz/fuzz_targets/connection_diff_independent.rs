@@ -183,9 +183,9 @@ fuzz_target!(|data: &[u8]| {
     // D14: Content-Length に満たない body での EOF。fandhe は body を読み切るまでハンドラを
     // 呼ばず応答せずに閉じ、hyper は要求を先に渡す。入力に Content-Length があるだけでは
     // 許可せず、結果が「fandhe が応答せず閉じ、hyper の要求列が fandhe の要求列を接頭辞に
-    // 持って長い」ときだけ許す（CL 起因のフレーミング差は他の場合に検出する）。
+    // 持ち、ちょうど 1 件長い（満たないボディの最後の要求だけ hyper が先に渡す）」ときだけ許す（CL 起因のフレーミング差は他の場合に検出する）。
     let short_body_eof = !ours_err
-        && ours_reqs.len() < theirs_reqs.len()
+        && theirs_reqs.len() == ours_reqs.len() + 1
         && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
         && lower_has_cl(&input);
     if (ours_reqs != theirs_reqs || ours_err != theirs_err)

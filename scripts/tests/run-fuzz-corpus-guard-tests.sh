@@ -50,6 +50,15 @@ git -C "${tmp}" rm -q crates/http/fuzz/corpus/connection_diff_independent/bare_l
 git -C "${tmp}" commit -q -m delete
 expect "削除は拒否" 1 "$(run_guard "${base}")"
 
+# 必須の種が base の時点で欠けている場合（corpus の差分の外）も拒否する。
+git -C "${tmp}" reset -q --hard "${base}"
+git -C "${tmp}" rm -q crates/http/fuzz/corpus/connection_diff_legacy/obs_fold
+git -C "${tmp}" commit -q -m missing-seed-base
+base_missing="$(git -C "${tmp}" rev-parse HEAD)"
+echo z >"${tmp}/crates/http/fuzz/corpus/connection_diff_legacy/extra2"
+git -C "${tmp}" add -A && git -C "${tmp}" commit -q -m add-only
+expect "必須の種が base から欠落" 1 "$(run_guard "${base_missing}")"
+
 expect "base 不明" 2 "$(run_guard no-such-rev)"
 
 if [ "${fail}" -ne 0 ]; then
