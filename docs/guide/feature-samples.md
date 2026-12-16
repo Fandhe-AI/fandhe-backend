@@ -80,7 +80,7 @@ feature を有効化した `fandhe-backend-core` から
 ## webrtc（`fandhe-backend-plugin-webrtc`、in-process 型）
 
 `webrtc-rs` に直接依存する in-process 型です。攻撃表面が大きいため、通常は
-上記 `webrtc-proxy` を推奨します（[`CLAUDE.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/CLAUDE.md) Repository Structure 参照）。
+上記 `webrtc-proxy` を推奨します（[`docs/repo-structure/crates-http.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/repo-structure/crates-http.md) の `plugin-webrtc` 参照）。
 
 ```bash
 cargo build --release --example webrtc_nfr6 -p fandhe-backend-core --features webrtc

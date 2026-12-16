@@ -1,0 +1,12 @@
+# パス	区分	理由（必須）
+# 注意: 許可の粒度はパス×区分で、許可済みファイルに後から同区分の実値が入っても検出されない。追加時は都度目視する
+benches/lib/aa_remote.py	internal-ip	許可ネットワークを CIDR の定数として持つ（実在の IP ではない）
+benches/lib/baseline_2host.py	internal-ip	許可ネットワークを CIDR の定数として持つ（実在の IP ではない）
+benches/lib/baseline_2host.py	internal-host	GCE の公開仕様のメタデータサーバ名で、環境固有の値ではない
+benches/loadgen-ceiling.sh	internal-host	GCE の公開仕様のメタデータサーバ名で、環境固有の値ではない
+benches/spikes/accept-ab/accept-ab.sh	internal-host	GCE の公開仕様のメタデータサーバ名で、環境固有の値ではない
+benches/spikes/zero-tax/s3/diag/m5-reconnect-diag.sh	internal-host	GCE の公開仕様のメタデータサーバ名で、環境固有の値ではない
+benches/spikes/zero-tax/s3/m5-smoke.sh	internal-host	GCE の公開仕様のメタデータサーバ名で、環境固有の値ではない
+benches/lib/env-manifest.sh	pci-addr	コメント内の書式例で実機の値ではない
+benches/reject/src/lib.rs	internal-ip	loopback 判定の否定テスト用リテラル（RFC1918 の例示値）
+benches/reports/issue480-target-dir-investigation.md	home-path	GitHub Actions ホステッドランナーの標準パス（runner ユーザーのホーム）と開発コンテナの一般的な説明で、個人のホームではない

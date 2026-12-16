@@ -1,11 +1,6 @@
 # 機能改修（機能要求→実装→テスト→ドキュメント追随→完遂判定）運用規約
 
-TASK-12.2-1（#81、REQ-12(b)）+ TASK-12.2-2（#82、REQ-12(b)）対応。外部から受け取った
-機能要求を AI が実装・テスト追加・ドキュメント追随・完遂判定まで一貫して改修する際に
-エージェントが従う規約。詳細フロー・段階ごとの担い手・責務分界は
-[[feature-modification-flow]]（`docs/design/feature-modification-flow.md`）を参照。
-改善提案フロー（自動検知起点）の運用規約は [[improvement-proposal]] を参照
-（本規約は「外部からの機能要求」起点の対になるフロー）。
+背景・関連フロー: `docs/rules/feature-modification/background.md`
 
 ## 機能要求の必須記載項目
 
@@ -33,23 +28,10 @@ TASK-12.2-1（#81、REQ-12(b)）+ TASK-12.2-2（#82、REQ-12(b)）対応。外�
   （フェイルクローズ、[[security]]）
 - 公開 API には doc test を付ける（[[coding-rust]]・[[code-comment-style]]）
 
-## ドキュメント追随チェックリスト
+## ドキュメント追随チェックリスト（移動先）
 
-変更種別ごとに以下の追随先を確認する（欠く場合は完遂と扱わない）。
-
-| 変更種別 | 追随先 | 強制手段 |
-|---------|--------|---------|
-| 公開 API 追加・変更 | doc comment + doc test | 機械（CI `doc` / `test` ジョブ） |
-| エンドポイント・拡張点追加 | AGENTS.md（TASK-2.3 でミドルウェア非同期 I/O 規約を先行記載。変更手順・判定基準・エスカレーション基準の明文化は TASK-11.3・#35 で「AI エージェント向け変更ガイド」節として完了） | 運用（セルフレビュー） |
-| クレート・feature 構成変更 | CLAUDE.md Repository Structure・README・`docs/design/` | 運用（セルフレビュー） |
-| 依存の追加・更新 | `docs/dep-impact/records.md` | 機械補助（`scripts/dep-impact.sh`）+ 運用 |
-| 運用フロー・規約変更 | `.claude/rules/` 該当規約 + CLAUDE.md Rules 表 | 運用（セルフレビュー） |
-
-- 公開 API の doc comment・doc test は [[coding-rust]] / [[code-comment-style]] の既存
-  規約に従って書けば、機械強制（`missing_docs` + rustdoc lint + doc test）により
-  `ci-complete` の判定対象に自動的に含まれる。追加作業は不要
-- 該当種別が上表にない変更は、少なくとも CLAUDE.md か対応する `docs/design/*.md` への
-  記録を検討し、判断がつかない場合はレビューで要判断事項として提示する
+変更種別ごとに追随先を確認する（欠く場合は完遂と扱わない）。
+追随先・強制手段の表と補足: `docs/rules/feature-modification/doc-followup-checklist.md`。
 
 ## 完遂判定の 3 条件
 
@@ -58,7 +40,7 @@ TASK-12.2-1（#81、REQ-12(b)）+ TASK-12.2-2（#82、REQ-12(b)）対応。外�
 1. **`ci-complete` 緑**: CI 集約ゲートが成功していること（[[ci-completion-criteria]]、
    判定対象ジョブは `.github/workflows/ci.yml` の実ジョブ構成に従う）
 2. **受け入れ基準充足**: 人間判断によるレビューゲート（TASK-14.3、#41、未了）
-3. **ドキュメント追随完了**: 本書チェックリストに従った更新が漏れなく行われていること
+3. **ドキュメント追随完了**: ドキュメント追随チェックリストに従った更新が漏れなく行われていること
 
 3 条件はすべて必須。優先順位や部分達成での完遂扱いはない。
 
@@ -79,7 +61,7 @@ TASK-12.2-1（#81、REQ-12(b)）+ TASK-12.2-2（#82、REQ-12(b)）対応。外�
 
 - 機能改修の**自動適用・自動マージは行わない**。実装は必ず CI 通過（`fmt` / `clippy -D
   warnings` / `test`）とレビューゲートを経る（[[improvement-proposal]] と同一原則）
-- 実装・テスト追加後、PR 作成前に本書のドキュメント追随チェックリストで追随を確認する
+- 実装・テスト追加後、PR 作成前にドキュメント追随チェックリストで追随を確認する
 - 委譲マッピングは [[delegation-impl]] に従う（`reviewer` / `security-auditor` によるセルフ
   レビューを経てから完遂判定に進む）
 
