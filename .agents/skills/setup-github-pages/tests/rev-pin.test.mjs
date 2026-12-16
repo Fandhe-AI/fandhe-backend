@@ -271,9 +271,12 @@ test('SKILL.md は新規構築と更新の両方を案内し、更新の発火�
   assert.ok(maint.includes('## FF_REV の更新手順') && maint.includes('スキル保守者向け'))
   assert.ok(md.includes('references/maintenance.md') && md.includes('references/scaffold-reference.md'))
   assert.ok(md.includes('references/update-recovery.md'), 'U2 の復旧手順の詳細は references へ移した')
-  assert.ok(md.includes('update-snapshot.sh') && md.includes('record-json') && md.includes('restore'), 'U1 の記録と U2 の復旧は update-snapshot.sh を使う')
-  assert.match(md, /rev-list --left-right --count/)
-  assert.match(md, /fetch に失敗/)
+  // コマンドのフェンスは references/update-steps.md へ移した。SKILL.md と移動先の合算で、同じ文言を照合する
+  const steps = `${md}\n${read('references/update-steps.md')}`
+  assert.ok(steps.includes('update-snapshot.sh') && steps.includes('record-json') && steps.includes('restore'), 'U1 の記録と U2 の復旧は update-snapshot.sh を使う')
+  assert.ok(md.includes('update-snapshot.sh') && md.includes('restore'), 'U2 の復旧の入口は SKILL.md に残す')
+  assert.match(steps, /rev-list --left-right --count/)
+  assert.match(steps, /fetch に失敗/)
   assert.match(md, /scaffold\.py" --target \. --detect --json/)
   assert.match(md, /勝手に `--update` を付けない/)
   assert.match(md, /POST \/ PUT をしない/)
