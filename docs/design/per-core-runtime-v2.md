@@ -114,7 +114,7 @@ c=128（飽和 4 条件を満たす点）の基準比は、keep_alive が (a) +6
 - tokio の最低版を 1.51 以上に上げる条件が付く。version の要求は feature で分けられないため、`unstable-per-core` を使わない利用者にも及ぶ
   （現在の `Cargo.lock` は 1.54.1 で、ロック上の影響はない。影響は `version = "1"` の下限だけ）。
 - 利用者のランタイム上では起動しない。新しい入口は案として、`unstable-per-core` かつ Linux 限定の同期の入口（スレッドを所有して block する）とする。
-  API 名の確定は #1122 / #1125 に送る。
+  API 名の確定は #1125 に送る（協調層の境界は [`worker-set-coordination.md`](./worker-set-coordination.md)）。
 - `ServerLimits` と設定ダンプ（golden）は現行と同一の値を使い、緩めない。
 - N の決定（`AC-L3-3`）: cgroup の quota / cpuset から自動決定し、起動ログに N と根拠を出し、手動で上書きできる。
   `available_parallelism` が cgroup の quota を考慮するかは**未確認**（計画 13 章、S1 の範囲外）。本実装の前に確かめる。
@@ -241,7 +241,7 @@ c=128（飽和 4 条件を満たす点）の基準比は、keep_alive が (a) +6
 - 実験扱い・Linux 先行・既定は無効。default feature と他 feature の推移的な有効化に入らないことを `cargo tree` で検査する（計画 4.5 節、#1088 の CI）。
   pay-for-what-you-use として、無効時は依存・コード・`unsafe` の増分をゼロにする（例外は tokio の最低版の引き上げ。4 章）。
 - `tokio_util::task::LocalPoolHandle` は tokio-util が 0.7 系（pre-1.0）で新規依存になるため採らず、自前の N スレッド × `LocalRuntime` + 有界チャネルで実装する（#1097 の推奨）。
-- 段階的な公開: 第 1 段で協調層を抽象化し、現行経路を「ワーカ数 1」として載せ替える（挙動不変・既存テスト無変更）。第 2 段で N ワーカを足し、AC12 と `AC-L3-1〜7` を付ける。
+- 段階的な公開: 第 1 段で協調層を抽象化し、現行経路を「ワーカ数 1」として載せ替える（挙動不変・既存テスト無変更。境界は [`worker-set-coordination.md`](./worker-set-coordination.md)）。第 2 段で N ワーカを足し、AC12 と `AC-L3-1〜7` を付ける。
   まず限定した環境で運用し、各段の合格条件を決めてから広げる。
 - 切り戻し条件（案）: AC13 の悪化の再現、`AC-L3-3` の許容差（11 章）の超過、ループ遅延の検知の多発、接続断や RST の増加（`AC-L3-5`）。
   選択肢 (B) で進む場合、AC13 の圧縮 p99 の悪化は既知の限界として扱い、「S1 の x3.57 / x3.83 より悪化したら切り戻す」を条件に加える。
