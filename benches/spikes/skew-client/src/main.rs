@@ -313,6 +313,11 @@ async fn main() {
             }
         }
     }
+    if all.is_empty() {
+        // 1 件も計測できていない（全タスクが失敗した）結果を成功にしない
+        eprintln!("no samples: all tasks failed (errors {errors})");
+        std::process::exit(1);
+    }
     let held_n = held_shared.lock().map_or(0, |h| h.len());
     drop(held_shared);
     all.sort_unstable();

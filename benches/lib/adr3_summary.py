@@ -202,7 +202,7 @@ def sk_table(sk, cpu_rows):
     g = {}
     for e in sk:
         r = e.get("result") or {}
-        row = {"impl": e.get("impl"), "rep": e.get("rep"), "label": e.get("label"), "rps": r.get("rps"), "p50_us": r.get("p50_us"), "p99_us": r.get("p99_us"),
+        row = {"impl": e.get("impl"), "rep": e.get("rep"), "label": e.get("label"), "rps": r.get("rps"), "done_rps": r.get("done_rps"), "p50_us": r.get("p50_us"), "p99_us": r.get("p99_us"),
                "p999_us": r.get("p999_us"), "max_us": r.get("max_us"), "errors": r.get("errors"), "conns_used": r.get("conns_used"),
                "conns_opened": r.get("conns_opened"), "reconnects": r.get("reconnects"), "placement": r.get("placement"),
                "core_busy_pct": core_busy(cpu_rows, e["t0_ms"], e["t1_ms"]) if cpu_rows else {}}
@@ -211,8 +211,9 @@ def sk_table(sk, cpu_rows):
         g.setdefault((e.get("impl"), e.get("label")), []).append(row)
     out = []
     for (impl, label), rows in sorted(g.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        done = [x["done_rps"] for x in rows if x["done_rps"] is not None]
         out.append({"impl": impl, "label": label, "reps": rows,
-                    "rps": r1(med([x["rps"] for x in rows])), "p99_us": r1(med([x["p99_us"] for x in rows])),
+                    "rps": r1(med([x["rps"] for x in rows])), "done_rps": r1(med(done)) if done else None, "p99_us": r1(med([x["p99_us"] for x in rows])),
                     "p999_us": r1(med([x["p999_us"] for x in rows]))})
     return out
 

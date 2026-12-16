@@ -127,6 +127,14 @@ class ScriptTest(unittest.TestCase):
                 r = self.run_sh('write_wrapper "%s" nm-xyz "%s" aa' % (w, spec))
                 self.assertEqual(r.returncode, 2, spec)
 
+    def test_sk_table_keeps_done_rps(self):
+        sk = [{"impl": "arm-a", "rep": i, "label": "r80-skew", "t0_ms": 0, "t1_ms": 1,
+               "result": {"rps": 80000.0, "done_rps": d, "p99_us": 1, "p50_us": 1, "p999_us": 1, "max_us": 1, "errors": 0}} for i, d in ((1, 79000.0), (2, 78000.0))]
+        out = s.sk_table(sk, [])
+        self.assertEqual(out[0]["done_rps"], 78500.0)
+        sk[0]["result"].pop("done_rps"); sk[1]["result"].pop("done_rps")
+        self.assertIsNone(s.sk_table(sk, [])[0]["done_rps"])
+
     def test_wrapper_rejects_bad_slice_name(self):
         with tempfile.TemporaryDirectory() as d:
             w = Path(d) / "w"
