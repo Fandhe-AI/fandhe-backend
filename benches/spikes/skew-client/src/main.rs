@@ -176,6 +176,20 @@ fn req(path: &str, gzip: bool) -> Vec<u8> {
     format!("GET {path} HTTP/1.1\r\nHost: bench\r\n{enc}\r\n").into_bytes()
 }
 
+/// JSON 文字列の中身として安全にする（引用符・バックスラッシュ・制御文字）。
+fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
 fn pct(sorted: &[u32], p: f64) -> u32 {
     if sorted.is_empty() {
         return 0;
@@ -339,14 +353,14 @@ async fn main() {
     let n = all.len();
     let placement_json = placement
         .iter()
-        .map(|(k, v)| format!("\"{k}\":{v}"))
+        .map(|(k, v)| format!("\"{}\":{v}", esc(k)))
         .collect::<Vec<_>>()
         .join(",");
     println!(
         "{{\"mode\":\"{}\",\"target\":\"{}\",\"path\":\"{}\",\"conns_requested\":{},\"conns_used\":{},\"conns_opened\":{},\"held_idle\":{},\"reconnects\":{},\"rate\":{},\"secs\":{},\"requests\":{},\"errors\":{},\"rps\":{:.1},\"done_rps\":{:.1},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"p999_us\":{},\"max_us\":{},\"placement\":{{{}}}}}",
         if a.skew { "skew" } else { "spread" },
-        a.target,
-        a.path,
+        esc(&a.target),
+        esc(&a.path),
         a.conns,
         kept_n,
         opened,
