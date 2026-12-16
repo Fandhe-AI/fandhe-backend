@@ -273,8 +273,9 @@ skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）�
                 [ "${n}" = tokio ] && [[ "${label}" == *-skew ]] && continue
                 t0="$(date +%s%3N)"
                 # 失敗は結果行（error）に残して続行し、最後に非 0 で返す（全計測が失敗しても drive が 0 で終わらない）
+                # 標準エラー（診断）は結果の取得に混ぜない（最終行を結果の JSON として取るため）。診断は drive の標準エラーへそのまま出る
                 sk_rc=0
-                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || sk_rc=$?
+                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} | tail -n 1)" || sk_rc=$?
                 if [ "${sk_rc}" -ne 0 ]; then
                     sk_fail=1
                     # 結果の JSON が出ていれば（エラー付きの完走）残し、無ければ error 行にする

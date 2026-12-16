@@ -130,7 +130,7 @@ class ScriptTest(unittest.TestCase):
     def test_skew_partial_failure_keeps_result_and_fails(self):
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / "sk"
-            fake.write_text("#!/usr/bin/env bash\necho '{\"errors\":3,\"rps\":1.0}'\nexit 1\n")
+            fake.write_text("#!/usr/bin/env bash\necho '{\"errors\":3,\"rps\":1.0}'\necho 'completed with 3 errors' >&2\nexit 1\n")
             fake.chmod(0o755)
             r = self.run_sh('SKEW_BIN="%s" ADR3_FAST=1; skew_run 192.0.2.1 3200 "arm-a"' % fake)
             self.assertEqual(r.returncode, 1)
