@@ -52,7 +52,7 @@ Phase 3 較正（#616）の前提となる。兄弟イシュー #612（p95 基�
 
 `gh api repos/.../actions/runs/<id>/jobs` の `labels` フィールドで runner 種別を
 確認した。2026-07-26・2026-08-02 の 2 件は `labels: ["self-hosted"]`
-（`fandhe-server-*-runner-*`）で、いずれも #554 の移行コミット `a4a107f`
+（runner 名は `<host>-runner-<n>` 形式）で、いずれも #554 の移行コミット `a4a107f`
 （2026-08-08 03:00 UTC 初回実行）より前の run であり、ホステッドランナー移行後の
 母集団には属さない（issue593 9 節が観測した共有 self-hosted ホストの特性と
 同一区分に属する run。2026-08-02 は `FAIL_RETRIES=1` 消費後も 2 連続 FAIL で
