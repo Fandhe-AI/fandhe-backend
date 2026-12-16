@@ -47,10 +47,10 @@
 │   │   │                        # 結論（軸 A 単独案は否定せず、opt-in feature 化案の
 │   │   │                        # 第一候補として再検討条件に明記）。fail-closed 原則を
 │   │   │                        # 根拠に記録。状態は「一部を ADR-3
-│   │   │                        # （`per-core-runtime-v2.md`）で上書き、結論は保留」
+│   │   │                        # （`per-core-runtime-v2.md`）で上書き。ADR-3 は腕 (b) の実験実装へ進む判定」
 │   │   │                        # （#1111・#1112。上書きは根拠 4 と再検討条件のみ、
 │   │   │                        # 本文は旧判断の記録として残す）
-│   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2、承認済み・結論は保留）。
+│   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2、再判定済み・腕 (b) の実験実装へ進む。2026-12-16）。
 │   │   ├── zero-copy-request-head.md  # P1 ヘッダゼロコピー化（`RequestHead` の Range保持）
 │   │   │                        # の設計検討（イシュー #588、性能改善ツリー #579 Phase 2）
 │   │   ├── deterministic-microbench.md  # 決定的マイクロベンチ（per-request alloc カウンタ）
