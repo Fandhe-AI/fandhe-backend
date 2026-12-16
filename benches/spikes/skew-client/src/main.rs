@@ -290,6 +290,10 @@ async fn main() {
                 let sched = if let Some(p) = period {
                     let s = next;
                     next += p;
+                    // 計測窓の外の予定時刻は待たずに終える
+                    if s >= end {
+                        break;
+                    }
                     if s > Instant::now() {
                         tokio::time::sleep_until(s.into()).await;
                     }
