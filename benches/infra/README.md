@@ -39,6 +39,7 @@ M1〜M5 を通しで再現する手順は [`../README.md`](../README.md) の「�
 | `BENCH_GCP_COMPACT_PLACEMENT` | `0` | `1` で近接配置ポリシー（下記） |
 | `BENCH_GCP_MAX_RUN_DURATION` | `4h` | VM 自身の上限（`^[0-9]+[hm]$`） |
 | `BENCH_RUN_TIMEOUT` | `210m` | 手元の計測期限。上の値より短く |
+| `BENCH_IAP_WAIT_SEC` / `BENCH_IAP_POLL_SEC` | `600` / `15` | 作成直後の VM へ IAP で入れるまで待つ上限・間隔（秒）。非負整数のみ、それぞれ 3600・600 以下。不正値は VM の作成前に拒否 |
 | `BENCH_GCP_RUN_BUDGET_USD` | `10` | 1 回の上限。10 超は拒否 |
 | `BENCH_GCP_USD_PER_VCPU_HOUR` | `0.08` | 見積もり用の安全側単価。0.08 未満は拒否（費用上限の検査を弱められない） |
 | `BENCH_RUN_ID` | 自動生成 | ラベル・VM 名に使う |

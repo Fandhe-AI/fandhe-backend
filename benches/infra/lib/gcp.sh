@@ -96,8 +96,8 @@ bi_load_config() {
   # IAP 疎通の待機（#1130）。算術展開・sleep へ渡す前に非負整数へ限る（待機は最大 1 時間、間隔は最大 10 分）
   BI_IAP_WAIT_SEC="${BENCH_IAP_WAIT_SEC:-600}"
   BI_IAP_POLL_SEC="${BENCH_IAP_POLL_SEC:-15}"
-  bi_require_match BENCH_IAP_WAIT_SEC "$BI_IAP_WAIT_SEC" '^[0-9]{1,4}$'
-  bi_require_match BENCH_IAP_POLL_SEC "$BI_IAP_POLL_SEC" '^[0-9]{1,3}$'
+  bi_require_match BENCH_IAP_WAIT_SEC "$BI_IAP_WAIT_SEC" '^(0|[1-9][0-9]{0,3})$'
+  bi_require_match BENCH_IAP_POLL_SEC "$BI_IAP_POLL_SEC" '^(0|[1-9][0-9]{0,2})$'
   ((BI_IAP_WAIT_SEC <= 3600)) || bi_die 2 "BENCH_IAP_WAIT_SEC は 3600 以下にしてください"
   ((BI_IAP_POLL_SEC <= 600)) || bi_die 2 "BENCH_IAP_POLL_SEC は 600 以下にしてください"
   BI_MAX_RUN_MIN="$(bi_duration_minutes "$BI_MAX_RUN")"
