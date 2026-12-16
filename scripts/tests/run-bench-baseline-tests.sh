@@ -55,4 +55,6 @@ for bad in "2; touch ${T}/pwned" "0" "-1" "abc" "" "10000"; do
 done
 if [ -e "${T}/pwned" ]; then echo "FAIL: ワーカ数経由でコマンドが実行された"; FAIL=1; else echo "PASS: S1 ラッパーが不正なワーカ数を拒否する"; fi
 if (source "${ROOT}/benches/baseline-2host.sh"; write_s1_wrapper "${T}/s1bad" "${T}/sp ace/spike" evil 2 0 0 arm-a) >/dev/null 2>&1; then echo "FAIL: 不正な腕を受け付けた"; FAIL=1; else echo "PASS: S1 ラッパーが不正な腕を拒否する"; fi
+if python3 -I "${ROOT}/scripts/tests/test_adr3_extra.py" -v; then echo "PASS: adr3_summary.py・adr3-extra.sh の単体検査（#1238）"; else echo "FAIL: adr3_summary.py・adr3-extra.sh の単体検査"; FAIL=1; fi
+if bash -n "${ROOT}/benches/adr3-extra.sh"; then echo "PASS: adr3-extra.sh の構文"; else echo "FAIL: adr3-extra.sh の構文"; FAIL=1; fi
 exit "${FAIL}"

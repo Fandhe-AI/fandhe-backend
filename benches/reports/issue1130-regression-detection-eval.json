@@ -1,0 +1,137 @@
+{
+  "params": {
+    "boot": 300,
+    "fp_reps": 100,
+    "method": "\u63a1\u7528\u53ef\u80fd\u306a\u30bb\u30c3\u30b7\u30e7\u30f3\u3092\u7cfb\u7d71\u3054\u3068\u306b\u5fa9\u5143\u62bd\u51fa\u3057\u3001A:A2 \u304b\u3089 T \u3092\u51fa\u3057\u3066 B \u3092\u5224\u5b9a\u3002B \u306f null\uff08\u305d\u306e\u307e\u307e\uff09\u3068\u3001CPU/req \u3092 \u00d7(1+\u03b4)\u30fbRPS \u3092 \u00d7(1-\u03b4) \u3078\u5408\u6210\u3057\u305f\u6ce8\u5165\u306e 2 \u901a\u308a",
+    "min_sessions": 20,
+    "reps": 200,
+    "seed": "eval1130"
+  },
+  "schema": "issue1130-eval/v1",
+  "sources": {
+    "issue1090-aa-mde-2host-run1.json": {
+      "inject": {
+        "mde1": {
+          "w1c256": {
+            "blocked": 0,
+            "detected": 0,
+            "trials": 200
+          },
+          "w2c256": {
+            "blocked": 0,
+            "detected": 0,
+            "trials": 200
+          }
+        },
+        "mde2": {
+          "w1c256": {
+            "blocked": 0,
+            "detected": 9,
+            "trials": 200
+          },
+          "w2c256": {
+            "blocked": 0,
+            "detected": 0,
+            "trials": 200
+          }
+        },
+        "mde3": {
+          "w1c256": {
+            "blocked": 0,
+            "detected": 75,
+            "trials": 200
+          },
+          "w2c256": {
+            "blocked": 0,
+            "detected": 75,
+            "trials": 200
+          }
+        },
+        "pct20": {
+          "w1c256": {
+            "blocked": 0,
+            "detected": 199,
+            "trials": 200
+          },
+          "w2c256": {
+            "blocked": 0,
+            "detected": 9,
+            "trials": 200
+          }
+        },
+        "t": {
+          "w1c256": {
+            "blocked": 0,
+            "detected": 119,
+            "trials": 200
+          },
+          "w2c256": {
+            "blocked": 0,
+            "detected": 80,
+            "trials": 200
+          }
+        }
+      },
+      "null": {
+        "w1c256": {
+          "blocked": 0,
+          "fail": 0,
+          "pass": 200
+        },
+        "w2c256": {
+          "blocked": 0,
+          "fail": 0,
+          "pass": 200
+        }
+      },
+      "reps": 200
+    },
+    "issue1090-aa-mde-2host-w2-pin01.json": {
+      "inject": {
+        "mde1": {
+          "w2c256": {
+            "blocked": 0,
+            "detected": 0,
+            "trials": 200
+          }
+        },
+        "mde2": {
+          "w2c256": {
+            "blocked": 0,
+            "detected": 0,
+            "trials": 200
+          }
+        },
+        "mde3": {
+          "w2c256": {
+            "blocked": 0,
+            "detected": 13,
+            "trials": 200
+          }
+        },
+        "pct20": {
+          "w2c256": {
+            "blocked": 0,
+            "detected": 200,
+            "trials": 200
+          }
+        },
+        "t": {
+          "w2c256": {
+            "blocked": 0,
+            "detected": 41,
+            "trials": 200
+          }
+        }
+      },
+      "null": {
+        "w2c256": {
+          "blocked": 0,
+          "fail": 0,
+          "pass": 200
+        }
+      },
+      "reps": 200
+    }
+  }
+}

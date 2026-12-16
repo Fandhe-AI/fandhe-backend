@@ -121,6 +121,41 @@ impl Handler for Ac13Handler {
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                 Response::new(200, b"OK".to_vec())
             }),
+            // 計測用の補助（#1238）。`/wid` は応答したワーカのスレッド名（偏りの計測で接続の行き先を知る）、
+            // `/spawn`・`/spawn4` はハンドラ内の `tokio::spawn`（1 本・4 本を join）。
+            ("GET", "/wid") => {
+                let name = std::thread::current().name().unwrap_or("?").to_string();
+                Box::pin(std::future::ready(Response::new(200, name.into_bytes())))
+            }
+            // `spawn_blocking` スレッドが許される CPU 一覧（`Cpus_allowed_list`）。ワーカの固定が blocking スレッドへ継承されるかの確認用。
+            ("GET", "/baff") => Box::pin(async {
+                let body = tokio::task::spawn_blocking(|| {
+                    let name = std::thread::current().name().unwrap_or("?").to_string();
+                    let allowed = std::fs::read_to_string("/proc/thread-self/status")
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+                                .map(|v| v.trim().to_string())
+                        })
+                        .unwrap_or_default();
+                    format!("{name} {allowed}")
+                })
+                .await
+                .unwrap_or_default();
+                Response::new(200, body.into_bytes())
+            }),
+            ("GET", "/spawn") => Box::pin(async {
+                let _ = tokio::spawn(async { 1u8 }).await;
+                Response::new(200, b"OK".to_vec())
+            }),
+            ("GET", "/spawn4") => Box::pin(async {
+                let hs: Vec<_> = (0..4u8).map(|i| tokio::spawn(async move { i })).collect();
+                for h in hs {
+                    let _ = h.await;
+                }
+                Response::new(200, b"OK".to_vec())
+            }),
             ("GET", "/compress") => Box::pin(async {
                 Response::new(200, compress_body()).with_content_type("text/plain")
             }),

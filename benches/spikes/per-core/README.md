@@ -23,6 +23,9 @@ per-core-spike --print-config        # 設定ダンプのみ出して終了
 | `--dispatch least-conn\|round-robin` | 腕 b のみ。既定 least-conn（active 最小のワーカへ。同値は巡回）。他腕との併用は起動時エラー |
 | `--worker-rt current-thread\|local` | 腕 b のみ。既定 current-thread（腕 a と同じ）。local は `LocalRuntime` + `spawn_local`（#589 の `LocalSet` 案相当の比較用） |
 | `--count-requests on\|off` | ワーカ別の処理件数カウント。off で core-bench と同条件になる |
+| `--ac13` | AC13 用の追加エンドポイント（`/slow`・`/compress`・`/ws`）と、#1238 の計測補助（`/wid`: 応答したスレッド名、`/baff`: `spawn_blocking` スレッドの許可 CPU 一覧、`/spawn`・`/spawn4`: ハンドラ内の `tokio::spawn` を 1 本・4 本）を有効にする |
+| `--max-connections N` | 同時接続の総上限（1..=1,000,000）。既定は 10,000（#1238 の c=16384 の計測用。指定時は golden と一致しない） |
+| `--blocking-threads N` | 各ランタイムの `spawn_blocking` プールのスレッド数上限（1..=4096）。既定は tokio の 512（#1238 の圧縮 p99 の切り分け用） |
 | `--bind ADDR` / `BIND_ADDR` | 既定 `127.0.0.1:3003`（ループバック）。ポート 0 は 1 本目の実ポートへ残りを揃える |
 | `--stats-interval-secs S` / `--stats-file PATH` | 周期出力 / ファイルへの原子的書き出し |
 

@@ -705,6 +705,12 @@ jobs:
       - name: run-regression-injection-tests.sh（regression-injection-verify.sh のセルフテスト、#238）
         run: bash scripts/tests/run-regression-injection-tests.sh
 
+      - name: bench 退行検知の層 3・警報起票のセルフテスト（#1130）
+        run: |
+          bash scripts/tests/run-bench-alarm-issue-tests.sh
+          bash scripts/tests/run-bench-regress-dedicated-tests.sh
+          python3 -I scripts/tests/test_bench_regression_judge.py
+
       # TASK-1.5（#14）: server → routes → http::* の依存方向一方向性を機械検証する。
       - name: dep-direction-check.sh（依存方向一方向性の機械検証）
         run: bash scripts/dep-direction-check.sh

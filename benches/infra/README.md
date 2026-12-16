@@ -3,6 +3,7 @@
 サーバ VM と負荷生成 VM を GCP に 1 回限りで作り、計測し、消します（イシュー #1077、
 ホスト判定は #1076）。**手動実行専用**で、CI・schedule・GitHub Actions には配線しません。
 Terraform は使わず、`gcloud` だけで動きます。
+M1〜M5 を通しで再現する手順は [`../README.md`](../README.md) の「再現手順と公開物」節。
 
 ## 構成（#1076 で承認された範囲）
 
@@ -118,6 +119,25 @@ GitHub Actions から起動する場合は、本スクリプトは手動実行�
 
 `bash benches/infra/run.sh run -- ...` のサーバコマンドに `aa-mde.sh serve`、クライアントに `aa-mde.sh drive` を指定する。
 回収した client.out・server.log は `aa-mde.sh assemble` で run-dir にする。手順と判定規則は `benches/reports/issue1090-aa-mde-2host.md`。
+
+## 層 3 の退行判定を手元から回す（#1130）
+
+専有機 2 台で M1 の退行を同じ run 内の比で判定し、結果を履歴に残す。手動専用で、定期実行・GitHub Actions には配線しない。
+設計・判定規則・BLOCKED の理由コードは `docs/design/bench-regression-detection.md` 12 章。
+
+```bash
+export BENCH_GCP_PROJECT=... BENCH_GCP_ZONE=...   # 必須。cur の commit は push 済みであること
+bash benches/regress-dedicated.sh run --dry-run --base-sha <40 桁 SHA>             # 実行計画と見積もりだけ（gcloud を呼ばない）
+bash benches/regress-dedicated.sh run --base-sha <基準 SHA> --phase-base           # 初回: 基準を作る（PASS のときだけ Phase 基準になる）
+bash benches/regress-dedicated.sh run [--alarm]                                    # 以後: 履歴の基準・直前の PASS と比べる。--alarm で警報を実際に起票
+bash benches/regress-dedicated.sh history                                          # 基準・直前・連続 BLOCKED 数
+```
+
+- 履歴は `benches/reports/data/regress-dedicated/`（コミットは手動）、未加工の回収物は `~/.local/share/fandhe-regress-dedicated/`（リポジトリ外のみ）。
+- 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は `run.sh` の多段停止に任せる。
+- 見積もりは既定（24 件 x 3〜4 系統 x 1 点）で約 1.1 時間分。上限寿命 4h に収まらない設定は作成前に拒否する。
+- 層 4（全比較対象のスイープ）はリリース前と各 Phase の終わりに `benches/baseline-2host.sh` を `run.sh` 経由で回す。退行の判定はしない。
+- 実機での初回運用は未実施（未検証）。
 
 ## HW カウンタ付きの L1 内訳（#1214）
 

@@ -23,7 +23,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/contribute-skill/SKILL.md",
-      "computedHash": "53dfb4875fd65c6a651842f32be6ab480132863a68b285a6e53c6fe98b378dfa"
+      "computedHash": "34bf412759dc219a752e6c399eedc64739037be42e2346ed3736fb6ac7b5911f"
     },
     "create-commit": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -47,7 +47,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/create-issue-tree/SKILL.md",
-      "computedHash": "81aea30e4554a2b920d4863ff92ed60ab152d045b93ae041305f2d9050bc3fd2"
+      "computedHash": "47a7405839cc9f25a383c286231cdaa324d116e7550fb52ea85e7e1381b9e550"
     },
     "create-plan": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -83,7 +83,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/implement-issue-tree/SKILL.md",
-      "computedHash": "be56fe2cda6132e7b452efff8a634d0de9f06cbb7a8d61acbb3294d5238c0792"
+      "computedHash": "569f6c858018fd5af1af5952c98fa54a0a140e76fbafab811672c5e590469a3b"
     },
     "implement-review": {
       "source": "Fandhe-AI/agent-cli-skills",
@@ -101,7 +101,7 @@
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/init-claude/SKILL.md",
-      "computedHash": "760571ab7ee4933dcec9b23fb3402dcee5cce55909ba7889eb276a21c17d50b0"
+      "computedHash": "790129ee1f57407ccc324fa0092299662fd3921cfaee40581ff3221d7cccf6dc"
     },
     "lefthook": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -179,31 +179,31 @@
       "source": "Fandhe-AI/agent-util-skills",
       "sourceType": "github",
       "skillPath": "skills/setup-github-pages/SKILL.md",
-      "computedHash": "334ddbbb8fc4be942b8567edbf31c38959b891f3c6917866bb698c6aef8eb34e"
+      "computedHash": "2e8624cfca257407e77c07ec601ae7859815308ed09abd0c7d94cd74a1c1b970"
     },
     "sync-skills-lock": {
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/sync-skills-lock/SKILL.md",
-      "computedHash": "c27364fea1e6f00a2a7e489f106daa3a8c80f97fe82b7cf628eb3945a1292837"
+      "computedHash": "34151806820bdc476ce08c6ac6bd59fe86352ef60083818ae8ca43a35db5478a"
     },
     "update-claude": {
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/update-claude/SKILL.md",
-      "computedHash": "59aa0497b9a2a6308babcff2be946554807238c3b8fc386d789bb75d669f18e5"
+      "computedHash": "7c59605e4191de2c5e151956ab72dc8eb90cfe613ce629afc7ec1f2f71eacd5c"
     },
     "update-docs": {
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/update-docs/SKILL.md",
-      "computedHash": "1821cb007ab47fed25c6e55c39ccda7616dae6e99d9ed1675a05f1536e71ab39"
+      "computedHash": "9895ba7f5e1d8f6861e839a7a8d49aba964b1d997e2fd60b0e6ed453f87092ca"
     },
     "update-issue-tree": {
       "source": "Fandhe-AI/agent-cli-skills",
       "sourceType": "github",
       "skillPath": "skills/update-issue-tree/SKILL.md",
-      "computedHash": "f1ce94f4a20789bf25e9c769c5e1e486045cbcfb8dca8bfd6933053b6215fc97"
+      "computedHash": "d30f74441f912e9de85688b9b95ffa0212e0fb0983a8b2095ec85020eb5f1a68"
     }
   }
 }

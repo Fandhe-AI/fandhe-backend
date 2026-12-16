@@ -109,7 +109,9 @@ type Ready = mpsc::Sender<io::Result<Option<SocketAddr>>>;
 /// 全ワーカと acceptor が起動してから戻る。1 つでも失敗したら `Err`。
 pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
     let first = resolve(&cfg.bind)?;
-    let shared = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let shared = Arc::new(Semaphore::new(
+        cfg.max_connections.unwrap_or(MAX_CONNECTIONS),
+    ));
     let stats: Vec<_> = (0..cfg.workers).map(|_| WorkerStats::new()).collect();
     let handoff: Vec<_> = (0..cfg.workers).map(|_| HandoffStats::new()).collect();
     let acceptor = AcceptorStats::new();
@@ -134,6 +136,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
         let (st, hs) = (Arc::clone(&stats[id]), Arc::clone(&handoff[id]));
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
         let (count, rt_kind) = ((cfg.count_requests, cfg.ac13), cfg.worker_rt);
+        let blocking = cfg.blocking_threads;
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let stop = threads.shutdown.subscribe();
         threads.handles.push(
@@ -151,7 +154,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
                             st.cpu.store(c.id as u64, Ordering::Relaxed);
                         }
                     }
-                    run_worker(rt_kind, rx, st, hs, count, ready_tx, stop);
+                    run_worker(rt_kind, rx, st, hs, count, blocking, ready_tx, stop);
                 })?,
         );
     }
@@ -203,17 +206,22 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_worker(
     kind: WorkerRt,
     rx: tmpsc::Receiver<Msg>,
     st: Arc<WorkerStats>,
     hs: Arc<HandoffStats>,
     count: (bool, bool),
+    blocking: Option<usize>,
     ready: Ready,
     stop: Stop,
 ) {
     let mut b = tokio::runtime::Builder::new_current_thread();
     b.enable_all();
+    if let Some(n) = blocking {
+        b.max_blocking_threads(n);
+    }
     // 上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を構造的に保つ）。
     let server = Arc::new(crate::handler::build_server(
         count.1,

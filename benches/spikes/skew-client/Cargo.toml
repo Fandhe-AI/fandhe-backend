@@ -1,0 +1,17 @@
+# 偏り（特定のワーカへ寄せた負荷、AC-L3-2。イシュー #1238）の計測用クライアント。
+# 接続ごとに `/wid`（応答したワーカのスレッド名）を問い合わせ、狙ったワーカへ着いた接続だけで負荷をかける。
+# standalone workspace（空 `[workspace]`）・`publish = false`。依存は tokio のみで、負荷生成機で短時間にビルドできる。
+[package]
+name = "skew-client"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[profile.release]
+lto = true
+
+[dependencies]
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }

@@ -5,6 +5,8 @@
 計測するためのスクリプト集。TASK-1.6-1（#71）で `bench-accept.sh`（axum-ref との比較・
 閾値判定を行う受け入れテスト）を追加した。
 
+再現手順と公開物の一覧は末尾の「再現手順と公開物（イシュー #1142）」節。
+
 ## なぜ複数回計測・中央値評価なのか
 
 `docs/spec/03-poc/fullscratch-performance` の PoC-2 では、`POST /echo` の axum 参照実装で
@@ -52,6 +54,7 @@ cargo build --release --bin axum-ref
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
 | `adr1-judge.sh` | ADR-1 の 8.1 節の判定手順（事前のスイープ → 交互の独立セッション N >= 20 → 条件 1・4 で除外 → セル・全体の判定）を回し、セルごとの判定・除外理由・T を結果 JSON に残す（イシュー #1237）。手動専用。詳細は「adr1-judge.sh」節 |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
+| `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス・`benches/infra` の run-id・請求アカウント ID・`projects/<id>`。プロジェクト ID 等の自分の値は `--extra-pattern-file` で渡す）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
 | `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
 | `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
@@ -63,6 +66,7 @@ cargo build --release --bin axum-ref
 | `spikes/zero-tax/s3/s3-measure.sh` | S3 の 3 項目（導出フラグ・同期ハンドラ直接呼び出し・時刻取得の削減）を腕ごとの独立セッションで交互に測り、実行内 A/A の閾値で Go / No-Go を判定する（イシュー #1107）。腕のビルドと検査は同ディレクトリの `build-arms.sh`、手順は `spikes/zero-tax/s3/README.md`。`run-probe.sh` の `PROBE_RSS=1`（opt-in）と `bench-reject.sh` の `REJECT_SERVER_BIN`/`REJECT_LOAD_BIN`（`SKIP_BUILD=1` 時のみ）を使う |
 | `aa-mde.sh` | 同一機で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
 | `infra/run.sh` | gcloud でサーバ + 負荷生成機の 2 台構成を作り・測り・消す。手動実行専用で、trap・VM 自身の上限・残存 0 件確認の多段停止を持つ（イシュー #1077）。詳細は [`infra/README.md`](infra/README.md) |
+| `regress-dedicated.sh` | 層 3（専有機 2 台の退行判定）を手元から手動で実行し、判定（`verdict.json`）を履歴へ残す（イシュー #1130）。専有機が使えないときは BLOCKED。判定器は `lib/regression_judge.py`、警報は `scripts/bench-alarm-issue.sh`。手順は [`infra/README.md`](infra/README.md)、設計は `docs/design/bench-regression-detection.md` 12 章 |
 | `loadgen-ceiling.sh` | 2 台構成で負荷生成機の天井を較正する（イシュー #1089）。`server`・`client`・`assemble`・`render` の 4 サブコマンド。手動専用。詳細は「loadgen-ceiling.sh — 負荷生成機の天井較正」節 |
 | `bench-open-loop.sh` | M1'（開ループ・到着率一定）の計測雛形（イシュー #1084）。oha の `-q --latency-correction` で p50 / p99 を測る。`MODE=aa`（同一バイナリ A/A）・`MODE=co`（SIGSTOP 注入による CO 検証）。詳細は「開ループ・pipelining 計測」節 |
 | `bench-pipeline.sh` | M2（HTTP/1.1 pipelining、深さ 16）の計測雛形（イシュー #1084）。wrk + `lib/pipeline.lua`。wrk が無ければ案内して終了コード 2。事前検査で深さ分の応答が返ることを確認する |
@@ -1329,7 +1333,7 @@ md レポートは JSON から生成し、手で数値を書き写さない（md
 - git に入れない: `benches/out/<run-id>/`（`.gitignore` 済み）。run-id は `<UTC YYYYMMDDTHHMMSSZ>-<commit SHA 先頭 12 桁>-<label>`（label は `[a-z0-9-]{1,40}`）
   - 中身: `result.json`・`raw/<case-id>/{hdr-<n>.hlog,perf-stat-<n>.csv,loadgen-<n>.json,server-<n>.log}`・`env-manifest.json`
 - JSON の `raw[].path` は run ディレクトリからの相対パスで、`sha256`・`bytes` と対にする（絶対パス・`..` は拒否）
-- 任意の `run.raw_archive`（`<run-id>.tar.gz` + sha256）で保管先を記録できる。外部保管先の確定は未了（Phase 7 で扱う）
+- 任意の `run.raw_archive`（`<run-id>.tar.gz` + sha256）で保管先を記録できる。大きな tar.gz の外部保管先は未確定（人間判断待ち。結果履歴の保存先は #1171 と合わせて決める）。git に入れてよい生データの扱いは「再現手順と公開物」節
 
 ### 版の更新ルール
 
@@ -1485,3 +1489,69 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 測定: `BENCH_SERVER_CMD='bash benches/pgo-bolt.sh serve --max-seconds N'` + `bash benches/baseline-2host.sh drive --install-oha --impls "fandhe fandhe-aa fandhe-pgo fandhe-bolt fandhe-pgobolt" --cells "small-ka large-ka" --conns 128 --runs 3 --open-runs 0 --perf-secs 0 --rounds 5 [--round-start K]`。ラウンドごとに測定順を回し（後半は逆順）、順序・ドリフトを位置で均す
 - `analyze --session DIR ... --build-json build.json --out out.json`（`DIR` は client.out と server.log を持つ）、`render --input out.json`。比 = 同ラウンド・同セルの 変種 / base、中央値の 90% ブートストラップ区間、A/A から MDE と実効閾値 T_eff（`max(2.5%, ceil_0.5%(3 x max(MDE, |d_AA|)))`）を求める。有効ラウンドが 5 未満（変種側、または A/A 側）なら確定判定しない。接続数が複数ある入力（`--conns` に複数を指定した drive の出力）は拒否する
 - オフライン検査: `bash scripts/tests/run-bench-baseline-tests.sh`
+
+## 再現手順と公開物（イシュー #1142）
+
+目的は、自前の機械・使い捨ての専有機で誰でも同じ手順で再計測し自己検証できるようにすること。外部への主張や順位づけではない（`docs/design/world-fastest-plan.md` Phase 5 の 2、方針は #1172）。数値の解釈は各レポートの限界節に従う。
+
+### 公開物
+
+| 区分 | 置き場 | 備考 |
+|------|--------|------|
+| ハーネス | `benches/*.sh`・`lib/`・`reject/`・`refs/`・`spikes/` | スクリプト一覧の表を参照 |
+| IaC | `benches/infra/`（gcloud スクリプト。Terraform は使わない） | [`infra/README.md`](infra/README.md) |
+| 結果 JSON | `reports/*.json`・`reports/<topic>/*.json` | 版は下表 |
+| 生データ | git 管理は `reports/data/<topic>/` のみ。それ以外は `benches/out/`（git 管理外） | 下記の方針 |
+
+生データの方針:
+- git に入れるのは `reports/data/<topic>/` 配下で、1 ファイル 1 MiB 以下を目安にし、大きいものは gzip にする。コミット前に `bash benches/publish-audit.sh --dir <run-dir> --extra-pattern-file <リポジトリ外のファイル>` を通し、ヒットしたファイルはコミットしない（値を置換した場合は `raw[].sha256` との対応が崩れるので記録する）
+- 形式で拾えない自分の値（GCP プロジェクト ID・請求アカウント ID・gcloud のアカウント・ユーザー名・ホスト名・self-hosted runner の名前・VM 名・run-id）は、リポジトリ外（例: `mktemp` で作ったファイル）に 1 行 1 個で書いて `--extra-pattern-file` に渡す。各行は固定文字列で、大文字小文字を区別せずに照合する。例: `gcloud config get-value project >"$f"`（値を画面やリポジトリに書かない）。使い終わったら消す。runner などの命名規則はリポジトリに置かないため、監査スクリプトの既定パターンには入れていない
+- 監査は値を出さず `path:line:区分` だけを出す。ヒットの判断に迷うものは公開しない
+- 大きな tar.gz は `run.raw_archive`（名前と sha256）で結果 JSON に記録する。外部保管先は未確定
+- #1091 の生データは内部 IP・ホスト名・VM のホームのパスを含み、git に入れていない。同じ手順で再計測できる
+- `benches/` の追跡ファイルの監査は `bash benches/publish-audit.sh --tracked`（実施記録は `reports/issue1142-publish-audit.md`）。`benches/` の外は対象外。CI には未配線
+- 環境変数 `PUBLISH_AUDIT_ALLOWLIST` は許可リストを差し替える（セルフテスト用。差し替えると標準エラーに出る）。公開判断の監査では使わず、使った場合は監査記録に書く
+- 列挙の失敗（読めないディレクトリ等）は 2、gzip の形式なのに展開できないファイル・読めないファイルは `unreadable`、`--tracked` で欠落・symlink の追跡ファイルは `missing`・`symlink` で 1。いずれも未走査をヒットなしにしない
+
+### 前提
+
+- ツール: `gcloud`・`jq`・`curl`・`python3`・`jsonschema==4.26.0`（結果の検証）・`oha`（VM へは `drive --install-oha` が版固定で導入する。使い捨て VM 専用）・M2 のみ `wrk`
+- 権限・環境変数・ネットワーク（IAP 用の tcp:22 の規則、外部 IP なしなら Cloud NAT と Cloud Router は `run.sh` が作らない）は [`infra/README.md`](infra/README.md)。値は自分のものを使い、リポジトリに置かない
+- 計測する commit は push 済みであること
+- 費用と時間の目安（#1091 の実績）: VM の稼働は約 2 時間 10 分で 5 USD 未満の見込み。`run.sh` は 1 回 10 USD 超の見積もりを拒否し、予算アラートは月 50 USD。`BENCH_GCP_MAX_RUN_DURATION` は短く（例 3h）設定する
+
+### 指標ごとの入口
+
+| 指標 | 入口 | 実行場所 | 対象 | 限界 |
+|------|------|----------|------|------|
+| M1・M1' | `baseline-2host.sh build/serve/drive/assemble/render` | 2 台構成 | fandhe・axum・hyper・actix | 単発・同日・同じ VM 組での相対比較に限る |
+| M2 | `bench-pipeline.sh`（`TARGET_BIN` で対象を指定） | サーバ VM の loopback | 任意のバイナリ | 結果 JSON は v1 に寄せただけで未検証。判定に使わない |
+| M3 | CPU/req は M1、p99 は M1' から読む。負荷時 RSS は `spikes/zero-tax/s3/s3-measure.sh` | 2 台構成・VM | fandhe のみ | 比較実装の負荷時 RSS は未整備 |
+| M4 | `bench-adversarial.sh` | サーバ VM の loopback（外部へは向けられない） | core-bench のみ | 比較実装は対象外 |
+| M5 | `baseline-2host.sh m5`（中身は `bench-reject.sh`） | サーバ VM の loopback | 共通 2 経路は全実装。gate・413 は fandhe のみ | M1 とは条件が異なる |
+
+### 通しの手順
+
+`run.sh` は `benches/infra/run.sh`。`<run-id>` は `create` の標準出力。
+
+1. `BENCH_GIT_REF=<push 済みの commit> run.sh create`。60〜90 秒待つ
+2. `run.sh prepare <run-id>`、`run.sh detach <run-id> build -- bash benches/baseline-2host.sh build`。`run.sh status <run-id> build` が 0 になるまで待つ
+3. M1・M1': `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`。実装を 2 つずつのスライスに分け、終わるたびに回収する（詳細は `reports/issue1091-baseline.md` の「再現手順」）
+4. M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`
+5. M2・M4: `run.sh exec` または `detach` でサーバ VM 上の `bench-pipeline.sh`・`bench-adversarial.sh` を loopback で実行し、`run.sh get` で回収する
+6. 後始末（省略しない）: `run.sh destroy <run-id>` → `run.sh verify-clean <run-id>`。手動で作った Cloud NAT・Cloud Router を削除し、`gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空であることを確認する
+7. 結果は JSON を正本として `baseline-2host.sh assemble` で作り、`render` で md を生成する（手で写さない）。続けて `bash benches/validate-result.sh <json>` で検証する
+
+通しの再実行を第三者が実機で行った検証は未実施。手順は #1091 の実績と `run.sh --dry-run`・オフラインのセルフテストで確認している。
+
+### 結果 JSON の版（`reports/` 配下の全件）
+
+| `schema` | 版 | 検証 |
+|----------|----|------|
+| `fandhe-bench-result` | 1.0 | `validate-result.sh`（15 件すべて妥当） |
+| `aa-mde/v1`・`aa-mde/v2` | A/A の MDE 結果（`aa-mde.sh`） | 専用の形式。スキーマ検証なし |
+| `probe-null/v2`・`probe-null-l1-profile/v1` | probe-null の結果 | 同上 |
+| `s3-items/v1`・`world-fastest-spikes/v1` ほか | スパイク集約 | 同上（`lib/world_fastest_spikes.py`） |
+| `*.ext.json` | v1 に載らない補助 | スキーマ外 |
+
+版の更新ルールは「結果 JSON スキーマ v1」節。

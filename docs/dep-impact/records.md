@@ -8,6 +8,22 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-16 — `benches/spikes/skew-client`（standalone workspace）を追加（イシュー #1238、PR #1252 codex-review 指摘 P1 対応）
+
+特定ワーカへ寄せた負荷（`AC-L3-2`）を作る計測用クライアント。公開クレート・root workspace には波及しない。
+
+- 新規依存（`benches/spikes/skew-client` の standalone workspace のみ・`publish = false`）: `tokio` 1.54.2
+  （`default-features = false`、features は `rt-multi-thread`・`net`・`io-util`・`time`・`macros`）。推移依存は
+  `bytes`・`libc`・`mio`・`pin-project-lite`・`socket2`・`tokio-macros`（proc-macro）と、その build 側の `proc-macro2`・`quote`・`syn`・`unicode-ident`
+  （`Cargo.lock` で固定、git 依存なし。ロックは 15 パッケージ）
+- 隔離: 自身の空 `[workspace]` を持つ standalone。root の `Cargo.lock`・`crates/**` は無変更で、`cargo tree --workspace` に現れない。
+  CI の対象外で、負荷生成機（手動計測）でのみビルドする。skew-client 自身は `#![forbid(unsafe_code)]`
+- unsafe（`cargo geiger`、2026-12-16）: 依存込みで used の関数 72・式 3,571（tokio・mio・libc・socket2・bytes・syn 等の既存の定番 crate）。
+  `unsafe` の増分はすべて推移依存側で、公開物には入らない
+- 依存監査: `cargo audit --file benches/spikes/skew-client/Cargo.lock` は脆弱性なし（RustSec 1,651 件、rc 0）
+- ライセンス・bans: `cargo deny --manifest-path benches/spikes/skew-client/Cargo.toml check --config deny.toml licenses bans` が `deny.toml` 無変更で通過（許可リストの追加は不要）
+- 受容した項目: なし
+
 ## 2026-12-15 — `benches/refs` へ alloc-ref を追加（イシュー #1140、standalone workspace のみ）
 
 - 新規依存（`benches/refs` の standalone workspace のみ、optional feature）: `mimalloc` 0.1.52（`libmimalloc-sys` 0.1.49、C 同梱）・`tikv-jemallocator` 0.8.0（`tikv-jemalloc-sys` 0.8.0+5.4.0、C 同梱）。
