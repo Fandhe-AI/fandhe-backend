@@ -486,6 +486,11 @@ def overall(cells, run_blocked):
     if not scope:
         return {"verdict": "BLOCKED", "reason_codes": ["unsaturated"], "reasons": ["対象のセルが 0（比較先が全セルで未飽和）。PASS にしない"],
                 "out_of_scope": out_of_scope}
+    # 8.1 節 手順 6: 対象は 4 セルすべて。--cells で一部だけ測った回は、セル別の結果を残したまま全体を PASS にしない（fail-closed）
+    unmeasured = [c for c in CELLS if c not in vs]
+    if unmeasured:
+        return {"verdict": "BLOCKED", "reason_codes": ["cells_not_measured"],
+                "reasons": ["未測定のセル: %s（4 セルがそろうまで全体を PASS にしない）" % ",".join(unmeasured)], "out_of_scope": out_of_scope}
     return {"verdict": "PASS", "reason_codes": [], "reasons": ["対象 %d セルすべて PASS" % len(scope)], "out_of_scope": out_of_scope}
 
 

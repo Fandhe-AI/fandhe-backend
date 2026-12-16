@@ -112,12 +112,19 @@ class Judge(unittest.TestCase):
 
     def test_pass_when_equal(self):
         rc, doc = self.run_judge(specs_for("small-ka", wobble=0.1))
-        self.assertEqual(rc, 0)
+        # セル単位は PASS でも、4 セルのうち 1 つしか測っていない回は全体を PASS にしない（8.1 節 手順 6）
+        self.assertEqual(rc, 2)
         c = doc["cells"][0]
-        self.assertEqual((doc["overall"]["verdict"], c["verdict"]), ("PASS", "PASS"))
+        self.assertEqual((doc["overall"]["verdict"], doc["overall"]["reason_codes"], c["verdict"]), ("BLOCKED", ["cells_not_measured"], "PASS"))
         self.assertEqual(c["arms"]["fandhe"]["adopted"], 24)
         self.assertGreaterEqual(c["ratios"]["rps_fandhe_over_actix"], c["ratios"]["rps_threshold_min"])
         self.assertIsNotNone(c["t_used"])
+
+    def test_all_four_cells_pass_gives_overall_pass(self):
+        cells = ("small-ka", "large-ka", "small-rc", "large-rc")
+        sp = [r for c in cells for r in specs_for(c, wobble=0.1)]
+        rc, doc = self.run_judge(sp, sweep=sweep_doc(), cells=" ".join(cells))
+        self.assertEqual((rc, doc["overall"]["verdict"]), (0, "PASS"))
 
     def test_fail_when_fandhe_slower_by_more_than_t(self):
         rc, doc = self.run_judge(specs_for("small-ka", f=90.0, a=100.0, wobble=0.1))
@@ -142,7 +149,7 @@ class Judge(unittest.TestCase):
         a = doc["cells"][0]["arms"]["actix"]
         self.assertEqual(a["excluded_by_reason"], {"errors": 1})
         self.assertEqual(a["adopted"], 23)
-        self.assertEqual(rc, 0)
+        self.assertEqual((rc, doc["cells"][0]["verdict"]), (2, "PASS"))
 
     def test_loadgen_limit_blocks_the_whole_run_even_if_cells_pass(self):
         sp = specs_for("small-ka", wobble=0.1)
@@ -209,7 +216,7 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.judge_with(conns=64), 4)
         self.assertEqual(self.judge_with(cpus="0,1"), 4)
         self.assertEqual(self.judge_with(dirty=True), 4)
-        self.assertEqual(self.judge_with(), 0)
+        self.assertEqual(self.judge_with(), 2)  # 受理（入力不正 4 ではない）。1 セルのみのため全体は BLOCKED
 
     def test_build_info_commit_must_match(self):
         bi = self.d / "build-ref.json"
@@ -221,7 +228,7 @@ class Judge(unittest.TestCase):
         args = ["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]
         self.assertEqual(j.main(args + ["--build-info", str(bi)]), 4)
         bi.write_text(json.dumps({"commit": "a" * 40, "sha256": {"fandhe": "x"}}))
-        self.assertEqual(j.main(args + ["--build-info", str(bi)]), 0)
+        self.assertEqual(j.main(args + ["--build-info", str(bi)]), 2)  # 受理（入力不正 4 ではない）。1 セルのみのため全体は BLOCKED
 
     def test_sweep_peak_ratio_is_reported(self):
         rc, doc = self.run_judge(specs_for("small-ka", wobble=0.1))
@@ -302,7 +309,7 @@ class SweepLogs(unittest.TestCase):
             write_slice(run, specs_for("small-ka", wobble=0.1))
             out = Path(t) / "o.json"
             rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(out), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 2)  # 1 セルだけの測定は全体 BLOCKED（cells_not_measured）
             # 欠けたスイープは判定せず入力不正
             write_slice(sw, sweep_specs(drop=("fandhe", "small-ka", 64)))
             self.assertEqual(j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(out), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"]), 4)
@@ -410,7 +417,7 @@ class SweepJsonProvenance(unittest.TestCase):
         return j.main(["judge", "--allow-unverified-vm", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "100", "--fp-reps", "20"])
 
     def test_matching_sweep_passes(self):
-        self.assertEqual(self.rc(sweep_doc()), 0)
+        self.assertEqual(self.rc(sweep_doc()), 2)  # 受理（4 ではない）
 
     def test_each_mismatch_is_refused(self):
         self.assertEqual(self.rc(sweep_doc(run={"commit_sha": "b" * 40})), 4)
@@ -429,7 +436,7 @@ class SweepJsonProvenance(unittest.TestCase):
         sw.write_text(json.dumps(sweep_doc()))
         args = ["judge", "--sweep", str(sw), "--run-dir", str(self.d / "run"), "--out", str(self.d / "o.json"), "--cells", "small-ka", "--boot", "100", "--fp-reps", "20"]
         self.assertEqual(j.main(args), 4)
-        self.assertEqual(j.main(args + ["--allow-unverified-vm"]), 0)
+        self.assertEqual(j.main(args + ["--allow-unverified-vm"]), 2)  # 受理（4 ではない）
         self.assertIn("unverified", json.loads((self.d / "o.json").read_text())["environment"]["vm_identity"])
 
     def test_missing_fields_are_refused(self):
