@@ -49,7 +49,9 @@ fn heads(input: &[u8]) -> (Vec<Vec<u8>>, Vec<usize>, Vec<u8>) {
             req_idx.push(start);
             for l in &lines[start + 1..] {
                 if let Some(v) = l.strip_prefix(b"content-length:") {
-                    cl = std::str::from_utf8(v).ok().and_then(|v| v.trim().parse().ok());
+                    cl = std::str::from_utf8(v)
+                        .ok()
+                        .and_then(|v| v.trim().parse().ok());
                 } else if l.starts_with(b"transfer-encoding") {
                     te = true;
                 }
@@ -153,8 +155,8 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     if lines.iter().enumerate().any(|(i, l)| {
         !is_req(i)
             && l.iter().position(|&b| b == b':').is_some_and(|p| {
-            p > 0 && matches!(l[p - 1], b' ' | b'\t') && !matches!(l[0], b' ' | b'\t')
-        })
+                p > 0 && matches!(l[p - 1], b' ' | b'\t') && !matches!(l[0], b' ' | b'\t')
+            })
     }) {
         ids.push("D9");
     }
