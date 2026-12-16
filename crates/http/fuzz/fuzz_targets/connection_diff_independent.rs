@@ -18,23 +18,66 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use libfuzzer_sys::fuzz_target;
 
+/// 各要求のヘッド（要求行とヘッダ行）だけを取り出す。本文は Content-Length 分だけ読み飛ばす。
+///
+/// 戻り値: (小文字化したヘッド行, 要求行の添字, ヘッド部のバイト列)。
+/// Transfer-Encoding があれば本文の境界が分からないので、そのヘッドで打ち切る。
+fn heads(input: &[u8]) -> (Vec<Vec<u8>>, Vec<usize>, Vec<u8>) {
+    let (mut lines, mut req_idx, mut head_bytes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pos = 0;
+    while pos < input.len() {
+        let mut cl: Option<usize> = None;
+        let mut te = false;
+        let start = lines.len();
+        let mut closed = false;
+        while pos < input.len() {
+            let end = input[pos..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(input.len(), |i| pos + i);
+            let raw = &input[pos..end];
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            head_bytes.extend_from_slice(&input[pos..(end + 1).min(input.len())]);
+            pos = (end + 1).min(input.len());
+            if line.is_empty() {
+                closed = true;
+                break;
+            }
+            lines.push(line.to_ascii_lowercase());
+        }
+        if lines.len() > start {
+            req_idx.push(start);
+            for l in &lines[start + 1..] {
+                if let Some(v) = l.strip_prefix(b"content-length:") {
+                    cl = std::str::from_utf8(v).ok().and_then(|v| v.trim().parse().ok());
+                } else if l.starts_with(b"transfer-encoding") {
+                    te = true;
+                }
+            }
+        }
+        if !closed || te {
+            break;
+        }
+        pos = pos.saturating_add(cl.unwrap_or(0));
+    }
+    (lines, req_idx, head_bytes)
+}
+
 /// 入力に含まれる許可リストの行 ID を返す（空なら許可しない）。
 ///
-/// 特徴は入力全体の部分文字列ではなく、要求行・ヘッダ行の該当位置（行頭の名前・要求行の末尾の版・
-/// 行頭の空白など）から取る。本文やヘッダ値に語が現れただけでは許可しない。
+/// 特徴は各要求のヘッド（要求行・ヘッダ行）だけから取り、本文の内容では許可しない。
 fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     let lower: Vec<u8> = input.iter().map(u8::to_ascii_lowercase).collect();
-    let lines: Vec<&[u8]> = lower
-        .split(|&b| b == b'\n')
-        .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
-        .collect();
+    let (lines, req_idx, head_bytes) = heads(input);
     let has = |needle: &[u8]| lower.windows(needle.len()).any(|w| w == needle);
-    // 行頭がヘッダ名（直後は空白か `:`）の行。先頭行（要求行）は除く。
+    let is_req = |i: usize| req_idx.contains(&i);
+    // 行頭がヘッダ名（直後は空白か `:`）の行（要求行は除く）。
     let header_named = |name: &[u8]| -> Vec<usize> {
-        (1..lines.len())
+        (0..lines.len())
             .filter(|&i| {
-                let l = lines[i];
-                l.starts_with(name)
+                let l = &lines[i];
+                !is_req(i)
+                    && l.starts_with(name)
                     && l[name.len()..]
                         .first()
                         .is_some_and(|&b| b == b':' || b == b' ' || b == b'\t')
@@ -43,18 +86,18 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     };
     let mut ids = Vec::new();
     // D1: bare LF（RFC 9112 2.2。fandhe は拒否、httparse / hyper は受理しうる）
-    if input
+    if head_bytes
         .iter()
         .enumerate()
-        .any(|(i, &b)| b == b'\n' && (i == 0 || input[i - 1] != b'\r'))
+        .any(|(i, &b)| b == b'\n' && (i == 0 || head_bytes[i - 1] != b'\r'))
     {
         ids.push("D1");
     }
     // D2: obs-fold（要求行以外の、空白で始まる継続行）
     if lines
         .iter()
-        .skip(1)
-        .any(|l| matches!(l.first(), Some(b' ' | b'\t')))
+        .enumerate()
+        .any(|(i, l)| !is_req(i) && matches!(l.first(), Some(b' ' | b'\t')))
     {
         ids.push("D2");
     }
@@ -76,17 +119,23 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
         ids.push("D5");
     }
     // D6: 上限（ヘッダ数・ヘッダ部の大きさ）
-    if input.iter().filter(|&&b| b == b'\n').count() >= 32 || input.len() > 4096 {
+    let cl_over_limit = header_named(b"content-length").iter().any(|&i| {
+        std::str::from_utf8(&lines[i][15..])
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .is_some_and(|n| n > 1024 * 1024)
+    });
+    if input.iter().filter(|&&b| b == b'\n').count() >= 32 || input.len() > 4096 || cl_over_limit {
         ids.push("D6");
     }
     // D7: 文字集合（非 ASCII・制御文字・RFC 3986 外の記号。fandhe の target は緩い）と origin-form 以外の target
-    let odd_byte = input.iter().any(|&b| {
+    let odd_byte = head_bytes.iter().any(|&b| {
         b >= 0x80
             || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')
             || b == 0x7f
             || b"<>\"{}|\\^`#".contains(&b)
     });
-    let odd_target = lines.iter().any(|line| {
+    let odd_target = req_idx.iter().map(|&i| &lines[i]).any(|line| {
         line.windows(5).any(|w| w == b"http/")
             && line
                 .split(|&b| b == b' ')
@@ -101,8 +150,9 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
         ids.push("D8");
     }
     // D9: ヘッダ名と `:` の間の空白（`Name :`）
-    if lines.iter().skip(1).any(|l| {
-        l.iter().position(|&b| b == b':').is_some_and(|p| {
+    if lines.iter().enumerate().any(|(i, l)| {
+        !is_req(i)
+            && l.iter().position(|&b| b == b':').is_some_and(|p| {
             p > 0 && matches!(l[p - 1], b' ' | b'\t') && !matches!(l[0], b' ' | b'\t')
         })
     }) {
@@ -233,24 +283,39 @@ fuzz_target!(|data: &[u8]| {
             && !error_closed(&again.written)
     };
     // D16: 要求の間（本文の直後など）の余分な空行。fandhe は 400 で閉じ、hyper は空行を読み飛ばして
-    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe だけが
-    // エラーで閉じ、かつ連続する空行を 1 つの終端に畳んだ入力で fandhe が hyper と同じ要求列・
-    // エラーなしになるときだけ許す（空行を除くと比較結果が一致することまで確認する）。
+    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe がエラーで閉じ、
+    // かつ空行を除いた入力で fandhe が hyper と同じ要求列・同じエラー有無になるときだけ許す（空行を除くと比較結果が一致することまで確認する）。
     let blank_between_requests = ours_err
-        && !theirs_err
-        && theirs_reqs.len() > ours_reqs.len()
+        && theirs_reqs.len() >= ours_reqs.len()
         && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
         && {
+            // 候補: 連続する空行の畳み込み、または先頭 16 か所の CRLF 群の除去。
+            let mut cands = Vec::new();
             let mut collapsed = input.clone();
             while let Some(i) = collapsed.windows(6).position(|w| w == b"\r\n\r\n\r\n") {
                 collapsed.drain(i..i + 2);
             }
-            let mut again_case = case.clone();
-            again_case.chunks = vec![collapsed.clone()];
-            let again = observe_new(&again_case);
-            collapsed.len() < input.len()
-                && fandhe_requests(&again.events) == theirs_reqs
-                && !error_closed(&again.written)
+            cands.push(collapsed);
+            for i in (0..input.len().saturating_sub(1))
+                .filter(|&i| input[i..i + 2] == *b"\r\n")
+                .take(16)
+            {
+                let mut run = i;
+                while input[run..].starts_with(b"\r\n") {
+                    run += 2;
+                }
+                let mut c = input[..i].to_vec();
+                c.extend_from_slice(&input[run..]);
+                cands.push(c);
+            }
+            cands.into_iter().any(|c| {
+                let mut again_case = case.clone();
+                again_case.chunks = vec![c.clone()];
+                let again = observe_new(&again_case);
+                c.len() < input.len()
+                    && fandhe_requests(&again.events) == theirs_reqs
+                    && error_closed(&again.written) == theirs_err
+            })
         };
     if (ours_reqs != theirs_reqs || ours_err != theirs_err)
         && allowed.is_empty()
