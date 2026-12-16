@@ -26,7 +26,7 @@ description: >
 2. `scripts/help.sh`（Make 非依存の一覧。手動保守で自動同期されない）を同じ変更で更新する
 3. 呼び出し元を洗い出して更新する:
     `grep -rn "make " .github .claude docs README.md CLAUDE.md AGENTS.md CONTRIBUTING.md lefthook.yml scripts Dockerfile compose.yaml`
-4. `make help` と `make -n <target>` で確認する。`CLAUDE.md` のリポジトリ構造（Makefile 説明）も整合させる
+4. `make help` と `make -n <target>` で確認する。`CLAUDE.md` のリポジトリ構造（Makefile 説明）と `docs/repo-structure/root-files.md` も整合させる
 
 ## ターゲットの契約
 
