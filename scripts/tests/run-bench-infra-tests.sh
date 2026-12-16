@@ -244,6 +244,16 @@ reset
 runner STUB_SSH_FAIL_FIRST=2 bash "${RUN}" run -- true >/dev/null 2>&1
 check "IAP 未伝播: 待機上限 0 なら失敗し削除が走る" test $? -ne 0
 check "IAP 未伝播: 失敗時の削除記録" cleanup_seen
+# 待機の設定値は非負整数だけ許す（算術展開へ渡す前に拒否し、VM も作らない）
+reset
+inj="a[\$(touch ${TMP}/iap-inj)]"
+runner BENCH_IAP_WAIT_SEC="${inj}" bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 待機: 不正値は拒否される" test $? -ne 0
+check "IAP 待機: 不正値では VM を作らない" test "$(grep -c 'instances create' "${LOG}")" -eq 0
+check "IAP 待機: 注入文字列は実行されない" test ! -e "${TMP}/iap-inj"
+reset
+runner BENCH_IAP_WAIT_SEC=99999 bash "${RUN}" run -- true >/dev/null 2>&1
+check "IAP 待機: 上限超過は拒否される" test $? -ne 0
 
 reset
 runner STUB_FAIL_ON="compute ssh" bash "${RUN}" run -- true >/dev/null 2>&1

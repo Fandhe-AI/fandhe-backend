@@ -142,7 +142,7 @@ bash benches/regress-dedicated.sh history                                       
 - **run の実行中は `benches/` 配下のスクリプト（`run.sh`・`regress-dedicated.sh`・`aa-mde.sh`）を編集しない。** bash はスクリプトを逐次読むので、
   書き換えると計測後の後処理が構文エラーで落ちる（実際に起きた）。編集は run の終了後に行う。
 - 作成直後の VM は IAP が引けず、最初の ssh・scp が `Failed to lookup instance` で落ちることがある。`run.sh` は最初の転送の前に
-  疎通を待つ（`BENCH_IAP_WAIT_SEC`、既定 600 秒）。
+  疎通を待つ（`BENCH_IAP_WAIT_SEC` 既定 600 秒・最大 3600、`BENCH_IAP_POLL_SEC` 既定 15 秒・最大 600。非負整数のみ許可し、不正値は VM の作成前に拒否）。
 
 ## HW カウンタ付きの L1 内訳（#1214）
 

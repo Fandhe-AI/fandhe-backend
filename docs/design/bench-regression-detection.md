@@ -207,7 +207,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
   区間が 1 を含むかは判定に使わない。INCONCLUSIVE はデータ不整合（A と A2 の不一致・cur が base と同一バイナリ）だけで出す。
   全体は FAIL > BLOCKED > PASS、判定対象 0 件は BLOCKED。
 - 既定の判定対象は M1 small keep-alive（closed、c=256）の CPU/req と RPS。`--cells` で他のセルも指定できる。
-  計測点の既定は `1x256`（ワーカ 1・接続 256）。実機での 3 回の観測に基づく（条件は `benches/reports/issue1130-regression-detection-eval.md` 2 章）。
+  計測点の既定は `1x256`（ワーカ 1・接続 256）。実機での 3 回の観測に基づく（条件は `benches/reports/issue1130-regression-detection-eval.md` 3.2 節）。
   - `2x256` は、サーバ c3-standard-8・クライアント c3-standard-8（固定なし）でも、サーバ CPU 固定（1,2）・クライアント c4-standard-16 でも、
     `worker_util` の中央値が 0.91 前後で判定器の下限 0.9 の直上に張り付いた。系統あたり 24 件のうち採用は 7〜19 件で、BLOCKED（`unsaturated`）になった。
     除外は下限をまたぐ個体に偏るため、下限を下げて成立させることはしない（フェイルクローズ）。

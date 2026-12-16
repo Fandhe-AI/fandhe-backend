@@ -55,10 +55,10 @@ gc_scp_to() { # <local> <vm> <remote-path>
 # （'Failed to lookup instance'、実機で 2 回連続して確認、#1130）。最初の転送の前に疎通を待つ
 wait_iap_ready() { # <vm>
   ((BI_DRY_RUN)) && { gc_ssh "$1" true; return 0; }
-  local end=$((SECONDS + ${BENCH_IAP_WAIT_SEC:-600}))
+  local end=$((SECONDS + BI_IAP_WAIT_SEC))
   until gc_ssh "$1" true >/dev/null 2>&1; do
     ((SECONDS < end)) || bi_die 1 "$1 へ IAP 経由で接続できないまま待機上限に達した"
-    sleep "${BENCH_IAP_POLL_SEC:-15}"
+    sleep "${BI_IAP_POLL_SEC}"
   done
 }
 gc_scp_from() { # <vm> <remote-path> <local>
