@@ -75,6 +75,15 @@ fandhe-backend/
     └── settings.json      # SessionStart / PostToolUse hooks
 ```
 
+<!-- update-docs:tree-details docs/repo-structure/docs.md docs -->
+<!-- update-docs:tree-details docs/repo-structure/crates-core.md crates -->
+<!-- update-docs:tree-details docs/repo-structure/crates-http.md crates -->
+<!-- update-docs:tree-details docs/repo-structure/crates-websocket.md crates -->
+<!-- update-docs:tree-details docs/repo-structure/crates-plugins.md crates -->
+<!-- update-docs:tree-details docs/repo-structure/misc-dirs.md templates examples site tools ts -->
+<!-- update-docs:tree-details docs/repo-structure/benches.md benches -->
+<!-- update-docs:tree-details docs/repo-structure/scripts.md scripts -->
+<!-- update-docs:tree-details docs/repo-structure/github.md .github -->
 ツリーの詳細（各エントリの全文）は次のファイルへ原文のまま移した。ツリーを更新するときは、該当するファイルを編集し、CLAUDE.md には各エントリの冒頭だけを残す（`.claude/` の部分は CLAUDE.md に置く）。
 
 | 触る場面 | 読むファイル |
