@@ -66,6 +66,12 @@ fn parse() -> Result<Args, String> {
             o => return Err(format!("unknown argument: {o}")),
         }
     }
+    if let Some(r) = a.rate {
+        // 有限で 1〜1e7 の範囲（NaN・無限大・0 以下は周期の計算を壊す）
+        if !r.is_finite() || !(1.0..=1e7).contains(&r) {
+            return Err("--rate must be a finite number in 1..=10000000".into());
+        }
+    }
     if a.addr.is_empty() || a.conns == 0 || a.secs == 0 {
         return Err("--addr, --conns (>0), --secs (>0) are required".into());
     }
