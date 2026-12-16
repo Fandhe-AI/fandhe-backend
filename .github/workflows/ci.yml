@@ -1240,9 +1240,20 @@ jobs:
           version: 0.13.2
 
       # コーパスの縮小禁止と必須の種の存在（イシュー #1124）。軽いため changed-paths では省かない。
-      # checkout は fetch-depth 2 のため、PR の merge commit・push のどちらでも HEAD^1 を取れる。
+      # PR は base.sha、push は直前の head（event.before）と比べる。取れないとき（新規ブランチ等）は HEAD^1。
       - name: fuzz-corpus-guard.sh（コーパスは追加のみ）
-        run: bash scripts/fuzz-corpus-guard.sh --base HEAD^1
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE_SHA:-${PUSH_BEFORE_SHA:-}}"
+          if [ -n "${base}" ] && ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${base}" || true
+          fi
+          if [ -z "${base}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=HEAD^1
+          fi
+          bash scripts/fuzz-corpus-guard.sh --base "${base}"
 
       - name: scripts/fuzz.sh（smoke、60 秒/target）
         if: steps.paths.outputs.run != 'false'

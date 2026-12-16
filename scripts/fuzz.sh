@@ -279,7 +279,8 @@ trap cleanup EXIT
 # dir ごとのログを FUZZ_DIRS の順に出す。
 dump_logs() {
     local i
-    for i in "${!FUZZ_DIRS[@]}"; do
+    # 起動した dir（dir_started の添字）だけを FUZZ_DIRS の順に出す。--target で外れた dir は出さない。
+    for i in ${dir_started[@]+"${dir_started[@]}"}; do
         echo "==> ---- (${FUZZ_DIRS[$i]}) のログ ----"
         if [ -f "${log_dir}/${i}.log" ]; then
             cat "${log_dir}/${i}.log"

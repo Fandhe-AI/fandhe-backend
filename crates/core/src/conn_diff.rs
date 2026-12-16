@@ -359,18 +359,10 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
     let events = Arc::new(Mutex::new(Vec::new()));
     let server = case.server(&events);
     let (stream, probe) = ScriptedStream::from_case(case);
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+    let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
-    else {
-        return Observation {
-            events: Vec::new(),
-            written: Vec::new(),
-            consumed: 0,
-            shutdown: false,
-            finished: false,
-        };
-    };
+        .expect("差分ハーネスのランタイム構築に失敗");
     let finished = rt.block_on(async {
         tokio::time::pause();
         let run = async {
@@ -388,12 +380,11 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
     });
     // 後続の spawn 済みタスクを捨てる（streaming の producer）。
     drop(rt);
-    let events = events.lock().map(|e| e.clone()).unwrap_or_default();
-    let (written, consumed, shutdown) = probe
-        .0
-        .lock()
-        .map(|r| (normalize_date(&r.written), r.consumed, r.shutdown))
-        .unwrap_or_default();
+    let events = events.lock().expect("events の lock").clone();
+    let (written, consumed, shutdown) = {
+        let r = probe.0.lock().expect("probe の lock");
+        (normalize_date(&r.written), r.consumed, r.shutdown)
+    };
     Observation {
         events,
         written,

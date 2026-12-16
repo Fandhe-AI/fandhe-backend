@@ -3,7 +3,7 @@
 //! - hyper（接続レベル）: 受理した要求列と「最後にエラー応答で閉じたか」を比べる
 //! - httparse（ヘッド部）: 先頭要求の Complete / Partial / 拒否と method・target を比べる
 //!
-//! 意図した差は `allowed_difference` の許可リスト（D1〜D13。D11・D14・D15 は入力でなく結果で判定する）に当たる特徴が入力にあるときだけ許す。
+//! 意図した差は `allowed_difference` の許可リスト（D1〜D13。D11・D14〜D16 は入力でなく結果で判定する）に当たる特徴が入力にあるときだけ許す。
 //! どの行にも当たらない差は panic（fail-closed）。一覧と根拠は `docs/design/fuzzing.md`。
 
 #![no_main]
@@ -19,10 +19,28 @@ use hyper_util::rt::TokioIo;
 use libfuzzer_sys::fuzz_target;
 
 /// 入力に含まれる許可リストの行 ID を返す（空なら許可しない）。
+///
+/// 特徴は入力全体の部分文字列ではなく、要求行・ヘッダ行の該当位置（行頭の名前・要求行の末尾の版・
+/// 行頭の空白など）から取る。本文やヘッダ値に語が現れただけでは許可しない。
 fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     let lower: Vec<u8> = input.iter().map(u8::to_ascii_lowercase).collect();
+    let lines: Vec<&[u8]> = lower
+        .split(|&b| b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+        .collect();
     let has = |needle: &[u8]| lower.windows(needle.len()).any(|w| w == needle);
-    let count = |needle: &[u8]| lower.windows(needle.len()).filter(|w| *w == needle).count();
+    // 行頭がヘッダ名（直後は空白か `:`）の行。先頭行（要求行）は除く。
+    let header_named = |name: &[u8]| -> Vec<usize> {
+        (1..lines.len())
+            .filter(|&i| {
+                let l = lines[i];
+                l.starts_with(name)
+                    && l[name.len()..]
+                        .first()
+                        .is_some_and(|&b| b == b':' || b == b' ' || b == b'\t')
+            })
+            .collect()
+    };
     let mut ids = Vec::new();
     // D1: bare LF（RFC 9112 2.2。fandhe は拒否、httparse / hyper は受理しうる）
     if input
@@ -32,20 +50,29 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     {
         ids.push("D1");
     }
-    // D2: obs-fold（継続行）
-    if has(b"\n ") || has(b"\n\t") {
+    // D2: obs-fold（要求行以外の、空白で始まる継続行）
+    if lines
+        .iter()
+        .skip(1)
+        .any(|l| matches!(l.first(), Some(b' ' | b'\t')))
+    {
         ids.push("D2");
     }
-    // D3: Content-Length と Transfer-Encoding の併存（RFC 9112 6.1）
-    if has(b"content-length") && has(b"transfer-encoding") {
+    let cl = header_named(b"content-length").len();
+    let te = header_named(b"transfer-encoding");
+    let te_chunked = te
+        .iter()
+        .any(|&i| lines[i].windows(7).any(|w| w == b"chunked"));
+    // D3: Content-Length と Transfer-Encoding ヘッダの併存（RFC 9112 6.1）
+    if cl >= 1 && !te.is_empty() {
         ids.push("D3");
     }
-    // D4: Expect
-    if has(b"expect:") {
+    // D4: Expect ヘッダ
+    if !header_named(b"expect").is_empty() {
         ids.push("D4");
     }
-    // D5: HTTP/1.0
-    if has(b"http/1.0") {
+    // D5: 要求行の版が HTTP/1.0
+    if lines.iter().any(|l| l.ends_with(b" http/1.0")) {
         ids.push("D5");
     }
     // D6: 上限（ヘッダ数・ヘッダ部の大きさ）
@@ -59,8 +86,7 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
             || b == 0x7f
             || b"<>\"{}|\\^`#".contains(&b)
     });
-    let odd_target = lower.split(|&b| b == b'\n').any(|line| {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let odd_target = lines.iter().any(|line| {
         line.windows(5).any(|w| w == b"http/")
             && line
                 .split(|&b| b == b' ')
@@ -70,16 +96,20 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     if odd_byte || odd_target {
         ids.push("D7");
     }
-    // D8: chunked（拡張・trailer・サイズの解釈）
-    if has(b"chunked") {
+    // D8: Transfer-Encoding ヘッダの chunked（拡張・trailer・サイズの解釈）
+    if te_chunked {
         ids.push("D8");
     }
-    // D9: ヘッダ名と区切りの空白（`Name :`・行頭空白）
-    if has(b" :") || has(b"\t:") {
+    // D9: ヘッダ名と `:` の間の空白（`Name :`）
+    if lines.iter().skip(1).any(|l| {
+        l.iter().position(|&b| b == b':').is_some_and(|p| {
+            p > 0 && matches!(l[p - 1], b' ' | b'\t') && !matches!(l[0], b' ' | b'\t')
+        })
+    }) {
         ids.push("D9");
     }
-    // D10: Content-Length の重複
-    if count(b"content-length") >= 2 {
+    // D10: Content-Length ヘッダの重複
+    if cl >= 2 {
         ids.push("D10");
     }
     // D13: 要求行の前の空行（RFC 9112 2.2: 受信側は無視してよい。fandhe は 400）
@@ -202,8 +232,17 @@ fuzz_target!(|data: &[u8]| {
             && fandhe_requests(&again.events) == ours_reqs
             && !error_closed(&again.written)
     };
+    // D16: 要求の間（本文の直後など）の空行。fandhe は 400 で閉じ、hyper は空行を読み飛ばして
+    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe だけがエラーで閉じ、
+    // かつ入力に空行（CRLF CRLF の後に続く行）があるとき。
+    let blank_between_requests = ours_err
+        && !theirs_err
+        && theirs_reqs.len() > ours_reqs.len()
+        && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
+        && input.windows(4).any(|w| w == b"\r\n\r\n");
     if (ours_reqs != theirs_reqs || ours_err != theirs_err)
         && allowed.is_empty()
+        && !blank_between_requests
         && !truncated_eof
         && !short_body_eof
         && !trailing_blank_lines
