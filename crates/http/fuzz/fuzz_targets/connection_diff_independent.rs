@@ -232,14 +232,26 @@ fuzz_target!(|data: &[u8]| {
             && fandhe_requests(&again.events) == ours_reqs
             && !error_closed(&again.written)
     };
-    // D16: 要求の間（本文の直後など）の空行。fandhe は 400 で閉じ、hyper は空行を読み飛ばして
-    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe だけがエラーで閉じ、
-    // かつ入力に空行（CRLF CRLF の後に続く行）があるとき。
+    // D16: 要求の間（本文の直後など）の余分な空行。fandhe は 400 で閉じ、hyper は空行を読み飛ばして
+    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe だけが
+    // エラーで閉じ、かつ連続する空行を 1 つの終端に畳んだ入力で fandhe が hyper と同じ要求列・
+    // エラーなしになるときだけ許す（空行を除くと比較結果が一致することまで確認する）。
     let blank_between_requests = ours_err
         && !theirs_err
         && theirs_reqs.len() > ours_reqs.len()
         && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
-        && input.windows(4).any(|w| w == b"\r\n\r\n");
+        && {
+            let mut collapsed = input.clone();
+            while let Some(i) = collapsed.windows(6).position(|w| w == b"\r\n\r\n\r\n") {
+                collapsed.drain(i..i + 2);
+            }
+            let mut again_case = case.clone();
+            again_case.chunks = vec![collapsed.clone()];
+            let again = observe_new(&again_case);
+            collapsed.len() < input.len()
+                && fandhe_requests(&again.events) == theirs_reqs
+                && !error_closed(&again.written)
+        };
     if (ours_reqs != theirs_reqs || ours_err != theirs_err)
         && allowed.is_empty()
         && !blank_between_requests
