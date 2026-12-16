@@ -9,9 +9,8 @@
 //!   保持した接続は無通信で、サーバの CPU を使わない。
 //! - `--rate R`（任意）: 全接続の合計到着率。各接続が等間隔で送り、遅延は予定時刻から測る（coordinated omission 補正）。
 //!
-//! - 開ループの `rps` は「計測窓内に予定された要求数 / `secs`」で、実際に窓内に完了した数ではない。到着率が処理能力を
-//!   超えても `rate` に近い値になるため、処理能力の測定には使わない（飽和の RPS は `--rate` なしの閉ループで測る）。
-//!   余裕があることはサーバのコア別 busy% と遅延で確かめる。
+//! - `rps` は「計測窓内に予定された要求数 / `secs`」で、開ループでは到着率に近い値になる（処理能力ではない）。
+//!   窓内に実際に完了した数は `done_rps`（#1252 で追加。#1238 の計測値には無い）。飽和の RPS は `--rate` なしの閉ループで測る。
 //!
 //! 出力は標準出力に JSON 1 行。生の遅延は保持せず、最後に百分位を出す。
 
@@ -214,6 +213,14 @@ async fn main() {
         }
     }
     let kept_n = kept.len();
+    if kept_n < a.conns {
+        // 要求した本数を確保できていない負荷は、偏りの計測として成立しない
+        eprintln!(
+            "connections shortfall: kept {kept_n} of {} (opened {opened})",
+            a.conns
+        );
+        std::process::exit(1);
+    }
     let start = Instant::now() + Duration::from_millis(200);
     let warm_end = start + Duration::from_secs(a.warmup);
     let end = warm_end + Duration::from_secs(a.secs);
@@ -234,6 +241,7 @@ async fn main() {
             let mut errs = 0u64;
             let mut on_conn = 0u32;
             let mut reconnects = 0u64;
+            let mut done = 0u64;
             let mut next =
                 start + period.map_or(Duration::ZERO, |p| p.mul_f64(i as f64 / kept_n as f64));
             tokio::time::sleep_until(start.into()).await;
@@ -268,6 +276,10 @@ async fn main() {
                     Ok((200, _)) => {
                         if sched >= warm_end {
                             lat.push(sched.elapsed().as_micros().min(u32::MAX as u128) as u32);
+                            // 計測窓の内側で実際に完了した数（開ループの処理能力の確認用）
+                            if Instant::now() < end {
+                                done += 1;
+                            }
                         }
                     }
                     other => {
@@ -279,17 +291,26 @@ async fn main() {
                     }
                 }
             }
-            (lat, errs, reconnects)
+            (lat, errs, reconnects, done)
         }));
     }
     let mut all: Vec<u32> = Vec::new();
     let mut errors = 0u64;
     let mut reconnects = 0u64;
+    let mut done_total = 0u64;
     for t in tasks {
-        if let Ok((l, e, r)) = t.await {
-            all.extend(l);
-            errors += e;
-            reconnects += r;
+        match t.await {
+            Ok((l, e, r, d)) => {
+                all.extend(l);
+                errors += e;
+                reconnects += r;
+                done_total += d;
+            }
+            Err(e) => {
+                // タスクの異常終了（panic 等）を成功結果にしない
+                eprintln!("task failed: {e}");
+                std::process::exit(1);
+            }
         }
     }
     let held_n = held_shared.lock().map_or(0, |h| h.len());
@@ -302,7 +323,7 @@ async fn main() {
         .collect::<Vec<_>>()
         .join(",");
     println!(
-        "{{\"mode\":\"{}\",\"target\":\"{}\",\"path\":\"{}\",\"conns_requested\":{},\"conns_used\":{},\"conns_opened\":{},\"held_idle\":{},\"reconnects\":{},\"rate\":{},\"secs\":{},\"requests\":{},\"errors\":{},\"rps\":{:.1},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"p999_us\":{},\"max_us\":{},\"placement\":{{{}}}}}",
+        "{{\"mode\":\"{}\",\"target\":\"{}\",\"path\":\"{}\",\"conns_requested\":{},\"conns_used\":{},\"conns_opened\":{},\"held_idle\":{},\"reconnects\":{},\"rate\":{},\"secs\":{},\"requests\":{},\"errors\":{},\"rps\":{:.1},\"done_rps\":{:.1},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"p999_us\":{},\"max_us\":{},\"placement\":{{{}}}}}",
         if a.skew { "skew" } else { "spread" },
         a.target,
         a.path,
@@ -316,6 +337,7 @@ async fn main() {
         n,
         errors,
         n as f64 / a.secs as f64,
+        done_total as f64 / a.secs as f64,
         pct(&all, 0.50),
         pct(&all, 0.90),
         pct(&all, 0.99),
