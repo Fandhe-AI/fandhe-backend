@@ -2,7 +2,7 @@
 
 ## 1. 状態と位置づけ
 
-- 状態: 設計（コードは変えない）。決めるのは境界（責務・trait・順序契約・公開しない範囲・同一性の確認方法）まで。
+- 状態: 設計。本文書は境界（責務・trait・順序契約・公開しない範囲・同一性の確認方法）を決める。#1123 で `crates/core/src/workers.rs` に実装済み（`Coordinator`・`WorkerSet`・`SingleWorker` は 4 章の案を確定名とした。判断は変えていない）。
 - 前提: ADR-3（[`per-core-runtime-v2.md`](./per-core-runtime-v2.md)）が腕 (b)（accept を 1 か所で行い、接続をワーカへ配る）と選択肢 (B)（`unstable-per-core` での実験実装）を採った。
   計画 v4 の L3 は Branch by Abstraction で入れる。第 1 段で協調処理を抽象化して現行経路を「ワーカ数 1」として載せ替え、第 2 段で N ワーカを足す（ADR-3 12 章）。
 - 後続との対応:

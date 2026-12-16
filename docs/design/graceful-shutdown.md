@@ -123,7 +123,7 @@ Future が drop されるケース（一般的な shutdown パターン）では
 いう従来（detached `tokio::spawn` 時代）の挙動から退行する（レビュー指摘、
 review comment 3615287445, PR #336）。
 
-`CancelSafeJoinSet`（`server.rs` 内のラッパー型）で `JoinSet` を包み、
+`CancelSafeJoinSet`（`workers.rs` 内のラッパー型）で `JoinSet` を包み、
 `Drop` を `abort_all` ではなく `detach_all`（タスクを追跡から外すだけで
 abort しない）に差し替えて是正した。内部の grace 超過時強制クローズは
 `join_set.shutdown().await` を明示的に呼ぶ経路であり `Drop` を経由しない

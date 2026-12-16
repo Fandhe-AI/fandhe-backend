@@ -66,7 +66,6 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
-use tokio::task::JoinSet;
 
 use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
@@ -81,6 +80,7 @@ use crate::extension::{
 use crate::interceptor::Interceptor;
 use crate::send_buffer::SendBuffer;
 use crate::streaming::{RecvOutcome, StreamingResponse};
+use crate::workers::{Coordinator, SingleWorker};
 
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
@@ -176,18 +176,6 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
 /// リソース枯渇・可用性観点）。値のチューニングは
 /// [`Server::shutdown_grace_period`] で行う。
 const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
-
-/// grace 超過強制クローズ（`ShutdownGraceExceeded`）通知の OS スレッド切り離し後、`run_until` が
-/// その完了を待つ有界時間。
-///
-/// 通知は OS スレッドで行う fire-and-forget だが、これを一切待たずに `run_until` が返ると、
-/// 呼び出し元が返却直後にプロセスを終了する使い方では通知スレッドが 1 度もスケジュールされず
-/// 失われうる。既定シンク（同期 `eprintln!` 1 行）を含む大半のシンクはこの時間内に完了するため、
-/// 実質的に「返却前に通知済み」となる。契約違反（ブロッキング I/O）のシンクが完了しない場合は
-/// 待機を打ち切って fire-and-forget へフォールバックするため、`run_until` の
-/// 「`shutdown_grace_period` + ε 以内に必ず戻る」契約（`docs/design/graceful-shutdown.md`）は破らない。
-/// 値は ε の一部として十分小さく取る（`docs/design/diagnostics-sink.md` 9 節）。
-const SHUTDOWN_NOTIFY_FLUSH_WAIT: Duration = Duration::from_millis(200);
 
 /// rebind（イシュー #485）時に旧 listener の accept backlog から drain する
 /// 接続件数の上限（イシュー #501）。
@@ -1482,92 +1470,6 @@ where
     .await
 }
 
-/// [`JoinSet`] をラップし、外部キャンセルによる `Drop` 時は `abort_all` では
-/// なく `detach_all` する。
-///
-/// `tokio::task::JoinSet::drop` は保持中の未完了タスクを全て `abort` する。
-/// `BoundServer::run_until` 内部では、grace 超過時に明示的な
-/// [`JoinSet::shutdown`] 呼び出しで意図的に abort する（フェイルクローズ、
-/// `run_until` の doc「上限超過時は強制クローズ」）が、それ以外の経路では
-/// `join_set` は使い切られて空になってから関数を抜ける（`join_next` で
-/// 全件回収済み）ため、通常完了時の `Drop` は無 op になる。
-///
-/// 問題になるのは、`run_until` が返す `Future` 自体が呼び出し側の
-/// `tokio::select!` 等で外部キャンセルされ、accept ループや in-flight 完了
-/// 待ちの途中で打ち切られるケースである。この場合 `join_set` にはまだ
-/// 未完了タスクが残っており、素の `JoinSet::drop` だと全 in-flight
-/// コネクションを即座に abort してしまう。これは「`run()` の cancel は
-/// accept 停止のみで、処理中のリクエストは継続する」挙動の退行になるため、本ラッパーで `Drop` を
-/// `detach_all`（タスクを JoinSet の追跡から外すだけで abort しない）に
-/// 差し替え、外部キャンセル時も in-flight 接続をそのまま独立タスクとして
-/// 完走させる。
-struct CancelSafeJoinSet(JoinSet<()>);
-
-impl std::ops::Deref for CancelSafeJoinSet {
-    type Target = JoinSet<()>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for CancelSafeJoinSet {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Drop for CancelSafeJoinSet {
-    fn drop(&mut self) {
-        self.0.detach_all();
-    }
-}
-
-/// `rebind()` で listener を差し替える際、差し替え直前までに accept 済みだった「旧世代」の
-/// コネクションタスク一式（`old_join_set`）を、`run_until` をブロックせず背景タスクで drain する。
-///
-/// `run_until` の最終 graceful shutdown と同じ「grace 期間内に全タスク完了を待ち、超過分は
-/// 強制クローズ」の手順を世代単位で適用する。`old_join_set` は accept ループから切り離された
-/// 時点で新規タスクが追加されないため、「完了済みタスクを尽くす」だけで安全に drain できる。
-///
-/// 生成する `tokio::spawn` タスクは detached（`JoinHandle` を保持しない）。旧世代の各接続が握る
-/// permit は現行世代と共有の `connection_limit` セマフォ由来（`Server::bind` の doc「セマフォは
-/// 世代を跨いで単一共有」）のため、最終 shutdown の `acquire_many_owned(permit_total)` が
-/// この背景タスクの完了（または強制クローズ）を暗黙に待つ。
-///
-/// - `old_cancel`: この世代に対応する [`crate::plugin::GenerationCancel`]。drain タスク冒頭で
-///   1 回だけ発火し（`docs/design/ws-cancellation-propagation.md` 5.2 節）、この世代の WS
-///   委譲タスクへキャンセルを伝播する。`websocket` feature 無効時 `fire()` は no-op（型 doc を参照）
-/// - `session_drain`: [`crate::plugin::SessionDrain`]（WS 以外の長時間委譲プラグイン向け、同 10 節）。
-///   WebRTC セッションは世代非依存のレジストリで管理されるため、`run_until` 全体で共有する
-///   1 個のインスタンスを受け取り、`fire(false)`（以降の新規登録は拒否しないスナップショット
-///   drain）を同じタイミングで呼ぶ
-fn spawn_generation_drain(
-    mut old_join_set: CancelSafeJoinSet,
-    old_cancel: crate::plugin::GenerationCancel,
-    session_drain: crate::plugin::SessionDrain,
-    grace: Duration,
-    diagnostics: std::sync::Arc<dyn crate::diagnostics::Diagnostics>,
-) {
-    tokio::spawn(async move {
-        old_cancel.fire();
-        session_drain.fire(false);
-        let drained = tokio::time::timeout(grace, async {
-            while old_join_set.join_next().await.is_some() {}
-        })
-        .await;
-        if drained.is_err() {
-            // 強制クローズ（フェイルクローズ）を確定させてから通知する
-            // （利用側シンクの異常・遅延が有界時間でのクローズを妨げないようにする）。
-            old_join_set.shutdown().await;
-            crate::diagnostics::emit(
-                &*diagnostics,
-                crate::diagnostics::DiagnosticEvent::RebindDrainGraceExceeded { grace },
-            );
-        }
-    });
-}
-
 /// `rebind()` で旧 listener を drop する直前に、kernel の accept backlog に滞留していた
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
@@ -1830,31 +1732,25 @@ impl BoundServer {
         } = self;
 
         let mut shutdown = std::pin::pin!(shutdown);
-        // `CancelSafeJoinSet` でラップし、`run_until` の Future 自体が外部
-        // キャンセルされた場合に in-flight 接続が abort されるのを防ぐ
-        // （`CancelSafeJoinSet` の doc を参照）。
-        let mut join_set = CancelSafeJoinSet(JoinSet::new());
-        // 「現行世代」の shutdown フラグ。`rebind()` で
-        // listener を差し替えるたびに、旧フラグを `true` にして新フラグへ
-        // 差し替える（`race_shutdown_or_accept` の `Raced::Rebind` 分岐を参照）。
-        let mut current_shutdown_flag = shutdown_flag;
-        // 「現行世代」のキャンセル発火源。`shutdown_flag` と
-        // 同じタイミングで世代交代する（`Raced::Rebind` 分岐・最終 shutdown
-        // 直後を参照。`docs/design/ws-cancellation-propagation.md` 5.1 節
-        // 「両経路が同一の世代構造体を発火源として共有する」）。
-        let mut current_cancel = crate::plugin::GenerationCancel::new();
-        // WS 以外の長時間委譲プラグイン（現状は WebRTC のみ）向けのセッション drain
-        // シーム。`current_cancel` とは異なり世代ごとに作り直さず、
-        // `run_until` の生存期間全体で 1 個のインスタンスを使い回す（`SessionDrain`
-        // 型 doc の「単一インスタンスを使い回す」設計を参照。`WebRtcConfig` 自体が
-        // 世代を跨いで共有されるため、世代別に分ける意味がない）。
+        // 世代（shutdown フラグ・キャンセル発火源・タスク集合）・`SessionDrain`・grace 付き
+        // shutdown は協調層が持つ（`crate::workers`、`docs/design/worker-set-coordination.md`）。
+        // ここは acceptor（accept・rebind の受理と listener の保持）だけを担う。
         let session_drain = crate::plugin::SessionDrain::new(&server);
+        let mut coordinator = Coordinator::new(
+            Arc::clone(&server),
+            Arc::clone(&connection_limit),
+            permit_total,
+            server.shutdown_grace_period,
+            Arc::clone(&server.diagnostics),
+            server.diagnostics_is_default,
+            shutdown_flag,
+            session_drain,
+            SingleWorker::new(),
+        );
 
         loop {
-            // 完了済みタスクを反復のたびに全件回収する（1 件だけ回収すると
-            // accept 待ちが続く間に完了タスクが溜まり続けるため、`while` で
-            // 尽くす。ポーリング自体は非ブロッキングでコストは小さい）。
-            while join_set.try_join_next().is_some() {}
+            // 完了済みタスクを反復のたびに全件回収する。
+            coordinator.reap();
 
             // セマフォが閉じられることはない（`close()` を呼ぶ経路がない）ため
             // `acquire_owned` は必ず成功する。accept 側の Future は
@@ -1869,17 +1765,14 @@ impl BoundServer {
                     .await
                     .expect("connection_limit semaphore is never closed");
                 match listener.accept().await {
-                    // `peer_addr` は `GateContext` 経由で `RequestGate::check` へ
-                    // 伝搬する（下記 spawn 先を参照）。
+                    // `peer_addr` は `GateContext` 経由で `RequestGate::check` へ伝搬する。
                     Ok((stream, peer_addr)) => {
-                        // 主 accept 経路（`configure_accepted_stream`
-                        // の doc・rebind backlog 経路の同種呼び出しを参照）。
+                        // 主 accept 経路（`configure_accepted_stream` の doc を参照）。
                         configure_accepted_stream(&stream, &*server.diagnostics);
                         Some((stream, peer_addr, permit))
                     }
                     Err(err) => {
-                        // permit はここで（スコープを抜けると同時に）解放され、
-                        // 次のループ先頭で再取得される。`run_until` の doc を参照。
+                        // permit はここで解放され、次のループ先頭で再取得される。
                         drop(permit);
                         crate::diagnostics::emit(
                             &*server.diagnostics,
@@ -1893,18 +1786,11 @@ impl BoundServer {
 
             match race_shutdown_or_accept(shutdown.as_mut(), rebind_rx.as_mut(), accept_fut).await {
                 Raced::Shutdown => {
-                    // shutdown 確定時点で rebind チャネルを即座に閉じる
-                    // （grace drain 開始前）。
-                    // 閉じずに握ったままだと、以降の `RebindHandle::rebind` 呼び出しが
-                    // `send`/`reply_rx` で最大 `shutdown_grace_period` までブロックし、
-                    // 呼び出し側が bind 済みの新 `TcpListener` もチャネルバッファに
-                    // 滞留したままポートを保持し続けてしまう。ここで
-                    // `rebind_rx` を drop してチャネルを閉じることで、(a) 以後の
-                    // `rebind()` の `send` は即座に失敗し fail-fast で `Err` を返す
-                    // （既存の「run_until 終了済み」契約に合流）、(b) 送信済みで
-                    // reply 待ちのコマンドも `reply_rx` が即クローズされてブロック
-                    // が解消し、コマンドが保持する新 listener も直ちに drop されて
-                    // ポートが解放される。
+                    // shutdown 確定時点で rebind チャネルを即座に閉じる（grace drain 開始前）。
+                    // 握ったままだと以降の `RebindHandle::rebind` が最大
+                    // `shutdown_grace_period` ブロックし、新 `TcpListener` もポートを保持し続ける。
+                    // 閉じれば `send` は即失敗し、reply 待ちのコマンドも解消して新 listener が
+                    // drop される。
                     drop(rebind_rx.take());
                     break;
                 }
@@ -1912,17 +1798,11 @@ impl BoundServer {
                     listener: new_listener,
                     reply,
                 }) => {
-                    // 世代別 drain（`run_until` の doc「稼働中の再バインド」・
-                    // `docs/design/rebind.md` を参照）。
+                    // 世代別 drain（`docs/design/rebind.md`）。
                     // 1. 旧世代フラグを立て、keep-alive 接続を早期クローズ側へ倒す。
-                    current_shutdown_flag.store(true, Ordering::Relaxed);
-                    // 1.5. 旧 listener を drop する前に accept backlog を有界
-                    // drain し、旧世代接続としてサーブする
-                    // （`drain_listener_backlog` の doc を参照）。旧フラグは
-                    // 直前で既に true にしたため、各接続は 1 リクエスト
-                    // 処理後に `Connection: close` で閉じ、Upgrade は 503 で
-                    // 拒否される（`handle_connection_with_permit` の既存
-                    // shutdown_flag 契約にそのまま合流する）。
+                    coordinator.mark_generation_closing();
+                    // 1.5. 旧 listener を drop する前に accept backlog を有界 drain し、
+                    // 旧世代接続としてサーブする（`drain_listener_backlog` の doc を参照）。
                     for (stream, peer_addr, permit) in drain_listener_backlog(
                         &listener,
                         &connection_limit,
@@ -1931,175 +1811,24 @@ impl BoundServer {
                     )
                     .await
                     {
-                        let server = Arc::clone(&server);
-                        let shutdown_flag = Arc::clone(&current_shutdown_flag);
-                        let cancel = current_cancel.handle();
-                        join_set.spawn(async move {
-                            handle_connection_with_permit(
-                                &server,
-                                stream,
-                                Some(permit),
-                                &shutdown_flag,
-                                Some(peer_addr),
-                                cancel,
-                            )
-                            .await;
-                        });
+                        coordinator.dispatch(stream, peer_addr, permit);
                     }
                     // 2. listener を差し替える。以降の accept は新アドレスのみ。
                     listener = new_listener;
-                    // 3. 旧世代の JoinSet を切り離し、grace 付きで背景 drain する
-                    // （`run_until` 自体はブロックしない）。旧世代のキャンセル
-                    // 発火源も同時に切り離し、drain タスク
-                    // 冒頭での発火（`spawn_generation_drain` の doc を参照）へ
-                    // 委ねる。
-                    let old_join_set =
-                        std::mem::replace(&mut join_set, CancelSafeJoinSet(JoinSet::new()));
-                    let old_cancel = std::mem::replace(
-                        &mut current_cancel,
-                        crate::plugin::GenerationCancel::new(),
-                    );
-                    spawn_generation_drain(
-                        old_join_set,
-                        old_cancel,
-                        session_drain.clone(),
-                        server.shutdown_grace_period,
-                        Arc::clone(&server.diagnostics),
-                    );
-                    // 4. 新世代用のフラグを用意する。
-                    current_shutdown_flag = Arc::new(AtomicBool::new(false));
-                    // 差し替え完了を通知する。呼び出し側（`RebindHandle::rebind`）が
-                    // 既に `reply_rx` を drop していても（呼び出し元タスクが
-                    // キャンセルされた等）送信失敗は無視してよい
-                    // （通知を受け取る相手がいないだけで、差し替え自体は完了済み）。
+                    // 3〜4. 旧世代を切り離して背景 drain へ渡し、新世代へ替える。
+                    coordinator.rotate_generation();
+                    // 差し替え完了を通知する。`reply_rx` が drop 済みでも送信失敗は無視してよい。
                     let _ = reply.send(());
                     continue;
                 }
                 Raced::Completed(None) => continue,
                 Raced::Completed(Some((stream, peer_addr, permit))) => {
-                    let server = Arc::clone(&server);
-                    let shutdown_flag = Arc::clone(&current_shutdown_flag);
-                    // この接続が属する世代のキャンセルハンドル。WS 委譲が確定した場合のみ
-                    // `crate::plugin::try_handle_upgrade` 内で消費される。
-                    let cancel = current_cancel.handle();
-                    join_set.spawn(async move {
-                        // permit は WebSocket 委譲時に `handle_connection_with_permit`
-                        // 内部で専用タスクへ move されうる（`crate::plugin::try_handle_upgrade`
-                        // の doc「permit の契約」を参照）。move された場合ここでの `drop` は
-                        // 無 op（`None`）であり、二重解放や早期解放は起きない。
-                        handle_connection_with_permit(
-                            &server,
-                            stream,
-                            Some(permit),
-                            &shutdown_flag,
-                            Some(peer_addr),
-                            cancel,
-                        )
-                        .await;
-                    });
+                    coordinator.dispatch(stream, peer_addr, permit);
                 }
             }
         }
 
-        // 1. accept 停止: 以降の keep-alive 判定を早期クローズ側へ倒し、
-        // リスニングソケットを閉じて新規接続を OS レベルで拒否する。
-        // `current_shutdown_flag` は「現行世代」（rebind 済みなら差し替え後の
-        // もの）を指す。旧世代のフラグは rebind の時点で既に `true` 済み。
-        current_shutdown_flag.store(true, Ordering::Relaxed);
-        // 現行世代のキャンセルを発火する（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
-        // `run_until` の制御フローに分岐は増えず、grace 待ち・強制クローズの実装も不変。
-        current_cancel.fire();
-        // WebRTC セッションの終端 drain を発火する。以降の新規シグナリング成功は
-        // レジストリへ登録されず即座に close される（`fandhe_backend_plugin_webrtc::
-        // drain_for_shutdown` の doc・`SessionDrain::fire` の doc を参照）。
-        // `current_cancel.fire()` と同じく shutdown_flag を true にした直後に呼び、
-        // 両シームの発火順序を揃える（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
-        session_drain.fire(true);
-        drop(listener);
-
-        // 2. in-flight 完了待ち（grace 上限）。
-        let drain_result = tokio::time::timeout(
-            server.shutdown_grace_period,
-            Arc::clone(&connection_limit).acquire_many_owned(permit_total),
-        )
-        .await;
-
-        match drain_result {
-            Ok(Ok(_permits)) => {
-                // 全接続が完了済み。spawn 済みタスクの JoinHandle を最後まで
-                // drain する（`join_set.spawn` はタスクを既に起動しており、
-                // ここでの `join_next` は完了確認のみで新規処理は発生しない）。
-                while join_set.join_next().await.is_some() {}
-            }
-            _ => {
-                // grace 超過、またはセマフォ側の異常（`close()` 経路がなく
-                // 通常発生しない）。いずれもハング防止のため強制クローズへ
-                // 倒す（フェイルクローズ、受け入れ条件「上限時間・超過時
-                // 強制クローズ」）。強制クローズを先に確定させてから通知する
-                // （利用側シンクの異常・遅延が有界時間でのクローズを妨げないようにする）。
-                join_set.shutdown().await;
-                // 通知の確定経路は既定シンクとカスタムシンクで分ける
-                // （`docs/design/diagnostics-sink.md` 9 節）。強制クローズは上の
-                // `join_set.shutdown().await` で確定済みのため、どちらでもフェイルクローズの
-                // 安全性は損なわれない。
-                //
-                // - 既定シンク（`StderrDiagnostics`、同期 `eprintln!` 1 行）: 返却前に必ず `emit` を
-                //   同期で完了させる。`report` は非ブロッキング契約の対象外（`crate::diagnostics`
-                //   モジュール doc）だが一瞬で完了するため、「shutdown_grace_period + ε 以内に
-                //   戻る」契約を破らず、通知を確定的に保証できる
-                // - カスタムシンク: 非ブロッキング契約は利用者が負う（`crate::diagnostics::
-                //   Diagnostics`）。契約違反（`report` 内で停止・長時間ブロック）が `run_until` を
-                //   ハングさせないよう、通知を OS スレッドへ切り離し、完了を
-                //   `SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待ってから返す（超過時は fire-and-forget）
-                let grace = server.shutdown_grace_period;
-                if server.diagnostics_is_default {
-                    crate::diagnostics::emit(
-                        &*server.diagnostics,
-                        crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace },
-                    );
-                } else {
-                    // 切り離し先は `tokio::spawn` ではなく OS スレッド。detached な tokio タスクは
-                    // ランタイムが以後もポーリングして初めて実行されるが、`run_until` を最後の
-                    // await として呼ぶ典型的な使い方ではその直後にランタイムが shutdown し
-                    // （特に `current_thread`）、通知が 1 度もポーリングされず失われる。
-                    // `emit` は同期関数で `.await` 点を持たないため、タスクにする必要はない。
-                    //
-                    // OS スレッドでも、呼び出し元が返却直後にプロセスを終了するとスレッドが
-                    // スケジュールされず通知が届かないことがある。そのため完了を
-                    // `SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待ってから返す。ブロッキング I/O のシンクが
-                    // 待機内に完了しなくても待機を打ち切って返し（fire-and-forget）、
-                    // 「grace + ε 以内に必ず戻る」契約は破らない（`shutdown_grace_exceeded_sink_
-                    // blocking_does_not_delay_run_until_return` で検証）。完了通知は `oneshot`
-                    // （同期 `Sender::send` だけで済み、受信側のみ非同期に待てる）。
-                    let diagnostics = Arc::clone(&server.diagnostics);
-                    let (notified_tx, notified_rx) = oneshot::channel::<()>();
-                    // `std::thread::spawn` はスレッド生成失敗時に panic する
-                    // ため `Builder::spawn` の `Result` を使う（panic を
-                    // ライブラリ境界の外へ漏らさない）。生成に失敗した場合は
-                    // クロージャごと `notified_tx` が drop されて下の待機は
-                    // 即座に終わり、通知は行わずに `Ok(())` を返す。インライン
-                    // 実行へフォールバックしないのは、停止したシンクで
-                    // `run_until` の返却を遅らせないため（リソース枯渇時に
-                    // 1 行の通知を諦めるほうを選ぶ）。
-                    let _spawned = std::thread::Builder::new()
-                        .name("fandhe-shutdown-diagnostics".to_owned())
-                        .spawn(move || {
-                            crate::diagnostics::emit(
-                                &*diagnostics,
-                                crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded {
-                                    grace,
-                                },
-                            );
-                            // 受信側が待機を打ち切って drop 済みでも `send`
-                            // はエラーを返すだけで panic しない（無視して
-                            // よい）。
-                            let _ = notified_tx.send(());
-                        });
-                    let _ = tokio::time::timeout(SHUTDOWN_NOTIFY_FLUSH_WAIT, notified_rx).await;
-                }
-            }
-        }
-
+        coordinator.shutdown(listener).await;
         Ok(())
     }
 }

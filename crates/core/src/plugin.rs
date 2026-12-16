@@ -30,8 +30,8 @@ use fandhe_backend_http::response::Response;
 
 use crate::server::Server;
 
-/// 世代（`shutdown_flag` + `CancelSafeJoinSet` のペア、`crates/core/src/server.rs` の
-/// `BoundServer::run_until` を参照）ごとに 1 個保持するキャンセル発火源
+/// 世代（`shutdown_flag` + `CancelSafeJoinSet` のペア、`crates/core/src/workers.rs` の
+/// `Coordinator` を参照）ごとに 1 個保持するキャンセル発火源
 /// （`docs/design/ws-cancellation-propagation.md` 5.1 節）。
 ///
 /// 最終 graceful shutdown・rebind 世代 drain の両経路が同一の世代構造体（同一 `watch::Sender`）を
