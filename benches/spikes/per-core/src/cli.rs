@@ -76,6 +76,10 @@ pub struct Config {
     pub print_config: bool,
     /// AC13 用の追加エンドポイント（`/slow`・`/compress`・`/ws`）と WebSocket・圧縮の登録を有効にする（#1100）。
     pub ac13: bool,
+    /// 同時接続の総上限（#1238）。未指定は既定の `MAX_CONNECTIONS`（1 万）。c=16384 の受け付けの計測用。
+    pub max_connections: Option<usize>,
+    /// 各ランタイムの `spawn_blocking` プールのスレッド数上限（#1238）。未指定は tokio の既定（512）。
+    pub blocking_threads: Option<usize>,
 }
 
 impl Default for Config {
@@ -93,6 +97,8 @@ impl Default for Config {
             stats_file: None,
             print_config: false,
             ac13: false,
+            max_connections: None,
+            blocking_threads: None,
         }
     }
 }
@@ -100,7 +106,7 @@ impl Default for Config {
 pub const USAGE: &str = "usage: per-core-spike [--arm a|b|baseline] [--workers N] [--pin] \
 [--conn-limit shared|per-worker] \
 [--dispatch least-conn|round-robin] [--worker-rt current-thread|local] [--count-requests on|off] [--bind ADDR] \
-[--stats-interval-secs S] [--stats-file PATH] [--print-config]\n  BIND_ADDR env also sets --bind";
+[--max-connections N] [--blocking-threads N] [--ac13] [--stats-interval-secs S] [--stats-file PATH] [--print-config]\n  BIND_ADDR env also sets --bind";
 
 /// `args` は argv[0] を除いたもの。`env_bind` は `BIND_ADDR`（引数が優先）。
 pub fn parse<I: IntoIterator<Item = String>>(
@@ -173,6 +179,26 @@ pub fn parse<I: IntoIterator<Item = String>>(
             "--stats-file" => cfg.stats_file = Some(PathBuf::from(val("--stats-file")?)),
             "--print-config" => cfg.print_config = true,
             "--ac13" => cfg.ac13 = true,
+            "--max-connections" => {
+                let v = val("--max-connections")?;
+                let n: usize = v
+                    .parse()
+                    .map_err(|_| format!("invalid --max-connections: {v}"))?;
+                if !(1..=1_000_000).contains(&n) {
+                    return Err("--max-connections must be in 1..=1000000".into());
+                }
+                cfg.max_connections = Some(n);
+            }
+            "--blocking-threads" => {
+                let v = val("--blocking-threads")?;
+                let n: usize = v
+                    .parse()
+                    .map_err(|_| format!("invalid --blocking-threads: {v}"))?;
+                if !(1..=4096).contains(&n) {
+                    return Err("--blocking-threads must be in 1..=4096".into());
+                }
+                cfg.blocking_threads = Some(n);
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -226,6 +252,21 @@ mod tests {
             (c.workers, c.pin, c.conn_limit, c.count_requests),
             (3, true, ConnLimit::PerWorker, false)
         );
+    }
+
+    #[test]
+    fn max_connections_and_blocking_threads() {
+        let c = p(&[]).unwrap();
+        assert_eq!((c.max_connections, c.blocking_threads), (None, None));
+        let c = p(&["--max-connections", "40000", "--blocking-threads", "2"]).unwrap();
+        assert_eq!(
+            (c.max_connections, c.blocking_threads),
+            (Some(40000), Some(2))
+        );
+        assert!(p(&["--max-connections", "0"]).is_err());
+        assert!(p(&["--max-connections", "1000001"]).is_err());
+        assert!(p(&["--blocking-threads", "0"]).is_err());
+        assert!(p(&["--blocking-threads", "x"]).is_err());
     }
 
     #[test]

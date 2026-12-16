@@ -10,14 +10,19 @@ pub const NOTE: &str =
     "baseline: multi-thread runtime, per-worker breakdown unavailable (single series)";
 
 pub fn build_runtime(cfg: &Config) -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(cfg.workers)
-        .enable_all()
-        .build()
+    let mut b = tokio::runtime::Builder::new_multi_thread();
+    b.worker_threads(cfg.workers).enable_all();
+    if let Some(n) = cfg.blocking_threads {
+        b.max_blocking_threads(n);
+    }
+    b.build()
 }
 
 pub async fn run(cfg: &Config, stats: Arc<WorkerStats>) -> io::Result<()> {
-    let server = crate::handler::build_server(cfg.ac13, cfg.count_requests, stats);
+    let mut server = crate::handler::build_server(cfg.ac13, cfg.count_requests, stats);
+    if let Some(n) = cfg.max_connections {
+        server = server.max_connections(n);
+    }
     let bound = server.bind(&cfg.bind).await?;
     eprintln!("baseline listening on {}", bound.local_addr()?);
     bound.run().await
