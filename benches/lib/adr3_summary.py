@@ -288,12 +288,13 @@ def render(doc):
                     L.append("| %s | %s | %s | %s | %.1f |" % (impl, c.get("quota_pct"), c.get("nr_periods"), c.get("nr_throttled"), c.get("throttled_usec", 0) / 1e6))
         if s["sk"]:
             L.append("")
-            L.append("| 実装 | 条件 | RPS（中央値） | p99 µs | p99.9 µs | 各回のコア別 busy% | 行き先 | 張り直し |")
-            L.append("|---|---|---|---|---|---|---|---|")
+            L.append("| 実装 | 条件 | RPS（予定到着数、中央値） | done_rps（窓内の完了数、中央値） | エラー（各回） | p99 µs | p99.9 µs | 各回のコア別 busy% | 行き先 | 張り直し |")
+            L.append("|---|---|---|---|---|---|---|---|---|---|")
             for r in s["sk"]:
                 cores = " ; ".join(",".join("%s=%s" % (k.replace("cpu", ""), v) for k, v in sorted(x["core_busy_pct"].items())) or "-" for x in r["reps"])
                 place = " ; ".join(json.dumps(x["placement"], separators=(",", ":")).replace("per-core-", "") if x["placement"] else "-" for x in r["reps"])
-                L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (r["impl"], r["label"], fmt(r["rps"]), fmt(r["p99_us"]), fmt(r["p999_us"]), cores, place,
+                L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (r["impl"], r["label"], fmt(r["rps"]), fmt(r["done_rps"]), "/".join(str(x["errors"]) if x.get("errors") is not None else "-" for x in r["reps"]),
+                                                                  fmt(r["p99_us"]), fmt(r["p999_us"]), cores, place,
                                                                   "/".join(str(x["reconnects"]) for x in r["reps"])))
         if s["baff"]:
             L.append("")

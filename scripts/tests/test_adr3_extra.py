@@ -127,6 +127,15 @@ class ScriptTest(unittest.TestCase):
                 r = self.run_sh('write_wrapper "%s" nm-xyz "%s" aa' % (w, spec))
                 self.assertEqual(r.returncode, 2, spec)
 
+    def test_skew_partial_failure_keeps_result_and_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "sk"
+            fake.write_text("#!/usr/bin/env bash\necho '{\"errors\":3,\"rps\":1.0}'\nexit 1\n")
+            fake.chmod(0o755)
+            r = self.run_sh('SKEW_BIN="%s" ADR3_FAST=1; skew_run 192.0.2.1 3200 "arm-a"' % fake)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn('"result":{"errors":3,"rps":1.0}', r.stdout)
+
     def test_sk_table_keeps_done_rps(self):
         sk = [{"impl": "arm-a", "rep": i, "label": "r80-skew", "t0_ms": 0, "t1_ms": 1,
                "result": {"rps": 80000.0, "done_rps": d, "p99_us": 1, "p50_us": 1, "p999_us": 1, "max_us": 1, "errors": 0}} for i, d in ((1, 79000.0), (2, 78000.0))]

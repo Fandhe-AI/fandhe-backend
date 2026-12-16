@@ -350,4 +350,9 @@ async fn main() {
         all.last().copied().unwrap_or(0),
         placement_json
     );
+    if errors > 0 {
+        // 結果は出力済み。要求・再接続の失敗があった計測は呼び出し側へ失敗として伝える
+        eprintln!("completed with {errors} errors");
+        std::process::exit(1);
+    }
 }

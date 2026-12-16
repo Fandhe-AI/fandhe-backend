@@ -251,7 +251,7 @@ fast_args() { # <drive 引数の文字列> -> 縮めた文字列
 skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）。サーバへは ctl の STATUS だけ送る
     local SK_SECS=10
     [ "${ADR3_FAST:-0}" = 1 ] && SK_SECS=2
-    local ip="$1" base="$2" names="$3" idx=0 n port rep label args t0 t1 out sk_fail=0
+    local ip="$1" base="$2" names="$3" idx=0 n port rep label args t0 t1 out sk_rc sk_fail=0
     local -a labels=(
         "sat-spread|--mode spread --conns 64 --path /health"
         "sat-skew|--mode skew --conns 64 --path /health"
@@ -273,7 +273,13 @@ skew_run() { # <ip> <ポート基準> <実装名の並び>  偏り（AC-L3-2）�
                 [ "${n}" = tokio ] && [[ "${label}" == *-skew ]] && continue
                 t0="$(date +%s%3N)"
                 # 失敗は結果行（error）に残して続行し、最後に非 0 で返す（全計測が失敗しても drive が 0 で終わらない）
-                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || { out='{"error":"skew-client failed"}'; sk_fail=1; }
+                sk_rc=0
+                out="$("${SKEW_BIN}" --addr "${ip}:${port}" --secs "${SK_SECS}" --warmup 2 ${args} 2>&1 | tail -n 1)" || sk_rc=$?
+                if [ "${sk_rc}" -ne 0 ]; then
+                    sk_fail=1
+                    # 結果の JSON が出ていれば（エラー付きの完走）残し、無ければ error 行にする
+                    case "${out}" in '{'*'}') ;; *) out='{"error":"skew-client failed"}' ;; esac
+                fi
                 t1="$(date +%s%3N)"
                 printf 'SK-RESULT {"impl":"%s","rep":%s,"label":"%s","t0_ms":%s,"t1_ms":%s,"result":%s}\n' "${n}" "${rep}" "${label}" "${t0}" "${t1}" "${out}"
             done
