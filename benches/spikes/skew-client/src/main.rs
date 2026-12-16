@@ -78,9 +78,18 @@ struct Conn {
     buf: Vec<u8>,
 }
 
+/// 接続・要求 1 往復の待ち時間の上限。対向が止まっても計測を終えて失敗として返すため。
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn timed_out() -> std::io::Error {
+    std::io::ErrorKind::TimedOut.into()
+}
+
 impl Conn {
     async fn open(addr: &str) -> std::io::Result<Self> {
-        let s = TcpStream::connect(addr).await?;
+        let s = tokio::time::timeout(IO_TIMEOUT, TcpStream::connect(addr))
+            .await
+            .map_err(|_| timed_out())??;
         s.set_nodelay(true)?;
         Ok(Self {
             s,
@@ -89,6 +98,12 @@ impl Conn {
     }
 
     async fn get(&mut self, req: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+        tokio::time::timeout(IO_TIMEOUT, self.get_inner(req))
+            .await
+            .map_err(|_| timed_out())?
+    }
+
+    async fn get_inner(&mut self, req: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
         self.s.write_all(req).await?;
         self.buf.clear();
         let mut tmp = [0u8; 4096];
