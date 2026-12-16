@@ -75,6 +75,8 @@
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
 │   │                        # チュートリアル、TASK-11.5 / #95）。
 │   ├── dep-impact/         # 依存インパクト（依存数・バイナリサイズ・unsafe 件数）記録台帳（TASK-15.2）
+│   ├── repo-structure/     # CLAUDE.md の Repository Structure から移したツリーの詳細（領域別）
+│   ├── rules/              # .claude/rules から原文のまま移した節（背景・早見表・記録書式・チェックリスト）
 │   └── acceptance/         # REQ-1 等・NFR-7 等の受け入れ検証結果レポート（TASK-1.6-2 で追加、NFR-7
 │                            # 分は #263、NFR-6 分は #282 で追加）。
 ```

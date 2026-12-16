@@ -5,9 +5,8 @@ paths:
   - ".github/actionlint.yaml"
 description: >
   GitHub Actions を編集する際の規約。runner 方針（public は GitHub ホステッド。軽量の job は light-public 可）・必須チェック名と
-  集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・PR の OS（ubuntu だけ）・
-  発火条件・ジョブ追加チェックリスト・
-  計測方法・キャッシュ方針（上限 10 GB・Org 予算 $0・main のみ保存・キー設計・サイズ）を規定する。
+  集約ジョブ ci-complete・変更検知による step の省略（changed-paths）・PR の OS（ubuntu だけ）を規定する。
+  発火条件・ジョブ追加チェックリスト・計測方法は ci-jobs.md、キャッシュ方針は ci-cache.md へ分けた。
 ---
 
 # CI 実行環境規約

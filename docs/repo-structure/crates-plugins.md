@@ -33,7 +33,7 @@
 │   │                                    # `Handler::handle_streaming`（#319）の chunked
 │   │                                    # ストリーミング応答向けチャンク単位 gzip 圧縮も提供
 │   │                                    # （イシュー #461、`compress_streaming` opt-in・
-│   │                                    # 既定 OFF、`crates/core` 側の配線は上記参照。
+│   │                                    # 既定 OFF、`crates/core` 側の配線は `docs/repo-structure/crates-core.md` の `core` 参照。
 │   │                                    # `docs/design/plugin-boundary.md` 5.10.6 節を参照）。
 │   │                                    # イシュー #468 で `apply_compression` を
 │   │                                    # `plan_compression` / `compress_body` /

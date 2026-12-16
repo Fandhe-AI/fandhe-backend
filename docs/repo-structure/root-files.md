@@ -3,7 +3,7 @@
 `CLAUDE.md` の Repository Structure から原文のまま移したツリーの一部。CLAUDE.md には各エントリの冒頭だけを残した。
 
 ```
-├── CLAUDE.md              # 本ファイル（Claude Code 運用ガイド）
+├── CLAUDE.md              # Claude Code 運用ガイド
 ├── AGENTS.md              # 横断的設計規約（TASK-2.3）+ AI エージェント向け変更ガイド
 │                            # （モジュール境界・変更手順・判定基準・エスカレーション基準、TASK-11.3）
 ├── README.md
