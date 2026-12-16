@@ -1,0 +1,93 @@
+{
+  "arms": [
+    "A",
+    "A2",
+    "B"
+  ],
+  "blocked_events": 0,
+  "budget": {
+    "exceeded": false,
+    "items": [],
+    "limit": 0.025,
+    "note": "記録と起票のみ。自動停止はしない"
+  },
+  "commits": {
+    "base": "9141700c68931746185b252b7f90e1c2d4a5f24e",
+    "cur": "1b70ae50cb191483f65b2fc6812a234383e6ff0a",
+    "prev": null
+  },
+  "exit_code": 2,
+  "judged_cells": [
+    {
+      "conns": 256,
+      "metrics": {
+        "rps": {
+          "excluded": {
+            "A": {
+              "unsaturated": 5
+            },
+            "A2": {
+              "unsaturated": 11
+            },
+            "B": {
+              "unsaturated": 11
+            }
+          },
+          "n": {
+            "A": 19,
+            "A2": 13,
+            "B": 13
+          },
+          "status": "BLOCKED"
+        },
+        "server_cpu_us_per_req": {
+          "excluded": {
+            "A": {
+              "unsaturated": 5
+            },
+            "A2": {
+              "unsaturated": 11
+            },
+            "B": {
+              "unsaturated": 11
+            }
+          },
+          "n": {
+            "A": 19,
+            "A2": 13,
+            "B": 13
+          },
+          "status": "BLOCKED"
+        }
+      },
+      "workers": 2
+    }
+  ],
+  "layer": 3,
+  "not_judged": [
+    {
+      "cell": "closed:w2c256:p99_ms",
+      "reason": "adr1_deferred"
+    },
+    {
+      "cell": "closed:w2c256:machine_cpu_us_per_req",
+      "reason": "adr1_deferred"
+    }
+  ],
+  "not_measured": [
+    "m3_rss",
+    "m4_doc_worst_total",
+    "m5_reject_path_cpu"
+  ],
+  "params": {
+    "boot": 2000,
+    "fp_reps": 500,
+    "min_sessions": 20,
+    "seed": "r20261216"
+  },
+  "reason": "unsaturated",
+  "schema": "fandhe-bench-verdict",
+  "verdict": "BLOCKED",
+  "version": 1,
+  "created_utc": "2026-12-16T17:24:09Z"
+}

@@ -137,7 +137,12 @@ bash benches/regress-dedicated.sh history                                       
 - 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は `run.sh` の多段停止に任せる。
 - 見積もりは既定（24 件 x 3〜4 系統 x 1 点）で約 1.1 時間分。上限寿命 4h に収まらない設定は作成前に拒否する。
 - 層 4（全比較対象のスイープ）はリリース前と各 Phase の終わりに `benches/baseline-2host.sh` を `run.sh` 経由で回す。退行の判定はしない。
-- 実機での初回運用は未実施（未検証）。
+- 実機で回した結果は `benches/reports/issue1130-regression-detection-eval.md` 3.2 節。計測点の既定は `1x256`
+  （`2x256` は未飽和で BLOCKED になった）。サーバ CPU の固定は `BENCH_SERVER_CPUS=1,2`、生成機は c4-standard-16 を使った。
+- **run の実行中は `benches/` 配下のスクリプト（`run.sh`・`regress-dedicated.sh`・`aa-mde.sh`）を編集しない。** bash はスクリプトを逐次読むので、
+  書き換えると計測後の後処理が構文エラーで落ちる（実際に起きた）。編集は run の終了後に行う。
+- 作成直後の VM は IAP が引けず、最初の ssh・scp が `Failed to lookup instance` で落ちることがある。`run.sh` は最初の転送の前に
+  疎通を待つ（`BENCH_IAP_WAIT_SEC`、既定 600 秒）。
 
 ## HW カウンタ付きの L1 内訳（#1214）
 

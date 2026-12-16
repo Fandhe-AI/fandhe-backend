@@ -2,10 +2,70 @@
   "params": {
     "boot": 300,
     "fp_reps": 100,
-    "method": "\u63a1\u7528\u53ef\u80fd\u306a\u30bb\u30c3\u30b7\u30e7\u30f3\u3092\u7cfb\u7d71\u3054\u3068\u306b\u5fa9\u5143\u62bd\u51fa\u3057\u3001A:A2 \u304b\u3089 T \u3092\u51fa\u3057\u3066 B \u3092\u5224\u5b9a\u3002B \u306f null\uff08\u305d\u306e\u307e\u307e\uff09\u3068\u3001CPU/req \u3092 \u00d7(1+\u03b4)\u30fbRPS \u3092 \u00d7(1-\u03b4) \u3078\u5408\u6210\u3057\u305f\u6ce8\u5165\u306e 2 \u901a\u308a",
+    "method": "採用可能なセッションを系統ごとに復元抽出し、A:A2 から T を出して B を判定。B は null（そのまま）と、CPU/req を ×(1+δ)・RPS を ×(1-δ) へ合成した注入の 2 通り",
     "min_sessions": 20,
     "reps": 200,
     "seed": "eval1130"
+  },
+  "real_runs": {
+    "injection_detected": "2/2（n=2、率としては標本不足）",
+    "note": "実機（GCP 専有機 2 台）の観測。2026-12-16 UTC。T は run ごとに別（VM 組が別）",
+    "runs": [
+      {
+        "adopted": {
+          "A": 15,
+          "A2": 14,
+          "B": 7
+        },
+        "name": "run0_2x256_unpinned",
+        "points": "2x256",
+        "reason": "unsaturated",
+        "source": "data/issue1130-eval/r1c-2x256-unpinned.verdict.json",
+        "verdict": "BLOCKED"
+      },
+      {
+        "adopted": {
+          "A": 19,
+          "A2": 13,
+          "B": 13
+        },
+        "name": "run1_2x256_pinned",
+        "points": "2x256",
+        "reason": "unsaturated",
+        "source": "data/regress-dedicated/20261216-172409-1b70ae50cb19",
+        "verdict": "BLOCKED"
+      },
+      {
+        "cpu_ratio": 0.937,
+        "name": "run2_1x256_real_change",
+        "points": "1x256",
+        "rps_ratio": 1.0653,
+        "source": "data/regress-dedicated/20261216-175902-1b70ae50cb19",
+        "t": 0.04,
+        "verdict": "PASS"
+      },
+      {
+        "cpu_vs_base": 1.193,
+        "cpu_vs_c": 1.1193,
+        "name": "run3_inject20",
+        "points": "1x256",
+        "rps_vs_base": 0.8379,
+        "rps_vs_c": 0.8942,
+        "source": "data/regress-dedicated/20261216-183702-d4df76612b07",
+        "t": 0.055,
+        "verdict": "FAIL"
+      },
+      {
+        "cpu_vs_base": 1.0658,
+        "name": "run3_inject5_relabel",
+        "points": "1x256",
+        "rps_vs_base": 0.937,
+        "source": "data/issue1130-eval/r3-C-as-B-inject-0.35us.verdict.json",
+        "t": 0.055,
+        "verdict": "FAIL"
+      }
+    ],
+    "schema": "issue1130-eval-real/v1"
   },
   "schema": "issue1130-eval/v1",
   "sources": {
