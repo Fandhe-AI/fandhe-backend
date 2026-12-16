@@ -99,6 +99,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-regress-dedicated-tests.sh` | `benches/regress-dedicated.sh`（層 3 の手動実行・履歴保存）と `benches/aa-mde.sh build-arms-commits` のオフライン・セルフテスト（偽の gcloud・run.sh・assemble・cargo で BLOCKED の各経路・計測後の判定と履歴保存・環境マニフェストの照合を検査。イシュー #1130） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/test_bench_regression_judge.py` | `benches/lib/regression_judge.py`（層 3 の判定器）の単体テスト（合成データ、標準ライブラリのみ。イシュー #1130） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから `python3 -I` で呼ばれる |
 | `tests/run-bench-aa-mde-2host-tests.sh` | `aa-mde.sh` の 2 台構成（serve/drive/assemble/build-arms）と `aa_mde_v2.py` のオフライン・セルフテスト（127.0.0.1 で実通信。イシュー #1090） | CI からは呼ばれない（手動実行） |
+| `tests/test_bench_adr1_judge.py`（`tests/run-bench-baseline-tests.sh` から呼ばれる） | `benches/lib/adr1_judge.py`（ADR-1 の 8.1 節の判定手順）のオフライン検査（合成ログで PASS / FAIL / BLOCKED の各分岐・除外理由・T の判定不能・入力不正・機密混入拒否。イシュー #1237） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-world-fastest-spikes-tests.sh` | `benches/lib/world_fastest_spikes.py`（S1・S3 スパイク結果の集約・md 生成・未飽和の引用検査・パス検査）のセルフテスト（合成データとコミット済み JSON のみ。イシュー #1213・#1108） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-publish-audit-tests.sh` | `benches/publish-audit.sh`（公開前監査）の検出区分・許可リスト・fail-closed のセルフテスト（イシュー #1142） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガード・softirq 計上の証拠読み取りのセルフテスト（計測・ビルド不要。イシュー #1086・#1204） | CI からは呼ばれない（手動実行） |
