@@ -129,7 +129,7 @@ class Judge(unittest.TestCase):
 
 
 class PinnedSaturation(unittest.TestCase):
-    """層 3 の飽和除外: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値が 95% 以上（#1261）。"""
+    """層 3 の飽和除外: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値が 92% 以上（#1261）。"""
 
     def test_one_worker_two_pinned_cores_passes(self):
         # 1x256 相当。固定 2 コアのうちワーカが載る 1 コアだけ飽和すればよい（worker_util が低くても影響しない）
@@ -138,10 +138,19 @@ class PinnedSaturation(unittest.TestCase):
         self.assertNotIn("legacy_util_fallback", v["judged_cells"][0]["metrics"]["rps"]["excluded"]["A"])
 
     def test_two_workers_imbalanced_is_unsaturated(self):
-        # 2x256 の不均衡: 上位 2 コアの最小が 94% なので、worker_util が高くても除外する
-        v = run(mk(w=2, util=0.99, pinned=(99.0, 94.0)))
+        # 2x256 の不均衡: 上位 2 コアの最小が 91% なので、worker_util が高くても除外する
+        v = run(mk(w=2, util=0.99, pinned=(99.0, 91.0)))
         self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "unsaturated"))
         self.assertEqual(run(mk(w=2, util=0.5, pinned=(99.0, 96.0)))["verdict"], "PASS")
+
+    def test_threshold_boundary(self):
+        # 定数と境界: 91.9 と 89.5（較正で観測した最大の未飽和値）は除外、92.0・93.6・94.3（較正で観測した飽和側の下限）は採用
+        self.assertEqual(rj.PINNED_MIN, 92.0)
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(91.9, 3.0)))["reason"], "unsaturated")
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(92.0, 3.0)))["verdict"], "PASS")
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(93.6, 3.0)))["verdict"], "PASS")
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(94.3, 3.0)))["verdict"], "PASS")
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(89.5, 3.0)))["reason"], "unsaturated")
 
     def test_missing_field_falls_back_explicitly_to_worker_util(self):
         v = run(mk(w=2, util=0.95))
@@ -155,7 +164,7 @@ class PinnedSaturation(unittest.TestCase):
     def test_session_ok_uses_pinned_then_legacy(self):
         pt = {"valid": True, "worker_util": 0.5, "loadgen_busy_pct": 10.0, "pinned_topn_min_busy_pct": 96.0}
         self.assertTrue(rj.session_ok({"points": [pt]}))
-        self.assertFalse(rj.session_ok({"points": [dict(pt, pinned_topn_min_busy_pct=90.0, worker_util=0.99)]}))
+        self.assertFalse(rj.session_ok({"points": [dict(pt, pinned_topn_min_busy_pct=91.9, worker_util=0.99)]}))
         del pt["pinned_topn_min_busy_pct"]
         self.assertFalse(rj.session_ok({"points": [pt]}))
 
