@@ -60,7 +60,7 @@ def specs_for(cell, n=24, f=100.0, a=100.0, busy=99, wobble=0.0, extra=()):
 SWEEP_CONNS = (64, 128, 256, 512)
 
 
-def sweep_doc(unsat=(), missing=(), drop_conns=None, run=None, harness_args=None, machine_types=None, tool=None):
+def sweep_doc(unsat=(), missing=(), drop_conns=None, run=None, harness_args=None, machine_types=None, tool=None, q_errors=()):
     cases = []
     for impl in ("fandhe", "actix"):
         for cell in j.CELLS:
@@ -74,7 +74,8 @@ def sweep_doc(unsat=(), missing=(), drop_conns=None, run=None, harness_args=None
                     continue
                 # 未飽和の組は c=512 で 8% 伸びる。それ以外は c=128 以降が平ら
                 rps = {64: 98000.0, 128: 100000.0, 256: 100000.0, 512: 108000.0 if bad else 100500.0}[c]
-                pts.append({"connections": c, "rps": rps, "server_cpu_pct": 99.0, "loadgen_cpu_pct": 20.0, "non_2xx": 0, "conn_errors": 0})
+                pts.append({"connections": c, "rps": rps, "server_cpu_pct": 99.0, "loadgen_cpu_pct": 20.0, "non_2xx": 0,
+                            "conn_errors": 2 if (c == 512 and (impl, cell) in q_errors) else 0})
             cases.append({"id": "m1-%s-%s-%s" % (impl, s, lf), "target": impl, "metric": "M1",
                           "axes": {"response_size": j.SIZE_AXIS[s], "connection_lifetime": j.LIFE_AXIS[lf]}, "sweep": pts})
     # M5 の healthy 行（同じ軸・metric=M1）は無視される
@@ -164,6 +165,14 @@ class Judge(unittest.TestCase):
         # 対象のセルが 0 になるので PASS にせず BLOCKED
         self.assertEqual((rc, doc["cells"][0]["verdict"], doc["overall"]["reason_codes"]), (2, "OUT_OF_SCOPE", ["unsaturated"]))
         self.assertEqual(doc["overall"]["out_of_scope"], ["small-ka"])
+
+    def test_q_side_conn_errors_alone_block_fandhe_and_out_of_scope_actix(self):
+        # ADR-1 8.5 節（#1262）で Q 側の条件 4 を現状維持とした規則を固定する
+        rc, doc = self.run_judge(specs_for("small-rc", wobble=0.1), sweep=sweep_doc(q_errors={("fandhe", "small-rc")}), cells="small-rc")
+        self.assertEqual((rc, doc["cells"][0]["verdict"], doc["cells"][0]["reason_code"]), (2, "BLOCKED", "unsaturated"))
+        rc, doc = self.run_judge(specs_for("small-rc", wobble=0.1), sweep=sweep_doc(q_errors={("actix", "small-rc")}), cells="small-rc")
+        self.assertEqual((rc, doc["cells"][0]["verdict"], doc["overall"]["verdict"], doc["overall"]["reason_codes"]),
+                         (2, "OUT_OF_SCOPE", "BLOCKED", ["unsaturated"]))
 
     def test_missing_sweep_point_is_blocked(self):
         rc, doc = self.run_judge(specs_for("small-ka", wobble=0.1), sweep=sweep_doc(missing={("actix", "small-ka")}))
@@ -356,6 +365,14 @@ class Preflight(unittest.TestCase):
         self.assertEqual(pre[("actix", "large-rc")]["status"], "unsaturated")
         self.assertEqual(pre[("actix", "large-rc")]["reasons"], ["rps_growth"])
         self.assertNotIn(("fandhe", "small-rc"), pre)  # 欠落は judge 側で missing 扱い
+
+    def test_q_side_conn_errors_alone_make_cell_unsaturated(self):
+        # ADR-1 8.5 節（#1262）: Q だけのエラーも条件 4 を落とす（P と Q の合算）
+        pre = j.preflight(sweep_doc(q_errors={("fandhe", "small-rc")}))
+        r = pre[("fandhe", "small-rc")]
+        self.assertEqual((r["status"], r["reasons"], r["conditions"]["errors"]["value"]), ("unsaturated", ["errors"], 2))
+        self.assertFalse(r["point_saturation"]["256"]["saturated"])
+        self.assertFalse(r["point_saturation"]["512"]["saturated"])
 
     def test_grid_without_all_four_conns_is_missing(self):
         for c in SWEEP_CONNS:
