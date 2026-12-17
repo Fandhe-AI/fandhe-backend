@@ -23,7 +23,7 @@ VERSION = 1
 MIN_SESSIONS = 20
 BUDGET_CUM = 0.025
 UTIL_MIN = 0.9  # 旧条件（worker_util）。固定コアの記録が無い旧データへ明示的に戻すときだけ使う
-PINNED_MIN = 95.0  # 層 3 の飽和: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値の下限（%）。ADR-1 4.1 節の条件 1 と同じ
+PINNED_MIN = 92.0  # 層 3 の飽和: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値の下限（%）。ADR-1 4.1 節の条件 1（95%）より低い。根拠は bench-regression-detection.md 12.2 節
 JUDGED = ("server_cpu_us_per_req", "rps")
 DEFERRED = ("p99_ms", "machine_cpu_us_per_req")
 VERDICTS = ("PASS", "FAIL", "BLOCKED", "INCONCLUSIVE")

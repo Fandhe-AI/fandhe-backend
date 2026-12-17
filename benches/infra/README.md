@@ -138,7 +138,7 @@ bash benches/regress-dedicated.sh changepoint [--alarm]                         
 - 履歴は `benches/reports/data/regress-dedicated/`（コミットは手動）、未加工の回収物は `~/.local/share/fandhe-regress-dedicated/`（リポジトリ外のみ）。
 - 評価用など本番と分けたい履歴は、`REGRESS_HISTORY_DIR=<別ディレクトリ>` を指定する（履歴の読み書き・Phase 基準の参照はすべてこの変数に従う）。
   比べる基準の履歴エントリ（Phase 基準と、環境マニフェストの照合に使う `env-manifest.json`）を、先にそのディレクトリへコピーしておく。
-- 層 3 の飽和は、固定コアのうち busy の高い上位 N（N = ワーカ数）の最小値が 95% 以上で判定する（#1261）。サーバ VM が `taskset` 下の CPU ごとに記録する。
+- 層 3 の飽和は、固定コアのうち busy の高い上位 N（N = ワーカ数）の最小値が 92% 以上で判定する（#1261）。サーバ VM が `taskset` 下の CPU ごとに記録する。
 - 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は `run.sh` の多段停止に任せる。
 - 見積もりは既定（24 件 x 3〜4 系統 x 1 点）で約 1.1 時間分。上限寿命 4h に収まらない設定は作成前に拒否する。
 - 層 4（全比較対象のスイープ）はリリース前と各 Phase の終わりに `benches/baseline-2host.sh` を `run.sh` 経由で回す。退行の判定はしない。
