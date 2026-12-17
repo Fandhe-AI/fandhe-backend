@@ -273,7 +273,13 @@ impl WorkerSet for MultiWorker {
     }
 
     async fn join_all(&mut self) {
-        request_all(self.senders(), |ack| Cmd::JoinAll { ack }).await;
+        // 正常終了側の応答待ちも期限で打ち切る。ワーカが止まっていても run_until が戻る（grace + ε）。
+        // 期限切れ分は呼び出し側が続けて force_close へ進む。
+        let _ = tokio::time::timeout(
+            WORKER_STOP_WAIT,
+            request_all(self.senders(), |ack| Cmd::JoinAll { ack }),
+        )
+        .await;
     }
 
     async fn force_close(&mut self) {
@@ -287,10 +293,14 @@ impl WorkerSet for MultiWorker {
 
     async fn drain_generation(generation: &mut Self::Generation) {
         let id = generation.id;
-        request_all(generation.senders.clone(), |ack| Cmd::Drain {
-            generation: id,
-            ack,
-        })
+        // join_all と同じく、応答待ちを期限で打ち切る。
+        let _ = tokio::time::timeout(
+            WORKER_STOP_WAIT,
+            request_all(generation.senders.clone(), |ack| Cmd::Drain {
+                generation: id,
+                ack,
+            }),
+        )
         .await;
     }
 
@@ -520,6 +530,29 @@ mod tests {
         });
         assert!(started.elapsed() < Duration::from_secs(2));
     }
+    /// 応答しないワーカがいても `join_all` / `force_close` は期限内に戻る。
+    #[test]
+    fn join_all_returns_within_deadline_when_worker_unresponsive() {
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // 受信側を持つだけで読まないワーカ。ack は返らない。
+            let (tx, _rx) = mpsc::channel::<Cmd>(1);
+            let mut w = MultiWorker {
+                workers: vec![WorkerHandle {
+                    tx,
+                    active: Arc::new(AtomicUsize::new(0)),
+                    done: None,
+                    thread: None,
+                }],
+                cursor: 0,
+                generation: 0,
+            };
+            let started = std::time::Instant::now();
+            w.join_all().await;
+            assert!(started.elapsed() < Duration::from_secs(2));
+        });
+    }
+
     /// 応答しないワーカがいても `force_close` は期限内に戻る。
     #[test]
     fn force_close_returns_within_deadline_when_worker_unresponsive() {
