@@ -188,7 +188,7 @@ pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
         ids.push("D4");
     }
     // D5: 版が HTTP/1.0
-    if lines.iter().any(|l| l.ends_with(b" http/1.0")) {
+    if lines.first().is_some_and(|l| l.ends_with(b" http/1.0")) {
         ids.push("D5");
     }
     // D6: 上限。閾値は実装の上限（MAX_HEADER_COUNT 超、MAX_HEADER_BYTES 以上）に合わせる。
@@ -301,12 +301,10 @@ pub fn hyper_verdict(
             .into_iter()
             .filter(|id| rule(id).0.contains(&kind))
             .collect();
-        if kind != Kind::Content && target > 0 {
-            hit.extend(
-                request_ids(&h.reqs[target - 1])
-                    .into_iter()
-                    .filter(|id| rule(id).1),
-            );
+        if kind != Kind::Content
+            && let Some(prev) = target.checked_sub(1).and_then(|t| h.reqs.get(t))
+        {
+            hit.extend(request_ids(prev).into_iter().filter(|id| rule(id).1));
         }
         if hit.is_empty() {
             return Verdict::NotExempt { at: k, kind };
@@ -360,6 +358,19 @@ mod tests {
             .rposition(|x| x.starts_with(needle))
             .is_some_and(|i| matches!(w[i + needle.len()], b'4' | b'5'));
         (reqs, err)
+    }
+
+    #[test]
+    fn hyper_verdict_target_beyond_reqs_is_not_exempt() {
+        let a = vec!["a".to_string(), "b".to_string()];
+        let v = hyper_verdict(&heads(b""), &a, false, &a, true);
+        assert!(matches!(v, Verdict::NotExempt { .. }));
+    }
+
+    #[test]
+    fn d5_ignores_header_value_ending_with_http10() {
+        let r = heads(b"GET / HTTP/1.1\r\nHost: x\r\nX: a HTTP/1.0\r\n\r\n");
+        assert!(!request_ids(&r.reqs[0]).contains(&"D5"));
     }
 
     #[test]
