@@ -159,6 +159,14 @@ const DEFAULT_MAX_REQUESTS_PER_CONNECTION: usize = 1_000;
 /// 値のチューニングは [`Server::max_connections`] で行う。
 const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 
+/// listen backlog の既定値（イシュー #1260）。
+///
+/// 従来の `TcpListener::bind`（mio）が使う値と同じ 128 で、既定の挙動は変えない。
+/// 接続を毎回張り直す負荷（同時接続数が 128 を超える）では、accept キューがあふれて SYN が
+/// 捨てられ、クライアントは 1 秒後の再送を待つ。そのような用途は [`Server::listen_backlog`] で
+/// 引き上げる（実効値は kernel の `net.core.somaxconn` で頭打ちになる）。
+const DEFAULT_LISTEN_BACKLOG: u32 = 128;
+
 /// `listener.accept()` がエラーを返した際、次の accept 試行までの待機時間。
 ///
 /// EMFILE/ENFILE（fd 枯渇）のように accept エラーが連続しうる状況で、
@@ -348,6 +356,8 @@ pub struct Server {
     interceptors: Vec<Box<dyn Interceptor>>,
     handler: Option<Box<dyn Handler>>,
     max_connections: usize,
+    /// listen backlog（[`Server::listen_backlog`]、既定 `DEFAULT_LISTEN_BACKLOG`）。
+    listen_backlog: u32,
     max_connection_lifetime: Duration,
     max_requests_per_connection: usize,
     /// body として許容する最大バイト数（既定
@@ -480,6 +490,8 @@ pub struct Server {
 pub struct ServerLimits {
     /// 同時接続数の上限。設定値そのままで、`0` の最低 `1` への切り上げは [`Server::bind`] で行う。
     pub max_connections: usize,
+    /// listen backlog の設定値（[`Server::listen_backlog`]）。kernel の `net.core.somaxconn` で頭打ちになる。
+    pub listen_backlog: u32,
     /// 1 接続あたりの総生存期間の上限。
     pub max_connection_lifetime: Duration,
     /// 1 接続あたりに処理するリクエスト数の上限。
@@ -509,6 +521,7 @@ impl Default for Server {
             interceptors: Vec::new(),
             handler: None,
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            listen_backlog: DEFAULT_LISTEN_BACKLOG,
             max_connection_lifetime: DEFAULT_MAX_CONNECTION_LIFETIME,
             max_requests_per_connection: DEFAULT_MAX_REQUESTS_PER_CONNECTION,
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
@@ -550,6 +563,7 @@ impl Server {
     pub fn limits(&self) -> ServerLimits {
         ServerLimits {
             max_connections: self.max_connections,
+            listen_backlog: self.listen_backlog,
             max_connection_lifetime: self.max_connection_lifetime,
             max_requests_per_connection: self.max_requests_per_connection,
             max_body_bytes: self.max_body_bytes,
@@ -572,6 +586,28 @@ impl Server {
     #[must_use]
     pub fn max_connections(mut self, max: usize) -> Self {
         self.max_connections = max;
+        self
+    }
+
+    /// listen backlog を設定する（既定 128、従来の挙動と同じ。イシュー #1260）。
+    ///
+    /// 接続を毎回張り直す負荷で、同時接続数が backlog を超えると accept キューがあふれ、
+    /// kernel が SYN を捨てる（`ListenOverflows`）。クライアントは 1 秒後の再送を待つため、
+    /// 尾部遅延が約 1 秒に張り付き、再送が尽きると接続エラーになる。同時接続数に見合う値へ
+    /// 引き上げると防げる。実効値は `net.core.somaxconn` で頭打ちになる（Linux の `ss -ltn` の
+    /// `Send-Q` で確かめられる）。大きくするほど、受理待ちの接続が kernel のメモリを使う。
+    /// [`Server::bind`] と [`RebindHandle::rebind`] の両方に効く。`unstable-per-core` の
+    /// `PerCoreRebindHandle::rebind` には効かない（1024 固定）。`0` は最低 `1` に切り上げる。
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert_eq!(Server::new().limits().listen_backlog, 128);
+    /// assert_eq!(Server::new().listen_backlog(1024).limits().listen_backlog, 1024);
+    /// ```
+    #[must_use]
+    pub fn listen_backlog(mut self, backlog: u32) -> Self {
+        self.listen_backlog = backlog.max(1);
         self
     }
 
@@ -1145,7 +1181,7 @@ impl Server {
     /// 以降 `self` は `Arc` で包まれ、accept したコネクションタスク間で
     /// 共有される（拡張点実装は `Send + Sync` を要求される理由）。
     pub async fn bind(self, addr: impl ToSocketAddrs) -> io::Result<BoundServer> {
-        let listener = TcpListener::bind(addr).await?;
+        let listener = bind_listener(addr, self.listen_backlog).await?;
         // 0 を指定すると accept ループが永久に許可待ちでブロックし、
         // 新規接続を一切受理できなくなる（誤用によるデッドロック防止のため
         // 最低 1 に切り上げる）。この `permit_count` は下の `Semaphore::new` と
@@ -1280,6 +1316,38 @@ pub struct BoundServer {
     rebind_rx: Option<mpsc::Receiver<RebindCommand>>,
 }
 
+/// `addr` へ bind し、指定の backlog で listen する `TcpListener` を作る。
+///
+/// `TcpListener::bind`（mio）は backlog を 128 に固定する。それと同じ性質（Unix では
+/// `SO_REUSEADDR`、全アドレスで失敗したら最後のエラー）のまま backlog だけを選べるようにした
+/// もの。Windows では `SO_REUSEADDR` が別の意味（ポートの奪取）になるため設定しない（mio と同じ）。
+async fn bind_listener(addr: impl ToSocketAddrs, backlog: u32) -> io::Result<TcpListener> {
+    let mut last_err = None;
+    for a in tokio::net::lookup_host(addr).await? {
+        let bound = (|| {
+            let socket = if a.is_ipv4() {
+                tokio::net::TcpSocket::new_v4()?
+            } else {
+                tokio::net::TcpSocket::new_v6()?
+            };
+            #[cfg(unix)]
+            socket.set_reuseaddr(true)?;
+            socket.bind(a)?;
+            socket.listen(backlog)
+        })();
+        match bound {
+            Ok(listener) => return Ok(listener),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bind 先アドレスが解決できません",
+        )
+    }))
+}
+
 /// [`RebindHandle::rebind`] が [`BoundServer::run_until`] の accept ループへ
 /// 送る、listener 差し替え 1 回分の指示（非公開）。
 ///
@@ -1311,6 +1379,8 @@ struct RebindCommand {
 #[derive(Clone)]
 pub struct RebindHandle {
     tx: mpsc::Sender<RebindCommand>,
+    /// 新 listener の listen backlog（[`Server::listen_backlog`] と同じ値）。
+    backlog: u32,
 }
 
 impl RebindHandle {
@@ -1385,7 +1455,7 @@ impl RebindHandle {
     /// # }
     /// ```
     pub async fn rebind(&self, addr: impl ToSocketAddrs) -> io::Result<SocketAddr> {
-        let listener = TcpListener::bind(addr).await?;
+        let listener = bind_listener(addr, self.backlog).await?;
         let local_addr = listener.local_addr()?;
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
@@ -1602,7 +1672,10 @@ impl BoundServer {
     /// ```
     pub fn rebind_handle(&mut self) -> RebindHandle {
         if let Some(tx) = &self.rebind_tx {
-            return RebindHandle { tx: tx.clone() };
+            return RebindHandle {
+                tx: tx.clone(),
+                backlog: self.server.listen_backlog,
+            };
         }
         // 容量 1: `RebindHandle::rebind` は listener を bind 済みの状態で
         // 1 コマンドを送るだけであり、`run_until` 側がそれを処理するまで
@@ -1611,7 +1684,10 @@ impl BoundServer {
         let (tx, rx) = mpsc::channel(1);
         self.rebind_tx = Some(tx.clone());
         self.rebind_rx = Some(rx);
-        RebindHandle { tx }
+        RebindHandle {
+            tx,
+            backlog: self.server.listen_backlog,
+        }
     }
 
     /// accept ループを回し、コネクションごとに [`handle_connection`] を spawn する。
@@ -4745,6 +4821,74 @@ GET /c HTTP/1.1\r\n\r\n",
         // 置く（`try_acquire`/`poll_accept` はここでは呼ばない）。
         tokio::time::sleep(Duration::from_millis(50)).await;
         listener
+    }
+
+    // イシュー #1260: listen backlog の設定。accept を呼ばずに接続を張り続け、accept キューが
+    // あふれる（SYN が捨てられ connect が完了しなくなる）までに確立できた件数を数える。
+    // Linux の accept キューは backlog + 1 件まで受ける。kernel は `net.core.somaxconn` で
+    // 頭打ちにするため、期待値はそれとの小さい方。
+
+    /// `/proc/sys/net/core/somaxconn`（読めなければ kernel 既定の 4096 とみなす）。
+    #[cfg(target_os = "linux")]
+    fn somaxconn() -> usize {
+        std::fs::read_to_string("/proc/sys/net/core/somaxconn")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(4096)
+    }
+
+    /// `addr` へ、accept されないまま確立できる接続数を数える（最初の未完了で打ち切る）。
+    /// 確立した接続はこの関数の中で保持し、戻る直前に閉じる（保持中は accept キューが埋まったまま）。
+    #[cfg(target_os = "linux")]
+    async fn count_unaccepted_connections(addr: SocketAddr, cap: usize) -> usize {
+        let mut held = Vec::new();
+        for _ in 0..cap {
+            match tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(addr)).await {
+                Ok(Ok(stream)) => held.push(stream),
+                _ => break,
+            }
+        }
+        held.len()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn listen_backlog_default_is_128_and_configurable() {
+        let default = Server::new().bind("127.0.0.1:0").await.unwrap();
+        let n = count_unaccepted_connections(default.local_addr().unwrap(), 400).await;
+        let want = 128.min(somaxconn());
+        assert!((want..=want + 2).contains(&n), "既定 backlog の確立数: {n}");
+
+        let big = Server::new()
+            .listen_backlog(256)
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let n = count_unaccepted_connections(big.local_addr().unwrap(), 400).await;
+        let want = 256.min(somaxconn());
+        assert!((want..=want + 2).contains(&n), "backlog=256 の確立数: {n}");
+    }
+
+    #[tokio::test]
+    async fn listen_backlog_is_carried_to_rebind_handle() {
+        // rebind 後の listener は accept ループが接続を消費するため、実効値ではなく、
+        // `RebindHandle` が設定値を引き継ぐこと（`bind_listener` へ渡る値）を確かめる。
+        let mut bound = Server::new()
+            .listen_backlog(512)
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        assert_eq!(bound.rebind_handle().backlog, 512);
+        // 2 回目の取得（既存チャネルの再利用経路）でも同じ値を引き継ぐ。
+        assert_eq!(bound.rebind_handle().backlog, 512);
+        let mut default = Server::new().bind("127.0.0.1:0").await.unwrap();
+        assert_eq!(default.rebind_handle().backlog, DEFAULT_LISTEN_BACKLOG);
+    }
+
+    #[test]
+    fn listen_backlog_zero_is_clamped_to_one() {
+        assert_eq!(Server::new().listen_backlog(0).limits().listen_backlog, 1);
+        assert_eq!(Server::new().limits().listen_backlog, 128);
     }
 
     #[tokio::test]

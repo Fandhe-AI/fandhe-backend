@@ -446,7 +446,8 @@ impl PerCoreRebindHandle {
 
 /// `runtime`（acceptor）の reactor に登録した listener を bind する。
 ///
-/// 既定経路の `RebindHandle::rebind` と同じ性質（`SO_REUSEADDR`・backlog 1024）にそろえる。
+/// `SO_REUSEADDR` は既定経路の `RebindHandle::rebind` と同じ。backlog は 1024 固定で、
+/// `Server::listen_backlog`（既定 128）には従わない（既定値の食い違いはイシュー #1260 の残課題）。
 /// 全アドレスで失敗したら最後のエラーを返す（panic しない）。
 #[cfg(target_os = "linux")]
 fn bind_on_runtime(

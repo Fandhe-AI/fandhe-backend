@@ -156,6 +156,86 @@ def read_stat():
     return out
 
 
+# イシュー #1260: 接続エラーの切り分け用に、窓の前後・1 秒ごとに採る kernel のカウンタ。累積値で、差分は読み手が取る。
+# TcpExt 側（/proc/net/netstat）と Tcp 側（/proc/net/snmp）。無いカウンタは欠測として黙って省く（kernel 差）。
+NET_TCPEXT = ("ListenOverflows", "ListenDrops", "TCPReqQFullDrop", "TCPReqQFullDoCookies", "TCPSynRetrans", "TCPTimeouts",
+              "TW", "TWKilled", "TWRecycled", "TCPTimeWaitOverflow", "PAWSActive", "PAWSEstab", "TCPAbortOnData", "TCPAbortOnClose",
+              "TCPBacklogDrop", "TCPMinTTLDrop", "TCPOFODrop", "TCPRcvQDrop")
+NET_TCP = ("ActiveOpens", "PassiveOpens", "AttemptFails", "EstabResets", "CurrEstab", "RetransSegs", "OutRsts", "InErrs")
+
+
+def _net_table(path, wanted):
+    """/proc/net/netstat・snmp は「名前行 + 値行」の組。`wanted` の列だけを {名前: 整数} で返す。"""
+    out = {}
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return out
+    for head, vals in zip(lines[0::2], lines[1::2]):
+        names, nums = head.split()[1:], vals.split()[1:]
+        for k, v in zip(names, nums):
+            if k in wanted:
+                try:
+                    out[k] = int(v)
+                except ValueError:
+                    pass
+    return out
+
+
+def read_net():
+    """kernel の TCP カウンタ {名前: 累積値}（上の NET_TCPEXT・NET_TCP）。読めなければ空。"""
+    out = _net_table(os.path.join(PROC, "net", "netstat"), NET_TCPEXT)
+    out.update(_net_table(os.path.join(PROC, "net", "snmp"), NET_TCP))
+    return out
+
+
+def read_sockstat():
+    """/proc/net/sockstat の TCP 行（inuse・orphan・tw・alloc）と、nf_conntrack の件数（無ければ省く）。"""
+    out = {}
+    try:
+        with open(os.path.join(PROC, "net", "sockstat")) as f:
+            for line in f:
+                if line.startswith("TCP:"):
+                    p = line.split()[1:]
+                    out.update({p[i]: int(p[i + 1]) for i in range(0, len(p) - 1, 2)})
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(PROC, "sys", "net", "netfilter", "nf_conntrack_count")) as f:
+            out["conntrack"] = int(f.read().strip())
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def parse_listen_queues(ss_text):
+    """`ss -ltnH` の出力から {ポート: Send-Q}（LISTEN ソケットの実効 backlog）を返す。アドレスは残さない。"""
+    out = {}
+    for line in ss_text.splitlines():
+        p = line.split()
+        # 列: State Recv-Q Send-Q Local:Port Peer:Port
+        if len(p) >= 5 and p[0] == "LISTEN" and p[2].isdigit():
+            port = p[3].rsplit(":", 1)[-1]
+            if port.isdigit():
+                out[int(port)] = int(p[2])
+    return out
+
+
+def listen_queues():
+    """サーバの LISTEN ソケットの実効 backlog（`ss` が無ければ None）。backlog が net.core.somaxconn で頭打ちになった結果が見える。"""
+    try:
+        r = subprocess.run(["ss", "-ltnH"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_listen_queues(r.stdout) if r.returncode == 0 else None
+
+
+def net_delta(n0, n1):
+    """read_net の 2 点の差分（両方にあるカウンタだけ）。0 の項目は省く。"""
+    return {k: n1[k] - n0[k] for k in n0 if k in n1 and n1[k] != n0[k]}
+
+
 def proc_cpu(pid):
     try:
         with open(os.path.join(PROC, str(pid), "stat")) as f:
@@ -352,6 +432,12 @@ def child_env(bind_addr, environ):
         if count not in ("on", "off"):
             raise Fail("S1_COUNT は on か off: %r" % count)
         env["S1_COUNT"] = count
+    # イシュー #1260: fandhe の listen backlog（core-bench の example が読む。既定 1024、128 でエラーを再現する）。
+    backlog = environ.get("BENCH_LISTEN_BACKLOG")
+    if backlog is not None:
+        if not re.fullmatch(r"[0-9]{1,5}", backlog) or not 1 <= int(backlog) <= 65535:
+            raise Fail("BENCH_LISTEN_BACKLOG は 1〜65535 の整数: %r" % backlog)
+        env["BENCH_LISTEN_BACKLOG"] = backlog
     return env
 
 
@@ -445,7 +531,8 @@ def cmd_serve(a):
         check_parity(parity)
         meta = {"kind": "server", "nproc": nproc, "machine_type": machine_type(), "vm_id": vm_identity(), "cpus": a.cpus, "impls": names, "port_base": a.port_base,
                 "parity": parity, "clock_offset_s": clock_offset(), "started_at": now_utc(),
-                "lscpu_topology": a.topology or None}
+                "lscpu_topology": a.topology or None,
+                "listen_send_q": {n: (listen_queues() or {}).get(ports[n]) for n in names}}
         emit("META", meta)
         emit("READY", "1")
         pinned = ["cpu%d" % c for c in cpus]
@@ -462,6 +549,9 @@ def cmd_serve(a):
                         pc = proc_cpu(procs[n].pid)
                         if pc:
                             emit("PROC", "%d %s %d %d %d" % (ts, n, pc[0], pc[1], pc[2]))
+                    # イシュー #1260: kernel の TCP カウンタ（累積）。窓ごとの差分は net_diag_summary.py が取る。
+                    # parse_log は NET を読まない（既存の集計に影響しない）
+                    emit("NET", {"ts": ts, "net": read_net(), "sock": read_sockstat()})
                 except OSError:
                     pass
                 stop.wait(1.0)
@@ -591,7 +681,9 @@ def parse_oha(text, dur):
 
     def us(x):
         return (x or 0) * 1e6
-    return {"rps": ok / total, "non_2xx": bad, "conn_errors": ce, "ok": ok,
+    # イシュー #1260: 接続エラーの種別（refused・reset・timeout 等の oha の文言）と件数。期限切れは数えない
+    kinds = {k: v for k, v in (j.get("errorDistribution") or {}).items() if k != DEADLINE_ERR}
+    return {"rps": ok / total, "non_2xx": bad, "conn_errors": ce, "err_kinds": kinds, "ok": ok,
             "lat": {"p50_us": us(lp.get("p50")), "p90_us": us(lp.get("p90")), "p99_us": us(lp.get("p99")),
                     "p999_us": us(lp.get("p99.9")), "max_us": us((j.get("summary") or {}).get("slowest")), "count": ok + bad}}
 
@@ -777,6 +869,7 @@ def cmd_drive(a):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
         cmd = run_oha(oha, url, secs, c, rate, lf == "ka", headers=("Accept-Encoding: gzip",) if size == "compress" else ())
         s0 = snap_cpu()
+        n0 = read_net()
         t0 = now_ms()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         if extra:
@@ -788,9 +881,11 @@ def cmd_drive(a):
             raise Fail("oha がタイムアウトした")
         t1 = now_ms()
         s1 = snap_cpu()
+        n1 = read_net()
         if p.returncode != 0:
             raise Fail("oha が失敗した（exit %d）" % p.returncode)
         r = parse_oha(out, secs)
+        r["lg_net"] = net_delta(n0, n1)
         avg, mx = cpu_diff(s0, s1)
         r.update({"impl": impl, "size": size, "life": lf, "model": model, "conns": c, "rate": rate, "t0_ms": t0, "t1_ms": t1,
                   "lg_cpu_pct": avg, "lg_max_core_pct": mx, "round": cur_round[0]})
