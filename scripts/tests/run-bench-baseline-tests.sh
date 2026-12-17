@@ -11,6 +11,13 @@ if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_judge.py" -v; then echo "PA
 if bash -n "${ROOT}/benches/adr1-judge.sh"; then echo "PASS: adr1-judge.sh の構文"; else echo "FAIL: adr1-judge.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/adr1-judge.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: adr1-judge.sh が未知サブコマンドを拒否"; fi
 if bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir /tmp/x >/dev/null 2>&1 && ! bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の計画表示と引数検査"; else echo "FAIL: adr1-judge.sh run の引数検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_commit_compare.py" -v; then echo "PASS: commit_compare.py の単体検査（#1263）"; else echo "FAIL: commit_compare.py の単体検査"; FAIL=1; fi
+if bash -n "${ROOT}/benches/commit-compare.sh"; then echo "PASS: commit-compare.sh の構文"; else echo "FAIL: commit-compare.sh の構文"; FAIL=1; fi
+if bash "${ROOT}/benches/commit-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: commit-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: commit-compare.sh が未知サブコマンドを拒否"; fi
+CC_A="$(printf 'a%.0s' $(seq 40))"
+if bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir ../x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a abc --b "${CC_A}" >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の計画表示と引数検査"; else echo "FAIL: commit-compare.sh run の引数検査"; FAIL=1; fi
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi

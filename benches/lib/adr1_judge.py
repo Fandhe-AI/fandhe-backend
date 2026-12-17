@@ -291,9 +291,11 @@ def check_provenance(sess_env, sweep_env, build_info, allow_dirty, allow_unverif
 # --- セッションの読み込み -------------------------------------------------------------------
 
 
-def load_sessions(run_dir):
+def load_sessions(run_dir, windows=False):
     """client-<k>.out と server-<k>.log の組から、POINT ごとの値を作る。窓の統計は baseline_2host.window_stats と同じ
-    （両端 1 秒を削る）。サンプルが足りない点は値を None にして残し、除外理由 `no_cpu_samples` で落とす。"""
+    （両端 1 秒を削る）。サンプルが足りない点は値を None にして残し、除外理由 `no_cpu_samples` で落とす。
+    windows=True は `--sessions` なしの drive（スライス方式、--runs 回の窓が同じ round に並ぶ。イシュー #1263）の出力を読む。
+    セッションモードの検査と (実装, セル, round) の重複検査だけを省き、他の検査・値の作り方は同じ。"""
     d = Path(run_dir)
     clients = sorted(d.glob("client-*.out"))
     if not clients:
@@ -310,7 +312,7 @@ def load_sessions(run_dir):
         sm = [m for m in s["META"] if m.get("kind") == "server"]
         if len(cm) != 1 or len(done) != 1 or len(sm) != 1:
             raise InputFail("client-%s.out / server-%s.log の META が揃っていない（未完了のスライスか）" % (k, k))
-        if int((cm[0].get("args") or {}).get("sessions", 0)) <= 0:
+        if not windows and int((cm[0].get("args") or {}).get("sessions", 0)) <= 0:
             raise InputFail("client-%s.out はセッションモード（--sessions）の出力でない" % k)
         cmetas.append(cm[0])
         smetas.append(sm[0])
@@ -335,7 +337,7 @@ def load_sessions(run_dir):
     seen = set()
     for r in recs:
         key = (r["impl"], r["cell"], r["session"])
-        if key in seen:
+        if key in seen and not windows:
             raise InputFail("同じ (実装, セル, セッション) の記録が重複: %s" % (key,))
         seen.add(key)
     return recs, raws, collect_meta(cmetas, smetas)

@@ -55,6 +55,7 @@ cargo build --release --bin axum-ref
 | `adr1-judge.sh` | ADR-1 の 8.1 節の判定手順（事前のスイープ → 交互の独立セッション N >= 20 → 条件 1・4 で除外 → セル・全体の判定）を回し、セルごとの判定・除外理由・T を結果 JSON に残す（イシュー #1237）。手動専用。詳細は「adr1-judge.sh」節 |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス・`benches/infra` の run-id・請求アカウント ID・`projects/<id>`。プロジェクト ID 等の自分の値は `--extra-pattern-file` で渡す）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
+| `commit-compare.sh` | 2 つの commit の fandhe を同一 VM 組・同一セッション内で actix と交互に測り、RPS 比の食い違いを切り分ける（イシュー #1263）。腕に byte 同一の番兵（A/A）を置く。手動専用。手順は `benches/reports/issue1263-commit-compare.md` |
 | `alloc-compare.sh` / `alloc-unsafe.sh` | グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を 2 台構成で前後比較し、依存側の unsafe 増分を数える（イシュー #1140）。計測用バイナリは `benches/refs/alloc-ref`（公開クレートの依存には入れない）。手動専用。詳細は「alloc-compare.sh — アロケータの比較」節 |
 | `pgo-bolt.sh` | fandhe の PGO・BOLT の効果（M1 の CPU/req・RPS・M3 の RSS）を 2 台構成でラウンド内ペア比として測り、ビルドの再現性（クリーン再ビルド・プロファイル再採取・再最適化の sha256 比較）を build.json に残す（イシュー #1139）。手動専用。詳細は「pgo-bolt.sh」節 |
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
