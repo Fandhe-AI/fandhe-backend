@@ -230,15 +230,15 @@ async fn main() -> std::io::Result<()> {
     // ランタイム構成差を計測ノイズにしない（`docs/spec/03-poc` の教訓、
     // `crates/core/Cargo.toml` の `ws_nfr6` example doc も同種の注意を参照）。
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3002".to_string());
-    // listen backlog。既定はライブラリの値（1024、イシュー #1277）。`BENCH_LISTEN_BACKLOG` が
-    // 指定されたときだけ上書きする（例: 128 で #1260 のあふれを再現）。
-    let mut server = Server::new().handler(BenchHandler);
-    if let Some(backlog) = std::env::var("BENCH_LISTEN_BACKLOG")
+    // listen backlog（イシュー #1260）。ライブラリの既定は 128 のまま変えず、この計測用 example だけ
+    // 比較対象（actix-ref は 1024）と per-core の rebind 経路（1024）にそろえる。128 のままでは、
+    // 接続を毎回張り直す負荷で同時接続数が 128 を超えると accept キューがあふれ、SYN の再送待ち
+    // （約 1 秒）の尾部遅延と接続エラーが出る。`BENCH_LISTEN_BACKLOG` で上書きできる（例: 128 で再現）。
+    let backlog = std::env::var("BENCH_LISTEN_BACKLOG")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
-    {
-        server = server.listen_backlog(backlog);
-    }
+        .unwrap_or(1024);
+    let server = Server::new().handler(BenchHandler).listen_backlog(backlog);
     let bound = server.bind(&addr).await?;
     println!("core-bench listening on {}", bound.local_addr()?);
     // SIGTERM / SIGINT で `run_until` を抜けて正常終了する。計装ビルド（PGO の `-Cprofile-generate`・
