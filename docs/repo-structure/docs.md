@@ -66,6 +66,7 @@
 │   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの判断材料。
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
 │   │   │                            # 検知力の評価・退行予算の案。
+│   │   ├── bench-changepoint-detection.md  # 層 3 の履歴からの変化点検知（#1145）。
 │   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案。
 │   │   ├── world-fastest-benchmark-definition-basis.md  # ADR-1 の 5〜7 章の本文（原文のまま移動）。
 │   │   ├── world-fastest-benchmark-definition-q-errors.md  # ADR-1 8.5 節: 条件 4 を Q にも課すかの比較（#1262）。
