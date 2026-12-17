@@ -75,6 +75,10 @@ pub enum DiagnosticEvent<'a> {
     TcpNodelayFailed { error: &'a io::Error },
     ShutdownGraceExceeded { grace: Duration },
     RebindDrainGraceExceeded { grace: Duration },
+    // `unstable-per-core` の variant（数値だけを運ぶ）
+    PerCoreWorkersResolved { count: &'a WorkerCount },
+    PerCoreWorkerStopped { worker: usize },
+    PerCoreWorkerLoopLag { worker: usize, lag: Duration, threshold: Duration },
 }
 
 impl fmt::Display for DiagnosticEvent<'_> { /* 接頭辞なしの本文 */ }
@@ -86,6 +90,8 @@ impl Server {
 }
 ```
 
+- per-core の 3 variant も呼び出し文脈は acceptor のままで、ワーカ上では呼ばない
+  （遅延の判定は acceptor 側、`worker-set-coordination.md` 12 章）
 - `Diagnostics` は同期 trait（dyn 互換性のため、3 拡張点と同じ設計判断）
 - `DiagnosticEvent` は `#[non_exhaustive]` とし、将来イベントを追加しても
   breaking change にしない

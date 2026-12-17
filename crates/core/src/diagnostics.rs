@@ -77,7 +77,8 @@ pub trait Diagnostics: Send + Sync + 'static {
 
 /// [`Diagnostics::report`] が受け取る診断イベント。
 ///
-/// `crates/core/src/server.rs` の実行時診断 4 箇所に 1 対 1 で対応する。
+/// 基本の 4 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
+/// `unstable-per-core` の 3 種は acceptor（`PerCoreServer::run_until`）が出す。
 /// 将来イベントを追加しても breaking change にしないため `#[non_exhaustive]`
 /// とする。
 ///
@@ -120,6 +121,28 @@ pub enum DiagnosticEvent<'a> {
         /// 決定したワーカ数と根拠。
         count: &'a crate::per_core::WorkerCount,
     },
+    /// `unstable-per-core` でワーカが停止した（panic・異常終了）。残りのワーカも止めて
+    /// `run_until` は `Err` を返す（fail-fast、再起動・縮退はしない）。
+    ///
+    /// 運搬するのはワーカ ID だけ。
+    #[cfg(feature = "unstable-per-core")]
+    PerCoreWorkerStopped {
+        /// 停止したワーカの ID（スレッド名 `fandhe-per-core-w{id}` の id）。
+        worker: usize,
+    },
+    /// `unstable-per-core` のワーカのイベントループ遅延が閾値を超えた（超えた時点で 1 回だけ
+    /// 通知し、閾値を下回るまで再通知しない）。
+    ///
+    /// 運搬するのはワーカ ID と時間だけ。
+    #[cfg(feature = "unstable-per-core")]
+    PerCoreWorkerLoopLag {
+        /// 遅延を検知したワーカの ID。
+        worker: usize,
+        /// 検知時点の遅延（heartbeat の予定からの超過）。
+        lag: Duration,
+        /// 超過を判定した閾値（`PerCoreConfig::loop_lag_threshold`）。
+        threshold: Duration,
+    },
 }
 
 impl fmt::Display for DiagnosticEvent<'_> {
@@ -151,6 +174,24 @@ impl fmt::Display for DiagnosticEvent<'_> {
             }
             #[cfg(feature = "unstable-per-core")]
             DiagnosticEvent::PerCoreWorkersResolved { count } => write!(f, "{count}"),
+            #[cfg(feature = "unstable-per-core")]
+            DiagnosticEvent::PerCoreWorkerStopped { worker } => {
+                write!(
+                    f,
+                    "per-core ワーカ {worker} が停止したため全ワーカを停止します"
+                )
+            }
+            #[cfg(feature = "unstable-per-core")]
+            DiagnosticEvent::PerCoreWorkerLoopLag {
+                worker,
+                lag,
+                threshold,
+            } => {
+                write!(
+                    f,
+                    "per-core ワーカ {worker} のイベントループ遅延 {lag:?} が閾値 {threshold:?} を超えました"
+                )
+            }
         }
     }
 }
@@ -261,6 +302,28 @@ mod tests {
         assert_eq!(
             event.to_string(),
             "rebind による旧世代接続の drain が猶予期間（250ms）を超過したため強制クローズします"
+        );
+    }
+
+    #[cfg(feature = "unstable-per-core")]
+    #[test]
+    fn per_core_worker_events_display_carry_only_numbers() {
+        let stopped = DiagnosticEvent::PerCoreWorkerStopped { worker: 3 };
+        assert_eq!(
+            stopped.to_string(),
+            "per-core ワーカ 3 が停止したため全ワーカを停止します"
+        );
+        let lag = DiagnosticEvent::PerCoreWorkerLoopLag {
+            worker: 1,
+            lag: Duration::from_millis(400),
+            threshold: Duration::from_millis(100),
+        };
+        assert_eq!(
+            lag.to_string(),
+            "per-core ワーカ 1 のイベントループ遅延 400ms が閾値 100ms を超えました"
+        );
+        assert!(
+            StderrDiagnostics::format_line(&stopped).starts_with("fandhe_backend_core::server: ")
         );
     }
 

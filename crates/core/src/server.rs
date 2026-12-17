@@ -60,7 +60,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -80,7 +80,7 @@ use crate::extension::{
 use crate::interceptor::Interceptor;
 use crate::send_buffer::SendBuffer;
 use crate::streaming::{RecvOutcome, StreamingResponse};
-use crate::workers::{Coordinator, SingleWorker, WorkerSet};
+use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
@@ -1413,6 +1413,8 @@ enum Raced<T> {
     Shutdown,
     /// [`RebindHandle::rebind`] からの listener 差し替え指示を受信した。
     Rebind(RebindCommand),
+    /// ワーカ集合がワーカの停止を報告した（`WorkerSet::poll_failure`）。
+    WorkerFailed(WorkerFailure),
     /// accept 側の Future が（shutdown・rebind より先に、またはどちらも
     /// なしで）完了した。
     Completed(T),
@@ -1431,12 +1433,14 @@ enum Raced<T> {
 /// permit が自動解放されるだけで接続を取りこぼさない。`BoundServer::run_until`
 /// の doc を参照）。
 ///
-/// ポーリング優先順位は shutdown > rebind > accept の固定順。
+/// ポーリング優先順位は shutdown > ワーカ停止 > rebind > accept の固定順。
+/// ワーカ停止の分岐は accept しないので、shutdown の次に置いても新規受理を増やさない。
 /// shutdown を最優先するのは、shutdown 直後の新規受理・差し替えを避けるため。rebind を accept
 /// より先にポーリングするのは、同一 poll で両方 Ready になりうる場合に
 /// 新規接続を「差し替え前の古い listener」で受理してしまう競合を避けるため。
 async fn race_shutdown_or_accept<S, A>(
     mut shutdown: Pin<&mut S>,
+    mut poll_failure: impl FnMut(&mut Context<'_>) -> Poll<WorkerFailure>,
     mut rebind_rx: Option<&mut mpsc::Receiver<RebindCommand>>,
     accept: A,
 ) -> Raced<A::Output>
@@ -1450,7 +1454,11 @@ where
         if shutdown.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Raced::Shutdown);
         }
-        // rebind コマンドは shutdown の次に優先してポーリングする。
+        // ワーカ停止（既定経路の `SingleWorker` は常に Pending）。
+        if let Poll::Ready(failure) = poll_failure(cx) {
+            return Poll::Ready(Raced::WorkerFailed(failure));
+        }
+        // rebind コマンドはワーカ停止の次に優先してポーリングする。
         // `rebind_rx` が `None`（`rebind_handle` 未呼び出し）の間はチャネル
         // 自体が存在しないため常に pending 扱いになる。送信側が全て drop
         // された場合（`RebindHandle` が全て破棄された場合）は
@@ -1762,6 +1770,7 @@ impl BoundServer {
             workers,
         );
 
+        let mut failed_worker: Option<usize> = None;
         loop {
             // 完了済みタスクを反復のたびに全件回収する。
             coordinator.reap();
@@ -1786,19 +1795,28 @@ impl BoundServer {
                         Some((stream, peer_addr, permit))
                     }
                     Err(err) => {
-                        // permit はここで解放され、次のループ先頭で再取得される。
-                        drop(permit);
-                        crate::diagnostics::emit(
-                            &*server.diagnostics,
-                            crate::diagnostics::DiagnosticEvent::AcceptFailed { error: &err },
-                        );
-                        tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                        on_accept_error(&err, permit, &*server.diagnostics).await;
                         None
                     }
                 }
             };
 
-            match race_shutdown_or_accept(shutdown.as_mut(), rebind_rx.as_mut(), accept_fut).await {
+            let raced = race_shutdown_or_accept(
+                shutdown.as_mut(),
+                |cx| coordinator.poll_worker_failure(cx),
+                rebind_rx.as_mut(),
+                accept_fut,
+            )
+            .await;
+            match raced {
+                Raced::WorkerFailed(failure) => {
+                    // fail-fast: 新規受理を止め、共通の shutdown 手順（grace 内で in-flight を
+                    // 完走させ、超過分は強制クローズ）で全ワーカを止めて `Err` を返す。
+                    report_worker_stopped(&*server.diagnostics, failure.worker);
+                    drop(rebind_rx.take());
+                    failed_worker = Some(failure.worker);
+                    break;
+                }
                 Raced::Shutdown => {
                     // shutdown 確定時点で rebind チャネルを即座に閉じる（grace drain 開始前）。
                     // 握ったままだと以降の `RebindHandle::rebind` が最大
@@ -1842,9 +1860,50 @@ impl BoundServer {
             }
         }
 
-        coordinator.shutdown(listener).await;
-        Ok(())
+        let stopped_during_shutdown = coordinator.shutdown(listener).await;
+        match (failed_worker, stopped_during_shutdown) {
+            (None, None) => Ok(()),
+            (Some(worker), _) => Err(worker_stopped_error(worker)),
+            (None, Some(worker)) => {
+                // shutdown の手順の途中で起きた停止。握りつぶさず通知して `Err` にする。
+                report_worker_stopped(&*server.diagnostics, worker);
+                Err(worker_stopped_error(worker))
+            }
+        }
     }
+}
+
+/// 診断 `PerCoreWorkerStopped` を出す（`unstable-per-core` 無効時は何もしない）。
+fn report_worker_stopped(diagnostics: &dyn crate::diagnostics::Diagnostics, worker: usize) {
+    #[cfg(feature = "unstable-per-core")]
+    crate::diagnostics::emit(
+        diagnostics,
+        crate::diagnostics::DiagnosticEvent::PerCoreWorkerStopped { worker },
+    );
+    #[cfg(not(feature = "unstable-per-core"))]
+    let _ = (diagnostics, worker);
+}
+
+fn worker_stopped_error(worker: usize) -> io::Error {
+    io::Error::other(format!(
+        "per-core ワーカ {worker} が停止したため全ワーカを停止しました"
+    ))
+}
+
+/// accept 失敗の後始末。permit を戻し、`AcceptFailed` を通知し、`ACCEPT_ERROR_BACKOFF` だけ
+/// 待つ（この順序と値は既定経路・per-core で共通）。
+async fn on_accept_error(
+    err: &io::Error,
+    permit: OwnedSemaphorePermit,
+    diagnostics: &dyn crate::diagnostics::Diagnostics,
+) {
+    // permit はここで解放され、次のループ先頭で再取得される。
+    drop(permit);
+    crate::diagnostics::emit(
+        diagnostics,
+        crate::diagnostics::DiagnosticEvent::AcceptFailed { error: err },
+    );
+    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
 }
 
 /// drop 時にタスクを abort する `JoinHandle` のラッパー。
@@ -2804,6 +2863,43 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::AsyncReadExt;
+
+    /// accept 失敗の後始末は、permit を戻し、`AcceptFailed` を 1 回通知し、10 ms 待つ
+    /// （既定経路と per-core が共有する 1 か所の実装。fd 枯渇は偽のエラーで代用する）。
+    #[tokio::test(start_paused = true)]
+    async fn accept_error_returns_permit_notifies_once_then_backs_off_10ms() {
+        struct CountAcceptFailed(Arc<AtomicUsize>);
+        impl crate::diagnostics::Diagnostics for CountAcceptFailed {
+            fn report(&self, event: &crate::diagnostics::DiagnosticEvent<'_>) {
+                if matches!(
+                    event,
+                    crate::diagnostics::DiagnosticEvent::AcceptFailed { .. }
+                ) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        assert_eq!(ACCEPT_ERROR_BACKOFF, Duration::from_millis(10));
+        let count = Arc::new(AtomicUsize::new(0));
+        let sink = Arc::new(CountAcceptFailed(Arc::clone(&count)));
+        let limit = Arc::new(Semaphore::new(1));
+        let permit = Arc::clone(&limit).acquire_owned().await.unwrap();
+        assert_eq!(limit.available_permits(), 0);
+        // EMFILE 相当（24）。
+        let err = io::Error::from_raw_os_error(24);
+        let task = tokio::spawn(async move { on_accept_error(&err, permit, &*sink).await });
+        // 実行されると permit は戻り、通知は 1 回で、まだ待機中。
+        tokio::task::yield_now().await;
+        assert_eq!(limit.available_permits(), 1);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(!task.is_finished());
+        tokio::time::advance(Duration::from_millis(9)).await;
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished(), "10 ms 経つまで終わらない");
+        tokio::time::advance(Duration::from_millis(1)).await;
+        task.await.unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
 
     /// 応答テキストから `Date: <IMF-fixdate>\r\n` 行をちょうど `expected` 個取り除く。
     /// 各行の書式（29 バイト・末尾 ` GMT`）も検証する。時刻依存の完全一致比較用。

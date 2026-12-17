@@ -12,6 +12,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::net::{TcpListener, TcpStream};
@@ -35,6 +36,13 @@ pub(crate) mod multi;
 /// 「`shutdown_grace_period` + ε 以内に必ず戻る」契約（`docs/design/graceful-shutdown.md`）は破らない。
 /// 値は ε の一部として十分小さく取る（`docs/design/diagnostics-sink.md` 9 節）。
 const SHUTDOWN_NOTIFY_FLUSH_WAIT: Duration = Duration::from_millis(200);
+
+/// ワーカ停止の報告（fail-fast の入力）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkerFailure {
+    /// 停止したワーカの ID。
+    pub(crate) worker: usize,
+}
 
 /// ワーカ集合の境界。静的ディスパッチ専用（`dyn` にしない）。
 ///
@@ -73,6 +81,14 @@ pub(crate) trait WorkerSet: Send + 'static {
     fn force_close_generation(
         generation: &mut Self::Generation,
     ) -> impl Future<Output = ()> + Send + '_;
+
+    /// ワーカの停止を検知する。停止（`stop` 前の終了）を 1 度だけ `Ready` で返す。
+    /// 同時に、acceptor 側の周期処理（遅延の判定）を進める。ワーカ数 1 は常に `Pending`
+    /// （waker を登録せず、単相化で消える）。
+    fn poll_failure(&mut self, cx: &mut Context<'_>) -> Poll<WorkerFailure>;
+
+    /// これまでに記録された停止（`poll_failure` の消費済みを含む）。非ブロッキング。
+    fn failed_worker(&mut self) -> Option<usize>;
 
     /// 最終 shutdown の最後に呼ぶ。ワーカ数 1 では何もしない。
     /// 複数ワーカは有界時間（`WORKER_STOP_WAIT`）でスレッドの終了を待つ。
@@ -146,6 +162,14 @@ impl WorkerSet for SingleWorker {
         generation: &mut Self::Generation,
     ) -> impl Future<Output = ()> + Send + '_ {
         generation.shutdown()
+    }
+
+    fn poll_failure(&mut self, _cx: &mut Context<'_>) -> Poll<WorkerFailure> {
+        Poll::Pending
+    }
+
+    fn failed_worker(&mut self) -> Option<usize> {
+        None
     }
 
     async fn stop(&mut self) {}
@@ -261,6 +285,11 @@ impl<W: WorkerSet> Coordinator<W> {
         self.workers.reap();
     }
 
+    /// ワーカの停止を検知する（`WorkerSet::poll_failure`）。
+    pub(crate) fn poll_worker_failure(&mut self, cx: &mut Context<'_>) -> Poll<WorkerFailure> {
+        self.workers.poll_failure(cx)
+    }
+
     /// 現行世代の接続としてワーカへ渡す。
     pub(crate) fn dispatch(
         &mut self,
@@ -300,7 +329,9 @@ impl<W: WorkerSet> Coordinator<W> {
     }
 
     /// 最終 graceful shutdown。`listener` は発火の後・permit 回収の前に drop する。
-    pub(crate) async fn shutdown(mut self, listener: TcpListener) {
+    ///
+    /// 戻り値は、`stop` の前に記録されていたワーカ停止（手順の途中で起きた停止を含む）。
+    pub(crate) async fn shutdown(mut self, listener: TcpListener) -> Option<usize> {
         // accept 停止: 以降の keep-alive 判定を早期クローズ側へ倒す。
         self.shutdown_flag.store(true, Ordering::Relaxed);
         // 現行世代のキャンセル発火（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
@@ -328,7 +359,9 @@ impl<W: WorkerSet> Coordinator<W> {
                 self.notify_shutdown_grace_exceeded().await;
             }
         }
+        let failed = self.workers.failed_worker();
         self.workers.stop().await;
+        failed
     }
 
     async fn notify_shutdown_grace_exceeded(&self) {
