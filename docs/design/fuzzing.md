@@ -253,19 +253,25 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 | `connection_diff_independent` | hyper（接続レベル。`half_close(true)`・keep-alive 有効）と httparse（先頭ヘッド）との受理・拒否の比較 |
 
 種は両 target の `corpus/` に同じ内容: `cl_te_conflict`・`obs_fold`・`bare_lf`・`expect_100_continue`・
-`handler_ignores_body`・`http10_keep_alive`（必須 6 種）と補助 4 種。本実装はハンドラ呼び出し前にボディを
+`handler_ignores_body`・`http10_keep_alive`（必須 6 種）と補助の種（回帰用の `allowed_row_plus_plain_request` を含む。許可行に当たる要求と無関係な通常の要求を並べた無害な入力で、無関係な要求の差が免除されないことの unit test が使う）。本実装はハンドラ呼び出し前にボディを
 読み切るため、「ボディを読まないハンドラ」はハンドラがボディを使わない場合・上限超過・gate 拒否でも、
 ボディ内のバイトが次の要求として解釈されずフレーミングが新旧で一致することと読み替える。
 
 ### 独立した実装との意図した差（許可リスト）
 
-入力に該当する特徴があるときだけ差を許す。どの行にも当たらない差は panic（fail-closed）。
-特徴は入力全体の部分文字列ではなく、要求行・ヘッダ行の該当位置（行頭のヘッダ名・要求行末尾の版・行頭の空白など）から取る。ただし許可行に当たる入力では、同じ入力内の他の要求の差を見逃しうる（制限事項）。
+許可行に当たる要求の、許可された種類の差だけを許す。どの行にも当たらない差は panic（fail-closed）。
+判定は `crates/core/src/conn_diff_allow.rs`（`cfg(any(test, fuzzing))`。unit test で fail-closed を確かめる）。
 
-制限事項（許可リストは入力単位で、要求ごと・差分の種類ごとには絞らない。絞る変更は別イシュー）:
+- 特徴（D1〜D10・D13）は要求ごとに、要求行・ヘッダ行の位置（行頭のヘッダ名・要求行末尾の版・行頭の空白など）から取る。本文は見ない。要求の前の空行の区画は次の要求に付ける（D13 は先頭の要求だけ）。
+- hyper との比較は、要求列を先頭から比べて最初に食い違う位置 k と種類で判定する。種類は `Content`（同じ位置で内容が違う）・`Reject`（片方が接頭辞で止まった）・`ErrOnly`（要求列は同じでエラー有無だけが違う）。
+- 帰属先は要求 k。Transfer-Encoding・終端なしで境界が読めない要求のあとの差は、その要求に帰属させる。D5 だけは直前の要求にも帰属する（HTTP/1.0 で閉じるため次の要求が処理されない）。
+- 種類の許可: D1・D2・D4・D5・D6・D9・D13 は `Reject`・`ErrOnly`。D3・D7・D8・D10 は `Content` も許す。
+- `Content` を免除した後は以降を比較しない。ただし D7 だけは次の要求から比較を続ける。`Reject`・`ErrOnly` の免除後は、片方が止まっているので比較しない。
+- httparse との比較は先頭の要求の特徴だけで免除する。
+- D11・D14〜D16 は結果で判定し、要求列の差は同じ許可リストで要求ごとに判定する。D16 は空行の区画を全て除いた入力でも判定し、その結果が D11・D14 で説明できる場合も許す。
 
-- 許可行が 1 つでも当たると、同じ入力内の他の要求の差を見逃しうる。
-- httparse との比較は先頭のヘッドだけを見るが、`allowed` は入力全体から取る。後続の要求の特徴で `allowed` が空でなくなると、先頭ヘッドの比較まで免除される。
+制限事項:
+
 - D14 の補助条件 `lower_has_cl` は、ヘッド位置ではなく入力全体（本文を含む）から Content-Length の文字列を探す。
 - D6 のヘッダ行数・ヘッド部のバイト数は要求ごとに取り、実装の上限（`MAX_HEADER_COUNT` = 100 超、`MAX_HEADER_BYTES` = 16 KiB 以上）と同じ閾値にする。libFuzzer の既定 `-max_len`（4096）ではバイト数の上限に届かない。`-max_len` を上げると届く。
 
@@ -300,6 +306,8 @@ D7 の target 文字集合の緩さは不具合の可能性があり、別イシ
 - ローカル: `bash scripts/fuzz.sh --max-total-time 600 --target connection_diff_legacy --target connection_diff_independent`
 
 ### 陰性対照
+
+許可リストの絞り込み: `hyper_observe` の結果の最後の要求の body を書き換える変異を一時的に入れると、`allowed_row_plus_plain_request` 単独の実行が `unexpected difference vs hyper at request 1 (Content)` で panic する（変異は戻し済み）。入力全体で免除する旧方式では、同じ入力に許可行（D4）があるため免除される。
 
 新経路の keep-alive 判定（`requests_served < max_requests` を `<=` に変更）を一時的に入れると、
 `conn_diff` の unit test（全フラグ組み合わせ）が不一致を検出することを確認した（変更は戻し済み）。

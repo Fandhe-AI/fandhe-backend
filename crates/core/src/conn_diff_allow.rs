@@ -1,0 +1,497 @@
+//! 差分 fuzz（`connection_diff_independent`）の許可リストの判定。
+//!
+//! - 特徴は要求ごとに取り、差の位置・種類（[`Kind`]）が許可行の帰属先と種類に合うときだけ免除する
+//! - 判定は入力のバイト列と両実装の観測だけに依る純関数。hyper・httparse の実行は呼び出し側
+//!
+//! `cfg(any(test, fuzzing))` のみ。一覧と根拠は `docs/design/fuzzing.md` を参照。
+
+#![cfg_attr(not(fuzzing), allow(dead_code))]
+
+use fandhe_backend_http::request::{MAX_HEADER_BYTES, MAX_HEADER_COUNT};
+
+/// 1 つの要求のヘッド（要求行とヘッダ行）。
+#[derive(Debug, Default, Clone)]
+pub struct ReqHead {
+    /// 小文字化したヘッド行。先頭が要求行。
+    lines: Vec<Vec<u8>>,
+    /// この要求の前の空行の区画と、ヘッド部のバイト列（D1 の判定用）。
+    head_bytes: Vec<u8>,
+    /// ヘッド部だけのバイト数（空行の区画は含めない。D6）。
+    head_len: usize,
+    /// 最初の要求行より前に空行があったか（D13。要求 0 のみ）。
+    leading_blank: bool,
+}
+
+/// 入力から取り出した要求ごとのヘッド。
+#[derive(Debug, Default, Clone)]
+pub struct Heads {
+    reqs: Vec<ReqHead>,
+    /// Transfer-Encoding・終端なしで本文の境界が読めず、走査を打ち切ったヘッドの添字。
+    framing_unknown_after: Option<usize>,
+    /// 要求の後ろにある、空行だけの区画の範囲（入力上のバイト位置）。
+    blank_spans: Vec<(usize, usize)>,
+}
+
+/// 差分の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// 同じ位置で両方が要求を渡したが、内容（method・target・body）が違う。
+    Content,
+    /// 片方の要求列が他方の真の接頭辞（短い側が拒否または切断）。
+    Reject,
+    /// 要求列は一致し、エラーで閉じたかどうかだけが違う。
+    ErrOnly,
+}
+
+/// [`hyper_verdict`] の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// 許可行に当たる要求・種類の差だけ（または差なし）。
+    Exempt,
+    /// 免除されない差。`at` は差の起きた要求の位置。
+    NotExempt { at: usize, kind: Kind },
+}
+
+/// 各要求のヘッドだけを取り出す。本文は Content-Length 分だけ読み飛ばす。
+///
+/// Transfer-Encoding があるヘッド、または終端のないヘッドで打ち切り `framing_unknown_after` を立てる。
+#[must_use]
+pub fn heads(input: &[u8]) -> Heads {
+    let mut h = Heads::default();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut leading_blank = false;
+    let mut pos = 0;
+    while pos < input.len() {
+        let mut req = ReqHead::default();
+        let mut section: Vec<u8> = Vec::new();
+        let mut closed = false;
+        let section_start = pos;
+        while pos < input.len() {
+            let end = input[pos..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(input.len(), |i| pos + i);
+            let raw = &input[pos..end];
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            let next = (end + 1).min(input.len());
+            section.extend_from_slice(&input[pos..next]);
+            pos = next;
+            if line.is_empty() {
+                if req.lines.is_empty() && h.reqs.is_empty() {
+                    leading_blank = true;
+                }
+                closed = true;
+                break;
+            }
+            req.lines.push(line.to_ascii_lowercase());
+        }
+        if req.lines.is_empty() {
+            if !h.reqs.is_empty() {
+                h.blank_spans.push((section_start, pos));
+            }
+            pending.extend_from_slice(&section);
+            continue;
+        }
+        req.head_len = section.len();
+        req.head_bytes = std::mem::take(&mut pending);
+        req.head_bytes.extend_from_slice(&section);
+        req.leading_blank = h.reqs.is_empty() && leading_blank;
+        let mut cl: Option<usize> = None;
+        let mut te = false;
+        for l in &req.lines[1..] {
+            if let Some(v) = l.strip_prefix(b"content-length:") {
+                cl = std::str::from_utf8(v)
+                    .ok()
+                    .and_then(|v| v.trim().parse().ok());
+            } else if l
+                .strip_prefix(b"transfer-encoding")
+                .is_some_and(|rest| matches!(rest.first(), Some(b':' | b' ' | b'\t')))
+            {
+                te = true;
+            }
+        }
+        h.reqs.push(req);
+        if !closed || te {
+            h.framing_unknown_after = Some(h.reqs.len() - 1);
+            break;
+        }
+        pos = pos.saturating_add(cl.unwrap_or(0));
+    }
+    if !pending.is_empty() {
+        h.reqs.push(ReqHead {
+            leading_blank: h.reqs.is_empty() && leading_blank,
+            head_bytes: pending,
+            ..ReqHead::default()
+        });
+    }
+    h
+}
+
+impl Heads {
+    /// 要求の後ろにある空行だけの区画を全て取り除いた入力（D16 の再実行用）。
+    #[must_use]
+    pub fn without_blank_sections(&self, input: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(input.len());
+        let mut at = 0;
+        for &(a, b) in &self.blank_spans {
+            out.extend_from_slice(&input[at..a]);
+            at = b;
+        }
+        out.extend_from_slice(&input[at..]);
+        out
+    }
+}
+
+/// 1 つの要求が当たる許可行 ID（D1〜D10・D13）。本文の行は見ない。
+#[must_use]
+pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
+    let lines = &r.lines;
+    let is_req = |i: usize| i == 0;
+    let header_named = |name: &[u8]| -> Vec<usize> {
+        (1..lines.len())
+            .filter(|&i| {
+                lines[i].starts_with(name)
+                    && matches!(lines[i].get(name.len()), Some(b':' | b' ' | b'\t'))
+            })
+            .collect()
+    };
+    let mut ids = Vec::new();
+    // D1: bare LF
+    if r.head_bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\n' && (i == 0 || r.head_bytes[i - 1] != b'\r'))
+    {
+        ids.push("D1");
+    }
+    // D2: obs-fold
+    if lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| !is_req(i) && matches!(l.first(), Some(b' ' | b'\t')))
+    {
+        ids.push("D2");
+    }
+    let cl = header_named(b"content-length");
+    let te = header_named(b"transfer-encoding");
+    // D3: Content-Length と Transfer-Encoding の併存
+    if !cl.is_empty() && !te.is_empty() {
+        ids.push("D3");
+    }
+    // D4: Expect
+    if !header_named(b"expect").is_empty() {
+        ids.push("D4");
+    }
+    // D5: 版が HTTP/1.0
+    if lines.iter().any(|l| l.ends_with(b" http/1.0")) {
+        ids.push("D5");
+    }
+    // D6: 上限。閾値は実装の上限（MAX_HEADER_COUNT 超、MAX_HEADER_BYTES 以上）に合わせる。
+    let cl_over_limit = cl.iter().any(|&i| {
+        lines[i]
+            .get(15..)
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .is_some_and(|n| n > 1024 * 1024)
+    });
+    if lines.len().saturating_sub(1) > MAX_HEADER_COUNT
+        || r.head_len >= MAX_HEADER_BYTES
+        || cl_over_limit
+    {
+        ids.push("D6");
+    }
+    // D7: 文字集合と origin-form 以外の target
+    let odd_byte = r.head_bytes.iter().any(|&b| {
+        b >= 0x80
+            || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')
+            || b == 0x7f
+            || b"<>\"{}|\\^`#".contains(&b)
+    });
+    let odd_target = lines.first().is_some_and(|line| {
+        line.windows(5).any(|w| w == b"http/")
+            && line
+                .split(|&b| b == b' ')
+                .nth(1)
+                .is_some_and(|t| !t.starts_with(b"/"))
+    });
+    if odd_byte || odd_target {
+        ids.push("D7");
+    }
+    // D8: Transfer-Encoding の chunked
+    if te
+        .iter()
+        .any(|&i| lines[i].windows(7).any(|w| w == b"chunked"))
+    {
+        ids.push("D8");
+    }
+    // D9: ヘッダ名と `:` の間の空白
+    if lines.iter().enumerate().any(|(i, l)| {
+        !is_req(i)
+            && l.iter().position(|&b| b == b':').is_some_and(|p| {
+                p > 0 && matches!(l[p - 1], b' ' | b'\t') && !matches!(l[0], b' ' | b'\t')
+            })
+    }) {
+        ids.push("D9");
+    }
+    // D10: Content-Length の重複
+    if cl.len() >= 2 {
+        ids.push("D10");
+    }
+    // D13: 最初の要求行の前の空行
+    if r.leading_blank {
+        ids.push("D13");
+    }
+    ids
+}
+
+/// 先頭の要求（先頭の空行の区画を含む）が当たる ID。httparse との比較に使う。
+#[must_use]
+pub fn first_request_ids(h: &Heads) -> Vec<&'static str> {
+    h.reqs.first().map(request_ids).unwrap_or_default()
+}
+
+/// ID の免除規則: (許す種類, 直前の要求への帰属を許すか, Content 免除後に比較を続けるか)。
+fn rule(id: &str) -> (&'static [Kind], bool, bool) {
+    use Kind::{Content, ErrOnly, Reject};
+    match id {
+        "D3" | "D8" | "D10" => (&[Reject, ErrOnly, Content], false, false),
+        "D7" => (&[Reject, ErrOnly, Content], false, true),
+        "D5" => (&[Reject, ErrOnly], true, false),
+        _ => (&[Reject, ErrOnly], false, false),
+    }
+}
+
+/// hyper との比較で、差が許可行の要求・種類で説明できるかを判定する。
+///
+/// - 差の位置 k（最初に食い違う要求）の帰属先は要求 k。境界が読めず走査を打ち切った場合は
+///   その要求。D5 のみ直前の要求にも帰属する
+/// - 説明できる ID が無ければ [`Verdict::NotExempt`]（fail-closed）
+/// - D7 の Content だけは免除後に次の要求から比較を続ける。ほかの免除は以降を比較しない
+#[must_use]
+pub fn hyper_verdict(
+    h: &Heads,
+    ours: &[String],
+    ours_err: bool,
+    theirs: &[String],
+    theirs_err: bool,
+) -> Verdict {
+    let mut i = 0;
+    loop {
+        let common = ours.len().min(theirs.len());
+        let (k, kind) = match (i..common).find(|&k| ours[k] != theirs[k]) {
+            Some(k) => (k, Kind::Content),
+            None if ours.len() != theirs.len() => (common, Kind::Reject),
+            None if ours_err != theirs_err => (common, Kind::ErrOnly),
+            None => return Verdict::Exempt,
+        };
+        let target = match h.framing_unknown_after {
+            Some(j) if k >= h.reqs.len() => j,
+            _ => k,
+        };
+        let mut hit: Vec<&'static str> = h
+            .reqs
+            .get(target)
+            .map(request_ids)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| rule(id).0.contains(&kind))
+            .collect();
+        if kind != Kind::Content && target > 0 {
+            hit.extend(
+                request_ids(&h.reqs[target - 1])
+                    .into_iter()
+                    .filter(|id| rule(id).1),
+            );
+        }
+        if hit.is_empty() {
+            return Verdict::NotExempt { at: k, kind };
+        }
+        if kind == Kind::Content && hit.iter().all(|id| rule(id).2) {
+            i = k + 1;
+            continue;
+        }
+        return Verdict::Exempt;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conn_diff::{ConnCase, observe_new};
+
+    const A: &[u8] = b"GET /a HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\r\n";
+    const B: &[u8] = b"POST /b HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody";
+
+    fn ids_of(input: &[u8]) -> Vec<Vec<&'static str>> {
+        heads(input).reqs.iter().map(request_ids).collect()
+    }
+
+    fn seed() -> Vec<u8> {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../http/fuzz/corpus/connection_diff_independent/allowed_row_plus_plain_request");
+        std::fs::read(p).expect("seed")
+    }
+
+    /// 種から得た fandhe の要求列（`handle ...` を比較形式へ）。
+    fn ours_of(input: &[u8]) -> (Vec<String>, bool) {
+        let mut case = ConnCase::from_bytes(&seed());
+        case.chunks = vec![input.to_vec()];
+        let o = observe_new(&case);
+        let reqs = o
+            .events
+            .iter()
+            .filter_map(|e| e.strip_prefix("handle "))
+            .map(|rest| {
+                let mut it = rest.splitn(3, ' ');
+                let (m, t, tail) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next());
+                let body = tail.and_then(|x| x.split_once(' ')).map_or("", |(_, b)| b);
+                format!("{m} {t} {body}")
+            })
+            .collect();
+        let w = &o.written;
+        let needle = b"HTTP/1.1 ";
+        let err = w
+            .windows(needle.len() + 1)
+            .rposition(|x| x.starts_with(needle))
+            .is_some_and(|i| matches!(w[i + needle.len()], b'4' | b'5'));
+        (reqs, err)
+    }
+
+    #[test]
+    fn features_are_taken_per_request_and_not_from_body() {
+        let input = [A, B].concat();
+        assert_eq!(ids_of(&input), vec![vec!["D4"], vec![]]);
+        let body_mentions =
+            b"POST /a HTTP/1.1\r\nContent-Length: 30\r\n\r\nExpect: x\r\nHTTP/1.0 \r\n";
+        assert_eq!(ids_of(body_mentions), vec![Vec::<&str>::new()]);
+    }
+
+    #[test]
+    fn leading_blank_is_d13_on_first_only_and_gap_goes_to_next() {
+        let input = [b"\r\n".as_slice(), A, b"\n", B].concat();
+        let ids = ids_of(&input);
+        assert_eq!(ids[0], vec!["D4", "D13"]);
+        assert_eq!(ids[1], vec!["D1"]);
+    }
+
+    #[test]
+    fn blank_sections_after_requests_are_stripped() {
+        let input = [A, b"\r\n\r\n", B, b"\r\n"].concat();
+        let h = heads(&input);
+        assert_eq!(h.without_blank_sections(&input), [A, B].concat());
+        let lead = [b"\r\n".as_slice(), A].concat();
+        assert_eq!(heads(&lead).without_blank_sections(&lead), lead);
+    }
+
+    #[test]
+    fn transfer_encoding_marks_unknown_framing() {
+        let h = heads(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+        assert_eq!(h.framing_unknown_after, Some(0));
+        assert!(heads(A).framing_unknown_after.is_none());
+    }
+
+    #[test]
+    fn regression_seed_is_fail_closed_for_unrelated_difference() {
+        let input = [A, B].concat();
+        assert_eq!(&seed()[3..], input.as_slice());
+        let h = heads(&input);
+        let (ours, err) = ours_of(&input);
+        assert_eq!(ours.len(), 2, "fandhe は 2 件受理する: {ours:?}");
+        assert!(!err);
+        assert_eq!(hyper_verdict(&h, &ours, err, &ours, err), Verdict::Exempt);
+        // (a) 無関係な要求 B の本文だけが違う
+        let mut t = ours.clone();
+        t[1].push('0');
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &t, err),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Content
+            }
+        );
+        // (b) B を落とす
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &ours[..1], err),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Reject
+            }
+        );
+        // (c) エラー有無だけが違う
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &ours, !err),
+            Verdict::NotExempt {
+                at: 2,
+                kind: Kind::ErrOnly
+            }
+        );
+        // (d) 陽性対照: 許可行の要求 A を hyper が拒否する
+        assert_eq!(hyper_verdict(&h, &ours, err, &[], false), Verdict::Exempt);
+        // (e) 旧方式（入力全体の ID 集合）はこの入力で免除し、(a) を見逃した
+        assert!(!heads(&input).reqs.iter().all(|r| request_ids(r).is_empty()));
+    }
+
+    #[test]
+    fn order_swap_is_still_not_exempt() {
+        let input = [B, A].concat();
+        let h = heads(&input);
+        let ours = vec!["POST /b body=x".to_string(), "GET /a body=".to_string()];
+        let mut t = ours.clone();
+        t[0].push('y');
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &t, false),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Content
+            }
+        );
+    }
+
+    #[test]
+    fn d5_attributes_to_previous_request_only_for_stop_kinds() {
+        let input = b"GET /a HTTP/1.0\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let h = heads(input);
+        let ours = vec!["GET /a body=".to_string()];
+        let theirs = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &theirs, false),
+            Verdict::Exempt
+        );
+        let mut t2 = theirs.clone();
+        t2[0].push('x');
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &t2, false),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Content
+            }
+        );
+    }
+
+    #[test]
+    fn d7_content_resyncs_and_later_difference_is_detected() {
+        let input = b"GET /a\xff HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let h = heads(input);
+        let ours = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
+        let mut theirs = vec!["GET /a2 body=".to_string(), "GET /b body=".to_string()];
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &theirs, false),
+            Verdict::Exempt
+        );
+        theirs[1] = "GET /c body=".to_string();
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &theirs, false),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Content
+            }
+        );
+    }
+
+    #[test]
+    fn httparse_uses_first_request_only() {
+        let h = heads(&[B, A].concat());
+        assert!(first_request_ids(&h).is_empty());
+        assert_eq!(first_request_ids(&heads(&[A, B].concat())), vec!["D4"]);
+    }
+}
