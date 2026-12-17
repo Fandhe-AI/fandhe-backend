@@ -21,6 +21,7 @@ fn render(l: &ServerLimits) -> String {
         ("max_body_bytes", l.max_body_bytes.to_string()),
         ("read_timeout_ms", ms(l.read_timeout)),
         ("keep_alive", l.keep_alive.to_string()),
+        ("listen_backlog", l.listen_backlog.to_string()),
         ("shutdown_grace_period_ms", ms(l.shutdown_grace_period)),
         ("write_timeout_ms", ms(l.write_timeout)),
         (
@@ -101,6 +102,7 @@ fn each_setter_change_breaks_golden() {
             Server::new().read_timeout(Duration::from_secs(1)),
         ),
         ("keep_alive", Server::new().keep_alive(false)),
+        ("listen_backlog", Server::new().listen_backlog(1)),
         (
             "shutdown_grace_period",
             Server::new().shutdown_grace_period(Duration::from_secs(1)),
@@ -124,6 +126,7 @@ fn limits_reflect_setters() {
         .max_body_bytes(42)
         .read_timeout(Duration::from_millis(250))
         .keep_alive(false)
+        .listen_backlog(77)
         .shutdown_grace_period(Duration::from_secs(9))
         .limits();
     assert_eq!(l.max_connections, 0);
@@ -132,5 +135,6 @@ fn limits_reflect_setters() {
     assert_eq!(l.max_body_bytes, 42);
     assert_eq!(l.read_timeout, Duration::from_millis(250));
     assert!(!l.keep_alive);
+    assert_eq!(l.listen_backlog, 77);
     assert_eq!(l.shutdown_grace_period, Duration::from_secs(9));
 }

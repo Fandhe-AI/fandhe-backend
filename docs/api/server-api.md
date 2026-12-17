@@ -27,7 +27,7 @@
 |---------|---------------|------|
 | `Server::new` | `fn new() -> Server` | 拡張点・ハンドラを持たない空のサーバを作る |
 | `max_connections` | `fn (usize) -> Server` | 同時接続数上限（既定 10,000）。`0` は `bind` 側で `1` に切り上げ |
-| `listen_backlog` | `fn (u32) -> Server` | listen backlog（既定 128）。接続を毎回張り直す負荷で同時接続数が超えると SYN が捨てられ、尾部遅延が約 1 秒になる。`net.core.somaxconn` で頭打ち。`bind`・`RebindHandle::rebind` に効き、`PerCoreRebindHandle::rebind` は 1024 固定（イシュー #1260） |
+| `listen_backlog` | `fn (u32) -> Server` | listen backlog（既定 128、`net.core.somaxconn` で頭打ち）。接続を毎回張り直す負荷で同時接続数が超えると SYN が捨てられ、尾部遅延が約 1 秒になる。`bind`・`RebindHandle::rebind`・`PerCoreRebindHandle::rebind` のすべてに効く（イシュー #1260・#1277） |
 | `max_connection_lifetime` | `fn (Duration) -> Server` | 1 接続の総生存期間上限（既定 300 秒） |
 | `max_requests_per_connection` | `fn (usize) -> Server` | keep-alive 接続 1 本あたりのリクエスト数上限（既定 1,000）。`0` でも最低 1 件は処理 |
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |

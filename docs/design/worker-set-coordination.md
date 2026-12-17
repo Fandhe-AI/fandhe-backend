@@ -212,7 +212,7 @@ shutdown・世代キャンセル・`SessionDrain`・rebind は協調層が 1 か
 - **期限は 1 点**: `Coordinator::shutdown` は `grace_deadline` を 1 回だけ計算し、permit の全回収と `SessionDrain` の完了待ちで共有する。ワーカごと・処理ごとの `timeout(grace)` は作らない。`run_until` は grace + ε で戻る。
 - **`drain_generation` の修正**: `MultiWorker::drain_generation` は `WORKER_STOP_WAIT` で打ち切らない。期限は `spawn_generation_drain` の `within_grace`（世代ごとに 1 点）だけで評価する。打ち切ると未完了でも「完了」と見なされ、旧世代の強制クローズと `RebindDrainGraceExceeded` が走らない。
 - **`SessionDrain` の順序**: `WorkerSet::AWAIT_SESSION_DRAIN_BEFORE_STOP` が真（`MultiWorker`）なら、`SessionDrain::fire_tracked` の完了を共通の期限まで待ってから `stop` する（5.2）。ワーカ数 1 は偽で、現行どおり待たない。
-- **per-core の rebind**: `PerCoreRebindHandle::rebind` は acceptor のランタイムの reactor に listener を登録して bind し（`SO_REUSEADDR`・backlog 1024）、コマンドを送る。bind・登録の失敗は送る前に `Err` を返すので、旧 listener と in-flight は変わらない。差し替えは acceptor の 1 か所で起き、旧世代は全ワーカぶんまとめて切り離す。「一部のワーカだけ新アドレス」は構造上できない。
+- **per-core の rebind**: `PerCoreRebindHandle::rebind` は acceptor のランタイムの reactor に listener を登録して bind し（`SO_REUSEADDR`・backlog は `Server::listen_backlog`、既定 128）、コマンドを送る。bind・登録の失敗は送る前に `Err` を返すので、旧 listener と in-flight は変わらない。差し替えは acceptor の 1 か所で起き、旧世代は全ワーカぶんまとめて切り離す。「一部のワーカだけ新アドレス」は構造上できない。
 - **`Server::webrtc` と併用は拒否のまま**: 順序は実装したが、WebRTC のドライバがワーカの `LocalRuntime` で動く構成と、ランタイムをまたぐ close の完遂は未検証。単体試験は `#[cfg(test)]` の差し込み口で順序と有界性を確かめる。実セッションの通しの検証と拒否の解除は別イシュー候補。
 - **試験**: 協調層の順序は `workers.rs` の単体試験、`drain_generation` の回帰は `workers/multi.rs`、全体上限・強制クローズ・WS 世代キャンセル・rebind の成功と失敗・grace 超過は `crates/core/tests/per_core_propagation.rs`。
 
