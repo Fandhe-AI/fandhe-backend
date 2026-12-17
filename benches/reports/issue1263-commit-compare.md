@@ -1,7 +1,7 @@
 # #1263: large keep-alive の RPS 比の食い違い（0.943 と 0.987）の切り分け
 
-**手動専用**（CI には配線しない）。ハーネスは `benches/commit-compare.sh`、集計は `benches/lib/commit_compare.py`。
-このファイルは計測手順と読み方です。**結果欄（第 5 節）は計測前のため空**です。値は「この VM 組・この日・この commit」の観測値で、環境差で揺れます。断定には使いません。
+**手動専用**（CI には配線しない）。計測は 2026-12-17 に実施した（結果は第 5 節）。ハーネスは `benches/commit-compare.sh`、集計は `benches/lib/commit_compare.py`。
+このファイルは計測手順・読み方・結果です。値は「この VM 組・この日・この commit」の観測値で、環境差で揺れます。断定には使いません。
 
 ## 1. 問い
 
@@ -37,7 +37,7 @@ actix の絶対値はほぼ不変で、fandhe 側が +4〜5%。候補は次の 3
 | `fandhe-b` | commit B（既定 `0d05941f`）の `core-bench` |
 | `fandhe-bb` | `fandhe-b` の byte 同一のコピー（A/A 番兵。`cmp` と来歴の sha256 で同一を確かめる） |
 | `actix` | `actix-ref`（B の木） |
-| 追加（任意） | `--extra fandhe-c=<SHA>`。commit 分解用（例: `8a834063^` と `8a834063`。#1222 だけの差を測る） |
+| 追加（任意） | `--extra fandhe-c=<SHA>`。commit 分解用。**`/bench/large` を持つ commit に限る**（持たない commit は起動時の応答の同等性検査で失敗する。`8a834063^` は `/bench/large` が無く失敗した）。#1222 だけの差は `f7cf3c24`（#1224。A に #1222 を足した木で、A との差は #1222 とテストのみ）で測る |
 
 - 各 commit は VM 上の clone に `git worktree` で展開し、**その木の** `rust-toolchain.toml`・`bench-compare` プロファイル（`build-profile.sh` の検査つき）・`Cargo.lock`（`--locked`）でビルドする。`rustc -vV` と各 sha256 は `build-ref.json` に残る。
 - ハーネス本体（`baseline_2host.py`）は VM が clone した「このスクリプトを含む commit」（`BENCH_GIT_REF`）のものを使い、A・B の違いは実行ファイルだけにする。
@@ -108,7 +108,7 @@ bash benches/commit-compare.sh analyze \
 - **ビルドの使い回し**: `run.sh` に VM 間の配布はなく、`get`（VM → 手元）と `put`（手元 → VM のホーム）だけがある。そこで `pack` で `bin/` と `build-ref.json` を tar.gz にし、手元へ回収して次の組で `put` → `unpack` する。`unpack` は tar の種別・名前を検査し、**sha256 を来歴と照合**し、`fandhe-bb` を `fandhe-b` から作り直す。使い回せるのは同じ OS イメージ・CPU アーキテクチャの組（動的リンクの glibc 差で動かない場合は組ごとにビルドする。`--bins-tar` を付けなければ組ごとにビルドし、`build-ref.json` の sha256 を人手で突き合わせる）。
 - **並列**: 3 組は別の run-id・別の VM 組なので並列に回せる（組 2・3 は組 1 の `bins.tar.gz` ができてから）。費用・上限は `benches/infra/README.md` と月の予算に従う。
 - 1 回の `run` が出す生データは `<out-dir>/sessions/{client-1.out,server-1.log}`、`slices/{client-1,2.out,server-1,2.log}`（`--slices` のとき）、`build-ref.json`、`env-manifest-*.json`、`commit-compare.json`。
-- **追加の腕（任意）**: `--extra fandhe-c=<8a834063 の親>` と `--extra fandhe-d=<8a834063>` で #1222 だけの差を測れる。腕が 5〜6 本になるため `--sessions` を 2 x 腕数の倍数（30・36 など）にする。
+- **追加の腕（任意）**: `--extra fandhe-c=<f7cf3c24 の 40 桁>` で #1222 だけの差を測れる（上の注意を参照）。腕が 5 本になるため `--sessions` を 2 x 腕数の倍数（30 など）にする。
 - 後始末: instances・disks・addresses・resource-policies・routers が 0 件であることを確かめる（`benches/infra/README.md`）。
 
 ### 所要時間の再見積もり（実測前の見積もり。環境で揺れる）
@@ -123,16 +123,62 @@ bash benches/commit-compare.sh analyze \
 
 3 組を直列に回すと約 2.5〜3.5 時間、組 2・3 を並列にすれば約 1.5〜2 時間。`BENCH_GCP_MAX_RUN_DURATION=4h` に収まる。
 
-## 5. 結果（計測後に記入）
+## 5. 結果
+
+観測値で、環境差により揺れる。**この VM 組・この日・これらの commit の観測**であり、他の環境での値を保証しない。生ログは手元の保管場所に置き、リポジトリには入れていない。集計結果（JSON）は `benches/reports/issue1263-commit-compare.json`。
+
+### 5.1 結論
+
+1. **A/B の差は A/A 幅を超えた。** A（`dfbebca2`）/ B（`0d05941f`）の RPS 比は 3 組とも 0.958〜0.960（各組 30 セッションのうち、A が B を上回ったセッションは 0 件）。A/A 番兵 B'/B は 0.997〜1.001（組ごとの |中央値 - 1| の最大 0.0026、区間の半幅の最大 0.0056）。A/B の乖離（最小 0.040）は A/A 幅の約 15 倍。
+2. **主因はコードの差で、#1222（`parse_route` の UTF-8 検証の集約）で説明できた。** #1222 だけを A に足した木（`fandhe-c` = `f7cf3c24`）は B と区別できない（`fandhe-c`/B = 0.997〜1.002、A/A 幅内）。`core-bench` の `run_until` 化（C と B の差の全部）は寄与が見えない。CPU/req も同じ向き（A/B = 1.040〜1.045、A が B より 4% 多く CPU を使う）。
+3. **計測方法（スライス分離か交互か）は主因ではない。** #1091 方式（スライス分離・3 窓中央値、pair1 のみ）でも A/actix は 0.939 で、#1091 の 0.943 を再現した。交互のセッション方式でも A/actix は 0.939〜0.942。一方 B/actix は 0.979〜0.981（セッション）で #1237 の 0.987 の近傍。
+4. **VM 組の差は小さい。** 同じバイナリでの組間のばらつき（組別中央値の最大 - 最小）は A/actix 0.003、B/actix 0.002、A/B 0.002。actix の絶対値も 173〜176 千 RPS で、組間差は約 1.5%。3 組は同じ日（2026-12-17）に直列で測ったため、**確認できたのは同日内の VM 組間差だけで、日の差の寄与は評価していない**。
+
+したがって、食い違いの主因は **commit（#1222）** で、VM 組（同日内）・計測方法ではない。日の差は評価していないが、同じ日・同じ VM 組での A/B の差だけで 4% を説明できるため、日の差が主因である必要はない。ただし #1237 の 0.987 と今回の B/actix 0.979 の差（0.8 ポイント）は、このデータでは説明していない（#1237 は別の VM 組・別の日・24 セッション。今回の B/actix の組間幅 0.002 より大きい。特定できない）。
+
+### 5.2 セッション方式の RPS 比（large-ka、c=256、30 セッション/組、除外 0）
+
+| 比 | pair1 | pair2 | pair3 | 組間の最大 - 最小 |
+|---|---:|---:|---:|---:|
+| A / actix | 0.9394 | 0.9399 | 0.9420 | 0.0026 |
+| B / actix | 0.9787 | 0.9793 | 0.9808 | 0.0021 |
+| B' / actix（番兵） | 0.9764 | 0.9823 | 0.9835 | 0.0070 |
+| fandhe-c / actix | 0.9848 | 0.9816 | 0.9828 | 0.0033 |
+| **A / B** | **0.9603** | **0.9600** | **0.9579** | 0.0024 |
+| B' / B（A/A） | 0.9974 | 0.9975 | 1.0008 | 0.0035 |
+| fandhe-c / B | 1.0005 | 1.0018 | 0.9966 | 0.0052 |
+
+- 区間（95%、参考）は `issue1263-commit-compare.json`。たとえば A/B は pair1 で 0.954〜0.968、B'/B は 0.994〜1.004。
+- 絶対値（RPS の中央値）: actix 173〜176 千、B 170〜172 千、A 163〜165 千。
+- CPU/req 比（中央値）: A/B 1.040〜1.045、B/actix 1.021〜1.026。
+
+### 5.3 スライス方式（#1091 の再現、pair1 のみ。窓 3 つの中央値、腕ごと）
+
+A/actix 0.9390、B/actix 0.9816、B'/actix 0.9960、fandhe-c/actix 0.9975、A/B 0.9567、B'/B 1.0147。腕あたり窓 3 つで、同じバイナリの B'/B が 1.5% ずれる（番兵が示すこの方式のノイズ）。スライス間の時間差は #1091 より短い（セルを 1 つに絞ったため）ので、ドリフトの再現としては弱い。
+
+### 5.4 事前調査の確認
+
+- `actix-ref`: 依存閉包（`cargo tree -p actix-ref`、VM 上）に `alloc-ref`・`mimalloc`・`jemalloc`・`fandhe-backend-*`・`rustc-hash` は無い。A の木と B の木でビルドした actix-ref の sha256 は一致した（`19215bc30cda…`）。actix は同一バイナリとして扱える。
+- Linux 上の `build`・`pack`/`unpack`・`serve`・`drive-sessions`・`drive-slice` は動いた。組 2・3 は組 1 の `bins.tar.gz` を `put` → `unpack` し、sha256 を照合して使い回した。
+
+### 5.5 計測条件
 
 | 項目 | 値 |
 |---|---|
-| 実施日・VM 組 | （未計測） |
-| A・B の commit と sha256（`build-ref.json`） | （未計測） |
-| A/actix・B/actix・B'/actix（セッション中央値、組別） | （未計測） |
-| A/B（組別）・A/A 幅（B'/B） | （未計測） |
-| スライス方式の A/actix（pair1） | （未計測） |
-| 解釈（第 3 節の表に照らす） | （未計測） |
+| 実施日 | 2026-12-17（UTC）。VM 組 3 つ（直列。組ごとに作成・削除） |
+| 構成 | 2 台（サーバ c3-standard-8、負荷生成 c4-standard-16、同一サブネット、外部 IP なし）。サーバは CPU 1,2 固定 |
+| 負荷 | oha 1.15.0、large-ka、c=256、1 窓 10 秒（warmup 2 秒）、毎回サーバ再起動、腕の順序は回転・反転 |
+| 腕と commit | `fandhe-a` = `dfbebca2`、`fandhe-b` = `0d05941f`、`fandhe-bb` = `fandhe-b` の byte 同一コピー、`fandhe-c` = `f7cf3c24`、`actix` = `actix-ref`（B の木） |
+| 実行ファイルの sha256（先頭 12 桁） | a `0ff01dfa772a`、b と bb `faa2a903607e`、c `23d45d134df3`、actix `19215bc30cda`（3 組とも同一） |
+| ツールチェーン | rustc 1.100.1（`rust-toolchain.toml` の stable。A・B で同一） |
+| ハーネスの commit | `b82bdcd6`（#1274 のマージ） |
+| 除外 | 3 組とも 30 セッション中 0 件 |
+| 費用（概算） | VM 約 2.6 時間 x 24 vCPU x 0.08 USD = 約 5 USD（ディスク・NAT は別で小額）。初回は `fandhe-c` に `8a834063^` を指定して応答の同等性検査で失敗し、約 27 分の VM を無駄にした（第 3 節の注意に反映） |
+
+### 5.6 ADR-1 8.2 節への含意
+
+- ADR-1 8.2 節の「large keep-alive が未達（0.943）」は **#1222 より前の commit の値**だった。#1222 を含む現行の main（B）では c=256 同士の RPS 比が 0.979〜0.981 で、T = 2.5% の閾値 0.975 を超える。
+- CPU/req 比は B/actix = 1.021〜1.026 で、T = 2.5% の閾値 1.025 の前後。T = 4.0%（large-ka の実測 T、#1237）の下では充足する。ADR 側には大きい T を採る判断が入るため、この結果は ADR-1 の記述の更新（該当箇所へ追記した）にとどめ、閾値の選び方の判断は #1094 側に残す。
 
 ## 6. 既知の限界
 
@@ -140,3 +186,5 @@ bash benches/commit-compare.sh analyze \
 - `actix` は B の木から 1 本。A の木の actix-ref は参考の sha256 のみで、計測には使わない。
 - 手元（macOS）では `serve`・`drive`・`build` は動かない（Linux の `/proc`・`taskset` が要る）。手元で検査できるのは構文・引数・集計・`refs-check` まで。
 - スライス方式の再現は第 3 節のとおり弱い。
+- `fandhe-c` は A に #1222 だけを足した木（テストの差を含む）。#1222 の中のどの変更が効いたか（`parse_route` の UTF-8 検証の集約のどこか）は、この計測では分けていない。
+- #1237 の 0.987 と今回の B/actix（0.979〜0.981）の約 0.8 ポイントの差は説明していない（VM 組・日・セッション数の違いのいずれか、または特定できない）。
