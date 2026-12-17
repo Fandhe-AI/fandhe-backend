@@ -194,9 +194,8 @@ def validate_changepoint(d):
         raise Bad("reason が不正")
     if not (isinstance(d.get("cell"), str) and rj.CELL.match(d["cell"])):
         raise Bad("cell が不正")
-    for k in ("phase_base_entry",):
-        if d.get(k) is not None and not ENTRY.match(str(d[k])):
-            raise Bad("%s が不正" % k)
+    if d.get("phase_base_entry") is not None and not ENTRY.match(str(d["phase_base_entry"])):
+        raise Bad("phase_base_entry が不正")
     if d.get("base_sha") is not None and not rj.SHA.match(str(d["base_sha"])):
         raise Bad("base_sha が不正")
     pts = d.get("points")
@@ -284,7 +283,7 @@ def degrade(m, delta):
 def first_hit(series, start, p):
     """点が start+1 以上になった prefix から順に当て、最初の成立 (点数, 規則集合) を返す。無ければ None。"""
     for n in range(max(p["n_min"], start + 1), len(series) + 1):
-        rules, single = set(), False
+        rules = set()
         for m in JUDGED:
             xs, sg = [q[m][0] for q in series[:n]], [q[m][1] for q in series[:n]]
             rules |= {r for r, _, _ in scan(xs, sg, p)[0]}
@@ -312,7 +311,7 @@ def inject(series, kind, arg, start):
         for m in JUDGED:
             x, g = q[m]
             if kind == "step":
-                x += degrade(m, arg) if isinstance(arg, float) else 0.0
+                x += degrade(m, arg)
             elif kind == "ramp":
                 x += degrade(m, arg * (i - start + 1))
             else:  # 実測の比（CPU/req 比, RPS 比）
