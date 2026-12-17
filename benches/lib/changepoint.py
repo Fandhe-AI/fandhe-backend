@@ -104,7 +104,7 @@ def cell_values(d, cell):
         r = cl["metrics"][m]
         ratio, mde = r.get("ratio_vs_base"), r.get("mde")
         ok = (r.get("status") == "PASS" and isinstance(ratio, (int, float)) and isinstance(mde, (int, float))
-              and not isinstance(ratio, bool) and ratio > 0 and math.isfinite(ratio) and 0 <= mde < 10)
+              and not isinstance(ratio, bool) and not isinstance(mde, bool) and ratio > 0 and math.isfinite(ratio) and 0 <= mde < 10)
         if not ok:
             return None
         out[m] = (oriented(m, ratio), sigma_from_mde(mde, PARAMS["sigma_floor"]))
@@ -258,8 +258,17 @@ def load_source(path):
 
 def make_pool(sessions, rng, n):
     """A/A2 を run 内で復元抽出し、無変化の 1 run 分（x と σ）を n 個作る。"""
-    pool = []
+    ok = [s for s in sessions if rj.session_ok(s)]
+    for m in JUDGED:
+        for arm in ("A", "A2"):
+            k = len(rj.vals(ok, arm, "closed", 1, 256, m)[0])
+            if k < rj.MIN_SESSIONS:
+                raise Bad("評価に使える 1x256 の %s セッションが %d 件で、%d 件に満たない（%s）" % (arm, k, rj.MIN_SESSIONS, m))
+    pool, tries = [], 0
     while len(pool) < n:
+        tries += 1
+        if tries > n * 100:
+            raise Bad("A/A2 の復元抽出で無変化の点を作れない")
         rs = rj.resample(sessions, rng)
         pt = {}
         for m in JUDGED:
@@ -296,7 +305,8 @@ def single_run_hit(series, start):
     """比較用: 既存の 1 run 判定（累積予算 2.5% の点推定）が最初に超える点数。"""
     for n in range(start + 1, len(series) + 1):
         q = series[n - 1]
-        if any(math.expm1(q[m][0]) > rj.BUDGET_CUM for m in JUDGED):
+        if any((math.expm1(q[m][0]) if m == "server_cpu_us_per_req" else -math.expm1(-q[m][0])) > rj.BUDGET_CUM
+               for m in JUDGED):
             return n
     return None
 

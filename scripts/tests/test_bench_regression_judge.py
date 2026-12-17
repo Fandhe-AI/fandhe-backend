@@ -469,6 +469,29 @@ class Changepoint(unittest.TestCase):
         self.assertLessEqual(a["null"]["fp_rate"], 0.05)
         self.assertGreater(a["inject"]["step_t"]["rate"], 0.9)
 
+    def test_eval_blocks_when_aa_sessions_are_short(self):
+        src = mk(arms=("A", "A2", "B"), n=rj.MIN_SESSIONS - 1)
+        for s in src:
+            for q in s["points"]:
+                q["workers"] = 1
+        with self.assertRaises(cp.Bad):
+            cp.make_pool(src, random.Random(1), 5)
+
+    def test_single_run_budget_uses_rps_drop(self):
+        # RPS 比 0.9755 は下落 2.45% で予算内、0.97 は 3% で超過
+        def pt(r):
+            return {"server_cpu_us_per_req": (0.0, 0.01), "rps": (cp.oriented("rps", r), 0.01)}
+        self.assertIsNone(cp.single_run_hit([pt(0.9755)], 0))
+        self.assertEqual(cp.single_run_hit([pt(0.97)], 0), 1)
+
+    def test_cell_values_rejects_bool_mde(self):
+        def metric(mde):
+            return {"status": "PASS", "ratio_vs_base": 1.0, "mde": mde}
+        d = {"judged_cells": [{"workers": 1, "conns": 256, "metrics": {m: metric(0.01) for m in cp.JUDGED}}]}
+        self.assertIsNotNone(cp.cell_values(d, "1:256"))
+        d["judged_cells"][0]["metrics"][cp.JUDGED[0]] = metric(True)
+        self.assertIsNone(cp.cell_values(d, "1:256"))
+
 
 if __name__ == "__main__":
     unittest.main()
