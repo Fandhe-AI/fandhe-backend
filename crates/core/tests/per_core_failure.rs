@@ -120,6 +120,7 @@ fn roundtrip(s: &mut TcpStream, path: &str) -> String {
     }
     let head = String::from_utf8_lossy(&buf).to_ascii_lowercase();
     assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/plain"), "{head}");
     let len: usize = head
         .split("content-length: ")
         .nth(1)
@@ -129,7 +130,8 @@ fn roundtrip(s: &mut TcpStream, path: &str) -> String {
         .unwrap();
     let mut body = vec![0u8; len];
     s.read_exact(&mut body).unwrap();
-    String::from_utf8(body).unwrap()
+    let body = String::from_utf8(body).unwrap();
+    body
 }
 
 fn worker_id(thread_name: &str) -> usize {

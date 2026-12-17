@@ -821,6 +821,10 @@ mod tests {
                 ok(&r0) != ok(&r1),
                 "生き残り側だけが完走する: {r0:?} / {r1:?}"
             );
+            let done = if ok(&r0) { &r0 } else { &r1 };
+            let text = String::from_utf8_lossy(done).to_ascii_lowercase();
+            assert!(text.contains("content-length: 2\r\n"), "{text}");
+            assert!(text.ends_with("\r\n\r\nok"), "{text}");
 
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");

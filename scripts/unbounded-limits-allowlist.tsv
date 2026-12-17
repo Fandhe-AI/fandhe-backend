@@ -5,3 +5,4 @@ crates/core/src/server.rs	let permit_total = u32::try_from(permit_count).unwrap_
 crates/plugin-jwt/src/auth.rs	.unwrap_or(u64::MAX)	時計異常時の番兵。exp を常に期限切れ側へ倒すフェイルクローズ
 crates/plugin-jwt/src/notify.rs	if now_unix == u64::MAX {	時計異常の番兵との比較。通知状態を保存しない
 crates/plugin-jwt/src/notify.rs	if next == u64::MAX && self.interval_secs > 0	番兵値の張り付き検知。上限値の緩和ではない
+crates/core/src/per_core/stats.rs	u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)	経過 ns を u64 へ飽和変換する。上限値の緩和ではなく時間値の飽和で、値が大きいことが害にならない
