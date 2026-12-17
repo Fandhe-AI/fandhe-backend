@@ -30,6 +30,17 @@ echo tampered >"${CC_T}/s/bin/actix"
 tar -C "${CC_T}/s" -czf "${CC_T}/h/commit-compare-bins.tar.gz" build-ref.json bin/fandhe-a bin/fandhe-b bin/actix
 if ! HOME="${CC_T}/h" COMMIT_COMPARE_DIR="${CC_T}/w" bash "${ROOT}/benches/commit-compare.sh" unpack >/dev/null 2>&1; then echo "PASS: commit-compare.sh unpack が破損した成果物で失敗する"; else echo "FAIL: unpack が破損した成果物を成功扱いにする"; FAIL=1; fi
 rm -rf "${CC_T}"
+# 入力検証: 作業ディレクトリは絶対パス・.. なし、CC_ARMS は fandhe-b・actix を含み重複しない、再利用する worktree はクリーンであること
+if ! COMMIT_COMPARE_DIR=rel bash "${ROOT}/benches/commit-compare.sh" pack >/dev/null 2>&1 \
+    && ! COMMIT_COMPARE_DIR=/tmp/../x bash "${ROOT}/benches/commit-compare.sh" pack >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-b,fandhe-bb bash "${ROOT}/benches/commit-compare.sh" drive-slice fandhe-a >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-b,actix,actix bash "${ROOT}/benches/commit-compare.sh" drive-slice fandhe-a >/dev/null 2>&1; then echo "PASS: commit-compare.sh が不正な作業ディレクトリ・CC_ARMS を拒否"; else echo "FAIL: commit-compare.sh の作業ディレクトリ・CC_ARMS の検証"; FAIL=1; fi
+CC_G="$(mktemp -d)"
+git -C "${CC_G}" init -q && echo a >"${CC_G}/f" && git -C "${CC_G}" add f && git -C "${CC_G}" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m i
+WORK=/nonexistent
+eval "$(sed -n '/^worktree_clean()/,/^}/p' "${ROOT}/benches/commit-compare.sh")"
+if worktree_clean "${CC_G}" t 2>/dev/null && { echo b >>"${CC_G}/f"; ! worktree_clean "${CC_G}" t 2>/dev/null; } && { git -C "${CC_G}" checkout -q f; echo u >"${CC_G}/untracked"; ! worktree_clean "${CC_G}" t 2>/dev/null; }; then echo "PASS: worktree_clean が未コミット変更・未追跡ファイルを拒否"; else echo "FAIL: worktree_clean"; FAIL=1; fi
+rm -rf "${CC_G}"
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi

@@ -369,6 +369,8 @@ def write_ref(arms, meta, out):
     check_names([x.split("=", 2)[0] for x in arms])
     for spec in arms:
         name, commit, path = spec.split("=", 2)
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise j.InputFail("%s の commit が 40 桁の SHA でない" % name)
         p = Path(path)
         if not p.is_file():
             raise j.InputFail("実行ファイルが無い: %s" % name)

@@ -23,6 +23,8 @@ PY="${BENCH_DIR}/lib/commit_compare.py"
 BASELINE="${BENCH_DIR}/baseline-2host.sh"
 WORK="${COMMIT_COMPARE_DIR:-${HOME}/commit-compare}"
 TAR_NAME="commit-compare-bins.tar.gz"
+case "${WORK}" in /*) ;; *) echo "エラー: COMMIT_COMPARE_DIR は絶対パス" >&2; exit 2 ;; esac
+case "${WORK}" in *..* | */) echo "エラー: COMMIT_COMPARE_DIR に .. や末尾の / は使えない" >&2; exit 2 ;; esac
 SESSIONS="${CC_SESSIONS:-24}"
 CELL="large-ka"
 CONNS=256
@@ -45,6 +47,9 @@ arms_list() {
     fi
     [ "${#_arms[@]}" -ge 3 ] || die_usage "腕は 3 本以上（fandhe-b・actix と比べる腕）"
     for a in "${_arms[@]}"; do arm_ok "${a}" || die_usage "腕の名前が不正: ${a}"; done
+    case ",${_arms[*]// /,}," in *,fandhe-b,*) ;; *) die_usage "CC_ARMS に fandhe-b が無い" ;; esac
+    case ",${_arms[*]// /,}," in *,actix,*) ;; *) die_usage "CC_ARMS に actix が無い" ;; esac
+    [ "$(printf '%s\n' "${_arms[@]}" | sort -u | wc -l | tr -d ' ')" = "${#_arms[@]}" ] || die_usage "CC_ARMS に重複がある"
     printf '%s\n' "${_arms[*]}"
 }
 
@@ -62,6 +67,12 @@ resolve_commit() { # <rev> -> 40 桁。無ければ origin から取る
     printf '%s\n' "${full}"
 }
 
+worktree_clean() { # <dir> <名前>
+    local st
+    st="$(git -C "$1" status --porcelain --untracked-files=all)" || { echo "エラー: $2 の git status に失敗" >&2; return 1; }
+    [ -z "${st}" ] || { echo "エラー: worktree $2 に未コミット変更か未追跡ファイルがある。削除して作り直す（${WORK}/src/$2）" >&2; return 1; }
+}
+
 # worktree を作り、その木のビルド設定の検査・ビルドをする。標準出力はビルドした実行ファイルのパス。
 # コマンド置換の中では errexit が効かないため、各段で明示的に失敗を返す（成功したときだけパスを出す）。呼び出し側も `|| die` で受ける
 build_tree() { # <名前> <commit> <core|actix>
@@ -70,6 +81,8 @@ build_tree() { # <名前> <commit> <core|actix>
         git -C "${REPO_ROOT}" worktree add --detach "${dir}" "${commit}" >&2 || return 1
     fi
     [ "$(git -C "${dir}" rev-parse HEAD)" = "${commit}" ] || { echo "エラー: worktree ${name} が ${commit} でない" >&2; return 1; }
+    # 再利用する worktree に未コミット変更・未追跡ファイルがあると、その内容を commit の成果物として来歴に残してしまう。ビルド前後で拒否する
+    worktree_clean "${dir}" "${name}" || return 1
     (
         cd "${dir}" || exit 1
         # shellcheck disable=SC2030 # build-profile.sh は REPO_ROOT をその木に向ける前提。サブシェル内だけの変更で足りる
@@ -82,10 +95,12 @@ build_tree() { # <名前> <commit> <core|actix>
         if [ "${kind}" = core ]; then
             cargo build --profile "${BP_PROFILE_NAME}" --locked -p fandhe-backend-core --example core-bench >&2 || exit 1
             [ -x "${tdir}/${BP_PROFILE_NAME}/examples/core-bench" ] || exit 1
+            worktree_clean "${dir}" "${name}" || exit 1
             echo "${tdir}/${BP_PROFILE_NAME}/examples/core-bench"
         else
             cargo build --profile "${BP_PROFILE_NAME}" --locked --manifest-path benches/refs/Cargo.toml -p actix-ref >&2 || exit 1
             [ -x "${tdir}/${BP_PROFILE_NAME}/actix-ref" ] || exit 1
+            worktree_clean "${dir}" "${name}" || exit 1
             echo "${tdir}/${BP_PROFILE_NAME}/actix-ref"
         fi
     )
@@ -241,6 +256,9 @@ cmd_analyze() { python3 -I "${PY}" analyze "$@"; }
 
 # --- run: 作成済みの VM 組で回す ------------------------------------------------------------------
 
+# 回収したログが完了している（client・server の両方が空でなく、client が完了 META を持つ）
+slice_ok() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
+
 cmd_run() {
     local id="" out="" a="" b="" tarf="" slices=0 dry=0 n="${SESSIONS}" extras=()
     while [ $# -gt 0 ]; do
@@ -272,6 +290,7 @@ cmd_run() {
         case "${p}" in "") ;; *..*) die_usage "run: パスに .. を含められない" ;; /*) ;; *) die_usage "run: パスは絶対パス" ;; esac
     done
     [ -n "${out}" ] || die_usage "run: --out-dir が必要"
+    if [ -n "${tarf}" ] && [ -e "${tarf}" ] && { [ -L "${tarf}" ] || [ ! -f "${tarf}" ]; }; then die_usage "run: --bins-tar は通常ファイル（symlink 不可）"; fi
     # 腕の並び: 既定 4 本の fandhe-bb と actix の間に追加の腕を入れる（サーバの bins-compare の並びと一致させる）
     local arms="fandhe-a,fandhe-b,fandhe-bb" xn
     for x in ${extras[@]+"${extras[@]}"}; do xn="${x%%=*}"; arms="${arms},${xn}"; done
@@ -333,16 +352,18 @@ cmd_run() {
     cp "${base}/${id}/client.out" "${out}/sessions/client-1.out"
     cp "${base}/${id}/server.log" "${out}/sessions/server-1.log"
     cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
-    grep -q '"client_done"' "${out}/sessions/client-1.out" || die_usage "セッションのログが完了していない"
+    slice_ok "${out}/sessions/client-1.out" "${out}/sessions/server-1.log" || die_usage "セッションのログが完了していない"
     local pairspec="${out}/sessions" fa
     if [ "${slices}" = 1 ]; then
         fa="${arms%,actix}"
         BENCH_SERVER_CMD="bash benches/commit-compare.sh serve --max-seconds 3000" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" bash benches/commit-compare.sh drive-slice "${fa//,/ }"
         cp "${base}/${id}/client.out" "${out}/slices/client-1.out"
         cp "${base}/${id}/server.log" "${out}/slices/server-1.log"
+        slice_ok "${out}/slices/client-1.out" "${out}/slices/server-1.log" || die_usage "スライス 1 のログが完了していない"
         BENCH_SERVER_CMD="bash benches/commit-compare.sh serve --max-seconds 3000" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" bash benches/commit-compare.sh drive-slice "actix"
         cp "${base}/${id}/client.out" "${out}/slices/client-2.out"
         cp "${base}/${id}/server.log" "${out}/slices/server-2.log"
+        slice_ok "${out}/slices/client-2.out" "${out}/slices/server-2.log" || die_usage "スライス 2 のログが完了していない"
         pairspec="${out}/sessions,${out}/slices"
     fi
     cmd_analyze --pair "${pairspec}" --cell "${CELL}" --out "${out}/commit-compare.json"

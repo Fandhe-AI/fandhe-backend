@@ -163,6 +163,13 @@ class RefTests(unittest.TestCase):
             with self.assertRaises(j.InputFail):
                 cc.verify_ref(ref, bins.replace("actix=", "other=", 1))
 
+    def test_commit_must_be_full_sha(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "x"
+            p.write_bytes(b"x")
+            with self.assertRaises(j.InputFail):
+                cc.write_ref(["fandhe-b=abc123=%s" % p], [], str(Path(t) / "r.json"))
+
     def test_sentinel_must_be_identical_to_b(self):
         with tempfile.TemporaryDirectory() as t:
             paths = self.make(t, same_bb=False)
