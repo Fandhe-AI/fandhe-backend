@@ -42,3 +42,16 @@
 - 監査の対象は `benches/` の追跡ファイル。他のディレクトリは対象外
 - 結果 JSON スキーマ v1 の `run.id`（`<UTC 時刻>-<commit 先頭 12 桁>-<label>`）は検出対象にしない。公開の commit と時刻と手で付けたラベルだけからなり、GCP の VM 名・資源名には使われない（VM 名に使う `benches/infra` の run-id は `run-id` 区分で検出する）。既存の値のラベルは `baseline-1091`・`example`・`s3-*` のみで、環境の識別子を含まないことを確認した
 - 大きな生データの外部保管先は未確定（要人間判断。#1171）
+
+## 再監査（2026-12-17、`3171c271`）
+
+初回以後に追加・変更された `benches/` の 48 ファイル（`reports/data/regress-dedicated/`・`issue1237/`・`issue1238/`・`issue1130-eval/`、`lib/changepoint.py`、`spikes/skew-client/` ほか）を含めて再実施した。
+
+- `bash benches/publish-audit.sh --tracked`: ヒットなし。許可リストは初回から変更していない
+- 空の許可リスト（`PUBLISH_AUDIT_ALLOWLIST`、突き合わせのためだけに差し替え）での同じ走査: 13 件のヒットで、パス×区分は初回と同じ 10 組。新しい組はない
+- `--extra-pattern-file`（リポジトリ外の一時ファイル。監査後に削除）で git のメール・ユーザー名・ホスト名・gcloud のプロジェクト ID とアカウントを渡した: ヒットなし。請求アカウント ID・self-hosted runner の名前は今回は渡しておらず未実施
+- パス名: 監査はファイルの中身だけを走査する。`git ls-files benches` のパス名を `benches/infra` の run-id の形式と上記の環境固有の値で照合し、該当 0 件。新しい回帰検知の記録のディレクトリ名は `<UTC 日時>-<commit 先頭 12 桁>` で、run-id の形式ではない
+- 目視: `reports/data/regress-dedicated/` の `env-manifest.json`・`job-config.json`・`meta.json`（1 run 分を通読。ホスト種別・カーネル・CPU 型番・起動 ID のハッシュのみ）。他の 2 run、`issue1237/`・`issue1238/`・`issue1130-eval/` の通読は未実施で、スクリプト走査の結果だけを根拠とする
+- `PACKAGE_CONTENTS_ALLOW_DIRTY=1 bash scripts/package-contents-check.sh`: 公開 15 クレートへの `benches/` 混入なし
+- 結果 JSON の版: `reports/` の 111 件を集計し README の表を全件に合わせた。`fandhe-bench-result` 15 件は `validate-result.sh` で全件妥当
+- 限界は初回と同じ。GCP 実機での第三者による通しの再計測は未実施（受け入れ条件 1 は未充足）
