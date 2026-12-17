@@ -2,6 +2,7 @@
 # bench-alarm-issue.sh: 退行検知の警報を、人を呼ばない issue として起票する（層 3・4 の共通部品）。
 # - 使い方:
 #     --layer 3 --verdict FAIL|BLOCKED|INCONCLUSIVE|BUDGET --indicator <指標> --verdict-file <verdict.json> [--entry <履歴名>] [--apply]
+#     --layer 3 --verdict CHANGEPOINT --indicator <指標> --changepoint-file <changepoint.json> [--apply]   （履歴からの変化点。FAIL のみ）
 #     --layer 3|4 --verdict BLOCKED --indicator <指標> --reason <理由コード> [--apply]   （verdict.json が無いときの BLOCKED）
 #     --layer 3|4 --verdict BLOCKED --indicator <指標> --recover [--apply]                （BLOCKED の回復コメント）
 # - 本文は固定の文面と、検証した値（判定・理由コード・commit SHA・セル・指標名・数値・履歴名）だけから組み立てる。
@@ -24,16 +25,16 @@ die() {
     exit "$1"
 }
 
-layer="" verdict="" indicator="" vfile="" entry="" reason="" apply=0 recover=0
+layer="" verdict="" indicator="" vfile="" cfile="" entry="" reason="" apply=0 recover=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --apply) apply=1; shift ;;
         --recover) recover=1; shift ;;
-        --layer | --verdict | --indicator | --verdict-file | --entry | --reason)
+        --layer | --verdict | --indicator | --verdict-file | --changepoint-file | --entry | --reason)
             [ "$#" -ge 2 ] || die 2 "$1 には値が必要"
             case "$1" in
                 --layer) layer="$2" ;; --verdict) verdict="$2" ;; --indicator) indicator="$2" ;;
-                --verdict-file) vfile="$2" ;; --entry) entry="$2" ;; --reason) reason="$2" ;;
+                --verdict-file) vfile="$2" ;; --changepoint-file) cfile="$2" ;; --entry) entry="$2" ;; --reason) reason="$2" ;;
             esac
             shift 2
             ;;
@@ -41,17 +42,52 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 [[ "${layer}" =~ ^[34]$ ]] || die 2 "--layer は 3 か 4（層 2 は bench-schedule.yml の idempotent-issue が起票する）"
-case "${verdict}" in FAIL | BLOCKED | INCONCLUSIVE | BUDGET) ;; *) die 2 "--verdict は FAIL|BLOCKED|INCONCLUSIVE|BUDGET" ;; esac
+case "${verdict}" in FAIL | BLOCKED | INCONCLUSIVE | BUDGET | CHANGEPOINT) ;; *) die 2 "--verdict は FAIL|BLOCKED|INCONCLUSIVE|BUDGET|CHANGEPOINT" ;; esac
 ok_ind=0
 for i in "${INDICATORS[@]}"; do [ "${indicator}" != "${i}" ] || ok_ind=1; done
 [ "${ok_ind}" = 1 ] || die 2 "--indicator は既知の指標名に限る（$(printf '"%s" ' "${INDICATORS[@]}")）"
 [ -z "${entry}" ] || [[ "${entry}" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}(-[0-9]+)?$ ]] || die 2 "--entry は履歴エントリ名の形式に限る"
-modes=$(( recover + (${#vfile} > 0 ? 1 : 0) + (${#reason} > 0 ? 1 : 0) ))
-[ "${modes}" = 1 ] || die 2 "--verdict-file・--reason・--recover のどれか 1 つを指定する"
+modes=$(( recover + (${#vfile} > 0 ? 1 : 0) + (${#reason} > 0 ? 1 : 0) + (${#cfile} > 0 ? 1 : 0) ))
+[ "${modes}" = 1 ] || die 2 "--verdict-file・--changepoint-file・--reason・--recover のどれか 1 つを指定する"
+if [ "${verdict}" = CHANGEPOINT ]; then
+    [ -n "${cfile}" ] || die 2 "CHANGEPOINT には --changepoint-file が要る"
+else
+    [ -z "${cfile}" ] || die 2 "--changepoint-file は CHANGEPOINT のみ"
+fi
 
 if [ "${recover}" = 1 ]; then
     [ "${verdict}" = BLOCKED ] || die 2 "--recover は BLOCKED のみ"
     body="層${layer} の計測が回復し、判定を出せました。この issue は人が確認して閉じてください（自動では閉じません）。"
+elif [ -n "${cfile}" ]; then
+    [ "${layer}" = 3 ] || die 2 "CHANGEPOINT は層 3 のみ"
+    [ -f "${cfile}" ] && [ ! -L "${cfile}" ] || die 2 "--changepoint-file が通常ファイルでない"
+    [ "$(wc -c <"${cfile}")" -le 1048576 ] || die 2 "--changepoint-file が大きすぎる"
+    # 型・形・列挙を検証した値だけを取り出す。FAIL（変化点あり）以外・形の違うものは全体を拒否する
+    body="$(jq -r '
+      def sha: if type == "string" and test("^[0-9a-f]{40}$") then .[0:12] else error("commit") end;
+      def num: if type == "number" then (. * 10000 | round / 10000 | tostring) else error("数値") end;
+      def ent: if type == "string" and test("^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}(-[0-9]+)?$") then . else error("entry") end;
+      def enum($xs): . as $x | if type == "string" and ($xs | index($x)) != null then . else error("列挙") end;
+      if .schema != "fandhe-bench-changepoint" or .version != 1 or .layer != 3 then error("schema") else . end
+      | if .verdict != "FAIL" or .exit_code != 1 then error("FAIL でない") else . end
+      | if (.detections | type) != "array" or (.detections | length) == 0 or (.points | type) != "array" then error("形") else . end
+      | "層 3（専有機）の履歴から、変化点を検知しました（判定の合否とは別の信号です）。",
+        "",
+        "- Phase 基準: `\(.base_sha | sha)`（履歴 `\(.phase_base_entry | ent)`）",
+        "- 系列の点数: \(.points | length)（同じ run 内の比だけで作る。run をまたいだ絶対値は比べない）",
+        "- 自動では止めません。人が履歴を確認して判断してください。規則 S（中央値の段差）・C（CUSUM）の意味は docs/design/bench-changepoint-detection.md を参照",
+        "",
+        "| 指標 | 規則 | 検知した run | 統計量 | しきい値 |",
+        "|---|---|---|---|---|",
+        ( .detections[]
+          | "| \(.metric | enum(["server_cpu_us_per_req", "rps"])) | \(.rule | enum(["S", "C"])) | `\(.at_entry | ent)` | \(.stat | num) | \(.threshold | num) |" ),
+        "",
+        "| run | cur | CPU/req（悪化を正にした対数比） | RPS（同） |",
+        "|---|---|---|---|",
+        ( .points[]
+          | "| `\(.entry | ent)` | `\(.cur | sha)` | \(.x.server_cpu_us_per_req | num) | \(.x.rps | num) |" )
+    ' "${cfile}" 2>/dev/null)" || die 2 "--changepoint-file の値が検証を通らない（形・型・判定の不一致）"
+    body="${body}"$'\n\n'"履歴: \`benches/reports/data/regress-dedicated/\`"
 elif [ -n "${reason}" ]; then
     [ "${verdict}" = BLOCKED ] || die 2 "--reason は BLOCKED のみ"
     [[ " ${REASONS} " == *" ${reason} "* ]] || die 2 "--reason は BLOCKED の理由コード（${REASONS}）"

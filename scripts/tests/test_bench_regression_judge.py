@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "benches" / "lib"
 sys.path.insert(0, str(LIB))
 import regression_judge as rj  # noqa: E402
+import changepoint as cp  # noqa: E402
 
 SHA = {"base": "a" * 40, "cur": "b" * 40, "prev": None}
 BOOT, FPR = 300, 100
@@ -298,6 +299,171 @@ class Cli(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py")] + args, capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, (args, r.stderr))
             self.assertNotIn("Traceback", r.stderr)
+
+
+def sha(c):
+    return c * 40
+
+
+def entry(i, cur, verdict="PASS", reason="none", base=None, phase=False, cpu=1.0, rps=1.0, mde=0.012,
+          cell_status="PASS", points="1x256"):
+    """合成した履歴エントリ（verdict.json と job-config.json の中身）。名前は i 番目の日付順。"""
+    m = lambda r: {"status": cell_status, "ratio_vs_base": r, "mde": mde, "t": 0.04, "ratio_vs_ref": r}  # noqa: E731
+    cells = [{"workers": 1, "conns": 256, "metrics": {"server_cpu_us_per_req": m(cpu), "rps": m(rps)}}] if verdict in ("PASS", "FAIL") else []
+    v = {"schema": "fandhe-bench-verdict", "version": 1, "layer": 3, "verdict": verdict, "reason": reason,
+         "exit_code": rj.EXIT[verdict], "commits": {"base": base, "cur": cur, "prev": None}, "arms": ["A", "A2", "B"],
+         "judged_cells": cells, "not_judged": [], "not_measured": [], "budget": {}, "params": {}}
+    if phase:
+        v["phase_base"] = True
+    return "2026121%d-000000-%s" % (i, cur[:12]), v, {"points": points}
+
+
+def write_hist(root, entries):
+    for name, v, job in entries:
+        d = os.path.join(root, name)
+        os.makedirs(d)
+        with open(os.path.join(d, "verdict.json"), "w") as f:
+            json.dump(v, f)
+        if job is not None:
+            with open(os.path.join(d, "job-config.json"), "w") as f:
+                json.dump(job, f)
+
+
+def series(levels, **kw):
+    """Phase 基準（cur=a）の後ろに、cpu 比 levels の PASS を並べた履歴。RPS は悪化を鏡写しにする。"""
+    es = [entry(0, sha("a"), phase=True, base=sha("0"))]
+    for i, lv in enumerate(levels, 1):
+        es.append(entry(i, "%x" % i * 40 if i < 10 else "f" * 40, base=sha("a"), cpu=lv, rps=1 / lv, **kw))
+    return es
+
+
+def detect_in(entries, allowed=None, cell="1:256"):
+    with tempfile.TemporaryDirectory() as t:
+        write_hist(t, entries)
+        v = cp.detect(t, cell, allowed)
+        cp.validate_changepoint(v)
+        return v
+
+
+class Changepoint(unittest.TestCase):
+    NOISE = [1.001, 0.998, 1.002, 0.999, 1.001, 0.999, 1.002, 0.998]
+
+    def test_real_history_is_blocked_not_pass(self):
+        v = cp.detect(str(ROOT / "benches" / "reports" / "data" / "regress-dedicated"), "1:256", None)
+        self.assertEqual((v["verdict"], v["reason"], v["exit_code"]), ("BLOCKED", "insufficient_history", 2))
+
+    def test_empty_or_no_phase_is_blocked(self):
+        self.assertEqual(detect_in([])["reason"], "insufficient_history")
+        es = [entry(i, "%x" % i * 40, base=sha("a")) for i in range(1, 7)]
+        self.assertEqual(detect_in(es)["verdict"], "BLOCKED")
+
+    def test_latest_blocked_keeps_its_reason(self):
+        es = series(self.NOISE[:6]) + [entry(8, sha("e"), verdict="BLOCKED", reason="unavailable", base=sha("a"))]
+        v = detect_in(es)
+        self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "unavailable"))
+
+    def test_too_few_points_is_blocked(self):
+        self.assertEqual(detect_in(series(self.NOISE[:3]))["reason"], "insufficient_history")
+
+    def test_aa_like_series_passes(self):
+        v = detect_in(series(self.NOISE))
+        self.assertEqual((v["verdict"], v["exit_code"], v["detections"]), ("PASS", 0, []))
+        self.assertEqual(len(v["points"]), 8)
+
+    def test_step_is_caught_by_rule_s(self):
+        v = detect_in(series([1.0, 1.001, 0.999, 1.08, 1.08, 1.08]))
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertIn("S", {d["rule"] for d in v["detections"]})
+
+    def test_slow_ramp_below_t_is_caught_by_rule_c(self):
+        # 1 run あたり +0.5%。累積は 2.5% を超えない範囲（6 点で +3%）でも、各 run は T（4%）未満
+        levels = [1 + 0.005 * i for i in range(1, 7)]
+        v = detect_in(series(levels))
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertIn("C", {d["rule"] for d in v["detections"]})
+        self.assertTrue(all(lv - 1 < 0.04 for lv in levels))
+
+    def test_improvement_is_recorded_not_failed(self):
+        v = detect_in(series([1.0, 1.0, 1.001, 0.92, 0.92, 0.92]))
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertTrue(v["improvements"])
+
+    def test_exclusions_are_recorded(self):
+        es = series(self.NOISE[:5])
+        es += [entry(6, sha("c"), verdict="FAIL", base=sha("a")),
+               entry(7, sha("d"), base=sha("9")),
+               entry(8, sha("e"), base=sha("a"), points="2x256"),
+               entry(9, sha("b"), base=sha("a"), mde=None),
+               entry(9, sha("c"), verdict="INCONCLUSIVE", reason="identical_binary", base=sha("a"))]
+        v = detect_in(es)
+        reasons = {e["reason"] for e in v["excluded"]}
+        self.assertTrue({"fail", "other_base", "points_mismatch", "cell_invalid", "inconclusive"} <= reasons, reasons)
+        self.assertEqual(len(v["points"]), 5)
+
+    def test_off_main_is_excluded(self):
+        es = series(self.NOISE[:5])
+        allowed = {sha("a")} | {e[1]["commits"]["cur"] for e in es[1:4]}
+        v = detect_in(es, allowed=allowed)
+        self.assertEqual(sum(1 for e in v["excluded"] if e["reason"] == "off_main"), 2)
+        self.assertEqual(v["reason"], "insufficient_history")
+
+    def test_corrupt_history_is_not_swallowed(self):
+        with tempfile.TemporaryDirectory() as t:
+            write_hist(t, series(self.NOISE[:5]))
+            d = os.path.join(t, "20261299-000000-" + "c" * 12)
+            os.makedirs(d)
+            with open(os.path.join(d, "verdict.json"), "w") as f:
+                f.write("{}")
+            with self.assertRaises(rj.Bad):
+                cp.detect(t, "1:256", None)
+            out = os.path.join(t, "o.json")
+            r = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", t, "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(out))
+
+    def test_validate_rejects_bad_documents(self):
+        good = detect_in(series([1.0, 1.001, 0.999, 1.08, 1.08, 1.08]))
+        for mutate in (lambda d: d.update(extra=1), lambda d: d.update(exit_code=0), lambda d: d.update(verdict="PASS", exit_code=0),
+                       lambda d: d["detections"][0].update(rule="X"), lambda d: d["points"][0].update(cur="zz"),
+                       lambda d: d.update(base_sha="/home/x/y"), lambda d: d["excluded"].append({"entry": "x", "reason": "fail"}),
+                       lambda d: d["params"].update(note="10.1.2.3"), lambda d: d.update(points=d["points"][:2])):
+            d = json.loads(json.dumps(good))
+            mutate(d)
+            with self.assertRaises(rj.Bad):
+                cp.validate_changepoint(d)
+
+    def test_pass_with_too_few_points_is_rejected(self):
+        v = detect_in(series(self.NOISE))
+        v["points"] = v["points"][:2]
+        with self.assertRaises(rj.Bad):
+            cp.validate_changepoint(v)
+
+    def test_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as t:
+            h = os.path.join(t, "h")
+            os.makedirs(h)
+            write_hist(h, series([1.0, 1.001, 0.999, 1.08, 1.08, 1.08]))
+            out = os.path.join(t, "o.json")
+            r = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", h, "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            ok = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "validate", "--input", out], capture_output=True)
+            self.assertEqual(ok.returncode, 0)
+            bad = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", h], capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 2)
+            self.assertNotIn("Traceback", bad.stderr)
+
+    def test_eval_is_deterministic_and_calibrated(self):
+        src = mk(arms=("A", "A2", "B"), n=24)
+        for s in src:
+            for q in s["points"]:
+                q["workers"] = 1
+        a = cp.run_eval([src], 100, "seed")
+        b = cp.run_eval([src], 100, "seed")
+        self.assertEqual(a, b)
+        self.assertLessEqual(a["null"]["fp_rate"], 0.05)
+        self.assertGreater(a["inject"]["step_t"]["rate"], 0.9)
 
 
 if __name__ == "__main__":

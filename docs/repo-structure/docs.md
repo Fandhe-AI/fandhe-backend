@@ -66,6 +66,7 @@
 │   │   ├── sans-io-io-uring-decision-input.md  # sans-IO 化（L4）・io_uring（L5）に進むかの判断材料。
 │   │   ├── bench-regression-detection.md  # 退行検知 4 層・BLOCKED 規則・警報のチケット化・
 │   │   │                            # 検知力の評価・退行予算の案。
+│   │   ├── bench-changepoint-detection.md  # 層 3 の履歴からの変化点検知（#1145）。
 │   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案。
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・TCP_NODELAY 設定失敗・
 │   │                            # graceful shutdown / rebind のgrace 超過強制クローズの 4 箇所）を

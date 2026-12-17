@@ -8,12 +8,14 @@
 #       VM を作って A（base）・A2（A のコピー）・B（cur）・C（prev、任意）を測り、判定して履歴へ保存する
 #   judge --run-dir D --base-sha SHA --cur-sha SHA [--prev-sha SHA] [--phase-base] [--cells w:c,..]
 #       assemble 済みの run-dir だけで判定する（GCP に触れない）
+#   changepoint [--alarm]   履歴だけから緩やかな退行（変化点）を検知する（GCP に触れない）。run の後段でも同じ処理を呼ぶ
 #   history          履歴の要約（基準 commit・直前・連続 BLOCKED 数）を JSON で表示する
 #   mark-phase-base <履歴エントリ名>   PASS の履歴エントリを Phase 基準に指定する
 # 必須環境変数（run）: BENCH_GCP_PROJECT / BENCH_GCP_ZONE。任意: BENCH_GIT_REF（cur、既定 HEAD。push 済みの 40 桁 SHA）、
 #   REGRESS_RAW_DIR（未加工の回収先。リポジトリ外。既定 ~/.local/share/fandhe-regress-dedicated）、
 #   REGRESS_PAIRS（系統あたりのセッション数、既定 24）、REGRESS_POINTS（既定 "1x256"。2x256 は実機で未飽和になった、設計 12.2）、REGRESS_DURATION / REGRESS_WARMUP、
-#   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）。テスト用の差し替え: REGRESS_{RUN_SH,ALARM_SH,AA_SH,GCLOUD,HISTORY_DIR}
+#   REGRESS_BLOCKED_ALARM_N（連続 BLOCKED を警報にする回数、既定 3）、REGRESS_MAIN_REF（main の祖先判定の基準、既定 origin/main）。
+#   テスト用の差し替え: REGRESS_{RUN_SH,ALARM_SH,AA_SH,GCLOUD,HISTORY_DIR,CHANGEPOINT_PY}
 # 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・入力・前提エラー・履歴の保存失敗 / 3 INCONCLUSIVE（1 は退行の FAIL にだけ使う）
 # 専有機が使えない・ビルド失敗などは計測せず BLOCKED を履歴に残す（PASS にしない）。VM の後始末は run.sh に任せる。
 # 内部（VM 上で run.sh から呼ばれる）: vm-server / vm-drive
@@ -26,6 +28,7 @@ AA="${REGRESS_AA_SH:-${BENCH_DIR}/aa-mde.sh}"
 RUN_SH="${REGRESS_RUN_SH:-${BENCH_DIR}/infra/run.sh}"
 ALARM="${REGRESS_ALARM_SH:-${REPO_ROOT}/scripts/bench-alarm-issue.sh}"
 HIST="${REGRESS_HISTORY_DIR:-${BENCH_DIR}/reports/data/regress-dedicated}"
+CPY="${REGRESS_CHANGEPOINT_PY:-${BENCH_DIR}/lib/changepoint.py}"
 BLOCKED_N="${REGRESS_BLOCKED_ALARM_N:-3}"
 INDICATOR="M1 small keep-alive c256"
 
@@ -197,6 +200,50 @@ raise_alarm() { # <verdict> <apply: 0|1> <verdict.json> [<今回より前の連�
     fi
 }
 
+# 履歴から変化点を検知し、あれば [層3/CHANGEPOINT] を警報する。層 3 の合否とは独立（判定は変えない）。
+# 履歴の cur のうち main の祖先だけを系列に使う。祖先判定が git の失敗で出せなければ全件を含めず中止する。
+# 戻り値: 検知器の終了コード（0 PASS / 1 変化点あり / 2 BLOCKED・入力不正）
+changepoint_check() { # <apply: 0|1>
+    local apply="$1" ref="${REGRESS_MAIN_REF:-origin/main}" d s r rc=0 ap=()
+    [ "${apply}" = 0 ] || ap=(--apply)
+    git -C "${REPO_ROOT}" rev-parse --verify -q "${ref}^{commit}" >/dev/null || die 2 "${ref} を解決できず、main の祖先を判定できない"
+    d="$(mktemp -d)" || die 2 "一時ディレクトリを作れない"
+    : >"${d}/allowed"
+    for s in $(jq -r '.commits.cur // empty' "${HIST}"/*/verdict.json 2>/dev/null | sort -u); do
+        is_sha "${s}" || continue
+        git -C "${REPO_ROOT}" cat-file -e "${s}^{commit}" 2>/dev/null || continue # 手元に無い commit は main 外として除く
+        r=0
+        git -C "${REPO_ROOT}" merge-base --is-ancestor "${s}" "${ref}" || r=$?
+        case "${r}" in
+            0) echo "${s}" >>"${d}/allowed" ;;
+            1) ;;
+            *) rm -rf "${d}"; die 2 "main の祖先判定に失敗した（git rc=${r}）" ;;
+        esac
+    done
+    python3 -I "${CPY}" detect --dir "${HIST}" --allowed-commits "${d}/allowed" --out "${d}/changepoint.json" || rc=$?
+    case "${rc}" in
+        1)
+            bash "${ALARM}" --layer 3 --indicator "${INDICATOR}" --verdict CHANGEPOINT --changepoint-file "${d}/changepoint.json" ${ap[@]+"${ap[@]}"} || log "変化点の起票に失敗（判定は変えない）"
+            ;;
+        0) log "変化点なし" ;;
+        2) log "変化点検知は BLOCKED か入力不正（合否は出さない）" ;;
+        *) log "変化点の検知器が想定外の終了コード ${rc} で失敗した" ;;
+    esac
+    rm -rf "${d}"
+    return "${rc}"
+}
+
+cmd_changepoint() {
+    local alarm=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --alarm) alarm=1; shift ;;
+            *) die 2 "changepoint: 不明な引数 $1" ;;
+        esac
+    done
+    changepoint_check "${alarm}"
+}
+
 cmd_history() { judge_py history --dir "${HIST}"; }
 
 cmd_mark() {
@@ -363,21 +410,24 @@ cmd_run() {
     verdict="$(jq -r .verdict "${vfile}")"
     raise_alarm "${verdict}" "${alarm}" "${vfile}" "$(jq -r '.consecutive_blocked // 0' <<<"${hs}")"
     log "判定: ${verdict}"
+    # 変化点は判定とは独立の記録と起票。失敗しても run の終了コードは変えない（ログは必ず出す）
+    ( changepoint_check "${alarm}" ) || log "変化点検知は合否を出さなかった、または失敗した（run の判定は変えない）"
     exit "${jrc}"
 }
 
 main() {
     local sub="${1:-}"
-    [ -n "${sub}" ] || { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+    [ -n "${sub}" ] || { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
     shift
     case "${sub}" in
         run) cmd_run "$@" ;;
         judge) cmd_judge "$@" ;;
+        changepoint) cmd_changepoint "$@" ;;
         history) cmd_history ;;
         mark-phase-base) cmd_mark "$@" ;;
         vm-server) vm_server "$@" ;;
         vm-drive) vm_drive "$@" ;;
-        -h | --help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2 ;;
+        -h | --help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2 ;;
         *) die 2 "不明なサブコマンド ${sub}" ;;
     esac
 }
