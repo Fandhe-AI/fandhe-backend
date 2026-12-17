@@ -437,6 +437,7 @@ while IFS=$'\t' read -r idx arm; do
        points: [.points[] | {
          workers, conns, valid, invalid_reason: (.invalid_reason | clean),
          worker_util, oha_cores, server_cpu_us_per_req, rps, machine_cpu_us_per_req, p99_ms,
+         pinned_busy_pct, pinned_topn_min_busy_pct,
          machine: {busy_pct: .machine.busy_pct, softirq_pct: .machine.softirq_pct,
                    steal_pct: (if (.machine.window_jiffies // 0) > 0 then 100 * .machine.delta_jiffies.steal / .machine.window_jiffies else null end)}
        } | del(..|nulls)]}' "${sdir}/result.json" >>"${RUN_DIR}/sessions.jsonl"
