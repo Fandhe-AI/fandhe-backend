@@ -156,14 +156,15 @@ fuzz_target!(|data: &[u8]| {
         && theirs_reqs.len() >= ours_reqs.len()
         && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
         && {
-            // 候補: 連続する空行の畳み込み、要求の後ろの空行の全除去、または先頭 16 か所の CRLF 群の除去。
-            let mut cands = Vec::new();
+            // 候補。畳み込みと CRLF 群の除去は要求の境界を消しうる（ヘッドの統合）ので、
+            // 他の要求の特徴で免除されないよう要求列とエラー有無の完全一致で判定する。
+            // 許可リストでの判定は要求の境界を保つ「空行区画の全除去」の候補だけに使う。
+            let mut exact = Vec::new();
             let mut collapsed = input.clone();
             while let Some(i) = collapsed.windows(6).position(|w| w == b"\r\n\r\n\r\n") {
                 collapsed.drain(i..i + 2);
             }
-            cands.push(collapsed);
-            cands.push(parsed.without_blank_sections(&input));
+            exact.push(collapsed);
             for i in (0..input.len().saturating_sub(1))
                 .filter(|&i| input[i..i + 2] == *b"\r\n")
                 .take(16)
@@ -174,31 +175,26 @@ fuzz_target!(|data: &[u8]| {
                 }
                 let mut c = input[..i].to_vec();
                 c.extend_from_slice(&input[run..]);
-                cands.push(c);
+                exact.push(c);
             }
-            cands.into_iter().any(|c| {
+            let observe = |c: &[u8]| {
                 let mut again_case = case.clone();
-                again_case.chunks = vec![c.clone()];
+                again_case.chunks = vec![c.to_vec()];
                 let again = observe_new(&again_case);
+                (fandhe_requests(&again.events), error_closed(&again.written))
+            };
+            exact.iter().any(|c| {
+                let (reqs, err) = observe(c);
+                c.len() < input.len() && reqs == theirs_reqs && err == theirs_err
+            }) || {
+                let c = parsed.without_blank_sections(&input);
+                let (reqs, err) = observe(&c);
                 c.len() < input.len()
-                    && (hyper_verdict(
-                        &heads(&c),
-                        &fandhe_requests(&again.events),
-                        error_closed(&again.written),
-                        &theirs_reqs,
-                        theirs_err,
-                    ) == Verdict::Exempt
-                        || d11(
-                            &heads(&c),
-                            &fandhe_requests(&again.events),
-                            error_closed(&again.written),
-                        )
-                        || d14(
-                            &heads(&c),
-                            &fandhe_requests(&again.events),
-                            error_closed(&again.written),
-                        ))
-            })
+                    && (hyper_verdict(&heads(&c), &reqs, err, &theirs_reqs, theirs_err)
+                        == Verdict::Exempt
+                        || d11(&heads(&c), &reqs, err)
+                        || d14(&heads(&c), &reqs, err))
+            }
         };
     let verdict = hyper_verdict(&parsed, &ours_reqs, ours_err, &theirs_reqs, theirs_err);
     if let Verdict::NotExempt { at, kind } = verdict

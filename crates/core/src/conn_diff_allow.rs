@@ -49,7 +49,12 @@ pub enum Verdict {
     /// 許可行に当たる要求・種類の差だけ（または差なし）。
     Exempt,
     /// 免除されない差。`at` は差の起きた要求の位置。
-    NotExempt { at: usize, kind: Kind },
+    NotExempt {
+        /// 差の起きた要求の位置。
+        at: usize,
+        /// 差の種類。
+        kind: Kind,
+    },
 }
 
 /// 各要求のヘッドだけを取り出す。本文は Content-Length 分だけ読み飛ばす。
@@ -427,8 +432,28 @@ mod tests {
         );
         // (d) 陽性対照: 許可行の要求 A を hyper が拒否する
         assert_eq!(hyper_verdict(&h, &ours, err, &[], false), Verdict::Exempt);
-        // (e) 旧方式（入力全体の ID 集合）はこの入力で免除し、(a) を見逃した
-        assert!(!heads(&input).reqs.iter().all(|r| request_ids(r).is_empty()));
+    }
+
+    #[test]
+    fn expect_in_later_request_does_not_exempt_earlier_reject() {
+        // 要求 0 の欠落（実バグ相当）は、要求 1 の Expect では免除されない。
+        let input = b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\nExpect: x\r\n\r\n";
+        let h = heads(input);
+        let theirs = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
+        assert_eq!(
+            hyper_verdict(&h, &[], true, &theirs, false),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Reject
+            }
+        );
+        // 要求の境界を消した入力では要求 0 に Expect が混ざり免除される。fuzz ハーネスの
+        // D16 候補で境界を消す除去を許可リスト判定に使わない理由。
+        let merged = b"GET /a HTTP/1.1\r\nGET /b HTTP/1.1\r\nExpect: x\r\n\r\n";
+        assert_eq!(
+            hyper_verdict(&heads(merged), &[], true, &theirs, false),
+            Verdict::Exempt
+        );
     }
 
     #[test]
