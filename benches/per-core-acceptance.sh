@@ -168,14 +168,30 @@ cmd_cpu_limit() {
     [ "${n}" = "${expect}" ] || verdict=FAIL
     local pc dflt
     launch per-core systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
+    # quota 適用後の起動ログ（2 回目の起動の行）で N と根拠を照合する。quota を無視して N を決める退行を検出する。
+    local qn qline qq qp lo hi
+    qline="$(grep 'ワーカ数 [0-9]*' "${WORK}/err.per-core" | tail -1 || true)"
+    qn="$(printf '%s' "${qline}" | grep -o 'ワーカ数 [0-9]*' | grep -o '[0-9]*$' || true)"
+    qq="$(printf '%s' "${qline}" | grep -o 'cgroup_cpu_quota=[0-9]*/[0-9]*' | head -1 | cut -d= -f2 | cut -d/ -f1 || true)"
+    qp="$(printf '%s' "${qline}" | grep -o 'cgroup_cpu_quota=[0-9]*/[0-9]*' | head -1 | cut -d/ -f2 || true)"
+    if [ -z "${qn}" ] || [ -z "${qq}" ] || [ -z "${qp}" ]; then
+        stop_server
+        die 2 "BLOCKED: quota 適用後の起動ログに cgroup_cpu_quota が無い（user の cgroup 委譲が無い等。N と quota を照合できない）"
+    fi
+    # 期待 N は quota/period の切り下げ（最小 1）から切り上げの範囲、かつ cpuset の数以下（丸め方は std 実装差を許す）。
+    lo=$((qq / qp)); [ "${lo}" -ge 1 ] || lo=1
+    hi=$(((qq + qp - 1) / qp)); [ "${hi}" -ge 1 ] || hi=1
+    [ "${hi}" -le "${expect}" ] || hi="${expect}"
+    [ "${lo}" -le "${hi}" ] || lo="${hi}"
+    if [ "${qn}" -lt "${lo}" ] || [ "${qn}" -gt "${hi}" ]; then verdict=FAIL; fi
     pc="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles["p99.9"] * 1000')" || die 2 "BLOCKED: oha の計測に失敗（cpu-limit）"
     stop_server
     launch default systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
     dflt="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles["p99.9"] * 1000')" || die 2 "BLOCKED: oha の計測に失敗（cpu-limit）"
     # 同条件の A/A（default vs default）の揺れを許容差にするまで、p99.9 は合格にしない。
     local out
-    out="$(jq -nc --arg n "${n}" --arg e "${expect}" --arg v "${verdict}" --argjson pc "${pc}" --argjson d "${dflt}" \
-        '{ac:"AC-L3-3",sub:"cpu-limit",logged_workers:$n,expected_workers:$e,count_check:$v,p999_ms_per_core:$pc,p999_ms_default:$d,note:"A/A 未取得のため p99.9 は合否に使わない"}')"
+    out="$(jq -nc --arg n "${n}" --arg e "${expect}" --arg qn "${qn}" --arg qq "${qq}/${qp}" --arg v "${verdict}" --argjson pc "${pc}" --argjson d "${dflt}" \
+        '{ac:"AC-L3-3",sub:"cpu-limit",logged_workers:$n,expected_workers:$e,quota_logged_workers:$qn,quota_basis:$qq,count_check:$v,p999_ms_per_core:$pc,p999_ms_default:$d,note:"A/A 未取得のため p99.9 は合否に使わない"}')"
     if [ "${verdict}" = FAIL ]; then finish FAIL "${out}"; fi
     finish INCONCLUSIVE "${out}"
 }
@@ -184,7 +200,7 @@ cmd_block() {
     require_dedicated
     mkwork
     PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
-    local n load slow lag bound verdict=PASS slows="" kind slow_over=0
+    local errs n load slow lag bound verdict=PASS slows="" kind slow_over=0
     n="$(logged_workers || true)"
     [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
     # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
@@ -204,6 +220,11 @@ cmd_block() {
         # 400ms を超えた応答数（ヒストグラムの階級の開始が 0.4 秒超のもの）。
         slow="$(jq -r '[.responseTimeHistogram // {} | to_entries[] | select((.key|tonumber) > 0.4) | .value] | add // 0' "${WORK}/load.json")" ||
             die 2 "BLOCKED: oha の JSON を読めない（block）"
+        # 負荷中のリセット・タイムアウト（oha のエラー分布）も影響に数える。成功応答の遅延だけでは見えない。
+        errs="$(jq -r '[.errorDistribution // {} | .[]] | add // 0' "${WORK}/load.json")" ||
+            die 2 "BLOCKED: oha の JSON を読めない（block のエラー分布）"
+        # 塞がれた 1 ワーカの接続は遅延または失敗のどちらかになる。合計が接続数 / N を超えたら他ワーカへ及んでいる。
+        slow=$((slow + errs))
         slows="${slows}${slows:+,}${slow}"
         [ "${slow}" -le "${bound}" ] || slow_over=1
     done
