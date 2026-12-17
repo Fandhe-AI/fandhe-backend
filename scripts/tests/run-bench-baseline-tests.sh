@@ -18,6 +18,8 @@ CC_A="$(printf 'a%.0s' $(seq 40))"
 if bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
     && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir ../x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
     && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a abc --b "${CC_A}" >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の計画表示と引数検査"; else echo "FAIL: commit-compare.sh run の引数検査"; FAIL=1; fi
+if ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --extra "fandhe-c=${CC_A}" --extra "fandhe-c=${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" refs-check --a --output=/tmp/x --b HEAD >/dev/null 2>&1; then echo "PASS: commit-compare.sh が --extra の重複と不正なリビジョンを拒否"; else echo "FAIL: commit-compare.sh の入力検証"; FAIL=1; fi
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi

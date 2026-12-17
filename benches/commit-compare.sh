@@ -62,27 +62,30 @@ resolve_commit() { # <rev> -> 40 桁。無ければ origin から取る
     printf '%s\n' "${full}"
 }
 
-# worktree を作り、その木のビルド設定の検査・ビルドをする。標準出力はビルドした実行ファイルのパス
+# worktree を作り、その木のビルド設定の検査・ビルドをする。標準出力はビルドした実行ファイルのパス。
+# コマンド置換の中では errexit が効かないため、各段で明示的に失敗を返す（成功したときだけパスを出す）。呼び出し側も `|| die` で受ける
 build_tree() { # <名前> <commit> <core|actix>
     local name="$1" commit="$2" kind="$3" dir="${WORK}/src/$1" tdir="${WORK}/t-$1-$3"
     if [ ! -d "${dir}" ]; then
-        git -C "${REPO_ROOT}" worktree add --detach "${dir}" "${commit}" >&2
+        git -C "${REPO_ROOT}" worktree add --detach "${dir}" "${commit}" >&2 || return 1
     fi
-    [ "$(git -C "${dir}" rev-parse HEAD)" = "${commit}" ] || die_usage "worktree ${name} が ${commit} でない"
+    [ "$(git -C "${dir}" rev-parse HEAD)" = "${commit}" ] || { echo "エラー: worktree ${name} が ${commit} でない" >&2; return 1; }
     (
-        cd "${dir}"
+        cd "${dir}" || exit 1
         # shellcheck disable=SC2030 # build-profile.sh は REPO_ROOT をその木に向ける前提。サブシェル内だけの変更で足りる
         export REPO_ROOT="${dir}"
         # shellcheck source=lib/build-profile.sh
         # shellcheck disable=SC1091
-        source "${dir}/benches/lib/build-profile.sh"
-        bp_check >/dev/null
+        source "${dir}/benches/lib/build-profile.sh" || exit 1
+        bp_check >/dev/null || { echo "エラー: ${name} のビルド設定の検査に失敗" >&2; exit 1; }
         export CARGO_TARGET_DIR="${tdir}"
         if [ "${kind}" = core ]; then
-            cargo build --profile "${BP_PROFILE_NAME}" --locked -p fandhe-backend-core --example core-bench >&2
+            cargo build --profile "${BP_PROFILE_NAME}" --locked -p fandhe-backend-core --example core-bench >&2 || exit 1
+            [ -x "${tdir}/${BP_PROFILE_NAME}/examples/core-bench" ] || exit 1
             echo "${tdir}/${BP_PROFILE_NAME}/examples/core-bench"
         else
-            cargo build --profile "${BP_PROFILE_NAME}" --locked --manifest-path benches/refs/Cargo.toml -p actix-ref >&2
+            cargo build --profile "${BP_PROFILE_NAME}" --locked --manifest-path benches/refs/Cargo.toml -p actix-ref >&2 || exit 1
+            [ -x "${tdir}/${BP_PROFILE_NAME}/actix-ref" ] || exit 1
             echo "${tdir}/${BP_PROFILE_NAME}/actix-ref"
         fi
     )
@@ -101,24 +104,34 @@ cmd_build() {
         esac
     done
     [ -n "${a}" ] && [ -n "${b}" ] || die_usage "build: --a と --b が必要"
+    # 長いビルドの前に --extra の名前（形式・予約・重複）を検査する
+    local pre pre_seen=""
+    for pre in ${extras[@]+"${extras[@]}"}; do
+        if [[ "${pre%%=*}" != fandhe-* ]] || ! arm_ok "${pre%%=*}"; then die_usage "--extra の名前が不正: ${pre%%=*}"; fi
+        case "${pre%%=*}" in fandhe-a | fandhe-b | fandhe-bb) die_usage "--extra の名前が予約済み: ${pre%%=*}" ;; esac
+        case " ${pre_seen} " in *" ${pre%%=*} "*) die_usage "--extra の名前が重複: ${pre%%=*}" ;; esac
+        pre_seen="${pre_seen} ${pre%%=*}"
+    done
     a="$(resolve_commit "${a}")"
     b="$(resolve_commit "${b}")"
     mkdir -p "${WORK}/bin"
     rm -f "${WORK}/bin/"* "${WORK}/build-ref.json" "${WORK}/bins-compare"
     local arms=() p
-    p="$(build_tree a "${a}" core)"; cp "${p}" "${WORK}/bin/fandhe-a"; arms+=("fandhe-a=${a}=${WORK}/bin/fandhe-a")
-    p="$(build_tree b "${b}" core)"; cp "${p}" "${WORK}/bin/fandhe-b"; arms+=("fandhe-b=${b}=${WORK}/bin/fandhe-b")
+    p="$(build_tree a "${a}" core)" || die_usage "A のビルドに失敗"; cp "${p}" "${WORK}/bin/fandhe-a"; arms+=("fandhe-a=${a}=${WORK}/bin/fandhe-a")
+    p="$(build_tree b "${b}" core)" || die_usage "B のビルドに失敗"; cp "${p}" "${WORK}/bin/fandhe-b"; arms+=("fandhe-b=${b}=${WORK}/bin/fandhe-b")
     cp "${WORK}/bin/fandhe-b" "${WORK}/bin/fandhe-bb"
     cmp -s "${WORK}/bin/fandhe-b" "${WORK}/bin/fandhe-bb" || die_usage "番兵が fandhe-b と byte 同一でない"
     arms+=("fandhe-bb=${b}=${WORK}/bin/fandhe-bb")
-    local x xn xs
+    local x xn xs seen_extra=""
     for x in ${extras[@]+"${extras[@]}"}; do
         xn="${x%%=*}"; xs="${x#*=}"
+        case " ${seen_extra} " in *" ${xn} "*) die_usage "--extra の名前が重複: ${xn}" ;; esac
+        seen_extra="${seen_extra} ${xn}"
         [[ "${xn}" == fandhe-* ]] && arm_ok "${xn}" && [ "${xn}" != fandhe-a ] && [ "${xn}" != fandhe-b ] && [ "${xn}" != fandhe-bb ] || die_usage "--extra の名前が不正: ${xn}"
         xs="$(resolve_commit "${xs}")"
-        p="$(build_tree "x-${xn}" "${xs}" core)"; cp "${p}" "${WORK}/bin/${xn}"; arms+=("${xn}=${xs}=${WORK}/bin/${xn}")
+        p="$(build_tree "x-${xn}" "${xs}" core)" || die_usage "${xn} のビルドに失敗"; cp "${p}" "${WORK}/bin/${xn}"; arms+=("${xn}=${xs}=${WORK}/bin/${xn}")
     done
-    p="$(build_tree b "${b}" actix)"; cp "${p}" "${WORK}/bin/actix"; arms+=("actix=${b}=${WORK}/bin/actix")
+    p="$(build_tree b "${b}" actix)" || die_usage "actix-ref のビルドに失敗"; cp "${p}" "${WORK}/bin/actix"; arms+=("actix=${b}=${WORK}/bin/actix")
     # 参考: A の木の actix-ref。パスが埋め込まれるため byte 一致しないのが普通で、一致しなくても異常ではない（記録だけ）
     local actix_a=""
     p="$(build_tree a "${a}" actix)" && actix_a="$(sha256_of "${p}")" || actix_a="build-failed"
@@ -137,12 +150,7 @@ sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut
 
 # 来歴の腕の並びで bins-compare（名前=パス,...）を作る。actix は最後
 write_bins() {
-    python3 -I - "${WORK}" <<'PY' >"${WORK}/bins-compare"
-import json, sys
-w = sys.argv[1]
-names = [r["name"] for r in json.load(open(w + "/build-ref.json"))["arms"]]
-print(",".join("%s=%s/bin/%s" % (n, w, n) for n in names))
-PY
+    python3 -I "${PY}" bins-line --ref "${WORK}/build-ref.json" --dir "${WORK}" >"${WORK}/bins-compare" || { rm -f "${WORK}/bins-compare"; die_usage "来歴の腕名が不正"; }
 }
 
 cmd_verify_build() {
@@ -152,9 +160,9 @@ cmd_verify_build() {
 
 cmd_pack() {
     [ -r "${WORK}/build-ref.json" ] || die_usage "先に build を実行する"
-    cmd_verify_build >/dev/null
+    cmd_verify_build >/dev/null || die_usage "pack: 来歴の照合に失敗"
     local names
-    names="$(python3 -I -c 'import json,sys; print(" ".join("bin/"+r["name"] for r in json.load(open(sys.argv[1]))["arms"] if r["name"]!="fandhe-bb"))' "${WORK}/build-ref.json")"
+    names="$(python3 -I "${PY}" bins-line --ref "${WORK}/build-ref.json" --dir "${WORK}" --format pack)" || die_usage "来歴の腕名が不正"
     # shellcheck disable=SC2086 # 名前は検証済みの英数字・- のみ
     tar -C "${WORK}" -czf "${HOME}/${TAR_NAME}" build-ref.json ${names}
     echo "pack 完了: ${HOME}/${TAR_NAME}（sha256 $(sha256_of "${HOME}/${TAR_NAME}")）"
@@ -251,7 +259,10 @@ cmd_run() {
     [[ "${n}" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "run: --sessions は正の整数"
     [[ "${a}" =~ ^[0-9a-f]{40}$ && "${b}" =~ ^[0-9a-f]{40}$ ]] || die_usage "run: --a・--b は 40 桁の commit SHA"
     local x xs
+    local seen_extra=""
     for x in ${extras[@]+"${extras[@]}"}; do
+        case " ${seen_extra} " in *" ${x%%=*} "*) die_usage "run: --extra の名前が重複: ${x%%=*}" ;; esac
+        seen_extra="${seen_extra} ${x%%=*}"
         [[ "${x}" =~ ^fandhe-[a-z0-9-]{1,7}=[0-9a-f]{40}$ ]] || die_usage "run: --extra は 名前=40 桁 SHA（名前は fandhe- で始まる、14 文字以内）"
         case "${x%%=*}" in fandhe-a | fandhe-b | fandhe-bb) die_usage "run: --extra の名前が予約済み" ;; esac
     done
@@ -310,6 +321,11 @@ cmd_run() {
     fi
     bash "${runsh}" exec "${id}" -- bash benches/commit-compare.sh verify-build
     bash "${runsh}" exec "${id}" -- bash -lc 'cat "$HOME/commit-compare/build-ref.json"' >"${out}/build-ref.json"
+    # 使い回した成果物でも、来歴の腕の並びと各腕の commit が今回の要求と完全一致することを計測前に確かめる（別の比較のアーカイブを測らない）
+    local expect=(--arm "fandhe-a=${a}" --arm "fandhe-b=${b}" --arm "fandhe-bb=${b}")
+    for x in ${extras[@]+"${extras[@]}"}; do expect+=(--arm "${x}"); done
+    expect+=(--arm "actix=${b}")
+    python3 -I "${PY}" check-ref --ref "${out}/build-ref.json" "${expect[@]}" || die_usage "来歴が今回の --a・--b・--extra と一致しない（別の比較の成果物か。--bins-tar を作り直す）"
     local serve="bash benches/commit-compare.sh serve --max-seconds ${est}"
     BENCH_SERVER_CMD="${serve}" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" "CC_SESSIONS=${n}" bash benches/commit-compare.sh drive-sessions --install-oha
     cp "${base}/${id}/client.out" "${out}/sessions/client-1.out"

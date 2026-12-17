@@ -170,6 +170,70 @@ class RefTests(unittest.TestCase):
                 cc.write_ref(["%s=%s=%s" % (n, "c" * 40, p) for n, p in paths.items()], [], str(Path(t) / "r.json"))
 
 
+class RefHardeningTests(unittest.TestCase):
+    def ref(self, t, names, same=True):
+        rows = [{"name": n, "commit": "c" * 40, "sha256": "1" * 64 if (same or n != "fandhe-bb") else "2" * 64, "bytes": 1} for n in names]
+        p = Path(t) / "r.json"
+        p.write_text(json.dumps({"arms": rows}))
+        return str(p)
+
+    OK = ["fandhe-a", "fandhe-b", "fandhe-bb", "actix"]
+
+    def test_bad_names_rejected_before_path_join(self):
+        with tempfile.TemporaryDirectory() as t:
+            for bad in ("../x", "a b", "FANDHE-X", "ab", "fandhe-a/../../etc"):
+                with self.assertRaises(j.InputFail):
+                    cc.bins_line(self.ref(t, self.OK + [bad]), t, "bins")
+            with self.assertRaises(j.InputFail):
+                cc.bins_line(self.ref(t, self.OK + ["fandhe-a"]), t, "bins")  # 重複
+            with self.assertRaises(j.InputFail):
+                cc.bins_line(self.ref(t, ["fandhe-a", "fandhe-b", "actix"]), t, "bins")  # 必須の腕が無い
+
+    def test_bins_line_formats(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.ref(t, self.OK)
+            self.assertEqual(cc.bins_line(r, "/w", "pack"), "bin/fandhe-a bin/fandhe-b bin/actix")
+            self.assertTrue(cc.bins_line(r, "/w", "bins").startswith("fandhe-a=/w/bin/fandhe-a,"))
+
+    def test_verify_rejects_ref_whose_sentinel_differs(self):
+        with tempfile.TemporaryDirectory() as t:
+            paths = {n: str(Path(t) / n) for n in self.OK}
+            for n, p in paths.items():
+                Path(p).write_bytes(b"x" + n.encode())
+            bins = ",".join("%s=%s" % kv for kv in paths.items())
+            ref = str(Path(t) / "ref.json")
+            # 来歴の番兵が B と違う
+            cc.write_ref(["fandhe-a=%s=%s" % ("a" * 40, paths["fandhe-a"]), "fandhe-b=%s=%s" % ("b" * 40, paths["fandhe-b"]),
+                          "actix=%s=%s" % ("b" * 40, paths["actix"])] + ["fandhe-bb=%s=%s" % ("b" * 40, paths["fandhe-b"])], [], ref)
+            Path(paths["fandhe-bb"]).write_bytes(b"other")  # 実バイナリの番兵だけ違う
+            with self.assertRaises(j.InputFail):
+                cc.verify_ref(ref, bins)
+            doc = json.loads(Path(ref).read_text())
+            for r in doc["arms"]:
+                if r["name"] == "fandhe-bb":
+                    r["sha256"] = "0" * 64
+            Path(ref).write_text(json.dumps(doc))
+            with self.assertRaises(j.InputFail):
+                cc.verify_ref(ref, bins)
+
+    def test_check_ref_commits_and_order(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.ref(t, self.OK)
+            exp = ["%s=%s" % (n, "c" * 40) for n in self.OK]
+            cc.check_ref(r, exp)
+            with self.assertRaises(j.InputFail):
+                cc.check_ref(r, exp[:3] + ["actix=" + "d" * 40])
+            with self.assertRaises(j.InputFail):
+                cc.check_ref(r, [exp[1], exp[0]] + exp[2:])
+            with self.assertRaises(j.InputFail):
+                cc.check_ref(r, exp + ["fandhe-c=" + "c" * 40])
+
+    def test_refs_check_rejects_option_like_rev(self):
+        for bad in ("--output=/tmp/x", "-p", ""):
+            with self.assertRaises(j.InputFail):
+                cc.refs_check(".", bad, "HEAD")
+
+
 class RefsCheckTests(unittest.TestCase):
     def git(self, repo, *a):
         subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
@@ -212,6 +276,17 @@ class RefsCheckTests(unittest.TestCase):
         for f in ("benches/refs/actix-ref/src/main.rs", "Cargo.toml", "benches/refs/Cargo.lock"):
             self.assertIn(f, r["binary_affecting_diff"])
         self.assertEqual(r["lock_changed_or_removed"], ["actix-web"])
+
+    def test_inherited_workspace_settings_are_flagged_but_members_are_not(self):
+        base = "[workspace]\nresolver = \"3\"\nmembers = [\n  \"actix-ref\",\n]\n[workspace.package]\nedition = \"2024\"\n[profile.bench-compare]\nlto = true\n"
+        with tempfile.TemporaryDirectory() as t:
+            self.git(t, "init", "-q")
+            a = self.commit(t, dict(self.BASE, **{"benches/refs/Cargo.toml": base}), "a")
+            m = self.commit(t, {"benches/refs/Cargo.toml": base.replace('"actix-ref",', '"actix-ref",\n  "alloc-ref",')}, "m")
+            e = self.commit(t, {"benches/refs/Cargo.toml": base.replace("2024", "2021")}, "e")
+            r = cc.refs_check(t, a, m)
+            self.assertEqual(r["binary_affecting_diff"], [])
+            self.assertIn("benches/refs/Cargo.toml", cc.refs_check(t, m, e)["binary_affecting_diff"])
 
     def test_cli_exit_code(self):
         with tempfile.TemporaryDirectory() as t:

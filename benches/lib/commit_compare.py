@@ -15,6 +15,7 @@
 import argparse
 import json
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -232,7 +233,13 @@ def render(doc):
 
 REF_DIR = "benches/refs/actix-ref"
 BUILD_FILES = ("Cargo.toml", "benches/refs/Cargo.toml", "rust-toolchain.toml")
+MEMBERS_RE = re.compile(r"^members\s*=\s*\[.*?\]", re.S | re.M)
 TEST_MARK = "#[cfg(test)]"
+
+
+def check_rev(rev):
+    if not REV_RE.fullmatch(rev or ""):
+        raise j.InputFail("リビジョンの形式が不正（先頭の - も不可）: %r" % (rev or "")[:40])
 
 
 def git_show(repo, rev, path):
@@ -241,7 +248,7 @@ def git_show(repo, rev, path):
 
 
 def git_files(repo, rev, d):
-    r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", rev, d], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", rev, "--", d], capture_output=True, text=True)
     if r.returncode != 0:
         raise j.InputFail("git ls-tree に失敗: %s %s" % (rev[:8], d))
     return sorted(r.stdout.split())
@@ -281,7 +288,19 @@ def lock_packages(text):
     return pk
 
 
+def build_text(path, text):
+    """ビルド結果に効く部分。Cargo.toml は [profile.*] 節、benches/refs/Cargo.toml は継承される package 設定・依存解決（resolver・patch・
+    workspace.dependencies）を含めて全体を比べ、メンバの増減（members）だけを除く。"""
+    if text is None:
+        return None
+    if path == "benches/refs/Cargo.toml":
+        return MEMBERS_RE.sub("", text)
+    return profile_text(text) if path.endswith("Cargo.toml") else text
+
+
 def refs_check(repo, a, b):
+    check_rev(a)
+    check_rev(b)
     files, diffs = {}, []
     for f in sorted(set(git_files(repo, a, REF_DIR)) | set(git_files(repo, b, REF_DIR))):
         ta, tb = git_show(repo, a, f), git_show(repo, b, f)
@@ -296,7 +315,7 @@ def refs_check(repo, a, b):
     build = {}
     for f in BUILD_FILES:
         ta, tb = git_show(repo, a, f), git_show(repo, b, f)
-        same = profile_text(ta) == profile_text(tb) if f.endswith("Cargo.toml") else ta == tb
+        same = build_text(f, ta) == build_text(f, tb)
         build[f] = "identical" if same else "differs"
         if not same:
             diffs.append(f)
@@ -312,6 +331,23 @@ def refs_check(repo, a, b):
 # --- ビルドの来歴 ---------------------------------------------------------------------------------
 
 
+ARM_RE = re.compile(r"[a-z][a-z0-9-]{2,13}")
+REV_RE = re.compile(r"[0-9A-Za-z_][0-9A-Za-z._/^~@{}-]*")
+REQUIRED = (B, AA, ACTIX)
+
+
+def check_names(names):
+    """腕の名前が許可パターンに一致し、重複せず、必須の腕（fandhe-b・fandhe-bb・actix）があること。パス結合に使うため fail-closed。"""
+    for n in names:
+        if not ARM_RE.fullmatch(n):
+            raise j.InputFail("腕の名前が不正: %r" % n[:40])
+    if len(set(names)) != len(names):
+        raise j.InputFail("腕の名前が重複している")
+    for r in REQUIRED:
+        if r not in names:
+            raise j.InputFail("必須の腕が無い: %s" % r)
+
+
 def sha256_file(path):
     return j.sha256_of(path)
 
@@ -319,6 +355,7 @@ def sha256_file(path):
 def write_ref(arms, meta, out):
     """arms: ["名前=commit=パス"]。fandhe-bb は fandhe-b と byte 同一でなければならない（A/A 番兵）。"""
     rows = []
+    check_names([x.split("=", 2)[0] for x in arms])
     for spec in arms:
         name, commit, path = spec.split("=", 2)
         p = Path(path)
@@ -336,7 +373,10 @@ def write_ref(arms, meta, out):
 def verify_ref(ref, bins):
     """bins: "名前=パス,..."。来歴の sha256 と実バイナリが全腕で一致し、番兵が対象と同一であること。"""
     doc = json.loads(Path(ref).read_text(encoding="utf-8"))
+    check_names([r["name"] for r in doc["arms"]])
     want = {r["name"]: r for r in doc["arms"]}
+    if want[AA]["sha256"] != want[B]["sha256"]:
+        raise j.InputFail("来歴の %s が %s と同一でない" % (AA, B))
     got = {}
     for kv in bins.split(","):
         k, _, v = kv.partition("=")
@@ -346,7 +386,27 @@ def verify_ref(ref, bins):
     for k, v in got.items():
         if not Path(v).is_file() or sha256_file(v) != want[k]["sha256"]:
             raise j.InputFail("%s の sha256 が来歴と一致しない" % k)
+    if sha256_file(got[AA]) != sha256_file(got[B]):
+        raise j.InputFail("実バイナリの %s が %s と byte 同一でない" % (AA, B))
     return doc
+
+
+def check_ref(ref, expect):
+    """来歴の腕の並びと各腕の commit が、要求（名前=commit の並び）と完全一致すること。"""
+    doc = json.loads(Path(ref).read_text(encoding="utf-8"))
+    got = [(r["name"], r["commit"]) for r in doc["arms"]]
+    want = [tuple(e.split("=", 1)) for e in expect]
+    if got != want:
+        raise j.InputFail("来歴が要求と違う。来歴: %s / 要求: %s" % (", ".join("%s=%s" % (n, c[:8]) for n, c in got), ", ".join("%s=%s" % (n, c[:8]) for n, c in want)))
+
+
+def bins_line(ref, d, fmt):
+    """来歴の腕名（検証済み）から bins-compare（名前=パス,...）か、pack 用のパス列（bin/名前、番兵を除く）を作る。"""
+    names = [r["name"] for r in json.loads(Path(ref).read_text(encoding="utf-8"))["arms"]]
+    check_names(names)
+    if fmt == "pack":
+        return " ".join("bin/%s" % n for n in names if n != AA)
+    return ",".join("%s=%s/bin/%s" % (n, d, n) for n in names)
 
 
 # --- CLI ----------------------------------------------------------------------------------------
@@ -368,6 +428,13 @@ def main(argv):
     wr.add_argument("--arm", action="append", required=True, help="名前=commit=実行ファイルのパス")
     wr.add_argument("--meta", action="append", default=[], help="キー=値")
     wr.add_argument("--out", required=True)
+    ck = sub.add_parser("check-ref")
+    ck.add_argument("--ref", required=True)
+    ck.add_argument("--arm", action="append", required=True, help="名前=commit（並びも照合する）")
+    bl_ = sub.add_parser("bins-line")
+    bl_.add_argument("--ref", required=True)
+    bl_.add_argument("--dir", required=True)
+    bl_.add_argument("--format", choices=("bins", "pack"), default="bins")
     vr = sub.add_parser("verify-ref")
     vr.add_argument("--ref", required=True)
     vr.add_argument("--bins", required=True)
@@ -375,6 +442,12 @@ def main(argv):
     try:
         if ns.cmd == "write-ref":
             write_ref(ns.arm, ns.meta, ns.out)
+            return 0
+        if ns.cmd == "check-ref":
+            check_ref(ns.ref, ns.arm)
+            return 0
+        if ns.cmd == "bins-line":
+            print(bins_line(ns.ref, ns.dir, ns.format))
             return 0
         if ns.cmd == "verify-ref":
             doc = verify_ref(ns.ref, ns.bins)
