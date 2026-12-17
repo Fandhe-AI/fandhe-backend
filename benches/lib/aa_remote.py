@@ -102,11 +102,12 @@ def topn_min(pct, workers):
     return min(sorted(pct, reverse=True)[:max(1, min(workers, len(pct)))])
 
 
-def pinned_busy(a, b, workers):
+def pinned_busy(a, b, workers, cpus):
     """前後の cpuN 行からコア別 busy（%）と、busy の高い上位 N（N=ワーカ数）の最小値を返す。
-    どの CPU も前後で欠けた、または経過が 0 なら None（飽和を確認できないので、記録しない）。"""
-    cores = sorted(set(a) & set(b))
-    if not cores:
+    busy は baseline_2host.py の window_stats と同じ定義（user・nice・system・irq・softirq の合計 / steal・iowait を含む総時間）。
+    固定 CPU の行が前後のどちらかで 1 つでも欠けた、または経過が 0 なら None（残りのコアだけで飽和を判定せず、記録しない）。"""
+    cores = sorted(cpus)
+    if not cores or set(a) != set(cores) or set(b) != set(cores):
         return None
     pct = []
     for c in cores:
@@ -114,7 +115,7 @@ def pinned_busy(a, b, workers):
         tot = sum(d)
         if tot <= 0:
             return None
-        pct.append(100.0 * (tot - d[3] - d[4]) / tot)
+        pct.append(100.0 * (d[0] + d[1] + d[2] + d[5] + d[6]) / tot)
     return {"pinned_busy_pct": pct, "pinned_topn_min_busy_pct": topn_min(pct, workers)}
 
 
@@ -338,7 +339,7 @@ def serve(args):
                        "busy_jiffies": d["busy_jiffies"], "softirq_pct": d["softirq_pct"], "steal_pct": d["steal_pct"],
                        "worker_util": (jj / CLK / wall) / b["workers"] if wall > 0 else 0.0}
                 if b.get("pc0"):
-                    pb = pinned_busy(b["pc0"], proc_stat_percpu(b["cpus"]), b["workers"])
+                    pb = pinned_busy(b["pc0"], proc_stat_percpu(b["cpus"]), b["workers"], b["cpus"])
                     if pb:
                         rec.update(pb)
                 print("AAR-SESSION " + json.dumps(rec, sort_keys=True), flush=True)

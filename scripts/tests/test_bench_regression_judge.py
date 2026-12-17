@@ -187,16 +187,30 @@ class PinnedBusyRecord(unittest.TestCase):
                 b = ar.proc_stat_percpu([1, 2])
             finally:
                 ar.PROC = old
-        r1 = ar.pinned_busy(a, b, 1)
+        r1 = ar.pinned_busy(a, b, 1, [1, 2])
         self.assertEqual(r1["pinned_busy_pct"], [99.0, 50.0])
         self.assertEqual(r1["pinned_topn_min_busy_pct"], 99.0)
-        self.assertEqual(ar.pinned_busy(a, b, 2)["pinned_topn_min_busy_pct"], 50.0)
-        self.assertEqual(ar.pinned_busy(a, b, 8)["pinned_topn_min_busy_pct"], 50.0)
+        self.assertEqual(ar.pinned_busy(a, b, 2, [1, 2])["pinned_topn_min_busy_pct"], 50.0)
+        self.assertEqual(ar.pinned_busy(a, b, 8, [1, 2])["pinned_topn_min_busy_pct"], 50.0)
 
     def test_missing_or_stalled_cpu_records_nothing(self):
-        self.assertIsNone(ar.pinned_busy({}, {}, 1))
+        self.assertIsNone(ar.pinned_busy({}, {}, 1, [1]))
         z = {1: [0] * 8}
-        self.assertIsNone(ar.pinned_busy(z, z, 1))
+        self.assertIsNone(ar.pinned_busy(z, z, 1, [1]))
+
+    def test_partially_missing_cpu_records_nothing(self):
+        # 固定 2 コアのうち 1 行が前後どちらかで欠けたら、残りのコアだけで算出しない
+        a = {1: [0] * 8, 2: [0] * 8}
+        b = {1: [99, 0, 0, 1, 0, 0, 0, 0], 2: [99, 0, 0, 1, 0, 0, 0, 0]}
+        self.assertIsNotNone(ar.pinned_busy(a, b, 1, [1, 2]))
+        self.assertIsNone(ar.pinned_busy({1: a[1]}, b, 1, [1, 2]))
+        self.assertIsNone(ar.pinned_busy(a, {1: b[1]}, 1, [1, 2]))
+
+    def test_steal_is_not_busy(self):
+        # 実処理 90%・steal 10% のコアは 90%（steal を busy に数えない。window_stats と同じ）
+        a = {1: [0] * 8}
+        b = {1: [90, 0, 0, 0, 0, 0, 0, 10]}
+        self.assertEqual(ar.pinned_busy(a, b, 1, [1])["pinned_topn_min_busy_pct"], 90.0)
 
     def test_fields_pass_session_validation(self):
         with tempfile.TemporaryDirectory() as d:
