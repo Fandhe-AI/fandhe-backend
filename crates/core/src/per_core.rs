@@ -551,7 +551,10 @@ mod backlog_tests {
         let mut default = Server::new()
             .bind_per_core("127.0.0.1:0", PerCoreConfig::new())
             .unwrap();
-        assert_eq!(default.rebind_handle().inner.backlog(), 1024);
+        assert_eq!(
+            default.rebind_handle().inner.backlog(),
+            crate::server::DEFAULT_LISTEN_BACKLOG
+        );
     }
 
     #[test]

@@ -165,7 +165,7 @@ const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 /// 超えると accept キューがあふれ、SYN が捨てられて約 1 秒の再送待ちになるため。実効値は
 /// kernel の `net.core.somaxconn` で頭打ちになる。旧挙動へは `Server::listen_backlog(128)`。
 /// 根拠は `docs/design/listen-backlog-default.md`。
-const DEFAULT_LISTEN_BACKLOG: u32 = 1024;
+pub(crate) const DEFAULT_LISTEN_BACKLOG: u32 = 1024;
 
 /// `listener.accept()` がエラーを返した際、次の accept 試行までの待機時間。
 ///
