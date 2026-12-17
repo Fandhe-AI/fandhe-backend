@@ -2,6 +2,7 @@
 
 #![cfg(all(feature = "unstable-per-core", target_os = "linux"))]
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::num::NonZeroUsize;
@@ -23,6 +24,17 @@ impl Handler for FixedHandler {
         Box::pin(std::future::ready(
             Response::new(200, BODY.to_vec()).with_content_type("text/plain"),
         ))
+    }
+}
+
+/// 実行スレッド名（`fandhe-per-core-w{id}`）を記録するハンドラ。
+struct RecordingHandler(Arc<Mutex<BTreeSet<String>>>);
+impl Handler for RecordingHandler {
+    fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+        if let Some(name) = std::thread::current().name() {
+            self.0.lock().unwrap().insert(name.to_owned());
+        }
+        FixedHandler.handle(head, body)
     }
 }
 
@@ -55,7 +67,9 @@ fn get_once(addr: SocketAddr) -> Vec<u8> {
 fn override_two_workers_serves_connections_and_shuts_down() {
     let resolved: Resolved = Arc::default();
     let cfg = PerCoreConfig::new().workers(NonZeroUsize::new(2).unwrap());
+    let seen_threads: Arc<Mutex<BTreeSet<String>>> = Arc::default();
     let bound = server_with_sink(&resolved)
+        .handler(RecordingHandler(Arc::clone(&seen_threads)))
         .bind_per_core("127.0.0.1:0", cfg)
         .unwrap();
     let addr = bound.local_addr().unwrap();
@@ -68,12 +82,35 @@ fn override_two_workers_serves_connections_and_shuts_down() {
         })
     });
 
-    for _ in 0..16 {
-        let resp = get_once(addr);
+    // 先に全接続を張ってから要求を流し、least-conn で複数ワーカへ配られるようにする。
+    let mut conns: Vec<TcpStream> = (0..8)
+        .map(|_| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap())
+        .collect();
+    for s in &mut conns {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    }
+    for s in &mut conns {
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).unwrap();
         let text = String::from_utf8_lossy(&resp);
         assert!(text.starts_with("HTTP/1.1 200"), "応答: {text}");
         assert!(resp.ends_with(BODY), "本文が一致しない: {text}");
     }
+    for _ in 0..8 {
+        let resp = get_once(addr);
+        assert!(resp.ends_with(BODY));
+    }
+    let threads = seen_threads.lock().unwrap().clone();
+    assert!(
+        threads.len() >= 2,
+        "接続が 2 本以上のワーカへ配られていない: {threads:?}"
+    );
+    assert!(
+        threads.iter().all(|n| n.starts_with("fandhe-per-core-w")),
+        "{threads:?}"
+    );
 
     let started = Instant::now();
     stop_tx.send(()).unwrap();
