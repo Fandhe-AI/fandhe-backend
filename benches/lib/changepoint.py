@@ -216,14 +216,16 @@ def validate_changepoint(d):
             raise Bad("%s が不正" % key)
         for e in lst:
             if (not isinstance(e, dict) or set(e) != {"metric", "rule", "at_entry", "stat", "threshold"}
+                    or not all(isinstance(e[k], str) for k in ("metric", "rule", "at_entry"))
                     or e["metric"] not in JUDGED or e["rule"] not in RULES or e["at_entry"] not in names
                     or not finite(e["stat"]) or not finite(e["threshold"])):
                 raise Bad("%s の要素が不正" % key)
-    for e in d.get("excluded", []):
-        if not isinstance(e, dict) or set(e) != {"entry", "reason"} or not ENTRY.match(str(e["entry"])) or e["reason"] not in EXCLUDED:
-            raise Bad("excluded の要素が不正")
     if not isinstance(d.get("excluded"), list) or not isinstance(d.get("params"), dict):
         raise Bad("excluded/params が不正")
+    for e in d["excluded"]:
+        if (not isinstance(e, dict) or set(e) != {"entry", "reason"} or not ENTRY.match(str(e["entry"]))
+                or not isinstance(e["reason"], str) or e["reason"] not in EXCLUDED):
+            raise Bad("excluded の要素が不正")
     if not all(finite(x) for x in d["params"].values()):
         raise Bad("params が不正")
     if v in ("PASS", "FAIL") and len(pts) < d["params"].get("n_min", 1 << 30):
@@ -430,7 +432,7 @@ def main(argv):
             sys.stdout.write(rj.dump(run_eval(srcs, reps, rj.opt(a, "--seed", "eval1145"))))
             return 0
         raise Bad("未知のサブコマンド")
-    except (Bad, base.InputError, ValueError, KeyError, OSError, json.JSONDecodeError) as e:
+    except (Bad, base.InputError, ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
         sys.stderr.write("エラー: %s\n" % e)
         return 2
 

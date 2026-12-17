@@ -411,7 +411,7 @@ cmd_run() {
     raise_alarm "${verdict}" "${alarm}" "${vfile}" "$(jq -r '.consecutive_blocked // 0' <<<"${hs}")"
     log "判定: ${verdict}"
     # 変化点は判定とは独立の記録と起票。失敗しても run の終了コードは変えない（ログは必ず出す）
-    ( changepoint_check "${alarm}" ) || log "変化点検知は合否を出さなかった、または失敗した（run の判定は変えない）"
+    ( changepoint_check "${alarm}" ) || true  # 終了コードごとの記録は changepoint_check 内で済み、run の判定は変えない
     exit "${jrc}"
 }
 

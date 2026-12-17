@@ -427,7 +427,9 @@ class Changepoint(unittest.TestCase):
         for mutate in (lambda d: d.update(extra=1), lambda d: d.update(exit_code=0), lambda d: d.update(verdict="PASS", exit_code=0),
                        lambda d: d["detections"][0].update(rule="X"), lambda d: d["points"][0].update(cur="zz"),
                        lambda d: d.update(base_sha="/home/x/y"), lambda d: d["excluded"].append({"entry": "x", "reason": "fail"}),
-                       lambda d: d["params"].update(note="10.1.2.3"), lambda d: d.update(points=d["points"][:2])):
+                       lambda d: d["params"].update(note="10.1.2.3"), lambda d: d.update(points=d["points"][:2]),
+                       lambda d: d.update(excluded=5), lambda d: d["detections"][0].update(at_entry={}),
+                       lambda d: d["detections"][0].update(metric=[]), lambda d: d.update(params=[1])):
             d = json.loads(json.dumps(good))
             mutate(d)
             with self.assertRaises(rj.Bad):
