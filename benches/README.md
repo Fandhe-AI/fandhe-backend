@@ -1501,7 +1501,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | ハーネス | `benches/*.sh`・`lib/`・`reject/`・`refs/`・`spikes/` | スクリプト一覧の表を参照 |
 | IaC | `benches/infra/`（gcloud スクリプト。Terraform は使わない） | [`infra/README.md`](infra/README.md) |
 | 結果 JSON | `reports/*.json`・`reports/<topic>/*.json` | 版は下表 |
-| 生データ | git 管理は `reports/data/<topic>/` のみ。それ以外は `benches/out/`（git 管理外） | 下記の方針 |
+| 生データ | git 管理は `reports/data/<topic>/` のみ（回帰検知の記録は `reports/data/regress-dedicated/`）。それ以外は `benches/out/`（git 管理外） | 下記の方針 |
 
 生データの方針:
 - git に入れるのは `reports/data/<topic>/` 配下で、1 ファイル 1 MiB 以下を目安にし、大きいものは gzip にする。コミット前に `bash benches/publish-audit.sh --dir <run-dir> --extra-pattern-file <リポジトリ外のファイル>` を通し、ヒットしたファイルはコミットしない（値を置換した場合は `raw[].sha256` との対応が崩れるので記録する）
@@ -1525,7 +1525,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | 指標 | 入口 | 実行場所 | 対象 | 限界 |
 |------|------|----------|------|------|
 | M1・M1' | `baseline-2host.sh build/serve/drive/assemble/render` | 2 台構成 | fandhe・axum・hyper・actix | 単発・同日・同じ VM 組での相対比較に限る |
-| M2 | `bench-pipeline.sh`（`TARGET_BIN` で対象を指定） | サーバ VM の loopback | 任意のバイナリ | 結果 JSON は v1 に寄せただけで未検証。判定に使わない |
+| M2 | `bench-pipeline.sh`（`TARGET_BIN` で対象を指定） | サーバ VM の loopback | 任意のバイナリ | 出力は独自の小さな JSON（`mode: pipeline`・`rps`・`rps_runs`）で結果 JSON スキーマ v1 ではない。判定に使わない |
 | M3 | CPU/req は M1、p99 は M1' から読む。負荷時 RSS は `spikes/zero-tax/s3/s3-measure.sh` | 2 台構成・VM | fandhe のみ | 比較実装の負荷時 RSS は未整備 |
 | M4 | `bench-adversarial.sh` | サーバ VM の loopback（外部へは向けられない） | core-bench のみ | 比較実装は対象外 |
 | M5 | `baseline-2host.sh m5`（中身は `bench-reject.sh`） | サーバ VM の loopback | 共通 2 経路は全実装。gate・413 は fandhe のみ | M1 とは条件が異なる |
@@ -1538,7 +1538,9 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 2. `run.sh prepare <run-id>`、`run.sh detach <run-id> build -- bash benches/baseline-2host.sh build`。`run.sh status <run-id> build` が 0 になるまで待つ
 3. M1・M1': `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`。実装を 2 つずつのスライスに分け、終わるたびに回収する（詳細は `reports/issue1091-baseline.md` の「再現手順」）
 4. M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`
-5. M2・M4: `run.sh exec` または `detach` でサーバ VM 上の `bench-pipeline.sh`・`bench-adversarial.sh` を loopback で実行し、`run.sh get` で回収する
+5. M2・M4（サーバ VM の loopback。env の一覧は各スクリプト冒頭のコメント）:
+   - M2: `run.sh detach <run-id> m2 -- env RESULT_JSON=\$HOME/m2.json bash benches/bench-pipeline.sh`（`wrk` が要る。無ければ終了コード 2）。`run.sh status <run-id> m2` が 0 になったら `run.sh get <run-id> m2.json <手元のファイル>`
+   - M4: `run.sh detach <run-id> m4 -- env OUT_DIR=\$HOME/m4 bash benches/bench-adversarial.sh`。出力は `\$HOME/m4/result.json`（結果 JSON スキーマ v1）。同様に `status` の後 `get` で回収する
 6. 後始末（省略しない）: `run.sh destroy <run-id>` → `run.sh verify-clean <run-id>`。手動で作った Cloud NAT・Cloud Router を削除し、`gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空であることを確認する
 7. 結果は JSON を正本として `baseline-2host.sh assemble` で作り、`render` で md を生成する（手で写さない）。続けて `bash benches/validate-result.sh <json>` で検証する
 
@@ -1546,12 +1548,17 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 ### 結果 JSON の版（`reports/` 配下の全件）
 
-| `schema` | 版 | 検証 |
-|----------|----|------|
-| `fandhe-bench-result` | 1.0 | `validate-result.sh`（15 件すべて妥当） |
-| `aa-mde/v1`・`aa-mde/v2` | A/A の MDE 結果（`aa-mde.sh`） | 専用の形式。スキーマ検証なし |
-| `probe-null/v2`・`probe-null-l1-profile/v1` | probe-null の結果 | 同上 |
-| `s3-items/v1`・`world-fastest-spikes/v1` ほか | スパイク集約 | 同上（`lib/world_fastest_spikes.py`） |
-| `*.ext.json` | v1 に載らない補助 | スキーマ外 |
+`git ls-files` の `benches/reports/**/*.json` 111 件を `schema` の値で数えた（2026-12-17 時点）。
+
+| `schema` | 件数 | 検証 |
+|----------|------|------|
+| `fandhe-bench-result`（版 1.0） | 15 | `validate-result.sh`（15 件すべて妥当） |
+| `aa-mde/v1`・`aa-mde/v2`・`aa-mde/v1-schedule` | 2・6・2 | 専用の形式（`aa-mde.sh`）。スキーマ検証なし |
+| `probe-null/v2`・`probe-null-l1-profile/v1` | 1・3 | 専用の形式。同上 |
+| `s3-items/v1`・`world-fastest-spikes/v1`・`s3-m5-smoke-report/v1`・`issue1107-s3-m5-reconnect-diag/v1` | 3・1・1・1 | スパイク集約・診断。同上 |
+| `fandhe-bench-verdict` | 5 | 判定の記録。版は `schema` でなく `version: 1` で持つ。同上 |
+| `regress-dedicated-job/v1` | 3 | 回帰検知（層 3）の実行設定（`reports/data/regress-dedicated/`）。同上 |
+| `adr1-judge/v1`・`adr3-extra/v1`・`issue1130-eval/v1`・`pgo-bolt-analysis/v1`・`bench-compare-gcp/v1`・`fandhe-bench-build-profile/1` | 各 1 | 個別の分析・集計。同上 |
+| `schema` なし | 62 | 生データ・補助（`reports/data/compare-gcp/`・`reports/data/issue1101-l1-breakdown/`・`reports/data/issue1090*`・regress-dedicated の `env-manifest`/`job-config`・`*.ext.json`・`reports/issue1100/` ほか）。`raw[].sha256` との対応を保つため版のフィールドを後から足さない |
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
