@@ -188,6 +188,7 @@ fn read_response(s: &mut TcpStream) -> String {
     }
     let head = String::from_utf8_lossy(&buf).to_ascii_lowercase();
     assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/plain"), "{head}");
     let len: usize = head
         .split("content-length: ")
         .nth(1)
@@ -243,9 +244,12 @@ fn ac12_max_connections_is_global_with_four_workers() {
     fourth
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    let mut out = Vec::new();
-    let _ = fourth.read_to_end(&mut out);
-    assert!(out.starts_with(b"HTTP/1.1 200"), "解放後に処理されない");
+    // read_response がステータス行・Content-Type・Content-Length・本文長を検証する。
+    let body = read_response(&mut fourth);
+    assert!(
+        body.starts_with(THREAD_PREFIX),
+        "解放後の本文が不正: {body}"
+    );
     for s in &mut held {
         let mut sink = Vec::new();
         let _ = s.read_to_end(&mut sink);

@@ -28,7 +28,9 @@ CONNS="${PER_CORE_CONNS:-64}"
 # 起動対象は専用の PER_CORE_BIN だけで決め、外の TARGET_BIN は見ない（誤って axum-ref を計測しない）。
 TARGET_BIN="${PER_CORE_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
 # skew-client は空の [workspace] を持つ standalone クレートで、成果物は自身の target 配下に出る。
-SKEW_BIN="${REPO_ROOT}/benches/spikes/skew-client/target/release/skew-client"
+# CARGO_TARGET_DIR の影響を避けるため、ビルドは --target-dir で出力先をここへ固定する。
+SKEW_TARGET="${REPO_ROOT}/benches/spikes/skew-client/target"
+SKEW_BIN="${SKEW_TARGET}/release/skew-client"
 TARGET_HOST="127.0.0.1"
 TARGET_PORT="${PORT}"
 TARGET_URL="http://${TARGET_HOST}:${TARGET_PORT}"
@@ -57,6 +59,13 @@ need_uint() { [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "$1 は正の整数にし
 need_uint PER_CORE_PORT "${PORT}"
 need_uint PER_CORE_SECS "${SECS}"
 need_uint PER_CORE_CONNS "${CONNS}"
+# 比の上限は正の整数か小数だけ受ける（非数値は awk で文字列比較になり PASS へ倒れる）。
+if [ -n "${PER_CORE_IMBALANCE_MAX:-}" ]; then
+    if ! [[ "${PER_CORE_IMBALANCE_MAX}" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]] ||
+        ! LC_ALL=C awk -v m="${PER_CORE_IMBALANCE_MAX}" 'BEGIN{exit !(m+0>0)}'; then
+        die 2 "PER_CORE_IMBALANCE_MAX は正の整数または小数にしてください（${PER_CORE_IMBALANCE_MAX}）"
+    fi
+fi
 
 # 前提が欠けたら計測せず BLOCKED（PASS にしない）。
 require_dedicated() {
@@ -102,7 +111,7 @@ cmd_build() {
     cargo build --release -p fandhe-backend-core --example per_core_accept \
         --features unstable-per-core,websocket --manifest-path "${REPO_ROOT}/Cargo.toml" ||
         die 2 "BLOCKED: per_core_accept のビルドに失敗"
-    cargo build --release --manifest-path "${BENCH_DIR}/spikes/skew-client/Cargo.toml" ||
+    cargo build --release --manifest-path "${BENCH_DIR}/spikes/skew-client/Cargo.toml" --target-dir "${SKEW_TARGET}" ||
         die 2 "BLOCKED: skew-client のビルドに失敗"
 }
 
@@ -111,16 +120,18 @@ cmd_mixed() {
     require_skew
     mkwork
     launch per-core
-    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 >/dev/null &
+    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 >"${WORK}/held.json" &
     local held="$!" p99 conn busy json verdict=INCONCLUSIVE
     p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles.p99 * 1000')" || die 2 "BLOCKED: oha の計測に失敗（mixed）"
-    wait "${held}" || true
+    wait "${held}" || die 2 "BLOCKED: skew-client が失敗した（長寿命接続を維持できていない）"
+    jq -e --argjson n "${CONNS}" '.conns_used == $n and .errors == 0' "${WORK}/held.json" >/dev/null ||
+        die 2 "BLOCKED: 必要な長寿命接続（${CONNS} 本）が維持されていない"
     conn="$(max_ratio connection_imbalance "${WORK}/err.per-core")"
     busy="$(max_ratio busy_imbalance "${WORK}/err.per-core")"
     json="$(jq -nc --argjson p "${p99}" --arg c "${conn}" --arg b "${busy}" \
         '{ac:"AC-L3-2",sub:"mixed",p99_ms:$p,max_connection_imbalance:$c,max_busy_imbalance:$b}')"
     if [ -n "${PER_CORE_IMBALANCE_MAX:-}" ] && [ -n "${conn}" ]; then
-        verdict="$(awk -v v="${conn}" -v m="${PER_CORE_IMBALANCE_MAX}" 'BEGIN{print (v<=m)?"PASS":"FAIL"}')"
+        verdict="$(LC_ALL=C awk -v v="${conn}" -v m="${PER_CORE_IMBALANCE_MAX}" 'BEGIN{print (v+0<=m+0)?"PASS":"FAIL"}')"
     fi
     finish "${verdict}" "${json}"
 }
@@ -235,10 +246,12 @@ shutdown_run() {
         wait_for_health 10000 >/dev/null || die 2 "BLOCKED: rolling の新プロセスが起動しない（${mode}）"
         kill -0 "${SERVER_PID}" 2>/dev/null || die 2 "BLOCKED: rolling の新プロセスが終了した（${mode}）"
     fi
-    wait "${load}" || true
+    wait "${load}" || die 2 "BLOCKED: oha が失敗した（${mode}）"
     stop_server
-    # 閉じたポートへの再試行（接続拒否・接続確立失敗）は shutdown の質ではなく停止期間の長さで決まるので除く。
-    errs="$(jq -r '[.errorDistribution // {} | to_entries[] | select(.key | test("refused|connect|Connect") | not) | .value] | add // 0' \
+    # 確立時の拒否（connection refused・error trying to connect）は停止期間の長さで決まるので除く。
+    # 確立後のリセット・切断（connection reset / closed）は集計する。
+    [ -s "${WORK}/load.${mode}.json" ] || die 2 "BLOCKED: oha の JSON が空（${mode}）"
+    errs="$(jq -er '[.errorDistribution // {} | to_entries[] | select(.key | test("refused|error trying to connect|tcp connect error"; "i") | not) | .value] | add // 0' \
         "${WORK}/load.${mode}.json")" || die 2 "BLOCKED: oha の JSON を読めない（${mode}）"
     SHUTDOWN_RESULT="${errs}"
 }
@@ -252,7 +265,7 @@ cmd_shutdown() { # 引数: rolling(0/1)
     shutdown_run per-core "$1"
     p="${SHUTDOWN_RESULT}"
     # per-core ≤ default を、途中で断たれた要求数（接続拒否を除く）で見る。
-    awk -v d="${d}" -v p="${p}" 'BEGIN{exit !(p+0<=d+0)}' || verdict=FAIL
+    LC_ALL=C awk -v d="${d}" -v p="${p}" 'BEGIN{exit !(p+0<=d+0)}' || verdict=FAIL
     finish "${verdict}" "$(jq -nc --arg d "${d}" --arg p "${p}" --argjson r "$1" \
         '{ac:"AC-L3-5",sub:(if $r==1 then "rolling" else "sigterm" end),default:$d,per_core:$p,unit:"断たれた要求数（接続拒否除く）"}')"
 }
