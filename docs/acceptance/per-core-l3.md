@@ -20,7 +20,7 @@ AC-L3-7 の切り戻し手順の文書は #1129 が書く。本書は「再起�
 
 ## 専有機の手順
 
-前提: Linux、`PER_CORE_DEDICATED=1`、`oha`・`jq`・`curl`・`taskset`（`cpu-limit` は `systemd-run`、`sigterm`・`rolling` は `nstat` も）。
+前提: Linux、`PER_CORE_DEDICATED=1`、`oha`・`jq`・`curl`・`taskset`（`cpu-limit` は `systemd-run`）。
 欠ければ計測せず終了コード 2（BLOCKED）。
 
 ```text

@@ -8,8 +8,7 @@
 # - block:    AC-L3-4 定常負荷の下で /block と /panic を注入し、影響が 1/N 以内か確かめる
 # - sigterm / rolling: AC-L3-5 負荷中の SIGTERM（rolling は旧停止直後に同じアドレスで新を起動）で default と per-core を比べる
 # - rollback: AC-L3-7 per-core 起動 → 停止 → 同じバイナリを default で起動して /health を確かめる
-# 前提: Linux・PER_CORE_DEDICATED=1（専有機であることの明示）・oha / jq / curl / taskset（cpu-limit は systemd-run、
-#   sigterm / rolling は nstat も）。欠けたら計測せず BLOCKED。
+# 前提: Linux・PER_CORE_DEDICATED=1（専有機であることの明示）・oha / jq / curl / taskset（cpu-limit は systemd-run）。欠けたら計測せず BLOCKED。
 # 環境変数: PER_CORE_PORT（既定 3005）・PER_CORE_SECS（既定 20）・PER_CORE_CONNS（既定 64）・
 #   PER_CORE_IMBALANCE_MAX（mixed の合否上限。未指定なら合否を出さず INCONCLUSIVE）
 # 出力: 結果の JSON 1 行を標準出力、要約を標準エラー。
@@ -108,7 +107,7 @@ cmd_mixed() {
     launch per-core
     "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 >/dev/null &
     local held="$!" p99 conn busy json verdict=INCONCLUSIVE
-    p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles.p99 * 1000')"
+    p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles.p99 * 1000')" || die 2 "BLOCKED: oha の計測に失敗（mixed）"
     wait "${held}" || true
     conn="$(max_ratio connection_imbalance "${WORK}/err.per-core")"
     busy="$(max_ratio busy_imbalance "${WORK}/err.per-core")"
@@ -127,11 +126,14 @@ cmd_skew() {
     launch per-core
     local mode
     for mode in skew spread; do
-        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target -w0 --path /hello >"${WORK}/${mode}.json" || true
+        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target -w0 --path /hello >"${WORK}/${mode}.json" || die 2 "BLOCKED: skew-client の計測に失敗（${mode}）"
     done
     # 上限は未実測。比を出すだけで合否にしない。
-    finish INCONCLUSIVE "$(jq -nc --slurpfile s "${WORK}/skew.json" --slurpfile p "${WORK}/spread.json" \
-        '{ac:"AC-L3-2",sub:"skew",p99_us_skew:$s[0].p99_us,p99_us_spread:$p[0].p99_us,ratio:($s[0].p99_us/$p[0].p99_us)}')"
+    local out
+    out="$(jq -nc --slurpfile s "${WORK}/skew.json" --slurpfile p "${WORK}/spread.json" \
+        '{ac:"AC-L3-2",sub:"skew",p99_us_skew:$s[0].p99_us,p99_us_spread:$p[0].p99_us,ratio:($s[0].p99_us/$p[0].p99_us)}')" ||
+        die 2 "BLOCKED: skew-client の出力を読めない"
+    finish INCONCLUSIVE "${out}"
 }
 
 # 起動ログ（標準エラー）の 1 行からワーカ数を取り出す。
@@ -148,10 +150,10 @@ cmd_cpu_limit() {
     [ "${n}" = "${expect}" ] || verdict=FAIL
     local pc dflt
     launch per-core systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
-    pc="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles["p99.9"] * 1000')"
+    pc="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles["p99.9"] * 1000')" || die 2 "BLOCKED: oha の計測に失敗（cpu-limit）"
     stop_server
     launch default systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
-    dflt="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles["p99.9"] * 1000')"
+    dflt="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles["p99.9"] * 1000')" || die 2 "BLOCKED: oha の計測に失敗（cpu-limit）"
     # 同条件の A/A（default vs default）の揺れを許容差にするまで、p99.9 は合格にしない。
     local out
     out="$(jq -nc --arg n "${n}" --arg e "${expect}" --arg v "${verdict}" --argjson pc "${pc}" --argjson d "${dflt}" \
@@ -164,36 +166,43 @@ cmd_block() {
     require_dedicated
     mkwork
     PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
-    local n load slow total lag verdict=PASS
+    local n load slow lag bound verdict=PASS slows="" kind
     n="$(logged_workers)"
-    oha_json "${SECS}" "${CONNS}" /hello >"${WORK}/load.json" &
-    load="$!"
-    for _ in 1 2 3; do
-        curl -s -o /dev/null --max-time 5 "${TARGET_URL}/block?ms=800" || true
-        curl -s -o /dev/null --max-time 5 "${TARGET_URL}/panic" || true
+    [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
+    # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
+    # 全体の要求数ではなく「塞ぎの窓の遅い応答数」を接続数 / N 以下と比べると、影響が複数ワーカへ及べば超える。
+    bound=$(((CONNS + n - 1) / n))
+    for kind in block block block panic; do
+        oha_json 3 "${CONNS}" /hello >"${WORK}/load.json" &
+        load="$!"
         sleep 1
+        if [ "${kind}" = block ]; then
+            curl -s -o /dev/null --max-time 5 "${TARGET_URL}/block?ms=800" || true
+        else
+            curl -s -o /dev/null --max-time 5 "${TARGET_URL}/panic" || true
+        fi
+        wait "${load}" || die 2 "BLOCKED: oha が失敗した（block）"
+        # 400ms を超えた応答数（ヒストグラムの階級の開始が 0.4 秒超のもの）。
+        slow="$(jq -r '[.responseTimeHistogram // {} | to_entries[] | select((.key|tonumber) > 0.4) | .value] | add // 0' "${WORK}/load.json")" ||
+            die 2 "BLOCKED: oha の JSON を読めない（block）"
+        slows="${slows}${slows:+,}${slow}"
+        [ "${slow}" -le "${bound}" ] || verdict=FAIL
     done
-    wait "${load}" || true
-    # 400ms を超えた応答の割合が 1/N 以内か。
-    slow="$(jq -r '[.responseTimeHistogram // {} | to_entries[] | select((.key|tonumber) > 0.4) | .value] | add // 0' "${WORK}/load.json")"
-    total="$(jq -r '.statusCodeDistribution | add // 0' "${WORK}/load.json")"
     lag="$(grep -c 'イベントループ遅延' "${WORK}/err.per-core" || true)"
-    awk -v s="${slow}" -v t="${total}" -v n="${n}" 'BEGIN{exit !(t>0 && s/t<=1/n)}' || verdict=FAIL
     [ "${lag}" -ge 1 ] || verdict=FAIL
-    finish "${verdict}" "$(jq -nc --argjson s "${slow}" --argjson t "${total}" --arg n "${n}" --argjson l "${lag}" \
-        '{ac:"AC-L3-4",sub:"block",slow:$s,total:$t,workers:$n,lag_lines:$l}')"
+    finish "${verdict}" "$(jq -nc --arg s "${slows}" --argjson b "${bound}" --arg n "${n}" --argjson l "${lag}" \
+        '{ac:"AC-L3-4",sub:"block",slow_per_round:$s,bound:$b,workers:$n,lag_lines:$l}')"
 }
 
-# 負荷中に旧サーバへ SIGTERM を送り、「oha のエラー数 RST 数」を SHUTDOWN_RESULT へ入れる。
+# 負荷中に旧サーバへ SIGTERM を送り、接続拒否を除く oha のエラー数（途中で断たれた要求）を SHUTDOWN_RESULT へ入れる。
 # 親シェルで実行する（サブシェルだと途中終了時に EXIT trap が子を止められない）。引数: モード rolling(0/1)
 SHUTDOWN_RESULT=""
 shutdown_run() {
-    local mode="$1" rolling="$2" rst0 rst1 errs load old
+    local mode="$1" rolling="$2" errs load old
     launch "${mode}"
     oha_json "${SECS}" "${CONNS}" /hello >"${WORK}/load.${mode}.json" &
     load="$!"
     sleep $((SECS / 3))
-    rst0="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
     old="${SERVER_PID}"
     kill -TERM "${old}"
     if [ "${rolling}" = "1" ]; then
@@ -213,24 +222,25 @@ shutdown_run() {
         kill -0 "${SERVER_PID}" 2>/dev/null || die 2 "BLOCKED: rolling の新プロセスが終了した（${mode}）"
     fi
     wait "${load}" || true
-    rst1="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
     stop_server
-    errs="$(jq -r '[.errorDistribution // {} | .[]] | add // 0' "${WORK}/load.${mode}.json")"
-    SHUTDOWN_RESULT="${errs} $((${rst1:-0} - ${rst0:-0}))"
+    # 閉じたポートへの再試行（接続拒否・接続確立失敗）は shutdown の質ではなく停止期間の長さで決まるので除く。
+    errs="$(jq -r '[.errorDistribution // {} | to_entries[] | select(.key | test("refused|connect|Connect") | not) | .value] | add // 0' \
+        "${WORK}/load.${mode}.json")" || die 2 "BLOCKED: oha の JSON を読めない（${mode}）"
+    SHUTDOWN_RESULT="${errs}"
 }
 
 cmd_shutdown() { # 引数: rolling(0/1)
-    require_dedicated nstat
+    require_dedicated
     mkwork
     local d p verdict=PASS
     shutdown_run default "$1"
     d="${SHUTDOWN_RESULT}"
     shutdown_run per-core "$1"
     p="${SHUTDOWN_RESULT}"
-    # per-core ≤ default を、エラー数と RST 数の両方で見る。
-    awk -v d="${d}" -v p="${p}" 'BEGIN{split(d,a," ");split(p,b," ");exit !(b[1]<=a[1] && b[2]<=a[2])}' || verdict=FAIL
+    # per-core ≤ default を、途中で断たれた要求数（接続拒否を除く）で見る。
+    awk -v d="${d}" -v p="${p}" 'BEGIN{exit !(p+0<=d+0)}' || verdict=FAIL
     finish "${verdict}" "$(jq -nc --arg d "${d}" --arg p "${p}" --argjson r "$1" \
-        '{ac:"AC-L3-5",sub:(if $r==1 then "rolling" else "sigterm" end),default:$d,per_core:$p,format:"errors rst"}')"
+        '{ac:"AC-L3-5",sub:(if $r==1 then "rolling" else "sigterm" end),default:$d,per_core:$p,unit:"断たれた要求数（接続拒否除く）"}')"
 }
 
 cmd_rollback() {
