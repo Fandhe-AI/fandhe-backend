@@ -2,14 +2,14 @@
 # per-core-acceptance.sh: unstable-per-core の受入計測のうち専有機が要るもの（イシュー #1128）。手動専用（CI には配線しない）。
 # 対応表・判定基準・手順: docs/acceptance/per-core-l3.md。サーバは crates/core/examples/per_core_accept.rs。
 # - build:    example と skew-client をビルドする
-# - mixed:    AC-L3-2 長寿命接続を抱えたまま短い要求を流し、偏り指標の最大値と p99 を出す
+# - mixed:    AC-L3-2 長寿命 HTTP 接続と WebSocket 接続を抱えたまま短い要求を流し、偏り指標の最大値と p99 を出す
 # - skew:     AC-L3-2 skew-client の skew と spread を同条件で比べる
 # - cpu-limit: AC-L3-3 cpuset / CPU quota の下の N と根拠ログの照合、スロットリング時の p99.9（A/A 基準）
 # - block:    AC-L3-4 定常負荷の下で /block と /panic を注入し、影響が 1/N 以内か確かめる
 # - sigterm / rolling: AC-L3-5 負荷中の SIGTERM（rolling は旧停止直後に同じアドレスで新を起動）で default と per-core を比べる
 # - rollback: AC-L3-7 per-core 起動 → 停止 → 同じバイナリを default で起動して /health を確かめる
 # 前提: Linux・PER_CORE_DEDICATED=1（専有機であることの明示）・oha / jq / curl / taskset（cpu-limit は systemd-run）。欠けたら計測せず BLOCKED。
-# 環境変数: PER_CORE_PORT（既定 3005）・PER_CORE_SECS（既定 20）・PER_CORE_CONNS（既定 64）・
+# 環境変数: PER_CORE_PORT（既定 3005）・PER_CORE_SECS（既定 20）・PER_CORE_CONNS（既定 64）・PER_CORE_WS_CONNS（mixed の WebSocket 保持本数、既定 16）・
 #   PER_CORE_IMBALANCE_MAX（mixed の合否上限。未指定なら合否を出さず INCONCLUSIVE）・
 #   PER_CORE_BIN（起動する per_core_accept のパス。TARGET_BIN は読まない）
 # 出力: 結果の JSON 1 行を標準出力、要約を標準エラー。
@@ -24,6 +24,7 @@ source "${BENCH_DIR}/lib/common.sh"
 PORT="${PER_CORE_PORT:-3005}"
 SECS="${PER_CORE_SECS:-20}"
 CONNS="${PER_CORE_CONNS:-64}"
+WS_CONNS="${PER_CORE_WS_CONNS:-16}"
 # common.sh が TARGET_BIN を axum-ref に確定させるため、ここで `${TARGET_BIN:-...}` と書くと既定値が効かない。
 # 起動対象は専用の PER_CORE_BIN だけで決め、外の TARGET_BIN は見ない（誤って axum-ref を計測しない）。
 TARGET_BIN="${PER_CORE_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
@@ -59,6 +60,7 @@ need_uint() { [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "$1 は正の整数にし
 need_uint PER_CORE_PORT "${PORT}"
 need_uint PER_CORE_SECS "${SECS}"
 need_uint PER_CORE_CONNS "${CONNS}"
+need_uint PER_CORE_WS_CONNS "${WS_CONNS}"
 # 比の上限は正の整数か小数だけ受ける（非数値は awk で文字列比較になり PASS へ倒れる）。
 if [ -n "${PER_CORE_IMBALANCE_MAX:-}" ]; then
     if ! [[ "${PER_CORE_IMBALANCE_MAX}" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]] ||
@@ -120,12 +122,13 @@ cmd_mixed() {
     require_skew
     mkwork
     launch per-core
-    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 >"${WORK}/held.json" &
+    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 --ws "${WS_CONNS}" >"${WORK}/held.json" &
     local held="$!" p99 conn busy json verdict=INCONCLUSIVE
     p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles.p99 * 1000')" || die 2 "BLOCKED: oha の計測に失敗（mixed）"
     wait "${held}" || die 2 "BLOCKED: skew-client が失敗した（長寿命接続を維持できていない）"
-    jq -e --argjson n "${CONNS}" '.conns_used == $n and .errors == 0' "${WORK}/held.json" >/dev/null ||
-        die 2 "BLOCKED: 必要な長寿命接続（${CONNS} 本）が維持されていない"
+    jq -e --argjson n "${CONNS}" --argjson w "${WS_CONNS}" \
+        '.conns_used == $n and .errors == 0 and .ws_established == $w and .ws_alive == $w' "${WORK}/held.json" >/dev/null ||
+        die 2 "BLOCKED: 必要な長寿命接続（HTTP ${CONNS} 本・WebSocket ${WS_CONNS} 本）が確立・維持されていない"
     conn="$(max_ratio connection_imbalance "${WORK}/err.per-core")"
     busy="$(max_ratio busy_imbalance "${WORK}/err.per-core")"
     json="$(jq -nc --argjson p "${p99}" --arg c "${conn}" --arg b "${busy}" \
