@@ -357,3 +357,10 @@ test = true
 name = "openapi_custom_doc"
 required-features = ["openapi"]
 test = true
+
+# イシュー #1128: `examples/per_core_accept.rs`（`unstable-per-core` の専有機受入計測用サーバ。
+# `FANDHE_MODE` で既定経路と per-core を切り替える）。実験 feature の漏れは
+# `required-features` で防ぐ（`scripts/unstable-feature-check.sh`）。
+[[example]]
+name = "per_core_accept"
+required-features = ["unstable-per-core"]

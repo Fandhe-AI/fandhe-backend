@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# per-core-acceptance.sh: unstable-per-core の受入計測のうち専有機が要るもの（イシュー #1128）。手動専用（CI には配線しない）。
+# 対応表・判定基準・手順: docs/acceptance/per-core-l3.md。サーバは crates/core/examples/per_core_accept.rs。
+# - build:    example と skew-client をビルドする
+# - mixed:    AC-L3-2 長寿命接続を抱えたまま短い要求を流し、偏り指標の最大値と p99 を出す
+# - skew:     AC-L3-2 skew-client の skew と spread を同条件で比べる
+# - cpu-limit: AC-L3-3 cpuset / CPU quota の下の N と根拠ログの照合、スロットリング時の p99.9（A/A 基準）
+# - block:    AC-L3-4 定常負荷の下で /block と /panic を注入し、影響が 1/N 以内か確かめる
+# - sigterm / rolling: AC-L3-5 負荷中の SIGTERM（rolling は旧停止直後に同じアドレスで新を起動）で default と per-core を比べる
+# - rollback: AC-L3-7 per-core 起動 → 停止 → 同じバイナリを default で起動して /health を確かめる
+# 前提: Linux・PER_CORE_DEDICATED=1（専有機であることの明示）・oha / jq / curl / taskset（cpu-limit は systemd-run、
+#   sigterm / rolling は nstat も）。欠けたら計測せず BLOCKED。
+# 環境変数: PER_CORE_PORT（既定 3005）・PER_CORE_SECS（既定 20）・PER_CORE_CONNS（既定 64）・
+#   PER_CORE_IMBALANCE_MAX（mixed の合否上限。未指定なら合否を出さず INCONCLUSIVE）
+# 出力: 結果の JSON 1 行を標準出力、要約を標準エラー。
+# 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・前提・使い方の誤り / 3 INCONCLUSIVE
+set -euo pipefail
+
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "${BENCH_DIR}/lib/common.sh"
+
+PORT="${PER_CORE_PORT:-3005}"
+SECS="${PER_CORE_SECS:-20}"
+CONNS="${PER_CORE_CONNS:-64}"
+TARGET_BIN="${TARGET_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
+SKEW_BIN="${BENCH_TARGET_DIR}/release/skew-client"
+TARGET_HOST="127.0.0.1"
+TARGET_PORT="${PORT}"
+TARGET_URL="http://${TARGET_HOST}:${TARGET_PORT}"
+WORK=""
+
+log() { printf '[per-core-acceptance] %s\n' "$*" >&2; }
+die() {
+    local code="$1"
+    shift
+    printf '[per-core-acceptance] エラー: %s\n' "$*" >&2
+    exit "$code"
+}
+cleanup() {
+    stop_server
+    if [ -n "${WORK}" ] && [ -d "${WORK}" ]; then
+        rm -f "${WORK:?}"/* 2>/dev/null || true
+        rmdir "${WORK}" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+need_uint() { [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "$1 は正の整数にしてください（${2}）"; }
+need_uint PER_CORE_PORT "${PORT}"
+need_uint PER_CORE_SECS "${SECS}"
+need_uint PER_CORE_CONNS "${CONNS}"
+
+# 前提が欠けたら計測せず BLOCKED（PASS にしない）。
+require_dedicated() {
+    [ "$(uname -s)" = "Linux" ] || die 2 "BLOCKED: Linux 専用です"
+    [ "${PER_CORE_DEDICATED:-}" = "1" ] || die 2 "BLOCKED: 専有機を示す PER_CORE_DEDICATED=1 がありません（共有環境の数値は採用しない）"
+    local t
+    for t in oha jq curl taskset "$@"; do
+        command -v "${t}" >/dev/null 2>&1 || die 2 "BLOCKED: ${t} がありません"
+    done
+    [ -x "${TARGET_BIN}" ] || die 2 "BLOCKED: ${TARGET_BIN} がありません（先に build）"
+}
+
+mkwork() { WORK="$(mktemp -d)"; }
+
+# サーバを起動する。第 1 引数は FANDHE_MODE、残りは起動コマンドの前置き（taskset 等）。
+launch() {
+    local mode="$1"
+    shift
+    FANDHE_MODE="${mode}" BIND_ADDR="${TARGET_HOST}:${PORT}" PER_CORE_STATS_INTERVAL_MS=500 \
+        "$@" "${TARGET_BIN}" >"${WORK}/out.${mode}" 2>>"${WORK}/err.${mode}" &
+    SERVER_PID="$!"
+    wait_for_health 10000 >/dev/null
+}
+
+oha_json() { # 引数: 秒 接続数 パス
+    oha -z "${1}s" -c "$2" --no-tui --output-format json "${TARGET_URL}$3" 2>/dev/null
+}
+max_ratio() { # 引数: 指標名 ファイル。最大値（無ければ空）
+    grep -o "$1=[0-9.]*" "$2" 2>/dev/null | cut -d= -f2 | sort -g | tail -1 || true
+}
+# 結果 JSON を出して終了コードへ変換する。引数: verdict JSON
+finish() {
+    printf '%s\n' "$2"
+    log "判定: $1"
+    case "$1" in
+        PASS) exit 0 ;; FAIL) exit 1 ;; INCONCLUSIVE) exit 3 ;; *) exit 2 ;;
+    esac
+}
+require_skew() { [ -x "${SKEW_BIN}" ] || die 2 "BLOCKED: skew-client がありません（先に build）"; }
+
+cmd_build() {
+    cargo build --release -p fandhe-backend-core --example per_core_accept \
+        --features unstable-per-core,websocket --manifest-path "${REPO_ROOT}/Cargo.toml"
+    cargo build --release --manifest-path "${BENCH_DIR}/spikes/skew-client/Cargo.toml"
+}
+
+cmd_mixed() {
+    require_dedicated
+    require_skew
+    mkwork
+    launch per-core
+    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 >/dev/null &
+    local held="$!" p99 conn busy json verdict=INCONCLUSIVE
+    p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles.p99 * 1000')"
+    wait "${held}" || true
+    conn="$(max_ratio connection_imbalance "${WORK}/err.per-core")"
+    busy="$(max_ratio busy_imbalance "${WORK}/err.per-core")"
+    json="$(jq -nc --argjson p "${p99}" --arg c "${conn}" --arg b "${busy}" \
+        '{ac:"AC-L3-2",sub:"mixed",p99_ms:$p,max_connection_imbalance:$c,max_busy_imbalance:$b}')"
+    if [ -n "${PER_CORE_IMBALANCE_MAX:-}" ] && [ -n "${conn}" ]; then
+        verdict="$(awk -v v="${conn}" -v m="${PER_CORE_IMBALANCE_MAX}" 'BEGIN{print (v<=m)?"PASS":"FAIL"}')"
+    fi
+    finish "${verdict}" "${json}"
+}
+
+cmd_skew() {
+    require_dedicated
+    require_skew
+    mkwork
+    launch per-core
+    local mode
+    for mode in skew spread; do
+        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target w0 --path /hello >"${WORK}/${mode}.json" || true
+    done
+    # 上限は未実測。比を出すだけで合否にしない。
+    finish INCONCLUSIVE "$(jq -nc --slurpfile s "${WORK}/skew.json" --slurpfile p "${WORK}/spread.json" \
+        '{ac:"AC-L3-2",sub:"skew",p99_us_skew:$s[0].p99_us,p99_us_spread:$p[0].p99_us,ratio:($s[0].p99_us/$p[0].p99_us)}')"
+}
+
+# 起動ログ（標準エラー）の 1 行からワーカ数を取り出す。
+logged_workers() { grep -o 'ワーカ数 [0-9]*' "${WORK}/err.per-core" | head -1 | grep -o '[0-9]*$'; }
+
+cmd_cpu_limit() {
+    require_dedicated systemd-run
+    mkwork
+    local cpu="${PER_CORE_CPUSET:-0-1}" quota="${PER_CORE_QUOTA:-100%}" n expect verdict=PASS
+    launch per-core taskset -c "${cpu}"
+    n="$(logged_workers)"
+    stop_server
+    expect="$(taskset -c "${cpu}" nproc)"
+    [ "${n}" = "${expect}" ] || verdict=FAIL
+    local pc dflt
+    launch per-core systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
+    pc="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles["p99.9"] * 1000')"
+    stop_server
+    launch default systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
+    dflt="$(oha_json "${SECS}" "${CONNS}" /hello | jq -r '.latencyPercentiles["p99.9"] * 1000')"
+    # 同条件の A/A（default vs default）の揺れを許容差にするまで、p99.9 は合格にしない。
+    local out
+    out="$(jq -nc --arg n "${n}" --arg e "${expect}" --arg v "${verdict}" --argjson pc "${pc}" --argjson d "${dflt}" \
+        '{ac:"AC-L3-3",sub:"cpu-limit",logged_workers:$n,expected_workers:$e,count_check:$v,p999_ms_per_core:$pc,p999_ms_default:$d,note:"A/A 未取得のため p99.9 は合否に使わない"}')"
+    if [ "${verdict}" = FAIL ]; then finish FAIL "${out}"; fi
+    finish INCONCLUSIVE "${out}"
+}
+
+cmd_block() {
+    require_dedicated
+    mkwork
+    PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
+    local n load slow total lag verdict=PASS
+    n="$(logged_workers)"
+    oha_json "${SECS}" "${CONNS}" /hello >"${WORK}/load.json" &
+    load="$!"
+    for _ in 1 2 3; do
+        curl -s -o /dev/null --max-time 5 "${TARGET_URL}/block?ms=800" || true
+        curl -s -o /dev/null --max-time 5 "${TARGET_URL}/panic" || true
+        sleep 1
+    done
+    wait "${load}" || true
+    # 400ms を超えた応答の割合が 1/N 以内か。
+    slow="$(jq -r '[.responseTimeHistogram // {} | to_entries[] | select((.key|tonumber) > 0.4) | .value] | add // 0' "${WORK}/load.json")"
+    total="$(jq -r '.statusCodeDistribution | add // 0' "${WORK}/load.json")"
+    lag="$(grep -c 'イベントループ遅延' "${WORK}/err.per-core" || true)"
+    awk -v s="${slow}" -v t="${total}" -v n="${n}" 'BEGIN{exit !(t>0 && s/t<=1/n)}' || verdict=FAIL
+    [ "${lag}" -ge 1 ] || verdict=FAIL
+    finish "${verdict}" "$(jq -nc --argjson s "${slow}" --argjson t "${total}" --arg n "${n}" --argjson l "${lag}" \
+        '{ac:"AC-L3-4",sub:"block",slow:$s,total:$t,workers:$n,lag_lines:$l}')"
+}
+
+# 負荷中に旧サーバへ SIGTERM を送り、「oha のエラー数 RST 数」を 1 行で返す。引数: モード rolling(0/1)
+shutdown_run() {
+    local mode="$1" rolling="$2" rst0 rst1 errs load old
+    launch "${mode}"
+    oha_json "${SECS}" "${CONNS}" /hello >"${WORK}/load.${mode}.json" &
+    load="$!"
+    sleep $((SECS / 3))
+    rst0="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
+    old="${SERVER_PID}"
+    kill -TERM "${old}"
+    if [ "${rolling}" = "1" ]; then
+        FANDHE_MODE="${mode}" BIND_ADDR="${TARGET_HOST}:${PORT}" "${TARGET_BIN}" >>"${WORK}/out.${mode}" 2>>"${WORK}/err.${mode}" &
+        SERVER_PID="$!"
+    fi
+    wait "${old}" 2>/dev/null || true
+    wait "${load}" || true
+    rst1="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
+    stop_server
+    errs="$(jq -r '[.errorDistribution // {} | .[]] | add // 0' "${WORK}/load.${mode}.json")"
+    printf '%s %s\n' "${errs}" "$((${rst1:-0} - ${rst0:-0}))"
+}
+
+cmd_shutdown() { # 引数: rolling(0/1)
+    require_dedicated nstat
+    mkwork
+    local d p verdict=PASS
+    d="$(shutdown_run default "$1")"
+    p="$(shutdown_run per-core "$1")"
+    # per-core ≤ default を、エラー数と RST 数の両方で見る。
+    awk -v d="${d}" -v p="${p}" 'BEGIN{split(d,a," ");split(p,b," ");exit !(b[1]<=a[1] && b[2]<=a[2])}' || verdict=FAIL
+    finish "${verdict}" "$(jq -nc --arg d "${d}" --arg p "${p}" --argjson r "$1" \
+        '{ac:"AC-L3-5",sub:(if $r==1 then "rolling" else "sigterm" end),default:$d,per_core:$p,format:"errors rst"}')"
+}
+
+cmd_rollback() {
+    require_dedicated
+    mkwork
+    launch per-core
+    stop_server
+    launch default
+    curl -fsS "${TARGET_URL}/health" >/dev/null
+    finish PASS "$(jq -nc '{ac:"AC-L3-7",sub:"rollback",restarted_as:"default",health:"ok"}')"
+}
+
+case "${1:-}" in
+    build) cmd_build ;;
+    mixed) cmd_mixed ;;
+    skew) cmd_skew ;;
+    cpu-limit) cmd_cpu_limit ;;
+    block) cmd_block ;;
+    sigterm) cmd_shutdown 0 ;;
+    rolling) cmd_shutdown 1 ;;
+    rollback) cmd_rollback ;;
+    *)
+        sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//' >&2
+        exit 2
+        ;;
+esac
