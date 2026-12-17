@@ -22,6 +22,8 @@ AC-L3-7 の切り戻し手順の文書は #1129 が書く。本書は「再起�
 
 前提: Linux、`PER_CORE_DEDICATED=1`、`oha`・`jq`・`curl`・`taskset`（`cpu-limit` は `systemd-run`）。
 欠ければ計測せず終了コード 2（BLOCKED）。
+起動するのは `per_core_accept`（既定は target 配下の release/examples）で、別の場所を使うときは `PER_CORE_BIN` で指す。
+共通ライブラリの `TARGET_BIN`（axum-ref 向け）は読まない。
 
 ```text
 benches/per-core-acceptance.sh build
@@ -40,6 +42,9 @@ PER_CORE_DEDICATED=1 benches/per-core-acceptance.sh rollback
 ## 判定基準
 
 - 1/N: 塞がれたワーカ上の接続だけが遅れ、塞ぎの窓（3 秒）の遅い応答数が接続数 / N（切り上げ）以下。
+  この上限は接続がワーカへ均等に配られる前提に立つ。統計スナップショットのワーカ単位の接続数の最大が
+  上限 + 1（注入用 curl の 1 本分）を超えたら前提が崩れたとして、PASS にも FAIL にもせず INCONCLUSIVE（3）にする。
+  他の理由で FAIL なら FAIL を優先する。
 - per-core ≤ default: 同一シナリオで途中で断たれた要求（接続リセット・切断。閉じたポートへの接続拒否は除く）の件数が既定経路以下（絶対値では判定しない）。
 - p99.9（AC-L3-3）: 同条件（CPU limit・負荷の形・ワーカ数）の A/A（既定経路 vs 既定経路）の揺れを許容差にする。
   A/A が取れない条件は INCONCLUSIVE とし、合格にしない（ADR-3 11 章）。

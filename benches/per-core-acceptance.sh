@@ -10,7 +10,8 @@
 # - rollback: AC-L3-7 per-core 起動 → 停止 → 同じバイナリを default で起動して /health を確かめる
 # 前提: Linux・PER_CORE_DEDICATED=1（専有機であることの明示）・oha / jq / curl / taskset（cpu-limit は systemd-run）。欠けたら計測せず BLOCKED。
 # 環境変数: PER_CORE_PORT（既定 3005）・PER_CORE_SECS（既定 20）・PER_CORE_CONNS（既定 64）・
-#   PER_CORE_IMBALANCE_MAX（mixed の合否上限。未指定なら合否を出さず INCONCLUSIVE）
+#   PER_CORE_IMBALANCE_MAX（mixed の合否上限。未指定なら合否を出さず INCONCLUSIVE）・
+#   PER_CORE_BIN（起動する per_core_accept のパス。TARGET_BIN は読まない）
 # 出力: 結果の JSON 1 行を標準出力、要約を標準エラー。
 # 終了コード: 0 PASS / 1 FAIL / 2 BLOCKED・前提・使い方の誤り / 3 INCONCLUSIVE
 set -euo pipefail
@@ -23,7 +24,9 @@ source "${BENCH_DIR}/lib/common.sh"
 PORT="${PER_CORE_PORT:-3005}"
 SECS="${PER_CORE_SECS:-20}"
 CONNS="${PER_CORE_CONNS:-64}"
-TARGET_BIN="${TARGET_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
+# common.sh が TARGET_BIN を axum-ref に確定させるため、ここで `${TARGET_BIN:-...}` と書くと既定値が効かない。
+# 起動対象は専用の PER_CORE_BIN だけで決め、外の TARGET_BIN は見ない（誤って axum-ref を計測しない）。
+TARGET_BIN="${PER_CORE_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
 # skew-client は空の [workspace] を持つ standalone クレートで、成果物は自身の target 配下に出る。
 SKEW_BIN="${REPO_ROOT}/benches/spikes/skew-client/target/release/skew-client"
 TARGET_HOST="127.0.0.1"
@@ -95,9 +98,12 @@ finish() {
 require_skew() { [ -x "${SKEW_BIN}" ] || die 2 "BLOCKED: skew-client がありません（先に build）"; }
 
 cmd_build() {
+    # cargo の失敗（101 等）を契約外の終了コードで返さず BLOCKED に揃える。
     cargo build --release -p fandhe-backend-core --example per_core_accept \
-        --features unstable-per-core,websocket --manifest-path "${REPO_ROOT}/Cargo.toml"
-    cargo build --release --manifest-path "${BENCH_DIR}/spikes/skew-client/Cargo.toml"
+        --features unstable-per-core,websocket --manifest-path "${REPO_ROOT}/Cargo.toml" ||
+        die 2 "BLOCKED: per_core_accept のビルドに失敗"
+    cargo build --release --manifest-path "${BENCH_DIR}/spikes/skew-client/Cargo.toml" ||
+        die 2 "BLOCKED: skew-client のビルドに失敗"
 }
 
 cmd_mixed() {
@@ -147,7 +153,7 @@ cmd_cpu_limit() {
     n="$(logged_workers || true)"
     stop_server
     [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
-    expect="$(taskset -c "${cpu}" nproc)"
+    expect="$(taskset -c "${cpu}" nproc)" || die 2 "BLOCKED: taskset -c ${cpu} が使えない（PER_CORE_CPUSET を確かめる）"
     [ "${n}" = "${expect}" ] || verdict=FAIL
     local pc dflt
     launch per-core systemd-run --user --scope --quiet -p "CPUQuota=${quota}" taskset -c "${cpu}"
@@ -173,6 +179,7 @@ cmd_block() {
     # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
     # 全体の要求数ではなく「塞ぎの窓の遅い応答数」を接続数 / N 以下と比べると、影響が複数ワーカへ及べば超える。
     bound=$(((CONNS + n - 1) / n))
+    local maxconn=0
     for kind in block block block panic; do
         oha_json 3 "${CONNS}" /hello >"${WORK}/load.json" &
         load="$!"
@@ -191,8 +198,14 @@ cmd_block() {
     done
     lag="$(grep -c 'イベントループ遅延' "${WORK}/err.per-core" || true)"
     [ "${lag}" -ge 1 ] || verdict=FAIL
-    finish "${verdict}" "$(jq -nc --arg s "${slows}" --argjson b "${bound}" --arg n "${n}" --argjson l "${lag}" \
-        '{ac:"AC-L3-4",sub:"block",slow_per_round:$s,bound:$b,workers:$n,lag_lines:$l}')"
+    # 上限は接続が均等に配られる前提。ワーカ単位の接続数の最大が bound を超えたら前提が崩れたとみなし、
+    # FAIL にせず INCONCLUSIVE にする（+1 は注入用 curl の接続 1 本分）。FAIL が先ならそのまま FAIL。
+    maxconn="$(grep -o 'worker [0-9]*: connections=[0-9]*' "${WORK}/err.per-core" | grep -o '[0-9]*$' | sort -n | tail -1 || true)"
+    if [ "${verdict}" = PASS ] && [ -n "${maxconn}" ] && [ "${maxconn}" -gt $((bound + 1)) ]; then
+        verdict=INCONCLUSIVE
+    fi
+    finish "${verdict}" "$(jq -nc --arg s "${slows}" --argjson b "${bound}" --arg n "${n}" --argjson l "${lag}" --arg m "${maxconn}" \
+        '{ac:"AC-L3-4",sub:"block",slow_per_round:$s,bound:$b,workers:$n,lag_lines:$l,max_worker_connections:$m}')"
 }
 
 # 負荷中に旧サーバへ SIGTERM を送り、接続拒否を除く oha のエラー数（途中で断たれた要求）を SHUTDOWN_RESULT へ入れる。
