@@ -264,7 +264,9 @@ cmd_block() {
 # 親シェルで実行する（サブシェルだと途中終了時に EXIT trap が子を止められない）。引数: モード rolling(0/1)
 SHUTDOWN_RESULT=""
 shutdown_run() {
-    local mode="$1" rolling="$2" errs load old
+    local mode="$1" rolling="$2" errs ok load old
+    # SECS が短いと SIGTERM までの待ちが 0〜1 秒になり、負荷が成立する前に止めてしまう。
+    [ "${SECS}" -ge 3 ] || die 2 "BLOCKED: shutdown 計測は PER_CORE_SECS を 3 以上にする（負荷成立前に停止するため）"
     launch "${mode}"
     oha_json "${SECS}" "${CONNS}" /hello >"${WORK}/load.${mode}.json" &
     load="$!"
@@ -292,6 +294,10 @@ shutdown_run() {
     # 確立時の拒否（connection refused・error trying to connect）は停止期間の長さで決まるので除く。
     # 確立後のリセット・切断（connection reset / closed）は集計する。
     [ -s "${WORK}/load.${mode}.json" ] || die 2 "BLOCKED: oha の JSON が空（${mode}）"
+    # 停止前に負荷が成立していたこと（成功要求が接続数以上ある）を確かめる。足りなければ比較せず BLOCKED。
+    ok="$(jq -er '[.statusCodeDistribution // {} | to_entries[] | select(.key | test("^2")) | .value] | add // 0' \
+        "${WORK}/load.${mode}.json")" || die 2 "BLOCKED: oha の JSON を読めない（${mode}）"
+    [ "${ok}" -ge "${CONNS}" ] || die 2 "BLOCKED: 負荷が成立していない（成功要求 ${ok} 件 < 接続数 ${CONNS}。${mode}）"
     errs="$(jq -er '[.errorDistribution // {} | to_entries[] | select(.key | test("refused|error trying to connect|tcp connect error"; "i") | not) | .value] | add // 0' \
         "${WORK}/load.${mode}.json")" || die 2 "BLOCKED: oha の JSON を読めない（${mode}）"
     SHUTDOWN_RESULT="${errs}"
