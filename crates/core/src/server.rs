@@ -596,7 +596,8 @@ impl Server {
     /// 尾部遅延が約 1 秒に張り付き、再送が尽きると接続エラーになる。同時接続数に見合う値へ
     /// 引き上げると防げる。実効値は `net.core.somaxconn` で頭打ちになる（Linux の `ss -ltn` の
     /// `Send-Q` で確かめられる）。大きくするほど、受理待ちの接続が kernel のメモリを使う。
-    /// [`Server::bind`] と [`RebindHandle::rebind`] の両方に効く。`0` は最低 `1` に切り上げる。
+    /// [`Server::bind`] と [`RebindHandle::rebind`] の両方に効く。`unstable-per-core` の
+    /// `PerCoreRebindHandle::rebind` には効かない（1024 固定）。`0` は最低 `1` に切り上げる。
     ///
     /// ```
     /// use fandhe_backend_core::Server;
@@ -4837,12 +4838,12 @@ GET /c HTTP/1.1\r\n\r\n",
     }
 
     /// `addr` へ、accept されないまま確立できる接続数を数える（最初の未完了で打ち切る）。
-    /// 返す接続は呼び出し側が保持する（閉じると accept キューが空くため）。
+    /// 確立した接続はこの関数の中で保持し、戻る直前に閉じる（保持中は accept キューが埋まったまま）。
     #[cfg(target_os = "linux")]
     async fn count_unaccepted_connections(addr: SocketAddr, cap: usize) -> usize {
         let mut held = Vec::new();
         for _ in 0..cap {
-            match tokio::time::timeout(Duration::from_millis(300), TcpStream::connect(addr)).await {
+            match tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(addr)).await {
                 Ok(Ok(stream)) => held.push(stream),
                 _ => break,
             }

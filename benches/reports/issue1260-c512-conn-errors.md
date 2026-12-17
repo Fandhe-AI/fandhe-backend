@@ -5,14 +5,16 @@
 
 ## 1. 結論（先に）
 
-- **原因は fandhe の listen backlog が 128 だったこと**。`Server::bind` が使う `TcpListener::bind`（tokio → mio）は backlog を 128 に固定する。
+- **最有力の原因（機構は観測で裏づけ）は fandhe の listen backlog が 128 だったこと**。`Server::bind` が使う `TcpListener::bind`（tokio → mio）は backlog を 128 に固定する。
   接続を毎回張り直す負荷で同時接続数が 128 を超えると、accept キューがあふれて kernel が SYN を捨て（`ListenOverflows`）、
   クライアントは 1 秒後（以降 3 秒・7 秒）の SYN 再送を待つ。この待ちが p99.9 を約 1.2 秒、最大を数秒に張り付かせ、
   待ちが長いと oha の接続タイムアウトが接続エラーになる。比較対象の actix は backlog 1024 で、同じ負荷でもあふれない。
 - 生成機側（oha の張り直し・一時ポート・TIME_WAIT）と OS 設定（somaxconn・conntrack 等）は主因ではない（4 節）。
 - 修正: `Server::listen_backlog(u32)` を追加（**既定は 128 のままで挙動は変えない**）。計測用の `core-bench` example は actix-ref と
   per-core の rebind 経路（1024）にそろえて 1024 にした（`BENCH_LISTEN_BACKLOG` で上書き）。
-- 修正後（backlog 1024）の small-rc: c=512 の 18 窓で接続エラー 0・`ListenOverflows` 0・p99.9 約 8〜17 ms。
+- 修正後（backlog 1024）の small-rc: c=512 の fandhe 系 15 窓（条件 D の 12 窓と事前スイープの 3 窓）で接続エラー 0・
+  `ListenOverflows` 0・p99.9 約 8〜17 ms。ただし接続エラー自体の発生率が低く（修正前でも 24 窓中 1 窓）、エラー 0 件だけでは
+  効果の証拠にならない。結論は `ListenOverflows`・SYN 再送・p99.9 の変化で支えている。
   ADR-1 の small-rc を再判定して **PASS**（RPS 比 1.0062、CPU/req 比 0.9797）。全体は 4 セルのうち 1 セルしか測っていないため BLOCKED
   （`cells_not_measured`）で、これは本イシューの原因ではない。
 
@@ -20,7 +22,7 @@
 
 | 仮説 | 結論 | 根拠 |
 |---|---|---|
-| fandhe の接続の扱い（backlog・accept） | **原因（確定）** | backlog 128 の全 24 窓で `ListenOverflows` 約 8700〜9900、修正後の 12 窓で 0。`ss -ltn` の Send-Q は fandhe 128・actix 1024。サーバに kernel の「possible SYN flooding」が 4 件 |
+| fandhe の接続の扱い（backlog・accept） | **原因（機構を観測で確認）** | backlog 128 の 24 窓のうちサーバ NET がある 23 窓（1 窓は欠測）すべてで `ListenOverflows` 約 8700〜9900、修正後の 12 窓で 0。#1237 の事前スイープでも、p99.9 は c=128 で約 2.5 ms、c=256 で約 1.02 秒、c=512 で約 1.2 秒と 128 と 256 の間で段差が出ており（small-rc・large-rc とも）、backlog 128 の境界と合う。`ss -ltn` の Send-Q は fandhe 128・actix 1024。サーバに kernel の「possible SYN flooding」が 4 件 |
 | 生成機 oha の張り直し（一時ポート・TIME_WAIT） | 除外 | 生成機の一時ポートは 1024〜65535、`tcp_tw_reuse=1`。`TCPTimeWaitOverflow` は増えず、TIME_WAIT 再利用の量（約 16〜21 万/窓）は backlog 128・1024・actix で同水準。backlog だけ変えて 0 件になった |
 | OS 設定（somaxconn・conntrack・nofile 等） | 除外 | サーバ・生成機とも somaxconn 4096（実効 backlog を制限していない。128 が上限だった）、conntrack 0/262144、nofile hard 1048576、dmesg に conntrack full・TW overflow なし |
 | サーバ側で先に閉じる（TIME_WAIT の偏り） | fandhe と actix で差なし | サーバの TW は A・D・actix とも 1 窓で約 70〜80 万。閉じ方の差は原因ではない |
@@ -51,12 +53,12 @@ fandhe 系（fandhe・fandhe-aa）の c=512、1 窓 10 秒。
 
 | 条件 | 窓数 | 接続エラー（窓数 / 件数） | サーバ `ListenOverflows`（窓あたり） | 生成機 `TCPSynRetrans` | p99.9 | 最大遅延 | RPS |
 |---|---|---|---|---|---|---|---|
-| A: backlog 128 | 24 | 1 窓 / 15 件（種別: `timeout`） | 8667〜9866（全窓で発生） | 2751〜3104 | 1.06〜1.23 秒 | 最大 7.6 秒 | 68194〜69083 |
+| A: backlog 128 | 24 | 1 窓 / 15 件（種別: `timeout`） | 8667〜9866（NET がある 23 窓すべて。1 窓は欠測） | 2751〜3104 | 1.06〜1.23 秒 | 最大 7.6 秒 | 68194〜69083 |
 | D: backlog 1024 | 12 | 0 / 0 | 0 | 増えず | 8.1〜16.8 ms | 57 ms 以下 | 68066〜69045 |
 | actix（1024、参考） | A・D で各 6 | 0 / 0 | 0 | 増えず | 約 19 ms | 53 ms 以下 | 65749〜67531 |
 
 - 接続エラーは A の 24 窓のうち 1 窓だけ（15 件、oha の `timeout`）。#1237 では 3 窓中 1 窓・撮り直しで 2 窓と出ており、
-  エラーの出方は窓ごとにばらつく。**SYN 捨て（ListenOverflows と p99.9 の約 1 秒）は A の全窓で出ていて、エラーはその裾**という位置づけ。
+  エラーの出方は窓ごとにばらつく。**SYN 捨て（ListenOverflows と p99.9 の約 1 秒）は A の全窓で出ていて、エラーはその裾**という位置づけ（この解釈は機構からの推定で、エラーとオーバーフローを 1 件ずつ突き合わせてはいない）。
   エラー種別を直接観測できたのは 1 窓のみで、種別の一般化はしない。
 - 修正後の事前スイープ（c=64〜512 × 3 窓）: fandhe・actix とも非 2xx・接続エラー 0、飽和の 4 条件を満たす（c=512 の fandhe: p99.9 約 8 ms、最大 39 ms 以下）。
 - 修正後の判定用 24 セッション（c=256、3 系統 = 72 セッション）: 非 2xx・接続エラー 0。
@@ -90,9 +92,13 @@ BENCH_SERVER_CMD='BENCH_LISTEN_BACKLOG=128 bash benches/adr1-judge.sh serve --ma
 
 - ライブラリの既定 backlog は 128 のまま。per-core の rebind 経路は 1024、`bind_per_core` の初回 bind は `Server` の設定（既定 128）で、
   既定値の食い違いがある。既定を上げるかは挙動変更のため、別 issue で判断が要る。
-- ADR-1 の全体判定は、4 セルを同じビルドで測り直すまで PASS にできない（small-rc のみ再測定）。他の 3 セルは backlog の影響を受ける負荷ではない（keep-alive、または
-  同時接続 256 かつ 1 セッション 1 窓）が、再測定はしていない。
-- 費用: VM 約 62 分 × 24 vCPU × 0.08 USD/vCPU・時 ≈ 2.0 USD（安全側単価で積算、上限 5 USD の範囲内）。VM・NAT・ルータは削除済み。
+- ADR-1 の全体判定は、4 セルを同じビルドで測り直すまで PASS にできない（small-rc のみ再測定）。**large-rc も同じ影響を受けている**:
+  #1237 の事前スイープで large-rc の p99.9 は c=256 で約 1.02 秒、c=512 で約 1.23 秒だった（判定用の c=256 の窓にも SYN 捨てがあった）。
+  RPS の中央値の差は小さい（small-rc の fandhe は #1237 の 68285 に対し今回 68683。VM 組・日が違うため環境差の範囲かもしれない）が、rc の 2 セルは backlog 修正後の測り直しが望ましい。
+  keep-alive の 2 セルは接続を張り直さないため影響は小さい見込みだが、未確認。
+- `core-bench` の既定を 1024 にしたため、core-bench を使う他のハーネスの rc・c>128 の尾部遅延は過去値と直接比較できない。
+  ADR-1 では fandhe だけが既定外の設定（backlog 1024）で測られる。これを公平とみなすか（actix-ref は 1024）は人の判断が要る。
+- 費用: VM 約 62 分（create 開始から削除まで）× 24 vCPU × 0.08 USD/vCPU・時 ≈ 2.0 USD（安全側単価で積算、上限 5 USD の範囲内）。VM・NAT・ルータは削除済み。
 
 ## 8. 成果物
 
