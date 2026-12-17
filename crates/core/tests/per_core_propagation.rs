@@ -176,9 +176,20 @@ fn read_to_end_or_reset(s: &mut TcpStream) -> io::Result<Vec<u8>> {
     }
 }
 
+/// ステータス行・Content-Type・Content-Length・ボディが `ProbeHandler` の応答と一致することを確かめる。
 fn assert_ok(resp: &[u8]) {
     let text = String::from_utf8_lossy(resp);
     assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "応答: {text}");
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("ヘッダ終端がない: {text}"));
+    let head = head.to_ascii_lowercase();
+    assert!(
+        head.contains("\r\ncontent-type: text/plain"),
+        "応答: {text}"
+    );
+    assert!(head.contains("\r\ncontent-length: 2"), "応答: {text}");
+    assert_eq!(body, "ok", "応答: {text}");
 }
 
 fn get_ok(addr: SocketAddr) {
