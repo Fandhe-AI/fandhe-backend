@@ -298,12 +298,8 @@ impl PerCoreServer {
     /// - 前提: tokio ランタイムの外から呼ぶ。`shutdown` は呼び出しスレッドで poll され、`Send` 不要
     /// - 順序: ワーカ起動 → 起動ログ（`PerCoreWorkersResolved`）→ accept 開始
     /// - 戻り: `shutdown_grace_period` + ε 以内
-    /// - 障害: ワーカが 1 本でも停止（panic・異常終了）したら、診断
-    ///   `PerCoreWorkerStopped` を出し、共通の grace で in-flight を完走させてから全ワーカを
-    ///   止めて `Err` を返す（fail-fast。再起動・縮退はしない）。ハンドラの panic はその接続
-    ///   だけに閉じ、ワーカは止まらない。`panic = "abort"` ではプロセスごと落ちる
-    /// - accept: 既定経路と同じ `run_loop_with` を通る。accept 失敗の扱い（10 ms の backoff と
-    ///   `AcceptFailed` 通知）も同一
+    /// - 障害: ワーカ停止で fail-fast し `Err` を返す。ハンドラの panic は接続内に閉じる
+    ///   （詳細: `docs/design/worker-set-coordination.md` 12 章）
     pub fn run_until<F>(self, shutdown: F) -> io::Result<()>
     where
         F: std::future::Future<Output = ()>,
