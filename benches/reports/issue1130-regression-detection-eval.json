@@ -1,4 +1,138 @@
 {
+  "changepoint": {
+    "inject": {
+      "ramp_0.5pct_per_run": {
+        "by_rule": {
+          "C": 977,
+          "S": 198
+        },
+        "detected": 1000,
+        "median_delay": 4.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 1.0,
+        "single_run_median_delay": 6.0,
+        "trials": 1000
+      },
+      "ramp_1pct_per_run": {
+        "by_rule": {
+          "C": 1000,
+          "S": 11
+        },
+        "detected": 1000,
+        "median_delay": 3.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 1.0,
+        "single_run_median_delay": 3.0,
+        "trials": 1000
+      },
+      "real_inject20": {
+        "by_rule": {
+          "C": 1000,
+          "S": 0
+        },
+        "detected": 1000,
+        "median_delay": 1.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 1.0,
+        "single_run_median_delay": 1.0,
+        "trials": 1000
+      },
+      "real_inject5": {
+        "by_rule": {
+          "C": 1000,
+          "S": 13
+        },
+        "detected": 1000,
+        "median_delay": 1.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 1.0,
+        "single_run_median_delay": 1.0,
+        "trials": 1000
+      },
+      "step_budget_2.5pct": {
+        "by_rule": {
+          "C": 991,
+          "S": 374
+        },
+        "detected": 1000,
+        "median_delay": 2.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 0.946,
+        "single_run_median_delay": 2.0,
+        "trials": 1000
+      },
+      "step_mde": {
+        "by_rule": {
+          "C": 868,
+          "S": 304
+        },
+        "detected": 964,
+        "median_delay": 3.0,
+        "rate": 0.964,
+        "single_run_budget_rate": 0.062,
+        "single_run_median_delay": 3.0,
+        "trials": 1000
+      },
+      "step_t": {
+        "by_rule": {
+          "C": 999,
+          "S": 26
+        },
+        "detected": 1000,
+        "median_delay": 1.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 1.0,
+        "single_run_median_delay": 1.0,
+        "trials": 1000
+      },
+      "step_t_half": {
+        "by_rule": {
+          "C": 962,
+          "S": 364
+        },
+        "detected": 1000,
+        "median_delay": 2.0,
+        "rate": 1.0,
+        "single_run_budget_rate": 0.614,
+        "single_run_median_delay": 2.0,
+        "trials": 1000
+      }
+    },
+    "null": {
+      "by_rule": {
+        "C": 0,
+        "S": 18
+      },
+      "fail": 18,
+      "fp_rate": 0.018,
+      "fp_rate_per_batch": [
+        0.03,
+        0.01,
+        0.01,
+        0.04,
+        0.02,
+        0.02,
+        0.01,
+        0.01,
+        0.01,
+        0.02
+      ],
+      "series": 1000
+    },
+    "params": {
+      "c_s": 3.5,
+      "h_c": 4.0,
+      "k": 0.5,
+      "n_min": 4,
+      "sigma_floor": 0.002,
+      "w": 3
+    },
+    "reps": 1000,
+    "schema": "fandhe-bench-changepoint-eval/v1",
+    "seed": "eval1145",
+    "series_length": 10,
+    "sources": 3
+  },
   "params": {
     "boot": 300,
     "fp_reps": 100,

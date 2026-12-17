@@ -39,9 +39,23 @@ mkdir -p "${d}"
 : >"${d}/client.out"
 exit "${T_RUN_RC:-1}"
 STUB
-chmod +x "${TMP}/gcloud" "${TMP}/alarm.sh" "${TMP}/run.sh"
+cat >"${TMP}/cp.py" <<'STUB'
+#!/usr/bin/env python3
+# 偽の変化点検知器。引数と allowed の件数をログへ書き、T_CP_RC で終了する（1 なら最小の出力を書く）
+import os, sys
+a = sys.argv[1:]
+allowed = open(a[a.index("--allowed-commits") + 1]).read().split()
+with open(os.environ["T_LOG"], "a") as f:
+    f.write("cp-detect allowed=%d\n" % len(allowed))
+rc = int(os.environ.get("T_CP_RC", "0"))
+if rc == 1:
+    open(a[a.index("--out") + 1], "w").write("{}")
+sys.exit(rc)
+STUB
+chmod +x "${TMP}/gcloud" "${TMP}/alarm.sh" "${TMP}/run.sh" "${TMP}/cp.py"
 
 export REGRESS_GCLOUD="${TMP}/gcloud" REGRESS_RUN_SH="${TMP}/run.sh" REGRESS_ALARM_SH="${TMP}/alarm.sh"
+export REGRESS_CHANGEPOINT_PY="${TMP}/cp.py" REGRESS_MAIN_REF=HEAD
 export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b REGRESS_TEST_SKIP_PUSH_CHECK=1 BENCH_GIT_REF="${HEAD_SHA}"
 
 # 名前ごとに新しい履歴・回収先を使う（名前は重複させない）
@@ -74,6 +88,7 @@ CASE_ARGS="run --base-sha ${BASE_SHA}" case_run ident T_RUN_RC=3 T_SERVER_LOG=RE
 check "同一バイナリは INCONCLUSIVE exit 3" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is ident 3 && reason_is ident identical_binary"
 check "run.sh を run サブコマンドで呼び、回収先はリポジトリ外" bash -c "grep -q 'run.sh run' '${TMP}/fail.log' && [ -d '${TMP}/fail.raw' ]"
 check "1 回目の BLOCKED では警報を出さない" bash -c "! grep -q '^alarm' '${TMP}/fail.log'"
+check "run が BLOCKED で終わる経路では変化点の検知器を呼ばない" bash -c "! grep -q 'cp-detect' '${TMP}/fail.log' '${TMP}/nogc.log' '${TMP}/bf.log'"
 
 # 連続 BLOCKED が N 回に達したら警報（--alarm は --apply を渡す）
 mkdir -p "${TMP}/seed.hist"
@@ -226,7 +241,37 @@ check "計測後の経路: 履歴の基準と比べて FAIL（exit 1）を出し
   [ \"\$(jq -r .commits.base \"\$e/verdict.json\")\" = '${BASE_SHA}' ] &&
   grep -q 'alarm --layer 3 --indicator .* --verdict FAIL --verdict-file .*--apply' '${TMP}/full.log' &&
   grep -q 'alarm --layer 3 --indicator .* --verdict BUDGET --verdict-file .*--apply' '${TMP}/full.log'"
+check "run の後段で変化点検知を呼ぶ（--alarm なしなら起票しない・判定の exit 1 は変わらない）" bash -c "grep -q 'cp-detect' '${TMP}/full.log'"
+mk_phase_hist "${TMP}/cp9.hist" "${ENVJ}"
+CASE_ARGS="run" case_run cp9 T_RUN_RC=0 T_ENV="${ENVJ}" T_CP_RC=9
+check "検知器が想定外に失敗しても、ログを出し run の終了コードは変えない" bash -c "$(declare -f rc_is); TMP='${TMP}'; rc_is cp9 1 && grep -q '想定外の終了コード 9' '${TMP}/cp9.err'"
+mk_phase_hist "${TMP}/cp1.hist" "${ENVJ}"
+CASE_ARGS="run --alarm" case_run cp1 T_RUN_RC=0 T_ENV="${ENVJ}" T_CP_RC=1
+check "変化点ありの run は --alarm で CHANGEPOINT を --apply 起票し、run の終了コードは変えない" bash -c "$(declare -f rc_is); TMP='${TMP}'; rc_is cp1 1 && grep -q 'alarm --layer 3 --indicator .* --verdict CHANGEPOINT --changepoint-file .* --apply' '${TMP}/cp1.log'"
 unset REGRESS_AA_SH T_RUNDIR
+
+# changepoint サブコマンド: 履歴だけで動く（gcloud・run.sh に触れない）
+mk_phase_hist "${TMP}/cps.hist" "${ENVJ}"
+cps() { # <name> <rc> [args...]
+    local name="$1"
+    shift
+    export T_LOG="${TMP}/${name}.log"
+    : >"${T_LOG}"
+    # shellcheck disable=SC2086
+    env "$@" REGRESS_HISTORY_DIR="${TMP}/cps.hist" bash "${RD}" ${CPS_ARGS} >"${TMP}/${name}.out" 2>"${TMP}/${name}.err"
+    echo $? >"${TMP}/${name}.rc"
+}
+CPS_ARGS="changepoint" cps cpd T_CP_RC=1
+check "changepoint は検知器の rc（1）を返し、gcloud・run.sh を呼ばず、dry-run で警報する" bash -c "[ \"\$(cat '${TMP}/cpd.rc')\" = 1 ] && grep -q 'alarm --layer 3 --indicator .* --verdict CHANGEPOINT' '${TMP}/cpd.log' && ! grep -Eq 'gcloud|run.sh|--apply' '${TMP}/cpd.log'"
+check "main の祖先の commit だけを検知器へ渡す（HEAD を基準にした履歴の cur は 1 件）" grep -q 'cp-detect allowed=1' "${TMP}/cpd.log"
+CPS_ARGS="changepoint --alarm" cps cpa T_CP_RC=1
+check "changepoint --alarm は --apply を警報へ伝える" grep -Eq 'alarm .* --verdict CHANGEPOINT .* --apply' "${TMP}/cpa.log"
+CPS_ARGS="changepoint --alarm" cps cpb T_CP_RC=2
+check "BLOCKED（rc=2）は警報せず rc=2 を返す" bash -c "[ \"\$(cat '${TMP}/cpb.rc')\" = 2 ] && ! grep -q '^alarm' '${TMP}/cpb.log'"
+CPS_ARGS="changepoint" cps cpg T_CP_RC=1 REGRESS_MAIN_REF=refs/heads/no-such-ref
+check "main の祖先を判定できなければ exit 2 で検知器を呼ばない" bash -c "[ \"\$(cat '${TMP}/cpg.rc')\" = 2 ] && ! grep -q 'cp-detect' '${TMP}/cpg.log'"
+CPS_ARGS="changepoint --bad" cps cpx
+check "不明な引数を拒否" bash -c "[ \"\$(cat '${TMP}/cpx.rc')\" = 2 ]"
 
 # build-arms-commits（偽 cargo・一時 git リポジトリ）
 G="${TMP}/g"
