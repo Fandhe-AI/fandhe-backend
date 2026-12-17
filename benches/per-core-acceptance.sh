@@ -144,8 +144,9 @@ cmd_cpu_limit() {
     mkwork
     local cpu="${PER_CORE_CPUSET:-0-1}" quota="${PER_CORE_QUOTA:-100%}" n expect verdict=PASS
     launch per-core taskset -c "${cpu}"
-    n="$(logged_workers)"
+    n="$(logged_workers || true)"
     stop_server
+    [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
     expect="$(taskset -c "${cpu}" nproc)"
     [ "${n}" = "${expect}" ] || verdict=FAIL
     local pc dflt
@@ -167,7 +168,7 @@ cmd_block() {
     mkwork
     PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
     local n load slow lag bound verdict=PASS slows="" kind
-    n="$(logged_workers)"
+    n="$(logged_workers || true)"
     [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
     # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
     # 全体の要求数ではなく「塞ぎの窓の遅い応答数」を接続数 / N 以下と比べると、影響が複数ワーカへ及べば超える。
