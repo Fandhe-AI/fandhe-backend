@@ -82,6 +82,8 @@ impl GenerationCancel {
         {
             UpgradeCancel {
                 rx: Some(self.tx.subscribe()),
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+                keepalive: None,
             }
         }
         #[cfg(not(feature = "websocket"))]
@@ -103,6 +105,14 @@ impl GenerationCancel {
 pub(crate) struct UpgradeCancel {
     #[cfg(feature = "websocket")]
     rx: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 接続の寿命に紐づく保持物（per-core の active 接続数ガード等）。Upgrade 委譲時は
+    /// セッションタスクへ move され、セッション終了まで解放されない。
+    #[cfg(all(
+        feature = "websocket",
+        feature = "unstable-per-core",
+        target_os = "linux"
+    ))]
+    keepalive: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl UpgradeCancel {
@@ -111,12 +121,38 @@ impl UpgradeCancel {
     pub(crate) fn disabled() -> Self {
         #[cfg(feature = "websocket")]
         {
-            Self { rx: None }
+            Self {
+                rx: None,
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+                keepalive: None,
+            }
         }
         #[cfg(not(feature = "websocket"))]
         {
             Self {}
         }
+    }
+
+    /// 接続の寿命に紐づく保持物を載せる。Upgrade 委譲（WebSocket）では [`try_handle_upgrade`] が
+    /// これをセッションタスクへ move し、委譲後も保持物が生き続ける。
+    #[cfg(all(
+        feature = "websocket",
+        feature = "unstable-per-core",
+        target_os = "linux"
+    ))]
+    pub(crate) fn with_keepalive(mut self, keepalive: Box<dyn std::any::Any + Send>) -> Self {
+        self.keepalive = Some(keepalive);
+        self
+    }
+
+    /// 保持物を取り出す（[`try_handle_upgrade`] がセッションタスクへ move するため）。
+    #[cfg(all(
+        feature = "websocket",
+        feature = "unstable-per-core",
+        target_os = "linux"
+    ))]
+    pub(crate) fn take_keepalive(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.keepalive.take()
     }
 
     /// キャンセル発火を待つ `Future` へ変換する（設計 3.2 節 (i)。`watch::Receiver` を委譲境界越しに
@@ -453,8 +489,17 @@ where
             // permit の所有権をセッションタスクへ move する（関数 doc「`permit` の契約」）。
             // 呼び出し元には `None` が残り、通常の permit drop 経路は何も解放しない。
             let permit = permit.take();
+            #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+            let (cancel, keepalive) = {
+                let mut cancel = cancel;
+                let keepalive = cancel.take_keepalive();
+                (cancel, keepalive)
+            };
             let cancel_fut = cancel.into_future();
             tokio::spawn(async move {
+                // 接続寿命の保持物（per-core の active 接続数ガード等）もセッション終了まで保持する。
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+                let _keepalive = keepalive;
                 // セッション終了（この future の完了）まで permit を保持し、`max_connections`
                 // のカウントから漏れないようにする。
                 let _permit = permit;

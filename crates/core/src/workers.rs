@@ -21,6 +21,9 @@ use tokio::task::JoinSet;
 use crate::plugin::{GenerationCancel, SessionDrain, UpgradeCancel};
 use crate::server::{Server, handle_connection_with_permit};
 
+#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+pub(crate) mod multi;
+
 /// grace 超過強制クローズ（`ShutdownGraceExceeded`）通知の OS スレッド切り離し後、`run_until` が
 /// その完了を待つ有界時間。
 ///
@@ -72,7 +75,8 @@ pub(crate) trait WorkerSet: Send + 'static {
     ) -> impl Future<Output = ()> + Send + '_;
 
     /// 最終 shutdown の最後に呼ぶ。ワーカ数 1 では何もしない。
-    fn stop(&mut self);
+    /// 複数ワーカは有界時間（`WORKER_STOP_WAIT`）でスレッドの終了を待つ。
+    fn stop(&mut self) -> impl Future<Output = ()> + Send + '_;
 }
 
 /// ワーカ数 1 の [`WorkerSet`]。呼び出し側のランタイム上でそのまま動く。
@@ -144,7 +148,7 @@ impl WorkerSet for SingleWorker {
         generation.shutdown()
     }
 
-    fn stop(&mut self) {}
+    async fn stop(&mut self) {}
 }
 
 /// [`JoinSet`] をラップし、`Drop` 時は `abort_all` ではなく `detach_all` する。
@@ -324,7 +328,7 @@ impl<W: WorkerSet> Coordinator<W> {
                 self.notify_shutdown_grace_exceeded().await;
             }
         }
-        self.workers.stop();
+        self.workers.stop().await;
     }
 
     async fn notify_shutdown_grace_exceeded(&self) {

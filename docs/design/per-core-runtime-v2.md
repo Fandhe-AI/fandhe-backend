@@ -114,10 +114,10 @@ c=128（飽和 4 条件を満たす点）の基準比は、keep_alive が (a) +6
 - tokio の最低版を 1.51 以上に上げる条件が付く。version の要求は feature で分けられないため、`unstable-per-core` を使わない利用者にも及ぶ
   （現在の `Cargo.lock` は 1.54.1 で、ロック上の影響はない。影響は `version = "1"` の下限だけ）。
 - 利用者のランタイム上では起動しない。新しい入口は案として、`unstable-per-core` かつ Linux 限定の同期の入口（スレッドを所有して block する）とする。
-  API 名の確定は #1125 に送る（協調層の境界は [`worker-set-coordination.md`](./worker-set-coordination.md)）。
+  API 名は #1125 で確定した（`Server::bind_per_core`、[`worker-set-coordination.md`](./worker-set-coordination.md) の 11 章）。
 - `ServerLimits` と設定ダンプ（golden）は現行と同一の値を使い、緩めない。
 - N の決定（`AC-L3-3`）: cgroup の quota / cpuset から自動決定し、起動ログに N と根拠を出し、手動で上書きできる。
-  `available_parallelism` が cgroup の quota を考慮するかは**未確認**（計画 13 章、S1 の範囲外）。本実装の前に確かめる。
+  `available_parallelism` は Linux で cpuset・affinity と cgroup の quota（v1・v2）の小さい方を返す（std のソースで確認済み。限界は同 11.3 節）。
 - 利用者のランタイム上の資源の扱いは S1 で未実施。
 
 数値の根拠: S1 の M1 は、フレームワークがランタイムを所有する構成（腕 (a)・(b) とも）で取った値である。所有の方式そのものを比べた数値はない。

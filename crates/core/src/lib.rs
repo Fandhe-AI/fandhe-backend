@@ -46,6 +46,7 @@
 //! - `static`: `crates/plugin-static`。`StaticFilesConfig` を [`server::Server::static_files`] へ渡す
 //! - `compression`: `crates/plugin-compression`。`CompressionConfig` を
 //!   [`server::Server::compression`] へ渡す
+//! - `unstable-per-core`（実験・Linux 先行）: N ワーカ起動。入口は `per_core` モジュール
 //!
 //! # クイックスタート
 //!
@@ -85,6 +86,8 @@ pub(crate) mod date;
 pub mod diagnostics;
 pub mod extension;
 pub mod interceptor;
+#[cfg(feature = "unstable-per-core")]
+pub mod per_core;
 pub(crate) mod plugin;
 pub(crate) mod send_buffer;
 pub mod server;
