@@ -213,17 +213,30 @@ fn app() -> Router {
 /// 計測用の listen backlog。`BENCH_LISTEN_BACKLOG` で上書きでき、既定は core-bench・actix-ref と同じ 1024。
 /// `TcpListener::bind` は 128 固定のため使わない（ADR-1 の比較条件をそろえる、`docs/design/listen-backlog-default.md`）。
 fn listen_backlog() -> u32 {
-    std::env::var("BENCH_LISTEN_BACKLOG")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(1024)
+    parse_backlog(std::env::var("BENCH_LISTEN_BACKLOG").ok().as_deref())
 }
 
-/// `addr` へ bind し、指定 backlog で listen する。`SO_REUSEADDR` は `TcpListener::bind` と同じく Unix で有効にする。
+/// 環境変数の値から backlog を決める。未設定・不正値は 1024。
+fn parse_backlog(value: Option<&str>) -> u32 {
+    value.and_then(|v| v.parse::<u32>().ok()).unwrap_or(1024)
+}
+
+/// `addr` を解決し、候補を順に試して最初に listen できたリスナーを返す（全滅時は最後のエラー）。
+/// `SO_REUSEADDR` は `TcpListener::bind` と同じく Unix で有効にする。
 async fn bind_listener(addr: &str, backlog: u32) -> std::io::Result<tokio::net::TcpListener> {
-    let addr = tokio::net::lookup_host(addr).await?.next().ok_or_else(|| {
+    let mut last_err = None;
+    for addr in tokio::net::lookup_host(addr).await? {
+        match listen_on(addr, backlog) {
+            Ok(listener) => return Ok(listener),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "アドレスを解決できない")
-    })?;
+    }))
+}
+
+fn listen_on(addr: std::net::SocketAddr, backlog: u32) -> std::io::Result<tokio::net::TcpListener> {
     let socket = if addr.is_ipv4() {
         tokio::net::TcpSocket::new_v4()?
     } else {
@@ -272,11 +285,11 @@ mod tests {
     }
 
     #[test]
-    fn listen_backlog_defaults_to_1024() {
-        // 環境変数が未設定の通常環境でのみ既定を検証する（並列テストで環境を書き換えない）。
-        if std::env::var_os("BENCH_LISTEN_BACKLOG").is_none() {
-            assert_eq!(listen_backlog(), 1024);
-        }
+    fn parse_backlog_default_override_and_invalid() {
+        assert_eq!(parse_backlog(None), 1024);
+        assert_eq!(parse_backlog(Some("128")), 128);
+        assert_eq!(parse_backlog(Some("abc")), 1024);
+        assert_eq!(parse_backlog(Some("")), 1024);
     }
 
     #[tokio::test]
