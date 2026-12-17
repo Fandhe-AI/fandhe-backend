@@ -268,6 +268,8 @@
 - [`bench-regression-detection.md`](./bench-regression-detection.md): 退行検知 4 層（決定的指標・
   実時間の粗い検知・M1〜M5 フル・全比較対象のスイープ）の定義、BLOCKED の規則、警報の
   チケット化、検知力の評価方法、退行予算の案（イシュー #1092）。12 章は運用開始（#1130）の記録（層 3 の判定方式・履歴・BLOCKED の理由コード）
+- [`world-fastest-benchmark-definition-basis.md`](./world-fastest-benchmark-definition-basis.md): ADR-1 の 5〜7 章（比較条件・MDE・根拠の数値）の本文（原文のまま移動）
+- [`world-fastest-benchmark-definition-q-errors.md`](./world-fastest-benchmark-definition-q-errors.md): ADR-1 8.5 節の詳細（条件 4 を Q にも課すかの 5 案の比較、#1262）
 - [`world-fastest-benchmark-definition.md`](./world-fastest-benchmark-definition.md): ADR-1 草案
   （イシュー #1093。M1〜M5 の定義・飽和の閾値・比較条件・MDE の求め方・AC3 の M1 目標値の
   選択肢と推奨案・退行予算。ベースライン #1091・A/A #1090 の数値を根拠にする。未承認、承認は #1094）
