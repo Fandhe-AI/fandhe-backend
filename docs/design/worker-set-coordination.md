@@ -166,18 +166,18 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 - `Server::bind_per_core(addr, PerCoreConfig) -> io::Result<PerCoreServer>`（同期）。非 Linux は bind の前に `Unsupported`。tokio ランタイムの内側からは `Err`（`block_on` の panic を出さない）。
 - `PerCoreServer::{local_addr, worker_count, run, run_until}`。`run_until` は呼び出しスレッドを塞ぎ、順序は「ワーカ起動 → 起動ログ → accept 開始」。
 - `PerCoreConfig::{workers, max_blocking_threads_per_worker}`。N は `MAX_WORKERS`（1024）を超えたら拒否する（切り詰めない）。
-- rebind は per-core の入口に出さない（all-or-nothing は #1126）。
+- `PerCoreServer::rebind_handle` と `PerCoreRebindHandle::rebind`（同期）は 12 章。
 
 ### 11.2 `MultiWorker`（`crates/core/src/workers/multi.rs`、`pub(crate)`）
 
 - ワーカは専用 OS スレッド上の `LocalRuntime`（`current_thread`）。ADR-3 4 章に従う。スパイクの計測（`benches/adr3-extra.sh`）は `--worker-rt` 指定なしの `current_thread` を使っていた。
 - 受け渡しはワーカごとの有界 `mpsc`（容量は `permit_total` + 制御用の余裕）。キュー内の接続は permit を 1 つ持つので接続の `try_send` は `Full` にならない。
   最も active が少ないワーカへ送り（同数は巡回）、渡せなければ他のワーカを試し、全滅なら接続を drop する（permit と fd が戻る）。
-- 世代操作・drain・強制クローズ・停止は同じチャネルに FIFO で流す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層の `within_grace` だけで評価する。
+- 世代操作・drain・強制クローズ・停止は同じチャネルに FIFO で流す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層だけで評価する（`drain_generation` は応答待ちを打ち切らない。12 章）。
 - `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
 - `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。
 - least-conn の `active` は `ActiveGuard` で数える。WebSocket へ委譲された後も、`UpgradeCancel` の keepalive 経由でガードをセッションタスクへ引き継ぎ、セッション終了まで計上する（`unstable-per-core` かつ Linux のときだけ keepalive の領域と処理を持ち、既存経路に増分を残さない）。
-- #1126: 全ワーカへの伝播の統合試験、`SessionDrain` をランタイム停止の前に待つ順序、rebind。#1127: ワーカ停止の fail-fast・panic の隔離（12 章）。
+- #1127: ワーカ停止の fail-fast・panic の隔離（13 章）。
 
 ### 11.2.1 閉包検査の E ファイル（`docs/design/dependency-graph-contract.md` 4 節の記載）
 
@@ -205,11 +205,22 @@ acceptor のランタイムは tokio の既定のまま。
 
 core の tokio を `1.51` 以上に上げた（`LocalRuntime` の安定化）。`Cargo.lock` は 1.54.1 のまま。
 
-## 12. 障害の契約と観測（#1127）
+## 12. N ワーカへの伝播（#1126）
+
+shutdown・世代キャンセル・`SessionDrain`・rebind は協調層が 1 か所で発火し、全ワーカへ届ける。ワーカは listener・世代フラグ・キャンセルを持たない。
+
+- **期限は 1 点**: `Coordinator::shutdown` は `grace_deadline` を 1 回だけ計算し、permit の全回収と `SessionDrain` の完了待ちで共有する。ワーカごと・処理ごとの `timeout(grace)` は作らない。`run_until` は grace + ε で戻る。
+- **`drain_generation` の修正**: `MultiWorker::drain_generation` は `WORKER_STOP_WAIT` で打ち切らない。期限は `spawn_generation_drain` の `within_grace`（世代ごとに 1 点）だけで評価する。打ち切ると未完了でも「完了」と見なされ、旧世代の強制クローズと `RebindDrainGraceExceeded` が走らない。
+- **`SessionDrain` の順序**: `WorkerSet::AWAIT_SESSION_DRAIN_BEFORE_STOP` が真（`MultiWorker`）なら、`SessionDrain::fire_tracked` の完了を共通の期限まで待ってから `stop` する（5.2）。ワーカ数 1 は偽で、現行どおり待たない。
+- **per-core の rebind**: `PerCoreRebindHandle::rebind` は acceptor のランタイムの reactor に listener を登録して bind し（`SO_REUSEADDR`・backlog 1024）、コマンドを送る。bind・登録の失敗は送る前に `Err` を返すので、旧 listener と in-flight は変わらない。差し替えは acceptor の 1 か所で起き、旧世代は全ワーカぶんまとめて切り離す。「一部のワーカだけ新アドレス」は構造上できない。
+- **`Server::webrtc` と併用は拒否のまま**: 順序は実装したが、WebRTC のドライバがワーカの `LocalRuntime` で動く構成と、ランタイムをまたぐ close の完遂は未検証。単体試験は `#[cfg(test)]` の差し込み口で順序と有界性を確かめる。実セッションの通しの検証と拒否の解除は別イシュー候補。
+- **試験**: 協調層の順序は `workers.rs` の単体試験、`drain_generation` の回帰は `workers/multi.rs`、全体上限・強制クローズ・WS 世代キャンセル・rebind の成功と失敗・grace 超過は `crates/core/tests/per_core_propagation.rs`。
+
+## 13. 障害の契約と観測（#1127）
 
 ADR-3 の 6 章（障害の契約）・16 章（A04・A09）・AC-L3-1 の実装。対象は `unstable-per-core` かつ Linux だけで、既定経路の増分は「常に `Pending` を返す `poll_failure` 1 回」と accept 失敗の処理の関数切り出し（挙動は同じ）に限る。
 
-### 12.1 ワーカ停止は fail-fast
+### 13.1 ワーカ停止は fail-fast
 
 - 検知: `WorkerSet::poll_failure`。`MultiWorker` は `stop` より前にワーカスレッドの `done` が解決したら（正常終了か panic かを問わず）`WorkerFailure` を 1 度だけ返す。dispatch で受信側の閉鎖（`Closed`）を見たときも記録する。`SingleWorker` は常に `Pending`。
 - 手順: 診断 `PerCoreWorkerStopped { worker }` → rebind チャネルを閉じてループを抜ける → **既存の `Coordinator::shutdown`**（listener を drop し、共通の grace まで in-flight を完走させ、超過分は強制クローズ）→ `Err`。独自の停止手順は持たない。
@@ -218,24 +229,24 @@ ADR-3 の 6 章（障害の契約）・16 章（A04・A09）・AC-L3-1 の実装
 - 停止したワーカの permit と fd は、巻き戻しで `LocalRuntime` と `JoinSet` が drop されて戻る。戻らなければ grace 超過の強制クローズが有界性を守る。
 - `panic = "abort"` ではワーカの panic でプロセスごと落ちるため、黙った容量低下は起きない。
 
-### 12.2 ハンドラ panic の隔離
+### 13.2 ハンドラ panic の隔離
 
 接続ごとに `JoinSet` へ spawn し、panic は `JoinError` として回収時に捨てる（`unhandled_panic` には頼らない）。同じワーカの他の接続にも他のワーカにも影響しない。`tests/per_core_failure.rs` で確かめる。
 
-### 12.3 ループ遅延の監視
+### 13.3 ループ遅延の監視
 
 ワーカ上のタスクは 50ms（`SAMPLE_INTERVAL`）ごとに heartbeat・tick の超過・busy 率を atomic へ書くだけで、**判定は acceptor 側**で行う（塞がっている間はワーカ側から報告できないため）。acceptor は `poll_failure` の中で同じ周期の `Interval` を進め、heartbeat の超過が閾値以上になった時点で `PerCoreWorkerLoopLag { worker, lag, threshold }` を 1 回だけ出す（エッジトリガ。下回ったら再通知できる）。診断の呼び出し文脈は従来どおり acceptor と drain タスクだけ。
 
 閾値は `PerCoreConfig::loop_lag_threshold`（既定 100ms は**暫定・未計測**。範囲は 50ms 以上 60s 以下で、外は `InvalidInput`。無効化の設定は設けない）。間隔と閾値は #1128・#1130 の計測で見直す。
 
-### 12.4 統計（AC-L3-1）
+### 13.4 統計（AC-L3-1）
 
 `PerCoreServer::stats_handle()`（run の前に取る）→ `PerCoreStatsHandle::snapshot()`（pull 型）。ワーカごとに接続数・busy 率（直近の完了した 1s 窓、`worker_total_busy_duration`。tokio 1.45 で安定化済みで `tokio_unstable` は不要。64 bit atomic が無い環境では `None`）・poll 遅延と最大値を持つ。`connection_imbalance()` / `busy_imbalance()` は最大 / 平均で、無負荷・ワーカ 0 本・未計測は `None`（1.0 を詐称しない）。`Display` で出力できる。ワーカ ID はスレッド名 `fandhe-per-core-w{id}` と同じ。
 
-### 12.5 accept 失敗の backoff
+### 13.5 accept 失敗の backoff
 
 accept は acceptor の 1 か所だけで、per-core も既定と同じ `run_loop_with` を通る。失敗時の「permit を戻す → `AcceptFailed` → 10ms 待つ」は `on_accept_error` の 1 か所で、単体試験（時刻停止下）で順序と値を固定した。
 
-### 12.6 ワーカ単位の接続上限は設けない
+### 13.6 ワーカ単位の接続上限は設けない
 
 ADR-3 の 7 章・13 章の決定どおり、`max_connections` は全体の上限 1 つのまま。ワーカ数倍の総量を許す内訳は入れず、設定項目も足さない。導入する条件は「AC-L3-2 の計測（#1128）で、偏りの比または p99 が文書化した上限を超えたとき」。

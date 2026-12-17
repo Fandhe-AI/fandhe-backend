@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// ワーカのループが heartbeat を書く間隔。判定の基準でもある。
-/// 暫定・未計測（`docs/design/worker-set-coordination.md` 12 章）。
+/// 暫定・未計測（`docs/design/worker-set-coordination.md` 13 章）。
 pub(crate) const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// busy 率を取る窓の長さ。

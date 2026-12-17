@@ -9,6 +9,9 @@
 //! - 非 Linux では [`Server::bind_per_core`] が `ErrorKind::Unsupported` で失敗する
 //!   （既定経路へ黙ってフォールバックしない）
 //! - 入口は同期 API。tokio ランタイムの内側から呼ぶと `Err` を返す
+//! - shutdown・rebind・WS 世代キャンセル・`SessionDrain` は全ワーカへ届く。grace 期限は全体で
+//!   1 点、`max_connections` は全体の上限、rebind は all-or-nothing（bind 失敗は旧 listener と
+//!   in-flight に無影響）
 //! - API は予告なく変わりうる（実験）
 
 use std::io;
@@ -35,7 +38,7 @@ pub const DEFAULT_MAX_BLOCKING_THREADS_PER_WORKER: usize = 2;
 /// blocking プール上限の最大値（上書き時の検証用）。
 pub const MAX_BLOCKING_THREADS_PER_WORKER: usize = 1024;
 
-/// イベントループ遅延の既定の閾値。暫定・未計測（`docs/design/worker-set-coordination.md` 12 章）。
+/// イベントループ遅延の既定の閾値。暫定・未計測（`docs/design/worker-set-coordination.md` 13 章）。
 pub const DEFAULT_LOOP_LAG_THRESHOLD: Duration = Duration::from_millis(100);
 
 /// イベントループ遅延の閾値の最大値（上書き時の検証用）。
@@ -161,8 +164,9 @@ impl Server {
         reject_inside_runtime()?;
         #[cfg(feature = "webrtc")]
         if self.webrtc_config().is_some() {
-            // WebRTC セッションは接続の permit 解放後も生きるため、ワーカ停止順序の契約
-            // （worker-set-coordination.md 5.2）を満たせない。黙って縮退させず拒否する。
+            // 停止順序（drain 完了後にワーカのランタイムを止める）は実装済みだが、WebRTC の
+            // ドライバがワーカの LocalRuntime で動く構成の close 完遂は未検証。黙って縮退させず
+            // 拒否する（worker-set-coordination.md 13 章）。
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "unstable-per-core は Server::webrtc と併用できません",
@@ -288,6 +292,16 @@ impl PerCoreServer {
         PerCoreStatsHandle::new(Arc::clone(&self.stats))
     }
 
+    /// 稼働中の [`PerCoreServer::run_until`] へ listener 差し替えを指示するハンドルを返す。
+    ///
+    /// `run` / `run_until` を呼ぶ**前**に取得する。ハンドルは別スレッドで `run_until` の実行中に使う。
+    #[must_use]
+    pub fn rebind_handle(&mut self) -> PerCoreRebindHandle {
+        let inner = self.bound.rebind_handle();
+        let runtime = self.rt.0.as_ref().map(|rt| rt.handle().clone());
+        PerCoreRebindHandle { inner, runtime }
+    }
+
     /// 停止しないまま動かす（`run_until` に完了しない Future を渡す）。呼び出しスレッドを塞ぐ。
     pub fn run(self) -> io::Result<()> {
         self.run_until(std::future::pending::<()>())
@@ -299,7 +313,7 @@ impl PerCoreServer {
     /// - 順序: ワーカ起動 → 起動ログ（`PerCoreWorkersResolved`）→ accept 開始
     /// - 戻り: `shutdown_grace_period` + ε 以内
     /// - 障害: ワーカ停止で fail-fast し `Err` を返す。ハンドラの panic は接続内に閉じる
-    ///   （詳細: `docs/design/worker-set-coordination.md` 12 章）
+    ///   （詳細: `docs/design/worker-set-coordination.md` 13 章）
     pub fn run_until<F>(self, shutdown: F) -> io::Result<()>
     where
         F: std::future::Future<Output = ()>,
@@ -333,6 +347,117 @@ impl PerCoreServer {
     }
 }
 
+/// [`PerCoreServer`] の listener を差し替えるハンドル（同期 API、実験）。
+///
+/// listener は acceptor のランタイムに登録して bind する。ワーカは listener を持たないため、
+/// 一部のワーカだけが新アドレスという状態は構造上できない（旧世代は全ワーカぶんまとめて切り離す）。
+///
+/// # セキュリティ
+///
+/// [`PerCoreRebindHandle::rebind`] のアドレスへ、HTTP リクエスト由来の値を渡さないこと。
+/// 運用者が制御する設定値からのみ呼ぶ（意図しないインターフェースへの待受を防ぐ）。
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+pub struct PerCoreRebindHandle {
+    inner: crate::server::RebindHandle,
+    runtime: Option<tokio::runtime::Handle>,
+}
+
+#[cfg(target_os = "linux")]
+impl PerCoreRebindHandle {
+    /// `addr` へ bind し、全ワーカへ新アドレスでの受理を始めさせる。実際の bind アドレスを返す。
+    ///
+    /// - 前提: tokio ランタイムの外から、`run_until` の実行中に別スレッドで呼ぶ。呼び出しスレッドは
+    ///   差し替え完了まで塞がる
+    /// - fail-closed: bind に失敗したら `Err` を返すだけで何も送らず、旧 listener と in-flight は不変
+    /// - 差し替え後: 旧世代は `shutdown_grace_period` を上限に drain し、超過分は強制クローズする
+    ///   （全ワーカ共通の 1 つの期限）
+    /// - 並行呼び出し: 直列化され、最後に処理された 1 つが有効になる。逐次に呼ぶこと
+    /// - エラー: ランタイム内からの呼び出し・`run_until` 終了済み・bind 失敗
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use fandhe_backend_core::Server;
+    /// use fandhe_backend_core::per_core::PerCoreConfig;
+    ///
+    /// # fn main() -> std::io::Result<()> {
+    /// let mut server = Server::new().bind_per_core("127.0.0.1:3000", PerCoreConfig::new())?;
+    /// let rebind = server.rebind_handle();
+    /// std::thread::spawn(move || {
+    ///     let _ = rebind.rebind("127.0.0.1:3001");
+    /// });
+    /// server.run()
+    /// # }
+    /// ```
+    pub fn rebind(&self, addr: impl std::net::ToSocketAddrs) -> io::Result<SocketAddr> {
+        reject_inside_runtime()?;
+        if self.inner.is_closed() {
+            return Err(io::Error::other(
+                "rebind: PerCoreServer::run_until はすでに終了しています",
+            ));
+        }
+        let Some(runtime) = &self.runtime else {
+            return Err(io::Error::other("ランタイムが既に解放されています"));
+        };
+        let listener = bind_on_runtime(runtime, addr)?;
+        let local_addr = listener.local_addr()?;
+        self.inner.send_bound_blocking(listener)?;
+        Ok(local_addr)
+    }
+}
+
+/// `runtime`（acceptor）の reactor に登録した listener を bind する。
+///
+/// 既定経路の `RebindHandle::rebind` と同じ性質（`SO_REUSEADDR`・backlog 1024）にそろえる。
+/// 全アドレスで失敗したら最後のエラーを返す（panic しない）。
+#[cfg(target_os = "linux")]
+fn bind_on_runtime(
+    runtime: &tokio::runtime::Handle,
+    addr: impl std::net::ToSocketAddrs,
+) -> io::Result<tokio::net::TcpListener> {
+    let _enter = runtime.enter();
+    let mut last_err = None;
+    for a in addr.to_socket_addrs()? {
+        let bound = (|| {
+            let socket = if a.is_ipv4() {
+                tokio::net::TcpSocket::new_v4()?
+            } else {
+                tokio::net::TcpSocket::new_v6()?
+            };
+            socket.set_reuseaddr(true)?;
+            socket.bind(a)?;
+            socket.listen(1024)
+        })();
+        match bound {
+            Ok(listener) => return Ok(listener),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bind 先アドレスが解決できません",
+        )
+    }))
+}
+
+/// 非 Linux 用の構築不能なハンドル（`PerCoreServer` が作れないため値は作られない）。
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone)]
+pub struct PerCoreRebindHandle {
+    never: std::convert::Infallible,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl PerCoreRebindHandle {
+    /// 非 Linux では到達不能。
+    pub fn rebind(&self, addr: impl std::net::ToSocketAddrs) -> io::Result<SocketAddr> {
+        let _ = addr;
+        match self.never {}
+    }
+}
+
 /// 非 Linux 用の構築不能な型。`bind_per_core` が `Err` を返すため値は作られない。
 #[cfg(not(target_os = "linux"))]
 pub struct PerCoreServer {
@@ -355,6 +480,12 @@ impl PerCoreServer {
     /// 統計ハンドル（非 Linux では到達不能）。
     #[must_use]
     pub fn stats_handle(&self) -> PerCoreStatsHandle {
+        match self.never {}
+    }
+
+    /// 非 Linux では到達不能。
+    #[must_use]
+    pub fn rebind_handle(&mut self) -> PerCoreRebindHandle {
         match self.never {}
     }
 

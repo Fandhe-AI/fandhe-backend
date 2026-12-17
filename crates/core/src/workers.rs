@@ -5,8 +5,9 @@
 //! （ワーカ数 1）として載る。型と trait はすべて `pub(crate)` で、利用者へは公開しない。
 //! 順序契約は `docs/design/worker-set-coordination.md` 5 章を参照。
 //!
-//! grace 期限は [`within_grace`] の 1 か所だけで計算する（ワーカごとに `timeout(grace)` を
-//! 重ねない）。
+//! grace 期限は [`grace_deadline`] の 1 か所だけで計算する（ワーカごとに `timeout(grace)` を
+//! 重ねない）。最終 shutdown は期限を 1 度だけ確定し、permit 回収と `SessionDrain` の
+//! 完了待ちで共有する。
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -48,6 +49,11 @@ pub(crate) struct WorkerFailure {
 ///
 /// 非同期メソッドは `tokio::spawn` される future に含まれるため、`Send` を契約に含める。
 pub(crate) trait WorkerSet: Send + 'static {
+    /// `true` なら最終 shutdown で `SessionDrain` の完了を（共通の grace 期限まで）待ってから
+    /// `stop` する。ワーカのランタイムを止める前に drain を終えるための契約
+    /// （`docs/design/worker-set-coordination.md` 5.2）。ワーカ数 1 は現行どおり待たない。
+    const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool;
+
     /// 切り離した 1 世代ぶんのタスク集合。
     type Generation: Send + 'static;
 
@@ -109,6 +115,8 @@ impl SingleWorker {
 }
 
 impl WorkerSet for SingleWorker {
+    const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool = false;
+
     type Generation = CancelSafeJoinSet;
 
     fn spawn(
@@ -202,15 +210,26 @@ impl Drop for CancelSafeJoinSet {
     }
 }
 
-/// `fut` を `grace` 以内に完了させる。超過なら `None`。
-///
-/// 期限は `tokio::time::Instant` で 1 点に確定する。桁あふれする `grace` は期限なしとして
-/// 待つ（`tokio::time::timeout` と同じ意味。`Instant + Duration` の panic を避ける）。
-async fn within_grace<F: Future>(grace: Duration, fut: F) -> Option<F::Output> {
-    match tokio::time::Instant::now().checked_add(grace) {
+/// `grace` 後の期限を 1 点で確定する。桁あふれする `grace` は期限なし（`None`）。
+/// `Instant + Duration` の panic を避けるため `checked_add` を使う。
+fn grace_deadline(grace: Duration) -> Option<tokio::time::Instant> {
+    tokio::time::Instant::now().checked_add(grace)
+}
+
+/// `fut` を `deadline` までに完了させる。超過なら `None`。期限なしならそのまま待つ。
+async fn within_deadline<F: Future>(
+    deadline: Option<tokio::time::Instant>,
+    fut: F,
+) -> Option<F::Output> {
+    match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, fut).await.ok(),
         None => Some(fut.await),
     }
+}
+
+/// `fut` を `grace` 以内に完了させる。超過なら `None`（期限は呼び出し時点で 1 点に確定する）。
+async fn within_grace<F: Future>(grace: Duration, fut: F) -> Option<F::Output> {
+    within_deadline(grace_deadline(grace), fut).await
 }
 
 /// `rebind()` で切り離した旧世代を、`run_until` をブロックせず背景タスクで drain する。
@@ -337,12 +356,16 @@ impl<W: WorkerSet> Coordinator<W> {
         // 現行世代のキャンセル発火（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
         self.cancel.fire();
         // WebRTC セッションの終端 drain。`cancel.fire()` と同じ位置で呼び発火順序を揃える。
-        self.session_drain.fire(true);
+        let drain_done = self.session_drain.fire_tracked(true);
+        // 待たない構成（ワーカ数 1）では切り離したままにする（現行どおり）。
+        let drain_done = W::AWAIT_SESSION_DRAIN_BEFORE_STOP.then_some(drain_done);
         drop(listener);
 
+        // grace 期限は 1 点。permit 回収と drain 完了待ちで共有し、待ちを積み増さない。
+        let deadline = grace_deadline(self.grace);
         // in-flight 完了待ち（grace 上限）。
-        let drain_result = within_grace(
-            self.grace,
+        let drain_result = within_deadline(
+            deadline,
             Arc::clone(&self.connection_limit).acquire_many_owned(self.permit_total),
         )
         .await;
@@ -358,6 +381,10 @@ impl<W: WorkerSet> Coordinator<W> {
                 self.workers.force_close().await;
                 self.notify_shutdown_grace_exceeded().await;
             }
+        }
+        // ワーカのランタイムを止める前に drain を終える（共通の期限が上限。超過は諦めて止める）。
+        if let Some(done) = drain_done {
+            let _ = within_deadline(deadline, done.wait()).await;
         }
         let failed = self.workers.failed_worker();
         self.workers.stop().await;
@@ -475,5 +502,113 @@ mod tests {
         assert!(done_rx.await.is_err());
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    /// 順序を記録する偽のワーカ集合。`AWAIT` で `AWAIT_SESSION_DRAIN_BEFORE_STOP` を切り替える。
+    struct Recorder<const AWAIT: bool> {
+        log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl<const AWAIT: bool> Recorder<AWAIT> {
+        fn push(&self, what: &'static str) {
+            self.log.lock().unwrap().push(what);
+        }
+    }
+
+    impl<const AWAIT: bool> WorkerSet for Recorder<AWAIT> {
+        const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool = AWAIT;
+        type Generation = ();
+
+        fn spawn(
+            &mut self,
+            _server: &Arc<Server>,
+            _stream: TcpStream,
+            _peer_addr: SocketAddr,
+            _permit: OwnedSemaphorePermit,
+            _shutdown_flag: &Arc<AtomicBool>,
+            _cancel: UpgradeCancel,
+        ) {
+        }
+        fn reap(&mut self) {}
+        fn detach_generation(&mut self) -> Self::Generation {}
+        async fn join_all(&mut self) {
+            self.push("join_all");
+        }
+        async fn force_close(&mut self) {
+            self.push("force_close");
+        }
+        async fn drain_generation(_generation: &mut Self::Generation) {}
+        async fn force_close_generation(_generation: &mut Self::Generation) {}
+        fn poll_failure(&mut self, _cx: &mut Context<'_>) -> Poll<WorkerFailure> {
+            Poll::Pending
+        }
+        fn failed_worker(&mut self) -> Option<usize> {
+            None
+        }
+        async fn stop(&mut self) {
+            self.push("stop");
+        }
+    }
+
+    /// `delay` 後に `drain_done` を記録して完了する `SessionDrain` を持つ協調層で shutdown し、
+    /// 記録を返す。permit は全回収できる（in-flight なし）。
+    async fn run_shutdown<const AWAIT: bool>(
+        grace: Duration,
+        delay: Option<Duration>,
+    ) -> (Vec<&'static str>, Duration) {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = Arc::new(crate::server::Server::new().shutdown_grace_period(grace));
+        let drain_log = Arc::clone(&log);
+        let drain = SessionDrain::new(&server).with_test_wait(Arc::new(move || {
+            let log = Arc::clone(&drain_log);
+            Box::pin(async move {
+                match delay {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+                log.lock().unwrap().push("drain_done");
+            })
+        }));
+        let sem = Arc::new(Semaphore::new(1));
+        let coordinator = Coordinator::new(
+            Arc::clone(&server),
+            sem,
+            1,
+            Arc::new(AtomicBool::new(false)),
+            drain,
+            Recorder::<AWAIT> {
+                log: Arc::clone(&log),
+            },
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let started = std::time::Instant::now();
+        coordinator.shutdown(listener).await;
+        let elapsed = started.elapsed();
+        let recorded = log.lock().unwrap().clone();
+        (recorded, elapsed)
+    }
+
+    #[tokio::test]
+    async fn drain_completes_before_workers_stop() {
+        let (log, _) =
+            run_shutdown::<true>(Duration::from_secs(5), Some(Duration::from_millis(50))).await;
+        assert_eq!(log, ["join_all", "drain_done", "stop"]);
+    }
+
+    #[tokio::test]
+    async fn unfinished_drain_is_bounded_by_the_shared_deadline() {
+        let grace = Duration::from_millis(300);
+        let (log, elapsed) = run_shutdown::<true>(grace, None).await;
+        assert_eq!(log, ["join_all", "stop"]);
+        // 期限は 1 点。permit 待ち + drain 待ちで 2 倍にならない。
+        assert!(elapsed >= grace);
+        assert!(elapsed < grace * 2, "elapsed={elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn single_worker_style_does_not_wait_for_drain() {
+        let (log, elapsed) = run_shutdown::<false>(Duration::from_secs(5), None).await;
+        assert_eq!(log, ["join_all", "stop"]);
+        assert!(elapsed < Duration::from_secs(1));
     }
 }

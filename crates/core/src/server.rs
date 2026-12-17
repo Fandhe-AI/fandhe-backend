@@ -1404,6 +1404,30 @@ impl RebindHandle {
     }
 }
 
+/// per-core 経路（同期 API）向けの内部入口。bind 済み listener の送信と応答待ちを同期で行う。
+#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+impl RebindHandle {
+    /// `run_until` が終了済み（受信側が閉じた）か。
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    /// bind 済みの `listener` を差し替え指示として送り、差し替え完了を待つ。
+    /// - 前提: tokio ランタイムの外から呼ぶ（内側では `blocking_*` が panic する）
+    /// - エラー: `run_until` が終了済み、または完了前に終了した。`listener` は drop される
+    pub(crate) fn send_bound_blocking(&self, listener: TcpListener) -> io::Result<()> {
+        let (reply, reply_rx) = oneshot::channel();
+        self.tx
+            .blocking_send(RebindCommand { listener, reply })
+            .map_err(|_| {
+                io::Error::other("rebind: BoundServer::run_until はすでに終了しています")
+            })?;
+        reply_rx.blocking_recv().map_err(|_| {
+            io::Error::other("rebind: BoundServer::run_until が差し替え完了前に終了しました")
+        })
+    }
+}
+
 /// [`BoundServer::run_until`] が shutdown Future・rebind コマンド・accept
 /// Future を競合させた結果（本モジュール内の非公開ヘルパー、tokio `macros`
 /// feature（`select!` が要求する）を追加しないための選択。
