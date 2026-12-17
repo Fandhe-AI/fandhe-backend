@@ -1539,7 +1539,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 3. M1・M1': `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`。実装を 2 つずつのスライスに分け、終わるたびに回収する（詳細は `reports/issue1091-baseline.md` の「再現手順」）
 4. M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`
 5. M2・M4（サーバ VM の loopback。env の一覧は各スクリプト冒頭のコメント）:
-   - M2: `run.sh detach <run-id> m2 -- env RESULT_JSON=m2.json bash benches/bench-pipeline.sh`（`wrk` が要る。無ければ終了コード 2）。`run.sh status <run-id> m2` が 0 になったら `run.sh get <run-id> fandhe-backend/m2.json <手元のファイル>`（cwd は VM 上の `~/fandhe-backend` なので、相対パスの出力先はホームからは `fandhe-backend/` 付きになる）
+   - M2: `run.sh detach <run-id> m2 -- env TARGET_BIN=<対象バイナリのパス> RESULT_JSON=m2.json bash benches/bench-pipeline.sh`（`wrk` が要る。無ければ終了コード 2）。`run.sh status <run-id> m2` が 0 になったら `run.sh get <run-id> fandhe-backend/m2.json <手元のファイル>`（cwd は VM 上の `~/fandhe-backend` なので、相対パスの出力先はホームからは `fandhe-backend/` 付きになる）
    - M4: `run.sh detach <run-id> m4 -- env OUT_DIR=m4 bash benches/bench-adversarial.sh`。出力は `~/fandhe-backend/m4/result.json`（結果 JSON スキーマ v1）。同様に `status` の後 `run.sh get <run-id> fandhe-backend/m4/result.json <手元のファイル>` で回収する
 6. 後始末（省略しない）: `run.sh destroy <run-id>` → `run.sh verify-clean <run-id>`。手動で作った Cloud NAT・Cloud Router を削除し、`gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空であることを確認する
 7. 結果は JSON を正本として `baseline-2host.sh assemble` で作り、`render` で md を生成する（手で写さない）。続けて `bash benches/validate-result.sh <json>` で検証する
@@ -1559,6 +1559,6 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | `fandhe-bench-verdict` | 5 | 判定の記録。版は `schema` でなく `version: 1` で持つ。同上 |
 | `regress-dedicated-job/v1` | 3 | 回帰検知（層 3）の実行設定（`reports/data/regress-dedicated/`）。同上 |
 | `adr1-judge/v1`・`adr3-extra/v1`・`issue1130-eval/v1`・`pgo-bolt-analysis/v1`・`bench-compare-gcp/v1`・`fandhe-bench-build-profile/1` | 各 1 | 個別の分析・集計。同上 |
-| `schema` なし | 62 | 生データ・補助（`reports/data/compare-gcp/`・`reports/data/issue1101-l1-breakdown/`・`reports/data/issue1090*`・regress-dedicated の `env-manifest`/`job-config`・`*.ext.json`・`reports/issue1100/` ほか）。`raw[].sha256` との対応を保つため版のフィールドを後から足さない |
+| `schema` なし | 62 | 生データ・補助（`reports/data/compare-gcp/`・`reports/data/issue1101-l1-breakdown/`・`reports/data/issue1090*`・regress-dedicated の `env-manifest`/`meta`・`*.ext.json`・`reports/issue1100/` ほか）。`raw[].sha256` との対応を保つため版のフィールドを後から足さない |
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
