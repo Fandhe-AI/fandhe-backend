@@ -11,6 +11,61 @@ if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_judge.py" -v; then echo "PA
 if bash -n "${ROOT}/benches/adr1-judge.sh"; then echo "PASS: adr1-judge.sh の構文"; else echo "FAIL: adr1-judge.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/adr1-judge.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: adr1-judge.sh が未知サブコマンドを拒否"; fi
 if bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir /tmp/x >/dev/null 2>&1 && ! bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の計画表示と引数検査"; else echo "FAIL: adr1-judge.sh run の引数検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_commit_compare.py" -v; then echo "PASS: commit_compare.py の単体検査（#1263）"; else echo "FAIL: commit_compare.py の単体検査"; FAIL=1; fi
+if bash -n "${ROOT}/benches/commit-compare.sh"; then echo "PASS: commit-compare.sh の構文"; else echo "FAIL: commit-compare.sh の構文"; FAIL=1; fi
+if bash "${ROOT}/benches/commit-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: commit-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: commit-compare.sh が未知サブコマンドを拒否"; fi
+CC="${ROOT}/benches/commit-compare.sh"
+CC_A="$(printf 'a%.0s' $(seq 40))"
+if bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir ../x --a "${CC_A}" --b "${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a abc --b "${CC_A}" >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の計画表示と引数検査"; else echo "FAIL: commit-compare.sh run の引数検査"; FAIL=1; fi
+if ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --extra "fandhe-c=${CC_A}" --extra "fandhe-c=${CC_A}" >/dev/null 2>&1 \
+    && ! bash "${ROOT}/benches/commit-compare.sh" refs-check --a --output=/tmp/x --b HEAD >/dev/null 2>&1; then echo "PASS: commit-compare.sh が --extra の重複と不正なリビジョンを拒否"; else echo "FAIL: commit-compare.sh の入力検証"; FAIL=1; fi
+# unpack: 来歴の sha256 と合わない成果物は非 0 で終わる（成功扱いにしない）
+CC_T="$(mktemp -d)"
+mkdir -p "${CC_T}/s/bin" "${CC_T}/h"
+for n in fandhe-a fandhe-b actix; do echo "x${n}" >"${CC_T}/s/bin/${n}"; done
+python3 -I "${ROOT}/benches/lib/commit_compare.py" write-ref --arm "fandhe-a=${CC_A}=${CC_T}/s/bin/fandhe-a" --arm "fandhe-b=${CC_A}=${CC_T}/s/bin/fandhe-b" \
+    --arm "fandhe-bb=${CC_A}=${CC_T}/s/bin/fandhe-b" --arm "actix=${CC_A}=${CC_T}/s/bin/actix" --out "${CC_T}/s/build-ref.json" 2>/dev/null
+echo tampered >"${CC_T}/s/bin/actix"
+tar -C "${CC_T}/s" -czf "${CC_T}/h/commit-compare-bins.tar.gz" build-ref.json bin/fandhe-a bin/fandhe-b bin/actix
+if ! HOME="${CC_T}/h" COMMIT_COMPARE_DIR="${CC_T}/w" bash "${ROOT}/benches/commit-compare.sh" unpack >/dev/null 2>&1; then echo "PASS: commit-compare.sh unpack が破損した成果物で失敗する"; else echo "FAIL: unpack が破損した成果物を成功扱いにする"; FAIL=1; fi
+# 正しい成果物なら unpack は成功し、番兵が作り直される
+echo "xactix" >"${CC_T}/s/bin/actix"
+python3 -I "${ROOT}/benches/lib/commit_compare.py" write-ref --arm "fandhe-a=${CC_A}=${CC_T}/s/bin/fandhe-a" --arm "fandhe-b=${CC_A}=${CC_T}/s/bin/fandhe-b" \
+    --arm "fandhe-bb=${CC_A}=${CC_T}/s/bin/fandhe-b" --arm "actix=${CC_A}=${CC_T}/s/bin/actix" --out "${CC_T}/s/build-ref.json" 2>/dev/null
+tar -C "${CC_T}/s" -czf "${CC_T}/h/commit-compare-bins.tar.gz" build-ref.json bin/fandhe-a bin/fandhe-b bin/actix
+if HOME="${CC_T}/h" COMMIT_COMPARE_DIR="${CC_T}/w" bash "${CC}" unpack >/dev/null 2>&1 && cmp -s "${CC_T}/w/bin/fandhe-b" "${CC_T}/w/bin/fandhe-bb" \
+    && HOME="${CC_T}/h" COMMIT_COMPARE_DIR="${CC_T}/w" bash "${CC}" verify-build >/dev/null 2>&1; then echo "PASS: commit-compare.sh unpack・verify-build の正常系"; else echo "FAIL: unpack・verify-build の正常系"; FAIL=1; fi
+rm -rf "${CC_T}"
+# 入力検証: 正常系（既定・追加の腕・既定の作業ディレクトリ）が通り、不正（相対パス・.. ・必須の腕の欠落・重複）が拒否されること
+if [ "$(bash "${CC}" arms)" = "fandhe-a fandhe-b fandhe-bb actix" ] \
+    && [ "$(CC_ARMS=fandhe-a,fandhe-b,fandhe-bb,fandhe-c,actix bash "${CC}" arms)" = "fandhe-a fandhe-b fandhe-bb fandhe-c actix" ] \
+    && [ "$(COMMIT_COMPARE_DIR=/tmp/cc-x bash "${CC}" arms)" = "fandhe-a fandhe-b fandhe-bb actix" ]; then echo "PASS: commit-compare.sh が既定・追加の腕・絶対パスの作業ディレクトリで通る"; else echo "FAIL: commit-compare.sh の正常系（arms）"; FAIL=1; fi
+if ! COMMIT_COMPARE_DIR=rel bash "${CC}" arms >/dev/null 2>&1 \
+    && ! COMMIT_COMPARE_DIR=/tmp/../x bash "${CC}" arms >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-b,fandhe-bb bash "${CC}" arms >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-bb,actix bash "${CC}" arms >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-b,actix,actix bash "${CC}" arms >/dev/null 2>&1 \
+    && ! CC_ARMS=fandhe-a,fandhe-b,Actix bash "${CC}" arms >/dev/null 2>&1; then echo "PASS: commit-compare.sh が不正な作業ディレクトリ・CC_ARMS を拒否"; else echo "FAIL: commit-compare.sh の作業ディレクトリ・CC_ARMS の検証"; FAIL=1; fi
+# run の引数: 正常系（追加の腕 1 つ・実在する通常ファイルの --bins-tar）は通り、symlink の --bins-tar は拒否される。refs-check の正常系（HEAD）も通る
+CC_R="$(mktemp -d)"
+echo x >"${CC_R}/b.tgz" && ln -s "${CC_R}/b.tgz" "${CC_R}/l.tgz"
+if bash "${CC}" run --dry-run abc-1 --out-dir "${CC_R}/o" --a "${CC_A}" --b "${CC_A}" --extra "fandhe-c=${CC_A}" --bins-tar "${CC_R}/b.tgz" --slices --sessions 30 >/dev/null 2>&1 \
+    && ! bash "${CC}" run --dry-run abc-1 --out-dir "${CC_R}/o" --a "${CC_A}" --b "${CC_A}" --bins-tar "${CC_R}/l.tgz" >/dev/null 2>&1 \
+    && bash "${CC}" refs-check --a HEAD --b HEAD >/dev/null 2>&1; then echo "PASS: commit-compare.sh run・refs-check の正常系と --bins-tar の検証"; else echo "FAIL: commit-compare.sh run・refs-check の引数検証"; FAIL=1; fi
+rm -rf "${CC_R}"
+CC_G="$(mktemp -d)"
+git -C "${CC_G}" init -q && echo a >"${CC_G}/f" && git -C "${CC_G}" add f && git -C "${CC_G}" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m i
+WORK=/nonexistent
+eval "$(sed -n '/^worktree_clean()/,/^}/p' "${ROOT}/benches/commit-compare.sh")"
+if worktree_clean "${CC_G}" t 2>/dev/null && { echo b >>"${CC_G}/f"; ! worktree_clean "${CC_G}" t 2>/dev/null; } && { git -C "${CC_G}" checkout -q f; echo u >"${CC_G}/untracked"; ! worktree_clean "${CC_G}" t 2>/dev/null; }; then echo "PASS: worktree_clean が未コミット変更・未追跡ファイルを拒否"; else echo "FAIL: worktree_clean"; FAIL=1; fi
+rm -rf "${CC_G}"
+eval "$(sed -n '/^slice_ok()/p' "${CC}")"
+CC_L="$(mktemp -d)"
+echo '{}' >"${CC_L}/s" && printf 'BL-META {"kind": "client_done"}\n' >"${CC_L}/c" && : >"${CC_L}/empty" && echo x >"${CC_L}/nodone"
+if slice_ok "${CC_L}/c" "${CC_L}/s" && ! slice_ok "${CC_L}/c" "${CC_L}/empty" && ! slice_ok "${CC_L}/nodone" "${CC_L}/s" && ! slice_ok "${CC_L}/none" "${CC_L}/s"; then echo "PASS: slice_ok が完了したログだけを通す"; else echo "FAIL: slice_ok"; FAIL=1; fi
+rm -rf "${CC_L}"
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
