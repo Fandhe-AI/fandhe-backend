@@ -761,7 +761,7 @@ mod tests {
         fn handle(&self, _head: &RequestHead, _body: &[u8]) -> HandlerFuture {
             Box::pin(async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                Response::new(200, b"ok".to_vec())
+                Response::new(200, b"ok".to_vec()).with_content_type("text/plain")
             })
         }
     }
@@ -823,6 +823,7 @@ mod tests {
             );
             let done = if ok(&r0) { &r0 } else { &r1 };
             let text = String::from_utf8_lossy(done).to_ascii_lowercase();
+            assert!(text.contains("content-type: text/plain\r\n"), "{text}");
             assert!(text.contains("content-length: 2\r\n"), "{text}");
             assert!(text.ends_with("\r\n\r\nok"), "{text}");
 
