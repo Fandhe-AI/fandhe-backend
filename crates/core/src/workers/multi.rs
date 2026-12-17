@@ -398,6 +398,13 @@ impl WorkerState {
             generation,
             guard,
         } = job;
+        // WebSocket 委譲ではセッションが別タスクへ移るため、ガードは cancel 経由でそこへ渡し、
+        // セッション終了まで least-conn の active 数に残す。
+        #[cfg(feature = "websocket")]
+        let (cancel, guard) = match guard {
+            Some(g) => (cancel.with_keepalive(Box::new(g)), None::<ActiveGuard>),
+            None => (cancel, None),
+        };
         // 登録に失敗したら接続ごと drop する（permit も戻る）。
         let Ok(stream) = TcpStream::from_std(stream) else {
             return;
@@ -503,5 +510,21 @@ mod tests {
             w.stop().await;
         });
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+    /// WebSocket 委譲後も、`UpgradeCancel` へ載せたガードが取り出し先で生きている間は
+    /// active 数が維持され、解放で戻る（least-conn から長寿命セッションが消えない）。
+    #[cfg(feature = "websocket")]
+    #[test]
+    fn guard_survives_via_cancel_keepalive_until_dropped() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let guard = ActiveGuard::new(&counter);
+        let mut cancel = UpgradeCancel::disabled().with_keepalive(Box::new(guard));
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+        // try_handle_upgrade はセッションタスクへ move する側。取り出した値が生存中は維持される。
+        let kept = cancel.take_keepalive();
+        drop(cancel);
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+        drop(kept);
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
     }
 }
