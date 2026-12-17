@@ -68,6 +68,8 @@
 │   │   │                            # 検知力の評価・退行予算の案。
 │   │   ├── bench-changepoint-detection.md  # 層 3 の履歴からの変化点検知（#1145）。
 │   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案。
+│   │   ├── world-fastest-benchmark-definition-basis.md  # ADR-1 の 5〜7 章の本文（原文のまま移動）。
+│   │   ├── world-fastest-benchmark-definition-q-errors.md  # ADR-1 8.5 節: 条件 4 を Q にも課すかの比較（#1262）。
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・TCP_NODELAY 設定失敗・
 │   │                            # graceful shutdown / rebind のgrace 超過強制クローズの 4 箇所）を
 │   │                            # `eprintln!` 直書きから利用側で差し替え可能な診断シンク
