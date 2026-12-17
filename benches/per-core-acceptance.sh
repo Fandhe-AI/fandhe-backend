@@ -122,8 +122,15 @@ cmd_mixed() {
     require_skew
     mkwork
     launch per-core
-    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 --ws "${WS_CONNS}" >"${WORK}/held.json" &
+    "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode spread --rate 100 --ws "${WS_CONNS}" --ready-file "${WORK}/ready" >"${WORK}/held.json" &
     local held="$!" p99 conn busy json verdict=INCONCLUSIVE
+    # skew-client が HTTP・WebSocket の長寿命接続を張り終えた通知（ready ファイル）を待ってから oha の計測窓を始める。
+    for _ in $(seq 1 100); do
+        [ -e "${WORK}/ready" ] && break
+        kill -0 "${held}" 2>/dev/null || die 2 "BLOCKED: skew-client が接続確立前に終了した"
+        sleep 0.2
+    done
+    [ -e "${WORK}/ready" ] || die 2 "BLOCKED: skew-client の接続確立通知がない"
     p99="$(oha_json "${SECS}" "${CONNS}" /hello | jq -er '.latencyPercentiles.p99 * 1000')" || die 2 "BLOCKED: oha の計測に失敗（mixed）"
     wait "${held}" || die 2 "BLOCKED: skew-client が失敗した（長寿命接続を維持できていない）"
     jq -e --argjson n "${CONNS}" --argjson w "${WS_CONNS}" \
@@ -203,7 +210,7 @@ cmd_block() {
     require_dedicated
     mkwork
     PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
-    local errs n load slow lag bound verdict=PASS slows="" kind slow_over=0
+    local errs n load slow lag bound verdict=PASS slows="" kind slow_over=0 inj panics
     n="$(logged_workers || true)"
     [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
     # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
@@ -215,9 +222,16 @@ cmd_block() {
         load="$!"
         sleep 1
         if [ "${kind}" = block ]; then
-            curl -s -o /dev/null --max-time 5 "${TARGET_URL}/block?ms=800" || true
+            # 注入が実際に 800ms 塞いだことを応答と実行時間で確かめる（届いていなければ遅延の検知を判定できない）。
+            inj="$(curl -s -o /dev/null --max-time 5 -w '%{http_code} %{time_total}' "${TARGET_URL}/block?ms=800")" || inj=""
+            LC_ALL=C awk -v r="${inj}" 'BEGIN{split(r,a," "); exit !(a[1]=="200" && a[2]+0>=0.7)}' ||
+                die 2 "BLOCKED: /block の注入が成立しなかった（応答: ${inj:-なし}）"
         else
+            # panic はハンドラ側の出力（既定の panic hook）が増えたことで実行を確かめる。
+            panics="$(grep -c '計測用の意図的な panic' "${WORK}/err.per-core" || true)"
             curl -s -o /dev/null --max-time 5 "${TARGET_URL}/panic" || true
+            [ "$(grep -c '計測用の意図的な panic' "${WORK}/err.per-core" || true)" -gt "${panics}" ] ||
+                die 2 "BLOCKED: /panic の注入が成立しなかった（panic の出力が増えない）"
         fi
         wait "${load}" || die 2 "BLOCKED: oha が失敗した（block）"
         # 400ms を超えた応答数（ヒストグラムの階級の開始が 0.4 秒超のもの）。

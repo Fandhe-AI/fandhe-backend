@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! 偏りの計測用クライアント（イシュー #1238）。
 //!
-//! 使い方: `skew-client --addr IP:PORT --conns K --secs S [--warmup W] [--mode spread|skew] [--target w0] [--path /health] [--rate R] [--gzip] [--ws N]`
+//! 使い方: `skew-client --addr IP:PORT --conns K --secs S [--warmup W] [--mode spread|skew] [--target w0] [--path /health] [--rate R] [--gzip] [--ws N] [--ready-file PATH]`
 //!
 //! - `spread`: 張った K 本をそのまま使う（`/wid` で行き先の内訳だけ記録する）。
 //! - `skew`: 接続を最大 `MAX_TRIES_FACTOR` × K 本張り、`/wid` の応答が `--target`（スレッド名の末尾一致、例 `w0`）の
@@ -15,6 +15,9 @@
 //! `--ws N`（任意）: `/ws` へ WebSocket の Upgrade 接続を N 本張り、計測の終わりまで維持する（AC-L3-2 の
 //!   「長寿命接続と WS を混ぜた負荷」用）。確立数 `ws_established` と終了時点で生きている数 `ws_alive` を出し、
 //!   N に満たなければ失敗（終了コード 1）にする。
+//!
+//! `--ready-file PATH`（任意）: WebSocket と HTTP の接続をすべて張り終えた時点でそのファイルを作る。
+//!   呼び出し側はこれを待ってから別の負荷の計測窓を始め、長寿命接続が張られた状態での計測にできる。
 //!
 //! 出力は標準出力に JSON 1 行。生の遅延は保持せず、最後に百分位を出す。
 
@@ -35,6 +38,7 @@ struct Args {
     rate: Option<f64>,
     gzip: bool,
     ws: usize,
+    ready_file: Option<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -49,6 +53,7 @@ fn parse() -> Result<Args, String> {
         rate: None,
         gzip: false,
         ws: 0,
+        ready_file: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -68,6 +73,7 @@ fn parse() -> Result<Args, String> {
             "--target" => a.target = v("--target")?,
             "--path" => a.path = v("--path")?,
             "--gzip" => a.gzip = true,
+            "--ready-file" => a.ready_file = Some(v("--ready-file")?),
             "--ws" => a.ws = v("--ws")?.parse().map_err(|_| "bad --ws")?,
             "--rate" => a.rate = Some(v("--rate")?.parse().map_err(|_| "bad --rate")?),
             o => return Err(format!("unknown argument: {o}")),
@@ -203,6 +209,57 @@ async fn open_ws(addr: &str) -> std::io::Result<TcpStream> {
     Ok(s)
 }
 
+/// 受信済みバイト列のサーバ発フレーム（マスクなし）を順に読み、Close フレームがあれば true。
+/// 途中で切れたフレームは未完として無視する。
+fn has_close_frame(buf: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i + 2 <= buf.len() {
+        let opcode = buf[i] & 0x0f;
+        let (len, hdr) = match buf[i + 1] & 0x7f {
+            126 if i + 4 <= buf.len() => (u16::from_be_bytes([buf[i + 2], buf[i + 3]]) as usize, 4),
+            127 if i + 10 <= buf.len() => {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&buf[i + 2..i + 10]);
+                (
+                    usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX),
+                    10,
+                )
+            }
+            126 | 127 => return false,
+            n => (n as usize, 2),
+        };
+        if opcode == 0x8 {
+            return true;
+        }
+        match i.checked_add(hdr).and_then(|x| x.checked_add(len)) {
+            Some(next) if next <= buf.len() => i = next,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// 計測終了時点で WebSocket 接続が維持されているか。残っている受信データを読み切り、
+/// EOF・通信エラー・Close フレームを検出したものは生存に数えない。
+fn ws_still_open(s: &TcpStream) -> bool {
+    let mut data: Vec<u8> = Vec::new();
+    let mut b = [0u8; 4096];
+    loop {
+        match s.try_read(&mut b) {
+            Ok(0) => return false,
+            Ok(n) => {
+                data.extend_from_slice(&b[..n]);
+                if data.len() > 1 << 20 {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(_) => return false,
+        }
+    }
+    !has_close_frame(&data)
+}
+
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
@@ -300,6 +357,12 @@ async fn main() {
             "connections shortfall: kept {kept_n} of {} (opened {opened})",
             a.conns
         );
+        std::process::exit(1);
+    }
+    if let Some(p) = &a.ready_file
+        && let Err(e) = std::fs::write(p, b"ready")
+    {
+        eprintln!("ready file write failed: {e}");
         std::process::exit(1);
     }
     let start = Instant::now() + Duration::from_millis(200);
@@ -406,12 +469,8 @@ async fn main() {
     // 計測終了時点で WS 接続が維持されているか（EOF・エラーは切断）。
     let mut ws_alive = 0usize;
     for s in &ws_conns {
-        let mut b = [0u8; 256];
-        match s.try_read(&mut b) {
-            Ok(0) => {}
-            Ok(_) => ws_alive += 1,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => ws_alive += 1,
-            Err(_) => {}
+        if ws_still_open(s) {
+            ws_alive += 1;
         }
     }
     let held_n = held_shared.lock().map_or(0, |h| h.len());
@@ -457,5 +516,33 @@ async fn main() {
         // 結果は出力済み。要求・再接続の失敗があった計測は呼び出し側へ失敗として伝える
         eprintln!("completed with {errors} errors");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_close_frame;
+
+    #[test]
+    fn close_frame_is_detected() {
+        assert!(has_close_frame(&[0x88, 0x02, 0x03, 0xe8]));
+    }
+
+    #[test]
+    fn close_after_other_frames_is_detected() {
+        // text "hi" の後に Close
+        assert!(has_close_frame(&[0x81, 0x02, b'h', b'i', 0x88, 0x00]));
+    }
+
+    #[test]
+    fn data_and_ping_only_is_alive() {
+        assert!(!has_close_frame(&[0x81, 0x02, b'h', b'i', 0x89, 0x00]));
+        assert!(!has_close_frame(&[]));
+    }
+
+    #[test]
+    fn truncated_frame_is_ignored() {
+        assert!(!has_close_frame(&[0x81, 0x7e, 0x01]));
+        assert!(!has_close_frame(&[0x81, 0x05, b'a']));
     }
 }
