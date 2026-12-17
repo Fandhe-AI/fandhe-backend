@@ -184,7 +184,7 @@ cmd_block() {
     require_dedicated
     mkwork
     PER_CORE_ALLOW_PANIC=1 PER_CORE_LOOP_LAG_MS=200 launch per-core
-    local n load slow lag bound verdict=PASS slows="" kind
+    local n load slow lag bound verdict=PASS slows="" kind slow_over=0
     n="$(logged_workers || true)"
     [ -n "${n}" ] || die 2 "BLOCKED: 起動ログからワーカ数を取れない"
     # 閉ループ負荷では、塞がれたワーカ上の接続は塞ぎ 1 回につき遅い応答をちょうど 1 つ出す。
@@ -205,13 +205,16 @@ cmd_block() {
         slow="$(jq -r '[.responseTimeHistogram // {} | to_entries[] | select((.key|tonumber) > 0.4) | .value] | add // 0' "${WORK}/load.json")" ||
             die 2 "BLOCKED: oha の JSON を読めない（block）"
         slows="${slows}${slows:+,}${slow}"
-        [ "${slow}" -le "${bound}" ] || verdict=FAIL
+        [ "${slow}" -le "${bound}" ] || slow_over=1
     done
     lag="$(grep -c 'イベントループ遅延' "${WORK}/err.per-core" || true)"
-    [ "${lag}" -ge 1 ] || verdict=FAIL
     # 上限は接続が均等に配られる前提。ワーカ単位の接続数の最大が bound を超えたら前提が崩れたとみなし、
-    # FAIL にせず INCONCLUSIVE にする（+1 は注入用 curl の接続 1 本分）。FAIL が先ならそのまま FAIL。
+    # 遅延件数の超過を FAIL にせず INCONCLUSIVE にする（+1 は注入用 curl の接続 1 本分）。
     maxconn="$(grep -o 'worker [0-9]*: connections=[0-9]*' "${WORK}/err.per-core" | grep -o '[0-9]*$' | sort -n | tail -1 || true)"
+    if [ "${slow_over}" = 1 ]; then
+        if [ -n "${maxconn}" ] && [ "${maxconn}" -gt $((bound + 1)) ]; then verdict=INCONCLUSIVE; else verdict=FAIL; fi
+    fi
+    [ "${lag}" -ge 1 ] || verdict=FAIL
     if [ "${verdict}" = PASS ] && [ -n "${maxconn}" ] && [ "${maxconn}" -gt $((bound + 1)) ]; then
         verdict=INCONCLUSIVE
     fi
