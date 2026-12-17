@@ -264,6 +264,12 @@ exit コードを 1 → 2 へ統一して実害を解消済み、#479 で契約�
   重複起票を防ぐ）へ改善された。stale PASS 防止（REPORT_MD への結論追記契約）は
   `bench-accept.sh` / `bench-accept-exclusive.sh` 側で既に維持されている。
 
+## 週次 fuzz（イシュー #1124）
+
+同じ週次 cron（`0 2 * * 0`）で `fuzz-long` ジョブ（接続差分 fuzz の長時間版）も回す。
+ベンチとは別ジョブ・別 VM で、失敗時は `fuzz-crash` ラベルで Issue 起票する。詳細は
+`docs/design/fuzzing.md` の「接続レベルの差分 fuzz」節を参照。
+
 ## スコープ外（out-of-scope-tracking 対象）
 
 - ベンチ結果の履歴蓄積・トレンド可視化（リポジトリへの自動コミットは

@@ -34,6 +34,34 @@ libfuzzer-sys = "0.4"
 # path 依存として直接参照する。
 path = ".."
 
+# 接続レベルの差分 fuzz（イシュー #1124）用。core は本 fuzz クレートだけが依存する
+# （独立 workspace のため本体の依存グラフ・バイナリに影響しない）。差分ハーネスは core 側の
+# `cfg(fuzzing)`（cargo-fuzz が付与）でだけ公開され、`tokio/test-util` は下の tokio 依存が統合で供給する。
+[dependencies.fandhe-backend-core]
+path = "../../core"
+
+[dependencies.tokio]
+version = "1"
+default-features = false
+features = ["rt", "time", "test-util"]
+
+# 独立した実装との比較対象（受理・拒否の差の検出）。
+[dependencies.hyper]
+version = "1.13"
+default-features = false
+features = ["server", "http1"]
+
+[dependencies.hyper-util]
+version = "0.1.21"
+default-features = false
+features = ["tokio"]
+
+[dependencies.http-body-util]
+version = "0.1.5"
+
+[dependencies.httparse]
+version = "1.10"
+
 # fuzz target ごとの release プロファイル（cargo-fuzz の既定慣習）。
 # `debug = 1`（行番号情報付与）はクラッシュ時のスタックトレースを読みやすくする
 # ためのデバッグ情報設定であり、integer overflow 等の検出は cargo-fuzz が既定で
@@ -93,6 +121,20 @@ bench = false
 [[bin]]
 name = "same_origin_location"
 path = "fuzz_targets/same_origin_location.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connection_diff_legacy"
+path = "fuzz_targets/connection_diff_legacy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connection_diff_independent"
+path = "fuzz_targets/connection_diff_independent.rs"
 test = false
 doc = false
 bench = false

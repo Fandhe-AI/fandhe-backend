@@ -132,6 +132,12 @@ fandhe-backend-plugin-compression = { workspace = true, optional = true }
 # `cargo tree -p fandhe-backend-core` に本行の依存が一切現れない。
 fandhe-backend-plugin-static = { workspace = true, optional = true }
 
+# イシュー #1124: 接続レベル差分ハーネス（`conn_diff`、`cfg(fuzzing)` のときだけコンパイルされる）は
+# `tokio::time::pause()` を使うため、cargo-fuzz が `--cfg fuzzing` を付けるビルドでだけ `test-util` を
+# 足す。通常ビルド（`fuzzing` 無し）の依存・feature には影響しない（pay-for-what-you-use）。
+[target.'cfg(fuzzing)'.dependencies]
+tokio = { version = "1", default-features = false, features = ["test-util"] }
+
 # feature 命名規約（`docs/design/plugin-boundary.md`）: プラグインクレート名
 # （`fandhe-backend-plugin-<name>`）から `fandhe-backend-plugin-` 接頭辞を除いた `<name>` を feature 名
 # とする。`default = []` によりビルド時に何も選択しなければプラグインは
@@ -191,6 +197,7 @@ tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt-multi-thread",
     "signal",
+    "test-util",
 ] }
 async-graphql = { version = "7", default-features = false, features = ["dynamic-schema"] }
 # `crates/core/tests/plugin_tracing_boundary.rs`（`#![cfg(feature = "tracing")]`

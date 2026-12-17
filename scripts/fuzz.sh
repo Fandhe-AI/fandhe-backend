@@ -36,13 +36,17 @@ CARGO_FUZZ_VERSION="0.13.2"
 
 MAX_TOTAL_TIME=60
 LIST_ONLY=0
+# --target で指定された target 名（空なら全 target）。
+SELECTED_TARGETS=()
 
 usage() {
     cat <<EOF
-使い方: bash scripts/fuzz.sh [--max-total-time SECONDS] [--list]
+使い方: bash scripts/fuzz.sh [--max-total-time SECONDS] [--target NAME]... [--list]
 
   --max-total-time SECONDS  各 fuzz target あたりの実行秒数（既定: 60。smoke 用途）。
                              長時間スクリーニング（#88）ではより大きい値を指定する。
+  --target NAME             指定した target だけを実行する（繰り返し可。未知の名前は
+                             終了コード 2 で拒否する。既定: 全 target）。
   --list                    fuzz target 名を列挙して終了する（実行しない）。
                              全 fuzz クレート（FUZZ_DIRS）の target を対象にする。
 EOF
@@ -52,6 +56,14 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --max-total-time)
             MAX_TOTAL_TIME="$2"
+            shift 2
+            ;;
+        --target)
+            if [ $# -lt 2 ]; then
+                echo "エラー: --target には target 名が必要です" >&2
+                exit 2
+            fi
+            SELECTED_TARGETS+=("$2")
             shift 2
             ;;
         --list)
@@ -143,6 +155,34 @@ for dir in "${FUZZ_DIRS[@]}"; do
         target_dirs+=("${dir}")
     done
 done
+
+# --target の検証（フェイルクローズ: 未知の名前は実行せず拒否する）。
+for want in "${SELECTED_TARGETS[@]+"${SELECTED_TARGETS[@]}"}"; do
+    known=0
+    for name in "${target_names[@]}"; do
+        if [ "${name}" = "${want}" ]; then
+            known=1
+        fi
+    done
+    if [ "${known}" -eq 0 ]; then
+        echo "エラー: 未知の fuzz target です: ${want}" >&2
+        exit 2
+    fi
+done
+
+# 実行対象かどうか（--target 未指定なら常に真）。
+is_selected() {
+    local want
+    if [ "${#SELECTED_TARGETS[@]}" -eq 0 ]; then
+        return 0
+    fi
+    for want in "${SELECTED_TARGETS[@]}"; do
+        if [ "${want}" = "$1" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 if [ "${LIST_ONLY}" -eq 1 ]; then
     printf '%s\n' "${target_names[@]}"
@@ -239,7 +279,8 @@ trap cleanup EXIT
 # dir ごとのログを FUZZ_DIRS の順に出す。
 dump_logs() {
     local i
-    for i in "${!FUZZ_DIRS[@]}"; do
+    # 起動した dir（dir_started の添字）だけを FUZZ_DIRS の順に出す。--target で外れた dir は出さない。
+    for i in ${dir_started[@]+"${dir_started[@]}"}; do
         echo "==> ---- (${FUZZ_DIRS[$i]}) のログ ----"
         if [ -f "${log_dir}/${i}.log" ]; then
             cat "${log_dir}/${i}.log"
@@ -272,6 +313,9 @@ run_dir() {
             continue
         fi
         target="${target_names[$i]}"
+        if ! is_selected "${target}"; then
+            continue
+        fi
         if [ ! -e "${run_marker}" ]; then
             echo "エラー: 中断されたため (${dir}) の残りの target（${target} 以降）を実行しません" >&2
             return 1
@@ -295,7 +339,18 @@ run_dir() {
 # グループごと止めるため）。起動し終えたら戻す（グループは起動時に決まり、戻しても変わらない）。
 # 標準入力は /dev/null にする（ジョブ制御下のバックグラウンドジョブは端末を読むと止まるため）。
 set -m
+dir_started=()
 for i in "${!FUZZ_DIRS[@]}"; do
+    dir_has_target=0
+    for j in "${!target_names[@]}"; do
+        if [ "${target_dirs[$j]}" = "${FUZZ_DIRS[$i]}" ] && is_selected "${target_names[$j]}"; then
+            dir_has_target=1
+        fi
+    done
+    if [ "${dir_has_target}" -eq 0 ]; then
+        continue
+    fi
+    dir_started+=("${i}")
     echo "==> (${FUZZ_DIRS[$i]}) をバックグラウンドで開始します（ログは全 dir の終了後に表示）"
     run_dir "${FUZZ_DIRS[$i]}" </dev/null >"${log_dir}/${i}.log" 2>&1 &
     pid="$!"
@@ -326,9 +381,10 @@ set +m
 overall_status=0
 ok_dirs=0
 
-for i in "${!pids[@]}"; do
+for k in "${!pids[@]}"; do
+    i="${dir_started[$k]}"
     rc=0
-    wait "${pids[$i]}" || rc=$?
+    wait "${pids[$k]}" || rc=$?
     if [ "${rc}" -eq 0 ]; then
         ok_dirs=$((ok_dirs + 1))
     else
@@ -340,7 +396,7 @@ jobs_reaped=1
 
 dump_logs
 
-if [ "${overall_status}" -ne 0 ] || [ "${ok_dirs}" -ne "${#FUZZ_DIRS[@]}" ]; then
+if [ "${overall_status}" -ne 0 ] || [ "${ok_dirs}" -ne "${#pids[@]}" ]; then
     echo "==> fuzz.sh: 1 件以上の target でクラッシュ/ハングを検出したか、dir の実行が異常終了しました" >&2
     exit 1
 fi

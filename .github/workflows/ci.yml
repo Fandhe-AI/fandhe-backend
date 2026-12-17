@@ -669,6 +669,9 @@ jobs:
       - name: run-unstable-feature-tests.sh（実験 feature 漏れ検査のセルフテスト）
         run: bash scripts/tests/run-unstable-feature-tests.sh
 
+      - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
+        run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
+
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh
       # 本体を PR の必須ゲートとして組み込む対応（完遂判定への接続）は #82 のスコープ。
@@ -1235,6 +1238,22 @@ jobs:
         with:
           tool: cargo-fuzz
           version: 0.13.2
+
+      # コーパスの縮小禁止と必須の種の存在（イシュー #1124）。軽いため changed-paths では省かない。
+      # PR は base.sha、push は直前の head（event.before）と比べる。取れないとき（新規ブランチ等）は HEAD^1。
+      - name: fuzz-corpus-guard.sh（コーパスは追加のみ）
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE_SHA:-${PUSH_BEFORE_SHA:-}}"
+          if [ -n "${base}" ] && ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${base}" || true
+          fi
+          if [ -z "${base}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=HEAD^1
+          fi
+          bash scripts/fuzz-corpus-guard.sh --base "${base}"
 
       - name: scripts/fuzz.sh（smoke、60 秒/target）
         if: steps.paths.outputs.run != 'false'

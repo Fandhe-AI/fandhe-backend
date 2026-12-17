@@ -8,6 +8,19 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-17 — `crates/http/fuzz` へ差分 fuzz 用の依存を追加（イシュー #1124、PR #1257 codex-review 指摘 P1 対応）
+
+接続レベルの差分 fuzz（`connection_diff_independent`）が hyper・httparse と比べるための依存。fuzz 専用の独立 workspace のみで、公開クレート・root workspace には波及しない。
+
+- 新規依存（`crates/http/fuzz` の独立 workspace のみ・`publish = false`）: `hyper` 1.13（`server`・`http1`、`default-features = false`）・`hyper-util` 0.1.21（`tokio`）・`http-body-util` 0.1.5・`httparse` 1.10・`tokio` 1（`rt`・`time`・`test-util`）。
+  推移依存は `http`・`http-body`・`bytes`・`itoa`・`httpdate`・`smallvec`・`pin-project-lite`・`atomic-waker`・`futures-core` など。fuzz の `Cargo.lock` は 35 パッケージ（git 依存なし）
+- 隔離: root から exclude した独立 workspace で、root の `Cargo.lock`・`crates/**` の依存は無変更。`cargo tree -p fandhe-backend-core --all-features` に `hyper` は現れない。
+  core の差分ハーネスは Cargo feature でなく cargo-fuzz の `cfg(fuzzing)` でだけ有効になり、`--all-features` の公開面・依存に増分はない
+- unsafe: 増分は hyper・tokio・bytes 等の既存の定番 crate の推移依存側のみ。公開物には入らず、fuzz 側のコードに `unsafe` は足していない
+- 依存監査: `cargo audit --file crates/http/fuzz/Cargo.lock` は脆弱性なし（RustSec 1,651 件）。`cargo deny --manifest-path crates/http/fuzz/Cargo.toml check --config deny.toml bans` は通過
+- ライセンス: 新規依存はいずれも MIT または MIT/Apache-2.0。`licenses` の失敗は、従来からある `libfuzzer-sys`（NCSA）と、ライセンス欄のない fuzz クレート自身だけ（今回の追加に由来しない）
+- 受容した項目: なし
+
 ## 2026-12-16 — `benches/spikes/skew-client`（standalone workspace）を追加（イシュー #1238、PR #1252 codex-review 指摘 P1 対応）
 
 特定ワーカへ寄せた負荷（`AC-L3-2`）を作る計測用クライアント。公開クレート・root workspace には波及しない。

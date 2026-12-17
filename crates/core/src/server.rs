@@ -2765,6 +2765,10 @@ fn error_response(err: &RequestError) -> Option<Response> {
     }
 }
 
+#[cfg(any(test, fuzzing))]
+#[path = "legacy_connection.rs"]
+pub(crate) mod legacy_connection;
+
 // `TcpStream` を明示的に参照し、`handle_connection` の型パラメータ `S` が
 // 実ソケットに対しても解決可能であること（`BoundServer::run` の呼び出しが
 // 成立すること）をコンパイル時に保証する。

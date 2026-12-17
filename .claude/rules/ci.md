@@ -102,6 +102,8 @@ self-hosted 専用 runner 例外を含む）を参照し、本節では書き写
   bench-accept-exclusive.sh`）はビルド + 専有計測を伴い重いため、ci.yml の日次
   schedule には相乗りさせず、別 workflow・週次実行に切り出すことで両立させる
   （設計比較は `docs/design/bench-scheduled-run.md` 参照）
+  同じ週次 cron（`0 2 * * 0`）で `fuzz-long`（接続差分 fuzz の長時間版、イシュー #1124）も回す
+  （新しい workflow・cron を増やさない。required にしない）
 - **セキュリティ**: ワークフローの `permissions` は最小権限（原則 `contents: read`）とし、
   fork からの PR に対してシークレットを露出するトリガー（`pull_request_target` 等）を
   追加しない（[[security]]。public 化により fork PR の可能性が現実化したため、旧
