@@ -4,6 +4,9 @@
 //! `LocalRuntime` へ有界チャネルで配る。`max_connections` の共有セマフォは変えない（全体の
 //! 上限のまま）。ワーカ停止時の fail-fast・panic の隔離は #1127、全ワーカへの伝播の統合試験と
 //! rebind は #1126 で扱う。
+//!
+//! 既知の限界: least-conn の `active` は HTTP 接続タスクの寿命で数える。WebSocket 等へ委譲された後は
+//! 計上されないため、長寿命セッションの偏りは配分に反映されない（配分は best effort）。
 
 use std::collections::HashMap;
 use std::io;
@@ -123,7 +126,9 @@ impl MultiWorker {
         max_blocking_threads: usize,
     ) -> io::Result<Self> {
         let capacity = usize::try_from(permit_total)
-            .unwrap_or(usize::MAX >> 4)
+            .map_err(|_| {
+                io::Error::other("max_connections がこの環境のチャネル容量に収まりません")
+            })?
             .saturating_add(CONTROL_MARGIN);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<()>>();
         let mut this = Self {

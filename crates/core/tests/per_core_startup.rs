@@ -63,6 +63,21 @@ fn get_once(addr: SocketAddr) -> Vec<u8> {
     out
 }
 
+/// ステータス行・Content-Type・Content-Length・本文を検証する。
+fn assert_full_response(resp: &[u8]) {
+    let text = String::from_utf8_lossy(resp);
+    assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "応答: {text}");
+    let lower = text.to_ascii_lowercase();
+    assert!(
+        lower.contains("\r\ncontent-type: text/plain"),
+        "応答: {text}"
+    );
+    let len = format!("\r\ncontent-length: {}\r\n", BODY.len());
+    assert!(lower.contains(&len), "応答: {text}");
+    let sep = text.find("\r\n\r\n").expect("ヘッダ終端がない");
+    assert_eq!(&resp[sep + 4..], BODY, "本文が一致しない: {text}");
+}
+
 #[test]
 fn override_two_workers_serves_connections_and_shuts_down() {
     let resolved: Resolved = Arc::default();
@@ -94,13 +109,10 @@ fn override_two_workers_serves_connections_and_shuts_down() {
     for s in &mut conns {
         let mut resp = Vec::new();
         s.read_to_end(&mut resp).unwrap();
-        let text = String::from_utf8_lossy(&resp);
-        assert!(text.starts_with("HTTP/1.1 200"), "応答: {text}");
-        assert!(resp.ends_with(BODY), "本文が一致しない: {text}");
+        assert_full_response(&resp);
     }
     for _ in 0..8 {
-        let resp = get_once(addr);
-        assert!(resp.ends_with(BODY));
+        assert_full_response(&get_once(addr));
     }
     let threads = seen_threads.lock().unwrap().clone();
     assert!(
@@ -192,4 +204,18 @@ fn stalled_connection_is_force_closed_within_grace() {
     stop_tx.send(()).unwrap();
     server_thread.join().unwrap().unwrap();
     assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn dropping_unrun_server_inside_runtime_does_not_panic() {
+    let bound = Server::new()
+        .handler(FixedHandler)
+        .bind_per_core("127.0.0.1:0", PerCoreConfig::new())
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    rt.block_on(async move {
+        drop(bound);
+    });
 }

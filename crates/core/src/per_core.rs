@@ -114,13 +114,22 @@ impl Server {
         config: PerCoreConfig,
     ) -> io::Result<PerCoreServer> {
         reject_inside_runtime()?;
+        #[cfg(feature = "webrtc")]
+        if self.webrtc_config().is_some() {
+            // WebRTC セッションは接続の permit 解放後も生きるため、ワーカ停止順序の契約
+            // （worker-set-coordination.md 5.2）を満たせない。黙って縮退させず拒否する。
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unstable-per-core は Server::webrtc と併用できません",
+            ));
+        }
         let (count, max_blocking_threads) = config.resolve()?;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         let bound = rt.block_on(self.bind(addr))?;
         Ok(PerCoreServer {
-            rt,
+            rt: RuntimeGuard(Some(rt)),
             bound,
             count,
             max_blocking_threads,
@@ -165,10 +174,28 @@ fn reject_inside_runtime() -> io::Result<()> {
     Ok(())
 }
 
+/// ランタイムの所有者。非同期コンテキスト内で drop されても panic しないよう、その場合は
+/// 待たずに畳む（実行せず破棄された `PerCoreServer` の後始末）。
+#[cfg(target_os = "linux")]
+struct RuntimeGuard(Option<tokio::runtime::Runtime>);
+
+#[cfg(target_os = "linux")]
+impl Drop for RuntimeGuard {
+    fn drop(&mut self) {
+        if let Some(rt) = self.0.take() {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                rt.shutdown_background();
+            } else {
+                drop(rt);
+            }
+        }
+    }
+}
+
 /// [`Server::bind_per_core`] が返す、bind 済みの N ワーカサーバ。
 #[cfg(target_os = "linux")]
 pub struct PerCoreServer {
-    rt: tokio::runtime::Runtime,
+    rt: RuntimeGuard,
     bound: crate::server::BoundServer,
     count: WorkerCount,
     max_blocking_threads: usize,
@@ -207,11 +234,8 @@ impl PerCoreServer {
             count,
             max_blocking_threads,
         } = self;
-        if let Err(e) = reject_inside_runtime() {
-            // 非同期コンテキスト内の Runtime drop は panic するため、待たずに畳む。
-            rt.shutdown_background();
-            return Err(e);
-        }
+        // 非同期コンテキスト内なら `rt`（`RuntimeGuard`）が drop 時に待たずに畳む。
+        reject_inside_runtime()?;
         let workers = crate::workers::multi::MultiWorker::start(
             count.workers.get(),
             bound.permit_total(),
@@ -221,7 +245,10 @@ impl PerCoreServer {
             &*bound.server().diagnostics,
             crate::diagnostics::DiagnosticEvent::PerCoreWorkersResolved { count: &count },
         );
-        rt.block_on(bound.run_loop_with(shutdown, workers))
+        let Some(runtime) = rt.0.as_ref() else {
+            return Err(io::Error::other("ランタイムが既に解放されています"));
+        };
+        runtime.block_on(bound.run_loop_with(shutdown, workers))
     }
 }
 
