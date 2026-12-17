@@ -25,7 +25,8 @@ PORT="${PER_CORE_PORT:-3005}"
 SECS="${PER_CORE_SECS:-20}"
 CONNS="${PER_CORE_CONNS:-64}"
 TARGET_BIN="${TARGET_BIN:-${BENCH_TARGET_DIR}/release/examples/per_core_accept}"
-SKEW_BIN="${BENCH_TARGET_DIR}/release/skew-client"
+# skew-client は空の [workspace] を持つ standalone クレートで、成果物は自身の target 配下に出る。
+SKEW_BIN="${REPO_ROOT}/benches/spikes/skew-client/target/release/skew-client"
 TARGET_HOST="127.0.0.1"
 TARGET_PORT="${PORT}"
 TARGET_URL="http://${TARGET_HOST}:${TARGET_PORT}"
@@ -123,7 +124,7 @@ cmd_skew() {
     launch per-core
     local mode
     for mode in skew spread; do
-        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target w0 --path /hello >"${WORK}/${mode}.json" || true
+        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target -w0 --path /hello >"${WORK}/${mode}.json" || true
     done
     # 上限は未実測。比を出すだけで合否にしない。
     finish INCONCLUSIVE "$(jq -nc --slurpfile s "${WORK}/skew.json" --slurpfile p "${WORK}/spread.json" \
@@ -195,6 +196,12 @@ shutdown_run() {
         SERVER_PID="$!"
     fi
     wait "${old}" 2>/dev/null || true
+    if [ "${rolling}" = "1" ]; then
+        # per-core の bind は SO_REUSEPORT を使わないため、旧プロセスが listener を持つ間は
+        # 新プロセスの bind が失敗しうる。新プロセスが立たないまま比較しない（fail-closed）。
+        wait_for_health 10000 >/dev/null || die 2 "BLOCKED: rolling の新プロセスが起動しない（${mode}）"
+        kill -0 "${SERVER_PID}" 2>/dev/null || die 2 "BLOCKED: rolling の新プロセスが終了した（${mode}）"
+    fi
     wait "${load}" || true
     rst1="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
     stop_server
