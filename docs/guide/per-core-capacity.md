@@ -57,9 +57,10 @@ API は `crates/core/src/per_core.rs` の doc と doc test、動く例は
 
 ### 推奨の余裕
 
-数値は**暫定**です。考え方として、偏った負荷での飽和は均等負荷の約 -33% なので、
-均等負荷で測った飽和値に対して**少なくとも約 1/3 の余裕**を残し、最大ワーカの使用率が
-その水準を超える前にワーカ数かホストを増やす、という導き方をします。
+数値は**暫定**です。余裕は RPS（スループット）で数えます。偏った負荷での飽和 RPS は
+均等負荷の約 -33% なので、均等負荷で測った飽和 RPS に対して**少なくとも約 1/3 の余裕**を
+残します。使用率（`busy_ratio`）の閾値ではありません。最大ワーカの使用率には偏りがすでに
+反映されるため、その値が 100% に近づく前にワーカ数かホストを増やす、という導き方をします。
 自分の計測値へ当てはめるための目安であり、確定値ではありません。
 
 ## 切り戻し（AC-L3-7）
@@ -85,7 +86,10 @@ API は `crates/core/src/per_core.rs` の doc と doc test、動く例は
 ### 手順
 
 1. 設定を既定へ切り替える（例: `FANDHE_MODE=default`）
-2. SIGTERM で graceful shutdown する（`SessionDrain` と grace は全ワーカへ届く）
+2. SIGTERM で graceful shutdown する（`SessionDrain` と grace は全ワーカへ届く）。
+   フレームワークは SIGTERM を扱いません。アプリが SIGTERM を `run_until` の shutdown Future へ
+   配線している場合だけドレインされます（例: `per_core_accept.rs` の `spawn_signal_thread`）。
+   `run()` は `run_until(pending)` なので、配線していないと処理中の接続が切れます
 3. 同じバイナリを再起動する。feature を外す再ビルドは不要（既定の入口は feature の有無と無関係）
 4. `/health` などで起動を確認する（`benches/per-core-acceptance.sh rollback` と同じ流れ）
 
