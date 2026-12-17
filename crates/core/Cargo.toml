@@ -52,7 +52,8 @@ workspace = true
 [dependencies]
 fandhe-backend-http = { workspace = true, features = ["net"] }
 fandhe-backend-routes = { workspace = true }
-tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync"] }
+# 下限 1.51: `LocalRuntime`（`unstable-per-core` が使う）が 1.51 で安定化した。feature では分けられない。
+tokio = { version = "1.51", default-features = false, features = ["rt", "net", "io-util", "time", "sync"] }
 
 # TASK-2.1（#18）: `webrtc-proxy` feature 有効時のみ依存として解決される
 # プラグイン境界の第 1 号（`optional = true` + `dep:` 構文、
@@ -166,6 +167,10 @@ compression = ["dep:fandhe-backend-plugin-compression"]
 # イシュー #318: 静的ファイル配信（`Server::static_files()` で明示登録した
 # 場合のみ応答する opt-in、他の設定登録型プラグインと同一パターン）。
 static = ["dep:fandhe-backend-plugin-static"]
+# イシュー #1125: 実験機能。N ワーカ起動（`per_core` モジュール、Linux 先行・他 OS は
+# `Unsupported`）。default にも他 feature にも含めない。漏れは
+# `scripts/unstable-feature-check.sh` が検査する。新しい依存は足さない。
+unstable-per-core = []
 
 # テスト専用（`#[tokio::test]` / `tokio::io::duplex` / マルチスレッドランタイム）。
 # 本体ビルドの feature 集合には影響しない。`async-graphql` は

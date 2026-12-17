@@ -80,7 +80,7 @@ use crate::extension::{
 use crate::interceptor::Interceptor;
 use crate::send_buffer::SendBuffer;
 use crate::streaming::{RecvOutcome, StreamingResponse};
-use crate::workers::{Coordinator, SingleWorker};
+use crate::workers::{Coordinator, SingleWorker, WorkerSet};
 
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
@@ -1704,20 +1704,37 @@ impl BoundServer {
         F: Future<Output = ()>,
     {
         run_on_worker_with_shutdown(shutdown, |stop| {
-            self.run_loop(async move {
-                // 送信側の drop は shutdown ではない（外部キャンセルは abort で止める）。
-                if stop.await.is_err() {
-                    std::future::pending::<()>().await;
-                }
-            })
+            self.run_loop_with(
+                async move {
+                    // 送信側の drop は shutdown ではない（外部キャンセルは abort で止める）。
+                    if stop.await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                },
+                SingleWorker::new(),
+            )
         })
         .await
     }
 
-    /// `run_until` の本体。所有値だけを持つため `tokio::spawn` できる。
-    async fn run_loop<F>(self, shutdown: F) -> io::Result<()>
+    /// per-core の入口が使う読み取り口（`crate::per_core`）。
+    #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+    pub(crate) fn permit_total(&self) -> u32 {
+        self.permit_total
+    }
+
+    /// per-core の入口が診断シンクを引くための読み取り口。
+    #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+    pub(crate) fn server(&self) -> &Arc<Server> {
+        &self.server
+    }
+
+    /// `run_until` の本体。ワーカ集合 `workers` を差し替えられる。
+    /// 所有値だけを持つため（`F` が `Send` なら）`tokio::spawn` できる。
+    pub(crate) async fn run_loop_with<F, W>(self, shutdown: F, workers: W) -> io::Result<()>
     where
         F: Future<Output = ()>,
+        W: WorkerSet,
     {
         let BoundServer {
             mut listener,
@@ -1742,7 +1759,7 @@ impl BoundServer {
             permit_total,
             shutdown_flag,
             session_drain,
-            SingleWorker::new(),
+            workers,
         );
 
         loop {

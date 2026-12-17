@@ -8,6 +8,15 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-17 — `fandhe-backend-core` の tokio の下限を 1.51 へ引き上げ（イシュー #1125）
+
+`unstable-per-core` が使う `LocalRuntime`（tokio 1.51 で安定化）のため。version の下限は feature で分けられない。
+
+- 変更: `crates/core/Cargo.toml` の `tokio = "1"` を `"1.51"` へ。`Cargo.lock`（tokio 1.54.1）・依存グラフ・tokio の feature は無変更
+- 新規依存: なし。`cargo tree -p fandhe-backend-core -e normal --no-default-features` は変更前後で同一
+- unsafe: 追加なし（`scripts/unsafe-triage.sh` は baseline から変化なし）
+- 受容した項目: 利用者が `tokio < 1.51` に固定していると解決に失敗する
+
 ## 2026-12-17 — `crates/http/fuzz` へ差分 fuzz 用の依存を追加（イシュー #1124、PR #1257 codex-review 指摘 P1 対応）
 
 接続レベルの差分 fuzz（`connection_diff_independent`）が hyper・httparse と比べるための依存。fuzz 専用の独立 workspace のみで、公開クレート・root workspace には波及しない。

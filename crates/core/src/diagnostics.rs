@@ -112,6 +112,14 @@ pub enum DiagnosticEvent<'a> {
         /// `Server::shutdown_grace_period` で設定された猶予期間。
         grace: Duration,
     },
+    /// `unstable-per-core` の起動時に決まったワーカ数とその根拠（`PerCoreServer::run_until`）。
+    ///
+    /// 運搬するのは数値だけで、cgroup のパス・peer 等は含めない。
+    #[cfg(feature = "unstable-per-core")]
+    PerCoreWorkersResolved {
+        /// 決定したワーカ数と根拠。
+        count: &'a crate::per_core::WorkerCount,
+    },
 }
 
 impl fmt::Display for DiagnosticEvent<'_> {
@@ -141,6 +149,8 @@ impl fmt::Display for DiagnosticEvent<'_> {
                     "rebind による旧世代接続の drain が猶予期間（{grace:?}）を超過したため強制クローズします"
                 )
             }
+            #[cfg(feature = "unstable-per-core")]
+            DiagnosticEvent::PerCoreWorkersResolved { count } => write!(f, "{count}"),
         }
     }
 }

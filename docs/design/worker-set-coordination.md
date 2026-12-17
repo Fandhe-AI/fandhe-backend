@@ -110,7 +110,7 @@ shutdown > rebind > accept（`race_shutdown_or_accept`）を協調層でも保�
   `#[doc(hidden)] pub` での露出も禁止する。
 - **第 1 段で変えない公開面**: `Server`/`ServerLimits`（golden の `limits_golden` を含む）、`BoundServer::{run, run_until, rebind_handle}`、`RebindHandle::rebind`、`Server::shutdown_grace_period`、`DiagnosticEvent` の既存 variant、拡張点 4 種。
 - **後続で公開面に出しうるもの（本文書では決めない）**:
-  - 入口 API の名前と形（`unstable-per-core` かつ Linux 限定の同期の入口）と、ワーカ数 N の上書き設定 → #1125。ADR-3 4 章が「#1122 / #1125」へ送った API 名は **#1125 へ送る**。
+  - 入口 API の名前と形、ワーカ数 N の上書き設定 → #1125 で確定した（11 章）。
   - `DiagnosticEvent` へのワーカ ID・ループ遅延の variant 追加（`#[non_exhaustive]` なので非破壊） → #1127。
 
 ## 7. 既存設計文書との整合
@@ -155,3 +155,41 @@ shutdown > rebind > accept（`race_shutdown_or_accept`）を協調層でも保�
 - A09（ログと監視）: grace 超過・rebind drain 超過の通知を黙らせない。通知は強制クローズの確定後に送る。診断に peer の詳細・トークン・PII を載せない。
 - A06（脆弱な依存）: 第 1 段では依存も tokio の feature も足さない。`LocalPoolHandle`（pre-1.0 の tokio-util）は採らない（ADR-3 12 章）。
 - `unsafe`: 協調層に持ち込まない（件数 0 を保つ）。
+
+## 11. N ワーカの起動（#1125）
+
+腕 (b)（accept は 1 か所・listener は 1 本・接続をワーカへ配る）の実装。`SO_REUSEPORT` は腕 (a) の手段で、ADR-3 が腕 (b) を採ったため使わない
+（同じ UID の別プロセスによる相乗りも生じない）。
+
+### 11.1 入口と型（`unstable-per-core`、全 OS で型は存在する）
+
+- `Server::bind_per_core(addr, PerCoreConfig) -> io::Result<PerCoreServer>`（同期）。非 Linux は bind の前に `Unsupported`。tokio ランタイムの内側からは `Err`（`block_on` の panic を出さない）。
+- `PerCoreServer::{local_addr, worker_count, run, run_until}`。`run_until` は呼び出しスレッドを塞ぎ、順序は「ワーカ起動 → 起動ログ → accept 開始」。
+- `PerCoreConfig::{workers, max_blocking_threads_per_worker}`。N は `MAX_WORKERS`（1024）を超えたら拒否する（切り詰めない）。
+- rebind は per-core の入口に出さない（all-or-nothing は #1126）。
+
+### 11.2 `MultiWorker`（`crates/core/src/workers/multi.rs`、`pub(crate)`）
+
+- ワーカは専用 OS スレッド上の `LocalRuntime`（`current_thread`）。ADR-3 4 章に従う。スパイクの計測（`benches/adr3-extra.sh`）は `--worker-rt` 指定なしの `current_thread` を使っていた。
+- 受け渡しはワーカごとの有界 `mpsc`（容量は `permit_total` + 制御用の余裕）。キュー内の接続は permit を 1 つ持つので接続の `try_send` は `Full` にならない。
+  最も active が少ないワーカへ送り（同数は巡回）、渡せなければ他のワーカを試し、全滅なら接続を drop する（permit と fd が戻る）。
+- 世代操作・drain・強制クローズ・停止は同じチャネルに FIFO で流す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層の `within_grace` だけで評価する。
+- `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
+- `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。
+- #1126: 全ワーカへの伝播の統合試験、`SessionDrain` をランタイム停止の前に待つ順序、rebind。#1127: ワーカ停止の fail-fast・panic の隔離。
+
+### 11.3 N の決定と起動ログ
+
+- 上書きがなければ `std::thread::available_parallelism()`。Linux の std は `sched_getaffinity` の CPU 数と cgroup の quota（v2 は `cpu.max` を祖先まで辿った最小、v1 は `cfs_quota_us`/`cfs_period_us`）の小さい方を切り捨てで返す。
+  限界: 呼び出しスレッドが CPU に固定されていると少なめ、sandbox で cgroup fs が読めないと多めに出る。失敗したら 1。
+- 根拠（`Cpus_allowed_list`・cgroup v2 の `cpu.max`）は報告用に別に読む。固定パス・サイズ上限つきで、読めなければ `None`（fail-open）。N の決定には使わない。
+- 起動ログは `DiagnosticEvent::PerCoreWorkersResolved`（数値だけ。cgroup のパスは載せない）。
+
+### 11.4 blocking プールの既定の上限
+
+ワーカあたり 2（#1238 の「blocking 2 本」、W=2 の 1 点だけを計測。他の値は未計測で暫定）。代償は p50 の +35%（#1238）。`max_blocking_threads_per_worker` で上書きできる。
+acceptor のランタイムは tokio の既定のまま。
+
+### 11.5 tokio の下限
+
+core の tokio を `1.51` 以上に上げた（`LocalRuntime` の安定化）。`Cargo.lock` は 1.54.1 のまま。
