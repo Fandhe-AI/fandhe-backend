@@ -143,7 +143,7 @@ cmd_skew() {
     launch per-core
     local mode
     for mode in skew spread; do
-        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target -w0 --path /hello >"${WORK}/${mode}.json" || die 2 "BLOCKED: skew-client の計測に失敗（${mode}）"
+        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target w0 --path /hello >"${WORK}/${mode}.json" || die 2 "BLOCKED: skew-client の計測に失敗（${mode}）"
     done
     # 上限は未実測。比を出すだけで合否にしない。
     local out

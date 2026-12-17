@@ -396,6 +396,23 @@ struct Outcomes {
     other: usize,
 }
 
+/// 200・Content-Type・Content-Length と本文長が揃った完全な応答か。途中で切れた応答は false。
+fn is_complete_response(buf: &[u8]) -> bool {
+    let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+    let body_len = buf.len() - (pos + 4);
+    let len = head
+        .split("content-length: ")
+        .nth(1)
+        .and_then(|r| r.split("\r\n").next())
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    head.starts_with("http/1.1 200")
+        && head.contains("content-type: text/plain")
+        && len == Some(body_len)
+}
+
 /// 応答を終端まで読み、結末を分類する。
 fn classify(s: &mut TcpStream, out: &mut Outcomes) {
     let mut buf = Vec::new();
@@ -407,11 +424,13 @@ fn classify(s: &mut TcpStream, out: &mut Outcomes) {
             Err(e) => break Err(e),
         }
     };
-    if buf.starts_with(b"HTTP/1.1 200") {
+    // ステータス行だけでなくヘッダと本文の完全性まで確かめてから完了に数える。
+    let complete = is_complete_response(&buf);
+    if complete {
         out.completed += 1;
     }
     match end {
-        Ok(()) if buf.is_empty() || buf.starts_with(b"HTTP/1.1 200") => out.eof += 1,
+        Ok(()) if buf.is_empty() || complete => out.eof += 1,
         Err(e) if e.kind() == io::ErrorKind::ConnectionReset => out.rst += 1,
         _ => out.other += 1,
     }
