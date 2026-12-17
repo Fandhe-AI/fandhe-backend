@@ -12,6 +12,7 @@
 #            ビルド（または --bins-tar の展開）→ 来歴の照合 → セッション → （--slices なら）スライス → 回収 → 集計。VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。
 #            --bins-tar が無ければビルド後にそこへ回収し、あれば put して展開する（2 組目以降の使い回し。sha256 を照合する）
 # - refs-check --a SHA --b SHA: 手元。両 commit 間で actix-ref のビルドに効く差が無いかを git の中身から確かめる（終了コード 1 = 差あり）
+# - arms: 検証済みの腕の並び（CC_ARMS または既定）を表示する
 # - analyze --pair <セッション dir>[,<スライス dir>]...: 手元。比のセッション中央値・組間のばらつき・A/A 幅を出す（lib/commit_compare.py）
 # - 手順・結果: benches/reports/issue1263-commit-compare.md
 # - 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・前提の誤り
@@ -47,8 +48,13 @@ arms_list() {
     fi
     [ "${#_arms[@]}" -ge 3 ] || die_usage "腕は 3 本以上（fandhe-b・actix と比べる腕）"
     for a in "${_arms[@]}"; do arm_ok "${a}" || die_usage "腕の名前が不正: ${a}"; done
-    case ",${_arms[*]// /,}," in *,fandhe-b,*) ;; *) die_usage "CC_ARMS に fandhe-b が無い" ;; esac
-    case ",${_arms[*]// /,}," in *,actix,*) ;; *) die_usage "CC_ARMS に actix が無い" ;; esac
+    # 配列の置換は要素ごとにかかるため、文字列にせず各要素との完全一致で必須の腕を探す
+    local need found
+    for need in fandhe-b actix; do
+        found=0
+        for a in "${_arms[@]}"; do [ "${a}" != "${need}" ] || found=1; done
+        [ "${found}" = 1 ] || die_usage "CC_ARMS に ${need} が無い"
+    done
     [ "$(printf '%s\n' "${_arms[@]}" | sort -u | wc -l | tr -d ' ')" = "${#_arms[@]}" ] || die_usage "CC_ARMS に重複がある"
     printf '%s\n' "${_arms[*]}"
 }
@@ -380,6 +386,7 @@ case "${1:-}" in
     run) shift; cmd_run "$@" ;;
     refs-check) shift; cmd_refs_check "$@" ;;
     analyze) shift; cmd_analyze "$@" ;;
+    arms) arms_list ;;
     -h | --help) usage ;;
-    *) die_usage "サブコマンドは build / pack / unpack / verify-build / serve / drive-sessions / drive-slice / run / refs-check / analyze" ;;
+    *) die_usage "サブコマンドは build / pack / unpack / verify-build / serve / drive-sessions / drive-slice / run / refs-check / analyze / arms" ;;
 esac
