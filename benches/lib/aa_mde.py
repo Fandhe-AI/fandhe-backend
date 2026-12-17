@@ -30,7 +30,7 @@ SESSION_KEYS = {"session", "arm", "order_index", "loadavg_before", "points"}
 POINT_KEYS = {
     "workers", "conns", "valid", "invalid_reason", "worker_util", "oha_cores",
     "server_cpu_us_per_req", "rps", "machine_cpu_us_per_req", "p99_ms", "machine",
-    "loadgen_busy_pct", "rate_ratio", "tool",
+    "loadgen_busy_pct", "rate_ratio", "tool", "pinned_busy_pct", "pinned_topn_min_busy_pct",
 }
 MACHINE_KEYS = {"busy_pct", "softirq_pct", "steal_pct"}
 MAX_SCHEDULE = 1000  # 予定表の総セッション数の上限（起動時検査 check_plan と共有）
@@ -122,6 +122,14 @@ def load_sessions(path):
             for k in METRICS + ["worker_util", "oha_cores", "loadgen_busy_pct", "rate_ratio"]:
                 if p.get(k) is not None:
                     check_number(p[k], k)
+            if p.get("pinned_topn_min_busy_pct") is not None:
+                check_number(p["pinned_topn_min_busy_pct"], "pinned_topn_min_busy_pct")
+            pb = p.get("pinned_busy_pct")
+            if pb is not None:
+                if not isinstance(pb, list) or not 1 <= len(pb) <= 1024:
+                    raise InputError("pinned_busy_pct は 1〜1024 件の配列であること")
+                for v in pb:
+                    check_number(v, "pinned_busy_pct")
             m = p.get("machine") or {}
             if not isinstance(m, dict) or set(m) - MACHINE_KEYS:
                 raise InputError("machine に未知のキー")
@@ -197,8 +205,19 @@ def ceil_step(x):
     return max(T_STEP, math.ceil(x / T_STEP - 1e-9) * T_STEP)
 
 
-def usable(sessions, arm, n, workers, conns, metric, util_min, excl, tool=None):
-    """arm の先頭 n セッションから、指定点・指標の有効値を順に返す。除外理由を excl に数える。"""
+def saturated(p, util_min, pinned_min=None):
+    """飽和の判定。pinned_min 指定時（層 3）は固定コアの上位 N（N=ワーカ数）の最小 busy で見る。
+    旧データなどで pinned_topn_min_busy_pct が無いときは黙って合格にせず、worker_util へ明示的に戻す。
+    戻り値: (飽和しているか, 旧条件へ戻したか)"""
+    if pinned_min is not None and p.get("pinned_topn_min_busy_pct") is not None:
+        return p["pinned_topn_min_busy_pct"] >= pinned_min, False
+    return p.get("worker_util") is not None and p["worker_util"] >= util_min, pinned_min is not None
+
+
+def usable(sessions, arm, n, workers, conns, metric, util_min, excl, tool=None, pinned_min=None):
+    """arm の先頭 n セッションから、指定点・指標の有効値を順に返す。除外理由を excl に数える。
+    pinned_min を渡すと飽和の判定を固定コアの busy へ差し替える（既定は従来の worker_util）。旧条件へ戻した件数は
+    excl["legacy_util_fallback"] に数える。"""
     vals = []
     ss = sorted((s for s in sessions if s["arm"] == arm), key=lambda s: s.get("order_index", s["session"]))[:n]
     for s in ss:
@@ -217,12 +236,16 @@ def usable(sessions, arm, n, workers, conns, metric, util_min, excl, tool=None):
                 excl["no_value"] = excl.get("no_value", 0) + 1
             else:
                 vals.append(p[metric])
-        elif p.get("worker_util") is None or p["worker_util"] < util_min:
-            excl["unsaturated"] = excl.get("unsaturated", 0) + 1
-        elif p.get(metric) is None or p[metric] <= 0:
-            excl["no_value"] = excl.get("no_value", 0) + 1
         else:
-            vals.append(p[metric])
+            ok, legacy = saturated(p, util_min, pinned_min)
+            if legacy:
+                excl["legacy_util_fallback"] = excl.get("legacy_util_fallback", 0) + 1
+            if not ok:
+                excl["unsaturated"] = excl.get("unsaturated", 0) + 1
+            elif p.get(metric) is None or p[metric] <= 0:
+                excl["no_value"] = excl.get("no_value", 0) + 1
+            else:
+                vals.append(p[metric])
     return vals
 
 

@@ -31,7 +31,11 @@ sys.exit(0 if len(o)==15 and all(sorted(x["arm"] for x in o if x["pair"]==p)==["
 PR="${TMP}/proc"
 mkdir -p "${PR}/0"
 echo "0.10 0.10 0.10 1/1 1" >"${PR}/loadavg"
-echo "cpu  1000 0 1000 100000 0 0 0 0 0 0" >"${PR}/stat"
+{
+    echo "cpu  1000 0 1000 100000 0 0 0 0 0 0"
+    # コア別の行（固定コアの busy 記録の検査用。全 CPU を同じ割合で進める）
+    for i in $(seq 0 $(($(python3 -I -c 'import os; print(os.cpu_count() or 1)') - 1))); do echo "cpu${i} 1000 0 1000 100000 0 0 0 0 0 0"; done
+} >"${PR}/stat"
 echo "0 (x) S 1 1 1 0 0 0 0 0 0 0 1000 0 0 0" >"${PR}/0/stat"
 mkdir -p "${PR}/sys/kernel/random" && echo "11111111-2222" >"${PR}/sys/kernel/random/boot_id"
 cat >"${TMP}/oha" <<'PYEOF'
@@ -44,8 +48,11 @@ def bump(path, fn):
 bump(pr + "/0/stat", lambda t: t.replace(" 1000 0 0 0", " %d 0 0 0" % (int(t.split(")")[1].split()[11]) + 1000 + r.randint(0, 20))) if False else
      "0 (x) S 1 1 1 0 0 0 0 0 0 0 %d 0 0 0\n" % (int(t.split(")")[1].split()[11]) + 1000 + r.randint(0, 20)))
 def stat(t):
-    v = t.split()[1:]; v = [int(x) for x in v]; v[0] += 2000; v[3] += 4000
-    return "cpu  " + " ".join(map(str, v)) + "\n"
+    out = []
+    for line in t.splitlines():
+        f = line.split(); v = [int(x) for x in f[1:]]; v[0] += 2000; v[3] += 4000
+        out.append(f[0] + "  " + " ".join(map(str, v)))
+    return "\n".join(out) + "\n"
 bump(pr + "/stat", stat)
 rate = float(sys.argv[sys.argv.index("-q") + 1]) if "-q" in sys.argv else 0
 print(json.dumps({"summary": {"requestsPerSec": rate * 0.99 if rate else 1e5}, "statusCodeDistribution": {"200": 1000},
@@ -81,6 +88,12 @@ check "serve が BYE で正常終了する" [ $? -eq 0 ]
 check "server.log に同数のセッション記録" [ "$(grep -c '^AAR-SESSION' "${TMP}/server.log")" -eq 60 ]
 bash "${AA}" assemble --client-out "${TMP}/client.out" --server-log "${TMP}/server.log" --run-dir "${TMP}/rd" 2>/dev/null
 check "assemble が run-dir を組み立てる" [ $? -eq 0 ] 
+# 固定コアの busy 記録が serve → drive → assemble を通って sessions.jsonl へ届くこと（os.sched_getaffinity が無い OS では記録を省く設計）
+if python3 -I -c 'import os, sys; sys.exit(0 if hasattr(os, "sched_getaffinity") else 1)'; then
+    check "固定コアの busy 記録（pinned_topn_min_busy_pct）が sessions.jsonl へ届く" bash -c "jq -e -s 'length == 60 and all(.[]; all(.points[]; (.pinned_topn_min_busy_pct | type) == \"number\" and (.pinned_busy_pct | length) >= 1))' '${TMP}/rd/sessions.jsonl' >/dev/null"
+else
+    ok "固定コアの busy 記録の検査は sched_getaffinity が無い OS では省略"
+fi
 AA_ANALYZE_ARGS="--boot 200 --fp-reps 20 --fp-boot 100 --min-n 20" bash "${AA}" analyze --run-dir "${TMP}/rd" --out "${TMP}/out.json" 2>"${TMP}/an.err"
 check "2 台構成の analyze が v2 JSON を出す" [ "$(jq -r .schema "${TMP}/out.json" 2>/dev/null)" = "aa-mde/v2" ]
 AA_ANALYZE_ARGS="--boot 200 --fp-reps 20 --fp-boot 100 --min-n 20" bash "${AA}" analyze --run-dir "${TMP}/rd" --out "${TMP}/out2.json" 2>/dev/null

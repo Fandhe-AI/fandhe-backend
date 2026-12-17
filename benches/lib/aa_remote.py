@@ -78,6 +78,46 @@ def proc_stat_cpu():
     return [int(x) for x in f]
 
 
+def proc_stat_percpu(cpus):
+    """指定 CPU の /proc/stat 行（cpuN）を {N: [8 個の jiffies]} で返す。行が無い CPU は含めない。"""
+    want = {"cpu%d" % c: c for c in cpus}
+    out = {}
+    for line in read_text(PROC + "/stat").splitlines():
+        f = line.split()
+        if f and f[0] in want and len(f) >= 9:
+            out[want[f[0]]] = [int(x) for x in f[1:9]]
+    return out
+
+
+def server_cpus(pid):
+    """サーバ子プロセスが動ける CPU の一覧（taskset 固定ならその集合）。取れなければ None（記録を省く）。"""
+    try:
+        return sorted(os.sched_getaffinity(pid))
+    except (AttributeError, OSError):
+        return None
+
+
+def topn_min(pct, workers):
+    """busy の高い上位 N（N=ワーカ数。コア数を超えたらコア数）の最小値。ワーカ数がコア数より少ない固定でも飽和を読める。"""
+    return min(sorted(pct, reverse=True)[:max(1, min(workers, len(pct)))])
+
+
+def pinned_busy(a, b, workers):
+    """前後の cpuN 行からコア別 busy（%）と、busy の高い上位 N（N=ワーカ数）の最小値を返す。
+    どの CPU も前後で欠けた、または経過が 0 なら None（飽和を確認できないので、記録しない）。"""
+    cores = sorted(set(a) & set(b))
+    if not cores:
+        return None
+    pct = []
+    for c in cores:
+        d = [y - x for x, y in zip(a[c], b[c])]
+        tot = sum(d)
+        if tot <= 0:
+            return None
+        pct.append(100.0 * (tot - d[3] - d[4]) / tot)
+    return {"pinned_busy_pct": pct, "pinned_topn_min_busy_pct": topn_min(pct, workers)}
+
+
 def proc_pid_jiffies(pid):
     try:
         f = read_text("%s/%d/stat" % (PROC, pid))
@@ -280,7 +320,9 @@ def serve(args):
                 if idx not in begin or child["p"] is None:
                     f.write(b"ERR order\n")
                     raise Fail("START なしの BEGIN")
-                begin[idx].update(j0=proc_pid_jiffies(child["p"].pid), c0=proc_stat_cpu(), t0=time.time())
+                cpus = server_cpus(child["p"].pid)
+                begin[idx].update(j0=proc_pid_jiffies(child["p"].pid), c0=proc_stat_cpu(), t0=time.time(),
+                                  cpus=cpus, pc0=proc_stat_percpu(cpus) if cpus else None)
                 f.write(b"OK\n")
             elif cmd == "END":
                 idx = int(m.group(7))
@@ -295,6 +337,10 @@ def serve(args):
                        "server_jiffies": jj, "wall_s": wall, "busy_pct": d["busy_pct"],
                        "busy_jiffies": d["busy_jiffies"], "softirq_pct": d["softirq_pct"], "steal_pct": d["steal_pct"],
                        "worker_util": (jj / CLK / wall) / b["workers"] if wall > 0 else 0.0}
+                if b.get("pc0"):
+                    pb = pinned_busy(b["pc0"], proc_stat_percpu(b["cpus"]), b["workers"])
+                    if pb:
+                        rec.update(pb)
                 print("AAR-SESSION " + json.dumps(rec, sort_keys=True), flush=True)
                 f.write(("OK " + json.dumps(rec, sort_keys=True) + "\n").encode())
             elif cmd == "STOP":
@@ -471,6 +517,9 @@ def drive(args):
                       "worker_util": srv["worker_util"], "rps": res["rps"],
                       "loadgen_busy_pct": lg["busy_pct"],
                       "machine": {"busy_pct": srv["busy_pct"], "softirq_pct": srv["softirq_pct"], "steal_pct": srv["steal_pct"]}}
+                for k in ("pinned_busy_pct", "pinned_topn_min_busy_pct"):
+                    if k in srv:
+                        pt[k] = srv[k]
                 if not valid:
                     pt["invalid_reason"] = "要求 0 件または非 2xx あり"
                 if reqs > 0:
