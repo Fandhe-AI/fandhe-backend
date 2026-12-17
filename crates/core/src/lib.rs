@@ -80,6 +80,8 @@
 
 #[cfg(any(test, fuzzing))]
 pub(crate) mod conn_diff;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod conn_diff_allow;
 pub(crate) mod date;
 pub mod diagnostics;
 pub mod extension;
@@ -355,6 +357,9 @@ pub mod __fuzz {
     pub use crate::conn_diff::{
         ConnCase, Observation, ScriptedStream, StreamProbe, assert_equivalent, observe_legacy,
         observe_new,
+    };
+    pub use crate::conn_diff_allow::{
+        Heads, Kind, Verdict, first_request_ids, heads, hyper_verdict,
     };
 }
 
