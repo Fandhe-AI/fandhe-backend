@@ -38,6 +38,12 @@
    `min(backlog, net.core.somaxconn)` で頭打ちになる（古い kernel の既定 `somaxconn` は 128、
    5.4 以降は 4096）。あふれた分は OS 側で拒否され、フェイルクローズは保たれる。
    受理待ちを厳しく絞りたい運用は `listen_backlog(128)` で戻す。
+   **規模の見積もり（実測ではなく概算）**: 受理待ちの確立済みソケット 1 件は、Linux の `tcp_sock` 本体で
+   おおむね 2〜3 KB（受信バッファは受理前にはほぼ確保されない）。1024 件で 1 listener あたり数 MB、
+   128 件のときの 8 倍だが、桁は MB で GB にはならない。`unstable-per-core` は worker ごとに listener を
+   持つため、滞留の最大は worker 数倍になる（64 worker でも数百 MB 未満）。上限は `somaxconn` と
+   backlog の小さい方で有限、あふれた分は SYN の破棄で OS 側が拒否する。この水準を許容範囲とし、
+   実機（Linux）での RSS 実測は #1283 の対象外とする。
 3. **他フレームワークの既定**: actix-web 4 は 1024、actix-server は 2048、tokio/mio の `TcpListener::bind` は 128。
    `crates/axum-ref` は ADR-1 の比較をそろえるため `TcpSocket` で 1024 にした
    （`BENCH_LISTEN_BACKLOG` で上書き可、core-bench・actix-ref と同条件。#1278・#1282）。
@@ -48,4 +54,6 @@
 
 ## 見直す条件
 
-受理待ち接続のメモリが問題になる報告があれば、実測して値を見直す（人の判断を経る）。
+- DoS に関わる既定値（受理待ち・接続数・サイズ・timeout の上限）を緩める変更は、安全性評価をこの文書へ
+  記録し、人の承認を得てから行う（#1283 はこの手順を人が承認した結果）。
+- 受理待ち接続のメモリが問題になる報告があれば、実測して値を見直す（人の判断を経る）。

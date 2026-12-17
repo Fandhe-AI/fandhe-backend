@@ -15,7 +15,7 @@
   受理待ちの接続が kernel のメモリを使う上限は増えます（実効値は `min(backlog, net.core.somaxconn)`）。
   従来の 128 が要る場合は `Server::listen_backlog(128)` を指定してください。
 - `fandhe-backend-core`: `unstable-per-core` の `PerCoreRebindHandle::rebind` の listen backlog を、1024 固定から
-  `Server::listen_backlog` に従う形に変えました（イシュー #1277）。経路による既定の食い違いをなくすためです。
+  `Server::listen_backlog` に従う形に変えました（イシュー #1277）。経路による既定の食い違いをなくすためです。従来と同じ値にするには `Server::listen_backlog(1024)`（既定と同じ）を使います。
 - `fandhe-backend-core`: tokio の下限を 1.51 へ引き上げました（イシュー #1125。`unstable-per-core` が使う
   `LocalRuntime` が 1.51 で安定化したため。version の下限は feature で分けられず、feature を使わない
   利用者にも及びます）。`tokio < 1.51` へ固定していると解決に失敗します。
@@ -46,8 +46,8 @@
 
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
   `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
-  既定は追加時点では 128 でした（その後 #1283 で 1024 に変更、上の Changed を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が
-  128 を超えると accept キューがあふれて SYN が捨てられ、尾部遅延が約 1 秒（SYN の再送待ち）になります。そのような用途では
+  既定は 1024 です（上の Changed の #1283 を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が
+  backlog を超えると accept キューがあふれて SYN が捨てられ、尾部遅延が約 1 秒（SYN の再送待ち）になります。1024 を超える用途では
   同時接続数に見合う値へ引き上げてください（実効値は `net.core.somaxconn` で頭打ち）。
 - `fandhe-backend-core`: 実験 feature `unstable-per-core` を追加（イシュー #1125〜#1129）。N ワーカ（専用スレッド
   上の `LocalRuntime`）でサーバを動かす入口 `Server::bind_per_core` と、`per_core` モジュール
