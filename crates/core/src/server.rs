@@ -159,15 +159,14 @@ const DEFAULT_MAX_REQUESTS_PER_CONNECTION: usize = 1_000;
 /// 値のチューニングは [`Server::max_connections`] で行う。
 const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 
-/// listen backlog の既定値（イシュー #1260・#1277）。
+/// listen backlog の既定値（イシュー #1260・#1277・#1283）。
 ///
-/// 従来の `TcpListener::bind`（mio）が使う値と同じ 128 で、既定の挙動は変えない。受理待ちで
-/// kernel が抱える接続を既定で増やさない（リソース枯渇の上限を緩めない）ためで、上げる判断は
-/// `docs/design/listen-backlog-default.md`。接続を毎回張り直す負荷（同時接続数が 128 を超える）
-/// では、accept キューがあふれて SYN が捨てられ、クライアントは 1 秒後の再送を待つ。そのような
-/// 用途は [`Server::listen_backlog`] で引き上げる（実効値は kernel の `net.core.somaxconn` で
-/// 頭打ちになる）。
-pub(crate) const DEFAULT_LISTEN_BACKLOG: u32 = 128;
+/// 1024。従来の `TcpListener::bind`（mio）の 128 では、接続を毎回張り直す負荷で同時接続数が 128 を
+/// 超えると accept キューがあふれて SYN が捨てられ、クライアントは 1 秒後の再送を待つ。人（リポジトリ
+/// 管理者）の判断で既定を上げた（`docs/design/listen-backlog-default.md`）。受理待ちの接続は kernel の
+/// メモリを使うため、実効値は kernel の `net.core.somaxconn` で頭打ちになり、
+/// [`Server::listen_backlog`] で旧値の 128 へ戻せる。
+pub(crate) const DEFAULT_LISTEN_BACKLOG: u32 = 1024;
 
 /// `listener.accept()` がエラーを返した際、次の accept 試行までの待機時間。
 ///
@@ -591,7 +590,7 @@ impl Server {
         self
     }
 
-    /// listen backlog を設定する（既定 128、従来の挙動と同じ。イシュー #1260・#1277）。
+    /// listen backlog を設定する（既定 1024。イシュー #1260・#1277・#1283）。
     ///
     /// 接続を毎回張り直す負荷で、同時接続数が backlog を超えると accept キューがあふれ、
     /// kernel が SYN を捨てる（`ListenOverflows`）。クライアントは 1 秒後の再送を待つため、
@@ -604,8 +603,8 @@ impl Server {
     /// ```
     /// use fandhe_backend_core::Server;
     ///
-    /// assert_eq!(Server::new().limits().listen_backlog, 128);
-    /// assert_eq!(Server::new().listen_backlog(1024).limits().listen_backlog, 1024);
+    /// assert_eq!(Server::new().limits().listen_backlog, 1024);
+    /// assert_eq!(Server::new().listen_backlog(128).limits().listen_backlog, 128);
     /// ```
     #[must_use]
     pub fn listen_backlog(mut self, backlog: u32) -> Self {
@@ -4869,8 +4868,8 @@ GET /c HTTP/1.1\r\n\r\n",
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn listen_backlog_is_configurable() {
-        assert_eq!(DEFAULT_LISTEN_BACKLOG, 128);
-        assert_eq!(Server::new().limits().listen_backlog, 128);
+        assert_eq!(DEFAULT_LISTEN_BACKLOG, 1024);
+        assert_eq!(Server::new().limits().listen_backlog, 1024);
 
         let small = Server::new()
             .listen_backlog(64)

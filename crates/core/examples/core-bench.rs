@@ -230,8 +230,8 @@ async fn main() -> std::io::Result<()> {
     // ランタイム構成差を計測ノイズにしない（`docs/spec/03-poc` の教訓、
     // `crates/core/Cargo.toml` の `ws_nfr6` example doc も同種の注意を参照）。
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3002".to_string());
-    // listen backlog（イシュー #1260）。ライブラリの既定は 128 のまま変えず、この計測用 example だけ
-    // 比較対象（actix-ref は 1024）と per-core の rebind 経路（1024）にそろえる。128 のままでは、
+    // listen backlog（イシュー #1260）。ライブラリの既定は 1024（#1283）で、この example は比較対象
+    // （actix-ref・axum-ref）と条件をそろえるため明示する。128 では、
     // 接続を毎回張り直す負荷で同時接続数が 128 を超えると accept キューがあふれ、SYN の再送待ち
     // （約 1 秒）の尾部遅延と接続エラーが出る。`BENCH_LISTEN_BACKLOG` で上書きできる（例: 128 で再現）。
     let backlog = std::env::var("BENCH_LISTEN_BACKLOG")
