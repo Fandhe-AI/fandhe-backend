@@ -33,7 +33,8 @@
    既定を上げると滞留の最大が増え、`max_connections` の飽和や accept の詰まりの間は、受理後の保護
    （`max_connections`・各 timeout）が効かない領域で kernel のメモリを使う。バイト数は実測していない。
 3. **他フレームワークの既定**: actix-web 4 は 1024、actix-server は 2048、tokio/mio の `TcpListener::bind` は 128。
-   `crates/axum-ref` は 128 で動く。
+   `crates/axum-ref` は当初 128 で動いたが、ADR-1 の比較をそろえるため `TcpSocket` で 1024 にした
+   （`BENCH_LISTEN_BACKLOG` で上書き可、core-bench・actix-ref と同条件。#1278）。
 4. **利用者への影響**: 既定の挙動は変わらない。per-core の rebind だけ 1024 から 128 になる（unstable、CHANGELOG に記載）。
    必要なら `Server::listen_backlog(1024)`。
 

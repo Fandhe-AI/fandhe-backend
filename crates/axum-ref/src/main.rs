@@ -210,15 +210,41 @@ fn app() -> Router {
     router
 }
 
+/// 計測用の listen backlog。`BENCH_LISTEN_BACKLOG` で上書きでき、既定は core-bench・actix-ref と同じ 1024。
+/// `TcpListener::bind` は 128 固定のため使わない（ADR-1 の比較条件をそろえる、`docs/design/listen-backlog-default.md`）。
+fn listen_backlog() -> u32 {
+    std::env::var("BENCH_LISTEN_BACKLOG")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1024)
+}
+
+/// `addr` へ bind し、指定 backlog で listen する。`SO_REUSEADDR` は `TcpListener::bind` と同じく Unix で有効にする。
+async fn bind_listener(addr: &str, backlog: u32) -> std::io::Result<tokio::net::TcpListener> {
+    let addr = tokio::net::lookup_host(addr).await?.next().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "アドレスを解決できない")
+    })?;
+    let socket = if addr.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    socket.listen(backlog)
+}
+
 #[tokio::main]
 async fn main() {
     // 既定でループバックのみにバインドし、計測専用バイナリを外部公開しない
     // （攻撃表面最小化、.claude/rules/security.md）。
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3001".to_string());
-    let listener = tokio::net::TcpListener::bind(&addr)
+    let backlog = listen_backlog();
+    let listener = bind_listener(&addr, backlog)
         .await
         .unwrap_or_else(|e| panic!("axum-ref: failed to bind {addr}: {e}"));
-    println!("axum-ref listening on {addr}");
+    println!("axum-ref listening on {addr} (backlog {backlog})");
     axum::serve(listener, app())
         .await
         .unwrap_or_else(|e| panic!("axum-ref: server error: {e}"));
@@ -230,6 +256,28 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn bind_listener_listens_with_given_backlog() {
+        // backlog を渡せる経路で listen でき、接続を受理できること（実効値は kernel 依存のため値は検証しない）。
+        let listener = bind_listener("127.0.0.1:0", 1024).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        listener.accept().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bind_listener_rejects_invalid_addr() {
+        assert!(bind_listener("not-an-addr", 1024).await.is_err());
+    }
+
+    #[test]
+    fn listen_backlog_defaults_to_1024() {
+        // 環境変数が未設定の通常環境でのみ既定を検証する（並列テストで環境を書き換えない）。
+        if std::env::var_os("BENCH_LISTEN_BACKLOG").is_none() {
+            assert_eq!(listen_backlog(), 1024);
+        }
+    }
 
     #[tokio::test]
     async fn routes_health() {
