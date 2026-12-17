@@ -209,6 +209,16 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 - 既定の判定対象は M1 small keep-alive（closed、c=256）の CPU/req と RPS。`--cells` で他のセルも指定できる。
   p99・M3・M4・M5・開ループは ADR-1 9 章で予算の適用が保留されているため記録のみとし、`judged:false`（`adr1_deferred`）と
   `not_measured` に列挙する（PASS に数えない）。M2 は対象外。
+- **飽和の除外（#1261 で判定条件を変更）**: 層 3 は、worker 使用率（`worker_util ≥ 0.9`）ではなく、サーバ CPU を固定したコアのうち
+  busy の高い上位 N コア（N = ワーカ数。コア数が少なければコア数）の最小値が 95% 以上のセッションだけを採用する（ADR-1 4.1 節の条件 1 と同じ値）。
+  `2x256` では `worker_util` が 0.888〜0.919 に分布して下限 0.9 が中央に掛かり、固定 2 コアはほぼ 100% busy でも除外されていたため差し替えた。
+  ワーカ数が固定コア数より少ない `1x256`（`BENCH_SERVER_CPUS=1,2`）は、ワーカが載る 1 コアだけが飽和すればよい。
+  サーバ VM（`aa_remote.py serve`）が、計測窓の前後の `/proc/stat` の `cpuN` 行から、子プロセスの `sched_getaffinity` が示す CPU ごとの busy を
+  `pinned_busy_pct`（配列）と `pinned_topn_min_busy_pct` として点ごとに記録する。判定の差し替えは層 3（`regression_judge.py`）だけで、
+  `aa-mde.sh analyze`・S3 は従来どおり `worker_util` を使う。
+  **旧データの扱い**: 点に `pinned_topn_min_busy_pct` が無い（この変更より前の履歴・`os.sched_getaffinity` が無い OS）ときは、黙って採用せず
+  `worker_util ≥ 0.9` へ明示的に戻す。戻した点の件数は verdict の各指標の `excluded.<系統>.legacy_util_fallback` に残る。
+  この変更より前に置いた履歴（Phase 基準 `1x256` を含む）は記録を持たないため、この旧条件で読まれる。
 - 1 系統あたりの採用セッションが 20 件を下回れば BLOCKED（`unsaturated`）。除外を見込み、既定は 24 件を予定する（下限 22）。
 - 初回の基準は `run --base-sha <SHA> --phase-base` で作る。基準に対して PASS したエントリだけが Phase 基準になる
   （`mark-phase-base` で既存の PASS エントリへ後から付けることもできる）。基準が無ければ計測せず BLOCKED を残す。
@@ -235,7 +245,7 @@ ADR-1（`world-fastest-benchmark-definition.md`）の目標値は案 A、退行�
 | `build_failed` | VM 上のビルド失敗 |
 | `env_drift` | 12.3 |
 | `loadgen_limit` | 生成機の CPU が 70% 以上のセッションがある |
-| `unsaturated` | 採用セッションが 20 件未満、worker 使用率 0.9 未満で除外、判定対象 0 件、`--cells` で指定したセルがデータに無い |
+| `unsaturated` | 採用セッションが 20 件未満、固定コアの飽和（上位 N コアの最小 busy 95%）を満たさず除外（記録の無い旧データは worker 使用率 0.9）、判定対象 0 件、`--cells` で指定したセルがデータに無い |
 | `mde_stale` | この run の A:A2 から T を確定できない（T0 の 3 倍まで上げても偽陽性率 5% 以下にならない） |
 | `insufficient_history` | 基準が履歴に無い、系統 A・A2・B が揃わない、または直前（base と異なる）を指定したのに系統 C が無い |
 

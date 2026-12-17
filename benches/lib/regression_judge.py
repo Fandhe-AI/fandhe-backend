@@ -22,7 +22,8 @@ SCHEMA = "fandhe-bench-verdict"
 VERSION = 1
 MIN_SESSIONS = 20
 BUDGET_CUM = 0.025
-UTIL_MIN = 0.9
+UTIL_MIN = 0.9  # 旧条件（worker_util）。固定コアの記録が無い旧データへ明示的に戻すときだけ使う
+PINNED_MIN = 95.0  # 層 3 の飽和: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値の下限（%）。ADR-1 4.1 節の条件 1 と同じ
 JUDGED = ("server_cpu_us_per_req", "rps")
 DEFERRED = ("p99_ms", "machine_cpu_us_per_req")
 VERDICTS = ("PASS", "FAIL", "BLOCKED", "INCONCLUSIVE")
@@ -53,7 +54,7 @@ def degradation(metric, ratio):
 
 def vals(sessions, arm, tool, w, c, metric):
     excl = {}
-    v = base.usable(sessions, arm, 10 ** 6, w, c, metric, UTIL_MIN, excl, tool)
+    v = base.usable(sessions, arm, 10 ** 6, w, c, metric, UTIL_MIN, excl, tool, PINNED_MIN)
     return v, excl
 
 
@@ -275,7 +276,7 @@ def env_drift(cur_path, base_path):
 
 
 def session_ok(s):
-    return all(q.get("valid") and (q.get("worker_util") or 0) >= UTIL_MIN
+    return all(q.get("valid") and base.saturated(q, UTIL_MIN, PINNED_MIN)[0]
                and (q.get("loadgen_busy_pct") or 0) < base.LOADGEN_BUSY_MAX for q in s["points"])
 
 

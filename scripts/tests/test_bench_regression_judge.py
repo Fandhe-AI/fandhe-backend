@@ -12,12 +12,14 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "benches" / "lib"
 sys.path.insert(0, str(LIB))
 import regression_judge as rj  # noqa: E402
+import aa_remote as ar  # noqa: E402
+import aa_mde as base  # noqa: E402
 
 SHA = {"base": "a" * 40, "cur": "b" * 40, "prev": None}
 BOOT, FPR = 300, 100
 
 
-def mk(arms=("A", "A2", "B"), n=24, shift_b=0.0, shift_c=0.0, util=0.95, busy=20.0, seed=1, valid=True):
+def mk(arms=("A", "A2", "B"), n=24, shift_b=0.0, shift_c=0.0, util=0.95, busy=20.0, seed=1, valid=True, w=2, pinned=None):
     rng = random.Random(seed)
     out, i = [], 0
     for k in range(n):
@@ -26,8 +28,10 @@ def mk(arms=("A", "A2", "B"), n=24, shift_b=0.0, shift_c=0.0, util=0.95, busy=20
             cpu = 8.0 * f * (1 + rng.uniform(-0.005, 0.005))
             rps = 245000 / f * (1 + rng.uniform(-0.005, 0.005))
             out.append({"session": i, "arm": arm, "order_index": i, "points": [
-                {"workers": 2, "conns": 256, "tool": "closed", "valid": valid, "worker_util": util,
-                 "loadgen_busy_pct": busy, "server_cpu_us_per_req": cpu, "rps": rps, "p99_ms": 1.5}]})
+                dict({"workers": w, "conns": 256, "tool": "closed", "valid": valid, "worker_util": util,
+                      "loadgen_busy_pct": busy, "server_cpu_us_per_req": cpu, "rps": rps, "p99_ms": 1.5},
+                     **({} if pinned is None else {"pinned_busy_pct": list(pinned),
+                                                   "pinned_topn_min_busy_pct": ar.topn_min(pinned, w)}))]})
             i += 1
     return out
 
@@ -121,6 +125,102 @@ class Judge(unittest.TestCase):
         v = run(mk(), shas={"base": "a" * 40, "cur": "b" * 40, "prev": "c" * 40})
         self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "insufficient_history"))
         self.assertEqual(run(mk(), shas={"base": "a" * 40, "cur": "b" * 40, "prev": "a" * 40})["verdict"], "PASS")
+
+
+class PinnedSaturation(unittest.TestCase):
+    """層 3 の飽和除外: 固定コアのうち busy の高い上位 N（N=ワーカ数）の最小値が 95% 以上（#1261）。"""
+
+    def test_one_worker_two_pinned_cores_passes(self):
+        # 1x256 相当。固定 2 コアのうちワーカが載る 1 コアだけ飽和すればよい（worker_util が低くても影響しない）
+        v = run(mk(w=1, util=0.5, pinned=(99.0, 3.0)))
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertNotIn("legacy_util_fallback", v["judged_cells"][0]["metrics"]["rps"]["excluded"]["A"])
+
+    def test_two_workers_imbalanced_is_unsaturated(self):
+        # 2x256 の不均衡: 上位 2 コアの最小が 94% なので、worker_util が高くても除外する
+        v = run(mk(w=2, util=0.99, pinned=(99.0, 94.0)))
+        self.assertEqual((v["verdict"], v["reason"]), ("BLOCKED", "unsaturated"))
+        self.assertEqual(run(mk(w=2, util=0.5, pinned=(99.0, 96.0)))["verdict"], "PASS")
+
+    def test_missing_field_falls_back_explicitly_to_worker_util(self):
+        v = run(mk(w=2, util=0.95))
+        self.assertEqual(v["verdict"], "PASS")
+        ex = v["judged_cells"][0]["metrics"]["rps"]["excluded"]["A"]
+        self.assertEqual(ex.get("legacy_util_fallback"), 24)
+
+    def test_missing_field_is_not_silently_accepted(self):
+        self.assertEqual(run(mk(w=2, util=0.5))["reason"], "unsaturated")
+
+    def test_session_ok_uses_pinned_then_legacy(self):
+        pt = {"valid": True, "worker_util": 0.5, "loadgen_busy_pct": 10.0, "pinned_topn_min_busy_pct": 96.0}
+        self.assertTrue(rj.session_ok({"points": [pt]}))
+        self.assertFalse(rj.session_ok({"points": [dict(pt, pinned_topn_min_busy_pct=90.0, worker_util=0.99)]}))
+        del pt["pinned_topn_min_busy_pct"]
+        self.assertFalse(rj.session_ok({"points": [pt]}))
+
+    def test_other_callers_keep_worker_util(self):
+        # pinned_min を渡さない呼び出し元（aa-mde・s3）は、固定コアの記録があっても worker_util で判定する
+        s = mk(w=2, util=0.5, pinned=(99.0, 99.0), n=2)
+        excl = {}
+        self.assertEqual(base.usable(s, "A", 10, 2, 256, "rps", 0.9, excl, "closed"), [])
+        self.assertEqual(excl, {"unsaturated": 2})
+
+
+class PinnedBusyRecord(unittest.TestCase):
+    """aa_remote の記録処理（/proc の差し替えで検査する）。"""
+
+    @staticmethod
+    def stat(rows):
+        return "cpu 0 0 0 0 0 0 0 0 0 0\n" + "".join("cpu%d %s\n" % (c, " ".join(map(str, v))) for c, v in rows.items())
+
+    def test_percpu_busy_and_topn(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = ar.PROC
+            ar.PROC = d
+            try:
+                Path(d, "stat").write_text(self.stat({1: [0, 0, 0, 0, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0, 0, 0, 0], 3: [0] * 8}))
+                a = ar.proc_stat_percpu([1, 2])
+                self.assertEqual(sorted(a), [1, 2])
+                # cpu1: busy 99 / idle 1。cpu2: busy 50 / idle 50
+                Path(d, "stat").write_text(self.stat({1: [99, 0, 0, 1, 0, 0, 0, 0], 2: [40, 0, 0, 50, 0, 10, 0, 0], 3: [0] * 8}))
+                b = ar.proc_stat_percpu([1, 2])
+            finally:
+                ar.PROC = old
+        r1 = ar.pinned_busy(a, b, 1, [1, 2])
+        self.assertEqual(r1["pinned_busy_pct"], [99.0, 50.0])
+        self.assertEqual(r1["pinned_topn_min_busy_pct"], 99.0)
+        self.assertEqual(ar.pinned_busy(a, b, 2, [1, 2])["pinned_topn_min_busy_pct"], 50.0)
+        self.assertEqual(ar.pinned_busy(a, b, 8, [1, 2])["pinned_topn_min_busy_pct"], 50.0)
+
+    def test_missing_or_stalled_cpu_records_nothing(self):
+        self.assertIsNone(ar.pinned_busy({}, {}, 1, [1]))
+        z = {1: [0] * 8}
+        self.assertIsNone(ar.pinned_busy(z, z, 1, [1]))
+
+    def test_partially_missing_cpu_records_nothing(self):
+        # 固定 2 コアのうち 1 行が前後どちらかで欠けたら、残りのコアだけで算出しない
+        a = {1: [0] * 8, 2: [0] * 8}
+        b = {1: [99, 0, 0, 1, 0, 0, 0, 0], 2: [99, 0, 0, 1, 0, 0, 0, 0]}
+        self.assertIsNotNone(ar.pinned_busy(a, b, 1, [1, 2]))
+        self.assertIsNone(ar.pinned_busy({1: a[1]}, b, 1, [1, 2]))
+        self.assertIsNone(ar.pinned_busy(a, {1: b[1]}, 1, [1, 2]))
+
+    def test_steal_is_not_busy(self):
+        # 実処理 90%・steal 10% のコアは 90%（steal を busy に数えない。window_stats と同じ）
+        a = {1: [0] * 8}
+        b = {1: [90, 0, 0, 0, 0, 0, 0, 10]}
+        self.assertEqual(ar.pinned_busy(a, b, 1, [1])["pinned_topn_min_busy_pct"], 90.0)
+
+    def test_fields_pass_session_validation(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "sessions.jsonl")
+            pt = {"workers": 1, "conns": 256, "valid": True, "pinned_busy_pct": [99.0, 3.0], "pinned_topn_min_busy_pct": 99.0}
+            f.write_text(json.dumps({"session": 0, "arm": "A", "points": [pt]}) + "\n")
+            base.load_sessions(str(f))
+            pt["pinned_busy_pct"] = []
+            f.write_text(json.dumps({"session": 0, "arm": "A", "points": [pt]}) + "\n")
+            with self.assertRaises(base.InputError):
+                base.load_sessions(str(f))
 
 
 class EnvDrift(unittest.TestCase):
