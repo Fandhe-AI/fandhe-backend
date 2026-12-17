@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `fandhe-backend-core`: tokio の下限を 1.51 へ引き上げました（イシュー #1125。`unstable-per-core` が使う
+  `LocalRuntime` が 1.51 で安定化したため。version の下限は feature で分けられず、feature を使わない
+  利用者にも及びます）。`tokio < 1.51` へ固定していると解決に失敗します。
+
 - `fandhe-backend-core`: `BoundServer::run` / `run_until` の accept ループを tokio の worker タスクで
   回すようにしました（イシュー #1203）。multi_thread ランタイムでは `#[tokio::main]` の本体で直接
   await しても worker で回ります（current_thread ランタイムでは従来どおり呼び出しスレッドです）。
@@ -33,6 +37,15 @@
 
 ### Added
 
+- `fandhe-backend-core`: 実験 feature `unstable-per-core` を追加（イシュー #1125〜#1129）。N ワーカ（専用スレッド
+  上の `LocalRuntime`）でサーバを動かす入口 `Server::bind_per_core` と、`per_core` モジュール
+  （`PerCoreConfig`・`PerCoreServer`・`PerCoreRebindHandle`・`PerCoreStats`・`PerCoreStatsHandle`・
+  `WorkerStats`・`WorkerCount`・`WorkerCountSource` と定数）、feature 有効時だけの `DiagnosticEvent` の
+  3 種（`PerCoreWorkersResolved`・`PerCoreWorkerStopped`・`PerCoreWorkerLoopLag`）を足します。
+  既定は無効で、semver の対象外（API は予告なく変わります）。Linux 先行で、非 Linux では
+  `bind_per_core` が `Unsupported` で失敗します。新規依存はなく、無効時の依存・`unsafe` の増分は
+  `docs/dep-impact/records.md` に記録しています。容量計画と切り戻しは
+  [`docs/guide/per-core-capacity.md`](docs/guide/per-core-capacity.md)。
 - `fandhe-backend-core`: 既定の DoS 上限・タイムアウトを読み取る `Server::limits` / `ServerLimits` を追加
   （イシュー #1087）。既定値は `crates/core/tests/golden/limits.golden` で固定される。既存の挙動は変わらず新規依存もない
 - `fandhe-backend-http`: `date::HttpDate`（`from_unix_secs` による IMF-fixdate の整形。純関数・

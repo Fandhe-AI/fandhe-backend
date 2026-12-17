@@ -8,6 +8,29 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-17 — `unstable-per-core` 無効時の差分（イシュー #1129、AC5）
+
+基準 `4766db75`（`unstable-per-core` 導入の直前）と比較先 `536a0910`（main の HEAD）を、それぞれ `git archive` で同じ長さのパスへ展開し、`--locked`・release でビルドして比べた。
+計測ホスト: darwin（aarch64）と Linux（aarch64、`rust:slim` コンテナ）。per-core の本体は Linux だけでコンパイルされる。
+
+- 依存: `cargo tree -p fandhe-backend-core -e normal --no-default-features` は基準と比較先で同一（パス表記を除く）。`--features unstable-per-core` の有無でも同一（feature は依存を持たない）。新規依存なし
+- unsafe: `scripts/unsafe-triage.sh` は終了 0・baseline から変化なし（依存込みで 292 パッケージ・unsafe を持つ crate 153 件・48215 箇所）。`scripts/unsafe-baseline.json`・`unsafe-deps-baseline.json` は基準との差分なし。per-core のソース（`per_core.rs`・`per_core/*.rs`・`workers/multi.rs`）の `unsafe` は 0 件
+- ゲート: `scripts/unstable-feature-check.sh` は PASS。feature 無効の `minimal`（`--no-default-features` と default）に `per_core`・`PerCore` を含むシンボルは 0 件。陽性対照として `--features unstable-per-core` の `per_core_accept` には darwin で 185 件・Linux で 281 件
+- バイナリサイズ（`--example minimal`、feature 無効）は**ゼロ増ではない**。実測値:
+
+| 環境 | 基準 | 比較先 | 差 |
+|------|------|--------|----|
+| darwin ファイル全体 | 1,002,656 B | 1,023,776 B | +21,120 B（Mach-O の 16 KiB ページ単位で丸まる） |
+| darwin `__text` | 558,324 B | 563,956 B | +5,632 B（+1.0%） |
+| Linux ファイル全体（strip なし） | 1,099,880 B | 1,169,360 B | +69,480 B |
+| Linux text+data+bss | 787,247 B | 796,647 B | +9,400 B（+1.2%） |
+
+- 増分の出どころ: コミットごとに測ると、`1040a5fa`（feature と N ワーカの追加）は darwin `__text` で -64 B、Linux text+data+bss で +764 B。増分の大半は `bb29980a`（darwin +8,576 B、Linux +3,468 B）と `4cef92d9`（Linux +5,168 B、darwin は -2,816 B）で、`536a0910` はほぼ 0（darwin -64 B・Linux 0）。
+  原因は feature の外にある既定経路の変更（`workers.rs` の期限計算の分離 `grace_deadline`/`within_deadline`、`plugin.rs` の `SessionDrain::fire_tracked`、`WorkerSet` の関連定数など）で、ゲート漏れではない（per-core のシンボル・依存は 0）。
+  Linux のファイル全体の増分（+69 KB）は text+data+bss の増分（+9.4 KB）より大きく、残りは strip していないシンボル・デバッグ情報などの非ロード領域と見られる（未分解）
+- 受容した項目（**要人間判断**）: 無効時にバイナリがゼロ増という AC5 の文言は、既定経路の変更ぶん（約 1% の text）で満たしていない。ゲート漏れではないが、この増分を受容するか削るかは未決で、本イシューでは判断しない。
+  tokio の下限 1.51 は下のエントリ（#1125）を参照
+
 ## 2026-12-17 — `fandhe-backend-core` の tokio の下限を 1.51 へ引き上げ（イシュー #1125）
 
 `unstable-per-core` が使う `LocalRuntime`（tokio 1.51 で安定化）のため。version の下限は feature で分けられない。

@@ -2,8 +2,8 @@
 
 `unstable-per-core`（N ワーカ、腕 (b)）の受入基準を、CI で回すテストと専有機の計測スクリプトに割り当てる。
 基準の出典は `docs/design/world-fastest-plan.md` 5.2 節と `docs/design/per-core-runtime-v2.md`（ADR-3）。
-専有機が要る項目は CI では **BLOCKED**（未実測）として扱い、PASS にしない。AC-L3-6（容量計画ガイド）は対象外。
-AC-L3-7 の切り戻し手順の文書は #1129 が書く。本書は「再起動だけで戻せる」ことの検証だけを持つ。
+専有機が要る項目は CI では **BLOCKED**（未実測）として扱い、PASS にしない。AC-L3-6（容量計画ガイド）と AC-L3-7 の切り戻し手順の文書は
+[`docs/guide/per-core-capacity.md`](../guide/per-core-capacity.md)（#1129）にある。本書は「再起動だけで戻せる」ことの検証だけを持つ。
 
 ## 対応表
 

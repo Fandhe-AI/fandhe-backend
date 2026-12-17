@@ -46,7 +46,8 @@
 //! - `static`: `crates/plugin-static`。`StaticFilesConfig` を [`server::Server::static_files`] へ渡す
 //! - `compression`: `crates/plugin-compression`。`CompressionConfig` を
 //!   [`server::Server::compression`] へ渡す
-//! - `unstable-per-core`（実験・Linux 先行）: N ワーカ起動。入口は `per_core` モジュール
+//! - `unstable-per-core`（実験・既定無効・Linux 先行・semver 対象外）: N ワーカ起動。入口は
+//!   `per_core` モジュール
 //!
 //! # クイックスタート
 //!
