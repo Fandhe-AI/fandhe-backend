@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(fuzzing), allow(dead_code))]
 
+use fandhe_backend_http::body::MAX_BODY_BYTES;
 use fandhe_backend_http::request::{MAX_HEADER_BYTES, MAX_HEADER_COUNT};
 
 /// 1 つの要求のヘッド（要求行とヘッダ行）。
@@ -197,7 +198,7 @@ pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
             .get(15..)
             .and_then(|v| std::str::from_utf8(v).ok())
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .is_some_and(|n| n > 1024 * 1024)
+            .is_some_and(|n| n > MAX_BODY_BYTES)
     });
     if lines.len().saturating_sub(1) > MAX_HEADER_COUNT
         || r.head_len >= MAX_HEADER_BYTES
