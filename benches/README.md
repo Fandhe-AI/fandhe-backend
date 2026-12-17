@@ -1539,8 +1539,8 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 3. M1・M1': `BENCH_SERVER_CMD='bash benches/baseline-2host.sh serve --max-seconds 4800' run.sh measure <run-id> -- bash benches/baseline-2host.sh drive --install-oha --impls "fandhe axum"`。実装を 2 つずつのスライスに分け、終わるたびに回収する（詳細は `reports/issue1091-baseline.md` の「再現手順」）
 4. M5: `run.sh detach <run-id> m5 -- bash benches/baseline-2host.sh m5`
 5. M2・M4（サーバ VM の loopback。env の一覧は各スクリプト冒頭のコメント）:
-   - M2: `run.sh detach <run-id> m2 -- env RESULT_JSON=\$HOME/m2.json bash benches/bench-pipeline.sh`（`wrk` が要る。無ければ終了コード 2）。`run.sh status <run-id> m2` が 0 になったら `run.sh get <run-id> m2.json <手元のファイル>`
-   - M4: `run.sh detach <run-id> m4 -- env OUT_DIR=\$HOME/m4 bash benches/bench-adversarial.sh`。出力は `\$HOME/m4/result.json`（結果 JSON スキーマ v1）。同様に `status` の後 `get` で回収する
+   - M2: `run.sh detach <run-id> m2 -- env RESULT_JSON=m2.json bash benches/bench-pipeline.sh`（`wrk` が要る。無ければ終了コード 2）。`run.sh status <run-id> m2` が 0 になったら `run.sh get <run-id> fandhe-backend/m2.json <手元のファイル>`（cwd は VM 上の `~/fandhe-backend` なので、相対パスの出力先はホームからは `fandhe-backend/` 付きになる）
+   - M4: `run.sh detach <run-id> m4 -- env OUT_DIR=m4 bash benches/bench-adversarial.sh`。出力は `~/fandhe-backend/m4/result.json`（結果 JSON スキーマ v1）。同様に `status` の後 `run.sh get <run-id> fandhe-backend/m4/result.json <手元のファイル>` で回収する
 6. 後始末（省略しない）: `run.sh destroy <run-id>` → `run.sh verify-clean <run-id>`。手動で作った Cloud NAT・Cloud Router を削除し、`gcloud compute instances / disks / addresses / resource-policies / routers list` の 5 種が空であることを確認する
 7. 結果は JSON を正本として `baseline-2host.sh assemble` で作り、`render` で md を生成する（手で写さない）。続けて `bash benches/validate-result.sh <json>` で検証する
 
