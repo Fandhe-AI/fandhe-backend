@@ -179,6 +179,38 @@ fn override_above_max_is_invalid_input() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
+/// ループ遅延閾値の範囲外（50ms 未満・60s 超）は `InvalidInput`、境界値は通る。
+#[test]
+fn loop_lag_threshold_out_of_range_is_invalid_input() {
+    for threshold in [Duration::from_millis(49), Duration::from_secs(61)] {
+        let cfg = PerCoreConfig::new()
+            .workers(NonZeroUsize::new(1).unwrap())
+            .loop_lag_threshold(threshold);
+        let err = Server::new()
+            .bind_per_core("127.0.0.1:0", cfg)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "{threshold:?}"
+        );
+    }
+}
+
+#[test]
+fn loop_lag_threshold_boundaries_are_accepted() {
+    for threshold in [Duration::from_millis(50), Duration::from_secs(60)] {
+        let cfg = PerCoreConfig::new()
+            .workers(NonZeroUsize::new(1).unwrap())
+            .loop_lag_threshold(threshold);
+        assert!(
+            Server::new().bind_per_core("127.0.0.1:0", cfg).is_ok(),
+            "{threshold:?}"
+        );
+    }
+}
+
 #[test]
 fn stalled_connection_is_force_closed_within_grace() {
     let cfg = PerCoreConfig::new().workers(NonZeroUsize::new(2).unwrap());

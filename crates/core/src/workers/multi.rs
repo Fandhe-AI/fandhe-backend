@@ -2,18 +2,20 @@
 //!
 //! accept は acceptor（呼び出し側のランタイム）の 1 か所で行い、接続を専用 OS スレッド上の
 //! `LocalRuntime` へ有界チャネルで配る。`max_connections` の共有セマフォは変えない（全体の
-//! 上限のまま）。ワーカ停止時の fail-fast・panic の隔離は #1127 で扱う。
+//! 上限のまま）。ワーカ停止は fail-fast（`poll_failure` が検知し、acceptor が全ワーカを止めて
+//! `Err`）で、ハンドラの panic は接続タスクに閉じる（#1127）。
 //! shutdown・世代キャンセル・`SessionDrain` は協調層が全ワーカへ届ける（#1126）。
 //!
 //! least-conn の `active` は接続の寿命で数える。WebSocket へ委譲された後も、`ActiveGuard` を
 //! `UpgradeCancel` の keepalive 経由でセッションタスクへ引き継ぎ、セッション終了まで計上する。
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -22,8 +24,11 @@ use tokio::runtime::{Builder, LocalOptions};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 use tokio::task::JoinSet;
+use tokio::time::{Interval, MissedTickBehavior};
 
-use super::WorkerSet;
+use super::{WorkerFailure, WorkerSet};
+use crate::diagnostics::{DiagnosticEvent, Diagnostics};
+use crate::per_core::stats::{BUSY_WINDOW, SAMPLE_INTERVAL, StatsBoard};
 use crate::plugin::UpgradeCancel;
 use crate::server::{Server, handle_connection_with_permit};
 
@@ -72,6 +77,9 @@ enum Cmd {
         generation: u64,
         ack: oneshot::Sender<()>,
     },
+    /// 試験用の故障注入。ワーカのループを panic させる。
+    #[cfg(test)]
+    InjectPanic,
     JoinAll {
         ack: oneshot::Sender<()>,
     },
@@ -93,6 +101,17 @@ pub(crate) struct MultiWorker {
     workers: Vec<WorkerHandle>,
     generation: u64,
     cursor: usize,
+    /// 最初に記録したワーカ停止。
+    failed: Option<usize>,
+    /// `poll_failure` が `failed` を報告済みか。
+    failure_reported: bool,
+    stats: Arc<StatsBoard>,
+    diagnostics: Arc<dyn Diagnostics>,
+    loop_lag_threshold: Duration,
+    /// 遅延判定の周期。ランタイム内で最初に poll されたときに作る。
+    lag_tick: Option<Interval>,
+    /// 閾値超過を通知済みのワーカ（エッジトリガ）。
+    lagging: Vec<bool>,
 }
 
 /// 切り離した 1 世代。各ワーカへ世代番号つきのコマンドを送るための送信口を持つ。
@@ -124,6 +143,9 @@ impl MultiWorker {
         count: usize,
         permit_total: u32,
         max_blocking_threads: usize,
+        stats: Arc<StatsBoard>,
+        diagnostics: Arc<dyn Diagnostics>,
+        loop_lag_threshold: Duration,
     ) -> io::Result<Self> {
         let capacity = usize::try_from(permit_total)
             .map_err(|_| {
@@ -135,18 +157,28 @@ impl MultiWorker {
             workers: Vec::with_capacity(count),
             generation: 0,
             cursor: 0,
+            failed: None,
+            failure_reported: false,
+            stats: Arc::clone(&stats),
+            diagnostics,
+            loop_lag_threshold,
+            lag_tick: None,
+            lagging: vec![false; count],
         };
         for id in 0..count {
             let (tx, rx) = mpsc::channel(capacity);
             let (done_tx, done_rx) = oneshot::channel();
             let ready = ready_tx.clone();
+            let board = Arc::clone(&stats);
             let spawned = std::thread::Builder::new()
                 .name(format!("fandhe-per-core-w{id}"))
-                .spawn(move || run_worker(rx, max_blocking_threads, &ready, done_tx));
+                .spawn(move || {
+                    run_worker(id, rx, max_blocking_threads, &ready, done_tx, board);
+                });
             match spawned {
                 Ok(thread) => this.workers.push(WorkerHandle {
                     tx,
-                    active: Arc::new(AtomicUsize::new(0)),
+                    active: Arc::clone(&stats.cell(id).connections),
                     done: Some(done_rx),
                     thread: Some(thread),
                 }),
@@ -188,6 +220,47 @@ impl MultiWorker {
 
     fn senders(&self) -> Vec<mpsc::Sender<Cmd>> {
         self.workers.iter().map(|w| w.tx.clone()).collect()
+    }
+
+    /// `stop` より前にワーカスレッドが終わっていれば、停止として記録する。
+    /// `cx` があれば未終了のワーカの waker を登録する。
+    fn observe_done(&mut self, mut cx: Option<&mut Context<'_>>) {
+        for (i, w) in self.workers.iter_mut().enumerate() {
+            let Some(done) = w.done.as_mut() else {
+                continue;
+            };
+            // 正常終了 `Ok` も panic による sender の drop `Err` も、`stop` 前なら異常として扱う。
+            let ended = match cx.as_deref_mut() {
+                Some(cx) => std::pin::Pin::new(done).poll(cx).is_ready(),
+                None => !matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+            };
+            if ended {
+                w.done = None;
+                self.failed.get_or_insert(i);
+            }
+        }
+    }
+
+    /// 各ワーカの heartbeat の超過を閾値と比べ、超えた時点で 1 回だけ通知する。
+    fn check_loop_lag(&mut self) {
+        for id in 0..self.lagging.len() {
+            match self.stats.beat_overdue(id) {
+                Some(lag) if lag >= self.loop_lag_threshold => {
+                    if !self.lagging[id] {
+                        self.lagging[id] = true;
+                        crate::diagnostics::emit(
+                            &*self.diagnostics,
+                            DiagnosticEvent::PerCoreWorkerLoopLag {
+                                worker: id,
+                                lag,
+                                threshold: self.loop_lag_threshold,
+                            },
+                        );
+                    }
+                }
+                _ => self.lagging[id] = false,
+            }
+        }
     }
 }
 
@@ -254,11 +327,48 @@ impl WorkerSet for MultiWorker {
             }
             match w.tx.try_send(cmd) {
                 Ok(()) => return,
-                Err(TrySendError::Full(c) | TrySendError::Closed(c)) => cmd = c,
+                Err(TrySendError::Full(c)) => cmd = c,
+                Err(TrySendError::Closed(c)) => {
+                    // 受信側が無い = ワーカの停止。次の `poll_failure` が報告する。
+                    self.failed.get_or_insert((first + off) % n);
+                    cmd = c;
+                }
             }
         }
         // 全ワーカへ渡せなかった。drop で permit と fd が戻る（fail-closed）。
-        // 停止したワーカの扱い（fail-fast）は #1127。
+    }
+
+    fn poll_failure(&mut self, cx: &mut Context<'_>) -> Poll<WorkerFailure> {
+        if self.failed.is_none() {
+            self.observe_done(Some(cx));
+        }
+        if let Some(worker) = self.failed
+            && !self.failure_reported
+        {
+            self.failure_reported = true;
+            return Poll::Ready(WorkerFailure { worker });
+        }
+        // 周期の遅延判定（acceptor 側。ワーカが塞がっていても判定できる）。
+        let tick = self.lag_tick.get_or_insert_with(|| {
+            let mut t = tokio::time::interval(SAMPLE_INTERVAL);
+            t.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            t
+        });
+        let mut ticked = false;
+        while tick.poll_tick(cx).is_ready() {
+            ticked = true;
+        }
+        if ticked {
+            self.check_loop_lag();
+        }
+        Poll::Pending
+    }
+
+    fn failed_worker(&mut self) -> Option<usize> {
+        if self.failed.is_none() {
+            self.observe_done(None);
+        }
+        self.failed
     }
 
     fn reap(&mut self) {
@@ -320,6 +430,7 @@ impl WorkerSet for MultiWorker {
     }
 
     async fn stop(&mut self) {
+        // 以降の終了は正常停止（`failed_worker` は呼び出し側が先に確認する）。
         let deadline = tokio::time::Instant::now() + WORKER_STOP_WAIT;
         for w in &self.workers {
             let _ = tokio::time::timeout_at(deadline, w.tx.send(Cmd::Stop)).await;
@@ -342,10 +453,12 @@ impl WorkerSet for MultiWorker {
 
 /// ワーカスレッドの本体。`LocalRuntime` を作り、準備完了を知らせてからループを回す。
 fn run_worker(
+    id: usize,
     rx: mpsc::Receiver<Cmd>,
     max_blocking_threads: usize,
     ready: &std::sync::mpsc::Sender<io::Result<()>>,
     done: oneshot::Sender<()>,
+    board: Arc<StatsBoard>,
 ) {
     let rt = match Builder::new_current_thread()
         .enable_all()
@@ -359,10 +472,47 @@ fn run_worker(
         }
     };
     let _ = ready.send(Ok(()));
+    // panic で巻き戻っても heartbeat を無効にする（停止後の遅延が増え続けて見えるのを防ぐ）。
+    let _clear = ClearBeat(Arc::clone(&board), id);
+    board.beat(id, Duration::ZERO);
+    rt.spawn_local(heartbeat(id, Arc::clone(&board), rt.metrics()));
     rt.block_on(worker_loop(rx));
     // blocking タスクの完了を待たずに止める（stop の有界性のため）。
     rt.shutdown_timeout(Duration::ZERO);
     let _ = done.send(());
+}
+
+struct ClearBeat(Arc<StatsBoard>, usize);
+
+impl Drop for ClearBeat {
+    fn drop(&mut self) {
+        self.0.clear_beat(self.1);
+    }
+}
+
+/// ワーカ上の監視タスク。`SAMPLE_INTERVAL` ごとに heartbeat・tick の超過・busy 率を書く。
+/// 遅延の判定と通知は acceptor 側が行う（塞がっている間はこのタスクが動けないため）。
+#[cfg_attr(not(target_has_atomic = "64"), allow(unused_variables))]
+async fn heartbeat(id: usize, board: Arc<StatsBoard>, metrics: tokio::runtime::RuntimeMetrics) {
+    let mut prev = std::time::Instant::now();
+    #[cfg(target_has_atomic = "64")]
+    let (mut window_start, mut window_busy) = (prev, metrics.worker_total_busy_duration(0));
+    loop {
+        tokio::time::sleep(SAMPLE_INTERVAL).await;
+        let now = std::time::Instant::now();
+        board.beat(id, now.duration_since(prev).saturating_sub(SAMPLE_INTERVAL));
+        prev = now;
+        #[cfg(target_has_atomic = "64")]
+        {
+            let elapsed = now.duration_since(window_start);
+            if elapsed >= BUSY_WINDOW {
+                let busy = metrics.worker_total_busy_duration(0);
+                let ratio = busy.saturating_sub(window_busy).as_secs_f64() / elapsed.as_secs_f64();
+                board.set_busy_ratio(id, ratio.min(1.0));
+                (window_start, window_busy) = (now, busy);
+            }
+        }
+    }
 }
 
 /// 世代ごとの接続タスクと、完了待ちの応答先。
@@ -381,8 +531,10 @@ struct Waiter {
 
 impl WorkerState {
     /// 完了済みタスクを回収し、待ちが満たされた応答を返す。waker は未完了の `JoinSet` に登録される。
-    fn poll_progress(&mut self, cx: &mut std::task::Context<'_>) {
+    fn poll_progress(&mut self, cx: &mut Context<'_>) {
         for set in self.sets.values_mut() {
+            // ハンドラの panic は `JoinError` になる。ここで捨てるので、panic した接続だけが
+            // 終わり、ワーカと他の接続には影響しない（`unhandled_panic` には頼らない）。
             while let Poll::Ready(Some(_)) = set.poll_join_next(cx) {}
         }
         self.settle();
@@ -487,6 +639,8 @@ async fn worker_loop(mut rx: mpsc::Receiver<Cmd>) {
                 state.settle();
                 let _ = ack.send(());
             }
+            #[cfg(test)]
+            Cmd::InjectPanic => panic!("試験用の故障注入"),
             Cmd::Stop => break,
         }
     }
@@ -494,7 +648,198 @@ async fn worker_loop(mut rx: mpsc::Receiver<Cmd>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use fandhe_backend_http::request::RequestHead;
+    use fandhe_backend_http::response::Response;
+    use fandhe_backend_routes::HandlerFuture;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
+    use crate::server::Handler;
+
+    fn no_diagnostics() -> Arc<dyn Diagnostics> {
+        Arc::new(|_event: &DiagnosticEvent<'_>| {})
+    }
+
+    fn start_test_workers(n: usize) -> MultiWorker {
+        MultiWorker::start(
+            n,
+            16,
+            2,
+            StatsBoard::new(n),
+            no_diagnostics(),
+            Duration::from_secs(10),
+        )
+        .unwrap()
+    }
+
+    /// スレッドを持たない `MultiWorker`（周期判定の単体試験用）。
+    fn bare_workers(n: usize, stats: Arc<StatsBoard>, threshold: Duration) -> MultiWorker {
+        MultiWorker {
+            workers: Vec::new(),
+            generation: 0,
+            cursor: 0,
+            failed: None,
+            failure_reported: false,
+            stats,
+            diagnostics: no_diagnostics(),
+            loop_lag_threshold: threshold,
+            lag_tick: None,
+            lagging: vec![false; n],
+        }
+    }
+
+    fn current_thread_rt() -> tokio::runtime::Runtime {
+        Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    #[test]
+    fn injected_panic_is_reported_once_as_worker_failure() {
+        let rt = current_thread_rt();
+        let mut w = start_test_workers(2);
+        rt.block_on(async {
+            let pending = std::future::poll_fn(|cx| Poll::Ready(w.poll_failure(cx).is_pending()));
+            assert!(pending.await, "停止前は Pending");
+            w.senders()[0].send(Cmd::InjectPanic).await.unwrap();
+            let failure = std::future::poll_fn(|cx| w.poll_failure(cx)).await;
+            assert_eq!(failure, WorkerFailure { worker: 0 });
+            // 報告は 1 度だけ。記録は残る。
+            let again = std::future::poll_fn(|cx| Poll::Ready(w.poll_failure(cx).is_pending()));
+            assert!(again.await);
+            assert_eq!(w.failed_worker(), Some(0));
+            w.stop().await;
+        });
+    }
+
+    #[test]
+    fn graceful_stop_is_not_reported_as_failure() {
+        let rt = current_thread_rt();
+        let mut w = start_test_workers(2);
+        rt.block_on(async {
+            assert_eq!(w.failed_worker(), None);
+            w.join_all().await;
+            assert_eq!(w.failed_worker(), None);
+            w.stop().await;
+            assert_eq!(w.failed_worker(), None);
+        });
+    }
+
+    #[test]
+    fn loop_lag_is_edge_triggered_and_rearms_after_recovery() {
+        let count = Arc::new(Mutex::new(Vec::<(usize, Duration)>::new()));
+        let sink = Arc::clone(&count);
+        let board = StatsBoard::new(1);
+        let mut w = bare_workers(1, Arc::clone(&board), Duration::from_millis(20));
+        w.diagnostics = Arc::new(move |event: &DiagnosticEvent<'_>| {
+            if let DiagnosticEvent::PerCoreWorkerLoopLag { worker, lag, .. } = event {
+                sink.lock().unwrap().push((*worker, *lag));
+            }
+        });
+        let stall = || std::thread::sleep(SAMPLE_INTERVAL + Duration::from_millis(120));
+        board.beat(0, Duration::ZERO);
+        w.check_loop_lag();
+        assert!(count.lock().unwrap().is_empty(), "遅延が無いのに通知した");
+        stall();
+        w.check_loop_lag();
+        w.check_loop_lag();
+        assert_eq!(count.lock().unwrap().len(), 1, "超過中は 1 回だけ");
+        board.beat(0, Duration::ZERO);
+        w.check_loop_lag();
+        stall();
+        w.check_loop_lag();
+        let seen = count.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "回復後に再び通知できる");
+        assert!(
+            seen.iter()
+                .all(|(id, lag)| *id == 0 && *lag >= Duration::from_millis(20))
+        );
+    }
+
+    struct SlowHandler;
+    impl Handler for SlowHandler {
+        fn handle(&self, _head: &RequestHead, _body: &[u8]) -> HandlerFuture {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Response::new(200, b"ok".to_vec()).with_content_type("text/plain")
+            })
+        }
+    }
+
+    async fn one_request(addr: SocketAddr) -> Vec<u8> {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out).await;
+        out
+    }
+
+    /// 1 本が死ぬと、生き残りの in-flight は grace 内で完走し、全ワーカが止まって `Err` になる。
+    #[test]
+    fn worker_death_fails_fast_after_survivor_finishes() {
+        let rt = current_thread_rt();
+        rt.block_on(async {
+            let stopped = Arc::new(Mutex::new(Vec::<usize>::new()));
+            let sink = Arc::clone(&stopped);
+            let bound = Server::new()
+                .handler(SlowHandler)
+                .shutdown_grace_period(Duration::from_secs(3))
+                .diagnostics(move |event: &DiagnosticEvent<'_>| {
+                    if let DiagnosticEvent::PerCoreWorkerStopped { worker } = event {
+                        sink.lock().unwrap().push(*worker);
+                    }
+                })
+                .bind("127.0.0.1:0")
+                .await
+                .unwrap();
+            let addr = bound.local_addr().unwrap();
+            let workers = MultiWorker::start(
+                2,
+                bound.permit_total(),
+                2,
+                StatsBoard::new(2),
+                Arc::clone(&bound.server().diagnostics),
+                Duration::from_secs(10),
+            )
+            .unwrap();
+            let killer = workers.senders()[0].clone();
+            let started = std::time::Instant::now();
+            let run = tokio::spawn(bound.run_loop_with(std::future::pending::<()>(), workers));
+
+            let (c0, c1) = (
+                tokio::spawn(one_request(addr)),
+                tokio::spawn(one_request(addr)),
+            );
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            killer.send(Cmd::InjectPanic).await.unwrap();
+
+            let (r0, r1) = (c0.await.unwrap(), c1.await.unwrap());
+            let ok = |r: &[u8]| r.starts_with(b"HTTP/1.1 200");
+            assert!(
+                ok(&r0) != ok(&r1),
+                "生き残り側だけが完走する: {r0:?} / {r1:?}"
+            );
+            let done = if ok(&r0) { &r0 } else { &r1 };
+            let text = String::from_utf8_lossy(done).to_ascii_lowercase();
+            assert!(text.contains("content-type: text/plain\r\n"), "{text}");
+            assert!(text.contains("content-length: 2\r\n"), "{text}");
+            assert!(text.ends_with("\r\n\r\nok"), "{text}");
+
+            let result = run.await.unwrap();
+            let err = result.expect_err("ワーカ停止は Err");
+            assert!(err.to_string().contains("ワーカ 0"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(3), "grace 内に戻る");
+            assert_eq!(*stopped.lock().unwrap(), vec![0], "通知はちょうど 1 回");
+            // listener は閉じられ、以後の接続は応答されない。
+            let late = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::net::TcpStream::connect(addr).await.is_err()
+            })
+            .await;
+            assert_eq!(late, Ok(true));
+        });
+    }
 
     #[test]
     fn least_conn_prefers_smaller_load() {
@@ -518,7 +863,7 @@ mod tests {
     #[test]
     fn start_stop_without_connections_returns_promptly() {
         let rt = Builder::new_current_thread().enable_all().build().unwrap();
-        let mut w = MultiWorker::start(2, 16, 2).unwrap();
+        let mut w = start_test_workers(2);
         let started = std::time::Instant::now();
         rt.block_on(async {
             w.join_all().await;
@@ -537,16 +882,13 @@ mod tests {
         rt.block_on(async {
             // 受信側を持つだけで読まないワーカ。ack は返らない。
             let (tx, _rx) = mpsc::channel::<Cmd>(1);
-            let mut w = MultiWorker {
-                workers: vec![WorkerHandle {
-                    tx,
-                    active: Arc::new(AtomicUsize::new(0)),
-                    done: None,
-                    thread: None,
-                }],
-                cursor: 0,
-                generation: 0,
-            };
+            let mut w = bare_workers(1, StatsBoard::new(1), Duration::from_millis(100));
+            w.workers = vec![WorkerHandle {
+                tx,
+                active: Arc::new(AtomicUsize::new(0)),
+                done: None,
+                thread: None,
+            }];
             let started = std::time::Instant::now();
             w.join_all().await;
             assert!(started.elapsed() < Duration::from_secs(2));

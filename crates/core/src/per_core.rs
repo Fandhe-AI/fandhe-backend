@@ -17,13 +17,18 @@
 use std::io;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::ToSocketAddrs;
 
 use crate::server::Server;
 
+pub(crate) mod stats;
 mod worker_count;
 
+pub use stats::{PerCoreStats, PerCoreStatsHandle, WorkerStats};
 pub use worker_count::{MAX_WORKERS, WorkerCount, WorkerCountSource};
 
 /// blocking プールの既定上限（ワーカあたり）。ADR-3 の腕 (b) の計測値（#1238）で、他の値は
@@ -32,6 +37,12 @@ pub const DEFAULT_MAX_BLOCKING_THREADS_PER_WORKER: usize = 2;
 
 /// blocking プール上限の最大値（上書き時の検証用）。
 pub const MAX_BLOCKING_THREADS_PER_WORKER: usize = 1024;
+
+/// イベントループ遅延の既定の閾値。暫定・未計測（`docs/design/worker-set-coordination.md` 13 章）。
+pub const DEFAULT_LOOP_LAG_THRESHOLD: Duration = Duration::from_millis(100);
+
+/// イベントループ遅延の閾値の最大値（上書き時の検証用）。
+pub const MAX_LOOP_LAG_THRESHOLD: Duration = Duration::from_secs(60);
 
 /// [`Server::bind_per_core`] の設定。
 ///
@@ -50,6 +61,7 @@ pub const MAX_BLOCKING_THREADS_PER_WORKER: usize = 1024;
 pub struct PerCoreConfig {
     workers: Option<NonZeroUsize>,
     max_blocking_threads_per_worker: Option<NonZeroUsize>,
+    loop_lag_threshold: Option<Duration>,
 }
 
 impl PerCoreConfig {
@@ -74,9 +86,42 @@ impl PerCoreConfig {
         self
     }
 
-    /// 検証して `(WorkerCount, blocking 上限)` を返す。
+    /// イベントループ遅延を診断（`DiagnosticEvent::PerCoreWorkerLoopLag`）へ流す閾値を指定する。
+    ///
+    /// 既定は [`DEFAULT_LOOP_LAG_THRESHOLD`]（暫定・未計測）。範囲は 50 ms 以上
+    /// [`MAX_LOOP_LAG_THRESHOLD`] 以下で、範囲外は `bind_per_core` が `InvalidInput` で失敗する
+    /// （切り詰めない）。無効にする設定は設けない。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use fandhe_backend_core::per_core::PerCoreConfig;
+    ///
+    /// let config = PerCoreConfig::new().loop_lag_threshold(Duration::from_millis(250));
+    /// # let _ = config;
+    /// ```
+    #[must_use]
+    pub fn loop_lag_threshold(mut self, threshold: Duration) -> Self {
+        self.loop_lag_threshold = Some(threshold);
+        self
+    }
+
+    /// 検証して `(WorkerCount, blocking 上限, 遅延の閾値)` を返す。
     #[cfg(target_os = "linux")]
-    fn resolve(&self) -> io::Result<(WorkerCount, usize)> {
+    fn resolve(&self) -> io::Result<(WorkerCount, usize, Duration)> {
+        let threshold = self
+            .loop_lag_threshold
+            .unwrap_or(DEFAULT_LOOP_LAG_THRESHOLD);
+        if threshold < stats::SAMPLE_INTERVAL || threshold > MAX_LOOP_LAG_THRESHOLD {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "イベントループ遅延の閾値 {threshold:?} が範囲（{:?} 以上 {MAX_LOOP_LAG_THRESHOLD:?} 以下）の外です",
+                    stats::SAMPLE_INTERVAL
+                ),
+            ));
+        }
         let blocking = self
             .max_blocking_threads_per_worker
             .map_or(DEFAULT_MAX_BLOCKING_THREADS_PER_WORKER, NonZeroUsize::get);
@@ -88,7 +133,7 @@ impl PerCoreConfig {
                 ),
             ));
         }
-        Ok((worker_count::resolve(self.workers)?, blocking))
+        Ok((worker_count::resolve(self.workers)?, blocking, threshold))
     }
 }
 
@@ -121,13 +166,13 @@ impl Server {
         if self.webrtc_config().is_some() {
             // 停止順序（drain 完了後にワーカのランタイムを止める）は実装済みだが、WebRTC の
             // ドライバがワーカの LocalRuntime で動く構成の close 完遂は未検証。黙って縮退させず
-            // 拒否する（worker-set-coordination.md 12 章）。
+            // 拒否する（worker-set-coordination.md 13 章）。
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "unstable-per-core は Server::webrtc と併用できません",
             ));
         }
-        let (count, max_blocking_threads) = config.resolve()?;
+        let (count, max_blocking_threads, loop_lag_threshold) = config.resolve()?;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -135,8 +180,10 @@ impl Server {
         Ok(PerCoreServer {
             rt: RuntimeGuard(Some(rt)),
             bound,
+            stats: stats::StatsBoard::new(count.workers.get()),
             count,
             max_blocking_threads,
+            loop_lag_threshold,
         })
     }
 
@@ -203,6 +250,8 @@ pub struct PerCoreServer {
     bound: crate::server::BoundServer,
     count: WorkerCount,
     max_blocking_threads: usize,
+    loop_lag_threshold: Duration,
+    stats: Arc<stats::StatsBoard>,
 }
 
 #[cfg(target_os = "linux")]
@@ -216,6 +265,31 @@ impl PerCoreServer {
     #[must_use]
     pub fn worker_count(&self) -> &WorkerCount {
         &self.count
+    }
+
+    /// ワーカごとの統計を取るハンドル（接続数・busy 率・poll 遅延、偏りの比）。
+    ///
+    /// `run` / `run_until` は `self` を消費するため、起動の前に取る。
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use fandhe_backend_core::Server;
+    /// use fandhe_backend_core::per_core::PerCoreConfig;
+    ///
+    /// # fn main() -> std::io::Result<()> {
+    /// let server = Server::new().bind_per_core("127.0.0.1:3000", PerCoreConfig::new())?;
+    /// let stats = server.stats_handle();
+    /// std::thread::spawn(move || {
+    ///     // 任意の時点で取れる。偏りの比は `connection_imbalance()` / `busy_imbalance()`。
+    ///     println!("{}", stats.snapshot());
+    /// });
+    /// server.run()
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn stats_handle(&self) -> PerCoreStatsHandle {
+        PerCoreStatsHandle::new(Arc::clone(&self.stats))
     }
 
     /// 稼働中の [`PerCoreServer::run_until`] へ listener 差し替えを指示するハンドルを返す。
@@ -238,6 +312,8 @@ impl PerCoreServer {
     /// - 前提: tokio ランタイムの外から呼ぶ。`shutdown` は呼び出しスレッドで poll され、`Send` 不要
     /// - 順序: ワーカ起動 → 起動ログ（`PerCoreWorkersResolved`）→ accept 開始
     /// - 戻り: `shutdown_grace_period` + ε 以内
+    /// - 障害: ワーカ停止で fail-fast し `Err` を返す。ハンドラの panic は接続内に閉じる
+    ///   （詳細: `docs/design/worker-set-coordination.md` 13 章）
     pub fn run_until<F>(self, shutdown: F) -> io::Result<()>
     where
         F: std::future::Future<Output = ()>,
@@ -247,6 +323,8 @@ impl PerCoreServer {
             bound,
             count,
             max_blocking_threads,
+            loop_lag_threshold,
+            stats,
         } = self;
         // 非同期コンテキスト内なら `rt`（`RuntimeGuard`）が drop 時に待たずに畳む。
         reject_inside_runtime()?;
@@ -254,6 +332,9 @@ impl PerCoreServer {
             count.workers.get(),
             bound.permit_total(),
             max_blocking_threads,
+            stats,
+            Arc::clone(&bound.server().diagnostics),
+            loop_lag_threshold,
         )?;
         crate::diagnostics::emit(
             &*bound.server().diagnostics,
@@ -393,6 +474,12 @@ impl PerCoreServer {
     /// 決定したワーカ数と根拠（非 Linux では到達不能）。
     #[must_use]
     pub fn worker_count(&self) -> &WorkerCount {
+        match self.never {}
+    }
+
+    /// 統計ハンドル（非 Linux では到達不能）。
+    #[must_use]
+    pub fn stats_handle(&self) -> PerCoreStatsHandle {
         match self.never {}
     }
 
