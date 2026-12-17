@@ -12,23 +12,40 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fandhe_backend_core::__fuzz::{ConnCase, ScriptedStream, observe_new};
-use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+use fandhe_backend_http::request::{
+    MAX_HEADER_BYTES, MAX_HEADER_COUNT, ParseOutcome, parse_request_head,
+};
 use http_body_util::BodyExt;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use libfuzzer_sys::fuzz_target;
 
+/// `heads` の結果。
+#[derive(Default)]
+struct Heads {
+    /// 小文字化したヘッド行（要求行とヘッダ行）。
+    lines: Vec<Vec<u8>>,
+    /// 各要求の要求行の `lines` 上の添字。
+    req_idx: Vec<usize>,
+    /// ヘッド部のバイト列（本文は含まない）。
+    head_bytes: Vec<u8>,
+    /// 最初の要求行を読むべき位置で空行に当たったか（D13）。2 件目以降の要求の前の空行は含めない。
+    leading_blank: bool,
+    /// 要求ごとの (ヘッダ行数, ヘッド部のバイト数)（D6）。要求行は行数に数えず、バイト数には含める。
+    sizes: Vec<(usize, usize)>,
+}
+
 /// 各要求のヘッド（要求行とヘッダ行）だけを取り出す。本文は Content-Length 分だけ読み飛ばす。
 ///
-/// 戻り値: (小文字化したヘッド行, 要求行の添字, ヘッド部のバイト列)。
 /// Transfer-Encoding があれば本文の境界が分からないので、そのヘッドで打ち切る。
-fn heads(input: &[u8]) -> (Vec<Vec<u8>>, Vec<usize>, Vec<u8>) {
-    let (mut lines, mut req_idx, mut head_bytes) = (Vec::new(), Vec::new(), Vec::new());
+fn heads(input: &[u8]) -> Heads {
+    let mut h = Heads::default();
     let mut pos = 0;
     while pos < input.len() {
         let mut cl: Option<usize> = None;
         let mut te = false;
-        let start = lines.len();
+        let start = h.lines.len();
+        let bytes_start = h.head_bytes.len();
         let mut closed = false;
         while pos < input.len() {
             let end = input[pos..]
@@ -37,22 +54,32 @@ fn heads(input: &[u8]) -> (Vec<Vec<u8>>, Vec<usize>, Vec<u8>) {
                 .map_or(input.len(), |i| pos + i);
             let raw = &input[pos..end];
             let line = raw.strip_suffix(b"\r").unwrap_or(raw);
-            head_bytes.extend_from_slice(&input[pos..(end + 1).min(input.len())]);
+            h.head_bytes
+                .extend_from_slice(&input[pos..(end + 1).min(input.len())]);
             pos = (end + 1).min(input.len());
             if line.is_empty() {
+                if h.lines.len() == start && h.req_idx.is_empty() {
+                    h.leading_blank = true;
+                }
                 closed = true;
                 break;
             }
-            lines.push(line.to_ascii_lowercase());
+            h.lines.push(line.to_ascii_lowercase());
         }
-        if lines.len() > start {
-            req_idx.push(start);
-            for l in &lines[start + 1..] {
+        if h.lines.len() > start {
+            h.req_idx.push(start);
+            h.sizes
+                .push((h.lines.len() - start - 1, h.head_bytes.len() - bytes_start));
+            for l in &h.lines[start + 1..] {
                 if let Some(v) = l.strip_prefix(b"content-length:") {
                     cl = std::str::from_utf8(v)
                         .ok()
                         .and_then(|v| v.trim().parse().ok());
-                } else if l.starts_with(b"transfer-encoding") {
+                } else if l.strip_prefix(b"transfer-encoding").is_some_and(|rest| {
+                    // ヘッダ名が完全一致のときだけ（`Transfer-Encodingx:` は別名のヘッダ）。
+                    rest.first()
+                        .is_some_and(|&b| b == b':' || b == b' ' || b == b'\t')
+                }) {
                     te = true;
                 }
             }
@@ -62,16 +89,20 @@ fn heads(input: &[u8]) -> (Vec<Vec<u8>>, Vec<usize>, Vec<u8>) {
         }
         pos = pos.saturating_add(cl.unwrap_or(0));
     }
-    (lines, req_idx, head_bytes)
+    h
 }
 
 /// 入力に含まれる許可リストの行 ID を返す（空なら許可しない）。
 ///
 /// 特徴は各要求のヘッド（要求行・ヘッダ行）だけから取り、本文の内容では許可しない。
 fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
-    let lower: Vec<u8> = input.iter().map(u8::to_ascii_lowercase).collect();
-    let (lines, req_idx, head_bytes) = heads(input);
-    let has = |needle: &[u8]| lower.windows(needle.len()).any(|w| w == needle);
+    let Heads {
+        lines,
+        req_idx,
+        head_bytes,
+        leading_blank,
+        sizes,
+    } = heads(input);
     let is_req = |i: usize| req_idx.contains(&i);
     // 行頭がヘッダ名（直後は空白か `:`）の行（要求行は除く）。
     let header_named = |name: &[u8]| -> Vec<usize> {
@@ -127,7 +158,12 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .is_some_and(|n| n > 1024 * 1024)
     });
-    if input.iter().filter(|&&b| b == b'\n').count() >= 32 || input.len() > 4096 || cl_over_limit {
+    // 閾値は実装の上限に合わせる。ヘッダ行数は MAX_HEADER_COUNT 超（101 本目で TooManyHeaders）、
+    // ヘッド部は MAX_HEADER_BYTES 以上（終端前に 16 KiB 到達、または終端込みで超過）。
+    let over_head_limit = sizes
+        .iter()
+        .any(|&(n, bytes)| n > MAX_HEADER_COUNT || bytes >= MAX_HEADER_BYTES);
+    if over_head_limit || cl_over_limit {
         ids.push("D6");
     }
     // D7: 文字集合（非 ASCII・制御文字・RFC 3986 外の記号。fandhe の target は緩い）と origin-form 以外の target
@@ -164,13 +200,15 @@ fn allowed_difference(input: &[u8]) -> Vec<&'static str> {
     if cl >= 2 {
         ids.push("D10");
     }
-    // D13: 要求行の前の空行（RFC 9112 2.2: 受信側は無視してよい。fandhe は 400）
-    if input.starts_with(b"\r\n") || has(b"\r\n\r\n\r\n") {
+    // D13: 最初の要求行の前の空行（RFC 9112 2.2: 受信側は無視してよい。fandhe は 400）。
+    // 要求の間の空行は D16 が結果で判定する。
+    if leading_blank {
         ids.push("D13");
     }
     ids
 }
 
+/// 入力全体（本文を含む）に Content-Length の文字列があるか。D14 の補助条件で、ヘッド位置からは取らない。
 fn lower_has_cl(input: &[u8]) -> bool {
     let needle = b"content-length";
     input
