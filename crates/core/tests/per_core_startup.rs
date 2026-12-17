@@ -108,6 +108,19 @@ fn bind_per_core_inside_runtime_returns_err_without_panic() {
 }
 
 #[test]
+fn run_until_inside_runtime_returns_err_without_panic() {
+    let server = Server::new()
+        .bind_per_core("127.0.0.1:0", PerCoreConfig::new())
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = rt.block_on(async move { server.run_until(async {}) });
+    assert!(result.is_err());
+}
+
+#[test]
 fn override_above_max_is_invalid_input() {
     let cfg = PerCoreConfig::new().workers(NonZeroUsize::new(1025).unwrap());
     let err = Server::new()

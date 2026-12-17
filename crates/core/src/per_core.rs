@@ -201,13 +201,17 @@ impl PerCoreServer {
     where
         F: std::future::Future<Output = ()>,
     {
-        reject_inside_runtime()?;
         let Self {
             rt,
             bound,
             count,
             max_blocking_threads,
         } = self;
+        if let Err(e) = reject_inside_runtime() {
+            // 非同期コンテキスト内の Runtime drop は panic するため、待たずに畳む。
+            rt.shutdown_background();
+            return Err(e);
+        }
         let workers = crate::workers::multi::MultiWorker::start(
             count.workers.get(),
             bound.permit_total(),
