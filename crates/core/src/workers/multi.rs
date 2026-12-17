@@ -2,8 +2,8 @@
 //!
 //! accept は acceptor（呼び出し側のランタイム）の 1 か所で行い、接続を専用 OS スレッド上の
 //! `LocalRuntime` へ有界チャネルで配る。`max_connections` の共有セマフォは変えない（全体の
-//! 上限のまま）。ワーカ停止時の fail-fast・panic の隔離は #1127、全ワーカへの伝播の統合試験と
-//! rebind は #1126 で扱う。
+//! 上限のまま）。ワーカ停止時の fail-fast・panic の隔離は #1127 で扱う。
+//! shutdown・世代キャンセル・`SessionDrain` は協調層が全ワーカへ届ける（#1126）。
 //!
 //! least-conn の `active` は接続の寿命で数える。WebSocket へ委譲された後も、`ActiveGuard` を
 //! `UpgradeCancel` の keepalive 経由でセッションタスクへ引き継ぎ、セッション終了まで計上する。
@@ -216,6 +216,8 @@ async fn request_all(senders: Vec<mpsc::Sender<Cmd>>, make: impl Fn(oneshot::Sen
 }
 
 impl WorkerSet for MultiWorker {
+    const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool = true;
+
     type Generation = MultiGeneration;
 
     fn spawn(
@@ -293,14 +295,12 @@ impl WorkerSet for MultiWorker {
 
     async fn drain_generation(generation: &mut Self::Generation) {
         let id = generation.id;
-        // join_all と同じく、応答待ちを期限で打ち切る。
-        let _ = tokio::time::timeout(
-            WORKER_STOP_WAIT,
-            request_all(generation.senders.clone(), |ack| Cmd::Drain {
-                generation: id,
-                ack,
-            }),
-        )
+        // 期限は呼び出し側の `within_grace`（世代ごとに 1 点）だけで評価する。ここで打ち切ると
+        // 未完了でも「完了」と見なされ、超過時の強制クローズと通知が走らない。
+        request_all(generation.senders.clone(), |ack| Cmd::Drain {
+            generation: id,
+            ack,
+        })
         .await;
     }
 
@@ -569,6 +569,27 @@ mod tests {
             )
             .await;
             assert!(started.elapsed() < Duration::from_secs(2));
+        });
+    }
+
+    /// 未完了のタスクがある世代の drain は、応答待ちの固定打ち切りで「完了」を返さない。
+    /// 期限は呼び出し側の `within_grace` だけが評価する。
+    #[test]
+    fn drain_generation_is_not_cut_short_by_worker_stop_wait() {
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // 受信側を持つだけで読まないワーカ。ack は返らない。
+            let (tx, _rx) = mpsc::channel::<Cmd>(8);
+            let mut gen_ = MultiGeneration {
+                id: 0,
+                senders: vec![tx],
+            };
+            let grace = WORKER_STOP_WAIT * 3;
+            let started = std::time::Instant::now();
+            let out =
+                super::super::within_grace(grace, MultiWorker::drain_generation(&mut gen_)).await;
+            assert!(out.is_none());
+            assert!(started.elapsed() >= grace);
         });
     }
 

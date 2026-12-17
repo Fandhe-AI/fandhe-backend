@@ -389,3 +389,8 @@ cargo fmt --check
      4.3 節と同種の運用上のギャップであり、拡張点設計の閉包漏れではないため
      本書の理由記載で対応し、`extension-closure-check.sh` 自体の改修は別 Issue
      （`.claude/rules/out-of-scope-tracking.md`）で扱う
+
+## 10. per-core（`unstable-per-core`）の rebind（#1126）
+
+`PerCoreRebindHandle::rebind`（同期）は、acceptor のランタイムの reactor に登録した listener を bind してから差し替えコマンドを送る。既定経路の契約（fail-closed・世代別 drain・並行呼び出しは最後の 1 つが有効）は変わらない。
+ワーカは listener を持たないため、差し替えは acceptor の 1 か所で完結し、旧世代は全ワーカぶんまとめて切り離される（all-or-nothing）。詳細は `docs/design/worker-set-coordination.md` 12 章。
