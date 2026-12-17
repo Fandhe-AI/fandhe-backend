@@ -5,8 +5,8 @@
 //! 上限のまま）。ワーカ停止時の fail-fast・panic の隔離は #1127、全ワーカへの伝播の統合試験と
 //! rebind は #1126 で扱う。
 //!
-//! 既知の限界: least-conn の `active` は HTTP 接続タスクの寿命で数える。WebSocket 等へ委譲された後は
-//! 計上されないため、長寿命セッションの偏りは配分に反映されない（配分は best effort）。
+//! least-conn の `active` は接続の寿命で数える。WebSocket へ委譲された後も、`ActiveGuard` を
+//! `UpgradeCancel` の keepalive 経由でセッションタスクへ引き継ぎ、セッション終了まで計上する。
 
 use std::collections::HashMap;
 use std::io;

@@ -176,7 +176,17 @@ shutdown > rebind > accept（`race_shutdown_or_accept`）を協調層でも保�
 - 世代操作・drain・強制クローズ・停止は同じチャネルに FIFO で流す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層の `within_grace` だけで評価する。
 - `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
 - `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。
+- least-conn の `active` は `ActiveGuard` で数える。WebSocket へ委譲された後も、`UpgradeCancel` の keepalive 経由でガードをセッションタスクへ引き継ぎ、セッション終了まで計上する（`unstable-per-core` かつ Linux のときだけ keepalive の領域と処理を持ち、既存経路に増分を残さない）。
 - #1126: 全ワーカへの伝播の統合試験、`SessionDrain` をランタイム停止の前に待つ順序、rebind。#1127: ワーカ停止の fail-fast・panic の隔離。
+
+### 11.2.1 閉包検査の E ファイル（`docs/design/dependency-graph-contract.md` 4 節の記載）
+
+1. **対象コミット/PR**: PR #1267（#1125）
+2. **E ファイルパス**:
+   - `crates/core/src/per_core.rs`
+   - `crates/core/src/per_core/worker_count.rs`
+3. **閉じない理由**: いずれも `crates/core` 内の新規モジュール（N ワーカ起動の入口と N の決定）で、既存の拡張点 4 種（`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）のどれの実装でもなく、A〜D に収まらないため E に分類される。`workers.rs`・`workers/multi.rs`・`diagnostics.rs` と同じ扱い。
+4. **正当性根拠**: 拡張点の契約と依存方向（plugin → core の一方向）は変えない。`unstable-per-core` feature 配下に閉じ、無効時はコード・依存を含めない。
 
 ### 11.3 N の決定と起動ログ
 

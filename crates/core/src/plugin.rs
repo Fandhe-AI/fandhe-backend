@@ -82,6 +82,7 @@ impl GenerationCancel {
         {
             UpgradeCancel {
                 rx: Some(self.tx.subscribe()),
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
                 keepalive: None,
             }
         }
@@ -106,7 +107,11 @@ pub(crate) struct UpgradeCancel {
     rx: Option<tokio::sync::watch::Receiver<bool>>,
     /// 接続の寿命に紐づく保持物（per-core の active 接続数ガード等）。Upgrade 委譲時は
     /// セッションタスクへ move され、セッション終了まで解放されない。
-    #[cfg(feature = "websocket")]
+    #[cfg(all(
+        feature = "websocket",
+        feature = "unstable-per-core",
+        target_os = "linux"
+    ))]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -118,6 +123,7 @@ impl UpgradeCancel {
         {
             Self {
                 rx: None,
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
                 keepalive: None,
             }
         }
@@ -140,7 +146,11 @@ impl UpgradeCancel {
     }
 
     /// 保持物を取り出す（[`try_handle_upgrade`] がセッションタスクへ move するため）。
-    #[cfg(feature = "websocket")]
+    #[cfg(all(
+        feature = "websocket",
+        feature = "unstable-per-core",
+        target_os = "linux"
+    ))]
     pub(crate) fn take_keepalive(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
         self.keepalive.take()
     }
@@ -479,11 +489,16 @@ where
             // permit の所有権をセッションタスクへ move する（関数 doc「`permit` の契約」）。
             // 呼び出し元には `None` が残り、通常の permit drop 経路は何も解放しない。
             let permit = permit.take();
-            let mut cancel = cancel;
-            let keepalive = cancel.take_keepalive();
+            #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+            let (cancel, keepalive) = {
+                let mut cancel = cancel;
+                let keepalive = cancel.take_keepalive();
+                (cancel, keepalive)
+            };
             let cancel_fut = cancel.into_future();
             tokio::spawn(async move {
                 // 接続寿命の保持物（per-core の active 接続数ガード等）もセッション終了まで保持する。
+                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
                 let _keepalive = keepalive;
                 // セッション終了（この future の完了）まで permit を保持し、`max_connections`
                 // のカウントから漏れないようにする。
