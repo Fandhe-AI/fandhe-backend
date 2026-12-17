@@ -15,7 +15,7 @@ use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::HandlerFuture;
 use tokio::sync::oneshot;
 
-/// `/panic` は panic、`/block` は 400ms ワーカを塞ぐ、`/busy` は 300ms 計算する。
+/// `/panic` は panic、`/block` は 800ms ワーカを塞ぐ、`/busy` は 300ms 計算する。
 /// 他は実行スレッド名を本文に返す。`/block` の実行スレッド名は `blocked` へ記録する。
 struct TestHandler {
     blocked: Arc<Mutex<Vec<String>>>,
