@@ -40,6 +40,9 @@ die() {
     exit "$code"
 }
 cleanup() {
+    # バックグラウンドの oha 等も止める（途中終了時の残留防止）。
+    local j
+    for j in $(jobs -p); do kill "${j}" 2>/dev/null || true; done
     stop_server
     if [ -n "${WORK}" ] && [ -d "${WORK}" ]; then
         rm -f "${WORK:?}"/* 2>/dev/null || true
@@ -73,7 +76,7 @@ launch() {
     FANDHE_MODE="${mode}" BIND_ADDR="${TARGET_HOST}:${PORT}" PER_CORE_STATS_INTERVAL_MS=500 \
         "$@" "${TARGET_BIN}" >"${WORK}/out.${mode}" 2>>"${WORK}/err.${mode}" &
     SERVER_PID="$!"
-    wait_for_health 10000 >/dev/null
+    wait_for_health 10000 >/dev/null || die 2 "BLOCKED: サーバが起動しない（${mode}。ポート使用中・systemd-run の user バス無し等）"
 }
 
 oha_json() { # 引数: 秒 接続数 パス
@@ -181,7 +184,9 @@ cmd_block() {
         '{ac:"AC-L3-4",sub:"block",slow:$s,total:$t,workers:$n,lag_lines:$l}')"
 }
 
-# 負荷中に旧サーバへ SIGTERM を送り、「oha のエラー数 RST 数」を 1 行で返す。引数: モード rolling(0/1)
+# 負荷中に旧サーバへ SIGTERM を送り、「oha のエラー数 RST 数」を SHUTDOWN_RESULT へ入れる。
+# 親シェルで実行する（サブシェルだと途中終了時に EXIT trap が子を止められない）。引数: モード rolling(0/1)
+SHUTDOWN_RESULT=""
 shutdown_run() {
     local mode="$1" rolling="$2" rst0 rst1 errs load old
     launch "${mode}"
@@ -192,8 +197,13 @@ shutdown_run() {
     old="${SERVER_PID}"
     kill -TERM "${old}"
     if [ "${rolling}" = "1" ]; then
-        FANDHE_MODE="${mode}" BIND_ADDR="${TARGET_HOST}:${PORT}" "${TARGET_BIN}" >>"${WORK}/out.${mode}" 2>>"${WORK}/err.${mode}" &
-        SERVER_PID="$!"
+        # 旧プロセスが listener を閉じるまで bind に失敗しうるので、立ち上がるまで再試行する（最大約 10 秒）。
+        for _ in $(seq 1 100); do
+            FANDHE_MODE="${mode}" BIND_ADDR="${TARGET_HOST}:${PORT}" "${TARGET_BIN}" >>"${WORK}/out.${mode}" 2>>"${WORK}/err.${mode}" &
+            SERVER_PID="$!"
+            sleep 0.1
+            kill -0 "${SERVER_PID}" 2>/dev/null && break
+        done
     fi
     wait "${old}" 2>/dev/null || true
     if [ "${rolling}" = "1" ]; then
@@ -206,15 +216,17 @@ shutdown_run() {
     rst1="$(nstat -az TcpOutRsts 2>/dev/null | awk '/TcpOutRsts/{print $2}')"
     stop_server
     errs="$(jq -r '[.errorDistribution // {} | .[]] | add // 0' "${WORK}/load.${mode}.json")"
-    printf '%s %s\n' "${errs}" "$((${rst1:-0} - ${rst0:-0}))"
+    SHUTDOWN_RESULT="${errs} $((${rst1:-0} - ${rst0:-0}))"
 }
 
 cmd_shutdown() { # 引数: rolling(0/1)
     require_dedicated nstat
     mkwork
     local d p verdict=PASS
-    d="$(shutdown_run default "$1")"
-    p="$(shutdown_run per-core "$1")"
+    shutdown_run default "$1"
+    d="${SHUTDOWN_RESULT}"
+    shutdown_run per-core "$1"
+    p="${SHUTDOWN_RESULT}"
     # per-core ≤ default を、エラー数と RST 数の両方で見る。
     awk -v d="${d}" -v p="${p}" 'BEGIN{split(d,a," ");split(p,b," ");exit !(b[1]<=a[1] && b[2]<=a[2])}' || verdict=FAIL
     finish "${verdict}" "$(jq -nc --arg d "${d}" --arg p "${p}" --argjson r "$1" \
@@ -227,7 +239,7 @@ cmd_rollback() {
     launch per-core
     stop_server
     launch default
-    curl -fsS "${TARGET_URL}/health" >/dev/null
+    curl -fsS "${TARGET_URL}/health" >/dev/null || die 2 "BLOCKED: default 再起動後の /health が応答しない"
     finish PASS "$(jq -nc '{ac:"AC-L3-7",sub:"rollback",restarted_as:"default",health:"ok"}')"
 }
 
