@@ -200,6 +200,39 @@ impl UpgradeCancel {
 pub(crate) struct SessionDrain {
     #[cfg(feature = "webrtc")]
     config: Option<fandhe_backend_plugin_webrtc::WebRtcConfig>,
+    /// 試験用: 発火のたびに完了待ちの future を作る（協調層の順序試験で完了を遅らせる）。
+    #[cfg(test)]
+    test_wait: Option<TestWaitFactory>,
+}
+
+#[cfg(test)]
+type TestWaitFactory = std::sync::Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync,
+>;
+
+/// [`SessionDrain::fire_tracked`] が返す、drain 完了の待ちハンドル。
+///
+/// 待たずに drop すると drain タスクは切り離されて走り続ける（[`SessionDrain::fire`] と同じ）。
+/// `webrtc` 無効時・未登録時は何も持たず、[`SessionDrainDone::wait`] は即座に戻る。
+pub(crate) struct SessionDrainDone {
+    #[cfg(feature = "webrtc")]
+    handle: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(test)]
+    test_wait: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>,
+}
+
+impl SessionDrainDone {
+    /// drain タスクの完了まで待つ。呼び出し側が共通の grace 期限で有界化する。
+    pub(crate) async fn wait(self) {
+        #[cfg(feature = "webrtc")]
+        if let Some(handle) = self.handle {
+            let _ = handle.await;
+        }
+        #[cfg(test)]
+        if let Some(fut) = self.test_wait {
+            fut.await;
+        }
+    }
 }
 
 /// 1 接続あたりの `PeerConnection::close()` 待ちの上限。超えても `close()` 自体は中断せず、
@@ -222,13 +255,25 @@ impl SessionDrain {
         {
             Self {
                 config: server.webrtc_config().cloned(),
+                #[cfg(test)]
+                test_wait: None,
             }
         }
         #[cfg(not(feature = "webrtc"))]
         {
             let _ = server;
-            Self {}
+            Self {
+                #[cfg(test)]
+                test_wait: None,
+            }
         }
+    }
+
+    /// 試験用: 発火のたびに `make()` の future を完了待ちとして返すようにする。
+    #[cfg(test)]
+    pub(crate) fn with_test_wait(mut self, make: TestWaitFactory) -> Self {
+        self.test_wait = Some(make);
+        self
     }
 
     /// drain を発火する。`is_final` が `true` なら最終 graceful shutdown 相当
@@ -241,29 +286,38 @@ impl SessionDrain {
     /// `tokio::spawn` した detached タスクへ切り離す（`PeerConnection::close()` は有界だが非ゼロ時間の
     /// 非同期 I/O を伴うため）。`Server::webrtc` 未登録（`config` が `None`）なら何もしない。
     pub(crate) fn fire(&self, is_final: bool) {
+        let _ = self.fire_tracked(is_final);
+    }
+
+    /// [`SessionDrain::fire`] と同じ発火で、完了を待てるハンドルを返す。
+    ///
+    /// 協調層が N ワーカのランタイム停止より先に drain を終えるために使う（有界化は呼び出し側）。
+    pub(crate) fn fire_tracked(&self, is_final: bool) -> SessionDrainDone {
         #[cfg(feature = "webrtc")]
-        {
-            if let Some(config) = self.config.clone() {
-                tokio::spawn(async move {
-                    if is_final {
-                        fandhe_backend_plugin_webrtc::drain_for_shutdown(
-                            &config,
-                            SESSION_DRAIN_CLOSE_TIMEOUT,
-                        )
-                        .await;
-                    } else {
-                        fandhe_backend_plugin_webrtc::close_active_peers(
-                            &config,
-                            SESSION_DRAIN_CLOSE_TIMEOUT,
-                        )
-                        .await;
-                    }
-                });
-            }
-        }
+        let handle = self.config.clone().map(|config| {
+            tokio::spawn(async move {
+                if is_final {
+                    fandhe_backend_plugin_webrtc::drain_for_shutdown(
+                        &config,
+                        SESSION_DRAIN_CLOSE_TIMEOUT,
+                    )
+                    .await;
+                } else {
+                    fandhe_backend_plugin_webrtc::close_active_peers(
+                        &config,
+                        SESSION_DRAIN_CLOSE_TIMEOUT,
+                    )
+                    .await;
+                }
+            })
+        });
         #[cfg(not(feature = "webrtc"))]
-        {
-            let _ = is_final;
+        let _ = is_final;
+        SessionDrainDone {
+            #[cfg(feature = "webrtc")]
+            handle,
+            #[cfg(test)]
+            test_wait: self.test_wait.as_ref().map(|make| make()),
         }
     }
 }
