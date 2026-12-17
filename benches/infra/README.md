@@ -132,6 +132,7 @@ bash benches/regress-dedicated.sh run --dry-run --base-sha <40 桁 SHA>         
 bash benches/regress-dedicated.sh run --base-sha <基準 SHA> --phase-base           # 初回: 基準を作る（PASS のときだけ Phase 基準になる）
 bash benches/regress-dedicated.sh run [--alarm]                                    # 以後: 履歴の基準・直前の PASS と比べる。--alarm で警報を実際に起票
 bash benches/regress-dedicated.sh history                                          # 基準・直前・連続 BLOCKED 数
+bash benches/regress-dedicated.sh changepoint [--alarm]                            # 履歴だけから変化点を検知（GCP に触れない。run の後段でも走る）。点が足りなければ BLOCKED
 ```
 
 - 履歴は `benches/reports/data/regress-dedicated/`（コミットは手動）、未加工の回収物は `~/.local/share/fandhe-regress-dedicated/`（リポジトリ外のみ）。

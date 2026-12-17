@@ -104,5 +104,44 @@ t "不正な層" 2 "" "" -- --layer 2 --verdict FAIL --indicator "${IND}" --verd
 t "不正な判定" 2 "" "" -- --layer 3 --verdict PASS --indicator "${IND}" --verdict-file "${TMP}/pass.json"
 t "不明な引数" 2 "" "" -- --assignee me
 
+# 変化点（履歴から）。FAIL（変化点あり）の changepoint.json だけを、検証した値から本文にする
+E1=20261216-175902-1b70ae50cb19
+E2=20261217-101010-0123456789ab
+mkc() { # <file> [<追加の jq>]
+  jq -n --arg c "${SHA_C}" --arg e1 "${E1}" --arg e2 "${E2}" '
+    {schema: "fandhe-bench-changepoint", version: 1, layer: 3, verdict: "FAIL", exit_code: 1, reason: "none",
+     phase_base_entry: $e1, base_sha: $c, cell: "1:256",
+     points: [{entry: $e2, cur: $c, x: {server_cpu_us_per_req: 0.031, rps: 0.029}, sigma: {server_cpu_us_per_req: 0.004, rps: 0.004}}],
+     detections: [{metric: "server_cpu_us_per_req", rule: "C", at_entry: $e2, stat: 4.5, threshold: 4}],
+     improvements: [], excluded: [], params: {}}' | jq "${2:-.}" >"$1"
+}
+mkc "${TMP}/cp.json"
+CP=(--layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp.json")
+t "CHANGEPOINT は既定で dry-run" 0 "issue list" "issue create" -- "${CP[@]}"
+t "CHANGEPOINT を [層3/CHANGEPOINT] で起票（ラベル付き）" 0 "issue create --title [層3/CHANGEPOINT] ${IND} --label bench-regression" "" -- "${CP[@]}" --apply
+if check_body "| server_cpu_us_per_req | C | \`${E2}\` | 4.5 | 4 |" && check_body "自動では止めません"; then ok "本文は検証済みの値と固定の文面"; else ng "変化点の本文"; fi
+t "メンション・assignee は付けない" 0 "" "--assignee" -- "${CP[@]}" --apply
+echo "[{\"number\":21,\"title\":\"[層3/CHANGEPOINT] ${IND}\"}]" >"${TMP}/list.json"
+t "同名の open があればコメント追記" 0 "issue comment 21" "issue create" -- "${CP[@]}" --apply
+echo "[{\"number\":22,\"title\":\"[層3/FAIL] ${IND}\"}]" >"${TMP}/list.json"
+t "FAIL の警報は隠さず新規起票" 0 "issue create" "issue comment" -- "${CP[@]}" --apply
+echo '[]' >"${TMP}/list.json"
+mkc "${TMP}/cp-pass.json" '.verdict = "PASS" | .exit_code = 0 | .detections = []'
+t "FAIL でない changepoint.json を拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-pass.json" --apply
+mkc "${TMP}/cp-schema.json" '.schema = "fandhe-bench-verdict"'
+t "スキーマ違いを拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-schema.json" --apply
+mkc "${TMP}/cp-sha.json" '.base_sha = "runner42.example.com"'
+t "SHA が 40 桁 16 進でなければ拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-sha.json" --apply
+mkc "${TMP}/cp-ent.json" '.points[0].entry = "runner42.example.com"'
+t "entry 名が形式外なら拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-ent.json" --apply
+mkc "${TMP}/cp-rule.json" '.detections[0].rule = "runner42"'
+t "規則名が列挙外なら拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-rule.json" --apply
+mkc "${TMP}/cp-num.json" '.detections[0].stat = "10.1.2.3"'
+t "数値が文字列なら拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp-num.json" --apply
+t "層 4 の CHANGEPOINT を拒否" 2 "" "issue" -- --layer 4 --verdict CHANGEPOINT --indicator "sweep M1-M5" --changepoint-file "${TMP}/cp.json" --apply
+t "CHANGEPOINT に --changepoint-file が無ければ拒否" 2 "" "issue" -- --layer 3 --verdict CHANGEPOINT --indicator "${IND}" --reason unavailable
+t "他の出どころとの併用を拒否" 2 "" "issue" -- "${CP[@]}" --verdict-file "${TMP}/fail.json" --apply
+t "FAIL に --changepoint-file は使えない" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator "${IND}" --changepoint-file "${TMP}/cp.json" --apply
+
 echo "結果: PASS=${PASS} FAIL=${FAIL}"
 [[ "${FAIL}" -eq 0 ]]
