@@ -102,6 +102,13 @@ impl BenchHandler {
     }
 
     fn health() -> Response {
+        // 検知力評価（#1130）用の注入: リクエストごとに CPU を INJECT_SPIN_NS だけ余計に使う。
+        // 評価専用ブランチにだけ存在し、main へは入れない。
+        const INJECT_SPIN_NS: u128 = 200;
+        let t = std::time::Instant::now();
+        while t.elapsed().as_nanos() < INJECT_SPIN_NS {
+            std::hint::spin_loop();
+        }
         Response::new(200, b"OK".to_vec())
     }
 
