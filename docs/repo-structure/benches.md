@@ -123,6 +123,7 @@
 │   │                                    # probe-epoll を固定応答サーバとして oha の接続数掃引と到着率の段階を
 │   │                                    # 測り、結果 JSON スキーマ v1 と Markdown を作る。手動専用・CI 非配線。
 │   │                                    # セルフテストは `scripts/tests/run-bench-loadgen-ceiling-tests.sh`
+│   ├── per-core-acceptance.sh          # `unstable-per-core` の受入計測（専有機。前提が欠ければ BLOCKED。手動専用、#1128）
 │   ├── regress-dedicated.sh            # 層 3（専有機 2 台の退行判定）を手元から手動で実行し、判定を履歴
 │   │                                    # （`reports/data/regress-dedicated/`）に残す。検知力の評価の再判定データは `reports/data/issue1130-eval/`（イシュー #1130）。BLOCKED は計測せず記録。`changepoint` サブコマンドと run の後段で履歴から変化点を検知（#1145）
 │   ├── lib/changepoint.py              # 層 3 の履歴から変化点を検知（規則 S/C・BLOCKED・出力の検証・検知力の評価、#1145）
