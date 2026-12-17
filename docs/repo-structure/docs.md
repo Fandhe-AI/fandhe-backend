@@ -77,7 +77,8 @@
 │   │   └── response-date-header.md  # 応答への `Date` ヘッダ付与（RFC 9110 6.6.1、PR #1162）
 │   │   │                        # の設計判断と拡張点閉包の理由記載
 │   ├── guide/              # 利用者向けガイド（Getting Started・feature 構成別サンプル・
-│   │                        # チュートリアル、TASK-11.5 / #95）。
+│   │                        # チュートリアル、TASK-11.5 / #95。`per-core-capacity.md` は
+│   │                        # `unstable-per-core` の容量計画と切り戻し、#1129）。
 │   ├── dep-impact/         # 依存インパクト（依存数・バイナリサイズ・unsafe 件数）記録台帳（TASK-15.2）
 │   ├── repo-structure/     # CLAUDE.md の Repository Structure から移したツリーの詳細（領域別）
 │   ├── rules/              # .claude/rules から原文のまま移した節（背景・早見表・記録書式・チェックリスト）

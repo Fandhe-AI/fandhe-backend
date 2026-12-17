@@ -24,6 +24,7 @@
 | [`jwks-refresh.md`](./jwks-refresh.md) | `fandhe-backend-plugin-jwt` の `jwks-refresh` feature。JWKS 取得関数の実装例（SSRF・サイズ上限・時間切れの契約）と取り直しタスクの配線 |
 | [`dpop.md`](./dpop.md) | `fandhe-backend-plugin-jwt` の `dpop` feature。DPoP 結合トークンの検証の設定・配線例、`jti` を共有しない既知の限界 |
 | [`build-optimization.md`](./build-optimization.md) | 推奨ビルド設定（LTO fat・`codegen-units = 1`）、PGO の手順、BOLT・アロケータの効果と代償（測定値は出典付き） |
+| [`per-core-capacity.md`](./per-core-capacity.md) | 実験 feature `unstable-per-core` の容量計画（飽和値・スケール指標・余裕）と既定構成への切り戻しの条件・手順 |
 | [`ws-gate-extensions.md`](./ws-gate-extensions.md) | ゲートの検証結果を WebSocket のフック・`on_open`・`on_message_with_ctx`・`on_close` から読む方法と、セッション中は `exp` を再検証しない既知の限界 |
 
 ## サンプルコードの原則（二重管理をしない）

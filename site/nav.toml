@@ -86,6 +86,11 @@ title = "推奨ビルド設定と PGO"
 source = "docs/guide/build-optimization.md"
 path = "/guides/build-optimization/"
 
+[[section.page]]
+title = "per-core の容量計画と切り戻し"
+source = "docs/guide/per-core-capacity.md"
+path = "/guides/per-core-capacity/"
+
 [[section]]
 title = "Examples"
 index_path = "/examples/"

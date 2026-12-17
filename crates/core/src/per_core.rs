@@ -4,6 +4,18 @@
 //! 使わない）。`max_connections` は全ワーカで共有する 1 つの上限のまま。
 //! 設計は `docs/design/worker-set-coordination.md`（N ワーカの起動の節）。
 //!
+//! # 位置づけ
+//!
+//! - **実験**: API と挙動は semver の対象外で、予告なく変わる
+//! - **既定は無効**: `fandhe-backend-core` の `features = ["unstable-per-core"]` で有効にする。
+//!   default にも他の feature にも含めない
+//! - **Linux 先行**: 非 Linux でもモジュールと型はコンパイルできるが、`bind_per_core` が
+//!   `ErrorKind::Unsupported` を返して起動しない
+//! - **専用 UID**: 本実装は listener が 1 本で `SO_REUSEPORT` を使わないため、相乗りの前提は
+//!   要らない。`SO_REUSEPORT` を使う方式へ変える場合は、同一 UID の別プロセスによる相乗りを
+//!   防ぐため専用 UID で動かすことを前提にする
+//! - 容量計画と既定構成への切り戻しの手順は `docs/guide/per-core-capacity.md`
+//!
 //! # 契約
 //!
 //! - 非 Linux では [`Server::bind_per_core`] が `ErrorKind::Unsupported` で失敗する
@@ -55,6 +67,29 @@ pub const MAX_LOOP_LAG_THRESHOLD: Duration = Duration::from_secs(60);
 /// // ワーカ数を 2 に固定する（未指定なら利用可能な CPU 数で自動決定）。
 /// let config = PerCoreConfig::new().workers(NonZeroUsize::new(2).unwrap());
 /// # let _ = config;
+/// ```
+///
+/// 切り戻しの前提: 同じ `Server` 構成のまま、起動時の設定で入口だけを切り替える。
+/// 設定を既定へ変えて再起動すれば、再ビルドなしで既定の multi-thread ランタイムへ戻る。
+///
+/// ```no_run
+/// use fandhe_backend_core::Server;
+/// use fandhe_backend_core::per_core::PerCoreConfig;
+///
+/// fn build() -> Server {
+///     Server::new()
+/// }
+///
+/// fn main() -> std::io::Result<()> {
+///     // 外部公開する場合は呼び出し側の責任でアドレスを明示する。ここではループバック限定。
+///     let addr = "127.0.0.1:3000";
+///     if std::env::var("APP_MODE").as_deref() == Ok("default") {
+///         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+///         rt.block_on(async { build().bind(addr).await?.run().await })
+///     } else {
+///         build().bind_per_core(addr, PerCoreConfig::new())?.run()
+///     }
+/// }
 /// ```
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]

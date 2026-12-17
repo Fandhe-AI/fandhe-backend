@@ -36,6 +36,9 @@ Guides セクションは fandhe-backend を**使う**ための利用者向け�
 - [推奨ビルド設定と PGO](../docs/guide/build-optimization.md) —
   release profile の推奨設定、PGO の手順、BOLT・アロケータの効果と代償（効果の小さい項目はそう書く）
 
+- [per-core の容量計画と切り戻し](../docs/guide/per-core-capacity.md) —
+  実験 feature `unstable-per-core` の飽和値の参考値・スケール指標・既定構成への切り戻し手順
+
 GitHub 上の実体は
 [`docs/guide/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/docs/guide)
 を参照してください。
