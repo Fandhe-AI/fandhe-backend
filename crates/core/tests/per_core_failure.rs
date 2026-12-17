@@ -130,8 +130,7 @@ fn roundtrip(s: &mut TcpStream, path: &str) -> String {
         .unwrap();
     let mut body = vec![0u8; len];
     s.read_exact(&mut body).unwrap();
-    let body = String::from_utf8(body).unwrap();
-    body
+    String::from_utf8(body).unwrap()
 }
 
 fn worker_id(thread_name: &str) -> usize {
