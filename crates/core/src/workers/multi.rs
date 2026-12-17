@@ -277,7 +277,12 @@ impl WorkerSet for MultiWorker {
     }
 
     async fn force_close(&mut self) {
-        request_all(self.senders(), |ack| Cmd::ForceClose { ack }).await;
+        // grace 超過後の強制停止。応答しないワーカがいても有界時間で戻す（送信と応答待ちで共通の期限）。
+        let _ = tokio::time::timeout(
+            WORKER_STOP_WAIT,
+            request_all(self.senders(), |ack| Cmd::ForceClose { ack }),
+        )
+        .await;
     }
 
     async fn drain_generation(generation: &mut Self::Generation) {
@@ -291,12 +296,16 @@ impl WorkerSet for MultiWorker {
 
     async fn force_close_generation(generation: &mut Self::Generation) {
         let id = generation.id;
-        request_all(generation.senders.clone(), |ack| {
-            Cmd::ForceCloseGeneration {
-                generation: id,
-                ack,
-            }
-        })
+        // force_close と同じく、送信と応答待ちを共通の期限で打ち切る。
+        let _ = tokio::time::timeout(
+            WORKER_STOP_WAIT,
+            request_all(generation.senders.clone(), |ack| {
+                Cmd::ForceCloseGeneration {
+                    generation: id,
+                    ack,
+                }
+            }),
+        )
         .await;
     }
 
@@ -511,6 +520,25 @@ mod tests {
         });
         assert!(started.elapsed() < Duration::from_secs(2));
     }
+    /// 応答しないワーカがいても `force_close` は期限内に戻る。
+    #[test]
+    fn force_close_returns_within_deadline_when_worker_unresponsive() {
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // 受信側を持つだけで読まないワーカ（容量 1 を埋めて送信も詰まらせる）。
+            let (tx, _rx) = mpsc::channel::<Cmd>(1);
+            let (ack, _ack_rx) = oneshot::channel();
+            tx.try_send(Cmd::JoinAll { ack }).unwrap();
+            let started = std::time::Instant::now();
+            let _ = tokio::time::timeout(
+                WORKER_STOP_WAIT,
+                request_all(vec![tx], |ack| Cmd::ForceClose { ack }),
+            )
+            .await;
+            assert!(started.elapsed() < Duration::from_secs(2));
+        });
+    }
+
     /// WebSocket 委譲後も、`UpgradeCancel` へ載せたガードが取り出し先で生きている間は
     /// active 数が維持され、解放で戻る（least-conn から長寿命セッションが消えない）。
     #[cfg(feature = "websocket")]
