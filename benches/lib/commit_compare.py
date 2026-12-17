@@ -278,13 +278,24 @@ def profile_text(text):
 
 
 def lock_packages(text):
-    pk, name = {}, None
-    for line in (text or "").splitlines():
-        if line.startswith("name = "):
-            name = line.split('"')[1]
-        elif line.startswith("version = ") and name:
-            pk.setdefault(name, set()).add(line.split('"')[1])
-            name = None
+    """名前 -> {(版, source, checksum, 依存の並び)}。版だけでなく Git 依存の commit（source）・checksum・依存の辺も比べるため。"""
+    pk = {}
+    for blk in (text or "").split("[[package]]")[1:]:
+        f, deps, in_deps = {}, [], False
+        for line in blk.splitlines():
+            if in_deps:
+                if line.startswith("]"):
+                    in_deps = False
+                elif line.strip():
+                    deps.append(line.strip().rstrip(",").strip('"'))
+            elif line.startswith("dependencies = ["):
+                in_deps = not line.rstrip().endswith("]")
+                deps += [x.strip().strip('"') for x in line.split("[", 1)[1].rstrip("]").split(",") if x.strip()]
+            elif " = " in line and not line.startswith("["):
+                k, _, v = line.partition(" = ")
+                f[k] = v.strip().strip('"')
+        if "name" in f:
+            pk.setdefault(f["name"], set()).add((f.get("version"), f.get("source"), f.get("checksum"), tuple(deps)))
     return pk
 
 

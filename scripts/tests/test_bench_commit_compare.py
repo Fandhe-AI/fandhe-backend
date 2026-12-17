@@ -288,6 +288,19 @@ class RefsCheckTests(unittest.TestCase):
             self.assertEqual(r["binary_affecting_diff"], [])
             self.assertIn("benches/refs/Cargo.toml", cc.refs_check(t, m, e)["binary_affecting_diff"])
 
+    def test_lock_source_and_dependency_edges_are_flagged(self):
+        pkg = '[[package]]\nname = "dep"\nversion = "1.0.0"\nsource = "git+https://example.invalid/r#%s"\ndependencies = [\n "x",\n]\n'
+        with tempfile.TemporaryDirectory() as t:
+            self.git(t, "init", "-q")
+            a = self.commit(t, dict(self.BASE, **{"benches/refs/Cargo.lock": pkg % ("1" * 8)}), "a")
+            src = self.commit(t, {"benches/refs/Cargo.lock": pkg % ("2" * 8)}, "src")
+            edge = self.commit(t, {"benches/refs/Cargo.lock": (pkg % ("2" * 8)).replace('"x",', '"x",\n "y",')}, "edge")
+            add = self.commit(t, {"benches/refs/Cargo.lock": (pkg % ("2" * 8)).replace('"x",', '"x",\n "y",') + '[[package]]\nname = "new"\nversion = "0.1.0"\n'}, "add")
+            self.assertEqual(cc.refs_check(t, a, src)["lock_changed_or_removed"], ["dep"])
+            self.assertEqual(cc.refs_check(t, src, edge)["lock_changed_or_removed"], ["dep"])
+            r = cc.refs_check(t, edge, add)
+            self.assertEqual((r["lock_changed_or_removed"], r["lock_added"]), ([], ["new"]))
+
     def test_cli_exit_code(self):
         with tempfile.TemporaryDirectory() as t:
             self.git(t, "init", "-q")

@@ -182,7 +182,9 @@ cmd_unpack() {
     chmod +x "${WORK}"/bin/*
     cp "${WORK}/bin/fandhe-b" "${WORK}/bin/fandhe-bb"
     write_bins
-    echo "unpack 完了: $(cmd_verify_build)"
+    local verified
+    verified="$(cmd_verify_build)" || die_usage "unpack: 来歴の sha256 照合に失敗した（破損した成果物）"
+    echo "unpack 完了: ${verified}"
 }
 
 # --- serve / drive -------------------------------------------------------------------------------

@@ -20,6 +20,16 @@ if bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x
     && ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a abc --b "${CC_A}" >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の計画表示と引数検査"; else echo "FAIL: commit-compare.sh run の引数検査"; FAIL=1; fi
 if ! bash "${ROOT}/benches/commit-compare.sh" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --extra "fandhe-c=${CC_A}" --extra "fandhe-c=${CC_A}" >/dev/null 2>&1 \
     && ! bash "${ROOT}/benches/commit-compare.sh" refs-check --a --output=/tmp/x --b HEAD >/dev/null 2>&1; then echo "PASS: commit-compare.sh が --extra の重複と不正なリビジョンを拒否"; else echo "FAIL: commit-compare.sh の入力検証"; FAIL=1; fi
+# unpack: 来歴の sha256 と合わない成果物は非 0 で終わる（成功扱いにしない）
+CC_T="$(mktemp -d)"
+mkdir -p "${CC_T}/s/bin" "${CC_T}/h"
+for n in fandhe-a fandhe-b actix; do echo "x${n}" >"${CC_T}/s/bin/${n}"; done
+python3 -I "${ROOT}/benches/lib/commit_compare.py" write-ref --arm "fandhe-a=${CC_A}=${CC_T}/s/bin/fandhe-a" --arm "fandhe-b=${CC_A}=${CC_T}/s/bin/fandhe-b" \
+    --arm "fandhe-bb=${CC_A}=${CC_T}/s/bin/fandhe-b" --arm "actix=${CC_A}=${CC_T}/s/bin/actix" --out "${CC_T}/s/build-ref.json" 2>/dev/null
+echo tampered >"${CC_T}/s/bin/actix"
+tar -C "${CC_T}/s" -czf "${CC_T}/h/commit-compare-bins.tar.gz" build-ref.json bin/fandhe-a bin/fandhe-b bin/actix
+if ! HOME="${CC_T}/h" COMMIT_COMPARE_DIR="${CC_T}/w" bash "${ROOT}/benches/commit-compare.sh" unpack >/dev/null 2>&1; then echo "PASS: commit-compare.sh unpack が破損した成果物で失敗する"; else echo "FAIL: unpack が破損した成果物を成功扱いにする"; FAIL=1; fi
+rm -rf "${CC_T}"
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
