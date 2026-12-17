@@ -159,13 +159,13 @@ const DEFAULT_MAX_REQUESTS_PER_CONNECTION: usize = 1_000;
 /// 値のチューニングは [`Server::max_connections`] で行う。
 const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 
-/// listen backlog の既定値（イシュー #1260）。
+/// listen backlog の既定値（イシュー #1260・#1277）。
 ///
-/// 従来の `TcpListener::bind`（mio）が使う値と同じ 128 で、既定の挙動は変えない。
-/// 接続を毎回張り直す負荷（同時接続数が 128 を超える）では、accept キューがあふれて SYN が
-/// 捨てられ、クライアントは 1 秒後の再送を待つ。そのような用途は [`Server::listen_backlog`] で
-/// 引き上げる（実効値は kernel の `net.core.somaxconn` で頭打ちになる）。
-const DEFAULT_LISTEN_BACKLOG: u32 = 128;
+/// `TcpListener::bind`（mio）の 128 より大きい。接続を毎回張り直す負荷で同時接続数が 128 を
+/// 超えると accept キューがあふれ、SYN が捨てられて約 1 秒の再送待ちになるため。実効値は
+/// kernel の `net.core.somaxconn` で頭打ちになる。旧挙動へは `Server::listen_backlog(128)`。
+/// 根拠は `docs/design/listen-backlog-default.md`。
+const DEFAULT_LISTEN_BACKLOG: u32 = 1024;
 
 /// `listener.accept()` がエラーを返した際、次の accept 試行までの待機時間。
 ///
@@ -589,21 +589,22 @@ impl Server {
         self
     }
 
-    /// listen backlog を設定する（既定 128、従来の挙動と同じ。イシュー #1260）。
+    /// listen backlog を設定する（既定 1024。イシュー #1260・#1277）。
     ///
     /// 接続を毎回張り直す負荷で、同時接続数が backlog を超えると accept キューがあふれ、
     /// kernel が SYN を捨てる（`ListenOverflows`）。クライアントは 1 秒後の再送を待つため、
     /// 尾部遅延が約 1 秒に張り付き、再送が尽きると接続エラーになる。同時接続数に見合う値へ
     /// 引き上げると防げる。実効値は `net.core.somaxconn` で頭打ちになる（Linux の `ss -ltn` の
     /// `Send-Q` で確かめられる）。大きくするほど、受理待ちの接続が kernel のメモリを使う。
-    /// [`Server::bind`] と [`RebindHandle::rebind`] の両方に効く。`unstable-per-core` の
-    /// `PerCoreRebindHandle::rebind` には効かない（1024 固定）。`0` は最低 `1` に切り上げる。
+    /// [`Server::bind`]・[`RebindHandle::rebind`]・`unstable-per-core` の
+    /// `PerCoreRebindHandle::rebind` のすべてに効く。旧既定（128）へ戻すには `listen_backlog(128)`。
+    /// `0` は最低 `1` に切り上げる。
     ///
     /// ```
     /// use fandhe_backend_core::Server;
     ///
-    /// assert_eq!(Server::new().limits().listen_backlog, 128);
-    /// assert_eq!(Server::new().listen_backlog(1024).limits().listen_backlog, 1024);
+    /// assert_eq!(Server::new().limits().listen_backlog, 1024);
+    /// assert_eq!(Server::new().listen_backlog(256).limits().listen_backlog, 256);
     /// ```
     #[must_use]
     pub fn listen_backlog(mut self, backlog: u32) -> Self {
@@ -1320,32 +1321,39 @@ pub struct BoundServer {
 ///
 /// `TcpListener::bind`（mio）は backlog を 128 に固定する。それと同じ性質（Unix では
 /// `SO_REUSEADDR`、全アドレスで失敗したら最後のエラー）のまま backlog だけを選べるようにした
-/// もの。Windows では `SO_REUSEADDR` が別の意味（ポートの奪取）になるため設定しない（mio と同じ）。
+/// もの。本フレームワークの既定は `DEFAULT_LISTEN_BACKLOG`。
 async fn bind_listener(addr: impl ToSocketAddrs, backlog: u32) -> io::Result<TcpListener> {
     let mut last_err = None;
     for a in tokio::net::lookup_host(addr).await? {
-        let bound = (|| {
-            let socket = if a.is_ipv4() {
-                tokio::net::TcpSocket::new_v4()?
-            } else {
-                tokio::net::TcpSocket::new_v6()?
-            };
-            #[cfg(unix)]
-            socket.set_reuseaddr(true)?;
-            socket.bind(a)?;
-            socket.listen(backlog)
-        })();
-        match bound {
+        match listen_on(a, backlog) {
             Ok(listener) => return Ok(listener),
             Err(err) => last_err = Some(err),
         }
     }
-    Err(last_err.unwrap_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "bind 先アドレスが解決できません",
-        )
-    }))
+    Err(last_err.unwrap_or_else(no_address_error))
+}
+
+/// 解決済みの 1 アドレスへ bind して listen する。呼び出し元は tokio ランタイムの文脈
+/// （reactor）に入っていること。Windows では `SO_REUSEADDR` が別の意味（ポートの奪取）に
+/// なるため設定しない（mio と同じ）。
+pub(crate) fn listen_on(addr: SocketAddr, backlog: u32) -> io::Result<TcpListener> {
+    let socket = if addr.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    socket.listen(backlog)
+}
+
+/// bind 先アドレスが 1 つも解決できなかったときのエラー。
+pub(crate) fn no_address_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "bind 先アドレスが解決できません",
+    )
 }
 
 /// [`RebindHandle::rebind`] が [`BoundServer::run_until`] の accept ループへ
@@ -1384,6 +1392,12 @@ pub struct RebindHandle {
 }
 
 impl RebindHandle {
+    /// 新 listener の listen backlog（per-core の rebind が参照する）。
+    #[cfg(all(target_os = "linux", feature = "unstable-per-core"))]
+    pub(crate) fn backlog(&self) -> u32 {
+        self.backlog
+    }
+
     /// `addr` へ新規 `TcpListener` を bind し、成功したら稼働中の [`BoundServer::run_until`]
     /// accept ループへ listener の差し替えを依頼する。差し替えが完了したら実際にバインドされた
     /// アドレスを返す。
@@ -4853,11 +4867,19 @@ GET /c HTTP/1.1\r\n\r\n",
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn listen_backlog_default_is_128_and_configurable() {
-        let default = Server::new().bind("127.0.0.1:0").await.unwrap();
-        let n = count_unaccepted_connections(default.local_addr().unwrap(), 400).await;
-        let want = 128.min(somaxconn());
-        assert!((want..=want + 2).contains(&n), "既定 backlog の確立数: {n}");
+    async fn listen_backlog_is_configurable() {
+        // 既定（1024）の実効値は nofile 上限で不安定になるため、設定値だけを確かめる。
+        assert_eq!(DEFAULT_LISTEN_BACKLOG, 1024);
+        assert_eq!(Server::new().limits().listen_backlog, 1024);
+
+        let small = Server::new()
+            .listen_backlog(64)
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let n = count_unaccepted_connections(small.local_addr().unwrap(), 400).await;
+        let want = 64.min(somaxconn());
+        assert!((want..=want + 2).contains(&n), "backlog=64 の確立数: {n}");
 
         let big = Server::new()
             .listen_backlog(256)
@@ -4888,7 +4910,10 @@ GET /c HTTP/1.1\r\n\r\n",
     #[test]
     fn listen_backlog_zero_is_clamped_to_one() {
         assert_eq!(Server::new().listen_backlog(0).limits().listen_backlog, 1);
-        assert_eq!(Server::new().limits().listen_backlog, 128);
+        assert_eq!(
+            Server::new().limits().listen_backlog,
+            DEFAULT_LISTEN_BACKLOG
+        );
     }
 
     #[tokio::test]

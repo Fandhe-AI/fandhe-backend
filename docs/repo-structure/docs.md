@@ -51,6 +51,7 @@
 │   │   │                        # （#1111・#1112。上書きは根拠 4 と再検討条件のみ、
 │   │   │                        # 本文は旧判断の記録として残す）
 │   │   ├── per-core-runtime-v2.md  # ADR-3（per-core 実行モデル v2、再判定済み・腕 (b) の実験実装へ進む。2026-12-16）。
+│   │   ├── listen-backlog-default.md  # listen backlog の既定を 128 から 1024 に上げる判断の記録（#1277）。
 │   │   ├── worker-set-coordination.md  # ワーカ集合の協調層の境界（L3 第 1 段の設計、責務・trait・順序契約・公開しない範囲。#1122）。
 │   │   ├── zero-copy-request-head.md  # P1 ヘッダゼロコピー化（`RequestHead` の Range保持）
 │   │   │                        # の設計検討（イシュー #588、性能改善ツリー #579 Phase 2）

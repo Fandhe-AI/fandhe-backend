@@ -92,12 +92,14 @@ BENCH_SERVER_CMD='BENCH_LISTEN_BACKLOG=128 bash benches/adr1-judge.sh serve --ma
 
 - ライブラリの既定 backlog は 128 のまま。per-core の rebind 経路は 1024、`bind_per_core` の初回 bind は `Server` の設定（既定 128）で、
   既定値の食い違いがある。既定を上げるかは挙動変更のため、別 issue で判断が要る。
+  （追記: #1277 で既定を 1024 に変更し、食い違いを解消した。`docs/design/listen-backlog-default.md`）
 - ADR-1 の全体判定は、4 セルを同じビルドで測り直すまで PASS にできない（small-rc のみ再測定）。**large-rc も同じ影響を受けている**:
   #1237 の事前スイープで large-rc の p99.9 は c=256 で約 1.02 秒、c=512 で約 1.23 秒だった（判定用の c=256 の窓にも SYN 捨てがあった）。
   RPS の中央値の差は小さい（small-rc の fandhe は #1237 の 68285 に対し今回 68683。VM 組・日が違うため環境差の範囲かもしれない）が、rc の 2 セルは backlog 修正後の測り直しが望ましい。
   keep-alive の 2 セルは接続を張り直さないため影響は小さい見込みだが、未確認。
 - `core-bench` の既定を 1024 にしたため、core-bench を使う他のハーネスの rc・c>128 の尾部遅延は過去値と直接比較できない。
   ADR-1 では fandhe だけが既定外の設定（backlog 1024）で測られる。これを公平とみなすか（actix-ref は 1024）は人の判断が要る。
+  （追記: #1277 以降は fandhe も既定のままで 1024 になる。`crates/axum-ref` は tokio の 128 のままで、条件がそろっていない）
 - 費用: VM 約 62 分（create 開始から削除まで）× 24 vCPU × 0.08 USD/vCPU・時 ≈ 2.0 USD（安全側単価で積算、上限 5 USD の範囲内）。VM・NAT・ルータは削除済み。
 
 ## 8. 成果物

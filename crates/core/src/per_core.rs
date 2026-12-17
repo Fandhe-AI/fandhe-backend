@@ -410,6 +410,7 @@ impl PerCoreRebindHandle {
     /// - 差し替え後: 旧世代は `shutdown_grace_period` を上限に drain し、超過分は強制クローズする
     ///   （全ワーカ共通の 1 つの期限）
     /// - 並行呼び出し: 直列化され、最後に処理された 1 つが有効になる。逐次に呼ぶこと
+    /// - listen backlog: `Server::listen_backlog` に従う
     /// - エラー: ランタイム内からの呼び出し・`run_until` 終了済み・bind 失敗
     ///
     /// # Examples
@@ -437,7 +438,7 @@ impl PerCoreRebindHandle {
         let Some(runtime) = &self.runtime else {
             return Err(io::Error::other("ランタイムが既に解放されています"));
         };
-        let listener = bind_on_runtime(runtime, addr)?;
+        let listener = bind_on_runtime(runtime, addr, self.inner.backlog())?;
         let local_addr = listener.local_addr()?;
         self.inner.send_bound_blocking(listener)?;
         Ok(local_addr)
@@ -446,38 +447,24 @@ impl PerCoreRebindHandle {
 
 /// `runtime`（acceptor）の reactor に登録した listener を bind する。
 ///
-/// `SO_REUSEADDR` は既定経路の `RebindHandle::rebind` と同じ。backlog は 1024 固定で、
-/// `Server::listen_backlog`（既定 128）には従わない（既定値の食い違いはイシュー #1260 の残課題）。
-/// 全アドレスで失敗したら最後のエラーを返す（panic しない）。
+/// `SO_REUSEADDR` と backlog は既定経路の `RebindHandle::rebind` と同じ
+/// （backlog は `Server::listen_backlog` に従う）。全アドレスで失敗したら最後のエラーを返す
+/// （panic しない）。
 #[cfg(target_os = "linux")]
 fn bind_on_runtime(
     runtime: &tokio::runtime::Handle,
     addr: impl std::net::ToSocketAddrs,
+    backlog: u32,
 ) -> io::Result<tokio::net::TcpListener> {
     let _enter = runtime.enter();
     let mut last_err = None;
     for a in addr.to_socket_addrs()? {
-        let bound = (|| {
-            let socket = if a.is_ipv4() {
-                tokio::net::TcpSocket::new_v4()?
-            } else {
-                tokio::net::TcpSocket::new_v6()?
-            };
-            socket.set_reuseaddr(true)?;
-            socket.bind(a)?;
-            socket.listen(1024)
-        })();
-        match bound {
+        match crate::server::listen_on(a, backlog) {
             Ok(listener) => return Ok(listener),
             Err(err) => last_err = Some(err),
         }
     }
-    Err(last_err.unwrap_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "bind 先アドレスが解決できません",
-        )
-    }))
+    Err(last_err.unwrap_or_else(crate::server::no_address_error))
 }
 
 /// 非 Linux 用の構築不能なハンドル（`PerCoreServer` が作れないため値は作られない）。
@@ -538,5 +525,56 @@ impl PerCoreServer {
         F: std::future::Future<Output = ()>,
     {
         match self.never {}
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod backlog_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// `/proc/sys/net/core/somaxconn`（読めなければ kernel 既定の 4096 とみなす）。
+    fn somaxconn() -> usize {
+        std::fs::read_to_string("/proc/sys/net/core/somaxconn")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(4096)
+    }
+
+    #[test]
+    fn rebind_handle_carries_listen_backlog() {
+        let mut custom = Server::new()
+            .listen_backlog(256)
+            .bind_per_core("127.0.0.1:0", PerCoreConfig::new())
+            .unwrap();
+        assert_eq!(custom.rebind_handle().inner.backlog(), 256);
+        let mut default = Server::new()
+            .bind_per_core("127.0.0.1:0", PerCoreConfig::new())
+            .unwrap();
+        assert_eq!(default.rebind_handle().inner.backlog(), 1024);
+    }
+
+    #[test]
+    fn bind_on_runtime_applies_backlog() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = bind_on_runtime(rt.handle(), "127.0.0.1:0", 64).unwrap();
+        let addr = listener.local_addr().unwrap();
+        // accept しないまま確立できる接続数を数える（Linux の accept キューは backlog + 1 件まで）。
+        let mut held = Vec::new();
+        for _ in 0..400 {
+            match std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                Ok(s) => held.push(s),
+                Err(_) => break,
+            }
+        }
+        let want = 64.min(somaxconn());
+        assert!(
+            (want..=want + 2).contains(&held.len()),
+            "確立数: {}",
+            held.len()
+        );
     }
 }
