@@ -144,10 +144,11 @@ class PinnedSaturation(unittest.TestCase):
         self.assertEqual(run(mk(w=2, util=0.5, pinned=(99.0, 96.0)))["verdict"], "PASS")
 
     def test_threshold_boundary(self):
-        # 定数と境界: 91.9 は除外、92.0 と 93.6（較正で観測した未飽和側の値）は採用
+        # 定数と境界: 91.9 と 89.5（較正で観測した最大の未飽和値）は除外、92.0・93.6・94.3（較正で観測した飽和側の下限）は採用
         self.assertEqual(rj.PINNED_MIN, 92.0)
         self.assertEqual(run(mk(w=1, util=0.5, pinned=(91.9, 3.0)))["reason"], "unsaturated")
         self.assertEqual(run(mk(w=1, util=0.5, pinned=(92.0, 3.0)))["verdict"], "PASS")
+        self.assertEqual(run(mk(w=1, util=0.5, pinned=(93.6, 3.0)))["verdict"], "PASS")
         self.assertEqual(run(mk(w=1, util=0.5, pinned=(94.3, 3.0)))["verdict"], "PASS")
         self.assertEqual(run(mk(w=1, util=0.5, pinned=(89.5, 3.0)))["reason"], "unsaturated")
 
