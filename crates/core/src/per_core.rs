@@ -71,6 +71,8 @@ pub const MAX_LOOP_LAG_THRESHOLD: Duration = Duration::from_secs(60);
 ///
 /// 切り戻しの前提: 同じ `Server` 構成のまま、起動時の設定で入口だけを切り替える。
 /// 設定を既定へ変えて再起動すれば、再ビルドなしで既定の multi-thread ランタイムへ戻る。
+/// 下の例の `run()` は SIGTERM で graceful shutdown しない。本番では `run_until` へ配線する
+/// （`per_core_accept.rs` の `spawn_signal_thread` 参照）。
 ///
 /// ```no_run
 /// use fandhe_backend_core::Server;
@@ -83,7 +85,7 @@ pub const MAX_LOOP_LAG_THRESHOLD: Duration = Duration::from_secs(60);
 /// fn main() -> std::io::Result<()> {
 ///     // 外部公開する場合は呼び出し側の責任でアドレスを明示する。ここではループバック限定。
 ///     let addr = "127.0.0.1:3000";
-///     if std::env::var("APP_MODE").as_deref() == Ok("default") {
+///     if std::env::var("FANDHE_MODE").as_deref() == Ok("default") {
 ///         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
 ///         rt.block_on(async { build().bind(addr).await?.run().await })
 ///     } else {
