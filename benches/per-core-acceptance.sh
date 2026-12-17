@@ -151,9 +151,15 @@ cmd_skew() {
     require_skew
     mkwork
     launch per-core
-    local mode
+    local mode workers factor
+    # 接続はワーカへほぼ均等に振られるので、w0 へ CONNS 本を確保するには約 N×CONNS 本の探索が要る。
+    # 既定の 12 倍ではワーカ数 12 超の専有機で足りず BLOCKED になるため、起動ログのワーカ数の 3 倍（下限 12）にする。
+    workers="$(logged_workers)"
+    [[ "${workers}" =~ ^[1-9][0-9]{0,4}$ ]] || die 2 "BLOCKED: 起動ログからワーカ数を読めない（探索上限を決められない）"
+    factor=$((workers * 3))
+    [ "${factor}" -ge 12 ] || factor=12
     for mode in skew spread; do
-        "${SKEW_BIN}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target w0 --path /hello >"${WORK}/${mode}.json" || die 2 "BLOCKED: skew-client の計測に失敗（${mode}）"
+        "${SKEW_BIN}" --max-tries-factor "${factor}" --addr "${TARGET_HOST}:${PORT}" --conns "${CONNS}" --secs "${SECS}" --mode "${mode}" --target w0 --path /hello >"${WORK}/${mode}.json" || die 2 "BLOCKED: skew-client の計測に失敗（${mode}）"
     done
     # 上限は未実測。比を出すだけで合否にしない。
     local out
@@ -272,6 +278,15 @@ shutdown_run() {
     load="$!"
     sleep $((SECS / 3))
     old="${SERVER_PID}"
+    # 停止前に旧プロセスへ負荷が成立していることを確かめる（成立していなければ新プロセスへの成功だけで PASS しうる）。
+    # 旧プロセスが成功応答を返し、負荷が生きており、処理中の接続（旧側の ESTABLISHED）が接続数以上あること。
+    kill -0 "${load}" 2>/dev/null || die 2 "BLOCKED: 停止前に oha が終了した（${mode}）"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${TARGET_URL}/hello" || true)" = "200" ] ||
+        die 2 "BLOCKED: 停止前の旧プロセスが成功応答を返さない（${mode}）"
+    local inflight
+    inflight="$(ss -Htn state established "( sport = :${PORT} )" 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "${inflight}" =~ ^[0-9]+$ ]] && [ "${inflight}" -ge "${CONNS}" ] ||
+        die 2 "BLOCKED: 停止前に旧プロセスへ負荷が掛かっていない（処理中の接続 ${inflight} < ${CONNS}。${mode}）"
     kill -TERM "${old}"
     if [ "${rolling}" = "1" ]; then
         # 旧プロセスが listener を閉じるまで bind に失敗しうるので、立ち上がるまで再試行する（最大約 10 秒）。
@@ -304,7 +319,7 @@ shutdown_run() {
 }
 
 cmd_shutdown() { # 引数: rolling(0/1)
-    require_dedicated
+    require_dedicated ss
     mkwork
     local d p verdict=PASS
     shutdown_run default "$1"

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! 偏りの計測用クライアント（イシュー #1238）。
 //!
-//! 使い方: `skew-client --addr IP:PORT --conns K --secs S [--warmup W] [--mode spread|skew] [--target w0] [--path /health] [--rate R] [--gzip] [--ws N] [--ready-file PATH]`
+//! 使い方: `skew-client --addr IP:PORT --conns K --secs S [--warmup W] [--mode spread|skew] [--target w0] [--path /health] [--rate R] [--gzip] [--ws N] [--ready-file PATH] [--max-tries-factor F]`
 //!
 //! - `spread`: 張った K 本をそのまま使う（`/wid` で行き先の内訳だけ記録する）。
 //! - `skew`: 接続を最大 `MAX_TRIES_FACTOR` × K 本張り、`/wid` の応答が `--target`（スレッド名の末尾一致、例 `w0`）の
@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// `--max-tries-factor` の既定値。ワーカ数がこれを超える環境では呼び出し側が引き上げる。
 const MAX_TRIES_FACTOR: usize = 12;
 
 struct Args {
@@ -39,6 +40,7 @@ struct Args {
     gzip: bool,
     ws: usize,
     ready_file: Option<String>,
+    tries_factor: usize,
 }
 
 fn parse() -> Result<Args, String> {
@@ -54,6 +56,7 @@ fn parse() -> Result<Args, String> {
         gzip: false,
         ws: 0,
         ready_file: None,
+        tries_factor: MAX_TRIES_FACTOR,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -74,6 +77,11 @@ fn parse() -> Result<Args, String> {
             "--path" => a.path = v("--path")?,
             "--gzip" => a.gzip = true,
             "--ready-file" => a.ready_file = Some(v("--ready-file")?),
+            "--max-tries-factor" => {
+                a.tries_factor = v("--max-tries-factor")?
+                    .parse()
+                    .map_err(|_| "bad --max-tries-factor")?
+            }
             "--ws" => a.ws = v("--ws")?.parse().map_err(|_| "bad --ws")?,
             "--rate" => a.rate = Some(v("--rate")?.parse().map_err(|_| "bad --rate")?),
             o => return Err(format!("unknown argument: {o}")),
@@ -87,6 +95,9 @@ fn parse() -> Result<Args, String> {
     }
     if a.addr.is_empty() || a.conns == 0 || a.secs == 0 {
         return Err("--addr, --conns (>0), --secs (>0) are required".into());
+    }
+    if a.tries_factor == 0 || a.tries_factor > 100_000 {
+        return Err("--max-tries-factor must be in 1..=100000".into());
     }
     Ok(a)
 }
@@ -322,7 +333,7 @@ async fn main() {
     let mut held: Vec<Conn> = Vec::new();
     let mut placement: std::collections::BTreeMap<String, u64> = Default::default();
     let tries = if a.skew {
-        a.conns * MAX_TRIES_FACTOR
+        a.conns.saturating_mul(a.tries_factor)
     } else {
         a.conns
     };
