@@ -189,6 +189,10 @@
 │   │                                    # `baseline_2host.py` のセッションモード（`serve` の `RESTART`・`drive --sessions`）を
 │   │                                    # 使う。`run <run-id> --out-dir D` で VM 組に対し一括実行。結果は
 │   │                                    # `benches/reports/issue1237-adr1-judge.md`。CI には組み込まない
+│   │                                    # 接続エラーの切り分け（イシュー #1260）: `serve` が `BL-NET`（kernel の TCP カウンタ・TIME_WAIT）を
+│   │                                    # 1 秒ごとに、`drive` が `err_kinds`・`lg_net` を出し、`lib/net_diag_summary.py` が窓ごとの
+│   │                                    # 対応表にする。`BENCH_LISTEN_BACKLOG` で core-bench の backlog を切り替える。
+│   │                                    # 結果は `benches/reports/issue1260-c512-conn-errors.md`
 │   ├── alloc-compare.sh / alloc-unsafe.sh  # グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を
 │   │                                    # 2 台構成で前後比較し、依存側の unsafe 増分を数える手動専用ハーネス
 │   │                                    # （イシュー #1140。計測用バイナリは `benches/refs/alloc-ref`、公開クレートの

@@ -37,6 +37,11 @@
 
 ### Added
 
+- `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
+  `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
+  **既定は 128 のままで挙動は変わりません**（従来の `TcpListener::bind` と同じ値）。接続を毎回張り直す負荷で同時接続数が
+  128 を超えると accept キューがあふれて SYN が捨てられ、尾部遅延が約 1 秒（SYN の再送待ち）になります。そのような用途では
+  同時接続数に見合う値へ引き上げてください（実効値は `net.core.somaxconn` で頭打ち）。
 - `fandhe-backend-core`: 実験 feature `unstable-per-core` を追加（イシュー #1125〜#1129）。N ワーカ（専用スレッド
   上の `LocalRuntime`）でサーバを動かす入口 `Server::bind_per_core` と、`per_core` モジュール
   （`PerCoreConfig`・`PerCoreServer`・`PerCoreRebindHandle`・`PerCoreStats`・`PerCoreStatsHandle`・

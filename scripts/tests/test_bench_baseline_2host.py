@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benches" / "lib"))
 import baseline_2host as b  # noqa: E402
+import net_diag_summary as nds  # noqa: E402
 import s1_summary  # noqa: E402,F401
 
 
@@ -428,6 +429,72 @@ class S1OpenTitle(unittest.TestCase):
         self.assertIn("接続 512、", s1_summary.open_title([{"conns": 512}, {"conns": 512}]))
         self.assertNotIn("256", s1_summary.open_title([{"conns": 512}]))
         self.assertIn("接続 128・256、", s1_summary.open_title([{"conns": 256}, {"conns": 128}]))
+
+
+class NetDiag(unittest.TestCase):
+    """イシュー #1260: 接続エラーの切り分け用の採取（kernel カウンタ・エラー種別・実効 backlog）。"""
+
+    def test_parse_oha_keeps_error_kinds_without_deadline(self):
+        j = {"summary": {"total": 10.0, "slowest": 0.5}, "statusCodeDistribution": {"200": 900},
+             "errorDistribution": {"aborted due to deadline": 7, "Connection refused (os error 111)": 3},
+             "latencyPercentiles": {"p50": 0.001, "p90": 0.002, "p99": 0.003, "p99.9": 0.004}}
+        r = b.parse_oha(json.dumps(j), 10)
+        self.assertEqual(r["err_kinds"], {"Connection refused (os error 111)": 3})
+
+    def test_read_net_picks_wanted_counters_from_proc_tables(self):
+        with tempfile.TemporaryDirectory() as d, mock_proc(b, d):
+            net = Path(d) / "net"
+            net.mkdir()
+            (net / "netstat").write_text("TcpExt: SyncookiesSent ListenOverflows ListenDrops TW\nTcpExt: 1 5 6 7\n"
+                                         "IpExt: InNoRoutes InOctets\nIpExt: 0 99\n")
+            (net / "snmp").write_text("Tcp: RtoAlgorithm ActiveOpens OutRsts\nTcp: 1 10 20\n")
+            got = b.read_net()
+        self.assertEqual(got, {"ListenOverflows": 5, "ListenDrops": 6, "TW": 7, "ActiveOpens": 10, "OutRsts": 20})
+        self.assertEqual(b.net_delta({"a": 1, "b": 5}, {"a": 4, "b": 5, "c": 9}), {"a": 3})
+
+    def test_read_net_is_empty_when_proc_is_missing(self):
+        with tempfile.TemporaryDirectory() as d, mock_proc(b, d):
+            self.assertEqual(b.read_net(), {})
+            self.assertEqual(b.read_sockstat(), {})
+
+    def test_parse_listen_queues_returns_send_q_per_port_without_addresses(self):
+        text = ("LISTEN 0 128 10.0.0.1:3000 0.0.0.0:*\nLISTEN 3 1024 0.0.0.0:3002 0.0.0.0:*\n"
+                "ESTAB 0 0 10.0.0.1:3000 10.0.0.2:5000\n")
+        self.assertEqual(b.parse_listen_queues(text), {3000: 128, 3002: 1024})
+
+    def test_child_env_passes_validated_listen_backlog_only(self):
+        self.assertEqual(b.child_env("127.0.0.1:1", {"BENCH_LISTEN_BACKLOG": "128"})["BENCH_LISTEN_BACKLOG"], "128")
+        self.assertNotIn("BENCH_LISTEN_BACKLOG", b.child_env("127.0.0.1:1", {}))
+        for bad in ("0", "65536", "12a", "", "-1"):
+            with self.assertRaises(b.Fail):
+                b.child_env("127.0.0.1:1", {"BENCH_LISTEN_BACKLOG": bad})
+
+    def test_summary_pairs_window_with_server_counter_delta(self):
+        nets = [{"ts": 1000 * i, "net": {"ListenOverflows": 100 + (50 if i >= 4 else 0)}, "sock": {"tw": i}} for i in range(8)]
+        point = {"impl": "fandhe", "size": "small", "life": "rc", "conns": 512, "round": 0, "rps": 6.8e4, "conn_errors": 2,
+                 "err_kinds": {"timeout": 2}, "lat": {"p999_us": 1.0e6, "max_us": 3.0e6}, "t0_ms": 2500, "t1_ms": 5500,
+                 "lg_net": {"TCPSynRetrans": 50}}
+        rows = nds.summarize([point], nets)
+        self.assertEqual(rows[0]["server"]["ListenOverflows"], 50)
+        self.assertEqual(rows[0]["client"], {"TCPSynRetrans": 50})
+        self.assertIn("ListenOverflows=50", nds.render(rows))
+        # NET が窓をカバーしないときは欠測と出す（0 件と取り違えない）
+        late = dict(point, t0_ms=20000, t1_ms=30000)
+        self.assertIn("NET 欠測", nds.render(nds.summarize([late], nets)))
+
+
+class mock_proc:
+    """baseline_2host の PROC（/proc の場所）を一時ディレクトリへ差し替える。"""
+
+    def __init__(self, mod, root):
+        self.mod, self.root = mod, root
+
+    def __enter__(self):
+        self.old = self.mod.PROC
+        self.mod.PROC = self.root
+
+    def __exit__(self, *exc):
+        self.mod.PROC = self.old
 
 
 if __name__ == "__main__":
