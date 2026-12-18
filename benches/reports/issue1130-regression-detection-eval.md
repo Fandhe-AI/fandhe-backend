@@ -190,4 +190,4 @@ python3 -I benches/lib/changepoint.py eval --input benches/reports/issue1090-aa-
 
 - 層 3 の初回の実機運用（2026-12-16）: 4 系統の `serve`/`drive`・VM 上のビルド・Phase 基準の `env-manifest.json` との照合（別の VM 組で一致）・
   履歴からの基準の選択は実機で動いた（直前 C は評価のため `--prev-sha` で手渡しており、「最新の PASS から自動で選ぶ」経路は実機では未確認）。VM 上のビルドを含む 1 run は 35〜45 分で、4h 上限に収まる。
-  未確認: 連続 BLOCKED の警報の実起票（`--alarm` は使っていない。#1261 でも dry-run まで）。
+  警報の実起票は #1261 で `bench-alarm-issue.sh --apply` により確認済み。未確認なのは GCP の `run --alarm` 経由の実行（`--alarm` は使っていない）。
