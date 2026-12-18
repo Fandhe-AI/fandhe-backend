@@ -1,0 +1,196 @@
+{
+ "groups": {
+  "sessions-large-ka": {
+   "actix/large-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 2.49,
+    "p999_ms_median": 1.93,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe-aa/large-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 2.65,
+    "p999_ms_median": 2.57,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe/large-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 3.18,
+    "p999_ms_median": 2.55,
+    "windows": 40,
+    "windows_missing_server_net": 1,
+    "windows_with_server_net": 39
+   }
+  },
+  "sessions-large-rc": {
+   "actix/large-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 12.87,
+    "p999_ms_median": 9.94,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe-aa/large-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 5.73,
+    "p999_ms_median": 5.21,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe/large-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 5.97,
+    "p999_ms_median": 5.2,
+    "windows": 40,
+    "windows_missing_server_net": 1,
+    "windows_with_server_net": 39
+   }
+  },
+  "sessions-small-ka": {
+   "actix/small-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 1.83,
+    "p999_ms_median": 1.55,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe-aa/small-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 1.92,
+    "p999_ms_median": 1.73,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe/small-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 1.84,
+    "p999_ms_median": 1.73,
+    "windows": 40,
+    "windows_missing_server_net": 1,
+    "windows_with_server_net": 39
+   }
+  },
+  "sessions-small-rc": {
+   "actix/small-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 9.49,
+    "p999_ms_median": 8.82,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe-aa/small-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 7.21,
+    "p999_ms_median": 4.63,
+    "windows": 40,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 40
+   },
+   "fandhe/small-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 5.11,
+    "p999_ms_median": 4.63,
+    "windows": 40,
+    "windows_missing_server_net": 1,
+    "windows_with_server_net": 39
+   }
+  },
+  "sweep": {
+   "actix/large-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 4.17,
+    "p999_ms_median": 1.67,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "actix/large-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 21.74,
+    "p999_ms_median": 7.4,
+    "windows": 12,
+    "windows_missing_server_net": 1,
+    "windows_with_server_net": 11
+   },
+   "actix/small-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 3.16,
+    "p999_ms_median": 1.39,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "actix/small-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 19.59,
+    "p999_ms_median": 6.55,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "fandhe/large-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 16.45,
+    "p999_ms_median": 1.9,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "fandhe/large-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 10.95,
+    "p999_ms_median": 4.3,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "fandhe/small-ka": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 12.76,
+    "p999_ms_median": 1.37,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   },
+   "fandhe/small-rc": {
+    "conn_errors_total": 0,
+    "max_listen_overflows": 0,
+    "p999_ms_max": 8.73,
+    "p999_ms_median": 3.51,
+    "windows": 12,
+    "windows_missing_server_net": 0,
+    "windows_with_server_net": 12
+   }
+  }
+ },
+ "note": "窓ごとの値は net_diag_summary.py の出力（サーバ NET の 1 秒区間差分）。欠測窓は 0 とせず missing に数える",
+ "schema": "listen-overflows/v1"
+}
