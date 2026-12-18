@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loadgen_ceiling as lgc  # noqa: E402
+import session_profile as sp  # noqa: E402
 
 Fail = lgc.Fail
 MARK = re.compile(r"^BL-([A-Z]+) (.*)$")
@@ -354,15 +355,8 @@ def stale_serve_pid(text, proc_root=None):
     return pid
 
 
-USER_BRACKETED = ("[vdso]", "[vsyscall]", "[heap]", "[stack]", "[anon]", "[uprobes]")
-
-
-def is_kernel_dso(name):
-    """perf の dso 名がカーネル側か。カーネル本体（`[kernel.kallsyms]`）に加え、モジュール（`[gve]`・`[sch_fq_codel]` や `*.ko`）も含める。"""
-    n = str(name)
-    if n.startswith("[kernel") or n.endswith(".ko") or ".ko." in n:
-        return True
-    return n.startswith("[") and n.endswith("]") and n not in USER_BRACKETED
+is_kernel_dso = sp.is_kernel_dso
+USER_BRACKETED = sp.USER_BRACKETED
 
 
 def reclassify_perf(p):
@@ -477,6 +471,14 @@ def cmd_serve(a):
                 time.sleep(2)
         except (ValueError, ProcessLookupError, PermissionError, OSError):
             pass
+    profiler = None
+    if a.profile:
+        try:
+            pdir = sp.profile_dir_ok(a.profile_dir or os.environ.get("BENCH_PROFILE_DIR") or os.path.expanduser("~/bench-profile"))
+            profiler = sp.SessionProfiler(pdir, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), a.cpus, a.profile_freq, a.profile_callgraph,
+                                          proc_root=PROC, clk=CLK, ncpu=nproc, emit=emit)
+        except (sp.ProfileError, OSError) as e:
+            raise Fail("プロファイルの設定が不正: %s" % sp.anon_text(e, 120))
     os.setpgrp()
     pidfile.write_text(str(os.getpid()))
     procs, ports = {}, {}
@@ -533,6 +535,8 @@ def cmd_serve(a):
                 "parity": parity, "clock_offset_s": clock_offset(), "started_at": now_utc(),
                 "lscpu_topology": a.topology or None,
                 "listen_send_q": {n: (listen_queues() or {}).get(ports[n]) for n in names}}
+        if profiler is not None:
+            meta["profile"] = {"freq": a.profile_freq, "callgraph": a.profile_callgraph}
         emit("META", meta)
         emit("READY", "1")
         pinned = ["cpu%d" % c for c in cpus]
@@ -558,6 +562,10 @@ def cmd_serve(a):
 
         threading.Thread(target=sampler, daemon=True).start()
 
+        def pid_of(impl):
+            with proc_lock:
+                return procs[impl].pid if impl in procs else None
+
         def ctl():
             ls = socket.socket()
             ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -579,7 +587,10 @@ def cmd_serve(a):
                         line = line.strip()
                         m = re.fullmatch(r"PERF ([a-z][a-z0-9-]{2,13}) ([0-9]{1,2}) ([a-z0-9-]{1,40})", line)
                         mr = re.fullmatch(r"RESTART ([a-z][a-z0-9-]{2,13})", line)
-                        if line == "STATUS":
+                        prof_reply = sp.ctl_reply(profiler, line, pid_of)
+                        if prof_reply is not None:
+                            f.write(prof_reply + "\n")
+                        elif line == "STATUS":
                             f.write("OK\n")
                         elif line == "BYE":
                             f.write("BYE\n")
@@ -614,6 +625,8 @@ def cmd_serve(a):
                         raise Fail("%s が計測中に終了した（rc=%s）" % (n, procs[n].returncode))
             stop.wait(1.0)
     finally:
+        if profiler is not None:
+            profiler.abort_all()
         for p in procs.values():
             try:
                 p.terminate()
@@ -789,9 +802,27 @@ def round_order(impls, rnd):
     return list(reversed(order)) if (rnd // n) % 2 == 1 else order
 
 
+def profile_call(ctl, line, impl, rnd):
+    """PROFSTART / PROFSTOP を送る。失敗しても計測は止めず、META に理由を残して None を返す。成功なら応答の辞書。"""
+    try:
+        r = json.loads(ctl.ask(line))
+        if r.get("ok"):
+            if line.startswith("PROFSTART") and r.get("perf") != "recording":
+                # perf だけが採れない。VM 指標と PROFSTOP は続けるので応答は返し、理由は META に残す
+                emit("META", {"kind": "profile_unavailable", "round": rnd, "impl": impl, "reason": sp.anon_text(str(r.get("reason", "perf 未取得")), 80)})
+            return r
+        why = str(r.get("reason", "不明"))
+    except (OSError, ValueError, AttributeError) as e:
+        why = "%s" % type(e).__name__
+    emit("META", {"kind": "profile_unavailable", "round": rnd, "impl": impl, "reason": sp.anon_text(why, 80)})
+    return None
+
+
 def session_rounds(a, ctl, impls, cells, c, point, cur_round):
     """セッションモードの本体。セルごとに a.sessions 回、各回で impls の順序を回転・反転させて RESTART → 警告 → 1 窓。
-    RESTART が失敗したら止める（古いプロセスの数値を新しいセッションとして記録しない、フェイルクローズ）。"""
+    RESTART が失敗したら止める（古いプロセスの数値を新しいセッションとして記録しない、フェイルクローズ）。
+    a.profile が on / ab のときだけ、窓の直前に PROFSTART、直後に PROFSTOP を送る（ab は系統ごとの k 番目が偶数のセッションだけ）。"""
+    mode = getattr(a, "profile", "off") or "off"
     for size, lf in cells:
         for rnd in range(a.round_start, a.round_start + a.sessions):
             cur_round[0] = rnd
@@ -801,12 +832,29 @@ def session_rounds(a, ctl, impls, cells, c, point, cur_round):
                     raise Fail("%s の再起動に失敗した（セッション %d）" % (impl, rnd))
                 if a.warmup > 0:
                     point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
-                point(impl, size, lf, "closed", c, None, a.duration)
+                if mode == "off":
+                    point(impl, size, lf, "closed", c, None, a.duration)
+                    continue
+                tag = "s%04d-%s-%s" % (rnd, size, lf)
+                want = mode == "on" or (rnd - a.round_start) % 2 == 0
+                started = want and profile_call(ctl, "PROFSTART %s %s" % (impl, tag), impl, rnd)
+                try:
+                    point(impl, size, lf, "closed", c, None, a.duration,
+                          fields={"profiled": bool(started) and started.get("perf") == "recording"})
+                finally:
+                    if started:
+                        profile_call(ctl, "PROFSTOP %s %s" % (impl, tag), impl, rnd)
 
 
 def cmd_drive(a):
     if not allowed_ip(a.server_ip):
         raise Fail("--server-ip がプライベート IPv4（試験用に 127.0.0.1）でない")
+    try:
+        a.profile = sp.resolve_mode(getattr(a, "profile", None), os.environ)
+    except sp.ProfileError as e:
+        raise Fail(str(e))
+    if a.profile != "off" and a.sessions <= 0:
+        raise Fail("--profile は --sessions（セッションモード）と併用する")
     if not os.path.isdir(PROC):
         raise Fail("drive は Linux（/proc）が必要")
     impls = a.impls.split()
@@ -861,11 +909,12 @@ def cmd_drive(a):
     emit("META", {"kind": "client", "nproc": os.cpu_count(), "machine_type": machine_type(), "vm_id": vm_identity(), "oha_version": ver, "commit": commit, "dirty": dirty,
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
-                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions}})
+                           "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions,
+                           **({"profile": a.profile} if a.profile != "off" else {})}})
 
     cur_round = [0]
 
-    def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None):
+    def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None, fields=None):
         url = "http://%s:%d%s" % (a.server_ip, a.port_base + IMPLS.index(impl), SIZES[size][1])
         cmd = run_oha(oha, url, secs, c, rate, lf == "ka", headers=("Accept-Encoding: gzip",) if size == "compress" else ())
         s0 = snap_cpu()
@@ -889,6 +938,8 @@ def cmd_drive(a):
         avg, mx = cpu_diff(s0, s1)
         r.update({"impl": impl, "size": size, "life": lf, "model": model, "conns": c, "rate": rate, "t0_ms": t0, "t1_ms": t1,
                   "lg_cpu_pct": avg, "lg_max_core_pct": mx, "round": cur_round[0]})
+        if fields:
+            r.update(fields)
         if emit_it:
             emit("POINT", {k: v for k, v in r.items() if k != "ok"})
         return r
@@ -1640,6 +1691,10 @@ def main(argv):
     s.add_argument("--max-seconds", type=int, default=14400)
     s.add_argument("--pidfile", default=os.path.expanduser("~/baseline-serve.pid"))
     s.add_argument("--topology", default="")
+    s.add_argument("--profile", action="store_true", help="制御語 PROFSTART / PROFSTOP を受けて窓ごとに perf と VM の指標を採る（イシュー #1311）")
+    s.add_argument("--profile-dir", default="", help="raw の保存先（既定 $BENCH_PROFILE_DIR か ~/bench-profile。リポジトリの外の絶対パス）")
+    s.add_argument("--profile-freq", type=int, default=sp.FREQ_DEFAULT)
+    s.add_argument("--profile-callgraph", default="fp", choices=sp.CALLGRAPHS)
     d = sub.add_parser("drive")
     d.add_argument("--server-ip", required=True)
     d.add_argument("--port-base", type=int, default=3200)
@@ -1655,6 +1710,7 @@ def main(argv):
     d.add_argument("--ws-hold", type=int, default=0, help="各実装の計測中に保持する長時間 WebSocket 接続数（AC13、S1 の --ac13 サーバのみ）")
     d.add_argument("--perf-secs", type=int, default=8)
     d.add_argument("--sessions", type=int, default=0, help="判定用セッションモード（イシュー #1237）。0 で無効。実装ごとに毎回再起動して c 1 点を測るセッション数")
+    d.add_argument("--profile", default=None, choices=sp.MODES, help="窓ごとのプロファイル採取（既定 $BENCH_SESSION_PROFILE か off。--sessions 専用）")
     d.add_argument("--rounds", type=int, default=1)
     d.add_argument("--round-start", type=int, default=0)
     d.add_argument("--wait-server", type=int, default=900)

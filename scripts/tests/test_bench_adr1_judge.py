@@ -13,7 +13,7 @@ import adr1_judge as j  # noqa: E402
 LAT = {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}
 
 
-def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a")):
+def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a"), profiled=False):
     """specs: [(impl, cell, session, rps, busy_pct, errors, lg_cpu[, conns])]（conns を省くと引数の conns）。busy_pct は固定 CPU 2 本の busy（%）で、
     マシン全体の busy は 2 本分と同じとする（cpu_us = 2 * busy% * CLK / rps に相当）。"""
     t = 1_000_000
@@ -22,7 +22,7 @@ def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns
         impl, cell, sess, rps, busy, errs, lg = spec[:7]
         size, life = cell.split("-")
         pts.append({"impl": impl, "size": size, "life": life, "model": "closed", "conns": spec[7] if len(spec) > 7 else conns, "rate": None, "t0_ms": t, "t1_ms": t + 10_000,
-                    "lg_cpu_pct": lg, "lg_max_core_pct": lg, "round": sess, "rps": rps, "non_2xx": errs, "conn_errors": 0, "lat": LAT, "_busy": busy})
+                    "lg_cpu_pct": lg, "lg_max_core_pct": lg, "round": sess, "rps": rps, "non_2xx": errs, "conn_errors": 0, "lat": LAT, "_busy": busy, **({"profiled": True} if profiled else {})})
         t += 14_000
     end = t
     rows, cnt = [], {k_: [0] * 8 for k_ in ("cpu", "cpu1", "cpu2")}
@@ -102,9 +102,9 @@ class Judge(unittest.TestCase):
         self.d = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
 
-    def run_judge(self, specs, sweep=None, cells="small-ka", extra_args=()):
+    def run_judge(self, specs, sweep=None, cells="small-ka", extra_args=(), profiled=False):
         (self.d / "run").mkdir(exist_ok=True)
-        write_slice(self.d / "run", specs)
+        write_slice(self.d / "run", specs, profiled=profiled)
         sw = self.d / "sweep.json"
         sw.write_text(json.dumps(sweep or sweep_doc()))
         out = self.d / "out.json"
@@ -126,6 +126,20 @@ class Judge(unittest.TestCase):
         sp = [r for c in cells for r in specs_for(c, wobble=0.1)]
         rc, doc = self.run_judge(sp, sweep=sweep_doc(), cells=" ".join(cells))
         self.assertEqual((rc, doc["overall"]["verdict"]), (0, "PASS"))
+
+    def test_profiled_sessions_never_pass_but_keep_other_verdicts(self):
+        # プロファイル採取ありの回（#1311）。PASS 相当は BLOCKED(profiled_sessions) に落ち、採取なしの結果 JSON は従来のまま
+        cells = ("small-ka", "large-ka", "small-rc", "large-rc")
+        sp = [r for c in cells for r in specs_for(c, wobble=0.1)]
+        rc, doc = self.run_judge(sp, cells=" ".join(cells), profiled=True)
+        self.assertEqual((rc, doc["overall"]["verdict"]), (2, "BLOCKED"))
+        self.assertIn("profiled_sessions", doc["overall"]["reason_codes"])
+        self.assertTrue(all(c["verdict"] == "PASS" for c in doc["cells"]))
+        rc, doc = self.run_judge([r for c in cells for r in specs_for(c, f=80.0, wobble=0.1)], cells=" ".join(cells), profiled=True)
+        self.assertEqual((rc, doc["overall"]["verdict"]), (1, "FAIL"))
+        self.assertIn("profiled_sessions", doc["overall"]["reason_codes"])
+        rc, doc = self.run_judge(sp, cells=" ".join(cells))
+        self.assertEqual((rc, doc["overall"]["verdict"], doc["overall"]["reason_codes"]), (0, "PASS", []))
 
     def test_fail_when_fandhe_slower_by_more_than_t(self):
         rc, doc = self.run_judge(specs_for("small-ka", f=90.0, a=100.0, wobble=0.1))

@@ -7,8 +7,10 @@
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 40 セッション、c=256
 # - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
-# - run <run-id> --out-dir D [--cells "..."] [--resume]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
+# - run <run-id> --out-dir D [--cells "..."] [--resume] [--profile on|ab]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
 #                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
+#                --profile on|ab: セッションの窓ごとに perf と VM の指標を採り（診断用。採取ありの回は判定が PASS にならない）、
+#                セルごとに畳んで ${out}/profile/<セル>.tar.gz へ回収する（#1311、benches/README.md）
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
 # - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
@@ -23,6 +25,8 @@ SESSIONS="${ADR1_SESSIONS:-40}"
 CELLS_DEFAULT="small-rc large-ka large-rc small-ka" # T が未測定のセルを先に（途中で止まっても必須分が残る）
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/profile-collect.sh
+source "${BENCH_DIR}/lib/profile-collect.sh"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 [[ "${SESSIONS}" =~ ^[0-9]{1,4}$ ]] || die_usage "ADR1_SESSIONS は整数"
 
@@ -86,18 +90,20 @@ cmd_judge() { python3 -I "${PY}" judge "$@"; }
 # --- run: 作成済みの VM 組で全体を回す ----------------------------------------------------------
 
 cmd_run() {
-    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
             --cells) cells="${2:-}"; shift 2 ;;
             --dry-run) dry=1; shift ;;
             --resume) resume=1; shift ;;
+            --profile) prof="${2:-}"; shift 2 ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
         esac
     done
     [[ "${id}" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die_usage "run: run-id が不正"
+    case "${prof}" in "" | on | ab) ;; *) die_usage "run: --profile は on か ab" ;; esac
     case "${out}" in "" | *..*) die_usage "run: --out-dir が不正（空または .. を含む）" ;; /*) ;; *) die_usage "run: --out-dir は絶対パス" ;; esac
     local c
     [ -n "${cells//[[:space:]]/}" ] || die_usage "run: --cells が空"
@@ -108,6 +114,7 @@ cmd_run() {
     local plan=(
         "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
         "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
+    [ -z "${prof}" ] || plan+=("profile(${prof}) ${id}: セル別に profile-fold → profile-pack → get -> ${out}/profile/<セル>.tar.gz（sha256 を照合）→ profile-summary")
     if [ "${dry}" = 1 ]; then
         printf '計画: %s\n' "${plan[@]}"
         return 0
@@ -149,6 +156,8 @@ cmd_run() {
     mv "${ref}.tmp" "${ref}"
     # 回収済みの判定は client・server の両ログがそろい、client が完了 META を持つものだけ（途中で切れた組はやり直す）
     slice_done() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
+    # プロファイル有効の回は、回収済みのプロファイル tar もそろったセルだけを完了とみなす
+    cell_done() { slice_done "${out}/sessions/client-$1.out" "${out}/sessions/server-$1.log" && { [ -z "${prof}" ] || [ -s "${out}/profile/$1.tar.gz" ]; }; }
     if ! slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log"; then
         BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
@@ -157,14 +166,27 @@ cmd_run() {
         slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log" || die_usage "スイープのログが完了していない"
     fi
     # セッションの回収ファイル名はセル名（--resume で --cells の順序・対象を変えても別セルと取り違えない）
+    local cmd_serve_args="--max-seconds 3000" drive_extra=()
+    if [ -n "${prof}" ]; then
+        cmd_serve_args="--max-seconds $((3000 + 20 * SESSIONS * 3)) --profile"
+        drive_extra=(--profile "${prof}")
+        mkdir -p "${out}/profile"
+    fi
     for c in ${cells}; do
-        ! slice_done "${out}/sessions/client-${c}.out" "${out}/sessions/server-${c}.log" || continue
-        BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
-            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}" --sessions "${SESSIONS}"
+        ! cell_done "${c}" || continue
+        BENCH_SERVER_CMD="bash benches/adr1-judge.sh serve ${cmd_serve_args}" \
+            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}" --sessions "${SESSIONS}" ${drive_extra[@]+"${drive_extra[@]}"}
         cp "${base}/${id}/client.out" "${out}/sessions/client-${c}.out"
         cp "${base}/${id}/server.log" "${out}/sessions/server-${c}.log"
         slice_done "${out}/sessions/client-${c}.out" "${out}/sessions/server-${c}.log" || die_usage "セル ${c} のログが完了していない"
+        [ -z "${prof}" ] || collect_profile "${runsh}" "${id}" "${out}" "${c}"
     done
+    if [ -n "${prof}" ]; then
+        local sum_args=() f
+        for f in "${out}"/sessions/server-*.log; do sum_args+=(--server-log "${f}"); done
+        for f in "${out}"/sessions/client-*.out; do sum_args+=(--client-out "${f}"); done
+        bash "${BASELINE}" profile-summary --out "${out}/profile/summary.json" "${sum_args[@]}" >/dev/null || echo "警告: profile-summary に失敗した（判定は続ける）" >&2
+    fi
     cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
     cmd_judge --sweep-dir "${out}/sweep" --run-dir "${out}/sessions" --build-info "${ref}" --out "${out}/adr1-judge.json" --cells "${cells}"
 }
