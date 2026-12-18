@@ -141,7 +141,7 @@ found="$("${GH}" api --paginate --slurp "repos/${nwo}/issues?state=open&labels=$
     die 1 "issue の一覧取得に失敗した（起票も追記もしない）"
 [ -n "${found}" ] || die 1 "issue の一覧が空出力だった（起票も追記もしない）"
 num="$(jq -r --arg t "${title}" '
-    if type != "array" then error("配列でない") else . end
+    if type != "array" or length == 0 then error("配列でない・0 ページ") else . end
     | [.[] | if type != "array" then error("ページが配列でない") else . end | .[]
        | select((has("pull_request") | not) and .title == $t)]
     | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||

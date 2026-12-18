@@ -100,6 +100,8 @@ echo '[]' >"${TMP}/list.json"
 T_API_EMPTY=1 t "rc 0 で空出力なら異常終了（起票・追記なし）" 1 "" "issue create" -- "${A[@]}" --apply
 echo '{}' >"${TMP}/raw.json"
 T_API_RAW="${TMP}/raw.json" t "rc 0 のオブジェクトは異常終了" 1 "" "issue create" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/raw.json"
+T_API_RAW="${TMP}/raw.json" t "0 ページの応答は異常終了" 1 "" "issue create" -- "${A[@]}" --apply
 echo '[{}]' >"${TMP}/raw.json"
 T_API_RAW="${TMP}/raw.json" t "ページが配列でなければ異常終了" 1 "" "issue create" -- "${A[@]}" --apply
 echo "[[{\"number\":1,\"title\":\"他\"}],[{\"number\":9,\"title\":\"[層3/FAIL] ${IND}\"}]]" >"${TMP}/raw.json"
