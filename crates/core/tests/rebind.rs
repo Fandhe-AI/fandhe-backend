@@ -8,8 +8,8 @@
 //!   「idle keep-alive 接続の扱い（公開契約、イシュー #518）」）。grace 超過後は強制クローズされる
 //! - shutdown 確定後の `rebind`: grace を待たず速やかに `Err` を返し、呼び出し元で bind した新 listener も解放される
 //! - 拡張点: `Middleware` / `RequestGate` / `UpgradeHandler` / `Interceptor` / `Handler` は再登録なしで呼ばれ続ける
-//! - backlog: 差し替えと競合する接続は、accept 済み・backlog から drain のどちらでも 200 でサーブされる。
-//!   `max_connections` 枯渇時は drain せず grace を待たずに rebind を完了し、滞留接続は応答なしで閉じる
+//! - backlog: `max_connections` 枯渇時は drain せず grace を待たずに rebind を完了し、滞留接続は応答なしで閉じる。
+//!   drain されて 200 になる正常系はタイミングに依らせないため `server.rs` の単体テストで検証する（#1307）
 //! - `run_until_without_rebind_handle_behaves_as_before`: `rebind_handle` を呼ばない経路は通常どおり動作する
 //!   （チャネル非生成のゼロコストは非公開フィールドのため直接検証できない）
 
@@ -792,78 +792,6 @@ impl Handler for SlowHandler {
             Box::pin(std::future::ready(Response::empty(200)))
         }
     }
-}
-
-/// 受け入れ基準「有界サーブ」の統合テスト（イシュー #501）。
-///
-/// listener 差し替えと競合するクライアント接続を反復発行し、差し替え前に
-/// 通常 accept された場合・backlog から有界 drain された場合のいずれでも
-/// 200 で応答することを検証する（`drain_listener_backlog` 導入前は、
-/// backlog 滞留に競合したクライアントが RST を受け取り失敗しうる回帰検知
-/// テスト）。
-///
-/// `TcpStream::connect` の完了（3-way handshake 完了）を rebind 発行の
-/// **前**に確定させる。これにより「listener が既に閉じられており SYN 自体
-/// が拒否される」（accept backlog 云々とは無関係な `ConnectionRefused`）
-/// という別種の競合を排除しつつ、「connect 完了後・`listener.accept()` に
-/// よる実際の accept 前」という本イシューが対象とする backlog 滞留の窓は
-/// 温存する（`run_until` の accept ループは別タスクで独立して進行するため、
-/// connect 完了時点でまだ userspace `accept()` されているとは限らない）。
-#[tokio::test(flavor = "multi_thread")]
-async fn rebind_serves_connection_racing_with_swap() {
-    let server = Server::new().handler(FixedHandler);
-    let mut bound = server.bind("127.0.0.1:0").await.unwrap();
-    let mut old_addr = bound.local_addr().unwrap();
-    let rebind = bound.rebind_handle();
-
-    let run_task = tokio::spawn(async move { bound.run().await });
-
-    for iteration in 0..10u32 {
-        // connect 自体は rebind 発行前に完了させる（3-way handshake 完了を
-        // 保証。listener がまだ開いているうちに接続を確立する）。この時点
-        // でサーバ側が既に `accept()` 済みかどうかは問わない
-        // （accept 済みなら通常経路、未 accept なら backlog 滞留として
-        // 後続の rebind の drain 対象になる）。
-        let mut stream = TcpStream::connect(old_addr).await.unwrap_or_else(|e| {
-            panic!("iteration={iteration}: listener が開いている間の connect は成功するはず: {e}")
-        });
-        stream
-            .write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
-            .await
-            .unwrap();
-
-        // レスポンス読み取りを rebind と並行して発行する（`tokio::spawn` +
-        // multi_thread ランタイムで実並行を確保し、「差し替え直前に accept
-        // される」「backlog から drain される」両方のタイミングを再現
-        // しうるようにする）。
-        let client_task: tokio::task::JoinHandle<Vec<u8>> =
-            tokio::spawn(async move { read_response(&mut stream).await });
-
-        let new_addr = timeout(Duration::from_secs(5), rebind.rebind("127.0.0.1:0"))
-            .await
-            .unwrap_or_else(|_| {
-                panic!("iteration={iteration}: rebind はタイムアウトせず完了するはず")
-            })
-            .unwrap_or_else(|e| panic!("iteration={iteration}: rebind は成功するはず: {e}"));
-
-        let response = timeout(Duration::from_secs(5), client_task)
-            .await
-            .unwrap_or_else(|_| {
-                panic!("iteration={iteration}: クライアントタスクは有界時間内に終わるはず")
-            })
-            .expect("client task は panic しないはず");
-
-        let text = String::from_utf8_lossy(&response);
-        assert!(
-            text.starts_with("HTTP/1.1 200 OK\r\n"),
-            "iteration={iteration}: 旧 listener の accept backlog 滞留接続も \
-             有界 drain でサーブされ 200 になるはず（実際: {text}）"
-        );
-
-        old_addr = new_addr;
-    }
-
-    run_task.abort();
 }
 
 /// 受け入れ基準「fail-closed（permit ゲートを迂回しない）」の統合テスト

@@ -322,6 +322,11 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 `shutdown_flag=true` にした）旧世代 `join_set` へ積まれ、5 節の
 `spawn_generation_drain` による grace 付き背景 drain へそのまま合流する。
 
+unix では、`Pending` を見たら旧 listener の fd を 1 回だけ複製し、非ブロッキング
+`accept(2)` を直接試す（`WouldBlock` で初めて空とみなす）。tokio の readiness が
+キューへの到着より遅れて反映され、キューにある接続を `Pending` で取りこぼす場合が
+あるため（#1307 で観測）。待たない・permit ゲート・件数上限の有界性は変わらない。
+
 ### 7.3 残存する限界
 
 - `max_connections` 到達時（permit 枯渇時）に drain できなかった滞留分は
@@ -330,7 +335,12 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 - `REBIND_BACKLOG_DRAIN_LIMIT` 超過分・drain 中の `poll_accept` エラー
   以降の滞留分も従来どおり RST
 - drain の「Ready の間だけ」判定と同時刻に到着中の接続（3-way handshake
-  未完了分）は対象外
+  未完了分）は対象外。macOS ではクライアントの connect 完了後も accept キュー
+  への到着が遅れることがあり（観測では数十〜百 µs）、この間に差し替えた接続は
+  RST を受ける。旧統合テスト `rebind_serves_connection_racing_with_swap` は
+  「connect 完了 = キュー到着」を前提にしてこの窓で断続的に落ちたため（#1307）、
+  キュー到着後に rebind を送る単体テストへ置き換えた。窓を狭める案 C は 7.1 の
+  判断どおり採らない
 
 ## 8. 検証
 
@@ -338,6 +348,7 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 cargo build -p fandhe-backend-core                  # feature なし
 cargo build -p fandhe-backend-core --all-features   # 全 feature
 cargo test -p fandhe-backend-core --test rebind
+cargo test -p fandhe-backend-core --lib -- drain_backlog rebind_serves_connection_queued_in_old_backlog
 cargo test -p fandhe-backend-core --all-features
 cargo test -p fandhe-backend-core
 cargo tree -p fandhe-backend-core -e features        # tokio feature が 5 つのまま
