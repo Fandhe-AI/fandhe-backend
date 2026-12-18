@@ -338,6 +338,11 @@ class SessionProfiler:
                    "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             self.active = act
             self._launch(act)
+            # perf の取得可否に関わらず期限を張る（VM 指標の確定を PROFSTOP 不達でも保証する）
+            t = threading.Timer(self.max_window_s, self._on_timeout, args=(act,))
+            t.daemon = True
+            act["timer"] = t
+            t.start()
             if act["proc"]:
                 return {"ok": True, "perf": "recording"}
             return {"ok": True, "perf": "unavailable", "reason": act["perf"].get("reason", "不明")}
@@ -373,10 +378,6 @@ class SessionProfiler:
             return
         act["proc"] = proc
         act["perf"] = {"status": "recording"}
-        t = threading.Timer(self.max_window_s, self._on_timeout, args=(act,))
-        t.daemon = True
-        act["timer"] = t
-        t.start()
 
     def _on_timeout(self, act):
         """期限到達。排他制御下で通常の停止処理（SIGINT・猶予後の kill・VM 指標の確定・未取得理由の記録）まで済ませる。"""

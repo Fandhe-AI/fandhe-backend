@@ -263,6 +263,18 @@ class Capture(unittest.TestCase):
         finally:
             e.close()
 
+    def test_window_timeout_without_perf(self):
+        e = Env("ok", perf=False, max_window_s=0.3, stop_wait_s=0.4)
+        try:
+            e.p.start("fandhe", "s1", 4242)
+            time_sleep(1.0)
+            pubs = [o for k, o in e.emitted if k == "PROF"]
+            self.assertEqual(len(pubs), 1)
+            self.assertTrue(pubs[0]["window_timeout"])
+            self.assertEqual(e.p.stop("fandhe", "s1")["perf"], "unavailable")
+        finally:
+            e.close()
+
     def test_disk_low(self):
         e = Env("ok", disk_usage=lambda p: SimpleNamespace(free=1 << 30))
         try:
