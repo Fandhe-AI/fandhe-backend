@@ -182,7 +182,8 @@ JRC=$?
 check "judge は +10% 退行で exit 1 と FAIL" bash -c "[ ${JRC} = 1 ] && [ \"\$(jq -r .verdict '${TMP}/j.out')\" = FAIL ]"
 
 # 判定器の出力をそのまま本物の警報スクリプト（dry-run・偽 gh）へ渡せること（形の食い違いを防ぐ）
-printf '#!/bin/sh\necho "[]"\n' >"${TMP}/gh-empty"
+# shellcheck disable=SC2016 # 偽 gh の本文で、展開しない
+printf '#!/bin/sh\ncase "$1" in repo) echo o/r ;; *) echo "[[]]" ;; esac\n' >"${TMP}/gh-empty"
 chmod +x "${TMP}/gh-empty"
 python3 -I "${ROOT}/benches/lib/regression_judge.py" blocked --reason unavailable --cur-sha "${HEAD_SHA}" --detail "x" --out "${TMP}/jb.json" 2>/dev/null
 check "判定器の verdict（FAIL・BLOCKED）から警報の本文を組み立てられる" bash -c "

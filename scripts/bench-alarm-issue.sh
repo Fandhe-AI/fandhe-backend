@@ -10,7 +10,8 @@
 # - 既定は表示のみ（dry-run）。`--apply` のときだけ gh を書き込みで呼ぶ
 # - 抑止キー: タイトル `[層N/判定] 指標` の完全一致。open の同名 issue があれば新規起票せずコメントで追記する
 # - メンション・assignee・外部通知は付けない。組み立てた本文にも識別子の検査をかける（多層防御）
-# - 検索に失敗したら起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
+# - 既存警報は REST の issue 一覧（検索索引を通らない）から探す。gh 2.x の `--slurp` が要る（索引の遅れで重複しないため）
+# - 一覧の取得に失敗したら起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
 # - 終了コード: 0 成功 / 1 gh の失敗 / 2 入力・前提エラー
 # - テスト用: BENCH_ALARM_GH（gh の差し替え）
 set -euo pipefail
@@ -131,11 +132,20 @@ title="[層${layer}/${verdict}] ${indicator}"
 pat='/home/|/Users/|(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}|(^|[^0-9A-Za-z_:])([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?([^0-9A-Za-z_:]|$)|fandhe-bench-r[0-9]{8}|(^|[^0-9])r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|[A-Za-z0-9-]+\.(internal|local)([^A-Za-z0-9-]|$)|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[a-z]{2,}|(^|[^A-Za-z0-9_`])@[A-Za-z0-9_-]+'
 if grep -Eq -- "${pat}" <<<"${title}"$'\n'"${body}"; then die 2 "組み立てた本文に識別子らしき文字列がある。送らない"; fi
 echo "[bench-alarm-issue] タイトル: ${title}" >&2
-# 検索は指標名のフレーズで行い、絞り込みはタイトルの完全一致で行う（検索構文は角括弧・非 ASCII の区別が保証されないため）
-found="$("${GH}" issue list --state open --label "${LABEL}" --search "in:title \"${indicator}\"" --json number,title --limit 100)" ||
-    die 1 "issue の検索に失敗した（起票も追記もしない）"
-num="$(jq -r --arg t "${title}" '[.[] | select(.title == $t)] | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
-    die 1 "検索結果を解釈できない"
+# 対象リポジトリを 1 回で確定し、一覧・起票・追記に同じ値を使う
+nwo="$("${GH}" repo view --json nameWithOwner --jq .nameWithOwner)" || die 1 "対象リポジトリを特定できない（起票も追記もしない）"
+[[ "${nwo}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 1 "対象リポジトリの形式が不正（起票も追記もしない）"
+# REST の一覧は検索索引を通らず、直前の起票も見える。PR は除き、タイトルの完全一致で絞る
+label_q="$(jq -rn --arg l "${LABEL}" '$l | @uri')"
+found="$("${GH}" api --paginate --slurp "repos/${nwo}/issues?state=open&labels=${label_q}&per_page=100")" ||
+    die 1 "issue の一覧取得に失敗した（起票も追記もしない）"
+[ -n "${found}" ] || die 1 "issue の一覧が空出力だった（起票も追記もしない）"
+num="$(jq -r --arg t "${title}" '
+    if type != "array" then error("配列でない") else . end
+    | [.[] | if type != "array" then error("ページが配列でない") else . end | .[]
+       | select((has("pull_request") | not) and .title == $t)]
+    | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
+    die 1 "一覧を解釈できない（起票も追記もしない）"
 
 if [ "${recover}" = 1 ]; then
     [ -n "${num}" ] || { echo "[bench-alarm-issue] 回復コメントの対象となる open issue はない" >&2; exit 0; }
@@ -151,7 +161,7 @@ if [ "${apply}" = 0 ]; then
     exit 0
 fi
 if [ "${action}" = create ]; then
-    "${GH}" issue create --title "${title}" --label "${LABEL}" --body "${body}" || die 1 "起票に失敗した"
+    "${GH}" issue create -R "${nwo}" --title "${title}" --label "${LABEL}" --body "${body}" || die 1 "起票に失敗した"
 else
-    "${GH}" issue comment "${num}" --body "${body}" || die 1 "コメントに失敗した"
+    "${GH}" issue comment -R "${nwo}" "${num}" --body "${body}" || die 1 "コメントに失敗した"
 fi
