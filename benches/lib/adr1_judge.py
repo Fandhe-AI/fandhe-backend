@@ -334,6 +334,8 @@ def load_sessions(run_dir, windows=False):
                 if pt["rps"] > 0:
                     rec["cpu_us"] = ws["busy_all_jiffies"] / bl.CLK * 1e6 / (pt["rps"] * ws["dt_s"])
                     rec["pinned_cpu_us"] = ws["pinned_busy_jiffies"] / bl.CLK * 1e6 / (pt["rps"] * ws["dt_s"])
+            if pt.get("profiled"):
+                rec["profiled"] = True
             recs.append(rec)
         raws += [{"path": f.name, "sha256": sha256_of(f), "bytes": f.stat().st_size} for f in (cp, sp)]
     seen = set()
@@ -525,7 +527,15 @@ def run_judge(recs, pre, cells, seed, boot, fp_reps):
             res_cells.append(_fin(c, "BLOCKED", "no_data", "このセルのセッションが無い"))
         else:
             res_cells.append(judge_cell(cell, recs, pre, seed, boot, fp_reps))
-    return res_cells, overall(res_cells, run_blocked)
+    ov = overall(res_cells, run_blocked)
+    if any(r.get("profiled") for r in recs):
+        # 採取（perf 自身・サンプリング割り込み）が RPS とマシン全体の CPU を汚すため、採取ありの回は PASS にしない（診断用）
+        n = sum(1 for r in recs if r.get("profiled"))
+        ov = dict(ov, reason_codes=sorted(set(ov["reason_codes"]) | {"profiled_sessions"}),
+                  reasons=ov["reasons"] + ["プロファイル採取ありのセッションが %d 件。判定には使えない" % n])
+        if ov["verdict"] == "PASS":
+            ov["verdict"] = "BLOCKED"
+    return res_cells, ov
 
 
 def build_result(a):

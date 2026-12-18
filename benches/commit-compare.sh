@@ -8,8 +8,9 @@
 # - serve:   サーバ VM。全腕を CPU 固定（既定 1,2）で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive-sessions:      負荷生成 VM。large-ka・c=256 を 1 窓 10 秒（warmup 2 秒）で、毎回サーバを再起動し腕の順序を回転・反転して N セッション（CC_SESSIONS、既定 24）
 # - drive-slice "<腕...>": 負荷生成 VM。#1091 方式（--sessions なし、腕ごとに 3 窓の中央値）。スライス 1 = fandhe の腕、スライス 2 = actix と分けて呼ぶ
-# - run <run-id> --out-dir D --a SHA --b SHA [--extra ...] [--bins-tar F] [--slices] [--sessions N] [--dry-run]: 作成済みの VM 組に対し
+# - run <run-id> --out-dir D --a SHA --b SHA [--extra ...] [--bins-tar F] [--slices] [--sessions N] [--profile on|ab] [--dry-run]: 作成済みの VM 組に対し
 #            ビルド（または --bins-tar の展開）→ 来歴の照合 → セッション → （--slices なら）スライス → 回収 → 集計。VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。
+#            --profile on|ab: セッションの窓ごとに perf と VM の指標を採り、${out}/profile/sessions.tar.gz へ回収する（診断用、#1311）。
 #            --bins-tar が無ければビルド後にそこへ回収し、あれば put して展開する（2 組目以降の使い回し。sha256 を照合する）
 # - refs-check --a SHA --b SHA: 手元。両 commit 間で actix-ref のビルドに効く差が無いかを git の中身から確かめる（終了コード 1 = 差あり）
 # - arms: 検証済みの腕の並び（CC_ARMS または既定）を表示する
@@ -265,8 +266,22 @@ cmd_analyze() { python3 -I "${PY}" analyze "$@"; }
 # 回収したログが完了している（client・server の両方が空でなく、client が完了 META を持つ）
 slice_ok() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
 
+# collect_profile: サーバ VM でプロファイルを畳み、tar にして手元へ回収する（sha256 を照合。不一致はフェイルクローズ）
+collect_profile() {
+    local runsh="$1" id="$2" out="$3" c="$4" rem="bench-profile-${4}.tar.gz" res want got part="${3}/profile/${4}.tar.gz.part"
+    bash "${runsh}" exec "${id}" -- bash benches/baseline-2host.sh profile-fold || echo "警告: profile-fold に失敗した（未取得として扱う）" >&2
+    res="$(bash "${runsh}" exec "${id}" -- bash -lc 'rm -f "$HOME/'"${rem}"'"; bash benches/baseline-2host.sh profile-pack --out "$HOME/'"${rem}"'"')" || die_usage "profile-pack が失敗した"
+    want="$(grep -o 'sha256=[0-9a-f]\{64\}' <<<"${res}" | tail -1 | cut -d= -f2)"
+    [ -n "${want}" ] || die_usage "profile-pack の出力に sha256 が無い"
+    rm -f "${part}"
+    bash "${runsh}" get "${id}" "${rem}" "${part}"
+    got="$(sha256_of "${part}")"
+    [ "${got}" = "${want}" ] || { rm -f "${part}"; die_usage "回収したプロファイル tar の sha256 が pack の出力と一致しない（${c}）"; }
+    mv "${part}" "${out}/profile/${c}.tar.gz"
+}
+
 cmd_run() {
-    local id="" out="" a="" b="" tarf="" slices=0 dry=0 n="${SESSIONS}" extras=()
+    local id="" out="" a="" b="" tarf="" slices=0 dry=0 n="${SESSIONS}" prof="" extras=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
@@ -276,6 +291,7 @@ cmd_run() {
             --bins-tar) tarf="${2:-}"; shift 2 ;;
             --sessions) n="${2:-}"; shift 2 ;;
             --slices) slices=1; shift ;;
+            --profile) prof="${2:-}"; shift 2 ;;
             --dry-run) dry=1; shift ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
@@ -283,6 +299,7 @@ cmd_run() {
     done
     [[ "${id}" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die_usage "run: run-id が不正"
     [[ "${n}" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "run: --sessions は正の整数"
+    case "${prof}" in "" | on | ab) ;; *) die_usage "run: --profile は on か ab" ;; esac
     [[ "${a}" =~ ^[0-9a-f]{40}$ && "${b}" =~ ^[0-9a-f]{40}$ ]] || die_usage "run: --a・--b は 40 桁の commit SHA"
     local x xs
     local seen_extra=""
@@ -306,6 +323,7 @@ cmd_run() {
     # 順序の回転・反転は 2k セッションで 1 周する。端数があると腕の位置が偏るので警告する（偏りは位置効果として比に混ざりうる）
     [ $((n % (2 * k))) -eq 0 ] || echo "警告: --sessions ${n} は 2 x 腕数（${k}）= $((2 * k)) の倍数でない。腕の測定位置が偏る" >&2
     est=$((n * k * 18 + 600))
+    [ -z "${prof}" ] || est=$((est + 20 * n * k))
     [ "${est}" -le 14400 ] || est=14400
     local runsh="${BENCH_DIR}/infra/run.sh" base="${BENCH_INFRA_OUT_BASE:-${BENCH_DIR}/out/infra}"
     local build_args=(--a "${a}" --b "${b}")
@@ -319,6 +337,7 @@ cmd_run() {
     fi
     plan+=("measure(sessions x${n}, arms=${arms}, ${CELL}, c=${CONNS}) -> ${out}/sessions")
     [ "${slices}" = 0 ] || plan+=("measure(slice 1: fandhe の腕) -> ${out}/slices/client-1.out" "measure(slice 2: actix) -> ${out}/slices/client-2.out")
+    [ -z "${prof}" ] || plan+=("profile(${prof}): profile-fold → profile-pack → get -> ${out}/profile/sessions.tar.gz（sha256 を照合）→ profile-summary")
     plan+=("collect build-ref.json・env-manifest -> ${out}" "analyze -> ${out}/commit-compare.json")
     if [ "${dry}" = 1 ]; then
         printf '計画: %s\n' "${plan[@]}"
@@ -353,12 +372,18 @@ cmd_run() {
     for x in ${extras[@]+"${extras[@]}"}; do expect+=(--arm "${x}"); done
     expect+=(--arm "actix=${b}")
     python3 -I "${PY}" check-ref --ref "${out}/build-ref.json" "${expect[@]}" || die_usage "来歴が今回の --a・--b・--extra と一致しない（別の比較の成果物か。--bins-tar を作り直す）"
-    local serve="bash benches/commit-compare.sh serve --max-seconds ${est}"
-    BENCH_SERVER_CMD="${serve}" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" "CC_SESSIONS=${n}" bash benches/commit-compare.sh drive-sessions --install-oha
+    local serve="bash benches/commit-compare.sh serve --max-seconds ${est}" prof_drive=()
+    if [ -n "${prof}" ]; then serve="${serve} --profile"; prof_drive=(--profile "${prof}"); mkdir -p "${out}/profile"; fi
+    BENCH_SERVER_CMD="${serve}" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" "CC_SESSIONS=${n}" bash benches/commit-compare.sh drive-sessions --install-oha ${prof_drive[@]+"${prof_drive[@]}"}
     cp "${base}/${id}/client.out" "${out}/sessions/client-1.out"
     cp "${base}/${id}/server.log" "${out}/sessions/server-1.log"
     cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
     slice_ok "${out}/sessions/client-1.out" "${out}/sessions/server-1.log" || die_usage "セッションのログが完了していない"
+    if [ -n "${prof}" ]; then
+        collect_profile "${runsh}" "${id}" "${out}" sessions
+        bash "${BASELINE}" profile-summary --out "${out}/profile/summary.json" --server-log "${out}/sessions/server-1.log" \
+            --client-out "${out}/sessions/client-1.out" >/dev/null || echo "警告: profile-summary に失敗した" >&2
+    fi
     local pairspec="${out}/sessions" fa
     if [ "${slices}" = 1 ]; then
         fa="${arms%,actix}"
