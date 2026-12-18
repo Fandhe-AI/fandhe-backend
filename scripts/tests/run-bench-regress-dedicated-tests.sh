@@ -56,6 +56,8 @@ chmod +x "${TMP}/gcloud" "${TMP}/alarm.sh" "${TMP}/run.sh" "${TMP}/cp.py"
 
 export REGRESS_GCLOUD="${TMP}/gcloud" REGRESS_RUN_SH="${TMP}/run.sh" REGRESS_ALARM_SH="${TMP}/alarm.sh"
 export REGRESS_CHANGEPOINT_PY="${TMP}/cp.py" REGRESS_MAIN_REF=HEAD
+# 本物の警報スクリプトを呼ぶ箇所が実行者のホームの状態ファイルを読まないよう、TMP の中へ向ける
+export BENCH_ALARM_STATE="${TMP}/alarm-state/issues.json"
 export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b REGRESS_TEST_SKIP_PUSH_CHECK=1 BENCH_GIT_REF="${HEAD_SHA}"
 
 # 名前ごとに新しい履歴・回収先を使う（名前は重複させない）

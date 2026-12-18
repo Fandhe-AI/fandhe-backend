@@ -13,30 +13,51 @@ ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
 
 cat >"${TMP}/gh" <<'STUB'
 #!/usr/bin/env bash
-# 偽 gh。`issue list`（検索索引）は常に空で、REST 一覧（api）だけが issue を返す
+# 偽 gh。`issue list`（検索索引）は常に空。REST 一覧（api ...issues?...）は open だけ、番号指定の GET（api repos/o/r/issues/N）は
+# 閉じたものも返す。T_STATEFUL=1 は起票を T_STORE に足し、T_LIST_LAG=1 なら一覧には出さない（作成直後の反映遅れ）
 echo "gh $*" >>"${T_LOG}"
 case "$1 $2" in
   "repo view") echo "o/r"; exit 0 ;;
   "issue list") echo '[]'; exit 0 ;;
   "issue create")
+    n="${T_CREATE_NUM:-100}"
     if [[ "${T_STATEFUL:-0}" == 1 ]]; then
       while [[ "$1" != "--title" ]]; do shift; done
-      n=$(($(jq length "${T_STATE}") + 100))
-      jq --arg t "$2" --argjson n "${n}" '. + [{number: $n, title: $t}]' "${T_STATE}" >"${T_STATE}.n" && mv "${T_STATE}.n" "${T_STATE}"
+      n=$(($(jq length "${T_STORE}") + 100))
+      jq --arg t "$2" --argjson n "${n}" '. + [{number: $n, title: $t}]' "${T_STORE}" >"${T_STORE}.n" && mv "${T_STORE}.n" "${T_STORE}"
     fi
+    echo "https://github.com/o/r/issues/${n}"
     exit 0 ;;
 esac
 if [[ "$1" == api ]]; then
+  if [[ "${!#}" =~ ^repos/o/r/issues/([0-9]+)$ ]]; then
+    [[ "${T_GET_FAIL:-0}" != 1 ]] || { echo '{"message":"Server Error","status":"500"}'; exit 1; }
+    src="${T_ISSUES:-${T_LIST_JSON}}"
+    [[ "${T_STATEFUL:-0}" != 1 ]] || src="${T_STORE}"
+    it="$(jq -c --argjson n "${BASH_REMATCH[1]}" '[.[] | select(.number == $n)][0] // empty
+      | {state: "open", repository_url: "https://api.github.com/repos/o/r"} + .' "${src}")"
+    [[ -n "${it}" ]] || { echo '{"message":"Not Found","status":"404"}'; exit 1; }
+    echo "${it}"
+    exit 0
+  fi
   [[ "${T_LIST_FAIL:-0}" != 1 ]] || exit 1
   [[ "${T_API_EMPTY:-0}" != 1 ]] || exit 0
   if [[ -n "${T_API_RAW:-}" ]]; then cat "${T_API_RAW}"; exit 0; fi
-  if [[ "${T_STATEFUL:-0}" == 1 ]]; then jq -c '[.]' "${T_STATE}"; else jq -c '[.]' "${T_LIST_JSON}"; fi
+  src="${T_LIST_JSON}"
+  if [[ "${T_STATEFUL:-0}" == 1 ]]; then
+    [[ "${T_LIST_LAG:-0}" != 1 ]] || { echo '[[]]'; exit 0; }
+    src="${T_STORE}"
+  fi
+  jq -c '[[.[] | select((.state // "open") == "open")]]' "${src}"
   exit 0
 fi
 exit 0
 STUB
 chmod +x "${TMP}/gh"
-export BENCH_ALARM_GH="${TMP}/gh" T_LOG="${TMP}/log" T_LIST_JSON="${TMP}/list.json" T_STATE="${TMP}/state.json"
+export BENCH_ALARM_GH="${TMP}/gh" T_LOG="${TMP}/log" T_LIST_JSON="${TMP}/list.json" T_STORE="${TMP}/store.json"
+# 状態ファイルは必ず TMP の中へ向ける（実行者のホームに書かない）。run() ごとに消す
+export BENCH_ALARM_STATE="${TMP}/st/issues.json" BENCH_ALARM_LOCK_WAIT=1
+unset XDG_STATE_HOME
 echo '[]' >"${TMP}/list.json"
 IND="M1 small keep-alive c256"
 SHA_C="$(printf '0123456789ab%.0s' 1)0123456789abcdef0123456789ab"
@@ -56,7 +77,11 @@ mkv "${TMP}/fail.json" FAIL none true
 mkv "${TMP}/pass.json" PASS none false
 mkv "${TMP}/passb.json" PASS none true
 
-run() { : >"${TMP}/log"; bash "${S}" "$@" >"${TMP}/out" 2>"${TMP}/err"; }
+run() {
+  : >"${TMP}/log"
+  [[ "${T_KEEP_STATE:-0}" == 1 ]] || rm -f "${BENCH_ALARM_STATE}"
+  bash "${S}" "$@" >"${TMP}/out" 2>"${TMP}/err"
+}
 t() { # 名前 期待rc ログに含む(空可) ログに含まない(空可) -- 引数...
   local name="$1" want="$2" has="$3" hasnt="$4"
   shift 5
@@ -86,8 +111,9 @@ echo '[]' >"${TMP}/list.json"
 t "REST 一覧で取得し、検索（issue list・--search・in:title）を使わない" 0 "gh api --paginate --slurp repos/o/r/issues?state=open&labels=bench-regression&per_page=100" "--search" -- "${A[@]}"
 if grep -Eq -- 'in:title|issue list' "${TMP}/log"; then ng "検索構文が残っている"; else ok "ログに in:title・issue list が無い"; fi
 t "起票・追記に対象リポジトリを明示する" 0 "issue create -R o/r" "" -- "${A[@]}" --apply
-echo '[]' >"${TMP}/state.json"
+echo '[]' >"${TMP}/store.json"
 : >"${TMP}/log"
+rm -f "${BENCH_ALARM_STATE}"
 T_STATEFUL=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>&1; rc1=$?
 T_STATEFUL=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>&1; rc2=$?
 if [[ "${rc1}${rc2}" == 00 ]] && [[ "$(grep -c 'issue create' "${TMP}/log")" == 1 ]] && [[ "$(grep -c 'issue comment -R o/r 100' "${TMP}/log")" == 1 ]]; then
@@ -106,6 +132,96 @@ echo '[{}]' >"${TMP}/raw.json"
 T_API_RAW="${TMP}/raw.json" t "ページが配列でなければ異常終了" 1 "" "issue create" -- "${A[@]}" --apply
 echo "[[{\"number\":1,\"title\":\"他\"}],[{\"number\":9,\"title\":\"[層3/FAIL] ${IND}\"}]]" >"${TMP}/raw.json"
 T_API_RAW="${TMP}/raw.json" t "2 ページ目に一致があればコメント" 0 "issue comment -R o/r 9" "issue create" -- "${A[@]}" --apply
+
+# 状態ファイル（題名 → 番号）。一覧が作成直後の issue を返さなくても、記録した番号の GET で追記にする（#1291）
+TI="[層3/FAIL] ${IND}"
+LIST_URL="repos/o/r/issues?state=open"
+mkst() { mkdir -p "${TMP}/st"; jq -n --arg t "$1" --argjson n "$2" '{version: 1, repos: {"o/r": {($t): $n}}}' >"${BENCH_ALARM_STATE}"; }
+st_num() { jq -r --arg t "${TI}" '.repos["o/r"][$t] // "none"' "${BENCH_ALARM_STATE}" 2>/dev/null; }
+echo '[]' >"${TMP}/store.json"
+rm -f "${BENCH_ALARM_STATE}"
+: >"${TMP}/log"
+T_STATEFUL=1 T_LIST_LAG=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>&1; rc1=$?
+c1="$(st_num)"
+: >"${TMP}/log"
+T_STATEFUL=1 T_LIST_LAG=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>"${TMP}/err"; rc2=$?
+if [[ "${rc1}${rc2}" == 00 ]] && [[ "${c1}" == 100 ]] && grep -Fq "gh api repos/o/r/issues/100" "${TMP}/log" &&
+  grep -Fq "issue comment -R o/r 100" "${TMP}/log" && ! grep -Fq "issue create" "${TMP}/log" && ! grep -Fq "${LIST_URL}" "${TMP}/log" &&
+  grep -Fq "記録 #100 を GET で確認した" "${TMP}/err"; then
+  ok "(a) 一覧が空（反映前）でも、起票時に記録した番号の GET で 2 回目は #100 への追記になる"; else ng "(a) 状態ファイル経由の追記（rc=${rc1}${rc2} 記録=${c1}）"; fi
+if [[ "$(find "${BENCH_ALARM_STATE}" -perm 600 | wc -l | tr -d ' ')" == 1 ]] && [[ ! -e "${BENCH_ALARM_STATE}.lock" ]] &&
+  [[ -z "$(find "${TMP}/st" -name 'issues.json.*')" ]]; then
+  ok "状態ファイルは 0600・ロックと一時ファイルを残さない"; else ng "状態ファイルの権限・後始末"; fi
+rm -f "${BENCH_ALARM_STATE}"
+t "dry-run は状態ファイルを書かない" 0 "" "issue create" -- "${A[@]}"
+if [[ ! -e "${BENCH_ALARM_STATE}" ]]; then ok "dry-run の後に状態ファイルが無い"; else ng "dry-run が状態ファイルを書いた"; fi
+echo "[{\"number\":9,\"title\":\"${TI}\"}]" >"${TMP}/list.json"
+t "一覧で見つけて追記したら、その番号を記録する" 0 "issue comment -R o/r 9" "issue create" -- "${A[@]}" --apply
+if [[ "$(st_num)" == 9 ]]; then ok "一覧経由の追記先 #9 を記録した"; else ng "一覧経由の記録（$(st_num)）"; fi
+
+# (b) 記録の番号が閉じていれば一覧の照合へ戻る（一覧にあればそこへ、無ければ起票して記録を差し替える）
+echo "[{\"number\":7,\"title\":\"${TI}\",\"state\":\"closed\"},{\"number\":12,\"title\":\"${TI}\"}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 t "(b) 記録 #7 が closed なら一覧の #12 へ追記" 0 "${LIST_URL}" "issue comment -R o/r 7" -- "${A[@]}" --apply
+if grep -Fq "issue comment -R o/r 12" "${TMP}/log" && grep -Fq "gh api repos/o/r/issues/7" "${TMP}/log" && [[ "$(st_num)" == 12 ]]; then
+  ok "(b) GET で閉じていると確かめてから一覧へ戻り、記録を #12 に差し替えた"; else ng "(b) closed の扱い（記録=$(st_num)）"; fi
+echo "[{\"number\":7,\"title\":\"${TI}\",\"state\":\"closed\"}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_CREATE_NUM=300 t "(b) closed で一覧にも無ければ起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+if [[ "$(st_num)" == 300 ]]; then ok "(b) 起票した #300 で記録を差し替えた"; else ng "(b) 起票後の記録（$(st_num)）"; fi
+
+# (c) 題名・種類・repo が違う記録は使わない
+echo "[{\"number\":7,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 t "(c) 記録 #7 の題名が違えば追記せず一覧へ戻り起票" 0 "${LIST_URL}" "issue comment" -- "${A[@]}" --apply
+if grep -Fq "issue create" "${TMP}/log"; then ok "(c) 題名不一致は起票"; else ng "(c) 題名不一致"; fi
+echo "[{\"number\":7,\"title\":\"${TI}\",\"pull_request\":{}}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 t "(c) 記録 #7 が PR なら追記しない" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+echo "[{\"number\":7,\"title\":\"${TI}\",\"repository_url\":\"https://api.github.com/repos/other/r\"}]" >"${TMP}/list.json"
+echo '[]' >"${TMP}/issues.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_ISSUES="${TMP}/list.json" T_LIST_JSON="${TMP}/issues.json" t "(c) 記録 #7 が別 repo の issue なら追記しない" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+
+# (d) GET の失敗。404 は「無い」と同じ。それ以外は一覧に無ければ起票しない（失敗を「無い」と読まない）
+echo '[]' >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_GET_FAIL=1 t "(d) GET 失敗・一覧にも無ければ起票も追記もせず rc 1" 1 "${LIST_URL}" "issue create" -- "${A[@]}" --apply
+if grep -Fq "issue comment" "${TMP}/log"; then ng "(d) GET 失敗で追記した"; else ok "(d) GET 失敗で追記もしない"; fi
+echo "[{\"number\":7,\"title\":\"${TI}\"}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_GET_FAIL=1 t "(d) GET 失敗でも一覧にあれば追記" 0 "issue comment -R o/r 7" "issue create" -- "${A[@]}" --apply
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_GET_FAIL=1 T_LIST_FAIL=1 t "(d) GET 失敗・一覧取得も失敗なら rc 1（起票・追記なし）" 1 "" "issue c" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_CREATE_NUM=301 t "(d) 404（削除・移管済み）は記録が無いのと同じで起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+if [[ "$(st_num)" == 301 ]]; then ok "(d) 404 の後の起票で記録を差し替えた"; else ng "(d) 404 後の記録（$(st_num)）"; fi
+
+# (e) 状態ファイルが壊れている・形が違う・symlink のときは止める（起票も追記も一覧照合もしない）
+for bad in '{broken' '' '[]' '{"version":2,"repos":{}}' "{\"version\":1,\"repos\":{\"o/r\":{\"${TI}\":\"7/comments\"}}}" "{\"version\":1,\"repos\":{\"o/r\":{\"${TI}\":-1}}}"; do
+  mkdir -p "${TMP}/st"
+  printf '%s' "${bad}" >"${BENCH_ALARM_STATE}"
+  T_KEEP_STATE=1 t "(e) 状態ファイルの破損（${bad:-空}）は rc 1" 1 "" "gh api" -- "${A[@]}" --apply
+  if grep -Fq "issue c" "${TMP}/log"; then ng "(e) 破損時に起票・追記した（${bad:-空}）"; fi
+done
+printf '%s' '{broken' >"${BENCH_ALARM_STATE}"
+T_KEEP_STATE=1 t "(e) dry-run でも破損は rc 1" 1 "" "gh api" -- "${A[@]}"
+mkst "${TI}" 7
+mv "${BENCH_ALARM_STATE}" "${TMP}/real-state.json"
+ln -s "${TMP}/real-state.json" "${BENCH_ALARM_STATE}"
+T_KEEP_STATE=1 t "(e) symlink の状態ファイルは rc 1" 1 "" "gh api" -- "${A[@]}" --apply
+rm -f "${BENCH_ALARM_STATE}" "${TMP}/real-state.json"
+
+# 並行実行: ロックが取れなければ起票しない（残ったロックは自動で消さない）
+mkdir -p "${BENCH_ALARM_STATE}.lock"
+t "ロックを取れなければ rc 1（起票・追記なし）" 1 "" "issue c" -- "${A[@]}" --apply
+if [[ -d "${BENCH_ALARM_STATE}.lock" ]]; then ok "他の実行のロックは消さない"; else ng "他の実行のロックを消した"; fi
+rmdir "${BENCH_ALARM_STATE}.lock"
+echo "[{\"number\":11,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/store.json"
+mkst "[層3/BLOCKED] ${IND}" 11
+T_KEEP_STATE=1 T_STATEFUL=1 T_LIST_LAG=1 t "回復コメントも記録の番号へ（一覧が空でも）" 0 "issue comment -R o/r 11" "${LIST_URL}" -- --layer 3 --verdict BLOCKED --indicator "${IND}" --recover --apply
+echo '[]' >"${TMP}/list.json"
 
 # 予算超過は PASS でも起票できる（BUDGET）。超過していない verdict では拒否
 t "PASS でも予算超過なら [層3/BUDGET] を起票" 0 "issue create -R o/r --title [層3/BUDGET] ${IND}" "" -- --layer 3 --verdict BUDGET --indicator "${IND}" --verdict-file "${TMP}/passb.json" --apply

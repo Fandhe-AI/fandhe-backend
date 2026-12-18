@@ -10,10 +10,12 @@
 # - 既定は表示のみ（dry-run）。`--apply` のときだけ gh を書き込みで呼ぶ
 # - 抑止キー: タイトル `[層N/判定] 指標` の完全一致。open の同名 issue があれば新規起票せずコメントで追記する
 # - メンション・assignee・外部通知は付けない。組み立てた本文にも識別子の検査をかける（多層防御）
-# - 既存警報は REST の issue 一覧から探す（`gh api --slurp` が要る）。起票の数秒後まで一覧に出ないことがあり、その間の再実行は重複する（#1291）
-# - 一覧の取得に失敗したら起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
-# - 終了コード: 0 成功 / 1 gh の失敗 / 2 入力・前提エラー
-# - テスト用: BENCH_ALARM_GH（gh の差し替え）
+# - 既存警報の探し方: 状態ファイル（題名 → 番号、repo の外）の番号を GET で確かめ、使えなければ REST の issue 一覧で照合する。
+#   一覧は起票の数秒後まで新しい issue を返さないため、起票した番号を記録しておく（詳細: docs/design/bench-regression-detection.md 12.5）
+# - 一覧の取得失敗・状態ファイルの破損・ロック待ちの超過は、起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
+# - 終了コード: 0 成功 / 1 gh・状態ファイルの失敗 / 2 入力・前提エラー
+# - 環境変数: BENCH_ALARM_STATE（状態ファイル。既定 ${XDG_STATE_HOME:-~/.local/state}/fandhe-bench-alarm/issues.json）、
+#   BENCH_ALARM_LOCK_WAIT（ロック待ちの秒数、既定 30）、BENCH_ALARM_GH（テスト用の gh の差し替え）
 set -euo pipefail
 
 GH="${BENCH_ALARM_GH:-gh}"
@@ -132,20 +134,103 @@ title="[層${layer}/${verdict}] ${indicator}"
 pat='/home/|/Users/|(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}|(^|[^0-9A-Za-z_:])([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?([^0-9A-Za-z_:]|$)|fandhe-bench-r[0-9]{8}|(^|[^0-9])r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|[A-Za-z0-9-]+\.(internal|local)([^A-Za-z0-9-]|$)|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[a-z]{2,}|(^|[^A-Za-z0-9_`])@[A-Za-z0-9_-]+'
 if grep -Eq -- "${pat}" <<<"${title}"$'\n'"${body}"; then die 2 "組み立てた本文に識別子らしき文字列がある。送らない"; fi
 echo "[bench-alarm-issue] タイトル: ${title}" >&2
-# 対象リポジトリを 1 回で確定し、一覧・起票・追記に同じ値を使う
+# 対象リポジトリを 1 回で確定し、照合・起票・追記・状態ファイルのキーに同じ値を使う
 nwo="$("${GH}" repo view --json nameWithOwner --jq .nameWithOwner)" || die 1 "対象リポジトリを特定できない（起票も追記もしない）"
 [[ "${nwo}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 1 "対象リポジトリの形式が不正（起票も追記もしない）"
-# REST の一覧は検索索引を通らないが、起票直後の数秒は出ないことがある（実測 1 回）。PR は除き、タイトルの完全一致で絞る
-label_q="$(jq -rn --arg l "${LABEL}" '$l | @uri')"
-found="$("${GH}" api --paginate --slurp "repos/${nwo}/issues?state=open&labels=${label_q}&per_page=100")" ||
-    die 1 "issue の一覧取得に失敗した（起票も追記もしない）"
-[ -n "${found}" ] || die 1 "issue の一覧が空出力だった（起票も追記もしない）"
-num="$(jq -r --arg t "${title}" '
-    if type != "array" or length == 0 then error("配列でない・0 ページ") else . end
-    | [.[] | if type != "array" then error("ページが配列でない") else . end | .[]
-       | select((has("pull_request") | not) and .title == $t)]
-    | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
-    die 1 "一覧を解釈できない（起票も追記もしない）"
+
+# 状態ファイル: {"version":1,"repos":{"<owner/repo>":{"<題名>":<番号>}}}。repo の外に置き、0600 で一時ファイル + mv で置き換える
+if [ -n "${BENCH_ALARM_STATE:-}" ]; then
+    state="${BENCH_ALARM_STATE}"
+elif [ -n "${XDG_STATE_HOME:-}" ] || [ -n "${HOME:-}" ]; then
+    state="${XDG_STATE_HOME:-${HOME:-}/.local/state}/fandhe-bench-alarm/issues.json"
+else
+    die 2 "状態ファイルの場所が決まらない（BENCH_ALARM_STATE か HOME を設定する）"
+fi
+lock_wait="${BENCH_ALARM_LOCK_WAIT:-30}"
+[[ "${lock_wait}" =~ ^[0-9]{1,4}$ ]] || die 2 "BENCH_ALARM_LOCK_WAIT は秒数（整数）"
+warn() { echo "[bench-alarm-issue] 警告: $1" >&2; }
+
+# 書き込み（--apply）は照合から記録までをロックで直列にする（同じ端末での並行実行の重複を防ぐ）。
+# 取れなければ起票しない。残ったロックは自動で消さない（他の実行中かを人が確かめる）
+if [ "${apply}" = 1 ]; then
+    (umask 077 && mkdir -p -- "$(dirname -- "${state}")") || die 1 "状態ファイルの置き場所を作れない（起票も追記もしない）"
+    lock="${state}.lock"
+    waited=0
+    until mkdir -- "${lock}" 2>/dev/null; do
+        [ "${waited}" -lt "${lock_wait}" ] || die 1 "状態ファイルのロックを ${lock_wait} 秒で取れない（起票も追記もしない）。他の実行が無ければ ${lock} を消す"
+        sleep 1
+        waited=$((waited + 1))
+    done
+    trap 'rmdir -- "${lock}" 2>/dev/null || true' EXIT
+fi
+
+# 状態ファイルが壊れている・読めない・通常ファイルでないときは止める（rc 1）。一覧照合へ進むと、記録の窓で
+# 重複しうるうえ、書き込みで中身を上書きして原因を消してしまうため。無いときだけ空として扱う
+st='{"version":1,"repos":{}}'
+if [ -e "${state}" ] || [ -L "${state}" ]; then
+    [ -f "${state}" ] && [ ! -L "${state}" ] && [ -r "${state}" ] ||
+        die 1 "状態ファイルが通常ファイルでない・読めない（起票も追記もしない）。確かめてから消して再実行する"
+    [ "$(wc -c <"${state}")" -le 1048576 ] || die 1 "状態ファイルが大きすぎる（起票も追記もしない）"
+    st="$(jq -c '
+        if type == "object" and .version == 1 and (.repos | type) == "object"
+           and all(.repos[]; type == "object" and all(.[]; type == "number" and . == floor and . >= 1 and . < 1000000000))
+        then . else error("形") end' "${state}" 2>/dev/null)" && [ -n "${st}" ] ||
+        die 1 "状態ファイルが壊れている（起票も追記もしない）。確かめてから消して再実行する"
+fi
+save_state() { # <番号>: 題名の記録を置き換える。失敗は警告に留める（issue はもう在る）
+    local tmp
+    tmp="$(mktemp "${state}.XXXXXX")" || { warn "状態ファイルを書けず #$1 を記録しなかった"; return 0; }
+    if jq --arg r "${nwo}" --arg t "${title}" --argjson n "$1" '.repos[$r][$t] = $n' <<<"${st}" >"${tmp}" &&
+        chmod 600 "${tmp}" && mv -f -- "${tmp}" "${state}"; then
+        return 0
+    fi
+    rm -f -- "${tmp}"
+    warn "状態ファイルを書けず #$1 を記録しなかった（直後の再実行は一覧の照合だけになる）"
+}
+
+# 記録した番号を GET で確かめる（番号指定の取得は作成直後でも返る）。hit 以外は一覧の照合へ進む。
+# 404・410 と「対象外」（閉じた・PR・題名や repo が違う）は記録が無いのと同じ。それ以外の失敗は unsure とし、
+# 一覧に無くても起票しない（取得の失敗を「無い」と読まない）
+num="" unsure=0
+rec="$(jq -r --arg r "${nwo}" --arg t "${title}" '.repos[$r][$t] // empty' <<<"${st}")"
+if [ -n "${rec}" ]; then
+    grc=0
+    got="$("${GH}" api "repos/${nwo}/issues/${rec}")" || grc=$?
+    if [ "${grc}" = 0 ]; then
+        chk="$(jq -r --arg t "${title}" --arg r "${nwo}" --argjson n "${rec}" '
+            if type != "object" then "bad"
+            elif .number == $n and .state == "open" and (has("pull_request") | not) and .title == $t
+                 and ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase))) then "hit"
+            else "miss" end' <<<"${got}" 2>/dev/null)" || chk="bad"
+    elif jq -e '.status == "404" or .status == "410"' <<<"${got}" >/dev/null 2>&1; then
+        chk="gone"
+    else
+        chk="bad"
+    fi
+    case "${chk}" in
+        hit) num="${rec}"; echo "[bench-alarm-issue] 状態ファイルの記録 #${rec} を GET で確認した（open・題名一致）" >&2 ;;
+        miss) echo "[bench-alarm-issue] 記録 #${rec} は対象外（閉じた・PR・題名や repo が違う）。一覧で照合する" >&2 ;;
+        gone) echo "[bench-alarm-issue] 記録 #${rec} は見つからない。一覧で照合する" >&2 ;;
+        *) unsure=1; echo "[bench-alarm-issue] 記録 #${rec} を確かめられない。一覧で照合し、無ければ起票しない" >&2 ;;
+    esac
+fi
+
+via="state"
+if [ -z "${num}" ]; then
+    via="list"
+    # REST の一覧は検索索引を通らないが、起票直後の数秒は出ないことがある。PR は除き、タイトルの完全一致で絞る
+    label_q="$(jq -rn --arg l "${LABEL}" '$l | @uri')"
+    found="$("${GH}" api --paginate --slurp "repos/${nwo}/issues?state=open&labels=${label_q}&per_page=100")" ||
+        die 1 "issue の一覧取得に失敗した（起票も追記もしない）"
+    [ -n "${found}" ] || die 1 "issue の一覧が空出力だった（起票も追記もしない）"
+    num="$(jq -r --arg t "${title}" '
+        if type != "array" or length == 0 then error("配列でない・0 ページ") else . end
+        | [.[] | if type != "array" then error("ページが配列でない") else . end | .[]
+           | select((has("pull_request") | not) and .title == $t)]
+        | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
+        die 1 "一覧を解釈できない（起票も追記もしない）"
+    [ -n "${num}" ] || [ "${unsure}" = 0 ] || die 1 "記録 #${rec} を確かめられず、一覧にも無い（起票も追記もしない）"
+fi
 
 if [ "${recover}" = 1 ]; then
     [ -n "${num}" ] || { echo "[bench-alarm-issue] 回復コメントの対象となる open issue はない" >&2; exit 0; }
@@ -161,7 +246,17 @@ if [ "${apply}" = 0 ]; then
     exit 0
 fi
 if [ "${action}" = create ]; then
-    "${GH}" issue create -R "${nwo}" --title "${title}" --label "${LABEL}" --body "${body}" || die 1 "起票に失敗した"
+    out="$("${GH}" issue create -R "${nwo}" --title "${title}" --label "${LABEL}" --body "${body}")" || die 1 "起票に失敗した"
+    printf '%s\n' "${out}"
+    # gh は作った issue の URL を出す。番号はその URL が対象リポジトリのものであるときだけ記録する
+    url="$(printf '%s\n' "${out}" | tail -n 1)"
+    new="${url##*/issues/}"
+    if [[ "${new}" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "${url}" == */"${nwo}/issues/${new}" ]]; then
+        save_state "${new}"
+    else
+        warn "起票した issue の番号を読めず、状態ファイルに記録しなかった（直後の再実行は一覧の照合だけになる）"
+    fi
 else
     "${GH}" issue comment -R "${nwo}" "${num}" --body "${body}" || die 1 "コメントに失敗した"
+    [ "${via}" = state ] || save_state "${num}"
 fi
