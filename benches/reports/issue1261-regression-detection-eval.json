@@ -1,6 +1,6 @@
 {
  "schema": "issue1261-eval/v1",
- "note": "層 3 の再判定（main の判定器・飽和しきい値 92%）。run は匿名名。環境差で揺れる観測値",
+ "note": "層 3 の再判定（main の判定器・飽和しきい値 92%）。run は匿名名。環境差で揺れる観測値。t_cpu_us_per_req・t_rps は指標別のしきい値。effect_over_t は CPU/req・RPS のうち大きい方の悪化を t_cpu_us_per_req で割った値",
  "params": {
   "judge": "benches/lib/regression_judge.py",
   "pinned_min": 92.0,
@@ -108,7 +108,6 @@
     "A2": 22,
     "B": 23
    },
-   "t": 0.05,
    "mde_cpu": 0.0166,
    "mde_rps": 0.0164,
    "cpu_ratio_vs_base": 1.0485,
@@ -120,7 +119,9 @@
     "cpu": 1.0021,
     "rps": 0.998
    },
-   "null_dev_over_t": 0.04
+   "null_dev_over_t": 0.04,
+   "t_rps": 0.05,
+   "t_cpu_us_per_req": 0.05
   },
   {
    "label": "100 ns 1回目",
@@ -134,7 +135,6 @@
     "A2": 22,
     "B": 23
    },
-   "t": 0.055,
    "mde_cpu": 0.0173,
    "mde_rps": 0.0175,
    "cpu_ratio_vs_base": 1.0244,
@@ -146,7 +146,9 @@
     "cpu": 1.0011,
     "rps": 0.9993
    },
-   "null_dev_over_t": 0.02
+   "null_dev_over_t": 0.02,
+   "t_rps": 0.055,
+   "t_cpu_us_per_req": 0.055
   },
   {
    "label": "100 ns 2回目",
@@ -160,7 +162,6 @@
     "A2": 24,
     "B": 24
    },
-   "t": 0.065,
    "mde_cpu": 0.0203,
    "mde_rps": 0.0212,
    "cpu_ratio_vs_base": 1.0223,
@@ -172,7 +173,9 @@
     "cpu": 1.002,
     "rps": 0.9968
    },
-   "null_dev_over_t": 0.05
+   "null_dev_over_t": 0.05,
+   "t_rps": 0.065,
+   "t_cpu_us_per_req": 0.065
   },
   {
    "label": "100 ns 3回目",
@@ -186,7 +189,6 @@
     "A2": 21,
     "B": 24
    },
-   "t": 0.055,
    "mde_cpu": 0.0171,
    "mde_rps": 0.017,
    "cpu_ratio_vs_base": 1.023,
@@ -198,7 +200,9 @@
     "cpu": 1.0007,
     "rps": 1.0002
    },
-   "null_dev_over_t": 0.01
+   "null_dev_over_t": 0.01,
+   "t_rps": 0.055,
+   "t_cpu_us_per_req": 0.055
   },
   {
    "label": "100 ns 4回目",
@@ -212,7 +216,6 @@
     "A2": 23,
     "B": 24
    },
-   "t": 0.075,
    "mde_cpu": 0.0236,
    "mde_rps": 0.0241,
    "cpu_ratio_vs_base": 1.029,
@@ -224,7 +227,9 @@
     "cpu": 0.9991,
     "rps": 1.0002
    },
-   "null_dev_over_t": 0.01
+   "null_dev_over_t": 0.01,
+   "t_rps": 0.075,
+   "t_cpu_us_per_req": 0.075
   },
   {
    "label": "100 ns 5回目",
@@ -238,7 +243,6 @@
     "A2": 24,
     "B": 23
    },
-   "t": 0.04,
    "mde_cpu": 0.0123,
    "mde_rps": 0.012,
    "cpu_ratio_vs_base": 1.0281,
@@ -250,7 +254,9 @@
     "cpu": 0.9986,
     "rps": 1.0008
    },
-   "null_dev_over_t": 0.03
+   "null_dev_over_t": 0.03,
+   "t_rps": 0.04,
+   "t_cpu_us_per_req": 0.04
   },
   {
    "label": "100 ns 6回目",
@@ -264,7 +270,6 @@
     "A2": 23,
     "B": 24
    },
-   "t": 0.035,
    "mde_cpu": 0.0116,
    "mde_rps": 0.0113,
    "cpu_ratio_vs_base": 1.0312,
@@ -276,7 +281,9 @@
     "cpu": 0.9997,
     "rps": 1.0009
    },
-   "null_dev_over_t": 0.03
+   "null_dev_over_t": 0.03,
+   "t_rps": 0.035,
+   "t_cpu_us_per_req": 0.035
   },
   {
    "label": "100 ns 7回目",
@@ -290,7 +297,6 @@
     "A2": 22,
     "B": 21
    },
-   "t": 0.04,
    "mde_cpu": 0.0127,
    "mde_rps": 0.0126,
    "cpu_ratio_vs_base": 1.0268,
@@ -302,7 +308,9 @@
     "cpu": 0.999,
     "rps": 1.0019
    },
-   "null_dev_over_t": 0.05
+   "null_dev_over_t": 0.05,
+   "t_rps": 0.04,
+   "t_cpu_us_per_req": 0.04
   },
   {
    "label": "100 ns 8回目",
@@ -333,7 +341,6 @@
     "A2": 24,
     "B": 22
    },
-   "t": 0.07,
    "mde_cpu": 0.0231,
    "mde_rps": 0.0221,
    "cpu_ratio_vs_base": 1.0357,
@@ -345,7 +352,9 @@
     "cpu": 1.0062,
     "rps": 0.9939
    },
-   "null_dev_over_t": 0.09
+   "null_dev_over_t": 0.09,
+   "t_rps": 0.07,
+   "t_cpu_us_per_req": 0.07
   },
   {
    "label": "100 ns 10回目",
@@ -359,7 +368,6 @@
     "A2": 24,
     "B": 21
    },
-   "t": 0.055,
    "mde_cpu": 0.0167,
    "mde_rps": 0.0172,
    "cpu_ratio_vs_base": 1.0267,
@@ -371,7 +379,9 @@
     "cpu": 0.9984,
     "rps": 1.0015
    },
-   "null_dev_over_t": 0.03
+   "null_dev_over_t": 0.03,
+   "t_rps": 0.055,
+   "t_cpu_us_per_req": 0.055
   },
   {
    "label": "200 ns 1回目",
@@ -385,7 +395,6 @@
     "A2": 22,
     "B": 23
    },
-   "t": 0.04,
    "mde_cpu": 0.0123,
    "mde_rps": 0.0124,
    "cpu_ratio_vs_base": 1.0396,
@@ -397,7 +406,9 @@
     "cpu": 0.9948,
     "rps": 1.0048
    },
-   "null_dev_over_t": 0.13
+   "null_dev_over_t": 0.13,
+   "t_rps": 0.04,
+   "t_cpu_us_per_req": 0.04
   },
   {
    "label": "200 ns 2回目",
@@ -411,7 +422,6 @@
     "A2": 20,
     "B": 22
    },
-   "t": 0.035,
    "mde_cpu": 0.0105,
    "mde_rps": 0.0107,
    "cpu_ratio_vs_base": 1.0416,
@@ -423,7 +433,9 @@
     "cpu": 1.001,
     "rps": 0.9989
    },
-   "null_dev_over_t": 0.03
+   "null_dev_over_t": 0.03,
+   "t_rps": 0.035,
+   "t_cpu_us_per_req": 0.035
   },
   {
    "label": "200 ns 3回目",
@@ -437,7 +449,6 @@
     "A2": 22,
     "B": 23
    },
-   "t": 0.045,
    "mde_cpu": 0.0144,
    "mde_rps": 0.0145,
    "cpu_ratio_vs_base": 1.042,
@@ -449,7 +460,9 @@
     "cpu": 0.9996,
     "rps": 1.0004
    },
-   "null_dev_over_t": 0.01
+   "null_dev_over_t": 0.01,
+   "t_rps": 0.045,
+   "t_cpu_us_per_req": 0.045
   },
   {
    "label": "200 ns 4回目",
@@ -463,7 +476,6 @@
     "A2": 23,
     "B": 20
    },
-   "t": 0.065,
    "mde_cpu": 0.0209,
    "mde_rps": 0.0213,
    "cpu_ratio_vs_base": 1.0435,
@@ -475,7 +487,9 @@
     "cpu": 0.9979,
     "rps": 1.0026
    },
-   "null_dev_over_t": 0.04
+   "null_dev_over_t": 0.04,
+   "t_rps": 0.065,
+   "t_cpu_us_per_req": 0.065
   },
   {
    "label": "200 ns 5回目",
@@ -489,7 +503,6 @@
     "A2": 23,
     "B": 23
    },
-   "t": 0.03,
    "mde_cpu": 0.0091,
    "mde_rps": 0.0093,
    "cpu_ratio_vs_base": 1.0477,
@@ -501,7 +514,9 @@
     "cpu": 1.0042,
     "rps": 0.9955
    },
-   "null_dev_over_t": 0.15
+   "null_dev_over_t": 0.15,
+   "t_rps": 0.03,
+   "t_cpu_us_per_req": 0.03
   },
   {
    "label": "200 ns 6回目",
@@ -515,7 +530,6 @@
     "A2": 22,
     "B": 24
    },
-   "t": 0.04,
    "mde_cpu": 0.0118,
    "mde_rps": 0.0119,
    "cpu_ratio_vs_base": 1.047,
@@ -527,7 +541,9 @@
     "cpu": 1.0074,
     "rps": 0.9926
    },
-   "null_dev_over_t": 0.19
+   "null_dev_over_t": 0.19,
+   "t_rps": 0.04,
+   "t_cpu_us_per_req": 0.04
   },
   {
    "label": "200 ns 7回目",
@@ -541,7 +557,6 @@
     "A2": 22,
     "B": 23
    },
-   "t": 0.09,
    "mde_cpu": 0.0299,
    "mde_rps": 0.0316,
    "cpu_ratio_vs_base": 1.0488,
@@ -553,7 +568,9 @@
     "cpu": 1.006,
     "rps": 0.9947
    },
-   "null_dev_over_t": 0.07
+   "null_dev_over_t": 0.07,
+   "t_rps": 0.095,
+   "t_cpu_us_per_req": 0.09
   },
   {
    "label": "200 ns 8回目",
@@ -567,7 +584,6 @@
     "A2": 20,
     "B": 24
    },
-   "t": 0.065,
    "mde_cpu": 0.0204,
    "mde_rps": 0.0203,
    "cpu_ratio_vs_base": 1.0414,
@@ -579,7 +595,9 @@
     "cpu": 0.9985,
     "rps": 1.0014
    },
-   "null_dev_over_t": 0.02
+   "null_dev_over_t": 0.02,
+   "t_rps": 0.065,
+   "t_cpu_us_per_req": 0.065
   },
   {
    "label": "200 ns 9回目",
@@ -593,7 +611,6 @@
     "A2": 22,
     "B": 22
    },
-   "t": 0.04,
    "mde_cpu": 0.0128,
    "mde_rps": 0.0134,
    "cpu_ratio_vs_base": 1.0383,
@@ -605,7 +622,9 @@
     "cpu": 0.9998,
     "rps": 1.0
    },
-   "null_dev_over_t": 0.01
+   "null_dev_over_t": 0.01,
+   "t_rps": 0.045,
+   "t_cpu_us_per_req": 0.04
   },
   {
    "label": "逆向き 1回目",
@@ -619,7 +638,6 @@
     "A2": 23,
     "B": 24
    },
-   "t": 0.04,
    "mde_cpu": 0.0127,
    "mde_rps": 0.0126,
    "cpu_ratio_vs_base": 1.0574,
@@ -631,7 +649,9 @@
     "cpu": 1.0004,
     "rps": 0.9997
    },
-   "null_dev_over_t": 0.01
+   "null_dev_over_t": 0.01,
+   "t_rps": 0.04,
+   "t_cpu_us_per_req": 0.04
   }
  ]
 }
