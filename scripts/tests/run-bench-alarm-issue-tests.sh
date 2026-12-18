@@ -169,6 +169,13 @@ echo "[{\"number\":7,\"title\":\"${TI}\",\"state\":\"closed\"}]" >"${TMP}/list.j
 mkst "${TI}" 7
 T_KEEP_STATE=1 T_CREATE_NUM=300 t "(b) closed で一覧にも無ければ起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
 if [[ "$(st_num)" == 300 ]]; then ok "(b) 起票した #300 で記録を差し替えた"; else ng "(b) 起票後の記録（$(st_num)）"; fi
+echo "[{\"number\":7,\"title\":\"${TI}\",\"state\":\"closed\"}]" >"${TMP}/issues.json"
+echo "[{\"number\":7,\"title\":\"${TI}\"}]" >"${TMP}/list.json"
+mkst "${TI}" 7
+T_KEEP_STATE=1 T_ISSUES="${TMP}/issues.json" t "(b) GET で閉じた #7 は、一覧がまだ open で返しても追記しない" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/list.json"
+T_CREATE_NUM=abc t "起票後に番号を読めなければ警告して rc 0（記録しない）" 0 "issue create" "" -- "${A[@]}" --apply
+if [[ ! -e "${BENCH_ALARM_STATE}" ]] && grep -Fq "記録しなかった" "${TMP}/err"; then ok "番号を読めない URL は記録せず警告する"; else ng "番号を読めない URL の扱い"; fi
 
 # (c) 題名・種類・repo が違う記録は使わない
 echo "[{\"number\":7,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/list.json"

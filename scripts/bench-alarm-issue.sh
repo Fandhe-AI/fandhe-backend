@@ -10,12 +10,10 @@
 # - 既定は表示のみ（dry-run）。`--apply` のときだけ gh を書き込みで呼ぶ
 # - 抑止キー: タイトル `[層N/判定] 指標` の完全一致。open の同名 issue があれば新規起票せずコメントで追記する
 # - メンション・assignee・外部通知は付けない。組み立てた本文にも識別子の検査をかける（多層防御）
-# - 既存警報の探し方: 状態ファイル（題名 → 番号、repo の外）の番号を GET で確かめ、使えなければ REST の issue 一覧で照合する。
-#   一覧は起票の数秒後まで新しい issue を返さないため、起票した番号を記録しておく（詳細: docs/design/bench-regression-detection.md 12.5）
+# - 既存警報は、状態ファイルに記録した番号を GET で確かめ、使えなければ REST の issue 一覧で探す（一覧は起票直後に出ないため。設計 12.5）
 # - 一覧の取得失敗・状態ファイルの破損・ロック待ちの超過は、起票も追記もせず異常終了する（重複起票と握りつぶしの両方を防ぐ）
 # - 終了コード: 0 成功 / 1 gh・状態ファイルの失敗 / 2 入力・前提エラー
-# - 環境変数: BENCH_ALARM_STATE（状態ファイル。既定 ${XDG_STATE_HOME:-~/.local/state}/fandhe-bench-alarm/issues.json）、
-#   BENCH_ALARM_LOCK_WAIT（ロック待ちの秒数、既定 30）、BENCH_ALARM_GH（テスト用の gh の差し替え）
+# - 環境変数: BENCH_ALARM_STATE（状態ファイル）・BENCH_ALARM_LOCK_WAIT（ロック待ち秒）・BENCH_ALARM_GH（テスト用の gh）
 set -euo pipefail
 
 GH="${BENCH_ALARM_GH:-gh}"
@@ -191,7 +189,7 @@ save_state() { # <番号>: 題名の記録を置き換える。失敗は警告�
 # 記録した番号を GET で確かめる（番号指定の取得は作成直後でも返る）。hit 以外は一覧の照合へ進む。
 # 404・410 と「対象外」（閉じた・PR・題名や repo が違う）は記録が無いのと同じ。それ以外の失敗は unsure とし、
 # 一覧に無くても起票しない（取得の失敗を「無い」と読まない）
-num="" unsure=0
+num="" unsure=0 skip=""
 rec="$(jq -r --arg r "${nwo}" --arg t "${title}" '.repos[$r][$t] // empty' <<<"${st}")"
 if [ -n "${rec}" ]; then
     grc=0
@@ -209,8 +207,8 @@ if [ -n "${rec}" ]; then
     fi
     case "${chk}" in
         hit) num="${rec}"; echo "[bench-alarm-issue] 状態ファイルの記録 #${rec} を GET で確認した（open・題名一致）" >&2 ;;
-        miss) echo "[bench-alarm-issue] 記録 #${rec} は対象外（閉じた・PR・題名や repo が違う）。一覧で照合する" >&2 ;;
-        gone) echo "[bench-alarm-issue] 記録 #${rec} は見つからない。一覧で照合する" >&2 ;;
+        miss) skip="${rec}"; echo "[bench-alarm-issue] 記録 #${rec} は対象外（閉じた・PR・題名や repo が違う）。一覧で照合する" >&2 ;;
+        gone) skip="${rec}"; echo "[bench-alarm-issue] 記録 #${rec} は見つからない。一覧で照合する" >&2 ;;
         *) unsure=1; echo "[bench-alarm-issue] 記録 #${rec} を確かめられない。一覧で照合し、無ければ起票しない" >&2 ;;
     esac
 fi
@@ -218,15 +216,16 @@ fi
 via="state"
 if [ -z "${num}" ]; then
     via="list"
-    # REST の一覧は検索索引を通らないが、起票直後の数秒は出ないことがある。PR は除き、タイトルの完全一致で絞る
+    # REST の一覧は検索索引を通らないが、起票直後の数秒は出ないことがある。PR は除き、タイトルの完全一致で絞る。
+    # GET で対象外と分かった記録の番号は、一覧が閉じる前の状態を返しても使わない
     label_q="$(jq -rn --arg l "${LABEL}" '$l | @uri')"
     found="$("${GH}" api --paginate --slurp "repos/${nwo}/issues?state=open&labels=${label_q}&per_page=100")" ||
         die 1 "issue の一覧取得に失敗した（起票も追記もしない）"
     [ -n "${found}" ] || die 1 "issue の一覧が空出力だった（起票も追記もしない）"
-    num="$(jq -r --arg t "${title}" '
+    num="$(jq -r --arg t "${title}" --arg skip "${skip}" '
         if type != "array" or length == 0 then error("配列でない・0 ページ") else . end
         | [.[] | if type != "array" then error("ページが配列でない") else . end | .[]
-           | select((has("pull_request") | not) and .title == $t)]
+           | select((has("pull_request") | not) and .title == $t and (.number | tostring) != $skip)]
         | sort_by(.number) | .[0].number // empty' <<<"${found}")" ||
         die 1 "一覧を解釈できない（起票も追記もしない）"
     [ -n "${num}" ] || [ "${unsure}" = 0 ] || die 1 "記録 #${rec} を確かめられず、一覧にも無い（起票も追記もしない）"
