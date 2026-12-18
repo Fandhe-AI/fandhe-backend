@@ -307,6 +307,7 @@ class SessionProfiler:
         self.which, self.popen, self.disk_usage, self.clock, self.sleep = which, popen, disk_usage, clock, sleep
         self.max_window_s, self.stop_wait_s = max_window_s, stop_wait_s
         self.active = None
+        self.timed_out = None
         self.lock = threading.Lock()
         os.makedirs(os.path.join(base_dir, run_tag), mode=0o700, exist_ok=True)
 
@@ -323,6 +324,7 @@ class SessionProfiler:
         if not IMPL_RE.fullmatch(str(impl)) or not TAG_RE.fullmatch(str(tag)):
             return {"ok": False, "reason": "不正な名前"}
         with self.lock:
+            self.timed_out = None
             if self.active is not None:
                 self._finish(aborted=True)
             d = os.path.join(self.base, self.run_tag, tag, impl)
@@ -336,7 +338,9 @@ class SessionProfiler:
                    "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             self.active = act
             self._launch(act)
-            return {"ok": True, "perf": "recording" if act["proc"] else "unavailable"}
+            if act["proc"]:
+                return {"ok": True, "perf": "recording"}
+            return {"ok": True, "perf": "unavailable", "reason": act["perf"].get("reason", "不明")}
 
     def _launch(self, act):
         if not self.which("perf"):
@@ -375,12 +379,13 @@ class SessionProfiler:
         t.start()
 
     def _on_timeout(self, act):
-        act["timeout"] = True
-        if act["proc"] and act["proc"].poll() is None:
-            try:
-                act["proc"].send_signal(signal.SIGINT)
-            except OSError:
-                pass
+        """期限到達。排他制御下で通常の停止処理（SIGINT・猶予後の kill・VM 指標の確定・未取得理由の記録）まで済ませる。"""
+        with self.lock:
+            if self.active is not act:
+                return
+            act["timeout"] = True
+            pub = self._finish()
+            self.timed_out = (act["impl"], act["tag"], pub)
 
     def _finish(self, aborted=False):
         act, self.active = self.active, None
@@ -431,6 +436,10 @@ class SessionProfiler:
     def stop(self, impl, tag):
         with self.lock:
             a = self.active
+            t = self.timed_out
+            if a is None and t is not None and t[:2] == (impl, tag):
+                self.timed_out = None
+                return {"ok": True, "perf": t[2]["perf"]["status"]}
             if a is None or a["impl"] != impl or a["tag"] != tag:
                 return {"ok": False, "reason": "対応する採取が無い"}
             pub = self._finish()
@@ -472,7 +481,7 @@ def ctl_reply(profiler, line, get_pid):
 
 # --- 畳み込み（計測の外） ---------------------------------------------------------------------
 
-_HEAD = re.compile(r"^(\S.*?)\s+(\d+)\s*$")
+_HEAD = re.compile(r"^\s*(\S.*?)\s+(\d+)\s*$")
 _FRAME = re.compile(r"^\s+[0-9a-fA-F]+\s+(.*?)(?:\s+\((.*)\))?\s*$")
 
 
@@ -518,7 +527,8 @@ def fold_lines(lines, server_pid, max_lines=FOLD_MAX_LINES):
             flush()
             cur = None
             continue
-        if line[0] not in " \t":
+        if line[0] != "\t":
+            # タブ始まりだけがフレーム行。それ以外（comm を桁揃えした先頭空白付きヘッダを含む）はヘッダとして解釈する
             flush()
             m = _HEAD.match(line)
             cur = (m.group(1), int(m.group(2)), []) if m else None
@@ -574,6 +584,8 @@ def fold_session(d):
                 rc = p.wait()
             if rc not in (0, None) and not agg["samples"]:
                 raise OSError("perf script が失敗（rc=%s）" % rc)
+            if not agg["samples"]:
+                raise OSError("解析できたサンプルが 0 件")
             prof.update({k: agg[k] for k in ("samples", "class_pct", "server", "top_self", "parse_skipped", "truncated")})
             if killed or rc not in (0, None):
                 # 途中で切れた stdout を完全なプロファイルとして扱わない（部分結果は partial と truncated で明示）
@@ -762,7 +774,7 @@ def main(argv):
                 print("folded=%d ok=%d" % (len(res), res.count("ok")))
             else:
                 out = ns.out
-                if not os.path.isabs(out) or ".." in Path(out).parts or os.path.exists(out):
+                if not os.path.isabs(out) or ".." in Path(out).parts or os.path.lexists(out):
                     raise ProfileError("--out は絶対パス・`..` なし・既存でないこと")
                 n = pack(run, out, ns.with_perf_data)
                 h = hashlib.sha256(Path(out).read_bytes()).hexdigest()

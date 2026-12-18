@@ -807,6 +807,9 @@ def profile_call(ctl, line, impl, rnd):
     try:
         r = json.loads(ctl.ask(line))
         if r.get("ok"):
+            if line.startswith("PROFSTART") and r.get("perf") != "recording":
+                # perf だけが採れない。VM 指標と PROFSTOP は続けるので応答は返し、理由は META に残す
+                emit("META", {"kind": "profile_unavailable", "round": rnd, "impl": impl, "reason": sp.anon_text(str(r.get("reason", "perf 未取得")), 80)})
             return r
         why = str(r.get("reason", "不明"))
     except (OSError, ValueError, AttributeError) as e:

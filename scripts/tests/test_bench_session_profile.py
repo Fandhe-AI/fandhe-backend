@@ -249,6 +249,20 @@ class Capture(unittest.TestCase):
         finally:
             e.close()
 
+    def test_window_timeout_finishes_under_lock(self):
+        e = Env("ignore", max_window_s=0.3, stop_wait_s=0.4)
+        try:
+            e.p.start("fandhe", "s1", 4242)
+            time_sleep(2.0)
+            pubs = [o for k, o in e.emitted if k == "PROF"]
+            self.assertEqual(len(pubs), 1)
+            self.assertTrue(pubs[0]["window_timeout"])
+            self.assertEqual(pubs[0]["perf"]["status"], "unavailable")
+            self.assertIn("kill", pubs[0]["perf"]["reason"])
+            self.assertEqual(e.p.stop("fandhe", "s1")["perf"], "unavailable")
+        finally:
+            e.close()
+
     def test_disk_low(self):
         e = Env("ok", disk_usage=lambda p: SimpleNamespace(free=1 << 30))
         try:
@@ -306,6 +320,33 @@ class Fold(unittest.TestCase):
         top = {(t["sym"], t["dso"], t["class"]): t for t in agg["top_self"]}
         self.assertEqual(top[("tcp_sendmsg", "[kernel.kallsyms]", "server")]["pct"], 40.0)
         self.assertTrue(all("/" not in t["dso"] for t in agg["top_self"]))
+
+    def test_padded_header_is_not_a_frame(self):
+        text = "      core-bench  4242\n\tffffffff81000001 tcp_sendmsg ([kernel.kallsyms])\n\n   swapper     0\n\tffffffff81000004 default_idle ([kernel.kallsyms])\n"
+        folded, agg = sp.fold_lines(text.splitlines(True), 4242)
+        self.assertEqual(agg["samples"], 2)
+        self.assertEqual(agg["parse_skipped"], 0)
+        self.assertEqual(folded["server;core-bench;tcp_sendmsg"], 1)
+
+    def test_zero_samples_is_not_ok(self):
+        st, prof = self._fold_with_script("echo garbage\n")
+        self.assertEqual(st, "unavailable")
+        self.assertNotEqual(prof["fold"]["status"], "ok")
+
+    def test_pack_refuses_broken_symlink(self):
+        e = Env("ok")
+        try:
+            e.p.start("fandhe", "s1", 4242)
+            e.p.stop("fandhe", "s1")
+            link = Path(e.td.name) / "o.tar.gz"
+            link.symlink_to(Path(e.td.name) / "nowhere")
+            err = io.StringIO()
+            with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                rc = sp.main(["pack", "--dir", os.path.realpath(e.base), "--out", str(link)])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("既存でない", err.getvalue())
+        finally:
+            e.close()
 
     def test_truncated(self):
         _, agg = sp.fold_lines(PERF_SCRIPT.splitlines(True), 4242, max_lines=3)
@@ -449,8 +490,10 @@ class RoundsAndSummary(unittest.TestCase):
         self.assertTrue(all(f == {"profiled": False} for _, f in pts))
         self.assertEqual(out.count('"kind":"profile_unavailable"'), 4)
         ctl = self.FakeCtl(perf="unavailable")
-        pts, _ = self.run_rounds("on", ctl, sessions=1)
+        pts, out = self.run_rounds("on", ctl, sessions=1)
         self.assertTrue(all(f == {"profiled": False} for _, f in pts))
+        self.assertEqual(out.count('"kind":"profile_unavailable"'), 2)
+        self.assertEqual(sum(x.startswith("PROFSTOP") for x in ctl.lines), 2)
 
     def test_summary_ratio_and_anonymized(self):
         with tempfile.TemporaryDirectory() as d:
