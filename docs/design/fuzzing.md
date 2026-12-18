@@ -283,7 +283,7 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 | D4 | `Expect: 100-continue`（fandhe は 100 を返さない） | RFC 9110 10.1.1 |
 | D5 | HTTP/1.0 の keep-alive | RFC 9112 9.3 |
 | D6 | ヘッダ数・ヘッダ部・ボディの上限（要求ごとのヘッダ行数が 100 超、ヘッド部が 16 KiB 以上、ヘッダ部の Content-Length が 1 MiB 超） | 実装既定値 |
-| D7 | 文字集合（非 ASCII・制御文字・RFC 3986 外の記号・`#`）と origin-form 以外の target。fandhe の target 検証は SP・制御文字の拒否のみで緩い | RFC 9112 3.2 |
+| D7 | 文字集合（非 ASCII・制御文字・RFC 3986 外の記号）と origin-form 以外の target、および target の `#`（fandhe は 400、hyper は `#` 以降を落として受理。#1306）。fandhe の target 検証は SP・制御文字・`#` の拒否 | RFC 9112 3.2 |
 | D8 | chunked（拡張・trailer・サイズ） | RFC 9112 7.1 |
 | D9 | ヘッダ名と `:` の間の空白 | RFC 9112 5.1 |
 | D10 | Content-Length の重複 | RFC 9112 6.3 |
@@ -294,7 +294,7 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 | D15 | 要求の後ろの空行のみの末尾（fandhe は 400 で閉じ、hyper は無視する。結果で判定: 末尾の CR/LF を除いた入力では要求列が同じでエラーなしになるとき） | RFC 9112 2.2 |
 | D16 | 要求の間（本文の直後など）の空行（fandhe は 400 で閉じ、hyper は読み飛ばして続きを受理する。結果で判定: fandhe の要求列が hyper の接頭辞（内容の差は許可リストで説明できるもの）で、fandhe がエラーで閉じ、空行の群を除いた入力で要求列とエラー有無が hyper と一致するとき） | RFC 9112 2.2 |
 
-D7 の target 文字集合の緩さは不具合の可能性があり、別イシューでの判断候補（本 PR では直さない）。
+D7 のうち target の `#` は #1306 で 400 に決めた（RFC 9112 3.2 の origin-form にフラグメントは含まれず、3 は不正な要求行への 400 を SHOULD とする。`%23` は非デコードで対象外）。残る非 ASCII・RFC 3986 外の記号の緩さは不具合の可能性があり、別イシューでの判断候補。
 
 ### CI
 

@@ -9,6 +9,7 @@
 
 ### Changed
 
+- **破壊的変更** `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）: 要求行の request-target に `#` を含む要求を 400 で拒否するようにしました（#1306、RFC 9112 3.2）。従来は `/#a` をそのままハンドラへ渡していました。`%23` は対象外で従来どおりです。`#` を含む target に頼る場合は `%23` へ変えてください。
 - `fandhe-backend-core`: listen backlog の既定を 128 から 1024 に上げました（イシュー #1283。人の判断による）。
   `Server::bind`・`RebindHandle::rebind`・`unstable-per-core` の `PerCoreRebindHandle::rebind` のすべてに効きます。
   接続を毎回張り直す負荷で同時接続数が 128 を超えると起きていた accept キューのあふれ（尾部遅延約 1 秒・接続エラー）を既定で避けます。

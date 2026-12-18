@@ -70,7 +70,7 @@ pub struct RequestHead {
     buf: Box<str>,
     /// `buf` 中の method の範囲（RFC 9110 tchar のみで構成される token として検証済み）。
     method: Range<usize>,
-    /// `buf` 中の request-target の範囲（SP・制御文字を含まないことを検証済み）。
+    /// `buf` 中の request-target の範囲（SP・制御文字・`#` を含まないことを検証済み）。
     target: Range<usize>,
     /// リクエストバージョン（HTTP/1.0 または HTTP/1.1 のみ）。
     pub version: HttpVersion,
@@ -142,7 +142,7 @@ impl RequestHead {
         &self.buf[self.method.clone()]
     }
 
-    /// request-target を返す（SP・制御文字を含まないことを検証済み、無正規化・非デコード）。
+    /// request-target を返す（SP・制御文字・`#` を含まないことを検証済み、無正規化・非デコード）。
     ///
     /// # Examples
     ///
@@ -406,7 +406,7 @@ pub enum ParseError {
     HeaderSectionTooLarge,
     /// ヘッダ本数が [`MAX_HEADER_COUNT`] を超過した（リソース枯渇対策）。
     TooManyHeaders,
-    /// リクエストラインが `method SP target SP version` の形式に違反する。
+    /// リクエストラインが `method SP target SP version` の形式に違反する（target の `#` を含む）。
     InvalidRequestLine,
     /// HTTP/1.0・HTTP/1.1 以外のバージョンが指定された。
     UnsupportedVersion,
@@ -439,7 +439,7 @@ impl std::error::Error for ParseError {}
 ///
 /// - 行終端は `\r\n` のみ（bare LF・bare CR は拒否）
 /// - リクエストラインは `method SP target SP version` の 3 要素固定
-/// - メソッドは RFC 9110 tchar のみ、request-target は SP・制御文字を含まない
+/// - メソッドは RFC 9110 tchar のみ、request-target は SP・制御文字・`#` を含まない
 /// - ヘッダ名は tchar のみ（コロン前の空白は tchar 違反として拒否）、値は
 ///   前後の OWS を trim し、trim 後の値に HTAB 以外の制御文字を含まない
 /// - 継続行（obs-fold）は拒否する
@@ -759,7 +759,8 @@ fn parse_request_line(
         return Err(ParseError::InvalidRequestLine);
     }
     // request-target: SP は split で既に除外済み。制御文字は上で行全体を検査済み。
-    if target.is_empty() {
+    // RFC 9112 3.2: request-target にフラグメントは含まれない。`%23` は対象外（非デコード）。
+    if target.is_empty() || target.contains(&b'#') {
         return Err(ParseError::InvalidRequestLine);
     }
 
@@ -1136,6 +1137,28 @@ mod tests {
     fn obs_fold_is_rejected() {
         let buf = b"GET / HTTP/1.1\r\nHost: example.com\r\n value\r\n\r\n";
         assert_eq!(parse_request_head(buf), Err(ParseError::InvalidHeader));
+    }
+
+    #[test]
+    fn fragment_in_target_is_rejected() {
+        for t in ["/#a", "/#", "/a#", "/a?b#c", "http://h/p#f"] {
+            let buf = format!("GET {t} HTTP/1.1\r\n\r\n");
+            assert_eq!(
+                parse_request_head(buf.as_bytes()),
+                Err(ParseError::InvalidRequestLine),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn percent_encoded_hash_and_header_hash_are_accepted() {
+        let ParseOutcome::Complete { head, .. } =
+            parse_request_head(b"GET /a%23b?q=%23 HTTP/1.1\r\nX-A: a#b\r\n\r\n").unwrap()
+        else {
+            panic!("incomplete")
+        };
+        assert_eq!(head.target(), "/a%23b?q=%23");
     }
 
     #[test]
