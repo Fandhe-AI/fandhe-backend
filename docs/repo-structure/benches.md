@@ -192,6 +192,7 @@
 │   │                                    # 接続エラーの切り分け（#1260）: `BL-NET`・`err_kinds`・`lib/net_diag_summary.py`、
 │   │                                    # `BENCH_LISTEN_BACKLOG`。結果は `benches/reports/issue1260-c512-conn-errors.md`
 │   │                                    # backlog 1024 での rc 2 セルの測り直し（#1278）: `benches/reports/issue1278-adr1-rc-remeasure.md`
+│   │                                    # 4 セル同一条件の判定（#1278 の続き）: `benches/reports/issue1278-adr1-ka-remeasure.md`
 │   ├── commit-compare.sh               # 2 つの commit の fandhe を同一 VM 組・同一セッション内で actix と交互に測り、
 │   │                                    # RPS 比の食い違い（イシュー #1263）を切り分ける手動専用ハーネス。腕は fandhe-a・fandhe-b・
 │   │                                    # fandhe-bb（byte 同一の A/A 番兵）・actix。`build`（commit ごとの worktree・sha256 の来歴）・
