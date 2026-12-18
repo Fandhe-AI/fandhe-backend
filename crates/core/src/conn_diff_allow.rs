@@ -526,6 +526,66 @@ mod tests {
     }
 
     #[test]
+    fn d7_target_with_blank_between_requests_is_judged_per_request() {
+        // 種 fragment_target_blank_between_requests。fandhe は `#a` を残して受理し、要求の間の空行で
+        // 400 を返す（D16）。hyper は `#a` を落とし、空行を読み飛ばす。
+        let input = b"POST /#a HTTP/1.1\r\nHost: x\r\nExpect: 100-cogtinue\r\n\r\n\r\nbodyGET /b HTTP/1.1\r\nHost: x\r\n\r\n";
+        let h = heads(input);
+        let (ours, err) = ours_of(input);
+        assert_eq!(
+            (ours.as_slice(), err),
+            (&["POST /#a body=".to_string()][..], true)
+        );
+        let theirs = vec!["POST / body=".to_string(), "bodyGET /b body=".to_string()];
+        // 全体では要求 1 の Reject で免除されない（D16 が結果で説明する）。
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &theirs, false),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Reject
+            }
+        );
+        // ハーネスの D16 の入口: 接頭辞の差は D7 で説明できる。
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &theirs[..1], false),
+            Verdict::Exempt
+        );
+        // 空行の区画を除いた入力では、差は D7 の Content だけになる。
+        let c = h.without_blank_sections(input);
+        let (again, again_err) = ours_of(&c);
+        assert_eq!(
+            hyper_verdict(&heads(&c), &again, again_err, &theirs, false),
+            Verdict::Exempt
+        );
+        // 陰性対照: 後続の要求の差は D7 では免除されない。
+        let mut t = theirs.clone();
+        t[1] = "bodyGET /c body=".to_string();
+        assert_eq!(
+            hyper_verdict(&heads(&c), &again, again_err, &t, false),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Content
+            }
+        );
+        // 陰性対照: D7 の当たらない要求の内容の差は入口で弾かれる。
+        let plain = b"POST /a HTTP/1.1\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let ours_plain = vec!["POST /a body=".to_string()];
+        assert_eq!(
+            hyper_verdict(
+                &heads(plain),
+                &ours_plain,
+                false,
+                &["POST /x body=".to_string()],
+                false
+            ),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Content
+            }
+        );
+    }
+
+    #[test]
     fn httparse_uses_first_request_only() {
         let h = heads(&[B, A].concat());
         assert!(first_request_ids(&h).is_empty());

@@ -150,43 +150,54 @@ fuzz_target!(|data: &[u8]| {
             ) == Verdict::Exempt
     };
     // D16: 要求の間（本文の直後など）の余分な空行。fandhe は 400 で閉じ、hyper は空行を読み飛ばして
-    // 続きの要求を受理する。結果で判定: fandhe の要求列が hyper の要求列の接頭辞で、fandhe がエラーで閉じ、
-    // かつ空行を除いた入力で、fandhe の結果が hyper と一致する（空行以外の差は許可リストで要求ごとに判定する）ときだけ許す。
-    let blank_between_requests = ours_err
-        && theirs_reqs.len() >= ours_reqs.len()
-        && theirs_reqs[..ours_reqs.len()] == ours_reqs[..]
-        && {
-            // 候補。畳み込みと CRLF 群の除去は要求の境界を消しうる（ヘッドの統合）ので、
-            // 他の要求の特徴で免除されないよう要求列とエラー有無の完全一致で判定する。
-            // 許可リストでの判定は要求の境界を保つ「空行区画の全除去」の候補だけに使う。
-            let mut exact = Vec::new();
-            let mut collapsed = input.clone();
-            while let Some(i) = collapsed.windows(6).position(|w| w == b"\r\n\r\n\r\n") {
-                collapsed.drain(i..i + 2);
+    // 続きの要求を受理する。結果で判定: fandhe がエラーで閉じ、fandhe の要求列が hyper の要求列の接頭辞
+    // （内容の差は許可リストで説明できるもの）で、かつ空行を除いた入力で fandhe の結果が hyper と一致するときだけ許す。
+    let prefix_len = ours_reqs.len().min(theirs_reqs.len());
+    let prefix_exact =
+        theirs_reqs.len() >= ours_reqs.len() && theirs_reqs[..prefix_len] == ours_reqs[..];
+    // 接頭辞の内容の差（D7 の target の差など）を許可リストで判定する。完全一致なら常に真。
+    let prefix_allowed = theirs_reqs.len() >= ours_reqs.len()
+        && hyper_verdict(
+            &parsed,
+            &ours_reqs,
+            false,
+            &theirs_reqs[..prefix_len],
+            false,
+        ) == Verdict::Exempt;
+    let blank_between_requests = ours_err && prefix_allowed && {
+        // 候補。畳み込みと CRLF 群の除去は要求の境界を消しうる（ヘッドの統合）ので、
+        // 他の要求の特徴で免除されないよう接頭辞・要求列・エラー有無の完全一致で判定する。
+        // 許可リストでの判定は要求の境界を保つ「空行区画の全除去」の候補だけに使う。
+        let mut exact = Vec::new();
+        let mut collapsed = input.clone();
+        while let Some(i) = collapsed.windows(6).position(|w| w == b"\r\n\r\n\r\n") {
+            collapsed.drain(i..i + 2);
+        }
+        exact.push(collapsed);
+        for i in (0..input.len().saturating_sub(1))
+            .filter(|&i| input[i..i + 2] == *b"\r\n")
+            .take(16)
+        {
+            let mut run = i;
+            while input[run..].starts_with(b"\r\n") {
+                run += 2;
             }
-            exact.push(collapsed);
-            for i in (0..input.len().saturating_sub(1))
-                .filter(|&i| input[i..i + 2] == *b"\r\n")
-                .take(16)
-            {
-                let mut run = i;
-                while input[run..].starts_with(b"\r\n") {
-                    run += 2;
-                }
-                let mut c = input[..i].to_vec();
-                c.extend_from_slice(&input[run..]);
-                exact.push(c);
-            }
-            let observe = |c: &[u8]| {
-                let mut again_case = case.clone();
-                again_case.chunks = vec![c.to_vec()];
-                let again = observe_new(&again_case);
-                (fandhe_requests(&again.events), error_closed(&again.written))
-            };
-            exact.iter().any(|c| {
+            let mut c = input[..i].to_vec();
+            c.extend_from_slice(&input[run..]);
+            exact.push(c);
+        }
+        let observe = |c: &[u8]| {
+            let mut again_case = case.clone();
+            again_case.chunks = vec![c.to_vec()];
+            let again = observe_new(&again_case);
+            (fandhe_requests(&again.events), error_closed(&again.written))
+        };
+        (prefix_exact
+            && exact.iter().any(|c| {
                 let (reqs, err) = observe(c);
                 c.len() < input.len() && reqs == theirs_reqs && err == theirs_err
-            }) || {
+            }))
+            || {
                 let c = parsed.without_blank_sections(&input);
                 let (reqs, err) = observe(&c);
                 c.len() < input.len()
@@ -195,7 +206,7 @@ fuzz_target!(|data: &[u8]| {
                         || d11(&heads(&c), &reqs, err)
                         || d14(&heads(&c), &reqs, err))
             }
-        };
+    };
     let verdict = hyper_verdict(&parsed, &ours_reqs, ours_err, &theirs_reqs, theirs_err);
     if let Verdict::NotExempt { at, kind } = verdict
         && !blank_between_requests
