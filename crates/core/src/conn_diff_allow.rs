@@ -211,14 +211,13 @@ pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
         b >= 0x80
             || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')
             || b == 0x7f
-            || b"<>\"{}|\\^`#".contains(&b)
+            || b"<>\"{}|\\^`".contains(&b)
     });
     let odd_target = lines.first().is_some_and(|line| {
-        line.windows(5).any(|w| w == b"http/")
-            && line
-                .split(|&b| b == b' ')
-                .nth(1)
-                .is_some_and(|t| !t.starts_with(b"/"))
+        let target = line.split(|&b| b == b' ').nth(1);
+        // target の `#` は fandhe が 400 にし、hyper は `#` 以降を落として受理する（#1306）。
+        (line.windows(5).any(|w| w == b"http/") && target.is_some_and(|t| !t.starts_with(b"/")))
+            || target.is_some_and(|t| t.contains(&b'#'))
     });
     if odd_byte || odd_target {
         ids.push("D7");
@@ -328,6 +327,14 @@ mod tests {
 
     fn ids_of(input: &[u8]) -> Vec<Vec<&'static str>> {
         heads(input).reqs.iter().map(request_ids).collect()
+    }
+
+    #[test]
+    fn d7_fragment_only_in_target() {
+        let t = ids_of(b"GET /#a HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(t[0].contains(&"D7"), "{t:?}");
+        let h = ids_of(b"GET / HTTP/1.1\r\nX-A: a#b\r\n\r\n");
+        assert!(!h[0].contains(&"D7"), "{h:?}");
     }
 
     fn seed() -> Vec<u8> {
@@ -526,62 +533,16 @@ mod tests {
     }
 
     #[test]
-    fn d7_target_with_blank_between_requests_is_judged_per_request() {
-        // 種 fragment_target_blank_between_requests。fandhe は `#a` を残して受理し、要求の間の空行で
-        // 400 を返す（D16）。hyper は `#a` を落とし、空行を読み飛ばす。
-        let input = b"POST /#a HTTP/1.1\r\nHost: x\r\nExpect: 100-cogtinue\r\n\r\n\r\nbodyGET /b HTTP/1.1\r\nHost: x\r\n\r\n";
+    fn d7_fragment_target_rejected_by_us_is_exempt() {
+        // fandhe は `#` を含む target を 400 で閉じ、hyper は `#` 以降を落として受理する。
+        let input = b"POST /#a HTTP/1.1\r\nHost: x\r\n\r\n";
         let h = heads(input);
         let (ours, err) = ours_of(input);
-        assert_eq!(
-            (ours.as_slice(), err),
-            (&["POST /#a body=".to_string()][..], true)
-        );
-        let theirs = vec!["POST / body=".to_string(), "bodyGET /b body=".to_string()];
-        // 全体では要求 1 の Reject で免除されない（D16 が結果で説明する）。
+        assert_eq!((ours.as_slice(), err), (&[][..], true));
+        let theirs = vec!["POST / body=".to_string()];
         assert_eq!(
             hyper_verdict(&h, &ours, err, &theirs, false),
-            Verdict::NotExempt {
-                at: 1,
-                kind: Kind::Reject
-            }
-        );
-        // ハーネスの D16 の入口: 接頭辞の差は D7 で説明できる。
-        assert_eq!(
-            hyper_verdict(&h, &ours, false, &theirs[..1], false),
             Verdict::Exempt
-        );
-        // 空行の区画を除いた入力では、差は D7 の Content だけになる。
-        let c = h.without_blank_sections(input);
-        let (again, again_err) = ours_of(&c);
-        assert_eq!(
-            hyper_verdict(&heads(&c), &again, again_err, &theirs, false),
-            Verdict::Exempt
-        );
-        // 陰性対照: 後続の要求の差は D7 では免除されない。
-        let mut t = theirs.clone();
-        t[1] = "bodyGET /c body=".to_string();
-        assert_eq!(
-            hyper_verdict(&heads(&c), &again, again_err, &t, false),
-            Verdict::NotExempt {
-                at: 1,
-                kind: Kind::Content
-            }
-        );
-        // 陰性対照: D7 の当たらない要求の内容の差は入口で弾かれる。
-        let plain = b"POST /a HTTP/1.1\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
-        let ours_plain = vec!["POST /a body=".to_string()];
-        assert_eq!(
-            hyper_verdict(
-                &heads(plain),
-                &ours_plain,
-                false,
-                &["POST /x body=".to_string()],
-                false
-            ),
-            Verdict::NotExempt {
-                at: 0,
-                kind: Kind::Content
-            }
         );
     }
 

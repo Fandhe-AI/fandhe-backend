@@ -190,3 +190,12 @@ async fn user_supplied_date_is_kept_and_not_duplicated() {
         "HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
 }
+
+#[tokio::test]
+async fn fragment_in_target_is_rejected_with_400() {
+    let server = Server::new().handler(TestHandler { status: 200 });
+    let r = roundtrip(&server, b"POST /#a HTTP/1.1\r\nContent-Length: 0\r\n\r\n").await;
+    assert!(r.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{r}");
+    let ok = roundtrip(&server, b"GET /a%23b HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
+}
