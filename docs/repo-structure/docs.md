@@ -71,6 +71,8 @@
 │   │   ├── world-fastest-benchmark-definition.md  # ADR-1 草案。
 │   │   ├── world-fastest-benchmark-definition-basis.md  # ADR-1 の 5〜7 章の本文（原文のまま移動）。
 │   │   ├── world-fastest-benchmark-definition-q-errors.md  # ADR-1 8.5 節: 条件 4 を Q にも課すかの比較（#1262）。
+│   │   ├── world-fastest-benchmark-definition-rationale.md  # ADR-1 の判断の根拠（8.1 節の補足・8.2 節・10.1 節の原因と比較）の本文（原文のまま移動）。
+│   │   ├── world-fastest-benchmark-results.md  # ADR-1 の判定の回の記録（8.4・8.6〜8.8 節）の本文（原文のまま移動）。新しい回はここへ追記。
 │   │   ├── diagnostics-sink.md  # ライブラリ内部の実行時診断（accept 失敗・TCP_NODELAY 設定失敗・
 │   │                            # graceful shutdown / rebind のgrace 超過強制クローズの 4 箇所）を
 │   │                            # `eprintln!` 直書きから利用側で差し替え可能な診断シンク

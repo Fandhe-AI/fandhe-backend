@@ -5,21 +5,21 @@
 # - prepare:     サーバ VM。`baseline-2host.sh build` の後に、番兵 fandhe-aa（fandhe の byte 同一のコピー）を作り判定用の bins を作る
 # - verify-build: サーバ VM。prepare の来歴（commit・実行ファイルと build-profile.json の sha256）を実物と照合し、通れば commit を出す
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
-# - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 24 セッション、c=256
+# - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 40 セッション、c=256
 # - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
 # - run <run-id> --out-dir D [--cells "..."] [--resume]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
 #                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
 # - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
-# - 環境変数: ADR1_SESSIONS（系統あたりのセッション数、既定 24。8.1 節は N >= 20、除外 1〜4 件の余裕を見る）
+# - 環境変数: ADR1_SESSIONS（系統あたりのセッション数、既定 40。T は採用数以下の最大の評価段 20・30・40… で求める。10 章）
 set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="${BENCH_DIR}/lib/adr1_judge.py"
 BASELINE="${BENCH_DIR}/baseline-2host.sh"
 BUILD_DIR="${BASELINE_BUILD_DIR:-${HOME}/baseline-build}"
-SESSIONS="${ADR1_SESSIONS:-24}"
+SESSIONS="${ADR1_SESSIONS:-40}"
 CELLS_DEFAULT="small-rc large-ka large-rc small-ka" # T が未測定のセルを先に（途中で止まっても必須分が残る）
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
