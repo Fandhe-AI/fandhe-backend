@@ -70,6 +70,13 @@
   `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、
   新規依存もない。`iat` 欠落と `exp < iat` は拒否する。版の引き上げは lockstep のリリース作業で行う
 
+### Fixed
+
+- `fandhe-backend-core`: `RebindHandle::rebind` の差し替え時、旧 listener の accept キューに載っているのに
+  tokio の readiness が未反映だった接続を取りこぼし、リセットしていた不具合を直しました（イシュー #1307）。
+  unix では drain が非ブロッキングの `accept(2)` を直接試して回収します。待たない・`max_connections` の
+  permit・件数上限による有界性は変わらず、公開 API・依存・feature も変わりません。
+
 ## [0.6.1] - 2026-10-28
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.9 節）。

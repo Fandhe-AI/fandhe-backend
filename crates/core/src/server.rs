@@ -1589,20 +1589,16 @@ where
 /// `rebind()` で旧 listener を drop する直前に、kernel の accept backlog に滞留していた
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
-/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれる。回収した接続は
-/// 旧世代（差し替え前の現行世代）としてサーブし、`crate::workers::Coordinator::dispatch` で
-/// 旧世代の接続集合へ積むことで `crate::workers::spawn_generation_drain` の grace 付き drain 対象に合流する
-/// （`docs/design/rebind.md` 7 節を参照）。
+/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれ、回収した接続は
+/// 旧世代として grace 付き drain の対象に合流する（`docs/design/rebind.md` 7 節）。
 ///
-/// # 有界性（DoS 対策、`.claude/rules/security.md`）
+/// # 有界性（DoS 対策）
 ///
-/// 実行中 `Poll::Pending` で待機せず（`poll_fn` が常に `Ready` を返す）、以下のいずれかで直ちに打ち切る:
+/// 一切待たず、以下のいずれかで直ちに打ち切る:
 /// - `max`（[`REBIND_BACKLOG_DRAIN_LIMIT`]）件に達した
 /// - `connection_limit` の permit が枯渇した（`try_acquire_owned` 失敗。同時接続数上限を迂回しない
 ///   フェイルクローズ。滞留分は drain されず RST を受ける）
-/// - backlog が空、または accept がエラーを返した。unix では `poll_accept` が `Pending` でも、
-///   tokio の readiness 反映前でキューに接続が残っている場合があるため、複製した fd で非ブロッキング
-///   `accept(2)` を直接試し、`WouldBlock` になって初めて空とみなす（[`accept_bypassing_readiness`]）
+/// - backlog が空、または accept がエラーを返した（unix の空判定は [`accept_bypassing_readiness`]）
 ///
 /// `Pending` 観測時の waker 登録は、直後に呼び出し元が `listener` を drop するため無害。
 async fn drain_listener_backlog(
@@ -1641,6 +1637,7 @@ async fn drain_listener_backlog(
 }
 
 /// tokio の readiness を介さず、`listener` の accept キューから非ブロッキングに 1 件取り出す。
+/// readiness がキューへの到着より遅れて反映され、`poll_accept` が `Pending` を返す場合があるため。
 ///
 /// - 前提: `poll_accept` が `Pending` を返した直後に呼ぶ。`bypass` は呼び出し側の 1 回の drain
 ///   の間だけ保持する（初回呼び出しで `listener` の fd を複製して入れる）
