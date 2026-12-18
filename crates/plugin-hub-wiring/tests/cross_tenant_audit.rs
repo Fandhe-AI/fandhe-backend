@@ -170,6 +170,70 @@ fn server_with(keypair: &RsaKeyPair, sink: Arc<MemoryAuditSink>) -> Server {
     Server::new().gate(TenantGate::new(config)).handler(handler)
 }
 
+/// 正規化後の `Date` の値（IMF-fixdate と同じ 29 バイトの固定値）。
+const FIXED_DATE: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+
+/// 応答ヘッド部の `Date` の値だけを [`FIXED_DATE`] に置き換えた応答全体を返す。
+///
+/// - 前提: ヘッド部に `Date: ` の行がちょうど 1 つあり、値が IMF-fixdate の形
+/// - 戻り値: ヘッダ名・並び・他のヘッダ・本文はバイトのまま残した文字列
+/// - エラー: ヘッド終端が無い、`Date` が 0 個または 2 個以上、値の形が違う
+fn normalize_date_value(response: &str) -> Result<String, String> {
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| format!("ヘッド終端が無い: {response:?}"))?;
+    let mut lines = Vec::new();
+    let mut dates = 0;
+    for line in head.split("\r\n") {
+        let is_date = line
+            .split_once(':')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("date"));
+        if !is_date {
+            lines.push(line.to_string());
+            continue;
+        }
+        dates += 1;
+        let value = line
+            .strip_prefix("Date: ")
+            .ok_or_else(|| format!("Date 行の形が違う: {line:?}"))?;
+        if !is_imf_fixdate(value) {
+            return Err(format!("IMF-fixdate ではない: {value:?}"));
+        }
+        lines.push(format!("Date: {FIXED_DATE}"));
+    }
+    if dates != 1 {
+        return Err(format!("Date は 1 つのはずが {dates} 個: {response:?}"));
+    }
+    Ok(format!("{}\r\n\r\n{body}", lines.join("\r\n")))
+}
+
+/// `Sun, 06 Nov 1994 08:49:37 GMT` の形（RFC 9110 5.6.7 の IMF-fixdate）かを位置で確かめる。
+fn is_imf_fixdate(value: &str) -> bool {
+    // 非 ASCII で文字境界をまたいでも panic しないよう、バイト列で比べる。
+    const DAYS: [&[u8]; 7] = [b"Mon", b"Tue", b"Wed", b"Thu", b"Fri", b"Sat", b"Sun"];
+    const MONTHS: [&[u8]; 12] = [
+        b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov",
+        b"Dec",
+    ];
+    let b = value.as_bytes();
+    let digits = |range: std::ops::Range<usize>| b[range].iter().all(u8::is_ascii_digit);
+    b.len() == 29
+        && DAYS.contains(&&b[0..3])
+        && &b[3..5] == b", "
+        && digits(5..7)
+        && b[7] == b' '
+        && MONTHS.contains(&&b[8..11])
+        && b[11] == b' '
+        && digits(12..16)
+        && b[16] == b' '
+        && digits(17..19)
+        && b[19] == b':'
+        && digits(20..22)
+        && b[22] == b':'
+        && digits(23..25)
+        && &b[25..] == b" GMT"
+}
+
 fn request_for(token: &str, path: &str) -> String {
     format!(
         "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
@@ -234,9 +298,14 @@ async fn cross_tenant_404_and_legitimate_404_are_byte_identical_responses() {
     )
     .await;
 
+    // 2 回の要求が秒の境目をまたぐと `Date` の値だけが変わるため、値を固定してから比べる。
+    let cross_tenant_normalized =
+        normalize_date_value(&cross_tenant_response).expect("越境 404 の Date");
+    let legitimate_normalized =
+        normalize_date_value(&legitimate_response).expect("正当な 404 の Date");
     assert_eq!(
-        cross_tenant_response, legitimate_response,
-        "外部応答は越境 404 と正当な 404 で完全同一のはず"
+        cross_tenant_normalized, legitimate_normalized,
+        "外部応答は越境 404 と正当な 404 で（Date の値を除き）完全同一のはず"
     );
     assert_eq!(cross_tenant_sink.len(), 1);
     assert_eq!(legitimate_sink.len(), 0);
@@ -302,4 +371,114 @@ async fn gate_still_rejects_before_handler_for_missing_token() {
         0,
         "認証失敗は cross_tenant_attempt ではないため記録されない"
     );
+}
+
+// --- normalize_date_value の単体テスト ---
+
+/// 実際の 404 応答と同じ形の応答を組み立てる。
+fn sample_404(date: &str) -> String {
+    format!(
+        "HTTP/1.1 404 Not Found\r\nDate: {date}\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
+    )
+}
+
+#[test]
+fn normalize_makes_responses_across_a_second_boundary_equal() {
+    let before = sample_404("Fri, 18 Dec 2026 10:30:29 GMT");
+    let after = sample_404("Fri, 18 Dec 2026 10:30:30 GMT");
+    assert_ne!(before, after);
+    assert_eq!(
+        normalize_date_value(&before).unwrap(),
+        normalize_date_value(&after).unwrap()
+    );
+}
+
+#[test]
+fn normalize_keeps_header_order_name_and_body() {
+    let n = normalize_date_value(&sample_404("Fri, 18 Dec 2026 10:30:29 GMT")).unwrap();
+    assert_eq!(
+        n,
+        format!(
+            "HTTP/1.1 404 Not Found\r\nDate: {FIXED_DATE}\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
+        )
+    );
+}
+
+#[test]
+fn normalize_still_detects_differences_other_than_date() {
+    let base = "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+    let variants = [
+        // ステータス行
+        "HTTP/1.1 403 Forbidden\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found",
+        // 他のヘッダの値
+        "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT\r\nContent-Length: 9\r\nConnection: keep-alive\r\n\r\nnot found",
+        // ヘッダの追加
+        "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT\r\nContent-Length: 9\r\nX-Tenant: org-a\r\nConnection: close\r\n\r\nnot found",
+        // ヘッダの並び
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT\r\nConnection: close\r\n\r\nnot found",
+        // 本文
+        "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNOT FOUND",
+    ];
+    let base = normalize_date_value(base).unwrap();
+    for variant in variants {
+        let n = normalize_date_value(variant).unwrap();
+        assert_ne!(n, base, "差が消えた: {variant:?}");
+    }
+}
+
+#[test]
+fn normalize_leaves_date_like_text_in_body_untouched() {
+    let a = "HTTP/1.1 200 OK\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\n\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT";
+    let b = "HTTP/1.1 200 OK\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\n\r\nDate: Fri, 18 Dec 2026 10:30:30 GMT";
+    assert_ne!(
+        normalize_date_value(a).unwrap(),
+        normalize_date_value(b).unwrap()
+    );
+}
+
+#[test]
+fn normalize_rejects_missing_or_duplicated_date() {
+    let missing =
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+    let duplicated = "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\nContent-Length: 9\r\n\r\nnot found";
+    let no_head_end = "HTTP/1.1 404 Not Found\r\nDate: Fri, 18 Dec 2026 10:30:29 GMT\r\n";
+    for response in [missing, duplicated, no_head_end] {
+        assert!(
+            normalize_date_value(response).is_err(),
+            "失敗するはず: {response:?}"
+        );
+    }
+}
+
+#[test]
+fn normalize_rejects_malformed_date_values() {
+    for value in [
+        "Fri, 18 Dec 2026 10:30:29 UTC",
+        "Fri, 18 Dec 2026 10:30:29",
+        "Friday, 18-Dec-26 10:30:29 GMT",
+        "Fri Dec 18 10:30:29 2026",
+        "Fri, 1A Dec 2026 10:30:29 GMT",
+        "Fri, 18 Dec 2026 10:3x:29 GMT",
+        "Fri, 18 Dez 2026 10:30:29 GMT",
+        "Fry, 18 Dec 2026 10:30:29 GMT",
+        "",
+    ] {
+        assert!(
+            normalize_date_value(&sample_404(value)).is_err(),
+            "失敗するはず: {value:?}"
+        );
+    }
+    // ヘッダ名が `Date` と大小違い・区切りが `: ` でない行も、名前の差を隠さないよう受け付けない。
+    for line in [
+        "date: Fri, 18 Dec 2026 10:30:29 GMT",
+        "Date:Fri, 18 Dec 2026 10:30:29 GMT",
+        "Date: Fri, 18 Dec 2026 10:30:29 GMT ",
+        "Date: Fri, 18 Dec 2026 10:30:29 GMT\u{00e9}",
+    ] {
+        let response = format!("HTTP/1.1 404 Not Found\r\n{line}\r\n\r\n");
+        assert!(
+            normalize_date_value(&response).is_err(),
+            "失敗するはず: {line:?}"
+        );
+    }
 }
