@@ -533,6 +533,58 @@ mod tests {
     }
 
     #[test]
+    fn d7_target_with_blank_between_requests_is_judged_per_request() {
+        // D16 の入口（接頭辞の D7 判定）の確認。target に `|`（D7）を含む要求の後に、要求の間の
+        // 空行で fandhe が 400 を返す。hyper は空行を読み飛ばして続きの要求を受理する。
+        let input = b"POST /a|b HTTP/1.1\r\nHost: x\r\n\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n";
+        let h = heads(input);
+        let (ours, err) = ours_of(input);
+        assert!(err, "{ours:?}");
+        assert_eq!(ours.len(), 1, "{ours:?}");
+        let mut theirs = vec!["POST /a|b body=".to_string(), "GET /b body=".to_string()];
+        // 全体では要求 1 の Reject で免除されない（D16 が結果で説明する）。
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &theirs, false),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Reject
+            }
+        );
+        // ハーネスの D16 の入口: 接頭辞の差は D7 で説明できる。
+        assert_eq!(
+            hyper_verdict(&h, &ours, false, &theirs[..1], false),
+            Verdict::Exempt
+        );
+        // 陰性対照: 後続の要求の差は D7 では免除されない。
+        let c = h.without_blank_sections(input);
+        let (again, again_err) = ours_of(&c);
+        theirs[1] = "GET /c body=".to_string();
+        assert_eq!(
+            hyper_verdict(&heads(&c), &again, again_err, &theirs, false),
+            Verdict::NotExempt {
+                at: 1,
+                kind: Kind::Content
+            }
+        );
+        // 陰性対照: D7 の当たらない要求の内容の差は入口で弾かれる。
+        let plain = b"POST /a HTTP/1.1\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let ours_plain = vec!["POST /a body=".to_string()];
+        assert_eq!(
+            hyper_verdict(
+                &heads(plain),
+                &ours_plain,
+                false,
+                &["POST /x body=".to_string()],
+                false
+            ),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Content
+            }
+        );
+    }
+
+    #[test]
     fn d7_fragment_target_rejected_by_us_is_exempt() {
         // fandhe は `#` を含む target を 400 で閉じ、hyper は `#` 以降を落として受理する。
         let input = b"POST /#a HTTP/1.1\r\nHost: x\r\n\r\n";
