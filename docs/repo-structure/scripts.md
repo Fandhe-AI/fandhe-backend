@@ -21,7 +21,7 @@
 │   ├── ci-cache-slim-target.sh        # ビルドキャッシュ保存前の target 縮小（ワークスペース成果物を除去、ci.yml）
 │   ├── ci-cache-prune-generations.sh  # main の旧世代ビルドキャッシュ削除（cache-prune.yml、
 │   │                                    # セルフテストは tests/run-ci-cache-tests.sh。方針は .claude/rules/ci-cache.md「キャッシュ方針」）
-│   ├── bench-alarm-issue.sh           # 退行警報を人を呼ばない issue として起票（層 3・4、完全一致のタイトルで重複抑止、既定は表示のみ、#1130。CHANGEPOINT 種別は #1145）
+│   ├── bench-alarm-issue.sh           # 退行警報を人を呼ばない issue として起票（層 3・4、完全一致のタイトルで重複抑止、既定は表示のみ、#1130。CHANGEPOINT 種別は #1145。既存警報は状態ファイルの番号の GET → REST 一覧の順に探す、#1291）
 │   ├── dep-impact.sh                  # 依存クレート数・バイナリサイズ・unsafe 件数の計測（markdown 出力）
 │   ├── setup-required-checks.sh       # main の実際の保護 ruleset `main-protection`（TASK-14.1、
 │   │                                    # #39・TASK-14.3、#41）の定義・適用・`--check` による

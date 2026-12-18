@@ -136,6 +136,8 @@ bash benches/regress-dedicated.sh changepoint [--alarm]                         
 ```
 
 - 履歴は `benches/reports/data/regress-dedicated/`（コミットは手動）、未加工の回収物は `~/.local/share/fandhe-regress-dedicated/`（リポジトリ外のみ）。
+- `--alarm` の警報（`scripts/bench-alarm-issue.sh`）は、起票した issue の番号を `~/.local/state/fandhe-bench-alarm/issues.json`（リポジトリ外。`BENCH_ALARM_STATE` で変更）に記録し、
+  直後の再実行でも同じ issue へ追記する。壊れていると警報を出さず止まるので、中身を確かめてから消す（#1291、設計 12.5）。
 - 評価用など本番と分けたい履歴は、`REGRESS_HISTORY_DIR=<別ディレクトリ>` を指定する（履歴の読み書き・Phase 基準の参照はすべてこの変数に従う）。
   比べる基準の履歴エントリ（Phase 基準と、環境マニフェストの照合に使う `env-manifest.json`）を、先にそのディレクトリへコピーしておく。
 - 層 3 の飽和は、固定コアのうち busy の高い上位 N（N = ワーカ数）の最小値が 92% 以上で判定する（#1261）。サーバ VM が `taskset` 下の CPU ごとに記録する。
