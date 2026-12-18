@@ -153,13 +153,26 @@ warn() { echo "[bench-alarm-issue] 警告: $1" >&2; }
 if [ "${apply}" = 1 ]; then
     (umask 077 && mkdir -p -- "$(dirname -- "${state}")") || die 1 "状態ファイルの置き場所を作れない（起票も追記もしない）"
     lock="${state}.lock"
-    waited=0
-    until mkdir -- "${lock}" 2>/dev/null; do
+    waited=0 locked=0
+    # INT・TERM・HUP（端末や ssh の切断）でもロックを解いてから、同じ信号で終わり直す（呼び出し元から見て 128+番号）。
+    # exit 130 で終えると、呼び出し元の bash は Ctrl-C を子が処理したと見て先へ進むため、信号で終わり直す。
+    # locked は自分で取ったときだけ 1 にする（待ち中の中断で他の実行のロックを消さない）
+    unlock() { [ "${locked}" = 0 ] || rmdir -- "${lock}" 2>/dev/null || true; locked=0; }
+    on_signal() { # <信号名> <128+番号>
+        unlock
+        trap - "$1" EXIT
+        kill -s "$1" "$$"
+        exit "$2" # 信号が届かなかったときの保険
+    }
+    trap unlock EXIT
+    trap 'on_signal HUP 129' HUP
+    trap 'on_signal INT 130' INT
+    trap 'on_signal TERM 143' TERM
+    until mkdir -- "${lock}" 2>/dev/null && locked=1; do
         [ "${waited}" -lt "${lock_wait}" ] || die 1 "状態ファイルのロックを ${lock_wait} 秒で取れない（起票も追記もしない）。他の実行が無ければ ${lock} を消す"
         sleep 1
         waited=$((waited + 1))
     done
-    trap 'rmdir -- "${lock}" 2>/dev/null || true' EXIT
 fi
 
 # 状態ファイルが壊れている・読めない・通常ファイルでないときは止める（rc 1）。一覧照合へ進むと、記録の窓で

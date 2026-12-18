@@ -30,6 +30,8 @@ case "$1 $2" in
     exit 0 ;;
 esac
 if [[ "$1" == api ]]; then
+  # T_HANG: ロックを持った状態で止まる（信号のテスト用）。印を置いてから sleep に置き換わる
+  if [[ -n "${T_HANG:-}" ]]; then : >"${T_HANG}"; exec sleep 30; fi
   if [[ "${!#}" =~ ^repos/o/r/issues/([0-9]+)$ ]]; then
     [[ "${T_GET_FAIL:-0}" != 1 ]] || { echo '{"message":"Server Error","status":"500"}'; exit 1; }
     src="${T_ISSUES:-${T_LIST_JSON}}"
@@ -228,6 +230,55 @@ rmdir "${BENCH_ALARM_STATE}.lock"
 echo "[{\"number\":11,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/store.json"
 mkst "[層3/BLOCKED] ${IND}" 11
 T_KEEP_STATE=1 T_STATEFUL=1 T_LIST_LAG=1 t "回復コメントも記録の番号へ（一覧が空でも）" 0 "issue comment -R o/r 11" "${LIST_URL}" -- --layer 3 --verdict BLOCKED --indicator "${IND}" --recover --apply
+
+# 中断（INT・TERM・HUP）でロックを残さない。端末の Ctrl-C と同じく、プロセスグループ全体へ送る。
+# 非対話 bash の背景ジョブは INT を無視した状態で始まるため、python で新しいグループに入れて既定の動作へ戻してから起動する
+spawn() { # 引数: スクリプトへの引数。$! はグループの長
+  python3 -I -c 'import os, signal, sys
+os.setpgrp()
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' bash "${S}" "$@" >/dev/null 2>&1 &
+}
+wait_for() { local i=0; while [[ ! -e "$1" ]] && [[ "${i}" -lt 100 ]]; do sleep 0.1; i=$((i + 1)); done; }
+for sig in INT:130 TERM:143 HUP:129; do
+  rm -f "${BENCH_ALARM_STATE}" "${TMP}/hang"
+  : >"${TMP}/log"
+  T_HANG="${TMP}/hang" spawn "${A[@]}" --apply
+  pid=$!
+  wait_for "${TMP}/hang"
+  held=0
+  [[ -d "${BENCH_ALARM_STATE}.lock" ]] && held=1
+  kill -"${sig%%:*}" -- "-${pid}"
+  wait "${pid}"
+  rc=$?
+  if [[ "${held}" == 1 ]] && [[ "${rc}" == "${sig##*:}" ]] && [[ ! -e "${BENCH_ALARM_STATE}.lock" ]] && ! grep -Fq "issue c" "${TMP}/log"; then
+    ok "${sig%%:*} で中断してもロックを残さない（rc ${rc}）"; else ng "${sig%%:*} の中断（保持=${held} rc=${rc}）"; fi
+done
+# 呼び出し元（regress-dedicated.sh のような bash）も Ctrl-C で止まる（子が信号で終わり直すため、後続を実行しない）
+rm -f "${BENCH_ALARM_STATE}" "${TMP}/hang" "${TMP}/after"
+# shellcheck disable=SC2016 # 内側の bash -c が展開する
+T_HANG="${TMP}/hang" T_AFTER="${TMP}/after" python3 -I -c 'import os, signal, sys
+os.setpgrp()
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' bash -c 'bash "$1" "${@:2}"; : >"${T_AFTER}"' _ "${S}" "${A[@]}" --apply >/dev/null 2>&1 &
+pid=$!
+wait_for "${TMP}/hang"
+kill -INT -- "-${pid}"
+wait "${pid}"
+rc=$?
+if [[ "${rc}" == 130 ]] && [[ ! -e "${TMP}/after" ]] && [[ ! -e "${BENCH_ALARM_STATE}.lock" ]]; then
+  ok "Ctrl-C で呼び出し元の bash も止まる（後続を実行しない）"; else ng "呼び出し元の Ctrl-C（rc=${rc}）"; fi
+mkdir -p "${BENCH_ALARM_STATE}.lock"
+BENCH_ALARM_LOCK_WAIT=30 spawn "${A[@]}" --apply
+pid=$!
+sleep 1
+kill -TERM -- "-${pid}"
+wait "${pid}"
+rc=$?
+if [[ "${rc}" == 143 ]] && [[ -d "${BENCH_ALARM_STATE}.lock" ]]; then ok "ロック待ちの中断では他の実行のロックを消さない"; else ng "ロック待ちの中断（rc=${rc}）"; fi
+rmdir "${BENCH_ALARM_STATE}.lock"
+rm -f "${TMP}/hang"
 echo '[]' >"${TMP}/list.json"
 
 # 予算超過は PASS でも起票できる（BUDGET）。超過していない verdict では拒否
