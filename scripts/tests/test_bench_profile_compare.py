@@ -220,6 +220,18 @@ class T(unittest.TestCase):
         self.assertEqual(i["n_prof_slow"], 1)
         self.assertTrue(i["low_n"])
 
+    def test_one_group_all_failed_is_insufficient(self):
+        def edit(mem):
+            for s in (7, 8, 9):
+                mem["s%04d-%s/fandhe/profile.json" % (s, CELL)] = profile_json("fandhe", "t", 2.0, perf="failed")
+        d = self.doc(mem_edit=edit)
+        i = self.impl(d)
+        self.assertEqual((i["status"], i["cpu_insufficient"], i["n_prof_slow"]), ("insufficient", True, 0))
+        self.assertFalse([r for r in i["rows"] if r["kind"] != "vm"])
+        tar, js = self.files(mem_edit=edit)
+        r = run_cli("--profile-tar", tar, "--judge-json", js, "--format", "md")
+        self.assertIn("insufficient", r.stdout + r.stderr)
+
     def test_low_n_vm_per_item(self):
         def rec(steal):
             vm = {"softirq_rate": 0.01}

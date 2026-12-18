@@ -403,6 +403,8 @@ def compare(rps, profiles, slow_factor, top, min_share, profiled=frozenset()):
                 groups["slow" if s in slow_by[impl] else "fast"].append(rec)
             nf, ns = len(groups["fast"]), len(groups["slow"])
             insuf = nf == 0 or ns == 0
+            # CPU の比較は解析できた (state == ok) 標本の数で判定する。片群が全件未取得なら CPU 行は出せない
+            cpu_insuf = (not insuf) and (not any(r["state"] == "ok" for r in groups["fast"]) or not any(r["state"] == "ok" for r in groups["slow"]))
             impls.append({
                 "impl": impl, "sessions": len(ses), "median_rps": round(med, 2), "threshold_rps": round(thr, 2), "slow_sessions": slow_ids,
                 "n_fast": len(ses) - len(slow_ids), "n_slow": len(slow_ids),
@@ -410,7 +412,7 @@ def compare(rps, profiles, slow_factor, top, min_share, profiled=frozenset()):
                 "n_vm_fast": sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
                 "n_vm_slow": sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"]),
                 "profiled_only": (impl, cell) in mixed,
-                "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(sum(r["state"] == "ok" for r in groups["fast"]), sum(r["state"] == "ok" for r in groups["slow"])) < LOW_N,
+                "unavailable": unav, "status": "insufficient" if (insuf or cpu_insuf) else "ok", "cpu_insufficient": cpu_insuf, "low_n": (not insuf) and (not cpu_insuf) and min(sum(r["state"] == "ok" for r in groups["fast"]), sum(r["state"] == "ok" for r in groups["slow"])) < LOW_N,
                 "rows": [] if insuf else build_rows(groups["fast"], groups["slow"], top, min_share)})
             # VM 指標は項目ごとの有限な標本数で低標本を判定する（steal だけ少ない場合を見逃さない）
             impls[-1]["low_n_vm"] = [r["name"] for r in impls[-1]["rows"] if r["kind"] == "vm" and min(r["n_fast"], r["n_slow"]) < LOW_N]
@@ -448,8 +450,10 @@ def render_md(doc):
             if i["profiled_only"]:
                 L.append("- 警告: 採取ありと採取なしの回が混ざるため、中央値・閾値は採取ありの回だけで計算した")
             if i["status"] == "insufficient":
-                L += ["- 速い回か遅い回のプロファイルが 0 件のため比較できない（insufficient）", ""]
-                continue
+                if not i["cpu_insufficient"]:
+                    L += ["- 速い回か遅い回のプロファイルが 0 件のため比較できない（insufficient）", ""]
+                    continue
+                L.append("- 不足（insufficient）: 速い回か遅い回の解析できたプロファイルが 0 件のため、CPU の比較行は出さない（VM 指標のみ）")
             if i["low_n"]:
                 L.append("- 注意: 片方の群が %d 件未満（低標本）" % LOW_N)
             if i["low_n_vm"]:
