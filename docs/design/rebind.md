@@ -251,7 +251,8 @@ server.rs` の `handle_connection_with_permit`）へ合流する。そのため�
   今も従来どおり RST を受ける: (i) `max_connections` 到達で permit が
   枯渇していた滞留分（permit ゲートを迂回しないフェイルクローズ設計を
   優先）、(ii) `REBIND_BACKLOG_DRAIN_LIMIT`（既定 1024 件）を超えた滞留分、
-  (iii) drain 中に `poll_accept` がエラーを返した以降の滞留分。これらは
+  (iii) drain 中に accept がエラーを返した以降の滞留分、(iv) drain と同時刻に
+  到着中の接続（7.3 節）。これらは
   「旧 listener を即座に閉じる」という意図された設計の帰結であり、バグ
   ではない
 - **WebSocket 委譲セッションと世代 drain（解消済み）**:
@@ -306,7 +307,7 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 | 案 | 内容 | 採否 | 根拠 |
 |----|------|------|------|
 | A. 現状維持（何もしない） | RST を許容し続ける | 不採用 | RST 窓は小さいが、案 B が既存不変条件（fail-closed・rebind 優先ポーリング・permit ゲート）を一切壊さずゼロコスト級で実現できるため、緩和しない理由がない |
-| B. **非ブロッキング有界 drain（採用）** | listener 差し替え直前に、`poll_accept` を 1 回も await せず（Ready の間だけ）最大 `REBIND_BACKLOG_DRAIN_LIMIT` 件・かつ `connection_limit` の `try_acquire_owned` が成功する範囲で旧 backlog を回収し、旧世代接続としてサーブする | **採用** | 時間有界性が構造的に成立する（Pending を見た瞬間・permit 枯渇・件数上限・accept エラーのいずれでも即打ち切り）。`max_connections` の permit ゲートを迂回しない。4 節の「rebind を accept より優先する」方針とも矛盾しない（drain は差し替え処理の内部で旧 listener に対してのみ行う） |
+| B. **非ブロッキング有界 drain（採用）** | listener 差し替え直前に、`poll_accept` を 1 回も await せず（キューが空になるまで。unix は `accept(2)` の `WouldBlock` で空とみなす）最大 `REBIND_BACKLOG_DRAIN_LIMIT` 件・かつ `connection_limit` の `try_acquire_owned` が成功する範囲で旧 backlog を回収し、旧世代接続としてサーブする | **採用** | 時間有界性が構造的に成立する（キューが空・permit 枯渇・件数上限・accept エラーのいずれでも即打ち切り。空の判定は 7.2 節）。`max_connections` の permit ゲートを迂回しない。4 節の「rebind を accept より優先する」方針とも矛盾しない（drain は差し替え処理の内部で旧 listener に対してのみ行う） |
 | C. タイムアウト付き await drain（例: 数十 ms 待つ） | drain 中に新規到着分も拾える | 不採用 | rebind 完了通知（`reply.send`）が遅延し、旧アドレスへ接続し続ける攻撃者が drain 窓を延ばせる（DoS 面で有界性が弱い）。「差し替えの即時性」という rebind の契約を毀損する |
 | D. 旧 listener を別タスクで保持し続けて drain | 滞留ゼロを保証 | 不採用 | 旧アドレスのポートが解放されず、「旧アドレスへの新規 connect は拒否される」という #485 受け入れ基準 1 と正面衝突する |
 
@@ -322,15 +323,25 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 `shutdown_flag=true` にした）旧世代 `join_set` へ積まれ、5 節の
 `spawn_generation_drain` による grace 付き背景 drain へそのまま合流する。
 
+unix では、`Pending` を見たら旧 listener の fd を 1 回だけ複製し、非ブロッキング
+`accept(2)` を直接試す（`WouldBlock` で初めて空とみなす）。tokio の readiness が
+キューへの到着より遅れて反映され、キューにある接続を `Pending` で取りこぼす場合が
+あるため（#1307 で観測）。待たない・permit ゲート・件数上限の有界性は変わらない。
+
 ### 7.3 残存する限界
 
 - `max_connections` 到達時（permit 枯渇時）に drain できなかった滞留分は
   従来どおり RST（permit ゲートを迂回する方が DoS 耐性上悪化するため
   意図的に許容しない）
-- `REBIND_BACKLOG_DRAIN_LIMIT` 超過分・drain 中の `poll_accept` エラー
+- `REBIND_BACKLOG_DRAIN_LIMIT` 超過分・drain 中の accept エラー
   以降の滞留分も従来どおり RST
-- drain の「Ready の間だけ」判定と同時刻に到着中の接続（3-way handshake
-  未完了分）は対象外
+- drain が空（unix は `WouldBlock`）と判定した時点でまだキューに届いていない接続（3-way handshake
+  未完了分）は対象外。macOS ではクライアントの connect 完了後も accept キュー
+  への到着が遅れることがあり（観測では数十〜百 µs）、この間に差し替えた接続は
+  RST を受ける。旧統合テスト `rebind_serves_connection_racing_with_swap` は
+  「connect 完了 = キュー到着」を前提にしてこの窓で断続的に落ちたため（#1307）、
+  キュー到着後に rebind を送る単体テストへ置き換えた。窓を狭める案 C は 7.1 の
+  判断どおり採らない
 
 ## 8. 検証
 
@@ -338,6 +349,7 @@ listener 差し替え直前に旧 backlog を有界 drain してサーブする�
 cargo build -p fandhe-backend-core                  # feature なし
 cargo build -p fandhe-backend-core --all-features   # 全 feature
 cargo test -p fandhe-backend-core --test rebind
+cargo test -p fandhe-backend-core --lib -- drain_backlog rebind_serves_connection_queued_in_old_backlog
 cargo test -p fandhe-backend-core --all-features
 cargo test -p fandhe-backend-core
 cargo tree -p fandhe-backend-core -e features        # tokio feature が 5 つのまま

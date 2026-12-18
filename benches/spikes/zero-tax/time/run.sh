@@ -99,21 +99,36 @@ if [ "$do_test" -eq 1 ] || [ "$do_count" -eq 1 ]; then
   if [ "$do_test" -eq 1 ]; then
     cargo fmt --all --check
     cargo clippy -p fandhe-backend-core --all-targets -- -D warnings
-    # rebind_serves_connection_racing_with_swap は base でも macOS で不定期に落ちる
-    # 既知の不安定テスト。本体は除外し、最後に最大 3 回の再試行で別に確かめる。
-    local_test() { cargo test -p fandhe-backend-core "$@" -- --skip rebind_serves_connection_racing_with_swap; }
+    # rebind_serves_connection_racing_with_swap は macOS で不定期に落ちた旧統合テスト
+    # （#1307 で決定的な単体テストへ置き換えて削除）。展開した base にまだ残っている
+    # ときだけ、本体から除外して最大 3 回の再試行で別に確かめる。
+    flaky=rebind_serves_connection_racing_with_swap
+    if grep -q "fn $flaky" crates/core/tests/rebind.rs 2>/dev/null; then
+      has_flaky=1
+    else
+      has_flaky=0
+    fi
+    local_test() {
+      if [ "$has_flaky" -eq 1 ]; then
+        cargo test -p fandhe-backend-core "$@" -- --skip "$flaky"
+      else
+        cargo test -p fandhe-backend-core "$@"
+      fi
+    }
     local_test
     local_test --features cors
     local_test --features compression
     local_test --features cors,compression
-    ok=0
-    for _ in 1 2 3; do
-      if cargo test -p fandhe-backend-core --test rebind -- rebind_serves_connection_racing_with_swap; then
-        ok=1
-        break
-      fi
-    done
-    [ "$ok" -eq 1 ] || { echo "error: rebind_serves_connection_racing_with_swap が 3 回とも失敗" >&2; exit 1; }
+    if [ "$has_flaky" -eq 1 ]; then
+      ok=0
+      for _ in 1 2 3; do
+        if cargo test -p fandhe-backend-core --test rebind -- "$flaky"; then
+          ok=1
+          break
+        fi
+      done
+      [ "$ok" -eq 1 ] || { echo "error: $flaky が 3 回とも失敗" >&2; exit 1; }
+    fi
   fi
   if [ "$do_count" -eq 1 ]; then
     # 期待値は (接続あたり単調, リクエストあたり単調, リクエストあたり壁時計)。

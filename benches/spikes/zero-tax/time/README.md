@@ -36,5 +36,5 @@ exit 1 で止まる。
 
 - 計数は `cfg(test)` の入口経由のカウンタで、libc の `clock_gettime` 回数ではない（tokio 内部の読み取りは数えない）
 - ストリーミング経路は対象外（回数は表に載せるが変更しない）
-- `rebind_serves_connection_racing_with_swap` は base でも macOS で不定期に落ちるため、`run.sh` は
-  本体から除外して最大 3 回の再試行で確かめる
+- `rebind_serves_connection_racing_with_swap` は macOS で不定期に落ちた旧統合テスト（#1307 で削除）。
+  展開した base に残っているときだけ、`run.sh` は本体から除外して最大 3 回の再試行で確かめる

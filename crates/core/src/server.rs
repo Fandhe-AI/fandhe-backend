@@ -1589,18 +1589,16 @@ where
 /// `rebind()` で旧 listener を drop する直前に、kernel の accept backlog に滞留していた
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
-/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれる。回収した接続は
-/// 旧世代（差し替え前の現行世代）としてサーブし、`crate::workers::Coordinator::dispatch` で
-/// 旧世代の接続集合へ積むことで `crate::workers::spawn_generation_drain` の grace 付き drain 対象に合流する
-/// （`docs/design/rebind.md` 7 節を参照）。
+/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれ、回収した接続は
+/// 旧世代として grace 付き drain の対象に合流する（`docs/design/rebind.md` 7 節）。
 ///
-/// # 有界性（DoS 対策、`.claude/rules/security.md`）
+/// # 有界性（DoS 対策）
 ///
-/// 実行中 `Poll::Pending` で待機せず（`poll_fn` が常に `Ready` を返す）、以下のいずれかで直ちに打ち切る:
+/// 一切待たず、以下のいずれかで直ちに打ち切る:
 /// - `max`（[`REBIND_BACKLOG_DRAIN_LIMIT`]）件に達した
 /// - `connection_limit` の permit が枯渇した（`try_acquire_owned` 失敗。同時接続数上限を迂回しない
 ///   フェイルクローズ。滞留分は drain されず RST を受ける）
-/// - backlog が空（`poll_accept` が `Pending`）、または `poll_accept` がエラーを返した
+/// - backlog が空、または accept がエラーを返した（unix の空判定は [`accept_bypassing_readiness`]）
 ///
 /// `Pending` 観測時の waker 登録は、直後に呼び出し元が `listener` を drop するため無害。
 async fn drain_listener_backlog(
@@ -1610,26 +1608,58 @@ async fn drain_listener_backlog(
     diagnostics: &dyn crate::diagnostics::Diagnostics,
 ) -> Vec<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
     let mut drained = Vec::new();
+    // readiness を介さず accept するための複製 fd（`Pending` を見たときだけ 1 回作る）。
+    #[cfg(unix)]
+    let mut bypass: Option<std::net::TcpListener> = None;
     for _ in 0..max {
         // permit ゲートを迂回しない（fail-closed）。枯渇したら残りは
         // 従来どおり旧 listener の drop と共に破棄される。
         let Ok(permit) = Arc::clone(connection_limit).try_acquire_owned() else {
             break;
         };
-        match std::future::poll_fn(|cx| Poll::Ready(listener.poll_accept(cx))).await {
-            Poll::Ready(Ok((stream, peer_addr))) => {
-                // 旧世代（rebind 前）バックログ経由の接続も、通常 accept 経路
-                // （`run_until` の主ループ）と同一の TCP_NODELAY 契約を適用する
-                // （`configure_accepted_stream` の doc を参照）。
-                configure_accepted_stream(&stream, diagnostics);
-                drained.push((stream, peer_addr, permit));
-            }
-            // Pending = backlog 空。Err（ECONNABORTED 等）も fail-closed で
-            // 打ち切る。いずれの分岐でも `permit` はスコープアウトで自動解放。
-            Poll::Ready(Err(_)) | Poll::Pending => break,
-        }
+        let accepted = match std::future::poll_fn(|cx| Poll::Ready(listener.poll_accept(cx))).await
+        {
+            Poll::Ready(Ok(pair)) => Some(pair),
+            #[cfg(unix)]
+            Poll::Pending => accept_bypassing_readiness(listener, &mut bypass),
+            // 非 unix の Pending は backlog 空とみなす。Err（ECONNABORTED 等）も打ち切る。
+            _ => None,
+        };
+        // 打ち切り時の `permit` はスコープアウトで自動解放される。
+        let Some((stream, peer_addr)) = accepted else {
+            break;
+        };
+        // 旧世代の接続にも主 accept ループと同じ TCP_NODELAY 契約を適用する。
+        configure_accepted_stream(&stream, diagnostics);
+        drained.push((stream, peer_addr, permit));
     }
     drained
+}
+
+/// tokio の readiness を介さず、`listener` の accept キューから非ブロッキングに 1 件取り出す。
+/// readiness がキューへの到着より遅れて反映され、`poll_accept` が `Pending` を返す場合があるため。
+///
+/// - 前提: `poll_accept` が `Pending` を返した直後に呼ぶ。`bypass` は呼び出し側の 1 回の drain
+///   の間だけ保持する（初回呼び出しで `listener` の fd を複製して入れる）
+/// - 戻り値: 取り出せた接続。キューが空（`WouldBlock`）・fd 複製や設定の失敗・accept のエラー
+///   はすべて `None`（呼び出し側は打ち切る、fail-closed）。待つことは一切しない
+#[cfg(unix)]
+fn accept_bypassing_readiness(
+    listener: &TcpListener,
+    bypass: &mut Option<std::net::TcpListener>,
+) -> Option<(TcpStream, SocketAddr)> {
+    use std::os::fd::AsFd as _;
+    if bypass.is_none() {
+        let dup = std::net::TcpListener::from(listener.as_fd().try_clone_to_owned().ok()?);
+        // O_NONBLOCK は複製元と共有されるが、ブロッキングだとワーカを止めるため明示する。
+        dup.set_nonblocking(true).ok()?;
+        *bypass = Some(dup);
+    }
+    let (std_stream, peer_addr) = bypass.as_ref()?.accept().ok()?;
+    // Linux の accept(2) は O_NONBLOCK を引き継がない。tokio へ渡す前に必ず立てる。
+    std_stream.set_nonblocking(true).ok()?;
+    let stream = TcpStream::from_std(std_stream).ok()?;
+    Some((stream, peer_addr))
 }
 
 /// accept 直後のソケットへ `fandhe_backend_http::socket::configure_stream`
@@ -5007,6 +5037,96 @@ GET /c HTTP/1.1\r\n\r\n",
 
         assert!(drained.is_empty());
         assert_eq!(connection_limit.available_permits(), 10);
+    }
+
+    /// 接続がカーネルの accept キューにあるのに tokio の readiness が未反映（`poll_accept` が
+    /// `Pending`）でも、drain は直接 accept で回収する。登録し直した直後の listener は readiness が
+    /// 空で、current_thread で await を挟まなければリアクタも回らないので、その状態のまま drain を呼べる。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn drain_backlog_collects_connection_not_yet_reflected_in_readiness() {
+        let listener = listener_with_backlog(1).await;
+        let std_listener = listener.into_std().expect("into_std は成功する");
+
+        // 新しい登録の readiness は空なので、`poll_accept` は syscall を試さず `Pending` を返す。
+        let listener = TcpListener::from_std(std_listener).expect("from_std は成功する");
+        let connection_limit = Arc::new(Semaphore::new(10));
+        let drained = drain_listener_backlog(
+            &listener,
+            &connection_limit,
+            10,
+            &crate::diagnostics::StderrDiagnostics,
+        )
+        .await;
+
+        assert_eq!(drained.len(), 1, "readiness 未反映の接続も回収されるべき");
+        assert_eq!(connection_limit.available_permits(), 9);
+        assert!(drained[0].0.nodelay().expect("nodelay() は成功する"));
+    }
+
+    /// 差し替え時に旧 listener の accept キューに載っている接続は drain され 200 で応答される
+    /// （#501 の契約）。rebind を `run()` 前に送り、ループの最初の反復で drain 経路を必ず通す。
+    /// connect 完了をキュー到着とみなす前提は macOS で成り立たないため、統合テストではなくここで固定する。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rebind_serves_connection_queued_in_old_backlog() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let server = Server::new().handler(FixedHandler {
+            status: 200,
+            body: b"ok",
+            calls: AtomicUsize::new(0),
+        });
+        let mut bound = server.bind("127.0.0.1:0").await.expect("bind は成功する");
+        let old_addr = bound.local_addr().expect("local_addr は成功する");
+        let _ = bound.rebind_handle();
+
+        let mut client = TcpStream::connect(old_addr)
+            .await
+            .expect("connect は成功する");
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("write は成功する");
+        // accept キューへの到着を待つ（`listener_with_backlog` と同じ猶予。到着を非破壊に
+        // 観測する safe な手段が無いため。drain は readiness に依らないので反映は待たなくてよい）。
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // ループの最初のポーリングで rebind が accept に勝つよう、`run()` の前に送っておく。
+        let new_listener = bind_listener("127.0.0.1:0", DEFAULT_LISTEN_BACKLOG)
+            .await
+            .expect("新 listener の bind は成功する");
+        let (reply, reply_rx) = oneshot::channel();
+        bound
+            .rebind_tx
+            .as_ref()
+            .expect("rebind_handle で生成済み")
+            .send(RebindCommand {
+                listener: new_listener,
+                reply,
+            })
+            .await
+            .expect("rebind コマンドの送信は成功する");
+
+        let run_task = tokio::spawn(async move { bound.run().await });
+        tokio::time::timeout(Duration::from_secs(5), reply_rx)
+            .await
+            .expect("rebind はタイムアウトせず完了する")
+            .expect("reply を受け取る");
+
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut response))
+            .await
+            .expect("応答の読み取りは有界時間で終わる");
+        assert!(read.is_ok(), "応答を最後まで読めるべき（read: {read:?}）");
+        let text = String::from_utf8_lossy(&response);
+        // Date を除いた応答全体（ステータス行・ヘッダ・ボディ）が一致する。
+        assert_eq!(
+            strip_date_lines(&text, 1),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            "旧 listener のキューにあった接続は drain されて 200 になるべき"
+        );
+        run_task.abort();
     }
 
     // `configure_accepted_stream`（イシュー #587）の単体テスト。実
