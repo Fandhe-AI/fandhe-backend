@@ -156,7 +156,9 @@ class T(unittest.TestCase):
 
     def test_anonymization(self):
         def edit(mem):
-            mem["s0007-%s/fandhe/stacks.folded.gz" % CELL] = gzip.compress(b"server;srv;f;/home/alice/lib/foo_10.128.0.5 5000\nidle;swapper;x 100\n")
+            # 遅い回 3 件中 2 件に入れ、群中央値が 0 にならず min_share で除外されないようにする
+            for s in (7, 8):
+                mem["s%04d-%s/fandhe/stacks.folded.gz" % (s, CELL)] = gzip.compress(b"server;srv;f;/home/alice/lib/foo_10.128.0.5_x 5000\nidle;swapper;x 100\n")
         tar, js = self.files(mem_edit=edit)
         out = self.d / "o.json"
         omd = self.d / "o.md"
@@ -164,12 +166,59 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         text = r.stdout + out.read_text() + omd.read_text()
         self.assertIn("tcp_sendmsg", text)
+        self.assertIn("foo_<ip>_x", text)  # folded 由来のシンボルが匿名化されて出る
         for bad in ("bench-vm-01", "10.128.0.5", "/home/alice", "my-proj-123456"):
             self.assertNotIn(bad, text)
         with self.assertRaises(pc.CompareError):
             pc.leak_check("x 10.128.0.5 y")
         with self.assertRaises(pc.CompareError):
             pc.leak_check("/Users/bob/x")
+        for adj in ("host_10.0.0.1_x", "a10.0.0.1b"):
+            with self.assertRaises(pc.CompareError):
+                pc.leak_check(adj)
+            self.assertNotIn("10.0.0.1", pc.sp.anon_text(adj))
+
+    def test_min_share_rejects_nonfinite(self):
+        tar, js = self.files()
+        for v in ("nan", "inf", "-1"):
+            r = run_cli("--profile-tar", tar, "--judge-json", js, "--min-share", v)
+            self.assertEqual(r.returncode, 2, v)
+
+    def test_profiled_only_for_valid_records(self):
+        prof = set()
+        pc.load_rps([], [], prof)
+        self.assertEqual(prof, set())
+        js = self.d / "j.json"
+        js.write_text(json.dumps({"schema": "adr1-judge/v1", "sessions": [
+            {"impl": "BAD impl", "cell": CELL, "session": 0, "rps": 1.0, "profiled": True},
+            {"impl": "fandhe", "cell": CELL, "session": 1, "rps": 1.0, "profiled": True}]}))
+        rps = pc.load_rps([str(js)], [], prof)
+        self.assertEqual(prof, {("fandhe", CELL, 1)})
+        self.assertEqual(len(rps), 1)
+
+    def test_load_tar_rejects_symlink(self):
+        tar, _ = self.files()
+        link = self.d / "link.tar.gz"
+        os.symlink(tar, link)
+        with self.assertRaises(pc.CompareError):
+            pc.load_tar(str(link), pc.Raw())
+
+    def test_raw_total_cap(self):
+        old = pc.MAX_RAW_TOTAL
+        pc.MAX_RAW_TOTAL = 10
+        try:
+            with self.assertRaises(pc.CompareError):
+                pc._add(pc.Raw(), "s0000-x", "fandhe", "profile.json", b"x" * 11)
+        finally:
+            pc.MAX_RAW_TOTAL = old
+
+    def test_low_n_uses_usable_samples(self):
+        def edit(mem):
+            for s in (8, 9):
+                mem["s%04d-%s/fandhe/profile.json" % (s, CELL)] = profile_json("fandhe", "t", 2.0, perf="failed")
+        i = self.impl(self.doc(mem_edit=edit))
+        self.assertEqual(i["n_prof_slow"], 1)
+        self.assertTrue(i["low_n"])
 
     def test_broken_vm_is_skipped(self):
         def edit(mem):
@@ -226,7 +275,7 @@ class T(unittest.TestCase):
         (root / ("s0000-%s" % CELL)).rename(real)
         (root / ("s0000-%s" % CELL)).symlink_to(real)
         with self.assertRaises(pc.CompareError):
-            pc.load_dir(root, {})
+            pc.load_dir(root, pc.Raw())
 
     def test_tar_safety(self):
         _, mem = build()
@@ -238,14 +287,14 @@ class T(unittest.TestCase):
             with tarfile.open(t, "w:gz") as tf:
                 tf.addfile(ti, io.BytesIO(b"{}"))
             with self.assertRaises(pc.CompareError):
-                pc.load_tar(t, {})
+                pc.load_tar(t, pc.Raw())
         t = self.d / "sym.tar.gz"
         ti = tarfile.TarInfo("s0001-large-rc/fandhe/profile.json")
         ti.type = tarfile.SYMTYPE
         ti.linkname = "/etc/passwd"
         write_tar(t, {}, [ti])
         with self.assertRaises(pc.CompareError):
-            pc.load_tar(t, {})
+            pc.load_tar(t, pc.Raw())
         t = self.d / "odd.tar.gz"
         write_tar(t, {"other/file.txt": b"x", "s0001-large-rc/fandhe/meta.json": b"{}"})
         raw = {}

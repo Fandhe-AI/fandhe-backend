@@ -28,9 +28,11 @@ MAX_FOLD_BYTES = 64 << 20
 MAX_FOLD_RAW = 256 << 20
 MAX_FOLD_LINES = 2_000_000
 MAX_MEMBERS = 20000
+MAX_TAR_BYTES = 1 << 30
+MAX_RAW_TOTAL = 512 << 20  # 読み込んだプロファイルを保持する合計バイト数の上限
 MEMBER_RE = re.compile(r"^(s\d{4,}-[a-z0-9-]{1,40})/([a-z][a-z0-9-]{2,13})/(profile\.json|stacks\.folded\.gz)$")
 TAG_PARSE = re.compile(r"^s(\d{4,})-([a-z0-9-]{1,40})$")
-LEAK_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|/home/|/Users/|/root/")
+LEAK_RE = re.compile(sp.IP_PATTERN + r"|/home/|/Users/|/root/")
 UNAVAIL = ("no_profile", "perf_unavailable", "fold_partial", "fold_unavailable", "fold_truncated")
 OVERSIZE = object()
 CLASSES = ("server", "kthread", "other", "idle")
@@ -71,13 +73,15 @@ def _read_capped(path, cap):
 
 
 def _put(rps, impl, cell, session, v):
+    """検証を通って登録できたら True を返す。"""
     if not _pos(v) or not isinstance(impl, str) or not sp.IMPL_RE.fullmatch(impl) or not isinstance(cell, str) \
             or not sp.TAG_RE.fullmatch(cell) or not isinstance(session, int) or isinstance(session, bool) or session < 0:
-        return
+        return False
     k = (impl, cell, session)
     if k in rps:
         raise CompareError("同じ (系統, セル, セッション) の RPS が重複している: %s" % sp.anon_text(k))
     rps[k] = float(v)
+    return True
 
 
 def load_rps(judge_jsons, client_outs, profiled=None):
@@ -89,16 +93,16 @@ def load_rps(judge_jsons, client_outs, profiled=None):
             raise CompareError("judge JSON が adr1-judge/v1 でない")
         for r in doc["sessions"]:
             if isinstance(r, dict):
-                _put(rps, r.get("impl"), r.get("cell"), r.get("session"), r.get("rps"))
-                if profiled is not None and r.get("profiled") is True:
+                ok = _put(rps, r.get("impl"), r.get("cell"), r.get("session"), r.get("rps"))
+                if ok and profiled is not None and r.get("profiled") is True:
                     profiled.add((r.get("impl"), r.get("cell"), r.get("session")))
     for f in client_outs:
         _check_file(f, 1 << 30)
         for pt in sp.log_lines(f, "POINT"):
             if isinstance(pt, dict) and pt.get("model", "closed") == "closed":
                 cell = "%s-%s" % (pt.get("size"), pt.get("life"))
-                _put(rps, pt.get("impl"), cell, pt.get("round"), pt.get("rps"))
-                if profiled is not None and pt.get("profiled") is True:
+                ok = _put(rps, pt.get("impl"), cell, pt.get("round"), pt.get("rps"))
+                if ok and profiled is not None and pt.get("profiled") is True:
                     profiled.add((pt.get("impl"), cell, pt.get("round")))
     return rps
 
@@ -113,7 +117,16 @@ def _member_ok(name):
     return MEMBER_RE.match(name)
 
 
+class Raw(dict):
+    """{(tag, impl): {ファイル名: bytes}}。保持した合計バイト数を total に持つ。"""
+    total = 0
+
+
 def _add(raw, tag, impl, fname, data):
+    if isinstance(data, bytes):
+        raw.total += len(data)
+        if raw.total > MAX_RAW_TOTAL:
+            raise CompareError("プロファイルの保持量が上限を超えた")
     ent = raw.setdefault((tag, impl), {})
     if fname in ent:
         raise CompareError("同じ (セッション, 系統) のプロファイルが重複している: %s" % sp.anon_text("%s/%s" % (tag, impl)))
@@ -121,6 +134,7 @@ def _add(raw, tag, impl, fname, data):
 
 
 def load_tar(path, raw):
+    _check_file(path, MAX_TAR_BYTES)
     with tarfile.open(path, "r:gz") as tf:
         n = 0
         for m in tf:
@@ -272,7 +286,7 @@ def parse_session(ent):
 
 
 def load_profiles(tars, dirs):
-    raw = {}
+    raw = Raw()
     for t in tars:
         load_tar(t, raw)
     for d in dirs:
@@ -390,7 +404,9 @@ def compare(rps, profiles, slow_factor, top, min_share, profiled=frozenset()):
                 "n_vm_fast": sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
                 "n_vm_slow": sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"]),
                 "profiled_only": (impl, cell) in mixed,
-                "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(nf, ns) < LOW_N,
+                "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(sum(r["state"] == "ok" for r in groups["fast"]), sum(r["state"] == "ok" for r in groups["slow"]),
+                                              sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
+                                              sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"])) < LOW_N,
                 "rows": [] if insuf else build_rows(groups["fast"], groups["slow"], top, min_share)})
         common = set.intersection(*[set(cells[cell][i]) for i in cells[cell]]) if len(cells[cell]) >= 2 else set()
         co = sorted(s for s in common if all(s in slow_by[i] for i in slow_by))
@@ -500,8 +516,8 @@ def main(argv):
     ns = ap.parse_args(argv)
     if not (ns.judge_json or ns.client_out) or not (ns.profile_tar or ns.profile_dir):
         ap.error("RPS（--judge-json か --client-out）とプロファイル（--profile-tar か --profile-dir）が要る")
-    if not (0 < ns.slow_factor <= 1) or ns.top < 1 or ns.min_share < 0:
-        ap.error("--slow-factor は (0, 1]、--top は 1 以上、--min-share は 0 以上")
+    if not (0 < ns.slow_factor <= 1) or ns.top < 1 or not math.isfinite(ns.min_share) or ns.min_share < 0:
+        ap.error("--slow-factor は (0, 1]、--top は 1 以上、--min-share は有限で 0 以上")
     try:
         run(ns)
     except (CompareError, sp.ProfileError, OSError, ValueError, tarfile.TarError, EOFError) as e:
