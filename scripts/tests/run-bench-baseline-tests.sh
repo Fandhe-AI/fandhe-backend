@@ -67,6 +67,7 @@ echo '{}' >"${CC_L}/s" && printf 'BL-META {"kind": "client_done"}\n' >"${CC_L}/c
 if slice_ok "${CC_L}/c" "${CC_L}/s" && ! slice_ok "${CC_L}/c" "${CC_L}/empty" && ! slice_ok "${CC_L}/nodone" "${CC_L}/s" && ! slice_ok "${CC_L}/none" "${CC_L}/s"; then echo "PASS: slice_ok が完了したログだけを通す"; else echo "FAIL: slice_ok"; FAIL=1; fi
 rm -rf "${CC_L}"
 if python3 -I "${ROOT}/scripts/tests/test_bench_session_profile.py" -v; then echo "PASS: session_profile.py の単体検査（#1311）"; else echo "FAIL: session_profile.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_profile_compare.py" -v; then echo "PASS: profile_compare.py の単体検査（#1312）"; else echo "FAIL: profile_compare.py の単体検査"; FAIL=1; fi
 # セッション別プロファイル（#1311）: 無効時の計画は従来と同一、--profile 指定時だけステップが増え、不正値は拒否される
 ADR1="${ROOT}/benches/adr1-judge.sh"
 ADR1_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x 2>&1)"
