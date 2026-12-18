@@ -4,6 +4,9 @@
 # - serve:    サーバ VM。4 実装を CPU 固定で同時起動し、CPU サンプルを出す（`benches/infra/run.sh` の BENCH_SERVER_CMD から）
 # - drive:    負荷生成 VM。接続数掃引（M1）と開ループ（M1'）を実行し `BL-*` 行を出す（run.sh measure のクライアントコマンド）
 # - m5:       サーバ VM。固定 CPU とコア分割で M5（拒否経路）を loopback で計測する（detach で実行）
+# - profile-fold / profile-pack / profile-summary: serve --profile で採ったセッション別プロファイルの畳み込み（サーバ VM、計測後）・
+#             tar 化（サーバ VM。`files=N sha256=H` を出力）・匿名化した集計（手元。lib/session_profile.py、#1311）
+# - profile-compare: 速い回と遅い回のプロファイル・VM 指標の差の集計（手元。lib/profile_compare.py、#1312）
 # - assemble / render: 手元で run ディレクトリから結果 JSON（スキーマ v1）と Markdown を作る
 # - 使い方・手順: benches/reports/issue1091-baseline.md の「再現手順」と benches/infra/README.md
 # - 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・前提の誤り
@@ -205,6 +208,12 @@ cmd_render() {
     python3 -I "${PY}" render --input "$2"
 }
 
+SP="${BENCH_DIR}/lib/session_profile.py"
+cmd_profile_fold() { python3 -I "${SP}" fold "$@"; }
+cmd_profile_pack() { python3 -I "${SP}" pack "$@"; }
+cmd_profile_summary() { python3 -I "${SP}" summary "$@"; }
+cmd_profile_compare() { python3 -I "${BENCH_DIR}/lib/profile_compare.py" compare "$@"; }
+
 # 直接実行のときだけ振り分ける（セルフテストは source して関数を呼ぶ）
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 case "${1:-}" in
@@ -215,6 +224,10 @@ case "${1:-}" in
     m5) shift; cmd_m5 "$@" ;;
     assemble) shift; cmd_assemble "$@" ;;
     render) shift; cmd_render "$@" ;;
+    profile-fold) shift; cmd_profile_fold "$@" ;;
+    profile-pack) shift; cmd_profile_pack "$@" ;;
+    profile-summary) shift; cmd_profile_summary "$@" ;;
+    profile-compare) shift; cmd_profile_compare "$@" ;;
     -h | --help) usage ;;
-    *) die_usage "サブコマンドは build / serve / drive / m5 / assemble / render" ;;
+    *) die_usage "サブコマンドは build / serve / drive / m5 / assemble / render / profile-fold / profile-pack / profile-summary / profile-compare" ;;
 esac

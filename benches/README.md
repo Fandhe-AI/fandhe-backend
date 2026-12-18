@@ -1482,6 +1482,18 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 結果 JSON（`adr1-judge/v1`）: `overall`（判定・理由コード・対象外のセル）、`cells[]`（判定・理由コード・系統別の採用数と除外の理由・生値・T・比と区間）、`preflight`（4 条件の値）、`sessions`（全セッションの値）、`raw`（生ログの sha256）
 - オフライン検査: `scripts/tests/run-bench-baseline-tests.sh`（`test_bench_adr1_judge.py`）
 
+## セッション別プロファイル（`--profile`、イシュー #1311）
+
+セッションモード（`serve` の `RESTART`・`drive --sessions`）の計測窓の間だけ、サーバの perf プロファイルと VM の指標を採る。**既定は無効**で、無効時は `BL-*` 行・META・POINT のキー・制御語が 1 つも増えない。診断用（#1292 の遅い回と速い回の差の切り分け）で、採取ありの回は `adr1-judge.sh` が PASS にしない（`BLOCKED`、理由コード `profiled_sessions`）。
+
+- 有効化: サーバは `serve --profile [--profile-dir D] [--profile-freq 1〜4999（既定 499）] [--profile-callgraph fp|dwarf]`、クライアントは `drive --profile on|ab`（環境変数 `BENCH_SESSION_PROFILE` でも可。`--sessions` と併用）。`adr1-judge.sh run` と `commit-compare.sh run` は `--profile on|ab` で両方へ渡し、セルごとに畳んで `<out-dir>/profile/<セル>.tar.gz`（commit-compare は `sessions.tar.gz`）へ回収し（sha256 を照合）、`profile/summary.json` を作る。`ab` は系統ごとの k 番目のセッションが偶数のときだけ採取し、`session_profile.py summary` が採取あり・なしの RPS 中央値比（90% ブートストラップ、片側 5 件未満は `insufficient`）を出す。セッション数は 2 x 腕数（回転と反転の 1 周期）の倍数を勧める（腕数が偶数のとき、採取の有無が測定位置と重なり、周期の倍数でないと位置効果が採取あり・なしの比に混ざる）。`commit-compare.sh` の `commit-compare.json` は採取ありのセッションがあると `profiled_sessions` と `warnings` を持ち、その比は採取の影響を含む診断用（採取なしの回と同列に扱わない）。回収と畳み込みの共通処理は `lib/profile-collect.sh`。`perf script` が時間切れや異常終了で途中までしか畳めなかったときは `fold.status=partial`・`truncated=true`
+- perf: 窓の直前に `PROFSTART`、直後に `PROFSTOP`（クライアントから制御ポートへ）。`perf record -a -C <固定 CPU> -e cpu-clock -F <freq> -g` を、perf 自身を固定コアの外へ `taskset` で逃がして起動する（`-p` と `-C` は併用不可のため pid では絞らず、畳む段階で pid により server・kthread（ksoftirqd 等）・idle・other に分ける）。窓は oha の窓より前後に数百 ms 広い。コールグラフは既定 `fp`。Rust の既定ビルドでは user 側の呼び出し元が不完全で、self シンボルの割合は有効、kernel 側は信頼できる。`dwarf` は重く、サンプルを歪めうる
+- VM 指標（窓の前後の差分）: `/proc/stat`（固定コアと全体の user・system・irq・softirq・steal・idle、ctxt）・`/proc/softirqs`・`/proc/interrupts`（NIC の行）・サーバの task ごとの ctxt。読めない項目は項目単位で `unavailable`
+- 未取得: `perf` が無い・権限なし・即終了・ディスク残量 2 GiB 未満・停止せず kill などは例外にせず、`BL-PROF` と `profile.json` に理由つきで残して計測を続ける（クライアントは `profile_unavailable` の META）。窓は 120 秒で打ち切る
+- 置き場: サーバ VM の `$BENCH_PROFILE_DIR`（既定 `~/bench-profile`。リポジトリの外の絶対パス・symlink 不可）の `<run-tag>/<session-tag>/<実装>/`（0700/0600）。`perf.data` と pid・argv を含む `meta.json` はここだけに置き、VM とともに消える。畳み込み（`baseline-2host.sh profile-fold`）は計測の外で実行し、`profile-pack` の tar には匿名化した `profile.json`（`session-profile/v1`）・`stacks.folded.gz`・`vm.json` だけを入れる（`--with-perf-data` を除く）。集計は IP・パスを除いて匿名化する
+- 速い回と遅い回の比較: `baseline-2host.sh profile-compare --profile-tar T（または --profile-dir D）と --judge-json J（または --client-out C）[--slow-factor 0.975] [--top 15] [--min-share 0.05] [--out-json F] [--out-md F] [--md]`。系統・セルごとの RPS 中央値 x 0.975 未満を遅い回とし、上位関数・クラスの CPU 割合と VM 指標（steal・softirq・irq・ctxt・NIC 割り込み）の群中央値の差を `profile-compare/v1`（JSON と Markdown）で出す。tar は展開せず、tar 全体・メンバ数・保持量の上限を超えるか profile.json が上限を超えると全体がエラー（終了コード 1）になる。圧縮 folded の上限超過だけが回単位の `fold_truncated`（未取得扱い）。低標本の判定は実際に使えた標本数で行う。`--min-share` は有限で 0 以上（既定 0.05）。出力は IPv4・ホームのパスが残れば出さない。差は診断の手がかりで原因の断定ではない
+- 実機（GCP c3 の `-a -C`・fp コールグラフ・softirq の見え方）と採取の負荷（RPS の差）の実測は未検証。#1313 で測る
+
 ## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）
 
 `baseline-2host.sh`（#1091）の 2 台構成の上で、fandhe（`core-bench`）の 5 変種を測る。**手動専用**。結果・採否・来歴への影響は `benches/reports/issue1139-pgo-bolt.md`。

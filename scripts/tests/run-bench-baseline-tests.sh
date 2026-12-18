@@ -66,6 +66,29 @@ CC_L="$(mktemp -d)"
 echo '{}' >"${CC_L}/s" && printf 'BL-META {"kind": "client_done"}\n' >"${CC_L}/c" && : >"${CC_L}/empty" && echo x >"${CC_L}/nodone"
 if slice_ok "${CC_L}/c" "${CC_L}/s" && ! slice_ok "${CC_L}/c" "${CC_L}/empty" && ! slice_ok "${CC_L}/nodone" "${CC_L}/s" && ! slice_ok "${CC_L}/none" "${CC_L}/s"; then echo "PASS: slice_ok が完了したログだけを通す"; else echo "FAIL: slice_ok"; FAIL=1; fi
 rm -rf "${CC_L}"
+if python3 -I "${ROOT}/scripts/tests/test_bench_session_profile.py" -v; then echo "PASS: session_profile.py の単体検査（#1311）"; else echo "FAIL: session_profile.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_profile_compare.py" -v; then echo "PASS: profile_compare.py の単体検査（#1312）"; else echo "FAIL: profile_compare.py の単体検査"; FAIL=1; fi
+# セッション別プロファイル（#1311）: 無効時の計画は従来と同一、--profile 指定時だけステップが増え、不正値は拒否される
+ADR1="${ROOT}/benches/adr1-judge.sh"
+ADR1_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x 2>&1)"
+ADR1_PLAN_ON="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile ab 2>&1)"
+if [ "$(wc -l <<<"${ADR1_PLAN}")" -eq 6 ] && ! grep -q profile <<<"${ADR1_PLAN}" \
+    && [ "$(wc -l <<<"${ADR1_PLAN_ON}")" -eq 7 ] && [ "$(head -6 <<<"${ADR1_PLAN_ON}")" = "${ADR1_PLAN}" ] \
+    && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
+    && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: adr1-judge.sh run の --profile"; FAIL=1; fi
+CC_PLAN="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" 2>&1)"
+CC_PLAN_ON="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile on 2>&1)"
+if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 1)) ] \
+    && ! bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile x >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: commit-compare.sh run の --profile"; FAIL=1; fi
+# profile-pack: 偽の HOME 配下の実ディレクトリを tar にし、files=N sha256=H を出し、perf.data は既定で含めない
+PP="$(cd "$(mktemp -d)" && pwd -P)"
+mkdir -p "${PP}/bench-profile/20260101T000000Z/s0001-large-rc/fandhe"
+for f in profile.json stacks.folded.gz vm.json perf.data meta.json; do echo "{}" >"${PP}/bench-profile/20260101T000000Z/s0001-large-rc/fandhe/${f}"; done
+PP_OUT="$(HOME="${PP}" bash "${ROOT}/benches/baseline-2host.sh" profile-pack --out "${PP}/o.tar.gz" 2>&1)"
+if grep -Eq '^files=3 sha256=[0-9a-f]{64}$' <<<"${PP_OUT}" && ! tar -tzf "${PP}/o.tar.gz" | grep -Eq 'perf.data|meta.json' \
+    && [ "$(sed -n 's/.*sha256=//p' <<<"${PP_OUT}")" = "$(sha256sum "${PP}/o.tar.gz" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "${PP}/o.tar.gz" | cut -d' ' -f1)" ] \
+    && ! HOME="${PP}" bash "${ROOT}/benches/baseline-2host.sh" profile-pack --out "${PP}/o.tar.gz" >/dev/null 2>&1; then echo "PASS: profile-pack の出力形式と既定の除外"; else echo "FAIL: profile-pack: ${PP_OUT}"; FAIL=1; fi
+rm -rf "${PP}"
 if bash -n "${ROOT}/benches/pgo-bolt.sh"; then echo "PASS: pgo-bolt.sh の構文"; else echo "FAIL: pgo-bolt.sh の構文"; FAIL=1; fi
 if bash -n "${ROOT}/benches/baseline-2host.sh"; then echo "PASS: baseline-2host.sh の構文"; else echo "FAIL: baseline-2host.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/baseline-2host.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: 未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: 未知サブコマンドを拒否"; fi
