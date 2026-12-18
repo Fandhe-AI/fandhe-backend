@@ -177,7 +177,7 @@ A/actix 0.9390、B/actix 0.9816、B'/actix 0.9960、fandhe-c/actix 0.9975、A/B 
 
 ### 5.6 ADR-1 8.2 節への含意
 
-- ADR-1 8.2 節の「large keep-alive が未達（0.943）」は **#1222 より前の commit の値**だった。#1222 を含む現行の main（B）では c=256 同士の RPS 比が 0.979〜0.981 で、T = 2.5% の閾値 0.975 を超える。
+- ADR-1 8.2 節（`docs/design/world-fastest-benchmark-definition-rationale.md`）の「large keep-alive が未達（0.943）」は **#1222 より前の commit の値**だった。#1222 を含む現行の main（B）では c=256 同士の RPS 比が 0.979〜0.981 で、T = 2.5% の閾値 0.975 を超える。
 - CPU/req 比は B/actix = 1.021〜1.026 で、T = 2.5% の閾値 1.025 の前後。T = 4.0%（large-ka の実測 T、#1237）の下では充足する。ADR 側には大きい T を採る判断が入るため、この結果は ADR-1 の記述の更新（該当箇所へ追記した）にとどめ、閾値の選び方の判断は #1094 側に残す。
 
 ## 6. 既知の限界

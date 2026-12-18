@@ -50,7 +50,7 @@ small 張り直し・large keep-alive・large 張り直しの T は #1237 の判
 | 開ループ・ワーカ 2（run3-open） | A:A2、N=20 | server CPU/req は 2.5% | p99 は MDE 97%・T 290% で**使えない** |
 | 判定の回（#1237）・CPU 1,2 固定・ワーカ 2・c=256・small keep-alive | A:A2、N=20（24 セッションから採用） | **3.0%**（MDE 0.91〜0.94%） | 2 台構成。番兵は fandhe と byte 同一のコピー。pin12 の 2.5% とは VM 組・日が違う |
 | 同上・large keep-alive | 同上 | **4.0%**（MDE 1.22〜1.26%） | 初測定 |
-| 同上・small 張り直し | 同上 | **3.0%**（MDE 0.87〜0.95%） | 初測定。fandhe の事前のスイープが条件 4 を満たさず、セルは BLOCKED（8.4 節） |
+| 同上・small 張り直し | 同上 | **3.0%**（MDE 0.87〜0.95%） | 初測定。fandhe の事前のスイープが条件 4 を満たさず、セルは BLOCKED（8.4 節。[`world-fastest-benchmark-results.md`](./world-fastest-benchmark-results.md)） |
 | 同上・large 張り直し | 同上 | **3.5%**（MDE 1.10〜1.12%） | 初測定 |
 | 同一機（#1073、S3）・ワーカ 1・c=256 | A:B（B は A と同一バイナリで、本章の別ビルド B ではない）、N=60 | server CPU/req 5.0%、machine CPU/req 4.5%、RPS 5.5% | 2 台構成より雑音が大きい |
 | 同一機（#1073、S3）・ワーカ 2・c=256 | 同上（未飽和の除外 A 39・B 43 で m=17） | RPS 11.5%（server CPU/req も 11.5%、machine CPU/req 5.0%） | 生成機が律速でサーバが飽和しない。参考値で判定に使わない |

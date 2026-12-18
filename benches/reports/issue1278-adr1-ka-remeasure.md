@@ -24,11 +24,11 @@ ADR-1（`docs/design/world-fastest-benchmark-definition.md`）の 8.1 節の判�
 
 | 計測 | backlog | small-ka | large-ka | small-rc | large-rc |
 |---|---:|---|---|---|---|
-| #1237（2026-12-16） | 128 | PASS 1.0131 / 0.9892（RPS 比 / CPU/req 比。8.4 節） | PASS 0.9867 / 1.0193 | BLOCKED（`unsaturated`） | PASS 0.9890 / 1.0002 |
+| #1237（2026-12-16） | 128 | PASS 1.0131 / 0.9892（RPS 比 / CPU/req 比。ADR-1 8.4 節、`docs/design/world-fastest-benchmark-results.md`） | PASS 0.9867 / 1.0193 | BLOCKED（`unsaturated`） | PASS 0.9890 / 1.0002 |
 | #1278 の VM 組（2026-12-18、rc のみ） | 1024 | 未測定 | 未測定 | PASS 1.0009 / 0.9833 | PASS 0.9903 / 0.9954 |
 | **今回（2026-12-18、4 セル同一）** | 1024 | **PASS 1.0145 / 0.9904** | **PASS 0.9897 / 1.0180** | **PASS 1.0012 / 0.9812** | **PASS 0.9918 / 0.9930** |
 
-- #1237 の欄の値は 8.4 節の記録から転記した（別ビルド・別 VM 組。backlog 以外の差も含む）。ka 2 セルの比は backlog 128 → 1024 でほぼ変わらず、keep-alive は接続を張り直さないため backlog の影響が小さい、という見込みと整合する（推定。1 組の観測）。
+- #1237 の欄の値は ADR-1 8.4 節（`docs/design/world-fastest-benchmark-results.md`）の記録から転記した（別ビルド・別 VM 組。backlog 以外の差も含む）。ka 2 セルの比は backlog 128 → 1024 でほぼ変わらず、keep-alive は接続を張り直さないため backlog の影響が小さい、という見込みと整合する（推定。1 組の観測）。
 - rc 2 セルは #1278 の別 VM 組と 0.001〜0.002 以内で一致した。2 つの VM 組・同じ commit の内容で再現している。
 - サーバの実行ファイルの sha256（先頭 12 桁）は fandhe・番兵 `a26a2ffb8d6e`、actix `80f8db68769a` で、#1278 と同一。今回の commit は #1278 の `d7b03d93` の後で、差分は文書とデータだけ（コードは同一）。
 

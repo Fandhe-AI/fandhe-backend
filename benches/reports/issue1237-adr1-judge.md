@@ -91,6 +91,6 @@ gcloud compute routers delete bench-router --region <region> --quiet
 - 3 セル（large-ka・small-ka・large-rc）では、fandhe は actix に対して RPS 比 0.987〜1.013、CPU/req 比 0.989〜1.019 で、T 以内。
   事前のスイープの飽和点の最大値同士の比は 0.970〜0.989（単発値・区間なし）。
 - large keep-alive の RPS 比は #1091 の単発値（0.943）と違い、この回は 0.987。commit・ビルド・VM 組・日が違い、どれが効いたかは切り分けていない。
-  ADR-1 の「large keep-alive が未達」の記述（8.2 節）は、この回の値では当てはまらないが、再現するかは未確認。
+  ADR-1 の「large keep-alive が未達」の記述（8.2 節。`docs/design/world-fastest-benchmark-definition-rationale.md`）は、この回の値では当てはまらないが、再現するかは未確認。
 - 1 組・1 日の観測。VM を作り直したら、事前のスイープからやり直す（8.1 節 手順 1）。
 - 結果を調整せず、BLOCKED のまま記録した。
