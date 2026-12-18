@@ -1,0 +1,637 @@
+{
+ "schema": "issue1261-eval/v1",
+ "note": "層 3 の再判定（main の判定器・飽和しきい値 92%）。run は匿名名。環境差で揺れる観測値",
+ "params": {
+  "judge": "benches/lib/regression_judge.py",
+  "pinned_min": 92.0,
+  "boot": 2000,
+  "fp_reps": 500,
+  "points": "1x256",
+  "pairs": 24,
+  "seed_alt": [
+   "alt1",
+   "alt2",
+   "alt3",
+   "alt4"
+  ]
+ },
+ "detection": {
+  "100ns": {
+   "fail": {
+    "k": 0,
+    "n": 10,
+    "wilson95": [
+     0,
+     0.278
+    ],
+    "clopper_pearson95": [
+     0.0,
+     0.308
+    ]
+   },
+   "judged": 9,
+   "blocked": 1,
+   "fail_over_judged": {
+    "k": 0,
+    "n": 9,
+    "wilson95": [
+     0,
+     0.299
+    ],
+    "clopper_pearson95": [
+     0.0,
+     0.336
+    ]
+   }
+  },
+  "200ns": {
+   "fail": {
+    "k": 3,
+    "n": 10,
+    "wilson95": [
+     0.108,
+     0.603
+    ],
+    "clopper_pearson95": [
+     0.067,
+     0.652
+    ]
+   },
+   "judged": 10,
+   "blocked": 0
+  },
+  "revert": {
+   "fail": {
+    "k": 1,
+    "n": 1,
+    "wilson95": [
+     0.207,
+     1
+    ],
+    "clopper_pearson95": [
+     0.025,
+     1.0
+    ]
+   },
+   "judged": 1,
+   "blocked": 0
+  }
+ },
+ "threshold_check": {
+  "sessions": 1512,
+  "min_pinned_topn_busy_pct_excluded_below_gap_max": 89.83,
+  "gap": [
+   89.83,
+   93.18
+  ],
+  "excluded_at_92": 77,
+  "excluded_at_95": 648,
+  "runs_all_arms_ge_20": "20/21",
+  "min_n": 19,
+  "arm_n_eq_20_or_less": 4,
+  "excluded_by_arm_at_92": {
+   "A": 16,
+   "A2": 37,
+   "B": 24
+  }
+ },
+ "runs": [
+  {
+   "label": "200 ns 較正",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 22,
+    "A2": 22,
+    "B": 23
+   },
+   "t": 0.05,
+   "mde_cpu": 0.0166,
+   "mde_rps": 0.0164,
+   "cpu_ratio_vs_base": 1.0485,
+   "rps_ratio_vs_base": 0.9542,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.97,
+   "a2_over_a": {
+    "cpu": 1.0021,
+    "rps": 0.998
+   },
+   "null_dev_over_t": 0.04
+  },
+  {
+   "label": "100 ns 1回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 22,
+    "A2": 22,
+    "B": 23
+   },
+   "t": 0.055,
+   "mde_cpu": 0.0173,
+   "mde_rps": 0.0175,
+   "cpu_ratio_vs_base": 1.0244,
+   "rps_ratio_vs_base": 0.9767,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.44,
+   "a2_over_a": {
+    "cpu": 1.0011,
+    "rps": 0.9993
+   },
+   "null_dev_over_t": 0.02
+  },
+  {
+   "label": "100 ns 2回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 24,
+    "B": 24
+   },
+   "t": 0.065,
+   "mde_cpu": 0.0203,
+   "mde_rps": 0.0212,
+   "cpu_ratio_vs_base": 1.0223,
+   "rps_ratio_vs_base": 0.9786,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.34,
+   "a2_over_a": {
+    "cpu": 1.002,
+    "rps": 0.9968
+   },
+   "null_dev_over_t": 0.05
+  },
+  {
+   "label": "100 ns 3回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 21,
+    "B": 24
+   },
+   "t": 0.055,
+   "mde_cpu": 0.0171,
+   "mde_rps": 0.017,
+   "cpu_ratio_vs_base": 1.023,
+   "rps_ratio_vs_base": 0.9779,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.42,
+   "a2_over_a": {
+    "cpu": 1.0007,
+    "rps": 1.0002
+   },
+   "null_dev_over_t": 0.01
+  },
+  {
+   "label": "100 ns 4回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 23,
+    "B": 24
+   },
+   "t": 0.075,
+   "mde_cpu": 0.0236,
+   "mde_rps": 0.0241,
+   "cpu_ratio_vs_base": 1.029,
+   "rps_ratio_vs_base": 0.9721,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.39,
+   "a2_over_a": {
+    "cpu": 0.9991,
+    "rps": 1.0002
+   },
+   "null_dev_over_t": 0.01
+  },
+  {
+   "label": "100 ns 5回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 24,
+    "B": 23
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0123,
+   "mde_rps": 0.012,
+   "cpu_ratio_vs_base": 1.0281,
+   "rps_ratio_vs_base": 0.9725,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.7,
+   "a2_over_a": {
+    "cpu": 0.9986,
+    "rps": 1.0008
+   },
+   "null_dev_over_t": 0.03
+  },
+  {
+   "label": "100 ns 6回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 23,
+    "B": 24
+   },
+   "t": 0.035,
+   "mde_cpu": 0.0116,
+   "mde_rps": 0.0113,
+   "cpu_ratio_vs_base": 1.0312,
+   "rps_ratio_vs_base": 0.9698,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.89,
+   "a2_over_a": {
+    "cpu": 0.9997,
+    "rps": 1.0009
+   },
+   "null_dev_over_t": 0.03
+  },
+  {
+   "label": "100 ns 7回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 22,
+    "B": 21
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0127,
+   "mde_rps": 0.0126,
+   "cpu_ratio_vs_base": 1.0268,
+   "rps_ratio_vs_base": 0.9747,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.67,
+   "a2_over_a": {
+    "cpu": 0.999,
+    "rps": 1.0019
+   },
+   "null_dev_over_t": 0.05
+  },
+  {
+   "label": "100 ns 8回目",
+   "condition": "100ns",
+   "verdict": "BLOCKED",
+   "seed_alt_verdicts": [
+    "BLOCKED"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 19,
+    "B": 23
+   },
+   "a2_over_a": {
+    "cpu": 1.0005,
+    "rps": 0.9999
+   }
+  },
+  {
+   "label": "100 ns 9回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 24,
+    "B": 22
+   },
+   "t": 0.07,
+   "mde_cpu": 0.0231,
+   "mde_rps": 0.0221,
+   "cpu_ratio_vs_base": 1.0357,
+   "rps_ratio_vs_base": 0.9667,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.51,
+   "a2_over_a": {
+    "cpu": 1.0062,
+    "rps": 0.9939
+   },
+   "null_dev_over_t": 0.09
+  },
+  {
+   "label": "100 ns 10回目",
+   "condition": "100ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 24,
+    "B": 21
+   },
+   "t": 0.055,
+   "mde_cpu": 0.0167,
+   "mde_rps": 0.0172,
+   "cpu_ratio_vs_base": 1.0267,
+   "rps_ratio_vs_base": 0.974,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.48,
+   "a2_over_a": {
+    "cpu": 0.9984,
+    "rps": 1.0015
+   },
+   "null_dev_over_t": 0.03
+  },
+  {
+   "label": "200 ns 1回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 22,
+    "B": 23
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0123,
+   "mde_rps": 0.0124,
+   "cpu_ratio_vs_base": 1.0396,
+   "rps_ratio_vs_base": 0.9616,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.99,
+   "a2_over_a": {
+    "cpu": 0.9948,
+    "rps": 1.0048
+   },
+   "null_dev_over_t": 0.13
+  },
+  {
+   "label": "200 ns 2回目",
+   "condition": "200ns",
+   "verdict": "FAIL",
+   "seed_alt_verdicts": [
+    "FAIL"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 20,
+    "B": 22
+   },
+   "t": 0.035,
+   "mde_cpu": 0.0105,
+   "mde_rps": 0.0107,
+   "cpu_ratio_vs_base": 1.0416,
+   "rps_ratio_vs_base": 0.959,
+   "status_cpu": "FAIL",
+   "status_rps": "FAIL",
+   "effect_over_t": 1.19,
+   "a2_over_a": {
+    "cpu": 1.001,
+    "rps": 0.9989
+   },
+   "null_dev_over_t": 0.03
+  },
+  {
+   "label": "200 ns 3回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 22,
+    "B": 23
+   },
+   "t": 0.045,
+   "mde_cpu": 0.0144,
+   "mde_rps": 0.0145,
+   "cpu_ratio_vs_base": 1.042,
+   "rps_ratio_vs_base": 0.9592,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.93,
+   "a2_over_a": {
+    "cpu": 0.9996,
+    "rps": 1.0004
+   },
+   "null_dev_over_t": 0.01
+  },
+  {
+   "label": "200 ns 4回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 23,
+    "B": 20
+   },
+   "t": 0.065,
+   "mde_cpu": 0.0209,
+   "mde_rps": 0.0213,
+   "cpu_ratio_vs_base": 1.0435,
+   "rps_ratio_vs_base": 0.9583,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.67,
+   "a2_over_a": {
+    "cpu": 0.9979,
+    "rps": 1.0026
+   },
+   "null_dev_over_t": 0.04
+  },
+  {
+   "label": "200 ns 5回目",
+   "condition": "200ns",
+   "verdict": "FAIL",
+   "seed_alt_verdicts": [
+    "FAIL"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 23,
+    "B": 23
+   },
+   "t": 0.03,
+   "mde_cpu": 0.0091,
+   "mde_rps": 0.0093,
+   "cpu_ratio_vs_base": 1.0477,
+   "rps_ratio_vs_base": 0.9543,
+   "status_cpu": "FAIL",
+   "status_rps": "FAIL",
+   "effect_over_t": 1.59,
+   "a2_over_a": {
+    "cpu": 1.0042,
+    "rps": 0.9955
+   },
+   "null_dev_over_t": 0.15
+  },
+  {
+   "label": "200 ns 6回目",
+   "condition": "200ns",
+   "verdict": "FAIL",
+   "seed_alt_verdicts": [
+    "FAIL"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 22,
+    "B": 24
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0118,
+   "mde_rps": 0.0119,
+   "cpu_ratio_vs_base": 1.047,
+   "rps_ratio_vs_base": 0.9549,
+   "status_cpu": "FAIL",
+   "status_rps": "FAIL",
+   "effect_over_t": 1.18,
+   "a2_over_a": {
+    "cpu": 1.0074,
+    "rps": 0.9926
+   },
+   "null_dev_over_t": 0.19
+  },
+  {
+   "label": "200 ns 7回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 23,
+    "A2": 22,
+    "B": 23
+   },
+   "t": 0.09,
+   "mde_cpu": 0.0299,
+   "mde_rps": 0.0316,
+   "cpu_ratio_vs_base": 1.0488,
+   "rps_ratio_vs_base": 0.954,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.54,
+   "a2_over_a": {
+    "cpu": 1.006,
+    "rps": 0.9947
+   },
+   "null_dev_over_t": 0.07
+  },
+  {
+   "label": "200 ns 8回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 21,
+    "A2": 20,
+    "B": 24
+   },
+   "t": 0.065,
+   "mde_cpu": 0.0204,
+   "mde_rps": 0.0203,
+   "cpu_ratio_vs_base": 1.0414,
+   "rps_ratio_vs_base": 0.9602,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.64,
+   "a2_over_a": {
+    "cpu": 0.9985,
+    "rps": 1.0014
+   },
+   "null_dev_over_t": 0.02
+  },
+  {
+   "label": "200 ns 9回目",
+   "condition": "200ns",
+   "verdict": "PASS",
+   "seed_alt_verdicts": [
+    "PASS"
+   ],
+   "n": {
+    "A": 21,
+    "A2": 22,
+    "B": 22
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0128,
+   "mde_rps": 0.0134,
+   "cpu_ratio_vs_base": 1.0383,
+   "rps_ratio_vs_base": 0.9625,
+   "status_cpu": "PASS",
+   "status_rps": "PASS",
+   "effect_over_t": 0.96,
+   "a2_over_a": {
+    "cpu": 0.9998,
+    "rps": 1.0
+   },
+   "null_dev_over_t": 0.01
+  },
+  {
+   "label": "逆向き 1回目",
+   "condition": "revert",
+   "verdict": "FAIL",
+   "seed_alt_verdicts": [
+    "FAIL"
+   ],
+   "n": {
+    "A": 24,
+    "A2": 23,
+    "B": 24
+   },
+   "t": 0.04,
+   "mde_cpu": 0.0127,
+   "mde_rps": 0.0126,
+   "cpu_ratio_vs_base": 1.0574,
+   "rps_ratio_vs_base": 0.9477,
+   "status_cpu": "FAIL",
+   "status_rps": "FAIL",
+   "effect_over_t": 1.43,
+   "a2_over_a": {
+    "cpu": 1.0004,
+    "rps": 0.9997
+   },
+   "null_dev_over_t": 0.01
+  }
+ ]
+}
