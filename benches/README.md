@@ -1491,6 +1491,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - VM 指標（窓の前後の差分）: `/proc/stat`（固定コアと全体の user・system・irq・softirq・steal・idle、ctxt）・`/proc/softirqs`・`/proc/interrupts`（NIC の行）・サーバの task ごとの ctxt。読めない項目は項目単位で `unavailable`
 - 未取得: `perf` が無い・権限なし・即終了・ディスク残量 2 GiB 未満・停止せず kill などは例外にせず、`BL-PROF` と `profile.json` に理由つきで残して計測を続ける（クライアントは `profile_unavailable` の META）。窓は 120 秒で打ち切る
 - 置き場: サーバ VM の `$BENCH_PROFILE_DIR`（既定 `~/bench-profile`。リポジトリの外の絶対パス・symlink 不可）の `<run-tag>/<session-tag>/<実装>/`（0700/0600）。`perf.data` と pid・argv を含む `meta.json` はここだけに置き、VM とともに消える。畳み込み（`baseline-2host.sh profile-fold`）は計測の外で実行し、`profile-pack` の tar には匿名化した `profile.json`（`session-profile/v1`）・`stacks.folded.gz`・`vm.json` だけを入れる（`--with-perf-data` を除く）。集計は IP・パスを除いて匿名化する
+- 速い回と遅い回の比較: `baseline-2host.sh profile-compare --profile-tar T（または --profile-dir D）と --judge-json J（または --client-out C）[--slow-factor 0.975] [--top 15] [--out-json F] [--out-md F] [--md]`。系統・セルごとの RPS 中央値 x 0.975 未満を遅い回とし、上位関数・クラスの CPU 割合と VM 指標（steal・softirq・irq・ctxt・NIC 割り込み）の群中央値の差を `profile-compare/v1`（JSON と Markdown）で出す。tar は展開せず、メンバ名・サイズ・展開量に上限があり、超えた回は `fold_truncated` で未取得扱い。出力は IPv4・ホームのパスが残れば出さない。差は診断の手がかりで原因の断定ではない
 - 実機（GCP c3 の `-a -C`・fp コールグラフ・softirq の見え方）と採取の負荷（RPS の差）の実測は未検証。#1313 で測る
 
 ## pgo-bolt.sh — PGO と BOLT の効果とビルドの来歴への影響（イシュー #1139）

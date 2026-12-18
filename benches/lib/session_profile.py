@@ -797,5 +797,10 @@ def main(argv):
     return 0
 
 
+# profile_compare.py が使う公開名（挙動は上の関数と同一）
+vm_metrics = _vm_metrics
+log_lines = _log_lines
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
