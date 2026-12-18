@@ -35,6 +35,7 @@ N_MIN = 20  # 系統あたりの採用セッション数の下限（8.1 節 手�
 MIN_CORE_MIN = 95.0  # 条件 1
 LOADGEN_MAX = 70.0
 T_RECHECK = 0.05  # 10 章: T がこれを超えたら再検討
+T_CAP = T_RECHECK  # 判定に使う T（RPS・CPU/req の大きい方）の上限。超えたセルは BLOCKED（t_too_wide。10 章）
 METRICS = (("rps", "higher"), ("cpu_us", "lower"))
 EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}
 EXIT_INPUT = 4
@@ -399,6 +400,11 @@ def derive_t(a, b, seed, boot, fp_reps):
 # --- セルと全体の判定（手順 5・6） ----------------------------------------------------------
 
 
+def t_within_cap(t_used):
+    """判定に使う T が上限（5%）以内なら True。ちょうど 5% は以内（10 章の「超えた」に合わせる）。T は 0.5% 刻みの丸め値。"""
+    return t_used <= T_CAP + 1e-9
+
+
 def judge_cell(cell, recs, pre, seed, boot, fp_reps):
     res = {"cell": cell, "preflight": {}, "arms": {}, "t": {}, "ratios": None, "verdict": None, "reason_code": None, "reasons": []}
     for impl in (TARGET, REFERENCE):
@@ -455,6 +461,11 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
         "cpu_us_fandhe_over_actix": cpu_r, "cpu_us_ci95": list(base.boot_ci(a_cpu, f_cpu, rng, boot)),
         "rps_threshold_min": 1 - t_used, "cpu_us_threshold_max": 1 + t_used,
         "note": "区間は参考。判定は比と目標の比較だけで、区間が 1 を除くかは使わない（8.1 節 手順 6）"}
+    # 比は参考として残すが、T が広すぎるセルは目標と比べない（T が広いほど PASS しやすいため。FAIL にもしない）
+    if not t_within_cap(t_used):
+        res["ratios"]["note"] = "参考。T が上限 %.1f%% を超えたため判定に使わない（10 章）" % (T_CAP * 100)
+        return _fin(res, "BLOCKED", "t_too_wide", "T=%.3f が上限 %.3f を超えた（RPS %.3f・CPU/req %.3f。参考: RPS 比 %.4f、CPU/req 比 %.4f）" % (
+            t_used, T_CAP, res["t"]["rps"]["t"], res["t"]["cpu_us"]["t"], rps_r, cpu_r))
     ok_rps, ok_cpu = rps_r >= 1 - t_used, cpu_r <= 1 + t_used
     if ok_rps and ok_cpu:
         return _fin(res, "PASS", None, "RPS 比 %.4f >= %.4f かつ CPU/req 比 %.4f <= %.4f" % (rps_r, 1 - t_used, cpu_r, 1 + t_used))
@@ -604,9 +615,10 @@ def render(doc):
         t = c.get("t") or {}
         ts = "%s / %s" % tuple(pct(t[m]["t"]) if t.get(m, {}).get("t") is not None else "-" for m in ("rps", "cpu_us"))
         r = c.get("ratios")
+        ref = "" if c["verdict"] in ("PASS", "FAIL") else "参考 "  # BLOCKED（t_too_wide）の比は判定に使っていない
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             c["cell"], c["verdict"], c["reason_code"] or "-", ad[0], ad[1], ad[2], ts if t else "-",
-            "%.4f" % r["rps_fandhe_over_actix"] if r else "-", "%.4f" % r["cpu_us_fandhe_over_actix"] if r else "-"))
+            ref + "%.4f" % r["rps_fandhe_over_actix"] if r else "-", ref + "%.4f" % r["cpu_us_fandhe_over_actix"] if r else "-"))
     L += ["", "## 3. 除外と事前のスイープ", ""]
     for c in doc["cells"]:
         for impl, a in sorted(c["arms"].items()):

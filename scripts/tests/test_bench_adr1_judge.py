@@ -496,6 +496,82 @@ class TRecorded(unittest.TestCase):
             self.assertEqual((c["t"], c["reason_code"]), ({}, "unsaturated"))
 
 
+class TCap(unittest.TestCase):
+    """判定に使う T（RPS・CPU/req の大きい方）が 5% を超えたセルは BLOCKED（t_too_wide）。ちょうど 5% は判定する（10 章、#1294）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        orig = j.derive_t
+        self.addCleanup(setattr, j, "derive_t", orig)
+        self.t = {}
+
+        def fake(a, b, seed, boot, fp_reps):  # T の値だけを差し替える（境界をデータの作り方に依存させない）
+            metric = seed.rsplit(":", 1)[1]
+            cell = seed.rsplit(":", 2)[1]
+            t = self.t.get((cell, metric), self.t.get(metric))
+            return {"verdict": "determined", "t": t, "t0": t, "n": 20, "m": 10, "ratio_a2_over_a": 1.0, "mde": t / 3, "ci95": [1.0, 1.0]}
+        j.derive_t = fake
+
+    def judge(self, specs, cells="small-ka"):
+        run = self.d / "run"
+        run.mkdir(exist_ok=True)
+        write_slice(run, specs)
+        (self.d / "sw.json").write_text(json.dumps(sweep_doc()))
+        out = self.d / "o.json"
+        rc = j.main(["judge", "--allow-unverified-vm", "--sweep", str(self.d / "sw.json"), "--run-dir", str(run), "--out", str(out), "--cells", cells, "--boot", "200", "--fp-reps", "30"])
+        return rc, json.loads(out.read_text())
+
+    def test_cap_boundary(self):
+        self.assertEqual(j.T_CAP, 0.05)
+        for t, ok in ((0.045, True), (0.05, True), (0.05 + 1e-12, True), (0.0505, False), (0.055, False), (0.09, False)):
+            self.assertEqual(j.t_within_cap(t), ok, t)
+
+    def test_exactly_5pct_is_judged(self):
+        self.t = {"rps": 0.05, "cpu_us": 0.02}
+        rc, doc = self.judge(specs_for("small-ka", wobble=0.1))
+        c = doc["cells"][0]
+        self.assertEqual((c["verdict"], c["reason_code"], c["t_used"]), ("PASS", None, 0.05))
+        self.assertAlmostEqual(c["ratios"]["rps_threshold_min"], 0.95)
+
+    def test_below_5pct_is_judged(self):
+        self.t = {"rps": 0.045, "cpu_us": 0.045}
+        rc, doc = self.judge(specs_for("small-ka", wobble=0.1))
+        self.assertEqual(doc["cells"][0]["verdict"], "PASS")
+
+    def test_over_5pct_on_either_metric_is_blocked_t_too_wide(self):
+        for t in ({"rps": 0.055, "cpu_us": 0.02}, {"rps": 0.02, "cpu_us": 0.055}, {"rps": 0.09, "cpu_us": 0.065}):
+            self.t = t
+            rc, doc = self.judge(specs_for("small-ka", wobble=0.1))
+            c = doc["cells"][0]
+            self.assertEqual((c["verdict"], c["reason_code"], c["t_exceeds_5pct"]), ("BLOCKED", "t_too_wide", True), t)
+            # 比は参考として残す（判定には使わない）
+            self.assertIn("判定に使わない", c["ratios"]["note"])
+            self.assertAlmostEqual(c["ratios"]["rps_fandhe_over_actix"], 1.0, places=2)
+            self.assertIn("参考 ", j.render(doc))
+
+    def test_over_5pct_is_blocked_not_fail_even_when_slower(self):
+        # T が広すぎるセルは目標と比べない。FAIL にも PASS にもしない
+        self.t = {"rps": 0.06, "cpu_us": 0.02}
+        rc, doc = self.judge(specs_for("small-ka", f=90.0, a=100.0, wobble=0.1))
+        self.assertEqual((rc, doc["cells"][0]["reason_code"]), (2, "t_too_wide"))
+
+    def test_four_cells_with_one_wide_t_is_overall_blocked(self):
+        cells = ("small-ka", "large-ka", "small-rc", "large-rc")
+        self.t = {"rps": 0.02, "cpu_us": 0.02, ("large-rc", "rps"): 0.09}
+        rc, doc = self.judge([r for c in cells for r in specs_for(c, wobble=0.1)], cells=" ".join(cells))
+        v = {c["cell"]: c["verdict"] for c in doc["cells"]}
+        self.assertEqual(v, {"small-ka": "PASS", "large-ka": "PASS", "small-rc": "PASS", "large-rc": "BLOCKED"})
+        self.assertEqual((rc, doc["overall"]["verdict"], doc["overall"]["reason_codes"]), (2, "BLOCKED", ["t_too_wide"]))
+
+    def test_fail_elsewhere_still_wins_over_wide_t(self):
+        self.t = {"rps": 0.02, "cpu_us": 0.02, ("large-rc", "rps"): 0.09}
+        sp = specs_for("small-ka", f=90.0, wobble=0.1) + specs_for("large-rc", wobble=0.1)
+        rc, doc = self.judge(sp, cells="small-ka large-rc")
+        self.assertEqual((rc, doc["overall"]["verdict"]), (1, "FAIL"))
+
+
 class VerifyBuild(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
