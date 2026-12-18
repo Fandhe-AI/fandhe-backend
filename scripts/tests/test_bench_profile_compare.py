@@ -193,6 +193,28 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertFalse(oj.exists())
 
+    def test_same_out_path_rejected(self):
+        tar, js = self.files()
+        o = self.d / "same.out"
+        r = run_cli("--profile-tar", tar, "--judge-json", js, "--out-json", str(o), "--out-md", str(o))
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(o.exists())
+
+    def test_profiled_mixed_uses_profiled_only(self):
+        def edit(rps):
+            for r in rps:
+                if r["session"] % 2 == 0:
+                    r["profiled"] = True
+                    r["rps"] = 80000.0  # 採取ありは系統的に遅い
+        d = self.doc(rps_edit=edit)
+        i = self.impl(d)
+        self.assertTrue(i["profiled_only"])
+        self.assertEqual(i["sessions"], 5)
+        self.assertEqual(i["median_rps"], 80000.0)
+        r = run_cli("--profile-tar", self.files()[0], "--judge-json", self.files()[1], "--md")
+        self.assertNotIn("警告", r.stdout)
+        self.assertFalse(self.impl(self.doc())["profiled_only"])
+
     def test_dir_symlink_rejected(self):
         _, mem = build()
         root = self.d / "prof"
@@ -241,6 +263,10 @@ class T(unittest.TestCase):
         finally:
             pc.MAX_FOLD_LINES, pc.MAX_FOLD_RAW = pc_lines, pc_raw
         self.assertIsNone(pc.read_folded(b"not gzip"))
+        full = gzip.compress(("server;srv;f %d\n" % 1 * 1).encode() * 50000)
+        self.assertIsNone(pc.read_folded(full[: len(full) // 2]))
+        self.assertIsNone(pc.read_folded(folded(10) + b"x"))
+        self.assertIsNotNone(pc.read_folded(folded(10)))
         ent = {"profile.json": profile_json("fandhe", "t", 1.0), "stacks.folded.gz": pc.OVERSIZE}
         self.assertEqual(pc.parse_session(ent)["state"], "fold_truncated")
         tar, js = self.files()

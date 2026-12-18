@@ -80,7 +80,8 @@ def _put(rps, impl, cell, session, v):
     rps[k] = float(v)
 
 
-def load_rps(judge_jsons, client_outs):
+def load_rps(judge_jsons, client_outs, profiled=None):
+    """RPS の辞書を返す。profiled（set）を渡すと、採取ありの (系統, セル, セッション) を入れる。"""
     rps = {}
     for f in judge_jsons:
         doc = _load_json(_read_capped(f, 256 << 20), "judge JSON")
@@ -89,11 +90,16 @@ def load_rps(judge_jsons, client_outs):
         for r in doc["sessions"]:
             if isinstance(r, dict):
                 _put(rps, r.get("impl"), r.get("cell"), r.get("session"), r.get("rps"))
+                if profiled is not None and r.get("profiled") is True:
+                    profiled.add((r.get("impl"), r.get("cell"), r.get("session")))
     for f in client_outs:
         _check_file(f, 1 << 30)
         for pt in sp.log_lines(f, "POINT"):
             if isinstance(pt, dict) and pt.get("model", "closed") == "closed":
-                _put(rps, pt.get("impl"), "%s-%s" % (pt.get("size"), pt.get("life")), pt.get("round"), pt.get("rps"))
+                cell = "%s-%s" % (pt.get("size"), pt.get("life"))
+                _put(rps, pt.get("impl"), cell, pt.get("round"), pt.get("rps"))
+                if profiled is not None and pt.get("profiled") is True:
+                    profiled.add((pt.get("impl"), cell, pt.get("round")))
     return rps
 
 
@@ -210,6 +216,8 @@ def read_folded(gz):
             return None
         buf += out
     except zlib.error:
+        return None
+    if not d.eof or d.unused_data:
         return None
     if buf and not eat(buf):
         return None
@@ -340,10 +348,18 @@ def build_rows(fast, slow, top, min_share):
     return rows
 
 
-def compare(rps, profiles, slow_factor, top, min_share):
+def compare(rps, profiles, slow_factor, top, min_share, profiled=frozenset()):
     cells = {}
     for (impl, cell, sess), v in rps.items():
         cells.setdefault(cell, {}).setdefault(impl, {})[sess] = v
+    # 採取ありの回は perf の負荷で系統的に遅くなる。採取あり・なしが混ざる (系統, セル) は採取ありの回だけで中央値と閾値を出す
+    mixed = set()
+    for cell, per in cells.items():
+        for impl, ses in per.items():
+            on = {s: v for s, v in ses.items() if (impl, cell, s) in profiled}
+            if on and len(on) < len(ses):
+                per[impl] = on
+                mixed.add((impl, cell))
     used = set()
     out_cells = []
     for cell in sorted(cells):
@@ -373,6 +389,7 @@ def compare(rps, profiles, slow_factor, top, min_share):
                 "n_prof_fast": sum(r["state"] == "ok" for r in groups["fast"]), "n_prof_slow": sum(r["state"] == "ok" for r in groups["slow"]),
                 "n_vm_fast": sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
                 "n_vm_slow": sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"]),
+                "profiled_only": (impl, cell) in mixed,
                 "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(nf, ns) < LOW_N,
                 "rows": [] if insuf else build_rows(groups["fast"], groups["slow"], top, min_share)})
         common = set.intersection(*[set(cells[cell][i]) for i in cells[cell]]) if len(cells[cell]) >= 2 else set()
@@ -406,6 +423,8 @@ def render_md(doc):
                   "- 使えたプロファイル: 速い %d・遅い %d、VM 指標: 速い %d・遅い %d、未取得: %s" % (
                       i["n_prof_fast"], i["n_prof_slow"], i["n_vm_fast"], i["n_vm_slow"],
                       ", ".join("%s=%d" % kv for kv in i["unavailable"].items() if kv[1]) or "なし")]
+            if i["profiled_only"]:
+                L.append("- 警告: 採取ありと採取なしの回が混ざるため、中央値・閾値は採取ありの回だけで計算した")
             if i["status"] == "insufficient":
                 L += ["- 速い回か遅い回のプロファイルが 0 件のため比較できない（insufficient）", ""]
                 continue
@@ -444,13 +463,16 @@ def write_new(path, text):
 
 
 def run(ns):
-    rps = load_rps(ns.judge_json, ns.client_out)
+    profiled = set()
+    rps = load_rps(ns.judge_json, ns.client_out, profiled)
     if not rps:
         raise CompareError("RPS の記録が無い")
-    doc = sp.anon_walk(compare(rps, load_profiles(ns.profile_tar, ns.profile_dir), ns.slow_factor, ns.top, ns.min_share))
+    doc = sp.anon_walk(compare(rps, load_profiles(ns.profile_tar, ns.profile_dir), ns.slow_factor, ns.top, ns.min_share, profiled))
     js = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
     md = render_md(doc)
     leak_check(js, md)
+    if ns.out_json and ns.out_md and os.path.normpath(ns.out_json) == os.path.normpath(ns.out_md):
+        raise CompareError("--out-json と --out-md が同じパス")
     for o in (ns.out_json, ns.out_md):
         if o:
             check_out(o)
