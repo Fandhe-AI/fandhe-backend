@@ -5118,10 +5118,13 @@ GET /c HTTP/1.1\r\n\r\n",
         let read = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut response))
             .await
             .expect("応答の読み取りは有界時間で終わる");
+        assert!(read.is_ok(), "応答を最後まで読めるべき（read: {read:?}）");
         let text = String::from_utf8_lossy(&response);
-        assert!(
-            read.is_ok() && text.starts_with("HTTP/1.1 200 OK\r\n"),
-            "旧 listener のキューにあった接続は drain されて 200 になるべき（read: {read:?}、応答: {text}）"
+        // Date を除いた応答全体（ステータス行・ヘッダ・ボディ）が一致する。
+        assert_eq!(
+            strip_date_lines(&text, 1),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            "旧 listener のキューにあった接続は drain されて 200 になるべき"
         );
         run_task.abort();
     }
