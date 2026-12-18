@@ -49,6 +49,19 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(r["ratios"]["fandhe-a/fandhe-b"]["rps"]["frac_above_1"], 0.0)
         self.assertEqual(len(r["ratios"]["fandhe-a/actix"]["rps"]["ci95"]), 2)
 
+    def test_profiled_sessions_are_marked(self):
+        with tempfile.TemporaryDirectory() as t:
+            recs = j.load_sessions(pair_dir(t, "s", sess_specs()))[0]
+        plain = cc.analyze_sessions(recs, CELL, "seed")
+        self.assertNotIn("profiled_sessions", plain)
+        self.assertNotIn("warnings", plain)
+        for r in recs:
+            if r["session"] in (1, 3):
+                r["profiled"] = True
+        marked = cc.analyze_sessions(recs, CELL, "seed")
+        self.assertEqual(marked["profiled_sessions"], 2)
+        self.assertIn("採取の影響を含む", marked["warnings"][0])
+
     def test_session_with_any_excluded_arm_is_dropped(self):
         with tempfile.TemporaryDirectory() as t:
             d = pair_dir(t, "s", sess_specs(bad={("actix", 3)}))

@@ -357,6 +357,41 @@ class Fold(unittest.TestCase):
             e.close()
 
 
+    def _fold_with_script(self, body):
+        e = Env("ok")
+        try:
+            e.p.start("fandhe", "s1", 4242)
+            e.p.stop("fandhe", "s1")
+            d = e.base / "20260101T000000Z" / "s1" / "fandhe"
+            (e.bin / "perf").write_text("#!/bin/sh\n" + body)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = str(e.bin) + os.pathsep + old
+            try:
+                st = sp.fold_session(d)
+            finally:
+                os.environ["PATH"] = old
+            return st, json.loads((d / "profile.json").read_text())
+        finally:
+            e.close()
+
+    def test_fold_nonzero_exit_with_samples_is_partial(self):
+        st, prof = self._fold_with_script("cat <<'EOT'\n" + PERF_SCRIPT + "EOT\nexit 3\n")
+        self.assertEqual(st, "partial")
+        self.assertTrue(prof["truncated"])
+        self.assertIn("rc=3", prof["fold"]["reason"])
+
+    def test_fold_timeout_kill_is_partial(self):
+        old = sp.FOLD_TIMEOUT_S
+        sp.FOLD_TIMEOUT_S = 0.5
+        try:
+            st, prof = self._fold_with_script("cat <<'EOT'\n" + PERF_SCRIPT + "EOT\nexec sleep 30\n")
+        finally:
+            sp.FOLD_TIMEOUT_S = old
+        self.assertEqual(st, "partial")
+        self.assertTrue(prof["truncated"])
+        self.assertIn("時間切れ", prof["fold"]["reason"])
+
+
 def point_log(rows):
     return "".join("BL-POINT " + json.dumps(r) + "\n" for r in rows)
 

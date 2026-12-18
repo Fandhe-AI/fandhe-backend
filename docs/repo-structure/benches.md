@@ -185,7 +185,7 @@
 │   │                                    # issue1091-baseline.md`。CI には組み込まない）。セッション別プロファイル
 │   │                                    # （#1311）: `serve --profile`・`drive --profile on|ab`・`profile-fold` /
 │   │                                    # `profile-pack` / `profile-summary`（`lib/session_profile.py`、検査は
-│   │                                    # `scripts/tests/test_bench_session_profile.py`）。raw はサーバ VM のリポジトリ外
+│   │                                    # `scripts/tests/test_bench_session_profile.py`）。raw はサーバ VM のリポジトリ外（回収は `lib/profile-collect.sh`）
 │   ├── adr1-judge.sh                   # ADR-1 の 8.1 節の判定手順を回す手動専用ハーネス（イシュー #1237）。
 │   │                                    # `lib/adr1_judge.py`（事前のスイープの 4 条件・条件 1・4 の除外・番兵 `fandhe-aa`
 │   │                                    # による T・セル別/全体の判定。fail-closed、終了コード 0/1/2/4）と、

@@ -90,6 +90,7 @@ def analyze_sessions(recs, cell, seed):
     arms = sorted({a for per in by.values() for a in per})
     if ACTIX not in arms or B not in arms:
         raise j.InputFail("腕に %s と %s が要る（実際: %s）" % (ACTIX, B, ", ".join(arms)))
+    profiled = sorted(s for s, per in by.items() if any(r.get("profiled") for r in per.values()))
     valid, excluded = [], []
     for s in sorted(by):
         per = by[s]
@@ -101,6 +102,10 @@ def analyze_sessions(recs, cell, seed):
             valid.append(per)
     out = {"cell": cell, "arms": arms, "n_total": len(by), "n_valid": len(valid), "excluded": excluded,
            "low_n": len(valid) < N_MIN, "abs": {}, "ratios": {}}
+    if profiled:
+        out["profiled_sessions"] = len(profiled)
+        # 採取（perf・サンプリング割り込み）は RPS を下げ、ab では採取あり・なしが混ざる。比は診断用で採取の影響を含む
+        out["warnings"] = ["プロファイル採取ありのセッションが %d 件。この比は採取の影響を含む診断用" % len(profiled)]
     for a in arms:
         out["abs"][a] = {m: statistics.median([per[a][m] for per in valid]) for m in METRICS} if valid else None
     for num, den in ratio_keys(arms):
@@ -202,7 +207,7 @@ def render(doc):
          "数値は観測値で環境差により揺れる。区間（95%）は参考で、判定の根拠にしない。", ""]
     for p in doc["pairs"]:
         s = p["sessions"]
-        L += ["## %s（セッション方式）" % p["name"], "",
+        L += ["## %s（セッション方式）" % p["name"], ""] + ["- 警告: %s" % w for w in s.get("warnings", [])] + [""] * bool(s.get("warnings")) + [
               "- 有効セッション %d / %d%s、除外 %d" % (s["n_valid"], s["n_total"], "（N < %d: 参考のみ）" % N_MIN if s["low_n"] else "", len(s["excluded"])), "",
               "| 比（RPS） | 中央値 | 四分位 | 95% 区間（参考） | 1 超のセッション割合 |", "|---|---:|---|---|---:|"]
         for k, v in s["ratios"].items():

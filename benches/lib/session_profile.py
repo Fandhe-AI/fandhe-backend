@@ -10,6 +10,7 @@
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -562,7 +563,8 @@ def fold_session(d):
         try:
             p = subprocess.Popen(["perf", "script", "-i", str(data), "-F", "comm,pid,ip,sym,dso"], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, text=True, errors="replace")
-            timer = threading.Timer(FOLD_TIMEOUT_S, p.kill)
+            killed = []
+            timer = threading.Timer(FOLD_TIMEOUT_S, lambda: (killed.append(1), p.kill()))
             timer.start()
             try:
                 folded, agg = fold_lines(p.stdout, meta.get("server_pid"))
@@ -573,7 +575,12 @@ def fold_session(d):
             if rc not in (0, None) and not agg["samples"]:
                 raise OSError("perf script が失敗（rc=%s）" % rc)
             prof.update({k: agg[k] for k in ("samples", "class_pct", "server", "top_self", "parse_skipped", "truncated")})
-            prof["fold"] = {"status": "ok"}
+            if killed or rc not in (0, None):
+                # 途中で切れた stdout を完全なプロファイルとして扱わない（部分結果は partial と truncated で明示）
+                prof["truncated"] = True
+                prof["fold"] = {"status": "partial", "reason": "perf script が時間切れで kill された" if killed else "perf script が異常終了（rc=%s）" % rc}
+            else:
+                prof["fold"] = {"status": "ok"}
             buf = io.BytesIO()
             with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as g:
                 g.write("".join("%s %d\n" % kv for kv in sorted(folded.items())).encode())
@@ -758,7 +765,7 @@ def main(argv):
                 if not os.path.isabs(out) or ".." in Path(out).parts or os.path.exists(out):
                     raise ProfileError("--out は絶対パス・`..` なし・既存でないこと")
                 n = pack(run, out, ns.with_perf_data)
-                h = __import__("hashlib").sha256(Path(out).read_bytes()).hexdigest()
+                h = hashlib.sha256(Path(out).read_bytes()).hexdigest()
                 print("files=%d sha256=%s" % (n, h))
         else:
             doc = summarize(ns.server_log, ns.client_out, ns.profile_dir or None)
