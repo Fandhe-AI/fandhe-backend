@@ -541,7 +541,9 @@ mod tests {
         let (ours, err) = ours_of(input);
         assert!(err, "{ours:?}");
         assert_eq!(ours.len(), 1, "{ours:?}");
-        let mut theirs = vec!["POST /a|b body=".to_string(), "GET /b body=".to_string()];
+        // 要求 0 の内容は ours と変え、接頭辞の Content 差が D7 で免除される経路を通す。
+        assert_eq!(ours[0], "POST /a|b body=");
+        let mut theirs = vec!["POST /a%7Cb body=".to_string(), "GET /b body=".to_string()];
         // 全体では要求 1 の Reject で免除されない（D16 が結果で説明する）。
         assert_eq!(
             hyper_verdict(&h, &ours, err, &theirs, false),

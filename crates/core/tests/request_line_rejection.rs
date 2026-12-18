@@ -28,11 +28,40 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// 応答を（ステータス行, ヘッダの (名前, 値) 列, ボディ）に分ける。
+fn split(raw: &str) -> (&str, Vec<(&str, &str)>, &str) {
+    let (head, body) = raw.split_once("\r\n\r\n").expect("ヘッダの終端がない");
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap_or_default();
+    let headers = lines
+        .map(|l| l.split_once(": ").expect("ヘッダ行の形が不正"))
+        .collect();
+    (status, headers, body)
+}
+
+/// ボディ無しの応答の契約: ステータス行・`Content-Length: 0`・`Connection: close`・`Date` があり、
+/// `Content-Type` は無く（ボディが空のため付けない）、ボディは空。
+fn assert_empty_response(raw: &str, status_line: &str) {
+    let (status, headers, body) = split(raw);
+    assert_eq!(status, status_line, "{raw}");
+    let names: Vec<&str> = headers.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, ["Date", "Content-Length", "Connection"], "{raw}");
+    assert!(headers.contains(&("Content-Length", "0")), "{raw}");
+    assert!(headers.contains(&("Connection", "close")), "{raw}");
+    assert!(
+        !headers
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case("content-type")),
+        "{raw}"
+    );
+    assert_eq!(body, "", "{raw}");
+}
+
 #[tokio::test]
 async fn fragment_in_target_is_rejected_with_400() {
     let server = Server::new().handler(Ok200);
     let r = roundtrip(&server, b"POST /#a HTTP/1.1\r\nContent-Length: 0\r\n\r\n").await;
-    assert!(r.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{r}");
+    assert_empty_response(&r, "HTTP/1.1 400 Bad Request");
     let ok = roundtrip(&server, b"GET /a%23b HTTP/1.1\r\nConnection: close\r\n\r\n").await;
-    assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
+    assert_empty_response(&ok, "HTTP/1.1 200 OK");
 }
