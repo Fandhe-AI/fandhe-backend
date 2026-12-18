@@ -54,13 +54,17 @@ def _load_json(raw, what):
     return v
 
 
-def _read_capped(path, cap):
+def _check_file(path, cap):
     p = Path(path)
     if p.is_symlink() or not p.is_file():
         raise CompareError("入力が通常ファイルでない")
     if p.stat().st_size > cap:
         raise CompareError("入力が大きすぎる")
-    return p.read_bytes()
+    return p
+
+
+def _read_capped(path, cap):
+    return _check_file(path, cap).read_bytes()
 
 
 # --- RPS ----------------------------------------------------------------------------------
@@ -86,7 +90,7 @@ def load_rps(judge_jsons, client_outs):
             if isinstance(r, dict):
                 _put(rps, r.get("impl"), r.get("cell"), r.get("session"), r.get("rps"))
     for f in client_outs:
-        _read_capped(f, 1 << 30)
+        _check_file(f, 1 << 30)
         for pt in sp.log_lines(f, "POINT"):
             if isinstance(pt, dict) and pt.get("model", "closed") == "closed":
                 _put(rps, pt.get("impl"), "%s-%s" % (pt.get("size"), pt.get("life")), pt.get("round"), pt.get("rps"))
@@ -136,6 +140,13 @@ def load_dir(path, raw):
     root = Path(path)
     if root.is_symlink() or not root.is_dir():
         raise CompareError("--profile-dir がディレクトリでない")
+    for sd in root.glob("*"):
+        if sd.is_symlink():
+            raise CompareError("プロファイルのセッションのディレクトリが symlink")
+        if sd.is_dir():
+            for idr in sd.glob("*"):
+                if idr.is_symlink():
+                    raise CompareError("プロファイルの系統のディレクトリが symlink")
     for f in sorted(root.glob("*/*/*")):
         rel = f.relative_to(root).as_posix()
         mt = MEMBER_RE.match(rel)
@@ -216,7 +227,11 @@ def parse_session(ent):
         return None
     if not isinstance(prof, dict) or prof.get("schema") != sp.SCHEMA:
         return None
-    rec = {"state": None, "vm": sp.vm_metrics(prof), "leaf": None, "total": 0, "kinds": {}, "kernel_pct": None}
+    try:
+        vmm = sp.vm_metrics(prof)
+    except (TypeError, AttributeError, ValueError, KeyError):
+        return None
+    rec = {"state": None, "vm": vmm, "leaf": None, "total": 0, "kinds": {}, "kernel_pct": None}
     vm = prof.get("vm") if isinstance(prof.get("vm"), dict) else {}
     w = vm.get("window_s")
     tc = vm.get("task_ctxt")
@@ -412,10 +427,17 @@ def leak_check(*texts):
             raise CompareError("匿名化検査に失敗（IPv4 またはホームのパスが残っている）。出力しない")
 
 
-def write_new(path, text):
+def check_out(path):
     p = Path(path)
     if not p.is_absolute() or ".." in p.parts:
         raise CompareError("出力先は絶対パス・`..` なしであること")
+    if os.path.lexists(p):
+        raise CompareError("出力先が既にある")
+    return p
+
+
+def write_new(path, text):
+    p = check_out(path)
     fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o644)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
@@ -429,6 +451,9 @@ def run(ns):
     js = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
     md = render_md(doc)
     leak_check(js, md)
+    for o in (ns.out_json, ns.out_md):
+        if o:
+            check_out(o)
     if ns.out_json:
         write_new(ns.out_json, js)
     if ns.out_md:

@@ -29,9 +29,9 @@ def folded(send_n, total=1000):
 def profile_json(impl, tag, steal, fold="ok", perf="recorded"):
     return json.dumps({
         "schema": "session-profile/v1", "impl": impl, "tag": tag, "perf": {"status": perf, "reason": "perf /home/alice/x 10.128.0.5 bench-vm-01"},
-        "server": {"kernel_pct": 50.0}, "fold": {"status": fold},
+        "host": "bench-vm-01", "project_id": "my-proj-123456", "server": {"kernel_pct": 50.0, "instance": "bench-vm-01"}, "fold": {"status": fold},
         "top_self": [{"sym": "tcp_sendmsg", "class": "server", "kind": "kernel"}, {"sym": "handler", "class": "server", "kind": "user"}],
-        "vm": {"window_s": 10, "pinned_cores": 1, "cpu": {"pinned": {"steal": steal, "softirq": 1.0, "irq": 0.5}}, "ctxt_per_s": 1000,
+        "vm": {"hostname": "bench-vm-01", "project": "my-proj-123456", "window_s": 10, "pinned_cores": 1, "cpu": {"pinned": {"steal": steal, "softirq": 1.0, "irq": 0.5}}, "ctxt_per_s": 1000,
                "nic_irq": {"pinned_frac": 0.5}, "softirq": {"NET_RX": {"pinned": 100, "other": 0}}, "task_ctxt": {"nonvoluntary": 50}}}).encode()
 
 
@@ -78,7 +78,7 @@ class T(unittest.TestCase):
             rps_edit(rps)
         tar, js = self.d / "p.tar.gz", self.d / "j.json"
         write_tar(tar, mem)
-        js.write_text(json.dumps({"schema": "adr1-judge/v1", "sessions": rps, "environment": {"server_vm": "bench-vm-01", "ip": "10.128.0.5"}}))
+        js.write_text(json.dumps({"schema": "adr1-judge/v1", "sessions": rps, "environment": {"server_vm": "bench-vm-01", "ip": "10.128.0.5", "project_id": "my-proj-123456"}}))
         return str(tar), str(js)
 
     def doc(self, *extra, slow=(7, 8, 9), **kw):
@@ -163,12 +163,48 @@ class T(unittest.TestCase):
         r = run_cli("--profile-tar", tar, "--judge-json", js, "--out-json", str(out), "--out-md", str(omd))
         self.assertEqual(r.returncode, 0, r.stderr)
         text = r.stdout + out.read_text() + omd.read_text()
+        self.assertIn("tcp_sendmsg", text)
         for bad in ("bench-vm-01", "10.128.0.5", "/home/alice", "my-proj-123456"):
             self.assertNotIn(bad, text)
         with self.assertRaises(pc.CompareError):
             pc.leak_check("x 10.128.0.5 y")
         with self.assertRaises(pc.CompareError):
             pc.leak_check("/Users/bob/x")
+
+    def test_broken_vm_is_skipped(self):
+        def edit(mem):
+            k = "s0000-%s/fandhe/profile.json" % CELL
+            p = json.loads(mem[k])
+            p["vm"] = ["x"]
+            mem[k] = json.dumps(p).encode()
+            k = "s0001-%s/fandhe/profile.json" % CELL
+            p = json.loads(mem[k])
+            p["vm"]["cpu"]["pinned"]["steal"] = "x"
+            mem[k] = json.dumps(p).encode()
+        d = self.doc(mem_edit=edit)
+        self.assertEqual(self.impl(d)["unavailable"]["no_profile"], 2)
+
+    def test_output_checked_before_write(self):
+        tar, js = self.files()
+        omd = self.d / "o.md"
+        omd.write_text("x")
+        oj = self.d / "o.json"
+        r = run_cli("--profile-tar", tar, "--judge-json", js, "--out-json", str(oj), "--out-md", str(omd))
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(oj.exists())
+
+    def test_dir_symlink_rejected(self):
+        _, mem = build()
+        root = self.d / "prof"
+        for k, v in mem.items():
+            f = root / k
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(v)
+        real = self.d / "real"
+        (root / ("s0000-%s" % CELL)).rename(real)
+        (root / ("s0000-%s" % CELL)).symlink_to(real)
+        with self.assertRaises(pc.CompareError):
+            pc.load_dir(root, {})
 
     def test_tar_safety(self):
         _, mem = build()
