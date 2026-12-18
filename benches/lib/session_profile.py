@@ -587,10 +587,16 @@ def fold_session(d):
             if not agg["samples"]:
                 raise OSError("解析できたサンプルが 0 件")
             prof.update({k: agg[k] for k in ("samples", "class_pct", "server", "top_self", "parse_skipped", "truncated")})
-            if killed or rc not in (0, None):
-                # 途中で切れた stdout を完全なプロファイルとして扱わない（部分結果は partial と truncated で明示）
+            if killed or rc not in (0, None) or agg["truncated"]:
+                # 途中で切れた・上限で打ち切った結果を完全なプロファイルとして扱わない（partial と truncated で明示）
                 prof["truncated"] = True
-                prof["fold"] = {"status": "partial", "reason": "perf script が時間切れで kill された" if killed else "perf script が異常終了（rc=%s）" % rc}
+                if killed:
+                    why = "perf script が時間切れで kill された"
+                elif rc not in (0, None):
+                    why = "perf script が異常終了（rc=%s）" % rc
+                else:
+                    why = "行数上限（%d 行）で打ち切った" % FOLD_MAX_LINES
+                prof["fold"] = {"status": "partial", "reason": why}
             else:
                 prof["fold"] = {"status": "ok"}
             buf = io.BytesIO()

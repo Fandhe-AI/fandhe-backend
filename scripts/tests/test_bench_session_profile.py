@@ -432,6 +432,17 @@ class Fold(unittest.TestCase):
         self.assertTrue(prof["truncated"])
         self.assertIn("時間切れ", prof["fold"]["reason"])
 
+    def test_fold_line_limit_truncated_is_partial(self):
+        orig = sp.fold_lines
+        sp.fold_lines = lambda lines, pid: orig(lines, pid, max_lines=3)
+        try:
+            st, prof = self._fold_with_script("cat <<'EOT'\n" + PERF_SCRIPT + "EOT\n")
+        finally:
+            sp.fold_lines = orig
+        self.assertEqual(st, "partial")
+        self.assertTrue(prof["truncated"])
+        self.assertIn("行数上限", prof["fold"]["reason"])
+
 
 def point_log(rows):
     return "".join("BL-POINT " + json.dumps(r) + "\n" for r in rows)
