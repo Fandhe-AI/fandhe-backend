@@ -528,6 +528,21 @@ class TCap(unittest.TestCase):
         for t, ok in ((0.045, True), (0.05, True), (0.05 + 1e-12, True), (0.0505, False), (0.055, False), (0.09, False)):
             self.assertEqual(j.t_within_cap(t), ok, t)
 
+    def test_exceeds_flag_and_verdict_agree_at_the_boundary(self):
+        # 0.5% 刻みを足し上げた 5%（0.05 より僅かに大きい浮動小数点値）でも、t_exceeds_5pct と判定が食い違わない
+        acc = 0.0
+        for _ in range(10):
+            acc += 0.005
+        self.assertNotEqual(acc, 0.05)
+        for t, blocked in ((acc, False), (0.05, False), (0.05 - 1e-12, False), (0.0505, True), (0.055, True)):
+            self.t = {"rps": t, "cpu_us": 0.02}
+            rc, doc = self.judge(specs_for("small-ka", wobble=0.1))
+            c = doc["cells"][0]
+            self.assertEqual(c["t_exceeds_5pct"], blocked, t)
+            self.assertEqual(c["reason_code"] == "t_too_wide", blocked, t)
+            self.assertEqual(c["t_exceeds_5pct"], not j.t_within_cap(c["t_used"]), t)
+            self.assertEqual("T が 5% を超えた" in j.render(doc), blocked, t)
+
     def test_exactly_5pct_is_judged(self):
         self.t = {"rps": 0.05, "cpu_us": 0.02}
         rc, doc = self.judge(specs_for("small-ka", wobble=0.1))

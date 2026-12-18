@@ -34,8 +34,9 @@ P_CONNS, Q_CONNS = 256, 512
 N_MIN = 20  # 系統あたりの採用セッション数の下限（8.1 節 手順 2・4）
 MIN_CORE_MIN = 95.0  # 条件 1
 LOADGEN_MAX = 70.0
-T_RECHECK = 0.05  # 10 章: T がこれを超えたら再検討
-T_CAP = T_RECHECK  # 判定に使う T（RPS・CPU/req の大きい方）の上限。超えたセルは BLOCKED（t_too_wide。10 章）
+# 判定に使う T（RPS・CPU/req の大きい方）の上限。10 章の再検討トリガと同じ 5% で、超えたセルは BLOCKED（t_too_wide）。
+# 境界の判定は t_within_cap だけで行う（t_exceeds_5pct・判定・render を食い違わせない）
+T_CAP = 0.05
 METRICS = (("rps", "higher"), ("cpu_us", "lower"))
 EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}
 EXIT_INPUT = 4
@@ -433,7 +434,7 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
             res["t"][metric] = derive_t([r[key] for r in arms[TARGET]], [r[key] for r in arms[SENTINEL]], "%s:%s:%s" % (seed, cell, metric), boot, fp_reps)
         if all(t["verdict"] == "determined" for t in res["t"].values()):
             res["t_used"] = max(t["t"] for t in res["t"].values())
-            res["t_exceeds_5pct"] = res["t_used"] > T_RECHECK
+            res["t_exceeds_5pct"] = not t_within_cap(res["t_used"])
     # 手順 1: fandhe 側の欠落・未飽和は BLOCKED、比較先 actix の未飽和は対象外（8.3 節）。BLOCKED を優先する
     if pf[TARGET]["status"] == "missing" or pf[REFERENCE]["status"] == "missing":
         return _fin(res, "BLOCKED", "preflight_missing", "事前のスイープに必要な点が無い")
@@ -551,7 +552,7 @@ def build_result(a):
            "procedure": {"adr": "docs/design/world-fastest-benchmark-definition.md 8.1 節", "cells": cells, "target": TARGET,
                          "sentinel": SENTINEL, "reference": REFERENCE, "conns": P_CONNS, "n_min": N_MIN,
                          "exclusion": {"server_cpu_min_core_pct_min": MIN_CORE_MIN, "errors": 0},
-                         "loadgen_cpu_max_pct": LOADGEN_MAX, "t_recheck": T_RECHECK, "seed": a.seed, "boot": a.boot, "fp_reps": a.fp_reps,
+                         "loadgen_cpu_max_pct": LOADGEN_MAX, "t_recheck": T_CAP, "seed": a.seed, "boot": a.boot, "fp_reps": a.fp_reps,
                          "goal": "案 A: RPS 比 >= 1 - T かつ CPU/req 比 <= 1 + T（CPU/req はマシン全体の busy）"},
            "preflight": {"%s/%s" % k: v for k, v in sorted(pre.items())},
            "cells": res_cells, "environment": dict(env, sweep=sweep_env, build=build_info,
