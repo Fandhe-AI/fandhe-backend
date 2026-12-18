@@ -30,6 +30,7 @@ MAX_FOLD_LINES = 2_000_000
 MAX_MEMBERS = 20000
 MAX_TAR_BYTES = 1 << 30
 MAX_RAW_TOTAL = 512 << 20  # 読み込んだプロファイルを保持する合計バイト数の上限
+MAX_TAR_EXPANDED = 1 << 30  # tar の全メンバ（対象外を含む）の展開後サイズの合計の上限
 MEMBER_RE = re.compile(r"^(s\d{4,}-[a-z0-9-]{1,40})/([a-z][a-z0-9-]{2,13})/(profile\.json|stacks\.folded\.gz)$")
 TAG_PARSE = re.compile(r"^s(\d{4,})-([a-z0-9-]{1,40})$")
 LEAK_RE = re.compile(sp.IP_PATTERN + r"|/home/|/Users/|/root/")
@@ -137,10 +138,14 @@ def load_tar(path, raw):
     _check_file(path, MAX_TAR_BYTES)
     with tarfile.open(path, "r:gz") as tf:
         n = 0
+        expanded = 0
         for m in tf:
             n += 1
             if n > MAX_MEMBERS:
                 raise CompareError("tar のメンバ数が多すぎる")
+            expanded += max(m.size, 0)  # 展開（読み飛ばし）の前にヘッダで数え、超えたらアーカイブ全体を拒否する
+            if expanded > MAX_TAR_EXPANDED:
+                raise CompareError("tar の展開後の合計サイズが上限を超えた")
             mt = _member_ok(m.name.rstrip("/") if m.isdir() else m.name)
             if m.isdir():
                 continue
@@ -329,6 +334,7 @@ VM_ROWS = (("steal_rate", "steal", "% (固定コア)", 100), ("softirq_rate", "s
 def _row(kind, name, unit, fast, slow, sym_kind=None):
     f, s = _med(fast), _med(slow)
     return {"kind": kind, "name": sp.anon_text(name, 100), "sym_kind": sym_kind, "unit": unit, "fast": f, "slow": s,
+            "n_fast": sum(x is not None for x in fast), "n_slow": sum(x is not None for x in slow),
             "delta": round(s - f, 4) if f is not None and s is not None else None}
 
 
@@ -357,7 +363,7 @@ def build_rows(fast, slow, top, min_share):
             rows.append(_row("function", "%s:%s" % k, "% (全サンプル)", fv, sv, kinds.get(k, "?")))
     for key, name, unit, mul in VM_ROWS:
         def vals(g):
-            return [r["vm"].get(key) * mul if isinstance(r["vm"].get(key), (int, float)) else None for r in g]
+            return [r["vm"][key] * mul if isinstance(r["vm"].get(key), (int, float)) and math.isfinite(r["vm"][key]) else None for r in g]
         rows.append(_row("vm", name, unit, vals(fast), vals(slow)))
     return rows
 
@@ -404,10 +410,10 @@ def compare(rps, profiles, slow_factor, top, min_share, profiled=frozenset()):
                 "n_vm_fast": sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
                 "n_vm_slow": sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"]),
                 "profiled_only": (impl, cell) in mixed,
-                "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(sum(r["state"] == "ok" for r in groups["fast"]), sum(r["state"] == "ok" for r in groups["slow"]),
-                                              sum(any(x is not None for x in r["vm"].values()) for r in groups["fast"]),
-                                              sum(any(x is not None for x in r["vm"].values()) for r in groups["slow"])) < LOW_N,
+                "unavailable": unav, "status": "insufficient" if insuf else "ok", "low_n": (not insuf) and min(sum(r["state"] == "ok" for r in groups["fast"]), sum(r["state"] == "ok" for r in groups["slow"])) < LOW_N,
                 "rows": [] if insuf else build_rows(groups["fast"], groups["slow"], top, min_share)})
+            # VM 指標は項目ごとの有限な標本数で低標本を判定する（steal だけ少ない場合を見逃さない）
+            impls[-1]["low_n_vm"] = [r["name"] for r in impls[-1]["rows"] if r["kind"] == "vm" and min(r["n_fast"], r["n_slow"]) < LOW_N]
         common = set.intersection(*[set(cells[cell][i]) for i in cells[cell]]) if len(cells[cell]) >= 2 else set()
         co = sorted(s for s in common if all(s in slow_by[i] for i in slow_by))
         out_cells.append({"cell": cell, "co_slow_sessions": co, "impls": impls})
@@ -446,6 +452,8 @@ def render_md(doc):
                 continue
             if i["low_n"]:
                 L.append("- 注意: 片方の群が %d 件未満（低標本）" % LOW_N)
+            if i["low_n_vm"]:
+                L.append("- 注意: VM 指標の標本が %d 件未満（低標本）の項目: %s" % (LOW_N, ", ".join(_esc(x) for x in i["low_n_vm"])))
             L += ["", "| 種別 | 項目 | 速い回 | 遅い回 | 差（遅い - 速い） |", "|---|---|---|---|---|"]
             for r in i["rows"]:
                 nm = _esc(r["name"]) + (" (%s)" % r["sym_kind"] if r["sym_kind"] else "")

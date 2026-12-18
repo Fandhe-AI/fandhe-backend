@@ -220,6 +220,29 @@ class T(unittest.TestCase):
         self.assertEqual(i["n_prof_slow"], 1)
         self.assertTrue(i["low_n"])
 
+    def test_low_n_vm_per_item(self):
+        def rec(steal):
+            vm = {"softirq_rate": 0.01}
+            if steal is not None:
+                vm["steal_rate"] = steal
+            return {"state": "ok", "vm": vm, "leaf": {("server", "a"): 1}, "total": 1, "kinds": {}, "kernel_pct": None}
+        rps = {("fandhe", CELL, s): (100.0 if s < 7 else 90.0) for s in range(10)}
+        prof = {("fandhe", CELL, s): rec(0.01 if s in (0, 9) else None) for s in range(10)}
+        i = pc.compare(rps, prof, 0.975, 15, 0.05)["cells"][0]["impls"][0]
+        self.assertIn("steal", i["low_n_vm"])
+        self.assertNotIn("softirq", i["low_n_vm"])
+
+    def test_tar_expanded_total_limit(self):
+        old = pc.MAX_TAR_EXPANDED
+        try:
+            pc.MAX_TAR_EXPANDED = 10
+            t = self.d / "big.tar.gz"
+            write_tar(t, {"other/file.txt": b"x" * 11})
+            with self.assertRaises(pc.CompareError):
+                pc.load_tar(t, pc.Raw())
+        finally:
+            pc.MAX_TAR_EXPANDED = old
+
     def test_broken_vm_is_skipped(self):
         def edit(mem):
             k = "s0000-%s/fandhe/profile.json" % CELL
