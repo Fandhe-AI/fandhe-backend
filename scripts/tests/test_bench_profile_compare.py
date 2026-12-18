@@ -229,8 +229,8 @@ class T(unittest.TestCase):
         self.assertEqual((i["status"], i["cpu_insufficient"], i["n_prof_slow"]), ("insufficient", True, 0))
         self.assertFalse([r for r in i["rows"] if r["kind"] != "vm"])
         tar, js = self.files(mem_edit=edit)
-        r = run_cli("--profile-tar", tar, "--judge-json", js, "--format", "md")
-        self.assertIn("insufficient", r.stdout + r.stderr)
+        r = run_cli("--profile-tar", tar, "--judge-json", js, "--md")
+        self.assertIn("不足（insufficient）", r.stdout)
 
     def test_low_n_vm_per_item(self):
         def rec(steal):
