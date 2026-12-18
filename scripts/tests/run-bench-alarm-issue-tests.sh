@@ -13,16 +13,30 @@ ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
 
 cat >"${TMP}/gh" <<'STUB'
 #!/usr/bin/env bash
+# 偽 gh。`issue list`（検索索引）は常に空で、REST 一覧（api）だけが issue を返す
 echo "gh $*" >>"${T_LOG}"
-if [[ "$1 $2" == "issue list" ]]; then
+case "$1 $2" in
+  "repo view") echo "o/r"; exit 0 ;;
+  "issue list") echo '[]'; exit 0 ;;
+  "issue create")
+    if [[ "${T_STATEFUL:-0}" == 1 ]]; then
+      while [[ "$1" != "--title" ]]; do shift; done
+      n=$(($(jq length "${T_STATE}") + 100))
+      jq --arg t "$2" --argjson n "${n}" '. + [{number: $n, title: $t}]' "${T_STATE}" >"${T_STATE}.n" && mv "${T_STATE}.n" "${T_STATE}"
+    fi
+    exit 0 ;;
+esac
+if [[ "$1" == api ]]; then
   [[ "${T_LIST_FAIL:-0}" != 1 ]] || exit 1
-  cat "${T_LIST_JSON}"
+  [[ "${T_API_EMPTY:-0}" != 1 ]] || exit 0
+  if [[ -n "${T_API_RAW:-}" ]]; then cat "${T_API_RAW}"; exit 0; fi
+  if [[ "${T_STATEFUL:-0}" == 1 ]]; then jq -c '[.]' "${T_STATE}"; else jq -c '[.]' "${T_LIST_JSON}"; fi
   exit 0
 fi
 exit 0
 STUB
 chmod +x "${TMP}/gh"
-export BENCH_ALARM_GH="${TMP}/gh" T_LOG="${TMP}/log" T_LIST_JSON="${TMP}/list.json"
+export BENCH_ALARM_GH="${TMP}/gh" T_LOG="${TMP}/log" T_LIST_JSON="${TMP}/list.json" T_STATE="${TMP}/state.json"
 echo '[]' >"${TMP}/list.json"
 IND="M1 small keep-alive c256"
 SHA_C="$(printf '0123456789ab%.0s' 1)0123456789abcdef0123456789ab"
@@ -52,25 +66,49 @@ t() { # 名前 期待rc ログに含む(空可) ログに含まない(空可) --
 }
 A=(--layer 3 --verdict FAIL --indicator "${IND}" --verdict-file "${TMP}/fail.json")
 
-t "既定は dry-run で書き込まない" 0 "issue list" "issue create" -- "${A[@]}"
-t "検索は指標名をフレーズ（二重引用符）で渡す" 0 "in:title \"${IND}\"" "" -- "${A[@]}"
-t "--apply で新規起票（ラベル付き）" 0 "issue create --title [層3/FAIL] ${IND} --label bench-regression" "" -- "${A[@]}" --apply
+t "既定は dry-run で書き込まない" 0 "gh api" "issue create" -- "${A[@]}"
+t "--apply で新規起票（ラベル付き）" 0 "issue create -R o/r --title [層3/FAIL] ${IND} --label bench-regression" "" -- "${A[@]}" --apply
 check_body() { grep -Fq "$1" "${TMP}/log"; }
 if check_body "| w2 c256 | server_cpu_us_per_req | FAIL | 1.1 | 0.025 | 1.1 | true |" && check_body "cur=\`${SHA_C:0:12}\`" && check_body "base=\`${SHA_B:0:12}\`"; then
   ok "本文は verdict.json の検証済みの値（セル・指標・数値・SHA 12 桁）から組み立てる"; else ng "本文の組み立て"; fi
 t "履歴名を本文に入れる" 0 "regress-dedicated/20261215-101010-0123456789ab/" "" -- "${A[@]}" --entry 20261215-101010-0123456789ab --apply
 t "不正な履歴名を拒否" 2 "" "issue" -- "${A[@]}" --entry "runner42.example.com" --apply
 echo "[{\"number\":7,\"title\":\"[層3/FAIL] ${IND}\"}]" >"${TMP}/list.json"
-t "同名の open があればコメント追記" 0 "issue comment 7" "issue create" -- "${A[@]}" --apply
+t "同名の open があればコメント追記" 0 "issue comment -R o/r 7" "issue create" -- "${A[@]}" --apply
 echo "[{\"number\":8,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/list.json"
 t "別判定の警報は隠さず新規起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
 echo "[{\"number\":9,\"title\":\"[層4/FAIL] ${IND}\"}]" >"${TMP}/list.json"
 t "別層の警報は隠さず新規起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
-T_LIST_FAIL=1 t "検索失敗（環境）" 1 "" "issue create" -- "${A[@]}" --apply
+T_LIST_FAIL=1 t "一覧取得失敗（環境）" 1 "" "issue create" -- "${A[@]}" --apply
 echo '[]' >"${TMP}/list.json"
 
+# 索引（検索）に出ない issue でも一覧から見つけて重複起票しない（#1291）
+t "REST 一覧で取得し、検索（issue list・--search・in:title）を使わない" 0 "gh api --paginate --slurp repos/o/r/issues?state=open&labels=bench-regression&per_page=100" "--search" -- "${A[@]}"
+if grep -Eq -- 'in:title|issue list' "${TMP}/log"; then ng "検索構文が残っている"; else ok "ログに in:title・issue list が無い"; fi
+t "起票・追記に対象リポジトリを明示する" 0 "issue create -R o/r" "" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/state.json"
+: >"${TMP}/log"
+T_STATEFUL=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>&1; rc1=$?
+T_STATEFUL=1 bash "${S}" "${A[@]}" --apply >/dev/null 2>&1; rc2=$?
+if [[ "${rc1}${rc2}" == 00 ]] && [[ "$(grep -c 'issue create' "${TMP}/log")" == 1 ]] && [[ "$(grep -c 'issue comment -R o/r 100' "${TMP}/log")" == 1 ]]; then
+  ok "連続 2 回の --apply は 1 回目が起票・2 回目が同じ issue へのコメント"; else ng "連続 --apply の重複抑止（rc=${rc1}${rc2}）"; fi
+echo "[{\"number\":7,\"title\":\"[層3/FAIL] ${IND}\"}]" >"${TMP}/list.json"
+t "一覧にだけある #7 へコメント" 0 "issue comment -R o/r 7" "issue create" -- "${A[@]}" --apply
+echo "[{\"number\":5,\"title\":\"[層3/FAIL] ${IND}\",\"pull_request\":{}}]" >"${TMP}/list.json"
+t "PR だけが同タイトルなら新規起票" 0 "issue create" "issue comment" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/list.json"
+T_API_EMPTY=1 t "rc 0 で空出力なら異常終了（起票・追記なし）" 1 "" "issue create" -- "${A[@]}" --apply
+echo '{}' >"${TMP}/raw.json"
+T_API_RAW="${TMP}/raw.json" t "rc 0 のオブジェクトは異常終了" 1 "" "issue create" -- "${A[@]}" --apply
+echo '[]' >"${TMP}/raw.json"
+T_API_RAW="${TMP}/raw.json" t "0 ページの応答は異常終了" 1 "" "issue create" -- "${A[@]}" --apply
+echo '[{}]' >"${TMP}/raw.json"
+T_API_RAW="${TMP}/raw.json" t "ページが配列でなければ異常終了" 1 "" "issue create" -- "${A[@]}" --apply
+echo "[[{\"number\":1,\"title\":\"他\"}],[{\"number\":9,\"title\":\"[層3/FAIL] ${IND}\"}]]" >"${TMP}/raw.json"
+T_API_RAW="${TMP}/raw.json" t "2 ページ目に一致があればコメント" 0 "issue comment -R o/r 9" "issue create" -- "${A[@]}" --apply
+
 # 予算超過は PASS でも起票できる（BUDGET）。超過していない verdict では拒否
-t "PASS でも予算超過なら [層3/BUDGET] を起票" 0 "issue create --title [層3/BUDGET] ${IND}" "" -- --layer 3 --verdict BUDGET --indicator "${IND}" --verdict-file "${TMP}/passb.json" --apply
+t "PASS でも予算超過なら [層3/BUDGET] を起票" 0 "issue create -R o/r --title [層3/BUDGET] ${IND}" "" -- --layer 3 --verdict BUDGET --indicator "${IND}" --verdict-file "${TMP}/passb.json" --apply
 t "予算超過でない verdict の BUDGET は拒否" 2 "" "issue" -- --layer 3 --verdict BUDGET --indicator "${IND}" --verdict-file "${TMP}/pass.json" --apply
 t "タイトルの判定と verdict.json の判定の不一致を拒否" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator "${IND}" --verdict-file "${TMP}/pass.json" --apply
 
@@ -92,10 +130,10 @@ ln -s "${TMP}/fail.json" "${TMP}/link.json"
 t "symlink の verdict.json を拒否" 2 "" "issue" -- --layer 3 --verdict FAIL --indicator "${IND}" --verdict-file "${TMP}/link.json" --apply
 
 # verdict.json の無い BLOCKED（層 4 の手動起票など）は理由コードだけを載せる
-t "理由コードだけの BLOCKED（層 4）" 0 "issue create --title [層4/BLOCKED] sweep M1-M5" "" -- --layer 4 --verdict BLOCKED --indicator "sweep M1-M5" --reason unavailable --apply
+t "理由コードだけの BLOCKED（層 4）" 0 "issue create -R o/r --title [層4/BLOCKED] sweep M1-M5" "" -- --layer 4 --verdict BLOCKED --indicator "sweep M1-M5" --reason unavailable --apply
 t "理由コードは既知のものに限る" 2 "" "issue" -- --layer 4 --verdict BLOCKED --indicator "sweep M1-M5" --reason "see runner42" --apply
 echo "[{\"number\":11,\"title\":\"[層3/BLOCKED] ${IND}\"}]" >"${TMP}/list.json"
-t "回復は BLOCKED の open にコメント" 0 "issue comment 11" "issue create" -- --layer 3 --verdict BLOCKED --indicator "${IND}" --recover --apply
+t "回復は BLOCKED の open にコメント" 0 "issue comment -R o/r 11" "issue create" -- --layer 3 --verdict BLOCKED --indicator "${IND}" --recover --apply
 echo '[]' >"${TMP}/list.json"
 t "回復の対象なしは何もしない" 0 "" "issue comment" -- --layer 3 --verdict BLOCKED --indicator "${IND}" --recover --apply
 t "回復は FAIL では使えない" 2 "" "" -- --layer 3 --verdict FAIL --indicator "${IND}" --recover
@@ -117,12 +155,12 @@ mkc() { # <file> [<追加の jq>]
 }
 mkc "${TMP}/cp.json"
 CP=(--layer 3 --verdict CHANGEPOINT --indicator "${IND}" --changepoint-file "${TMP}/cp.json")
-t "CHANGEPOINT は既定で dry-run" 0 "issue list" "issue create" -- "${CP[@]}"
-t "CHANGEPOINT を [層3/CHANGEPOINT] で起票（ラベル付き）" 0 "issue create --title [層3/CHANGEPOINT] ${IND} --label bench-regression" "" -- "${CP[@]}" --apply
+t "CHANGEPOINT は既定で dry-run" 0 "gh api" "issue create" -- "${CP[@]}"
+t "CHANGEPOINT を [層3/CHANGEPOINT] で起票（ラベル付き）" 0 "issue create -R o/r --title [層3/CHANGEPOINT] ${IND} --label bench-regression" "" -- "${CP[@]}" --apply
 if check_body "| server_cpu_us_per_req | C | \`${E2}\` | 4.5 | 4 |" && check_body "自動では止めません"; then ok "本文は検証済みの値と固定の文面"; else ng "変化点の本文"; fi
 t "メンション・assignee は付けない" 0 "" "--assignee" -- "${CP[@]}" --apply
 echo "[{\"number\":21,\"title\":\"[層3/CHANGEPOINT] ${IND}\"}]" >"${TMP}/list.json"
-t "同名の open があればコメント追記" 0 "issue comment 21" "issue create" -- "${CP[@]}" --apply
+t "同名の open があればコメント追記" 0 "issue comment -R o/r 21" "issue create" -- "${CP[@]}" --apply
 echo "[{\"number\":22,\"title\":\"[層3/FAIL] ${IND}\"}]" >"${TMP}/list.json"
 t "FAIL の警報は隠さず新規起票" 0 "issue create" "issue comment" -- "${CP[@]}" --apply
 echo '[]' >"${TMP}/list.json"
