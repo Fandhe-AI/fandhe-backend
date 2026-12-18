@@ -1,0 +1,245 @@
+{
+ "note": "窓ごとの値は net_diag_summary.py の出力（サーバ NET の 1 秒区間差分）。欠測窓は 0 とせず missing に数える",
+ "pairs": {
+  "pair1": {
+   "sessions-small-rc": {
+    "actix/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 9.07,
+     "p999_ms_median": 8.69,
+     "windows": 24,
+     "windows_missing_server_net": 1,
+     "windows_with_server_net": 23
+    },
+    "fandhe-aa/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.67,
+     "p999_ms_median": 4.51,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    },
+    "fandhe/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.75,
+     "p999_ms_median": 4.53,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    }
+   },
+   "sweep": {
+    "actix/large-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.08,
+     "p999_ms_median": 1.51,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "actix/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 21.16,
+     "p999_ms_median": 7.44,
+     "windows": 12,
+     "windows_missing_server_net": 1,
+     "windows_with_server_net": 11
+    },
+    "actix/small-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 3.27,
+     "p999_ms_median": 1.29,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "actix/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 18.96,
+     "p999_ms_median": 6.63,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/large-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 16.59,
+     "p999_ms_median": 1.89,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 10.92,
+     "p999_ms_median": 4.45,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/small-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 12.51,
+     "p999_ms_median": 1.35,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 8.8,
+     "p999_ms_median": 3.51,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    }
+   }
+  },
+  "pair2": {
+   "sessions-large-rc": {
+    "actix/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 12.0,
+     "p999_ms_median": 10.06,
+     "windows": 24,
+     "windows_missing_server_net": 1,
+     "windows_with_server_net": 23
+    },
+    "fandhe-aa/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 5.45,
+     "p999_ms_median": 5.1,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    },
+    "fandhe/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 5.48,
+     "p999_ms_median": 5.04,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    }
+   },
+   "sessions-small-rc": {
+    "actix/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 9.21,
+     "p999_ms_median": 8.49,
+     "windows": 24,
+     "windows_missing_server_net": 1,
+     "windows_with_server_net": 23
+    },
+    "fandhe-aa/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.64,
+     "p999_ms_median": 4.45,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    },
+    "fandhe/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.68,
+     "p999_ms_median": 4.44,
+     "windows": 24,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 24
+    }
+   },
+   "sweep": {
+    "actix/large-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 4.08,
+     "p999_ms_median": 1.56,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "actix/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 20.74,
+     "p999_ms_median": 7.4,
+     "windows": 12,
+     "windows_missing_server_net": 1,
+     "windows_with_server_net": 11
+    },
+    "actix/small-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 3.03,
+     "p999_ms_median": 1.3,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "actix/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 18.75,
+     "p999_ms_median": 6.5,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/large-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 16.35,
+     "p999_ms_median": 2.21,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/large-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 11.23,
+     "p999_ms_median": 4.4,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/small-ka": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 12.69,
+     "p999_ms_median": 1.36,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    },
+    "fandhe/small-rc": {
+     "conn_errors_total": 0,
+     "max_listen_overflows": 0,
+     "p999_ms_max": 8.46,
+     "p999_ms_median": 3.45,
+     "windows": 12,
+     "windows_missing_server_net": 0,
+     "windows_with_server_net": 12
+    }
+   }
+  }
+ },
+ "schema": "issue1278-listen-overflows/v1"
+}
