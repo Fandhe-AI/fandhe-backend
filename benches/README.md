@@ -1560,7 +1560,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | `s3-items/v1`・`world-fastest-spikes/v1`・`s3-m5-smoke-report/v1`・`issue1107-s3-m5-reconnect-diag/v1` | 3・1・1・1 | スパイク集約・診断。同上 |
 | `fandhe-bench-verdict` | 5 | 判定の記録。版は `schema` でなく `version: 1` で持つ。同上 |
 | `regress-dedicated-job/v1` | 3 | 回帰検知（層 3）の実行設定（`reports/data/regress-dedicated/`）。同上 |
-| `adr1-judge/v1`・`adr3-extra/v1`・`issue1130-eval/v1`・`pgo-bolt-analysis/v1`・`bench-compare-gcp/v1`・`fandhe-bench-build-profile/1` | 各 1 | 個別の分析・集計。同上 |
+| `adr1-judge/v1`・`adr3-extra/v1`・`issue1130-eval/v1`・`issue1261-eval/v1`・`pgo-bolt-analysis/v1`・`bench-compare-gcp/v1`・`fandhe-bench-build-profile/1` | 各 1 | 個別の分析・集計。同上 |
 | `schema` なし | 62 | 生データ・補助（`reports/data/compare-gcp/`・`reports/data/issue1101-l1-breakdown/`・`reports/data/issue1090*`・regress-dedicated の `env-manifest`/`meta`・`*.ext.json`・`reports/issue1100/` ほか）。`raw[].sha256` との対応を保つため版のフィールドを後から足さない |
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
