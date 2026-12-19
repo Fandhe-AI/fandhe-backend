@@ -110,7 +110,9 @@ Claude ファミリー内での 3 役分離に留まる。実施環境が別ベ�
    基準を満たしているかを確認する。機械ゲートが PASS かつ受け入れ基準を満たす場合のみ
    **PASS**、それ以外は **FAIL**。
 3. **未実施・前提未充足**（8 節）は **PENDING** として区別し、FAIL とは異なる集計区分とする
-   （`scripts/accept-task-11-5.sh` の PENDING 運用を踏襲）。
+   （`scripts/accept-task-11-5.sh` の PENDING 運用を踏襲）。ハーネスは、対象が `git worktree add`
+   で作った worktree でない場合（メイン working copy・独立した clone・ハーネス自身がある
+   チェックアウト・git 情報を読めないディレクトリ）も、`cargo` を実行せず PENDING とする。
 
 完遂率 = PASS 件数 / N（PENDING は分母 N に含めるが達成数には含めない。保守的に評価する）。
 

@@ -14,8 +14,8 @@
 #
 # 引数を受けるためシェル再解釈（eval 等）を一切使わず、変数は必ずクォートする
 # （OWASP A03 対策、.claude/rules/security.md）。被験 AI が生成したコードは信頼しない
-# 前提のため、対象 worktree はメイン working copy とは別ディレクトリであることを要求し、
-# 実行はそのディレクトリ内に閉じる。
+# 前提のため、対象は `git worktree add` で作った worktree に限り（メイン working copy・独立した
+# clone・本ハーネス自身があるチェックアウトは PENDING）、実行はそのディレクトリ内に閉じる。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,14 +91,54 @@ if [ ! -d "${WORKTREE}" ]; then
     exit 0
 fi
 
-# メイン working copy を誤って対象に渡された場合の事故防止（独立性担保、3 節 (B)）。
-if [ "$(cd "${WORKTREE}" && pwd)" = "${REPO_ROOT}" ]; then
-    echo "[PENDING] タスク ${TASK_ID}: worktree にメイン working copy 自体は指定できません"
+# 以降は確認した物理パスだけを使う（表示以外で ${WORKTREE} を解決し直さない）。
+if ! WORKTREE_DIR="$(CDPATH='' cd -- "${WORKTREE}" && pwd -P)"; then
+    echo "[PENDING] タスク ${TASK_ID}: worktree に入れません: ${WORKTREE}"
     exit 0
 fi
 
-if [ ! -d "${WORKTREE}/.git" ] && [ ! -f "${WORKTREE}/.git" ]; then
+if [ ! -d "${WORKTREE_DIR}/.git" ] && [ ! -f "${WORKTREE_DIR}/.git" ]; then
     echo "[PENDING] タスク ${TASK_ID}: ${WORKTREE} は git worktree ではありません"
+    exit 0
+fi
+
+# 呼び出し元の GIT_DIR 等は別のリポジトリを指しうるため、判定と cargo の実行の両方から外す。
+while IFS= read -r git_var; do
+    unset "${git_var}"
+done < <(git rev-parse --local-env-vars)
+
+# 対象自身の git 情報から種別を返す（0: 使い捨て worktree、1: メイン working copy、2: 読めない）。
+# メインは --git-dir と --git-common-dir が同じ場所になる。独立した clone もここに含まれる。
+# --show-toplevel の照合は、.git が壊れていて親ディレクトリのリポジトリが見つかった場合を除くため。
+worktree_kind() (
+    cd -- "${WORKTREE_DIR}" || exit 2
+    toplevel="$(git rev-parse --show-toplevel)" || exit 2
+    git_dir="$(git rev-parse --git-dir)" || exit 2
+    common_dir="$(git rev-parse --git-common-dir)" || exit 2
+    # -ef はリンクと大文字・小文字の表記差を吸収するが、存在しないパスでは偽になる。
+    [ -d "${git_dir}" ] && [ -d "${common_dir}" ] && [ "${toplevel}" -ef . ] || exit 2
+    [ "${git_dir}" -ef "${common_dir}" ] && exit 1
+    exit 0
+)
+
+# メイン working copy を誤って対象に渡された場合の事故防止（独立性担保、3 節 (B)）。
+# スクリプトの所在では決められない（worktree 内の写しから実行されることがある）。
+worktree_kind
+case $? in
+    0) ;;
+    1)
+        echo "[PENDING] タスク ${TASK_ID}: worktree にメイン working copy 自体は指定できません（独立した clone も不可。git worktree add で作った worktree を指定してください）"
+        exit 0
+        ;;
+    *)
+        echo "[PENDING] タスク ${TASK_ID}: ${WORKTREE} の git 情報を確認できないため検証しません"
+        exit 0
+        ;;
+esac
+
+# 被験 AI が書き換えうるハーネスで、その被験 AI の成果を採点しない。
+if [ "${WORKTREE_DIR}" -ef "${REPO_ROOT}" ]; then
+    echo "[PENDING] タスク ${TASK_ID}: このハーネス自身があるチェックアウトは指定できません（別のチェックアウトから実行してください）"
     exit 0
 fi
 
@@ -147,7 +187,7 @@ echo "第三者検証ハーネス — タスク ${TASK_ID}（worktree: ${WORKTRE
 echo "==================================================="
 
 (
-    cd "${WORKTREE}" || exit 2
+    cd -- "${WORKTREE_DIR}" || exit 2
 
     if ! run_gate "cargo fmt --check" cargo fmt --all --check; then
         exit 1

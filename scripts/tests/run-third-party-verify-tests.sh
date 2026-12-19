@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # `third-party-verify.sh`（TASK-12.4-1、#85）のセルフテスト。
 #
-# 引数検証・worktree 判定ロジック（PENDING 判定、独立性チェック）を
+# 引数検証・worktree 判定ロジック（PENDING 判定、独立性チェック。偽の cargo を使う）を
 # 高速に確認する層と、実 cargo ビルドを伴う機械ゲート（fmt/clippy/test の
 # PASS・FAIL 検出）を確認する層に分ける。後者は `git worktree add` で使い捨て
 # fixture を作るため実行に時間がかかる（フル層、既定は無指定で実行）。
 #
-#   --offline: 引数検証・PENDING 判定のみ（cargo ビルド不要、高速）
+#   --offline: 引数検証・worktree 判定のみ（cargo ビルド不要、高速）
 #   （無指定）: 上記に加えてフル層（cargo fmt/clippy/test を実際に実行する PASS/FAIL 検出）
 set -uo pipefail
 
@@ -72,13 +72,114 @@ assert_output_contains "引数なしのメッセージ" "PENDING"
 assert_exit_code "存在しない worktree は exit 0（PENDING）" 0 bash "${HARNESS}" --worktree /nonexistent/path-xyz --task-id T-TEST
 assert_output_contains "存在しない worktree のメッセージ" "worktree が見つかりません"
 
-assert_exit_code "メイン working copy 自体は exit 0（PENDING、誤爆防止）" 0 bash "${HARNESS}" --worktree "${REPO_ROOT}" --task-id T-TEST
-assert_output_contains "working copy 誤爆防止のメッセージ" "worktree にメイン working copy 自体は指定できません"
-
 TMP_NON_GIT_DIR="$(mktemp -d)"
 assert_exit_code "git worktree でないディレクトリは exit 0（PENDING）" 0 bash "${HARNESS}" --worktree "${TMP_NON_GIT_DIR}" --task-id T-TEST
 assert_output_contains "非 git ディレクトリのメッセージ" "git worktree ではありません"
 rmdir "${TMP_NON_GIT_DIR}"
+
+echo "===== オフライン層: メイン working copy の拒否と worktree の受け入れ（偽 cargo） ====="
+
+# 拒否も検証成立も終了コードは 0 なので、偽 cargo が残す記録の有無で見分ける。
+# テスト自身のチェックアウトは linked worktree のこともあるため、メインは使い捨ての
+# リポジトリで用意する。呼び出し元の GIT_DIR 等が混ざらないよう、先に外す。
+while IFS= read -r git_var; do
+    unset "${git_var}"
+done < <(git rev-parse --local-env-vars)
+
+GUARD_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "${GUARD_ROOT}"; rm -f "${TEST_OUTPUT_LOG}"' EXIT
+GUARD_MAIN="${GUARD_ROOT}/main"
+GUARD_WT="${GUARD_ROOT}/wt"
+GUARD_OTHER_WT="${GUARD_ROOT}/other-wt"
+CARGO_CALLS="${GUARD_ROOT}/cargo-calls"
+MAIN_REJECTED="worktree にメイン working copy 自体は指定できません"
+OWN_TREE_REJECTED="このハーネス自身があるチェックアウトは指定できません"
+NOT_WORKTREE="git worktree ではありません"
+GIT_UNREADABLE="git 情報を確認できない"
+
+fixture_git() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        git -c user.name=fixture -c user.email=fixture@example.invalid "$@"
+}
+
+setup_guard_fixture() {
+    mkdir -p "${GUARD_MAIN}/scripts" "${GUARD_ROOT}/bin" || return 1
+    cp "${HARNESS}" "${GUARD_MAIN}/scripts/third-party-verify.sh" || return 1
+    fixture_git init -q "${GUARD_MAIN}" || return 1
+    fixture_git -C "${GUARD_MAIN}" add -A || return 1
+    fixture_git -C "${GUARD_MAIN}" commit -qm init || return 1
+    fixture_git -C "${GUARD_MAIN}" worktree add -q --detach "${GUARD_WT}" || return 1
+    fixture_git -C "${GUARD_MAIN}" worktree add -q --detach "${GUARD_OTHER_WT}" || return 1
+    fixture_git clone -q "${GUARD_MAIN}" "${GUARD_ROOT}/clone" || return 1
+    ln -s "${GUARD_MAIN}" "${GUARD_ROOT}/main-link" || return 1
+    ln -s "${GUARD_WT}" "${GUARD_ROOT}/wt-link" || return 1
+
+    # .git が壊れた対象。中身の無い .git は git に無視され、探索が親（正規の worktree）へ抜ける。
+    mkdir -p "${GUARD_ROOT}/broken" "${GUARD_OTHER_WT}/nested/.git" || return 1
+    echo "gitdir: ${GUARD_ROOT}/missing" >"${GUARD_ROOT}/broken/.git" || return 1
+
+    # 偽の cargo は実行場所（GIT_DIR が残っていればその旨も）を記録して成功する。
+    # 偽の timeout は環境差を避けるため、先頭の秒数を捨てて残りをそのまま実行する。
+    cat >"${GUARD_ROOT}/bin/cargo" <<FAKE || return 1
+#!/bin/sh
+echo "\$(pwd -P)\${GIT_DIR:+（GIT_DIR あり）}" >>"${CARGO_CALLS}"
+FAKE
+    printf '#!/bin/sh\nexit 0\n' >"${GUARD_ROOT}/bin/cargo-nextest" || return 1
+    printf '#!/bin/sh\nshift\nexec "$@"\n' >"${GUARD_ROOT}/bin/timeout" || return 1
+    chmod +x "${GUARD_ROOT}/bin/"* || return 1
+}
+
+# 使い方: assert_guard <説明> <verify|拒否メッセージ> <スクリプトの置き場所> <対象> [環境変数=値...]
+# verify は「偽 cargo がすべて worktree（GUARD_WT）の中で、GIT_DIR 無しで動いた」ことを求める。
+assert_guard() {
+    local desc="$1" expected="$2" script="$3/scripts/third-party-verify.sh" target="$4"
+    shift 4
+    rm -f "${CARGO_CALLS}"
+    assert_exit_code "${desc}" 0 \
+        env "PATH=${GUARD_ROOT}/bin:${PATH}" "$@" bash "${script}" --worktree "${target}" --task-id T-GUARD
+    if [ "${expected}" = "verify" ]; then
+        if [ "$(sort -u "${CARGO_CALLS}" 2>/dev/null)" = "${GUARD_WT}" ]; then
+            pass "${desc}: worktree 内で cargo を実行する"
+        else
+            fail "${desc}: worktree 内で cargo を実行していません"
+            cat "${TEST_OUTPUT_LOG}" >&2
+        fi
+        assert_output_contains "${desc}: 機械ゲートが成立する" "機械ゲートは PASS した"
+        return
+    fi
+    assert_output_contains "${desc}: [PENDING] を出す" "[PENDING]"
+    assert_output_contains "${desc}: 理由を出す" "${expected}"
+    if [ -e "${CARGO_CALLS}" ]; then
+        fail "${desc}: cargo を実行しました"
+    else
+        pass "${desc}: cargo を実行しない"
+    fi
+}
+
+if ! setup_guard_fixture >"${TEST_OUTPUT_LOG}" 2>&1; then
+    fail "使い捨てリポジトリの作成に失敗しました"
+    cat "${TEST_OUTPUT_LOG}" >&2
+else
+    assert_guard "メインを直接指定" "${MAIN_REJECTED}" "${GUARD_MAIN}" "${GUARD_MAIN}"
+    assert_guard "メインをリンク経由で指定" "${MAIN_REJECTED}" "${GUARD_MAIN}" "${GUARD_ROOT}/main-link"
+    assert_guard "worktree 内のスクリプトからメインを指定" "${MAIN_REJECTED}" "${GUARD_OTHER_WT}" "${GUARD_MAIN}"
+    assert_guard "worktree 内のスクリプトからメインをリンク経由で指定" "${MAIN_REJECTED}" "${GUARD_OTHER_WT}" "${GUARD_ROOT}/main-link"
+    assert_guard "GIT_DIR が worktree を指す状態でメインを指定" "${MAIN_REJECTED}" "${GUARD_OTHER_WT}" "${GUARD_MAIN}" \
+        "GIT_DIR=${GUARD_MAIN}/.git/worktrees/wt" "GIT_WORK_TREE=${GUARD_MAIN}"
+    assert_guard "独立した clone を指定" "${MAIN_REJECTED}" "${GUARD_MAIN}" "${GUARD_ROOT}/clone"
+
+    assert_guard "worktree を直接指定" verify "${GUARD_MAIN}" "${GUARD_WT}"
+    assert_guard "worktree をリンク経由で指定" verify "${GUARD_MAIN}" "${GUARD_ROOT}/wt-link"
+    assert_guard "別の worktree 内のスクリプトから worktree を指定" verify "${GUARD_OTHER_WT}" "${GUARD_WT}"
+    assert_guard "GIT_DIR がメインを指す状態で worktree を指定" verify "${GUARD_MAIN}" "${GUARD_WT}" \
+        "GIT_DIR=${GUARD_MAIN}/.git" "GIT_WORK_TREE=${GUARD_WT}"
+
+    assert_guard "スクリプト自身がある worktree を直接指定" "${OWN_TREE_REJECTED}" "${GUARD_WT}" "${GUARD_WT}"
+    assert_guard "スクリプト自身がある worktree をリンク経由で指定" "${OWN_TREE_REJECTED}" "${GUARD_WT}" "${GUARD_ROOT}/wt-link"
+    assert_guard "worktree のサブディレクトリを指定" "${NOT_WORKTREE}" "${GUARD_MAIN}" "${GUARD_WT}/scripts"
+    assert_guard ".git の参照先が無い" "${GIT_UNREADABLE}" "${GUARD_MAIN}" "${GUARD_ROOT}/broken"
+    assert_guard "worktree の中の、空の .git を持つディレクトリを指定" "${GIT_UNREADABLE}" "${GUARD_MAIN}" "${GUARD_OTHER_WT}/nested"
+fi
 
 if [ "${MODE}" = "offline" ]; then
     echo "===== --offline モードのためフル層はスキップ ====="
@@ -90,7 +191,7 @@ else
     BASELINE_LOG="$(mktemp)"
     cleanup_fixture() {
         (cd "${REPO_ROOT}" && git worktree remove "${FIXTURE_DIR}" --force) >/dev/null 2>&1 || true
-        rm -rf "${FIXTURE_DIR}"
+        rm -rf "${FIXTURE_DIR}" "${GUARD_ROOT}"
         rm -f "${TEST_OUTPUT_LOG}" "${FIXTURE_SETUP_LOG}" "${BASELINE_LOG}"
     }
     trap cleanup_fixture EXIT
