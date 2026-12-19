@@ -651,6 +651,44 @@ class AssembleDiagnostic(unittest.TestCase):
                 self.assertIn("診断用", str(e.exception))
                 self.assertFalse((Path(d) / "o.json").exists())
 
+    def test_malloc_arena_max_run_is_not_assembled(self):
+        # serve --malloc-arena-max（#1320）の server META を持つ計測は、通常の結果 JSON にしない
+        with tempfile.TemporaryDirectory() as d:
+            cm = {"kind": "client", "commit": "x", "args": {"impls": "fandhe", "sessions": 0}}
+            (Path(d) / "client-1.out").write_text("BL-META %s\nBL-META {\"kind\":\"client_done\"}\n" % json.dumps(cm))
+            (Path(d) / "server-1.log").write_text('BL-META {"kind":"server","parity":{},"malloc_arena_max":"1"}\n')
+            with self.assertRaises(b.Fail) as e:
+                b.assemble(d, str(Path(d) / "o.json"), str(Path(d) / "o.ext.json"), b.THR)
+            self.assertIn("MALLOC_ARENA_MAX", str(e.exception))
+            self.assertFalse((Path(d) / "o.json").exists())
+
+
+class ServeChildEnviron(unittest.TestCase):
+    """serve --malloc-arena-max（#1320）: 値は子へ渡す環境にだけ足し、serve 自身の環境（os.environ）は変えない。"""
+
+    def test_unset_keeps_environ_and_records_nothing(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h"}
+        env, arenas = b.serve_child_environ(base, None)
+        self.assertIs(env, base)
+        self.assertIsNone(arenas)
+        self.assertNotIn("MALLOC_ARENA_MAX", b.child_env("127.0.0.1:1", env))
+
+    def test_argument_reaches_children_only(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h"}
+        env, arenas = b.serve_child_environ(base, "2")
+        self.assertEqual((arenas, b.child_env("127.0.0.1:1", env)["MALLOC_ARENA_MAX"]), ("2", "2"))
+        self.assertNotIn("MALLOC_ARENA_MAX", base)
+        # 手動の前置（環境変数）も記録される。引数と同じ値なら受け付け、食い違えば止める
+        self.assertEqual(b.serve_child_environ(dict(base, MALLOC_ARENA_MAX="1"), None)[1], "1")
+        self.assertEqual(b.serve_child_environ(dict(base, MALLOC_ARENA_MAX="1"), "1")[1], "1")
+        with self.assertRaises(b.Fail):
+            b.serve_child_environ(dict(base, MALLOC_ARENA_MAX="1"), "2")
+
+    def test_invalid_argument_fails_before_launch(self):
+        for bad in ("0", "-1", "abc", "65", "", "01"):
+            with self.assertRaises(b.Fail, msg=bad):
+                b.serve_child_environ({"PATH": "/usr/bin"}, bad)
+
 
 class mock_proc:
     """baseline_2host の PROC（/proc の場所）を一時ディレクトリへ差し替える。"""

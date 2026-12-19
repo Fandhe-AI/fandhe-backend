@@ -13,6 +13,8 @@
 #                --profile on|ab: セッションの窓ごとに perf と VM の指標を採り（診断用。採取ありの回は判定が PASS にならない）、
 #                セルごとに畳んで ${out}/profile/<セル>.tar.gz へ回収する（#1311、benches/README.md）
 #                --sweep-only [--sweep-restart cell] [--sweep-profile on [--sweep-tag-base N]]: スイープだけ測って回収し、判定せずに診断用の preflight を残す（#1322）
+#                --malloc-arena-max N（1〜64）: セッションのサーバの子プロセスにだけ MALLOC_ARENA_MAX を渡す（診断用、#1320。スイープには渡さない。
+#                判定は PASS にならない）。値は server META に残り、--resume は回収済みのセルの記録値が違えば止める
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
 # - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
@@ -107,7 +109,7 @@ run_sweep_only() {
 }
 
 cmd_run() {
-    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof="" sweep_only=0 sw_restart="" sw_prof="" sw_base=""
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof="" sweep_only=0 sw_restart="" sw_prof="" sw_base="" arena="" arena_set=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
@@ -119,6 +121,7 @@ cmd_run() {
             --sweep-restart) sw_restart="${2:-}"; shift 2 ;;
             --sweep-profile) sw_prof="${2:-}"; shift 2 ;;
             --sweep-tag-base) sw_base="${2:-}"; shift 2 ;;
+            --malloc-arena-max) [ $# -ge 2 ] || die_usage "run: --malloc-arena-max に値が無い"; arena="$2"; arena_set=1; shift 2 ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
         esac
@@ -131,6 +134,9 @@ cmd_run() {
     # 判定の回の事前のスイープは使い回し・採取なしに限る（診断用のスイープは --sweep-only で別の --out-dir に測る）
     [ "${sweep_only}" = 1 ] || [ -z "${sw_restart}${sw_prof}" ] || die_usage "run: --sweep-restart・--sweep-profile は --sweep-only と併用する"
     [ "${sweep_only}" = 0 ] || [ -z "${prof}" ] || die_usage "run: --sweep-only は --profile（セッションの採取）と併用できない"
+    # child_env（baseline_2host.py）と同じ規則。先頭 0 は glibc が 8 進として読みうるため拒む
+    [ "${arena_set}" = 0 ] || { [[ "${arena}" =~ ^[1-9][0-9]?$ ]] && [ "${arena}" -le 64 ]; } || die_usage "run: --malloc-arena-max は 1〜64 の整数（先頭 0 なし）"
+    [ "${arena_set}" = 0 ] || [ "${sweep_only}" = 0 ] || die_usage "run: --malloc-arena-max はセッションにだけ渡すため --sweep-only と併用できない"
     case "${out}" in "" | *..*) die_usage "run: --out-dir が不正（空または .. を含む）" ;; /*) ;; *) die_usage "run: --out-dir は絶対パス" ;; esac
     local c
     [ -n "${cells//[[:space:]]/}" ] || die_usage "run: --cells が空"
@@ -141,6 +147,7 @@ cmd_run() {
     local plan=(
         "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
         "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
+    [ "${arena_set}" = 0 ] || plan+=("malloc-arena-max=${arena}: セッションのサーバの子プロセスにだけ渡す（スイープには渡さない。判定は PASS にならない）")
     [ -z "${prof}" ] || plan+=("profile(${prof}) ${id}: セル別に profile-fold → profile-pack → get -> ${out}/profile/<セル>.tar.gz（sha256 を照合）→ profile-summary")
     if [ "${sweep_only}" = 1 ]; then
         plan=("${plan[@]:0:3}" "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}${sw_base:+ tag-base=${sw_base}}) ${id} -> ${out}/sweep")
@@ -190,6 +197,8 @@ cmd_run() {
     slice_done() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
     # プロファイル有効の回は、回収済みのプロファイル tar もそろったセルだけを完了とみなす
     cell_done() { slice_done "${out}/sessions/client-$1.out" "${out}/sessions/server-$1.log" && { [ -z "${prof}" ] || [ -s "${out}/profile/$1.tar.gz" ]; }; }
+    # セルの server ログの MALLOC_ARENA_MAX の記録が今回の要求（未指定は unset）と同じか（--resume で別の設定の値を混ぜない）
+    arena_check() { python3 -I "${PY}" arena-check --server-log "$1" --want "${arena:-unset}" || die_usage "run: セル $2 の MALLOC_ARENA_MAX の記録が要求と違う（新しい --out-dir で測り直す）"; }
     local sw_serve="bash benches/adr1-judge.sh serve --max-seconds 3000" sw_extra=()
     [ -z "${sw_restart}" ] || sw_extra+=(--restart "${sw_restart}")
     # 採取ありは窓ごとに PROFSTART/PROFSTOP が挟まるため、セッションの採取と同じく窓あたり 20 秒の余裕を足す（2 実装 x 4 セル x 4 接続数 x 3 窓）
@@ -216,13 +225,18 @@ cmd_run() {
         drive_extra=(--profile "${prof}")
         mkdir -p "${out}/profile"
     fi
+    [ "${arena_set}" = 0 ] || cmd_serve_args+=" --malloc-arena-max ${arena}"
     for c in ${cells}; do
-        ! cell_done "${c}" || continue
+        if cell_done "${c}"; then
+            arena_check "${out}/sessions/server-${c}.log" "${c}"
+            continue
+        fi
         BENCH_SERVER_CMD="bash benches/adr1-judge.sh serve ${cmd_serve_args}" \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}" --sessions "${SESSIONS}" ${drive_extra[@]+"${drive_extra[@]}"}
         cp "${base}/${id}/client.out" "${out}/sessions/client-${c}.out"
         cp "${base}/${id}/server.log" "${out}/sessions/server-${c}.log"
         slice_done "${out}/sessions/client-${c}.out" "${out}/sessions/server-${c}.log" || die_usage "セル ${c} のログが完了していない"
+        arena_check "${out}/sessions/server-${c}.log" "${c}"
         [ -z "${prof}" ] || collect_profile "${runsh}" "${id}" "${out}" "${c}"
     done
     if [ -n "${prof}" ]; then
