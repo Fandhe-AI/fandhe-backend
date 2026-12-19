@@ -127,6 +127,39 @@ if ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 12 >/dev/null 
     && ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
     && ! bash "${AC}" run --dry-run 'a b' --out-dir /tmp/x >/dev/null 2>&1 \
     && ! ALLOC_SESSIONS=6 bash "${AC}" drive-sessions >/dev/null 2>&1; then echo "PASS: alloc-compare.sh が端数のセッション数・不正な引数を拒否"; else echo "FAIL: alloc-compare.sh の引数検査"; FAIL=1; fi
+# 寿命の上限（14400 秒）を超えるセッション数はビルド前に拒否する。境界: 採取ありは 88 まで、採取なしは 184 まで
+if bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 88 --profile on >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 96 --profile on >/dev/null 2>&1 \
+    && bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 184 >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 192 >/dev/null 2>&1; then echo "PASS: alloc-compare.sh run が寿命の上限を超えるセッション数を拒否"; else echo "FAIL: alloc-compare.sh run の寿命の上限"; FAIL=1; fi
+# --profile のときだけ、計測の前に perf-setup が入る
+if grep -q 'perf-setup' <<<"${AC_PLAN_ON}" && ! grep -q 'perf-setup' <<<"${AC_PLAN}" \
+    && [ "$(grep -n 'perf-setup' <<<"${AC_PLAN_ON}" | cut -d: -f1)" -lt "$(grep -n 'measure(' <<<"${AC_PLAN_ON}" | cut -d: -f1)" ]; then echo "PASS: alloc-compare.sh run --profile は計測の前に perf を準備する"; else echo "FAIL: alloc-compare.sh run の perf 準備"; FAIL=1; fi
+# 番兵の来歴: 4 腕とも 64 桁の 16 進で glibcaa = glibc のときだけ通す。空・欠落・重複・不一致・不正な形式は失敗
+AC_T="$(mktemp -d)"
+AC_H1="$(printf 'a%.0s' $(seq 64))"; AC_H2="$(printf 'b%.0s' $(seq 64))"
+# shellcheck disable=SC1090 # 検査対象のスクリプトを source して関数を呼ぶ
+ac_sha() { (source "${AC}" && check_build_sha "$1") >/dev/null 2>&1; }
+printf '%s  glibc\n%s  glibcaa\n%s  mimalloc\n%s  jemalloc\n' "${AC_H1}" "${AC_H1}" "${AC_H2}" "${AC_H2}" >"${AC_T}/ok"
+: >"${AC_T}/empty"
+printf '  glibc\n  glibcaa\n%s  mimalloc\n%s  jemalloc\n' "${AC_H2}" "${AC_H2}" >"${AC_T}/blank"
+printf '%s  glibc\n%s  glibcaa\n%s  mimalloc\n%s  jemalloc\n' "${AC_H1}" "${AC_H2}" "${AC_H2}" "${AC_H2}" >"${AC_T}/diff"
+printf '%s  glibc\n%s  glibcaa\n%s  mimalloc\n' "${AC_H1}" "${AC_H1}" "${AC_H2}" >"${AC_T}/missing"
+printf '%s  glibc\n%s  glibcaa\n%s  mimalloc\n%s  jemalloc\n' "${AC_H1:0:12}" "${AC_H1:0:12}" "${AC_H2}" "${AC_H2}" >"${AC_T}/short"
+{ cat "${AC_T}/ok"; printf '%s  glibcaa\n' "${AC_H1}"; } >"${AC_T}/dup"
+if ac_sha "${AC_T}/ok" && ! ac_sha "${AC_T}/empty" && ! ac_sha "${AC_T}/blank" && ! ac_sha "${AC_T}/diff" \
+    && ! ac_sha "${AC_T}/missing" && ! ac_sha "${AC_T}/short" && ! ac_sha "${AC_T}/dup"; then echo "PASS: alloc-compare.sh の来歴検査（空・欠落・重複・不一致を拒否）"; else echo "FAIL: alloc-compare.sh の来歴検査"; FAIL=1; fi
+rm -f "${AC_T}"/ok "${AC_T}"/empty "${AC_T}"/blank "${AC_T}"/diff "${AC_T}"/missing "${AC_T}"/short "${AC_T}"/dup && rmdir "${AC_T}"
+# perf_setup（lib/perf-setup.sh）: baseline-2host.sh と alloc-compare.sh の両方が同じ関数を使い、手順を重複させない。偽の sudo で呼び出しを確かめる
+PS_T="$(mktemp -d)"
+printf '#!/bin/sh\necho "$*" >>"%s/log"\n' "${PS_T}" >"${PS_T}/sudo"; chmod +x "${PS_T}/sudo"
+# shellcheck disable=SC2016 # 子の bash 側で展開させる
+env "PATH=${PS_T}:/usr/bin:/bin" bash -c 'source "$1"; perf_setup' _ "${ROOT}/benches/lib/perf-setup.sh" 2>/dev/null
+if grep -q "^apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common$" "${PS_T}/log" \
+    && grep -q '^sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0$' "${PS_T}/log" \
+    && [ "$(grep -c 'perf_setup$' "${ROOT}/benches/baseline-2host.sh")" -eq 2 ] && grep -q '^    perf_setup$' "${ROOT}/benches/alloc-compare.sh" \
+    && ! grep -q 'apt-get install.*linux-tools' "${ROOT}/benches/baseline-2host.sh" "${ROOT}/benches/alloc-compare.sh"; then echo "PASS: perf_setup の手順と共有（baseline-2host.sh・alloc-compare.sh）"; else echo "FAIL: perf_setup"; FAIL=1; fi
+rm -f "${PS_T}/sudo" "${PS_T}/log" && rmdir "${PS_T}"
 # S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
 cat >"${T}/sp ace/spike" <<'SPIKE'
 #!/bin/sh

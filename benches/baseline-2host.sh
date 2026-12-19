@@ -22,6 +22,8 @@ die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 # shellcheck disable=SC1091
 load_cargo_env() { [ ! -r "${HOME}/.cargo/env" ] || . "${HOME}/.cargo/env"; }
+# shellcheck source=lib/perf-setup.sh
+source "${BENCH_DIR}/lib/perf-setup.sh"
 
 cmd_build() {
     load_cargo_env
@@ -29,8 +31,7 @@ cmd_build() {
     mkdir -p "${BUILD_DIR}"
     export REPO_ROOT
     # perf（cpu-clock サンプリング用）。導入できなくても続行し、採取側が「perf なし」と記録する。
-    sudo apt-get install -y -qq "linux-tools-$(uname -r)" linux-tools-common >&2 || echo "警告: perf を導入できない" >&2
-    sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >&2 || echo "警告: perf 用の sysctl を設定できない" >&2
+    perf_setup
     cd "${REPO_ROOT}"
     local golden=pass
     cargo test --locked -p fandhe-backend-core --test limits_golden >&2 || golden=fail
@@ -83,8 +84,7 @@ cmd_build_s1() {
     [ "$(uname -s)" = Linux ] || die_usage "build-s1 は Linux のサーバ VM で実行する"
     local root="${HOME}/s1-build" w="${S1_WORKERS:-2}"
     [[ "${w}" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "S1_WORKERS は正の整数（1〜9999）: ${w}"
-    sudo apt-get install -y -qq "linux-tools-$(uname -r)" linux-tools-common >&2 || echo "警告: perf を導入できない" >&2
-    sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >&2 || echo "警告: perf 用の sysctl を設定できない" >&2
+    perf_setup
     cd "${REPO_ROOT}"
     local golden=pass
     cargo test --locked -p fandhe-backend-core --test limits_golden >&2 || golden=fail
