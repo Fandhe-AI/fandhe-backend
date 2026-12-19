@@ -130,6 +130,7 @@ async fn only_strict_preflights_are_exempted() {
         ("OPTIONS /todos", &[APP, PUT, "Upgrade: websocket"]),
         ("OPTIONS /todos", &[APP, PUT, "Authorization: Bearer bad"]),
         ("OPTIONS /todos", &[APP, PUT, "DPoP: bad"]),
+        ("OPTIONS /todos", &[APP, PUT, "Cookie: session=x"]),
         (
             "OPTIONS /todos",
             &[APP, PUT, "X-HTTP-Method-Override: PUT", "DPoP:"],

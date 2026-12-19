@@ -871,20 +871,21 @@ impl Router {
     /// assert!(text.contains("Allow: GET, POST\r\n"));
     /// ```
     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
-        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、利用者の通常の
-        // ハンドラへ渡さない。印は免除を有効にしたゲートだけが入れる。
-        if head.extensions().contains::<CorsPreflight>() {
-            return Box::pin(std::future::ready(self.exempt_preflight(head, body)));
-        }
+        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求か。真なら利用者コードは
+        // `options_fallback` だけを呼び、ルートのハンドラと `fallback` は呼ばない。`Allow` の集約は
+        // 通常の経路と共有する。`options_fallback` がなければ登録 method を明かさず 403。
+        let exempt = head.extensions().contains::<CorsPreflight>();
+        let ready = |response| -> HandlerFuture { Box::pin(std::future::ready(response)) };
 
         // 1. 静的ルート（完全一致）を最優先で照合する。
         //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
         //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
         //    （照合意味論は method + target の完全一致。モジュール doc「マッチング方針」節）。
-        if let Some(handler) = self
-            .routes
-            .get(head.path())
-            .and_then(|methods| methods.get(head.method()))
+        if !exempt
+            && let Some(handler) = self
+                .routes
+                .get(head.path())
+                .and_then(|methods| methods.get(head.method()))
         {
             return handler(head, body);
         }
@@ -904,7 +905,7 @@ impl Router {
                 else {
                     continue;
                 };
-                if param_route.method == head.method() {
+                if !exempt && param_route.method == head.method() {
                     return (param_route.handler)(head, &params, body);
                 }
                 param_methods.push(param_route.method.clone());
@@ -928,6 +929,7 @@ impl Router {
             // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
             // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
             return match &self.fallback {
+                _ if exempt => ready(Response::empty(404)),
                 Some((_, handler)) => handler(head, body),
                 None => Box::pin(std::future::ready(Response::empty(404))),
             };
@@ -941,6 +943,7 @@ impl Router {
             // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
             // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
             return match &self.fallback {
+                _ if exempt => ready(Response::empty(403)),
                 Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) => handler(head, body),
                 _ => Box::pin(std::future::ready(Response::empty(405))),
             };
@@ -961,6 +964,10 @@ impl Router {
             return Box::pin(std::future::ready(fallback(head, &allow, body)));
         }
 
+        if exempt {
+            return ready(Response::empty(403));
+        }
+
         // メソッド不一致（従来 405）を未マッチ共通フォールバックへ流すかは
         // `FallbackPolicy` の明示選択に従う。既定（`NotFoundOnly`）では従来どおり
         // `405 + Allow` を維持する（安全側、`FallbackPolicy` doc comment 参照）。
@@ -969,37 +976,6 @@ impl Router {
         }
 
         Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
-    }
-
-    /// 認証を免除されたプリフライト（[`CorsPreflight`] 付き）の応答を決める。
-    ///
-    /// 呼ぶ利用者コードは `options_fallback` だけで、明示登録の `OPTIONS` ルートと `fallback` は
-    /// 呼ばない。`Allow` へ渡す method の集合は通常の経路と同じ。`options_fallback` がなければ
-    /// 登録 method を明かさず 403、未登録のパスは 404（フェイルクローズ）。
-    fn exempt_preflight(&self, head: &RequestHead, body: &[u8]) -> Response {
-        let mut methods: Vec<String> = self
-            .routes
-            .get(head.path())
-            .into_iter()
-            .flat_map(|methods| methods.keys().map(|m| m.to_string()))
-            .collect();
-        if let Some(segments) = pattern::request_target_segments(head.path()) {
-            methods.extend(
-                self.param_routes
-                    .iter()
-                    .filter(|r| {
-                        pattern::match_segments(&r.segments, &segments, head.path()).is_some()
-                    })
-                    .map(|r| r.method.clone()),
-            );
-        }
-        if methods.is_empty() {
-            return Response::empty(404);
-        }
-        match (&self.options_fallback, Self::build_allow(methods)) {
-            (Some(fallback), Some(allow)) => fallback(head, &allow, body),
-            _ => Response::empty(403),
-        }
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック

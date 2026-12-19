@@ -67,7 +67,7 @@ impl CorsPreflight {
     /// - 対象が `/` で始まる（`OPTIONS *` などを除く）
     /// - `Origin` がちょうど 1 つで、空でなく、空白と `,` を含まない（`null` は可）
     /// - `Access-Control-Request-Method` がちょうど 1 つで、RFC 9110 の token
-    /// - `Upgrade`・`Authorization`・`DPoP`・`Transfer-Encoding` がなく、`Content-Length` は
+    /// - `Upgrade`・`Authorization`・`DPoP`・`Cookie`・`Transfer-Encoding` がなく、`Content-Length` は
     ///   ないか `0`（ブラウザのプリフライトは資格情報も本文も持たない）
     #[must_use]
     pub fn detect(head: &RequestHead) -> Option<Self> {
@@ -83,9 +83,15 @@ impl CorsPreflight {
             return None;
         }
         let carries_more = head.headers().any(|(name, value)| {
-            ["upgrade", "authorization", "dpop", "transfer-encoding"]
-                .iter()
-                .any(|n| name.eq_ignore_ascii_case(n))
+            [
+                "upgrade",
+                "authorization",
+                "dpop",
+                "cookie",
+                "transfer-encoding",
+            ]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
                 || (name.eq_ignore_ascii_case("content-length") && value != "0")
         });
         (!carries_more).then_some(Self(()))
@@ -163,6 +169,7 @@ mod tests {
             ("OPTIONS /a", &[O, M, "Authorization: Bearer x"]),
             ("OPTIONS /a", &[O, M, "Authorization:"]),
             ("OPTIONS /a", &[O, M, "DPoP: x"]),
+            ("OPTIONS /a", &[O, M, "Cookie: session=x"]),
             ("OPTIONS /a", &[O, M, "Content-Length: 1"]),
             ("OPTIONS /a", &[O, M, "Transfer-Encoding: chunked"]),
         ];

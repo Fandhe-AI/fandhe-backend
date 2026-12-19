@@ -104,7 +104,7 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtGate<E> {
     /// ブラウザはプリフライトに `Authorization` を付けないため、このゲートと CORS を併用するときに
     /// 有効にする。対象は [`CorsPreflight::detect`] が認める厳密なプリフライトだけで、通常の
     /// `OPTIONS`、`Origin` / `Access-Control-Request-Method` の重複や空、他のメソッド、
-    /// `Upgrade`・`Authorization`・`DPoP` を伴う要求は、これまでどおり検証する。
+    /// `Upgrade`・`Authorization`・`DPoP`・`Cookie` を伴う要求は、これまでどおり検証する。
     ///
     /// # 免除された要求が届く先
     ///
