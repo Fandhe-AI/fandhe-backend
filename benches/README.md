@@ -365,8 +365,8 @@ BIN_A=target/release/examples/core-bench BIN_B=target/release/examples/core-benc
 （`BIN_A`/`BIN_B` 未整備等の決定論的失敗）、`3`=**INCONCLUSIVE**（1 エンドポイント
 以上で採用ペア数が `PAIR_MIN_PAIRS` 未満。`bench-accept.sh` の既存 0/1/2 契約とは
 独立した本スクリプト新設の区分。`nfr6_run_with_majority` の多数決ラッパーは
-`bench-pair.sh` を対象にしない。`bench-schedule.yml`・退行帰属フローへの接続は
-既存イシュー #614 のスコープ）。
+`bench-pair.sh` を対象にしない。`bench-schedule.yml` からの呼び出しは
+「退行帰属のための二次判定」節を参照）。
 
 ### セルフテスト
 
