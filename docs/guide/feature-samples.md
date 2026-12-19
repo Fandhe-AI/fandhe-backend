@@ -60,6 +60,52 @@ feature 有効でもフォールスルーします（`crates/plugin-graphql` の
 `fandhe_backend_core::plugin_graphql::GraphQlConfig` として同じ型を
 参照できます。
 
+### 認証ゲートの結果を resolver で読む
+
+`GraphQlConfig::with_request_data` で、ゲートが検証した結果を resolver へ渡せます
+（公開版 0.6.1 には含まれません）。
+
+```bash
+cargo run --example graphql_auth -p fandhe-backend-core --features graphql
+curl -s localhost:3006/graphql -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
+curl -si localhost:3006/graphql -d '{"query":"{ me }"}'   # 401
+```
+
+この example は固定のデモ用トークンを使います。`JwtGate` と組み合わせるときは、渡す型を
+`GateVerified`（`TenantGate` なら `TenantVerified`）に置き換えます。
+
+```rust,ignore
+use fandhe_backend_core::plugin_graphql::GraphQlConfig;
+use fandhe_backend_plugin_jwt::{GateVerified, NoExtraClaims};
+
+type Verified = GateVerified<NoExtraClaims>;
+
+let graphql = GraphQlConfig::with_request_data(schema, |extensions, request| {
+    match extensions.get_shared::<Verified>() {
+        Some(verified) => request.data(verified),
+        None => request,
+    }
+});
+
+// resolver の中。共有された値なので Arc で読む
+let verified = ctx.data_opt::<Arc<Verified>>().ok_or("unauthenticated")?;
+let sub = verified.claims().sub().ok_or("unauthenticated")?;
+```
+
+値がないときは固定の文言でエラーにしてください。`ctx.data` のエラーは Rust の型名を応答に出します。
+フックに渡るのはゲートが入れた値だけで、`Authorization` などのヘッダは渡りません。
+
+### 別オリジンのブラウザから呼ぶ
+
+`POST /graphql` は `Router` の外で処理されますが、プリフライトの `OPTIONS /graphql` は `Router` に
+届きます。`Router` に同じパスのルートがないと `404` になるので、「cors」の節の配線に
+加えて `POST /graphql` を登録してください。
+
+```rust,ignore
+// プリフライトに応答するための登録。POST は先に GraphQL プラグインが処理する
+let router = router.route("POST", "/graphql", |_head, _body| Response::empty(404));
+```
+
 ## webrtc-proxy（`fandhe-backend-plugin-webrtc-proxy`、MVP 推奨）
 
 WebRTC シグナリングを別プロセスに切り出すプロキシ型プラグインです。単体で完結する
@@ -195,50 +241,31 @@ curl -si localhost:3004/todos -H 'Origin: https://evil.example'
 `Authorization` を持たないプリフライト（`OPTIONS`）も `401` になり、`options_fallback` に
 届きません。ブラウザは本体のリクエストを送らなくなります。
 
-プリフライトだけを通すゲートで認証ゲートを包むと回避できます。
+`exempt_cors_preflight()` を呼ぶと、プリフライトだけを認証の対象外にできます（既定は無効。
+公開版 0.6.1 には含まれません）。`TenantGate` にも同じメソッドがあります。
 
 ```rust,ignore
-use fandhe_backend_core::plugin_cors::is_preflight;
-use fandhe_backend_core::{GateContext, GateOutcome, RequestExtensions, RequestGate};
-use fandhe_backend_http::request::RequestHead;
+use fandhe_backend_core::Server;
+use fandhe_backend_core::plugin_cors::preflight_response;
 
-/// CORS プリフライトだけを通し、それ以外は内側のゲートに判定させる。
-struct AllowPreflight<G>(G);
-
-impl<G: RequestGate> RequestGate for AllowPreflight<G> {
-    fn name(&self) -> &'static str {
-        self.0.name()
-    }
-
-    fn check(
-        &self,
-        head: &RequestHead,
-        ctx: &GateContext,
-        extensions: &mut RequestExtensions,
-    ) -> GateOutcome {
-        // is_preflight は大文字小文字を区別しないため、Router と同じ完全一致も求める
-        if head.method() == "OPTIONS" && is_preflight(head) {
-            return GateOutcome::Allow;
-        }
-        self.0.check(head, ctx, extensions)
-    }
-}
-
-// router は options_fallback を配線済み、jwt_gate は「jwt」の節を参照
+// router はルートを登録済み、cors は CorsConfig、jwt_gate は「jwt」の節を参照
+let preflight_cors = cors.clone();
+let router = router
+    .options_fallback(move |head, allow, _body| preflight_response(head, allow, &preflight_cors));
 let server = Server::new()
     .handler(router)
-    .cors(config)
-    .gate(AllowPreflight(jwt_gate));
+    .cors(cors)
+    .gate(jwt_gate.exempt_cors_preflight());
 ```
 
-- `is_preflight` は `OPTIONS`・`Origin`・`Access-Control-Request-Method` の 3 つが揃うときだけ
-  `true` です。`OPTIONS` をすべて通す条件にしないでください。上の形なら、ヘッダの足りない
-  `OPTIONS` は `401` のままです
-- 2 つのヘッダはクライアントが自由に付けられます。通した要求は認証なしで `Interceptor`・`Router`・
-  独自の `Handler` まで届き、`Router` に明示登録した `OPTIONS` のルートは `options_fallback` より
-  優先されます。認証の要る処理を `OPTIONS` に置かないでください
-- 通したプリフライトは検証していないので、`JwtGate::verified`・`TenantGate::verified` は
-  `NotAdmitted` を返します
+- 対象は厳密なプリフライトだけです。`Origin` か `Access-Control-Request-Method` が欠けた・重複した
+  `OPTIONS` や、`Authorization`・`DPoP`・`Cookie`・`Upgrade` を伴う要求は `401` のままです
+- 免除した要求は認証済みではなく、`JwtGate::verified`・`TenantGate::verified` は `NotAdmitted` を返します。
+  `Router` の中では `options_fallback` だけに届き、明示登録した `OPTIONS` のルートには届きません。
+  `options_fallback` が未配線なら `403`、未登録のパスは `404` です
+- `Router` を包む独自の `Handler` は、`handle_exempt_preflight` を内側の `Router` へ委譲してください。
+  実装しないと `403` です（`handle` には届きません）
+- 有効にすると、認証していない相手もパスの有無と登録メソッドを知りえます。許せない構成では使わないでください
 
 ゲートの拒否応答（`401`・`403` など）には CORS ヘッダが付きません。拒否応答を最小情報に保つための
 設計です（[`plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md)
@@ -336,6 +363,12 @@ curl -si --path-as-is localhost:3005/static/../Cargo.toml
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_static::StaticFilesConfig` として同じ型を
 参照できます。
+
+### HEAD への応答
+
+`HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（公開版 0.6.1 には含まれません）。
+`mount` 配下の `HEAD` は静的層が先に応答するため、同じパスにファイルがあると自作の `HEAD` ルートには
+届きません。ファイルのないパスは、`GET` と同じく `fallthrough_on_miss(true)` のときだけ届きます。
 
 ### Content-Type の推定とカスタムマッピング
 

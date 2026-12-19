@@ -17,6 +17,7 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | `AuditSink` | 越境アクセス監査ログの出力先 trait（`MemoryAuditSink` 同梱）。外部応答は正当な 404 と越境 404 で完全同一のまま、監査ログのみで区別する |
 
 - 注意: 検証**失敗**はキャッシュしない（キャッシュ汚染防止）。各型の詳細契約は rustdoc（`crates/plugin-hub-wiring/src/{gate,auth,consent,outbox,audit}.rs`・`crates/plugin-jwt/src/`）を参照
+- `TenantGate::exempt_cors_preflight()`（未公開。0.6.1 には含まれない）は 2.11 節の `JwtGate` の同名メソッドと同じ
 
 ## 2.11 plugin-jwt（core の feature なし・依存逆転型）
 
@@ -34,6 +35,7 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 未公開の設定（公開版 0.6.1 には含まれない。`CHANGELOG.md` の Unreleased）:
 
 - `JwtPolicy::with_max_lifetime(Duration)`: 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない
+- `JwtGate::exempt_cors_preflight()`: CORS プリフライトだけを認証の対象外にする。既定は無効。[使い方と注意](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
 
 ## 2.12 plugin-csrf（core の feature なし・依存逆転型）
 

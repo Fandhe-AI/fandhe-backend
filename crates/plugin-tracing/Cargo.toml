@@ -24,7 +24,7 @@ workspace = true
 # 置き、本クレートは純粋なサンプリング判定・記録関数 + 設定型 + 初期化ヘルパー
 # のみを公開する。
 #
-# 依存は次の 3 つに限定する:
+# 依存は次の 4 つに限定する:
 # - `fandhe-backend-http`: `RequestHead` の参照のみ（記録フィールド method・path の取得元）
 # - `tracing`: span/event マクロによる構造化記録の実体
 # - `tracing-subscriber`: `fmt` レイヤ（既定の記録先。`registry` feature で他レイヤと

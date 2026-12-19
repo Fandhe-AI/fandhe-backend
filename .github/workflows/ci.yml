@@ -1326,7 +1326,7 @@ jobs:
 
       # コーパスの縮小禁止と必須の種の存在（イシュー #1124）。軽いため changed-paths では省かない。
       # PR は base.sha、push は直前の head（event.before）と比べる。取れないとき（新規ブランチ等）は HEAD^1。
-      - name: fuzz-corpus-guard.sh（コーパスは追加のみ）
+      - name: fuzz-corpus-guard.sh（コーパスは追加と target の移行のみ）
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
