@@ -79,7 +79,7 @@ use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
 use crate::interceptor::Interceptor;
-use crate::send_buffer::SendBuffer;
+use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
 use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 
@@ -236,6 +236,8 @@ pub trait Handler: Send + Sync {
     /// `Some(streaming)` を返すと、コアは [`crate::streaming::StreamingResponse`] を chunked framing で
     /// 逐次送信する。典型的には [`crate::streaming::BodyWriter`] を `tokio::spawn` した producer タスクへ
     /// move し、`send` / `finish` を呼ぶ。
+    ///
+    /// `HEAD` への応答はヘッダだけを送って完了とし、以後の `send` / `finish` は `StreamClosed` を返す。
     ///
     /// # チャンク間隔の制約（30 秒以内）
     ///
@@ -2410,6 +2412,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // （接続単位再利用、イシュー #584）の再利用対象。
             if stream
                 .write_all(send_buf.serialize_response(
+                    &request.head,
                     &response,
                     keep_alive,
                     crate::date::for_status(response.status).as_ref(),
@@ -2532,20 +2535,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // （モジュール冒頭の処理フロー doc・`crate::plugin::try_intercept` の
         // doc を参照）。ユーザー `Interceptor::intercept` が既に確定させた
         // 場合はここをスキップする。
-        //
-        // `HEAD` に応答するプラグイン（静的ファイル配信）は `GET` と同じ本文を付けて返す。
-        // 圧縮などの後処理で `GET` と同じヘッダを確定させてから、送信時に本文だけを落とす
-        // （RFC 9110 9.3.2）。`Handler` / `Interceptor` の応答は対象にしない。
-        let mut omit_body = false;
         let intercepted = match intercepted {
             Some(response) => Some(response),
             None if preflight_exempt => None,
-            None => {
-                let response =
-                    crate::plugin::try_intercept(server, &request.head, &request.body).await;
-                omit_body = response.is_some() && request.head.method() == "HEAD";
-                response
-            }
+            None => crate::plugin::try_intercept(server, &request.head, &request.body).await,
         };
 
         // レスポンス側 chunked ストリーミング送信（イシュー #319）: `try_intercept` が
@@ -2659,13 +2652,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 通常応答経路（イシュー #584）: 接続単位で保持する `send_buf` を
         // 再利用し、keep-alive 応答ごとの `Vec` 新規確保・`to_string()`
         // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
-        // なくす。
+        // なくす。`HEAD` の本文は、圧縮などで `GET` と同じヘッダを確定させた後の
+        // ここで初めて落とす（`crate::send_buffer::omits_body`）。
         let date = crate::date::for_status(response.status);
-        let wire = if omit_body {
-            send_buf.serialize_response_head(&response, keep_alive, date.as_ref())
-        } else {
-            send_buf.serialize_response(&response, keep_alive, date.as_ref())
-        };
+        let wire = send_buf.serialize_response(&request.head, &response, keep_alive, date.as_ref());
         if stream.write_all(wire).await.is_err() {
             return;
         }
@@ -2702,6 +2692,8 @@ struct StreamingCompletion {
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
 ///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
+/// - 本文を送らない応答（`HEAD`・1xx・204・304。[`omits_body`]）: ヘッドだけで完了とする。チャンクは待たず、
+///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: チャンク待ち（[`StreamingResponse::recv`]）・`write_all` とも
 ///   [`DEFAULT_WRITE_TIMEOUT`] と残り生存期間の短い方を適用し、超過・書き込みエラーは即クローズする
@@ -2793,10 +2785,9 @@ where
             return None;
         }
 
-        // RFC 9112 §6.3: 1xx・204・304 は body を持ち得ないため、ハンドラが
-        // これらのステータスを `handle_streaming` から返しても body 送出
+        // `HEAD` と 1xx・204・304 は本文を送らないため、body 送出
         // ループへ入らずヘッド送出のみで応答を完了させる
-        // （`Response::is_bodyless_status` の doc を参照）。
+        // （`omits_body` の doc を参照）。
         // HTTP/1.0 は本来 body を EOF 終端するため、ここで body を送出
         // しないことがそのまま「応答完了」を意味する（追加のフレーミング
         // ヘッダを持たないため誤終端の余地がない）。keep-alive は HTTP/1.0
@@ -2807,7 +2798,7 @@ where
         // 例えば 200 → 204 へ書き換えた場合、ここでボディ送出をスキップする
         // ことと「ヘッダ側で Transfer-Encoding を出力しない」ことが対で成立し、
         // ヘッダとボディ有無の不整合によるレスポンス分割類の脅威を防ぐ。
-        if Response::is_bodyless_status(head_response.status) {
+        if omits_body(head, final_status) {
             return Some(StreamingCompletion {
                 keep_alive: false,
                 status: final_status,
@@ -2887,16 +2878,15 @@ where
         return None;
     }
 
-    // RFC 9112 §6.3: 1xx・204・304 は body を持ち得ないため
-    // `Transfer-Encoding: chunked` を出力しない（`serialize_chunked_head`
-    // 側の抑制）のと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
+    // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、1xx・204・304 は
+    // `serialize_chunked_head` が出さないのと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
     // 送出自体もスキップする。ヘッダのみ
     // 抑制して終端チャンクを送ると、strict なクライアントは空行直後で
     // 応答終了と解釈するため、続けて書いた終端チャンクのバイト列が次の
     // 応答の先頭と誤読されるレスポンス分割（キープアライブ接続上の
     // スマグリング）を招く。応答自体は完走しているため、通常の `End` と
     // 同じく `on_response` を発火させる `Some` を返す。
-    if Response::is_bodyless_status(head_response.status) {
+    if omits_body(head, final_status) {
         return Some(StreamingCompletion {
             keep_alive: keep_alive
                 && connection_started_at.elapsed() < server.max_connection_lifetime
@@ -3011,6 +3001,9 @@ fn first_rejection(
 ///
 /// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
 /// `for_status` が `None` を返す場合は付けない。
+///
+/// 要求を読み切れず応答する場合（400・413 等）はメソッドが分からないことがあるため、`HEAD` を判定しない。
+/// 渡す応答はすべて本文が空で、`HEAD` でも送るバイト列は変わらない（[`omits_body`] の対象外でよい根拠）。
 fn serialize_close_with_date(response: &Response) -> Vec<u8> {
     let mut out = Vec::new();
     response.serialize_into_with_date(

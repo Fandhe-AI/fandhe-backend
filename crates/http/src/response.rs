@@ -187,7 +187,7 @@ impl std::error::Error for RedirectError {
 pub struct Response {
     /// HTTP ステータスコード。
     pub status: u16,
-    /// レスポンスボディの生バイト列。1xx・204 では設定しても送らない（[`Response::serialize`] を参照）。
+    /// レスポンスボディの生バイト列。1xx・204・304 では設定しても送らない（[`Response::serialize`] を参照）。
     pub body: Vec<u8>,
     /// `Content-Type` ヘッダ値。`None` の場合はヘッダ自体を出力しない
     /// （TASK-1.4-2 / #70 時点の既定挙動を保つ）。[`Response::with_content_type`]
@@ -632,11 +632,12 @@ impl Response {
     /// `keep_alive` が `false` のときだけ `Connection: close` を付与する（HTTP/1.1 は keep-alive
     /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
-    /// `Content-Length` と body を出力する。ただし 1xx・204 では `Content-Length` が禁止されて
-    /// いるため（RFC 9110 8.6）、`body` が空でなくてもどちらも書かない。`HEAD` 応答
-    /// （body 省略・`Content-Length` は `GET` 相当を保つ）は未対応で、扱うには、メソッド情報を
-    /// 渡すか呼び出し元で body 省略を制御する拡張が必要になる（`crates/routes` の `HEAD`
-    /// 対応、TASK-1.5 以降）。
+    /// `Content-Length` と body を出力する。[`Response::is_bodyless_status`] が真なら body を書かず、
+    /// 1xx・204 では `Content-Length` も書かない（RFC 9110 8.6）。304 の `Content-Length` は
+    /// `body` の長さのまま残す（15.4.5）。
+    ///
+    /// 要求のメソッドは受け取らないため、`HEAD` への応答でも body を書く。`crates/core` の接続ループは
+    /// 送信時に body を落とす。直接使う場合は、呼び出し元がヘッダ部だけを送ること。
     ///
     /// # ヘッダ出力順
     ///
@@ -747,9 +748,13 @@ impl Response {
         out.clear();
         // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
         let date_len = if date.is_some() { 37 } else { 0 };
-        // Content-Length を書けない応答に body を残すと、次の応答の先頭と誤読される（レスポンス分割）。
-        let body = (!forbids_content_length(self.status)).then_some(self.body.as_slice());
-        out.reserve(64 + date_len + body.map_or(0, <[u8]>::len));
+        // body を持てない応答に body を書くと、次の応答の先頭と誤読される（レスポンス分割）。
+        let body: &[u8] = if Self::is_bodyless_status(self.status) {
+            &[]
+        } else {
+            &self.body
+        };
+        out.reserve(64 + date_len + body.len());
         let reason = reason_phrase(self.status);
         out.extend_from_slice(b"HTTP/1.1 ");
         write_decimal(out, usize::from(self.status));
@@ -757,18 +762,16 @@ impl Response {
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
         self.write_common_headers(out, date);
-        if let Some(body) = body {
+        if !forbids_content_length(self.status) {
             out.extend_from_slice(b"Content-Length: ");
-            write_decimal(out, body.len());
+            write_decimal(out, self.body.len());
             out.extend_from_slice(b"\r\n");
         }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
         }
         out.extend_from_slice(b"\r\n");
-        if let Some(body) = body {
-            out.extend_from_slice(body);
-        }
+        out.extend_from_slice(body);
     }
 
     /// `Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く（3 直列化経路で共有）。
@@ -1342,6 +1345,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 304 はボディを書かず、Content-Length にはその長さを残す（RFC 9110 15.4.5）。
+    #[test]
+    fn serialize_omits_body_but_keeps_content_length_for_304() {
+        let res = Response::new(304, b"must not be sent".to_vec());
+        assert_eq!(
+            res.serialize(true),
+            b"HTTP/1.1 304 Not Modified\r\nContent-Length: 16\r\n\r\n"
+        );
     }
 
     /// Content-Length を省くのは 1xx・204 だけで、205・304 は省かない。

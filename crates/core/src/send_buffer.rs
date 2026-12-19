@@ -17,6 +17,7 @@
 //! crate 内でのみ使う。
 
 use fandhe_backend_http::date::HttpDate;
+use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 
 /// keep-alive 接続でレスポンス送信完了後に保持し続ける容量の上限。
@@ -27,6 +28,16 @@ use fandhe_backend_http::response::Response;
 /// 多数接続時のメモリ滞留要因になるのを防ぐ、`.claude/rules/security.md`
 /// リソース枯渇対策）。
 const MAX_RETAINED_CAPACITY: usize = 64 * 1024;
+
+/// `request` への `status` の応答で、本文を送ってはならないかを返す（一括・ストリーミング共通の判定）。
+///
+/// - `HEAD`: ヘッダは `GET` と同じにして本文だけ送らない（RFC 9110 9.3.2）
+/// - 1xx・204・304: 本文を持てない（RFC 9112 6.3）
+///
+/// 送ると、次の応答の先頭と誤読される（レスポンス分割）。
+pub(crate) fn omits_body(request: &RequestHead, status: u16) -> bool {
+    request.method() == "HEAD" || Response::is_bodyless_status(status)
+}
 
 /// 接続単位で再利用するレスポンス送信バッファ。
 #[derive(Debug, Default)]
@@ -48,29 +59,22 @@ impl SendBuffer {
     /// `clear` されるため、前応答の残留バイトが混入することはない
     /// （レスポンス分割対策、`.claude/rules/security.md`）。
     ///
+    /// `request` は応答先の要求。[`omits_body`] が真ならヘッダ部だけを返す。`Content-Length` は落とした
+    /// 本文の長さのまま残る。ヘッダ値は CR・LF を含められないため、最初の空行が必ずヘッダ部の終端になる。
+    ///
     /// `date` は `Date` ヘッダ値（`None` なら付けない）。呼び出し元は
     /// [`crate::date::for_status`] で応答ステータスに応じた値を渡す。
     pub(crate) fn serialize_response(
         &mut self,
+        request: &RequestHead,
         response: &Response,
         keep_alive: bool,
         date: Option<&HttpDate>,
     ) -> &[u8] {
         response.serialize_into_with_date(keep_alive, date, &mut self.buf);
-        &self.buf
-    }
-
-    /// [`Self::serialize_response`] と同じヘッダ部だけを返す（`HEAD` への応答、RFC 9110 9.3.2）。
-    ///
-    /// `Content-Length` は落とした本文の長さのまま残る。ヘッダ値は CR・LF を含められないため、
-    /// 最初の空行が必ずヘッダ部の終端になる。
-    pub(crate) fn serialize_response_head(
-        &mut self,
-        response: &Response,
-        keep_alive: bool,
-        date: Option<&HttpDate>,
-    ) -> &[u8] {
-        response.serialize_into_with_date(keep_alive, date, &mut self.buf);
+        if !omits_body(request, response.status) {
+            return &self.buf;
+        }
         let end = self
             .buf
             .windows(4)
@@ -99,6 +103,29 @@ impl SendBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+
+    fn request(method: &str) -> RequestHead {
+        let raw = format!("{method} / HTTP/1.1\r\n\r\n");
+        match parse_request_head(raw.as_bytes()).expect("parse should succeed") {
+            ParseOutcome::Complete { head, .. } => head,
+            ParseOutcome::Incomplete => panic!("expected Complete"),
+        }
+    }
+
+    #[test]
+    fn omits_body_for_head_and_bodyless_statuses_only() {
+        for status in [100, 101, 199, 204, 304] {
+            assert!(omits_body(&request("GET"), status), "{status}");
+        }
+        for status in [200, 205, 404, 500] {
+            assert!(omits_body(&request("HEAD"), status), "{status}");
+            // メソッドは大文字小文字を区別する。
+            for method in ["GET", "POST", "OPTIONS", "head"] {
+                assert!(!omits_body(&request(method), status), "{method} {status}");
+            }
+        }
+    }
 
     #[test]
     fn send_buffer_new_has_zero_capacity() {
@@ -110,7 +137,9 @@ mod tests {
     fn send_buffer_serialize_response_matches_response_serialize() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"payload".to_vec());
-        let wire = send_buf.serialize_response(&res, true, None).to_vec();
+        let wire = send_buf
+            .serialize_response(&request("GET"), &res, true, None)
+            .to_vec();
         assert_eq!(wire, res.serialize(true));
     }
 
@@ -120,7 +149,7 @@ mod tests {
         let res = Response::new(200, b"payload".to_vec());
         let date = HttpDate::from_unix_secs(784_111_777);
         let wire = send_buf
-            .serialize_response(&res, true, Some(&date))
+            .serialize_response(&request("GET"), &res, true, Some(&date))
             .to_vec();
         assert_eq!(
             String::from_utf8(wire).unwrap(),
@@ -130,31 +159,31 @@ mod tests {
     }
 
     #[test]
-    fn serialize_response_head_for_204_has_no_content_length() {
+    fn serialize_response_to_head_for_204_has_no_content_length() {
         let mut send_buf = SendBuffer::new();
         for body in [&b""[..], b"leak\r\n\r\n"] {
             let res = Response::new(204, body.to_vec());
             assert_eq!(
-                send_buf.serialize_response_head(&res, true, None),
+                send_buf.serialize_response(&request("HEAD"), &res, true, None),
                 b"HTTP/1.1 204 No Content\r\n\r\n"
             );
             assert_eq!(
-                send_buf.serialize_response_head(&res, false, None),
+                send_buf.serialize_response(&request("HEAD"), &res, false, None),
                 b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
             );
         }
     }
 
     #[test]
-    fn serialize_response_head_keeps_headers_and_drops_body() {
+    fn serialize_response_to_head_keeps_headers_and_drops_body() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"a\r\n\r\nb".to_vec());
-        let wire = send_buf.serialize_response_head(&res, false, None);
+        let wire = send_buf.serialize_response(&request("HEAD"), &res, false, None);
         assert_eq!(
             wire,
             b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n"
         );
-        let wire = send_buf.serialize_response_head(&Response::empty(404), true, None);
+        let wire = send_buf.serialize_response(&request("HEAD"), &Response::empty(404), true, None);
         assert!(wire.ends_with(b"Content-Length: 0\r\n\r\n"));
     }
 
@@ -164,12 +193,16 @@ mod tests {
         let first = Response::new(200, b"first response".to_vec());
         let second = Response::empty(404);
 
-        let first_wire = send_buf.serialize_response(&first, true, None).to_vec();
+        let first_wire = send_buf
+            .serialize_response(&request("GET"), &first, true, None)
+            .to_vec();
         assert_eq!(first_wire, first.serialize(true));
         let cap_after_first = send_buf.capacity();
         assert!(cap_after_first > 0);
 
-        let second_wire = send_buf.serialize_response(&second, true, None).to_vec();
+        let second_wire = send_buf
+            .serialize_response(&request("GET"), &second, true, None)
+            .to_vec();
         // 2 回目の直列化が 1 回目のバイト列を混入させない（clear 契約が
         // SendBuffer 経由でも効いていることを end-to-end で確認）。
         assert_eq!(second_wire, second.serialize(true));
@@ -184,7 +217,7 @@ mod tests {
         let mut send_buf = SendBuffer::new();
         let big_body = vec![0xabu8; MAX_RETAINED_CAPACITY * 2];
         let res = Response::new(200, big_body);
-        send_buf.serialize_response(&res, true, None);
+        send_buf.serialize_response(&request("GET"), &res, true, None);
         assert!(send_buf.capacity() > MAX_RETAINED_CAPACITY);
 
         send_buf.shrink_if_oversized();
@@ -195,7 +228,7 @@ mod tests {
     fn send_buffer_shrink_if_oversized_keeps_capacity_at_or_below_threshold_untouched() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"small".to_vec());
-        send_buf.serialize_response(&res, true, None);
+        send_buf.serialize_response(&request("GET"), &res, true, None);
         let cap_before = send_buf.capacity();
         assert!(cap_before <= MAX_RETAINED_CAPACITY);
 

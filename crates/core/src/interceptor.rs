@@ -60,9 +60,8 @@
 //! 応答完全性契約〔`crate::streaming` モジュール doc「応答完全性」節〕と両立しない。
 //! `docs/design/interceptor-extension-point.md`）。
 //!
-//! `map_response` 適用後のステータスは以降の全判定（`Response::is_bodyless_status` による
-//! 1xx/204/304 の body 送出スキップ含む）に使う。200 → 204 等へ書き換えてもヘッダの framing 抑制と
-//! body スキップが対で成立し、レスポンス分割類の脅威を構造的に防ぐ。
+//! `map_response` 適用後のステータスは以降の全判定（1xx/204/304 の body 送出スキップ含む）に使う。
+//! 200 → 204 等へ書き換えてもヘッダの framing 抑制と body スキップが対で成立し、レスポンス分割類の脅威を構造的に防ぐ。
 //!
 //! `plugin::finalize_response` はストリーミング応答に適用しない。代わりに
 //! `plugin::finalize_streaming_head` が `map_response` の直後に CORS ヘッダ付与のみを行う。

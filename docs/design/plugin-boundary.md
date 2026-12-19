@@ -1091,11 +1091,12 @@ WebRTC 中継）が非同期の上流通信を要するのに対し、本プラ�
 
 `HEAD` は `try_handle_static_head` が `GET` と同じ解決経路で処理し、`GET` と同じ本文付きの
 `Response` を返す。コアは `map_response`・CORS・圧縮を `GET` と同じ順で適用してヘッダを確定させ、
-送信時に本文だけを落とす（`SendBuffer::serialize_response_head`）。本文を先に消すと
+送信時に本文だけを落とす。本文を先に消すと
 `Content-Length` と圧縮の有無が `GET` と食い違うため。
 
-- 本文を落とすのは `try_intercept` が `HEAD` に応答したときだけ（現状は static のみ）。利用者の
-  `Handler`・`Interceptor`・`RequestGate` が返す `HEAD` 応答の扱いは変えない
+- 本文を送らない判定は `crates/core/src/send_buffer.rs` の `omits_body`（`HEAD`・1xx・204・304）に集め、
+  static・`Handler`（ストリーミングを含む）・`Interceptor`・`RequestGate` のどの応答にも同じに効かせる
+- 要求を読み切れずに返す 400・413 等と、アップグレード失敗の 501・503 は、本文が常に空なので判定しない
 - 入口を分けたのは、`HEAD` に本文を送らない処理を持たない旧版のコアと組み合わさっても、
   本文付きの `HEAD` 応答を送らせないため
 - ファイルは `HEAD` でも読む。`metadata` だけで済ませると、圧縮後の長さや読み込み失敗時の
