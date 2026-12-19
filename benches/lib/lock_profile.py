@@ -37,7 +37,7 @@ COLUMNS = ("source", "impl", "cell", "session", "conns", "profile_tag", "state",
 COLUMNS_1313 = ("impl", "session", "rps", "cpu_us_per_req", "pinned_cpu_us_per_req", "slow_0975", "lll_lock_wait_pct", "futex_pct",
                 "server_vol_ctxt_per_s", "server_nonvol_ctxt_per_s", "ctxt_per_s", "pinned_idle_cpu_s", "pinned_softirq_cpu_s")
 SUMMARY_COLUMNS = ("source", "impl", "cell", "sessions", "measured", "unavailable", "slow", "slow_signature", "slow_vol_ctxt", "signature",
-                   "slow_unavailable")
+                   "slow_unavailable", "ctxt_unavailable")
 
 
 class LockError(Exception):
@@ -225,13 +225,18 @@ def build_rows(prof, rps, cpu, ref_med, slow_factor, sig_lock, sig_ctxt, label, 
 
 
 def summarize(rows, sig_ctxt):
-    """系統・セルごとの数。slow_vol_ctxt は「遅い回かつ自発的 ctxt/s > sig_ctxt」（ロック待ちを使わない #1321 の「消えた」の数え方）。"""
+    """系統・セルごとの数。
+    - measured: シグネチャを決められた回（state=ok かつロック待ちと自発的 ctxt/s の両方がある）。unavailable はそれ以外の全回
+    - ctxt_unavailable: 自発的 ctxt/s が欠けた回（state=ok でも task_ctxt が読めない回を含む）
+    - slow_vol_ctxt: 遅い回かつ自発的 ctxt/s > sig_ctxt（ロック待ちを使わない #1321 の「消えた」の数え方）"""
     out = {}
     for r in rows:
         e = out.setdefault((r["source"], r["impl"], r["cell"]), dict.fromkeys(SUMMARY_COLUMNS[3:], 0))
         e["sessions"] += 1
-        e["measured"] += r["state"] == "ok"
-        e["unavailable"] += r["state"] != "ok"
+        ok = r["state"] == "ok" and r["signature"] is not None
+        e["measured"] += ok
+        e["unavailable"] += not ok
+        e["ctxt_unavailable"] += r["server_vol_ctxt_per_s"] is None
         e["slow"] += r["slow"] == 1
         e["slow_signature"] += r["slow"] == 1 and r["signature"] == 1
         vc = r["server_vol_ctxt_per_s"]

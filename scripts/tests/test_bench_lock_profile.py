@@ -139,8 +139,10 @@ class Definitions(Base):
         self.assertEqual((rows[5]["slow"], rows[5]["signature"], rows[6]["slow"]), ("1", "1", "1"))
         rc, out, _ = run_main(["--input", str(self.pack()), "--client-out", str(co), "--format", "summary", "--label", "b1"])
         (s,) = rows_of(out)
-        self.assertEqual({k: s[k] for k in ("source", "sessions", "measured", "unavailable", "slow", "slow_signature", "slow_unavailable")},
-                         {"source": "b1", "sessions": "7", "measured": "2", "unavailable": "5", "slow": "2", "slow_signature": "1", "slow_unavailable": "1"})
+        # state=ok でも task_ctxt が読めない回（4）は measured に入れず unavailable・ctxt_unavailable に数える
+        self.assertEqual({k: s[k] for k in ("source", "sessions", "measured", "unavailable", "slow", "slow_signature", "slow_unavailable", "ctxt_unavailable")},
+                         {"source": "b1", "sessions": "7", "measured": "1", "unavailable": "6", "slow": "2", "slow_signature": "1", "slow_unavailable": "1",
+                          "ctxt_unavailable": "2"})
 
 
 class AllocCompareArms(Base):
