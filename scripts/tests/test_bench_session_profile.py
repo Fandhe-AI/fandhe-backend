@@ -3,6 +3,7 @@ perf は PATH 上の偽スクリプトで代替し、/proc は一時ディレク
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -18,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benches" / "lib"))
 import baseline_2host as b  # noqa: E402
 import session_profile as sp  # noqa: E402
+
+# 背景実行（`&`）では SIGINT の無視が子へ引き継がれ、偽の perf の sh が trap を設定できない
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 FAKE = {
     "ok": 'for a; do [ "$p" = -o ] && OUT=$a; p=$a; done\ntrap \'echo data >"$OUT"; exit 0\' INT\n: >"$0.ready"\nwhile :; do sleep 0.05; done\n',
@@ -65,7 +69,7 @@ class Env:
             ready = Path(str(self.fake) + ".ready")
             ready.unlink(missing_ok=True)
             p = subprocess.Popen(["/bin/sh", str(self.fake)] + real, **kwargs)
-            # 負荷の高い検査機でも結果が変わらないよう、trap の設定（die は終了）まで待つ。先に SIGINT が届くとデータを書かずに終わる
+            # 起動が遅くても結果が変わらないよう、trap の設定（die は終了）まで待つ。先に SIGINT が届くとデータを書かずに終わる
             wait_until(lambda: p.poll() is not None if mode == "die" else ready.exists())
             return p
 
