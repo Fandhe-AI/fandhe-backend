@@ -2,21 +2,23 @@
 # scripts/accept/graphql-accept.sh の判定ロジックのオフライン・セルフテスト
 # （TASK-5.2 / #53）。
 #
-# `graphql-accept.sh` 本体は cargo tree・cargo test・oha 実行等の副作用を持つため
-# 直接 source せず、`evaluate_nfr6_ratio`（`scripts/accept/lib/nfr6-ratio.sh`、
-# `scripts/tests/run-webrtc-accept-tests.sh` が既にオフライン検証済みのためここでは
-# 重複させない）以外の graphql-accept.sh 固有ロジック（依存除外 grep パイプライン・
-# unsafe grep パイプライン）を、cargo・ネットワーク非依存の擬似データ・フィクスチャで
-# 回帰検証する（`scripts/tests/run-webrtc-accept-tests.sh` と同じ方針）。
+# - 判定関数（scripts/accept/lib/）は、本体が使うものをそのまま source して検証する
+# - 本体は source すると関数定義だけを読み込むので、cargo などを差し替えて check_* の配線も検証する
 #
-# 呼び出し元: 人間 / CI が `bash scripts/tests/run-graphql-accept-tests.sh` として
-# 直接実行する。
+# 呼び出し元: ci.yml の unsafe-triage ジョブ、または手元で
+# `bash scripts/tests/run-graphql-accept-tests.sh`。cargo・ネットワーク非依存（標準コマンドだけ）。
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 FIXTURES_DIR="${SCRIPT_DIR}/fixtures/graphql-accept"
+ACCEPT_SCRIPT="${SCRIPTS_DIR}/accept/graphql-accept.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+# shellcheck source=../accept/lib/plugin-accept-checks.sh
+source "${SCRIPTS_DIR}/accept/lib/plugin-accept-checks.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -40,13 +42,50 @@ assert_eq() {
     fi
 }
 
-echo "===== 基準A: 依存除外 grep パイプライン（graphql-accept.sh check_dep_exclusion と同一パターン） ====="
-# graphql-accept.sh check_dep_exclusion と同一の grep パイプライン
-# （async-graphql|fandhe-backend-plugin-graphql）を擬似 cargo tree 出力へ適用し、
-# 陽性/陰性対照の両方を検証する（`webrtc-accept.sh` の check_dep_exclusion の
-# webrtc grep と同種のロジック）。
+assert_contains() {
+    local desc="$1" needle="$2" haystack="$3"
+    if [[ "${haystack}" == *"${needle}"* ]]; then
+        pass "${desc}"
+    else
+        fail "${desc}（'${needle}' を含まない: ${haystack}）"
+    fi
+}
+
+# 本体を source し、cargo を差し替えて基準 A（check_dep_exclusion）の出力を得る。
+# 引数: $1 feature 無効時の cargo tree の出力、$2 その終了コード、$3 feature 有効時の出力
+run_body_dep_exclusion() {
+    (
+        # shellcheck source=../accept/graphql-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        cargo() {
+            case "$*" in
+            *"--features graphql"*) printf '%s\n' "${enabled_tree}" ;;
+            *)
+                printf '%s\n' "${disabled_tree}"
+                return "${disabled_status}"
+                ;;
+            esac
+        }
+        disabled_tree="$1" disabled_status="$2" enabled_tree="$3"
+        check_dep_exclusion
+    ) 2>&1
+}
+
+# 本体を source し、フィクスチャ（$1）を自コードに見立てて check_unsafe の出力を得る。
+run_body_unsafe() {
+    (
+        # shellcheck source=../accept/graphql-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        mkdir -p "${TMP}/$1/crates/plugin-graphql"
+        cp -R "${FIXTURES_DIR}/$1" "${TMP}/$1/crates/plugin-graphql/src"
+        cd "${TMP}/$1"
+        check_unsafe
+    ) 2>&1
+}
+
+echo "===== 基準A: 依存の件数（count_matching_lines・GRAPHQL_DEP_PATTERN） ====="
 count_graphql_deps() {
-    printf '%s\n' "$1" | grep -c -E 'async-graphql|fandhe-backend-plugin-graphql' || true
+    printf '%s\n' "$1" | count_matching_lines "${GRAPHQL_DEP_PATTERN}"
 }
 
 no_deps_tree="fandhe-backend-core v0.1.0
@@ -62,76 +101,54 @@ async-graphql-parser v7.2.1
 async-graphql-value v7.2.1"
 assert_eq "graphql 有効相当ツリーは 4 件（陽性対照）" "4" "$(count_graphql_deps "${with_deps_tree}")"
 
-echo "===== 基準A: cargo tree 失敗時のフェイルクローズ（webrtc-accept.sh と同一パターン） ====="
-# graphql-accept.sh check_dep_exclusion と同一の判定パターン（cargo tree の終了コードを
-# 明示確認し、失敗時は測定不能として FAIL を返す）を検証する。実 cargo は使わず、
-# 成功/失敗をシミュレートするダミー関数の出力をパイプラインへ渡す
-# （`scripts/tests/run-webrtc-accept-tests.sh` の evaluate_dep_exclusion と同型）。
-evaluate_dep_exclusion() {
-    # $1: cargo tree 相当の標準出力
-    # $2: cargo tree 相当の終了コード（0=成功、非 0=失敗）
-    local tree_output="$1" exit_code="$2" disabled_count
-    if [ "${exit_code}" -ne 0 ]; then
-        echo "FAIL"
-        return
-    fi
-    disabled_count="$(count_graphql_deps "${tree_output}")"
-    if [ "${disabled_count}" -eq 0 ]; then
-        echo "PASS"
-    else
-        echo "FAIL"
-    fi
+echo "===== 基準A: 依存除外の判定（evaluate_dep_exclusion と本体の check_dep_exclusion） ====="
+assert_eq "cargo tree の失敗は、0 件でも UNMEASURABLE" "UNMEASURABLE" "$(evaluate_dep_exclusion 101 0)"
+assert_eq "0 件は PASS" "PASS" "$(evaluate_dep_exclusion 0 0)"
+assert_eq "残留は FAIL" "FAIL" "$(evaluate_dep_exclusion 0 1)"
+assert_eq "件数が取れないときは FAIL" "FAIL" "$(evaluate_dep_exclusion 0 "")"
+assert_contains "本体: 依存 0 件は PASS" "[PASS] A:" "$(run_body_dep_exclusion "${no_deps_tree}" 0 "${with_deps_tree}")"
+assert_contains "本体: 依存残留は FAIL" "[FAIL] A:" "$(run_body_dep_exclusion "${with_deps_tree}" 0 "${with_deps_tree}")"
+assert_contains "本体: cargo tree の失敗（出力なし）は FAIL" "測定不能" "$(run_body_dep_exclusion "" 101 "${with_deps_tree}")"
+assert_contains "本体: 有効時の依存 0 件（配線切れ）は FAIL" "[FAIL] A補足:" "$(run_body_dep_exclusion "${no_deps_tree}" 0 "${no_deps_tree}")"
+
+echo "===== 基準A': unsafe の検出（find_unsafe_usages と本体の check_unsafe） ====="
+assert_eq "clean フィクスチャは unsafe 0 件" "" "$(find_unsafe_usages "${FIXTURES_DIR}/clean")"
+assert_eq "comment-only フィクスチャ（行コメントのみ）は誤検出なし" "" "$(find_unsafe_usages "${FIXTURES_DIR}/comment-only")"
+assert_contains "with-unsafe フィクスチャは unsafe を検出" "lib.rs:" "$(find_unsafe_usages "${FIXTURES_DIR}/with-unsafe")"
+assert_contains "本体: clean は PASS" "[PASS] A':" "$(run_body_unsafe clean)"
+assert_contains "本体: comment-only は PASS" "[PASS] A':" "$(run_body_unsafe comment-only)"
+assert_contains "本体: with-unsafe は FAIL" "[FAIL] A':" "$(run_body_unsafe with-unsafe)"
+
+echo "===== 基準B: live 疎通の応答判定（graphql_hello_response_ok と本体の check_min_connectivity） ====="
+# 本体を source し、cargo・curl を差し替えて live 疎通確認の出力を得る（$1 は /graphql の応答）。
+run_body_live() {
+    (
+        # shellcheck source=../accept/graphql-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        WORKSPACE_ROOT="${TMP}/live"
+        mkdir -p "${WORKSPACE_ROOT}/target/release/examples"
+        printf '#!/bin/sh\nexec sleep 30\n' >"${WORKSPACE_ROOT}/target/release/examples/graphql_nfr6"
+        chmod +x "${WORKSPACE_ROOT}/target/release/examples/graphql_nfr6"
+        cargo() { :; }
+        curl() {
+            case "$*" in
+            *"-X POST"*) printf '%s' "${stub_response}" ;;
+            *) printf '200' ;;
+            esac
+        }
+        stub_response="$1"
+        check_min_connectivity
+    ) 2>&1
 }
-
-assert_eq "cargo tree 失敗時（stdout 空・非 0 終了）は FAIL" "FAIL" "$(evaluate_dep_exclusion "" 1)"
-assert_eq "cargo tree 成功・graphql 依存 0 件は PASS" "PASS" "$(evaluate_dep_exclusion "${no_deps_tree}" 0)"
-assert_eq "cargo tree 成功・graphql 依存残留は FAIL" "FAIL" "$(evaluate_dep_exclusion "${with_deps_tree}" 0)"
-
-echo "===== 基準A': unsafe grep ロジック（webrtc-accept.sh check_unsafe と同一パターン） ====="
-# graphql-accept.sh の check_unsafe と同一の grep パイプラインをフィクスチャへ適用し、
-# SAFETY コメント誤検出・複数行検出のリグレッションを防ぐ
-# （`scripts/tests/run-webrtc-accept-tests.sh` の同名テストと同型。フィクスチャは
-# plugin-graphql 向けに本テスト専用ディレクトリを持つ）。
-check_unsafe_fixture() {
-    local dir="$1"
-    grep -rn --include='*.rs' -E '\bunsafe\b' "${dir}" | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true
+check_response() {
+    local desc="$1" expected="$2" response="$3" actual=FAIL
+    if graphql_hello_response_ok "${response}"; then actual=PASS; fi
+    assert_eq "${desc}" "${expected}" "${actual}"
+    assert_contains "本体: ${desc}" "[${expected}] B補足: graphql_nfr6 live" "$(run_body_live "${response}")"
 }
-
-clean_hits="$(check_unsafe_fixture "${FIXTURES_DIR}/clean")"
-if [ -z "${clean_hits}" ]; then
-    pass "clean フィクスチャは unsafe 0 件と判定"
-else
-    fail "clean フィクスチャで誤検出: ${clean_hits}"
-fi
-
-unsafe_hits="$(check_unsafe_fixture "${FIXTURES_DIR}/with-unsafe")"
-if [ -n "${unsafe_hits}" ]; then
-    pass "with-unsafe フィクスチャは unsafe 検出あり"
-else
-    fail "with-unsafe フィクスチャで見逃し（unsafe 使用を検知できず）"
-fi
-
-comment_only_hits="$(check_unsafe_fixture "${FIXTURES_DIR}/comment-only")"
-if [ -z "${comment_only_hits}" ]; then
-    pass "comment-only フィクスチャ（// SAFETY コメントのみ）は誤検出なし"
-else
-    fail "comment-only フィクスチャで誤検出（コメント中の unsafe 字句を実コードと誤認）: ${comment_only_hits}"
-fi
-
-echo "===== 基準B: live 疎通確認の応答判定ロジック（graphql-accept.sh check_min_connectivity と同一パターン） ====="
-# curl 応答文字列に対する grep 判定（"hello":"world" の有無）が期待どおり動くことを
-# 実 HTTP 通信なしで検証する。
-assert_response_ok() {
-    local response="$1"
-    if echo "${response}" | grep -q '"hello":"world"'; then
-        echo "PASS"
-    else
-        echo "FAIL"
-    fi
-}
-assert_eq "data.hello == world を含む応答は PASS" "PASS" "$(assert_response_ok '{"data":{"hello":"world"}}')"
-assert_eq "errors のみの応答（実行失敗相当）は FAIL" "FAIL" "$(assert_response_ok '{"errors":[{"message":"boom"}]}')"
-assert_eq "空応答（サーバ無応答相当）は FAIL" "FAIL" "$(assert_response_ok '')"
+check_response "data.hello == world を含む応答は PASS" PASS '{"data":{"hello":"world"}}'
+check_response "errors のみの応答は FAIL" FAIL '{"errors":[{"message":"boom"}]}'
+check_response "空の応答は FAIL" FAIL ''
 
 echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="

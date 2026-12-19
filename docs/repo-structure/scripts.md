@@ -44,5 +44,6 @@
 │   └── accept/            # 受け入れ検証スクリプト（TASK-1.6-2 で追加、以降 REQ-2/5/6/8/13 分も収録）
 │       ├── README.md                  # 検証基準・前提ツール・実行方法
 │       ├── lib/common.sh              # PASS/FAIL/SKIP/WARN 集計の共通関数
+│       ├── lib/plugin-accept-checks.sh  # graphql / websocket / webrtc の受け入れ検証とセルフテストが共有する判定関数
 │       └── core-deps-unsafe-audit.sh  # 依存数比・unsafe・audit/deny・LoC・拡張点・プラグイン非依存の検証本体
 ```

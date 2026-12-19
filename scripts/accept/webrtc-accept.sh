@@ -27,17 +27,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/nfr6-ratio.sh
 source "${SCRIPT_DIR}/lib/nfr6-ratio.sh"
+# shellcheck source=lib/plugin-accept-checks.sh
+source "${SCRIPT_DIR}/lib/plugin-accept-checks.sh"
 cd "${WORKSPACE_ROOT}"
-
-# webrtc 系依存の判定パターン（`cargo tree --prefix none` の各行は先頭がクレート名）。
-# webrtc 0.17 系は `webrtc` / `webrtc-*` 名だったが、0.21 系は Sans-I/O コアの `rtc` と
-# `rtc-*` 群の上に `webrtc` が載る構成になり、依存の大半が `webrtc` を含まない名前になった。
-# `grep -c webrtc` だけでは `rtc-*` の残留を検出できないため、`rtc` / `rtc-*` も数える
-# （`rtc` 単独を含めるが `rtcp` 等の別クレートは含めない）。照合対象は各行の先頭フィールド
-# （クレート名）だけにする。行全体だと workspace メンバーの絶対パス
-# （例: `.../wt-backend-webrtc021/crates/core`）に `webrtc` を含むチェックアウト先で偽陽性になる。
-# scripts/tests/run-webrtc-accept-tests.sh の evaluate_dep_exclusion と同一パターン。
-WEBRTC_FAMILY_PATTERN='webrtc|^rtc([[:space:]-]|$)'
 
 echo "=== REQ-8 / TASK-8.4 受け入れ検証（WebRTC 攻撃表面評価） ==="
 echo "workspace root: ${WORKSPACE_ROOT}"
@@ -60,18 +52,22 @@ check_dep_exclusion() {
     # （`core-deps-unsafe-audit.sh` の基準 A と同種のフェイルクローズ漏れ）。
     # `cargo tree` の終了コードを明示的に確認し、失敗時は測定不能として FAIL
     # 扱いにする（`core-deps-unsafe-audit.sh` と同一のフェイルクローズ実装）。
-    local tree_output disabled_count
-    if ! tree_output="$(cargo tree -p fandhe-backend-core --prefix none 2>/dev/null)"; then
+    local tree_output tree_status=0 disabled_count
+    tree_output="$(cargo tree -p fandhe-backend-core --prefix none 2>/dev/null)" || tree_status=$?
+    disabled_count="$(printf '%s\n' "${tree_output}" | crate_name_column | count_matching_lines "${WEBRTC_FAMILY_PATTERN}")"
+
+    case "$(evaluate_dep_exclusion "${tree_status}" "${disabled_count}")" in
+    PASS)
+        record_pass "A: webrtc 無効時の依存完全除外" "cargo tree -p fandhe-backend-core --prefix none | grep -cE 'webrtc|^rtc' = 0（webrtc / rtc 系とも 0 件）"
+        ;;
+    UNMEASURABLE)
         record_fail "A: webrtc 無効時の依存完全除外" "cargo tree -p fandhe-backend-core 自体が失敗し測定不能（cargo 呼び出しが壊れている可能性）"
         return
-    fi
-    disabled_count="$(printf '%s\n' "${tree_output}" | awk '{print $1}' | grep -cE "${WEBRTC_FAMILY_PATTERN}" || true)"
-
-    if [ "${disabled_count}" -eq 0 ]; then
-        record_pass "A: webrtc 無効時の依存完全除外" "cargo tree -p fandhe-backend-core --prefix none | grep -cE 'webrtc|^rtc' = 0（webrtc / rtc 系とも 0 件）"
-    else
+        ;;
+    *)
         record_fail "A: webrtc 無効時の依存完全除外" "webrtc / rtc 系依存が ${disabled_count} 件残留（cargo tree -p fandhe-backend-core）"
-    fi
+        ;;
+    esac
 
     # 有効時のインパクトも参考値として記録する（docs/dep-impact/records.md に転記済みの値と突合）。
     # PASS/FAIL 判定には使わない参考値だが、同一の cargo tree 失敗を握りつぶす
@@ -83,7 +79,7 @@ check_dep_exclusion() {
     fi
     # 重複行（同一クレートの複数出現）を除いたクレート名で数える（webrtc 0.21 以降は
     # `rtc-*` 群も含める。0.17 系の旧計測値 23 件は `grep -c webrtc` の行数で、定義が異なる）。
-    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | awk '{print $1}' | sort -u | grep -cE "${WEBRTC_FAMILY_PATTERN}" || true)"
+    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | crate_name_column | sort -u | count_matching_lines "${WEBRTC_FAMILY_PATTERN}")"
     record_warn "A補足: webrtc 有効時の依存インパクト" "cargo tree -p fandhe-backend-core --features webrtc --prefix none | クレート名の重複除去後 grep -cE 'webrtc|^rtc' = ${enabled_count}（webrtc / rtc 系クレート数。docs/dep-impact/records.md 参照）"
 }
 
@@ -97,7 +93,7 @@ check_unsafe() {
     fi
 
     local hits
-    hits="$(grep -rn --include='*.rs' -E '\bunsafe\b' crates/plugin-webrtc/src | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true)"
+    hits="$(find_unsafe_usages crates/plugin-webrtc/src)"
     if [ -z "${hits}" ]; then
         record_pass "B: plugin-webrtc 自コード unsafe 0件" "crates/plugin-webrtc/src に unsafe 0 件（テキストベース走査）"
     else
@@ -242,11 +238,14 @@ check_nfr6() {
     esac
 }
 
-check_dep_exclusion
-check_unsafe
-check_audit_and_deny
-check_features_present
-check_nfr6
+# セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    check_dep_exclusion
+    check_unsafe
+    check_audit_and_deny
+    check_features_present
+    check_nfr6
 
-print_summary "REQ-8、TASK-8.4 / #29"
-exit "$(summary_exit_code)"
+    print_summary "REQ-8、TASK-8.4 / #29"
+    exit "$(summary_exit_code)"
+fi

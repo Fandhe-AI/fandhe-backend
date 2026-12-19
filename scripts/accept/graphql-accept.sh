@@ -24,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/nfr6-ratio.sh
 source "${SCRIPT_DIR}/lib/nfr6-ratio.sh"
+# shellcheck source=lib/plugin-accept-checks.sh
+source "${SCRIPT_DIR}/lib/plugin-accept-checks.sh"
 cd "${WORKSPACE_ROOT}"
 
 echo "=== REQ-5 / TASK-5.2 受け入れ検証（GraphQL 受け入れテスト） ==="
@@ -51,18 +53,22 @@ check_dep_exclusion() {
     # `cargo tree` は既定で dev-dependency のエッジも辿るため、これを指定しないと
     # release バイナリには含まれない dev 専用依存を「残留」と誤検知する
     # （`scripts/pay-for-what-you-use-check.sh` の (b) と同一のフラグ構成）。
-    local tree_output disabled_count
-    if ! tree_output="$(cargo tree -p fandhe-backend-core -e normal --no-default-features 2>/dev/null)"; then
+    local tree_output tree_status=0 disabled_count
+    tree_output="$(cargo tree -p fandhe-backend-core -e normal --no-default-features 2>/dev/null)" || tree_status=$?
+    disabled_count="$(printf '%s\n' "${tree_output}" | count_matching_lines "${GRAPHQL_DEP_PATTERN}")"
+
+    case "$(evaluate_dep_exclusion "${tree_status}" "${disabled_count}")" in
+    PASS)
+        record_pass "A: graphql 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features | grep -c -E 'async-graphql|fandhe-backend-plugin-graphql' = 0（release ビルドの依存グラフのみを対象、dev-dependency は除外）"
+        ;;
+    UNMEASURABLE)
         record_fail "A: graphql 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features 自体が失敗し測定不能（cargo 呼び出しが壊れている可能性）"
         return
-    fi
-    disabled_count="$(printf '%s\n' "${tree_output}" | grep -c -E 'async-graphql|fandhe-backend-plugin-graphql' || true)"
-
-    if [ "${disabled_count}" -eq 0 ]; then
-        record_pass "A: graphql 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features | grep -c -E 'async-graphql|fandhe-backend-plugin-graphql' = 0（release ビルドの依存グラフのみを対象、dev-dependency は除外）"
-    else
+        ;;
+    *)
         record_fail "A: graphql 無効時の依存完全除外" "graphql 系依存が ${disabled_count} 件残留（cargo tree -p fandhe-backend-core -e normal --no-default-features）"
-    fi
+        ;;
+    esac
 
     # 陽性対照: --features graphql では両者が出現すること（列挙腐敗・配線切れの検知）。
     local enabled_tree_output enabled_count
@@ -70,7 +76,7 @@ check_dep_exclusion() {
         record_warn "A補足: graphql 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features graphql 自体が失敗し測定不能"
         return
     fi
-    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | grep -c -E 'async-graphql|fandhe-backend-plugin-graphql' || true)"
+    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | count_matching_lines "${GRAPHQL_DEP_PATTERN}")"
     if [ "${enabled_count}" -eq 0 ]; then
         record_fail "A補足: graphql 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features graphql に async-graphql/fandhe-backend-plugin-graphql が 0 件（配線切れ・列挙腐敗の疑い）"
     else
@@ -109,7 +115,7 @@ check_unsafe() {
     fi
 
     local hits
-    hits="$(grep -rn --include='*.rs' -E '\bunsafe\b' crates/plugin-graphql/src | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true)"
+    hits="$(find_unsafe_usages crates/plugin-graphql/src)"
     if [ -z "${hits}" ]; then
         record_pass "A': plugin-graphql 自コード unsafe 0件" "crates/plugin-graphql/src に unsafe 0 件（テキストベース走査）"
     else
@@ -190,7 +196,7 @@ check_min_connectivity() {
     kill "${pid}" 2>/dev/null || true
     wait "${pid}" 2>/dev/null || true
 
-    if echo "${response}" | grep -q '"hello":"world"'; then
+    if graphql_hello_response_ok "${response}"; then
         record_pass "B補足: graphql_nfr6 live 疎通確認" "POST /graphql に { hello } を送信し data.hello == world を確認: ${response}"
     else
         record_fail "B補足: graphql_nfr6 live 疎通確認" "期待した hello:world を含まない応答: ${response}"
@@ -239,11 +245,14 @@ check_nfr() {
     esac
 }
 
-check_dep_exclusion
-check_pay_for_what_you_use
-check_unsafe
-check_min_connectivity
-check_nfr
+# セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    check_dep_exclusion
+    check_pay_for_what_you_use
+    check_unsafe
+    check_min_connectivity
+    check_nfr
 
-print_summary "REQ-5、TASK-5.2 / #53"
-exit "$(summary_exit_code)"
+    print_summary "REQ-5、TASK-5.2 / #53"
+    exit "$(summary_exit_code)"
+fi
