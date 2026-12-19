@@ -369,7 +369,7 @@ check "後始末の最中の SIGTERM: 中断を警告する" grep -q '後始末�
 
 # --- bash 3.2（macOS 標準の /bin/bash）: 資源を作る前に拒否し、削除と残存確認は完走する ---
 if [[ -n "${BASH_OLD}" ]]; then
-  for sub in create run "--dry-run run"; do
+  for sub in create "run -- true" "--dry-run run -- true"; do
     reset
     # shellcheck disable=SC2086 # サブコマンドを語に分けて渡す
     err="$(runner "${BASH_OLD}" "${RUN}" ${sub} 2>&1 >/dev/null)"
