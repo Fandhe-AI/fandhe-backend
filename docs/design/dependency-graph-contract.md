@@ -972,7 +972,9 @@ E（閉包違反候補）と判定された。
    末端（http）に置く必要がある。免除した要求を明示登録の `OPTIONS` ルートへ渡さない判断は
    ルート表を持つ `Router` にしかできない
 4. **正当性根拠**: ゲート自体は `RequestGate` に閉じる。http・routes が知るのは印の型
-   `CorsPreflight` だけで、プラグインのシンボルは持たず、依存エッジ（1 節）も増えない
+   `CorsPreflight` だけで、プラグインのシンボルは持たず、通常の依存エッジ（1 節）も
+   増えない。plugin-jwt・plugin-hub-wiring に足した plugin-cors・plugin-csrf は併用テスト用の
+   dev-dependency で、公開物と通常のビルドには現れない
    （`docs/design/plugin-boundary.md` 5.9.5a 節）
 
 ### 4.24 記載例（PR #1341、利用者向けの案内とサンプルの追随）

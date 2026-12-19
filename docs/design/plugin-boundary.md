@@ -740,7 +740,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 
 ゲートはルーティングより先に評価するため、認証ゲートは `Authorization` を持たないプリフライトも
 401 にする（既定）。`JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を
-呼ぶと、`CorsPreflight::detect`（`is_preflight` + 重複・空・資格情報・`Upgrade`・本文の拒否）が
+呼ぶと、`CorsPreflight::detect`（`is_preflight` + 重複・空・資格情報（`Authorization`・`DPoP`・`Cookie`）・`Upgrade`・本文の拒否）が
 認めた要求だけを認証せずに通す。認証の迂回にしないための分担は次のとおり。
 
 - ゲートは印 `CorsPreflight` を `RequestExtensions` に入れる。検証結果は入れない
@@ -753,6 +753,10 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 
 ゲートの通過を認証済みとみなす独自の `Handler` を守るため、`handle` ではなく別の受け口にした。
 `Router` を包むハンドラは、内側の `Router` へ委譲する実装を足すとプリフライトに応答できる。
+
+残るリスク: 免除を有効にすると、認証していない相手も `Origin` を名乗るだけで、パスの有無
+（404 との差）と登録メソッドを知りうる（従来は一律 401）。プリフライトの性質上なくせないため、
+既定は無効とし、各メソッドの doc にも書く。
 
 ### 5.9.6 循環依存の回避・依存関係
 
