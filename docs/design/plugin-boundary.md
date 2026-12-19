@@ -605,9 +605,9 @@ Middleware>>` を保持している。そのためパスインターセプト型
 `Middleware` には request/response を跨いで per-request 状態を運ぶ経路が
 ないため、`on_request` と `on_response` で独立にサンプリング判定すると
 同一リクエストの記録が対にならない。`TracingMiddleware::on_request` は
-no-op とし、判定・記録は `on_response`（`fandhe_backend_plugin_tracing::TracingLayer::
+no-op とし、判定・記録は `on_response_with_status`（`fandhe_backend_plugin_tracing::TracingLayer::
 record_response` への委譲）の 1 点に集約する
-（`crates/plugin-tracing/src/layer.rs` の doc を参照）。
+（`crates/plugin-tracing/src/layer.rs` 参照）。
 
 採択されたリクエストの記録粒度は当初 span 1 つ + 受理・応答の 2 イベント
 （PoC-10 代表構成と同粒度）だったが、TASK-10.2（#57）で応答時 1 イベントへ
