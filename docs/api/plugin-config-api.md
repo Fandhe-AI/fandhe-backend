@@ -36,51 +36,51 @@
 
 ### 2.1 plugin-websocket（`websocket`）
 
-[plugin-config-websocket-api.md](./plugin-config-websocket-api.md#21-plugin-websocketwebsocket) を参照。
+[WebSocket の分冊](./plugin-config-websocket-api.md) の 2.1 節を参照。
 
 ### 2.2 plugin-graphql（`graphql`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#22-plugin-graphqlgraphql) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.2 節を参照。
 
 ### 2.3 plugin-openapi（`openapi`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#23-plugin-openapiopenapi) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.3 節を参照。
 
 ### 2.4 plugin-cors（`cors`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#24-plugin-corscors) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.4 節を参照。
 
 ### 2.5 plugin-compression（`compression`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#25-plugin-compressioncompression) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.5 節を参照。
 
 ### 2.6 plugin-static（`static`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#26-plugin-staticstatic) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.6 節を参照。
 
 ### 2.7 plugin-tracing（`tracing`）
 
-[plugin-config-http-api.md](./plugin-config-http-api.md#27-plugin-tracingtracing) を参照。
+[HTTP 系の分冊](./plugin-config-http-api.md) の 2.7 節を参照。
 
 ### 2.8 plugin-webrtc-proxy（`webrtc-proxy`）
 
-[plugin-config-webrtc-api.md](./plugin-config-webrtc-api.md#28-plugin-webrtc-proxywebrtc-proxy) を参照。
+[WebRTC 系の分冊](./plugin-config-webrtc-api.md) の 2.8 節を参照。
 
 ### 2.9 plugin-webrtc（`webrtc`）
 
-[plugin-config-webrtc-api.md](./plugin-config-webrtc-api.md#29-plugin-webrtcwebrtc) を参照。
+[WebRTC 系の分冊](./plugin-config-webrtc-api.md) の 2.9 節を参照。
 
 ### 2.10 plugin-hub-wiring（feature なし・依存逆転型）
 
-[plugin-config-auth-api.md](./plugin-config-auth-api.md#210-plugin-hub-wiringfeature-なし依存逆転型) を参照。
+[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.10 節を参照。
 
 ### 2.11 plugin-jwt（core の feature なし・依存逆転型）
 
-[plugin-config-auth-api.md](./plugin-config-auth-api.md#211-plugin-jwtcore-の-feature-なし依存逆転型) を参照。
+[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.11 節を参照。
 
 ### 2.12 plugin-csrf（core の feature なし・依存逆転型）
 
-[plugin-config-auth-api.md](./plugin-config-auth-api.md#212-plugin-csrfcore-の-feature-なし依存逆転型) を参照。
+[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節を参照。
 
 ## 3. 契約・不変条件（横断）
 
