@@ -35,7 +35,7 @@
 │   │                                    # （イシュー #461、`compress_streaming` opt-in・
 │   │                                    # 既定 OFF、`crates/core` 側の配線は `docs/repo-structure/crates-core.md` の `core` 参照。
 │   │                                    # `docs/design/plugin-boundary.md` 5.10.6 節を参照）。
-│   │                                    # イシュー #468 で `apply_compression` を
+│   │                                    # イシュー #468 で圧縮処理を
 │   │                                    # `plan_compression` / `compress_body` /
 │   │                                    # `attach_compressed` の 3 関数へ分割公開し、
 │   │                                    # `CompressionConfigBuilder::blocking_threshold`
