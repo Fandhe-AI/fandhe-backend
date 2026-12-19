@@ -210,8 +210,8 @@ impl UpgradeHandler for WebSocketUpgrade {
   （[`.claude/rules/security.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/security.md)）
 
 プロダクション実装は `crates/plugin-tracing` を参照する。`tracing-appender` の
-non-blocking writer（非同期・バッファ済み I/O）へ記録を委ね、`on_response` の
-1 点に記録を集約している（`Middleware` trait には request/response を跨いで
+non-blocking writer（非同期・バッファ済み I/O）へ記録を委ね、`on_response_with_status`
+の 1 点に記録を集約している（`Middleware` trait には request/response を跨いで
 per-request 状態を運ぶ経路がないため）。
 
 ## `Interceptor`（ユーザー向けインターセプト・レスポンス改変）

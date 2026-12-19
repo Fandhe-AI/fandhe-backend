@@ -9,6 +9,23 @@
 
 ### Changed
 
+- **破壊的変更** `fandhe-backend-plugin-tracing`・`fandhe-backend-core`（`tracing` feature）: アクセス記録に、送出したステータスコードを数値の `status` フィールドとして足しました。
+  値は `Interceptor::map_response` を適用した後の最終値です。サンプリング・除外パス・1 応答 1 イベントの挙動と、ヘッダ・ボディ・クエリ文字列を記録しない契約は変わりません。
+  - `TracingLayer::record_response` を直接呼ぶコードは、第 2 引数に `status: u16` を足してください。
+
+    ```rust
+    // 変更前
+    layer.record_response(&head, elapsed);
+    // 変更後
+    layer.record_response(&head, status, elapsed);
+    ```
+
+  - `Server::tracing` だけを使うコードは変更不要です。ログを行の形で解析している場合は、フィールドが増える点に対応してください。
+
+    ```text
+    変更前: request completed method=GET path=/items elapsed_ms=1.25
+    変更後: request completed method=GET path=/items status=200 elapsed_ms=1.25
+    ```
 - **破壊的変更** `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）: 要求行の request-target に `#` を含む要求を 400 で拒否するようにしました（#1306、RFC 9112 3.2）。従来は `/#a` をそのままハンドラへ渡していました。`%23` は対象外で従来どおりです。`#` を含む target に頼る場合は `%23` へ変えてください。
 - `fandhe-backend-core`: listen backlog の既定を 128 から 1024 に上げました（イシュー #1283。人の判断による）。
   `Server::bind`・`RebindHandle::rebind`・`unstable-per-core` の `PerCoreRebindHandle::rebind` のすべてに効きます。
@@ -134,6 +151,10 @@
   （`HTTP/1.1 201 ` となる）のを直し、RFC 9110 と IANA の登録にある理由句（`HTTP/1.1 201 Created` 等）を出すように
   しました。既存の理由句（413 の `Payload Too Large` 等）と、表に無いコードで空になる動作は変わりません。
   空の理由句を含むステータス行を完全一致で比べているテストは、期待値の更新が必要です。
+- `fandhe-backend-http`（`fandhe-backend-core` 経由の応答も同様）: 204 と 1xx の応答に `Content-Length: 0` を
+  付けていた不具合を直しました（RFC 9110 8.6 は両者での送信を禁じています）。CORS プリフライトの 204 も対象です。
+  あわせて、204・1xx の `Response` に空でない `body` を設定しても、ボディを送らないようにしました（次の応答との境界を守るため）。
+  304・205 を含む他のステータスの出力と公開 API は変わりません。204 の応答全体を完全一致で比べているテストは、期待値の更新が必要です。
 
 ## [0.6.1] - 2026-10-28
 

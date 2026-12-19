@@ -996,6 +996,18 @@ doc comment（A 判定）に加え、以下 3 件が E（閉包違反候補）�
    `crates/` 側の変更は doc comment と doc test のみで、拡張点 trait とシームの契約・プラグイン実装
    ロジック・依存方向（1 節）に影響しない
 
+### 4.25 記載例（PR #1349、204 と 1xx の応答から `Content-Length` とボディを除く）
+
+RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Length` を期待していた試験を追随させた。
+
+1. **対象 PR**: PR #1349
+2. **E ファイルパス**: `crates/http/src/response.rs`・`crates/core/src/send_buffer.rs`・`crates/routes/src/lib.rs`・
+   `crates/routes/tests/merge.rs`・`crates/routes/tests/exempt_preflight.rs`・`CHANGELOG.md`
+3. **閉じない理由**: 応答のフレーミングは全プラグインが共有する HTTP コアの責務で、拡張点の側では直せない。
+   プラグインの試験も同じ PR で直さないと CI が落ちるため、ゲートの対象になる
+4. **正当性根拠**: 実装の変更は `crates/http/src/response.rs` の直列化だけで、他は試験と記録。公開 API・拡張点の契約・
+   依存方向（1 節）・feature 構成は変えない
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも

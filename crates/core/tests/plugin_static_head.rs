@@ -65,12 +65,13 @@ impl Client {
             head.starts_with("HTTP/1.1 "),
             "応答の境界がずれている: {head:?}"
         );
-        let len: usize = head
+        let len: Option<usize> = head
             .lines()
-            .filter_map(|l| l.strip_prefix("Content-Length: "))
-            .map(|v| v.parse().unwrap())
-            .next()
-            .unwrap();
+            .find_map(|l| l.strip_prefix("Content-Length: "))
+            .map(|v| v.parse().unwrap());
+        // 204 だけは Content-Length を持たない（RFC 9110 8.6）。
+        assert_eq!(len.is_none(), head.starts_with("HTTP/1.1 204 "), "{head:?}");
+        let len = len.unwrap_or(0);
         let mut body = vec![0; if method == "HEAD" { 0 } else { len }];
         self.0.read_exact(&mut body).await.unwrap();
         let head = head
@@ -159,7 +160,7 @@ async fn fallthrough_on_miss_passes_head_to_the_router() {
     assert_eq!(head, ok_head(HTML, 13));
     assert_eq!(body, b"<h1>root</h1>");
     let (head, _) = c.send("HEAD", "/healthz", "").await;
-    assert_eq!(head, "HTTP/1.1 204 No Content\nContent-Length: 0\n");
+    assert_eq!(head, "HTTP/1.1 204 No Content\n");
     let (head, _) = c.send("HEAD", "/missing", "").await;
     assert_eq!(head, NOT_FOUND);
     c.assert_drained().await;

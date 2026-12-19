@@ -505,10 +505,10 @@ async fn preflight_exemption_does_not_skip_requests_with_credentials() {
         );
         let r = roundtrip(&server, &raw).await;
         assert!(r.starts_with(&format!("HTTP/1.1 {status}\r\n")), "{r}");
-        assert!(
-            r.contains(&format!("Content-Length: {}\r\n", body.len())),
-            "{r}"
-        );
+        // 204 は Content-Length を持たない（RFC 9110 8.6）。
+        let length = r.lines().find_map(|l| l.strip_prefix("Content-Length: "));
+        let want = (!status.starts_with("204 ")).then(|| body.len().to_string());
+        assert_eq!(length, want.as_deref(), "{r}");
         assert_eq!(
             r.contains("Content-Type: application/json\r\n"),
             !body.is_empty(),

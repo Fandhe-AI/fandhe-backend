@@ -159,6 +159,8 @@ curl -v http://127.0.0.1:3006/health     # 200 応答（計測対象パス）
 決定的カウンタ方式のサンプリング + 既定で非同期・バッファ済み I/O
 （`tracing-appender` の non-blocking writer）により、RPS への影響を抑えています
 （[`docs/design/tracing-integration.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/tracing-integration.md) 参照）。
+採択した応答ごとに `method`・`path`（クエリ文字列を除く）・`status`・`elapsed_ms` を
+1 イベントとして記録します。ヘッダ・ボディは記録しません。
 
 `fandhe-backend-plugin-tracing` へ直接依存しなくても、`tracing` feature を
 有効化した `fandhe-backend-core` から

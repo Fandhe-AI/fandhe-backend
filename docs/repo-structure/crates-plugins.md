@@ -6,7 +6,8 @@
 │   ├── plugin-tracing                 # 可観測性（サンプリング付きトレーシング）プラグイン（TASK-10.1、#56。
 │   │                                    # REQ-10・PoC-10（サンプリングなし構成で RPS 劣化 31.6%）を踏まえ、
 │   │                                    # 決定的カウンタ方式のサンプリング + 既定で非同期・バッファ済み I/O
-│   │                                    # （tracing-appender の non_blocking writer）を提供。`crates/core` の
+│   │                                    # （tracing-appender の non_blocking writer）を提供。記録は
+│   │                                    # method・path・status・elapsed_ms の 1 イベント。`crates/core` の
 │   │                                    # `tracing` feature 経由で `Middleware` 拡張点配線、Middleware 型
 │   │                                    # プラグイン境界パターンの第 1 号、`docs/design/plugin-boundary.md` 5.6 節）
 │   ├── plugin-cors                    # CORS プラグイン（イシュー #305。`Middleware::on_response` が
