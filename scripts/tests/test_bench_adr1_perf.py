@@ -3,7 +3,6 @@
 - 終了コード 2 は判定の BLOCKED とも共通なので、標準エラーの「エラー:」と判定の成果物の有無で見分けられることを確かめる
 標準ライブラリだけで動く。"""
 import os
-import shlex
 import subprocess
 import sys
 import unittest
@@ -81,7 +80,7 @@ class Adr1Perf(resume.RunCase):
                 self.assertEqual(got, cpus or "1,2")
                 self.set_perf("ok")
                 self.assertEqual(self.vm("perf-setup", **kw).returncode, 0)
-                probe = shlex.split(self.logged("perf")[0])
+                probe = self.logged("perf-argv")
                 want = sp.SessionProfiler(str(self.t / "p"), "r", got).argv(probe[probe.index("-o") + 1])
                 self.assertEqual(["perf"] + probe, want + ["--", "sleep", "1"])
 
