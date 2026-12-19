@@ -412,7 +412,7 @@ let server = Server::new().handler(router).gate(jwt_gate);
 - ブラウザから別オリジンで呼ぶ場合は
   [プリフライトの扱い](#認証ゲートと併用するときのプリフライト)を確認してください
 - 時刻のずれ・有効期間の上限・未知 `kid` の通知間隔などの設定は
-  [プラグイン設定 API](../api/plugin-config-api.md) の 2.11 節にあります
+  [認証・CSRF 系プラグイン設定 API](../api/plugin-config-auth-api.md) の 2.11 節にあります
 - 鍵のローテーションは [`jwks-refresh.md`](./jwks-refresh.md)、DPoP は [`dpop.md`](./dpop.md)、
   WebSocket から検証結果を読む方法は [`ws-gate-extensions.md`](./ws-gate-extensions.md) を参照してください
 
