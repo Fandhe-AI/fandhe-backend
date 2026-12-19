@@ -23,7 +23,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -73,12 +73,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -105,9 +106,16 @@ async fn spawn_session_with_cancel(
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 

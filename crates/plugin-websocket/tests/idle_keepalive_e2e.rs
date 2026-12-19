@@ -3,7 +3,7 @@
 //! `idle_timeout.rs` は `idle_timeout` 単体、`ping_keepalive_e2e.rs` は keepalive 単体（`without_idle_timeout()`
 //! 構成）を検証する。本ファイルは両者の併用を、`WebSocketConfig::idle_timeout` の doc が推奨する設定
 //! （`interval + pong_timeout < idle_timeout`）と誤設定（`interval >= idle_timeout`）について、公開 API 経由
-//! （`handle_upgrade` + `on_open`/`WsSender` + `on_close`）で固定する:
+//! （`handle_upgrade_with_peer_addr` + `on_open`/`WsSender` + `on_close`）で固定する:
 //!
 //! 1. [`push_only_traffic_triggers_idle_timeout`]: keepalive 無効では push だけのトラフィックでも `idle_timeout`
 //!    が発火する（push はアイドル期限をリセットしない。DoS 対策）。
@@ -27,7 +27,7 @@ use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext,
     WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use tokio::io::AsyncReadExt;
@@ -81,12 +81,13 @@ async fn handshake(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -122,12 +123,13 @@ async fn handshake_raw(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

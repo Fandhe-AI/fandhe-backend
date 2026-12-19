@@ -1,7 +1,7 @@
 //! 切断通知フック `WsMessageHandler::on_close` の統合テスト。
 //!
 //! `cancellation.rs` / `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで
-//! `handle_upgrade` を実際に駆動する。`on_close` はセッションタスク内で同期的に呼ばれるため、判定は
+//! `handle_upgrade_with_peer_addr` を実際に駆動する。`on_close` はセッションタスク内で同期的に呼ばれるため、判定は
 //! サーバタスクの `JoinHandle` を `tokio::time::timeout` 付きで await した後に行う（`sleep` に依存しない。
 //! join できた時点で `on_close` は実行済み）。
 //!
@@ -27,7 +27,7 @@ use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsConnId, WsHandlerError, WsMessage, WsMessageHandler,
     WsOpenContext, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -182,7 +182,7 @@ impl WsMessageHandler for Recording {
 }
 
 /// テスト 1: クライアントが Close フレームを送出すると、`on_close` が
-/// ちょうど 1 回・`CloseReason::ClientClose` で呼ばれ、`handle_upgrade` は
+/// ちょうど 1 回・`CloseReason::ClientClose` で呼ばれ、`handle_upgrade_with_peer_addr` は
 /// `Ok(())` を返すこと。
 #[tokio::test]
 async fn on_close_client_close_called_once() {
@@ -195,12 +195,13 @@ async fn on_close_client_close_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -241,12 +242,13 @@ async fn on_close_eof_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -295,12 +297,13 @@ async fn on_close_idle_timeout_called_once() {
 
     let (server_side, client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -339,9 +342,16 @@ async fn on_close_cancelled_called_once() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -386,12 +396,13 @@ async fn on_close_protocol_error_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -438,12 +449,13 @@ async fn on_close_handler_close_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -488,12 +500,13 @@ async fn on_close_handler_error_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -542,12 +555,13 @@ async fn on_close_message_too_large_called_once() {
 
     let (server_side, mut client_side) = tokio::io::duplex(8192);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -621,12 +635,13 @@ async fn on_close_not_called_on_handshake_failure() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -670,12 +685,13 @@ async fn on_close_not_called_when_cancelled_before_101() {
 
     let (server_side, _client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::ready(()),
+            None,
         )
         .await
     });
@@ -710,12 +726,13 @@ async fn on_close_default_noop_keeps_echo_working() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

@@ -1,7 +1,7 @@
 //! アイドルタイムアウトの統合テスト（Issue #175）。
 //!
 //! `handshake_e2e.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite`
-//! クライアントで `handle_upgrade` を駆動し、`WebSocketConfig::idle_timeout`
+//! クライアントで `handle_upgrade_with_peer_addr` を駆動し、`WebSocketConfig::idle_timeout`
 //! の発火・非発火・無効化・Ping による維持・Close 無視クライアントへの
 //! 猶予（`WebSocketConfig::close_grace`）を検証する。イシュー #500 で
 //! `close_grace` を利用者設定可能にした際、アイドルタイムアウト経路への
@@ -13,7 +13,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -65,12 +65,13 @@ async fn handshake(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

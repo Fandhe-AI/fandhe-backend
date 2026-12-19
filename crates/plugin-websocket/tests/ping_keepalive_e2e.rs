@@ -1,7 +1,7 @@
 //! サーバー起点 Ping keepalive の統合テスト（イシュー #713、親 #712）。
 //!
 //! `idle_timeout.rs` / `on_close_e2e.rs` と同様、`tokio::io::duplex` +
-//! `tokio-tungstenite` クライアントで `handle_upgrade` を実際に駆動する。
+//! `tokio-tungstenite` クライアントで `handle_upgrade_with_peer_addr` を実際に駆動する。
 //! `WebSocketConfig::with_ping_interval` は `idle_timeout` とは独立した
 //! 死活監視のため、`idle_timeout` を無効化した構成で Ping keepalive 単体の
 //! 挙動を検証する（両者を組み合わせた場合の推奨設定・doc・組み合わせ
@@ -17,7 +17,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -70,12 +70,13 @@ async fn handshake(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -110,12 +111,13 @@ async fn handshake_raw(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

@@ -1,4 +1,4 @@
-//! [`crate::handle_upgrade`] が返すエラー型。
+//! [`crate::handle_upgrade_with_peer_addr`] が返すエラー型。
 //!
 //! コア（`crates/core/src/plugin.rs` の Upgrade シーム）は本エラーを panic に
 //! 変換せず、接続を静かにクローズする契約（コア境界を越えて panic させない、

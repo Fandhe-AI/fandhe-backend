@@ -1,7 +1,7 @@
 //! 受信上限（`max_message_size`/`max_frame_size`）超過時の Close 1009 送出を検証する統合テスト。
 //!
 //! `idle_timeout.rs`・`handler_e2e.rs` と同型（`tokio::io::duplex` + tokio-tungstenite クライアントで
-//! `handle_upgrade` を駆動）。
+//! `handle_upgrade_with_peer_addr` を駆動）。
 //!
 //! 契約: 上限超過で tungstenite の `Capacity` エラーがハンドラ呼び出し前に検出されても、サーバーは
 //! close code 1009・reason `"message too big"` の Close フレームを必ず先に送ってから終了する
@@ -15,7 +15,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -84,12 +84,13 @@ async fn handshake(
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

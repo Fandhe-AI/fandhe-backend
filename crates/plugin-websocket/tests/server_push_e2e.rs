@@ -20,7 +20,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -58,7 +58,7 @@ async fn read_http_response_line<S: tokio::io::AsyncRead + Unpin>(stream: &mut S
 }
 
 /// テスト共通: ハンドシェイクを成立させ、クライアント側 `WebSocketStream` と
-/// サーバ側 `handle_upgrade` タスクを返す（`handler_e2e.rs` と同一実装、
+/// サーバ側 `handle_upgrade_with_peer_addr` タスクを返す（`handler_e2e.rs` と同一実装、
 /// キャンセルは `std::future::pending` で無期限 pending にする）。
 async fn spawn_session(
     config: WebSocketConfig,
@@ -72,12 +72,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -107,9 +108,16 @@ async fn spawn_session_with_cancel(
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -433,7 +441,7 @@ async fn send_after_client_disconnect_returns_error_without_panicking() {
     let result = server_task.await.unwrap();
     assert!(result.is_ok(), "session should end cleanly: {result:?}");
 
-    // ここに到達した時点で `handle_upgrade` は完了しており、`on_open` は
+    // ここに到達した時点で `handle_upgrade_with_peer_addr` は完了しており、`on_open` は
     // セッション確立時に必ず呼ばれているため `slot` は `Some` のはず
     // （`on_open` が呼ばれなかった場合に静かにテストが無意味化しないための
     // ガード）。

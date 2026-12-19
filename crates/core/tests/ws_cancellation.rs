@@ -2,8 +2,8 @@
 //!
 //! `docs/design/ws-cancellation-propagation.md` の設計（世代別 `tokio::sync::watch` + drain 開始時発火）を、
 //! 最終 graceful shutdown と rebind 世代 drain の両経路で検証する。`try_handle_upgrade`
-//! （`crates/core/src/plugin.rs`）はキャンセル `Future` を `handle_upgrade` へ渡すのみで、切断シーケンス
-//! （Close 1001 Going Away、`WebSocketConfig::close_grace`（既定 10 秒）上限で応答待ち）は `handle_upgrade` 側が担う。
+//! （`crates/core/src/plugin.rs`）はキャンセル `Future` を `handle_upgrade_with_peer_addr` へ渡すのみで、切断シーケンス
+//! （Close 1001 Going Away、`WebSocketConfig::close_grace`（既定 10 秒）上限で応答待ち）は `handle_upgrade_with_peer_addr` 側が担う。
 //!
 //! - `final_shutdown_cancels_delegated_websocket_session`: 最終 shutdown 後、委譲済み WS セッションが
 //!   有界時間内に Close（1001）を受信して EOF に至り、`run_until` も grace を待ち切らず戻る
@@ -145,7 +145,7 @@ async fn final_shutdown_cancels_delegated_websocket_session() {
     shutdown_tx.send(()).unwrap();
 
     // (a) WS セッションが有界時間内に Close フレーム（1001 Going Away）を
-    // 送出する（キャンセル発火 → `handle_upgrade` が正常な Close
+    // 送出する（キャンセル発火 → `handle_upgrade_with_peer_addr` が正常な Close
     // ハンドシェイクを開始、イシュー #492）ことを確認する。grace（10 秒）
     // よりも十分短い上限で観測できるはず。
     read_close_frame_1001(&mut ws_client, Duration::from_secs(5)).await;

@@ -169,7 +169,7 @@ feature ゲートは不要（外部依存ゼロ）。ゲート未使用の構成
 ### 14.1 経路の事実
 
 - コアは全ゲートが `Allow` のあと、Upgrade 判定より前に器を `request.head` へ移す。`Reject` は Upgrade
-  の分岐より前に応答して抜けるので、拒否された upgrade は `handle_upgrade*` に届かない。`on_open` は
+  の分岐より前に応答して抜けるので、拒否された upgrade は `handle_upgrade_with_peer_addr` に届かない。`on_open` は
   呼ばれず 101 も返らない（fail-closed）。
 - `plugin::try_handle_upgrade` は head を clone して `handle_upgrade_with_peer_addr` へ渡す。
   `RequestExtensions` の clone は `Arc` の参照カウントを増やすだけである。

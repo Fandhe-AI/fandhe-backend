@@ -479,7 +479,7 @@ fn from_plugin_response(response: fandhe_backend_plugin_webrtc_proxy::Response) 
 /// # 委譲後の専用タスク再 spawn
 ///
 /// マッチ確定時、ハンドシェイク + メッセージハンドラループ（既定エコー、`WebSocketConfig::with_handler`
-/// で差し替え可能）を提供する `fandhe_backend_plugin_websocket::handle_upgrade` を、`handle_connection`
+/// で差し替え可能）を提供する `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` を、`handle_connection`
 /// タスク内でインライン await せず `tokio::spawn` した専用タスクへ切り離す。インライン await すると、
 /// `read_request`・応答直列化等を含む大きなステートマシンが WS 接続の生存中ずっとメモリに残る
 /// （PoC-7 実測で接続あたり RSS が axum 比 155.2% となり、成功基準 110% を満たさなかった残差要因）。
@@ -501,22 +501,22 @@ fn from_plugin_response(response: fandhe_backend_plugin_webrtc_proxy::Response) 
 /// `websocket` feature 無効時は引数を一切参照せず即座に `Some(stream)` を返し、
 /// `fandhe_backend_plugin_websocket` への依存・呼び出しコード・`tokio::spawn` もバイナリに含まれない。
 ///
-/// [`fandhe_backend_plugin_websocket::handle_upgrade`] 内のエラー（ハンドシェイク検証違反・I/O・
+/// [`fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`] 内のエラー（ハンドシェイク検証違反・I/O・
 /// プロトコルエラー）は新タスクの境界で吸収し、panic としてコア境界を越えさせない
 /// （`.claude/rules/coding-rust.md`）。エラー時は接続を静かにクローズしたものとして扱い
-/// （`handle_upgrade` が 400/426 応答の送出または I/O エラー時の未送出クローズを内部で行うため）、
+/// （`handle_upgrade_with_peer_addr` が 400/426 応答の送出または I/O エラー時の未送出クローズを内部で行うため）、
 /// 呼び出し元がフォールバック応答を重ねる必要はない。新タスク内の panic も `tokio::spawn` の境界で
 /// 隔離され、accept ループへは波及しない。
 ///
 /// # 世代キャンセルシグナル
 ///
 /// `cancel`（[`UpgradeCancel`]、`handle_connection_with_permit` 経由で `run_until` の世代から伝搬）は
-/// [`UpgradeCancel::into_future`] で `Future` に変換し、spawn 済みタスク内で `handle_upgrade` の第 5
+/// [`UpgradeCancel::into_future`] で `Future` に変換し、spawn 済みタスク内で `handle_upgrade_with_peer_addr` の第 5
 /// 引数としてそのまま渡す（設計 3.2 節 (i)）。発火時の切断シーケンス（ハンドシェイク前なら 101 を
 /// 送出せず終了、確立後なら Close frame 送信 → `WebSocketConfig::close_grace`（既定 10 秒）上限で
-/// 応答待ち）は `handle_upgrade`（`crates/plugin-websocket/src/lib.rs`・`session.rs`）が担い、コア側は
+/// 応答待ち）は `handle_upgrade_with_peer_addr`（`crates/plugin-websocket/src/lib.rs`・`session.rs`）が担い、コア側は
 /// キャンセル `Future` の生成・受け渡しのみに責務を限定する（手動 race は行わない）。permit は
-/// `handle_upgrade` の戻りまで保持される（上記「`permit` の契約」）。
+/// `handle_upgrade_with_peer_addr` の戻りまで保持される（上記「`permit` の契約」）。
 ///
 /// # 接続元アドレスの受け渡し
 ///
