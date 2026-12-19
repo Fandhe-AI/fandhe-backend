@@ -20,7 +20,7 @@
 //!
 //! # セキュリティ
 //!
-//! [`TracingLayer::record_response`] が記録するのは method・path・elapsed_ms の 3 つだけ。ヘッダ値
+//! [`TracingLayer::record_response`] が記録するのは method・path・status（送出したステータスコード）・elapsed_ms の 4 つだけ。ヘッダ値
 //! （`Authorization` / `Cookie` 等）・ボディ・クエリ文字列は一切記録しない（機密情報・PII 漏洩の防止）。
 
 mod config;

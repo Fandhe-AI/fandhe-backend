@@ -83,4 +83,14 @@
 | 既定値 | `sample_interval = 100`（100 リクエストに 1 回記録）、`exclude_paths` 空 |
 | 出力初期化 | `init_tracing(TracingOutput) -> WorkerGuard`（tracing-appender の non_blocking writer。`WorkerGuard` は drop までログをフラッシュし続けるため保持必須） |
 
+記録するのは応答 1 件につき 1 イベント（サンプリングで採択した要求だけ）で、フィールドは次の 4 つに限る。span は作らず、ヘッダ値・ボディ・クエリ文字列は記録しない。
+
+| フィールド | 内容 |
+|------------|------|
+| `method` | リクエストメソッド |
+| `path` | クエリ文字列を除いたパス |
+| `status` | 実際に送出したステータスコード（数値。`Interceptor::map_response` の適用後の最終値） |
+| `elapsed_ms` | リクエスト受理から応答送出までのミリ秒（小数） |
+
+- 注意: 応答が完走しなかった要求（Upgrade 委譲・書き込み失敗・ストリーミング打ち切り・パースエラー応答等）は記録されない（[`Middleware::on_response_with_status`](./extension-api.md) の契約）
 - 注意: `exclude_paths` はクエリ除去後パスとの**完全一致**のみ（プレフィックス・glob 非対応。ログ抑制範囲の意図しない拡大を防ぐ安全側の設計）。除外パスはサンプラーのカウンタも消費しない

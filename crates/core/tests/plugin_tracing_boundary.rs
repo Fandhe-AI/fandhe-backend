@@ -1,7 +1,7 @@
 //! `tracing` feature（TASK-10.1 / #56）配線の統合テスト（feature 有効側）。
 //!
 //! `Server::tracing` で登録した `TracingMiddleware`（`crates/core/src/server.rs`）
-//! が実際に `handle_connection` の `Middleware::on_response` フックから呼ばれ、
+//! が実際に `handle_connection` の `Middleware::on_response_with_status` フックから呼ばれ、
 //! `fandhe_backend_plugin_tracing::TracingLayer` のサンプリング判定に従って応答時 1 イベント
 //! （TASK-10.2 / #57 で span+2 イベントから統合）が記録されることを、
 //! `tokio::io::duplex` で駆動する `handle_connection` + テスト専用
@@ -12,10 +12,10 @@
 #![cfg(feature = "tracing")]
 
 use std::num::NonZeroU64;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use fandhe_backend_core::{Handler, Server, handle_connection};
+use fandhe_backend_core::{Handler, Interceptor, Server, StreamingResponse, handle_connection};
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 use fandhe_backend_plugin_tracing::TracingConfig;
@@ -201,4 +201,152 @@ async fn config_built_via_core_reexport_samples_and_records() {
 
     // interval = 1（全件採択）× 2 リクエスト = 2 イベント。
     assert_eq!(count.load(Ordering::Relaxed), 2);
+}
+
+/// 記録された 1 イベントの `(path, status)`。`status` は数値フィールドとして
+/// 記録された場合だけ `Some` になる。
+type RecordedStatus = (String, Option<u64>);
+
+/// 記録されたイベントの [`RecordedStatus`] を集めるテスト用レイヤー。
+struct StatusCapturingLayer(Arc<Mutex<Vec<RecordedStatus>>>);
+
+#[derive(Default)]
+struct StatusVisitor {
+    path: String,
+    status: Option<u64>,
+}
+
+impl tracing::field::Visit for StatusVisitor {
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        if field.name() == "status" {
+            self.status = Some(value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "path" {
+            self.path = format!("{value:?}");
+        }
+    }
+}
+
+impl<S: Subscriber> Layer<S> for StatusCapturingLayer {
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        let mut visitor = StatusVisitor::default();
+        event.record(&mut visitor);
+        self.0.lock().unwrap().push((visitor.path, visitor.status));
+    }
+}
+
+/// パスごとに決まったステータスを返すハンドラ。`/stream` 始まりのパスは
+/// ストリーミング応答にする。
+struct StatusHandler;
+impl Handler for StatusHandler {
+    fn handle(&self, head: &RequestHead, _body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+        let status = match head.path() {
+            "/missing" | "/rewrite" => 404,
+            "/error" => 500,
+            _ => 200,
+        };
+        Box::pin(std::future::ready(Response::new(status, b"body".to_vec())))
+    }
+
+    fn handle_streaming(&self, head: &RequestHead, _body: &[u8]) -> Option<StreamingResponse> {
+        if !head.path().starts_with("/stream") {
+            return None;
+        }
+        let (response, writer) = StreamingResponse::channel(202, Some("text/plain"), 4);
+        tokio::spawn(async move {
+            writer.send(b"chunk".to_vec()).await.ok();
+            writer.finish().await.ok();
+        });
+        Some(response)
+    }
+}
+
+/// `rewrite` を含むパスの応答だけ、ハンドラが返した値と異なる 503 へ書き換える。
+struct RewriteTo503;
+impl Interceptor for RewriteTo503 {
+    fn name(&self) -> &'static str {
+        "rewrite-to-503"
+    }
+
+    fn map_response(&self, head: &RequestHead, response: Response) -> Response {
+        if head.path().contains("rewrite") {
+            Response::new(503, b"rewritten".to_vec())
+        } else {
+            response
+        }
+    }
+}
+
+/// `target` へ 1 リクエストを送り、ワイヤ上の応答と記録された `(path, status)` を返す。
+async fn request_and_capture(target: &str) -> (String, Vec<RecordedStatus>) {
+    let server = Server::new()
+        .handler(StatusHandler)
+        .interceptor(RewriteTo503)
+        .tracing(TracingConfig::new(NonZeroU64::new(1).unwrap()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = Registry::default().with(StatusCapturingLayer(Arc::clone(&events)));
+
+    let (mut client, server_stream) = tokio::io::duplex(65536);
+    let request =
+        format!("GET {target} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n");
+    client.write_all(request.as_bytes()).await.unwrap();
+
+    let guard = tracing::subscriber::set_default(subscriber);
+    handle_connection(&server, server_stream).await;
+    drop(guard);
+
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    let recorded = events.lock().unwrap().clone();
+    (String::from_utf8(out).unwrap(), recorded)
+}
+
+/// 応答 1 件につき 1 イベントが記録され、その `status` がワイヤ上のステータス行と
+/// 一致することを確かめ、応答全体を返す。
+async fn assert_recorded_status(target: &str, expected: u16) -> String {
+    let (wire, recorded) = request_and_capture(target).await;
+    assert!(
+        wire.starts_with(&format!("HTTP/1.1 {expected} ")),
+        "{target}: {wire}"
+    );
+    assert_eq!(
+        recorded,
+        vec![(target.to_owned(), Some(u64::from(expected)))]
+    );
+    wire
+}
+
+#[tokio::test]
+async fn recorded_status_matches_normal_response() {
+    for (target, status) in [("/ok", 200), ("/missing", 404), ("/error", 500)] {
+        let wire = assert_recorded_status(target, status).await;
+        assert!(wire.contains("\r\nContent-Length: 4\r\n"), "{wire}");
+        assert!(wire.ends_with("\r\n\r\nbody"), "{wire}");
+    }
+}
+
+#[tokio::test]
+async fn recorded_status_matches_streaming_response() {
+    let wire = assert_recorded_status("/stream", 202).await;
+    assert!(
+        wire.contains("\r\nTransfer-Encoding: chunked\r\n"),
+        "{wire}"
+    );
+    assert!(wire.contains("\r\nContent-Type: text/plain\r\n"), "{wire}");
+    assert!(wire.ends_with("5\r\nchunk\r\n0\r\n\r\n"), "{wire}");
+}
+
+/// `Interceptor::map_response` がステータスを変えた場合、ハンドラの返した値ではなく
+/// 送出した最終値が記録されること（通常応答・ストリーミング応答の両経路）。
+#[tokio::test]
+async fn recorded_status_is_final_value_after_map_response() {
+    let wire = assert_recorded_status("/rewrite", 503).await;
+    assert!(wire.contains("\r\nContent-Length: 9\r\n"), "{wire}");
+    assert!(wire.ends_with("\r\n\r\nrewritten"), "{wire}");
+
+    let wire = assert_recorded_status("/stream-rewrite", 503).await;
+    assert!(wire.ends_with("5\r\nchunk\r\n0\r\n\r\n"), "{wire}");
 }

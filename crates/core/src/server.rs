@@ -1165,7 +1165,7 @@ impl Server {
     /// する必要はない。汎用 [`Server::middleware`] の薄いラッパーとして実装
     /// できる点が本プラグインの拡張点である `Middleware` の特徴。他プラグイン
     /// が使う「設定登録型」パターンとは異なる）。登録すると全リクエストの
-    /// `on_response` フックで [`fandhe_backend_plugin_tracing::TracingLayer::record_response`]
+    /// `on_response_with_status` フックで [`fandhe_backend_plugin_tracing::TracingLayer::record_response`]
     /// が呼ばれ、`config.exclude_paths`（TASK-10.3 / #58）に完全一致するパス
     /// は記録・サンプリング周期の消費のいずれも行わずスキップされ、それ以外は
     /// `config.sample_interval` に従いサンプリングされたリクエストの応答時
@@ -1245,11 +1245,11 @@ impl UpgradeHandler for WebSocketUpgradeAdapter {
 /// （`tracing` feature 限定、TASK-10.1 / #56）。
 ///
 /// `Middleware` は同期 API（dyn 互換性維持、`crates/core/src/extension.rs` の
-/// doc）のため、本アダプタは `on_request` を no-op とし、`on_response` でのみ
+/// doc）のため、本アダプタは `on_request` を no-op とし、`on_response_with_status` でのみ
 /// `fandhe_backend_plugin_tracing::TracingLayer::record_response` へ委譲する（`crates/
-/// plugin-tracing/src/layer.rs` の doc「記録は on_response の 1 点に集約する」
+/// plugin-tracing/src/layer.rs` の doc「判定・記録は 1 点に集約する」
 /// を参照。`Middleware` trait には request/response を跨いで per-request 状態を
-/// 運ぶ経路がなく、`on_request` と `on_response` で独立にサンプリング判定すると
+/// 運ぶ経路がなく、`on_request` と応答時フックで独立にサンプリング判定すると
 /// 同一リクエストの記録が対にならないため）。`TracingLayer` 自体が
 /// `Sampler`（`AtomicU64`）を保持し内部可変性で判定するため、本アダプタは
 /// `&self` の不変参照のみで足りる（AGENTS.md「規約: ミドルウェア非同期 I/O
@@ -1275,11 +1275,11 @@ impl Middleware for TracingMiddleware {
     }
 
     fn on_request(&self, _head: &RequestHead) {
-        // 記録は on_response に一本化する（本 struct の doc を参照）。
+        // 記録は on_response_with_status に一本化する（本 struct の doc を参照）。
     }
 
-    fn on_response(&self, head: &RequestHead, elapsed: Duration) {
-        self.layer.record_response(head, elapsed);
+    fn on_response_with_status(&self, head: &RequestHead, status: u16, elapsed: Duration) {
+        self.layer.record_response(head, status, elapsed);
     }
 }
 
