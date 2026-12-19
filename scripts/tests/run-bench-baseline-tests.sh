@@ -114,6 +114,19 @@ for s in alloc-compare.sh alloc-unsafe.sh; do
     if bash -n "${ROOT}/benches/${s}"; then echo "PASS: ${s} の構文"; else echo "FAIL: ${s} の構文"; FAIL=1; fi
 done
 if bash "${ROOT}/benches/alloc-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: alloc-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: alloc-compare.sh が未知サブコマンドを拒否"; fi
+# セッション方式（#1321）: 計画は large-rc・c=256・4 腕・指定のセッション数で、--profile のときだけ serve --profile と回収が増える。端数・不正値は拒否
+AC="${ROOT}/benches/alloc-compare.sh"
+AC_PLAN="$(bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 16 2>&1)"
+AC_PLAN_ON="$(bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 16 --profile on 2>&1)"
+if grep -q 'sessions x16, arms=glibc,glibcaa,mimalloc,jemalloc, large-rc, c=256' <<<"${AC_PLAN}" && ! grep -q -- '--profile\|profile(' <<<"${AC_PLAN}" \
+    && grep -q "serve --max-seconds [0-9]* --profile'" <<<"${AC_PLAN_ON}" && grep -q 'profile/large-rc.tar.gz' <<<"${AC_PLAN_ON}" \
+    && grep -q 'sessions x40,' <<<"$(bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x 2>&1)"; then echo "PASS: alloc-compare.sh run の計画（セッション方式・--profile）"; else echo "FAIL: alloc-compare.sh run の計画"; FAIL=1; fi
+if ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 12 >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --sessions 0 >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
+    && ! bash "${AC}" run --dry-run 'a b' --out-dir /tmp/x >/dev/null 2>&1 \
+    && ! ALLOC_SESSIONS=6 bash "${AC}" drive-sessions >/dev/null 2>&1; then echo "PASS: alloc-compare.sh が端数のセッション数・不正な引数を拒否"; else echo "FAIL: alloc-compare.sh の引数検査"; FAIL=1; fi
 # S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
 cat >"${T}/sp ace/spike" <<'SPIKE'
 #!/bin/sh
