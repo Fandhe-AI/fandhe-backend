@@ -1393,11 +1393,11 @@
         },
         {
           "path": "docs/design/per-core-runtime-decision.md",
-          "sha256": "ee6ec5991c0ce3913b761b23f9177fad3f70dae16a5b4086fc00610c5ea4c4b7"
+          "sha256": "156859143a2372dc5d845450b01d40353059383f4352777887ba32d0040469e7"
         },
         {
           "path": "docs/design/world-fastest-plan.md",
-          "sha256": "1bcf75b2ead9d11884cb760d116ca83cf133636f4ea863a09896fb9d44ce2e7e"
+          "sha256": "8d889bfbaa960091d7a3d8248423031a806f6cce198d398d48154a712dd51385"
         }
       ],
       "targeted_worker_p99": {
