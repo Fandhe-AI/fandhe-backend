@@ -36,6 +36,9 @@ COLUMNS = ("source", "impl", "cell", "session", "conns", "profile_tag", "state",
 # #1313 の data/issue1313/sessions-lock.csv と同じ列（--format issue1313。slow_0975 は --slow-factor 0.975 のときの名前）
 COLUMNS_1313 = ("impl", "session", "rps", "cpu_us_per_req", "pinned_cpu_us_per_req", "slow_0975", "lll_lock_wait_pct", "futex_pct",
                 "server_vol_ctxt_per_s", "server_nonvol_ctxt_per_s", "ctxt_per_s", "pinned_idle_cpu_s", "pinned_softirq_cpu_s")
+# 出力するときだけ丸める桁数。行の値は丸めずに持ち、遅い回・シグネチャ・集計の判定は丸める前の値で行う
+ROUND_DIGITS = {"lll_lock_wait_pct": 3, "futex_pct": 3, "server_vol_ctxt_per_s": 1, "server_nonvol_ctxt_per_s": 1, "rps": 1, "median_rps": 1,
+                "cpu_us_per_req": 3, "pinned_cpu_us_per_req": 3}
 SUMMARY_COLUMNS = ("source", "impl", "cell", "sessions", "measured", "unavailable", "slow", "slow_signature", "slow_vol_ctxt", "signature",
                    "slow_unavailable", "ctxt_unavailable", "slow_undetermined")
 
@@ -120,7 +123,7 @@ def session_metrics(ent):
     tc = vm.get("task_ctxt") if isinstance(vm.get("task_ctxt"), dict) else {}
     for k, col in (("voluntary", "server_vol_ctxt_per_s"), ("nonvoluntary", "server_nonvol_ctxt_per_s")):
         v = _num(tc.get(k))
-        m[col] = round(v / w, 1) if v is not None and w else None
+        m[col] = v / w if v is not None and w else None
     cpu = vm.get("cpu") if isinstance(vm.get("cpu"), dict) else {}
     pin = cpu.get("pinned") if isinstance(cpu.get("pinned"), dict) else {}
     m["pinned_idle_cpu_s"], m["pinned_softirq_cpu_s"] = _num(pin.get("idle")), _num(pin.get("softirq"))
@@ -137,7 +140,7 @@ def session_metrics(ent):
     if r is None or not r[0]:
         return dict(m, state="fold_truncated")
     total, lock, futex = r
-    m.update(samples=total, lll_lock_wait_pct=round(100.0 * lock / total, 3), futex_pct=round(100.0 * futex / total, 3))
+    m.update(samples=total, lll_lock_wait_pct=100.0 * lock / total, futex_pct=100.0 * futex / total)
     return dict(m, state="ok")
 
 
@@ -208,16 +211,15 @@ def build_rows(prof, rps, cpu, ref_med, slow_factor, sig_lock, sig_ctxt, label, 
         row = dict.fromkeys(COLUMNS)
         row.update(m, source=label, impl=impl, cell=cell, session=sess, profile_tag=tag, conns=(conns or {}).get(key))
         if key in rps:
-            row["rps"] = round(rps[key], 1)
+            row["rps"] = rps[key]
             src, med = ("ref", ref_med.get((impl, cell))) if ref_med is not None else ("own", own.get((impl, cell)))
             row["median_src"] = src
             if med is not None:
-                row["median_rps"] = round(med, 1)
+                row["median_rps"] = med
                 row["slow"] = int(rps[key] < med * slow_factor)
         cu = cpu.get(key)
         if cu:
-            row["cpu_us_per_req"] = None if cu[0] is None else round(cu[0], 3)
-            row["pinned_cpu_us_per_req"] = None if cu[1] is None else round(cu[1], 3)
+            row["cpu_us_per_req"], row["pinned_cpu_us_per_req"] = cu
         lk, vc = row.get("lll_lock_wait_pct"), row.get("server_vol_ctxt_per_s")
         row["signature"] = None if lk is None or vc is None else int(lk > sig_lock and vc > sig_ctxt)
         rows.append(row)
@@ -254,7 +256,12 @@ def to_csv(rows, columns, header=True, rename=None):
     if header:
         w.writerow(columns)
     for r in rows:
-        w.writerow(["" if r.get((rename or {}).get(c, c)) is None else r[(rename or {}).get(c, c)] for c in columns])
+        cells = []
+        for c in columns:
+            k = (rename or {}).get(c, c)
+            v = r.get(k)
+            cells.append("" if v is None else (round(v, ROUND_DIGITS[k]) if k in ROUND_DIGITS else v))
+        w.writerow(cells)
     return buf.getvalue()
 
 

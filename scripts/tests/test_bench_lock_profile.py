@@ -42,7 +42,7 @@ def folded(lock=0, futex=0, other=1000):
     return "".join("%s %d\n" % kv for kv in sorted(lines.items()) if kv[1] > 0).encode()
 
 
-def write_session(run, tag, impl, lock=0, futex=0, perf="recorded", fold="ok", gz=True, corrupt=False, **vmkw):
+def write_session(run, tag, impl, lock=0, futex=0, perf="recorded", fold="ok", gz=True, corrupt=False, other=1000, **vmkw):
     d = Path(run) / tag / impl
     d.mkdir(parents=True)
     (d / "meta.json").write_text("{}")  # pack は meta.json のある窓だけを拾う（tar には入らない）
@@ -51,7 +51,7 @@ def write_session(run, tag, impl, lock=0, futex=0, perf="recorded", fold="ok", g
     (d / "profile.json").write_text(json.dumps(prof))
     (d / "vm.json").write_text("{}")
     if gz:
-        (d / "stacks.folded.gz").write_bytes(b"not gzip" if corrupt else gzip.compress(folded(lock, futex), mtime=0))
+        (d / "stacks.folded.gz").write_bytes(b"not gzip" if corrupt else gzip.compress(folded(lock, futex, other), mtime=0))
 
 
 def client_out(path, rps_by):
@@ -100,6 +100,24 @@ class Definitions(Base):
         self.assertEqual(float(r["server_vol_ctxt_per_s"]), 4060.4)  # #1313 の CSV 1 行目と同じ値（42504 / 10.468）
         self.assertEqual((r["state"], r["session"], r["cell"], r["profile_tag"]), ("ok", "0", "large-rc", "s0000-large-rc"))
         self.assertEqual((r["rps"], r["slow"]), ("", ""))  # RPS を渡さなければ遅い回は出さない
+
+    def test_thresholds_use_unrounded_values(self):
+        # ロック待ち 10/1999 = 0.50025%（表示は 0.5）、自発的 ctxt/s 60000/9.99999 = 6000.006（表示は 6000.0）は閾値を超える
+        write_session(self.run_dir, "s0000-large-rc", "fandhe", lock=10, other=1879, vol=60000, window=9.99999)
+        # 9/1999 = 0.450% と、ちょうど 6000/s（60000/10）は超えない
+        write_session(self.run_dir, "s0001-large-rc", "fandhe", lock=9, other=1880, vol=90000)
+        write_session(self.run_dir, "s0002-large-rc", "fandhe", lock=30, other=1879, vol=60000, window=10.0)
+        co = self.t / "c.out"
+        client_out(co, {("fandhe", s): (50000.0 if s < 3 else 60000.0) for s in range(7)})
+        rc, out, err = run_main(["--input", str(self.pack()), "--client-out", str(co)])
+        self.assertEqual(rc, 0, err)
+        rows = {int(r["session"]): r for r in rows_of(out)}
+        self.assertEqual((rows[0]["samples"], rows[0]["lll_lock_wait_pct"], rows[0]["server_vol_ctxt_per_s"]), ("1999", "0.5", "6000.0"))
+        self.assertEqual([rows[s]["signature"] for s in (0, 1, 2)], ["1", "0", "0"])
+        rc, out, _ = run_main(["--input", str(self.pack()), "--client-out", str(co), "--format", "summary"])
+        (s,) = rows_of(out)
+        # slow_vol_ctxt は回 0（6000.006）と回 1（9000）。ちょうど 6000/s の回 2 は数えない
+        self.assertEqual((s["signature"], s["slow_signature"], s["slow_vol_ctxt"]), ("1", "1", "2"))
 
     def test_tar_and_extracted_dir_give_the_same_rows(self):
         write_session(self.run_dir, "s0000-large-rc", "fandhe", lock=5)
