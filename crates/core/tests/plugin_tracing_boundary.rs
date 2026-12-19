@@ -319,24 +319,49 @@ async fn assert_recorded_status(target: &str, expected: u16) -> String {
     wire
 }
 
+/// ワイヤ上の応答からヘッダ `name` の値を取り出す（無ければ `None`）。
+fn header<'a>(wire: &'a str, name: &str) -> Option<&'a str> {
+    let (head, _body) = wire.split_once("\r\n\r\n").expect("ヘッド終端があるはず");
+    head.split("\r\n").skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// 長さ指定の応答のヘッダとボディを検証する。`Content-Type` は、ハンドラも
+/// `RewriteTo503` も設定しないため付かないことを期待する。
+fn assert_fixed_response(wire: &str, body: &str) {
+    let length = body.len().to_string();
+    assert_eq!(
+        header(wire, "Content-Length"),
+        Some(length.as_str()),
+        "{wire}"
+    );
+    assert_eq!(header(wire, "Transfer-Encoding"), None, "{wire}");
+    assert_eq!(header(wire, "Content-Type"), None, "{wire}");
+    assert!(wire.ends_with(&format!("\r\n\r\n{body}")), "{wire}");
+}
+
+/// `StatusHandler` の chunked 応答のヘッダとボディを検証する。
+fn assert_chunked_response(wire: &str, content_type: Option<&str>) {
+    assert_eq!(header(wire, "Transfer-Encoding"), Some("chunked"), "{wire}");
+    assert_eq!(header(wire, "Content-Length"), None, "{wire}");
+    assert_eq!(header(wire, "Content-Type"), content_type, "{wire}");
+    assert!(wire.ends_with("\r\n\r\n5\r\nchunk\r\n0\r\n\r\n"), "{wire}");
+}
+
 #[tokio::test]
 async fn recorded_status_matches_normal_response() {
     for (target, status) in [("/ok", 200), ("/missing", 404), ("/error", 500)] {
         let wire = assert_recorded_status(target, status).await;
-        assert!(wire.contains("\r\nContent-Length: 4\r\n"), "{wire}");
-        assert!(wire.ends_with("\r\n\r\nbody"), "{wire}");
+        assert_fixed_response(&wire, "body");
     }
 }
 
 #[tokio::test]
 async fn recorded_status_matches_streaming_response() {
     let wire = assert_recorded_status("/stream", 202).await;
-    assert!(
-        wire.contains("\r\nTransfer-Encoding: chunked\r\n"),
-        "{wire}"
-    );
-    assert!(wire.contains("\r\nContent-Type: text/plain\r\n"), "{wire}");
-    assert!(wire.ends_with("5\r\nchunk\r\n0\r\n\r\n"), "{wire}");
+    assert_chunked_response(&wire, Some("text/plain"));
 }
 
 /// `Interceptor::map_response` がステータスを変えた場合、ハンドラの返した値ではなく
@@ -344,9 +369,9 @@ async fn recorded_status_matches_streaming_response() {
 #[tokio::test]
 async fn recorded_status_is_final_value_after_map_response() {
     let wire = assert_recorded_status("/rewrite", 503).await;
-    assert!(wire.contains("\r\nContent-Length: 9\r\n"), "{wire}");
-    assert!(wire.ends_with("\r\n\r\nrewritten"), "{wire}");
+    assert_fixed_response(&wire, "rewritten");
 
+    // `RewriteTo503` は応答を作り直すため、元の `text/plain` は引き継がれない。
     let wire = assert_recorded_status("/stream-rewrite", 503).await;
-    assert!(wire.ends_with("5\r\nchunk\r\n0\r\n\r\n"), "{wire}");
+    assert_chunked_response(&wire, None);
 }
