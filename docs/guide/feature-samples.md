@@ -98,7 +98,7 @@ let sub = verified.claims().sub().ok_or("unauthenticated")?;
 ### 別オリジンのブラウザから呼ぶ
 
 `POST /graphql` は `Router` の外で処理されますが、プリフライトの `OPTIONS /graphql` は `Router` に
-届きます。`Router` に同じパスのルートがないと `404` になるので、[CORS の配線](#corsfandhe-backend-plugin-cors)に
+届きます。`Router` に同じパスのルートがないと `404` になるので、「cors」の節の配線に
 加えて `POST /graphql` を登録してください。
 
 ```rust,ignore
@@ -356,14 +356,17 @@ curl -si --path-as-is localhost:3005/static/../Cargo.toml
   少数の動的エンドポイント」構成にしたい場合は
   `StaticFilesConfig::builder("/", root).fallthrough_on_miss(true)` を使い、
   配信対象を確定できない GET を既定 `Handler` へフォールスルーさせます
-- `HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（公開版 0.6.1 には含まれません）。
-  `mount` 配下の `HEAD` は静的層が先に応答するため、同じパスにファイルがあると自作の `HEAD` ルートには
-  届きません。ファイルのないパスは、`GET` と同じく `fallthrough_on_miss(true)` のときだけ届きます
 
 `fandhe-backend-plugin-static` へ直接依存しなくても、`static` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_static::StaticFilesConfig` として同じ型を
 参照できます。
+
+### HEAD への応答
+
+`HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（公開版 0.6.1 には含まれません）。
+`mount` 配下の `HEAD` は静的層が先に応答するため、同じパスにファイルがあると自作の `HEAD` ルートには
+届きません。ファイルのないパスは、`GET` と同じく `fallthrough_on_miss(true)` のときだけ届きます。
 
 ### Content-Type の推定とカスタムマッピング
 

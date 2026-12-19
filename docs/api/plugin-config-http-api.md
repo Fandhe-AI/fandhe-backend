@@ -75,7 +75,7 @@
 | 構築時検証 | `build()` は `Result<_, StaticConfigError>`。`mount` の形式不正（`InvalidMount`）・`root` の canonicalize 失敗（`RootNotAccessible`）・非ディレクトリ（`RootNotADirectory`）・`mime` マッピングの拡張子/Content-Type 不正（`InvalidMimeMapping`、CR/LF 等のヘッダインジェクション対策込み）を起動前に検出 |
 
 - 注意: 二層防御（I/O 前の字句検証 + canonicalize 後の root 配下検証）でパストラバーサル・シンボリックリンク脱出を拒否。先頭ドットセグメント（`.env`・`.git/config` 等）も配信拒否。未検出・検証失敗・サイズ超過は**一律 404**（存在秘匿）
-- 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#staticfandhe-backend-plugin-static) を参照（未公開。0.6.1 は `GET` だけを扱う）
+- 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#head-への応答) を参照（未公開。0.6.1 は `GET` だけを扱う）
 
 ## 2.7 plugin-tracing（`tracing`）
 
