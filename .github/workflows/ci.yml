@@ -448,6 +448,12 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps
 
+      # feature の付いた API へのリンクは、全 feature では解決できても feature なしで切れる。
+      - name: cargo doc --workspace --no-deps（feature なし）
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
       # 保存前の target 縮小（clippy ジョブと同一方針）。
       - name: Slim cargo target for cache
         shell: bash
@@ -672,6 +678,13 @@ jobs:
       - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
         run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
 
+      # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
+      # cargo・ネットワーク不要の版の照合だけをここで行う。
+      - name: standalone-crates-io-check.sh --versions-only（examples/README.md の版の照合）
+        run: |
+          bash scripts/tests/run-standalone-crates-io-tests.sh
+          bash scripts/standalone-crates-io-check.sh --versions-only
+
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh
       # 本体を PR の必須ゲートとして組み込む対応（完遂判定への接続）は #82 のスコープ。
@@ -783,6 +796,67 @@ jobs:
       # 判定ロジック（引数検証・fail-closed・discrimination・CI ステップ存在確認）のセルフテスト。
       - name: run-openapi-ts-negative-tests.sh（openapi-ts-negative.sh のセルフテスト）
         run: bash scripts/tests/run-openapi-ts-negative-tests.sh
+
+      # 受け入れ検証（scripts/accept/）の判定ロジックのセルフテスト。本体は cargo のビルドや負荷計測を
+      # 伴うため CI では実行しない。いずれもネットワーク・cargo ビルド不要（bash・awk・jq だけで動く）。
+      - name: run-openapi-accept-tests.sh（openapi-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-openapi-accept-tests.sh
+
+      - name: run-hub-wiring-accept-tests.sh（hub-wiring-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-hub-wiring-accept-tests.sh
+
+      - name: run-jwt-verify-accept-tests.sh（jwt-verify-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-jwt-verify-accept-tests.sh
+
+      - name: run-plugin-mechanism-accept-tests.sh（plugin-mechanism-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-plugin-mechanism-accept-tests.sh
+
+      - name: run-webrtc-accept-tests.sh（webrtc-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-webrtc-accept-tests.sh
+
+      - name: run-graphql-accept-tests.sh（graphql-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-graphql-accept-tests.sh
+
+      - name: run-websocket-accept-tests.sh（websocket-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-websocket-accept-tests.sh
+
+      - name: run-ai-autonomy-accept-tests.sh（ai-autonomy-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-ai-autonomy-accept-tests.sh
+
+      # 第三者検証の採点・集計と、ベンチの道具のセルフテスト。合成データと偽のコマンドだけを使い、
+      # 実際の計測・ビルド・クラウドの操作はしない。計測そのものは従来どおり手動で行う。
+      - name: run-third-party-feasibility-tests.sh（third-party-feasibility-verify.sh のセルフテスト）
+        run: bash scripts/tests/run-third-party-feasibility-tests.sh
+
+      - name: run-third-party-stability-tests.sh（third-party-stability-aggregate.sh のセルフテスト）
+        run: bash scripts/tests/run-third-party-stability-tests.sh
+
+      - name: run-bench-band-majority-tests.sh（一次判定の 3 帯域・多数決のセルフテスト）
+        run: bash scripts/tests/run-bench-band-majority-tests.sh
+
+      - name: run-bench-open-loop-tests.sh（benches/lib/open-loop.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-open-loop-tests.sh
+
+      - name: run-bench-probe-null-tests.sh（上限プローブの描画・匿名化のセルフテスト）
+        run: bash scripts/tests/run-bench-probe-null-tests.sh
+
+      - name: run-bench-loadgen-ceiling-tests.sh（benches/loadgen-ceiling.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-loadgen-ceiling-tests.sh
+
+      - name: run-bench-reject-tests.sh（benches/bench-reject.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-reject-tests.sh
+
+      - name: run-bench-aa-mde-tests.sh（benches/aa-mde.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-aa-mde-tests.sh
+
+      - name: run-bench-world-fastest-spikes-tests.sh（スパイク結果の集約のセルフテスト）
+        run: bash scripts/tests/run-bench-world-fastest-spikes-tests.sh
+
+      - name: run-bench-accept-ab-tests.sh（accept-ab の集計 のセルフテスト）
+        run: bash scripts/tests/run-bench-accept-ab-tests.sh
+
+      - name: run-bench-baseline-tests.sh（2 台構成の計測・判定の道具 のセルフテスト）
+        run: bash scripts/tests/run-bench-baseline-tests.sh
 
   # --------------------------------------------------
   # pay-for-what-you-use 検証（TASK-2.2、#19）: プラグイン feature 無効時に当該

@@ -60,6 +60,25 @@ impl SendBuffer {
         &self.buf
     }
 
+    /// [`Self::serialize_response`] と同じヘッダ部だけを返す（`HEAD` への応答、RFC 9110 9.3.2）。
+    ///
+    /// `Content-Length` は落とした本文の長さのまま残る。ヘッダ値は CR・LF を含められないため、
+    /// 最初の空行が必ずヘッダ部の終端になる。
+    pub(crate) fn serialize_response_head(
+        &mut self,
+        response: &Response,
+        keep_alive: bool,
+        date: Option<&HttpDate>,
+    ) -> &[u8] {
+        response.serialize_into_with_date(keep_alive, date, &mut self.buf);
+        let end = self
+            .buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map_or(self.buf.len(), |i| i + 4);
+        &self.buf[..end]
+    }
+
     /// 応答送信完了後に呼び、容量が [`MAX_RETAINED_CAPACITY`] を超えていれば
     /// 縮小する。
     pub(crate) fn shrink_if_oversized(&mut self) {
@@ -108,6 +127,19 @@ mod tests {
             "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n\
              Content-Length: 7\r\n\r\npayload"
         );
+    }
+
+    #[test]
+    fn serialize_response_head_keeps_headers_and_drops_body() {
+        let mut send_buf = SendBuffer::new();
+        let res = Response::new(200, b"a\r\n\r\nb".to_vec());
+        let wire = send_buf.serialize_response_head(&res, false, None);
+        assert_eq!(
+            wire,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n"
+        );
+        let wire = send_buf.serialize_response_head(&Response::empty(404), true, None);
+        assert!(wire.ends_with(b"Content-Length: 0\r\n\r\n"));
     }
 
     #[test]

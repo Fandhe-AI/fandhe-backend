@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# benches/lib/world_fastest_spikes.py のオフライン・セルフテスト（手動専用、CI 未配線）。
+# benches/lib/world_fastest_spikes.py のオフライン・セルフテスト（ci.yml の unsafe-triage ジョブから呼ばれる）。
 # 実行: bash scripts/tests/run-bench-world-fastest-spikes-tests.sh
 set -uo pipefail
 

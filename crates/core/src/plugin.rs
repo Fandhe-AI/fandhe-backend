@@ -429,13 +429,19 @@ pub(crate) async fn try_intercept(
     // 有効で配信対象を確定できないとき `try_handle_static` は `None` を返し、通常の対象外パスと
     // 同じ経路で既定 `Handler` へフォールスルーする（mount `/` で静的サイトと `Router` の動的
     // ルートを共存できる）。
+    // `HEAD` にも `GET` と同じ応答（本文付き）が返る。本文を送らないのは呼び出し元の責務で、
+    // 他のプラグインは `HEAD` を扱わないため、`HEAD` の `Some` は必ずこの分岐から返る。
     #[cfg(feature = "static")]
     {
-        if let Some(config) = server.static_files_config()
-            && let Some(response) =
+        if let Some(config) = server.static_files_config() {
+            let response = if head.method() == "HEAD" {
+                fandhe_backend_plugin_static::try_handle_static_head(head, config).await
+            } else {
                 fandhe_backend_plugin_static::try_handle_static(head, config).await
-        {
-            return Some(response);
+            };
+            if response.is_some() {
+                return response;
+            }
         }
     }
 
