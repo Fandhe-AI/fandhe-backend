@@ -48,7 +48,7 @@ class Summarize(unittest.TestCase):
             for n in (1, 2, 3):
                 write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
             self.assertAlmostEqual(mi["median_pct"], -5.0, places=3)
             self.assertEqual((mi["same_sign"], mi["n"]), (3, 3))
@@ -63,7 +63,7 @@ class Summarize(unittest.TestCase):
                 # busy 120 は 2 コア分（各 60%）で飽和条件（最小コア 95% 以上）を満たさない
                 write_round(d, n, {"glibc": 120, "glibcaa": 120, "mimalloc": 100, "jemalloc": 120})
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             self.assertIn("サーバ未飽和", ac.invalid_reason(res["glibc|small|ka|256"]))
             text = ac.render(rounds, res, meta, 256)
             self.assertIn("参考のみ（A/A の有効ラウンドが 0/2", text)
@@ -78,7 +78,7 @@ class Summarize(unittest.TestCase):
                 f.unlink()
             write_round(d, 4, {"glibc": 100, "glibcaa": 100, "mimalloc": 90, "jemalloc": 100})
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
             self.assertEqual((mi["n"], mi["rounds_total"]), (3, 4))
             self.assertIn("ラウンド4: 全反復が無効", mi["excluded"][0])
@@ -88,7 +88,7 @@ class Summarize(unittest.TestCase):
                 f.unlink()
             write_round(d, 3, {"glibc": 100, "glibcaa": 100, "mimalloc": 90, "jemalloc": 100})
             rounds, cells, meta = ac.collect(d)
-            text = ac.render(rounds, ac.summarize(rounds, cells), meta, 256)
+            text = ac.render(rounds, ac.summarize(cells), meta, 256)
             self.assertIn("参考のみ（A/A の有効ラウンドが 2/4", text)
 
     def test_invalid_run_is_dropped_before_aggregation(self):
@@ -106,7 +106,7 @@ class Summarize(unittest.TestCase):
                 lines.append(ln)
             p.write_text("\n".join(lines) + "\n")
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
             self.assertEqual((mi["n"], mi["rounds_total"]), (2, 3))
             self.assertIn("全反復が無効", mi["excluded"][0])
@@ -146,7 +146,7 @@ class Summarize(unittest.TestCase):
                 write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
                 self._add_conns512(d, n, 1010.0)  # 256 -> 512 で +1%（飽和）
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             self.assertEqual(res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]["n"], 3)
             self.assertFalse(res["mimalloc|small|ka|256"]["growth_unverified"])
             # 512 側は次の接続数が無いので未検証
@@ -156,7 +156,7 @@ class Summarize(unittest.TestCase):
                 write_round(d, n, {"glibc": 200, "glibcaa": 200, "mimalloc": 190, "jemalloc": 200})
                 self._add_conns512(d, n, 1100.0)  # +10% は未飽和
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             mi = res["mimalloc|small|ka|256"]["vs_control"]["cpu_us"]
             self.assertEqual(mi["n"], 0)
             self.assertIn("RPS 伸び", mi["excluded"][0])
@@ -178,7 +178,7 @@ class Summarize(unittest.TestCase):
                     out.append(ln)
                 p.write_text("\n".join(out) + "\n")
             rounds, cells, meta = ac.collect(d)
-            res = ac.summarize(rounds, cells)
+            res = ac.summarize(cells)
             self.assertTrue(res["mimalloc|small|ka|256"]["growth_unverified"])
             self.assertFalse(res["glibc|small|ka|256"]["growth_unverified"])
 

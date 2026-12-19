@@ -101,7 +101,7 @@ def check_run_field(rec, what):
         raise InputError(what + " の run が 1 以上の整数でない")
 
 
-def check_runs(meta, sessions, m5, sched):
+def check_runs(meta, sessions, m5):
     """実行（VM）番号の連続性・重複・順序を検査し、実行ごとの件数を返す。
 
     - meta.runs の run が 1..K の連続、boot（VM の起動識別子の短縮ハッシュ）が実行間で重複しない。
@@ -555,7 +555,7 @@ def build_v1(arm, sessions, m5, meta, manifest, rounds, rounds5, run_stamp):
 def analyze(sessions, m5, meta, manifest, sched, seed, boot, t_ref, t_ref_note):
     arms = sched["arms"]
     rounds, rounds5 = sched["rounds_m13"], sched["rounds_m5"]
-    runs = check_runs(meta, sessions, m5, sched)
+    runs = check_runs(meta, sessions, m5)
     h = meta.get("harness") or {}
     w, c = JUDGE_POINT
     stats = {a: {} for a in arms}
@@ -946,7 +946,7 @@ def main(argv):
             meta = read_json(need["--meta"])
             if not isinstance(meta, dict):
                 raise InputError("meta が object でない")
-            check_runs(meta, load_m13(need["--sessions"], arms), load_m5(need["--m5"], arms), sched)
+            check_runs(meta, load_m13(need["--sessions"], arms), load_m5(need["--m5"], arms))
         elif cmd == "check-topology":
             sc, lc, tf = get_opt(args, "--server"), get_opt(args, "--loadgen"), get_opt(args, "--topology")
             if not (sc and lc and tf):
