@@ -68,13 +68,14 @@ fi
 echo ""
 echo "===== node/npm 不在時の fail-closed 挙動 ====="
 
-# PATH から node/npm を含むディレクトリのみを取り除いた PATH で実行し、自動ダウンロード
-# せず非 0 終了 + 導入コマンド案内を行うことを確認する（dirname 等の基本コマンドは
-# 残す。前提ツールを自動ダウンロードしない既存規約）。
-node_dir="$(dirname "$(command -v node)")"
-filtered_path="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -vF -- "${node_dir}" | paste -sd: -)"
+# 判定までに使う外部コマンドだけを置いた PATH で実行する。PATH から node のディレクトリを
+# 除く方式は、node が複数ある環境や /usr/bin にある環境で「node 不在」を作れない。
+no_node_bin="$(mktemp -d)"
+trap 'rm -rf "${no_node_bin}"' EXIT
+ln -s "$(command -v dirname)" "${no_node_bin}/dirname"
+bash_path="$(command -v bash)"
 set +e
-no_tool_output="$(PATH="${filtered_path}" bash "${OPENAPI_TS_SH}" 2>&1)"
+no_tool_output="$(PATH="${no_node_bin}" "${bash_path}" "${OPENAPI_TS_SH}" 2>&1)"
 actual=$?
 set -e
 if [ "${actual}" -ne 0 ]; then

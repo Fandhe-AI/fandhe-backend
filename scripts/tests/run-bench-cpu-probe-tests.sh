@@ -22,6 +22,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 PASS_COUNT=0
 FAIL_COUNT=0
+SKIP_COUNT=0
 
 fail() {
     echo "FAIL: $1" >&2
@@ -32,6 +33,16 @@ pass() {
     echo "PASS: $1"
     PASS_COUNT=$((PASS_COUNT + 1))
 }
+
+skip() {
+    echo "SKIP: $1"
+    SKIP_COUNT=$((SKIP_COUNT + 1))
+}
+
+# 実 /proc を使うケースの実行可否。/proc の有無ではなく OS で決める（Linux で /proc を
+# 読めないのは異常なので、SKIP にせず失敗させる）。
+IS_LINUX=0
+if [ "$(uname -s)" = "Linux" ]; then IS_LINUX=1; fi
 
 assert_eq() {
     local desc="$1" expected="$2" actual="$3"
@@ -146,7 +157,9 @@ echo "===== probe_read_self_children_jiffies: 実 /proc/self 経由の子プロ�
 # oha の代わりに CPU を確実に消費する perl ワンライナーをコマンド置換
 # （`out="$(...)"`）経由で実行し、bench-http.sh と同じ「同期実行 + 即時 wait」の
 # 形状で子プロセス CPU が正しく帰属されることを確認する。
-if command -v perl >/dev/null 2>&1; then
+if [ "${IS_LINUX}" -ne 1 ]; then
+    skip "子プロセスの CPU 帰属の実測（/proc/self/stat は Linux だけにある。実行環境: $(uname -s)）"
+elif command -v perl >/dev/null 2>&1; then
     # NOTE: 本検証は「トップレベルスクリプトプロセスが直接 wait する」実運用の
     # 形状（`bench-http.sh` の `for` ループ本体と同じ、追加のコマンド置換や
     # サブシェルで包まない形）を再現する必要がある。`before`/`out`/`after` の
@@ -170,7 +183,7 @@ if command -v perl >/dev/null 2>&1; then
         fail "子プロセス CPU 消費が観測できなかった（before=${before_val} after=${after_val}）。oha 帰属ロジックが機能しない可能性"
     fi
 else
-    echo "SKIP: perl が見つからないため probe_read_self_children_jiffies の実測検証を省略"
+    skip "perl が見つからないため probe_read_self_children_jiffies の実測検証を省略"
 fi
 
 echo "===== 受け入れ基準 3: 実負荷注入による汚染検出（実 /proc/stat 使用） ====="
@@ -185,10 +198,6 @@ cleanup_busy() {
     fi
 }
 trap 'cleanup_busy; rm -rf "${TMP_TEST_DIR}"' EXIT
-
-# ダミー「サーバ」プロセス（sleep）を用意し、probe_read_pid_jiffies の対象にする。
-sleep 10 &
-DUMMY_SERVER_PID="$!"
 
 measure_window() {
     # 引数: $1 窓の秒数
@@ -212,35 +221,43 @@ measure_window() {
     probe_external_share "${total_b}" "${total_a}" "${busy_b}" "${busy_a}" "${attributed_b}" "${attributed_a}"
 }
 
-# 非注入窓（ベースライン。占有率が低いことを期待するが、共有ホスト上のテスト
-# 実行では厳密な閾値比較はしない。注入窓との相対比較で検知能力を確認する）。
-share_clean="$(measure_window 1)"
-
-for _ in $(seq 1 "${NPROC}"); do
-    (while :; do :; done) &
-    BUSY_PIDS+=("$!")
-done
-share_contaminated="$(measure_window 1)"
-cleanup_busy
-BUSY_PIDS=()
-
-kill "${DUMMY_SERVER_PID}" 2>/dev/null || true
-wait "${DUMMY_SERVER_PID}" 2>/dev/null || true
-
-echo "  非注入窓の外部占有率: ${share_clean}%"
-echo "  注入窓の外部占有率:   ${share_contaminated}%"
-
-if probe_is_contaminated "${share_contaminated}" "${EXT_CPU_MAX_PCT}"; then
-    pass "外部負荷（busy ループ ${NPROC} 個）注入時は汚染窓として検出される"
+if [ "${IS_LINUX}" -ne 1 ]; then
+    skip "実負荷注入による汚染検出（/proc/stat は Linux だけにある。実行環境: $(uname -s)）"
 else
-    fail "外部負荷注入時に汚染が検出されなかった（share=${share_contaminated}%）。ホストが極端に高並列で相対的に希釈された可能性、環境依存の SKIP 候補"
-fi
+    # ダミー「サーバ」プロセス（sleep）を用意し、probe_read_pid_jiffies の対象にする。
+    sleep 10 &
+    DUMMY_SERVER_PID="$!"
 
-if [ "${share_clean}" != "nan" ] && [ "${share_contaminated}" != "nan" ]; then
-    if LC_NUMERIC=C awk -v c="${share_clean}" -v x="${share_contaminated}" 'BEGIN { exit !(x > c) }'; then
-        pass "注入窓の外部占有率は非注入窓より明確に高い（検知能力の相対確認）"
+    # 非注入窓（ベースライン。占有率が低いことを期待するが、共有ホスト上のテスト
+    # 実行では厳密な閾値比較はしない。注入窓との相対比較で検知能力を確認する）。
+    share_clean="$(measure_window 1)"
+
+    for _ in $(seq 1 "${NPROC}"); do
+        (while :; do :; done) &
+        BUSY_PIDS+=("$!")
+    done
+    share_contaminated="$(measure_window 1)"
+    cleanup_busy
+    BUSY_PIDS=()
+
+    kill "${DUMMY_SERVER_PID}" 2>/dev/null || true
+    wait "${DUMMY_SERVER_PID}" 2>/dev/null || true
+
+    echo "  非注入窓の外部占有率: ${share_clean}%"
+    echo "  注入窓の外部占有率:   ${share_contaminated}%"
+
+    if probe_is_contaminated "${share_contaminated}" "${EXT_CPU_MAX_PCT}"; then
+        pass "外部負荷（busy ループ ${NPROC} 個）注入時は汚染窓として検出される"
     else
-        fail "注入窓の外部占有率が非注入窓以下だった（clean=${share_clean} contaminated=${share_contaminated}）"
+        fail "外部負荷注入時に汚染が検出されなかった（share=${share_contaminated}%）。ホストが極端に高並列で相対的に希釈された可能性、環境依存の SKIP 候補"
+    fi
+
+    if [ "${share_clean}" != "nan" ] && [ "${share_contaminated}" != "nan" ]; then
+        if LC_NUMERIC=C awk -v c="${share_clean}" -v x="${share_contaminated}" 'BEGIN { exit !(x > c) }'; then
+            pass "注入窓の外部占有率は非注入窓より明確に高い（検知能力の相対確認）"
+        else
+            fail "注入窓の外部占有率が非注入窓以下だった（clean=${share_clean} contaminated=${share_contaminated}）"
+        fi
     fi
 fi
 
@@ -354,7 +371,7 @@ rm -f "${ORDER_LOG_FILE}"
 trap 'cleanup_busy; rm -rf "${TMP_TEST_DIR}"' EXIT
 
 echo ""
-echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
+echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} SKIP=${SKIP_COUNT} ====="
 if [ "${FAIL_COUNT}" -gt 0 ]; then
     exit 1
 fi
