@@ -494,13 +494,9 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(r, Response::json(200, want.to_vec()));
-            assert_eq!(
-                try_handle_graphql(&h, b"broken", &config)
-                    .await
-                    .unwrap()
-                    .status,
-                400
-            );
+            // 解析に失敗した要求ではフックを呼ばず、固定の 400 を返す。
+            let r = try_handle_graphql(&h, b"broken", &config).await.unwrap();
+            assert_eq!(r, Response::json(400, INVALID_REQUEST_BODY.into()));
         }
         assert_eq!(*seen.lock().unwrap(), [Some(7), None, Some(8)]);
     }
