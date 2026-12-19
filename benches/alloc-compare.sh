@@ -20,6 +20,8 @@ BUILD_DIR="${HOME}/alloc-build"
 ARMS="glibc,glibcaa,mimalloc,jemalloc"
 SESSIONS="${ALLOC_SESSIONS:-40}"
 SESSION_CELL="large-rc"
+# サーバを固定する CPU。serve の採取（perf record -C）と perf-setup の試し採りは同じ CPU を使う
+SERVER_CPUS="${BASELINE_SERVER_CPUS:-1,2}"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 # shellcheck source=lib/sha256.sh
@@ -76,13 +78,13 @@ cmd_build() {
 }
 
 cmd_serve() {
-    local cpus="${BASELINE_SERVER_CPUS:-1,2}" ip topo
+    local ip topo
     ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "${ip}" ] || die_usage "自分の内部 IP を取得できない"
     [ -r "${BUILD_DIR}/bins" ] || die_usage "先に build を実行する"
     topo="$(lscpu -p=CPU,CORE,SOCKET 2>/dev/null | grep -v '^#' | tr '\n' ' ' || true)"
     ulimit -n 65536 2>/dev/null || true
-    BL_IMPLS="${ARMS}" exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${cpus}" \
+    BL_IMPLS="${ARMS}" exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${SERVER_CPUS}" \
         --bins "$(cat "${BUILD_DIR}/bins")" --topology "${topo}" --pidfile "${HOME}/alloc-serve.pid" "$@"
 }
 
@@ -169,7 +171,7 @@ cmd_run() {
 cmd_perf_setup() {
     [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
     perf_setup
-    perf_probe "${BASELINE_SERVER_CPUS:-1,2}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・サンプル 0 件）"
+    perf_probe "${SERVER_CPUS}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・サンプル 0 件）"
 }
 
 cmd_summarize() {

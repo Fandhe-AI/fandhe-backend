@@ -251,6 +251,31 @@ class Sessions(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), ",".join(self.ARMS))
 
+    def test_serve_and_perf_probe_use_the_same_cpus(self):
+        import os
+        import subprocess
+        # python3 は exec で起動されるため PATH の偽物、それ以外は関数で差し替える
+        code = """set -euo pipefail
+source "$1"
+uname() { echo Linux; }; hostname() { echo server-addr; }; lscpu() { echo 0,0,0; }
+perf_setup() { :; }; perf_probe() { echo "probe $1"; }
+echo x >"${BUILD_DIR}/bins"
+cmd_perf_setup
+cmd_serve"""
+        for cpus in (None, "3,4"):
+            with self.subTest(cpus=cpus), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "alloc-build").mkdir()
+                fake = Path(d) / "python3"
+                fake.write_text('#!/bin/sh\necho "serve $*"\n')
+                fake.chmod(0o755)
+                env = {k: v for k, v in os.environ.items() if k != "BASELINE_SERVER_CPUS"}
+                env.update(HOME=d, PATH=d + os.pathsep + env["PATH"], **({"BASELINE_SERVER_CPUS": cpus} if cpus else {}))
+                r = subprocess.run(["bash", "-c", code, "_", str(ROOT / "benches" / "alloc-compare.sh")], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                probe, serve = r.stdout.splitlines()
+                self.assertEqual(probe, "probe " + (cpus or "1,2"))
+                self.assertIn(" --cpus %s " % (cpus or "1,2"), serve)
+
     def test_profile_compare_splits_slow_sessions_per_arm(self):
         import profile_compare as pc
         with tempfile.TemporaryDirectory() as d:

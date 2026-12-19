@@ -45,9 +45,9 @@
   専用）/ BLOCKED（exit 2、専有ロック取得不能・ビルド失敗・静穏未達・baseline /
   `CORE_BIN` バイナリ未整備等の決定論的な環境失敗。`benches/README.md` 592〜625 行、
   イシュー #478/#479）
-- **再試行契約**（`benches/lib/exclusive.sh` の `nfr6_run_with_fail_retry`、
-  `FAIL_RETRIES`）: FAIL のみ再試行・PASS は再試行しない・BLOCKED は再試行しない・
-  週次 schedule は `FAIL_RETRIES=1`（2 連続 FAIL で退行確定）
+- **再試行契約**（策定時。5.1 節の多数決へ置き換え済みで、この設定は削除した）:
+  FAIL のみ再試行し、PASS・BLOCKED は再試行しなかった。
+  週次 schedule は FAIL 時に 1 回だけ再試行していた（2 連続 FAIL で退行確定）
 - **週次ベンチ自動起票**（`.github/workflows/bench-schedule.yml`、
   `docs/design/bench-scheduled-run.md`）: 非 0（FAIL または BLOCKED）終了で
   `bench-regression` ラベルの Issue を自動起票。タイトルで FAIL/BLOCKED を区別
@@ -273,9 +273,8 @@ FAIL は「誤 FAIL」ではなく INCONCLUSIVE として二次判定へ回る�
 
 ## 8. 既存規約との整合
 
-- **`benches/README.md`「単発 FAIL の限定再試行規約」**（592〜625 行）: 新運用の
-  実装（Phase 2、#613・#614）までは**現行契約が有効**であることを維持する。新運用は
-  現行契約の**拡張**として設計する: BLOCKED の意味・exit 2 は不変。exit 1（FAIL）の
+- **`benches/README.md`「単発 FAIL の限定再試行規約」**（策定時の規約。現在は
+  5.1 節の多数決へ置き換え済み）: 新運用は策定時の契約の**拡張**として設計した: BLOCKED の意味・exit 2 は不変。exit 1（FAIL）の
   取り扱いに判定帯・多数決・二次判定を追加し、新設の exit 3（INCONCLUSIVE）を
   追加する。既存の「PASS は再試行しない」「BLOCKED は再試行しない」の 2 契約はどちらも
   変更しない
@@ -295,7 +294,7 @@ FAIL は「誤 FAIL」ではなく INCONCLUSIVE として二次判定へ回る�
 | 変更対象 | 変更点 | 引き渡し先 |
 |---------|--------|-----------|
 | `benches/bench-accept.sh` | p95 の 3 帯域判定・INCONCLUSIVE（exit 3）追加・外れ値の記録付き除外・`REPORT_MD` への判定帯/除外理由の出力 | #613 |
-| `benches/lib/`（新規プローブ + `exclusive.sh`） | 外部 CPU 占有率プローブの汎用化（9.7 節手法の一般化）・交互測定モード（二次判定）・`nfr6_run_with_fail_retry` の多数決/exit 3 対応。**(a) のみ該当（(b) 不成立）の試行は 5.1 節の多数決集計から除外し常に INCONCLUSIVE として二次判定へ回す**実装（6.1 節、他試行の PASS 多数による上書き防止、PR #617 レビュー指摘 P0 対応） | #613 |
+| `benches/lib/`（新規プローブ + `exclusive.sh`） | 外部 CPU 占有率プローブの汎用化（9.7 節手法の一般化）・交互測定モード（二次判定）・多数決/exit 3 対応（`nfr6_run_with_majority`）。**(a) のみ該当（(b) 不成立）の試行は 5.1 節の多数決集計から除外し常に INCONCLUSIVE として二次判定へ回す**実装（6.1 節、他試行の PASS 多数による上書き防止、PR #617 レビュー指摘 P0 対応） | #613 |
 | `.github/workflows/bench-schedule.yml` | INCONCLUSIVE の起票分岐（タイトル区別）・fail-closed 維持 | #614 |
 | しきい値定数（マージン `M`・二次判定非退行しきい値 `M2`・二次判定最低ペア数・分布逸脱閾値 25%・外部負荷汚染閾値 5%・試行数） | ホステッドランナー実測に基づく確定 | #616 |
 | env 経由パラメータの検証 | マージン `M`・`M2` 等を環境変数化する場合、`bench-accept.sh` 既存の `validate_numeric` による数値検証を必須とする（インジェクション対策、11 節参照） | #613 |

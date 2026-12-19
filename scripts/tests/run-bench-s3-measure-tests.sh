@@ -125,6 +125,11 @@ check "改善しても p99 が T 以上悪化すれば No-Go（退行）" [ "$(v
 jcheck "RSS が同一（MDE 0）でも 0% の変化は退行にならない" "${TMP}/go.json" '.items[] | select(.id == "derived-flags") | .checks[] | select(.name | test("RSS")) | .status == "ok"'
 jcheck "T_run は最小 1 刻み（0.5%）" "${TMP}/go.json" '[.thresholds[] | select(.t_run != null) | .t_run] | min >= 0.005'
 jcheck "事前直列化は実施せずと記録される" "${TMP}/go.json" '.items[] | select(.id == "preserialize") | .status == "not_performed" and (.source | test("issue1106"))'
+# s3_measure.py は判断メモの割合を文字列で持つ。メモの表を直したのにコードが古いままだと落とす
+pre_md="$(jq -r '.items[] | select(.id == "preserialize") | .source' "${TMP}/go.json")"
+pre_json="$(jq -r '.items[] | select(.id == "preserialize") | .evidence' "${TMP}/go.json" | grep -oE '[0-9.]+%' | tr '\n' ' ')"
+pre_doc="$(grep -F '| 取り分の上限 ÷ CPU/req |' "${ROOT}/${pre_md}" | grep -oE '[0-9.]+%' | tr '\n' ' ')"
+check "事前直列化の根拠の割合が出典の判断メモの表と一致する（違えば s3_measure.py の PRESERIALIZE を直す）" [ -n "${pre_doc}" -a "${pre_json}" = "${pre_doc}" ]
 
 gen "${TMP}/unsat" '{"mult": {"derived-flags": {"cpu": 0.90, "m5": 1.5}, "sync-direct": {"cpu": 0.90}, "s3-time": {"cpu": 0.90}}, "m5": {"derived-flags": "unsat", "sync-direct": "nodenom", "s3-time": "partial"}}'
 analyze "${TMP}/unsat" >"${TMP}/unsat.json"

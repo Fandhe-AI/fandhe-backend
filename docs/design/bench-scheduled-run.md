@@ -16,7 +16,8 @@ Phase 1（#611・#612）・Phase 2 ハーネス実装（#613）を受け、本 w
 - **多数決化**: 旧 `FAIL_RETRIES=1`（FAIL のみ 1 回再試行、2 連続 FAIL で退行確定）を
   `MAJORITY_TRIALS=3`（`benches/lib/exclusive.sh` の `nfr6_run_with_majority`、
   最大 3 試行の多数決。初回 PASS/BLOCKED は即確定、割れる場合は INCONCLUSIVE へ丸める）
-  へ置き換えた
+  へ置き換えた。旧設定と再試行関数は削除済みで、以下の本文に残る
+  `FAIL_RETRIES`・`nfr6_run_with_fail_retry` は当初設計の記録である
 - **退行帰属のための追撃**: `bench-accept` ジョブは FAIL または INCONCLUSIVE 確定時、
   直近の成功 run のコミットを pre として `benches/bench-pair.sh`（交互ペア測定、#613）
   による二次判定を実行し、結果を Issue 本文へ添付する。二次判定の結果は一次判定・
@@ -160,7 +161,7 @@ CI に常設されておらず**、2026-07-18 の再計測 PASS（`benches/repor
 
 ### 起票後の一次対応
 
-1. `FAIL_RETRIES=1 REPORT_MD=... bash benches/bench-accept-exclusive.sh` を手動で
+1. `MAJORITY_TRIALS=3 REPORT_MD=... bash benches/bench-accept-exclusive.sh` を手動で
    再実行し、退行の再現を確認する。
 2. 再現しない場合は環境ノイズ（host contention 等）と判断し、Issue をクローズする。
 3. 再現する場合は `.claude/rules/improvement-proposal.md`（改善提案運用規約）に
@@ -176,14 +177,14 @@ self-hosted runner のリソース逼迫（他ジョブとの同時実行等）�
 `QUIESCE_WAIT_SECS` の見直しや runner 増強を検討する（本イシューのスコープ外、
 必要であれば別途 Issue 化する）。
 
-`nfr6_run_with_fail_retry`（`benches/lib/exclusive.sh`）は呼び出し対象コマンドに
+`nfr6_run_with_majority`（`benches/lib/exclusive.sh`）は呼び出し対象コマンドに
 「決定論的な環境失敗は終了コード 1（FAIL）で返さず BLOCKED（終了コード 2）で
-返す」契約を課している。この契約が守られないと、決定論的失敗をノイズ起因の
-FAIL と誤認して無意味な再試行（静穏待機込み）が発生し、`bench-accept.sh` の
+返す」契約を課している。この契約が守られないと、決定論的失敗を退行の票として
+数えて無意味な追加試行（静穏待機込み）が発生し、`bench-accept.sh` の
 追記型レポート生成が複数回呼ばれて同一文言の「## 結論」セクションが
 REPORT_MD へ重複追記される（イシュー #476 で実証、#478 で baseline 欠如の
 exit コードを 1 → 2 へ統一して実害を解消済み、#479 で契約自体を
-`nfr6_run_with_fail_retry` の doc comment・`benches/README.md` へ明文化）。
+同関数の doc comment・`benches/README.md` へ明文化）。
 
 ## `CARGO_TARGET_DIR` 隔離と実効パス導出（イシュー #480）
 
