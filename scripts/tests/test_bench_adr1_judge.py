@@ -409,6 +409,26 @@ class DiagnosticSweep(unittest.TestCase):
                 self.assertIn("BLOCKED", md)
                 self.assertIn("large-rc / fandhe の事前のスイープ: diagnostic", md)
 
+    def test_resume_refuses_sweep_measured_with_other_settings(self):
+        # run --resume が回収済みのスイープを再利用するのは、再起動・採取・タグの始まりが今回の要求と同じときだけ
+        cases = ((None, ("off", "off", 0)), ({"restart": "cell"}, ("cell", "off", 0)), ({"profile": "on"}, ("off", "on", 0)),
+                 ({"restart": "cell", "profile": "on", "profile_tag_base": 2000}, ("cell", "on", 2000)))
+        wants = [w for _, w in cases]
+        for extra, have in cases:
+            with tempfile.TemporaryDirectory() as t:
+                write_slice(t, sweep_specs(), args_extra=dict({"sessions": 0}, **(extra or {})))
+                cl = str(Path(t) / "client-1.out")
+                self.assertEqual(j.sweep_settings(cl), have)
+                for want in wants:
+                    rc = j.main(["sweep-check", "--client-out", cl, "--restart", want[0], "--profile", want[1], "--tag-base", str(want[2])])
+                    self.assertEqual(rc, 0 if want == have else 4, (extra, want))
+        with tempfile.TemporaryDirectory() as t:  # セッションのログ・META の無いログはスイープとして受け付けない
+            write_slice(t, sweep_specs())
+            with self.assertRaises(j.InputFail):
+                j.sweep_settings(str(Path(t) / "client-1.out"))
+            (Path(t) / "client-1.out").write_text("")
+            self.assertEqual(j.main(["sweep-check", "--client-out", str(Path(t) / "client-1.out")]), 4)
+
     def test_preflight_cli_exits_blocked_for_diagnostic_sweep(self):
         for extra, want in ((None, 0), ({"profile": "on"}, 2), ({"restart": "cell"}, 2)):
             with tempfile.TemporaryDirectory() as t:

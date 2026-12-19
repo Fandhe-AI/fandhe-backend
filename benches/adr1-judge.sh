@@ -202,6 +202,9 @@ cmd_run() {
         cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
         slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log" || die_usage "スイープのログが完了していない"
     fi
+    # 回収済み（--resume）・今回測ったもののどちらも、再起動・採取・タグの始まりが今回の要求と同じでなければ止める（別の設定の値を返さない）
+    python3 -I "${PY}" sweep-check --client-out "${out}/sweep/client-1.out" --restart "${sw_restart:-off}" --profile "${sw_prof:-off}" \
+        --tag-base "$((10#${sw_base:-0}))" || die_usage "run: スイープの設定が一致しない（新しい --out-dir で測り直す）"
     if [ "${sweep_only}" = 1 ]; then
         run_sweep_only "${runsh}" "${id}" "${out}" "${base}" "${sw_prof}"
         return 0

@@ -236,6 +236,24 @@ def preflight_from_logs(run_dir, cells=CELLS):
     return out, raws, dict(collect_meta(cmetas, smetas), runs=[SWEEP_WINDOWS])  # 窓数は上の検査で確認済み
 
 
+def sweep_settings(client_out):
+    """スイープの client ログの META から、再起動・採取・タグの始まりを (restart, profile, tag_base) で返す（既定は off・off・0）。
+    client META がちょうど 1 件で、通常モード（sessions が 0）のログでなければ InputFail。"""
+    cm = [m for m in bl.parse_log(Path(client_out))["META"] if m.get("kind") == "client"]
+    if len(cm) != 1 or (cm[0].get("args") or {}).get("sessions", 0) != 0:
+        raise InputFail("スイープの client META が読めない（ちょうど 1 件・sessions=0 でない）")
+    args = cm[0]["args"]
+    return str(args.get("restart", "off")), str(args.get("profile", "off")), int(args.get("profile_tag_base", 0))
+
+
+def check_sweep_settings(client_out, restart, profile, tag_base):
+    """回収済みのスイープが今回の要求と同じ設定で測られたかを確かめ、違えば InputFail（--resume で別の設定の値を返さない）。"""
+    have, want = sweep_settings(client_out), (restart, profile, tag_base)
+    if have != want:
+        raise InputFail("回収済みのスイープの設定（restart=%s profile=%s tag_base=%d）が今回の要求（restart=%s profile=%s tag_base=%d）と違う。"
+                        "新しい --out-dir で測り直す" % (have + want))
+
+
 def mark_diagnostic(ent, diag):
     """再起動・採取ありのスイープ（8.1 節 手順 1 と別の手順）の評価を診断用にする。値は残し、status を diagnostic にして判定に使わせない。"""
     ent["measured_status"] = ent["status"]
@@ -685,12 +703,20 @@ def main(argv):
     p.add_argument("--sweep-dir", default="")
     r = sub.add_parser("render")
     r.add_argument("--input", required=True)
+    k = sub.add_parser("sweep-check", help="回収済みのスイープの設定を今回の要求と照合する（run の --resume 用。違えば終了コード 4）")
+    k.add_argument("--client-out", required=True)
+    k.add_argument("--restart", default="off", choices=("off", "cell"))
+    k.add_argument("--profile", default="off", choices=("off", "on"))
+    k.add_argument("--tag-base", type=int, default=0)
     v = sub.add_parser("verify-build")
     v.add_argument("--ref", required=True)
     v.add_argument("--bins", required=True, help="fandhe=PATH,fandhe-aa=PATH,actix=PATH")
     v.add_argument("--profile", required=True, help="build-profile.json")
     ns = ap.parse_args(argv)
     try:
+        if ns.cmd == "sweep-check":
+            check_sweep_settings(ns.client_out, ns.restart, ns.profile, ns.tag_base)
+            return 0
         if ns.cmd == "verify-build":
             print(verify_build(ns.ref, ns.bins, ns.profile))
             return 0

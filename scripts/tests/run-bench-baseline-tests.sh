@@ -93,6 +93,18 @@ for bad in "--sweep-restart cell" "--sweep-profile on" "--sweep-only --sweep-res
     if bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x ${bad} >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh run が不正な組み合わせを受け付けた: ${bad}"; SW_BAD=1; FAIL=1; fi
 done
 [ "${SW_BAD}" = 1 ] || echo "PASS: adr1-judge.sh run が診断用スイープの不正な組み合わせを拒否する"
+# --resume: 通常のスイープを、再起動・採取ありの要求で再利用しない（run と同じ引数の形で sweep-check を呼ぶ）
+SWC="$(mktemp -d)"
+printf 'BL-META {"kind":"client","args":{"sessions":0}}\nBL-META {"kind":"client_done"}\n' >"${SWC}/plain.out"
+printf 'BL-META {"kind":"client","args":{"sessions":0,"restart":"cell","profile":"on","profile_tag_base":1000}}\nBL-META {"kind":"client_done"}\n' >"${SWC}/diag.out"
+swc() { python3 -I "${ROOT}/benches/lib/adr1_judge.py" sweep-check --client-out "$1" --restart "$2" --profile "$3" --tag-base "$4" >/dev/null 2>&1; }
+if swc "${SWC}/plain.out" off off 0 && ! swc "${SWC}/plain.out" cell off 0 && ! swc "${SWC}/plain.out" off on 0 \
+    && swc "${SWC}/diag.out" cell on 1000 && ! swc "${SWC}/diag.out" cell on 2000 && ! swc "${SWC}/diag.out" off off 0; then
+    echo "PASS: adr1-judge.sh run --resume が設定の違うスイープを再利用しない（sweep-check）"
+else
+    echo "FAIL: sweep-check"; FAIL=1
+fi
+rm -rf "${SWC}"
 CC_PLAN="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" 2>&1)"
 CC_PLAN_ON="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile on 2>&1)"
 if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 1)) ] \
