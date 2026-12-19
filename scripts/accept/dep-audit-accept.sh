@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 cd "${WORKSPACE_ROOT}"
+init_log_dir dep-audit-accept
 
 DENY_TOML="${WORKSPACE_ROOT}/deny.toml"
 
@@ -164,10 +165,10 @@ elif ! check_tool "cargo-audit" "cargo install --locked cargo-audit@0.22.2"; the
 elif ! command -v jq >/dev/null 2>&1; then
     record_skip "2: 全 feature 構成の依存監査" "jq 未導入のため判定不能。OS のパッケージマネージャで導入してください（例: apt install jq）"
 else
-    if bash "${WORKSPACE_ROOT}/scripts/dep-audit.sh" >/tmp/dep-audit-accept-dep-audit.log 2>&1; then
-        record_pass "2: 全 feature 構成の依存監査" "scripts/dep-audit.sh が全構成で正常終了（cargo audit 既知脆弱性 0 件・cargo deny check 違反 0 件。詳細: /tmp/dep-audit-accept-dep-audit.log）"
+    if bash "${WORKSPACE_ROOT}/scripts/dep-audit.sh" >"${RUN_LOG_DIR}/dep-audit.log" 2>&1; then
+        record_pass "2: 全 feature 構成の依存監査" "scripts/dep-audit.sh が全構成で正常終了（cargo audit 既知脆弱性 0 件・cargo deny check 違反 0 件）"
     else
-        record_fail "2: 全 feature 構成の依存監査" "scripts/dep-audit.sh が非 0 終了（詳細: /tmp/dep-audit-accept-dep-audit.log）"
+        record_fail "2: 全 feature 構成の依存監査" "scripts/dep-audit.sh が非 0 終了（詳細: ${RUN_LOG_DIR}/dep-audit.log）"
     fi
 fi
 
@@ -217,10 +218,10 @@ if command -v cargo-fuzz >/dev/null 2>&1; then
     # （SKIP）に誤判定されるため、POSIX の `sed` 後方参照（BRE）で GNU/BSD 両対応にする。
     pinned_nightly="$(sed -n 's/^PINNED_NIGHTLY="\([^"]*\)".*/\1/p' "${WORKSPACE_ROOT}/scripts/fuzz.sh" | head -n1)"
     if [ -n "${pinned_nightly}" ] && rustup toolchain list 2>/dev/null | grep -q "^${pinned_nightly}"; then
-        if bash "${WORKSPACE_ROOT}/scripts/fuzz.sh" --max-total-time 60 >/tmp/dep-audit-accept-fuzz.log 2>&1; then
-            record_pass "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が crash/hang 0 件で正常終了（詳細: /tmp/dep-audit-accept-fuzz.log）"
+        if bash "${WORKSPACE_ROOT}/scripts/fuzz.sh" --max-total-time 60 >"${RUN_LOG_DIR}/fuzz.log" 2>&1; then
+            record_pass "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が crash/hang 0 件で正常終了"
         else
-            record_fail "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が非 0 終了（詳細: /tmp/dep-audit-accept-fuzz.log）"
+            record_fail "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が非 0 終了（詳細: ${RUN_LOG_DIR}/fuzz.log）"
         fi
     else
         record_skip "3d: fuzz smoke 実測（任意）" "pinned nightly（${pinned_nightly:-不明}）が未導入。CI の fuzz-smoke ジョブで継続検証されている"

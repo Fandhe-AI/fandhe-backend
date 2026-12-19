@@ -247,7 +247,7 @@ class Sessions(unittest.TestCase):
         import subprocess
         env = dict(os.environ, BL_IMPLS=",".join(self.ARMS))
         r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import baseline_2host as b; print(','.join(b.IMPLS))",
-                            str(ROOT / "benches" / "lib")], env=env, capture_output=True, text=True)
+                            str(ROOT / "benches" / "lib")], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), ",".join(self.ARMS))
 

@@ -222,8 +222,8 @@ check_nfr() {
     fi
 
     local out rps_ratio_pct p95_ratio_pct
-    out="$(bash "${WORKSPACE_ROOT}/benches/graphql-nfr6-bench.sh" 2>/tmp/graphql-accept-nfr.log)" || {
-        record_fail "C: NFR 無関係パス影響" "benches/graphql-nfr6-bench.sh が失敗: $(tail -10 /tmp/graphql-accept-nfr.log | tr '\n' ' ')"
+    out="$(bash "${WORKSPACE_ROOT}/benches/graphql-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr.log")" || {
+        record_fail "C: NFR 無関係パス影響" "benches/graphql-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr.log" | tr '\n' ' ')"
         return
     }
     rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
@@ -247,6 +247,7 @@ check_nfr() {
 
 # セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    init_log_dir graphql-accept
     check_dep_exclusion
     check_pay_for_what_you_use
     check_unsafe

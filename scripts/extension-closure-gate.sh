@@ -25,6 +25,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
+# shellcheck source=lib/log-dir.sh
+source "${SCRIPT_DIR}/lib/log-dir.sh"
+init_log_dir extension-closure-gate
 
 BASE_REF=""
 FILES_FROM=""
@@ -80,22 +83,22 @@ changed_files=""
 if [ -n "${BASE_REF}" ]; then
     # ref 検証（インジェクション対策・誤入力の早期検出）。`--end-of-options` で
     # ref 文字列がオプションとして解釈される余地を断つ。フェイルクローズ
-    if ! git rev-parse --verify --end-of-options "${BASE_REF}" >/dev/null 2>/tmp/extension-closure-gate-ref.log; then
-        fail "git — --base の値 '${BASE_REF}' を ref として解決できません（/tmp/extension-closure-gate-ref.log 参照。shallow clone で base が未取得の可能性）"
+    if ! git rev-parse --verify --end-of-options "${BASE_REF}" >/dev/null 2>"${RUN_LOG_DIR}/ref.log"; then
+        fail "git — --base の値 '${BASE_REF}' を ref として解決できません（${RUN_LOG_DIR}/ref.log 参照。shallow clone で base が未取得の可能性）"
         echo "[RESULT] FAIL"
         exit 1
     fi
 
-    merge_base="$(git merge-base "${BASE_REF}" HEAD 2>/tmp/extension-closure-gate-mergebase.log || true)"
+    merge_base="$(git merge-base "${BASE_REF}" HEAD 2>"${RUN_LOG_DIR}/mergebase.log" || true)"
     if [ -z "${merge_base}" ]; then
-        fail "git — '${BASE_REF}' と HEAD の merge-base を解決できません（/tmp/extension-closure-gate-mergebase.log 参照）"
+        fail "git — '${BASE_REF}' と HEAD の merge-base を解決できません（${RUN_LOG_DIR}/mergebase.log 参照）"
         echo "[RESULT] FAIL"
         exit 1
     fi
 
-    changed_files="$(git diff --name-only "${merge_base}"...HEAD -- 2>/tmp/extension-closure-gate-diff.log || true)"
-    if [ -s /tmp/extension-closure-gate-diff.log ]; then
-        fail "git — diff の実行に失敗しました（/tmp/extension-closure-gate-diff.log 参照）"
+    changed_files="$(git diff --name-only "${merge_base}"...HEAD -- 2>"${RUN_LOG_DIR}/diff.log" || true)"
+    if [ -s "${RUN_LOG_DIR}/diff.log" ]; then
+        fail "git — diff の実行に失敗しました（${RUN_LOG_DIR}/diff.log 参照）"
         echo "[RESULT] FAIL"
         exit 1
     fi
@@ -136,14 +139,14 @@ fi
 
 # 手順 3: 閉包判定エンジンを --files-from 経由で呼び出す（メモリ上の changed_files を
 # 一時ファイルへ書き出す。extension-closure-check.sh は既存の入力口をそのまま使う）。
-closure_files_tmp="$(mktemp /tmp/extension-closure-gate-files.XXXXXX)"
-trap 'rm -f "${closure_files_tmp}"' EXIT
+closure_files_tmp="${RUN_LOG_DIR}/files"
 printf '%s\n' "${changed_files}" > "${closure_files_tmp}"
 
 set +e
 closure_output="$("${SCRIPT_DIR}/extension-closure-check.sh" --files-from "${closure_files_tmp}" 2>&1)"
 closure_status=$?
 set -e
+rm -f "${closure_files_tmp}"
 
 echo "--- extension-closure-check.sh 出力 ---"
 echo "${closure_output}"

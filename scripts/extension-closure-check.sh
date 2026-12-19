@@ -25,6 +25,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
+# shellcheck source=lib/log-dir.sh
+source "${SCRIPT_DIR}/lib/log-dir.sh"
+init_log_dir extension-closure-check
 
 COMMIT_SHA=""
 FILES_FROM=""
@@ -82,9 +85,9 @@ if [ -n "${COMMIT_SHA}" ]; then
         echo "[RESULT] FAIL"
         exit 1
     fi
-    changed_files="$(git diff-tree --no-commit-id --name-only -r "${COMMIT_SHA}" -- 2>/tmp/extension-closure-check-git.log || true)"
-    if [ -s /tmp/extension-closure-check-git.log ]; then
-        fail "git — diff-tree の実行に失敗しました（/tmp/extension-closure-check-git.log 参照）"
+    changed_files="$(git diff-tree --no-commit-id --name-only -r "${COMMIT_SHA}" -- 2>"${RUN_LOG_DIR}/git.log" || true)"
+    if [ -s "${RUN_LOG_DIR}/git.log" ]; then
+        fail "git — diff-tree の実行に失敗しました（${RUN_LOG_DIR}/git.log 参照）"
         echo "[RESULT] FAIL"
         exit 1
     fi

@@ -136,7 +136,7 @@ FANDHE_BIN=<core-bench> TOKIO_BIN=<probe-tokio> FANDHE_FP_BIN=<fp 版 core-bench
   `FANDHE_FP_BIN`（frame pointer 有効）の fp 採取から求めた date の割合で date と time に按分する。
   なければ全て time に入る。
 - `cycles:u` が使えない VM では `cpu-clock:u`（user 限定で採れなければ計測を中止する）。arm64 の VM 上の値は項目の相対比だけが参考で、絶対値に意味はない。
-- 自己テストは `scripts/tests/run-bench-l1-profile-tests.sh`（CI 非対象）。
+- 自己テストは `scripts/tests/run-bench-l1-profile-tests.sh`（CI の `unsafe-triage` ジョブでも実行）。
 
 ### 再分類と再採取（#1178）
 

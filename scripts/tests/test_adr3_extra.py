@@ -85,10 +85,10 @@ class SummaryTest(unittest.TestCase):
 
 class ScriptTest(unittest.TestCase):
     def run_sh(self, snippet):
-        return subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; %s' % (ROOT, snippet)], capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; %s' % (ROOT, snippet)], capture_output=True, text=True, timeout=60)
 
     def test_slices_and_ports(self):
-        r = subprocess.run(["bash", str(ROOT / "benches/adr3-extra.sh"), "slices"], capture_output=True, text=True)
+        r = subprocess.run(["bash", str(ROOT / "benches/adr3-extra.sh"), "slices"], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skew: tokio arm-a arm-b", r.stdout)
         self.assertEqual(self.run_sh("slice_cpus aa; slice_cpus scale3; slice_cpus scale1").stdout.split(), ["1,2", "1,2,3", "1"])
@@ -165,9 +165,9 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("skew-client failed", r.stdout)
 
     def test_fast_args(self):
-        r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--duration 8 --runs 4 --rounds 3 --ws-hold 2000"' % ROOT], capture_output=True, text=True)
+        r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--duration 8 --runs 4 --rounds 3 --ws-hold 2000"' % ROOT], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout.strip(), "--duration 2 --runs 1 --rounds 1 --ws-hold 20")
-        r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--open-runs 0 --perf-secs 0"' % ROOT], capture_output=True, text=True)
+        r = subprocess.run(["bash", "-c", 'source "%s/benches/adr3-extra.sh"; ADR3_FAST=1 fast_args "--open-runs 0 --perf-secs 0"' % ROOT], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout.strip(), "--open-runs 0 --perf-secs 0")
 
 

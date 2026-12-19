@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 畳んだスタック（perf-fold.awk の出力）を l1-buckets.tsv で項目別に集計する（イシュー #1101）。
 # 使い方: classify-l1.sh [--buckets <tsv>] [--vdso-date-frac <0..1>] <folded.txt>
-#   標準出力に JSON を出す。{total, buckets:{項目:{period,share,top:[{sym,period}]}}, vdso_unresolved}
+#   標準出力に JSON を出す。項目は名前順、top は period の降順・同値は名前順（awk の実装で並びが変わらないようにする）。
+#   {total, buckets:{項目:{period,share,top:[{sym,period}]}}, vdso_unresolved}
 #   --vdso-date-frac: 葉が vDSO の clock_gettime で呼び出し元を復元できなかったサンプルを
 #   date と time へ割り振る割合（別 run の frame pointer 採取から求める）。既定 0（全て time）。
 # 前提: awk（POSIX）と jq。規則は引数のファイルのみから読み、外部入力を規則にしない。
@@ -105,11 +106,11 @@ END {
         [$rows[] | select(.[0] == "B")] | map({key: .[1], value: {
           period: (.[2] | tonumber),
           share: ((.[2] | tonumber) / $total)
-        }}) | from_entries
+        }}) | sort_by(.key) | from_entries
       )
     } as $base
   | $base
   | .buckets |= with_entries(.key as $k | .value.top = (
       [$rows[] | select(.[0] == "S" and .[1] == $k) | {sym: .[3], period: (.[2] | tonumber)}]
-      | sort_by(-.period) | .[0:5]))
+      | sort_by(-.period, .sym) | .[0:5]))
 '

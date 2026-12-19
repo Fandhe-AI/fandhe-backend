@@ -2,9 +2,9 @@
 # openapi-accept.sh のセルフテスト（TASK-3.3、#32）。
 #
 # `scripts/accept/openapi-accept.sh` はネットワーク・cargo ビルド・`openapi-spec-validator`
-# の有無に依存するため、本スクリプトは判定ロジックの部分（CI ジョブ存在確認の grep
-# パターン・`lib/common.sh` の PASS/FAIL/SKIP 集計と終了コードの対応）を fixture・直接呼び出し
-# で切り出して検証する。`run-pay-for-what-you-use-tests.sh` 等と同じくネットワーク・cargo
+# の有無に依存するため、本スクリプトは判定（`lib/openapi-accept-checks.sh`）と本体の配線、
+# `lib/common.sh` の PASS/FAIL/SKIP 集計と終了コードの対応、一時ログの置き場を検証する。
+# 本体は source し、cargo を差し替えて check_* を個別に呼ぶ。`run-pay-for-what-you-use-tests.sh` 等と同じくネットワーク・cargo
 # ビルドに依存せず完結させる。
 #
 # 検証範囲外（本スクリプトが担わないもの）:
@@ -14,6 +14,8 @@
 #
 # 呼び出し元: `.github/workflows/ci.yml` の unsafe-triage ジョブ。
 
+# run_body はサブシェルの中だけで WORKSPACE_ROOT を差し替え、cargo を間接的に呼ぶ。
+# shellcheck disable=SC2030,SC2031,SC2317,SC2329
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,98 +35,119 @@ fail() {
     FAIL_COUNT=$((FAIL_COUNT + 1))
 }
 
-# openapi-accept.sh 節 5 が使う grep パターンと同一条件を fixture に対して適用する
-# （ジョブ名・スクリプト呼び出しの両方が存在して初めて PASS 相当と判定する2条件 AND）。
-ci_job_check() {
-    local file="$1"
-    grep -q "openapi-two-stage:" "${file}" && grep -q "scripts/openapi-two-stage.sh" "${file}"
-}
-
-echo "===== CI 2 段階ビルドジョブ存在確認（節 5）のロジック検証 ====="
-
-if ci_job_check "${FIXTURES_DIR}/ci-with-job.yml"; then
-    pass "openapi-two-stage ジョブ + スクリプト呼び出しを含む fixture は PASS 相当と判定される"
-else
-    fail "openapi-two-stage ジョブ + スクリプト呼び出しを含む fixture が PASS 相当と判定されなかった"
-fi
-
-if ! ci_job_check "${FIXTURES_DIR}/ci-without-job.yml"; then
-    pass "openapi-two-stage ジョブを含まない fixture は FAIL 相当と判定される"
-else
-    fail "openapi-two-stage ジョブを含まない fixture が誤って PASS 相当と判定された"
-fi
-
-echo ""
-echo "===== 実リポジトリの ci.yml に対する節 5 ロジックの疎通確認 ====="
-if ci_job_check "${WORKSPACE_ROOT}/.github/workflows/ci.yml"; then
-    pass "実リポジトリの .github/workflows/ci.yml は openapi-two-stage ジョブを含む（TASK-3.2 実装済みの回帰検知）"
-else
-    fail "実リポジトリの .github/workflows/ci.yml から openapi-two-stage ジョブが検出できない（退行の可能性）"
-fi
-
-echo ""
-echo "===== 性能レポート判定行チェック（節 4、#259）のロジック検証 ====="
-
-# openapi-accept.sh 節 4 が使う grep パターンと同一条件を fixture に対して適用する。
-# 判定 3 値（pass/skip/fail）を返す。PASS/BLOCKED とも見出し行アンカーの厳密一致
-# であり、本文中の恒久的な "BLOCKED" 文字列には誤ヒットしない（フェイルクローズ:
-# 判定行の欠落・変質は skip でなく fail）。
-perf_verdict_check() {
-    local file="$1"
-    if [ ! -f "${file}" ]; then
-        echo "fail"
-    elif grep -q "^### 判定結果（再計測、#259）: PASS" "${file}"; then
-        echo "pass"
-    elif grep -q "^### 判定結果（再計測、#259）: BLOCKED" "${file}"; then
-        echo "skip"
+assert_eq() {
+    local desc="$1" expected="$2" actual="$3"
+    if [ "${expected}" = "${actual}" ]; then
+        pass "${desc}"
     else
-        echo "fail"
+        fail "${desc}（期待: '${expected}'、実際: '${actual}'）"
     fi
 }
 
-if [ "$(perf_verdict_check "${FIXTURES_DIR}/perf-pass-with-blocked-note.md")" = "pass" ]; then
-    pass "本文に BLOCKED 文字列（履歴注記）があっても判定行が PASS なら PASS 相当と判定される"
-else
-    fail "本文の BLOCKED 文字列に誤ヒットし、PASS 判定行のある fixture が PASS 相当と判定されなかった"
-fi
+assert_contains() {
+    local desc="$1" needle="$2" haystack="$3"
+    if [[ "${haystack}" == *"${needle}"* ]]; then
+        pass "${desc}"
+    else
+        fail "${desc}（'${needle}' を含まない: ${haystack}）"
+    fi
+}
 
-if [ "$(perf_verdict_check "${FIXTURES_DIR}/perf-blocked-line.md")" = "skip" ]; then
-    pass "判定行が BLOCKED の fixture は SKIP 相当と判定される"
-else
-    fail "判定行が BLOCKED の fixture が SKIP 相当と判定されなかった"
-fi
+ACCEPT_SCRIPT="${WORKSPACE_ROOT}/scripts/accept/openapi-accept.sh"
+# shellcheck source=../accept/lib/openapi-accept-checks.sh
+source "${WORKSPACE_ROOT}/scripts/accept/lib/openapi-accept-checks.sh"
 
-if [ "$(perf_verdict_check "${FIXTURES_DIR}/perf-no-verdict.md")" = "fail" ]; then
-    pass "判定行を持たない fixture（本文に BLOCKED 語のみ）は FAIL 相当と判定される（フェイルクローズ）"
-else
-    fail "判定行を持たない fixture が FAIL 相当と判定されなかった（SKIP への丸め込みの疑い）"
-fi
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
 
-if [ "$(perf_verdict_check "${FIXTURES_DIR}/no-such-file.md")" = "fail" ]; then
-    pass "レポート不在は FAIL 相当と判定される（フェイルクローズ）"
-else
-    fail "レポート不在が FAIL 相当と判定されなかった"
-fi
+# 本体を source し、$1 を workspace ルートに見立てて検査関数 $2 の出力を得る。
+# cargo は実行せず、引数を出力して CARGO_STATUS（既定 0）を返すものに差し替える。
+run_body() {
+    (
+        # shellcheck source=../accept/openapi-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        cargo() {
+            echo "cargo $*" >>"${TMP}/cargo-calls"
+            return "${CARGO_STATUS:-0}"
+        }
+        WORKSPACE_ROOT="$1" RUN_LOG_DIR="${TMP}"
+        "$2"
+    ) 2>&1
+}
+
+# フィクスチャ（$2）を性能レポートに見立て、判定（$3）と本体の記録（$4）を確かめる。空の $2 はレポート不在。
+check_perf() {
+    local root="${TMP}/perf-root"
+    local report="${root}/benches/reports/task-3.3-openapi-performance.md"
+    rm -rf "${root}"
+    mkdir -p "${report%/*}"
+    [ -z "$2" ] || cp "${FIXTURES_DIR}/$2" "${report}"
+    assert_eq "$1" "$3" "$(openapi_perf_verdict "${report}")"
+    assert_contains "本体: $1" "[$4] 4:" "$(run_body "${root}" check_performance)"
+}
+
+# フィクスチャ（$2）を ci.yml に見立て、判定（$3、yes / no）と本体の記録（$4）を確かめる。
+check_ci() {
+    local root="${TMP}/ci-root"
+    local ci="${root}/.github/workflows/ci.yml"
+    local actual=no
+    rm -rf "${root}"
+    mkdir -p "${ci%/*}"
+    cp "$2" "${ci}"
+    if ci_has_openapi_two_stage "${ci}"; then actual=yes; fi
+    assert_eq "$1" "$3" "${actual}"
+    assert_contains "本体: $1" "[$4] 5:" "$(run_body "${root}" check_ci_order)"
+}
+
+echo "===== CI 2 段階ビルドジョブの存在確認（節 5） ====="
+check_ci "ジョブとスクリプト呼び出しの両方があれば PASS" "${FIXTURES_DIR}/ci-with-job.yml" yes PASS
+check_ci "ジョブが無ければ FAIL" "${FIXTURES_DIR}/ci-without-job.yml" no FAIL
+printf 'jobs:\n  openapi-two-stage:\n    steps: []\n' >"${TMP}/job-only.yml"
+check_ci "ジョブだけでスクリプト呼び出しが無ければ FAIL" "${TMP}/job-only.yml" no FAIL
+printf 'run: bash scripts/openapi-two-stage.sh\n' >"${TMP}/script-only.yml"
+check_ci "スクリプト呼び出しだけでジョブが無ければ FAIL" "${TMP}/script-only.yml" no FAIL
+check_ci "実リポジトリの ci.yml は PASS" "${WORKSPACE_ROOT}/.github/workflows/ci.yml" yes PASS
+assert_contains "本体: ci.yml が無ければ FAIL" "[FAIL] 5:" "$(run_body "${TMP}/none" check_ci_order)"
 
 echo ""
-echo "===== 実リポジトリの性能レポートに対する節 4 ロジックの疎通確認 ====="
-if [ "$(perf_verdict_check "${WORKSPACE_ROOT}/benches/reports/task-3.3-openapi-performance.md")" = "pass" ]; then
-    pass "実リポジトリの task-3.3-openapi-performance.md は PASS 判定行を含む（#259 確定判定の回帰検知）"
-else
-    fail "実リポジトリの task-3.3-openapi-performance.md から PASS 判定行が検出できない（退行の可能性）"
-fi
+echo "===== 性能レポートの判定行（節 4、#259） ====="
+check_perf "本文に BLOCKED の注記があっても判定行が PASS なら PASS" perf-pass-with-blocked-note.md PASS PASS
+check_perf "判定行が BLOCKED なら SKIP" perf-blocked-line.md BLOCKED SKIP
+check_perf "判定行が無ければ FAIL（本文の BLOCKED では SKIP にしない）" perf-no-verdict.md UNKNOWN FAIL
+check_perf "レポートが無ければ FAIL" "" MISSING FAIL
+assert_contains "実リポジトリの性能レポートは PASS" "[PASS] 4:" "$(run_body "${WORKSPACE_ROOT}" check_performance)"
 
 echo ""
-echo "===== 節 2b（実装との突合）の機械検証コマンド存在確認 ====="
-# 節 2b は cargo test の実行を伴うため fixture 化せず、openapi-accept.sh が
-# example テスト（crates/core/examples/openapi_endpoints.rs、15 テスト）を
-# 呼び出し続けていることを回帰検知する（節 5 の ci.yml 疎通確認と同型）。
-if grep -q -- "cargo test -p fandhe-backend-core --example openapi_endpoints" \
-    "${WORKSPACE_ROOT}/scripts/accept/openapi-accept.sh"; then
-    pass "openapi-accept.sh 節 2b が openapi_endpoints example テストを呼び出す（#259 更新の回帰検知）"
-else
-    fail "openapi-accept.sh から openapi_endpoints example テストの呼び出しが検出できない（退行の可能性）"
-fi
+echo "===== 実装との突合（節 2）が呼ぶコマンド ====="
+out="$(run_body "${WORKSPACE_ROOT}" check_implementation)"
+assert_contains "2a: 成功なら PASS" "[PASS] 2a:" "${out}"
+assert_contains "2b: 成功なら PASS" "[PASS] 2b:" "${out}"
+assert_eq "2a・2b のテストを 1 回ずつ実行する" "cargo test -p fandhe-backend-plugin-openapi
+cargo test -p fandhe-backend-core --example openapi_endpoints" "$(cat "${TMP}/cargo-calls")"
+out="$(CARGO_STATUS=101 run_body "${WORKSPACE_ROOT}" check_implementation)"
+assert_contains "2a: 失敗なら FAIL" "[FAIL] 2a:" "${out}"
+assert_contains "2b: 失敗なら FAIL" "[FAIL] 2b:" "${out}"
+
+echo ""
+echo "===== 一時ログの置き場（scripts/lib/log-dir.sh） ====="
+# 引数: $1 終了コード、$2 ログの中身（空なら空ファイル）。標準エラーの出力を返す。
+run_log_dir() {
+    mkdir -p "${TMP}/a b"
+    rm -rf "${TMP}/a b"/*
+    TMPDIR="${TMP}/a b" bash -c '
+        source "$1"
+        init_log_dir demo
+        printf "%s" "$3" >"${RUN_LOG_DIR}/x.log"
+        exit "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" "$2" 2>&1 || echo "rc=$?"
+}
+assert_eq "成功なら何も表示しない" "" "$(run_log_dir 0 detail)"
+assert_eq "成功なら消す" "" "$(ls "${TMP}/a b")"
+out="$(run_log_dir 3 detail)"
+assert_contains "失敗なら場所を表示する" "詳細ログ: ${TMP}/a b/demo." "${out}"
+assert_contains "失敗の終了コードを変えない" "rc=3" "${out}"
+assert_eq "失敗ならログを残す" "detail" "$(cat "${TMP}/a b"/demo.*/x.log)"
+assert_eq "失敗でもログが空なら残さない" "rc=3" "$(run_log_dir 3 "")"
+assert_eq "失敗でもログが空なら消す" "" "$(ls "${TMP}/a b")"
 
 echo ""
 echo "===== lib/common.sh の PASS/FAIL/SKIP 集計と終了コードの対応検証 ====="

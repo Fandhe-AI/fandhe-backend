@@ -59,7 +59,7 @@ def write_tar(path, mem, extra=()):
 
 
 def run_cli(*args):
-    return subprocess.run([sys.executable, "-I", PC, "compare", *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, "-I", PC, "compare", *args], capture_output=True, text=True, timeout=60)
 
 
 class T(unittest.TestCase):
@@ -424,7 +424,7 @@ class T(unittest.TestCase):
 
     def test_shell_entry(self):
         tar, js = self.files()
-        r = subprocess.run(["bash", SH, "profile-compare", "--profile-tar", tar, "--judge-json", js, "--md"], capture_output=True, text=True)
+        r = subprocess.run(["bash", SH, "profile-compare", "--profile-tar", tar, "--judge-json", js, "--md"], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("server:tcp_sendmsg", r.stdout)
 

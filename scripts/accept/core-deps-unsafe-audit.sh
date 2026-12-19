@@ -16,6 +16,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 cd "${WORKSPACE_ROOT}"
+init_log_dir core-deps-unsafe-audit
 
 echo "=== REQ-1 受け入れ検証（依存数・unsafe・監査） ==="
 echo "workspace root: ${WORKSPACE_ROOT}"
@@ -152,7 +153,7 @@ check_unsafe() {
             # 他 issue worktree のビルド成果物との競合を避ける
             # （pay-for-what-you-use-check.sh の release ビルド隔離と同じ方針）。
             local geiger_target_dir="${WORKSPACE_ROOT}/target/accept-geiger"
-            local geiger_log="/tmp/accept-geiger.$$.log"
+            local geiger_log="${RUN_LOG_DIR}/geiger.log"
             local geiger_json="" geiger_attempt geiger_max_attempts=3
 
             # イシュー #212（cargo-geiger の非決定的 panic、

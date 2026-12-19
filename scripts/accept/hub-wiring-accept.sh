@@ -27,6 +27,7 @@ source "${SCRIPT_DIR}/lib/nfr6-ratio.sh"
 # shellcheck source=lib/hub-wiring-loc.sh
 source "${SCRIPT_DIR}/lib/hub-wiring-loc.sh"
 cd "${WORKSPACE_ROOT}"
+init_log_dir hub-wiring-accept
 
 DEMO_EXAMPLE="crates/plugin-hub-wiring/examples/hub_service_demo.rs"
 
@@ -130,8 +131,8 @@ check_nfr6() {
     fi
 
     local out rps_ratio_pct p95_ratio_pct
-    out="$(bash "${WORKSPACE_ROOT}/benches/hub-nfr6-bench.sh" 2>/tmp/hub-wiring-accept-nfr6.log)" || {
-        record_fail "D: NFR-6 無関係パス影響" "benches/hub-nfr6-bench.sh が失敗: $(tail -10 /tmp/hub-wiring-accept-nfr6.log | tr '\n' ' ')"
+    out="$(bash "${WORKSPACE_ROOT}/benches/hub-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr6.log")" || {
+        record_fail "D: NFR-6 無関係パス影響" "benches/hub-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr6.log" | tr '\n' ' ')"
         return
     }
     rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
