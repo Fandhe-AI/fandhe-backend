@@ -66,8 +66,9 @@ is_migrated() { # fuzz-dir old-target
         return 1
     fi
     while IFS= read -r -d '' def; do
+        # 拡張子の無いファイルやディレクトリを target と取り違えない。
         new="$(basename "${def}" .rs)"
-        if has_target "${BASE}" "${dir}" "${new}"; then
+        if ! has_target HEAD "${dir}" "${new}" || has_target "${BASE}" "${dir}" "${new}"; then
             continue
         fi
         complete=1
@@ -90,7 +91,7 @@ is_migrated() { # fuzz-dir old-target
 # 追加以外の変更を縮小・改変として拒否する。改名は削除と追加に分けて扱う。
 changes="$(mktemp "${TMPDIR:-/tmp}/corpus-guard-diff.XXXXXX")"
 trap 'rm -f -- "${changes}"' EXIT
-git diff -z --name-status --no-renames --diff-filter=a "${BASE}" HEAD -- 'crates/*/fuzz/corpus/**' >"${changes}"
+git diff -z --name-status --no-renames --diff-filter=CDMRTUXB "${BASE}" HEAD -- 'crates/*/fuzz/corpus/**' >"${changes}"
 bad=""
 migrated="|"
 while IFS= read -r -d '' kind && IFS= read -r -d '' path; do

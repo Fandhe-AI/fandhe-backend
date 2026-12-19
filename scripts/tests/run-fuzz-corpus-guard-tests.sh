@@ -110,6 +110,10 @@ rm "${fuzz}/fuzz_targets/new.rs"
 expect_tree "移行: 新 target の定義が無ければ拒否" 1
 
 migrate
+mv "${fuzz}/fuzz_targets/new.rs" "${fuzz}/fuzz_targets/new"
+expect_tree "移行: 新 target の定義が .rs でなければ拒否" 1
+
+migrate
 echo "// other" >"${fuzz}/fuzz_targets/other.rs"
 mkdir -p "${fuzz}/corpus/other"
 mv "${fuzz}/corpus/new/b" "${fuzz}/corpus/other/b"
