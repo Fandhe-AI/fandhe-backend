@@ -56,23 +56,32 @@ finish_log_dir() {
     fi
 }
 
-# 各ログの末尾を、上限の範囲で出す。行頭に名前を付け、ログの中身が CI の命令（`::error` 等）として解釈されるのを防ぐ。
+# 各ログの末尾を、上限の範囲で出す。件数の上限で失敗の原因が隠れないよう、エラーらしい行を含むログを先に出す。
 print_log_tails() {
-    local file name shown=0 omitted=0
-    for file in "${RUN_LOG_DIR}"/*; do
-        [ -f "${file}" ] || continue
-        if [ "${shown}" -ge "${LOG_TAIL_FILES}" ]; then
-            omitted=$((omitted + 1))
-            continue
-        fi
-        shown=$((shown + 1))
-        name="${file##*/}"
-        echo "----- ${name} の末尾（最大 ${LOG_TAIL_LINES} 行） -----"
-        # CR などの制御文字を除いてから切り詰める。
-        LC_ALL=C tr -d '\000-\010\013-\037\177' <"${file}" | tail -n "${LOG_TAIL_LINES}" | tail -c "${LOG_TAIL_BYTES}" |
-            LC_ALL=C awk -v name="${name}" '{ print "[" name "] " $0 }' || true
+    local file shown=0 omitted=0 pass failed
+    for pass in yes no; do
+        for file in "${RUN_LOG_DIR}"/*; do
+            [ -f "${file}" ] || continue
+            failed=no
+            if grep -qE '^error|FAIL|panicked|エラー' "${file}"; then failed=yes; fi
+            [ "${failed}" = "${pass}" ] || continue
+            if [ "${shown}" -ge "${LOG_TAIL_FILES}" ]; then
+                omitted=$((omitted + 1))
+                continue
+            fi
+            shown=$((shown + 1))
+            print_log_tail "${file}"
+        done
     done
     if [ "${omitted}" -gt 0 ]; then
         echo "ほか ${omitted} 件のログは省略"
     fi
+}
+
+# ログ 1 件（$1）の末尾を出す。制御文字を除き、行頭に名前を付けて、中身が CI の命令（`::error` 等）と解釈されるのを防ぐ。
+print_log_tail() {
+    local name="${1##*/}"
+    echo "----- ${name} の末尾（最大 ${LOG_TAIL_LINES} 行） -----"
+    LC_ALL=C tr -d '\000-\010\013-\037\177' <"$1" | tail -n "${LOG_TAIL_LINES}" | tail -c "${LOG_TAIL_BYTES}" |
+        LC_ALL=C awk -v name="${name}" '{ print "[" name "] " $0 }' || true
 }

@@ -199,9 +199,10 @@ run_log_script() {
     TMPDIR="${TMP}" bash -c 'set -euo pipefail; source "$1"; eval "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" 2>&1 || echo "rc=$?"
 }
 # shellcheck disable=SC2016 # 本文は呼び出し先の bash で展開する
-out="$(run_log_script 'init_log_dir many; for i in $(seq 10 34); do echo "n$i" >"${RUN_LOG_DIR}/$i.log"; done; exit 4')"
+out="$(run_log_script 'init_log_dir many; for i in $(seq 10 34); do echo "n$i" >"${RUN_LOG_DIR}/$i.log"; done; echo "error: boom" >"${RUN_LOG_DIR}/z.log"; exit 4')"
+assert_contains "エラーを含むログを、件数の上限で省かない" "[z.log] error: boom" "${out}"
 assert_eq "表示するログは 20 件まで" 20 "$(grep -c '^\[' <<<"${out}")"
-assert_contains "省略した件数を表示する" "ほか 5 件のログは省略" "${out}"
+assert_contains "省略した件数を表示する" "ほか 6 件のログは省略" "${out}"
 assert_contains "末尾の表示で終了コードを変えない" "rc=4" "${out}"
 out="$(run_log_script 'trap "echo 元の後始末" EXIT; init_log_dir demo')"
 assert_contains "既存の EXIT trap があれば拒む" "EXIT trap が設定済み" "${out}"

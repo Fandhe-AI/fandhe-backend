@@ -99,7 +99,7 @@ check_cross_tenant_zero_rows() {
     set -e
 
     if [ "${status_scoped}" -ne 0 ]; then
-        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "テナント A コンテキストでの越境クエリ自体が失敗し測定不能: $(tail -5 "${RUN_LOG_DIR}/a-scoped.log" | tr '\n' ' ')"
+        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "テナント A コンテキストでの越境クエリ自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/a-scoped.log"
         return
     fi
     rows_scoped="$(printf '%s' "${out_scoped}" | tail -1 | tr -d '[:space:]')"
@@ -113,7 +113,7 @@ check_cross_tenant_zero_rows() {
     set -e
 
     if [ "${status_unscoped}" -ne 0 ]; then
-        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "コンテキスト未設定時のクエリ自体が失敗し測定不能: $(tail -5 "${RUN_LOG_DIR}/a-unscoped.log" | tr '\n' ' ')"
+        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "コンテキスト未設定時のクエリ自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/a-unscoped.log"
         return
     fi
     rows_unscoped="$(printf '%s' "${out_unscoped}" | tail -1 | tr -d '[:space:]')"
@@ -181,7 +181,7 @@ check_outbox_relay_delivery() {
     set -e
 
     if [ "${status}" -ne 0 ]; then
-        record_fail "C: Outbox Relay 配送" "enqueue（INSERT、テナント A コンテキスト下）自体が失敗し測定不能: $(tail -5 "${RUN_LOG_DIR}/c-enqueue.log" | tr '\n' ' ')。outbox テーブルの実カラム定義（配送状態列名）が micro-service-hub 側で未確定の場合はここで失敗する（11.1 節）"
+        record_fail "C: Outbox Relay 配送" "enqueue（INSERT、テナント A コンテキスト下）自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/c-enqueue.log。outbox テーブルの実カラム定義（配送状態列名）が micro-service-hub 側で未確定の場合はここで失敗する（11.1 節）"
         return
     fi
 
@@ -221,7 +221,7 @@ check_rls_force_applied() {
     set -e
 
     if [ "${status}" -ne 0 ]; then
-        record_fail "D: RLS ポリシー・SET LOCAL 適用漏れ検知" "カタログ照会自体が失敗し測定不能: $(tail -5 "${RUN_LOG_DIR}/d.log" | tr '\n' ' ')"
+        record_fail "D: RLS ポリシー・SET LOCAL 適用漏れ検知" "カタログ照会自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/d.log"
         return
     fi
     if [ -z "${out}" ]; then
