@@ -127,7 +127,7 @@ worktree_kind
 case $? in
     0) ;;
     1)
-        echo "[PENDING] タスク ${TASK_ID}: worktree にメイン working copy 自体は指定できません（git worktree add で作った worktree を指定してください）"
+        echo "[PENDING] タスク ${TASK_ID}: worktree にメイン working copy 自体は指定できません（独立した clone も不可。git worktree add で作った worktree を指定してください）"
         exit 0
         ;;
     *)

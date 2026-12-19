@@ -118,7 +118,8 @@ setup_guard_fixture() {
     mkdir -p "${GUARD_ROOT}/broken" "${GUARD_OTHER_WT}/nested/.git" || return 1
     echo "gitdir: ${GUARD_ROOT}/missing" >"${GUARD_ROOT}/broken/.git" || return 1
 
-    # 偽の cargo は実行場所（GIT_DIR が残っていればその旨も）を記録して成功する。timeout は環境差を避けるため素通しにする。
+    # 偽の cargo は実行場所（GIT_DIR が残っていればその旨も）を記録して成功する。
+    # 偽の timeout は環境差を避けるため、先頭の秒数を捨てて残りをそのまま実行する。
     cat >"${GUARD_ROOT}/bin/cargo" <<FAKE || return 1
 #!/bin/sh
 echo "\$(pwd -P)\${GIT_DIR:+（GIT_DIR あり）}" >>"${CARGO_CALLS}"
@@ -143,6 +144,7 @@ assert_guard() {
             fail "${desc}: worktree 内で cargo を実行していません"
             cat "${TEST_OUTPUT_LOG}" >&2
         fi
+        assert_output_contains "${desc}: 機械ゲートが成立する" "機械ゲートは PASS した"
         return
     fi
     assert_output_contains "${desc}: [PENDING] を出す" "[PENDING]"
