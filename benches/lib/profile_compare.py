@@ -102,9 +102,16 @@ def load_rps(judge_jsons, client_outs, profiled=None):
         for pt in sp.log_lines(f, "POINT"):
             if isinstance(pt, dict) and pt.get("model", "closed") == "closed":
                 cell = "%s-%s" % (pt.get("size"), pt.get("life"))
-                ok = _put(rps, pt.get("impl"), cell, pt.get("round"), pt.get("rps"))
+                key = pt.get("round")
+                if "profile_tag" in pt:
+                    # スイープの窓（baseline_2host.py の sweep_rounds）は round が共通。タグの通し番号をセッション番号にする
+                    m = TAG_PARSE.match(str(pt["profile_tag"]))
+                    if not m or m.group(2) != cell:
+                        raise CompareError("POINT の profile_tag がセルと合わない: %s" % sp.anon_text(pt["profile_tag"], 60))
+                    key = int(m.group(1))
+                ok = _put(rps, pt.get("impl"), cell, key, pt.get("rps"))
                 if ok and profiled is not None and pt.get("profiled") is True:
-                    profiled.add((pt.get("impl"), cell, pt.get("round")))
+                    profiled.add((pt.get("impl"), cell, key))
     return rps
 
 

@@ -557,9 +557,15 @@ class Wiring(unittest.TestCase):
                               capture_output=True, text=True, env=e)
 
     def test_profile_requires_sessions_and_valid_value(self):
+        # スイープの採取は --profile on の明示と --perf-secs 0 のときだけ（#1322）。ab と環境変数だけの指定はセッション専用
         r = self.drive("--profile", "on")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("--sessions", r.stderr)
+        self.assertIn("--perf-secs 0", r.stderr)
+        r = self.drive("--profile", "ab", "--perf-secs", "0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ab は --sessions 専用", r.stderr)
+        r = self.drive("--profile", "on", "--perf-secs", "0")
+        self.assertNotIn("--profile", r.stderr)
         r = self.drive(env={"BENCH_SESSION_PROFILE": "ab"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("--sessions", r.stderr)
