@@ -45,6 +45,10 @@
 
 ### Added
 
+- `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
+  `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
+  `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。
+  動く例は `crates/core/examples/graphql_auth.rs`。
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
   `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
   既定は 1024 です（上の Changed の #1283 を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が
