@@ -5,6 +5,7 @@ BOLT とアロケータの扱いをまとめます。**効果の小さい項目�
 
 数値はすべて、本リポジトリの測定レポートからの転記です。いずれも単発の計測（VM 1 組・1 日）の
 同日相対比較で、最小ハンドラ（`core-bench`）・ワーカ 2・CPU 2 コア固定という条件の値です。
+応答の大きさと接続の張り方は計測ごとに違うため、各節に書きます。
 自分のアプリでの効果は、自分の負荷で測って確かめてください。
 
 ## まとめ
@@ -14,7 +15,8 @@ BOLT とアロケータの扱いをまとめます。**効果の小さい項目�
 | LTO fat・`codegen-units = 1` | 推奨（`templates/app` に入っている） | 未測定 | ビルド時間の増加 | なし（未測定） |
 | PGO | 任意 | CPU/req が最大で約 1.5% 減（PGO 単独）。確定とは言えない小ささ | 学習手順、profdata の保管、rustc 更新ごとの採り直し | [issue1139-pgo-bolt.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md) |
 | BOLT | 非推奨 | 単独では効果を確定できない | ファイルサイズ 4.4 倍、再現に実行時パスの固定が要る | 同上 |
-| アロケータ（mimalloc・jemalloc） | 任意 | 大きい応答でのみ CPU/req が 7〜9% 減。小さい応答は差を検出できない | RSS 増、unsafe と C 本体の増分、バイナリサイズ増 | [issue1140-allocator.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md) |
+| アロケータ（mimalloc・jemalloc） | 任意（自分の負荷で測って決める） | 差を確認できたのは約 3.5 KB の応答だけ。keep-alive で CPU/req が 7〜9% 減、毎回張り直しで RPS が 7.6〜8.7% 増。小さい応答は差を検出できない | RSS 増（とくに mimalloc）、unsafe と C 本体の増分、バイナリサイズ増 | [issue1140-allocator.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)・[issue1321-allocator-sessions.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1321-allocator-sessions.md) |
+| `MALLOC_ARENA_MAX`（glibc のまま使う場合） | 変更の推奨なし | 約 3.5 KB の応答・毎回張り直しで、`=1` は RPS が既定の 0.739 倍に低下。`=2` は既定と差が見えない | `=1` での大きな速度低下。メモリの削減量は出典に無い | [issue1320-malloc-arena-max.md](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1320-malloc-arena-max.md) |
 
 ## 推奨ビルド設定
 
@@ -159,7 +161,12 @@ jemalloc（`Cargo.toml` に `tikv-jemallocator = "0.8"`）:
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 ```
 
-測定結果（システムアロケータ glibc を対照に、同じラウンド内の比の中央値、6 ラウンド）:
+計測は 2 件あり、条件が違います。**数値を互いに比べないでください。** どちらも VM 1 組・1 日・
+接続 256 の 1 点だけの観測値です。版は mimalloc 0.1.52・tikv-jemallocator 0.8.0（既定設定、チューニングなし）です。
+
+### 計測 1: 応答の大きさによる違い（主に keep-alive）
+
+システムアロケータ glibc を対照にした、同じラウンド内の比の中央値です（6 ラウンド）。
 
 | 応答（keep-alive 以外は明記） | mimalloc の CPU/req | jemalloc の CPU/req |
 |------|------|------|
@@ -167,7 +174,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 | 2 バイトの応答 | +0.2%（差を検出できない） | -0.4%（差を検出できない） |
 | 2 バイトの応答（毎回接続を張り直す） | -2.5%（閾値付近以下で参考） | -1.8%（同左） |
 
-代償:
+代償（RSS はこの計測の値。unsafe・C 本体・バイナリサイズの増分は計測 2 でも同じように払います）:
 
 | | mimalloc | jemalloc |
 |---|---|---|
@@ -176,15 +183,67 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 | 同梱される C 本体（unsafe 計数に入らない） | 約 4.4 万行 | 約 10.6 万行 |
 | バイナリサイズ | +16.5% | +54.8% |
 
-効くのは応答が大きいときだけです。小さい応答では差を検出できませんでした。RSS の増加と、unsafe・C 本体の
-増分（`cargo audit`・`cargo deny` の監査対象も増えます）を許容できる、応答の大きいサービスでだけ検討してください。
-計測した版は mimalloc 0.1.52、tikv-jemallocator 0.8.0（既定設定、チューニングなし）で、条件はワーカ 2・
-固定 CPU 2・接続 256 の 1 点です。コア数が多い環境や実アプリのアロケーション傾向では未確認です。
-
 出典: [`benches/reports/issue1140-allocator.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)
+
+### 計測 2: 大応答で毎回接続を張り直す
+
+計測 1 の大応答と同じ応答（約 3.5 KB）を、毎回接続を張り直して受けた結果です。1 回ごとにサーバを起動し直して
+10 秒ずつ、各 80 回測りました。全回プロファイルを採りながらの値です。「遅い回」は、RPS が自分の行の中央値の
+0.975 倍を下回った回です。
+
+| アロケータ | 遅い回 | RPS（中央値） | glibc 比 | p99（中央値） | 最大 RSS（中央値） |
+|---|---|---|---|---|---|
+| glibc | 13/80 | 59,151 | 1.000 | 5,434 µs | 5.6 MiB |
+| glibc（同一バイナリのコピー） | 8/80 | 59,313 | 1.003 | 5,421 µs | 5.6 MiB |
+| mimalloc | 0/80 | 64,305 | 1.087 | 4,970 µs | 13.1 MiB |
+| jemalloc | 0/80 | 63,658 | 1.076 | 5,017 µs | 6.6 MiB |
+
+- glibc では合わせて 21/160 回が遅い回でしたが、mimalloc・jemalloc では出ませんでした。**0/80 は 0% という
+  意味ではありません。** 割合が約 3.7%（95% の片側上限）までなら、残っていてもおかしくありません
+- RPS の差の大部分は、遅い回が消えたためではありません。遅い回を除いた glibc と比べても約 7〜9% 高い値でした
+- 最大 RSS は glibc に対して mimalloc が約 2.3 倍、jemalloc が約 1.2 倍です。起動から十数秒の値で、長く動かしたときの
+  RSS や断片化は測っていません
+
+RSS の増え方は計測 1 と違って見えます（mimalloc は +33〜58%、jemalloc は向きが一定でない）。計測 1 は
+ラウンドごとに 1 つのプロセスで 3 種の負荷を続けて受け、計測 2 は毎回起動し直しています。負荷もプロセスの寿命も違うため、
+直接は比べられません。違いの理由は確かめていません。
+
+出典: [`benches/reports/issue1321-allocator-sessions.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1321-allocator-sessions.md)
+
+### 選び方
+
+**どちらのアロケータも、採用を勧めるものではありません。** 差を確認できたのは、応答が大きい（約 3.5 KB）ときだけです。
+小さい応答では差を検出できませんでした。RSS の増加と、unsafe・C 本体の増分（`cargo audit`・`cargo deny` の
+監査対象も増えます）を許容できる、応答の大きいサービスでだけ検討し、自分の負荷で RPS・p99・RSS を測って
+決めてください。コア数が多い環境や実アプリのアロケーション傾向では未確認です。
+
+### glibc のまま使う場合の `MALLOC_ARENA_MAX`
+
+`MALLOC_ARENA_MAX` は glibc malloc のアリーナ（確保用の領域）の数の上限を決める環境変数で、メモリを減らす目的で
+下げることがあります。**`1` にすると大きく遅くなる場合があります。** 計測 2 と同じ負荷（約 3.5 KB・毎回張り直し・
+接続 256・プロファイル付き）で、これも VM 1 組・1 日の観測値です。実行ファイルが違うため、RPS の絶対値は
+計測 2 と比べられません。
+
+| 設定 | 回数 | 遅い回 | RPS（中央値） | 既定比 |
+|---|---|---|---|---|
+| 既定（未設定） | 40 | 4/40 | 59,890 | 1.000 |
+| `1` | 40 | 40/40 | 44,265 | 0.739 |
+| `2` | 40 | 4/40 | 59,983 | 1.002 |
+
+- ここでの「遅い回」は、RPS が既定の中央値の 0.975 倍を下回った回です
+- `1` では、比較用の actix でも RPS が既定の 0.869 倍に下がりました。fandhe-backend に固有の現象ではありません
+- `2` は既定と差が見えませんでしたが、40 回ずつの比較なので小さな差は検出できません
+- 3 以上の値と、ほかの負荷（keep-alive や小さい応答）は未測定です。メモリの削減量も出典には載っていません
+
+この結果から勧める設定変更はありません。すでに `1` に下げているなら、自分の負荷で既定と比べて、
+メモリの削減が速度の低下に見合うかを確かめてください。
+
+出典: [`benches/reports/issue1320-malloc-arena-max.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1320-malloc-arena-max.md)
 
 ## 関連
 
 - テンプレート: [`templates/app/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/templates/app)
 - 数値の出典（測定条件・限界を含む）: [`benches/reports/issue1139-pgo-bolt.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1139-pgo-bolt.md)・
-  [`benches/reports/issue1140-allocator.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)
+  [`benches/reports/issue1140-allocator.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1140-allocator.md)・
+  [`benches/reports/issue1320-malloc-arena-max.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1320-malloc-arena-max.md)・
+  [`benches/reports/issue1321-allocator-sessions.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/benches/reports/issue1321-allocator-sessions.md)
