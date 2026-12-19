@@ -45,20 +45,30 @@ fi
 
 status=0
 
-# rev の corpus のパスの blob を返す（無ければ空）。
-blob_at() { # rev path
-    git rev-parse --verify --quiet "$1:$2" || true
+# rev の path の「mode 種別 hash」を返す（無ければ空）。
+entry_at() { # rev path
+    local line
+    line="$(git ls-tree "$1" -- "$2")"
+    printf '%s' "${line%%$'\t'*}"
 }
 
-# fuzz target の定義（fuzz_targets/<target>.rs）が rev にあるか。
+# fuzz target の定義（fuzz_targets/<target>.rs）と同名のものが rev にあるか（種別は問わない）。
 has_target() { # rev fuzz-dir target
-    [ -n "$(blob_at "$1" "$2/fuzz_targets/$3.rs")" ]
+    [ -n "$(entry_at "$1" "$2/fuzz_targets/$3.rs")" ]
+}
+
+# HEAD の定義が通常ファイルか（ディレクトリ・symlink・submodule を target とみなさない）。
+has_regular_target() { # fuzz-dir target
+    case "$(entry_at HEAD "$1/fuzz_targets/$2.rs")" in
+        "100"*" blob "*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 # target の削除が「別の target への移行」かを判定する。次をすべて満たすときだけ 0 を返す。
 # - 旧 target の定義が base にあり、HEAD に無い
-# - HEAD に、base には無かった新しい target の定義がある（既存の target の同じ種では代えられない）
-# - base にあった旧 target の種が 1 件残らず、同じ名前・同じ内容でその 1 つの新 target にある
+# - HEAD に、base には無かった新しい target の定義が通常ファイルである（既存の target の同じ種では代えられない）
+# - base にあった旧 target の種が 1 件残らず、同じ名前・同じ内容・同じ種別でその 1 つの新 target にある
 is_migrated() { # fuzz-dir old-target
     local dir="$1" old="$2" def new seed complete seeds
     has_target "${BASE}" "${dir}" "${old}" || return 1
@@ -66,16 +76,15 @@ is_migrated() { # fuzz-dir old-target
         return 1
     fi
     while IFS= read -r -d '' def; do
-        # 拡張子の無いファイルやディレクトリを target と取り違えない。
         new="$(basename "${def}" .rs)"
-        if ! has_target HEAD "${dir}" "${new}" || has_target "${BASE}" "${dir}" "${new}"; then
+        if ! has_regular_target "${dir}" "${new}" || has_target "${BASE}" "${dir}" "${new}"; then
             continue
         fi
         complete=1
         seeds=0
         while IFS= read -r -d '' seed; do
             seeds=$((seeds + 1))
-            if [ "$(blob_at "${BASE}" "${seed}")" != "$(blob_at HEAD "${dir}/corpus/${new}/${seed#"${dir}/corpus/${old}/"}")" ]; then
+            if [ "$(entry_at "${BASE}" "${seed}")" != "$(entry_at HEAD "${dir}/corpus/${new}/${seed#"${dir}/corpus/${old}/"}")" ]; then
                 complete=0
                 break
             fi
