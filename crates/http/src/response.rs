@@ -187,7 +187,7 @@ impl std::error::Error for RedirectError {
 pub struct Response {
     /// HTTP ステータスコード。
     pub status: u16,
-    /// レスポンスボディの生バイト列。
+    /// レスポンスボディの生バイト列。1xx・204 では設定しても送らない（[`Response::serialize`] を参照）。
     pub body: Vec<u8>,
     /// `Content-Type` ヘッダ値。`None` の場合はヘッダ自体を出力しない
     /// （TASK-1.4-2 / #70 時点の既定挙動を保つ）。[`Response::with_content_type`]
