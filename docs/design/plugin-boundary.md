@@ -605,7 +605,7 @@ Middleware>>` を保持している。そのためパスインターセプト型
 `Middleware` には request/response を跨いで per-request 状態を運ぶ経路が
 ないため、`on_request` と `on_response` で独立にサンプリング判定すると
 同一リクエストの記録が対にならない。`TracingMiddleware::on_request` は
-no-op とし、判定・記録は `on_response_with_status`（`fandhe_backend_plugin_tracing::TracingLayer::
+no-op で、判定・記録は `on_response_with_status`（`fandhe_backend_plugin_tracing::TracingLayer::
 record_response` への委譲）の 1 点に集約する
 （`crates/plugin-tracing/src/layer.rs` 参照）。
 
