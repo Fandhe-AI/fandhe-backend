@@ -8,6 +8,7 @@ FAIL=0
 if python3 -I "${ROOT}/scripts/tests/test_bench_baseline_2host.py" -v; then echo "PASS: baseline_2host.py の単体検査"; else echo "FAIL: baseline_2host.py の単体検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_pgo_bolt.py" -v; then echo "PASS: pgo_bolt.py の単体検査"; else echo "FAIL: pgo_bolt.py の単体検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_judge.py" -v; then echo "PASS: adr1_judge.py の単体検査（#1237）"; else echo "FAIL: adr1_judge.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_resume.py" -v; then echo "PASS: adr1-judge.sh run --resume が写したスイープを使い回す（#1320）"; else echo "FAIL: adr1-judge.sh run --resume の写したスイープ"; FAIL=1; fi
 if bash -n "${ROOT}/benches/adr1-judge.sh"; then echo "PASS: adr1-judge.sh の構文"; else echo "FAIL: adr1-judge.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/adr1-judge.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: adr1-judge.sh が未知サブコマンドを拒否"; fi
 if bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir /tmp/x >/dev/null 2>&1 && ! bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の計画表示と引数検査"; else echo "FAIL: adr1-judge.sh run の引数検査"; FAIL=1; fi
@@ -68,6 +69,7 @@ if slice_ok "${CC_L}/c" "${CC_L}/s" && ! slice_ok "${CC_L}/c" "${CC_L}/empty" &&
 rm -rf "${CC_L}"
 if python3 -I "${ROOT}/scripts/tests/test_bench_session_profile.py" -v; then echo "PASS: session_profile.py の単体検査（#1311）"; else echo "FAIL: session_profile.py の単体検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_bench_profile_compare.py" -v; then echo "PASS: profile_compare.py の単体検査（#1312）"; else echo "FAIL: profile_compare.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_lock_profile.py" -v; then echo "PASS: lock_profile.py の単体検査（#1320〜#1322）"; else echo "FAIL: lock_profile.py の単体検査"; FAIL=1; fi
 # セッション別プロファイル（#1311）: 無効時の計画は従来と同一、--profile 指定時だけステップが増え、不正値は拒否される
 ADR1="${ROOT}/benches/adr1-judge.sh"
 ADR1_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x 2>&1)"
