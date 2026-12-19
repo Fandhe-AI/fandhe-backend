@@ -230,16 +230,18 @@ async fn producer_result(done: &Producer) -> Result<(), StreamClosed> {
         .unwrap()
 }
 
+const STREAM_HEAD: &str =
+    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n";
+
 #[tokio::test]
 async fn streaming_head_sends_headers_only_and_releases_the_producer() {
     let done = Producer::default();
     let server = Server::new().handler(Streaming { done: done.clone() });
-    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n";
-    assert_head_only(&server, "HEAD /stream", head).await;
+    assert_head_only(&server, "HEAD /stream", STREAM_HEAD).await;
     assert_eq!(producer_result(&done).await, Err(StreamClosed));
 
     let chunks = "5\r\nchunk\r\n".repeat(3) + "0\r\n\r\n";
-    assert_get(&server, "/stream", head, &chunks).await;
+    assert_get(&server, "/stream", STREAM_HEAD, &chunks).await;
     assert_eq!(producer_result(&done).await, Ok(()));
 }
 
@@ -282,8 +284,17 @@ async fn middleware_sees_each_head_request_exactly_once() {
         .handler(Streaming {
             done: Producer::default(),
         });
-    for (path, status) in [("/a", 200), ("/stream", 200), ("/denied", 401)] {
-        roundtrip(&server, &format!("HEAD {path} HTTP/1.1\r\n\r\n")).await;
+    for (path, status, head) in [
+        ("/a", 200, OK_HEAD),
+        ("/stream", 200, STREAM_HEAD),
+        (
+            "/denied",
+            401,
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\n",
+        ),
+    ] {
+        let out = roundtrip(&server, &format!("HEAD {path} HTTP/1.1\r\n\r\n")).await;
+        assert_eq!(out, format!("{head}\r\n"), "{path}");
         let seen = std::mem::take(&mut *record.0.lock().unwrap());
         assert_eq!(
             seen,
@@ -336,8 +347,8 @@ async fn compressed_head_matches_get_headers() {
             done: Producer::default(),
         })
         .compression(compression);
-    for path in ["/big", "/stream"] {
-        let mut heads = Vec::new();
+    for (path, want) in [("/big", BODY.repeat(50)), ("/stream", "chunk".repeat(3))] {
+        let mut responses = Vec::new();
         for method in ["HEAD", "GET"] {
             let (mut client, stream) = tokio::io::duplex(64 * 1024);
             let raw = format!(
@@ -348,12 +359,57 @@ async fn compressed_head_matches_get_headers() {
             let mut out = Vec::new();
             client.read_to_end(&mut out).await.unwrap();
             let end = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-            assert_eq!(out.len() == end, method == "HEAD", "{method} {path}");
-            let head = String::from_utf8(out[..end].to_vec()).unwrap();
-            assert!(head.contains("\r\nContent-Encoding: gzip\r\n"), "{head}");
-            let lines = head.lines().filter(|l| !l.starts_with("Date: "));
-            heads.push(lines.map(str::to_owned).collect::<Vec<_>>());
+            let body = out.split_off(end);
+            let head: String = String::from_utf8(out)
+                .unwrap()
+                .split_inclusive("\r\n")
+                .filter(|l| !l.starts_with("Date: "))
+                .collect();
+            responses.push((head, body));
         }
-        assert_eq!(heads[0], heads[1], "{path}");
+        let [(head, head_body), (get, get_body)] = &responses[..] else {
+            unreachable!()
+        };
+        let framing = if path == "/big" {
+            format!("Content-Length: {}", get_body.len())
+        } else {
+            "Transfer-Encoding: chunked".to_owned()
+        };
+        assert_eq!(
+            *get,
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nVary: Accept-Encoding\r\n\
+                 Content-Encoding: gzip\r\n{framing}\r\nConnection: close\r\n\r\n"
+            )
+        );
+        assert_eq!(head, get, "{path}");
+        assert!(head_body.is_empty(), "{path}");
+        let gzip = if path == "/big" {
+            get_body.clone()
+        } else {
+            dechunk(get_body)
+        };
+        let mut decoded = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gzip[..]), &mut decoded)
+            .unwrap();
+        assert_eq!(decoded, want, "{path}");
+    }
+}
+
+/// chunked 本文を連結する。終端チャンクの後に余分なバイトがあれば落ちる。
+#[cfg(feature = "compression")]
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let eol = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = usize::from_str_radix(std::str::from_utf8(&rest[..eol]).unwrap(), 16).unwrap();
+        rest = &rest[eol + 2..];
+        out.extend_from_slice(&rest[..size]);
+        assert_eq!(&rest[size..size + 2], b"\r\n");
+        rest = &rest[size + 2..];
+        if size == 0 {
+            assert!(rest.is_empty());
+            return out;
+        }
     }
 }
