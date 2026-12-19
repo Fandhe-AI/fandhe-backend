@@ -13,6 +13,9 @@
 サーバでは器は空で、クライアントが送ったヘッダが値になることはありません。続けて張った別の接続にも
 値は現れません。
 
+`CsrfGate` は `GET` を通すため、別サイトからの WebSocket 接続を止めません。Cookie で認証する場合は
+フックで `Origin` も検査してください（[コード例](./feature-samples.md#cookie-認証の-websocket-は-origin-を別に検査する)）。
+
 ## 読み方
 
 `TenantGate::verified` と `JwtGate::verified` は `&RequestHead` を取るので、WebSocket のコンテキストからは

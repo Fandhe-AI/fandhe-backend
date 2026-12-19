@@ -150,11 +150,10 @@ where
 /// ```
 /// use std::net::SocketAddr;
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-/// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
+/// use fandhe_backend_plugin_websocket::{BoxFuture, WebSocketConfig, handle_upgrade_with_peer_addr};
 /// use fandhe_backend_plugin_websocket::handler::{
 ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
 /// };
-/// use futures_util::future::BoxFuture;
 /// use std::sync::{Arc, Mutex};
 ///
 /// struct RecordPeerAddr(Arc<Mutex<Option<SocketAddr>>>);

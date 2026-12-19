@@ -61,11 +61,12 @@ cargo build --release --bin axum-ref
 | `validate-result.sh` | 結果 JSON（スキーマ v1、イシュー #1079）の検証。詳細は「結果 JSON スキーマ v1」節参照 |
 | `bench-compare.sh` | 複数フレームワークの参照実装（axum-ref / core-bench / `benches/refs/` の actix-ref・rocket-ref・hyper-ref・ntex-ref）を `NAME=BIN` の組で受け取り、`bench-http.sh` / `bench-rss.sh` / `bench-footprint.sh` を順に実行して横並びの比較表（Markdown）を出力する。**PASS/FAIL 判定は持たない**情報提供用。詳細は「bench-compare.sh — 他フレームワーク横並び比較」節参照 |
 | `webrtc-dc-churn.sh` | 上限超過で拒否されるデータチャネルの大量開閉時に、`crates/plugin-webrtc` の example `datachannel_churn`（server 役）の RSS を長時間採取する（イシュー #887）。PASS/FAIL 判定を持たない情報提供用で CI には組み込まない。詳細は「webrtc-dc-churn.sh — 拒否データチャネルの開閉と RSS」節参照 |
-| `lib/world_fastest_spikes.py` | スパイク結果の集約。`build`（S1・S3 の全節。正規の手順）/ `build-s1` / `build-s3` が #1100・#1107 の結果から `reports/world-fastest-spikes.json`（正本）を作り、`render` が md を生成する。S1 は #589 の tier 比較の置き換え表を含む。未飽和の計測は引用せず違反は終了コード 1。セルフテスト: `scripts/tests/run-bench-world-fastest-spikes-tests.sh`（手動専用、イシュー #1213・#1108） |
+| `lib/world_fastest_spikes.py` | スパイク結果の集約。`build`（S1・S3 の全節。正規の手順）/ `build-s1` / `build-s3` が #1100・#1107 の結果から `reports/world-fastest-spikes.json`（正本）を作り、`render` が md を生成する。S1 は #589 の tier 比較の置き換え表を含む。未飽和の計測は引用せず違反は終了コード 1。セルフテスト: `scripts/tests/run-bench-world-fastest-spikes-tests.sh`（CI の `unsafe-triage` ジョブでも実行、イシュー #1213・#1108） |
 | `lib/env-manifest.sh` | 計測環境（CPU 電力管理・割込み・NUMA・上限・NIC・sysctl・rustc・`Cargo.lock` ハッシュ・コミット・ツール版）を JSON で標準出力する（イシュー #1078）。詳細は「ノイズ管理と環境マニフェスト」節 |
 | `noise-controls.sh` | ノイズ源の固定設定を dry-run / apply / restore する（既定 dry-run、Linux + root のみ書き込み） |
 | `spikes/zero-tax/s3/s3-measure.sh` | S3 の 3 項目（導出フラグ・同期ハンドラ直接呼び出し・時刻取得の削減）を腕ごとの独立セッションで交互に測り、実行内 A/A の閾値で Go / No-Go を判定する（イシュー #1107）。腕のビルドと検査は同ディレクトリの `build-arms.sh`、手順は `spikes/zero-tax/s3/README.md`。`run-probe.sh` の `PROBE_RSS=1`（opt-in）と `bench-reject.sh` の `REJECT_SERVER_BIN`/`REJECT_LOAD_BIN`（`SKIP_BUILD=1` 時のみ）を使う |
 | `aa-mde.sh` | 同一機で同一バイナリ 2 系統の独立セッションを交互に測り、中央値比の区間・偽陽性率・MDE・S3 の Go 閾値 T を求める（イシュー #1073）。詳細は「aa-mde.sh — A/A による MDE」節参照 |
+| `lib/sha256.sh` | 各スクリプトが source する `sha256_of`（Linux は `sha256sum`、macOS は `shasum`） |
 | `infra/run.sh` | gcloud でサーバ + 負荷生成機の 2 台構成を作り・測り・消す。手動実行専用で、trap・VM 自身の上限・残存 0 件確認の多段停止を持つ（イシュー #1077）。詳細は [`infra/README.md`](infra/README.md) |
 | `regress-dedicated.sh` | 層 3（専有機 2 台の退行判定）を手元から手動で実行し、判定（`verdict.json`）を履歴へ残す（イシュー #1130）。専有機が使えないときは BLOCKED。判定器は `lib/regression_judge.py`、警報は `scripts/bench-alarm-issue.sh`。履歴からの変化点検知は `changepoint` サブコマンド（検知器は `lib/changepoint.py`、イシュー #1145）。手順は [`infra/README.md`](infra/README.md)、設計は `docs/design/bench-regression-detection.md` 12 章 |
 | `per-core-acceptance.sh` | `unstable-per-core` の受入計測のうち専有機が要るもの（偏り・cpuset/quota・1/N 影響・SIGTERM と rolling・切り戻し、イシュー #1128）。手動専用。前提が欠ければ BLOCKED。手順は `docs/acceptance/per-core-l3.md` |
@@ -373,8 +374,8 @@ BIN_A=target/release/examples/core-bench BIN_B=target/release/examples/core-benc
 bash scripts/tests/run-bench-cpu-probe-tests.sh
 ```
 
-`benches/lib/cpu-probe.sh`（プローブ算出式・汚染判定）・`benches/lib/interleave.sh`
-（窓単位再計測の有界性・二次判定ロジック）をオフラインで検証する。実 `/proc/stat`
+`benches/lib/cpu-probe.sh`（プローブ算出式・汚染判定）・`benches/bench-http.sh`（窓単位再計測の有界性。
+偽の oha・curl・サーバで動かす）・`benches/lib/interleave.sh`（二次判定ロジック）をオフラインで検証する。実 `/proc/stat`
 を使った busy ループ注入による汚染検出（受け入れ基準）も含む
 （`scripts/tests/run-nfr6-exclusive-tests.sh` と同じ手動実行方針、CI 常設組み込みは
 行わない）。
@@ -1291,7 +1292,7 @@ CO_CHECK=1 DURATION=10s ./benches/bench-open-loop.sh               # CO 補正�
   `CO_CONNECTIONS`（8） / `STOP_SECS`（1）。
 - `TARGET_HOST` はループバックのみ受け付ける。計測の判定は持たない雛形で、結果 JSON は
   スキーマ v1 のフィールド名に寄せている（スキーマでの検証は未接続）。
-- 純粋なロジックのセルフテスト: `bash scripts/tests/run-bench-open-loop-tests.sh`（CI 未配線）。
+- 純粋なロジックのセルフテスト: `bash scripts/tests/run-bench-open-loop-tests.sh`（CI の `unsafe-triage` ジョブでも実行）。
 
 ## 結果 JSON スキーマ v1（イシュー #1079）
 
@@ -1442,7 +1443,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 ### セルフテスト
 
-`bash scripts/tests/run-bench-reject-tests.sh`（手動実行、計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。
+`bash scripts/tests/run-bench-reject-tests.sh`（CI の `unsafe-triage` ジョブでも実行。計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。
 
 ## baseline-2host.sh — 全比較実装のベースライン（イシュー #1091）
 
@@ -1580,3 +1581,10 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 | `schema` なし | 62 | 生データ・補助（`reports/data/compare-gcp/`・`reports/data/issue1101-l1-breakdown/`・`reports/data/issue1090*`・regress-dedicated の `env-manifest`/`meta`・`*.ext.json`・`reports/issue1100/` ほか）。`raw[].sha256` との対応を保つため版のフィールドを後から足さない |
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
+
+## レポートの再現手順に使う道具のセルフテスト（手動）
+
+次の 2 本は CI に配線していない。対象は過去のレポートの再現手順で使うため残している。対象を触ったら手元で実行する。
+
+- `bash scripts/tests/run-bench-accept-ab-tests.sh`: `spikes/accept-ab/`（accept ループの A/B、`reports/issue1203-accept-on-worker.md`）の集計と引数の検査。計測はしない
+- `bash scripts/tests/run-merge-blocks-tests.sh`: `reports/data/issue1090-w2-pinned/merge-blocks.py`（2 つの run-dir の連結、`reports/issue1090-aa-mde-2host.md`）が BLOCKED の件数を合算して残すこと。`jq` が要る

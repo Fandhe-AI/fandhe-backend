@@ -264,8 +264,10 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 
 `docs/spec/archive/04-requirements.pre-behavior.md` REQ-8・NFR-6 の受け入れ基準のうち TASK-8.4 が担う
 「依存・バイナリ・unsafe を再評価し audit / deny を確認する」を検証する。
-`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）と `lib/nfr6-ratio.sh`（NFR-6 判定ロジック
-単体、オフラインテスト用に分離）を共有する。
+`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）・`lib/nfr6-ratio.sh`（NFR-6 の判定）・
+`lib/plugin-accept-checks.sh`（依存除外・unsafe の判定。`websocket-accept.sh`・
+`graphql-accept.sh` と共有）を使う。セルフテストも同じ lib を source するため、判定を本体や
+テストへ複製しない。
 
 ```bash
 ./scripts/accept/webrtc-accept.sh
@@ -300,8 +302,8 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 ## `websocket-accept.sh` — REQ-4（WebSocket）受け入れ検証（TASK-4.4、#25）
 
 `docs/spec/05-tasks.md` TASK-4.4「WebSocket プラグイン受け入れテスト」が担う受け入れ
-基準を検証する。`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）と `lib/nfr6-ratio.sh`
-（NFR 判定ロジック単体、`webrtc-accept.sh`/`graphql-accept.sh` と共有）を使う
+基準を検証する。`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）・`lib/nfr6-ratio.sh`
+（NFR の判定）・`lib/plugin-accept-checks.sh`（依存除外・unsafe・RESULT_JSON の判定）を使う
 `graphql-accept.sh` 同型のオーケストレータ。
 
 ```bash
@@ -356,8 +358,8 @@ example である点に注意。ベースライン `examples/minimal.rs` も `cu
 ## `graphql-accept.sh` — REQ-5（GraphQL）受け入れ検証（TASK-5.2、#53）
 
 `docs/spec/archive/04-requirements.pre-behavior.md` REQ-5 の受け入れ基準のうち TASK-5.2「GraphQL 受け入れ
-テスト」が担う 3 点を検証する。`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）と
-`lib/nfr6-ratio.sh`（NFR 判定ロジック単体、`webrtc-accept.sh` と共有）を使う
+テスト」が担う 3 点を検証する。`lib/common.sh`（PASS/FAIL/SKIP/WARN 集計）・
+`lib/nfr6-ratio.sh`（NFR の判定）・`lib/plugin-accept-checks.sh`（依存除外・unsafe・応答の判定）を使う
 `webrtc-accept.sh` と同型のオーケストレータ。
 
 ```bash

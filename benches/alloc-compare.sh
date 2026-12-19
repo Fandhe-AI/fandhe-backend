@@ -22,6 +22,8 @@ SESSIONS="${ALLOC_SESSIONS:-40}"
 SESSION_CELL="large-rc"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/sha256.sh
+source "${BENCH_DIR}/lib/sha256.sh"
 # shellcheck source=lib/profile-collect.sh
 source "${BENCH_DIR}/lib/profile-collect.sh"
 # shellcheck source=lib/perf-setup.sh
@@ -29,7 +31,6 @@ source "${BENCH_DIR}/lib/perf-setup.sh"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 # shellcheck disable=SC1091
 load_cargo_env() { [ ! -r "${HOME}/.cargo/env" ] || . "${HOME}/.cargo/env"; }
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 # round_order（lib/baseline_2host.py）は 2 x 腕数のセッションで回転・反転が 1 周する。端数は腕の測定位置を偏らせるので拒否する
 check_sessions() {
     [[ "$1" =~ ^[1-9][0-9]{0,3}$ ]] || die_usage "セッション数は正の整数: $1"

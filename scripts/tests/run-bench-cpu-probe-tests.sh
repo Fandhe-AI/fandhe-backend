@@ -2,8 +2,8 @@
 # benches/lib/cpu-probe.sh・benches/lib/interleave.sh のオフライン・セルフテスト（イシュー #613）。
 #
 # `benches/lib/exclusive.sh` 用の `scripts/tests/run-nfr6-exclusive-tests.sh` と
-# 同じ方針（副作用のある呼び出し元本体 = `bench-http.sh`/`bench-pair.sh` は
-# source しない・cargo/oha/ネットワーク非依存）で、外部 CPU 占有率プローブの
+# 同じ方針（cargo/oha/ネットワーク非依存。`bench-pair.sh` は動かさず、`bench-http.sh` は
+# 偽の oha・curl・サーバで動かす）で、外部 CPU 占有率プローブの
 # 算出ロジック・汚染判定・窓単位再計測の有界性・交互測定の二次判定ロジックを
 # 検証する。受け入れ基準 3（意図的な外部負荷注入での汚染窓検出）は、実
 # `/proc/stat` を使う短時間の busy ループ注入ケース（本ファイル末尾）で満たす。
@@ -261,64 +261,64 @@ else
     fi
 fi
 
-echo "===== interleave.sh: 窓単位再計測ループの有界性・二次判定ロジック ====="
+echo "===== bench-http.sh: 窓単位再計測の有界性・汚染フラグ（CPU_PROBE=1） ====="
+# bench-http.sh を丸ごと子プロセスで動かす。oha・curl・サーバ・/proc は偽物で、計測も通信もしない。
+# 偽の oha は 1 窓ごとに /proc/stat フィクスチャを進める。外部占有率は「汚染」窓で 20%、それ以外で 1%（既定のしきい値は 5%）
+HTTP_DIR="${TMP_TEST_DIR}/bench-http"
+mkdir -p "${HTTP_DIR}/bin"
+cat >"${HTTP_DIR}/bin/oha" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" -z 3s "*) exit 0 ;; esac # ウォームアップは窓に数えない
+echo x >>"${STUB_DIR}/windows"
+n="$(wc -l <"${STUB_DIR}/windows" | tr -d ' ')"
+busy=10
+if [ "${STUB_MODE}" = always ] || [ "${n}" -eq 1 ]; then busy=200; fi
+read -r _ user _ _ idle _ <"${FANDHE_BACKEND_PROC_STAT}"
+printf 'cpu  %d 0 0 %d 0 0 0 0 0 0\n' "$((user + busy))" "$((idle + 1000 - busy))" >"${FANDHE_BACKEND_PROC_STAT}"
+echo '{"summary":{"requestsPerSec":100},"latencyPercentiles":{"p50":0.001,"p95":0.002,"p99":0.003}}'
+STUB
+printf '#!/usr/bin/env bash\nprintf 200\n' >"${HTTP_DIR}/bin/curl"
+cat >"${HTTP_DIR}/bin/server" <<'STUB'
+#!/usr/bin/env bash
+printf '%s (server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0\n' "$$" >"${FANDHE_BACKEND_PROC_PID_STAT_DIR}/$$"
+exec sleep 60
+STUB
+chmod +x "${HTTP_DIR}/bin/"*
+
+# <always|once>: 結果 JSON を ${HTTP_DIR}/<モード>/result.json、窓の回数を windows に残す
+run_bench_http() {
+    local d="${HTTP_DIR}/$1"
+    mkdir -p "${d}/pid"
+    : >"${d}/windows"
+    printf 'cpu  0 0 0 0 0 0 0 0 0 0\n' >"${d}/stat"
+    # 計測側の PID は起動するまで分からないため、フィクスチャを書いてから同じ PID のまま exec する
+    # shellcheck disable=SC2016 # 起動先の bash で展開させる
+    env PATH="${HTTP_DIR}/bin:${PATH}" STUB_DIR="${d}" STUB_MODE="$1" BENCH_TARGET_DIR="${d}" RESULT_JSON="${d}/result.json" \
+        TARGET_BIN="${HTTP_DIR}/bin/server" TARGET_HOST=127.0.0.1 TARGET_PORT=18099 TARGET_URL=http://127.0.0.1:18099 \
+        RUNS=3 DURATION=1s CONNECTIONS=1 CPU_PROBE=1 EXT_CPU_MAX_PCT=5 WINDOW_REMEASURE_MAX=2 \
+        FANDHE_BACKEND_PROC_STAT="${d}/stat" FANDHE_BACKEND_PROC_PID_STAT_DIR="${d}/pid" \
+        bash -c 'printf "%s (bench) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0\n" "$$" >"${FANDHE_BACKEND_PROC_PID_STAT_DIR}/$$"; exec bash "$1"' \
+        _ "${REPO_ROOT}/benches/bench-http.sh" >"${d}/out" 2>"${d}/err"
+}
+probe_of() { jq -c "[.endpoints[].cpu_probe.$2]" "${HTTP_DIR}/$1/result.json" 2>/dev/null; }
+windows_of() { wc -l <"${HTTP_DIR}/$1/windows" | tr -d ' '; }
+
+if run_bench_http always; then pass "常時汚染でも bench-http.sh は終了する"; else fail "常時汚染で bench-http.sh が失敗した: $(tail -3 "${HTTP_DIR}/always/err")"; fi
+# 4 エンドポイント x RUNS 3 = 12 窓。それぞれ初回 + 再計測上限 2 回
+assert_eq "常時汚染時の計測回数は 1 窓あたり初回+上限で頭打ち" "36" "$(windows_of always)"
+assert_eq "上限まで汚染が続いた窓は汚染フラグ付きで採用する（silent drop しない）" \
+    "[[1,1,1],[1,1,1],[1,1,1],[1,1,1]]" "$(probe_of always contaminated)"
+assert_eq "再計測回数は上限の値で記録される" "[[2,2,2],[2,2,2],[2,2,2],[2,2,2]]" "$(probe_of always remeasure_count)"
+
+if run_bench_http once; then pass "最初の窓だけ汚染でも bench-http.sh は終了する"; else fail "bench-http.sh が失敗した: $(tail -3 "${HTTP_DIR}/once/err")"; fi
+assert_eq "再計測で解消したら早期終了する（12 窓 + 再計測 1 回）" "13" "$(windows_of once)"
+assert_eq "再計測で解消した窓は非汚染として採用される" "[[0,0,0],[0,0,0],[0,0,0],[0,0,0]]" "$(probe_of once contaminated)"
+assert_eq "再計測した窓にだけ回数が記録される" "[[1,0,0],[0,0,0],[0,0,0],[0,0,0]]" "$(probe_of once remeasure_count)"
+
+echo "===== interleave.sh: 二次判定ロジック・実行順序 ====="
 # shellcheck source=../../benches/lib/interleave.sh
 # shellcheck source=../../benches/lib/interleave.sh
 source "${REPO_ROOT}/benches/lib/interleave.sh"
-
-# NOTE: `interleave_remeasure_window` の呼び出し回数計測は、結果を
-# `$(...)` コマンド置換で受け取る都合上（フォークされたサブシェル内での
-# 変数変更は呼び出し元へ伝播しない）、通常のシェル変数ではなく一時ファイルへ
-# カウンタを書き出す方式にする（`children_before`/`after` の実測検証と同根の
-# bash サブシェル分離の制約）。
-echo "  --- interleave_remeasure_window: 常に汚染判定される場合は WINDOW_REMEASURE_MAX で頭打ちになる ---"
-REMEASURE_COUNT_FILE="${TMP_TEST_DIR}/remeasure-count-a"
-: >"${REMEASURE_COUNT_FILE}"
-# shellcheck disable=SC2329 # interleave_remeasure_window へ関数名文字列として
-# 渡し `"${measure_cmd}" "$@"` で間接的に呼び出す（shellcheck は追えない）。
-always_contaminated_measure() {
-    echo "x" >>"${REMEASURE_COUNT_FILE}"
-    # 値・汚染フラグ・share を模擬出力（interleave_remeasure_window の契約に従う）
-    echo "999 always-contaminated"
-}
-# shellcheck disable=SC2034 # interleave.sh（source 先）内の
-# interleave_remeasure_window が参照するグローバル変数（shellcheck は
-# 動的 source 先の参照を追えない）。
-WINDOW_REMEASURE_MAX=2
-result="$(interleave_remeasure_window always_contaminated_measure)"
-call_count="$(wc -l <"${REMEASURE_COUNT_FILE}" | tr -d ' ')"
-# 呼び出し回数は初回 + 再計測上限（2）= 3 回で頭打ち
-assert_eq "常時汚染時の測定関数呼び出し回数は初回+上限で頭打ち" "3" "${call_count}"
-if echo "${result}" | grep -q 'contaminated=1'; then
-    pass "上限まで汚染が続いた窓は汚染フラグ付きで最後の値を採用する（silent drop しない）"
-else
-    fail "上限到達時の汚染フラグが立っていない: ${result}"
-fi
-
-echo "  --- interleave_remeasure_window: 最初は汚染だが再計測で解消する場合は早期終了する ---"
-REMEASURE_COUNT_FILE="${TMP_TEST_DIR}/remeasure-count-b"
-: >"${REMEASURE_COUNT_FILE}"
-# shellcheck disable=SC2329 # 同上、間接呼び出し
-contaminated_then_clean() {
-    echo "x" >>"${REMEASURE_COUNT_FILE}"
-    local n
-    n="$(wc -l <"${REMEASURE_COUNT_FILE}" | tr -d ' ')"
-    if [ "${n}" -eq 1 ]; then
-        echo "999 always-contaminated"
-    else
-        # EXT_CPU_MAX_PCT 既定値（5）を下回る値にする（しきい値超過だと
-        # 「再計測で解消する」ケースの意味が壊れるため）。
-        echo "2 clean"
-    fi
-}
-result="$(interleave_remeasure_window contaminated_then_clean)"
-call_count="$(wc -l <"${REMEASURE_COUNT_FILE}" | tr -d ' ')"
-assert_eq "再計測 1 回で解消した場合の呼び出し回数は 2 回" "2" "${call_count}"
-if echo "${result}" | grep -q 'contaminated=0'; then
-    pass "再計測で解消した窓は非汚染として採用される"
-else
-    fail "再計測で解消したはずが汚染フラグが残っている: ${result}"
-fi
 
 echo "  --- interleave_pair_verdict: 採用ペア中央値の M2 判定 ----"
 # cur/pre = 1.02, 1.03, 1.04（すべて M2=0.05 以内）→ PASS

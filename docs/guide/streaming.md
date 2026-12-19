@@ -138,8 +138,8 @@ static 等）が処理を完結させなかった場合にのみ `handle_streami
   接続タスクの tokio ワーカスレッドを長時間占有しうる。逐次配信の意味論を
   保つため意図的にチャンク単位で圧縮する設計（`crates/plugin-compression`
   crate doc「チャンク単位のストリーミング gzip 圧縮」節）である以上、
-  大きな単一チャンクを送出する必要がある場合は通常応答（`apply_compression`
-  経由、オフロード対応済み）を使うことを推奨する（実測根拠・設計判断は
+  大きな単一チャンクを送出する必要がある場合は通常応答（`Handler::handle`。
+  しきい値以上なら上記のとおりオフロードされる）を使うことを推奨する（実測根拠・設計判断は
   `docs/design/plugin-boundary.md` の「巨大応答の gzip 圧縮を
   spawn_blocking へ切り離す」節を参照）
 

@@ -17,6 +17,8 @@ REPO_ROOT="$(cd "${BENCH_DIR}/.." && pwd)"
 CRATE_DIR="${BENCH_DIR}/reject"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/sha256.sh
+source "${BENCH_DIR}/lib/sha256.sh"
 # shellcheck source=lib/safe-out.sh
 source "${BENCH_DIR}/lib/safe-out.sh"
 # shellcheck source=lib/irq-time-accounting.sh
@@ -264,7 +266,6 @@ eff_threads() {
 
 # --- 計測ループ ------------------------------------------------------------------------------
 
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 # --threads は実効並列数 eff_threads（loadgen_cpu_pct の分母と一致させる）。
 run_load() { # <path> <lifetime> <conns> <duration>

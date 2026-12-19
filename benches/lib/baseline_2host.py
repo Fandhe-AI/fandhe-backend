@@ -695,7 +695,7 @@ def cpu_diff(s0, s1):
     return avg, mx
 
 
-def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60, headers=()):
+def run_oha(oha, url, secs, conns, rate, keepalive, headers=()):
     cmd = [oha, "-z", "%ds" % secs, "-c", str(conns), "--no-tui", "--output-format", "json"]
     for h in headers:
         cmd += ["-H", h]
@@ -707,7 +707,7 @@ def run_oha(oha, url, secs, conns, rate, keepalive, deadline_pad=60, headers=())
     return cmd
 
 
-def parse_oha(text, dur):
+def parse_oha(text):
     j = json.loads(text)
     sc = j.get("statusCodeDistribution") or {}
     ok = sum(v for k, v in sc.items() if str(k).startswith("2"))
@@ -1056,7 +1056,7 @@ def cmd_drive(a):
         n1 = read_net()
         if p.returncode != 0:
             raise Fail("oha が失敗した（exit %d）" % p.returncode)
-        r = parse_oha(out, secs)
+        r = parse_oha(out)
         r["lg_net"] = net_delta(n0, n1)
         avg, mx = cpu_diff(s0, s1)
         r.update({"impl": impl, "size": size, "life": lf, "model": model, "conns": c, "rate": rate, "t0_ms": t0, "t1_ms": t1,
@@ -1359,7 +1359,7 @@ def case_id(prefix, impl, size, lf, tail=""):
     return "%s-%s-%s-%s%s" % (prefix, impl, size, lf, tail)
 
 
-def impl_targets(smeta, bmeta, commit):
+def impl_targets(smeta, bmeta):
     out = []
     for n in smeta["impls"]:
         b = (bmeta.get("impls") or {}).get(n)
@@ -1394,7 +1394,7 @@ def m5_targets(run_dir):
     return [t]
 
 
-def m5_cases(run_dir, impls, raw_prefix):
+def m5_cases(run_dir, impls):
     cases, rows = [], []
     for n in list(impls) + [REJECT_TARGET]:
         d = Path(run_dir) / "m5" / n
@@ -1626,7 +1626,7 @@ def assemble(run_dir, out, ext_out, thr):
                         "result": {"reference_case": rid, "load_fraction": frac, "target_rate_rps": rate,
                                    "achieved_rate_rps": r2(P["rps"]), "p50_us": r2(P["lat"]["p50_us"]), "p99_us": r2(P["lat"]["p99_us"])},
                         "raw": raw, "_ext": {"reference_rps": r2(ref["rps"]), "reference_saturated": True}})
-    m5c, m5rows = m5_cases(d, smeta["impls"], "m5")
+    m5c, m5rows = m5_cases(d, smeta["impls"])
     cases += m5c
     started = min(m["started_at"] for m in cmetas)
     finished = max(m["finished_at"] for m in done)
@@ -1640,7 +1640,7 @@ def assemble(run_dir, out, ext_out, thr):
                              "runs": runs, "open_connections": args["open_connections"], "open_runs": args["open_runs"], "topology": "two_host",
                              "server_cpus": smeta["cpus"], "thr_server_cpu_pct": thr["server_cpu"], "thr_rps_growth_pct": thr["rps_growth"],
                              "thr_loadgen_cpu_pct": thr["loadgen_cpu"], "ws_hold": max([w["requested"] for w in ws_hold] or [0])}},
-        "environment": env, "targets": impl_targets(smeta, bmeta, commit) + m5_targets(d), "cases": cases,
+        "environment": env, "targets": impl_targets(smeta, bmeta) + m5_targets(d), "cases": cases,
     }
     if (d / "raw_archive.json").is_file():
         doc["run"]["raw_archive"] = lgc.loads((d / "raw_archive.json").read_text(encoding="utf-8"))
