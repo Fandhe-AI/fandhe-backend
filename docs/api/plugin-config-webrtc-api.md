@@ -40,7 +40,7 @@ in-process WebRTC（`webrtc-rs` 0.21 系を直接依存）。`POST /rtc/offer` �
 - 注意（送信バッファ上限）: `with_data_channel_send_buffer_limit` はデータチャネル **1 本あたり** の送信
   バッファ上限（バイト）で、既定は 1 MiB。webrtc の既定（無制限）では遅い相手に対して送信が積み上がり
   メモリを使い続けるため、**既定が従来の無制限から 1 MiB に変わった**。N 本のチャネルを持つ接続は最大
-  N × 上限を保持しうり（N は下の `with_max_data_channels_per_connection` で制限する）、さらに `max_peer_connections`（既定 64）個の接続分が掛かる。上限に達すると
+  N × 上限を保持しうる（N は下の `with_max_data_channels_per_connection` で制限する）。さらに `max_peer_connections`（既定 64）個の接続分が掛かる。上限に達すると
   `DataChannel::send` が空きを待つバックプレッシャで、エラーも切断も起きない（待機中は受信も止まり、
   相手の送信も抑えられる）。単一メッセージが上限より大きくても、バッファが空なら送信される。
   `0` は無制限で、従来の挙動に戻せるが遅い相手によるメモリ枯渇のリスクを再び負う。他の `with_*` と同様に

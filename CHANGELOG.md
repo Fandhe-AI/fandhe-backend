@@ -43,6 +43,27 @@
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
 
+### Removed
+
+以下は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
+残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::compression`）経由の利用には影響しません。
+
+- **破壊的変更** `fandhe-backend-plugin-compression`: `apply_compression` を削除しました。`plan_compression` →
+  `compress_body` → `attach_compressed` の 3 段で書いてください（`fandhe_backend_core::plugin_compression` 経由も同じ）。
+
+  ```rust
+  // 変更前
+  let response = apply_compression(&head, &config, response);
+  // 変更後
+  let response = match plan_compression(&head, &config, response) {
+      CompressionPlan::Skip(response) => response,
+      CompressionPlan::Compress(response) => {
+          let compressed = compress_body(&response.body);
+          attach_compressed(response, compressed)
+      }
+  };
+  ```
+
 ### Added
 
 - `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが

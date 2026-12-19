@@ -455,7 +455,7 @@ pub struct Server {
     /// `compression` feature（イシュー #321）有効時のみ意味を持つ、登録済み
     /// レスポンス圧縮設定。`crate::plugin::finalize_response`（レスポンス
     /// 後処理型シーム）がこのフィールドを参照し、`Some` の場合のみ
-    /// `fandhe_backend_plugin_compression::apply_compression` を呼んで
+    /// `fandhe_backend_plugin_compression::plan_compression` を呼んで
     /// 実リクエスト応答へ gzip 圧縮を適用するかどうかを判定する。
     /// `None`（未登録、既定）の場合は feature が有効でもレスポンスを一切
     /// 変更しない（`cors`・`graphql`・`openapi` と同じ「設定登録型」
@@ -1072,8 +1072,8 @@ impl Server {
     ///
     /// 登録すると `crate::plugin::finalize_response`（レスポンス後処理型
     /// シーム）が全レスポンス（`try_intercept` 応答・既定 `Handler` 応答の
-    /// 双方）に対して `fandhe_backend_plugin_compression::apply_compression`
-    /// を適用し、`fandhe_backend_plugin_compression::CompressionConfig` の
+    /// 双方）に対して `fandhe_backend_plugin_compression::plan_compression`
+    /// で圧縮要否を判定し、`fandhe_backend_plugin_compression::CompressionConfig` の
     /// 判定基準（ステータス・`Content-Type`・body サイズ・
     /// `Accept-Encoding`）を満たすレスポンスを gzip 圧縮する。**未登録の
     /// 場合は feature が有効でも常にレスポンスを変更しない**
