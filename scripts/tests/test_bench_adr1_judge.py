@@ -15,7 +15,7 @@ import adr1_judge as j  # noqa: E402
 LAT = {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}
 
 
-def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a"), profiled=False, args_extra=None):
+def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a"), profiled=False, args_extra=None, smeta_extra=None):
     """specs: [(impl, cell, session, rps, busy_pct, errors, lg_cpu[, conns])]（conns を省くと引数の conns）。busy_pct は固定 CPU 2 本の busy（%）で、
     マシン全体の busy は 2 本分と同じとする（cpu_us = 2 * busy% * CLK / rps に相当）。"""
     t = 1_000_000
@@ -38,7 +38,8 @@ def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns
         cnt["cpu"][3] += 800 - 2 * busy
         for key in ("cpu", "cpu1", "cpu2"):
             rows.append("BL-CPU %d %s %s" % (ts, key, " ".join(str(x) for x in cnt[key])))
-    smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "vm_id": vm[0], "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {}}
+    smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "vm_id": vm[0], "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {},
+             **(smeta_extra or {})}
     cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "vm_id": vm[1], "oha_version": "oha 1.15.0", "commit": commit, "dirty": dirty,
              "args": {"impls": "fandhe fandhe-aa actix", "cells": "x", "conns": "256", "duration_s": 10, "warmup_s": 2, "runs": 3,
                       "open_connections": 256, "open_runs": 0, "perf_secs": 0, "ws_hold": 0, "sessions": 24, **(args_extra or {})}}
@@ -439,6 +440,80 @@ class DiagnosticSweep(unittest.TestCase):
                 self.assertEqual(rc, want, extra)
                 doc = json.loads(buf.getvalue())
                 self.assertEqual({v["status"] for v in doc.values()}, {"diagnostic"} if extra else {"saturated"}, extra)
+
+
+class ArenaSetting(unittest.TestCase):
+    """serve --malloc-arena-max（#1320）の回。値は結果に残し、PASS にしない。未指定なら従来どおり。"""
+    CELLS = ("small-ka", "large-ka", "small-rc", "large-rc")
+
+    def judge(self, t, slices, sweep_extra=None):
+        sw, run = Path(t) / "sweep", Path(t) / "run"
+        sw.mkdir()
+        run.mkdir()
+        write_slice(sw, sweep_specs(cells=self.CELLS), smeta_extra=sweep_extra)
+        for k, (cells, extra) in enumerate(slices, 1):
+            write_slice(run, [r for c in cells for r in specs_for(c, wobble=0.1)], k=str(k), smeta_extra=extra)
+        out = Path(t) / "o.json"
+        with redirect_stderr(io.StringIO()):
+            rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(out), "--cells", " ".join(self.CELLS), "--boot", "200", "--fp-reps", "30"])
+        return rc, (json.loads(out.read_text()) if out.exists() else None)
+
+    def test_unset_keeps_verdict_and_records_unset(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, doc = self.judge(t, [(self.CELLS, None)])
+            self.assertEqual((rc, doc["overall"]["verdict"], doc["overall"]["reason_codes"]), (0, "PASS", []))
+            self.assertEqual(doc["environment"]["malloc_arena_max"], ["unset"])
+            self.assertFalse(any("malloc_arena_max" in r for r in doc["sessions"]))
+
+    def test_set_value_blocks_overall_and_keeps_cells(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, doc = self.judge(t, [(self.CELLS, {"malloc_arena_max": "1"})])
+            self.assertEqual((rc, doc["overall"]["verdict"]), (2, "BLOCKED"))
+            self.assertIn("malloc_arena_max_set", doc["overall"]["reason_codes"])
+            self.assertTrue(all(c["verdict"] == "PASS" for c in doc["cells"]))
+            self.assertEqual(doc["environment"]["malloc_arena_max"], ["1"])
+            self.assertTrue(all(r["malloc_arena_max"] == "1" for r in doc["sessions"]))
+        with tempfile.TemporaryDirectory() as t:  # FAIL は FAIL のまま
+            sw, run = Path(t) / "sweep", Path(t) / "run"
+            sw.mkdir()
+            run.mkdir()
+            write_slice(sw, sweep_specs(cells=self.CELLS))
+            write_slice(run, [r for c in self.CELLS for r in specs_for(c, f=80.0, wobble=0.1)], smeta_extra={"malloc_arena_max": "2"})
+            with redirect_stderr(io.StringIO()):
+                rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(Path(t) / "o.json"), "--cells", " ".join(self.CELLS),
+                             "--boot", "200", "--fp-reps", "30"])
+            doc = json.loads((Path(t) / "o.json").read_text())
+            self.assertEqual((rc, doc["overall"]["verdict"]), (1, "FAIL"))
+            self.assertIn("malloc_arena_max_set", doc["overall"]["reason_codes"])
+
+    def test_mixed_values_between_slices_are_refused(self):
+        half = (self.CELLS[:2], self.CELLS[2:])
+        for extras in (({"malloc_arena_max": "1"}, None), ({"malloc_arena_max": "1"}, {"malloc_arena_max": "2"})):
+            with tempfile.TemporaryDirectory() as t:
+                rc, doc = self.judge(t, list(zip(half, extras)))
+                self.assertEqual((rc, doc), (4, None), extras)
+
+    def test_sweep_with_value_is_diagnostic(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, doc = self.judge(t, [(self.CELLS, None)], sweep_extra={"malloc_arena_max": "1"})
+            self.assertEqual((rc, doc["overall"]["reason_codes"]), (2, ["diagnostic_sweep"]))
+            self.assertEqual(doc["preflight"]["fandhe/large-rc"]["diagnostic"], ["malloc_arena_max"])
+        with tempfile.TemporaryDirectory() as t:
+            write_slice(t, sweep_specs(cells=self.CELLS), smeta_extra={"malloc_arena_max": "1"})
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(j.main(["preflight", "--sweep-dir", t]), 2)
+
+    def test_arena_check_compares_recorded_value(self):
+        with tempfile.TemporaryDirectory() as t:
+            plain, set1 = Path(t) / "a", Path(t) / "b"
+            plain.mkdir()
+            set1.mkdir()
+            write_slice(plain, specs_for("small-ka", n=2))
+            write_slice(set1, specs_for("small-ka", n=2), smeta_extra={"malloc_arena_max": "1"})
+            cases = ((plain, "unset", 0), (plain, "1", 4), (set1, "1", 0), (set1, "2", 4), (set1, "unset", 4), (Path(t) / "none", "unset", 4))
+            for d, want, rc in cases:
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(j.main(["arena-check", "--server-log", str(d / "server-1.log"), "--want", want]), rc, (d.name, want))
 
 
 class Preflight(unittest.TestCase):

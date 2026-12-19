@@ -93,6 +93,25 @@ for bad in "--sweep-restart cell" "--sweep-profile on" "--sweep-only --sweep-res
     if bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x ${bad} >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh run が不正な組み合わせを受け付けた: ${bad}"; SW_BAD=1; FAIL=1; fi
 done
 [ "${SW_BAD}" = 1 ] || echo "PASS: adr1-judge.sh run が診断用スイープの不正な組み合わせを拒否する"
+# MALLOC_ARENA_MAX（#1320）: 未指定の計画は不変、指定時だけ 1 行増える。不正値・値なし・--sweep-only との併用は終了コード 2
+AR_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --malloc-arena-max 1 2>&1)"
+AR_BAD=0
+for bad in 0 65 01 -1 abc ""; do
+    rc=0; bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --malloc-arena-max "${bad}" >/dev/null 2>&1 || rc=$?
+    [ "${rc}" -eq 2 ] || { echo "FAIL: adr1-judge.sh run --malloc-arena-max '${bad}' の終了コードが ${rc}"; AR_BAD=1; FAIL=1; }
+done
+for args in "--malloc-arena-max" "--malloc-arena-max 1 --sweep-only"; do
+    rc=0
+    # shellcheck disable=SC2086 # 引数の組を語に分けて渡す
+    bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x ${args} >/dev/null 2>&1 || rc=$?
+    [ "${rc}" -eq 2 ] || { echo "FAIL: adr1-judge.sh run ${args} の終了コードが ${rc}"; AR_BAD=1; FAIL=1; }
+done
+if [ "${AR_BAD}" = 0 ] && [ "$(wc -l <<<"${AR_PLAN}")" -eq 7 ] && [ "$(head -6 <<<"${AR_PLAN}")" = "${ADR1_PLAN}" ] && grep -q 'malloc-arena-max=1' <<<"${AR_PLAN}" \
+    && ! grep -q 'malloc' <<<"${ADR1_PLAN}"; then
+    echo "PASS: adr1-judge.sh run の --malloc-arena-max（未指定は計画が不変、不正値は終了コード 2）"
+else
+    echo "FAIL: adr1-judge.sh run の --malloc-arena-max"; FAIL=1
+fi
 # --resume: 通常のスイープを、再起動・採取ありの要求で再利用しない（run と同じ引数の形で sweep-check を呼ぶ）
 SWC="$(mktemp -d)"
 printf 'BL-META {"kind":"client","args":{"sessions":0}}\nBL-META {"kind":"client_done"}\n' >"${SWC}/plain.out"

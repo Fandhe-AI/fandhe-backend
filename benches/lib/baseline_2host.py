@@ -445,6 +445,17 @@ def child_env(bind_addr, environ):
     return env
 
 
+def serve_child_environ(environ, arena_arg):
+    """serve が子（サーバ）へ渡す元の環境。`--malloc-arena-max` は子の環境にだけ足し、serve 自身と perf には効かせない。
+    - 戻り値: (`child_env` へ渡す environ, 子へ実際に渡す MALLOC_ARENA_MAX か None)
+    - エラー: 値が不正、または環境変数の MALLOC_ARENA_MAX と引数が食い違うと Fail"""
+    if arena_arg is not None:
+        if environ.get("MALLOC_ARENA_MAX") not in (None, arena_arg):
+            raise Fail("--malloc-arena-max と環境変数 MALLOC_ARENA_MAX が食い違う")
+        environ = dict(environ, MALLOC_ARENA_MAX=arena_arg)
+    return environ, child_env("127.0.0.1:1", environ).get("MALLOC_ARENA_MAX")
+
+
 def close_ctl_conn(f, c):
     """制御接続を閉じる。`makefile` のファイルオブジェクトがソケットを保持するため、両方を閉じないと対向に EOF が届かない。"""
     for o in (f, c):
@@ -463,6 +474,7 @@ def cmd_serve(a):
     nproc = os.cpu_count() or 1
     if max(cpus) >= nproc:
         raise Fail("--cpus が範囲外（nproc=%d）" % nproc)
+    child_environ, arenas = serve_child_environ(os.environ, a.malloc_arena_max)
     bins = {}
     for kv in a.bins.split(","):
         k, _, v = kv.partition("=")
@@ -504,7 +516,7 @@ def cmd_serve(a):
     proc_lock = threading.Lock()
 
     def launch(n):
-        env = child_env("%s:%d" % (a.bind, ports[n]), os.environ)
+        env = child_env("%s:%d" % (a.bind, ports[n]), child_environ)
         return subprocess.Popen(["taskset", "-c", a.cpus, bins[n]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def wait_ready(n):
@@ -547,6 +559,8 @@ def cmd_serve(a):
                 "listen_send_q": {n: (listen_queues() or {}).get(ports[n]) for n in names}}
         if profiler is not None:
             meta["profile"] = {"freq": a.profile_freq, "callgraph": a.profile_callgraph}
+        if arenas is not None:
+            meta["malloc_arena_max"] = arenas  # 診断用（#1320）。assemble・adr1_judge が判定に使わない印にもなる
         emit("META", meta)
         emit("READY", "1")
         pinned = ["cpu%d" % c for c in cpus]
@@ -1512,6 +1526,8 @@ def assemble(run_dir, out, ext_out, thr):
     diag = sorted({k for m in cmetas for k in DIAG_ARGS if k in (m.get("args") or {})})
     if diag:
         raise Fail("診断用の計測（%s あり）は結果 JSON にしない" % "・".join(diag))
+    if any("malloc_arena_max" in m for m in smetas):
+        raise Fail("診断用の計測（MALLOC_ARENA_MAX あり）は結果 JSON にしない")
     cmeta, smeta = cmetas[0], smetas[0]
     # 実装間の応答の一致を、全スライス通して検査する（スライスが違っても同じ実装は同じ応答でなければならない）
     check_parity({"%s@%d" % (n, i): p for i, m in enumerate(smetas) for n, p in m["parity"].items()})
@@ -1765,6 +1781,7 @@ def main(argv):
     s.add_argument("--profile-dir", default="", help="raw の保存先（既定 $BENCH_PROFILE_DIR か ~/bench-profile。リポジトリの外の絶対パス）")
     s.add_argument("--profile-freq", type=int, default=sp.FREQ_DEFAULT)
     s.add_argument("--profile-callgraph", default="fp", choices=sp.CALLGRAPHS)
+    s.add_argument("--malloc-arena-max", default=None, help="サーバの子プロセスにだけ渡す MALLOC_ARENA_MAX（1〜64、診断用。イシュー #1320）")
     d = sub.add_parser("drive")
     d.add_argument("--server-ip", required=True)
     d.add_argument("--port-base", type=int, default=3200)

@@ -3,6 +3,7 @@
 
 - preflight: 事前のスイープ（baseline_2host.py の結果 JSON）から、P = c=256・Q = c=512 の飽和 4 条件を実装・セルごとに評価する
              再起動・採取ありのスイープ（drive の --restart・--profile）は status=diagnostic で、judge は BLOCKED（diagnostic_sweep）・preflight は終了コード 2
+             server META に malloc_arena_max（serve --malloc-arena-max、#1320）があるスイープも同じ扱い。セッション側は BLOCKED（malloc_arena_max_set）
 - judge:     `baseline_2host.py drive --sessions N` のセッション（client-<k>.out / server-<k>.log）と事前のスイープから
              組み合わせ（セル）ごとの判定と全体の判定を出す。除外は条件 1（固定 CPU の最小コア busy >= 95%）と条件 4（エラー 0）だけ
 - render:    結果 JSON から Markdown を標準出力へ出す（数値は JSON から生成し手で写さない）
@@ -230,7 +231,7 @@ def preflight_from_logs(run_dir, cells=CELLS):
                 pts[conns] = norm_point({"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],
                                          "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]})
             out[(impl, cell)] = sweep_entry(pts)
-    diag = sorted({k for m in cmetas for k in bl.DIAG_ARGS if k in (m.get("args") or {})})
+    diag = sorted({k for m in cmetas for k in bl.DIAG_ARGS if k in (m.get("args") or {})} | {"malloc_arena_max" for m in smetas if "malloc_arena_max" in m})
     for ent in out.values() if diag else ():
         mark_diagnostic(ent, diag)
     return out, raws, dict(collect_meta(cmetas, smetas), runs=[SWEEP_WINDOWS])  # 窓数は上の検査で確認済み
@@ -254,6 +255,16 @@ def check_sweep_settings(client_out, restart, profile, tag_base):
                         "新しい --out-dir で測り直す" % (have + want))
 
 
+def check_arena_setting(server_log, want):
+    """server ログの MALLOC_ARENA_MAX の記録（無ければ unset）が want と同じかを確かめ、違えば InputFail（run の --resume 用、#1320）。"""
+    sm = [m for m in bl.parse_log(Path(server_log))["META"] if m.get("kind") == "server"]
+    if not sm:
+        raise InputFail("server META が無い")
+    have = sorted({str(m.get("malloc_arena_max", "unset")) for m in sm})
+    if have != [want]:
+        raise InputFail("server ログの MALLOC_ARENA_MAX（%s）が今回の要求（%s）と違う" % ("・".join(have), want))
+
+
 def mark_diagnostic(ent, diag):
     """再起動・採取ありのスイープ（8.1 節 手順 1 と別の手順）の評価を診断用にする。値は残し、status を diagnostic にして判定に使わせない。"""
     ent["measured_status"] = ent["status"]
@@ -275,6 +286,7 @@ def collect_meta(cmetas, smetas):
         "warmup_s": sorted({m["args"].get("warmup_s") for m in cmetas}),
         "conns": sorted({str(m["args"].get("conns")) for m in cmetas}),
         "dirty": sorted({bool(m.get("dirty")) for m in cmetas}),
+        "malloc_arena_max": sorted({str(m.get("malloc_arena_max", "unset")) for m in smetas}),
     }
 
 
@@ -315,6 +327,9 @@ def check_provenance(sess_env, sweep_env, build_info, allow_dirty, allow_unverif
         raise InputFail("事前のスイープの作業ツリーが dirty の記録がある")
     if sweep_env.get("dirty") is None:
         raise InputFail("事前のスイープの dirty が確認できない")
+    # MALLOC_ARENA_MAX（#1320）は COMPARED に入れない（結果 JSON のスイープは持たない）。セッション内の混在だけ拒否する
+    if len(sess_env.get("malloc_arena_max", ["unset"])) != 1:
+        raise InputFail("セッションのスライス間で MALLOC_ARENA_MAX が一致しない: %s" % sess_env["malloc_arena_max"])
     if build_info is not None and build_info.get("commit") != sess_env["commit"][0]:
         raise InputFail("ビルドの commit（%s）が計測の commit と一致しない" % build_info.get("commit"))
 
@@ -365,6 +380,8 @@ def load_sessions(run_dir, windows=False):
                     rec["pinned_cpu_us"] = ws["pinned_busy_jiffies"] / bl.CLK * 1e6 / (pt["rps"] * ws["dt_s"])
             if pt.get("profiled"):
                 rec["profiled"] = True
+            if "malloc_arena_max" in sm[0]:
+                rec["malloc_arena_max"] = str(sm[0]["malloc_arena_max"])
             recs.append(rec)
         raws += [{"path": f.name, "sha256": sha256_of(f), "bytes": f.stat().st_size} for f in (cp, sp)]
     seen = set()
@@ -567,6 +584,13 @@ def run_judge(recs, pre, cells, seed, boot, fp_reps):
                   reasons=ov["reasons"] + ["プロファイル採取ありのセッションが %d 件。判定には使えない" % n])
         if ov["verdict"] == "PASS":
             ov["verdict"] = "BLOCKED"
+    arenas = sorted({r["malloc_arena_max"] for r in recs if "malloc_arena_max" in r})
+    if arenas:
+        # アリーナ数を変えた回（#1320）は ADR-1 の手順と別の構成。値は残し、PASS にしない（診断用）
+        ov = dict(ov, reason_codes=sorted(set(ov["reason_codes"]) | {"malloc_arena_max_set"}),
+                  reasons=ov["reasons"] + ["MALLOC_ARENA_MAX=%s のセッションがある。判定には使えない" % "・".join(arenas)])
+        if ov["verdict"] == "PASS":
+            ov["verdict"] = "BLOCKED"
     return res_cells, ov
 
 
@@ -708,6 +732,9 @@ def main(argv):
     k.add_argument("--restart", default="off", choices=("off", "cell"))
     k.add_argument("--profile", default="off", choices=("off", "on"))
     k.add_argument("--tag-base", type=int, default=0)
+    m = sub.add_parser("arena-check", help="server ログの MALLOC_ARENA_MAX の記録を今回の要求と照合する（run の --resume 用。違えば終了コード 4）")
+    m.add_argument("--server-log", required=True)
+    m.add_argument("--want", required=True, help="要求した値（1〜64）か unset")
     v = sub.add_parser("verify-build")
     v.add_argument("--ref", required=True)
     v.add_argument("--bins", required=True, help="fandhe=PATH,fandhe-aa=PATH,actix=PATH")
@@ -716,6 +743,9 @@ def main(argv):
     try:
         if ns.cmd == "sweep-check":
             check_sweep_settings(ns.client_out, ns.restart, ns.profile, ns.tag_base)
+            return 0
+        if ns.cmd == "arena-check":
+            check_arena_setting(ns.server_log, ns.want)
             return 0
         if ns.cmd == "verify-build":
             print(verify_build(ns.ref, ns.bins, ns.profile))
