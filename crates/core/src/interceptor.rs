@@ -199,7 +199,6 @@ mod tests {
     /// `Send + Sync` 境界が付与されていることを静的に検証する（複数ワーカー
     /// スレッドから `Arc<dyn Interceptor>` として共有参照される前提のため）。
     fn _assert_send_sync<T: Send + Sync + ?Sized>() {}
-    #[allow(dead_code)]
     fn _assert_bounds() {
         _assert_send_sync::<dyn Interceptor>();
     }

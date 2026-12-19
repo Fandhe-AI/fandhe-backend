@@ -84,8 +84,9 @@ pub trait Diagnostics: Send + Sync + 'static {
 ///
 /// # 機密情報の非混入（`.claude/rules/security.md`）
 ///
-/// 運搬する値は [`io::Error`] と [`Duration`] のみに限定し、peer address・
-/// リクエスト内容・ヘッダ等は含めない（現在も将来も含めない方針）。
+/// 運搬する値は [`io::Error`]・[`Duration`] と、`unstable-per-core` のワーカ ID・ワーカ数と
+/// その根拠（`WorkerCount`）に限る。peer address・リクエスト内容・ヘッダ等は含めない
+/// （現在も将来も含めない方針）。
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum DiagnosticEvent<'a> {

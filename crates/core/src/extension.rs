@@ -477,7 +477,6 @@ mod tests {
     /// から共有参照される（`Arc<dyn Middleware>` 等）ため、この境界を欠くと
     /// ビルドが通らない設計にしている。
     fn _assert_send_sync<T: Send + Sync + ?Sized>() {}
-    #[allow(dead_code)]
     fn _assert_bounds() {
         _assert_send_sync::<dyn Middleware>();
         _assert_send_sync::<dyn UpgradeHandler>();
