@@ -1,0 +1,490 @@
+{
+ "actix/large-ka": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 19.018252040117112
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -1.49
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 100.0
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [],
+    "saturated": true
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 174871.40287983674,
+   "256": 171125.58314803557,
+   "512": 168568.21407783506,
+   "64": 180443.35276852606
+  },
+  "saturated_peak_rps": 180443.35276852606,
+  "status": "diagnostic"
+ },
+ "actix/large-rc": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 26.40511622186693
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -1.35
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 99.57142857142857
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [
+     "server_cpu"
+    ],
+    "saturated": false
+   },
+   "64": {
+    "reasons": [],
+    "saturated": true
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 60531.430477532864,
+   "256": 59868.26232775553,
+   "512": 59062.266532130656,
+   "64": 59376.63457189157
+  },
+  "saturated_peak_rps": 60531.430477532864,
+  "status": "diagnostic"
+ },
+ "actix/small-ka": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 20.821149370412364
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": 0.81
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 100.0
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [],
+    "saturated": true
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 247379.8688735664,
+   "256": 244915.41329369904,
+   "512": 246909.62977475263,
+   "64": 245841.74716758853
+  },
+  "saturated_peak_rps": 247379.8688735664,
+  "status": "diagnostic"
+ },
+ "actix/small-rc": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 27.48748626541326
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -2.23
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 99.57203994293866
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [
+     "rps_growth"
+    ],
+    "saturated": false
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 67719.46666477168,
+   "256": 67814.50872478342,
+   "512": 66302.40126631586,
+   "64": 65531.10010562813
+  },
+  "saturated_peak_rps": 67814.50872478342,
+  "status": "diagnostic"
+ },
+ "fandhe/large-ka": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 19.17066185169043
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -0.15
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 100.0
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [
+     "rps_growth"
+    ],
+    "saturated": false
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 169759.2022390871,
+   "256": 170197.33216408247,
+   "512": 169947.46341826575,
+   "64": 163953.11601905097
+  },
+  "saturated_peak_rps": 170197.33216408247,
+  "status": "diagnostic"
+ },
+ "fandhe/large-rc": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 24.471918489065608
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -0.68
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 97.677793904209
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [
+     "rps_growth"
+    ],
+    "saturated": false
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 57594.969434864026,
+   "256": 57132.24786346911,
+   "512": 56745.231366301276,
+   "64": 55903.80162283627
+  },
+  "saturated_peak_rps": 57594.969434864026,
+  "status": "diagnostic"
+ },
+ "fandhe/small-ka": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 20.80654942389327
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -0.14
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 100.0
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [],
+    "saturated": true
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 244304.70256483436,
+   "256": 249748.55998785846,
+   "512": 249410.40847362697,
+   "64": 239775.94883444856
+  },
+  "saturated_peak_rps": 249748.55998785846,
+  "status": "diagnostic"
+ },
+ "fandhe/small-rc": {
+  "conditions": {
+   "errors": {
+    "met": true,
+    "op": "eq",
+    "threshold": 0,
+    "value": 0
+   },
+   "loadgen_cpu": {
+    "met": true,
+    "op": "lt",
+    "threshold": 70.0,
+    "value": 27.19555392695737
+   },
+   "rps_growth": {
+    "met": true,
+    "op": "lt",
+    "threshold": 3.0,
+    "value": -0.46
+   },
+   "server_cpu": {
+    "met": true,
+    "op": "ge",
+    "threshold": 95.0,
+    "value": 97.98270893371757
+   }
+  },
+  "diagnostic": [
+   "profile",
+   "restart"
+  ],
+  "measured_status": "saturated",
+  "point_saturation": {
+   "128": {
+    "reasons": [],
+    "saturated": true
+   },
+   "256": {
+    "reasons": [],
+    "saturated": true
+   },
+   "512": {
+    "reasons": [],
+    "saturated": true
+   },
+   "64": {
+    "reasons": [],
+    "saturated": true
+   }
+  },
+  "reasons": [],
+  "rps_by_conns": {
+   "128": 68695.2801872181,
+   "256": 68583.21621670248,
+   "512": 68270.28469803621,
+   "64": 68416.10102927532
+  },
+  "saturated_peak_rps": 68695.2801872181,
+  "status": "diagnostic"
+ }
+}

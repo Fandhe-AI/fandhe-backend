@@ -1,0 +1,82 @@
+{
+ "schema": "session-profile/v1",
+ "cells": [
+  {
+   "impl": "glibc",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 8534.0,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 210371.15,
+    "nic_irq_pinned_frac": 0.4158,
+    "softirq_rate": 0.26,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  },
+  {
+   "impl": "glibcaa",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 8518.8,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 210950.15,
+    "nic_irq_pinned_frac": 0.4158,
+    "softirq_rate": 0.2589,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  },
+  {
+   "impl": "jemalloc",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 3800.8,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 221809.75,
+    "nic_irq_pinned_frac": 0.4161,
+    "softirq_rate": 0.2763,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  },
+  {
+   "impl": "mimalloc",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 3537.45,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 223018.5,
+    "nic_irq_pinned_frac": 0.4162,
+    "softirq_rate": 0.2794,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  }
+ ],
+ "folded": []
+}

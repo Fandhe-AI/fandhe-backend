@@ -1,0 +1,912 @@
+{
+ "cells": [
+  {
+   "arms": {
+    "actix": {
+     "adopted": 10,
+     "excluded": [],
+     "excluded_by_reason": {},
+     "excluded_count": 0,
+     "median_cpu_us": 36.31629993002038,
+     "median_min_core_pct": 99.39857332640213,
+     "median_rps": 60404.516761220206,
+     "sessions": 10
+    },
+    "fandhe": {
+     "adopted": 10,
+     "excluded": [],
+     "excluded_by_reason": {},
+     "excluded_count": 0,
+     "median_cpu_us": 35.930532637425586,
+     "median_min_core_pct": 98.13084015546184,
+     "median_rps": 60134.00052250616,
+     "sessions": 10
+    },
+    "fandhe-aa": {
+     "adopted": 10,
+     "excluded": [],
+     "excluded_by_reason": {},
+     "excluded_count": 0,
+     "median_cpu_us": 36.04193746157877,
+     "median_min_core_pct": 98.12544963841793,
+     "median_rps": 59941.2626262462,
+     "sessions": 10
+    }
+   },
+   "cell": "large-rc",
+   "in_scope": true,
+   "preflight": {
+    "actix": {
+     "conditions": {
+      "errors": {
+       "met": true,
+       "op": "eq",
+       "threshold": 0,
+       "value": 0
+      },
+      "loadgen_cpu": {
+       "met": true,
+       "op": "lt",
+       "threshold": 70.0,
+       "value": 26.510314341846758
+      },
+      "rps_growth": {
+       "met": true,
+       "op": "lt",
+       "threshold": 3.0,
+       "value": -1.92
+      },
+      "server_cpu": {
+       "met": true,
+       "op": "ge",
+       "threshold": 95.0,
+       "value": 98.84892086330935
+      }
+     },
+     "point_saturation": {
+      "128": {
+       "reasons": [],
+       "saturated": true
+      },
+      "256": {
+       "reasons": [],
+       "saturated": true
+      },
+      "512": {
+       "reasons": [],
+       "saturated": true
+      },
+      "64": {
+       "reasons": [],
+       "saturated": true
+      }
+     },
+     "reasons": [],
+     "rps_by_conns": {
+      "128": 60399.22201344682,
+      "256": 60020.906544561665,
+      "512": 58867.745872562075,
+      "64": 59277.30859770395
+     },
+     "saturated_peak_rps": 60399.22201344682,
+     "status": "saturated"
+    },
+    "fandhe": {
+     "conditions": {
+      "errors": {
+       "met": true,
+       "op": "eq",
+       "threshold": 0,
+       "value": 0
+      },
+      "loadgen_cpu": {
+       "met": true,
+       "op": "lt",
+       "threshold": 70.0,
+       "value": 26.34553944458098
+      },
+      "rps_growth": {
+       "met": true,
+       "op": "lt",
+       "threshold": 3.0,
+       "value": 0.06
+      },
+      "server_cpu": {
+       "met": true,
+       "op": "ge",
+       "threshold": 95.0,
+       "value": 98.27089337175792
+      }
+     },
+     "point_saturation": {
+      "128": {
+       "reasons": [],
+       "saturated": true
+      },
+      "256": {
+       "reasons": [],
+       "saturated": true
+      },
+      "512": {
+       "reasons": [],
+       "saturated": true
+      },
+      "64": {
+       "reasons": [],
+       "saturated": true
+      }
+     },
+     "reasons": [],
+     "rps_by_conns": {
+      "128": 60449.945415098526,
+      "256": 60440.62776230862,
+      "512": 60473.9245130012,
+      "64": 60215.44549695383
+     },
+     "saturated_peak_rps": 60473.9245130012,
+     "status": "saturated"
+    }
+   },
+   "ratios": null,
+   "reason_code": "unsaturated",
+   "reasons": [
+    "採用セッションが 20 未満の系統: fandhe=10,fandhe-aa=10,actix=10（条件 1・4 による除外後）"
+   ],
+   "sweep_peak": {
+    "actix_rps": 60399.22201344682,
+    "fandhe_rps": 60473.9245130012,
+    "note": "事前のスイープ（c=64〜512）で飽和を確認できた点だけの最大 RPS 同士の比。単発値で区間なし（8.1 節 手順 7）",
+    "ratio": 1.0012368122810877
+   },
+   "t": {},
+   "verdict": "BLOCKED"
+  }
+ ],
+ "environment": {
+  "build": {
+   "build_profile_sha256": "8125d33f3b2fe92d215e5718e5c43ec64c68b5948866cb38accb2686be0a61a3",
+   "commit": "673646375ce3dde16eeae3ef71c370ca28825cdd",
+   "sha256": {
+    "actix": "80f8db68769af7219f977003a9ce4219a44baac2ec68c3db4371829dbc757690",
+    "fandhe": "7950524acba9b8924f0573d6b5dfb50799e9b3b336465238eb2c80fe95b6221a",
+    "fandhe-aa": "7950524acba9b8924f0573d6b5dfb50799e9b3b336465238eb2c80fe95b6221a"
+   }
+  },
+  "client_machine_type": [
+   "c4-standard-16"
+  ],
+  "client_vm": [
+   "5b9b8713365f66b7"
+  ],
+  "commit": [
+   "673646375ce3dde16eeae3ef71c370ca28825cdd"
+  ],
+  "conns": [
+   "256"
+  ],
+  "dirty": [
+   false
+  ],
+  "duration_s": [
+   10
+  ],
+  "malloc_arena_max": [
+   "2"
+  ],
+  "oha_version": [
+   "oha 1.15.0"
+  ],
+  "server_cpus": [
+   "1,2"
+  ],
+  "server_machine_type": [
+   "c3-standard-8"
+  ],
+  "server_vm": [
+   "6c2744e4e0eb362d"
+  ],
+  "sweep": {
+   "client_machine_type": [
+    "c4-standard-16"
+   ],
+   "client_vm": [
+    "5b9b8713365f66b7"
+   ],
+   "commit": [
+    "673646375ce3dde16eeae3ef71c370ca28825cdd"
+   ],
+   "conns": [
+    "64 128 256 512"
+   ],
+   "dirty": [
+    false
+   ],
+   "duration_s": [
+    10
+   ],
+   "malloc_arena_max": [
+    "unset"
+   ],
+   "oha_version": [
+    "oha 1.15.0"
+   ],
+   "runs": [
+    3
+   ],
+   "server_cpus": [
+    "1,2"
+   ],
+   "server_machine_type": [
+    "c3-standard-8"
+   ],
+   "server_vm": [
+    "6c2744e4e0eb362d"
+   ],
+   "warmup_s": [
+    2
+   ]
+  },
+  "vm_identity": "verified",
+  "warmup_s": [
+   2
+  ]
+ },
+ "exit_code": 2,
+ "overall": {
+  "out_of_scope": [],
+  "reason_codes": [
+   "malloc_arena_max_set",
+   "profiled_sessions",
+   "unsaturated"
+  ],
+  "reasons": [
+   "BLOCKED のセル: large-rc(unsaturated)",
+   "プロファイル採取ありのセッションが 30 件。判定には使えない",
+   "MALLOC_ARENA_MAX=2 のセッションがある。判定には使えない"
+  ],
+  "verdict": "BLOCKED"
+ },
+ "preflight": {
+  "actix/large-rc": {
+   "conditions": {
+    "errors": {
+     "met": true,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70.0,
+     "value": 26.510314341846758
+    },
+    "rps_growth": {
+     "met": true,
+     "op": "lt",
+     "threshold": 3.0,
+     "value": -1.92
+    },
+    "server_cpu": {
+     "met": true,
+     "op": "ge",
+     "threshold": 95.0,
+     "value": 98.84892086330935
+    }
+   },
+   "point_saturation": {
+    "128": {
+     "reasons": [],
+     "saturated": true
+    },
+    "256": {
+     "reasons": [],
+     "saturated": true
+    },
+    "512": {
+     "reasons": [],
+     "saturated": true
+    },
+    "64": {
+     "reasons": [],
+     "saturated": true
+    }
+   },
+   "reasons": [],
+   "rps_by_conns": {
+    "128": 60399.22201344682,
+    "256": 60020.906544561665,
+    "512": 58867.745872562075,
+    "64": 59277.30859770395
+   },
+   "saturated_peak_rps": 60399.22201344682,
+   "status": "saturated"
+  },
+  "fandhe/large-rc": {
+   "conditions": {
+    "errors": {
+     "met": true,
+     "op": "eq",
+     "threshold": 0,
+     "value": 0
+    },
+    "loadgen_cpu": {
+     "met": true,
+     "op": "lt",
+     "threshold": 70.0,
+     "value": 26.34553944458098
+    },
+    "rps_growth": {
+     "met": true,
+     "op": "lt",
+     "threshold": 3.0,
+     "value": 0.06
+    },
+    "server_cpu": {
+     "met": true,
+     "op": "ge",
+     "threshold": 95.0,
+     "value": 98.27089337175792
+    }
+   },
+   "point_saturation": {
+    "128": {
+     "reasons": [],
+     "saturated": true
+    },
+    "256": {
+     "reasons": [],
+     "saturated": true
+    },
+    "512": {
+     "reasons": [],
+     "saturated": true
+    },
+    "64": {
+     "reasons": [],
+     "saturated": true
+    }
+   },
+   "reasons": [],
+   "rps_by_conns": {
+    "128": 60449.945415098526,
+    "256": 60440.62776230862,
+    "512": 60473.9245130012,
+    "64": 60215.44549695383
+   },
+   "saturated_peak_rps": 60473.9245130012,
+   "status": "saturated"
+  }
+ },
+ "procedure": {
+  "adr": "docs/design/world-fastest-benchmark-definition.md 8.1 節",
+  "boot": 10000,
+  "cells": [
+   "large-rc"
+  ],
+  "conns": 256,
+  "exclusion": {
+   "errors": 0,
+   "server_cpu_min_core_pct_min": 95.0
+  },
+  "fp_reps": 500,
+  "goal": "案 A: RPS 比 >= 1 - T かつ CPU/req 比 <= 1 + T（CPU/req はマシン全体の busy）",
+  "loadgen_cpu_max_pct": 70.0,
+  "n_min": 20,
+  "reference": "actix",
+  "seed": "adr1-1237",
+  "sentinel": "fandhe-aa",
+  "t_recheck": 0.05,
+  "target": "fandhe"
+ },
+ "raw": [
+  {
+   "bytes": 18401,
+   "path": "client-large-rc.out",
+   "sha256": "e20093c855fddd77b827388bb69963729c7d13a14cdc727c6ee1e22200e83272"
+  },
+  {
+   "bytes": 387866,
+   "path": "server-large-rc.log",
+   "sha256": "10d77d71186de19f443d71a89e547dd1a7e6dc41439ceee2dc9725d6be31b5dc"
+  },
+  {
+   "bytes": 69344,
+   "path": "sweep/client-1.out",
+   "sha256": "8a5ee483c80b47a70e3a7c58bfa48f786b5edb7f413f538e6540e1070fd5585f"
+  },
+  {
+   "bytes": 985510,
+   "path": "sweep/server-1.log",
+   "sha256": "972e4c673f3719c98080879de139ff177c971e665b9914bfeec5dec777e2916d"
+  },
+  {
+   "bytes": 395,
+   "path": "build-ref.json",
+   "sha256": "711fdfb239206cec5a699f9b4fdac07ba8af13cb3f7292964256cc094f324ef7"
+  }
+ ],
+ "schema": "adr1-judge/v1",
+ "sessions": [
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.6035,
+   "impl": "actix",
+   "lg_cpu_pct": 22.4584,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.6245,
+   "non_2xx": 0,
+   "pinned_cpu_us": 33.1491,
+   "profiled": true,
+   "rps": 59949.5341,
+   "session": 0,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.9759,
+   "impl": "fandhe",
+   "lg_cpu_pct": 26.4218,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.4925,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.5605,
+   "profiled": true,
+   "rps": 60289.6516,
+   "session": 0,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.9425,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 23.7464,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1268,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6018,
+   "profiled": true,
+   "rps": 60191.5221,
+   "session": 0,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.3373,
+   "impl": "actix",
+   "lg_cpu_pct": 22.5094,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.2453,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.8461,
+   "profiled": true,
+   "rps": 60381.1311,
+   "session": 1,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.8851,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.5084,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1295,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6272,
+   "profiled": true,
+   "rps": 59978.3494,
+   "session": 1,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0139,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.4552,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.5612,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.7009,
+   "profiled": true,
+   "rps": 59851.622,
+   "session": 1,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.174,
+   "impl": "actix",
+   "lg_cpu_pct": 22.4921,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.2301,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.7081,
+   "profiled": true,
+   "rps": 60124.5546,
+   "session": 2,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.8637,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.5563,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.4241,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.5325,
+   "profiled": true,
+   "rps": 60372.0922,
+   "session": 2,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0275,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.5911,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.2759,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.722,
+   "profiled": true,
+   "rps": 59987.4289,
+   "session": 2,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.3953,
+   "impl": "actix",
+   "lg_cpu_pct": 22.908,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.7139,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.7183,
+   "profiled": true,
+   "rps": 60901.1425,
+   "session": 3,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.6436,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.6968,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1295,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.3285,
+   "profiled": true,
+   "rps": 60656.1997,
+   "session": 3,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0298,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.4065,
+   "malloc_arena_max": "2",
+   "min_core_pct": 97.9856,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6572,
+   "profiled": true,
+   "rps": 60045.7268,
+   "session": 3,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.1181,
+   "impl": "actix",
+   "lg_cpu_pct": 22.5704,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.9928,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6213,
+   "profiled": true,
+   "rps": 60776.2487,
+   "session": 4,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.5235,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.7468,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.7013,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.4078,
+   "profiled": true,
+   "rps": 60445.6802,
+   "session": 4,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.3642,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.5377,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.5612,
+   "non_2xx": 0,
+   "pinned_cpu_us": 33.0167,
+   "profiled": true,
+   "rps": 59227.5057,
+   "session": 4,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.4894,
+   "impl": "actix",
+   "lg_cpu_pct": 22.7391,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.5006,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.7606,
+   "profiled": true,
+   "rps": 60904.2542,
+   "session": 5,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.5075,
+   "impl": "fandhe",
+   "lg_cpu_pct": 21.9229,
+   "malloc_arena_max": "2",
+   "min_core_pct": 97.6642,
+   "non_2xx": 0,
+   "pinned_cpu_us": 33.2154,
+   "profiled": true,
+   "rps": 58073.847,
+   "session": 5,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.8715,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.7203,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.2323,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.5182,
+   "profiled": true,
+   "rps": 60276.1528,
+   "session": 5,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.2312,
+   "impl": "actix",
+   "lg_cpu_pct": 22.8879,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.5696,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6221,
+   "profiled": true,
+   "rps": 60853.4858,
+   "session": 6,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.8242,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.8491,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1295,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.39,
+   "profiled": true,
+   "rps": 60646.4289,
+   "session": 6,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.8434,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 21.8842,
+   "malloc_arena_max": "2",
+   "min_core_pct": 97.5255,
+   "non_2xx": 0,
+   "pinned_cpu_us": 33.3616,
+   "profiled": true,
+   "rps": 57760.2294,
+   "session": 6,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.3999,
+   "impl": "actix",
+   "lg_cpu_pct": 22.8966,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.4253,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.7198,
+   "profiled": true,
+   "rps": 60427.9024,
+   "session": 7,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.15,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.7116,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1322,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.749,
+   "profiled": true,
+   "rps": 59972.9304,
+   "session": 7,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0949,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.8844,
+   "malloc_arena_max": "2",
+   "min_core_pct": 97.9856,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6494,
+   "profiled": true,
+   "rps": 60024.9782,
+   "session": 7,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 35.9844,
+   "impl": "actix",
+   "lg_cpu_pct": 22.5025,
+   "malloc_arena_max": "2",
+   "min_core_pct": 96.6715,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.5653,
+   "profiled": true,
+   "rps": 59594.8613,
+   "session": 8,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0992,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.7701,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1349,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.8326,
+   "profiled": true,
+   "rps": 59786.1172,
+   "session": 8,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.4545,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.4107,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1241,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.8425,
+   "profiled": true,
+   "rps": 59637.0592,
+   "session": 8,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.2953,
+   "impl": "actix",
+   "lg_cpu_pct": 22.5899,
+   "malloc_arena_max": "2",
+   "min_core_pct": 99.3719,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.8642,
+   "profiled": true,
+   "rps": 60370.5096,
+   "session": 9,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0393,
+   "impl": "fandhe",
+   "lg_cpu_pct": 22.6499,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1241,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.8763,
+   "profiled": true,
+   "rps": 59506.8849,
+   "session": 9,
+   "slice": "large-rc"
+  },
+  {
+   "cell": "large-rc",
+   "conn_errors": 0,
+   "conns": 256,
+   "cpu_us": 36.0541,
+   "impl": "fandhe-aa",
+   "lg_cpu_pct": 22.4804,
+   "malloc_arena_max": "2",
+   "min_core_pct": 98.1214,
+   "non_2xx": 0,
+   "pinned_cpu_us": 32.6964,
+   "profiled": true,
+   "rps": 59895.0963,
+   "session": 9,
+   "slice": "large-rc"
+  }
+ ]
+}

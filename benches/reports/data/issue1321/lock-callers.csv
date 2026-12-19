@@ -1,0 +1,11 @@
+run,family,group,caller,samples,pct
+alloc80,glibc,fast,cfree,4262,69.7
+alloc80,glibc,fast,<alloc::raw_vec::RawVecInner>::finish_grow,827,13.5
+alloc80,glibc,fast,<alloc_ref::BenchHandler_as_fandhe_backend_core::server::Handler>::handle,494,8.1
+alloc80,glibc,fast,posix_memalign,439,7.2
+alloc80,glibc,fast,<fandhe_backend_core::workers::SingleWorker_as_fandhe_backend_core::workers::WorkerSet>::spawn,89,1.5
+alloc80,glibc,slow,cfree,1320,42.8
+alloc80,glibc,slow,<alloc::raw_vec::RawVecInner>::finish_grow,1031,33.4
+alloc80,glibc,slow,posix_memalign,342,11.1
+alloc80,glibc,slow,<alloc_ref::BenchHandler_as_fandhe_backend_core::server::Handler>::handle,330,10.7
+alloc80,glibc,slow,<fandhe_backend_core::workers::SingleWorker_as_fandhe_backend_core::workers::WorkerSet>::spawn,64,2.1
