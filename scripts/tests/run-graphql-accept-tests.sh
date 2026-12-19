@@ -125,6 +125,7 @@ run_body_live() {
     (
         # shellcheck source=../accept/graphql-accept.sh
         source "${ACCEPT_SCRIPT}" >/dev/null
+        # shellcheck disable=SC2030 # 差し替えはこのサブシェルの中だけ
         WORKSPACE_ROOT="${TMP}/live"
         mkdir -p "${WORKSPACE_ROOT}/target/release/examples"
         printf '#!/bin/sh\nexec sleep 30\n' >"${WORKSPACE_ROOT}/target/release/examples/graphql_nfr6"
@@ -149,6 +150,29 @@ check_response() {
 check_response "data.hello == world を含む応答は PASS" PASS '{"data":{"hello":"world"}}'
 check_response "errors のみの応答は FAIL" FAIL '{"errors":[{"message":"boom"}]}'
 check_response "空の応答は FAIL" FAIL ''
+
+echo ""
+echo "===== 本体を source して検査関数だけを呼んでも、ログの置き場がある ====="
+# 計測の代わりに終了コード $1 を返す偽のベンチで check_nfr の出力を得る。
+run_body_nfr() {
+    (
+        # shellcheck source=../accept/graphql-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        # shellcheck disable=SC2329 # 本体が command -v で探す
+        oha() { :; }
+        WORKSPACE_ROOT="${TMP}/nfr" TMPDIR="${TMP}"
+        mkdir -p "${WORKSPACE_ROOT}/benches" "${WORKSPACE_ROOT}/target/release/examples"
+        for bin in minimal graphql_nfr6; do
+            : >"${WORKSPACE_ROOT}/target/release/examples/${bin}"
+            chmod +x "${WORKSPACE_ROOT}/target/release/examples/${bin}"
+        done
+        printf 'echo "偽のベンチのエラー" >&2\necho rps_ratio_pct=100.5\necho p95_ratio_pct=100.5\nexit %s\n' "$1" \
+            >"${WORKSPACE_ROOT}/benches/graphql-nfr6-bench.sh"
+        check_nfr
+    ) 2>&1
+}
+assert_contains "本体: 計測の失敗は、理由つきの FAIL" "失敗: 偽のベンチのエラー" "$(run_body_nfr 1)"
+assert_contains "本体: 計測の成功は判定まで進む" "] C: " "$(run_body_nfr 0)"
 
 echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="

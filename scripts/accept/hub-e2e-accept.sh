@@ -29,7 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 cd "${WORKSPACE_ROOT}"
-init_log_dir hub-e2e-accept
+# psql・curl のエラーには接続先・利用者名・行の値が入りうるため、中身は表示しない。
+init_log_dir hub-e2e-accept location-only
 
 RELAY_TIMEOUT_SEC="${HUB_E2E_RELAY_TIMEOUT_SEC:-30}"
 

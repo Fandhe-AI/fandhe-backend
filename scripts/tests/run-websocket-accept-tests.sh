@@ -159,6 +159,29 @@ check_latency_json "劣化率が空文字なら FAIL" EMPTY FAIL '{
 }'
 
 echo ""
+echo "===== 本体を source して検査関数だけを呼んでも、ログの置き場がある ====="
+# 計測の代わりに終了コード $1 を返す偽のベンチで check_nfr の出力を得る。
+run_body_nfr() {
+    (
+        # shellcheck source=../accept/websocket-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        # shellcheck disable=SC2329 # 本体が command -v で探す
+        oha() { :; }
+        WORKSPACE_ROOT="${TMP}/nfr" TMPDIR="${TMP}"
+        mkdir -p "${WORKSPACE_ROOT}/benches" "${WORKSPACE_ROOT}/target/release/examples"
+        for bin in minimal ws_nfr6; do
+            : >"${WORKSPACE_ROOT}/target/release/examples/${bin}"
+            chmod +x "${WORKSPACE_ROOT}/target/release/examples/${bin}"
+        done
+        printf 'echo "偽のベンチのエラー" >&2\necho rps_ratio_pct=100.5\necho p95_ratio_pct=100.5\nexit %s\n' "$1" \
+            >"${WORKSPACE_ROOT}/benches/ws-nfr6-bench.sh"
+        check_nfr
+    ) 2>&1
+}
+assert_contains "本体: 計測の失敗は、理由つきの FAIL" "失敗: 偽のベンチのエラー" "$(run_body_nfr 1)"
+assert_contains "本体: 計測の成功は判定まで進む" "] D: " "$(run_body_nfr 0)"
+
+echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
 if [ "${FAIL_COUNT}" -gt 0 ]; then
     exit 1

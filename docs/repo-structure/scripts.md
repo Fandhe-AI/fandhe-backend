@@ -41,7 +41,7 @@
 │   ├── webrtc-e2e.sh                  # `crates/plugin-webrtc/tests-e2e`（standalone crate）で
 │   │                                    # `RebindHandle::rebind` の実接続 force-close e2e テストを
 │   │                                    # `cargo test` 実行する（stable のみ、イシュー #507）
-│   ├── lib/log-dir.sh                 # 実行ごとの一時ログ置き場（成功時は消し、失敗時は場所を表示する）
+│   ├── lib/log-dir.sh                 # 実行ごとの一時ログ置き場（成功時は消し、失敗時は場所と各ログの末尾を表示する）
 │   └── accept/            # 受け入れ検証スクリプト（TASK-1.6-2 で追加、以降 REQ-2/5/6/8/13 分も収録）
 │       ├── README.md                  # 検証基準・前提ツール・実行方法
 │       ├── lib/common.sh              # PASS/FAIL/SKIP/WARN 集計の共通関数

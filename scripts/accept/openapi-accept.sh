@@ -40,6 +40,7 @@ cd "${WORKSPACE_ROOT}"
 check_json_syntax() {
     local openapi_json="${WORKSPACE_ROOT}/crates/plugin-openapi/openapi.json"
     local validator_cmd
+    ensure_log_dir openapi-accept
     if check_tool openapi-spec-validator 'pip install --user --break-system-packages "openapi-spec-validator==0.7.1"'; then
         validator_cmd=(openapi-spec-validator)
     elif command -v python3 >/dev/null 2>&1 && python3 -c 'import openapi_spec_validator' >/dev/null 2>&1; then
@@ -53,6 +54,8 @@ check_json_syntax() {
 
     if [ "${#validator_cmd[@]}" -eq 0 ]; then
         record_fail "1: openapi.json 構文妥当性" "openapi-spec-validator（CLI・python3 -m openapi_spec_validator のいずれも）が見つかりません（判定不能、フェイルクローズ）"
+    elif [ ! -f "${openapi_json}" ]; then
+        record_fail "1: openapi.json 構文妥当性" "${openapi_json} が見つかりません"
     elif "${validator_cmd[@]}" "${openapi_json}" >"${RUN_LOG_DIR}/validator.log" 2>&1; then
         record_pass "1: openapi.json 構文妥当性" "${validator_cmd[*]} でエラー 0 件"
     else
@@ -64,6 +67,7 @@ check_json_syntax() {
 # 2: 生成定義とエンドポイント実装の齟齬（機械検証分）
 # ---------------------------------------------------------------------------
 check_implementation() {
+    ensure_log_dir openapi-accept
     if cargo test -p fandhe-backend-plugin-openapi >"${RUN_LOG_DIR}/consistency.log" 2>&1; then
         record_pass "2a: ApiDoc/openapi.json 内部整合（機械検証）" "cargo test -p fandhe-backend-plugin-openapi が PASS"
     else
@@ -85,6 +89,7 @@ check_implementation() {
 # ---------------------------------------------------------------------------
 check_dep_exclusion() {
     local metadata core_features
+    ensure_log_dir openapi-accept
     if metadata="$(cargo metadata --format-version 1 --no-deps 2>"${RUN_LOG_DIR}/metadata.log")" && command -v jq >/dev/null 2>&1; then
         core_features="$(printf '%s' "${metadata}" | jq -r '
             .packages[] | select(.name == "fandhe-backend-core") | .features | keys[]

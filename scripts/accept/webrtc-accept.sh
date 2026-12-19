@@ -159,6 +159,7 @@ check_features_present() {
         return
     fi
 
+    ensure_log_dir webrtc-accept
     local metadata
     if ! metadata="$(cargo metadata --format-version 1 --no-deps 2>"${RUN_LOG_DIR}/metadata.log")"; then
         record_fail "D: webrtc/webrtc-proxy 2 feature の存在" "cargo metadata 失敗: $(tail -5 "${RUN_LOG_DIR}/metadata.log" | tr '\n' ' ')"
@@ -214,6 +215,7 @@ check_nfr6() {
         return
     fi
 
+    ensure_log_dir webrtc-accept
     local out rps_ratio_pct p95_ratio_pct
     out="$(bash "${WORKSPACE_ROOT}/benches/webrtc-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr6.log")" || {
         record_fail "E: NFR-6 無関係パス影響" "benches/webrtc-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr6.log" | tr '\n' ' ')"
