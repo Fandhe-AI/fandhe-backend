@@ -28,24 +28,25 @@
 //! コード・`unsafe` を一切含まない。設定型は `plugin_*` モジュールとして再エクスポートし、
 //! 利用者はプラグイン crate へ直接依存せずに構築できる。後続プラグインも
 //! `docs/design/plugin-boundary.md` の適用手順で同パターンを踏襲する。
+//! 登録メソッドは feature 無効時に存在しないため、リンクにせずコード表記で示す。
 //!
-//! - `webrtc-proxy`: `crates/plugin-webrtc-proxy`。[`server::Server::webrtc_proxy`] で登録した
+//! - `webrtc-proxy`: `crates/plugin-webrtc-proxy`。`server::Server::webrtc_proxy` で登録した
 //!   `ProxyConfig` に基づき `POST /rtc/offer` をパスインターセプトする（クレート非公開の
 //!   `plugin` モジュールの doc を参照）
-//! - `webrtc`: `crates/plugin-webrtc`（in-process 型）。[`server::Server::webrtc`] で登録した
+//! - `webrtc`: `crates/plugin-webrtc`（in-process 型）。`server::Server::webrtc` で登録した
 //!   `WebRtcConfig` に基づき `POST /rtc/offer` をパスインターセプトする。`webrtc-proxy` と
 //!   同時有効時は `webrtc-proxy` が優先される（`plugin::try_intercept` の doc）
-//! - `websocket`: `crates/plugin-websocket`。[`server::Server::websocket`] で登録した
+//! - `websocket`: `crates/plugin-websocket`。`server::Server::websocket` で登録した
 //!   `WebSocketConfig` の指すパス（既定 `/ws`）への `GET` + `Upgrade: websocket` を
 //!   `UpgradeHandler` 経由で検知し、`handle_upgrade` へ完全委譲する（RFC 6455 ハンドシェイク・
 //!   フレーミングはプラグイン側の責務）
-//! - `graphql`: `crates/plugin-graphql`。`GraphQlConfig` を [`server::Server::graphql`] へ渡す
-//! - `cors`: `crates/plugin-cors`。`CorsConfig` を [`server::Server::cors`] へ渡す
-//! - `tracing`: `crates/plugin-tracing`。`TracingConfig` を [`server::Server::tracing`] へ渡す
-//! - `openapi`: `crates/plugin-openapi`。`OpenApiDoc` を [`server::Server::openapi_with`] へ渡す
-//! - `static`: `crates/plugin-static`。`StaticFilesConfig` を [`server::Server::static_files`] へ渡す
+//! - `graphql`: `crates/plugin-graphql`。`GraphQlConfig` を `server::Server::graphql` へ渡す
+//! - `cors`: `crates/plugin-cors`。`CorsConfig` を `server::Server::cors` へ渡す
+//! - `tracing`: `crates/plugin-tracing`。`TracingConfig` を `server::Server::tracing` へ渡す
+//! - `openapi`: `crates/plugin-openapi`。`OpenApiDoc` を `server::Server::openapi_with` へ渡す
+//! - `static`: `crates/plugin-static`。`StaticFilesConfig` を `server::Server::static_files` へ渡す
 //! - `compression`: `crates/plugin-compression`。`CompressionConfig` を
-//!   [`server::Server::compression`] へ渡す
+//!   `server::Server::compression` へ渡す
 //! - `unstable-per-core`（実験・既定無効・Linux 先行・semver 対象外）: N ワーカ起動。入口は
 //!   `per_core` モジュール
 //!

@@ -1427,7 +1427,7 @@ impl RebindHandle {
     ///
     /// # `Server::webrtc` 登録済みの場合、rebind と無関係な進行中 WebRTC 通話も強制切断される
     ///
-    /// [`Server::webrtc`] 登録済みなら `rebind` のたびに `crate::plugin::SessionDrain` が発火し、
+    /// `Server::webrtc` 登録済みなら `rebind` のたびに `crate::plugin::SessionDrain` が発火し、
     /// `fandhe_backend_plugin_webrtc::WebRtcConfig` のレジストリ上のアクティブな `PeerConnection` を
     /// **全件** `close()` する。新旧の世代を区別しないため、単なるポート切り替えのつもりでも進行中の
     /// WebRTC 通話はすべて強制切断されうる。WS 委譲セッションと異なり `Server::shutdown_grace_period` の
