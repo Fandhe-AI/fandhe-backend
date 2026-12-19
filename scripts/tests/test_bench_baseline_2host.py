@@ -472,6 +472,17 @@ class NetDiag(unittest.TestCase):
             with self.assertRaises(b.Fail):
                 b.child_env("127.0.0.1:1", {"BENCH_LISTEN_BACKLOG": bad})
 
+    def test_child_env_passes_validated_malloc_arena_max_only(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h"}
+        unset = b.child_env("127.0.0.1:1", base)
+        self.assertEqual(set(unset), {"BIND_ADDR", "PATH", "HOME", "RUST_BACKTRACE"})
+        for ok in ("1", "2", "64"):
+            self.assertEqual(b.child_env("127.0.0.1:1", dict(base, MALLOC_ARENA_MAX=ok))["MALLOC_ARENA_MAX"], ok)
+        self.assertNotIn("GLIBC_TUNABLES", b.child_env("127.0.0.1:1", dict(base, GLIBC_TUNABLES="glibc.malloc.arena_max=1")))
+        for bad in ("0", "-1", "abc", "65", "", "01", "+1", "1.0", " 1", "1\n", "１", "100"):
+            with self.assertRaises(b.Fail):
+                b.child_env("127.0.0.1:1", dict(base, MALLOC_ARENA_MAX=bad))
+
     def test_summary_pairs_window_with_server_counter_delta(self):
         nets = [{"ts": 1000 * i, "net": {"ListenOverflows": 100 + (50 if i >= 4 else 0)}, "sock": {"tw": i}} for i in range(8)]
         point = {"impl": "fandhe", "size": "small", "life": "rc", "conns": 512, "round": 0, "rps": 6.8e4, "conn_errors": 2,
