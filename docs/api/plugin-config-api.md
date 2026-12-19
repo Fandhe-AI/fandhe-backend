@@ -24,7 +24,7 @@
 | plugin-jwt | なし（依存逆転型） | `Server::gate(JwtGate::new(auth))` | Gate 型（`RequestGate` 拡張点） |
 | plugin-csrf | なし（依存逆転型） | `Server::gate(CsrfGate)` | Gate 型（`RequestGate` 拡張点） |
 
-- feature はすべて `fandhe-backend-core` の Cargo feature（`hub-wiring`・`jwt`・`csrf` を除く。この 3 つはクレートを依存に足して使う）。無効時は依存・コード・バイナリ増がゼロになる（pay-for-what-you-use）
+- 表の feature 名はすべて `fandhe-backend-core` の Cargo feature（`hub-wiring`・`jwt`・`csrf` を除く。この 3 つはクレートを依存に足して使う）。無効時は依存・コード・バイナリ増がゼロになる（pay-for-what-you-use）
 - いずれも**登録時のみ動作する opt-in**。feature 有効でも未登録ならフォールスルーし、既定挙動を変えない
 
 ## 2. プラグイン別リファレンス
@@ -261,7 +261,7 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 
 - 注意: 検証**失敗**はキャッシュしない（キャッシュ汚染防止）。各型の詳細契約は rustdoc（`crates/plugin-hub-wiring/src/{gate,auth,consent,outbox,audit}.rs`・`crates/plugin-jwt/src/`）を参照
 
-### 2.11 plugin-jwt（feature なし・依存逆転型）
+### 2.11 plugin-jwt（core の feature なし・依存逆転型）
 
 汎用 JWT 検証（RS256 / ES256）。組み込みのコード例は [feature 構成別サンプル](../guide/feature-samples.md)。
 
@@ -278,13 +278,13 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 
 - `JwtPolicy::with_max_lifetime(Duration)`: 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない
 
-### 2.12 plugin-csrf（feature なし・依存逆転型）
+### 2.12 plugin-csrf（core の feature なし・依存逆転型）
 
 状態を変える要求の送信元検査。組み込みのコード例は [feature 構成別サンプル](../guide/feature-samples.md)。
 
 | 項目 | 内容 |
 |------|------|
-| 登録 | `Server::gate(CsrfGate::builder()....build()?)`。認証ゲートより先に登録する |
+| 登録 | `Server::gate(CsrfGate::builder().allow_origin("https://app.example.com").build()?)`。認証ゲートより先に登録する |
 | `allow_origin(origin)` | `Sec-Fetch-Site` がない要求で許す `Origin`。完全一致、最大 64 件。空なら `Sec-Fetch-Site` だけで判定する |
 | `exempt_path(path)` | 検査しないパス（`CsrfGateBuilder` の設定）。クエリを除いたパスとの完全一致で、接頭辞一致ではない。最大 64 件。飛ばすのは CSRF の検査だけ |
 | 構築時検証 | `build()` は `Result<CsrfGate, CsrfConfigError>`。件数超過と形式不正を拒否する |
