@@ -270,10 +270,13 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | 登録 | `Server::gate(JwtGate::new(auth))`。ハンドラは `JwtGate::<E>::verified(head)` で検証済みクレームを読む |
 | `JwtPolicy` | `new(Issuer, Audiences, AllowedAlgorithms, TokenType)`（4 つとも必須） |
 | `JwtPolicy::with_clock_skew(Duration)` | `exp`・`nbf` の判定で許す時計のずれ。既定 0 秒、上限 300 秒（`MAX_CLOCK_SKEW`。超過は `ClockSkewTooLarge`） |
-| `JwtPolicy::with_max_lifetime(Duration)` | 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない。**公開版 0.6.1 には含まれない**（それより後の版で使える） |
 | `JwtAuthenticator::builder(SharedKeySet, JwtPolicy)` | `unknown_key_notifier` / `unknown_key_min_interval` / `jwks_refresh_trigger`（feature `jwks-refresh`） / `dpop`（feature `dpop`） / `build` |
 | `unknown_key_min_interval(Duration)` | `unknown_key_notifier` を呼ぶ最小間隔。既定 10 秒、1 秒未満は 0（毎回通知）。feature は不要。`jwks_refresh_trigger` には効かず、取り直しの間隔は `RefreshConfig` の `min_interval` で決まる |
 | クレートの feature | `jwks-refresh`（[ガイド](../guide/jwks-refresh.md)）、`dpop`（[ガイド](../guide/dpop.md)）。どちらも既定で無効 |
+
+未公開の設定（公開版 0.6.1 には含まれない。`CHANGELOG.md` の Unreleased）:
+
+- `JwtPolicy::with_max_lifetime(Duration)`: 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない
 
 ### 2.12 plugin-csrf（feature なし・依存逆転型）
 

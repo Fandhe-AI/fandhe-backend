@@ -214,7 +214,8 @@ impl<G: RequestGate> RequestGate for AllowPreflight<G> {
         ctx: &GateContext,
         extensions: &mut RequestExtensions,
     ) -> GateOutcome {
-        if is_preflight(head) {
+        // is_preflight は大文字小文字を区別しないため、Router と同じ完全一致も求める
+        if head.method() == "OPTIONS" && is_preflight(head) {
             return GateOutcome::Allow;
         }
         self.0.check(head, ctx, extensions)
@@ -231,9 +232,9 @@ let server = Server::new()
 - `is_preflight` は `OPTIONS`・`Origin`・`Access-Control-Request-Method` の 3 つが揃うときだけ
   `true` です。`OPTIONS` をすべて通す条件にしないでください。上の形なら、ヘッダの足りない
   `OPTIONS` は `401` のままです
-- 2 つのヘッダはクライアントが自由に付けられます。`Router` に `OPTIONS` のルートを明示登録すると
-  `options_fallback` より優先され、この形では認証なしで届きます。認証の要る処理を `OPTIONS` に
-  置かないでください
+- 2 つのヘッダはクライアントが自由に付けられます。通した要求は認証なしで `Interceptor`・`Router`・
+  独自の `Handler` まで届き、`Router` に明示登録した `OPTIONS` のルートは `options_fallback` より
+  優先されます。認証の要る処理を `OPTIONS` に置かないでください
 - 通したプリフライトは検証していないので、`JwtGate::verified`・`TenantGate::verified` は
   `NotAdmitted` を返します
 

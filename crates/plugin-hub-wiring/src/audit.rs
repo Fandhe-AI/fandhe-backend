@@ -173,7 +173,9 @@ impl AuditEvent {
 ///
 /// # Examples
 ///
-/// ハンドラから呼ぶ例（時刻と所有権の判定は省略）。
+/// ハンドラから呼ぶ例。`Server::gate` に [`crate::gate::TenantGate`] を登録済みであることが前提で、
+/// 未登録なら常に 401 になる。所有権の判定はデータ層の結果に、`resolve` の第 3 引数の `0` は
+/// 現在時刻（UNIX 秒）に置き換える。
 ///
 /// ```
 /// use std::sync::Arc;
@@ -189,6 +191,7 @@ impl AuditEvent {
 ///     let Ok(tenant) = TenantGate::verified(head) else {
 ///         return Response::empty(401);
 ///     };
+///     // データ層が「他テナントの所有物」と判定した場合。
 ///     let outcome: TenantLookupOutcome<Vec<u8>> = TenantLookupOutcome::CrossTenantAttempt;
 ///     let ctx = AuditContext::new(tenant.org_id(), head.method(), head.path(), "items-api");
 ///     match outcome.resolve(&*sink, &ctx, 0) {

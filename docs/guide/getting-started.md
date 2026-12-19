@@ -126,11 +126,14 @@ curl -v http://127.0.0.1:3000/missing     # 404 応答（未登録パス）
 | `compression` | `fandhe-backend-plugin-compression` | `Server::compression(config)` 登録時のみ条件を満たすレスポンスを gzip 圧縮。設定型 `CompressionConfig` は `fandhe_backend_core::plugin_compression` からも参照可能 |
 | `static` | `fandhe-backend-plugin-static` | `Server::static_files(config)` 登録時のみ静的ファイルを `GET` 配信（二層防御のパストラバーサル対策付き）。設定型 `StaticFilesConfig` は `fandhe_backend_core::plugin_static` からも参照可能 |
 
-なお `fandhe-backend-plugin-hub-wiring`（JWT 検証・テナント境界強制）は
-`crates/core` の feature ではなく、`RequestGate` 拡張点（`TenantGate`）を直接
-登録して使う独立クレートです。`fandhe-backend-plugin-jwt`（`JwtGate`）と
-`fandhe-backend-plugin-csrf`（`CsrfGate`）も同じ形で使います（`crates/core/Cargo.toml` の `[features]` が
-feature 一覧の正です）。
+feature 一覧の正は `crates/core/Cargo.toml` の `[features]` です。
+
+次の 3 つは `crates/core` の feature ではなく、依存に足して `RequestGate` 拡張点（`Server::gate`）へ
+登録する独立クレートです。
+
+- `fandhe-backend-plugin-hub-wiring`（`TenantGate`）: JWT 検証・テナント境界強制
+- `fandhe-backend-plugin-jwt`（`JwtGate`）: 汎用の JWT 検証
+- `fandhe-backend-plugin-csrf`（`CsrfGate`）: 状態を変える要求の送信元検査
 
 feature 構成別の実行可能サンプルは [`feature-samples.md`](./feature-samples.md) を、
 拡張点の実装を含む段階的な学習は [`tutorial.md`](./tutorial.md) を参照してください。
