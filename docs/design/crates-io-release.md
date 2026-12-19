@@ -362,9 +362,13 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   時に strip されていた dev 専用依存が公開版 Cargo.toml の内容を変えて
   しまうため（公開成果物の完全性維持を優先した安全側の判断）
 - **次回バンプの手順**（ルートの `Cargo.lock` の追随は 6 節の公開の手順 1）: root `Cargo.toml` の `[workspace.package] version` 1 行
-  + `[workspace.dependencies]` の内部 15 クレートの `version` 値（16 箇所）を
+  + `[workspace.dependencies]` の内部 13 クレートの `version` 値（計 14 箇所。
+  版付きで参照されない `plugin-csrf`・`plugin-hub-wiring` は表に無い）を
   書き換える。加えて standalone workspace の `templates/app`・`examples/with-*`
   （workspace inheritance の対象外）の依存 `version` 併記、
+  `examples/README.md`「構成の流儀」の `version` の記載
+  （`bash scripts/standalone-crates-io-check.sh --versions-only` で各サンプルの
+  `Cargo.toml` との一致を確かめる。CI の `unsafe-triage` ジョブも同じ検査を行う）、
   `crates/plugin-openapi/openapi.json` の再生成、`CHANGELOG.md` は従来どおり
   個別に更新する（7.1 節の手順から変わらない）。加えて
   `benches/microbench/Cargo.lock`（コミット対象、イシュー #615）は内部クレート

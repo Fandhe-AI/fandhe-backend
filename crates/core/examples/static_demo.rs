@@ -14,6 +14,9 @@
 //! # 通常ファイル（Content-Type 推定 + X-Content-Type-Options: nosniff を確認）
 //! $ curl -si localhost:3005/static/app.js
 //!
+//! # HEAD（GET と同じヘッダを本文なしで返す）
+//! $ curl -sI localhost:3005/static/app.js
+//!
 //! # パストラバーサル試行（404 を確認）
 //! $ curl -si --path-as-is localhost:3005/static/../Cargo.toml
 //! ```

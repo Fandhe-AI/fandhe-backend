@@ -37,7 +37,7 @@ individual ジョブ名を required status check として個別に登録する�
   GitHub の required status check は「skipped は pass 扱いになりうる」という既知の落とし穴が
   あるため、ゲート側で明示的に弾く。
 - **判定対象**: REQ-14 が明記する 3 条件（`fmt` / `clippy` / `test`）に加え、
-  - `doc`（TASK-11.2-2、#76: `missing_docs` + rustdoc lint の機械強制）
+  - `doc`（TASK-11.2-2、#76: `missing_docs` + rustdoc lint の機械強制。全 feature と feature なしの両構成）
   - `dep-audit`（TASK-15.2、#17: 依存監査、REQ-15）
   - `limits-package-check`（イシュー #1087: 既定の DoS 上限の golden 固定・無制限値の検出・公開物への
     benches 等の混入検査。`ci-complete` の `needs` と判定に組み込み、ruleset にも個別に登録済み）
