@@ -1,6 +1,6 @@
 //! 決定的カウンタ方式のサンプリング判定（TASK-10.1）。
 //!
-//! [`crate::layer::TracingLayer`]（コアの `Middleware::on_response` から呼ばれる）が
+//! [`crate::layer::TracingLayer`]（コアの `Middleware::on_response_with_status` から呼ばれる）が
 //! リクエストごとに [`Sampler::should_sample`] を呼び、記録可否を判定する。
 //! 乱数を使わず `AtomicU64` の連番 `n` に対し `n % interval == 0` で判定するため、
 //! テストで採択件数を厳密に検証できる（AI ファースト保守性、
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// `interval` に 1 を指定すると全件記録、`N`（`N > 1`）を指定すると `N` 件に
 /// 1 件のみ記録する。内部カウンタは `AtomicU64::fetch_add` による単調増加のみで
-/// 更新するため、`Middleware::on_response`（同期 API、`.claude/rules/coding-rust.md`）
+/// 更新するため、`Middleware::on_response_with_status`（同期 API、`.claude/rules/coding-rust.md`）
 /// から呼んでもロック取得やブロッキング I/O を伴わない（AGENTS.md「規約:
 /// ミドルウェア非同期 I/O 必須化」の「非ブロッキング操作に留める」実装パターンに
 /// 適合する）。

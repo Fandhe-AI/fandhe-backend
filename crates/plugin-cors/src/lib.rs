@@ -19,6 +19,8 @@
 //! - Origin エコーは [`fandhe_backend_http::response::Response::with_header`] の CR/LF/NUL 検証を必ず経由する
 //!   （レスポンス分割対策の二重防御）。検証失敗時は当該ヘッダを付与せず、panic させない
 
+/// CORS プリフライトの判定。定義は認証ゲートの免除判定と共有する `fandhe_backend_http` に 1 つだけ置く。
+pub use fandhe_backend_http::preflight::is_preflight;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::{AllowedMethods, Response};
 
@@ -230,35 +232,6 @@ fn try_add_header(response: Response, name: &str, value: impl Into<String>) -> R
 fn try_add_vary(response: Response, field_name: &str) -> Response {
     let fallback = response.clone();
     response.with_vary(field_name).unwrap_or(fallback)
-}
-
-/// リクエストが CORS プリフライトか判定する。
-///
-/// `OPTIONS` メソッド・`Origin` ヘッダ・`Access-Control-Request-Method`
-/// ヘッダの 3 条件がすべて揃った場合のみ `true`（Fetch 仕様のプリフライト
-/// 判定基準）。`fandhe_backend_routes::Router::options_fallback` へ渡す
-/// ハンドラ内で、明示登録 OPTIONS ルートとの切り分けに使う想定。定義は認証ゲートの免除判定と
-/// 共有する [`fandhe_backend_http::preflight::is_preflight`]（本関数はその公開名を保つ委譲）。
-///
-/// ```
-/// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-/// use fandhe_backend_plugin_cors::is_preflight;
-///
-/// let buf = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
-/// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
-///     unreachable!()
-/// };
-/// assert!(is_preflight(&head));
-///
-/// let buf = b"OPTIONS /todos HTTP/1.1\r\n\r\n";
-/// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
-///     unreachable!()
-/// };
-/// assert!(!is_preflight(&head));
-/// ```
-#[must_use]
-pub fn is_preflight(head: &RequestHead) -> bool {
-    fandhe_backend_http::preflight::is_preflight(head)
 }
 
 /// CORS プリフライト応答を組み立てる。
@@ -506,6 +479,17 @@ mod tests {
         let wrong_method =
             head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n");
         assert!(!is_preflight(&wrong_method));
+    }
+
+    #[test]
+    fn is_preflight_is_case_sensitive_on_method() {
+        for method in ["options", "Options"] {
+            let head = head_from(
+                format!("{method} /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n")
+                    .as_bytes(),
+            );
+            assert!(!is_preflight(&head), "{method}");
+        }
     }
 
     // --- preflight_response ---

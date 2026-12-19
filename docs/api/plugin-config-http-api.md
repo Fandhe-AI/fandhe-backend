@@ -11,10 +11,12 @@
 |------|------|
 | Config 型 | `GraphQlConfig` |
 | 構築 | `GraphQlConfig::new(executor)`（`executor: Executor + Clone + Send + Sync + 'static`。`async_graphql::Schema` が満たす） |
+| 認証結果の受け渡し | `GraphQlConfig::with_request_data(executor, attach)`（未公開。0.6.1 には含まれない）。`attach: Fn(&RequestExtensions, async_graphql::Request) -> async_graphql::Request`。[コード例](../guide/feature-samples.md#認証ゲートの結果を-resolver-で読む) |
 | 既定値 | なし（スキーマ必須。深さ・複雑度制限の既定値も**提供しない**） |
 
 - 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
 - 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
+- 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
 
 ## 2.3 plugin-openapi（`openapi`）
 
@@ -43,7 +45,7 @@
 | プリフライト | `preflight_response` を利用者が `Router::options_fallback` へ直接配線する（`is_preflight` で判定可能）。配線例は [feature 構成別サンプル](../guide/feature-samples.md) |
 
 - 注意: オリジン照合はバイト完全一致でありワイルドカード部分一致はない。ヘッダ付与に失敗した場合は当該ヘッダを付与しない側へ倒す（フェイルクローズ）
-- 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも `401` になる。回避のコード例は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
+- 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも既定では `401` になる。`exempt_cors_preflight()` の使い方は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
 - 注意: ゲートの拒否応答には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
 
 ## 2.5 plugin-compression（`compression`）
@@ -63,7 +65,7 @@
 
 ## 2.6 plugin-static（`static`）
 
-`GET` の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
+`GET`・`HEAD` の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
 
 | 項目 | 内容 |
 |------|------|
@@ -73,6 +75,7 @@
 | 構築時検証 | `build()` は `Result<_, StaticConfigError>`。`mount` の形式不正（`InvalidMount`）・`root` の canonicalize 失敗（`RootNotAccessible`）・非ディレクトリ（`RootNotADirectory`）・`mime` マッピングの拡張子/Content-Type 不正（`InvalidMimeMapping`、CR/LF 等のヘッダインジェクション対策込み）を起動前に検出 |
 
 - 注意: 二層防御（I/O 前の字句検証 + canonicalize 後の root 配下検証）でパストラバーサル・シンボリックリンク脱出を拒否。先頭ドットセグメント（`.env`・`.git/config` 等）も配信拒否。未検出・検証失敗・サイズ超過は**一律 404**（存在秘匿）
+- 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#head-への応答) を参照（未公開。0.6.1 は `GET` だけを扱う）
 
 ## 2.7 plugin-tracing（`tracing`）
 
@@ -85,4 +88,14 @@
 | 既定値 | `sample_interval = 100`（100 リクエストに 1 回記録）、`exclude_paths` 空 |
 | 出力初期化 | `init_tracing(TracingOutput) -> WorkerGuard`（tracing-appender の non_blocking writer。`WorkerGuard` は drop までログをフラッシュし続けるため保持必須） |
 
+記録するのは応答 1 件につき 1 イベント（サンプリングで採択した要求だけ）で、フィールドは次の 4 つに限る。span は作らず、ヘッダ値・ボディ・クエリ文字列は記録しない。
+
+| フィールド | 内容 |
+|------------|------|
+| `method` | リクエストメソッド |
+| `path` | クエリ文字列を除いたパス |
+| `status` | 実際に送出したステータスコード（数値。`Interceptor::map_response` の適用後の最終値） |
+| `elapsed_ms` | リクエスト受理から応答送出までのミリ秒（小数） |
+
+- 注意: 応答が完走しなかった要求（Upgrade 委譲・書き込み失敗・ストリーミング打ち切り・パースエラー応答等）は記録されない（[`Middleware::on_response_with_status`](./extension-api.md) の契約）
 - 注意: `exclude_paths` はクエリ除去後パスとの**完全一致**のみ（プレフィックス・glob 非対応。ログ抑制範囲の意図しない拡大を防ぐ安全側の設計）。除外パスはサンプラーのカウンタも消費しない

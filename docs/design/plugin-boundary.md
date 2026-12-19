@@ -605,9 +605,9 @@ Middleware>>` を保持している。そのためパスインターセプト型
 `Middleware` には request/response を跨いで per-request 状態を運ぶ経路が
 ないため、`on_request` と `on_response` で独立にサンプリング判定すると
 同一リクエストの記録が対にならない。`TracingMiddleware::on_request` は
-no-op とし、判定・記録は `on_response`（`fandhe_backend_plugin_tracing::TracingLayer::
+no-op で、判定・記録は `on_response_with_status`（`fandhe_backend_plugin_tracing::TracingLayer::
 record_response` への委譲）の 1 点に集約する
-（`crates/plugin-tracing/src/layer.rs` の doc を参照）。
+（`crates/plugin-tracing/src/layer.rs` 参照）。
 
 採択されたリクエストの記録粒度は当初 span 1 つ + 受理・応答の 2 イベント
 （PoC-10 代表構成と同粒度）だったが、TASK-10.2（#57）で応答時 1 イベントへ
@@ -735,7 +735,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 `options_fallback` 経路で既に完結しているため、同一リクエストに実リクエスト
 用の CORS ヘッダ付与ロジックを重ねて適用しないための判定。
 
-`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors の関数はその委譲。
+`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors はその再公開。
 認証ゲート（plugin-jwt・plugin-hub-wiring）と判定を共有し、plugin-cors への依存を足さないため。
 
 ### 5.9.5a 認証ゲートとの併用（プリフライトの免除）

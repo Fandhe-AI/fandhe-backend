@@ -1,10 +1,10 @@
 //! サンプリング判定と event 記録本体（TASK-10.1・TASK-10.2 / #57）。
 //!
 //! [`TracingLayer`] はコア側の `Middleware` アダプタ（`crates/core/src/server.rs`
-//! の `TracingMiddleware`、`tracing` feature 限定）から `on_response` フック内で
-//! 呼ばれる。`Middleware::on_request` / `on_response` は同期 API のままであり
+//! の `TracingMiddleware`、`tracing` feature 限定）から `on_response_with_status`
+//! フック内で呼ばれる。`Middleware` の各フックは同期 API のままであり
 //! （`crates/core/src/extension.rs`）、trait を跨いでリクエスト毎の状態を運ぶ経路が
-//! ないため、判定・記録は `on_response` の 1 点に集約する（`on_request` 側での
+//! ないため、判定・記録は `on_response_with_status` の 1 点に集約する（`on_request` 側での
 //! 独立判定は同一リクエストの記録が対にならないため採らない。計画書 3.1 節）。
 
 use std::time::Duration;
@@ -44,13 +44,16 @@ impl TracingLayer {
         }
     }
 
-    /// レスポンス送出後にコアの `Middleware::on_response` から呼ばれる記録エントリポイント。
+    /// レスポンス送出後にコアの `Middleware::on_response_with_status` から呼ばれる記録エントリポイント。
+    ///
+    /// `status` にはクライアントへ実際に送出したステータスコードを渡す。値は検証せず、
+    /// 数値フィールドとしてそのまま記録する。
     ///
     /// 応答時の 1 イベントに集約し、span は作らない（subscriber コールバック数を減らすため）。
     /// サンプリング対象外（[`Sampler::should_sample`] が `false`）なら即座に返り、`tracing`
     /// マクロ呼び出し自体を避けて有効化コストをサンプリング間隔に応じて按分する。
     ///
-    /// 記録するのは method・path・elapsed_ms の 3 フィールドだけで、ヘッダ値・ボディ・
+    /// 記録するのは method・path・status・elapsed_ms の 4 フィールドだけで、ヘッダ値・ボディ・
     /// クエリ文字列は一切記録しない（`.claude/rules/security.md` のログインジェクション・PII 観点）。
     /// `RequestHead` の `Display` / `Debug` を経由せず構造化フィールドとして値を直接渡すため、
     /// 制御文字混入によるログフォーマット崩壊のリスクがない。
@@ -64,7 +67,23 @@ impl TracingLayer {
     /// `fetch_add` を発生させずコストを文字列比較のみに抑え、サンプリング周期の消費による他パスの
     /// 記録密度の歪みを防ぐため。クエリ除去を照合より前に置くのは、`/health?probe=1` も除外対象に
     /// するため（[`TracingConfig::exclude_paths`] の契約）。
-    pub fn record_response(&self, head: &RequestHead, elapsed: Duration) {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+    /// use fandhe_backend_plugin_tracing::{TracingConfig, TracingLayer};
+    /// use std::time::Duration;
+    ///
+    /// let layer = TracingLayer::new(&TracingConfig::default());
+    /// let ParseOutcome::Complete { head, .. } =
+    ///     parse_request_head(b"GET /items HTTP/1.1\r\n\r\n").unwrap()
+    /// else {
+    ///     panic!("expected complete head");
+    /// };
+    /// layer.record_response(&head, 200, Duration::from_millis(3));
+    /// ```
+    pub fn record_response(&self, head: &RequestHead, status: u16, elapsed: Duration) {
         // クエリ文字列（機密情報を含みうる）を除いた path 部分のみを以降で使う。
         let target = head.target();
         let path = target.split_once('?').map_or(target, |(path, _query)| path);
@@ -82,6 +101,7 @@ impl TracingLayer {
         tracing::info!(
             method = %head.method(),
             path = %path,
+            status,
             elapsed_ms = elapsed.as_secs_f64() * 1000.0,
             "request completed"
         );
@@ -131,7 +151,7 @@ mod tests {
 
         subscriber::with_default(subscriber, || {
             for _ in 0..9 {
-                layer.record_response(&head, Duration::from_millis(1));
+                layer.record_response(&head, 200, Duration::from_millis(1));
             }
         });
 
@@ -193,7 +213,7 @@ mod tests {
         let head = sample_head();
 
         subscriber::with_default(subscriber, || {
-            layer.record_response(&head, Duration::from_millis(1));
+            layer.record_response(&head, 200, Duration::from_millis(1));
         });
 
         assert_eq!(event_count.load(Ordering::Relaxed), 1);
@@ -220,7 +240,7 @@ mod tests {
         assert_eq!(head.target(), "/login?token=SECRET123&user=alice");
 
         subscriber::with_default(subscriber, || {
-            layer.record_response(&head, Duration::from_millis(1));
+            layer.record_response(&head, 200, Duration::from_millis(1));
         });
 
         let recorded = paths.lock().unwrap();
@@ -228,6 +248,71 @@ mod tests {
         assert_eq!(recorded[0], "/login");
         assert!(!recorded[0].contains("token"));
         assert!(!recorded[0].contains("SECRET123"));
+    }
+
+    /// イベントのフィールドを「名前 → 型付きの値」で全件集めるテスト用レイヤー。
+    /// 未知のフィールドも拾うため、フィールドが増えた場合も検出できる。
+    struct FieldCapturingLayer(Arc<std::sync::Mutex<Vec<Fields>>>);
+
+    type Fields = std::collections::BTreeMap<&'static str, FieldValue>;
+
+    #[derive(Debug, PartialEq)]
+    enum FieldValue {
+        U64(u64),
+        F64(f64),
+        /// 上記以外（`%` / `?` 指定・文字列等）。
+        Other(String),
+    }
+
+    struct FieldVisitor(Fields);
+
+    impl tracing::field::Visit for FieldVisitor {
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0.insert(field.name(), FieldValue::U64(value));
+        }
+
+        fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+            self.0.insert(field.name(), FieldValue::F64(value));
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name(), FieldValue::Other(format!("{value:?}")));
+        }
+    }
+
+    impl<S: Subscriber> Layer<S> for FieldCapturingLayer {
+        fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+            let mut visitor = FieldVisitor(Fields::new());
+            event.record(&mut visitor);
+            self.0.lock().unwrap().push(visitor.0);
+        }
+    }
+
+    /// フィールドの集合が method・path・status・elapsed_ms ちょうどで、status が
+    /// 文字列ではなく数値として記録されることを検証する。ヘッダ・クエリを含む
+    /// リクエストを使い、それらが別フィールドとしても現れないことを兼ねて確かめる。
+    #[test]
+    fn record_response_emits_exactly_method_path_status_elapsed() {
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = Registry::default().with(FieldCapturingLayer(Arc::clone(&events)));
+
+        let layer = TracingLayer::new(&TracingConfig::new(NonZeroU64::new(1).unwrap()));
+        let head = head_for_target("/items?token=SECRET123");
+
+        subscriber::with_default(subscriber, || {
+            layer.record_response(&head, 404, Duration::from_millis(2));
+        });
+
+        // `message` はフィールドではなくイベントの固定文言（tracing が同じ経路で渡す）。
+        let expected = Fields::from([
+            ("message", FieldValue::Other("request completed".into())),
+            ("method", FieldValue::Other("GET".into())),
+            ("path", FieldValue::Other("/items".into())),
+            ("status", FieldValue::U64(404)),
+            ("elapsed_ms", FieldValue::F64(2.0)),
+        ]);
+        assert_eq!(*events.lock().unwrap(), vec![expected]);
     }
 
     fn head_for_target(target: &str) -> RequestHead {
@@ -251,7 +336,7 @@ mod tests {
 
         subscriber::with_default(subscriber, || {
             for _ in 0..5 {
-                layer.record_response(&head, Duration::from_millis(1));
+                layer.record_response(&head, 200, Duration::from_millis(1));
             }
         });
 
@@ -270,7 +355,7 @@ mod tests {
         let head = head_for_target("/health?probe=1");
 
         subscriber::with_default(subscriber, || {
-            layer.record_response(&head, Duration::from_millis(1));
+            layer.record_response(&head, 200, Duration::from_millis(1));
         });
 
         assert_eq!(count.load(Ordering::Relaxed), 0);
@@ -293,8 +378,8 @@ mod tests {
 
         subscriber::with_default(subscriber, || {
             for _ in 0..5 {
-                layer.record_response(&excluded_head, Duration::from_millis(1));
-                layer.record_response(&tracked_head, Duration::from_millis(1));
+                layer.record_response(&excluded_head, 200, Duration::from_millis(1));
+                layer.record_response(&tracked_head, 200, Duration::from_millis(1));
             }
         });
 
@@ -320,7 +405,7 @@ mod tests {
         let head = head_for_target("/health");
 
         subscriber::with_default(subscriber, || {
-            layer.record_response(&head, Duration::from_millis(1));
+            layer.record_response(&head, 200, Duration::from_millis(1));
         });
 
         // exclude_paths が空なので、`/health` であっても通常どおり記録される

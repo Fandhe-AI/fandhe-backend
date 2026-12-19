@@ -58,7 +58,7 @@ pay-for-what-you-use）。いずれも「設定登録型」であり、**feature
 | `openapi_with` | `openapi` | `fn (OpenApiDoc) -> Server` | 利用者アプリ独自スキーマを配信。`openapi()` とは後勝ち |
 | `cors` | `cors` | `fn (CorsConfig) -> Server` | 実リクエスト応答へ CORS ヘッダを付与（プリフライトは `Router::options_fallback` へ別途配線） |
 | `compression` | `compression` | `fn (CompressionConfig) -> Server` | 条件充足レスポンスを gzip 圧縮（CORS 付与の後に適用） |
-| `static_files` | `static` | `fn (StaticFilesConfig) -> Server` | マウントプレフィックス配下の `GET` に静的ファイルを配信 |
+| `static_files` | `static` | `fn (StaticFilesConfig) -> Server` | マウントプレフィックス配下の `GET`・`HEAD` に静的ファイルを配信 |
 | `tracing` | `tracing` | `fn (TracingConfig) -> Server` | サンプリング付きトレーシング Middleware を内部登録（記録先初期化は `init_tracing` が別途担う） |
 
 各設定型（`CorsConfig` 等）の詳細は [plugin-config-api.md](./plugin-config-api.md) を参照。

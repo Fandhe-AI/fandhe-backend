@@ -9,6 +9,23 @@
 
 ### Changed
 
+- **破壊的変更** `fandhe-backend-plugin-tracing`・`fandhe-backend-core`（`tracing` feature）: アクセス記録に、送出したステータスコードを数値の `status` フィールドとして足しました。
+  値は `Interceptor::map_response` を適用した後の最終値です。サンプリング・除外パス・1 応答 1 イベントの挙動と、ヘッダ・ボディ・クエリ文字列を記録しない契約は変わりません。
+  - `TracingLayer::record_response` を直接呼ぶコードは、第 2 引数に `status: u16` を足してください。
+
+    ```rust
+    // 変更前
+    layer.record_response(&head, elapsed);
+    // 変更後
+    layer.record_response(&head, status, elapsed);
+    ```
+
+  - `Server::tracing` だけを使うコードは変更不要です。ログを行の形で解析している場合は、フィールドが増える点に対応してください。
+
+    ```text
+    変更前: request completed method=GET path=/items elapsed_ms=1.25
+    変更後: request completed method=GET path=/items status=200 elapsed_ms=1.25
+    ```
 - **破壊的変更** `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）: 要求行の request-target に `#` を含む要求を 400 で拒否するようにしました（#1306、RFC 9112 3.2）。従来は `/#a` をそのままハンドラへ渡していました。`%23` は対象外で従来どおりです。`#` を含む target に頼る場合は `%23` へ変えてください。
 - `fandhe-backend-core`: listen backlog の既定を 128 から 1024 に上げました（イシュー #1283。人の判断による）。
   `Server::bind`・`RebindHandle::rebind`・`unstable-per-core` の `PerCoreRebindHandle::rebind` のすべてに効きます。
@@ -42,6 +59,10 @@
   `unsafe` はなく、時刻は秒単位で thread-local にキャッシュします（ヒープ確保なし）。
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
+- `fandhe-backend-plugin-cors`: `is_preflight` がメソッドの大文字小文字を区別するようになりました（RFC 9110 9.1）。
+  `options` や `Options` はプリフライトと判定しません。`Router` は以前から完全一致で照合するため、これらの要求は
+  従来も `options_fallback` に届かず、その応答（405 など）に `Server::cors` の CORS ヘッダが付くようになる点だけが変わります。
+  ブラウザのプリフライトは常に大文字の `OPTIONS` なので影響しません。
 
 ### Removed
 
@@ -85,7 +106,7 @@
 - `fandhe-backend-core`: `Handler::handle_exempt_preflight` を追加（既定は `None`）。免除された要求は `Handler::handle` に届かず、
   このメソッドを実装しない独自の `Handler` では 403 になります。`Router` を包むハンドラは内側の `Router` へ委譲してください。
 - `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
-  これへの委譲になり、挙動は変わりません。
+  これの再公開になりました（呼び出し方は同じ。判定の変更は上の Changed を参照）。
 - `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
   `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
   `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。
