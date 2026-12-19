@@ -39,12 +39,45 @@ case "${cmd}" in
     *) echo "偽の run.sh: 想定外のサブコマンド: ${cmd}" >&2; exit 1 ;;
 esac
 """
+# 偽の perf。record は引数を記録して $1 をデータへ書き、script は本物と同じく空・無いデータを拒み（255）、記録の中身に応じて $2 を出す。
+# 版ごとの出力の桁揃え（5.15・6.1 は行末に空白、6.8・6.12 は桁幅 7）と、0 件のとき何も出さず 0 で終わることは、実物の perf で確かめた
+_SCRIPT = """case "$1" in
+script)
+    echo "$*" >>"${FAKE_LOG}/perf-script"
+    [ "$2" = -i ] && [ -s "$3" ] && [ "$4 $5" = "-F pid" ] || exit 255
+    %s ;;
+record)
+    echo "$*" >>"${FAKE_LOG}/perf"
+    while [ $# -gt 0 ]; do [ "$1" = -o ] && %s; shift; done ;;
+*) exit 129 ;;
+esac
+"""
 PERF = {
-    "ok": 'echo "$*" >>"${FAKE_LOG}/perf"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo data >"$2"; shift; done\n',
+    "ok": _SCRIPT % ("printf '      0 \\n   1234 \\n'", 'echo data >"$2"'),
+    "ok-one": _SCRIPT % ("printf '    0 \\n'", 'echo data >"$2"'),
     "fail": 'echo "$*" >>"${FAKE_LOG}/perf"\necho "perf_event_paranoid" >&2\nexit 255\n',
-    "nodata": 'echo "$*" >>"${FAKE_LOG}/perf"\n',
-    "empty": 'echo "$*" >>"${FAKE_LOG}/perf"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : >"$2"; shift; done\n',
+    "nodata": _SCRIPT % ("echo 0", ":"),
+    "empty": _SCRIPT % ("echo 0", ': >"$2"'),
+    "nosample": _SCRIPT % (":", 'echo header >"$2"'),
+    "unreadable": _SCRIPT % ("echo 0; exit 255", 'echo header >"$2"'),
+    "garbage": _SCRIPT % ("echo 'cpu-clock 12 events'", 'echo header >"$2"'),
 }
+BAD_PERF = (None, "fail", "nodata", "empty", "nosample", "unreadable", "garbage")
+
+
+def fake(bindir, name, body):
+    p = bindir / name
+    p.write_text("#!%s\n%s" % (BASH, body))
+    p.chmod(0o755)
+
+
+def make_vm_bin(bindir):
+    """サーバ VM に見せる閉じた PATH（必要なコマンドの symlink と、偽の uname・sudo だけ）。test_bench_adr1_perf.py も使う。"""
+    (bindir / "bash").symlink_to(BASH)
+    for c in ("dirname", "mktemp", "rm", "rmdir", "sed", "awk", "cat", "grep", "tr"):
+        (bindir / c).symlink_to(shutil.which(c))
+    fake(bindir, "uname", 'case "$1" in -s) echo Linux ;; *) echo 0.0.0-test ;; esac\n')
+    fake(bindir, "sudo", 'echo "$*" >>"${FAKE_LOG}/sudo"\n')
 
 
 class PerfSetup(unittest.TestCase):
@@ -60,11 +93,7 @@ class PerfSetup(unittest.TestCase):
         self.bin, self.tmp, self.log, self.home = (self.t / x for x in ("bin", "tmp", "log", "home"))
         for d in (self.bin, self.tmp, self.log, self.home):
             d.mkdir()
-        (self.bin / "bash").symlink_to(BASH)
-        for c in ("dirname", "mktemp", "rm", "rmdir", "sed", "awk", "cat", "grep", "tr"):
-            (self.bin / c).symlink_to(shutil.which(c))
-        self.fake("uname", 'case "$1" in -s) echo Linux ;; *) echo 0.0.0-test ;; esac\n')
-        self.fake("sudo", 'echo "$*" >>"${FAKE_LOG}/sudo"\n')
+        make_vm_bin(self.bin)
         arms = [("fandhe-a", A), ("fandhe-b", B), ("fandhe-bb", B), ("actix", B)]
         args = []
         for name, commit in arms:
@@ -75,9 +104,7 @@ class PerfSetup(unittest.TestCase):
         (self.t / "bins.tgz").write_text("x")
 
     def fake(self, name, body):
-        p = self.bin / name
-        p.write_text("#!%s\n%s" % (BASH, body))
-        p.chmod(0o755)
+        fake(self.bin, name, body)
 
     def env(self, **kw):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CC_", "BENCH_", "BASELINE_", "COMMIT_COMPARE_"))}
@@ -107,11 +134,12 @@ class PerfSetup(unittest.TestCase):
         return p, [ln.split("\t") for ln in self.logged("calls")]
 
     def test_perf_setup_result(self):
-        for perf, ok in (("ok", True), (None, False), ("fail", False), ("nodata", False), ("empty", False)):
+        for perf, ok in [("ok", True), ("ok-one", True)] + [(x, False) for x in BAD_PERF]:
             with self.subTest(perf=perf):
                 p = self.perf_setup(perf)
                 self.assertEqual(p.returncode, 0 if ok else 2, p.stderr)
                 self.assertEqual("perf で採取できない" in p.stderr, not ok)
+                self.assertEqual("サンプルが 0 件" in p.stderr, perf in ("nosample", "garbage"))
                 self.assertEqual(len(self.logged("perf")), 1 if perf else 0)
                 self.assertEqual(list(self.tmp.iterdir()), [])  # 一時ファイルを残さない
         self.assertIn("apt-get install -y -qq linux-tools-0.0.0-test linux-tools-common", self.logged("sudo"))
@@ -164,7 +192,7 @@ class PerfSetup(unittest.TestCase):
                 self.assertTrue(serve.startswith("bash benches/commit-compare.sh serve ") and serve.endswith(" --profile"), serve)
 
     def test_run_stops_before_measure_when_perf_is_unusable(self):
-        for perf in (None, "fail", "nodata", "empty"):
+        for perf in BAD_PERF:
             with self.subTest(perf=perf):
                 p, calls = self.run_cc("ng-%s" % perf, perf, "--profile", "on")
                 self.assertEqual(p.returncode, 2, p.stderr)
@@ -199,11 +227,14 @@ class PerfSetup(unittest.TestCase):
             self.assertEqual([x for x in prof if "perf-setup" not in x and "profile(" not in x], plain)
 
     def test_probe_is_defined_once(self):
-        for f in ("alloc-compare.sh", "commit-compare.sh", "baseline-2host.sh"):
+        for f in ("adr1-judge.sh", "alloc-compare.sh", "commit-compare.sh", "baseline-2host.sh"):
             text = (ROOT / "benches" / f).read_text()
             self.assertNotRegex(text, r"(?m)^\s*perf record ")
             self.assertIn('source "${BENCH_DIR}/lib/perf-setup.sh"', text)
         self.assertEqual(len(re.findall(r"(?m)^\s*perf record ", (ROOT / "benches/lib/perf-setup.sh").read_text())), 1)
+        for f in ("adr1-judge.sh", "alloc-compare.sh", "commit-compare.sh"):
+            self.assertRegex((ROOT / "benches" / f).read_text(), r"(?m)^\s*perf_probe ")
+        self.assertNotIn("perf_probe", (ROOT / "benches/baseline-2host.sh").read_text())  # 失敗しても続行する側は試し採りしない
 
 
 if __name__ == "__main__":

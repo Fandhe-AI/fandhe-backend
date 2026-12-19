@@ -203,7 +203,7 @@
 │   │                                    # プロファイル付きの large-rc の遅い回と速い回の比較（#1313）: `benches/reports/issue1313-large-rc-profile.md`
 │   │                                    # large-rc のスイープの低値の原因の整理（#1292、既存データのみ）: `benches/reports/issue1292-sweep-low-rps.md`
 │   │                                    # #1320〜#1322 の判定基準の事前登録（回ごとのロック待ちは `lib/lock_profile.py`）: `benches/reports/issue1320-1322-preregistration.md`（結果: 同じ場所の `issue1320-*.md`・`issue1321-*.md`・`issue1322-*.md`）
-│   │                                    # 診断用スイープ（#1322）: `run --sweep-only`。判定に使わない（`benches/README.md`）
+│   │                                    # 診断用スイープ（#1322）: `run --sweep-only`。判定に使わない（`benches/README.md`）。`perf-setup`: 採取の前の試し採り（#1334）
 │   ├── commit-compare.sh               # 2 つの commit の fandhe を同一 VM 組・同一セッション内で actix と交互に測り、
 │   │                                    # RPS 比の食い違い（イシュー #1263）を切り分ける手動専用ハーネス。腕は fandhe-a・fandhe-b・
 │   │                                    # fandhe-bb（byte 同一の A/A 番兵）・actix。`build`（commit ごとの worktree・sha256 の来歴）・

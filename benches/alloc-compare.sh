@@ -168,7 +168,7 @@ cmd_run() {
 cmd_perf_setup() {
     [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
     perf_setup
-    perf_probe "${BASELINE_SERVER_CPUS:-1,2}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可）"
+    perf_probe "${BASELINE_SERVER_CPUS:-1,2}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・サンプル 0 件）"
 }
 
 cmd_summarize() {
