@@ -1,9 +1,11 @@
 """benches/lib/adr1_judge.py のオフライン検査（合成ログのみ。標準ライブラリだけで動き、計測・gcloud・oha は使わない。イシュー #1237）。"""
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,7 +15,7 @@ import adr1_judge as j  # noqa: E402
 LAT = {"p50_us": 1, "p90_us": 1, "p99_us": 1, "p999_us": 1, "max_us": 1, "count": 1}
 
 
-def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a"), profiled=False):
+def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns=256, vm=("sv0000000000000a", "cl0000000000000a"), profiled=False, args_extra=None):
     """specs: [(impl, cell, session, rps, busy_pct, errors, lg_cpu[, conns])]（conns を省くと引数の conns）。busy_pct は固定 CPU 2 本の busy（%）で、
     マシン全体の busy は 2 本分と同じとする（cpu_us = 2 * busy% * CLK / rps に相当）。"""
     t = 1_000_000
@@ -39,7 +41,7 @@ def write_slice(d, specs, k="1", cpus="1,2", commit="a" * 40, dirty=False, conns
     smeta = {"kind": "server", "nproc": 8, "machine_type": "c3-standard-8", "vm_id": vm[0], "cpus": cpus, "impls": ["fandhe", "fandhe-aa", "actix"], "port_base": 3200, "parity": {}}
     cmeta = {"kind": "client", "nproc": 16, "machine_type": "c4-standard-16", "vm_id": vm[1], "oha_version": "oha 1.15.0", "commit": commit, "dirty": dirty,
              "args": {"impls": "fandhe fandhe-aa actix", "cells": "x", "conns": "256", "duration_s": 10, "warmup_s": 2, "runs": 3,
-                      "open_connections": 256, "open_runs": 0, "perf_secs": 0, "ws_hold": 0, "sessions": 24}}
+                      "open_connections": 256, "open_runs": 0, "perf_secs": 0, "ws_hold": 0, "sessions": 24, **(args_extra or {})}}
     out = ["BL-META " + json.dumps(cmeta)] + ["BL-POINT " + json.dumps({k_: v for k_, v in p.items() if k_ != "_busy"}) for p in pts]
     out.append('BL-META {"kind": "client_done", "finished_at": "2026-01-01T00:00:00Z"}')
     (Path(d) / ("client-%s.out" % k)).write_text("\n".join(out) + "\n")
@@ -370,6 +372,73 @@ class SweepLogs(unittest.TestCase):
                 write_slice(run, specs_for("small-ka", wobble=0.1))
                 rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(Path(t) / "o.json"), "--cells", "small-ka", "--boot", "200", "--fp-reps", "30"])
                 self.assertEqual(rc, 4, kw)
+
+
+class DiagnosticSweep(unittest.TestCase):
+    """再起動・採取ありのスイープ（drive の --restart・--profile、#1322）は値を残したまま diagnostic にし、判定に使わない。"""
+    CELLS = ("small-ka", "large-ka", "small-rc", "large-rc")
+
+    def judge(self, t, args_extra):
+        sw, run = Path(t) / "sweep", Path(t) / "run"
+        sw.mkdir()
+        run.mkdir()
+        write_slice(sw, sweep_specs(cells=self.CELLS), args_extra=args_extra)
+        write_slice(run, [r for c in self.CELLS for r in specs_for(c, wobble=0.1)])
+        out = Path(t) / "o.json"
+        rc = j.main(["judge", "--sweep-dir", str(sw), "--run-dir", str(run), "--out", str(out), "--cells", " ".join(self.CELLS), "--boot", "200", "--fp-reps", "30"])
+        return rc, json.loads(out.read_text())
+
+    def test_default_sweep_is_not_marked(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, doc = self.judge(t, None)
+            self.assertEqual((rc, doc["overall"]["verdict"]), (0, "PASS"))
+            self.assertFalse(any("diagnostic" in v or "measured_status" in v for v in doc["preflight"].values()))
+
+    def test_restart_or_profile_sweep_blocks_every_cell_and_keeps_values(self):
+        for extra in ({"restart": "cell"}, {"profile": "on"}, {"restart": "cell", "profile": "on"}):
+            with tempfile.TemporaryDirectory() as t:
+                rc, doc = self.judge(t, extra)
+                self.assertEqual((rc, doc["overall"]["verdict"]), (2, "BLOCKED"), extra)
+                self.assertEqual(doc["overall"]["reason_codes"], ["diagnostic_sweep"], extra)
+                self.assertTrue(all(c["reason_code"] == "diagnostic_sweep" for c in doc["cells"]), extra)
+                v = doc["preflight"]["fandhe/large-rc"]
+                self.assertEqual((v["status"], v["measured_status"], v["diagnostic"]), ("diagnostic", "saturated", sorted(extra)))
+                self.assertEqual(v["rps_by_conns"]["256"], 100000.0)  # 再計算用の値は残す
+                self.assertIn("server_cpu", v["conditions"])
+                md = j.render(doc)
+                self.assertIn("BLOCKED", md)
+                self.assertIn("large-rc / fandhe の事前のスイープ: diagnostic", md)
+
+    def test_resume_refuses_sweep_measured_with_other_settings(self):
+        # run --resume が回収済みのスイープを再利用するのは、再起動・採取・タグの始まりが今回の要求と同じときだけ
+        cases = ((None, ("off", "off", 0)), ({"restart": "cell"}, ("cell", "off", 0)), ({"profile": "on"}, ("off", "on", 0)),
+                 ({"restart": "cell", "profile": "on", "profile_tag_base": 2000}, ("cell", "on", 2000)))
+        wants = [w for _, w in cases]
+        for extra, have in cases:
+            with tempfile.TemporaryDirectory() as t:
+                write_slice(t, sweep_specs(), args_extra=dict({"sessions": 0}, **(extra or {})))
+                cl = str(Path(t) / "client-1.out")
+                self.assertEqual(j.sweep_settings(cl), have)
+                for want in wants:
+                    rc = j.main(["sweep-check", "--client-out", cl, "--restart", want[0], "--profile", want[1], "--tag-base", str(want[2])])
+                    self.assertEqual(rc, 0 if want == have else 4, (extra, want))
+        with tempfile.TemporaryDirectory() as t:  # セッションのログ・META の無いログはスイープとして受け付けない
+            write_slice(t, sweep_specs())
+            with self.assertRaises(j.InputFail):
+                j.sweep_settings(str(Path(t) / "client-1.out"))
+            (Path(t) / "client-1.out").write_text("")
+            self.assertEqual(j.main(["sweep-check", "--client-out", str(Path(t) / "client-1.out")]), 4)
+
+    def test_preflight_cli_exits_blocked_for_diagnostic_sweep(self):
+        for extra, want in ((None, 0), ({"profile": "on"}, 2), ({"restart": "cell"}, 2)):
+            with tempfile.TemporaryDirectory() as t:
+                write_slice(t, sweep_specs(cells=self.CELLS), args_extra=extra)
+                buf = io.StringIO()
+                with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+                    rc = j.main(["preflight", "--sweep-dir", t])
+                self.assertEqual(rc, want, extra)
+                doc = json.loads(buf.getvalue())
+                self.assertEqual({v["status"] for v in doc.values()}, {"diagnostic"} if extra else {"saturated"}, extra)
 
 
 class Preflight(unittest.TestCase):

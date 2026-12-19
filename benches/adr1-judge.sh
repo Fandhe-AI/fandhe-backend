@@ -6,11 +6,13 @@
 # - verify-build: サーバ VM。prepare の来歴（commit・実行ファイルと build-profile.json の sha256）を実物と照合し、通れば commit を出す
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 40 セッション、c=256
-# - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）
+# - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）。追加の引数は drive へ渡す
+#                （--restart cell・--profile on のスイープは診断用。preflight は終了コード 2、judge は BLOCKED で、事前の確認・判定に使わない）
 # - run <run-id> --out-dir D [--cells "..."] [--resume] [--profile on|ab]: 作成済みの VM 組に対し、ビルド → スイープ → セル別セッション → 回収 → 判定を 1 コマンドで回す。
 #                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
 #                --profile on|ab: セッションの窓ごとに perf と VM の指標を採り（診断用。採取ありの回は判定が PASS にならない）、
 #                セルごとに畳んで ${out}/profile/<セル>.tar.gz へ回収する（#1311、benches/README.md）
+#                --sweep-only [--sweep-restart cell] [--sweep-profile on [--sweep-tag-base N]]: スイープだけ測って回収し、判定せずに診断用の preflight を残す（#1322）
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
 # - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
@@ -89,8 +91,23 @@ cmd_judge() { python3 -I "${PY}" judge "$@"; }
 
 # --- run: 作成済みの VM 組で全体を回す ----------------------------------------------------------
 
+# run --sweep-only の後半: スイープの採取の回収・集計と、判定しない preflight（診断用なら終了コード 2 を受け付ける）
+run_sweep_only() {
+    local runsh="$1" id="$2" out="$3" base="$4" sw_prof="$5" rc=0
+    if [ -n "${sw_prof}" ]; then
+        mkdir -p "${out}/profile"
+        [ -s "${out}/profile/sweep.tar.gz" ] || collect_profile "${runsh}" "${id}" "${out}" sweep
+        bash "${BASELINE}" profile-summary --out "${out}/profile/summary.json" --server-log "${out}/sweep/server-1.log" \
+            --client-out "${out}/sweep/client-1.out" >/dev/null || echo "警告: profile-summary に失敗した" >&2
+    fi
+    cp "${base}/${id}/"env-manifest-*.json "${out}/" 2>/dev/null || true
+    python3 -I "${PY}" preflight --sweep-dir "${out}/sweep" >"${out}/sweep-preflight.json" || rc=$?
+    [ "${rc}" -eq 0 ] || [ "${rc}" -eq 2 ] || die_usage "スイープの preflight が失敗した（終了コード ${rc}）"
+    echo "スイープだけ完了（判定しない）: ${out}/sweep-preflight.json" >&2
+}
+
 cmd_run() {
-    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof=""
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof="" sweep_only=0 sw_restart="" sw_prof="" sw_base=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
@@ -98,12 +115,22 @@ cmd_run() {
             --dry-run) dry=1; shift ;;
             --resume) resume=1; shift ;;
             --profile) prof="${2:-}"; shift 2 ;;
+            --sweep-only) sweep_only=1; shift ;;
+            --sweep-restart) sw_restart="${2:-}"; shift 2 ;;
+            --sweep-profile) sw_prof="${2:-}"; shift 2 ;;
+            --sweep-tag-base) sw_base="${2:-}"; shift 2 ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
         esac
     done
     [[ "${id}" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die_usage "run: run-id が不正"
     case "${prof}" in "" | on | ab) ;; *) die_usage "run: --profile は on か ab" ;; esac
+    case "${sw_restart}" in "" | cell) ;; *) die_usage "run: --sweep-restart は cell" ;; esac
+    case "${sw_prof}" in "" | on) ;; *) die_usage "run: --sweep-profile は on" ;; esac
+    [ -z "${sw_base}" ] || { [[ "${sw_base}" =~ ^[0-9]{1,6}$ ]] && [ "${sw_base}" -le 900000 ] && [ -n "${sw_prof}" ]; } || die_usage "run: --sweep-tag-base は --sweep-profile on と併用する 0〜900000 の整数"
+    # 判定の回の事前のスイープは使い回し・採取なしに限る（診断用のスイープは --sweep-only で別の --out-dir に測る）
+    [ "${sweep_only}" = 1 ] || [ -z "${sw_restart}${sw_prof}" ] || die_usage "run: --sweep-restart・--sweep-profile は --sweep-only と併用する"
+    [ "${sweep_only}" = 0 ] || [ -z "${prof}" ] || die_usage "run: --sweep-only は --profile（セッションの採取）と併用できない"
     case "${out}" in "" | *..*) die_usage "run: --out-dir が不正（空または .. を含む）" ;; /*) ;; *) die_usage "run: --out-dir は絶対パス" ;; esac
     local c
     [ -n "${cells//[[:space:]]/}" ] || die_usage "run: --cells が空"
@@ -115,6 +142,11 @@ cmd_run() {
         "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
         "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
     [ -z "${prof}" ] || plan+=("profile(${prof}) ${id}: セル別に profile-fold → profile-pack → get -> ${out}/profile/<セル>.tar.gz（sha256 を照合）→ profile-summary")
+    if [ "${sweep_only}" = 1 ]; then
+        plan=("${plan[@]:0:3}" "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}${sw_base:+ tag-base=${sw_base}}) ${id} -> ${out}/sweep")
+        [ -z "${sw_prof}" ] || plan+=("profile(sweep) ${id}: profile-fold → profile-pack → get -> ${out}/profile/sweep.tar.gz（sha256 を照合）→ profile-summary")
+        plan+=("preflight（判定しない） -> ${out}/sweep-preflight.json")
+    fi
     if [ "${dry}" = 1 ]; then
         printf '計画: %s\n' "${plan[@]}"
         return 0
@@ -158,12 +190,24 @@ cmd_run() {
     slice_done() { [ -s "$1" ] && [ -s "$2" ] && grep -q '"client_done"' "$1"; }
     # プロファイル有効の回は、回収済みのプロファイル tar もそろったセルだけを完了とみなす
     cell_done() { slice_done "${out}/sessions/client-$1.out" "${out}/sessions/server-$1.log" && { [ -z "${prof}" ] || [ -s "${out}/profile/$1.tar.gz" ]; }; }
+    local sw_serve="bash benches/adr1-judge.sh serve --max-seconds 3000" sw_extra=()
+    [ -z "${sw_restart}" ] || sw_extra+=(--restart "${sw_restart}")
+    # 採取ありは窓ごとに PROFSTART/PROFSTOP が挟まるため、セッションの採取と同じく窓あたり 20 秒の余裕を足す（2 実装 x 4 セル x 4 接続数 x 3 窓）
+    [ -z "${sw_prof}" ] || { sw_serve="bash benches/adr1-judge.sh serve --max-seconds $((3000 + 20 * 96)) --profile"; sw_extra+=(--profile on); }
+    [ -z "${sw_base}" ] || sw_extra+=(--profile-tag-base "${sw_base}")
     if ! slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log"; then
-        BENCH_SERVER_CMD='bash benches/adr1-judge.sh serve --max-seconds 3000' \
-            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha
+        BENCH_SERVER_CMD="${sw_serve}" \
+            bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha ${sw_extra[@]+"${sw_extra[@]}"}
         cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
         cp "${base}/${id}/server.log" "${out}/sweep/server-1.log"
         slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log" || die_usage "スイープのログが完了していない"
+    fi
+    # 回収済み（--resume）・今回測ったもののどちらも、再起動・採取・タグの始まりが今回の要求と同じでなければ止める（別の設定の値を返さない）
+    python3 -I "${PY}" sweep-check --client-out "${out}/sweep/client-1.out" --restart "${sw_restart:-off}" --profile "${sw_prof:-off}" \
+        --tag-base "$((10#${sw_base:-0}))" || die_usage "run: スイープの設定が一致しない（新しい --out-dir で測り直す）"
+    if [ "${sweep_only}" = 1 ]; then
+        run_sweep_only "${runsh}" "${id}" "${out}" "${base}" "${sw_prof}"
+        return 0
     fi
     # セッションの回収ファイル名はセル名（--resume で --cells の順序・対象を変えても別セルと取り違えない）
     local cmd_serve_args="--max-seconds 3000" drive_extra=()

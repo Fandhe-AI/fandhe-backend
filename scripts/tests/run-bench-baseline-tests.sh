@@ -76,6 +76,35 @@ if [ "$(wc -l <<<"${ADR1_PLAN}")" -eq 6 ] && ! grep -q profile <<<"${ADR1_PLAN}"
     && [ "$(wc -l <<<"${ADR1_PLAN_ON}")" -eq 7 ] && [ "$(head -6 <<<"${ADR1_PLAN_ON}")" = "${ADR1_PLAN}" ] \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: adr1-judge.sh run の --profile"; FAIL=1; fi
+# 診断用のスイープ（#1322）: --sweep-only だけが再起動・採取を受け、判定の回の事前のスイープには渡せない。計画はビルドの 3 行が既定と同じ
+SW_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-restart cell --sweep-profile on 2>&1)"
+SW_PLAN_A="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-profile on --sweep-tag-base 1000 2>&1)"
+if [ "$(wc -l <<<"${SW_PLAN}")" -eq 6 ] && [ "$(head -3 <<<"${SW_PLAN}")" = "$(head -3 <<<"${ADR1_PLAN}")" ] \
+    && grep -q 'restart=cell profile=on' <<<"${SW_PLAN}" && grep -q 'restart=off profile=on tag-base=1000' <<<"${SW_PLAN_A}" \
+    && ! grep -q 'judge ->\|measure(sessions' <<<"${SW_PLAN}" && grep -q 'sweep-preflight.json' <<<"${SW_PLAN}"; then
+    echo "PASS: adr1-judge.sh run --sweep-only の計画（判定・セッションを含まない）"
+else
+    echo "FAIL: adr1-judge.sh run --sweep-only の計画"; FAIL=1
+fi
+SW_BAD=0
+for bad in "--sweep-restart cell" "--sweep-profile on" "--sweep-only --sweep-restart always" "--sweep-only --sweep-profile ab" "--sweep-only --profile on" \
+    "--sweep-only --sweep-tag-base 1000" "--sweep-only --sweep-profile on --sweep-tag-base 900001" "--sweep-only --sweep-profile on --sweep-tag-base x"; do
+    # shellcheck disable=SC2086 # 引数の組を語に分けて渡す
+    if bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x ${bad} >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh run が不正な組み合わせを受け付けた: ${bad}"; SW_BAD=1; FAIL=1; fi
+done
+[ "${SW_BAD}" = 1 ] || echo "PASS: adr1-judge.sh run が診断用スイープの不正な組み合わせを拒否する"
+# --resume: 通常のスイープを、再起動・採取ありの要求で再利用しない（run と同じ引数の形で sweep-check を呼ぶ）
+SWC="$(mktemp -d)"
+printf 'BL-META {"kind":"client","args":{"sessions":0}}\nBL-META {"kind":"client_done"}\n' >"${SWC}/plain.out"
+printf 'BL-META {"kind":"client","args":{"sessions":0,"restart":"cell","profile":"on","profile_tag_base":1000}}\nBL-META {"kind":"client_done"}\n' >"${SWC}/diag.out"
+swc() { python3 -I "${ROOT}/benches/lib/adr1_judge.py" sweep-check --client-out "$1" --restart "$2" --profile "$3" --tag-base "$4" >/dev/null 2>&1; }
+if swc "${SWC}/plain.out" off off 0 && ! swc "${SWC}/plain.out" cell off 0 && ! swc "${SWC}/plain.out" off on 0 \
+    && swc "${SWC}/diag.out" cell on 1000 && ! swc "${SWC}/diag.out" cell on 2000 && ! swc "${SWC}/diag.out" off off 0; then
+    echo "PASS: adr1-judge.sh run --resume が設定の違うスイープを再利用しない（sweep-check）"
+else
+    echo "FAIL: sweep-check"; FAIL=1
+fi
+rm -rf "${SWC}"
 CC_PLAN="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" 2>&1)"
 CC_PLAN_ON="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile on 2>&1)"
 if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 1)) ] \

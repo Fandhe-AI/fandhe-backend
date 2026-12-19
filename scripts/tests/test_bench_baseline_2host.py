@@ -1,10 +1,13 @@
 """benches/lib/baseline_2host.py のオフライン検査（標準ライブラリのみ。計測・gcloud・oha は使わない）。"""
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benches" / "lib"))
@@ -492,6 +495,161 @@ class NetDiag(unittest.TestCase):
         # NET が窓をカバーしないときは欠測と出す（0 件と取り違えない）
         late = dict(point, t0_ms=20000, t1_ms=30000)
         self.assertIn("NET 欠測", nds.render(nds.summarize([late], nets)))
+
+
+class SweepCtl:
+    """スイープの制御語を記録する偽の制御接続。restart_ok=False なら RESTART に ERR を返す。"""
+
+    def __init__(self, restart_ok=True, perf="recording"):
+        self.lines, self.restart_ok, self.perf = [], restart_ok, perf
+
+    def ask(self, line):
+        self.lines.append(line)
+        if line.startswith("RESTART"):
+            return "OK" if self.restart_ok else "ERR"
+        if line.startswith("PROFSTART"):
+            return json.dumps({"ok": True, "perf": self.perf})
+        if line.startswith("PROFSTOP"):
+            return json.dumps({"ok": True, "perf": "recorded"})
+        return "OK"
+
+
+def run_sweep(ctl, **over):
+    """sweep_rounds を偽の point で回し、(point の呼び出し列, stdout) を返す。over は a の属性（restart・profile など）。"""
+    a = SimpleNamespace(round_start=0, rounds=1, ws_hold=0, warmup=1, runs=2, duration=10, perf_secs=0, open_runs=0, open_conns=256,
+                        server_ip="127.0.0.1", port_base=3200, **over)
+    calls, rps = [], iter(range(1000, 100000, 1000))
+
+    def point(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None, fields=None):
+        calls.append((impl, size, lf, model, c, rate, secs, emit_it, fields))
+        r = {"rps": float(next(rps))}
+        if emit_it:
+            b.emit("POINT", dict(r, impl=impl, size=size, life=lf, conns=c, **(fields or {})))
+        return r
+    buf = io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+        b.sweep_rounds(a, ctl, ["fandhe", "actix"], [("small", "ka"), ("large", "rc")], [64, 256], point, [0])
+    return calls, buf.getvalue()
+
+
+# 既定（再起動なし・採取なし）のスイープの出力。sweep_rounds へ切り出す前の cmd_drive のループと同じ順序・同じ値
+DEFAULT_SWEEP_OUT = "".join(
+    'BL-POINT {"rps":%d.0,"impl":"%s","size":"%s","life":"%s","conns":%d}\n' % (r, i, s, lf, c) if kind == "P" else
+    'BL-REF {"impl":"%s","size":"%s","life":"%s","conns":%d,"rps":%d.0}\n' % (i, s, lf, c, r)
+    for kind, i, s, lf, c, r in (
+        ("P", "fandhe", "small", "ka", 64, 2000), ("P", "fandhe", "small", "ka", 64, 3000),
+        ("P", "fandhe", "small", "ka", 256, 5000), ("P", "fandhe", "small", "ka", 256, 6000), ("R", "fandhe", "small", "ka", 64, 2500),
+        ("P", "fandhe", "large", "rc", 64, 8000), ("P", "fandhe", "large", "rc", 64, 9000),
+        ("P", "fandhe", "large", "rc", 256, 11000), ("P", "fandhe", "large", "rc", 256, 12000), ("R", "fandhe", "large", "rc", 64, 8500),
+        ("P", "actix", "small", "ka", 64, 14000), ("P", "actix", "small", "ka", 64, 15000),
+        ("P", "actix", "small", "ka", 256, 17000), ("P", "actix", "small", "ka", 256, 18000), ("R", "actix", "small", "ka", 64, 14500),
+        ("P", "actix", "large", "rc", 64, 20000), ("P", "actix", "large", "rc", 64, 21000),
+        ("P", "actix", "large", "rc", 256, 23000), ("P", "actix", "large", "rc", 256, 24000), ("R", "actix", "large", "rc", 64, 20500)))
+
+
+class SweepRounds(unittest.TestCase):
+    """スイープの再起動（--restart cell）と採取（--profile on）。既定では制御語・出力・point の引数が変わらない（#1322）。"""
+
+    def test_default_output_and_ctl_are_unchanged(self):
+        for over in ({}, {"restart": "off", "profile": "off"}, {"restart": None, "profile": None}):
+            ctl = SweepCtl()
+            calls, out = run_sweep(ctl, **over)
+            self.assertEqual(ctl.lines, ["STATUS"], over)
+            self.assertEqual(out, DEFAULT_SWEEP_OUT, over)
+            self.assertTrue(all(c[8] is None for c in calls), over)
+            self.assertEqual([c[6] for c in calls if not c[7]], [1] * 8)  # warmup は各接続数の前に 1 回だけ、集計しない
+
+    def test_restart_cell_restarts_each_impl_before_each_cell(self):
+        ctl = SweepCtl()
+        calls, out = run_sweep(ctl, restart="cell")
+        self.assertEqual(ctl.lines, ["STATUS", "RESTART fandhe", "RESTART fandhe", "RESTART actix", "RESTART actix"])
+        base_calls, base_out = run_sweep(SweepCtl())
+        self.assertEqual(calls, base_calls)  # 測る窓・順序は同じ
+        metas = [json.loads(x[8:]) for x in out.splitlines() if x.startswith("BL-META ")]
+        self.assertEqual([(m["impl"], m["size"], m["life"]) for m in metas],
+                         [("fandhe", "small", "ka"), ("fandhe", "large", "rc"), ("actix", "small", "ka"), ("actix", "large", "rc")])
+        self.assertEqual([x for x in out.splitlines() if not x.startswith("BL-META ")], base_out.splitlines())
+
+    def test_restart_failure_stops_before_measuring_the_cell(self):
+        ctl = SweepCtl(restart_ok=False)
+        with self.assertRaises(b.Fail) as cm:
+            run_sweep(ctl, restart="cell")
+        self.assertIn("再起動に失敗", str(cm.exception))
+        self.assertEqual(ctl.lines, ["STATUS", "RESTART fandhe"])
+
+    def test_profile_on_wraps_only_measured_windows_with_unique_tags(self):
+        ctl = SweepCtl()
+        calls, out = run_sweep(ctl, profile="on")
+        starts = [x.split() for x in ctl.lines if x.startswith("PROFSTART")]
+        stops = [x.split() for x in ctl.lines if x.startswith("PROFSTOP")]
+        self.assertEqual(len(starts), 16)  # 2 実装 x 2 セル x 2 接続数 x 2 窓。warmup は採らない
+        self.assertEqual([s[1:] for s in starts], [s[1:] for s in stops])
+        tags = [s[2] for s in starts]
+        self.assertEqual(len(set(tags)), 16)
+        self.assertTrue(all(b.sp.TAG_RE.fullmatch(t) and t.split("-", 1)[1] in ("small-ka", "large-rc") for t in tags))
+        measured = [c for c in calls if c[7]]
+        self.assertTrue(all(c[8] == {"profiled": True, "profile_tag": t} for c, t in zip(measured, tags)))
+        self.assertTrue(all(c[8] is None for c in calls if not c[7]))
+        # 採れない窓は profiled=false で、PROFSTOP は送り、計測は続ける
+        ctl = SweepCtl(perf="unavailable")
+        calls, out = run_sweep(ctl, profile="on")
+        self.assertTrue(all(c[8]["profiled"] is False for c in calls if c[7]))
+        self.assertEqual(sum(x.startswith("PROFSTOP") for x in ctl.lines), 16)
+        self.assertEqual(out.count('"kind":"profile_unavailable"'), 16)
+
+    def test_profile_tag_base_offsets_the_window_numbers(self):
+        ctl = SweepCtl()
+        run_sweep(ctl, profile="on", profile_tag_base=2000)
+        tags = [x.split()[2] for x in ctl.lines if x.startswith("PROFSTART")]
+        self.assertEqual((tags[0], tags[-1]), ("s2000-small-ka", "s2015-large-rc"))
+
+
+def mode_args(**over):
+    a = dict(sessions=0, restart="off", profile="off", perf_secs=0, ws_hold=0)
+    a.update(over)
+    return SimpleNamespace(**a)
+
+
+class ModeOptions(unittest.TestCase):
+    def test_valid_combinations_pass(self):
+        for over, explicit in (({}, None), ({"restart": "cell"}, None), ({"profile": "on"}, "on"), ({"restart": "cell", "profile": "on"}, "on"),
+                               ({"sessions": 40, "profile": "ab", "perf_secs": 8}, "ab"), ({"sessions": 40, "profile": "on"}, None),
+                               ({"perf_secs": 8}, None), ({"ws_hold": 10}, None), ({"profile": "on", "profile_tag_base": 3000}, "on")):
+            b.check_mode_options(mode_args(**over), explicit)
+
+    def test_invalid_combinations_are_refused(self):
+        for over, explicit, word in (({"sessions": 40, "restart": "cell"}, None, "スイープ専用"),
+                                     ({"profile": "ab"}, "ab", "on だけ"),
+                                     ({"profile": "on", "perf_secs": 8}, "on", "--perf-secs 0"),
+                                     ({"profile": "on"}, None, "--sessions"),  # 環境変数 BENCH_SESSION_PROFILE だけではスイープを採らない
+                                     ({"restart": "cell", "ws_hold": 10}, None, "--ws-hold"),
+                                     ({"profile_tag_base": 1000}, None, "--profile-tag-base"),
+                                     ({"sessions": 40, "profile": "on", "profile_tag_base": 1000}, "on", "--profile-tag-base"),
+                                     ({"profile": "on", "profile_tag_base": -1}, "on", "0〜900000")):
+            with self.assertRaises(b.Fail, msg=over) as cm:
+                b.check_mode_options(mode_args(**over), explicit)
+            self.assertIn(word, str(cm.exception), over)
+
+    def test_cli_rejects_bad_restart_value_and_refuses_before_proc(self):
+        import subprocess
+        base = [sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1"]
+        self.assertEqual(subprocess.run(base + ["--restart", "always"], capture_output=True, text=True).returncode, 2)
+        r = subprocess.run(base + ["--restart", "cell", "--sessions", "4"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("スイープ専用", r.stderr)
+
+
+class AssembleDiagnostic(unittest.TestCase):
+    def test_restart_or_profile_sweep_is_not_assembled(self):
+        for extra in ({"restart": "cell"}, {"profile": "on"}):
+            with tempfile.TemporaryDirectory() as d:
+                cm = {"kind": "client", "commit": "x", "args": dict({"impls": "fandhe", "sessions": 0}, **extra)}
+                (Path(d) / "client-1.out").write_text("BL-META %s\nBL-META {\"kind\":\"client_done\"}\n" % json.dumps(cm))
+                (Path(d) / "server-1.log").write_text('BL-META {"kind":"server","parity":{}}\n')
+                with self.assertRaises(b.Fail) as e:
+                    b.assemble(d, str(Path(d) / "o.json"), str(Path(d) / "o.ext.json"), b.THR)
+                self.assertIn("診断用", str(e.exception))
+                self.assertFalse((Path(d) / "o.json").exists())
 
 
 class mock_proc:
