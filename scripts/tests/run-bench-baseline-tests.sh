@@ -212,7 +212,7 @@ if grep -q "^apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common$"
     && [ "$(grep -c 'perf_setup$' "${ROOT}/benches/baseline-2host.sh")" -eq 2 ] && grep -q '^    perf_setup$' "${ROOT}/benches/alloc-compare.sh" \
     && ! grep -q 'apt-get install.*linux-tools' "${ROOT}/benches/baseline-2host.sh" "${ROOT}/benches/alloc-compare.sh"; then echo "PASS: perf_setup の手順と共有（baseline-2host.sh・alloc-compare.sh）"; else echo "FAIL: perf_setup"; FAIL=1; fi
 rm -f "${PS_T}/sudo" "${PS_T}/log" && rmdir "${PS_T}"
-# perf_probe: serve と同じイベント・CPU 指定で試し採りし、失敗（権限不足等）・空のデータは失敗、書けたときだけ成功。一時ファイルは残さない
+# perf_probe: serve と同じイベント・CPU 指定で試し採りし、失敗（権限不足等）・空のデータ・サンプル 0 件は失敗、サンプルを読み出せたときだけ成功。一時ファイルは残さない
 PP_T="$(mktemp -d)"
 mkdir -p "${PP_T}/ok" "${PP_T}/ng" "${PP_T}/empty" "${PP_T}/zero" "${PP_T}/tmp"
 # shellcheck disable=SC2016 # 偽の perf 側で展開させる

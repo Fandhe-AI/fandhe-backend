@@ -139,7 +139,8 @@ class PerfSetup(unittest.TestCase):
                 p = self.perf_setup(perf)
                 self.assertEqual(p.returncode, 0 if ok else 2, p.stderr)
                 self.assertEqual("perf で採取できない" in p.stderr, not ok)
-                self.assertEqual("サンプルが 0 件" in p.stderr, perf in ("nosample", "garbage"))
+                self.assertEqual("サンプルが 0 件" in p.stderr, perf == "nosample")
+                self.assertEqual("サンプルを読み取れない" in p.stderr, perf == "garbage")
                 self.assertEqual(len(self.logged("perf")), 1 if perf else 0)
                 self.assertEqual(list(self.tmp.iterdir()), [])  # 一時ファイルを残さない
         self.assertIn("apt-get install -y -qq linux-tools-0.0.0-test linux-tools-common", self.logged("sudo"))

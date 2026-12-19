@@ -20,6 +20,7 @@ perf_probe() {
     fi
     if [ "${rc}" -eq 0 ] && ! [[ "${pids}" =~ (^|$'\n')[[:blank:]]*-?[0-9]+[[:blank:]]*($'\n'|$) ]]; then
         why="サンプルが 0 件"
+        [[ "${pids}" =~ ^[[:space:]]*$ ]] || why="perf script の出力からサンプルを読み取れない"
         rc=1
     fi
     [ "${rc}" -eq 0 ] || echo "perf の試し採り: ${why}" >&2
