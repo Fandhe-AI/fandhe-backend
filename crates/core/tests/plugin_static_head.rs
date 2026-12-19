@@ -100,22 +100,36 @@ impl Client {
     }
 }
 
+/// 本文ありの 200 応答のヘッダ部（`Date` 行を除く）の期待値。
+fn ok_head(content_type: &str, len: usize) -> String {
+    format!(
+        "HTTP/1.1 200 OK\nContent-Type: {content_type}\nX-Content-Type-Options: nosniff\nContent-Length: {len}\n"
+    )
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+const NOT_FOUND: &str = "HTTP/1.1 404 Not Found\nContent-Length: 0\n";
+
 #[tokio::test]
 async fn head_returns_get_headers_without_body() {
     let dir = TempDir::new("basic");
     let server = Server::new().static_files(dir.config("/static").build().unwrap());
     let mut c = Client::start(server).await;
 
-    let (head, body) = c.head_matches_get("/static/app.js", "").await;
-    assert!(head.starts_with("HTTP/1.1 200 OK\n"), "{head}");
-    assert!(head.contains("Content-Type: text/javascript; charset=utf-8"));
-    assert!(head.contains("X-Content-Type-Options: nosniff"));
-    assert!(head.contains(&format!("Content-Length: {}", body.len())));
-    assert_eq!(body.len(), 14 * 400);
-
-    for path in ["/static", "/static/", "/static/docs/"] {
-        let (head, _) = c.head_matches_get(path, "").await;
-        assert!(head.starts_with("HTTP/1.1 200 OK\n"), "{path}: {head}");
+    let js = "let a = 1;\r\n\r\n".repeat(400);
+    for (path, content_type, want) in [
+        (
+            "/static/app.js",
+            "text/javascript; charset=utf-8",
+            js.as_str(),
+        ),
+        ("/static", HTML, "<h1>root</h1>"),
+        ("/static/", HTML, "<h1>root</h1>"),
+        ("/static/docs/", HTML, "<h1>docs</h1>"),
+    ] {
+        let (head, body) = c.head_matches_get(path, "").await;
+        assert_eq!(head, ok_head(content_type, want.len()), "{path}");
+        assert_eq!(body, want.as_bytes(), "{path}");
     }
     // 未検出・サイズ上限・ドットファイル・トラバーサルは GET と同じ 404。
     for path in [
@@ -127,9 +141,9 @@ async fn head_returns_get_headers_without_body() {
         "/static//app.js",
         "/static/app.js/",
     ] {
-        let (head, _) = c.head_matches_get(path, "").await;
-        assert!(head.starts_with("HTTP/1.1 404 "), "{path}: {head}");
-        assert!(head.contains("Content-Length: 0"), "{path}: {head}");
+        let (head, body) = c.head_matches_get(path, "").await;
+        assert_eq!(head, NOT_FOUND, "{path}");
+        assert!(body.is_empty(), "{path}");
     }
     c.assert_drained().await;
 }
@@ -141,12 +155,13 @@ async fn fallthrough_on_miss_passes_head_to_the_router() {
     let router = Router::new().route("HEAD", "/healthz", |_h, _b| Response::empty(204));
     let mut c = Client::start(Server::new().static_files(config).handler(router)).await;
 
-    let (head, _) = c.head_matches_get("/index.html", "").await;
-    assert!(head.starts_with("HTTP/1.1 200 OK\n"), "{head}");
+    let (head, body) = c.head_matches_get("/index.html", "").await;
+    assert_eq!(head, ok_head(HTML, 13));
+    assert_eq!(body, b"<h1>root</h1>");
     let (head, _) = c.send("HEAD", "/healthz", "").await;
-    assert!(head.starts_with("HTTP/1.1 204 "), "{head}");
+    assert_eq!(head, "HTTP/1.1 204 No Content\nContent-Length: 0\n");
     let (head, _) = c.send("HEAD", "/missing", "").await;
-    assert!(head.starts_with("HTTP/1.1 404 "), "{head}");
+    assert_eq!(head, NOT_FOUND);
     c.assert_drained().await;
 }
 
@@ -172,7 +187,7 @@ async fn map_response_rewrite_is_reflected_without_body() {
         .static_files(dir.config("/static").build().unwrap());
     let mut c = Client::start(server).await;
     let (head, body) = c.head_matches_get("/static/missing", "").await;
-    assert!(head.contains("Content-Length: 6"), "{head}");
+    assert_eq!(head, "HTTP/1.1 404 Not Found\nContent-Length: 6\n");
     assert_eq!(body, b"custom");
     c.assert_drained().await;
 }
