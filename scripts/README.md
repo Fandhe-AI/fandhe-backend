@@ -431,8 +431,10 @@ warnings` / `cargo nextest run --workspace --all-features --profile ci`（テス
 --doc --workspace --all-features` を実行し、PASS / FAIL / PENDING を判定する（判定区分・
 完遂率の算出方法は同書 5 節を参照）。`cargo-nextest` が未導入の環境では PENDING とする。
 
-- `--worktree` にはメイン working copy 自体を指定できない（誤爆防止）。git worktree で
-  ないディレクトリ・存在しないパスは PENDING として扱う。
+- `--worktree` には `git worktree add` で作った worktree を指定する。メイン working copy
+  （リンク経由、worktree 内のスクリプトからの指定を含む）・独立した clone・このハーネス
+  自身があるチェックアウト・git 情報を読めないディレクトリ・存在しないパスは、`cargo` を
+  実行せず PENDING として扱う（誤爆防止）。
 - `--baseline-tests` には起点コミットの `cargo nextest run --workspace --all-features
   --profile ci` 出力ログを渡す。与えた場合、起点コミットで既に失敗していたテストは
   リグレッションとして扱わず、新規に失敗したテストのみを検出する。省略時、またはログ
@@ -446,7 +448,7 @@ warnings` / `cargo nextest run --workspace --all-features --profile ci`（テス
   working copy・共有設定には触れない。
 
 `tests/run-third-party-verify-tests.sh` はこのハーネス自体のセルフテスト。`--offline`
-は引数検証・PENDING 判定のみ（高速）、既定モードは fixture worktree を作成し PASS/FAIL
+は引数検証・worktree 判定のみ（偽の `cargo` を使い高速）、既定モードは fixture worktree を作成し PASS/FAIL
 検出まで確認するフル層（cargo ビルドを伴うため時間を要する。CI からは呼ばれない）。
 
 ## `third-party-feasibility-verify.sh` — 可否判定正解率の第三者再検証・機械採点（TASK-12.4-2、#86／TASK-12.6、#47）
