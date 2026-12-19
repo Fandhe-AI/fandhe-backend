@@ -70,7 +70,7 @@ run_body() {
             echo "cargo $*" >>"${TMP}/cargo-calls"
             return "${CARGO_STATUS:-0}"
         }
-        WORKSPACE_ROOT="$1" RUN_LOG_DIR="${TMP}"
+        WORKSPACE_ROOT="$1" TMPDIR="${TMP}"
         "$2"
     ) 2>&1
 }
@@ -118,6 +118,37 @@ check_perf "レポートが無ければ FAIL" "" MISSING FAIL
 assert_contains "実リポジトリの性能レポートは PASS" "[PASS] 4:" "$(run_body "${WORKSPACE_ROOT}" check_performance)"
 
 echo ""
+echo "===== openapi.json の構文妥当性（節 1） ====="
+# $1 を openapi.json の中身（空ならファイルなし）、$2 を見つかる検証器（cli / module / none）として本体の記録を得る。
+# 検証器は、JSON として読めて openapi フィールドを持つかだけを見る偽物。
+run_json_syntax() {
+    local root="${TMP}/json-root"
+    rm -rf "${root}"
+    mkdir -p "${root}/crates/plugin-openapi"
+    [ -z "$1" ] || printf '%s' "$1" >"${root}/crates/plugin-openapi/openapi.json"
+    (
+        # shellcheck source=../accept/openapi-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        validator="$2"
+        check_tool() { [ "${validator}" = cli ]; }
+        openapi-spec-validator() { jq -e 'has("openapi")' "$1"; }
+        python3() {
+            [ "${validator}" = module ] || return 1
+            [ "$1" = -c ] || openapi-spec-validator "$3"
+        }
+        WORKSPACE_ROOT="${root}" TMPDIR="${TMP}"
+        check_json_syntax
+    ) 2>&1
+}
+good_json='{"openapi": "3.1.0", "info": {}, "paths": {}}'
+for validator in cli module; do
+    assert_contains "正しい JSON は PASS（${validator}）" "[PASS] 1:" "$(run_json_syntax "${good_json}" "${validator}")"
+    assert_contains "壊れた JSON は FAIL（${validator}）" "がエラーを検出" "$(run_json_syntax '{"openapi": ' "${validator}")"
+    assert_contains "ファイルが無ければ FAIL（${validator}）" "openapi.json が見つかりません" "$(run_json_syntax "" "${validator}")"
+done
+assert_contains "検証器が無ければ、正しい JSON でも FAIL" "判定不能" "$(run_json_syntax "${good_json}" none)"
+
+echo ""
 echo "===== 実装との突合（節 2）が呼ぶコマンド ====="
 out="$(run_body "${WORKSPACE_ROOT}" check_implementation)"
 assert_contains "2a: 成功なら PASS" "[PASS] 2a:" "${out}"
@@ -130,15 +161,16 @@ assert_contains "2b: 失敗なら FAIL" "[FAIL] 2b:" "${out}"
 
 echo ""
 echo "===== 一時ログの置き場（scripts/lib/log-dir.sh） ====="
-# 引数: $1 終了コード、$2 ログの中身（空なら空ファイル）。標準エラーの出力を返す。
+# 引数: $1 終了コード、$2 ログの中身（空なら空ファイル）、$3 init_log_dir の第 2 引数。標準エラーの出力を返す。
 run_log_dir() {
     mkdir -p "${TMP}/a b"
     rm -rf "${TMP}/a b"/*
     TMPDIR="${TMP}/a b" bash -c '
+        set -euo pipefail
         source "$1"
-        init_log_dir demo
+        init_log_dir demo "$4"
         printf "%s" "$3" >"${RUN_LOG_DIR}/x.log"
-        exit "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" "$2" 2>&1 || echo "rc=$?"
+        exit "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" "$2" "${3:-}" 2>&1 || echo "rc=$?"
 }
 assert_eq "成功なら何も表示しない" "" "$(run_log_dir 0 detail)"
 assert_eq "成功なら消す" "" "$(ls "${TMP}/a b")"
@@ -148,6 +180,34 @@ assert_contains "失敗の終了コードを変えない" "rc=3" "${out}"
 assert_eq "失敗ならログを残す" "detail" "$(cat "${TMP}/a b"/demo.*/x.log)"
 assert_eq "失敗でもログが空なら残さない" "rc=3" "$(run_log_dir 3 "")"
 assert_eq "失敗でもログが空なら消す" "" "$(ls "${TMP}/a b")"
+assert_contains "失敗ならログの末尾を、名前を付けて表示する" "[x.log] detail" "${out}"
+out="$(run_log_dir 3 "$(seq 1 50)")"
+assert_eq "1 つのログは末尾 20 行まで" "$(seq 31 50)" "$(sed -n 's/^\[x\.log\] //p' <<<"${out}")"
+out="$(run_log_dir 3 "$(printf '%05000d' 0)END")"
+assert_contains "長い行も末尾を残す" "0END" "${out}"
+assert_eq "1 つのログは 4000 バイトまで" 4000 "$(sed -n 's/^\[x\.log\] //p' <<<"${out}" | tr -d '\n' | wc -c | tr -d ' ')"
+out="$(run_log_dir 3 "$(printf '::error::x\r\n\033[31mred')")"
+assert_eq "行頭の命令と制御文字をそのまま出さない" "[x.log] ::error::x
+[x.log] [31mred" "$(grep '^\[x' <<<"${out}")"
+out="$(run_log_dir 3 secret-value location-only)"
+assert_contains "location-only でも場所は表示する" "詳細ログ: ${TMP}/a b/demo." "${out}"
+assert_eq "location-only なら中身を表示しない" "" "$(grep secret-value <<<"${out}" || true)"
+assert_eq "不正な第 2 引数は拒む" "エラー: init_log_dir の引数が不正です: typo
+rc=1" "$(run_log_dir 0 detail typo)"
+# 引数: $1 本文（init_log_dir の前後の処理）。log-dir.sh を source した bash で実行する。
+run_log_script() {
+    TMPDIR="${TMP}" bash -c 'set -euo pipefail; source "$1"; eval "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" 2>&1 || echo "rc=$?"
+}
+# shellcheck disable=SC2016 # 本文は呼び出し先の bash で展開する
+out="$(run_log_script 'init_log_dir many; for i in $(seq 10 34); do echo "n$i" >"${RUN_LOG_DIR}/$i.log"; done; echo "error: boom" >"${RUN_LOG_DIR}/z.log"; exit 4')"
+assert_contains "エラーを含むログを、件数の上限で省かない" "[z.log] error: boom" "${out}"
+assert_eq "表示するログは 20 件まで" 20 "$(grep -c '^\[' <<<"${out}")"
+assert_contains "省略した件数を表示する" "ほか 6 件のログは省略" "${out}"
+assert_contains "末尾の表示で終了コードを変えない" "rc=4" "${out}"
+out="$(run_log_script 'trap "echo 元の後始末" EXIT; init_log_dir demo')"
+assert_contains "既存の EXIT trap があれば拒む" "EXIT trap が設定済み" "${out}"
+assert_contains "既存の EXIT trap は残る" "元の後始末" "${out}"
+assert_contains "hub-e2e は中身を表示しない設定で呼ぶ" "init_log_dir hub-e2e-accept location-only" "$(cat "${WORKSPACE_ROOT}/scripts/accept/hub-e2e-accept.sh")"
 
 echo ""
 echo "===== lib/common.sh の PASS/FAIL/SKIP 集計と終了コードの対応検証 ====="

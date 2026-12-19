@@ -794,7 +794,7 @@ class Ctl:
         self.s.settimeout(600)
         self.f = self.s.makefile("rw", encoding="utf-8", newline="\n")
 
-    def _close(self):
+    def close(self):
         for o in (self.f, self.s):
             try:
                 o.close()
@@ -813,7 +813,7 @@ class Ctl:
             r = ""
         if r:
             return r
-        self._close()
+        self.close()
         self._open()
         return self._once(line)
 
@@ -832,7 +832,7 @@ def wait_ctl(connect, wait_s, clock=time.monotonic, sleep=time.sleep):
         except OSError:
             pass
         if ctl is not None:
-            ctl._close()
+            ctl.close()
         left = end - clock()
         if left <= 0:
             return None
