@@ -708,6 +708,11 @@ jobs:
       - name: run-regression-injection-tests.sh（regression-injection-verify.sh のセルフテスト、#238）
         run: bash scripts/tests/run-regression-injection-tests.sh
 
+      # イシュー #1337: 第三者検証ハーネスの引数検証・worktree 判定のセルフテスト（偽の cargo を
+      # 使い、ビルドしない）。実際の cargo を使うフル層は時間がかかるため CI の対象外。
+      - name: run-third-party-verify-tests.sh --offline（third-party-verify.sh のセルフテスト、#1337）
+        run: bash scripts/tests/run-third-party-verify-tests.sh --offline
+
       - name: bench 退行検知の層 3・警報起票のセルフテスト（#1130）
         run: |
           bash scripts/tests/run-bench-alarm-issue-tests.sh
