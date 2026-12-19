@@ -128,7 +128,8 @@ curl -v http://127.0.0.1:3000/missing     # 404 応答（未登録パス）
 
 なお `fandhe-backend-plugin-hub-wiring`（JWT 検証・テナント境界強制）は
 `crates/core` の feature ではなく、`RequestGate` 拡張点（`TenantGate`）を直接
-登録して使う独立クレートです（`crates/core/Cargo.toml` の `[features]` が
+登録して使う独立クレートです。`fandhe-backend-plugin-jwt`（`JwtGate`）と
+`fandhe-backend-plugin-csrf`（`CsrfGate`）も同じ形で使います（`crates/core/Cargo.toml` の `[features]` が
 feature 一覧の正です）。
 
 feature 構成別の実行可能サンプルは [`feature-samples.md`](./feature-samples.md) を、

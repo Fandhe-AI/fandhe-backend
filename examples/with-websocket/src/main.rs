@@ -34,13 +34,12 @@
 //! websocat が使えない環境では `cargo test` の E2E テストがハンドシェイク・往復を検証する。
 
 use fandhe_backend_core::Server;
-use fandhe_backend_core::plugin_websocket::WebSocketConfig;
 use fandhe_backend_core::plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
 };
+use fandhe_backend_core::plugin_websocket::{BoxFuture, WebSocketConfig};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::Router;
-use futures_util::future::BoxFuture;
 
 /// Text `"ping"` には `"pong"` を返し、Text `"bye"` にはサーバ起点 Close を
 /// 返す。それ以外の Text/Binary はエコーで返す（`WsMessageHandler` 実装の

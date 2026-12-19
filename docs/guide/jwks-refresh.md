@@ -188,6 +188,7 @@ let gate = JwtGate::new(auth); // Server::gate(gate) で登録する
   明示的に止めるには `handle.shutdown()` を使います
 - 取り直しの合図は `unknown_key_notifier` ではなく `jwks_refresh_trigger` に登録します。
   通知の間引きを通らず、「最小間隔 + 取得時間」以内の追従が成り立ちます
+  （間引きの間隔 `unknown_key_min_interval` は通知専用の設定で、取り直しには効きません）
 - 未知の `kid` のトークンはその場で 401 のままで、取り直しの完了は待ちません
 - 発行元が `{"keys":[]}` を返した場合は成功として反映され、全トークンが拒否されます
 - 観測は `RefreshObserver` と `handle.status()` で行います。観測口はブロックせず panic も
