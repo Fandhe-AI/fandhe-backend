@@ -142,7 +142,7 @@ fi
 extract_expected_label() {
     local task_id="$1"
     local defs_file="$2"
-    awk -v anchor="### ${task_id}（" '
+    LC_ALL=C awk -v anchor="### ${task_id}（" '
         BEGIN { infield = 0 }
         index($0, anchor) == 1 { infield = 1; next }
         infield && index($0, "### ") == 1 { infield = 0 }
@@ -160,7 +160,7 @@ extract_expected_label() {
 # 扱い、完全一致比較のみを用いる（OWASP A03 対策、値をシェルへ再解釈させない）。
 # CRLF 由来の "\r" を各行の先頭で無条件に除去してから比較・出力する（除去しないと
 # 見出し行自体が "## 見出し\r" となり完全一致が失敗し、正当な記録を「欠落」として
-# 誤って fail-closed で拒否してしまう）。
+# 誤って fail-closed で拒否してしまう）。LC_ALL=C が要る理由も同関数のコメントを参照。
 #
 # feasibility-check.sh を直接 source しない（同スクリプトは `--input`/`--template`
 # 前提の CLI として `set -euo pipefail` の下で終了コードを返す設計であり、関数だけを
@@ -170,7 +170,7 @@ extract_expected_label() {
 # --------------------------------------------------
 extract_heading_section() {
     local record_file="$1" heading="$2"
-    awk -v h="## ${heading}" '
+    LC_ALL=C awk -v h="## ${heading}" '
         { sub(/\r$/, "") }
         $0 == h { found=1; next }
         found && index($0, "## ") == 1 { found=0 }
@@ -180,7 +180,7 @@ extract_heading_section() {
 
 # セクション本文の最初の非空行を返す（前後の空白・"\r" を除去済み）。
 first_nonblank_line() {
-    awk 'NF { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }'
+    LC_ALL=C awk 'NF { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }'
 }
 
 # --------------------------------------------------
