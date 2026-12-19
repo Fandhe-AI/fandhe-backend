@@ -1,7 +1,7 @@
 name: standalone-crates-io
 
 # イシュー #371: templates/*・examples/* の standalone クレートが「path 指定を
-# 外してリポジトリ外へコピーした場合に crates.io 公開版（0.1.0）だけでビルド・
+# 外してリポジトリ外へコピーした場合に crates.io 公開版だけでビルド・
 # テストできるか」を機械検証する（scripts/standalone-crates-io-check.sh 参照）。
 #
 # なぜ ci.yml へ相乗りさせず別 workflow にするか（bench-schedule.yml と同一の
