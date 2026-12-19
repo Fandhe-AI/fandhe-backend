@@ -432,6 +432,14 @@ def child_env(bind_addr, environ):
         if not re.fullmatch(r"[0-9]{1,5}", backlog) or not 1 <= int(backlog) <= 65535:
             raise Fail("BENCH_LISTEN_BACKLOG は 1〜65535 の整数: %r" % backlog)
         env["BENCH_LISTEN_BACKLOG"] = backlog
+    # イシュー #1320: glibc malloc のアリーナ数（遅い回のロック待ちの切り分け用。未設定なら渡さず glibc の既定のまま）。
+    # 計測に要るのは 1・2。上限 64 は glibc 64bit の既定上限（8 x コア数）を計測サーバ c3-standard-8 に当てた値。
+    # 先頭の 0 は拒む（glibc の tunables は先頭 0 を 8 進として読みうるため、検証した値と実効値の食い違いを避ける）。
+    arenas = environ.get("MALLOC_ARENA_MAX")
+    if arenas is not None:
+        if not re.fullmatch(r"[1-9][0-9]?", arenas) or int(arenas) > 64:
+            raise Fail("MALLOC_ARENA_MAX は 1〜64 の整数（先頭 0 なし）: %r" % arenas)
+        env["MALLOC_ARENA_MAX"] = arenas
     return env
 
 
