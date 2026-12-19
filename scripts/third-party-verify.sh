@@ -102,14 +102,15 @@ if [ ! -d "${WORKTREE_DIR}/.git" ] && [ ! -f "${WORKTREE_DIR}/.git" ]; then
     exit 0
 fi
 
+# 呼び出し元の GIT_DIR 等は別のリポジトリを指しうるため、判定と cargo の実行の両方から外す。
+while IFS= read -r git_var; do
+    unset "${git_var}"
+done < <(git rev-parse --local-env-vars)
+
 # 対象自身の git 情報から種別を返す（0: 使い捨て worktree、1: メイン working copy、2: 読めない）。
 # メインは --git-dir と --git-common-dir が同じ場所になる。独立した clone もここに含まれる。
-# 呼び出し元の GIT_DIR 等は別のリポジトリを指しうるため外す。--show-toplevel の照合は、
-# .git が壊れていて親ディレクトリのリポジトリが見つかった場合を除くため。
+# --show-toplevel の照合は、.git が壊れていて親ディレクトリのリポジトリが見つかった場合を除くため。
 worktree_kind() (
-    while IFS= read -r git_var; do
-        unset "${git_var}"
-    done < <(git rev-parse --local-env-vars)
     cd -- "${WORKTREE_DIR}" || exit 2
     toplevel="$(git rev-parse --show-toplevel)" || exit 2
     git_dir="$(git rev-parse --git-dir)" || exit 2

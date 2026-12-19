@@ -118,10 +118,10 @@ setup_guard_fixture() {
     mkdir -p "${GUARD_ROOT}/broken" "${GUARD_OTHER_WT}/nested/.git" || return 1
     echo "gitdir: ${GUARD_ROOT}/missing" >"${GUARD_ROOT}/broken/.git" || return 1
 
-    # 偽の cargo は実行場所を記録して成功する。timeout は環境差を避けるため素通しにする。
+    # 偽の cargo は実行場所（GIT_DIR が残っていればその旨も）を記録して成功する。timeout は環境差を避けるため素通しにする。
     cat >"${GUARD_ROOT}/bin/cargo" <<FAKE || return 1
 #!/bin/sh
-pwd -P >>"${CARGO_CALLS}"
+echo "\$(pwd -P)\${GIT_DIR:+（GIT_DIR あり）}" >>"${CARGO_CALLS}"
 FAKE
     printf '#!/bin/sh\nexit 0\n' >"${GUARD_ROOT}/bin/cargo-nextest" || return 1
     printf '#!/bin/sh\nshift\nexec "$@"\n' >"${GUARD_ROOT}/bin/timeout" || return 1
@@ -129,7 +129,7 @@ FAKE
 }
 
 # 使い方: assert_guard <説明> <verify|拒否メッセージ> <スクリプトの置き場所> <対象> [環境変数=値...]
-# verify は「偽 cargo がすべて worktree（GUARD_WT）の中で動いた」ことを求める。
+# verify は「偽 cargo がすべて worktree（GUARD_WT）の中で、GIT_DIR 無しで動いた」ことを求める。
 assert_guard() {
     local desc="$1" expected="$2" script="$3/scripts/third-party-verify.sh" target="$4"
     shift 4
