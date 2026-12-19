@@ -33,6 +33,11 @@ usage() {
 }
 
 VERSIONS_ONLY=false
+if [ "$#" -gt 1 ]; then
+    echo "引数が多すぎます: $*" >&2
+    usage
+    exit 2
+fi
 
 case "${1:-}" in
     "") ;;

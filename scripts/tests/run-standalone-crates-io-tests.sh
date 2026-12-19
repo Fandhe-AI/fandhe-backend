@@ -88,6 +88,7 @@ write_readme '`version = "1.2.2"`'
 expect "引数なしでも照合する" 1 "README.md の版 1.2.2"
 
 expect "未知の引数" 2 "未知の引数" --unknown
+expect "余分な引数" 2 "引数が多すぎます" --versions-only --unknown
 
 if [ "${fail}" -ne 0 ]; then
     echo "run-standalone-crates-io-tests.sh: 失敗あり" >&2
