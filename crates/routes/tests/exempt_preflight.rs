@@ -36,26 +36,33 @@ fn router() -> Router {
         .fallback_with(FallbackPolicy::IncludeMethodNotAllowed, |_h, _b| user())
 }
 
+/// 直列化した応答全体を期待値と比べる（ステータス・全ヘッダ・本文）。
+fn assert_wire(res: &Response, want: &str, target: &str) {
+    let text = String::from_utf8(res.serialize(true)).unwrap();
+    assert_eq!(text, want, "{target}");
+}
+
+const FORBIDDEN: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+const NOT_FOUND: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+
 #[tokio::test]
 async fn unmarked_requests_keep_existing_precedence() {
     for target in ["/a", "/p/1", "/missing"] {
         let res = router().dispatch(&preflight(target, false), &[]).await;
-        assert_eq!(
-            (res.status, res.body.as_slice()),
-            (200, &b"user"[..]),
-            "{target}"
-        );
+        let want = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nuser";
+        assert_wire(&res, want, target);
     }
 }
 
 #[tokio::test]
 async fn marked_requests_never_reach_user_handlers_without_options_fallback() {
-    for (target, status) in [("/a", 403), ("/p/1", 403), ("/missing", 404)] {
+    for (target, want) in [
+        ("/a", FORBIDDEN),
+        ("/p/1", FORBIDDEN),
+        ("/missing", NOT_FOUND),
+    ] {
         let res = router().dispatch(&preflight(target, true), &[]).await;
-        assert_eq!(res.status, status, "{target}");
-        assert!(res.body.is_empty(), "{target}");
-        let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(!text.contains("Allow"), "{text}");
+        assert_wire(&res, want, target);
     }
 }
 
@@ -63,14 +70,9 @@ async fn marked_requests_never_reach_user_handlers_without_options_fallback() {
 async fn marked_requests_go_to_options_fallback_with_registered_methods() {
     let router =
         router().options_fallback(|_h, allow, _b| Response::empty(204).with_allow(allow.clone()));
-    for (target, status) in [("/a", 204), ("/p/1", 204), ("/missing", 404)] {
+    let allowed = "HTTP/1.1 204 No Content\r\nAllow: OPTIONS, PUT\r\nContent-Length: 0\r\n\r\n";
+    for (target, want) in [("/a", allowed), ("/p/1", allowed), ("/missing", NOT_FOUND)] {
         let res = router.dispatch(&preflight(target, true), &[]).await;
-        assert_eq!(res.status, status, "{target}");
-        let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert_eq!(
-            text.contains("Allow: OPTIONS, PUT\r\n"),
-            status == 204,
-            "{text}"
-        );
+        assert_wire(&res, want, target);
     }
 }

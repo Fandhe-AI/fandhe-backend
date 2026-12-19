@@ -174,12 +174,16 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> RequestGate for JwtGat
         _ctx: &GateContext,
         extensions: &mut RequestExtensions,
     ) -> GateOutcome {
-        // 免除の印を後段へ渡す。既に印があるのは別のゲートが同じ要求を免除した場合だけなので、
-        // `insert` の `Err` は無視してよい。検証（DPoP の `jti` 登録を含む）は行わない。
+        // 免除の印を後段へ渡す。検証（DPoP の `jti` 登録を含む）は行わない。別のゲートが同じ要求を
+        // 先に免除していれば印はもうある。それ以外の登録の失敗は拒否する（フェイルクローズ）。
         if self.exempt_cors_preflight
             && let Some(preflight) = CorsPreflight::detect(head)
         {
-            let _ = extensions.insert(preflight);
+            if !extensions.contains::<CorsPreflight>() && extensions.insert(preflight).is_err() {
+                return GateOutcome::Reject {
+                    response: error_response(500, "internal_error"),
+                };
+            }
             return GateOutcome::Allow;
         }
         match self.auth.authenticate(head) {

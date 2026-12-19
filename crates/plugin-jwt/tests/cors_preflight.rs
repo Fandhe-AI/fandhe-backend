@@ -60,9 +60,31 @@ async fn send(server: &Server, line: &str, headers: &[&str]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// ステータス・`Content-Type`（`None` は不在）・`Content-Length`・本文をすべて検証する。
+fn assert_response(r: &str, status: u16, content_type: Option<&str>, body: &str) {
+    let (head, actual) = r.split_once("\r\n\r\n").expect("head/body separator");
+    let values = |name: &str| -> Vec<String> {
+        head.lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.to_owned())
+            .collect()
+    };
+    assert!(head.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
+    assert_eq!(values("Content-Type"), Vec::from_iter(content_type), "{r}");
+    assert_eq!(values("Content-Length"), [body.len().to_string()], "{r}");
+    assert_eq!(actual, body, "{r}");
+}
+
+/// 401 はゲートの固定本文、それ以外は空の本文を期待する（利用者のハンドラに届けば本文が違う）。
 fn assert_status(r: &str, status: u16) {
-    assert!(r.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
-    assert!(!r.contains("REACHED"), "{r}");
+    if status == 401 {
+        let body = r#"{"error":"invalid_token"}"#;
+        assert_response(r, 401, Some("application/json"), body);
+    } else {
+        assert_response(r, status, None, "");
+    }
 }
 
 #[tokio::test]
@@ -116,8 +138,7 @@ async fn only_strict_preflights_are_exempted() {
     ];
     for (line, headers) in cases {
         let r = send(&s, line, headers).await;
-        assert!(r.starts_with("HTTP/1.1 401 "), "{line} {headers:?}: {r}");
-        assert!(!r.contains("REACHED"), "{line} {headers:?}: {r}");
+        assert_status(&r, 401);
     }
 }
 
@@ -174,7 +195,7 @@ async fn custom_handler_sees_an_unauthenticated_request() {
         .gate(gate().exempt_cors_preflight())
         .handler(Custom);
     let r = send(&s, "OPTIONS /todos", &[APP, PUT]).await;
-    assert!(r.ends_with("\r\n\r\nnot-admitted"), "{r}");
+    assert_response(&r, 200, None, "not-admitted");
 }
 
 /// CSRF ゲートの `exempt_path` は CSRF の検査だけを外し、認証の免除と互いに影響しない。

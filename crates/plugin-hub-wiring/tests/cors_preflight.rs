@@ -51,6 +51,33 @@ async fn send(server: &Server, line: &str, headers: &[&str]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// ステータス・`Content-Type`（`None` は不在）・`Content-Length`・本文をすべて検証する。
+fn assert_response(r: &str, status: u16, content_type: Option<&str>, body: &str) {
+    let (head, actual) = r.split_once("\r\n\r\n").expect("head/body separator");
+    let values = |name: &str| -> Vec<String> {
+        head.lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.to_owned())
+            .collect()
+    };
+    assert!(head.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
+    assert_eq!(values("Content-Type"), Vec::from_iter(content_type), "{r}");
+    assert_eq!(values("Content-Length"), [body.len().to_string()], "{r}");
+    assert_eq!(actual, body, "{r}");
+}
+
+/// 401 はゲートの固定本文、それ以外は空の本文を期待する（利用者のハンドラに届けば本文が違う）。
+fn assert_status(r: &str, status: u16) {
+    if status == 401 {
+        let body = r#"{"error":"invalid_token"}"#;
+        assert_response(r, 401, Some("application/json"), body);
+    } else {
+        assert_response(r, status, None, "");
+    }
+}
+
 #[tokio::test]
 async fn preflight_exemption_is_opt_in_and_strict() {
     const APP: &str = "Origin: https://app.example";
@@ -82,11 +109,7 @@ async fn preflight_exemption_is_opt_in_and_strict() {
     for (line, headers, before, after) in cases {
         for (s, want) in [(&default, before), (&exempt, after)] {
             let r = send(s, line, headers).await;
-            assert!(
-                r.starts_with(&format!("HTTP/1.1 {want} ")),
-                "{line} {headers:?}: {r}"
-            );
-            assert!(!r.contains("REACHED"), "{line} {headers:?}: {r}");
+            assert_status(&r, *want);
         }
     }
 }

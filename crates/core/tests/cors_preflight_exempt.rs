@@ -97,6 +97,23 @@ async fn roundtrip(server: &Server, request: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// ステータス・`Content-Type`（`None` は不在）・`Content-Length`・本文をすべて検証する。
+fn assert_response(r: &str, status: u16, content_type: Option<&str>, body: &str) {
+    let (head, actual) = r.split_once("\r\n\r\n").expect("head/body separator");
+    let values = |name: &str| -> Vec<String> {
+        head.lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.to_owned())
+            .collect()
+    };
+    assert!(head.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
+    assert_eq!(values("Content-Type"), Vec::from_iter(content_type), "{r}");
+    assert_eq!(values("Content-Length"), [body.len().to_string()], "{r}");
+    assert_eq!(actual, body, "{r}");
+}
+
 const PREFLIGHT: &str = "OPTIONS /a HTTP/1.1\r\nHost: x\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
 const GET: &str = "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
 
@@ -104,7 +121,7 @@ const GET: &str = "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
 async fn exempted_preflight_reaches_only_the_handler() {
     let log = Log::default();
     let r = roundtrip(&server(true, &log), PREFLIGHT).await;
-    assert!(r.ends_with("marked=true"), "{r}");
+    assert_response(&r, 200, None, "marked=true");
     assert_eq!(*log.lock().unwrap(), ["handle"]);
 }
 
@@ -112,7 +129,7 @@ async fn exempted_preflight_reaches_only_the_handler() {
 async fn without_the_mark_every_extension_point_still_runs() {
     let log = Log::default();
     let r = roundtrip(&server(false, &log), PREFLIGHT).await;
-    assert!(r.ends_with("marked=false"), "{r}");
+    assert_response(&r, 200, None, "marked=false");
     assert_eq!(
         *log.lock().unwrap(),
         ["upgrade", "intercept", "streaming", "handle"]
@@ -124,8 +141,9 @@ async fn without_the_mark_every_extension_point_still_runs() {
 async fn the_mark_does_not_leak_to_the_next_request() {
     let log = Log::default();
     let r = roundtrip(&server(true, &log), &format!("{PREFLIGHT}{GET}")).await;
-    assert!(r.contains("marked=true"), "{r}");
-    assert!(r.ends_with("marked=false"), "{r}");
+    let at = r.rfind("HTTP/1.1 ").unwrap();
+    assert_response(&r[..at], 200, None, "marked=true");
+    assert_response(&r[at..], 200, None, "marked=false");
     assert_eq!(
         *log.lock().unwrap(),
         ["handle", "upgrade", "intercept", "streaming", "handle"]
@@ -153,7 +171,7 @@ async fn later_gates_are_still_evaluated() {
     let log = Log::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let r = roundtrip(&server(true, &log).gate(Deny(calls.clone())), PREFLIGHT).await;
-    assert!(r.starts_with("HTTP/1.1 403 "), "{r}");
+    assert_response(&r, 403, None, "");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert!(log.lock().unwrap().is_empty());
 }
