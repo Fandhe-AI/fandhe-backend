@@ -13,6 +13,7 @@ if bash -n "${ROOT}/benches/adr1-judge.sh"; then echo "PASS: adr1-judge.sh の�
 if bash "${ROOT}/benches/adr1-judge.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: adr1-judge.sh が未知サブコマンドを拒否"; fi
 if bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir /tmp/x >/dev/null 2>&1 && ! bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の計画表示と引数検査"; else echo "FAIL: adr1-judge.sh run の引数検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_bench_commit_compare.py" -v; then echo "PASS: commit_compare.py の単体検査（#1263）"; else echo "FAIL: commit_compare.py の単体検査"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_commit_compare_perf.py" -v; then echo "PASS: commit-compare.sh run --profile は計測の前に perf を試し採りする（#1330）"; else echo "FAIL: commit-compare.sh の perf-setup"; FAIL=1; fi
 if bash -n "${ROOT}/benches/commit-compare.sh"; then echo "PASS: commit-compare.sh の構文"; else echo "FAIL: commit-compare.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/commit-compare.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: commit-compare.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: commit-compare.sh が未知サブコマンドを拒否"; fi
 CC="${ROOT}/benches/commit-compare.sh"
@@ -128,7 +129,7 @@ fi
 rm -rf "${SWC}"
 CC_PLAN="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" 2>&1)"
 CC_PLAN_ON="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile on 2>&1)"
-if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 1)) ] \
+if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 2)) ] && ! grep -q 'perf-setup' <<<"${CC_PLAN}" && grep -q 'perf-setup' <<<"${CC_PLAN_ON}" \
     && ! bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile x >/dev/null 2>&1; then echo "PASS: commit-compare.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: commit-compare.sh run の --profile"; FAIL=1; fi
 # profile-pack: 偽の HOME 配下の実ディレクトリを tar にし、files=N sha256=H を出し、perf.data は既定で含めない
 PP="$(cd "$(mktemp -d)" && pwd -P)"

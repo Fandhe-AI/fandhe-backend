@@ -5,12 +5,14 @@
 #            actix-ref は B の木から 1 本（A の木からも参考に 1 本）。各実行ファイルの sha256 を build-ref.json に残す
 # - pack / unpack: サーバ VM。ビルド成果物を tar.gz に固める / 展開して sha256 を照合し、番兵を作り直す（別の VM 組へ使い回すため。run.sh get / put で運ぶ）
 # - verify-build: サーバ VM。来歴と実バイナリの sha256 を照合する
+# - perf-setup: サーバ VM。perf を準備し、serve と同じ条件で試し採りする。採れなければ（perf なし・権限不足・空）非 0。run --profile が計測の前に呼ぶ
 # - serve:   サーバ VM。全腕を CPU 固定（既定 1,2）で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive-sessions:      負荷生成 VM。large-ka・c=256 を 1 窓 10 秒（warmup 2 秒）で、毎回サーバを再起動し腕の順序を回転・反転して N セッション（CC_SESSIONS、既定 24）
 # - drive-slice "<腕...>": 負荷生成 VM。#1091 方式（--sessions なし、腕ごとに 3 窓の中央値）。スライス 1 = fandhe の腕、スライス 2 = actix と分けて呼ぶ
 # - run <run-id> --out-dir D --a SHA --b SHA [--extra ...] [--bins-tar F] [--slices] [--sessions N] [--profile on|ab] [--dry-run]: 作成済みの VM 組に対し
 #            ビルド（または --bins-tar の展開）→ 来歴の照合 → セッション → （--slices なら）スライス → 回収 → 集計。VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。
 #            --profile on|ab: セッションの窓ごとに perf と VM の指標を採り、${out}/profile/sessions.tar.gz へ回収する（診断用、#1311）。
+#            計測の前に perf-setup を行い、採取できなければ計測を始めずに非 0 で止まる（#1330）。
 #            --bins-tar が無ければビルド後にそこへ回収し、あれば put して展開する（2 組目以降の使い回し。sha256 を照合する）
 # - refs-check --a SHA --b SHA: 手元。両 commit 間で actix-ref のビルドに効く差が無いかを git の中身から確かめる（終了コード 1 = 差あり）
 # - arms: 検証済みの腕の並び（CC_ARMS または既定）を表示する
@@ -31,10 +33,14 @@ SESSIONS="${CC_SESSIONS:-24}"
 CELL="large-ka"
 CONNS=256
 BASE_ARMS="fandhe-a fandhe-b fandhe-bb actix"
+# サーバを固定する CPU。serve の採取（perf record -C）と perf-setup の試し採りは同じ CPU を使う
+SERVER_CPUS="${BASELINE_SERVER_CPUS:-1,2}"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 # shellcheck source=lib/profile-collect.sh
 source "${BENCH_DIR}/lib/profile-collect.sh"
+# shellcheck source=lib/perf-setup.sh
+source "${BENCH_DIR}/lib/perf-setup.sh"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 # shellcheck disable=SC1091
 load_cargo_env() { [ ! -r "${HOME}/.cargo/env" ] || . "${HOME}/.cargo/env"; }
@@ -213,8 +219,15 @@ cmd_unpack() {
 
 # --- serve / drive -------------------------------------------------------------------------------
 
+# serve --profile の採取は sudo なしの perf なので、試し採りも sudo なしで行い権限不足を見つける
+cmd_perf_setup() {
+    [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
+    perf_setup
+    perf_probe "${SERVER_CPUS}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・空のデータ）"
+}
+
 cmd_serve() {
-    local cpus="${BASELINE_SERVER_CPUS:-1,2}" ip topo
+    local ip topo
     ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "${ip}" ] || die_usage "自分の内部 IP を取得できない"
     [ -r "${WORK}/bins-compare" ] || die_usage "先に build か unpack を実行する"
@@ -222,7 +235,7 @@ cmd_serve() {
     ulimit -n 65536 2>/dev/null || true
     local names
     names="$(sed 's/=[^,]*//g' "${WORK}/bins-compare")"
-    BL_IMPLS="${names}" exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${cpus}" \
+    BL_IMPLS="${names}" exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${SERVER_CPUS}" \
         --bins "$(cat "${WORK}/bins-compare")" --topology "${topo}" --pidfile "${HOME}/commit-compare-serve.pid" "$@"
 }
 
@@ -323,6 +336,7 @@ cmd_run() {
         plan+=("detach ${id} build -- bash benches/commit-compare.sh build ${build_args[*]}")
         [ -z "${tarf}" ] || plan+=("exec ${id} -- pack; get ${id} ~/${TAR_NAME} -> ${tarf}（2 組目以降で --bins-tar に使い回す）")
     fi
+    [ -z "${prof}" ] || plan+=("exec ${id} -- bash benches/commit-compare.sh perf-setup（linux-tools・perf 用の sysctl・試し採り。採れなければ計測せずに止まる）")
     plan+=("measure(sessions x${n}, arms=${arms}, ${CELL}, c=${CONNS}) -> ${out}/sessions")
     [ "${slices}" = 0 ] || plan+=("measure(slice 1: fandhe の腕) -> ${out}/slices/client-1.out" "measure(slice 2: actix) -> ${out}/slices/client-2.out")
     [ -z "${prof}" ] || plan+=("profile(${prof}): profile-fold → profile-pack → get -> ${out}/profile/sessions.tar.gz（sha256 を照合）→ profile-summary")
@@ -361,7 +375,11 @@ cmd_run() {
     expect+=(--arm "actix=${b}")
     python3 -I "${PY}" check-ref --ref "${out}/build-ref.json" "${expect[@]}" || die_usage "来歴が今回の --a・--b・--extra と一致しない（別の比較の成果物か。--bins-tar を作り直す）"
     local serve="bash benches/commit-compare.sh serve --max-seconds ${est}" prof_drive=()
-    if [ -n "${prof}" ]; then serve="${serve} --profile"; prof_drive=(--profile "${prof}"); mkdir -p "${out}/profile"; fi
+    if [ -n "${prof}" ]; then
+        # 採取なしのまま計測時間（VM の費用）を使わないよう、計測の前に止める（#1330）
+        bash "${runsh}" exec "${id}" -- bash benches/commit-compare.sh perf-setup || die_usage "サーバ VM で perf の準備か試し採りに失敗した。計測を始めない"
+        serve="${serve} --profile"; prof_drive=(--profile "${prof}"); mkdir -p "${out}/profile"
+    fi
     BENCH_SERVER_CMD="${serve}" bash "${runsh}" measure "${id}" -- env "CC_ARMS=${arms}" "CC_SESSIONS=${n}" bash benches/commit-compare.sh drive-sessions --install-oha ${prof_drive[@]+"${prof_drive[@]}"}
     cp "${base}/${id}/client.out" "${out}/sessions/client-1.out"
     cp "${base}/${id}/server.log" "${out}/sessions/server-1.log"
@@ -393,6 +411,7 @@ case "${1:-}" in
     pack) shift; cmd_pack "$@" ;;
     unpack) shift; cmd_unpack "$@" ;;
     verify-build) shift; cmd_verify_build "$@" ;;
+    perf-setup) shift; cmd_perf_setup "$@" ;;
     serve) shift; cmd_serve "$@" ;;
     drive-sessions) shift; cmd_drive_sessions "$@" ;;
     drive-slice) shift; cmd_drive_slice "$@" ;;
@@ -401,5 +420,5 @@ case "${1:-}" in
     analyze) shift; cmd_analyze "$@" ;;
     arms) arms_list ;;
     -h | --help) usage ;;
-    *) die_usage "サブコマンドは build / pack / unpack / verify-build / serve / drive-sessions / drive-slice / run / refs-check / analyze / arms" ;;
+    *) die_usage "サブコマンドは build / pack / unpack / verify-build / perf-setup / serve / drive-sessions / drive-slice / run / refs-check / analyze / arms" ;;
 esac

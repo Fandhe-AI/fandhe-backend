@@ -207,7 +207,7 @@
 │   ├── commit-compare.sh               # 2 つの commit の fandhe を同一 VM 組・同一セッション内で actix と交互に測り、
 │   │                                    # RPS 比の食い違い（イシュー #1263）を切り分ける手動専用ハーネス。腕は fandhe-a・fandhe-b・
 │   │                                    # fandhe-bb（byte 同一の A/A 番兵）・actix。`build`（commit ごとの worktree・sha256 の来歴）・
-│   │                                    # `pack`/`unpack`（VM 組をまたぐ使い回し）・`drive-sessions`・`drive-slice`（#1091 方式）・
+│   │                                    # `pack`/`unpack`（VM 組をまたぐ使い回し）・`perf-setup`・`drive-sessions`・`drive-slice`（#1091 方式）・
 │   │                                    # `run`・`refs-check`・`analyze`（`lib/commit_compare.py`）。結果・手順は
 │   │                                    # `benches/reports/issue1263-commit-compare.md`。CI には組み込まない
 │   ├── alloc-compare.sh / alloc-unsafe.sh  # グローバルアロケータ（システム・mimalloc・jemalloc）の M1・M3 を
