@@ -356,8 +356,7 @@ pub fn version() -> &'static str {
 #[doc(hidden)]
 pub mod __fuzz {
     pub use crate::conn_diff::{
-        ConnCase, Observation, ScriptedStream, StreamProbe, assert_equivalent,
-        assert_split_invariant, observe_legacy, observe_new,
+        ConnCase, Observation, ScriptedStream, StreamProbe, assert_split_invariant, observe,
     };
     pub use crate::conn_diff_allow::{
         Heads, Kind, Verdict, first_request_ids, heads, hyper_verdict,

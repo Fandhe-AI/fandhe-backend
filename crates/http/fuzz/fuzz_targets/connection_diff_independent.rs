@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fandhe_backend_core::__fuzz::{
-    ConnCase, Heads, ScriptedStream, Verdict, first_request_ids, heads, hyper_verdict, observe_new,
+    ConnCase, Heads, ScriptedStream, Verdict, first_request_ids, heads, hyper_verdict,
+    observe as observe_fandhe,
 };
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use http_body_util::BodyExt;
@@ -108,7 +109,7 @@ fuzz_target!(|data: &[u8]| {
     let parsed = heads(&input);
 
     // hyper との接続レベル比較。
-    let ours = observe_new(&case);
+    let ours = observe_fandhe(&case);
     let ours_reqs = fandhe_requests(&ours.events);
     let ours_err = error_closed(&ours.written);
     let (theirs_reqs, theirs_err) = hyper_observe(&case);
@@ -137,7 +138,7 @@ fuzz_target!(|data: &[u8]| {
             .map_or(0, |i| i + 1);
         let mut trimmed = case.clone();
         trimmed.chunks = vec![input[..end].to_vec()];
-        let again = observe_new(&trimmed);
+        let again = observe_fandhe(&trimmed);
         end < input.len()
             && fandhe_requests(&again.events) == ours_reqs
             && !error_closed(&again.written)
@@ -189,7 +190,7 @@ fuzz_target!(|data: &[u8]| {
         let observe = |c: &[u8]| {
             let mut again_case = case.clone();
             again_case.chunks = vec![c.to_vec()];
-            let again = observe_new(&again_case);
+            let again = observe_fandhe(&again_case);
             (fandhe_requests(&again.events), error_closed(&again.written))
         };
         (prefix_exact

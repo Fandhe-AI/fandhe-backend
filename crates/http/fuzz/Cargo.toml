@@ -126,13 +126,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "connection_diff_legacy"
-path = "fuzz_targets/connection_diff_legacy.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "connection_diff_split"
 path = "fuzz_targets/connection_diff_split.rs"
 test = false

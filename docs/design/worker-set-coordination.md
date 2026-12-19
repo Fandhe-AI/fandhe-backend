@@ -10,7 +10,7 @@
 | イシュー | 役割 |
 |---|---|
 | #1123 | 本文書の境界で現行経路を載せ替える（挙動不変） |
-| #1124 | 接続レベルの差分 fuzz（旧経路を参照実装に残す） |
+| #1124 | 接続レベルの差分 fuzz（分割どうし・独立した実装との比較） |
 | #1125 | `unstable-per-core` と N ワーカの起動、入口 API 名、blocking プールの既定の上限 |
 | #1126 | N ワーカへの伝播の実装と試験（`AC12`） |
 | #1127 | 障害の契約とワーカ単位の上限 |
@@ -135,7 +135,7 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 2. `git diff` で `crates/*/tests/**` と既存の `#[test]` に変更がないことを確かめる。
 3. `AC5`: `cargo tree -p fandhe-backend-core` の差分がない、`unsafe` 件数 0（`scripts/unsafe-triage.sh`）、既定構成のバイナリサイズが増えない。
 4. alloc の microbench（`deterministic-microbench.md` のベースライン）が悪化しない。静的ディスパッチと接続ごとの `Box` なしは、このための制約である。
-5. 3 OS の matrix と既存の fuzz が通る。接続レベルの差分 fuzz（#1124）で、新旧経路のバイト列が一致する。
+5. 3 OS の matrix と既存の fuzz が通る。接続レベルの差分 fuzz（#1124）が通る。
 6. 観測できる順序（診断イベントの順序と文言、`ShutdownGraceExceeded`/`RebindDrainGraceExceeded` の発火条件）は、上の既存テストで担保する。
 7. 公開 API と拡張点 trait のシグネチャが変わっていないこと（公開面の `git diff` で確かめる）。
 

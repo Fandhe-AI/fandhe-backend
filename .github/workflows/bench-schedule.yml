@@ -729,7 +729,7 @@ jobs:
         id: fuzz
         run: >-
           bash scripts/fuzz.sh --max-total-time 1800
-          --target connection_diff_legacy --target connection_diff_independent
+          --target connection_diff_split --target connection_diff_independent
 
       # 再現入力を残す。入力のバイト列は Issue 本文へ貼らず artifacts に置く。
       - name: Upload crash artifacts

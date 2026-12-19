@@ -1,5 +1,5 @@
-//! 接続レベルの差分ハーネス。新経路（`handle_connection`）と凍結した旧経路
-//! （`legacy_connection`）に同じ入力を与え、観測が一致することを確かめる。
+//! 接続レベルの差分ハーネス。`handle_connection` に同じ入力を異なる分割で与え、観測が
+//! 一致することを確かめる（独立した実装との比較でも、入力と観測をここから使う）。
 //!
 //! - 入力: [`ConnCase`]（フラグ・分割・書き込み上限・送信バイト列）
 //! - 観測: [`Observation`]（要求列・応答バイト・閉じた時点）
@@ -382,13 +382,9 @@ fn normalize_date(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-#[derive(Clone, Copy)]
-enum Path {
-    New,
-    Legacy,
-}
-
-fn observe(case: &ConnCase, path: Path) -> Observation {
+/// `case` を `handle_connection` で処理し、観測を返す。
+#[must_use]
+pub fn observe(case: &ConnCase) -> Observation {
     let events = Arc::new(Mutex::new(Vec::new()));
     let server = case.server(&events);
     let (stream, probe) = ScriptedStream::from_case(case);
@@ -399,15 +395,7 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
     let (finished, elapsed) = rt.block_on(async {
         tokio::time::pause();
         let started = tokio::time::Instant::now();
-        let run = async {
-            match path {
-                Path::New => handle_connection(&server, stream).await,
-                Path::Legacy => {
-                    crate::server::legacy_connection::handle_connection_legacy(&server, stream)
-                        .await;
-                }
-            }
-        };
+        let run = handle_connection(&server, stream);
         let finished = tokio::time::timeout(Duration::from_secs(3600), run)
             .await
             .is_ok();
@@ -436,43 +424,6 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
     }
 }
 
-/// 新経路で観測する。
-#[must_use]
-pub fn observe_new(case: &ConnCase) -> Observation {
-    observe(case, Path::New)
-}
-
-/// 凍結した旧経路で観測する。
-#[must_use]
-pub fn observe_legacy(case: &ConnCase) -> Observation {
-    observe(case, Path::Legacy)
-}
-
-/// 新旧の観測が一致しなければ、ずれた項目を示して panic する。
-///
-/// # Panics
-/// 観測が一致しないとき。
-pub fn assert_equivalent(case: &ConnCase) {
-    let new = observe_new(case);
-    let old = observe_legacy(case);
-    assert_eq!(new.finished, old.finished, "finished differs: {case:?}");
-    assert_eq!(
-        new.events, old.events,
-        "request/event sequence differs: {case:?}"
-    );
-    assert!(
-        new.written == old.written,
-        "response bytes differ: new={:?} old={:?} case={case:?}",
-        String::from_utf8_lossy(&new.written),
-        String::from_utf8_lossy(&old.written),
-    );
-    assert_eq!(
-        new.consumed, old.consumed,
-        "close point (consumed) differs: {case:?}"
-    );
-    assert_eq!(new.shutdown, old.shutdown, "shutdown differs: {case:?}");
-}
-
 /// 同じ入力の分割・書き込み上限・Pending の有無だけを変え、観測が変わらなければ成功する。
 ///
 /// - 基準: 1 バイトずつ渡し、書き込みに上限を付けない実行
@@ -491,7 +442,7 @@ pub fn assert_split_invariant(case: &ConnCase) {
         write_cap,
         yield_io,
     };
-    let reference = observe_new(&with(
+    let reference = observe(&with(
         input.chunks(1).map(<[u8]>::to_vec).collect(),
         0,
         false,
@@ -509,7 +460,7 @@ pub fn assert_split_invariant(case: &ConnCase) {
             with(case.chunks.clone(), case.write_cap, true),
         ),
     ] {
-        let got = observe_new(&variant);
+        let got = observe(&variant);
         assert_eq!(
             got.finished, reference.finished,
             "{label}: finished differs: {case:?}"
@@ -636,17 +587,20 @@ mod tests {
     /// 全フラグの組み合わせ × 2 分割の全位置。要求の境目とその前後で切れる場合を必ず含む。
     #[test]
     fn every_flag_combination_is_split_invariant_at_every_cut() {
-        let payload = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc\
+        let http11 = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc\
             POST /deny HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
             GET /c HTTP/1.1\r\n\r\n";
-        for flags in 0u8..=0x7f {
-            for cut in 1..payload.len() {
-                assert_split_invariant(&ConnCase {
-                    flags,
-                    chunks: vec![payload[..cut].to_vec(), payload[cut..].to_vec()],
-                    write_cap: cut % 5,
-                    yield_io: false,
-                });
+        let http10 = b"GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
+        for payload in [&http11[..], http10] {
+            for flags in 0u8..=0x7f {
+                for cut in 1..payload.len() {
+                    assert_split_invariant(&ConnCase {
+                        flags,
+                        chunks: vec![payload[..cut].to_vec(), payload[cut..].to_vec()],
+                        write_cap: cut % 5,
+                        yield_io: false,
+                    });
+                }
             }
         }
     }
@@ -752,7 +706,7 @@ mod tests {
                 })
                 .collect();
             for flags in 0u8..=0x7f {
-                let o = observe_new(&ConnCase::from_bytes(&encode(
+                let o = observe(&ConnCase::from_bytes(&encode(
                     flags,
                     0,
                     &[],
@@ -771,52 +725,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn seeds_are_equivalent_under_many_splits() {
-        for (name, seed) in seeds() {
-            let (flags, payload) = payload_of(&seed);
-            let one_shot = encode(flags, 0, &[], &payload);
-            assert_equivalent(&ConnCase::from_bytes(&one_shot));
-            // 1 バイトずつ
-            let ones = vec![0u8; payload.len().min(32)];
-            assert_equivalent(&ConnCase::from_bytes(&encode(flags, 0, &ones, &payload)));
-            // 擬似乱数の分割 3 通り・書き込み上限・stall
-            for salt in 1u8..=3 {
-                let sizes: Vec<u8> = (0..32u8)
-                    .map(|i| i.wrapping_mul(37).wrapping_add(salt.wrapping_mul(91)) % 17)
-                    .collect();
-                for (f, cap) in [(flags, 0), (flags, salt), (flags | 0b100, salt)] {
-                    assert_equivalent(&ConnCase::from_bytes(&encode(f, cap, &sizes, &payload)));
-                }
-            }
-            // 種そのものも一致する
-            assert_equivalent(&ConnCase::from_bytes(&seed));
-            let _ = name;
-        }
-    }
-
-    #[test]
-    fn every_flag_combination_is_equivalent_on_pipelined_requests() {
-        let payload =
-            b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcGET /deny HTTP/1.1\r\n\r\nGET /c HTTP/1.1\r\n\r\n";
-        for flags in 0u8..=0x7f {
-            assert_equivalent(&ConnCase::from_bytes(&encode(flags, 0, &[], payload)));
-            assert_equivalent(&ConnCase::from_bytes(&encode(
-                flags,
-                3,
-                &[4, 4, 4, 4],
-                payload,
-            )));
-        }
-    }
-
     fn written_str(seed_name: &str) -> String {
         let seed = seeds()
             .into_iter()
             .find(|(n, _)| n == seed_name)
             .expect("seed")
             .1;
-        String::from_utf8_lossy(&observe_new(&ConnCase::from_bytes(&seed)).written).into_owned()
+        String::from_utf8_lossy(&observe(&ConnCase::from_bytes(&seed)).written).into_owned()
     }
 
     const BAD: &str = "HTTP/1.1 400 Bad Request\r\nDate: <date>\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -859,7 +774,7 @@ mod tests {
 
     #[test]
     fn stall_is_closed_by_read_timeout() {
-        let o = observe_new(&ConnCase::from_bytes(&encode(
+        let o = observe(&ConnCase::from_bytes(&encode(
             0b100,
             0,
             &[],

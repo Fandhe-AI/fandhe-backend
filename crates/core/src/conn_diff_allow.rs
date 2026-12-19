@@ -320,7 +320,7 @@ pub fn hyper_verdict(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conn_diff::{ConnCase, observe_new};
+    use crate::conn_diff::{ConnCase, observe};
 
     const A: &[u8] = b"GET /a HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\r\n";
     const B: &[u8] = b"POST /b HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody";
@@ -347,7 +347,7 @@ mod tests {
     fn ours_of(input: &[u8]) -> (Vec<String>, bool) {
         let mut case = ConnCase::from_bytes(&seed());
         case.chunks = vec![input.to_vec()];
-        let o = observe_new(&case);
+        let o = observe(&case);
         let reqs = o
             .events
             .iter()

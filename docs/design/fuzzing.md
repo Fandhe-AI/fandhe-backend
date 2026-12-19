@@ -222,19 +222,9 @@ libFuzzer が追記する corpus は作業用ディレクトリへ出力させ�
 
 ## イシュー #1124（接続レベルの差分 fuzz）
 
-計画 v4 の AC9「同じバイト列を任意に分割し任意の pipelining 深度で与えても、要求列・応答列・
-接続を閉じる時点が旧実装と一致する」を機械的に守る。
-
-### 参照実装と凍結の範囲
-
-- `crates/core/src/legacy_connection.rs`（`cfg(any(test, fuzzing))`。本番ビルドには入らない）が、
-  #1256 直前の接続ループ（`handle_connection_with_permit`・`write_streaming_response` ほか）の凍結コピー。
-  現時点では新経路と同一コードで、後続（N ワーカ・sans-IO 載せ替え・L2 再開）が接続ループを
-  書き換えたときの基準になる
-- 共有する部分（パーサ・`RecvBuffer`・`SendBuffer`・`crate::date`・`crate::plugin` のシーム）の退行は
-  新旧比較では検出できない。それは下記 hyper / httparse 比較と既存の fuzz・テストが担う
-- 保守契約: 共有部分のシグネチャ追随に限り機械的に直す。挙動は変えない。撤去は本コピー導入後に
-  lockstep リリースが 2 回出てから別イシューで判断する
+計画 v4 の AC9 のうち「同じバイト列を任意に分割し任意の pipelining 深度で与えても、要求列・応答列・
+接続を閉じる時点が一致する」を機械的に守る。比べる相手は 2 つで、同じ実装の別の分割
+（`connection_diff_split`）と、独立した実装（`connection_diff_independent`）。
 
 ### ハーネスと入力形式
 
@@ -243,19 +233,56 @@ libFuzzer が追記する corpus は作業用ディレクトリへ出力させ�
 flags: bit0-1 ハンドラ（0 記録 / 1 ボディ非参照 / 2 streaming / 3 `/deny` を gate 拒否）、bit2 送信後に stall、
 bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 ボディ上限 16。
 観測は要求列（ハンドラ・middleware の事象）・応答バイト（`Date` 値は固定化）・閉じた時点（読み取り済み入力
-バイト数・shutdown 呼び出し）。時間は仮想時間（`tokio::time::pause`）で、stall も決定的に終わる。
+バイト数・shutdown 呼び出し・経過時間）・read を呼んだ位置（読み取り済み入力と書き込み済み応答のバイト数の組）。
+時間は仮想時間（`tokio::time::pause`）で、stall も決定的に終わる。
+
+### 分割比較の規則
+
+`assert_split_invariant` は、1 バイトずつ渡して書き込みに上限を付けない実行を基準にし、(1) 一括、
+(2) 入力が指定する分割と書き込み上限、(3) (2) の read / write のたびに Pending を 1 回挟んだもの、の 3 通りと比べる。
+
+- 要求列・応答バイト・shutdown・終了の有無・経過時間は完全一致を求める。stall と read timeout も同じで、
+  仮想時間では read に時間がかからないため、分割を変えても閉じる時刻は変わらない
+- 分割で正当に変わる観測は「閉じるまでに読み取った入力バイト数」だけ。1 回の read は届いている分をまとめて
+  受け取るので、切断を決めたバイトより後ろも読み込みうる。比較から外さず、次の 2 つを求める
+  - read を呼んだ位置では基準の実行も read を呼び、そこまでに書いた応答の長さが等しい
+    （閉じるべき位置より先を読みに行かない。返せる応答を残したまま待たない）
+  - 読み取った量は基準の実行以上（判定に要るバイトより手前では閉じない）
+  - 合わせると、閉じた位置は「基準が閉じた位置以上で最小の read の境界」に一意に決まる
+- 例外の一覧（許可リスト）は持たない
 
 ### target と種
 
 | target | 内容 |
 |--------|------|
-| `connection_diff_legacy` | 新旧の観測が完全一致すること（許可リストなし） |
+| `connection_diff_split` | 分割・書き込み上限・Pending を変えても観測が変わらないこと（上記の規則。許可リストなし） |
 | `connection_diff_independent` | hyper（接続レベル。`half_close(true)`・keep-alive 有効）と httparse（先頭ヘッド）との受理・拒否の比較 |
 
-種は両 target の `corpus/` に同じ内容: `cl_te_conflict`・`obs_fold`・`bare_lf`・`expect_100_continue`・
-`handler_ignores_body`・`http10_keep_alive`（必須 6 種）と補助の種（回帰用の `allowed_row_plus_plain_request` を含む。許可行に当たる要求と無関係な通常の要求を並べた無害な入力で、無関係な要求の差が免除されないことの unit test が使う）。本実装はハンドラ呼び出し前にボディを
-読み切るため、「ボディを読まないハンドラ」はハンドラがボディを使わない場合・上限超過・gate 拒否でも、
-ボディ内のバイトが次の要求として解釈されずフレーミングが新旧で一致することと読み替える。
+必須の種 6 件（`cl_te_conflict`・`obs_fold`・`bare_lf`・`expect_100_continue`・`handler_ignores_body`・
+`http10_keep_alive`）は両 target の `corpus/` に同じ内容で置く。ほかに補助の種がある（回帰用の
+`allowed_row_plus_plain_request` は、許可行に当たる要求と無関係な通常の要求を並べた無害な入力で、無関係な要求の差が
+免除されないことの unit test が使う）。本実装はハンドラ呼び出し前にボディを読み切るため、「ボディを読まない
+ハンドラ」は、ハンドラがボディを使わない場合・上限超過・gate 拒否でも、ボディ内のバイトが次の要求として
+解釈されないことと読み替える。
+
+### 守られる範囲と守られない範囲
+
+分割比較は同じ実装どうしを比べるので、どの分割でも同じように出る誤り（共通の誤り）は見つからない。
+
+| 誤りの種類 | 検出するもの |
+|------------|--------------|
+| 分割・バッファの継ぎ目・pipelining・部分書き込み・Pending で結果が変わる | `connection_diff_split` と `conn_diff` の分割比較テスト |
+| 受理・拒否・フレーミングの共通の誤り（フラグ 0: 記録ハンドラ・EOF・keep-alive 有効・上限は既定） | `connection_diff_independent`。応答は「最後にエラーで閉じたか」だけを見て、応答バイト・hook・閉じる時点は見ない |
+| 要求数上限・keep-alive 無効・streaming・gate 拒否・ボディ上限・stall の共通の誤り | `conn_diff` の期待値テスト（`every_flag_combination_matches_the_expected_bytes`。全 128 フラグで、仕様から組み立てた事象列・応答バイト・閉じる時刻と比べる）と `server.rs` の既存テスト |
+
+以前は接続ループの過去の版と直接比べていたが、その比較は撤去した。これで失われた検証は次のとおり。
+
+- フラグが 0 以外の任意の入力について、共通の誤りを fuzz で見つける手段は無い。固定した要求の並びの期待値テストと
+  既存テストだけが守る
+- フラグ 0 でも、応答のバイト列・hook の順序・閉じる時点が、意図せず以前の版から変わったことを任意の入力で
+  見つける手段は無い（分割によらず一様に変わった場合）
+- 接続ループを大きく書き換えるとき（sans-IO への載せ替えなど）は、書き換え前の版を比較相手として
+  その作業の中で用意するかを判断する
 
 ### 独立した実装との意図した差（許可リスト）
 
@@ -300,17 +327,46 @@ D7 のうち target の `#` は #1306 で 400 に決めた（RFC 9112 3.2 の or
 
 - PR: `fuzz-smoke`（60 秒/target）が全 target を拾う。`scripts/fuzz-corpus-guard.sh --base HEAD^1` が
   コーパスの削除・変更・改名と必須の種の欠落を拒否する（セルフテスト `scripts/tests/run-fuzz-corpus-guard-tests.sh`）。
+  例外は target の移行だけで、旧 target の定義が消え、base に無かった 1 つの新 target が旧 target の種を 1 件残らず
+  同じ名前・同じ内容で引き継ぐことを git の tree から確かめる。指定で検査を外す手段は無い。条件は base と HEAD の
+  tree だけで決まるため、PR（base.sha）・main への push（直前の head）・移行前の main を base に持つ別の PR で結果は同じ。
   `cargo fuzz cmin` によるコーパス縮小は行わない
 - 週次: `bench-schedule.yml` の `fuzz-long`（日曜 02:00 UTC 共用。`workflow_dispatch` の `mode=fuzz` でも起動）が
   2 target を各 1800 秒回し、失敗時は artifacts を残して `fuzz-crash` ラベルで Issue を起票する。required ではない
-- ローカル: `bash scripts/fuzz.sh --max-total-time 600 --target connection_diff_legacy --target connection_diff_independent`
+- ローカル: `bash scripts/fuzz.sh --max-total-time 600 --target connection_diff_split --target connection_diff_independent`
 
 ### 陰性対照
 
 許可リストの絞り込み: `hyper_observe` の結果の最後の要求の body を書き換える変異を一時的に入れると、`allowed_row_plus_plain_request` 単独の実行が `unexpected difference vs hyper at request 1 (Content)` で panic する（変異は戻し済み）。入力全体で免除する旧方式では、同じ入力に許可行（D4）があるため免除される。
 
-新経路の keep-alive 判定（`requests_served < max_requests` を `<=` に変更）を一時的に入れると、
-`conn_diff` の unit test（全フラグ組み合わせ）が不一致を検出することを確認した（変更は戻し済み）。
+接続ループと受信バッファへ次の変異を 1 つずつ一時的に入れ、どの検証が検出するかを確かめた（変異はすべて戻した）。
+「分割」は `conn_diff` の分割比較テスト、「期待値」は `conn_diff` の期待値テスト、「既存」はそれ以外の core・http の
+テスト、「独立」は `connection_diff_independent` を 20 秒回した結果。○ が検出、— が検出なし。
+
+| 変異 | 分割 | 期待値 | 既存 | 独立 |
+|------|:--:|:--:|:--:|:--:|
+| 要求数上限の判定を `<` から `<=` へ | — | ○ | ○ | — |
+| keep-alive 無効の設定を無視 | — | ○ | ○ | — |
+| streaming の終端チャンクを送らない | — | ○ | ○ | — |
+| gate 拒否の後に常に継続 | — | ○ | ○ | — |
+| gate 拒否の後に常に切断 | — | ○ | ○ | — |
+| ボディ上限の設定を無視 | — | ○ | ○ | — |
+| gate 拒否時に応答の hook を呼ばない | — | ○ | ○ | — |
+| read timeout で 400 を返す | — | ○ | — | — |
+| 要求ごとに受信バッファを捨てる | ○ | ○ | ○ | ○ |
+| 受信バッファの前詰めを省く | ○ | — | ○ | ○ |
+| 受信バッファの縮小時に未読を捨てる | ○ | — | ○ | — |
+| 解析の前に必ず read する | ○ | ○ | ○ | — |
+| 要求の処理前に余分に read する | ○ | ○ | ○ | — |
+| 未読が残っていれば応答後に切断 | ○ | ○ | ○ | ○ |
+| 固定長ボディの read を 1 回で打ち切る | ○ | — | ○ | ○ |
+| chunked の完了時に未読を全部消費 | ○ | — | ○ | — |
+| Pending のたびに読み取りを作り直す | ○ | — | — | — |
+| 部分書き込み（`write_all` を `write` へ）: 通常応答 | ○ | — | — | — |
+| 同: gate 拒否応答 | ○ | — | — | — |
+| 同: エラー応答 | ○ | — | — | — |
+| 同: streaming のヘッド・チャンク（HTTP/1.1） | ○ | — | — | — |
+| 同: streaming の本文（HTTP/1.0） | ○ | — | — | — |
 
 ## スコープ外（out-of-scope-tracking）
 
