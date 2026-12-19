@@ -1,0 +1,9 @@
+{
+"schema":"session-profile/v1",
+"cells":[
+{"impl":"actix","cell":"large-rc","recorded":20,"unavailable":{},"vm_median":{"ctxt_per_s":32982.3,"irq_rate":0.0,"net_rx_pinned_per_s":208725.85,"nic_irq_pinned_frac":0.4101,"softirq_rate":0.2717,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":20,"n_off":0}},
+{"impl":"fandhe","cell":"large-rc","recorded":20,"unavailable":{},"vm_median":{"ctxt_per_s":9460.7,"irq_rate":0.0,"net_rx_pinned_per_s":214056.25,"nic_irq_pinned_frac":0.4154,"softirq_rate":0.2604,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":20,"n_off":0}},
+{"impl":"fandhe-aa","cell":"large-rc","recorded":20,"unavailable":{},"vm_median":{"ctxt_per_s":9377.4,"irq_rate":0.0,"net_rx_pinned_per_s":214608.6,"nic_irq_pinned_frac":0.416,"softirq_rate":0.2621,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":20,"n_off":0}}
+],
+"folded":[]
+}

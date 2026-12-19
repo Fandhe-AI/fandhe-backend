@@ -1,0 +1,14 @@
+{
+"schema":"session-profile/v1",
+"cells":[
+{"impl":"actix","cell":"large-ka","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":166.65,"irq_rate":0.0,"net_rx_pinned_per_s":240377.1,"nic_irq_pinned_frac":0.531,"softirq_rate":0.2003,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"actix","cell":"large-rc","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":32144.0,"irq_rate":0.0,"net_rx_pinned_per_s":209777.45,"nic_irq_pinned_frac":0.4098,"softirq_rate":0.2682,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"actix","cell":"small-ka","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":147.2,"irq_rate":0.0,"net_rx_pinned_per_s":276050.3,"nic_irq_pinned_frac":0.6525,"softirq_rate":0.1941,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"actix","cell":"small-rc","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":30364.7,"irq_rate":0.0,"net_rx_pinned_per_s":222631.45,"nic_irq_pinned_frac":0.4152,"softirq_rate":0.2783,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"fandhe","cell":"large-ka","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":459.85,"irq_rate":0.0,"net_rx_pinned_per_s":235352.15,"nic_irq_pinned_frac":0.532,"softirq_rate":0.1981,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"fandhe","cell":"large-rc","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":19575.75,"irq_rate":0.0,"net_rx_pinned_per_s":207966.25,"nic_irq_pinned_frac":0.4146,"softirq_rate":0.2473,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"fandhe","cell":"small-ka","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":673.05,"irq_rate":0.0,"net_rx_pinned_per_s":274886.7,"nic_irq_pinned_frac":0.6494,"softirq_rate":0.189,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}},
+{"impl":"fandhe","cell":"small-rc","recorded":12,"unavailable":{},"vm_median":{"ctxt_per_s":10960.7,"irq_rate":0.0,"net_rx_pinned_per_s":233596.4,"nic_irq_pinned_frac":0.421,"softirq_rate":0.2736,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":12,"n_off":0}}
+],
+"folded":[]
+}
