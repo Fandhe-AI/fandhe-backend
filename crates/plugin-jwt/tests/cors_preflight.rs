@@ -73,7 +73,9 @@ fn assert_response(r: &str, status: u16, content_type: Option<&str>, body: &str)
     };
     assert!(head.starts_with(&format!("HTTP/1.1 {status} ")), "{r}");
     assert_eq!(values("Content-Type"), Vec::from_iter(content_type), "{r}");
-    assert_eq!(values("Content-Length"), [body.len().to_string()], "{r}");
+    // 204 は Content-Length を持たない（RFC 9110 8.6）。
+    let length = (status != 204).then(|| body.len().to_string());
+    assert_eq!(values("Content-Length"), Vec::from_iter(length), "{r}");
     assert_eq!(actual, body, "{r}");
 }
 

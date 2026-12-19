@@ -70,7 +70,7 @@ async fn marked_requests_never_reach_user_handlers_without_options_fallback() {
 async fn marked_requests_go_to_options_fallback_with_registered_methods() {
     let router =
         router().options_fallback(|_h, allow, _b| Response::empty(204).with_allow(allow.clone()));
-    let allowed = "HTTP/1.1 204 No Content\r\nAllow: OPTIONS, PUT\r\nContent-Length: 0\r\n\r\n";
+    let allowed = "HTTP/1.1 204 No Content\r\nAllow: OPTIONS, PUT\r\n\r\n";
     for (target, want) in [("/a", allowed), ("/p/1", allowed), ("/missing", NOT_FOUND)] {
         let res = router.dispatch(&preflight(target, true), &[]).await;
         assert_wire(&res, want, target);
