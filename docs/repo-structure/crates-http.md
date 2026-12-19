@@ -196,7 +196,8 @@
 │   │                                    # （イシュー #261、`docs/acceptance/req2-plugin-mechanism.md`）。
 │   │                                    # TASK-5.1、#38 で async-graphql による実クエリ実行へ実装。
 │   │                                    # `Server::graphql` にスキーマ登録した場合のみ `POST /graphql` を
-│   │                                    # 処理し、未登録時は feature 有効でもフォールスルー）
+│   │                                    # 処理し、未登録時は feature 有効でもフォールスルー。
+│   │                                    # `GraphQlConfig::with_request_data` でゲートの検証結果を resolver へ渡す）
 │   ├── plugin-openapi                 # OpenAPI ドキュメント生成プラグイン（ApiDoc + utoipa::path 定義、TASK-3.1、#30。
 │   │                                   # gen-openapi CLI・openapi.json 静的埋め込み、TASK-3.2、#31。
 │   │                                   # `crates/core` の `openapi` feature 経由で配線、TASK-2.1、#256。
