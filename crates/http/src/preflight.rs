@@ -41,9 +41,8 @@ pub fn is_preflight(head: &RequestHead) -> bool {
 ///
 /// [`CorsPreflight::detect`] でしか作れない。認証ゲートがこれを `RequestExtensions` に入れた要求は
 /// **認証されていない**。`Router` は印のある要求を `options_fallback`（プリフライト応答）だけへ渡し、
-/// 明示登録した `OPTIONS` ルートや未マッチのフォールバックへは渡さない。`Router` を使わない独自の
-/// ハンドラは `head.extensions().contains::<CorsPreflight>()` を見て、プリフライト応答以外の
-/// 処理をしないこと。
+/// 明示登録した `OPTIONS` ルートや未マッチのフォールバックへは渡さない。接続ループも
+/// プリフライト専用の受け口だけを呼ぶ。印のある要求に、プリフライト応答以外の処理をしないこと。
 ///
 /// ```
 /// use fandhe_backend_http::preflight::CorsPreflight;

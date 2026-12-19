@@ -292,6 +292,42 @@ pub trait Handler: Send + Sync {
     ) -> Option<crate::streaming::StreamingResponse> {
         None
     }
+
+    /// 認証ゲートが CORS プリフライトとして認証を免除した要求に応答する opt-in の受け口。
+    ///
+    /// 免除された要求（[`CorsPreflight`] 付き）は**認証されていない**。コアはそれを
+    /// [`Self::handle`] へ渡さず、本メソッドだけを呼ぶ。既定は `None` で、コアが 403 を返す
+    /// （ゲートの通過を認証済みとみなす既存のハンドラへ届かせない、フェイルクローズ）。
+    ///
+    /// `Router` は `options_fallback` だけを呼ぶ実装を持つ。`Router` を包む独自のハンドラは、内側の
+    /// `Router` の本メソッドへ委譲する。独自に実装する場合は、プリフライトへの応答だけを行うこと。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_core::Handler;
+    /// use fandhe_backend_http::request::RequestHead;
+    /// use fandhe_backend_routes::{HandlerFuture, Router};
+    ///
+    /// /// `Router` を包むハンドラ。プリフライトの応答は内側へ任せる。
+    /// struct Wrapped(Router);
+    ///
+    /// impl Handler for Wrapped {
+    ///     fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+    ///         self.0.handle(head, body)
+    ///     }
+    ///     fn handle_exempt_preflight(&self, head: &RequestHead) -> Option<HandlerFuture> {
+    ///         self.0.handle_exempt_preflight(head)
+    ///     }
+    /// }
+    /// # let _ = Wrapped(Router::new());
+    /// ```
+    fn handle_exempt_preflight(
+        &self,
+        _head: &RequestHead,
+    ) -> Option<fandhe_backend_routes::HandlerFuture> {
+        None
+    }
 }
 
 /// `fandhe_backend_routes::Router`（依存方向 `server → routes → http::*` の実体化、
@@ -307,6 +343,16 @@ pub trait Handler: Send + Sync {
 impl Handler for fandhe_backend_routes::Router {
     fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
         self.dispatch(head, body)
+    }
+
+    /// 印のある要求を `dispatch` が `options_fallback` だけへ渡す。印のない要求は受けない。
+    fn handle_exempt_preflight(
+        &self,
+        head: &RequestHead,
+    ) -> Option<fandhe_backend_routes::HandlerFuture> {
+        head.extensions()
+            .contains::<CorsPreflight>()
+            .then(|| self.dispatch(head, &[]))
     }
 }
 
@@ -2391,8 +2437,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
         }
 
         // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
-        // 応答する `Handler::handle` だけへ渡す。アップグレード・`intercept`・`try_intercept`・
-        // `handle_streaming` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
+        // 応答する opt-in の受け口 `Handler::handle_exempt_preflight` だけへ渡す（なければ 403）。
+        // 他の拡張点と `handle` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
         let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
 
         if !preflight_exempt
@@ -2546,6 +2592,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
 
         let response = match intercepted {
             Some(response) => response,
+            None if preflight_exempt => match server
+                .handler
+                .as_ref()
+                .and_then(|handler| handler.handle_exempt_preflight(&request.head))
+            {
+                Some(response) => response.await,
+                None => Response::empty(403),
+            },
             None => match &server.handler {
                 Some(handler) => handler.handle(&request.head, &request.body).await,
                 None => Response::empty(404),

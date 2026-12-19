@@ -178,22 +178,42 @@ async fn exempted_preflight_never_reaches_user_handlers() {
     }
 }
 
-/// 独自の `Handler` には届くが、認証済みとは扱われない（`verified` が `NotAdmitted`）。
+/// 独自の `Handler::handle` には届かず 403。受け口を実装しても認証済みとは扱われない
+/// （`verified` が `NotAdmitted`）。
 #[tokio::test]
-async fn custom_handler_sees_an_unauthenticated_request() {
-    struct Custom;
-    impl Handler for Custom {
-        fn handle(&self, head: &RequestHead, _b: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+async fn custom_handler_needs_to_opt_in_and_sees_no_identity() {
+    struct Plain;
+    impl Handler for Plain {
+        fn handle(&self, head: &RequestHead, b: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(reached(head, b)))
+        }
+    }
+    struct OptIn;
+    impl Handler for OptIn {
+        fn handle(&self, head: &RequestHead, b: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+            Plain.handle(head, b)
+        }
+        fn handle_exempt_preflight(
+            &self,
+            head: &RequestHead,
+        ) -> Option<fandhe_backend_routes::HandlerFuture> {
             let body = match JwtGate::<NoExtraClaims>::verified(head) {
                 Ok(_) => "admitted",
                 Err(NotAdmitted) => "not-admitted",
             };
-            Box::pin(std::future::ready(Response::new(200, body.into())))
+            Some(Box::pin(std::future::ready(Response::new(
+                200,
+                body.into(),
+            ))))
         }
     }
     let s = Server::new()
         .gate(gate().exempt_cors_preflight())
-        .handler(Custom);
+        .handler(Plain);
+    assert_status(&send(&s, "OPTIONS /todos", &[APP, PUT]).await, 403);
+    let s = Server::new()
+        .gate(gate().exempt_cors_preflight())
+        .handler(OptIn);
     let r = send(&s, "OPTIONS /todos", &[APP, PUT]).await;
     assert_response(&r, 200, None, "not-admitted");
 }

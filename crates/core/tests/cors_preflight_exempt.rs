@@ -1,6 +1,6 @@
-//! 認証ゲートがプリフライトとして免除した要求（`CorsPreflight` 付き）が、`Handler::handle`
-//! 以外の拡張点（アップグレード・`Interceptor::intercept`・`handle_streaming`）へ届かないことの
-//! 統合テスト。印のない同じ要求では届くことを対照にする。
+//! 認証ゲートがプリフライトとして免除した要求（`CorsPreflight` 付き）が、
+//! `Handler::handle_exempt_preflight` 以外の拡張点（アップグレード・`Interceptor::intercept`・
+//! `handle_streaming`・`handle`）へ届かないことの統合テスト。印のない同じ要求では届くことを対照にする。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -73,6 +73,15 @@ impl Handler for Spy {
             format!("marked={marked}").into_bytes(),
         )))
     }
+    fn handle_exempt_preflight(
+        &self,
+        head: &RequestHead,
+    ) -> Option<fandhe_backend_routes::HandlerFuture> {
+        self.0.lock().unwrap().push("exempt");
+        let marked = head.extensions().contains::<CorsPreflight>();
+        let body = format!("marked={marked}").into_bytes();
+        Some(Box::pin(std::future::ready(Response::new(200, body))))
+    }
     fn handle_streaming(&self, _head: &RequestHead, _body: &[u8]) -> Option<StreamingResponse> {
         self.0.lock().unwrap().push("streaming");
         None
@@ -118,11 +127,11 @@ const PREFLIGHT: &str = "OPTIONS /a HTTP/1.1\r\nHost: x\r\nOrigin: https://app.e
 const GET: &str = "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
 
 #[tokio::test]
-async fn exempted_preflight_reaches_only_the_handler() {
+async fn exempted_preflight_reaches_only_the_opt_in_method() {
     let log = Log::default();
     let r = roundtrip(&server(true, &log), PREFLIGHT).await;
     assert_response(&r, 200, None, "marked=true");
-    assert_eq!(*log.lock().unwrap(), ["handle"]);
+    assert_eq!(*log.lock().unwrap(), ["exempt"]);
 }
 
 #[tokio::test]
@@ -146,8 +155,28 @@ async fn the_mark_does_not_leak_to_the_next_request() {
     assert_response(&r[at..], 200, None, "marked=false");
     assert_eq!(
         *log.lock().unwrap(),
-        ["handle", "upgrade", "intercept", "streaming", "handle"]
+        ["exempt", "upgrade", "intercept", "streaming", "handle"]
     );
+}
+
+/// 受け口を実装しない `Handler` には届かず、コアが 403 を返す。ハンドラ未登録も同じ。
+#[tokio::test]
+async fn handler_without_the_opt_in_is_never_called() {
+    struct Plain(Log);
+    impl Handler for Plain {
+        fn handle(&self, _h: &RequestHead, _b: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+            self.0.lock().unwrap().push("handle");
+            Box::pin(std::future::ready(Response::new(200, b"user".to_vec())))
+        }
+    }
+    let log = Log::default();
+    let base = || Server::new().gate(MarkGate { exempt: true });
+    let r = roundtrip(&base().handler(Plain(log.clone())), PREFLIGHT).await;
+    assert_response(&r, 403, None, "");
+    assert!(log.lock().unwrap().is_empty());
+    let r = roundtrip(&base().handler(Plain(log.clone())), GET).await;
+    assert_response(&r, 200, None, "user");
+    assert_response(&roundtrip(&base(), PREFLIGHT).await, 403, None, "");
 }
 
 /// 免除は後続のゲートの評価を飛ばさない。

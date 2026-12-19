@@ -110,15 +110,15 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtGate<E> {
     ///
     /// 免除は「認証された」ことを意味しない。検証結果は入らず、[`Self::verified`] は
     /// [`NotAdmitted`] を返す。代わりに [`CorsPreflight`] が `RequestExtensions` に入り、コアは
-    /// アップグレード・`Interceptor::intercept`・パスを横取りする組み込み機能・
-    /// `Handler::handle_streaming` を飛ばす。`Router` は `options_fallback` だけを呼ぶ（未登録なら
-    /// 403、未登録のパスは 404）。明示登録した `OPTIONS` ルートには届かない。他の `RequestGate` は
-    /// 通常どおり評価される。
+    /// アップグレード・`Interceptor::intercept`・パスを横取りする組み込み機能・`Handler::handle` を
+    /// 飛ばして、`Handler::handle_exempt_preflight` だけを呼ぶ。`Router` は `options_fallback` だけを
+    /// 呼ぶ（未登録なら 403、未登録のパスは 404）。明示登録した `OPTIONS` ルートには届かない。他の
+    /// `RequestGate` は通常どおり評価される。
     ///
     /// - `options_fallback` には CORS の `preflight_response` を配線する。許可しない `Origin` は
     ///   そこで 403 になる。このゲート自身は `Origin` が許可済みかを判定しない
-    /// - **`Router` を使わない独自の `Handler` には認証なしで届く。** `head.extensions()` に
-    ///   [`CorsPreflight`] があれば、プリフライト応答以外の処理をしないこと
+    /// - `Router` を使わない、または包む独自の `Handler` は、`handle_exempt_preflight` を実装しない限り
+    ///   403 になる（`handle` には届かない）
     /// - `Middleware` と `Interceptor::map_response` は通常どおり呼ばれる
     ///
     /// ```

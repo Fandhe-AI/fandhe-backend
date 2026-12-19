@@ -745,12 +745,14 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 
 - ゲートは印 `CorsPreflight` を `RequestExtensions` に入れる。検証結果は入れない
 - コアは印のある要求で `UpgradeHandler`・`Interceptor::intercept`・`try_intercept`・
-  `Handler::handle_streaming` を飛ばし、`Handler::handle` だけを呼ぶ。他のゲートは評価する
+  `Handler::handle_streaming`・`Handler::handle` を飛ばし、opt-in の受け口
+  `Handler::handle_exempt_preflight` だけを呼ぶ（既定は `None` で 403）。他のゲートは評価する
 - `Router` は `options_fallback` だけを呼ぶ。未配線なら 403、未登録のパスは 404 で、
   明示登録の `OPTIONS` ルートと `fallback` には渡さない
 - オリジンの可否は `preflight_response` が決める（不許可は 403）。ゲートは許可リストを持たない
 
-残る限界: `Router` を使わない独自の `Handler` には認証なしで届く。doc に明記し、印で見分けられる。
+ゲートの通過を認証済みとみなす独自の `Handler` を守るため、`handle` ではなく別の受け口にした。
+`Router` を包むハンドラは、内側の `Router` へ委譲する実装を足すとプリフライトに応答できる。
 
 ### 5.9.6 循環依存の回避・依存関係
 
