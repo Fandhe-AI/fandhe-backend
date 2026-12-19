@@ -87,6 +87,36 @@ async fn preflight_from_disallowed_origin_returns_403_without_cors_headers() {
     assert!(!response.contains("Access-Control-Allow-Origin"));
 }
 
+/// 小文字・混在の `options` はプリフライトではない（メソッドは大文字小文字を区別する）。
+/// `options_fallback` に届かず 405 になり、実リクエストとして CORS ヘッダが付く。
+#[tokio::test]
+async fn non_uppercase_options_is_not_a_preflight() {
+    let config = allowed_origin_config();
+    let server = Server::new()
+        .handler(build_router(config.clone()))
+        .cors(config);
+
+    for method in ["options", "Options"] {
+        let request = format!(
+            "{method} /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
+        );
+        let response = roundtrip(&server, request.as_bytes()).await;
+
+        assert!(
+            response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"),
+            "{response}"
+        );
+        assert!(
+            response.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"),
+            "{response}"
+        );
+        assert!(
+            !response.contains("Access-Control-Allow-Methods"),
+            "{response}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn actual_request_from_allowed_origin_gets_cors_headers() {
     let config = allowed_origin_config();

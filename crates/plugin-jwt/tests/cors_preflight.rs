@@ -121,6 +121,7 @@ async fn only_strict_preflights_are_exempted() {
         ("OPTIONS /todos", &[APP, APP, PUT]),
         ("OPTIONS /todos", &[APP, PUT, PUT]),
         ("options /todos", &[APP, PUT]),
+        ("Options /todos", &[APP, PUT]),
         ("PUT /todos", &[APP, PUT]),
         ("GET /todos", &[APP, PUT]),
         (

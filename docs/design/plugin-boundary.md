@@ -735,7 +735,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 `options_fallback` 経路で既に完結しているため、同一リクエストに実リクエスト
 用の CORS ヘッダ付与ロジックを重ねて適用しないための判定。
 
-`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors の関数はその委譲。
+`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors はそれを再公開する。
 認証ゲート（plugin-jwt・plugin-hub-wiring）と判定を共有し、plugin-cors への依存を足さないため。
 
 ### 5.9.5a 認証ゲートとの併用（プリフライトの免除）

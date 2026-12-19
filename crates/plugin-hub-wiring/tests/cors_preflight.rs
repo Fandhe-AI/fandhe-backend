@@ -90,6 +90,8 @@ async fn preflight_exemption_is_opt_in_and_strict() {
         ("OPTIONS /todos", &[APP, PUT], 401, 204),
         ("OPTIONS /todos", &[EVIL, PUT], 401, 403),
         ("OPTIONS /todos", &[APP], 401, 401),
+        ("options /todos", &[APP, PUT], 401, 401),
+        ("Options /todos", &[APP, PUT], 401, 401),
         ("OPTIONS /todos", &[APP, APP, PUT], 401, 401),
         ("OPTIONS /todos", &["Origin:", PUT], 401, 401),
         (
