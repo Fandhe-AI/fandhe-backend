@@ -266,5 +266,10 @@ feature ゲートは不要（外部依存ゼロ）。ゲート未使用の構成
 - `attach` は拒否できない。認証の強制は `RequestGate` の責務とし、resolver は値の不在をエラーにする
 - `Executor` は登録時に型消去するので、`GraphQlConfig::new` の型と挙動は変わらない
 
-e2e テスト `crates/core/tests/plugin_graphql_auth.rs` のため、コアの dev-dependency に plugin-jwt と
-plugin-hub-wiring を path のみで足した（通常の依存・公開物には現れない）。
+テストは 2 つに分ける。実際の `JwtGate`・`TenantGate` から resolver までは
+`crates/plugin-hub-wiring/tests/graphql_auth.rs`、`Server::graphql` の配線は
+`crates/core/tests/plugin_graphql_extensions.rs`。コアは認証プラグインの名前を持たない
+（`scripts/dep-direction-check.sh`）ため、1 つにまとめない。
+
+拡張点閉包ゲートで E になる `crates/core/examples/graphql_auth.rs`・`crates/core/Cargo.toml`（example の
+登録）・`CHANGELOG.md` は利用例と記録であり、拡張点の契約と依存エッジを変えない。

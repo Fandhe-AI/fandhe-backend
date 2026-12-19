@@ -1,10 +1,12 @@
-//! 認証ゲートの検証結果が GraphQL の resolver へ届く経路の e2e テスト。
+//! `JwtGate`・`TenantGate` の検証結果が GraphQL の resolver へ届く経路の e2e テスト。
 //!
-//! 実際の `JwtGate`・`TenantGate` と署名済みトークンを使い、`Server::gate` →
+//! 実際のゲートと署名済みトークンを使い、`Server::gate` → `RequestExtensions` →
 //! `GraphQlConfig::with_request_data` → resolver を接続ループ経由で確かめる。要求間で値が
 //! 混ざらないことは、同じ keep-alive 接続の連続した要求と、並行する接続の両方で見る。
-
-#![cfg(feature = "graphql")]
+//!
+//! コアの `graphql` feature を使わない（理由は `Cargo.toml`）ため、`try_handle_graphql` は
+//! `Handler` から呼ぶ。`Server::graphql` の配線は `crates/core/tests/plugin_graphql_extensions.rs`
+//! が確かめる。
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,13 +15,15 @@ use async_graphql::Value;
 use async_graphql::dynamic::{Field, FieldFuture, Object, Schema, TypeRef};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B;
-use fandhe_backend_core::plugin_graphql::GraphQlConfig;
-use fandhe_backend_core::{Server, handle_connection};
-use fandhe_backend_plugin_hub_wiring::{TenantGate, TenantGateConfig, TenantVerified};
-use fandhe_backend_plugin_jwt::{
+use fandhe_backend_core::{Handler, Server, handle_connection};
+use fandhe_backend_http::request::RequestHead;
+use fandhe_backend_http::response::Response;
+use fandhe_backend_plugin_graphql::{GraphQlConfig, try_handle_graphql};
+use fandhe_backend_plugin_hub_wiring::jwt::{
     Algorithm, AllowedAlgorithms, Audiences, GateVerified, Issuer, JwtAuthenticator, JwtGate,
     JwtPolicy, NoExtraClaims, SharedKeySet, TokenType,
 };
+use fandhe_backend_plugin_hub_wiring::{TenantGate, TenantGateConfig, TenantVerified};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -110,12 +114,27 @@ fn graphql() -> GraphQlConfig {
     })
 }
 
+/// `POST /graphql` をプラグインへ渡す `Handler`。
+struct GraphQl(GraphQlConfig);
+
+impl Handler for GraphQl {
+    fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+        let (config, head, body) = (self.0.clone(), head.clone(), body.to_vec());
+        Box::pin(async move {
+            match try_handle_graphql(&head, &body, &config).await {
+                Some(r) => Response::new(r.status, r.body).with_content_type(r.content_type),
+                None => Response::empty(404),
+            }
+        })
+    }
+}
+
 fn server(key: &Key) -> Server {
     let jwt = JwtAuthenticator::builder(key.keys(), policy()).build();
     Server::new()
         .gate(JwtGate::<NoExtraClaims>::new(jwt))
         .gate(TenantGate::new(TenantGateConfig::new(key.keys(), policy())))
-        .graphql(graphql())
+        .handler(GraphQl(graphql()))
 }
 
 fn request(query: &str, token: Option<&str>) -> String {
@@ -195,7 +214,7 @@ async fn values_do_not_leak_across_concurrent_connections() {
 #[tokio::test]
 async fn without_gates_resolver_sees_no_identity() {
     let key = Key::new();
-    let server = Server::new().graphql(graphql());
+    let server = Server::new().handler(GraphQl(graphql()));
     let token = key.token("alice", "org-1");
     let r = roundtrip(&server, &request("{ who }", Some(&token))).await;
     assert_eq!(

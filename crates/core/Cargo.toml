@@ -225,15 +225,6 @@ serde_json = "1"
 # release ビルドに一切含まれないため pay-for-what-you-use の対象外
 # （上の async-graphql 追加時の既存コメントと同根）。
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-# `tests/plugin_graphql_auth.rs`・`examples/graphql_auth.rs`（いずれも `graphql` feature 限定）が、
-# 認証ゲートの検証結果を GraphQL の resolver へ渡す経路を実際のゲートと署名で確かめるために使う。
-# path のみの dev-dependency なので公開時は落ち、本クレートとの循環は公開物にも通常ビルドにも
-# 現れない。plugin 側に置くと `graphql` feature が `cargo test --workspace` の全体へ統合され、
-# 無効構成の陰性対照（`plugin_graphql_boundary_disabled.rs`）が空になるため、ここに置く。
-fandhe-backend-plugin-jwt = { path = "../plugin-jwt" }
-fandhe-backend-plugin-hub-wiring = { path = "../plugin-hub-wiring" }
-ring = { workspace = true }
-base64 = { workspace = true }
 
 # `examples/webrtc_nfr6.rs`（TASK-8.4 / #29）は `fandhe-backend-plugin-webrtc`（optional dep）を
 # 直接使うため、`webrtc` feature 無効時に `cargo build --workspace --all-targets` 等が

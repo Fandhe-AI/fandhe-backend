@@ -72,3 +72,8 @@ fandhe-backend-routes = { path = "../routes" }
 # テスト・example のトークン署名（RS256）と JWKS 組み立てにのみ使う（src/** は暗号を持たない）。
 ring = { workspace = true }
 base64 = { workspace = true }
+# `tests/graphql_auth.rs`（ゲートの検証結果を GraphQL の resolver へ渡す経路）専用。コアの `graphql`
+# feature は使わない（有効にすると `cargo test --workspace` 全体へ統合され、コアの無効構成の
+# 陰性対照 `plugin_graphql_boundary_disabled.rs` が空になるため）。
+fandhe-backend-plugin-graphql = { path = "../plugin-graphql" }
+async-graphql = { version = "7", default-features = false, features = ["dynamic-schema"] }
