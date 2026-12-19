@@ -77,6 +77,15 @@
 
 ### Added
 
+- `fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-hub-wiring`: CORS と認証ゲートを併用できるよう、プリフライトだけを
+  認証の対象外にする `JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を追加。**既定は無効**で、呼ばなければ
+  プリフライトは従来どおり 401 です。対象は厳密なプリフライトに限り、免除した要求は `Router::options_fallback` だけへ渡します
+  （明示登録の `OPTIONS` ルート・`fallback`・アップグレード・`Interceptor::intercept` には届きません。`options_fallback` が未登録なら
+  403）。有効にすると、認証していない相手もパスの有無と登録メソッドを知りえます。
+- `fandhe-backend-core`: `Handler::handle_exempt_preflight` を追加（既定は `None`）。免除された要求は `Handler::handle` に届かず、
+  このメソッドを実装しない独自の `Handler` では 403 になります。`Router` を包むハンドラは内側の `Router` へ委譲してください。
+- `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
+  これへの委譲になり、挙動は変わりません。
 - `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
   `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
   `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。

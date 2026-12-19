@@ -961,6 +961,22 @@ E（閉包違反候補）と判定された。
 4. **正当性根拠**: 変更はコメント・説明文・テストの失敗メッセージの文言のみで、拡張点 trait と
    シームの契約・プラグイン実装ロジック・依存方向（1 節）に影響しない
 
+### 4.23 記載例（認証ゲートのプリフライト免除）
+
+`JwtGate` / `TenantGate` に `exempt_cors_preflight` を足した変更で、次が E と判定された。
+
+1. **対象コミット/PR**: PR #1343
+2. **E ファイルパス**: `crates/http/src/preflight.rs`・`crates/http/src/lib.rs`・
+   `crates/routes/src/lib.rs`・`crates/routes/tests/exempt_preflight.rs`・`CHANGELOG.md`・`Cargo.lock`
+3. **閉じない理由**: プリフライトの判定を plugin-cors と認証ゲートで共有するには、双方が依存できる
+   末端（http）に置く必要がある。免除した要求を明示登録の `OPTIONS` ルートへ渡さない判断は
+   ルート表を持つ `Router` にしかできない
+4. **正当性根拠**: ゲート自体は `RequestGate` に閉じる。http・routes が知るのは印の型
+   `CorsPreflight` だけで、プラグインのシンボルは持たず、通常の依存エッジ（1 節）も
+   増えない。plugin-jwt・plugin-hub-wiring に足した plugin-cors・plugin-csrf は併用テスト用の
+   dev-dependency で、公開物と通常のビルドには現れない
+   （`docs/design/plugin-boundary.md` 5.9.5a 節）
+
 ### 4.24 記載例（PR #1341、利用者向けの案内とサンプルの追随）
 
 利用者向けの文書の不備と、サンプルに残る古い書き方をまとめて直した変更で、

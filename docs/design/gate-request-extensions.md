@@ -83,6 +83,11 @@ WebSocket の接続コンテキストから同じ値を読む拡張は 14 節（
 | `Middleware::on_response_with_status` | 通過時は値あり、拒否時は空 | 不可 |
 | 同じ接続の次のリクエスト | 空（新しい `RequestHead`） | — |
 
+例外: 認証ゲートがプリフライトとして免除した要求（印 `CorsPreflight` 付き）は、`RequestGate` と
+`Middleware`・`Interceptor::map_response` のほかは `Handler::handle_exempt_preflight` だけに届く
+（`docs/design/plugin-boundary.md` 5.9.5a 節）。複数のゲートが免除するときは印を 1 度だけ入れ、
+それ以外の `insert` の失敗は拒否する。
+
 ## 7. BREAKING 判定と移行
 
 - BREAKING: `RequestGate::check` のシグネチャ変更（`versioning-policy.md` 3 節「拡張点 3 trait のシグネチャ

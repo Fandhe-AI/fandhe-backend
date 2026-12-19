@@ -735,6 +735,31 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 `options_fallback` 経路で既に完結しているため、同一リクエストに実リクエスト
 用の CORS ヘッダ付与ロジックを重ねて適用しないための判定。
 
+`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors の関数はその委譲。
+認証ゲート（plugin-jwt・plugin-hub-wiring）と判定を共有し、plugin-cors への依存を足さないため。
+
+### 5.9.5a 認証ゲートとの併用（プリフライトの免除）
+
+ゲートはルーティングより先に評価するため、認証ゲートは `Authorization` を持たないプリフライトも
+401 にする（既定）。`JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を
+呼ぶと、`CorsPreflight::detect`（`is_preflight` + 重複・空・資格情報（`Authorization`・`DPoP`・`Cookie`）・`Upgrade`・本文の拒否）が
+認めた要求だけを認証せずに通す。認証の迂回にしないための分担は次のとおり。
+
+- ゲートは印 `CorsPreflight` を `RequestExtensions` に入れる。検証結果は入れない
+- コアは印のある要求で `UpgradeHandler`・`Interceptor::intercept`・`try_intercept`・
+  `Handler::handle_streaming`・`Handler::handle` を飛ばし、opt-in の受け口
+  `Handler::handle_exempt_preflight` だけを呼ぶ（既定は `None` で 403）。他のゲートは評価する
+- `Router` は `options_fallback` だけを呼ぶ。未配線なら 403、未登録のパスは 404 で、
+  明示登録の `OPTIONS` ルートと `fallback` には渡さない
+- オリジンの可否は `preflight_response` が決める（不許可は 403）。ゲートは許可リストを持たない
+
+ゲートの通過を認証済みとみなす独自の `Handler` を守るため、`handle` ではなく別の受け口にした。
+`Router` を包むハンドラは、内側の `Router` へ委譲する実装を足すとプリフライトに応答できる。
+
+残るリスク: 免除を有効にすると、認証していない相手も `Origin` を名乗るだけで、パスの有無
+（404 との差）と登録メソッドを知りうる（従来は一律 401）。プリフライトの性質上なくせないため、
+既定は無効とし、各メソッドの doc にも書く。
+
 ### 5.9.6 循環依存の回避・依存関係
 
 `crates/plugin-cors` 自体は `fandhe-backend-core` に依存しない
