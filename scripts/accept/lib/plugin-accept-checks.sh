@@ -51,15 +51,15 @@ graphql_hello_response_ok() {
 
 # bench-ws-load.sh の RESULT_JSON（$1）に、劣化の定量化の記録があるかを判定する。
 # - 前提: jq
-# - 出力: PASS / NO_MATRIX（JSON として読めない）/ EMPTY（matrix が空・欠落、または劣化率なし）
+# - 出力: PASS / NO_MATRIX（JSON として読めない・空ファイル）/ EMPTY（matrix が空・欠落、または劣化率なし）
 evaluate_ws_latency_json() {
     local matrix_len fs_degradation
-    if ! matrix_len="$(jq -r '.matrix | length' "$1" 2>/dev/null)" || [ "${matrix_len}" = "null" ]; then
+    if ! matrix_len="$(jq -r '.matrix | length' "$1" 2>/dev/null)" || ! [[ "${matrix_len}" =~ ^[0-9]+$ ]]; then
         echo "NO_MATRIX"
         return
     fi
     fs_degradation="$(jq -r '.heartbeat_rtt_p95_degradation.heartbeat_rtt_p95_degradation_pct.fullscratch' "$1" 2>/dev/null || echo "null")"
-    if [ "${matrix_len}" -eq 0 ] || [ "${fs_degradation}" = "null" ]; then
+    if [ "${matrix_len}" -eq 0 ] || [ -z "${fs_degradation}" ] || [ "${fs_degradation}" = "null" ]; then
         echo "EMPTY"
         return
     fi

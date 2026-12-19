@@ -152,6 +152,11 @@ check_latency_json "劣化率があっても matrix が空なら FAIL" EMPTY FAI
 check_latency_json "matrix が無ければ FAIL" EMPTY FAIL '{"runs": 3}'
 check_latency_json "matrix があっても劣化率が無ければ FAIL" EMPTY FAIL '{"matrix": [{}]}'
 check_latency_json "JSON でなければ FAIL" NO_MATRIX FAIL 'not json'
+check_latency_json "空ファイルなら FAIL" NO_MATRIX FAIL ''
+check_latency_json "劣化率が空文字なら FAIL" EMPTY FAIL '{
+  "matrix": [{}],
+  "heartbeat_rtt_p95_degradation": {"heartbeat_rtt_p95_degradation_pct": {"fullscratch": ""}}
+}'
 
 echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
