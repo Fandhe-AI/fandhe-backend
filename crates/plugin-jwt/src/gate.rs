@@ -119,6 +119,8 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtGate<E> {
     ///   そこで 403 になる。このゲート自身は `Origin` が許可済みかを判定しない
     /// - `Router` を使わない、または包む独自の `Handler` は、`handle_exempt_preflight` を実装しない限り
     ///   403 になる（`handle` には届かない）
+    /// - 有効にすると、認証していない相手も `Origin` を名乗るだけで、パスの有無（404 との差）と登録
+    ///   メソッド（`Access-Control-Allow-Methods`）を知りうる。これを許せない構成では使わないこと
     /// - `Middleware` と `Interceptor::map_response` は通常どおり呼ばれる
     ///
     /// ```

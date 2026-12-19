@@ -49,7 +49,7 @@
   認証の対象外にする `JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を追加。**既定は無効**で、呼ばなければ
   プリフライトは従来どおり 401 です。対象は厳密なプリフライトに限り、免除した要求は `Router::options_fallback` だけへ渡します
   （明示登録の `OPTIONS` ルート・`fallback`・アップグレード・`Interceptor::intercept` には届きません。`options_fallback` が未登録なら
-  403）。
+  403）。有効にすると、認証していない相手もパスの有無と登録メソッドを知りえます。
 - `fandhe-backend-core`: `Handler::handle_exempt_preflight` を追加（既定は `None`）。免除された要求は `Handler::handle` に届かず、
   このメソッドを実装しない独自の `Handler` では 403 になります。`Router` を包むハンドラは内側の `Router` へ委譲してください。
 - `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
