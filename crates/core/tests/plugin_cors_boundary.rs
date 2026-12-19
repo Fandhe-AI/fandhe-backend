@@ -72,6 +72,11 @@ async fn preflight_from_allowed_origin_returns_204_with_cors_headers() {
     assert!(response.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"));
     assert!(response.contains("Access-Control-Allow-Methods:"));
     assert!(response.contains("Vary: Origin\r\n"));
+    // 204 は Content-Length もボディも持たない（RFC 9110 8.6）。
+    assert!(!response.contains("Content-Length"), "{response:?}");
+    assert!(!response.contains("Transfer-Encoding"), "{response:?}");
+    assert!(response.ends_with("\r\n\r\n"), "{response:?}");
+    assert_eq!(response.matches("\r\n\r\n").count(), 1, "{response:?}");
 }
 
 #[tokio::test]

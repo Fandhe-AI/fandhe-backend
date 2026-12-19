@@ -179,7 +179,7 @@ impl std::error::Error for RedirectError {
 /// 直列化対象の 1 レスポンス。
 ///
 /// `status` は HTTP ステータスコード、`body` はレスポンスボディの生バイト列。
-/// ヘッダは `Content-Length`（常時）・`Connection`（`serialize` の
+/// ヘッダは `Content-Length`（1xx・204 を除く）・`Connection`（`serialize` の
 /// `keep_alive` 引数に応じて）・`Allow`（[`Response::with_allow`] 設定時）・
 /// [`Response::with_header`] で追加した任意ヘッダのみを自動付与し、
 /// それ以外のヘッダを持たない最小構成とする（本モジュールの doc を参照）。
@@ -632,7 +632,8 @@ impl Response {
     /// `keep_alive` が `false` のときだけ `Connection: close` を付与する（HTTP/1.1 は keep-alive
     /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
-    /// ステータスに関わらず常に `Content-Length` と body を出力する。`HEAD` 応答
+    /// `Content-Length` と body を出力する。ただし 1xx・204 では `Content-Length` が禁止されて
+    /// いるため（RFC 9110 8.6）、`body` が空でなくてもどちらも書かない。`HEAD` 応答
     /// （body 省略・`Content-Length` は `GET` 相当を保つ）は未対応で、扱うには、メソッド情報を
     /// 渡すか呼び出し元で body 省略を制御する拡張が必要になる（`crates/routes` の `HEAD`
     /// 対応、TASK-1.5 以降）。
@@ -663,6 +664,13 @@ impl Response {
     /// let text = String::from_utf8(bytes).unwrap();
     /// assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     /// assert!(text.contains("Connection: close\r\n"));
+    /// ```
+    ///
+    /// ```
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let bytes = Response::empty(204).serialize(true);
+    /// assert_eq!(bytes, b"HTTP/1.1 204 No Content\r\n\r\n");
     /// ```
     #[must_use]
     pub fn serialize(&self, keep_alive: bool) -> Vec<u8> {
@@ -739,7 +747,9 @@ impl Response {
         out.clear();
         // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
         let date_len = if date.is_some() { 37 } else { 0 };
-        out.reserve(64 + date_len + self.body.len());
+        // Content-Length を書けない応答に body を残すと、次の応答の先頭と誤読される（レスポンス分割）。
+        let body = (!forbids_content_length(self.status)).then_some(self.body.as_slice());
+        out.reserve(64 + date_len + body.map_or(0, <[u8]>::len));
         let reason = reason_phrase(self.status);
         out.extend_from_slice(b"HTTP/1.1 ");
         write_decimal(out, usize::from(self.status));
@@ -747,14 +757,18 @@ impl Response {
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
         self.write_common_headers(out, date);
-        out.extend_from_slice(b"Content-Length: ");
-        write_decimal(out, self.body.len());
-        out.extend_from_slice(b"\r\n");
+        if let Some(body) = body {
+            out.extend_from_slice(b"Content-Length: ");
+            write_decimal(out, body.len());
+            out.extend_from_slice(b"\r\n");
+        }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
         }
         out.extend_from_slice(b"\r\n");
-        out.extend_from_slice(&self.body);
+        if let Some(body) = body {
+            out.extend_from_slice(body);
+        }
     }
 
     /// `Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く（3 直列化経路で共有）。
@@ -971,6 +985,13 @@ impl Response {
     }
 }
 
+/// `Content-Length` の送出が禁じられるステータス（1xx・204、RFC 9110 8.6）かどうか。
+///
+/// 304 は任意で送れるため含めない（[`Response::is_bodyless_status`] とは集合が異なる）。
+fn forbids_content_length(status: u16) -> bool {
+    matches!(status, 100..=199 | 204)
+}
+
 /// 非負整数 `n` を 10 進 ASCII として `out` へ追記する。
 ///
 /// [`Response::serialize_into`] がステータス・`Content-Length` の直列化に使う非公開ヘルパ
@@ -997,7 +1018,8 @@ fn write_decimal(out: &mut Vec<u8>, mut n: usize) {
 /// 既知ステータスコードの reason phrase を返す固定テーブル。
 ///
 /// - 収載: RFC 9110 の 2xx〜5xx（非推奨の 305 と未使用の 306・418 を除く）と、IANA 登録のうち
-///   アプリが普通に返すもの。1xx は最終応答でないため載せない
+///   アプリが普通に返すもの。1xx は最終応答でないため載せない（WebSocket の 101 は
+///   `plugin-websocket` が固定のバイト列で直接送り、この表を通らない）
 /// - 413 は RFC 9110 の "Content Too Large" でなく、既存の "Payload Too Large" を保つ
 /// - 未知のコード: 空文字列（`HTTP/1.1 <code> \r\n`。RFC 9112 4 節で省略可能）
 fn reason_phrase(status: u16) -> &'static str {
@@ -1285,19 +1307,51 @@ mod tests {
                 lines.next(),
                 Some(format!("HTTP/1.1 {status} {reason}").as_str())
             );
-            // ボディを持てないコードの Content-Length の有無は、この試験では固定しない。
-            let headers: Vec<_> = lines
-                .filter(|l| {
-                    !(Response::is_bodyless_status(status) && l.starts_with("Content-Length:"))
-                })
-                .collect();
-            let want: &[&str] = if Response::is_bodyless_status(status) {
+            let headers: Vec<_> = lines.collect();
+            // 1xx・204 だけ Content-Length を禁じる（RFC 9110 8.6）。304 と 205 は出す。
+            let want: &[&str] = if matches!(status, 100..=199 | 204) {
                 &[]
             } else {
                 &["Content-Length: 0"]
             };
             assert_eq!(headers, want, "status {status}");
             assert_eq!(body, "", "status {status}");
+        }
+    }
+
+    /// 1xx・204 は、ボディを誤って載せても Content-Length とボディのどちらも書かない。
+    #[test]
+    fn serialize_omits_content_length_and_body_for_1xx_and_204() {
+        let date = HttpDate::from_unix_secs(784_111_777);
+        for (status, reason) in [(100, ""), (101, ""), (199, ""), (204, "No Content")] {
+            for body in [&b""[..], b"must not be sent"] {
+                let res = Response::new(status, body.to_vec())
+                    .with_header("X-A", "b")
+                    .unwrap();
+                let head = format!("HTTP/1.1 {status} {reason}\r\nX-A: b\r\n");
+                for (keep_alive, connection) in [(true, ""), (false, "Connection: close\r\n")] {
+                    let want = format!("{head}{connection}\r\n");
+                    assert_eq!(res.serialize(keep_alive), want.as_bytes());
+                    let mut buf = b"stale".to_vec();
+                    res.serialize_into(keep_alive, &mut buf);
+                    assert_eq!(buf, want.as_bytes());
+                    res.serialize_into_with_date(keep_alive, Some(&date), &mut buf);
+                    let want =
+                        format!("{head}Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n{connection}\r\n");
+                    assert_eq!(buf, want.as_bytes());
+                }
+            }
+        }
+    }
+
+    /// Content-Length を省くのは 1xx・204 だけで、205・304 は省かない。
+    #[test]
+    fn serialize_keeps_content_length_for_205_and_304() {
+        for (status, reason) in [(205, "Reset Content"), (304, "Not Modified")] {
+            assert_eq!(
+                Response::empty(status).serialize(true),
+                format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\n\r\n").as_bytes()
+            );
         }
     }
 
