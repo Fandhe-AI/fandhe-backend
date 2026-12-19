@@ -109,9 +109,12 @@ EOF
 # 除去しないと、CRLF で保存された判定記録では見出し行自体が "## 見出し\r" となり
 # "$0 == h" の完全一致が常に失敗し、判定区分が存在するにもかかわらず「欠落」として
 # fail-closed で拒否してしまう（正当な記録を誤って弾く形の抜け穴）。
+#
+# LC_ALL=C は必須。macOS の awk は UTF-8 ロケールの "==" を照合順序で比べ、異なる日本語の
+# 見出しを等しいと判定することがある。
 extract_section() {
     local file="$1" heading="$2"
-    awk -v h="## ${heading}" '
+    LC_ALL=C awk -v h="## ${heading}" '
         { sub(/\r$/, "") }
         $0 == h { found=1; next }
         found && index($0, "## ") == 1 { found=0 }
@@ -127,7 +130,7 @@ extract_section() {
 # "\r" を除去した本文を受け取るため、ここでは追加の除去は不要。
 extract_subsection() {
     local file="$1" heading="$2"
-    extract_section "${file}" "${H_THREE_AXES}" | awk -v h="### ${heading}" '
+    extract_section "${file}" "${H_THREE_AXES}" | LC_ALL=C awk -v h="### ${heading}" '
         $0 == h { found=1; next }
         found && index($0, "### ") == 1 { found=0 }
         found { print }
@@ -137,7 +140,7 @@ extract_subsection() {
 # セクション本文の最初の非空行を返す（トリム済み）。プレースホルダ判定・空欄判定に使う。
 # 末尾の "\r" も除去する（extract_section 側で既に除去済みだが、防御的に二重で扱う）。
 first_nonblank_line() {
-    printf '%s\n' "$1" | awk 'NF { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }'
+    printf '%s\n' "$1" | LC_ALL=C awk 'NF { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }'
 }
 
 # 欄が「空欄」または「未記入プレースホルダ（<...> 形式）」なら真を返す（fail-closed 対象）。

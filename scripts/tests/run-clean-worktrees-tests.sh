@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 PASS_COUNT=0
+SKIP_COUNT=0
 FAIL_COUNT=0
 
 fail() {
@@ -90,6 +91,8 @@ setup_repo() {
 run_clean_in() {
     local repo="$1"
     shift
+    # 空だとスクリプトの既定値（実リポジトリ）に倒れるため、必ず拒否する。
+    [ -n "${repo}" ] && [ -d "${repo}" ] || { echo "テストの不具合: リポジトリの指定が不正" >&2; exit 2; }
     FANDHE_BACKEND_CLEAN_WORKTREES_REPO_ROOT="${repo}" bash "${SCRIPTS_DIR}/clean-worktrees.sh" "$@"
 }
 
@@ -240,8 +243,192 @@ else
 fi
 rm -rf "${REPO6}" "${OUTSIDE_DIR}"
 
+# ディレクトリの有無を判定する。
+assert_dir_kept() {
+    if [ -d "$2" ]; then pass "$1"; else fail "$1（削除された）"; fi
+}
+assert_dir_gone() {
+    if [ -e "$2" ]; then fail "$1（残っている）"; else pass "$1"; fi
+}
+
+echo "===== ケース7: リンク経由のパスで入っても、登録済み（clean/dirty/locked）と SELF は削除されない ====="
+REPO7="$(setup_repo)"
+LINK_DIR7="$(mktemp -d)"
+ln -s "${REPO7}" "${LINK_DIR7}/repo"
+(
+    cd "${REPO7}"
+    git worktree add -q -b wt-locked-branch .claude/worktrees/wt-locked >/dev/null
+    git worktree lock .claude/worktrees/wt-locked
+    git worktree add -q -b wt-self-branch .claude/worktrees/wt-self >/dev/null
+)
+WT7="${REPO7}/.claude/worktrees"
+out7="$(run_clean_in "${LINK_DIR7}/repo" 2>&1)"
+assert_contains "リンク経由でも clean は REGISTERED[clean]" "${out7}" "REGISTERED[clean]  wt-clean"
+assert_contains "リンク経由でも dirty は REGISTERED[dirty]" "${out7}" "REGISTERED[dirty]  wt-dirty"
+assert_contains "リンク経由でも locked は REGISTERED[locked]" "${out7}" "REGISTERED[locked]  wt-locked"
+assert_contains "リンク経由でも孤児は 1 件だけ" "${out7}" "孤児（削除候補）: 1 件"
+out7_self="$(run_clean_in "${LINK_DIR7}/repo/.claude/worktrees/wt-self" 2>&1)"
+assert_contains "リンク経由でも実行中の worktree は SELF" "${out7_self}" "SELF  wt-self"
+run_clean_in "${LINK_DIR7}/repo/.claude/worktrees/wt-self" --apply --no-salvage >/dev/null 2>&1
+run_clean_in "${LINK_DIR7}/repo" --apply --no-salvage >/dev/null 2>&1
+for name in wt-clean wt-dirty wt-locked wt-self; do
+    assert_dir_kept "リンク経由の --apply 後も ${name} は残る" "${WT7}/${name}"
+done
+if [ -f "${WT7}/wt-dirty/dirty.txt" ]; then
+    pass "リンク経由の --apply 後も未コミットの変更が残る"
+else
+    fail "リンク経由の --apply で未コミットの変更が失われた"
+fi
+assert_dir_gone "リンク経由の --apply でも孤児は削除される" "${WT7}/wt-orphan"
+rm -rf "${REPO7}" "${LINK_DIR7}"
+
+echo "===== ケース8: .claude/worktrees 自体がリンクなら、登録済みを見分け、リンク先の実体は何も消さない ====="
+REPO8="$(setup_repo)"
+OUTSIDE8="$(mktemp -d)"
+(
+    cd "${REPO8}"
+    rm -rf .claude/worktrees
+    git worktree prune
+    ln -s "${OUTSIDE8}" .claude/worktrees
+    git worktree add -q -b wt-linked-branch .claude/worktrees/wt-linked >/dev/null
+    mkdir "${OUTSIDE8}/external-data"
+    echo "must survive" > "${OUTSIDE8}/external-data/important.txt"
+)
+out8="$(run_clean_in "${REPO8}" --apply --no-salvage 2>&1)"
+assert_contains "リンク先にある登録済み worktree は REGISTERED" "${out8}" "REGISTERED[clean]  wt-linked"
+assert_contains "リンク先の未登録ディレクトリは削除をスキップする" "${out8}" "削除 0 件 / スキップ 1 件"
+assert_dir_kept "リンク先の登録済み worktree は残る" "${OUTSIDE8}/wt-linked"
+assert_dir_kept "リンク先の外部データは残る" "${OUTSIDE8}/external-data"
+rm -rf "${REPO8}" "${OUTSIDE8}"
+
+echo "===== ケース9: 登録済み worktree を指す直下のリンクは削除候補にならない ====="
+REPO9="$(setup_repo)"
+ln -s wt-dirty "${REPO9}/.claude/worktrees/wt-alias"
+out9="$(run_clean_in "${REPO9}" --apply --no-salvage 2>&1)"
+assert_contains "登録済み worktree へのリンクは REGISTERED" "${out9}" "REGISTERED[dirty]  wt-alias"
+assert_dir_kept "登録済み worktree へのリンクは残る" "${REPO9}/.claude/worktrees/wt-alias"
+assert_dir_kept "リンク先の登録済み worktree は残る" "${REPO9}/.claude/worktrees/wt-dirty"
+rm -rf "${REPO9}"
+
+echo "===== ケース10: 登録簿を読めないときは何も削除せず失敗する ====="
+REAL_GIT="$(command -v git)"
+for mode in fail empty; do
+    REPO10="$(setup_repo)"
+    SHIM10="$(mktemp -d)"
+    # git worktree list だけを差し替える（fail: 非 0 で終了、empty: 何も出力せず成功）。
+    cat >"${SHIM10}/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "worktree list" ]; then
+    [ "${mode}" = empty ]
+    exit
+fi
+exec "${REAL_GIT}" "\$@"
+EOF
+    chmod +x "${SHIM10}/git"
+    rc10=0
+    PATH="${SHIM10}:${PATH}" run_clean_in "${REPO10}" --apply --no-salvage >/dev/null 2>&1 || rc10=$?
+    if [ "${rc10}" -eq 1 ]; then
+        pass "worktree list が ${mode} のとき終了コード 1"
+    else
+        fail "worktree list が ${mode} のとき終了コード 1 にならない（実際: ${rc10}）"
+    fi
+    for name in wt-clean wt-dirty wt-orphan; do
+        assert_dir_kept "worktree list が ${mode} のとき ${name} は残る" "${REPO10}/.claude/worktrees/${name}"
+    done
+    rm -rf "${REPO10}" "${SHIM10}"
+done
+
+# 入れ子の worktree を持つリポジトリを作る。feat は孤児、feature は登録済み。
+# nest-<状態>/deep/wt に登録済みの worktree を置く。
+setup_nested_repo() {
+    local dir name
+    dir="$(setup_repo)"
+    (
+        cd "${dir}"
+        for name in clean dirty locked self; do
+            git worktree add -q -b "nest-${name}" ".claude/worktrees/nest-${name}/deep/wt" >/dev/null
+        done
+        echo "uncommitted" > .claude/worktrees/nest-dirty/deep/wt/dirty.txt
+        git worktree lock .claude/worktrees/nest-locked/deep/wt
+        git worktree add -q -b feature-branch .claude/worktrees/feature >/dev/null
+        mkdir .claude/worktrees/feat
+    )
+    printf '%s' "${dir}"
+}
+
+# 入れ子の worktree が残り、孤児の feat だけが消えたことを確かめる。
+assert_nested_kept() {
+    local label="$1" root="$2/.claude/worktrees" name
+    for name in clean locked self; do
+        assert_dir_kept "${label}: 入れ子の ${name} は残る" "${root}/nest-${name}/deep/wt"
+    done
+    if [ -f "${root}/nest-dirty/deep/wt/dirty.txt" ]; then
+        pass "${label}: 入れ子の dirty は未コミットの変更ごと残る"
+    else
+        fail "${label}: 入れ子の dirty の未コミットの変更が失われた"
+    fi
+    assert_dir_kept "${label}: 登録済みの feature は残る" "${root}/feature"
+    assert_dir_gone "${label}: 孤児の feat は削除される" "${root}/feat"
+}
+
+echo "===== ケース11: 配下に登録済み・実行中の worktree を含むディレクトリは削除されない ====="
+for mode in direct link; do
+    REPO11="$(setup_nested_repo)"
+    LINK_DIR11="$(mktemp -d)"
+    ln -s "${REPO11}" "${LINK_DIR11}/repo"
+    base11="${REPO11}"
+    if [ "${mode}" = link ]; then base11="${LINK_DIR11}/repo"; fi
+    out11="$(run_clean_in "${base11}" 2>&1)"
+    for name in clean dirty locked self; do
+        assert_contains "${mode}: nest-${name} は理由付きで削除対象外と表示する" "${out11}" "CONTAINS-WORKTREE  nest-${name}"
+    done
+    assert_contains "${mode}: feat は feature と混同せず孤児と判定する" "${out11}" "ORPHAN  feat  "
+    # 実行中の worktree から動かした後、メインからも動かす。
+    run_clean_in "${base11}/.claude/worktrees/nest-self/deep/wt" --apply --no-salvage >/dev/null 2>&1 || true
+    run_clean_in "${base11}" --apply --no-salvage >/dev/null 2>&1 || true
+    assert_nested_kept "${mode}" "${REPO11}"
+    rm -rf "${REPO11}" "${LINK_DIR11}"
+done
+
+echo "===== ケース12: 棚卸しの後に登録された worktree も、削除直前の再検証で守られる ====="
+REPO12="$(setup_repo)"
+(cd "${REPO12}" && git worktree add -q -b late-branch .claude/worktrees/late/wt >/dev/null)
+SHIM12="$(mktemp -d)"
+# 1 回目の git worktree list だけ late/wt のレコードを落とす。
+cat >"${SHIM12}/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "worktree list" ] && [ ! -e "${SHIM12}/called" ]; then
+    : >"${SHIM12}/called"
+    "${REAL_GIT}" "\$@" | awk 'BEGIN { RS = ""; ORS = "\n\n" } !/late\/wt/'
+    exit
+fi
+exec "${REAL_GIT}" "\$@"
+EOF
+chmod +x "${SHIM12}/git"
+out12="$(PATH="${SHIM12}:${PATH}" run_clean_in "${REPO12}" --apply --no-salvage 2>&1)" || true
+assert_contains "棚卸しの時点では late は孤児に見える" "${out12}" "ORPHAN  late"
+assert_contains "再検証で late の削除をスキップする" "${out12}" "削除 1 件 / スキップ 1 件"
+assert_dir_kept "棚卸しの後に登録された worktree は残る" "${REPO12}/.claude/worktrees/late/wt"
+rm -rf "${REPO12}" "${SHIM12}"
+
+echo "===== ケース13: 大文字・小文字の表記が違っても登録済みと判定する ====="
+REPO13="$(setup_nested_repo)"
+VARIANT13="$(dirname "${REPO13}")/$(basename "${REPO13}" | tr '[:lower:]' '[:upper:]')"
+if [ "${VARIANT13}" != "${REPO13}" ] && [ "${VARIANT13}" -ef "${REPO13}" ]; then
+    out13="$(run_clean_in "${VARIANT13}" 2>&1)" || true
+    assert_contains "表記違い: 直下の登録済みは REGISTERED" "${out13}" "REGISTERED[dirty]  wt-dirty"
+    assert_contains "表記違い: 入れ子の登録済みは CONTAINS-WORKTREE" "${out13}" "CONTAINS-WORKTREE  nest-dirty"
+    run_clean_in "${VARIANT13}" --apply --no-salvage >/dev/null 2>&1 || true
+    assert_dir_kept "表記違い: 直下の登録済みは残る" "${REPO13}/.claude/worktrees/wt-dirty"
+    assert_nested_kept "表記違い" "${REPO13}"
+else
+    echo "SKIP: 大文字・小文字の表記違い（一時ディレクトリのファイルシステムが大文字・小文字を区別する）"
+    SKIP_COUNT=$((SKIP_COUNT + 1))
+fi
+rm -rf "${REPO13}"
+
 echo "===================================="
-echo "PASS: ${PASS_COUNT} / FAIL: ${FAIL_COUNT}"
+echo "PASS: ${PASS_COUNT} / FAIL: ${FAIL_COUNT} / SKIP: ${SKIP_COUNT}"
 if [ "${FAIL_COUNT}" -ne 0 ]; then
     exit 1
 fi

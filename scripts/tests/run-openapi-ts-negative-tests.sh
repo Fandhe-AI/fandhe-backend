@@ -110,10 +110,14 @@ fi
 echo ""
 echo "===== node/npm 不在時の fail-closed 挙動 ====="
 
-node_dir="$(dirname "$(command -v node)")"
-filtered_path="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -vF -- "${node_dir}" | paste -sd: -)"
+# 判定までに使う外部コマンドだけを置いた PATH で実行する。PATH から node のディレクトリを
+# 除く方式は、node が複数ある環境や /usr/bin にある環境で「node 不在」を作れない。
+no_node_bin="$(mktemp -d)"
+trap 'rm -rf "${no_node_bin}"' EXIT
+ln -s "$(command -v dirname)" "${no_node_bin}/dirname"
+bash_path="$(command -v bash)"
 set +e
-no_tool_output="$(PATH="${filtered_path}" bash "${NEGATIVE_SH}" 2>&1)"
+no_tool_output="$(PATH="${no_node_bin}" "${bash_path}" "${NEGATIVE_SH}" 2>&1)"
 actual=$?
 set -e
 if [ "${actual}" -ne 0 ]; then
