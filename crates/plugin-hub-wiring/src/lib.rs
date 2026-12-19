@@ -43,7 +43,8 @@
 //! [`outbox`]・[`consent`] は `docs/design/outbox-consent-integration.md` §4.1 の trait 境界で、ゲート通過**後**に
 //! ハンドラ層から呼ぶ。インメモリ実装のみを含み、PostgreSQL 実装は利用側が提供する。
 //! これらはゲートから自動では呼ばれない。[`AuditSink`]・[`OutboxStore`]・[`ConsentStore`] は利用者がハンドラから呼ぶ。
-//! 監査フィールドの実 micro-service-hub（PoC-13 標準）との厳密な整合は未確認（`docs/acceptance/req9-hub-e2e.md`）。
+//! 監査フィールドの PoC-13 標準との厳密な整合は未確認。実 micro-service-hub との E2E は未実施
+//! （`docs/acceptance/req9-hub-e2e.md` の「状態」節）。
 
 pub mod audit;
 pub mod auth;

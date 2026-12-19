@@ -5,7 +5,8 @@
 //! 「越境 404（他テナント所有）」を監査ログ上で区別できない。本モジュールは越境試行を
 //! `cross_tenant_attempt` カテゴリとして記録する。**外部応答は 404 のまま**（存在秘匿を維持）で、
 //! 内部の監査ログだけで区別する（[`TenantLookupOutcome::resolve`] が挙動同一性を保証）。
-//! フィールドは最小スキーマで、PoC-13 標準との厳密な整合は実 hub では未確認（`docs/acceptance/req9-hub-e2e.md`）。
+//! フィールドは最小スキーマで、PoC-13 標準との厳密な整合は未確認。実 hub との E2E は未実施
+//! （`docs/acceptance/req9-hub-e2e.md` の「状態」節）。
 //!
 //! # 呼び出し元は利用者
 //!
@@ -174,32 +175,55 @@ impl AuditEvent {
 /// # Examples
 ///
 /// ハンドラから呼ぶ例。`Server::gate` に [`crate::gate::TenantGate`] を登録済みであることが前提で、
-/// 未登録なら常に 401 になる。所有権の判定はデータ層の結果に、`resolve` の第 3 引数の `0` は
-/// 現在時刻（UNIX 秒）に置き換える。
+/// 未登録なら常に 401 になる。データ層の判定と `0`（UNIX 秒）は実際の値に置き換える。
 ///
 /// ```
-/// use std::sync::Arc;
+/// use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 /// use fandhe_backend_http::response::Response;
 /// use fandhe_backend_plugin_hub_wiring::{
-///     AuditContext, AuditSink, MemoryAuditSink, TenantGate, TenantLookupOutcome,
+///     AuditContext, AuditEvent, AuditSink, TenantGate, TenantLookupOutcome,
 /// };
 /// use fandhe_backend_routes::Router;
 ///
-/// // 実運用では利用者が実装した `AuditSink` を渡す。
-/// let sink: Arc<dyn AuditSink> = Arc::new(MemoryAuditSink::new());
+/// /// 件数だけを数える例。実運用では欠落しない記録先へ送る。
+/// #[derive(Default)]
+/// struct CountingSink(AtomicUsize);
+///
+/// impl AuditSink for CountingSink {
+///     fn record(&self, _event: AuditEvent) {
+///         self.0.fetch_add(1, Ordering::Relaxed);
+///     }
+/// }
+///
+/// fn respond(
+///     outcome: TenantLookupOutcome<Vec<u8>>,
+///     sink: &dyn AuditSink,
+///     ctx: &AuditContext,
+/// ) -> Response {
+///     match outcome.resolve(sink, ctx, 0) {
+///         Some(item) => Response::new(200, item),
+///         None => Response::empty(404),
+///     }
+/// }
+///
+/// let sink = Arc::new(CountingSink::default());
+/// let handler_sink = Arc::clone(&sink);
 /// let router = Router::new().route("GET", "/items/1", move |head, _body| {
 ///     let Ok(tenant) = TenantGate::verified(head) else {
 ///         return Response::empty(401);
 ///     };
-///     // データ層が「他テナントの所有物」と判定した場合。
-///     let outcome: TenantLookupOutcome<Vec<u8>> = TenantLookupOutcome::CrossTenantAttempt;
 ///     let ctx = AuditContext::new(tenant.org_id(), head.method(), head.path(), "items-api");
-///     match outcome.resolve(&*sink, &ctx, 0) {
-///         Some(item) => Response::new(200, item),
-///         None => Response::empty(404),
-///     }
+///     // データ層が「他テナントの所有物」と判定した場合。
+///     respond(TenantLookupOutcome::CrossTenantAttempt, &*handler_sink, &ctx)
 /// });
 /// # let _ = router;
+///
+/// // 応答はどちらも 404 で、越境だけが記録される。
+/// let ctx = AuditContext::new("org-b", "GET", "/items/1", "items-api");
+/// assert_eq!(respond(TenantLookupOutcome::NotFound, &*sink, &ctx).status, 404);
+/// assert_eq!(sink.0.load(Ordering::Relaxed), 0);
+/// assert_eq!(respond(TenantLookupOutcome::CrossTenantAttempt, &*sink, &ctx).status, 404);
+/// assert_eq!(sink.0.load(Ordering::Relaxed), 1);
 /// ```
 pub trait AuditSink: Send + Sync {
     /// 監査イベントを記録する。上記契約（非ブロッキング・非 lossy）を守ること。
