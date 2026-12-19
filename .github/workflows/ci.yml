@@ -680,7 +680,7 @@ jobs:
 
       # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
       # cargo・ネットワーク不要の版の照合だけをここで行う。
-      - name: standalone-crates-io-check.sh --versions-only（examples/README.md の版の照合）
+      - name: standalone-crates-io-check.sh --versions-only（templates・examples の版の照合）
         run: |
           bash scripts/tests/run-standalone-crates-io-tests.sh
           bash scripts/standalone-crates-io-check.sh --versions-only

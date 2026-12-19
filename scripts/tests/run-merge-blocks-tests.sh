@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # merge-blocks.py（#1090 の臨時の連結道具）が、静穏未達（BLOCKED）件数を合算して残すことを確かめる。
+# 前提: jq・python3。呼び出し元: ci.yml の unsafe-triage ジョブ。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 D="${ROOT}/benches/reports/data/issue1090-w2-pinned"

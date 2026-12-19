@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-standalone-crates-io-tests.sh: standalone-crates-io-check.sh --versions-only のセルフテスト。
-# 一時ディレクトリのフィクスチャで、examples/README.md と各サンプルの版の照合を確かめる
+# 一時ディレクトリのフィクスチャで、templates/*・examples/* と examples/README.md の版の照合を確かめる
 # （ネットワーク・cargo 不要。crates.io からのビルド検証は対象外）。
 # 終了コード: 0 全件成功 / 1 失敗
 # shellcheck disable=SC2016 # フィクスチャの Markdown のバッククォートは展開させない
@@ -13,12 +13,12 @@ trap 'rm -rf -- "${tmp}"' EXIT
 
 fail=0
 
-# 版 1 つのサンプル（name version）を作る。パッケージ自身の版は照合の対象外であることも兼ねて確かめる。
-write_example() {
-    mkdir -p "${tmp}/examples/$1"
-    cat >"${tmp}/examples/$1/Cargo.toml" <<TOML
+# 版 1 つのクレート（ディレクトリ version）を作る。パッケージ自身の版は照合の対象外であることも兼ねて確かめる。
+write_crate() {
+    mkdir -p "${tmp}/$1"
+    cat >"${tmp}/$1/Cargo.toml" <<TOML
 [package]
-name = "$1"
+name = "${1##*/}"
 version = "0.1.0"
 
 [dependencies]
@@ -31,9 +31,10 @@ TOML
 }
 write_readme() { printf '%s\n' "$@" >"${tmp}/examples/README.md"; }
 reset_fixture() {
-    rm -rf -- "${tmp}/examples"
-    write_example with-a 1.2.3
-    write_example with-b 1.2.3
+    rm -rf -- "${tmp}/examples" "${tmp}/templates"
+    write_crate templates/app 1.2.3
+    write_crate examples/with-a 1.2.3
+    write_crate examples/with-b 1.2.3
     write_readme '- 依存は `version = "1.2.3"` + `path = "../../crates/..."` の併記。'
 }
 
@@ -71,8 +72,25 @@ rm -- "${tmp}/examples/README.md"
 expect "README なし" 1 "README.md が見つかりません" --versions-only
 
 reset_fixture
-write_example with-b 1.2.2
-expect "サンプル間の不揃い" 1 "揃っていません" --versions-only
+write_crate examples/with-b 1.2.2
+expect "サンプル間の不揃い" 1 "1.2.2 examples/with-b/Cargo.toml" --versions-only
+
+reset_fixture
+write_crate templates/app 1.2.2
+expect "テンプレートだけ古い" 1 "1.2.2 templates/app/Cargo.toml" --versions-only
+
+reset_fixture
+sed '/^fandhe-backend-http/s/1\.2\.3/1.2.2/' "${tmp}/templates/app/Cargo.toml" >"${tmp}/new.toml"
+mv -- "${tmp}/new.toml" "${tmp}/templates/app/Cargo.toml"
+expect "テンプレートの依存の一部だけ古い" 1 "1.2.2 templates/app/Cargo.toml" --versions-only
+
+reset_fixture
+printf '[package]\nname = "app"\nversion = "1.2.3"\n' >"${tmp}/templates/app/Cargo.toml"
+expect "テンプレートから版を読み取れない" 1 "templates/app/Cargo.toml から" --versions-only
+
+reset_fixture
+rm -rf -- "${tmp}/templates/app"
+expect "テンプレート 0 件" 1 "templates/*/Cargo.toml が 1 件も見つかりません" --versions-only
 
 reset_fixture
 printf '[package]\nname = "with-b"\nversion = "1.2.3"\n' >"${tmp}/examples/with-b/Cargo.toml"
@@ -80,7 +98,7 @@ expect "サンプルから版を読み取れない" 1 "with-b/Cargo.toml から"
 
 reset_fixture
 rm -rf -- "${tmp}/examples/with-a" "${tmp}/examples/with-b"
-expect "サンプル 0 件" 1 "1 件も見つかりません" --versions-only
+expect "サンプル 0 件" 1 "examples/*/Cargo.toml が 1 件も見つかりません" --versions-only
 
 # 全体の実行でも、ビルドの前に照合で止まる。
 reset_fixture
