@@ -56,6 +56,7 @@
   タスクセット（G-01〜G-10）・`third-party-feasibility-verify.sh` の後方互換拡張
   （4 値受理・`check_conditional_fields`・`--task-ids`）を記述）
 - [`fuzzing.md`](./fuzzing.md): fuzz 実行環境（nightly / 代替 fuzzer）の整備
+- [`fuzzing-connection-coverage.md`](./fuzzing-connection-coverage.md): 接続レベルの差分 fuzz が守る範囲・失われた検証・陰性対照
   （TASK-15.3-1、#87、Conditional Go 条件(4)。cargo-fuzz 選定根拠・nightly pin 方針・
   fuzz target 一覧・smoke（CI 常設）と本実行（#88）の 2 段構えを記述）
 - [`http-buffer-reuse-tcp-nodelay.md`](./http-buffer-reuse-tcp-nodelay.md): `fandhe-backend-http`
