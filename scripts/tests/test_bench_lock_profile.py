@@ -143,6 +143,7 @@ class Definitions(Base):
         self.assertEqual({k: s[k] for k in ("source", "sessions", "measured", "unavailable", "slow", "slow_signature", "slow_unavailable", "ctxt_unavailable")},
                          {"source": "b1", "sessions": "7", "measured": "1", "unavailable": "6", "slow": "2", "slow_signature": "1", "slow_unavailable": "1",
                           "ctxt_unavailable": "2"})
+        self.assertEqual(s["slow_undetermined"], "0")
 
 
 class AllocCompareArms(Base):
@@ -162,6 +163,13 @@ class AllocCompareArms(Base):
         got = {r["impl"]: (r["sessions"], r["measured"], r["slow"], r["slow_signature"], r["slow_vol_ctxt"]) for r in rows_of(out)}
         self.assertEqual(got, {"glibc": ("8", "8", "1", "1", "1"), "glibcaa": ("8", "8", "1", "1", "1"),
                                "mimalloc": ("8", "8", "0", "0", "0"), "jemalloc": ("8", "8", "0", "0", "0")})
+        # プロファイルは 8 回そろっても、RPS が欠けた回は遅速を決められない（「消えた」の 0/80 に紛れさせない）
+        part = self.t / "client-part.out"
+        client_out(part, {k: v for k, v in rps.items() if k != ("mimalloc", 5)})
+        rc, out, err = run_main(["--input", str(self.pack()), "--client-out", str(part), "--format", "summary"])
+        self.assertEqual(rc, 0, err)
+        got = {r["impl"]: (r["measured"], r["slow"], r["slow_undetermined"]) for r in rows_of(out)}
+        self.assertEqual((got["mimalloc"], got["jemalloc"]), (("8", "0", "1"), ("8", "0", "0")))
         rc, out, _ = run_main(["--input", str(self.pack()), "--client-out", str(co)])
         r = next(x for x in rows_of(out) if x["impl"] == "mimalloc" and x["session"] == "0")
         self.assertEqual((r["median_src"], r["rps"], r["cpu_us_per_req"]), ("own", "60200.0", ""))  # client.out だけなら CPU/req は空欄
@@ -208,6 +216,8 @@ class ReferenceMedian(Base):
         a = [r for r in rows if r["impl"] == "actix"]
         self.assertTrue(all((r["median_src"], r["median_rps"], r["slow"]) == ("ref", "61000.0", "1") for r in f))  # 58000 < 61000 x 0.975
         self.assertTrue(all((r["median_src"], r["median_rps"], r["slow"]) == ("ref", "", "") for r in a))  # 参照に無い系統は自分で補わない
+        rc, out, _ = run_main(["--input", str(self.pack()), "--client-out", str(co), "--ref-judge-json", str(ref), "--format", "summary"])
+        self.assertEqual({r["impl"]: r["slow_undetermined"] for r in rows_of(out)}, {"actix": "4", "fandhe": "0"})
 
 
 class Formats(Base):
