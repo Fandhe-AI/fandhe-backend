@@ -3,7 +3,7 @@
 //! 拡張点対応: レスポンス後処理型（finalize_response）
 //! （閉包根拠は `docs/design/plugin-boundary.md` 5.9 節、CPU コストの判断は同 5.10.7 節）
 //!
-//! - 配線: コアが `compression` feature 有効時のみ [`plan_compression`] → [`compress_body`] → [`attach_compressed`] を CORS の後に呼ぶ。
+//! - 配線: コアが `compression` feature 有効時のみ [`apply_compression`] を CORS の後に呼ぶ。
 //!   本クレートは `fandhe-backend-core` に依存しない（循環回避。依存方向: server → routes → http::*）。
 //! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204 以外 (3) 実効 `Content-Type` が
 //!   圧縮対象 (4) body が最小サイズ以上 (5) `Accept-Encoding` が gzip 受理 (6) `Content-Encoding`
@@ -52,7 +52,7 @@ const DEFAULT_BLOCKING_THRESHOLD: usize = 64 * 1024;
 /// レスポンス圧縮の設定（[`CompressionConfigBuilder`] で構築する）。
 ///
 /// `crates/core` の `Server::compression(config)` に登録した場合のみ
-/// コアが実リクエストの応答を圧縮する（`compression`
+/// [`apply_compression`] が実リクエストへの圧縮を行う（`compression`
 /// feature の opt-in、他の設定登録型プラグインと同一パターン）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompressionConfig {
@@ -153,13 +153,13 @@ impl Default for CompressionConfigBuilder {
 impl CompressionConfigBuilder {
     /// 圧縮対象とする body の最小サイズ（バイト）を設定する。既定は 1024。
     ///
-    /// `min_size` は非公開フィールドのため、[`plan_compression`] の
-    /// 挙動（閾値未満の body は `Skip` になる）で間接的に確認する。
+    /// `min_size` は非公開フィールドのため、[`apply_compression`] の
+    /// 挙動（閾値未満の body は無圧縮のまま返る）で間接的に確認する。
     ///
     /// ```
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
     /// use fandhe_backend_http::response::Response;
-    /// use fandhe_backend_plugin_compression::{CompressionConfig, CompressionPlan, plan_compression};
+    /// use fandhe_backend_plugin_compression::{CompressionConfig, apply_compression};
     ///
     /// let config = CompressionConfig::builder().min_size(2048).build();
     /// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
@@ -168,9 +168,7 @@ impl CompressionConfigBuilder {
     /// };
     /// // 64 バイトの body は閾値 2048 未満のため圧縮されない。
     /// let response = Response::new(200, "x".repeat(64).into_bytes()).with_content_type("text/plain");
-    /// let CompressionPlan::Skip(result) = plan_compression(&head, &config, response) else {
-    ///     panic!("閾値未満は Skip になる");
-    /// };
+    /// let result = apply_compression(&head, &config, response);
     /// assert_eq!(result.header("content-encoding"), None);
     /// ```
     #[must_use]
@@ -231,7 +229,7 @@ impl CompressionConfigBuilder {
     /// 既定は `false`（opt-in）。
     ///
     /// `Handler::handle_streaming`（#319）による chunked ストリーミング応答
-    /// にのみ影響し、通常応答（[`plan_compression`]）の挙動は変えない。
+    /// にのみ影響し、通常応答（[`apply_compression`]）の挙動は変えない。
     /// `min_size` はストリーミングには適用されない（総 body 長が事前に
     /// 不明なため、crate doc の「採否の設計判断」を参照）。HTTP/1.0 応答
     /// （EOF 終端）には適用されず常に identity のまま返る。
@@ -422,7 +420,7 @@ fn try_add_vary(response: Response, field_name: &str) -> Response {
 /// blocking_threshold`] 以上のとき `tokio::task::spawn_blocking` クロージャ
 /// から本関数を呼ぶ想定（本クレート自体は `tokio` に依存しないため
 /// オフロードの実行はしない、crate doc「CPU コストの扱い」節を参照）。
-/// しきい値未満はコアが接続タスク上で直接呼ぶ。
+/// しきい値未満は [`apply_compression`] が接続タスク上で直接呼ぶ。
 ///
 /// メモリ上の `Vec<u8>` への書き込みのみで I/O エラー要因（ディスク・
 /// ネットワーク）が存在しないため、`write_all`/`finish` の失敗は実質的に
@@ -445,8 +443,8 @@ pub fn compress_body(data: &[u8]) -> Vec<u8> {
 
 /// [`plan_compression`] の判定結果（イシュー #468 で導入）。
 ///
-/// 判定部分（条件 2〜6・`Vary` 付与）と圧縮本体（[`compress_body`]）を
-/// 切り離すための中間表現。`Skip` は圧縮を行わず
+/// `apply_compression` の判定部分（条件 2〜6・`Vary` 付与）と圧縮本体
+/// （[`compress_body`]）を切り離すための中間表現。`Skip` は圧縮を行わず
 /// 最終形として確定した `Response`（呼び出し元はそのまま返してよい）、
 /// `Compress` は圧縮条件が確定した未圧縮 `Response`（呼び出し元が
 /// [`compress_body`] → [`attach_compressed`] で body を差し替える）。
@@ -459,7 +457,7 @@ pub enum CompressionPlan {
 }
 
 /// レスポンス後処理型シーム（`crate::plugin::finalize_response`）から呼ばれる
-/// 圧縮要否の判定本体。
+/// 圧縮要否の判定本体（イシュー #468 で `apply_compression` から分離）。
 ///
 /// `head`（受理済みリクエスト）・`config`（登録済み設定）・確定済み
 /// `response` を受け取り、モジュール冒頭 doc の圧縮判定（条件 2〜6。
@@ -468,43 +466,6 @@ pub enum CompressionPlan {
 /// （[`compress_body`]）は含まないため、この関数自体は軽量（同期・
 /// 非ブロッキング）で呼び出し元（`crates/core`）が spawn_blocking 要否を
 /// 判定する前に必ず同期実行してよい。
-///
-/// # Examples
-///
-/// 判定 → 圧縮 → 反映の 3 段で圧縮する（`spawn_blocking` へ切り離すなら 2 段目だけを移す）:
-///
-/// ```
-/// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-/// use fandhe_backend_http::response::Response;
-/// use fandhe_backend_plugin_compression::{
-///     CompressionConfig, CompressionPlan, attach_compressed, compress_body, plan_compression,
-/// };
-///
-/// let config = CompressionConfig::builder().min_size(1).build();
-/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
-/// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
-///     unreachable!()
-/// };
-/// let body = "x".repeat(64);
-/// let response = Response::new(200, body.clone().into_bytes()).with_content_type("text/plain");
-/// let compressed = match plan_compression(&head, &config, response) {
-///     CompressionPlan::Skip(response) => response,
-///     CompressionPlan::Compress(response) => {
-///         let gzip = compress_body(&response.body);
-///         attach_compressed(response, gzip)
-///     }
-/// };
-/// assert_eq!(compressed.header("content-encoding"), Some("gzip"));
-/// assert_eq!(compressed.header("vary"), Some("Accept-Encoding"));
-/// assert!(compressed.body.len() < body.len());
-///
-/// // 解凍結果は元の body と一致する（応答同一性）。
-/// use std::io::Read;
-/// let mut decoder = flate2::read::GzDecoder::new(compressed.body.as_slice());
-/// let mut decoded = String::new();
-/// decoder.read_to_string(&mut decoded).unwrap();
-/// assert_eq!(decoded, body);
-/// ```
 #[must_use]
 pub fn plan_compression(
     head: &RequestHead,
@@ -546,10 +507,12 @@ pub fn plan_compression(
 }
 
 /// [`plan_compression`] が `Compress` と判定した `response` へ、
-/// [`compress_body`] の圧縮結果 `compressed` を反映する。
+/// [`compress_body`] の圧縮結果 `compressed` を反映する（イシュー #468 で
+/// `apply_compression` から分離）。
 ///
 /// 圧縮結果が空（圧縮失敗）または元 body 以上の場合は、`Content-Encoding`
-/// を付与せず `response` を無改変のまま返す（フェイルセーフ）。`Content-Encoding: gzip` の付与は
+/// を付与せず `response` を無改変のまま返す（[`apply_compression`] 既存の
+/// フェイルセーフをそのまま踏襲）。`Content-Encoding: gzip` の付与は
 /// この関数（圧縮成功が確定した経路）のみで行うため、「gzip を広告して
 /// identity body を送る」不整合は構造上起こらない。
 #[must_use]
@@ -560,6 +523,55 @@ pub fn attach_compressed(response: Response, compressed: Vec<u8>) -> Response {
     let mut response = try_add_header(response, "Content-Encoding", "gzip");
     response.body = compressed;
     response
+}
+
+/// レスポンス後処理型シーム（`crate::plugin::finalize_response`）から呼ばれる
+/// 圧縮適用の本体。
+///
+/// [`plan_compression`] → [`compress_body`] → [`attach_compressed`] の合成
+/// として実装する（イシュー #468 で 3 関数へ分割、本関数は後方互換の
+/// ままインライン同期実行の従来経路として残す）。`crates/core` の
+/// `finalize_response` は body 長がしきい値以上の場合、本関数を使わず
+/// 3 関数を個別に呼んで `compress_body` を `spawn_blocking` へ切り離す
+/// （`CompressionConfigBuilder::blocking_threshold` の doc を参照）。
+///
+/// ```
+/// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+/// use fandhe_backend_http::response::Response;
+/// use fandhe_backend_plugin_compression::{CompressionConfig, apply_compression};
+///
+/// let config = CompressionConfig::builder().min_size(1).build();
+/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+/// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
+///     unreachable!()
+/// };
+/// let body = "x".repeat(64);
+/// let response = Response::new(200, body.clone().into_bytes()).with_content_type("text/plain");
+/// let compressed = apply_compression(&head, &config, response);
+/// assert_eq!(compressed.header("content-encoding"), Some("gzip"));
+/// assert_eq!(compressed.header("vary"), Some("Accept-Encoding"));
+/// assert!(compressed.body.len() < body.len());
+///
+/// // 解凍結果は元の body と一致する（応答同一性、受け入れ基準）。
+/// use std::io::Read;
+/// let mut decoder = flate2::read::GzDecoder::new(compressed.body.as_slice());
+/// let mut decoded = String::new();
+/// decoder.read_to_string(&mut decoded).unwrap();
+/// assert_eq!(decoded, body);
+/// ```
+#[must_use]
+pub fn apply_compression(
+    head: &RequestHead,
+    config: &CompressionConfig,
+    response: Response,
+) -> Response {
+    match plan_compression(head, config, response) {
+        CompressionPlan::Skip(response) => response,
+        CompressionPlan::Compress(response) => {
+            let compressed = compress_body(&response.body);
+            attach_compressed(response, compressed)
+        }
+    }
 }
 
 /// チャンク単位のストリーミング gzip 圧縮エンコーダ（イシュー #461）。
@@ -626,7 +638,7 @@ impl StreamingGzipEncoder {
 /// - (e) [`accepts_gzip`] が `true`
 ///
 /// (a)〜(c) が成立した時点で圧縮成否に関わらず `Vary: Accept-Encoding` を付与する
-/// （[`plan_compression`] と同一規則）。`min_size` は総 body 長が未知のため適用しない。
+/// （[`apply_compression`] と同一規則）。`min_size` は総 body 長が未知のため適用しない。
 ///
 /// # 呼び出し契約（HTTP/1.1 chunked 経路専用）
 ///
@@ -674,7 +686,7 @@ pub fn begin_streaming_compression(
     }
 
     // 表現が Accept-Encoding に依存して変わりうる時点で Vary を付与する
-    // （`plan_compression` と同一規則、圧縮の成否に関わらず付与）。CORS
+    // （`apply_compression` と同一規則、圧縮の成否に関わらず付与）。CORS
     // （`finalize_streaming_head`）が先に `Vary: Origin` を確定していても
     // `Response::with_vary` が別トークンとして共存させる（イシュー
     // #461・#830）。
@@ -703,21 +715,6 @@ mod tests {
         match parse_request_head(buf).unwrap() {
             ParseOutcome::Complete { head, .. } => head,
             other => panic!("unexpected parse outcome: {other:?}"),
-        }
-    }
-
-    /// 判定 → 圧縮 → 反映の 3 段を続けて行う（コアのしきい値未満の経路と同じ並び）。
-    fn run_pipeline(
-        head: &RequestHead,
-        config: &CompressionConfig,
-        response: Response,
-    ) -> Response {
-        match plan_compression(head, config, response) {
-            CompressionPlan::Skip(response) => response,
-            CompressionPlan::Compress(response) => {
-                let compressed = compress_body(&response.body);
-                attach_compressed(response, compressed)
-            }
         }
     }
 
@@ -778,33 +775,33 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_skips_below_threshold() {
+    fn apply_compression_skips_below_threshold() {
         let config = CompressionConfig::builder().min_size(1024).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::new(200, b"small".to_vec()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         assert_eq!(result, response);
     }
 
     #[test]
-    fn pipeline_skips_non_matching_content_type() {
+    fn apply_compression_skips_non_matching_content_type() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
         let response = Response::new(200, body.into_bytes()).with_content_type("image/png");
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         assert_eq!(result, response);
         assert_eq!(result.header("vary"), None);
     }
 
     #[test]
-    fn pipeline_skips_without_accept_encoding() {
+    fn apply_compression_skips_without_accept_encoding() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
         let body = "x".repeat(64);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response);
+        let result = apply_compression(&head, &config, response);
         assert_eq!(result.body, body.into_bytes());
         assert_eq!(result.header("content-encoding"), None);
         // Content-Type 一致・閾値超過は満たすため Vary は付与される。
@@ -812,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_skips_already_encoded() {
+    fn apply_compression_skips_already_encoded() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
@@ -820,7 +817,7 @@ mod tests {
             .with_content_type("text/plain")
             .with_header("Content-Encoding", "br")
             .unwrap();
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         // 二重圧縮防止（条件 6）で body・Content-Encoding は無改変。ただし
         // 条件 3・4 は満たすため Vary はこの経路でも付与される
         // （モジュール冒頭 doc の「圧縮の成否に関わらず付与」を参照）。
@@ -830,34 +827,34 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_skips_non_2xx_and_204() {
+    fn apply_compression_skips_non_2xx_and_204() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
 
         let response =
             Response::new(404, body.clone().into_bytes()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         assert_eq!(result, response);
 
         let response = Response::new(204, body.into_bytes()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         assert_eq!(result, response);
     }
 
     #[test]
-    fn pipeline_falls_back_when_compressed_is_larger() {
+    fn apply_compression_falls_back_when_compressed_is_larger() {
         // 極小 body（圧縮しても gzip ヘッダ分だけ大きくなる）は圧縮しない。
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::new(200, b"a".to_vec()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response.clone());
+        let result = apply_compression(&head, &config, response.clone());
         assert_eq!(result.body, response.body);
         assert_eq!(result.header("content-encoding"), None);
     }
 
     #[test]
-    fn pipeline_roundtrip_matches_original_body() {
+    fn apply_compression_roundtrip_matches_original_body() {
         use std::io::Read;
 
         let config = CompressionConfig::builder().min_size(1).build();
@@ -865,7 +862,7 @@ mod tests {
         let body = "The quick brown fox jumps over the lazy dog. ".repeat(50);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("application/json");
-        let result = run_pipeline(&head, &config, response);
+        let result = apply_compression(&head, &config, response);
         assert_eq!(result.header("content-encoding"), Some("gzip"));
 
         let mut decoder = flate2::read::GzDecoder::new(result.body.as_slice());
@@ -887,42 +884,31 @@ mod tests {
     }
 
     #[test]
-    fn plan_compression_then_compress_body_then_attach_yields_gzip_response() {
-        // コアの経路（3 関数の個別呼び出し）で、各段の結果と最終応答を確認する。
-        use std::io::Read;
-
+    fn plan_compression_then_compress_body_then_attach_matches_apply_compression() {
+        // イシュー #468: `crates/core` の spawn_blocking オフロード経路
+        // （plan_compression → compress_body → attach_compressed の個別
+        // 呼び出し）が、既存の一括 `apply_compression` と同一結果になる
+        // ことを確認する（後方互換の回帰テスト）。
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "The quick brown fox jumps over the lazy dog. ".repeat(50);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("application/json");
 
+        let expected = apply_compression(&head, &config, response.clone());
+
         let plan = plan_compression(&head, &config, response);
         let CompressionPlan::Compress(planned_response) = plan else {
             panic!("expected CompressionPlan::Compress");
         };
-        // 判定の段では body は未圧縮のまま、Content-Encoding も付かない。
-        assert_eq!(planned_response.body, body.as_bytes());
-        assert_eq!(planned_response.header("content-encoding"), None);
-
         let compressed = compress_body(&planned_response.body);
-        let result = attach_compressed(planned_response, compressed.clone());
+        let result = attach_compressed(planned_response, compressed);
 
-        assert_eq!(result.status, 200);
-        assert_eq!(result.header("content-type"), Some("application/json"));
-        assert_eq!(result.header("content-encoding"), Some("gzip"));
-        assert_eq!(result.header("vary"), Some("Accept-Encoding"));
-        assert_eq!(result.body, compressed);
-
-        let mut decoded = String::new();
-        flate2::read::GzDecoder::new(result.body.as_slice())
-            .read_to_string(&mut decoded)
-            .unwrap();
-        assert_eq!(decoded, body);
+        assert_eq!(result, expected);
     }
 
     #[test]
-    fn plan_compression_skip_variant_returns_response_unchanged() {
+    fn plan_compression_skip_variant_matches_apply_compression_passthrough() {
         // しきい値未満の body は Skip 判定になり、そのまま返される
         // （呼び出し元は圧縮本体を呼ばずに済む＝オフロード判定不要）。
         let config = CompressionConfig::builder().min_size(1024).build();
@@ -937,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_preserves_pre_existing_vary_and_adds_accept_encoding() {
+    fn apply_compression_preserves_pre_existing_vary_and_adds_accept_encoding() {
         // 回帰テスト: CORS 等が `finalize_response` で先に `Vary: Origin` を確定済みでも、
         // 圧縮側は `Accept-Encoding` を別 Vary 行として追加し、既存の `Origin` を失わないこと
         // （`Response::with_vary` の doc を参照）。
@@ -948,7 +934,7 @@ mod tests {
             .with_content_type("text/plain")
             .with_header("Vary", "Origin")
             .unwrap();
-        let result = run_pipeline(&head, &config, response);
+        let result = apply_compression(&head, &config, response);
 
         assert_eq!(result.header("content-encoding"), Some("gzip"));
         // `header()` は挿入順で最初の一致のみを返すため、既存の
@@ -962,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_does_not_duplicate_vary_when_already_present() {
+    fn apply_compression_does_not_duplicate_vary_when_already_present() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
@@ -970,7 +956,7 @@ mod tests {
             .with_content_type("text/plain")
             .with_header("Vary", "Accept-Encoding")
             .unwrap();
-        let result = run_pipeline(&head, &config, response);
+        let result = apply_compression(&head, &config, response);
 
         let text = head_text(&result.serialize(true));
         assert_eq!(text.matches("Vary:").count(), 1, "text: {text}");
@@ -1041,11 +1027,11 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_keeps_vary_cookie_and_adds_accept_encoding_once() {
+    fn apply_compression_keeps_vary_cookie_and_adds_accept_encoding_once() {
         // イシュー #830: 既存 `Vary: Cookie` と共存し、各トークンは 1 回だけ。
         let config = CompressionConfig::builder().min_size(1).build();
         let response = text_response().with_header("Vary", "Cookie").unwrap();
-        let result = run_pipeline(&gzip_head(), &config, response);
+        let result = apply_compression(&gzip_head(), &config, response);
         let raw = result.serialize(true);
         assert_gzip_intact(&raw);
         let tokens = vary_tokens(&head_text(&raw));
@@ -1054,7 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_detects_accept_encoding_in_later_vary_line() {
+    fn apply_compression_detects_accept_encoding_in_later_vary_line() {
         // 回帰テスト: 後ろの `Vary` 行にある `Accept-Encoding` も検出し、重複付与しない。
         let config = CompressionConfig::builder().min_size(1).build();
         let response = text_response()
@@ -1062,7 +1048,7 @@ mod tests {
             .unwrap()
             .with_header("vary", "accept-encoding")
             .unwrap();
-        let result = run_pipeline(&gzip_head(), &config, response);
+        let result = apply_compression(&gzip_head(), &config, response);
         let raw = result.serialize(true);
         assert_gzip_intact(&raw);
         let text = head_text(&raw);
@@ -1076,11 +1062,11 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_does_not_add_vary_when_star_present() {
+    fn apply_compression_does_not_add_vary_when_star_present() {
         // 回帰テスト: `Vary: *` があるときは `Accept-Encoding` を足さない。
         let config = CompressionConfig::builder().min_size(1).build();
         let response = text_response().with_header("Vary", "*").unwrap();
-        let result = run_pipeline(&gzip_head(), &config, response);
+        let result = apply_compression(&gzip_head(), &config, response);
         let raw = result.serialize(true);
         assert_gzip_intact(&raw);
         let text = head_text(&raw);

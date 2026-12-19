@@ -8,9 +8,6 @@
 （内部で `cargo run --release --example compression_blocking_micro_bench
 -p fandhe-backend-core --features compression` を実行）。
 
-追記: 本レポートの `apply_compression` は 0.7.0 で削除済み。測定当時の記述のまま残す
-（通常応答の圧縮は `plan_compression` → `compress_body` → `attach_compressed` の 3 段で行う）。
-
 実行環境: 本 worktree の開発コンテナ（release ビルド、`benches/README.md` の
 「複数回計測・中央値評価」規約に合わせ各 body サイズ 100 回・ディスパッチ
 コストは 1000 回計測して中央値を採用）。2 回の再実行でいずれもほぼ同一の

@@ -1,6 +1,6 @@
 //! `compression` feature 配線の統合テスト（feature 有効側）。
 //!
-//! `crate::plugin::finalize_response`（非公開シーム）経由で gzip 圧縮が実リクエスト応答へ
+//! `crate::plugin::finalize_response`（非公開シーム）経由で `apply_compression` が実リクエスト応答へ
 //! 適用されることを、`tokio::io::duplex` で駆動する `handle_connection` を通して確認する:
 //! - `Server::compression(config)` 登録 + `Accept-Encoding: gzip` → `Content-Encoding: gzip` で、
 //!   解凍後 body が元と同一（応答同一性）
@@ -855,7 +855,7 @@ async fn streaming_response_compress_streaming_enabled_map_response_204_skips_bo
     assert!(!head.contains("Content-Encoding"), "head: {head}");
     assert!(!head.contains("Transfer-Encoding"), "head: {head}");
     // bodyless 判定は Vary 付与判定（条件 (b) の前）より先に early return
-    // するため、`plan_compression` の 204 と同じく Vary も付与されない
+    // するため、`apply_compression` の 204 と同じく Vary も付与されない
     // （`begin_streaming_compression` の条件判定順を参照）。
     assert!(!head.contains("Vary"), "head: {head}");
     assert!(body.is_empty(), "body: {body:?}");
