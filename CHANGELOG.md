@@ -59,6 +59,10 @@
   `unsafe` はなく、時刻は秒単位で thread-local にキャッシュします（ヒープ確保なし）。
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
+- `fandhe-backend-plugin-cors`: `is_preflight` がメソッドの大文字小文字を区別するようになりました（RFC 9110 9.1）。
+  `options` や `Options` はプリフライトと判定しません。`Router` は以前から完全一致で照合するため、これらの要求は
+  従来も `options_fallback` に届かず、その応答（405 など）に `Server::cors` の CORS ヘッダが付くようになる点だけが変わります。
+  ブラウザのプリフライトは常に大文字の `OPTIONS` なので影響しません。
 
 ### Removed
 
@@ -102,7 +106,7 @@
 - `fandhe-backend-core`: `Handler::handle_exempt_preflight` を追加（既定は `None`）。免除された要求は `Handler::handle` に届かず、
   このメソッドを実装しない独自の `Handler` では 403 になります。`Router` を包むハンドラは内側の `Router` へ委譲してください。
 - `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
-  これへの委譲になり、挙動は変わりません。
+  これの再公開になりました（呼び出し方は同じ。判定の変更は上の Changed を参照）。
 - `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
   `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
   `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。

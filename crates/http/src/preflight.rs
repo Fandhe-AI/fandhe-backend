@@ -15,7 +15,8 @@ const REQUEST_METHOD: &str = "access-control-request-method";
 /// 要求が CORS プリフライトの 3 条件を満たすか判定する。
 ///
 /// `OPTIONS` メソッド・`Origin` ヘッダ・`Access-Control-Request-Method` ヘッダがすべて揃った
-/// ときだけ `true`。ヘッダの重複や空値は見ないため、**認証の免除には使わず** [`CorsPreflight::detect`]
+/// ときだけ `true`。メソッドは大文字小文字を区別する（RFC 9110 9.1。`options` は対象外）。
+/// ヘッダの重複や空値は見ないため、**認証の免除には使わず** [`CorsPreflight::detect`]
 /// を使うこと。
 ///
 /// ```
@@ -32,7 +33,7 @@ const REQUEST_METHOD: &str = "access-control-request-method";
 /// ```
 #[must_use]
 pub fn is_preflight(head: &RequestHead) -> bool {
-    head.method().eq_ignore_ascii_case("OPTIONS")
+    head.method() == "OPTIONS"
         && head.header(ORIGIN).is_some()
         && head.header(REQUEST_METHOD).is_some()
 }
@@ -63,7 +64,7 @@ pub struct CorsPreflight(());
 impl CorsPreflight {
     /// 次をすべて満たす要求だけを厳密なプリフライトと判定する。判断できないものは `None`。
     ///
-    /// - [`is_preflight`] が真で、メソッドが `OPTIONS` と完全一致（大文字小文字を区別）
+    /// - [`is_preflight`] が真
     /// - 対象が `/` で始まる（`OPTIONS *` などを除く）
     /// - `Origin` がちょうど 1 つで、空でなく、空白と `,` を含まない（`null` は可）
     /// - `Access-Control-Request-Method` がちょうど 1 つで、RFC 9110 の token
@@ -71,7 +72,7 @@ impl CorsPreflight {
     ///   ないか `0`（ブラウザのプリフライトは資格情報も本文も持たない）
     #[must_use]
     pub fn detect(head: &RequestHead) -> Option<Self> {
-        if !is_preflight(head) || head.method() != "OPTIONS" || !head.target().starts_with('/') {
+        if !is_preflight(head) || !head.target().starts_with('/') {
             return None;
         }
         let origin = single(head, ORIGIN)?;
@@ -118,12 +119,16 @@ mod tests {
     use super::*;
     use crate::request::{ParseOutcome, parse_request_head};
 
-    fn detect(line: &str, headers: &[&str]) -> bool {
+    fn parse(line: &str, headers: &[&str]) -> RequestHead {
         let raw = format!("{line} HTTP/1.1\r\n{}\r\n\r\n", headers.join("\r\n"));
         match parse_request_head(raw.as_bytes()).unwrap() {
-            ParseOutcome::Complete { head, .. } => CorsPreflight::detect(&head).is_some(),
+            ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("incomplete"),
         }
+    }
+
+    fn detect(line: &str, headers: &[&str]) -> bool {
+        CorsPreflight::detect(&parse(line, headers)).is_some()
     }
 
     const O: &str = "Origin: https://app.example";
@@ -141,6 +146,17 @@ mod tests {
                 "Content-Length: 0",
             ]
         ));
+    }
+
+    /// メソッドは大文字小文字を区別する（RFC 9110 9.1）。`Router` の照合とも一致させる。
+    #[test]
+    fn method_is_case_sensitive() {
+        assert!(is_preflight(&parse("OPTIONS /a", &[O, M])));
+        for method in ["options", "Options", "oPTIONS", "OPTIONs"] {
+            let head = parse(&format!("{method} /a"), &[O, M]);
+            assert!(!is_preflight(&head), "{method}");
+            assert!(CorsPreflight::detect(&head).is_none(), "{method}");
+        }
     }
 
     #[test]
