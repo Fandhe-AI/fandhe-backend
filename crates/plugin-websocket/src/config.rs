@@ -2,7 +2,7 @@
 //!
 //! コア側（`crates/core/src/server.rs` の `Server::websocket`、`websocket`
 //! feature 限定 API）がビルダーを通じてこの型を組み立て、
-//! `crate::matches` / `crate::handle_upgrade` へ渡す。設定はビルド時・起動時
+//! `crate::matches` / `crate::handle_upgrade_with_peer_addr` へ渡す。設定はビルド時・起動時
 //! の静的値のみで構成し、リクエスト内容からは導出しない。
 
 use std::fmt;

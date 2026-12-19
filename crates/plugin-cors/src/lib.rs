@@ -237,7 +237,8 @@ fn try_add_vary(response: Response, field_name: &str) -> Response {
 /// `OPTIONS` メソッド・`Origin` ヘッダ・`Access-Control-Request-Method`
 /// ヘッダの 3 条件がすべて揃った場合のみ `true`（Fetch 仕様のプリフライト
 /// 判定基準）。`fandhe_backend_routes::Router::options_fallback` へ渡す
-/// ハンドラ内で、明示登録 OPTIONS ルートとの切り分けに使う想定。
+/// ハンドラ内で、明示登録 OPTIONS ルートとの切り分けに使う想定。定義は認証ゲートの免除判定と
+/// 共有する [`fandhe_backend_http::preflight::is_preflight`]（本関数はその公開名を保つ委譲）。
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -257,9 +258,7 @@ fn try_add_vary(response: Response, field_name: &str) -> Response {
 /// ```
 #[must_use]
 pub fn is_preflight(head: &RequestHead) -> bool {
-    head.method().eq_ignore_ascii_case("OPTIONS")
-        && head.header("origin").is_some()
-        && head.header("access-control-request-method").is_some()
+    fandhe_backend_http::preflight::is_preflight(head)
 }
 
 /// CORS プリフライト応答を組み立てる。

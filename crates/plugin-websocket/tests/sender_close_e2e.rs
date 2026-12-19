@@ -3,7 +3,7 @@
 //!
 //! `handler.rs` の doc test・単体テストは `handler::channel` を直接使う内部
 //! 経路（順序保証・検証・2 回目以降の呼び出し等）を検証済み。本ファイルは
-//! `sender_closed_e2e.rs` / `server_push_e2e.rs` と同様に `handle_upgrade`
+//! `sender_closed_e2e.rs` / `server_push_e2e.rs` と同様に `handle_upgrade_with_peer_addr`
 //! を実際に駆動し、`on_open` から spawn したタスクが `WsSender::send` →
 //! `WsSender::close` を呼ぶ経路を通しで確認する。
 //!
@@ -24,7 +24,7 @@ use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext,
     WsOutcome, WsSendError, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use tokio::io::AsyncReadExt;
@@ -62,7 +62,7 @@ async fn read_http_response_line<S: tokio::io::AsyncRead + Unpin>(stream: &mut S
 }
 
 /// テスト共通: ハンドシェイクを成立させ、クライアント側 `WebSocketStream` と
-/// サーバ側 `handle_upgrade` タスクを返す（`sender_closed_e2e.rs` と同一
+/// サーバ側 `handle_upgrade_with_peer_addr` タスクを返す（`sender_closed_e2e.rs` と同一
 /// 実装、キャンセルは `std::future::pending` で無期限 pending にする）。
 async fn spawn_session(
     config: WebSocketConfig,
@@ -76,12 +76,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

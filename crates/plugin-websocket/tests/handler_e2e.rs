@@ -11,7 +11,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -221,7 +221,7 @@ impl WsMessageHandler for FailingHandler {
 }
 
 /// テスト共通: ハンドシェイクを成立させ、クライアント側 `WebSocketStream` と
-/// サーバ側の `handle_upgrade` タスクを返す。
+/// サーバ側の `handle_upgrade_with_peer_addr` タスクを返す。
 async fn spawn_session(
     config: WebSocketConfig,
 ) -> (
@@ -234,12 +234,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -276,12 +277,13 @@ async fn spawn_session_with_request_target(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -406,7 +408,7 @@ async fn server_initiated_close_completes_handshake() {
     );
 }
 
-/// ケース 5: ハンドラ `Err` で接続がクローズされ `handle_upgrade` が
+/// ケース 5: ハンドラ `Err` で接続がクローズされ `handle_upgrade_with_peer_addr` が
 /// `WsError::Handler` を返す。
 #[tokio::test]
 async fn handler_error_closes_connection_as_handler_error() {
@@ -569,12 +571,13 @@ async fn on_open_is_not_called_when_handshake_fails() {
     };
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
-    let result = handle_upgrade(
+    let result = handle_upgrade_with_peer_addr(
         server_side,
         &head,
         Vec::new(),
         &config,
         std::future::pending::<()>(),
+        None,
     )
     .await;
     assert!(result.is_err(), "unsupported version must be rejected");

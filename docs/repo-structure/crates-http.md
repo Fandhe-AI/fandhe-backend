@@ -28,6 +28,8 @@
 │   │                                    # プリフライトを opt-in フックへ委譲可能にし、明示登録された
 │   │                                    # OPTIONS ルートを常に優先しつつ未登録なら従来どおり
 │   │                                    # 405 + `Allow` を維持（CORS プラグイン前提整備、イシュー #304）。
+│   │                                    # `preflight` が CORS プリフライト判定の単一の定義と、認証ゲートが
+│   │                                    # 免除した要求の印 `CorsPreflight` を提供。
 │   │                                    # `Response::with_set_cookie` + 構築時検証済み専用型
 │   │                                    # `cookie::SetCookie` で `Set-Cookie` ヘッダを安全に構築
 │   │                                    # （RFC 6265 cookie-name/cookie-value/path-value 検証、

@@ -129,6 +129,8 @@ I/O を一切伴わない）。詳細は `docs/design/gate-peer-addr.md` を参�
 `GateOutcome` と `GateContext` は不変）。後段は `&RequestHead` から読み取るのみ。同じ型の
 `insert` が `Err` を返したら拒否を返す（fail-closed）。可視性の表は
 `docs/design/gate-request-extensions.md` 6 節を参照。
+認証ゲートがプリフライトとして免除した要求（印 `fandhe_backend_http::preflight::CorsPreflight`）は
+認証されていないため、コアは `Handler::handle_exempt_preflight`（既定は 403）だけへ渡す。
 
 ## AI エージェント向け変更ガイド
 
@@ -172,12 +174,12 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
 | `plugin-openapi` | OpenAPI ドキュメント生成 |
 | `plugin-webrtc` | in-process WebRTC（`webrtc-rs` 直接依存） |
 | `plugin-webrtc-proxy` | WebRTC シグナリングプロキシ（別プロセス切り出し型） |
-| `plugin-cors` | CORS（プリフライトは `Router::options_fallback` 経由・実リクエストへのヘッダ付与は新設のレスポンス後処理型シーム `crate::plugin::finalize_response` 経由。3 拡張点いずれにも載らない 5 番目のプラグイン境界パターン、`docs/design/plugin-boundary.md` 5.9 節） |
+| `plugin-cors` | CORS（プリフライトは `Router::options_fallback` 経由・実リクエストへのヘッダ付与は新設のレスポンス後処理型シーム `crate::plugin::finalize_response` 経由。3 拡張点いずれにも載らない 5 番目のプラグイン境界パターン、`docs/design/plugin-boundary.md` 5.9 節。認証ゲートとの併用は `exempt_cors_preflight`（既定無効）で、免除した要求は `Handler::handle_exempt_preflight` だけへ渡る。5.9.5a 節） |
 | `plugin-compression` | レスポンス圧縮（gzip）。`plugin-cors` と同じ `finalize_response` シームの第 2 インスタンス（CORS の後に逐次適用、イシュー #321）。ステータス・`Content-Type`・body サイズ・`Accept-Encoding` の判定基準を満たす場合のみフェイルセーフに圧縮。外部依存は `flate2` のみ、`docs/design/plugin-boundary.md` 5.10 節） |
 | `plugin-static` | 静的ファイル配信（パスインターセプト型 `try_intercept` + `spawn_blocking` 変種、`Server::static_files(config)` 登録時のみ応答。パストラバーサル対策は二層防御（字句検証 + canonicalize 後の root 配下検証）、`docs/design/plugin-boundary.md` 5.11 節、イシュー #318） |
-| `plugin-jwt` | 汎用 JWT 検証（REQ-16。`RequestGate` 上の `JwtGate`、RS256・ES256、`iss`/`aud`/`typ`/許可 `alg` 必須の `JwtPolicy`、JWKS 鍵集合、検証結果キャッシュ。Gate 型・依存逆転型で core に feature なし、`docs/design/plugin-boundary.md` 5.6 節・`docs/design/jwt-verify-plugin.md`） |
+| `plugin-jwt` | 汎用 JWT 検証（REQ-16。`RequestGate` 上の `JwtGate`、RS256・ES256、`iss`/`aud`/`typ`/許可 `alg` 必須の `JwtPolicy`、JWKS 鍵集合、検証結果キャッシュ。`exempt_cors_preflight` で厳密なプリフライトだけを認証の対象外にできる（既定無効）。Gate 型・依存逆転型で core に feature なし、`docs/design/plugin-boundary.md` 5.6 節・`docs/design/jwt-verify-plugin.md`） |
 | `plugin-csrf` | CSRF 検査ゲート（REQ-17。`RequestGate` 上の `CsrfGate`。`GET`/`HEAD`/`OPTIONS` 以外を `Sec-Fetch-Site` / `Origin` で検査し、両ヘッダなしは拒否、除外パスは完全一致のみ、拒否は本文なしの `403`。Gate 型で core に feature なし、外部依存なし、`#![forbid(unsafe_code)]`、`docs/design/plugin-boundary.md` 5.6.6 節） |
-| `plugin-hub-wiring` | hub 共通配線（`RequestGate` 上の `TenantGate`。JWT 検証は `plugin-jwt` へ委譲 → `org_id` 抽出 → フェイルクローズ。依存逆転型プラグイン、`docs/design/plugin-boundary.md` 5.6 節）。越境アクセス監査ログ（`audit` モジュール、`cross_tenant_attempt` カテゴリ。「正当な 404」と「越境 404」を外部応答同一のまま監査ログのみで区別、TASK-9.6・#89） |
+| `plugin-hub-wiring` | hub 共通配線（`RequestGate` 上の `TenantGate`。JWT 検証は `plugin-jwt` へ委譲 → `org_id` 抽出 → フェイルクローズ。`exempt_cors_preflight` は `plugin-jwt` と同じ。依存逆転型プラグイン、`docs/design/plugin-boundary.md` 5.6 節）。越境アクセス監査ログ（`audit` モジュール、`cross_tenant_attempt` カテゴリ。「正当な 404」と「越境 404」を外部応答同一のまま監査ログのみで区別、TASK-9.6・#89） |
 | `axum-ref` | 性能比較用参照実装 |
 
 ### レスポンス側 chunked ストリーミング送信（`Handler::handle_streaming`、イシュー #319）
@@ -525,7 +527,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ### 位置づけ・呼び出し順序
 
-- `handle_upgrade`（`crates/plugin-websocket/src/lib.rs`）が 101 応答（Switching
+- `handle_upgrade_with_peer_addr`（`crates/plugin-websocket/src/lib.rs`）が 101 応答（Switching
   Protocols）送出**成功後**・`WebSocketStream` 構築（`session::run_session`
   呼び出し）**前**に、接続ごとに一度だけ同期呼び出しする
 - ハンドシェイク検証失敗（400/426 応答）や、101 応答送出前に世代キャンセル
@@ -536,7 +538,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ### 同期契約
 
-- 本フックは**同期**（非 `async`）である。呼び出し元（`handle_upgrade`）は
+- 本フックは**同期**（非 `async`）である。呼び出し元（`handle_upgrade_with_peer_addr`）は
   セッションループに入る前に一度だけ同期的に呼び、戻り値を待たずに処理を進める
 - `.await` を要する処理（`WsSender::send` によるメッセージ push 等）はフック
   内部で `tokio::spawn` して切り離す契約（[[coding-rust]] の「Tokio 上で
@@ -565,7 +567,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 - `crates/plugin-websocket/src/handler.rs`（`WsMessageHandler::on_open` doc
   comment、doc test 付き）
-- `crates/plugin-websocket/src/lib.rs`（`handle_upgrade` の呼び出し箇所・doc）
+- `crates/plugin-websocket/src/lib.rs`（`handle_upgrade_with_peer_addr` の呼び出し箇所・doc）
 - `docs/design/ws-cancellation-propagation.md`（世代キャンセル機構全体の設計）
 
 ## 規約: `WsHandshakeCheck` フック（ハンドシェイク受理判定、イシュー #716）

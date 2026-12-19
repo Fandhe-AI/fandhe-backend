@@ -26,7 +26,7 @@ use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsConnId, WsHandlerError, WsMessage, WsMessageHandler,
     WsOpenContext, WsOutcome, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -85,7 +85,7 @@ fn assert_101_response(response: &str) {
     );
 }
 
-/// `handle_upgrade` を 1 接続分駆動し、クライアント側 `WebSocketStream` と
+/// `handle_upgrade_with_peer_addr` を 1 接続分駆動し、クライアント側 `WebSocketStream` と
 /// サーバタスクの `JoinHandle` を返す（`server_push_e2e.rs` の
 /// `spawn_session` と同型。`target` ごとに独立した `duplex` ペアを使う）。
 async fn spawn_session(
@@ -102,12 +102,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

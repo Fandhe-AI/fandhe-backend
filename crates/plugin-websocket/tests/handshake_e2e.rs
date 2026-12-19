@@ -3,10 +3,10 @@
 //!
 //! `crates/core` の統合テスト（`crates/core/tests/websocket_upgrade.rs`）は
 //! 生 TCP + 手書きフレームでコア配線を検証する一方、本テストは本クレート
-//! 単体の `handle_upgrade` が実際の WebSocket クライアント実装
+//! 単体の `handle_upgrade_with_peer_addr` が実際の WebSocket クライアント実装
 //! （tokio-tungstenite）と相互運用できることを検証する。
 //!
-//! `handle_upgrade` は「リクエストヘッドは呼び出し元が既に解析済み」という
+//! `handle_upgrade_with_peer_addr` は「リクエストヘッドは呼び出し元が既に解析済み」という
 //! 契約（コアの `RequestGate` → `UpgradeHandler` 評価後に委譲される、
 //! `crates/core/src/server.rs` の doc を参照）のため、本テストのクライアント
 //! 側は HTTP リクエスト行を実際に書き込まない。代わりに、サーバ側が返す
@@ -14,7 +14,7 @@
 //! （ハンドシェイクなし）に切り替えてフレームをやり取りする。
 
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
 use tokio_tungstenite::WebSocketStream;
@@ -60,12 +60,13 @@ async fn handshake_succeeds_and_echoes_text_and_binary_messages() {
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -112,7 +113,7 @@ async fn handshake_succeeds_and_echoes_text_and_binary_messages() {
 async fn leftover_bytes_from_pipelined_frame_are_not_lost() {
     // クライアントが 101 応答を待たずに最初のフレームを先行送信した
     // ケース（HTTP/1.1 パイプライン相当）を模す。コア側はこの先行バイト列を
-    // `RecvBuffer::unread()` で取得し `leftover` として `handle_upgrade` へ
+    // `RecvBuffer::unread()` で取得し `leftover` として `handle_upgrade_with_peer_addr` へ
     // 渡す契約（Issue #22 実装計画 3.1 節）。
     let head = match parse_request_head(handshake_request_bytes()).unwrap() {
         ParseOutcome::Complete { head, .. } => head,
@@ -149,12 +150,13 @@ async fn leftover_bytes_from_pipelined_frame_are_not_lost() {
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             leftover,
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

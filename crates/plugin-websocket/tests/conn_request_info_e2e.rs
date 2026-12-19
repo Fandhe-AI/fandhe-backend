@@ -1,15 +1,15 @@
 //! 接続コンテキストへの接続元アドレス・主要リクエストヘッダ・query の展開の統合テスト。
 //!
 //! `peer_addr_e2e.rs` / `on_close_e2e.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで
-//! `handle_upgrade` / `handle_upgrade_with_peer_addr` を実際に駆動する。
+//! `handle_upgrade_with_peer_addr` を実際に駆動する。
 //!
 //! 検証観点:
 //!
 //! 1. `on_open`・`on_message_with_ctx`・`on_close` の 3 箇所すべてで、`WsOpenContext` / `WsConnContext` から
 //!    同一の値（`peer_addr`/`host`/`origin`/`user_agent`/`query`）を観測できること
 //!    → `all_fields_observable_at_open_message_and_close`
-//! 2. `handle_upgrade`（`peer_addr` を渡さない）・ヘッダ/query 欠落のリクエストでは、対応する値がすべて `None`
-//!    → `legacy_api_and_missing_headers_yield_none`
+//! 2. `peer_addr` に `None` を渡し、ヘッダ/query 欠落のリクエストでは、対応する値がすべて `None`
+//!    → `no_peer_addr_and_missing_headers_yield_none`
 //! 3. 上限（`MAX_CONTEXT_HEADER_VALUE_BYTES`）超過の `Origin` は切り詰められず `None` になり、他の項目は
 //!    正常に取得できること → `over_limit_header_becomes_none_others_unaffected`
 //! 4. ハンドシェイク失敗（400 応答）では `on_open`/`on_close` 自体が呼ばれないこと（フェイルクローズの対称性、
@@ -24,9 +24,7 @@ use fandhe_backend_plugin_websocket::handler::{
     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext,
     WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{
-    WebSocketConfig, handle_upgrade, handle_upgrade_with_peer_addr,
-};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::SinkExt;
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -262,11 +260,11 @@ async fn all_fields_observable_at_open_message_and_close() {
     );
 }
 
-/// (b) 旧 API とヘッダ欠落の経路: `handle_upgrade`（`peer_addr` を渡さない
-/// 後方互換ラッパー）で、Origin・User-Agent・query を送らずに接続すると、
+/// (b) 接続元なしとヘッダ欠落の経路: `handle_upgrade_with_peer_addr` の `peer_addr` に
+/// `None` を渡し、Origin・User-Agent・query を送らずに接続すると、
 /// 両コンテキストの該当フィールドがすべて `None` になること。
 #[tokio::test]
-async fn legacy_api_and_missing_headers_yield_none() {
+async fn no_peer_addr_and_missing_headers_yield_none() {
     let request = b"GET /ws HTTP/1.1\r\n\
         Host: example.com\r\n\
         Upgrade: websocket\r\n\
@@ -287,12 +285,13 @@ async fn legacy_api_and_missing_headers_yield_none() {
 
     let (server_side, mut client_side) = tokio::io::duplex(8192);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -365,12 +364,13 @@ async fn over_limit_header_becomes_none_others_unaffected() {
 
     let (server_side, mut client_side) = tokio::io::duplex(8192 + over_limit_origin.len());
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -428,12 +428,13 @@ async fn handshake_failure_skips_open_and_close() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

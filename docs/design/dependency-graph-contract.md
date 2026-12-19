@@ -961,6 +961,22 @@ E（閉包違反候補）と判定された。
 4. **正当性根拠**: 変更はコメント・説明文・テストの失敗メッセージの文言のみで、拡張点 trait と
    シームの契約・プラグイン実装ロジック・依存方向（1 節）に影響しない
 
+### 4.23 記載例（認証ゲートのプリフライト免除）
+
+`JwtGate` / `TenantGate` に `exempt_cors_preflight` を足した変更で、次が E と判定された。
+
+1. **対象コミット/PR**: PR #1343
+2. **E ファイルパス**: `crates/http/src/preflight.rs`・`crates/http/src/lib.rs`・
+   `crates/routes/src/lib.rs`・`crates/routes/tests/exempt_preflight.rs`・`CHANGELOG.md`・`Cargo.lock`
+3. **閉じない理由**: プリフライトの判定を plugin-cors と認証ゲートで共有するには、双方が依存できる
+   末端（http）に置く必要がある。免除した要求を明示登録の `OPTIONS` ルートへ渡さない判断は
+   ルート表を持つ `Router` にしかできない
+4. **正当性根拠**: ゲート自体は `RequestGate` に閉じる。http・routes が知るのは印の型
+   `CorsPreflight` だけで、プラグインのシンボルは持たず、通常の依存エッジ（1 節）も
+   増えない。plugin-jwt・plugin-hub-wiring に足した plugin-cors・plugin-csrf は併用テスト用の
+   dev-dependency で、公開物と通常のビルドには現れない
+   （`docs/design/plugin-boundary.md` 5.9.5a 節）
+
 ### 4.24 記載例（PR #1341、利用者向けの案内とサンプルの追随）
 
 利用者向けの文書の不備と、サンプルに残る古い書き方をまとめて直した変更で、
@@ -979,6 +995,18 @@ doc comment（A 判定）に加え、以下 3 件が E（閉包違反候補）�
 4. **正当性根拠**: 別名は `futures_util::future::BoxFuture` と同一の型で、サンプルの挙動は変わらない。
    `crates/` 側の変更は doc comment と doc test のみで、拡張点 trait とシームの契約・プラグイン実装
    ロジック・依存方向（1 節）に影響しない
+
+### 4.25 記載例（PR #1349、204 と 1xx の応答から `Content-Length` とボディを除く）
+
+RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Length` を期待していた試験を追随させた。
+
+1. **対象 PR**: PR #1349
+2. **E ファイルパス**: `crates/http/src/response.rs`・`crates/core/src/send_buffer.rs`・`crates/routes/src/lib.rs`・
+   `crates/routes/tests/merge.rs`・`crates/routes/tests/exempt_preflight.rs`・`CHANGELOG.md`
+3. **閉じない理由**: 応答のフレーミングは全プラグインが共有する HTTP コアの責務で、拡張点の側では直せない。
+   プラグインの試験も同じ PR で直さないと CI が落ちるため、ゲートの対象になる
+4. **正当性根拠**: 実装の変更は `crates/http/src/response.rs` の直列化だけで、他は試験と記録。公開 API・拡張点の契約・
+   依存方向（1 節）・feature 構成は変えない
 
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 

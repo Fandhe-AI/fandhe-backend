@@ -4,7 +4,7 @@
 //!
 //! 単体テスト（`src/config.rs`・`src/handler.rs` の `#[cfg(test)]`）は
 //! `handler::channel` を直接呼ぶ低レイヤの検証を担い、本ファイルは
-//! `handle_upgrade`（`WebSocketConfig` → `handler::channel(config.
+//! `handle_upgrade_with_peer_addr`（`WebSocketConfig` → `handler::channel(config.
 //! outbound_capacity)` の実配線）を経由した場合にも AC1〜AC3 が成り立つこと
 //! を確認する（`tests/server_push_e2e.rs` と同じヘルパー構成）。
 
@@ -15,7 +15,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use tokio::io::AsyncReadExt;
@@ -52,7 +52,7 @@ async fn read_http_response_line<S: tokio::io::AsyncRead + Unpin>(stream: &mut S
 }
 
 /// テスト共通: ハンドシェイクを成立させ、クライアント側 `WebSocketStream` と
-/// サーバ側 `handle_upgrade` タスクを返す（`server_push_e2e.rs` と同一実装）。
+/// サーバ側 `handle_upgrade_with_peer_addr` タスクを返す（`server_push_e2e.rs` と同一実装）。
 async fn spawn_session(
     config: WebSocketConfig,
 ) -> (
@@ -65,12 +65,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -84,7 +85,7 @@ async fn spawn_session(
 
 /// ケース 1（AC1・AC2）: `on_open` の中で `ctx.sender().try_send(...)` を
 /// `capacity + 1` 回呼ぶハンドラ。101 応答送出成功後・`run_session` 開始前に
-/// 同期的に呼ばれるため（`crate::lib::handle_upgrade` の契約）、結果は
+/// 同期的に呼ばれるため（`crate::lib::handle_upgrade_with_peer_addr` の契約）、結果は
 /// 決定的になる（クライアントの受信有無に依存しない）。
 struct TrySendOnOpenHandler {
     capacity: usize,

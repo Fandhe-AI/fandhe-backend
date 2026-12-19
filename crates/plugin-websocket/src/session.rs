@@ -1,6 +1,6 @@
 //! ハンドシェイク成立後のフレーミング処理（tokio-tungstenite への委譲）。
 //!
-//! `crate::handle_upgrade` から呼ばれ、101 応答直後のストリームを `WebSocketStream::from_partially_read`
+//! `crate::handle_upgrade_with_peer_addr` から呼ばれ、101 応答直後のストリームを `WebSocketStream::from_partially_read`
 //! へ渡す。マスク・Ping/Pong 自動応答・Close ハンドシェイクは tokio-tungstenite に委ね、Text/Binary は
 //! [`crate::handler::WsMessageHandler::on_message_with_ctx`] へ渡し、返り値
 //! （[`crate::handler::WsOutcome`]）に従い返信・継続/終了を決める。終了時は
@@ -81,7 +81,7 @@ use crate::race_cancel;
 /// （`(CloseReason, Result<(), WsError>)`）を分解し、[`crate::handler::
 /// WsMessageHandler::on_close`] を `CloseReason` 付きでちょうど 1 回呼んだ
 /// あと、従来どおり `Result<(), WsError>` のみを返す（呼び出し元
-/// `crate::handle_upgrade` および既存の `#[cfg(test)]` テストは無変更で
+/// `crate::handle_upgrade_with_peer_addr` および既存の `#[cfg(test)]` テストは無変更で
 /// 動作する。イシュー #729）。
 ///
 /// 呼び出し箇所が本関数内の 1 箇所だけであり、`run_session_inner` も
@@ -1589,7 +1589,7 @@ where
     // 各経路で 1 回だけ計算する。
     match outcome {
         Ok(WsOutcome::Reply(messages)) => {
-            // 回数上限はチャネル生成（`crate::handle_upgrade` の
+            // 回数上限はチャネル生成（`crate::handle_upgrade_with_peer_addr` の
             // `handler::channel(config.outbound_capacity)`、イシュー #709）と
             // 同じ容量値（呼び出し元がこの関数の `outbound_capacity` 引数へ
             // `config.outbound_capacity` を渡す契約。本関数のモジュール doc・
@@ -1668,7 +1668,7 @@ where
     close_and_drain(ws, None, Instant::now() + close_grace).await
 }
 
-/// キャンセル `Future`（`crate::handle_upgrade` 経由でコアの世代キャンセル
+/// キャンセル `Future`（`crate::handle_upgrade_with_peer_addr` 経由でコアの世代キャンセル
 /// シグナルへ接続、イシュー #492）発火時の切断シーケンス。
 ///
 /// `close_normally` と同型だが、close code は 1001 Going Away
@@ -1854,7 +1854,7 @@ where
 /// `run_session` の outbound 合流経路（イシュー #670）の単体テスト。
 ///
 /// `run_session` は `pub(crate)` であり、直接は呼べない。イシュー #671 で
-/// `handle_upgrade` → `WsMessageHandler::on_open` 経由の公開経路
+/// `handle_upgrade_with_peer_addr` → `WsMessageHandler::on_open` 経由の公開経路
 /// （`tests/handler_e2e.rs` 等の統合テストから到達可能）が追加されたが、
 /// 本テスト群は `run_session` の合流ロジック自体（cancel → 受信/idle →
 /// outbound の優先順位・idle_timeout 非リセット等）を `on_open`/ハンドラを
@@ -1886,7 +1886,7 @@ mod tests {
     /// テスト用の `WsConnContext`（イシュー #704）。`run_session` は
     /// `pub(crate)` の非公開シグネチャに `conn_ctx: &WsConnContext` を
     /// 要求するため、本モジュールのテストが直接呼ぶ際に使うヘルパー。
-    /// `sender` は呼び出し元が渡した `WsSender`（本番の `handle_upgrade`
+    /// `sender` は呼び出し元が渡した `WsSender`（本番の `handle_upgrade_with_peer_addr`
     /// と同様、outbound チャネルの送信側クローンを 1 個保持する）。
     fn test_conn_ctx(sender: handler::WsSender) -> WsConnContext {
         WsConnContext::new(
@@ -2488,7 +2488,7 @@ mod tests {
         let config: &'static WebSocketConfig = Box::leak(Box::new(config));
 
         let (server_side, client_side) = tokio::io::duplex(1 << 16);
-        // 実チャネル容量も設定値と一致させる（本番の `crate::lib::handle_upgrade`
+        // 実チャネル容量も設定値と一致させる（本番の `crate::lib::handle_upgrade_with_peer_addr`
         // が `handler::channel(config.outbound_capacity)` を呼ぶ契約と対応）。
         let (tx, rx) = handler::channel(CONFIGURED_CAPACITY);
         let conn_ctx = test_conn_ctx(tx);
@@ -4330,7 +4330,7 @@ mod tests {
 
         /// 本モジュールのテストで使う送信キュー容量（継続経路の排出回数上限
         /// `handler::DEFAULT_OUTBOUND_CAPACITY` と一致させる。本番の
-        /// `handle_upgrade` と同じ容量でチャネルを作るため）。
+        /// `handle_upgrade_with_peer_addr` と同じ容量でチャネルを作るため）。
         const CAPACITY: usize = handler::DEFAULT_OUTBOUND_CAPACITY;
         /// [`TestStream`] が補充する push の上限件数。`Empty` まで無制限に排出する実装では
         /// この件数ぶん補充 push が Reply/Close より先に送出されるため、ハングではなく

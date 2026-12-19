@@ -64,3 +64,6 @@ tokio = { version = "1", default-features = false, features = [
   "sync",
 ] }
 fandhe-backend-routes = { workspace = true }
+# `tests/cors_preflight.rs`（CORS・CSRF との併用）専用。path のみなので公開時は落ちる。
+fandhe-backend-plugin-cors = { path = "../plugin-cors" }
+fandhe-backend-plugin-csrf = { path = "../plugin-csrf" }

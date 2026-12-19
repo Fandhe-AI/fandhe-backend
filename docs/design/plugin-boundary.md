@@ -208,7 +208,7 @@ where
 - `leftover`: `handle_connection` はアップグレード委譲前にコア側の読み取り
   バッファを解放する（Conditional Go 条件(1)）が、解放前に
   `RecvBuffer::unread()` で退避した残余バイト列（パイプライン済みの先行
-  フレーム等）を委譲先へ引き継ぐ必要がある。`fandhe_backend_plugin_websocket::handle_upgrade`
+  フレーム等）を委譲先へ引き継ぐ必要がある。`fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`
   はこれを `WebSocketStream::from_partially_read` へそのまま渡し、先行到着
   フレームを取りこぼさない
 - `&Server`: 複数 Upgrade 型プラグインが将来増えた場合でも、各プラグインの
@@ -226,8 +226,10 @@ where
 handle_upgrade` ではなく新関数 `handle_upgrade_with_peer_addr`（既存
 `handle_upgrade` の 5 引数 + `peer_addr: Option<std::net::SocketAddr>`）へ
 委譲するようになった。既存 `handle_upgrade` は `peer_addr: None` で本関数へ
-委譲する後方互換の薄いラッパーとして残るため、上記の委譲パターン自体は
-変わらない（`peer_addr` は `handle_connection_with_permit` が保持する実
+委譲する後方互換の薄いラッパーとして残したため、上記の委譲パターン自体は
+変わらなかった。その後 `handle_upgrade` は 0.7.0 で削除し、入口は
+`handle_upgrade_with_peer_addr` だけになった（5.1 節・5.4 節のコード例は
+削除前の記録。`peer_addr` は `handle_connection_with_permit` が保持する実
 peer address をそのまま運ぶだけ。設計は
 `docs/design/ws-connection-context-and-close.md` 15 節）。
 
@@ -237,7 +239,7 @@ peer address をそのまま運ぶだけ。設計は
 の doc を参照）。コア → プラグインの optional 依存（`webrtc-proxy` と同型）
 のみを張るため、`UpgradeHandler` trait を実装するアダプタ
 （`WebSocketUpgradeAdapter`）はコア側（`crates/core/src/server.rs`）に置く。
-プラグイン自体は `matches` / `handle_upgrade` という純関数 + `WebSocketConfig`
+プラグイン自体は `matches` / `handle_upgrade_with_peer_addr` という純関数 + `WebSocketConfig`
 のみを公開する。
 
 ### 5.3 後続 Upgrade 型プラグインへの適用手順
@@ -733,6 +735,31 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 `options_fallback` 経路で既に完結しているため、同一リクエストに実リクエスト
 用の CORS ヘッダ付与ロジックを重ねて適用しないための判定。
 
+`is_preflight` の定義は `fandhe_backend_http::preflight` にあり、plugin-cors の関数はその委譲。
+認証ゲート（plugin-jwt・plugin-hub-wiring）と判定を共有し、plugin-cors への依存を足さないため。
+
+### 5.9.5a 認証ゲートとの併用（プリフライトの免除）
+
+ゲートはルーティングより先に評価するため、認証ゲートは `Authorization` を持たないプリフライトも
+401 にする（既定）。`JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を
+呼ぶと、`CorsPreflight::detect`（`is_preflight` + 重複・空・資格情報（`Authorization`・`DPoP`・`Cookie`）・`Upgrade`・本文の拒否）が
+認めた要求だけを認証せずに通す。認証の迂回にしないための分担は次のとおり。
+
+- ゲートは印 `CorsPreflight` を `RequestExtensions` に入れる。検証結果は入れない
+- コアは印のある要求で `UpgradeHandler`・`Interceptor::intercept`・`try_intercept`・
+  `Handler::handle_streaming`・`Handler::handle` を飛ばし、opt-in の受け口
+  `Handler::handle_exempt_preflight` だけを呼ぶ（既定は `None` で 403）。他のゲートは評価する
+- `Router` は `options_fallback` だけを呼ぶ。未配線なら 403、未登録のパスは 404 で、
+  明示登録の `OPTIONS` ルートと `fallback` には渡さない
+- オリジンの可否は `preflight_response` が決める（不許可は 403）。ゲートは許可リストを持たない
+
+ゲートの通過を認証済みとみなす独自の `Handler` を守るため、`handle` ではなく別の受け口にした。
+`Router` を包むハンドラは、内側の `Router` へ委譲する実装を足すとプリフライトに応答できる。
+
+残るリスク: 免除を有効にすると、認証していない相手も `Origin` を名乗るだけで、パスの有無
+（404 との差）と登録メソッドを知りうる（従来は一律 401）。プリフライトの性質上なくせないため、
+既定は無効とし、各メソッドの doc にも書く。
+
 ### 5.9.6 循環依存の回避・依存関係
 
 `crates/plugin-cors` 自体は `fandhe-backend-core` に依存しない
@@ -761,7 +788,8 @@ finalize_streaming_head`（`finalize_response` の第 4 のシーム）を新設
 乖離を防いだ（`.claude/rules/security.md` A01/A05「CORS 設定不備」対策）。
 
 **圧縮は本シームには接続しない**。5.10.1 節の `finalize_response`（CORS →
-圧縮）が使う `apply_compression` は body 全体を前提とする実装であり、
+圧縮）が当時使っていた `apply_compression`（0.7.0 で削除済み。現在は
+`plan_compression` → `compress_body` → `attach_compressed`）は body 全体を前提とする実装であり、
 `write_streaming_response` の chunked framing はコアが直接組み立て・
 producer タスクが `BodyWriter` 経由で逐次供給する設計（バックプレッシャに
 bounded mpsc を使用、`finish` 省略時は終端チャンクなしで打ち切りクローズ
@@ -903,7 +931,7 @@ gzip エンコーダ内部状態（定数有界）+ 変換中の 1 チャンク�
 `benches/reports/issue468-compression-blocking.md` を参照。
 
 **設計判断: `spawn_blocking` の起動・await はコア側（`crates/core`）に
-閉じ、`plugin-compression` に `tokio` 依存を追加しない。** `apply_compression`
+閉じ、`plugin-compression` に `tokio` 依存を追加しない。** `apply_compression`（0.7.0 で削除済み）
 を「判定（`plan_compression`、軽量・同期）」「圧縮本体（`compress_body`、
 CPU バウンド純関数）」「反映（`attach_compressed`）」の 3 関数へ分割
 公開し、`crates/core` の `finalize_response`（本イシューで `async fn` へ
@@ -1279,7 +1307,7 @@ plugin_static;` 等）。利用者は `fandhe-backend-core` への依存 + featu
   型単位の再エクスポートはプラグイン間の名前衝突リスクを生むため見送った
 - feature 無効時は再エクスポート自体が `#[cfg(feature = ...)]` で消え、依存も
   `dep:` 構文により `cargo tree` から消える（pay-for-what-you-use は不変）
-- ハンドラ本体（`try_handle_static`・`apply_compression` 等）はコア内部の
+- ハンドラ本体（`try_handle_static`・`plan_compression` 等）はコア内部の
   非公開 `plugin` モジュール（4.2 節・5.9 節のシーム）から呼ばれる実装詳細で
   あり、本再エクスポート経由での直接利用は想定しない
 - イシュー #435 で本パターンを残り全設定登録型 feature（`websocket` /

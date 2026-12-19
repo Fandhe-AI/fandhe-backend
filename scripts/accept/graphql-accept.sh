@@ -221,6 +221,7 @@ check_nfr() {
         return
     fi
 
+    ensure_log_dir graphql-accept
     local out rps_ratio_pct p95_ratio_pct
     out="$(bash "${WORKSPACE_ROOT}/benches/graphql-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr.log")" || {
         record_fail "C: NFR 無関係パス影響" "benches/graphql-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr.log" | tr '\n' ' ')"

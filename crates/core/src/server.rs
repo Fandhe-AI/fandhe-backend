@@ -71,6 +71,7 @@ use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
 use fandhe_backend_http::connection::{RequestError, read_request_with_limit, should_keep_alive};
+use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
@@ -291,6 +292,42 @@ pub trait Handler: Send + Sync {
     ) -> Option<crate::streaming::StreamingResponse> {
         None
     }
+
+    /// 認証ゲートが CORS プリフライトとして認証を免除した要求に応答する opt-in の受け口。
+    ///
+    /// 免除された要求（[`CorsPreflight`] 付き）は**認証されていない**。コアはそれを
+    /// [`Self::handle`] へ渡さず、本メソッドだけを呼ぶ。既定は `None` で、コアが 403 を返す
+    /// （ゲートの通過を認証済みとみなす既存のハンドラへ届かせない、フェイルクローズ）。
+    ///
+    /// `Router` は `options_fallback` だけを呼ぶ実装を持つ。`Router` を包む独自のハンドラは、内側の
+    /// `Router` の本メソッドへ委譲する。独自に実装する場合は、プリフライトへの応答だけを行うこと。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_core::Handler;
+    /// use fandhe_backend_http::request::RequestHead;
+    /// use fandhe_backend_routes::{HandlerFuture, Router};
+    ///
+    /// /// `Router` を包むハンドラ。プリフライトの応答は内側へ任せる。
+    /// struct Wrapped(Router);
+    ///
+    /// impl Handler for Wrapped {
+    ///     fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+    ///         self.0.handle(head, body)
+    ///     }
+    ///     fn handle_exempt_preflight(&self, head: &RequestHead) -> Option<HandlerFuture> {
+    ///         self.0.handle_exempt_preflight(head)
+    ///     }
+    /// }
+    /// # let _ = Wrapped(Router::new());
+    /// ```
+    fn handle_exempt_preflight(
+        &self,
+        _head: &RequestHead,
+    ) -> Option<fandhe_backend_routes::HandlerFuture> {
+        None
+    }
 }
 
 /// `fandhe_backend_routes::Router`（依存方向 `server → routes → http::*` の実体化、
@@ -306,6 +343,16 @@ pub trait Handler: Send + Sync {
 impl Handler for fandhe_backend_routes::Router {
     fn handle(&self, head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
         self.dispatch(head, body)
+    }
+
+    /// 印のある要求を `dispatch` が `options_fallback` だけへ渡す。印のない要求は受けない。
+    fn handle_exempt_preflight(
+        &self,
+        head: &RequestHead,
+    ) -> Option<fandhe_backend_routes::HandlerFuture> {
+        head.extensions()
+            .contains::<CorsPreflight>()
+            .then(|| self.dispatch(head, &[]))
     }
 }
 
@@ -407,7 +454,7 @@ pub struct Server {
     webrtc_config: Option<fandhe_backend_plugin_webrtc::WebRtcConfig>,
     /// `websocket` feature（TASK-4.1 / #22）有効時のみ意味を持つ設定群。
     /// `crate::plugin::try_handle_upgrade` がこのフィールドを参照して
-    /// `UpgradeHandler` 委譲成立後に `fandhe_backend_plugin_websocket::handle_upgrade` へ
+    /// `UpgradeHandler` 委譲成立後に `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` へ
     /// 渡す。`Server::websocket` を複数回呼ぶと複数パスを登録でき、
     /// 登録順に `fandhe_backend_plugin_websocket::matches` を評価して最初に一致した
     /// 設定を使う（`upgrade_handlers` 側の `WebSocketUpgradeAdapter` も
@@ -455,7 +502,7 @@ pub struct Server {
     /// `compression` feature（イシュー #321）有効時のみ意味を持つ、登録済み
     /// レスポンス圧縮設定。`crate::plugin::finalize_response`（レスポンス
     /// 後処理型シーム）がこのフィールドを参照し、`Some` の場合のみ
-    /// `fandhe_backend_plugin_compression::apply_compression` を呼んで
+    /// `fandhe_backend_plugin_compression::plan_compression` を呼んで
     /// 実リクエスト応答へ gzip 圧縮を適用するかどうかを判定する。
     /// `None`（未登録、既定）の場合は feature が有効でもレスポンスを一切
     /// 変更しない（`cors`・`graphql`・`openapi` と同じ「設定登録型」
@@ -899,7 +946,7 @@ impl Server {
     /// [`UpgradeHandler`] 拡張点経由で検知
     /// され（`WebSocketUpgradeAdapter` を内部で自動登録する）、
     /// `crate::plugin::try_handle_upgrade` が
-    /// `fandhe_backend_plugin_websocket::handle_upgrade` へ完全委譲する
+    /// `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` へ完全委譲する
     /// （REQ-4「コア自身の HTTP パーサでアップグレードを検知し既存拡張点
     /// 経由で委譲する」という建て付けを維持する。`crates/plugin-websocket/src/lib.rs`
     /// の doc を参照）。異なる `path` で複数回呼び出すと複数パスを登録
@@ -907,7 +954,7 @@ impl Server {
     /// `WebSocketConfig::with_handler` でユーザー定義メッセージハンドラを
     /// 登録しておけば、Text/Binary 受信ごとにそのハンドラへ委譲される
     /// （既定は `EchoHandler`、Issue #179）。コア自身はハンドラ呼び出しに
-    /// 関与せず、`fandhe_backend_plugin_websocket::handle_upgrade` 以下に閉じる。
+    /// 関与せず、`fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` 以下に閉じる。
     #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket(mut self, config: fandhe_backend_plugin_websocket::WebSocketConfig) -> Self {
@@ -1072,8 +1119,8 @@ impl Server {
     ///
     /// 登録すると `crate::plugin::finalize_response`（レスポンス後処理型
     /// シーム）が全レスポンス（`try_intercept` 応答・既定 `Handler` 応答の
-    /// 双方）に対して `fandhe_backend_plugin_compression::apply_compression`
-    /// を適用し、`fandhe_backend_plugin_compression::CompressionConfig` の
+    /// 双方）に対して `fandhe_backend_plugin_compression::plan_compression`
+    /// で圧縮要否を判定し、`fandhe_backend_plugin_compression::CompressionConfig` の
     /// 判定基準（ステータス・`Content-Type`・body サイズ・
     /// `Accept-Encoding`）を満たすレスポンスを gzip 圧縮する。**未登録の
     /// 場合は feature が有効でも常にレスポンスを変更しない**
@@ -1221,7 +1268,7 @@ impl Server {
 /// `crates/core/src/extension.rs` の doc）のため、本アダプタは
 /// `fandhe_backend_plugin_websocket::matches`（純関数）を呼ぶだけの薄い委譲先とし、
 /// 実際のハンドシェイク検証・フレーミング委譲（非同期処理）は
-/// `crate::plugin::try_handle_upgrade` → `fandhe_backend_plugin_websocket::handle_upgrade`
+/// `crate::plugin::try_handle_upgrade` → `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`
 /// が担う。`config` は `Server::websocket` 呼び出し時にクローンして保持する
 /// （`upgrade_handlers: Vec<Box<dyn UpgradeHandler>>` は `Server` 本体と
 /// ライフタイムを共有しないため、参照ではなく所有値として持つ）。
@@ -1838,7 +1885,7 @@ impl BoundServer {
     /// ならない（in-flight 完了待ちは permit 回収のタイムアウトなので、`run_until` 自体は
     /// grace + ε 以内に必ず戻る）。`Coordinator::shutdown` が `shutdown_flag` を立てた直後に世代キャンセル
     /// （`crate::plugin::GenerationCancel::fire`）を発火して委譲済みタスクへ伝播し、
-    /// `fandhe_backend_plugin_websocket::handle_upgrade` は close code 1001 Going Away の正常終端
+    /// `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` は close code 1001 Going Away の正常終端
     /// （`WebSocketConfig::close_grace`、既定 10 秒が上限）を行う。応答しないクライアントのタスクは
     /// detached で残ることがあるが、`run_until` の復帰には影響しない（`crate::plugin::try_handle_upgrade`
     /// の doc「世代キャンセルシグナル」・`docs/design/ws-cancellation-propagation.md`・
@@ -2395,10 +2442,16 @@ pub(crate) async fn handle_connection_with_permit<S>(
             *request.head.extensions_mut() = gate_extensions;
         }
 
-        if server
-            .upgrade_handlers
-            .iter()
-            .any(|handler| handler.matches(&request.head))
+        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
+        // 応答する opt-in の受け口 `Handler::handle_exempt_preflight` だけへ渡す（なければ 403）。
+        // 他の拡張点と `handle` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
+        let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
+
+        if !preflight_exempt
+            && server
+                .upgrade_handlers
+                .iter()
+                .any(|handler| handler.matches(&request.head))
         {
             // graceful shutdown 後に Upgrade を許すと、その permit は
             // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の
@@ -2421,7 +2474,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // で旧バッファ（確保済み容量ごと）を丸ごと解放する。以降このループ
             // 反復では `buf` を読まない（両分岐とも `return` する）ため、
             // 代入ではなく明示的な `drop` で意図を示す。`leftover` は
-            // `fandhe_backend_plugin_websocket::handle_upgrade` が
+            // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
             // `WebSocketStream::from_partially_read` へそのまま渡す
             // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
             let leftover = buf.unread().to_vec();
@@ -2470,6 +2523,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         let intercepted = server
             .interceptors
             .iter()
+            .filter(|_| !preflight_exempt)
             .find_map(|interceptor| interceptor.intercept(&request.head, &request.body));
 
         // パスインターセプト型プラグイン（TASK-2.1 / #18）は既定 Handler より
@@ -2485,6 +2539,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         let mut omit_body = false;
         let intercepted = match intercepted {
             Some(response) => Some(response),
+            None if preflight_exempt => None,
             None => {
                 let response =
                     crate::plugin::try_intercept(server, &request.head, &request.body).await;
@@ -2512,6 +2567,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // `crate::plugin::finalize_streaming_head` の doc・
         // `docs/design/plugin-boundary.md` 5.9.7 節を参照）。
         if intercepted.is_none()
+            && !preflight_exempt
             && let Some(handler) = &server.handler
             && let Some(streaming) = handler.handle_streaming(&request.head, &request.body)
         {
@@ -2552,6 +2608,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
 
         let response = match intercepted {
             Some(response) => response,
+            None if preflight_exempt => match server
+                .handler
+                .as_ref()
+                .and_then(|handler| handler.handle_exempt_preflight(&request.head))
+            {
+                Some(response) => response.await,
+                None => Response::empty(403),
+            },
             None => match &server.handler {
                 Some(handler) => handler.handle(&request.head, &request.body).await,
                 None => Response::empty(404),

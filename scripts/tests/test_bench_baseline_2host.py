@@ -387,7 +387,7 @@ class WaitCtl(unittest.TestCase):
             def ask(self, line):
                 return self.r
 
-            def _close(self):
+            def close(self):
                 closed.append(self.r)
 
         def connect():

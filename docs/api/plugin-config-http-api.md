@@ -53,11 +53,13 @@
 | 項目 | 内容 |
 |------|------|
 | Config 型 | `CompressionConfig`（`CompressionConfig::builder()` 経由） |
-| builder メソッド | `min_size` / `compressible_types`（丸ごと差し替え） / `add_compressible_type` / `build`（失敗しない） |
-| 既定値 | `min_size = 1024` バイト、圧縮対象 `Content-Type` は `text/`（プレフィックス）・`application/json`・`application/javascript`・`application/xml`・`application/xhtml+xml`・`image/svg+xml` |
+| builder メソッド | `min_size` / `compressible_types`（丸ごと差し替え） / `add_compressible_type` / `blocking_threshold` / `compress_streaming` / `build`（失敗しない） |
+| 既定値 | `min_size = 1024` バイト、圧縮対象 `Content-Type` は `text/`（プレフィックス）・`application/json`・`application/javascript`・`application/xml`・`application/xhtml+xml`・`image/svg+xml`、`blocking_threshold = 64 KiB`、`compress_streaming = false` |
 | 圧縮判定 | ステータス・`Content-Type`・body サイズ・`Accept-Encoding`（`q` 値解釈込み）をすべて満たす場合のみ圧縮。解釈不能・条件未充足は無圧縮のまま返す（フェイルセーフ） |
+| `blocking_threshold(usize)` | 圧縮が確定した通常応答の body 長がこの値**以上**なら、コアが gzip 処理を `tokio::task::spawn_blocking` へ切り離す。未満は接続タスク上で同期実行する。単位はバイトで、任意の `usize` を指定できる（構築時検証なし）。`0` は圧縮する応答を常に切り離し、`usize::MAX` は実質的に常に同期実行になる。`min_size` より小さくてもよい（`min_size` 未満はそもそも圧縮しない）。既定値の根拠は `docs/design/plugin-boundary.md` 5.10.7 節 |
+| `compress_streaming(bool)` | `true` で `Handler::handle_streaming` の HTTP/1.1 chunked 応答をチャンク単位で gzip 圧縮する（既定は無効の opt-in）。チャンクごとに sync flush するため、逐次配信を保つ代わりに圧縮率は劣る。総 body 長が分からないので `min_size` は適用されず、`blocking_threshold` も対象外（常に接続タスク上で圧縮する）。HTTP/1.0 応答は無圧縮のまま。エンコーダが失敗したら接続を閉じる |
 
-- 注意: gzip のみ（br はスコープ外）。秘密情報とリクエスト反映値を同一圧縮 body に同居させると BREACH 類似の情報漏洩リスクがある（rustdoc に明記）
+- 注意: gzip のみ（br はスコープ外）。秘密情報とリクエスト反映値を同一圧縮 body に同居させると BREACH 類似の情報漏洩リスクがある（rustdoc に明記）。SSE 等で両者を同じストリームに流す場合は `compress_streaming` を有効にしない
 
 ## 2.6 plugin-static（`static`）
 

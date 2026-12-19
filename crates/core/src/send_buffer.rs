@@ -130,6 +130,22 @@ mod tests {
     }
 
     #[test]
+    fn serialize_response_head_for_204_has_no_content_length() {
+        let mut send_buf = SendBuffer::new();
+        for body in [&b""[..], b"leak\r\n\r\n"] {
+            let res = Response::new(204, body.to_vec());
+            assert_eq!(
+                send_buf.serialize_response_head(&res, true, None),
+                b"HTTP/1.1 204 No Content\r\n\r\n"
+            );
+            assert_eq!(
+                send_buf.serialize_response_head(&res, false, None),
+                b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            );
+        }
+    }
+
+    #[test]
     fn serialize_response_head_keeps_headers_and_drops_body() {
         let mut send_buf = SendBuffer::new();
         let res = Response::new(200, b"a\r\n\r\nb".to_vec());

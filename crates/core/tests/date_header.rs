@@ -104,7 +104,6 @@ async fn normal_response_has_one_date() {
 #[tokio::test]
 async fn redirect_client_error_and_server_error_have_one_date() {
     for (status, reason) in [
-        (204, "No Content"),
         (304, "Not Modified"),
         (404, "Not Found"),
         (500, "Internal Server Error"),
@@ -118,6 +117,13 @@ async fn redirect_client_error_and_server_error_have_one_date() {
             "{status}"
         );
     }
+    // 204 は Content-Length を持たない（RFC 9110 8.6）。
+    let server = Server::new().handler(TestHandler { status: 204 });
+    let r = roundtrip(&server, GET_CLOSE).await;
+    assert_eq!(
+        strip_date(&r),
+        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+    );
 }
 
 #[tokio::test]

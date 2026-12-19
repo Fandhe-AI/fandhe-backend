@@ -14,7 +14,7 @@
 //! # モジュール構成
 //!
 //! - リクエスト解析・検証: [`request`]・[`body`]・[`chunked`]・[`query`]・[`percent`]・[`form`]・
-//!   [`cookie`]・[`location`]・[`extensions`]
+//!   [`cookie`]・[`location`]・[`extensions`]・[`preflight`]
 //! - 接続処理: [`connection`]・[`buffer`]・[`socket`]（feature `net`）
 //! - レスポンス: [`response`]・[`date`]・[`error`]
 //!
@@ -35,6 +35,7 @@ pub mod extensions;
 pub mod form;
 pub mod location;
 pub mod percent;
+pub mod preflight;
 pub mod query;
 pub mod request;
 pub mod response;
