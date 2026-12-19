@@ -1220,7 +1220,7 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 999 \r\n"));
     }
 
-    /// 理由句の表の全件と、表に無いコードが空のままであることを、ステータス行で確かめる。
+    /// 理由句の表の全件と、表に無いコードが空のままであることを、ステータス行・ヘッダ・ボディで確かめる。
     #[test]
     fn status_line_reason_matches_table_for_all_codes() {
         let expected = std::collections::BTreeMap::from([
@@ -1279,10 +1279,25 @@ mod tests {
         for status in 100..=999 {
             let reason = expected.get(&status).copied().unwrap_or("");
             let text = String::from_utf8(Response::empty(status).serialize(true)).unwrap();
+            let (head, body) = text.split_once("\r\n\r\n").unwrap();
+            let mut lines = head.split("\r\n");
             assert_eq!(
-                text.split("\r\n").next(),
+                lines.next(),
                 Some(format!("HTTP/1.1 {status} {reason}").as_str())
             );
+            // ボディを持てないコードの Content-Length の有無は、この試験では固定しない。
+            let headers: Vec<_> = lines
+                .filter(|l| {
+                    !(Response::is_bodyless_status(status) && l.starts_with("Content-Length:"))
+                })
+                .collect();
+            let want: &[&str] = if Response::is_bodyless_status(status) {
+                &[]
+            } else {
+                &["Content-Length: 0"]
+            };
+            assert_eq!(headers, want, "status {status}");
+            assert_eq!(body, "", "status {status}");
         }
     }
 
