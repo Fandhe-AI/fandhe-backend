@@ -43,8 +43,53 @@
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
 
+### Removed
+
+以下の 2 件は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
+どちらも残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::websocket` / `Server::compression`）経由の利用には影響しません。
+
+- **破壊的変更** `fandhe-backend-plugin-websocket`: `handle_upgrade`（5 引数）を削除しました。`handle_upgrade_with_peer_addr` の
+  第 6 引数に `None` を渡すと同じ挙動になります（`fandhe_backend_core::plugin_websocket` 経由も同じ）。
+  接続元アドレスがある場合は `Some(addr)` を渡してください。
+
+  ```rust
+  // 変更前
+  handle_upgrade(stream, &head, leftover, &config, cancel).await?;
+  // 変更後
+  handle_upgrade_with_peer_addr(stream, &head, leftover, &config, cancel, None).await?;
+  ```
+
+- **破壊的変更** `fandhe-backend-plugin-compression`: `apply_compression` を削除しました。`plan_compression` →
+  `compress_body` → `attach_compressed` の 3 段で書いてください（`fandhe_backend_core::plugin_compression` 経由も同じ）。
+
+  ```rust
+  // 変更前
+  let response = apply_compression(&head, &config, response);
+  // 変更後
+  let response = match plan_compression(&head, &config, response) {
+      CompressionPlan::Skip(response) => response,
+      CompressionPlan::Compress(response) => {
+          let compressed = compress_body(&response.body);
+          attach_compressed(response, compressed)
+      }
+  };
+  ```
+
 ### Added
 
+- `fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-hub-wiring`: CORS と認証ゲートを併用できるよう、プリフライトだけを
+  認証の対象外にする `JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を追加。**既定は無効**で、呼ばなければ
+  プリフライトは従来どおり 401 です。対象は厳密なプリフライトに限り、免除した要求は `Router::options_fallback` だけへ渡します
+  （明示登録の `OPTIONS` ルート・`fallback`・アップグレード・`Interceptor::intercept` には届きません。`options_fallback` が未登録なら
+  403）。有効にすると、認証していない相手もパスの有無と登録メソッドを知りえます。
+- `fandhe-backend-core`: `Handler::handle_exempt_preflight` を追加（既定は `None`）。免除された要求は `Handler::handle` に届かず、
+  このメソッドを実装しない独自の `Handler` では 403 になります。`Router` を包むハンドラは内側の `Router` へ委譲してください。
+- `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
+  これへの委譲になり、挙動は変わりません。
+- `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
+  `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
+  `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。
+  動く例は `crates/core/examples/graphql_auth.rs`。
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
   `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
   既定は 1024 です（上の Changed の #1283 を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が

@@ -6,8 +6,8 @@
 ├── crates/                # cargo workspace
 │   ├── core                           # 最小コア（実験 feature `unstable-per-core` の N ワーカ起動は
 │   │                                    # `src/per_core.rs`・`src/per_core/worker_count.rs`・`src/per_core/stats.rs`・`src/workers/multi.rs`、
-│   │                                    # テストは `tests/per_core_startup.rs`・`tests/per_core_failure.rs`・`tests/per_core_propagation.rs`（#1126）・`tests/per_core_unsupported.rs`・`tests/per_core_acceptance.rs`・`tests/per_core_webrtc_rejection.rs`・`examples/per_core_accept.rs`（#1128）、#1125・#1127。`src/legacy_connection.rs`・`src/conn_diff.rs`・`src/conn_diff_allow.rs` は
-│   │                                    # `cfg(any(test, fuzzing))` の旧経路凍結コピー・差分ハーネス・許可リスト判定、#1124）。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
+│   │                                    # テストは `tests/per_core_startup.rs`・`tests/per_core_failure.rs`・`tests/per_core_propagation.rs`（#1126）・`tests/per_core_unsupported.rs`・`tests/per_core_acceptance.rs`・`tests/per_core_webrtc_rejection.rs`・`examples/per_core_accept.rs`（#1128）、#1125・#1127。`src/conn_diff.rs`・`src/conn_diff_allow.rs` は
+│   │                                    # `cfg(any(test, fuzzing))` の差分ハーネス（分割比較と独立実装との比較）・許可リスト判定、#1124）。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
 │   │                                    # （TASK-8.1、#26）・`websocket`（TASK-4.1、#22）・
 │   │                                    # `graphql`（TASK-2.4、#21）・`openapi`（TASK-2.1、#256）・
 │   │                                    # `cors`（イシュー #305）・`compression`
@@ -176,8 +176,7 @@
 │   │                                    # peer_addr` と同一由来、イシュー #486）を渡す
 │   │                                    # ようにした（新関数 `fandhe_backend_plugin_
 │   │                                    # websocket::handle_upgrade_with_peer_addr` へ
-│   │                                    # 委譲、既存 `handle_upgrade` は無変更のまま
-│   │                                    # `None` で委譲する後方互換ラッパー。
+│   │                                    # 委譲。
 │   │                                    # `docs/design/ws-connection-context-and-close.md`
 │   │                                    # 15 節参照）。イシュー #720 で、accept 失敗・
 │   │                                    # TCP_NODELAY 設定失敗・graceful shutdown /

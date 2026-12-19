@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# benches/infra の入口（run.sh・compare-gcp.sh）が source する安全装置（直接実行しない）。
+# benches/infra の入口（run.sh・compare-gcp.sh）と benches/regress-dedicated.sh が source する安全装置（直接実行しない）。
 # bash 3.2（macOS 標準の /bin/bash）でも動く書き方に限る。
 
 # 資源を作る前に呼ぶ。bash 4.4 未満なら exit 2（空配列の展開・BASHPID が使えず、期限や後始末が途中で止まりうるため）

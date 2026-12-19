@@ -226,9 +226,10 @@ check_nfr() {
         return
     fi
 
+    ensure_log_dir websocket-accept
     local out rps_ratio_pct p95_ratio_pct
-    out="$(bash "${WORKSPACE_ROOT}/benches/ws-nfr6-bench.sh" 2>/tmp/websocket-accept-nfr.log)" || {
-        record_fail "D: NFR-6 無関係パス影響" "benches/ws-nfr6-bench.sh が失敗: $(tail -10 /tmp/websocket-accept-nfr.log | tr '\n' ' ')"
+    out="$(bash "${WORKSPACE_ROOT}/benches/ws-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr.log")" || {
+        record_fail "D: NFR-6 無関係パス影響" "benches/ws-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr.log" | tr '\n' ' ')"
         return
     }
     rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
@@ -252,6 +253,7 @@ check_nfr() {
 
 # セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    init_log_dir websocket-accept
     check_dep_exclusion
     check_pay_for_what_you_use
     check_unsafe

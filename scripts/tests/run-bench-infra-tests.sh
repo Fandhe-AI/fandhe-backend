@@ -388,6 +388,17 @@ if [[ -n "${BASH_OLD}" ]]; then
   reset
   runner "${BASH_OLD}" "${RUN}" destroy rtest >/dev/null 2>&1
   check "bash 3.2: destroy は対象 0 件でも完走する" test $? -eq 0
+  reset
+  runner "${BASH_OLD}" "${RUN}" --dry-run detach rtest job -- echo "a'b 日本" >"${TMP}/old-detach.out" 2>/dev/null
+  check "bash 3.2: --dry-run detach は rc 0" test $? -eq 0
+  check "bash 3.2: --dry-run detach の日本語が化けない" grep -q 'ジョブ job の状態が既にあります' "${TMP}/old-detach.out"
+  iconv -f UTF-8 -t UTF-8 "${TMP}/old-detach.out" >/dev/null 2>&1
+  check "bash 3.2: --dry-run detach の出力は正しい UTF-8" test $? -eq 0
+  # shellcheck disable=SC2016 # 起動先の bash で展開させる
+  check "bash 3.2: 引用した引数をシェルへ戻すと元の引数になる" "${BASH_OLD}" -c 'source "$1"; shift
+    out="$(bi_quote "$@")"; eval "set -- \"\$#\" \"\$@\" $out"; n=$1; shift
+    (($# == 2 * n)) || exit 1; for ((i = 1; i <= n; i++)); do j=$((n + i)); [[ "${!i}" == "${!j}" ]] || exit 1; done' \
+    _ "${ROOT}/benches/infra/lib/gcp.sh" plain "a'b" 'a\b $x "q" &' "" $'日本\n語'
   # 所有者指定（create・run の後始末）の経路は入口が拒否するため、lib を直接呼ぶ
   # shellcheck disable=SC2016 # 起動先の bash で展開させる
   owned_destroy() {

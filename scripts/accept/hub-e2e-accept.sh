@@ -29,6 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 cd "${WORKSPACE_ROOT}"
+# psql・curl のエラーには接続先・利用者名・行の値が入りうるため、中身は表示しない。
+init_log_dir hub-e2e-accept location-only
 
 RELAY_TIMEOUT_SEC="${HUB_E2E_RELAY_TIMEOUT_SEC:-30}"
 
@@ -67,9 +69,9 @@ check_prerequisites() {
     fi
 
     # 接続到達性のみを確認する（実データは一切出力しない）。
-    if ! psql "${HUB_E2E_PG_URI}" -Atqc "SELECT 1" >/dev/null 2>/tmp/hub-e2e-accept-pg-connect.log; then
+    if ! psql "${HUB_E2E_PG_URI}" -Atqc "SELECT 1" >/dev/null 2>"${RUN_LOG_DIR}/pg-connect.log"; then
         echo "実行前提エラー: HUB_E2E_PG_URI への接続に失敗しました（詳細は" >&2
-        echo "/tmp/hub-e2e-accept-pg-connect.log。接続文字列自体はログに出力しない）" >&2
+        echo "${RUN_LOG_DIR}/pg-connect.log。接続文字列自体はログに出力しない）" >&2
         exit 2
     fi
 
@@ -92,12 +94,12 @@ check_cross_tenant_zero_rows() {
     out_scoped="$(psql "${HUB_E2E_PG_URI}" -Atq \
         -v org_a="${HUB_E2E_ORG_A}" -v org_b="${HUB_E2E_ORG_B}" \
         -c "BEGIN; SET LOCAL app.current_org_id = :'org_a'; SELECT count(*) FROM outbox WHERE org_id = :'org_b'; ROLLBACK;" \
-        2>/tmp/hub-e2e-accept-a-scoped.log)"
+        2>"${RUN_LOG_DIR}/a-scoped.log")"
     local status_scoped=$?
     set -e
 
     if [ "${status_scoped}" -ne 0 ]; then
-        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "テナント A コンテキストでの越境クエリ自体が失敗し測定不能: $(tail -5 /tmp/hub-e2e-accept-a-scoped.log | tr '\n' ' ')"
+        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "テナント A コンテキストでの越境クエリ自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/a-scoped.log"
         return
     fi
     rows_scoped="$(printf '%s' "${out_scoped}" | tail -1 | tr -d '[:space:]')"
@@ -106,12 +108,12 @@ check_cross_tenant_zero_rows() {
     out_unscoped="$(psql "${HUB_E2E_PG_URI}" -Atq \
         -v org_b="${HUB_E2E_ORG_B}" \
         -c "BEGIN; SELECT count(*) FROM outbox WHERE org_id = :'org_b'; ROLLBACK;" \
-        2>/tmp/hub-e2e-accept-a-unscoped.log)"
+        2>"${RUN_LOG_DIR}/a-unscoped.log")"
     local status_unscoped=$?
     set -e
 
     if [ "${status_unscoped}" -ne 0 ]; then
-        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "コンテキスト未設定時のクエリ自体が失敗し測定不能: $(tail -5 /tmp/hub-e2e-accept-a-unscoped.log | tr '\n' ' ')"
+        record_fail "A: 越境アクセス時の 0 行（RLS フェイルクローズ）" "コンテキスト未設定時のクエリ自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/a-unscoped.log"
         return
     fi
     rows_unscoped="$(printf '%s' "${out_unscoped}" | tail -1 | tr -d '[:space:]')"
@@ -134,7 +136,7 @@ check_cross_tenant_zero_rows() {
 check_consent_filter_parity() {
     local out status
     set +e
-    out="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${HUB_E2E_CONSENT_API}/health" 2>/tmp/hub-e2e-accept-consent.log)"
+    out="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${HUB_E2E_CONSENT_API}/health" 2>"${RUN_LOG_DIR}/consent.log")"
     status=$?
     set -e
 
@@ -174,12 +176,12 @@ check_outbox_relay_delivery() {
     out="$(psql "${HUB_E2E_PG_URI}" -Atq \
         -v org_a="${HUB_E2E_ORG_A}" -v event_id="${event_id}" \
         -c "BEGIN; SET LOCAL app.current_org_id = :'org_a'; INSERT INTO outbox (id, org_id, event_type, payload) VALUES (:'event_id', :'org_a', 'e2e-accept-check', '{}'::jsonb); COMMIT;" \
-        2>/tmp/hub-e2e-accept-c-enqueue.log)"
+        2>"${RUN_LOG_DIR}/c-enqueue.log")"
     status=$?
     set -e
 
     if [ "${status}" -ne 0 ]; then
-        record_fail "C: Outbox Relay 配送" "enqueue（INSERT、テナント A コンテキスト下）自体が失敗し測定不能: $(tail -5 /tmp/hub-e2e-accept-c-enqueue.log | tr '\n' ' ')。outbox テーブルの実カラム定義（配送状態列名）が micro-service-hub 側で未確定の場合はここで失敗する（11.1 節）"
+        record_fail "C: Outbox Relay 配送" "enqueue（INSERT、テナント A コンテキスト下）自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/c-enqueue.log。outbox テーブルの実カラム定義（配送状態列名）が micro-service-hub 側で未確定の場合はここで失敗する（11.1 節）"
         return
     fi
 
@@ -190,7 +192,7 @@ check_outbox_relay_delivery() {
         delivered="$(psql "${HUB_E2E_PG_URI}" -Atq \
             -v org_a="${HUB_E2E_ORG_A}" -v event_id="${event_id}" \
             -c "BEGIN; SET LOCAL app.current_org_id = :'org_a'; SELECT delivered_at IS NOT NULL FROM outbox WHERE id = :'event_id'; ROLLBACK;" \
-            2>/tmp/hub-e2e-accept-c-poll.log)"
+            2>"${RUN_LOG_DIR}/c-poll.log")"
         set -e
         if [ "${delivered}" = "t" ]; then
             record_pass "C: Outbox Relay 配送" "enqueue から ${elapsed}s 以内に配送済み（delivered_at 設定確認、テナント A コンテキスト下、イベント ${event_id}）"
@@ -214,12 +216,12 @@ check_rls_force_applied() {
     set +e
     out="$(psql "${HUB_E2E_PG_URI}" -Atq \
         -c "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'outbox';" \
-        2>/tmp/hub-e2e-accept-d.log)"
+        2>"${RUN_LOG_DIR}/d.log")"
     status=$?
     set -e
 
     if [ "${status}" -ne 0 ]; then
-        record_fail "D: RLS ポリシー・SET LOCAL 適用漏れ検知" "カタログ照会自体が失敗し測定不能: $(tail -5 /tmp/hub-e2e-accept-d.log | tr '\n' ' ')"
+        record_fail "D: RLS ポリシー・SET LOCAL 適用漏れ検知" "カタログ照会自体が失敗し測定不能: 詳細は ${RUN_LOG_DIR}/d.log"
         return
     fi
     if [ -z "${out}" ]; then

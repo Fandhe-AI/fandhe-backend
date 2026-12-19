@@ -364,9 +364,9 @@ BIN_A=target/release/examples/core-bench BIN_B=target/release/examples/core-benc
 終了コード: `0`=PASS、`1`=FAIL（1 エンドポイント以上で中央値超過）、`2`=BLOCKED
 （`BIN_A`/`BIN_B` 未整備等の決定論的失敗）、`3`=**INCONCLUSIVE**（1 エンドポイント
 以上で採用ペア数が `PAIR_MIN_PAIRS` 未満。`bench-accept.sh` の既存 0/1/2 契約とは
-独立した本スクリプト新設の区分。`nfr6_run_with_fail_retry` 等の再試行ラッパーは
-`bench-pair.sh` を対象にしない。`bench-schedule.yml`・退行帰属フローへの接続は
-既存イシュー #614 のスコープ）。
+独立した本スクリプト新設の区分。`nfr6_run_with_majority` の多数決ラッパーは
+`bench-pair.sh` を対象にしない。`bench-schedule.yml` からの呼び出しは
+「退行帰属のための二次判定」節を参照）。
 
 ### セルフテスト
 
@@ -771,8 +771,8 @@ REQ-1/NFR-1（`docs/spec/archive/04-requirements.pre-behavior.md`）の判定は
 2 値から **PASS/INCONCLUSIVE（判定不能）/FAIL の 3 帯域判定**へ拡張し
 （`P95_BAND=1`、`bench-accept.sh`）、一次判定全体を**最大 3 試行の多数決**へ
 拡張した（`MAJORITY_TRIALS=3`、`bench-accept-exclusive.sh` → `benches/lib/
-exclusive.sh` の `nfr6_run_with_majority`）。旧「FAIL のみ 1 回再試行・2 連続 FAIL
-で退行確定」規約（`FAIL_RETRIES=1`）を置き換える。
+exclusive.sh` の `nfr6_run_with_majority`）。再計測の仕組みはこの多数決だけで、
+FAIL の後に PASS が出ても PASS へは確定しない。
 
 - **判定 4 値**: PASS（0）/ FAIL（1、退行確定）/ BLOCKED（2、計測不能）/
   INCONCLUSIVE（3、判定不能帯・多数決不成立）
@@ -794,9 +794,10 @@ exclusive.sh` の `nfr6_run_with_majority`）。旧「FAIL のみ 1 回再試行
   比 `<= 1.10` は PASS、`1.10 < 比 <= 1.21` は INCONCLUSIVE、`比 > 1.21` は FAIL。
   適用対象は p95 のみ（RPS・p99・RSS・バイナリサイズ・起動時間は従来どおり単一
   しきい値の PASS/FAIL 2 値のまま）
-- **後方互換**: `P95_BAND=0`・`MAJORITY_TRIALS=0`（いずれも既定）では従来どおり
-  PASS/FAIL の 2 値・`FAIL_RETRIES` 経路のまま動作する。手動実行
-  （`bash benches/bench-accept-exclusive.sh`）では既定のまま使ってよい
+- **既定の動作**: `P95_BAND=0`・`MAJORITY_TRIALS=0`（いずれも既定）では 1 回だけ
+  計測し、PASS/FAIL の 2 値で判定する（再試行なし）。手動実行
+  （`bash benches/bench-accept-exclusive.sh`）では既定のまま使ってよい。FAIL の
+  再現を確かめるときは週次と同じ `MAJORITY_TRIALS=3` を付ける
 - しきい値のうち実測発火のあった範囲（`PAIRS`・`PAIR_M2`）は
   #616 較正ラン（固定 ref・同一コミット 797245a5 で mode=primary × 5・
   mode=pair × 2、全ラン success・総合 PASS）で確定した（値の変更なし）。
@@ -804,8 +805,7 @@ exclusive.sh` の `nfr6_run_with_majority`）。旧「FAIL のみ 1 回再試行
   多数決経路等）は暫定値のまま維持し確定扱いしない（区分は
   `reports/issue616-hosted-runner-calibration.md` 11 節参照）
 
-**呼び出し対象コマンド側の契約は `nfr6_run_with_majority` にも引き継がれる**
-（イシュー #479 で `nfr6_run_with_fail_retry` 向けに定めた契約と同一）: 決定論的な
+**`nfr6_run_with_majority` が呼び出し対象コマンドに課す契約**（イシュー #479）: 決定論的な
 環境失敗（バイナリ欠如・依存ツール欠如等）は終了コード 1（FAIL）で返してはならず、
 `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2、BLOCKED）で返すこと。終了コード 1
 は非決定的な計測 FAIL・終了コード 3 は判定不能帯/多数決不成立専用であり、決定論的
@@ -1582,9 +1582,9 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
 
-## レポートの再現手順に使う道具のセルフテスト（手動）
+## レポートの再現手順に使う道具のセルフテスト
 
-次の 2 本は CI に配線していない。対象は過去のレポートの再現手順で使うため残している。対象を触ったら手元で実行する。
+対象は過去のレポートの再現手順で使うため残している。次の 2 本は CI の `unsafe-triage` ジョブでも実行する。
 
 - `bash scripts/tests/run-bench-accept-ab-tests.sh`: `spikes/accept-ab/`（accept ループの A/B、`reports/issue1203-accept-on-worker.md`）の集計と引数の検査。計測はしない
 - `bash scripts/tests/run-merge-blocks-tests.sh`: `reports/data/issue1090-w2-pinned/merge-blocks.py`（2 つの run-dir の連結、`reports/issue1090-aa-mde-2host.md`）が BLOCKED の件数を合算して残すこと。`jq` が要る

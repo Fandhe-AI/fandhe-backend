@@ -456,3 +456,64 @@ fn authenticating_the_same_request_twice_fails_with_replayed() {
         Some(AuthError::Jwt(VerifyError::Dpop(DpopError::Replayed)))
     );
 }
+
+/// プリフライトの免除を有効にしても、`DPoP` や `Authorization` を伴う要求は検証する。
+#[tokio::test]
+async fn preflight_exemption_does_not_skip_requests_with_credentials() {
+    use fandhe_backend_routes::Router;
+    let policy = JwtPolicy::new(
+        Issuer::new(ISS).unwrap(),
+        Audiences::single(AUD).unwrap(),
+        AllowedAlgorithms::only(Algorithm::Rs256),
+        TokenType::AccessToken,
+    );
+    let keys = SharedKeySet::from_json(&issuer_jwks()).unwrap();
+    let dpop = DpopConfig::new(
+        DpopMode::Required,
+        PublicOrigin::new(ORIGIN).unwrap(),
+        AllowedAlgorithms::only(Algorithm::Es256),
+    );
+    let auth = JwtAuthenticator::<HubClaims>::builder(keys, policy)
+        .dpop(dpop)
+        .build();
+    let config = TenantGateConfig::from_authenticator(Authenticator::from_jwt(auth));
+    let server = Server::new()
+        .gate(TenantGate::new(config).exempt_cors_preflight())
+        .handler(
+            Router::new()
+                .route("PUT", PATH, |_h, _b| {
+                    Response::new(200, b"REACHED".to_vec())
+                })
+                .options_fallback(|_h, _a, _b| Response::empty(204)),
+        );
+    for (extra, status, body) in [
+        ("", "204 No Content", ""),
+        (
+            "DPoP: x\r\n",
+            "401 Unauthorized",
+            r#"{"error":"invalid_token"}"#,
+        ),
+        (
+            "Authorization: DPoP x\r\n",
+            "401 Unauthorized",
+            r#"{"error":"invalid_token"}"#,
+        ),
+    ] {
+        let raw = format!(
+            "OPTIONS {PATH} HTTP/1.1\r\nHost: x\r\nOrigin: https://app.example\r\n\
+             Access-Control-Request-Method: PUT\r\n{extra}Connection: close\r\n\r\n"
+        );
+        let r = roundtrip(&server, &raw).await;
+        assert!(r.starts_with(&format!("HTTP/1.1 {status}\r\n")), "{r}");
+        assert!(
+            r.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{r}"
+        );
+        assert_eq!(
+            r.contains("Content-Type: application/json\r\n"),
+            !body.is_empty(),
+            "{r}"
+        );
+        assert!(r.ends_with(&format!("\r\n\r\n{body}")), "{r}");
+    }
+}

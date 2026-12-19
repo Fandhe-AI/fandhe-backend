@@ -827,9 +827,12 @@ dependencies = [
 name = "fandhe-backend-plugin-hub-wiring"
 version = "0.6.1"
 dependencies = [
+ "async-graphql",
  "base64 0.22.1",
  "fandhe-backend-core",
  "fandhe-backend-http",
+ "fandhe-backend-plugin-cors",
+ "fandhe-backend-plugin-graphql",
  "fandhe-backend-plugin-jwt",
  "fandhe-backend-routes",
  "ring",
@@ -845,6 +848,8 @@ dependencies = [
  "base64 0.22.1",
  "fandhe-backend-core",
  "fandhe-backend-http",
+ "fandhe-backend-plugin-cors",
+ "fandhe-backend-plugin-csrf",
  "fandhe-backend-routes",
  "ring",
  "serde",

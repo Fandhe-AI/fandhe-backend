@@ -209,6 +209,15 @@ status=$?
 assert_eq "2 回目で BLOCKED（2）が出たら再試行せず BLOCKED を返す" "2" "${status}"
 assert_eq "BLOCKED 検出直後に打ち切り、3 回目は呼ばれない" "2" "${_call_count}"
 
+echo "===== nfr6_run_with_majority: 追加試行の前に静穏が得られなければ FAIL を採用せず BLOCKED を返す ====="
+_call_count=0
+mock_cmd() { _call_count=$((_call_count + 1)); return 1; }
+wait_for_quiescence() { return 1; }
+nfr6_run_with_majority mock_cmd >/dev/null 2>&1
+status=$?
+assert_eq "静穏未達は FAIL ではなく BLOCKED（2）を返す" "2" "${status}"
+assert_eq "静穏未達では追加試行を実行しない" "1" "${_call_count}"
+
 echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
 if [ "${FAIL_COUNT}" -gt 0 ]; then

@@ -38,7 +38,7 @@
 //!   同時有効時は `webrtc-proxy` が優先される（`plugin::try_intercept` の doc）
 //! - `websocket`: `crates/plugin-websocket`。`server::Server::websocket` で登録した
 //!   `WebSocketConfig` の指すパス（既定 `/ws`）への `GET` + `Upgrade: websocket` を
-//!   `UpgradeHandler` 経由で検知し、`handle_upgrade` へ完全委譲する（RFC 6455 ハンドシェイク・
+//!   `UpgradeHandler` 経由で検知し、`handle_upgrade_with_peer_addr` へ完全委譲する（RFC 6455 ハンドシェイク・
 //!   フレーミングはプラグイン側の責務）
 //! - `graphql`: `crates/plugin-graphql`。`GraphQlConfig` を `server::Server::graphql` へ渡す
 //! - `cors`: `crates/plugin-cors`。`CorsConfig` を `server::Server::cors` へ渡す
@@ -357,8 +357,7 @@ pub fn version() -> &'static str {
 #[doc(hidden)]
 pub mod __fuzz {
     pub use crate::conn_diff::{
-        ConnCase, Observation, ScriptedStream, StreamProbe, assert_equivalent, observe_legacy,
-        observe_new,
+        ConnCase, Observation, ScriptedStream, StreamProbe, assert_split_invariant, observe,
     };
     pub use crate::conn_diff_allow::{
         Heads, Kind, Verdict, first_request_ids, heads, hyper_verdict,

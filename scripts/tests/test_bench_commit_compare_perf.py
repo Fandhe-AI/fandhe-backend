@@ -4,7 +4,6 @@
 標準ライブラリだけで動く。"""
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -48,6 +47,7 @@ script)
     %s ;;
 record)
     echo "$*" >>"${FAKE_LOG}/perf"
+    printf '%%s\\n' "$@" >"${FAKE_LOG}/perf-argv"
     while [ $# -gt 0 ]; do [ "$1" = -o ] && %s; shift; done ;;
 *) exit 129 ;;
 esac
@@ -107,7 +107,7 @@ class PerfSetup(unittest.TestCase):
             (self.t / name).write_text("fandhe-b" if name == "fandhe-bb" else name)
             args += ["--arm", "%s=%s=%s" % (name, commit, self.t / name)]
         subprocess.run([sys.executable, "-I", str(ROOT / "benches/lib/commit_compare.py"), "write-ref", *args, "--out", str(self.t / "vm-build-ref.json")],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, timeout=60)
         (self.t / "bins.tgz").write_text("x")
 
     def fake(self, name, body):
@@ -180,7 +180,7 @@ class PerfSetup(unittest.TestCase):
                 self.assertEqual(got, cpus or "1,2")
                 self.assertFalse([x for x in serve if x.startswith(("--profile-freq", "--profile-callgraph"))])
                 self.assertEqual(self.perf_setup("ok", **kw).returncode, 0)
-                probe = shlex.split(self.logged("perf")[0])
+                probe = self.logged("perf-argv")
                 data = probe[probe.index("-o") + 1]
                 want = sp.SessionProfiler(str(self.t / "prof"), "r", got).argv(data)
                 self.assertEqual(["perf"] + probe, want + ["--", "sleep", "1"])

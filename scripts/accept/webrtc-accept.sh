@@ -159,9 +159,10 @@ check_features_present() {
         return
     fi
 
+    ensure_log_dir webrtc-accept
     local metadata
-    if ! metadata="$(cargo metadata --format-version 1 --no-deps 2>/tmp/webrtc-accept-metadata.log)"; then
-        record_fail "D: webrtc/webrtc-proxy 2 feature の存在" "cargo metadata 失敗: $(tail -5 /tmp/webrtc-accept-metadata.log | tr '\n' ' ')"
+    if ! metadata="$(cargo metadata --format-version 1 --no-deps 2>"${RUN_LOG_DIR}/metadata.log")"; then
+        record_fail "D: webrtc/webrtc-proxy 2 feature の存在" "cargo metadata 失敗: $(tail -5 "${RUN_LOG_DIR}/metadata.log" | tr '\n' ' ')"
         return
     fi
 
@@ -214,9 +215,10 @@ check_nfr6() {
         return
     fi
 
+    ensure_log_dir webrtc-accept
     local out rps_ratio_pct p95_ratio_pct
-    out="$(bash "${WORKSPACE_ROOT}/benches/webrtc-nfr6-bench.sh" 2>/tmp/webrtc-accept-nfr6.log)" || {
-        record_fail "E: NFR-6 無関係パス影響" "benches/webrtc-nfr6-bench.sh が失敗: $(tail -10 /tmp/webrtc-accept-nfr6.log | tr '\n' ' ')"
+    out="$(bash "${WORKSPACE_ROOT}/benches/webrtc-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr6.log")" || {
+        record_fail "E: NFR-6 無関係パス影響" "benches/webrtc-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr6.log" | tr '\n' ' ')"
         return
     }
     rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
@@ -240,6 +242,7 @@ check_nfr6() {
 
 # セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    init_log_dir webrtc-accept
     check_dep_exclusion
     check_unsafe
     check_audit_and_deny

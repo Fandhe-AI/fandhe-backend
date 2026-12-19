@@ -1,6 +1,6 @@
-//! `handle_upgrade` へ渡すキャンセル `Future` 経路の統合テスト。
+//! `handle_upgrade_with_peer_addr` へ渡すキャンセル `Future` 経路の統合テスト。
 //!
-//! `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで `handle_upgrade` を駆動する。
+//! `idle_timeout.rs` と同様、`tokio::io::duplex` + `tokio-tungstenite` クライアントで `handle_upgrade_with_peer_addr` を駆動する。
 //! キャンセルトリガには `tokio::sync::oneshot`（`[dev-dependencies]` のみに `sync` feature を追加、
 //! 本体依存グラフには影響しない）を使い、以下を検証する:
 //!
@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{WsMessage, WsMessageHandler, WsOutcome};
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -76,12 +76,13 @@ async fn cancelled_before_handshake_skips_101_response() {
     // 既に解決済みの Future を渡す（`ready(())` は最初のポーリングで即
     // Ready を返す）。
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::ready(()),
+            None,
         )
         .await
     });
@@ -120,9 +121,16 @@ async fn cancellation_after_handshake_sends_close_frame_1001() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -175,9 +183,16 @@ async fn cancellation_terminates_even_if_client_ignores_close() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -219,9 +234,16 @@ async fn configured_close_grace_is_applied_on_cancellation() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -259,9 +281,16 @@ async fn zero_close_grace_terminates_immediately() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -296,9 +325,16 @@ async fn pending_cancellation_does_not_affect_normal_session() {
     let (_cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -395,9 +431,16 @@ async fn cancellation_during_handler_drops_future_and_sends_close_frame() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -498,9 +541,16 @@ async fn cancellation_during_reply_send_truncates_and_sends_valid_close_frame() 
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -577,9 +627,16 @@ async fn cancellation_during_reply_send_terminates_even_if_client_ignores_close(
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 
@@ -654,9 +711,16 @@ async fn cancellation_during_close_send_does_not_fail_on_double_close() {
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 

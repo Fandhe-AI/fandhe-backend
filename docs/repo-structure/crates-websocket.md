@@ -9,7 +9,7 @@
 │   │                                    # 拡張点配線、Upgrade 型プラグイン境界パターンの第 1 号。
 │   │                                    # ユーザー定義メッセージハンドラ API（`WsMessageHandler`、
 │   │                                    # `WebSocketConfig::with_handler`、既定は `EchoHandler` で
-│   │                                    # 後方互換維持、Issue #179）を追加）。`handle_upgrade`
+│   │                                    # 後方互換維持、Issue #179）を追加）。`handle_upgrade_with_peer_addr`
 │   │                                    # がキャンセル `Future` 引数（第 5 引数、BREAKING
 │   │                                    # CHANGE）を受け取り、コアの世代キャンセルシグナル
 │   │                                    # （最終 graceful shutdown・rebind 世代 drain）発火時に
@@ -44,7 +44,7 @@
 │   │                                    # （bounded mpsc 用）を追加（`io-util`/`time`/`sync` の
 │   │                                    # 3 つ、新規クレート増分なし）。イシュー #671（親 #669 の
 │   │                                    # 第 2 段）で `WsMessageHandler::on_open`（既定 no-op）を
-│   │                                    # 追加し、`handle_upgrade` が 101 応答送出成功後に
+│   │                                    # 追加し、`handle_upgrade_with_peer_addr` が 101 応答送出成功後に
 │   │                                    # `handler::channel` でチャネルを生成して `WsOpenContext`
 │   │                                    # 経由で `WsSender` をハンドラへ渡す公開経路を確立した
 │   │                                    # （ハンドシェイク失敗・101 送出前キャンセルでは呼ばれない
@@ -60,7 +60,7 @@
 │   │                                    # 含めない）経由で `on_open` ハンドラへ渡す経路を確立した
 │   │                                    # （`handshake::match_config_path` が完全一致/パターン照合
 │   │                                    # と抽出結果を一箇所に集約し、`matches`（真偽値のみ返す
-│   │                                    # 契約は不変）・`handle_upgrade` の双方から共有）。
+│   │                                    # 契約は不変）・`handle_upgrade_with_peer_addr` の双方から共有）。
 │   │                                    # イシュー #703（親 #702）で、接続単位ハンドラ
 │   │                                    # （`on_message_with_ctx`、既定実装は既存
 │   │                                    # `on_message` へ委譲）・切断通知
@@ -150,16 +150,14 @@
 │   │                                    # サーバー起点の送出ではリセットしないため、
 │   │                                    # push を受けているだけの受信専用クライアントの
 │   │                                    # 死活監視には本設定が必要）。イシュー #728 で
-│   │                                    # `handle_upgrade_with_peer_addr`（既存
-│   │                                    # `handle_upgrade` の 5 引数 + `peer_addr:
-│   │                                    # Option<SocketAddr>`、既存関数は無変更のまま
-│   │                                    # `None` で委譲する後方互換ラッパー）と
+│   │                                    # `handle_upgrade_with_peer_addr`（第 6 引数が
+│   │                                    # `peer_addr: Option<SocketAddr>`）と
 │   │                                    # `WsOpenContext::peer_addr()` を追加し、
 │   │                                    # コアが accept したソケットの実 peer
 │   │                                    # address（`GateContext::peer_addr` と同一由来、
 │   │                                    # イシュー #486）を `on_open` から参照可能に
 │   │                                    # した（`tokio::io::duplex` 等の非ソケット
-│   │                                    # 経路・旧 API 経由では常に `None` のフェイル
+│   │                                    # 経路では常に `None` のフェイル
 │   │                                    # クローズ契約。接続元 IP は偽装できないが
 │   │                                    # PII に近いため `WsOpenContext::Debug` には
 │   │                                    # 含めない。`docs/design/

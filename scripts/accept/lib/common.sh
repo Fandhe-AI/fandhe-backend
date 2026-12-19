@@ -17,6 +17,9 @@ set -euo pipefail
 
 # 呼び出し元スクリプトの1階層上（scripts/accept/ の親の親）を基準に workspace ルートを解決する。
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# init_log_dir（一時ログ置き場 RUN_LOG_DIR）を使えるようにする。
+# shellcheck source=../../lib/log-dir.sh
+source "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh"
 
 # 判定結果の集計。連想配列ではなく単純な行の配列に "基準|判定|詳細" 形式で積む
 # （bash 4 未満の環境でも動くよう連想配列に依存しない）。

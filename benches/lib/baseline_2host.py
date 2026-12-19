@@ -794,7 +794,7 @@ class Ctl:
         self.s.settimeout(600)
         self.f = self.s.makefile("rw", encoding="utf-8", newline="\n")
 
-    def _close(self):
+    def close(self):
         for o in (self.f, self.s):
             try:
                 o.close()
@@ -813,9 +813,30 @@ class Ctl:
             r = ""
         if r:
             return r
-        self._close()
+        self.close()
         self._open()
         return self._once(line)
+
+
+def wait_ctl(connect, wait_s, clock=time.monotonic, sleep=time.sleep):
+    """制御ポートが STATUS に OK を返すまで、最大 wait_s 秒、5 秒おきに接続を試す。
+    - 戻り値: 使える接続。待ち切れなければ None
+    - wait_s が 0 なら 1 回だけ試して待たない"""
+    end = clock() + wait_s
+    while True:
+        ctl = None
+        try:
+            ctl = connect()
+            if ctl.ask("STATUS") == "OK":
+                return ctl
+        except OSError:
+            pass
+        if ctl is not None:
+            ctl.close()
+        left = end - clock()
+        if left <= 0:
+            return None
+        sleep(min(5, left))
 
 
 def round_order(impls, rnd):
@@ -1014,15 +1035,7 @@ def cmd_drive(a):
     if hi - lo < max_c:
         raise Fail("ip_local_port_range が最大接続数に足りない")
 
-    ctl = None
-    for _ in range(a.wait_server // 5 + 1):
-        try:
-            ctl = Ctl(a.server_ip, a.ctl_port)
-            if ctl.ask("STATUS") == "OK":
-                break
-        except OSError:
-            ctl = None
-        time.sleep(5)
+    ctl = wait_ctl(lambda: Ctl(a.server_ip, a.ctl_port), a.wait_server)
     if ctl is None:
         raise Fail("サーバの制御ポートに接続できない（待機上限）")
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()

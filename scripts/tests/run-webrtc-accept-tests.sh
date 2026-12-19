@@ -160,6 +160,44 @@ assert_contains "本体: rtc-* だけの残留も FAIL" "[FAIL] A:" "$(run_body_
 assert_contains "本体: パスに webrtc を含むだけなら PASS" "[PASS] A:" "$(run_body_dep_exclusion "${path_tree}" 0 "${with_deps_tree}")"
 
 echo ""
+echo "===== 本体を source して検査関数だけを呼んでも、ログの置き場がある ====="
+# 計測の代わりに終了コード $1 を返す偽のベンチで check_nfr6 の出力を得る。
+run_body_nfr() {
+    (
+        # shellcheck source=../accept/webrtc-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        # shellcheck disable=SC2329 # 本体が command -v で探す
+        oha() { :; }
+        # shellcheck disable=SC2030 # 差し替えはこのサブシェルの中だけ
+        WORKSPACE_ROOT="${TMP}/nfr" TMPDIR="${TMP}"
+        mkdir -p "${WORKSPACE_ROOT}/benches" "${WORKSPACE_ROOT}/target/release/examples"
+        for bin in minimal webrtc_nfr6; do
+            : >"${WORKSPACE_ROOT}/target/release/examples/${bin}"
+            chmod +x "${WORKSPACE_ROOT}/target/release/examples/${bin}"
+        done
+        printf 'echo "偽のベンチのエラー" >&2\necho rps_ratio_pct=100.5\necho p95_ratio_pct=100.5\nexit %s\n' "$1" \
+            >"${WORKSPACE_ROOT}/benches/webrtc-nfr6-bench.sh"
+        check_nfr6
+    ) 2>&1
+}
+assert_contains "本体: 計測の失敗は、理由つきの FAIL" "失敗: 偽のベンチのエラー" "$(run_body_nfr 1)"
+assert_contains "本体: 計測の成功は判定まで進む" "] E: " "$(run_body_nfr 0)"
+
+run_body_features() {
+    (
+        # shellcheck source=../accept/webrtc-accept.sh
+        source "${ACCEPT_SCRIPT}" >/dev/null
+        cargo() {
+            echo "偽の cargo のエラー" >&2
+            return 101
+        }
+        TMPDIR="${TMP}"
+        check_features_present
+    ) 2>&1
+}
+assert_contains "本体: cargo metadata の失敗は、理由つきの FAIL" "失敗: 偽の cargo のエラー" "$(run_body_features)"
+
+echo ""
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
 if [ "${FAIL_COUNT}" -gt 0 ]; then
     exit 1

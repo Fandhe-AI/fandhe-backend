@@ -10,10 +10,8 @@
 # 順序: lock → build → wait_for_quiescence → `SKIP_BUILD=1` で measure（ロック取得前のビルドは、
 #   他の専有計測中にホスト負荷を急増させ flock の相互排他保証を崩す）。
 # 呼び出し元: 週次 schedule（`.github/workflows/bench-schedule.yml`）が `MAJORITY_TRIALS=3` 付きで呼ぶ。
-#   手動実行は FAIL_RETRIES・MAJORITY_TRIALS とも既定 0。PR/push の常設ゲートにはしない
+#   手動実行の既定（MAJORITY_TRIALS=0）は 1 回だけ計測する。PR/push の常設ゲートにはしない
 #   （self-hosted runner 負荷抑制方針、.claude/rules/ci.md）。
-# FAIL_RETRIES（既定 0）: 終了コード 1（FAIL）のときだけ、同一ロック保持中に静穏確認をやり直して指定回数まで
-#   再計測する（`nfr6_run_with_fail_retry`、契約は `benches/lib/exclusive.sh` の同関数の doc コメント）。BLOCKED（2）は再試行しない。
 # 終了コード: bench-accept.sh（MAJORITY_TRIALS=3 では多数決結果）の終了コードを透過する。0 = 全 PASS / 1 = FAIL /
 #   2 = BLOCKED（baseline・CORE_BIN 未整備、ロック取得不能、ビルド失敗、静穏未達。値は
 #   `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE` を共用）/ 3 = INCONCLUSIVE（MAJORITY_TRIALS=3 のみ。
@@ -34,22 +32,9 @@ source "${SCRIPT_DIR}/lib/exclusive.sh"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 REPORT_MD="${REPORT_MD:-}"
-# 単発 FAIL の限定再試行回数（既定 0 = 再試行なし、従来挙動と同一）。
-# `MAJORITY_TRIALS` 指定時（下記）は本 env は未使用のまま（多数決経路へ切り替わる）。
-FAIL_RETRIES="${FAIL_RETRIES:-0}"
-if ! [[ "${FAIL_RETRIES}" =~ ^[0-9]+$ ]]; then
-    echo "エラー: FAIL_RETRIES は 0 以上の整数である必要があります（現在: ${FAIL_RETRIES}）" >&2
-    exit 1
-fi
-
-# `MAJORITY_TRIALS=3`（既定 0、opt-in、イシュー #614）: `FAIL_RETRIES` 経路
-# （`nfr6_run_with_fail_retry`、PASS/FAIL/BLOCKED の 3 値のみ）に代えて、
-# `lib/exclusive.sh` の `nfr6_run_with_majority`（最大 3 試行の多数決、
-# PASS/FAIL/BLOCKED/INCONCLUSIVE の 4 値対応）経由で `bench-accept.sh` を
-# `P95_BAND=1` 付きで実行する。既定 0 のままなら本節は一切関与せず、下の
-# `FAIL_RETRIES` 経路（既存挙動）がそのまま動く（後方互換）。現在 `3` 固定
-# 以外の値は未サポート（`docs/design/bench-p95-criteria.md` 5.1 節の
-# 「最大 3 試行」設計に対応する値のみを受け付ける、フェイルクローズ）。
+# 計測の回数（イシュー #614）。既定 0 は 1 回だけ計測し、その PASS/FAIL/BLOCKED を返す。
+# 3 は `P95_BAND=1` を付け、最大 3 試行の多数決（`nfr6_run_with_majority`）で
+# INCONCLUSIVE を含む 4 値を返す。他の値は拒否する（`docs/design/bench-p95-criteria.md` 5.1 節）。
 MAJORITY_TRIALS="${MAJORITY_TRIALS:-0}"
 if [ "${MAJORITY_TRIALS}" != "0" ] && [ "${MAJORITY_TRIALS}" != "3" ]; then
     echo "エラー: MAJORITY_TRIALS は 0 または 3 である必要があります（現在: ${MAJORITY_TRIALS}）" >&2
@@ -136,8 +121,8 @@ if [ "${MAJORITY_TRIALS}" = "3" ]; then
     echo "### bench-accept.sh 実行開始（SKIP_BUILD=1、事前ビルド済みのため。MAJORITY_TRIALS=3、P95_BAND=1） ###" >&2
     nfr6_run_with_majority env SKIP_BUILD=1 P95_BAND=1 REPORT_MD="${REPORT_MD}" bash "${SCRIPT_DIR}/bench-accept.sh"
 else
-    echo "### bench-accept.sh 実行開始（SKIP_BUILD=1、事前ビルド済みのため。FAIL_RETRIES=${FAIL_RETRIES}） ###" >&2
-    nfr6_run_with_fail_retry "${FAIL_RETRIES}" env SKIP_BUILD=1 REPORT_MD="${REPORT_MD}" bash "${SCRIPT_DIR}/bench-accept.sh"
+    echo "### bench-accept.sh 実行開始（SKIP_BUILD=1、事前ビルド済みのため） ###" >&2
+    env SKIP_BUILD=1 REPORT_MD="${REPORT_MD}" bash "${SCRIPT_DIR}/bench-accept.sh"
 fi
 accept_status=$?
 set -e
@@ -149,9 +134,8 @@ if [ "${accept_status}" -eq 0 ]; then
     echo "=== 総合: PASS（bench-accept.sh 終了コード 0） ===" >&2
 elif [ "${accept_status}" -eq 2 ]; then
     echo "=== 総合: BLOCKED（終了コード 2。bench-accept.sh 側の baseline / CORE_BIN 未整備、または再試行前の静穏確認未達のいずれか） ===" >&2
-    # `nfr6_run_with_fail_retry` が再試行前の静穏未達で BLOCKED（終了コード 2）を返すと、
-    # 直前の FAIL 実行が REPORT_MD に書いた「## 結論: FAIL」が stale のまま残る。他の
-    # BLOCKED 経路と同様に `write_blocked_conclusion` で最新の「## 結論」を追記し直す。
+    # 多数決の追加試行前の静穏未達で BLOCKED（終了コード 2）になると、直前の試行が REPORT_MD に
+    # 書いた「## 結論」が stale のまま残る。最新の「## 結論」を追記し直す。
     #
     # reason は上の echo と同じ二択のまま特定しない汎用文言にする。ここで観測できるのは
     # `accept_status == 2` だけで、bench-accept.sh 自身の BLOCKED（正しい理由を

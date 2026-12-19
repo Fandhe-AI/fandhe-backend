@@ -23,6 +23,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
+# shellcheck source=lib/log-dir.sh
+source "${SCRIPT_DIR}/lib/log-dir.sh"
+init_log_dir dep-direction-check
 
 METADATA_FILE=""
 CRATES_DIR="crates"
@@ -65,9 +68,9 @@ else
             metadata_json="$(cat "${METADATA_FILE}")"
         fi
     else
-        metadata_json="$(cargo metadata --no-deps --format-version 1 2>/tmp/dep-direction-check-metadata.log || true)"
+        metadata_json="$(cargo metadata --no-deps --format-version 1 2>"${RUN_LOG_DIR}/metadata.log" || true)"
         if [ -z "${metadata_json}" ]; then
-            fail "1: 依存エッジホワイトリスト照合 — cargo metadata の実行に失敗しました（/tmp/dep-direction-check-metadata.log 参照）"
+            fail "1: 依存エッジホワイトリスト照合 — cargo metadata の実行に失敗しました（${RUN_LOG_DIR}/metadata.log 参照）"
         fi
     fi
 
@@ -80,15 +83,15 @@ else
             .dependencies[] |
             select(.path != null and (.kind == null)) |
             "\($from)\t\(.name)"
-        ' 2>/tmp/dep-direction-check-jq.log || true)"
+        ' 2>"${RUN_LOG_DIR}/jq.log" || true)"
 
-        if [ -z "${edges_tsv}" ] && [ ! -s /tmp/dep-direction-check-jq.log ]; then
+        if [ -z "${edges_tsv}" ] && [ ! -s "${RUN_LOG_DIR}/jq.log" ]; then
             # workspace 内 path 依存が 1 件もない状態は現状ありえない（core が最低でも
             # fandhe-backend-http に依存する）。jq エラーではなく本当に 0 件だった場合も、依存方向
             # グラフを検証できていないため判定不能として FAIL 扱いにする（フェイルクローズ）。
             fail "1: 依存エッジホワイトリスト照合 — path 依存エッジが 0 件でした（測定不能）"
-        elif [ -s /tmp/dep-direction-check-jq.log ]; then
-            fail "1: 依存エッジホワイトリスト照合 — jq によるエッジ抽出に失敗しました（/tmp/dep-direction-check-jq.log 参照）"
+        elif [ -s "${RUN_LOG_DIR}/jq.log" ]; then
+            fail "1: 依存エッジホワイトリスト照合 — jq によるエッジ抽出に失敗しました（${RUN_LOG_DIR}/jq.log 参照）"
         else
             # 許可リスト（from パターン:to パターン）。fnmatch 相当の shell パターンで判定する。
             # server → routes → http::* の一方向を基本とし、逆方向（http/routes → 上位層）・

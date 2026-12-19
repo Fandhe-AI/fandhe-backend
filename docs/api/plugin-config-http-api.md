@@ -1,0 +1,88 @@
+# HTTP 系プラグイン設定 API リファレンス
+
+[プラグイン設定 API](./plugin-config-api.md)（索引）の分冊。節番号は索引と共通。
+全プラグインの早見表・横断の契約・セキュリティ観点は索引にある。
+
+## 2.2 plugin-graphql（`graphql`）
+
+`POST /graphql`（`GRAPHQL_PATH` 定数）のパスインターセプト。async-graphql による実クエリ実行。
+
+| 項目 | 内容 |
+|------|------|
+| Config 型 | `GraphQlConfig` |
+| 構築 | `GraphQlConfig::new(executor)`（`executor: Executor + Clone + Send + Sync + 'static`。`async_graphql::Schema` が満たす） |
+| 既定値 | なし（スキーマ必須。深さ・複雑度制限の既定値も**提供しない**） |
+
+- 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
+- 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
+
+## 2.3 plugin-openapi（`openapi`）
+
+`GET /openapi.json` / `GET /openapi.yaml` の静的サービング（明示登録時のみ）。
+
+| 項目 | 内容 |
+|------|------|
+| 登録（組み込みスキーマ） | `Server::openapi()`（`ApiDoc` 由来の埋め込み `OPENAPI_JSON` / `OPENAPI_YAML` を配信） |
+| 登録（独自スキーマ） | `Server::openapi_with(OpenApiDoc)` |
+| Config 型 | `OpenApiDoc` |
+| 構築 | `OpenApiDoc::from_json(json)`（構築時 JSON 検証、`Result<_, OpenApiDocError>`）+ `with_yaml(yaml)`（任意） |
+
+- 注意: `openapi()` が配信するのはフレームワークの見本スキーマ。利用者自身の OpenAPI は `openapi_with()` で配信する
+- 注意: `openapi()` と `openapi_with()` は排他ではなく**後勝ち**（最後に呼んだ方の登録が残る）。YAML 変換依存は開発用 `gen-cli` feature に閉じ、サーバ経路には現れない
+
+## 2.4 plugin-cors（`cors`）
+
+実リクエスト応答への CORS ヘッダ付与（レスポンス後処理型）+ プリフライト応答関数の 2 点構成。外部依存ゼロ。
+
+| 項目 | 内容 |
+|------|------|
+| Config 型 | `CorsConfig`（`CorsConfig::builder()` 経由でのみ構築） |
+| builder メソッド | `allow_origin`（完全一致・複数回可） / `allow_any_origin` / `allow_methods` / `allow_headers` / `allow_credentials` / `max_age` / `expose_headers` / `build` |
+| 既定値 | オリジン空リスト（何も許可しない）、`methods = None`（プリフライトは対象パスの実登録メソッドを反映）、credentials 無効、`max_age` なし |
+| 構築時検証 | `build()` は `Result<CorsConfig, CorsConfigError>`。`allow_any_origin()` と `allow_credentials(true)` の併用は `AnyOriginWithCredentials` で拒否（トークン窃取経路を型レベルで排除） |
+| プリフライト | `preflight_response` を利用者が `Router::options_fallback` へ直接配線する（`is_preflight` で判定可能）。配線例は [feature 構成別サンプル](../guide/feature-samples.md) |
+
+- 注意: オリジン照合はバイト完全一致でありワイルドカード部分一致はない。ヘッダ付与に失敗した場合は当該ヘッダを付与しない側へ倒す（フェイルクローズ）
+- 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも `401` になる。回避のコード例は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
+- 注意: ゲートの拒否応答には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
+
+## 2.5 plugin-compression（`compression`）
+
+条件充足レスポンスの gzip 圧縮（レスポンス後処理型の第 2 インスタンス、CORS の後に逐次適用）。外部依存は `flate2`（純 Rust の `rust_backend`）のみ。
+
+| 項目 | 内容 |
+|------|------|
+| Config 型 | `CompressionConfig`（`CompressionConfig::builder()` 経由） |
+| builder メソッド | `min_size` / `compressible_types`（丸ごと差し替え） / `add_compressible_type` / `blocking_threshold` / `compress_streaming` / `build`（失敗しない） |
+| 既定値 | `min_size = 1024` バイト、圧縮対象 `Content-Type` は `text/`（プレフィックス）・`application/json`・`application/javascript`・`application/xml`・`application/xhtml+xml`・`image/svg+xml`、`blocking_threshold = 64 KiB`、`compress_streaming = false` |
+| 圧縮判定 | ステータス・`Content-Type`・body サイズ・`Accept-Encoding`（`q` 値解釈込み）をすべて満たす場合のみ圧縮。解釈不能・条件未充足は無圧縮のまま返す（フェイルセーフ） |
+| `blocking_threshold(usize)` | 圧縮が確定した通常応答の body 長がこの値**以上**なら、コアが gzip 処理を `tokio::task::spawn_blocking` へ切り離す。未満は接続タスク上で同期実行する。単位はバイトで、任意の `usize` を指定できる（構築時検証なし）。`0` は圧縮する応答を常に切り離し、`usize::MAX` は実質的に常に同期実行になる。`min_size` より小さくてもよい（`min_size` 未満はそもそも圧縮しない）。既定値の根拠は `docs/design/plugin-boundary.md` 5.10.7 節 |
+| `compress_streaming(bool)` | `true` で `Handler::handle_streaming` の HTTP/1.1 chunked 応答をチャンク単位で gzip 圧縮する（既定は無効の opt-in）。チャンクごとに sync flush するため、逐次配信を保つ代わりに圧縮率は劣る。総 body 長が分からないので `min_size` は適用されず、`blocking_threshold` も対象外（常に接続タスク上で圧縮する）。HTTP/1.0 応答は無圧縮のまま。エンコーダが失敗したら接続を閉じる |
+
+- 注意: gzip のみ（br はスコープ外）。秘密情報とリクエスト反映値を同一圧縮 body に同居させると BREACH 類似の情報漏洩リスクがある（rustdoc に明記）。SSE 等で両者を同じストリームに流す場合は `compress_streaming` を有効にしない
+
+## 2.6 plugin-static（`static`）
+
+`GET` の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
+
+| 項目 | 内容 |
+|------|------|
+| Config 型 | `StaticFilesConfig`（`StaticFilesConfig::builder(mount, root)` 経由でのみ構築） |
+| builder メソッド | `max_file_bytes` / `mime(ext, content_type)`（内蔵 MIME テーブルより優先する拡張マッピング） / `build` |
+| 既定値 | `max_file_bytes = DEFAULT_MAX_FILE_BYTES`（8 MiB。1 リクエストあたりのメモリ使用上限そのもの）。`mime` 未登録時は内蔵テーブル（`.webmanifest` 等を含む）+ 既定 `application/octet-stream` |
+| 構築時検証 | `build()` は `Result<_, StaticConfigError>`。`mount` の形式不正（`InvalidMount`）・`root` の canonicalize 失敗（`RootNotAccessible`）・非ディレクトリ（`RootNotADirectory`）・`mime` マッピングの拡張子/Content-Type 不正（`InvalidMimeMapping`、CR/LF 等のヘッダインジェクション対策込み）を起動前に検出 |
+
+- 注意: 二層防御（I/O 前の字句検証 + canonicalize 後の root 配下検証）でパストラバーサル・シンボリックリンク脱出を拒否。先頭ドットセグメント（`.env`・`.git/config` 等）も配信拒否。未検出・検証失敗・サイズ超過は**一律 404**（存在秘匿）
+
+## 2.7 plugin-tracing（`tracing`）
+
+サンプリング付きトレーシング（Middleware 型の第 1 号）。決定的カウンタ方式 + 非同期・バッファ済み I/O。
+
+| 項目 | 内容 |
+|------|------|
+| Config 型 | `TracingConfig`（公開フィールド `sample_interval: NonZeroU64` / `exclude_paths: Vec<String>`） |
+| 構築・builder | `TracingConfig::default()` / `TracingConfig::new(sample_interval)` / `exclude_path(path)`（チェーン可能） |
+| 既定値 | `sample_interval = 100`（100 リクエストに 1 回記録）、`exclude_paths` 空 |
+| 出力初期化 | `init_tracing(TracingOutput) -> WorkerGuard`（tracing-appender の non_blocking writer。`WorkerGuard` は drop までログをフラッシュし続けるため保持必須） |
+
+- 注意: `exclude_paths` はクエリ除去後パスとの**完全一致**のみ（プレフィックス・glob 非対応。ログ抑制範囲の意図しない拡大を防ぐ安全側の設計）。除外パスはサンプラーのカウンタも消費しない

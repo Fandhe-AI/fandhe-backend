@@ -26,6 +26,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 cd "${WORKSPACE_ROOT}"
+init_log_dir req13-accept
 
 CRATES_DIR="crates"
 CONTRACT_DOC_OVERRIDE=""
@@ -52,10 +53,10 @@ done
 # ---------------------------------------------------------------------------
 if [ ! -f "${WORKSPACE_ROOT}/scripts/dep-direction-check.sh" ]; then
     record_fail "A: 依存方向一方向性の機械検証" "scripts/dep-direction-check.sh が見つかりません（判定不能、フェイルクローズ）"
-elif bash "${WORKSPACE_ROOT}/scripts/dep-direction-check.sh" >/tmp/req13-accept-dep-direction.log 2>&1; then
-    record_pass "A: 依存方向一方向性の機械検証" "scripts/dep-direction-check.sh が PASS（詳細: /tmp/req13-accept-dep-direction.log）"
+elif bash "${WORKSPACE_ROOT}/scripts/dep-direction-check.sh" >"${RUN_LOG_DIR}/dep-direction.log" 2>&1; then
+    record_pass "A: 依存方向一方向性の機械検証" "scripts/dep-direction-check.sh が PASS"
 else
-    record_fail "A: 依存方向一方向性の機械検証" "scripts/dep-direction-check.sh が FAIL（詳細: /tmp/req13-accept-dep-direction.log）"
+    record_fail "A: 依存方向一方向性の機械検証" "scripts/dep-direction-check.sh が FAIL（詳細: ${RUN_LOG_DIR}/dep-direction.log）"
 fi
 
 # ---------------------------------------------------------------------------
@@ -208,14 +209,14 @@ else
             continue
         fi
         set +e
-        bash "${WORKSPACE_ROOT}/scripts/extension-closure-check.sh" --commit "${sha}" >/tmp/req13-accept-closure-"${proto}".log 2>&1
+        bash "${WORKSPACE_ROOT}/scripts/extension-closure-check.sh" --commit "${sha}" >"${RUN_LOG_DIR}/closure-${proto}.log" 2>&1
         status=$?
         set -e
         expect_pass="${example_expect_pass[${proto}]}"
         if { [ "${expect_pass}" -eq 1 ] && [ "${status}" -eq 0 ]; } || { [ "${expect_pass}" -eq 0 ] && [ "${status}" -ne 0 ]; }; then
-            d_detail="${d_detail}${proto}(${sha}): 期待どおり（詳細: /tmp/req13-accept-closure-${proto}.log）; "
+            d_detail="${d_detail}${proto}(${sha}): 期待どおり; "
         else
-            d_detail="${d_detail}${proto}(${sha}): 期待外れ（exit=${status}, 詳細: /tmp/req13-accept-closure-${proto}.log）; "
+            d_detail="${d_detail}${proto}(${sha}): 期待外れ（exit=${status}, 詳細: ${RUN_LOG_DIR}/closure-${proto}.log）; "
             d_ok=0
         fi
     done
@@ -248,10 +249,10 @@ for selftest in run-extension-closure-tests.sh run-extension-closure-gate-tests.
     selftest_path="${WORKSPACE_ROOT}/scripts/tests/${selftest}"
     if [ ! -f "${selftest_path}" ]; then
         record_fail "F: ${selftest} セルフテスト" "${selftest_path} が見つかりません"
-    elif bash "${selftest_path}" >/tmp/req13-accept-selftest-"${selftest}".log 2>&1; then
-        record_pass "F: ${selftest} セルフテスト" "PASS（詳細: /tmp/req13-accept-selftest-${selftest}.log）"
+    elif bash "${selftest_path}" >"${RUN_LOG_DIR}/selftest-${selftest}.log" 2>&1; then
+        record_pass "F: ${selftest} セルフテスト" "PASS"
     else
-        record_fail "F: ${selftest} セルフテスト" "FAIL（詳細: /tmp/req13-accept-selftest-${selftest}.log）"
+        record_fail "F: ${selftest} セルフテスト" "FAIL（詳細: ${RUN_LOG_DIR}/selftest-${selftest}.log）"
     fi
 done
 

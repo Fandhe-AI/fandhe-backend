@@ -23,6 +23,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
+# shellcheck source=lib/log-dir.sh
+source "${SCRIPT_DIR}/lib/log-dir.sh"
+init_log_dir pfwu-check
 
 CORE_PACKAGE="fandhe-backend-core"
 CORE_MANIFEST="${WORKSPACE_ROOT}/crates/core/Cargo.toml"
@@ -110,9 +113,9 @@ if [ -n "${METADATA_FILE}" ]; then
         metadata_json="$(cat "${METADATA_FILE}")"
     fi
 else
-    metadata_json="$(cargo metadata --no-deps --format-version 1 2>/tmp/pfwu-check-metadata.log || true)"
+    metadata_json="$(cargo metadata --no-deps --format-version 1 2>"${RUN_LOG_DIR}/metadata.log" || true)"
     if [ -z "${metadata_json}" ]; then
-        fail "a: プラグイン feature 列挙 — cargo metadata の実行に失敗しました（/tmp/pfwu-check-metadata.log 参照）"
+        fail "a: プラグイン feature 列挙 — cargo metadata の実行に失敗しました（${RUN_LOG_DIR}/metadata.log 参照）"
     fi
 fi
 
@@ -127,10 +130,10 @@ if [ -n "${metadata_json}" ]; then
         | ($e.value[] | select(startswith("dep:"))) as $dep
         | select($dep | startswith("dep:fandhe-backend-plugin-"))
         | "\($e.key)\t\($dep | sub("^dep:";""))"
-    ' 2>/tmp/pfwu-check-jq.log || true)"
+    ' 2>"${RUN_LOG_DIR}/jq.log" || true)"
 
-    if [ -s /tmp/pfwu-check-jq.log ]; then
-        fail "a: プラグイン feature 列挙 — jq による feature 抽出に失敗しました（/tmp/pfwu-check-jq.log 参照）"
+    if [ -s "${RUN_LOG_DIR}/jq.log" ]; then
+        fail "a: プラグイン feature 列挙 — jq による feature 抽出に失敗しました（${RUN_LOG_DIR}/jq.log 参照）"
     elif [ -z "${plugin_features_tsv}" ]; then
         # 現時点で webrtc-proxy が必ず 1 件存在する。0 件は列挙ロジックの腐敗を
         # 疑い判定不能として FAIL 扱いにする（フェイルクローズ）。
@@ -170,9 +173,9 @@ else
             tree_negative="$(cat "${TREE_NEGATIVE_FILE}")"
         fi
     else
-        tree_negative="$(cargo tree -p "${CORE_PACKAGE}" -e normal --no-default-features --prefix none 2>/tmp/pfwu-check-tree-negative.log || true)"
+        tree_negative="$(cargo tree -p "${CORE_PACKAGE}" -e normal --no-default-features --prefix none 2>"${RUN_LOG_DIR}/tree-negative.log" || true)"
         if [ -z "${tree_negative}" ]; then
-            fail "b: cargo tree 検証（無効構成） — cargo tree の実行に失敗しました（/tmp/pfwu-check-tree-negative.log 参照）"
+            fail "b: cargo tree 検証（無効構成） — cargo tree の実行に失敗しました（${RUN_LOG_DIR}/tree-negative.log 参照）"
         fi
     fi
 
@@ -207,9 +210,9 @@ else
             fi
             tree_positive="$(cat "${positive_file}")"
         else
-            tree_positive="$(cargo tree -p "${CORE_PACKAGE}" -e normal --no-default-features --features "${feature}" --prefix none 2>/tmp/pfwu-check-tree-positive.log || true)"
+            tree_positive="$(cargo tree -p "${CORE_PACKAGE}" -e normal --no-default-features --features "${feature}" --prefix none 2>"${RUN_LOG_DIR}/tree-positive.log" || true)"
             if [ -z "${tree_positive}" ]; then
-                fail "b: cargo tree 検証（有効構成 ${feature}） — cargo tree の実行に失敗しました（/tmp/pfwu-check-tree-positive.log 参照）"
+                fail "b: cargo tree 検証（有効構成 ${feature}） — cargo tree の実行に失敗しました（${RUN_LOG_DIR}/tree-positive.log 参照）"
                 continue
             fi
         fi
@@ -247,12 +250,8 @@ else
     # fail() 済みかどうかを geiger_step_failed で追跡し、未報告のまま空になった
     # 場合は下（*）で明示的にフェイルクローズする。
     geiger_step_failed=0
-    # /tmp 配下の一時ログは固定パスだと、共有 self-hosted ランナー上で同時実行中の
-    # 別ジョブが同じファイルを truncate し、jq/geiger の失敗内容が握り潰されて
-    # geiger_packages が意図せず空になる恐れがある。job/PID ごとに
-    # 一意なパスにして競合を防ぐ。
-    geiger_log="/tmp/pfwu-check-geiger.${GITHUB_RUN_ID:-local}.$$.log"
-    geiger_jq_log="/tmp/pfwu-check-geiger-jq.${GITHUB_RUN_ID:-local}.$$.log"
+    geiger_log="${RUN_LOG_DIR}/geiger.log"
+    geiger_jq_log="${RUN_LOG_DIR}/geiger-jq.log"
 
     if [ -n "${GEIGER_PACKAGES_FILE}" ]; then
         if [ ! -f "${GEIGER_PACKAGES_FILE}" ]; then
@@ -405,28 +404,28 @@ if [ "${SKIP_BUILD_STEPS}" -eq 0 ] && [ -z "${SIZE_NEGATIVE}" ] && [ -z "${SIZE_
     positive_bin="${TARGET_DIR}-all/release/examples/minimal"
 
     echo "==> cargo build --release --example minimal（無効構成）" >&2
-    if cargo build --release -p "${CORE_PACKAGE}" --example minimal --no-default-features --target-dir "${TARGET_DIR}" 2>/tmp/pfwu-check-build-negative.log; then
+    if cargo build --release -p "${CORE_PACKAGE}" --example minimal --no-default-features --target-dir "${TARGET_DIR}" 2>"${RUN_LOG_DIR}/build-negative.log"; then
         size_negative="$(stat -c '%s' "${negative_bin}" 2>/dev/null || stat -f '%z' "${negative_bin}")"
     else
-        fail "d: バイナリサイズ計測（無効構成ビルド） — cargo build に失敗しました（/tmp/pfwu-check-build-negative.log 参照）"
+        fail "d: バイナリサイズ計測（無効構成ビルド） — cargo build に失敗しました（${RUN_LOG_DIR}/build-negative.log 参照）"
         # /tmp 配下のログは CI ランナー上でジョブ終了後に消え、GitHub Actions の
         # ログにも残らない（geiger と同じ理由）。
         # 原因調査を次回実行で即座に行えるよう、stdout（CI ログに残る）へも出力する。
-        if [ -f /tmp/pfwu-check-build-negative.log ]; then
-            echo "----- cargo build stderr（無効構成, /tmp/pfwu-check-build-negative.log） -----"
-            sed 's/^/[build-negative] /' /tmp/pfwu-check-build-negative.log || true
+        if [ -f "${RUN_LOG_DIR}/build-negative.log" ]; then
+            echo "----- cargo build stderr（無効構成, ${RUN_LOG_DIR}/build-negative.log） -----"
+            sed 's/^/[build-negative] /' "${RUN_LOG_DIR}/build-negative.log" || true
             echo "----- ここまで -----"
         fi
     fi
 
     echo "==> cargo build --release --example minimal（--all-features）" >&2
-    if cargo build --release -p "${CORE_PACKAGE}" --example minimal --all-features --target-dir "${TARGET_DIR}-all" 2>/tmp/pfwu-check-build-positive.log; then
+    if cargo build --release -p "${CORE_PACKAGE}" --example minimal --all-features --target-dir "${TARGET_DIR}-all" 2>"${RUN_LOG_DIR}/build-positive.log"; then
         size_positive="$(stat -c '%s' "${positive_bin}" 2>/dev/null || stat -f '%z' "${positive_bin}")"
     else
-        fail "d: バイナリサイズ計測（有効構成ビルド） — cargo build に失敗しました（/tmp/pfwu-check-build-positive.log 参照）"
-        if [ -f /tmp/pfwu-check-build-positive.log ]; then
-            echo "----- cargo build stderr（--all-features, /tmp/pfwu-check-build-positive.log） -----"
-            sed 's/^/[build-positive] /' /tmp/pfwu-check-build-positive.log || true
+        fail "d: バイナリサイズ計測（有効構成ビルド） — cargo build に失敗しました（${RUN_LOG_DIR}/build-positive.log 参照）"
+        if [ -f "${RUN_LOG_DIR}/build-positive.log" ]; then
+            echo "----- cargo build stderr（--all-features, ${RUN_LOG_DIR}/build-positive.log） -----"
+            sed 's/^/[build-positive] /' "${RUN_LOG_DIR}/build-positive.log" || true
             echo "----- ここまで -----"
         fi
     fi
@@ -497,26 +496,26 @@ else
     build_target_dir_e="${TARGET_DIR}-e"
     build_failed_logs=()
 
-    if ! cargo build -p "${CORE_PACKAGE}" --no-default-features --target-dir "${build_target_dir_e}" 2>/tmp/pfwu-check-build-e-negative.log; then
+    if ! cargo build -p "${CORE_PACKAGE}" --no-default-features --target-dir "${build_target_dir_e}" 2>"${RUN_LOG_DIR}/build-e-negative.log"; then
         build_failed+=("--no-default-features")
-        build_failed_logs+=("/tmp/pfwu-check-build-e-negative.log")
+        build_failed_logs+=("${RUN_LOG_DIR}/build-e-negative.log")
     fi
 
     for entry in "${plugin_entries[@]}"; do
         feature="${entry%%:*}"
-        if ! cargo build -p "${CORE_PACKAGE}" --no-default-features --features "${feature}" --target-dir "${build_target_dir_e}" 2>"/tmp/pfwu-check-build-e-${feature}.log"; then
+        if ! cargo build -p "${CORE_PACKAGE}" --no-default-features --features "${feature}" --target-dir "${build_target_dir_e}" 2>"${RUN_LOG_DIR}/build-e-${feature}.log"; then
             build_failed+=("--features ${feature}")
-            build_failed_logs+=("/tmp/pfwu-check-build-e-${feature}.log")
+            build_failed_logs+=("${RUN_LOG_DIR}/build-e-${feature}.log")
         fi
     done
 
-    if ! cargo build -p "${CORE_PACKAGE}" --all-features --target-dir "${build_target_dir_e}" 2>/tmp/pfwu-check-build-e-all.log; then
+    if ! cargo build -p "${CORE_PACKAGE}" --all-features --target-dir "${build_target_dir_e}" 2>"${RUN_LOG_DIR}/build-e-all.log"; then
         build_failed+=("--all-features")
-        build_failed_logs+=("/tmp/pfwu-check-build-e-all.log")
+        build_failed_logs+=("${RUN_LOG_DIR}/build-e-all.log")
     fi
 
     if [ "${#build_failed[@]}" -gt 0 ]; then
-        fail "e: 全構成ビルド検証 — ビルド失敗構成: ${build_failed[*]}（/tmp/pfwu-check-build-e-*.log 参照）"
+        fail "e: 全構成ビルド検証 — ビルド失敗構成: ${build_failed[*]}（${RUN_LOG_DIR}/build-e-*.log 参照）"
         # ディスク容量枯渇（PR #146/#29 CI 実測: `No space left on device`）が疑われる
         # 失敗かどうかを次回調査で即座に切り分けられるよう、失敗時点の空き容量を
         # 出力する（(c)(d) 後の cleanup 実施済みでも枯渇する場合、(e) 単体のビルド量が

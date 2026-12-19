@@ -1,6 +1,7 @@
 """benches/lib/pgo_bolt.py と baseline_2host.py の --rounds（ラウンド順）のオフライン検査（標準ライブラリのみ、イシュー #1139）。"""
 import json
 import os
+import shutil
 import random
 import sys
 import tempfile
@@ -79,6 +80,7 @@ def write_session(d, factors, rounds, seed=1):
 class Analyze(unittest.TestCase):
     def run_analyze(self, factors, rounds=10):
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
         s = os.path.join(tmp, "s1")
         write_session(s, factors, rounds)
         out = os.path.join(tmp, "o.json")
@@ -113,6 +115,7 @@ class Analyze(unittest.TestCase):
     def test_aa_with_too_few_rounds_blocks_confirmed_verdict(self):
         # 変種側は 10 ラウンドあっても、A/A が 4 ラウンドしかなければ確定判定しない。
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
         s = os.path.join(tmp, "s1")
         write_session(s, {"fandhe": 1.0, "fandhe-aa": 1.0, "fandhe-pgo": 0.90}, 10)
         pts = [l for l in Path(s, "client.out").read_text().splitlines()]
@@ -127,6 +130,7 @@ class Analyze(unittest.TestCase):
 
     def test_mixed_connection_counts_are_rejected(self):
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
         s = os.path.join(tmp, "s1")
         write_session(s, {"fandhe": 1.0, "fandhe-aa": 1.0}, 2)
         lines = Path(s, "client.out").read_text().splitlines()

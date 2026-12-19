@@ -222,11 +222,24 @@ bi_need_gcloud() {
     bi_die 2 "gcloud が見つかりません。https://cloud.google.com/sdk/docs/install を参照してください"
 }
 
+# 引数を、シェルへ戻せる形に引用して出力する（printf '%q ' と同じ用途）。
+# bash 3.2 の printf %q は日本語を途中のバイトで切って表示を壊すため、3.2 では引用が要る引数を単引用符で囲む
+bi_quote() {
+  if ((BASH_VERSINFO[0] >= 4)); then
+    printf '%q ' "$@"
+    return 0
+  fi
+  local a q="'\\''"
+  for a in "$@"; do
+    if [[ "$(printf '%q' "$a")" == "$a" ]]; then printf '%s ' "$a"; else printf "'%s' " "${a//\'/$q}"; fi
+  done
+}
+
 # 実行（dry-run では表示のみ）。子プロセスを wait するため、待機中でも trap が即座に動く。
 bi_exec() {
   if ((BI_DRY_RUN)); then
     printf '+ '
-    printf '%q ' "$@"
+    bi_quote "$@"
     printf '\n'
     return 0
   fi

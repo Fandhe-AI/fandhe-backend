@@ -256,7 +256,7 @@ class RefHardeningTests(unittest.TestCase):
 
 class RefsCheckTests(unittest.TestCase):
     def git(self, repo, *a):
-        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True, timeout=60)
 
     def commit(self, repo, files, msg):
         for f, c in files.items():
@@ -265,7 +265,7 @@ class RefsCheckTests(unittest.TestCase):
             p.write_text(c)
         self.git(repo, "add", "-A")
         self.git(repo, "commit", "-q", "-m", msg)
-        return subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, check=True, timeout=60).stdout.strip()
 
     BASE = {"benches/refs/actix-ref/src/main.rs": "fn main() {}\n#[cfg(test)]\nmod tests { fn a() {} }\n",
             "benches/refs/actix-ref/Cargo.toml": "[package]\n",

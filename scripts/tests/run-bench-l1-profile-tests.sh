@@ -3,7 +3,7 @@
 #
 # 手で作った folded 入力と perf script 形式の入力だけを使い、Linux・perf・oha に依存しない
 # （awk と jq のみ）。期待値は実測ではなく入力から手計算した値。
-# 実行: bash scripts/tests/run-bench-l1-profile-tests.sh（CI からは呼ばれない手動実行）。
+# 実行: bash scripts/tests/run-bench-l1-profile-tests.sh（ci.yml の unsafe-triage ジョブからも呼ばれる）。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,6 +44,13 @@ printf '10\t__kernel_clock_gettime|[vdso][1];[unknown]\n5\trecv\n' >"${nodate_in
 nodate="$(bash "${SPIKE}/classify-l1.sh" "${nodate_in}")"
 rm -f "${nodate_in}"
 eq "date を持たない入力（未復元は全て time）では date の項目を出さない" "$(jq -r '.buckets | has("date")' <<<"${nodate}")" "false"
+# 並びは awk の連想配列の順序に依存しない
+eq "項目は名前順に出る" "$(jq -c '.buckets | keys_unsorted == keys' <<<"${out}")" "true"
+tie_in="$(mktemp)"
+printf '5\t%s\n' zz yy xx ww vv uu >"${tie_in}"
+eq "top の同値は名前順で、上位 5 件が決まる" \
+    "$(bash "${SPIKE}/classify-l1.sh" "${tie_in}" | jq -r '[.buckets[].top[].sym] | join(",")')" "uu,vv,ww,xx,yy"
+rm -f "${tie_in}"
 eq "share の合計は 1" "$(jq '[.buckets[].share] | add | . * 1000 | round' <<<"${half}")" "1000"
 
 for bad in 2 1.05 0.5abc -0.1 abc; do

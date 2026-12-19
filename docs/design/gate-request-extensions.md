@@ -83,6 +83,11 @@ WebSocket の接続コンテキストから同じ値を読む拡張は 14 節（
 | `Middleware::on_response_with_status` | 通過時は値あり、拒否時は空 | 不可 |
 | 同じ接続の次のリクエスト | 空（新しい `RequestHead`） | — |
 
+例外: 認証ゲートがプリフライトとして免除した要求（印 `CorsPreflight` 付き）は、`RequestGate` と
+`Middleware`・`Interceptor::map_response` のほかは `Handler::handle_exempt_preflight` だけに届く
+（`docs/design/plugin-boundary.md` 5.9.5a 節）。複数のゲートが免除するときは印を 1 度だけ入れ、
+それ以外の `insert` の失敗は拒否する。
+
 ## 7. BREAKING 判定と移行
 
 - BREAKING: `RequestGate::check` のシグネチャ変更（`versioning-policy.md` 3 節「拡張点 3 trait のシグネチャ
@@ -169,7 +174,7 @@ feature ゲートは不要（外部依存ゼロ）。ゲート未使用の構成
 ### 14.1 経路の事実
 
 - コアは全ゲートが `Allow` のあと、Upgrade 判定より前に器を `request.head` へ移す。`Reject` は Upgrade
-  の分岐より前に応答して抜けるので、拒否された upgrade は `handle_upgrade*` に届かない。`on_open` は
+  の分岐より前に応答して抜けるので、拒否された upgrade は `handle_upgrade_with_peer_addr` に届かない。`on_open` は
   呼ばれず 101 も返らない（fail-closed）。
 - `plugin::try_handle_upgrade` は head を clone して `handle_upgrade_with_peer_addr` へ渡す。
   `RequestExtensions` の clone は `Arc` の参照カウントを増やすだけである。
@@ -253,3 +258,23 @@ feature ゲートは不要（外部依存ゼロ）。ゲート未使用の構成
   （`exp` の限界を含む）・CLAUDE.md を更新し、`ws-connection-context-and-close.md` 17 節から逆参照を張る。
 - #935 の実施結果: 実 TCP のテストは `crates/core/tests/ws_gate_extensions.rs`（plugin-websocket は
   core に依存しないため core 側に置いた）、ガイドは `docs/guide/ws-gate-extensions.md`。
+
+## 15. GraphQL の resolver から読む
+
+`GraphQlConfig::with_request_data(executor, attach)` が、要求ごとに `RequestExtensions` から必要な値を
+取り出して `async_graphql::Request::data` へ載せる入口になる。
+
+- `attach` に渡すのは `&RequestExtensions` だけで、`RequestHead` は渡さない。`Authorization` や
+  `Cookie` を resolver へ誤って流す経路を作らないため
+- 自動では載せない。`RequestExtensions` を丸ごと resolver へ渡すと、無関係なゲートの値まで見える
+- 値は要求ごとに作る `Request` に載るため、要求間で共有されない
+- `attach` は拒否できない。認証の強制は `RequestGate` の責務とし、resolver は値の不在をエラーにする
+- `Executor` は登録時に型消去するので、`GraphQlConfig::new` の型と挙動は変わらない
+
+テストは 2 つに分ける。実際の `JwtGate`・`TenantGate` から resolver までは
+`crates/plugin-hub-wiring/tests/graphql_auth.rs`、`Server::graphql` の配線は
+`crates/core/tests/plugin_graphql_extensions.rs`。コアは認証プラグインの名前を持たない
+（`scripts/dep-direction-check.sh`）ため、1 つにまとめない。
+
+拡張点閉包ゲートで E になる `crates/core/examples/graphql_auth.rs`・`crates/core/Cargo.toml`（example の
+登録）・`CHANGELOG.md` は利用例と記録であり、拡張点の契約と依存エッジを変えない。

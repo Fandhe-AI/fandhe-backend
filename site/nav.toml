@@ -163,3 +163,23 @@ path = "/api/router-api/"
 title = "プラグイン設定 API"
 source = "docs/api/plugin-config-api.md"
 path = "/api/plugin-config-api/"
+
+[[section.page]]
+title = "プラグイン設定 API: WebSocket"
+source = "docs/api/plugin-config-websocket-api.md"
+path = "/api/plugin-config-websocket-api/"
+
+[[section.page]]
+title = "プラグイン設定 API: HTTP 系"
+source = "docs/api/plugin-config-http-api.md"
+path = "/api/plugin-config-http-api/"
+
+[[section.page]]
+title = "プラグイン設定 API: WebRTC 系"
+source = "docs/api/plugin-config-webrtc-api.md"
+path = "/api/plugin-config-webrtc-api/"
+
+[[section.page]]
+title = "プラグイン設定 API: 認証・CSRF 系"
+source = "docs/api/plugin-config-auth-api.md"
+path = "/api/plugin-config-auth-api/"

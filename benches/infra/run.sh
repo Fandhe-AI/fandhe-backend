@@ -327,7 +327,7 @@ cmd_detach() {
       bi_die 1 "VM の残り寿命が回収の余裕（${COLLECT_MARGIN_SEC} 秒）を引くと ${MIN_DETACH_SEC} 秒未満のため起動しません（max-run-duration=${BI_MAX_RUN}）"
     ((remain <= life)) || remain=$life
   fi
-  joined="$(printf '%q ' "$@")"
+  joined="$(bi_quote "$@")"
   local start="mkdir -p ~/detached; mkdir ~/detached/${name} || { echo 'ジョブ ${name} の状態が既にあります（回収済みなら別の名前を使う）' >&2; exit 1; }
 cd ~/fandhe-backend || exit 1
 nohup bash benches/infra/remote/detach.sh ${name} ${remain} -- ${joined} > ~/detached/${name}/launch.log 2>&1 < /dev/null &
