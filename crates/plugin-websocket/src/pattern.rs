@@ -15,7 +15,7 @@
 //!
 //! [`crate::config::WebSocketConfig::with_path_pattern`] が構築時に検証した `PathPattern` を保持する。
 //! `crate::handshake::match_config_path`（非公開）が完全一致とパターン照合を切り替えて
-//! `Option<PathParams<'_>>` を返し、`crate::handle_upgrade` が 101 送出後に所有 `Vec<(String, String)>` へ
+//! `Option<PathParams<'_>>` を返し、`crate::handle_upgrade_with_peer_addr` が 101 送出後に所有 `Vec<(String, String)>` へ
 //! コピーして [`crate::handler::WsOpenContext`] へ渡す（ハンドラは `param` / `params` で参照できる）。
 
 use std::error::Error;

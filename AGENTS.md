@@ -525,7 +525,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ### 位置づけ・呼び出し順序
 
-- `handle_upgrade`（`crates/plugin-websocket/src/lib.rs`）が 101 応答（Switching
+- `handle_upgrade_with_peer_addr`（`crates/plugin-websocket/src/lib.rs`）が 101 応答（Switching
   Protocols）送出**成功後**・`WebSocketStream` 構築（`session::run_session`
   呼び出し）**前**に、接続ごとに一度だけ同期呼び出しする
 - ハンドシェイク検証失敗（400/426 応答）や、101 応答送出前に世代キャンセル
@@ -536,7 +536,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 ### 同期契約
 
-- 本フックは**同期**（非 `async`）である。呼び出し元（`handle_upgrade`）は
+- 本フックは**同期**（非 `async`）である。呼び出し元（`handle_upgrade_with_peer_addr`）は
   セッションループに入る前に一度だけ同期的に呼び、戻り値を待たずに処理を進める
 - `.await` を要する処理（`WsSender::send` によるメッセージ push 等）はフック
   内部で `tokio::spawn` して切り離す契約（[[coding-rust]] の「Tokio 上で
@@ -565,7 +565,7 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
 
 - `crates/plugin-websocket/src/handler.rs`（`WsMessageHandler::on_open` doc
   comment、doc test 付き）
-- `crates/plugin-websocket/src/lib.rs`（`handle_upgrade` の呼び出し箇所・doc）
+- `crates/plugin-websocket/src/lib.rs`（`handle_upgrade_with_peer_addr` の呼び出し箇所・doc）
 - `docs/design/ws-cancellation-propagation.md`（世代キャンセル機構全体の設計）
 
 ## 規約: `WsHandshakeCheck` フック（ハンドシェイク受理判定、イシュー #716）

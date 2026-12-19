@@ -1,6 +1,6 @@
 //! RFC 6455 4.2.1 ハンドシェイク検証・101/400/426 応答の組み立て。
 //!
-//! `crate::matches` / `crate::handle_upgrade` から呼ばれる純関数群。検証は
+//! `crate::matches` / `crate::handle_upgrade_with_peer_addr` から呼ばれる純関数群。検証は
 //! 許可リスト方式・フェイルクローズとし（`.claude/rules/security.md`）、応答
 //! バイト列は固定テンプレート + 導出値（`Sec-WebSocket-Accept`）のみから組み
 //! 立てる。外部入力（`Sec-WebSocket-Key` 等）を応答ヘッダへ一切エコーしない
@@ -23,7 +23,7 @@ use crate::pattern::PathParams;
 /// パターン）に該当するかを判定し、該当する場合は抽出済みパスパラメータを
 /// 返す。
 ///
-/// `matches`（真偽値のみを返す委譲判定）と [`crate::handle_upgrade`]（抽出
+/// `matches`（真偽値のみを返す委譲判定）と [`crate::handle_upgrade_with_peer_addr`]（抽出
 /// パラメータを `WsOpenContext` へ渡す、イシュー #676）の両方から呼ばれる
 /// 共有ヘルパー。クエリ除去・完全一致/パターン照合の判定ロジックを二重化
 /// せず 1 箇所に集約する。
@@ -106,7 +106,7 @@ pub(crate) fn validate(head: &RequestHead) -> Result<ValidatedHandshake, WsError
     }
 
     // バージョン不一致は 426（426 応答は Sec-WebSocket-Version: 13 を
-    // 付与する契約、呼び出し元 crate::handle_upgrade を参照）で、他の
+    // 付与する契約、呼び出し元 crate::handle_upgrade_with_peer_addr を参照）で、他の
     // 検証違反（400）とは異なる応答種別のため個別に判定する。
     match head.header("sec-websocket-version") {
         Some("13") => {}
@@ -332,8 +332,8 @@ impl<'a> WsHandshakeContext<'a> {
     /// peer_addr` と同一の由来・フェイルクローズ契約）。
     ///
     /// リバースプロキシ配下ではプロキシ自身のアドレスになる。`None`
-    /// （非ソケット経路、または `crate::handle_upgrade`（5 引数の旧 API）
-    /// 経由）は IP ベースの認可判定では拒否側に倒すべきことに注意する。
+    /// （非ソケット経路など、`crate::handle_upgrade_with_peer_addr` の呼び出し元が
+    /// 渡さなかった場合）は IP ベースの認可判定では拒否側に倒すべきことに注意する。
     #[must_use]
     pub fn peer_addr(&self) -> Option<SocketAddr> {
         self.peer_addr

@@ -176,8 +176,7 @@
 │   │                                    # peer_addr` と同一由来、イシュー #486）を渡す
 │   │                                    # ようにした（新関数 `fandhe_backend_plugin_
 │   │                                    # websocket::handle_upgrade_with_peer_addr` へ
-│   │                                    # 委譲、既存 `handle_upgrade` は無変更のまま
-│   │                                    # `None` で委譲する後方互換ラッパー。
+│   │                                    # 委譲。
 │   │                                    # `docs/design/ws-connection-context-and-close.md`
 │   │                                    # 15 節参照）。イシュー #720 で、accept 失敗・
 │   │                                    # TCP_NODELAY 設定失敗・graceful shutdown /

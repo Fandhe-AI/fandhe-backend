@@ -104,7 +104,7 @@ pub enum WsOutcome {
     Close,
 }
 
-/// `crate::channel` の既定容量（イシュー #671。`crate::lib::handle_upgrade`
+/// `crate::channel` の既定容量（イシュー #671。`crate::lib::handle_upgrade_with_peer_addr`
 /// が `on_open` 呼び出し前に毎接続 1 個生成する `WsSender`/`Receiver` ペアの
 /// バッファサイズ）。
 ///
@@ -147,7 +147,7 @@ impl StdError for WsHandlerError {
 ///
 /// `on_open`（[`WsOpenContext::conn_id`]）・`on_message_with_ctx`
 /// （[`WsConnContext::conn_id`]）の双方で同一接続なら同じ値が観測される。
-/// `crate::lib::handle_upgrade` が 101 応答送出成功後に `Self::next`（`pub(crate)`）で
+/// `crate::lib::handle_upgrade_with_peer_addr` が 101 応答送出成功後に `Self::next`（`pub(crate)`）で
 /// 1 回だけ発行し、同一セッションの生存期間中は変わらない（設計は
 /// `docs/design/ws-connection-context-and-close.md` 3 節）。利用者は上記アクセサ経由でのみ
 /// 取得する（本型自身に構築 API は公開しない）。
@@ -170,7 +170,7 @@ pub struct WsConnId(u64);
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
 impl WsConnId {
-    /// 新しい一意な接続 ID を発行する（`pub(crate)`。`crate::handle_upgrade`
+    /// 新しい一意な接続 ID を発行する（`pub(crate)`。`crate::handle_upgrade_with_peer_addr`
     /// が 101 応答送出成功後に 1 回だけ呼ぶ。クライアント入力から独立した
     /// サーバー側発行専用のため公開 API にはしない）。
     pub(crate) fn next() -> Self {
@@ -354,7 +354,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// ```
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
     /// };
@@ -421,7 +421,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -459,12 +459,12 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// `tokio::spawn` したタスクへ move すれば、クライアントのメッセージ受信を待たず任意の
     /// タイミングで push できる。
     ///
-    /// 本メソッドは**同期**（非 `async`）で、`crate::handle_upgrade` がセッションループに入る
+    /// 本メソッドは**同期**（非 `async`）で、`crate::handle_upgrade_with_peer_addr` がセッションループに入る
     /// 前に一度だけ呼び、戻り値を待たず処理を進める。`.await` を要する処理は内部で
     /// `tokio::spawn` して切り離す（`.claude/rules/coding-rust.md` と同一原則。本フック自体は
     /// キャンセルと race しない）。ハンドシェイクが失敗した接続（400/426）や、101 応答送出前に
     /// 世代キャンセルが発火していた接続では呼ばれない（フェイルクローズ: 確立していない
-    /// セッションへ `WsSender` を渡さない。`crate::handle_upgrade` の doc を参照）。
+    /// セッションへ `WsSender` を渡さない。`crate::handle_upgrade_with_peer_addr` の doc を参照）。
     ///
     /// spawn したタスクは、セッション終了後（`WsSender::send` が [`WsSendError`] を返した時点）に
     /// 自発的に終了すべきである。本フックは spawn 先のタスクを追跡・強制終了しない（世代
@@ -476,7 +476,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// ```
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -533,7 +533,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -569,7 +569,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     ///   保証しない（本メソッド自身が panic しないことは実装者の責務）。
     /// - `reason`: [`CloseReason`] は Close reason 文字列等の payload を含まない種別値のみを運ぶ
     ///   （情報露出の最小化、`.claude/rules/security.md`）。失敗の詳細（`WsError`）は渡らず、
-    ///   `handle_upgrade` の戻り値（`Result`）側からのみ取得できる（設計 4 節・10 節）。
+    ///   `handle_upgrade_with_peer_addr` の戻り値（`Result`）側からのみ取得できる（設計 4 節・10 節）。
     /// - `ctx`: 呼ばれた時点で `WebSocketStream` も outbound チャネルの受信側も drop 済みのため、
     ///   `ctx.sender().send(..)` は常に [`WsSendError`] になる。
     /// - 実行環境: **同期**（非 `async`）で、セッションタスク内・コアの `max_connections` permit 保持中・
@@ -582,7 +582,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// use std::sync::{Arc, Mutex};
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
     /// };
@@ -637,7 +637,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -770,8 +770,8 @@ pub struct WsOpenContext {
     /// `WebSocketConfig`（完全一致パス）では常に空。
     ///
     /// `crate::handshake::match_config_path` が返す借用 `PathParams<'a>`
-    /// は `head`（`crate::handle_upgrade` のスタックフレーム内で生存）に
-    /// 依存しており `'static` にできないため、`handle_upgrade` が
+    /// は `head`（`crate::handle_upgrade_with_peer_addr` のスタックフレーム内で生存）に
+    /// 依存しており `'static` にできないため、`handle_upgrade_with_peer_addr` が
     /// `on_open` 呼び出し時点で所有 `Vec` へコピーしたものを保持する
     /// （コピー量は `crate::pattern::MAX_PATTERN_SEGMENTS` ×
     /// `crate::pattern::MAX_SEGMENT_BYTES` で有界、新たな DoS 懸念には
@@ -780,9 +780,8 @@ pub struct WsOpenContext {
     /// 接続元アドレス・主要リクエストヘッダ・query（イシュー #717）。
     /// `crate::handle_upgrade_with_peer_addr` が 101 応答送出成功後に
     /// 一度だけ構築し、[`WsConnContext`] と共有する。`tokio::io::duplex`
-    /// 等の非ソケット経路、または旧 API `crate::handle_upgrade`（`None`
-    /// 固定で委譲）からの呼び出しでは
-    /// 常に `None`（`crates/core/src/extension.rs` の `GateContext::
+    /// 等の非ソケット経路など、呼び出し元が `None` を渡した場合は
+    /// `None`（`crates/core/src/extension.rs` の `GateContext::
     /// peer_addr` と同じフェイルクローズ契約、`docs/design/
     /// gate-peer-addr.md` 参照）。
     info: Arc<ConnRequestInfo>,
@@ -840,7 +839,7 @@ impl WsOpenContext {
     /// ```
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -901,7 +900,7 @@ impl WsOpenContext {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -942,8 +941,8 @@ impl WsOpenContext {
     /// なる点に注意（TLS 終端はプロキシ前提の v1 スコープ、
     /// `docs/design/v1-scope-tls-multipart.md`）。
     ///
-    /// `tokio::io::duplex` 等の非ソケット経路、または `peer_addr` を渡さない
-    /// 旧 API [`crate::handle_upgrade`] からの呼び出しでは常に `None`
+    /// `tokio::io::duplex` 等の非ソケット経路など、[`crate::handle_upgrade_with_peer_addr`] の
+    /// 呼び出し元が `peer_addr` に `None` を渡した場合は `None`
     /// （フェイルクローズ契約。IP ベースの認可判定に使う場合は `None` を
     /// 拒否側に倒すこと）。
     #[must_use]
@@ -970,7 +969,7 @@ impl WsOpenContext {
     ///
     /// ```
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -1030,12 +1029,13 @@ impl WsOpenContext {
     ///     client_side.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await.unwrap();
     /// });
     ///
-    /// let result = handle_upgrade(
+    /// let result = handle_upgrade_with_peer_addr(
     ///     server_side,
     ///     &head,
     ///     Vec::new(),
     ///     &config,
     ///     std::future::pending::<()>(),
+    ///     None,
     /// )
     /// .await;
     /// assert!(result.is_ok());
@@ -1110,7 +1110,7 @@ impl WsOpenContext {
     ///
     /// ```
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -1162,12 +1162,13 @@ impl WsOpenContext {
     ///     client_side.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await.unwrap();
     /// });
     ///
-    /// let result = handle_upgrade(
+    /// let result = handle_upgrade_with_peer_addr(
     ///     server_side,
     ///     &head,
     ///     Vec::new(),
     ///     &config,
     ///     std::future::pending::<()>(),
+    ///     None,
     /// )
     /// .await;
     /// assert!(result.is_ok());
@@ -1209,7 +1210,7 @@ impl fmt::Debug for WsOpenContext {
 ///
 /// # `WsSender` を自身が保持する副作用
 ///
-/// `crate::lib::handle_upgrade` が `on_open` 呼び出し前に構築し、`crate::session::run_session` へ
+/// `crate::lib::handle_upgrade_with_peer_addr` が `on_open` 呼び出し前に構築し、`crate::session::run_session` へ
 /// 貸し出してセッション生存期間中ずっと保持する。本型自身が `WsSender`（`mpsc::Sender` の
 /// クローン）を 1 個保持し続けるため、全ハンドラ・呼び出し元が他のクローンを drop しても、
 /// セッションが終了するまで outbound チャネルの送信側は閉じない（`crate::session` モジュール
@@ -1232,7 +1233,7 @@ pub struct WsConnContext {
 
 impl WsConnContext {
     /// `conn_id`・`sender`・抽出済みパスパラメータ・接続単位の付随情報を
-    /// 包んだコンテキストを構築する（`pub(crate)`、`crate::handle_upgrade`
+    /// 包んだコンテキストを構築する（`pub(crate)`、`crate::handle_upgrade_with_peer_addr`
     /// からのみ呼ばれる）。`info` は [`WsOpenContext`] と共有する同一の
     /// `Arc`（イシュー #717）。
     pub(crate) fn new(
@@ -1326,7 +1327,7 @@ impl WsConnContext {
     ///
     /// ```
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler, WsOutcome,
     /// };
@@ -1376,12 +1377,13 @@ impl WsConnContext {
     ///     client_side.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await.unwrap();
     /// });
     ///
-    /// let result = handle_upgrade(
+    /// let result = handle_upgrade_with_peer_addr(
     ///     server_side,
     ///     &head,
     ///     Vec::new(),
     ///     &config,
     ///     std::future::pending::<()>(),
+    ///     None,
     /// )
     /// .await;
     /// assert!(result.is_ok());
@@ -1451,7 +1453,7 @@ pub(crate) fn default_handler() -> Arc<dyn WsMessageHandler> {
 /// `crate::session::run_session` の受信ループへ bounded mpsc 経由で合流し、受信・ハンドラの返信
 /// （[`WsOutcome::Reply`]）と同じ `WebSocketStream` を単一タスクが排他的に所有して直列に送出する
 /// （フレームが混ざらないことを構造的に保証する。詳細は `crate::session` モジュールの doc）。
-/// clone 可能で、複数タスクから同時に `send` してよい。`crate::handle_upgrade` が接続ごとに
+/// clone 可能で、複数タスクから同時に `send` してよい。`crate::handle_upgrade_with_peer_addr` が接続ごとに
 /// [`WsOpenContext`] を通じてハンドラへ渡す。
 ///
 /// # 送信キューを流れる内部表現
@@ -1653,7 +1655,7 @@ impl WsSender {
     /// ```
     /// use std::sync::{Arc, Mutex};
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -1710,7 +1712,7 @@ impl WsSender {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -1799,7 +1801,7 @@ impl WsSender {
     /// ```
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
     /// };
@@ -1859,7 +1861,7 @@ impl WsSender {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -2081,7 +2083,7 @@ impl WsSender {
     /// use std::sync::{Arc, Mutex};
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
     /// };
@@ -2138,7 +2140,7 @@ impl WsSender {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -2190,7 +2192,7 @@ impl WsSender {
     /// use std::sync::{Arc, Mutex};
     /// use std::time::Duration;
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
     /// use fandhe_backend_plugin_websocket::handler::{
     ///     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
     /// };
@@ -2247,7 +2249,7 @@ impl WsSender {
     ///
     /// let (server_side, mut client_side) = tokio::io::duplex(4096);
     /// let server_task = tokio::spawn(async move {
-    ///     handle_upgrade(server_side, &head, Vec::new(), &config, std::future::pending::<()>()).await
+    ///     handle_upgrade_with_peer_addr(server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None).await
     /// });
     ///
     /// let response = read_http_response_line(&mut client_side).await;
@@ -2461,7 +2463,7 @@ impl StdError for WsTrySendError {}
 /// `crates/core/src/streaming.rs` の `StreamingResponse::channel` と同一の
 /// 防御）。
 ///
-/// `crate::handle_upgrade` から呼ばれる（イシュー #671。101 応答送出成功後・
+/// `crate::handle_upgrade_with_peer_addr` から呼ばれる（イシュー #671。101 応答送出成功後・
 /// `on_open` 呼び出し直前に毎接続 1 回呼ばれる）。
 pub(crate) fn channel(capacity: usize) -> (WsSender, mpsc::Receiver<OutboundItem>) {
     let (tx, rx) = mpsc::channel(capacity.max(1));

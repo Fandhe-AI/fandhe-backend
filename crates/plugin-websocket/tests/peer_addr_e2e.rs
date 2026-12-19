@@ -15,9 +15,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{
-    WebSocketConfig, handle_upgrade, handle_upgrade_with_peer_addr,
-};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::WebSocketStream;
@@ -77,10 +75,10 @@ impl WsMessageHandler for RecordPeerAddr {
     }
 }
 
-/// T4（AC2）: 既存 `handle_upgrade`（`peer_addr` を渡さない後方互換経路）は
+/// T4（AC2）: `handle_upgrade_with_peer_addr` に `None` を渡すと
 /// `on_open` の `peer_addr()` が常に `None` になること。
 #[tokio::test]
-async fn handle_upgrade_legacy_yields_none_peer_addr() {
+async fn handle_upgrade_with_none_yields_none_peer_addr() {
     let head = parse_head();
     let observed = Arc::new(Mutex::new(None));
     let config = WebSocketConfig::default().with_handler(RecordPeerAddr {
@@ -89,12 +87,13 @@ async fn handle_upgrade_legacy_yields_none_peer_addr() {
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -115,7 +114,7 @@ async fn handle_upgrade_legacy_yields_none_peer_addr() {
     assert_eq!(
         *observed.lock().unwrap(),
         Some(None),
-        "handle_upgrade (legacy) must always yield peer_addr() == None"
+        "handle_upgrade_with_peer_addr with None must always yield peer_addr() == None"
     );
 }
 

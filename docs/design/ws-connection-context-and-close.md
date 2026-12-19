@@ -24,6 +24,9 @@
 | `CloseReason` の定義 | 4 節 |
 | 0.4.2 / 0.5.0 のバージョン方針 | 7 節 |
 
+> 追記: 本書の `handle_upgrade`（5 引数）は設計当時の入口で、0.7.0 で削除した。現在の入口は
+> `handle_upgrade_with_peer_addr` だけで、本書が述べる契約はそのまま引き継いでいる。
+
 ## 1. 背景・現状の制約
 
 親イシュー #702 は、fandhe-browser の CDP（Chrome DevTools Protocol）互換サーバー
@@ -1128,7 +1131,7 @@ Upgrade 委譲経路（`crates/core/src/plugin.rs` の `try_handle_upgrade` →
   （既存 `handle_upgrade` の 5 引数に 6 番目として
   `peer_addr: Option<std::net::SocketAddr>` を追加。trait bound は同一）。
   既存 `handle_upgrade` は `peer_addr: None` で本関数へ委譲する薄いラッパー
-  として残す。
+  として残す（0.7.0 で削除済み）。
 - `WsOpenContext` は `#[non_exhaustive]` + 非公開フィールドのため、
   `peer_addr` フィールドと `peer_addr()` アクセサの追加は非破壊
   （`WsOpenContext::new` は `pub(crate)` のため引数追加も公開 API に影響

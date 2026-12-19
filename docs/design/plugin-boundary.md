@@ -208,7 +208,7 @@ where
 - `leftover`: `handle_connection` はアップグレード委譲前にコア側の読み取り
   バッファを解放する（Conditional Go 条件(1)）が、解放前に
   `RecvBuffer::unread()` で退避した残余バイト列（パイプライン済みの先行
-  フレーム等）を委譲先へ引き継ぐ必要がある。`fandhe_backend_plugin_websocket::handle_upgrade`
+  フレーム等）を委譲先へ引き継ぐ必要がある。`fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`
   はこれを `WebSocketStream::from_partially_read` へそのまま渡し、先行到着
   フレームを取りこぼさない
 - `&Server`: 複数 Upgrade 型プラグインが将来増えた場合でも、各プラグインの
@@ -226,8 +226,10 @@ where
 handle_upgrade` ではなく新関数 `handle_upgrade_with_peer_addr`（既存
 `handle_upgrade` の 5 引数 + `peer_addr: Option<std::net::SocketAddr>`）へ
 委譲するようになった。既存 `handle_upgrade` は `peer_addr: None` で本関数へ
-委譲する後方互換の薄いラッパーとして残るため、上記の委譲パターン自体は
-変わらない（`peer_addr` は `handle_connection_with_permit` が保持する実
+委譲する後方互換の薄いラッパーとして残したため、上記の委譲パターン自体は
+変わらなかった。その後 `handle_upgrade` は 0.7.0 で削除し、入口は
+`handle_upgrade_with_peer_addr` だけになった（5.1 節・5.4 節のコード例は
+削除前の記録。`peer_addr` は `handle_connection_with_permit` が保持する実
 peer address をそのまま運ぶだけ。設計は
 `docs/design/ws-connection-context-and-close.md` 15 節）。
 
@@ -237,7 +239,7 @@ peer address をそのまま運ぶだけ。設計は
 の doc を参照）。コア → プラグインの optional 依存（`webrtc-proxy` と同型）
 のみを張るため、`UpgradeHandler` trait を実装するアダプタ
 （`WebSocketUpgradeAdapter`）はコア側（`crates/core/src/server.rs`）に置く。
-プラグイン自体は `matches` / `handle_upgrade` という純関数 + `WebSocketConfig`
+プラグイン自体は `matches` / `handle_upgrade_with_peer_addr` という純関数 + `WebSocketConfig`
 のみを公開する。
 
 ### 5.3 後続 Upgrade 型プラグインへの適用手順

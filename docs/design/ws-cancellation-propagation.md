@@ -16,6 +16,9 @@ shutdown（#313）・rebind 世代 drain（#485/#488）双方のキャンセル�
 検出したバッファ未解放）ではなく、shutdown/rebind 時の能動的なキャンセル
 伝播という形で補完する。
 
+> 追記: 本書の `handle_upgrade` は設計当時の関数名である。0.7.0 で削除し、同じキャンセル `Future`
+> 引数を持つ `handle_upgrade_with_peer_addr` が唯一の入口になった。
+
 ## 1. 背景・現状の制約
 
 `crate::plugin::try_handle_upgrade`（`crates/core/src/plugin.rs`）は

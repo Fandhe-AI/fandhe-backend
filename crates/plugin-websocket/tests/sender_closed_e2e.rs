@@ -2,7 +2,7 @@
 //!
 //! `handler.rs` の doc test・単体テストは `handler::channel` を直接使う内部
 //! 経路を検証済み。本ファイルは `server_push_e2e.rs` と同様に
-//! `handle_upgrade` を実際に駆動し、**セッションの終了経路ごとに**
+//! `handle_upgrade_with_peer_addr` を実際に駆動し、**セッションの終了経路ごとに**
 //! `closed()`/`is_closed()` が正しく完了・遷移することを確認する。
 //!
 //! 受け入れ基準（イシュー #727 本文）:
@@ -17,7 +17,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncReadExt;
@@ -54,7 +54,7 @@ async fn read_http_response_line<S: tokio::io::AsyncRead + Unpin>(stream: &mut S
 }
 
 /// テスト共通: ハンドシェイクを成立させ、クライアント側 `WebSocketStream` と
-/// サーバ側 `handle_upgrade` タスクを返す（`server_push_e2e.rs` と同一実装、
+/// サーバ側 `handle_upgrade_with_peer_addr` タスクを返す（`server_push_e2e.rs` と同一実装、
 /// キャンセルは `std::future::pending` で無期限 pending にする）。
 async fn spawn_session(
     config: WebSocketConfig,
@@ -68,12 +68,13 @@ async fn spawn_session(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });
@@ -103,9 +104,16 @@ async fn spawn_session_with_cancel(
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        handle_upgrade(server_side, &head, Vec::new(), &config, async move {
-            let _ = cancel_rx.await;
-        })
+        handle_upgrade_with_peer_addr(
+            server_side,
+            &head,
+            Vec::new(),
+            &config,
+            async move {
+                let _ = cancel_rx.await;
+            },
+            None,
+        )
         .await
     });
 

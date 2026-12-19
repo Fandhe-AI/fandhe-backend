@@ -7,16 +7,16 @@
 //! コアは `websocket` feature 有効時だけ本クレートへ依存するため、
 //! 本クレートはコアに依存しない（循環回避。`docs/design/plugin-boundary.md` 6.1 節）。アダプタ（`UpgradeHandler` を実装する型）はコア側の
 //! `crates/core/src/server.rs` にあり、配線は `crates/core/src/plugin.rs` の `try_handle_upgrade` が担う。本クレートは [`matches()`] /
-//! [`handle_upgrade`] の純関数と [`WebSocketConfig`] のみを公開する。
+//! [`handle_upgrade_with_peer_addr`] の純関数と [`WebSocketConfig`] のみを公開する。
 //!
 //! # 処理フロー
 //!
-//! 1. [`matches()`] が `GET` + 設定パス + `Upgrade: websocket` を粗く判定し、一致した接続を [`handle_upgrade`] へ委譲する
+//! 1. [`matches()`] が `GET` + 設定パス + `Upgrade: websocket` を粗く判定し、一致した接続を [`handle_upgrade_with_peer_addr`] へ委譲する
 //! 2. RFC 6455 検証（`handshake::validate`）の失敗は 400/426。通過後、[`WebSocketConfig::with_handshake_check`] の
 //!    受理判定フック（[`WsHandshakeCheck`]）があれば 101 の前に一度だけ評価し、拒否なら upgrade しない
 //! 3. 101 送出後に `on_open` を一度だけ呼び `session::run_session` へ委ねる。受信アイドルが `idle_timeout`
 //!    （既定 60 秒）続くと正常な Close で切断し（DoS 対策）、`on_open` 済みなら `on_close` が必ず 1 回呼ばれる
-//! 4. コアのキャンセル `Future`（`handle_upgrade` 第 5 引数）の発火も close code 1001 の正常な Close で切断する
+//! 4. コアのキャンセル `Future`（`handle_upgrade_with_peer_addr` 第 5 引数）の発火も close code 1001 の正常な Close で切断する
 //!
 //! 依存は `fandhe-backend-http`・`tokio`（`io-util`/`time`/`sync`）・`tokio-tungstenite`（`handshake` feature のみ。TLS 系は無効）・
 //! `futures-util` に限定する。コアは `websocket` feature 無効時にこのクレートを依存グラフから外す。
@@ -59,6 +59,9 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 /// - 前提: `leftover` は 101 送出前に先行到着した残余バイト列（パイプライン済みフレームを取りこぼさないよう
 ///   `WebSocketStream::from_partially_read` へ渡す）。`cancel` はコアの世代キャンセルシグナルで解決する
 ///   `Future` で、不要なら `std::future::pending::<()>()` を渡す。
+/// - 接続元: `peer_addr` は検証せずに運び、[`handler::WsOpenContext::peer_addr`] などから観測できる。コアは accept した
+///   ソケットの値を渡す。`tokio::io::duplex` 等の非ソケット経路や値を持たない呼び出し元は `None` を渡す
+///   （フェイルクローズ契約、`docs/design/ws-connection-context-and-close.md` 15 節）。
 /// - 戻り値: `Ok(())` は正常終了と、受理判定フック（[`WebSocketConfig::with_handshake_check`]）による拒否
 ///   （応答送出済み）。`WsError` に専用 variant を足さないのは網羅的 `match` を壊すため
 ///   （`docs/design/ws-connection-context-and-close.md` 16 節）。
@@ -72,11 +75,17 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///   キャンセル・フック拒否では呼ばない。未確立のセッションへ [`handler::WsSender`] を渡さない）。呼ばれた接続には
 ///   終了経路を問わず [`handler::WsMessageHandler::on_close`] が [`handler::CloseReason`] 付きで 1 回呼ばれる。
 ///
+/// # プロキシ配下の注意
+///
+/// リバースプロキシ・ロードバランサ配下では `peer_addr` はプロキシ自身のアドレスになる
+/// （TLS 終端をプロキシに任せる v1 スコープ方針、`docs/design/v1-scope-tls-multipart.md`）。
+/// `X-Forwarded-For` 等の申告値と違い偽装できない値だが、直接クライアントの IP を表さない点に注意する。
+///
 /// # Examples
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-/// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade, matches};
+/// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr, matches};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() {
@@ -102,50 +111,21 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///     client_side.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await.unwrap();
 /// });
 ///
-/// // キャンセル不要な呼び出しは `std::future::pending` を渡す。
-/// let result = handle_upgrade(
+/// // キャンセル不要なら `std::future::pending`、接続元アドレスがなければ `None` を渡す。
+/// let result = handle_upgrade_with_peer_addr(
 ///     server_side,
 ///     &head,
 ///     Vec::new(),
 ///     &config,
 ///     std::future::pending::<()>(),
+///     None,
 /// )
 /// .await;
 /// assert!(result.is_ok());
 /// # }
 /// ```
-pub async fn handle_upgrade<S, C>(
-    stream: S,
-    head: &RequestHead,
-    leftover: Vec<u8>,
-    config: &WebSocketConfig,
-    cancel: C,
-) -> Result<(), WsError>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-    C: Future<Output = ()>,
-{
-    // 接続元アドレスを渡さない薄い委譲。`tokio::io::duplex` 等の非ソケット呼び出し元用
-    // （`WsOpenContext::peer_addr()` は常に `None` になる）。
-    handle_upgrade_with_peer_addr(stream, head, leftover, config, cancel, None).await
-}
-
-/// [`handle_upgrade`] に接続元の実 peer address を追加で渡せる版。
 ///
-/// コア（`crates/core/src/plugin.rs` の `try_handle_upgrade`）が accept したソケットの peer address を
-/// そのまま渡し、値は検証せずに運んで [`handler::WsOpenContext::peer_addr`] から `on_open` が観測できる
-/// （`GateContext::peer_addr` と同型のフェイルクローズ契約: `tokio::io::duplex` 等の非ソケット経路や
-/// 値を持たない呼び出し元は `None` を渡す）。引数の順序・意味は [`handle_upgrade`] の先頭 5 引数と同一で、
-/// 戻り値・エラー・キャンセル伝播・`on_open`/`on_close` の契約も同じ
-/// （`docs/design/ws-connection-context-and-close.md` 15 節）。
-///
-/// # プロキシ配下の注意
-///
-/// リバースプロキシ・ロードバランサ配下では `peer_addr` はプロキシ自身のアドレスになる
-/// （TLS 終端をプロキシに任せる v1 スコープ方針、`docs/design/v1-scope-tls-multipart.md`）。
-/// `X-Forwarded-For` 等の申告値と違い偽装できない値だが、直接クライアントの IP を表さない点に注意する。
-///
-/// # Examples
+/// 接続元アドレスを渡し、`on_open` から観測する例:
 ///
 /// ```
 /// use std::net::SocketAddr;
@@ -277,14 +257,14 @@ where
             // `conn_id` の発行・`WsSender` の生成・`on_open`/`on_close` の
             // 呼び出しは行わない（フェイルクローズ: 確立していないセッション
             // へ渡さない。ハンドシェイク検証失敗・101 送出前キャンセルと
-            // 同じ対称性、`handle_upgrade` の doc を参照）。
+            // 同じ対称性、`handle_upgrade_with_peer_addr` の doc を参照）。
             return Ok(());
         }
     }
 
     // 101 応答の書き込み自体も cancel と race させる。停滞した slow client
     // （書き込みバッファが埋まり `write_all` が進まない）に対しても有界時間
-    // で解放できるようにするため（上記関数 doc「BREAKING CHANGE」節を参照）。
+    // で解放できるようにするため（上記関数 doc「キャンセル」項を参照）。
     let cancelled_before_101 = write_racing_cancel(
         &mut stream,
         cancel.as_mut(),
@@ -353,7 +333,7 @@ where
 /// 先に発火した場合は書き込みを打ち切って `Ok(true)` を返し（呼び出し元は
 /// 応答が完了しなかったものとして扱う）、書き込みが完了した場合は
 /// `Ok(false)` を返す。書き込み自体の I/O エラーは [`WsError`] へ変換して
-/// 伝播する（[`handle_upgrade`] のハンドシェイク応答書き込み 3 箇所
+/// 伝播する（[`handle_upgrade_with_peer_addr`] のハンドシェイク応答書き込み 3 箇所
 /// （101/400/426）で共有する）。
 async fn write_racing_cancel<S, C>(
     stream: &mut S,

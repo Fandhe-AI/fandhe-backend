@@ -8,7 +8,7 @@
 //! `plugin-websocket` は `fandhe-backend-core` に（dev-dependency としても）依存できない。複数パターンの
 //! 「登録順に最初に一致した設定を使う」ディスパッチと、「どの設定にも一致しなければ通常の `Handler`（404 等）へ
 //! フォールスルーする」挙動はコア側（`crates/core/src/plugin.rs::try_handle_upgrade`）の実装のため、
-//! 本ファイルは [`matches()`] / [`handle_upgrade`] の純関数だけを使い、コアの `.find()` を [`dispatch`] として
+//! 本ファイルは [`matches()`] / [`handle_upgrade_with_peer_addr`] の純関数だけを使い、コアの `.find()` を [`dispatch`] として
 //! 模倣して検証する:
 //!
 //! - 正しいハンドラへの振り分け・正しいパラメータ値は本ファイルで完結して検証する
@@ -20,7 +20,7 @@ use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
 };
-use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade, matches};
+use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr, matches};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use tokio::io::AsyncReadExt;
@@ -85,7 +85,7 @@ impl WsMessageHandler for PushParamHandler {
 }
 
 /// `request_target` でハンドシェイクを成立させ、クライアント側
-/// `WebSocketStream` とサーバ側 `handle_upgrade` タスクを返す
+/// `WebSocketStream` とサーバ側 `handle_upgrade_with_peer_addr` タスクを返す
 /// （`handler_e2e.rs::spawn_session_with_request_target` と同型）。
 async fn spawn_session_for_config(
     config: WebSocketConfig,
@@ -109,12 +109,13 @@ async fn spawn_session_for_config(
     };
     let (server_side, mut client_side) = tokio::io::duplex(64 * 1024);
     let server_task = tokio::spawn(async move {
-        handle_upgrade(
+        handle_upgrade_with_peer_addr(
             server_side,
             &head,
             Vec::new(),
             &config,
             std::future::pending::<()>(),
+            None,
         )
         .await
     });

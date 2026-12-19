@@ -43,6 +43,22 @@
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
 
+### Removed
+
+以下は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
+残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::websocket`）経由の利用には影響しません。
+
+- **破壊的変更** `fandhe-backend-plugin-websocket`: `handle_upgrade`（5 引数）を削除しました。`handle_upgrade_with_peer_addr` の
+  第 6 引数に `None` を渡すと同じ挙動になります（`fandhe_backend_core::plugin_websocket` 経由も同じ）。
+  接続元アドレスがある場合は `Some(addr)` を渡してください。
+
+  ```rust
+  // 変更前
+  handle_upgrade(stream, &head, leftover, &config, cancel).await?;
+  // 変更後
+  handle_upgrade_with_peer_addr(stream, &head, leftover, &config, cancel, None).await?;
+  ```
+
 ### Added
 
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、

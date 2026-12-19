@@ -1,7 +1,7 @@
 //! `websocket` feature（TASK-4.1 / #22）配線の統合テスト（feature 有効側）。
 //!
 //! `crates/core/src/plugin.rs` の非公開 `try_handle_upgrade` シームが実際に
-//! `fandhe_backend_plugin_websocket::handle_upgrade` へ委譲し、`GET /ws`（既定パス）への
+//! `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` へ委譲し、`GET /ws`（既定パス）への
 //! アップグレードが `UpgradeHandler` 拡張点経由で成立することを、モック
 //! クライアントを生 TCP + 手書きフレームで駆動する `handle_connection` を
 //! 通して検証する。
@@ -350,7 +350,7 @@ async fn pattern_registered_config_falls_through_on_unmatched_path() {
 }
 
 /// 複数の `with_path_pattern` 設定を実サーバー（`Server::websocket` の実登録順 +
-/// `try_handle_upgrade` の設定選択 + `handle_upgrade` へのハンドラ受け渡し）経由で検証する。
+/// `try_handle_upgrade` の設定選択 + `handle_upgrade_with_peer_addr` へのハンドラ受け渡し）経由で検証する。
 ///
 /// `crates/plugin-websocket/tests/path_pattern_routing_e2e.rs` は core に依存できず、`.find()` ディスパッチを
 /// テスト内で再実装している。本テストは core 側の `try_handle_upgrade` を実際に通し、2 パターン登録済みの
@@ -676,7 +676,7 @@ async fn request_gate_rejection_takes_precedence_over_websocket_upgrade() {
 
 /// ユーザー定義 `WsMessageHandler`（Issue #179）を `Server::websocket` 経由で
 /// 登録した場合、コア配線（`try_handle_upgrade` → spawn →
-/// `fandhe_backend_plugin_websocket::handle_upgrade`）を通ってもカスタム応答になることを
+/// `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`）を通ってもカスタム応答になることを
 /// 確認する。permit 契約・再 spawn 経路自体は
 /// `upgrade_succeeds_and_echoes_text_frame` 等の既存テストで担保済みのため、
 /// 本テストはハンドラ差し替えがコア経由で反映される点のみを検証する。

@@ -41,7 +41,7 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 | メッセージハンドラ | `with_handler(impl WsMessageHandler)` で差し替え。既定は `EchoHandler`（後方互換） |
 | ハンドラの戻り値型 `BoxFuture` | `WsMessageHandler::on_message` / `on_message_with_ctx` の戻り値型 `BoxFuture<'a, T>`（実体は `Pin<Box<dyn Future<Output = T> + Send + 'a>>`）はクレートルートで再公開されており、`fandhe_backend_plugin_websocket::BoxFuture`（コア経由では `fandhe_backend_core::plugin_websocket::BoxFuture`）として参照できる。`futures_util::future::BoxFuture` と完全に同一の型（別の型ではない）なので、`futures-util` を直接の依存に加えなくてもハンドラを実装でき、既存の `futures_util::future::BoxFuture` で書いたハンドラも無変更で動作する（非破壊追加、v0.4.2） |
 | 接続コンテキスト | `WsMessageHandler::on_message_with_ctx`（provided、既定は既存の `on_message` へ委譲）で `WsConnContext`（`conn_id()` / `sender()` / `param()` / `params()` / `peer_addr()` / `host()` / `origin()` / `user_agent()` / `query()`）を参照可能。`WsOpenContext`（`on_open` 引数）にも同じ `peer_addr()`/`host()`/`origin()`/`user_agent()`/`query()`/`conn_id()` があり、同一接続では常に同じ値になる（`docs/design/ws-connection-context-and-close.md` 参照） |
-| 接続元アドレス | `WsOpenContext::peer_addr()` / `WsConnContext::peer_addr()`（両方に対応）で接続元の実 peer address（`Option<std::net::SocketAddr>`）を参照可能。コア経由（`Server::bind`/`BoundServer::run_until` 等の実ソケット経路）では `Some`、`tokio::io::duplex` 等の非ソケット経路・`peer_addr` を渡さない旧 API `handle_upgrade`（5 引数）からの呼び出しでは常に `None`（`GateContext::peer_addr` と同型のフェイルクローズ契約）。`Debug` 出力には含まれない（`docs/design/ws-connection-context-and-close.md` 参照） |
+| 接続元アドレス | `WsOpenContext::peer_addr()` / `WsConnContext::peer_addr()`（両方に対応）で接続元の実 peer address（`Option<std::net::SocketAddr>`）を参照可能。コア経由（`Server::bind`/`BoundServer::run_until` 等の実ソケット経路）では `Some`、`tokio::io::duplex` 等の非ソケット経路など、`handle_upgrade_with_peer_addr` の第 6 引数に `None` を渡した呼び出しでは `None`（`GateContext::peer_addr` と同型のフェイルクローズ契約）。`Debug` 出力には含まれない（`docs/design/ws-connection-context-and-close.md` 参照） |
 | 主要リクエストヘッダ・query | `WsOpenContext`/`WsConnContext` いずれも `host()` / `origin()` / `user_agent()` / `query()` で `Host`/`Origin`/`User-Agent` ヘッダ（大文字小文字無視・重複時は先頭値）と query 文字列（`RequestHead::query` と同一の非デコード契約）を参照可能。許可リスト方式で固定 5 項目（上記 `peer_addr` を含む）のみを保持し、任意ヘッダを取得する汎用アクセサは無い。ヘッダ値は 1024 バイト・query は 2048 バイトが上限で、**超過時は切り詰めず `None`**（フェイルクローズ、部分一致バイパス防止）。クライアントの申告値（`peer_addr` を除く）であり認可判定の唯一の根拠にしないこと。`Debug` 出力には含まれない（`docs/design/ws-connection-context-and-close.md` 参照） |
 | 終了理由 | `handler::CloseReason` / `handler::FailureKind`（いずれも `#[non_exhaustive]`）でセッションの終了経路を種別化。`WsMessageHandler::on_close(&self, ctx: &WsConnContext, reason: CloseReason)`（既定 no-op）で `on_open` が呼ばれた接続についてのみ終了経路を問わずちょうど 1 回通知される（ハンドシェイク検証失敗・101 送出前キャンセルでは呼ばれない、`on_open` と対称のフェイルクローズ契約。`docs/design/ws-connection-context-and-close.md` 4 節参照）。`CloseReason::PongTimeout` は Ping keepalive の Pong 期限切れによる切断を表す（下記参照） |
 | サーバー起点 Ping keepalive | `WebSocketConfig::with_ping_interval(interval, pong_timeout)` で有効化（既定は無効、`interval`/`pong_timeout` に `Duration::ZERO` は `PingIntervalError` で構築時に拒否）。`interval` ごとにサーバーから `Message::Ping` を送出し、送出時点から `pong_timeout` 以内にクライアントの Pong が届かなければ `CloseReason::PongTimeout` で切断する（`idle_timeout` とは独立した死活監視で、サーバー起点 push を受けているだけの受信専用クライアントにも効く。Ping の送出自体は `idle_timeout` をリセットしない、Pong の受信は他の全フレーム種別と同じく `idle_timeout` もリセットする、既存挙動）。期限切れは受信待ちで読めるフレームがなくなった時点で判定し、それまでに届いているフレームは先に読んで処理する（Pong を返さない対向も、フレームが途切れず届いている間は切断しない）。1 回の送出（Ping・Reply・outbound push 等）がその開始時刻から `pong_timeout` を超えてブロックした場合も同じ `PongTimeout` で終了する。`without_ping_interval()` で明示的に無効へ戻す |
@@ -56,12 +56,10 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 - 注意: サイズ上限はメモリ枯渇 DoS 対策。アイドルタイムアウトは既定で有効（fail-safe）であり、無効化は `without_idle_timeout` の明示操作でのみ可能
 - 注意: `close_grace`（`with_close_grace`）はコアの世代キャンセル（最終 graceful
   shutdown・rebind 世代 drain）発火時の Close ハンドシェイク猶予。
-  `fandhe_backend_plugin_websocket::handle_upgrade` の第 5 引数（キャンセル
+  `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` の第 5 引数（キャンセル
   `Future`）が発火すると close code 1001 Going Away を送出し、`close_grace` を
   上限にクライアント応答を有界に待つ（v0.3.0 での BREAKING CHANGE）。接続元
-  アドレスを渡したい呼び出し元は、同じ 5 引数 + `peer_addr`（6 番目）を取る
-  `handle_upgrade_with_peer_addr` を使う（既存 `handle_upgrade` は
-  `peer_addr: None` で本関数へ委譲する後方互換の薄いラッパー）。
+  アドレスは第 6 引数 `peer_addr` に渡し、持たない呼び出し元は `None` を渡す。
   `WsMessageHandler::on_message` / `on_message_with_ctx` が返す `Future` は任意の
   `await` 点で drop されうる契約（
   [`docs/design/ws-cancellation-propagation.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/ws-cancellation-propagation.md)）
