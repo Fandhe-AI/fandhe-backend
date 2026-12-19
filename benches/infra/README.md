@@ -14,6 +14,8 @@ M1〜M5 を通しで再現する手順は [`../README.md`](../README.md) の「�
 
 ## 前提
 
+- 手元の `bash` は 4.4 以上（`create`・`run`・`compare-gcp.sh` は、それより古い bash を資源の作成前に exit 2 で拒否する）。
+  macOS 標準の `/bin/bash` は 3.2 なので `brew install bash` で入れる。`destroy`・`verify-clean` は 3.2 でも動く
 - `gcloud` を導入し、利用者自身が `gcloud auth login`（または ADC）で認証済みであること。
   サービスアカウントの鍵ファイルは使いません。リポジトリに鍵・値は置きません
 - 権限: Compute Instance Admin (v1)・Service Account User・IAP-secured Tunnel User・

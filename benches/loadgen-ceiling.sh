@@ -14,6 +14,8 @@ PY="${BENCH_DIR}/lib/loadgen_ceiling.py"
 PROBE_MANIFEST="${BENCH_DIR}/spikes/probe-null/Cargo.toml"
 OHA_VERSION="1.14.0"
 
+# shellcheck source=lib/sha256.sh
+source "${BENCH_DIR}/lib/sha256.sh"
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
@@ -41,7 +43,6 @@ allowed_ip() { [ "$1" = "127.0.0.1" ] || private_ipv4 "$1"; }
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 # shellcheck disable=SC1091
 load_cargo_env() { [ ! -r "${HOME}/.cargo/env" ] || . "${HOME}/.cargo/env"; }
 

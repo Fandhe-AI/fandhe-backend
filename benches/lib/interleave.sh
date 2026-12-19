@@ -12,7 +12,7 @@
 #     切り替える。判定ロジック自体は無変更）
 #   - `benches/bench-pair.sh`（二次判定。`interleave_pair_verdict` で 5.2 節の M2 判定を行う）
 # セルフテスト: `scripts/tests/run-bench-cpu-probe-tests.sh` が純粋な判定ロジック
-#   （`interleave_remeasure_window` / `interleave_pair_verdict`）を検証する。`interleave_run_session`
+#   （`interleave_pair_verdict`）を検証する。`interleave_run_session`
 #   （実サーバ起動・oha 実行）は対象外（`benches/lib/exclusive.sh` と同じ方針）だが、
 #   `interleave_run_pairs` の A→B / B→A 交互化の実行順序は `interleave_run_session` を
 #   呼び出し順序記録スタブへ差し替えて検証する（実サーバ・oha 非依存）。単体では実行しない。
@@ -20,9 +20,7 @@
 set -uo pipefail
 
 INTERLEAVE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# CPU_PROBE のしきい値・再計測上限 env（EXT_CPU_MAX_PCT・WINDOW_REMEASURE_MAX）と
-# 汚染判定関数（probe_is_contaminated）を利用するため source する。
-# shellcheck source=cpu-probe.sh
+# CPU_PROBE のしきい値・再計測上限 env の検証と、数値検査（_cpu_probe_validate_numeric）を利用するため source する。
 # shellcheck source=cpu-probe.sh
 source "${INTERLEAVE_LIB_DIR}/cpu-probe.sh"
 
@@ -49,38 +47,6 @@ if ! [[ "${PAIR_MIN_PAIRS}" =~ ^[0-9]+$ ]] || [ "${PAIR_MIN_PAIRS}" -lt 1 ]; the
     echo "エラー: PAIR_MIN_PAIRS は 1 以上の整数である必要があります（現在: ${PAIR_MIN_PAIRS}）" >&2
     exit 1
 fi
-
-# 1 窓の計測を汚染判定込みで実行し、上限まで有界に再計測する。
-#
-# 引数: $1 測定コマンド（関数名または実行ファイル）。呼ぶと標準出力の先頭
-#       トークンとして外部占有率（%、`probe_external_share` の出力または
-#       "nan"）を返す契約（残りのトークンは測定結果本体、呼び出し元がそのまま
-#       扱う）。$2 以降は測定コマンドへそのまま渡す追加引数。
-# 標準出力: "<測定コマンドの生出力> contaminated=<0|1> remeasure_count=<N>"
-#           （汚染フラグ付きで必ず出力する。上限まで汚染が続いても値を
-#           捏造せず・drop せず、最後の測定結果をそのまま契約どおり返す
-#           — #612 6.1 節の silent drop 禁止）。
-# 有界性: 初回計測 + 最大 `WINDOW_REMEASURE_MAX` 回の再計測で必ず終了する
-#         （無限リトライにしない、フェイルクローズ設計）。
-interleave_remeasure_window() {
-    local measure_cmd="$1"
-    shift || true
-    local remeasure_count=0
-    local output share
-    output="$("${measure_cmd}" "$@")"
-    share="$(echo "${output}" | awk '{print $1}')"
-    while probe_is_contaminated "${share}" && [ "${remeasure_count}" -lt "${WINDOW_REMEASURE_MAX}" ]; do
-        remeasure_count=$((remeasure_count + 1))
-        echo "窓を再計測します（${remeasure_count}/${WINDOW_REMEASURE_MAX}、外部占有率=${share}%）" >&2
-        output="$("${measure_cmd}" "$@")"
-        share="$(echo "${output}" | awk '{print $1}')"
-    done
-    if probe_is_contaminated "${share}"; then
-        echo "${output} contaminated=1 remeasure_count=${remeasure_count}"
-    else
-        echo "${output} contaminated=0 remeasure_count=${remeasure_count}"
-    fi
-}
 
 # 採用ペア（cur/pre 比の集合）から二次判定（#612 5.2 節）を行う純関数。
 #

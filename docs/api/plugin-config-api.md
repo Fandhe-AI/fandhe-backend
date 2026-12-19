@@ -21,8 +21,10 @@
 | plugin-webrtc-proxy | `webrtc-proxy` | `Server::webrtc_proxy(ProxyConfig)` | パスインターセプト型（別プロセス委譲） |
 | plugin-webrtc | `webrtc` | `Server::webrtc(WebRtcConfig)` | パスインターセプト型（in-process） |
 | plugin-hub-wiring | なし（依存逆転型） | `Server::gate(TenantGate::new(config))` | Gate 型（`RequestGate` 拡張点） |
+| plugin-jwt | なし（依存逆転型） | `Server::gate(JwtGate::new(auth))` | Gate 型（`RequestGate` 拡張点） |
+| plugin-csrf | なし（依存逆転型） | `Server::gate(CsrfGate)` | Gate 型（`RequestGate` 拡張点） |
 
-- feature はすべて `fandhe-backend-core` の Cargo feature（`hub-wiring` を除く）。無効時は依存・コード・バイナリ増がゼロになる（pay-for-what-you-use）
+- 表の feature 名はすべて `fandhe-backend-core` の Cargo feature（`hub-wiring`・`jwt`・`csrf` を除く。この 3 つはクレートを依存に足して使う）。無効時は依存・コード・バイナリ増がゼロになる（pay-for-what-you-use）
 - いずれも**登録時のみ動作する opt-in**。feature 有効でも未登録ならフォールスルーし、既定挙動を変えない
 
 ## 2. プラグイン別リファレンス
@@ -122,6 +124,7 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 | Config 型 | `OpenApiDoc` |
 | 構築 | `OpenApiDoc::from_json(json)`（構築時 JSON 検証、`Result<_, OpenApiDocError>`）+ `with_yaml(yaml)`（任意） |
 
+- 注意: `openapi()` が配信するのはフレームワークの見本スキーマ。利用者自身の OpenAPI は `openapi_with()` で配信する
 - 注意: `openapi()` と `openapi_with()` は排他ではなく**後勝ち**（最後に呼んだ方の登録が残る）。YAML 変換依存は開発用 `gen-cli` feature に閉じ、サーバ経路には現れない
 
 ### 2.4 plugin-cors（`cors`）
@@ -137,6 +140,8 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 | プリフライト | `preflight_response` を利用者が `Router::options_fallback` へ直接配線する（`is_preflight` で判定可能）。配線例は [feature 構成別サンプル](../guide/feature-samples.md) |
 
 - 注意: オリジン照合はバイト完全一致でありワイルドカード部分一致はない。ヘッダ付与に失敗した場合は当該ヘッダを付与しない側へ倒す（フェイルクローズ）
+- 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも `401` になる。回避のコード例は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
+- 注意: ゲートの拒否応答には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
 
 ### 2.5 plugin-compression（`compression`）
 
@@ -200,6 +205,7 @@ in-process WebRTC（`webrtc-rs` 0.21 系を直接依存）。`POST /rtc/offer` �
 | 既定値 | `max_offer_bytes = 64 KiB`、`max_peer_connections = 64`、`signaling_timeout = 10 秒`、`udp_bind_addrs = ["0.0.0.0:0"]`（IPv4 のみ）、`max_data_channels_per_connection = 16`（1 接続あたり）、`data_channel_send_buffer_limit = 1 MiB`（データチャネル 1 本あたり） |
 | drain API | `close_active_peers(&config, per_close_timeout)` / `drain_for_shutdown(&config, per_close_timeout)`（`drain` モジュール） |
 
+- 注意: データチャネルの動作はエコー固定で、アプリ独自の処理を登録する口はない
 - 注意: `webrtc-rs` の依存ツリーが大きく攻撃表面が広いため、クレート境界で完全分離されている。まず `plugin-webrtc-proxy` の採用を検討すること
 - 注意（UDP バインド）: ICE が使う UDP ソケットのバインドアドレスは `with_udp_bind_addrs` で指定する
   （webrtc 0.21 で必須化）。既定は `["0.0.0.0:0"]` で **IPv4 のみ**。0.17 系の既定は IPv4 と IPv6 の
@@ -255,6 +261,36 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 
 - 注意: 検証**失敗**はキャッシュしない（キャッシュ汚染防止）。各型の詳細契約は rustdoc（`crates/plugin-hub-wiring/src/{gate,auth,consent,outbox,audit}.rs`・`crates/plugin-jwt/src/`）を参照
 
+### 2.11 plugin-jwt（core の feature なし・依存逆転型）
+
+汎用 JWT 検証（RS256 / ES256）。組み込みのコード例は [feature 構成別サンプル](../guide/feature-samples.md)。
+
+| 項目 | 内容 |
+|------|------|
+| 登録 | `Server::gate(JwtGate::new(auth))`。ハンドラは `JwtGate::<E>::verified(head)` で検証済みクレームを読む |
+| `JwtPolicy` | `new(Issuer, Audiences, AllowedAlgorithms, TokenType)`（4 つとも必須） |
+| `JwtPolicy::with_clock_skew(Duration)` | `exp`・`nbf` の判定で許す時計のずれ。既定 0 秒、上限 300 秒（`MAX_CLOCK_SKEW`。超過は `ClockSkewTooLarge`） |
+| `JwtAuthenticator::builder(SharedKeySet, JwtPolicy)` | `unknown_key_notifier` / `unknown_key_min_interval` / `jwks_refresh_trigger`（feature `jwks-refresh`） / `dpop`（feature `dpop`） / `build` |
+| `unknown_key_min_interval(Duration)` | `unknown_key_notifier` を呼ぶ最小間隔。既定 10 秒、1 秒未満は 0（毎回通知）。feature は不要。`jwks_refresh_trigger` には効かず、取り直しの間隔は `RefreshConfig` の `min_interval` で決まる |
+| クレートの feature | `jwks-refresh`（[ガイド](../guide/jwks-refresh.md)）、`dpop`（[ガイド](../guide/dpop.md)）。どちらも既定で無効 |
+
+未公開の設定（公開版 0.6.1 には含まれない。`CHANGELOG.md` の Unreleased）:
+
+- `JwtPolicy::with_max_lifetime(Duration)`: 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない
+
+### 2.12 plugin-csrf（core の feature なし・依存逆転型）
+
+状態を変える要求の送信元検査。組み込みのコード例は [feature 構成別サンプル](../guide/feature-samples.md)。
+
+| 項目 | 内容 |
+|------|------|
+| 登録 | `Server::gate(CsrfGate::builder().allow_origin("https://app.example.com").build()?)`。認証ゲートより先に登録する |
+| `allow_origin(origin)` | `Sec-Fetch-Site` がない要求で許す `Origin`。完全一致、最大 64 件。空なら `Sec-Fetch-Site` だけで判定する |
+| `exempt_path(path)` | 検査しないパス（`CsrfGateBuilder` の設定）。クエリを除いたパスとの完全一致で、接頭辞一致ではない。最大 64 件。飛ばすのは CSRF の検査だけ |
+| 構築時検証 | `build()` は `Result<CsrfGate, CsrfConfigError>`。件数超過と形式不正を拒否する |
+
+- 注意: `GET`・`HEAD`・`OPTIONS` は検査しない。別サイトからの WebSocket 接続は止まらないため、Cookie 認証の WebSocket では `WebSocketConfig::with_handshake_check` で `Origin` を検査する（[コード例](../guide/feature-samples.md#cookie-認証の-websocket-は-origin-を別に検査する)）
+
 ## 3. 契約・不変条件（横断）
 
 - **opt-in 契約**: すべてのプラグインは feature 有効化 + `Server::xxx(...)` 登録の 2 段階が揃って初めて動作する。未登録時のリクエスト挙動は feature 無効時と同一
@@ -274,6 +310,8 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | tracing | 除外は完全一致のみ（可観測性の穴の拡大防止）。ログに機密を出さない運用前提 |
 | webrtc / webrtc-proxy | ペイロードサイズ・接続数・タイムアウト上限（`webrtc` はデータチャネル送信バッファ上限も内蔵。既定 1 MiB・到達時はバックプレッシャ）。攻撃表面の観点で proxy 型を推奨 |
 | hub-wiring | RS256 + JWKS・鍵ローテーション・検証失敗の非キャッシュ・越境アクセスのフェイルクローズ遮断と監査 |
+| jwt | `iss`・`aud`・`typ`・許可 `alg` が必須。`none`・HS 系は型として表せない |
+| csrf | 送信元を確かめられない要求は拒否。`GET`（WebSocket の接続要求を含む）は対象外 |
 
 ## 5. スコープ外・関連ドキュメント
 

@@ -14,7 +14,7 @@
 # サブシェルで source して本テストスクリプト自体の実行を止めないようにする）。
 #
 # 呼び出し元: 人間 / CI が `bash scripts/tests/run-bench-target-dir-tests.sh` として
-# 直接実行する（CI 常設組み込みは行わない。兄弟の accept セルフテストと同じ手動実行、
+# 直接実行する（CI 常設組み込みは行わない手動実行。
 # .claude/rules/ci.md の schedule 負荷抑制と整合）。
 
 set -uo pipefail

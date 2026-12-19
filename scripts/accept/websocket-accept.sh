@@ -27,6 +27,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/nfr6-ratio.sh
 source "${SCRIPT_DIR}/lib/nfr6-ratio.sh"
+# shellcheck source=lib/plugin-accept-checks.sh
+source "${SCRIPT_DIR}/lib/plugin-accept-checks.sh"
 cd "${WORKSPACE_ROOT}"
 
 echo "=== REQ-4 / TASK-4.4 受け入れ検証（WebSocket 受け入れテスト） ==="
@@ -51,18 +53,22 @@ check_dep_exclusion() {
     # `-e normal --no-default-features` を明示する: release ビルドの依存グラフのみを
     # 対象とし、境界テスト専用の dev-dependency（あれば）を「残留」と誤検知しない
     # （`scripts/pay-for-what-you-use-check.sh` の (b) と同一のフラグ構成）。
-    local tree_output disabled_count
-    if ! tree_output="$(cargo tree -p fandhe-backend-core -e normal --no-default-features 2>/dev/null)"; then
+    local tree_output tree_status=0 disabled_count
+    tree_output="$(cargo tree -p fandhe-backend-core -e normal --no-default-features 2>/dev/null)" || tree_status=$?
+    disabled_count="$(printf '%s\n' "${tree_output}" | count_matching_lines "${WEBSOCKET_DEP_PATTERN}")"
+
+    case "$(evaluate_dep_exclusion "${tree_status}" "${disabled_count}")" in
+    PASS)
+        record_pass "A: websocket 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' = 0（release ビルドの依存グラフのみを対象）"
+        ;;
+    UNMEASURABLE)
         record_fail "A: websocket 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features 自体が失敗し測定不能（cargo 呼び出しが壊れている可能性）"
         return
-    fi
-    disabled_count="$(printf '%s\n' "${tree_output}" | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' || true)"
-
-    if [ "${disabled_count}" -eq 0 ]; then
-        record_pass "A: websocket 無効時の依存完全除外" "cargo tree -p fandhe-backend-core -e normal --no-default-features | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' = 0（release ビルドの依存グラフのみを対象）"
-    else
+        ;;
+    *)
         record_fail "A: websocket 無効時の依存完全除外" "websocket 系依存が ${disabled_count} 件残留（cargo tree -p fandhe-backend-core -e normal --no-default-features）"
-    fi
+        ;;
+    esac
 
     # 陽性対照: --features websocket では両者が出現すること（列挙腐敗・配線切れの検知）。
     local enabled_tree_output enabled_count
@@ -70,7 +76,7 @@ check_dep_exclusion() {
         record_warn "A補足: websocket 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features websocket 自体が失敗し測定不能"
         return
     fi
-    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' || true)"
+    enabled_count="$(printf '%s\n' "${enabled_tree_output}" | count_matching_lines "${WEBSOCKET_DEP_PATTERN}")"
     if [ "${enabled_count}" -eq 0 ]; then
         record_fail "A補足: websocket 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features websocket に tokio-tungstenite/tungstenite/fandhe-backend-plugin-websocket が 0 件（配線切れ・列挙腐敗の疑い）"
     else
@@ -109,7 +115,7 @@ check_unsafe() {
     fi
 
     local hits
-    hits="$(grep -rn --include='*.rs' -E '\bunsafe\b' crates/plugin-websocket/src | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true)"
+    hits="$(find_unsafe_usages crates/plugin-websocket/src)"
     if [ -z "${hits}" ]; then
         record_pass "A': plugin-websocket 自コード unsafe 0件" "crates/plugin-websocket/src に unsafe 0 件（テキストベース走査）"
     else
@@ -179,19 +185,22 @@ check_latency() {
         return
     fi
 
-    local matrix_len fs_degradation ax_degradation
-    if ! matrix_len="$(jq -r '.matrix | length' "${result_json}" 2>/dev/null)" || [ "${matrix_len}" = "null" ]; then
+    case "$(evaluate_ws_latency_json "${result_json}")" in
+    PASS) ;;
+    NO_MATRIX)
         record_fail "C: レイテンシ計測（p95・劣化定量化）" "${result_json} が期待した matrix フィールドを含みません（bench-ws-load.sh 出力ではない可能性）"
         return
-    fi
-    fs_degradation="$(jq -r '.heartbeat_rtt_p95_degradation.heartbeat_rtt_p95_degradation_pct.fullscratch' "${result_json}" 2>/dev/null || echo "null")"
-    ax_degradation="$(jq -r '.heartbeat_rtt_p95_degradation.heartbeat_rtt_p95_degradation_pct.axum' "${result_json}" 2>/dev/null || echo "null")"
-
-    if [ "${matrix_len}" -eq 0 ] || [ "${fs_degradation}" = "null" ]; then
+        ;;
+    *)
         record_fail "C: レイテンシ計測（p95・劣化定量化）" "${result_json} の matrix が空、または劣化率を算出できていません"
         return
-    fi
+        ;;
+    esac
 
+    local matrix_len fs_degradation ax_degradation
+    matrix_len="$(jq -r '.matrix | length' "${result_json}")"
+    fs_degradation="$(jq -r '.heartbeat_rtt_p95_degradation.heartbeat_rtt_p95_degradation_pct.fullscratch' "${result_json}")"
+    ax_degradation="$(jq -r '.heartbeat_rtt_p95_degradation.heartbeat_rtt_p95_degradation_pct.axum' "${result_json}" 2>/dev/null || echo "null")"
     local min_conn max_conn
     min_conn="$(jq -r '.heartbeat_rtt_p95_degradation.min_connections' "${result_json}")"
     max_conn="$(jq -r '.heartbeat_rtt_p95_degradation.max_connections' "${result_json}")"
@@ -241,12 +250,15 @@ check_nfr() {
     esac
 }
 
-check_dep_exclusion
-check_pay_for_what_you_use
-check_unsafe
-check_regression
-check_latency
-check_nfr
+# セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    check_dep_exclusion
+    check_pay_for_what_you_use
+    check_unsafe
+    check_regression
+    check_latency
+    check_nfr
 
-print_summary "REQ-4、TASK-4.4 / #25"
-exit "$(summary_exit_code)"
+    print_summary "REQ-4、TASK-4.4 / #25"
+    exit "$(summary_exit_code)"
+fi

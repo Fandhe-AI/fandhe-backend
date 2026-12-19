@@ -961,6 +961,25 @@ E（閉包違反候補）と判定された。
 4. **正当性根拠**: 変更はコメント・説明文・テストの失敗メッセージの文言のみで、拡張点 trait と
    シームの契約・プラグイン実装ロジック・依存方向（1 節）に影響しない
 
+### 4.24 記載例（PR #1341、利用者向けの案内とサンプルの追随）
+
+利用者向けの文書の不備と、サンプルに残る古い書き方をまとめて直した変更で、
+`crates/plugin-websocket/src/lib.rs`・`crates/plugin-hub-wiring/src/{lib,audit}.rs` の
+doc comment（A 判定）に加え、以下 3 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1341
+2. **E ファイルパス**:
+   - `examples/README.md`
+   - `examples/with-websocket/Cargo.toml`
+   - `examples/with-websocket/src/main.rs`
+3. **閉じない理由**: 分類規則 D が `examples/**` を含まないため E 判定となる、サンプルの追随である。
+   `with-websocket` は `on_message` の戻り値型を、公開済みの別名
+   `fandhe_backend_core::plugin_websocket::BoxFuture` で書く形へ移し、不要になった `futures-util` を
+   通常依存から外した。`examples/README.md` は依存の版の表記を現行の公開版に合わせた
+4. **正当性根拠**: 別名は `futures_util::future::BoxFuture` と同一の型で、サンプルの挙動は変わらない。
+   `crates/` 側の変更は doc comment と doc test のみで、拡張点 trait とシームの契約・プラグイン実装
+   ロジック・依存方向（1 節）に影響しない
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも

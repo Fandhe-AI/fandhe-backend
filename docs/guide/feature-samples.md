@@ -37,7 +37,10 @@ baseline との RPS 比較専用）もあります。
 `fandhe-backend-plugin-websocket` へ直接依存しなくても、`websocket` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_websocket::WebSocketConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
+
+Cookie で認証する場合は、別サイトからの接続を `Origin` で拒否してください
+（[コード例](#cookie-認証の-websocket-は-origin-を別に検査する)）。
 
 ## graphql（`fandhe-backend-plugin-graphql`）
 
@@ -55,7 +58,7 @@ feature 有効でもフォールスルーします（`crates/plugin-graphql` の
 `fandhe-backend-plugin-graphql` へ直接依存しなくても、`graphql` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_graphql::GraphQlConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 ## webrtc-proxy（`fandhe-backend-plugin-webrtc-proxy`、MVP 推奨）
 
@@ -75,7 +78,7 @@ let server = Server::new()
 `fandhe-backend-plugin-webrtc-proxy` へ直接依存しなくても、`webrtc-proxy`
 feature を有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_webrtc_proxy::ProxyConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 ## webrtc（`fandhe-backend-plugin-webrtc`、in-process 型）
 
@@ -89,10 +92,13 @@ cargo build --release --example webrtc_nfr6 -p fandhe-backend-core --features we
 `POST /rtc/offer` へのシグナリングを扱います。動作確認手順は
 `crates/core/examples/webrtc_nfr6.rs` の doc comment を参照してください。
 
+データチャネルの動作はエコー固定です。受け取ったメッセージをそのまま送り返し、アプリ独自の処理を
+登録する口はありません。
+
 `fandhe-backend-plugin-webrtc` へ直接依存しなくても、`webrtc` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_webrtc::WebRtcConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 ## tracing（`fandhe-backend-plugin-tracing`）
 
@@ -111,7 +117,7 @@ curl -v http://127.0.0.1:3006/health     # 200 応答（計測対象パス）
 `fandhe-backend-plugin-tracing` へ直接依存しなくても、`tracing` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_tracing::TracingConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 ## openapi（`fandhe-backend-plugin-openapi`、`gen-cli` feature）
 
@@ -120,6 +126,9 @@ OpenAPI ドキュメントは `utoipa::path` 定義から `gen-openapi` CLI で�
 同等に yaml も提供」への対応）に静的埋め込みします。`Server::openapi()` を登録すると
 `GET /openapi.json` と `GET /openapi.yaml` の両方が同一スキーマ源（`ApiDoc`）から
 配信されます。
+
+`Server::openapi()` が返すのは**フレームワークの見本スキーマ**で、利用者の API ではありません。
+自分のアプリのスキーマを配信するには `Server::openapi_with(doc)` を使います。
 
 ```bash
 # openapi.json / openapi.yaml を再生成する
@@ -135,8 +144,7 @@ TypeScript 向け型定義（`ts/src/generated/schema.d.ts`）を連携させる
 利用者アプリ独自スキーマを登録する `Server::openapi_with(doc)` 用の設定型
 `OpenApiDoc` は、`fandhe-backend-plugin-openapi` へ直接依存しなくても、
 `openapi` feature を有効化した `fandhe-backend-core` から
-`fandhe_backend_core::plugin_openapi::OpenApiDoc` として参照できます
-（次回の crates.io リリース以降に反映）。
+`fandhe_backend_core::plugin_openapi::OpenApiDoc` として参照できます。
 
 ## cors（`fandhe-backend-plugin-cors`）
 
@@ -177,7 +185,62 @@ curl -si localhost:3004/todos -H 'Origin: https://evil.example'
 `fandhe-backend-plugin-cors` へ直接依存しなくても、`cors` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_cors::CorsConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
+
+### 認証ゲートと併用するときのプリフライト
+
+`RequestGate` は `Router` より前に評価されます。`JwtGate` や `TenantGate` を登録すると、
+`Authorization` を持たないプリフライト（`OPTIONS`）も `401` になり、`options_fallback` に
+届きません。ブラウザは本体のリクエストを送らなくなります。
+
+プリフライトだけを通すゲートで認証ゲートを包むと回避できます。
+
+```rust,ignore
+use fandhe_backend_core::plugin_cors::is_preflight;
+use fandhe_backend_core::{GateContext, GateOutcome, RequestExtensions, RequestGate};
+use fandhe_backend_http::request::RequestHead;
+
+/// CORS プリフライトだけを通し、それ以外は内側のゲートに判定させる。
+struct AllowPreflight<G>(G);
+
+impl<G: RequestGate> RequestGate for AllowPreflight<G> {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn check(
+        &self,
+        head: &RequestHead,
+        ctx: &GateContext,
+        extensions: &mut RequestExtensions,
+    ) -> GateOutcome {
+        // is_preflight は大文字小文字を区別しないため、Router と同じ完全一致も求める
+        if head.method() == "OPTIONS" && is_preflight(head) {
+            return GateOutcome::Allow;
+        }
+        self.0.check(head, ctx, extensions)
+    }
+}
+
+// router は options_fallback を配線済み、jwt_gate は「jwt」の節を参照
+let server = Server::new()
+    .handler(router)
+    .cors(config)
+    .gate(AllowPreflight(jwt_gate));
+```
+
+- `is_preflight` は `OPTIONS`・`Origin`・`Access-Control-Request-Method` の 3 つが揃うときだけ
+  `true` です。`OPTIONS` をすべて通す条件にしないでください。上の形なら、ヘッダの足りない
+  `OPTIONS` は `401` のままです
+- 2 つのヘッダはクライアントが自由に付けられます。通した要求は認証なしで `Interceptor`・`Router`・
+  独自の `Handler` まで届き、`Router` に明示登録した `OPTIONS` のルートは `options_fallback` より
+  優先されます。認証の要る処理を `OPTIONS` に置かないでください
+- 通したプリフライトは検証していないので、`JwtGate::verified`・`TenantGate::verified` は
+  `NotAdmitted` を返します
+
+ゲートの拒否応答（`401`・`403` など）には CORS ヘッダが付きません。拒否応答を最小情報に保つための
+設計です（[`plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md)
+5.9.4 節）。別オリジンのブラウザ上のスクリプトからは、ステータスを読めずネットワークエラーに見えます。
 
 ## compression（`fandhe-backend-plugin-compression`）
 
@@ -215,7 +278,7 @@ doc を参照）。
 `fandhe-backend-plugin-compression` へ直接依存しなくても、`compression`
 feature を有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_compression::CompressionConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 body 長が `blocking_threshold`（既定 64 KiB、`CompressionConfigBuilder::
 blocking_threshold` で調整可）以上の巨大応答は、gzip 圧縮を
@@ -270,7 +333,7 @@ curl -si --path-as-is localhost:3005/static/../Cargo.toml
 `fandhe-backend-plugin-static` へ直接依存しなくても、`static` feature を
 有効化した `fandhe-backend-core` から
 `fandhe_backend_core::plugin_static::StaticFilesConfig` として同じ型を
-参照できます（次回の crates.io リリース以降に反映）。
+参照できます。
 
 ### Content-Type の推定とカスタムマッピング
 
@@ -302,6 +365,101 @@ let config = StaticFilesConfig::builder("/static", "./public")
 - 拡張子・`Content-Type` の形式検証は `build()` に集約されており、不正な
   値は早期に `Err` として拒否されます
 
+## jwt（`fandhe-backend-plugin-jwt`）
+
+`Authorization: Bearer` の JWT（RS256 / ES256）を検証する `RequestGate`（`JwtGate`）です。
+`fandhe-backend-core` の feature ではなく、クレートを依存に足して `Server::gate` へ登録します。
+
+```bash
+cargo add fandhe-backend-plugin-jwt
+```
+
+```rust,ignore
+use std::time::Duration;
+
+use fandhe_backend_core::Server;
+use fandhe_backend_http::response::Response;
+use fandhe_backend_plugin_jwt::{
+    Algorithm, AllowedAlgorithms, Audiences, Issuer, JwtAuthenticator, JwtGate, JwtPolicy,
+    NoExtraClaims, SharedKeySet, TokenType,
+};
+use fandhe_backend_routes::Router;
+
+// jwks_json は発行元の JWKS（JSON 文字列）。取得は利用側の責務
+let policy = JwtPolicy::new(
+    Issuer::new("https://issuer.example")?,
+    Audiences::single("my-api")?,
+    AllowedAlgorithms::only(Algorithm::Es256),
+    TokenType::AccessToken, // ヘッダの typ が at+jwt のトークンだけを受ける
+)
+.with_clock_skew(Duration::from_secs(30))?;
+let auth =
+    JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::from_json(jwks_json)?, policy).build();
+let jwt_gate = JwtGate::new(auth);
+
+let router = Router::new().route("GET", "/me", |head, _body| {
+    // ゲートが検証したクレームを読む（再検証しない）
+    match JwtGate::<NoExtraClaims>::verified(head) {
+        Ok(claims) => Response::new(200, claims.sub().unwrap_or("").as_bytes().to_vec()),
+        Err(_) => Response::empty(401),
+    }
+});
+let server = Server::new().handler(router).gate(jwt_gate);
+```
+
+- トークンがない・検証に失敗した要求は `401` です。ゲートはサーバ全体に効き、パス単位の除外は
+  ありません
+- ブラウザから別オリジンで呼ぶ場合は
+  [プリフライトの扱い](#認証ゲートと併用するときのプリフライト)を確認してください
+- 時刻のずれ・有効期間の上限・未知 `kid` の通知間隔などの設定は
+  [プラグイン設定 API](../api/plugin-config-api.md) の 2.11 節にあります
+- 鍵のローテーションは [`jwks-refresh.md`](./jwks-refresh.md)、DPoP は [`dpop.md`](./dpop.md)、
+  WebSocket から検証結果を読む方法は [`ws-gate-extensions.md`](./ws-gate-extensions.md) を参照してください
+
+## csrf（`fandhe-backend-plugin-csrf`）
+
+Cookie で認証する画面向けに、状態を変える要求の送信元を `Sec-Fetch-Site` / `Origin` で検査する
+`RequestGate`（`CsrfGate`）です。こちらも core の feature ではなく、依存に足して登録します。
+
+```bash
+cargo add fandhe-backend-plugin-csrf
+```
+
+```rust,ignore
+use fandhe_backend_core::Server;
+use fandhe_backend_plugin_csrf::CsrfGate;
+
+let csrf = CsrfGate::builder()
+    .allow_origin("https://app.example.com")
+    .exempt_path("/token") // 完全一致。Cookie を使わない要求のパスだけに限る
+    .build()?;
+let server = Server::new().handler(router).gate(csrf);
+```
+
+- 送信元を確かめられない要求は、`curl` などブラウザ以外からのものも含めて `403` です
+- 認証ゲートと併用するときは `CsrfGate` を先に登録します。`exempt_path` が飛ばすのは CSRF の検査だけで、
+  後ろのゲートは評価されます
+
+### Cookie 認証の WebSocket は Origin を別に検査する
+
+`CsrfGate` は `GET`・`HEAD`・`OPTIONS` を検査せずに通します。WebSocket の接続要求は `GET` なので、
+**別サイトのページから張られた WebSocket は `CsrfGate` では止まりません**。ブラウザは接続要求に
+Cookie を付けうるため、Cookie で認証する WebSocket では `with_handshake_check` で `Origin` を検査します
+（`websocket` feature が必要です）。
+
+```rust,ignore
+use fandhe_backend_core::plugin_websocket::{WebSocketConfig, WsHandshakeContext};
+use fandhe_backend_http::response::Response;
+
+let websocket = WebSocketConfig::default().with_handshake_check(
+    |ctx: &WsHandshakeContext<'_>| match ctx.header("origin") {
+        Some("https://app.example.com") => Ok(()),
+        _ => Err(Response::empty(403)), // 欠落・重複・不一致は拒否
+    },
+);
+let server = Server::new().handler(router).gate(csrf).websocket(websocket);
+```
+
 ## hub-wiring（`fandhe-backend-plugin-hub-wiring`）
 
 マルチテナント JWT 検証（RS256 / JWKS）・テナント境界強制を `RequestGate` 拡張点
@@ -314,6 +472,9 @@ cargo run --release -p fandhe-backend-plugin-hub-wiring --example hub_service_de
 `GET /items`・`GET /items/{id}`・`POST /items` を持つダミー hub サービスが起動します。
 配線コードの範囲は `crates/plugin-hub-wiring/examples/hub_service_demo.rs` の
 `// --- wiring:begin ---` 〜 `// --- wiring:end ---` を参照してください。
+
+ブラウザから別オリジンで呼ぶ場合は
+[プリフライトの扱い](#認証ゲートと併用するときのプリフライト)を確認してください。
 
 ## pay-for-what-you-use の検証
 

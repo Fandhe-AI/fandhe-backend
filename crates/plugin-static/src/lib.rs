@@ -528,7 +528,8 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
 
 /// `crate::plugin::try_intercept`（`crates/core`）から呼ばれる静的ファイル配信のエントリポイント。
 ///
-/// `GET` かつ `config` の `mount` に一致するパスだけを処理する。それ以外は `None` を返し、
+/// `GET` かつ `config` の `mount` に一致するパスだけを処理する（`HEAD` は
+/// [`try_handle_static_head`]）。それ以外は `None` を返し、
 /// 呼び出し元が既定 `Handler`（未登録時 404）へフォールスルーする（モジュール冒頭 doc を参照）。
 ///
 /// - 戻り値: `mount` に一致し [`StaticFilesConfigBuilder::fallthrough_on_miss`] が既定 `false`
@@ -595,7 +596,52 @@ pub async fn try_handle_static(head: &RequestHead, config: &StaticFilesConfig) -
     if !head.method().eq_ignore_ascii_case("GET") {
         return None;
     }
+    serve(head, config).await
+}
 
+/// `HEAD` 要求に、同じパスへの `GET` と同じ応答を返す（RFC 9110 9.3.2）。
+///
+/// `HEAD`（大文字小文字を区別する完全一致）だけを処理し、他のメソッドは `None`。パスの検証・
+/// サイズ上限・[`StaticFilesConfigBuilder::fallthrough_on_miss`] を含め、解決の経路は
+/// [`try_handle_static`] と同一で、ファイルも実際に読む（`GET` と食い違わないようにするため）。
+///
+/// # 本文の扱い
+///
+/// 返す [`Response`] は **`GET` と同じ本文を持つ**。`Content-Length` と圧縮の有無は後段の処理が
+/// 本文から決めるため、ここでは消さない。**呼び出し元は、ヘッダを確定した後に本文を送らないこと**
+/// （コアの接続ループがこれを行う）。
+///
+/// ```
+/// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+/// use fandhe_backend_plugin_static::{StaticFilesConfig, try_handle_static_head};
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let dir = std::env::temp_dir().join(format!("fandhe-static-head-doctest-{}", std::process::id()));
+/// std::fs::create_dir_all(&dir).unwrap();
+/// std::fs::write(dir.join("a.txt"), b"hello").unwrap();
+/// let config = StaticFilesConfig::builder("/static", &dir).build().unwrap();
+///
+/// let ParseOutcome::Complete { head, .. } =
+///     parse_request_head(b"HEAD /static/a.txt HTTP/1.1\r\n\r\n").unwrap() else { unreachable!() };
+/// let response = try_handle_static_head(&head, &config).await.unwrap();
+/// assert_eq!(response.status, 200);
+/// assert_eq!(response.body.len(), 5); // `Content-Length: 5` の元になる
+/// # std::fs::remove_dir_all(&dir).unwrap();
+/// # }
+/// ```
+pub async fn try_handle_static_head(
+    head: &RequestHead,
+    config: &StaticFilesConfig,
+) -> Option<Response> {
+    if head.method() != "HEAD" {
+        return None;
+    }
+    serve(head, config).await
+}
+
+/// `GET` / `HEAD` 共通の解決と応答の組み立て。メソッドは呼び出し元が確認済み。
+async fn serve(head: &RequestHead, config: &StaticFilesConfig) -> Option<Response> {
     let path = head.path();
     let tail = strip_mount(path, &config.mount)?;
 
@@ -826,6 +872,63 @@ mod tests {
         let config = config_for(&dir);
         let head = head_from(b"POST /static/index.html HTTP/1.1\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
+    }
+
+    // --- HEAD ---
+
+    #[tokio::test]
+    async fn head_resolves_exactly_like_get() {
+        let dir = TempDir::new();
+        dir.write("app.js", b"0123456789");
+        dir.write("docs/index.html", b"<h1>docs</h1>");
+        dir.write("big.bin", &[0u8; 64]);
+        dir.write(".env", b"secret");
+        for fallthrough in [false, true] {
+            let config = StaticFilesConfig::builder("/static", dir.path())
+                .max_file_bytes(32)
+                .fallthrough_on_miss(fallthrough)
+                .build()
+                .unwrap();
+            for path in [
+                "/static/app.js",
+                "/static/app.js?v=1",
+                "/static/docs/",
+                "/static/docs",
+                "/static/app.js/",
+                "/static/missing",
+                "/static/big.bin",
+                "/static/.env",
+                "/static/../secret",
+                "/static//app.js",
+                "/api",
+            ] {
+                let get = head_from(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes());
+                let head = head_from(format!("HEAD {path} HTTP/1.1\r\n\r\n").as_bytes());
+                let want = try_handle_static(&get, &config).await;
+                let got = try_handle_static_head(&head, &config).await;
+                assert_eq!(
+                    got.map(|r| r.serialize(true)),
+                    want.map(|r| r.serialize(true)),
+                    "{path} fallthrough={fallthrough}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_entry_point_handles_only_its_method() {
+        let dir = TempDir::new();
+        dir.write("a.txt", b"hi");
+        let config = config_for(&dir);
+        let head = head_from(b"HEAD /static/a.txt HTTP/1.1\r\n\r\n");
+        assert!(try_handle_static(&head, &config).await.is_none());
+        for method in ["GET", "POST", "head"] {
+            let h = head_from(format!("{method} /static/a.txt HTTP/1.1\r\n\r\n").as_bytes());
+            assert!(
+                try_handle_static_head(&h, &config).await.is_none(),
+                "{method}"
+            );
+        }
     }
 
     // --- 許可系 ---
