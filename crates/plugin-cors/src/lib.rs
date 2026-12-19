@@ -481,6 +481,17 @@ mod tests {
         assert!(!is_preflight(&wrong_method));
     }
 
+    #[test]
+    fn is_preflight_is_case_sensitive_on_method() {
+        for method in ["options", "Options"] {
+            let head = head_from(
+                format!("{method} /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n")
+                    .as_bytes(),
+            );
+            assert!(!is_preflight(&head), "{method}");
+        }
+    }
+
     // --- preflight_response ---
 
     #[test]
