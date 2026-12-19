@@ -5,6 +5,7 @@
 # - prepare:     サーバ VM。`baseline-2host.sh build` の後に、番兵 fandhe-aa（fandhe の byte 同一のコピー）を作り判定用の bins を作る
 # - verify-build: サーバ VM。prepare の来歴（commit・実行ファイルと build-profile.json の sha256）を実物と照合し、通れば commit を出す
 # - serve:       サーバ VM。fandhe・fandhe-aa・actix を CPU 1,2 固定で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
+# - perf-setup:  サーバ VM。perf を準備し、serve と同じ条件で試し採りする。採れなければ（perf なし・権限不足・サンプル 0 件）非 0
 # - drive:       負荷生成 VM。セッションモード（baseline_2host.py drive --sessions）。既定は 3 系統 x 40 セッション、c=256
 # - sweep-drive: 負荷生成 VM。事前のスイープ（fandhe・actix、c=64・128・256・512、3 窓の中央値）。追加の引数は drive へ渡す
 #                （--restart cell・--profile on のスイープは診断用。preflight は終了コード 2、judge は BLOCKED で、事前の確認・判定に使わない）
@@ -13,6 +14,8 @@
 #                --profile on|ab: セッションの窓ごとに perf と VM の指標を採り（診断用。採取ありの回は判定が PASS にならない）、
 #                セルごとに畳んで ${out}/profile/<セル>.tar.gz へ回収する（#1311、benches/README.md）
 #                --sweep-only [--sweep-restart cell] [--sweep-profile on [--sweep-tag-base N]]: スイープだけ測って回収し、判定せずに診断用の preflight を残す（#1322）
+#                --profile・--sweep-profile の回は最初の計測の前に 1 回 perf-setup を行い、採れなければ計測を始めずに終了コード 2（標準エラーに「エラー:」）で止まる。
+#                --resume で残りの計測が無ければ行わない（#1334）
 #                --malloc-arena-max N（1〜64）: セッションのサーバの子プロセスにだけ MALLOC_ARENA_MAX を渡す（診断用、#1320。スイープには渡さない。
 #                判定は PASS にならない）。値は server META に残り、--resume は回収済みのセルの記録値が違えば止める
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
@@ -26,11 +29,15 @@ PY="${BENCH_DIR}/lib/adr1_judge.py"
 BASELINE="${BENCH_DIR}/baseline-2host.sh"
 BUILD_DIR="${BASELINE_BUILD_DIR:-${HOME}/baseline-build}"
 SESSIONS="${ADR1_SESSIONS:-40}"
+# サーバを固定する CPU。serve の採取（perf record -C）と perf-setup の試し採りは同じ CPU を使う
+SERVER_CPUS="${BASELINE_SERVER_CPUS:-1,2}"
 CELLS_DEFAULT="small-rc large-ka large-rc small-ka" # T が未測定のセルを先に（途中で止まっても必須分が残る）
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
 # shellcheck source=lib/profile-collect.sh
 source "${BENCH_DIR}/lib/profile-collect.sh"
+# shellcheck source=lib/perf-setup.sh
+source "${BENCH_DIR}/lib/perf-setup.sh"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 [[ "${SESSIONS}" =~ ^[0-9]{1,4}$ ]] || die_usage "ADR1_SESSIONS は整数"
 
@@ -70,15 +77,23 @@ cmd_verify_build() {
     python3 -I "${PY}" verify-build --ref "${BUILD_DIR}/judge/build-ref.json" --bins "$(cat "${BUILD_DIR}/bins-judge")" --profile "${BUILD_DIR}/build-profile.json"
 }
 
+# serve --profile の採取は sudo なしの perf なので、試し採りも sudo なしで行い権限不足を見つける。
+# perf_setup はビルドでも呼ばれるが、失敗しても続くうえ、ビルドを省く回では呼ばれないのでここでも行う（繰り返しても害はない）
+cmd_perf_setup() {
+    [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
+    perf_setup
+    perf_probe "${SERVER_CPUS}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・サンプル 0 件）"
+}
+
 cmd_serve() {
-    local cpus="${BASELINE_SERVER_CPUS:-1,2}" ip
+    local ip
     ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "${ip}" ] || die_usage "自分の内部 IP を取得できない"
     [ -r "${BUILD_DIR}/bins-judge" ] || die_usage "先に prepare を実行する"
     ulimit -n 65536 2>/dev/null || true
     local topo
     topo="$(lscpu -p=CPU,CORE,SOCKET 2>/dev/null | grep -v '^#' | tr '\n' ' ' || true)"
-    exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${cpus}" --bins "$(cat "${BUILD_DIR}/bins-judge")" --topology "${topo}" "$@"
+    exec python3 -I "${BENCH_DIR}/lib/baseline_2host.py" serve --bind "${ip}" --cpus "${SERVER_CPUS}" --bins "$(cat "${BUILD_DIR}/bins-judge")" --topology "${topo}" "$@"
 }
 
 cmd_drive() {
@@ -144,13 +159,15 @@ cmd_run() {
         case "${c}" in small-ka | large-ka | small-rc | large-rc) ;; *) die_usage "run: 未知のセル ${c}" ;; esac
     done
     local runsh="${BENCH_DIR}/infra/run.sh" base="${BENCH_INFRA_OUT_BASE:-${BENCH_DIR}/out/infra}"
+    local perf_plan=()
+    [ -z "${prof}${sw_prof}" ] || perf_plan=("exec ${id} -- bash benches/adr1-judge.sh perf-setup（linux-tools・perf 用の sysctl・試し採り。採れなければ計測せずに止まる）")
     local plan=(
         "prepare ${id}" "detach ${id} build -- bash benches/baseline-2host.sh build" "exec ${id} -- bash benches/adr1-judge.sh prepare"
-        "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
+        ${perf_plan[@]+"${perf_plan[@]}"} "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
     [ "${arena_set}" = 0 ] || plan+=("malloc-arena-max=${arena}: セッションのサーバの子プロセスにだけ渡す（スイープには渡さない。判定は PASS にならない）")
     [ -z "${prof}" ] || plan+=("profile(${prof}) ${id}: セル別に profile-fold → profile-pack → get -> ${out}/profile/<セル>.tar.gz（sha256 を照合）→ profile-summary")
     if [ "${sweep_only}" = 1 ]; then
-        plan=("${plan[@]:0:3}" "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}${sw_base:+ tag-base=${sw_base}}) ${id} -> ${out}/sweep")
+        plan=("${plan[@]:0:3}" ${perf_plan[@]+"${perf_plan[@]}"} "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}${sw_base:+ tag-base=${sw_base}}) ${id} -> ${out}/sweep")
         [ -z "${sw_prof}" ] || plan+=("profile(sweep) ${id}: profile-fold → profile-pack → get -> ${out}/profile/sweep.tar.gz（sha256 を照合）→ profile-summary")
         plan+=("preflight（判定しない） -> ${out}/sweep-preflight.json")
     fi
@@ -199,12 +216,21 @@ cmd_run() {
     cell_done() { slice_done "${out}/sessions/client-$1.out" "${out}/sessions/server-$1.log" && { [ -z "${prof}" ] || [ -s "${out}/profile/$1.tar.gz" ]; }; }
     # セルの server ログの MALLOC_ARENA_MAX の記録が今回の要求（未指定は unset）と同じか（--resume で別の設定の値を混ぜない）
     arena_check() { python3 -I "${PY}" arena-check --server-log "$1" --want "${arena:-unset}" || die_usage "run: セル $2 の MALLOC_ARENA_MAX の記録が要求と違う（新しい --out-dir で測り直す）"; }
+    # 採取ありの回だけ、実際に測る直前に 1 回呼ぶ（採取なしのまま計測時間と VM の費用を使わない）
+    local perf_ready=0
+    ensure_perf() {
+        [ -n "${prof}${sw_prof}" ] && [ "${perf_ready}" = 0 ] || return 0
+        bash "${runsh}" exec "${id}" -- bash benches/adr1-judge.sh perf-setup \
+            || die_usage "run: サーバ VM で perf の準備か試し採りに失敗した。計測を始めない（直した後の続きは同じ --out-dir に --resume）"
+        perf_ready=1
+    }
     local sw_serve="bash benches/adr1-judge.sh serve --max-seconds 3000" sw_extra=()
     [ -z "${sw_restart}" ] || sw_extra+=(--restart "${sw_restart}")
     # 採取ありは窓ごとに PROFSTART/PROFSTOP が挟まるため、セッションの採取と同じく窓あたり 20 秒の余裕を足す（2 実装 x 4 セル x 4 接続数 x 3 窓）
     [ -z "${sw_prof}" ] || { sw_serve="bash benches/adr1-judge.sh serve --max-seconds $((3000 + 20 * 96)) --profile"; sw_extra+=(--profile on); }
     [ -z "${sw_base}" ] || sw_extra+=(--profile-tag-base "${sw_base}")
     if ! slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log"; then
+        ensure_perf
         BENCH_SERVER_CMD="${sw_serve}" \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha ${sw_extra[@]+"${sw_extra[@]}"}
         cp "${base}/${id}/client.out" "${out}/sweep/client-1.out"
@@ -231,6 +257,7 @@ cmd_run() {
             arena_check "${out}/sessions/server-${c}.log" "${c}"
             continue
         fi
+        ensure_perf
         BENCH_SERVER_CMD="bash benches/adr1-judge.sh serve ${cmd_serve_args}" \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh drive --cells "${c}" --sessions "${SESSIONS}" ${drive_extra[@]+"${drive_extra[@]}"}
         cp "${base}/${id}/client.out" "${out}/sessions/client-${c}.out"
@@ -252,6 +279,7 @@ cmd_run() {
 case "${1:-}" in
     prepare) shift; cmd_prepare "$@" ;;
     verify-build) shift; cmd_verify_build "$@" ;;
+    perf-setup) shift; cmd_perf_setup "$@" ;;
     serve) shift; cmd_serve "$@" ;;
     drive) shift; cmd_drive "$@" ;;
     sweep-drive) shift; cmd_sweep_drive "$@" ;;
@@ -259,5 +287,5 @@ case "${1:-}" in
     judge) shift; cmd_judge "$@" ;;
     preflight | render) python3 -I "${PY}" "$@" ;;
     -h | --help) usage ;;
-    *) die_usage "サブコマンドは prepare / verify-build / serve / drive / sweep-drive / run / judge / preflight / render" ;;
+    *) die_usage "サブコマンドは prepare / verify-build / perf-setup / serve / drive / sweep-drive / run / judge / preflight / render" ;;
 esac

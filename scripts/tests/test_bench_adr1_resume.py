@@ -28,18 +28,26 @@ printf '%s\t%s\t%s\n' "${cmd}" "${BENCH_SERVER_CMD:-}" "$*" >>"${FAKE_CALLS}"
 case "${cmd}" in
     exec)
         case "$*" in
+            *perf-setup*) # FAKE_VM_PATH があれば、渡されたコマンドを「VM」（閉じた PATH）で実際に実行する
+                [ -n "${FAKE_VM_PATH:-}" ] || exit 0
+                shift
+                cd "$(dirname "$0")/../.."
+                PATH="${FAKE_VM_PATH}" exec "$@" ;;
             *verify-build*) cat "${FAKE_FIX}/commit" ;;
             *build-ref.json*) cat "${FAKE_FIX}/vm-build-ref.json" ;;
             *profile-fold*) echo "folded=1 ok=1" ;;
             *profile-pack*)
-                cp "${FAKE_FIX}/profile.tar.gz" "${FAKE_HOME}/bench-profile-large-rc.tar.gz"
+                [[ "$*" =~ bench-profile-[a-z-]+\.tar\.gz ]]
+                cp "${FAKE_FIX}/profile.tar.gz" "${FAKE_HOME}/${BASH_REMATCH[0]}"
                 echo "files=2 sha256=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "${FAKE_FIX}/profile.tar.gz")" ;;
             *) echo "偽の run.sh: 想定外の exec: $*" >&2; exit 1 ;;
         esac ;;
     measure)
         mkdir -p "${BENCH_INFRA_OUT_BASE}/${id}"
         case "$*" in
+            *"sweep-drive --install-oha --profile on"*) src="${FAKE_FIX}/sweep-prof" ;;
             *sweep-drive*) src="${FAKE_FIX}/sweep" ;;
+            *" drive --cells small-rc "*) src="${FAKE_FIX}/sess-small-rc" ;;
             *" drive --cells large-rc "*)
                 arena=unset
                 if [[ "${BENCH_SERVER_CMD}" =~ --malloc-arena-max\ ([0-9]+) ]]; then arena="${BASH_REMATCH[1]}"; fi
@@ -58,7 +66,9 @@ def build_ref(commit=COMMIT, fandhe="1" * 64):
     return json.dumps({"commit": commit, "build_profile_sha256": "0" * 64, "sha256": {"fandhe": fandhe, "fandhe-aa": fandhe, "actix": "2" * 64}}) + "\n"
 
 
-class ResumeCopiedSweep(unittest.TestCase):
+class RunCase(unittest.TestCase):
+    """偽の run.sh で run を回す土台（検査は持たない。test_bench_adr1_perf.py も使う）。"""
+
     def setUp(self):
         self.t = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.t, True)
@@ -80,6 +90,10 @@ class ResumeCopiedSweep(unittest.TestCase):
             d.mkdir()
             write_slice(d, specs_for("large-rc", n=10, wobble=0.1), profiled=True,
                         smeta_extra=None if arena == "unset" else {"malloc_arena_max": arena})
+        for d in ("sweep-prof", "sess-small-rc"):
+            (self.fix / d).mkdir()
+        write_slice(self.fix / "sweep-prof", sweep_specs(cells=CELLS), profiled=True, args_extra={"sessions": 0, "profile": "on"})
+        write_slice(self.fix / "sess-small-rc", specs_for("small-rc", n=10, wobble=0.1), profiled=True)
         sd = self.t / "prof" / "20260101T000000Z" / "s0000-large-rc" / "fandhe"
         sd.mkdir(parents=True)
         (sd / "meta.json").write_text("{}")
@@ -88,11 +102,11 @@ class ResumeCopiedSweep(unittest.TestCase):
         self.calls = self.t / "calls.tsv"
         self.script = b / "adr1-judge.sh"
 
-    def run_adr1(self, out, *extra):
+    def run_adr1(self, out, *extra, args=("--cells", "large-rc", "--profile", "on"), env_extra=None):
         self.calls.write_text("")
         env = dict(os.environ, FAKE_CALLS=str(self.calls), FAKE_FIX=str(self.fix), FAKE_HOME=str(self.home), BENCH_INFRA_OUT_BASE=str(self.base),
-                   BENCH_GIT_REF=COMMIT, ADR1_SESSIONS="10")
-        p = subprocess.run(["bash", str(self.script), "run", "rid-1", "--out-dir", str(out), "--cells", "large-rc", "--profile", "on", *extra],
+                   BENCH_GIT_REF=COMMIT, ADR1_SESSIONS="10", **(env_extra or {}))
+        p = subprocess.run(["bash", str(self.script), "run", "rid-1", "--out-dir", str(out), *args, *extra],
                            env=env, capture_output=True, text=True, timeout=300)
         calls = [ln.split("\t") for ln in self.calls.read_text().splitlines()]
         return p, calls
@@ -100,6 +114,10 @@ class ResumeCopiedSweep(unittest.TestCase):
     @staticmethod
     def measures(calls, what):
         return [c for c in calls if c[0] == "measure" and what in c[2]]
+
+    @staticmethod
+    def perf_setups(calls):
+        return [c for c in calls if c[0] == "exec" and "perf-setup" in c[2]]
 
     def copy_b1(self, b1, dst):
         (dst / "sweep").mkdir(parents=True)
@@ -114,8 +132,11 @@ class ResumeCopiedSweep(unittest.TestCase):
         self.assertEqual(len(sw), 1)
         self.assertNotIn("malloc-arena-max", sw[0][1])  # スイープの serve には渡さない
         self.assertTrue((b1 / "adr1-judge.json").is_file())
+        self.assertEqual(len(self.perf_setups(calls)), 1)
         return b1
 
+
+class ResumeCopiedSweep(RunCase):
     def test_copied_sweep_is_reused_with_and_without_arena(self):
         b1 = self.first_block()
         for arena in ("2", None):

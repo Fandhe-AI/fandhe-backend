@@ -5,7 +5,7 @@
 #            actix-ref は B の木から 1 本（A の木からも参考に 1 本）。各実行ファイルの sha256 を build-ref.json に残す
 # - pack / unpack: サーバ VM。ビルド成果物を tar.gz に固める / 展開して sha256 を照合し、番兵を作り直す（別の VM 組へ使い回すため。run.sh get / put で運ぶ）
 # - verify-build: サーバ VM。来歴と実バイナリの sha256 を照合する
-# - perf-setup: サーバ VM。perf を準備し、serve と同じ条件で試し採りする。採れなければ（perf なし・権限不足・空）非 0。run --profile が計測の前に呼ぶ
+# - perf-setup: サーバ VM。perf を準備し、serve と同じ条件で試し採りする。採れなければ（perf なし・権限不足・サンプル 0 件）非 0。run --profile が計測の前に呼ぶ
 # - serve:   サーバ VM。全腕を CPU 固定（既定 1,2）で起動する制御エージェント（baseline_2host.py serve。RESTART 対応）
 # - drive-sessions:      負荷生成 VM。large-ka・c=256 を 1 窓 10 秒（warmup 2 秒）で、毎回サーバを再起動し腕の順序を回転・反転して N セッション（CC_SESSIONS、既定 24）
 # - drive-slice "<腕...>": 負荷生成 VM。#1091 方式（--sessions なし、腕ごとに 3 窓の中央値）。スライス 1 = fandhe の腕、スライス 2 = actix と分けて呼ぶ
@@ -223,7 +223,7 @@ cmd_unpack() {
 cmd_perf_setup() {
     [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
     perf_setup
-    perf_probe "${SERVER_CPUS}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・空のデータ）"
+    perf_probe "${SERVER_CPUS}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可・サンプル 0 件）"
 }
 
 cmd_serve() {

@@ -9,6 +9,7 @@ if python3 -I "${ROOT}/scripts/tests/test_bench_baseline_2host.py" -v; then echo
 if python3 -I "${ROOT}/scripts/tests/test_pgo_bolt.py" -v; then echo "PASS: pgo_bolt.py の単体検査"; else echo "FAIL: pgo_bolt.py の単体検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_judge.py" -v; then echo "PASS: adr1_judge.py の単体検査（#1237）"; else echo "FAIL: adr1_judge.py の単体検査"; FAIL=1; fi
 if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_resume.py" -v; then echo "PASS: adr1-judge.sh run --resume が写したスイープを使い回す（#1320）"; else echo "FAIL: adr1-judge.sh run --resume の写したスイープ"; FAIL=1; fi
+if python3 -I "${ROOT}/scripts/tests/test_bench_adr1_perf.py" -v; then echo "PASS: adr1-judge.sh run の採取ありの回は計測の前に perf を試し採りする（#1334）"; else echo "FAIL: adr1-judge.sh の perf-setup"; FAIL=1; fi
 if bash -n "${ROOT}/benches/adr1-judge.sh"; then echo "PASS: adr1-judge.sh の構文"; else echo "FAIL: adr1-judge.sh の構文"; FAIL=1; fi
 if bash "${ROOT}/benches/adr1-judge.sh" nonexistent >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh が未知サブコマンドを拒否しない"; FAIL=1; else echo "PASS: adr1-judge.sh が未知サブコマンドを拒否"; fi
 if bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir /tmp/x >/dev/null 2>&1 && ! bash "${ROOT}/benches/adr1-judge.sh" run --dry-run abc-1 --out-dir ../x >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の計画表示と引数検査"; else echo "FAIL: adr1-judge.sh run の引数検査"; FAIL=1; fi
@@ -76,13 +77,13 @@ ADR1="${ROOT}/benches/adr1-judge.sh"
 ADR1_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x 2>&1)"
 ADR1_PLAN_ON="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile ab 2>&1)"
 if [ "$(wc -l <<<"${ADR1_PLAN}")" -eq 6 ] && ! grep -q profile <<<"${ADR1_PLAN}" \
-    && [ "$(wc -l <<<"${ADR1_PLAN_ON}")" -eq 7 ] && [ "$(head -6 <<<"${ADR1_PLAN_ON}")" = "${ADR1_PLAN}" ] \
+    && [ "$(wc -l <<<"${ADR1_PLAN_ON}")" -eq 8 ] && [ "$(grep -v 'perf-setup' <<<"${ADR1_PLAN_ON}" | head -6)" = "${ADR1_PLAN}" ] \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: adr1-judge.sh run の --profile"; FAIL=1; fi
 # 診断用のスイープ（#1322）: --sweep-only だけが再起動・採取を受け、判定の回の事前のスイープには渡せない。計画はビルドの 3 行が既定と同じ
 SW_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-restart cell --sweep-profile on 2>&1)"
 SW_PLAN_A="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-profile on --sweep-tag-base 1000 2>&1)"
-if [ "$(wc -l <<<"${SW_PLAN}")" -eq 6 ] && [ "$(head -3 <<<"${SW_PLAN}")" = "$(head -3 <<<"${ADR1_PLAN}")" ] \
+if [ "$(wc -l <<<"${SW_PLAN}")" -eq 7 ] && [ "$(head -3 <<<"${SW_PLAN}")" = "$(head -3 <<<"${ADR1_PLAN}")" ] \
     && grep -q 'restart=cell profile=on' <<<"${SW_PLAN}" && grep -q 'restart=off profile=on tag-base=1000' <<<"${SW_PLAN_A}" \
     && ! grep -q 'judge ->\|measure(sessions' <<<"${SW_PLAN}" && grep -q 'sweep-preflight.json' <<<"${SW_PLAN}"; then
     echo "PASS: adr1-judge.sh run --sweep-only の計画（判定・セッションを含まない）"
@@ -211,20 +212,23 @@ if grep -q "^apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common$"
     && [ "$(grep -c 'perf_setup$' "${ROOT}/benches/baseline-2host.sh")" -eq 2 ] && grep -q '^    perf_setup$' "${ROOT}/benches/alloc-compare.sh" \
     && ! grep -q 'apt-get install.*linux-tools' "${ROOT}/benches/baseline-2host.sh" "${ROOT}/benches/alloc-compare.sh"; then echo "PASS: perf_setup の手順と共有（baseline-2host.sh・alloc-compare.sh）"; else echo "FAIL: perf_setup"; FAIL=1; fi
 rm -f "${PS_T}/sudo" "${PS_T}/log" && rmdir "${PS_T}"
-# perf_probe: serve と同じイベント・CPU 指定で試し採りし、失敗（権限不足等）・空のデータは失敗、書けたときだけ成功。一時ファイルは残さない
+# perf_probe: serve と同じイベント・CPU 指定で試し採りし、失敗（権限不足等）・空のデータ・サンプル 0 件は失敗、サンプルを読み出せたときだけ成功。一時ファイルは残さない
 PP_T="$(mktemp -d)"
-mkdir -p "${PP_T}/ok" "${PP_T}/ng" "${PP_T}/empty" "${PP_T}/tmp"
+mkdir -p "${PP_T}/ok" "${PP_T}/ng" "${PP_T}/empty" "${PP_T}/zero" "${PP_T}/tmp"
 # shellcheck disable=SC2016 # 偽の perf 側で展開させる
-printf '#!/bin/sh\necho "$*" >"%s/args"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { echo data >"$2"; echo old >"$2.old"; }; shift; done\n' "${PP_T}" >"${PP_T}/ok/perf"
+printf '#!/bin/sh\nif [ "$1" = script ]; then echo "    0 "; exit 0; fi\necho "$*" >"%s/args"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { echo data >"$2"; echo old >"$2.old"; }; shift; done\n' "${PP_T}" >"${PP_T}/ok/perf"
 printf '#!/bin/sh\necho "perf_event_paranoid" >&2\nexit 255\n' >"${PP_T}/ng/perf"
 printf '#!/bin/sh\nexit 0\n' >"${PP_T}/empty/perf"
-chmod +x "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf
+# サンプル 0 件: 記録は成功しデータも空でないが、perf script は何も出さずに 0 で終わる
+# shellcheck disable=SC2016 # 偽の perf 側で展開させる
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo header >"$2"; shift; done\nexit 0\n' >"${PP_T}/zero/perf"
+chmod +x "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf "${PP_T}"/zero/perf
 # shellcheck disable=SC2016 # 子の bash 側で展開させる
 pp() { env "PATH=$1:/usr/bin:/bin" "TMPDIR=${PP_T}/tmp" bash -c 'source "$1" && perf_probe 1,2' _ "${AC}" >/dev/null 2>&1; }
 if pp "${PP_T}/ok" && grep -q '^record -q -a -C 1,2 -e cpu-clock -F 499 -g -o .* -- sleep 1$' "${PP_T}/args" \
-    && ! pp "${PP_T}/ng" && ! pp "${PP_T}/empty" && [ -z "$(ls -A "${PP_T}/tmp")" ]; then echo "PASS: alloc-compare.sh の perf 試し採り（失敗・空は拒否、一時ファイルを残さない）"; else echo "FAIL: alloc-compare.sh の perf 試し採り"; FAIL=1; fi
-rm -f "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf "${PP_T}/args"
-rmdir "${PP_T}"/ok "${PP_T}"/ng "${PP_T}"/empty "${PP_T}"/tmp "${PP_T}"
+    && ! pp "${PP_T}/ng" && ! pp "${PP_T}/empty" && ! pp "${PP_T}/zero" && [ -z "$(ls -A "${PP_T}/tmp")" ]; then echo "PASS: alloc-compare.sh の perf 試し採り（失敗・空・サンプル 0 件は拒否、一時ファイルを残さない）"; else echo "FAIL: alloc-compare.sh の perf 試し採り"; FAIL=1; fi
+rm -f "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf "${PP_T}"/zero/perf "${PP_T}/args"
+rmdir "${PP_T}"/ok "${PP_T}"/ng "${PP_T}"/empty "${PP_T}"/zero "${PP_T}"/tmp "${PP_T}"
 # S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
 cat >"${T}/sp ace/spike" <<'SPIKE'
 #!/bin/sh
