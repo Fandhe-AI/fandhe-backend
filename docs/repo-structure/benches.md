@@ -22,10 +22,9 @@
 │   ├── bench-accept-exclusive.sh       # 専有実行枠で bench-accept.sh（REQ-1/NFR-1/NFR-2 判定）を
 │   │                                    # 実行する wrapper。REQ-2 基準 5（両 feature 無効時のコア
 │   │                                    # 性能維持）の再計測に使用（#260、benches/reports/
-│   │                                    # task-2.4-plugin-accept.md）。`FAIL_RETRIES`（既定 0）で
-│   │                                    # 単発 FAIL の限定再試行に対応（#285、`.github/workflows/
+│   │                                    # task-2.4-plugin-accept.md）。`.github/workflows/
 │   │                                    # bench-schedule.yml` から週次 + workflow_dispatch で定期
-│   │                                    # 実行し、REQ-1/NFR-1 の性能退行を継続検知する）。ビルド
+│   │                                    # 実行し、REQ-1/NFR-1 の性能退行を継続検知する（#285）。ビルド
 │   │                                    # 成功直後・静穏確認前に baseline/core バイナリの実在を
 │   │                                    # 検査する fail-fast を追加（イシュー #480。self-hosted
 │   │                                    # runner のホスト共有 `CARGO_TARGET_DIR` 注入により決め打ち
@@ -36,8 +35,8 @@
 │   │                                    # （最大 3 試行の多数決、PASS/FAIL/BLOCKED/
 │   │                                    # INCONCLUSIVE の 4 値対応）経由に切り替え、
 │   │                                    # `bench-accept.sh` を `P95_BAND=1` 付きで実行する
-│   │                                    # （既定 0 では従来の `FAIL_RETRIES` 経路のまま
-│   │                                    # 後方互換。`bench-schedule.yml` の週次一次判定
+│   │                                    # （既定 0 は 1 回だけ計測する。
+│   │                                    # `bench-schedule.yml` の週次一次判定
 │   │                                    # ジョブから使用）
 │   ├── lib/env-manifest.sh / noise-controls.sh  # 計測環境マニフェスト JSON 採取と
 │   │                                    # ノイズ源固定の dry-run/apply/restore（イシュー #1078）

@@ -12,6 +12,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 検査対象は失敗時に一時ログを残すため、置き場を分けて終了時に消す。
+SELFTEST_TMP="$(mktemp -d)"
+export TMPDIR="${SELFTEST_TMP}"
+trap 'rm -rf "${SELFTEST_TMP}"' EXIT
 SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 FIXTURES_DIR="${SCRIPT_DIR}/fixtures/extension-closure-gate"
 

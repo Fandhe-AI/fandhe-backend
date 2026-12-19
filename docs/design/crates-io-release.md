@@ -367,8 +367,8 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   書き換える。加えて standalone workspace の `templates/app`・`examples/with-*`
   （workspace inheritance の対象外）の依存 `version` 併記、
   `examples/README.md`「構成の流儀」の `version` の記載
-  （`bash scripts/standalone-crates-io-check.sh --versions-only` で各サンプルの
-  `Cargo.toml` との一致を確かめる。CI の `unsafe-triage` ジョブも同じ検査を行う）、
+  （`bash scripts/standalone-crates-io-check.sh --versions-only` で `templates/*`・
+  `examples/*` の `Cargo.toml` の版が揃い、記載と一致することを確かめる。CI の `unsafe-triage` ジョブも同じ検査を行う）、
   `crates/plugin-openapi/openapi.json` の再生成、`CHANGELOG.md` は従来どおり
   個別に更新する（7.1 節の手順から変わらない）。加えて
   `benches/microbench/Cargo.lock`（コミット対象、イシュー #615）は内部クレート

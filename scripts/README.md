@@ -87,7 +87,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-infra-profile-collect-tests.sh` | `benches/infra/run.sh collect-profile`（raw の梱包・sha256/件数/tar 種別・パス照合・上書き拒否）のオフライン・セルフテスト（偽 gcloud。イシュー #1214） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-probe-null-tests.sh` | 上限プローブ（`benches/spikes/probe-null/run-probe.sh`）の `--render` / `--sanitize` のセルフテスト（fixture のみ、Linux・oha 不要。イシュー #1071） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
-| `tests/run-bench-l1-profile-tests.sh` | L1 プロファイル（`benches/spikes/probe-null/classify-l1.sh`・`perf-fold.awk`）の分類・按分・畳み込み・保存済み folded の再分類モード（`PROFILE_RECLASSIFY`）のセルフテスト（手作りの folded 入力のみ、awk と jq だけで動く。イシュー #1101） | CI からは呼ばれない（手動実行） |
+| `tests/run-bench-l1-profile-tests.sh` | L1 プロファイル（`benches/spikes/probe-null/classify-l1.sh`・`perf-fold.awk`）の分類・按分・畳み込み・保存済み folded の再分類モード（`PROFILE_RECLASSIFY`）のセルフテスト（手作りの folded 入力のみ、awk と jq だけで動く。イシュー #1101） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-loadgen-ceiling-tests.sh` | `benches/loadgen-ceiling.sh`（負荷生成機の天井較正、イシュー #1089）の入力検証・assemble・render のオフライン・セルフテスト（合成データ。oha・gcloud は使わない） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-infra-tests.sh` | `benches/infra/`（gcloud の 2 台構成作成・計測・削除）のオフライン・セルフテスト（gcloud スタブでの dry-run・trap 後始末・費用上限拒否。イシュー #1077） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-compare-gcp-tests.sh` | `benches/infra/compare-gcp.sh`（bench-compare の GCP 実行・履歴保存）のオフライン・セルフテスト（偽の gcloud・run.sh での後始末 4 経路・残存確認の失敗・匿名化検査。イシュー #1171） | CI からは呼ばれない（手動実行） |
@@ -107,6 +107,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-band-majority-tests.sh` | `benches/lib/common.sh` の p95 の 3 帯域判定と `benches/lib/exclusive.sh` の一次判定の多数決のセルフテスト（判定ロジックだけ。イシュー #614） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-open-loop-tests.sh` | `benches/lib/open-loop.sh`（開ループ計測の純粋なロジック）のセルフテスト（イシュー #1084） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-accept-ab-tests.sh` | `benches/spikes/accept-ab` の集計と引数のガードのセルフテスト（計測はしない。イシュー #1203） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `tests/run-merge-blocks-tests.sh` | `benches/reports/data/issue1090-w2-pinned/merge-blocks.py`（2 つの run-dir の連結）が BLOCKED の件数を合算して残すことのセルフテスト（コミット済みデータだけを使う。jq・python3 が必要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `setup-required-checks.sh` | default branch の repository ruleset に `ci-complete` required status check・PR 必須化・force push/削除禁止を設定する | CI からは呼ばれない。管理者権限を持つ人間・CI 管理者がローカルで 1 回実行する運用（`docs/design/ci-completion-criteria.md`・`docs/design/review-gate.md` 参照） |
 | `tests/run-review-gate-tests.sh` | レビューゲート運用（TASK-14.3）の受け入れテスト。`--offline` は lint 表・ci.yml 構成の存在確認のみ（CI 常設）、既定モードは deny lint 検出・ruleset 検証を含むフル層（受け入れ実施時に手動/任意実行） | `--offline` は `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `fuzz.sh` | `crates/http/fuzz`・`crates/plugin-jwt/fuzz`（cargo-fuzz、pinned nightly）の全 fuzz target を実行する。`--max-total-time` で 1 target あたりの実行秒数を切り替え、`--list` で target 名のみ列挙する（TASK-15.3-1、#87） | `.github/workflows/ci.yml` の `fuzz-smoke` ジョブから `--max-total-time 60` で呼ばれる |
@@ -146,7 +147,7 @@ req6-typescript-types.md` 参照）。
 | `regression-injection-verify.sh` | NFR-8「注入リグレッション検知率 90% 以上」の実装フェーズ確定検証ハーネス（#238）。`docs/reports/nfr8-injection-patches/R-*.diff`（既知の破壊的変更 12 件、`docs/reports/nfr8-injection-case-definitions.md` で選定根拠を確定）を使い捨て `git worktree` へ 1 件ずつ適用し、対象クレートで clippy / cargo-nextest / doc test を実行して検知可否を判定する。`metric=injection_detection_rate pass=.. fail=.. pending=0 total=..` 形式のサマリを出力し、検知率 90% 未満またはパッチ適用不能ケースがあれば非 0 終了する（フェイルクローズ） | CI には常設追加しない（重量ビルドを 12 回伴うため。self-hosted runner の負荷抑制規約、`.claude/rules/ci.md`）。実測は手動実行し結果をレポートへ記録する |
 | `tests/run-regression-injection-tests.sh` | `regression-injection-verify.sh` のセルフテスト。`tests/fixtures/regression-injection/stub-gate.sh` を `--gate-cmd` 注入し、cargo 非依存で検知率集計・閾値判定・タイムアウト扱い・パッチ適用失敗のフェイルクローズを検証する（実際の検知率実測とは別物。本体の実測は上記コマンドを直接実行する） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-clean-worktrees-tests.sh` | `clean-worktrees.sh` のセルフテスト（一時 git リポジトリで登録済み clean/dirty・孤児を再現、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
-| `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と各サンプルの `Cargo.toml` の版を照合し、`--versions-only` はこの照合だけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と `templates/*`・`examples/*` の `Cargo.toml` の版を照合し、`--versions-only` はこの照合だけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-standalone-crates-io-tests.sh` | `standalone-crates-io-check.sh --versions-only`（版の照合）のセルフテスト。一時ディレクトリのフィクスチャで一致・不一致・サンプル間の不揃い・記載 0 件・引数の誤りを検証する（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 
 ## 前提ツール
@@ -619,9 +620,9 @@ bash scripts/standalone-crates-io-check.sh
 bash scripts/standalone-crates-io-check.sh --versions-only   # 版の照合だけ（cargo・ネットワーク不要）
 ```
 
-- 最初に `examples/README.md` の `version = "..."` の記載が、`examples/*/Cargo.toml` の
-  fandhe-backend 依存の版と一致するかを照合する。不一致・サンプル間の不揃い・記載 0 件は
-  `exit 1`。
+- 最初に `templates/*/Cargo.toml`・`examples/*/Cargo.toml` の fandhe-backend 依存の版が
+  揃い、`examples/README.md` の `version = "..."` の記載と一致するかを照合する。不一致・
+  不揃い・記載 0 件は `exit 1`。
 - `templates/*/Cargo.toml`・`examples/*/Cargo.toml` を走査して standalone クレートを
   動的に検出する（列挙ハードコードなし。`examples/with-*` が増えても本スクリプト・
   workflow の変更は不要。0 件検出は構成ドリフトとして `exit 1`）。

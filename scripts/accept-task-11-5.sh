@@ -18,6 +18,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
+# shellcheck source=lib/log-dir.sh
+source "${SCRIPT_DIR}/lib/log-dir.sh"
+init_log_dir accept-task-11-5
 
 CI_FILE=".github/workflows/ci.yml"
 NEXTEST_CONFIG=".config/nextest.toml"
@@ -44,7 +47,7 @@ echo "==================================================="
 # --------------------------------------------------
 # チェック 1: コア全体の行カバレッジ 80% 以上
 # --------------------------------------------------
-if bash "${SCRIPT_DIR}/coverage.sh" >/tmp/accept-task-11-5-coverage.log 2>&1; then
+if bash "${SCRIPT_DIR}/coverage.sh" >"${RUN_LOG_DIR}/coverage.log" 2>&1; then
     # coverage.sh はコアの TOTAL 行の後にワークスペース全体の TOTAL 行も出力するため、
     # 結合ログを grep '^TOTAL' | tail -1 すると workspace 全体の値を誤って拾う。
     # coverage.sh が書き出す coverage 専用ファイル（コア対象のみ）から直接読む。
@@ -56,8 +59,8 @@ if bash "${SCRIPT_DIR}/coverage.sh" >/tmp/accept-task-11-5-coverage.log 2>&1; th
     fi
     report "1（カバレッジ 80% 以上）" "PASS" "coverage.sh が閾値を満たして終了しました（${core_line}）"
 else
-    tail -5 /tmp/accept-task-11-5-coverage.log
-    report "1（カバレッジ 80% 以上）" "FAIL" "coverage.sh が非 0 で終了しました。詳細: /tmp/accept-task-11-5-coverage.log"
+    tail -5 "${RUN_LOG_DIR}/coverage.log"
+    report "1（カバレッジ 80% 以上）" "FAIL" "coverage.sh が非 0 で終了しました。詳細: ${RUN_LOG_DIR}/coverage.log"
 fi
 
 # --------------------------------------------------
@@ -84,11 +87,11 @@ if awk '
     END { exit(found ? 0 : 1) }
 ' Cargo.toml; then
     if cargo clippy --workspace --all-targets --all-features -- -D warnings \
-        >/tmp/accept-task-11-5-clippy.log 2>&1; then
+        >"${RUN_LOG_DIR}/clippy.log" 2>&1; then
         report "2（doc コメント網羅率 100%）" "PASS" "missing_docs = \"warn\" 設定済み・clippy -D warnings 通過"
     else
-        tail -20 /tmp/accept-task-11-5-clippy.log
-        report "2（doc コメント網羅率 100%）" "FAIL" "cargo clippy -D warnings が失敗しました。詳細: /tmp/accept-task-11-5-clippy.log"
+        tail -20 "${RUN_LOG_DIR}/clippy.log"
+        report "2（doc コメント網羅率 100%）" "FAIL" "cargo clippy -D warnings が失敗しました。詳細: ${RUN_LOG_DIR}/clippy.log"
     fi
 else
     report "2（doc コメント網羅率 100%）" "FAIL" "Cargo.toml に [workspace.lints.rust] missing_docs = \"warn\" が見つかりません"
@@ -179,14 +182,14 @@ fi
 # 依存グラフを一切検証していないのに check 5 が PASS を報告する誤判定になる。
 # 各コマンドの終了ステータスを個別に検証し、失敗時は FAIL として報告して
 # 以降の判定ロジックを実行しない。
-metadata_json=$(cargo metadata --no-deps --format-version 1 2>/tmp/accept-task-11-5-metadata.log)
+metadata_json=$(cargo metadata --no-deps --format-version 1 2>"${RUN_LOG_DIR}/metadata.log")
 metadata_status=$?
 edges_tsv=""
 metadata_ok=1
 if [ "${metadata_status}" -ne 0 ]; then
     metadata_ok=0
 else
-    edges_tsv=$(printf '%s' "${metadata_json}" | jq -r '.packages[] | .name as $from | .dependencies[] | select(.path != null) | "\($from)\t\(.name)"' 2>/tmp/accept-task-11-5-jq.log)
+    edges_tsv=$(printf '%s' "${metadata_json}" | jq -r '.packages[] | .name as $from | .dependencies[] | select(.path != null) | "\($from)\t\(.name)"' 2>"${RUN_LOG_DIR}/jq.log")
     jq_status=$?
     if [ "${jq_status}" -ne 0 ]; then
         metadata_ok=0
@@ -194,7 +197,7 @@ else
 fi
 
 if [ "${metadata_ok}" -ne 1 ]; then
-    report "5（依存方向の一方向性）" "FAIL" "cargo metadata / jq による依存グラフ抽出に失敗しました。詳細: /tmp/accept-task-11-5-metadata.log, /tmp/accept-task-11-5-jq.log"
+    report "5（依存方向の一方向性）" "FAIL" "cargo metadata / jq による依存グラフ抽出に失敗しました。詳細: ${RUN_LOG_DIR}/metadata.log, ${RUN_LOG_DIR}/jq.log"
 else
 
 cycle_found=0

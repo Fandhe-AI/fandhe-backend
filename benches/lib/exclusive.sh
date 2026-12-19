@@ -14,7 +14,7 @@
 #   - 静穏確認（loadavg + cargo/rustc/oha 検知）: ローカルの主手段。ホステッドでも VM 初期化直後のバックグラウンド負荷や
 #     共有テナンシー由来の高負荷を BLOCKED としてフェイルクローズに検出する安全網
 #   - 環境スナップショット・BLOCKED 終了コード契約・symlink 拒否: 再現性記録・fail-closed・セキュリティは runner 非依存
-#   - 単発 FAIL 限定再試行: ホステッドは noisy neighbor でノイズが増えうるため重要度が高い
+#   - 一次判定の多数決: ホステッドは noisy neighbor でノイズが増えうるため重要度が高い
 # セルフテスト: `scripts/tests/run-nfr6-exclusive-tests.sh` が本ファイルのみを source し、`get_loadavg1` /
 # `list_busy_process_names` をモックして判定ロジックを検証する。単体では実行しない（関数定義のみ、副作用なし）。
 
@@ -226,78 +226,11 @@ snapshot_environment() {
     printf 'snapshot_busy_processes=%s\n' "${busy:-none}"
 }
 
-# 単発 FAIL を退行と誤認しないための限定再試行ラッパー。
-#
-# 初回計測がノイズで FAIL → 再実行 PASS と振れた実績（`benches/reports/task-1.6-1-performance.md`）がある。
-# 専有ロック・静穏確認では計測開始直後の一過性ノイズまで吸収できないため、呼び出し元コマンドが終了コード 1（FAIL）を
-# 返した場合に限り、同一ロック保持中に静穏確認をやり直して残り再試行回数まで再実行する。0（PASS）・2（BLOCKED）は
-# 確定的な結果として再試行しない（0 の再試行は偶然の PASS を過大評価しうる。2 は計測環境自体が壊れている）。
-#
-# 呼び出し対象の契約: 終了コード 1 は非決定的な計測 FAIL 専用。baseline 欠如・依存ツール欠如等の決定論的な環境失敗を
-# exit 1 で返すと、ノイズと誤認して無意味な静穏待機（最大 `QUIESCE_WAIT_SECS`）付きで再試行し、`bench-accept.sh` の
-# `write_report_conclusion` が複数回呼ばれて同一文言の「## 結論」が REPORT_MD へ重複追記される。決定論的な環境失敗は
-# `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（2、BLOCKED）で返すこと。
-#
-# 引数: $1 残り再試行回数（0 以上の整数。呼び出し元の `FAIL_RETRIES`。FAIL が続く限り最大 N 回まで再試行する）
-#       $2 以降 実行するコマンドとその引数（例: bash bench-accept.sh ...）
-# 戻り値: 最終試行のコマンド終了コード。ただし再試行前の静穏確認が `QUIESCE_WAIT_SECS` 待っても得られなかった場合は、
-# 直前の FAIL ではなく `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE` を返す（初回の静穏待機失敗は BLOCKED 扱いなので、
-# 混雑しているだけのケースを性能退行と誤検知しないため）。再試行の有無は標準エラーに出す。
-# 呼び出し元: `bench-accept-exclusive.sh`（`FAIL_RETRIES` 既定 0 の手動経路）。セルフテスト:
-# `scripts/tests/run-nfr6-exclusive-tests.sh` が `wait_for_quiescence` / `snapshot_environment` をモックして検証する。
-nfr6_run_with_fail_retry() {
-    local retries_left="$1"
-    shift
-    if ! [[ "${retries_left}" =~ ^[0-9]+$ ]]; then
-        echo "エラー: 再試行回数は 0 以上の整数である必要があります（現在: ${retries_left}）" >&2
-        return 1
-    fi
-
-    "$@"
-    local status=$?
-
-    # PASS（0）・BLOCKED（2）は再試行しない。FAIL（1）のみが再試行対象。
-    # FAIL が続く限り、残り再試行回数が尽きるまでループする。
-    #
-    # BLOCKED（2）への到達を検知した直後にここで観測ログを出す想定だったが、
-    # 初回呼び出し直後の 1 箇所だけに置くと「1 回目 FAIL → 2 回目以降の再試行で
-    # BLOCKED へ遷移する」ケースでログが出ない（ループ内で status が更新されても
-    # このチェックを再度通らないため）。BLOCKED は初回・再試行ループ内のどちらでも
-    # 発生しうるため、判定はループの後（脱出直後）に一本化する（イシュー #479）。
-    while [ "${status}" -eq 1 ] && [ "${retries_left}" -gt 0 ]; do
-        echo "FAIL（終了コード 1）を検知。単発ノイズの可能性があるため、静穏確認をやり直して再試行します（残り再試行回数: ${retries_left} → $((retries_left - 1))）" >&2
-        retries_left=$((retries_left - 1))
-
-        if ! wait_for_quiescence; then
-            echo "エラー: 再試行前の静穏確認が ${QUIESCE_WAIT_SECS}s 待っても得られませんでした。ホスト混雑等で計測不能と判断し BLOCKED として扱います（直前の FAIL 結果は採用しない）" >&2
-            return "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}"
-        fi
-        snapshot_environment retry >&2
-
-        "$@"
-        status=$?
-    done
-
-    if [ "${status}" -eq 1 ]; then
-        echo "再試行をすべて使い切っても FAIL（終了コード 1）。退行として確定します" >&2
-    fi
-
-    # 上記の呼び出し対象コマンド側契約により、決定論的な環境失敗を意味する
-    # BLOCKED（2）に到達した場合はここで観測ログを出す（週次 run のログから
-    # 「契約どおり再試行がスキップされた／打ち切られた」ことを追跡可能にする。
-    # 初回呼び出し直後・再試行ループ内のどちらで BLOCKED へ遷移しても本行を
-    # 必ず通るため、両ケースを 1 箇所で観測できる。終了コード・戻り値契約自体は
-    # 変えない、イシュー #479）。
-    if [ "${status}" -eq "${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}" ]; then
-        echo "BLOCKED（終了コード ${FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE}）のため再試行しません（決定論的失敗は再試行対象外）" >&2
-    fi
-
-    return "${status}"
-}
-
 # 一次判定（axum 比）の最大 3 試行・多数決ラッパー（`docs/design/bench-p95-criteria.md` 5.1 節）。
-# `P95_BAND=1` の `bench-accept.sh`（exit 0/1/2/3、3 は INCONCLUSIVE）を呼ぶ場合に、PASS/FAIL/BLOCKED の 3 値だけを
-# 扱う `nfr6_run_with_fail_retry` の代わりに使う。
+# `P95_BAND=1` の `bench-accept.sh`（exit 0/1/2/3、3 は INCONCLUSIVE）を呼ぶ。
+#
+# 呼び出し対象の契約: 終了コード 1 は非決定的な計測 FAIL 専用。baseline 欠如・依存ツール欠如等の決定論的な環境失敗は
+# `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（2、BLOCKED）で返すこと（1 で返すと環境障害が退行の票として数えられる）。
 #
 # 契約:
 #   - 初回 PASS（0）は即確定、初回 BLOCKED（2）は即座に返す（決定論的な環境失敗は再試行が無意味。フェイルクローズ）
@@ -312,8 +245,6 @@ nfr6_run_with_fail_retry() {
 # （例: 1/0/0・1/3/3）の場合も、その判定で確定せず INCONCLUSIVE（3）を返す。「最初の試行が大幅な性能低下で FAIL、
 # 後続が PASS」という断続的な真の退行が 2 対 1 多数決で PASS へ救済される fail-open を防ぐ。FAIL が 0 回・2 回以上の
 # 場合は通常の 2/3 多数決。
-# `nfr6_run_with_fail_retry` は変更しない: exit 3 は FAIL でも PASS でもないため同関数の再試行対象外の
-# 分岐を素通りし、そのまま呼び出し元へ返る。
 # 引数: $1 以降 実行するコマンドとその引数（例: env P95_BAND=1 bash bench-accept.sh ...）
 # 戻り値: 0（PASS 確定）/ 1（FAIL 確定）/ 2（BLOCKED）/ 3（INCONCLUSIVE、多数決不成立を含む）。
 # 呼び出し元: `bench-accept-exclusive.sh`（`MAJORITY_TRIALS=3` 指定時のみ）。

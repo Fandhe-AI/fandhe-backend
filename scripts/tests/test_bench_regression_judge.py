@@ -379,7 +379,7 @@ class Cli(unittest.TestCase):
                 out = os.path.join(t, "v.json")
                 subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py"), "judge", "--run-dir", t, "--out", out,
                                 "--base-sha", "a" * 40, "--cur-sha", "b" * 40, "--boot", "200", "--fp-reps", "60", "--phase-base"],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=300)
                 with open(out) as f:
                     self.assertEqual(bool(json.load(f).get("phase_base")), want)
 
@@ -393,19 +393,19 @@ class Cli(unittest.TestCase):
             out = os.path.join(t, "v.json")
             r = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py"), "judge", "--run-dir", t, "--out", out,
                                 "--base-sha", "a" * 40, "--cur-sha", "b" * 40, "--boot", "200", "--fp-reps", "60"],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 1, r.stderr)
             with open(out) as f:
                 self.assertEqual(json.load(f)["verdict"], "FAIL")
             bad = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py"), "judge", "--run-dir", t, "--out", out,
-                                  "--base-sha", "zz", "--cur-sha", "b" * 40], capture_output=True, text=True)
+                                  "--base-sha", "zz", "--cur-sha", "b" * 40], capture_output=True, text=True, timeout=300)
             self.assertEqual(bad.returncode, 2)
 
     def test_missing_required_option_is_exit_2(self):
         # 必須オプションが無いときもトレースバックではなく終了コード 2
         for args in (["blocked", "--reason", "unavailable", "--cur-sha", "b" * 40], ["validate-verdict"], ["history"],
                      ["eval-aa"]):
-            r = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py")] + args, capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-I", str(LIB / "regression_judge.py")] + args, capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 2, (args, r.stderr))
             self.assertNotIn("Traceback", r.stderr)
 
@@ -529,7 +529,7 @@ class Changepoint(unittest.TestCase):
                 cp.detect(t, "1:256", None)
             out = os.path.join(t, "o.json")
             r = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", t, "--out", out],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 2)
             self.assertFalse(os.path.exists(out))
 
@@ -559,11 +559,11 @@ class Changepoint(unittest.TestCase):
             write_hist(h, series([1.0, 1.001, 0.999, 1.08, 1.08, 1.08]))
             out = os.path.join(t, "o.json")
             r = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", h, "--out", out],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 1, r.stderr)
-            ok = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "validate", "--input", out], capture_output=True)
+            ok = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "validate", "--input", out], capture_output=True, timeout=300)
             self.assertEqual(ok.returncode, 0)
-            bad = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", h], capture_output=True, text=True)
+            bad = subprocess.run([sys.executable, "-I", str(LIB / "changepoint.py"), "detect", "--dir", h], capture_output=True, text=True, timeout=300)
             self.assertEqual(bad.returncode, 2)
             self.assertNotIn("Traceback", bad.stderr)
 

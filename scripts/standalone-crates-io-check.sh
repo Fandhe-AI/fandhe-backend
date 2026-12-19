@@ -9,11 +9,11 @@
 # `cargo build` → `cargo test` を実行して乖離を検知する。
 # 呼び出し元: .github/workflows/standalone-crates-io.yml（ローカルでも同一コマンドで再現できる）。
 #
-# 最初に `examples/README.md` の版の記載が各サンプルの Cargo.toml と一致するかも照合する。
+# 最初に、templates/*・examples/* の Cargo.toml の版が揃い、`examples/README.md` の記載と一致するかも照合する。
 # `--versions-only` はこの照合だけを行う（cargo・ネットワーク不要。ci.yml の `unsafe-triage` ジョブ用）。
 #
 # 判定は fail-closed（.claude/rules/security.md）。次はいずれも exit 1:
-# - 版の記載が不一致、または README・サンプルから版を 1 件も読み取れない
+# - 版の記載が不一致、または README・テンプレート・サンプルから版を読み取れない
 # - 対象クレートの検出が 0 件（ディレクトリ構成ドリフト）
 # - `path` 除去件数が 0 件（Cargo.toml 書式ドリフトで sed が空振り）／除去後に `path =` が残存
 # - 1 クレートでも build/test が FAIL
@@ -29,7 +29,7 @@ usage() {
     echo "usage: $0 [--versions-only]" >&2
     echo "  templates/*・examples/* の standalone クレートを一時ディレクトリへコピーし、" >&2
     echo "  path 依存を除去して crates.io 公開版のみで cargo build / cargo test を実行する" >&2
-    echo "  --versions-only: examples/README.md の版の照合だけを行う" >&2
+    echo "  --versions-only: templates/*・examples/* と examples/README.md の版の照合だけを行う" >&2
 }
 
 VERSIONS_ONLY=false
@@ -59,30 +59,37 @@ REPO_ROOT="${STANDALONE_CHECK_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${REPO_ROOT}"
 
 # --------------------------------------------------
-# stage 0: examples/README.md の版の照合
+# stage 0: 版の照合
 #
-# README の `version = "..."` の記載すべてが、examples/*/Cargo.toml の fandhe-backend-* 依存の
-# 版（全サンプルで 1 種類であること）と一致するかを確かめる。
+# templates/*/Cargo.toml と examples/*/Cargo.toml の fandhe-backend-* 依存の版が全体で 1 種類であり、
+# README の `version = "..."` の記載すべてがそれと一致するかを確かめる。
 # --------------------------------------------------
-check_readme_versions() {
-    local readme="examples/README.md" manifest found expected="" version status=0
-    echo "== stage 0: 版の記載の照合（${readme} と examples/*/Cargo.toml） =="
+check_versions() {
+    local readme="examples/README.md" dir manifest found expected="" versions="" version status=0
+    echo "== stage 0: 版の照合（templates/*/Cargo.toml・examples/*/Cargo.toml・${readme}） =="
 
-    for manifest in examples/*/Cargo.toml; do
-        [ -f "${manifest}" ] || continue
-        found="$(sed -nE 's/^fandhe-backend-[a-z-]+ = \{.*version = "([^"]*)".*/\1/p' "${manifest}" | sort -u)"
+    for dir in templates examples; do
+        found=""
+        for manifest in "${dir}"/*/Cargo.toml; do
+            [ -f "${manifest}" ] || continue
+            found="$(sed -nE 's/^fandhe-backend-[a-z-]+ = \{.*version = "([^"]*)".*/\1/p' "${manifest}" | sort -u)"
+            if [ -z "${found}" ]; then
+                echo "エラー: ${manifest} から fandhe-backend-* 依存の版を読み取れません（書式ドリフト）" >&2
+                return 1
+            fi
+            while IFS= read -r version; do
+                versions+="${version} ${manifest}"$'\n'
+            done <<<"${found}"
+        done
         if [ -z "${found}" ]; then
-            echo "エラー: ${manifest} から fandhe-backend-* 依存の版を読み取れません（書式ドリフト）" >&2
+            echo "エラー: ${dir}/*/Cargo.toml が 1 件も見つかりません" >&2
             return 1
         fi
-        expected="$(printf '%s\n%s\n' "${expected}" "${found}" | sed '/^$/d' | sort -u)"
     done
-    if [ -z "${expected}" ]; then
-        echo "エラー: examples/*/Cargo.toml が 1 件も見つかりません" >&2
-        return 1
-    fi
+    expected="$(printf '%s' "${versions}" | cut -d' ' -f1 | sort -u)"
     if [ "$(printf '%s\n' "${expected}" | wc -l)" -ne 1 ]; then
-        echo "エラー: サンプル間で fandhe-backend-* 依存の版が揃っていません: $(printf '%s' "${expected}" | tr '\n' ' ')" >&2
+        echo "エラー: テンプレート・サンプル間で fandhe-backend-* 依存の版が揃っていません:" >&2
+        printf '%s' "${versions}" | sed 's/^/  /' >&2
         return 1
     fi
 
@@ -97,7 +104,7 @@ check_readme_versions() {
     fi
     while IFS= read -r version; do
         if [ "${version}" != "${expected}" ]; then
-            echo "エラー: ${readme} の版 ${version} が各サンプルの Cargo.toml の版 ${expected} と一致しません" >&2
+            echo "エラー: ${readme} の版 ${version} がテンプレート・サンプルの Cargo.toml の版 ${expected} と一致しません" >&2
             status=1
         fi
     done <<<"${found}"
@@ -105,7 +112,7 @@ check_readme_versions() {
     echo "一致: ${expected}"
 }
 
-check_readme_versions || exit 1
+check_versions || exit 1
 if [ "${VERSIONS_ONLY}" = true ]; then
     exit 0
 fi

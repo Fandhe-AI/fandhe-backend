@@ -373,6 +373,51 @@ class CtlReconnect(unittest.TestCase):
         ls.close()
 
 
+class WaitCtl(unittest.TestCase):
+    """サーバ待ちが、待機の上限を超えて sleep しないこと。"""
+
+    def wait(self, wait_s, replies):
+        """replies は試行ごとの結果（None は接続失敗、それ以外は STATUS の応答）。尽きたら接続失敗。時計は sleep でだけ進む。"""
+        now, slept, closed, left = [0.0], [], [], list(replies)
+
+        class Fake:
+            def __init__(self, r):
+                self.r = r
+
+            def ask(self, line):
+                return self.r
+
+            def _close(self):
+                closed.append(self.r)
+
+        def connect():
+            r = left.pop(0) if left else None
+            if r is None:
+                raise ConnectionRefusedError
+            return Fake(r)
+
+        def sleep(s):
+            slept.append(s)
+            now[0] += s
+        return b.wait_ctl(connect, wait_s, lambda: now[0], sleep), slept, closed
+
+    def test_zero_wait_tries_once_without_sleep(self):
+        self.assertEqual(self.wait(0, []), (None, [], []))
+        ctl, slept, _ = self.wait(0, ["OK"])
+        self.assertEqual((ctl.r, slept), ("OK", []))
+
+    def test_sleep_never_exceeds_the_limit(self):
+        self.assertEqual(self.wait(12, [])[:2], (None, [5, 5, 2]))
+        self.assertEqual(self.wait(3, [])[:2], (None, [3]))
+
+    def test_connects_at_the_last_moment(self):
+        ctl, slept, _ = self.wait(7, [None, None, "OK"])
+        self.assertEqual((ctl.r, slept), ("OK", [5, 2]))
+
+    def test_unexpected_status_is_not_used(self):
+        self.assertEqual(self.wait(5, ["BUSY", "BUSY"]), (None, [5], ["BUSY", "BUSY"]))
+
+
 class ChildEnv(unittest.TestCase):
     def test_s1_count_is_validated_and_passed(self):
         base = {"PATH": "/usr/bin", "HOME": "/h", "SECRET_TOKEN": "x"}
@@ -633,8 +678,8 @@ class ModeOptions(unittest.TestCase):
     def test_cli_rejects_bad_restart_value_and_refuses_before_proc(self):
         import subprocess
         base = [sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1"]
-        self.assertEqual(subprocess.run(base + ["--restart", "always"], capture_output=True, text=True).returncode, 2)
-        r = subprocess.run(base + ["--restart", "cell", "--sessions", "4"], capture_output=True, text=True)
+        self.assertEqual(subprocess.run(base + ["--restart", "always"], capture_output=True, text=True, timeout=60).returncode, 2)
+        r = subprocess.run(base + ["--restart", "cell", "--sessions", "4"], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 1)
         self.assertIn("スイープ専用", r.stderr)
 

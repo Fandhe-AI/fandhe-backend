@@ -25,8 +25,7 @@ name: bench-schedule
 #   INCONCLUSIVE（3、判定不能帯・多数決不成立）の 4 値。p95 のみ `P95_BAND=1` で
 #   3 帯域判定（PASS/INCONCLUSIVE/FAIL）を有効化し、`MAJORITY_TRIALS=3`
 #   （`benches/lib/exclusive.sh` の `nfr6_run_with_majority`）で最大 3 試行の
-#   多数決へ拡張した（旧 `FAIL_RETRIES=1` の「2 連続 FAIL で退行確定」規約から
-#   置き換え）。FAIL（1）または INCONCLUSIVE（3）確定時は、直近の成功 run の
+#   多数決へ拡張した。FAIL（1）または INCONCLUSIVE（3）確定時は、直近の成功 run の
 #   コミットを pre として `bench-pair.sh`（交互ペア測定による二次判定、#613）で
 #   退行帰属を試みる「追撃」ステップを実行し、Issue 本文へ結果を添付する
 #   （二次判定の結果は一次判定・ジョブの成否を変更しない。証跡のみ）。
@@ -729,7 +728,7 @@ jobs:
         id: fuzz
         run: >-
           bash scripts/fuzz.sh --max-total-time 1800
-          --target connection_diff_legacy --target connection_diff_independent
+          --target connection_diff_split --target connection_diff_independent
 
       # 再現入力を残す。入力のバイト列は Issue 本文へ貼らず artifacts に置く。
       - name: Upload crash artifacts

@@ -242,6 +242,10 @@ required-features = ["webrtc"]
 name = "graphql_nfr6"
 required-features = ["graphql"]
 
+[[example]]
+name = "graphql_auth"
+required-features = ["graphql"]
+
 # `examples/tracing_nfr.rs`（TASK-10.4 / #59）は `fandhe-backend-plugin-tracing`（optional dep）を
 # 直接使うため、`tracing` feature 無効時に `cargo build --workspace --all-targets` 等が
 # コンパイル対象へ含めて失敗しないよう `required-features` で明示的にゲートする

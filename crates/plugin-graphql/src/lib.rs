@@ -10,6 +10,12 @@
 //! `fandhe_backend_core::plugin::try_intercept`（`crates/core/src/plugin.rs`）から
 //! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` は既定 `Handler` へ
 //! フォールスルーする（404）。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
+//!
+//! # 認証結果を resolver で読む
+//!
+//! `RequestGate` が `RequestExtensions` に入れた検証結果は、[`GraphQlConfig::with_request_data`] で
+//! 必要な値だけを resolver へ渡せる。動く例は `crates/core/examples/graphql_auth.rs`。
+//!
 //! # 依存方向と feature
 //!
 //! 依存方向は `server → routes → http::*` の一方向（検証は `scripts/dep-direction-check.sh`）。path 依存は `fandhe-backend-http` のみ。
@@ -58,6 +64,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use async_graphql::{Executor, Variables};
+use fandhe_backend_http::extensions::RequestExtensions;
 use fandhe_backend_http::request::RequestHead;
 use serde::Deserialize;
 
@@ -98,8 +105,14 @@ impl Response {
 /// 軽量クローンが `async-graphql` の実装契約）してから `async move` ブロックへ
 /// move することで、`&self` を借用したまま `'static` な `Future` を返す借用
 /// エラーを避ける。
+///
+/// 第 1 引数は要求の `RequestExtensions`。[`GraphQlConfig::with_request_data`] のフックだけが
+/// 同期で参照し、`Future` へは持ち込まない。
 type BoxExecuteFn = Arc<
-    dyn Fn(async_graphql::Request) -> Pin<Box<dyn Future<Output = async_graphql::Response> + Send>>
+    dyn Fn(
+            &RequestExtensions,
+            async_graphql::Request,
+        ) -> Pin<Box<dyn Future<Output = async_graphql::Response> + Send>>
         + Send
         + Sync,
 >;
@@ -147,12 +160,85 @@ impl GraphQlConfig {
     /// の既定で有効であるため、非開発環境で無効化したい場合は
     /// `Schema::disable_introspection` を呼び出し元が使う（`.claude/rules/security.md`
     /// A05 設定ミス観点）。
+    ///
+    /// resolver から認証結果などの要求ごとの値を読むには [`Self::with_request_data`] を使う。
     pub fn new<E>(executor: E) -> Self
     where
         E: Executor + Clone + Send + Sync + 'static,
     {
+        Self::with_request_data(executor, |_extensions, request| request)
+    }
+
+    /// [`Self::new`] に加え、ゲートが [`RequestExtensions`] へ入れた値（認証済みの主体・テナント等）を
+    /// resolver へ渡すフックを登録する。
+    ///
+    /// `attach` は要求ごとに、本文の解析に成功した後・実行の前に 1 回だけ同期で呼ばれる。必要な値を
+    /// 取り出し、`async_graphql::Request::data` で載せて返す。resolver は `ctx.data_opt::<T>()` で読む。
+    /// 載せた値はその要求の実行だけで使われ、他の要求からは見えない。
+    ///
+    /// # 渡る範囲
+    ///
+    /// `attach` が受け取るのは `RequestExtensions` だけで、`Authorization` や `Cookie` を含む要求の
+    /// ヘッダは渡らない。本プラグインは載せられた値をログにも応答にも出さない。
+    ///
+    /// # 値がないとき（フェイルクローズ）
+    ///
+    /// ゲートが未登録なら値はない。`attach` は実行を拒否できないため、**resolver 側で値の不在を
+    /// エラーにすること**。`ctx.data::<T>()` のエラーは Rust の型名を含み、そのまま応答に出る。
+    /// `data_opt` と固定の文言を使う。認証そのものは `RequestGate` で強制する。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use async_graphql::Value;
+    /// use async_graphql::dynamic::{Field, FieldFuture, Object, Schema, TypeRef};
+    /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+    /// use fandhe_backend_plugin_graphql::{GraphQlConfig, try_handle_graphql};
+    /// use std::sync::Arc;
+    ///
+    /// /// 認証ゲートが入れる値（`JwtGate` なら `GateVerified`、`TenantGate` なら `TenantVerified`）。
+    /// struct Principal(String);
+    ///
+    /// let query = Object::new("Query").field(Field::new(
+    ///     "me",
+    ///     TypeRef::named_nn(TypeRef::STRING),
+    ///     |ctx| {
+    ///         FieldFuture::new(async move {
+    ///             let p = ctx.data_opt::<Arc<Principal>>().ok_or("unauthenticated")?;
+    ///             Ok(Some(Value::from(p.0.as_str())))
+    ///         })
+    ///     },
+    /// ));
+    /// let schema = Schema::build(query.type_name(), None, None).register(query).finish().unwrap();
+    /// let config = GraphQlConfig::with_request_data(schema, |extensions, request| {
+    ///     match extensions.get_shared::<Principal>() {
+    ///         Some(principal) => request.data(principal),
+    ///         None => request,
+    ///     }
+    /// });
+    ///
+    /// let ParseOutcome::Complete { mut head, .. } =
+    ///     parse_request_head(b"POST /graphql HTTP/1.1\r\n\r\n").unwrap() else { unreachable!() };
+    /// // 実際の構成ではコアがゲートの値を移す。
+    /// head.extensions_mut().insert(Principal("alice".into())).ok().unwrap();
+    ///
+    /// let runtime = tokio::runtime::Runtime::new().unwrap();
+    /// let response = runtime
+    ///     .block_on(try_handle_graphql(&head, br#"{"query":"{ me }"}"#, &config))
+    ///     .unwrap();
+    /// assert_eq!(response.body, br#"{"data":{"me":"alice"}}"#);
+    /// ```
+    pub fn with_request_data<E, F>(executor: E, attach: F) -> Self
+    where
+        E: Executor + Clone + Send + Sync + 'static,
+        F: Fn(&RequestExtensions, async_graphql::Request) -> async_graphql::Request
+            + Send
+            + Sync
+            + 'static,
+    {
         GraphQlConfig {
-            execute: Arc::new(move |request| {
+            execute: Arc::new(move |extensions, request| {
+                let request = attach(extensions, request);
                 let executor = executor.clone();
                 Box::pin(async move { executor.execute(request).await })
             }),
@@ -264,7 +350,7 @@ pub async fn try_handle_graphql(
         request = request.operation_name(operation_name);
     }
 
-    let result = (config.execute)(request).await;
+    let result = (config.execute)(head.extensions(), request).await;
     // `serde_json` の直列化に一貫して委ねる（手組み JSON を書かない、
     // `.claude/rules/security.md` A03 インジェクション対策）。
     let serialized =
@@ -370,6 +456,49 @@ mod tests {
         let response = try_handle_graphql(&h, body, &config).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(json["data"]["echo"], "b");
+    }
+
+    /// フックは本文の解析に成功した対象要求でだけ、要求の拡張領域を受け取って 1 回呼ばれる。
+    #[tokio::test]
+    async fn attach_hook_runs_once_per_executed_request() {
+        use std::sync::Mutex;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let query =
+            Object::new("Query").field(Field::new("n", TypeRef::named(TypeRef::INT), |ctx| {
+                FieldFuture::new(async move { Ok(ctx.data_opt::<u32>().map(|n| Value::from(*n))) })
+            }));
+        let schema = Schema::build(query.type_name(), None, None)
+            .register(query)
+            .finish()
+            .unwrap();
+        let config = GraphQlConfig::with_request_data(schema, move |ext, request| {
+            let n = ext.get::<u32>().copied();
+            log.lock().unwrap().push(n);
+            match n {
+                Some(n) => request.data(n),
+                None => request,
+            }
+        });
+        let raw = post_request(b"");
+        for (n, want) in [
+            (Some(7), &br#"{"data":{"n":7}}"#[..]),
+            (None, br#"{"data":{"n":null}}"#),
+            (Some(8), br#"{"data":{"n":8}}"#),
+        ] {
+            let mut h = head(&raw);
+            if let Some(n) = n {
+                h.extensions_mut().insert::<u32>(n).unwrap();
+            }
+            let r = try_handle_graphql(&h, br#"{"query":"{ n }"}"#, &config)
+                .await
+                .unwrap();
+            assert_eq!(r, Response::json(200, want.to_vec()));
+            // 解析に失敗した要求ではフックを呼ばず、固定の 400 を返す。
+            let r = try_handle_graphql(&h, b"broken", &config).await.unwrap();
+            assert_eq!(r, Response::json(400, INVALID_REQUEST_BODY.into()));
+        }
+        assert_eq!(*seen.lock().unwrap(), [Some(7), None, Some(8)]);
     }
 
     #[tokio::test]

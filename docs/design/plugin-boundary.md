@@ -763,7 +763,8 @@ finalize_streaming_head`（`finalize_response` の第 4 のシーム）を新設
 乖離を防いだ（`.claude/rules/security.md` A01/A05「CORS 設定不備」対策）。
 
 **圧縮は本シームには接続しない**。5.10.1 節の `finalize_response`（CORS →
-圧縮）が使う `apply_compression` は body 全体を前提とする実装であり、
+圧縮）が当時使っていた `apply_compression`（0.7.0 で削除済み。現在は
+`plan_compression` → `compress_body` → `attach_compressed`）は body 全体を前提とする実装であり、
 `write_streaming_response` の chunked framing はコアが直接組み立て・
 producer タスクが `BodyWriter` 経由で逐次供給する設計（バックプレッシャに
 bounded mpsc を使用、`finish` 省略時は終端チャンクなしで打ち切りクローズ
@@ -905,7 +906,7 @@ gzip エンコーダ内部状態（定数有界）+ 変換中の 1 チャンク�
 `benches/reports/issue468-compression-blocking.md` を参照。
 
 **設計判断: `spawn_blocking` の起動・await はコア側（`crates/core`）に
-閉じ、`plugin-compression` に `tokio` 依存を追加しない。** `apply_compression`
+閉じ、`plugin-compression` に `tokio` 依存を追加しない。** `apply_compression`（0.7.0 で削除済み）
 を「判定（`plan_compression`、軽量・同期）」「圧縮本体（`compress_body`、
 CPU バウンド純関数）」「反映（`attach_compressed`）」の 3 関数へ分割
 公開し、`crates/core` の `finalize_response`（本イシューで `async fn` へ
@@ -1281,7 +1282,7 @@ plugin_static;` 等）。利用者は `fandhe-backend-core` への依存 + featu
   型単位の再エクスポートはプラグイン間の名前衝突リスクを生むため見送った
 - feature 無効時は再エクスポート自体が `#[cfg(feature = ...)]` で消え、依存も
   `dep:` 構文により `cargo tree` から消える（pay-for-what-you-use は不変）
-- ハンドラ本体（`try_handle_static`・`apply_compression` 等）はコア内部の
+- ハンドラ本体（`try_handle_static`・`plan_compression` 等）はコア内部の
   非公開 `plugin` モジュール（4.2 節・5.9 節のシーム）から呼ばれる実装詳細で
   あり、本再エクスポート経由での直接利用は想定しない
 - イシュー #435 で本パターンを残り全設定登録型 feature（`websocket` /

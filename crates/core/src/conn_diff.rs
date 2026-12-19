@@ -1,5 +1,5 @@
-//! 接続レベルの差分ハーネス。新経路（`handle_connection`）と凍結した旧経路
-//! （`legacy_connection`）に同じ入力を与え、観測が一致することを確かめる。
+//! 接続レベルの差分ハーネス。`handle_connection` に同じ入力を異なる分割で与え、観測が
+//! 一致することを確かめる（独立した実装との比較でも、入力と観測をここから使う）。
 //!
 //! - 入力: [`ConnCase`]（フラグ・分割・書き込み上限・送信バイト列）
 //! - 観測: [`Observation`]（要求列・応答バイト・閉じた時点）
@@ -41,6 +41,8 @@ pub struct ConnCase {
     pub chunks: Vec<Vec<u8>>,
     /// 1 回の write で受け付ける最大バイト数（0 は無制限）。
     pub write_cap: usize,
+    /// read / write のたびに 1 回 Pending を挟むか（`from_bytes` では常に false）。
+    pub yield_io: bool,
 }
 
 impl ConnCase {
@@ -73,6 +75,7 @@ impl ConnCase {
             flags,
             chunks,
             write_cap,
+            yield_io: false,
         }
     }
 
@@ -123,6 +126,10 @@ pub struct Observation {
     pub shutdown: bool,
     /// 仮想時間の上限内に終了したか。
     pub finished: bool,
+    /// 終了までの仮想時間（即時に閉じたか read timeout で閉じたかの区別）。
+    pub elapsed: Duration,
+    /// read を呼んだ時点の（読み取り済み入力, 書き込み済み応答）のバイト数。連続する重複は除く。
+    pub reads: Vec<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -130,6 +137,7 @@ struct Record {
     written: Vec<u8>,
     consumed: usize,
     shutdown: bool,
+    reads: Vec<(usize, usize)>,
 }
 
 /// 台本どおりに read を返し、write を記録するストリーム。
@@ -139,6 +147,8 @@ pub struct ScriptedStream {
     off: usize,
     tail: Tail,
     write_cap: usize,
+    yield_io: bool,
+    yielded: bool,
     rec: Arc<Mutex<Record>>,
 }
 
@@ -170,19 +180,39 @@ impl ScriptedStream {
             off: 0,
             tail: case.tail(),
             write_cap: case.write_cap,
+            yield_io: case.yield_io,
+            yielded: false,
             rec: Arc::clone(&rec),
         };
         (stream, StreamProbe(rec))
+    }
+
+    /// `yield_io` のとき、2 回に 1 回 Pending にする（起床は予約済み）。
+    fn yield_once(&mut self, cx: &Context<'_>) -> bool {
+        self.yielded = self.yield_io && !self.yielded;
+        if self.yielded {
+            cx.waker().wake_by_ref();
+        }
+        self.yielded
     }
 }
 
 impl AsyncRead for ScriptedStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         let this = &mut *self;
+        if let Ok(mut r) = this.rec.lock() {
+            let at = (r.consumed, r.written.len());
+            if r.reads.last() != Some(&at) {
+                r.reads.push(at);
+            }
+        }
+        if this.yield_once(cx) {
+            return Poll::Pending;
+        }
         if this.idx >= this.chunks.len() {
             return match this.tail {
                 Tail::Eof => Poll::Ready(Ok(())),
@@ -206,10 +236,13 @@ impl AsyncRead for ScriptedStream {
 
 impl AsyncWrite for ScriptedStream {
     fn poll_write(
-        self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
+        if self.yield_once(cx) {
+            return Poll::Pending;
+        }
         let n = if self.write_cap == 0 {
             buf.len()
         } else {
@@ -349,13 +382,9 @@ fn normalize_date(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-#[derive(Clone, Copy)]
-enum Path {
-    New,
-    Legacy,
-}
-
-fn observe(case: &ConnCase, path: Path) -> Observation {
+/// `case` を `handle_connection` で処理し、観測を返す。
+#[must_use]
+pub fn observe(case: &ConnCase) -> Observation {
     let events = Arc::new(Mutex::new(Vec::new()));
     let server = case.server(&events);
     let (stream, probe) = ScriptedStream::from_case(case);
@@ -363,27 +392,26 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
         .enable_time()
         .build()
         .expect("差分ハーネスのランタイム構築に失敗");
-    let finished = rt.block_on(async {
+    let (finished, elapsed) = rt.block_on(async {
         tokio::time::pause();
-        let run = async {
-            match path {
-                Path::New => handle_connection(&server, stream).await,
-                Path::Legacy => {
-                    crate::server::legacy_connection::handle_connection_legacy(&server, stream)
-                        .await;
-                }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(3600), run)
+        let started = tokio::time::Instant::now();
+        let run = handle_connection(&server, stream);
+        let finished = tokio::time::timeout(Duration::from_secs(3600), run)
             .await
-            .is_ok()
+            .is_ok();
+        (finished, started.elapsed())
     });
     // 後続の spawn 済みタスクを捨てる（streaming の producer）。
     drop(rt);
     let events = events.lock().expect("events の lock").clone();
-    let (written, consumed, shutdown) = {
+    let (written, consumed, shutdown, reads) = {
         let r = probe.0.lock().expect("probe の lock");
-        (normalize_date(&r.written), r.consumed, r.shutdown)
+        (
+            normalize_date(&r.written),
+            r.consumed,
+            r.shutdown,
+            r.reads.clone(),
+        )
     };
     Observation {
         events,
@@ -391,44 +419,94 @@ fn observe(case: &ConnCase, path: Path) -> Observation {
         consumed,
         shutdown,
         finished,
+        elapsed,
+        reads,
     }
 }
 
-/// 新経路で観測する。
-#[must_use]
-pub fn observe_new(case: &ConnCase) -> Observation {
-    observe(case, Path::New)
-}
-
-/// 凍結した旧経路で観測する。
-#[must_use]
-pub fn observe_legacy(case: &ConnCase) -> Observation {
-    observe(case, Path::Legacy)
-}
-
-/// 新旧の観測が一致しなければ、ずれた項目を示して panic する。
+/// 同じ入力の分割・書き込み上限・Pending の有無だけを変え、観測が変わらなければ成功する。
+///
+/// - 基準: 1 バイトずつ渡し、書き込みに上限を付けない実行
+/// - 比較対象: 一括・`case` の分割・`case` の分割に Pending を挟んだもの
+/// - 一致を求めるもの: 要求列・応答バイト・shutdown・終了の有無・仮想時間の経過
+/// - 読み取り位置: 1 回の read が判定に要る位置より先まで読みうるため、総量ではなく
+///   [`assert_read_points`] の規則で比べる
 ///
 /// # Panics
 /// 観測が一致しないとき。
-pub fn assert_equivalent(case: &ConnCase) {
-    let new = observe_new(case);
-    let old = observe_legacy(case);
-    assert_eq!(new.finished, old.finished, "finished differs: {case:?}");
-    assert_eq!(
-        new.events, old.events,
-        "request/event sequence differs: {case:?}"
-    );
+pub fn assert_split_invariant(case: &ConnCase) {
+    let input = case.chunks.concat();
+    let with = |chunks, write_cap, yield_io| ConnCase {
+        flags: case.flags,
+        chunks,
+        write_cap,
+        yield_io,
+    };
+    let reference = observe(&with(
+        input.chunks(1).map(<[u8]>::to_vec).collect(),
+        0,
+        false,
+    ));
+    let one_shot = if input.is_empty() {
+        Vec::new()
+    } else {
+        vec![input]
+    };
+    for (label, variant) in [
+        ("one-shot", with(one_shot, 0, false)),
+        ("split", with(case.chunks.clone(), case.write_cap, false)),
+        (
+            "split+pending",
+            with(case.chunks.clone(), case.write_cap, true),
+        ),
+    ] {
+        let got = observe(&variant);
+        assert_eq!(
+            got.finished, reference.finished,
+            "{label}: finished differs: {case:?}"
+        );
+        assert_eq!(
+            got.events, reference.events,
+            "{label}: request/event sequence differs: {case:?}"
+        );
+        assert!(
+            got.written == reference.written,
+            "{label}: response bytes differ: got={:?} reference={:?} case={case:?}",
+            String::from_utf8_lossy(&got.written),
+            String::from_utf8_lossy(&reference.written),
+        );
+        assert_eq!(
+            got.shutdown, reference.shutdown,
+            "{label}: shutdown differs: {case:?}"
+        );
+        assert_eq!(
+            got.elapsed, reference.elapsed,
+            "{label}: close time differs: {case:?}"
+        );
+        assert_read_points(label, &got, &reference, case);
+    }
+}
+
+/// 読み取り位置と閉じた位置を、1 バイトずつの実行（`reference`）と突き合わせる。
+///
+/// - read を呼んだ位置では `reference` も read を呼び、そこまでの応答の長さが等しい
+///   （閉じるべき位置より先を読みに行かず、返せる応答を残して待たない）
+/// - 閉じるまでに読んだ量は `reference` 以上（判定に要るバイトより手前では閉じない）
+///
+/// 合わせると、閉じた位置は「`reference` が閉じた位置以上で最小の read の境界」に一意に決まる。
+fn assert_read_points(label: &str, got: &Observation, reference: &Observation, case: &ConnCase) {
+    for at in &got.reads {
+        assert!(
+            reference.reads.binary_search(at).is_ok(),
+            "{label}: read at (consumed, written)={at:?} does not occur byte-by-byte: {case:?}"
+        );
+    }
     assert!(
-        new.written == old.written,
-        "response bytes differ: new={:?} old={:?} case={case:?}",
-        String::from_utf8_lossy(&new.written),
-        String::from_utf8_lossy(&old.written),
+        got.consumed >= reference.consumed,
+        "{label}: closed at {} before the deciding byte {}: {case:?}",
+        got.consumed,
+        reference.consumed
     );
-    assert_eq!(
-        new.consumed, old.consumed,
-        "close point (consumed) differs: {case:?}"
-    );
-    assert_eq!(new.shutdown, old.shutdown, "shutdown differs: {case:?}");
 }
 
 #[cfg(test)]
@@ -445,7 +523,7 @@ mod tests {
 
     fn seed_dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../http/fuzz/corpus/connection_diff_legacy")
+            .join("../http/fuzz/corpus/connection_diff_split")
     }
 
     fn seeds() -> Vec<(String, Vec<u8>)> {
@@ -488,41 +566,162 @@ mod tests {
     }
 
     #[test]
-    fn seeds_are_equivalent_under_many_splits() {
-        for (name, seed) in seeds() {
+    fn seeds_are_split_invariant() {
+        for (_, seed) in seeds() {
             let (flags, payload) = payload_of(&seed);
-            let one_shot = encode(flags, 0, &[], &payload);
-            assert_equivalent(&ConnCase::from_bytes(&one_shot));
-            // 1 バイトずつ
-            let ones = vec![0u8; payload.len().min(32)];
-            assert_equivalent(&ConnCase::from_bytes(&encode(flags, 0, &ones, &payload)));
+            assert_split_invariant(&ConnCase::from_bytes(&seed));
             // 擬似乱数の分割 3 通り・書き込み上限・stall
             for salt in 1u8..=3 {
                 let sizes: Vec<u8> = (0..32u8)
                     .map(|i| i.wrapping_mul(37).wrapping_add(salt.wrapping_mul(91)) % 17)
                     .collect();
                 for (f, cap) in [(flags, 0), (flags, salt), (flags | 0b100, salt)] {
-                    assert_equivalent(&ConnCase::from_bytes(&encode(f, cap, &sizes, &payload)));
+                    assert_split_invariant(&ConnCase::from_bytes(&encode(
+                        f, cap, &sizes, &payload,
+                    )));
                 }
             }
-            // 種そのものも一致する
-            assert_equivalent(&ConnCase::from_bytes(&seed));
-            let _ = name;
         }
     }
 
+    /// 全フラグの組み合わせ × 2 分割の全位置。要求の境目とその前後で切れる場合を必ず含む。
     #[test]
-    fn every_flag_combination_is_equivalent_on_pipelined_requests() {
-        let payload =
-            b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcGET /deny HTTP/1.1\r\n\r\nGET /c HTTP/1.1\r\n\r\n";
-        for flags in 0u8..=0x7f {
-            assert_equivalent(&ConnCase::from_bytes(&encode(flags, 0, &[], payload)));
-            assert_equivalent(&ConnCase::from_bytes(&encode(
-                flags,
-                3,
-                &[4, 4, 4, 4],
-                payload,
-            )));
+    fn every_flag_combination_is_split_invariant_at_every_cut() {
+        let http11 = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc\
+            POST /deny HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
+            GET /c HTTP/1.1\r\n\r\n";
+        let http10 = b"GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
+        for payload in [&http11[..], http10] {
+            for flags in 0u8..=0x7f {
+                for cut in 1..payload.len() {
+                    assert_split_invariant(&ConnCase {
+                        flags,
+                        chunks: vec![payload[..cut].to_vec(), payload[cut..].to_vec()],
+                        write_cap: cut % 5,
+                        yield_io: false,
+                    });
+                }
+            }
+        }
+    }
+
+    /// 1 回の read（8 KiB）と保持容量（64 KiB）を超える入力。fuzz の既定の最大長では届かない。
+    #[test]
+    fn inputs_larger_than_the_read_chunk_are_split_invariant() {
+        let mut payload = b"POST /big HTTP/1.1\r\nContent-Length: 70000\r\n\r\n".to_vec();
+        payload.extend((0..70_000u32).map(|i| u8::try_from(i % 251).unwrap()));
+        payload.extend_from_slice(b"GET /next HTTP/1.1\r\n\r\n");
+        let long_head = [
+            b"GET / HTTP/1.1\r\nX: ".to_vec(),
+            vec![b'a'; 17 * 1024],
+            b"\r\n\r\n".to_vec(),
+        ]
+        .concat();
+        for input in [payload, long_head] {
+            for size in [4096, 8191, 8193, 69_999] {
+                assert_split_invariant(&ConnCase {
+                    flags: 0,
+                    chunks: input.chunks(size).map(<[u8]>::to_vec).collect(),
+                    write_cap: 7,
+                    yield_io: false,
+                });
+            }
+        }
+    }
+
+    /// 仕様から組み立てた期待値。フラグの意味（`ConnCase::from_bytes`）だけから決め、
+    /// 分割比較では見えない誤り（どの分割でも同じに出る誤り）を検出する。
+    fn expected(flags: u8, requests: &[(&str, &str, &[u8])]) -> (Vec<String>, String, Duration) {
+        let max = match (flags >> 4) & 0b11 {
+            0 => usize::MAX,
+            n => usize::from(n),
+        };
+        let (mut events, mut written) = (Vec::new(), String::new());
+        let mut closed = false;
+        for (i, (method, target, body)) in requests.iter().enumerate() {
+            if flags & 0b100_0000 != 0 && body.len() > 16 {
+                written += &BAD.replace("400 Bad Request", "413 Payload Too Large");
+                closed = true;
+                break;
+            }
+            let keep = flags & 0b1000 == 0 && i + 1 < max;
+            let close = if keep { "" } else { "Connection: close\r\n" };
+            events.push(format!("on_request {method} {target}"));
+            let status = if flags & 0b11 == 3 && target.starts_with("/deny") {
+                written += &format!(
+                    "HTTP/1.1 403 Forbidden\r\nDate: <date>\r\nContent-Length: 0\r\n{close}\r\n"
+                );
+                403
+            } else {
+                let hex: String = body.iter().map(|b| format!("{b:02x}")).collect();
+                events.push(format!("handle {method} {target} Http11 body={hex}"));
+                written += &match flags & 0b11 {
+                    2 => format!(
+                        "HTTP/1.1 200 OK\r\nDate: <date>\r\nTransfer-Encoding: chunked\r\n{close}\r\n\
+                         2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n"
+                    ),
+                    kind => {
+                        let text = if kind == 1 {
+                            "fixed".to_owned()
+                        } else {
+                            format!("len={}", body.len())
+                        };
+                        ok(&text).replace("\r\n\r\n", &format!("\r\n{close}\r\n"))
+                    }
+                };
+                200
+            };
+            events.push(format!("on_response {method} {target} {status}"));
+            if !keep {
+                closed = true;
+                break;
+            }
+        }
+        let stalled = flags & 0b100 != 0 && !closed;
+        (
+            events,
+            written,
+            Duration::from_secs(if stalled { 30 } else { 0 }),
+        )
+    }
+
+    #[test]
+    fn every_flag_combination_matches_the_expected_bytes() {
+        let a: (&str, &str, &[u8]) = ("POST", "/a", b"abc");
+        let deny: (&str, &str, &[u8]) = ("POST", "/deny", b"xyz");
+        let at_limit: (&str, &str, &[u8]) = ("POST", "/b", b"0123456789abcdef");
+        let over: (&str, &str, &[u8]) = ("POST", "/c", b"0123456789abcdefg");
+        let end: (&str, &str, &[u8]) = ("POST", "/d", b"z");
+        for requests in [
+            &[a, deny, at_limit, over, end][..],
+            &[over, a],
+            &[deny, over],
+            &[deny, deny, deny, a],
+        ] {
+            let payload: String = requests
+                .iter()
+                .map(|(method, target, body)| {
+                    let (len, body) = (body.len(), String::from_utf8_lossy(body));
+                    format!("{method} {target} HTTP/1.1\r\nContent-Length: {len}\r\n\r\n{body}")
+                })
+                .collect();
+            for flags in 0u8..=0x7f {
+                let o = observe(&ConnCase::from_bytes(&encode(
+                    flags,
+                    0,
+                    &[],
+                    payload.as_bytes(),
+                )));
+                let (events, written, elapsed) = expected(flags, requests);
+                assert_eq!(o.events, events, "flags={flags:#x}");
+                assert_eq!(
+                    String::from_utf8_lossy(&o.written),
+                    written,
+                    "flags={flags:#x}"
+                );
+                assert!(o.finished, "flags={flags:#x}");
+                assert_eq!(o.elapsed.as_secs(), elapsed.as_secs(), "flags={flags:#x}");
+            }
         }
     }
 
@@ -532,7 +731,7 @@ mod tests {
             .find(|(n, _)| n == seed_name)
             .expect("seed")
             .1;
-        String::from_utf8_lossy(&observe_new(&ConnCase::from_bytes(&seed)).written).into_owned()
+        String::from_utf8_lossy(&observe(&ConnCase::from_bytes(&seed)).written).into_owned()
     }
 
     const BAD: &str = "HTTP/1.1 400 Bad Request\r\nDate: <date>\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -575,7 +774,7 @@ mod tests {
 
     #[test]
     fn stall_is_closed_by_read_timeout() {
-        let o = observe_new(&ConnCase::from_bytes(&encode(
+        let o = observe(&ConnCase::from_bytes(&encode(
             0b100,
             0,
             &[],

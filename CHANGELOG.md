@@ -45,8 +45,8 @@
 
 ### Removed
 
-以下は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
-残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::websocket`）経由の利用には影響しません。
+以下の 2 件は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
+どちらも残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::websocket` / `Server::compression`）経由の利用には影響しません。
 
 - **破壊的変更** `fandhe-backend-plugin-websocket`: `handle_upgrade`（5 引数）を削除しました。`handle_upgrade_with_peer_addr` の
   第 6 引数に `None` を渡すと同じ挙動になります（`fandhe_backend_core::plugin_websocket` 経由も同じ）。
@@ -59,8 +59,28 @@
   handle_upgrade_with_peer_addr(stream, &head, leftover, &config, cancel, None).await?;
   ```
 
+- **破壊的変更** `fandhe-backend-plugin-compression`: `apply_compression` を削除しました。`plan_compression` →
+  `compress_body` → `attach_compressed` の 3 段で書いてください（`fandhe_backend_core::plugin_compression` 経由も同じ）。
+
+  ```rust
+  // 変更前
+  let response = apply_compression(&head, &config, response);
+  // 変更後
+  let response = match plan_compression(&head, &config, response) {
+      CompressionPlan::Skip(response) => response,
+      CompressionPlan::Compress(response) => {
+          let compressed = compress_body(&response.body);
+          attach_compressed(response, compressed)
+      }
+  };
+  ```
+
 ### Added
 
+- `fandhe-backend-plugin-graphql`: `GraphQlConfig::with_request_data` を追加。`JwtGate`・`TenantGate` などのゲートが
+  `RequestExtensions` に入れた検証結果を、resolver の `ctx.data_opt::<T>()` で読めます。フックに渡るのは `RequestExtensions` だけで、
+  `Authorization` などのヘッダは渡りません。`GraphQlConfig::new` の挙動は変わらず、新規依存もありません。
+  動く例は `crates/core/examples/graphql_auth.rs`。
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
   `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
   既定は 1024 です（上の Changed の #1283 を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が

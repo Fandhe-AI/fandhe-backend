@@ -70,7 +70,7 @@ BLOCKED）の詳細設計。1〜11 章は設計時（#1092）の記録で、コ�
 
 - BLOCKED・INCONCLUSIVE を PASS へ丸めない。
 - 層 3・層 4 が BLOCKED のとき、ホステッドの結果（層 2）で代わりに判定しない。
-- BLOCKED は再試行の対象にしない（既存の `nfr6_run_with_fail_retry` の契約と同じ）。
+- BLOCKED は再試行の対象にしない（既存の `nfr6_run_with_majority` の契約と同じ）。
 - 連続 N 回（案）の BLOCKED は「継続検証体制の喪失」として起票する
   （[`bench-scheduled-run.md`](./bench-scheduled-run.md) の方針を引き継ぐ）。
 - `benches/schema/bench-result-v1.schema.json` には判定の欄が無い。判定の記録方法

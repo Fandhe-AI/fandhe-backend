@@ -680,7 +680,7 @@ jobs:
 
       # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
       # cargo・ネットワーク不要の版の照合だけをここで行う。
-      - name: standalone-crates-io-check.sh --versions-only（examples/README.md の版の照合）
+      - name: standalone-crates-io-check.sh --versions-only（templates・examples の版の照合）
         run: |
           bash scripts/tests/run-standalone-crates-io-tests.sh
           bash scripts/standalone-crates-io-check.sh --versions-only
@@ -857,6 +857,12 @@ jobs:
 
       - name: run-bench-baseline-tests.sh（2 台構成の計測・判定の道具 のセルフテスト）
         run: bash scripts/tests/run-bench-baseline-tests.sh
+
+      - name: run-bench-l1-profile-tests.sh（L1 プロファイルの分類・畳み込みのセルフテスト）
+        run: bash scripts/tests/run-bench-l1-profile-tests.sh
+
+      - name: run-merge-blocks-tests.sh（run-dir の連結のセルフテスト）
+        run: bash scripts/tests/run-merge-blocks-tests.sh
 
   # --------------------------------------------------
   # pay-for-what-you-use 検証（TASK-2.2、#19）: プラグイン feature 無効時に当該

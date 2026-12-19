@@ -309,7 +309,7 @@ p95 差 ±2.1% 以内に収束）。axum baseline を介さず core 同士（bef
    依然機能せず上記暫定月次実行がリスク低減の主手段のまま —
    `benches/reports/issue616-hosted-runner-calibration.md` 8 節参照）。
    #614（`bench-schedule.yml` 更新）は、方式 1 の FAIL 確定
-   （`FAIL_RETRIES=1` 消費後）時に方式 2 を自動追撃実行する導線の実装、上記
+   （多数決後）時に方式 2 を自動追撃実行する導線の実装、上記
    暫定の月次無条件定期実行の追加、および上記再検討トリガ (iii) の監視ロジック
    実装（#616・#612 の結果を待って着手）を検討する
 3. **方式 3（決定的計測）を補助指標として #615 で導入する**。方式 1・2 が
@@ -407,7 +407,7 @@ p95 差 ±2.1% 以内に収束）。axum baseline を介さず core 同士（bef
 - **`CLAUDE.md`**: Repository Structure の `docs/design/` 一覧へ本文書のエントリ
   を追記した（本コミットに含む）
 - **`benches/README.md`**: 「定期実行（bench-schedule.yml）」節の
-  `FAIL_RETRIES=1` 運用規約と、本文書の採用案（方式 1 を主判定として維持）は
+  一次判定の運用規約と、本文書の採用案（方式 1 を主判定として維持）は
   矛盾しない。追随箇所なし
 
 矛盾は検出されなかった。`ci.md`・`bench-scheduled-run.md`・
