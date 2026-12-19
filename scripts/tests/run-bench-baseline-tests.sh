@@ -189,6 +189,20 @@ if grep -q "^apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common$"
     && [ "$(grep -c 'perf_setup$' "${ROOT}/benches/baseline-2host.sh")" -eq 2 ] && grep -q '^    perf_setup$' "${ROOT}/benches/alloc-compare.sh" \
     && ! grep -q 'apt-get install.*linux-tools' "${ROOT}/benches/baseline-2host.sh" "${ROOT}/benches/alloc-compare.sh"; then echo "PASS: perf_setup の手順と共有（baseline-2host.sh・alloc-compare.sh）"; else echo "FAIL: perf_setup"; FAIL=1; fi
 rm -f "${PS_T}/sudo" "${PS_T}/log" && rmdir "${PS_T}"
+# perf_probe: serve と同じイベント・CPU 指定で試し採りし、失敗（権限不足等）・空のデータは失敗、書けたときだけ成功。一時ファイルは残さない
+PP_T="$(mktemp -d)"
+mkdir -p "${PP_T}/ok" "${PP_T}/ng" "${PP_T}/empty" "${PP_T}/tmp"
+# shellcheck disable=SC2016 # 偽の perf 側で展開させる
+printf '#!/bin/sh\necho "$*" >"%s/args"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { echo data >"$2"; echo old >"$2.old"; }; shift; done\n' "${PP_T}" >"${PP_T}/ok/perf"
+printf '#!/bin/sh\necho "perf_event_paranoid" >&2\nexit 255\n' >"${PP_T}/ng/perf"
+printf '#!/bin/sh\nexit 0\n' >"${PP_T}/empty/perf"
+chmod +x "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf
+# shellcheck disable=SC2016 # 子の bash 側で展開させる
+pp() { env "PATH=$1:/usr/bin:/bin" "TMPDIR=${PP_T}/tmp" bash -c 'source "$1" && perf_probe 1,2' _ "${AC}" >/dev/null 2>&1; }
+if pp "${PP_T}/ok" && grep -q '^record -q -a -C 1,2 -e cpu-clock -F 499 -g -o .* -- sleep 1$' "${PP_T}/args" \
+    && ! pp "${PP_T}/ng" && ! pp "${PP_T}/empty" && [ -z "$(ls -A "${PP_T}/tmp")" ]; then echo "PASS: alloc-compare.sh の perf 試し採り（失敗・空は拒否、一時ファイルを残さない）"; else echo "FAIL: alloc-compare.sh の perf 試し採り"; FAIL=1; fi
+rm -f "${PP_T}"/ok/perf "${PP_T}"/ng/perf "${PP_T}"/empty/perf "${PP_T}/args"
+rmdir "${PP_T}"/ok "${PP_T}"/ng "${PP_T}"/empty "${PP_T}"/tmp "${PP_T}"
 # S1 用ラッパー: 空白・引用符・$ を含むバイナリパスでも引数ごと exec し、不正なワーカ数・腕は拒否する
 cat >"${T}/sp ace/spike" <<'SPIKE'
 #!/bin/sh

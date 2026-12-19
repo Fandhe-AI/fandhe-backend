@@ -164,11 +164,23 @@ cmd_run() {
     echo "run 完了: ${out}"
 }
 
-# perf-setup: サーバ VM。perf を準備し、使えなければ失敗する（採取なしのまま計測時間を使わない）
+# perf_probe <cpus>: serve（lib/session_profile.py の既定）と同じイベント・CPU 指定で 1 秒だけ採取し、データが書けたら 0
+# 権限不足（perf_event_paranoid）やイベント不可を、計測の前に検出するため
+perf_probe() {
+    local d rc=0
+    d="$(mktemp -d "${TMPDIR:-/tmp}/alloc-perf-probe.XXXXXX")"
+    perf record -q -a -C "$1" -e cpu-clock -F 499 -g -o "${d}/probe.data" -- sleep 1 >/dev/null 2>&1 || rc=$?
+    if [ "${rc}" -eq 0 ] && [ ! -s "${d}/probe.data" ]; then rc=1; fi
+    rm -f "${d}/probe.data" "${d}/probe.data.old"
+    rmdir "${d}"
+    return "${rc}"
+}
+
+# perf-setup: サーバ VM。perf を準備し、実際に採取できなければ失敗する（採取なしのまま計測時間を使わない）
 cmd_perf_setup() {
     [ "$(uname -s)" = Linux ] || die_usage "perf-setup は Linux のサーバ VM で実行する"
     perf_setup
-    perf --version >/dev/null 2>&1 || die_usage "perf が使えない（linux-tools を導入できなかった）"
+    perf_probe "${BASELINE_SERVER_CPUS:-1,2}" || die_usage "perf で採取できない（未導入・権限不足・イベント不可）"
 }
 
 cmd_summarize() {
