@@ -720,7 +720,7 @@ package/import 名の改名に続き、リポジトリ名・ドキュメント�
    分類規則自体の見直しは 4.3 節〜4.14 節と同一の別 Issue 対象として据え置く
    （`.claude/rules/out-of-scope-tracking.md`）
 
-### 4.15 記載例（#320 / PR #341、利用者アプリ独自の OpenAPI スキーマ登録）
+### 4.15a 記載例（#320 / PR #341、利用者独自の OpenAPI スキーマ登録）
 
 イシュー #320「利用者アプリ独自の OpenAPI スキーマ登録に対応する」（PR #341）は、
 `fandhe-backend-plugin-openapi` に `OpenApiDoc`（構築時 JSON 検証済みの利用者スキーマ型、
@@ -778,7 +778,7 @@ E（閉包違反候補）と判定された（後続コミットで `examples/wi
 3. **閉じない理由**: `extension-closure-check.sh` の分類規則（A: `crates/plugin-*/**`、
    D: `docs/*`・`scripts/*`・`CLAUDE.md`・`AGENTS.md`・`.github/*`・`deny.toml` 等）は
    `templates/**`・`examples/**` を走査対象に含めていない（4.9 節・4.10 節・4.12 節〜
-   4.15 節で既に指摘済みの運用上のギャップと同一）。本コミットは
+   4.15a 節で既に指摘済みの運用上のギャップと同一）。本コミットは
    `templates/app`・`examples/with-cors`・`examples/with-graphql`・
    `examples/with-websocket` の依存 `version` 併記、および `examples/README.md`
    の案内文（`version = "0.1.0"` → `"0.2.0"`）を、対応する `crates/*` の公開
@@ -796,7 +796,7 @@ E（閉包違反候補）と判定された（後続コミットで `examples/wi
    漏出する変更ではない。したがって本件は拡張点設計の閉包漏れではなく、
    `extension-closure-check.sh` の分類規則が `templates/**`・`examples/**` を
    A〜D に含めていないことに起因する運用上のギャップである（分類規則自体の
-   見直しは 4.9 節〜4.15 節と同一の別 Issue 対象として据え置く、
+   見直しは 4.9 節〜4.15a 節と同一の別 Issue 対象として据え置く、
    `.claude/rules/out-of-scope-tracking.md`）。
    なお `templates/app`・`examples/with-*`（`examples/with-interceptor` を除く）が
    crates.io 公開版のみでビルド・テストできるかを検証する `standalone-crates-io.yml`
@@ -853,7 +853,7 @@ E（閉包違反候補）と判定された（後続コミットで `examples/wi
    したがって本件は拡張点設計の閉包漏れではなく、
    `extension-closure-check.sh` の分類規則が `benches/*`・
    `crates/*/examples/**` を A〜D に含めていないことに起因する運用上の
-   ギャップである（分類規則自体の見直しは 4.3 節・4.9 節〜4.15 節と同一の
+   ギャップである（分類規則自体の見直しは 4.3 節・4.9 節〜4.15a 節と同一の
    別 Issue 対象として据え置く、`.claude/rules/out-of-scope-tracking.md`）
 
 ### 4.18 記載例（#821 / PR #845、plugin-jwt の検証コスト計測スクリプト）

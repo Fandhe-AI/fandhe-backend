@@ -167,7 +167,7 @@
   世代 drain（#485/#488）双方の grace 超過強制クローズの対象外にある WebSocket 委譲
   セッションへキャンセルを伝播する機構を設計。世代別 `tokio::sync::watch` チャネル +
   委譲境界ではキャンセル `Future` として受け渡す方式の採用理由、`UpgradeHandler`
-  シグネチャ変更不要の 3 層構造根拠、`fandhe_backend_plugin_websocket::handle_upgrade`
+  シグネチャ変更不要の 3 層構造根拠、`fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr`
   の breaking change 方針、新規依存・tokio feature 追加なしの確認を記述。コード実装は
   後続の #491（コア配線）・#492（Close frame 送信）・#493（統合テスト・doc 更新）が担う）
 - [`per-core-runtime-decision.md`](./per-core-runtime-decision.md): P5 per-core accept
