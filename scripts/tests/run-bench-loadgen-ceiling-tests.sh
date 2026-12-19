@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-bench-loadgen-ceiling-tests.sh: benches/loadgen-ceiling.sh のオフライン検査（手動実行、イシュー #1089）。
+# run-bench-loadgen-ceiling-tests.sh: benches/loadgen-ceiling.sh のオフライン検査（ci.yml の unsafe-triage ジョブから呼ばれる。イシュー #1089）。
 # - 合成した client.out / server.log で assemble・render の判定を確かめる。gcloud・oha・実サーバは使わない
 # - 終了コード: 0 全 PASS / 1 FAIL あり
 set -uo pipefail

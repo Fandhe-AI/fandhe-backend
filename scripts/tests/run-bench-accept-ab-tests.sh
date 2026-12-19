@@ -2,7 +2,7 @@
 # benches/spikes/accept-ab のセルフテスト（イシュー #1203）。計測はしない。
 # - 集計: 偽の出力ディレクトリから改善幅・main スレッドの割合・判定を確かめる
 # - ガード: 不正な引数が計測の前に exit 2 で止まること
-# 手動実行（CI 常設はしない）: bash scripts/tests/run-bench-accept-ab-tests.sh
+# ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-accept-ab-tests.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

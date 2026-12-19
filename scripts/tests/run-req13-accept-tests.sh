@@ -18,6 +18,15 @@ WORKSPACE_ROOT="$(cd "${SCRIPTS_DIR}/.." && pwd)"
 FIXTURES_DIR="${SCRIPT_DIR}/fixtures/req13-accept"
 ACCEPT_SCRIPT="${SCRIPTS_DIR}/accept/req13-change-impact-accept.sh"
 
+# ケース 9（フル実行）のログ。失敗時は原因を確認できるよう残す。
+FULL_RUN_LOG="$(mktemp "${TMPDIR:-/tmp}/req13-accept-selftest.XXXXXX")"
+cleanup() {
+    if [ "${FAIL_COUNT:-0}" -eq 0 ]; then
+        rm -f "${FULL_RUN_LOG}"
+    fi
+}
+trap cleanup EXIT
+
 PASS_COUNT=0
 FAIL_COUNT=0
 
@@ -106,13 +115,13 @@ assert_contains "plugin-* 0 件は基準 B が FAIL（フェイルクローズ�
 
 # --- ケース 9: フル実行（workspace の実データ、基準 A・D・E・F 含む）は非 0 終了しない ---
 set +e
-bash "${ACCEPT_SCRIPT}" >/tmp/req13-accept-selftest-full-run.log 2>&1
+bash "${ACCEPT_SCRIPT}" >"${FULL_RUN_LOG}" 2>&1
 full_status=$?
 set -e
 if [ "${full_status}" -eq 0 ]; then
-    pass "フル実行（workspace 実データ）は exit 0（詳細: /tmp/req13-accept-selftest-full-run.log）"
+    pass "フル実行（workspace 実データ）は exit 0"
 else
-    fail "フル実行（workspace 実データ）が exit ${full_status}（詳細: /tmp/req13-accept-selftest-full-run.log）"
+    fail "フル実行（workspace 実データ）が exit ${full_status}（詳細: ${FULL_RUN_LOG}）"
 fi
 
 echo ""

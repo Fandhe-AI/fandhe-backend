@@ -71,6 +71,13 @@ def fake(bindir, name, body):
     p.chmod(0o755)
 
 
+def plan_lines(stdout, tmp):
+    """計画の行。一時ディレクトリの場所に perf・profile などの語があっても検査が左右されないよう、パスを伏せる。"""
+    for d in (tmp.resolve(), tmp):
+        stdout = stdout.replace(str(d), "<tmp>")
+    return stdout.splitlines()
+
+
 def make_vm_bin(bindir):
     """サーバ VM に見せる閉じた PATH（必要なコマンドの symlink と、偽の uname・sudo だけ）。test_bench_adr1_perf.py も使う。"""
     (bindir / "bash").symlink_to(BASH)
@@ -204,7 +211,7 @@ class PerfSetup(unittest.TestCase):
     def test_run_without_profile_does_not_touch_perf(self):
         p, calls = self.run_cc("plain", None)
         self.assertEqual(p.returncode, 7, p.stderr)
-        self.assertFalse([c for c in calls if "perf-setup" in c[2]])
+        self.assertFalse([c for c in calls if c[0] == "exec" and "perf-setup" in c[2]])
         m = [c for c in calls if c[0] == "measure"]
         self.assertEqual(len(m), 1)
         self.assertNotIn("--profile", m[0][1] + m[0][2])
@@ -215,7 +222,7 @@ class PerfSetup(unittest.TestCase):
         def plan(*extra):
             p, calls = self.run_cc("dry", None, "--slices", "--dry-run", *extra)
             self.assertEqual((p.returncode, calls), (0, []), p.stderr)
-            return p.stdout.splitlines()
+            return plan_lines(p.stdout, self.t)
         plain = plan()
         self.assertFalse([x for x in plain if "perf" in x or "profile" in x])
         for mode in ("on", "ab"):

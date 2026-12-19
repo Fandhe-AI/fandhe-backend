@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # benches/lib/open-loop.sh のオフライン・セルフテスト（イシュー #1084）。
-# cargo・oha・ネットワークに依存しない。CI には配線せず手動実行する
-# （`run-bench-cpu-probe-tests.sh` と同じ方針）。
+# cargo・oha・ネットワークに依存しない。ci.yml の unsafe-triage ジョブから呼ばれる。
 
 set -uo pipefail
 

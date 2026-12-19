@@ -13,9 +13,8 @@
 # `bench-accept-exclusive.sh` 自体の実行契約（doc comment 記載の分岐条件）で
 # 担保する。本テストは新規追加した純関数・多数決ロジックのみを対象にする。
 #
-# 呼び出し元: 人間 / CI が `bash scripts/tests/run-bench-band-majority-tests.sh`
-# として直接実行する（CI 常設組み込みは行わない。兄弟の `run-nfr6-exclusive-tests.sh`
-# と同じ手動実行、.claude/rules/ci.md の schedule 負荷抑制と整合）。
+# 呼び出し元: ci.yml の unsafe-triage ジョブ、または手元で
+# `bash scripts/tests/run-bench-band-majority-tests.sh`。
 
 set -uo pipefail
 

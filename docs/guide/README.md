@@ -19,8 +19,11 @@
 | 文書 | 内容 |
 |------|------|
 | [`getting-started.md`](./getting-started.md) | crates.io からの依存追加〜最小サーバ起動〜動作確認までの最短手順 |
-| [`feature-samples.md`](./feature-samples.md) | Cargo feature（websocket / graphql / openapi / webrtc 系 / tracing / hub-wiring）ごとの最小サンプルと実行手順 |
+| [`feature-samples.md`](./feature-samples.md) | Cargo feature とプラグイン（websocket / graphql / openapi / webrtc 系 / tracing / cors / compression / static / jwt / csrf / hub-wiring）ごとの最小サンプルと実行手順 |
 | [`tutorial.md`](./tutorial.md) | 最小サーバ→拡張点の実装→feature 有効化まで段階的に学ぶチュートリアル |
+| [`extension-points.md`](./extension-points.md) | 4 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）の契約の比較と自作手順 |
+| [`streaming.md`](./streaming.md) | `handle_streaming` による chunked ストリーミング応答の使い方と、`handle` との使い分け |
+| [`graceful-shutdown.md`](./graceful-shutdown.md) | `BoundServer::run_until` による安全な停止、猶予時間の設定、稼働中の listener 差し替え |
 | [`jwks-refresh.md`](./jwks-refresh.md) | `fandhe-backend-plugin-jwt` の `jwks-refresh` feature。JWKS 取得関数の実装例（SSRF・サイズ上限・時間切れの契約）と取り直しタスクの配線 |
 | [`dpop.md`](./dpop.md) | `fandhe-backend-plugin-jwt` の `dpop` feature。DPoP 結合トークンの検証の設定・配線例、`jti` を共有しない既知の限界 |
 | [`build-optimization.md`](./build-optimization.md) | 推奨ビルド設定（LTO fat・`codegen-units = 1`）、PGO の手順、BOLT・アロケータの効果と代償（測定値は出典付き） |
@@ -46,6 +49,8 @@ markdown に複製したコードは `cargo test --doc` の検証対象になら
 コンパイル検証の対象外（`rust,ignore`）で、`WsOpenContext::extensions` などの doc test が「正」です。
 [`build-optimization.md`](./build-optimization.md) の PGO のシェル手順と `#[global_allocator]` の例も、
 コンパイル検証の対象外の説明用コード（`bash`・`toml`・`rust,ignore`）です。
+[`feature-samples.md`](./feature-samples.md) の jwt・csrf とプリフライトの例も、複数クレートを組み合わせるため
+コンパイル検証の対象外（`rust,ignore`）で、各クレートの doc test が「正」です。
 
 `crates/core/examples/*` は feature 単体の実装パターンを示す最小 example ですが、
 独立したプロジェクトとしてそのまま `cargo run` したい場合は

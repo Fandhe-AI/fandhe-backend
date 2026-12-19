@@ -10,8 +10,8 @@
 # テストと同じ「副作用のある呼び出し元本体は source しない」方針）。
 #
 # 呼び出し元: 人間 / CI が `bash scripts/tests/run-nfr6-exclusive-tests.sh` として
-# 直接実行する（CI 常設組み込みは行わない。兄弟の accept セルフテストと同じ
-# 手動実行、.claude/rules/ci.md の schedule 負荷抑制と整合）。
+# 直接実行する（CI 常設組み込みは行わない手動実行。
+# .claude/rules/ci.md の schedule 負荷抑制と整合）。
 
 set -uo pipefail
 
