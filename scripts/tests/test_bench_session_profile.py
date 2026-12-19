@@ -551,10 +551,11 @@ class RoundsAndSummary(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def drive(self, *args, env=None):
+        """drive を起動する。Linux で oha があると引数検査の先のサーバ待ちへ進むので、待機は 0 秒にする（接続の試行は 1 回だけ）。"""
         e = {k: v for k, v in os.environ.items() if k != "BENCH_SESSION_PROFILE"}
         e.update(env or {})
-        return subprocess.run([sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1", *args],
-                              capture_output=True, text=True, env=e)
+        return subprocess.run([sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1",
+                               "--wait-server", "0", *args], capture_output=True, text=True, env=e, timeout=60)
 
     def test_profile_requires_sessions_and_valid_value(self):
         # スイープの採取は --profile on の明示と --perf-secs 0 のときだけ（#1322）。ab と環境変数だけの指定はセッション専用
@@ -565,6 +566,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("ab は --sessions 専用", r.stderr)
         r = self.drive("--profile", "on", "--perf-secs", "0")
+        self.assertEqual(r.returncode, 1)  # 引数の形式の誤り（2）ではなく、採取の検査より後で止まる
         self.assertNotIn("--profile", r.stderr)
         r = self.drive(env={"BENCH_SESSION_PROFILE": "ab"})
         self.assertEqual(r.returncode, 1)
@@ -576,11 +578,12 @@ class Wiring(unittest.TestCase):
 
     def test_off_default_does_not_reach_profile_check(self):
         r = self.drive("--sessions", "0")
+        self.assertEqual(r.returncode, 1)
         self.assertNotIn("--profile", r.stderr)
 
     def test_serve_rejects_bad_profile_settings(self):
         base = [sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "serve", "--bind", "127.0.0.1", "--cpus", "0", "--bins", "fandhe=/nonexistent"]
-        r = subprocess.run(base + ["--profile", "--profile-freq", "9999"], capture_output=True, text=True)
+        r = subprocess.run(base + ["--profile", "--profile-freq", "9999"], capture_output=True, text=True, timeout=60)
         self.assertNotEqual(r.returncode, 0)
 
     def test_kernel_dso_shared(self):
