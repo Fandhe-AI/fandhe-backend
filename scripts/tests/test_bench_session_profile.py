@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -19,9 +20,9 @@ import baseline_2host as b  # noqa: E402
 import session_profile as sp  # noqa: E402
 
 FAKE = {
-    "ok": 'for a; do [ "$p" = -o ] && OUT=$a; p=$a; done\ntrap \'echo data >"$OUT"; exit 0\' INT\nwhile :; do sleep 0.05; done\n',
+    "ok": 'for a; do [ "$p" = -o ] && OUT=$a; p=$a; done\ntrap \'echo data >"$OUT"; exit 0\' INT\n: >"$0.ready"\nwhile :; do sleep 0.05; done\n',
     "die": 'echo "perf_event_open: Permission denied /home/u/x 10.1.2.3" >&2\nexit 1\n',
-    "ignore": "trap '' INT\nwhile :; do sleep 0.05; done\n",
+    "ignore": "trap '' INT\n: >\"$0.ready\"\nwhile :; do sleep 0.05; done\n",
 }
 
 
@@ -61,14 +62,19 @@ class Env:
         def popen(cmd, **kwargs):
             self.cmds.append(list(cmd))
             real = cmd[cmd.index("perf") + 1:] if "perf" in cmd else cmd
-            return subprocess.Popen(["/bin/sh", str(self.fake)] + real, **kwargs)
+            ready = Path(str(self.fake) + ".ready")
+            ready.unlink(missing_ok=True)
+            p = subprocess.Popen(["/bin/sh", str(self.fake)] + real, **kwargs)
+            # 負荷の高い検査機でも結果が変わらないよう、trap の設定（die は終了）まで待つ。先に SIGINT が届くとデータを書かずに終わる
+            wait_until(lambda: p.poll() is not None if mode == "die" else ready.exists())
+            return p
 
         def clock():
             self.ticks[0] += 10.0
             return self.ticks[0]
         which = (lambda n: "/x/" + n) if perf else (lambda n: None if n == "perf" else "/x/" + n)
         args = dict(proc_root=str(self.proc), clk=100, ncpu=4, which=which, popen=popen, clock=clock, sleep=lambda s: time_sleep(0.15),
-                    disk_usage=lambda p: SimpleNamespace(free=10 << 30), emit=lambda k, o: self.emitted.append((k, o)), max_window_s=60, stop_wait_s=1)
+                    disk_usage=lambda p: SimpleNamespace(free=10 << 30), emit=lambda k, o: self.emitted.append((k, o)), max_window_s=60, stop_wait_s=10)
         args.update(kw)
         self.p = sp.SessionProfiler(str(self.base), "20260101T000000Z", "1,2", 499, "fp", **args)
 
@@ -78,8 +84,14 @@ class Env:
 
 
 def time_sleep(s):
-    import time
     time.sleep(s)
+
+
+def wait_until(cond, limit_s=30):
+    """cond が真になるまで待つ（上限つき。上限に達したら戻り、後の検査で失敗させる）。"""
+    end = time.monotonic() + limit_s
+    while not cond() and time.monotonic() < end:
+        time.sleep(0.01)
 
 
 class Parsers(unittest.TestCase):
@@ -253,7 +265,7 @@ class Capture(unittest.TestCase):
         e = Env("ignore", max_window_s=0.3, stop_wait_s=0.4)
         try:
             e.p.start("fandhe", "s1", 4242)
-            time_sleep(2.0)
+            wait_until(lambda: any(k == "PROF" for k, _ in e.emitted))
             pubs = [o for k, o in e.emitted if k == "PROF"]
             self.assertEqual(len(pubs), 1)
             self.assertTrue(pubs[0]["window_timeout"])
@@ -267,7 +279,7 @@ class Capture(unittest.TestCase):
         e = Env("ok", perf=False, max_window_s=0.3, stop_wait_s=0.4)
         try:
             e.p.start("fandhe", "s1", 4242)
-            time_sleep(1.0)
+            wait_until(lambda: any(k == "PROF" for k, _ in e.emitted))
             pubs = [o for k, o in e.emitted if k == "PROF"]
             self.assertEqual(len(pubs), 1)
             self.assertTrue(pubs[0]["window_timeout"])
@@ -435,7 +447,7 @@ class Fold(unittest.TestCase):
 
     def test_fold_timeout_kill_is_partial(self):
         old = sp.FOLD_TIMEOUT_S
-        sp.FOLD_TIMEOUT_S = 0.5
+        sp.FOLD_TIMEOUT_S = 2
         try:
             st, prof = self._fold_with_script("cat <<'EOT'\n" + PERF_SCRIPT + "EOT\nexec sleep 30\n")
         finally:
