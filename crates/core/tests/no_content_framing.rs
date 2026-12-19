@@ -92,6 +92,8 @@ async fn keep_alive_after_gate_rejection_with_204_keeps_next_response_boundary()
     assert_next_response_boundary("/denied").await;
 }
 
+/// 誤って 1xx を返してもボディが漏れないことだけを確かめる（1xx を最終応答に使うことは想定しない）。
+///
 /// 1xx には `Date` も付かないため、`Date` は 200 の 1 行だけになる。
 #[tokio::test]
 async fn keep_alive_after_1xx_with_body_keeps_next_response_boundary() {

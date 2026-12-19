@@ -34,9 +34,11 @@ fn assert_response(res: &Response, status: u16, body: &[u8]) {
     assert_eq!(res.body, body);
     let text = String::from_utf8(res.serialize(false)).unwrap();
     assert!(text.starts_with(&format!("HTTP/1.1 {status} ")));
-    let content_length = text.lines().find(|l| l.starts_with("Content-Length:"));
-    // 204 は Content-Length を持たない（RFC 9110 8.6）。
-    let want = (status != 204).then(|| format!("Content-Length: {}", body.len()));
+    let (head, _) = text.split_once("\r\n\r\n").unwrap();
+    let content_length = head.lines().find(|l| l.starts_with("Content-Length:"));
+    // 1xx・204 は Content-Length を持たない（RFC 9110 8.6）。
+    let want =
+        (!matches!(status, 100..=199 | 204)).then(|| format!("Content-Length: {}", body.len()));
     assert_eq!(content_length, want.as_deref());
 }
 

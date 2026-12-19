@@ -987,9 +987,9 @@ impl Response {
 
 /// `Content-Length` の送出が禁じられるステータス（1xx・204、RFC 9110 8.6）かどうか。
 ///
-/// 304 は任意で送れるため含めない（[`Response::is_bodyless_status`] とは集合が異なる）。
+/// [`Response::is_bodyless_status`] の集合から、任意で送れる 304 を除いたもの。
 fn forbids_content_length(status: u16) -> bool {
-    matches!(status, 100..=199 | 204)
+    Response::is_bodyless_status(status) && status != 304
 }
 
 /// 非負整数 `n` を 10 進 ASCII として `out` へ追記する。
