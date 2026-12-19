@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # standalone クレートの crates.io 依存のみビルド検証。
 #
-# `templates/*`・`examples/*` は依存を `version = "0.1.0"` + `path = "../../crates/..."` の併記で
+# `templates/*`・`examples/*` は依存を `version = "<公開版>"` + `path = "../../crates/..."` の併記で
 # 宣言し、CI・ローカルの cargo は常にローカル実装（HEAD）に対して動く。そのため、利用者が案内
 # どおり `path` を外してリポジトリ外へコピーしたとき crates.io 公開版だけでビルド・テストが通るかは
 # 他で検証されず、crates/ 側 API の乖離が「コピーすると壊れるテンプレート」をすり抜ける。
@@ -9,7 +9,11 @@
 # `cargo build` → `cargo test` を実行して乖離を検知する。
 # 呼び出し元: .github/workflows/standalone-crates-io.yml（ローカルでも同一コマンドで再現できる）。
 #
+# 最初に `examples/README.md` の版の記載が各サンプルの Cargo.toml と一致するかも照合する。
+# `--versions-only` はこの照合だけを行う（cargo・ネットワーク不要。ci.yml の `unsafe-triage` ジョブ用）。
+#
 # 判定は fail-closed（.claude/rules/security.md）。次はいずれも exit 1:
+# - 版の記載が不一致、または README・サンプルから版を 1 件も読み取れない
 # - 対象クレートの検出が 0 件（ディレクトリ構成ドリフト）
 # - `path` 除去件数が 0 件（Cargo.toml 書式ドリフトで sed が空振り）／除去後に `path =` が残存
 # - 1 クレートでも build/test が FAIL
@@ -22,13 +26,17 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0" >&2
+    echo "usage: $0 [--versions-only]" >&2
     echo "  templates/*・examples/* の standalone クレートを一時ディレクトリへコピーし、" >&2
     echo "  path 依存を除去して crates.io 公開版のみで cargo build / cargo test を実行する" >&2
+    echo "  --versions-only: examples/README.md の版の照合だけを行う" >&2
 }
+
+VERSIONS_ONLY=false
 
 case "${1:-}" in
     "") ;;
+    --versions-only) VERSIONS_ONLY=true ;;
     -h | --help)
         usage
         exit 0
@@ -41,8 +49,61 @@ case "${1:-}" in
 esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# STANDALONE_CHECK_ROOT はセルフテスト専用（フィクスチャのルートを差し替える）。
+REPO_ROOT="${STANDALONE_CHECK_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${REPO_ROOT}"
+
+# --------------------------------------------------
+# stage 0: examples/README.md の版の照合
+#
+# README の `version = "..."` の記載すべてが、examples/*/Cargo.toml の fandhe-backend-* 依存の
+# 版（全サンプルで 1 種類であること）と一致するかを確かめる。
+# --------------------------------------------------
+check_readme_versions() {
+    local readme="examples/README.md" manifest found expected="" version status=0
+    echo "== stage 0: 版の記載の照合（${readme} と examples/*/Cargo.toml） =="
+
+    for manifest in examples/*/Cargo.toml; do
+        [ -f "${manifest}" ] || continue
+        found="$(sed -nE 's/^fandhe-backend-[a-z-]+ = \{.*version = "([^"]*)".*/\1/p' "${manifest}" | sort -u)"
+        if [ -z "${found}" ]; then
+            echo "エラー: ${manifest} から fandhe-backend-* 依存の版を読み取れません（書式ドリフト）" >&2
+            return 1
+        fi
+        expected="$(printf '%s\n%s\n' "${expected}" "${found}" | sed '/^$/d' | sort -u)"
+    done
+    if [ -z "${expected}" ]; then
+        echo "エラー: examples/*/Cargo.toml が 1 件も見つかりません" >&2
+        return 1
+    fi
+    if [ "$(printf '%s\n' "${expected}" | wc -l)" -ne 1 ]; then
+        echo "エラー: サンプル間で fandhe-backend-* 依存の版が揃っていません: $(printf '%s' "${expected}" | tr '\n' ' ')" >&2
+        return 1
+    fi
+
+    if [ ! -f "${readme}" ]; then
+        echo "エラー: ${readme} が見つかりません" >&2
+        return 1
+    fi
+    found="$(grep -oE 'version = "[^"]*"' "${readme}" | sed -E 's/^version = "(.*)"$/\1/' | sort -u || true)"
+    if [ -z "${found}" ]; then
+        echo "エラー: ${readme} に版の記載（version = \"...\"）が見つかりません（書式ドリフト）" >&2
+        return 1
+    fi
+    while IFS= read -r version; do
+        if [ "${version}" != "${expected}" ]; then
+            echo "エラー: ${readme} の版 ${version} が各サンプルの Cargo.toml の版 ${expected} と一致しません" >&2
+            status=1
+        fi
+    done <<<"${found}"
+    [ "${status}" -eq 0 ] || return 1
+    echo "一致: ${expected}"
+}
+
+check_readme_versions || exit 1
+if [ "${VERSIONS_ONLY}" = true ]; then
+    exit 0
+fi
 
 # --------------------------------------------------
 # 前提ツールの存在検査（自動インストールしない。dep-audit.sh と同一方針）
@@ -89,8 +150,8 @@ done
 # stage 2: 一時ディレクトリへのコピー + path 依存の除去
 #
 # 各クレートの Cargo.toml は複数行インラインテーブル形式で
-#   fandhe-backend-core = { version = "0.1.0", path = "../../crates/core", features = [
-#   fandhe-backend-http = { version = "0.1.0", path = "../../crates/http" }
+#   fandhe-backend-core = { version = "<公開版>", path = "../../crates/core", features = [
+#   fandhe-backend-http = { version = "<公開版>", path = "../../crates/http" }
 # のように `, path = "../../crates/..."` を version と同一行に併記する
 # （templates/app/Cargo.toml 冒頭コメント参照）。この `, path = ...` 部分のみを
 # sed で除去し、crates.io の version 指定だけを残す。
@@ -147,7 +208,7 @@ done
 # stage 3: crates.io 解決のみで cargo build / cargo test
 #
 # コピー側には path 指定が残っていないため、fandhe-backend-* 依存はすべて
-# crates.io 公開版（0.1.0）から解決される。公開版に存在しない API・feature を
+# crates.io 公開版から解決される。公開版に存在しない API・feature を
 # 参照していれば、ここで非 0 終了する。1 件の FAIL で即座に打ち切らず全クレートを
 # 検証し、最後に集計して判定する。
 # --------------------------------------------------
