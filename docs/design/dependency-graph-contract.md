@@ -1010,7 +1010,7 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 
 ### 4.26 記載例（`HEAD` への応答と 304 で本文を送らない）
 
-コアの接続ループが、どの経路の応答でも `HEAD` と 304 の本文を送らないようにした。
+コアの接続ループが、どの経路の応答でも `HEAD` と 304 の本文を送らず、空の 304 に `Content-Length` を付けないようにした。
 
 1. **対象**: `fix/omit-body-on-head-and-304` の PR
 2. **E ファイルパス**: `crates/core/src/server.rs`・`crates/core/src/send_buffer.rs`・`crates/core/src/interceptor.rs`・

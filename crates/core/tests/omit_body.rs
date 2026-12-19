@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 /// 漏れると次の応答と紛らわしい本文。
 const BODY: &str = "HTTP/1.1 500 leak\r\n\r\n";
 
-/// `/ok` は 200 "ok"、`/not-modified` は本文付きの 304、`/big` は圧縮で縮む本文、それ以外は本文付きの 200。
+/// `/ok` は 200 "ok"、`/not-modified` は本文付きの 304、`/empty-304` は空の 304、`/big` は圧縮で縮む本文、それ以外は本文付きの 200。
 struct App;
 
 impl Handler for App {
@@ -29,6 +29,7 @@ impl Handler for App {
         let res = match head.path() {
             "/ok" => Response::new(200, b"ok".to_vec()),
             "/not-modified" => Response::new(304, BODY.into()),
+            "/empty-304" => Response::empty(304),
             "/big" => Response::new(200, BODY.repeat(50).into()).with_content_type("text/plain"),
             _ => Response::new(200, BODY.into()).with_content_type("text/plain"),
         };
@@ -108,6 +109,18 @@ async fn not_modified_sends_no_body_for_any_method() {
     }
 }
 
+/// 本文が空の 304 は、200 のときの長さが分からないため `Content-Length` を出さない（RFC 9110 8.6）。
+#[tokio::test]
+async fn empty_not_modified_has_no_content_length_on_any_path() {
+    let server = Server::new().gate(Deny).handler(App);
+    for method in ["GET", "HEAD"] {
+        for path in ["/empty-304", "/denied-empty-304"] {
+            let head = "HTTP/1.1 304 Not Modified\r\n";
+            assert_head_only(&server, &format!("{method} {path}"), head).await;
+        }
+    }
+}
+
 /// `/intercepted` に `intercept` で答え、`/mapped` の本文を `map_response` で差し替える。
 struct Rewrite;
 
@@ -144,7 +157,7 @@ async fn interceptor_responses_to_head_send_no_body() {
     assert_head_only(&server, "GET /mapped-304", head).await;
 }
 
-/// `/denied` を本文付きの 401、`/denied-304` を本文付きの 304 で拒否する。
+/// `/denied` を本文付きの 401、`/denied-304` を本文付きの 304、`/denied-empty-304` を空の 304 で拒否する。
 struct Deny;
 
 impl RequestGate for Deny {
@@ -160,6 +173,7 @@ impl RequestGate for Deny {
         match head.path() {
             "/denied" => GateOutcome::reject(401, b"denied".to_vec()),
             "/denied-304" => GateOutcome::reject(304, b"denied".to_vec()),
+            "/denied-empty-304" => GateOutcome::reject(304, Vec::new()),
             _ => GateOutcome::Allow,
         }
     }
