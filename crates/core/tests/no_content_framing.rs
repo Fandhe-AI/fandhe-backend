@@ -61,20 +61,32 @@ async fn roundtrip(server: &Server, request: &[u8], responses: usize) -> String 
     rest.concat()
 }
 
-#[tokio::test]
-async fn keep_alive_after_204_keeps_next_response_boundary() {
+/// `path`（204）→ `/ok`（200）→ `path`（204、接続終了）の受信バイト列を全体一致で比べる。
+async fn assert_next_response_boundary(path: &str) {
     let server = Server::new().gate(NoContentGate).handler(NoContentHandler);
-    for path in ["/empty", "/body", "/denied"] {
-        let request = format!(
-            "GET {path} HTTP/1.1\r\n\r\nGET /ok HTTP/1.1\r\n\r\n\
-             GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n"
-        );
-        assert_eq!(
-            roundtrip(&server, request.as_bytes(), 3).await,
-            "HTTP/1.1 204 No Content\r\n\r\n\
-             HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok\
-             HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
-            "{path}"
-        );
-    }
+    let request = format!(
+        "GET {path} HTTP/1.1\r\n\r\nGET /ok HTTP/1.1\r\n\r\n\
+         GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n"
+    );
+    assert_eq!(
+        roundtrip(&server, request.as_bytes(), 3).await,
+        "HTTP/1.1 204 No Content\r\n\r\n\
+         HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok\
+         HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+    );
+}
+
+#[tokio::test]
+async fn keep_alive_after_empty_204_keeps_next_response_boundary() {
+    assert_next_response_boundary("/empty").await;
+}
+
+#[tokio::test]
+async fn keep_alive_after_204_with_body_keeps_next_response_boundary() {
+    assert_next_response_boundary("/body").await;
+}
+
+#[tokio::test]
+async fn keep_alive_after_gate_rejection_with_204_keeps_next_response_boundary() {
+    assert_next_response_boundary("/denied").await;
 }
