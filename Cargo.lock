@@ -759,10 +759,13 @@ name = "fandhe-backend-core"
 version = "0.6.1"
 dependencies = [
  "async-graphql",
+ "base64 0.22.1",
  "fandhe-backend-http",
  "fandhe-backend-plugin-compression",
  "fandhe-backend-plugin-cors",
  "fandhe-backend-plugin-graphql",
+ "fandhe-backend-plugin-hub-wiring",
+ "fandhe-backend-plugin-jwt",
  "fandhe-backend-plugin-openapi",
  "fandhe-backend-plugin-static",
  "fandhe-backend-plugin-tracing",
@@ -771,6 +774,7 @@ dependencies = [
  "fandhe-backend-plugin-websocket",
  "fandhe-backend-routes",
  "flate2",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

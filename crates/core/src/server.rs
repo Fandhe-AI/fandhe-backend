@@ -941,6 +941,10 @@ impl Server {
     /// `Handler` へフォールスルーする。`crate::plugin::try_intercept` の doc
     /// を参照）。**未登録の場合は feature が有効でも常にフォールスルー**
     /// （404）する（`webrtc-proxy`・`webrtc` と同じ設定登録型パターン）。
+    ///
+    /// ゲートの検証結果を resolver で読むには、`config` を
+    /// [`GraphQlConfig::with_request_data`][fandhe_backend_plugin_graphql::GraphQlConfig::with_request_data]
+    /// で作る。
     #[cfg(feature = "graphql")]
     #[must_use]
     pub fn graphql(mut self, config: fandhe_backend_plugin_graphql::GraphQlConfig) -> Self {
