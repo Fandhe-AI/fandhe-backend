@@ -46,8 +46,8 @@
   `CORE_BIN` バイナリ未整備等の決定論的な環境失敗。`benches/README.md` 592〜625 行、
   イシュー #478/#479）
 - **再試行契約**（策定時。5.1 節の多数決へ置き換え済みで、この設定は削除した）:
-  FAIL のみ再試行・PASS は再試行しない・BLOCKED は再試行しない・
-  週次 schedule は FAIL 時に 1 回だけ再試行（2 連続 FAIL で退行確定）
+  FAIL のみ再試行し、PASS・BLOCKED は再試行しなかった。
+  週次 schedule は FAIL 時に 1 回だけ再試行していた（2 連続 FAIL で退行確定）
 - **週次ベンチ自動起票**（`.github/workflows/bench-schedule.yml`、
   `docs/design/bench-scheduled-run.md`）: 非 0（FAIL または BLOCKED）終了で
   `bench-regression` ラベルの Issue を自動起票。タイトルで FAIL/BLOCKED を区別

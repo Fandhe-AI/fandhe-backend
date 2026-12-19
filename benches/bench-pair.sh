@@ -16,7 +16,7 @@
 #   1 = FAIL（1 エンドポイント以上で超過）
 #   2 = BLOCKED（BIN_A/BIN_B 未整備・依存ツール欠如等の決定論的失敗）
 #   3 = INCONCLUSIVE（1 エンドポイント以上で採用ペア数が PAIR_MIN_PAIRS 未満。
-#       0/1/2 前提の呼び出し元（`nfr6_run_with_majority` 等）へは接続しない）
+#       一次判定の多数決ラッパー `nfr6_run_with_majority` へは接続しない）
 #
 # 使い方・env 一覧は benches/README.md を参照。
 
