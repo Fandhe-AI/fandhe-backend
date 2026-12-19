@@ -22,10 +22,13 @@ ACCEPT_SCRIPT="${SCRIPTS_DIR}/accept/req13-change-impact-accept.sh"
 FULL_RUN_LOG="$(mktemp "${TMPDIR:-/tmp}/req13-accept-selftest.XXXXXX")"
 cleanup() {
     if [ "${FAIL_COUNT:-0}" -eq 0 ]; then
-        rm -f "${FULL_RUN_LOG}"
+        rm -rf "${FULL_RUN_LOG}" "${SELFTEST_TMP:-}"
     fi
 }
 trap cleanup EXIT
+# 検査対象は失敗時に一時ログを残すため、置き場を分けて成功時に消す。
+SELFTEST_TMP="$(mktemp -d)"
+export TMPDIR="${SELFTEST_TMP}"
 
 PASS_COUNT=0
 FAIL_COUNT=0
