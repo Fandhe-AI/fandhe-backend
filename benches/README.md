@@ -1582,9 +1582,9 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 
 版の更新ルールは「結果 JSON スキーマ v1」節。
 
-## レポートの再現手順に使う道具のセルフテスト（手動）
+## レポートの再現手順に使う道具のセルフテスト
 
-次の 2 本は CI に配線していない。対象は過去のレポートの再現手順で使うため残している。対象を触ったら手元で実行する。
+対象は過去のレポートの再現手順で使うため残している。次の 2 本は CI の `unsafe-triage` ジョブでも実行する。
 
 - `bash scripts/tests/run-bench-accept-ab-tests.sh`: `spikes/accept-ab/`（accept ループの A/B、`reports/issue1203-accept-on-worker.md`）の集計と引数の検査。計測はしない
 - `bash scripts/tests/run-merge-blocks-tests.sh`: `reports/data/issue1090-w2-pinned/merge-blocks.py`（2 つの run-dir の連結、`reports/issue1090-aa-mde-2host.md`）が BLOCKED の件数を合算して残すこと。`jq` が要る
