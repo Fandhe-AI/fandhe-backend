@@ -58,6 +58,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
+use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::{AllowedMethods, Response};
 use rustc_hash::FxHashMap;
@@ -538,6 +539,9 @@ impl Router {
     /// - `OPTIONS *`（asterisk-form）は対象外で常に 404（`request_target_segments` が `None` を返し、
     ///   パラメータルート・405 集約のいずれにも到達しない）。
     /// - 未登録なら `dispatch` の追加コストは `Option` 参照 1 回のみで、既定動作を維持する。
+    /// - 認証ゲートがプリフライトとして認証を免除した要求（[`CorsPreflight`] 付き）は、明示登録の
+    ///   `OPTIONS` ルートと `fallback` を飛ばして必ずこの `handler` へ渡す。未登録なら 403。
+    ///   `handler` は認証なしで呼ばれるため、プリフライト応答の組み立てだけを行うこと。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -867,6 +871,12 @@ impl Router {
     /// assert!(text.contains("Allow: GET, POST\r\n"));
     /// ```
     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、利用者の通常の
+        // ハンドラへ渡さない。印は免除を有効にしたゲートだけが入れる。
+        if head.extensions().contains::<CorsPreflight>() {
+            return Box::pin(std::future::ready(self.exempt_preflight(head, body)));
+        }
+
         // 1. 静的ルート（完全一致）を最優先で照合する。
         //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
         //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
@@ -959,6 +969,37 @@ impl Router {
         }
 
         Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
+    }
+
+    /// 認証を免除されたプリフライト（[`CorsPreflight`] 付き）の応答を決める。
+    ///
+    /// 呼ぶ利用者コードは `options_fallback` だけで、明示登録の `OPTIONS` ルートと `fallback` は
+    /// 呼ばない。`Allow` へ渡す method の集合は通常の経路と同じ。`options_fallback` がなければ
+    /// 登録 method を明かさず 403、未登録のパスは 404（フェイルクローズ）。
+    fn exempt_preflight(&self, head: &RequestHead, body: &[u8]) -> Response {
+        let mut methods: Vec<String> = self
+            .routes
+            .get(head.path())
+            .into_iter()
+            .flat_map(|methods| methods.keys().map(|m| m.to_string()))
+            .collect();
+        if let Some(segments) = pattern::request_target_segments(head.path()) {
+            methods.extend(
+                self.param_routes
+                    .iter()
+                    .filter(|r| {
+                        pattern::match_segments(&r.segments, &segments, head.path()).is_some()
+                    })
+                    .map(|r| r.method.clone()),
+            );
+        }
+        if methods.is_empty() {
+            return Response::empty(404);
+        }
+        match (&self.options_fallback, Self::build_allow(methods)) {
+            (Some(fallback), Some(allow)) => fallback(head, &allow, body),
+            _ => Response::empty(403),
+        }
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック

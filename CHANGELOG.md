@@ -45,6 +45,13 @@
 
 ### Added
 
+- `fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-hub-wiring`: CORS と認証ゲートを併用できるよう、プリフライトだけを
+  認証の対象外にする `JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を追加。**既定は無効**で、呼ばなければ
+  プリフライトは従来どおり 401 です。対象は厳密なプリフライトに限り、免除した要求は `Router::options_fallback` だけへ渡します
+  （明示登録の `OPTIONS` ルート・`fallback`・アップグレード・`Interceptor::intercept` には届きません。`options_fallback` が未登録なら
+  403）。`Router` を使わない独自の `Handler` には認証なしで届くため、印 `CorsPreflight` を確認してください。
+- `fandhe-backend-http`: `preflight` モジュール（`is_preflight`・`CorsPreflight`）を追加。`fandhe_backend_plugin_cors::is_preflight` は
+  これへの委譲になり、挙動は変わりません。
 - `fandhe-backend-core`: `Server::listen_backlog(u32)` を追加（イシュー #1260）。listen backlog を設定でき、
   `Server::bind` と `RebindHandle::rebind` に効きます。`ServerLimits` に `listen_backlog` を足しました（`non_exhaustive`）。
   既定は 1024 です（上の Changed の #1283 を参照。判断は `docs/design/listen-backlog-default.md`）。接続を毎回張り直す負荷で同時接続数が

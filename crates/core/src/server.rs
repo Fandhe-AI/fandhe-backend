@@ -71,6 +71,7 @@ use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
 use fandhe_backend_http::connection::{RequestError, read_request_with_limit, should_keep_alive};
+use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
@@ -2389,10 +2390,16 @@ pub(crate) async fn handle_connection_with_permit<S>(
             *request.head.extensions_mut() = gate_extensions;
         }
 
-        if server
-            .upgrade_handlers
-            .iter()
-            .any(|handler| handler.matches(&request.head))
+        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
+        // 応答する `Handler::handle` だけへ渡す。アップグレード・`intercept`・`try_intercept`・
+        // `handle_streaming` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
+        let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
+
+        if !preflight_exempt
+            && server
+                .upgrade_handlers
+                .iter()
+                .any(|handler| handler.matches(&request.head))
         {
             // graceful shutdown 後に Upgrade を許すと、その permit は
             // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の
@@ -2464,6 +2471,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         let intercepted = server
             .interceptors
             .iter()
+            .filter(|_| !preflight_exempt)
             .find_map(|interceptor| interceptor.intercept(&request.head, &request.body));
 
         // パスインターセプト型プラグイン（TASK-2.1 / #18）は既定 Handler より
@@ -2474,6 +2482,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 場合はここをスキップする。
         let intercepted = match intercepted {
             Some(response) => Some(response),
+            None if preflight_exempt => None,
             None => crate::plugin::try_intercept(server, &request.head, &request.body).await,
         };
 
@@ -2496,6 +2505,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // `crate::plugin::finalize_streaming_head` の doc・
         // `docs/design/plugin-boundary.md` 5.9.7 節を参照）。
         if intercepted.is_none()
+            && !preflight_exempt
             && let Some(handler) = &server.handler
             && let Some(streaming) = handler.handle_streaming(&request.head, &request.body)
         {

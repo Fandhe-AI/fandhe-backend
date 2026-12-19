@@ -69,6 +69,8 @@ tokio = { version = "1", default-features = false, features = [
   "io-util",
 ] }
 fandhe-backend-routes = { path = "../routes" }
+# `tests/cors_preflight.rs`（CORS との併用）専用。
+fandhe-backend-plugin-cors = { path = "../plugin-cors" }
 # テスト・example のトークン署名（RS256）と JWKS 組み立てにのみ使う（src/** は暗号を持たない）。
 ring = { workspace = true }
 base64 = { workspace = true }

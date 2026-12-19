@@ -14,6 +14,7 @@ use std::fmt;
 use crate::auth::{AuthError, Authenticator, TenantClaims};
 use fandhe_backend_core::extension::{GateContext, GateOutcome, RequestGate};
 use fandhe_backend_http::error::error_response;
+use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 use fandhe_backend_plugin_jwt::{JwksError, JwtPolicy, SharedKeySet};
@@ -266,6 +267,7 @@ impl std::error::Error for NotAdmitted {}
 /// 署名検証は再実行されない。
 pub struct TenantGate {
     config: TenantGateConfig,
+    exempt_cors_preflight: bool,
 }
 
 impl TenantGate {
@@ -289,7 +291,58 @@ impl TenantGate {
     /// assert_eq!(gate.name(), "hub-tenant-gate");
     /// ```
     pub fn new(config: TenantGateConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            exempt_cors_preflight: false,
+        }
+    }
+
+    /// CORS プリフライトだけを認証の対象外にする（既定は無効で、プリフライトも 401）。
+    ///
+    /// ブラウザはプリフライトに `Authorization` を付けないため、このゲートと CORS を併用するときに
+    /// 有効にする。対象は [`CorsPreflight::detect`] が認める厳密なプリフライトだけで、通常の
+    /// `OPTIONS`、`Origin` / `Access-Control-Request-Method` の重複や空、他のメソッド、
+    /// `Upgrade`・`Authorization`・`DPoP` を伴う要求は、これまでどおり検証する。
+    ///
+    /// # 免除された要求が届く先
+    ///
+    /// 免除は「認証された」ことを意味しない。検証結果は入らず、[`Self::verified`] は
+    /// [`NotAdmitted`] を返す。代わりに [`CorsPreflight`] が `RequestExtensions` に入り、コアは
+    /// アップグレード・`Interceptor::intercept`・パスを横取りする組み込み機能・
+    /// `Handler::handle_streaming` を飛ばす。`Router` は `options_fallback` だけを呼ぶ（未登録なら
+    /// 403、未登録のパスは 404）。明示登録した `OPTIONS` ルートには届かない。他の `RequestGate` は
+    /// 通常どおり評価される。
+    ///
+    /// - `options_fallback` には CORS の `preflight_response` を配線する。許可しない `Origin` は
+    ///   そこで 403 になる。このゲート自身は `Origin` が許可済みかを判定しない
+    /// - **`Router` を使わない独自の `Handler` には認証なしで届く。** `head.extensions()` に
+    ///   [`CorsPreflight`] があれば、プリフライト応答以外の処理をしないこと
+    /// - `Middleware` と `Interceptor::map_response` は通常どおり呼ばれる
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_core::extension::{GateContext, GateOutcome, RequestExtensions, RequestGate};
+    /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+    /// use fandhe_backend_plugin_hub_wiring::gate::{TenantGate, TenantGateConfig};
+    /// # use fandhe_backend_plugin_hub_wiring::jwt::*;
+    /// # let policy = JwtPolicy::new(
+    /// #     Issuer::new("https://issuer.example").unwrap(),
+    /// #     Audiences::single("hub-api").unwrap(),
+    /// #     AllowedAlgorithms::only(Algorithm::Rs256),
+    /// #     TokenType::AccessToken,
+    /// # );
+    /// # let config = TenantGateConfig::from_jwks_json(r#"{"keys":[]}"#, policy).unwrap();
+    /// let gate = TenantGate::new(config).exempt_cors_preflight();
+    /// let raw = b"OPTIONS / HTTP/1.1\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
+    /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
+    /// let outcome = gate.check(&head, &GateContext::new(None), &mut RequestExtensions::new());
+    /// assert_eq!(outcome, GateOutcome::Allow);
+    /// ```
+    #[must_use]
+    pub fn exempt_cors_preflight(mut self) -> Self {
+        self.exempt_cors_preflight = true;
+        self
     }
 
     /// ゲートが検証した結果をハンドラから読む。検証は繰り返さない（イシュー #905）。
@@ -348,6 +401,14 @@ impl RequestGate for TenantGate {
         _ctx: &GateContext,
         extensions: &mut fandhe_backend_core::extension::RequestExtensions,
     ) -> GateOutcome {
+        // 免除の印を後段へ渡す。既に印があるのは別のゲートが同じ要求を免除した場合だけなので、
+        // `insert` の `Err` は無視してよい。検証（DPoP の `jti` 登録を含む）は行わない。
+        if self.exempt_cors_preflight
+            && let Some(preflight) = CorsPreflight::detect(head)
+        {
+            let _ = extensions.insert(preflight);
+            return GateOutcome::Allow;
+        }
         // `check()` は同期・非ブロッキング（I/O なし）で Tokio ワーカーを
         // 塞がない契約を維持する（`crates/core/src/extension.rs` doc）。
         // `Authenticator::authenticate` はロックを短時間保持するのみで、
