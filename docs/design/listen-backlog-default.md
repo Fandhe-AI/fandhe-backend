@@ -40,8 +40,8 @@
    受理待ちを厳しく絞りたい運用は `listen_backlog(128)` で戻す。
    **規模の見積もり（実測ではなく概算）**: 受理待ちの確立済みソケット 1 件は、Linux の `tcp_sock` 本体で
    おおむね 2〜3 KB（受信バッファは受理前にはほぼ確保されない）。1024 件で 1 listener あたり数 MB、
-   128 件のときの 8 倍だが、桁は MB で GB にはならない。`unstable-per-core` は worker ごとに listener を
-   持つため、滞留の最大は worker 数倍になる（64 worker でも数百 MB 未満）。上限は `somaxconn` と
+   128 件のときの 8 倍だが、桁は MB で GB にはならない。`unstable-per-core` も listener は acceptor が持つ
+   1 本だけなので、滞留の最大は worker 数によらず同じ見積もりになる。上限は `somaxconn` と
    backlog の小さい方で有限、あふれた分は SYN の破棄で OS 側が拒否する。この水準を許容範囲とし、
    実機（Linux）での RSS 実測は #1283 の対象外とする。
 3. **他フレームワークの既定**: actix-web 4 は 1024、actix-server は 2048、tokio/mio の `TcpListener::bind` は 128。

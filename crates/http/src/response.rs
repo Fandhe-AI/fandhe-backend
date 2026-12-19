@@ -996,37 +996,63 @@ fn write_decimal(out: &mut Vec<u8>, mut n: usize) {
 
 /// 既知ステータスコードの reason phrase を返す固定テーブル。
 ///
-/// 未知のコードは空文字列を返す（`HTTP/1.1 <code> \r\n` のように reason phrase 省略として
-/// 出力される。RFC 7230 上 reason phrase は省略可能）。テーブルは各クレートが実際に払い出す
-/// ステータス（405・502・503・504・3xx 等）に合わせて選定している。
+/// - 収載: RFC 9110 の 2xx〜5xx（非推奨の 305 と未使用の 306・418 を除く）と、IANA 登録のうち
+///   アプリが普通に返すもの。1xx は最終応答でないため載せない
+/// - 413 は RFC 9110 の "Content Too Large" でなく、既存の "Payload Too Large" を保つ
+/// - 未知のコード: 空文字列（`HTTP/1.1 <code> \r\n`。RFC 9112 4 節で省略可能）
 fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        203 => "Non-Authoritative Information",
         204 => "No Content",
-        // 304 は `Response::is_bodyless_status` の対象でもあるため reason phrase を収載する。
-        304 => "Not Modified",
+        205 => "Reset Content",
+        206 => "Partial Content",
+        207 => "Multi-Status",
+        300 => "Multiple Choices",
         301 => "Moved Permanently",
         302 => "Found",
         303 => "See Other",
+        304 => "Not Modified",
         307 => "Temporary Redirect",
         308 => "Permanent Redirect",
         400 => "Bad Request",
         401 => "Unauthorized",
+        402 => "Payment Required",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        407 => "Proxy Authentication Required",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        412 => "Precondition Failed",
         413 => "Payload Too Large",
-        // レート制限応答（RFC 6585）。イシュー #424 で `GateOutcome::Reject`
-        // がヘッダ付き拒否応答を運べるようになり、`429 + Retry-After` が
-        // ゲート実装から実際に返せるようになったため収載する。
+        414 => "URI Too Long",
+        415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
+        417 => "Expectation Failed",
+        421 => "Misdirected Request",
+        422 => "Unprocessable Content",
+        423 => "Locked",
+        424 => "Failed Dependency",
+        425 => "Too Early",
+        426 => "Upgrade Required",
+        428 => "Precondition Required",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
+        451 => "Unavailable For Legal Reasons",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
         505 => "HTTP Version Not Supported",
+        507 => "Insufficient Storage",
+        511 => "Network Authentication Required",
         _ => "",
     }
 }
@@ -1192,6 +1218,87 @@ mod tests {
         let res = Response::empty(999);
         let text = String::from_utf8(res.serialize(true)).unwrap();
         assert!(text.starts_with("HTTP/1.1 999 \r\n"));
+    }
+
+    /// 理由句の表の全件と、表に無いコードが空のままであることを、ステータス行・ヘッダ・ボディで確かめる。
+    #[test]
+    fn status_line_reason_matches_table_for_all_codes() {
+        let expected = std::collections::BTreeMap::from([
+            (200, "OK"),
+            (201, "Created"),
+            (202, "Accepted"),
+            (203, "Non-Authoritative Information"),
+            (204, "No Content"),
+            (205, "Reset Content"),
+            (206, "Partial Content"),
+            (207, "Multi-Status"),
+            (300, "Multiple Choices"),
+            (301, "Moved Permanently"),
+            (302, "Found"),
+            (303, "See Other"),
+            (304, "Not Modified"),
+            (307, "Temporary Redirect"),
+            (308, "Permanent Redirect"),
+            (400, "Bad Request"),
+            (401, "Unauthorized"),
+            (402, "Payment Required"),
+            (403, "Forbidden"),
+            (404, "Not Found"),
+            (405, "Method Not Allowed"),
+            (406, "Not Acceptable"),
+            (407, "Proxy Authentication Required"),
+            (408, "Request Timeout"),
+            (409, "Conflict"),
+            (410, "Gone"),
+            (411, "Length Required"),
+            (412, "Precondition Failed"),
+            (413, "Payload Too Large"),
+            (414, "URI Too Long"),
+            (415, "Unsupported Media Type"),
+            (416, "Range Not Satisfiable"),
+            (417, "Expectation Failed"),
+            (421, "Misdirected Request"),
+            (422, "Unprocessable Content"),
+            (423, "Locked"),
+            (424, "Failed Dependency"),
+            (425, "Too Early"),
+            (426, "Upgrade Required"),
+            (428, "Precondition Required"),
+            (429, "Too Many Requests"),
+            (431, "Request Header Fields Too Large"),
+            (451, "Unavailable For Legal Reasons"),
+            (500, "Internal Server Error"),
+            (501, "Not Implemented"),
+            (502, "Bad Gateway"),
+            (503, "Service Unavailable"),
+            (504, "Gateway Timeout"),
+            (505, "HTTP Version Not Supported"),
+            (507, "Insufficient Storage"),
+            (511, "Network Authentication Required"),
+        ]);
+        for status in 100..=999 {
+            let reason = expected.get(&status).copied().unwrap_or("");
+            let text = String::from_utf8(Response::empty(status).serialize(true)).unwrap();
+            let (head, body) = text.split_once("\r\n\r\n").unwrap();
+            let mut lines = head.split("\r\n");
+            assert_eq!(
+                lines.next(),
+                Some(format!("HTTP/1.1 {status} {reason}").as_str())
+            );
+            // ボディを持てないコードの Content-Length の有無は、この試験では固定しない。
+            let headers: Vec<_> = lines
+                .filter(|l| {
+                    !(Response::is_bodyless_status(status) && l.starts_with("Content-Length:"))
+                })
+                .collect();
+            let want: &[&str] = if Response::is_bodyless_status(status) {
+                &[]
+            } else {
+                &["Content-Length: 0"]
+            };
+            assert_eq!(headers, want, "status {status}");
+            assert_eq!(body, "", "status {status}");
+        }
     }
 
     #[test]
