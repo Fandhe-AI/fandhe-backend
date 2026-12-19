@@ -12,8 +12,7 @@
 #     含むため、CI・人間によるローカル実行で確認する）
 #   - openapi-spec-validator 自体の判定精度（ツール側の責務）
 #
-# 呼び出し元: `.github/workflows/ci.yml` の unsafe-triage ジョブから既存セルフテスト群と
-# 同列で呼ばれる想定（追加は別途 CI 変更で行う）。
+# 呼び出し元: `.github/workflows/ci.yml` の unsafe-triage ジョブ。
 
 set -euo pipefail
 

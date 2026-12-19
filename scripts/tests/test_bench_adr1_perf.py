@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "benches" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts" / "tests"))
 import session_profile as sp  # noqa: E402
 import test_bench_adr1_resume as resume  # noqa: E402
-from test_bench_commit_compare_perf import BAD_PERF, BASH, PERF, fake, make_vm_bin  # noqa: E402
+from test_bench_commit_compare_perf import BAD_PERF, BASH, PERF, fake, make_vm_bin, plan_lines  # noqa: E402
 
 PROFILE = ("--cells", "large-rc", "--profile", "on")
 SWEEP = ("--sweep-only", "--sweep-profile", "on")
@@ -158,7 +158,7 @@ class Adr1Perf(resume.RunCase):
         def plan(*args):
             p, calls = self.go("dry", None, "--dry-run", args=args)
             self.assertEqual((p.returncode, calls), (0, []), p.stderr)
-            return p.stdout.splitlines()
+            return plan_lines(p.stdout, self.t)
         for plain, prof in (((), ("--profile", "on")), ((), ("--profile", "ab")), (("--sweep-only",), SWEEP)):
             base, got = plan(*plain), plan(*prof)
             self.assertFalse([x for x in base if "perf" in x])

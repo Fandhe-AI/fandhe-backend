@@ -3,11 +3,13 @@ perf は PATH 上の偽スクリプトで代替し、/proc は一時ディレク
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -18,10 +20,13 @@ sys.path.insert(0, str(ROOT / "benches" / "lib"))
 import baseline_2host as b  # noqa: E402
 import session_profile as sp  # noqa: E402
 
+# 背景実行（`&`）では SIGINT の無視が子へ引き継がれ、偽の perf の sh が trap を設定できない
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
 FAKE = {
-    "ok": 'for a; do [ "$p" = -o ] && OUT=$a; p=$a; done\ntrap \'echo data >"$OUT"; exit 0\' INT\nwhile :; do sleep 0.05; done\n',
+    "ok": 'for a; do [ "$p" = -o ] && OUT=$a; p=$a; done\ntrap \'echo data >"$OUT"; exit 0\' INT\n: >"$0.ready"\nwhile :; do sleep 0.05; done\n',
     "die": 'echo "perf_event_open: Permission denied /home/u/x 10.1.2.3" >&2\nexit 1\n',
-    "ignore": "trap '' INT\nwhile :; do sleep 0.05; done\n",
+    "ignore": "trap '' INT\n: >\"$0.ready\"\nwhile :; do sleep 0.05; done\n",
 }
 
 
@@ -61,14 +66,19 @@ class Env:
         def popen(cmd, **kwargs):
             self.cmds.append(list(cmd))
             real = cmd[cmd.index("perf") + 1:] if "perf" in cmd else cmd
-            return subprocess.Popen(["/bin/sh", str(self.fake)] + real, **kwargs)
+            ready = Path(str(self.fake) + ".ready")
+            ready.unlink(missing_ok=True)
+            p = subprocess.Popen(["/bin/sh", str(self.fake)] + real, **kwargs)
+            # 起動が遅くても結果が変わらないよう、trap の設定（die は終了）まで待つ。先に SIGINT が届くとデータを書かずに終わる
+            wait_until(lambda: p.poll() is not None if mode == "die" else ready.exists())
+            return p
 
         def clock():
             self.ticks[0] += 10.0
             return self.ticks[0]
         which = (lambda n: "/x/" + n) if perf else (lambda n: None if n == "perf" else "/x/" + n)
         args = dict(proc_root=str(self.proc), clk=100, ncpu=4, which=which, popen=popen, clock=clock, sleep=lambda s: time_sleep(0.15),
-                    disk_usage=lambda p: SimpleNamespace(free=10 << 30), emit=lambda k, o: self.emitted.append((k, o)), max_window_s=60, stop_wait_s=1)
+                    disk_usage=lambda p: SimpleNamespace(free=10 << 30), emit=lambda k, o: self.emitted.append((k, o)), max_window_s=60, stop_wait_s=10)
         args.update(kw)
         self.p = sp.SessionProfiler(str(self.base), "20260101T000000Z", "1,2", 499, "fp", **args)
 
@@ -78,8 +88,14 @@ class Env:
 
 
 def time_sleep(s):
-    import time
     time.sleep(s)
+
+
+def wait_until(cond, limit_s=30):
+    """cond が真になるまで待つ（上限つき。上限に達したら戻り、後の検査で失敗させる）。"""
+    end = time.monotonic() + limit_s
+    while not cond() and time.monotonic() < end:
+        time.sleep(0.01)
 
 
 class Parsers(unittest.TestCase):
@@ -253,7 +269,7 @@ class Capture(unittest.TestCase):
         e = Env("ignore", max_window_s=0.3, stop_wait_s=0.4)
         try:
             e.p.start("fandhe", "s1", 4242)
-            time_sleep(2.0)
+            wait_until(lambda: any(k == "PROF" for k, _ in e.emitted))
             pubs = [o for k, o in e.emitted if k == "PROF"]
             self.assertEqual(len(pubs), 1)
             self.assertTrue(pubs[0]["window_timeout"])
@@ -267,7 +283,7 @@ class Capture(unittest.TestCase):
         e = Env("ok", perf=False, max_window_s=0.3, stop_wait_s=0.4)
         try:
             e.p.start("fandhe", "s1", 4242)
-            time_sleep(1.0)
+            wait_until(lambda: any(k == "PROF" for k, _ in e.emitted))
             pubs = [o for k, o in e.emitted if k == "PROF"]
             self.assertEqual(len(pubs), 1)
             self.assertTrue(pubs[0]["window_timeout"])
@@ -435,7 +451,7 @@ class Fold(unittest.TestCase):
 
     def test_fold_timeout_kill_is_partial(self):
         old = sp.FOLD_TIMEOUT_S
-        sp.FOLD_TIMEOUT_S = 0.5
+        sp.FOLD_TIMEOUT_S = 2
         try:
             st, prof = self._fold_with_script("cat <<'EOT'\n" + PERF_SCRIPT + "EOT\nexec sleep 30\n")
         finally:
@@ -551,10 +567,11 @@ class RoundsAndSummary(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def drive(self, *args, env=None):
+        """drive を起動する。Linux で oha があると引数検査の先のサーバ待ちへ進むので、待機は 0 秒にする（接続の試行は 1 回だけ）。"""
         e = {k: v for k, v in os.environ.items() if k != "BENCH_SESSION_PROFILE"}
         e.update(env or {})
-        return subprocess.run([sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1", *args],
-                              capture_output=True, text=True, env=e)
+        return subprocess.run([sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "drive", "--server-ip", "127.0.0.1",
+                               "--wait-server", "0", *args], capture_output=True, text=True, env=e, timeout=60)
 
     def test_profile_requires_sessions_and_valid_value(self):
         # スイープの採取は --profile on の明示と --perf-secs 0 のときだけ（#1322）。ab と環境変数だけの指定はセッション専用
@@ -565,6 +582,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("ab は --sessions 専用", r.stderr)
         r = self.drive("--profile", "on", "--perf-secs", "0")
+        self.assertEqual(r.returncode, 1)  # 引数の形式の誤り（2）ではなく、採取の検査より後で止まる
         self.assertNotIn("--profile", r.stderr)
         r = self.drive(env={"BENCH_SESSION_PROFILE": "ab"})
         self.assertEqual(r.returncode, 1)
@@ -576,11 +594,12 @@ class Wiring(unittest.TestCase):
 
     def test_off_default_does_not_reach_profile_check(self):
         r = self.drive("--sessions", "0")
+        self.assertEqual(r.returncode, 1)
         self.assertNotIn("--profile", r.stderr)
 
     def test_serve_rejects_bad_profile_settings(self):
         base = [sys.executable, "-I", str(ROOT / "benches/lib/baseline_2host.py"), "serve", "--bind", "127.0.0.1", "--cpus", "0", "--bins", "fandhe=/nonexistent"]
-        r = subprocess.run(base + ["--profile", "--profile-freq", "9999"], capture_output=True, text=True)
+        r = subprocess.run(base + ["--profile", "--profile-freq", "9999"], capture_output=True, text=True, timeout=60)
         self.assertNotEqual(r.returncode, 0)
 
     def test_kernel_dso_shared(self):

@@ -2,7 +2,7 @@
 # benches/spikes/probe-null/run-probe.sh の --render / --sanitize のセルフテスト（イシュー #1071）。
 #
 # fixture の result.json だけを使い、Linux・oha・cargo に依存しない。
-# 実行: bash scripts/tests/run-bench-probe-null-tests.sh（CI からは呼ばれない手動実行）。
+# 実行: bash scripts/tests/run-bench-probe-null-tests.sh（ci.yml の unsafe-triage ジョブからも呼ばれる）。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
