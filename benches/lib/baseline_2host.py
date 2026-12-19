@@ -855,12 +855,12 @@ def sweep_rounds(a, ctl, impls, cells, conns, point, cur_round):
     - 既定（どちらも off）では制御語・出力とも追加しない"""
     restart = getattr(a, "restart", "off") or "off"
     prof = (getattr(a, "profile", "off") or "off") == "on"
-    seq = [0]
+    seq = [getattr(a, "profile_tag_base", 0) or 0]
 
     def measured(impl, size, lf, c):
         if not prof:
             return point(impl, size, lf, "closed", c, None, a.duration)
-        # タグは窓ごとに一意（採取側が同名の保存先を拒否する）。末尾がセル名なので summary がセル別に畳める
+        # タグは窓ごとに一意（採取側が同名の保存先を拒否する）。番号は profile-compare のセッション番号、末尾はセル名
         tag = "s%04d-%s-%s" % (seq[0], size, lf)
         seq[0] += 1
         started = profile_call(ctl, "PROFSTART %s %s" % (impl, tag), impl, cur_round[0])
@@ -925,6 +925,11 @@ def check_mode_options(a, explicit_profile):
     """スイープ・セッションで使える --restart・--profile の組み合わせを検査し、不正なら Fail。
     スイープの採取は引数の --profile on を明示したときだけ（環境変数 BENCH_SESSION_PROFILE はセッション専用のまま）。"""
     a.restart = getattr(a, "restart", "off") or "off"
+    base = getattr(a, "profile_tag_base", 0) or 0
+    if base and (a.sessions > 0 or a.profile != "on"):
+        raise Fail("--profile-tag-base はスイープの --profile on 専用")
+    if not 0 <= base <= 900000:
+        raise Fail("--profile-tag-base は 0〜900000")
     if a.sessions > 0:
         if a.restart != "off":
             raise Fail("--restart はスイープ専用（--sessions は毎回再起動する）")
@@ -1005,7 +1010,8 @@ def cmd_drive(a):
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
                            "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions,
                            **({"profile": a.profile} if a.profile != "off" else {}),
-                           **({"restart": a.restart} if a.restart != "off" else {})}})
+                           **({"restart": a.restart} if a.restart != "off" else {}),
+                           **({"profile_tag_base": a.profile_tag_base} if getattr(a, "profile_tag_base", 0) else {})}})
 
     cur_round = [0]
 
@@ -1769,6 +1775,7 @@ def main(argv):
     d.add_argument("--profile", default=None, choices=sp.MODES,
                    help="窓ごとのプロファイル採取（既定 $BENCH_SESSION_PROFILE か off。スイープは --profile on の明示だけ。採取ありは判定に使わない）")
     d.add_argument("--restart", default="off", choices=("off", "cell"), help="スイープで実装・セルごとにサーバを再起動する（cell。既定 off は使い回し）")
+    d.add_argument("--profile-tag-base", type=int, default=0, help="スイープの採取タグの通し番号の始まり（複数のスイープを 1 回の profile-compare で比べるとき重ならないようにする）")
     d.add_argument("--rounds", type=int, default=1)
     d.add_argument("--round-start", type=int, default=0)
     d.add_argument("--wait-server", type=int, default=900)

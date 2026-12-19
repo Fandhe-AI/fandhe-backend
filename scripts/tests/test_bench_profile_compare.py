@@ -386,6 +386,22 @@ class T(unittest.TestCase):
         _, js = self.files()
         self.assertEqual(run_cli("--profile-tar", str(tar), "--client-out", str(co), "--judge-json", js).returncode, 1)
 
+    def test_sweep_client_out_uses_profile_tag_index(self):
+        # スイープの POINT は round が共通（#1322）。profile_tag の通し番号でプロファイルと結ぶ
+        rps, mem = build()
+        co = self.d / "sweep.out"
+        rows = [{"impl": r["impl"], "size": "large", "life": "rc", "round": 0, "rps": r["rps"], "model": "closed", "profiled": True,
+                 "profile_tag": "s%04d-large-rc" % r["session"]} for r in rps]
+        co.write_text("".join("BL-POINT %s\n" % json.dumps(x) for x in rows))
+        tar = self.d / "p.tar.gz"
+        write_tar(tar, mem)
+        r = run_cli("--profile-tar", str(tar), "--client-out", str(co))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.impl(json.loads(r.stdout))["slow_sessions"], [7, 8, 9])
+        rows[0]["profile_tag"] = "s0000-small-ka"  # セルと合わないタグは拒否する
+        co.write_text("".join("BL-POINT %s\n" % json.dumps(x) for x in rows))
+        self.assertEqual(run_cli("--profile-tar", str(tar), "--client-out", str(co)).returncode, 1)
+
     def test_output_file_rules(self):
         tar, js = self.files()
         existing = self.d / "e.json"

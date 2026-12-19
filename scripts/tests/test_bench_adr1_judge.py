@@ -405,6 +405,9 @@ class DiagnosticSweep(unittest.TestCase):
                 self.assertEqual((v["status"], v["measured_status"], v["diagnostic"]), ("diagnostic", "saturated", sorted(extra)))
                 self.assertEqual(v["rps_by_conns"]["256"], 100000.0)  # 再計算用の値は残す
                 self.assertIn("server_cpu", v["conditions"])
+                md = j.render(doc)
+                self.assertIn("BLOCKED", md)
+                self.assertIn("large-rc / fandhe の事前のスイープ: diagnostic", md)
 
     def test_preflight_cli_exits_blocked_for_diagnostic_sweep(self):
         for extra, want in ((None, 0), ({"profile": "on"}, 2), ({"restart": "cell"}, 2)):

@@ -586,6 +586,12 @@ class SweepRounds(unittest.TestCase):
         self.assertEqual(sum(x.startswith("PROFSTOP") for x in ctl.lines), 16)
         self.assertEqual(out.count('"kind":"profile_unavailable"'), 16)
 
+    def test_profile_tag_base_offsets_the_window_numbers(self):
+        ctl = SweepCtl()
+        run_sweep(ctl, profile="on", profile_tag_base=2000)
+        tags = [x.split()[2] for x in ctl.lines if x.startswith("PROFSTART")]
+        self.assertEqual((tags[0], tags[-1]), ("s2000-small-ka", "s2015-large-rc"))
+
 
 def mode_args(**over):
     a = dict(sessions=0, restart="off", profile="off", perf_secs=0, ws_hold=0)
@@ -597,7 +603,7 @@ class ModeOptions(unittest.TestCase):
     def test_valid_combinations_pass(self):
         for over, explicit in (({}, None), ({"restart": "cell"}, None), ({"profile": "on"}, "on"), ({"restart": "cell", "profile": "on"}, "on"),
                                ({"sessions": 40, "profile": "ab", "perf_secs": 8}, "ab"), ({"sessions": 40, "profile": "on"}, None),
-                               ({"perf_secs": 8}, None), ({"ws_hold": 10}, None)):
+                               ({"perf_secs": 8}, None), ({"ws_hold": 10}, None), ({"profile": "on", "profile_tag_base": 3000}, "on")):
             b.check_mode_options(mode_args(**over), explicit)
 
     def test_invalid_combinations_are_refused(self):
@@ -605,7 +611,10 @@ class ModeOptions(unittest.TestCase):
                                      ({"profile": "ab"}, "ab", "on だけ"),
                                      ({"profile": "on", "perf_secs": 8}, "on", "--perf-secs 0"),
                                      ({"profile": "on"}, None, "--sessions"),  # 環境変数 BENCH_SESSION_PROFILE だけではスイープを採らない
-                                     ({"restart": "cell", "ws_hold": 10}, None, "--ws-hold")):
+                                     ({"restart": "cell", "ws_hold": 10}, None, "--ws-hold"),
+                                     ({"profile_tag_base": 1000}, None, "--profile-tag-base"),
+                                     ({"sessions": 40, "profile": "on", "profile_tag_base": 1000}, "on", "--profile-tag-base"),
+                                     ({"profile": "on", "profile_tag_base": -1}, "on", "0〜900000")):
             with self.assertRaises(b.Fail, msg=over) as cm:
                 b.check_mode_options(mode_args(**over), explicit)
             self.assertIn(word, str(cm.exception), over)

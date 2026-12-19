@@ -12,7 +12,7 @@
 #                VM・NAT の作成と削除は呼び出し側（benches/infra/README.md）。--dry-run は計画だけ表示し gcloud を呼ばない
 #                --profile on|ab: セッションの窓ごとに perf と VM の指標を採り（診断用。採取ありの回は判定が PASS にならない）、
 #                セルごとに畳んで ${out}/profile/<セル>.tar.gz へ回収する（#1311、benches/README.md）
-#                --sweep-only [--sweep-restart cell] [--sweep-profile on]: スイープだけ測って回収し、判定せずに診断用の preflight を残す（#1322）
+#                --sweep-only [--sweep-restart cell] [--sweep-profile on [--sweep-tag-base N]]: スイープだけ測って回収し、判定せずに診断用の preflight を残す（#1322）
 # - judge:       手元。`--sweep <結果 JSON>` か `--sweep-dir <生ログ>`、`--run-dir <セッションの生ログ>`、`--out <JSON>`。結果 JSON に
 #                セル別の判定・除外理由・T を残す。終了コード 0 PASS / 1 FAIL / 2 BLOCKED / 4 入力不正
 # - preflight / render: スイープだけの 4 条件評価 / 結果 JSON から Markdown
@@ -107,7 +107,7 @@ run_sweep_only() {
 }
 
 cmd_run() {
-    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof="" sweep_only=0 sw_restart="" sw_prof=""
+    local id="" out="" cells="${CELLS_DEFAULT}" dry=0 resume=0 prof="" sweep_only=0 sw_restart="" sw_prof="" sw_base=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --out-dir) out="${2:-}"; shift 2 ;;
@@ -118,6 +118,7 @@ cmd_run() {
             --sweep-only) sweep_only=1; shift ;;
             --sweep-restart) sw_restart="${2:-}"; shift 2 ;;
             --sweep-profile) sw_prof="${2:-}"; shift 2 ;;
+            --sweep-tag-base) sw_base="${2:-}"; shift 2 ;;
             -*) die_usage "run: 未知の引数 $1" ;;
             *) [ -z "${id}" ] || die_usage "run: run-id は 1 つだけ"; id="$1"; shift ;;
         esac
@@ -126,6 +127,7 @@ cmd_run() {
     case "${prof}" in "" | on | ab) ;; *) die_usage "run: --profile は on か ab" ;; esac
     case "${sw_restart}" in "" | cell) ;; *) die_usage "run: --sweep-restart は cell" ;; esac
     case "${sw_prof}" in "" | on) ;; *) die_usage "run: --sweep-profile は on" ;; esac
+    [ -z "${sw_base}" ] || { [[ "${sw_base}" =~ ^[0-9]{1,6}$ ]] && [ "${sw_base}" -le 900000 ] && [ -n "${sw_prof}" ]; } || die_usage "run: --sweep-tag-base は --sweep-profile on と併用する 0〜900000 の整数"
     # 判定の回の事前のスイープは使い回し・採取なしに限る（診断用のスイープは --sweep-only で別の --out-dir に測る）
     [ "${sweep_only}" = 1 ] || [ -z "${sw_restart}${sw_prof}" ] || die_usage "run: --sweep-restart・--sweep-profile は --sweep-only と併用する"
     [ "${sweep_only}" = 0 ] || [ -z "${prof}" ] || die_usage "run: --sweep-only は --profile（セッションの採取）と併用できない"
@@ -141,7 +143,7 @@ cmd_run() {
         "measure(sweep) ${id} -> ${out}/sweep" "measure(sessions x${SESSIONS}) ${id} cells=[${cells}] -> ${out}/sessions/client-<セル>.out" "judge -> ${out}/adr1-judge.json")
     [ -z "${prof}" ] || plan+=("profile(${prof}) ${id}: セル別に profile-fold → profile-pack → get -> ${out}/profile/<セル>.tar.gz（sha256 を照合）→ profile-summary")
     if [ "${sweep_only}" = 1 ]; then
-        plan=("${plan[@]:0:3}" "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}) ${id} -> ${out}/sweep")
+        plan=("${plan[@]:0:3}" "measure(sweep restart=${sw_restart:-off} profile=${sw_prof:-off}${sw_base:+ tag-base=${sw_base}}) ${id} -> ${out}/sweep")
         [ -z "${sw_prof}" ] || plan+=("profile(sweep) ${id}: profile-fold → profile-pack → get -> ${out}/profile/sweep.tar.gz（sha256 を照合）→ profile-summary")
         plan+=("preflight（判定しない） -> ${out}/sweep-preflight.json")
     fi
@@ -190,7 +192,9 @@ cmd_run() {
     cell_done() { slice_done "${out}/sessions/client-$1.out" "${out}/sessions/server-$1.log" && { [ -z "${prof}" ] || [ -s "${out}/profile/$1.tar.gz" ]; }; }
     local sw_serve="bash benches/adr1-judge.sh serve --max-seconds 3000" sw_extra=()
     [ -z "${sw_restart}" ] || sw_extra+=(--restart "${sw_restart}")
-    [ -z "${sw_prof}" ] || { sw_serve+=" --profile"; sw_extra+=(--profile on); }
+    # 採取ありは窓ごとに PROFSTART/PROFSTOP が挟まるため、セッションの採取と同じく窓あたり 20 秒の余裕を足す（2 実装 x 4 セル x 4 接続数 x 3 窓）
+    [ -z "${sw_prof}" ] || { sw_serve="bash benches/adr1-judge.sh serve --max-seconds $((3000 + 20 * 96)) --profile"; sw_extra+=(--profile on); }
+    [ -z "${sw_base}" ] || sw_extra+=(--profile-tag-base "${sw_base}")
     if ! slice_done "${out}/sweep/client-1.out" "${out}/sweep/server-1.log"; then
         BENCH_SERVER_CMD="${sw_serve}" \
             bash "${runsh}" measure "${id}" -- bash benches/adr1-judge.sh sweep-drive --install-oha ${sw_extra[@]+"${sw_extra[@]}"}
