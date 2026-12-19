@@ -122,5 +122,4 @@ FAIL の是非判断は人間レビューへ委ねる）。BLOCKED のみ非 0�
 `scripts/tests/run-nfr6-exclusive-tests.sh` が `benches/lib/exclusive.sh` のみを
 source し、`get_loadavg1` / `list_busy_process_names` をモック化して静穏判定・
 ロック相互排他・symlink 拒否・BLOCKED 相当の待機超過を cargo/oha/ネットワーク
-非依存で検証する。CI への常設組み込みは行わない（兄弟の accept セルフテストと
-同じ手動実行、`.claude/rules/ci.md` の schedule 負荷抑制と整合）。
+非依存で検証する。CI への常設組み込みは行わない（手動実行。`.claude/rules/ci.md` の schedule 負荷抑制と整合）。
