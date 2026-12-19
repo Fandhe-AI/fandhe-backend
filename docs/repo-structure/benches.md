@@ -113,7 +113,8 @@
 │                                        # 終了コードを検査する、PR #620 レビュー指摘対応）
 │   ├── infra/                          # gcloud で計測用 2 台構成（サーバ 8 vCPU・負荷生成機 8〜16 vCPU、
 │   │                                    # c3/c4）を作って測って消す手動実行専用スクリプト（イシュー #1077、
-│   │                                    # `run.sh`・`lib/gcp.sh`・`remote/bootstrap.sh`・README）。trap・
+│   │                                    # `run.sh`・`lib/gcp.sh`・`lib/safety.sh`（bash の版の検査・
+│   │                                    # 後始末の完走の検査）・`remote/bootstrap.sh`・README）。trap・
 │   │                                    # `--max-run-duration` 自己削除・watchdog・`verify-clean` の多段停止、
 │   │                                    # 1 回 10 USD 上限の作成前拒否、`--dry-run` を持つ。セルフテストは
 │   │                                    # `scripts/tests/run-bench-infra-tests.sh`（gcloud スタブ、CI 非配線）。

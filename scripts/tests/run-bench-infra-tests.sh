@@ -14,6 +14,15 @@ ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
 ng() { echo "FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
 check() { if "${@:2}"; then ok "$1"; else ng "$1"; fi; }
 
+# 資源を作る経路は bash 4.4 以上でしか動かない。PATH を絞るケースでも macOS の /bin/bash 3.2 を拾わないよう絶対パスで持つ
+BASH_NEW="$(command -v bash)"
+"${BASH_NEW}" -c '((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))' ||
+  { echo "エラー: PATH の先頭に bash 4.4 以上が必要です" >&2; exit 2; }
+# bash 3.2（macOS 標準）。無い環境では該当ケースを SKIP する
+BASH_OLD=""
+# shellcheck disable=SC2016 # 起動先の bash で展開させる
+if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then BASH_OLD=/bin/bash; fi
+
 BIN="${TMP}/bin"
 LOG="${TMP}/calls.log"
 mkdir -p "${BIN}"
@@ -78,11 +87,17 @@ runner_bg() {
   env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
     BENCH_RUN_ID=rtest BENCH_IAP_WAIT_SEC=0 "$@" >/dev/null 2>&1 &
 }
+# 本物の gcloud・ssh へ届かないことの保証: gcloud はスタブに解決され、ssh・scp は呼ばれたら記録して失敗する
+for c in ssh scp; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s/real-ssh"\nexit 99\n' "${c}" "${TMP}" >"${BIN}/${c}"
+  chmod +x "${BIN}/${c}"
+done
+check "gcloud はスタブに解決される" test "$(runner bash -c 'command -v gcloud')" = "${BIN}/gcloud"
 reset() { : >"${LOG}"; rm -f "${LOG}.vms" "${LOG}.sshn"; }
 
 # --- dry-run ---
 out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
-  bash "${RUN}" --dry-run run -- echo hi 2>&1)"
+  "${BASH_NEW}" "${RUN}" --dry-run run -- echo hi 2>&1)"
 check "dry-run は gcloud が PATH に無くても成功" test $? -eq 0
 check "dry-run: 両 VM に max-run-duration=4h" test "$(grep -c -- '--max-run-duration 4h' <<<"${out}")" -eq 2
 check "dry-run: 両 VM に termination-action DELETE" test "$(grep -c -- '--instance-termination-action DELETE' <<<"${out}")" -eq 2
@@ -300,6 +315,100 @@ runner STUB_SLEEP_ON="compute ssh" BENCH_WATCHDOG_SECONDS=2 bash "${RUN}" run --
 check "watchdog 期限切れ: 143 で終了" test $? -eq 143
 check "watchdog 期限切れ: 削除記録" cleanup_seen
 
+# --- 後始末の途中失敗（bash の版によらない）: 完走しなければ非 0 と警告。1 段が異常終了しても残存確認へ進む ---
+# 複製した benches/infra に異常終了を差し込む。本番のコードにはテスト用の抜け道を置かない
+inject() { # <名前> <ファイル> <差し込む先の行の正規表現> <差し込む行>
+  local d="${TMP}/inj-$1"
+  mkdir -p "${d}/benches/lib"
+  cp -R "${ROOT}/benches/infra" "${d}/benches/infra"
+  cp "${ROOT}/benches/lib/safe-out.sh" "${d}/benches/lib/"
+  awk -v re="$3" -v ins="$4" '{ print } $0 ~ re { print ins; n++ } END { exit n != 1 }' "${ROOT}/benches/infra/$2" >"${d}/benches/infra/$2"
+}
+run_injected() { # <名前> [env...]
+  local d="${TMP}/inj-$1"
+  shift
+  reset
+  err="$(runner BENCH_GIT_REF=0123456789abcdef0123456789abcdef01234567 "$@" bash "${d}/benches/infra/run.sh" run -- true 2>&1 >/dev/null)"
+  rc=$?
+}
+nonzero_and_warned() { [[ "${rc}" -ne 0 && "${err}" == *"後始末が完走していません（$1"* ]]; }
+nonzero_and_deleted() { [[ "${rc}" -ne 0 ]] && grep -q 'instances delete' "${LOG}"; }
+# 差し込みなしの複製は成功する（下の非 0 が複製の不備によるものでないことの確認）。複製は git の外なので origin を渡す
+export GIT_DIR
+GIT_DIR="$(git -C "${ROOT}" rev-parse --absolute-git-dir)"
+check "差し込み: 複製を作れる（なし）" inject none lib/gcp.sh '^bi_destroy_run\(\)' '  :'
+run_injected none
+check "差し込みなしの複製: rc 0" test "${rc}" -eq 0
+# shellcheck disable=SC2016 # 差し込んだ先で展開させる
+check "差し込み: 複製を作れる（削除の途中の未定義変数）" inject unbound lib/gcp.sh '^bi_destroy_run\(\)' '  : "${__bi_injected_unset}"'
+run_injected unbound
+check "後始末の途中で未定義変数: VM は作られている" grep -q 'instances create' "${LOG}"
+check "後始末の途中で未定義変数: 非 0" test "${rc}" -ne 0
+check "後始末の途中で未定義変数: 完走していないと警告する" grep -q '後始末が完走していません（資源の削除' <<<"${err}"
+check "後始末の途中で未定義変数: 残存確認へ進む（作成前と後の 2 回）" test "$(grep -c 'instances list' "${LOG}")" -eq 2
+check "差し込み: 複製を作れる（削除の途中の exit 0）" inject exit0 lib/gcp.sh '^bi_destroy_run\(\)' '  exit 0'
+run_injected exit0
+check "後始末の途中で exit 0: 非 0 と警告" nonzero_and_warned "資源の削除"
+check "差し込み: 複製を作れる（残存確認の途中の exit 0）" inject verify0 run.sh '^cmd_verify\(\)' '  exit 0'
+run_injected verify0
+check "残存確認の途中で exit 0: 非 0 と警告" nonzero_and_warned "残存確認"
+check "差し込み: 複製を作れる（計測の途中の exit 0）" inject main0 run.sh '^cmd_measure\(\)' '  exit 0'
+run_injected main0
+check "計測の途中で exit 0: 成功と扱わず、削除もする" nonzero_and_deleted
+unset GIT_DIR
+
+reset
+env PATH="${BIN}:${PATH}" STUB_LOG="${LOG}" BENCH_INFRA_OUT_BASE="${OUTB}" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b \
+  BENCH_RUN_ID=rtest BENCH_IAP_WAIT_SEC=0 STUB_SLEEP_ON="instances delete" bash "${RUN}" run -- true >/dev/null 2>"${TMP}/intr.err" &
+pid=$!
+for _ in $(seq 1 100); do grep -q 'instances delete' "${LOG}" && break; sleep 0.1; done
+kill -TERM "${pid}"
+wait "${pid}"
+check "後始末の最中の SIGTERM: 143 で終了" test $? -eq 143
+check "後始末の最中の SIGTERM: 中断を警告する" grep -q '後始末が中断されました' "${TMP}/intr.err"
+
+# --- bash 3.2（macOS 標準の /bin/bash）: 資源を作る前に拒否し、削除と残存確認は完走する ---
+if [[ -n "${BASH_OLD}" ]]; then
+  for sub in create "run -- true" "--dry-run run -- true"; do
+    reset
+    # shellcheck disable=SC2086 # サブコマンドを語に分けて渡す
+    err="$(runner "${BASH_OLD}" "${RUN}" ${sub} 2>&1 >/dev/null)"
+    rc=$?
+    check "bash 3.2: ${sub} は exit 2" test "${rc}" -eq 2
+    check "bash 3.2: ${sub} は版を示すエラーを出す" grep -q 'bash 4.4 以上が必要です' <<<"${err}"
+    check "bash 3.2: ${sub} は gcloud を呼ばない" test ! -s "${LOG}"
+  done
+  reset
+  : >"${LOG}.vms"
+  runner "${BASH_OLD}" "${RUN}" destroy rtest >/dev/null 2>&1
+  check "bash 3.2: destroy は rc 0" test $? -eq 0
+  check "bash 3.2: destroy は VM を zone 付きで削除する" grep -q 'instances delete fandhe-bench-rtest-server --zone asia-northeast1-b' "${LOG}"
+  runner "${BASH_OLD}" "${RUN}" verify-clean rtest >/dev/null 2>&1
+  check "bash 3.2: 削除後の verify-clean は rc 0" test $? -eq 0
+  reset
+  runner "${BASH_OLD}" "${RUN}" destroy rtest >/dev/null 2>&1
+  check "bash 3.2: destroy は対象 0 件でも完走する" test $? -eq 0
+  # 所有者指定（create・run の後始末）の経路は入口が拒否するため、lib を直接呼ぶ
+  # shellcheck disable=SC2016 # 起動先の bash で展開させる
+  owned_destroy() {
+    runner "${BASH_OLD}" -c 'set -euo pipefail; source "$1/gcp.sh"; source "$1/safety.sh"; bi_load_config
+      bi_cleanup_step t d bi_destroy_run rtest o1 && bi_cleanup_step t v bi_count_leftovers rtest && echo finished' _ "${ROOT}/benches/infra/lib" 2>/dev/null
+  }
+  reset
+  : >"${LOG}.vms"
+  check "bash 3.2: 所有者指定の削除と残存確認が完走する" test "$(owned_destroy)" = finished
+  check "bash 3.2: 所有者指定の削除は VM を削除する" grep -q 'instances delete fandhe-bench-rtest-server --zone asia-northeast1-b' "${LOG}"
+  check "bash 3.2: 所有者指定のディスク検索は VM のゾーンに限る" grep -q 'disks list --zones=asia-northeast1-b --filter=name="fandhe-bench-rtest-server"' "${LOG}"
+  reset
+  check "bash 3.2: 所有者指定で VM が 0 件でも完走する" test "$(owned_destroy)" = finished
+  # 3.2 では異常終了したサブシェルの終了コードが 0 になりうる。それでも完走と見なさない
+  # shellcheck disable=SC2016 # 起動先の bash で展開させる
+  out="$("${BASH_OLD}" -c 'source "$1"; f() { : "$nope_unset"; }; bi_cleanup_step t s f 2>/dev/null; echo "rc=$?"' _ "${ROOT}/benches/infra/lib/safety.sh")"
+  check "bash 3.2: 段の異常終了を失敗と扱う" test "${out}" = "rc=1"
+else
+  echo "SKIP: bash 3.2 の検査（/bin/bash が 3.x ではない）"
+fi
+
 # --- verify-clean / destroy ---
 reset
 runner STUB_LEFTOVER=1 bash "${RUN}" verify-clean rtest >/dev/null 2>&1
@@ -359,14 +468,14 @@ check "destroy は対象 0 件でも成功（冪等）" test $? -eq 0
 
 # --- PMU（#1214）---
 out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
-  BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard bash "${RUN}" --dry-run create 2>&1)"
+  BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=standard "${BASH_NEW}" "${RUN}" --dry-run create 2>&1)"
 check "PMU: サーバの作成にだけフラグが付く" test "$(grep -c -- '--performance-monitoring-unit standard' <<<"${out}")" -eq 1
 check "PMU: フラグはサーバの create 行" grep -q 'instances create fandhe-bench-rtest-server.*--performance-monitoring-unit standard' <<<"${out}"
 out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest \
-  BENCH_GCP_CLIENT_MACHINE=c4-standard-16 BENCH_GCP_CLIENT_PMU=architectural bash "${RUN}" --dry-run create 2>&1)"
+  BENCH_GCP_CLIENT_MACHINE=c4-standard-16 BENCH_GCP_CLIENT_PMU=architectural "${BASH_NEW}" "${RUN}" --dry-run create 2>&1)"
 check "PMU: クライアント側の指定は client の create 行" grep -q 'instances create fandhe-bench-rtest-client.*--performance-monitoring-unit architectural' <<<"${out}"
 check "PMU: 未指定ならサーバ行に付かない" bash -c "! grep 'instances create fandhe-bench-rtest-server' <<<\"\${1}\" | grep -q performance" _ "${out}"
-out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest bash "${RUN}" --dry-run run -- echo hi 2>&1)"
+out="$(PATH="/usr/bin:/bin" BENCH_GCP_PROJECT=example-proj BENCH_GCP_ZONE=asia-northeast1-b BENCH_RUN_ID=rtest "${BASH_NEW}" "${RUN}" --dry-run run -- echo hi 2>&1)"
 check "既定: PMU フラグも taskset も出ない" bash -c "! grep -qE 'performance-monitoring|taskset' <<<\"\${1}\"" _ "${out}"
 rej "PMU: C3 との組み合わせ" BENCH_GCP_SERVER_PMU=standard
 rej "PMU: enhanced" BENCH_GCP_SERVER_MACHINE=c4-standard-8 BENCH_GCP_SERVER_PMU=enhanced
@@ -446,10 +555,12 @@ check "budget-alert の未知引数は exit 2" test $? -eq 2
 # --- 秘密情報・静的検査 ---
 check "秘密のパターンがリポジトリにない" test -z "$(grep -rEn -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '"type": *"service_account"' -e 'AIza[0-9A-Za-z_-]{35}' -e 'ya29\.' -e 'ghp_[A-Za-z0-9]{20}' "${ROOT}/benches/infra" || true)"
 if command -v shellcheck >/dev/null 2>&1; then
-  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${ROOT}/benches/infra/remote/detach.sh" "${ROOT}/benches/infra/remote/detach-status.sh" "${BASH_SOURCE[0]}"
+  check "shellcheck 警告 0" shellcheck -x "${RUN}" "${ROOT}/benches/infra/lib/gcp.sh" "${ROOT}/benches/infra/lib/safety.sh" "${ROOT}/benches/infra/remote/bootstrap.sh" "${ROOT}/benches/infra/remote/detach.sh" "${ROOT}/benches/infra/remote/detach-status.sh" "${BASH_SOURCE[0]}"
 else
   echo "SKIP: shellcheck 未導入（brew install shellcheck 等で導入）"
 fi
+
+check "ssh・scp を直接呼んでいない" test ! -e "${TMP}/real-ssh"
 
 echo "== PASS=${PASS} FAIL=${FAIL}"
 [[ "${FAIL}" -eq 0 ]]

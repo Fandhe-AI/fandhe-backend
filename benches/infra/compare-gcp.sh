@@ -21,6 +21,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/safety.sh
+source "$SCRIPT_DIR/lib/safety.sh"
+bi_require_bash compare-gcp
 RUN_SH="${BENCH_COMPARE_RUN_SH:-$SCRIPT_DIR/run.sh}" # セルフテストが差し替える
 JOB="compare"
 
@@ -104,6 +107,7 @@ WORK="$(mktemp -d)"
 NAT_MINE=0
 ROUTER_MINE=0
 DONE=0
+COMPLETED=0 # 最後まで進んだら 1。途中で異常終了したのに rc=0 になる場合を成功と扱わない
 
 # 時間上限（強制終了つき）を付ける外部コマンドの実行。後始末の 1 つが止まっても、後続の削除と確認へ進むため。
 # timeout が無ければ作成前に拒否する（後始末に上限を付けられない環境では始めない）
@@ -200,29 +204,46 @@ verify_zero() {
   return "$bad"
 }
 
+# 失敗時に、VM を消す前に VM 上のログを時間上限付きで回収する
+save_failed_log() {
+  "$TMO" --kill-after=30 120 bash "$RUN_SH" exec "$RUN_ID" -- bash -c 'tail -n 300 ~/detached/compare/out.log' >"$WORK/out.log" 2>/dev/null
+  [[ -s "$WORK/out.log" ]] || return 0
+  mkdir -p "$RAW_BASE/failed-$STAMP-$$" && cp "$WORK/out.log" "$RAW_BASE/failed-$STAMP-$$/out.log"
+  log "失敗時の out.log を保存しました: $RAW_BASE/failed-$STAMP-$$/out.log"
+}
+
+# 作成に至らなかった場合は「見つからない」で失敗しうるため、削除の失敗では失敗を返さず、残存確認（verify_zero）で判定する
+delete_nat() {
+  ((!NAT_MINE)) || cgc compute routers nats delete bench-nat --router bench-router --region "$REGION" ||
+    log "NAT の削除は失敗または対象なし（残存確認で判定します）"
+  ((!ROUTER_MINE)) || cgc compute routers delete bench-router --region "$REGION" ||
+    log "Router の削除は失敗または対象なし（残存確認で判定します）"
+}
+
 cleanup() {
   local rc=$?
+  # EXIT trap の中で未定義変数を参照すると bash は rc=0 のまま終わるため、ここでは -u も外す（各段は bi_cleanup_step が -u を戻す）
+  set +eu
   ((DONE)) && exit "$rc"
   DONE=1
-  trap - EXIT INT TERM HUP
-  set +e
+  trap - EXIT
+  trap 'bi_cleanup_interrupted compare-gcp 130' INT
+  trap 'bi_cleanup_interrupted compare-gcp 143' TERM
+  trap 'bi_cleanup_interrupted compare-gcp 129' HUP
+  if ((rc == 0 && !COMPLETED)); then
+    log "警告: 処理が途中で異常終了しました"
+    rc=1
+  fi
   kill "${WATCHDOG_PID:-}" 2>/dev/null
   log "後始末を実行します"
   if [[ -n "${CREATED:-}" ]]; then
-    # 失敗時も、消す前に VM 上のログを時間上限付きで回収する
     if ((rc != 0)) && [[ ! -s "$WORK/out.log" ]]; then
-      "$TMO" --kill-after=30 120 bash "$RUN_SH" exec "$RUN_ID" -- bash -c 'tail -n 300 ~/detached/compare/out.log' >"$WORK/out.log" 2>/dev/null
-      if [[ -s "$WORK/out.log" ]]; then
-        mkdir -p "$RAW_BASE/failed-$STAMP-$$" && cp "$WORK/out.log" "$RAW_BASE/failed-$STAMP-$$/out.log"
-        log "失敗時の out.log を保存しました: $RAW_BASE/failed-$STAMP-$$/out.log"
-      fi
+      bi_cleanup_step compare-gcp "失敗時のログ回収" save_failed_log
     fi
-    cinfra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+    bi_cleanup_step compare-gcp "VM の削除" cinfra destroy "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
   fi
-  # 作成に至らなかった場合は「見つからない」で失敗しうるため、削除の失敗では rc を変えず、残存確認（verify_zero）で判定する
-  ((NAT_MINE)) && { cgc compute routers nats delete bench-nat --router bench-router --region "$REGION" || log "NAT の削除は失敗または対象なし（残存確認で判定します）"; }
-  ((ROUTER_MINE)) && { cgc compute routers delete bench-router --region "$REGION" || log "Router の削除は失敗または対象なし（残存確認で判定します）"; }
-  if verify_zero; then
+  bi_cleanup_step compare-gcp "NAT・Router の削除" delete_nat || rc=$((rc == 0 ? 1 : rc))
+  if bi_cleanup_step compare-gcp "残存確認" verify_zero; then
     log "残存資源 0 件を確認しました"
   else
     log "残存資源があります。手動で確認・削除してください"
@@ -331,4 +352,5 @@ log "未加工の回収物を保存しました: $RAW"
 infra exec "$RUN_ID" -- bash -c 'cat ~/detached/compare/out.log' >"$RAW/job.log" 2>/dev/null || log "警告: 実行ログを回収できません"
 
 if ((HISTORY)); then publish_history "$RAW"; fi
+COMPLETED=1
 log "計測は成功しました。後始末へ進みます"

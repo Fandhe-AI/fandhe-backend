@@ -60,7 +60,13 @@ exit 0
 STUB
 chmod +x "${BIN}/gcloud" "${TMP}/run.sh"
 
+# 本物の gcloud・ssh へ届かないことの保証: gcloud はスタブに解決され、ssh・scp は呼ばれたら記録して失敗する
+for c in ssh scp; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s/real-ssh"\nexit 99\n' "${c}" "${TMP}" >"${BIN}/${c}"
+  chmod +x "${BIN}/${c}"
+done
 export PATH="${BIN}:${PATH}"
+check "gcloud はスタブに解決される" test "$(command -v gcloud)" = "${BIN}/gcloud"
 export BENCH_GCP_PROJECT=testproj-12345 BENCH_GCP_ZONE=asia-northeast1-b BENCH_GCP_EXTERNAL_IP=none
 export BENCH_COMPARE_RUN_SH="${TMP}/run.sh" BENCH_COMPARE_TEST_SKIP_PUSH_CHECK=1
 BENCH_GIT_REF="$(git -C "${ROOT}" rev-parse HEAD)"
@@ -137,6 +143,50 @@ check "ssh 停止中の期限切れ: 期限で中断し、destroy と verify-cle
 check "確認（list）の失敗: 計測が成功でも非 0" test "$(rc_of lf)" != 0
 check "確認（list）の失敗: 残存ありと表示する" grep -q "残存" "${TMP}/lf.out"
 
+# --- 後始末・本体の途中の異常終了（bash の版によらない）。複製した benches/infra に差し込む ---
+inject() { # <名前> <差し込む先の行の正規表現> <差し込む行>
+  local d="${TMP}/inj-$1/benches"
+  mkdir -p "${d}" && cp -R "${ROOT}/benches/infra" "${d}/infra"
+  awk -v re="$2" -v ins="$3" '{ print } $0 ~ re { print ins; n++ } END { exit n != 1 }' "${ROOT}/benches/infra/compare-gcp.sh" >"${d}/infra/compare-gcp.sh"
+}
+run_injected() { # <名前> [環境変数 ...]
+  local saved="${WRAP}"
+  WRAP="${TMP}/inj-$1/benches/infra/compare-gcp.sh"
+  run_case "$@"
+  WRAP="${saved}"
+}
+failed_with() { [[ "$(rc_of "$1")" != 0 ]] && grep -q "$2" "${TMP}/$1.out"; }
+check "差し込み: 複製を作れる（なし）" inject none '^NAT_MINE=0$' ':'
+run_injected none T_STATUS=done
+check "差し込みなしの複製: rc 0" test "$(rc_of none)" = 0
+# shellcheck disable=SC2016 # 差し込んだ先で展開させる
+check "差し込み: 複製を作れる（後始末の未定義変数）" inject cgc '^cgc\(\)' 'cgc() { : "${__bi_injected_unset}"; }'
+run_injected cgc T_STATUS=done BENCH_GCP_EXTERNAL_IP=ephemeral
+check "開始前の確認が異常終了: 成功と扱わず、create しない" bash -c "[ \"\$(cat '${TMP}/cgc.rc')\" != 0 ] && ! grep -q 'run.sh create' '${TMP}/cgc.log'"
+check "差し込み: 複製を作れる（本体の途中の exit 0）" inject main0 '^log "VM の起動を待ちます' 'exit 0'
+run_injected main0 T_STATUS=done
+check "本体の途中で exit 0: 非 0 で、destroy と残存確認を呼ぶ" bash -c "[ \"\$(cat '${TMP}/main0.rc')\" != 0 ] && grep -q 'run.sh destroy' '${TMP}/main0.log' && grep -q 'run.sh verify-clean' '${TMP}/main0.log'"
+# shellcheck disable=SC2016 # 差し込んだ先で展開させる
+check "差し込み: 複製を作れる（Router 削除の途中の未定義変数）" inject del '^  trap - EXIT' '  cgc() { case "$*" in *delete*) : "${__bi_injected_unset}" ;; esac; command gcloud "$@"; }'
+run_injected del T_STATUS=done
+check "後始末の途中で未定義変数: 非 0 と警告" failed_with del "後始末が完走していません"
+check "後始末の途中で未定義変数: 残存確認へ進む" order del "run.sh destroy" "run.sh verify-clean"
+
+# --- bash 3.2（macOS 標準の /bin/bash）: 資源を作る前に拒否する ---
+# shellcheck disable=SC2016 # 起動先の bash で展開させる
+if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then
+  export T_LOG="${TMP}/old.log" T_STATE="${TMP}/old.state" T_LISTFAIL="${TMP}/old.listfail"
+  for a in "" --dry-run; do
+    BENCH_COMPARE_RAW_DIR="${TMP}/old.raw" BENCH_COMPARE_HISTORY_DIR="${TMP}/old.hist" /bin/bash "${WRAP}" ${a:+"$a"} >"${TMP}/old.out" 2>&1
+    echo $? >"${TMP}/old.rc"
+    check "bash 3.2${a:+ ${a}}: exit 2" test "$(rc_of old)" = 2
+    check "bash 3.2${a:+ ${a}}: 版を示すエラーを出す" grep -q 'bash 4.4 以上が必要です' "${TMP}/old.out"
+    check "bash 3.2${a:+ ${a}}: gcloud も run.sh も呼ばず、保存先も作らない" test ! -e "${T_LOG}" -a ! -e "${TMP}/old.raw"
+  done
+else
+  echo "SKIP: bash 3.2 の検査（/bin/bash が 3.x ではない）"
+fi
+
 run_case tt T_STATUS=done T_TAINT=1
 check "識別子らしき文字列: 非 0・履歴を置かない" bash -c "[ \"\$(cat '${TMP}/tt.rc')\" != 0 ] && [ ! -e '${TMP}/tt.hist' ]"
 check "識別子らしき文字列: 未加工は残す" bash -c "ls '${TMP}/tt.raw'/*/compare.md"
@@ -166,6 +216,8 @@ mkdir -p "${TMP}/mis" && cp -R "${FIX}/." "${TMP}/mis/" && echo '{"git_sha":"fff
 check "--publish-from: build-profile の commit と食い違う run-config は拒否" bash -c "BENCH_COMPARE_HISTORY_DIR='${TMP}/mis.hist' bash '${WRAP}' --publish-from='${TMP}/mis' >/dev/null 2>&1; [ \$? -ne 0 ] && [ ! -e '${TMP}/mis.hist' ]"
 check "不正なプロジェクト ID は拒否" bash -c "BENCH_GCP_PROJECT='a.*' bash '${WRAP}' --dry-run >/dev/null 2>&1; [ \$? -eq 2 ]"
 check "dry-run は gcloud を呼ばない" bash -c "T_LOG='${TMP}/dry.log' T_LISTFAIL=x bash '${WRAP}' --dry-run >/dev/null 2>&1; [ ! -e '${TMP}/dry.log' ]"
+
+check "ssh・scp を直接呼んでいない" test ! -e "${TMP}/real-ssh"
 
 echo "合計: PASS=${PASS} FAIL=${FAIL}"
 [[ "${FAIL}" -eq 0 ]]

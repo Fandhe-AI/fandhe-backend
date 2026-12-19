@@ -47,6 +47,9 @@ bash $S3 analyze --run-dir "$RUN" --out benches/reports/issue1107-s3-items.json 
 bash $S3 render --input benches/reports/issue1107-s3-items.json > benches/reports/issue1107-s3-items.md
 ```
 
+出力先の `issue1107-s3-items.*` は例の名前で、リポジトリには無い（本番の結果は `benches/reports/issue1107-s3-production.{json,md}`）。
+過去の結果を上書きしないよう、測り直すときは新しい名前にする。下の複数 VM の手順の `analyze` も同じ。
+
 `--dry-run --rounds 30 --m5-rounds 10 --seed 1` で予定表・子への環境変数・時間見積りを確認できる（静穏待ちとビルドを除き、M1/M3 約 75 分と M5 の計 3 時間前後）。
 GCP の c3-standard-8 での smoke（3 ラウンド）の実測では、静穏待ちを含む 1 セッションが M1/M3 約 87 秒・M5 約 325 秒で、本番の計測は約 8 時間になる。
 同じ smoke で `S3_SERVER_CPUS=0-3` / `S3_LOADGEN_CPUS=4-7` では M5 が飽和しなかった（`benches/reports/issue1107-s3-smoke.md`）。原因と対処は次節。

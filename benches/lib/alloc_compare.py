@@ -100,7 +100,7 @@ def growth_reason(cells, key, n):
     return "RPS 伸び %.1f%%（閾値 %.0f%%）" % (g, b.THR["rps_growth"]) if g >= b.THR["rps_growth"] else None
 
 
-def summarize(rounds, cells):
+def summarize(cells):
     out = {}
     for (arm, size, life, conns), per in sorted(cells.items()):
         ctl = cells.get((CONTROL, size, life, conns), {})
@@ -254,7 +254,7 @@ def main(argv):
     except b.Fail as e:
         print("エラー: %s" % e, file=sys.stderr)
         return 1
-    res = summarize(rounds, cells)
+    res = summarize(cells)
     if a.json_out:
         Path(a.json_out).write_text(json.dumps({"rounds": rounds, "cells": res}, ensure_ascii=False, indent=1) + "\n")
     print(render(rounds, res, meta, a.conns))
