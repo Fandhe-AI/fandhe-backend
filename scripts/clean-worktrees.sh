@@ -1,23 +1,15 @@
 #!/usr/bin/env bash
-# .claude/worktrees/ 残存ワークツリーの棚卸し・退避・削除。
-#
-# implement-issue-tree が作る per-issue の git worktree は、掃除が漏れると登録済みの古い
-# worktree や、`.git` ファイルの参照先を失って git worktree list に現れない「孤児」
-# ディレクトリとして蓄積し、ディスクを圧迫する（過去に約 160 ディレクトリ・約 97GB）。
-#
-# 安全基準（fail-closed、.claude/rules/security.md）:
-#   - 登録済みワークツリーは既定で削除しない（並列実行中の他セッションを壊さないため。
-#     locked / dirty は常に skip）。
-#   - 削除対象は .claude/worktrees/ 直下に実在し登録簿に存在しない孤児のみ。
-#   - 孤児は未コミット変更を git で判定できないため、削除前に source のみ（target/・
-#     node_modules/・.git を除く）を _/worktree-salvage/<dirname>.tar.gz へ退避する。
-#   - 既定は dry-run。--apply 指定時のみ削除・prune を実行する。
-#   - 登録の照合は物理パスで行う。登録簿を読めない・メイン worktree が載っていないときは
-#     何も分類せず終了コード 1 で止まる。
-#   - 削除パスは物理パスで .claude/worktrees/ 直下にあることを検証してから rm する。
-#     直下のリンクはリンク自体だけを消し、.claude/worktrees 自体がリンクなら何も消さない。
+# .claude/worktrees/ 残存ワークツリーの棚卸し・退避・削除（詳細: scripts/README.md）。
 #
 # 使い方: scripts/clean-worktrees.sh [--apply] [--no-salvage]
+# 安全基準（fail-closed、.claude/rules/security.md）:
+#   - 既定は dry-run。--apply 指定時のみ削除・prune を実行する。
+#   - 削除するのは .claude/worktrees/ 直下の孤児（登録簿に無いディレクトリ）だけ。登録済み・
+#     実行中の worktree と、それらを配下（任意の深さ）に含むディレクトリは消さない。
+#   - 登録の照合は物理パスで行う。登録簿を読めない・メイン worktree が載っていないときは
+#     何も消さず終了コード 1 で止まる。
+#   - 孤児は未コミット変更を判定できないため、削除前に source を _/worktree-salvage/ へ退避する。
+#   - 直下のリンクはリンク自体だけを消し、.claude/worktrees 自体がリンクなら何も消さない。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -110,6 +102,50 @@ registered_status() {
     return 1
 }
 
+worktree_list=""
+declare -a REGISTERED_PATHS=()
+
+# 登録簿を読み、worktree_list と REGISTERED_PATHS（物理パス）を更新する。
+# - エラー: git の失敗、またはメイン worktree が載っていない（照合が成り立たない）なら 1
+load_registry() {
+    local line path main_found=0
+    if ! worktree_list="$(git worktree list --porcelain)"; then
+        echo "エラー: git worktree list に失敗しました" >&2
+        return 1
+    fi
+    REGISTERED_PATHS=()
+    while IFS= read -r line; do
+        case "${line}" in
+            "worktree "*) path="${line#worktree }" ;;
+            *) continue ;;
+        esac
+        path="$(physical_dir "${path}" || printf '%s' "${path}")"
+        REGISTERED_PATHS+=("${path}")
+        if same_dir "${path}" "${MAIN_WORKTREE_ROOT}"; then main_found=1; fi
+    done <<<"${worktree_list}"
+    if [ "${main_found}" -ne 1 ]; then
+        echo "エラー: 登録簿にメイン worktree（${MAIN_WORKTREE_ROOT}）がありません" >&2
+        return 1
+    fi
+}
+
+# $1 自身またはその配下にある、登録済みか実行中の worktree を 1 件出力する。無ければ 1 を返す。
+# 親を 1 段ずつ比べるので、feat と feature を混同せず、表記の違いも same_dir で吸収できる。
+protected_worktree_in() {
+    local worktree ancestor
+    for worktree in "${SELF_WORKTREE}" "${REGISTERED_PATHS[@]}"; do
+        ancestor="${worktree}"
+        while [ -n "${ancestor}" ]; do
+            if same_dir "$1" "${ancestor}"; then
+                printf '%s' "${worktree}"
+                return 0
+            fi
+            ancestor="${ancestor%/*}"
+        done
+    done
+    return 1
+}
+
 current_path=""
 current_locked=0
 flush_record() {
@@ -131,9 +167,8 @@ flush_record() {
     current_locked=0
 }
 
-# プロセス置換は git の失敗を隠し、登録済みがすべて孤児に見えるため、先に変数へ受ける。
-if ! worktree_list="$(git worktree list --porcelain)"; then
-    echo "エラー: git worktree list に失敗したため中止します（何も削除していません）" >&2
+if ! load_registry; then
+    echo "==> 中止します（何も削除していません）" >&2
     exit 1
 fi
 
@@ -156,12 +191,6 @@ while IFS= read -r line; do
     esac
 done <<<"${worktree_list}"
 flush_record
-
-# メイン worktree は必ず登録簿に載る。載っていなければ照合が成り立っていないので中止する。
-if ! registered_status "${MAIN_WORKTREE_ROOT}" >/dev/null; then
-    echo "エラー: 登録簿にメイン worktree（${MAIN_WORKTREE_ROOT}）が無いため中止します（何も削除していません）" >&2
-    exit 1
-fi
 
 # --------------------------------------------------
 # .claude/worktrees/ 直下を走査し、登録済み / 孤児に分類する。
@@ -189,6 +218,11 @@ for entry in "${WORKTREES_ROOT}"/*/; do
         continue
     fi
 
+    if nested="$(protected_worktree_in "${real_path}")"; then
+        REGISTERED_REPORT+=("CONTAINS-WORKTREE  ${dirname_only}  size=${size}  mtime=${mtime}（配下に登録済みまたは実行中の worktree ${nested} があるため削除対象外）")
+        continue
+    fi
+
     ORPHAN_DIRS+=("${abs_path}")
     REGISTERED_REPORT+=("ORPHAN  ${dirname_only}  size=${size}  mtime=${mtime}（削除候補）")
 done
@@ -201,7 +235,7 @@ else
         echo "  ${line}"
     done
 fi
-echo "==> 登録済み（削除対象外）: $(( ${#REGISTERED_REPORT[@]} - ${#ORPHAN_DIRS[@]} )) 件 / 孤児（削除候補）: ${#ORPHAN_DIRS[@]} 件"
+echo "==> 登録済み等（削除対象外）: $(( ${#REGISTERED_REPORT[@]} - ${#ORPHAN_DIRS[@]} )) 件 / 孤児（削除候補）: ${#ORPHAN_DIRS[@]} 件"
 
 if [ "${APPLY}" -ne 1 ]; then
     echo "==> dry-run のため削除は行いません（実削除するには --apply を指定してください）"
@@ -223,6 +257,7 @@ skipped_count=0
 
 for abs_path in "${ORPHAN_DIRS[@]}"; do
     dirname_only="$(basename "${abs_path}")"
+    nested=""
 
     # 安全弁: 親の物理パスが .claude/worktrees/ と一致しない（途中がリンクで外部を指す）なら
     # 消さない（.claude/rules/security.md）。
@@ -246,6 +281,14 @@ for abs_path in "${ORPHAN_DIRS[@]}"; do
             skipped_count=$((skipped_count + 1))
             continue
         fi
+    fi
+
+    # 棚卸しと退避の間に worktree が登録されうるため、登録簿を読み直して確かめてから消す。
+    real_path="$(physical_dir "${abs_path}" || printf '%s' "${abs_path}")"
+    if ! load_registry || nested="$(protected_worktree_in "${real_path}")"; then
+        echo "==> 警告: '${dirname_only}' は登録済み worktree を含まないことを確認できないため削除をスキップします${nested:+（${nested}）}" >&2
+        skipped_count=$((skipped_count + 1))
+        continue
     fi
 
     if [ -L "${abs_path}" ]; then

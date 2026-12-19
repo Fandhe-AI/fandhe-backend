@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 PASS_COUNT=0
+SKIP_COUNT=0
 FAIL_COUNT=0
 
 fail() {
@@ -337,8 +338,97 @@ EOF
     rm -rf "${REPO10}" "${SHIM10}"
 done
 
+# 入れ子の worktree を持つリポジトリを作る。feat は孤児、feature は登録済み。
+# nest-<状態>/deep/wt に登録済みの worktree を置く。
+setup_nested_repo() {
+    local dir name
+    dir="$(setup_repo)"
+    (
+        cd "${dir}"
+        for name in clean dirty locked self; do
+            git worktree add -q -b "nest-${name}" ".claude/worktrees/nest-${name}/deep/wt" >/dev/null
+        done
+        echo "uncommitted" > .claude/worktrees/nest-dirty/deep/wt/dirty.txt
+        git worktree lock .claude/worktrees/nest-locked/deep/wt
+        git worktree add -q -b feature-branch .claude/worktrees/feature >/dev/null
+        mkdir .claude/worktrees/feat
+    )
+    printf '%s' "${dir}"
+}
+
+# 入れ子の worktree が残り、孤児の feat だけが消えたことを確かめる。
+assert_nested_kept() {
+    local label="$1" root="$2/.claude/worktrees" name
+    for name in clean locked self; do
+        assert_dir_kept "${label}: 入れ子の ${name} は残る" "${root}/nest-${name}/deep/wt"
+    done
+    if [ -f "${root}/nest-dirty/deep/wt/dirty.txt" ]; then
+        pass "${label}: 入れ子の dirty は未コミットの変更ごと残る"
+    else
+        fail "${label}: 入れ子の dirty の未コミットの変更が失われた"
+    fi
+    assert_dir_kept "${label}: 登録済みの feature は残る" "${root}/feature"
+    assert_dir_gone "${label}: 孤児の feat は削除される" "${root}/feat"
+}
+
+echo "===== ケース11: 配下に登録済み・実行中の worktree を含むディレクトリは削除されない ====="
+for mode in direct link; do
+    REPO11="$(setup_nested_repo)"
+    LINK_DIR11="$(mktemp -d)"
+    ln -s "${REPO11}" "${LINK_DIR11}/repo"
+    base11="${REPO11}"
+    if [ "${mode}" = link ]; then base11="${LINK_DIR11}/repo"; fi
+    out11="$(run_clean_in "${base11}" 2>&1)"
+    for name in clean dirty locked self; do
+        assert_contains "${mode}: nest-${name} は理由付きで削除対象外と表示する" "${out11}" "CONTAINS-WORKTREE  nest-${name}"
+    done
+    assert_contains "${mode}: feat は feature と混同せず孤児と判定する" "${out11}" "ORPHAN  feat  "
+    # 実行中の worktree から動かした後、メインからも動かす。
+    run_clean_in "${base11}/.claude/worktrees/nest-self/deep/wt" --apply --no-salvage >/dev/null 2>&1 || true
+    run_clean_in "${base11}" --apply --no-salvage >/dev/null 2>&1 || true
+    assert_nested_kept "${mode}" "${REPO11}"
+    rm -rf "${REPO11}" "${LINK_DIR11}"
+done
+
+echo "===== ケース12: 棚卸しの後に登録された worktree も、削除直前の再検証で守られる ====="
+REPO12="$(setup_repo)"
+(cd "${REPO12}" && git worktree add -q -b late-branch .claude/worktrees/late/wt >/dev/null)
+SHIM12="$(mktemp -d)"
+# 1 回目の git worktree list だけ late/wt のレコードを落とす。
+cat >"${SHIM12}/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "worktree list" ] && [ ! -e "${SHIM12}/called" ]; then
+    : >"${SHIM12}/called"
+    "${REAL_GIT}" "\$@" | awk 'BEGIN { RS = ""; ORS = "\n\n" } !/late\/wt/'
+    exit
+fi
+exec "${REAL_GIT}" "\$@"
+EOF
+chmod +x "${SHIM12}/git"
+out12="$(PATH="${SHIM12}:${PATH}" run_clean_in "${REPO12}" --apply --no-salvage 2>&1)" || true
+assert_contains "棚卸しの時点では late は孤児に見える" "${out12}" "ORPHAN  late"
+assert_contains "再検証で late の削除をスキップする" "${out12}" "削除 1 件 / スキップ 1 件"
+assert_dir_kept "棚卸しの後に登録された worktree は残る" "${REPO12}/.claude/worktrees/late/wt"
+rm -rf "${REPO12}" "${SHIM12}"
+
+echo "===== ケース13: 大文字・小文字の表記が違っても登録済みと判定する ====="
+REPO13="$(setup_nested_repo)"
+VARIANT13="$(dirname "${REPO13}")/$(basename "${REPO13}" | tr '[:lower:]' '[:upper:]')"
+if [ "${VARIANT13}" != "${REPO13}" ] && [ "${VARIANT13}" -ef "${REPO13}" ]; then
+    out13="$(run_clean_in "${VARIANT13}" 2>&1)" || true
+    assert_contains "表記違い: 直下の登録済みは REGISTERED" "${out13}" "REGISTERED[dirty]  wt-dirty"
+    assert_contains "表記違い: 入れ子の登録済みは CONTAINS-WORKTREE" "${out13}" "CONTAINS-WORKTREE  nest-dirty"
+    run_clean_in "${VARIANT13}" --apply --no-salvage >/dev/null 2>&1 || true
+    assert_dir_kept "表記違い: 直下の登録済みは残る" "${REPO13}/.claude/worktrees/wt-dirty"
+    assert_nested_kept "表記違い" "${REPO13}"
+else
+    echo "SKIP: 大文字・小文字の表記違い（一時ディレクトリのファイルシステムが大文字・小文字を区別する）"
+    SKIP_COUNT=$((SKIP_COUNT + 1))
+fi
+rm -rf "${REPO13}"
+
 echo "===================================="
-echo "PASS: ${PASS_COUNT} / FAIL: ${FAIL_COUNT}"
+echo "PASS: ${PASS_COUNT} / FAIL: ${FAIL_COUNT} / SKIP: ${SKIP_COUNT}"
 if [ "${FAIL_COUNT}" -ne 0 ]; then
     exit 1
 fi

@@ -587,6 +587,8 @@ bash scripts/clean-worktrees.sh --apply --no-salvage  # 退避せずに削除
 - 登録の照合は物理パス（`pwd -P`）で行うため、リポジトリへシンボリックリンク経由で入っても
   登録済みの worktree は削除候補にならない。`git worktree list` に失敗したとき、または結果に
   メイン worktree が載っていないときは、何も削除せず終了コード 1 で止まる。
+- 登録済みまたは実行中の worktree を配下（任意の深さ）に含むディレクトリ（例: `feat/x` の
+  `feat`）は `CONTAINS-WORKTREE` と表示し、削除しない。削除の直前にも登録簿を読み直して確かめる。
 - 削除の直前に、物理パスで `.claude/worktrees/` 直下にあることを再検証する（symlink・
   パストラバーサル対策）。直下のリンクはリンク自体だけを消し、リンク先には触れない。
   `.claude/worktrees` 自体がリンクの場合は、孤児があっても削除をスキップする。
