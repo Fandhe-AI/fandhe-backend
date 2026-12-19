@@ -107,18 +107,34 @@ async fn non_uppercase_options_is_not_a_preflight() {
         );
         let response = roundtrip(&server, request.as_bytes()).await;
 
+        let (head, body) = response
+            .split_once("\r\n\r\n")
+            .expect("head/body separator");
+        let values = |name: &str| -> Vec<&str> {
+            head.lines()
+                .skip(1)
+                .filter_map(|line| line.split_once(": "))
+                .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value)
+                .collect()
+        };
+
         assert!(
-            response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"),
+            head.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"),
+            "{response}"
+        );
+        assert_eq!(
+            values("Access-Control-Allow-Origin"),
+            ["https://app.example.com"],
             "{response}"
         );
         assert!(
-            response.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"),
+            values("Access-Control-Allow-Methods").is_empty(),
             "{response}"
         );
-        assert!(
-            !response.contains("Access-Control-Allow-Methods"),
-            "{response}"
-        );
+        assert!(values("Content-Type").is_empty(), "{response}");
+        assert_eq!(values("Content-Length"), ["0"], "{response}");
+        assert_eq!(body, "", "{response}");
     }
 }
 

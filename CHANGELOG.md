@@ -9,10 +9,6 @@
 
 ### Changed
 
-- `fandhe-backend-plugin-cors`: `is_preflight` がメソッドの大文字小文字を区別するようになりました（RFC 9110 9.1）。
-  `options` や `Options` はプリフライトと判定しません。`Router` は以前から完全一致で照合するため、これらの要求は
-  従来も `options_fallback` に届かず、その応答（405 など）に `Server::cors` の CORS ヘッダが付くようになる点だけが変わります。
-  ブラウザのプリフライトは常に大文字の `OPTIONS` なので影響しません。
 - **破壊的変更** `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）: 要求行の request-target に `#` を含む要求を 400 で拒否するようにしました（#1306、RFC 9112 3.2）。従来は `/#a` をそのままハンドラへ渡していました。`%23` は対象外で従来どおりです。`#` を含む target に頼る場合は `%23` へ変えてください。
 - `fandhe-backend-core`: listen backlog の既定を 128 から 1024 に上げました（イシュー #1283。人の判断による）。
   `Server::bind`・`RebindHandle::rebind`・`unstable-per-core` の `PerCoreRebindHandle::rebind` のすべてに効きます。
@@ -46,6 +42,10 @@
   `unsafe` はなく、時刻は秒単位で thread-local にキャッシュします（ヒープ確保なし）。
   `Response::serialize` / `serialize_into` / `serialize_chunked_head` /
   `serialize_streaming_head_http10` は従来どおり `Date` を付けません。
+- `fandhe-backend-plugin-cors`: `is_preflight` がメソッドの大文字小文字を区別するようになりました（RFC 9110 9.1）。
+  `options` や `Options` はプリフライトと判定しません。`Router` は以前から完全一致で照合するため、これらの要求は
+  従来も `options_fallback` に届かず、その応答（405 など）に `Server::cors` の CORS ヘッダが付くようになる点だけが変わります。
+  ブラウザのプリフライトは常に大文字の `OPTIONS` なので影響しません。
 
 ### Removed
 
