@@ -170,6 +170,34 @@ impl AuditEvent {
 ///   `docs/design/tracing-integration.md`）を経路に使わないこと。
 /// - **低頻度前提**: イベントは越境試行時のみ発火する低頻度イベントである
 ///   （高頻度パスでの同期コスト積み上げを心配する必要はない）。
+///
+/// # Examples
+///
+/// ハンドラから呼ぶ例（時刻と所有権の判定は省略）。
+///
+/// ```
+/// use std::sync::Arc;
+/// use fandhe_backend_http::response::Response;
+/// use fandhe_backend_plugin_hub_wiring::{
+///     AuditContext, AuditSink, MemoryAuditSink, TenantGate, TenantLookupOutcome,
+/// };
+/// use fandhe_backend_routes::Router;
+///
+/// // 実運用では利用者が実装した `AuditSink` を渡す。
+/// let sink: Arc<dyn AuditSink> = Arc::new(MemoryAuditSink::new());
+/// let router = Router::new().route("GET", "/items/1", move |head, _body| {
+///     let Ok(tenant) = TenantGate::verified(head) else {
+///         return Response::empty(401);
+///     };
+///     let outcome: TenantLookupOutcome<Vec<u8>> = TenantLookupOutcome::CrossTenantAttempt;
+///     let ctx = AuditContext::new(tenant.org_id(), head.method(), head.path(), "items-api");
+///     match outcome.resolve(&*sink, &ctx, 0) {
+///         Some(item) => Response::new(200, item),
+///         None => Response::empty(404),
+///     }
+/// });
+/// # let _ = router;
+/// ```
 pub trait AuditSink: Send + Sync {
     /// 監査イベントを記録する。上記契約（非ブロッキング・非 lossy）を守ること。
     fn record(&self, event: AuditEvent);
