@@ -810,6 +810,41 @@ jobs:
       - name: run-ai-autonomy-accept-tests.sh（ai-autonomy-accept.sh のセルフテスト）
         run: bash scripts/tests/run-ai-autonomy-accept-tests.sh
 
+      # 第三者検証の採点・集計と、ベンチの道具のセルフテスト。合成データと偽のコマンドだけを使い、
+      # 実際の計測・ビルド・クラウドの操作はしない。計測そのものは従来どおり手動で行う。
+      - name: run-third-party-feasibility-tests.sh（third-party-feasibility-verify.sh のセルフテスト）
+        run: bash scripts/tests/run-third-party-feasibility-tests.sh
+
+      - name: run-third-party-stability-tests.sh（third-party-stability-aggregate.sh のセルフテスト）
+        run: bash scripts/tests/run-third-party-stability-tests.sh
+
+      - name: run-bench-band-majority-tests.sh（一次判定の 3 帯域・多数決のセルフテスト）
+        run: bash scripts/tests/run-bench-band-majority-tests.sh
+
+      - name: run-bench-open-loop-tests.sh（benches/lib/open-loop.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-open-loop-tests.sh
+
+      - name: run-bench-probe-null-tests.sh（上限プローブの描画・匿名化のセルフテスト）
+        run: bash scripts/tests/run-bench-probe-null-tests.sh
+
+      - name: run-bench-loadgen-ceiling-tests.sh（benches/loadgen-ceiling.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-loadgen-ceiling-tests.sh
+
+      - name: run-bench-reject-tests.sh（benches/bench-reject.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-reject-tests.sh
+
+      - name: run-bench-aa-mde-tests.sh（benches/aa-mde.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-aa-mde-tests.sh
+
+      - name: run-bench-world-fastest-spikes-tests.sh（スパイク結果の集約のセルフテスト）
+        run: bash scripts/tests/run-bench-world-fastest-spikes-tests.sh
+
+      - name: run-bench-accept-ab-tests.sh（accept-ab の集計 のセルフテスト）
+        run: bash scripts/tests/run-bench-accept-ab-tests.sh
+
+      - name: run-bench-baseline-tests.sh（2 台構成の計測・判定の道具 のセルフテスト）
+        run: bash scripts/tests/run-bench-baseline-tests.sh
+
   # --------------------------------------------------
   # pay-for-what-you-use 検証（TASK-2.2、#19）: プラグイン feature 無効時に当該
   # プラグインの依存クレート・unsafe・コードが 0 件であることを機械的に PASS/FAIL

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-bench-baseline-tests.sh: benches/baseline-2host.sh・lib/baseline_2host.py のオフライン検査（手動実行、イシュー #1091）。
+# run-bench-baseline-tests.sh: benches/baseline-2host.sh・lib/baseline_2host.py のオフライン検査（ci.yml の unsafe-triage ジョブから呼ばれる。イシュー #1091）。
 # - 合成入力で CPU 窓の集計・パーサ・版の解決を確かめる。gcloud・oha・実サーバは使わない
 # - 終了コード: 0 全 PASS / 1 FAIL あり
 set -uo pipefail

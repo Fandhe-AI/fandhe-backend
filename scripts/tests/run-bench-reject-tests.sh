@@ -2,7 +2,7 @@
 # benches/bench-reject.sh の組み立て・ガードのセルフテスト（イシュー #1086）。
 # - 組み立て: スタブ入力（計測なし）から result.json を作り、スキーマ検証と値を確かめる
 # - ガード: 不正な設定がビルド・計測の前に exit 2 で止まること
-# 手動実行（CI 常設はしない）: bash scripts/tests/run-bench-reject-tests.sh
+# ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-reject-tests.sh
 # 前提: jq。スキーマ検証は python3 + jsonschema がある場合だけ行い、無ければ SKIP を表示する。
 
 set -uo pipefail
