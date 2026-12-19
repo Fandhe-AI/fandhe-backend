@@ -21,7 +21,11 @@ API Reference セクションは fandhe-backend の公開 API を横断的に俯
 - [ルーティング API（routes）](../docs/api/router-api.md) — `Router` と関連型の
   ルート登録・ディスパッチ契約
 - [プラグイン設定 API](../docs/api/plugin-config-api.md) — 各プラグイン
-  （`crates/plugin-*`）の feature 名・登録方法・Config 型・既定値の横断一覧
+  （`crates/plugin-*`）の feature 名・登録方法・横断の契約の一覧（索引）。設定の詳細は分冊にある
+  - [WebSocket](../docs/api/plugin-config-websocket-api.md)
+  - [HTTP 系（GraphQL・OpenAPI・CORS・圧縮・静的配信・tracing）](../docs/api/plugin-config-http-api.md)
+  - [WebRTC 系](../docs/api/plugin-config-webrtc-api.md)
+  - [認証・CSRF 系](../docs/api/plugin-config-auth-api.md)
 
 curl 例を含む使い方の詳細は [feature 構成別サンプル](../docs/guide/feature-samples.md)
 を参照してください（本セクションでは重複させません）。GitHub 上の実体は
