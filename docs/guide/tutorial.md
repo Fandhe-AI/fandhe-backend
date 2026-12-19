@@ -6,8 +6,13 @@
 
 ## 1. 最小サーバ
 
-まず [`getting-started.md`](./getting-started.md) の手順で `examples/minimal.rs` を
-動かし、`Server` + `Router` の基本構成を確認してください。
+まず [`getting-started.md`](./getting-started.md) の 1〜3 節に沿って最小サーバを書いて動かし、
+`Server` + `Router` の基本構成を確認してください。リポジトリをクローンしている場合は、同じ構成の
+example も動かせます。
+
+```bash
+cargo run --example minimal -p fandhe-backend-core
+```
 
 `fandhe_backend_core::lib.rs` のクレート doc にも、`cargo test --doc` で検証される
 クイックスタートの doc test があります。ソースを直接読みたい場合は
@@ -62,8 +67,8 @@ let server = Server::new()
 > 非同期チャネルへの送信・別タスクでの I/O 実行に留めます
 > （[`.claude/rules/coding-rust.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/coding-rust.md)、実装パターンの
 > 詳細根拠は [`AGENTS.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/AGENTS.md) を参照）。実際のプロダクション実装は
-> `crates/plugin-tracing` の `TracingMiddleware`（非同期・バッファ済み I/O）を参照して
-> ください。
+> `crates/core/src/server.rs` の `TracingMiddleware`（`tracing` feature 限定のアダプタ）と、
+> 記録と非同期・バッファ済み I/O を担う `crates/plugin-tracing` を参照してください。
 
 > **ステータス付きアクセスログが必要な場合**: `on_response` はステータスを
 > 受け取らないため、`GET /path 200 3ms` のようなログを出したい場合は
@@ -98,7 +103,7 @@ cargo tree -p fandhe-backend-core --features websocket  # websocket 依存が出
 
 ## 次のステップ
 
-- 他 feature（graphql / webrtc 系 / tracing / openapi / hub-wiring）の最小サンプルは
+- 他 feature（graphql / webrtc 系 / tracing / openapi / hub-wiring / jwt / csrf 等）の最小サンプルは
   [`feature-samples.md`](./feature-samples.md) を参照してください
 - プラグイン境界の設計判断（なぜこのパターンを採用したか）は
   [`docs/design/plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md) を参照してください
