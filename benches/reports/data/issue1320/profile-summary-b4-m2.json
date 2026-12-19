@@ -1,63 +1,9 @@
 {
- "schema": "session-profile/v1",
- "cells": [
-  {
-   "impl": "actix",
-   "cell": "large-rc",
-   "recorded": 10,
-   "unavailable": {},
-   "vm_median": {
-    "ctxt_per_s": 32459.35,
-    "irq_rate": 0.0,
-    "net_rx_pinned_per_s": 209477.35,
-    "nic_irq_pinned_frac": 0.4105,
-    "softirq_rate": 0.2711,
-    "steal_rate": 0.0
-   },
-   "rps_ratio_on_off": {
-    "status": "insufficient",
-    "n_on": 10,
-    "n_off": 0
-   }
-  },
-  {
-   "impl": "fandhe",
-   "cell": "large-rc",
-   "recorded": 10,
-   "unavailable": {},
-   "vm_median": {
-    "ctxt_per_s": 9378.3,
-    "irq_rate": 0.0,
-    "net_rx_pinned_per_s": 213790.85,
-    "nic_irq_pinned_frac": 0.4158,
-    "softirq_rate": 0.2607,
-    "steal_rate": 0.0
-   },
-   "rps_ratio_on_off": {
-    "status": "insufficient",
-    "n_on": 10,
-    "n_off": 0
-   }
-  },
-  {
-   "impl": "fandhe-aa",
-   "cell": "large-rc",
-   "recorded": 10,
-   "unavailable": {},
-   "vm_median": {
-    "ctxt_per_s": 9441.45,
-    "irq_rate": 0.0,
-    "net_rx_pinned_per_s": 214303.3,
-    "nic_irq_pinned_frac": 0.4153,
-    "softirq_rate": 0.262,
-    "steal_rate": 0.0
-   },
-   "rps_ratio_on_off": {
-    "status": "insufficient",
-    "n_on": 10,
-    "n_off": 0
-   }
-  }
- ],
- "folded": []
+"schema":"session-profile/v1",
+"cells":[
+{"impl":"actix","cell":"large-rc","recorded":10,"unavailable":{},"vm_median":{"ctxt_per_s":32459.35,"irq_rate":0.0,"net_rx_pinned_per_s":209477.35,"nic_irq_pinned_frac":0.4105,"softirq_rate":0.2711,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":10,"n_off":0}},
+{"impl":"fandhe","cell":"large-rc","recorded":10,"unavailable":{},"vm_median":{"ctxt_per_s":9378.3,"irq_rate":0.0,"net_rx_pinned_per_s":213790.85,"nic_irq_pinned_frac":0.4158,"softirq_rate":0.2607,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":10,"n_off":0}},
+{"impl":"fandhe-aa","cell":"large-rc","recorded":10,"unavailable":{},"vm_median":{"ctxt_per_s":9441.45,"irq_rate":0.0,"net_rx_pinned_per_s":214303.3,"nic_irq_pinned_frac":0.4153,"softirq_rate":0.262,"steal_rate":0.0},"rps_ratio_on_off":{"status":"insufficient","n_on":10,"n_off":0}}
+],
+"folded":[]
 }

@@ -113,7 +113,7 @@ CPU/req には定義が 2 つある。**どちらもハーネスの集計では�
 - 腕の順序: セッションごとに 4 腕を回転させ、4 セッションごとに向きを反転（`round_order`。8 セッションで 1 周、80 回で 10 周）。#1140 もラウンドごとに順を入れ替えたが、#1140 は 6 ラウンドで 1 プロセスを 3 セルに使い回した。本書は**毎回再起動**する。
 - 実行ファイル（sha256 の先頭 12 桁）: glibc・glibcaa `76bc7c3b3aff`、mimalloc `ab889a6a936e`、jemalloc `2561375c4ca3`。
 - 費用の見込みは、試し測り 0.42 USD（約 12 分）、本計測 2.65 USD（約 77 分）。請求額ではない。3 件の合計は 7.52 USD（上限 9 USD）で、段階ごとの表は #1320 の報告書 8 節。
-- 後片付け: VM → NAT → Router の順に削除し、instances・disks・addresses・resource-policies・routers の 5 種とも rc=0・0 件・stderr 0 バイトを 2 者が確認した（出力は #1320 の報告書 8 節）。ネットワーク・サブネット・ファイアウォールは残した。
+- 後片付け: VM → NAT → Router の順に削除し、instances・disks・addresses・resource-policies・routers の 5 種とも rc=0・0 件・stderr 0 バイトだった（出力と確認の経緯は #1320 の報告書 8 節）。ネットワーク・サブネット・ファイアウォールは残した。
 
 ## 9. 再現
 
@@ -169,11 +169,12 @@ EOF
 
 ## 11. 成果物と生データ
 
-`benches/reports/data/issue1321/`（匿名化で書き換えたフィールドは無い。ツールの出力のまま）:
+`benches/reports/data/issue1321/`（匿名化で書き換えたフィールドは無い。JSON は差分を小さくするため改行と字下げだけを詰めた。キーと値はツールの出力のまま）:
 
 - `sessions-lock.csv`: 回ごとのロック待ち・ctxt/s・RPS（320 回。CPU/req の列は、この入力では空欄）
 - `sessions-cpu-rss.csv`: 回ごとの CPU/req・RSS・p99・最小コア busy（320 回）
-- `profile-compare.json`: 速い回と遅い回の比較（`profile-compare/v1`）。`profile-summary.json`: 腕ごとの VM 指標（`session-profile/v1`）。`lock-callers.csv`: glibc 系のロック待ちの直接の呼び出し元
+- `profile-summary.json`: 腕ごとの VM 指標（`session-profile/v1`）。`lock-callers.csv`: glibc 系のロック待ちの直接の呼び出し元（数え方は #1320 の報告書 11 節）
+- 関数ごとの速い回と遅い回の比較（`profile-compare`）は、本書の表に使っていないので入れていない。9 節のコマンドで生の tar から作れる
 
 生ログとプロファイルの tar は git に入れず、リポジトリの外に保管（sha256）:
 

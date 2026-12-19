@@ -117,7 +117,7 @@ RPS は 3 窓の中央値。基準は **c=256 の比 < 0.95**（事前登録 4.2
 
 - VM 組・commit・実行ファイル・プロファイルの採り方は `issue1320-malloc-arena-max.md` 8 節と共通。1 窓 10 秒（接続数ごとに warmup 2 秒）、`MALLOC_ARENA_MAX` は未設定。順序は a1 → b1、各スイープの中は fandhe → actix。
 - 費用の見込みは a1 0.76 USD（約 22 分）、b1 0.75 USD（約 22 分）。請求額ではない。3 件の合計は 7.52 USD（上限 9 USD）で、段階ごとの表は #1320 の報告書 8 節。
-- 後片付け: VM → NAT → Router の順に削除し、instances・disks・addresses・resource-policies・routers の 5 種とも rc=0・0 件・stderr 0 バイトを 2 者が確認した（出力は #1320 の報告書 8 節）。ネットワーク・サブネット・ファイアウォールは残した。
+- 後片付け: VM → NAT → Router の順に削除し、instances・disks・addresses・resource-policies・routers の 5 種とも rc=0・0 件・stderr 0 バイトだった（出力と確認の経緯は #1320 の報告書 8 節）。ネットワーク・サブネット・ファイアウォールは残した。
 
 ## 9. 再現
 
@@ -156,7 +156,7 @@ EOF
 
 ## 11. 成果物と生データ
 
-`benches/reports/data/issue1322/`（匿名化で書き換えたフィールドは無い。ツールの出力のまま）:
+`benches/reports/data/issue1322/`（匿名化で書き換えたフィールドは無い。JSON は差分を小さくするため改行と字下げだけを詰めた。キーと値はツールの出力のまま）:
 
 - `sweep-preflight-{a1,b1}.json`: 接続数ごとの RPS と飽和の条件（`status` は `diagnostic`）
 - `windows-lock-{a1,b1}.csv`: 窓ごとのロック待ち・ctxt/s・RPS（各 96 窓。CPU/req の列は、この入力では空欄）
