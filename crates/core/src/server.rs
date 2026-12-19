@@ -2211,7 +2211,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
     // 接続単位で再利用する送信バッファ。keep-alive 接続の通常応答経路・gate 拒否経路
     // （下記 2 箇所）で、応答ごとの `Vec` 新規確保を接続の生存期間で 1 回に減らす
     // （`crate::send_buffer::SendBuffer` の doc を参照）。エラー応答・503・501 等の直後に
-    // `return` する一発経路は効果が薄いため対象外で、`Response::serialize` を直接使う。
+    // `return` する一発経路は効果が薄いため対象外で、`serialize_close_with_date` を使う。
     let mut send_buf = SendBuffer::new();
     // 接続の総生存期間・keep-alive 中の総リクエスト数を計測する（`.claude/rules/security.md`
     // のリソース枯渇観点。DEFAULT_READ_TIMEOUT の doc・Server::max_connection_lifetime /
@@ -2996,7 +2996,6 @@ pub(crate) mod legacy_connection;
 // `TcpStream` を明示的に参照し、`handle_connection` の型パラメータ `S` が
 // 実ソケットに対しても解決可能であること（`BoundServer::run` の呼び出しが
 // 成立すること）をコンパイル時に保証する。
-#[allow(dead_code)]
 fn _assert_handle_connection_accepts_tcp_stream(
     server: &Server,
     stream: TcpStream,
