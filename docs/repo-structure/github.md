@@ -7,6 +7,10 @@
 │   ├── actionlint.yaml                 # actionlint の設定。`runs-on` のセルフホストのラベルとして
 │   │                                    # 軽量 job 用の `gha-light-public` だけを許可する
 │   ├── workflows/
+│   │   ├── ci.yml                      # 品質ゲート（必須チェック）。`unsafe-triage` ジョブは unsafe の
+│   │   │                                # ラチェットに加え、`scripts/tests/` のうちビルド・ネットワーク不要で
+│   │   │                                # 短いセルフテストをまとめて実行する（変更検知では省かない。
+│   │   │                                # 各テストが CI の対象かは `scripts/README.md` の表）
 │   │   ├── pages.yml                   # docs サイトのビルド・GitHub Pages デプロイ（setup-github-pages
 │   │   │                                # スキルが管理。main への push と手動実行で起動。監視パスの
 │   │   │                                # 追加は `sgp:user-paths` 区間の中だけに書く。PR 段階の

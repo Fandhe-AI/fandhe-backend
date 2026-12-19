@@ -784,6 +784,32 @@ jobs:
       - name: run-openapi-ts-negative-tests.sh（openapi-ts-negative.sh のセルフテスト）
         run: bash scripts/tests/run-openapi-ts-negative-tests.sh
 
+      # 受け入れ検証（scripts/accept/）の判定ロジックのセルフテスト。本体は cargo のビルドや負荷計測を
+      # 伴うため CI では実行しない。いずれもネットワーク・cargo ビルド不要（bash・awk・jq だけで動く）。
+      - name: run-openapi-accept-tests.sh（openapi-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-openapi-accept-tests.sh
+
+      - name: run-hub-wiring-accept-tests.sh（hub-wiring-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-hub-wiring-accept-tests.sh
+
+      - name: run-jwt-verify-accept-tests.sh（jwt-verify-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-jwt-verify-accept-tests.sh
+
+      - name: run-plugin-mechanism-accept-tests.sh（plugin-mechanism-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-plugin-mechanism-accept-tests.sh
+
+      - name: run-webrtc-accept-tests.sh（webrtc-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-webrtc-accept-tests.sh
+
+      - name: run-graphql-accept-tests.sh（graphql-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-graphql-accept-tests.sh
+
+      - name: run-websocket-accept-tests.sh（websocket-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-websocket-accept-tests.sh
+
+      - name: run-ai-autonomy-accept-tests.sh（ai-autonomy-accept.sh のセルフテスト）
+        run: bash scripts/tests/run-ai-autonomy-accept-tests.sh
+
   # --------------------------------------------------
   # pay-for-what-you-use 検証（TASK-2.2、#19）: プラグイン feature 無効時に当該
   # プラグインの依存クレート・unsafe・コードが 0 件であることを機械的に PASS/FAIL
