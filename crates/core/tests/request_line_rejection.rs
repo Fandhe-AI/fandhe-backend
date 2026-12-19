@@ -1,7 +1,8 @@
 //! 要求行の拒否（RFC 9112 3 / 3.2、イシュー #1306）の統合テスト。
 //!
-//! 要求先（origin-form）に `#` を含む要求は 400 で拒否し、パーセントエンコードされた `%23` は
-//! 拒否しない。
+//! - 要求先（origin-form）に `#` を含む要求は 400 で拒否し、パーセントエンコードされた `%23` は
+//!   拒否しない
+//! - 未対応の HTTP 版は 505、版の形をしていない token は 400 で拒否する
 
 use fandhe_backend_core::Server;
 use fandhe_backend_core::server::{Handler, handle_connection};
@@ -64,4 +65,16 @@ async fn fragment_in_target_is_rejected_with_400() {
     assert_empty_response(&r, "HTTP/1.1 400 Bad Request");
     let ok = roundtrip(&server, b"GET /a%23b HTTP/1.1\r\nConnection: close\r\n\r\n").await;
     assert_empty_response(&ok, "HTTP/1.1 200 OK");
+}
+
+#[tokio::test]
+async fn unsupported_http_version_is_rejected_with_505() {
+    let server = Server::new().handler(Ok200);
+    for version in ["HTTP/2.0", "HTTP/1.2", "HTTP/0.9"] {
+        let request = format!("GET / {version}\r\nHost: x\r\n\r\n");
+        let r = roundtrip(&server, request.as_bytes()).await;
+        assert_empty_response(&r, "HTTP/1.1 505 HTTP Version Not Supported");
+    }
+    let r = roundtrip(&server, b"GET / FTP/1.1\r\nHost: x\r\n\r\n").await;
+    assert_empty_response(&r, "HTTP/1.1 400 Bad Request");
 }
