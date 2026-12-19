@@ -1159,9 +1159,8 @@ impl Server {
     /// （`static` feature 限定 API、イシュー #318）。
     ///
     /// 登録すると `crate::plugin::try_intercept` が `config.mount()`
-    /// プレフィックスに一致する `GET` リクエストを
-    /// `fandhe_backend_plugin_static::try_handle_static` へパスインター
-    /// セプトし、`config.root()`（構築時に canonicalize 済み）配下のファイルを
+    /// プレフィックスに一致する `GET` / `HEAD` リクエストを
+    /// `fandhe_backend_plugin_static` へパスインターセプトし、`config.root()`（構築時に canonicalize 済み）配下のファイルを
     /// 返す。**未登録の場合は feature が有効でも常にフォールスルーする**
     /// （`graphql`・`openapi`・`cors` と同じ設定登録型パターン）。
     ///
@@ -1170,6 +1169,9 @@ impl Server {
     /// [`fandhe_backend_plugin_static::StaticFilesConfigBuilder::fallthrough_on_miss`]
     /// を有効にする（既定 `false`。未指定だと未ヒット GET が静的層で一律
     /// 404 確定し `Router` に到達しない、イシュー #419）。
+    ///
+    /// `HEAD` は同じパスへの `GET` と同じステータスとヘッダ（`Content-Length` を含む）を
+    /// 本文なしで返す。
     ///
     /// # Examples
     /// ```
@@ -1474,7 +1476,7 @@ impl RebindHandle {
     ///
     /// # `Server::webrtc` 登録済みの場合、rebind と無関係な進行中 WebRTC 通話も強制切断される
     ///
-    /// [`Server::webrtc`] 登録済みなら `rebind` のたびに `crate::plugin::SessionDrain` が発火し、
+    /// `Server::webrtc` 登録済みなら `rebind` のたびに `crate::plugin::SessionDrain` が発火し、
     /// `fandhe_backend_plugin_webrtc::WebRtcConfig` のレジストリ上のアクティブな `PeerConnection` を
     /// **全件** `close()` する。新旧の世代を区別しないため、単なるポート切り替えのつもりでも進行中の
     /// WebRTC 通話はすべて強制切断されうる。WS 委譲セッションと異なり `Server::shutdown_grace_period` の
@@ -2526,10 +2528,20 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // （モジュール冒頭の処理フロー doc・`crate::plugin::try_intercept` の
         // doc を参照）。ユーザー `Interceptor::intercept` が既に確定させた
         // 場合はここをスキップする。
+        //
+        // `HEAD` に応答するプラグイン（静的ファイル配信）は `GET` と同じ本文を付けて返す。
+        // 圧縮などの後処理で `GET` と同じヘッダを確定させてから、送信時に本文だけを落とす
+        // （RFC 9110 9.3.2）。`Handler` / `Interceptor` の応答は対象にしない。
+        let mut omit_body = false;
         let intercepted = match intercepted {
             Some(response) => Some(response),
             None if preflight_exempt => None,
-            None => crate::plugin::try_intercept(server, &request.head, &request.body).await,
+            None => {
+                let response =
+                    crate::plugin::try_intercept(server, &request.head, &request.body).await;
+                omit_body = response.is_some() && request.head.method() == "HEAD";
+                response
+            }
         };
 
         // レスポンス側 chunked ストリーミング送信（イシュー #319）: `try_intercept` が
@@ -2644,15 +2656,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 再利用し、keep-alive 応答ごとの `Vec` 新規確保・`to_string()`
         // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
         // なくす。
-        if stream
-            .write_all(send_buf.serialize_response(
-                &response,
-                keep_alive,
-                crate::date::for_status(response.status).as_ref(),
-            ))
-            .await
-            .is_err()
-        {
+        let date = crate::date::for_status(response.status);
+        let wire = if omit_body {
+            send_buf.serialize_response_head(&response, keep_alive, date.as_ref())
+        } else {
+            send_buf.serialize_response(&response, keep_alive, date.as_ref())
+        };
+        if stream.write_all(wire).await.is_err() {
             return;
         }
         // 応答送信完了後に縮小（次リクエストの read 待ちの間、大容量を

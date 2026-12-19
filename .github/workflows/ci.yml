@@ -448,6 +448,12 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps
 
+      # feature の付いた API へのリンクは、全 feature では解決できても feature なしで切れる。
+      - name: cargo doc --workspace --no-deps（feature なし）
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
       # 保存前の target 縮小（clippy ジョブと同一方針）。
       - name: Slim cargo target for cache
         shell: bash
@@ -671,6 +677,13 @@ jobs:
 
       - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
         run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
+
+      # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
+      # cargo・ネットワーク不要の版の照合だけをここで行う。
+      - name: standalone-crates-io-check.sh --versions-only（examples/README.md の版の照合）
+        run: |
+          bash scripts/tests/run-standalone-crates-io-tests.sh
+          bash scripts/standalone-crates-io-check.sh --versions-only
 
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh

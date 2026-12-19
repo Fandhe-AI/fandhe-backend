@@ -297,7 +297,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
 - `cargo test --workspace --all-features`（`.config/nextest.toml` の
   `slow-timeout` 設定によりテスト単位タイムアウト付き。`cargo nextest run` でも可）
   + `cargo test --doc`
-- `cargo doc`（`RUSTDOCFLAGS="-D warnings"`）
+- `cargo doc`（`RUSTDOCFLAGS="-D warnings"`。全 feature と feature なしの両方）
 - CI 集約ゲート `ci-complete` が green
 - ドキュメント追随が完了していること
   （[feature-modification-flow.md](docs/design/feature-modification-flow.md) 8 節の

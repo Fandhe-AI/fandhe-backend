@@ -4,15 +4,15 @@ Guides セクションは fandhe-backend を**使う**ための利用者向け�
 「どう作るか」を扱う `docs/design/` や「何を作るか」を扱う `docs/spec/` とは
 責務が異なり、本セクションは「どう使うか」だけを扱います。まず読む対象を
 決めかねる場合は [Getting Started](../docs/guide/getting-started.md) から
-着手してください（クローン〜ビルド〜最小サーバ起動〜動作確認までの最短手順）。
+着手してください（crates.io からの導入〜最小サーバ起動〜動作確認までの最短手順。クローンは不要）。
 
 ## 収録ガイド
 
 - [ガイドの読み方](../docs/guide/README.md) — 対象読者（一次消費者・二次消費者・
   外部ユーザー）の想定、`docs/design/`・`docs/spec/` との責務分離、サンプルコードを
   markdown に複製しない原則
-- [Getting Started](../docs/guide/getting-started.md) — クローンから最小サーバ
-  起動・動作確認までの最短手順（crates.io 版・リポジトリクローン版の両方を収録）
+- [Getting Started](../docs/guide/getting-started.md) — crates.io からの
+  導入・最小サーバの起動・動作確認までの最短手順（リポジトリのクローンは不要）
 - [feature 構成別サンプル](../docs/guide/feature-samples.md) — websocket /
   graphql / openapi / webrtc 系 / tracing 等、Cargo feature ごとの有効化方法・
   実行可能なサンプル・pay-for-what-you-use の検証手順

@@ -82,6 +82,14 @@
 
 ### Fixed
 
+- `fandhe-backend-core`・`fandhe-backend-plugin-static`: 静的ファイルへの `HEAD` が 404 になっていた不具合を直しました。
+  同じパスへの `GET` と同じステータスとヘッダ（`Content-Length`・圧縮時の `Content-Encoding` を含む）を本文なしで返します
+  （RFC 9110 9.3.2）。`static` feature の無い構成と、静的ファイル以外の `HEAD` の扱いは変わりません。
+  - 移行上の注意: 静的配信の mount 配下では `HEAD` も `GET` と同じく静的配信が先に応答します。同じパスに
+    ファイルがある `HEAD` のルートには届かなくなるため、mount の外へ移してください。ファイルのないパスのルートは
+    `StaticFilesConfigBuilder::fallthrough_on_miss(true)` で従来どおり届きます（既定の `false` では 404）。
+  - `fandhe-backend-plugin-static`: `HEAD` 用の入口 `try_handle_static_head` を追加。`try_handle_static` は従来どおり `GET` だけを扱います。
+
 - `fandhe-backend-core`: `RebindHandle::rebind` の差し替え時、旧 listener の accept キューに載っているのに
   tokio の readiness が未反映だった接続を取りこぼし、リセットしていた不具合を直しました（イシュー #1307）。
   unix では drain が非ブロッキングの `accept(2)` を直接試して回収します。待たない・`max_connections` の

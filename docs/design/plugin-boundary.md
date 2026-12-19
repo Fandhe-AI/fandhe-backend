@@ -1084,6 +1084,20 @@ WebRTC 中継）が非同期の上流通信を要するのに対し、本プラ�
 404 を返し、`try_intercept` 呼び出し元（`handle_connection` の非同期タスク）を
 ブロックしない。
 
+### 5.11.2a `HEAD` の扱い
+
+`HEAD` は `try_handle_static_head` が `GET` と同じ解決経路で処理し、`GET` と同じ本文付きの
+`Response` を返す。コアは `map_response`・CORS・圧縮を `GET` と同じ順で適用してヘッダを確定させ、
+送信時に本文だけを落とす（`SendBuffer::serialize_response_head`）。本文を先に消すと
+`Content-Length` と圧縮の有無が `GET` と食い違うため。
+
+- 本文を落とすのは `try_intercept` が `HEAD` に応答したときだけ（現状は static のみ）。利用者の
+  `Handler`・`Interceptor`・`RequestGate` が返す `HEAD` 応答の扱いは変えない
+- 入口を分けたのは、`HEAD` に本文を送らない処理を持たない旧版のコアと組み合わさっても、
+  本文付きの `HEAD` 応答を送らせないため
+- ファイルは `HEAD` でも読む。`metadata` だけで済ませると、圧縮後の長さや読み込み失敗時の
+  404 が `GET` と一致しない
+
 ### 5.11.3 フェイルクローズ設計（二層防御）
 
 1. **I/O 前の字句検証**: 末尾パスをセグメント分割し、空・`.`・`..`・NUL・
