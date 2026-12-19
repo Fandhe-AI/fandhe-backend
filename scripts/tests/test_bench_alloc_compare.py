@@ -198,5 +198,80 @@ class Summarize(unittest.TestCase):
                 ac.collect(d)
 
 
+
+class Sessions(unittest.TestCase):
+    """セッション方式（#1321、alloc-compare.sh drive-sessions）の前提を、共有エンジン側で確かめる。"""
+    ARMS = ["glibc", "glibcaa", "mimalloc", "jemalloc"]
+
+    def run_rounds(self, sessions, mode="on"):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from types import SimpleNamespace
+        log, pts = [], []
+
+        class Ctl:
+            def ask(self, line):
+                log.append(line)
+                if line.startswith("PROFSTART"):
+                    return json.dumps({"ok": True, "perf": "recording"})
+                return "OK" if line.startswith("RESTART") else json.dumps({"ok": True, "perf": "recorded"})
+
+        def pt(impl, size, lf, model, c, rate, secs, emit_it=True, extra=None, fields=None):
+            log.append("POINT %s %s-%s c=%d emit=%s" % (impl, size, lf, c, emit_it))
+            pts.append((impl, dict(fields or {})))
+        a = SimpleNamespace(sessions=sessions, round_start=0, warmup=2, duration=10, profile=mode)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            ac.b.session_rounds(a, Ctl(), self.ARMS, [("large", "rc")], 256, pt, [0])
+        return log, pts
+
+    def test_every_window_follows_restart_and_positions_balance(self):
+        log, pts = self.run_rounds(8)
+        self.assertEqual(len(pts), 8 * 4 * 2)  # 暖機 + 窓
+        windows = [i for i, x in enumerate(log) if x.startswith("POINT") and x.endswith("emit=True")]
+        self.assertEqual(len(windows), 32)
+        for i in windows:
+            impl = log[i].split()[1]
+            # 窓の直前は PROFSTART、その前が暖機、さらに前が同じ腕の RESTART（古いプロセスで測らない）
+            self.assertTrue(log[i - 1].startswith("PROFSTART %s " % impl))
+            self.assertEqual(log[i - 2], "POINT %s large-rc c=256 emit=False" % impl)
+            self.assertEqual(log[i - 3], "RESTART %s" % impl)
+            self.assertTrue(log[i + 1].startswith("PROFSTOP %s " % impl))
+        order = [log[i].split()[1] for i in windows]
+        for k in range(4):
+            pos = [order[s * 4 + k] for s in range(8)]
+            self.assertEqual(sorted(pos), sorted(self.ARMS * 2), "位置 %d に各腕が 2 回ずつ来る" % k)
+        self.assertTrue(all(f == {"profiled": True} for _, f in pts if f))
+
+    def test_alloc_arm_names_are_accepted(self):
+        import os
+        import subprocess
+        env = dict(os.environ, BL_IMPLS=",".join(self.ARMS))
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import baseline_2host as b; print(','.join(b.IMPLS))",
+                            str(ROOT / "benches" / "lib")], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), ",".join(self.ARMS))
+
+    def test_profile_compare_splits_slow_sessions_per_arm(self):
+        import profile_compare as pc
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "client-1.out"
+            rows = []
+            for s in range(8):
+                for arm in self.ARMS:
+                    rps = 50000.0 if (arm == "glibc" and s == 3) else 54000.0 + s
+                    rows.append("BL-POINT " + json.dumps({"impl": arm, "size": "large", "life": "rc", "model": "closed", "round": s, "rps": rps, "profiled": True}))
+            f.write_text("\n".join(rows) + "\n")
+            profiled = set()
+            rps = pc.load_rps([], [str(f)], profiled)
+            self.assertEqual(len(rps), 32)
+            self.assertEqual(len(profiled), 32)
+            prof = {k: {"state": "ok", "vm": {}, "leaf": {("server", "a"): 1}, "total": 1, "kinds": {}, "kernel_pct": None} for k in rps}
+            out = pc.compare(rps, prof, 0.975, 15, 0.05, profiled)
+            by = {i["impl"]: i for i in out["cells"][0]["impls"]}
+            self.assertEqual(sorted(by), sorted(self.ARMS))
+            self.assertEqual(by["glibc"]["slow_sessions"], [3])
+            self.assertEqual([by[a]["n_slow"] for a in ("glibcaa", "mimalloc", "jemalloc")], [0, 0, 0])
+
+
 if __name__ == "__main__":
     unittest.main()
