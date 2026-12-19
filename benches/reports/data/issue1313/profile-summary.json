@@ -1,0 +1,63 @@
+{
+ "schema": "session-profile/v1",
+ "cells": [
+  {
+   "impl": "actix",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 34042.7,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 215743.6,
+    "nic_irq_pinned_frac": 0.408,
+    "softirq_rate": 0.2718,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  },
+  {
+   "impl": "fandhe",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 9504.1,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 220838.35,
+    "nic_irq_pinned_frac": 0.4136,
+    "softirq_rate": 0.2615,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  },
+  {
+   "impl": "fandhe-aa",
+   "cell": "large-rc",
+   "recorded": 80,
+   "unavailable": {},
+   "vm_median": {
+    "ctxt_per_s": 9521.4,
+    "irq_rate": 0.0,
+    "net_rx_pinned_per_s": 220686.0,
+    "nic_irq_pinned_frac": 0.4136,
+    "softirq_rate": 0.262,
+    "steal_rate": 0.0
+   },
+   "rps_ratio_on_off": {
+    "status": "insufficient",
+    "n_on": 80,
+    "n_off": 0
+   }
+  }
+ ],
+ "folded": []
+}
