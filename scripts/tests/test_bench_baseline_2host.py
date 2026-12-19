@@ -73,7 +73,7 @@ class Parsers(unittest.TestCase):
         j = {"summary": {"total": 10.0, "slowest": 0.5}, "statusCodeDistribution": {"200": 900, "404": 3},
              "errorDistribution": {"aborted due to deadline": 7, "connection reset": 2},
              "latencyPercentiles": {"p50": 0.001, "p90": 0.002, "p99": 0.003, "p99.9": 0.004}}
-        r = b.parse_oha(json.dumps(j), 10)
+        r = b.parse_oha(json.dumps(j))
         self.assertEqual((r["non_2xx"], r["conn_errors"]), (3, 2))
         self.assertAlmostEqual(r["rps"], 90.0)
         self.assertAlmostEqual(r["lat"]["p99_us"], 3000.0)
@@ -250,7 +250,7 @@ class M5Reject(unittest.TestCase):
     def test_reject_server_results_and_target_are_aggregated(self):
         with tempfile.TemporaryDirectory() as d:
             self.m5_dir(d, ["fandhe", "fandhe-reject-server"])
-            cases, rows = b.m5_cases(d, ["fandhe", "axum"], "m5")
+            cases, rows = b.m5_cases(d, ["fandhe", "axum"])
             self.assertEqual(sorted(c["target"] for c in cases), ["fandhe", "fandhe-reject-server"])
             self.assertEqual(len({c["id"] for c in cases}), 2)
             self.assertIn("fandhe-reject-server", {r["impl"] for r in rows})
@@ -441,7 +441,7 @@ class NetDiag(unittest.TestCase):
         j = {"summary": {"total": 10.0, "slowest": 0.5}, "statusCodeDistribution": {"200": 900},
              "errorDistribution": {"aborted due to deadline": 7, "Connection refused (os error 111)": 3},
              "latencyPercentiles": {"p50": 0.001, "p90": 0.002, "p99": 0.003, "p99.9": 0.004}}
-        r = b.parse_oha(json.dumps(j), 10)
+        r = b.parse_oha(json.dumps(j))
         self.assertEqual(r["err_kinds"], {"Connection refused (os error 111)": 3})
 
     def test_read_net_picks_wanted_counters_from_proc_tables(self):

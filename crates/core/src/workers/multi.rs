@@ -386,7 +386,7 @@ impl WorkerSet for MultiWorker {
 
     async fn join_all(&mut self) {
         // 正常終了側の応答待ちも期限で打ち切る。ワーカが止まっていても run_until が戻る（grace + ε）。
-        // 期限切れ分は呼び出し側が続けて force_close へ進む。
+        // 期限切れでも呼び出し側は force_close を呼ばず、続く `stop` でワーカごと止める。
         let _ = tokio::time::timeout(
             WORKER_STOP_WAIT,
             request_all(self.senders(), |ack| Cmd::JoinAll { ack }),

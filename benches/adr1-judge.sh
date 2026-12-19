@@ -34,14 +34,14 @@ SERVER_CPUS="${BASELINE_SERVER_CPUS:-1,2}"
 CELLS_DEFAULT="small-rc large-ka large-rc small-ka" # T が未測定のセルを先に（途中で止まっても必須分が残る）
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/sha256.sh
+source "${BENCH_DIR}/lib/sha256.sh"
 # shellcheck source=lib/profile-collect.sh
 source "${BENCH_DIR}/lib/profile-collect.sh"
 # shellcheck source=lib/perf-setup.sh
 source "${BENCH_DIR}/lib/perf-setup.sh"
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 [[ "${SESSIONS}" =~ ^[0-9]{1,4}$ ]] || die_usage "ADR1_SESSIONS は整数"
-
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 cmd_prepare() {
     [ -r "${BUILD_DIR}/bins" ] || die_usage "先に baseline-2host.sh build を実行する（${BUILD_DIR}/bins が無い）"

@@ -71,4 +71,5 @@ variant.sh build <item|base>     # core-bench を release ビルドしパスを�
 ## #1107 項目ごとの計測
 
 3 項目（#1103・#1104・#1105）を腕として同じ手順で測り、M1・M3・M5 の比と Go / No-Go を出すハーネスは
-[s3/README.md](s3/README.md)。実測結果は実行後に `benches/reports/issue1107-s3-items.{json,md}` へ置く。
+[s3/README.md](s3/README.md)。手順書の出力先 `benches/reports/issue1107-s3-items.{json,md}` は例の名前で、
+このファイルはリポジトリに無い。実測結果は `benches/reports/issue1107-s3-production.{json,md}` にある。

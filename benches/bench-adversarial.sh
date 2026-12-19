@@ -11,6 +11,8 @@ USER_TARGET_URL="${TARGET_URL:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/sha256.sh
+source "${SCRIPT_DIR}/lib/sha256.sh"
 
 CLIENT="${SCRIPT_DIR}/lib/adversarial_client.py"
 ALL_PATTERNS="slowloris,unread_pipelining,huge_headers,connection_hold"
@@ -74,10 +76,6 @@ rss_peak_kib() {
         v="$(sort -n "${sample_file}" 2>/dev/null | tail -1)"
     fi
     printf '%s' "${v}"
-}
-
-sha256_of() {
-    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
 }
 
 # 被害者負荷。失敗時も {"error":...} を書き、呼び出し側を落とさない。
@@ -345,22 +343,17 @@ write_meta() {
         }' >"${out}/meta.json"
 }
 
-# 検証器（#1079）が無い・jsonschema が無い場合は SKIP を表示して続行する。
+# jsonschema が無い場合は SKIP を表示して続行する。
 validate_output() {
-    local f="$1" v="${SCRIPT_DIR}/validate-result.sh"
-    if [ -x "${v}" ] || [ -f "${v}" ]; then
-        local rc=0
-        bash "${v}" "${f}" || rc=$?
-        if [ "${rc}" -eq 0 ]; then
-            jq '.harness.args.schema_validated = true' "${f}" >"${f}.tmp" && mv "${f}.tmp" "${f}"
-        elif [ "${rc}" -eq 2 ]; then
-            echo "SKIP: 検証器の前提（jsonschema 等）が不足のため検証を省略" >&2
-        else
-            echo "エラー: 結果 JSON がスキーマ検証に失敗しました" >&2
-            exit 1
-        fi
+    local f="$1" rc=0
+    bash "${SCRIPT_DIR}/validate-result.sh" "${f}" || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+        jq '.harness.args.schema_validated = true' "${f}" >"${f}.tmp" && mv "${f}.tmp" "${f}"
+    elif [ "${rc}" -eq 2 ]; then
+        echo "SKIP: 検証器の前提（jsonschema 等）が不足のため検証を省略" >&2
     else
-        echo "SKIP: スキーマ検証器（benches/validate-result.sh）が未導入のため検証を省略" >&2
+        echo "エラー: 結果 JSON がスキーマ検証に失敗しました" >&2
+        exit 1
     fi
 }
 

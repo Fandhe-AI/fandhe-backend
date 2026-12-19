@@ -5,8 +5,6 @@
 //!
 //! `cfg(any(test, fuzzing))` のみ。一覧と根拠は `docs/design/fuzzing.md` を参照。
 
-#![cfg_attr(not(fuzzing), allow(dead_code))]
-
 use fandhe_backend_http::body::MAX_BODY_BYTES;
 use fandhe_backend_http::request::{MAX_HEADER_BYTES, MAX_HEADER_COUNT};
 

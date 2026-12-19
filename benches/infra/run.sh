@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/gcp.sh
 source "$SCRIPT_DIR/lib/gcp.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/safety.sh
+source "$SCRIPT_DIR/lib/safety.sh"
 # shellcheck source-path=SCRIPTDIR/../.. source=benches/lib/safe-out.sh
 source "$REPO_ROOT/benches/lib/safe-out.sh"
 
@@ -40,6 +42,7 @@ MIN_LIFE_SEC=150 # 計測開始に要する VM の最小残り寿命（回収の
 OUT_BASE="${BENCH_INFRA_OUT_BASE:-$REPO_ROOT/benches/out/infra}"
 [[ "$OUT_BASE" == /* && "$OUT_BASE" != *..* ]] || bi_die 2 "BENCH_INFRA_OUT_BASE は .. を含まない絶対パスにしてください: ${OUT_BASE}"
 CLEANUP_DONE=0
+COMPLETED=0 # create・run が最後まで進んだら 1。途中で異常終了したのに rc=0 になる場合を成功と扱わない
 KEEP_ON_SUCCESS=0 # 1 なら正常終了時は資源を残す（単独 create 用。失敗・中断時は常に削除）
 WATCHDOG_PID=""
 BI_OWNER="" # 実行ごとの所有識別子。空なら destroy は run-id 全体が対象、非空なら今回の実行が作った資源のみ
@@ -456,11 +459,19 @@ cmd_verify() {
 
 cleanup() {
   local rc=$?
+  # EXIT trap の中で未定義変数を参照すると bash は rc=0 のまま終わるため、ここでは -u も外す（各段は bi_cleanup_step が -u を戻す）
+  set +eu
   ((CLEANUP_DONE)) && exit "$rc"
+  if ((rc == 0 && !COMPLETED)); then
+    bi_log "警告: 処理が途中で異常終了しました"
+    rc=1
+  fi
   ((KEEP_ON_SUCCESS && rc == 0)) && exit 0
   CLEANUP_DONE=1
-  trap - EXIT INT TERM HUP
-  set +e
+  trap - EXIT
+  trap 'bi_cleanup_interrupted bench-infra 130' INT
+  trap 'bi_cleanup_interrupted bench-infra 143' TERM
+  trap 'bi_cleanup_interrupted bench-infra 129' HUP
   if [[ -n "$WATCHDOG_PID" ]]; then
     {
       kill "$WATCHDOG_PID"
@@ -470,8 +481,8 @@ cleanup() {
   # shellcheck disable=SC2046
   kill $(jobs -p) 2>/dev/null
   bi_log "後始末を実行します（run-id=${RUN_ID}）"
-  bi_destroy_run "$RUN_ID" "$BI_OWNER" || rc=$((rc == 0 ? 1 : rc))
-  cmd_verify "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
+  bi_cleanup_step bench-infra "資源の削除" bi_destroy_run "$RUN_ID" "$BI_OWNER" || rc=$((rc == 0 ? 1 : rc))
+  bi_cleanup_step bench-infra "残存確認" cmd_verify "$RUN_ID" || rc=$((rc == 0 ? 1 : rc))
   exit "$rc"
 }
 
@@ -499,6 +510,7 @@ cmd_run() {
   start_watchdog
   cmd_create "$RUN_ID"
   cmd_measure "$RUN_ID" "$@"
+  COMPLETED=1
 }
 
 cmd_budget_alert() {
@@ -531,6 +543,8 @@ main() {
     create | measure | destroy | verify-clean | run | budget-alert | prepare | detach | status | exec | put | get | collect-profile) ;;
     *) usage ;;
   esac
+  # 資源を作るサブコマンドだけ拒否する。destroy・verify-clean は古い bash でも使えるようにしておく
+  case "$sub" in create | run) bi_require_bash bench-infra ;; esac
 
   bi_need_gcloud
   bi_load_config
@@ -555,6 +569,7 @@ main() {
       trap cleanup EXIT
       cmd_create "$RUN_ID"
       standalone_warning "$RUN_ID"
+      COMPLETED=1
       ;;
     measure)
       [[ $# -ge 1 ]] || usage
@@ -566,7 +581,7 @@ main() {
         shift
         client_args=("$@")
       fi
-      cmd_measure "$RUN_ID" "${client_args[@]}"
+      cmd_measure "$RUN_ID" ${client_args[@]+"${client_args[@]}"}
       ;;
     destroy)
       [[ $# -eq 1 ]] || usage
@@ -586,7 +601,7 @@ main() {
       fi
       [[ -n "$RUN_ID" ]] || RUN_ID="$(bi_new_run_id)"
       bi_validate_run_id "$RUN_ID"
-      cmd_run "${client_args[@]}"
+      cmd_run ${client_args[@]+"${client_args[@]}"}
       ;;
     budget-alert)
       [[ $# -le 1 ]] || usage

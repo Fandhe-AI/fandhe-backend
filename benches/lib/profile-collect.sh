@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# adr1-judge.sh と commit-compare.sh が source する、セッションのプロファイル回収（#1311）。
-# 呼び出し元が die_usage と sha256_of を定義していること。
+# adr1-judge.sh・alloc-compare.sh・commit-compare.sh が source する、セッションのプロファイル回収（#1311）。
+# 呼び出し元が die_usage を定義し、lib/sha256.sh を source していること。
 # collect_profile: サーバ VM でプロファイルを畳み、tar にして手元へ回収する（sha256 を照合。不一致はフェイルクローズ）
 collect_profile() {
     local runsh="$1" id="$2" out="$3" c="$4" rem res want got part

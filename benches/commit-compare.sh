@@ -37,6 +37,8 @@ BASE_ARMS="fandhe-a fandhe-b fandhe-bb actix"
 SERVER_CPUS="${BASELINE_SERVER_CPUS:-1,2}"
 
 die_usage() { echo "エラー: $*" >&2; exit 2; }
+# shellcheck source=lib/sha256.sh
+source "${BENCH_DIR}/lib/sha256.sh"
 # shellcheck source=lib/profile-collect.sh
 source "${BENCH_DIR}/lib/profile-collect.sh"
 # shellcheck source=lib/perf-setup.sh
@@ -175,8 +177,6 @@ cmd_build() {
     write_bins
     echo "build 完了: $(python3 -I "${PY}" verify-ref --ref "${WORK}/build-ref.json" --bins "$(cat "${WORK}/bins-compare")")"
 }
-
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 # 来歴の腕の並びで bins-compare（名前=パス,...）を作る。actix は最後
 write_bins() {
