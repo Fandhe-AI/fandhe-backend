@@ -67,7 +67,7 @@ case_run() { # <name> [env...]（引数は CASE_ARGS）
     export T_LOG="${TMP}/${name}.log"
     : >"${T_LOG}"
     # shellcheck disable=SC2086
-    env "$@" REGRESS_HISTORY_DIR="${TMP}/${name}.hist" REGRESS_RAW_DIR="${TMP}/${name}.raw" bash "${RD}" ${CASE_ARGS} >"${TMP}/${name}.out" 2>"${TMP}/${name}.err"
+    env "$@" REGRESS_HISTORY_DIR="${TMP}/${name}.hist" REGRESS_RAW_DIR="${TMP}/${name}.raw" "${CASE_BASH:-bash}" "${RD}" ${CASE_ARGS} >"${TMP}/${name}.out" 2>"${TMP}/${name}.err"
     echo $? >"${TMP}/${name}.rc"
 }
 reason_is() { [ "$(jq -r .reason "${TMP}/$1".hist/*/verdict.json)" = "$2" ]; }
@@ -75,6 +75,26 @@ rc_is() { [ "$(cat "${TMP}/$1.rc")" = "$2" ]; }
 
 CASE_ARGS="run --dry-run --base-sha ${BASE_SHA}" case_run dry
 check "dry-run は rc=0 で gcloud・run.sh を呼ばない" bash -c "[ \"\$(cat '${TMP}/dry.rc')\" = 0 ] && ! grep -Eq 'gcloud|run.sh' '${TMP}/dry.log'"
+
+# bash 3.2（macOS 標準）: 何も測らないので、BLOCKED の履歴も残さずに止まる
+if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; then
+    for i in 1 2; do
+        CASE_ARGS="run --base-sha ${BASE_SHA}"
+        [ "$i" = 1 ] || CASE_ARGS="run" # 基準なしの BLOCKED より先に止まる
+        CASE_BASH=/bin/bash case_run "old${i}"
+        check "bash 3.2（${i}）: exit 2 で版を示す" bash -c "[ \"\$(cat '${TMP}/old${i}.rc')\" = 2 ] && grep -q 'bash 4.4 以上が必要です' '${TMP}/old${i}.err'"
+        check "bash 3.2（${i}）: 履歴を残さず、gcloud・run.sh・警報を呼ばない" test ! -e "${TMP}/old${i}.hist" -a ! -s "${TMP}/old${i}.log"
+    done
+    # PATH の先頭が古い bash でも、検査を通った bash で run.sh を起動する
+    mkdir "${TMP}/oldpath"
+    ln -s /bin/bash "${TMP}/oldpath/bash"
+    # shellcheck disable=SC2016 # 偽の run.sh の中で展開させる
+    printf '#!/usr/bin/env bash\necho "run-bash ${BASH_VERSINFO[0]}" >>"${T_LOG}"\nexit 1\n' >"${TMP}/run-ver.sh"
+    CASE_ARGS="run --base-sha ${BASE_SHA}" CASE_BASH="${BASH}" case_run mixed PATH="${TMP}/oldpath:${PATH}" REGRESS_RUN_SH="${TMP}/run-ver.sh"
+    check "PATH の bash が古くても run.sh は新しい bash で動く" grep -q "^run-bash ${BASH_VERSINFO[0]}\$" "${TMP}/mixed.log"
+else
+    echo "SKIP: bash 3.2 の検査（/bin/bash が 3.x ではない）"
+fi
 
 CASE_ARGS="run" case_run nobase
 check "基準なしは exit 2 で BLOCKED insufficient_history を履歴へ残す" bash -c "$(declare -f rc_is reason_is); TMP='${TMP}'; rc_is nobase 2 && reason_is nobase insufficient_history"

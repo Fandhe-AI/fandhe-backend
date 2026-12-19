@@ -219,8 +219,8 @@ if [ ! -x "${BASELINE_BIN}" ]; then
     # 「## 結論」セクションを必ず追記して古い PASS/FAIL を上書きする（stale PASS 防止）。
     write_report_conclusion "BLOCKED（baseline バイナリ未整備のため判定不能。既存の古い判定は無効）"
     # CORE_BIN 欠如（後続分岐）と同じ BLOCKED 専用終了コード。exit 1（性能 FAIL）と
-    # 区別することで bench-schedule.yml の起票分岐・nfr6_run_with_fail_retry の
-    # 非再試行契約（exit 1 のみ再試行）に正しく乗せる（イシュー #478）。
+    # 区別することで bench-schedule.yml の起票分岐・nfr6_run_with_majority の
+    # 契約（BLOCKED は票に数えず打ち切る）に正しく乗せる（イシュー #478）。
     exit 2
 fi
 
@@ -295,7 +295,7 @@ run_section_quiescence_gate() {
         write_report_conclusion "BLOCKED（${section_label}区間の静穏確認未達のため判定不能。既存の古い判定は無効）"
         exit 2
     fi
-    # 他の呼び出し元（bench-accept-exclusive.sh・nfr6_run_with_fail_retry 等）と
+    # 他の呼び出し元（bench-accept-exclusive.sh・nfr6_run_with_majority 等）と
     # 同様に stderr へ出す（human 可読な stdout は判定表・結論に専念させる。
     # RESULT_JSON/REPORT_MD を機械可読出力として消費する既存契約と整合させる）。
     snapshot_environment "${section_label}" >&2

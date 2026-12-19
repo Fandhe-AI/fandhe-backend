@@ -31,6 +31,8 @@ HIST="${REGRESS_HISTORY_DIR:-${BENCH_DIR}/reports/data/regress-dedicated}"
 CPY="${REGRESS_CHANGEPOINT_PY:-${BENCH_DIR}/lib/changepoint.py}"
 BLOCKED_N="${REGRESS_BLOCKED_ALARM_N:-3}"
 INDICATOR="M1 small keep-alive c256"
+# shellcheck source=infra/lib/safety.sh
+source "${BENCH_DIR}/infra/lib/safety.sh"
 
 log() { printf '[regress-dedicated] %s\n' "$*" >&2; }
 die() {
@@ -282,6 +284,8 @@ cmd_judge() {
 }
 
 cmd_run() {
+    # run.sh も古い bash を拒否する。何も測らない起動を BLOCKED として履歴に残さないよう、履歴を読む前に止める
+    bi_require_bash regress-dedicated
     local dry=0 base="" prev="" phase=0 alarm=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -372,7 +376,8 @@ cmd_run() {
     export BENCH_SERVER_CMD="${server_cmd}"
     log "計測を開始する（run-id=${run_id}、見積もり約 ${est} 秒）"
     local rc=0
-    bash "${RUN_SH}" run -- bash benches/regress-dedicated.sh vm-drive --seed "${seed}" --arms "${arms}" --pairs "${pairs}" \
+    # 検査した bash で起動する（PATH の先頭が古い bash でも run.sh に拒否されない）
+    "${BASH}" "${RUN_SH}" run -- bash benches/regress-dedicated.sh vm-drive --seed "${seed}" --arms "${arms}" --pairs "${pairs}" \
         --nonce "${nonce}" --points "${points}" --duration "${dur}" --warmup "${warm}" --wait-s 3600 --deadline-s $((est + 1200)) || rc=$?
     local out="${raw_real}/${run_id}"
     if [ "${rc}" -ne 0 ]; then
