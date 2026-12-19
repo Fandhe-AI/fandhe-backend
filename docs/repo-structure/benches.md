@@ -201,6 +201,7 @@
 │   │                                    # T の上限 5%（`t_too_wide`）と N = 40 での 4 セルの測り直し（#1294）: `benches/reports/issue1294-adr1-n40-remeasure.md`
 │   │                                    # プロファイル付きの large-rc の遅い回と速い回の比較（#1313）: `benches/reports/issue1313-large-rc-profile.md`
 │   │                                    # large-rc のスイープの低値の原因の整理（#1292、既存データのみ）: `benches/reports/issue1292-sweep-low-rps.md`
+│   │                                    # 診断用スイープ（#1322）: `run --sweep-only`。判定に使わない（`benches/README.md`）
 │   ├── commit-compare.sh               # 2 つの commit の fandhe を同一 VM 組・同一セッション内で actix と交互に測り、
 │   │                                    # RPS 比の食い違い（イシュー #1263）を切り分ける手動専用ハーネス。腕は fandhe-a・fandhe-b・
 │   │                                    # fandhe-bb（byte 同一の A/A 番兵）・actix。`build`（commit ごとの worktree・sha256 の来歴）・

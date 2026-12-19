@@ -56,6 +56,8 @@ SCHEMA_SIZE = {"slow": "plaintext_small", "compress": "json_headers_kb", "spawn"
 LIFES = {"ka": "keep_alive", "rc": "reconnect_each"}
 THR = {"server_cpu": 95.0, "rps_growth": 3.0, "loadgen_cpu": 70.0}
 FRACTIONS = (0.5, 0.7, 0.9)
+# drive の META args に既定以外のときだけ載る、診断用の計測の印（assemble と adr1_judge が判定に使わない）
+DIAG_ARGS = ("restart", "profile")
 CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") and "SC_CLK_TCK" in os.sysconf_names else 100
 PROC = os.environ.get("FANDHE_BACKEND_BL_PROC_ROOT", "/proc")
 LEAK = lgc.LEAK
@@ -846,15 +848,107 @@ def session_rounds(a, ctl, impls, cells, c, point, cur_round):
                         profile_call(ctl, "PROFSTOP %s %s" % (impl, tag), impl, rnd)
 
 
+def sweep_rounds(a, ctl, impls, cells, conns, point, cur_round):
+    """通常モード（スイープ）の本体。ラウンド x 実装 x セル x 接続数で warmup → a.runs 窓を測り、REF・perf・開ループを続ける。
+    - a.restart == "cell": 実装・セルごとに先に RESTART を送る。失敗は Fail（古いプロセスの数値を混ぜない）
+    - a.profile == "on": 集計する閉ループの窓だけ PROFSTART / PROFSTOP で挟む（warmup・perf・開ループは採らない）
+    - 既定（どちらも off）では制御語・出力とも追加しない"""
+    restart = getattr(a, "restart", "off") or "off"
+    prof = (getattr(a, "profile", "off") or "off") == "on"
+    seq = [0]
+
+    def measured(impl, size, lf, c):
+        if not prof:
+            return point(impl, size, lf, "closed", c, None, a.duration)
+        # タグは窓ごとに一意（採取側が同名の保存先を拒否する）。末尾がセル名なので summary がセル別に畳める
+        tag = "s%04d-%s-%s" % (seq[0], size, lf)
+        seq[0] += 1
+        started = profile_call(ctl, "PROFSTART %s %s" % (impl, tag), impl, cur_round[0])
+        try:
+            return point(impl, size, lf, "closed", c, None, a.duration,
+                         fields={"profiled": bool(started) and started.get("perf") == "recording", "profile_tag": tag})
+        finally:
+            if started:
+                profile_call(ctl, "PROFSTOP %s %s" % (impl, tag), impl, cur_round[0])
+
+    for rnd in range(a.round_start, a.round_start + a.rounds):
+        cur_round[0] = rnd
+        # 制御接続を無通信にしない（perf を取らない設定では通信が最初の STATUS だけで、サーバ側の 600 秒の無通信切断に当たる）。
+        if ctl.ask("STATUS") != "OK":
+            raise Fail("サーバの制御接続が応答しない")
+        for impl in round_order(impls, rnd):
+            holder = None
+            if a.ws_hold > 0:
+                holder = WsHolder(a.server_ip, a.port_base + IMPLS.index(impl), a.ws_hold)
+                emit("META", {"kind": "ws_hold", "impl": impl, "held": len(holder.socks), "failed": holder.fail})
+            for size, lf in cells:
+                print("[r%d %s %s-%s]" % (rnd, impl, size, lf), file=sys.stderr, flush=True)
+                if restart == "cell":
+                    if ctl.ask("RESTART %s" % impl) != "OK":
+                        raise Fail("%s の再起動に失敗した（スイープ r%d %s-%s）" % (impl, rnd, size, lf))
+                    emit("META", {"kind": "sweep_restart", "round": rnd, "impl": impl, "size": size, "life": lf})
+                by = {}
+                for c in conns:
+                    if a.warmup > 0:
+                        point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
+                    for _ in range(a.runs):
+                        r = measured(impl, size, lf, c)
+                        by.setdefault(c, []).append(r["rps"])
+                pts = [{"rps": statistics.median(by[c]), "connections": c} for c in conns]
+                i, _g = lgc.pick_eval_point(pts, THR["rps_growth"])
+                ref = pts[i]
+                emit("REF", {"impl": impl, "size": size, "life": lf, "conns": ref["connections"], "rps": ref["rps"]})
+                if a.perf_secs > 0:
+                    tag = "%s-%s-%s" % (impl, size, lf)
+
+                    def trigger(tag=tag, impl=impl):
+                        time.sleep(2.0)
+                        emit("PERF", ctl.ask("PERF %s %d %s" % (impl, a.perf_secs, tag)))
+
+                    th = threading.Thread(target=trigger)
+                    th.start()
+                    point(impl, size, lf, "closed", ref["connections"], None, a.perf_secs + 6, emit_it=False)
+                    th.join()
+                for frac in FRACTIONS:
+                    rate = max(1, int(ref["rps"] * frac))
+                    for _ in range(a.open_runs):
+                        if a.warmup > 0:
+                            point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
+                        point(impl, size, lf, "open", a.open_conns, rate, a.duration)
+            if holder is not None:
+                alive = sum(1 for s in holder.socks if id(s) not in holder.dead)
+                holder.close()
+                emit("META", {"kind": "ws_hold_done", "impl": impl, "sockets_at_end": alive})
+
+
+def check_mode_options(a, explicit_profile):
+    """スイープ・セッションで使える --restart・--profile の組み合わせを検査し、不正なら Fail。
+    スイープの採取は引数の --profile on を明示したときだけ（環境変数 BENCH_SESSION_PROFILE はセッション専用のまま）。"""
+    a.restart = getattr(a, "restart", "off") or "off"
+    if a.sessions > 0:
+        if a.restart != "off":
+            raise Fail("--restart はスイープ専用（--sessions は毎回再起動する）")
+        return
+    if a.profile != "off":
+        if explicit_profile is None:
+            raise Fail("BENCH_SESSION_PROFILE は --sessions（セッションモード）専用。スイープで採るときは --profile on を明示する")
+        if a.profile != "on":
+            raise Fail("スイープの --profile は on だけ（ab は --sessions 専用）")
+        if a.perf_secs > 0:
+            raise Fail("スイープの --profile は --perf-secs 0 と併用する（perf を二重に起動しない）")
+    if a.restart != "off" and a.ws_hold > 0:
+        raise Fail("--restart は --ws-hold と併用できない（再起動で保持中の接続が切れる）")
+
+
 def cmd_drive(a):
     if not allowed_ip(a.server_ip):
         raise Fail("--server-ip がプライベート IPv4（試験用に 127.0.0.1）でない")
+    explicit = getattr(a, "profile", None)
     try:
-        a.profile = sp.resolve_mode(getattr(a, "profile", None), os.environ)
+        a.profile = sp.resolve_mode(explicit, os.environ)
     except sp.ProfileError as e:
         raise Fail(str(e))
-    if a.profile != "off" and a.sessions <= 0:
-        raise Fail("--profile は --sessions（セッションモード）と併用する")
+    check_mode_options(a, explicit)
     if not os.path.isdir(PROC):
         raise Fail("drive は Linux（/proc）が必要")
     impls = a.impls.split()
@@ -910,7 +1004,8 @@ def cmd_drive(a):
                   "started_at": now_utc(), "clock_offset_s": clock_offset(),
                   "args": {"impls": " ".join(impls), "cells": a.cells, "conns": a.conns, "duration_s": a.duration, "warmup_s": a.warmup,
                            "runs": a.runs, "open_connections": a.open_conns, "open_runs": a.open_runs, "perf_secs": a.perf_secs, "ws_hold": a.ws_hold, "sessions": a.sessions,
-                           **({"profile": a.profile} if a.profile != "off" else {})}})
+                           **({"profile": a.profile} if a.profile != "off" else {}),
+                           **({"restart": a.restart} if a.restart != "off" else {})}})
 
     cur_round = [0]
 
@@ -957,50 +1052,7 @@ def cmd_drive(a):
             pass
         return 0
 
-    for rnd in range(a.round_start, a.round_start + a.rounds):
-        cur_round[0] = rnd
-        # 制御接続を無通信にしない（perf を取らない設定では通信が最初の STATUS だけで、サーバ側の 600 秒の無通信切断に当たる）。
-        if ctl.ask("STATUS") != "OK":
-            raise Fail("サーバの制御接続が応答しない")
-        for impl in round_order(impls, rnd):
-            holder = None
-            if a.ws_hold > 0:
-                holder = WsHolder(a.server_ip, a.port_base + IMPLS.index(impl), a.ws_hold)
-                emit("META", {"kind": "ws_hold", "impl": impl, "held": len(holder.socks), "failed": holder.fail})
-            for size, lf in cells:
-                print("[r%d %s %s-%s]" % (rnd, impl, size, lf), file=sys.stderr, flush=True)
-                by = {}
-                for c in conns:
-                    if a.warmup > 0:
-                        point(impl, size, lf, "closed", c, None, a.warmup, emit_it=False)
-                    for _ in range(a.runs):
-                        r = point(impl, size, lf, "closed", c, None, a.duration)
-                        by.setdefault(c, []).append(r["rps"])
-                pts = [{"rps": statistics.median(by[c]), "connections": c} for c in conns]
-                i, _g = lgc.pick_eval_point(pts, THR["rps_growth"])
-                ref = pts[i]
-                emit("REF", {"impl": impl, "size": size, "life": lf, "conns": ref["connections"], "rps": ref["rps"]})
-                if a.perf_secs > 0:
-                    tag = "%s-%s-%s" % (impl, size, lf)
-
-                    def trigger(tag=tag, impl=impl):
-                        time.sleep(2.0)
-                        emit("PERF", ctl.ask("PERF %s %d %s" % (impl, a.perf_secs, tag)))
-
-                    th = threading.Thread(target=trigger)
-                    th.start()
-                    point(impl, size, lf, "closed", ref["connections"], None, a.perf_secs + 6, emit_it=False)
-                    th.join()
-                for frac in FRACTIONS:
-                    rate = max(1, int(ref["rps"] * frac))
-                    for _ in range(a.open_runs):
-                        if a.warmup > 0:
-                            point(impl, size, lf, "open", a.open_conns, rate, a.warmup, emit_it=False)
-                        point(impl, size, lf, "open", a.open_conns, rate, a.duration)
-            if holder is not None:
-                alive = sum(1 for s in holder.socks if id(s) not in holder.dead)
-                holder.close()
-                emit("META", {"kind": "ws_hold_done", "impl": impl, "sockets_at_end": alive})
+    sweep_rounds(a, ctl, impls, cells, conns, point, cur_round)
     try:
         ctl.ask("BYE")
     except OSError:
@@ -1442,6 +1494,10 @@ def assemble(run_dir, out, ext_out, thr):
         raise Fail("client META と client_done の数が合わない（未完了のスライスがある）")
     if not smetas:
         raise Fail("server META が無い（server-<n>.log に BL-META の server 行が無い）")
+    # 再起動・採取ありの計測は診断用。結果 JSON にすると adr1_judge.preflight（--sweep）が通常のスイープと区別できない
+    diag = sorted({k for m in cmetas for k in DIAG_ARGS if k in (m.get("args") or {})})
+    if diag:
+        raise Fail("診断用の計測（%s あり）は結果 JSON にしない" % "・".join(diag))
     cmeta, smeta = cmetas[0], smetas[0]
     # 実装間の応答の一致を、全スライス通して検査する（スライスが違っても同じ実装は同じ応答でなければならない）
     check_parity({"%s@%d" % (n, i): p for i, m in enumerate(smetas) for n, p in m["parity"].items()})
@@ -1710,7 +1766,9 @@ def main(argv):
     d.add_argument("--ws-hold", type=int, default=0, help="各実装の計測中に保持する長時間 WebSocket 接続数（AC13、S1 の --ac13 サーバのみ）")
     d.add_argument("--perf-secs", type=int, default=8)
     d.add_argument("--sessions", type=int, default=0, help="判定用セッションモード（イシュー #1237）。0 で無効。実装ごとに毎回再起動して c 1 点を測るセッション数")
-    d.add_argument("--profile", default=None, choices=sp.MODES, help="窓ごとのプロファイル採取（既定 $BENCH_SESSION_PROFILE か off。--sessions 専用）")
+    d.add_argument("--profile", default=None, choices=sp.MODES,
+                   help="窓ごとのプロファイル採取（既定 $BENCH_SESSION_PROFILE か off。スイープは --profile on の明示だけ。採取ありは判定に使わない）")
+    d.add_argument("--restart", default="off", choices=("off", "cell"), help="スイープで実装・セルごとにサーバを再起動する（cell。既定 off は使い回し）")
     d.add_argument("--rounds", type=int, default=1)
     d.add_argument("--round-start", type=int, default=0)
     d.add_argument("--wait-server", type=int, default=900)

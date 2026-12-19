@@ -76,6 +76,22 @@ if [ "$(wc -l <<<"${ADR1_PLAN}")" -eq 6 ] && ! grep -q profile <<<"${ADR1_PLAN}"
     && [ "$(wc -l <<<"${ADR1_PLAN_ON}")" -eq 7 ] && [ "$(head -6 <<<"${ADR1_PLAN_ON}")" = "${ADR1_PLAN}" ] \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile yes >/dev/null 2>&1 \
     && ! bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --profile >/dev/null 2>&1; then echo "PASS: adr1-judge.sh run の --profile（無効時は計画が不変）"; else echo "FAIL: adr1-judge.sh run の --profile"; FAIL=1; fi
+# 診断用のスイープ（#1322）: --sweep-only だけが再起動・採取を受け、判定の回の事前のスイープには渡せない。計画はビルドの 3 行が既定と同じ
+SW_PLAN="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-restart cell --sweep-profile on 2>&1)"
+SW_PLAN_A="$(bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x --sweep-only --sweep-profile on 2>&1)"
+if [ "$(wc -l <<<"${SW_PLAN}")" -eq 6 ] && [ "$(head -3 <<<"${SW_PLAN}")" = "$(head -3 <<<"${ADR1_PLAN}")" ] \
+    && grep -q 'restart=cell profile=on' <<<"${SW_PLAN}" && grep -q 'restart=off profile=on' <<<"${SW_PLAN_A}" \
+    && ! grep -q 'judge ->\|measure(sessions' <<<"${SW_PLAN}" && grep -q 'sweep-preflight.json' <<<"${SW_PLAN}"; then
+    echo "PASS: adr1-judge.sh run --sweep-only の計画（判定・セッションを含まない）"
+else
+    echo "FAIL: adr1-judge.sh run --sweep-only の計画"; FAIL=1
+fi
+SW_BAD=0
+for bad in "--sweep-restart cell" "--sweep-profile on" "--sweep-only --sweep-restart always" "--sweep-only --sweep-profile ab" "--sweep-only --profile on"; do
+    # shellcheck disable=SC2086 # 引数の組を語に分けて渡す
+    if bash "${ADR1}" run --dry-run abc-1 --out-dir /tmp/x ${bad} >/dev/null 2>&1; then echo "FAIL: adr1-judge.sh run が不正な組み合わせを受け付けた: ${bad}"; SW_BAD=1; FAIL=1; fi
+done
+[ "${SW_BAD}" = 1 ] || echo "PASS: adr1-judge.sh run が診断用スイープの不正な組み合わせを拒否する"
 CC_PLAN="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" 2>&1)"
 CC_PLAN_ON="$(bash "${CC}" run --dry-run abc-1 --out-dir /tmp/x --a "${CC_A}" --b "${CC_A}" --profile on 2>&1)"
 if ! grep -q profile <<<"${CC_PLAN}" && [ "$(wc -l <<<"${CC_PLAN_ON}")" -eq $(($(wc -l <<<"${CC_PLAN}") + 1)) ] \

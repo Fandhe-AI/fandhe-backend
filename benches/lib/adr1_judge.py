@@ -2,6 +2,7 @@
 """ADR-1（docs/design/world-fastest-benchmark-definition.md）8.1 節の判定手順の解析（イシュー #1237）。入口は benches/adr1-judge.sh。
 
 - preflight: 事前のスイープ（baseline_2host.py の結果 JSON）から、P = c=256・Q = c=512 の飽和 4 条件を実装・セルごとに評価する
+             再起動・採取ありのスイープ（drive の --restart・--profile）は status=diagnostic で、judge は BLOCKED（diagnostic_sweep）・preflight は終了コード 2
 - judge:     `baseline_2host.py drive --sessions N` のセッション（client-<k>.out / server-<k>.log）と事前のスイープから
              組み合わせ（セル）ごとの判定と全体の判定を出す。除外は条件 1（固定 CPU の最小コア busy >= 95%）と条件 4（エラー 0）だけ
 - render:    結果 JSON から Markdown を標準出力へ出す（数値は JSON から生成し手で写さない）
@@ -229,7 +230,17 @@ def preflight_from_logs(run_dir, cells=CELLS):
                 pts[conns] = norm_point({"rps": x["rps"], "server_cpu_pct": x["server_cpu"], "loadgen_cpu_pct": x["loadgen_cpu"],
                                          "non_2xx": x["non_2xx"], "conn_errors": x["conn_errors"]})
             out[(impl, cell)] = sweep_entry(pts)
+    diag = sorted({k for m in cmetas for k in bl.DIAG_ARGS if k in (m.get("args") or {})})
+    for ent in out.values() if diag else ():
+        mark_diagnostic(ent, diag)
     return out, raws, dict(collect_meta(cmetas, smetas), runs=[SWEEP_WINDOWS])  # 窓数は上の検査で確認済み
+
+
+def mark_diagnostic(ent, diag):
+    """再起動・採取ありのスイープ（8.1 節 手順 1 と別の手順）の評価を診断用にする。値は残し、status を diagnostic にして判定に使わせない。"""
+    ent["measured_status"] = ent["status"]
+    ent["status"] = "diagnostic"
+    ent["diagnostic"] = diag
 
 
 def collect_meta(cmetas, smetas):
@@ -437,7 +448,10 @@ def judge_cell(cell, recs, pre, seed, boot, fp_reps):
         if all(t["verdict"] == "determined" for t in res["t"].values()):
             res["t_used"] = max(t["t"] for t in res["t"].values())
             res["t_exceeds_5pct"] = not t_within_cap(res["t_used"])
-    # 手順 1: fandhe 側の欠落・未飽和は BLOCKED、比較先 actix の未飽和は対象外（8.3 節）。BLOCKED を優先する
+    # 手順 1: 診断用のスイープ・fandhe 側の欠落・未飽和は BLOCKED、比較先 actix の未飽和は対象外（8.3 節）。BLOCKED を優先する
+    if "diagnostic" in (pf[TARGET]["status"], pf[REFERENCE]["status"]):
+        return _fin(res, "BLOCKED", "diagnostic_sweep", "事前のスイープが診断用（%s あり）。判定に使わない" % "・".join(
+            pf[TARGET].get("diagnostic") or pf[REFERENCE].get("diagnostic") or []))
     if pf[TARGET]["status"] == "missing" or pf[REFERENCE]["status"] == "missing":
         return _fin(res, "BLOCKED", "preflight_missing", "事前のスイープに必要な点が無い")
     if pf[TARGET]["status"] == "unsaturated":
@@ -685,6 +699,9 @@ def main(argv):
                 raise InputFail("--sweep と --sweep-dir はどちらか一方だけ指定する")
             pre = preflight(lgc.loads(Path(ns.sweep).read_text(encoding="utf-8"))) if ns.sweep else preflight_from_logs(ns.sweep_dir)[0]
             sys.stdout.write(dump({"%s/%s" % k: v for k, v in sorted(pre.items())}))
+            if any(v["status"] == "diagnostic" for v in pre.values()):
+                print("注意: 診断用のスイープ（再起動・採取あり）。値は参考で、事前の確認・判定には使わない（BLOCKED）", file=sys.stderr)
+                return EXIT["BLOCKED"]
             return 0
         if ns.cmd == "render":
             sys.stdout.write(render(lgc.loads(Path(ns.input).read_text(encoding="utf-8"))))
