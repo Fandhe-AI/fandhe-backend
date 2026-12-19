@@ -90,6 +90,8 @@ setup_repo() {
 run_clean_in() {
     local repo="$1"
     shift
+    # 空だとスクリプトの既定値（実リポジトリ）に倒れるため、必ず拒否する。
+    [ -n "${repo}" ] && [ -d "${repo}" ] || { echo "テストの不具合: リポジトリの指定が不正" >&2; exit 2; }
     FANDHE_BACKEND_CLEAN_WORKTREES_REPO_ROOT="${repo}" bash "${SCRIPTS_DIR}/clean-worktrees.sh" "$@"
 }
 
@@ -239,6 +241,101 @@ else
     fail "symlink 経由でリンク先の外部データが破壊された"
 fi
 rm -rf "${REPO6}" "${OUTSIDE_DIR}"
+
+# ディレクトリの有無を判定する。
+assert_dir_kept() {
+    if [ -d "$2" ]; then pass "$1"; else fail "$1（削除された）"; fi
+}
+assert_dir_gone() {
+    if [ -e "$2" ]; then fail "$1（残っている）"; else pass "$1"; fi
+}
+
+echo "===== ケース7: リンク経由のパスで入っても、登録済み（clean/dirty/locked）と SELF は削除されない ====="
+REPO7="$(setup_repo)"
+LINK_DIR7="$(mktemp -d)"
+ln -s "${REPO7}" "${LINK_DIR7}/repo"
+(
+    cd "${REPO7}"
+    git worktree add -q -b wt-locked-branch .claude/worktrees/wt-locked >/dev/null
+    git worktree lock .claude/worktrees/wt-locked
+    git worktree add -q -b wt-self-branch .claude/worktrees/wt-self >/dev/null
+)
+WT7="${REPO7}/.claude/worktrees"
+out7="$(run_clean_in "${LINK_DIR7}/repo" 2>&1)"
+assert_contains "リンク経由でも clean は REGISTERED[clean]" "${out7}" "REGISTERED[clean]  wt-clean"
+assert_contains "リンク経由でも dirty は REGISTERED[dirty]" "${out7}" "REGISTERED[dirty]  wt-dirty"
+assert_contains "リンク経由でも locked は REGISTERED[locked]" "${out7}" "REGISTERED[locked]  wt-locked"
+assert_contains "リンク経由でも孤児は 1 件だけ" "${out7}" "孤児（削除候補）: 1 件"
+out7_self="$(run_clean_in "${LINK_DIR7}/repo/.claude/worktrees/wt-self" 2>&1)"
+assert_contains "リンク経由でも実行中の worktree は SELF" "${out7_self}" "SELF  wt-self"
+run_clean_in "${LINK_DIR7}/repo/.claude/worktrees/wt-self" --apply --no-salvage >/dev/null 2>&1
+run_clean_in "${LINK_DIR7}/repo" --apply --no-salvage >/dev/null 2>&1
+for name in wt-clean wt-dirty wt-locked wt-self; do
+    assert_dir_kept "リンク経由の --apply 後も ${name} は残る" "${WT7}/${name}"
+done
+if [ -f "${WT7}/wt-dirty/dirty.txt" ]; then
+    pass "リンク経由の --apply 後も未コミットの変更が残る"
+else
+    fail "リンク経由の --apply で未コミットの変更が失われた"
+fi
+assert_dir_gone "リンク経由の --apply でも孤児は削除される" "${WT7}/wt-orphan"
+rm -rf "${REPO7}" "${LINK_DIR7}"
+
+echo "===== ケース8: .claude/worktrees 自体がリンクなら、登録済みを見分け、リンク先の実体は何も消さない ====="
+REPO8="$(setup_repo)"
+OUTSIDE8="$(mktemp -d)"
+(
+    cd "${REPO8}"
+    rm -rf .claude/worktrees
+    git worktree prune
+    ln -s "${OUTSIDE8}" .claude/worktrees
+    git worktree add -q -b wt-linked-branch .claude/worktrees/wt-linked >/dev/null
+    mkdir "${OUTSIDE8}/external-data"
+    echo "must survive" > "${OUTSIDE8}/external-data/important.txt"
+)
+out8="$(run_clean_in "${REPO8}" --apply --no-salvage 2>&1)"
+assert_contains "リンク先にある登録済み worktree は REGISTERED" "${out8}" "REGISTERED[clean]  wt-linked"
+assert_contains "リンク先の未登録ディレクトリは削除をスキップする" "${out8}" "削除 0 件 / スキップ 1 件"
+assert_dir_kept "リンク先の登録済み worktree は残る" "${OUTSIDE8}/wt-linked"
+assert_dir_kept "リンク先の外部データは残る" "${OUTSIDE8}/external-data"
+rm -rf "${REPO8}" "${OUTSIDE8}"
+
+echo "===== ケース9: 登録済み worktree を指す直下のリンクは削除候補にならない ====="
+REPO9="$(setup_repo)"
+ln -s wt-dirty "${REPO9}/.claude/worktrees/wt-alias"
+out9="$(run_clean_in "${REPO9}" --apply --no-salvage 2>&1)"
+assert_contains "登録済み worktree へのリンクは REGISTERED" "${out9}" "REGISTERED[dirty]  wt-alias"
+assert_dir_kept "登録済み worktree へのリンクは残る" "${REPO9}/.claude/worktrees/wt-alias"
+assert_dir_kept "リンク先の登録済み worktree は残る" "${REPO9}/.claude/worktrees/wt-dirty"
+rm -rf "${REPO9}"
+
+echo "===== ケース10: 登録簿を読めないときは何も削除せず失敗する ====="
+REAL_GIT="$(command -v git)"
+for mode in fail empty; do
+    REPO10="$(setup_repo)"
+    SHIM10="$(mktemp -d)"
+    # git worktree list だけを差し替える（fail: 非 0 で終了、empty: 何も出力せず成功）。
+    cat >"${SHIM10}/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "worktree list" ]; then
+    [ "${mode}" = empty ]
+    exit
+fi
+exec "${REAL_GIT}" "\$@"
+EOF
+    chmod +x "${SHIM10}/git"
+    rc10=0
+    PATH="${SHIM10}:${PATH}" run_clean_in "${REPO10}" --apply --no-salvage >/dev/null 2>&1 || rc10=$?
+    if [ "${rc10}" -eq 1 ]; then
+        pass "worktree list が ${mode} のとき終了コード 1"
+    else
+        fail "worktree list が ${mode} のとき終了コード 1 にならない（実際: ${rc10}）"
+    fi
+    for name in wt-clean wt-dirty wt-orphan; do
+        assert_dir_kept "worktree list が ${mode} のとき ${name} は残る" "${REPO10}/.claude/worktrees/${name}"
+    done
+    rm -rf "${REPO10}" "${SHIM10}"
+done
 
 echo "===================================="
 echo "PASS: ${PASS_COUNT} / FAIL: ${FAIL_COUNT}"
