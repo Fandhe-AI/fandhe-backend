@@ -29,6 +29,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 cd "${WORKSPACE_ROOT}"
+init_log_dir plugin-mechanism-accept
 
 # ---------------------------------------------------------------------------
 # 0: 対象 feature ペアの入力検証（フェイルクローズ、コマンドインジェクション防止）
@@ -68,8 +69,8 @@ if ! command -v jq >/dev/null 2>&1; then
     print_summary "REQ-2、TASK-2.4 / #21（再検証 #261）"
     exit "$(summary_exit_code)"
 fi
-if ! metadata="$(cargo metadata --format-version 1 --no-deps 2>/tmp/plugin-mechanism-accept-metadata.log)"; then
-    record_fail "1: 対象プラグイン feature 存在確認" "cargo metadata に失敗しました（/tmp/plugin-mechanism-accept-metadata.log 参照）"
+if ! metadata="$(cargo metadata --format-version 1 --no-deps 2>"${RUN_LOG_DIR}/metadata.log")"; then
+    record_fail "1: 対象プラグイン feature 存在確認" "cargo metadata に失敗しました（${RUN_LOG_DIR}/metadata.log 参照）"
     print_summary "REQ-2、TASK-2.4 / #21（再検証 #261）"
     exit "$(summary_exit_code)"
 fi
@@ -98,10 +99,10 @@ fi
 # ---------------------------------------------------------------------------
 if [ ! -x "${WORKSPACE_ROOT}/scripts/pay-for-what-you-use-check.sh" ] && [ ! -f "${WORKSPACE_ROOT}/scripts/pay-for-what-you-use-check.sh" ]; then
     record_fail "2: pay-for-what-you-use 機械検証" "scripts/pay-for-what-you-use-check.sh が見つかりません"
-elif bash "${WORKSPACE_ROOT}/scripts/pay-for-what-you-use-check.sh" >/tmp/plugin-mechanism-accept-pfwyu.log 2>&1; then
-    record_pass "2: pay-for-what-you-use 機械検証" "scripts/pay-for-what-you-use-check.sh が PASS（詳細: /tmp/plugin-mechanism-accept-pfwyu.log）"
+elif bash "${WORKSPACE_ROOT}/scripts/pay-for-what-you-use-check.sh" >"${RUN_LOG_DIR}/pfwyu.log" 2>&1; then
+    record_pass "2: pay-for-what-you-use 機械検証" "scripts/pay-for-what-you-use-check.sh が PASS"
 else
-    record_fail "2: pay-for-what-you-use 機械検証" "scripts/pay-for-what-you-use-check.sh が FAIL（詳細: /tmp/plugin-mechanism-accept-pfwyu.log）"
+    record_fail "2: pay-for-what-you-use 機械検証" "scripts/pay-for-what-you-use-check.sh が FAIL（詳細: ${RUN_LOG_DIR}/pfwyu.log）"
 fi
 
 # 2b: 対象 feature ペア限定の直接証跡（cargo tree）。
@@ -111,7 +112,7 @@ pair_tree_ok=1
 pair_tree_detail=""
 for f in "${REQ2_FEATURES_ARR[@]}"; do
     plugin_crate="fandhe-backend-plugin-${f}"
-    disabled_tree="$(cargo tree -p fandhe-backend-core --no-default-features 2>/tmp/plugin-mechanism-accept-tree-"${f}"-disabled.log || true)"
+    disabled_tree="$(cargo tree -p fandhe-backend-core --no-default-features 2>"${RUN_LOG_DIR}/tree-${f}-disabled.log" || true)"
     # `printf | grep -q` は grep の早期終了で printf が SIGPIPE を受け、
     # pipefail 下で「一致したのに非 0」となる偽陰性を生む
     # （`scripts/pay-for-what-you-use-check.sh` の同種コメント・イシュー #692
@@ -121,7 +122,7 @@ for f in "${REQ2_FEATURES_ARR[@]}"; do
         pair_tree_detail="${pair_tree_detail}${f}: 無効構成で ${plugin_crate} が cargo tree に出現（除外失敗）\n"
         continue
     fi
-    enabled_tree="$(cargo tree -p fandhe-backend-core --no-default-features --features "${f}" 2>/tmp/plugin-mechanism-accept-tree-"${f}"-enabled.log || true)"
+    enabled_tree="$(cargo tree -p fandhe-backend-core --no-default-features --features "${f}" 2>"${RUN_LOG_DIR}/tree-${f}-enabled.log" || true)"
     if ! grep -q "${plugin_crate}" <<<"${enabled_tree}"; then
         pair_tree_ok=0
         pair_tree_detail="${pair_tree_detail}${f}: 有効構成で ${plugin_crate} が cargo tree に不出現（配線切れの疑い、ポジティブコントロール失敗）\n"
@@ -142,11 +143,11 @@ build_and_test() {
     local label="$1"
     shift
     local feature_args=("$@")
-    if cargo build -p fandhe-backend-core "${feature_args[@]}" >/tmp/plugin-mechanism-accept-build-"${label}".log 2>&1 \
-        && cargo test -p fandhe-backend-core "${feature_args[@]}" >/tmp/plugin-mechanism-accept-test-"${label}".log 2>&1; then
+    if cargo build -p fandhe-backend-core "${feature_args[@]}" >"${RUN_LOG_DIR}/build-${label}.log" 2>&1 \
+        && cargo test -p fandhe-backend-core "${feature_args[@]}" >"${RUN_LOG_DIR}/test-${label}.log" 2>&1; then
         record_pass "3: build/test（${label}）" "cargo build/test 成功"
     else
-        record_fail "3: build/test（${label}）" "cargo build/test に失敗（詳細: /tmp/plugin-mechanism-accept-{build,test}-${label}.log）"
+        record_fail "3: build/test（${label}）" "cargo build/test に失敗（詳細: ${RUN_LOG_DIR}/{build,test}-${label}.log）"
     fi
 }
 
@@ -164,10 +165,10 @@ build_and_test "all-features" --all-features
 for f in "${REQ2_FEATURES_ARR[@]}"; do
     plugin_crate="fandhe-backend-plugin-${f}"
     if cargo metadata --format-version 1 --no-deps 2>/dev/null | jq -e --arg name "${plugin_crate}" '.packages[] | select(.name == $name)' >/dev/null 2>&1; then
-        if cargo test -p "${plugin_crate}" >/tmp/plugin-mechanism-accept-test-crate-"${f}".log 2>&1; then
+        if cargo test -p "${plugin_crate}" >"${RUN_LOG_DIR}/test-crate-${f}.log" 2>&1; then
             record_pass "3b: プラグイン単体契約テスト（${plugin_crate}）" "cargo test -p ${plugin_crate} 成功"
         else
-            record_fail "3b: プラグイン単体契約テスト（${plugin_crate}）" "cargo test -p ${plugin_crate} に失敗（詳細: /tmp/plugin-mechanism-accept-test-crate-${f}.log）"
+            record_fail "3b: プラグイン単体契約テスト（${plugin_crate}）" "cargo test -p ${plugin_crate} に失敗（詳細: ${RUN_LOG_DIR}/test-crate-${f}.log）"
         fi
     else
         record_skip "3b: プラグイン単体契約テスト（${plugin_crate}）" "パッケージ ${plugin_crate} が workspace に存在しません"
