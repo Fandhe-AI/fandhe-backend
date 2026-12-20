@@ -210,7 +210,7 @@ async fn response_is_delivered_after_the_handler_outlived_the_lifetime() {
     assert_eq!(len, BIG);
 }
 
-/// 仮想時間。既定の生存期間でも、進まない送信は 30 秒で終わる。
+/// 仮想時間。受信しない相手への送信は、既定の生存期間で終わる。
 #[tokio::test(start_paused = true)]
 async fn small_unread_responses_end_the_connection() {
     for (status, input) in [
@@ -234,9 +234,11 @@ async fn small_unread_responses_end_the_connection() {
             far.write_all(input.as_bytes()).await.unwrap();
         };
         let (elapsed, ()) = tokio::join!(connection, client);
-        let limit = server.limits().write_timeout;
+        // 生存期間は実時間で測られるため、仮想時間の期限はその分だけ早まりうる。
+        let limit = server.limits().max_connection_lifetime;
         assert!(
-            elapsed >= limit && elapsed <= limit + Duration::from_millis(5),
+            elapsed >= limit - Duration::from_secs(15)
+                && elapsed <= limit + Duration::from_millis(5),
             "{status}: {elapsed:?}"
         );
         let mut got = Vec::new();
@@ -245,4 +247,22 @@ async fn small_unread_responses_end_the_connection() {
         assert!(got.starts_with(&format!("HTTP/1.1 {status} ")), "{got}");
         assert_eq!(got.len(), 32, "途中まで送った応答の後に何かを書いた");
     }
+}
+
+/// 仮想時間。30 秒を超えて受信が止まっても、生存期間の中で再開すれば最後まで届く。
+#[tokio::test(start_paused = true)]
+async fn response_is_complete_when_reading_resumes_after_a_long_pause() {
+    let server = server(&App::default());
+    let (near, mut far) = tokio::io::duplex(32);
+    let client = async {
+        far.write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(200)).await;
+        let mut got = String::new();
+        far.read_to_string(&mut got).await.unwrap();
+        got
+    };
+    let ((), got) = tokio::join!(handle_connection(&server, near), client);
+    assert!(got.ends_with("\r\n\r\nxx"), "{got}");
 }

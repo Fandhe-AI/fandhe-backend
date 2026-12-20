@@ -1,9 +1,7 @@
 //! まとめて送る応答の書き込みに付ける時間の上限。
 //!
-//! - 進まない時間: [`DEFAULT_WRITE_TIMEOUT`]。一部でも書けたら数え直す
-//! - 全体: 書き込みの開始時に決める期限 1 つ（[`total_budget`]）
-//!
-//! どちらかに達したら [`io::ErrorKind::TimedOut`] を返す。接続を閉じるのは呼び出し側。
+//! 期限は書き込みごとに 1 つ（[`total_budget`]）で、途中で延ばさない。達したら
+//! [`io::ErrorKind::TimedOut`] を返す。接続を閉じるのは呼び出し側。
 //! ストリーミング応答は対象外（`crate::server` の `write_streaming_response` が上限を持つ）。
 
 use std::future::Future;
@@ -17,30 +15,6 @@ use tokio::time::{Instant, Sleep};
 
 use crate::server::{DEFAULT_WRITE_TIMEOUT, deadline_after};
 
-/// 最初の `poll_write` で書き終わらなかったときに初めて作る期限。
-struct Limits {
-    deadline: Instant,
-    progressed_at: Instant,
-    /// `sleep` をこの書き込みの期限に合わせたか。
-    armed: bool,
-}
-
-impl Limits {
-    fn start(total: Duration) -> Self {
-        Self {
-            deadline: deadline_after(total),
-            progressed_at: Instant::now(),
-            armed: false,
-        }
-    }
-
-    /// 2 つの上限のうち先に来る方。
-    fn due(&self) -> Instant {
-        self.deadline
-            .min(self.progressed_at + DEFAULT_WRITE_TIMEOUT)
-    }
-}
-
 /// 書き込み全体に許す時間。
 ///
 /// 残り生存期間を使う。ハンドラが生存期間を使い切った後も応答を送れるよう、
@@ -52,7 +26,7 @@ fn total_budget(remaining: Duration, max_lifetime: Duration) -> Duration {
 /// 応答 `bytes` を時間の上限つきで全て書く。
 ///
 /// - `sleep`: 接続で使い回すタイマー。期限を書き換えるため、呼び出し側は次に使う前に reset する
-/// - エラー: 上限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
+/// - エラー: 期限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
 /// - すぐ書き終われば、時刻の取得も `sleep` の操作もしない
 pub(crate) fn write_response<S>(
     stream: &mut S,
@@ -82,7 +56,8 @@ fn write_all_within<S>(
 where
     S: AsyncWrite + Unpin,
 {
-    let mut limits: Option<Limits> = None;
+    let mut deadline: Option<Instant> = None;
+    let mut armed = false;
     std::future::poll_fn(move |cx| {
         while !rest.is_empty() {
             match Pin::new(&mut *stream).poll_write(cx, rest) {
@@ -92,29 +67,23 @@ where
                     if rest.is_empty() {
                         break;
                     }
-                    let limits = limits.get_or_insert_with(|| Limits::start(total()));
-                    // タイマーは進みのたびに動かさず、発火したときに合わせ直す。
-                    limits.progressed_at = Instant::now();
                     // 常に Ready の相手では `sleep` が poll されないため、ここでも比べる。
-                    if limits.progressed_at >= limits.deadline {
+                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
+                    if Instant::now() >= deadline {
                         return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
                     }
                 }
                 Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
                 Poll::Pending => {
-                    let limits = limits.get_or_insert_with(|| Limits::start(total()));
-                    if !limits.armed {
-                        sleep.as_mut().reset(limits.due());
-                        limits.armed = true;
+                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
+                    if !armed {
+                        sleep.as_mut().reset(deadline);
+                        armed = true;
                     }
-                    while sleep.as_mut().poll(cx).is_ready() {
-                        let due = limits.due();
-                        if Instant::now() >= due {
-                            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
-                        }
-                        sleep.as_mut().reset(due);
-                    }
-                    return Poll::Pending;
+                    return sleep
+                        .as_mut()
+                        .poll(cx)
+                        .map(|()| Err(io::ErrorKind::TimedOut.into()));
                 }
             }
         }
@@ -334,46 +303,38 @@ mod tests {
 
     /// `sleep` に残った読み取りの期限が、早すぎても遅すぎても影響しない。
     #[tokio::test(start_paused = true)]
-    async fn stalled_write_ends_at_the_stall_limit() {
+    async fn stalled_write_ends_at_the_deadline() {
         for stale in [Duration::ZERO, 7 * SEC, 5_000 * SEC] {
             for accepted in [0, 40] {
                 let o = write(100, Accept::UpTo(accepted), 300 * SEC, stale).await;
                 assert_eq!(o.result, Err(io::ErrorKind::TimedOut));
                 assert_eq!(o.written, accepted);
-                assert_ended_at(o.elapsed, DEFAULT_WRITE_TIMEOUT);
+                assert_ended_at(o.elapsed, 300 * SEC);
             }
         }
     }
 
+    /// 1 バイトも書けない時間が長くても、期限の前に再開すれば最後まで書く。
     #[tokio::test(start_paused = true)]
-    async fn every_progress_restarts_the_stall_limit() {
-        let o = write(10, Accept::Every(29 * SEC, 1), 300 * SEC, 7 * SEC).await;
-        assert_eq!((o.result, o.written, o.budgets), (Ok(()), 10, 1));
-        assert_ended_at(o.elapsed, 290 * SEC);
-
-        let o = write(10, Accept::Every(31 * SEC, 1), 300 * SEC, 7 * SEC).await;
-        assert_eq!((o.result, o.written), (Err(io::ErrorKind::TimedOut), 0));
-        assert_ended_at(o.elapsed, DEFAULT_WRITE_TIMEOUT);
+    async fn write_resumed_before_the_deadline_completes() {
+        for (pause, pieces) in [(31, 1), (299, 1), (31, 9), (149, 2)] {
+            let accept = Accept::Every(SEC * pause, 100);
+            let o = write(100 * pieces as usize, accept, 300 * SEC, 7 * SEC).await;
+            assert_eq!((o.result, o.budgets), (Ok(()), 1), "{pause} 秒ごと");
+            assert_ended_at(o.elapsed, SEC * pause * pieces);
+        }
     }
 
-    /// 進みの後に相手が何も起こさなくなっても、合わせ直したタイマーだけで終わる。
     #[tokio::test(start_paused = true)]
-    async fn stall_after_progress_ends_at_the_restarted_limit() {
+    async fn progress_moves_neither_the_deadline_nor_the_timer() {
         let o = write(10, Accept::Once(12 * SEC), 300 * SEC, 7 * SEC).await;
         assert_eq!((o.result, o.written), (Err(io::ErrorKind::TimedOut), 1));
-        assert_ended_at(o.elapsed, 12 * SEC + DEFAULT_WRITE_TIMEOUT);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn progress_does_not_move_the_timer() {
-        let o = write(20, Accept::Every(SEC, 1), 300 * SEC, 7 * SEC).await;
-        assert_eq!(o.result, Ok(()));
-        assert_eq!(o.sleep_moved_to, Some(DEFAULT_WRITE_TIMEOUT));
+        assert_ended_at(o.elapsed, 300 * SEC);
+        assert_eq!((o.budgets, o.sleep_moved_to), (1, Some(300 * SEC)));
     }
 
     #[tokio::test(start_paused = true)]
     async fn total_limit_ends_a_write_that_keeps_progressing() {
-        // 10 秒は最初の待ちの中、100 秒はタイマーを合わせ直した後に届く期限。
         for total in [10 * SEC, 100 * SEC] {
             let every = Duration::from_millis(1_500);
             let o = write(1_000, Accept::Every(every, 1), total, 7 * SEC).await;
@@ -518,34 +479,24 @@ mod tests {
         ("503", b"GET /upgrade HTTP/1.1\r\n\r\n", true),
     ];
 
-    #[tokio::test(start_paused = true)]
-    async fn every_response_is_closed_at_the_stall_limit() {
-        for (status, input, stopping) in SITES {
-            let app = App::default();
-            let got = serve(&app, 300 * SEC, stopping, input, Accept::UpTo(12)).await;
-            assert_eq!(got.text, format!("HTTP/1.1 {status}"));
-            assert_ended_at(got.elapsed, DEFAULT_WRITE_TIMEOUT);
-            assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
-            assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
-        }
-    }
-
     /// 生存期間は実時間で測られるため、仮想時間の期限はその分だけ早まりうる。
     #[tokio::test(start_paused = true)]
     async fn every_response_is_closed_at_the_end_of_the_lifetime() {
         let lifetime = 60 * SEC;
         for (status, input, stopping) in SITES {
-            let app = App::default();
-            let drip = Accept::Every(7 * SEC, 1);
-            let got = serve(&app, lifetime, stopping, input, drip).await;
-            assert!(
-                got.elapsed > 45 * SEC && got.elapsed <= lifetime + Duration::from_millis(2),
-                "{status}: {:?}",
-                got.elapsed
-            );
-            assert!("HTTP/1.1".starts_with(&got.text), "{status}: {}", got.text);
-            assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
-            assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
+            for accept in [Accept::UpTo(12), Accept::Every(7 * SEC, 1)] {
+                let app = App::default();
+                let got = serve(&app, lifetime, stopping, input, accept).await;
+                assert!(
+                    got.elapsed > 45 * SEC && got.elapsed <= lifetime + Duration::from_millis(2),
+                    "{status}: {:?}",
+                    got.elapsed
+                );
+                let start = format!("HTTP/1.1 {status}");
+                assert!(start.starts_with(&got.text), "{status}: {}", got.text);
+                assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
+                assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
+            }
         }
     }
 

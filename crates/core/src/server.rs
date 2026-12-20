@@ -124,8 +124,8 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
 ///
 /// - ストリーミング応答（[`Handler::handle_streaming`]）: 次チャンク待ち（`StreamingResponse::recv`）と
 ///   チャンクごとの書き込みに、残り生存期間との短い方を適用する（`write_streaming_response`）
-/// - まとめて送る応答: 書き込みが進まない時間の上限。一部でも書けたら数え直す。全体の期限は
-///   別にある（`crate::bounded_write`）
+/// - まとめて送る応答: 期限は残り生存期間。残りが少ないときに残す猶予の上限にだけ、この値を使う
+///   （`crate::bounded_write`）
 ///
 /// # producer 側の制約（チャンク間隔 30 秒以内）
 ///
@@ -580,7 +580,7 @@ pub struct ServerLimits {
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
     /// 書き出しタイムアウト（固定値。設定 API なし）。ストリーミング応答ではチャンクごとの待ち、
-    /// まとめて送る応答では書き込みが進まない時間に適用する。
+    /// まとめて送る応答では残り生存期間が少ないときに残す猶予の上限に使う。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
