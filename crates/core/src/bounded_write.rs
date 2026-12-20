@@ -500,6 +500,22 @@ mod tests {
         }
     }
 
+    /// 期限は応答ごとではなく、接続の開始から数える。
+    #[tokio::test(start_paused = true)]
+    async fn time_spent_before_the_write_shortens_the_deadline() {
+        let app = App {
+            block: SEC,
+            ..App::default()
+        };
+        let got = serve(&app, 60 * SEC, false, SITES[0].1, Accept::UpTo(12)).await;
+        // ハンドラの 1 秒は実時間なので、仮想時間の経過には入らない。
+        assert!(
+            got.elapsed > 45 * SEC && got.elapsed <= 59 * SEC + Duration::from_millis(2),
+            "{:?}",
+            got.elapsed
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn response_after_the_lifetime_is_still_delivered() {
         let lifetime = Duration::from_millis(500);

@@ -762,8 +762,8 @@ impl Server {
     ///   タイムアウトより先に読み取りが完了しうる（`0` は「待たない」設定であり、到着済みデータの処理を
     ///   禁止するものではない）
     /// - 実効タイムアウトは常に [`Server::max_connection_lifetime`] の残り生存期間との短い方に丸められる
-    ///   （`DEFAULT_READ_TIMEOUT` の doc を参照）。極端に大きい値でも、接続の総占有時間は
-    ///   `max_connection_lifetime` の上限を超えない
+    ///   （`DEFAULT_READ_TIMEOUT` の doc を参照）。極端に大きい値でも、読み取り待ちが
+    ///   `max_connection_lifetime` を超えて続くことはない
     /// - エラー応答の後の読み捨て（[`Server::linger_timeout`]）も、この値を超えない
     ///
     /// ```

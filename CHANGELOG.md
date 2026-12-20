@@ -15,8 +15,9 @@
   従来はストリーミング応答にだけ上限があり、`max_connection_lifetime` を過ぎても送信が終わるまで接続が残ることがありました。
   接続の残り生存期間の中で送り終えなければ、追加の応答を送らずに接続を閉じます。
   - 残りが少ないときも、送信の開始から `min(30 秒, max_connection_lifetime)` は残します。
-  - **受信に `max_connection_lifetime`（既定 300 秒）を超える時間がかかる応答は、途中で切れるようになります。**
-    大きな応答を遅い回線へ返す場合は `Server::max_connection_lifetime` で伸ばしてください。
+  - **遅い回線への大きな応答は、途中で切れることがあります。** 期限は応答ごとではなく、接続の開始から数えます
+    （既定 300 秒）。keep-alive で使い回した接続の終わり近くに始まった応答は、30 秒を超えると切れることがあります。
+    必要なら `Server::max_connection_lifetime` で伸ばしてください。
 - `fandhe-backend-plugin-websocket`: ハンドシェイクの応答（101・400・426・受理判定フックによる拒否）の送信に 30 秒の上限を付けました（#1396）。
   達したら接続を閉じ、`handle_upgrade_with_peer_addr` は `WsError::Io`（`ErrorKind::TimedOut`）を返します。
 
