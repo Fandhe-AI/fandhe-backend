@@ -163,12 +163,16 @@ impl WsMessageHandler for CallCounterHandler {
 }
 
 /// 受け入れ基準 1（1xx 正規化）: フックが 101 を返しても、クライアントには
-/// upgrade 成功と誤認させる応答を送出せず 400 になる。
+/// upgrade 成功と誤認させる応答を送出せず、空の 500 になる。
 #[tokio::test]
-async fn rejecting_hook_returning_101_is_normalized_to_400() {
+async fn rejecting_hook_returning_101_is_normalized_to_500() {
     let head = parse_head(handshake_request_bytes());
-    let config = WebSocketConfig::default()
-        .with_handshake_check(|_ctx: &WsHandshakeContext<'_>| Err(Response::empty(101)));
+    let config =
+        WebSocketConfig::default().with_handshake_check(|_ctx: &WsHandshakeContext<'_>| {
+            Err(Response::new(101, b"leak".to_vec())
+                .with_header("X-Leak", "1")
+                .unwrap())
+        });
 
     let (server_side, mut client_side) = tokio::io::duplex(4096);
     let server_task = tokio::spawn(async move {
@@ -184,22 +188,13 @@ async fn rejecting_hook_returning_101_is_normalized_to_400() {
     });
 
     let text = String::from_utf8(read_to_eof(&mut client_side).await).unwrap();
-    // ステータス行だけでなく、拒否後の接続を再利用しない契約
-    // （`Connection: close`）と `normalize_rejection` が 400 正規化時に
-    // `Response::empty(400)` を使う（空ボディ）ことも検証する
-    // （AGENTS.md「アサーション網羅性」規約）。
-    assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"));
-    assert!(!text.contains("101 Switching Protocols"));
-    assert!(text.contains("Connection: close\r\n"));
-    assert!(text.contains("Content-Length: 0\r\n"));
-    let head_end = text
-        .find("\r\n\r\n")
-        .expect("response must have header terminator")
-        + 4;
-    assert!(
-        text[head_end..].is_empty(),
-        "400 正規化応答はボディを送出しないはず: {:?}",
-        &text[head_end..]
+    let without_date: String = text
+        .split_inclusive("\r\n")
+        .filter(|line| !line.starts_with("Date: "))
+        .collect();
+    assert_eq!(
+        without_date,
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
 
     let result = tokio::time::timeout(Duration::from_secs(2), server_task)

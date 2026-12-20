@@ -1229,13 +1229,15 @@ variant を追加せず、**拒否時も `Ok(())`**（拒否応答を送出済�
 誤認する一方でプラグインは接続を閉じてしまう。これを防ぐため
 `handshake::normalize_rejection` で次のとおり正規化する:
 
-- **1xx**（`100..=199`）: `400 Bad Request`（body なし）に置き換える。
-- **2xx**（`200..=299`）: 「拒否」の意味に反するため、同じく `400 Bad
-  Request` に置き換える。
+- **200 未満**: `500 Internal Server Error`（body なし）に置き換える。コアの他の
+  経路と同じ判定（`Response::replace_non_final`、#1363）で、当初は `400` だった。
+  戻り値は `Ok(())` のまま（16.3 節）なので、コアの `Diagnostics` には報告されない。
+- **2xx**（`200..=299`）: 「拒否」の意味に反するため、`400 Bad Request`
+  （body なし）に置き換える。
 - **3xx/4xx/5xx**: 指定どおりそのまま返す（RFC 6455 4.2.2 はリダイレクト
   応答を許容している）。ただし 304 はボディも正しい `Content-Length` も
   付けられないため `400 Bad Request` に置き換える。
-- **それ以外の値**（`0..=99`・`600` 以上）: `400 Bad Request` に置き換える。
+- **`600` 以上**: `400 Bad Request` に置き換える。
 
 直列化は常に `keep_alive: false` とし（`Response::serialize(false)`）、
 `Connection: close` を必ず付けて拒否後の同一接続にバイトが紛れ込む余地を

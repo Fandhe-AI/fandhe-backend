@@ -63,6 +63,18 @@
   `options` や `Options` はプリフライトと判定しません。`Router` は以前から完全一致で照合するため、これらの要求は
   従来も `options_fallback` に届かず、その応答（405 など）に `Server::cors` の CORS ヘッダが付くようになる点だけが変わります。
   ブラウザのプリフライトは常に大文字の `OPTIONS` なので影響しません。
+- **破壊的変更（BREAKING）** `fandhe-backend-core`・`fandhe-backend-plugin-websocket`: 最終応答に 200 未満のステータス（1xx など）が返されたら、
+  本文の空な 500 に変えて送るようにしました（#1363、RFC 9110 15.2）。従来はそのまま送っていたため、クライアントが最終応答を待ち続け、
+  keep-alive では次の応答を取り違えていました。元の応答のヘッダと本文は引き継ぎません。
+  - 対象は `Handler::handle` / `handle_streaming`・`Interceptor`（`intercept` / `map_response`）・プラグイン・`RequestGate` の拒否応答と、
+    `WebSocketConfig::with_handshake_check` の拒否応答です。受理判定の拒否応答は、従来 200 未満を 400 に変えていましたが、500 になります
+    （2xx・304・600 以上は 400 のままです）。WebSocket の正規の 101 は変わりません。
+  - `on_response_with_status` には送った 500 が渡ります。ストリーミングの producer の `send` / `finish` は `StreamClosed` を返します。
+  - 変えるたびに `DiagnosticEvent::NonFinalResponseStatus { status }`（元のステータスの数値だけ）を `Diagnostics` へ 1 件報告します。
+    未登録なら stderr に 1 行出ます。WebSocket の受理判定の拒否応答は報告しません。
+    `DiagnosticEvent` は `#[non_exhaustive]` で `match` に `_` の腕が元から必要なため、既存の `match` はそのままコンパイルできます。
+  - 利用側では、1xx を返している箇所を 200 以上の最終応答に直してください。旧動作に戻す設定はありません。
+  - `fandhe-backend-http` に、この判定と変換をまとめた `Response::replace_non_final` を足しました。`serialize` などの直列化は変わりません。
 
 ### Removed
 

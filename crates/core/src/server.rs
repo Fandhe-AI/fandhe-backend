@@ -39,6 +39,7 @@
 //!          未登録時は 404）
 //!       5.4. Interceptor::map_response（ユーザー向けレスポンス改変拡張点、
 //!          イシュー #420。登録順に逐次適用。3.5/4/5 いずれの応答にも適用）
+//!       （ここで 200 未満の応答を空の 500 に変える。`ensure_final`）
 //!       5.5. plugin::finalize_response（レスポンス後処理型プラグイン。
 //!          5.4 適用後の応答に適用）
 //!       6. レスポンス書き込み → Middleware::on_response_with_status（送出
@@ -2400,10 +2401,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
             &gate_ctx,
             &mut gate_extensions,
         ) {
-            let GateOutcome::Reject { response } = rejection else {
+            let GateOutcome::Reject { mut response } = rejection else {
                 unreachable!("first_rejection only returns Reject outcomes")
             };
-            // ゲート実装が組み立てた検証済み `Response` をそのまま送出する
+            ensure_final(server, &mut response);
+            // ゲート実装が組み立てた検証済み `Response` を、200 未満を除きそのまま送出する
             // （イシュー #424）。`Content-Length` / `Connection` は
             // `serialize_into(keep_alive, ..)` がフレーミング管理の一元責務
             // として上書き決定するため、ゲート側の値を尊重する必要はない
@@ -2415,7 +2417,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     &request.head,
                     &response,
                     keep_alive,
-                    crate::date::for_status(response.status).as_ref(),
+                    Some(&crate::date::current()),
                 ))
                 .await
                 .is_err()
@@ -2622,12 +2624,16 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 適用し、`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
         // 送出経路）は意図的に通さない（fail-closed、`finalize_response` と
         // 同一の設計判断）。
-        let response = server
+        let mut response = server
             .interceptors
             .iter()
             .fold(response, |acc, interceptor| {
                 interceptor.map_response(&request.head, acc)
             });
+
+        // 改変の結果も対象にするため `map_response` の後、500 にも CORS ヘッダを付けるため
+        // `finalize_response` の前に判定する。
+        ensure_final(server, &mut response);
 
         // レスポンス後処理型シーム（イシュー #305、CORS プラグイン）。
         // `try_intercept` 応答・既定 `Handler` 応答のどちらが確定した場合でも
@@ -2654,8 +2660,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
         // なくす。`HEAD` の本文は、圧縮などで `GET` と同じヘッダを確定させた後の
         // ここで初めて落とす（`crate::send_buffer::omits_body`）。
-        let date = crate::date::for_status(response.status);
-        let wire = send_buf.serialize_response(&request.head, &response, keep_alive, date.as_ref());
+        let date = crate::date::current();
+        let wire = send_buf.serialize_response(&request.head, &response, keep_alive, Some(&date));
         if stream.write_all(wire).await.is_err() {
             return;
         }
@@ -2692,7 +2698,9 @@ struct StreamingCompletion {
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
 ///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
-/// - 本文を送らない応答（`HEAD`・1xx・204・304。[`omits_body`]）: ヘッドだけで完了とする。チャンクは待たず、
+/// - 200 未満のステータス: [`ensure_final`] で空の 500 に変え、`Content-Length: 0` で送る。チャンクは
+///   送らず、producer の送信は以後 `StreamClosed` になる
+/// - 本文を送らない応答（`HEAD`・204・304。[`omits_body`]）: ヘッドだけで完了とする。チャンクは待たず、
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: チャンク待ち（[`StreamingResponse::recv`]）・`write_all` とも
@@ -2748,6 +2756,7 @@ where
         .fold(head_response, |acc, interceptor| {
             interceptor.map_response(head, acc)
         });
+    let replaced = ensure_final(server, &mut head_response);
 
     // レスポンス後処理型シーム（`crate::plugin::finalize_streaming_head`、
     // イシュー #451）を `map_response` の直後・body クリアの前に適用する。
@@ -2771,11 +2780,33 @@ where
     // HTTP/1.1 どちらの終端点でもこの値をそのまま使う。
     let final_status = head_response.status;
 
+    if replaced {
+        // producer のチャンクが 500 の本文にならないよう、受信側を先に閉じる。
+        drop(streaming);
+        let keep_alive = keep_alive
+            && connection_started_at.elapsed() < server.max_connection_lifetime
+            && !shutdown_flag.load(Ordering::Relaxed);
+        let mut wire = Vec::new();
+        head_response.serialize_into_with_date(
+            keep_alive,
+            Some(&crate::date::current()),
+            &mut wire,
+        );
+        let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
+        tokio::time::timeout(write_timeout, stream.write_all(&wire))
+            .await
+            .ok()?
+            .ok()?;
+        return Some(StreamingCompletion {
+            keep_alive,
+            status: final_status,
+        });
+    }
+
     if head.version == HttpVersion::Http10 {
         // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
-        let head_bytes = head_response.serialize_streaming_head_http10_with_date(
-            crate::date::for_status(final_status).as_ref(),
-        );
+        let head_bytes =
+            head_response.serialize_streaming_head_http10_with_date(Some(&crate::date::current()));
         let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
         if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
             .await
@@ -2785,7 +2816,7 @@ where
             return None;
         }
 
-        // `HEAD` と 1xx・204・304 は本文を送らないため、body 送出
+        // `HEAD` と 204・304 は本文を送らないため、body 送出
         // ループへ入らずヘッド送出のみで応答を完了させる
         // （`omits_body` の doc を参照）。
         // HTTP/1.0 は本来 body を EOF 終端するため、ここで body を送出
@@ -2865,10 +2896,8 @@ where
     let (head_response, mut body_encoder) =
         crate::plugin::prepare_streaming_compression(server, head, head_response);
 
-    let head_bytes = head_response.serialize_chunked_head_with_date(
-        keep_alive,
-        crate::date::for_status(final_status).as_ref(),
-    );
+    let head_bytes =
+        head_response.serialize_chunked_head_with_date(keep_alive, Some(&crate::date::current()));
     let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
     if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
         .await
@@ -2878,7 +2907,7 @@ where
         return None;
     }
 
-    // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、1xx・204・304 は
+    // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、204・304 は
     // `serialize_chunked_head` が出さないのと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
     // 送出自体もスキップする。ヘッダのみ
     // 抑制して終端チャンクを送ると、strict なクライアントは空行直後で
@@ -2980,6 +3009,20 @@ where
     }
 }
 
+/// 200 未満の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
+///
+/// 利用側の実装が決めた応答を送る全経路が、送信の前に通す。コアが固定で返すエラー応答は対象外。
+fn ensure_final(server: &Server, response: &mut Response) -> bool {
+    let Some(status) = response.replace_non_final() else {
+        return false;
+    };
+    crate::diagnostics::emit(
+        &*server.diagnostics,
+        crate::diagnostics::DiagnosticEvent::NonFinalResponseStatus { status },
+    );
+    true
+}
+
 /// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] を返す。
 /// 全件 `Allow` の場合は `None`。`ctx` は実 peer address を運ぶ
 /// [`GateContext`]（イシュー #486）。
@@ -2999,8 +3042,7 @@ fn first_rejection(
 
 /// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
 ///
-/// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
-/// `for_status` が `None` を返す場合は付けない。
+/// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。
 ///
 /// - 前提: `response` の本文は空。要求を読み切れない場合（400・413 等）はメソッドが分からないことがあり、
 ///   `HEAD` を判定しないため（[`omits_body`] を通さない）
@@ -3010,11 +3052,7 @@ fn serialize_close_with_date(response: &Response) -> Vec<u8> {
         "HEAD を判定しないため、本文のある応答は渡せない"
     );
     let mut out = Vec::new();
-    response.serialize_into_with_date(
-        false,
-        crate::date::for_status(response.status).as_ref(),
-        &mut out,
-    );
+    response.serialize_into_with_date(false, Some(&crate::date::current()), &mut out);
     out
 }
 

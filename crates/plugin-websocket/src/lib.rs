@@ -240,7 +240,7 @@ where
     if let Some(check) = &config.handshake_check {
         let ctx = handshake::WsHandshakeContext::new(head, &matched_params, peer_addr);
         if let Err(rejection) = check.check(&ctx) {
-            // 1xx/2xx はフェイルクローズに正規化する（upgrade が成功したと
+            // 200 未満は 500、2xx は 400 へ正規化する（upgrade が成功したと
             // クライアントに誤認させる応答・「拒否」の意味に反する応答を
             // 送出しない、`handshake::normalize_rejection` の doc 参照）。
             // `keep_alive: false` 固定で `Connection: close` を必ず付け、

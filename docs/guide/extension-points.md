@@ -136,6 +136,8 @@ router.route("GET", "/me", |head, _body| match head.extensions().get::<Principal
   `Content-Length`/`Connection`/`Transfer-Encoding` の予約名拒否）を経た値の
   みで、任意文字列を無検証でヘッダ・ステータス行へ書き出す経路は存在しない
   （レスポンス分割・ヘッダインジェクション対策）
+- 拒否応答のステータスは 200 以上にする。200 未満は最終応答に使えないため、コアが空の 500 に
+  変えて送る（`Handler`・`Interceptor`・プラグインの応答も同じ）
 - 拒否レスポンス送出後も、登録済み `Middleware` の `on_response`（`on_response_with_status`）は呼ばれる
   （観測の一貫性）
 - `check` の第 2 引数 `ctx: &GateContext` は accept したソケットの

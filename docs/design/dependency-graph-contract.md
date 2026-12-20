@@ -1019,6 +1019,17 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
    `crates/core/src/plugin.rs` はその説明のコメントだけを直したが、ゲートの対象になる
 4. **正当性根拠**: 拡張点の trait・公開 API の形・依存方向（1 節）・feature 構成は変えない
 
+### 4.27 記載例（#1363、最終応答の 1xx を 500 に変える）
+
+最終応答に 200 未満のステータスが返されたら、送信前に空の 500 へ変えて診断へ報告するようにした。
+
+1. **対象 PR**: イシュー #1363 の PR
+2. **E ファイルパス**: EFILES
+3. **閉じない理由**: 最終応答の妥当性は全拡張点の応答に共通するコアの責務で、拡張点の側では漏れなく守れない。
+   判定と変換は、コアに依存できない `plugin-websocket` と共有するため `crates/http` に置いた
+4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API は
+   `Response::replace_non_final` と `DiagnosticEvent`（`#[non_exhaustive]`）の variant の追加だけ
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも

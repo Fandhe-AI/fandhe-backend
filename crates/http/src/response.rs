@@ -832,6 +832,32 @@ impl Response {
         matches!(status, 100..=199 | 204 | 304)
     }
 
+    /// 最終応答に使えないステータス（200 未満）なら空の 500 へ置き換え、元のステータスを返す。
+    ///
+    /// 1xx は途中経過の応答で、続けて最終応答が要る（RFC 9110 15.2）。最終応答として送ると、
+    /// クライアントは待ち続け、keep-alive では次の応答を取り違える。元のヘッダと body は引き継がない。
+    /// 200 以上なら何も変えず `None` を返す。
+    ///
+    /// ```
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let mut res = Response::new(101, b"x".to_vec());
+    /// assert_eq!(res.replace_non_final(), Some(101));
+    /// assert_eq!((res.status, res.body.len()), (500, 0));
+    ///
+    /// let mut ok = Response::new(200, b"ok".to_vec());
+    /// assert_eq!(ok.replace_non_final(), None);
+    /// assert_eq!((ok.status, ok.body.as_slice()), (200, &b"ok"[..]));
+    /// ```
+    pub fn replace_non_final(&mut self) -> Option<u16> {
+        if self.status >= 200 {
+            return None;
+        }
+        let original = self.status;
+        *self = Self::empty(500);
+        Some(original)
+    }
+
     /// chunked ストリーミング応答のヘッド部のみを直列化する。
     ///
     /// コアの書き出しループ（`crates/core/src/server.rs`）が `Handler::handle_streaming` で
@@ -1870,6 +1896,31 @@ mod tests {
                 "status {status} で Transfer-Encoding を出力してはならない"
             );
             assert!(!text.contains("Content-Length"));
+        }
+    }
+
+    #[test]
+    fn replace_non_final_turns_only_statuses_below_200_into_a_bare_500() {
+        let build = |status| {
+            Response::new(status, b"body".to_vec())
+                .with_content_type("text/plain")
+                .with_header("X-Old", "1")
+                .unwrap()
+        };
+        for status in [0, 99, 100, 101, 199] {
+            let mut res = build(status);
+            assert_eq!(res.replace_non_final(), Some(status));
+            assert_eq!(
+                String::from_utf8(res.serialize(true)).unwrap(),
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+                "{status}"
+            );
+        }
+        for status in [200, 204, 304, 500, 999] {
+            let mut res = build(status);
+            let before = res.serialize(true);
+            assert_eq!(res.replace_non_final(), None);
+            assert_eq!(res.serialize(true), before, "{status}");
         }
     }
 
