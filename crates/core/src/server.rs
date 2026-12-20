@@ -2236,6 +2236,9 @@ where
 /// graceful shutdown のシグナルも `run_until` 経由でしか発生しないため、本関数は常に `false`
 /// のフラグを渡す。
 ///
+/// `stream` は書き込みを溜めてもよい（TLS やバッファつきのラッパーなど）。応答ごとに、ストリーミング応答では
+/// ヘッドとチャンクごとに flush する。flush が終わらなければ、応答の送信と同じ期限で接続を閉じる。
+///
 /// 非ソケット経路のため、[`GateContext::peer_addr`] と（`websocket` feature 有効時の）
 /// `WsOpenContext::peer_addr` は常に `None` になる。実 peer address を注入したい呼び出し元は
 /// [`handle_connection_with_peer_addr`] を使う。
@@ -2266,7 +2269,7 @@ where
 /// 公開 API。`BoundServer::run_until` が内部で呼ぶ経路（実 TCP accept）とは
 /// 独立しており、両者は同じ `handle_connection_with_permit` に収斂する。
 /// `websocket` feature 有効時、`peer_addr` は Upgrade 委譲が確定した接続の
-/// `WsOpenContext::peer_addr` へも同時に伝搬する。
+/// `WsOpenContext::peer_addr` へも同時に伝搬する。`stream` の flush の扱いも [`handle_connection`] と同じ。
 ///
 /// # Examples
 ///

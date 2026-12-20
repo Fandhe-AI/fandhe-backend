@@ -132,6 +132,8 @@ static 等）が処理を完結させなかった場合にのみ `handle_streami
 - bounded チャネルのバックプレッシャにより、producer 起因のメモリ積み上げは
   「`capacity` × 1 チャンク分」に有界（[`.claude/rules/security.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/security.md)
   のリソース枯渇 DoS 対策）
+- ヘッドと各チャンクは、書いた直後に flush する。`handle_connection` に書き込みを溜めるラッパーを渡しても、
+  次のチャンクを待たずに届く
 - 応答全体に 1 つの期限（上の「応答全体の期限」節）があり、超過時は接続を閉じる（フェイルクローズ）
 - タイムアウト・書き込みエラー・producer 打ち切りの場合、`Middleware::on_response`（および `on_response_with_status`）
   は呼ばれない（「完走した応答のみ観測する」契約）

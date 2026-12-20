@@ -335,11 +335,11 @@ where
     .await
 }
 
-/// ハンドシェイクの応答 1 つを書き終えるまでの時間の上限。
+/// ハンドシェイクの応答 1 つを書き、flush し終えるまでの時間の上限。
 /// コアの書き出しタイムアウトとは独立した値で、揃える必要はない。
 const HANDSHAKE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `bytes` を `stream` へ書き込みつつ `cancel` と race する。キャンセルが
+/// `bytes` を `stream` へ書き込んで flush しつつ `cancel` と race する。キャンセルが
 /// 先に発火した場合は書き込みを打ち切って `Ok(true)` を返し（呼び出し元は
 /// 応答が完了しなかったものとして扱う）、書き込みが完了した場合は
 /// `Ok(false)` を返す。書き込み自体の I/O エラーは [`WsError`] へ変換して
@@ -354,7 +354,10 @@ where
     S: AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
-    let write = tokio::time::timeout(HANDSHAKE_WRITE_TIMEOUT, stream.write_all(bytes));
+    let write = tokio::time::timeout(HANDSHAKE_WRITE_TIMEOUT, async {
+        stream.write_all(bytes).await?;
+        stream.flush().await
+    });
     match race_cancel(cancel, write).await {
         None => Ok(true),
         Some(Ok(Ok(()))) => Ok(false),

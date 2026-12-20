@@ -31,11 +31,13 @@ fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Du
     deadline_after(total_budget(remaining, max_lifetime))
 }
 
-/// 応答 `bytes` を時間の上限つきで全て書く。
+/// 応答 `bytes` を時間の上限つきで全て書き、flush する。
 ///
+/// - flush: 書き込みを溜めるストリーム（TLS やバッファつきのラッパー）でも、次の要求を待つ前に届くようにする。
+///   `TcpStream` の flush は何もしない
 /// - `sleep`: 接続で使い回すタイマー。期限を書き換えるため、呼び出し側は次に使う前に reset する
 /// - エラー: 期限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
-/// - すぐ書き終われば、時刻の取得も `sleep` の操作もしない
+/// - すぐ終われば、時刻の取得も `sleep` の操作もしない
 pub(crate) fn write_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
@@ -74,7 +76,7 @@ impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
         }
     }
 
-    /// `bytes` を全て書く。エラーは [`write_response`] と同じ。
+    /// `bytes` を全て書き、flush する（次のチャンクを待つ前に届く）。エラーは [`write_response`] と同じ。
     pub(crate) fn write(&mut self, bytes: &[u8]) -> impl Future<Output = io::Result<()>> {
         let deadline = self.deadline;
         write_all_within(self.stream, self.sleep.as_mut(), bytes, move || deadline)
@@ -135,14 +137,17 @@ where
                     }
                 }
                 Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
-                Poll::Pending => {
-                    let deadline = *deadline.get_or_insert_with(&deadline_at);
-                    return poll_deadline(sleep.as_mut(), deadline, cx)
-                        .map(|()| Err(io::ErrorKind::TimedOut.into()));
-                }
+                Poll::Pending => break,
             }
         }
-        Poll::Ready(Ok(()))
+        if rest.is_empty()
+            && let Poll::Ready(result) = Pin::new(&mut *stream).poll_flush(cx)
+        {
+            return Poll::Ready(result);
+        }
+        // 書き込みか flush が Pending。
+        let deadline = *deadline.get_or_insert_with(&deadline_at);
+        poll_deadline(sleep.as_mut(), deadline, cx).map(|()| Err(io::ErrorKind::TimedOut.into()))
     })
 }
 
@@ -181,6 +186,18 @@ mod tests {
         /// 実時間でこれだけ止まってから全て受け取る。
         Block(Duration),
         Error,
+        /// すぐ受け取って溜め、flush で渡す。
+        Hold(Flush),
+    }
+
+    /// 溜めた分の flush に対する振る舞い。
+    #[derive(Clone, Copy)]
+    enum Flush {
+        Done,
+        /// この時間の後に終わる。
+        After(Duration),
+        Never,
+        Error,
     }
 
     #[derive(Default)]
@@ -192,6 +209,7 @@ mod tests {
     struct Peer {
         input: Vec<u8>,
         accept: Accept,
+        held: Vec<u8>,
         timer: Option<Pin<Box<Sleep>>>,
         rec: Arc<Mutex<Record>>,
     }
@@ -202,6 +220,7 @@ mod tests {
             let peer = Self {
                 input: input.to_vec(),
                 accept,
+                held: Vec::new(),
                 timer: None,
                 rec: Arc::clone(&rec),
             };
@@ -264,13 +283,33 @@ mod tests {
                     buf.len()
                 }
                 Accept::Error => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+                Accept::Hold(_) => {
+                    this.held.extend(buf);
+                    return Poll::Ready(Ok(buf.len()));
+                }
             };
             let n = room.min(buf.len());
             this.rec.lock().unwrap().written.extend(&buf[..n]);
             Poll::Ready(Ok(n))
         }
 
-        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let this = &mut *self;
+            if let Accept::Hold(flush) = this.accept {
+                match flush {
+                    Flush::Done => {}
+                    Flush::After(after) => {
+                        let timer = this
+                            .timer
+                            .get_or_insert_with(|| Box::pin(tokio::time::sleep(after)));
+                        std::task::ready!(timer.as_mut().poll(cx));
+                        this.timer = None;
+                    }
+                    Flush::Never => return Poll::Pending,
+                    Flush::Error => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+                }
+                this.rec.lock().unwrap().written.append(&mut this.held);
+            }
             Poll::Ready(Ok(()))
         }
 
@@ -420,6 +459,27 @@ mod tests {
             assert_eq!((o.result, o.written), (Err(want), 0));
             assert_eq!(o.elapsed, Duration::ZERO);
         }
+    }
+
+    /// flush も書き込みと同じ期限の中で行い、すぐ終われば時刻もタイマーも使わない。
+    #[tokio::test(start_paused = true)]
+    async fn flush_shares_the_deadline_of_the_write() {
+        let total = 300 * SEC;
+        let o = write(100, Accept::Hold(Flush::Done), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Ok(()), 100));
+        assert_eq!((o.budgets, o.sleep_moved_to), (0, None));
+
+        let o = write(100, Accept::Hold(Flush::After(299 * SEC)), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written, o.budgets), (Ok(()), 100, 1));
+
+        let o = write(100, Accept::Hold(Flush::Never), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Err(io::ErrorKind::TimedOut), 0));
+        assert_ended_at(o.elapsed, total);
+        assert_eq!(o.budgets, 1);
+
+        let o = write(100, Accept::Hold(Flush::Error), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Err(io::ErrorKind::BrokenPipe), 0));
+        assert_eq!(o.elapsed, Duration::ZERO);
     }
 
     // --- 接続の処理の中での上限 ---
@@ -594,6 +654,30 @@ mod tests {
                 assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
                 assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
             }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_response_is_flushed_within_the_lifetime() {
+        let lifetime = 60 * SEC;
+        for (status, input, stopping) in SITES {
+            let app = App::default();
+            let accept = Accept::Hold(Flush::Done);
+            let got = serve(&app, lifetime, stopping, input, accept).await;
+            let start = format!("HTTP/1.1 {status} ");
+            assert!(got.text.starts_with(&start), "{status}: {}", got.text);
+            assert!(got.text.ends_with("\r\n\r\n"), "{status}: {}", got.text);
+
+            let app = App::default();
+            let accept = Accept::Hold(Flush::Never);
+            let got = serve(&app, lifetime, stopping, input, accept).await;
+            assert!(
+                got.elapsed > 45 * SEC && got.elapsed <= lifetime + Duration::from_millis(2),
+                "{status}: {:?}",
+                got.elapsed
+            );
+            assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
+            assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
         }
     }
 
@@ -785,6 +869,8 @@ mod tests {
                 (Produce::Every(7 * SEC), Accept::Every(5 * SEC, 1_000)),
                 (Produce::Always, Accept::UpTo(12)),
                 (Produce::Always, Accept::Every(SEC, 100)),
+                (Produce::Always, Accept::Hold(Flush::Never)),
+                (Produce::Always, Accept::Hold(Flush::After(7 * SEC))),
             ] {
                 let app = App {
                     streaming: Some((200, produce)),

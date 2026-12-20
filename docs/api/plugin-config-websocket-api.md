@@ -28,7 +28,7 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 - 型エイリアス: `fandhe_backend_plugin_websocket::BoxFuture<'a, T>` は `futures_util::future::BoxFuture` と同一の型。利用者は `futures-util` を直接依存に加えずに `on_message` 等の戻り値型を書ける
 - 注意: 受信メッセージ/フレームが `max_message_size` / `max_frame_size` を超えた場合は、Close フレーム（close code 1009 Message Too Big）を送出してから閉じる。frame 上限超過では送信途中の巨大 payload により Close が RST で失われないよう、生ストリームの半閉鎖 + 有界な読み捨て（無通信 2 秒の打ち切りと、トリクラー対策の総上限 3 秒または `close_grace` 残り期限の短い方）を行う。戻り値は従来どおり `Err(WsError::Protocol(Capacity))`
 - 注意: ハンドラが `WsOutcome::Close` を返すと送信キューを封鎖し、キュー済み push を Close より先に送出する（以後の `send` は `Err`。flush と Close は全体で `close_grace` が上限で、超過・世代キャンセル・送出失敗では残りと Close を送らない）。ハンドラが `Err` を返した場合も、封鎖してから `close_grace` を上限に排出して終了し、封鎖前に確定した `WsSender::close` があれば `on_close` の理由は `SenderClose` になる。`WsOutcome::Reply` 後の排出は容量回までに制限される
-- 注意: ハンドシェイクの応答（101・400・426・受理判定フックによる拒否）の送信は 30 秒（固定）が上限。達したら接続を閉じ、`Err(WsError::Io(_))`（`ErrorKind::TimedOut`）を返す
+- 注意: ハンドシェイクの応答（101・400・426・受理判定フックによる拒否）の送信（flush を含む）は 30 秒（固定）が上限。達したら接続を閉じ、`Err(WsError::Io(_))`（`ErrorKind::TimedOut`）を返す
 - 注意: サイズ上限はメモリ枯渇 DoS 対策。アイドルタイムアウトは既定で有効（fail-safe）であり、無効化は `without_idle_timeout` の明示操作でのみ可能
 - 注意: `close_grace`（`with_close_grace`）はコアの世代キャンセル（最終 graceful
   shutdown・rebind 世代 drain）発火時の Close ハンドシェイク猶予。
