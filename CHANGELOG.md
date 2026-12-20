@@ -7,6 +7,26 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.10 節）。
+破壊的変更を含むため、0.x 系の規則に従い minor を上げます。新設クレートはありません。
+crates.io への公開は準備中です（同 7.10 節・8 節のチェックリスト参照）。
+
+**0.6.1 から上げるときに直すところ**（詳しい手順は各項目にあります）
+
+| 対象 | 直すこと |
+|---|---|
+| method が `GET` の要求だけを検査する自作の `RequestGate` | **`HEAD` も同じに検査する。コンパイルは通るため、見落とすと `HEAD` で検査を避けられます**（#1362） |
+| 1xx を最終応答として返す処理 | 200 以上を返す。1xx は 500 に変わります（#1363） |
+| `#` を含む要求の受け付け | `%23` で送る。`#` は 400 になります（#1306） |
+| `TracingLayer::record_response` の直接呼び出し | 第 2 引数に `status` を足す |
+| `handle_upgrade`（websocket）の直接呼び出し | `handle_upgrade_with_peer_addr` に置き換える |
+| `apply_compression` の直接呼び出し | `plan_compression` からの 3 段に置き換える |
+| `WsError` を `_` の腕なしで `match` するコード | `NonFinalRejection` の腕を足す |
+| `tokio` を 1.51 未満に固定しているプロジェクト | 1.51 以上にする |
+| 応答のバイト列や `Allow` を完全一致で比べる試験 | `Date`・理由句・`Content-Length`・`HEAD` の変化に期待値を合わせる |
+
 ### Changed
 
 - **破壊的変更（BREAKING）** `fandhe-backend-routes`: `GET` だけを登録したパスへの `HEAD` に、`GET` のハンドラで応答するようにしました（#1362、RFC 9110 9.3.2）。
@@ -100,7 +120,7 @@
 
 ### Removed
 
-以下の 2 件は破壊的変更です。0.x の方針（`docs/design/crates-io-release.md`）に従い minor で行うため、次の版は 0.7.0 になります。
+以下の 2 件は破壊的変更です。
 どちらも残る公開関数と同じ処理を呼ぶだけの古い入口で、コア（`Server::websocket` / `Server::compression`）経由の利用には影響しません。
 
 - **破壊的変更** `fandhe-backend-plugin-websocket`: `handle_upgrade`（5 引数）を削除しました。`handle_upgrade_with_peer_addr` の
@@ -173,7 +193,7 @@
 - `fandhe-backend-plugin-jwt`: トークンの有効期間（`exp - iat`）の上限を opt-in で検査する
   `JwtPolicy::with_max_lifetime` / `max_lifetime`、`PolicyError::MaxLifetimeTooShort`、
   `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、
-  新規依存もない。`iat` 欠落と `exp < iat` は拒否する。版の引き上げは lockstep のリリース作業で行う
+  新規依存もない。`iat` 欠落と `exp < iat` は拒否する
 - `fandhe-backend-plugin-websocket`: 受信バッファの大きさを設定する `WebSocketConfig::with_read_buffer_size` / `read_buffer_size` と、
   `ReadBufferSizeError`・`MIN_READ_BUFFER_SIZE`（1 KiB）・`MAX_READ_BUFFER_SIZE`（1 MiB）を追加（#1381）。範囲外は構築時に拒否します。
   既定は 128 KiB のままで、挙動は変わりません。小さいメッセージが中心で接続数が多い用途では、16 KiB にすると 1 接続あたりのメモリが減ります。
