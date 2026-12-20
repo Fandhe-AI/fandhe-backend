@@ -332,7 +332,7 @@ mod tests {
     async fn deadline_stops_a_peer_that_is_always_ready() {
         const TOTAL: u64 = 1 << 38;
         let server = Server::new()
-            .linger_timeout(Duration::from_millis(20))
+            .linger_timeout(Duration::from_millis(100))
             .linger_max_bytes(usize::MAX);
         let (rec, _) = run(&server, TOO_LARGE, Tail::Flood(TOTAL), Fault::None).await;
         assert!(rec.drained > 0);

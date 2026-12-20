@@ -9,6 +9,13 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-core`: エラー応答の後に残りの入力を読み捨てる（下の Fixed を参照）ときの上限を設定する `Server::linger_timeout(Duration)`（既定 2 秒）と
+  `Server::linger_max_bytes(usize)`（既定 16 MiB）を追加しました（#1392）。どちらかが 0 なら読み捨てません。時間の上限は、
+  `read_timeout` と `max_connection_lifetime` の残りを超えません。`ServerLimits` に `linger_timeout` と `linger_max_bytes` を
+  足しました（`non_exhaustive`）。
+
 ### Fixed
 
 - `fandhe-backend-core`: 本文を読み切らずにエラー応答（400・413・431・501・505）を返すとき、応答が相手に届かないことがある問題を
@@ -17,13 +24,6 @@
   （RFC 9112 9.6）。応答の内容は変わりません。
   - 相手が閉じなければ、エラー応答の後も接続が既定で最大 2 秒残り、その間は `max_connections` の枠を 1 つ使います。
   - 従来の動作に戻すには `Server::linger_timeout(Duration::ZERO)` を指定してください。
-
-### Added
-
-- `fandhe-backend-core`: 上の読み捨ての上限を設定する `Server::linger_timeout(Duration)`（既定 2 秒）と
-  `Server::linger_max_bytes(usize)`（既定 16 MiB）を追加しました（#1392）。どちらかが 0 なら読み捨てません。時間の上限は、
-  `read_timeout` と `max_connection_lifetime` の残りを超えません。`ServerLimits` に `linger_timeout` と `linger_max_bytes` を
-  足しました（`non_exhaustive`）。
 
 ## [0.7.0] - 2026-12-20
 
