@@ -682,8 +682,8 @@ jobs:
         run: bash scripts/tests/run-accept-clean-worktree-tests.sh
 
       # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
-      # cargo・ネットワーク不要の版の照合だけをここで行う。
-      - name: standalone-crates-io-check.sh --versions-only（templates・examples の版の照合）
+      # cargo・ネットワーク不要の版の照合と、templates の AGENTS.md の検査だけをここで行う。
+      - name: standalone-crates-io-check.sh --versions-only（templates・examples の版の照合と AGENTS.md の検査）
         run: |
           bash scripts/tests/run-standalone-crates-io-tests.sh
           bash scripts/standalone-crates-io-check.sh --versions-only
