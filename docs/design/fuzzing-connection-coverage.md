@@ -54,6 +54,9 @@
 | 同: streaming のヘッド・チャンク（HTTP/1.1） | ○ | — | — | — |
 | 同: streaming の本文（HTTP/1.0） | ○ | — | — | — |
 
+通常応答・gate 拒否応答・エラー応答の書き込みは `crates/core/src/bounded_write.rs` の 1 箇所が担う。部分書き込みで
+終える変異をそこへ入れても、「分割」が検出する。
+
 エラー応答の後の読み捨て（`crates/core/src/linger.rs`）は、別に次の変異で確かめた（「独立」は未計測）。「専用」は
 `linger.rs` の単体テストと `tests/linger_close.rs`。
 

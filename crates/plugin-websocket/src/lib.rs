@@ -33,6 +33,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -68,6 +69,7 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///   フックの誤りなので、空の 500 を送った後に [`WsError::NonFinalRejection`] を返す。送信の失敗・
 ///   キャンセルによる打ち切りが重なっても、こちらを優先する。
 /// - エラー: 上のほか、`Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
+///   ハンドシェイクの応答を 30 秒で書き終えられないときは [`WsError::Io`]（`TimedOut`）。
 ///   サイズ上限（`max_message_size` / `max_frame_size`）超過は close code 1009 を送出して `WsError::Protocol(Capacity)` を返す。呼び出し元は
 ///   panic に変換せず接続クローズとして扱う（`.claude/rules/coding-rust.md`）。
 /// - キャンセル: 101 送出前に発火済みなら 101 を送らず `Ok(())` で終了し、応答の書き込み中も打ち切る。
@@ -333,12 +335,16 @@ where
     .await
 }
 
+/// ハンドシェイクの応答 1 つを書き終えるまでの時間の上限。
+/// コアの書き出しタイムアウトとは独立した値で、揃える必要はない。
+const HANDSHAKE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// `bytes` を `stream` へ書き込みつつ `cancel` と race する。キャンセルが
 /// 先に発火した場合は書き込みを打ち切って `Ok(true)` を返し（呼び出し元は
 /// 応答が完了しなかったものとして扱う）、書き込みが完了した場合は
 /// `Ok(false)` を返す。書き込み自体の I/O エラーは [`WsError`] へ変換して
-/// 伝播する（[`handle_upgrade_with_peer_addr`] のハンドシェイク応答書き込み 3 箇所
-/// （101/400/426）で共有する）。
+/// 伝播する（[`handle_upgrade_with_peer_addr`] のハンドシェイクの応答すべてで共有する）。
+/// [`HANDSHAKE_WRITE_TIMEOUT`] に達したら `WsError::Io`（`TimedOut`）を返す。
 async fn write_racing_cancel<S, C>(
     stream: &mut S,
     cancel: Pin<&mut C>,
@@ -348,10 +354,12 @@ where
     S: AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
-    match race_cancel(cancel, stream.write_all(bytes)).await {
+    let write = tokio::time::timeout(HANDSHAKE_WRITE_TIMEOUT, stream.write_all(bytes));
+    match race_cancel(cancel, write).await {
         None => Ok(true),
-        Some(Ok(())) => Ok(false),
-        Some(Err(err)) => Err(err.into()),
+        Some(Ok(Ok(()))) => Ok(false),
+        Some(Ok(Err(err))) => Err(err.into()),
+        Some(Err(_elapsed)) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
     }
 }
 

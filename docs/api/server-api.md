@@ -28,7 +28,7 @@
 | `Server::new` | `fn new() -> Server` | 拡張点・ハンドラを持たない空のサーバを作る |
 | `max_connections` | `fn (usize) -> Server` | 同時接続数上限（既定 10,000）。`0` は `bind` 側で `1` に切り上げ |
 | `listen_backlog` | `fn (u32) -> Server` | listen backlog（既定 1024、`net.core.somaxconn` で頭打ち）。接続を毎回張り直す負荷で同時接続数が超えると SYN が捨てられ、尾部遅延が約 1 秒になる。`bind`・`RebindHandle::rebind`・`PerCoreRebindHandle::rebind` のすべてに効く（イシュー #1260・#1277） |
-| `max_connection_lifetime` | `fn (Duration) -> Server` | 1 接続の総生存期間上限（既定 300 秒） |
+| `max_connection_lifetime` | `fn (Duration) -> Server` | 1 接続の総生存期間上限（既定 300 秒）。応答の送信中に達した場合も閉じる（送信の猶予は 4 節） |
 | `max_requests_per_connection` | `fn (usize) -> Server` | keep-alive 接続 1 本あたりのリクエスト数上限（既定 1,000）。`0` でも最低 1 件は処理 |
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |
 | `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
@@ -139,8 +139,15 @@ graceful shutdown の詳細な挙動・利用パターンは
 - **リソース枯渇（DoS）対策は多層**: 同時接続数（semaphore 強制、超過分は listen
   backlog → OS 拒否）・接続生存期間・接続あたりリクエスト数・body サイズ・
   読み取りタイムアウトの 5 上限がすべて既定で有効。実効 read タイムアウトは常に
-  残り生存期間との短い方へ丸められ、大値設定でも総占有時間は
-  `max_connection_lifetime` を超えない。
+  残り生存期間との短い方へ丸められ、大値設定でも読み取り待ちが
+  `max_connection_lifetime` を超えて続くことはない。
+- **応答の送信にも時間の上限がある**: ストリーミング以外の応答は、接続の残り生存期間の中で送り終えなければ、
+  追加の応答を送らずに接続を閉じる（`on_response` は呼ばない）。
+  - 処理が長引いて残りが少ないときも、送信の開始から `min(30 秒, max_connection_lifetime)` は残す。接続が
+    `max_connection_lifetime` を超えるのは、この猶予とハンドラの処理時間（上限なし）の分だけで、超えた後に
+    次の要求は処理しない。
+  - 期限は応答ごとではなく、接続の開始から数える（既定 300 秒）。keep-alive で使い回した接続の終わり近くに始まった
+    応答は、30 秒を超えると途中で切れうる。大きな応答を遅い回線へ返すなら、値を伸ばす。
 - **エラー応答の後の読み捨てにも上限がある**: 未読の本文を残して閉じると TCP が RST を送り、
   前段の中継が 413 の代わりに 502・503 を返しうる。そのため応答の後に書き込み側だけを閉じ、
   `linger_timeout`（送り続けられても延びない）と `linger_max_bytes` のどちらかに達するまで
