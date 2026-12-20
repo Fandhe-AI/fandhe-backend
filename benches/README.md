@@ -684,8 +684,9 @@ TARGETS=openapi ./benches/nfr6-exclusive.sh # 専有枠（既定の TARGETS に�
   先に測る回数が両者で揃う
 - 計測の前に `GET /openapi.json` が比較対象で 200、ベースラインで 404 を返すことを確かめ、外れれば中止する。
   ポート（3000・3012）が使用中のとき、200 以外の応答や通信失敗があったときも中止する
-- 既定は `RUNS=5 DURATION=5s CONNECTIONS=32`（env で上書き可能）。出力と判定帯は `ws-nfr6-bench.sh` と同じ。
+- 既定は `RUNS=5 DURATION=5s CONNECTIONS=32`（env で上書き可能）。判定帯は `ws-nfr6-bench.sh` と同じで、
   判定が FAIL でも終了コードは 0
+- 計測の記録: `reports/issue1385-openapi-nfr6.md`
 
 ## nfr6-exclusive.sh — NFR-6 専有計測手順（#178）
 
