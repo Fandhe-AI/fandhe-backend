@@ -1075,6 +1075,16 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
    プラグイン実装ロジックには影響しない。`crates/http/fuzz` 追加時と同種の運用上の
    ギャップであり、拡張点設計の閉包漏れではない
 
+## 4 補遺. 記載例（#1381 / PR #1383、WebSocket の受信バッファの計測記録）
+
+1. **対象コミット/PR**: PR #1383（#1381）
+2. **E ファイルパス**:
+   - `benches/reports/ws-read-buffer-size.md`
+   - `CHANGELOG.md`
+3. **閉じない理由**: 計測の記録と変更履歴で、`extension-closure-check.sh` の A〜D の glob に含まれない
+4. **正当性根拠**: どちらも文書で、実装は `crates/plugin-websocket` の中に収まっている。
+   拡張点契約・依存方向（1 節）には影響しない
+
 ## 6. 検証コマンド
 
 ```bash
