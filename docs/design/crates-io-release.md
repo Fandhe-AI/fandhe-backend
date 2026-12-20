@@ -376,7 +376,9 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   `cargo update --manifest-path benches/microbench/Cargo.toml
   -p fandhe-backend-http -p fandhe-backend-routes` で追随させる（怠ると
   ci.yml `microbench` ジョブの `--locked` 実行が stale lock で FAIL する。
-  v0.4.0 バンプ時に実測）
+  v0.4.0 バンプ時に実測）。同じ理由で、内部クレートの版を持つ
+  `benches/refs`・`benches/reject`・`benches/spikes/per-core` の `Cargo.lock` も追随させる。
+  漏れは `git ls-files | grep 'Cargo.lock$' | xargs grep -A1 'name = "fandhe-backend'` で確かめる
 - `[workspace.dependencies]` の `version` は `workspace.package.version` を
   参照できない Cargo の仕様上、`[workspace.package] version` と別に保守する
   必要があるが、変更が root `Cargo.toml` 1 ファイルに閉じる点は達成している
@@ -724,6 +726,30 @@ lockstep 方針に従い公開対象 15 クレートを 0.6.1（パッチ）へ�
   `workflow_dispatch` で再実行し、PASS を確認した（2026-10-28、success。
   run 40620096511、PASS 5 / SKIP 0 / FAIL 0）
 
+### 7.10 v0.7.0 リリース（準備中）
+
+v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change を含むため、
+7 節の Cargo の 0.x 系規則（minor で breaking change を許容）に従い、公開対象
+15 クレートを 0.7.0 へ一括バンプする（所有者判断）。新設クレートはなく、lockstep
+対象は 7.9 節と同じ 15 クレートのまま変わらない。
+
+- **BREAKING CHANGE**: `GET` のルートが `HEAD` にも応答する（#1362）、1xx の最終応答を 500 に
+  変える（#1363）、`#` を含む request-target を 400 で拒否する（#1306）、
+  `TracingLayer::record_response` の引数追加、`handle_upgrade`・`apply_compression` の削除。
+  ほかに tokio の下限が 1.51 になる（#1125）
+- 変更の全量と移行手順は `CHANGELOG.md` の `[0.7.0]` 節を正とする（節の先頭に、直すところの一覧を置いた）
+- **実施した機械作業**: root `Cargo.toml` の `[workspace.package] version` +
+  `[workspace.dependencies]` の内部 13 クレート（計 14 箇所）、ルートの `Cargo.lock`
+  （`cargo update --workspace`。内部 17 クレートの版だけが変わる）、`templates/app`・
+  `examples/with-*` 4 件の依存 `version` 併記、`examples/README.md` の版の記載、
+  `crates/plugin-openapi/openapi.json` / `openapi.yaml` の `info.version`、
+  `benches/` 配下の `Cargo.lock` 4 件（microbench・refs・reject・spikes/per-core）の内部クレート版追随
+- README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md の現行公開版表記と、
+  文書の「公開版 0.6.1 には含まれない」の注記は、公開の完了後に追随する
+- `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.9 節と同じ。required check の
+  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
+- 公開は 6 節「公開の手順」に従う。Trusted Publishing（OIDC）に切り替えてから最初の公開になる
+
 ## 8. 公開前チェックリスト
 
 実際に publish を実行する際に確認すべき項目。
@@ -881,6 +907,22 @@ lockstep 方針に従い公開対象 15 クレートを 0.6.1（パッチ）へ�
       `templates/app`・`examples/with-*` 4 件の 5 クレートが `fandhe-backend-core = "^0.6.1"` 等を
       crates.io 公開版のみで解決できて PASS することを確認する（2026-10-28 実施済み、success。
       run 40620096511、PASS 5 / SKIP 0 / FAIL 0）
+
+### v0.7.0（準備中）
+
+- [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
+      すべて 0.7.0 に揃っている（2026-12-20 実施済み）
+- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-20）
+- [x] `cargo semver-checks --workspace --baseline-version 0.6.1 --release-type patch`（既定と `--all-features`）が
+      検出した破壊的変更が、すべて `CHANGELOG.md` にある（2026-12-20。実際のバンプは minor だが、0.x の minor は
+      破壊的変更を許すため `minor` を渡すと検出されない。漏れなく洗い出すために `patch` を渡した。`plugin-cors` の `is_preflight` の「削除」は、
+      `fandhe-backend-http` からの再公開を道具が追えないための誤検出で、パスとシグネチャは同じ）
+- [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
+- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
+- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.7.0 が crates.io の index に反映される
+- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
+- [ ] 公開後、`CHANGELOG.md` の `[0.7.0]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
+- [ ] 公開後、現行公開版の表記と「公開版 0.6.1 には含まれない」の注記を更新する
 
 ## 参照
 
