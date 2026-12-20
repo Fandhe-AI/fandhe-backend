@@ -100,11 +100,18 @@ fn send_while_reading(addr: SocketAddr, request: &[u8]) -> io::Result<Vec<u8>> {
 fn assert_complete_413(label: &str, result: io::Result<Vec<u8>>) {
     let bytes = result.unwrap_or_else(|e| panic!("{label}: 応答の前に接続が切れた: {e}"));
     let text = String::from_utf8(bytes).unwrap();
-    assert!(text.starts_with("HTTP/1.1 413 "), "{label}: {text:?}");
-    assert!(
-        text.ends_with("\r\nConnection: close\r\n\r\n"),
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap();
+    assert!(status.starts_with("HTTP/1.1 413 "), "{label}: {text:?}");
+    let (date, others): (Vec<_>, Vec<_>) = lines.partition(|line| line.starts_with("Date: "));
+    assert_eq!(date.len(), 1, "{label}: {text:?}");
+    assert_eq!(
+        others,
+        ["Content-Length: 0", "Connection: close"],
         "{label}: {text:?}"
     );
+    assert_eq!(body, "", "{label}: {text:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

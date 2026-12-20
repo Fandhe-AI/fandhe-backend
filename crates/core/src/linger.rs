@@ -277,6 +277,11 @@ mod tests {
                 text.starts_with(&format!("HTTP/1.1 {status} ")),
                 "{status}: {text}"
             );
+            assert!(
+                text.ends_with("\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                "{status}: {text}"
+            );
+            assert!(!text.contains("Content-Type"), "{status}: {text}");
             assert_eq!(
                 rec.ops,
                 [

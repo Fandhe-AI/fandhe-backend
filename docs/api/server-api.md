@@ -144,7 +144,7 @@ graceful shutdown の詳細な挙動・利用パターンは
 - **エラー応答の後の読み捨てにも上限がある**: 未読の本文を残して閉じると TCP が RST を送り、
   前段の中継が 413 の代わりに 502・503 を返しうる。そのため応答の後に書き込み側だけを閉じ、
   `linger_timeout`（送り続けられても延びない）と `linger_max_bytes` のどちらかに達するまで
-  固定長のバッファへ読み捨てる。この間も `max_connections` の枠を 1 つ使うため、`linger_timeout` を
+  固定長のバッファ（接続ごとに最大 16 KiB）へ読み捨てる。この間も `max_connections` の枠を 1 つ使うため、`linger_timeout` を
   長くするほど枠を占有されやすい。
 - **`max_body_bytes` の増加はトレードオフ**: 最悪ケースのバッファリングメモリは
   `max_body_bytes × max_connections` に比例する。大値設定は DoS 耐性の後退に

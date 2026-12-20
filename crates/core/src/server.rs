@@ -192,6 +192,9 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
 const DEFAULT_LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// エラー応答の後の読み捨ての量の上限の既定値（[`Server::linger_max_bytes`]）。
+///
+/// 中継が応答を見て送信をやめるまでに届く量より大きくする。本文 約 3.6 MB に対して 1 MiB では
+/// 中継越しの 5xx が残り、16 MiB では 0 件だった（#1392）。
 const DEFAULT_LINGER_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// graceful shutdown（[`BoundServer::run_until`]）の in-flight リクエスト完了待ち
@@ -757,6 +760,7 @@ impl Server {
     /// - 実効タイムアウトは常に [`Server::max_connection_lifetime`] の残り生存期間との短い方に丸められる
     ///   （`DEFAULT_READ_TIMEOUT` の doc を参照）。極端に大きい値でも、接続の総占有時間は
     ///   `max_connection_lifetime` の上限を超えない
+    /// - エラー応答の後の読み捨て（[`Server::linger_timeout`]）も、この値を超えない
     ///
     /// ```
     /// use std::time::Duration;
@@ -798,7 +802,7 @@ impl Server {
     /// エラー応答の後に読み捨てる最大バイト数を設定する（既定 16 MiB）。
     ///
     /// 読み捨ての目的と時間の上限は [`Server::linger_timeout`] を参照。この上限は、速い相手が期限までに
-    /// 送り込める量（帯域と CPU）を抑える。固定の小さなバッファへ捨てるため、メモリ量には影響しない。
+    /// 送り込める量（帯域と CPU）を抑える。メモリは、読み捨て中の接続ごとに最大 16 KiB の固定のバッファだけを使い、この値には比例しない。
     ///
     /// - 上限に達したら接続を閉じる。相手がまだ送信中なら、応答が届かないことがある
     /// - `0` なら読み捨てず、応答の直後に閉じる
