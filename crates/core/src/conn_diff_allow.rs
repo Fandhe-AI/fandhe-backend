@@ -19,7 +19,12 @@ pub struct ReqHead {
     head_len: usize,
     /// 最初の要求行より前に空行があったか（D13。要求 0 のみ）。
     leading_blank: bool,
+    /// この要求の位置から先頭の CR・LF を除くと、HTTP/2 の接続前置きで始まるか（D18）。
+    h2_preface: bool,
 }
+
+/// HTTP/2 の接続前置き（RFC 9113 3.4）。
+const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
 /// 入力から取り出した要求ごとのヘッド。
 #[derive(Debug, Default, Clone)]
@@ -97,6 +102,9 @@ pub fn heads(input: &[u8]) -> Heads {
             continue;
         }
         req.head_len = section.len();
+        let rest = &input[section_start..];
+        let blank = rest.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
+        req.h2_preface = rest[blank.count()..].starts_with(H2_PREFACE);
         req.head_bytes = std::mem::take(&mut pending);
         req.head_bytes.extend_from_slice(&section);
         req.leading_blank = h.reqs.is_empty() && leading_blank;
@@ -313,6 +321,7 @@ fn rule(id: &str) -> (&'static [Kind], bool, bool) {
 ///
 /// - 差の位置 k（最初に食い違う要求）の帰属先は要求 k。境界が読めず走査を打ち切った場合は
 ///   その要求。D5 のみ直前の要求にも帰属する
+/// - D18 は要求 k で fandhe だけがエラー応答を返したときに限る（httparse との比較には使わない）
 /// - 説明できる ID が無ければ [`Verdict::NotExempt`]（fail-closed）
 /// - D7 の Content だけは免除後に次の要求から比較を続ける。ほかの免除は以降を比較しない
 #[must_use]
@@ -332,6 +341,10 @@ pub fn hyper_verdict(
             None if ours_err != theirs_err => (common, Kind::ErrOnly),
             None => return Verdict::Exempt,
         };
+        // D18: hyper は先頭の CR・LF を捨てた残りが HTTP/2 の前置きなら、応答せずに閉じる。
+        if kind == Kind::ErrOnly && ours_err && h.reqs.get(k).is_some_and(|r| r.h2_preface) {
+            return Verdict::Exempt;
+        }
         let target = match h.framing_unknown_after {
             Some(j) if k >= h.reqs.len() => j,
             _ => k,
@@ -725,5 +738,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+    /// fandhe だけがエラー応答を返したときの判定。`reqs` は両者が受理した要求列。
+    fn only_fandhe_errs(input: &[u8], reqs: &[&str]) -> Verdict {
+        let reqs: Vec<String> = reqs.iter().map(|r| (*r).to_string()).collect();
+        hyper_verdict(&heads(input), &reqs, true, &reqs, false)
+    }
+
+    #[test]
+    fn d18_exempts_http2_preface_after_blank_lines() {
+        let first = [b"\r\r\n\r\n\n", PREFACE].concat();
+        let (ours, err) = ours_of(&first);
+        assert_eq!((ours.as_slice(), err), (&[][..], true));
+        assert_eq!(only_fandhe_errs(&first, &[]), Verdict::Exempt);
+
+        let second = [b"GET /a HTTP/1.1\r\n\r\n\r\r\n\r\n", PREFACE, b"rest"].concat();
+        let (ours, err) = ours_of(&second);
+        assert_eq!((ours.len(), err), (1, true));
+        assert_eq!(
+            only_fandhe_errs(&second, &["GET /a body="]),
+            Verdict::Exempt
+        );
+    }
+
+    #[test]
+    fn d18_needs_the_whole_preface_at_the_differing_request() {
+        let not_exempt = |at, kind| Verdict::NotExempt { at, kind };
+        let blank = b"\r\r\n\r\n";
+        let mut inputs = vec![
+            blank.to_vec(),
+            [blank, &b"x"[..], PREFACE].concat(),
+            [blank, &b" "[..], PREFACE].concat(),
+            [blank, &b"GET /a HTTP/1.1\r\n\r\n"[..], PREFACE].concat(),
+            [blank, &b"pri * http/2.0\r\n\r\nsm\r\n\r\n"[..]].concat(),
+        ];
+        // 前置きが途中で終わるか、1 バイトでも違えば当たらない。
+        for i in 0..PREFACE.len() {
+            inputs.push([blank, &PREFACE[..i]].concat());
+            let mut changed = PREFACE.to_vec();
+            changed[i] ^= 0x40;
+            inputs.push([blank, &changed[..]].concat());
+        }
+        for input in &inputs {
+            assert_eq!(
+                only_fandhe_errs(input, &[]),
+                not_exempt(0, Kind::ErrOnly),
+                "{:?}",
+                String::from_utf8_lossy(input)
+            );
+        }
+
+        // 本文の中の前置きは見ない。
+        let body = [
+            b"POST /a HTTP/1.1\r\nContent-Length: 24\r\n\r\n",
+            PREFACE,
+            b"\r\r\n\r\n",
+        ]
+        .concat();
+        assert_eq!(
+            only_fandhe_errs(&body, &["POST /a body="]),
+            not_exempt(1, Kind::ErrOnly)
+        );
+    }
+
+    #[test]
+    fn d18_exempts_only_an_error_response_from_fandhe() {
+        let h = heads(&[b"\r\r\n\r\n", PREFACE].concat());
+        let reqs = ["PRI * body=".to_string()];
+        for (ours, ours_err, theirs, theirs_err, kind) in [
+            (&[][..], false, &[][..], true, Kind::ErrOnly),
+            (&[][..], true, &reqs[..], false, Kind::Reject),
+            (&reqs[..], false, &[][..], false, Kind::Reject),
+        ] {
+            assert_eq!(
+                hyper_verdict(&h, ours, ours_err, theirs, theirs_err),
+                Verdict::NotExempt { at: 0, kind }
+            );
+        }
+        // httparse との比較には効かせない。
+        assert!(first_request_ids(&h).is_empty());
     }
 }

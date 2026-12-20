@@ -4,7 +4,7 @@
 //! - httparse（ヘッド部）: 先頭要求の Complete / Partial / 拒否と method・target を比べる
 //!
 //! 意図した差は許可リスト（D1〜D10・D13・D17）の特徴を要求ごとに取り、差の位置・種類が合うときだけ許す
-//! （判定は `fandhe_backend_core::__fuzz::hyper_verdict`）。D11・D14〜D16 は結果で判定する。
+//! （判定は `fandhe_backend_core::__fuzz::hyper_verdict`。D18 も hyper との比較だけで見る）。D11・D14〜D16 は結果で判定する。
 //! httparse との比較は先頭要求の特徴だけを使う。どの行にも当たらない差は panic（fail-closed）。
 //! 一覧と根拠は `docs/design/fuzzing.md`。
 
