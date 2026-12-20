@@ -276,3 +276,37 @@ async fn response_is_complete_when_reading_resumes_after_a_long_pause() {
     let end = got.find("\r\n\r\n").unwrap() + 4;
     assert_ok(&got[..end], &got.as_bytes()[end..], 2, true);
 }
+
+/// 仮想時間。送信で使ったタイマーの期限が、次の読み取りに残らない。
+#[tokio::test(start_paused = true)]
+async fn read_timeout_still_applies_after_a_slow_response() {
+    async fn read_one(far: &mut tokio::io::DuplexStream) -> Vec<u8> {
+        let mut got = Vec::new();
+        while !got.ends_with(b"\r\n\r\nxx") {
+            got.push(far.read_u8().await.unwrap());
+        }
+        got
+    }
+    let server = server(&App::default());
+    let (near, mut far) = tokio::io::duplex(32);
+    let client = async {
+        // 100 秒は送信を待たせ、20 秒は読み取りを待たせる。
+        for (send_after, read_after) in [(0, 100), (20, 0)] {
+            tokio::time::sleep(Duration::from_secs(send_after)).await;
+            far.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(read_after)).await;
+            let got = String::from_utf8(read_one(&mut far).await).unwrap();
+            let end = got.len() - 2;
+            assert_ok(&got[..end], &got.as_bytes()[end..], 2, false);
+        }
+        let idle = tokio::time::Instant::now();
+        assert_eq!(far.read(&mut [0u8; 1]).await.unwrap(), 0);
+        idle.elapsed()
+    };
+    let ((), idle) = tokio::join!(handle_connection(&server, near), client);
+    let limit = server.limits().read_timeout;
+    assert!(
+        idle >= limit - Duration::from_secs(1) && idle <= limit + Duration::from_millis(5),
+        "{idle:?}"
+    );
+}

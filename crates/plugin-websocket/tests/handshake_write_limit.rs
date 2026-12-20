@@ -112,11 +112,17 @@ async fn handshake_response_read_just_before_the_limit_is_complete() {
                 assert_eq!(far.read(&mut byte).await.unwrap(), 1, "{status}");
                 got.push(byte[0]);
             }
+            if status != "101" {
+                // 拒否は接続が閉じるまで読み、本文が無いことを確かめる。101 の後はフレームなので読まない。
+                let mut body = Vec::new();
+                far.read_to_end(&mut body).await.unwrap();
+                assert!(body.is_empty(), "{status}: {body:?}");
+            }
             drop(far);
             String::from_utf8(got).unwrap()
         };
         let (result, got) = tokio::join!(upgrade(near, version, key, &config), client);
-        // どれも本文が無く、空行で終わる（Content-Type は付かない）。
+        assert!(!got.contains("Content-Type"), "{got}");
         let wanted: &[&str] = match status {
             "101" => &[
                 "HTTP/1.1 101 Switching Protocols\r\n",
