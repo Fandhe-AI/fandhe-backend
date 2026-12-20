@@ -117,11 +117,19 @@ impl Middleware for Observed {
     }
 }
 
+/// `statuses` それぞれの報告 1 件の `Debug` 表記。
+fn events(statuses: &[u16]) -> Vec<String> {
+    statuses
+        .iter()
+        .map(|status| format!("NonFinalResponseStatus {{ status: {status} }}"))
+        .collect()
+}
+
 struct Fixture {
     server: Server,
     producer: Producer,
     observed: Observed,
-    reported: Arc<Mutex<Vec<u16>>>,
+    reported: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fixture {
@@ -137,11 +145,9 @@ impl Fixture {
             .handler(App {
                 producer: Arc::clone(&producer),
             })
-            .diagnostics(move |event: &DiagnosticEvent<'_>| match event {
-                DiagnosticEvent::NonFinalResponseStatus { status } => {
-                    sink.lock().unwrap().push(*status);
-                }
-                other => panic!("想定外の診断: {other}"),
+            .diagnostics(move |event: &DiagnosticEvent<'_>| {
+                // 想定外の診断も比較で落ちるよう、種別ごと文字列で残す（シンクの panic は握られる）。
+                sink.lock().unwrap().push(format!("{event:?}"));
             });
         Self {
             server,
@@ -162,7 +168,11 @@ impl Fixture {
             ),
             "{request}"
         );
-        assert_eq!(*self.reported.lock().unwrap(), reported, "{request}");
+        assert_eq!(
+            *self.reported.lock().unwrap(),
+            events(reported),
+            "{request}"
+        );
         assert_eq!(*self.observed.0.lock().unwrap(), [500, 200], "{request}");
     }
 
@@ -237,7 +247,7 @@ async fn replaced_response_honors_connection_close() {
             format!("{REPLACED}Connection: close\r\n\r\n"),
             "{path}"
         );
-        assert_eq!(*f.reported.lock().unwrap(), [101], "{path}");
+        assert_eq!(*f.reported.lock().unwrap(), events(&[101]), "{path}");
     }
 }
 
@@ -265,7 +275,7 @@ async fn http10_streaming_below_200_becomes_a_500_and_closes() {
         roundtrip(&f.server, "GET /stream/101 HTTP/1.0\r\n\r\n", 1).await,
         format!("{REPLACED}Connection: close\r\n\r\n")
     );
-    assert_eq!(*f.reported.lock().unwrap(), [101]);
+    assert_eq!(*f.reported.lock().unwrap(), events(&[101]));
     assert_eq!(*f.observed.0.lock().unwrap(), [500]);
     f.assert_producer_closed().await;
 }

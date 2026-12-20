@@ -1024,7 +1024,9 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 最終応答に 200 未満のステータスが返されたら、送信前に空の 500 へ変えて診断へ報告するようにした。
 
 1. **対象 PR**: PR #1367
-2. **E ファイルパス**: EFILES
+2. **E ファイルパス**: `crates/http/src/response.rs`・`crates/core/src/diagnostics.rs`・`crates/core/src/date.rs`・
+   `crates/core/src/send_buffer.rs`・`crates/core/src/interceptor.rs`・`crates/core/src/extension.rs`・
+   `crates/core/src/streaming.rs`・`CHANGELOG.md`
 3. **閉じない理由**: 最終応答の妥当性は全拡張点の応答に共通するコアの責務で、拡張点の側では漏れなく守れない。
    判定と変換は、コアに依存できない `plugin-websocket` と共有するため `crates/http` に置いた
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API は

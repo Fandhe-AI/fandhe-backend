@@ -211,7 +211,8 @@ pub enum GateOutcome {
     /// リクエストを許可する。以降の処理（ルーティング等）を続行する。
     Allow,
     /// リクエストを拒否する。`response` をクライアントへそのまま返す
-    /// （`Content-Length` / `Connection` はコア側で上書きされる）。
+    /// （`Content-Length` / `Connection` はコア側で上書きされる）。200 未満のステータスは
+    /// 最終応答に使えないため、空の 500 に変えて返す。
     Reject {
         /// クライアントへ返す検証済みレスポンス。
         response: Response,

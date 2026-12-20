@@ -60,7 +60,8 @@
 //! 応答完全性契約〔`crate::streaming` モジュール doc「応答完全性」節〕と両立しない。
 //! `docs/design/interceptor-extension-point.md`）。
 //!
-//! `map_response` 適用後のステータスは以降の全判定（1xx/204/304 の body 送出スキップ含む）に使う。
+//! `map_response` 適用後のステータスは以降の全判定（204/304 の body 送出スキップ含む）に使う。
+//! 200 未満なら、通常応答・ストリーミングとも空の 500 に変えて送り、[`crate::Diagnostics`] へ報告する。
 //! 200 → 204 等へ書き換えてもヘッダの framing 抑制と body スキップが対で成立し、レスポンス分割類の脅威を構造的に防ぐ。
 //!
 //! `plugin::finalize_response` はストリーミング応答に適用しない。代わりに

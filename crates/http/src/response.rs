@@ -26,7 +26,7 @@
 //! [`HttpDate`] を渡すと `Date` を 1 つ付ける。コアの接続ループは全経路で付与する。方針は次のとおり。
 //!
 //! - 2xx・3xx・4xx は付ける（MUST）。5xx も付ける（MAY。経路を分けず単純にするため）
-//! - 1xx（WebSocket の 101 等）は付けない（MAY）。コアは 1xx の応答には `None` を渡す
+//! - 1xx（WebSocket の 101 等）は付けない（MAY）。コアの接続ループは 1xx を最終応答として送らない
 //! - 利用者が [`Response::with_header`] で `Date` を設定した場合はその値を優先し、重複させない
 
 use crate::date::HttpDate;

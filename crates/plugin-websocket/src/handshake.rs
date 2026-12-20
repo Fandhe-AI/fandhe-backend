@@ -223,8 +223,8 @@ pub(crate) fn serialize_426() -> Vec<u8> {
 ///   非同期 I/O が必要な判定（DB 参照等）は事前にキャッシュしておくこと。
 /// - **panic しない**: panic はタスク境界で隔離されるが、契約としては `Err` を返すこと。
 /// - **拒否時の応答**: `Err(response)` を返すと upgrade を行わず `response` を送出して接続を閉じる
-///   （101 は送出しない）。ステータスが 3xx/4xx/5xx（304 を除く）以外なら `400 Bad Request`
-///   （body なし）に置き換える。
+///   （101 は送出しない）。ステータスが 200 未満なら `500 Internal Server Error`、2xx・304・600 以上なら
+///   `400 Bad Request`（いずれも body なし）に置き換える。
 pub trait WsHandshakeCheck: Send + Sync + 'static {
     /// `ctx` を検査し、受理する場合は `Ok(())`、拒否する場合はクライアントへ
     /// 返すレスポンスを `Err` で返す。
