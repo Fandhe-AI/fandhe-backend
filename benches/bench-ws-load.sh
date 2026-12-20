@@ -47,7 +47,15 @@ HEARTBEAT_MS="${HEARTBEAT_MS:-2000}"
 SAMPLE_INTERVAL_SEC="${SAMPLE_INTERVAL_SEC:-1}"
 # 接続数マトリクス（空白区切り）。既定は受け入れ基準どおり 1,000/5,000/10,000。
 # 動作確認用にスモーク（例: CONNECTION_TIERS="100"）へ縮小できる。
-CONNECTION_TIERS="${CONNECTION_TIERS:-1000 5000 10000}"
+# macOS は一時ポートが約 16,000 個と少なく、10,000 接続の試行を続けると使い切って他の通信まで
+# 失敗させるため、既定では 10,000 を省く（イシュー #1379）。
+if [ -z "${CONNECTION_TIERS:-}" ]; then
+    CONNECTION_TIERS="1000 5000 10000"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        CONNECTION_TIERS="1000 5000"
+        echo "警告: macOS の既定では 10,000 接続を省きます。受け入れ基準の 10,000 接続は Linux で測ってください（CONNECTION_TIERS で指定できます）" >&2
+    fi
+fi
 # 判定基準（受け入れ条件、docs/spec/05-tasks.md TASK-4.3）。
 SUCCESS_RATE_MIN_PCT="${SUCCESS_RATE_MIN_PCT:-99}"
 AXUM_RATIO_MAX_PCT="${AXUM_RATIO_MAX_PCT:-110}"
