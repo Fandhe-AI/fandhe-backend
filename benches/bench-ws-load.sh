@@ -13,6 +13,10 @@
 # `check_dependencies` は oha・単一 TARGET_BIN 前提で「2 実装 × 3 接続数 × RUNS 試行」に合わないので、
 # `median`/`to_json_array`/`write_result_json`/`validate_numeric` のみ再利用する。
 #
+# 一度に接続する本数（RAMP_BATCH）は OS の受け付け待ちの上限に収める。上限を超えると、製品と
+# 関係のない接続失敗（ECONNRESET）が混じるため（イシュー #1376）。fullscratch と axum は試行ごとに
+# 交互に測り、時間帯による揺れが片方だけに乗らないようにする。
+#
 # 前提（自動ビルドしない、サプライチェーン考慮 .claude/rules/security.md）:
 #   cargo build --release -p fandhe-backend-core --features websocket --example ws_echo
 #   cargo build --release -p axum-ref --features ws --target-dir target/ws-bench
@@ -38,7 +42,6 @@ source "${SCRIPT_DIR}/lib/common.sh"
 # --- 計測パラメータ（env で上書き可能） ---------------------------------
 RUNS="${runs_caller_override:-3}"
 HOLD_SECS="${HOLD_SECS:-60}"
-RAMP_BATCH="${RAMP_BATCH:-200}"
 RAMP_DELAY_MS="${RAMP_DELAY_MS:-50}"
 HEARTBEAT_MS="${HEARTBEAT_MS:-2000}"
 SAMPLE_INTERVAL_SEC="${SAMPLE_INTERVAL_SEC:-1}"
@@ -63,6 +66,35 @@ FULLSCRATCH_HOST="${FULLSCRATCH_HOST:-127.0.0.1}"
 FULLSCRATCH_PORT="${FULLSCRATCH_PORT:-3007}"
 AXUM_HOST="${AXUM_HOST:-127.0.0.1}"
 AXUM_PORT="${AXUM_PORT:-3008}"
+
+# --- 一度に接続する本数 ---------------------------------------------------
+# OS の受け付け待ちの上限（somaxconn）を出力する。読み取れなければ何も出力しない。
+read_somaxconn() {
+    cat /proc/sys/net/core/somaxconn 2>/dev/null || sysctl -n kern.ipc.somaxconn 2>/dev/null || true
+}
+
+# SOMAXCONN は、上限を読み取れない環境での明示と、セルフテストのために上書きできる。
+SOMAXCONN="${SOMAXCONN:-$(read_somaxconn)}"
+if ! [[ "${SOMAXCONN}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "警告: OS の受け付け待ちの上限を読み取れません。128 とみなします（SOMAXCONN で指定できます）" >&2
+    SOMAXCONN=128
+fi
+# サーバは listen(1024) を呼ぶので、実効の上限は小さいほうになる。
+BACKLOG_LIMIT=$((SOMAXCONN < 1024 ? SOMAXCONN : 1024))
+if [ -z "${RAMP_BATCH:-}" ]; then
+    # 前のバッチの受け付け残りと重なってもあふれないよう、上限の 3/4 にする。上限が大きい OS では
+    # 過去の記録と接続の速さを揃えるため、従来の既定 200 を超えない。
+    RAMP_BATCH=$((BACKLOG_LIMIT * 3 / 4))
+    RAMP_BATCH=$((RAMP_BATCH < 1 ? 1 : RAMP_BATCH > 200 ? 200 : RAMP_BATCH))
+fi
+if ! [[ "${RAMP_BATCH}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "エラー: RAMP_BATCH は 1 以上の整数である必要があります（現在: ${RAMP_BATCH}）" >&2
+    exit 1
+fi
+validate_integer "${RAMP_DELAY_MS}" "RAMP_DELAY_MS"
+if [ "${RAMP_BATCH}" -gt "${BACKLOG_LIMIT}" ]; then
+    echo "警告: RAMP_BATCH（${RAMP_BATCH}）が受け付け待ちの上限（${BACKLOG_LIMIT}）を超えています。製品と関係のない接続失敗（connection_reset 等）が混じることがあります" >&2
+fi
 
 if [ "${RUNS}" -lt 3 ]; then
     echo "エラー: RUNS は最低 3 回必要です（現在: ${RUNS}）。中央値評価の前提を満たせません" >&2
@@ -170,7 +202,8 @@ wait_for_health_at() {
 
 # 1 実装・1 接続数・1 試行を計測する。
 # 引数: $1 impl 名（fullscratch|axum）、$2 接続数
-# 標準出力: "idle_rss_kb load_rss_kb connected success_rate_pct p50_us p95_us p99_us max_us" の 1 行
+# 標準出力: "idle_rss_kb load_rss_kb connected success_rate_pct p50_us p95_us p99_us max_us
+#   failed dropped connect_failures" の 1 行（connect_failures は空白を含まない JSON）
 # （TASK-4.4 / #25 でハートビート RTT percentile（`ws-load-client` が算出する
 # `heartbeat_rtt_us.p50/p95/p99/max`）を末尾に追加。呼び出し元の `read -r` は
 # フィールド数を追随させる必要がある。既存のフィールド順・意味は変更しない）。
@@ -251,11 +284,15 @@ run_single_trial() {
     p95_us="$(jq -r '.heartbeat_rtt_us.p95' "${result_json}")"
     p99_us="$(jq -r '.heartbeat_rtt_us.p99' "${result_json}")"
     max_us="$(jq -r '.heartbeat_rtt_us.max' "${result_json}")"
+    local failed dropped connect_failures
+    failed="$(jq -r '.failed' "${result_json}")"
+    dropped="$(jq -r '.dropped_during_hold' "${result_json}")"
+    connect_failures="$(jq -c '.connect_failures' "${result_json}")"
     rm -f "${result_json}"
 
     stop_server
 
-    echo "${idle_rss_kb} ${load_rss_kb} ${connected} ${success_rate_pct} ${p50_us} ${p95_us} ${p99_us} ${max_us}"
+    echo "${idle_rss_kb} ${load_rss_kb} ${connected} ${success_rate_pct} ${p50_us} ${p95_us} ${p99_us} ${max_us} ${failed} ${dropped} ${connect_failures}"
 }
 
 # --- メイン処理 ----------------------------------------------------------
@@ -263,7 +300,7 @@ check_prereqs
 check_ulimit "$(max_tier)"
 check_ephemeral_port_range "$(max_tier)"
 
-echo "=== bench-ws-load.sh（RUNS=${RUNS} HOLD_SECS=${HOLD_SECS} CONNECTION_TIERS=\"${CONNECTION_TIERS}\"） ===" >&2
+echo "=== bench-ws-load.sh（RUNS=${RUNS} HOLD_SECS=${HOLD_SECS} CONNECTION_TIERS=\"${CONNECTION_TIERS}\" RAMP_BATCH=${RAMP_BATCH} RAMP_DELAY_MS=${RAMP_DELAY_MS} 受け付け待ちの上限=${BACKLOG_LIMIT}） ===" >&2
 
 declare -A PER_CONN_INCREMENT_MEDIAN_KB
 declare -A SUCCESS_RATE_MEDIAN_PCT
@@ -276,49 +313,59 @@ declare -A RTT_P95_MEDIAN_US
 declare -A RTT_P99_MEDIAN_US
 declare -A RTT_MAX_MEDIAN_US
 
-for impl in fullscratch axum; do
-    for conn in ${CONNECTION_TIERS}; do
-        echo "--- impl=${impl} connections=${conn} ---" >&2
-        increments=()
-        success_rates=()
-        rtt_p50s=()
-        rtt_p95s=()
-        rtt_p99s=()
-        rtt_maxs=()
-        for ((trial = 1; trial <= RUNS; trial++)); do
+# 試行ごとの値（改行区切り）。キーは "<項目>_<impl>_<接続数>"。
+declare -A SAMPLES
+# 測定した順の試行の記録（JSON）。
+TRIALS=()
+
+for conn in ${CONNECTION_TIERS}; do
+    for ((trial = 1; trial <= RUNS; trial++)); do
+        for impl in fullscratch axum; do
+            order=$((${#TRIALS[@]} + 1))
+            echo "--- 測定順 ${order}: connections=${conn} 試行 ${trial} impl=${impl} ---" >&2
+            trial_out="$(run_single_trial "${impl}" "${conn}")"
             read -r idle_rss_kb load_rss_kb connected success_rate_pct \
-                p50_us p95_us p99_us max_us \
-                <<<"$(run_single_trial "${impl}" "${conn}")"
+                p50_us p95_us p99_us max_us failed dropped connect_failures \
+                <<<"${trial_out}"
 
             if [ "${connected}" -eq 0 ]; then
-                echo "エラー: impl=${impl} connections=${conn} 試行 ${trial} で確立接続数が 0 でした" >&2
+                echo "エラー: impl=${impl} connections=${conn} 試行 ${trial} で確立接続数が 0 でした（失敗の種類=${connect_failures}）" >&2
                 exit 1
             fi
 
             increment_kb="$(LC_NUMERIC=C awk -v load_kb="${load_rss_kb}" -v idle="${idle_rss_kb}" -v n="${connected}" \
                 'BEGIN { printf "%.4f", (load_kb - idle) / n }')"
-            increments+=("${increment_kb}")
-            success_rates+=("${success_rate_pct}")
-            rtt_p50s+=("${p50_us}")
-            rtt_p95s+=("${p95_us}")
-            rtt_p99s+=("${p99_us}")
-            rtt_maxs+=("${max_us}")
-            echo "  試行 ${trial}: idle=${idle_rss_kb}KB load中央値=${load_rss_kb}KB connected=${connected} 確立・維持成功率=${success_rate_pct}% 接続あたり増分=${increment_kb}KB 心拍RTT(us) p50=${p50_us} p95=${p95_us} p99=${p99_us} max=${max_us}" >&2
+            key="${impl}_${conn}"
+            SAMPLES["increment_${key}"]+="${increment_kb}"$'\n'
+            SAMPLES["success_${key}"]+="${success_rate_pct}"$'\n'
+            SAMPLES["p50_${key}"]+="${p50_us}"$'\n'
+            SAMPLES["p95_${key}"]+="${p95_us}"$'\n'
+            SAMPLES["p99_${key}"]+="${p99_us}"$'\n'
+            SAMPLES["max_${key}"]+="${max_us}"$'\n'
+            TRIALS+=("$(jq -n \
+                --argjson order "${order}" \
+                --argjson trial "${trial}" \
+                --arg impl "${impl}" \
+                --argjson connections "${conn}" \
+                --argjson connected "${connected}" \
+                --argjson failed "${failed}" \
+                --argjson dropped_during_hold "${dropped}" \
+                --argjson connect_failures "${connect_failures}" \
+                '{order: $order, trial: $trial, impl: $impl, connections: $connections, connected: $connected,
+                  failed: $failed, connect_failures: $connect_failures, dropped_during_hold: $dropped_during_hold}')")
+            echo "  ${impl} 試行 ${trial}: idle=${idle_rss_kb}KB load中央値=${load_rss_kb}KB connected=${connected} 接続失敗=${failed} 失敗の種類=${connect_failures} 維持中の切断=${dropped} 確立・維持成功率=${success_rate_pct}% 接続あたり増分=${increment_kb}KB 心拍RTT(us) p50=${p50_us} p95=${p95_us} p99=${p99_us} max=${max_us}" >&2
         done
+    done
 
-        increment_median="$(printf '%s\n' "${increments[@]}" | median)"
-        success_rate_median="$(printf '%s\n' "${success_rates[@]}" | median)"
-        rtt_p50_median="$(printf '%s\n' "${rtt_p50s[@]}" | median)"
-        rtt_p95_median="$(printf '%s\n' "${rtt_p95s[@]}" | median)"
-        rtt_p99_median="$(printf '%s\n' "${rtt_p99s[@]}" | median)"
-        rtt_max_median="$(printf '%s\n' "${rtt_maxs[@]}" | median)"
-        PER_CONN_INCREMENT_MEDIAN_KB["${impl}_${conn}"]="${increment_median}"
-        SUCCESS_RATE_MEDIAN_PCT["${impl}_${conn}"]="${success_rate_median}"
-        RTT_P50_MEDIAN_US["${impl}_${conn}"]="${rtt_p50_median}"
-        RTT_P95_MEDIAN_US["${impl}_${conn}"]="${rtt_p95_median}"
-        RTT_P99_MEDIAN_US["${impl}_${conn}"]="${rtt_p99_median}"
-        RTT_MAX_MEDIAN_US["${impl}_${conn}"]="${rtt_max_median}"
-        echo "  => ${impl}/${conn}: 接続あたり RSS 増分中央値=${increment_median}KB 確立・維持成功率中央値=${success_rate_median}% 心拍RTT中央値(us) p50=${rtt_p50_median} p95=${rtt_p95_median} p99=${rtt_p99_median} max=${rtt_max_median}" >&2
+    for impl in fullscratch axum; do
+        key="${impl}_${conn}"
+        PER_CONN_INCREMENT_MEDIAN_KB["${key}"]="$(printf '%s' "${SAMPLES[increment_${key}]}" | median)"
+        SUCCESS_RATE_MEDIAN_PCT["${key}"]="$(printf '%s' "${SAMPLES[success_${key}]}" | median)"
+        RTT_P50_MEDIAN_US["${key}"]="$(printf '%s' "${SAMPLES[p50_${key}]}" | median)"
+        RTT_P95_MEDIAN_US["${key}"]="$(printf '%s' "${SAMPLES[p95_${key}]}" | median)"
+        RTT_P99_MEDIAN_US["${key}"]="$(printf '%s' "${SAMPLES[p99_${key}]}" | median)"
+        RTT_MAX_MEDIAN_US["${key}"]="$(printf '%s' "${SAMPLES[max_${key}]}" | median)"
+        echo "  => ${impl}/${conn}: 接続あたり RSS 増分中央値=${PER_CONN_INCREMENT_MEDIAN_KB[${key}]}KB 確立・維持成功率中央値=${SUCCESS_RATE_MEDIAN_PCT[${key}]}% 心拍RTT中央値(us) p50=${RTT_P50_MEDIAN_US[${key}]} p95=${RTT_P95_MEDIAN_US[${key}]} p99=${RTT_P99_MEDIAN_US[${key}]} max=${RTT_MAX_MEDIAN_US[${key}]}" >&2
     done
 done
 
@@ -432,9 +479,14 @@ if [ -n "${RESULT_JSON:-}" ]; then
         --argjson axum_ratio_pct_at_max "${axum_ratio_pct}" \
         --arg max_connections "${max_conn}" \
         --argjson matrix "${matrix_json}" \
+        --argjson ramp_batch "${RAMP_BATCH}" \
+        --argjson ramp_delay_ms "${RAMP_DELAY_MS}" \
+        --argjson backlog_limit "${BACKLOG_LIMIT}" \
+        --argjson trials "$(printf '%s\n' "${TRIALS[@]}" | jq -s '.')" \
         '{runs: $runs, hold_secs: $hold_secs, axum_ratio_pct_at_max_connections: $axum_ratio_pct_at_max,
           max_connections: ($max_connections | tonumber), matrix: $matrix,
-          heartbeat_rtt_p95_degradation: $degradation}')"
+          heartbeat_rtt_p95_degradation: $degradation,
+          ramp_batch: $ramp_batch, ramp_delay_ms: $ramp_delay_ms, backlog_limit: $backlog_limit, trials: $trials}')"
     write_result_json "${result_json_out}"
 fi
 

@@ -856,6 +856,9 @@ jobs:
       - name: run-bench-reject-tests.sh（benches/bench-reject.sh のセルフテスト）
         run: bash scripts/tests/run-bench-reject-tests.sh
 
+      - name: run-bench-ws-load-tests.sh（benches/bench-ws-load.sh のセルフテスト）
+        run: bash scripts/tests/run-bench-ws-load-tests.sh
+
       - name: run-bench-aa-mde-tests.sh（benches/aa-mde.sh のセルフテスト）
         run: bash scripts/tests/run-bench-aa-mde-tests.sh
 
