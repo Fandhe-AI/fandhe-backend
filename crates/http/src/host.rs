@@ -49,35 +49,42 @@ fn is_ip_literal(inner: &[u8]) -> bool {
     std::str::from_utf8(inner).is_ok_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok())
 }
 
-/// `unreserved / sub-delims` の表（const 評価）。
+/// `unreserved / sub-delims` の表（const 評価）。英数字と次の記号。
 static NAME_CHAR_TABLE: [bool; 256] = {
     let mut table = [false; 256];
     let mut i = 0;
     while i < 256 {
-        let b = i as u8;
-        table[i] = b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'-' | b'.'
-                    | b'_'
-                    | b'~'
-                    | b'!'
-                    | b'$'
-                    | b'&'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'*'
-                    | b'+'
-                    | b','
-                    | b';'
-                    | b'='
-            );
+        table[i] = (i as u8).is_ascii_alphanumeric();
         i += 1;
+    }
+    let symbols = b"-._~!$&'()*+,;=";
+    let mut j = 0;
+    while j < symbols.len() {
+        table[symbols[j] as usize] = true;
+        j += 1;
     }
     table
 };
 
 fn is_name_char(b: u8) -> bool {
     NAME_CHAR_TABLE[b as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_name_char;
+
+    /// 表は RFC 3986 の `unreserved / sub-delims` と、256 通りすべてで一致する。
+    #[test]
+    fn name_char_table_is_unreserved_and_sub_delims() {
+        for b in 0..=u8::MAX {
+            let expected = b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'.' | b'_' | b'~')
+                || matches!(
+                    b,
+                    b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'='
+                );
+            assert_eq!(is_name_char(b), expected, "{b:#04x}");
+        }
+    }
 }
