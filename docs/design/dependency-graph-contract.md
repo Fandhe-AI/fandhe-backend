@@ -1032,6 +1032,24 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API は
    `Response::replace_non_final` と、`DiagnosticEvent`（`#[non_exhaustive]`）・`WsError` の variant の追加だけ
 
+### 4.28 記載例（PR #1447、要求の検査と応答の組み立てを RFC に合わせる）
+
+`Host` の検査・空白の取り除き方・チャンク本文の上限・HTTP/1.0 の `Connection: keep-alive`・205・999 を超えるステータスを
+RFC に合わせ、差分 fuzz の許可リストとシードを追随させた。
+
+1. **対象 PR**: PR #1447
+2. **E ファイルパス**:
+   - 実装（要求の検査・本文の復号・応答の組み立て）: `crates/core/src/send_buffer.rs`・`crates/http/src/body.rs`・`crates/http/src/chunked.rs`・`crates/http/src/connection.rs`・`crates/http/src/form.rs`・`crates/http/src/host.rs`・`crates/http/src/lib.rs`・`crates/http/src/request.rs`・`crates/http/src/response.rs`
+   - コアの文言・差分ハーネス: `crates/core/src/conn_diff.rs`・`crates/core/src/conn_diff_allow.rs`・`crates/core/src/diagnostics.rs`・`crates/core/src/extension.rs`・`crates/core/src/interceptor.rs`・`crates/core/src/streaming.rs`
+   - fuzz の対象とシード: `crates/http/fuzz/corpus/connection_diff_independent/blank_lines_before_http2_preface`・`crates/http/fuzz/corpus/connection_diff_independent/host_invalid_after_valid_request`・`crates/http/fuzz/corpus/connection_diff_independent/host_repeated`・`crates/http/fuzz/corpus/connection_diff_independent/http2_preface_after_request`・`crates/http/fuzz/corpus/connection_diff_independent/http2_preface_first`・`crates/http/fuzz/corpus/connection_diff_split/blank_lines_before_http2_preface`・`crates/http/fuzz/corpus/connection_diff_split/host_invalid_after_valid_request`・`crates/http/fuzz/corpus/connection_diff_split/host_repeated`・`crates/http/fuzz/corpus/connection_diff_split/http2_preface_after_request`・`crates/http/fuzz/corpus/connection_diff_split/http2_preface_first`・`crates/http/fuzz/corpus/connection_diff_split/read_timeout_after_partial_head`・`crates/http/fuzz/fuzz_targets/chunked_roundtrip.rs`・`crates/http/fuzz/fuzz_targets/connection_diff_independent.rs`
+   - 変更履歴: `CHANGELOG.md`
+3. **閉じない理由**: 要求の解析と応答のフレーミングは全プラグインが共有する HTTP コアの責務で、拡張点の側では直せない。
+   差分 fuzz の対象・許可リスト・シードは、パーサの受け付ける形が変わると同じ PR で直さないと CI が落ちる。
+   fuzz の対象とシードは独立 workspace の中にあり、分類 A〜D の glob に含まれない
+4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API の追加は
+   `Response::serialize_into_for_version`・`Response::omits_content`・`chunked::max_chunk_count` だけ。
+   チャンク数の上限の根拠は `docs/design/chunked-limits.md`
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
