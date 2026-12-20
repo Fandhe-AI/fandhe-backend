@@ -9,6 +9,19 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
+
+### Fixed
+
+- `fandhe-backend-plugin-compression`: 部分応答（`206`、または `Content-Range` 付き）を圧縮しないようにし、圧縮した応答の強い `ETag` を
+  弱い `ETag`（`W/` 付き）に変えるようにしました（#1409、RFC 9110 14.4・8.8.3）。一括でもストリーミングでも同じです。
+  既に弱い `ETag` と、圧縮しない応答の `ETag` は変わりません。部分応答にも、`Content-Type` が圧縮の対象なら `Vary: Accept-Encoding` を付けます。
+  - **`If-Match` を使っている場合**: `If-Match` は強い比較なので、圧縮した応答で受け取った弱い `ETag` は一致しません（`412` になります）。
+    更新の前提に使う `ETag` は、圧縮しない応答（`Accept-Encoding: identity`、または対象外の `Content-Type`）で渡してください。
+  - `If-None-Match` を文字列の完全一致で比べているハンドラは、`W/` を除いて比べる（弱い比較）ように直してください。
+
 ## [0.7.2] - 2026-12-20
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.12 節）。

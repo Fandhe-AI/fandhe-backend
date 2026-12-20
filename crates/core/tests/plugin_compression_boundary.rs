@@ -886,3 +886,94 @@ async fn streaming_response_compress_streaming_enabled_http10_stays_uncompressed
     assert!(!head.contains("Transfer-Encoding"), "head: {head}");
     assert_eq!(body, "x".repeat(2048).into_bytes());
 }
+
+// --- 部分応答と `ETag`（イシュー #1409） ---
+
+/// 一括（`/bulk`）とストリーミング（それ以外）で、同じステータスと本文の応答を返す。
+struct DualHandler(u16);
+impl Handler for DualHandler {
+    fn handle(&self, _head: &RequestHead, _body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+        let response = Response::new(self.0, vec![b'x'; 2048]).with_content_type("text/plain");
+        Box::pin(std::future::ready(response))
+    }
+
+    fn handle_streaming(&self, head: &RequestHead, _body: &[u8]) -> Option<StreamingResponse> {
+        if head.path() == "/bulk" {
+            return None;
+        }
+        let (response, writer) = StreamingResponse::channel(self.0, Some("text/plain"), 4);
+        tokio::spawn(async move {
+            let _ = writer.send(vec![b'x'; 2048]).await;
+            let _ = writer.finish().await;
+        });
+        Some(response)
+    }
+}
+
+/// どちらの経路の応答にも `ETag` と（指定時は）`Content-Range` を付ける。
+struct HeaderInterceptor {
+    content_range: bool,
+}
+impl Interceptor for HeaderInterceptor {
+    fn name(&self) -> &'static str {
+        "etag"
+    }
+
+    fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
+        let response = response.with_header("ETag", "\"v1\"").unwrap();
+        if self.content_range {
+            response
+                .with_header("Content-Range", "bytes 0-2047/4096")
+                .unwrap()
+        } else {
+            response
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_responses_stay_identity_and_compressed_ones_have_weak_etag() {
+    for (status, content_range, compressed) in [
+        (200, false, true),
+        (200, true, false),
+        (206, false, false),
+        (206, true, false),
+    ] {
+        for path in ["/bulk", "/stream"] {
+            let config = CompressionConfig::builder()
+                .compress_streaming(true)
+                .build();
+            let server = Server::new()
+                .handler(DualHandler(status))
+                .interceptor(HeaderInterceptor { content_range })
+                .compression(config);
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+            );
+            let raw = roundtrip_raw(&server, request.as_bytes()).await;
+            let (head, body) = split_response(&raw);
+            let case = format!("{path} {status} {content_range}\n{head}");
+
+            assert!(head.contains("Vary: Accept-Encoding"), "{case}");
+            assert_eq!(
+                head.contains("Content-Encoding: gzip"),
+                compressed,
+                "{case}"
+            );
+            let want = if compressed {
+                "ETag: W/\"v1\""
+            } else {
+                "ETag: \"v1\""
+            };
+            assert!(head.lines().any(|l| l == want), "{case}");
+            if !compressed {
+                let body = if path == "/stream" {
+                    dechunk(&body)
+                } else {
+                    body
+                };
+                assert_eq!(body, vec![b'x'; 2048], "{case}");
+            }
+        }
+    }
+}
