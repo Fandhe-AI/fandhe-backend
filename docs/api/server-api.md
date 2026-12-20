@@ -32,6 +32,8 @@
 | `max_requests_per_connection` | `fn (usize) -> Server` | keep-alive 接続 1 本あたりのリクエスト数上限（既定 1,000）。`0` でも最低 1 件は処理 |
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |
 | `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
+| `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる |
+| `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる |
 | `keep_alive` | `fn (bool) -> Server` | keep-alive の有効/無効（既定有効）。無効時は常に `Connection: close` |
 | `shutdown_grace_period` | `fn (Duration) -> Server` | graceful shutdown の in-flight 完了待ち上限（既定 30 秒） |
 | `middleware` | `fn (impl Middleware + 'static) -> Server` | 観測専用フックを登録（登録順に呼び出し） |
@@ -139,6 +141,11 @@ graceful shutdown の詳細な挙動・利用パターンは
   読み取りタイムアウトの 5 上限がすべて既定で有効。実効 read タイムアウトは常に
   残り生存期間との短い方へ丸められ、大値設定でも総占有時間は
   `max_connection_lifetime` を超えない。
+- **エラー応答の後の読み捨てにも上限がある**: 未読の本文を残して閉じると TCP が RST を送り、
+  前段の中継が 413 の代わりに 502・503 を返しうる。そのため応答の後に書き込み側だけを閉じ、
+  `linger_timeout`（送り続けられても延びない）と `linger_max_bytes` のどちらかに達するまで
+  固定長のバッファへ読み捨てる。この間も `max_connections` の枠を 1 つ使うため、`linger_timeout` を
+  長くするほど枠を占有されやすい。
 - **`max_body_bytes` の増加はトレードオフ**: 最悪ケースのバッファリングメモリは
   `max_body_bytes × max_connections` に比例する。大値設定は DoS 耐性の後退に
   なりうることを踏まえて判断する。413 応答に内部の上限値は含めない。

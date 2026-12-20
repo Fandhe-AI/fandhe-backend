@@ -9,6 +9,22 @@
 
 次の版に入る変更をここに書く。
 
+### Fixed
+
+- `fandhe-backend-core`: 本文を読み切らずにエラー応答（400・413・431・501・505）を返すとき、応答が相手に届かないことがある問題を
+  直しました（#1392）。従来は応答の直後に接続を閉じていたため、未読の本文が残ると TCP が RST を送り、前段の中継（Envoy・nginx）が
+  413 の代わりに 503・502 を返すことがありました。応答の後に書き込み側だけを閉じ、残りの入力を上限つきで読み捨ててから閉じます
+  （RFC 9112 9.6）。応答の内容は変わりません。
+  - 相手が閉じなければ、エラー応答の後も接続が既定で最大 2 秒残り、その間は `max_connections` の枠を 1 つ使います。
+  - 従来の動作に戻すには `Server::linger_timeout(Duration::ZERO)` を指定してください。
+
+### Added
+
+- `fandhe-backend-core`: 上の読み捨ての上限を設定する `Server::linger_timeout(Duration)`（既定 2 秒）と
+  `Server::linger_max_bytes(usize)`（既定 16 MiB）を追加しました（#1392）。どちらかが 0 なら読み捨てません。時間の上限は、
+  `read_timeout` と `max_connection_lifetime` の残りを超えません。`ServerLimits` に `linger_timeout` と `linger_max_bytes` を
+  足しました（`non_exhaustive`）。
+
 ## [0.7.0] - 2026-12-20
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.10 節）。

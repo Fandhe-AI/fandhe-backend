@@ -120,15 +120,20 @@ pub struct Observation {
     pub events: Vec<String>,
     /// 書き込まれた全バイト（`Date` 値は固定化済み）。
     pub written: Vec<u8>,
-    /// 閉じるまでに読み取った入力バイト数。
+    /// 閉じると決めるまでに読み取った入力バイト数（shutdown より後の読み捨ては含めない）。
     pub consumed: usize,
     /// `poll_shutdown` が呼ばれたか。
     pub shutdown: bool,
+    /// shutdown より後に読み捨てた入力バイト数。
+    pub drained: usize,
+    /// shutdown より後に書き込みがあったか。
+    pub late_write: bool,
     /// 仮想時間の上限内に終了したか。
     pub finished: bool,
     /// 終了までの仮想時間（即時に閉じたか read timeout で閉じたかの区別）。
     pub elapsed: Duration,
-    /// read を呼んだ時点の（読み取り済み入力, 書き込み済み応答）のバイト数。連続する重複は除く。
+    /// read を呼んだ時点の（読み取り済み入力, 書き込み済み応答）のバイト数。連続する重複と、
+    /// shutdown より後の読み捨ては除く。
     pub reads: Vec<(usize, usize)>,
 }
 
@@ -137,6 +142,8 @@ struct Record {
     written: Vec<u8>,
     consumed: usize,
     shutdown: bool,
+    drained: usize,
+    late_write: bool,
     reads: Vec<(usize, usize)>,
 }
 
@@ -162,7 +169,7 @@ impl StreamProbe {
         self.0.lock().map(|r| r.written.clone()).unwrap_or_default()
     }
 
-    /// これまでに読み取られた入力バイト数。
+    /// これまでに読み取られた入力バイト数（shutdown より後の読み捨ては含めない）。
     #[must_use]
     pub fn consumed(&self) -> usize {
         self.0.lock().map(|r| r.consumed).unwrap_or(0)
@@ -206,7 +213,7 @@ impl AsyncRead for ScriptedStream {
         let this = &mut *self;
         if let Ok(mut r) = this.rec.lock() {
             let at = (r.consumed, r.written.len());
-            if r.reads.last() != Some(&at) {
+            if !r.shutdown && r.reads.last() != Some(&at) {
                 r.reads.push(at);
             }
         }
@@ -228,7 +235,11 @@ impl AsyncRead for ScriptedStream {
             this.off = 0;
         }
         if let Ok(mut r) = this.rec.lock() {
-            r.consumed += n;
+            if r.shutdown {
+                r.drained += n;
+            } else {
+                r.consumed += n;
+            }
         }
         Poll::Ready(Ok(()))
     }
@@ -249,6 +260,7 @@ impl AsyncWrite for ScriptedStream {
             buf.len().min(self.write_cap)
         };
         if let Ok(mut r) = self.rec.lock() {
+            r.late_write |= r.shutdown;
             r.written.extend_from_slice(&buf[..n]);
         }
         Poll::Ready(Ok(n))
@@ -404,23 +416,17 @@ pub fn observe(case: &ConnCase) -> Observation {
     // 後続の spawn 済みタスクを捨てる（streaming の producer）。
     drop(rt);
     let events = events.lock().expect("events の lock").clone();
-    let (written, consumed, shutdown, reads) = {
-        let r = probe.0.lock().expect("probe の lock");
-        (
-            normalize_date(&r.written),
-            r.consumed,
-            r.shutdown,
-            r.reads.clone(),
-        )
-    };
+    let r = probe.0.lock().expect("probe の lock");
     Observation {
         events,
-        written,
-        consumed,
-        shutdown,
+        written: normalize_date(&r.written),
+        consumed: r.consumed,
+        shutdown: r.shutdown,
+        drained: r.drained,
+        late_write: r.late_write,
         finished,
         elapsed,
-        reads,
+        reads: r.reads.clone(),
     }
 }
 
@@ -431,6 +437,7 @@ pub fn observe(case: &ConnCase) -> Observation {
 /// - 一致を求めるもの: 要求列・応答バイト・shutdown・終了の有無・仮想時間の経過
 /// - 読み取り位置: 1 回の read が判定に要る位置より先まで読みうるため、総量ではなく
 ///   [`assert_read_points`] の規則で比べる
+/// - shutdown の後: [`assert_drained`] の規則を全ての実行に求める
 ///
 /// # Panics
 /// 観測が一致しないとき。
@@ -447,6 +454,8 @@ pub fn assert_split_invariant(case: &ConnCase) {
         0,
         false,
     ));
+    assert_drained("byte-by-byte", &reference, input.len(), case);
+    let input_len = input.len();
     let one_shot = if input.is_empty() {
         Vec::new()
     } else {
@@ -484,10 +493,24 @@ pub fn assert_split_invariant(case: &ConnCase) {
             "{label}: close time differs: {case:?}"
         );
         assert_read_points(label, &got, &reference, case);
+        assert_drained(label, &got, input_len, case);
     }
 }
 
-/// 読み取り位置と閉じた位置を、1 バイトずつの実行（`reference`）と突き合わせる。
+/// shutdown の後は書かず、残りの入力を最後まで読み捨てる。shutdown しないなら読み捨てもない。
+///
+/// 入力は読み捨ての量の上限（既定 16 MiB）より短いものとする。
+fn assert_drained(label: &str, got: &Observation, input_len: usize, case: &ConnCase) {
+    assert!(!got.late_write, "{label}: wrote after shutdown: {case:?}");
+    let want = if got.shutdown {
+        input_len - got.consumed
+    } else {
+        0
+    };
+    assert_eq!(got.drained, want, "{label}: drained bytes differ: {case:?}");
+}
+
+/// shutdown までの読み取り位置と閉じた位置を、1 バイトずつの実行（`reference`）と突き合わせる。
 ///
 /// - read を呼んだ位置では `reference` も read を呼び、そこまでの応答の長さが等しい
 ///   （閉じるべき位置より先を読みに行かず、返せる応答を残して待たない）
@@ -631,17 +654,22 @@ mod tests {
 
     /// 仕様から組み立てた期待値。フラグの意味（`ConnCase::from_bytes`）だけから決め、
     /// 分割比較では見えない誤り（どの分割でも同じに出る誤り）を検出する。
-    fn expected(flags: u8, requests: &[(&str, &str, &[u8])]) -> (Vec<String>, String, Duration) {
+    ///
+    /// 最後の要素は、読み取りの誤りで閉じたか（shutdown と読み捨てを伴うか）。
+    fn expected(
+        flags: u8,
+        requests: &[(&str, &str, &[u8])],
+    ) -> (Vec<String>, String, Duration, bool) {
         let max = match (flags >> 4) & 0b11 {
             0 => usize::MAX,
             n => usize::from(n),
         };
         let (mut events, mut written) = (Vec::new(), String::new());
-        let mut closed = false;
+        let (mut closed, mut rejected) = (false, false);
         for (i, (method, target, body)) in requests.iter().enumerate() {
             if flags & 0b100_0000 != 0 && body.len() > 16 {
                 written += &BAD.replace("400 Bad Request", "413 Payload Too Large");
-                closed = true;
+                (closed, rejected) = (true, true);
                 break;
             }
             let keep = flags & 0b1000 == 0 && i + 1 < max;
@@ -677,12 +705,13 @@ mod tests {
                 break;
             }
         }
-        let stalled = flags & 0b100 != 0 && !closed;
-        (
-            events,
-            written,
-            Duration::from_secs(if stalled { 30 } else { 0 }),
-        )
+        // 入力が止まると、次の要求は read timeout、読み捨ては linger timeout まで待つ。
+        let wait = match (flags & 0b100 != 0, closed, rejected) {
+            (true, false, _) => 30,
+            (true, true, true) => 2,
+            _ => 0,
+        };
+        (events, written, Duration::from_secs(wait), rejected)
     }
 
     #[test]
@@ -712,7 +741,7 @@ mod tests {
                     &[],
                     payload.as_bytes(),
                 )));
-                let (events, written, elapsed) = expected(flags, requests);
+                let (events, written, elapsed, rejected) = expected(flags, requests);
                 assert_eq!(o.events, events, "flags={flags:#x}");
                 assert_eq!(
                     String::from_utf8_lossy(&o.written),
@@ -720,6 +749,7 @@ mod tests {
                     "flags={flags:#x}"
                 );
                 assert!(o.finished, "flags={flags:#x}");
+                assert_eq!(o.shutdown, rejected, "flags={flags:#x}");
                 assert_eq!(o.elapsed.as_secs(), elapsed.as_secs(), "flags={flags:#x}");
             }
         }
