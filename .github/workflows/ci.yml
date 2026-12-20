@@ -800,6 +800,13 @@ jobs:
       - name: run-openapi-ts-negative-tests.sh（openapi-ts-negative.sh のセルフテスト）
         run: bash scripts/tests/run-openapi-ts-negative-tests.sh
 
+      # コアの受け入れ基準（REQ-1）のうち、ビルドの要らないものを毎回流す。
+      - name: core-deps-unsafe-audit.sh --static（コアの unsafe・行数・拡張点・プラグイン非依存）
+        run: bash scripts/accept/core-deps-unsafe-audit.sh --static
+
+      - name: run-core-deps-unsafe-audit-tests.sh（core-deps-unsafe-audit.sh のセルフテスト）
+        run: bash scripts/tests/run-core-deps-unsafe-audit-tests.sh
+
       # 受け入れ検証（scripts/accept/）の判定ロジックのセルフテスト。本体は cargo のビルドや負荷計測を
       # 伴うため CI では実行しない。いずれもネットワーク・cargo ビルド不要（bash・awk・jq だけで動く）。
       - name: run-openapi-accept-tests.sh（openapi-accept.sh のセルフテスト）
