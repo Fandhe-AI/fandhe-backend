@@ -1085,6 +1085,20 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 4. **正当性根拠**: どちらも文書で、実装は `crates/plugin-websocket` の中に収まっている。
    拡張点契約・依存方向（1 節）には影響しない
 
+## 4 補遺. 記載例（PR #1389、0.7.0 の lockstep バンプでの benches の Cargo.lock）
+
+1. **理由記載が必要な E ファイル**
+
+   - `benches/refs/Cargo.lock`
+   - `benches/reject/Cargo.lock`
+   - `benches/spikes/per-core/Cargo.lock`
+
+2. **E 判定の要因**: 版のバンプは `crates/plugin-openapi` の生成物（`info.version`）を変えるため、この検査の対象になる。
+   上の 3 ファイルは内部クレートを path で参照する独立 workspace の lock で、分類 A〜D のどれにも当たらない。
+3. **閉じない理由**: 変わるのは内部クレートの版の行だけで、外部依存・コード・拡張点の契約は変わらない。更新しないと
+   `--locked` を付けたビルドが失敗する。版の一括更新は、1 つのプラグインの中に閉じられない。
+4. **追跡**: 追加の作業は無い。次のバンプでも更新するよう、`docs/design/crates-io-release.md` 7.2 節の手順に入れた。
+
 ## 6. 検証コマンド
 
 ```bash
