@@ -187,20 +187,23 @@ impl Fixture {
     }
 }
 
-/// 要求をまとめて送り、`Date` 行（`dates` 本）を除いた受信バイト列全体を返す。
+/// [`roundtrip_bytes`] の結果を文字列で返す。
 async fn roundtrip(server: &Server, request: &str, dates: usize) -> String {
+    String::from_utf8(roundtrip_bytes(server, request, dates).await).unwrap()
+}
+
+/// 要求をまとめて送り、`Date` 行（`dates` 本）を除いた受信バイト列全体を返す。
+async fn roundtrip_bytes(server: &Server, request: &str, dates: usize) -> Vec<u8> {
     let (mut client, stream) = tokio::io::duplex(64 * 1024);
     client.write_all(request.as_bytes()).await.unwrap();
     client.shutdown().await.unwrap();
     handle_connection(server, stream).await;
     let mut out = Vec::new();
     client.read_to_end(&mut out).await.unwrap();
-    // WebSocket のフレームは UTF-8 とは限らないため、置換文字に直して比べる。
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (date, rest): (Vec<_>, Vec<_>) = text
-        .split_inclusive("\r\n")
-        .partition(|line| line.starts_with("Date: "));
-    assert_eq!(date.len(), dates, "{text:?}");
+    let (date, rest): (Vec<_>, Vec<_>) = out
+        .split_inclusive(|&byte| byte == b'\n')
+        .partition(|line| line.starts_with(b"Date: "));
+    assert_eq!(date.len(), dates, "{:?}", out.escape_ascii().to_string());
     rest.concat()
 }
 
@@ -347,13 +350,14 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
                      Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
     // マスクのないフレームはプロトコル違反で、セッションが `Err` で終わる。
     let unmasked_frame = format!("{handshake}\u{1}\u{1}x");
-    let bare =
-        |line: &str| format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let bare = |line: &str| {
+        format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    };
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
                      Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
         .to_owned();
-    // 101 の後に Close（1002）が続く。ヘッダの 0x88 と code の 0xEA は置換文字になる。
-    let protocol_error = format!("{switching}\u{fffd}\u{10}\u{3}\u{fffd}protocol error");
+    // 101 の後に Close（0x88、長さ 16、code 1002 = 0x03EA、固定の理由）が続く。
+    let protocol_error = [switching.as_bytes(), b"\x88\x10\x03\xeaprotocol error"].concat();
     let reported: &[u16] = &[101];
     for (request, reject, want, dates, reported) in [
         (
@@ -365,7 +369,7 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
         ),
         (handshake, Some(403), bare("403 Forbidden"), 1, &[]),
         (handshake, Some(200), bare("400 Bad Request"), 1, &[]),
-        (handshake, None, switching.clone(), 0, &[]),
+        (handshake, None, switching.into_bytes(), 0, &[]),
         (&unmasked_frame, None, protocol_error, 0, &[]),
     ] {
         let mut f = Fixture::new();
@@ -376,7 +380,11 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
                     reject.map_or(Ok(()), |status| Err(Response::empty(status)))
                 },
             ));
-        assert_eq!(roundtrip(&f.server, request, dates).await, want);
+        let received = roundtrip_bytes(&f.server, request, dates).await;
+        assert_eq!(
+            received.escape_ascii().to_string(),
+            want.escape_ascii().to_string()
+        );
         // 報告は応答の送信後に専用タスクが行うため、そのタスクの終了を待ってから数える。
         let metrics = tokio::runtime::Handle::current().metrics();
         tokio::time::timeout(Duration::from_secs(5), async {

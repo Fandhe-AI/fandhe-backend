@@ -1438,7 +1438,11 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
   ないことを表し、どちらも送信の時間切れとは意味が異なるため。`Result` は `Ok(())`。
 - **Pong を送り終えてから次の受信へ進む。** 送信の上限を Pong にも適用するため。Close を送った後の読み取り（`close_and_drain`）では Pong が作られないので対象外。
 - **タイマーは書き込みが最初に待ちに入ってから作る。** すぐに書き終わる送信では作らない。
-- 終了経路の送信（`flush_outbound`・Close フレーム）は、`close_grace` から決めた期限で区切る。
+- **`WsSender::close` の前に積んだ push には、両方の上限が効く。** この上限と、要求からの `close_grace` の早い方で
+  打ち切る。この上限が先なら終了理由は `SendTimeout`（Ping の設定時は `PongTimeout`）、`close_grace` が先なら
+  `SenderClose`。対象は受信待ち・ハンドラの実行中・`drain_before_reply`・`drain_to_close` の送信。
+- Close フレームと、ハンドラが `WsOutcome::Close`・`Err` を返した後の排出（`flush_outbound`）は、`close_grace` から
+  決めた期限だけで区切る。
 
 検証は `crates/plugin-websocket/tests/send_timeout_e2e.rs` と `session.rs` の単体テスト
 （`immediate_send_and_flush_create_no_timer`）。
@@ -1458,7 +1462,7 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
   有界に読み捨てる。全体は `close_grace`（`WsSender::close` の要求後はその期限）、読み捨ては無通信 2 秒・合計 3 秒が
   上限。読み捨てるのは、未読の入力が残ったまま閉じると TCP が RST を送り、直前の Close が届かないことがあるため。
 - 理由は固定の文字列だけで、`WsHandlerError` や tungstenite のエラーの内容は送らない。
-- `CloseReason` と `Result` の割り当て（4 節）は変えない。Close の送信に失敗しても、元のエラーで上書きしない。
+- `CloseReason` と `Result` の割り当て（4 節）は変えない。Close の送信に失敗しても、元のエラーを上書きしない。
 - 終了処理の間は送信キューを先に封鎖して手放すため、`WsSender::send` と `closed()` は待たされない。
 - 利用者が渡す長さから期限を作る箇所は `checked_deadline` を使い、`Duration::MAX` は 30 年後で頭打ちにする。
 

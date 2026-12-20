@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
-    BoxFuture, CloseReason, WsConnContext, WsHandlerError, WsMessage, WsMessageHandler,
-    WsOpenContext, WsOutcome, WsSender,
+    BoxFuture, CloseReason, FailureKind, WsConnContext, WsHandlerError, WsMessage,
+    WsMessageHandler, WsOpenContext, WsOutcome, WsSender,
 };
 use fandhe_backend_plugin_websocket::{WebSocketConfig, WsError, handle_upgrade_with_peer_addr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -39,6 +39,12 @@ enum OnMessage {
     Reply,
     /// 受け取ったものをそのまま返信する。
     Echo,
+    /// `LARGE` バイトを push してから、`WsOutcome::Close` を返す。
+    PushAndClose,
+    /// `LARGE` バイトを push してから、`Err` を返す。
+    PushAndFail,
+    /// `LARGE` バイトの push と `WsSender::close` の後に返信する。
+    PushSenderCloseAndReply,
     /// ハンドラの中から `LARGE` バイトを push し、そのまま戻らない。
     PushAndWait,
 }
@@ -80,6 +86,19 @@ impl WsMessageHandler for Probe {
             match self.on_message {
                 OnMessage::Reply => Ok(WsOutcome::Reply(vec![large()])),
                 OnMessage::Echo => Ok(WsOutcome::Reply(vec![msg])),
+                OnMessage::PushAndClose => {
+                    ctx.sender().try_send(large()).unwrap();
+                    Ok(WsOutcome::Close)
+                }
+                OnMessage::PushAndFail => {
+                    ctx.sender().try_send(large()).unwrap();
+                    Err(WsHandlerError::new("failed"))
+                }
+                OnMessage::PushSenderCloseAndReply => {
+                    ctx.sender().try_send(large()).unwrap();
+                    ctx.sender().close(1000, "bye").await.unwrap();
+                    Ok(WsOutcome::Reply(vec![msg]))
+                }
                 OnMessage::PushAndWait => {
                     let _ = ctx.sender().send(large()).await;
                     std::future::pending().await
@@ -338,6 +357,85 @@ async fn max_send_timeout_does_not_panic_or_fire() {
     session.sender().send(large()).await.unwrap();
     tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
     assert!(!session.task.is_finished());
+}
+
+/// 実時間のランタイムでも、`Duration::MAX` の上限で待ちに入った送信は、相手が読めば最後まで届く。
+#[tokio::test]
+async fn max_limits_work_on_a_real_clock() {
+    let hour = Duration::from_secs(3600);
+    for config in [
+        WebSocketConfig::default().with_send_timeout(Duration::MAX),
+        WebSocketConfig::default()
+            .with_ping_interval(hour, Duration::MAX)
+            .unwrap(),
+    ] {
+        let mut session = Session::start(config, OnMessage::Reply).await;
+        session.sender().send(large()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!session.task.is_finished());
+        let mut message = vec![0; 10 + LARGE];
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            session.peer.read_exact(&mut message),
+        )
+        .await
+        .expect("送信が再開する")
+        .unwrap();
+        assert!(message[10..].iter().all(|&b| b == 7));
+    }
+}
+
+/// `WsSender::close` の前に積んだ push の送信は、`send_timeout` と `close_grace` の早い方で打ち切る。
+/// 終了理由は、先に達した上限で決まる。受信待ちでもハンドラの中でも同じ。
+#[tokio::test(start_paused = true)]
+async fn push_before_sender_close_is_bounded_by_the_earlier_limit() {
+    let (short, long) = (Duration::from_secs(2), Duration::from_secs(8));
+    for (send_timeout, close_grace, expected) in [
+        (short, long, CloseReason::SendTimeout),
+        (long, short, CloseReason::SenderClose),
+    ] {
+        let config = WebSocketConfig::default()
+            .with_send_timeout(send_timeout)
+            .with_close_grace(close_grace);
+
+        let session = Session::start(config.clone(), OnMessage::Reply).await;
+        let started = Instant::now();
+        session.sender().send(large()).await.unwrap();
+        session.sender().close(1000, "bye").await.unwrap();
+        let (reason, _) = session.finish().await;
+        assert_eq!(reason, expected);
+        assert_about(started.elapsed(), short);
+
+        let mut session = Session::start(config, OnMessage::PushSenderCloseAndReply).await;
+        let started = Instant::now();
+        session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+        let (reason, _) = session.finish().await;
+        assert_eq!(reason, expected);
+        assert_about(started.elapsed(), short);
+    }
+}
+
+/// ハンドラが `WsOutcome::Close`・`Err` を返した後の排出は、`send_timeout` が短くても `close_grace` が上限になる。
+#[tokio::test(start_paused = true)]
+async fn drain_after_handler_end_is_bounded_by_close_grace_only() {
+    let close_grace = Duration::from_secs(8);
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::from_secs(2))
+        .with_close_grace(close_grace);
+    for (on_message, expected) in [
+        (OnMessage::PushAndClose, CloseReason::HandlerClose),
+        (
+            OnMessage::PushAndFail,
+            CloseReason::Failed(FailureKind::Handler),
+        ),
+    ] {
+        let mut session = Session::start(config.clone(), on_message).await;
+        let started = Instant::now();
+        session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+        let (reason, _) = session.finish().await;
+        assert_eq!(reason, expected);
+        assert_about(started.elapsed(), close_grace);
+    }
 }
 
 /// Ping keepalive を設定すると、設定の順序によらず `pong_timeout` が上限になる。Pong の送信も同じ。

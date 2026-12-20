@@ -265,9 +265,9 @@ pub enum CloseReason {
     /// 任意タイミングで（`on_message` の外からも）呼べる `WsSender::close`
     /// によって開始された終了を表す。close 時点でキュー済みだった
     /// [`WsSender::send`] の push は Close フレームより先に送出される（順序
-    /// 保証）。ただし close の要求から `close_grace` 超過・世代キャンセル・idle timeout・送出失敗で
+    /// 保証）。ただし close の要求から `close_grace` 超過・送信の時間の上限・世代キャンセル・idle timeout・送出失敗で
     /// 打ち切られた場合は、残りの push と Close フレームを送らずに終了する
-    /// （`close_grace` 超過のときも理由は本 variant。世代キャンセル・idle timeout
+    /// （`close_grace` 超過のときも理由は本 variant。送信の時間の上限・世代キャンセル・idle timeout
     /// が先に発火したときはその理由になる。詳細は [`WsSender::close`] の doc）。
     SenderClose,
     /// `WebSocketConfig::with_ping_interval` の Ping keepalive（イシュー #713）で、
@@ -1786,8 +1786,8 @@ impl WsSender {
     /// 検証後に close の要求が記録され（確定待ちの間も含む）、セッションは要求の観測から
     /// `WebSocketConfig::close_grace`（既定 10 秒）以内に Close ハンドシェイクを終えるか接続を
     /// 打ち切る（クライアントが受信を止めていても有界。終了理由は `CloseReason::SenderClose`。
-    /// 世代キャンセル・idle timeout・pong timeout が先に発火したときは、その経路の契約と終了理由
-    /// `Cancelled`/`IdleTimeout`/`PongTimeout` に従う。排出中の送信失敗でも打ち切られる）。打ち切られると残りの push と Close は
+    /// 世代キャンセル・idle timeout・pong timeout・送信の時間の上限が先に発火したときは、その経路の契約と終了理由
+    /// `Cancelled`/`IdleTimeout`/`PongTimeout`/`SendTimeout` に従う。排出中の送信失敗でも打ち切られる）。打ち切られると残りの push と Close は
     /// 送出されず、確定前なら待機中の本メソッドは [`WsCloseError::Closed`] を返す。確定前に
     /// future を drop すると要求は取り下げられる（ほかに要求がなければ期限も解除される）。
     /// ワイヤ上の完了待ちの代替 [`Self::closed`] は、`SenderClose` 経路では Close フレームの

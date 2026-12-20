@@ -31,8 +31,9 @@
 //! # 送信の時間の上限
 //!
 //! 継続中の送信（Reply・outbound push・Ping・相手の Ping への Pong）はすべて [`send_bounded`] /
-//! [`flush_bounded`] を通り、1 回ごとに上限が付く（[`send_limit`]）。終了経路の送信は `close_grace` から
-//! 決めた期限で区切る。相手の Ping を受け取ったら、Pong を送り終えてから次の受信へ進む。
+//! [`flush_bounded`] を通り、1 回ごとに上限が付く（[`send_limit`]）。`WsSender::close` の要求後に
+//! 残りの push を送る間は、この上限と `close_grace` の早い方で打ち切る。Close フレームと、ハンドラが
+//! `WsOutcome::Close`・`Err` を返した後の排出（[`flush_outbound`]）は、`close_grace` から決めた期限だけで区切る。相手の Ping を受け取ったら、Pong を送り終えてから次の受信へ進む。
 //! 送信の上限を Pong にも適用するためである。継続中の受信はメインループだけで行う。Close 送出後の読み取り
 //! （[`close_and_drain`]）では tungstenite が Pong を作らない。
 //!
@@ -814,7 +815,8 @@ where
             return Poll::Ready(SendOutcome::CloseGraceExpired);
         }
         if stall.is_none() {
-            stall.set(Some(tokio::time::sleep(stall_timeout)));
+            let deadline = checked_deadline(Instant::now(), stall_timeout);
+            stall.set(Some(tokio::time::sleep_until(deadline)));
         }
         if let Some(stall) = stall.as_mut().as_pin_mut()
             && stall.poll(cx).is_ready()
@@ -5507,6 +5509,47 @@ mod tests {
                     .expect("both frames are already written");
                 assert_eq!(received[102..], [0x8a, 0]);
             });
+        }
+
+        /// 上限に `Duration::MAX` や、`Instant` で表現できる限界に近い値を渡しても、待ちに入る送出が
+        /// panic せず、待ち続けること。実時間のランタイムで、限界から 1 ms 以内の値も通す。
+        #[tokio::test]
+        async fn blocked_send_accepts_limits_up_to_the_representable_maximum() {
+            /// 今の時刻に足せる最大の長さ。
+            fn longest() -> Duration {
+                let now = Instant::now();
+                let (mut lo, mut hi) = (Duration::ZERO, Duration::MAX);
+                while hi - lo > Duration::from_nanos(1) {
+                    let mid = lo + (hi - lo) / 2;
+                    if now.checked_add(mid).is_some() {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lo
+            }
+
+            let near = (0..=20).map(|step| longest() - Duration::from_micros(50 * step));
+            for limit in std::iter::once(Duration::MAX).chain(near) {
+                let (server_side, _client_side) = tokio::io::duplex(4);
+                let mut ws =
+                    WebSocketStream::from_raw_socket(server_side, Role::Server, None).await;
+                let (tx, _rx) = handler::channel(1);
+                let mut close =
+                    CloseBound::new(tx.subscribe_close_request(), Duration::from_secs(10));
+                let mut cancel = std::pin::pin!(std::future::pending::<()>());
+                let frame = Message::Binary(vec![0u8; 64].into());
+                let mut send = std::pin::pin!(send_bounded(
+                    &mut ws,
+                    cancel.as_mut(),
+                    &mut close,
+                    frame,
+                    limit,
+                ));
+                let first = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+                assert!(first.is_pending(), "limit {limit:?}");
+            }
         }
 
         /// 「送出詰まり」の end-to-end 固定: 送出詰まりが `run_session_inner` を実際に

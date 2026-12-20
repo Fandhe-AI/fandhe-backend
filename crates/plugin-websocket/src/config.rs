@@ -659,9 +659,11 @@ impl WebSocketConfig {
     ///
     /// - [`with_ping_interval`][Self::with_ping_interval] を設定すると、本設定ではなく `pong_timeout` が上限になる
     ///   （終了理由は [`crate::handler::CloseReason::PongTimeout`]）。呼び出しの順序は問わない。
-    /// - セッションを終えるときの送信（Close フレームと、その前の送信キューの排出）の上限は
-    ///   [`close_grace`][Self::close_grace] のまま変わらない。`WsSender::close` の要求後の送信は、両方のうち
-    ///   早い方で打ち切る。
+    /// - `WsSender::close` の前に積んだ push の送信は、本設定（または `pong_timeout`）と、要求からの
+    ///   [`close_grace`][Self::close_grace] のうち、早い方で打ち切る。本設定が先なら Close フレームは送らず、
+    ///   終了理由は `SendTimeout`（`close_grace` が先なら `SenderClose`）になる。
+    /// - Close フレーム自体の送信と、ハンドラが `WsOutcome::Close`・`Err` を返した後の送信キューの排出には、
+    ///   本設定を使わない。上限は [`close_grace`][Self::close_grace] だけになる。
     ///
     /// `Duration::ZERO` は「すぐに書き終わらない送信を待たずに閉じる」、`Duration::MAX` は「事実上の無制限」になる。
     ///
