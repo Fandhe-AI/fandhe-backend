@@ -16,7 +16,7 @@
 #      （判定行が見つからなければフェイルクローズで FAIL）
 #   5. CI の 2 段階ビルド順序の存在確認
 #   6. NFR-6: `openapi` だけを有効にしたときの無関係パス（`GET /health`）への影響。ビルド済みの
-#      `target/release/examples/minimal`・`openapi_nfr6` と `oha` が揃っていれば
+#      `release/examples/minimal`・`openapi_nfr6`（実効 target ディレクトリの下）と `oha` が揃っていれば
 #      `benches/openapi-nfr6-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
 #
 # 実行: `bash scripts/accept/openapi-accept.sh`。
@@ -162,8 +162,15 @@ check_ci_order() {
 # ---------------------------------------------------------------------------
 # 判定は lib/nfr6-ratio.sh の evaluate_nfr6_ratio（websocket-accept.sh 基準 D 等と共通）。
 check_nfr() {
-    local baseline_bin="${WORKSPACE_ROOT}/target/release/examples/minimal"
-    local openapi_bin="${WORKSPACE_ROOT}/target/release/examples/openapi_nfr6"
+    # ベンチ本体と同じ場所を見る（`CARGO_TARGET_DIR` などで変わる）。
+    local target_dir
+    # shellcheck source=../../benches/lib/common.sh
+    if ! target_dir="$(source "${WORKSPACE_ROOT}/benches/lib/common.sh" && printf '%s' "${BENCH_TARGET_DIR}")"; then
+        record_fail "6: NFR-6 無関係パス影響" "target ディレクトリを解決できません（benches/lib/common.sh）"
+        return
+    fi
+    local baseline_bin="${target_dir}/release/examples/minimal"
+    local openapi_bin="${target_dir}/release/examples/openapi_nfr6"
 
     if ! command -v oha >/dev/null 2>&1; then
         record_skip "6: NFR-6 無関係パス影響" "oha 未導入（導入: cargo install oha）。導入後 benches/openapi-nfr6-bench.sh を実行して再判定すること"
@@ -176,12 +183,17 @@ check_nfr() {
 
     ensure_log_dir openapi-accept
     local out rps_ratio_pct p95_ratio_pct
+    # shellcheck disable=SC2031 # 上の source はサブシェルの中だけで、ここの WORKSPACE_ROOT は変わらない
     out="$(bash "${WORKSPACE_ROOT}/benches/openapi-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr6.log")" || {
         record_fail "6: NFR-6 無関係パス影響" "benches/openapi-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr6.log" | tr '\n' ' ')"
         return
     }
-    rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
-    p95_ratio_pct="$(echo "${out}" | grep '^p95_ratio_pct=' | cut -d= -f2)"
+    rps_ratio_pct="$(sed -n 's/^rps_ratio_pct=//p' <<<"${out}")"
+    p95_ratio_pct="$(sed -n 's/^p95_ratio_pct=//p' <<<"${out}")"
+    if [ -z "${rps_ratio_pct}" ] || [ -z "${p95_ratio_pct}" ]; then
+        record_fail "6: NFR-6 無関係パス影響" "benches/openapi-nfr6-bench.sh の出力に比の行がありません（判定不能）"
+        return
+    fi
 
     local detail="RPS 比 ${rps_ratio_pct}% / p95 比 ${p95_ratio_pct}%（openapi 有効 / ベースライン、GET /health への負荷計測）"
     case "$(evaluate_nfr6_ratio "${rps_ratio_pct}" "${p95_ratio_pct}")" in

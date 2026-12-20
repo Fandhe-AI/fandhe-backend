@@ -161,19 +161,25 @@ assert_contains "2b: 失敗なら FAIL" "[FAIL] 2b:" "${out}"
 
 echo ""
 echo "===== NFR-6（節 6） ====="
-# 偽のベンチ（$1 終了コード、$2 RPS 比、$3 p95 比）で check_nfr の記録を得る。$4 が no-bin なら計測用バイナリを置かない。
+# 偽のベンチ（$1 終了コード、$2 RPS 比、$3 p95 比。空なら行を出さない）で check_nfr の記録を得る。$4 が no-bin なら計測用バイナリを置かない。
 run_nfr() {
     local root="${TMP}/nfr-root" bin
     rm -rf "${root}"
-    mkdir -p "${root}/benches" "${root}/target/release/examples"
+    # 実効 target ディレクトリが既定の target/ ではない場合を再現する。
+    mkdir -p "${root}/benches/lib" "${root}/other-target/release/examples"
+    printf 'BENCH_TARGET_DIR=%q\n' "${root}/other-target" >"${root}/benches/lib/common.sh"
     if [ "${4:-}" != no-bin ]; then
         for bin in minimal openapi_nfr6; do
-            : >"${root}/target/release/examples/${bin}"
-            chmod +x "${root}/target/release/examples/${bin}"
+            : >"${root}/other-target/release/examples/${bin}"
+            chmod +x "${root}/other-target/release/examples/${bin}"
         done
     fi
-    printf 'echo "偽のベンチのエラー" >&2\necho rps_ratio_pct=%s\necho p95_ratio_pct=%s\nexit %s\n' "$2" "$3" "$1" \
-        >"${root}/benches/openapi-nfr6-bench.sh"
+    {
+        echo 'echo "偽のベンチのエラー" >&2'
+        [ -z "$2" ] || echo "echo rps_ratio_pct=$2"
+        [ -z "$3" ] || echo "echo p95_ratio_pct=$3"
+        echo "exit $1"
+    } >"${root}/benches/openapi-nfr6-bench.sh"
     (
         oha() { :; } # 本体が command -v で探す
         run_body "${root}" check_nfr
@@ -184,6 +190,8 @@ assert_contains "狭義帯の外でも実務許容帯の内側なら WARN" "[WAR
 assert_contains "RPS 比が実務許容帯の外なら FAIL" "[FAIL] 6:" "$(run_nfr 0 90 100.5)"
 assert_contains "p95 比が実務許容帯の外なら FAIL" "[FAIL] 6:" "$(run_nfr 0 100.5 110)"
 assert_contains "計測の失敗は、理由つきの FAIL" "失敗: 偽のベンチのエラー" "$(run_nfr 1 100.5 100.5)"
+assert_contains "RPS 比の行が無ければ FAIL" "[FAIL] 6:" "$(run_nfr 0 "" 100.5)"
+assert_contains "p95 比の行が無ければ FAIL" "[FAIL] 6:" "$(run_nfr 0 100.5 "")"
 assert_contains "計測用バイナリが無ければ SKIP" "[SKIP] 6:" "$(run_nfr 0 100.5 100.5 no-bin)"
 
 echo ""

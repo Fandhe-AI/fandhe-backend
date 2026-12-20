@@ -14,8 +14,8 @@
 #
 # 呼び出し元: 人間が直接、または `TARGETS=openapi bash benches/nfr6-exclusive.sh`・
 #   `scripts/accept/openapi-accept.sh`。
-# 環境変数: RUNS（既定 5）・DURATION（5s）・CONNECTIONS（32）。OPENAPI_BIN・OPENAPI_PORT は比較対象の差し替え
-#   （事前確認が失敗することの検証用。ポートはバイナリの待受に合わせる）。
+# 環境変数: RUNS（既定 5、3 以上）・DURATION（5s）・CONNECTIONS（32）。OPENAPI_BIN・OPENAPI_PORT は比較対象の差し替え
+#   （事前確認が失敗することの検証用。OPENAPI_PORT はバイナリの待受を変えないので、差し替えたバイナリの待受に合わせる）。
 # 終了コード: 0 = 計測完了（判定の結果によらない） / 1 = 前提の不足・事前確認の失敗・計測の失敗。
 
 set -euo pipefail
@@ -40,9 +40,10 @@ BASELINE_PORT=3000
 OPENAPI_PORT="${OPENAPI_PORT:-3012}"
 
 if ! [[ "${RUNS}" =~ ^[1-9][0-9]*$ ]]; then
-    echo "エラー: RUNS は 1 以上の整数で指定してください（現在: ${RUNS}）" >&2
+    echo "エラー: RUNS は 3 以上の整数で指定してください（現在: ${RUNS}）" >&2
     exit 1
 fi
+check_runs_minimum
 check_dependencies
 if [ ! -x "${BASELINE_BIN}" ]; then
     echo "エラー: ${BASELINE_BIN} が見つかりません。先に" >&2
