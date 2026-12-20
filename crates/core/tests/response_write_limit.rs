@@ -148,6 +148,9 @@ fn read_response(stream: &mut TcpStream, pause: Duration) -> (String, usize) {
     (head, got)
 }
 
+/// Windows は送信バッファを超える量も 1 回で受け取り、送信が止まらない。期限の動作は
+/// `src/bounded_write.rs` の単体テストが OS によらず確かめる。
+#[cfg_attr(windows, ignore = "実 TCP では送信を止められない")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unread_response_frees_the_connection_slot() {
     let lifetime = Duration::from_secs(1);
@@ -199,7 +202,7 @@ async fn response_is_delivered_after_the_handler_outlived_the_lifetime() {
     };
     let server = server(&app).max_connection_lifetime(lifetime);
     let (head, len) = with_server(server, |addr| {
-        // バッファを満たしてから読み始め、書き込みを必ず待たせる。
+        // バッファを満たしてから読み始め、書き込みを待たせる（Windows では待たない）。
         let mut stream = request(addr, "/slow");
         stream.peek(&mut [0u8; 1]).unwrap();
         std::thread::sleep(Duration::from_millis(300));
