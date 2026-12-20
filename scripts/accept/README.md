@@ -491,10 +491,13 @@ TASK-10.5 分（D/E チェック）の受け入れ記録は `docs/acceptance/req
    `benches/hub-nfr6-bench.sh` の実測で確認する。`webrtc-accept.sh` /
    `graphql-accept.sh` と同一の NFR-6 判定帯（狭義 100.3〜100.8%・実務 [95%,105%]）を
    使う。ビルド済みバイナリ・`oha` が揃っていなければ SKIP + 実行手順を案内する
+5. **E: 同意フィルタ** — `cargo test -p fandhe-backend-plugin-hub-wiring --lib
+   consent::tests::filter_fields`（未同意フィールドの除外、同意が無いテナントの全除外）が
+   全件 PASS すること。1 件も実行されなければ FAIL
 
 前提: `cargo build --release -p fandhe-backend-core --example minimal
 --no-default-features` と `cargo build --release -p fandhe-backend-plugin-hub-wiring --example
-hub_service_demo` を事前実行（本スクリプトは自動ビルドしない）。
+hub_link_only` を事前実行（本スクリプトは自動ビルドしない）。
 
 判定ロジックのオフライン・セルフテスト（cargo・ネットワーク非依存）は
 `scripts/tests/run-hub-wiring-accept-tests.sh` を参照。実行結果レポートは

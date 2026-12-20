@@ -114,7 +114,9 @@
 │   │                                    # `--features dpop`。有効にしただけでは挙動は変わらず、DPoP を
 │   │                                    # 設定した認証器を別途 `TenantGateConfig::from_authenticator`
 │   │                                    # に渡したときだけ DPoP 検証と `WWW-Authenticate: DPoP`
-│   │                                    # チャレンジが働く（`docs/design/jwt-verify-plugin.md` 9.10 節）
+│   │                                    # チャレンジが働く（`docs/design/jwt-verify-plugin.md` 9.10 節）。
+│   │                                    # 未同意のフィールドを応答から除く `filter_fields` を持つ
+│   │                                    # （`src/consent.rs`。ハンドラから呼ぶ）
 │   ├── plugin-csrf                    # CSRF 検査ゲートプラグイン（REQ-17、イシュー #825/#826）。
 │   │                                    # Gate 型・依存逆転型（`RequestGate` 実装 `CsrfGate`、
 │   │                                    # core に feature なし、利用側が直接依存して

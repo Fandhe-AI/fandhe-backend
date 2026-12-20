@@ -23,7 +23,7 @@ TASK-9.4（#64、REQ-9）対応。`fandhe-backend-plugin-hub-wiring` が概念�
 本ドキュメントは TASK-9.4 の成果物である**統合設計ドキュメント**である。次は本ドキュメントの
 スコープに**含まない**（9 節「関連タスクとの境界」参照）。
 
-- `OutboxStore` / `ConsentStore` trait の実コード実装（方針のみを本書で確定する）
+- `OutboxStore` / `ConsentStore` trait の実コード（`crates/plugin-hub-wiring` にある）
 - `micro-service-hub` 側の Outbox Relay・同意管理サービスとの実 API/スキーマ結線
 - 実データモデルを用いた E2E 統合検証
 
@@ -98,7 +98,7 @@ TASK-9.1 で確立した依存逆転型パターン（[`plugin-boundary.md` 5.6 
 ### 4.1 方針
 
 ```rust
-// crates/plugin-hub-wiring/src/outbox.rs（設計方針、未実装）
+// crates/plugin-hub-wiring/src/outbox.rs（実装済み）
 //
 // コアは本 trait を一切知らない。`fandhe-backend-plugin-hub-wiring` を依存に加えた
 // 利用側サービスが、この trait の実装（インメモリ or PostgreSQL）を
@@ -112,7 +112,7 @@ pub trait OutboxStore: Send + Sync {
     fn list_for_org(&self, org_id: Option<&str>) -> Result<Vec<OutboxEvent>, OutboxError>;
 }
 
-// crates/plugin-hub-wiring/src/consent.rs（設計方針、未実装）
+// crates/plugin-hub-wiring/src/consent.rs（実装済み）
 pub trait ConsentStore: Send + Sync {
     /// `(org_id, service, info_type)` の同意状態を判定する。
     /// 判定不能（未登録テナント等）はオプトイン原則により拒否側に倒す。
@@ -161,7 +161,7 @@ pub trait ConsentStore: Send + Sync {
 | PoC-6 インメモリ構造 | PostgreSQL 実データモデル（想定、要 `micro-service-hub` 側確認） | 対応方針 |
 |---|---|---|
 | `(org_id, service, info_type) -> bool`（`HashMap` 相当） | 同意管理サービスの `consent_grants` テーブル（`micro-service-hub` REQ-2 が定義） | `fandhe-backend-plugin-hub-wiring` は同意管理サービスのテーブルへ直接アクセスしない。`ConsentStore` の PostgreSQL 実装（利用側）が同意管理サービスの API またはテーブルを参照する |
-| `filter_fields(org_id, service, fields)` | 同意管理サービスへの参照結果を用いたフィールドフィルタ | ロジックは `fandhe-backend-plugin-hub-wiring` 側に残し、`ConsentStore::is_granted` の呼び出し結果のみを利用する（判定ロジックと永続化を分離） |
+| `filter_fields(org_id, service, fields)` | 同意管理サービスへの参照結果を用いたフィールドフィルタ | ロジックは `fandhe-backend-plugin-hub-wiring` 側に残し、`ConsentStore::is_granted` の呼び出し結果のみを利用する（判定ロジックと永続化を分離）。実装は自由関数 `consent::filter_fields`（8 節） |
 
 ### 5.3 トランザクション境界と責務分界
 
@@ -235,7 +235,11 @@ PoC-6 の不変条件（テナントコンテキスト欠落時は常に空集�
   同意管理サービスへの参照が失敗（接続エラー・タイムアウト）した場合も、
   フェイルオープン（誤って共有）ではなく**フェイルクローズ（同意なしとして扱う）**を
   既定とする
-- **キャッシュと失効の整合**: `filter_fields` 相当の判定を同意管理サービスへの都度参照
+- **フィールドの除外**: `consent::filter_fields(store, org_id, service, fields)` が、同意済みの
+  フィールドだけを残す。フィールド名を `info_type` として `is_granted` に渡し、`Ok(true)` 以外
+  （`Err` を含む）は除く。`org_id` が空なら問い合わせずに空を返す。見るのは最上位の名前だけで、
+  入れ子の中は調べない。フィールド名と同意項目名の対応付けは呼び出し側が行う
+- **キャッシュと失効の整合**: `filter_fields` の判定を同意管理サービスへの都度参照
   にすると、TASK-9.3（JWT 検証キャッシュ）と同様にレイテンシ・負荷の課題が生じうる。
   キャッシュを導入する場合は、同意管理サービス側が発行する `consent_revoked` イベント
   （`micro-service-hub` REQ-2/PoC-2 の同意管理モデルに由来）との整合を取り、キャッシュ
@@ -256,9 +260,8 @@ PoC-6 の不変条件（テナントコンテキスト欠落時は常に空集�
 | TASK-9.6（[#89](https://github.com/Fandhe-AI/fandhe-backend/issues/89)） | `cross_tenant_attempt` 監査ログ実装（実装済み: `crates/plugin-hub-wiring/src/audit.rs`） | 境界のみ。越境試行の監査ログ記録は本ドキュメントのスコープ外（10 節で規約参照のみ言及）。フィールド詳細は本タスク時点で確認可能な最小スキーマとして定義し、実 micro-service-hub PoC-13 標準との厳密整合の最終確認は E2E 統合検証（#97）で行う |
 | E2E 統合検証（[#97](https://github.com/Fandhe-AI/fandhe-backend/issues/97)） | 実 PostgreSQL・実 `micro-service-hub` サービスとの結線検証 | 本ドキュメントの設計を前提に、`micro-service-hub` Outbox Relay 完了（2026-09-30 以降）後に実施 |
 
-`OutboxStore` / `ConsentStore` trait の実コード実装自体は、本ドキュメントでは方針確定に
-留める。実装が必要になる場合は TASK-9.5（#65）または後続タスクで判断する
-（out-of-scope-tracking 対象、下記「対象外」参照）。
+`OutboxStore` / `ConsentStore` trait・インメモリ実装・`filter_fields` は
+`crates/plugin-hub-wiring` に実装済み。PostgreSQL 実装は利用側が提供する（4.1 節）。
 
 ## 10. セキュリティ考慮（OWASP Top 10）
 
@@ -322,5 +325,4 @@ PoC-6 の不変条件（テナントコンテキスト欠落時は常に空集�
 - RS256 + JWKS への差し替え → [#62](https://github.com/Fandhe-AI/fandhe-backend/issues/62)（TASK-9.2）
 - JWT 検証結果キャッシュ → [#63](https://github.com/Fandhe-AI/fandhe-backend/issues/63)（TASK-9.3）
 - `cross_tenant_attempt` 監査ログ実装 → [#89](https://github.com/Fandhe-AI/fandhe-backend/issues/89)（TASK-9.6）
-- `OutboxStore` / `ConsentStore` trait の実コード実装（本書は方針のみを確定。実装は
-  TASK-9.5（#65）または後続タスクで判断する）
+- `OutboxStore` / `ConsentStore` の PostgreSQL 実装（利用側が提供する。4.1 節）

@@ -132,6 +132,10 @@
 
 ### Added
 
+- `fandhe-backend-plugin-hub-wiring`: 未同意のフィールドを応答から除く `filter_fields` を追加（イシュー #1382）。フィールド名ごとに
+  `ConsentStore::is_granted` へ問い合わせ、`Ok(true)` のものだけを残して入力と同じ型で返します（`Vec<(K, V)>`・`HashMap`・`BTreeMap`・
+  `serde_json::Map` に使えます）。`org_id` が空なら全フィールドを除きます。見るのは最上位のフィールド名だけで、入れ子の中は調べません。
+  既存の API は変わらず、新規依存もありません。
 - `fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-hub-wiring`: CORS と認証ゲートを併用できるよう、プリフライトだけを
   認証の対象外にする `JwtGate::exempt_cors_preflight` / `TenantGate::exempt_cors_preflight` を追加。**既定は無効**で、呼ばなければ
   プリフライトは従来どおり 401 です。対象は厳密なプリフライトに限り、免除した要求は `Router::options_fallback` だけへ渡します
