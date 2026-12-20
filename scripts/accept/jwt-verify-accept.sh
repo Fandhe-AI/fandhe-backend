@@ -425,7 +425,7 @@ check_f() {
     fi
     record_pass "${label}" "target: ${targets}/ FUZZ_DIRS 登録・ci.yml fuzz-smoke 経由（静的確認）"
     if [ "${JWT_ACCEPT_RUN_FUZZ:-0}" = "1" ]; then
-        if bash scripts/fuzz.sh --max-total-time 60 >"${TMPDIR_ACCEPT}/fuzz.out" 2>&1; then
+        if bash scripts/fuzz.sh --max-total-time 60 --discard-new-inputs >"${TMPDIR_ACCEPT}/fuzz.out" 2>&1; then
             record_pass "F: fuzz 実行（60 秒/target）" "scripts/fuzz.sh 終了コード 0"
         else
             record_fail "F: fuzz 実行（60 秒/target）" "$(tail -8 "${TMPDIR_ACCEPT}/fuzz.out" | tr '\n' ' ')"
