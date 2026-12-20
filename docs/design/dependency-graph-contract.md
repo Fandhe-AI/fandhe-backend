@@ -1093,8 +1093,9 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
    - `benches/reject/Cargo.lock`
    - `benches/spikes/per-core/Cargo.lock`
 
-2. **E 判定の要因**: 版のバンプは `crates/plugin-openapi` の生成物（`info.version`）を変えるため、この検査の対象になる。
-   上の 3 ファイルは内部クレートを path で参照する独立 workspace の lock で、分類 A〜D のどれにも当たらない。
+2. **E 判定の要因**: 上の 3 ファイルは、内部クレートを path で参照する独立 workspace の lock である。版の一括バンプで
+   内部クレートの版の行が変わるが、分類 A〜D の glob に独立 workspace の lock は含まれない。
+   なお、この PR が検査の対象になるのは、別のファイルである `crates/plugin-openapi` の生成物（`info.version`）も変わるため。
 3. **閉じない理由**: 変わるのは内部クレートの版の行だけで、外部依存・コード・拡張点の契約は変わらない。更新しないと
    `--locked` を付けたビルドが失敗する。版の一括更新は、1 つのプラグインの中に閉じられない。
 4. **追跡**: 追加の作業は無い。次のバンプでも更新するよう、`docs/design/crates-io-release.md` 7.2 節の手順に入れた。
