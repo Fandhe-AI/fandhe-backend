@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # run-standalone-crates-io-tests.sh: standalone-crates-io-check.sh --versions-only のセルフテスト。
-# 一時ディレクトリのフィクスチャで、templates/*・examples/* と examples/README.md の版の照合を確かめる
+# 一時ディレクトリのフィクスチャで、templates/*・examples/* と examples/README.md の版の照合と、
+# templates/* の AGENTS.md の検査を確かめる
 # （ネットワーク・cargo 不要。crates.io からのビルド検証は対象外）。
 # 終了コード: 0 全件成功 / 1 失敗
 # shellcheck disable=SC2016 # フィクスチャの Markdown のバッククォートは展開させない
@@ -33,6 +34,7 @@ write_readme() { printf '%s\n' "$@" >"${tmp}/examples/README.md"; }
 reset_fixture() {
     rm -rf -- "${tmp}/examples" "${tmp}/templates"
     write_crate templates/app 1.2.3
+    printf '# AGENTS.md\n' >"${tmp}/templates/app/AGENTS.md"
     write_crate examples/with-a 1.2.3
     write_crate examples/with-b 1.2.3
     write_readme '- 依存は `version = "1.2.3"` + `path = "../../crates/..."` の併記。'
@@ -99,6 +101,27 @@ expect "サンプルから版を読み取れない" 1 "with-b/Cargo.toml から"
 reset_fixture
 rm -rf -- "${tmp}/examples/with-a" "${tmp}/examples/with-b"
 expect "サンプル 0 件" 1 "examples/*/Cargo.toml が 1 件も見つかりません" --versions-only
+
+# AGENTS.md は templates/* だけに求める（フィクスチャの examples/* には置いていない）。
+reset_fixture
+expect "AGENTS.md あり" 0 "AGENTS.md: 1 件" --versions-only
+
+rm -- "${tmp}/templates/app/AGENTS.md"
+expect "AGENTS.md なし" 1 "templates/app/AGENTS.md が見つかりません" --versions-only
+
+: >"${tmp}/templates/app/AGENTS.md"
+expect "AGENTS.md が空" 1 "templates/app/AGENTS.md が空です" --versions-only
+
+printf ' \n\t\n' >"${tmp}/templates/app/AGENTS.md"
+expect "AGENTS.md が空白だけ" 1 "templates/app/AGENTS.md が空です" --versions-only
+
+reset_fixture
+write_crate templates/other 1.2.3
+expect "一部のテンプレートだけ AGENTS.md なし" 1 "templates/other/AGENTS.md が見つかりません" --versions-only
+
+reset_fixture
+rm -- "${tmp}/templates/app/AGENTS.md"
+expect "引数なしでも AGENTS.md を検査する" 1 "templates/app/AGENTS.md が見つかりません"
 
 # 全体の実行でも、ビルドの前に照合で止まる。
 reset_fixture

@@ -10,10 +10,12 @@
 # 呼び出し元: .github/workflows/standalone-crates-io.yml（ローカルでも同一コマンドで再現できる）。
 #
 # 最初に、templates/*・examples/* の Cargo.toml の版が揃い、`examples/README.md` の記載と一致するかも照合する。
-# `--versions-only` はこの照合だけを行う（cargo・ネットワーク不要。ci.yml の `unsafe-triage` ジョブ用）。
+# 続けて、templates/* の各ディレクトリに空でない AGENTS.md（コピー先で作業する人と AI 向けの決まり）があるかも確かめる。
+# `--versions-only` はこの 2 つだけを行う（cargo・ネットワーク不要。ci.yml の `unsafe-triage` ジョブ用）。
 #
 # 判定は fail-closed（.claude/rules/security.md）。次はいずれも exit 1:
 # - 版の記載が不一致、または README・テンプレート・サンプルから版を読み取れない
+# - templates/* のいずれかに AGENTS.md が無い、または空（空白だけを含む）
 # - 対象クレートの検出が 0 件（ディレクトリ構成ドリフト）
 # - `path` 除去件数が 0 件（Cargo.toml 書式ドリフトで sed が空振り）／除去後に `path =` が残存
 # - 1 クレートでも build/test が FAIL
@@ -29,7 +31,8 @@ usage() {
     echo "usage: $0 [--versions-only]" >&2
     echo "  templates/*・examples/* の standalone クレートを一時ディレクトリへコピーし、" >&2
     echo "  path 依存を除去して crates.io 公開版のみで cargo build / cargo test を実行する" >&2
-    echo "  --versions-only: templates/*・examples/* と examples/README.md の版の照合だけを行う" >&2
+    echo "  --versions-only: templates/*・examples/* と examples/README.md の版の照合と、" >&2
+    echo "    templates/* の AGENTS.md の有無の検査だけを行う" >&2
 }
 
 VERSIONS_ONLY=false
@@ -59,7 +62,7 @@ REPO_ROOT="${STANDALONE_CHECK_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${REPO_ROOT}"
 
 # --------------------------------------------------
-# stage 0: 版の照合
+# stage 0: 版の照合と AGENTS.md の検査
 #
 # templates/*/Cargo.toml と examples/*/Cargo.toml の fandhe-backend-* 依存の版が全体で 1 種類であり、
 # README の `version = "..."` の記載すべてがそれと一致するかを確かめる。
@@ -112,7 +115,32 @@ check_versions() {
     echo "一致: ${expected}"
 }
 
+# templates/* の各ディレクトリに空でない AGENTS.md があるかを確かめる（examples/* は対象外）。
+check_agents_md() {
+    local dir file count=0 status=0
+    echo "== stage 0: AGENTS.md の検査（templates/*/AGENTS.md） =="
+    for dir in templates/*/; do
+        [ -d "${dir}" ] || continue
+        count=$((count + 1))
+        file="${dir}AGENTS.md"
+        if [ ! -f "${file}" ]; then
+            echo "エラー: ${file} が見つかりません（テンプレートに同梱する）" >&2
+            status=1
+        elif ! grep -q '[^[:space:]]' "${file}"; then
+            echo "エラー: ${file} が空です" >&2
+            status=1
+        fi
+    done
+    if [ "${count}" -eq 0 ]; then
+        echo "エラー: templates/ にディレクトリが 1 件も見つかりません" >&2
+        return 1
+    fi
+    [ "${status}" -eq 0 ] || return 1
+    echo "AGENTS.md: ${count} 件"
+}
+
 check_versions || exit 1
+check_agents_md || exit 1
 if [ "${VERSIONS_ONLY}" = true ]; then
     exit 0
 fi

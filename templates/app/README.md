@@ -19,7 +19,7 @@
 ## 起動方法
 
 ```bash
-cd templates/app
+cd templates/app   # コピーして使う場合は、コピー先のディレクトリ
 cargo run
 ```
 
@@ -35,7 +35,7 @@ cargo build --release
 `Cargo.toml` の `[profile.release]` に推奨ビルド設定（`lto = "fat"`・`codegen-units = 1`）を
 入れている。`panic` は既定の unwind のままにする（コアが `catch_unwind` で利用側コードの panic を
 境界内に留めるため）。PGO の手順・アロケータの選択肢は
-[`docs/guide/build-optimization.md`](../../docs/guide/build-optimization.md) を参照。
+[ビルド最適化のガイド](https://fandhe-ai.github.io/fandhe-backend/guides/build-optimization/) を参照。
 
 ## エンドポイント一覧
 
