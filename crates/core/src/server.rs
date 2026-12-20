@@ -77,6 +77,7 @@ use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
+use crate::bounded_write::write_response;
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
@@ -119,14 +120,12 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
         .unwrap_or_else(|| now.checked_add(FAR_FUTURE_FALLBACK).unwrap_or(now))
 }
 
-/// レスポンス側 chunked ストリーミング送信（[`Handler::handle_streaming`]）の各書き込み待ちの
-/// 既定タイムアウト。
+/// 応答の書き出しタイムアウト。値を調整する API は無い。
 ///
-/// `DEFAULT_READ_TIMEOUT` と同じスロークライアント対策を書き出し側にも適用する。producer からの
-/// 次チャンク待ち（`StreamingResponse::recv`）・ソケットへの実書き込み（`write_all`）の双方に
-/// 「残り生存期間との短い方」への丸め（`write_streaming_response` を参照）で適用し、スローリーダによる
-/// 接続・permit の無期限占有を防ぐ（`.claude/rules/security.md` のリソース枯渇観点）。非ストリーミング
-/// 応答（`Response::serialize`）の一括 `write_all` にはタイムアウトを適用しない。値を調整する API は無い。
+/// - ストリーミング応答（[`Handler::handle_streaming`]）: 次チャンク待ち（`StreamingResponse::recv`）と
+///   チャンクごとの書き込みに、残り生存期間との短い方を適用する（`write_streaming_response`）
+/// - まとめて送る応答: 書き込みが進まない時間の上限。一部でも書けたら数え直す。全体の期限は
+///   別にある（`crate::bounded_write`）
 ///
 /// # producer 側の制約（チャンク間隔 30 秒以内）
 ///
@@ -135,7 +134,7 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
 /// アイドル区間が長い実装は注意）。ワイヤへ余計なバイトを出さずに待ち時間をリセットするには、
 /// `BodyWriter::send(Vec::new())`（空チャンクは `encode_chunk` の契約により無出力）を本値未満の間隔で
 /// 呼ぶ（`Handler::handle_streaming` の doc を参照）。
-const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 1 接続あたりの総生存期間の既定上限（リソース枯渇 DoS 対策）。
 ///
@@ -580,7 +579,8 @@ pub struct ServerLimits {
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
-    /// 書き出しタイムアウト（固定値。設定 API なし）。
+    /// 書き出しタイムアウト（固定値。設定 API なし）。ストリーミング応答ではチャンクごとの待ち、
+    /// まとめて送る応答では書き込みが進まない時間に適用する。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
@@ -698,6 +698,10 @@ impl Server {
     /// の doc・`.claude/rules/security.md` のリソース枯渇観点を参照）。`Duration::ZERO`
     /// を指定すると最初のリクエストを読む前に接続を閉じてしまうため、実運用では
     /// 避けること。
+    ///
+    /// 応答の送信中にこの値へ達した場合も、途中で接続を閉じる。時間のかかる大きな応答を返すなら
+    /// 値を伸ばす。ただし、まとめて送る応答には送信の開始から `min(30 秒, この値)` を必ず残すため、
+    /// 接続は 1 応答分だけこの値を超えうる。
     #[must_use]
     pub fn max_connection_lifetime(mut self, max: Duration) -> Self {
         self.max_connection_lifetime = max;
@@ -2427,10 +2431,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 // エラー応答は常に接続クローズ（フェイルセーフ）。`response` をこのブロックに
                 // 閉じ込め、後の await をまたがせない（またぐと接続 future が大きくなる）。
                 let responded = match error_response(&err) {
-                    Some(response) => stream
-                        .write_all(&serialize_close_with_date(&response))
-                        .await
-                        .is_ok(),
+                    Some(response) => write_response(
+                        &mut stream,
+                        sleep.as_mut(),
+                        connection_started_at,
+                        server.max_connection_lifetime,
+                        &serialize_close_with_date(&response),
+                    )
+                    .await
+                    .is_ok(),
                     None => false,
                 };
                 // 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。
@@ -2503,15 +2512,20 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // （`Response::with_header` が両ヘッダ名を予約名として拒否済み）。
             // この経路はループ内で `continue` するため `send_buf`
             // （接続単位再利用、イシュー #584）の再利用対象。
-            if stream
-                .write_all(send_buf.serialize_response(
+            if write_response(
+                &mut stream,
+                sleep.as_mut(),
+                connection_started_at,
+                server.max_connection_lifetime,
+                send_buf.serialize_response(
                     &request.head,
                     &response,
                     keep_alive,
                     Some(&crate::date::current()),
-                ))
-                .await
-                .is_err()
+                ),
+            )
+            .await
+            .is_err()
             {
                 return;
             }
@@ -2556,9 +2570,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // を過ぎても動き続けうる。shutdown 後の新規 Upgrade は 503 で
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
             if shutdown_flag.load(Ordering::Relaxed) {
-                let _ = stream
-                    .write_all(&serialize_close_with_date(&Response::empty(503)))
-                    .await;
+                let _ = write_response(
+                    &mut stream,
+                    sleep.as_mut(),
+                    connection_started_at,
+                    server.max_connection_lifetime,
+                    &serialize_close_with_date(&Response::empty(503)),
+                )
+                .await;
                 return;
             }
 
@@ -2602,9 +2621,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     // 対になる on_response が呼ばれない非対称が生じる点は
                     // 意図的な仕様であり、Middleware 実装側は「on_request が
                     // 必ず on_response を伴う」と仮定しないこと。
-                    let _ = stream
-                        .write_all(&serialize_close_with_date(&Response::empty(501)))
-                        .await;
+                    let _ = write_response(
+                        &mut stream,
+                        sleep.as_mut(),
+                        connection_started_at,
+                        server.max_connection_lifetime,
+                        &serialize_close_with_date(&Response::empty(501)),
+                    )
+                    .await;
                     return;
                 }
                 None => return,
@@ -2753,7 +2777,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // ここで初めて落とす（`crate::send_buffer::omits_body`）。
         let date = crate::date::current();
         let wire = send_buf.serialize_response(&request.head, &response, keep_alive, Some(&date));
-        if stream.write_all(wire).await.is_err() {
+        let written = write_response(
+            &mut stream,
+            sleep.as_mut(),
+            connection_started_at,
+            server.max_connection_lifetime,
+            wire,
+        );
+        if written.await.is_err() {
             return;
         }
         // 応答送信完了後に縮小（次リクエストの read 待ちの間、大容量を
