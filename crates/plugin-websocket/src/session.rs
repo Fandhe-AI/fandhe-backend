@@ -719,7 +719,7 @@ enum SendOutcome {
 /// 期限超過時は呼び出し元が `ws` への書き込みをせずにそのまま drop する。
 async fn send_bounded<S, C>(
     ws: &mut WebSocketStream<S>,
-    cancel: Pin<&mut C>,
+    mut cancel: Pin<&mut C>,
     close: &mut CloseBound,
     frame: Message,
     stall_timeout: Option<Duration>,
@@ -728,19 +728,32 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
-    let stall = async {
-        match stall_timeout {
-            Some(d) => tokio::time::sleep(d).await,
-            None => std::future::pending::<()>().await,
+    // `race2` / `race_cancel` を入れ子にすると、各段が引数と pin 済みの値を二重に持ち future が
+    // 膨らむ（全接続のメモリに載る）ため、1 段で race する。
+    let mut send = std::pin::pin!(ws.send(frame));
+    let mut expired = std::pin::pin!(close.expired());
+    let mut stall = std::pin::pin!(stall_timeout.map(tokio::time::sleep));
+    std::future::poll_fn(|cx| {
+        if cancel.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(SendOutcome::Cancelled);
         }
-    };
-    match race_cancel(cancel, race2(ws.send(frame), race2(close.expired(), stall))).await {
-        None => SendOutcome::Cancelled,
-        Some(Either::Left(Ok(()))) => SendOutcome::Sent,
-        Some(Either::Left(Err(err))) => SendOutcome::Failed(err),
-        Some(Either::Right(Either::Left(()))) => SendOutcome::CloseGraceExpired,
-        Some(Either::Right(Either::Right(()))) => SendOutcome::Stalled,
-    }
+        if let Poll::Ready(sent) = send.as_mut().poll(cx) {
+            return Poll::Ready(match sent {
+                Ok(()) => SendOutcome::Sent,
+                Err(err) => SendOutcome::Failed(err),
+            });
+        }
+        if expired.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(SendOutcome::CloseGraceExpired);
+        }
+        if let Some(stall) = stall.as_mut().as_pin_mut()
+            && stall.poll(cx).is_ready()
+        {
+            return Poll::Ready(SendOutcome::Stalled);
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// close 要求後に `close_grace` 以内に Close ハンドシェイクを終えられなかった
@@ -1831,7 +1844,8 @@ where
         // 1 回の read を `LINGER_IDLE`（`linger_deadline` までの残りが
         // 短ければそれ）で区切り、無通信（タイムアウト）・EOF・エラー・
         // `linger_deadline` 到達のいずれかで終了する。
-        let mut buf = [0u8; 8192];
+        // 配列のままだと await をまたいで全接続の future に 8 KiB 載るため、ヒープに置く。
+        let mut buf = vec![0u8; 8192];
         loop {
             let read_until = std::cmp::min(Instant::now() + LINGER_IDLE, linger_deadline);
             match tokio::time::timeout_at(read_until, raw.read(&mut buf)).await {
@@ -5425,6 +5439,114 @@ mod tests {
 
             let received = client.next().await.expect("stream should yield a message");
             assert!(matches!(received, Ok(Message::Ping(_))));
+        }
+
+        /// 優先順テストで、送出が詰まった後に同時に成立させる条件。
+        #[derive(Clone, Copy)]
+        struct Ready {
+            cancel: bool,
+            /// 送出の再開（`Some(true)`: 送れる / `Some(false)`: 相手が切断済みで失敗する）。
+            send: Option<bool>,
+            close_grace: bool,
+            stall: bool,
+        }
+
+        /// 送出を詰まらせて 1 回 poll し、`ready` の条件をすべて成立させてから
+        /// もう 1 回だけ poll した結果を返す（1 回の poll で複数が成立した状態を作る）。
+        async fn outcome_when_ready_together(ready: Ready) -> SendOutcome {
+            const LIMIT: Duration = Duration::from_millis(100);
+            const NEVER: Duration = Duration::from_secs(3600);
+
+            let (server_side, mut client_side) = tokio::io::duplex(64);
+            let mut ws = WebSocketStream::from_raw_socket(server_side, Role::Server, None).await;
+            let (close_tx, close_rx) = watch::channel(ready.close_grace);
+            let mut close = CloseBound::new(close_rx, LIMIT);
+            let (cancel_tx, mut cancel_rx) = watch::channel(false);
+            let mut cancel = std::pin::pin!(async move {
+                let _ = cancel_rx.wait_for(|fired| *fired).await;
+            });
+            let stall_timeout = if ready.stall { LIMIT } else { NEVER };
+            let mut send = std::pin::pin!(send_bounded(
+                &mut ws,
+                cancel.as_mut(),
+                &mut close,
+                Message::Binary(vec![0u8; 100].into()),
+                Some(stall_timeout),
+            ));
+            let first = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+            assert!(first.is_pending(), "the send must block on the full pipe");
+
+            tokio::time::advance(LIMIT * 2).await;
+            let mut sink = [0u8; 64];
+            match ready.send {
+                Some(true) => {
+                    client_side
+                        .read_exact(&mut sink)
+                        .await
+                        .expect("draining the pipe should succeed");
+                }
+                Some(false) => drop(client_side),
+                None => {}
+            }
+            if ready.cancel {
+                cancel_tx.send_replace(true);
+            }
+
+            let second = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+            drop(close_tx);
+            match second {
+                Poll::Ready(outcome) => outcome,
+                Poll::Pending => panic!("at least one condition is ready"),
+            }
+        }
+
+        /// 同時に成立したときの優先順は、cancel → 送出（成功・失敗）→ close 期限 → 送出詰まり。
+        #[tokio::test(start_paused = true)]
+        async fn send_bounded_resolves_simultaneous_events_in_priority_order() {
+            let all = Ready {
+                cancel: true,
+                send: Some(true),
+                close_grace: true,
+                stall: true,
+            };
+            assert!(matches!(
+                outcome_when_ready_together(all).await,
+                SendOutcome::Cancelled
+            ));
+
+            let without_cancel = Ready {
+                cancel: false,
+                ..all
+            };
+            assert!(matches!(
+                outcome_when_ready_together(without_cancel).await,
+                SendOutcome::Sent
+            ));
+            assert!(matches!(
+                outcome_when_ready_together(Ready {
+                    send: Some(false),
+                    ..without_cancel
+                })
+                .await,
+                SendOutcome::Failed(_)
+            ));
+
+            let still_blocked = Ready {
+                send: None,
+                ..without_cancel
+            };
+            assert!(matches!(
+                outcome_when_ready_together(still_blocked).await,
+                SendOutcome::CloseGraceExpired
+            ));
+            assert!(matches!(
+                outcome_when_ready_together(Ready {
+                    close_grace: false,
+                    ..still_blocked
+                })
+                .await,
+                SendOutcome::Stalled
+            ));
         }
 
         /// 「Ping 送出」: `WebSocketConfig::with_ping_interval` が送出する Ping は

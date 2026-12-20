@@ -204,6 +204,8 @@
 - `fandhe-backend-http`（`fandhe-backend-core` 経由の応答も同様）: 本文が空の 304 に `Content-Length: 0` を付けていた不具合を
   直しました。RFC 9110 8.6 は、200 のときの長さと一致しない `Content-Length` を 304 で送ることを禁じています。`body` に 200 で返す本文を
   渡せば、その長さの `Content-Length` だけを送ります。304 の応答全体を完全一致で比べているテストは、期待値の更新が必要です。
+- `fandhe-backend-plugin-websocket`: 接続ごとのタスクが使うメモリを減らしました（#1375）。接続タスクの future が約 10.7 KB から約 3 KB になり、
+  1 接続あたりの RSS の増分は Linux・10,000 接続で 147.1 KB から 139.6 KB に下がります。公開 API と、送信・Close・Ping の動作は変わりません。
 
 ## [0.6.1] - 2026-10-28
 
