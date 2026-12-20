@@ -45,6 +45,10 @@ cat >"${RESULT_JSON}" <<JSON
  "dropped_during_hold": 1, "success_rate_percent": 50.00,
  "heartbeat_rtt_us": {"p50": 1, "p95": 2, "p99": 3, "max": 4}}
 JSON
+if [ -n "${STUB_OLD_CLIENT:-}" ]; then
+    json="$(jq 'del(.connect_failures)' "${RESULT_JSON}")"
+    printf '%s\n' "${json}" >"${RESULT_JSON}"
+fi
 echo "${TARGET_URL} ${RAMP_BATCH}" >>"${STUB_DIR}/calls"
 STUB
 stub bin/curl <<'STUB'
@@ -121,6 +125,11 @@ assert_eq "既存の項目が残る" \
 assert_eq "成功率が基準未満なら失敗で終わる" 1 "${status}"
 run_bench SUCCESS_RATE_MIN_PCT=50
 assert_eq "基準を満たせば成功で終わる" 0 "${status}"
+
+run_bench STUB_OLD_CLIENT=1
+assert_eq "失敗の種類が無い古いクライアントはエラーで、結果を残さない" "1 no" \
+    "${status} $([ -e "${TMP}/result.json" ] && echo yes || echo no)"
+assert_log_count "古いクライアントの理由を出す" 1 "ビルドし直してください"
 
 if [ "${FAIL_COUNT}" -gt 0 ]; then
     echo "===== 失敗 ${FAIL_COUNT} 件。最後の実行のログ =====" >&2

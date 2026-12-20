@@ -527,7 +527,7 @@ TASK-4.4（#25）でメッセージ往復レイテンシ（心拍 RTT）の perc
 
 `bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測思想を踏襲するが、
 HTTP（oha）ではなく WebSocket 長時間接続（専用クライアント）が対象であるため独立
-スクリプトとする。`lib/common.sh` の `median`/`to_json_array`/`write_result_json` の
+スクリプトとする。`lib/common.sh` の `median`/`write_result_json`/`validate_integer` の
 みを再利用し、`check_dependencies`/`start_server`（oha・単一 TARGET_BIN 前提）は
 使わない。
 

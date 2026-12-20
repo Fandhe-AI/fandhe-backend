@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-/// `RAMP_BATCH` の既定値。受け付け待ちの上限が小さい OS（macOS の既定は 128）でも
+/// 単体で起動したときの `RAMP_BATCH` の既定値（`bench-ws-load.sh` は常に明示する）。受け付け待ちの上限が小さい OS（macOS の既定は 128）でも
 /// あふれない本数にする。
 const DEFAULT_RAMP_BATCH: usize = 96;
 

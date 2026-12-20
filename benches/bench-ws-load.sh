@@ -11,7 +11,7 @@
 # `bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測思想だが、対象が HTTP（oha）でなく
 # WebSocket 長時間接続（専用クライアント）のため独立スクリプトとする。common.sh の `start_server` /
 # `check_dependencies` は oha・単一 TARGET_BIN 前提で「2 実装 × 3 接続数 × RUNS 試行」に合わないので、
-# `median`/`to_json_array`/`write_result_json`/`validate_numeric` のみ再利用する。
+# `median`/`write_result_json`/`validate_integer` のみ再利用する。
 #
 # 一度に接続する本数（RAMP_BATCH）は OS の受け付け待ちの上限に収める。上限を超えると、製品と
 # 関係のない接続失敗（ECONNRESET）が混じるため（イシュー #1376）。fullscratch と axum は試行ごとに
@@ -34,7 +34,7 @@ WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # 明示指定を尊重しつつ固有の既定値も効かせる（他の NFR ベンチと同様）。
 runs_caller_override="${RUNS:-}"
 # shellcheck source=lib/common.sh
-# median/to_json_array/write_result_json/validate_numeric のみ利用する
+# median/write_result_json/validate_integer のみ利用する
 # （`RUNS`/`DURATION`/`CONNECTIONS`/`TARGET_*` の既定値・`check_dependencies`・
 # `start_server` は本スクリプト独自の構成のため使わない）。
 source "${SCRIPT_DIR}/lib/common.sh"
@@ -328,6 +328,11 @@ for conn in ${CONNECTION_TIERS}; do
                 p50_us p95_us p99_us max_us failed dropped connect_failures \
                 <<<"${trial_out}"
 
+            # 失敗の記録が欠けた結果を残さない（ビルドし直していない古いクライアントなど）。
+            if ! jq -e 'type == "object"' <<<"${connect_failures}" >/dev/null 2>&1; then
+                echo "エラー: ws-load-client の結果に失敗の種類（connect_failures）がありません。ビルドし直してください" >&2
+                exit 1
+            fi
             if [ "${connected}" -eq 0 ]; then
                 echo "エラー: impl=${impl} connections=${conn} 試行 ${trial} で確立接続数が 0 でした（失敗の種類=${connect_failures}）" >&2
                 exit 1
