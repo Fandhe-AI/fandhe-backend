@@ -205,7 +205,7 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 |---|------|---------|
 | 1 | `deny.toml` ベースライン設定（許可ライセンスリスト・`[graph] all-features = true`・`[advisories] ignore = []`）がリポジトリに存在する（TASK-15.1） | `deny.toml` の静的検査（grep/awk、ツール不要） |
 | 2 | 全 feature 構成（no-default / default / 各 feature / all-features）で `cargo audit` 既知脆弱性 0 件・`cargo deny check` 違反 0 件（TASK-15.2） | 既存 `scripts/dep-audit.sh` を再利用（重複実装しない。feature 動的列挙のためプラグイン追加時も本スクリプトの変更は不要） |
-| 3 | コアパーサ（`crates/http/src`）への fuzz スクリーニング実施（TASK-15.3、Conditional Go 条件(4)） | fuzz target・CI `fuzz-smoke` ジョブ配線・`docs/design/fuzzing.md` の本実行結果記録の存在確認。pinned nightly + cargo-fuzz 導入済み環境では任意で 60 秒 smoke 実測も行う |
+| 3 | コアパーサ（`crates/http/src`）への fuzz スクリーニング実施（TASK-15.3、Conditional Go 条件(4)） | fuzz target・CI `fuzz-smoke` ジョブ配線・`docs/design/fuzzing.md` の本実行結果記録の存在確認。pinned nightly + cargo-fuzz 導入済み環境では任意で 60 秒 smoke 実測も行う（`--discard-new-inputs` でコーパスへは書かない） |
 
 ### 前提ツール
 
@@ -458,21 +458,20 @@ TASK-10.5 分（D/E チェック）の受け入れ記録は `docs/acceptance/req
    されること。`scripts/openapi-ts-negative.sh`（N1: `ts/src/negative/type-mismatch.ts`
    の 4 類型・N2: openapi.json 境界からの型不一致伝搬）の成功で検証する
 3. **C: Rust 定義変更の伝搬** — `crates/plugin-openapi/src/docs.rs` の
-   `/users/{id}` の `id` を `u64`→`String` へ一時的に変更 →
+   `/users/{id}` の `id` を `u64`→`String` へ変更 →
    `gen-openapi --update` → `npm run gen:types` のみで `ts/src/generated/schema.d.ts`
    に差分が現れ、既存 `usage.ts` の型検査が `TS2322` で失敗することを確認する。
-   `trap` で必ず元の状態へ復元する。対象パス（`docs.rs` / `openapi.json` /
-   `schema.d.ts`）に未コミット変更がある場合は SKIP し、勝手に破棄しない
-   （`.claude/rules/security.md` 作業ツリー整合性）
+   変更と再生成はリポジトリの外の写し（未コミットの変更も含む）で行い、作業ツリーには
+   書かない。`gen-openapi` の書き込み先はビルド時に決まるため、target も写しの中に置く
+   （依存を毎回ビルドする）
 
 前提: `node`（>=24）・`npm`・`cargo`。いずれか未導入の場合は該当基準を SKIP する
 （自動ダウンロードしない既存規約）。
 
 判定ロジックのオフライン・セルフテスト（cargo・ネットワーク非依存）は
 `scripts/tests/run-openapi-ts-negative-tests.sh` を参照（`openapi-ts-negative.sh`
-本体の判定ロジックを fixture で検証。`openapi-ts-accept.sh` 自体の A/B/C 判定分岐は
-軽量なため専用セルフテストは設けず、本スクリプトの実行結果と
-`docs/acceptance/req6-typescript-types.md` の記録で確認する）。実行結果レポートは
+本体の判定ロジックを fixture で検証）。`openapi-ts-accept.sh` が作業ツリーを変えないことは
+`scripts/tests/run-accept-clean-worktree-tests.sh` で検証する。実行結果レポートは
 `docs/acceptance/req6-typescript-types.md` に記録する。
 
 ## `hub-wiring-accept.sh` — REQ-9（hub 共通配線）受け入れ検証（TASK-9.5、#65）

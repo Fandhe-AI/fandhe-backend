@@ -7,6 +7,8 @@
 │   ├── README.md                      # 使い方・前提ツール・CI との対応
 │   ├── fuzz.sh / fuzz-corpus-guard.sh   # fuzz 実行（`--target NAME` で絞り込み）/ コーパスは追加のみ（例外は全種を引き継ぐ target の移行）・必須の種の存在検査（#1124、
 │   │                                    # セルフテスト `tests/run-fuzz-corpus-guard-tests.sh`）
+│   │                                    # 受け入れ検証は `--discard-new-inputs` で実行し、コーパスへ書かない（#1370、
+│   │                                    # セルフテスト `tests/run-accept-clean-worktree-tests.sh`）
 │   ├── help.sh                        # Make 非依存の操作一覧（`make help` と手動同期）
 │   ├── hooks.sh                       # lefthook install（`make hooks` / `make setup` から）
 │   ├── unbounded-limits-check.sh      # 非テストコードの無制限値検出 + 許可リスト、package-contents-check.sh は

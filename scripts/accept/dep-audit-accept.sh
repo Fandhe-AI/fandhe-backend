@@ -218,7 +218,7 @@ if command -v cargo-fuzz >/dev/null 2>&1; then
     # （SKIP）に誤判定されるため、POSIX の `sed` 後方参照（BRE）で GNU/BSD 両対応にする。
     pinned_nightly="$(sed -n 's/^PINNED_NIGHTLY="\([^"]*\)".*/\1/p' "${WORKSPACE_ROOT}/scripts/fuzz.sh" | head -n1)"
     if [ -n "${pinned_nightly}" ] && rustup toolchain list 2>/dev/null | grep -q "^${pinned_nightly}"; then
-        if bash "${WORKSPACE_ROOT}/scripts/fuzz.sh" --max-total-time 60 >"${RUN_LOG_DIR}/fuzz.log" 2>&1; then
+        if bash "${WORKSPACE_ROOT}/scripts/fuzz.sh" --max-total-time 60 --discard-new-inputs >"${RUN_LOG_DIR}/fuzz.log" 2>&1; then
             record_pass "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が crash/hang 0 件で正常終了"
         else
             record_fail "3d: fuzz smoke 実測（任意）" "scripts/fuzz.sh --max-total-time 60 が非 0 終了（詳細: ${RUN_LOG_DIR}/fuzz.log）"

@@ -93,7 +93,9 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
   - 注意: `cargo fuzz run` はカバレッジ増加した新規入力を実行のたびに `corpus/<target>/`
     へ追記する（libFuzzer の標準動作）。ローカルで `scripts/fuzz.sh` を実行した後は、
     コミット前に `git status` で corpus ディレクトリの意図しない肥大化がないか確認し、
-    キュレーションされたシードのみを残すこと
+    キュレーションされたシードのみを残すこと。新しい入力が要らない実行では
+    `--discard-new-inputs` を付ける（既存のコーパスは読み、新しい入力はリポジトリの外の
+    一時ディレクトリへ書いて終了時に消す。受け入れ検証はこれを使う）
 - **artifacts**（`crates/http/fuzz/artifacts/<target>/`）: クラッシュ再現入力。実行の
   たびに生成される一時生成物であり `.gitignore` でコミット対象外とする
 - **coverage**（`crates/http/fuzz/coverage/`）: カバレッジ計測生成物。同様に

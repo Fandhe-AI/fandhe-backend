@@ -678,6 +678,9 @@ jobs:
       - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
         run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
 
+      - name: run-accept-clean-worktree-tests.sh（受け入れ検証が作業ツリーを変えないことのセルフテスト、#1370）
+        run: bash scripts/tests/run-accept-clean-worktree-tests.sh
+
       # standalone-crates-io.yml は版を上げる PR では公開まで必ず失敗し、版の記載漏れが埋もれる。
       # cargo・ネットワーク不要の版の照合だけをここで行う。
       - name: standalone-crates-io-check.sh --versions-only（templates・examples の版の照合）

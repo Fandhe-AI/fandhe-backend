@@ -36,17 +36,21 @@ CARGO_FUZZ_VERSION="0.13.2"
 
 MAX_TOTAL_TIME=60
 LIST_ONLY=0
+DISCARD_NEW_INPUTS=0
 # --target で指定された target 名（空なら全 target）。
 SELECTED_TARGETS=()
 
 usage() {
     cat <<EOF
-使い方: bash scripts/fuzz.sh [--max-total-time SECONDS] [--target NAME]... [--list]
+使い方: bash scripts/fuzz.sh [--max-total-time SECONDS] [--target NAME]... [--discard-new-inputs] [--list]
 
   --max-total-time SECONDS  各 fuzz target あたりの実行秒数（既定: 60。smoke 用途）。
                              長時間スクリーニング（#88）ではより大きい値を指定する。
   --target NAME             指定した target だけを実行する（繰り返し可。未知の名前は
                              終了コード 2 で拒否する。既定: 全 target）。
+  --discard-new-inputs      コーパスは読むだけにし、新しく見つけた入力はリポジトリの外の
+                             一時ディレクトリへ書いて終了時に消す（既定: コーパスへ追記する）。
+                             クラッシュの再現入力は既定と同じ artifacts/ に残る。
   --list                    fuzz target 名を列挙して終了する（実行しない）。
                              全 fuzz クレート（FUZZ_DIRS）の target を対象にする。
 EOF
@@ -65,6 +69,10 @@ while [ $# -gt 0 ]; do
             fi
             SELECTED_TARGETS+=("$2")
             shift 2
+            ;;
+        --discard-new-inputs)
+            DISCARD_NEW_INPUTS=1
+            shift
             ;;
         --list)
             LIST_ONLY=1
@@ -307,7 +315,8 @@ trap 'on_signal 143' TERM
 run_dir() {
     local dir="$1"
     local status=0
-    local i target
+    local i target seed_dir
+    local corpus_args=()
     for i in "${!target_names[@]}"; do
         if [ "${target_dirs[$i]}" != "${dir}" ]; then
             continue
@@ -320,10 +329,20 @@ run_dir() {
             echo "エラー: 中断されたため (${dir}) の残りの target（${target} 以降）を実行しません" >&2
             return 1
         fi
+        if [ "${DISCARD_NEW_INPUTS}" -eq 1 ]; then
+            # libFuzzer は先頭のディレクトリにだけ新しい入力を書き、残りは読むだけにする。
+            # 一時ディレクトリは log_dir の中に置き、cleanup が消す。
+            corpus_args=("${log_dir}/new-inputs/${target}")
+            mkdir -p "${corpus_args[0]}" || return 1
+            seed_dir="${REPO_ROOT}/${dir}/corpus/${target}"
+            if [ -d "${seed_dir}" ]; then
+                corpus_args+=("${seed_dir}")
+            fi
+        fi
         echo "==> (${dir}) cargo +${PINNED_NIGHTLY} fuzz run ${target}"
         if ! (
             cd "${REPO_ROOT}/${dir}" &&
-                cargo "+${PINNED_NIGHTLY}" fuzz run "${target}" -- \
+                cargo "+${PINNED_NIGHTLY}" fuzz run "${target}" ${corpus_args[@]+"${corpus_args[@]}"} -- \
                     "-max_total_time=${MAX_TOTAL_TIME}" \
                     "-rss_limit_mb=2048"
         ); then
