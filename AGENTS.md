@@ -212,6 +212,8 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   （`Handler::handle_streaming` の doc を参照）
 - HTTP/1.0 リクエストへは chunked framing を使わず、`Connection: close` +
   EOF 終端で応答する（`Response::serialize_streaming_head_http10` の doc を参照）
+- `HEAD` へはヘッダだけを送って完了とし、HTTP/1.1 の keep-alive 接続は続く。以後 producer の `send` / `finish` は
+  `StreamClosed` を返し、`Middleware::on_response` はヘッダの送信後に 1 回呼ばれる（詳細は `docs/guide/streaming.md`）
 - `crate::plugin::finalize_response`（CORS 等のレスポンス後処理型シーム）は
   `Response` 型を前提とするため `StreamingResponse` には適用しない
   （イシュー #319 計画時点のスコープ外を維持）
