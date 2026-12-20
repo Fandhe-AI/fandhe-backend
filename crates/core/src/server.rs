@@ -3002,9 +3002,13 @@ fn first_rejection(
 /// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。1xx は渡されない想定だが、
 /// `for_status` が `None` を返す場合は付けない。
 ///
-/// 要求を読み切れず応答する場合（400・413 等）はメソッドが分からないことがあるため、`HEAD` を判定しない。
-/// 渡す応答はすべて本文が空で、`HEAD` でも送るバイト列は変わらない（[`omits_body`] の対象外でよい根拠）。
+/// - 前提: `response` の本文は空。要求を読み切れない場合（400・413 等）はメソッドが分からないことがあり、
+///   `HEAD` を判定しないため（[`omits_body`] を通さない）
 fn serialize_close_with_date(response: &Response) -> Vec<u8> {
+    debug_assert!(
+        response.body.is_empty(),
+        "HEAD を判定しないため、本文のある応答は渡せない"
+    );
     let mut out = Vec::new();
     response.serialize_into_with_date(
         false,
@@ -4078,6 +4082,86 @@ GET /c HTTP/1.1\r\n\r\n",
         request.extend_from_slice(b"\r\n");
         let response = roundtrip(&server, &request).await;
         assert!(response.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"));
+    }
+
+    /// エラー応答は、どのエラーでも本文が空で、接続を閉じる（`serialize_close_with_date` の前提）。
+    #[test]
+    fn every_error_response_is_empty_and_closes() {
+        let cases = [
+            (
+                RequestError::Parse(ParseError::HeaderSectionTooLarge),
+                "431 Request Header Fields Too Large",
+            ),
+            (
+                RequestError::Parse(ParseError::TooManyHeaders),
+                "431 Request Header Fields Too Large",
+            ),
+            (
+                RequestError::Parse(ParseError::InvalidRequestLine),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Parse(ParseError::InvalidHeader),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Parse(ParseError::UnsupportedVersion),
+                "505 HTTP Version Not Supported",
+            ),
+            (
+                RequestError::Body(BodyError::BodyTooLarge),
+                "413 Payload Too Large",
+            ),
+            (
+                RequestError::Body(BodyError::TransferEncodingUnsupported),
+                "501 Not Implemented",
+            ),
+            (
+                RequestError::Body(BodyError::DuplicateContentLength),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Body(BodyError::InvalidContentLength),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Body(BodyError::ContentLengthWithChunked),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::BodyTooLarge),
+                "413 Payload Too Large",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::InvalidChunkSize),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::ChunkLineTooLong),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::TooManyChunks),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::TrailerUnsupported),
+                "400 Bad Request",
+            ),
+            (
+                RequestError::Chunked(ChunkedError::InvalidLineTerminator),
+                "400 Bad Request",
+            ),
+        ];
+        for (err, status) in cases {
+            let response = error_response(&err).expect("応答を送るエラー");
+            let wire = String::from_utf8(serialize_close_with_date(&response)).unwrap();
+            assert_eq!(
+                strip_date_lines(&wire, 1),
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                "{err:?}"
+            );
+        }
     }
 
     #[tokio::test]
