@@ -988,11 +988,13 @@ v0.7.1 公開（2026-12-20）の後に見つかった不具合の修正（#1396�
 
 ### v0.7.2（2026-12-20 publish 完了）
 
+日付は UTC。
+
 - [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
-      すべて 0.7.2 に揃っている（2026-12-21 実施済み）
-- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-21）
+      すべて 0.7.2 に揃っている（2026-12-20 実施済み）
+- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-20）
 - [x] `cargo semver-checks --workspace --baseline-version 0.7.1 --release-type patch`（既定と `--all-features`）で
-      破壊的変更が検出されない（2026-12-21）
+      破壊的変更が検出されない（2026-12-20）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
 - [x] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する（2026-12-20、run 50656469386）
 - [x] `mode=publish` を人間が承認し、15 クレートすべての 0.7.2 が crates.io の index に反映される（2026-12-20、run 50657859684）
