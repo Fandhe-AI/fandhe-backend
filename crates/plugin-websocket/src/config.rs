@@ -130,6 +130,14 @@ pub struct WebSocketConfig {
     /// push（`WsSender::send` / `try_send`）・サーバー起点 Ping・`WsOutcome::Reply` のいずれもリセットしない。
     /// そのため push するだけの受信専用クライアントは、このフィールドだけでは生存していても切断される。
     ///
+    /// # 送信を待つ間
+    ///
+    /// 送信（Ping への Pong・`WsOutcome::Reply`・push）の書き込みを待つ間は、この期限を判定しない。
+    /// その間の上限は [`with_send_timeout`][Self::with_send_timeout] の値
+    /// （[`with_ping_interval`][Self::with_ping_interval] を設定していれば `pong_timeout`）で、
+    /// 超えると `CloseReason::SendTimeout`（または `PongTimeout`）で切断する。
+    /// 受信したフレームへの Pong・返信を送り終えた時点で、上の「リセット条件」どおり期限を延長する。
+    ///
     /// # Ping keepalive との併用
     ///
     /// 受信専用クライアントも死活監視するなら [`with_ping_interval`][Self::with_ping_interval] を併用し、

@@ -317,7 +317,7 @@ Debug` と同一のログ・診断への機密混入防止方針）。
 |---|---|
 | `Message::Close(_) => break;`（294-296 行） | `ClientClose` |
 | `InboundEvent::Message(None) => break;`（250 行、EOF） | `Eof` |
-| `InboundEvent::Timer(TimerKind::Idle) => { ...; return close_normally(...); }`（235-238 行） | `IdleTimeout` |
+| `InboundEvent::Timer(TimerKind::Idle) => { ...; return close_normally(...); }`（235-238 行）。期限を判定するのは受信待ちの間だけで、送信（Pong・Reply・outbound push）の書き込みを待つ間は判定しない。その間の上限は `send_timeout`（`with_ping_interval` 設定時は `pong_timeout`）で、下の `PongTimeout`・`SendTimeout` の行が対象になる | `IdleTimeout` |
 | `race_cancel` が `None` → `handle_cancellation`（215 行・229 行: 受信ループ先頭、outbound 有無で分岐する 2 箇所／244 行: `InboundEvent::Outbound` 分岐内の `ws.send` 送出中／264 行・283 行: `on_message` 実行中（Text/Binary 各分岐）／269-271 行・288-290 行: `apply_outcome` が返した `SessionFlow::Cancelled` を受けて Text/Binary 各分岐から再度 `handle_cancellation` へ分岐） | `Cancelled` |
 | `apply_outcome` が返す `SessionFlow::Closed`（`WsOutcome::Close`、268 行・287 行） | `HandlerClose` |
 | `outcome?` の `Err(WsHandlerError)`（`on_message` の戻り値、266 行・285 行。現状 `outcome?` で即時 `Err` 化） | `Failed(FailureKind::Handler)` |
