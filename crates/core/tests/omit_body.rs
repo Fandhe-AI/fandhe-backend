@@ -87,7 +87,6 @@ async fn head_to_custom_handler_sends_no_body() {
 async fn head_to_router_sends_no_body() {
     let text = |_h: &RequestHead, _b: &[u8]| Response::new(200, BODY.into());
     let router = Router::new()
-        .route("HEAD", "/a", text)
         .route("GET", "/a", text)
         .route("GET", "/ok", |_h, _b| Response::new(200, b"ok".to_vec()))
         .fallback(|_h, _b| Response::new(404, b"custom".to_vec()));

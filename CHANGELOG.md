@@ -9,6 +9,24 @@
 
 ### Changed
 
+- **破壊的変更（BREAKING）** `fandhe-backend-routes`: `GET` だけを登録したパスへの `HEAD` に、`GET` のハンドラで応答するようにしました（#1362、RFC 9110 9.3.2）。
+  従来は 405 でした。ステータスとヘッダは `GET` と同じで、本文はコアが送信時に落とします。ハンドラに渡る method は `HEAD` のままです。
+  明示登録した `HEAD` のルートは、静的・パラメータのどちらも `GET` より優先し、応答は変わりません。`GET` も `HEAD` も無いパスは 405 のままです。
+  405 と `options_fallback` の `Allow` には、`GET` のあるパスで `HEAD` が加わります（CORS で `allow_methods` を指定しない場合の
+  `Access-Control-Allow-Methods` も同じです）。旧動作に戻す設定はありません。利用側では次を直してください。
+  - method が `GET` の要求だけを検査する自作の `RequestGate` は、`HEAD` も同じに検査してください。直さないと、`HEAD` では検査を
+    受けずに `GET` のハンドラが動き、ステータスとヘッダが見えます。
+
+    ```rust
+    // 変更前
+    if head.method() == "GET" { /* 検査 */ }
+    // 変更後
+    if matches!(head.method(), "GET" | "HEAD") { /* 検査 */ }
+    ```
+
+  - `FallbackPolicy::IncludeMethodNotAllowed` の fallback で `HEAD` を受けていた場合、`GET` のあるパスの `HEAD` は fallback に届きません。
+    独自の応答が要るパスには `HEAD` のルートを明示登録してください。
+  - `Allow` を完全一致で比べる試験は、期待値に `HEAD` を足してください（例: `GET, POST` → `GET, HEAD, POST`）。
 - **破壊的変更** `fandhe-backend-plugin-tracing`・`fandhe-backend-core`（`tracing` feature）: アクセス記録に、送出したステータスコードを数値の `status` フィールドとして足しました。
   値は `Interceptor::map_response` を適用した後の最終値です。サンプリング・除外パス・1 応答 1 イベントの挙動と、ヘッダ・ボディ・クエリ文字列を記録しない契約は変わりません。
   - `TracingLayer::record_response` を直接呼ぶコードは、第 2 引数に `status: u16` を足してください。

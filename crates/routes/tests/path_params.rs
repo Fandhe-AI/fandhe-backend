@@ -170,7 +170,7 @@ async fn method_mismatch_on_param_route_includes_allow_header() {
     let res = router.dispatch(&head("POST", "/hello/alice"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 }
 
 #[tokio::test]
@@ -190,7 +190,7 @@ async fn method_mismatch_allow_header_combines_static_and_param_routes() {
     let res = router.dispatch(&head("DELETE", "/hello/alice"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET, PUT\r\n"));
+    assert!(text.contains("Allow: GET, HEAD, PUT\r\n"));
 }
 
 #[tokio::test]

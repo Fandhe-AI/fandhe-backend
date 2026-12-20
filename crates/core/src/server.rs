@@ -3450,7 +3450,7 @@ mod tests {
         // TASK-177 / #177: 405 ワイヤ応答に登録済み method の Allow ヘッダが
         // コアループの直列化経路（fandhe_backend_routes::Router::dispatch → Response::serialize）
         // を通しても欠落しないことを確認する。
-        assert!(wrong_method.contains("Allow: GET\r\n"));
+        assert!(wrong_method.contains("Allow: GET, HEAD\r\n"));
     }
 
     /// TASK-176（#176）: `Router::route_param` で登録した `{name}` パスパラメータ

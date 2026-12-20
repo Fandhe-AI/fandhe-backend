@@ -24,7 +24,9 @@
 //! 1. 静的ルート（完全一致）。`path` → `method` のネスト `FxHashMap` を `&str` の借用キーで
 //!    2 段照合し、リクエストごとの `String` 確保を避ける。
 //! 2. 静的ルートが miss した場合のみ、パラメータルートを**登録順**に線形走査し、最初の一致へ委譲する。
-//! 3. いずれにも一致しなければ [`Router::fallback`] / [`Router::fallback_with`] の共通ハンドラへ委譲する。
+//! 3. `HEAD` は、1・2 で明示登録の `HEAD` が無ければ、`GET` のルートを同じ順（静的 → パラメータ）で
+//!    照合して委譲する（RFC 9110 9.3.2）。
+//! 4. いずれにも一致しなければ [`Router::fallback`] / [`Router::fallback_with`] の共通ハンドラへ委譲する。
 //!    未登録なら 404 / 405 + `Allow`（「フェイルクローズ」節・[`FallbackPolicy`]）。
 //!
 //! - `{name}`: 非空の 1 セグメントにのみ一致する。
@@ -564,7 +566,7 @@ impl Router {
     ///     .block_on(router.dispatch(&head, &[]));
     /// assert_eq!(res.status, 204);
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
-    /// assert!(text.contains("Allow: GET, POST\r\n"));
+    /// assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     /// ```
     #[must_use]
     pub fn options_fallback(
@@ -617,7 +619,7 @@ impl Router {
     /// let res = rt.block_on(router.dispatch(&head(b"POST / HTTP/1.1\r\n\r\n"), &[]));
     /// assert_eq!(res.status, 405);
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
-    /// assert!(text.contains("Allow: GET\r\n"));
+    /// assert!(text.contains("Allow: GET, HEAD\r\n"));
     /// ```
     #[must_use]
     pub fn fallback(
@@ -831,8 +833,10 @@ impl Router {
     /// `docs/design/async-handler.md`）。
     ///
     /// - `target` に一致するルートが無ければ 404。
+    /// - `HEAD` は明示登録のルートを優先し、無ければ同じパスの `GET` のハンドラへ委譲する。ハンドラに
+    ///   渡す method は `HEAD` のまま。本文は落とさず返すので、送信側が落とす（`crates/core` は落とす）。
     /// - `target` は一致するが `method` が一致しなければ 405。RFC 9110 §15.5.6 / §10.2.1 に従い、
-    ///   登録済みの全 method をソート・重複排除して `Allow` に付与する。
+    ///   登録済みの全 method（`GET` があれば `HEAD` も）をソート・重複排除して `Allow` に付与する。
     ///   `AllowedMethods::from_methods` の tchar 検証で CRLF インジェクションは型レベルで排除され、
     ///   不正 token の method はその分だけ除外する。全滅時は `Allow` なしの 405（フェイルクローズ）。
     ///   パーサは tchar のみの method しか生成しないため、実運用でこの除外は起きない。
@@ -863,12 +867,16 @@ impl Router {
     /// let miss = head(b"GET /missing HTTP/1.1\r\n\r\n");
     /// assert_eq!(rt.block_on(router.dispatch(&miss, &[])).status, 404);
     ///
-    /// // 登録済みパスだがメソッド不一致 → 405 + Allow: GET, POST
+    /// // `HEAD` は `GET` のハンドラが応答する
+    /// let res = rt.block_on(router.dispatch(&head(b"HEAD / HTTP/1.1\r\n\r\n"), &[]));
+    /// assert_eq!((res.status, res.body), (200, b"ok".to_vec()));
+    ///
+    /// // 登録済みパスだがメソッド不一致 → 405 + Allow: GET, HEAD, POST
     /// let wrong_method = head(b"DELETE / HTTP/1.1\r\n\r\n");
     /// let res = rt.block_on(router.dispatch(&wrong_method, &[]));
     /// assert_eq!(res.status, 405);
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
-    /// assert!(text.contains("Allow: GET, POST\r\n"));
+    /// assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     /// ```
     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
         // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求か。真なら利用者コードは
@@ -912,10 +920,18 @@ impl Router {
             }
         }
 
+        // 3. 明示登録の `HEAD` が無ければ `GET` のルートへ委譲する。
+        if !exempt
+            && head.method() == "HEAD"
+            && let Some(response) = self.dispatch_head_to_get(head, body)
+        {
+            return response;
+        }
+
         // 静的ルート（target 一致）とパラメータルート（形状一致）の両方から 405 応答の `Allow`
         // 候補 method を集約する。ネスト map により `self.routes.get(head.path())` の 1 回参照で
         // 対象パスの登録済み全 method が得られ、コストは `O(対象パスの登録 method 数)`。
-        let registered_methods: Vec<String> = self
+        let mut registered_methods: Vec<String> = self
             .routes
             .get(head.path())
             .into_iter()
@@ -933,6 +949,11 @@ impl Router {
                 Some((_, handler)) => handler(head, body),
                 None => Box::pin(std::future::ready(Response::empty(404))),
             };
+        }
+
+        // `GET` のあるパスは `HEAD` にも応答する（重複は `AllowedMethods` が除く）。
+        if registered_methods.iter().any(|m| m == "GET") {
+            registered_methods.push("HEAD".to_owned());
         }
 
         let Some(allow) = Self::build_allow(registered_methods) else {
@@ -976,6 +997,25 @@ impl Router {
         }
 
         Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
+    }
+
+    /// `HEAD` 要求を `GET` のルート（静的 → パラメータの登録順）へ委譲する。無ければ `None`。
+    ///
+    /// - 前提: 明示登録の `HEAD` が無く、プリフライト免除の要求でもないこと
+    /// - `head` の method は `HEAD` のまま渡す
+    fn dispatch_head_to_get(&self, head: &RequestHead, body: &[u8]) -> Option<HandlerFuture> {
+        let path = head.path();
+        if let Some(handler) = self.routes.get(path).and_then(|m| m.get("GET")) {
+            return Some(handler(head, body));
+        }
+        let target = pattern::request_target_segments(path)?;
+        self.param_routes
+            .iter()
+            .filter(|route| route.method == "GET")
+            .find_map(|route| {
+                let params = pattern::match_segments(&route.segments, &target, path)?;
+                Some((route.handler)(head, &params, body))
+            })
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック
@@ -1131,7 +1171,7 @@ mod tests {
         let res = router.dispatch(&head("POST", "/"), &[]).await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: DELETE, GET\r\n"));
+        assert!(text.contains("Allow: DELETE, GET, HEAD\r\n"));
     }
 
     #[tokio::test]
@@ -1143,7 +1183,7 @@ mod tests {
         let res = router.dispatch(&head("DELETE", "/a"), &[]).await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET, POST, PUT\r\n"));
+        assert!(text.contains("Allow: GET, HEAD, POST, PUT\r\n"));
     }
 
     #[tokio::test]
@@ -1168,8 +1208,8 @@ mod tests {
         let bytes = res.serialize(false);
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("X-Evil"));
-        // 不正 token は除外され、正当な GET のみが Allow に残る。
-        assert!(text.contains("Allow: GET\r\n"));
+        // 不正 token は除外され、正当な GET（と HEAD）のみが Allow に残る。
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
         // ヘッダ数が増えていない（インジェクションによる余分な行が無い）こと
         // を、ヘッダ/ボディ境界の空行が 1 箇所のみであることで確認する。
         assert_eq!(text.matches("\r\n\r\n").count(), 1);
@@ -1186,7 +1226,7 @@ mod tests {
         let res = router.dispatch(&head("OPTIONS", "/"), &[]).await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET, POST\r\n"));
+        assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     }
 
     #[tokio::test]
@@ -1200,7 +1240,7 @@ mod tests {
         let res = router.dispatch(&head("OPTIONS", "/todos"), &[]).await;
         assert_eq!(res.status, 204);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: DELETE, GET, POST\r\n"));
+        assert!(text.contains("Allow: DELETE, GET, HEAD, POST\r\n"));
     }
 
     #[tokio::test]
@@ -1225,7 +1265,7 @@ mod tests {
         let res = router.dispatch(&head("DELETE", "/todos"), &[]).await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET\r\n"));
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
     }
 
     #[tokio::test]
@@ -1258,7 +1298,7 @@ mod tests {
         let res = router.dispatch(&head("OPTIONS", "/hello/alice"), &[]).await;
         assert_eq!(res.status, 204);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET\r\n"));
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
     }
 
     #[tokio::test]
@@ -1275,7 +1315,7 @@ mod tests {
         let bytes = res.serialize(false);
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("X-Evil"));
-        assert!(text.contains("Allow: GET\r\n"));
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
         assert_eq!(text.matches("\r\n\r\n").count(), 1);
     }
 
@@ -1313,7 +1353,7 @@ mod tests {
         let res = router.dispatch(&head("POST", "/"), &[]).await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET\r\n"));
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
     }
 
     #[tokio::test]
@@ -1559,7 +1599,7 @@ mod tests {
             .await;
         assert_eq!(res.status, 405);
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET\r\n"));
+        assert!(text.contains("Allow: GET, HEAD\r\n"));
     }
 
     #[tokio::test]
@@ -1648,7 +1688,7 @@ mod tests {
         let res = router.dispatch(&head("DELETE", "/todos"), &[]).await;
         assert_response(&res, 405, b"");
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET, POST\r\n"));
+        assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     }
 
     #[tokio::test]
@@ -1827,7 +1867,7 @@ mod tests {
         let res = router.dispatch(&head("OPTIONS", "/todos"), &[]).await;
         assert_response(&res, 204, b"");
         let text = String::from_utf8(res.serialize(false)).unwrap();
-        assert!(text.contains("Allow: GET, POST\r\n"));
+        assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     }
 
     #[tokio::test]

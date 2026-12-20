@@ -272,7 +272,8 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
    `Router::fallback()` / `Router::fallback_with()`（イシュー #316）を使う。405
    （メソッド不一致）も fallback へ流すかは `FallbackPolicy` で個別選択でき、既定
    （`FallbackPolicy::NotFoundOnly`）は 404 のみを委譲し 405 + `Allow` を維持する
-   安全側。複数クレートがそれぞれ公開する `Router` をまとめる場合は
+   安全側。`GET` のルートは `HEAD` にも応答する（明示登録の `HEAD` が優先。ハンドラに渡る
+   method は `HEAD` のまま）ので、method で判定するゲートは `HEAD` も `GET` と同じに扱う。複数クレートがそれぞれ公開する `Router` をまとめる場合は
    `Router::merge()`（イシュー #722）を使う。重複するルート登録（静的・
    パラメータいずれも）や両方への `fallback`/`options_fallback` 登録は
    `RouterMergeError` でエラーになる（フェイルクローズ、黙った上書きはしない）。

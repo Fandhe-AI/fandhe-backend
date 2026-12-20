@@ -84,7 +84,7 @@ async fn method_mismatch_with_query_string_returns_405_with_allow() {
     let res = router.dispatch(&head("POST", "/search?q=x"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 }
 
 #[tokio::test]
