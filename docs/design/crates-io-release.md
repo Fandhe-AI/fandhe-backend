@@ -71,7 +71,8 @@
 - `<team>` の具体名は org 側のチーム構成確定後に定める（本ドキュメントでは方針のみ固定する）
 - owner を追加・削除するときは、`.github/workflows/release.yml` の `crates-io-owners` も更新する。
   実際の owner が 1 人でも `crates-io-owners` に無いと公開が止まるため、追加のときは `cargo owner --add` より先に、
-  削除のときは `cargo owner --remove` の後に更新する
+  削除のときは `cargo owner --remove` の後に更新する。`<team>` の名前が決まるまでは、現在の owner である
+  個人アカウント 1 件を書く（2026-12-20 に 15 クレートすべてで確認）
 
 ## 4. 公開対象クレートと publish フラグ
 
