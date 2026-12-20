@@ -8,17 +8,14 @@ LOG_TAIL_BYTES=4000
 LOG_TAIL_FILES=20
 
 # RUN_LOG_DIR を作り、終了時の片付けを登録する。
-# - 引数: $1 名前の接頭辞、$2 location-only なら失敗時も中身を表示しない（接続先・認証情報・実データが入りうるログ用）
+# - 引数: $1 名前の接頭辞だけ。失敗時にログの末尾を表示するため、接続先・認証情報・実データが入りうるログには使わない
 # - 前提: 直接実行の入口で 1 回だけ呼び、後から EXIT trap を設定しない
-# - エラー: 置き場を作れない、EXIT trap が既にある、$2 が不正なら終了コード 1 で終了する
+# - エラー: 置き場を作れない、EXIT trap が既にある、引数が 1 つでないなら終了コード 1 で終了する
 init_log_dir() {
-    case "${2:-}" in
-    "" | location-only) LOG_DIR_MODE="${2:-tail}" ;;
-    *)
-        echo "エラー: init_log_dir の引数が不正です: $2" >&2
+    if [ "$#" -ne 1 ]; then
+        echo "エラー: init_log_dir の引数は接頭辞 1 つだけです" >&2
         exit 1
-        ;;
-    esac
+    fi
     if [ -n "$(trap -p EXIT)" ]; then
         echo "エラー: EXIT trap が設定済みのため、一時ログの片付けを登録できません" >&2
         exit 1
@@ -51,9 +48,7 @@ finish_log_dir() {
         return
     fi
     echo "詳細ログ: ${RUN_LOG_DIR}" >&2
-    if [ "${LOG_DIR_MODE}" = tail ]; then
-        print_log_tails >&2 || true
-    fi
+    print_log_tails >&2 || true
 }
 
 # 各ログの末尾を、上限の範囲で出す。件数の上限で失敗の原因が隠れないよう、エラーらしい行を含むログを先に出す。

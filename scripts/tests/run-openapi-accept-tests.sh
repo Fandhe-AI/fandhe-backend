@@ -161,16 +161,16 @@ assert_contains "2b: 失敗なら FAIL" "[FAIL] 2b:" "${out}"
 
 echo ""
 echo "===== 一時ログの置き場（scripts/lib/log-dir.sh） ====="
-# 引数: $1 終了コード、$2 ログの中身（空なら空ファイル）、$3 init_log_dir の第 2 引数。標準エラーの出力を返す。
+# 引数: $1 終了コード、$2 ログの中身（空なら空ファイル）。標準エラーの出力を返す。
 run_log_dir() {
     mkdir -p "${TMP}/a b"
     rm -rf "${TMP}/a b"/*
     TMPDIR="${TMP}/a b" bash -c '
         set -euo pipefail
         source "$1"
-        init_log_dir demo "$4"
+        init_log_dir demo
         printf "%s" "$3" >"${RUN_LOG_DIR}/x.log"
-        exit "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" "$2" "${3:-}" 2>&1 || echo "rc=$?"
+        exit "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" "$2" 2>&1 || echo "rc=$?"
 }
 assert_eq "成功なら何も表示しない" "" "$(run_log_dir 0 detail)"
 assert_eq "成功なら消す" "" "$(ls "${TMP}/a b")"
@@ -189,11 +189,6 @@ assert_eq "1 つのログは 4000 バイトまで" 4000 "$(sed -n 's/^\[x\.log\]
 out="$(run_log_dir 3 "$(printf '::error::x\r\n\033[31mred')")"
 assert_eq "行頭の命令と制御文字をそのまま出さない" "[x.log] ::error::x
 [x.log] [31mred" "$(grep '^\[x' <<<"${out}")"
-out="$(run_log_dir 3 secret-value location-only)"
-assert_contains "location-only でも場所は表示する" "詳細ログ: ${TMP}/a b/demo." "${out}"
-assert_eq "location-only なら中身を表示しない" "" "$(grep secret-value <<<"${out}" || true)"
-assert_eq "不正な第 2 引数は拒む" "エラー: init_log_dir の引数が不正です: typo
-rc=1" "$(run_log_dir 0 detail typo)"
 # 引数: $1 本文（init_log_dir の前後の処理）。log-dir.sh を source した bash で実行する。
 run_log_script() {
     TMPDIR="${TMP}" bash -c 'set -euo pipefail; source "$1"; eval "$2"' _ "${WORKSPACE_ROOT}/scripts/lib/log-dir.sh" "$1" 2>&1 || echo "rc=$?"
@@ -204,10 +199,11 @@ assert_contains "エラーを含むログを、件数の上限で省かない" "
 assert_eq "表示するログは 20 件まで" 20 "$(grep -c '^\[' <<<"${out}")"
 assert_contains "省略した件数を表示する" "ほか 6 件のログは省略" "${out}"
 assert_contains "末尾の表示で終了コードを変えない" "rc=4" "${out}"
+assert_eq "余分な引数は拒む" "エラー: init_log_dir の引数は接頭辞 1 つだけです
+rc=1" "$(run_log_script 'init_log_dir demo extra')"
 out="$(run_log_script 'trap "echo 元の後始末" EXIT; init_log_dir demo')"
 assert_contains "既存の EXIT trap があれば拒む" "EXIT trap が設定済み" "${out}"
 assert_contains "既存の EXIT trap は残る" "元の後始末" "${out}"
-assert_contains "hub-e2e は中身を表示しない設定で呼ぶ" "init_log_dir hub-e2e-accept location-only" "$(cat "${WORKSPACE_ROOT}/scripts/accept/hub-e2e-accept.sh")"
 
 echo ""
 echo "===== lib/common.sh の PASS/FAIL/SKIP 集計と終了コードの対応検証 ====="
