@@ -13,18 +13,59 @@
 //!
 //! 環境変数:
 //! - `TARGET_URL`: 接続先（例: `ws://127.0.0.1:3000/ws`）
-//! - `CONNECTIONS`（既定 1000）・`RAMP_BATCH`（既定 200）・`RAMP_DELAY_MS`（既定 50）:
-//!   目標接続数・バッチあたりの同時試行数・バッチ間の待機ミリ秒
+//! - `CONNECTIONS`（既定 1000）・`RAMP_BATCH`（既定 [`DEFAULT_RAMP_BATCH`]）・
+//!   `RAMP_DELAY_MS`（既定 50）: 目標接続数・バッチあたりの同時試行数・バッチ間の待機ミリ秒。
+//!   `bench-ws-load.sh` は OS の上限から決めた `RAMP_BATCH` を常に渡す
 //! - `HOLD_SECS`（既定 20）・`HEARTBEAT_MS`（既定 2000）: 確立後の維持秒・心拍間隔
 //! - `RESULT_JSON`: 指定時のみ、集計結果を JSON でこのパスへ書き出す
 
 use futures_util::{SinkExt, StreamExt};
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+/// 単体で起動したときの `RAMP_BATCH` の既定値（`bench-ws-load.sh` は常に明示する）。受け付け待ちの上限が小さい OS（macOS の既定は 128）でも
+/// あふれない本数にする。
+const DEFAULT_RAMP_BATCH: usize = 96;
+
+/// 接続失敗の種類ごとの件数。JSON とログの並びを固定するため `BTreeMap` を使う。
+type FailureCounts = BTreeMap<&'static str, u64>;
+
+/// 接続の失敗を、結果に出す種類の名前へ分類する。
+///
+/// OS・環境の上限による失敗（`connection_reset` / `addr_not_available` /
+/// `too_many_open_files` など）を、サーバの応答による失敗（`http_error` など）と
+/// 見分けられるようにする。
+fn connect_failure_kind(err: &WsError) -> &'static str {
+    /// Linux・macOS 共通の `EMFILE`。対応する安定版の `ErrorKind` が無い。
+    const EMFILE: i32 = 24;
+    match err {
+        WsError::Io(io) if io.raw_os_error() == Some(EMFILE) => "too_many_open_files",
+        WsError::Io(io) => match io.kind() {
+            ErrorKind::ConnectionReset => "connection_reset",
+            ErrorKind::ConnectionRefused => "connection_refused",
+            ErrorKind::ConnectionAborted => "connection_aborted",
+            ErrorKind::BrokenPipe => "broken_pipe",
+            ErrorKind::AddrNotAvailable => "addr_not_available",
+            ErrorKind::TimedOut => "timeout",
+            _ => "io_other",
+        },
+        WsError::Http(_) => "http_error",
+        WsError::Protocol(_) => "protocol_error",
+        _ => "other",
+    }
+}
+
+/// 失敗の種類と件数を JSON オブジェクトにする。キーは [`connect_failure_kind`] 等の
+/// 固定の名前だけなので、エスケープは要らない。
+fn failure_counts_json(counts: &FailureCounts) -> String {
+    let fields: Vec<String> = counts.iter().map(|(k, n)| format!("\"{k}\":{n}")).collect();
+    format!("{{{}}}", fields.join(","))
+}
 
 /// 文字列（env 値相当）を `usize` としてパースし、欠落・パース失敗時は
 /// `default` を返す純関数。
@@ -115,6 +156,8 @@ struct ConnectSummary {
     requested_connections: u64,
     connected: u64,
     failed: u64,
+    /// `failed` の種類ごとの内訳。合計は `failed` と一致する。
+    connect_failures: FailureCounts,
     /// ハンドシェイク後、`HOLD_SECS` 中に send/recv 失敗で切断された接続数。
     dropped_during_hold: u64,
     /// ハンドシェイクに成功し、`HOLD_SECS` の維持を最後まで完了できた接続数。
@@ -136,6 +179,7 @@ impl ConnectSummary {
     fn to_json(&self) -> String {
         format!(
             "{{\"target\":\"{}\",\"requested_connections\":{},\"connected\":{},\"failed\":{},\
+             \"connect_failures\":{},\
              \"dropped_during_hold\":{},\"held_completed\":{},\
              \"success_rate_percent\":{:.2},\"heartbeat_samples\":{},\"heartbeat_rtt_us\":{{\
              \"p50\":{},\"p95\":{},\"p99\":{},\"max\":{}}}}}",
@@ -143,6 +187,7 @@ impl ConnectSummary {
             self.requested_connections,
             self.connected,
             self.failed,
+            failure_counts_json(&self.connect_failures),
             self.dropped_during_hold,
             self.held_completed,
             self.success_rate_percent,
@@ -160,13 +205,13 @@ async fn main() {
     let target =
         std::env::var("TARGET_URL").unwrap_or_else(|_| "ws://127.0.0.1:3000/ws".to_string());
     let connections = env_usize("CONNECTIONS", 1000);
-    let ramp_batch = env_usize("RAMP_BATCH", 200).max(1);
+    let ramp_batch = env_usize("RAMP_BATCH", DEFAULT_RAMP_BATCH).max(1);
     let ramp_delay_ms = env_u64("RAMP_DELAY_MS", 50);
     let hold_secs = env_u64("HOLD_SECS", 20);
     let heartbeat_ms = env_u64("HEARTBEAT_MS", 2000);
 
     let connected = Arc::new(AtomicU64::new(0));
-    let failed = Arc::new(AtomicU64::new(0));
+    let connect_failures: Arc<Mutex<FailureCounts>> = Arc::default();
     let dropped_during_hold = Arc::new(AtomicU64::new(0));
     let held_completed = Arc::new(AtomicU64::new(0));
     let latencies_us: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
@@ -177,7 +222,7 @@ async fn main() {
     for i in 0..connections {
         let target = target.clone();
         let connected = connected.clone();
-        let failed = failed.clone();
+        let connect_failures = connect_failures.clone();
         let dropped_during_hold = dropped_during_hold.clone();
         let held_completed = held_completed.clone();
         let latencies_us = latencies_us.clone();
@@ -190,8 +235,12 @@ async fn main() {
             .await;
             let ws = match connect_result {
                 Ok(Ok((ws, _resp))) => ws,
-                _ => {
-                    failed.fetch_add(1, Ordering::Relaxed);
+                other => {
+                    let kind = match &other {
+                        Ok(Err(err)) => connect_failure_kind(err),
+                        _ => "timeout",
+                    };
+                    *connect_failures.lock().await.entry(kind).or_insert(0) += 1;
                     return;
                 }
             };
@@ -263,7 +312,7 @@ async fn main() {
     }
 
     let connected_n = connected.load(Ordering::Relaxed);
-    let failed_n = failed.load(Ordering::Relaxed);
+    let connect_failures = connect_failures.lock().await.clone();
     let dropped_during_hold_n = dropped_during_hold.load(Ordering::Relaxed);
     let held_completed_n = held_completed.load(Ordering::Relaxed);
     let mut lats = latencies_us.lock().await.clone();
@@ -273,7 +322,8 @@ async fn main() {
         target: target.clone(),
         requested_connections: connections as u64,
         connected: connected_n,
-        failed: failed_n,
+        failed: connect_failures.values().sum(),
+        connect_failures,
         dropped_during_hold: dropped_during_hold_n,
         held_completed: held_completed_n,
         // `HOLD_SECS` を維持し切れた接続の割合。ハンドシェイク成功率
@@ -292,6 +342,10 @@ async fn main() {
     println!("requested_connections={}", summary.requested_connections);
     println!("connected={}", summary.connected);
     println!("failed={}", summary.failed);
+    println!(
+        "connect_failures={}",
+        failure_counts_json(&summary.connect_failures)
+    );
     println!("dropped_during_hold={}", summary.dropped_during_hold);
     println!("held_completed={}", summary.held_completed);
     println!("success_rate={:.2}%", summary.success_rate_percent);
@@ -385,6 +439,7 @@ mod tests {
             requested_connections: 10,
             connected: 10,
             failed: 0,
+            connect_failures: FailureCounts::new(),
             dropped_during_hold: 0,
             held_completed: 10,
             success_rate_percent: 100.0,
@@ -400,6 +455,31 @@ mod tests {
         assert!(json.contains("\"held_completed\":10"));
         assert!(json.contains("\"dropped_during_hold\":0"));
         assert!(json.contains("\"success_rate_percent\":100.00"));
+        assert!(json.contains("\"failed\":0,\"connect_failures\":{},"));
+    }
+
+    #[test]
+    fn connect_failure_kind_separates_os_limits_from_server_errors() {
+        let io = |kind: ErrorKind| connect_failure_kind(&WsError::Io(kind.into()));
+        assert_eq!(io(ErrorKind::ConnectionReset), "connection_reset");
+        assert_eq!(io(ErrorKind::ConnectionRefused), "connection_refused");
+        assert_eq!(io(ErrorKind::AddrNotAvailable), "addr_not_available");
+        assert_eq!(io(ErrorKind::PermissionDenied), "io_other");
+        let emfile = std::io::Error::from_raw_os_error(24);
+        assert_eq!(
+            connect_failure_kind(&WsError::Io(emfile)),
+            "too_many_open_files"
+        );
+        assert_eq!(connect_failure_kind(&WsError::ConnectionClosed), "other");
+    }
+
+    #[test]
+    fn failure_counts_json_lists_kinds_in_fixed_order() {
+        let counts = FailureCounts::from([("timeout", 1), ("connection_reset", 22)]);
+        assert_eq!(
+            failure_counts_json(&counts),
+            r#"{"connection_reset":22,"timeout":1}"#
+        );
     }
 
     #[test]
@@ -412,6 +492,7 @@ mod tests {
             requested_connections: 10,
             connected: 10,
             failed: 0,
+            connect_failures: FailureCounts::new(),
             dropped_during_hold: 3,
             held_completed: 7,
             success_rate_percent: success_rate_percent(7, 10),

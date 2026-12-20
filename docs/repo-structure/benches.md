@@ -80,6 +80,7 @@
 │   │                                    # `--extra-pattern-file` でリポジトリ外から渡す）、値は出さず
 │   │                                    # `path:line:区分` のみ出す（許可リストは理由必須）。再現手順は
 │   │                                    # `benches/README.md`「再現手順と公開物」節
+│   ├── bench-ws-load.sh  # WebSocket 同時接続の負荷試験（#24・#1376）
 │   ├── bench-http.sh / bench-rss.sh / bench-footprint.sh  # RPS・負荷時 RSS・起動時間/バイナリサイズ計測。
 │                                        # `bench-http.sh` は `CPU_PROBE=1`（イシュー #613、
 │                                        # opt-in・既定 OFF）で `lib/cpu-probe.sh` 経由の

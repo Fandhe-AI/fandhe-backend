@@ -527,20 +527,37 @@ TASK-4.4（#25）でメッセージ往復レイテンシ（心拍 RTT）の perc
 
 `bench-rss.sh`（試行内複数サンプル×複数試行の中央値評価）と同じ計測思想を踏襲するが、
 HTTP（oha）ではなく WebSocket 長時間接続（専用クライアント）が対象であるため独立
-スクリプトとする。`lib/common.sh` の `median`/`to_json_array`/`write_result_json` の
+スクリプトとする。`lib/common.sh` の `median`/`write_result_json`/`validate_integer` の
 みを再利用し、`check_dependencies`/`start_server`（oha・単一 TARGET_BIN 前提）は
 使わない。
+
+### 一度に接続する本数と測定順（イシュー #1376）
+
+- **一度に接続する本数**（`RAMP_BATCH`）の既定は、OS の受け付け待ちの上限から決める。上限は
+  `min(1024, somaxconn)`（1024 はサーバの `listen` の値）で、既定はその 3/4、ただし 200 を
+  超えない。macOS の既定（`somaxconn` = 128）では 96、Linux の多くの環境（4096）では 200 になる。
+  上限を読み取れない環境では警告を出し、128 とみなす
+- **警告**: 明示した `RAMP_BATCH` が上限を超えると警告を出して続行する。製品と関係のない接続失敗
+  （主に `connection_reset`）が混じることがある
+- **失敗の種類**: 接続失敗の件数を、種類ごとに試行のログと `RESULT_JSON` の `trials` に出す
+- **測定順**: 接続数ごとに、試行 1 の fullscratch → axum → 試行 2 の fullscratch → axum … と交互に測る。
+  順番はログの「測定順」と `trials[].order` に残る
+- **過去の記録との違い**: #1376 より前は、既定が OS によらず 200 本ずつで、実装ごとにまとめて測っていた。
+  macOS では接続の速さが変わる（5,000 接続の確立は、待ち時間だけで約 1.3 秒から約 2.6 秒に延びる）。
+  過去の記録と比べるときは、記録にある `RAMP_BATCH` と測定順の違いを併記する
 
 ### 前提ツール・前提条件
 
 - `jq`・`curl`（`benches/lib/common.sh` と共通）
-- Linux（`ps -o rss=` を使用）
+- Linux または macOS（`ps -o rss=` を使用）。bash 4 以降
 - `ulimit -n` が「最大接続数 + 100」以上（クライアント・サーバは別プロセスのため
   プロセス単位の fd 上限は概ね最大接続数分で足りる。不足時はスクリプトが導入手順を
   案内して終了する。自動引き上げはしない）
 - クライアント・サーバがループバック対向のため、`/proc/sys/net/ipv4/ip_local_port_range`
   の幅が「最大接続数 + 1000」以上（PoC-7 で確認されたエフェメラルポート枯渇の再発防止。
-  Linux 既定範囲（約 28,000）で 10,000 接続は通常充足する）
+  Linux 既定範囲（約 28,000）で 10,000 接続は通常充足する）。macOS ではこの検査を省く。既定の
+  範囲は約 16,000 と狭く、10,000 接続を続けて流すと使い切って他の通信にも影響するので、
+  `CONNECTION_TIERS="1000 5000"` のように減らす
 
 ### ビルド手順（自動ビルドしない）
 
@@ -572,13 +589,18 @@ RESULT_JSON=/tmp/ws-load-result.json bash benches/bench-ws-load.sh
 | `RUNS` | `3` | 接続数ティアごとの試行回数（最低 3。中央値評価の前提） |
 | `HOLD_SECS` | `60` | 接続確立後の維持時間・秒（`crates/core` の `max_connection_lifetime` 既定 300 秒より必ず短くすること。長時間接続は委譲後の専用タスクで生存するため lifetime の影響は受けないが、心拍応答確認のため十分な保持時間を確保する） |
 | `CONNECTION_TIERS` | `"1000 5000 10000"` | 計測する接続数（空白区切り） |
-| `RAMP_BATCH` / `RAMP_DELAY_MS` | `200` / `50` | `ws-load-client` へ渡すランプアップ速度 |
+| `RAMP_BATCH` | OS の上限から決める（最大 `200`） | 一度に接続する本数（上の節を参照） |
+| `RAMP_DELAY_MS` | `50` | 次の `RAMP_BATCH` 本までの待ち時間・ミリ秒 |
+| `SOMAXCONN` | OS から読み取る | OS の受け付け待ちの上限。読み取れない環境でだけ指定する |
 | `HEARTBEAT_MS` | `2000` | 心拍間隔・ミリ秒 |
 | `SAMPLE_INTERVAL_SEC` | `1` | 負荷印加中の RSS サンプリング間隔（秒） |
 | `SUCCESS_RATE_MIN_PCT` | `99` | 確立成功率の受け入れ基準（%） |
 | `AXUM_RATIO_MAX_PCT` | `110` | 最大接続数時点の接続あたり RSS 増分・axum 比の受け入れ基準（%） |
 | `FULLSCRATCH_BIN` / `AXUM_BIN` / `CLIENT_BIN` | `target/release/examples/ws_echo` 等 | 計測対象バイナリの明示指定 |
-| `RESULT_JSON` | 未指定 | 指定時、接続数ティア別の接続あたり RSS 増分・成立率・心拍 RTT percentile（TASK-4.4）・p95 劣化率（TASK-4.4）を機械可読 JSON として書き出す |
+| `RESULT_JSON` | 未指定 | 指定時、接続数ティア別の接続あたり RSS 増分・成立率・心拍 RTT percentile（TASK-4.4）・p95 劣化率（TASK-4.4）を機械可読 JSON として書き出す。`ramp_batch` / `ramp_delay_ms` / `backlog_limit`（実効の上限）と、測定した順の `trials[]`（`order` / `trial` / `impl` / `connections` / `connected` / `failed` / `connect_failures` / `dropped_during_hold`）も含む |
+
+本体のセルフテストは `bash scripts/tests/run-bench-ws-load-tests.sh`（CI の `unsafe-triage` ジョブでも実行。
+計測・ビルドはしない）。
 
 ### 判定基準（受け入れ条件、`docs/spec/05-tasks.md` TASK-4.3）
 
