@@ -43,6 +43,7 @@
 //! [`outbox`]・[`consent`] は `docs/design/outbox-consent-integration.md` §4.1 の trait 境界で、ゲート通過**後**に
 //! ハンドラ層から呼ぶ。インメモリ実装のみを含み、PostgreSQL 実装は利用側が提供する。
 //! これらはゲートから自動では呼ばれない。[`AuditSink`]・[`OutboxStore`]・[`ConsentStore`] は利用者がハンドラから呼ぶ。
+//! 未同意のフィールドを応答から除くには [`filter_fields`] を使う。
 //! 監査フィールドの PoC-13 標準との厳密な整合は未確認。実 micro-service-hub との E2E は未実施
 //! （`docs/acceptance/req9-hub-e2e.md` の「現状」節）。
 
@@ -59,6 +60,6 @@ pub use audit::{
     AuditCategory, AuditContext, AuditEvent, AuditSink, MemoryAuditSink, TenantLookupOutcome,
 };
 pub use auth::{AuthError, Authenticator, HubClaims, TenantClaims};
-pub use consent::{ConsentError, ConsentStore, InMemoryConsentStore};
+pub use consent::{ConsentError, ConsentStore, InMemoryConsentStore, filter_fields};
 pub use gate::{NotAdmitted, TenantGate, TenantGateConfig, TenantVerified};
 pub use outbox::{InMemoryOutboxStore, OutboxError, OutboxEvent, OutboxStore};

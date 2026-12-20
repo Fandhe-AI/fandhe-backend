@@ -319,3 +319,18 @@ D は、この移行が `TenantGate` を登録しない構成（`FANDHE_BACKEND_
 リンクコストに与える影響を測る基準である。導入後に `benches/hub-nfr6-bench.sh` で再判定すること。
 依存面では、`Cargo.lock` に新しい `[[package]]` は増えていない（hub-wiring の依存エッジに
 workspace 内の `fandhe-backend-plugin-jwt` が加わっただけ）。
+
+## 同意フィルタの検証（2026-12-20、イシュー #1382）
+
+旧 REQ-9 の基準 7「未同意フィールドの取得試行が応答から 100% 除外され、同意が無いテナントでは全フィールドが
+除外される」を、`scripts/accept/hub-wiring-accept.sh` の基準 E として追加した。
+
+| 判定 | 基準 | 詳細 |
+|------|------|------|
+| PASS | E: 同意フィルタ（未同意フィールドの除外） | `cargo test -p fandhe-backend-plugin-hub-wiring --lib consent::tests::filter_fields` 全件 PASS（7 件） |
+
+- 実行環境: rustc 1.100.1 (20ddd0171 2026-11-25)、macOS
+- 同じ実行で基準 A〜C も PASS。基準 D は計測用バイナリが未ビルドのため SKIP
+- インメモリのストアに対する確認で、実データモデルでの確認は含まない（[`req9-hub-e2e.md`](req9-hub-e2e.md)）
+- 判定が `Err` のフィールドも、`Ok(true)` だけを残す実装のため除かれる。`ConsentError` は値を作れない空の enum
+  なので、`Err` の経路は実行時のテストでは確認していない

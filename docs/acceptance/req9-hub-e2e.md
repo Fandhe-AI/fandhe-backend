@@ -26,11 +26,11 @@
 | 越境 0 件 | `tests/hub_acceptance.rs` の `cross_tenant_get_by_id_is_blocked_for_all_foreign_ids`・`list_endpoint_returns_only_own_tenant_rows`、`src/outbox.rs` の `list_for_org_does_not_leak_other_tenant_events` |
 | テナントコンテキストなしで空 | `src/outbox.rs` の `list_for_org_none_returns_empty_even_with_events_present`・`list_for_org_empty_string_returns_empty` |
 | 同意の判定（1 件ごと。未登録・取り消し済み・他テナントは拒否） | `src/consent.rs` の `is_granted_default_is_false_for_unregistered_pair`・`revoke_after_grant_causes_is_granted_to_return_false`・`is_granted_does_not_leak_across_org_boundary` |
+| 未同意フィールドの除外（同意が無いテナントは全除外） | `src/consent.rs` の `filter_fields_keeps_only_granted_fields_with_values_and_order`・`filter_fields_removes_everything_for_org_without_consent`・`filter_fields_ignores_consent_of_other_org_or_service` |
 
-- 同意は 1 件ごとの判定まで、既存のテストで確認済み。項目の集合を絞る処理はこのリポジトリに未実装で、
-  確認していない
-- `scripts/accept/hub-wiring-accept.sh` が流すテストは `hub_acceptance` だけで、`src/outbox.rs` と `src/consent.rs` の
-  テストは含まない。これらは CI（`.github/workflows/ci.yml`）の workspace 全体のテストが流す
+- `scripts/accept/hub-wiring-accept.sh` が流すテストは `hub_acceptance` と `src/consent.rs` の `filter_fields` だけで、
+  `src/outbox.rs` と `src/consent.rs` の残りのテストは含まない。すべてのテストは CI
+  （`.github/workflows/ci.yml`）の workspace 全体のテストが流す
 
 ### Issue の経過（日付は日本時間）
 

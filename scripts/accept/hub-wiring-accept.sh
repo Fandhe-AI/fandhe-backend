@@ -12,6 +12,7 @@
 #      `hub_service_demo` のアプリ層オーバーヘッドを含まないリンクコスト専用の最小 example）と
 #      `oha` が揃っていれば `benches/hub-nfr6-bench.sh` で計測する。揃っていなければ
 #      判定不能として SKIP + 実行手順を案内する（自動ビルド・自動ダウンロードはしない）
+#   E: 同意フィルタ。`filter_fields` の単体テスト（`src/consent.rs`）が 1 件以上あり、全件 PASS
 #
 # 判定不能（前提ツール未導入・前提クレート未マージ等）はフェイルクローズで FAIL または SKIP とし、
 # PASS と偽らない（.claude/rules/security.md）。実行: `bash scripts/accept/hub-wiring-accept.sh`。
@@ -154,10 +155,39 @@ check_nfr6() {
     esac
 }
 
+# ---------------------------------------------------------------------------
+# E: 同意フィルタ（未同意フィールドの除外）
+# ---------------------------------------------------------------------------
+check_consent_filter() {
+    local label="E: 同意フィルタ（未同意フィールドの除外）"
+    if ! check_tool cargo "Rust ツールチェーン一式（rustup 等）"; then
+        record_skip "${label}" "cargo 未導入"
+        return
+    fi
+
+    local out status test_count
+    set +e
+    out="$(cargo test -p fandhe-backend-plugin-hub-wiring --lib consent::tests::filter_fields 2>&1)"
+    status=$?
+    set -e
+    if [ "${status}" -ne 0 ]; then
+        record_fail "${label}" "cargo test が非 0 終了: $(printf '%s\n' "${out}" | tail -15 | tr '\n' ' ')"
+        return
+    fi
+    # 名前で絞る cargo test は 0 件でも成功するため、件数も確かめる。
+    test_count="$(printf '%s\n' "${out}" | grep -oE '^test result: ok\. [0-9]+ passed' | grep -oE '[0-9]+' | head -1 || true)"
+    if [ "${test_count:-0}" -eq 0 ]; then
+        record_fail "${label}" "filter_fields のテストが 1 件も実行されていない"
+        return
+    fi
+    record_pass "${label}" "cargo test -p fandhe-backend-plugin-hub-wiring --lib consent::tests::filter_fields 全件 PASS（${test_count} 件）"
+}
+
 check_acceptance_tests
 check_wiring_reduction
 check_dependency_inversion
 check_nfr6
+check_consent_filter
 
 print_summary "REQ-9、TASK-9.5 / #65"
 exit "$(summary_exit_code)"

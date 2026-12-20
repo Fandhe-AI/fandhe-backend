@@ -15,6 +15,10 @@
 //! 制約の対象外（§4.2）。インメモリ実装は I/O を伴わないため §4.1 どおり同期 `fn`（非同期 DB クライアント
 //! では変更が必要、§4.2）。
 //!
+//! # 応答からの除外
+//!
+//! 応答を返す前に [`filter_fields`] を通すと、同意済みのフィールドだけが残る。
+//!
 //! # `OutboxStore` との関係
 //!
 //! `ConsentStore::revoke` の取り消しを他サービスへ伝播する場合は、呼び出し元が
@@ -212,9 +216,170 @@ impl ConsentStore for InMemoryConsentStore {
     }
 }
 
+/// 同意済みのフィールドだけを残し、残りを除いて入力と同じ型で返す。
+///
+/// フィールド名を `info_type` として [`ConsentStore::is_granted`] に渡し、`Ok(true)` のものだけを
+/// 残す。`Ok(false)` も `Err` も除外する（フェイルクローズ）。`org_id` が空なら `store` に
+/// 問い合わせず、空を返す。値は変えない。`Vec` では順序も保つ。
+///
+/// `Vec<(K, V)>`・`HashMap`・`BTreeMap`・`serde_json::Map` にそのまま使える。
+///
+/// # 呼び出し側の契約
+///
+/// - 見るのは最上位のフィールド名だけで、**入れ子の中は調べない**。同意済みのフィールドの値は、
+///   中に別の項目があってもそのまま残る。入れ子に別の項目がある場合は、その階層でも呼ぶこと。
+/// - フィールド名は同意項目名と完全一致で比べる（大小文字も前後の空白も区別する）。名前が違う
+///   場合は、同意項目名へ対応付けてから渡すこと。
+/// - `org_id` には [`crate::gate::TenantGate`] を通った後の値を使うこと。要求の本文やクエリの値を
+///   そのまま渡さない。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_plugin_hub_wiring::consent::{InMemoryConsentStore, filter_fields};
+///
+/// let store = InMemoryConsentStore::new();
+/// store.grant("org-a", "crm", "email");
+///
+/// let fields = vec![("email", "a@example.com"), ("phone", "000-0000")];
+/// let shared = filter_fields(&store, "org-a", "crm", fields);
+/// assert_eq!(shared, vec![("email", "a@example.com")]);
+///
+/// // 同意が 1 件も無いテナントでは、すべて除かれる。
+/// let fields = vec![("email", "b@example.com")];
+/// assert!(filter_fields(&store, "org-b", "crm", fields).is_empty());
+/// ```
+pub fn filter_fields<F, K, V>(
+    store: &(impl ConsentStore + ?Sized),
+    org_id: &str,
+    service: &str,
+    fields: F,
+) -> F
+where
+    F: IntoIterator<Item = (K, V)> + FromIterator<(K, V)>,
+    K: AsRef<str>,
+{
+    // 空の org_id のガードを `ConsentStore` の実装だけに頼らない。
+    if org_id.is_empty() {
+        return std::iter::empty().collect();
+    }
+
+    fields
+        .into_iter()
+        // `Ok(true)` 以外（`Err` を含む）はすべて除外する。
+        .filter(|(name, _)| matches!(store.is_granted(org_id, service, name.as_ref()), Ok(true)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 何を聞かれても同意済みと答える、契約違反のストア。
+    struct AlwaysGranted;
+
+    impl ConsentStore for AlwaysGranted {
+        fn is_granted(&self, _: &str, _: &str, _: &str) -> Result<bool, ConsentError> {
+            Ok(true)
+        }
+
+        fn revoke(&self, _: &str, _: &str, _: &str) -> Result<(), ConsentError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn filter_fields_keeps_only_granted_fields_with_values_and_order() {
+        let store = InMemoryConsentStore::new();
+        for name in ["zip", "email", "address"] {
+            store.grant("org-a", "crm", name);
+        }
+        store.grant("org-a", "crm", "birthday");
+        store.revoke("org-a", "crm", "birthday").unwrap();
+
+        // phone は未登録、birthday は取り消し済み。
+        let fields = vec![
+            ("zip", 1),
+            ("phone", 2),
+            ("email", 3),
+            ("birthday", 4),
+            ("address", 5),
+        ];
+        assert_eq!(
+            filter_fields(&store, "org-a", "crm", fields),
+            vec![("zip", 1), ("email", 3), ("address", 5)]
+        );
+    }
+
+    #[test]
+    fn filter_fields_removes_everything_for_org_without_consent() {
+        let store = InMemoryConsentStore::new();
+        let fields = vec![("email", 1), ("phone", 2)];
+        assert!(filter_fields(&store, "org-a", "crm", fields).is_empty());
+    }
+
+    #[test]
+    fn filter_fields_ignores_consent_of_other_org_or_service() {
+        let store = InMemoryConsentStore::new();
+        store.grant("org-b", "crm", "email");
+        store.grant("org-a", "billing", "email");
+        assert!(filter_fields(&store, "org-a", "crm", vec![("email", 1)]).is_empty());
+    }
+
+    #[test]
+    fn filter_fields_removes_everything_for_empty_org_id_even_if_store_grants() {
+        let fields = vec![("email", 1), ("phone", 2)];
+        // 空でなければ残るストアなので、除外は filter_fields 自身のガードによる。
+        assert_eq!(
+            filter_fields(&AlwaysGranted, "org-a", "crm", fields.clone()),
+            fields
+        );
+        assert!(filter_fields(&AlwaysGranted, "", "crm", fields).is_empty());
+    }
+
+    #[test]
+    fn filter_fields_matches_names_exactly() {
+        let store = InMemoryConsentStore::new();
+        store.grant("org-a", "crm", "email");
+        let fields = vec![("Email", 1), ("EMAIL", 2), (" email", 3), ("email ", 4)];
+        assert!(filter_fields(&store, "org-a", "crm", fields).is_empty());
+    }
+
+    #[test]
+    fn filter_fields_accepts_json_map_and_checks_top_level_only() {
+        let store = InMemoryConsentStore::new();
+        store.grant("org-a", "crm", "profile");
+
+        let serde_json::Value::Object(body) = serde_json::json!({
+            "profile": { "phone": "000-0000" },
+            "phone": "000-0000",
+        }) else {
+            unreachable!("object literal");
+        };
+        // 入れ子の phone は残る（doc に書いた契約）。
+        assert_eq!(
+            serde_json::Value::Object(filter_fields(&store, "org-a", "crm", body)),
+            serde_json::json!({ "profile": { "phone": "000-0000" } })
+        );
+    }
+
+    #[test]
+    fn filter_fields_accepts_std_maps_and_dyn_store() {
+        let store = InMemoryConsentStore::new();
+        store.grant("org-a", "crm", "email");
+        let store: &dyn ConsentStore = &store;
+
+        let hash = HashMap::from([("email".to_string(), 1), ("phone".to_string(), 2)]);
+        assert_eq!(
+            filter_fields(store, "org-a", "crm", hash),
+            HashMap::from([("email".to_string(), 1)])
+        );
+        let btree = std::collections::BTreeMap::from([("email", 1), ("phone", 2)]);
+        assert_eq!(
+            filter_fields(store, "org-a", "crm", btree),
+            std::collections::BTreeMap::from([("email", 1)])
+        );
+    }
 
     #[test]
     fn is_granted_default_is_false_for_unregistered_pair() {
