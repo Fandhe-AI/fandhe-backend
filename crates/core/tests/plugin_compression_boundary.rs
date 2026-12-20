@@ -931,6 +931,26 @@ impl Interceptor for HeaderInterceptor {
     }
 }
 
+/// `Date` を除く全ヘッダ行を並べ替えて返す（過不足と重複を、順序によらず比べるため）。
+fn sorted_headers(head: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = head
+        .lines()
+        .skip(1)
+        .filter(|l| !l.starts_with("Date: "))
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// gzip を復号する。gzip の終端の後に余分なバイトがあれば失敗する。
+fn gunzip(data: &[u8]) -> Vec<u8> {
+    let mut decoder = flate2::bufread::GzDecoder::new(data);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).unwrap();
+    assert!(decoder.into_inner().is_empty(), "gzip の後に余分なバイト");
+    out
+}
+
 #[tokio::test]
 async fn partial_responses_stay_identity_and_compressed_ones_have_weak_etag() {
     for (status, content_range, compressed) in [
@@ -954,26 +974,47 @@ async fn partial_responses_stay_identity_and_compressed_ones_have_weak_etag() {
             let (head, body) = split_response(&raw);
             let case = format!("{path} {status} {content_range}\n{head}");
 
-            assert!(head.contains("Vary: Accept-Encoding"), "{case}");
-            assert_eq!(
-                head.contains("Content-Encoding: gzip"),
-                compressed,
-                "{case}"
-            );
-            let want = if compressed {
-                "ETag: W/\"v1\""
-            } else {
-                "ETag: \"v1\""
+            let status_line = match status {
+                200 => "HTTP/1.1 200 OK",
+                _ => "HTTP/1.1 206 Partial Content",
             };
-            assert!(head.lines().any(|l| l == want), "{case}");
-            if !compressed {
-                let body = if path == "/stream" {
-                    dechunk(&body)
-                } else {
-                    body
-                };
-                assert_eq!(body, vec![b'x'; 2048], "{case}");
+            assert_eq!(head.lines().next(), Some(status_line), "{case}");
+
+            let framing = if path == "/stream" {
+                "Transfer-Encoding: chunked".to_string()
+            } else {
+                format!("Content-Length: {}", body.len())
+            };
+            let mut want = vec![
+                "Connection: close",
+                "Content-Type: text/plain",
+                "Vary: Accept-Encoding",
+                &framing,
+            ];
+            if compressed {
+                want.extend(["Content-Encoding: gzip", "ETag: W/\"v1\""]);
+            } else {
+                want.push("ETag: \"v1\"");
             }
+            if content_range {
+                want.push("Content-Range: bytes 0-2047/4096");
+            }
+            want.sort_unstable();
+            assert_eq!(sorted_headers(&head), want, "{case}");
+
+            let payload = if path == "/stream" {
+                assert!(body.ends_with(b"\r\n0\r\n\r\n"), "{case}");
+                dechunk(&body)
+            } else {
+                body
+            };
+            let payload = if compressed {
+                assert!(payload.len() < 2048, "{case}");
+                gunzip(&payload)
+            } else {
+                payload
+            };
+            assert_eq!(payload, vec![b'x'; 2048], "{case}");
         }
     }
 }

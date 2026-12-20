@@ -50,6 +50,25 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// `Date` 行を除いた応答の全体（ステータス行・全ヘッダ・本文）を比べる。`cors` は CORS と `Vary` のヘッダ行。
+/// - `streaming` が偽: `build_router` の `GET /todos`（`Content-Type` なし・`Content-Length` あり）
+/// - `streaming` が真: `StreamingOkHandler`（`text/plain`・chunked・`Content-Length` なし）
+fn assert_wire(response: &str, streaming: bool, cors: &str) {
+    let without_date: String = response
+        .split_inclusive("\r\n")
+        .filter(|line| !line.starts_with("Date: "))
+        .collect();
+    let want = if streaming {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n{cors}Transfer-Encoding: chunked\r\n\
+             Connection: close\r\n\r\n5\r\nchunk\r\n0\r\n\r\n"
+        )
+    } else {
+        format!("HTTP/1.1 200 OK\r\n{cors}Content-Length: 2\r\nConnection: close\r\n\r\n[]")
+    };
+    assert_eq!(without_date, want);
+}
+
 fn allowed_origin_config() -> CorsConfig {
     CorsConfig::builder()
         .allow_origin("https://app.example.com")
@@ -165,9 +184,7 @@ async fn actual_request_from_disallowed_origin_gains_only_vary() {
     let response = roundtrip(&server, request).await;
 
     // 不許可オリジンに足すのは `Vary: Origin` だけ（フェイルクローズ、ブラウザ側でブロックさせる設計）。
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert_eq!(response.matches("Vary: Origin\r\n").count(), 1);
-    assert!(!response.contains("Access-Control-Allow-Origin"));
+    assert_wire(&response, false, "Vary: Origin\r\n");
 }
 
 #[tokio::test]
@@ -180,9 +197,7 @@ async fn request_without_origin_header_gains_only_vary() {
     let request = b"GET /todos HTTP/1.1\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(!response.contains("Access-Control-Allow-Origin"));
-    assert_eq!(response.matches("Vary: Origin\r\n").count(), 1);
+    assert_wire(&response, false, "Vary: Origin\r\n");
 }
 
 #[tokio::test]
@@ -307,20 +322,7 @@ async fn streaming_response_without_origin_header_gains_only_vary() {
     let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
-    assert!(
-        response.starts_with("HTTP/1.1 200 OK\r\n"),
-        "response: {response}"
-    );
-    assert_eq!(
-        response.matches("Vary: Origin\r\n").count(),
-        1,
-        "response: {response}"
-    );
-    assert!(
-        !response.contains("Access-Control-Allow-Origin"),
-        "response: {response}"
-    );
-    assert!(response.contains("5\r\nchunk\r\n"), "response: {response}");
+    assert_wire(&response, true, "Vary: Origin\r\n");
 }
 
 #[tokio::test]
@@ -334,19 +336,7 @@ async fn streaming_response_from_disallowed_origin_gains_only_vary() {
     let request = b"GET / HTTP/1.1\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
-    assert!(
-        response.starts_with("HTTP/1.1 200 OK\r\n"),
-        "response: {response}"
-    );
-    assert_eq!(
-        response.matches("Vary: Origin\r\n").count(),
-        1,
-        "response: {response}"
-    );
-    assert!(
-        !response.contains("Access-Control-Allow-Origin"),
-        "response: {response}"
-    );
+    assert_wire(&response, true, "Vary: Origin\r\n");
 }
 
 #[tokio::test]
@@ -407,16 +397,8 @@ async fn existing_allow_origin_is_not_duplicated_on_either_path() {
             let request = format!("GET /todos HTTP/1.1\r\n{origin_line}Connection: close\r\n\r\n");
             let response = roundtrip(&server, request.as_bytes()).await;
 
-            let values: Vec<&str> = response
-                .lines()
-                .filter_map(|l| l.strip_prefix("Access-Control-Allow-Origin: "))
-                .collect();
-            assert_eq!(values, [want], "{response}");
-            assert_eq!(
-                response.matches("Vary: Origin\r\n").count(),
-                1,
-                "{response}"
-            );
+            let cors = format!("Access-Control-Allow-Origin: {want}\r\nVary: Origin\r\n");
+            assert_wire(&response, streaming, &cors);
         }
     }
 }
