@@ -1,13 +1,15 @@
-//! まとめて送る応答の書き込みに付ける時間の上限。
+//! 応答の送信に付ける時間の上限。
 //!
-//! 期限は書き込みごとに 1 つ（[`total_budget`]）で、途中で延ばさない。達したら
+//! 期限は応答ごとに 1 つ（[`total_budget`]）で、途中で延ばさない。達したら
 //! [`io::ErrorKind::TimedOut`] を返す。接続を閉じるのは呼び出し側。
-//! ストリーミング応答は対象外（`crate::server` の `write_streaming_response` が上限を持つ）。
+//!
+//! - まとめて送る応答: [`write_response`]。書き終わらなかったときに初めて期限を決める
+//! - ストリーミング応答: [`DeadlineWriter`]。開始時に期限を決め、全ての書き込みと次のチャンクの待ちで共有する
 
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::AsyncWrite;
@@ -21,6 +23,12 @@ use crate::server::{DEFAULT_WRITE_TIMEOUT, deadline_after};
 /// `min(DEFAULT_WRITE_TIMEOUT, max_lifetime)` は残す。
 fn total_budget(remaining: Duration, max_lifetime: Duration) -> Duration {
     remaining.max(DEFAULT_WRITE_TIMEOUT.min(max_lifetime))
+}
+
+/// 今から送り始める応答の期限。
+fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Duration) -> Instant {
+    let remaining = max_lifetime.saturating_sub(connection_started_at.elapsed());
+    deadline_after(total_budget(remaining, max_lifetime))
 }
 
 /// 応答 `bytes` を時間の上限つきで全て書く。
@@ -39,25 +47,78 @@ where
     S: AsyncWrite + Unpin,
 {
     write_all_within(stream, sleep, bytes, move || {
-        let remaining = max_lifetime.saturating_sub(connection_started_at.elapsed());
-        total_budget(remaining, max_lifetime)
+        response_deadline(connection_started_at, max_lifetime)
     })
 }
 
-/// [`write_response`] の本体。`total` は書き終わらなかったときに 1 回だけ呼ぶ。
+/// 応答 1 つを、作ったときに決めた期限の中で少しずつ送る。
+///
+/// 期限は変えられない。`sleep` は [`write_response`] と同じく接続で使い回すタイマーで、期限を書き換える。
+pub(crate) struct DeadlineWriter<'a, S> {
+    stream: &'a mut S,
+    sleep: Pin<&'a mut Sleep>,
+    deadline: Instant,
+}
+
+impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
+    pub(crate) fn new(
+        stream: &'a mut S,
+        sleep: Pin<&'a mut Sleep>,
+        connection_started_at: std::time::Instant,
+        max_lifetime: Duration,
+    ) -> Self {
+        Self {
+            stream,
+            sleep,
+            deadline: response_deadline(connection_started_at, max_lifetime),
+        }
+    }
+
+    /// `bytes` を全て書く。エラーは [`write_response`] と同じ。
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> impl Future<Output = io::Result<()>> {
+        let deadline = self.deadline;
+        write_all_within(self.stream, self.sleep.as_mut(), bytes, move || deadline)
+    }
+
+    /// `fut` を期限まで待つ。達したら `None`。
+    ///
+    /// `fut` が常に Ready だと `sleep` は poll されないため、待つ前に時刻も比べる。
+    pub(crate) async fn wait<F: Future>(&mut self, fut: F) -> Option<F::Output> {
+        if Instant::now() >= self.deadline {
+            return None;
+        }
+        let mut fut = std::pin::pin!(fut);
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(output) = fut.as_mut().poll(cx) {
+                return Poll::Ready(Some(output));
+            }
+            poll_deadline(self.sleep.as_mut(), self.deadline, cx).map(|()| None)
+        })
+        .await
+    }
+}
+
+/// `deadline` に達したら Ready。`sleep` に同じ期限が入っていれば入れ直さない。
+fn poll_deadline(mut sleep: Pin<&mut Sleep>, deadline: Instant, cx: &mut Context<'_>) -> Poll<()> {
+    if sleep.deadline() != deadline {
+        sleep.as_mut().reset(deadline);
+    }
+    sleep.poll(cx)
+}
+
+/// [`write_response`] と [`DeadlineWriter::write`] の本体。`deadline_at` は書き終わらなかったときに 1 回だけ呼ぶ。
 ///
 /// `async fn` にすると引数を二重に持って接続 future が大きくなるため、`poll_fn` を直接返す。
 fn write_all_within<S>(
     stream: &mut S,
     mut sleep: Pin<&mut Sleep>,
     mut rest: &[u8],
-    total: impl Fn() -> Duration,
+    deadline_at: impl Fn() -> Instant,
 ) -> impl Future<Output = io::Result<()>>
 where
     S: AsyncWrite + Unpin,
 {
     let mut deadline: Option<Instant> = None;
-    let mut armed = false;
     std::future::poll_fn(move |cx| {
         while !rest.is_empty() {
             match Pin::new(&mut *stream).poll_write(cx, rest) {
@@ -68,21 +129,15 @@ where
                         break;
                     }
                     // 常に Ready の相手では `sleep` が poll されないため、ここでも比べる。
-                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
+                    let deadline = *deadline.get_or_insert_with(&deadline_at);
                     if Instant::now() >= deadline {
                         return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
                     }
                 }
                 Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
                 Poll::Pending => {
-                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
-                    if !armed {
-                        sleep.as_mut().reset(deadline);
-                        armed = true;
-                    }
-                    return sleep
-                        .as_mut()
-                        .poll(cx)
+                    let deadline = *deadline.get_or_insert_with(&deadline_at);
+                    return poll_deadline(sleep.as_mut(), deadline, cx)
                         .map(|()| Err(io::ErrorKind::TimedOut.into()));
                 }
             }
@@ -99,13 +154,13 @@ mod tests {
     };
     use crate::plugin::UpgradeCancel;
     use crate::server::{Handler, Server, handle_connection_with_permit};
+    use crate::streaming::StreamingResponse;
     use fandhe_backend_http::request::RequestHead;
     use fandhe_backend_http::response::Response;
     use std::cell::Cell;
     use std::pin::pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::task::Context;
     use tokio::io::{AsyncRead, ReadBuf};
 
     const SEC: Duration = Duration::from_secs(1);
@@ -244,7 +299,7 @@ mod tests {
         let bytes = vec![b'x'; len];
         let fut = write_all_within(&mut peer, sleep.as_mut(), &bytes, || {
             budgets.set(budgets.get() + 1);
-            total
+            deadline_after(total)
         });
         let result = tokio::time::timeout(GUARD, fut)
             .await
@@ -375,8 +430,23 @@ mod tests {
         body: usize,
         /// 実時間でハンドラを止める長さ。
         block: Duration,
+        /// `Some` ならストリーミングで応答する。(ステータス, 本文の作り方)
+        streaming: Option<(u16, Produce)>,
         handled: Arc<AtomicUsize>,
         responded: Arc<AtomicUsize>,
+    }
+
+    /// ストリーミング応答の本文の作り方。
+    #[derive(Clone, Copy, Debug)]
+    enum Produce {
+        /// この時間の後に、`body` バイトを 1 チャンクで送って終える。
+        Once(Duration),
+        /// 何も送らず、終えもしない。
+        Never,
+        /// 間隔ごとに 1 バイトを送り続ける。
+        Every(Duration),
+        /// 待たずに送り続ける。
+        Always,
     }
 
     impl Handler for App {
@@ -386,6 +456,34 @@ mod tests {
             Box::pin(std::future::ready(
                 Response::new(200, vec![b'x'; self.body]).with_content_type("text/plain"),
             ))
+        }
+
+        fn handle_streaming(&self, _: &RequestHead, _: &[u8]) -> Option<StreamingResponse> {
+            let (status, produce) = self.streaming?;
+            self.handled.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.block);
+            let (response, writer) = StreamingResponse::channel(status, Some("text/plain"), 4);
+            let body = self.body;
+            tokio::spawn(async move {
+                match produce {
+                    Produce::Once(after) => {
+                        tokio::time::sleep(after).await;
+                        let _ = writer.send(vec![b'x'; body]).await;
+                        let _ = writer.finish().await;
+                    }
+                    Produce::Never => {
+                        std::future::pending::<()>().await;
+                        drop(writer);
+                    }
+                    Produce::Every(every) => {
+                        while writer.send(b"x".to_vec()).await.is_ok() {
+                            tokio::time::sleep(every).await;
+                        }
+                    }
+                    Produce::Always => while writer.send(b"x".to_vec()).await.is_ok() {},
+                }
+            });
+            Some(response)
         }
     }
 
@@ -559,6 +657,165 @@ mod tests {
             assert_eq!(body, "xxxxx", "{target}");
             assert_eq!(app.handled.load(Ordering::SeqCst), 1, "{target}");
             assert_eq!(got.elapsed, Duration::ZERO, "{target}");
+        }
+    }
+
+    // --- ストリーミング応答の期限 ---
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_checks_the_deadline_even_if_always_ready() {
+        let (mut peer, _) = Peer::new(b"", Accept::UpTo(usize::MAX));
+        let mut sleep = pin!(tokio::time::sleep(SEC));
+        let mut out =
+            DeadlineWriter::new(&mut peer, sleep.as_mut(), std::time::Instant::now(), SEC);
+        assert!(out.wait(std::future::ready(())).await.is_some());
+        tokio::time::advance(2 * SEC).await;
+        assert!(out.wait(std::future::ready(())).await.is_none());
+    }
+
+    const VERSIONS: [&str; 2] = ["1.0", "1.1"];
+
+    fn close_request(version: &str) -> Vec<u8> {
+        format!("GET / HTTP/{version}\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    /// `x` が `len` 個の 1 チャンクを、最後まで送ったときの本文。
+    fn streamed_body(version: &str, len: usize) -> String {
+        let data = "x".repeat(len);
+        match version {
+            "1.0" => data,
+            _ => format!("{len:X}\r\n{data}\r\n0\r\n\r\n"),
+        }
+    }
+
+    fn assert_streamed(got: &Served, version: &str, len: usize) {
+        let (head, body) = got.text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Type: text/plain"), "{head}");
+        assert!(head.contains("\r\nConnection: close"), "{head}");
+        let chunked = head.contains("\r\nTransfer-Encoding: chunked");
+        assert_eq!(chunked, version == "1.1", "{head}");
+        assert!(
+            body.eq_ignore_ascii_case(&streamed_body(version, len)),
+            "HTTP/{version}: 本文が違う（{} バイト）",
+            body.len()
+        );
+    }
+
+    /// 期限はまとめて送る応答と同じ。生存期間を過ぎた後も 1 応答分の猶予があり、次の要求は処理しない。
+    #[tokio::test(start_paused = true)]
+    async fn streaming_response_after_the_lifetime_is_still_delivered() {
+        let lifetime = Duration::from_millis(500);
+        for version in VERSIONS {
+            let app = App {
+                body: 10_000,
+                block: lifetime + Duration::from_millis(50),
+                streaming: Some((200, Produce::Once(Duration::from_millis(50)))),
+                ..App::default()
+            };
+            let input = format!("GET / HTTP/{version}\r\n\r\n").repeat(2);
+            let slow = Accept::Every(Duration::from_millis(50), 3_000);
+            let got = serve(&app, lifetime, false, input.as_bytes(), slow).await;
+            assert_streamed(&got, version, app.body);
+            assert_eq!(app.handled.load(Ordering::SeqCst), 1);
+            assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// 200 未満を置き換えた 500 も、同じ期限で送る。
+    #[tokio::test(start_paused = true)]
+    async fn replaced_streaming_response_after_the_lifetime_is_still_delivered() {
+        let lifetime = Duration::from_millis(500);
+        for version in VERSIONS {
+            let app = App {
+                block: lifetime + Duration::from_millis(50),
+                streaming: Some((100, Produce::Never)),
+                ..App::default()
+            };
+            let slow = Accept::Every(Duration::from_millis(20), 20);
+            let got = serve(&app, lifetime, false, &close_request(version), slow).await;
+            assert!(got.text.starts_with("HTTP/1.1 500 "), "{}", got.text);
+            assert!(
+                got.text.contains("\r\nContent-Length: 0\r\n"),
+                "{}",
+                got.text
+            );
+            assert!(got.text.ends_with("\r\n\r\n"), "{}", got.text);
+            assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// 1 チャンクの送信や次のチャンクまでの待ちが 30 秒を超えても、応答の期限の中なら続ける。
+    #[tokio::test(start_paused = true)]
+    async fn streaming_response_uses_the_whole_budget() {
+        for version in VERSIONS {
+            for (wait, accept) in [
+                (Duration::ZERO, Accept::Every(SEC, 1_000)),
+                (40 * SEC, Accept::UpTo(usize::MAX)),
+            ] {
+                let app = App {
+                    body: 45_000,
+                    streaming: Some((200, Produce::Once(wait))),
+                    ..App::default()
+                };
+                let got = serve(&app, 300 * SEC, false, &close_request(version), accept).await;
+                assert_streamed(&got, version, app.body);
+                assert!(got.elapsed >= 40 * SEC, "{:?}", got.elapsed);
+                assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    /// 応答を最後まで送れないまま期限が来たら、終端を送らずに閉じる。
+    fn assert_cut(app: &App, got: &Served, version: &str) {
+        assert!("HTTP/1.1 200 OK".starts_with(&got.text[..got.text.len().min(15)]));
+        assert!(!got.text.ends_with("0\r\n\r\n"), "HTTP/{version}");
+        assert_eq!(app.responded.load(Ordering::SeqCst), 0, "HTTP/{version}");
+    }
+
+    /// チャンクが届いても期限は延びない。
+    #[tokio::test(start_paused = true)]
+    async fn unfinished_streaming_response_ends_at_the_deadline() {
+        let lifetime = 60 * SEC;
+        let all = Accept::UpTo(usize::MAX);
+        for version in VERSIONS {
+            for (produce, accept) in [
+                (Produce::Never, all),
+                (Produce::Every(7 * SEC), all),
+                (Produce::Every(7 * SEC), Accept::Every(5 * SEC, 1_000)),
+                (Produce::Always, Accept::UpTo(12)),
+                (Produce::Always, Accept::Every(SEC, 100)),
+            ] {
+                let app = App {
+                    streaming: Some((200, produce)),
+                    ..App::default()
+                };
+                let got = serve(&app, lifetime, false, &close_request(version), accept).await;
+                assert!(
+                    got.elapsed > 45 * SEC && got.elapsed <= lifetime + Duration::from_millis(2),
+                    "HTTP/{version} {produce:?}: {:?}",
+                    got.elapsed
+                );
+                assert_cut(&app, &got, version);
+            }
+        }
+    }
+
+    /// 実時間。送る側も受け取る側も待たないときも、期限で止まる。
+    #[tokio::test]
+    async fn streaming_response_that_never_waits_ends_at_the_deadline() {
+        for version in VERSIONS {
+            let app = App {
+                streaming: Some((200, Produce::Always)),
+                ..App::default()
+            };
+            let lifetime = Duration::from_millis(100);
+            let all = Accept::UpTo(usize::MAX);
+            let input = close_request(version);
+            let serving = serve(&app, lifetime, false, &input, all);
+            let got = tokio::time::timeout(20 * SEC, serving).await.unwrap();
+            assert!(got.elapsed >= lifetime / 2, "{:?}", got.elapsed);
+            assert_cut(&app, &got, version);
         }
     }
 }
