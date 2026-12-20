@@ -160,11 +160,16 @@ impl Fixture {
     /// `request`（空行を含まない）と `GET /ok` を続けて送り、最初の応答が `head` だけで、次の応答が
     /// 正しいこと、`reported` が診断の全件であること、観測されたステータスを確かめる。
     async fn check(&self, request: &str, head: &str, reported: &[u16]) {
+        self.check_with_next(request, head, reported, "").await;
+    }
+
+    /// [`Self::check`] と同じ。`next` は、次の応答にだけ現れるヘッダ行。
+    async fn check_with_next(&self, request: &str, head: &str, reported: &[u16], next: &str) {
         let raw = format!("{request}\r\n\r\nGET /ok HTTP/1.1\r\nConnection: close\r\n\r\n");
         assert_eq!(
             roundtrip(&self.server, &raw, 2).await,
             format!(
-                "{head}\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                "{head}\r\nHTTP/1.1 200 OK\r\n{next}Content-Length: 2\r\nConnection: close\r\n\r\nok"
             ),
             "{request}"
         );
@@ -331,7 +336,9 @@ async fn replaced_response_keeps_cors_headers_on_finalized_paths() {
             .unwrap();
         f.server = f.server.cors(cors);
         let request = format!("GET {path} HTTP/1.1\r\nOrigin: https://app.example");
-        f.check(&request, want, &[101]).await;
+        // 次の要求は `Origin` を持たないが、許可リスト方式なので `Vary` は付く。
+        f.check_with_next(&request, want, &[101], "Vary: Origin\r\n")
+            .await;
     }
 }
 

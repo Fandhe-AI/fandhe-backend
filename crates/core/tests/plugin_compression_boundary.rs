@@ -886,3 +886,135 @@ async fn streaming_response_compress_streaming_enabled_http10_stays_uncompressed
     assert!(!head.contains("Transfer-Encoding"), "head: {head}");
     assert_eq!(body, "x".repeat(2048).into_bytes());
 }
+
+// --- 部分応答と `ETag`（イシュー #1409） ---
+
+/// 一括（`/bulk`）とストリーミング（それ以外）で、同じステータスと本文の応答を返す。
+struct DualHandler(u16);
+impl Handler for DualHandler {
+    fn handle(&self, _head: &RequestHead, _body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+        let response = Response::new(self.0, vec![b'x'; 2048]).with_content_type("text/plain");
+        Box::pin(std::future::ready(response))
+    }
+
+    fn handle_streaming(&self, head: &RequestHead, _body: &[u8]) -> Option<StreamingResponse> {
+        if head.path() == "/bulk" {
+            return None;
+        }
+        let (response, writer) = StreamingResponse::channel(self.0, Some("text/plain"), 4);
+        tokio::spawn(async move {
+            let _ = writer.send(vec![b'x'; 2048]).await;
+            let _ = writer.finish().await;
+        });
+        Some(response)
+    }
+}
+
+/// どちらの経路の応答にも `ETag` と（指定時は）`Content-Range` を付ける。
+struct HeaderInterceptor {
+    content_range: bool,
+}
+impl Interceptor for HeaderInterceptor {
+    fn name(&self) -> &'static str {
+        "etag"
+    }
+
+    fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
+        let response = response.with_header("ETag", "\"v1\"").unwrap();
+        if self.content_range {
+            response
+                .with_header("Content-Range", "bytes 0-2047/4096")
+                .unwrap()
+        } else {
+            response
+        }
+    }
+}
+
+/// `Date` を除く全ヘッダ行を並べ替えて返す（過不足と重複を、順序によらず比べるため）。
+fn sorted_headers(head: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = head
+        .lines()
+        .skip(1)
+        .filter(|l| !l.starts_with("Date: "))
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// gzip を復号する。gzip の終端の後に余分なバイトがあれば失敗する。
+fn gunzip(data: &[u8]) -> Vec<u8> {
+    let mut decoder = flate2::bufread::GzDecoder::new(data);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).unwrap();
+    assert!(decoder.into_inner().is_empty(), "gzip の後に余分なバイト");
+    out
+}
+
+#[tokio::test]
+async fn partial_responses_stay_identity_and_compressed_ones_have_weak_etag() {
+    for (status, content_range, compressed) in [
+        (200, false, true),
+        (200, true, false),
+        (206, false, false),
+        (206, true, false),
+    ] {
+        for path in ["/bulk", "/stream"] {
+            let config = CompressionConfig::builder()
+                .compress_streaming(true)
+                .build();
+            let server = Server::new()
+                .handler(DualHandler(status))
+                .interceptor(HeaderInterceptor { content_range })
+                .compression(config);
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+            );
+            let raw = roundtrip_raw(&server, request.as_bytes()).await;
+            let (head, body) = split_response(&raw);
+            let case = format!("{path} {status} {content_range}\n{head}");
+
+            let status_line = match status {
+                200 => "HTTP/1.1 200 OK",
+                _ => "HTTP/1.1 206 Partial Content",
+            };
+            assert_eq!(head.lines().next(), Some(status_line), "{case}");
+
+            let framing = if path == "/stream" {
+                "Transfer-Encoding: chunked".to_string()
+            } else {
+                format!("Content-Length: {}", body.len())
+            };
+            let mut want = vec![
+                "Connection: close",
+                "Content-Type: text/plain",
+                "Vary: Accept-Encoding",
+                &framing,
+            ];
+            if compressed {
+                want.extend(["Content-Encoding: gzip", "ETag: W/\"v1\""]);
+            } else {
+                want.push("ETag: \"v1\"");
+            }
+            if content_range {
+                want.push("Content-Range: bytes 0-2047/4096");
+            }
+            want.sort_unstable();
+            assert_eq!(sorted_headers(&head), want, "{case}");
+
+            let payload = if path == "/stream" {
+                assert!(body.ends_with(b"\r\n0\r\n\r\n"), "{case}");
+                dechunk(&body)
+            } else {
+                body
+            };
+            let payload = if compressed {
+                assert!(payload.len() < 2048, "{case}");
+                gunzip(&payload)
+            } else {
+                payload
+            };
+            assert_eq!(payload, vec![b'x'; 2048], "{case}");
+        }
+    }
+}

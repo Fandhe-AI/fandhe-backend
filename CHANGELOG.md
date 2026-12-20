@@ -12,6 +12,7 @@
 ### Added
 
 - `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
+- `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
 
 ### Fixed
 
@@ -32,6 +33,27 @@
   報告するようにしました（#1408）。200 未満と同じ扱いです。`Response::replace_non_final` も 999 を超える値を置き換えます。
 - `fandhe-backend-plugin-websocket`: 受理判定フックが 999 を超えるステータスで拒否したとき、400 ではなく空の 500 を返し、
   `WsError::NonFinalRejection` を返すようにしました（#1408）。
+- `fandhe-backend-plugin-compression`: 部分応答（`206`、または `Content-Range` 付き）を圧縮しないようにし、圧縮した応答の強い `ETag` を
+  弱い `ETag`（`W/` 付き）に変えるようにしました（#1409、RFC 9110 14.4・8.8.3）。一括でもストリーミングでも同じです。
+  既に弱い `ETag` と、圧縮しない応答の `ETag` は変わりません。部分応答にも、`Content-Type` が圧縮の対象なら `Vary: Accept-Encoding` を付けます。
+  - **`If-Match` を使っている場合**: `If-Match` は強い比較なので、圧縮した応答で受け取った弱い `ETag` は一致しません（`412` になります）。
+    更新の前提に使う `ETag` は、圧縮しない応答（`Accept-Encoding: identity`、または対象外の `Content-Type`）で渡してください。
+  - `If-None-Match` を文字列の完全一致で比べているハンドラは、`W/` を除いて比べる（弱い比較）ように直してください。
+- `fandhe-backend-plugin-cors`: 許可リスト方式（`allow_origin`）の応答に、`Origin` の有無や可否によらず `Vary: Origin` を付けるようにしました（#1410）。
+  従来は許可した `Origin` への応答だけでした。`preflight_response` の `403`・`405` にも付きます。
+  既存の `Vary` とは重複しません。`allow_any_origin` では付けません。
+  - 例外: ゲートの拒否応答と、`options_fallback` を配線していないときのプリフライトの `405` には付きません。
+- `fandhe-backend-plugin-cors`: ハンドラや `Interceptor` が `Access-Control-Allow-Origin` を付けていれば、同じヘッダの行を足さないようにしました（#1410）。
+  - 許可リスト方式で、リストにあるオリジンへの応答: 既存の値が `*` かそのオリジンなら、そのオリジンの 1 行にまとめます。
+    ほかの値なら、このヘッダを出しません。
+  - 許可リスト方式で、`Origin` がない要求やリストにないオリジンへの応答: 従来どおり、既存の値をそのまま残します。
+  - `allow_any_origin`: 既存の値をそのまま残します。
+  - 設定が許可したオリジンへの応答で、既存の `Access-Control-Allow-Origin` を使うとき、`Access-Control-Allow-Credentials` は
+    `allow_credentials` の設定に従います。
+- `fandhe-backend-plugin-static`: `GET` の判定を、`Router` や `HEAD` と同じ大文字の完全一致にしました（#1411）。
+  `get` や `Get` の要求には静的ファイルを返さず、既定の `Handler` に渡します。
+- `fandhe-backend-plugin-tracing`: ログに出す `path` の C1 制御文字（U+0085 を含む）・U+2028・U+2029 を、`\u{85}` の形にエスケープする
+  ようにしました（#1411）。日本語などの文字や `%` 表記の出力は変わりません。
 
 ## [0.7.2] - 2026-12-20
 

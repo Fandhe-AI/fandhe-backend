@@ -32,6 +32,7 @@
 | `Response::with_allow(AllowedMethods)` | method | 405 応答用 `Allow` ヘッダ。構築時検証済み専用型のみ受理 |
 | `Response::with_header(name, value)` | method | 検証付き任意ヘッダ追加（追記セマンティクス）。`Result<Self, HeaderError>` |
 | `Response::header(name)` | method | 設定済みヘッダの読み取り（大小文字無視、後処理型プラグイン用） |
+| `Response::take_headers(name)` | method | `with_header` で追加した同名ヘッダをすべて取り除き、値を追加順に `Vec<String>` で返す（大小文字無視、後処理型プラグイン用） |
 | `Response::with_set_cookie(SetCookie)` | method | 検証済み `Set-Cookie` を infallible に追加。複数回呼び出しで複数行 |
 | `Response::with_vary(field_name)` | method | すべての `Vary` 行と `*` を考慮し大小文字無視で重複なく新しい行を追加。`Result<Self, HeaderError>` |
 | `Response::with_no_store()` | method | `Cache-Control: no-store` を何度呼んでも 1 つだけ付与（既存ディレクティブは保持） |
