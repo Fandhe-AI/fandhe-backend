@@ -9,11 +9,10 @@
 
 次の版に入る変更をここに書く。
 
-## [0.7.2]（未公開・準備中）
+## [0.7.2] - 2026-12-20
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.12 節）。
 不具合の修正だけを含みます。新設クレートはありません。変更があるのは `fandhe-backend-core` と `fandhe-backend-plugin-websocket` です。
-crates.io にはまだ公開していません。公開日は公開の完了後に見出しへ書きます（同 7.12 節・8 節のチェックリスト参照）。
 
 ### Fixed
 
