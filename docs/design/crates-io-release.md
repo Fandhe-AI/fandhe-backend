@@ -914,12 +914,14 @@ v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change �
       すべて 0.7.0 に揃っている（2026-12-20 実施済み）
 - [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-20）
 - [x] `cargo semver-checks --workspace --baseline-version 0.6.1 --release-type patch`（既定と `--all-features`）が
-      検出した破壊的変更が、すべて `CHANGELOG.md` にある（2026-12-20。`plugin-cors` の `is_preflight` の「削除」は、
+      検出した破壊的変更が、すべて `CHANGELOG.md` にある（2026-12-20。実際のバンプは minor だが、0.x の minor は
+      破壊的変更を許すため `minor` を渡すと検出されない。漏れなく洗い出すために `patch` を渡した。`plugin-cors` の `is_preflight` の「削除」は、
       `fandhe-backend-http` からの再公開を道具が追えないための誤検出で、パスとシグネチャは同じ）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
 - [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
 - [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.7.0 が crates.io の index に反映される
 - [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
+- [ ] 公開後、`CHANGELOG.md` の `[0.7.0]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
 - [ ] 公開後、現行公開版の表記と「公開版 0.6.1 には含まれない」の注記を更新する
 
 ## 参照
