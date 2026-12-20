@@ -70,7 +70,7 @@ pub fn encode_terminator(out: &mut Vec<u8>) {
 
 /// 1 リクエストで許容するチャンク数の上限の下限値（既定の本文の上限での値）。
 ///
-/// 実際の上限は `max(MAX_CHUNK_COUNT, max_body_bytes / 64)`。`max_body_bytes` は
+/// 実際の上限は [`max_chunk_count`]（`max(MAX_CHUNK_COUNT, max_body_bytes / 64)`）。`max_body_bytes` は
 /// [`ChunkedDecoder::with_max_body_bytes`] の値で、終端のチャンクは数えない。
 pub const MAX_CHUNK_COUNT: u64 = 16_384;
 
@@ -78,6 +78,28 @@ pub const MAX_CHUNK_COUNT: u64 = 16_384;
 ///
 /// 既定の本文の上限（1 MiB）を割ると、ちょうど [`MAX_CHUNK_COUNT`] になる。
 const BYTES_PER_CHUNK: u64 = 64;
+
+/// 本文の上限が `max_body_bytes` のときのチャンク数の上限（終端のチャンクは数えない）。
+///
+/// `max(MAX_CHUNK_COUNT, max_body_bytes / 64)`。上限を超えて受け取れるチャンクは、本文の上限
+/// 64 バイトあたり 1 つまでなので、1 要求の復号の処理量は本文の上限に比例する
+/// （根拠: `docs/design/chunked-limits.md`）。
+///
+/// ```
+/// use fandhe_backend_http::chunked::{MAX_CHUNK_COUNT, max_chunk_count};
+///
+/// assert_eq!(max_chunk_count(1024 * 1024), MAX_CHUNK_COUNT);
+/// assert_eq!(max_chunk_count(64 * 1024 * 1024), 1024 * 1024);
+/// ```
+#[must_use]
+pub const fn max_chunk_count(max_body_bytes: u64) -> u64 {
+    let scaled = max_body_bytes / BYTES_PER_CHUNK;
+    if scaled > MAX_CHUNK_COUNT {
+        scaled
+    } else {
+        MAX_CHUNK_COUNT
+    }
+}
 
 /// chunk-size 行（chunk 拡張込み）として許容する最大バイト数。
 ///
@@ -233,7 +255,7 @@ impl ChunkedDecoder {
             line_buf: Vec::new(),
             total_decoded: 0,
             chunk_count: 0,
-            max_chunks: MAX_CHUNK_COUNT.max(max_body_bytes / BYTES_PER_CHUNK),
+            max_chunks: max_chunk_count(max_body_bytes),
             max_body_bytes,
         }
     }
@@ -796,6 +818,23 @@ mod tests {
                     .try_for_each(|&b| decoder.decode(&[b], &mut out).map(|_| ()));
                 assert_eq!(split, want, "{byte:#x} {before}");
             }
+        }
+    }
+
+    #[test]
+    fn max_chunk_count_is_one_per_64_body_bytes_above_the_default() {
+        for (max_body_bytes, want) in [
+            (0, MAX_CHUNK_COUNT),
+            (MAX_BODY_BYTES, MAX_CHUNK_COUNT),
+            (MAX_BODY_BYTES + 64, MAX_CHUNK_COUNT + 1),
+            (64 * 1024 * 1024, 1024 * 1024),
+            (u64::MAX, u64::MAX / 64),
+        ] {
+            assert_eq!(max_chunk_count(max_body_bytes), want, "{max_body_bytes}");
+        }
+        // 上限を超えて受け取れるチャンクは、本文の上限 64 バイトあたり 1 つを超えない。
+        for max_body_bytes in [MAX_BODY_BYTES, 3 * MAX_BODY_BYTES + 5, 1 << 40] {
+            assert!(max_chunk_count(max_body_bytes) * 64 <= max_body_bytes.max(MAX_BODY_BYTES));
         }
     }
 }

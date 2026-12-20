@@ -13,6 +13,7 @@
 
 - `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
 - `fandhe-backend-http`: 本文を送らない応答（1xx・204・205・304）を判定する `Response::omits_content` を追加しました（#1408）。
+- `fandhe-backend-http`: 本文の上限からチャンク数の上限を求める `chunked::max_chunk_count` を追加しました（#1407）。
 - `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
 
 ### Fixed

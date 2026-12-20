@@ -202,7 +202,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | `MAX_HEADER_BYTES` | 16 KiB | `request` | `ParseError::HeaderSectionTooLarge` |
 | `MAX_HEADER_COUNT` | 100 | `request` | `ParseError::TooManyHeaders` |
 | `MAX_BODY_BYTES` | 1 MiB（既定、`Server::max_body_bytes` で上書き可） | `body` | `BodyError::BodyTooLarge` / `ChunkedError::BodyTooLarge` |
-| `MAX_CHUNK_COUNT` | 16,384（上限の下限値。実際の上限は `max(16,384, max_body_bytes / 64)` で、終端のチャンクは数えない） | `chunked` | `ChunkedError::TooManyChunks` |
+| `MAX_CHUNK_COUNT` | 16,384（上限の下限値。実際の上限は `max_chunk_count(max_body_bytes)` = `max(16,384, max_body_bytes / 64)` で、終端のチャンクは数えない。根拠は `docs/design/chunked-limits.md`） | `chunked` | `ChunkedError::TooManyChunks` |
 | `MAX_CHUNK_LINE_BYTES` | 256 | `chunked` | `ChunkedError::ChunkLineTooLong` |
 | `MAX_QUERY_BYTES` | 8 KiB | `query` | `QueryError::QueryTooLong` |
 | `MAX_QUERY_PAIRS` | 256 | `query` | `QueryError::TooManyPairs` |
