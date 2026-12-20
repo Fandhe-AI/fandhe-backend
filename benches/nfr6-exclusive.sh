@@ -2,7 +2,7 @@
 # NFR-6（docs/spec/archive/04-requirements.pre-behavior.md）専有計測 wrapper。
 #
 # 役割: `benches/lib/exclusive.sh` の専有実行枠（flock 相互排他・静穏確認・環境スナップショット）を取得してから
-#   `benches/{webrtc,graphql,hub}-nfr6-bench.sh` を順次実行し、`scripts/accept/lib/nfr6-ratio.sh` の
+#   `benches/*-nfr6-bench.sh`（対象は `TARGETS`）を順次実行し、`scripts/accept/lib/nfr6-ratio.sh` の
 #   `evaluate_nfr6_ratio` で PASS/WARN/FAIL を確定する。REQ-5・REQ-8・REQ-9 の NFR-6 は host contention で
 #   振れて確定できないため（`benches/reports/task-9.5-hub-wiring-performance.md` 診断）。
 # 前提: 各対象の release バイナリを事前にビルドしておく（自動ビルドしない。個々の `*-nfr6-bench.sh` が存在検査する）。
@@ -11,9 +11,10 @@
 #   cargo build --release -p fandhe-backend-core --example graphql_nfr6 --features graphql
 #   cargo build --release -p fandhe-backend-plugin-hub-wiring --example hub_link_only
 #   cargo build --release -p fandhe-backend-plugin-jwt --example jwt_gate_server  # TARGETS=jwt のとき
+#   cargo build --release -p fandhe-backend-core --example openapi_nfr6 --no-default-features --features openapi  # TARGETS=openapi のとき
 # 呼び出し元: 人間が `bash benches/nfr6-exclusive.sh` として直接実行する（CI 常設ジョブには組み込まない。
 #   self-hosted runner 負荷抑制方針、.claude/rules/ci.md）。対象は `TARGETS`（既定 "webrtc graphql hub"。
-#   `jwt` は opt-in で `TARGETS=jwt`）で選択できる。
+#   `jwt`・`openapi` は opt-in で `TARGETS=openapi` のように指定する）で選択できる。
 # 終了コード: 0 = 全対象を計測・判定確定（PASS/WARN/FAIL いずれでも判定を偽らず記録する。FAIL 残存時も 0。
 #   判定確定が本スクリプトの責務で、結果の是非は人間レビューが担う）。
 #   `FANDHE_BACKEND_NFR6_BLOCKED_EXIT_CODE`（既定 2） = 静穏未達またはロック取得不能で計測不能
@@ -36,6 +37,7 @@ declare -A BENCH_SCRIPT=(
     [graphql]="graphql-nfr6-bench.sh"
     [hub]="hub-nfr6-bench.sh"
     [jwt]="jwt-nfr6-bench.sh"
+    [openapi]="openapi-nfr6-bench.sh"
 )
 
 release_exclusive_lock_on_exit() {

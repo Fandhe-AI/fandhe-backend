@@ -277,6 +277,12 @@ required-features = ["websocket"]
 name = "ws_nfr6"
 required-features = ["websocket"]
 
+# `examples/openapi_nfr6.rs`（イシュー #1385）は `openapi` feature 限定の `Server::openapi` を使うため、
+# feature 無効時にコンパイル対象へ入らないよう `required-features` でゲートする。
+[[example]]
+name = "openapi_nfr6"
+required-features = ["openapi"]
+
 # `examples/cors_demo.rs`（イシュー #305）は `fandhe-backend-plugin-cors`（optional dep）を
 # 直接使うため、`cors` feature 無効時に `cargo build --workspace --all-targets` 等が
 # コンパイル対象へ含めて失敗しないよう `required-features` で明示的にゲートする
