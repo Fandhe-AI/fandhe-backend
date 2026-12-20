@@ -56,6 +56,7 @@ pub(crate) async fn close_write_and_drain<S>(
     let mut scratch = vec![0u8; DRAIN_BUFFER_BYTES.min(max_bytes)];
     let mut left = max_bytes;
     // 常に Ready を返す相手では `sleep` が poll されないため、期限は read ごとにも比べる。
+    // 他のタスクへは、tokio のソケットの read が協調予算を使い切ったときに譲る。
     while left > 0 && Instant::now() < deadline {
         let want = scratch.len().min(left);
         let mut chunk = ReadBuf::new(&mut scratch[..want]);
@@ -250,6 +251,24 @@ mod tests {
         );
     }
 
+    /// `Date` 以外のヘッダが決まった 2 つだけで、本文が空のエラー応答であることを確かめる。
+    fn assert_empty_error(written: &[u8], code: &str) {
+        let text = std::str::from_utf8(written).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let (status, headers) = head.split_once("\r\n").unwrap();
+        assert!(status.starts_with(&format!("HTTP/1.1 {code} ")), "{text:?}");
+        let others: Vec<_> = headers
+            .split("\r\n")
+            .filter(|line| !line.starts_with("Date: "))
+            .collect();
+        assert_eq!(
+            others,
+            ["Content-Length: 0", "Connection: close"],
+            "{text:?}"
+        );
+        assert_eq!(body, "", "{text:?}");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn every_error_status_closes_write_side_then_drains_to_eof() {
         let many_headers = format!("GET / HTTP/1.1\r\n{}\r\n", "A: b\r\n".repeat(200));
@@ -272,16 +291,7 @@ mod tests {
         for (status, request) in cases {
             let rest = 100_000;
             let (rec, elapsed) = run(&Server::new(), request, Tail::Flood(rest), Fault::None).await;
-            let text = String::from_utf8_lossy(&rec.written).into_owned();
-            assert!(
-                text.starts_with(&format!("HTTP/1.1 {status} ")),
-                "{status}: {text}"
-            );
-            assert!(
-                text.ends_with("\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                "{status}: {text}"
-            );
-            assert!(!text.contains("Content-Type"), "{status}: {text}");
+            assert_empty_error(&rec.written, status);
             assert_eq!(
                 rec.ops,
                 [
@@ -351,7 +361,7 @@ mod tests {
             Server::new().linger_max_bytes(0),
         ] {
             let (rec, elapsed) = run(&server, TOO_LARGE, Tail::Stall, Fault::None).await;
-            assert!(rec.written.starts_with(b"HTTP/1.1 413 "));
+            assert_empty_error(&rec.written, "413");
             assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Drop]);
             assert_eq!(elapsed, Duration::ZERO);
         }

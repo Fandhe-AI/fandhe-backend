@@ -99,11 +99,19 @@ fn send_while_reading(addr: SocketAddr, request: &[u8]) -> io::Result<Vec<u8>> {
 
 fn assert_complete_413(label: &str, result: io::Result<Vec<u8>>) {
     let bytes = result.unwrap_or_else(|e| panic!("{label}: 応答の前に接続が切れた: {e}"));
+    assert_empty_error(label, "413", bytes);
+}
+
+/// `Date` 以外のヘッダが決まった 2 つだけで、本文が空のエラー応答であることを確かめる。
+fn assert_empty_error(label: &str, code: &str, bytes: Vec<u8>) {
     let text = String::from_utf8(bytes).unwrap();
     let (head, body) = text.split_once("\r\n\r\n").unwrap();
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap();
-    assert!(status.starts_with("HTTP/1.1 413 "), "{label}: {text:?}");
+    assert!(
+        status.starts_with(&format!("HTTP/1.1 {code} ")),
+        "{label}: {text:?}"
+    );
     let (date, others): (Vec<_>, Vec<_>) = lines.partition(|line| line.starts_with("Date: "));
     assert_eq!(date.len(), 1, "{label}: {text:?}");
     assert_eq!(
@@ -204,7 +212,7 @@ fn hold_after_error(addr: SocketAddr) -> TcpStream {
     stream.write_all(b"BROKEN\r\n\r\n").unwrap();
     let mut out = Vec::new();
     stream.read_to_end(&mut out).unwrap();
-    assert!(out.starts_with(b"HTTP/1.1 400 "));
+    assert_empty_error("誤った要求", "400", out);
     stream
 }
 
