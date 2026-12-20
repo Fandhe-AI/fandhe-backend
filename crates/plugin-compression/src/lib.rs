@@ -5,11 +5,13 @@
 //!
 //! - 配線: コアが `compression` feature 有効時のみ [`plan_compression`] → [`compress_body`] → [`attach_compressed`] を CORS の後に呼ぶ。
 //!   本クレートは `fandhe-backend-core` に依存しない（循環回避。依存方向: server → routes → http::*）。
-//! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204 以外 (3) 実効 `Content-Type` が
+//! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204 以外で、部分応答（206 または
+//!   `Content-Range` 付き）ではない (3) 実効 `Content-Type` が
 //!   圧縮対象 (4) body が最小サイズ以上 (5) `Accept-Encoding` が gzip 受理 (6) `Content-Encoding`
 //!   未設定、をすべて満たす場合のみ圧縮する。判定不能は無改変で返す（identity は常に安全）。
 //! - `Vary`: (3)(4) を満たした時点で、圧縮の成否に関わらず `Vary: Accept-Encoding` を付与する（既存の `Vary` 行・
-//!   `Vary: *` は考慮し重複させない）。圧縮結果が元 body 以上の大きさなら（空の場合も）元のレスポンスを返す。
+//!   `Vary: *` は考慮し重複させない）。部分応答には (3) だけで付ける（サイズは見ない）。圧縮結果が元 body 以上の大きさなら（空の場合も）元のレスポンスを返す。
+//! - `ETag`: 圧縮した応答でだけ、強い値に `W/` を付けて弱くする。既に弱い値と、圧縮しない応答の値は変えない。
 //! - BREACH 類似の情報漏洩リスク: 秘密と攻撃者制御の入力が同一の圧縮応答に混在すると圧縮後サイズから漏れうる。
 //!   opt-in で、該当箇所は [`CompressionConfigBuilder::compressible_types`] で除外するか feature を無効化する。
 //! - CPU コスト: 巨大 body の gzip は同期 CPU 処理のため [`plan_compression`]・[`compress_body`]・
@@ -398,9 +400,33 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
 /// ヘルパ（`crates/plugin-cors` の同名ヘルパと同一パターン）。
 /// `with_header` は失敗時に `self` を返さない契約のため、呼び出し前に
 /// `Response` を複製し、失敗時はその複製（変更前の状態）を返す。
-fn try_add_header(response: Response, name: &str, value: impl Into<String>) -> Response {
+/// body は複製の前に取り出し、コピーしない。
+fn try_add_header(mut response: Response, name: &str, value: impl Into<String>) -> Response {
+    let body = std::mem::take(&mut response.body);
     let fallback = response.clone();
-    response.with_header(name, value).unwrap_or(fallback)
+    let mut response = response.with_header(name, value).unwrap_or(fallback);
+    response.body = body;
+    response
+}
+
+/// gzip に置き換える応答の `ETag` を弱くする（RFC 9110 8.8.1。圧縮の前後で本文のバイト列が変わるため）。
+/// `W/` で始まる値はそのまま残す。`Content-Encoding: gzip` を付ける経路だけが呼ぶ。
+fn weaken_etag(mut response: Response) -> Response {
+    for etag in response.take_headers("etag") {
+        let etag = if etag.starts_with("W/") {
+            etag
+        } else {
+            format!("W/{etag}")
+        };
+        response = try_add_header(response, "ETag", etag);
+    }
+    response
+}
+
+/// 部分応答（`206`、または `Content-Range` 付き）か。範囲は圧縮前の表現の位置を指すため、
+/// 本文を圧縮すると範囲と食い違う（RFC 9110 14.4）。
+fn is_partial(response: &Response) -> bool {
+    response.status == 206 || response.header("content-range").is_some()
 }
 
 /// `Response::with_vary` の `Err` を「`Vary` を付与しない」側へ倒すヘルパ
@@ -410,9 +436,12 @@ fn try_add_header(response: Response, name: &str, value: impl Into<String>) -> R
 /// 重複付与を避ける（`crates/http` の公開補助）。失敗時に `self` を返さない
 /// 契約のため `try_add_header` と同様に複製へ倒す。`Err` は不正なトークン時
 /// のみで、定数 `"Accept-Encoding"` では起きない。
-fn try_add_vary(response: Response, field_name: &str) -> Response {
+fn try_add_vary(mut response: Response, field_name: &str) -> Response {
+    let body = std::mem::take(&mut response.body);
     let fallback = response.clone();
-    response.with_vary(field_name).unwrap_or(fallback)
+    let mut response = response.with_vary(field_name).unwrap_or(fallback);
+    response.body = body;
+    response
 }
 
 /// gzip コンテナ形式で `data` を圧縮する（イシュー #468 で公開化）。
@@ -520,7 +549,9 @@ pub fn plan_compression(
     let content_type_ok = response
         .header("content-type")
         .is_some_and(|ct| config.matches_content_type(ct));
-    let size_ok = response.body.len() >= config.min_size;
+    // 部分応答の本文の長さは全体の長さではないため、サイズでは判定しない。
+    let partial = is_partial(&response);
+    let size_ok = partial || response.body.len() >= config.min_size;
     if !(content_type_ok && size_ok) {
         return CompressionPlan::Skip(response);
     }
@@ -531,6 +562,12 @@ pub fn plan_compression(
     // （CORS 由来の `Vary: Origin` 等とは別行で共存、`Response::with_vary`、
     // イシュー #461・#830）。
     let response = try_add_vary(response, "Accept-Encoding");
+
+    // 部分応答は圧縮しない。`Vary` は、全体を返す 200 に付くものを省けないため付けておく
+    // （RFC 9110 15.3.7）。
+    if partial {
+        return CompressionPlan::Skip(response);
+    }
 
     // 条件 6: 二重圧縮防止。
     if response.header("content-encoding").is_some() {
@@ -551,13 +588,13 @@ pub fn plan_compression(
 /// 圧縮結果が空（圧縮失敗）または元 body 以上の場合は、`Content-Encoding`
 /// を付与せず `response` を無改変のまま返す（フェイルセーフ）。`Content-Encoding: gzip` の付与は
 /// この関数（圧縮成功が確定した経路）のみで行うため、「gzip を広告して
-/// identity body を送る」不整合は構造上起こらない。
+/// identity body を送る」不整合は構造上起こらない。圧縮した応答の強い `ETag` は弱い `ETag` に変える。
 #[must_use]
 pub fn attach_compressed(response: Response, compressed: Vec<u8>) -> Response {
     if compressed.is_empty() || compressed.len() >= response.body.len() {
         return response;
     }
-    let mut response = try_add_header(response, "Content-Encoding", "gzip");
+    let mut response = weaken_etag(try_add_header(response, "Content-Encoding", "gzip"));
     response.body = compressed;
     response
 }
@@ -620,13 +657,14 @@ impl StreamingGzipEncoder {
 /// 次をすべて満たす場合のみ `Content-Encoding: gzip` を付与し `Some(StreamingGzipEncoder)` を返す:
 ///
 /// - (a) `config.compress_streaming()` が有効（既定 `false`、opt-in）
-/// - (b) ステータスが 2xx かつ非 bodyless（[`Response::is_bodyless_status`]、1xx・204・304 を包含）
+/// - (b) ステータスが 2xx かつ非 bodyless（[`Response::is_bodyless_status`]、1xx・204・304 を包含）で、
+///   部分応答（206 または `Content-Range` 付き）ではない
 /// - (c) 実効 `Content-Type` が圧縮対象リストに一致
 /// - (d) `Content-Encoding` が未設定（二重圧縮防止）
 /// - (e) [`accepts_gzip`] が `true`
 ///
-/// (a)〜(c) が成立した時点で圧縮成否に関わらず `Vary: Accept-Encoding` を付与する
-/// （[`plan_compression`] と同一規則）。`min_size` は総 body 長が未知のため適用しない。
+/// (a)〜(c) が成立した時点で圧縮成否に関わらず `Vary: Accept-Encoding` を付与し（部分応答にも付ける）、
+/// 圧縮するときは強い `ETag` を弱くする（[`plan_compression`] と同一規則）。`min_size` は総 body 長が未知のため適用しない。
 ///
 /// # 呼び出し契約（HTTP/1.1 chunked 経路専用）
 ///
@@ -680,6 +718,11 @@ pub fn begin_streaming_compression(
     // #461・#830）。
     let response = try_add_vary(response, "Accept-Encoding");
 
+    // 部分応答は圧縮しない（`plan_compression` と同一規則）。
+    if is_partial(&response) {
+        return (response, None);
+    }
+
     // 条件 (d): 二重圧縮防止。
     if response.header("content-encoding").is_some() {
         return (response, None);
@@ -690,7 +733,7 @@ pub fn begin_streaming_compression(
         return (response, None);
     }
 
-    let response = try_add_header(response, "Content-Encoding", "gzip");
+    let response = weaken_etag(try_add_header(response, "Content-Encoding", "gzip"));
     (response, Some(StreamingGzipEncoder::new()))
 }
 
@@ -1248,5 +1291,112 @@ mod tests {
         assert_eq!(result.header("content-encoding"), Some("br"));
         assert_eq!(result.header("vary"), Some("Accept-Encoding"));
         assert!(encoder.is_none());
+    }
+
+    /// 最小サイズ 1 の設定で必ず圧縮対象になる大きさの応答。
+    fn plain_response(status: u16) -> Response {
+        Response::new(status, "x".repeat(256).into_bytes()).with_content_type("text/plain")
+    }
+
+    /// `name` の値を全行集める（重複の検出用）。
+    fn header_lines(res: &Response, name: &str) -> Vec<String> {
+        head_text(&res.serialize(false))
+            .lines()
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn pipeline_leaves_partial_responses_uncompressed_but_declares_vary() {
+        let config = CompressionConfig::builder().min_size(1).build();
+        let ranged = |status| {
+            plain_response(status)
+                .with_header("Content-Range", "bytes 0-255/1000")
+                .unwrap()
+                .with_header("ETag", "\"v1\"")
+                .unwrap()
+        };
+        for response in [plain_response(206), ranged(206), ranged(200)] {
+            let result = run_pipeline(&gzip_head(), &config, response.clone());
+            assert_eq!(result.body, response.body);
+            assert_eq!(result.header("content-encoding"), None);
+            assert_eq!(result.header("etag"), response.header("etag"));
+            assert_eq!(header_lines(&result, "vary"), ["Accept-Encoding"]);
+        }
+    }
+
+    #[test]
+    fn partial_response_declares_vary_even_below_min_size() {
+        let config = CompressionConfig::builder().build();
+        let result = run_pipeline(&gzip_head(), &config, plain_response(206));
+        assert_eq!(header_lines(&result, "vary"), ["Accept-Encoding"]);
+        assert_eq!(result.header("content-encoding"), None);
+    }
+
+    #[test]
+    fn streaming_leaves_partial_responses_uncompressed_but_declares_vary() {
+        let config = CompressionConfig::builder()
+            .compress_streaming(true)
+            .build();
+        let base = |status| Response::empty(status).with_content_type("text/plain");
+        let ranged = |status| {
+            base(status)
+                .with_header("Content-Range", "bytes 0-255/1000")
+                .unwrap()
+                .with_header("ETag", "\"v1\"")
+                .unwrap()
+        };
+        for response in [base(206), ranged(206), ranged(200)] {
+            let etag = response.header("etag").map(str::to_string);
+            let (result, encoder) = begin_streaming_compression(&gzip_head(), &config, response);
+            assert!(encoder.is_none());
+            assert_eq!(result.header("content-encoding"), None);
+            assert_eq!(result.header("etag"), etag.as_deref());
+            assert_eq!(header_lines(&result, "vary"), ["Accept-Encoding"]);
+        }
+    }
+
+    #[test]
+    fn compressed_response_has_weak_etag() {
+        let bulk = CompressionConfig::builder().min_size(1).build();
+        let streaming = CompressionConfig::builder()
+            .compress_streaming(true)
+            .build();
+        for (given, want) in [("\"v1\"", "W/\"v1\""), ("W/\"v1\"", "W/\"v1\"")] {
+            let response = plain_response(200).with_header("etag", given).unwrap();
+
+            let result = run_pipeline(&gzip_head(), &bulk, response.clone());
+            assert_eq!(result.header("content-encoding"), Some("gzip"));
+            assert_eq!(header_lines(&result, "etag"), [want]);
+
+            let (result, encoder) = begin_streaming_compression(&gzip_head(), &streaming, response);
+            assert!(encoder.is_some());
+            assert_eq!(header_lines(&result, "etag"), [want]);
+        }
+    }
+
+    #[test]
+    fn uncompressed_response_keeps_strong_etag() {
+        let bulk = CompressionConfig::builder().min_size(1).build();
+        let streaming = CompressionConfig::builder()
+            .compress_streaming(true)
+            .build();
+        let identity_head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let response = plain_response(200).with_header("ETag", "\"v1\"").unwrap();
+
+        // gzip を受理しない要求。
+        let result = run_pipeline(&identity_head, &bulk, response.clone());
+        assert_eq!(header_lines(&result, "etag"), ["\"v1\""]);
+        let (result, encoder) =
+            begin_streaming_compression(&identity_head, &streaming, response.clone());
+        assert!(encoder.is_none());
+        assert_eq!(header_lines(&result, "etag"), ["\"v1\""]);
+
+        // 圧縮しても小さくならない、または圧縮結果が空のとき。
+        for compressed in [Vec::new(), vec![0; 256]] {
+            assert_eq!(attach_compressed(response.clone(), compressed), response);
+        }
     }
 }
