@@ -49,7 +49,7 @@ git -C "${repo}" config commit.gpgsign false
 git -C "${repo}" add -A
 git -C "${repo}" commit -q -m base
 
-# ---- 偽のコマンド。STUB_MODE: ok / fail / hang（書いた後に止まり、信号を待つ） ----
+# ---- 偽のコマンド。STUB_MODE: ok / fail / hang（書いた後に止まり、信号を待つ）/ stale（再生成しない） ----
 cat >"${bin}/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -74,6 +74,7 @@ case "$*" in
         finish
         ;;
     "run "*" --update")
+        [ "${STUB_MODE}" != stale ] || exit 0
         cp crates/plugin-openapi/src/docs.rs crates/plugin-openapi/openapi.json
         cp crates/plugin-openapi/src/docs.rs crates/plugin-openapi/openapi.yaml
         finish
@@ -98,7 +99,7 @@ tree_state() {
     git -C "${repo}" diff HEAD
 }
 
-# 引数: $1 ok / fail / INT / TERM、$2.. リポジトリ内のスクリプトと引数。終了コードを rc に入れる。
+# 引数: $1 ok / fail / stale / INT / TERM、$2.. リポジトリ内のスクリプトと引数。終了コードを rc に入れる。
 run_script() {
     local mode="$1" signal="" pid waited=0
     shift
@@ -165,6 +166,10 @@ git -C "${repo}" add ts/src/generated/schema.d.ts
 echo user >"${repo}/crates/plugin-openapi/src/user.rs"
 check_clean "openapi-ts-accept.sh（未コミットの変更あり）" ok accept/openapi-ts-accept.sh
 expect "openapi-ts-accept.sh（未コミットの変更あり）: 基準 C が PASS" 1 "$(grep -c '^\[PASS\] C:' "${tmp}/out/log" || true)"
+# 未コミットの変更だけで型検査が落ちる状態を、型変更の伝搬と取り違えないこと。
+echo '"id" = String' >"${repo}/crates/plugin-openapi/openapi.json"
+check_clean "openapi-ts-accept.sh（再生成されない）" stale accept/openapi-ts-accept.sh
+expect "openapi-ts-accept.sh（再生成されない）: 基準 C が FAIL" 1 "$(grep -c '^\[FAIL\] C:' "${tmp}/out/log" || true)"
 git -C "${repo}" reset -q --hard
 git -C "${repo}" clean -qfd
 

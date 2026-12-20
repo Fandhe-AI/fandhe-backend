@@ -111,7 +111,8 @@ check_rust_definition_propagation() {
     ln -s "${WORKSPACE_ROOT}/ts/node_modules" "${COPY_ROOT}/ts/node_modules"
 
     local docs_rs="${COPY_ROOT}/crates/plugin-openapi/src/docs.rs"
-    local schema_dts="ts/src/generated/schema.d.ts"
+    local schema_dts="${COPY_ROOT}/ts/src/generated/schema.d.ts"
+    local marker="TASK-6.2 受け入れテスト C 用の一時的な型変更"
 
     # docs.rs の /users/{id} の id 型を u64 → String へ変更する
     # （固定パターンの sed 置換のみで完結させ、外部入力を受けない）。
@@ -119,7 +120,7 @@ check_rust_definition_propagation() {
         record_skip "${criterion}" "docs.rs の想定パターンが見つからず変更対象を特定できない（docs.rs 構造変更の可能性）"
         return
     fi
-    sed -i.bak 's/("id" = u64, Path, description = "ユーザー ID（非負整数）")/("id" = String, Path, description = "TASK-6.2 受け入れテスト C 用の一時的な型変更")/' "${docs_rs}"
+    sed -i.bak 's/("id" = u64, Path, description = "ユーザー ID（非負整数）")/("id" = String, Path, description = "'"${marker}"'")/' "${docs_rs}"
     rm -f "${docs_rs}.bak"
 
     local out status
@@ -145,8 +146,9 @@ check_rust_definition_propagation() {
         return
     fi
 
-    if cmp -s "${WORKSPACE_ROOT}/${schema_dts}" "${COPY_ROOT}/${schema_dts}"; then
-        record_fail "${criterion}" "docs.rs の型変更後も schema.d.ts に差分が現れなかった（型再生成のみでの伝搬が機能していない）"
+    # 元の schema.d.ts との差分では、未コミットの変更による差と区別できない。書き換えた説明文が届いたかで判定する。
+    if ! grep -qF "${marker}" "${schema_dts}"; then
+        record_fail "${criterion}" "docs.rs の変更が schema.d.ts に現れなかった（型再生成のみでの伝搬が機能していない）"
         return
     fi
 
