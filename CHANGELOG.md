@@ -9,6 +9,12 @@
 
 次の版に入る変更をここに書く。
 
+## [0.7.1]（未公開・準備中）
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.11 節）。
+不具合の修正と、後方互換の設定の追加だけを含みます。新設クレートはありません。変更があるのは `fandhe-backend-core` だけです。
+crates.io にはまだ公開していません。公開日は公開の完了後に見出しへ書きます（同 7.11 節・8 節のチェックリスト参照）。
+
 ### Added
 
 - `fandhe-backend-core`: エラー応答の後に残りの入力を読み捨てる（下の Fixed を参照）ときの上限を設定する `Server::linger_timeout(Duration)`（既定 2 秒）と
