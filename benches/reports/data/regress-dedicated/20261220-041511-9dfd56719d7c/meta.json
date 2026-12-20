@@ -1,0 +1,31 @@
+{
+  "environment": {
+    "binary_sha256_by_arm": {
+      "A": "ffaf88f4fcfe3348311497c11eadd70e332f114b530d58c34979f316a8dfee0d",
+      "A2": "ffaf88f4fcfe3348311497c11eadd70e332f114b530d58c34979f316a8dfee0d",
+      "B": "ee64bb62529ab564ac19a91659256d698e0c7ff693eaf84108ea50e3d366bddd"
+    },
+    "quiesce_load1_max": 1.0
+  },
+  "harness": {
+    "arms": [
+      "A",
+      "A2",
+      "B"
+    ],
+    "client_boot_id_sha256": "3a50d252e7ab91567ed84c9026682706f7b4d418c44ac085d44e9e657c988736",
+    "duration_s": 10,
+    "points": [
+      "1x256"
+    ],
+    "seed": "r20261220",
+    "server_boot_id_sha256": "unknown",
+    "sessions_per_arm": 24,
+    "tool": "closed",
+    "topology": "two-host",
+    "warmup_s": 2
+  },
+  "schedule": {
+    "file": "schedule.json"
+  }
+}
