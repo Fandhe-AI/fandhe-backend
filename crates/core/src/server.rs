@@ -2821,11 +2821,12 @@ struct StreamingCompletion {
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
 ///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
 /// - 200〜999 以外のステータス（[`ensure_final`] で空の 500 に変える）と 205: `Content-Length: 0` で送る。
-///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる
+///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる。長さが決まるので、HTTP/1.0 でも
+///   接続を保てる（RFC 9112 9.3）
 /// - 本文を送らない応答（`HEAD` と、[`Response::omits_content`] が真のステータス。[`omits_body`]）: ヘッドだけで
 ///   完了とする。205 は上の項のとおり先に送る。チャンクは待たず、
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
-/// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
+/// - HTTP/1.0（上の 2 項を除く）: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: チャンク待ち（[`StreamingResponse::recv`]）・`write_all` とも
 ///   [`DEFAULT_WRITE_TIMEOUT`] と残り生存期間の短い方を適用し、超過・書き込みエラーは即クローズする
 ///
