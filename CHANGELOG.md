@@ -9,6 +9,30 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
+
+### Fixed
+
+- `fandhe-backend-http`: `Host` が 2 つ以上ある要求と、`Host` の値が `uri-host [":" port]` の形でない要求を 400 にしました（#1406、RFC 9112 3.2）。
+  HTTP/1.0 でも同じです。空の値・空のポート・IPv6 リテラル・アンダースコアを含む名前は受け付けます。非 ASCII の名前と、
+  IPv6 のゾーン ID は受け付けません。`Host` がない要求の扱いは変わりません。
+- `fandhe-backend-http`: `Transfer-Encoding`・`Connection`・`Content-Type`（フォームの判定）の前後から取り除くのを、空白とタブだけにしました
+  （#1406、RFC 9110 5.6.3）。
+- `fandhe-backend-http`: チャンク本文のチャンク数の上限を、固定の 16,384 から `max(16384, max_body_bytes / 64)` に変え、終端のチャンクを
+  数えないようにしました（#1407）。`Server::max_body_bytes` を上げると、細かく分かれた本文も受け取れます。既定の `max_body_bytes`（1 MiB）
+  での上限は 16,384 のままです。`ChunkedError::TooManyChunks` の `Display` は `chunk count exceeds the limit` に変わります。
+- `fandhe-backend-http`: チャンク拡張にタブ以外の制御文字（単独の CR・NUL など）がある要求を 400 にしました（#1407、RFC 9112 7.1.1）。
+- `fandhe-backend-http`・`fandhe-backend-core`: HTTP/1.0 の要求で接続を維持するとき、応答に `Connection: keep-alive` を付けるようにしました
+  （#1408、RFC 9112 9.3）。HTTP/1.1 の応答は変わりません。
+- `fandhe-backend-http`・`fandhe-backend-core`・`fandhe-backend-plugin-compression`: 205 の応答は、本文を設定しても送らず `Content-Length: 0` に
+  しました（#1408、RFC 9110 15.3.6）。ストリーミングも同じで、`BodyWriter` の送信は `StreamClosed` になります。圧縮もしません。
+- `fandhe-backend-http`・`fandhe-backend-core`: 999 を超えるステータスの応答を空の 500 に変え、`DiagnosticEvent::NonFinalResponseStatus` で
+  報告するようにしました（#1408）。200 未満と同じ扱いです。`Response::replace_non_final` も 999 を超える値を置き換えます。
+- `fandhe-backend-plugin-websocket`: 受理判定フックが 999 を超えるステータスで拒否したとき、400 ではなく空の 500 を返し、
+  `WsError::NonFinalRejection` を返すようにしました（#1408）。
+
 ## [0.7.2] - 2026-12-20
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.12 節）。

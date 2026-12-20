@@ -12,7 +12,7 @@
 //!
 //! [`StderrDiagnostics`] は従来の出力との互換を優先し、同期 `eprintln!` を使う。
 //! [`DiagnosticEvent`] は正しい実装では低頻度のエラー・シャットダウン経路でしか起きない。ただし
-//! `NonFinalResponseStatus` は、ハンドラ等が誤って 200 未満を返す間、その応答ごとに起きる。
+//! `NonFinalResponseStatus` は、ハンドラ等が誤って 200〜999 以外を返す間、その応答ごとに起きる。
 //!
 //! - 前提: stderr が端末・ファイル、または受信側が生きているパイプであること
 //! - 影響: stderr が詰まると `AcceptFailed` は accept 再試行、`TcpNodelayFailed` は該当接続が
@@ -118,7 +118,7 @@ pub enum DiagnosticEvent<'a> {
         /// `Server::shutdown_grace_period` で設定された猶予期間。
         grace: Duration,
     },
-    /// 最終応答に使えないステータス（200 未満）が返されたため、空の 500 に変えて送る。
+    /// 最終応答に使えないステータス（200〜999 以外）が返されたため、空の 500 に変えて送る。
     ///
     /// ハンドラ・`Interceptor`・`RequestGate` 等の実装の誤りを示す。変えた応答ごとに 1 件、
     /// 送信の前に通知する。WebSocket の受理判定の拒否応答だけは、送信を終えた後に通知する

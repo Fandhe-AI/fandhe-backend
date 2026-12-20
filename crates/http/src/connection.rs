@@ -21,7 +21,9 @@ use tokio::io::AsyncRead;
 use crate::body::{BodyError, BodyLength, MAX_BODY_BYTES, body_length_with_limit};
 use crate::buffer::RecvBuffer;
 use crate::chunked::{ChunkedDecoder, ChunkedError, DecodeOutcome};
-use crate::request::{HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head};
+use crate::request::{
+    HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head, trim_ows_str,
+};
 
 /// 読み取り済みの 1 リクエスト（ヘッド + body）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +123,7 @@ pub fn should_keep_alive(head: &RequestHead) -> bool {
         head.headers()
             .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
             .flat_map(|(_, value)| value.split(','))
-            .map(|token| token.trim())
+            .map(trim_ows_str)
     };
 
     let has_close = || tokens().any(|token| token.eq_ignore_ascii_case("close"));
@@ -588,7 +590,7 @@ mod tests {
         let chunked_err = RequestError::from(ChunkedError::TooManyChunks);
         assert_eq!(
             chunked_err.to_string(),
-            "chunked body error: chunk count exceeds MAX_CHUNK_COUNT"
+            "chunked body error: chunk count exceeds the limit"
         );
 
         assert_eq!(
@@ -702,5 +704,45 @@ mod tests {
         let mut buf = RecvBuffer::new();
         let err = read_request(&mut socket, &mut buf).await.unwrap_err();
         assert!(matches!(err, RequestError::Body(BodyError::BodyTooLarge)));
+    }
+
+    /// token の前後から取り除くのは OWS（空白とタブ）だけ（RFC 9110 5.6.3）。
+    #[test]
+    fn connection_tokens_trim_only_ows() {
+        let keep = |version: &str, value: &str| {
+            let raw = format!("GET / HTTP/{version}\r\nConnection: {value}\r\n\r\n");
+            should_keep_alive(&head_of(raw.as_bytes()))
+        };
+        assert!(!keep("1.1", "x,\t close \t,y"));
+        assert!(keep("1.0", "x,\t keep-alive \t,y"));
+        for space in ["\u{a0}", "\u{3000}", "\u{85}"] {
+            assert!(keep("1.1", &format!("x,{space}close")), "{space:?}");
+            assert!(!keep("1.0", &format!("x,{space}keep-alive")), "{space:?}");
+        }
+    }
+
+    /// 本文の上限を上げると、既定のチャンク数の上限を超える細かい本文も読める。
+    #[tokio::test]
+    async fn raised_body_limit_accepts_more_small_chunks() {
+        let count = usize::try_from(crate::chunked::MAX_CHUNK_COUNT).unwrap() + 1;
+        let mut payload = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        payload.extend(b"1\r\nA\r\n".repeat(count));
+        payload.extend_from_slice(b"0\r\n\r\n");
+
+        let mut buf = RecvBuffer::new();
+        let err = read_request(&mut payload.as_slice(), &mut buf)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            RequestError::Chunked(ChunkedError::TooManyChunks)
+        ));
+
+        let mut buf = RecvBuffer::new();
+        let req = read_request_with_limit(&mut payload.as_slice(), &mut buf, 2 * MAX_BODY_BYTES)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(req.body.len(), count);
     }
 }

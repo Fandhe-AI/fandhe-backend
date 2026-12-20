@@ -787,8 +787,8 @@ mod tests {
             written_str("http10_keep_alive"),
             format!(
                 "{}{}{}",
-                ok("len=0"),
-                ok("len=0"),
+                ok("len=0").replace("\r\n\r\n", "\r\nConnection: keep-alive\r\n\r\n"),
+                ok("len=0").replace("\r\n\r\n", "\r\nConnection: keep-alive\r\n\r\n"),
                 ok("len=0").replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n")
             )
         );

@@ -5,7 +5,7 @@
 //!
 //! - 配線: コアが `compression` feature 有効時のみ [`plan_compression`] → [`compress_body`] → [`attach_compressed`] を CORS の後に呼ぶ。
 //!   本クレートは `fandhe-backend-core` に依存しない（循環回避。依存方向: server → routes → http::*）。
-//! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204 以外 (3) 実効 `Content-Type` が
+//! - 圧縮判定: (1) config 登録済み (2) ステータス 2xx かつ 204・205 以外 (3) 実効 `Content-Type` が
 //!   圧縮対象 (4) body が最小サイズ以上 (5) `Accept-Encoding` が gzip 受理 (6) `Content-Encoding`
 //!   未設定、をすべて満たす場合のみ圧縮する。判定不能は無改変で返す（identity は常に安全）。
 //! - `Vary`: (3)(4) を満たした時点で、圧縮の成否に関わらず `Vary: Accept-Encoding` を付与する（既存の `Vary` 行・
@@ -511,8 +511,8 @@ pub fn plan_compression(
     config: &CompressionConfig,
     response: Response,
 ) -> CompressionPlan {
-    // 条件 2: 2xx かつ 204 以外。
-    if response.status == 204 || !(200..300).contains(&response.status) {
+    // 条件 2: 2xx かつ 204・205（本文を送らない）以外。
+    if matches!(response.status, 204 | 205) || !(200..300).contains(&response.status) {
         return CompressionPlan::Skip(response);
     }
 
@@ -830,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_skips_non_2xx_and_204() {
+    fn pipeline_skips_non_2xx_204_and_205() {
         let config = CompressionConfig::builder().min_size(1).build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
@@ -840,9 +840,12 @@ mod tests {
         let result = run_pipeline(&head, &config, response.clone());
         assert_eq!(result, response);
 
-        let response = Response::new(204, body.into_bytes()).with_content_type("text/plain");
-        let result = run_pipeline(&head, &config, response.clone());
-        assert_eq!(result, response);
+        for status in [204, 205] {
+            let response =
+                Response::new(status, body.clone().into_bytes()).with_content_type("text/plain");
+            let result = run_pipeline(&head, &config, response.clone());
+            assert_eq!(result, response);
+        }
     }
 
     #[test]

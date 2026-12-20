@@ -953,8 +953,8 @@ impl WsOpenContext {
     /// `Host` ヘッダの値を返す。
     ///
     /// 大文字小文字を無視した [`fandhe_backend_http::request::RequestHead::header`] と同一の
-    /// 意味論で検索し、重複ヘッダは先頭値のみを返す（重複 `Host` の受理・拒否判定は
-    /// ハンドシェイク受理判定フック側の責務で、本アクセサは観測用の値を返すのみ）。
+    /// 意味論で検索し、重複ヘッダは先頭値のみを返す。`Host` が重複した要求は
+    /// HTTP パーサが 400 にするため、ここへは届かない。
     ///
     /// # セキュリティに関する注意
     ///
@@ -3407,10 +3407,11 @@ mod tests {
     /// 返すのみ）。
     #[tokio::test]
     async fn from_head_duplicate_header_returns_first_value() {
-        let head =
-            head_from(b"GET /ws HTTP/1.1\r\nHost: first.example\r\nHost: second.example\r\n\r\n");
+        let head = head_from(
+            b"GET /ws HTTP/1.1\r\nOrigin: http://a.example\r\nOrigin: http://b.example\r\n\r\n",
+        );
         let info = ConnRequestInfo::from_head(&head, None);
-        assert_eq!(info.host.as_deref(), Some("first.example"));
+        assert_eq!(info.origin.as_deref(), Some("http://a.example"));
     }
 
     /// 上限ちょうど（`MAX_CONTEXT_HEADER_VALUE_BYTES`）は保持され、

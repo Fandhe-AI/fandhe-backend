@@ -174,8 +174,8 @@
 │   │                                    # ヘッダ・接続元アドレス（イシュー #728 の
 │   │                                    # `handle_upgrade_with_peer_addr` 経由）を参照でき、
 │   │                                    # 拒否時はフックが返す `Response` を送出して upgrade
-│   │                                    # しない（`normalize_rejection` で 200 未満は空の
-│   │                                    # `500` へ、2xx・304・600 以上は `400 Bad Request`
+│   │                                    # しない（`normalize_rejection` で 200〜999 以外は空の
+│   │                                    # `500` へ、2xx・304・600〜999 は `400 Bad Request`
 │   │                                    # へフェイルクローズに正規化、他の 3xx/4xx/5xx は
 │   │                                    # そのまま送出）。`RequestGate`
 │   │                                    # 拡張点はパスパラメータを持たないためそれを代替する

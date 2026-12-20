@@ -146,7 +146,7 @@ impl Heads {
     }
 }
 
-/// 1 つの要求が当たる許可行 ID（D1〜D10・D13）。本文の行は見ない。
+/// 1 つの要求が当たる許可行 ID（D1〜D10・D13・D17）。本文の行は見ない。
 #[must_use]
 pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
     let lines = &r.lines;
@@ -244,7 +244,52 @@ pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
     if r.leading_blank {
         ids.push("D13");
     }
+    // D17: Host の重複・不正な値
+    let host = header_named(b"host");
+    if host.len() >= 2 || host.iter().any(|&i| !plain_host(&lines[i][4..])) {
+        ids.push("D17");
+    }
     ids
+}
+
+/// `Host` 行の名前より後ろ（`:` から）が `uri-host [":" port]` の形か。
+///
+/// 実装の誤りを免除しないよう、`crates/http` の検査とは別に書く。
+fn plain_host(after_name: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(after_name) else {
+        return false;
+    };
+    let ows = [' ', '\t'];
+    let text = text.trim_start_matches(ows);
+    let value = text.strip_prefix(':').unwrap_or(text).trim_matches(ows);
+    let (host, port) = match value.rfind(':') {
+        Some(i) if !value.ends_with(']') => (&value[..i], &value[i + 1..]),
+        _ => (value, ""),
+    };
+    let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(literal) => match literal.strip_prefix('v') {
+            Some(future) => future.split_once('.').is_some_and(|(version, address)| {
+                !version.is_empty()
+                    && version.chars().all(|c| c.is_ascii_hexdigit())
+                    && !address.is_empty()
+                    && address
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:".contains(c))
+            }),
+            None => literal.parse::<std::net::Ipv6Addr>().is_ok(),
+        },
+        None => {
+            let escapes_ok = host.split('%').skip(1).all(|e| {
+                e.get(..2)
+                    .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            });
+            escapes_ok
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=%".contains(c))
+        }
+    };
+    host_ok && port.chars().all(|c| c.is_ascii_digit())
 }
 
 /// 先頭の要求（先頭の空行の区画を含む）が当たる ID。httparse との比較に使う。
@@ -603,5 +648,82 @@ mod tests {
         let h = heads(&[B, A].concat());
         assert!(first_request_ids(&h).is_empty());
         assert_eq!(first_request_ids(&heads(&[A, B].concat())), vec!["D4"]);
+    }
+
+    #[test]
+    fn d17_matches_only_repeated_or_malformed_host() {
+        for lines in [
+            "",
+            "Host:\r\n",
+            "Host: a_b:80\r\n",
+            "Host: [::1]:80\r\n",
+            "Host: [v1.a]\r\n",
+            "X: a b\r\nHost: x\r\nHosts: a/b\r\n",
+        ] {
+            let ids = ids_of(format!("GET / HTTP/1.1\r\n{lines}\r\n").as_bytes());
+            assert_eq!(ids, vec![Vec::<&str>::new()], "{lines:?}");
+        }
+        for lines in [
+            "Host: a\r\nHost: a\r\n",
+            "Host: a/b\r\n",
+            "Host: a b\r\n",
+            "Host: a:b\r\n",
+            "Host: ::1\r\n",
+            "Host: [::1\r\n",
+            "Host: a%2\r\n",
+        ] {
+            let input = format!("GET / HTTP/1.1\r\n{lines}\r\n");
+            assert_eq!(ids_of(input.as_bytes()), vec![vec!["D17"]], "{lines:?}");
+            // fandhe は 400 で閉じ、hyper は受理する。
+            let (ours, err) = ours_of(input.as_bytes());
+            assert_eq!((ours.as_slice(), err), (&[][..], true), "{lines:?}");
+            let theirs = vec!["GET / body=".to_string()];
+            let h = heads(input.as_bytes());
+            assert_eq!(
+                hyper_verdict(&h, &ours, err, &theirs, false),
+                Verdict::Exempt
+            );
+        }
+    }
+
+    #[test]
+    fn d17_does_not_exempt_content_or_other_requests() {
+        let input = b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: a/b\r\n\r\n";
+        let h = heads(input);
+        let theirs = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
+        let not_exempt = |at, kind| Verdict::NotExempt { at, kind };
+        assert_eq!(
+            hyper_verdict(&h, &[], true, &theirs, false),
+            not_exempt(0, Kind::Reject)
+        );
+        let mut changed = theirs.clone();
+        changed[1].push('x');
+        assert_eq!(
+            hyper_verdict(&h, &theirs, false, &changed, false),
+            not_exempt(1, Kind::Content)
+        );
+    }
+
+    /// D17 は、パーサが `Host` の値を拒否するときにだけ当たる（短い値の全組み合わせ）。
+    #[test]
+    fn d17_agrees_with_the_parser_on_all_short_values() {
+        use fandhe_backend_http::request::parse_request_head;
+        let alphabet = b"[]:.%v1g/";
+        for len in 0..=5u32 {
+            for mut n in 0..alphabet.len().pow(len) {
+                let mut raw = b"GET / HTTP/1.1\r\nHost: ".to_vec();
+                for _ in 0..len {
+                    raw.push(alphabet[n % alphabet.len()]);
+                    n /= alphabet.len();
+                }
+                raw.extend_from_slice(b"\r\n\r\n");
+                assert_eq!(
+                    request_ids(&heads(&raw).reqs[0]).contains(&"D17"),
+                    parse_request_head(&raw).is_err(),
+                    "{}",
+                    String::from_utf8_lossy(&raw)
+                );
+            }
+        }
     }
 }

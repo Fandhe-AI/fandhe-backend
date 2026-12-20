@@ -1,4 +1,4 @@
-//! 最終応答に 200 未満のステータスが返されたとき、空の 500 に変えて送り、診断へ 1 件報告することの
+//! 最終応答に 200〜999 以外のステータスが返されたとき、空の 500 に変えて送り、診断へ 1 件報告することの
 //! 統合テスト（RFC 9110 15.2）。
 //!
 //! 同じ keep-alive 接続へ対象の要求と `GET /ok` を続けて送り、受信バイト列の全体一致で、元のヘッダ・
@@ -204,9 +204,9 @@ async fn roundtrip(server: &Server, request: &str, dates: usize) -> String {
 }
 
 #[tokio::test]
-async fn handler_interceptor_and_gate_responses_below_200_become_a_bare_500() {
+async fn handler_interceptor_and_gate_responses_outside_200_to_999_become_a_bare_500() {
     for path in ["/handler", "/intercept", "/gate"] {
-        for status in [0, 99, 100, 101, 199] {
+        for status in [0, 99, 100, 101, 199, 1000, u16::MAX] {
             for method in ["GET", "HEAD"] {
                 let request = format!("{method} {path}/{status} HTTP/1.1");
                 Fixture::new().check(&request, REPLACED, &[status]).await;
@@ -252,8 +252,8 @@ async fn replaced_response_honors_connection_close() {
 }
 
 #[tokio::test]
-async fn streaming_below_200_becomes_a_complete_500_and_closes_the_producer() {
-    for status in [0, 100, 101, 199] {
+async fn streaming_outside_200_to_999_becomes_a_complete_500_and_closes_the_producer() {
+    for status in [0, 100, 101, 199, 1000] {
         for method in ["GET", "HEAD"] {
             let f = Fixture::new();
             let request = format!("{method} /stream/{status} HTTP/1.1");
@@ -266,6 +266,23 @@ async fn streaming_below_200_becomes_a_complete_500_and_closes_the_producer() {
     f.check("GET /stream/200 HTTP/1.1\r\nX-Map: 101", REPLACED, &[101])
         .await;
     f.assert_producer_closed().await;
+}
+
+/// 最終応答に使える範囲の両端は変えず、報告もしない。
+#[tokio::test]
+async fn status_999_is_sent_as_is() {
+    let f = Fixture::new();
+    assert_eq!(
+        roundtrip(
+            &f.server,
+            "GET /handler/999 HTTP/1.1\r\nConnection: close\r\n\r\n",
+            1
+        )
+        .await,
+        "HTTP/1.1 999 \r\nContent-Type: text/plain\r\nX-Leak: 1\r\n\
+         Content-Length: 4\r\nConnection: close\r\n\r\nleak"
+    );
+    assert!(f.reported.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -335,7 +352,7 @@ async fn replaced_response_is_not_compressed() {
     }
 }
 
-/// WebSocket の受理判定: 200 未満での拒否だけが空の 500 になって 1 件報告され、正規の 101・普通の拒否・
+/// WebSocket の受理判定: 最終応答に使えないステータスでの拒否だけが空の 500 になって 1 件報告され、正規の 101・普通の拒否・
 /// 受理後のセッションのエラーでは報告しない。
 #[cfg(feature = "websocket")]
 #[tokio::test]

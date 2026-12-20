@@ -40,7 +40,7 @@
 //!          未登録時は 404）
 //!       5.4. Interceptor::map_response（ユーザー向けレスポンス改変拡張点、
 //!          イシュー #420。登録順に逐次適用。3.5/4/5 いずれの応答にも適用）
-//!       （ここで 200 未満の応答を空の 500 に変える。`ensure_final`）
+//!       （ここで 200〜999 以外の応答を空の 500 に変える。`ensure_final`）
 //!       5.5. plugin::finalize_response（レスポンス後処理型プラグイン。
 //!          5.4 適用後の応答に適用）
 //!       6. レスポンス書き込み → Middleware::on_response_with_status（送出
@@ -2505,7 +2505,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 unreachable!("first_rejection only returns Reject outcomes")
             };
             ensure_final(server, &mut response);
-            // ゲート実装が組み立てた検証済み `Response` を、200 未満を除きそのまま送出する
+            // ゲート実装が組み立てた検証済み `Response` を、200〜999 以外を除きそのまま送出する
             // （イシュー #424）。`Content-Length` / `Connection` は
             // `serialize_into(keep_alive, ..)` がフレーミング管理の一元責務
             // として上書き決定するため、ゲート側の値を尊重する必要はない
@@ -2820,8 +2820,8 @@ struct StreamingCompletion {
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
 ///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
-/// - 200 未満のステータス: [`ensure_final`] で空の 500 に変え、`Content-Length: 0` で送る。チャンクは
-///   送らず、producer の送信は以後 `StreamClosed` になる
+/// - 200〜999 以外のステータス（[`ensure_final`] で空の 500 に変える）と 205: `Content-Length: 0` で送る。
+///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる
 /// - 本文を送らない応答（`HEAD`・204・304。[`omits_body`]）: ヘッドだけで完了とする。チャンクは待たず、
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
@@ -2902,14 +2902,16 @@ where
     // HTTP/1.1 どちらの終端点でもこの値をそのまま使う。
     let final_status = head_response.status;
 
-    if replaced {
-        // producer のチャンクが 500 の本文にならないよう、受信側を先に閉じる。
+    if replaced || final_status == 205 {
+        // 500 と 205 は `Content-Length: 0` で送る。producer のチャンクが本文にならないよう、
+        // 受信側を先に閉じる。
         drop(streaming);
         let keep_alive = keep_alive
             && connection_started_at.elapsed() < server.max_connection_lifetime
             && !shutdown_flag.load(Ordering::Relaxed);
         let mut wire = Vec::new();
-        head_response.serialize_into_with_date(
+        head_response.serialize_into_for_version(
+            head.version,
             keep_alive,
             Some(&crate::date::current()),
             &mut wire,
@@ -3131,7 +3133,7 @@ where
     }
 }
 
-/// 200 未満の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
+/// 200〜999 以外の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
 ///
 /// 利用側の実装が決めた応答を送る全経路が、送信の前に通す。コアが固定で返すエラー応答は対象外。
 fn ensure_final(server: &Server, response: &mut Response) -> bool {

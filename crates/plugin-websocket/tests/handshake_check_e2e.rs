@@ -222,7 +222,7 @@ async fn reject_with(
         .expect("終わらない")
 }
 
-/// 200 未満以外の拒否は、400 への変換を含めて `Ok(())` のままである。
+/// 200〜999 の拒否は、400 への変換を含めて `Ok(())` のままである。
 #[tokio::test]
 async fn ordinary_rejections_return_ok() {
     for (status, line) in [

@@ -22,6 +22,7 @@
 use crate::error::{HttpError, IntoResponse};
 use crate::percent::{PercentDecodeError, decode_str};
 use crate::query::{QueryError, parse_query_with_limits};
+use crate::request::trim_ows_str;
 use crate::response::Response;
 
 /// [`parse_form`] / [`FormLimits::DEFAULT`] が使うフォームボディの既定最大バイト数。
@@ -381,7 +382,7 @@ pub fn parse_form_with_limit(
 /// assert!(!is_form_content_type(""));
 /// ```
 pub fn is_form_content_type(content_type: &str) -> bool {
-    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    let media_type = trim_ows_str(content_type.split(';').next().unwrap_or(""));
     media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded")
 }
 
@@ -731,5 +732,22 @@ mod tests {
             parse_form(body).unwrap(),
             parse_form_with_limit(body, FormLimits::DEFAULT).unwrap()
         );
+    }
+
+    /// メディアタイプの前後から取り除くのは OWS（空白とタブ）だけ（RFC 9110 5.6.3）。
+    #[test]
+    fn form_content_type_trims_only_ows() {
+        let name = "application/x-www-form-urlencoded";
+        assert!(is_form_content_type(&format!("\t {name}\t ;charset=UTF-8")));
+        for space in ["\u{a0}", "\u{3000}", "\u{b}", "\n"] {
+            assert!(
+                !is_form_content_type(&format!("{space}{name}")),
+                "{space:?}"
+            );
+            assert!(
+                !is_form_content_type(&format!("{name}{space};a=b")),
+                "{space:?}"
+            );
+        }
     }
 }

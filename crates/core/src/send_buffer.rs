@@ -33,6 +33,7 @@ const MAX_RETAINED_CAPACITY: usize = 64 * 1024;
 ///
 /// - `HEAD`: ヘッダは `GET` と同じにして本文だけ送らない（RFC 9110 9.3.2）
 /// - 204・304: 本文を持てない（RFC 9112 6.3）。1xx は `server::ensure_final` が先に 500 へ変える
+/// - 205 は含めない。`Content-Length: 0` の応答として直列化側が本文を落とす
 ///
 /// 送ると、次の応答の先頭と誤読される（レスポンス分割）。
 pub(crate) fn omits_body(request: &RequestHead, status: u16) -> bool {
@@ -71,7 +72,7 @@ impl SendBuffer {
         keep_alive: bool,
         date: Option<&HttpDate>,
     ) -> &[u8] {
-        response.serialize_into_with_date(keep_alive, date, &mut self.buf);
+        response.serialize_into_for_version(request.version, keep_alive, date, &mut self.buf);
         if !omits_body(request, response.status) {
             return &self.buf;
         }

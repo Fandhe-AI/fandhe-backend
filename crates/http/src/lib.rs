@@ -33,6 +33,7 @@ pub mod date;
 pub mod error;
 pub mod extensions;
 pub mod form;
+mod host;
 pub mod location;
 pub mod percent;
 pub mod preflight;
