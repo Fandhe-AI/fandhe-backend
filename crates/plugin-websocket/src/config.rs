@@ -48,6 +48,19 @@ const DEFAULT_CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// 引き上げる場合は非破壊変更で行える。
 pub const MAX_OUTBOUND_CAPACITY: usize = 4096;
 
+/// 受信バッファの既定値（128 KiB）。
+///
+/// tungstenite の既定と同じ値。依存の更新で黙って変わらないように自前で持つ。
+const DEFAULT_READ_BUFFER_SIZE: usize = 128 * 1024;
+
+/// [`WebSocketConfig::with_read_buffer_size`] が受け付ける下限（1 KiB）。
+pub const MIN_READ_BUFFER_SIZE: usize = 1024;
+
+/// [`WebSocketConfig::with_read_buffer_size`] が受け付ける上限（1 MiB）。
+///
+/// 受信バッファは接続ごとに全量を確保するため、接続数に応じたメモリ枯渇を防ぐ上限を置く。
+pub const MAX_READ_BUFFER_SIZE: usize = 1024 * 1024;
+
 /// サーバー起点 Ping keepalive の設定（イシュー #713）。
 ///
 /// `WebSocketConfig::ping` に保持し、`crate::session::run_session_inner` が
@@ -153,6 +166,9 @@ pub struct WebSocketConfig {
     /// panic する余地が残るため。`handler`/`pattern` と同じ非公開フィールド +
     /// アクセサの方針）。
     pub(crate) outbound_capacity: usize,
+    /// 受信バッファの大きさ（バイト、既定 128 KiB）。範囲の検証を迂回させないため `pub` にせず、
+    /// [`with_read_buffer_size`][Self::with_read_buffer_size] 経由でのみ設定させる。
+    pub(crate) read_buffer_size: usize,
     /// サーバー起点 Ping keepalive（イシュー #713）。`None`（既定）は無効
     /// （後方互換。既存の `idle_timeout` のみによる死活監視から挙動を
     /// 変えない）。[`with_ping_interval`][Self::with_ping_interval] で
@@ -180,6 +196,7 @@ impl fmt::Debug for WebSocketConfig {
             .field("handler", &self.handler.name())
             .field("pattern", &self.pattern)
             .field("outbound_capacity", &self.outbound_capacity)
+            .field("read_buffer_size", &self.read_buffer_size)
             .field("ping", &self.ping)
             // クロージャ本体・キャプチャした値は出力せず、登録有無のみを
             // 示す（`.claude/rules/security.md`「ログに機密を出さない」。
@@ -200,6 +217,7 @@ impl Default for WebSocketConfig {
             handler: default_handler(),
             pattern: None,
             outbound_capacity: crate::handler::DEFAULT_OUTBOUND_CAPACITY,
+            read_buffer_size: DEFAULT_READ_BUFFER_SIZE,
             ping: None,
             handshake_check: None,
         }
@@ -232,6 +250,30 @@ impl fmt::Display for OutboundCapacityError {
 }
 
 impl std::error::Error for OutboundCapacityError {}
+
+/// [`WebSocketConfig::with_read_buffer_size`] が返す構築時検証エラー。
+///
+/// 将来 variant を追加しても非破壊変更として扱うため `#[non_exhaustive]` を付ける。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadBufferSizeError {
+    /// [`MIN_READ_BUFFER_SIZE`] を下回っている（0 を含む）。
+    TooSmall,
+    /// [`MAX_READ_BUFFER_SIZE`] を超えている。
+    TooLarge,
+}
+
+impl fmt::Display for ReadBufferSizeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let msg = match self {
+            Self::TooSmall => "websocket read buffer size is below minimum",
+            Self::TooLarge => "websocket read buffer size exceeds maximum",
+        };
+        write!(f, "{msg}")
+    }
+}
+
+impl std::error::Error for ReadBufferSizeError {}
 
 /// [`WebSocketConfig::with_ping_interval`] が返す構築時検証エラー
 /// （イシュー #713）。`OutboundCapacityError` と同一方針（`#[non_exhaustive]`・
@@ -528,6 +570,48 @@ impl WebSocketConfig {
         self.outbound_capacity
     }
 
+    /// 受信バッファの大きさをバイトで指定する（既定 128 KiB）。
+    ///
+    /// バッファは接続ごとに全量を確保する。小さいメッセージが中心で接続数が多いなら、
+    /// 16 KiB にすると 1 接続あたりのメモリが減る。代わりに、大きいメッセージは読み取りの回数が
+    /// 増えて遅くなる。受信できるメッセージの上限は変わらない（上限は
+    /// [`max_message_size`][Self::max_message_size] と [`max_frame_size`][Self::max_frame_size]）。
+    ///
+    /// # Errors
+    ///
+    /// [`MIN_READ_BUFFER_SIZE`] 未満は [`ReadBufferSizeError::TooSmall`]、[`MAX_READ_BUFFER_SIZE`]
+    /// 超は [`ReadBufferSizeError::TooLarge`] を返す（両端の値は使える）。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_plugin_websocket::{ReadBufferSizeError, WebSocketConfig};
+    ///
+    /// let config = WebSocketConfig::default()
+    ///     .with_read_buffer_size(16 * 1024)
+    ///     .unwrap();
+    /// assert_eq!(config.read_buffer_size(), 16 * 1024);
+    ///
+    /// let err = WebSocketConfig::default().with_read_buffer_size(0).unwrap_err();
+    /// assert_eq!(err, ReadBufferSizeError::TooSmall);
+    /// ```
+    pub fn with_read_buffer_size(mut self, size: usize) -> Result<Self, ReadBufferSizeError> {
+        if size < MIN_READ_BUFFER_SIZE {
+            return Err(ReadBufferSizeError::TooSmall);
+        }
+        if size > MAX_READ_BUFFER_SIZE {
+            return Err(ReadBufferSizeError::TooLarge);
+        }
+        self.read_buffer_size = size;
+        Ok(self)
+    }
+
+    /// 現在設定されている受信バッファの大きさ（[`with_read_buffer_size`][Self::with_read_buffer_size]）。
+    #[must_use]
+    pub fn read_buffer_size(&self) -> usize {
+        self.read_buffer_size
+    }
+
     /// サーバー起点 Ping による死活監視を有効化する（既定は無効）。
     ///
     /// `interval` ごとに Ping を送り、`pong_timeout` 以内に Pong が届かなければ正常な Close ハンドシェイクで
@@ -783,6 +867,56 @@ mod tests {
         assert_eq!(
             OutboundCapacityError::TooLarge.to_string(),
             "websocket outbound capacity exceeds maximum"
+        );
+    }
+
+    #[test]
+    fn default_read_buffer_size_is_128_kib() {
+        assert_eq!(WebSocketConfig::default().read_buffer_size(), 128 * 1024);
+    }
+
+    #[test]
+    fn with_read_buffer_size_accepts_both_ends() {
+        for size in [1024, 16 * 1024, 1024 * 1024] {
+            let config = WebSocketConfig::default()
+                .with_read_buffer_size(size)
+                .unwrap();
+            assert_eq!(config.read_buffer_size(), size);
+        }
+    }
+
+    #[test]
+    fn with_read_buffer_size_rejects_out_of_range() {
+        for (size, expected) in [
+            (0, ReadBufferSizeError::TooSmall),
+            (1023, ReadBufferSizeError::TooSmall),
+            (1024 * 1024 + 1, ReadBufferSizeError::TooLarge),
+            (usize::MAX, ReadBufferSizeError::TooLarge),
+        ] {
+            let err = WebSocketConfig::default()
+                .with_read_buffer_size(size)
+                .unwrap_err();
+            assert_eq!(err, expected, "size {size}");
+        }
+    }
+
+    #[test]
+    fn debug_includes_read_buffer_size() {
+        let config = WebSocketConfig::default()
+            .with_read_buffer_size(4096)
+            .unwrap();
+        assert!(format!("{config:?}").contains("read_buffer_size: 4096"));
+    }
+
+    #[test]
+    fn read_buffer_size_error_display_is_fixed_text() {
+        assert_eq!(
+            ReadBufferSizeError::TooSmall.to_string(),
+            "websocket read buffer size is below minimum"
+        );
+        assert_eq!(
+            ReadBufferSizeError::TooLarge.to_string(),
+            "websocket read buffer size exceeds maximum"
         );
     }
 

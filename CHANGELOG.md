@@ -170,6 +170,10 @@
   `JwtPolicy::with_max_lifetime` / `max_lifetime`、`PolicyError::MaxLifetimeTooShort`、
   `VerifyError::LifetimeTooLong` を追加（イシュー #968）。既定は無効で既存の挙動は変わらず、
   新規依存もない。`iat` 欠落と `exp < iat` は拒否する。版の引き上げは lockstep のリリース作業で行う
+- `fandhe-backend-plugin-websocket`: 受信バッファの大きさを設定する `WebSocketConfig::with_read_buffer_size` / `read_buffer_size` と、
+  `ReadBufferSizeError`・`MIN_READ_BUFFER_SIZE`（1 KiB）・`MAX_READ_BUFFER_SIZE`（1 MiB）を追加（#1381）。範囲外は構築時に拒否します。
+  既定は 128 KiB のままで、挙動は変わりません。小さいメッセージが中心で接続数が多い用途では、16 KiB にすると 1 接続あたりのメモリが減ります。
+  大きいメッセージは遅くなります。計測値は `benches/reports/ws-read-buffer-size.md`。
 
 ### Fixed
 
