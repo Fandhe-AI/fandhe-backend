@@ -5,12 +5,22 @@
 # 本スクリプトは依存クレート数比・unsafe 根拠・audit/deny・実質コード行数・拡張点・
 # プラグイン非依存を検証する。
 #
-# 検証対象クレートは動的に検出する。存在しない対象は SKIP として記録し、非 0 終了させない
-# （前提が揃ってから再実行すれば完全な判定になる。べき等）。
-#
-# 実行: `./scripts/accept/core-deps-unsafe-audit.sh`（人間が直接実行する。CI には組み込まない。CI 化の追跡は TASK-15.2 / #17）。
+# 実行:
+#   ./scripts/accept/core-deps-unsafe-audit.sh            全基準（cargo・geiger を使う。手元で流す）
+#   ./scripts/accept/core-deps-unsafe-audit.sh --static   B（grep）・D・E・F だけ（cargo を使わない。ci.yml の unsafe-triage が流す）
+# 終了コード: 0 = FAIL なし / 1 = FAIL あり / 2 = 使い方の誤り
 
 set -euo pipefail
+
+STATIC_ONLY=0
+case "$#:${1:-}" in
+0:) ;;
+1:--static) STATIC_ONLY=1 ;;
+*)
+    echo "使い方: $0 [--static]" >&2
+    exit 2
+    ;;
+esac
 
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -22,15 +32,17 @@ echo "=== REQ-1 受け入れ検証（依存数・unsafe・監査） ==="
 echo "workspace root: ${WORKSPACE_ROOT}"
 echo ""
 
-# 検証対象コアクレートの動的検出。crates/routes は TASK-1.5（#14）が並列進行中で
-# 本スクリプト実行時点では存在しない場合がある。
-CORE_DIRS=("crates/core" "crates/http")
-if [ -d "crates/routes" ]; then
-    CORE_DIRS+=("crates/routes")
-    ROUTES_PRESENT=1
-else
-    ROUTES_PRESENT=0
-fi
+# 判定用の awk を流す。失敗の理由は AWK_LOG に残し、呼び出し元が FAIL の詳細に出す。
+# 実装差を自己テストで確かめられるよう、CORE_AUDIT_AWK で差し替えられる。
+AWK_LOG="${RUN_LOG_DIR}/awk.log"
+run_awk() {
+    "${CORE_AUDIT_AWK:-awk}" "$@" 2>"${AWK_LOG}"
+}
+awk_error() {
+    tr '\n' ' ' <"${AWK_LOG}"
+}
+
+CORE_DIRS=("crates/core" "crates/http" "crates/routes")
 
 # ---------------------------------------------------------------------------
 # 基準 A: コアの推移的依存クレート数が axum-ref の 50% 以下
@@ -77,8 +89,12 @@ check_dep_count() {
 # ---------------------------------------------------------------------------
 # 基準 B: 自コード unsafe 0 件、または各箇所に // SAFETY: 根拠 100% 記述
 # ---------------------------------------------------------------------------
+# grep の判定結果。check_unsafe_geiger が突き合わせに使う。
+unsafe_lines_all=""
+missing_safety=0
+
 check_unsafe() {
-    local dir unsafe_lines_all=""
+    local dir
     for dir in "${CORE_DIRS[@]}"; do
         if [ -d "${dir}/src" ]; then
             # grep は該当 0 件で終了コード 1 を返すため `|| true` で set -e を回避する。
@@ -102,7 +118,6 @@ check_unsafe() {
         # 空行を挟んで SAFETY コメントを書いた場合の false FAIL を避けるため、
         # 直前行から遡って最初に現れる非空行のみを見る（ブロックコメント
         # `/* ... */` 中の記述までは検査しない grep ベースの限界は残る。README に明記）。
-        local missing_safety=0
         local file line
         while IFS=: read -r file line _rest; do
             local prev_line=$((line - 1))
@@ -136,9 +151,10 @@ check_unsafe() {
     if grep -q 'unsafe_code = "warn"' Cargo.toml 2>/dev/null; then
         record_warn "B補足: workspace lint" "ルート Cargo.toml で unsafe_code=\"warn\" を設定済み。CI の clippy -D warnings と組み合わせ実質 deny として機能（.claude/rules/security.md）"
     fi
+}
 
-    # cargo geiger による独立ツール二重検証。
-    #
+# cargo geiger による独立ツール二重検証。先に check_unsafe を呼ぶこと。
+check_unsafe_geiger() {
     # cargo-geiger 0.13.0 は仮想マニフェスト（workspace ルート）越しの `-p` 選択に
     # 対応しないため、`--manifest-path crates/core/Cargo.toml` で実パッケージを起点にする
     # （workspace 内の推移的依存 core → routes → http も解決できる。
@@ -175,14 +191,8 @@ check_unsafe() {
                 # stderr 要約を詳細へ残す（今回の WARN 長期放置の再発防止）。
                 record_warn "B補足: cargo geiger（二重検証）" "cargo geiger の実行に${geiger_max_attempts}回失敗しました（#212 の既知 flaky panic 等）。stderr 末尾: $(tail -5 "${geiger_log}" 2>/dev/null | tr '\n' ' ')"
             else
-                # 対象は基準 A/B と同じ 3 コアクレート。crates/routes は TASK-1.5
-                # （#14）マージ前は存在せず geiger 出力にも現れないため、その場合は
-                # CORE_DIRS 由来の対象クレート一覧のみを検証する（判定不能を PASS に
-                # 倒さないため、存在するはずのクレートが欠落していれば FAIL）。
-                local geiger_crates=("fandhe-backend-core" "fandhe-backend-http")
-                if [ "${ROUTES_PRESENT}" -eq 1 ]; then
-                    geiger_crates+=("fandhe-backend-routes")
-                fi
+                # 判定不能を PASS に倒さないため、出力に無いクレートがあれば FAIL にする。
+                local geiger_crates=("fandhe-backend-core" "fandhe-backend-http" "fandhe-backend-routes")
 
                 local missing_crates="" unsafe_total=0 crate unsafe_count
                 for crate in "${geiger_crates[@]}"; do
@@ -298,32 +308,64 @@ check_audit_and_deny() {
 }
 
 # ---------------------------------------------------------------------------
-# 基準 D: コア実質コード行数 5,000 行以内（空行・// コメント行を除く）
+# 基準 D: コア実質コード行数 5,000 行以内、または超過の理由の記録がある（CORE-4・QA-10）
 # ---------------------------------------------------------------------------
+LOC_TARGET=5000
+LOC_RECORD="docs/acceptance/req1-deps-unsafe-audit.md"
+
 check_loc() {
-    local dir total=0
+    local label="D: コア実質コード行数" dir
     for dir in "${CORE_DIRS[@]}"; do
-        if [ -d "${dir}/src" ]; then
-            # `set -o pipefail` 下では grep -v が該当 0 件（空行・// 行のみ、または対象
-            # ファイルなし）で終了コード 1 を返しパイプライン全体が失敗し得る。
-            # 集計結果記録・サマリ出力前にスクリプトが中断しないよう `|| true` で
-            # 各 grep -v 段を素通りさせる（wc -l は 0 を返すため最終カウントは正しく維持される）。
-            local n
-            n="$(find "${dir}/src" -name '*.rs' -exec cat {} + 2>/dev/null | \
-                { grep -v -E '^\s*$' || true; } | { grep -v -E '^\s*//' || true; } | wc -l | tr -d ' ')"
-            total=$((total + n))
+        if [ ! -d "${dir}/src" ]; then
+            record_fail "${label}" "${dir}/src が無く計測不能"
+            return
         fi
     done
 
-    local detail="実質コード行数（空行・// コメント行除外、/* */ ブロックコメントは未除外のため参考値に上振れの可能性あり）: ${total} 行（対象: ${CORE_DIRS[*]}）"
-    if check_tool tokei ""; then
-        detail="${detail} / tokei 参考値: $(tokei "${CORE_DIRS[@]}" --output json 2>/dev/null | grep -o '"code":[0-9]*' | head -1 || echo 'N/A')"
+    local files=() file
+    while IFS= read -r file; do
+        files+=("${file}")
+    done < <(find "${CORE_DIRS[@]/%//src}" -name '*.rs' -type f | LC_ALL=C sort)
+
+    local counts
+    if ! counts="$(run_awk -f scripts/accept/lib/product-loc.awk pass=1 "${files[@]}" pass=2 "${files[@]}")"; then
+        record_fail "${label}" "awk が失敗し計測不能: $(awk_error)"
+        return
     fi
 
-    if [ "${total}" -le 5000 ]; then
-        record_pass "D: コア実質コード行数 <=5000" "${detail}"
+    local total=0 product per_crate="" crate_total path
+    for dir in "${CORE_DIRS[@]}"; do
+        crate_total=0
+        while IFS=$'\t' read -r path product _; do
+            case "${path}" in "${dir}/"*) crate_total=$((crate_total + product)) ;; esac
+        done <<<"${counts}"
+        if [ "${crate_total}" -eq 0 ]; then
+            record_fail "${label}" "${dir} の製品コードが 0 行と算出され計測不能"
+            return
+        fi
+        per_crate="${per_crate}${per_crate:+・}${dir#crates/} ${crate_total}"
+        total=$((total + crate_total))
+    done
+
+    local detail="製品コード ${total} 行（${per_crate}。空行・// の行・試験と fuzz 専用の項目を除く）"
+    if [ "${STATIC_ONLY}" -eq 0 ] && check_tool tokei ""; then
+        detail="${detail} / tokei 参考値（試験を含む）: $(tokei "${CORE_DIRS[@]}" --output json 2>/dev/null | grep -o '"code":[0-9]*' | head -1 || echo 'N/A')"
+    fi
+
+    if [ "${total}" -le "${LOC_TARGET}" ]; then
+        record_pass "${label}" "${detail}。目安 ${LOC_TARGET} 行以内"
+        return
+    fi
+
+    # 上限は、超過の理由と同じ文書に 1 行だけ書く。読めなければ記録なしとみなす。
+    local limit
+    limit="$(sed -n 's/^core-loc-limit: //p' "${LOC_RECORD}" 2>/dev/null || true)"
+    if ! [[ "${limit}" =~ ^[1-9][0-9]{0,6}$ ]]; then
+        record_fail "${label}" "${detail}。目安 ${LOC_TARGET} 行を超えるが、${LOC_RECORD} に上限の記録（core-loc-limit: <行数>）が 1 行だけある状態ではない"
+    elif [ "${total}" -le "${limit}" ]; then
+        record_pass "${label}" "${detail}。目安 ${LOC_TARGET} 行を超えるが、理由と上限 ${limit} 行を ${LOC_RECORD} に記録済み"
     else
-        record_fail "D: コア実質コード行数 <=5000" "${detail}"
+        record_fail "${label}" "${detail}。記録した上限 ${limit} 行を超えた。行数を減らすか、${LOC_RECORD} の理由と上限を見直す"
     fi
 }
 
@@ -334,7 +376,7 @@ check_extension_points() {
     local missing=""
     local trait_name
     for trait_name in Middleware UpgradeHandler RequestGate; do
-        if ! grep -rq --include='*.rs' -E "trait[[:space:]]+${trait_name}\b" crates/core/src 2>/dev/null; then
+        if ! grep -rq --include='*.rs' -E "^[[:space:]]*(pub[[:space:]]+)?trait[[:space:]]+${trait_name}\b" crates/core/src 2>/dev/null; then
             missing="${missing} ${trait_name}"
         fi
     done
@@ -345,122 +387,39 @@ check_extension_points() {
         record_fail "E: 3拡張点 trait 定義" "未定義:${missing}"
     fi
 
-    # コアループ本体は `crates/core/src/server.rs` に固定配置（`docs/design/plugin-boundary.md`
-    # §3）。ファイル自体が無い場合のみ「未マージ」として SKIP する。`server.rs` には
-    # `Server` の cfg-gated 設定フィールド・ビルダーメソッド等、設計が許容するコアループ
-    # 「外」の cfg 分岐が多数あり、ファイル単位の grep -l では誤検出（FAIL）になるため、
-    # 判定粒度はコアループ関数本体に絞る。
+    # `server.rs` には設計が許す cfg 分岐（`Server` の設定欄・ビルダー）もあるため、コアループの
+    # 関数だけを見る（docs/design/plugin-boundary.md 3 節）。`run`・`run_until` の本体は `run_loop_with`。
+    local label="E: コアループの feature 非分岐"
     local loop_file="crates/core/src/server.rs"
+    local loop_fns="run run_until run_loop_with handle_connection handle_connection_with_peer_addr handle_connection_with_permit"
     if [ ! -f "${loop_file}" ]; then
-        record_skip "E: コアループの feature 非分岐" "コアループ実装（TASK-1.4-2 #70、${loop_file}）が本 worktree 未マージのため検証対象なし。マージ後に再実行すること"
-    else
-        # コアループ本体は `BoundServer::run`（accept ループ）・`handle_connection`
-        # （公開ラッパー）・`handle_connection_with_permit`（実体）の 3 関数に限定する
-        # （`docs/design/plugin-boundary.md` §3）。`Server` のビルダーメソッド・
-        # cfg-gated 設定フィールド等は同ファイル内でも対象外（§4-5 が許容するシーム側）。
-        #
-        # 抽出は awk（POSIX 構文のみ）で、トップレベル関数の開始行〜同一インデントの
-        # `}` のみの行までを関数範囲とみなす。CI が `cargo fmt --check` を強制するため
-        # rustfmt 整形済みの前提を置ける。行頭 `//`（`///`・`//!` 含む）の行は除外する
-        # （`#[cfg(feature = "...")]` を引用する doc comment の誤検出を避ける）。
-        #
-        # フェイルクローズ: 3 関数それぞれの検出有無を個別に追跡し、1 つでも未検出
-        # （リネーム・シグネチャ変更）なら、抽出 0 件と同様に計測不能として FAIL する。
-        # 重複検出の有無は問わない。
-        #
-        # 関数シグネチャ直前（本体の外側）の `#[cfg(feature = "...")]` も検出対象にする。
-        # 関数外の属性行を pending_cfg で追跡し、対象関数のシグネチャ行でヒットへ合流させる。
-        # 属性行判定は行頭 `#[cfg(feature` の実属性に限る。コメント行・空行・他の属性行
-        # （`#[must_use]` 等）は属性列が後続 item にまとめて付与されるためフラグを維持して
-        # 素通りさせ、それ以外の実コード行は無関係な item とみなしてリセットする。
-        local awk_out awk_status
-        set +e
-        awk_out="$(awk '
-            BEGIN {
-                in_fn = 0; fn_count = 0; pending_cfg = 0
-                seen_run = 0; seen_hc = 0; seen_hcwp = 0
-            }
-            {
-                if (!in_fn) {
-                    if ($0 ~ /^[[:space:]]*(pub(\(crate\))?[[:space:]]+)?async[[:space:]]+fn[[:space:]]+(handle_connection_with_permit|handle_connection|run)[[:space:]]*[(<]/) {
-                        match($0, /^[[:space:]]*/)
-                        indent = RLENGTH
-                        in_fn = 1
-                        fn_count++
-                        if ($0 ~ /fn[[:space:]]+handle_connection_with_permit[[:space:]]*[(<]/) {
-                            seen_hcwp = 1
-                        } else if ($0 ~ /fn[[:space:]]+handle_connection[[:space:]]*[(<]/) {
-                            seen_hc = 1
-                        } else if ($0 ~ /fn[[:space:]]+run[[:space:]]*[(<]/) {
-                            seen_run = 1
-                        }
-                        if (pending_cfg) {
-                            print FILENAME ":" FNR ": " $0 " (関数直前の #[cfg(feature ...)] を検出)"
-                        }
-                        pending_cfg = 0
-                        next
-                    }
-                    if ($0 ~ /^[[:space:]]*#\[cfg\(feature/) {
-                        pending_cfg = 1
-                    } else if ($0 ~ /^[[:space:]]*\/\// || $0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#\[/) {
-                        # コメント・空行・他の属性行（#[must_use] 等の積み重ね）は
-                        # フラグを維持（Rust の属性列は複数行に渡っても直後の item に
-                        # まとめて付与されるため、cfg 以外の属性を挟んでもリセットしない）
-                        1
-                    } else {
-                        pending_cfg = 0
-                    }
-                } else {
-                    close_pat = "^"
-                    for (i = 0; i < indent; i++) close_pat = close_pat " "
-                    close_pat = close_pat "\\}[[:space:]]*$"
-                    if ($0 ~ close_pat) {
-                        in_fn = 0
-                        next
-                    }
-                    if ($0 !~ /^[[:space:]]*\/\//) {
-                        if ($0 ~ /#\[cfg\(feature/) {
-                            print FILENAME ":" FNR ": " $0
-                        }
-                    }
-                }
-            }
-            END {
-                print "FN_COUNT=" fn_count
-                print "SEEN_RUN=" seen_run
-                print "SEEN_HANDLE_CONNECTION=" seen_hc
-                print "SEEN_HANDLE_CONNECTION_WITH_PERMIT=" seen_hcwp
-            }
-        ' "${loop_file}" 2>/dev/null)"
-        awk_status=$?
-        set -e
+        record_fail "${label}" "${loop_file} が無く計測不能"
+        return
+    fi
 
-        local fn_count cfg_hits seen_run seen_hc seen_hcwp missing_fns
-        # awk の END ブロックは常に FN_COUNT= 等の行を出力するため grep が該当
-        # 0 件になることは通常想定しないが、`set -o pipefail` 下で万一空振り
-        # （grep 終了コード 1）した場合でもスクリプトを中断させず、下記の
-        # fn_count 空文字チェック（フェイルクローズ）へ必ず到達させるため
-        # `|| true` を付与する。
-        fn_count="$(echo "${awk_out}" | grep -o '^FN_COUNT=[0-9]*$' | cut -d= -f2 || true)"
-        seen_run="$(echo "${awk_out}" | grep -o '^SEEN_RUN=[01]$' | cut -d= -f2 || true)"
-        seen_hc="$(echo "${awk_out}" | grep -o '^SEEN_HANDLE_CONNECTION=[01]$' | cut -d= -f2 || true)"
-        seen_hcwp="$(echo "${awk_out}" | grep -o '^SEEN_HANDLE_CONNECTION_WITH_PERMIT=[01]$' | cut -d= -f2 || true)"
-        cfg_hits="$(echo "${awk_out}" | grep -v '^FN_COUNT=' | grep -v '^SEEN_' || true)"
+    local found
+    if ! found="$(run_awk -v fns="${loop_fns}" -f scripts/accept/lib/core-loop-cfg.awk "${loop_file}")"; then
+        record_fail "${label}" "awk が失敗し計測不能: $(awk_error)"
+        return
+    fi
 
-        missing_fns=""
-        if [ "${seen_run:-0}" -ne 1 ]; then missing_fns="${missing_fns} run"; fi
-        if [ "${seen_hc:-0}" -ne 1 ]; then missing_fns="${missing_fns} handle_connection"; fi
-        if [ "${seen_hcwp:-0}" -ne 1 ]; then missing_fns="${missing_fns} handle_connection_with_permit"; fi
-
-        if [ "${awk_status}" -ne 0 ] || [ -z "${fn_count}" ] || [ "${fn_count}" -eq 0 ]; then
-            record_fail "E: コアループの feature 非分岐" "コアループ関数（run/handle_connection/handle_connection_with_permit）を ${loop_file} から検出できず計測不能（関数名変更・リファクタの可能性。awk 抽出ロジックの見直しが必要）"
-        elif [ -n "${missing_fns}" ]; then
-            record_fail "E: コアループの feature 非分岐" "コアループ対象関数の一部を ${loop_file} から検出できず計測不能（関数名変更・シグネチャドリフトの可能性）: 未検出=${missing_fns# }"
-        elif [ -z "${cfg_hits}" ]; then
-            record_pass "E: コアループの feature 非分岐" "コアループ関数 ${fn_count} 件（run/handle_connection/handle_connection_with_permit）の非コメント行に #[cfg(feature ...)] なし。Server ビルダーの cfg-gated 設定・plugin.rs シームは docs/design/plugin-boundary.md §3-5 の許容領域のため対象外"
-        else
-            record_fail "E: コアループの feature 非分岐" "コアループ関数内で feature 分岐を検出: ${cfg_hits}"
+    # 同名の別の関数を本体と取り違えないよう、ちょうど 1 つずつ見つかることを求める。
+    local fn not_unique=""
+    for fn in ${loop_fns}; do
+        if [ "$(grep -cxF "FN"$'\t'"${fn}" <<<"${found}" || true)" -ne 1 ]; then
+            not_unique="${not_unique} ${fn}"
         fi
+    done
+
+    local hits
+    hits="$(sed -n $'s/^HIT\t//p' <<<"${found}")"
+    if [ -n "${not_unique}" ]; then
+        record_fail "${label}" "${loop_file} でちょうど 1 つ見つかるはずの関数が無いか重複し、計測不能:${not_unique}"
+    elif [ -n "${hits}" ]; then
+        record_fail "${label}" "${loop_file} のコアループの関数に feature 分岐がある:
+${hits}"
+    else
+        record_pass "${label}" "${loop_file} の ${loop_fns// /・} に feature 分岐なし"
     fi
 }
 
@@ -468,57 +427,50 @@ check_extension_points() {
 # 基準 F: routes・http/ がプラグイン固有シンボルへ依存しない
 # ---------------------------------------------------------------------------
 check_plugin_independence() {
-    local target_dirs=("crates/http")
-    if [ "${ROUTES_PRESENT}" -eq 1 ]; then
-        target_dirs+=("crates/routes")
-    else
-        record_skip "F: routes のプラグイン非依存" "crates/routes（TASK-1.5 #14）が本 worktree 未作成のため検証対象なし。作成後に再実行すること"
-    fi
-
-    local dir hits_all=""
-    for dir in "${target_dirs[@]}"; do
-        if [ -d "${dir}/src" ]; then
-            # 日本語 doc comment 中の「プラグイン」誤検出を避けるため、// 行コメントは除外して
-            # 識別子パターン（Plugin/plugin を含む識別子）のみを検査する。
-            # 注意: grep -rn の出力は "file:line:content" 形式のため、除外パターンは
-            # 素の "^\s*//" ではなく "file:line:" プレフィックスを踏まえたものにする必要がある
-            # （プレフィックス無視の "^\s*//" は常に不一致となり、コメント行を除外できない
-            # 誤りだった。TASK-1.6-2 #72 レビューで検出）。
-            local hits
-            hits="$(grep -rn --include='*.rs' -E '[A-Za-z_]*[Pp]lugin' "${dir}/src" | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true)"
-            if [ -n "${hits}" ]; then
-                hits_all="${hits_all}${hits}
-"
-            fi
+    local label="F: プラグイン非依存（http/routes）"
+    local dir hits hits_all=""
+    for dir in crates/http crates/routes; do
+        if [ ! -d "${dir}/src" ] || [ ! -f "${dir}/Cargo.toml" ]; then
+            record_fail "${label}" "${dir} の src/ か Cargo.toml が無く計測不能"
+            return
         fi
-        if [ -f "${dir}/Cargo.toml" ] && grep -q 'plugin-' "${dir}/Cargo.toml"; then
-            hits_all="${hits_all}${dir}/Cargo.toml に plugin- 依存あり
+        # コメント中の言及を除くため、`file:line:` の後が `//` で始まる行を落とす。
+        hits="$(grep -rn --include='*.rs' -E '[A-Za-z_]*[Pp]lugin' "${dir}/src" | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*//' || true)"
+        hits_all="${hits_all}${hits}${hits:+
+}"
+        if ! hits="$(run_awk -f scripts/accept/lib/plugin-deps.awk "${dir}/Cargo.toml")"; then
+            record_fail "${label}" "awk が失敗し計測不能: $(awk_error)"
+            return
+        fi
+        if [ -n "${hits}" ]; then
+            hits_all="${hits_all}${dir}/Cargo.toml の依存の表:
+${hits}
 "
         fi
     done
 
-    if [ ${#target_dirs[@]} -gt 0 ] && [ -d "crates/http/src" ]; then
-        # ラベルは実際に検証した対象のみを反映する。`${ROUTES_PRESENT:+/routes}` のような
-        # `:+` 展開は "0"（非空文字列）でも真になり "検証していない routes" を
-        # ラベルに含めてしまう誤りがあったため、条件分岐で明示的に組み立てる。
-        local label="F: プラグイン非依存（http）"
-        if [ "${ROUTES_PRESENT}" -eq 1 ]; then
-            label="F: プラグイン非依存（http/routes）"
-        fi
-        if [ -z "${hits_all}" ]; then
-            record_pass "${label}" "対象（${target_dirs[*]}）にプラグイン固有シンボル・依存を検出せず"
-        else
-            record_fail "${label}" "検出: ${hits_all}"
-        fi
+    if [ -z "${hits_all}" ]; then
+        record_pass "${label}" "ソースと依存の表にプラグイン固有のシンボル・依存なし"
+    else
+        record_fail "${label}" "検出:
+${hits_all}"
     fi
 }
 
-check_dep_count
-check_unsafe
-check_audit_and_deny
-check_loc
-check_extension_points
-check_plugin_independence
+if [ "${STATIC_ONLY}" -eq 1 ]; then
+    check_unsafe
+    check_loc
+    check_extension_points
+    check_plugin_independence
+else
+    check_dep_count
+    check_unsafe
+    check_unsafe_geiger
+    check_audit_and_deny
+    check_loc
+    check_extension_points
+    check_plugin_independence
+fi
 
 print_summary
 exit "$(summary_exit_code)"

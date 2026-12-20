@@ -22,9 +22,9 @@
 | A | コアの推移的依存クレート数が axum ベース実装の 50% 以下 | `cargo tree` の同一手法比較 |
 | B | 自コード `unsafe` 0 件、または各箇所に `// SAFETY:` 根拠 100% 記述 | grep + workspace lint 確認 + `cargo geiger`（独立ツールによる二重検証。#284。成功時は PASS/FAIL 判定、実行失敗時のみ WARN） |
 | C | `cargo audit` 既知脆弱性 0 件・`cargo deny check` ライセンス/出所違反 0 件 | cargo-audit / cargo-deny 実行 |
-| D | コア実質コード行数 5,000 行以内 | 空行・コメント行を除いた行数集計 |
-| E | 3 種拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`）が trait 定義され、コアループ本体が feature 有無で分岐しない | trait 存在の grep + `crates/core/src/server.rs` のコアループ 3 関数（`BoundServer::run`・`handle_connection`・`handle_connection_with_permit`）を awk で範囲抽出し、コメント除外付きで `#[cfg(feature` 不在を grep（#169 是正） |
-| F | `routes`・`http/` がプラグイン固有シンボルへ依存しない | 識別子パターン grep + `Cargo.toml` 依存確認 |
+| D | コア実質コード行数 5,000 行以内、または超過の理由の記録がある | 製品コードの行数集計（`lib/product-loc.awk`）。5,000 行を超えるときは `docs/acceptance/req1-deps-unsafe-audit.md` の `core-loc-limit:` を上限とする |
+| E | 3 種拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`）が trait 定義され、コアループ本体が feature 有無で分岐しない | trait 定義の grep + `crates/core/src/server.rs` のコアループの関数の範囲から `cfg` の `feature = "…"` を探す（`lib/core-loop-cfg.awk`） |
+| F | `routes`・`http/` がプラグイン固有シンボルへ依存しない | ソースの識別子の grep + `Cargo.toml` の依存の表の検査（`lib/plugin-deps.awk`。コメントは見ない） |
 
 ## 前提ツール
 
@@ -47,50 +47,38 @@ crates.io index 更新）を伴う。
 リポジトリルートから実行する。
 
 ```bash
-./scripts/accept/core-deps-unsafe-audit.sh
+./scripts/accept/core-deps-unsafe-audit.sh            # 全基準
+./scripts/accept/core-deps-unsafe-audit.sh --static   # ビルドの要らない基準だけ（B の grep・D・E・F）
 ```
+
+`--static` は cargo を使わず数秒で終わる。`.github/workflows/ci.yml` の `unsafe-triage` ジョブが PR ごとに流す。
+A・C と B の geiger は CI では流れないため、手元で全基準を流して確かめる。
 
 終了コード 0 = FAIL なし（PASS / SKIP / WARN のみ）、非 0 = 1 件以上 FAIL。
 再実行可能（べき等）で、前提タスク（下記）マージ後に再実行すれば判定が更新される。
 
 ## 前提タスク未完時の挙動（SKIP）
 
-並列実行中の以下のタスクが本スクリプト実行時点で未マージの場合、該当チェックは
-FAIL ではなく SKIP として記録され、終了コードには影響しない。
+`crates/` の 3 クレートや `server.rs` が無ければ、計測不能として FAIL にする。SKIP・WARN になるのは次の場合と、
+ツールが未導入の場合だけ。
 
-- **TASK-1.4-2（#70、コアループ）未マージ**: 基準 E の「ループ本体が feature 分岐しない」
-  部分のみ SKIP（`crates/core/src/server.rs` 自体が存在しない場合。trait 定義の存在
-  確認は独立して実行される）。TASK-1.4-2（#70）は既にマージ済みで現行 main では
-  SKIP は発生しない
-- **TASK-1.5（#14、`crates/routes`）未作成**: 基準 F の routes 部分のみ SKIP
-  （`crates/http` の検証は独立して実行される）。TASK-1.5（#14）は既にマージ済みで
-  現行 main では SKIP は発生しない
 - **TASK-15.1（#16、`deny.toml` 整備）未完**: `deny.toml` 不在時は
   `cargo deny check advisories bans sources` を既定設定で実行し、licenses チェックは
   WARN として保留を記録する
 
 ## 基準 E・基準 B/D の grep/awk 検証の制約事項
 
-- **基準 E（コアループの feature 非分岐、#169 是正）**: 検査対象は
-  `crates/core/src/server.rs` の `BoundServer::run`・`handle_connection`・
-  `handle_connection_with_permit` の 3 関数本体に限定する
-  （`docs/design/plugin-boundary.md` §3「コアループは cfg-free を維持する」の定義）。
-  同ファイル内でも `Server` のビルダーメソッド・cfg-gated 設定フィールド・
-  `plugin.rs` の cfg 集約シームは §4-5 が明示許容する領域であり検査対象外。
-  awk による関数範囲抽出は **rustfmt 整形済み**（開始行と終端 `}` が同一インデント）
-  であることを前提にする。CI が `cargo fmt --check` を強制するため通常は成立するが、
-  手元で未整形のまま本スクリプトを実行すると関数範囲を誤検出しうる。抽出できた
-  関数数が 0 件（関数名変更等）の場合は誤 PASS を避け明示的に FAIL とする
-  （フェイルクローズ）。**PR #171 レビュー是正**: (1) 合計関数数のみのガードでは
-  3 関数のうち 1 つがリネーム等で検出できなくなっても残り 2 関数のマッチで PASS
-  し得たため、3 関数それぞれの検出有無を個別に追跡し、1 つでも未検出なら FAIL と
-  する。(2) 対象関数のシグネチャ**直前**（関数本体の外側）に付与される
-  `#[cfg(feature = "...")]` は関数本体のみの走査では検出できなかったため、関数外の
-  実属性行を追跡し対象関数のシグネチャ行到達時にヒットとして合流させる（doc
-  comment 中の `#[cfg(feature` という文字列引用は従来どおり誤検出しない）
-- **基準 B/D（既存、#72 由来）と同様の限界**: 行頭 `//`（`///`・`//!` 含む）の除外
-  のみ対応し、`/* ... */` ブロックコメント内の記述は除外できない。基準 E も同一の
-  行頭 `//` 除外手法のため同じ限界を持つ
+- **共通**: 範囲の判定は rustfmt 整形済みを前提にする（CI の `cargo fmt --check` が保証する）。行頭 `//` の行だけを
+  コメントとみなし、`/* ... */` の中は区別しない。awk が失敗したら、その理由を添えて FAIL にする
+- **基準 D**: 除くのは `#[cfg(test)]`・`#[cfg(all(test, …))]`・`#[cfg(fuzzing)]`・`#[cfg(any(test, fuzzing))]` の付いた
+  項目と、それらが付いた `mod 名前;` のファイル。ほかの形は製品コードとして数える（多く数える側に倒す）
+- **基準 D の上限**: 超えたら、まず行数を減らすかコアの外へ置けないかを検討する。上げるときは
+  `docs/acceptance/req1-deps-unsafe-audit.md` の理由と内訳も書き足す
+- **基準 E**: 対象は `run`・`run_until`・`run_loop_with`・`handle_connection`・`handle_connection_with_peer_addr`・
+  `handle_connection_with_permit` の本体と直前の属性。`Server` のビルダー・設定欄と `plugin.rs` は対象外
+  （`docs/design/plugin-boundary.md` 3〜5 節）。どれかが見つからないか重複したら計測不能として FAIL にする
+- **基準 F**: ワークスペース側の別名（ルート `Cargo.toml` で `package` を付けた依存）は見つけられない。
+  依存の向きは `scripts/dep-direction-check.sh` が `cargo metadata` で別に検査する
 
 ## 基準 B の cargo geiger 二重検証（#284）
 

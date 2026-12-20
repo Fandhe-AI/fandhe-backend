@@ -47,5 +47,8 @@
 │       ├── lib/common.sh              # PASS/FAIL/SKIP/WARN 集計の共通関数
 │       ├── lib/openapi-accept-checks.sh  # openapi の受け入れ検証とセルフテストが共有する判定関数
 │       ├── lib/plugin-accept-checks.sh  # graphql / websocket / webrtc の受け入れ検証とセルフテストが共有する判定関数
-│       └── core-deps-unsafe-audit.sh  # 依存数比・unsafe・audit/deny・LoC・拡張点・プラグイン非依存の検証本体
+│       ├── lib/product-loc.awk        # 製品コードの行数（試験・fuzz 専用の項目を除く）
+│       ├── lib/core-loop-cfg.awk      # コアループの関数内の feature 分岐の検出
+│       ├── lib/plugin-deps.awk        # Cargo.toml の依存の表からプラグインを探す
+│       └── core-deps-unsafe-audit.sh  # 依存数比・unsafe・audit/deny・LoC・拡張点・プラグイン非依存の検証本体（`--static` はビルドの要らない基準だけで、ci.yml の `unsafe-triage` ジョブで実行。セルフテスト `tests/run-core-deps-unsafe-audit-tests.sh`）
 ```
