@@ -11,7 +11,7 @@
 |------|------|
 | Config 型 | `GraphQlConfig` |
 | 構築 | `GraphQlConfig::new(executor)`（`executor: Executor + Clone + Send + Sync + 'static`。`async_graphql::Schema` が満たす） |
-| 認証結果の受け渡し | `GraphQlConfig::with_request_data(executor, attach)`（未公開。0.6.1 には含まれない）。`attach: Fn(&RequestExtensions, async_graphql::Request) -> async_graphql::Request`。[コード例](../guide/feature-samples.md#認証ゲートの結果を-resolver-で読む) |
+| 認証結果の受け渡し | `GraphQlConfig::with_request_data(executor, attach)`（0.7.0 以降）。`attach: Fn(&RequestExtensions, async_graphql::Request) -> async_graphql::Request`。[コード例](../guide/feature-samples.md#認証ゲートの結果を-resolver-で読む) |
 | 既定値 | なし（スキーマ必須。深さ・複雑度制限の既定値も**提供しない**） |
 
 - 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
@@ -75,7 +75,7 @@
 | 構築時検証 | `build()` は `Result<_, StaticConfigError>`。`mount` の形式不正（`InvalidMount`）・`root` の canonicalize 失敗（`RootNotAccessible`）・非ディレクトリ（`RootNotADirectory`）・`mime` マッピングの拡張子/Content-Type 不正（`InvalidMimeMapping`、CR/LF 等のヘッダインジェクション対策込み）を起動前に検出 |
 
 - 注意: 二層防御（I/O 前の字句検証 + canonicalize 後の root 配下検証）でパストラバーサル・シンボリックリンク脱出を拒否。先頭ドットセグメント（`.env`・`.git/config` 等）も配信拒否。未検出・検証失敗・サイズ超過は**一律 404**（存在秘匿）
-- 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#head-への応答) を参照（未公開。0.6.1 は `GET` だけを扱う）
+- 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#head-への応答) を参照（0.7.0 以降。0.6.1 までは `GET` だけを扱う）
 
 ## 2.7 plugin-tracing（`tracing`）
 

@@ -228,8 +228,7 @@
 
    2 の後に main が進んでいれば `expected_sha` の照合で止まる。その場合は 2 からやり直す。
    公開対象に crates.io にまだ無いクレートがあれば、下の「新規クレートの初回公開」に従う。
-   OIDC への切り替え（Fandhe-AI/actions#421）の後の最初の `mode=publish` は、共通ワークフロー
-   経由の Trusted Publishing の照合を実機で確かめる最初の機会になる（同設計 §10・§12.4）。
+   共通ワークフロー経由の Trusted Publishing の照合は、0.7.0 の公開（7.10 節）で実機で通ることを確かめた。
    照合が通らなければ `release / publish` の認証ステップ（`crates-io-auth-action`）で止まり、
    アップロードは起きない。その場合は crates.io の登録値（上の「認証」）と environment 名を確かめる
 5. 失敗・時間切れで止まったら、同じ run の「Re-run failed jobs」で再開する（公開済みで
@@ -385,7 +384,8 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   ci.yml `microbench` ジョブの `--locked` 実行が stale lock で FAIL する。
   v0.4.0 バンプ時に実測）。同じ理由で、内部クレートの版を持つ
   `benches/refs`・`benches/reject`・`benches/spikes/per-core` の `Cargo.lock` も追随させる。
-  漏れは `git ls-files | grep 'Cargo.lock$' | xargs grep -A1 'name = "fandhe-backend'` で確かめる
+  漏れは `git ls-files | grep 'Cargo.lock$' | xargs grep -A1 -E 'name = "(fandhe-backend|axum-ref|ws-load-client)'` で確かめる
+  （恒久非公開の `axum-ref`・`ws-load-client` も同じ版を持つ）
 - `[workspace.dependencies]` の `version` は `workspace.package.version` を
   参照できない Cargo の仕様上、`[workspace.package] version` と別に保守する
   必要があるが、変更が root `Cargo.toml` 1 ファイルに閉じる点は達成している
@@ -733,13 +733,19 @@ lockstep 方針に従い公開対象 15 クレートを 0.6.1（パッチ）へ�
   `workflow_dispatch` で再実行し、PASS を確認した（2026-10-28、success。
   run 40620096511、PASS 5 / SKIP 0 / FAIL 0）
 
-### 7.10 v0.7.0 リリース（準備中）
+### 7.10 v0.7.0 リリース（2026-12-20 publish 完了）
 
 v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change を含むため、
 7 節の Cargo の 0.x 系規則（minor で breaking change を許容）に従い、公開対象
 15 クレートを 0.7.0 へ一括バンプする（所有者判断）。新設クレートはなく、lockstep
 対象は 7.9 節と同じ 15 クレートのまま変わらない。
 
+- **実 publish は 2026-12-20 に完了**。`release.yml` の `mode=publish`（run 50615671953、commit feaf6b3 =
+  PR #1390 のマージ）が environment `crates-io-release` の承認を経て 15 クレートを公開し、すべての 0.7.0 が
+  crates.io の index に反映されたことを確認した。共通ワークフローと Trusted Publishing による最初の公開で、
+  1 回の認証の中で 15 件とも終わった（publish ジョブは約 1 分）
+- 最初の予行は `crates-io-owners` が未設定のため `release / precheck` で失敗した（run 50610851998）。
+  PR #1390 で設定してから公開した
 - **BREAKING CHANGE**: `GET` のルートが `HEAD` にも応答する（#1362）、1xx の最終応答を 500 に
   変える（#1363）、`#` を含む request-target を 400 で拒否する（#1306）、
   `TracingLayer::record_response` の引数追加、`handle_upgrade`・`apply_compression` の削除。
@@ -752,10 +758,11 @@ v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change �
   `crates/plugin-openapi/openapi.json` / `openapi.yaml` の `info.version`、
   `benches/` 配下の `Cargo.lock` 4 件（microbench・refs・reject・spikes/per-core）の内部クレート版追随
 - README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md の現行公開版表記と、
-  文書の「公開版 0.6.1 には含まれない」の注記は、公開の完了後に追随する
+  文書の「公開版 0.6.1 には含まれない」の注記は、公開の完了を受けて追随済み（注記は「0.7.0 以降」に変えた）
 - `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.9 節と同じ。required check の
-  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
-- 公開は 6 節「公開の手順」に従う。Trusted Publishing（OIDC）に切り替えてから最初の公開になる
+  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行し、PASS を確認した
+  （2026-12-20、run 50617305042、PASS 5 / SKIP 0 / FAIL 0）
+- 公開は 6 節「公開の手順」に従う。Trusted Publishing（OIDC）に切り替えてから最初の公開になった
 
 ## 8. 公開前チェックリスト
 
@@ -915,7 +922,7 @@ v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change �
       crates.io 公開版のみで解決できて PASS することを確認する（2026-10-28 実施済み、success。
       run 40620096511、PASS 5 / SKIP 0 / FAIL 0）
 
-### v0.7.0（準備中）
+### v0.7.0（2026-12-20 publish 完了）
 
 - [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
       すべて 0.7.0 に揃っている（2026-12-20 実施済み）
@@ -925,11 +932,11 @@ v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change �
       破壊的変更を許すため `minor` を渡すと検出されない。漏れなく洗い出すために `patch` を渡した。`plugin-cors` の `is_preflight` の「削除」は、
       `fandhe-backend-http` からの再公開を道具が追えないための誤検出で、パスとシグネチャは同じ）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
-- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
-- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.7.0 が crates.io の index に反映される
-- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
-- [ ] 公開後、`CHANGELOG.md` の `[0.7.0]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
-- [ ] 公開後、現行公開版の表記と「公開版 0.6.1 には含まれない」の注記を更新する
+- [x] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する（2026-12-20、run 50614550193）
+- [x] `mode=publish` を人間が承認し、15 クレートすべての 0.7.0 が crates.io の index に反映される（2026-12-20、run 50615671953）
+- [x] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する（2026-12-20、run 50617305042）
+- [x] 公開後、`CHANGELOG.md` の `[0.7.0]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
+- [x] 公開後、現行公開版の表記と「公開版 0.6.1 には含まれない」の注記を更新する
 
 ## 参照
 
