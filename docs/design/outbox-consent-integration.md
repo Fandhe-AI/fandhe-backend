@@ -300,6 +300,10 @@ PoC-6 の不変条件（テナントコンテキスト欠落時は常に空集�
 
 ### 11.2 E2E 統合検証計画（[#97](https://github.com/Fandhe-AI/fandhe-backend/issues/97)）
 
+> 現状（2026-12-20）: 4 項目とも未実施。仮の契約で書いた検証スクリプトは撤去した。相手側が完成し契約が
+> 確定したら、実物の契約に合わせて作り直す。理由と、既存のテストで確認済みの範囲は
+> [`req9-hub-e2e.md`](../acceptance/req9-hub-e2e.md) の「現状」節を参照。
+
 `micro-service-hub` Outbox Relay 完了（2026-09-30 以降）後に、以下を実 PostgreSQL・実
 `micro-service-hub` サービスとの結線で検証する。
 

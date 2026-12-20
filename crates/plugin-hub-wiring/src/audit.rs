@@ -6,7 +6,7 @@
 //! `cross_tenant_attempt` カテゴリとして記録する。**外部応答は 404 のまま**（存在秘匿を維持）で、
 //! 内部の監査ログだけで区別する（[`TenantLookupOutcome::resolve`] が挙動同一性を保証）。
 //! フィールドは最小スキーマで、PoC-13 標準との厳密な整合は未確認。実 hub との E2E は未実施
-//! （`docs/acceptance/req9-hub-e2e.md` の「状態」節）。
+//! （`docs/acceptance/req9-hub-e2e.md` の「現状」節）。
 //!
 //! # 呼び出し元は利用者
 //!

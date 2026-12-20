@@ -44,7 +44,7 @@
 //! ハンドラ層から呼ぶ。インメモリ実装のみを含み、PostgreSQL 実装は利用側が提供する。
 //! これらはゲートから自動では呼ばれない。[`AuditSink`]・[`OutboxStore`]・[`ConsentStore`] は利用者がハンドラから呼ぶ。
 //! 監査フィールドの PoC-13 標準との厳密な整合は未確認。実 micro-service-hub との E2E は未実施
-//! （`docs/acceptance/req9-hub-e2e.md` の「状態」節）。
+//! （`docs/acceptance/req9-hub-e2e.md` の「現状」節）。
 
 pub mod audit;
 pub mod auth;

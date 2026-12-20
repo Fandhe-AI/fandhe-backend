@@ -1,5 +1,8 @@
 # イシュー #243 作業項目4 — E2E ハーネス検証項目 A・D のローカル PostgreSQL 予行
 
+> 追記（2026-12-20）: 本文が参照する `scripts/accept/hub-e2e-accept.sh` は撤去した。理由と現状は
+> [`docs/acceptance/req9-hub-e2e.md`](../acceptance/req9-hub-e2e.md) の「現状」節を参照。以下は当時の記録のまま残す。
+
 ## 位置づけ（必読）
 
 - **これは Phase 2 実測ではない。** `docs/acceptance/req9-hub-e2e.md`（イシュー #97 の
