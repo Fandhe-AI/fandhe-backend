@@ -203,7 +203,9 @@ impl Server {
 - **単体テスト**（`crates/core/src/diagnostics.rs`）: 4 種イベントの
   `Display` が現行 `eprintln!` 引数と完全一致すること・`StderrDiagnostics`
   の整形結果（接頭辞付き）・panic するシンクを `emit` へ渡しても呼び出し元へ
-  伝播しないこと
+  伝播しないこと。`NonFinalResponseStatus` の `Display` はステータスの数値だけを含むこと
+- **統合テスト**（`crates/core/tests/non_final_status.rs`）: 変えた応答ごとに
+  `NonFinalResponseStatus` がちょうど 1 件届くこと
 - **統合テスト**（`crates/core/tests/diagnostics.rs`）:
   - 最終 graceful shutdown・rebind 旧世代 drain それぞれの grace 超過シナリオ
     （`graceful_shutdown.rs` / `rebind.rs` の既存シナリオを再利用）で、
