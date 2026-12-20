@@ -88,6 +88,7 @@ pub(crate) mod date;
 pub mod diagnostics;
 pub mod extension;
 pub mod interceptor;
+mod linger;
 #[cfg(feature = "unstable-per-core")]
 pub mod per_core;
 pub(crate) mod plugin;

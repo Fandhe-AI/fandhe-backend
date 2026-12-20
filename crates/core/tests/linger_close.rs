@@ -1,0 +1,247 @@
+//! 本文を読み切らずにエラー応答を返すとき、応答が RST で失われないことの統合テスト（実 TCP）。
+//!
+//! 相手が本文を送り終える前に応答を返すため、読み捨てずに閉じると、送信の失敗か
+//! `ECONNRESET` として現れる。
+
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use fandhe_backend_core::Server;
+use tokio::sync::oneshot;
+
+const BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 256 * 1024;
+/// 失敗したテストが止まらないための上限。期待する所要時間ではない。
+const GUARD: Duration = Duration::from_secs(20);
+/// 413 の到達を見るテストの読み捨て時間。遅い CI でも時間の上限に掛からない長さにする。
+const AMPLE_LINGER: Duration = Duration::from_secs(15);
+
+type Running = (
+    SocketAddr,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<io::Result<()>>,
+);
+
+async fn start(server: Server) -> Running {
+    let bound = server.bind("127.0.0.1:0").await.unwrap();
+    let addr = bound.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(bound.run_until(async {
+        let _ = stopped.await;
+    }));
+    (addr, stop, task)
+}
+
+fn connect(addr: SocketAddr) -> TcpStream {
+    let stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(GUARD)).unwrap();
+    stream.set_write_timeout(Some(GUARD)).unwrap();
+    stream
+}
+
+/// 上限を超える本文を持つ要求。`chunked` でなければ `Content-Length` を付ける。
+fn oversized_request(chunked: bool) -> Vec<u8> {
+    let mut out = b"POST / HTTP/1.1\r\nHost: x\r\n".to_vec();
+    if chunked {
+        out.extend_from_slice(b"Transfer-Encoding: chunked\r\n\r\n");
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..BODY_BYTES / chunk.len() {
+            out.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(&chunk);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+    } else {
+        out.extend_from_slice(format!("Content-Length: {BODY_BYTES}\r\n\r\n").as_bytes());
+        out.resize(out.len() + BODY_BYTES, b'x');
+    }
+    out
+}
+
+/// 全量を送り終えてから応答を読む。
+fn send_all_then_read(addr: SocketAddr, request: &[u8]) -> io::Result<Vec<u8>> {
+    let mut stream = connect(addr);
+    stream.write_all(request)?;
+    let mut out = Vec::new();
+    stream.read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// 送りながら読み、応答の EOF を見たら送信をやめる（前段の中継と同じ動き）。
+fn send_while_reading(addr: SocketAddr, request: &[u8]) -> io::Result<Vec<u8>> {
+    let mut stream = connect(addr);
+    let mut reader = stream.try_clone()?;
+    let answered = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&answered);
+    let read = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let result = reader.read_to_end(&mut out);
+        seen.store(true, Ordering::SeqCst);
+        result.map(|_| out)
+    });
+    let mut sent = Ok(());
+    for piece in request.chunks(16 * 1024) {
+        if answered.load(Ordering::SeqCst) {
+            break;
+        }
+        sent = stream.write_all(piece);
+        if sent.is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let out = read.join().unwrap()?;
+    sent.map(|()| out)
+}
+
+fn assert_complete_413(label: &str, result: io::Result<Vec<u8>>) {
+    let bytes = result.unwrap_or_else(|e| panic!("{label}: 応答の前に接続が切れた: {e}"));
+    assert_empty_error(label, "413", bytes);
+}
+
+/// `Date` 以外のヘッダが決まった 2 つだけで、本文が空のエラー応答であることを確かめる。
+fn assert_empty_error(label: &str, code: &str, bytes: Vec<u8>) {
+    let text = String::from_utf8(bytes).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap();
+    assert!(
+        status.starts_with(&format!("HTTP/1.1 {code} ")),
+        "{label}: {text:?}"
+    );
+    let (date, others): (Vec<_>, Vec<_>) = lines.partition(|line| line.starts_with("Date: "));
+    assert_eq!(date.len(), 1, "{label}: {text:?}");
+    assert_eq!(
+        others,
+        ["Content-Length: 0", "Connection: close"],
+        "{label}: {text:?}"
+    );
+    assert_eq!(body, "", "{label}: {text:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_body_gets_the_complete_413_without_reset() {
+    let server = Server::new()
+        .max_body_bytes(MAX_BODY_BYTES)
+        .linger_timeout(AMPLE_LINGER);
+    let (addr, stop, task) = start(server).await;
+    tokio::task::spawn_blocking(move || {
+        for round in 0..5 {
+            for chunked in [false, true] {
+                let request = oversized_request(chunked);
+                assert_complete_413(
+                    &format!("送信後に読む chunked={chunked} round={round}"),
+                    send_all_then_read(addr, &request),
+                );
+                assert_complete_413(
+                    &format!("送りながら読む chunked={chunked} round={round}"),
+                    send_while_reading(addr, &request),
+                );
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+/// per-core の経路も同じ後始末を通る。
+#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+#[test]
+fn oversized_body_gets_the_complete_413_without_reset_on_per_core() {
+    let workers = std::num::NonZeroUsize::new(2).unwrap();
+    let bound = Server::new()
+        .max_body_bytes(MAX_BODY_BYTES)
+        .linger_timeout(AMPLE_LINGER)
+        .bind_per_core(
+            "127.0.0.1:0",
+            fandhe_backend_core::per_core::PerCoreConfig::new().workers(workers),
+        )
+        .unwrap();
+    let addr = bound.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let running = std::thread::spawn(move || {
+        bound.run_until(async {
+            let _ = stopped.await;
+        })
+    });
+    for round in 0..4 {
+        let request = oversized_request(round % 2 == 1);
+        assert_complete_413(
+            &format!("per-core round={round}"),
+            send_all_then_read(addr, &request),
+        );
+    }
+    let _ = stop.send(());
+    running.join().unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_that_never_stops_sending_is_closed_at_the_time_limit() {
+    let linger = Duration::from_millis(300);
+    let server = Server::new()
+        .max_body_bytes(MAX_BODY_BYTES)
+        .linger_timeout(linger)
+        .linger_max_bytes(usize::MAX);
+    let (addr, stop, task) = start(server).await;
+    let elapsed = tokio::task::spawn_blocking(move || {
+        let mut stream = connect(addr);
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nContent-Length: 1099511627776\r\n\r\n")
+            .unwrap();
+        let started = Instant::now();
+        let piece = vec![b'x'; 16 * 1024];
+        while started.elapsed() < GUARD && stream.write_all(&piece).is_ok() {}
+        started.elapsed()
+    })
+    .await
+    .unwrap();
+    assert!(elapsed >= linger / 2, "読み捨てずに閉じた: {elapsed:?}");
+    assert!(elapsed < GUARD / 2, "時間の上限で閉じない: {elapsed:?}");
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+/// 誤った要求を送り、応答の EOF まで読んだうえで接続を開いたままにする。
+fn hold_after_error(addr: SocketAddr) -> TcpStream {
+    let mut stream = connect(addr);
+    stream.write_all(b"BROKEN\r\n\r\n").unwrap();
+    let mut out = Vec::new();
+    stream.read_to_end(&mut out).unwrap();
+    assert_empty_error("誤った要求", "400", out);
+    stream
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn graceful_shutdown_waits_for_linger_only_within_the_grace_period() {
+    let short = Duration::from_millis(300);
+    let long = Duration::from_secs(15);
+    for (linger, grace) in [(short, long), (long, short)] {
+        let server = Server::new()
+            .linger_timeout(linger)
+            .shutdown_grace_period(grace)
+            .diagnostics(|_: &fandhe_backend_core::DiagnosticEvent<'_>| {});
+        let (addr, stop, task) = start(server).await;
+        let begun = Instant::now();
+        let held = tokio::task::spawn_blocking(move || hold_after_error(addr))
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let _ = stop.send(());
+        task.await.unwrap().unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < long / 2,
+            "linger={linger:?} grace={grace:?}: {elapsed:?}"
+        );
+        assert!(
+            begun.elapsed() >= short,
+            "読み捨て中の接続を待たずに終わった: linger={linger:?} grace={grace:?}"
+        );
+        let _ = held.shutdown(Shutdown::Both);
+    }
+}

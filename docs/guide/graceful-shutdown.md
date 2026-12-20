@@ -29,6 +29,7 @@ pay-for-what-you-use。[`.claude/rules/pay-for-what-you-use.md`](https://github.
 2. **in-flight 完了待ち**: `Server::shutdown_grace_period`（既定 30 秒）を上限に、
    全 in-flight 接続の完了を待つ。処理中のリクエストは完走させつつ、以後の応答には
    `Connection: close` を付けて keep-alive 接続も早期に閉じる
+   （エラー応答の後に残りの入力を読み捨てている接続も待つ。`Server::linger_timeout`、既定 2 秒以内に終わる）
 3. **上限超過時は強制クローズ**: 上限内に完了しない接続は警告ログを 1 行出した上で
    強制クローズする（ハング防止のフェイルクローズ）
 

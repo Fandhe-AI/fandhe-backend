@@ -3,6 +3,8 @@
 # 時間は _ms（ミリ秒）、サイズは bytes。キー名の辞書順。
 http_default_max_body_bytes = 1048576
 keep_alive = true
+linger_max_bytes = 16777216
+linger_timeout_ms = 2000
 listen_backlog = 1024
 max_body_bytes = 1048576
 max_chunk_count = 16384

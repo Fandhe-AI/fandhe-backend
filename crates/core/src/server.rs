@@ -23,7 +23,8 @@
 //! loop {
 //!   read_request（fandhe_backend_http::connection、ヘッド + body 読了、タイムアウト付き）
 //!     Ok(None)          → 正常クローズ
-//!     Err(e)            → e に応じた 4xx/5xx（またはエラー応答なし）を返しクローズ
+//!     Err(e)            → e に応じた 4xx/5xx を返し、残りを上限つきで読み捨ててクローズ
+//!                         （途中 EOF・I/O エラーは応答せずクローズ。`crate::linger`）
 //!     Ok(Some(req)) →
 //!       1. Middleware::on_request（登録順）
 //!       2. RequestGate::check（登録順、最初の Reject を優先。フェイルクローズ）
@@ -111,6 +112,13 @@ const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// （本モジュールの `remaining_lifetime` 計算）通常経路では到達しない。
 const FAR_FUTURE_FALLBACK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// 今から `timeout` 後の期限。桁あふれは [`FAR_FUTURE_FALLBACK`] へ倒し、panic しない。
+pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    now.checked_add(timeout)
+        .unwrap_or_else(|| now.checked_add(FAR_FUTURE_FALLBACK).unwrap_or(now))
+}
+
 /// レスポンス側 chunked ストリーミング送信（[`Handler::handle_streaming`]）の各書き込み待ちの
 /// 既定タイムアウト。
 ///
@@ -177,6 +185,17 @@ pub(crate) const DEFAULT_LISTEN_BACKLOG: u32 = 1024;
 /// （`.claude/rules/security.md` のリソース枯渇観点）。[`BoundServer::run`]
 /// の doc を参照。
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
+
+/// エラー応答の後の読み捨ての時間上限の既定値（[`Server::linger_timeout`]）。
+///
+/// 応答を受け取った中継が送信をやめて接続を閉じるまで（1 秒前後）を待てる長さにする。
+const DEFAULT_LINGER_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// エラー応答の後の読み捨ての量の上限の既定値（[`Server::linger_max_bytes`]）。
+///
+/// 中継が応答を見て送信をやめるまでに届く量より大きくする。本文 約 3.6 MB に対して 1 MiB では
+/// 中継越しの 5xx が残り、16 MiB では 0 件だった（#1392）。
+const DEFAULT_LINGER_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// graceful shutdown（[`BoundServer::run_until`]）の in-flight リクエスト完了待ち
 /// 上限の既定値（イシュー #313）。
@@ -418,6 +437,8 @@ pub struct Server {
     /// 413 判定に使う。
     max_body_bytes: u64,
     read_timeout: Duration,
+    linger_timeout: Duration,
+    linger_max_bytes: usize,
     keep_alive_enabled: bool,
     /// graceful shutdown（[`BoundServer::run_until`]）の in-flight 完了待ち
     /// 上限（イシュー #313）。既定は `DEFAULT_SHUTDOWN_GRACE_PERIOD`。
@@ -551,6 +572,10 @@ pub struct ServerLimits {
     pub max_body_bytes: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
+    /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
+    pub linger_timeout: Duration,
+    /// エラー応答の後に読み捨てる最大バイト数（[`Server::linger_max_bytes`]）。
+    pub linger_max_bytes: usize,
     /// keep-alive を許可するか。
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
@@ -577,6 +602,8 @@ impl Default for Server {
             max_requests_per_connection: DEFAULT_MAX_REQUESTS_PER_CONNECTION,
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
             read_timeout: DEFAULT_READ_TIMEOUT,
+            linger_timeout: DEFAULT_LINGER_TIMEOUT,
+            linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
             keep_alive_enabled: true,
             shutdown_grace_period: DEFAULT_SHUTDOWN_GRACE_PERIOD,
             diagnostics: std::sync::Arc::new(crate::diagnostics::StderrDiagnostics),
@@ -619,6 +646,8 @@ impl Server {
             max_requests_per_connection: self.max_requests_per_connection,
             max_body_bytes: self.max_body_bytes,
             read_timeout: self.read_timeout,
+            linger_timeout: self.linger_timeout,
+            linger_max_bytes: self.linger_max_bytes,
             keep_alive: self.keep_alive_enabled,
             shutdown_grace_period: self.shutdown_grace_period,
             write_timeout: DEFAULT_WRITE_TIMEOUT,
@@ -731,6 +760,7 @@ impl Server {
     /// - 実効タイムアウトは常に [`Server::max_connection_lifetime`] の残り生存期間との短い方に丸められる
     ///   （`DEFAULT_READ_TIMEOUT` の doc を参照）。極端に大きい値でも、接続の総占有時間は
     ///   `max_connection_lifetime` の上限を超えない
+    /// - エラー応答の後の読み捨て（[`Server::linger_timeout`]）も、この値を超えない
     ///
     /// ```
     /// use std::time::Duration;
@@ -742,6 +772,51 @@ impl Server {
     #[must_use]
     pub fn read_timeout(mut self, timeout: Duration) -> Self {
         self.read_timeout = timeout;
+        self
+    }
+
+    /// エラー応答の後に、残りの入力を読み捨てる時間の上限を設定する（既定 2 秒）。
+    ///
+    /// 読み取りの誤り（400・413・431・501・505）に応答した後は、書き込み側だけを閉じ、残りを読み捨てて
+    /// から接続を閉じる。未読を残して閉じると TCP が RST を送り、応答が相手や中継に届かないことがあるため。
+    ///
+    /// - 相手が閉じればすぐ終わる。期限は応答を書き終えた時に 1 回だけ決め、送り続けられても延びない
+    /// - 実効値は [`Server::read_timeout`] と [`Server::max_connection_lifetime`] の残りとの最小
+    /// - 読み捨て中も [`Server::max_connections`] の枠を 1 つ使う。長くするほど、枠を占有されやすい
+    /// - `Duration::ZERO` なら読み捨てず、応答の直後に閉じる
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert_eq!(Server::new().limits().linger_timeout, Duration::from_secs(2));
+    /// let server = Server::new().linger_timeout(Duration::from_millis(500));
+    /// assert_eq!(server.limits().linger_timeout, Duration::from_millis(500));
+    /// ```
+    #[must_use]
+    pub fn linger_timeout(mut self, timeout: Duration) -> Self {
+        self.linger_timeout = timeout;
+        self
+    }
+
+    /// エラー応答の後に読み捨てる最大バイト数を設定する（既定 16 MiB）。
+    ///
+    /// 読み捨ての目的と時間の上限は [`Server::linger_timeout`] を参照。この上限は、速い相手が期限までに
+    /// 送り込める量（帯域と CPU）を抑える。メモリは、読み捨て中の接続ごとに最大 16 KiB の固定のバッファだけを使い、この値には比例しない。
+    ///
+    /// - 上限に達したら接続を閉じる。相手がまだ送信中なら、応答が届かないことがある
+    /// - `0` なら読み捨てず、応答の直後に閉じる
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert_eq!(Server::new().limits().linger_max_bytes, 16 * 1024 * 1024);
+    /// let server = Server::new().linger_max_bytes(1024 * 1024);
+    /// assert_eq!(server.limits().linger_max_bytes, 1024 * 1024);
+    /// ```
+    #[must_use]
+    pub fn linger_max_bytes(mut self, max: usize) -> Self {
+        self.linger_max_bytes = max;
         self
     }
 
@@ -2306,17 +2381,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
 
         // 接続単位で確保済みの `sleep` を今回の read_timeout へ reset する
         // （`Sleep` の新規構築ではなく既存タイマーエントリの deadline
-        // 更新。`checked_add` で `Instant` の桁あふれを防ぎ、万一の
-        // 極端値は「実質発火しない遠未来」へ倒す fail-safe。通常経路では
-        // remaining_lifetime が max_connection_lifetime 以下に丸められる
-        // ため到達しない）。reset は毎反復ここで必ず行う
+        // 更新）。reset は毎反復ここで必ず行う
         // （`continue` 相当の分岐がなく全反復がこの行を通過するため
         // reset 漏れ = タイムアウト無効化のリスクはない）。
-        let now = tokio::time::Instant::now();
-        let deadline = now
-            .checked_add(read_timeout)
-            .unwrap_or_else(|| now.checked_add(FAR_FUTURE_FALLBACK).unwrap_or(now));
-        sleep.as_mut().reset(deadline);
+        sleep.as_mut().reset(deadline_after(read_timeout));
 
         // `tokio::time::timeout` は内部 future（read）を先にポーリングする
         // 契約を持つ。`std::future::poll_fn` で read を必ず先にポーリング
@@ -2353,11 +2421,34 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 応答を送らず接続を閉じる。
             Err(()) => return,
             Ok(Err(err)) => {
-                if let Some(response) = error_response(&err) {
-                    // エラー応答は常に接続クローズ（フェイルセーフ）。
-                    let _ = stream
+                // 以後は読まないため、受信・送信バッファを先に解放する。
+                drop(buf);
+                drop(send_buf);
+                // エラー応答は常に接続クローズ（フェイルセーフ）。`response` をこのブロックに
+                // 閉じ込め、後の await をまたがせない（またぐと接続 future が大きくなる）。
+                let responded = match error_response(&err) {
+                    Some(response) => stream
                         .write_all(&serialize_close_with_date(&response))
-                        .await;
+                        .await
+                        .is_ok(),
+                    None => false,
+                };
+                // 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。
+                // 残りを上限つきで読み捨ててから閉じる。
+                if responded {
+                    let remaining_lifetime = server
+                        .max_connection_lifetime
+                        .saturating_sub(connection_started_at.elapsed());
+                    crate::linger::close_write_and_drain(
+                        &mut stream,
+                        sleep.as_mut(),
+                        server
+                            .linger_timeout
+                            .min(server.read_timeout)
+                            .min(remaining_lifetime),
+                        server.linger_max_bytes,
+                    )
+                    .await;
                 }
                 return;
             }
