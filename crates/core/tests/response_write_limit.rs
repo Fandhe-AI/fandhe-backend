@@ -43,7 +43,7 @@ impl Handler for App {
         };
         Box::pin(async move {
             tokio::time::sleep(delay).await;
-            Response::new(200, vec![b'x'; len])
+            Response::new(200, vec![b'x'; len]).with_content_type("text/plain")
         })
     }
 }
@@ -118,8 +118,8 @@ fn request(addr: SocketAddr, target: &str) -> TcpStream {
     stream
 }
 
-/// ヘッダ部と、本文の長さを返す。`pause` は 1 MiB ごとの休み。
-fn read_response(stream: &mut TcpStream, pause: Duration) -> (String, usize) {
+/// ヘッダ部と本文を返す。`pause` は 1 MiB ごとの休み。
+fn read_response(stream: &mut TcpStream, pause: Duration) -> (String, Vec<u8>) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -135,17 +135,25 @@ fn read_response(stream: &mut TcpStream, pause: Duration) -> (String, usize) {
         .unwrap()
         .parse()
         .unwrap();
-    let mut got = 0;
-    let mut piece = vec![0u8; 1024 * 1024];
-    while got < want {
-        let len = piece.len().min(want - got);
-        if let Err(e) = stream.read_exact(&mut piece[..len]) {
-            panic!("本文が途中で切れた（{got} / {want} バイト）: {e}");
+    let mut body = vec![0u8; want];
+    for (i, piece) in body.chunks_mut(1024 * 1024).enumerate() {
+        if let Err(e) = stream.read_exact(piece) {
+            panic!("本文が途中で切れた（{i} MiB / {want} バイト）: {e}");
         }
-        got += len;
         std::thread::sleep(pause);
     }
-    (head, got)
+    (head, body)
+}
+
+/// 200 の応答が、ステータス・ヘッダ・本文とも欠けずに届いたことを確かめる。
+fn assert_ok(head: &str, body: &[u8], len: usize, close: bool) {
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("\r\nContent-Type: text/plain\r\n"), "{head}");
+    let length = format!("\r\nContent-Length: {len}\r\n");
+    assert!(head.contains(&length), "{head}");
+    assert_eq!(head.contains("\r\nConnection: close\r\n"), close, "{head}");
+    assert_eq!(body.len(), len);
+    assert!(body == vec![b'x'; len], "本文の内容が違う");
 }
 
 /// Windows は送信バッファを超える量も 1 回で受け取り、送信が止まらない。期限の動作は
@@ -164,8 +172,8 @@ async fn unread_response_frees_the_connection_slot() {
             let mut unread = request(addr, target);
             unread.read_exact(&mut [0u8; 1]).unwrap();
             let started = Instant::now();
-            let (head, _) = read_response(&mut request(addr, "/"), Duration::ZERO);
-            assert!(head.starts_with("HTTP/1.1 200 "), "{target}: {head}");
+            let (head, body) = read_response(&mut request(addr, "/"), Duration::ZERO);
+            assert_ok(&head, &body, 2, false);
             started.elapsed()
         })
         .await;
@@ -185,12 +193,11 @@ async fn unread_response_frees_the_connection_slot() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slow_reader_gets_the_whole_response_within_the_lifetime() {
     let app = App::default();
-    let (head, len) = with_server(server(&app), |addr| {
+    let (head, body) = with_server(server(&app), |addr| {
         read_response(&mut request(addr, "/big"), Duration::from_millis(20))
     })
     .await;
-    assert!(!head.contains("Connection: close"), "{head}");
-    assert_eq!(len, BIG);
+    assert_ok(&head, &body, BIG, false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -201,7 +208,7 @@ async fn response_is_delivered_after_the_handler_outlived_the_lifetime() {
         ..App::default()
     };
     let server = server(&app).max_connection_lifetime(lifetime);
-    let (head, len) = with_server(server, |addr| {
+    let (head, body) = with_server(server, |addr| {
         // バッファを満たしてから読み始め、書き込みを待たせる（Windows では待たない）。
         let mut stream = request(addr, "/slow");
         stream.peek(&mut [0u8; 1]).unwrap();
@@ -209,8 +216,7 @@ async fn response_is_delivered_after_the_handler_outlived_the_lifetime() {
         read_response(&mut stream, Duration::ZERO)
     })
     .await;
-    assert!(head.contains("\r\nConnection: close\r\n"), "{head}");
-    assert_eq!(len, BIG);
+    assert_ok(&head, &body, BIG, true);
 }
 
 /// 仮想時間。受信しない相手への送信は、既定の生存期間で終わる。
@@ -267,5 +273,6 @@ async fn response_is_complete_when_reading_resumes_after_a_long_pause() {
         got
     };
     let ((), got) = tokio::join!(handle_connection(&server, near), client);
-    assert!(got.ends_with("\r\n\r\nxx"), "{got}");
+    let end = got.find("\r\n\r\n").unwrap() + 4;
+    assert_ok(&got[..end], &got.as_bytes()[end..], 2, true);
 }

@@ -116,7 +116,25 @@ async fn handshake_response_read_just_before_the_limit_is_complete() {
             String::from_utf8(got).unwrap()
         };
         let (result, got) = tokio::join!(upgrade(near, version, key, &config), client);
-        assert!(got.starts_with(&format!("HTTP/1.1 {status} ")), "{got}");
+        // どれも本文が無く、空行で終わる（Content-Type は付かない）。
+        let wanted: &[&str] = match status {
+            "101" => &[
+                "HTTP/1.1 101 Switching Protocols\r\n",
+                "\r\nUpgrade: websocket\r\n",
+                "\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n",
+            ],
+            "426" => &[
+                "HTTP/1.1 426 Upgrade Required\r\n",
+                "\r\nSec-WebSocket-Version: 13\r\n",
+                "\r\nContent-Length: 0\r\n",
+            ],
+            "400" => &["HTTP/1.1 400 Bad Request\r\n", "\r\nContent-Length: 0\r\n"],
+            _ => &["HTTP/1.1 403 Forbidden\r\n", "\r\nContent-Length: 0\r\n"],
+        };
+        assert!(got.starts_with(wanted[0]), "{got}");
+        for part in wanted {
+            assert!(got.contains(part), "{part:?} が無い: {got}");
+        }
         match (status, result) {
             ("426", Err(WsError::UnsupportedVersion))
             | ("400", Err(WsError::InvalidHandshake(_)))

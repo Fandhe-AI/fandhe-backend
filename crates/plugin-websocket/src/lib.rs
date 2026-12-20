@@ -335,7 +335,8 @@ where
     .await
 }
 
-/// ハンドシェイクの応答 1 つを書き終えるまでの時間の上限（コアの書き出しタイムアウトと同じ値）。
+/// ハンドシェイクの応答 1 つを書き終えるまでの時間の上限。
+/// コアの書き出しタイムアウトとは独立した値で、揃える必要はない。
 const HANDSHAKE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `bytes` を `stream` へ書き込みつつ `cancel` と race する。キャンセルが

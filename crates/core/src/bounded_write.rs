@@ -383,10 +383,9 @@ mod tests {
         fn handle(&self, _: &RequestHead, _: &[u8]) -> fandhe_backend_routes::HandlerFuture {
             self.handled.fetch_add(1, Ordering::SeqCst);
             std::thread::sleep(self.block);
-            Box::pin(std::future::ready(Response::new(
-                200,
-                vec![b'x'; self.body],
-            )))
+            Box::pin(std::future::ready(
+                Response::new(200, vec![b'x'; self.body]).with_content_type("text/plain"),
+            ))
         }
     }
 
@@ -405,7 +404,7 @@ mod tests {
             }
             self.handled.fetch_add(1, Ordering::SeqCst);
             GateOutcome::Reject {
-                response: Response::new(403, vec![b'x'; self.body]),
+                response: Response::new(403, vec![b'x'; self.body]).with_content_type("text/plain"),
             }
         }
     }
@@ -528,8 +527,11 @@ mod tests {
         let slow = Accept::Every(Duration::from_millis(100), 3_000);
         let got = serve(&app, lifetime, false, SITES[0].1, slow).await;
         let (head, body) = got.text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Type: text/plain\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Length: 10000\r\n"), "{head}");
         assert!(head.contains("\r\nConnection: close"), "{head}");
-        assert_eq!(body.len(), app.body);
+        assert_eq!(body, "x".repeat(app.body));
         assert_eq!(app.responded.load(Ordering::SeqCst), 1);
     }
 
@@ -537,13 +539,24 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn next_request_is_not_served_after_the_lifetime_passed_during_a_write() {
         let lifetime = SEC;
-        for target in ["/", "/deny"] {
-            let app = App::default();
+        for (target, status) in [("/", "200 OK"), ("/deny", "403 Forbidden")] {
+            let app = App {
+                body: 5,
+                ..App::default()
+            };
             let input = format!("GET {target} HTTP/1.1\r\n\r\n").repeat(2);
             let block = Accept::Block(lifetime + Duration::from_millis(50));
             let got = serve(&app, lifetime, false, input.as_bytes(), block).await;
-            assert_eq!(got.text.matches("HTTP/1.1 ").count(), 1, "{target}");
-            assert!(!got.text.contains("Connection: close"), "{target}");
+            let (head, body) = got.text.split_once("\r\n\r\n").unwrap();
+            assert!(
+                head.starts_with(&format!("HTTP/1.1 {status}\r\n")),
+                "{head}"
+            );
+            assert!(head.contains("\r\nContent-Type: text/plain\r\n"), "{head}");
+            assert!(head.contains("\r\nContent-Length: 5"), "{head}");
+            assert!(!head.contains("Connection: close"), "{head}");
+            // 2 つ目の応答が続けば、本文がここで食い違う。
+            assert_eq!(body, "xxxxx", "{target}");
             assert_eq!(app.handled.load(Ordering::SeqCst), 1, "{target}");
             assert_eq!(got.elapsed, Duration::ZERO, "{target}");
         }
