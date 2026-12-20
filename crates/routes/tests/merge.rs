@@ -122,7 +122,7 @@ async fn merge_same_path_different_methods_both_work_and_allow_is_aggregated() {
     let res = router.dispatch(&head("DELETE", "/todos"), &[]).await;
     assert_response(&res, 405, b"");
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET, POST\r\n"));
+    assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
 }
 
 /// AC2: 静的ルートの `(method, path)` 重複は `DuplicateRoute` エラーになる
@@ -281,7 +281,7 @@ async fn merge_options_fallback_three_patterns() {
     let res = router.dispatch(&head("OPTIONS", "/todos"), &[]).await;
     assert_response(&res, 204, b"");
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET, POST\r\n"));
+    assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
 
     let c = Router::new().route("GET", "/x", |_h, _b| Response::empty(200));
     let d = Router::new()
@@ -291,7 +291,7 @@ async fn merge_options_fallback_three_patterns() {
     let res2 = router2.dispatch(&head("OPTIONS", "/x"), &[]).await;
     assert_response(&res2, 204, b"");
     let text2 = String::from_utf8(res2.serialize(false)).unwrap();
-    assert!(text2.contains("Allow: GET, POST\r\n"));
+    assert!(text2.contains("Allow: GET, HEAD, POST\r\n"));
 
     let e = Router::new()
         .options_fallback(|_head, allow, _body| Response::empty(204).with_allow(allow.clone()));
@@ -316,7 +316,7 @@ async fn merge_neither_side_has_fallback_default_behavior_is_preserved() {
     let res = router.dispatch(&head("POST", "/a"), &[]).await;
     assert_response(&res, 405, b"");
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 }
 
 /// AC3: サブルータ由来の fallback が、もう一方のサブルータの未マッチパスにも

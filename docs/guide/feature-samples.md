@@ -369,6 +369,7 @@ curl -si --path-as-is localhost:3005/static/../Cargo.toml
 `HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（公開版 0.6.1 には含まれません）。
 `mount` 配下の `HEAD` は静的層が先に応答するため、同じパスにファイルがあると自作の `HEAD` ルートには
 届きません。ファイルのないパスは、`GET` と同じく `fallthrough_on_miss(true)` のときだけ届きます。
+`Router` は、`HEAD` のルートがなければ同じパスの `GET` のルートで応答します。
 
 ### Content-Type の推定とカスタムマッピング
 
