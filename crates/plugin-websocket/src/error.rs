@@ -24,6 +24,12 @@ pub enum WsError {
     /// （Issue #179）。呼び出し元は接続をクローズ扱いにする（panic に
     /// 変換しない契約は本 variant にも適用される）。
     Handler(crate::handler::WsHandlerError),
+    /// 受理判定フック（[`crate::WebSocketConfig::with_handshake_check`]）が、最終応答に使えない
+    /// 200 未満のステータスで拒否した。値は元のステータスで、クライアントへは空の 500 を送る。
+    ///
+    /// フックの実装の誤りを示す。500 の送信に失敗した・キャンセルで打ち切った場合も、[`Self::Io`] や
+    /// `Ok(())` より優先してこれを返す（誤りの報告を失わないため）。
+    NonFinalRejection(u16),
 }
 
 impl fmt::Display for WsError {
@@ -36,6 +42,10 @@ impl fmt::Display for WsError {
             WsError::Io(_) => write!(f, "websocket io error"),
             WsError::Protocol(_) => write!(f, "websocket protocol error"),
             WsError::Handler(err) => write!(f, "{err}"),
+            WsError::NonFinalRejection(status) => write!(
+                f,
+                "websocket handshake check rejected with non-final status {status}"
+            ),
         }
     }
 }
@@ -46,7 +56,9 @@ impl std::error::Error for WsError {
             WsError::Io(e) => Some(e),
             WsError::Protocol(e) => Some(e),
             WsError::Handler(e) => Some(e),
-            WsError::InvalidHandshake(_) | WsError::UnsupportedVersion => None,
+            WsError::InvalidHandshake(_)
+            | WsError::UnsupportedVersion
+            | WsError::NonFinalRejection(_) => None,
         }
     }
 }

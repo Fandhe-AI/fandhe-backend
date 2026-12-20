@@ -335,27 +335,54 @@ async fn replaced_response_is_not_compressed() {
     }
 }
 
-/// WebSocket の受理判定: 拒否応答の 1xx は空の 500 になり、正規の 101 は変わらない。
-///
-/// 拒否応答はプラグインが書き、コアへ結果を渡さないため、診断には届かない。
+/// WebSocket の受理判定: 200 未満での拒否だけが空の 500 になって 1 件報告され、正規の 101・普通の拒否・
+/// 受理後のセッションのエラーでは報告しない。
 #[cfg(feature = "websocket")]
 #[tokio::test]
 async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
     use fandhe_backend_plugin_websocket::{WebSocketConfig, WsHandshakeContext};
 
-    let request = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-                   Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
-    let rejected = format!("{REPLACED}Connection: close\r\n\r\n");
-    let accepted = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
-                    Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
-    for (accept, want, dates) in [(false, rejected.as_str(), 1), (true, accepted, 0)] {
+    let handshake = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    // マスクのないフレームはプロトコル違反で、セッションが `Err` で終わる。
+    let unmasked_frame = format!("{handshake}\u{1}\u{1}x");
+    let bare =
+        |line: &str| format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                     Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        .to_owned();
+    let reported: &[u16] = &[101];
+    for (request, reject, want, dates, reported) in [
+        (
+            handshake,
+            Some(101),
+            bare("500 Internal Server Error"),
+            1,
+            reported,
+        ),
+        (handshake, Some(403), bare("403 Forbidden"), 1, &[]),
+        (handshake, Some(200), bare("400 Bad Request"), 1, &[]),
+        (handshake, None, switching.clone(), 0, &[]),
+        (&unmasked_frame, None, switching, 0, &[]),
+    ] {
         let mut f = Fixture::new();
         f.server = f
             .server
             .websocket(WebSocketConfig::default().with_handshake_check(
-                move |_ctx: &WsHandshakeContext<'_>| if accept { Ok(()) } else { Err(leaky(101)) },
+                move |_ctx: &WsHandshakeContext<'_>| {
+                    reject.map_or(Ok(()), |status| Err(Response::empty(status)))
+                },
             ));
         assert_eq!(roundtrip(&f.server, request, dates).await, want);
-        assert!(f.reported.lock().unwrap().is_empty());
+        // 報告は応答の送信後に専用タスクが行うため、そのタスクの終了を待ってから数える。
+        let metrics = tokio::runtime::Handle::current().metrics();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while metrics.num_alive_tasks() > 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("専用タスクが終わらない");
+        assert_eq!(*f.reported.lock().unwrap(), events(reported), "{reject:?}");
     }
 }

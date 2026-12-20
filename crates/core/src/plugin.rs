@@ -506,7 +506,8 @@ fn from_plugin_response(response: fandhe_backend_plugin_webrtc_proxy::Response) 
 /// （`.claude/rules/coding-rust.md`）。エラー時は接続を静かにクローズしたものとして扱い
 /// （`handle_upgrade_with_peer_addr` が 400/426 応答の送出または I/O エラー時の未送出クローズを内部で行うため）、
 /// 呼び出し元がフォールバック応答を重ねる必要はない。新タスク内の panic も `tokio::spawn` の境界で
-/// 隔離され、accept ループへは波及しない。
+/// 隔離され、accept ループへは波及しない。診断へ報告するのは、受理判定フックの誤りを示す
+/// `WsError::NonFinalRejection` だけ（500 の送信後に 1 件）。
 ///
 /// # 世代キャンセルシグナル
 ///
@@ -556,6 +557,7 @@ where
                 (cancel, keepalive)
             };
             let cancel_fut = cancel.into_future();
+            let diagnostics = std::sync::Arc::clone(&server.diagnostics);
             tokio::spawn(async move {
                 // 接続寿命の保持物（per-core の active 接続数ガード等）もセッション終了まで保持する。
                 #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
@@ -566,10 +568,18 @@ where
                 // キャンセル時の切断シーケンスは `handle_upgrade_with_peer_addr` 側の責務。エラーは
                 // 接続の静かなクローズとして扱い panic に変換しない（関数 doc を参照）。`peer_addr` は
                 // accept したソケットの実 peer address（`GateContext::peer_addr` と同一由来）をそのまま運ぶ。
-                let _ = fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr(
+                let result = fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr(
                     stream, &head, leftover, &config, cancel_fut, peer_addr,
                 )
                 .await;
+                if let Err(fandhe_backend_plugin_websocket::WsError::NonFinalRejection(status)) =
+                    result
+                {
+                    crate::diagnostics::emit(
+                        &*diagnostics,
+                        crate::diagnostics::DiagnosticEvent::NonFinalResponseStatus { status },
+                    );
+                }
             });
             return None;
         }

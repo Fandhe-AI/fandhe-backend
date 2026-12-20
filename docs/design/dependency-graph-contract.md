@@ -1030,7 +1030,7 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 3. **閉じない理由**: 最終応答の妥当性は全拡張点の応答に共通するコアの責務で、拡張点の側では漏れなく守れない。
    判定と変換は、コアに依存できない `plugin-websocket` と共有するため `crates/http` に置いた
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API は
-   `Response::replace_non_final` と `DiagnosticEvent`（`#[non_exhaustive]`）の variant の追加だけ
+   `Response::replace_non_final` と、`DiagnosticEvent`（`#[non_exhaustive]`）・`WsError` の variant の追加だけ
 
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 

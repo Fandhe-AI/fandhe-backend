@@ -18,7 +18,7 @@ use fandhe_backend_plugin_websocket::handler::{
     WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
 };
 use fandhe_backend_plugin_websocket::{
-    WebSocketConfig, WsHandshakeContext, handle_upgrade_with_peer_addr,
+    WebSocketConfig, WsError, WsHandshakeContext, handle_upgrade_with_peer_addr,
 };
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -201,7 +201,72 @@ async fn rejecting_hook_returning_101_is_normalized_to_500() {
         .await
         .expect("server task should finish before test timeout")
         .expect("task should not panic");
-    assert!(result.is_ok());
+    assert!(
+        matches!(result, Err(WsError::NonFinalRejection(101))),
+        "{result:?}"
+    );
+}
+
+/// `status` で拒否するフックを、`stream` と `cancel` で動かした戻り値。
+async fn reject_with(
+    status: u16,
+    stream: tokio::io::DuplexStream,
+    cancel: impl Future<Output = ()>,
+) -> Result<(), WsError> {
+    let head = parse_head(handshake_request_bytes());
+    let config = WebSocketConfig::default()
+        .with_handshake_check(move |_ctx: &WsHandshakeContext<'_>| Err(Response::empty(status)));
+    let upgrade = handle_upgrade_with_peer_addr(stream, &head, Vec::new(), &config, cancel, None);
+    tokio::time::timeout(Duration::from_secs(5), upgrade)
+        .await
+        .expect("終わらない")
+}
+
+/// 200 未満以外の拒否は、400 への変換を含めて `Ok(())` のままである。
+#[tokio::test]
+async fn ordinary_rejections_return_ok() {
+    for (status, line) in [
+        (200, "HTTP/1.1 400 Bad Request\r\n"),
+        (304, "HTTP/1.1 400 Bad Request\r\n"),
+        (600, "HTTP/1.1 400 Bad Request\r\n"),
+        (403, "HTTP/1.1 403 Forbidden\r\n"),
+    ] {
+        let (server_side, mut client_side) = tokio::io::duplex(4096);
+        let result = reject_with(status, server_side, std::future::pending()).await;
+        assert!(result.is_ok(), "{status}: {result:?}");
+        let text: String = String::from_utf8(read_to_eof(&mut client_side).await)
+            .unwrap()
+            .split_inclusive("\r\n")
+            .filter(|line| !line.starts_with("Date: "))
+            .collect();
+        assert_eq!(
+            text,
+            format!("{line}Content-Length: 0\r\nConnection: close\r\n\r\n")
+        );
+    }
+}
+
+/// 500 を送り切れなくても、フックの誤りは `Io` や `Ok(())` に隠れない。
+#[tokio::test]
+async fn non_final_rejection_is_reported_even_if_the_response_is_not_sent() {
+    // 相手が閉じていて送信が失敗する。普通の拒否なら `Io` になることを対照にする。
+    let closed = || tokio::io::duplex(4096).0;
+    let result = reject_with(403, closed(), std::future::pending()).await;
+    assert!(matches!(result, Err(WsError::Io(_))), "{result:?}");
+    let result = reject_with(101, closed(), std::future::pending()).await;
+    assert!(
+        matches!(result, Err(WsError::NonFinalRejection(101))),
+        "{result:?}"
+    );
+
+    // 相手が読まず、書き込みの途中でキャンセルされる。
+    let (server_side, _client_side) = tokio::io::duplex(8);
+    let cancel = tokio::time::sleep(Duration::from_millis(50));
+    let result = reject_with(101, server_side, cancel).await;
+    assert!(
+        matches!(result, Err(WsError::NonFinalRejection(101))),
+        "{result:?}"
+    );
 }
 
 /// 受け入れ基準 2: フックからパスパラメータを参照できる。

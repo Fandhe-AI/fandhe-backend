@@ -4,7 +4,7 @@
 //! # 契約
 //!
 //! [`Diagnostics::report`] は同期 API で、accept ループ・rebind の drain タスク・接続タスク
-//! （`NonFinalResponseStatus` のみ）上で呼ばれる。
+//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus` のみ）上で呼ばれる。
 //! 利用者が登録するシンクは、ブロッキング I/O を行わず（必要なら非同期チャネルへ送り、I/O は
 //! 別タスクで行う）、panic しない（`panic = "abort"` では [`std::panic::catch_unwind`] で捕捉できない）。
 //!
@@ -18,7 +18,7 @@
 //! - 影響: stderr が詰まると `AcceptFailed` は accept 再試行、`TcpNodelayFailed` は該当接続が
 //!   遅延する。grace 超過 2 種は強制クローズ確定後に通知するため完了は妨げられないが、
 //!   通知は届かないことがある（`ShutdownGraceExceeded` は通知を最大 200ms しか待たない）。
-//!   `NonFinalResponseStatus` は応答の送信前に通知するため、該当接続と、同じ worker スレッドの
+//!   `NonFinalResponseStatus` は接続タスク上で通知するため、該当接続と、同じ worker スレッドの
 //!   他の接続が遅延する
 //! - 緩和策: 許容できなければ有界チャネルへ `try_send` する非ブロッキングシンクを登録する
 //!
@@ -121,7 +121,8 @@ pub enum DiagnosticEvent<'a> {
     /// 最終応答に使えないステータス（200 未満）が返されたため、空の 500 に変えて送る。
     ///
     /// ハンドラ・`Interceptor`・`RequestGate` 等の実装の誤りを示す。変えた応答ごとに 1 件、
-    /// 送信の前に通知する。WebSocket の受理判定の拒否応答は対象外（500 に変わるが通知しない）。
+    /// 送信の前に通知する。WebSocket の受理判定の拒否応答だけは、送信を終えた後に通知する
+    /// （送信に失敗しても通知する）。
     NonFinalResponseStatus {
         /// 変える前のステータス。
         status: u16,

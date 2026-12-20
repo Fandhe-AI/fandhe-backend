@@ -93,7 +93,8 @@ impl Server {
 
 - per-core の 3 variant も呼び出し文脈は acceptor のままで、ワーカ上では呼ばない
   （遅延の判定は acceptor 側、`worker-set-coordination.md` 13.3 節）
-- `NonFinalResponseStatus` だけは接続タスク上で、応答の送信前に呼ぶ（7 節）
+- `NonFinalResponseStatus` だけは接続タスク上で、応答の送信前に呼ぶ（7 節）。
+  WebSocket の受理判定の拒否応答は、専用タスク上で送信後に呼ぶ
 - `Diagnostics` は同期 trait（dyn 互換性のため、3 拡張点と同じ設計判断）
 - `DiagnosticEvent` は `#[non_exhaustive]` とし、将来イベントを追加しても
   breaking change にしない
