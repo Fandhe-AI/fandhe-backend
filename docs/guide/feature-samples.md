@@ -63,7 +63,7 @@ feature 有効でもフォールスルーします（`crates/plugin-graphql` の
 ### 認証ゲートの結果を resolver で読む
 
 `GraphQlConfig::with_request_data` で、ゲートが検証した結果を resolver へ渡せます
-（公開版 0.6.1 には含まれません）。
+（0.7.0 以降）。
 
 ```bash
 cargo run --example graphql_auth -p fandhe-backend-core --features graphql
@@ -242,7 +242,7 @@ curl -si localhost:3004/todos -H 'Origin: https://evil.example'
 届きません。ブラウザは本体のリクエストを送らなくなります。
 
 `exempt_cors_preflight()` を呼ぶと、プリフライトだけを認証の対象外にできます（既定は無効。
-公開版 0.6.1 には含まれません）。`TenantGate` にも同じメソッドがあります。
+0.7.0 以降）。`TenantGate` にも同じメソッドがあります。
 
 ```rust,ignore
 use fandhe_backend_core::Server;
@@ -366,7 +366,7 @@ curl -si --path-as-is localhost:3005/static/../Cargo.toml
 
 ### HEAD への応答
 
-`HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（公開版 0.6.1 には含まれません）。
+`HEAD` には `GET` と同じステータスとヘッダを、本文なしで返します（0.7.0 以降）。
 `mount` 配下の `HEAD` は静的層が先に応答するため、同じパスにファイルがあると自作の `HEAD` ルートには
 届きません。ファイルのないパスは、`GET` と同じく `fallthrough_on_miss(true)` のときだけ届きます。
 `Router` は、`HEAD` のルートがなければ同じパスの `GET` のルートで応答します。

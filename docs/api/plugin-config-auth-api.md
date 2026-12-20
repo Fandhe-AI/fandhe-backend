@@ -14,11 +14,11 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | `TenantGateConfig` | `new(SharedKeySet, JwtPolicy)` / `from_jwks_json(&str, JwtPolicy)` で構築（ポリシーなしでは作れない）。`from_authenticator(Authenticator)` で構築済みの認証器から組み立てる（DPoP を設定した `JwtAuthenticator` を `Authenticator::from_jwt` で包んで渡す入口。opt-in feature `dpop` は `fandhe-backend-plugin-jwt/dpop` の転送のみ、設定例は `docs/guide/dpop.md`）。`authenticator()` で `Authenticator`（検証結果キャッシュ。ゲート通過時に温まり、ハンドラ側の再検証で RS256 署名検証を再実行しない）を取得 |
 | `SharedKeySet`（`jwt::`） | 再起動なしの鍵ローテーション対応 JWKS 保持（`snapshot` / `set`）。JWKS の HTTP 取得は利用側の責務。取り直し（定期取得・未知 `kid` 契機）は `fandhe-backend-plugin-jwt` の opt-in feature `jwks-refresh` で使える |
 | `ConsentStore` / `OutboxStore` | ゲート通過後にハンドラ層から呼ぶストレージ抽象 trait。同梱はテスト用インメモリ実装（`InMemoryConsentStore` / `InMemoryOutboxStore`）のみで、DB 実装は利用側が提供 |
-| `filter_fields` | 同意済みのフィールドだけを残す関数（未公開。0.6.1 には含まれない）。ハンドラが応答を返す前に呼ぶ。`Vec<(K, V)>`・`HashMap`・`BTreeMap`・`serde_json::Map` に使える。判定が `Ok(true)` 以外のものと、`org_id` が空のときの全フィールドを除く。見るのは最上位の名前だけ |
+| `filter_fields` | 同意済みのフィールドだけを残す関数（0.7.0 以降）。ハンドラが応答を返す前に呼ぶ。`Vec<(K, V)>`・`HashMap`・`BTreeMap`・`serde_json::Map` に使える。判定が `Ok(true)` 以外のものと、`org_id` が空のときの全フィールドを除く。見るのは最上位の名前だけ |
 | `AuditSink` | 越境アクセス監査ログの出力先 trait（`MemoryAuditSink` 同梱）。外部応答は正当な 404 と越境 404 で完全同一のまま、監査ログのみで区別する |
 
 - 注意: 検証**失敗**はキャッシュしない（キャッシュ汚染防止）。各型の詳細契約は rustdoc（`crates/plugin-hub-wiring/src/{gate,auth,consent,outbox,audit}.rs`・`crates/plugin-jwt/src/`）を参照
-- `TenantGate::exempt_cors_preflight()`（未公開。0.6.1 には含まれない）は 2.11 節の `JwtGate` の同名メソッドと同じ
+- `TenantGate::exempt_cors_preflight()`（0.7.0 以降）は 2.11 節の `JwtGate` の同名メソッドと同じ
 
 ## 2.11 plugin-jwt（core の feature なし・依存逆転型）
 
@@ -33,7 +33,7 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | `unknown_key_min_interval(Duration)` | `unknown_key_notifier` を呼ぶ最小間隔。既定 10 秒、1 秒未満は 0（毎回通知）。feature は不要。`jwks_refresh_trigger` には効かず、取り直しの間隔は `RefreshConfig` の `min_interval` で決まる |
 | クレートの feature | `jwks-refresh`（[ガイド](../guide/jwks-refresh.md)）、`dpop`（[ガイド](../guide/dpop.md)）。どちらも既定で無効 |
 
-未公開の設定（公開版 0.6.1 には含まれない。`CHANGELOG.md` の Unreleased）:
+0.7.0 で加わった設定:
 
 - `JwtPolicy::with_max_lifetime(Duration)`: 有効期間（`exp - iat`）の上限。既定は無効。設定すると超過・`iat` の欠落・`exp < iat` を拒否する。秒単位で比べ、1 秒未満は `MaxLifetimeTooShort`。残り時間の上限ではない
 - `JwtGate::exempt_cors_preflight()`: CORS プリフライトだけを認証の対象外にする。既定は無効。[使い方と注意](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
