@@ -156,6 +156,10 @@ jobs:
       mode: ${{ inputs.mode }}
       expected_sha: ${{ inputs.expected_sha }}
       auth: oidc
+      # 対象クレートの crates.io の owner 全員（空白・改行区切り。team は github:<org>:<team>）。
+      # ここに無い owner が 1 人でもいれば公開前に止まる。owner を変えるときの更新の順序は
+      # docs/design/crates-io-release.md 3 節に従う（追加は先に、削除は後に更新する）。
+      crates-io-owners: aLiz-Nancy
       environment: crates-io-release
       # .cargo/config.toml は置かない（置くなら中身を確かめて sha256 の pin に変える）
       cargo-config-sha256: absent

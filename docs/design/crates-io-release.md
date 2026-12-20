@@ -69,6 +69,10 @@
 
 - `fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-csrf` も初回 publish（0.5.0）の後に同じ手順で team を owner に追加する
 - `<team>` の具体名は org 側のチーム構成確定後に定める（本ドキュメントでは方針のみ固定する）
+- owner を追加・削除するときは、`.github/workflows/release.yml` の `crates-io-owners` も更新する。
+  実際の owner が 1 人でも `crates-io-owners` に無いと公開が止まるため、追加のときは `cargo owner --add` より先に、
+  削除のときは `cargo owner --remove` の後に更新する。`<team>` の名前が決まるまでは、現在の owner である
+  個人アカウント 1 件を書く（2026-12-20 に 15 クレートすべてで確認）
 
 ## 4. 公開対象クレートと publish フラグ
 
@@ -173,6 +177,9 @@
   Trusted Publishing では crates.io にまだ無いクレートを公開できないため、新規クレートの初回公開は
   下の「新規クレートの初回公開」の手順で行う。0.6.1 までの公開は API トークン（`auth: token`、
   org シークレット `CARGO_REGISTRY_TOKEN`）で行った
+- **owner の照合**: 共通ワークフローは認証より前に、対象クレートの crates.io の owner 全員が
+  `crates-io-owners` に含まれることを確かめる（`auth: oidc` では必須の入力。空なら dry-run でも
+  `release / precheck` で失敗する）。第三者が先に取った名前のクレートへ公開してしまうことを防ぐ
 - **承認**: `publish` ジョブは GitHub Environments `crates-io-release`（required
   reviewers: team `release-approvers`、deployment branch policy: `main` ブランチのみ）
   による人間承認を必須とし、AI や CI による自動 publish は行わない（[[feature-modification]] の
@@ -209,8 +216,8 @@
      -f crate=all -f version=<版> -f mode=dry-run-only -f expected_sha=<2 の SHA>
    ```
 
-   `verify`・`release / package`・`release / build (ubuntu-latest)`・`release / verify` が
-   success で、`release / publish` が skipped になることを確かめる
+   `verify`・`release / package`・`release / build (ubuntu-latest)`・`release / verify`・
+   `release / precheck` が success で、`release / publish` が skipped になることを確かめる
 4. 同じ SHA で公開する。`release / publish` が environment `crates-io-release` の承認待ちに
    なるので、`release-approvers` が承認する:
 
