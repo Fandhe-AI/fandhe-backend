@@ -21,6 +21,17 @@
   - **`If-Match` を使っている場合**: `If-Match` は強い比較なので、圧縮した応答で受け取った弱い `ETag` は一致しません（`412` になります）。
     更新の前提に使う `ETag` は、圧縮しない応答（`Accept-Encoding: identity`、または対象外の `Content-Type`）で渡してください。
   - `If-None-Match` を文字列の完全一致で比べているハンドラは、`W/` を除いて比べる（弱い比較）ように直してください。
+- `fandhe-backend-plugin-cors`: 許可リスト方式（`allow_origin`）の応答に、`Origin` の有無や可否によらず `Vary: Origin` を付けるようにしました（#1410）。
+  従来は許可した `Origin` への応答だけでした。`preflight_response` の `403`・`405` にも付きます。
+  既存の `Vary` とは重複しません。`allow_any_origin` では付けません。
+  - 例外: ゲートの拒否応答と、`options_fallback` を配線していないときのプリフライトの `405` には付きません。
+- `fandhe-backend-plugin-cors`: ハンドラや `Interceptor` が `Access-Control-Allow-Origin` を付けていれば、同じヘッダの行を足さないようにしました（#1410）。
+  - 許可リスト方式で、リストにあるオリジンへの応答: 既存の値が `*` かそのオリジンなら、そのオリジンの 1 行にまとめます。
+    ほかの値なら、このヘッダを出しません。
+  - 許可リスト方式で、`Origin` がない要求やリストにないオリジンへの応答: 従来どおり、既存の値をそのまま残します。
+  - `allow_any_origin`: 既存の値をそのまま残します。
+  - 設定が許可したオリジンへの応答で、既存の `Access-Control-Allow-Origin` を使うとき、`Access-Control-Allow-Credentials` は
+    `allow_credentials` の設定に従います。
 
 ## [0.7.2] - 2026-12-20
 

@@ -815,6 +815,12 @@ feature 無効時・`Server::cors` 未登録時は他の設定登録型プラグ
 `plugin_cors_boundary_disabled.rs` / `plugin_compression_boundary.rs` の
 統合テストを参照）。
 
+`Vary` とハンドラの CORS ヘッダ（イシュー #1410）: 許可リスト方式の応答は `Origin` によって変わるため、
+`Origin` の有無や可否によらず `Vary: Origin` を付ける。ハンドラや `Interceptor` が
+`Access-Control-Allow-Origin` を付けていれば、プラグインは同じヘッダの行を足さない。リストにある
+オリジンへの応答では 1 行にまとめ、それ以外の応答では既存の値を残す。全体は許可リスト、一部の経路だけ
+ハンドラで `*` という構成を使えるようにするためである（詳細は `apply_cors_headers` の doc）。
+
 ### 5.9.8 公開 API 化の検討と採否（イシュー #462）
 
 `finalize_response` / `finalize_streaming_head` はいずれも `pub(crate)` の非公開

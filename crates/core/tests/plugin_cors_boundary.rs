@@ -155,7 +155,7 @@ async fn actual_request_from_allowed_origin_gets_cors_headers() {
 }
 
 #[tokio::test]
-async fn actual_request_from_disallowed_origin_is_untouched() {
+async fn actual_request_from_disallowed_origin_gains_only_vary() {
     let config = allowed_origin_config();
     let router = build_router(config.clone());
     let server = Server::new().handler(router).cors(config);
@@ -164,14 +164,15 @@ async fn actual_request_from_disallowed_origin_is_untouched() {
         b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
-    // 不許可オリジンは無改変（フェイルクローズ、ブラウザ側でブロックさせる設計）。
+    // 不許可オリジンに足すのは `Vary: Origin` だけ（フェイルクローズ、ブラウザ側でブロックさせる設計）。
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert_eq!(response.matches("Vary: Origin\r\n").count(), 1);
     assert!(!response.contains("Access-Control-Allow-Origin"));
 }
 
 #[tokio::test]
-async fn same_origin_request_without_origin_header_is_completely_unaffected() {
-    // Origin ヘッダなし（同一オリジンリクエスト）は既存挙動の回帰なし。
+async fn request_without_origin_header_gains_only_vary() {
+    // Origin ヘッダなし（同一オリジンリクエスト）の応答に足すのは `Vary: Origin` だけ。
     let config = allowed_origin_config();
     let router = build_router(config.clone());
     let server = Server::new().handler(router).cors(config);
@@ -181,7 +182,7 @@ async fn same_origin_request_without_origin_header_is_completely_unaffected() {
 
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(!response.contains("Access-Control-Allow-Origin"));
-    assert!(!response.contains("Vary"));
+    assert_eq!(response.matches("Vary: Origin\r\n").count(), 1);
 }
 
 #[tokio::test]
@@ -296,11 +297,10 @@ async fn streaming_response_head_gains_cors_headers_for_allowed_origin() {
 }
 
 #[tokio::test]
-async fn streaming_response_without_origin_header_is_unchanged() {
+async fn streaming_response_without_origin_header_gains_only_vary() {
     // `Origin` ヘッダなし（同一オリジンリクエスト）は `apply_cors_headers`
-    // 自体の既存契約により無改変（配線確認、`plugin_cors_boundary.rs` の
-    // `same_origin_request_without_origin_header_is_completely_unaffected`
-    // と同一原則）。
+    // の契約により `Vary: Origin` だけが付く（配線確認、`plugin_cors_boundary.rs` の
+    // `request_without_origin_header_gains_only_vary` と同一原則）。
     let config = allowed_origin_config();
     let server = Server::new().handler(StreamingOkHandler).cors(config);
 
@@ -311,6 +311,11 @@ async fn streaming_response_without_origin_header_is_unchanged() {
         response.starts_with("HTTP/1.1 200 OK\r\n"),
         "response: {response}"
     );
+    assert_eq!(
+        response.matches("Vary: Origin\r\n").count(),
+        1,
+        "response: {response}"
+    );
     assert!(
         !response.contains("Access-Control-Allow-Origin"),
         "response: {response}"
@@ -319,10 +324,10 @@ async fn streaming_response_without_origin_header_is_unchanged() {
 }
 
 #[tokio::test]
-async fn streaming_response_from_disallowed_origin_is_untouched() {
-    // 不許可オリジンはフェイルクローズで無改変（ブラウザ側でブロックさせる
+async fn streaming_response_from_disallowed_origin_gains_only_vary() {
+    // 不許可オリジンに付くのは `Vary: Origin` だけ（フェイルクローズ、ブラウザ側でブロックさせる
     // 設計、`plugin_cors_boundary.rs` の
-    // `actual_request_from_disallowed_origin_is_untouched` と同一原則）。
+    // `actual_request_from_disallowed_origin_gains_only_vary` と同一原則）。
     let config = allowed_origin_config();
     let server = Server::new().handler(StreamingOkHandler).cors(config);
 
@@ -331,6 +336,11 @@ async fn streaming_response_from_disallowed_origin_is_untouched() {
 
     assert!(
         response.starts_with("HTTP/1.1 200 OK\r\n"),
+        "response: {response}"
+    );
+    assert_eq!(
+        response.matches("Vary: Origin\r\n").count(),
+        1,
         "response: {response}"
     );
     assert!(
@@ -357,4 +367,56 @@ async fn streaming_response_with_cors_unregistered_is_unmodified() {
         !response.contains("Access-Control-Allow-Origin"),
         "response: {response}"
     );
+}
+
+/// ハンドラと同じ値の `Access-Control-Allow-Origin` を、どちらの経路の応答にも付ける。
+struct AllowOriginInterceptor;
+impl fandhe_backend_core::interceptor::Interceptor for AllowOriginInterceptor {
+    fn name(&self) -> &'static str {
+        "allow-origin"
+    }
+
+    fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
+        response
+            .with_header("Access-Control-Allow-Origin", "*")
+            .unwrap()
+    }
+}
+
+/// 既に付いている `Access-Control-Allow-Origin` は、リスト内のオリジンへの応答では 1 行にまとめ、
+/// それ以外の応答ではそのまま残す。
+#[tokio::test]
+async fn existing_allow_origin_is_not_duplicated_on_either_path() {
+    for streaming in [false, true] {
+        for (origin_line, want) in [
+            (
+                "Origin: https://app.example.com\r\n",
+                "https://app.example.com",
+            ),
+            ("Origin: https://other.example\r\n", "*"),
+            ("", "*"),
+        ] {
+            let config = allowed_origin_config();
+            let server = if streaming {
+                Server::new().handler(StreamingOkHandler)
+            } else {
+                Server::new().handler(build_router(config.clone()))
+            }
+            .interceptor(AllowOriginInterceptor)
+            .cors(config);
+            let request = format!("GET /todos HTTP/1.1\r\n{origin_line}Connection: close\r\n\r\n");
+            let response = roundtrip(&server, request.as_bytes()).await;
+
+            let values: Vec<&str> = response
+                .lines()
+                .filter_map(|l| l.strip_prefix("Access-Control-Allow-Origin: "))
+                .collect();
+            assert_eq!(values, [want], "{response}");
+            assert_eq!(
+                response.matches("Vary: Origin\r\n").count(),
+                1,
+                "{response}"
+            );
+        }
+    }
 }
