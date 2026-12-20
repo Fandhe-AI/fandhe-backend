@@ -497,7 +497,7 @@ TASK-10.5 分（D/E チェック）の受け入れ記録は `docs/acceptance/req
 
 前提: `cargo build --release -p fandhe-backend-core --example minimal
 --no-default-features` と `cargo build --release -p fandhe-backend-plugin-hub-wiring --example
-hub_service_demo` を事前実行（本スクリプトは自動ビルドしない）。
+hub_link_only` を事前実行（本スクリプトは自動ビルドしない）。
 
 判定ロジックのオフライン・セルフテスト（cargo・ネットワーク非依存）は
 `scripts/tests/run-hub-wiring-accept-tests.sh` を参照。実行結果レポートは
