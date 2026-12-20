@@ -2,13 +2,37 @@
 
 イシュー #97「MS-6 後続 E2E 統合検証（Outbox Relay 完了待ち）」の受け入れ基準
 「Outbox・同意ゲートの実データモデルで E2E 統合検証を完了する」に対する検証記録。
-検証手段は `scripts/accept/hub-e2e-accept.sh`（`docs/design/outbox-consent-integration.md`
-11.2 節の 4 検証項目を実装）。
+検証手段としていた `scripts/accept/hub-e2e-accept.sh`（`docs/design/outbox-consent-integration.md`
+11.2 節の 4 検証項目を実装）は、一度も実測に使わないまま撤去した（次節）。
 
 ## 現状（2026-12-20 追記）
 
 **4 つの検証項目はいまも未実測で、REQ-9 の「越境 0 件」は実データモデルでは確認できていない。**
-次節以降は Phase 1 の時点（2026-07-18）の記録で、Issue の扱いは下記が現状である（日付は日本時間）。
+したがって、この受け入れ基準は満たしていない。次節以降は Phase 1 の時点（2026-07-18）の記録で、
+撤去したスクリプトの実行手順も当時のまま残してある。現在は実行できない。
+
+### 検証スクリプトの撤去（#1365）
+
+- 相手側のサービスが未完成で、スクリプトが仮に置いたテーブル・列・API の想定は実物と一致しない
+- 検証の対象は相手側の DB とサービスだけで、このリポジトリのコードを通らない
+- 相手側が完成し契約が確定したら、実物の契約に合わせて作り直す
+
+### このリポジトリのテストで確認済みの範囲
+
+いずれもインメモリのストアに対するテストで、実データモデルでの確認の代わりにはならない。
+
+| 責務 | テスト（`crates/plugin-hub-wiring`） |
+|------|------|
+| 越境 0 件 | `tests/hub_acceptance.rs` の `cross_tenant_get_by_id_is_blocked_for_all_foreign_ids`・`list_endpoint_returns_only_own_tenant_rows`、`src/outbox.rs` の `list_for_org_does_not_leak_other_tenant_events` |
+| テナントコンテキストなしで空 | `src/outbox.rs` の `list_for_org_none_returns_empty_even_with_events_present`・`list_for_org_empty_string_returns_empty` |
+| 同意の判定（1 件ごと。未登録・取り消し済み・他テナントは拒否） | `src/consent.rs` の `is_granted_default_is_false_for_unregistered_pair`・`revoke_after_grant_causes_is_granted_to_return_false`・`is_granted_does_not_leak_across_org_boundary` |
+
+- 同意は 1 件ごとの判定まで、既存のテストで確認済み。項目の集合を絞る処理はこのリポジトリに未実装で、
+  確認していない
+- `scripts/accept/hub-wiring-accept.sh` が流すテストは `hub_acceptance` だけで、`src/outbox.rs` と `src/consent.rs` の
+  テストは含まない。これらは CI（`.github/workflows/ci.yml`）の workspace 全体のテストが流す
+
+### Issue の経過（日付は日本時間）
 
 - #97 は Phase 1（検証ハーネス・レポート様式の整備、PR #189）のマージと同時に、2026-07-19 に
   クローズされた。実測（Phase 2）の完了によるものではない
@@ -16,7 +40,8 @@
   `ConsentStore` の trait とインメモリ実装など）は #243 へ切り出し、完了している
 - #217 は、前提（`micro-service-hub` 側の Outbox Relay・同意管理サービスの完了）が未充足のまま、
   2026-09-26 に見送り（not planned）としてクローズされた。実測は行っていない
-- 前提が揃ったら #217 を reopen し、下の「着手条件」を満たしてから 4 項目の実測を再開する
+- 前提が揃ったら #217 を reopen し、下の「着手条件」を満たしたうえで、検証スクリプトを作り直してから
+  4 項目の実測を行う
 
 ## 状態: 前提待ち（未実施）
 
