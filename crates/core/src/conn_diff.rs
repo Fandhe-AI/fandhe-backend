@@ -400,12 +400,14 @@ pub fn observe(case: &ConnCase) -> Observation {
     let events = Arc::new(Mutex::new(Vec::new()));
     let server = case.server(&events);
     let (stream, probe) = ScriptedStream::from_case(case);
+    // 時計を止めた状態で作る。作った後に止めると、その間の実時間がタイマーの 1 ms 単位の
+    // 切り上げに入り、閉じる時刻が実行ごとに 1 ms 未満ずれる。
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
+        .start_paused(true)
         .build()
         .expect("差分ハーネスのランタイム構築に失敗");
     let (finished, elapsed) = rt.block_on(async {
-        tokio::time::pause();
         let started = tokio::time::Instant::now();
         let run = handle_connection(&server, stream);
         let finished = tokio::time::timeout(Duration::from_secs(3600), run)
@@ -800,6 +802,17 @@ mod tests {
             written_str("expect_100_continue"),
             format!("{}{}", ok("len=4"), ok("len=0"))
         );
+    }
+
+    /// 閉じる時刻は実時間に左右されず、読み取りの期限（既定 30 秒）ちょうどになる。
+    #[test]
+    fn close_time_after_read_timeout_is_exact() {
+        let mut data = vec![4u8, 0, 0];
+        data.extend_from_slice(b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHo");
+        let case = ConnCase::from_bytes(&data);
+        for _ in 0..4 {
+            assert_eq!(observe(&case).elapsed, Duration::from_secs(30));
+        }
     }
 
     #[test]
