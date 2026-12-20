@@ -275,7 +275,7 @@ fn plain_host(after_name: &[u8]) -> bool {
         _ => (value, ""),
     };
     let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-        Some(literal) => match literal.strip_prefix('v') {
+        Some(literal) => match literal.strip_prefix(['v', 'V']) {
             Some(future) => future.split_once('.').is_some_and(|(version, address)| {
                 !version.is_empty()
                     && version.chars().all(|c| c.is_ascii_hexdigit())
@@ -671,6 +671,7 @@ mod tests {
             "Host: a_b:80\r\n",
             "Host: [::1]:80\r\n",
             "Host: [v1.a]\r\n",
+            "Host: [V1.a]\r\n",
             "X: a b\r\nHost: x\r\nHosts: a/b\r\n",
         ] {
             let ids = ids_of(format!("GET / HTTP/1.1\r\n{lines}\r\n").as_bytes());
@@ -721,7 +722,7 @@ mod tests {
     #[test]
     fn d17_agrees_with_the_parser_on_all_short_values() {
         use fandhe_backend_http::request::parse_request_head;
-        let alphabet = b"[]:.%v1g/";
+        let alphabet = b"[]:.%vV1/";
         for len in 0..=5u32 {
             for mut n in 0..alphabet.len().pow(len) {
                 let mut raw = b"GET / HTTP/1.1\r\nHost: ".to_vec();
