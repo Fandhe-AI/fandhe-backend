@@ -764,19 +764,23 @@ v0.6.1 公開（2026-10-28）後に main へ入った変更は breaking change �
   （2026-12-20、run 50617305042、PASS 5 / SKIP 0 / FAIL 0）
 - 公開は 6 節「公開の手順」に従う。Trusted Publishing（OIDC）に切り替えてから最初の公開になった
 
-### 7.11 v0.7.1 リリース（準備中）
+### 7.11 v0.7.1 リリース（2026-12-20 publish 完了）
 
 v0.7.0 公開（2026-12-20）の後に見つかった不具合の修正（#1392）を届けるため、公開対象 15 クレートを
 0.7.1（パッチ）へ一括バンプする（所有者判断）。新設クレートはなく、lockstep 対象は 7.10 節と同じ。
 
+- **実 publish は 2026-12-20 に完了**。`release.yml` の `mode=publish`（run 50635778562、commit d417dc3 =
+  PR #1394 のマージ）が environment `crates-io-release` の承認を経て 15 クレートを公開し、すべての 0.7.1 が
+  crates.io の index に反映されたことを確認した（publish ジョブは約 1 分）
 - **BREAKING CHANGE なし**。本文を読み切らずにエラー応答を返すとき、残りの入力を上限つきで読み捨ててから
   閉じる（前段の中継が 413 の代わりに 502・503 を返すのを防ぐ）。`Server::linger_timeout` /
   `Server::linger_max_bytes` と、`ServerLimits`（`non_exhaustive`）の同名の 2 項目を足した。詳細は
   `CHANGELOG.md` の `[0.7.1]` 節を正とする
 - **実施した機械作業**: 7.10 節と同じファイルの版を 0.7.1 にした
-- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は公開の完了後に追随する
+- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は、公開の完了を受けて追随済み
 - `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.10 節と同じ。required check の
-  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
+  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行し、PASS を確認した
+  （2026-12-20、run 50638453206、PASS 5 / SKIP 0 / FAIL 0）
 
 ## 8. 公開前チェックリスト
 
@@ -952,7 +956,7 @@ v0.7.0 公開（2026-12-20）の後に見つかった不具合の修正（#1392�
 - [x] 公開後、`CHANGELOG.md` の `[0.7.0]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
 - [x] 公開後、現行公開版の表記と「公開版 0.6.1 には含まれない」の注記を更新する
 
-### v0.7.1（準備中）
+### v0.7.1（2026-12-20 publish 完了）
 
 - [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
       すべて 0.7.1 に揃っている（2026-12-20 実施済み）
@@ -960,11 +964,11 @@ v0.7.0 公開（2026-12-20）の後に見つかった不具合の修正（#1392�
 - [x] `cargo semver-checks --workspace --baseline-version 0.7.0 --release-type patch`（既定と `--all-features`）で
       破壊的変更が検出されない（2026-12-20）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
-- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
-- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.7.1 が crates.io の index に反映される
-- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
-- [ ] 公開後、`CHANGELOG.md` の `[0.7.1]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
-- [ ] 公開後、現行公開版の表記を更新する
+- [x] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する（2026-12-20、run 50634328823）
+- [x] `mode=publish` を人間が承認し、15 クレートすべての 0.7.1 が crates.io の index に反映される（2026-12-20、run 50635778562）
+- [x] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する（2026-12-20、run 50638453206）
+- [x] 公開後、`CHANGELOG.md` の `[0.7.1]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
+- [x] 公開後、現行公開版の表記を更新する
 
 ## 参照
 
