@@ -250,4 +250,6 @@
 │   │                                    # 統合テストは `crates/core/tests/ws_gate_extensions.rs`
 │   │                                    # （#935。plugin は core に依存しないため core 側に置く）、
 │   │                                    # ガイドは `docs/guide/ws-gate-extensions.md`。
+│   │                                    # 受信バッファの大きさは `WebSocketConfig::with_read_buffer_size`
+│   │                                    # （1 KiB〜1 MiB、既定 128 KiB）で設定できる（#1381）。
 ```

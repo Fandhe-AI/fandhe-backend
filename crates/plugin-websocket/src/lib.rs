@@ -37,7 +37,8 @@ use std::task::Poll;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 pub use config::{
-    MAX_OUTBOUND_CAPACITY, OutboundCapacityError, PingIntervalError, WebSocketConfig,
+    MAX_OUTBOUND_CAPACITY, MAX_READ_BUFFER_SIZE, MIN_READ_BUFFER_SIZE, OutboundCapacityError,
+    PingIntervalError, ReadBufferSizeError, WebSocketConfig,
 };
 pub use error::WsError;
 pub use handler::BoxFuture;

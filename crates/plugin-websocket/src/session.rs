@@ -158,6 +158,7 @@ where
     let mut outbound = OutboundGuard::new(outbound, conn_ctx.sender(), config.close_grace);
 
     let ws_config = TungsteniteConfig::default()
+        .read_buffer_size(config.read_buffer_size)
         .max_message_size(Some(config.max_message_size))
         .max_frame_size(Some(config.max_frame_size));
 
@@ -1892,6 +1893,7 @@ mod tests {
             handler: handler::default_handler(),
             pattern: None,
             outbound_capacity: handler::DEFAULT_OUTBOUND_CAPACITY,
+            read_buffer_size: 128 * 1024,
             ping: None,
             handshake_check: None,
         }
