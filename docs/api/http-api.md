@@ -41,6 +41,7 @@
 | `Response::serialize_chunked_head(keep_alive)` | method | chunked ストリーミングのヘッド部のみ（`Transfer-Encoding: chunked`、body 非送出） |
 | `Response::serialize_streaming_head_http10()` | method | HTTP/1.0 向け EOF 終端ストリーミングヘッド（常に `Connection: close`） |
 | `Response::is_bodyless_status(status)` | fn | RFC 9112 §6.3 の body を持ち得ない応答（1xx・204・304）判定 |
+| `Response::replace_non_final()` | method | 最終応答に使えないステータス（200 未満）なら空の 500 へ置き換え、元のステータスを `Some` で返す。200 以上なら何もせず `None` |
 | `AllowedMethods::from_methods(...)` | fn | tchar 検証 + ソート + 重複排除。1 件でも不正なら `None` |
 | `HeaderError` | enum | `InvalidName` / `InvalidValue` / `ReservedName` |
 | `RedirectError` | enum | `UnsupportedStatus` / `EmptyLocation` / `InvalidLocation(HeaderError)` |

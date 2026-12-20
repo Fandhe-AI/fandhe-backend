@@ -32,7 +32,7 @@ const MAX_RETAINED_CAPACITY: usize = 64 * 1024;
 /// `request` への `status` の応答で、本文を送ってはならないかを返す（一括・ストリーミング共通の判定）。
 ///
 /// - `HEAD`: ヘッダは `GET` と同じにして本文だけ送らない（RFC 9110 9.3.2）
-/// - 1xx・204・304: 本文を持てない（RFC 9112 6.3）
+/// - 204・304: 本文を持てない（RFC 9112 6.3）。1xx は `server::ensure_final` が先に 500 へ変える
 ///
 /// 送ると、次の応答の先頭と誤読される（レスポンス分割）。
 pub(crate) fn omits_body(request: &RequestHead, status: u16) -> bool {
@@ -63,7 +63,7 @@ impl SendBuffer {
     /// 本文の長さのまま残る。ヘッダ値は CR・LF を含められないため、最初の空行が必ずヘッダ部の終端になる。
     ///
     /// `date` は `Date` ヘッダ値（`None` なら付けない）。呼び出し元は
-    /// [`crate::date::for_status`] で応答ステータスに応じた値を渡す。
+    /// [`crate::date::current`] の値を渡す。
     pub(crate) fn serialize_response(
         &mut self,
         request: &RequestHead,

@@ -16,19 +16,13 @@ thread_local! {
 
 /// 現在時刻の `Date` 値を返す。秒が前回から変わっていなければキャッシュを再利用する。
 ///
+/// 2xx・3xx・4xx は必須（MUST）、5xx は任意だが経路を分けず、コアが送る応答すべてに付ける。
 /// システム時計が UNIX エポックより前を指す場合は 0 秒として扱う。
 pub(crate) fn current() -> HttpDate {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     CACHE.with(|cache| lookup(cache, secs).0)
-}
-
-/// 応答ステータスに対して付ける `Date` 値を返す。1xx は任意（MAY）のため付けず `None`。
-///
-/// 2xx・3xx・4xx は必須（MUST）、5xx は任意だが経路を分けず付ける。
-pub(crate) fn for_status(status: u16) -> Option<HttpDate> {
-    (status >= 200).then(current)
 }
 
 /// `secs` に対応する値を返す。第 2 要素はキャッシュを整形し直したか。
@@ -68,15 +62,5 @@ mod tests {
         let date = current();
         assert_eq!(date.as_bytes().len(), 29);
         assert!(date.as_str().ends_with(" GMT"));
-    }
-
-    #[test]
-    fn informational_statuses_get_no_date() {
-        assert!(for_status(100).is_none());
-        assert!(for_status(101).is_none());
-        assert!(for_status(199).is_none());
-        assert!(for_status(200).is_some());
-        assert!(for_status(404).is_some());
-        assert!(for_status(503).is_some());
     }
 }

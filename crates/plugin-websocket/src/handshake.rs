@@ -223,8 +223,8 @@ pub(crate) fn serialize_426() -> Vec<u8> {
 ///   非同期 I/O が必要な判定（DB 参照等）は事前にキャッシュしておくこと。
 /// - **panic しない**: panic はタスク境界で隔離されるが、契約としては `Err` を返すこと。
 /// - **拒否時の応答**: `Err(response)` を返すと upgrade を行わず `response` を送出して接続を閉じる
-///   （101 は送出しない）。ステータスが 3xx/4xx/5xx（304 を除く）以外なら `400 Bad Request`
-///   （body なし）に置き換える。
+///   （101 は送出しない）。ステータスが 200 未満なら `500 Internal Server Error`、2xx・304・600 以上なら
+///   `400 Bad Request`（いずれも body なし）に置き換える。
 pub trait WsHandshakeCheck: Send + Sync + 'static {
     /// `ctx` を検査し、受理する場合は `Ok(())`、拒否する場合はクライアントへ
     /// 返すレスポンスを `Err` で返す。
@@ -353,24 +353,30 @@ impl fmt::Debug for WsHandshakeContext<'_> {
 /// [`WsHandshakeCheck::check`] が返す拒否レスポンスを、upgrade 未成立の状態と矛盾しない形へ
 /// フェイルクローズに正規化する。
 ///
-/// - **1xx**（`100..=199`、101 を含む）: クライアントが upgrade 成功と誤認する一方でプラグインは
-///   接続を閉じるため、`400 Bad Request`（body なし）に置き換える。
-/// - **2xx**（`200..=299`）: 「拒否」の意味に反するため、同じく `400 Bad Request` に置き換える。
+/// - **200 未満**（101 を含む）: 最終応答に使えないため、他の経路と同じ判定
+///   （[`Response::replace_non_final`]）で `500 Internal Server Error`（body なし）に置き換える。
+/// - **2xx**（`200..=299`）: 「拒否」の意味に反するため、`400 Bad Request`（body なし）に置き換える。
 /// - **3xx/4xx/5xx**（`300..=599`）: そのまま返す。ただし [`Response::is_bodyless_status`] が真の
 ///   ステータス（304 Not Modified）はボディも正しい `Content-Length` も付けられない
 ///   （RFC 9110 §8.6・RFC 9112 §6.3）ため、`400 Bad Request` に置き換える。
-/// - **上記以外**（`0..=99`・`600` 以上。フックの実装ミスや `Response::empty(0)` 等の誤用を想定）:
+/// - **`600` 以上**（フックの実装ミスを想定）:
 ///   許容する応答以外を送出しないよう、同じく `400 Bad Request` に正規化する。
 ///
 /// 直列化時の `keep_alive` は常に `false` とする契約は呼び出し元
 /// （`crate::handle_upgrade_with_peer_addr`）が担う（拒否後の接続を再利用しない）。
+///
+/// 第 2 要素は、200 未満を置き換えたときの元のステータス。
 #[must_use]
-pub(crate) fn normalize_rejection(response: Response) -> Response {
-    if (300..600).contains(&response.status) && !Response::is_bodyless_status(response.status) {
+pub(crate) fn normalize_rejection(mut response: Response) -> (Response, Option<u16>) {
+    let replaced = response.replace_non_final();
+    let response = if (300..600).contains(&response.status)
+        && !Response::is_bodyless_status(response.status)
+    {
         response
     } else {
         Response::empty(400)
-    }
+    };
+    (response, replaced)
 }
 
 #[cfg(test)]
@@ -662,23 +668,35 @@ mod tests {
     }
 
     #[test]
-    fn normalize_rejection_replaces_1xx_with_400() {
+    fn normalize_rejection_replaces_statuses_below_200_with_bare_500() {
         // 101 を返すフックがあっても、クライアントには upgrade 成功と
         // 誤認させる応答を送出してはならない（イシュー #716 受け入れ基準 1）。
-        let normalized = normalize_rejection(Response::empty(101));
-        assert_eq!(normalized.status, 400);
+        for status in [0, 1, 99, 100, 101, 199] {
+            let response = Response::new(status, b"leak".to_vec())
+                .with_header("X-Reason", "leak")
+                .unwrap();
+            let (normalized, replaced) = normalize_rejection(response);
+            assert_eq!(replaced, Some(status));
+            assert_eq!(
+                String::from_utf8(normalized.serialize(false)).unwrap(),
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "{status}"
+            );
+        }
     }
 
     #[test]
     fn normalize_rejection_replaces_2xx_with_400() {
-        let normalized = normalize_rejection(Response::empty(200));
+        let (normalized, replaced) = normalize_rejection(Response::empty(200));
+        assert_eq!(replaced, None);
         assert_eq!(normalized.status, 400);
     }
 
     #[test]
     fn normalize_rejection_preserves_3xx_4xx_5xx() {
         for status in [301, 403, 404, 503] {
-            let normalized = normalize_rejection(Response::empty(status));
+            let (normalized, replaced) = normalize_rejection(Response::empty(status));
+            assert_eq!(replaced, None);
             assert_eq!(normalized.status, status);
         }
     }
@@ -688,7 +706,8 @@ mod tests {
         // 304 はボディも正しい Content-Length も付けられないため、拒否応答
         // としては送出せず 400 へ正規化する（直列化結果まで確認する）。
         let response = Response::new(304, b"should not be sent".to_vec());
-        let normalized = normalize_rejection(response);
+        let (normalized, replaced) = normalize_rejection(response);
+        assert_eq!(replaced, None);
         assert_eq!(normalized.status, 400);
         assert!(normalized.body.is_empty());
         let text = String::from_utf8(normalized.serialize(false)).unwrap();
@@ -701,18 +720,19 @@ mod tests {
         let response = Response::new(404, b"no such page".to_vec())
             .with_header("X-Reason", "not-found")
             .unwrap();
-        let normalized = normalize_rejection(response);
+        let (normalized, replaced) = normalize_rejection(response);
+        assert_eq!(replaced, None);
         assert_eq!(normalized.status, 404);
         assert_eq!(normalized.body, b"no such page");
     }
 
     #[test]
     fn normalize_rejection_replaces_out_of_range_status_with_400() {
-        // フックの実装ミス（`Response::empty(0)`）や `600` 以上の非標準値は
-        // 3xx/4xx/5xx のいずれでもなく設計文書が想定しない応答のため、
-        // 無条件通過させず 400 へ正規化する。
-        for status in [0, 1, 99, 600, 999] {
-            let normalized = normalize_rejection(Response::empty(status));
+        // `600` 以上の非標準値は 3xx/4xx/5xx のいずれでもなく設計文書が
+        // 想定しない応答のため、無条件通過させず 400 へ正規化する。
+        for status in [600, 999] {
+            let (normalized, replaced) = normalize_rejection(Response::empty(status));
+            assert_eq!(replaced, None);
             assert_eq!(
                 normalized.status, 400,
                 "status={status} が正規化されていない"

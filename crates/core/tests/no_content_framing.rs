@@ -1,7 +1,7 @@
-//! 204 / 1xx 応答のフレーミングを、コアの接続ループ越しに検証する統合テスト。
+//! 204 応答のフレーミングを、コアの接続ループ越しに検証する統合テスト。
 //!
-//! RFC 9110 8.6 は 1xx・204 での `Content-Length` 送出を禁じる。ボディも書かれないこと、
-//! keep-alive で次の応答の境界が壊れないことを全バイトの一致で確かめる。
+//! RFC 9110 8.6 は 204 での `Content-Length` 送出を禁じる。ボディも書かれないこと、keep-alive で
+//! 次の応答の境界が壊れないことを全バイトの一致で確かめる。1xx は `non_final_status.rs` が扱う。
 
 use fandhe_backend_core::server::{Handler, Server, handle_connection};
 use fandhe_backend_core::{GateContext, GateOutcome, RequestExtensions, RequestGate};
@@ -9,7 +9,7 @@ use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// `/empty` は空の 204、`/body` と `/1xx` はボディを誤って載せた 204 と 199、それ以外は 200 "ok" を返す。
+/// `/empty` は空の 204、`/body` はボディを誤って載せた 204、それ以外は 200 "ok" を返す。
 struct NoContentHandler;
 
 impl Handler for NoContentHandler {
@@ -17,7 +17,6 @@ impl Handler for NoContentHandler {
         let res = match head.path() {
             "/empty" => Response::empty(204),
             "/body" => Response::new(204, b"HTTP/1.1 500 injected\r\n\r\n".to_vec()),
-            "/1xx" => Response::new(199, b"leak".to_vec()),
             _ => Response::new(200, b"ok".to_vec()),
         };
         Box::pin(std::future::ready(res))
@@ -90,18 +89,4 @@ async fn keep_alive_after_204_with_body_keeps_next_response_boundary() {
 #[tokio::test]
 async fn keep_alive_after_gate_rejection_with_204_keeps_next_response_boundary() {
     assert_next_response_boundary("/denied").await;
-}
-
-/// 誤って 1xx を返してもボディが漏れないことだけを確かめる（1xx を最終応答に使うことは想定しない）。
-///
-/// 1xx には `Date` も付かないため、`Date` は 200 の 1 行だけになる。
-#[tokio::test]
-async fn keep_alive_after_1xx_with_body_keeps_next_response_boundary() {
-    let server = Server::new().handler(NoContentHandler);
-    let request = b"GET /1xx HTTP/1.1\r\n\r\nGET /ok HTTP/1.1\r\nConnection: close\r\n\r\n";
-    assert_eq!(
-        roundtrip(&server, request, 1).await,
-        "HTTP/1.1 199 \r\n\r\n\
-         HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-    );
 }

@@ -252,14 +252,14 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   3 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`）・`Interceptor`
   に並ぶ拡張点ではない**。ライブラリ内部の実行時診断
   （accept 失敗・TCP_NODELAY 設定失敗・graceful shutdown / rebind の grace 超過
-  強制クローズ）を `eprintln!` 直書きから利用側で差し替え可能にする**出力差し替え
+  強制クローズ・200 未満の最終応答を 500 に変えたこと）を `eprintln!` 直書きから利用側で差し替え可能にする**出力差し替え
   口**として位置づける。未登録時（既定）は `StderrDiagnostics` が現行の
   `eprintln!` 出力と文言・接頭辞・出力先が完全互換。`Interceptor` と同じく
-  feature ゲート不要・外部依存ゼロの純コア機能だが、リクエスト処理フローには
-  一切関与しない点で拡張点とは性質が異なる。`scripts/accept/
+  feature ゲート不要・外部依存ゼロの純コア機能だが、リクエスト処理の結果を
+  変えない点で拡張点とは性質が異なる。`scripts/accept/
   core-deps-unsafe-audit.sh` 基準 E（3 拡張点 trait 名の grep）はこの区別を
   前提に `Diagnostics` を対象外とする。`Diagnostics::report` は accept ループ・
-  drain タスク（tokio ワーカ）から**同期的に**呼ばれる契約のため、実装は
+  drain タスク・接続タスク（WebSocket の専用タスクを含む。`NonFinalResponseStatus` のみ。実装が誤っている間は応答ごと）から**同期的に**呼ばれる契約のため、実装は
   `Middleware`（[coding-rust.md](.claude/rules/coding-rust.md) 並行性節）と
   同様にブロッキング I/O・panic を行ってはならない（重い処理はチャネル送信等で
   別タスクへ逃がす）。設計判断・根拠は `docs/design/diagnostics-sink.md` を参照
@@ -597,10 +597,10 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
   「同期・非ブロッキング」原則に従い、非同期 I/O が必要な判定は事前キャッシュで
   対応する契約（`WsHandshakeCheck` trait doc 参照）
 - `Err(response)` を返すと upgrade を行わず、`handshake::normalize_rejection`
-  で正規化した後の `response` を送出して接続を閉じる（1xx/2xx はクライアントが
-  upgrade 成功と誤認しないよう `400 Bad Request` へフェイルクローズに正規化、
-  3xx/4xx/5xx はそのまま送出。ただし 304・`0..=99`・`600` 以上も `400` へ
-  正規化）
+  で正規化した後の `response` を送出して接続を閉じる（200 未満は他の経路と同じく
+  空の `500` へ、2xx・304・`600` 以上は `400 Bad Request` へフェイルクローズに
+  正規化。他の 3xx/4xx/5xx はそのまま送出）。200 未満だけは戻り値が
+  `Err(WsError::NonFinalRejection)` になり、コアが `Diagnostics` へ報告する
 - 未登録時（既定）は挙動が変わらない後方互換追加
 
 ### 参照

@@ -3,19 +3,23 @@
 //!
 //! # 契約
 //!
-//! [`Diagnostics::report`] は同期 API で、accept ループ・rebind の drain タスク上で呼ばれる。
+//! [`Diagnostics::report`] は同期 API で、accept ループ・rebind の drain タスク・接続タスク
+//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus` のみ）上で呼ばれる。
 //! 利用者が登録するシンクは、ブロッキング I/O を行わず（必要なら非同期チャネルへ送り、I/O は
 //! 別タスクで行う）、panic しない（`panic = "abort"` では [`std::panic::catch_unwind`] で捕捉できない）。
 //!
 //! ## 既定シンクは上記の非ブロッキング契約の対象外（意図的な例外）
 //!
 //! [`StderrDiagnostics`] は従来の出力との互換を優先し、同期 `eprintln!` を使う。
-//! [`DiagnosticEvent`] は低頻度のエラー・シャットダウン経路のイベントのみで、ホットパスではない。
+//! [`DiagnosticEvent`] は正しい実装では低頻度のエラー・シャットダウン経路でしか起きない。ただし
+//! `NonFinalResponseStatus` は、ハンドラ等が誤って 200 未満を返す間、その応答ごとに起きる。
 //!
 //! - 前提: stderr が端末・ファイル、または受信側が生きているパイプであること
 //! - 影響: stderr が詰まると `AcceptFailed` は accept 再試行、`TcpNodelayFailed` は該当接続が
 //!   遅延する。grace 超過 2 種は強制クローズ確定後に通知するため完了は妨げられないが、
-//!   通知は届かないことがある（`ShutdownGraceExceeded` は通知を最大 200ms しか待たない）
+//!   通知は届かないことがある（`ShutdownGraceExceeded` は通知を最大 200ms しか待たない）。
+//!   `NonFinalResponseStatus` は接続タスク上で通知するため、該当接続と、同じ worker スレッドの
+//!   他の接続が遅延する
 //! - 緩和策: 許容できなければ有界チャネルへ `try_send` する非ブロッキングシンクを登録する
 //!
 //! [`DiagnosticEvent`] の [`Display`][fmt::Display] 本文には接頭辞を含めない（付けるのは既定シンクのみ）。
@@ -34,7 +38,7 @@ use std::time::Duration;
 /// # 契約（モジュール doc も参照）
 ///
 /// - `report` はブロッキング I/O を行ってはならない（accept ループ・rebind
-///   drain タスク上で同期的に呼ばれるため）。**対象は利用者が登録するシンクで、
+///   drain タスク・接続タスク上で同期的に呼ばれるため）。**対象は利用者が登録するシンクで、
 ///   既定シンク [`StderrDiagnostics`] は意図的に対象外**（モジュール doc「既定シンクは上記の
 ///   非ブロッキング契約の対象外」節を参照）
 /// - `report` は panic してはならない（コア側は `catch_unwind` で境界を
@@ -77,15 +81,15 @@ pub trait Diagnostics: Send + Sync + 'static {
 
 /// [`Diagnostics::report`] が受け取る診断イベント。
 ///
-/// 基本の 4 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
+/// 基本の 5 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
 /// `unstable-per-core` の 3 種は acceptor（`PerCoreServer::run_until`）が出す。
 /// 将来イベントを追加しても breaking change にしないため `#[non_exhaustive]`
 /// とする。
 ///
 /// # 機密情報の非混入（`.claude/rules/security.md`）
 ///
-/// 運搬する値は [`io::Error`]・[`Duration`] と、`unstable-per-core` のワーカ ID・ワーカ数と
-/// その根拠（`WorkerCount`）に限る。peer address・リクエスト内容・ヘッダ等は含めない
+/// 運搬する値は [`io::Error`]・[`Duration`]・応答ステータスの数値と、`unstable-per-core` の
+/// ワーカ ID・ワーカ数とその根拠（`WorkerCount`）に限る。peer address・リクエスト内容・ヘッダ等は含めない
 /// （現在も将来も含めない方針）。
 #[derive(Debug)]
 #[non_exhaustive]
@@ -113,6 +117,15 @@ pub enum DiagnosticEvent<'a> {
     RebindDrainGraceExceeded {
         /// `Server::shutdown_grace_period` で設定された猶予期間。
         grace: Duration,
+    },
+    /// 最終応答に使えないステータス（200 未満）が返されたため、空の 500 に変えて送る。
+    ///
+    /// ハンドラ・`Interceptor`・`RequestGate` 等の実装の誤りを示す。変えた応答ごとに 1 件、
+    /// 送信の前に通知する。WebSocket の受理判定の拒否応答だけは、送信を終えた後に通知する
+    /// （送信に失敗しても通知する）。
+    NonFinalResponseStatus {
+        /// 変える前のステータス。
+        status: u16,
     },
     /// `unstable-per-core` の起動時に決まったワーカ数とその根拠（`PerCoreServer::run_until`）。
     ///
@@ -171,6 +184,12 @@ impl fmt::Display for DiagnosticEvent<'_> {
                 write!(
                     f,
                     "rebind による旧世代接続の drain が猶予期間（{grace:?}）を超過したため強制クローズします"
+                )
+            }
+            DiagnosticEvent::NonFinalResponseStatus { status } => {
+                write!(
+                    f,
+                    "最終応答に使えないステータス {status} が返されたため 500 に変えました"
                 )
             }
             #[cfg(feature = "unstable-per-core")]
@@ -303,6 +322,15 @@ mod tests {
         assert_eq!(
             event.to_string(),
             "rebind による旧世代接続の drain が猶予期間（250ms）を超過したため強制クローズします"
+        );
+    }
+
+    #[test]
+    fn non_final_response_status_display_carries_only_the_status() {
+        let event = DiagnosticEvent::NonFinalResponseStatus { status: 101 };
+        assert_eq!(
+            event.to_string(),
+            "最終応答に使えないステータス 101 が返されたため 500 に変えました"
         );
     }
 

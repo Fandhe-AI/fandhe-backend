@@ -75,6 +75,7 @@ pub enum DiagnosticEvent<'a> {
     TcpNodelayFailed { error: &'a io::Error },
     ShutdownGraceExceeded { grace: Duration },
     RebindDrainGraceExceeded { grace: Duration },
+    NonFinalResponseStatus { status: u16 }, // #1363
     // `unstable-per-core` の variant（数値だけを運ぶ）
     PerCoreWorkersResolved { count: &'a WorkerCount },
     PerCoreWorkerStopped { worker: usize },
@@ -92,6 +93,8 @@ impl Server {
 
 - per-core の 3 variant も呼び出し文脈は acceptor のままで、ワーカ上では呼ばない
   （遅延の判定は acceptor 側、`worker-set-coordination.md` 13.3 節）
+- `NonFinalResponseStatus` だけは接続タスク上で、応答の送信前に呼ぶ（7 節）。
+  WebSocket の受理判定の拒否応答は、専用タスク上で送信後に呼ぶ
 - `Diagnostics` は同期 trait（dyn 互換性のため、3 拡張点と同じ設計判断）
 - `DiagnosticEvent` は `#[non_exhaustive]` とし、将来イベントを追加しても
   breaking change にしない
@@ -158,7 +161,7 @@ impl Server {
 - **なぜ `Middleware`（`AGENTS.md`「規約: ミドルウェア非同期 I/O 必須化」）と
   同列に扱わないか**: 同規約の根拠である PoC-3・PoC-10 実測は「全リクエストに
   介入するミドルウェアが同期 I/O を行うと RPS が著しく劣化する」という
-  per-request ホットパスの問題である。`DiagnosticEvent` の 4 種
+  per-request ホットパスの問題である。`DiagnosticEvent` の基本 4 種
   （`AcceptFailed` / `TcpNodelayFailed` / `ShutdownGraceExceeded` /
   `RebindDrainGraceExceeded`）はいずれも accept 失敗・grace 超過等の低頻度な
   エラー・シャットダウン経路限定のイベントであり、per-request では発火しない
@@ -177,6 +180,8 @@ impl Server {
     変更により**強制クローズの完了を確定させた後**に呼ばれるため、
     ブロックしても強制クローズ自体の完了は妨げられない。遅延は診断ログ
     1 行の出力タイミングに限られる
+  - `NonFinalResponseStatus`（#1363）: 接続タスク上で呼ばれるため、ブロックすると
+    該当接続と、同じ worker スレッドの他の接続が遅延する
 - **緩和策**: 上記の影響を許容できない場合、利用者は [`Server::diagnostics`]
   で非ブロッキングな独自シンク（有界チャネルへ `try_send` し、別スレッド・
   タスクが実際の書き込みを行う。`plugin-tracing` が使う
@@ -186,6 +191,11 @@ impl Server {
   イベントが追加される場合、または実運用で stderr 詰まりによる停止が
   観測された場合は、既定シンクの非ブロッキング化（10 節）を再検討する
 
+- **`NonFinalResponseStatus` の追加時の再検討（#1363）**: 実装の誤りがある間は、誤った応答
+  ごとに 1 件起きるため、上のトリガに当たりうる。正しい実装では 1 件も起きず、通常の応答の
+  費用は整数の比較 1 回なので、既定シンクは変えない。誤りに気付けるよう間引きもしない。
+  大量の出力が困る環境では、上の非ブロッキングなシンクを登録する
+
 この整理はドキュメント（doc comment・本書）の明確化のみであり、既定シンクの
 実装・挙動（現行 `eprintln!` 出力との完全互換）は変更しない。
 
@@ -194,7 +204,9 @@ impl Server {
 - **単体テスト**（`crates/core/src/diagnostics.rs`）: 4 種イベントの
   `Display` が現行 `eprintln!` 引数と完全一致すること・`StderrDiagnostics`
   の整形結果（接頭辞付き）・panic するシンクを `emit` へ渡しても呼び出し元へ
-  伝播しないこと
+  伝播しないこと。`NonFinalResponseStatus` の `Display` はステータスの数値だけを含むこと
+- **統合テスト**（`crates/core/tests/non_final_status.rs`）: 変えた応答ごとに
+  `NonFinalResponseStatus` がちょうど 1 件届くこと
 - **統合テスト**（`crates/core/tests/diagnostics.rs`）:
   - 最終 graceful shutdown・rebind 旧世代 drain それぞれの grace 超過シナリオ
     （`graceful_shutdown.rs` / `rebind.rs` の既存シナリオを再利用）で、

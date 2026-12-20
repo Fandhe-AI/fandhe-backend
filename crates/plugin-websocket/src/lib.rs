@@ -63,9 +63,10 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///   ソケットの値を渡す。`tokio::io::duplex` 等の非ソケット経路や値を持たない呼び出し元は `None` を渡す
 ///   （フェイルクローズ契約、`docs/design/ws-connection-context-and-close.md` 15 節）。
 /// - 戻り値: `Ok(())` は正常終了と、受理判定フック（[`WebSocketConfig::with_handshake_check`]）による拒否
-///   （応答送出済み）。`WsError` に専用 variant を足さないのは網羅的 `match` を壊すため
-///   （`docs/design/ws-connection-context-and-close.md` 16 節）。
-/// - エラー: `Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
+///   （応答送出済み。`docs/design/ws-connection-context-and-close.md` 16 節）。ただし 200 未満での拒否は
+///   フックの誤りなので、空の 500 を送った後に [`WsError::NonFinalRejection`] を返す。送信の失敗・
+///   キャンセルによる打ち切りが重なっても、こちらを優先する。
+/// - エラー: 上のほか、`Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
 ///   サイズ上限（`max_message_size` / `max_frame_size`）超過は close code 1009 を送出して `WsError::Protocol(Capacity)` を返す。呼び出し元は
 ///   panic に変換せず接続クローズとして扱う（`.claude/rules/coding-rust.md`）。
 /// - キャンセル: 101 送出前に発火済みなら 101 を送らず `Ok(())` で終了し、応答の書き込み中も打ち切る。
@@ -240,7 +241,7 @@ where
     if let Some(check) = &config.handshake_check {
         let ctx = handshake::WsHandshakeContext::new(head, &matched_params, peer_addr);
         if let Err(rejection) = check.check(&ctx) {
-            // 1xx/2xx はフェイルクローズに正規化する（upgrade が成功したと
+            // 200 未満は 500、2xx は 400 へ正規化する（upgrade が成功したと
             // クライアントに誤認させる応答・「拒否」の意味に反する応答を
             // 送出しない、`handshake::normalize_rejection` の doc 参照）。
             // `keep_alive: false` 固定で `Connection: close` を必ず付け、
@@ -248,12 +249,14 @@ where
             // （`.claude/rules/security.md` インジェクション対策）。
             // 3xx/4xx/5xx のため `Date` を付ける（RFC 9110 6.6.1）。
             let mut bytes = Vec::new();
-            handshake::normalize_rejection(rejection).serialize_into_with_date(
-                false,
-                Some(&handshake::now_date()),
-                &mut bytes,
-            );
-            write_racing_cancel(&mut stream, cancel.as_mut(), &bytes).await?;
+            let (response, replaced) = handshake::normalize_rejection(rejection);
+            response.serialize_into_with_date(false, Some(&handshake::now_date()), &mut bytes);
+            let written = write_racing_cancel(&mut stream, cancel.as_mut(), &bytes).await;
+            // 送信の失敗より、フックの誤りの報告を優先する。
+            if let Some(status) = replaced {
+                return Err(WsError::NonFinalRejection(status));
+            }
+            written?;
             // `conn_id` の発行・`WsSender` の生成・`on_open`/`on_close` の
             // 呼び出しは行わない（フェイルクローズ: 確立していないセッション
             // へ渡さない。ハンドシェイク検証失敗・101 送出前キャンセルと

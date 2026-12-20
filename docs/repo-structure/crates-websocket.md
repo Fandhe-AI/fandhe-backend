@@ -174,11 +174,10 @@
 │   │                                    # ヘッダ・接続元アドレス（イシュー #728 の
 │   │                                    # `handle_upgrade_with_peer_addr` 経由）を参照でき、
 │   │                                    # 拒否時はフックが返す `Response` を送出して upgrade
-│   │                                    # しない（1xx/2xx はクライアントが upgrade 成功と
-│   │                                    # 誤認しないよう `normalize_rejection` で
-│   │                                    # `400 Bad Request` へフェイルクローズに正規化、
-│   │                                    # 3xx/4xx/5xx はそのまま送出。304・範囲外の値も
-│   │                                    # `400` へ正規化）。`RequestGate`
+│   │                                    # しない（`normalize_rejection` で 200 未満は空の
+│   │                                    # `500` へ、2xx・304・600 以上は `400 Bad Request`
+│   │                                    # へフェイルクローズに正規化、他の 3xx/4xx/5xx は
+│   │                                    # そのまま送出）。`RequestGate`
 │   │                                    # 拡張点はパスパラメータを持たないためそれを代替する
 │   │                                    # `plugin-websocket` 内蔵の拒否経路として設計した
 │   │                                    # （コア拡張点は増やさない）。未登録時（既定）は
