@@ -16,6 +16,8 @@ const BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 /// 失敗したテストが止まらないための上限。期待する所要時間ではない。
 const GUARD: Duration = Duration::from_secs(20);
+/// 413 の到達を見るテストの読み捨て時間。遅い CI でも時間の上限に掛からない長さにする。
+const AMPLE_LINGER: Duration = Duration::from_secs(15);
 
 type Running = (
     SocketAddr,
@@ -107,7 +109,10 @@ fn assert_complete_413(label: &str, result: io::Result<Vec<u8>>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oversized_body_gets_the_complete_413_without_reset() {
-    let (addr, stop, task) = start(Server::new().max_body_bytes(MAX_BODY_BYTES)).await;
+    let server = Server::new()
+        .max_body_bytes(MAX_BODY_BYTES)
+        .linger_timeout(AMPLE_LINGER);
+    let (addr, stop, task) = start(server).await;
     tokio::task::spawn_blocking(move || {
         for round in 0..5 {
             for chunked in [false, true] {
@@ -136,6 +141,7 @@ fn oversized_body_gets_the_complete_413_without_reset_on_per_core() {
     let workers = std::num::NonZeroUsize::new(2).unwrap();
     let bound = Server::new()
         .max_body_bytes(MAX_BODY_BYTES)
+        .linger_timeout(AMPLE_LINGER)
         .bind_per_core(
             "127.0.0.1:0",
             fandhe_backend_core::per_core::PerCoreConfig::new().workers(workers),
@@ -205,6 +211,7 @@ async fn graceful_shutdown_waits_for_linger_only_within_the_grace_period() {
             .shutdown_grace_period(grace)
             .diagnostics(|_: &fandhe_backend_core::DiagnosticEvent<'_>| {});
         let (addr, stop, task) = start(server).await;
+        let begun = Instant::now();
         let held = tokio::task::spawn_blocking(move || hold_after_error(addr))
             .await
             .unwrap();
@@ -215,6 +222,10 @@ async fn graceful_shutdown_waits_for_linger_only_within_the_grace_period() {
         assert!(
             elapsed < long / 2,
             "linger={linger:?} grace={grace:?}: {elapsed:?}"
+        );
+        assert!(
+            begun.elapsed() >= short,
+            "読み捨て中の接続を待たずに終わった: linger={linger:?} grace={grace:?}"
         );
         let _ = held.shutdown(Shutdown::Both);
     }
