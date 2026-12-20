@@ -879,6 +879,11 @@ const FAR_FUTURE: Duration = Duration::from_secs(30 * 365 * 24 * 3600);
 ///
 /// 長さは [`FAR_FUTURE`] で頭打ちにする（事実上の無期限。tokio のタイマーが
 /// 期限をミリ秒へ切り上げる加算にも余裕を残す）。
+///
+/// 頭打ちにした後の加算が失敗するのは、単調時計の現在値が表現できる上限の 30 年手前を過ぎたときだけである。
+/// 単調時計は起動などを起点に数え、主要な環境では上限が数千億年先にあるため、`unwrap_or(now)` には実際には
+/// 届かない（tokio の `sleep` も現在の時刻に 30 年を `+` で足しており、同じ前提に立つ）。届いた場合に限り、
+/// 期限は「今」になる（待ち続けるより、接続を閉じる側に倒す）。
 fn checked_deadline(now: Instant, duration: Duration) -> Instant {
     now.checked_add(duration.min(FAR_FUTURE)).unwrap_or(now)
 }

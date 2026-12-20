@@ -151,14 +151,18 @@ async fn finish(
 
 /// クライアントのフレーム（マスクの鍵は 0。payload は 125 バイト以下）。
 fn client_frame(first_byte: u8, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![first_byte, 0x80 | payload.len() as u8, 0, 0, 0, 0];
+    let len = u8::try_from(payload.len()).expect("payload は 125 バイト以下");
+    assert!(len <= 125, "payload は 125 バイト以下: {len}");
+    let mut bytes = vec![first_byte, 0x80 | len, 0, 0, 0, 0];
     bytes.extend_from_slice(payload);
     bytes
 }
 
-/// サーバーが送る Close フレーム。
+/// サーバーが送る Close フレーム（理由は 123 バイト以下）。
 fn server_close(code: u16, reason: &str) -> Vec<u8> {
-    let mut bytes = vec![0x88, 2 + reason.len() as u8];
+    let len = u8::try_from(2 + reason.len()).expect("理由は 123 バイト以下");
+    assert!(len <= 125, "理由は 123 バイト以下: {}", reason.len());
+    let mut bytes = vec![0x88, len];
     bytes.extend_from_slice(&code.to_be_bytes());
     bytes.extend_from_slice(reason.as_bytes());
     bytes
