@@ -179,7 +179,7 @@ impl std::error::Error for RedirectError {
 /// 直列化対象の 1 レスポンス。
 ///
 /// `status` は HTTP ステータスコード、`body` はレスポンスボディの生バイト列。
-/// ヘッダは `Content-Length`（1xx・204 を除く）・`Connection`（`serialize` の
+/// ヘッダは `Content-Length`（1xx・204 と `body` が空の 304 を除く）・`Connection`（`serialize` の
 /// `keep_alive` 引数に応じて）・`Allow`（[`Response::with_allow`] 設定時）・
 /// [`Response::with_header`] で追加した任意ヘッダのみを自動付与し、
 /// それ以外のヘッダを持たない最小構成とする（本モジュールの doc を参照）。
@@ -187,7 +187,7 @@ impl std::error::Error for RedirectError {
 pub struct Response {
     /// HTTP ステータスコード。
     pub status: u16,
-    /// レスポンスボディの生バイト列。1xx・204 では設定しても送らない（[`Response::serialize`] を参照）。
+    /// レスポンスボディの生バイト列。1xx・204・304 では設定しても送らない（[`Response::serialize`] を参照）。
     pub body: Vec<u8>,
     /// `Content-Type` ヘッダ値。`None` の場合はヘッダ自体を出力しない
     /// （TASK-1.4-2 / #70 時点の既定挙動を保つ）。[`Response::with_content_type`]
@@ -632,11 +632,12 @@ impl Response {
     /// `keep_alive` が `false` のときだけ `Connection: close` を付与する（HTTP/1.1 は keep-alive
     /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
-    /// `Content-Length` と body を出力する。ただし 1xx・204 では `Content-Length` が禁止されて
-    /// いるため（RFC 9110 8.6）、`body` が空でなくてもどちらも書かない。`HEAD` 応答
-    /// （body 省略・`Content-Length` は `GET` 相当を保つ）は未対応で、扱うには、メソッド情報を
-    /// 渡すか呼び出し元で body 省略を制御する拡張が必要になる（`crates/routes` の `HEAD`
-    /// 対応、TASK-1.5 以降）。
+    /// `Content-Length` と body を出力する。[`Response::is_bodyless_status`] が真なら body を書かず、
+    /// 1xx・204 では `Content-Length` も書かない（RFC 9110 8.6）。304 の `Content-Length` は、
+    /// `body` が空でないときだけ出す。200 で返す本文をそのまま渡すと、その長さになる。
+    ///
+    /// 要求のメソッドは受け取らないため、`HEAD` への応答でも body を書く。`crates/core` の接続ループは
+    /// 送信時に body を落とす。直接使う場合は、呼び出し元がヘッダ部だけを送ること。
     ///
     /// # ヘッダ出力順
     ///
@@ -747,9 +748,13 @@ impl Response {
         out.clear();
         // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
         let date_len = if date.is_some() { 37 } else { 0 };
-        // Content-Length を書けない応答に body を残すと、次の応答の先頭と誤読される（レスポンス分割）。
-        let body = (!forbids_content_length(self.status)).then_some(self.body.as_slice());
-        out.reserve(64 + date_len + body.map_or(0, <[u8]>::len));
+        // body を持てない応答に body を書くと、次の応答の先頭と誤読される（レスポンス分割）。
+        let body: &[u8] = if Self::is_bodyless_status(self.status) {
+            &[]
+        } else {
+            &self.body
+        };
+        out.reserve(64 + date_len + body.len());
         let reason = reason_phrase(self.status);
         out.extend_from_slice(b"HTTP/1.1 ");
         write_decimal(out, usize::from(self.status));
@@ -757,18 +762,16 @@ impl Response {
         out.extend_from_slice(reason.as_bytes());
         out.extend_from_slice(b"\r\n");
         self.write_common_headers(out, date);
-        if let Some(body) = body {
+        if !forbids_content_length(self.status, self.body.len()) {
             out.extend_from_slice(b"Content-Length: ");
-            write_decimal(out, body.len());
+            write_decimal(out, self.body.len());
             out.extend_from_slice(b"\r\n");
         }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
         }
         out.extend_from_slice(b"\r\n");
-        if let Some(body) = body {
-            out.extend_from_slice(body);
-        }
+        out.extend_from_slice(body);
     }
 
     /// `Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く（3 直列化経路で共有）。
@@ -985,11 +988,12 @@ impl Response {
     }
 }
 
-/// `Content-Length` の送出が禁じられるステータス（1xx・204、RFC 9110 8.6）かどうか。
+/// `Content-Length` を送ってはならない応答かどうか（RFC 9110 8.6）。
 ///
-/// [`Response::is_bodyless_status`] の集合から、任意で送れる 304 を除いたもの。
-fn forbids_content_length(status: u16) -> bool {
-    Response::is_bodyless_status(status) && status != 304
+/// - 1xx・204: 常に禁止
+/// - 304: 200 のときの長さと一致する値だけ送れる。`body_len` が 0 なら長さを知らないとみなして省く
+fn forbids_content_length(status: u16, body_len: usize) -> bool {
+    Response::is_bodyless_status(status) && (status != 304 || body_len == 0)
 }
 
 /// 非負整数 `n` を 10 進 ASCII として `out` へ追記する。
@@ -1308,8 +1312,8 @@ mod tests {
                 Some(format!("HTTP/1.1 {status} {reason}").as_str())
             );
             let headers: Vec<_> = lines.collect();
-            // 1xx・204 だけ Content-Length を禁じる（RFC 9110 8.6）。304 と 205 は出す。
-            let want: &[&str] = if matches!(status, 100..=199 | 204) {
+            // 1xx・204 と、本文が空の 304 は Content-Length を持たない（RFC 9110 8.6）。205 は出す。
+            let want: &[&str] = if matches!(status, 100..=199 | 204 | 304) {
                 &[]
             } else {
                 &["Content-Length: 0"]
@@ -1344,15 +1348,25 @@ mod tests {
         }
     }
 
-    /// Content-Length を省くのは 1xx・204 だけで、205・304 は省かない。
+    /// 304 はボディを書かず、空でないときだけ Content-Length にその長さを残す（RFC 9110 8.6）。
     #[test]
-    fn serialize_keeps_content_length_for_205_and_304() {
-        for (status, reason) in [(205, "Reset Content"), (304, "Not Modified")] {
-            assert_eq!(
-                Response::empty(status).serialize(true),
-                format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\n\r\n").as_bytes()
-            );
-        }
+    fn serialize_304_keeps_content_length_only_for_non_empty_body() {
+        assert_eq!(
+            Response::new(304, b"must not be sent".to_vec()).serialize(true),
+            b"HTTP/1.1 304 Not Modified\r\nContent-Length: 16\r\n\r\n"
+        );
+        assert_eq!(
+            Response::empty(304).serialize(true),
+            b"HTTP/1.1 304 Not Modified\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn serialize_keeps_content_length_for_205() {
+        assert_eq!(
+            Response::empty(205).serialize(true),
+            b"HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n"
+        );
     }
 
     #[test]

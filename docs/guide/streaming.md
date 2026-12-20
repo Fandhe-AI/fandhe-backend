@@ -97,6 +97,10 @@ HTTP/1.0 は `Transfer-Encoding: chunked` を理解しない前提のクライ�
 また RFC 9112 §6.3 に従い、1xx・204・304 を `handle_streaming` から返した場合は
 body 送出ループへ入らず、ヘッド送出のみで応答を完了させる。
 
+`HEAD` への応答も、`GET` と同じヘッダ（`Transfer-Encoding: chunked` を含む）だけを送って完了とする。
+チャンクは待たないため、producer の `send` / `finish` は以後 `StreamClosed` を返す。クライアント切断と
+同じく、エラーを受けたら producer を終えること。`Middleware::on_response` はヘッダの送信後に 1 回呼ばれる。
+
 ## 通常 `handle` との使い分け
 
 | 観点 | `handle`（一括応答） | `handle_streaming` |

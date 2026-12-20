@@ -141,7 +141,7 @@
 
 - `fandhe-backend-core`・`fandhe-backend-plugin-static`: 静的ファイルへの `HEAD` が 404 になっていた不具合を直しました。
   同じパスへの `GET` と同じステータスとヘッダ（`Content-Length`・圧縮時の `Content-Encoding` を含む）を本文なしで返します
-  （RFC 9110 9.3.2）。`static` feature の無い構成と、静的ファイル以外の `HEAD` の扱いは変わりません。
+  （RFC 9110 9.3.2）。静的ファイル以外の `HEAD` は、下の「`HEAD` への応答と 304」の項目を参照してください。
   - 移行上の注意: 静的配信の mount 配下では `HEAD` も `GET` と同じく静的配信が先に応答します。同じパスに
     ファイルがある `HEAD` のルートには届かなくなるため、mount の外へ移してください。ファイルのないパスのルートは
     `StaticFilesConfigBuilder::fallthrough_on_miss(true)` で従来どおり届きます（既定の `false` では 404）。
@@ -158,7 +158,18 @@
 - `fandhe-backend-http`（`fandhe-backend-core` 経由の応答も同様）: 204 と 1xx の応答に `Content-Length: 0` を
   付けていた不具合を直しました（RFC 9110 8.6 は両者での送信を禁じています）。CORS プリフライトの 204 も対象です。
   あわせて、204・1xx の `Response` に空でない `body` を設定しても、ボディを送らないようにしました（次の応答との境界を守るため）。
-  304・205 を含む他のステータスの出力と公開 API は変わりません。204 の応答全体を完全一致で比べているテストは、期待値の更新が必要です。
+  205 を含む他のステータスの出力と公開 API は変わりません（304 は次の項目を参照）。204 の応答全体を完全一致で比べているテストは、期待値の更新が必要です。
+- `fandhe-backend-core`・`fandhe-backend-http`: `HEAD` への応答と 304 で本文を送っていた不具合を直しました（RFC 9110 9.3.2・15.4.5）。
+  keep-alive 接続で、本文が次の応答の先頭と誤読され得ました。`Router`・独自の `Handler`・`Interceptor`・`RequestGate` の拒否・
+  ストリーミングのどの経路でも、ヘッダ（`Content-Length` / `Transfer-Encoding` を含む）は `GET` と同じまま本文だけを送りません。
+  `GET` などの 304 以外の応答と公開 API の形は変わりません。
+  - ストリーミングの `HEAD`: ヘッダを送った時点で完了とし、producer の `send` / `finish` は `StreamClosed` を返します。`on_response` は
+    その時点で 1 回呼ばれ、producer が途中で打ち切る場合も接続を閉じません。
+  - `Response::serialize` 系を直接使う場合: 304 では空でない `body` を書かなくなります（`Content-Length` には `body` の長さが残ります）。`HEAD` は
+    メソッドを受け取らないため従来どおり本文を書きます。
+- `fandhe-backend-http`（`fandhe-backend-core` 経由の応答も同様）: 本文が空の 304 に `Content-Length: 0` を付けていた不具合を
+  直しました。RFC 9110 8.6 は、200 のときの長さと一致しない `Content-Length` を 304 で送ることを禁じています。`body` に 200 で返す本文を
+  渡せば、その長さの `Content-Length` だけを送ります。304 の応答全体を完全一致で比べているテストは、期待値の更新が必要です。
 
 ## [0.6.1] - 2026-10-28
 

@@ -1008,6 +1008,17 @@ RFC 9110 8.6 に合わせて共通の直列化を直し、204 に `Content-Lengt
 4. **正当性根拠**: 実装の変更は `crates/http/src/response.rs` の直列化だけで、他は試験と記録。公開 API・拡張点の契約・
    依存方向（1 節）・feature 構成は変えない
 
+### 4.26 記載例（PR #1360、`HEAD` への応答と 304 で本文を送らない）
+
+コアの接続ループが、どの経路の応答でも `HEAD` と 304 の本文を送らず、空の 304 に `Content-Length` を付けないようにした。
+
+1. **対象 PR**: PR #1360
+2. **E ファイルパス**: `crates/core/src/server.rs`・`crates/core/src/send_buffer.rs`・`crates/core/src/interceptor.rs`・
+   `crates/http/src/response.rs`・`CHANGELOG.md`
+3. **閉じない理由**: 応答のフレーミングはコアの責務で、静的ファイル配信だけにあった判定を全経路共通の 1 か所へ移した。
+   `crates/core/src/plugin.rs` はその説明のコメントだけを直したが、ゲートの対象になる
+4. **正当性根拠**: 拡張点の trait・公開 API の形・依存方向（1 節）・feature 構成は変えない
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
