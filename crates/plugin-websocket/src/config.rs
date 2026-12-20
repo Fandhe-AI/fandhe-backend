@@ -30,6 +30,18 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// イシュー #500 でこの値を利用者が調整できるビルダー
 /// （[`WebSocketConfig::with_close_grace`]）へ切り出した。
 const DEFAULT_CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// セッション中の 1 回の送信にかける時間の上限の既定値（120 秒）。
+///
+/// 「1 回の送信が終わるまでに相手が受け取る必要のある量 ÷ 遅い回線の速度」から決めた。
+///
+/// - 量: 約 1.4 MB。既定で受信できる最大（`max_message_size` = 1 MiB。[`crate::handler::EchoHandler`] が返す最大でもある）を
+///   送るとき、送信バッファが先行する送信で埋まっていると、空きができるまで書き込みは進まない。Linux は送信バッファ
+///   （自動調整の上限は既定 4 MiB）の約 1/3 が空くまで書き込み可能を通知しないため、1 MiB より少し多くなる。
+/// - 速度: 128 kbit/s（16 KB/s）。
+///
+/// 1.4 MB ÷ 16 KB/s ≒ 87 秒に余裕を足して 120 秒とする。同じ理由で、受信を続けている相手でも 30 秒以上
+/// 書き込みが進まないことがあるため、ハンドシェイクの応答（数百バイト）の 30 秒とはそろえない。
+const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// [`WebSocketConfig::with_outbound_capacity`] が受け付ける送信キュー容量の
 /// 上限（イシュー #709）。
@@ -131,6 +143,7 @@ pub struct WebSocketConfig {
     ///
     /// アイドルタイムアウト発火時・コアからのキャンセル発火時の両経路で共有される
     /// `crate::session::close_and_drain` がこの値で `tokio::time::timeout` する。
+    /// 相手の Close への応答と、エラーで終えるときの Close（1002・1007・1009・1011）の送信も、この値が上限になる。
     ///
     /// **`Option<Duration>` にしていない（無効化不可）**: この上限は
     /// 「Close 応答を返さないクライアントが接続を無期限保持する」二次的な
@@ -169,6 +182,9 @@ pub struct WebSocketConfig {
     /// 受信バッファの大きさ（バイト、既定 128 KiB）。範囲の検証を迂回させないため `pub` にせず、
     /// [`with_read_buffer_size`][Self::with_read_buffer_size] 経由でのみ設定させる。
     pub(crate) read_buffer_size: usize,
+    /// セッション中の 1 回の送信にかける時間の上限（既定 120 秒）。`ping` が `Some` なら
+    /// 使わず、`pong_timeout` を上限にする（[`with_send_timeout`][Self::with_send_timeout]）。
+    pub(crate) send_timeout: Duration,
     /// サーバー起点 Ping keepalive（イシュー #713）。`None`（既定）は無効
     /// （後方互換。既存の `idle_timeout` のみによる死活監視から挙動を
     /// 変えない）。[`with_ping_interval`][Self::with_ping_interval] で
@@ -197,6 +213,7 @@ impl fmt::Debug for WebSocketConfig {
             .field("pattern", &self.pattern)
             .field("outbound_capacity", &self.outbound_capacity)
             .field("read_buffer_size", &self.read_buffer_size)
+            .field("send_timeout", &self.send_timeout)
             .field("ping", &self.ping)
             // クロージャ本体・キャプチャした値は出力せず、登録有無のみを
             // 示す（`.claude/rules/security.md`「ログに機密を出さない」。
@@ -218,6 +235,7 @@ impl Default for WebSocketConfig {
             pattern: None,
             outbound_capacity: crate::handler::DEFAULT_OUTBOUND_CAPACITY,
             read_buffer_size: DEFAULT_READ_BUFFER_SIZE,
+            send_timeout: DEFAULT_SEND_TIMEOUT,
             ping: None,
             handshake_check: None,
         }
@@ -437,6 +455,13 @@ impl WebSocketConfig {
     /// （クランプなし）。それぞれの挙動・DoS 観点の考慮は
     /// [`close_grace`][Self::close_grace] フィールドの doc を参照。
     ///
+    /// # キャンセルとの関係
+    ///
+    /// 終了処理（Close の送信・応答待ち・残りの入力の読み捨て）に入った後は、コアのキャンセルを見ずに
+    /// `close_grace` の期限まで待つ。キャンセルで期限が早まることはない。`WsOutcome::Close` の送信中だけは
+    /// キャンセルで Close（1001）の終了処理へ移り、そこから改めて `close_grace` を数える。
+    /// そのため `Duration::MAX` を指定すると、受信しない相手の接続はキャンセルの後も残る。
+    ///
     /// # Examples
     ///
     /// ```
@@ -610,6 +635,61 @@ impl WebSocketConfig {
     #[must_use]
     pub fn read_buffer_size(&self) -> usize {
         self.read_buffer_size
+    }
+
+    /// セッション中の 1 回の送信にかける時間の上限を指定する（既定 120 秒）。
+    ///
+    /// 返信（`WsOutcome::Reply` の 1 件ごと）・push（[`crate::handler::WsSender`]）・相手の Ping への Pong の
+    /// それぞれについて、書き込みが待ちに入ってからの経過時間を測る。達したら Close フレームを送らずに接続を
+    /// 閉じ、`on_close` を [`crate::handler::CloseReason::SendTimeout`] で呼ぶ。すぐに書き終わる送信では
+    /// タイマーを作らない。
+    ///
+    /// # 上限は 1 回の送信の全体で測る
+    ///
+    /// 途中まで送れていても、上限までに全体が終わらなければ打ち切る。**大きなメッセージを遅い回線へ送るなら
+    /// 上限を延ばす必要がある**。
+    ///
+    /// # 値の決め方
+    ///
+    /// 「送る最大のメッセージ ÷ 想定する最も遅い回線の速度」に余裕を足す。既定値は、1 MiB（既定の
+    /// `max_message_size`）に送信バッファの空き待ちを加えた約 1.4 MB を 128 kbit/s で送る約 87 秒から決めた。
+    /// 送信できるメッセージの大きさに上限はないので、1 MiB を超えるメッセージを送るときは見直す。
+    ///
+    /// # ほかの上限との関係
+    ///
+    /// - [`with_ping_interval`][Self::with_ping_interval] を設定すると、本設定ではなく `pong_timeout` が上限になる
+    ///   （終了理由は [`crate::handler::CloseReason::PongTimeout`]）。呼び出しの順序は問わない。
+    /// - セッションを終えるときの送信（Close フレームと、その前の送信キューの排出）の上限は
+    ///   [`close_grace`][Self::close_grace] のまま変わらない。`WsSender::close` の要求後の送信は、両方のうち
+    ///   早い方で打ち切る。
+    ///
+    /// `Duration::ZERO` は「すぐに書き終わらない送信を待たずに閉じる」、`Duration::MAX` は「事実上の無制限」になる。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
+    ///
+    /// assert_eq!(WebSocketConfig::default().send_timeout(), Duration::from_secs(120));
+    ///
+    /// // 16 MiB のメッセージを 1 Mbit/s の回線へ送る（約 134 秒）。
+    /// let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(180));
+    /// assert_eq!(config.send_timeout(), Duration::from_secs(180));
+    /// ```
+    #[must_use]
+    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Self {
+        self.send_timeout = send_timeout;
+        self
+    }
+
+    /// [`with_send_timeout`][Self::with_send_timeout] の現在の設定値。
+    ///
+    /// [`with_ping_interval`][Self::with_ping_interval] を設定しているときに実際に使う上限は
+    /// [`pong_timeout`][Self::pong_timeout] で、この値ではない。
+    #[must_use]
+    pub fn send_timeout(&self) -> Duration {
+        self.send_timeout
     }
 
     /// サーバー起点 Ping による死活監視を有効化する（既定は無効）。
@@ -918,6 +998,12 @@ mod tests {
             ReadBufferSizeError::TooLarge.to_string(),
             "websocket read buffer size exceeds maximum"
         );
+    }
+
+    #[test]
+    fn debug_includes_send_timeout() {
+        let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(7));
+        assert!(format!("{config:?}").contains("send_timeout: 7s"));
     }
 
     #[test]

@@ -9,6 +9,30 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-plugin-websocket`: セッション中の 1 回の送信にかける時間の上限を設定する
+  `WebSocketConfig::with_send_timeout(Duration)`（既定 120 秒）と `send_timeout()`、終了理由
+  `CloseReason::SendTimeout` を追加しました（#1402）。
+
+### Fixed
+
+- `fandhe-backend-plugin-websocket`: セッション中の返信・push・相手の Ping への Pong の送信に、既定で時間の上限を付けました（#1402）。
+  1 回の送信の全体が 120 秒以内に終わらなければ、
+  Close フレームを送らずに接続を閉じ、`on_close` を `CloseReason::SendTimeout` で呼びます。
+  - **大きなメッセージを遅い回線へ送ると、途中で切れることがあります。** 既定値は 1 MiB を 128 kbit/s で送れる長さです。
+    それより大きいメッセージを送るなら `with_send_timeout` で延ばしてください。
+  - `with_ping_interval` を設定した接続の上限は `pong_timeout`（`CloseReason::PongTimeout`）です。
+  - Pong にも同じ上限を適用するため、Pong を送り終えてから次のフレームを読みます。
+- `fandhe-backend-plugin-websocket`: 相手の Close に応答してから接続を閉じ、エラーで終えるときも理由の分かる Close を送るようにしました（#1403）。
+  - 相手の Close には `close_grace` の中で Close を返します。
+  - プロトコル違反は 1002、不正な UTF-8 は 1007、ハンドラの `Err` は 1011 を送ります。理由は固定の文字列で、エラーの内容は含みません。
+  - エラーの Close を送った後は、相手が閉じるのを最大 3 秒ほど待ちます。その間は `on_close` の呼び出しが遅れます。
+    相手が受信しない場合は Close の送信を待つため、`on_close` は `close_grace`（既定 10 秒）まで遅れます。
+    `CloseReason` と `handle_upgrade_with_peer_addr` の戻り値は変わりません。
+- `fandhe-backend-plugin-websocket`: `with_idle_timeout` と `with_close_grace` で `Duration::MAX` などの大きな値を
+  使えるようにしました（#1403）。30 年を超える値は 30 年として扱います。
+
 ## [0.7.2] - 2026-12-20
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.12 節）。

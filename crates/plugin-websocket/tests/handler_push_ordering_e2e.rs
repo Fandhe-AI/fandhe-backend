@@ -435,21 +435,15 @@ async fn handler_err_after_non_blocking_pushes_still_delivers_queued_pushes() {
         );
     }
 
-    // 排出後、Close 指示が見つからなかったため既存契約どおりハンドラ Err を
-    // 即座に伝播する（Close ハンドシェイクを経ずに `ws` を drop する。
-    // `apply_outcome` 呼び出し前の既存の早期 return と同型）。クライアント
-    // 側はハンドシェイクなしの切断として EOF・接続断エラー
-    // （`ResetWithoutClosingHandshake` 等）のいずれかを観測しうる。
+    // 排出後、Close 指示が見つからなかったため、Close（1011）を送ってからハンドラ Err を伝播する。
     let next = tokio::time::timeout(Duration::from_secs(5), client.next())
         .await
         .expect("session should end within a bounded time after handler error");
-    match next {
-        None => {}
-        Some(Err(_)) => {}
-        Some(Ok(frame)) => {
-            panic!("no further frame should have been sent after all queued pushes: {frame:?}")
-        }
-    }
+    assert!(
+        matches!(&next, Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1011),
+        "Close(1011) must follow the queued pushes, got {next:?}"
+    );
+    drop(client);
 
     let result = tokio::time::timeout(Duration::from_secs(5), server_task)
         .await

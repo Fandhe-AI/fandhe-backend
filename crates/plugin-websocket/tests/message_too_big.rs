@@ -155,7 +155,7 @@ async fn frame_size_overflow_sends_close_1009() {
     }
 
     // クライアント側を drop し、duplex のもう一方（サーバー側の生読み取り）が
-    // EOF を観測できるようにする（`handle_message_too_big` の有界読み捨てが
+    // EOF を観測できるようにする（`fail_connection` の有界読み捨てが
     // `close_grace` 満了を待たず即終わることを確認するため）。
     drop(client);
 

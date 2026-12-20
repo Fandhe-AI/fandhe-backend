@@ -241,6 +241,8 @@ pub enum CloseReason {
     // イシュー #713 で追加（`WebSocketConfig::with_ping_interval`
     // の Pong 期限切れ、親 #712）。`#[non_exhaustive]` のため非破壊追加。
     PongTimeout,
+    // #1402 で追加（送信の時間の上限）。18 節を参照。
+    SendTimeout,
 }
 
 #[non_exhaustive]
@@ -329,6 +331,7 @@ Debug` と同一のログ・診断への機密混入防止方針）。
 | 同上: `Io` 以外 | `Failed(FailureKind::Protocol)` |
 | `WsSender::close` が enqueue した `OutboundItem::Close`（受信待ち中の `InboundEvent::Outbound` 分岐、またはハンドラ実行中の `run_handler_with_outbound_drain` の 2 経路のいずれかから検出。イシュー #710、12 節参照） | `SenderClose` |
 | `WebSocketConfig::with_ping_interval` の `pong_timeout` 期限切れ（受信待ち中の `InboundEvent::Timer(TimerKind::PongDeadline)` 分岐、または Ping/Reply/outbound push 送出が `send_bounded` の `stall_timeout` を超えた場合の 2 経路のいずれかから検出。イシュー #713、親 #712。既定は無効で、設定した場合のみこの行が発火する） | `PongTimeout` |
+| 継続中の送信（Reply・outbound push・Pong）が `send_timeout` を超えた（`with_ping_interval` が未設定の場合。#1402、18 節） | `SendTimeout` |
 
 #### `FailureKind::Io` の判別方法（`Error::Io(_)` を明示的に振り分ける）
 
@@ -535,7 +538,7 @@ Err・Close・別タスク・スナップショット前後の派生ケースを
 - 排出中の `ws.send()` 失敗: 以後の項目と Close フレームは送出しない。継続経路・
   `Ok(WsOutcome::Close)` では外側ループの `InboundEvent::Outbound` 分岐と同じ扱い
   （4 節の対応表）。`Err` 経路では元のハンドラエラーを上書きせず
-  `Failed(FailureKind::Handler)` のまま終了する。
+  `Failed(FailureKind::Handler)` のまま終了する（排出を終えたら Close 1011 を送る。19 節）。
 - 排出中の `cancel` 発火: cancel 最優先を維持し、当該 `Future` を打ち切って
   `handle_cancellation`（`Cancelled`）へ分岐する（どの経路でも同じ）。
 - 終了経路の `close_grace` 超過: 残りを諦め、`Ok(WsOutcome::Close)` は Close フレームを
@@ -543,7 +546,7 @@ Err・Close・別タスク・スナップショット前後の派生ケースを
   見つかった場合、その Close ハンドシェイクは排出と同じ期限を引き継ぐ（排出・Close 送出・
   応答待ちの合計が `close_grace` 以内）。
 - close 要求後の push・返信の送出: 12 節「close 要求後の有界化」の期限で打ち切り、
-  `SenderClose` で終了する（close を要求していない間の送出は期限なしのまま）。
+  `SenderClose` で終了する（close を要求していない間の送出の上限は 18 節）。
 
 > **排出方式の改訂経緯（PR #736）**: 当初は両経路とも `try_recv()` を固定回数
 > （容量）行っていたが、満杯キューで `reserve()` 待ちだった `WsSender::close` が排出中に
@@ -561,7 +564,7 @@ Err・Close・別タスク・スナップショット前後の派生ケースを
 |---|---|---|
 | `Ok(WsOutcome::Reply(messages))` | 受信側を閉じずに容量回まで。Close 指示が見つかれば `SenderClose` で終了 | 判定点で close 確定済みなら Close 指示まで取り出し `SenderClose` で終了。未確定なら `messages` を送出、セッション継続 |
 | `Ok(WsOutcome::Close)` | 封鎖してから `try_recv()` が `Empty`/`Disconnected` まで。Close 指示が見つかれば `SenderClose` で終了 | Close フレームを送出、セッション終了 |
-| `Err(WsHandlerError)` | 同上 | `Failed(FailureKind::Handler)` で終了 |
+| `Err(WsHandlerError)` | 同上 | Close（1011）を送出し、`Failed(FailureKind::Handler)` で終了（19 節） |
 
 内側ループがハンドラ完了を待つ間の「cancel（最優先）→ (ハンドラ完了 |
 outbound 到着)」の race 自体は既存方針（`race2_alternating` 型の交互化は不要、
@@ -970,7 +973,7 @@ cancel・idle timeout・クライアント Close・EOF・受信/送信エラー�
 idle timeout が先に発火した場合は、その経路の契約（発火時点から `close_grace`、終了理由
 `Cancelled`/`IdleTimeout`）に従う。
 
-close を要求していない間の push・返信の送出には期限を設けない（既存の挙動）。
+close を要求していない間の push・返信の送出の上限は 18 節を参照。
 
 送出中の future を drop しても安全な根拠: tokio-tungstenite 0.30 の `Sink::start_send`
 はフレームを丸ごと tungstenite の書き込みバッファへ積み、`poll_flush` がそれを書き出す
@@ -1024,7 +1027,8 @@ drop されていなくても `true` を返しうる点が、`closed()`（受信
 4. **送出詰まり**: 1 回の送出（Ping・Reply・outbound push・Close 以外の
    drain 中の送出）が、その送出の**開始時刻**から `pong_timeout` を超えて
    ブロックしたら `CloseReason::PongTimeout` で終える
-   （`crate::session::send_bounded` の `stall_timeout` 引数）。書き込み途中で
+   （`crate::session::send_bounded` の `stall_timeout` 引数。keepalive が無効の
+   ときの上限と、相手の Ping への Pong は 18 節）。書き込み途中で
    終わるため Close ハンドシェイクは送らない（送出失敗・`close_grace` 超過と
    同じ「無理に送らない」流儀）。
 
@@ -1415,3 +1419,47 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 許可リスト方針との整合は `gate-request-extensions.md` 14.4 節、既知の限界（`exp` を再検証しない等）は
 14.7 節、実 TCP の確認は `crates/core/tests/ws_gate_extensions.rs`、使い方は
 `docs/guide/ws-gate-extensions.md` を参照。
+
+## 18. #1402: 継続中の送信の時間の上限
+
+継続中の送信（Reply・outbound push・Ping・相手の Ping への Pong）に、既定で 1 回ごとの時間の上限を付ける。
+設定は `WebSocketConfig::with_send_timeout`（既定 120 秒）。
+
+### 決めたこと
+
+- **上限は 1 回の送信の全体で測る。** 13 節の `pong_timeout` と測り方をそろえ、相手の読む速さによらず同じ時間で
+  終わるようにする。大きなメッセージを遅い回線へ送る利用者は上限を延ばす（doc に目安を書いた）。
+- **既定値は 120 秒。** 1 MiB（既定の `max_message_size`。Echo が返す最大）の送信は、送信バッファが先行する送信で
+  埋まっていると、空きができるまで進まない。Linux は送信バッファ（自動調整の上限は既定 4 MiB）の約 1/3 が空くまで
+  書き込み可能を通知しないため、相手が受け取る必要のある量は約 1.4 MB になる。128 kbit/s で約 87 秒なので、
+  余裕を足した。受信を続ける相手でも 30 秒以上進まないことがあるため、ハンドシェイクの応答の 30 秒とはそろえない。
+- **`with_ping_interval` を設定したら `pong_timeout` を使う**（13 節の契約 4 のまま。終了理由も `PongTimeout`）。
+- **終了理由は `SendTimeout` を足した。** `PongTimeout` は Ping を設定した接続の死活監視、`IdleTimeout` は受信が
+  ないことを表し、どちらも送信の時間切れとは意味が異なるため。`Result` は `Ok(())`。
+- **Pong を送り終えてから次の受信へ進む。** 送信の上限を Pong にも適用するため。Close を送った後の読み取り（`close_and_drain`）では Pong が作られないので対象外。
+- **タイマーは書き込みが最初に待ちに入ってから作る。** すぐに書き終わる送信では作らない。
+- 終了経路の送信（`flush_outbound`・Close フレーム）は、`close_grace` から決めた期限で区切る。
+
+検証は `crates/plugin-websocket/tests/send_timeout_e2e.rs` と `session.rs` の単体テスト
+（`immediate_send_and_flush_create_no_timer`）。
+
+## 19. #1403: 相手の Close への応答と、エラー時の Close
+
+| 終了の原因 | 送る Close | 上限 |
+|---|---|---|
+| 相手の Close | 相手と同じ code（tungstenite が用意する。送ってはならない code なら 1002） | `close_grace` |
+| プロトコル違反 | 1002 `protocol error` | 下記 |
+| 不正な UTF-8 | 1007 `invalid utf-8` | 下記 |
+| 受信サイズの上限の超過 | 1009 `message too big`（#719 から変更なし） | 下記 |
+| ハンドラの `Err` | 1011 `internal error`（キュー済みの push の後） | 下記 |
+| I/O エラー・Close なしの切断・送信の失敗・送信の時間切れ | 送らない | - |
+
+- エラーで終える 4 つは `crate::session::fail_connection` を共有する。Close を送り、書き込み側を閉じ、残りの入力を
+  有界に読み捨てる。全体は `close_grace`（`WsSender::close` の要求後はその期限）、読み捨ては無通信 2 秒・合計 3 秒が
+  上限。読み捨てるのは、未読の入力が残ったまま閉じると TCP が RST を送り、直前の Close が届かないことがあるため。
+- 理由は固定の文字列だけで、`WsHandlerError` や tungstenite のエラーの内容は送らない。
+- `CloseReason` と `Result` の割り当て（4 節）は変えない。Close の送信に失敗しても、元のエラーで上書きしない。
+- 終了処理の間は送信キューを先に封鎖して手放すため、`WsSender::send` と `closed()` は待たされない。
+- 利用者が渡す長さから期限を作る箇所は `checked_deadline` を使い、`Duration::MAX` は 30 年後で頭打ちにする。
+
+検証は `crates/plugin-websocket/tests/close_frames_e2e.rs`。

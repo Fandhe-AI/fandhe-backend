@@ -203,7 +203,7 @@ async fn oversized_frame_closes_with_1009_over_real_tcp() {
 
     // サーバーは Close 送出後、生ソケットを半閉鎖してから有界に読み捨てる
     // （`docs/design/plugin-boundary.md`・`crates/plugin-websocket/src/
-    // session.rs` の `handle_message_too_big` を参照）。クライアント側は
+    // session.rs` の `fail_connection` を参照）。クライアント側は
     // 追加のフレームを送らずに EOF まで読み切れることを確認する。
     let mut trailing = Vec::new();
     let _ = tokio::time::timeout(

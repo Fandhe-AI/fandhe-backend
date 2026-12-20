@@ -487,11 +487,25 @@ Issue #175 対応。`crates/plugin-websocket` のセッション処理
 `with_close_grace` で設定可能、イシュー #500）を設け、超過時も `Ok(())` で
 確実に接続を終端する（fail-closed）。
 
+エラーで終えるときの Close（1002・1007・1009・1011）は `session.rs` の `fail_connection` に集める（#1403）。
+理由は固定の文字列だけにし、受信した内容・ハンドラのエラーの内容を含めない。利用者が渡す `Duration` から期限を
+作るときは `checked_deadline` を使う（`Duration::MAX` でも panic させない）。
+
 ### 検証
 
 発火・非発火（通信継続で維持）・Ping のみでの維持・無効化・Close 無視クライアント
 への `close_grace` 適用は `crates/plugin-websocket/tests/idle_timeout.rs` の統合
 テストで検証する。
+
+### 送信の時間の上限（#1402）
+
+継続中の送信（返信・push・相手の Ping への Pong）には、アイドル期限とは別に時間の上限
+`WebSocketConfig::with_send_timeout`（既定 120 秒。`with_ping_interval` の設定時は `pong_timeout`）が付く。
+1 回の送信の全体を測り、超えたら Close を送らずに `CloseReason::SendTimeout`（同 `PongTimeout`）で終える。
+セッション中に `ws` へ書き込む・Pong を生む読み取りを足すときは、`session.rs` の `send_bounded` /
+`flush_bounded` か、`close_grace` から決めた期限を必ず通す。根拠は
+`docs/design/ws-connection-context-and-close.md` 18 節、検証は
+`crates/plugin-websocket/tests/send_timeout_e2e.rs`。
 
 ### リセット条件と Ping keepalive との併用（イシュー #714）
 

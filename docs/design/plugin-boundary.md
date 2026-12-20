@@ -381,7 +381,7 @@ Upgrade 型パターン確立後もアプリケーションロジックを差し
   （CDP 互換サーバー等）には理由のない異常切断としか見えなかった。
   現在は RFC 6455 7.4.1 節の close code 1009（Message Too Big）・固定
   reason `"message too big"` を送出してから閉じる
-  （`crates/plugin-websocket/src/session.rs` の `handle_message_too_big`。
+  （`crates/plugin-websocket/src/session.rs` の `fail_connection`。
   frame 上限経路では送信途中の巨大 payload がソケットに残りうるため、
   Close 送出後に生ストリームの半閉鎖（FIN）+ 有界な読み捨て
   （lingering close、固定長バッファで蓄積しない）を行い、カーネルの

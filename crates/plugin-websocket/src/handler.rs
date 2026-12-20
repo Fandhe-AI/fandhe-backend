@@ -285,6 +285,11 @@ pub enum CloseReason {
     ///   から `pong_timeout` を超えてブロックした（相手の受信バッファが
     ///   詰まっている場合）。
     PongTimeout,
+    /// セッション中の 1 回の送信（返信・push・相手の Ping への Pong）が
+    /// `WebSocketConfig::with_send_timeout`（既定 120 秒）の間に終わらず、サーバー側から
+    /// 切断した。Close フレームは送らない。`with_ping_interval` を設定した接続では、
+    /// 代わりに [`Self::PongTimeout`] になる。
+    SendTimeout,
 }
 
 /// [`CloseReason::Failed`] が運ぶ失敗の種別。
@@ -295,10 +300,12 @@ pub enum FailureKind {
     Io,
     /// プロトコル違反・容量超過以外の tungstenite エラー
     /// （`tungstenite::Error::Protocol` や `ConnectionClosed`/
-    /// `AlreadyClosed` を伴う送信失敗等）。
+    /// `AlreadyClosed` を伴う送信失敗等）。受信したフレームが原因なら、
+    /// close code 1002（不正な UTF-8 は 1007）を送ってから閉じる。
     Protocol,
     /// ユーザーハンドラ（`WsMessageHandler::on_message_with_ctx`）が
-    /// `Err` を返した（`WsHandlerError` 相当）。
+    /// `Err` を返した（`WsHandlerError` 相当）。相手には close code 1011 と固定の
+    /// 理由だけを送り、エラーの内容は送らない。
     Handler,
 }
 
@@ -1616,7 +1623,7 @@ impl WsSender {
     /// その完了を待たずに、ブロック中の本メソッド呼び出しも即座にこのエラーで解放される。
     /// 封鎖前に `Ok` を返したメッセージは、`close_grace`（既定 10 秒）超過・世代キャンセル・
     /// 排出中の送信失敗で打ち切られない限り、セッション終了前に送出される（`WsOutcome::Close`
-    /// なら Close フレームより先。ハンドラ `Err` なら Close フレームを送らずに終了する）。
+    /// なら Close フレームより先。ハンドラ `Err` の場合の Close（1011）も同じ）。
     /// 打ち切られた場合、残りのメッセージと Close フレームは送出されない（二次 DoS 対策。
     /// `crate::session::FlushOutcome::TimedOut` を参照）。
     pub async fn send(&self, msg: WsMessage) -> Result<(), WsSendError> {
