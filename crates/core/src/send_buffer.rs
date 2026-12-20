@@ -33,11 +33,11 @@ const MAX_RETAINED_CAPACITY: usize = 64 * 1024;
 ///
 /// - `HEAD`: ヘッダは `GET` と同じにして本文だけ送らない（RFC 9110 9.3.2）
 /// - 204・304: 本文を持てない（RFC 9112 6.3）。1xx は `server::ensure_final` が先に 500 へ変える
-/// - 205 は含めない。`Content-Length: 0` の応答として直列化側が本文を落とす
+/// - 205: 本文を送らない（RFC 9110 15.3.6）。直列化は `Content-Length: 0` を出す
 ///
 /// 送ると、次の応答の先頭と誤読される（レスポンス分割）。
 pub(crate) fn omits_body(request: &RequestHead, status: u16) -> bool {
-    request.method() == "HEAD" || Response::is_bodyless_status(status)
+    request.method() == "HEAD" || Response::omits_content(status)
 }
 
 /// 接続単位で再利用するレスポンス送信バッファ。
@@ -116,10 +116,10 @@ mod tests {
 
     #[test]
     fn omits_body_for_head_and_bodyless_statuses_only() {
-        for status in [100, 101, 199, 204, 304] {
+        for status in [100, 101, 199, 204, 205, 304] {
             assert!(omits_body(&request("GET"), status), "{status}");
         }
-        for status in [200, 205, 404, 500] {
+        for status in [200, 206, 404, 500] {
             assert!(omits_body(&request("HEAD"), status), "{status}");
             // メソッドは大文字小文字を区別する。
             for method in ["GET", "POST", "OPTIONS", "head"] {

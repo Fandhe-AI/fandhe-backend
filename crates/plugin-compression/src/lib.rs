@@ -540,8 +540,8 @@ pub fn plan_compression(
     config: &CompressionConfig,
     response: Response,
 ) -> CompressionPlan {
-    // 条件 2: 2xx かつ 204・205（本文を送らない）以外。
-    if matches!(response.status, 204 | 205) || !(200..300).contains(&response.status) {
+    // 条件 2: 2xx かつ本文を送る応答（204・205 以外）。
+    if Response::omits_content(response.status) || !(200..300).contains(&response.status) {
         return CompressionPlan::Skip(response);
     }
 
@@ -657,7 +657,7 @@ impl StreamingGzipEncoder {
 /// 次をすべて満たす場合のみ `Content-Encoding: gzip` を付与し `Some(StreamingGzipEncoder)` を返す:
 ///
 /// - (a) `config.compress_streaming()` が有効（既定 `false`、opt-in）
-/// - (b) ステータスが 2xx かつ非 bodyless（[`Response::is_bodyless_status`]、1xx・204・304 を包含）で、
+/// - (b) ステータスが 2xx かつ本文を送る応答（[`Response::omits_content`] が偽。204・205 を除く）で、
 ///   部分応答（206 または `Content-Range` 付き）ではない
 /// - (c) 実効 `Content-Type` が圧縮対象リストに一致
 /// - (d) `Content-Encoding` が未設定（二重圧縮防止）
@@ -698,8 +698,8 @@ pub fn begin_streaming_compression(
         return (response, None);
     }
 
-    // 条件 (b): 2xx かつ非 bodyless（204 は is_bodyless_status に含まれる）。
-    if !(200..300).contains(&response.status) || Response::is_bodyless_status(response.status) {
+    // 条件 (b): 2xx かつ本文を送る応答。
+    if !(200..300).contains(&response.status) || Response::omits_content(response.status) {
         return (response, None);
     }
 
@@ -1269,15 +1269,17 @@ mod tests {
     }
 
     #[test]
-    fn begin_streaming_compression_skips_bodyless_status() {
+    fn begin_streaming_compression_skips_statuses_without_content() {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
         let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
-        let response = Response::empty(204).with_content_type("text/event-stream");
-        let (result, encoder) = begin_streaming_compression(&head, &config, response.clone());
-        assert_eq!(result, response);
-        assert!(encoder.is_none());
+        for status in [204, 205, 304] {
+            let response = Response::empty(status).with_content_type("text/event-stream");
+            let (result, encoder) = begin_streaming_compression(&head, &config, response.clone());
+            assert_eq!(result, response, "{status}");
+            assert!(encoder.is_none(), "{status}");
+        }
     }
 
     #[test]

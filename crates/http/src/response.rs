@@ -808,8 +808,7 @@ impl Response {
         // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
         let date_len = if date.is_some() { 37 } else { 0 };
         // body を持てない応答に body を書くと、次の応答の先頭と誤読される（レスポンス分割）。
-        // 205 も本文を送れないが、長さは要るため `Content-Length: 0` を出す（RFC 9110 15.3.6）。
-        let body: &[u8] = if Self::is_bodyless_status(self.status) || self.status == 205 {
+        let body: &[u8] = if Self::omits_content(self.status) {
             &[]
         } else {
             &self.body
@@ -824,11 +823,11 @@ impl Response {
         self.write_common_headers(out, date);
         if !forbids_content_length(self.status, self.body.len()) {
             out.extend_from_slice(b"Content-Length: ");
-            // 304 は送らない本文の長さを残し、205 は 0 にする。
-            let len = if self.status == 205 {
-                0
-            } else {
+            // 304 は送らない本文の長さを残す。205 は送る本文がないので 0 になる。
+            let len = if self.status == 304 {
                 self.body.len()
+            } else {
+                body.len()
             };
             write_decimal(out, len);
             out.extend_from_slice(b"\r\n");
@@ -900,6 +899,24 @@ impl Response {
         matches!(status, 100..=199 | 204 | 304)
     }
 
+    /// 本文を送らない応答（1xx・204・205・304）かどうかを判定する。
+    ///
+    /// [`Response::is_bodyless_status`] に 205（RFC 9110 15.3.6）を加えたもの。205 は本文を送らないが、
+    /// 長さは要るため、直列化は `Content-Length: 0` を出す。直列化・本文の送出・圧縮の判定はこれを使う。
+    ///
+    /// ```
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// assert!(Response::omits_content(204));
+    /// assert!(Response::omits_content(205));
+    /// assert!(!Response::is_bodyless_status(205));
+    /// assert!(!Response::omits_content(200));
+    /// ```
+    #[must_use]
+    pub fn omits_content(status: u16) -> bool {
+        Self::is_bodyless_status(status) || status == 205
+    }
+
     /// 最終応答に使えないステータス（200〜999 以外）なら空の 500 へ置き換え、元のステータスを返す。
     ///
     /// 1xx は途中経過の応答で、続けて最終応答が要る（RFC 9110 15.2）。最終応答として送ると、
@@ -942,7 +959,8 @@ impl Response {
     ///   が chunked body・終端チャンクも送らない契約と対で安全になる（終端チャンクだけ送ると、
     ///   strict なクライアントが空行直後で応答終了と解釈し、続くチャンクを次応答の先頭と誤読する）
     ///
-    /// 205 は本文を送れないため、本メソッドではなく [`Response::serialize`] を使う。
+    /// 205 は `Transfer-Encoding` の代わりに `Content-Length: 0` を出す。[`Response::omits_content`] が
+    /// 真なら、呼び出し元は chunked body も終端チャンクも送らない。
     ///
     /// `self.body` は使わない。chunked の実データは戻り値に含まれず、呼び出し元が
     /// [`crate::chunked::encode_chunk`] / [`crate::chunked::encode_terminator`] で書く契約で、
@@ -1004,8 +1022,11 @@ impl Response {
         // `Transfer-Encoding` を含めない（呼び出し元の `write_streaming_response`
         // 側もこれらのステータスでは chunked body・終端チャンクの送出自体を
         // 行わない契約、`Response::is_bodyless_status` の doc を参照）。
-        if !Self::is_bodyless_status(self.status) {
+        if !Self::omits_content(self.status) {
             out.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+        } else if !Self::is_bodyless_status(self.status) {
+            // 205: 本文は送らないが、長さ 0 を示す（RFC 9110 15.3.6）。
+            out.extend_from_slice(b"Content-Length: 0\r\n");
         }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
@@ -2300,6 +2321,29 @@ mod tests {
             assert_eq!(
                 res.serialize(false),
                 b"HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    }
+
+    #[test]
+    fn omits_content_is_bodyless_statuses_and_205() {
+        for status in 0..=1000u16 {
+            assert_eq!(
+                Response::omits_content(status),
+                Response::is_bodyless_status(status) || status == 205,
+                "{status}"
+            );
+        }
+    }
+
+    /// 205 の chunked ヘッドは `Transfer-Encoding` を出さず、長さ 0 を示す。
+    #[test]
+    fn serialize_chunked_head_for_205_sends_zero_length() {
+        for (keep_alive, connection) in [(true, ""), (false, "Connection: close\r\n")] {
+            let head = Response::empty(205).serialize_chunked_head(keep_alive);
+            assert_eq!(
+                String::from_utf8(head).unwrap(),
+                format!("HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n{connection}\r\n")
             );
         }
     }
