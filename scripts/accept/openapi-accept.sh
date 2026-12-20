@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # REQ-3（OpenAPI 自動生成）の受け入れ検証オーケストレータ。
-# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-3 の受け入れ基準を次の 5 節で検証する:
+# `docs/spec/archive/04-requirements.pre-behavior.md` REQ-3 の受け入れ基準（1〜5）と NFR-6（6）を次の 6 節で検証する:
 #   1. `openapi.json` が OpenAPI 3.x バリデータで構文妥当性エラー 0 件（スキーマ妥当性のみ。
 #      API 設計ベストプラクティス系ルールを含まない `openapi-spec-validator` を採用）
 #   2. 生成定義とエンドポイント実装の齟齬 0 件
@@ -15,6 +15,9 @@
 #      benches/reports/task-3.3-openapi-performance.md の確定判定を参照する
 #      （判定行が見つからなければフェイルクローズで FAIL）
 #   5. CI の 2 段階ビルド順序の存在確認
+#   6. NFR-6: `openapi` だけを有効にしたときの無関係パス（`GET /health`）への影響。ビルド済みの
+#      `target/release/examples/minimal`・`openapi_nfr6` と `oha` が揃っていれば
+#      `benches/openapi-nfr6-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
 #
 # 実行: `bash scripts/accept/openapi-accept.sh`。
 # セルフテスト: `scripts/tests/run-openapi-accept-tests.sh`（判定ロジックのみを fixture で検証）。
@@ -26,6 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/openapi-accept-checks.sh
 source "${SCRIPT_DIR}/lib/openapi-accept-checks.sh"
+# shellcheck source=lib/nfr6-ratio.sh
+source "${SCRIPT_DIR}/lib/nfr6-ratio.sh"
 cd "${WORKSPACE_ROOT}"
 
 # ---------------------------------------------------------------------------
@@ -152,6 +157,46 @@ check_ci_order() {
     fi
 }
 
+# ---------------------------------------------------------------------------
+# 6: NFR-6（無関係パスへの RPS・レイテンシ影響）
+# ---------------------------------------------------------------------------
+# 判定は lib/nfr6-ratio.sh の evaluate_nfr6_ratio（websocket-accept.sh 基準 D 等と共通）。
+check_nfr() {
+    local baseline_bin="${WORKSPACE_ROOT}/target/release/examples/minimal"
+    local openapi_bin="${WORKSPACE_ROOT}/target/release/examples/openapi_nfr6"
+
+    if ! command -v oha >/dev/null 2>&1; then
+        record_skip "6: NFR-6 無関係パス影響" "oha 未導入（導入: cargo install oha）。導入後 benches/openapi-nfr6-bench.sh を実行して再判定すること"
+        return
+    fi
+    if [ ! -x "${baseline_bin}" ] || [ ! -x "${openapi_bin}" ]; then
+        record_skip "6: NFR-6 無関係パス影響" "計測用バイナリ未ビルド。'cargo build --release -p fandhe-backend-core --example minimal --no-default-features' と '... --example openapi_nfr6 --no-default-features --features openapi' を実行後、benches/openapi-nfr6-bench.sh を実行して再判定すること"
+        return
+    fi
+
+    ensure_log_dir openapi-accept
+    local out rps_ratio_pct p95_ratio_pct
+    out="$(bash "${WORKSPACE_ROOT}/benches/openapi-nfr6-bench.sh" 2>"${RUN_LOG_DIR}/nfr6.log")" || {
+        record_fail "6: NFR-6 無関係パス影響" "benches/openapi-nfr6-bench.sh が失敗: $(tail -10 "${RUN_LOG_DIR}/nfr6.log" | tr '\n' ' ')"
+        return
+    }
+    rps_ratio_pct="$(echo "${out}" | grep '^rps_ratio_pct=' | cut -d= -f2)"
+    p95_ratio_pct="$(echo "${out}" | grep '^p95_ratio_pct=' | cut -d= -f2)"
+
+    local detail="RPS 比 ${rps_ratio_pct}% / p95 比 ${p95_ratio_pct}%（openapi 有効 / ベースライン、GET /health への負荷計測）"
+    case "$(evaluate_nfr6_ratio "${rps_ratio_pct}" "${p95_ratio_pct}")" in
+    PASS)
+        record_pass "6: NFR-6 無関係パス影響" "${detail}"
+        ;;
+    WARN)
+        record_warn "6: NFR-6 無関係パス影響（実務許容帯内・狭義帯外）" "${detail}"
+        ;;
+    *)
+        record_fail "6: NFR-6 無関係パス影響" "${detail}"
+        ;;
+    esac
+}
+
 # セルフテストは source して check_* を個別に呼ぶ。直接実行したときだけ全基準を検証する。
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     init_log_dir openapi-accept
@@ -160,6 +205,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     check_dep_exclusion
     check_performance
     check_ci_order
+    check_nfr
     print_summary "REQ-3、TASK-3.3 / #32"
     exit "$(summary_exit_code)"
 fi

@@ -47,6 +47,7 @@ cargo build --release --bin axum-ref
 | `bench-accept.sh` | 上記 3 スクリプトを axum-ref（baseline）・コア側（対象）の順に実行し、比率・絶対差を算出して REQ-1・NFR-1・NFR-2 の基準で判定する受け入れテスト（TASK-1.6-1、#71）。`INTERLEAVE=1`・`SECTION_QUIESCENCE=1`（いずれも opt-in、イシュー #613）で交互ペア測定・区間ごと静穏再確認に切り替え可能（後述） |
 | `bench-pair.sh` | `BIN_A`（pre）・`BIN_B`（cur）2 バイナリを交互ペア測定し、`PAIR_M2` 判定（二次判定、イシュー #613）を行う新設エントリポイント（後述） |
 | `bench-ws-load.sh` | 10,000 同時 WebSocket 接続の確立成功率・接続あたり RSS 増分（fullscratch/axum 比）・線形性を計測する負荷試験ハーネス（TASK-4.3、#24） |
+| `openapi-nfr6-bench.sh` | `openapi` だけを有効にしたときの `GET /health` の RPS・p95 を、feature 無効の `minimal` と交互に測って比べる（NFR-6、イシュー #1385）。詳細は「openapi-nfr6-bench.sh」節 |
 | `compression-blocking-bench.sh` | `plugin-compression` の gzip 圧縮本体（`compress_body`）所要時間（body サイズ別）と `spawn_blocking` ディスパッチ往復コストを比較するマイクロベンチ。`blocking_threshold` しきい値決定・ストリーミング圧縮への適用要否判定の根拠（イシュー #468、`benches/reports/issue468-compression-blocking.md`） |
 | `compression-e2e-bench.sh` | compression 有効構成の並行負荷下 E2E 比較（`crates/core/examples/compression_e2e_bench.rs` を使用）。`GET /large`（既定しきい値 64 KiB 以上）への背景負荷と同時に `GET /small`（常にインライン圧縮）を計測し、`spawn_blocking` オフロード（既定）と常時インライン（`BLOCKING_THRESHOLD=max`）の 2 構成で p99 テールレイテンシを比較する（イシュー #473、`benches/reports/issue473-compression-e2e.md`） |
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
@@ -664,6 +665,28 @@ cargo build --release -p fandhe-backend-core --example ws_nfr6 --features websoc
 `scripts/accept/websocket-accept.sh` が担う（実務許容帯 [95%, 105%]・狭義帯
 [100.3%, 100.8%]）。実行結果レポートは `reports/task-4.4-ws-latency.md` を参照。
 
+## openapi-nfr6-bench.sh — OpenAPI プラグインの NFR-6 計測（イシュー #1385）
+
+`openapi` feature だけを有効にした `crates/core/examples/openapi_nfr6.rs`（`Server::openapi` 登録済み）と、
+feature 無効の `examples/minimal.rs` で、無関係パス（`GET /health`）の RPS・p95 を比べる。
+どちらも `current_thread` で、ルートも同じにしてある。
+
+```bash
+# 事前ビルド（自動ビルドしない）
+cargo build --release -p fandhe-backend-core --example minimal --no-default-features
+cargo build --release -p fandhe-backend-core --example openapi_nfr6 --no-default-features --features openapi
+
+./benches/openapi-nfr6-bench.sh             # 直接実行
+TARGETS=openapi ./benches/nfr6-exclusive.sh # 専有枠（既定の TARGETS には含めない opt-in）
+```
+
+- 2 つのサーバを起動したまま 1 回ごとに交互に測り、先に測る側も回ごとに入れ替える。`RUNS` を偶数にすると、
+  先に測る回数が両者で揃う
+- 計測の前に `GET /openapi.json` が比較対象で 200、ベースラインで 404 を返すことを確かめ、外れれば中止する。
+  ポート（3000・3012）が使用中のとき、200 以外の応答や通信失敗があったときも中止する
+- 既定は `RUNS=5 DURATION=5s CONNECTIONS=32`（env で上書き可能）。出力と判定帯は `ws-nfr6-bench.sh` と同じ。
+  判定が FAIL でも終了コードは 0
+
 ## nfr6-exclusive.sh — NFR-6 専有計測手順（#178）
 
 `webrtc-nfr6-bench.sh` / `graphql-nfr6-bench.sh` / `hub-nfr6-bench.sh` は同一マシン上の
@@ -697,7 +720,7 @@ bash benches/nfr6-exclusive.sh
 | `LOAD1_MAX` | `1.0` | 静穏とみなす 1 分 loadavg の上限 |
 | `QUIESCE_WAIT_SECS` | `1800` | 静穏待機・ロック待機の上限秒数（超過で BLOCKED、終了コード 2） |
 | `QUIESCE_POLL_INTERVAL_SECS` | `30` | 静穏ポーリング間隔秒数 |
-| `TARGETS` | `webrtc graphql hub` | 計測対象の選択（空白区切り） |
+| `TARGETS` | `webrtc graphql hub` | 計測対象の選択（空白区切り）。`jwt`・`openapi` は指定したときだけ測る |
 
 `RUNS` / `DURATION` / `CONNECTIONS` は各 `*-nfr6-bench.sh` にそのまま透過する。
 終了コード 0 は「判定を確定できた」ことを意味し、FAIL が残っても 0 で終わる
