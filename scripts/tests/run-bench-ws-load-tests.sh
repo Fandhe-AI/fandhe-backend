@@ -65,6 +65,10 @@ stub bin/ps <<'STUB'
 seen="${STUB_DIR}/rss-${!#}"
 if [ -e "${seen}" ]; then echo 2000; else : >"${seen}"; echo 1000; fi
 STUB
+stub bin/uname <<'STUB'
+#!/usr/bin/env bash
+echo "${STUB_UNAME:-Linux}"
+STUB
 
 # 本体を流す。引数は追加の環境変数（NAME=value）。
 run_bench() {
@@ -100,6 +104,21 @@ check_ramp "上限が読み取れない" 96 128 0 SOMAXCONN=unknown
 assert_log_count "上限が読み取れないときは警告を出す" 1 "${unreadable}"
 run_bench RAMP_BATCH=0
 assert_eq "0 本の指定はエラー" "1 no" "${status} $([ -e "${TMP}/calls" ] && echo yes || echo no)"
+
+echo "===== 接続数の既定 ====="
+# 引数: $1 説明、$2 期待する接続数、$3 省いた警告の件数、$4〜 環境変数
+check_tiers() {
+    local desc="$1" tiers="$2" warnings="$3"
+    shift 3
+    run_bench "$@"
+    assert_eq "${desc}: 測る接続数" "${tiers}" "$(result '[.matrix[].connections] | unique')"
+    assert_log_count "${desc}: 省いた警告" "${warnings}" "10,000 接続を省きます"
+}
+# 偽のサーバは fd を使わないので、上限の検査を通すためだけに引き上げる。
+ulimit -n 10240
+check_tiers "macOS の既定" "[1000,5000]" 1 CONNECTION_TIERS= STUB_UNAME=Darwin
+check_tiers "macOS 以外の既定" "[1000,5000,10000]" 0 CONNECTION_TIERS= STUB_UNAME=Linux
+check_tiers "macOS での明示" "[10000]" 0 CONNECTION_TIERS=10000 STUB_UNAME=Darwin
 
 echo "===== この OS の上限の読み取り・失敗の種類・測定順 ====="
 run_bench

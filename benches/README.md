@@ -557,7 +557,7 @@ HTTP（oha）ではなく WebSocket 長時間接続（専用クライアント�
   の幅が「最大接続数 + 1000」以上（PoC-7 で確認されたエフェメラルポート枯渇の再発防止。
   Linux 既定範囲（約 28,000）で 10,000 接続は通常充足する）。macOS ではこの検査を省く。既定の
   範囲は約 16,000 と狭く、10,000 接続を続けて流すと使い切って他の通信にも影響するので、
-  `CONNECTION_TIERS="1000 5000"` のように減らす
+  macOS の既定では 10,000 接続を省く（イシュー #1379）。受け入れ基準の 10,000 接続は Linux で測る
 
 ### ビルド手順（自動ビルドしない）
 
@@ -572,7 +572,7 @@ cargo build --release -p ws-load-client
 ### 実行例
 
 ```bash
-# 既定パラメータ（RUNS=3 HOLD_SECS=60 CONNECTION_TIERS="1000 5000 10000"）で実行
+# 既定パラメータ（RUNS=3 HOLD_SECS=60 CONNECTION_TIERS="1000 5000 10000"、macOS は 10000 を省く）で実行
 bash benches/bench-ws-load.sh
 
 # 動作確認用に縮小パラメータで素早く回す（スモークテスト）
@@ -588,7 +588,7 @@ RESULT_JSON=/tmp/ws-load-result.json bash benches/bench-ws-load.sh
 |------|-------|------|
 | `RUNS` | `3` | 接続数ティアごとの試行回数（最低 3。中央値評価の前提） |
 | `HOLD_SECS` | `60` | 接続確立後の維持時間・秒（`crates/core` の `max_connection_lifetime` 既定 300 秒より必ず短くすること。長時間接続は委譲後の専用タスクで生存するため lifetime の影響は受けないが、心拍応答確認のため十分な保持時間を確保する） |
-| `CONNECTION_TIERS` | `"1000 5000 10000"` | 計測する接続数（空白区切り） |
+| `CONNECTION_TIERS` | `"1000 5000 10000"`（macOS は `"1000 5000"`） | 計測する接続数（空白区切り） |
 | `RAMP_BATCH` | OS の上限から決める（最大 `200`） | 一度に接続する本数（上の節を参照） |
 | `RAMP_DELAY_MS` | `50` | 次の `RAMP_BATCH` 本までの待ち時間・ミリ秒 |
 | `SOMAXCONN` | OS から読み取る | OS の受け付け待ちの上限。読み取れない環境でだけ指定する |
