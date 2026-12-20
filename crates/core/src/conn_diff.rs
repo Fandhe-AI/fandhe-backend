@@ -804,14 +804,14 @@ mod tests {
         );
     }
 
-    /// 閉じる時刻は実時間に左右されず、読み取りの期限（既定 30 秒）ちょうどになる。
+    /// 閉じる時刻は実時間に左右されず、読み取りの期限（既定値）ちょうどになる。
     #[test]
     fn close_time_after_read_timeout_is_exact() {
         let mut data = vec![4u8, 0, 0];
         data.extend_from_slice(b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHo");
         let case = ConnCase::from_bytes(&data);
         for _ in 0..4 {
-            assert_eq!(observe(&case).elapsed, Duration::from_secs(30));
+            assert_eq!(observe(&case).elapsed, crate::server::DEFAULT_READ_TIMEOUT);
         }
     }
 

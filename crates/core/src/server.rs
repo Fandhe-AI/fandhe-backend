@@ -103,7 +103,7 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// 残り生存期間（`max_connection_lifetime - 経過時間`）とのうち短い方を使う。
 /// これにより「生存期間チェックの直後に最大 `read_timeout` だけ read が
 /// ブロックし、その間 permit を握ったまま総生存期間を超過する」経路を塞ぐ。
-const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// read タイムアウトの deadline 計算（`Instant::checked_add`）が桁あふれした
 /// 場合の fail-safe フォールバック。実質的に発火しない
