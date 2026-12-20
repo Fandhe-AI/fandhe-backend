@@ -281,12 +281,12 @@ pub enum CloseReason {
     /// - 送出済みの Ping から `pong_timeout` 以内に Pong が届かなかった
     ///   （期限後、受信待ちで読めるフレームがなくなった時点で判定する。
     ///   フレームが途切れず届いている間は発火しない）。
-    /// - Ping・Reply・outbound push 等の 1 回の送出が、その送出の開始時刻
-    ///   から `pong_timeout` を超えてブロックした（相手の受信バッファが
-    ///   詰まっている場合）。
+    /// - Ping・Pong・Reply・outbound push 等の 1 回の送出が、書き込みが最初に
+    ///   待ちに入ってから `pong_timeout` の間に終わらなかった（相手の受信
+    ///   バッファが詰まっている場合）。
     PongTimeout,
-    /// セッション中の 1 回の送信（返信・push・相手の Ping への Pong）が
-    /// `WebSocketConfig::with_send_timeout`（既定 120 秒）の間に終わらず、サーバー側から
+    /// セッション中の 1 回の送信（返信・push・相手の Ping への Pong）が、書き込みが
+    /// 最初に待ちに入ってから `WebSocketConfig::with_send_timeout`（既定 120 秒）の間に終わらず、サーバー側から
     /// 切断した。Close フレームは送らない。`with_ping_interval` を設定した接続では、
     /// 代わりに [`Self::PongTimeout`] になる。
     SendTimeout,
@@ -305,7 +305,8 @@ pub enum FailureKind {
     Protocol,
     /// ユーザーハンドラ（`WsMessageHandler::on_message_with_ctx`）が
     /// `Err` を返した（`WsHandlerError` 相当）。相手には close code 1011 と固定の
-    /// 理由だけを送り、エラーの内容は送らない。
+    /// 理由だけを送り、エラーの内容は送らない。送信キューの排出が `close_grace` までに
+    /// 終わらない・送信に失敗した場合は、Close を送らずに閉じる。
     Handler,
 }
 

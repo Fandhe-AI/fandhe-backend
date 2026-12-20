@@ -640,7 +640,7 @@ impl WebSocketConfig {
     /// セッション中の 1 回の送信にかける時間の上限を指定する（既定 120 秒）。
     ///
     /// 返信（`WsOutcome::Reply` の 1 件ごと）・push（[`crate::handler::WsSender`]）・相手の Ping への Pong の
-    /// それぞれについて、書き込みが待ちに入ってからの経過時間を測る。達したら Close フレームを送らずに接続を
+    /// それぞれについて、書き込みが最初に待ちに入ってからの経過時間を測る。達したら Close フレームを送らずに接続を
     /// 閉じ、`on_close` を [`crate::handler::CloseReason::SendTimeout`] で呼ぶ。すぐに書き終わる送信では
     /// タイマーを作らない。
     ///
@@ -699,8 +699,8 @@ impl WebSocketConfig {
     /// `interval` ごとに Ping を送り、`pong_timeout` 以内に Pong が届かなければ正常な Close ハンドシェイクで
     /// 切断する（[`crate::handler::CloseReason::PongTimeout`]）。Ping の 8 バイト big-endian 単調増加番号と
     /// 一致する Pong だけが期限を解除し、不一致の Pong は無視する。期限切れは受信待ちで読めるフレームが尽きた
-    /// 時点で判定し（未応答の Ping が続いても期限は延長されない）、1 回の送出が `pong_timeout` を超えてブロック
-    /// した場合も同じ理由で終了する。受信専用クライアントの死活監視は本設定が担う（[`idle_timeout`][Self::idle_timeout]）。
+    /// 時点で判定し（未応答の Ping が続いても期限は延長されない）、1 回の送出が、書き込みが
+    /// 最初に待ちに入ってから `pong_timeout` の間に終わらない場合も同じ理由で終了する。受信専用クライアントの死活監視は本設定が担う（[`idle_timeout`][Self::idle_timeout]）。
     ///
     /// # Errors
     ///

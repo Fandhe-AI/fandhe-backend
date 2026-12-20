@@ -18,8 +18,7 @@
 ### Fixed
 
 - `fandhe-backend-plugin-websocket`: セッション中の返信・push・相手の Ping への Pong の送信に、既定で時間の上限を付けました（#1402）。
-  1 回の送信の全体が 120 秒以内に終わらなければ、
-  Close フレームを送らずに接続を閉じ、`on_close` を `CloseReason::SendTimeout` で呼びます。
+  書き込みが最初に待ちに入ってから 120 秒以内に 1 回の送信の全体が終わらなければ、Close フレームを送らずに接続を閉じ、`on_close` を `CloseReason::SendTimeout` で呼びます。
   - **大きなメッセージを遅い回線へ送ると、途中で切れることがあります。** 既定値は 1 MiB を 128 kbit/s で送れる長さです。
     それより大きいメッセージを送るなら `with_send_timeout` で延ばしてください。
   - `with_ping_interval` を設定した接続の上限は `pong_timeout`（`CloseReason::PongTimeout`）です。
@@ -27,6 +26,7 @@
 - `fandhe-backend-plugin-websocket`: 相手の Close に応答してから接続を閉じ、エラーで終えるときも理由の分かる Close を送るようにしました（#1403）。
   - 相手の Close には `close_grace` の中で Close を返します。
   - プロトコル違反は 1002、不正な UTF-8 は 1007、ハンドラの `Err` は 1011 を送ります。理由は固定の文字列で、エラーの内容は含みません。
+    ハンドラの `Err` では先に送信キューを排出し、`close_grace` の中で排出が終わらない・送信に失敗した場合は 1011 を送りません。
   - エラーの Close を送った後は、相手が閉じるのを最大 3 秒ほど待ちます。その間は `on_close` の呼び出しが遅れます。
     相手が受信しない場合は Close の送信を待つため、`on_close` は `close_grace`（既定 10 秒）まで遅れます。
     `CloseReason` と `handle_upgrade_with_peer_addr` の戻り値は変わりません。
