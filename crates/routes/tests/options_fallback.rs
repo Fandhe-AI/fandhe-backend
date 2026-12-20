@@ -29,7 +29,7 @@ async fn preflight_options_returns_204_with_allow_header_for_static_route() {
     let res = router.dispatch(&head("OPTIONS", "/todos"), &[]).await;
     assert_eq!(res.status, 204);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: DELETE, GET, POST\r\n"));
+    assert!(text.contains("Allow: DELETE, GET, HEAD, POST\r\n"));
 }
 
 #[tokio::test]
@@ -48,7 +48,7 @@ async fn preflight_options_returns_204_with_allow_header_for_param_route() {
     let res = router.dispatch(&head("OPTIONS", "/hello/alice"), &[]).await;
     assert_eq!(res.status, 204);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET, PUT\r\n"));
+    assert!(text.contains("Allow: GET, HEAD, PUT\r\n"));
 }
 
 #[tokio::test]
@@ -70,7 +70,7 @@ async fn preflight_options_without_fallback_registered_stays_405_for_backward_co
     let res = router.dispatch(&head("OPTIONS", "/todos"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET, POST\r\n"));
+    assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
 }
 
 #[tokio::test]

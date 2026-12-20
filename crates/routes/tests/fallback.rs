@@ -33,13 +33,13 @@ async fn fallback_unregistered_preserves_existing_404_and_405_behavior() {
     let res = router.dispatch(&head("POST", "/health"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 
     // パラメータルート形状一致・メソッド不一致でも同様に 405 + Allow を維持する。
     let res = router.dispatch(&head("POST", "/hello/alice"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 }
 
 #[tokio::test]
@@ -57,7 +57,7 @@ async fn fallback_default_policy_only_intercepts_404_not_405() {
     let res = router.dispatch(&head("POST", "/health"), &[]).await;
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
-    assert!(text.contains("Allow: GET\r\n"));
+    assert!(text.contains("Allow: GET, HEAD\r\n"));
 }
 
 #[tokio::test]

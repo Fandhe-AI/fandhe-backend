@@ -132,6 +132,9 @@ router.route("GET", "/me", |head, _body| match head.extensions().get::<Principal
 - **フェイルクローズ**: 判定に必要な情報が欠落・不正な場合、あるいは判定不能な
   場合は必ず `Reject` を返し、疑わしきは通過させない（[`.claude/rules/security.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/security.md)
   の認可既定拒否の方針）
+- **method で判定するゲートは `HEAD` も `GET` と同じに扱う**: `Router` は `GET` のルートで `HEAD` にも
+  応答する（公開版 0.6.1 には含まれない）。`GET` だけを検査すると、`HEAD` で検査を受けずにハンドラが動き、
+  ステータスとヘッダが見える。`matches!(head.method(), "GET" | "HEAD")` のように判定する
 - `Reject` が運ぶ `response` は `Response` の構築時検証（CR/LF/NUL 拒否・
   `Content-Length`/`Connection`/`Transfer-Encoding` の予約名拒否）を経た値の
   みで、任意文字列を無検証でヘッダ・ステータス行へ書き出す経路は存在しない

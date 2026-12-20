@@ -109,7 +109,7 @@ async fn method_not_allowed_aggregates_static_and_param_methods_in_allow_header(
     assert_eq!(res.status, 405);
     let text = String::from_utf8(res.serialize(false)).unwrap();
     assert!(
-        text.contains("Allow: GET, POST\r\n"),
+        text.contains("Allow: GET, HEAD, POST\r\n"),
         "unexpected headers: {text}"
     );
 }
