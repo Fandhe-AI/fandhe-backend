@@ -150,8 +150,8 @@ req6-typescript-types.md` 参照）。
 | `tests/run-regression-injection-tests.sh` | `regression-injection-verify.sh` のセルフテスト。`tests/fixtures/regression-injection/stub-gate.sh` を `--gate-cmd` 注入し、cargo 非依存で検知率集計・閾値判定・タイムアウト扱い・パッチ適用失敗のフェイルクローズを検証する（実際の検知率実測とは別物。本体の実測は上記コマンドを直接実行する） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-clean-worktrees-tests.sh` | `clean-worktrees.sh` のセルフテスト（一時 git リポジトリで登録済み clean/dirty・孤児を再現、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-accept-clean-worktree-tests.sh` | 受け入れ検証（`accept/openapi-ts-accept.sh`・`accept/dep-audit-accept.sh`・`accept/jwt-verify-accept.sh`）と `fuzz.sh --discard-new-inputs` が、成功・失敗・中断のどの場合も作業ツリーを変えないことのセルフテスト（一時 git リポジトリと偽の cargo・npm、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
-| `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と `templates/*`・`examples/*` の `Cargo.toml` の版を照合し、`--versions-only` はこの照合だけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
-| `tests/run-standalone-crates-io-tests.sh` | `standalone-crates-io-check.sh --versions-only`（版の照合）のセルフテスト。一時ディレクトリのフィクスチャで一致・不一致・サンプル間の不揃い・記載 0 件・引数の誤りを検証する（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と `templates/*`・`examples/*` の `Cargo.toml` の版を照合し、`templates/*` の各ディレクトリに空でない `AGENTS.md` があることを確かめる。`--versions-only` はこの 2 つだけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `tests/run-standalone-crates-io-tests.sh` | `standalone-crates-io-check.sh --versions-only`（版の照合と `AGENTS.md` の検査）のセルフテスト。一時ディレクトリのフィクスチャで一致・不一致・サンプル間の不揃い・記載 0 件・`AGENTS.md` の欠落と空・引数の誤りを検証する（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 
 ## 前提ツール
 
@@ -620,12 +620,14 @@ bash scripts/clean-worktrees.sh --apply --no-salvage  # 退避せずに削除
 
 ```bash
 bash scripts/standalone-crates-io-check.sh
-bash scripts/standalone-crates-io-check.sh --versions-only   # 版の照合だけ（cargo・ネットワーク不要）
+bash scripts/standalone-crates-io-check.sh --versions-only   # 版の照合と AGENTS.md の検査だけ（cargo・ネットワーク不要）
 ```
 
 - 最初に `templates/*/Cargo.toml`・`examples/*/Cargo.toml` の fandhe-backend 依存の版が
   揃い、`examples/README.md` の `version = "..."` の記載と一致するかを照合する。不一致・
   不揃い・記載 0 件は `exit 1`。
+- 続けて `templates/*` の各ディレクトリに空でない `AGENTS.md` があるかを確かめる。無い・空は
+  `exit 1`（`examples/*` は対象外）。
 - `templates/*/Cargo.toml`・`examples/*/Cargo.toml` を走査して standalone クレートを
   動的に検出する（列挙ハードコードなし。`examples/with-*` が増えても本スクリプト・
   workflow の変更は不要。0 件検出は構成ドリフトとして `exit 1`）。

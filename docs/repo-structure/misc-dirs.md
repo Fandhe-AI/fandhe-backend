@@ -9,7 +9,9 @@
 │                                        # 非メンバー（`[workspace] members = ["."]` の standalone
 │                                        # workspace）+ `publish = false`。依存は `version` + `path`
 │                                        # 併記で、リポジトリ内では常に最新実装に対して検証する。
-│                                        # release profile は LTO fat・`codegen-units = 1`（`panic` は unwind のまま）
+│                                        # release profile は LTO fat・`codegen-units = 1`（`panic` は unwind のまま）。
+│                                        # `AGENTS.md` はコピー先のプロジェクトで作業する人と AI エージェント向けの決まり
+│                                        # （有無は `scripts/standalone-crates-io-check.sh` が検査する）
 ├── examples/               # Next.js 流 `with-<feature>` 独立サンプル群（イシュー #365）。
 │                            # 1 サンプル = 1 機能で、各サンプルは templates/app と同じ
 │                            # standalone workspace 構成（root workspace 非メンバー・
