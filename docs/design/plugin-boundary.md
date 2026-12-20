@@ -815,6 +815,12 @@ feature 無効時・`Server::cors` 未登録時は他の設定登録型プラグ
 `plugin_cors_boundary_disabled.rs` / `plugin_compression_boundary.rs` の
 統合テストを参照）。
 
+`Vary` とハンドラの CORS ヘッダ（イシュー #1410）: 許可リスト方式の応答は `Origin` によって変わるため、
+`Origin` の有無や可否によらず `Vary: Origin` を付ける。ハンドラや `Interceptor` が
+`Access-Control-Allow-Origin` を付けていれば、プラグインは同じヘッダの行を足さない。リストにある
+オリジンへの応答では 1 行にまとめ、それ以外の応答では既存の値を残す。全体は許可リスト、一部の経路だけ
+ハンドラで `*` という構成を使えるようにするためである（詳細は `apply_cors_headers` の doc）。
+
 ### 5.9.8 公開 API 化の検討と採否（イシュー #462）
 
 `finalize_response` / `finalize_streaming_head` はいずれも `pub(crate)` の非公開
@@ -856,6 +862,11 @@ CORS 実装時は `Response` に読み取り API（ゲッター）が存在し�
 初例）。`serialize` の優先順位（専用フィールド `content_type` が
 `extra_headers` の同名エントリより優先）と同じ解決順序を維持することで、
 圧縮判定が見る値と実際にワイヤへ出る値の乖離を防ぐ。
+
+部分応答（`206` または `Content-Range` 付き）は、一括でもストリーミングでも圧縮しない
+（イシュー #1409）。`Vary: Accept-Encoding` は `Content-Type` が対象なら付ける（RFC 9110 15.3.7。
+本文の長さから全体の長さは分からないため `min_size` は見ない）。圧縮した応答の強い `ETag` は、
+`Response::take_headers` で取り出し `W/` を付けて戻す。圧縮しない応答の `ETag` は変えない。
 
 ### 5.10.3 CPU コストと「同期ブロッキング I/O 禁止」規約の非該当性
 
@@ -1005,7 +1016,7 @@ issue468-compression-blocking.md` 4 節を参照。将来ワークロードの�
    serialize_chunked_head` の前に、以下の全条件成立時のみ確定する
    （`fandhe_backend_plugin_compression::begin_streaming_compression`）:
    (a) `Server::compression` 登録済み + `compress_streaming` 有効、
-   (b) `map_response`・CORS 適用後のステータスが 2xx かつ非 bodyless、
+   (b) `map_response`・CORS 適用後のステータスが 2xx かつ非 bodyless で、部分応答ではない、
    (c) 実効 `Content-Type` が `compressible_types` に一致、
    (d) `Content-Encoding` 未設定（二重圧縮防止）、
    (e) `accepts_gzip(head)`。`Vary` は非ストリーミング経路と同じく

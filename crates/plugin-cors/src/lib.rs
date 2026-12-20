@@ -15,7 +15,9 @@
 //!
 //! - 許可オリジンは完全一致（バイト一致）のみ。正規化・大文字小文字同一視・部分一致はしない
 //! - `*`（[`CorsOrigins::Any`]）は明示 opt-in のみ。`allow_credentials(true)` との併用は `build()` 時点で `Err`
-//! - 不許可 Origin は実リクエストでヘッダ無し、プリフライトで CORS ヘッダなしの `403`（理由は返さない）
+//! - 不許可 Origin には、実リクエストで許可のヘッダを足さず、プリフライトで CORS ヘッダなしの `403`（理由は返さない）
+//! - 許可リスト方式の応答には、`Origin` の有無や可否によらず `Vary: Origin` を付ける
+//! - ハンドラが `Access-Control-Allow-Origin` を付けていれば、同じヘッダの行を足さない（[`apply_cors_headers`]）
 //! - Origin エコーは [`fandhe_backend_http::response::Response::with_header`] の CR/LF/NUL 検証を必ず経由する
 //!   （レスポンス分割対策の二重防御）。検証失敗時は当該ヘッダを付与せず、panic させない
 
@@ -222,16 +224,26 @@ fn origin_allowed(config: &CorsConfig, origin: &str) -> bool {
 /// ヘルパ（モジュール冒頭 doc の「フェイルクローズ設計」を参照）。
 /// `with_header` は失敗時に `self` を返さない契約のため、呼び出し前に
 /// `Response` を複製し、失敗時はその複製（変更前の状態）を返す。
-fn try_add_header(response: Response, name: &str, value: impl Into<String>) -> Response {
+/// body は複製の前に取り出し、コピーしない。
+fn try_add_header(mut response: Response, name: &str, value: impl Into<String>) -> Response {
+    let body = std::mem::take(&mut response.body);
     let fallback = response.clone();
-    response.with_header(name, value).unwrap_or(fallback)
+    let mut response = response.with_header(name, value).unwrap_or(fallback);
+    response.body = body;
+    response
 }
 
-/// `Response::with_vary` の `Err` を「`Vary` を付与しない」側へ倒すヘルパ
-/// （イシュー #830）。既存の `Vary`（全行）に同トークンか `*` があれば足さない。
-fn try_add_vary(response: Response, field_name: &str) -> Response {
-    let fallback = response.clone();
-    response.with_vary(field_name).unwrap_or(fallback)
+/// 許可リスト方式なら `Vary: Origin` を付ける（応答が `Origin` によって変わるため）。
+///
+/// 既存の `Vary`（全行）に `Origin` か `*` があれば足さない。全応答が通るため複製を作らない。
+/// `with_vary` は定数 `"Origin"` では失敗せず、`Err` の腕は到達しない。
+fn add_vary_origin(config: &CorsConfig, response: Response) -> Response {
+    match &config.origins {
+        CorsOrigins::Any => response,
+        CorsOrigins::List(_) => response
+            .with_vary("Origin")
+            .unwrap_or_else(|_| Response::empty(500)),
+    }
 }
 
 /// CORS プリフライト応答を組み立てる。
@@ -246,12 +258,13 @@ fn try_add_vary(response: Response, field_name: &str) -> Response {
 ///   `405` + `Allow`（`allow` を反映）を返す
 /// - `Origin` 不許可、または `Access-Control-Request-Method` が許可メソッド（`config.allow_methods`、
 ///   未指定時は `allow`）に含まれない場合は、CORS ヘッダなしの `403`
-/// - 許可時は `204` + `Access-Control-Allow-Origin`（`Any` なら `*`、リストならエコーして
-///   `Vary: Origin` も付与）+ `Access-Control-Allow-Methods`（未指定時は `allow`）
+/// - 許可時は `204` + `Access-Control-Allow-Origin`（`Any` なら `*`、リストならエコー）
+///   + `Access-Control-Allow-Methods`（未指定時は `allow`）
 ///   + `Access-Control-Allow-Headers` / `Access-Control-Max-Age`（設定時のみ）
 /// - `config.credentials` が `true` なら `Access-Control-Allow-Credentials: true` も付ける。
 ///   ブラウザは credential 付きリクエストの前にプリフライト応答へこれを要求するため、
 ///   `apply_cors_headers` と同じ付与が必須
+/// - 許可リスト方式では、`405`・`403` を含むすべての応答に `Vary: Origin` を付ける
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -298,12 +311,12 @@ pub fn preflight_response(
     // 既定挙動（405 + `Allow`、`crates/routes/src/lib.rs`）と一致させ、
     // このハンドラを配線しただけで素の OPTIONS が壊れないようにする。
     let Some(origin) = head.header("origin") else {
-        return Response::empty(405).with_allow(allow.clone());
+        return add_vary_origin(config, Response::empty(405).with_allow(allow.clone()));
     };
     let req_method = head.header("access-control-request-method").unwrap_or("");
 
     if !origin_allowed(config, origin) {
-        return Response::empty(403);
+        return add_vary_origin(config, Response::empty(403));
     }
 
     let effective_methods = config.methods.clone().unwrap_or_else(|| {
@@ -314,17 +327,21 @@ pub fn preflight_response(
             .collect()
     });
     if !effective_methods.iter().any(|m| m == req_method) {
-        return Response::empty(403);
+        return add_vary_origin(config, Response::empty(403));
     }
 
-    let mut response = Response::empty(204);
-    response = match &config.origins {
-        CorsOrigins::Any => try_add_header(response, "Access-Control-Allow-Origin", "*"),
-        CorsOrigins::List(_) => {
-            let response = try_add_header(response, "Access-Control-Allow-Origin", origin);
-            try_add_vary(response, "Origin")
-        }
+    let allow_origin = match &config.origins {
+        CorsOrigins::Any => "*",
+        CorsOrigins::List(_) => origin,
     };
+    let mut response = add_vary_origin(
+        config,
+        try_add_header(
+            Response::empty(204),
+            "Access-Control-Allow-Origin",
+            allow_origin,
+        ),
+    );
     response = try_add_header(
         response,
         "Access-Control-Allow-Methods",
@@ -355,13 +372,24 @@ pub fn preflight_response(
 /// シーム（`crate::plugin::finalize_response`）が全レスポンスに対して呼ぶ
 /// 想定の関数（モジュール冒頭 doc を参照）。
 ///
-/// - `Origin` ヘッダなし、または不許可オリジンの場合は `response` を
-///   無改変で返す（フェイルクローズ。ブラウザ側でブロックさせる設計）
-/// - 許可オリジンの場合は `Access-Control-Allow-Origin`
-///   （`CorsOrigins::Any` なら `*`、リストならオリジンをエコーし
-///   `Vary: Origin` も付与）+（`config.credentials` が `true` の場合）
-///   `Access-Control-Allow-Credentials: true` +（`config.expose_headers`
-///   が非空の場合）`Access-Control-Expose-Headers` を付与する
+/// - 許可オリジン: `Access-Control-Allow-Origin`（`CorsOrigins::Any` なら `*`、リストならエコー）と、
+///   設定に応じて `Access-Control-Allow-Credentials: true`・`Access-Control-Expose-Headers` を付ける
+/// - `Origin` なし・不許可オリジン: 上のヘッダを足さない
+/// - 許可リスト方式では、どの場合も `Vary: Origin` を付ける（既存の `Vary` とは重複させない）。
+///   `CorsOrigins::Any` では付けない
+///
+/// # ハンドラが `Access-Control-Allow-Origin` を付けていた場合
+///
+/// プラグインは同じヘッダの行を足さない。
+///
+/// - 許可リスト方式で、要求の `Origin` がリストにある: ハンドラの値が `*` かその `Origin` なら、その `Origin` の
+///   1 行にまとめる。ほかの値なら、どちらの値も出さない
+/// - 許可リスト方式で、`Origin` がない、またはリストにない: ハンドラの値をそのまま残す
+/// - `CorsOrigins::Any`: ハンドラの値をそのまま残す
+///
+/// 設定が許可したオリジンへの応答で `Access-Control-Allow-Origin` を出すとき、`Access-Control-Allow-Credentials` は
+/// 設定に従う（ハンドラの値は使わない）。ハンドラが `Access-Control-Allow-Credentials` だけを付けた場合は、
+/// その値を残す（設定も有効なら 1 行にまとめる）。
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -381,7 +409,7 @@ pub fn preflight_response(
 /// let text = String::from_utf8(res.serialize(false)).unwrap();
 /// assert!(text.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"));
 ///
-/// // Origin ヘッダがなければ無改変。
+/// // Origin ヘッダがなければ `Vary: Origin` だけを付ける。
 /// let buf = b"GET /todos HTTP/1.1\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
@@ -389,23 +417,44 @@ pub fn preflight_response(
 /// let res = apply_cors_headers(&head, &config, Response::empty(200));
 /// let text = String::from_utf8(res.serialize(false)).unwrap();
 /// assert!(!text.contains("Access-Control-Allow-Origin"));
+/// assert!(text.contains("Vary: Origin\r\n"));
 /// ```
 #[must_use]
-pub fn apply_cors_headers(head: &RequestHead, config: &CorsConfig, response: Response) -> Response {
-    let Some(origin) = head.header("origin") else {
-        return response;
-    };
-    if !origin_allowed(config, origin) {
-        return response;
-    }
+pub fn apply_cors_headers(
+    head: &RequestHead,
+    config: &CorsConfig,
+    mut response: Response,
+) -> Response {
+    let origin = head.header("origin");
 
-    let mut response = match &config.origins {
-        CorsOrigins::Any => try_add_header(response, "Access-Control-Allow-Origin", "*"),
+    let (allow_origin, set_by_handler) = match &config.origins {
+        CorsOrigins::Any => {
+            if origin.is_none() {
+                return response;
+            }
+            let set_by_handler = response.header("access-control-allow-origin").is_some();
+            ((!set_by_handler).then_some("*"), set_by_handler)
+        }
         CorsOrigins::List(_) => {
-            let response = try_add_header(response, "Access-Control-Allow-Origin", origin);
-            try_add_vary(response, "Origin")
+            let Some(origin) = origin.filter(|origin| origin_allowed(config, origin)) else {
+                return add_vary_origin(config, response);
+            };
+            let handler = response.take_headers("access-control-allow-origin");
+            let permitted = handler.iter().all(|v| v == "*" || v == origin);
+            if !permitted {
+                return add_vary_origin(config, response);
+            }
+            (Some(origin), !handler.is_empty())
         }
     };
+    if let Some(allow_origin) = allow_origin {
+        response = try_add_header(response, "Access-Control-Allow-Origin", allow_origin);
+    }
+    response = add_vary_origin(config, response);
+
+    if set_by_handler || config.credentials {
+        let _ = response.take_headers("access-control-allow-credentials");
+    }
     if config.credentials {
         response = try_add_header(response, "Access-Control-Allow-Credentials", "true");
     }
@@ -618,7 +667,7 @@ mod tests {
     // --- apply_cors_headers ---
 
     #[test]
-    fn apply_cors_headers_no_origin_leaves_response_untouched() {
+    fn apply_cors_headers_no_origin_adds_only_vary() {
         let config = CorsConfig::builder()
             .allow_origin("https://app.example.com")
             .build()
@@ -626,11 +675,11 @@ mod tests {
         let head = head_from(b"GET /todos HTTP/1.1\r\n\r\n");
 
         let res = apply_cors_headers(&head, &config, Response::empty(200));
-        assert_eq!(res, Response::empty(200));
+        assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
     }
 
     #[test]
-    fn apply_cors_headers_disallowed_origin_leaves_response_untouched() {
+    fn apply_cors_headers_disallowed_origin_adds_only_vary() {
         let config = CorsConfig::builder()
             .allow_origin("https://app.example.com")
             .build()
@@ -638,7 +687,7 @@ mod tests {
         let head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n");
 
         let res = apply_cors_headers(&head, &config, Response::empty(200));
-        assert_eq!(res, Response::empty(200));
+        assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
     }
 
     #[test]
@@ -752,8 +801,207 @@ mod tests {
         // このオリジンはそもそも一致しないことを確認する（縮退防御）。
         let evil_head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n");
         let res = apply_cors_headers(&evil_head, &config, Response::empty(200));
-        // 設定値（CRLF 入り）と一致しないため無改変。
-        assert_eq!(res, Response::empty(200));
+        // 設定値（CRLF 入り）と一致しないため `Vary` だけが付く。
+        assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
         let _ = head;
+    }
+
+    const APP: &str = "https://app.example.com";
+    const OTHER: &str = "https://other.example";
+
+    fn get_with_origin(origin: Option<&str>) -> RequestHead {
+        let line = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+        head_from(format!("GET /todos HTTP/1.1\r\n{line}\r\n").as_bytes())
+    }
+
+    /// `name` の値を全行集める（重複の検出用）。
+    fn lines(res: &Response, name: &str) -> Vec<String> {
+        String::from_utf8(res.serialize(false))
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn list_mode_adds_vary_once_for_any_request_origin() {
+        let (config, _) = allowed_cfg_and_head();
+        for origin in [None, Some(APP), Some(OTHER)] {
+            let head = get_with_origin(origin);
+            for (existing, want) in [
+                (None, vec!["Origin"]),
+                (Some("Cookie"), vec!["Cookie", "Origin"]),
+                (Some("Cookie, origin"), vec!["Cookie, origin"]),
+                (Some("*"), vec!["*"]),
+            ] {
+                let mut res = body_response();
+                if let Some(v) = existing {
+                    res = res.with_header("Vary", v).unwrap();
+                }
+                let out = apply_cors_headers(&head, &config, res);
+                assert_eq!(lines(&out, "vary"), want, "{origin:?} {existing:?}");
+                assert_eq!(out.body, b"hello");
+            }
+        }
+    }
+
+    #[test]
+    fn any_mode_never_adds_vary() {
+        let config = CorsConfig::builder().allow_any_origin().build().unwrap();
+        for origin in [None, Some(APP)] {
+            let out = apply_cors_headers(&get_with_origin(origin), &config, body_response());
+            assert!(lines(&out, "vary").is_empty(), "{origin:?}");
+        }
+    }
+
+    /// リスト内のオリジンへの応答では 1 行以下にまとめ、それ以外の応答ではハンドラの値を変えない。
+    #[test]
+    fn list_mode_merges_handler_allow_origin_only_for_listed_origins() {
+        // (要求の Origin, ハンドラの値, 期待する値)
+        let cases: [(Option<&str>, &[&str], &[&str]); 12] = [
+            (None, &[], &[]),
+            (None, &["*"], &["*"]),
+            (None, &[APP], &[APP]),
+            (Some(OTHER), &[], &[]),
+            (Some(OTHER), &["*"], &["*"]),
+            (Some(OTHER), &[OTHER], &[OTHER]),
+            (Some(OTHER), &[APP], &[APP]),
+            (Some(APP), &[], &[APP]),
+            (Some(APP), &["*"], &[APP]),
+            (Some(APP), &[APP], &[APP]),
+            (Some(APP), &[OTHER], &[]),
+            (Some(APP), &[APP, OTHER], &[]),
+        ];
+        for credentials in [false, true] {
+            let config = CorsConfig::builder()
+                .allow_origin(APP)
+                .allow_credentials(credentials)
+                .build()
+                .unwrap();
+            for (origin, handler, want) in cases {
+                let mut res = body_response();
+                for v in handler {
+                    res = res.with_header("access-control-allow-origin", *v).unwrap();
+                }
+                let out = apply_cors_headers(&get_with_origin(origin), &config, res);
+                let case = format!("{origin:?} {handler:?} credentials={credentials}");
+                assert_eq!(lines(&out, "Access-Control-Allow-Origin"), want, "{case}");
+                let want_credentials: &[&str] =
+                    if credentials && origin == Some(APP) && !want.is_empty() {
+                        &["true"]
+                    } else {
+                        &[]
+                    };
+                assert_eq!(
+                    lines(&out, "Access-Control-Allow-Credentials"),
+                    want_credentials,
+                    "{case}"
+                );
+                assert_eq!(lines(&out, "Vary"), ["Origin"], "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn list_mode_changes_only_vary_for_unlisted_or_absent_origin() {
+        for credentials in [false, true] {
+            let config = CorsConfig::builder()
+                .allow_origin(APP)
+                .allow_credentials(credentials)
+                .expose_headers(["X-Total-Count"])
+                .build()
+                .unwrap();
+            let res = body_response()
+                .with_header("Access-Control-Allow-Origin", OTHER)
+                .unwrap()
+                .with_header("Access-Control-Allow-Credentials", "true")
+                .unwrap();
+            for origin in [None, Some(OTHER)] {
+                let out = apply_cors_headers(&get_with_origin(origin), &config, res.clone());
+                assert_eq!(out, res.clone().with_vary("Origin").unwrap(), "{origin:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn any_mode_keeps_handler_allow_origin() {
+        let config = CorsConfig::builder().allow_any_origin().build().unwrap();
+        for (handler, want) in [(None, "*"), (Some("*"), "*"), (Some(OTHER), OTHER)] {
+            let mut res = body_response();
+            if let Some(v) = handler {
+                res = res.with_header("Access-Control-Allow-Origin", v).unwrap();
+            }
+            let out = apply_cors_headers(&get_with_origin(Some(APP)), &config, res);
+            assert_eq!(lines(&out, "Access-Control-Allow-Origin"), [want]);
+        }
+    }
+
+    #[test]
+    fn credentials_header_is_never_duplicated_and_follows_config() {
+        let list = |credentials| {
+            CorsConfig::builder()
+                .allow_origin(APP)
+                .allow_credentials(credentials)
+                .build()
+                .unwrap()
+        };
+        let any = CorsConfig::builder().allow_any_origin().build().unwrap();
+        // (設定, ハンドラの Allow-Origin, 期待する Allow-Credentials の行数)
+        for (config, allow_origin, want) in [
+            (list(true), None, 1),
+            (list(true), Some(APP), 1),
+            (list(false), Some(APP), 0),
+            (list(false), Some("*"), 0),
+            (any.clone(), Some(APP), 0),
+            // ハンドラが Allow-Credentials だけを付けた応答は変えない。
+            (list(false), None, 1),
+            (any, None, 1),
+        ] {
+            let mut res = body_response()
+                .with_header("Access-Control-Allow-Credentials", "true")
+                .unwrap();
+            if let Some(v) = allow_origin {
+                res = res.with_header("Access-Control-Allow-Origin", v).unwrap();
+            }
+            let out = apply_cors_headers(&get_with_origin(Some(APP)), &config, res);
+            assert_eq!(
+                lines(&out, "Access-Control-Allow-Credentials").len(),
+                want,
+                "{config:?} {allow_origin:?}"
+            );
+            assert_eq!(lines(&out, "Access-Control-Allow-Origin").len(), 1);
+        }
+    }
+
+    #[test]
+    fn preflight_rejections_declare_vary_only_in_list_mode() {
+        let allow = AllowedMethods::from_methods(["GET".to_string()]).unwrap();
+        let list = allowed_cfg_and_head().0;
+        let any = CorsConfig::builder().allow_any_origin().build().unwrap();
+        let options = |headers: &str| {
+            head_from(format!("OPTIONS /todos HTTP/1.1\r\n{headers}\r\n").as_bytes())
+        };
+        let no_origin = options("");
+        let other = options(&format!(
+            "Origin: {OTHER}\r\nAccess-Control-Request-Method: GET\r\n"
+        ));
+        let bad_method = options(&format!(
+            "Origin: {APP}\r\nAccess-Control-Request-Method: PUT\r\n"
+        ));
+        for (head, config, status, vary) in [
+            (&no_origin, &list, 405, true),
+            (&other, &list, 403, true),
+            (&bad_method, &list, 403, true),
+            (&no_origin, &any, 405, false),
+            (&bad_method, &any, 403, false),
+        ] {
+            let res = preflight_response(head, &allow, config);
+            assert_eq!(res.status, status);
+            let want: &[&str] = if vary { &["Origin"] } else { &[] };
+            assert_eq!(lines(&res, "vary"), want, "{status} {config:?}");
+            assert!(lines(&res, "Access-Control-Allow-Origin").is_empty());
+        }
     }
 }

@@ -95,6 +95,8 @@ let sub = verified.claims().sub().ok_or("unauthenticated")?;
 値がないときは固定の文言でエラーにしてください。`ctx.data` のエラーは Rust の型名を応答に出します。
 フックに渡るのはゲートが入れた値だけで、`Authorization` などのヘッダは渡りません。
 
+Cookie で認証する構成では、`CsrfGate` を登録してください（「csrf」の節を参照）。
+
 ### 別オリジンのブラウザから呼ぶ
 
 `POST /graphql` は `Router` の外で処理されますが、プリフライトの `OPTIONS /graphql` は `Router` に

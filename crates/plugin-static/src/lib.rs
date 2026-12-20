@@ -593,7 +593,8 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
 /// # }
 /// ```
 pub async fn try_handle_static(head: &RequestHead, config: &StaticFilesConfig) -> Option<Response> {
-    if !head.method().eq_ignore_ascii_case("GET") {
+    // メソッドは大文字小文字を区別する（`Router` と同じ。RFC 9110 9.1）。
+    if head.method() != "GET" {
         return None;
     }
     serve(head, config).await
@@ -922,7 +923,11 @@ mod tests {
         let config = config_for(&dir);
         let head = head_from(b"HEAD /static/a.txt HTTP/1.1\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
-        for method in ["GET", "POST", "head"] {
+        for method in ["get", "Get", "head", "Head"] {
+            let h = head_from(format!("{method} /static/a.txt HTTP/1.1\r\n\r\n").as_bytes());
+            assert!(try_handle_static(&h, &config).await.is_none(), "{method}");
+        }
+        for method in ["GET", "POST", "head", "Head"] {
             let h = head_from(format!("{method} /static/a.txt HTTP/1.1\r\n\r\n").as_bytes());
             assert!(
                 try_handle_static_head(&h, &config).await.is_none(),

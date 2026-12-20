@@ -17,6 +17,7 @@
 - 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
 - 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
 - 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
+- 注意: Cookie で認証する構成では、`CsrfGate` を登録する（[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節）
 
 ## 2.3 plugin-openapi（`openapi`）
 
@@ -45,6 +46,9 @@
 | プリフライト | `preflight_response` を利用者が `Router::options_fallback` へ直接配線する（`is_preflight` で判定可能）。配線例は [feature 構成別サンプル](../guide/feature-samples.md) |
 
 - 注意: オリジン照合はバイト完全一致でありワイルドカード部分一致はない。ヘッダ付与に失敗した場合は当該ヘッダを付与しない側へ倒す（フェイルクローズ）
+- 許可リスト方式では、`Origin` がない要求や不許可の要求への応答にも `Vary: Origin` を付ける（既存の `Vary` とは重複させない）。`allow_any_origin` では付けない。ゲートの拒否応答と、`options_fallback` を配線していないときのプリフライトの `405` は対象外
+- ハンドラや `Interceptor` が `Access-Control-Allow-Origin` を付けていれば、プラグインは同じヘッダの行を足さない。許可リスト方式でリストにあるオリジンへの応答では、既存の値が `*` かそのオリジンならそのオリジンの 1 行にまとめ、ほかの値なら出さない。それ以外の応答（`Origin` なし・リスト外・`allow_any_origin`）では既存の値を残す
+- 設定が許可したオリジンへの応答で、既存の `Access-Control-Allow-Origin` を使うとき、`Access-Control-Allow-Credentials` は設定に従う
 - 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも既定では `401` になる。`exempt_cors_preflight()` の使い方は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
 - 注意: ゲートの拒否応答には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
 
@@ -57,7 +61,8 @@
 | Config 型 | `CompressionConfig`（`CompressionConfig::builder()` 経由） |
 | builder メソッド | `min_size` / `compressible_types`（丸ごと差し替え） / `add_compressible_type` / `blocking_threshold` / `compress_streaming` / `build`（失敗しない） |
 | 既定値 | `min_size = 1024` バイト、圧縮対象 `Content-Type` は `text/`（プレフィックス）・`application/json`・`application/javascript`・`application/xml`・`application/xhtml+xml`・`image/svg+xml`、`blocking_threshold = 64 KiB`、`compress_streaming = false` |
-| 圧縮判定 | ステータス・`Content-Type`・body サイズ・`Accept-Encoding`（`q` 値解釈込み）をすべて満たす場合のみ圧縮。解釈不能・条件未充足は無圧縮のまま返す（フェイルセーフ） |
+| 圧縮判定 | ステータス・`Content-Type`・body サイズ・`Accept-Encoding`（`q` 値解釈込み）をすべて満たす場合のみ圧縮。部分応答（`206` または `Content-Range` 付き）は圧縮しない。解釈不能・条件未充足は無圧縮のまま返す（フェイルセーフ） |
+| `ETag` | 圧縮した応答でだけ、強い `ETag` に `W/` を付けて弱くする（RFC 9110 8.8.3）。既に弱い値と、圧縮しない応答の値は変えない |
 | `blocking_threshold(usize)` | 圧縮が確定した通常応答の body 長がこの値**以上**なら、コアが gzip 処理を `tokio::task::spawn_blocking` へ切り離す。未満は接続タスク上で同期実行する。単位はバイトで、任意の `usize` を指定できる（構築時検証なし）。`0` は圧縮する応答を常に切り離し、`usize::MAX` は実質的に常に同期実行になる。`min_size` より小さくてもよい（`min_size` 未満はそもそも圧縮しない）。既定値の根拠は `docs/design/plugin-boundary.md` 5.10.7 節 |
 | `compress_streaming(bool)` | `true` で `Handler::handle_streaming` の HTTP/1.1 chunked 応答をチャンク単位で gzip 圧縮する（既定は無効の opt-in）。チャンクごとに sync flush するため、逐次配信を保つ代わりに圧縮率は劣る。総 body 長が分からないので `min_size` は適用されず、`blocking_threshold` も対象外（常に接続タスク上で圧縮する）。HTTP/1.0 応答は無圧縮のまま。エンコーダが失敗したら接続を閉じる |
 
@@ -65,7 +70,7 @@
 
 ## 2.6 plugin-static（`static`）
 
-`GET`・`HEAD` の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
+`GET`・`HEAD`（大文字の完全一致）の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
 
 | 項目 | 内容 |
 |------|------|
@@ -93,7 +98,7 @@
 | フィールド | 内容 |
 |------------|------|
 | `method` | リクエストメソッド |
-| `path` | クエリ文字列を除いたパス |
+| `path` | クエリ文字列を除いたパス。C1 制御文字（U+0085 を含む）・U+2028・U+2029 は `\u{85}` の形にエスケープする |
 | `status` | 実際に送出したステータスコード（数値。`Interceptor::map_response` の適用後の最終値） |
 | `elapsed_ms` | リクエスト受理から応答送出までのミリ秒（小数） |
 

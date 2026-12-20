@@ -496,6 +496,36 @@ impl Response {
             .map(|(_, v)| v.as_str())
     }
 
+    /// [`Response::with_header`] で追加した同名ヘッダ（大文字小文字無視）をすべて取り除き、値を追加順に返す。
+    ///
+    /// レスポンス後処理型プラグインが、既存の値を確かめてから付け直すために使う。
+    /// 該当がなければ何も変えず、空の `Vec` を返す（メモリ確保なし）。
+    /// [`Response::with_content_type`] / [`Response::with_allow`] で設定した値は対象外。
+    ///
+    /// ```
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let mut res = Response::empty(200)
+    ///     .with_header("ETag", "\"v1\"").unwrap()
+    ///     .with_header("X-Other", "1").unwrap();
+    /// assert_eq!(res.take_headers("etag"), ["\"v1\""]);
+    /// assert_eq!(res.header("etag"), None);
+    /// assert_eq!(res.header("x-other"), Some("1"));
+    /// assert!(res.take_headers("etag").is_empty());
+    /// ```
+    #[must_use]
+    pub fn take_headers(&mut self, name: &str) -> Vec<String> {
+        let mut taken = Vec::new();
+        self.extra_headers.retain_mut(|(n, v)| {
+            let matched = n.eq_ignore_ascii_case(name);
+            if matched {
+                taken.push(std::mem::take(v));
+            }
+            !matched
+        });
+        taken
+    }
+
     /// 検証済みの `Set-Cookie` を追加する。
     ///
     /// [`crate::cookie::SetCookie`] は構築時に RFC 6265 の cookie-name / cookie-value /
@@ -1690,6 +1720,24 @@ mod tests {
     }
 
     // --- with_set_cookie（イシュー #303） ---
+
+    #[test]
+    fn take_headers_removes_all_matching_lines_and_keeps_the_rest() {
+        let mut res = Response::empty(200)
+            .with_content_type("text/plain")
+            .with_header("X-A", "1")
+            .unwrap()
+            .with_header("X-B", "2")
+            .unwrap()
+            .with_header("x-a", "3")
+            .unwrap();
+        assert_eq!(res.take_headers("X-a"), ["1", "3"]);
+        assert!(res.take_headers("content-type").is_empty());
+        let text = String::from_utf8(res.serialize(true)).unwrap();
+        assert!(!text.to_ascii_lowercase().contains("x-a:"), "{text}");
+        assert!(text.contains("X-B: 2\r\n"), "{text}");
+        assert!(text.contains("Content-Type: text/plain\r\n"), "{text}");
+    }
 
     #[test]
     fn with_set_cookie_serializes_name_and_value() {
