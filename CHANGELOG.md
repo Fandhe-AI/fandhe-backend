@@ -32,6 +32,10 @@
   - `allow_any_origin`: 既存の値をそのまま残します。
   - 設定が許可したオリジンへの応答で、既存の `Access-Control-Allow-Origin` を使うとき、`Access-Control-Allow-Credentials` は
     `allow_credentials` の設定に従います。
+- `fandhe-backend-plugin-static`: `GET` の判定を、`Router` や `HEAD` と同じ大文字の完全一致にしました（#1411）。
+  `get` や `Get` の要求には静的ファイルを返さず、既定の `Handler` に渡します。
+- `fandhe-backend-plugin-tracing`: ログに出す `path` の C1 制御文字（U+0085 を含む）・U+2028・U+2029 を、`\u{85}` の形にエスケープする
+  ようにしました（#1411）。日本語などの文字や `%` 表記の出力は変わりません。
 
 ## [0.7.2] - 2026-12-20
 

@@ -17,6 +17,7 @@
 - 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
 - 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
 - 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
+- 注意: Cookie で認証する構成では、`CsrfGate` を登録する（[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節）
 
 ## 2.3 plugin-openapi（`openapi`）
 
@@ -69,7 +70,7 @@
 
 ## 2.6 plugin-static（`static`）
 
-`GET`・`HEAD` の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
+`GET`・`HEAD`（大文字の完全一致）の静的ファイル配信（パスインターセプト型 + `spawn_blocking` 変種）。外部依存ゼロ（`fandhe-backend-http` + `tokio` の `rt` feature のみ）。
 
 | 項目 | 内容 |
 |------|------|
@@ -97,7 +98,7 @@
 | フィールド | 内容 |
 |------------|------|
 | `method` | リクエストメソッド |
-| `path` | クエリ文字列を除いたパス |
+| `path` | クエリ文字列を除いたパス。C1 制御文字（U+0085 を含む）・U+2028・U+2029 は `\u{85}` の形にエスケープする |
 | `status` | 実際に送出したステータスコード（数値。`Interceptor::map_response` の適用後の最終値） |
 | `elapsed_ms` | リクエスト受理から応答送出までのミリ秒（小数） |
 
