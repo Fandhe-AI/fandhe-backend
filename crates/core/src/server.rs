@@ -122,8 +122,8 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
 
 /// 応答の送信の時間に関わる固定値。値を調整する API は無い（`crate::bounded_write`）。
 ///
-/// - 猶予: 応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ `min(この値, max_connection_lifetime)`
-///   に広げる。まとめて送る応答とストリーミング応答で共通
+/// - 猶予: まとめて送る応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ
+///   `min(この値, max_connection_lifetime)` に広げる。ストリーミング応答には付けない
 /// - 1 回の待ちの上限: ストリーミング応答では、書き込み 1 回と flush の時間（[`Server::streaming_write_resets_on_progress`]
 ///   が `true` のときは 1 バイトも書けない時間）と、次のチャンクを待つ時間がこの値に達したら、期限の前でも接続を閉じる
 pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -253,8 +253,8 @@ pub trait Handler: Send + Sync {
     /// # 応答の期限と、進まないときの上限
     ///
     /// 期限は応答の開始時に 1 つ決まり、チャンクを送っても延びない。長さは接続の残り生存期間
-    /// （[`Server::max_connection_lifetime`]、既定 300 秒）で、残りが少ないときも
-    /// `min(30 秒, max_connection_lifetime)` は残す。
+    /// （[`Server::max_connection_lifetime`]、既定 300 秒）そのもので、猶予は付けない。生存期間を過ぎてから始まった応答は、
+    /// ヘッドも送らずに接続を閉じる。
     ///
     /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
     /// flush は開始から 30 秒（[`Server::streaming_write_resets_on_progress`] が `true` のときは、30 秒の間に 1 バイトも
@@ -586,7 +586,7 @@ pub struct ServerLimits {
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
-    /// 応答の送信の猶予の上限と、ストリーミング応答の 1 回の待ちの上限（固定値。設定 API なし）。
+    /// まとめて送る応答の送信の猶予の上限と、ストリーミング応答の 1 回の待ちの上限（固定値。設定 API なし）。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
@@ -712,8 +712,8 @@ impl Server {
     /// 避けること。
     ///
     /// 応答の送信中にこの値へ達した場合も、途中で接続を閉じる。時間のかかる大きな応答を返すなら
-    /// 値を伸ばす。ただし、応答には送信の開始から `min(30 秒, この値)` を必ず残すため、
-    /// 接続は 1 応答分だけこの値を超えうる。
+    /// 値を伸ばす。ただし、まとめて送る応答には送信の開始から `min(30 秒, この値)` を必ず残すため、
+    /// 接続は 1 応答分だけこの値を超えうる。ストリーミング応答はこの値で閉じ、過ぎてから始まった応答は送らない。
     #[must_use]
     pub fn max_connection_lifetime(mut self, max: Duration) -> Self {
         self.max_connection_lifetime = max;
@@ -2919,6 +2919,11 @@ async fn write_streaming_response<S>(
 where
     S: AsyncWrite + Unpin,
 {
+    // 生存期間を過ぎていれば、ヘッドも送らずに閉じる（期限は残り生存期間そのもので、猶予を付けない）。
+    if out.expired() {
+        return None;
+    }
+
     // ユーザー向け `Interceptor::map_response` をヘッド確定時に 1 回だけ登録順に適用する
     // （通常応答経路の `interceptors.iter().fold` と同じ）。続けて
     // `crate::plugin::finalize_streaming_head`（CORS ヘッダ付与のみ、圧縮は対象外）を適用する。

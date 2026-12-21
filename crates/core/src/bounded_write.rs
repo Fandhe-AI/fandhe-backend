@@ -1,10 +1,12 @@
 //! 応答の送信に付ける時間の上限。
 //!
-//! 期限は応答ごとに 1 つ（[`total_budget`]）で、途中で延ばさない。達したら
-//! [`io::ErrorKind::TimedOut`] を返す。接続を閉じるのは呼び出し側。
+//! 期限は応答ごとに 1 つで、途中で延ばさない。達したら [`io::ErrorKind::TimedOut`] を返す。
+//! 接続を閉じるのは呼び出し側。
 //!
-//! - まとめて送る応答: [`write_response`]。書き終わらなかったときに初めて期限を決める
-//! - ストリーミング応答: [`DeadlineWriter`]。開始時に期限を決め、全ての書き込みと次のチャンクの待ちで共有する。
+//! - まとめて送る応答: [`write_response`]。期限は [`total_budget`]（残り生存期間に、1 応答分の猶予を残す）。
+//!   書き終わらなかったときに初めて決める
+//! - ストリーミング応答: [`DeadlineWriter`]。期限は接続の残り生存期間そのもの（猶予なし）。開始時に決め、
+//!   全ての書き込みと次のチャンクの待ちで共有する。
 //!   加えて、1 回の待ちにも [`DEFAULT_WRITE_TIMEOUT`] の上限を付ける（[`DeadlineWriter`] の doc）
 
 use std::future::Future;
@@ -18,18 +20,28 @@ use tokio::time::{Instant, Sleep};
 
 use crate::server::{DEFAULT_WRITE_TIMEOUT, deadline_after};
 
-/// 書き込み全体に許す時間。
+/// まとめて送る応答の書き込み全体に許す時間。
 ///
 /// 残り生存期間を使う。ハンドラが生存期間を使い切った後も応答を送れるよう、
-/// `min(DEFAULT_WRITE_TIMEOUT, max_lifetime)` は残す。
+/// `min(DEFAULT_WRITE_TIMEOUT, max_lifetime)` は残す。ストリーミング応答には使わない（[`DeadlineWriter`]）。
 fn total_budget(remaining: Duration, max_lifetime: Duration) -> Duration {
     remaining.max(DEFAULT_WRITE_TIMEOUT.min(max_lifetime))
 }
 
-/// 今から送り始める応答の期限。
+/// 今から送り始める、まとめて送る応答の期限。
 fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Duration) -> Instant {
-    let remaining = max_lifetime.saturating_sub(connection_started_at.elapsed());
-    deadline_after(total_budget(remaining, max_lifetime))
+    deadline_after(total_budget(
+        remaining_lifetime(connection_started_at, max_lifetime),
+        max_lifetime,
+    ))
+}
+
+/// 接続の残り生存期間。過ぎていれば 0。
+fn remaining_lifetime(
+    connection_started_at: std::time::Instant,
+    max_lifetime: Duration,
+) -> Duration {
+    max_lifetime.saturating_sub(connection_started_at.elapsed())
 }
 
 /// 応答 `bytes` を時間の上限つきで全て書き、flush する。
@@ -60,7 +72,9 @@ where
 
 /// 応答 1 つを、作ったときに決めた期限の中で少しずつ送る。
 ///
-/// - 期限は変えられない。`sleep` は [`write_response`] と同じく接続で使い回すタイマーで、期限を書き換える
+/// - 期限は接続の残り生存期間そのもので、変えられない。生存期間を過ぎていれば [`Self::expired`] が真になり、
+///   呼び出し側は何も送らずに閉じる
+/// - `sleep` は [`write_response`] と同じく接続で使い回すタイマーで、期限を書き換える
 /// - 1 回の待ちの上限（[`DEFAULT_WRITE_TIMEOUT`]。期限の前でも終える）:
 ///   - 書き込みと flush（`resets_on_progress` が `false`）: 開始からの時間
 ///   - 書き込みと flush（`true`）: 1 バイトも書けない時間。書けたら数え直す
@@ -69,6 +83,7 @@ pub(crate) struct DeadlineWriter<'a, S> {
     stream: &'a mut S,
     sleep: Pin<&'a mut Sleep>,
     deadline: Instant,
+    expired: bool,
     resets_on_progress: bool,
 }
 
@@ -80,12 +95,19 @@ impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
         max_lifetime: Duration,
         resets_on_progress: bool,
     ) -> Self {
+        let remaining = remaining_lifetime(connection_started_at, max_lifetime);
         Self {
             stream,
             sleep,
-            deadline: response_deadline(connection_started_at, max_lifetime),
+            deadline: deadline_after(remaining),
+            expired: remaining.is_zero(),
             resets_on_progress,
         }
+    }
+
+    /// 作った時点で、接続の生存期間を過ぎていたか。
+    pub(crate) fn expired(&self) -> bool {
+        self.expired
     }
 
     /// `bytes` を全て書き、flush する（次のチャンクを待つ前に届く）。エラーは [`write_response`] と同じ。
@@ -944,46 +966,60 @@ mod tests {
         );
     }
 
-    /// 期限はまとめて送る応答と同じ。生存期間を過ぎた後も 1 応答分の猶予があり、次の要求は処理しない。
+    /// 生存期間を過ぎてから始まったストリーミング応答は、ヘッドも送らずに閉じる（猶予を付けない）。次の要求も処理しない。
     #[tokio::test(start_paused = true)]
-    async fn streaming_response_after_the_lifetime_is_still_delivered() {
+    async fn streaming_response_after_the_lifetime_is_not_sent() {
         let lifetime = Duration::from_millis(500);
         for version in VERSIONS {
-            let app = App {
-                body: 10_000,
-                block: lifetime + Duration::from_millis(50),
-                streaming: Some((200, Produce::Once(Duration::from_millis(50)))),
-                ..App::default()
-            };
-            let input = format!("GET / HTTP/{version}\r\n\r\n").repeat(2);
-            let slow = Accept::Every(Duration::from_millis(50), 3_000);
-            let got = serve(&app, lifetime, false, input.as_bytes(), slow).await;
-            assert_streamed(&got, version, app.body);
-            assert_eq!(app.handled.load(Ordering::SeqCst), 1);
-            assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+            // 200（本文あり）・100（空の 500 に置き換える）・205（本文なし）
+            for (status, produce) in [
+                (200, Produce::Once(Duration::ZERO)),
+                (100, Produce::Never),
+                (205, Produce::Never),
+            ] {
+                let app = App {
+                    body: 10,
+                    block: lifetime + Duration::from_millis(50),
+                    streaming: Some((status, produce)),
+                    ..App::default()
+                };
+                let input = format!("GET / HTTP/{version}\r\n\r\n").repeat(2);
+                let all = Accept::UpTo(usize::MAX);
+                let got = serve(&app, lifetime, false, input.as_bytes(), all).await;
+                assert_eq!(got.text, "", "HTTP/{version} {status}");
+                assert_eq!(got.elapsed, Duration::ZERO, "HTTP/{version} {status}");
+                assert_eq!(app.handled.load(Ordering::SeqCst), 1);
+                assert_eq!(app.responded.load(Ordering::SeqCst), 0);
+            }
         }
     }
 
-    /// 200 未満を置き換えた 500 も、同じ期限で送る。
+    /// 生存期間の終わり近くに始まったストリーミング応答は、残り生存期間の時点で閉じる。
+    /// 猶予（`min(30 秒, max_connection_lifetime)`）は付けない。
     #[tokio::test(start_paused = true)]
-    async fn replaced_streaming_response_after_the_lifetime_is_still_delivered() {
-        let lifetime = Duration::from_millis(500);
+    async fn streaming_response_near_the_end_of_the_lifetime_ends_with_it() {
+        let lifetime = SEC;
+        // ハンドラは実時間で 600 ミリ秒止まるため、残りは 400 ミリ秒以下。猶予があれば 1 秒まで続く。
+        let block = Duration::from_millis(600);
         for version in VERSIONS {
-            let app = App {
-                block: lifetime + Duration::from_millis(50),
-                streaming: Some((100, Produce::Never)),
-                ..App::default()
-            };
-            let slow = Accept::Every(Duration::from_millis(20), 20);
-            let got = serve(&app, lifetime, false, &close_request(version), slow).await;
-            assert!(got.text.starts_with("HTTP/1.1 500 "), "{}", got.text);
-            assert!(
-                got.text.contains("\r\nContent-Length: 0\r\n"),
-                "{}",
-                got.text
-            );
-            assert!(got.text.ends_with("\r\n\r\n"), "{}", got.text);
-            assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+            for (produce, accept) in [
+                (Produce::Never, Accept::UpTo(usize::MAX)),
+                (Produce::Always, Accept::UpTo(12)),
+            ] {
+                let app = App {
+                    block,
+                    streaming: Some((200, produce)),
+                    ..App::default()
+                };
+                let got = serve(&app, lifetime, false, &close_request(version), accept).await;
+                assert!(
+                    got.elapsed > Duration::ZERO
+                        && got.elapsed <= lifetime - block + Duration::from_millis(2),
+                    "HTTP/{version} {produce:?}: {:?}",
+                    got.elapsed
+                );
+                assert_cut(&app, &got, version);
+            }
         }
     }
 
