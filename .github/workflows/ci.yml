@@ -417,6 +417,8 @@ jobs:
   # rustdoc 固有 lint（intra-doc リンク切れ等）は clippy では検査されない。
   # `RUSTDOCFLAGS=-D warnings` での `cargo doc` を独立ジョブとして追加し、
   # doc コメント網羅率・整合性の両方を CI で機械強制する。
+  # イシュー #1444: docs/guide・docs/api の Rust のコード例のコンパイル検査も本ジョブで行う
+  # （新ジョブにすると required check の追加が要るため、既存ジョブへ step を足す）。
   # --------------------------------------------------
   doc:
     name: cargo doc
@@ -439,6 +441,7 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: stable
+          components: rustfmt
 
       # ビルドキャッシュ（clippy ジョブと同一設計、job family prefix のみ doc- に変更）。
       - name: Cache cargo registry and target
@@ -465,10 +468,19 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps
 
-      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      # docs/guide・docs/api の Rust のコード例のコンパイル検査（イシュー #1444）。
+      # 独立クレート `tools/doc-examples` を `target/doc-examples` へビルドする（`target` に含まれ、
+      # 上のキャッシュに載る）。schedule では走らせない（日次 run を軽く保つ）。
+      - name: doc-examples-check.sh（文書の Rust のコード例のコンパイル検査）
+        if: github.event_name != 'schedule'
+        timeout-minutes: 20
+        run: bash scripts/doc-examples-check.sh
+
+      # 保存前の target 縮小（clippy ジョブと同一方針）。`target/doc-examples` の
+      # ワークスペース成果物も `target` 配下として縮める。
       - name: Slim cargo target for cache
         shell: bash
-        run: bash scripts/ci-cache-slim-target.sh target
+        run: bash scripts/ci-cache-slim-target.sh --manifest-path tools/doc-examples/Cargo.toml target
 
       # 保存は main のみ（clippy ジョブと同一方針、.claude/rules/ci.md「キャッシュ方針」）。
       - name: Save cargo registry and target (main only)

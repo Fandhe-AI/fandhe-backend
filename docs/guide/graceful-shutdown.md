@@ -49,7 +49,7 @@ curl -v http://127.0.0.1:3001/    # 200 応答
 
 構成の要点は次のとおり（コード断片。全文は example を参照）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Server;
 
 let server = Server::new()
@@ -186,7 +186,7 @@ Cloud Run の前段プロキシの背後で動かす前提であり、手元で�
 進行中の WebRTC 通話まで切断されうる点に注意する（`RebindHandle::rebind`
 doc・上記 `docs/design/ws-cancellation-propagation.md` 10 節を参照）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Server;
 
 let mut bound = Server::new().handler(router).bind("127.0.0.1:3001").await?;

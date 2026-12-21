@@ -150,15 +150,15 @@ fn parse_max_age(v: &str) -> Option<Duration> {
 
 ## 配線
 
-```rust,ignore
+```rust,no_run
 use std::time::Duration;
 
 use fandhe_backend_plugin_jwt::{
-    JwksRefresher, JwtAuthenticator, JwtGate, NoExtraClaims, RefreshConfig, SharedKeySet,
+    JwksRefresher, JwtAuthenticator, JwtGate, KeySet, NoExtraClaims, RefreshConfig, SharedKeySet,
 };
 
 // 起動直後は空の鍵集合から始め、最初の取得で埋める
-let keys = SharedKeySet::new(/* 初期の KeySet */);
+let keys = SharedKeySet::new(KeySet::empty());
 
 // 周期は必須。min_interval の既定は 10 秒、fetch_timeout の既定は 5 秒、max_stale は opt-in
 let cfg = RefreshConfig::builder(Duration::from_secs(300))

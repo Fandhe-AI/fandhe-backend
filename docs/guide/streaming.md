@@ -21,7 +21,7 @@ fandhe-backend は、レスポンス body を一括ではなく逐次送信す�
 構成である（完全な実行例は `crates/core/src/server.rs` の
 `Handler::handle_streaming` doc test を正とする）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::server::Handler;
 use fandhe_backend_core::streaming::StreamingResponse;
 use fandhe_backend_http::request::RequestHead;
