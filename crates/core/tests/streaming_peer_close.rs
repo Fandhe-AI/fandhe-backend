@@ -39,7 +39,7 @@ impl Handler for App {
         let job = self.job.lock().unwrap().take()?;
         self.reads_at_start
             .store(self.reads.load(Ordering::SeqCst), Ordering::SeqCst);
-        let (response, writer) = StreamingResponse::channel(200, None, 8);
+        let (response, writer) = StreamingResponse::channel(200, Some("text/plain"), 8);
         job(writer);
         Some(response)
     }
@@ -157,6 +157,29 @@ fn connect(job: Job) -> Conn {
     }
 }
 
+/// ストリーミング応答のヘッドを確かめる。
+///
+/// ステータス行（要求が HTTP/1.0 でも応答は `HTTP/1.1`）・`Content-Type` と、版に応じたフレーミング（HTTP/1.1 は `Transfer-Encoding:
+/// chunked` のみ、HTTP/1.0 は EOF 終端のためどちらも無し）を見る。
+fn assert_streaming_head(got: &str, version: &str) {
+    let (head, _) = got.split_once("\r\n\r\n").expect("ヘッドが無い");
+    let head = format!("{head}\r\n");
+    assert!(
+        head.starts_with("HTTP/1.1 200 OK\r\n"),
+        "{version}: {head:?}"
+    );
+    assert!(
+        head.contains("Content-Type: text/plain\r\n"),
+        "{version}: {head:?}"
+    );
+    assert!(!head.contains("Content-Length"), "{version}: {head:?}");
+    assert_eq!(
+        head.contains("Transfer-Encoding: chunked\r\n"),
+        version == "1.1",
+        "{version}: {head:?}"
+    );
+}
+
 /// `end` で終わるまで読む。
 async fn read_until(client: &mut DuplexStream, end: &str) -> String {
     let mut got = Vec::new();
@@ -204,7 +227,8 @@ async fn closing_the_peer_ends_the_response_without_waiting_for_the_next_chunk()
             .write_all(request(version).as_bytes())
             .await
             .unwrap();
-        read_until(&mut conn.client, first).await;
+        let got = read_until(&mut conn.client, first).await;
+        assert_streaming_head(&got, version);
         let started = Instant::now();
         drop(conn.client);
         conn.task.await.unwrap();
@@ -228,7 +252,8 @@ async fn read_error_while_waiting_ends_the_response_at_once() {
             .write_all(request(version).as_bytes())
             .await
             .unwrap();
-        read_until(&mut conn.client, first).await;
+        let got = read_until(&mut conn.client, first).await;
+        assert_streaming_head(&got, version);
         let started = Instant::now();
         Probe::trigger_reset(&conn.reset);
         conn.task.await.unwrap();
@@ -266,6 +291,7 @@ async fn half_closed_peer_still_gets_the_whole_response_from_a_live_producer() {
         conn.client.shutdown().await.unwrap();
         let mut got = String::new();
         conn.client.read_to_string(&mut got).await.unwrap();
+        assert_streaming_head(&got, version);
         let (_, body) = got.split_once("\r\n\r\n").expect("ヘッドが無い");
         assert_eq!(body, want, "{version}");
     }
@@ -286,6 +312,7 @@ async fn half_closed_peer_is_cut_when_the_producer_stalls_past_the_grace() {
     conn.client.read_to_string(&mut got).await.unwrap();
     conn.task.await.unwrap();
     assert!(started.elapsed() <= 2 * SEC, "{:?}", started.elapsed());
+    assert_streaming_head(&got, "1.1");
     assert!(got.ends_with("5\r\nhello\r\n"), "{got:?}");
     assert_eq!(result.await.unwrap(), Err(StreamClosed));
 }
@@ -306,7 +333,8 @@ async fn request_arriving_while_waiting_is_served_after_the_response() {
         .write_all(request("1.1").as_bytes())
         .await
         .unwrap();
-    read_until(&mut conn.client, "5\r\nhello\r\n").await;
+    let first = read_until(&mut conn.client, "5\r\nhello\r\n").await;
+    assert_streaming_head(&first, "1.1");
     conn.client
         .write_all(b"GET /next HTTP/1.1\r\nHost: h\r\n\r\n")
         .await
@@ -314,9 +342,12 @@ async fn request_arriving_while_waiting_is_served_after_the_response() {
     // producer が黙ったまま、上限（30 秒）の手前まで待つ。
     tokio::time::sleep(20 * SEC).await;
     go.send(()).unwrap();
-    read_until(&mut conn.client, "0\r\n\r\n").await;
+    let rest = read_until(&mut conn.client, "0\r\n\r\n").await;
+    assert!(rest.ends_with("0\r\n\r\n"), "{rest:?}");
     let second = read_until(&mut conn.client, "second").await;
     assert!(second.starts_with("HTTP/1.1 200 OK\r\n"), "{second:?}");
+    assert!(second.contains("Content-Length: 6\r\n"), "{second:?}");
+    assert!(!second.contains("Transfer-Encoding"), "{second:?}");
 }
 
 /// チャンクがすぐ来る通常の経路では、要求を読んだ後に読み取りを poll しない。
@@ -338,6 +369,7 @@ async fn ready_chunks_never_poll_the_read_side() {
         .await
         .unwrap();
     let got = read_until(&mut conn.client, "0\r\n\r\n").await;
+    assert_streaming_head(&got, "1.1");
     assert!(got.ends_with("2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n"), "{got:?}");
     let start = conn.reads_at_start.load(Ordering::SeqCst);
     let end = conn.reads_at_end.load(Ordering::SeqCst);
