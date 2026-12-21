@@ -18,6 +18,8 @@
 - 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
 - 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
 - 注意: Cookie で認証する構成では、`CsrfGate` を登録する（[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節）
+- 応答の `Content-Type`: プラグインが返す応答（エラー応答を含む）は常に `application/json`（`charset` などのパラメータなし。`application/graphql-response+json` ではない）。クエリの検証エラーや resolver のエラーも 200 で返し、エラーは body の `"errors"` で表す。不正な body だけが 400
+- 注意（resolver が付けた HTTP ヘッダ）: resolver が `Context::insert_http_header` / `append_http_header` で付けたヘッダは、プラグインが body だけを直列化するため**応答に反映されず捨てられる**。ヘッダを足したいときは `Interceptor::map_response` を使う。ただし `map_response` で足せるのはパスで絞った固定のヘッダだけで、resolver が決めた値は読めない。`map_response` の後に CORS、圧縮の順で適用される。要求に由来する値をヘッダに反映しないこと
 
 ## 2.3 plugin-openapi（`openapi`）
 
@@ -75,11 +77,15 @@
 | 項目 | 内容 |
 |------|------|
 | Config 型 | `StaticFilesConfig`（`StaticFilesConfig::builder(mount, root)` 経由でのみ構築） |
-| builder メソッド | `max_file_bytes` / `mime(ext, content_type)`（内蔵 MIME テーブルより優先する拡張マッピング） / `build` |
+| builder メソッド | `max_file_bytes` / `mime(ext, content_type)`（内蔵 MIME テーブルより優先する拡張マッピング） / `fallthrough_on_miss(bool)`（0.2.0 以降） / `build` |
+| `fallthrough_on_miss` | 既定 `false`。`true` にすると、配信するファイルを確定できなかった要求（未検出・`index.html` のないディレクトリ・サイズ超過・root の外・字句検査での拒否・`spawn_blocking` の失敗）をすべて 404 にせず `None` として既定の `Handler` へ渡す。有効にすると 404 を返す責任は下流の `Handler` に移る。失敗の種類は区別しないので、ファイルの有無を推測する手掛かりにはならず、二層防御そのものも変わらない。mount `/` と動的エンドポイントを共存させる構成で使う |
 | 既定値 | `max_file_bytes = DEFAULT_MAX_FILE_BYTES`（8 MiB。プラグインが持つ本文 1 つ分の上限。送信時のコピーを含む `GET` のピークは約 2 倍）。`mime` 未登録時は内蔵テーブル（`.webmanifest` 等を含む）+ 既定 `application/octet-stream` |
 | 構築時検証 | `build()` は `Result<_, StaticConfigError>`。`mount` の形式不正（`InvalidMount`）・`root` の canonicalize 失敗（`RootNotAccessible`）・非ディレクトリ（`RootNotADirectory`）・`mime` マッピングの拡張子/Content-Type 不正（`InvalidMimeMapping`、CR/LF 等のヘッダインジェクション対策込み）を起動前に検出 |
 
 - 注意: 二層防御（I/O 前の字句検証 + canonicalize 後の root 配下検証）でパストラバーサル・シンボリックリンク脱出を拒否。先頭ドットセグメント（`.env`・`.git/config` 等）も配信拒否。未検出・検証失敗・サイズ超過は**一律 404**（存在秘匿）
+- 注意（先頭がドットの名前と ConfigMap）: 字句検査に加え、canonicalize した後の**実体のパス**についても、root から先の各要素に先頭が `.` のものがあれば 404 にする。root そのもののパスに先頭がドットの要素があっても影響しない。Kubernetes の ConfigMap・Secret のボリュームは `<mount>/<key>` が `..data/<key>` を指し、`..data` が `..<タイムスタンプ>/` を指すシンボリックリンクなので、マウント先をそのまま root にすると**すべてのキーが 404** になる（`fallthrough_on_miss(true)` では `Handler` に渡るだけで、ファイルは配信されない）。対処は次のどちらか。ドットファイルの拒否を緩める設定はない
+  - 推奨: イメージに焼き込む、または initContainer で `cp -rL` などにより実体を emptyDir にコピーし、そこを root にする
+  - 次善: root に `<mount>/..data` を指定する。ただし `build()` 時点のタイムスタンプのディレクトリに固定されるので、ConfigMap が更新されて kubelet が古いディレクトリを消すと、再起動するまで 404 になる。`..data` は kubelet の内部構成で、安定した契約ではない
 - 注意: `HEAD` の扱いと、自作の `HEAD` ルートとの優先順位は [feature 構成別サンプル](../guide/feature-samples.md#head-への応答) を参照（0.7.0 以降。0.6.1 までは `GET` だけを扱う）
 
 ## 2.7 plugin-tracing（`tracing`）

@@ -79,6 +79,12 @@ pay-for-what-you-use）。いずれも「設定登録型」であり、**feature
 graceful shutdown の詳細な挙動・利用パターンは
 [../guide/graceful-shutdown.md](../guide/graceful-shutdown.md) を参照。
 
+`run` / `run_until` が返す Future を呼び出し側で外からキャンセル（drop）すると、切れるのは
+WebSocket のセッション（1001 Going Away、`close_grace` が上限）だけで、HTTP の接続と
+WebRTC のピアは残る（grace 上限による強制クローズも働かない）。確実に止めるときは
+キャンセルではなく `run_until` の `shutdown` Future を完了させる
+（[詳細](../guide/graceful-shutdown.md#run-との使い分けと後方互換)）。
+
 ### 2.4 `Handler` trait
 
 コアが公開する既定ハンドラ拡張点。同期 3 拡張点（`extension` モジュール、
