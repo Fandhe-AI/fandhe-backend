@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
     // 1..=64 バイトごとにチャンク分割する（0 バイト分割は無限ループになる
     // ため回避。DoS 上限 MAX_CHUNK_COUNT に収まる粒度に抑える）。
     let chunk_width = (usize::from(split_seed) % 64) + 1;
-    // データのチャンク数を MAX_CHUNK_COUNT（既定の本文の上限での上限）に収める。終端は数えない。
+    // データのチャンク数を既定の上限 MAX_CHUNK_COUNT に収める。終端は数えない。
     let max_data_chunks = MAX_CHUNK_COUNT as usize;
     let max_len = chunk_width.saturating_mul(max_data_chunks);
     let body = &body[..body.len().min(max_len).min(64 * 1024)];

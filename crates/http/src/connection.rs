@@ -752,7 +752,7 @@ mod tests {
         }
     }
 
-    /// 本文の上限を上げると、既定のチャンク数の上限を超える細かい本文も読める。
+    /// 本文の上限を上げただけでは既定のチャンク数の上限を超える本文は読めず、チャンク数の上限を設定で上げたときだけ読める。
     #[tokio::test]
     async fn chunk_count_limit_is_raised_only_by_the_setting() {
         let count = crate::chunked::MAX_CHUNK_COUNT + 1;
