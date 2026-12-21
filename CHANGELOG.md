@@ -9,6 +9,18 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
+
+### Changed
+
+- `fandhe-backend-core`: 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取りの期限を 1 回取り直すようにしました（#1415）。
+  待機（keep-alive のアイドル）に使った時間が、ヘッドを読む時間を削らなくなります。取り直しは要求ごとに 1 回で、
+  読み取り中にバイトが届いても期限は延びません。取り直した期限も `max_connection_lifetime` の残りで丸めます。
+  新しい接続の最初の要求は従来どおり accept からの 1 つの期限です。
+  何も進めないクライアントが 1 件の要求のあいだ permit を握れる時間は、最大で約 2 × `read_timeout`（従来は 1 × `read_timeout`）になります。
+
 ## [0.7.3] - 2026-12-21
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.13 節）。

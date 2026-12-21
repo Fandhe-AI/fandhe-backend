@@ -72,7 +72,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
-use fandhe_backend_http::connection::{RequestError, read_request_with_limits, should_keep_alive};
+use fandhe_backend_http::connection::{
+    RequestError, read_request_with_limits, should_keep_alive, wait_for_request_start,
+};
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
@@ -89,7 +91,8 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
 /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを
-/// 送ってくるまでのアイドル待ちの両方に同じ値を適用する。値のチューニングは
+/// 送ってくるまでのアイドル待ちに同じ値を適用する。使い回しの接続では、次の要求の
+/// 最初のバイトが届いた時点で期限を 1 回取り直す。値のチューニングは
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
@@ -784,7 +787,9 @@ impl Server {
     /// `read_request` 1 回あたりの読み取りタイムアウトを設定する（既定 `DEFAULT_READ_TIMEOUT` = 30 秒）。
     ///
     /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを送ってくるまでの
-    /// アイドル待ちの両方に適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。
+    /// アイドル待ちに適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。使い回しの接続では、
+    /// 次の要求の最初のバイトが届いた時点で期限を 1 回だけ取り直す（以後バイトが届いても延びない。
+    /// 新しい接続の最初の要求は accept からの 1 つの期限）
     ///
     /// - `Duration::ZERO` を指定すると、まだ届いていないリクエストの読み取り待ちには即座にタイムアウトし、
     ///   応答を送らず接続を閉じる（フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
@@ -2449,6 +2454,40 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // （`continue` 相当の分岐がなく全反復がこの行を通過するため
         // reset 漏れ = タイムアウト無効化のリスクはない）。
         sleep.as_mut().reset(deadline_after(read_timeout));
+
+        // 使い回しの接続で次の要求を待つ間（段 1）は上の期限で最初のバイトを待ち、
+        // 実際に待ったときだけ、届いた時点で期限を 1 回取り直す。ヘッドと本文は取り直した
+        // 1 つの期限を共有し、読み取り中のバイトでは延ばさない。新しい接続の最初の要求は
+        // 取り直さず、accept からの期限が待機とヘッドを合わせて覆う。
+        if requests_served > 0 && buf.unread().is_empty() {
+            let mut pended = false;
+            let waited = {
+                let mut start_fut = std::pin::pin!(wait_for_request_start(&mut stream, &mut buf));
+                std::future::poll_fn(|cx| {
+                    if let Poll::Ready(result) = start_fut.as_mut().poll(cx) {
+                        return Poll::Ready(Ok(result));
+                    }
+                    pended = true;
+                    if sleep.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Err(()));
+                    }
+                    Poll::Pending
+                })
+                .await
+            };
+            // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
+            if !matches!(waited, Ok(Ok(true))) {
+                return;
+            }
+            if pended {
+                let remaining = server
+                    .max_connection_lifetime
+                    .saturating_sub(connection_started_at.elapsed());
+                sleep
+                    .as_mut()
+                    .reset(deadline_after(server.read_timeout.min(remaining)));
+            }
+        }
 
         // `tokio::time::timeout` は内部 future（read）を先にポーリングする
         // 契約を持つ。`std::future::poll_fn` で read を必ず先にポーリング
@@ -4152,6 +4191,148 @@ GET /c HTTP/1.1\r\n\r\n",
             "reset 漏れにより誤タイムアウトが起きた可能性（3 リクエストとも \
              200 応答されるはずが実際の応答: {out:?}）"
         );
+    }
+
+    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
+
+    fn ok_server(read_timeout: Duration) -> Server {
+        Server::new()
+            .read_timeout(read_timeout)
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_deadline_is_renewed_at_first_byte_of_reused_connection() {
+        // 待機に 0.9T 使っても、最初のバイトの後にヘッドを読む時間が丸ごと T 残る。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client
+                .write_all(b"Connection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut out = Vec::new();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        });
+
+        handle_connection(&server, server_stream).await;
+        let out = client_task.await.unwrap();
+        assert_eq!(out.matches("HTTP/1.1 200").count(), 2, "{out:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drip_feeding_after_first_byte_does_not_extend_deadline() {
+        // 取り直しは最初のバイトの 1 回だけ。1 バイトずつ送っても期限は最初のバイト + T。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for _ in 0..20 {
+                if client.write_all(b"G").await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_millis(1500) && elapsed < Duration::from_millis(1550),
+            "最初のバイト(0.5s) + T(1s) で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn renewed_deadline_is_capped_by_remaining_lifetime() {
+        // 取り直した期限も接続の残り生存期間で丸める（生存期間 500ms を超えない）。
+        let server = Server::new()
+            .read_timeout(Duration::from_millis(400))
+            .max_connection_lifetime(Duration::from_millis(500))
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            });
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(650),
+            "生存期間 500ms 近辺で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_request_of_new_connection_is_not_renewed() {
+        // 新しい接続の最初の要求は accept からの 1 つの期限（取り直さない）。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_secs(1) && elapsed < Duration::from_millis(1050),
+            "accept から T で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pipelined_second_request_skips_the_wait_stage() {
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let client_task = tokio::spawn(async move {
+            client
+                .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut out = Vec::new();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        });
+
+        handle_connection(&server, server_stream).await;
+        let out = client_task.await.unwrap();
+        assert_eq!(out.matches("HTTP/1.1 200").count(), 2, "{out:?}");
     }
 
     #[tokio::test]
