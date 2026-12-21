@@ -56,6 +56,22 @@ standalone crate（独立 `cargo run`・独自 README・独自テスト）とし
 - `publish = false`（crates.io には公開しない）
 - 依存は `version = "0.7.3"` + `path = "../../crates/..."` の併記。リポジトリ内では
   path 参照で常に最新実装を検証し、リポジトリ外へコピーして使う場合は `path` を
-  外して crates.io 版参照に切り替える（各 `Cargo.toml` のコメントを参照）
+  外して crates.io 版参照に切り替える（各 `Cargo.toml` のコメントを参照。CI の検証は「CI での検証」節）
 - 見せたい機能に必要な Cargo feature のみ有効化する（pay-for-what-you-use、
   [`.claude/rules/pay-for-what-you-use.md`](../.claude/rules/pay-for-what-you-use.md)）
+
+## CI での検証
+
+`templates/app` と `examples/with-*`（`with-cors`・`with-graphql`・`with-interceptor`・`with-websocket`）は、
+次の 3 つの検査で壊れていないことを確かめます。
+
+| 検査 | 内容 | 実行条件 |
+|------|------|---------|
+| `ci.yml` の `standalone-path-deps` | `path` 依存のまま（リポジトリ内のクレートで）`cargo test`。解決された `fandhe-backend-*` がすべて `crates/` 配下であることも確かめる。ローカルは `bash scripts/standalone-path-deps-check.sh` | PR では下の「関係するパス」に触れたときだけ重い処理を実行。main への push・手動実行・`.github/**` の変更では常に実行 |
+| `standalone-crates-io.yml` | `path` を外して crates.io 公開版だけでビルド・テスト（コピーして使う利用者の視点） | `templates/**`・`examples/**` などの変更時と週次 |
+| `ci.yml` の `unsafe-triage`（`--versions-only`） | 版の記載の照合と `templates/*/AGENTS.md` の検査 | 常に実行 |
+
+`standalone-path-deps` の「関係するパス」（`scripts/standalone-path-deps-check.sh --print-relevant-paths` と同じ一覧）:
+`templates/`・`examples/`・`crates/`・`.cargo/`・`Cargo.toml`（ルート）・`rust-toolchain.toml`・
+`scripts/standalone-path-deps-check.sh`・`scripts/ci-cache-slim-target.sh`。
+ルートの `Cargo.lock` は含めません（各サンプルは自分の lock を解決し、ルートの lock を読まないため）。

@@ -90,7 +90,7 @@ readonly TARGET_REF='~DEFAULT_BRANCH'
 #   ci-complete・cargo doc・cargo audit / cargo deny・unsafe 追加の検知トリアージ・
 #   pay-for-what-you-use・openapi 2 段階ビルド・openapi-typescript 連携・actionlint・fuzz smoke・
 #   WebRTC rebind e2e・決定的マイクロベンチ・cargo llvm-cov・docs サイトのビルド検証・
-#   既定上限・公開物の検査
+#   既定上限・公開物の検査・テンプレートと examples の検証（リポジトリ内のクレート。`standalone-path-deps`）
 #                              → ci.yml の同名ジョブ（ジョブ ID は `doc`・`dep-audit`・`unsafe-triage`・
 #                                `fuzz-smoke`・`webrtc-e2e`・`microbench`・`coverage`・`docs-site-build`・`limits-package-check` 等。
 #                                docs サイトのビルド検証を必須にしないと docs のリンク切れのままマージできる）
@@ -118,6 +118,7 @@ openapi-typescript 連携パイプライン（schema.d.ts 鮮度検証 → tsc -
 pay-for-what-you-use 検証（cargo tree/geiger・バイナリサイズ）	15368
 unsafe 追加の検知トリアージ	15368
 決定的マイクロベンチ（alloc カウンタ、#615）	15368
+テンプレートと examples の検証（リポジトリ内のクレート）	15368
 docs サイトのビルド検証（生成・リンク検査）	15368
 既定上限・公開物の検査	15368
 ai-review / ai-review-gate	15368
