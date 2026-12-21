@@ -86,7 +86,7 @@ feature 構成別のサンプル（websocket / graphql / webrtc 系 / tracing / 
 
 - **MS-1**: 基盤構築（`cargo workspace`・CI・依存監査ベースライン）・最小コア（HTTP/1.1・3 種拡張点。のちに `Interceptor` を加えて 4 種）・プラグイン機構
 - **MS-2〜MS-4**: Must 要件（性能ベンチマーク・セキュリティ・OpenAPI 自動生成ほか）
-- **MS-5〜MS-6**: Should 要件（GraphQL・OpenAPI 経由の TypeScript 型生成（[`ts/`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/openapi-typescript-pipeline.md)）・WebRTC / WebSocket プラグイン・micro-service-hub 共通配線）
+- **MS-5〜MS-6**: Should 要件（GraphQL・OpenAPI 経由の TypeScript 型生成（[`ts/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/ts)）・WebRTC / WebSocket プラグイン・micro-service-hub 共通配線）
 
 ## 開発環境の構築
 

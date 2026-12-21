@@ -1,7 +1,7 @@
 # 開発タスクの入口となる Makefile。CI（.github/workflows/ci.yml）の主要ジョブと同一
 # コマンドをローカルで再現し、`make setup` 一発で開発環境（git hooks）を構築
-# できるようにする（非公開の仕様書 submodule は関係者だけが `make spec` で任意に取得する）。Docker 経由の環境非依存な開発は docker-* ターゲットを使う
-# （Dockerfile / compose.yaml）。
+# できるようにする（非公開の仕様書 submodule は関係者だけが `make spec` で任意に取得する）。
+# Docker 経由の環境非依存な開発は docker-* ターゲットを使う（Dockerfile / compose.yaml）。
 #
 # Make は薄い入口であり、レシピは scripts/*.sh または言語ネイティブの 1 行コマンド
 # （cargo / docker compose 等）の呼び出しに限定する。複数行・条件分岐を要する処理は
