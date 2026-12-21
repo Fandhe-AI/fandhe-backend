@@ -12,6 +12,8 @@
 | `src/main.rs` | ルートとハンドラ（`build_router`）、CORS の許可設定（`cors_config`）、サーバの組み立てと起動（`main`）、テスト |
 | `openapi.json` | API のスキーマ。手書きで、`GET /openapi.json` で配信する |
 | `static/` | 配信する静的ファイル（`index.html` は API を呼ぶ画面） |
+| `deny.toml` | 依存の検査（`cargo deny check`）の設定 |
+| `tests/` | 起動から SIGTERM での停止までの統合テスト（unix） |
 | `README.md` | 起動方法、エンドポイントの一覧、`curl` の例 |
 
 ## 変更後に必ず流すコマンド
@@ -48,7 +50,7 @@ CORS は、プリフライトに答える `options_fallback`（`build_router`）
 ## 守ること
 
 - **使う feature だけを有効にする。** 使わなくなった機能は、`main.rs` の配線と `Cargo.toml` の feature の両方から外す。
-  依存を足す前に、今ある依存で足りないかを確かめる。
+  依存を足す前に、今ある依存で足りないかを確かめる。足したら `cargo deny check` も流す（cargo-deny が入っている場合）。
 - **非同期の処理を止めない。** ハンドラで同期のファイル I/O・通信・重い計算をしない。非同期の API を使うか、
   `tokio::task::spawn_blocking` に移す。`Middleware`・`RequestGate`・`Interceptor` は同期の API なので、
   中で I/O を待たず、チャネルなどで別のタスクへ渡す。ロックを持ったまま、ほかの処理を `.await` しない。
