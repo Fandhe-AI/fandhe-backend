@@ -14,6 +14,24 @@ use fandhe_backend_http::request::RequestHead;
 use crate::config::TracingConfig;
 use crate::sampler::Sampler;
 
+/// ログに出すパスの表示形。制御文字（C1 と U+0085 を含む）・U+2028・U+2029 を `\u{..}` に置き換える。
+///
+/// それ以外（日本語などの文字・`%` 表記・`\`）は変えない。出力先へ直接書き、文字列を組み立てない。
+struct EscapedPath<'a>(&'a str);
+
+impl std::fmt::Display for EscapedPath<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let needs_escape = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+        let mut written = 0;
+        for (start, matched) in self.0.match_indices(needs_escape) {
+            f.write_str(&self.0[written..start])?;
+            write!(f, "{}", matched.escape_unicode())?;
+            written = start + matched.len();
+        }
+        f.write_str(&self.0[written..])
+    }
+}
+
 /// [`TracingConfig`] と [`Sampler`] を束ね、コアの `Middleware` アダプタへ委譲先を
 /// 提供する。
 ///
@@ -55,8 +73,9 @@ impl TracingLayer {
     ///
     /// 記録するのは method・path・status・elapsed_ms の 4 フィールドだけで、ヘッダ値・ボディ・
     /// クエリ文字列は一切記録しない（`.claude/rules/security.md` のログインジェクション・PII 観点）。
-    /// `RequestHead` の `Display` / `Debug` を経由せず構造化フィールドとして値を直接渡すため、
-    /// 制御文字混入によるログフォーマット崩壊のリスクがない。
+    /// method は RFC 9110 の tchar だけ、path は ASCII の制御文字を含まないことをパーサが検証済み。
+    /// path に残りうる C1 制御文字（U+0085 を含む）・U+2028・U+2029 は、記録時に `\u{85}` の形へ
+    /// エスケープする。該当する文字がないパスはそのまま出力し、メモリ確保も増えない。
     ///
     /// `RequestHead::target` はクエリ文字列（`?` 以降。例: `/login?token=SECRET`）を含みうる。
     /// トークン・API キー等の機密情報が乗ることが多いため、`path` として記録する前に `?` 以降を
@@ -66,7 +85,7 @@ impl TracingLayer {
     /// 除外照合をサンプラーより前に置くのは、高頻度パス（ヘルスチェック等）で `AtomicU64` の
     /// `fetch_add` を発生させずコストを文字列比較のみに抑え、サンプリング周期の消費による他パスの
     /// 記録密度の歪みを防ぐため。クエリ除去を照合より前に置くのは、`/health?probe=1` も除外対象に
-    /// するため（[`TracingConfig::exclude_paths`] の契約）。
+    /// するため（[`TracingConfig::exclude_paths`] の契約）。照合にはエスケープ前のパスを使う。
     ///
     /// # Examples
     ///
@@ -100,7 +119,7 @@ impl TracingLayer {
 
         tracing::info!(
             method = %head.method(),
-            path = %path,
+            path = %EscapedPath(path),
             status,
             elapsed_ms = elapsed.as_secs_f64() * 1000.0,
             "request completed"
@@ -411,5 +430,49 @@ mod tests {
         // exclude_paths が空なので、`/health` であっても通常どおり記録される
         // （応答時 1 イベント、TASK-10.2 / #57 で span+2 イベントから統合）。
         assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+
+    fn recorded_path(target: &str) -> String {
+        let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = Registry::default().with(PathCapturingLayer(Arc::clone(&paths)));
+        let layer = TracingLayer::new(&TracingConfig::new(NonZeroU64::new(1).unwrap()));
+        subscriber::with_default(subscriber, || {
+            layer.record_response(&head_for_target(target), 200, Duration::from_millis(1));
+        });
+        let mut recorded = paths.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        recorded.remove(0)
+    }
+
+    #[test]
+    fn record_response_escapes_control_and_line_separator_chars_in_path() {
+        for (c, escaped) in [
+            ('\u{80}', "\\u{80}"),
+            ('\u{85}', "\\u{85}"),
+            ('\u{9b}', "\\u{9b}"),
+            ('\u{9f}', "\\u{9f}"),
+            ('\u{2028}', "\\u{2028}"),
+            ('\u{2029}', "\\u{2029}"),
+        ] {
+            assert_eq!(
+                recorded_path(&format!("/項目{c}{c}b?q=1")),
+                format!("/項目{escaped}{escaped}b")
+            );
+        }
+    }
+
+    #[test]
+    fn record_response_keeps_other_chars_in_path() {
+        for path in [
+            "/",
+            "/items/1",
+            "/商品/一覧",
+            "/caf\u{e9}/\u{1f600}",
+            "/%C2%85/\\u{85}",
+            // エスケープの範囲のすぐ外側。
+            "/\u{a0}\u{2027}\u{202a}",
+        ] {
+            assert_eq!(recorded_path(path), path);
+        }
     }
 }
