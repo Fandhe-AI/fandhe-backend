@@ -408,6 +408,16 @@ async fn closes_on_handler_error() {
         .await
         .expect("send message that triggers handler error");
 
+    // Close（1011）を受け取ってから閉じる（閉じないと、残りの入力の読み捨てを待つ）。
+    let received = tokio::time::timeout(Duration::from_secs(2), client.next())
+        .await
+        .expect("server should send close before test timeout");
+    assert!(
+        matches!(&received, Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1011),
+        "expected Close(1011), got {received:?}"
+    );
+    drop(client);
+
     let result = tokio::time::timeout(Duration::from_secs(2), server_task)
         .await
         .expect("server task should finish within timeout")
