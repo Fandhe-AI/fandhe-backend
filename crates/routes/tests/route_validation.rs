@@ -21,6 +21,15 @@ fn err_of(result: Result<Router, RoutePathError>) -> RoutePathError {
     }
 }
 
+/// ステータスに加え、ボディが空・`Content-Type` なし・`Content-Length: 0` で送られることを確かめる。
+fn assert_empty_200(res: &Response, ctx: &str) {
+    assert_eq!(res.status, 200, "{ctx}");
+    assert!(res.body.is_empty(), "{ctx}");
+    assert_eq!(res.header("content-type"), None, "{ctx}");
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 0\r\n"), "{ctx}: {wire}");
+}
+
 fn ok_handler(_h: &RequestHead, _b: &[u8]) -> Response {
     Response::empty(200)
 }
@@ -69,11 +78,8 @@ async fn try_route_accepts_reachable_paths() {
         ("GET", "/dir/"),
         ("OPTIONS", "*"),
     ] {
-        assert_eq!(
-            router.dispatch(&head(method, target), &[]).await.status,
-            200,
-            "{method} {target}"
-        );
+        let res = router.dispatch(&head(method, target), &[]).await;
+        assert_empty_200(&res, &format!("{method} {target}"));
     }
 }
 
@@ -87,10 +93,12 @@ async fn try_route_async_validates_and_registers() {
         .try_route_async("GET", "/slow", |_h, _b| async { Response::empty(201) })
         .ok()
         .unwrap();
-    assert_eq!(
-        router.dispatch(&head("GET", "/slow"), &[]).await.status,
-        201
-    );
+    let res = router.dispatch(&head("GET", "/slow"), &[]).await;
+    assert_eq!(res.status, 201);
+    assert!(res.body.is_empty());
+    assert_eq!(res.header("content-type"), None);
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 0\r\n"), "{wire}");
 }
 
 #[test]
@@ -99,32 +107,26 @@ fn route_error_display_guides_to_route_param() {
     assert!(msg.contains("route_param"), "{msg}");
 }
 
+/// 不正な path でも `route` / `route_async` は panic せず（debug では警告のみ）、
+/// リテラルとして登録する。
 #[cfg(debug_assertions)]
-mod debug_panics {
+mod debug_warning {
     use super::*;
 
-    #[test]
-    #[should_panic(expected = "try_route")]
-    fn route_panics_on_missing_leading_slash() {
-        let _ = Router::new().route("GET", "health", ok_handler);
-    }
-
-    #[test]
-    #[should_panic(expected = "route_param")]
-    fn route_panics_on_braces() {
-        let _ = Router::new().route("GET", "/users/{id}", ok_handler);
-    }
-
-    #[test]
-    #[should_panic(expected = "try_route")]
-    fn route_panics_on_query() {
-        let _ = Router::new().route("GET", "/a?b", ok_handler);
-    }
-
-    #[test]
-    #[should_panic(expected = "try_route")]
-    fn route_async_panics_on_invalid_path() {
-        let _ = Router::new().route_async("GET", "/a#b", |_h, _b| async { Response::empty(200) });
+    #[tokio::test]
+    async fn route_does_not_panic_on_invalid_paths() {
+        let router = Router::new()
+            .route("GET", "health", |_h, _b| Response::new(200, b"a".to_vec()))
+            .route("GET", "/users/{id}", |_h, _b| {
+                Response::new(200, b"b".to_vec())
+            })
+            .route("GET", "/a?b", |_h, _b| Response::new(200, b"c".to_vec()))
+            .route_async("GET", "/a#b", |_h, _b| async {
+                Response::new(200, b"d".to_vec())
+            });
+        let res = router.dispatch(&head("GET", "/users/{id}"), &[]).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body, b"b".to_vec());
     }
 }
 
@@ -132,11 +134,6 @@ mod debug_panics {
 #[tokio::test]
 async fn route_registers_literally_without_validation_in_release() {
     let router = Router::new().route("GET", "/users/{id}", ok_handler);
-    assert_eq!(
-        router
-            .dispatch(&head("GET", "/users/{id}"), &[])
-            .await
-            .status,
-        200
-    );
+    let res = router.dispatch(&head("GET", "/users/{id}"), &[]).await;
+    assert_empty_200(&res, "GET /users/{id}");
 }

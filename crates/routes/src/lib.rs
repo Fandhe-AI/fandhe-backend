@@ -20,7 +20,7 @@
 //!
 //! [`Router::route`] は method・`target` の完全一致、[`Router::route_param`] は `{name}`
 //! セグメントを含むパターンを登録する。静的パスの誤り（先頭 `/` なし・`{}`・`?`・`#`）は
-//! [`Router::try_route`] が `Err` で、`route` が debug ビルドの panic で知らせる。[`Router::dispatch`] は次の優先順位で解決する:
+//! [`Router::try_route`] が `Err` で、`route` が debug ビルドの標準エラー出力への警告で知らせる。[`Router::dispatch`] は次の優先順位で解決する:
 //!
 //! 1. 静的ルート（完全一致）。`path` → `method` のネスト `FxHashMap` を `&str` の借用キーで
 //!    2 段照合し、リクエストごとの `String` 確保を避ける。
@@ -205,7 +205,7 @@ impl Error for RouterMergeError {}
 ///
 /// 静的ルートは `dispatch` が `RequestHead::path()` と完全一致で照合するため、
 /// ここで挙げる path は登録しても意図した要求に到達しないか、`route_param` を使うべき
-/// 記述になっている。panic を避けて `Result` で受け取りたい場合に使う。
+/// 記述になっている。`Result` で受け取りたい場合に使う。
 ///
 /// ```
 /// use fandhe_backend_routes::{Router, RoutePathError};
@@ -366,11 +366,11 @@ impl Router {
     /// （最初の `?` より前）に分離してから照合するため、`?` を含めて登録したルートは
     /// 到達不能になる（イシュー #258）。パスパラメータは [`Router::route_param`] を使う。
     ///
-    /// # Panics
+    /// # debug ビルドの警告
     ///
-    /// debug ビルドのみ、上記に反する `path`（[`RoutePathError`]）で panic する。起動時の
-    /// 登録でだけ起こり、要求からは到達しない。release ビルドは検査せず、従来どおり
-    /// `path` をリテラルとして登録する。`Result` で受け取るには [`Router::try_route`] を使う。
+    /// debug ビルドのみ、上記に反する `path`（[`RoutePathError`]）を標準エラー出力へ警告する
+    /// （panic しない）。警告後も従来どおり `path` をリテラルとして登録する。release ビルドは
+    /// 検査も警告もしない。`Result` で受け取るには [`Router::try_route`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -435,13 +435,14 @@ impl Router {
         })
     }
 
-    /// debug ビルドのみ、静的 `path` の誤りを panic で知らせる（release は何もしない）。
+    /// debug ビルドのみ、静的 `path` の誤りを標準エラー出力へ警告する（release は何もしない）。
+    /// ライブラリ境界で panic しない（登録自体は呼び出し側で続行する）。
     fn debug_assert_valid_path(path: &str) {
         if cfg!(debug_assertions)
             && let Err(e) = validate_static_path(path)
         {
-            panic!(
-                "Router::route / route_async に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
+            eprintln!(
+                "[警告] Router::route / route_async に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
             );
         }
     }
@@ -468,10 +469,10 @@ impl Router {
     /// （引数の借用をそのまま future へ持ち越せない。axum/warp と同系の
     /// トレードオフ、詳細は `docs/design/async-handler.md` 6 節）。
     ///
-    /// # Panics
+    /// # debug ビルドの警告
     ///
-    /// [`Router::route`] と同じく、debug ビルドのみ不正な `path` で panic する。
-    /// `Result` で受け取るには [`Router::try_route_async`] を使う。
+    /// [`Router::route`] と同じく、debug ビルドのみ不正な `path` を標準エラー出力へ警告する
+    /// （panic しない）。`Result` で受け取るには [`Router::try_route_async`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -1192,7 +1193,7 @@ mod tests {
     use super::*;
     use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 
-    // `route()` は debug ビルドで `{` を含む path を拒否するため、`dispatch` が波括弧を
+    // `route()` は debug ビルドで `{` を含む path を警告するため、`dispatch` が波括弧を
     // リテラルとして完全一致照合する意味は、検査を通らない `insert_static` で固定する。
     #[test]
     fn dispatch_treats_braces_in_static_path_as_literal() {
@@ -1206,8 +1207,13 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        assert_eq!(rt.block_on(router.dispatch(&hit, &[])).status, 200);
-        assert_eq!(rt.block_on(router.dispatch(&miss, &[])).status, 404);
+        let hit_res = rt.block_on(router.dispatch(&hit, &[]));
+        assert_eq!(hit_res.status, 200);
+        assert!(hit_res.body.is_empty());
+        assert_eq!(hit_res.header("content-type"), None);
+        let miss_res = rt.block_on(router.dispatch(&miss, &[]));
+        assert_eq!(miss_res.status, 404);
+        assert_eq!(miss_res.header("content-type"), None);
     }
 
     fn head_of(method: &str, target: &str) -> RequestHead {

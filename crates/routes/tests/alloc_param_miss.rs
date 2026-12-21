@@ -65,7 +65,12 @@ fn measure(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     drop(res);
     drop(fut);
     let change = region.change();
-    (change.allocations, change.bytes_allocated, status)
+    // `realloc`（`Vec` の伸長等）は `reallocations` に別計上されるため、回数は両者の合算で比べる。
+    (
+        change.allocations + change.reallocations,
+        change.bytes_allocated,
+        status,
+    )
 }
 
 #[test]

@@ -284,15 +284,18 @@ async fn existing_exact_match_routes_are_unaffected_by_param_routes() {
     assert_eq!(res.body, b"root".to_vec());
 }
 
-/// debug ビルドでは `route()` が `{` を含む path を登録時に panic で知らせる
-/// （`route_param` の取り違えを起動時に検出する）。
+/// debug ビルドの `route()` は `{` を含む path を警告するだけで panic せず、リテラルとして登録する。
 #[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "route_param")]
-fn route_with_braces_panics_in_debug_builds() {
-    let _ = Router::new().route("GET", "/literal/{not-a-param}", |_h, _b| {
+#[tokio::test]
+async fn route_with_braces_warns_but_registers_literally_in_debug_builds() {
+    let router = Router::new().route("GET", "/literal/{not-a-param}", |_h, _b| {
         Response::new(200, b"literal".to_vec())
     });
+    let res = router
+        .dispatch(&head("GET", "/literal/{not-a-param}"), &[])
+        .await;
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body, b"literal".to_vec());
 }
 
 /// release ビルドは検査せず、従来どおり完全一致のリテラルとして登録する
