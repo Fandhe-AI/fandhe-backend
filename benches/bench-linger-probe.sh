@@ -212,11 +212,12 @@ run_window() {
         return 0
     fi
     # ここから窓の確定までに止まったら、EXIT の trap（on_exit）がこの窓を invalid として残す
-    WIN_PATH="${win}"
+    # （WIN_PATH は最後に入れる。途中でシグナルが来ても、欠けた印で記録しようとしない）
     WIN_CELL="${shape}:${conns}"
     WIN_PAIR="${pair}"
     WIN_ARM="${arm}"
     WIN_STAGE="server start"
+    WIN_PATH="${win}"
     shape_args "${shape}"
     LINGER_PROBE="${mode}" BIND_ADDR="${TARGET_HOST}:${TARGET_PORT}" "${TARGET_BIN}" >/dev/null &
     SERVER_PID="$!"

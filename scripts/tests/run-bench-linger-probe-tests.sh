@@ -2,7 +2,8 @@
 # benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。
 # ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-linger-probe-tests.sh
 # 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了・計測の中断）だけを使い、計測もネットワークも使わない。
-# 要るのは jq・rustc（run の環境記録）。oha・curl・netstat・ss とサーバは偽物を使う（PATH の先頭に置く）。
+# 要るのは jq・curl・rustc（run の依存確認と環境記録）。oha は偽物を PATH の先頭に置き、計測の中断のケースだけ
+# curl・netstat・ss とサーバも偽物にする。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -150,7 +151,7 @@ cleanup() {
             rm -f "${tmp}/${c}/${d}/run-params.json" "${tmp}/${c}/${d}/"*.win.json "${tmp}/${c}/${d}/"*.oha.json
             rmdir "${tmp}/${c}/${d}" 2>/dev/null || true
         done
-        rm -f "${tmp}/${c}/env.jsonl"
+        rm -f "${tmp}/${c}/env.jsonl" "${tmp}/${c}/summary.json"
         rmdir "${tmp}/${c}" 2>/dev/null || true
     done
     rm -f "${tmp}/bin" "${tmp}/server" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
@@ -265,6 +266,12 @@ check "中断(oha 失敗): 窓" "$(abort_state fail)" '0 1 [1,"on-a",false,"abor
 # 再開すると invalid の窓を測り直す（照合で止まらず、窓は 1 件のまま）
 check "中断(oha 失敗): 再開" "$(abort_probe fail FAKE_OHA_MODE=fail)" "1"
 check "中断(oha 失敗): 再開後の窓" "$(abort_state fail)" '0 1 [1,"on-a",false,"aborted: oha failed (exit 1)"]'
+# 中断した窓は集計で除外され、理由が残る（腕が欠けたペアでも集計は落ちない）
+rc=0
+bash "${BENCH}" summarize "${tmp}/fail" >/dev/null 2>&1 || rc=$?
+check "中断: summarize の終了コード" "${rc}" "3"
+check "中断: summarize の理由" "$(jq -c '[.cells[0].pairs_valid, .cells[0].invalid_windows[0].reason]' "${tmp}/fail/summary.json")" \
+    '[0,"aborted: oha failed (exit 1)"]'
 check "中断(シグナル): 終了コード" "$(abort_probe sig FAKE_OHA_MODE=term)" "143"
 check "中断(シグナル): 窓" "$(abort_state sig)" '0 1 [1,"on-a",false,"aborted: signal TERM during oha"]'
 

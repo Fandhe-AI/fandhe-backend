@@ -107,7 +107,7 @@ req6-typescript-types.md` 参照）。
 | `tests/run-bench-publish-audit-tests.sh` | `benches/publish-audit.sh`（公開前監査）の検出区分・許可リスト・fail-closed のセルフテスト（イシュー #1142） | CI からは呼ばれない（手動実行） |
 | `tests/run-bench-reject-tests.sh` | `benches/bench-reject.sh`（M5 拒否経路ハーネス）の組み立て・ガード・softirq 計上の証拠読み取りのセルフテスト（計測・ビルド不要。イシュー #1086・#1204） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-ws-load-tests.sh` | `benches/bench-ws-load.sh`（WebSocket 負荷試験）の一度に接続する本数の決め方・警告・失敗の種類の記録・交互の測定順のセルフテスト（偽のサーバとクライアントを使い、計測・ビルドはしない。jq が必要。イシュー #1376） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
-| `tests/run-bench-linger-probe-tests.sh` | `benches/bench-linger-probe.sh`（閉じる前の探り読みの計測）の窓の判定・集計の判定規則・セルごとの再開時の条件照合・環境記録の追記・計測の中断の記録のセルフテスト（偽の oha・curl・netstat・ss とサーバを使い、計測はしない。jq・rustc が必要。イシュー #1495） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `tests/run-bench-linger-probe-tests.sh` | `benches/bench-linger-probe.sh`（閉じる前の探り読みの計測）の窓の判定・集計の判定規則・セルごとの再開時の条件照合・環境記録の追記・計測の中断の記録のセルフテスト（偽の oha を使い、中断のケースは curl・netstat・ss とサーバも偽物にする。計測はしない。jq・curl・rustc が必要。イシュー #1495） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-band-majority-tests.sh` | `benches/lib/common.sh` の p95 の 3 帯域判定と `benches/lib/exclusive.sh` の一次判定の多数決のセルフテスト（判定ロジックだけ。イシュー #614） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-open-loop-tests.sh` | `benches/lib/open-loop.sh`（開ループ計測の純粋なロジック）のセルフテスト（イシュー #1084） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-accept-ab-tests.sh` | `benches/spikes/accept-ab` の集計と引数のガードのセルフテスト（計測はしない。イシュー #1203） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |

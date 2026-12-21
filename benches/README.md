@@ -1504,7 +1504,7 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 - 使い方: `build` → セルごとに `CELL=close11:16 OUT_DIR=<絶対パス> bash benches/bench-linger-probe.sh run`（1 セル 1 回の呼び出し。有効な窓は飛ばし、invalid の窓は測り直すので、打ち切られても再開できる。同じ `OUT_DIR` にセルを足してよい。記録と照合はセルごとで、セルの最初の run で `OUT_DIR/<形>-<接続数>/run-params.json` にバイナリの sha256・`CELL`・`TARGET_PORT` と `REQS`・`WARMUP_REQS`・`DRAIN_MAX`・`DRAIN_THRESHOLD`・`DRAIN_FALLBACK_SECS` を書き、そのセルに窓があるのに記録が一致しない（読めない・無い場合も）と終了コード 2 で止まるので、別の `OUT_DIR` を指定する。記録を `OUT_DIR` 直下に置いていた版の出力も、セルの記録が無いので終了コード 2 になる。セルの窓が 0 件なら記録を今回の条件で書き直す。`PAIRS` は窓の条件ではないので照合せず、ペアを足して再開できる）→ `summarize <OUT_DIR>`（窓が 1 件も無ければ終了コード 1 で、`summary.json` を上書きしない）。環境変数は スクリプト冒頭を参照
 - macOS の注意: `kern.ipc.somaxconn` が 128 なので、同時接続数は 128 未満にする。sysctl は読むだけで変えない。CPU 固定はできない
 - 環境記録（`env.jsonl`）: run の呼び出しごとに 1 行（`started_at`・`cell` つき）を足すので、再開やセルの追加で環境が変わっても各回の記録が残る。macOS は sysctl、Linux は `/proc`・`/etc/os-release` から取る。Linux の `tcp_msl_ms` は設定が無いので `n/a`
-- セルフテスト: `bash scripts/tests/run-bench-linger-probe-tests.sh`（窓の判定と集計の判定規則の fixture、セルごとの再開時の照合、環境記録の追記、計測の中断の記録。`ci.yml` の unsafe-triage ジョブで回す。oha・curl・netstat・ss とサーバは偽物を使う）。crate のテストは `cargo test --manifest-path benches/linger-probe/Cargo.toml`
+- セルフテスト: `bash scripts/tests/run-bench-linger-probe-tests.sh`（窓の判定と集計の判定規則の fixture、セルごとの再開時の照合、環境記録の追記、計測の中断の記録。`ci.yml` の unsafe-triage ジョブで回す。oha は偽物を使い、中断のケースは curl・netstat・ss とサーバも偽物にする）。crate のテストは `cargo test --manifest-path benches/linger-probe/Cargo.toml`
 - 結果: `benches/reports/issue1495-linger-probe-short-lived.md`
 
 ## baseline-2host.sh — 全比較実装のベースライン（イシュー #1091）
