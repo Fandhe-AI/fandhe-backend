@@ -816,7 +816,7 @@ mod tests {
         }
     }
 
-    /// 本文の途中で止まると 408 を返し、期限は既定の本文の期限（+ 読み捨て）になる。
+    /// 本文の途中で止まると 408 を返し、期限は既定の本文の期限（読み捨てなし）になる。
     #[test]
     fn body_stall_gets_408_after_body_timeout() {
         let o = observe(&ConnCase::from_bytes(&encode(
@@ -826,14 +826,30 @@ mod tests {
             b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nabc",
         )));
         assert!(o.finished);
-        assert!(o.written.starts_with(b"HTTP/1.1 408"), "{:?}", o.written);
+        let text = String::from_utf8(o.written.clone()).expect("ASCII の応答");
+        let (head, body) = text.split_once("\r\n\r\n").expect("ヘッドの終端");
+        let mut lines = head.split("\r\n");
+        assert_eq!(
+            lines.next(),
+            Some("HTTP/1.1 408 Request Timeout"),
+            "{text:?}"
+        );
+        let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+        assert!(headers.iter().any(|h| h == "connection: close"), "{text:?}");
+        assert!(headers.iter().any(|h| h == "content-length: 0"), "{text:?}");
+        assert!(
+            !headers.iter().any(|h| h.starts_with("content-type:")),
+            "{text:?}"
+        );
+        assert!(body.is_empty(), "{text:?}");
         assert!(
             o.elapsed >= crate::server::DEFAULT_READ_TIMEOUT,
             "{:?}",
             o.elapsed
         );
+        // 既定は枠を延ばさない: 従来の `read_timeout` を超えない。
         assert!(
-            o.elapsed <= crate::server::DEFAULT_READ_TIMEOUT + std::time::Duration::from_secs(3),
+            o.elapsed <= crate::server::DEFAULT_READ_TIMEOUT + std::time::Duration::from_secs(1),
             "{:?}",
             o.elapsed
         );

@@ -24,7 +24,8 @@
 ### Changed
 
 - `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
-  408 の書き込みは固定 2 秒、残りの読み捨ては `linger_timeout`（既定 2 秒）までで、枠の占有は従来の約 30 秒から最大約 34 秒になります。
+  既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
+  `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。
   待機・ヘッドの期限切れは従来どおり無応答です。`Server::body_read_timeout` を設定すると、本文だけヘッドと別の期限にできます。
 - `fandhe-backend-core`: `ServerLimits::body_read_timeout` は `Option<Duration>`（既定 `None`）です（#1416）。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、

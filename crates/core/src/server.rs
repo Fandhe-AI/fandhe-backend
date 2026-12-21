@@ -852,11 +852,12 @@ impl Server {
     /// 大きな本文を遅い回線から受け取るときに、ヘッドの期限を緩めずにこの値だけを伸ばす。
     ///
     /// - 打ち切り: 期限までに読み終わらない本文、または [`Server::read_timeout`] の間に
-    ///   1 バイトも届かない本文。打ち切るときは 408 と `Connection: close` を返し、残りを読み捨てて閉じる
+    ///   1 バイトも届かない本文。打ち切るときは 408 と `Connection: close` を返して閉じる。
+    ///   既定は枠を延ばさないため待たずに 1 回だけ書いて読み捨てない。この値を設定したときだけ、書き込みと読み捨て（各 2 秒まで）を待つ
     ///   （ヘッド・待機の期限切れは従来どおり無応答で閉じる）
     /// - `Duration::ZERO`: 未着の本文は即座に打ち切る。到着済みの本文は処理する
     /// - 実効値は [`Server::max_connection_lifetime`] の残りで丸める
-    /// - 1 要求が枠を占有する最悪値は、設定すると待機とヘッド + この値 + 408 の書き込みと読み捨て（各 2 秒まで）
+    /// - 1 要求が枠を占有する最悪値は、設定すると待機とヘッド + この値 + 408 の書き込みと読み捨て（各 2 秒まで）。既定は従来と同じ `read_timeout`
     ///
     /// ```
     /// use std::time::Duration;
@@ -2630,6 +2631,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     server,
                     error_response(&err),
                     None,
+                    true,
                 )
                 .await;
                 return;
@@ -2691,6 +2693,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     server,
                     error_response(&err),
                     None,
+                    true,
                 )
                 .await;
                 return;
@@ -2705,7 +2708,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     connection_started_at,
                     server,
                     Some(Response::empty(408)),
-                    Some(TIMEOUT_RESPONSE_WRITE_CAP),
+                    // 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
+                    Some(if server.body_read_timeout.is_some() {
+                        TIMEOUT_RESPONSE_WRITE_CAP
+                    } else {
+                        Duration::ZERO
+                    }),
+                    server.body_read_timeout.is_some(),
                 )
                 .await;
                 return;
@@ -3377,7 +3386,7 @@ fn first_rejection(
 
 /// エラー応答（あれば）を `Connection: close` で書き、残りの入力を上限つきで読み捨てる。
 ///
-/// `write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
+/// `linger` が `false` なら読み捨てず閉じる。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
 /// 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。`response` は
 /// 直列化して先に手放し、await をまたがせない（接続 future を大きくしない）。
 async fn reject_and_close<S>(
@@ -3387,6 +3396,7 @@ async fn reject_and_close<S>(
     server: &Server,
     response: Option<Response>,
     write_cap: Option<Duration>,
+    linger: bool,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -3406,7 +3416,7 @@ async fn reject_and_close<S>(
     .await
     .is_ok();
     drop(bytes);
-    if responded {
+    if responded && linger {
         let remaining_lifetime = server
             .max_connection_lifetime
             .saturating_sub(connection_started_at.elapsed());
@@ -4522,9 +4532,9 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         first.extend_from_slice(b"abc");
         let (out, elapsed) = serve_steps(body_server(), vec![(ms(0), first)]).await;
         assert_408_close(&out);
-        // 既定: 本文 30 秒（read_timeout も 30 秒で同時）+ 読み捨て 2 秒。
+        // 既定: 通算 30 秒で、408 の分の猶予（書き込み・読み捨て）は足さない。
         assert!(elapsed >= Duration::from_secs(30), "{elapsed:?}");
-        assert!(elapsed <= Duration::from_secs(33), "{elapsed:?}");
+        assert!(elapsed <= Duration::from_secs(31), "{elapsed:?}");
     }
 
     #[tokio::test(start_paused = true)]
