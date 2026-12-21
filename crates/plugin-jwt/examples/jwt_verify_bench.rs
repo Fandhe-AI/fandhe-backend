@@ -112,7 +112,8 @@ fn ec_jwk(kp: &EcdsaKeyPair, kid: &str) -> String {
 
 /// 実リクエストと同じ経路（生バイト列のパース）でヘッダを組み立てる。
 fn head_with_bearer(token: &str) -> RequestHead {
-    let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+    let raw =
+        format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
     match parse_request_head(&raw).expect("valid head") {
         ParseOutcome::Complete { head, .. } => head,
         ParseOutcome::Incomplete => unreachable!("fixture request is always complete"),

@@ -190,7 +190,7 @@ async fn keep_alive_responses_arrive_before_the_next_request() {
         ),
         ("/", OK_HELLO),
     ] {
-        let request = format!("GET {target} HTTP/1.1\r\n\r\n");
+        let request = format!("GET {target} HTTP/1.1\r\nHost: h\r\n\r\n");
         client.write_all(request.as_bytes()).await.unwrap();
         let end = if target == "/" { "hello" } else { "\r\n\r\n" };
         let got = read_until(&mut client, end).await;
@@ -206,7 +206,7 @@ async fn closing_responses_arrive() {
             "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ),
         (
-            "GET /upgrade HTTP/1.1\r\n\r\n",
+            "GET /upgrade HTTP/1.1\r\nHost: h\r\n\r\n",
             "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ),
         (
@@ -239,7 +239,7 @@ async fn streaming_head_and_chunks_arrive_one_by_one() {
         ),
     ] {
         let (mut client, pieces) = connect();
-        let request = format!("GET /stream HTTP/{version}\r\n\r\n");
+        let request = format!("GET /stream HTTP/{version}\r\nHost: h\r\n\r\n");
         client.write_all(request.as_bytes()).await.unwrap();
         let got = read_until(&mut client, "\r\n\r\n").await;
         assert_eq!(without_date(&got), head, "HTTP/{version}");
@@ -251,7 +251,10 @@ async fn streaming_head_and_chunks_arrive_one_by_one() {
         if version == "1.1" {
             assert_eq!(read_until(&mut client, "0\r\n\r\n").await, "0\r\n\r\n");
             // 接続は続いていて、次の応答も届く。終端の後に余計なバイトがあれば、ここで食い違う。
-            client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+                .await
+                .unwrap();
             let got = read_until(&mut client, "hello").await;
             assert_eq!(without_date(&got), OK_HELLO);
         } else {
@@ -267,13 +270,16 @@ async fn streaming_head_and_chunks_arrive_one_by_one() {
 async fn head_only_streaming_response_arrives() {
     let (mut client, _pieces) = connect();
     client
-        .write_all(b"HEAD /stream HTTP/1.1\r\n\r\n")
+        .write_all(b"HEAD /stream HTTP/1.1\r\nHost: h\r\n\r\n")
         .await
         .unwrap();
     let got = read_until(&mut client, "\r\n\r\n").await;
     let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
     assert_eq!(without_date(&got), head);
-    client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+        .await
+        .unwrap();
     let got = read_until(&mut client, "hello").await;
     assert_eq!(without_date(&got), OK_HELLO);
 }

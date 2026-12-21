@@ -61,7 +61,7 @@ async fn roundtrip(server: &Server, request: &[u8]) -> Vec<u8> {
 async fn registered_openapi_serves_embedded_json_and_bypasses_default_handler() {
     let server = Server::new().handler(NotCalledHandler).openapi();
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -82,7 +82,7 @@ async fn registered_openapi_serves_embedded_yaml_and_bypasses_default_handler() 
     // `Server::openapi` の doc を参照）。
     let server = Server::new().handler(NotCalledHandler).openapi();
 
-    let request = b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -98,7 +98,7 @@ async fn unregistered_openapi_yaml_falls_through_to_404() {
     // 有効でも既定 `Handler`（未登録時 404）へフォールスルーする。
     let server = Server::new();
 
-    let request = b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -108,7 +108,8 @@ async fn unregistered_openapi_yaml_falls_through_to_404() {
 async fn wrong_method_openapi_yaml_falls_through_to_404() {
     let server = Server::new().openapi();
 
-    let request = b"POST /openapi.yaml HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let request =
+        b"POST /openapi.yaml HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -122,7 +123,7 @@ async fn unregistered_openapi_falls_through_to_404() {
     // （`crates/core/src/plugin.rs` の doc を参照）。
     let server = Server::new();
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -135,7 +136,8 @@ async fn wrong_method_falls_through_to_404() {
     // の該当分岐を参照）。
     let server = Server::new().openapi();
 
-    let request = b"POST /openapi.json HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let request =
+        b"POST /openapi.json HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -145,7 +147,11 @@ async fn wrong_method_falls_through_to_404() {
 async fn unrelated_path_falls_through_to_default_handler() {
     let server = Server::new().handler(FixedOkHandler).openapi();
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(response.ends_with("ok"));
@@ -165,7 +171,7 @@ async fn openapi_with_serves_registered_json_and_bypasses_default_handler() {
     let doc = OpenApiDoc::from_json(CUSTOM_JSON).expect("妥当な JSON");
     let server = Server::new().handler(NotCalledHandler).openapi_with(doc);
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -185,7 +191,7 @@ async fn openapi_with_serves_registered_yaml_when_provided() {
         .expect("妥当な yaml バイト列");
     let server = Server::new().openapi_with(doc);
 
-    let request = b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -205,7 +211,7 @@ async fn openapi_with_yaml_falls_through_to_404_when_not_registered() {
     let doc = OpenApiDoc::from_json(CUSTOM_JSON).expect("妥当な JSON");
     let server = Server::new().openapi_with(doc);
 
-    let request = b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -221,7 +227,7 @@ async fn openapi_with_takes_precedence_over_earlier_openapi_call() {
     let doc = OpenApiDoc::from_json(CUSTOM_JSON).expect("妥当な JSON");
     let server = Server::new().openapi().openapi_with(doc);
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -239,7 +245,7 @@ async fn openapi_takes_precedence_over_earlier_openapi_with_call() {
     let doc = OpenApiDoc::from_json(CUSTOM_JSON).expect("妥当な JSON");
     let server = Server::new().openapi_with(doc).openapi();
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -259,7 +265,7 @@ async fn config_built_via_core_reexport_serves_custom_json() {
         .expect("妥当な JSON");
     let server = Server::new().handler(NotCalledHandler).openapi_with(doc);
 
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 

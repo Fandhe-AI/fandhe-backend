@@ -223,7 +223,7 @@ impl Error for RouterMergeError {}
 ///     fandhe_backend_http::response::Response::new(200, b"ok".to_vec())
 /// });
 ///
-/// let head = match parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap() {
+/// let head = match parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
 /// };
@@ -275,7 +275,7 @@ impl Router {
     /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
     ///
     /// let router = Router::new();
-    /// let head = match parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -312,7 +312,7 @@ impl Router {
     ///     fandhe_backend_http::response::Response::new(200, b"ok".to_vec())
     /// });
     ///
-    /// let head = match parse_request_head(b"GET /health HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -364,7 +364,7 @@ impl Router {
     ///     Response::new(200, b"ok".to_vec())
     /// });
     ///
-    /// let head = match parse_request_head(b"GET /slow HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /slow HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -421,7 +421,7 @@ impl Router {
     ///     })
     ///     .unwrap();
     ///
-    /// let head = match parse_request_head(b"GET /hello/alice HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /hello/alice HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -445,7 +445,7 @@ impl Router {
     ///     })
     ///     .unwrap();
     ///
-    /// let head = match parse_request_head(b"GET /static/css/app.css HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /static/css/app.css HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -493,7 +493,7 @@ impl Router {
     ///     })
     ///     .unwrap();
     ///
-    /// let head = match parse_request_head(b"GET /hello/alice HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /hello/alice HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -558,7 +558,7 @@ impl Router {
     ///         Response::empty(204).with_allow(allow.clone())
     ///     });
     ///
-    /// let head = match parse_request_head(b"OPTIONS /todos HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };
@@ -611,12 +611,12 @@ impl Router {
     /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     ///
     /// // 未登録パス → fallback ハンドラの応答。
-    /// let res = rt.block_on(router.dispatch(&head(b"GET /missing HTTP/1.1\r\n\r\n"), &[]));
+    /// let res = rt.block_on(router.dispatch(&head(b"GET /missing HTTP/1.1\r\nHost: h\r\n\r\n"), &[]));
     /// assert_eq!(res.status, 404);
     /// assert_eq!(res.body, b"not found here".to_vec());
     ///
     /// // 既定ポリシーではメソッド不一致は fallback を経由せず 405 + Allow のまま。
-    /// let res = rt.block_on(router.dispatch(&head(b"POST / HTTP/1.1\r\n\r\n"), &[]));
+    /// let res = rt.block_on(router.dispatch(&head(b"POST / HTTP/1.1\r\nHost: h\r\n\r\n"), &[]));
     /// assert_eq!(res.status, 405);
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
     /// assert!(text.contains("Allow: GET, HEAD\r\n"));
@@ -653,7 +653,7 @@ impl Router {
     /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     ///
     /// // メソッド不一致も fallback に委譲され、Allow ヘッダは付与されない。
-    /// let res = rt.block_on(router.dispatch(&head(b"POST / HTTP/1.1\r\n\r\n"), &[]));
+    /// let res = rt.block_on(router.dispatch(&head(b"POST / HTTP/1.1\r\nHost: h\r\n\r\n"), &[]));
     /// assert_eq!(res.status, 404);
     /// assert_eq!(res.body, b"catch-all".to_vec());
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
@@ -720,11 +720,11 @@ impl Router {
     ///
     /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     /// assert_eq!(
-    ///     rt.block_on(router.dispatch(&head(b"GET /todos HTTP/1.1\r\n\r\n"), &[])).body,
+    ///     rt.block_on(router.dispatch(&head(b"GET /todos HTTP/1.1\r\nHost: h\r\n\r\n"), &[])).body,
     ///     b"todos".to_vec()
     /// );
     /// assert_eq!(
-    ///     rt.block_on(router.dispatch(&head(b"GET /users HTTP/1.1\r\n\r\n"), &[])).body,
+    ///     rt.block_on(router.dispatch(&head(b"GET /users HTTP/1.1\r\nHost: h\r\n\r\n"), &[])).body,
     ///     b"users".to_vec()
     /// );
     /// ```
@@ -771,7 +771,7 @@ impl Router {
     /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     /// // `/b` 側のサブルータにしか無いパスの未マッチでも、引き継いだ fallback が
     /// // 合成後のルータ全体に適用される。
-    /// let res = rt.block_on(router.dispatch(&head(b"GET /missing HTTP/1.1\r\n\r\n"), &[]));
+    /// let res = rt.block_on(router.dispatch(&head(b"GET /missing HTTP/1.1\r\nHost: h\r\n\r\n"), &[]));
     /// assert_eq!(res.body, b"custom-not-found".to_vec());
     /// ```
     pub fn merge(mut self, other: Router) -> Result<Self, RouterMergeError> {
@@ -864,15 +864,15 @@ impl Router {
     /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     ///
     /// // 未登録パス → 404（Allow は付与されない）
-    /// let miss = head(b"GET /missing HTTP/1.1\r\n\r\n");
+    /// let miss = head(b"GET /missing HTTP/1.1\r\nHost: h\r\n\r\n");
     /// assert_eq!(rt.block_on(router.dispatch(&miss, &[])).status, 404);
     ///
     /// // `HEAD` は `GET` のハンドラが応答する
-    /// let res = rt.block_on(router.dispatch(&head(b"HEAD / HTTP/1.1\r\n\r\n"), &[]));
+    /// let res = rt.block_on(router.dispatch(&head(b"HEAD / HTTP/1.1\r\nHost: h\r\n\r\n"), &[]));
     /// assert_eq!((res.status, res.body), (200, b"ok".to_vec()));
     ///
     /// // 登録済みパスだがメソッド不一致 → 405 + Allow: GET, HEAD, POST
-    /// let wrong_method = head(b"DELETE / HTTP/1.1\r\n\r\n");
+    /// let wrong_method = head(b"DELETE / HTTP/1.1\r\nHost: h\r\n\r\n");
     /// let res = rt.block_on(router.dispatch(&wrong_method, &[]));
     /// assert_eq!(res.status, 405);
     /// let text = String::from_utf8(res.serialize(false)).unwrap();
@@ -1057,7 +1057,7 @@ mod tests {
     // ため、パーサ（`parse_request_head`）経由で生成する。他クレートのテスト
     // （`crates/core/src/extension.rs` の `head_from` 等）と同一パターン。
     fn head(method: &str, target: &str) -> RequestHead {
-        let request_line = format!("{method} {target} HTTP/1.1\r\n\r\n");
+        let request_line = format!("{method} {target} HTTP/1.1\r\nHost: h\r\n\r\n");
         match parse_request_head(request_line.as_bytes()).expect("parse should succeed") {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("expected Complete"),

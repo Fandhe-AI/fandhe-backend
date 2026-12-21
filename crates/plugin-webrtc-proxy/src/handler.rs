@@ -64,7 +64,7 @@ impl Response {
 /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
 /// use fandhe_backend_plugin_webrtc_proxy::{ProxyConfig, try_handle_rtc_offer};
 ///
-/// let buf = b"GET /health HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -125,21 +125,21 @@ mod tests {
 
     #[tokio::test]
     async fn path_mismatch_returns_none() {
-        let head = head_from(b"POST /other HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        let head = head_from(b"POST /other HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000");
         assert!(try_handle_rtc_offer(&head, b"", &config).await.is_none());
     }
 
     #[tokio::test]
     async fn method_mismatch_returns_none() {
-        let head = head_from(b"GET /rtc/offer HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /rtc/offer HTTP/1.1\r\nHost: h\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000");
         assert!(try_handle_rtc_offer(&head, b"", &config).await.is_none());
     }
 
     #[tokio::test]
     async fn missing_content_length_is_rejected() {
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000");
         let response = try_handle_rtc_offer(&head, b"", &config).await.unwrap();
         // ステータス・reason・Content-Type・body の全件を検証する（PoC-9 教訓:
@@ -153,7 +153,7 @@ mod tests {
 
     #[tokio::test]
     async fn content_length_mismatch_is_rejected() {
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 10\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000");
         let response = try_handle_rtc_offer(&head, b"abc", &config).await.unwrap();
         assert_eq!(response.status, 400);
@@ -165,7 +165,7 @@ mod tests {
     #[tokio::test]
     async fn non_numeric_content_length_is_rejected() {
         // `Content-Length` が数値としてパース不能な場合も 400 で拒否する境界。
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: abc\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: abc\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000");
         let response = try_handle_rtc_offer(&head, b"x", &config).await.unwrap();
         assert_eq!(response.status, 400);
@@ -174,7 +174,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_offer_is_rejected() {
         let body = vec![b'a'; 16];
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 16\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 16\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000").with_max_offer_bytes(8);
         let response = try_handle_rtc_offer(&head, &body, &config).await.unwrap();
         assert_eq!(response.status, 413);
@@ -189,7 +189,7 @@ mod tests {
         // 上流未起動のため 502/504 のいずれかになるが、413（拒否）にはならない
         // ことでサイズ判定の境界（`>` であり `>=` でない）を固定する。
         let body = vec![b'a'; 8];
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 8\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 8\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:9000")
             .with_max_offer_bytes(8)
             .with_connect_timeout(std::time::Duration::from_millis(200));
@@ -200,7 +200,7 @@ mod tests {
     #[tokio::test]
     async fn upstream_connect_failure_maps_to_502_or_504() {
         // 127.0.0.1:1 は通常未リッスンのため接続失敗（環境依存でタイムアウトも許容）。
-        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 3\r\n\r\n");
+        let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\n");
         let config = ProxyConfig::new("127.0.0.1:1")
             .with_connect_timeout(std::time::Duration::from_millis(200));
         let response = try_handle_rtc_offer(&head, b"abc", &config).await.unwrap();

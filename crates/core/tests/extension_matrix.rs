@@ -255,7 +255,9 @@ const UPGRADE_HEADERS: &str = "Upgrade: websocket\r\nConnection: Upgrade\r\n\
     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
 
 fn request(path: &str, version: &str, extra: &str) -> String {
-    format!("GET {path} {version}\r\nOrigin: {ORIGIN}\r\nAccept-Encoding: gzip\r\n{extra}\r\n")
+    format!(
+        "GET {path} {version}\r\nHost: h\r\nOrigin: {ORIGIN}\r\nAccept-Encoding: gzip\r\n{extra}\r\n"
+    )
 }
 
 fn single(name: &'static str, path: &'static str, version: &str) -> Scenario {

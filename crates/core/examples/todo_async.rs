@@ -257,7 +257,7 @@ mod tests {
         // 作成
         let res = router
             .dispatch(
-                &head_of("POST /todos HTTP/1.1\r\n\r\n"),
+                &head_of("POST /todos HTTP/1.1\r\nHost: h\r\n\r\n"),
                 br#"{"title":"buy milk"}"#,
             )
             .await;
@@ -268,19 +268,19 @@ mod tests {
 
         // 一覧
         let res = router
-            .dispatch(&head_of("GET /todos HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /todos HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 200);
         let list: Vec<Todo> = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(list.len(), 1);
 
         // 単体取得
-        let path = format!("GET /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("GET /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 200);
 
         // 更新
-        let path = format!("PATCH /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("PATCH /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), br#"{"done":true}"#).await;
         assert_eq!(res.status, 200);
         let updated: Todo = serde_json::from_slice(&res.body).unwrap();
@@ -288,12 +288,12 @@ mod tests {
         assert_eq!(updated.title, "buy milk");
 
         // 削除
-        let path = format!("DELETE /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("DELETE /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 204);
 
         // 削除後は 404
-        let path = format!("GET /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("GET /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 404);
     }
@@ -303,7 +303,7 @@ mod tests {
         let router = new_router();
         let res = router
             .dispatch(
-                &head_of("POST /todos HTTP/1.1\r\n\r\n"),
+                &head_of("POST /todos HTTP/1.1\r\nHost: h\r\n\r\n"),
                 br#"{"title":"   "}"#,
             )
             .await;
@@ -314,7 +314,10 @@ mod tests {
     async fn create_with_invalid_json_returns_400() {
         let router = new_router();
         let res = router
-            .dispatch(&head_of("POST /todos HTTP/1.1\r\n\r\n"), b"not json")
+            .dispatch(
+                &head_of("POST /todos HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"not json",
+            )
             .await;
         assert_eq!(res.status, 400);
     }
@@ -323,7 +326,7 @@ mod tests {
     async fn get_with_non_numeric_id_returns_404() {
         let router = new_router();
         let res = router
-            .dispatch(&head_of("GET /todos/abc HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /todos/abc HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 404);
     }
@@ -332,7 +335,10 @@ mod tests {
     async fn delete_missing_todo_returns_404() {
         let router = new_router();
         let res = router
-            .dispatch(&head_of("DELETE /todos/999 HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(
+                &head_of("DELETE /todos/999 HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"",
+            )
             .await;
         assert_eq!(res.status, 404);
     }
@@ -342,13 +348,13 @@ mod tests {
         let router = new_router();
         let created_res = router
             .dispatch(
-                &head_of("POST /todos HTTP/1.1\r\n\r\n"),
+                &head_of("POST /todos HTTP/1.1\r\nHost: h\r\n\r\n"),
                 br#"{"title":"keep"}"#,
             )
             .await;
         let created: Todo = serde_json::from_slice(&created_res.body).unwrap();
 
-        let path = format!("PATCH /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("PATCH /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), br#"{"title":"  "}"#).await;
         assert_eq!(res.status, 400);
     }

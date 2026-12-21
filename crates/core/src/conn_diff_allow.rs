@@ -154,7 +154,7 @@ impl Heads {
     }
 }
 
-/// 1 つの要求が当たる許可行 ID（D1〜D10・D13・D17）。本文の行は見ない。
+/// 1 つの要求が当たる許可行 ID（D1〜D10・D13・D17・D19）。本文の行は見ない。
 #[must_use]
 pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
     let lines = &r.lines;
@@ -256,6 +256,10 @@ pub fn request_ids(r: &ReqHead) -> Vec<&'static str> {
     let host = header_named(b"host");
     if host.len() >= 2 || host.iter().any(|&i| !plain_host(&lines[i][4..])) {
         ids.push("D17");
+    }
+    // D19: HTTP/1.1 で Host がない要求（hyper・httparse は受理、fandhe は 400）
+    if lines.first().is_some_and(|l| l.ends_with(b" http/1.1")) && host.is_empty() {
+        ids.push("D19");
     }
     ids
 }
@@ -389,7 +393,7 @@ mod tests {
     fn d7_fragment_only_in_target() {
         let t = ids_of(b"GET /#a HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(t[0].contains(&"D7"), "{t:?}");
-        let h = ids_of(b"GET / HTTP/1.1\r\nX-A: a#b\r\n\r\n");
+        let h = ids_of(b"GET / HTTP/1.1\r\nHost: h\r\nX-A: a#b\r\n\r\n");
         assert!(!h[0].contains(&"D7"), "{h:?}");
     }
 
@@ -442,7 +446,7 @@ mod tests {
         let input = [A, B].concat();
         assert_eq!(ids_of(&input), vec![vec!["D4"], vec![]]);
         let body_mentions =
-            b"POST /a HTTP/1.1\r\nContent-Length: 30\r\n\r\nExpect: x\r\nHTTP/1.0 \r\n";
+            b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 30\r\n\r\nExpect: x\r\nHTTP/1.0 \r\n";
         assert_eq!(ids_of(body_mentions), vec![Vec::<&str>::new()]);
     }
 
@@ -465,7 +469,7 @@ mod tests {
 
     #[test]
     fn transfer_encoding_marks_unknown_framing() {
-        let h = heads(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+        let h = heads(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
         assert_eq!(h.framing_unknown_after, Some(0));
         assert!(heads(A).framing_unknown_after.is_none());
     }
@@ -512,7 +516,8 @@ mod tests {
     #[test]
     fn expect_in_later_request_does_not_exempt_earlier_reject() {
         // 要求 0 の欠落（実バグ相当）は、要求 1 の Expect では免除されない。
-        let input = b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\nExpect: x\r\n\r\n";
+        let input =
+            b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\nExpect: x\r\n\r\n";
         let h = heads(input);
         let theirs = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
         assert_eq!(
@@ -524,7 +529,8 @@ mod tests {
         );
         // 要求の境界を消した入力では要求 0 に Expect が混ざり免除される。fuzz ハーネスの
         // D16 候補で境界を消す除去を許可リスト判定に使わない理由。
-        let merged = b"GET /a HTTP/1.1\r\nGET /b HTTP/1.1\r\nExpect: x\r\n\r\n";
+        let merged =
+            b"GET /a HTTP/1.1\r\nHost: h\r\nGET /b HTTP/1.1\r\nHost: h\r\nExpect: x\r\n\r\n";
         assert_eq!(
             hyper_verdict(&heads(merged), &[], true, &theirs, false),
             Verdict::Exempt
@@ -549,7 +555,7 @@ mod tests {
 
     #[test]
     fn d5_attributes_to_previous_request_only_for_stop_kinds() {
-        let input = b"GET /a HTTP/1.0\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let input = b"GET /a HTTP/1.0\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n";
         let h = heads(input);
         let ours = vec!["GET /a body=".to_string()];
         let theirs = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
@@ -570,7 +576,7 @@ mod tests {
 
     #[test]
     fn d7_content_resyncs_and_later_difference_is_detected() {
-        let input = b"GET /a\xff HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let input = b"GET /a\xff HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n";
         let h = heads(input);
         let ours = vec!["GET /a body=".to_string(), "GET /b body=".to_string()];
         let mut theirs = vec!["GET /a2 body=".to_string(), "GET /b body=".to_string()];
@@ -625,7 +631,7 @@ mod tests {
             }
         );
         // 陰性対照: D7 の当たらない要求の内容の差は入口で弾かれる。
-        let plain = b"POST /a HTTP/1.1\r\n\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let plain = b"POST /a HTTP/1.1\r\nHost: h\r\n\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n";
         let ours_plain = vec!["POST /a body=".to_string()];
         assert_eq!(
             hyper_verdict(
@@ -666,7 +672,7 @@ mod tests {
     #[test]
     fn d17_matches_only_repeated_or_malformed_host() {
         for lines in [
-            "",
+            "Host: h\r\n",
             "Host:\r\n",
             "Host: a_b:80\r\n",
             "Host: [::1]:80\r\n",
@@ -698,6 +704,62 @@ mod tests {
                 Verdict::Exempt
             );
         }
+    }
+
+    #[test]
+    fn d19_matches_only_http11_without_host() {
+        for (input, want) in [
+            ("GET / HTTP/1.1\r\n\r\n", true),
+            ("GET / HTTP/1.1\r\nHosts: a\r\nX-Host: a\r\n\r\n", true),
+            ("GET / HTTP/1.1\r\nHost: x\r\n\r\n", false),
+            ("GET / HTTP/1.1\r\nHost:\r\n\r\n", false),
+            ("GET / HTTP/1.0\r\n\r\n", false),
+        ] {
+            assert_eq!(
+                ids_of(input.as_bytes()) == vec![vec!["D19"]],
+                want,
+                "{input:?}"
+            );
+        }
+    }
+
+    /// D19 は、パーサが `Host` の欠落で拒否するときにだけ当たる。
+    #[test]
+    fn d19_agrees_with_the_parser() {
+        use fandhe_backend_http::request::parse_request_head;
+        for version in ["1.0", "1.1"] {
+            for lines in ["", "Host: a\r\n", "Hosts: a\r\n", "X-Host: a\r\n"] {
+                let raw = format!("GET / HTTP/{version}\r\n{lines}\r\n");
+                assert_eq!(
+                    request_ids(&heads(raw.as_bytes()).reqs[0]).contains(&"D19"),
+                    parse_request_head(raw.as_bytes()).is_err(),
+                    "{raw:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn d19_exempts_only_a_reject_or_err_only_difference() {
+        let input = b"GET / HTTP/1.1\r\n\r\n";
+        let (ours, err) = ours_of(input);
+        assert_eq!((ours.as_slice(), err), (&[][..], true));
+        let theirs = vec!["GET / body=".to_string()];
+        let h = heads(input);
+        assert_eq!(
+            hyper_verdict(&h, &ours, err, &theirs, false),
+            Verdict::Exempt
+        );
+        let both = vec!["GET / body=".to_string()];
+        let mut changed = both.clone();
+        changed[0].push('x');
+        assert_eq!(
+            hyper_verdict(&h, &both, false, &changed, false),
+            Verdict::NotExempt {
+                at: 0,
+                kind: Kind::Content
+            }
+        );
     }
 
     #[test]
@@ -756,7 +818,12 @@ mod tests {
         assert_eq!((ours.as_slice(), err), (&[][..], true));
         assert_eq!(only_fandhe_errs(&first, &[]), Verdict::Exempt);
 
-        let second = [b"GET /a HTTP/1.1\r\n\r\n\r\r\n\r\n", PREFACE, b"rest"].concat();
+        let second = [
+            b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n\r\r\n\r\n",
+            PREFACE,
+            b"rest",
+        ]
+        .concat();
         let (ours, err) = ours_of(&second);
         assert_eq!((ours.len(), err), (1, true));
         assert_eq!(
@@ -773,7 +840,7 @@ mod tests {
             blank.to_vec(),
             [blank, &b"x"[..], PREFACE].concat(),
             [blank, &b" "[..], PREFACE].concat(),
-            [blank, &b"GET /a HTTP/1.1\r\n\r\n"[..], PREFACE].concat(),
+            [blank, &b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n"[..], PREFACE].concat(),
             [blank, &b"pri * http/2.0\r\n\r\nsm\r\n\r\n"[..]].concat(),
         ];
         // 前置きが途中で終わるか、1 バイトでも違えば当たらない。
@@ -794,7 +861,7 @@ mod tests {
 
         // 本文の中の前置きは見ない。
         let body = [
-            b"POST /a HTTP/1.1\r\nContent-Length: 24\r\n\r\n",
+            b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 24\r\n\r\n",
             PREFACE,
             b"\r\r\n\r\n",
         ]

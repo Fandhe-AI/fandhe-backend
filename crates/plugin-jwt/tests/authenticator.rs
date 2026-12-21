@@ -61,7 +61,7 @@ fn policy(skew: u64) -> JwtPolicy {
 }
 
 fn head(token: &str) -> RequestHead {
-    let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+    let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
     match parse_request_head(raw.as_bytes()).unwrap() {
         ParseOutcome::Complete { head, .. } => head,
         ParseOutcome::Incomplete => unreachable!(),
@@ -199,7 +199,7 @@ fn failures_are_not_cached() {
 fn missing_header_is_missing_token() {
     let shared = SharedKeySet::new(KeySet::empty());
     let a = auth(&shared, 0);
-    let raw = b"GET / HTTP/1.1\r\n\r\n";
+    let raw = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
     let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else {
         panic!()
     };

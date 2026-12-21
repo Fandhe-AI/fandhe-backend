@@ -26,7 +26,7 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
 #[tokio::test]
 async fn openapi_json_path_is_404_when_feature_disabled() {
     let server = Server::new();
-    let request = b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }
@@ -34,7 +34,7 @@ async fn openapi_json_path_is_404_when_feature_disabled() {
 #[tokio::test]
 async fn openapi_yaml_path_is_404_when_feature_disabled() {
     let server = Server::new();
-    let request = b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }

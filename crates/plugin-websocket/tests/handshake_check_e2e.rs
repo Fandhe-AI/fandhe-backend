@@ -272,7 +272,7 @@ async fn non_final_rejection_is_reported_even_if_the_response_is_not_sent() {
 /// 受け入れ基準 2: フックからパスパラメータを参照できる。
 #[tokio::test]
 async fn hook_observes_path_parameter_and_rejects_unknown_id() {
-    let known = b"GET /devtools/page/KNOWN HTTP/1.1\r\n\
+    let known = b"GET /devtools/page/KNOWN HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -325,7 +325,7 @@ async fn hook_observes_path_parameter_and_rejects_unknown_id() {
 
 #[tokio::test]
 async fn hook_rejects_unknown_path_parameter() {
-    let unknown = b"GET /devtools/page/UNKNOWN HTTP/1.1\r\n\
+    let unknown = b"GET /devtools/page/UNKNOWN HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -380,7 +380,7 @@ async fn hook_rejects_unknown_path_parameter() {
 /// 受け入れ基準 2: フックからリクエストヘッダ（`Origin`）を参照できる。
 #[tokio::test]
 async fn hook_observes_origin_header_and_rejects_disallowed_origin() {
-    let disallowed = b"GET /ws HTTP/1.1\r\n\
+    let disallowed = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
         Origin: https://evil.example\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
@@ -486,7 +486,7 @@ async fn hook_observes_injected_peer_addr() {
 /// RFC 違反の要求は受理判定フックより先に 400/426 で落ち、フックは呼ばれない。
 #[tokio::test]
 async fn rfc_violation_is_rejected_before_handshake_check_runs() {
-    let bad_version = b"GET /ws HTTP/1.1\r\n\
+    let bad_version = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
