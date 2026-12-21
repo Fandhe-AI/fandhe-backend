@@ -112,20 +112,48 @@ scan_lint_allows() {
         for (k = count(buf); k > 0; k--) print start
         pending = 0
     }
-    function strip(line,   out, i, a, b) {
-        out = ""
-        while (1) {
+    # コメントと文字列・文字リテラルの中身を除く（文字列内の /* や // をコメント開始と誤認しない）。
+    # 状態 inblk（ブロックコメント）・instr（通常文字列）・inraw（生文字列、hashes は # の列）は行をまたぐ。
+    function strip(line,   out, i, n, c, d, j, h, p) {
+        out = ""; n = length(line); i = 1
+        while (i <= n) {
+            c = substr(line, i, 1); d = substr(line, i, 2)
             if (inblk) {
-                i = index(line, "*/")
-                if (!i) return out
-                line = substr(line, i + 2)
-                inblk = 0
+                if (d == "*/") { inblk = 0; i += 2 } else i++
+                continue
             }
-            a = index(line, "/*"); b = index(line, "//")
-            if (b > 0 && (a == 0 || b < a)) return out substr(line, 1, b - 1)
-            if (a > 0) { out = out substr(line, 1, a - 1); line = substr(line, a + 2); inblk = 1; continue }
-            return out line
+            if (instr) {
+                if (c == "\\") i += 2
+                else { if (c == "\"") instr = 0; i++ }
+                continue
+            }
+            if (inraw) {
+                if (c == "\"" && substr(line, i + 1, length(hashes)) == hashes) { inraw = 0; i += 1 + length(hashes); continue }
+                i++
+                continue
+            }
+            if (d == "//") break
+            if (d == "/*") { inblk = 1; i += 2; continue }
+            if (c == "\"") { instr = 1; i++; continue }
+            if (c == "r" || (c == "b" && substr(line, i + 1, 1) == "r")) {
+                p = (i > 1) ? substr(line, i - 1, 1) : " "
+                if (p !~ /[A-Za-z0-9_]/) {
+                    j = i + (c == "b" ? 2 : 1); h = ""
+                    while (substr(line, j, 1) == "#") { h = h "#"; j++ }
+                    if (substr(line, j, 1) == "\"") { inraw = 1; hashes = h; i = j + 1; continue }
+                }
+            }
+            if (c == "\047") {
+                # 文字リテラル（x / エスケープ付き）だけ飛ばす。ライフタイムはそのまま通す
+                if (substr(line, i + 2, 1) == "\047") { i += 3; continue }
+                if (substr(line, i + 1, 1) == "\\") {
+                    j = index(substr(line, i + 2), "\047")
+                    if (j > 0 && j <= 12) { i += 2 + j; continue }
+                }
+            }
+            out = out c; i++
         }
+        return out
     }
     {
         s = strip($0)
