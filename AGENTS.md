@@ -195,6 +195,8 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
 既存の `Handler::handle` のみの実装は無変更でコンパイル・従来どおりの
 `Content-Length` 応答を維持する（後方互換）。
 
+- `Router` には `RouterStreamingExt::route_streaming` / `route_param_streaming` でストリーミングルートを
+  登録できる（`Router` を包む独自 `Handler` は `handle_streaming` も内側へ委譲する）。
 - producer 側の典型パターンは `StreamingResponse::channel` で得た `BodyWriter` を
   `tokio::spawn` した非同期タスクへ move し、`send` / `finish` を呼ぶこと
   （`Handler::handle_streaming` の doc test を参照）。`BodyWriter::send` は

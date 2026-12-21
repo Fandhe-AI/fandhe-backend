@@ -102,6 +102,12 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 ルーティング意味論は `crates/routes` 側の責務のまま）。`Router` 自体の API は
 [router-api.md](./router-api.md) を参照。
 
+`Router` の `handle_streaming` は、拡張 trait `RouterStreamingExt`（sealed）の
+`route_streaming` / `route_param_streaming` で登録したストリーミングルートに一致した要求だけ
+`Some(StreamingResponse)` を返す。それ以外は `None` で通常の `handle` に進む。
+`Router` を包む独自の `Handler` は `handle_streaming` も内側へ委譲すること
+（[ストリーミングガイド](../guide/streaming.md)）。
+
 ### 2.5 `streaming` モジュール
 
 レスポンス側 chunked ストリーミング送信の opt-in API。使い方の詳細は

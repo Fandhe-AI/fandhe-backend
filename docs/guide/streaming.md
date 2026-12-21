@@ -12,9 +12,49 @@ fandhe-backend は、レスポンス body を一括ではなく逐次送信す�
 （`handle_streaming` の既定実装は常に `None` を返し、従来どおり `Content-Length`
 一括応答になる。後方互換）。
 
-## 基本形: `handle_streaming` + producer タスク
+## 基本形: `Router::route_streaming` + producer タスク
 
-`handle_streaming` が `Some(StreamingResponse)` を返すと、コアの書き出しループは
+`Router` には、自作の `Handler` で包まずにストリーミングのルートを登録できる。
+`fandhe_backend_core::RouterStreamingExt` の `route_streaming`（静的パス）と
+`route_param_streaming`（`{name}`・末尾 `{*name}`）を使う。ハンドラは同期で `StreamingResponse` を返し、
+非同期の処理は `tokio::spawn` した producer タスクが担う。
+
+```rust,no_run
+use fandhe_backend_core::{RouterStreamingExt, StreamingResponse};
+use fandhe_backend_routes::Router;
+
+let router = Router::new()
+    .route_streaming("GET", "/events", |_head, _body| {
+        let (response, writer) = StreamingResponse::channel(200, Some("text/event-stream"), 4);
+        tokio::spawn(async move {
+            writer.send(b"data: hello\n\n".to_vec()).await.ok();
+            writer.finish().await.ok();
+        });
+        response
+    })
+    .route_param_streaming("GET", "/logs/{id}", |_head, params, _body| {
+        let (response, writer) = StreamingResponse::channel(200, Some("text/plain"), 4);
+        let id = params.get("id").unwrap_or("").to_owned();
+        tokio::spawn(async move {
+            writer.send(id.into_bytes()).await.ok();
+            writer.finish().await.ok();
+        });
+        response
+    })
+    .unwrap();
+```
+
+ルートの規則は通常のルートと同じ。静的 → パラメータ（登録順）の優先順位、`HEAD` の `GET` への委譲
+（ヘッダだけを送る）、405 の `Allow`（ストリーミングルートの method も入る）、`options_fallback`、
+`merge` の重複検出、同じ (method, path) の再登録の後勝ちは、種類（通常・ストリーミング）をまたいで働く。
+`fallback` はストリーミングにできない。ストリーミングを使わない `Router` の性能は変わらない。
+
+`Router` を包む独自のハンドラは、`handle` だけでなく `handle_streaming` も内側の `Router` へ委譲する。
+委譲しないと、ストリーミングルートに当たった要求は `Router::dispatch` が 500 にする（通常の応答として完了させない）。
+
+### 独自 `Handler` で使う場合
+
+`Router` を使わず、`handle_streaming` を自分で実装してもよい。`handle_streaming` が `Some(StreamingResponse)` を返すと、コアの書き出しループは
 通常の一括応答経路の代わりに chunked framing で逐次送信する。典型パターンは
 `StreamingResponse::channel` で得た `BodyWriter` を `tokio::spawn` した producer
 タスクへ move し、producer がデータ生成の都合に合わせて `send` / `finish` を呼ぶ
@@ -46,6 +86,8 @@ impl Handler for StreamingHandler {
     }
 }
 ```
+
+ここから先の説明は、どちらの登録方法にも当てはまる。
 
 `Content-Type` が不要なら既定容量（8）の `StreamingResponse::new(status)` も使える。
 
@@ -185,6 +227,9 @@ body 送出ループへ入らず、ヘッド送出のみで応答を完了させ
 | 契約 | async（`HandlerFuture` を返す） | 同期のまま（チャネルを組み立てて即座に返り、非同期 I/O は producer タスクが担う） |
 | 適する用途 | 通常の API 応答・小さな body | SSE・大きな逐次生成 body・長時間処理の進捗通知 |
 | レスポンス後処理型プラグイン（CORS ヘッダ付与・gzip 圧縮） | 適用される（`finalize_response`） | CORS ヘッダ付与は適用される（`finalize_streaming_head`）。gzip 圧縮は既定では適用されず、`CompressionConfigBuilder::compress_streaming(true)` の明示 opt-in 時のみチャンク単位で適用される（`prepare_streaming_compression`、HTTP/1.1 chunked 経路限定） |
+
+`Router` のストリーミングルートも `handle_streaming` として働くため、上の表のとおり扱われる。
+通常のルートへ届く要求は、ストリーミングルートがある `Router` では照合が 1 回増えるだけで、確保は増えない。
 
 評価順序にも注意する。パスインターセプト型プラグイン（graphql / openapi /
 static 等）が処理を完結させなかった場合にのみ `handle_streaming` が確認され、

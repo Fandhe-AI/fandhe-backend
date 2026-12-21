@@ -11,6 +11,10 @@
 
 ### Added
 
+- `fandhe-backend-core`: `Router` にストリーミング応答のルートを登録する拡張 trait `RouterStreamingExt`（`route_streaming` / `route_param_streaming`）を追加しました（#1427）。
+  自作の `Handler` で `Router` を包まずに、静的パスと `{name}`・末尾 `{*name}` のパスへ登録できます。優先順位・405 の `Allow`・`HEAD` の `GET` への委譲・`merge` の重複検出は通常のルートと同じです。
+- `fandhe-backend-routes`: ストリーミングルートの低水準 API `Router::route_streaming_erased` / `route_param_streaming_erased` / `dispatch_streaming` と、型 `StreamingPayload` / `StreamingRouteHandler` を追加しました（#1427）。
+  routes は tokio に依存できないため戻り値を型消去しています。通常は core の `RouterStreamingExt` を使ってください。
 - `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
   先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
 - `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
@@ -29,6 +33,10 @@
 
 ### Changed
 
+- `fandhe-backend-core`: `Router` を `Server::handler` へ直接登録したとき、`Handler::handle_streaming` が働くようになりました（#1427）。
+  `RouterStreamingExt` で登録したストリーミングルートに一致する要求だけ `Some` を返し、他は従来どおり `handle` に進みます。ストリーミングルートが無い `Router` の動作と性能は変わりません。
+- `fandhe-backend-routes`: `Router::dispatch` がストリーミングルートに当たると 500 を返します（#1427）。
+  `Router` を包む独自の `Handler` は `handle_streaming` も内側へ委譲してください。
 - `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path を debug ビルドのみ標準エラー出力へ警告するようになりました（panic しません。登録は行います、#1428）。
   対応: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録できますが、`dispatch` は % デコードをしないため、% エンコードした要求にだけ一致し、生の `{` `}` を送るクライアントには一致しません。
   release ビルドは検査も警告もしません。

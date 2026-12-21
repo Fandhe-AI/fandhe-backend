@@ -389,6 +389,16 @@ impl Handler for fandhe_backend_routes::Router {
         self.dispatch(head, body)
     }
 
+    /// [`RouterStreamingExt`] で登録したストリーミングルートに一致する要求だけ `Some` を返す。
+    /// 他は `None` で、通常の [`Self::handle`]（`dispatch`）に任せる。
+    fn handle_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingResponse> {
+        // 型が違う（低水準 API に別の型を登録した）ときは `None` にし、`dispatch` の 500 に任せる。
+        self.dispatch_streaming(head, body)?
+            .downcast::<StreamingResponse>()
+            .ok()
+            .map(|boxed| *boxed)
+    }
+
     /// 印のある要求を `dispatch` が `options_fallback` だけへ渡す。印のない要求は受けない。
     fn handle_exempt_preflight(
         &self,
@@ -397,6 +407,124 @@ impl Handler for fandhe_backend_routes::Router {
         head.extensions()
             .contains::<CorsPreflight>()
             .then(|| self.dispatch(head, &[]))
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for fandhe_backend_routes::Router {}
+}
+
+/// `Router` にストリーミング応答（[`StreamingResponse`]）のルートを登録する拡張 trait。
+///
+/// `Router` を自作の [`Handler`] で包まずに、パスごとにストリーミングのハンドラを登録できる。
+/// ルートの規則（静的 → パラメータは登録順 → `HEAD` は `GET` へ委譲 → fallback、405 の `Allow`、
+/// `options_fallback`、`merge` の重複検出）は通常のルートと同じ。fallback はストリーミングに
+/// できない。ハンドラは同期で `StreamingResponse` を返し、非同期の処理は producer タスクを
+/// `tokio::spawn` して担わせる。
+///
+/// `Router` を `Server::handler` へ直接登録すると `handle_streaming` が働く。`Router` を包む
+/// 独自のハンドラは `handle_streaming` も内側へ委譲すること（しないと 500 になる）。
+///
+/// 後からメソッドを足しても互換を保てるよう sealed にしている。
+///
+/// ```
+/// use fandhe_backend_core::{Handler, RouterStreamingExt, StreamingResponse};
+/// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+/// use fandhe_backend_routes::Router;
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let router = Router::new()
+///     .route_streaming("GET", "/events", |_head, _body| {
+///         let (response, writer) = StreamingResponse::channel(200, Some("text/plain"), 4);
+///         tokio::spawn(async move {
+///             writer.send(b"hello".to_vec()).await.ok();
+///             writer.finish().await.ok();
+///         });
+///         response
+///     })
+///     .route_param_streaming("GET", "/logs/{id}", |_head, params, _body| {
+///         let (response, writer) = StreamingResponse::channel(200, Some("text/plain"), 4);
+///         let id = params.get("id").unwrap_or("").to_owned();
+///         tokio::spawn(async move {
+///             writer.send(id.into_bytes()).await.ok();
+///             writer.finish().await.ok();
+///         });
+///         response
+///     })
+///     .unwrap();
+///
+/// let head = |raw: &[u8]| match parse_request_head(raw).unwrap() {
+///     ParseOutcome::Complete { head, .. } => head,
+///     ParseOutcome::Incomplete => unreachable!(),
+/// };
+/// assert!(router.handle_streaming(&head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n"), b"").is_some());
+/// assert!(router.handle_streaming(&head(b"GET /logs/7 HTTP/1.1\r\nHost: h\r\n\r\n"), b"").is_some());
+/// // 登録していないパスは `None`（通常の `handle` が 404 を返す）。
+/// assert!(router.handle_streaming(&head(b"GET /other HTTP/1.1\r\nHost: h\r\n\r\n"), b"").is_none());
+/// # }
+/// ```
+pub trait RouterStreamingExt: sealed::Sealed + Sized {
+    /// `method` + `path`（静的パス）に完全一致する要求を、ストリーミングの `handler` へ委譲する。
+    /// 不正な `path` は [`fandhe_backend_routes::Router::route`] と同じく debug ビルドで警告する。
+    #[must_use]
+    fn route_streaming(
+        self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: impl Fn(&RequestHead, &[u8]) -> StreamingResponse + Send + Sync + 'static,
+    ) -> Self;
+
+    /// `method` + `pattern`（`{name}`・末尾 `{*name}` を含む）に一致する要求を、
+    /// ストリーミングの `handler` へ委譲する。`pattern` が不正なら `Err`。
+    fn route_param_streaming(
+        self,
+        method: impl Into<String>,
+        pattern: impl Into<String>,
+        handler: impl Fn(
+            &RequestHead,
+            &fandhe_backend_routes::PathParams<'_>,
+            &[u8],
+        ) -> StreamingResponse
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<Self, fandhe_backend_routes::RoutePatternError>;
+}
+
+impl RouterStreamingExt for fandhe_backend_routes::Router {
+    fn route_streaming(
+        self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: impl Fn(&RequestHead, &[u8]) -> StreamingResponse + Send + Sync + 'static,
+    ) -> Self {
+        self.route_streaming_erased(
+            method,
+            path,
+            Box::new(move |head, _params, body| Box::new(handler(head, body))),
+        )
+    }
+
+    fn route_param_streaming(
+        self,
+        method: impl Into<String>,
+        pattern: impl Into<String>,
+        handler: impl Fn(
+            &RequestHead,
+            &fandhe_backend_routes::PathParams<'_>,
+            &[u8],
+        ) -> StreamingResponse
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<Self, fandhe_backend_routes::RoutePatternError> {
+        self.route_param_streaming_erased(
+            method,
+            pattern,
+            Box::new(move |head, params, body| Box::new(handler(head, params, body))),
+        )
     }
 }
 
