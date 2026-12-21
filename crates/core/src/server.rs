@@ -3175,33 +3175,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // （`BoundServer::run_until` の doc「上限超過時は強制クローズ」）
             // を過ぎても動き続けうる。shutdown 後の新規 Upgrade は 503 で
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
-            if shutdown_flag.load(Ordering::Relaxed) {
-                // 書き終えたときだけ、未読の入力を読み捨ててから閉じる
-                // （RST で 503 を失わないため。書けなかったときは読み捨てない）。
-                let responded = write_response(
-                    &mut stream,
-                    sleep.as_mut(),
-                    connection_started_at,
-                    server.max_connection_lifetime,
-                    None,
-                    &serialize_close_with_date(&Response::empty(503)),
-                )
-                .await
-                .is_ok();
-                if responded {
-                    close_gracefully(
-                        &mut stream,
-                        sleep.as_mut(),
-                        server,
-                        connection_started_at,
-                        buf,
-                        send_buf,
-                    )
-                    .await;
-                }
-                return;
-            }
-
+            let shutting_down = shutdown_flag.load(Ordering::Relaxed);
             // 長時間接続へ委譲する前に、パイプライン済みの可能性がある残余
             // バイト列（次リクエストの先頭・WebSocket の先行フレーム等）を
             // 退避してからコア側の読み取りバッファを明示的に解放する
@@ -3213,26 +3187,32 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
             // `WebSocketStream::from_partially_read` へそのまま渡す
             // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
-            let leftover = buf.unread().to_vec();
-            // 501 で閉じるときに未読を読み捨てるかの判定（`buf` は委譲前に解放する）。
-            let had_unread = !leftover.is_empty();
+            // shutdown 後は委譲しないため退避しない。
+            let had_unread = !buf.unread().is_empty();
+            let leftover = if shutting_down {
+                Vec::new()
+            } else {
+                buf.unread().to_vec()
+            };
             drop(buf);
             // 以降このループ反復では `send_buf` も読まない（両分岐とも
             // `return` する）ため、`buf` と同様に明示的な `drop` で意図を
             // 示す（イシュー #584）。
             drop(send_buf);
-            match crate::plugin::try_handle_upgrade(
-                stream,
-                &request.head,
-                leftover,
-                server,
-                &mut permit,
-                cancel,
-                peer_addr,
-            )
-            .await
-            {
-                Some(mut stream) => {
+            let (mut stream, status) = if shutting_down {
+                (stream, 503)
+            } else {
+                match crate::plugin::try_handle_upgrade(
+                    stream,
+                    &request.head,
+                    leftover,
+                    server,
+                    &mut permit,
+                    cancel,
+                    peer_addr,
+                )
+                .await
+                {
                     // websocket feature 無効時、または `UpgradeHandler` が
                     // マッチしたのに対応する Upgrade 型プラグインが未登録の
                     // 場合、委譲先がない状態を黙って落とさず 501 で明示的に
@@ -3244,30 +3224,33 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     // 対になる on_response が呼ばれない非対称が生じる点は
                     // 意図的な仕様であり、Middleware 実装側は「on_request が
                     // 必ず on_response を伴う」と仮定しないこと。
-                    let responded = write_response(
-                        &mut stream,
-                        sleep.as_mut(),
-                        connection_started_at,
-                        server.max_connection_lifetime,
-                        None,
-                        &serialize_close_with_date(&Response::empty(501)),
-                    )
-                    .await
-                    .is_ok();
-                    if responded {
-                        crate::linger::close_after_response(
-                            &mut stream,
-                            sleep.as_mut(),
-                            linger_budget(server, connection_started_at),
-                            server.linger_max_bytes,
-                            had_unread,
-                        )
-                        .await;
-                    }
-                    return;
+                    Some(stream) => (stream, 501),
+                    None => return,
                 }
-                None => return,
+            };
+            // 503・501 とも、書き終えたときだけ未読の入力を読み捨ててから閉じる
+            // （RST で応答を失わないため。書けなかったときは読み捨てない）。
+            let responded = write_response(
+                &mut stream,
+                sleep.as_mut(),
+                connection_started_at,
+                server.max_connection_lifetime,
+                None,
+                &serialize_close_with_date(&Response::empty(status)),
+            )
+            .await
+            .is_ok();
+            if responded {
+                crate::linger::close_after_response(
+                    &mut stream,
+                    sleep.as_mut(),
+                    linger_budget(server, connection_started_at),
+                    server.linger_max_bytes,
+                    had_unread,
+                )
+                .await;
             }
+            return;
         }
 
         // ユーザー向けインターセプト拡張点（`Interceptor::intercept`、イシュー

@@ -876,6 +876,7 @@ mod tests {
             .await;
             assert_single_close_response(&rec.written, line);
             assert!(rec.ops.contains(&Op::Shutdown), "{line}: {:?}", rec.ops);
+            assert_eq!(rec.drained, 4999, "{line}: 探り読みの 1 バイトは捨てる");
 
             // 未読が無ければ待たずに閉じる。
             for tail in [Tail::Stall, Tail::Eof, Tail::Error] {

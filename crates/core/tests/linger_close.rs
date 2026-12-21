@@ -269,7 +269,11 @@ impl fandhe_backend_core::Handler for BigBody {
 /// 1 本目の要求の直後に、読まれない入力を続けて送り、応答を EOF まで読む。
 /// `first` の後ろへ `PIPELINED_BYTES` の入力を付ける（相手は読み捨てられるまで書き続ける）。
 fn pipeline_then_read(addr: SocketAddr, first: &[u8]) -> io::Result<Vec<u8>> {
-    let mut stream = connect(addr);
+    pipeline_on(connect(addr), first)
+}
+
+/// [`pipeline_then_read`] を、接続済みの `stream` で行う。
+fn pipeline_on(mut stream: TcpStream, first: &[u8]) -> io::Result<Vec<u8>> {
     let mut writer = stream.try_clone()?;
     let mut input = first.to_vec();
     input.extend_from_slice(b"GET /next HTTP/1.1\r\nHost: x\r\nX-Pad: ");
@@ -434,28 +438,31 @@ async fn large_response_is_delivered_whole_when_shutdown_closes_the_connection()
     task.await.unwrap().unwrap();
 }
 
+/// `Upgrade: x-test` の要求にだけ一致する。登録された Upgrade 型プラグインは無い。
+struct AnyUpgrade;
+impl fandhe_backend_core::UpgradeHandler for AnyUpgrade {
+    fn name(&self) -> &'static str {
+        "x-test"
+    }
+    fn matches(&self, head: &fandhe_backend_http::request::RequestHead) -> bool {
+        head.headers()
+            .any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && value == "x-test")
+    }
+}
+
+const UPGRADE_REQUEST: &[u8] =
+    b"GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: x-test\r\nConnection: Upgrade\r\n\r\n";
+
 /// 委譲先が無い Upgrade 要求（501）でも、未読の入力を残した相手に応答全体が届く。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn upgrade_without_target_gets_the_complete_501_with_unread_input() {
-    struct AnyUpgrade;
-    impl fandhe_backend_core::UpgradeHandler for AnyUpgrade {
-        fn name(&self) -> &'static str {
-            "x-test"
-        }
-        fn matches(&self, head: &fandhe_backend_http::request::RequestHead) -> bool {
-            head.headers()
-                .any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && value == "x-test")
-        }
-    }
     let server = Server::new()
         .upgrade_handler(AnyUpgrade)
         .linger_timeout(AMPLE_LINGER);
     let (addr, stop, task) = start(server).await;
     tokio::task::spawn_blocking(move || {
         for round in 0..5 {
-            let request =
-                b"GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: x-test\r\nConnection: Upgrade\r\n\r\n";
-            let bytes = pipeline_then_read(addr, request)
+            let bytes = pipeline_then_read(addr, UPGRADE_REQUEST)
                 .unwrap_or_else(|e| panic!("round={round}: 応答の前に接続が切れた: {e}"));
             assert_empty_error(&format!("501 round={round}"), "501", bytes);
         }
@@ -463,5 +470,54 @@ async fn upgrade_without_target_gets_the_complete_501_with_unread_input() {
     .await
     .unwrap();
     let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+/// shutdown 後の Upgrade 要求（503）でも、未読の入力を残した相手に応答全体が届く。
+///
+/// shutdown 前に 1 往復して待ち状態にした keep-alive 接続へ、shutdown 後に Upgrade 要求を送る。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upgrade_after_shutdown_gets_the_complete_503_with_unread_input() {
+    let server = Server::new()
+        .upgrade_handler(AnyUpgrade)
+        .linger_timeout(AMPLE_LINGER)
+        .shutdown_grace_period(GUARD);
+    let (addr, stop, task) = start(server).await;
+    let streams = tokio::task::spawn_blocking(move || {
+        (0..5)
+            .map(|_| {
+                let mut stream = connect(addr);
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                    .unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                assert!(head.starts_with(b"HTTP/1.1 404 "), "{head:?}");
+                stream
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap();
+    let _ = stop.send(());
+    // 停止が新しい接続の拒否として見えるまで待つ。
+    let deadline = Instant::now() + GUARD;
+    while TcpStream::connect(addr).is_ok() {
+        assert!(Instant::now() < deadline, "停止が見えない");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::task::spawn_blocking(move || {
+        for (round, stream) in streams.into_iter().enumerate() {
+            let bytes = pipeline_on(stream, UPGRADE_REQUEST)
+                .unwrap_or_else(|e| panic!("round={round}: 応答の前に接続が切れた: {e}"));
+            assert_empty_error(&format!("503 round={round}"), "503", bytes);
+        }
+    })
+    .await
+    .unwrap();
     task.await.unwrap().unwrap();
 }
