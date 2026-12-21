@@ -111,6 +111,7 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 |-------------|---------------|------|
 | `StreamingResponse::new` | `fn (u16) -> (StreamingResponse, BodyWriter)` | 既定チャネル容量（8）でストリーミング応答を組み立てる |
 | `StreamingResponse::channel` | `fn (u16, Option<&'static str>, usize) -> (StreamingResponse, BodyWriter)` | status / Content-Type / bounded mpsc 容量を明示指定。容量 `0` は `1` に切り上げ |
+| `StreamingResponse::with_header` | `fn (self, impl Into<String>, impl Into<String>) -> Result<Self, HeaderError>` | 任意ヘッダを chunked ヘッドへ追加。検査と `HeaderError` は `Response::with_header` と同じ。`Transfer-Encoding` / `Content-Length` / `Connection` は `ReservedName`。同名は追記。`channel` の Content-Type が優先。`map_response` の前に適用 |
 | `StreamingResponse::status` | 公開フィールド `pub status: u16` | 応答ステータスコード |
 | `BodyWriter::send` | `async fn (&self, Vec<u8>) -> Result<(), StreamClosed>` | 1 チャンク送出。チャネル満杯時はバックプレッシャで待機。空データはワイヤ無出力 |
 | `BodyWriter::finish` | `async fn (self) -> Result<(), StreamClosed>` | 正常終端。`self` 消費で「finish 後の send」を型で防ぐ |
@@ -149,6 +150,7 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 
 ## 4. セキュリティ観点
 
+- **`StreamingResponse::with_header` の値は呼び出し元が制限する**: ヘッダ数・値長に上限は無い。外部入力由来の値はサイズを制限し、`Set-Cookie` には `Cache-Control: no-store` を併用する。
 - **リソース枯渇（DoS）対策は多層**: 同時接続数（semaphore 強制、超過分は listen
   backlog → OS 拒否）・接続生存期間・接続あたりリクエスト数・body サイズ・
   読み取りタイムアウト（待機・ヘッドの `read_timeout` と本文の `body_read_timeout`）の

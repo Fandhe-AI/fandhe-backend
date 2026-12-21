@@ -12,6 +12,9 @@
 ### Added
 
 - `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
+- `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
+  名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
+  `Transfer-Encoding`・`Content-Length`・`Connection` はフレームワークが決めるため付けられません。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
@@ -83,6 +86,10 @@
 
 ### Fixed
 
+- `fandhe-backend-core`: 終了時（shutdown）に accept キューで待っていた接続を、応答なしの切断（RST）にせず、受け付けて応答（`Connection: close`）してから閉じるようになりました（#1420）。
+  回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。
+  要求を送らない接続が回収されると、shutdown はその接続が閉じるまで（最大 grace）待つことがあります。
+  per-core のワーカ停止による fail-fast では回収しません。
 - `fandhe-backend-core`: ストリーミングの無通信対策の案内を直しました（#1423）。空のチャンク（`BodyWriter::send(Vec::new())`）は
   ワイヤへ何も送らないため、接続の維持にも相手の切断の検知にも使えません。イベントがまばらな producer は、30 秒未満の間隔で
   実データを送ってください（SSE ではコメント行 `: ping\n\n`）。0.7.3 の変更履歴の案内はこれで置き換えます。動作は変わりません。

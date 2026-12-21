@@ -261,6 +261,15 @@ pub(crate) fn spawn_generation_drain<W: WorkerSet>(
     });
 }
 
+/// 最終 shutdown で listener の accept backlog をどう扱うか。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ShutdownBacklog {
+    /// 有界に回収して応答する（通常の shutdown）。
+    Serve,
+    /// 回収せず破棄する（per-core ワーカ停止の fail-fast）。
+    Discard,
+}
+
 /// 協調層。現行世代の `shutdown_flag` と [`GenerationCancel`]・`run_until` 全体で 1 個の
 /// [`SessionDrain`]・ワーカ集合を束ねる。grace 期限の計算は [`within_grace`] だけが行う。
 pub(crate) struct Coordinator<W: WorkerSet> {
@@ -347,22 +356,41 @@ impl<W: WorkerSet> Coordinator<W> {
         self.shutdown_flag = Arc::new(AtomicBool::new(false));
     }
 
-    /// 最終 graceful shutdown。`listener` は発火の後・permit 回収の前に drop する。
+    /// 最終 graceful shutdown。`listener` は発火と backlog 回収の後・permit 回収の前に drop する。
+    ///
+    /// `backlog` が [`ShutdownBacklog::Serve`] なら、drop 前に accept 待ちの接続を待たず
+    /// 有界（件数と permit）に回収して現行世代へ渡す。回収分も共通の grace 期限に従う。
     ///
     /// 戻り値は、`stop` の前に記録されていたワーカ停止（手順の途中で起きた停止を含む）。
-    pub(crate) async fn shutdown(mut self, listener: TcpListener) -> Option<usize> {
+    pub(crate) async fn shutdown(
+        mut self,
+        listener: TcpListener,
+        backlog: ShutdownBacklog,
+    ) -> Option<usize> {
         // accept 停止: 以降の keep-alive 判定を早期クローズ側へ倒す。
         self.shutdown_flag.store(true, Ordering::Relaxed);
+        // grace 期限は 1 点。backlog 回収・permit 回収・drain 完了待ちで共有し、待ちを積み増さない。
+        let deadline = grace_deadline(self.grace);
         // 現行世代のキャンセル発火（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
         self.cancel.fire();
         // WebRTC セッションの終端 drain。`cancel.fire()` と同じ位置で呼び発火順序を揃える。
         let drain_done = self.session_drain.fire_tracked(true);
         // 待たない構成（ワーカ数 1）では切り離したままにする（現行どおり）。
         let drain_done = W::AWAIT_SESSION_DRAIN_BEFORE_STOP.then_some(drain_done);
+        if backlog == ShutdownBacklog::Serve {
+            let drained = crate::server::drain_listener_backlog(
+                &listener,
+                &self.connection_limit,
+                crate::server::BACKLOG_DRAIN_LIMIT,
+                &*self.diagnostics,
+            )
+            .await;
+            for (stream, peer_addr, permit) in drained {
+                self.dispatch(stream, peer_addr, permit);
+            }
+        }
         drop(listener);
 
-        // grace 期限は 1 点。permit 回収と drain 完了待ちで共有し、待ちを積み増さない。
-        let deadline = grace_deadline(self.grace);
         // in-flight 完了待ち（grace 上限）。
         let drain_result = within_deadline(
             deadline,
@@ -507,6 +535,7 @@ mod tests {
     /// 順序を記録する偽のワーカ集合。`AWAIT` で `AWAIT_SESSION_DRAIN_BEFORE_STOP` を切り替える。
     struct Recorder<const AWAIT: bool> {
         log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+        spawned: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl<const AWAIT: bool> Recorder<AWAIT> {
@@ -528,6 +557,7 @@ mod tests {
             _shutdown_flag: &Arc<AtomicBool>,
             _cancel: UpgradeCancel,
         ) {
+            self.spawned.fetch_add(1, Ordering::SeqCst);
         }
         fn reap(&mut self) {}
         fn detach_generation(&mut self) -> Self::Generation {}
@@ -578,11 +608,14 @@ mod tests {
             drain,
             Recorder::<AWAIT> {
                 log: Arc::clone(&log),
+                spawned: Arc::default(),
             },
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let started = std::time::Instant::now();
-        coordinator.shutdown(listener).await;
+        coordinator
+            .shutdown(listener, ShutdownBacklog::Discard)
+            .await;
         let elapsed = started.elapsed();
         let recorded = log.lock().unwrap().clone();
         (recorded, elapsed)
@@ -610,5 +643,51 @@ mod tests {
         let (log, elapsed) = run_shutdown::<false>(Duration::from_secs(5), None).await;
         assert_eq!(log, ["join_all", "stop"]);
         assert!(elapsed < Duration::from_secs(1));
+    }
+
+    /// accept キューに `n` 件積んだ listener で shutdown し、`spawn` された回数を返す。
+    #[cfg(unix)]
+    async fn spawned_on_shutdown(n: usize, permits: usize, backlog: ShutdownBacklog) -> usize {
+        let server = Arc::new(crate::server::Server::new());
+        let spawned = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let drain = SessionDrain::new(&server);
+        let coordinator = Coordinator::new(
+            Arc::clone(&server),
+            Arc::new(Semaphore::new(permits)),
+            permits as u32,
+            Arc::new(AtomicBool::new(false)),
+            drain,
+            Recorder::<false> {
+                log: Arc::default(),
+                spawned: Arc::clone(&spawned),
+            },
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut clients = Vec::new();
+        for _ in 0..n {
+            clients.push(TcpStream::connect(addr).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        coordinator.shutdown(listener, backlog).await;
+        spawned.load(Ordering::SeqCst)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_serves_queued_backlog() {
+        assert_eq!(spawned_on_shutdown(3, 8, ShutdownBacklog::Serve).await, 3);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_after_worker_failure_discards_backlog() {
+        assert_eq!(spawned_on_shutdown(3, 8, ShutdownBacklog::Discard).await, 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_backlog_respects_permits() {
+        assert_eq!(spawned_on_shutdown(3, 2, ShutdownBacklog::Serve).await, 2);
     }
 }
