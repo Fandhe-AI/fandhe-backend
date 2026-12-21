@@ -28,7 +28,7 @@
 | 3 | `race_shutdown_or_accept` で shutdown > rebind > accept の優先順位を保つ | acceptor |
 | 4 | accept した接続を現行世代の `JoinSet` へ spawn（`handle_connection_with_permit`） | ワーカ |
 | 5 | rebind: 旧フラグを立てる → `drain_listener_backlog` で有界に drain → listener を差し替える → 旧 `JoinSet`・旧 `GenerationCancel` を切り離して `spawn_generation_drain` へ渡す → 新世代のフラグ | 協調層（listener の差し替えのみ acceptor） |
-| 6 | 最終 shutdown: `rebind_rx` を閉じる → `shutdown_flag` を true → `GenerationCancel::fire` → `SessionDrain::fire(true)` → listener を drop | 協調層 |
+| 6 | 最終 shutdown: `rebind_rx` を閉じる → `shutdown_flag` を true → `GenerationCancel::fire` → `SessionDrain::fire(true)` → （fail-fast 以外は）accept backlog を有界回収して現行世代へ渡す（期限は回収の前に 1 点で確定）→ listener を drop | 協調層 |
 | 7 | grace を上限に `acquire_many_owned(permit_total)` で permit を全回収する | 協調層 |
 | 8 | 超過したら `JoinSet::shutdown`（強制クローズ）→ `ShutdownGraceExceeded` を通知する | 協調層（強制クローズの実行はワーカ） |
 
@@ -96,7 +96,7 @@ N ワーカでも次の順序を契約にする。
 
 ### 5.3 rebind の世代 drain
 
-旧フラグを立てる → backlog を有界に drain する（`REBIND_BACKLOG_DRAIN_LIMIT`）→ listener を差し替える（acceptor の 1 か所）→ 全ワーカの旧世代 `JoinSet` を切り離す →
+旧フラグを立てる → backlog を有界に drain する（`BACKLOG_DRAIN_LIMIT`）→ listener を差し替える（acceptor の 1 か所）→ 全ワーカの旧世代 `JoinSet` を切り離す →
 drain タスク（`GenerationCancel::fire` → `SessionDrain::fire(false)` → 世代の期限まで待つ → 超過したら強制クローズ → `RebindDrainGraceExceeded`）。
 `run_until` をブロックしない性質を保つ（`rebind.md` 5.1）。
 
