@@ -1429,6 +1429,7 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 
 ### 決めたこと
 
+- **0 は構築時に `SendTimeoutError::Zero` で拒否する**（#1454、`with_ping_interval` と同じ fail-closed 方針）。
 - **上限は、書き込みが最初に待ちに入ってから、1 回の送信の全体が終わるまでで測る。** 13 節の `pong_timeout` と測り方をそろえ、相手の読む速さによらず同じ時間で
   終わるようにする。大きなメッセージを遅い回線へ送る利用者は上限を延ばす（doc に目安を書いた）。
 - **既定値は 120 秒。** 1 MiB（既定の `max_message_size`。Echo が返す最大）の送信は、送信バッファが先行する送信で

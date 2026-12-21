@@ -21,6 +21,11 @@
 
 ### Changed
 
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
+  `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
+  書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。
+  - 移行方法: 呼び出しに `?` または `.unwrap()` / `.expect()` を足してください。設定値が定数なら `.expect()` で足ります。
+  - 移行方法: これまで 0 を渡していた箇所（すぐに書き終わらない送信を待たずに閉じる使い方）は、短い正の値（例: 1 ミリ秒）にしてください。
 - `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
   テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
   バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。

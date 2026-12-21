@@ -41,7 +41,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 pub use config::{
     MAX_OUTBOUND_CAPACITY, MAX_READ_BUFFER_SIZE, MAX_SUBPROTOCOL_BYTES, MAX_SUBPROTOCOLS,
     MIN_READ_BUFFER_SIZE, OutboundCapacityError, PingIntervalError, ReadBufferSizeError,
-    SubprotocolError, WebSocketConfig,
+    SendTimeoutError, SubprotocolError, WebSocketConfig,
 };
 pub use error::WsError;
 pub use handler::BoxFuture;
