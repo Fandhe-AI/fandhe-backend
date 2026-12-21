@@ -30,6 +30,7 @@
 //! - 利用者が [`Response::with_header`] で `Date` を設定した場合はその値を優先し、重複させない
 
 use crate::date::HttpDate;
+use crate::request::HttpVersion;
 
 /// `Allow` ヘッダ用の検証済みメソッド集合（TASK-177 / #177）。
 ///
@@ -187,7 +188,7 @@ impl std::error::Error for RedirectError {
 pub struct Response {
     /// HTTP ステータスコード。
     pub status: u16,
-    /// レスポンスボディの生バイト列。1xx・204・304 では設定しても送らない（[`Response::serialize`] を参照）。
+    /// レスポンスボディの生バイト列。1xx・204・205・304 では設定しても送らない（[`Response::serialize`] を参照）。
     pub body: Vec<u8>,
     /// `Content-Type` ヘッダ値。`None` の場合はヘッダ自体を出力しない
     /// （TASK-1.4-2 / #70 時点の既定挙動を保つ）。[`Response::with_content_type`]
@@ -663,7 +664,8 @@ impl Response {
     /// が既定のため）。呼び出し元はコアループの `should_keep_alive` の判定結果をそのまま渡す。
     ///
     /// `Content-Length` と body を出力する。[`Response::is_bodyless_status`] が真なら body を書かず、
-    /// 1xx・204 では `Content-Length` も書かない（RFC 9110 8.6）。304 の `Content-Length` は、
+    /// 1xx・204 では `Content-Length` も書かない（RFC 9110 8.6）。205 は body を書かず、
+    /// `Content-Length: 0` を出す。304 の `Content-Length` は、
     /// `body` が空でないときだけ出す。200 で返す本文をそのまま渡すと、その長さになる。
     ///
     /// 要求のメソッドは受け取らないため、`HEAD` への応答でも body を書く。`crates/core` の接続ループは
@@ -775,11 +777,38 @@ impl Response {
         date: Option<&HttpDate>,
         out: &mut Vec<u8>,
     ) {
+        self.serialize_into_for_version(HttpVersion::Http11, keep_alive, date, out);
+    }
+
+    /// 要求の版に合わせて `Connection` を決める [`Response::serialize_into_with_date`]。
+    ///
+    /// HTTP/1.0 は接続を閉じるのが既定なので、維持するときは `Connection: keep-alive` を返す
+    /// （RFC 9112 9.3）。HTTP/1.1 では [`Response::serialize_into_with_date`] と同じ出力になる。
+    /// `version` は要求の版で、ステータス行は常に `HTTP/1.1`。
+    ///
+    /// ```
+    /// use fandhe_backend_http::request::HttpVersion;
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let mut buf = Vec::new();
+    /// Response::empty(200).serialize_into_for_version(HttpVersion::Http10, true, None, &mut buf);
+    /// assert_eq!(
+    ///     buf,
+    ///     b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"
+    /// );
+    /// ```
+    pub fn serialize_into_for_version(
+        &self,
+        version: HttpVersion,
+        keep_alive: bool,
+        date: Option<&HttpDate>,
+        out: &mut Vec<u8>,
+    ) {
         out.clear();
         // `Date: ` + 29 バイト + CRLF = 37 バイトぶんを先に見込み、`Date` 付きでも再確保を増やさない。
         let date_len = if date.is_some() { 37 } else { 0 };
         // body を持てない応答に body を書くと、次の応答の先頭と誤読される（レスポンス分割）。
-        let body: &[u8] = if Self::is_bodyless_status(self.status) {
+        let body: &[u8] = if Self::omits_content(self.status) {
             &[]
         } else {
             &self.body
@@ -794,11 +823,19 @@ impl Response {
         self.write_common_headers(out, date);
         if !forbids_content_length(self.status, self.body.len()) {
             out.extend_from_slice(b"Content-Length: ");
-            write_decimal(out, self.body.len());
+            // 304 は送らない本文の長さを残す。205 は送る本文がないので 0 になる。
+            let len = if self.status == 304 {
+                self.body.len()
+            } else {
+                body.len()
+            };
+            write_decimal(out, len);
             out.extend_from_slice(b"\r\n");
         }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
+        } else if version == HttpVersion::Http10 {
+            out.extend_from_slice(b"Connection: keep-alive\r\n");
         }
         out.extend_from_slice(b"\r\n");
         out.extend_from_slice(body);
@@ -862,11 +899,30 @@ impl Response {
         matches!(status, 100..=199 | 204 | 304)
     }
 
-    /// 最終応答に使えないステータス（200 未満）なら空の 500 へ置き換え、元のステータスを返す。
+    /// 本文を送らない応答（1xx・204・205・304）かどうかを判定する。
+    ///
+    /// [`Response::is_bodyless_status`] に 205（RFC 9110 15.3.6）を加えたもの。205 は本文を送らないが、
+    /// 長さは要るため、直列化は `Content-Length: 0` を出す。直列化・本文の送出・圧縮の判定はこれを使う。
+    ///
+    /// ```
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// assert!(Response::omits_content(204));
+    /// assert!(Response::omits_content(205));
+    /// assert!(!Response::is_bodyless_status(205));
+    /// assert!(!Response::omits_content(200));
+    /// ```
+    #[must_use]
+    pub fn omits_content(status: u16) -> bool {
+        Self::is_bodyless_status(status) || status == 205
+    }
+
+    /// 最終応答に使えないステータス（200〜999 以外）なら空の 500 へ置き換え、元のステータスを返す。
     ///
     /// 1xx は途中経過の応答で、続けて最終応答が要る（RFC 9110 15.2）。最終応答として送ると、
     /// クライアントは待ち続け、keep-alive では次の応答を取り違える。元のヘッダと body は引き継がない。
-    /// 200 以上なら何も変えず `None` を返す。
+    /// 999 を超える値は、3 桁と決まっているステータス行に書けない（RFC 9112 4）。
+    /// 200〜999 なら何も変えず `None` を返す。
     ///
     /// ```
     /// use fandhe_backend_http::response::Response;
@@ -880,7 +936,7 @@ impl Response {
     /// assert_eq!((ok.status, ok.body.as_slice()), (200, &b"ok"[..]));
     /// ```
     pub fn replace_non_final(&mut self) -> Option<u16> {
-        if self.status >= 200 {
+        if (200..=999).contains(&self.status) {
             return None;
         }
         let original = self.status;
@@ -902,6 +958,9 @@ impl Response {
     /// - 1xx・204・304 では `Transfer-Encoding` を出さない。呼び出し元（`write_streaming_response`）
     ///   が chunked body・終端チャンクも送らない契約と対で安全になる（終端チャンクだけ送ると、
     ///   strict なクライアントが空行直後で応答終了と解釈し、続くチャンクを次応答の先頭と誤読する）
+    ///
+    /// 205 は `Transfer-Encoding` の代わりに `Content-Length: 0` を出す。[`Response::omits_content`] が
+    /// 真なら、呼び出し元は chunked body も終端チャンクも送らない。
     ///
     /// `self.body` は使わない。chunked の実データは戻り値に含まれず、呼び出し元が
     /// [`crate::chunked::encode_chunk`] / [`crate::chunked::encode_terminator`] で書く契約で、
@@ -963,8 +1022,11 @@ impl Response {
         // `Transfer-Encoding` を含めない（呼び出し元の `write_streaming_response`
         // 側もこれらのステータスでは chunked body・終端チャンクの送出自体を
         // 行わない契約、`Response::is_bodyless_status` の doc を参照）。
-        if !Self::is_bodyless_status(self.status) {
+        if !Self::omits_content(self.status) {
             out.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+        } else if !Self::is_bodyless_status(self.status) {
+            // 205: 本文は送らないが、長さ 0 を示す（RFC 9110 15.3.6）。
+            out.extend_from_slice(b"Content-Length: 0\r\n");
         }
         if !keep_alive {
             out.extend_from_slice(b"Connection: close\r\n");
@@ -1948,14 +2010,14 @@ mod tests {
     }
 
     #[test]
-    fn replace_non_final_turns_only_statuses_below_200_into_a_bare_500() {
+    fn replace_non_final_turns_only_statuses_outside_200_to_999_into_a_bare_500() {
         let build = |status| {
             Response::new(status, b"body".to_vec())
                 .with_content_type("text/plain")
                 .with_header("X-Old", "1")
                 .unwrap()
         };
-        for status in [0, 99, 100, 101, 199] {
+        for status in [0, 99, 100, 101, 199, 1000, u16::MAX] {
             let mut res = build(status);
             assert_eq!(res.replace_non_final(), Some(status));
             assert_eq!(
@@ -2245,5 +2307,44 @@ mod tests {
         // ヘッドのみで body（チャンク）は出力されない。
         assert!(text.ends_with("\r\n\r\n"), "{text:?}");
         assert_eq!(text.matches("\r\n\r\n").count(), 1);
+    }
+
+    /// 205 は本文を設定しても送らず、長さは 0 とする（RFC 9110 15.3.6）。
+    #[test]
+    fn serialize_205_drops_body_and_sends_zero_length() {
+        for body in [&b""[..], b"must not be sent"] {
+            let res = Response::new(205, body.to_vec());
+            assert_eq!(
+                res.serialize(true),
+                b"HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n"
+            );
+            assert_eq!(
+                res.serialize(false),
+                b"HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    }
+
+    #[test]
+    fn omits_content_is_bodyless_statuses_and_205() {
+        for status in 0..=1000u16 {
+            assert_eq!(
+                Response::omits_content(status),
+                Response::is_bodyless_status(status) || status == 205,
+                "{status}"
+            );
+        }
+    }
+
+    /// 205 の chunked ヘッドは `Transfer-Encoding` を出さず、長さ 0 を示す。
+    #[test]
+    fn serialize_chunked_head_for_205_sends_zero_length() {
+        for (keep_alive, connection) in [(true, ""), (false, "Connection: close\r\n")] {
+            let head = Response::empty(205).serialize_chunked_head(keep_alive);
+            assert_eq!(
+                String::from_utf8(head).unwrap(),
+                format!("HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n{connection}\r\n")
+            );
+        }
     }
 }

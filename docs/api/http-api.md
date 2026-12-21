@@ -14,7 +14,7 @@
 |-----|------|------|
 | `parse_request_head(buf)` | fn | `&[u8]` からリクエストライン + ヘッダを解析する純関数。`Result<ParseOutcome, ParseError>` |
 | `ParseOutcome` | enum | `Complete { head, consumed }`（ヘッダ終端までの消費バイト数付き）/ `Incomplete`（追い読み後に再試行） |
-| `ParseError` | enum | `HeaderSectionTooLarge` / `TooManyHeaders` / `InvalidRequestLine` / `UnsupportedVersion` / `InvalidHeader` |
+| `ParseError` | enum | `HeaderSectionTooLarge` / `TooManyHeaders` / `InvalidRequestLine` / `UnsupportedVersion` / `InvalidHeader`（`Host` の重複・不正な値を含む） |
 | `RequestHead` | struct | `method` / `target` / `version` は公開フィールド、ヘッダ列は非公開（アクセサ経由のみ） |
 | `RequestHead::header(name)` | method | 大小文字無視で先頭一致の 1 件を返す。同名複数時は最初のみ |
 | `RequestHead::headers()` | method | 全ヘッダを出現順に走査するイテレータ。重複検査は呼び出し元の責務 |
@@ -38,11 +38,13 @@
 | `Response::with_no_store()` | method | `Cache-Control: no-store` を何度呼んでも 1 つだけ付与（既存ディレクティブは保持） |
 | `Response::redirect(status, location)` | fn | 301/302/303/307/308 限定の 3xx 構築。`Result<Self, RedirectError>` |
 | `Response::see_other(location)` | fn | POST 後の 303 See Other。検証済み `SameOriginLocation` のみ受け取る infallible 構築（`redirect` とは別経路で挙動不変） |
-| `Response::serialize(keep_alive)` | method | `Content-Length` 付き一括送信のワイヤ直列化（1xx・204 は `Content-Length` も body も書かず、304 は body を書かず、`Content-Length` は body が空でないときだけ書く。`HEAD` の body は呼び出し元が落とす） |
-| `Response::serialize_chunked_head(keep_alive)` | method | chunked ストリーミングのヘッド部のみ（`Transfer-Encoding: chunked`、body 非送出） |
+| `Response::serialize(keep_alive)` | method | `Content-Length` 付き一括送信のワイヤ直列化（1xx・204 は `Content-Length` も body も書かず、304 は body を書かず、`Content-Length` は body が空でないときだけ書く。205 は body を書かず `Content-Length: 0`。`HEAD` の body は呼び出し元が落とす） |
+| `Response::serialize_into_for_version(version, keep_alive, date, out)` | method | 要求の版に合わせて直列化する。HTTP/1.0 で接続を維持するときだけ `Connection: keep-alive` を付ける |
+| `Response::serialize_chunked_head(keep_alive)` | method | chunked ストリーミングのヘッド部のみ（`Transfer-Encoding: chunked`、body 非送出。205 は `Content-Length: 0`） |
 | `Response::serialize_streaming_head_http10()` | method | HTTP/1.0 向け EOF 終端ストリーミングヘッド（常に `Connection: close`） |
 | `Response::is_bodyless_status(status)` | fn | RFC 9112 §6.3 の body を持ち得ない応答（1xx・204・304）判定 |
-| `Response::replace_non_final()` | method | 最終応答に使えないステータス（200 未満）なら空の 500 へ置き換え、元のステータスを `Some` で返す。200 以上なら何もせず `None` |
+| `Response::omits_content(status)` | fn | 本文を送らない応答（1xx・204・205・304）判定。直列化・本文の送出・圧縮の判定が共有する |
+| `Response::replace_non_final()` | method | 最終応答に使えないステータス（200〜999 以外）なら空の 500 へ置き換え、元のステータスを `Some` で返す。200〜999 なら何もせず `None` |
 | `AllowedMethods::from_methods(...)` | fn | tchar 検証 + ソート + 重複排除。1 件でも不正なら `None` |
 | `HeaderError` | enum | `InvalidName` / `InvalidValue` / `ReservedName` |
 | `RedirectError` | enum | `UnsupportedStatus` / `EmptyLocation` / `InvalidLocation(HeaderError)` |
@@ -161,6 +163,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | API | 種別 | 概要 |
 |-----|------|------|
 | `ChunkedDecoder::new()` / `with_max_body_bytes(max)` | fn | sans-IO インクリメンタルデコーダ（状態機械）を構築 |
+| `ChunkedDecoder::max_chunk_count(max)` | method | チャンク数の上限を設定する（既定 `MAX_CHUNK_COUNT`。`Server::max_chunk_count` から渡る） |
 | `ChunkedDecoder::decode(input, out)` | method | 可能な限りデコードし `out` へ追記。`DecodeOutcome::{Complete, Incomplete}`（各 `consumed` 付き） |
 | `encode_chunk(data, out)` | fn | `<hex-size>\r\n<data>\r\n` を追記。空データは無出力（`0\r\n\r\n` の誤終端を構造的に防止） |
 | `encode_terminator(out)` | fn | 終端 `0\r\n\r\n` を追記（trailer は出力しない） |
@@ -188,7 +191,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | fail-closed | 上限超過・構文違反時は部分結果を一切返さず `Err`。cookie の不正 pair も黙ってスキップしない |
 | ヘッダ送出経路の限定 | `Response` は無検証の任意ヘッダ送出 API を持たない。経路は `with_content_type`（`&'static str` 限定）・`with_allow` / `with_set_cookie` / `see_other`（構築時検証済み専用型）・`with_header`（構築時検証 + `Result`）の 4 つのみで、CRLF がワイヤに出る経路を型レベルで排除する |
 | フレーミングの一元管理 | `Content-Length` / `Connection` / `Transfer-Encoding` は `with_header` で上書き不可（`HeaderError::ReservedName`）。`serialize`（Content-Length のみ。1xx・204 では省く）と `serialize_chunked_head`（Transfer-Encoding のみ）は経路分離され、両ヘッダが共存する応答は構造的に生成できない |
-| bodyless ステータス | 1xx・204・304 は `serialize_chunked_head` がフレーミングヘッダを出力せず、呼び出し元も chunked body・終端チャンクを送出しない対の契約（キープアライブ上のレスポンス分割防止）。`serialize` は 1xx・204 で `Content-Length` と body を書かず、304 では body が空でないときの `Content-Length` だけを書く |
+| bodyless ステータス | 1xx・204・304 は `serialize_chunked_head` がフレーミングヘッダを出力せず、205 は `Content-Length: 0` だけを出力する。`omits_content` が真の応答では、呼び出し元も chunked body・終端チャンクを送出しない対の契約（キープアライブ上のレスポンス分割防止）。`serialize` は 1xx・204 で `Content-Length` と body を書かず、205 では body を書かずに `Content-Length: 0` を書き、304 では body が空でないときの `Content-Length` だけを書く |
 | consumed 前進 | `ParseOutcome::Complete` / `DecodeOutcome` の `consumed` 分だけ呼び出し元がバッファを前進させ、残余（パイプライン済み次リクエスト・body 先頭）を保持する |
 
 ## 4. セキュリティ観点
@@ -200,7 +203,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | `MAX_HEADER_BYTES` | 16 KiB | `request` | `ParseError::HeaderSectionTooLarge` |
 | `MAX_HEADER_COUNT` | 100 | `request` | `ParseError::TooManyHeaders` |
 | `MAX_BODY_BYTES` | 1 MiB（既定、`Server::max_body_bytes` で上書き可） | `body` | `BodyError::BodyTooLarge` / `ChunkedError::BodyTooLarge` |
-| `MAX_CHUNK_COUNT` | 16,384 | `chunked` | `ChunkedError::TooManyChunks` |
+| `MAX_CHUNK_COUNT` | 16,384（既定。終端のチャンクは数えない。`max_body_bytes` では変わらず、`Server::max_chunk_count` で上書き可。根拠は `docs/design/chunked-limits.md`） | `chunked` | `ChunkedError::TooManyChunks` |
 | `MAX_CHUNK_LINE_BYTES` | 256 | `chunked` | `ChunkedError::ChunkLineTooLong` |
 | `MAX_QUERY_BYTES` | 8 KiB | `query` | `QueryError::QueryTooLong` |
 | `MAX_QUERY_PAIRS` | 256 | `query` | `QueryError::TooManyPairs` |

@@ -113,8 +113,9 @@ HTTP/1.0 は `Transfer-Encoding: chunked` を理解しない前提のクライ�
 また RFC 9112 §6.3 に従い、204・304 を `handle_streaming` から返した場合は
 body 送出ループへ入らず、ヘッド送出のみで応答を完了させる。
 
-200 未満は最終応答に使えないため、空の 500（`Content-Length: 0`）に変えて送り、`Diagnostics` へ
-報告する。チャンクは送らず、producer の `send` / `finish` は `StreamClosed` を返す。
+200〜999 以外は最終応答に使えないため、空の 500（`Content-Length: 0`）に変えて送り、`Diagnostics` へ
+報告する。205 は変えずに、本文なしの `Content-Length: 0` で送る。どちらもチャンクは送らず、producer の
+`send` / `finish` は `StreamClosed` を返す。
 
 `HEAD` への応答も、`GET` と同じヘッダ（`Transfer-Encoding: chunked` を含む）だけを送って完了とする。
 チャンクは待たないため、producer の `send` / `finish` は以後 `StreamClosed` を返す。クライアント切断と

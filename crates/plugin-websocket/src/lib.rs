@@ -65,7 +65,7 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///   ソケットの値を渡す。`tokio::io::duplex` 等の非ソケット経路や値を持たない呼び出し元は `None` を渡す
 ///   （フェイルクローズ契約、`docs/design/ws-connection-context-and-close.md` 15 節）。
 /// - 戻り値: `Ok(())` は正常終了と、受理判定フック（[`WebSocketConfig::with_handshake_check`]）による拒否
-///   （応答送出済み。`docs/design/ws-connection-context-and-close.md` 16 節）。ただし 200 未満での拒否は
+///   （応答送出済み。`docs/design/ws-connection-context-and-close.md` 16 節）。ただし 200 未満か 999 超での拒否は
 ///   フックの誤りなので、空の 500 を送った後に [`WsError::NonFinalRejection`] を返す。送信の失敗・
 ///   キャンセルによる打ち切りが重なっても、こちらを優先する。
 /// - エラー: 上のほか、`Err` はハンドシェイク検証違反（400/426 送出済み）かフレーミング中の I/O・プロトコルエラー。
@@ -244,7 +244,7 @@ where
     if let Some(check) = &config.handshake_check {
         let ctx = handshake::WsHandshakeContext::new(head, &matched_params, peer_addr);
         if let Err(rejection) = check.check(&ctx) {
-            // 200 未満は 500、2xx は 400 へ正規化する（upgrade が成功したと
+            // 200 未満・999 超は 500、2xx は 400 へ正規化する（upgrade が成功したと
             // クライアントに誤認させる応答・「拒否」の意味に反する応答を
             // 送出しない、`handshake::normalize_rejection` の doc 参照）。
             // `keep_alive: false` 固定で `Connection: close` を必ず付け、

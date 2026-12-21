@@ -28,6 +28,15 @@
 //! 切り離す（[`crate::handler`] の doc）。`Reply` の送出を打ち切った後も Close フレームが破損しないのは、
 //! `WebSocketStream` が書き込み位置を保持するため（ワイヤ安全性、`ws-cancellation-propagation.md` 10 節）。
 //!
+//! # 送信の時間の上限
+//!
+//! 継続中の送信（Reply・outbound push・Ping・相手の Ping への Pong）はすべて [`send_bounded`] /
+//! [`flush_bounded`] を通り、1 回ごとに上限が付く（[`send_limit`]）。`WsSender::close` の要求後に
+//! 残りの push を送る間は、この上限と `close_grace` の早い方で打ち切る。Close フレームと、ハンドラが
+//! `WsOutcome::Close`・`Err` を返した後の排出（[`flush_outbound`]）は、`close_grace` から決めた期限だけで区切る。相手の Ping を受け取ったら、Pong を送り終えてから次の受信へ進む。
+//! 送信の上限を Pong にも適用するためである。継続中の受信はメインループだけで行う。Close 送出後の読み取り
+//! （[`close_and_drain`]）では tungstenite が Pong を作らない。
+//!
 //! # サーバー起点 Ping keepalive（`WebSocketConfig::with_ping_interval`）
 //!
 //! 受信は 1 か所（ループの先頭）で逐次処理するため、ハンドラ実行中・送出ブロック中に届いたフレームの
@@ -40,10 +49,9 @@
 //!    期限を解除する。各 Ping に単調増加する 8 バイトの識別 payload を付け（[`Keepalive::next_payload`]。
 //!    死活監視用なので予測耐性は不要）、一致する Pong だけが期限を解除する（任意の Pong を送り続けても
 //!    解除されない）。期限後もフレームが読めている間は判定に至らず、読めなくなった時点で切断が確定する。
-//! 3. **送出詰まり**: keepalive 有効時、[`send_bounded`] 経由の 1 回の送出（Ping・Reply・outbound push・
-//!    `drain_before_reply`/`drain_to_close` 中の送出）が**開始時刻**から `pong_timeout` を超えてブロック
-//!    したら [`CloseReason::PongTimeout`] で終える（`stall_timeout` 引数）。書き込み途中のため Close
-//!    ハンドシェイクは送らず `ws` を drop する。終了経路の排出（[`flush_outbound`]）は `close_deadline`
+//! 3. **送出詰まり**: keepalive 有効時は、上の「送信の時間の上限」が `send_timeout` ではなく `pong_timeout` に
+//!    なり、超えたら [`CloseReason::PongTimeout`] で終える（`stall_timeout` 引数）。書き込み途中のため Close
+//!    ハンドシェイクは送らず `ws` を drop する（`send_timeout` の場合も同じ）。終了経路の排出（[`flush_outbound`]）は `close_deadline`
 //!    で有界なので対象外。
 //!
 //! 「期限内 Pong の取りこぼしなし」「期限後 Pong は許可しない」「メモリが有界」は逐次受信のため同時には
@@ -133,13 +141,14 @@ where
 ///
 /// # 終了理由の割り当て（設計 4 節の脱出点対応表）
 ///
-/// Close フレーム受信 → `ClientClose`。受信 EOF、または Close なしの TCP 切断
+/// Close フレーム受信 → `ClientClose`（応答の Close を送ってから終える）。受信 EOF、または Close なしの TCP 切断
 /// （`Err(Protocol(ResetWithoutClosingHandshake))`。[`SessionFailure::recv`] が両方を分類し、`Result` は
 /// 前者 `Ok(())`・後者 `Err(WsError::Protocol(_))`）→ `Eof`。アイドル → `IdleTimeout`。
 /// 世代キャンセル → `Cancelled`。ハンドラの `WsOutcome::Close` → `HandlerClose`。受信サイズ上限超過 →
 /// `MessageTooLarge`。その他の受信/送信/ハンドラ失敗 → `Failed`（種別は [`SessionFailure`] の
 /// `recv`/`send`/`handler` が決める）。[`crate::handler::WsSender::close`] の Close 指示 → `SenderClose`
-/// （受信待ち中・ハンドラ実行中のどちらで検出しても同一）。
+/// （受信待ち中・ハンドラ実行中のどちらで検出しても同一）。継続中の送出が [`send_limit`] を超えた →
+/// [`send_stalled`]（`SendTimeout`、Ping keepalive 有効時は `PongTimeout`）。
 async fn run_session_inner<S, C>(
     stream: S,
     leftover: Vec<u8>,
@@ -167,18 +176,18 @@ where
 
     // アイドル期限は「クライアントから実際にフレームを受信したとき」にのみ
     // 更新する（モジュール doc を参照。outbound push ではリセットしない）。
-    let mut idle_deadline: Option<Instant> = config.idle_timeout.map(|d| Instant::now() + d);
+    let mut idle_deadline: Option<Instant> = config
+        .idle_timeout
+        .map(|d| checked_deadline(Instant::now(), d));
 
     // サーバー起点 Ping keepalive の状態（`WebSocketConfig::with_ping_interval`、
     // モジュール doc「サーバー起点 Ping keepalive」節を参照）。`None`（既定）は
     // 無効で、以降のこの変数に関わる分岐はすべて素通りする（既存挙動を変えない）。
     let mut keepalive: Option<Keepalive> = config.ping.map(Keepalive::new);
 
-    // keepalive 有効時、送出 1 回あたりの詰まり検知に使う期限の長さ
-    // （`pong_timeout`、モジュール doc「サーバー起点 Ping keepalive」節の
-    // 「送出詰まり」）。[`send_bounded`] の呼び出しごとに素通しするだけの値で、
-    // ループ中は変化しない。
-    let stall_timeout: Option<Duration> = config.ping.map(|p| p.pong_timeout);
+    // 送出 1 回にかける時間の上限（モジュール doc「送信の時間の上限」）。
+    // [`send_bounded`] の呼び出しごとに素通しするだけの値で、ループ中は変化しない。
+    let stall_timeout: Duration = send_limit(config);
 
     // inbound（クライアント受信 + アイドル期限）と outbound（サーバー起点
     // push）が同時に Ready な場合にどちらを優先ポーリングするかを反復
@@ -234,7 +243,7 @@ where
                 }
                 SendOutcome::Stalled => {
                     outbound.release();
-                    return pong_timeout_expired();
+                    return send_stalled(config);
                 }
                 SendOutcome::Failed(err) => return SessionFailure::send(err).into_parts(),
             }
@@ -369,7 +378,7 @@ where
                     }
                     SendOutcome::Stalled => {
                         outbound.release();
-                        return pong_timeout_expired();
+                        return send_stalled(config);
                     }
                     SendOutcome::Failed(err) => return SessionFailure::send(err).into_parts(),
                 }
@@ -392,24 +401,18 @@ where
                 let message = match message {
                     Ok(message) => message,
                     Err(err) => {
+                        // 理由の分かる Close を送ってから閉じる（RFC 6455 7.1.7）。終了理由は受信エラーのまま
+                        // 返す（Close 送出自体の失敗で上書きしない）。
+                        let close = close_for_recv_error(&err);
                         let failure = SessionFailure::recv(err);
-                        if failure.reason == CloseReason::MessageTooLarge {
-                            // 受信上限（`max_message_size`/`max_frame_size`）超過。
-                            // Close フレームを送らずに drop すると、利用側
-                            // （CDP 互換サーバー等）には理由のない異常切断
-                            // （1006 相当）としか見えない。RFC 6455 7.4.1 節の
-                            // close code 1009 (Message Too Big) を送出してから
-                            // 閉じる（イシュー #719）。根本原因は `failure` の
-                            // `Capacity` エラーのまま呼び出し元へ返す
-                            // （Close 送出自体の失敗で上書きしない）。
-                            //
+                        if let Some((code, reason)) = close {
                             // 期限は `outbound.close`（[`CloseBound`]）から得る。`WsSender::close` の
                             // 要求を既に観測済みなら要求時点 + `close_grace` を引き継ぐ（全量を与え直すと
                             // 要求から `close_grace` 以内に終える [`CloseBound`] の契約を超過しうる）。
                             // 未観測なら今から `close_grace` 後。
                             let deadline = outbound.close.deadline();
                             outbound.release();
-                            handle_message_too_big(ws, deadline).await;
+                            fail_connection(&mut ws, code, reason, deadline).await;
                         }
                         return failure.into_parts();
                     }
@@ -463,7 +466,7 @@ where
                             }
                             Ok(SessionFlow::Stalled) => {
                                 outbound.release();
-                                return pong_timeout_expired();
+                                return send_stalled(config);
                             }
                             Err(failure) => return failure.into_parts(),
                         }
@@ -513,19 +516,55 @@ where
                             }
                             Ok(SessionFlow::Stalled) => {
                                 outbound.release();
-                                return pong_timeout_expired();
+                                return send_stalled(config);
                             }
                             Err(failure) => return failure.into_parts(),
                         }
                     }
                     Message::Close(_) => {
+                        // 応答の Close は tungstenite が用意済み。送り終えてから閉じる
+                        // （RFC 6455 5.5.1）。push の送信側は待たせずに解放する。
+                        let deadline = outbound.close.deadline();
+                        outbound.release();
+                        flush_close_reply(&mut ws, deadline).await;
                         break CloseReason::ClientClose;
                     }
-                    // Ping/Pong は tungstenite が内部で自動応答するため、Stream
-                    // 経由でここへ届くのは診断用の可視化のみ。ハンドラには
-                    // 委譲しない（ハンドラ契約は Text/Binary のみを扱う、
-                    // `handler` モジュールの doc を参照）。
-                    Message::Ping(_) | Message::Frame(_) => {}
+                    // Pong は tungstenite が用意済み。送り終えてから次の受信へ進む
+                    // （モジュール doc「送信の時間の上限」）。ハンドラには委譲しない
+                    // （ハンドラ契約は Text/Binary のみを扱う、`handler` モジュールの
+                    // doc を参照）。
+                    Message::Ping(_) => {
+                        match flush_bounded(
+                            &mut ws,
+                            cancel.as_mut(),
+                            &mut outbound.close,
+                            stall_timeout,
+                        )
+                        .await
+                        {
+                            SendOutcome::Sent => {}
+                            SendOutcome::Cancelled => {
+                                outbound.release();
+                                return (
+                                    CloseReason::Cancelled,
+                                    handle_cancellation(ws, config.close_grace).await,
+                                );
+                            }
+                            SendOutcome::CloseGraceExpired => {
+                                outbound.release();
+                                return close_grace_expired();
+                            }
+                            SendOutcome::Stalled => {
+                                outbound.release();
+                                return send_stalled(config);
+                            }
+                            SendOutcome::Failed(err) => {
+                                return SessionFailure::send(err).into_parts();
+                            }
+                        }
+                    }
+                    // 受信では届かない（tungstenite は生のフレームを返さない）。
+                    Message::Frame(_) => {}
                     Message::Pong(payload) => {
                         // 送出中の Ping の識別ペイロードと一致した場合のみ期限を解除する
                         // （一致しない Pong——unsolicited なものや古い Ping への遅延応答——は
@@ -541,7 +580,9 @@ where
                 // 次の受信待ちに入る直前でアイドル期限を延長する（Ping/Pong/Frame を含む全種別。
                 // outbound push ではリセットしない）。受信直後に更新すると、ハンドラ・返信送出の
                 // 所要時間がアイドル待機に算入され、処理完了直後に即期限切れになりうるため。
-                idle_deadline = config.idle_timeout.map(|d| Instant::now() + d);
+                idle_deadline = config
+                    .idle_timeout
+                    .map(|d| checked_deadline(Instant::now(), d));
             }
         }
     };
@@ -612,7 +653,7 @@ impl Drop for OutboundGuard<'_> {
 /// なく要求（`WsSender::subscribe_close_request`。`close()` が `reserve` の前に
 /// 記録する）とし、以後の送出（[`send_bounded`]）・Close 送出・応答待ち
 /// （[`close_and_drain`]）をすべて本構造体の期限で打ち切る。close を要求して
-/// いない間の送出には期限を設けない（既存の挙動）。
+/// いない間の送出の上限は [`send_limit`] だけになる。
 ///
 /// watch は最新値だけを保持するため、取り下げ → 新規要求（false → true）が
 /// 短い間に続くと本構造体が false を見逃し、古い要求の期限が残りうる。その場合も
@@ -640,7 +681,7 @@ impl CloseBound {
     fn observe(&mut self) -> Option<Instant> {
         if *self.requested.borrow() {
             if self.deadline.is_none() {
-                self.deadline = Some(Instant::now() + self.close_grace);
+                self.deadline = Some(checked_deadline(Instant::now(), self.close_grace));
             }
         } else {
             self.deadline = None;
@@ -653,7 +694,7 @@ impl CloseBound {
     /// のため、通常は前者になる）。
     fn deadline(&mut self) -> Instant {
         self.observe()
-            .unwrap_or_else(|| Instant::now() + self.close_grace)
+            .unwrap_or_else(|| checked_deadline(Instant::now(), self.close_grace))
     }
 
     /// close 要求の観測から `close_grace` が経過したら完了する（cancel-safe）。
@@ -694,23 +735,14 @@ enum SendOutcome {
     /// close 要求の観測から `close_grace` が経過した（呼び出し元は
     /// [`close_grace_expired`] で終了する）。
     CloseGraceExpired,
-    /// `stall_timeout` の開始時刻から期限が経過した（呼び出し元は
-    /// [`pong_timeout_expired`] で終了する。Ping keepalive の「送出詰まり」
-    /// 検知、モジュール doc「サーバー起点 Ping keepalive」節を参照）。
+    /// 送出が待ちに入ってから `stall_timeout` が経過した（呼び出し元は
+    /// [`send_stalled`] で終了する）。
     Stalled,
     /// 送出に失敗した。
     Failed(tokio_tungstenite::tungstenite::Error),
 }
 
-/// push・返信の 1 フレームを、cancel（最優先）・送出・close 要求後の期限・
-/// 送出詰まりの期限の順で race して送出する。
-///
-/// `stall_timeout` は Ping keepalive（`WebSocketConfig::with_ping_interval`）
-/// 有効時のみ `Some(pong_timeout)`（無効時は `None`）。**本関数の呼び出し
-/// 開始時刻**からの期限として毎回新規に計算するため、呼び出し元が
-/// Pong 期限をどう管理しているかとは無関係に、1 回の送出そのものが
-/// `pong_timeout` を超えてブロックしないことだけを保証する（モジュール doc
-/// 「サーバー起点 Ping keepalive」節の「送出詰まり」を参照）。
+/// 1 フレーム（push・返信・Ping）を、時間の上限つきで送出する（[`bounded`]）。
 ///
 /// 期限超過・cancel で送出中の `ws.send` の future を drop しても安全である:
 /// tokio-tungstenite 0.30 の `Sink::start_send` はフレームを丸ごと tungstenite
@@ -720,20 +752,55 @@ enum SendOutcome {
 /// 期限超過時は呼び出し元が `ws` への書き込みをせずにそのまま drop する。
 async fn send_bounded<S, C>(
     ws: &mut WebSocketStream<S>,
-    mut cancel: Pin<&mut C>,
+    cancel: Pin<&mut C>,
     close: &mut CloseBound,
     frame: Message,
-    stall_timeout: Option<Duration>,
+    stall_timeout: Duration,
 ) -> SendOutcome
 where
     S: AsyncRead + AsyncWrite + Unpin,
     C: Future<Output = ()>,
 {
+    let send = std::pin::pin!(ws.send(frame));
+    bounded(send, cancel, close, stall_timeout).await
+}
+
+/// tungstenite が用意した Pong を、[`send_bounded`] と同じ上限で送り終える
+/// （モジュール doc「送信の時間の上限」）。
+async fn flush_bounded<S, C>(
+    ws: &mut WebSocketStream<S>,
+    cancel: Pin<&mut C>,
+    close: &mut CloseBound,
+    stall_timeout: Duration,
+) -> SendOutcome
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: Future<Output = ()>,
+{
+    let flush = std::pin::pin!(ws.flush());
+    bounded(flush, cancel, close, stall_timeout).await
+}
+
+/// 送出の future を、cancel（最優先）・送出・close 要求後の期限・
+/// 送出詰まりの期限の順で race する。
+///
+/// `stall_timeout`（[`send_limit`]）は、送出が最初に `Pending` を返した時点から
+/// 数える。それまでに終わる送出ではタイマーを作らない。進みの有無によらず 1 回の
+/// 送出の全体を測るため、少しずつ読む相手への送出もこの時間で終わる。
+async fn bounded<F, C>(
+    mut send: Pin<&mut F>,
+    mut cancel: Pin<&mut C>,
+    close: &mut CloseBound,
+    stall_timeout: Duration,
+) -> SendOutcome
+where
+    F: Future<Output = Result<(), tokio_tungstenite::tungstenite::Error>>,
+    C: Future<Output = ()>,
+{
     // `race2` / `race_cancel` を入れ子にすると、各段が引数と pin 済みの値を二重に持ち future が
-    // 膨らむ（全接続のメモリに載る）ため、1 段で race する。
-    let mut send = std::pin::pin!(ws.send(frame));
+    // 膨らむ（全接続のメモリに載る）ため、1 段で race する。`send` を参照で受けるのも同じ理由。
     let mut expired = std::pin::pin!(close.expired());
-    let mut stall = std::pin::pin!(stall_timeout.map(tokio::time::sleep));
+    let mut stall = std::pin::pin!(None);
     std::future::poll_fn(|cx| {
         if cancel.as_mut().poll(cx).is_ready() {
             return Poll::Ready(SendOutcome::Cancelled);
@@ -746,6 +813,10 @@ where
         }
         if expired.as_mut().poll(cx).is_ready() {
             return Poll::Ready(SendOutcome::CloseGraceExpired);
+        }
+        if stall.is_none() {
+            let deadline = checked_deadline(Instant::now(), stall_timeout);
+            stall.set(Some(tokio::time::sleep_until(deadline)));
         }
         if let Some(stall) = stall.as_mut().as_pin_mut()
             && stall.poll(cx).is_ready()
@@ -764,13 +835,25 @@ fn close_grace_expired() -> (CloseReason, Result<(), WsError>) {
     (CloseReason::SenderClose, Ok(()))
 }
 
-/// Ping keepalive 有効時、1 回の送出が `stall_timeout`（`pong_timeout`）を
-/// 超えてブロックしたときのセッション結果。書き込み途中で終わるため
-/// Close ハンドシェイクは送らずに `ws` を drop する（送出失敗・
-/// `close_grace` 超過と同じ「無理に送らない」流儀、モジュール doc
-/// 「サーバー起点 Ping keepalive」節の「送出詰まり」を参照）。
-fn pong_timeout_expired() -> (CloseReason, Result<(), WsError>) {
-    (CloseReason::PongTimeout, Ok(()))
+/// 継続中の送出 1 回にかける時間の上限。Ping keepalive 有効時は `pong_timeout`、
+/// 無効時は `send_timeout`（モジュール doc「送信の時間の上限」）。
+fn send_limit(config: &WebSocketConfig) -> Duration {
+    config
+        .ping
+        .map_or(config.send_timeout, |ping| ping.pong_timeout)
+}
+
+/// 1 回の送出が [`send_limit`] を超えてブロックしたときのセッション結果。
+/// 書き込み途中で終わるため Close ハンドシェイクは送らずに `ws` を drop する
+/// （送出失敗・`close_grace` 超過と同じ「無理に送らない」流儀）。終了理由は、
+/// どちらの設定による上限かで分ける。
+fn send_stalled(config: &WebSocketConfig) -> (CloseReason, Result<(), WsError>) {
+    let reason = if config.ping.is_some() {
+        CloseReason::PongTimeout
+    } else {
+        CloseReason::SendTimeout
+    };
+    (reason, Ok(()))
 }
 
 /// Ping keepalive が受信待ちの timer leg で覚醒したときの意味
@@ -786,32 +869,23 @@ enum TimerKind {
     PingDue,
 }
 
+/// [`checked_deadline`] が返す最も遠い期限（30 年後。tokio の `sleep` が表せない長さに使う値と同じ）。
+const FAR_FUTURE: Duration = Duration::from_secs(30 * 365 * 24 * 3600);
+
 /// `now + duration` を panic させずに計算する（ライブラリ境界を越えて
-/// panic させない契約、`.claude/rules/coding-rust.md`）。`with_ping_interval`
-/// は `interval` / `pong_timeout` に任意の `Duration`（`Duration::MAX` 等）を
-/// 構築時検証なしで受け付けるため、[`Keepalive::new`] の初回期限計算・
-/// Ping 送出ごとの Pong 期限/次回送出時刻の再計算のいずれも `Instant` の
-/// 加算がオーバーフローしうる。
+/// panic させない契約、`.claude/rules/coding-rust.md`）。`idle_timeout`・
+/// `close_grace`・`with_ping_interval` は `Duration::MAX` などの大きな値を
+/// 構築時に拒否しないため、利用者が渡した長さから期限を作る箇所は必ず本関数を使う。
 ///
-/// `Instant::checked_add` が失敗した場合は二分探索で `now` から加算可能な
-/// 最大の `Duration` を求めて返す（実質的に「表現可能な最遠の将来」になり、
-/// 死活監視としては Pong を待ち続ける安全側の挙動になる。探索は
-/// `duration` の秒数の対数回で終わる有界ループで `unsafe` は使わない）。
+/// 長さは [`FAR_FUTURE`] で頭打ちにする（事実上の無期限。tokio のタイマーが
+/// 期限をミリ秒へ切り上げる加算にも余裕を残す）。
+///
+/// 頭打ちにした後の加算が失敗するのは、単調時計の現在値が表現できる上限の 30 年手前を過ぎたときだけである。
+/// 単調時計は起動などを起点に数え、主要な環境では上限が数千億年先にあるため、`unwrap_or(now)` には実際には
+/// 届かない（tokio の `sleep` も現在の時刻に 30 年を `+` で足しており、同じ前提に立つ）。届いた場合に限り、
+/// 期限は「今」になる（待ち続けるより、接続を閉じる側に倒す）。
 fn checked_deadline(now: Instant, duration: Duration) -> Instant {
-    if let Some(deadline) = now.checked_add(duration) {
-        return deadline;
-    }
-    let mut lo = Duration::ZERO;
-    let mut hi = duration;
-    while hi - lo > Duration::from_secs(1) {
-        let mid = lo + (hi - lo) / 2;
-        if now.checked_add(mid).is_some() {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    now.checked_add(lo).unwrap_or(now)
+    now.checked_add(duration.min(FAR_FUTURE)).unwrap_or(now)
 }
 
 /// 未応答の Ping 1 個の状態（Pong 期限 + 一致確認用の識別ペイロード）。
@@ -1107,9 +1181,8 @@ enum SessionFlow {
     /// （[`SendOutcome::CloseGraceExpired`]）。呼び出し元は
     /// [`close_grace_expired`] でセッションを終える。
     CloseGraceExpired,
-    /// Ping keepalive 有効時、送出が `stall_timeout` を超えてブロックした
-    /// （[`SendOutcome::Stalled`]）。呼び出し元は [`pong_timeout_expired`]
-    /// でセッションを終える。
+    /// 送出が `stall_timeout` を超えてブロックした（[`SendOutcome::Stalled`]）。
+    /// 呼び出し元は [`send_stalled`] でセッションを終える。
     Stalled,
 }
 
@@ -1135,7 +1208,7 @@ async fn apply_outcome<S, C>(
     outbound: &mut OutboundGuard<'_>,
     mut cancel: Pin<&mut C>,
     close_deadline: Instant,
-    stall_timeout: Option<Duration>,
+    stall_timeout: Duration,
 ) -> Result<SessionFlow, SessionFailure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1362,7 +1435,7 @@ async fn drain_before_reply<S, C>(
     mut cancel: Pin<&mut C>,
     outbound: &mut OutboundGuard<'_>,
     capacity: usize,
-    stall_timeout: Option<Duration>,
+    stall_timeout: Duration,
 ) -> Result<Option<SessionFlow>, SessionFailure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1435,7 +1508,7 @@ async fn drain_to_close<S, C>(
     ws: &mut WebSocketStream<S>,
     mut cancel: Pin<&mut C>,
     outbound: &mut OutboundGuard<'_>,
-    stall_timeout: Option<Duration>,
+    stall_timeout: Duration,
 ) -> Result<Option<SessionFlow>, SessionFailure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1509,7 +1582,7 @@ where
 ///    Reply を破棄して [`drain_to_close`]）。`Ok(Close)`（終了）は [`apply_outcome`] が [`flush_outbound`] を
 ///    経て Close を送出する。`Err`（終了）は [`flush_outbound`] で排出し、Close 指示があれば `SenderClose`、
 ///    cancel なら `Cancelled`、それ以外は元のハンドラエラーを [`FailureKind::Handler`] として返す
-///    （排出中の送信失敗で上書きしない）。
+///    （排出中の送信失敗で上書きしない）。排出を終えたら、返す前に Close（1011）を送る（[`fail_connection`]）。
 ///
 /// # 送出順序の保証と不定
 ///
@@ -1529,7 +1602,7 @@ async fn run_handler_with_outbound_drain<S, C>(
     handler_fut: futures_util::future::BoxFuture<'_, Result<WsOutcome, WsHandlerError>>,
     close_grace: Duration,
     outbound_capacity: usize,
-    stall_timeout: Option<Duration>,
+    stall_timeout: Duration,
 ) -> Result<SessionFlow, SessionFailure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1619,7 +1692,7 @@ where
             {
                 return Ok(flow);
             }
-            let close_deadline = Instant::now() + close_grace;
+            let close_deadline = checked_deadline(Instant::now(), close_grace);
             apply_outcome(
                 ws,
                 WsOutcome::Reply(messages),
@@ -1631,7 +1704,7 @@ where
             .await
         }
         Ok(WsOutcome::Close) => {
-            let close_deadline = Instant::now() + close_grace;
+            let close_deadline = checked_deadline(Instant::now(), close_grace);
             apply_outcome(
                 ws,
                 WsOutcome::Close,
@@ -1643,7 +1716,8 @@ where
             .await
         }
         Err(err) => {
-            let close_deadline = Instant::now() + close_grace;
+            // 排出と Close 送出で共有する期限（`WsSender::close` の要求を観測済みなら、その期限）。
+            let close_deadline = outbound.close.deadline();
             match flush_outbound(ws, outbound, cancel, close_deadline).await {
                 Ok(FlushOutcome::Cancelled) => Ok(SessionFlow::Cancelled),
                 Ok(FlushOutcome::SenderClose {
@@ -1661,9 +1735,14 @@ where
                 }
                 // 排出の完了・期限超過・送信失敗のいずれでも、終了理由は元の
                 // ハンドラエラーのまま返す（排出中の送信エラーで上書きしない）。
-                Ok(FlushOutcome::Done | FlushOutcome::TimedOut) | Err(_) => {
+                // Close を送るのは排出を終えたときだけ（残りは送れる見込みがない）。
+                Ok(FlushOutcome::Done) => {
+                    // push の送信側は、Close の送出を待たせずに解放する。
+                    outbound.release();
+                    fail_connection(ws, CloseCode::Error, "internal error", close_deadline).await;
                     Err(SessionFailure::handler(err))
                 }
+                Ok(FlushOutcome::TimedOut) | Err(_) => Err(SessionFailure::handler(err)),
             }
         }
     }
@@ -1679,7 +1758,8 @@ async fn close_normally<S>(ws: WebSocketStream<S>, close_grace: Duration) -> Res
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    close_and_drain(ws, None, Instant::now() + close_grace).await
+    let deadline = checked_deadline(Instant::now(), close_grace);
+    close_and_drain(ws, None, deadline).await
 }
 
 /// キャンセル `Future`（`crate::handle_upgrade_with_peer_addr` 経由でコアの世代キャンセル
@@ -1701,7 +1781,8 @@ where
         code: CloseCode::Away,
         reason: Utf8Bytes::from_static("going away"),
     };
-    close_and_drain(ws, Some(close_frame), Instant::now() + close_grace).await
+    let deadline = checked_deadline(Instant::now(), close_grace);
+    close_and_drain(ws, Some(close_frame), deadline).await
 }
 
 /// Close フレーム送出 → クライアント応答（または EOF・エラー）のドレインを `deadline` で有界化する
@@ -1767,18 +1848,55 @@ where
     }
 }
 
-/// 受信メッセージ/フレームサイズ上限超過（`tungstenite::Error::Capacity`、
-/// [`CloseReason::MessageTooLarge`]）時の切断シーケンス。
+/// 受信エラーのときに送る Close の code と理由（RFC 6455 7.4.1）。`None` なら何も送らない
+/// （切断済み・I/O エラーなど、送る相手がいない場合）。
 ///
-/// 呼び出し元 [`run_session_inner`] は `SessionFailure::recv` で分類した直後に `ws` の所有権を渡す。
-/// Close 送出・半閉鎖・読み捨ての失敗は無視する（根本原因の `Capacity` エラーは呼び出し元が保持し、
-/// Close 送出自体の失敗で上書きしない）。
+/// 理由は固定の文字列だけとし、受信した内容・上限値・内部の状態を含めない
+/// （`.claude/rules/security.md`・`CloseReason` doc の「情報露出の最小化」節と同一方針）。
+fn close_for_recv_error(
+    err: &tokio_tungstenite::tungstenite::Error,
+) -> Option<(CloseCode, &'static str)> {
+    use tokio_tungstenite::tungstenite::Error;
+    use tokio_tungstenite::tungstenite::error::ProtocolError;
+
+    match err {
+        Error::Capacity(_) => Some((CloseCode::Size, "message too big")),
+        Error::Utf8(_) => Some((CloseCode::Invalid, "invalid utf-8")),
+        Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => None,
+        Error::Protocol(_) => Some((CloseCode::Protocol, "protocol error")),
+        _ => None,
+    }
+}
+
+/// 相手の Close への応答（tungstenite が用意済み）を、`deadline` を上限に送り終える。
+///
+/// 失敗・期限超過は無視する（相手が閉じることは既に決まっており、終了理由は変わらない）。
+/// すぐに書き終われば、タイマーは作らない。
+async fn flush_close_reply<S>(ws: &mut WebSocketStream<S>, deadline: Instant)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut flush = std::pin::pin!(ws.flush());
+    let first = std::future::poll_fn(|cx| Poll::Ready(flush.as_mut().poll(cx))).await;
+    if first.is_pending() {
+        let _ = tokio::time::timeout_at(deadline, flush).await;
+    }
+}
+
+/// エラーで終えるときの切断シーケンス（RFC 6455 7.1.7）。`code` と固定の `reason` の Close を送り、
+/// 書き込み側を閉じ、残りの入力を有界に読み捨てる。受信エラー（[`close_for_recv_error`]）と
+/// ハンドラのエラー（1011）で共有する。
+///
+/// Close 送出・半閉鎖・読み捨ての失敗は無視する（根本原因のエラーは呼び出し元が保持し、
+/// Close 送出自体の失敗で上書きしない）。戻った後、呼び出し元は `ws` を使わずに drop する。
+///
+/// 以下の説明は、最も条件の厳しいサイズ上限の超過（1009）を例にする。
 ///
 /// # 非自明な安全性・DoS 上限の根拠
 ///
 /// - frame 上限はヘッダ解析直後・巨大 payload 用バッファの `reserve` 前に `Err` を返すため確保は起きないが、
 ///   payload 本体はソケット上を転送中でありうる（message 上限はフレーム読了後に判定するため起きない）。
-/// - `Err(Capacity(_))` 後も tungstenite の内部状態は `Active` のままなので `ws.close()` で Close を送れる。
+/// - 受信エラーの後も tungstenite の内部状態は `Active` のままなので `ws.close()` で Close を送れる。
 ///   tokio-tungstenite は読み取りエラーで `ended` を立て、以後 `ws.next()` は `None` を即座に返すため、
 ///   巨大 payload を読み込んでメモリが増え続けることは構造的に起きない。
 /// - frame 上限経路では未読 payload が受信キューに残り、読み捨てずに閉じるとカーネルが RST を送出して
@@ -1802,7 +1920,7 @@ where
 ///   cooperative なクライアントは `LINGER_IDLE` 程度で終わるため実害はない。
 const LINGER_IDLE: Duration = Duration::from_secs(2);
 
-/// [`handle_message_too_big`] の読み捨てループ全体（lingering close）の
+/// [`fail_connection`] の読み捨てループ全体（lingering close）の
 /// 総上限。上記 doc の「トリクラー」対策本体。`LINGER_IDLE` の無通信検知を
 /// 補完し、相手が送信を継続し続けても読み捨てループがこの上限を超えて
 /// 延長されないことを保証する（`Instant::now()` 起点で固定 1 回だけ計算し、
@@ -1810,17 +1928,18 @@ const LINGER_IDLE: Duration = Duration::from_secs(2);
 /// `close_grace` の既定値（10 秒）より十分小さい値とする。
 const LINGER_TOTAL: Duration = Duration::from_secs(3);
 
-async fn handle_message_too_big<S>(mut ws: WebSocketStream<S>, deadline: Instant)
-where
+async fn fail_connection<S>(
+    ws: &mut WebSocketStream<S>,
+    code: CloseCode,
+    reason: &'static str,
+    deadline: Instant,
+) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let sequence = async {
-        // Close の reason は固定文字列のみとし、受信サイズ・上限値・内部
-        // 状態を含めない（情報露出の最小化、`.claude/rules/security.md`・
-        // `CloseReason` doc の「情報露出の最小化」節と同一方針）。
         let close_frame = CloseFrame {
-            code: CloseCode::Size,
-            reason: Utf8Bytes::from_static("message too big"),
+            code,
+            reason: Utf8Bytes::from_static(reason),
         };
         // Close 送出の失敗（相手が既に切断済み等）は無視して次へ進む。
         // 「切断する」という目的は達成済みのため。
@@ -1894,6 +2013,7 @@ mod tests {
             pattern: None,
             outbound_capacity: handler::DEFAULT_OUTBOUND_CAPACITY,
             read_buffer_size: 128 * 1024,
+            send_timeout: Duration::from_secs(120),
             ping: None,
             handshake_check: None,
         }
@@ -2558,12 +2678,12 @@ mod tests {
     }
 
     /// 受け入れ基準 3（設計 6 節・#706 引き渡し事項の一部先取り確認）:
-    /// ハンドラが `Err` を返した場合、`run_session` は排出・送信を行わず
-    /// 即時に `Err(WsError::Handler(_))` で終了すること（既存 `outcome?`
-    /// の契約、`docs/design/ws-connection-context-and-close.md` 4 節の
-    /// 対応表 「outcome? の Err」行）。
+    /// ハンドラが `Err` を返した場合、`run_session` は元のエラーを
+    /// `Err(WsError::Handler(_))` で返して終了すること
+    /// （`docs/design/ws-connection-context-and-close.md` 4 節の
+    /// 対応表 「outcome? の Err」行）。送る Close は `tests/close_frames_e2e.rs` が検証する。
     #[tokio::test]
-    async fn handler_error_short_circuits_without_sending() {
+    async fn handler_error_ends_session_with_the_original_error() {
         use futures_util::future::BoxFuture;
 
         struct FailingHandler;
@@ -2615,7 +2735,7 @@ mod tests {
             .expect("session task should not panic");
         assert!(
             matches!(result, Err(WsError::Handler(_))),
-            "handler error should short-circuit run_session: {result:?}"
+            "handler error should be returned from run_session: {result:?}"
         );
     }
 
@@ -2845,7 +2965,7 @@ mod tests {
     }
 
     /// 回帰テスト: `WsSender::close` の
-    /// 要求を既に観測済みの状態で受信上限超過（`handle_message_too_big`）が
+    /// 要求を既に観測済みの状態で受信上限超過（`fail_connection`）が
     /// 発生した場合、`close_grace` を新たに全量与え直すのではなく、要求時点
     /// + `close_grace` という既存の期限をそのまま引き継ぐこと。
     ///
@@ -2898,14 +3018,14 @@ mod tests {
         assert_eq!(
             deadline,
             close_requested_at + CLOSE_GRACE,
-            "handle_message_too_big に渡す期限は close 要求時刻 (t0) + close_grace で\
+            "fail_connection に渡す期限は close 要求時刻 (t0) + close_grace で\
              なければならない（呼び出し時点 (t0 + {GAP_BEFORE_TRIGGER:?}) + close_grace を\
              新たに与えてはならない）"
         );
     }
 
     /// 回帰テスト: 受信上限超過後の読み捨て
-    /// ループ（`handle_message_too_big`）は、相手が無通信になった時点で
+    /// ループ（`fail_connection`）は、相手が無通信になった時点で
     /// `close_grace` 一杯まで待たず `LINGER_IDLE` 程度で速やかに終了すること。
     ///
     /// クライアントは受信上限超過を引き起こした後、TCP は開けたまま何も
@@ -2970,7 +3090,7 @@ mod tests {
     }
 
     /// 回帰テスト: 受信上限超過後の読み捨て
-    /// ループ（`handle_message_too_big`）は、相手が `LINGER_IDLE` 未満の間隔で
+    /// ループ（`fail_connection`）は、相手が `LINGER_IDLE` 未満の間隔で
     /// 送信を続けて無通信を作らない（トリクラー）場合でも、`LINGER_TOTAL` を
     /// 超えて延長されずに終了すること。
     ///
@@ -4018,7 +4138,7 @@ mod tests {
                 &mut outbound,
                 cancel.as_mut(),
                 close_deadline,
-                None,
+                Duration::MAX,
             )
             .await
             .unwrap_or_else(|_| panic!("apply_outcome should not fail"));
@@ -4186,7 +4306,7 @@ mod tests {
                     &mut outbound,
                     cancel.as_mut(),
                     close_deadline,
-                    None,
+                    Duration::MAX,
                 ),
             )
             .await
@@ -4247,7 +4367,7 @@ mod tests {
                     &mut outbound,
                     cancel.as_mut(),
                     close_deadline,
-                    None,
+                    Duration::MAX,
                 ),
             )
             .await
@@ -4608,6 +4728,14 @@ mod tests {
             assert!(result.is_ok(), "expected Ok(()), got {result:?}");
         }
 
+        /// ハンドラの `Err` で終えるときに届く Close。
+        fn internal_error_close() -> Message {
+            Message::Close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: Utf8Bytes::from_static("internal error"),
+            }))
+        }
+
         /// 終了経路（ハンドラ `Err`）: 送り続ける別タスク役が
         /// いても排出は有界で終わり、格納済み push の後にセッションが
         /// `Failed(Handler)` で終わること。
@@ -4631,6 +4759,12 @@ mod tests {
                     Some(Message::Text(format!("push-{i}").into())),
                 );
             }
+            assert_eq!(
+                next_frame(&mut client).await,
+                Some(internal_error_close()),
+                "no refilled push may follow the pushes queued before the queue was closed"
+            );
+            drop(client);
 
             let (reason, result) = tokio::time::timeout(Duration::from_secs(2), session_handle)
                 .await
@@ -4643,11 +4777,6 @@ mod tests {
             assert!(
                 matches!(result, Err(WsError::Handler(_))),
                 "expected Err(WsError::Handler(_)), got {result:?}"
-            );
-            assert_eq!(
-                next_frame(&mut client).await,
-                None,
-                "no refilled push may follow the pushes queued before the queue was closed"
             );
             assert_eq!(refilled.load(Ordering::SeqCst), 0);
         }
@@ -4749,6 +4878,12 @@ mod tests {
                 Err(handler::WsCloseError::Closed),
                 "a commit after the termination seal must be rejected, not silently dropped"
             );
+            assert_eq!(
+                next_frame(&mut client).await,
+                Some(internal_error_close()),
+                "a rejected Close must not reach the client"
+            );
+            drop(client);
 
             let (reason, result) = tokio::time::timeout(Duration::from_secs(2), session_handle)
                 .await
@@ -4761,11 +4896,6 @@ mod tests {
             assert!(
                 matches!(result, Err(WsError::Handler(_))),
                 "expected Err(WsError::Handler(_)), got {result:?}"
-            );
-            assert_eq!(
-                next_frame(&mut client).await,
-                None,
-                "a rejected Close must not reach the client"
             );
         }
 
@@ -4956,7 +5086,7 @@ mod tests {
                 &mut outbound,
                 cancel.as_mut(),
                 close_deadline,
-                None,
+                Duration::MAX,
             )
             .await
             .unwrap_or_else(|_| panic!("apply_outcome should not fail"));
@@ -5156,7 +5286,7 @@ mod tests {
                 cancel.as_mut(),
                 &mut outbound,
                 handler::DEFAULT_OUTBOUND_CAPACITY,
-                None,
+                Duration::MAX,
             )
             .await
             .unwrap_or_else(|_| panic!("drain_before_reply should not fail"));
@@ -5175,7 +5305,7 @@ mod tests {
                 &mut outbound,
                 cancel.as_mut(),
                 close_deadline,
-                None,
+                Duration::MAX,
             )
             .await
             .unwrap_or_else(|_| panic!("apply_outcome should not fail"));
@@ -5330,7 +5460,7 @@ mod tests {
                     cancel.as_mut(),
                     &mut close,
                     frame,
-                    Some(stall_timeout),
+                    stall_timeout,
                 ),
             )
             .await
@@ -5347,12 +5477,92 @@ mod tests {
             );
         }
 
+        /// すぐに書き終わる送出（データ・Pong）ではタイマーを作らない。時間の機能を持たない
+        /// ランタイムで動かすため、`Sleep` を作ると panic する。
+        #[test]
+        fn immediate_send_and_flush_create_no_timer() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime without a time driver");
+            runtime.block_on(async {
+                let (server_side, mut client_side) = tokio::io::duplex(4096);
+                let mut ws =
+                    WebSocketStream::from_raw_socket(server_side, Role::Server, None).await;
+                let (tx, _rx) = handler::channel(1);
+                let mut close =
+                    CloseBound::new(tx.subscribe_close_request(), Duration::from_secs(10));
+                let mut cancel = std::pin::pin!(std::future::pending::<()>());
+                let limit = Duration::from_secs(120);
+
+                let frame = Message::Binary(vec![0u8; 100].into());
+                let sent = send_bounded(&mut ws, cancel.as_mut(), &mut close, frame, limit).await;
+                assert!(matches!(sent, SendOutcome::Sent));
+
+                // マスクの鍵が 0 の空の Ping。
+                client_side
+                    .write_all(&[0x89, 0x80, 0, 0, 0, 0])
+                    .await
+                    .expect("ping fits in the pipe");
+                assert!(matches!(ws.next().await, Some(Ok(Message::Ping(_)))));
+                let flushed = flush_bounded(&mut ws, cancel.as_mut(), &mut close, limit).await;
+                assert!(matches!(flushed, SendOutcome::Sent));
+
+                let mut received = [0u8; 104];
+                client_side
+                    .read_exact(&mut received)
+                    .await
+                    .expect("both frames are already written");
+                assert_eq!(received[102..], [0x8a, 0]);
+            });
+        }
+
+        /// 上限に `Duration::MAX` や、`Instant` で表現できる限界に近い値を渡しても、待ちに入る送出が
+        /// panic せず、待ち続けること。実時間のランタイムで、限界から 1 ms 以内の値も通す。
+        #[tokio::test]
+        async fn blocked_send_accepts_limits_up_to_the_representable_maximum() {
+            /// 今の時刻に足せる最大の長さ。
+            fn longest() -> Duration {
+                let now = Instant::now();
+                let (mut lo, mut hi) = (Duration::ZERO, Duration::MAX);
+                while hi - lo > Duration::from_nanos(1) {
+                    let mid = lo + (hi - lo) / 2;
+                    if now.checked_add(mid).is_some() {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lo
+            }
+
+            let near = (0..=20).map(|step| longest() - Duration::from_micros(50 * step));
+            for limit in std::iter::once(Duration::MAX).chain(near) {
+                let (server_side, _client_side) = tokio::io::duplex(4);
+                let mut ws =
+                    WebSocketStream::from_raw_socket(server_side, Role::Server, None).await;
+                let (tx, _rx) = handler::channel(1);
+                let mut close =
+                    CloseBound::new(tx.subscribe_close_request(), Duration::from_secs(10));
+                let mut cancel = std::pin::pin!(std::future::pending::<()>());
+                let frame = Message::Binary(vec![0u8; 64].into());
+                let mut send = std::pin::pin!(send_bounded(
+                    &mut ws,
+                    cancel.as_mut(),
+                    &mut close,
+                    frame,
+                    limit,
+                ));
+                let first = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
+                assert!(first.is_pending(), "limit {limit:?}");
+            }
+        }
+
         /// 「送出詰まり」の end-to-end 固定: 送出詰まりが `run_session_inner` を実際に
         /// `CloseReason::PongTimeout` で終わらせること（上の
         /// `send_bounded_stalled_send_is_bounded_by_stall_timeout` は
         /// `send_bounded` 単体の白箱テストで、`run_session_inner` 側の分岐
         /// （`InboundEvent::Outbound(OutboundItem::Message(_))` の
-        /// `SendOutcome::Stalled` → `pong_timeout_expired()`）はここで別に
+        /// `SendOutcome::Stalled` → `send_stalled()`）はここで別に
         /// 固定する）。`interval` は十分長く取り、Ping 送出ではなく
         /// outbound push の送出詰まりであることを確定させる。
         #[tokio::test(start_paused = true)]
@@ -5400,7 +5610,7 @@ mod tests {
             assert!(result.is_ok(), "expected Ok(()), got {result:?}");
         }
 
-        /// 「送出詰まり」の期限起点（送出**開始時刻**から数える）: 呼び出し前に
+        /// 「送出詰まり」の期限起点（書き込みが最初に待ちに入ってから数える）: 呼び出し前に
         /// どれだけ時間が経っていても、送出自体が `stall_timeout` 以内に
         /// 完了すれば `Stalled` にならないこと。
         #[tokio::test]
@@ -5428,7 +5638,7 @@ mod tests {
                     cancel.as_mut(),
                     &mut close,
                     Message::Ping(Bytes::new()),
-                    Some(stall_timeout),
+                    stall_timeout,
                 ),
             )
             .await
@@ -5473,7 +5683,7 @@ mod tests {
                 cancel.as_mut(),
                 &mut close,
                 Message::Binary(vec![0u8; 100].into()),
-                Some(stall_timeout),
+                stall_timeout,
             ));
             let first = std::future::poll_fn(|cx| Poll::Ready(send.as_mut().poll(cx))).await;
             assert!(first.is_pending(), "the send must block on the full pipe");

@@ -250,7 +250,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   3 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`）・`Interceptor`
   に並ぶ拡張点ではない**。ライブラリ内部の実行時診断
   （accept 失敗・TCP_NODELAY 設定失敗・graceful shutdown / rebind の grace 超過
-  強制クローズ・200 未満の最終応答を 500 に変えたこと）を `eprintln!` 直書きから利用側で差し替え可能にする**出力差し替え
+  強制クローズ・200〜999 以外の最終応答を 500 に変えたこと）を `eprintln!` 直書きから利用側で差し替え可能にする**出力差し替え
   口**として位置づける。未登録時（既定）は `StderrDiagnostics` が現行の
   `eprintln!` 出力と文言・接頭辞・出力先が完全互換。`Interceptor` と同じく
   feature ゲート不要・外部依存ゼロの純コア機能だが、リクエスト処理の結果を
@@ -485,11 +485,25 @@ Issue #175 対応。`crates/plugin-websocket` のセッション処理
 `with_close_grace` で設定可能、イシュー #500）を設け、超過時も `Ok(())` で
 確実に接続を終端する（fail-closed）。
 
+エラーで終えるときの Close（1002・1007・1009・1011）は `session.rs` の `fail_connection` に集める（#1403）。
+理由は固定の文字列だけにし、受信した内容・ハンドラのエラーの内容を含めない。利用者が渡す `Duration` から期限を
+作るときは `checked_deadline` を使う（`Duration::MAX` でも panic させない）。
+
 ### 検証
 
 発火・非発火（通信継続で維持）・Ping のみでの維持・無効化・Close 無視クライアント
 への `close_grace` 適用は `crates/plugin-websocket/tests/idle_timeout.rs` の統合
 テストで検証する。
+
+### 送信の時間の上限（#1402）
+
+継続中の送信（返信・push・相手の Ping への Pong）には、アイドル期限とは別に時間の上限
+`WebSocketConfig::with_send_timeout`（既定 120 秒。`with_ping_interval` の設定時は `pong_timeout`）が付く。
+1 回の送信の全体を測り、超えたら Close を送らずに `CloseReason::SendTimeout`（同 `PongTimeout`）で終える。
+セッション中に `ws` へ書き込む・Pong を生む読み取りを足すときは、`session.rs` の `send_bounded` /
+`flush_bounded` か、`close_grace` から決めた期限を必ず通す。根拠は
+`docs/design/ws-connection-context-and-close.md` 18 節、検証は
+`crates/plugin-websocket/tests/send_timeout_e2e.rs`。
 
 ### リセット条件と Ping keepalive との併用（イシュー #714）
 
@@ -595,9 +609,9 @@ idle_keepalive_e2e.rs` の e2e テスト 4 本で固定する（push-only トラ
   「同期・非ブロッキング」原則に従い、非同期 I/O が必要な判定は事前キャッシュで
   対応する契約（`WsHandshakeCheck` trait doc 参照）
 - `Err(response)` を返すと upgrade を行わず、`handshake::normalize_rejection`
-  で正規化した後の `response` を送出して接続を閉じる（200 未満は他の経路と同じく
-  空の `500` へ、2xx・304・`600` 以上は `400 Bad Request` へフェイルクローズに
-  正規化。他の 3xx/4xx/5xx はそのまま送出）。200 未満だけは戻り値が
+  で正規化した後の `response` を送出して接続を閉じる（200〜999 以外は他の経路と同じく
+  空の `500` へ、2xx・304・`600`〜`999` は `400 Bad Request` へフェイルクローズに
+  正規化。他の 3xx/4xx/5xx はそのまま送出）。200〜999 以外だけは戻り値が
   `Err(WsError::NonFinalRejection)` になり、コアが `Diagnostics` へ報告する
 - 未登録時（既定）は挙動が変わらない後方互換追加
 

@@ -10,11 +10,12 @@
 //! 次の上限はバッファ確保前に検査し、fail-closed で拒否する（`.claude/rules/security.md`）:
 //!
 //! - 復号後総量: [`crate::body::MAX_BODY_BYTES`]（サイズ宣言の加算時点で判定する）
-//! - チャンク総数: [`MAX_CHUNK_COUNT`]（1 バイトチャンク連打の CPU 消費・断片化対策）
-//! - chunk-size 行長（拡張含む）: [`MAX_CHUNK_LINE_BYTES`]（拡張は読み捨てるが行長は有界）
+//! - チャンク数: 既定は [`MAX_CHUNK_COUNT`]（終端のチャンクは数えない）。[`ChunkedDecoder::max_chunk_count`] で変えられる
+//! - chunk-size 行長（拡張含む）: [`MAX_CHUNK_LINE_BYTES`]（拡張は制御文字がないことだけを見て読み捨てる）
 //! - trailer: 非空は受理しない（最終チャンク直後の即 CRLF のみ）
 
 use crate::body::MAX_BODY_BYTES;
+use crate::request::is_forbidden_ctl;
 
 /// `data` を 1 チャンクとして `<hex-size>\r\n<data>\r\n` の形で `out` へ追記する。
 ///
@@ -67,10 +68,9 @@ pub fn encode_terminator(out: &mut Vec<u8>) {
     out.extend_from_slice(b"0\r\n\r\n");
 }
 
-/// 1 リクエストで許容するチャンク総数の上限。
+/// 1 リクエストで許容するチャンク数の既定の上限（終端のチャンクは数えない）。
 ///
-/// 1 バイトチャンクを大量に送りつける CPU・メモリ断片化 DoS を防ぐ
-/// （.claude/rules/security.md）。
+/// 本文の上限を変えても変わらない。上げるときは [`ChunkedDecoder::max_chunk_count`] で明示する。
 pub const MAX_CHUNK_COUNT: u64 = 16_384;
 
 /// chunk-size 行（chunk 拡張込み）として許容する最大バイト数。
@@ -83,11 +83,12 @@ pub const MAX_CHUNK_LINE_BYTES: usize = 256;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ChunkedError {
     /// chunk-size 行が hex 数字のみで構成される非空文字列でない
-    /// （chunk 拡張部分を除く）、または `u64` の範囲を超える。
+    /// （chunk 拡張部分を除く）、`u64` の範囲を超える、または chunk 拡張にタブ以外の
+    /// 制御文字（単独の CR を含む）がある。
     InvalidChunkSize,
     /// chunk-size 行（拡張含む）が [`MAX_CHUNK_LINE_BYTES`] を超えた。
     ChunkLineTooLong,
-    /// チャンク総数が [`MAX_CHUNK_COUNT`] を超えた。
+    /// チャンク数が上限（[`MAX_CHUNK_COUNT`] を参照）を超えた。
     TooManyChunks,
     /// 復号後の body 総量が [`crate::body::MAX_BODY_BYTES`] を超えた
     /// （個別チャンクサイズがこの上限を単独で超える場合も含む）。
@@ -103,7 +104,7 @@ impl std::fmt::Display for ChunkedError {
         let msg = match self {
             ChunkedError::InvalidChunkSize => "invalid chunk size",
             ChunkedError::ChunkLineTooLong => "chunk size line exceeds MAX_CHUNK_LINE_BYTES",
-            ChunkedError::TooManyChunks => "chunk count exceeds MAX_CHUNK_COUNT",
+            ChunkedError::TooManyChunks => "chunk count exceeds the limit",
             ChunkedError::BodyTooLarge => "decoded chunked body exceeds MAX_BODY_BYTES",
             ChunkedError::TrailerUnsupported => "non-empty chunked trailer is not supported",
             ChunkedError::InvalidLineTerminator => "chunked line terminator must be CRLF",
@@ -178,8 +179,10 @@ pub struct ChunkedDecoder {
     line_buf: Vec<u8>,
     /// これまでに復号した body の総バイト数（[`Self::max_body_bytes`] 有界化用）。
     total_decoded: u64,
-    /// これまでに読んだチャンク数（[`MAX_CHUNK_COUNT`] 有界化用）。
+    /// これまでに読んだチャンク数（終端を除く）。
     chunk_count: u64,
+    /// チャンク数の上限。既定は [`MAX_CHUNK_COUNT`]、[`Self::max_chunk_count`] で上書き可。
+    max_chunks: u64,
     /// 復号後総量の上限。既定は [`MAX_BODY_BYTES`]、
     /// [`Self::with_max_body_bytes`] で上書き可（`Server::max_body_bytes`、
     /// イシュー #311）。
@@ -224,8 +227,28 @@ impl ChunkedDecoder {
             line_buf: Vec::new(),
             total_decoded: 0,
             chunk_count: 0,
+            max_chunks: MAX_CHUNK_COUNT,
             max_body_bytes,
         }
+    }
+
+    /// チャンク数の上限を `max_chunk_count` にする（既定は [`MAX_CHUNK_COUNT`]、終端のチャンクは数えない）。
+    ///
+    /// 値はそのまま使う。`0` は chunk-data を含まないチャンク列（`0\r\n\r\n`）だけを受理する。
+    /// 上げても本文 1 バイトあたりの処理量は増えない（`docs/design/chunked-limits.md`）。
+    ///
+    /// ```
+    /// use fandhe_backend_http::chunked::{ChunkedDecoder, ChunkedError};
+    ///
+    /// let mut out = Vec::new();
+    /// let mut decoder = ChunkedDecoder::new().max_chunk_count(1);
+    /// let err = decoder.decode(b"1\r\nA\r\n1\r\nB\r\n0\r\n\r\n", &mut out).unwrap_err();
+    /// assert_eq!(err, ChunkedError::TooManyChunks);
+    /// ```
+    #[must_use]
+    pub fn max_chunk_count(mut self, max_chunk_count: u64) -> Self {
+        self.max_chunks = max_chunk_count;
+        self
     }
 
     /// `input` の先頭から可能な限りデコードし、復号済みバイト列を `out` へ
@@ -249,13 +272,13 @@ impl ChunkedDecoder {
                     None => return Ok(DecodeOutcome::Incomplete { consumed: pos }),
                     Some(line) => {
                         let size = parse_chunk_size(&line)?;
-                        self.chunk_count += 1;
-                        if self.chunk_count > MAX_CHUNK_COUNT {
-                            return Err(ChunkedError::TooManyChunks);
-                        }
                         if size == 0 {
                             self.state = State::TrailerLine;
                         } else {
+                            self.chunk_count += 1;
+                            if self.chunk_count > self.max_chunks {
+                                return Err(ChunkedError::TooManyChunks);
+                            }
                             let new_total = self
                                 .total_decoded
                                 .checked_add(size)
@@ -345,12 +368,17 @@ impl ChunkedDecoder {
 ///
 /// hex 部分は ASCII hex digit のみで構成される非空文字列であることを要求し、
 /// それ以外（空文字列・非 hex 文字・`u64` オーバーフロー）はすべて
-/// [`ChunkedError::InvalidChunkSize`] として拒否する。chunk 拡張の内容は
-/// 解釈せず読み捨てる（読み捨て自体の行長有界化は [`ChunkedDecoder::take_line`]
+/// [`ChunkedError::InvalidChunkSize`] として拒否する。chunk 拡張は、タブ以外の制御文字が
+/// あれば同じく拒否し、内容は解釈せず読み捨てる（行長の上限は [`ChunkedDecoder::take_line`]
 /// が担う）。
 fn parse_chunk_size(line: &[u8]) -> Result<u64, ChunkedError> {
     let size_part = match line.iter().position(|&b| b == b';') {
-        Some(idx) => &line[..idx],
+        Some(idx) => {
+            if line[idx..].iter().any(|&b| is_forbidden_ctl(b, true)) {
+                return Err(ChunkedError::InvalidChunkSize);
+            }
+            &line[..idx]
+        }
         None => line,
     };
     if size_part.is_empty() || !size_part.iter().all(u8::is_ascii_hexdigit) {
@@ -571,7 +599,7 @@ mod tests {
         );
         assert_eq!(
             ChunkedError::TooManyChunks.to_string(),
-            "chunk count exceeds MAX_CHUNK_COUNT"
+            "chunk count exceeds the limit"
         );
         assert_eq!(
             ChunkedError::BodyTooLarge.to_string(),
@@ -715,5 +743,87 @@ mod tests {
     fn decode_all_into(input: &[u8], out: &mut Vec<u8>) -> Result<DecodeOutcome, ChunkedError> {
         let mut decoder = ChunkedDecoder::new();
         decoder.decode(input, out)
+    }
+
+    fn one_byte_chunks(count: u64) -> Vec<u8> {
+        let mut raw = b"1\r\nA\r\n".repeat(usize::try_from(count).unwrap());
+        encode_terminator(&mut raw);
+        raw
+    }
+
+    fn decode_with(mut decoder: ChunkedDecoder, raw: &[u8]) -> Result<usize, ChunkedError> {
+        let mut out = Vec::new();
+        let outcome = decoder.decode(raw, &mut out)?;
+        assert_eq!(
+            outcome,
+            DecodeOutcome::Complete {
+                consumed: raw.len()
+            }
+        );
+        Ok(out.len())
+    }
+
+    fn assert_chunk_limit(make: impl Fn() -> ChunkedDecoder, limit: u64, label: &str) {
+        assert_eq!(
+            decode_with(make(), &one_byte_chunks(limit)),
+            Ok(usize::try_from(limit).unwrap()),
+            "{label}"
+        );
+        assert_eq!(
+            decode_with(make(), &one_byte_chunks(limit + 1)),
+            Err(ChunkedError::TooManyChunks),
+            "{label}"
+        );
+    }
+
+    /// 既定では 16,385 個目のチャンクで拒否する。終端のチャンクは数えない。
+    #[test]
+    fn default_chunk_count_limit_rejects_the_16385th_chunk() {
+        assert_eq!(MAX_CHUNK_COUNT, 16_384);
+        assert_chunk_limit(ChunkedDecoder::new, MAX_CHUNK_COUNT, "new");
+    }
+
+    /// 本文の上限を上げても、チャンク数の上限は変わらない。
+    #[test]
+    fn raising_max_body_bytes_keeps_the_chunk_count_limit() {
+        for max_body_bytes in [MAX_BODY_BYTES * 2, MAX_BODY_BYTES * 64, u64::MAX] {
+            let make = || ChunkedDecoder::with_max_body_bytes(max_body_bytes);
+            assert_chunk_limit(make, MAX_CHUNK_COUNT, &max_body_bytes.to_string());
+        }
+    }
+
+    /// 設定で上げれば受け取れ、下げればそこで拒否する。`0` は空の本文だけを受理する。
+    #[test]
+    fn max_chunk_count_sets_the_limit() {
+        for limit in [0, 1, MAX_CHUNK_COUNT + 1, MAX_CHUNK_COUNT * 2] {
+            let make =
+                || ChunkedDecoder::with_max_body_bytes(MAX_BODY_BYTES * 2).max_chunk_count(limit);
+            assert_chunk_limit(make, limit, &limit.to_string());
+        }
+    }
+
+    /// チャンク拡張は、データのチャンクでも終端でも、タブ以外の制御文字を含められない。
+    #[test]
+    fn control_characters_in_chunk_extension_are_rejected() {
+        for byte in (0u8..=255).filter(|&b| b != b'\n') {
+            let allowed = byte == b'\t' || !(byte < 0x20 || byte == 0x7f);
+            for (before, after) in [("4;a=", "b\r\nWiki\r\n0\r\n\r\n"), ("0;a", "\r\n\r\n")] {
+                let raw = [before.as_bytes(), &[byte], after.as_bytes()].concat();
+                let got = decode_all(&raw).map(|_| ());
+                let want = if allowed {
+                    Ok(())
+                } else {
+                    Err(ChunkedError::InvalidChunkSize)
+                };
+                assert_eq!(got, want, "{byte:#x} {before}");
+                // 1 バイトずつ渡しても同じ。
+                let mut decoder = ChunkedDecoder::new();
+                let mut out = Vec::new();
+                let split = raw
+                    .iter()
+                    .try_for_each(|&b| decoder.decode(&[b], &mut out).map(|_| ()));
+                assert_eq!(split, want, "{byte:#x} {before}");
+            }
+        }
     }
 }

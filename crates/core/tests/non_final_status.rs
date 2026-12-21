@@ -1,4 +1,4 @@
-//! 最終応答に 200 未満のステータスが返されたとき、空の 500 に変えて送り、診断へ 1 件報告することの
+//! 最終応答に 200〜999 以外のステータスが返されたとき、空の 500 に変えて送り、診断へ 1 件報告することの
 //! 統合テスト（RFC 9110 15.2）。
 //!
 //! 同じ keep-alive 接続へ対象の要求と `GET /ok` を続けて送り、受信バイト列の全体一致で、元のヘッダ・
@@ -192,26 +192,30 @@ impl Fixture {
     }
 }
 
-/// 要求をまとめて送り、`Date` 行（`dates` 本）を除いた受信バイト列全体を返す。
+/// [`roundtrip_bytes`] の結果を文字列で返す。
 async fn roundtrip(server: &Server, request: &str, dates: usize) -> String {
+    String::from_utf8(roundtrip_bytes(server, request, dates).await).unwrap()
+}
+
+/// 要求をまとめて送り、`Date` 行（`dates` 本）を除いた受信バイト列全体を返す。
+async fn roundtrip_bytes(server: &Server, request: &str, dates: usize) -> Vec<u8> {
     let (mut client, stream) = tokio::io::duplex(64 * 1024);
     client.write_all(request.as_bytes()).await.unwrap();
     client.shutdown().await.unwrap();
     handle_connection(server, stream).await;
     let mut out = Vec::new();
     client.read_to_end(&mut out).await.unwrap();
-    let text = String::from_utf8(out).unwrap();
-    let (date, rest): (Vec<_>, Vec<_>) = text
-        .split_inclusive("\r\n")
-        .partition(|line| line.starts_with("Date: "));
-    assert_eq!(date.len(), dates, "{text:?}");
+    let (date, rest): (Vec<_>, Vec<_>) = out
+        .split_inclusive(|&byte| byte == b'\n')
+        .partition(|line| line.starts_with(b"Date: "));
+    assert_eq!(date.len(), dates, "{:?}", out.escape_ascii().to_string());
     rest.concat()
 }
 
 #[tokio::test]
-async fn handler_interceptor_and_gate_responses_below_200_become_a_bare_500() {
+async fn handler_interceptor_and_gate_responses_outside_200_to_999_become_a_bare_500() {
     for path in ["/handler", "/intercept", "/gate"] {
-        for status in [0, 99, 100, 101, 199] {
+        for status in [0, 99, 100, 101, 199, 1000, u16::MAX] {
             for method in ["GET", "HEAD"] {
                 let request = format!("{method} {path}/{status} HTTP/1.1");
                 Fixture::new().check(&request, REPLACED, &[status]).await;
@@ -257,8 +261,8 @@ async fn replaced_response_honors_connection_close() {
 }
 
 #[tokio::test]
-async fn streaming_below_200_becomes_a_complete_500_and_closes_the_producer() {
-    for status in [0, 100, 101, 199] {
+async fn streaming_outside_200_to_999_becomes_a_complete_500_and_closes_the_producer() {
+    for status in [0, 100, 101, 199, 1000] {
         for method in ["GET", "HEAD"] {
             let f = Fixture::new();
             let request = format!("{method} /stream/{status} HTTP/1.1");
@@ -271,6 +275,23 @@ async fn streaming_below_200_becomes_a_complete_500_and_closes_the_producer() {
     f.check("GET /stream/200 HTTP/1.1\r\nX-Map: 101", REPLACED, &[101])
         .await;
     f.assert_producer_closed().await;
+}
+
+/// 最終応答に使える範囲の両端は変えず、報告もしない。
+#[tokio::test]
+async fn status_999_is_sent_as_is() {
+    let f = Fixture::new();
+    assert_eq!(
+        roundtrip(
+            &f.server,
+            "GET /handler/999 HTTP/1.1\r\nConnection: close\r\n\r\n",
+            1
+        )
+        .await,
+        "HTTP/1.1 999 \r\nContent-Type: text/plain\r\nX-Leak: 1\r\n\
+         Content-Length: 4\r\nConnection: close\r\n\r\nleak"
+    );
+    assert!(f.reported.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -342,7 +363,7 @@ async fn replaced_response_is_not_compressed() {
     }
 }
 
-/// WebSocket の受理判定: 200 未満での拒否だけが空の 500 になって 1 件報告され、正規の 101・普通の拒否・
+/// WebSocket の受理判定: 最終応答に使えないステータスでの拒否だけが空の 500 になって 1 件報告され、正規の 101・普通の拒否・
 /// 受理後のセッションのエラーでは報告しない。
 #[cfg(feature = "websocket")]
 #[tokio::test]
@@ -353,11 +374,14 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
                      Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
     // マスクのないフレームはプロトコル違反で、セッションが `Err` で終わる。
     let unmasked_frame = format!("{handshake}\u{1}\u{1}x");
-    let bare =
-        |line: &str| format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let bare = |line: &str| {
+        format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    };
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
                      Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
         .to_owned();
+    // 101 の後に Close（0x88、長さ 16、code 1002 = 0x03EA、固定の理由）が続く。
+    let protocol_error = [switching.as_bytes(), b"\x88\x10\x03\xeaprotocol error"].concat();
     let reported: &[u16] = &[101];
     for (request, reject, want, dates, reported) in [
         (
@@ -369,8 +393,8 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
         ),
         (handshake, Some(403), bare("403 Forbidden"), 1, &[]),
         (handshake, Some(200), bare("400 Bad Request"), 1, &[]),
-        (handshake, None, switching.clone(), 0, &[]),
-        (&unmasked_frame, None, switching, 0, &[]),
+        (handshake, None, switching.into_bytes(), 0, &[]),
+        (&unmasked_frame, None, protocol_error, 0, &[]),
     ] {
         let mut f = Fixture::new();
         f.server = f
@@ -380,7 +404,11 @@ async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
                     reject.map_or(Ok(()), |status| Err(Response::empty(status)))
                 },
             ));
-        assert_eq!(roundtrip(&f.server, request, dates).await, want);
+        let received = roundtrip_bytes(&f.server, request, dates).await;
+        assert_eq!(
+            received.escape_ascii().to_string(),
+            want.escape_ascii().to_string()
+        );
         // 報告は応答の送信後に専用タスクが行うため、そのタスクの終了を待ってから数える。
         let metrics = tokio::runtime::Handle::current().metrics();
         tokio::time::timeout(Duration::from_secs(5), async {

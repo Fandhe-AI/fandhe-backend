@@ -381,7 +381,7 @@ Upgrade 型パターン確立後もアプリケーションロジックを差し
   （CDP 互換サーバー等）には理由のない異常切断としか見えなかった。
   現在は RFC 6455 7.4.1 節の close code 1009（Message Too Big）・固定
   reason `"message too big"` を送出してから閉じる
-  （`crates/plugin-websocket/src/session.rs` の `handle_message_too_big`。
+  （`crates/plugin-websocket/src/session.rs` の `fail_connection`。
   frame 上限経路では送信途中の巨大 payload がソケットに残りうるため、
   Close 送出後に生ストリームの半閉鎖（FIN）+ 有界な読み捨て
   （lingering close、固定長バッファで蓄積しない）を行い、カーネルの
@@ -1105,7 +1105,8 @@ WebRTC 中継）が非同期の上流通信を要するのに対し、本プラ�
 送信時に本文だけを落とす。本文を先に消すと
 `Content-Length` と圧縮の有無が `GET` と食い違うため。
 
-- 本文を送らない判定は `crates/core/src/send_buffer.rs` の `omits_body`（`HEAD`・204・304。1xx は先に 500 へ変わる）に集め、
+- 本文を送らない判定は `crates/core/src/send_buffer.rs` の `omits_body`（`HEAD`・204・304。1xx は先に 500 へ変わり、205 は直列化が
+  `Content-Length: 0` にして本文を落とす）に集め、
   static・`Handler`（ストリーミングを含む）・`Interceptor`・`RequestGate` のどの応答にも同じに効かせる
 - 要求を読み切れずに返す 400・413 等と、アップグレード失敗の 501・503 は、本文が常に空なので判定しない
 - 入口を分けたのは、`HEAD` に本文を送らない処理を持たない旧版のコアと組み合わさっても、

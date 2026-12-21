@@ -15,7 +15,7 @@
 //! 実際の chunked デコードは [`crate::chunked::ChunkedDecoder`]（sans-IO）が
 //! 担い、本モジュールは「body をどう読むべきか」の意味決定のみを行う。
 
-use crate::request::{HttpVersion, RequestHead};
+use crate::request::{HttpVersion, RequestHead, trim_ows_str};
 
 /// body として許容する最大バイト数（既定値）。
 ///
@@ -193,8 +193,8 @@ pub fn body_length_with_limit(
         .filter(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
         .map(|(_, value)| value);
     if let Some(first) = transfer_encodings.next() {
-        let is_single_chunked =
-            transfer_encodings.next().is_none() && first.trim().eq_ignore_ascii_case("chunked");
+        let is_single_chunked = transfer_encodings.next().is_none()
+            && trim_ows_str(first).eq_ignore_ascii_case("chunked");
         if head.version != HttpVersion::Http11 || !is_single_chunked {
             return Err(BodyError::TransferEncodingUnsupported);
         }
@@ -491,5 +491,20 @@ mod tests {
             body_length_with_limit(&head, u64::MAX),
             Ok(BodyLength::Fixed(value))
         );
+    }
+
+    /// 値の前後から取り除くのは OWS（空白とタブ）だけ（RFC 9110 5.6.3）。
+    #[test]
+    fn transfer_encoding_trims_only_ows() {
+        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: \tchunked \t\r\n\r\n");
+        assert_eq!(body_length(&head), Ok(BodyLength::Chunked));
+        for value in ["chunked\u{a0}", "\u{3000}chunked", "chunked\u{85}"] {
+            let raw = format!("POST / HTTP/1.1\r\nTransfer-Encoding: {value}\r\n\r\n");
+            assert_eq!(
+                body_length(&head_of(raw.as_bytes())),
+                Err(BodyError::TransferEncodingUnsupported),
+                "{value:?}"
+            );
+        }
     }
 }

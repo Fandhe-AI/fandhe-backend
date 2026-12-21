@@ -11,7 +11,15 @@
 
 ### Added
 
+- `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
+- `fandhe-backend-http`: 本文を送らない応答（1xx・204・205・304）を判定する `Response::omits_content` を追加しました（#1408）。
+- `fandhe-backend-http`・`fandhe-backend-core`: chunked の本文のチャンク数の上限を設定する `Server::max_chunk_count`・
+  `ChunkedDecoder::max_chunk_count`・`connection::read_request_with_limits` と、`ServerLimits::max_chunk_count` を追加しました（#1407）。
+  既定は 16,384 で、`Server::max_body_bytes` を変えても変わりません。
 - `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
+- `fandhe-backend-plugin-websocket`: セッション中の 1 回の送信にかける時間の上限を設定する
+  `WebSocketConfig::with_send_timeout(Duration)`（既定 120 秒）と `send_timeout()`、終了理由
+  `CloseReason::SendTimeout` を追加しました（#1402）。
 
 ### Changed
 
@@ -33,6 +41,22 @@
 
 ### Fixed
 
+- `fandhe-backend-http`: `Host` が 2 つ以上ある要求と、`Host` の値が `uri-host [":" port]` の形でない要求を 400 にしました（#1406、RFC 9112 3.2）。
+  HTTP/1.0 でも同じです。空の値・空のポート・IPv6 リテラル・アンダースコアを含む名前は受け付けます。非 ASCII の名前と、
+  IPv6 のゾーン ID は受け付けません。`Host` がない要求の扱いは変わりません。
+- `fandhe-backend-http`: `Transfer-Encoding`・`Connection`・`Content-Type`（フォームの判定）の前後から取り除くのを、空白とタブだけにしました
+  （#1406、RFC 9110 5.6.3）。
+- `fandhe-backend-http`: チャンク本文のチャンク数の上限で、終端のチャンクを数えないようにしました（#1407）。
+  `ChunkedError::TooManyChunks` の `Display` は `chunk count exceeds the limit` に変わります。
+- `fandhe-backend-http`: チャンク拡張にタブ以外の制御文字（単独の CR・NUL など）がある要求を 400 にしました（#1407、RFC 9112 7.1.1）。
+- `fandhe-backend-http`・`fandhe-backend-core`: HTTP/1.0 の要求で接続を維持するとき、応答に `Connection: keep-alive` を付けるようにしました
+  （#1408、RFC 9112 9.3）。HTTP/1.1 の応答は変わりません。
+- `fandhe-backend-http`・`fandhe-backend-core`・`fandhe-backend-plugin-compression`: 205 の応答は、本文を設定しても送らず `Content-Length: 0` に
+  しました（#1408、RFC 9110 15.3.6）。ストリーミングも同じで、`BodyWriter` の送信は `StreamClosed` になります。圧縮もしません。
+- `fandhe-backend-http`・`fandhe-backend-core`: 999 を超えるステータスの応答を空の 500 に変え、`DiagnosticEvent::NonFinalResponseStatus` で
+  報告するようにしました（#1408）。200 未満と同じ扱いです。`Response::replace_non_final` も 999 を超える値を置き換えます。
+- `fandhe-backend-plugin-websocket`: 受理判定フックが 999 を超えるステータスで拒否したとき、400 ではなく空の 500 を返し、
+  `WsError::NonFinalRejection` を返すようにしました（#1408）。
 - `fandhe-backend-plugin-compression`: 部分応答（`206`、または `Content-Range` 付き）を圧縮しないようにし、圧縮した応答の強い `ETag` を
   弱い `ETag`（`W/` 付き）に変えるようにしました（#1409、RFC 9110 14.4・8.8.3）。一括でもストリーミングでも同じです。
   既に弱い `ETag` と、圧縮しない応答の `ETag` は変わりません。部分応答にも、`Content-Type` が圧縮の対象なら `Vary: Accept-Encoding` を付けます。
@@ -54,6 +78,21 @@
   `get` や `Get` の要求には静的ファイルを返さず、既定の `Handler` に渡します。
 - `fandhe-backend-plugin-tracing`: ログに出す `path` の C1 制御文字（U+0085 を含む）・U+2028・U+2029 を、`\u{85}` の形にエスケープする
   ようにしました（#1411）。日本語などの文字や `%` 表記の出力は変わりません。
+- `fandhe-backend-plugin-websocket`: セッション中の返信・push・相手の Ping への Pong の送信に、既定で時間の上限を付けました（#1402）。
+  書き込みが最初に待ちに入ってから 120 秒以内に 1 回の送信の全体が終わらなければ、Close フレームを送らずに接続を閉じ、`on_close` を `CloseReason::SendTimeout` で呼びます。
+  - **大きなメッセージを遅い回線へ送ると、途中で切れることがあります。** 既定値は 1 MiB を 128 kbit/s で送れる長さです。
+    それより大きいメッセージを送るなら `with_send_timeout` で延ばしてください。
+  - `with_ping_interval` を設定した接続の上限は `pong_timeout`（`CloseReason::PongTimeout`）です。
+  - Pong にも同じ上限を適用するため、Pong を送り終えてから次のフレームを読みます。
+- `fandhe-backend-plugin-websocket`: 相手の Close に応答してから接続を閉じ、エラーで終えるときも理由の分かる Close を送るようにしました（#1403）。
+  - 相手の Close には `close_grace` の中で Close を返します。
+  - プロトコル違反は 1002、不正な UTF-8 は 1007、ハンドラの `Err` は 1011 を送ります。理由は固定の文字列で、エラーの内容は含みません。
+    ハンドラの `Err` では先に送信キューを排出し、`close_grace` の中で排出が終わらない・送信に失敗した場合は 1011 を送りません。
+  - エラーの Close を送った後は、相手が閉じるのを最大 3 秒ほど待ちます。その間は `on_close` の呼び出しが遅れます。
+    相手が受信しない場合は Close の送信を待つため、`on_close` は `close_grace`（既定 10 秒）まで遅れます。
+    `CloseReason` と `handle_upgrade_with_peer_addr` の戻り値は変わりません。
+- `fandhe-backend-plugin-websocket`: `with_idle_timeout` と `with_close_grace` で `Duration::MAX` などの大きな値を
+  使えるようにしました（#1403）。30 年を超える値は 30 年として扱います。
 
 ## [0.7.2] - 2026-12-20
 

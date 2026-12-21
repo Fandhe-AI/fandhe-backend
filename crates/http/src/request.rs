@@ -5,7 +5,8 @@
 //!
 //! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の意味解釈は
 //! 本モジュールの責務外。`headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、
-//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる。
+//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる（`Host` の重複と形だけは
+//! ここで検査する）。
 //!
 //! [`RequestHead`] はヒープアロケーションをヘッダ本数 N に依存しない定数個へ抑えるため、
 //! ヘッド部を 1 個の所有バッファ（`Box<str>`）へコピーし、method / target / 各ヘッダ名・値は
@@ -410,7 +411,8 @@ pub enum ParseError {
     InvalidRequestLine,
     /// HTTP/1.0・HTTP/1.1 以外のバージョンが指定された。
     UnsupportedVersion,
-    /// ヘッダ名・ヘッダ値が構文違反（tchar 違反・制御文字混入・obs-fold 等）。
+    /// ヘッダ名・ヘッダ値が構文違反（tchar 違反・制御文字混入・obs-fold 等）、または `Host` が
+    /// 重複しているか `uri-host [":" port]` の形でない（RFC 9112 3.2）。
     InvalidHeader,
 }
 
@@ -443,6 +445,7 @@ impl std::error::Error for ParseError {}
 /// - ヘッダ名は tchar のみ（コロン前の空白は tchar 違反として拒否）、値は
 ///   前後の OWS を trim し、trim 後の値に HTAB 以外の制御文字を含まない
 /// - 継続行（obs-fold）は拒否する
+/// - `Host` は高々 1 つで、値は `uri-host [":" port]`（空・IPv6 リテラルも可）。ない要求は受理する
 ///
 /// # Examples
 ///
@@ -527,12 +530,20 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
     let header_count = CRLF_FINDER.find_iter(header_section).count();
     let capacity = header_count.min(MAX_HEADER_COUNT);
     let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
+    let mut host_seen = false;
     for line_range in lines {
         if headers.len() >= MAX_HEADER_COUNT {
             return Err(ParseError::TooManyHeaders);
         }
         let line = &header_section[line_range.clone()];
         let (name_rel, value_rel) = parse_header_line(line, spans_checked)?;
+        // 重複した `Host` と不正な値は 400 にする（RFC 9112 3.2）。`Host` がない要求は通す。
+        if line[name_rel.clone()].eq_ignore_ascii_case(b"host") {
+            if host_seen || !crate::host::is_valid_host(&line[value_rel.clone()]) {
+                return Err(ParseError::InvalidHeader);
+            }
+            host_seen = true;
+        }
         headers.push((
             shift_range(&name_rel, line_range.start),
             shift_range(&value_rel, line_range.start),
@@ -685,7 +696,7 @@ pub(crate) fn is_tchar(b: u8) -> bool {
 ///
 /// `allow_htab` が `true` の場合のみ HTAB（0x09）を許容する
 /// （ヘッダ値の内部 HTAB を許すため）。
-fn is_forbidden_ctl(b: u8, allow_htab: bool) -> bool {
+pub(crate) fn is_forbidden_ctl(b: u8, allow_htab: bool) -> bool {
     if allow_htab && b == 0x09 {
         return false;
     }
@@ -1662,6 +1673,108 @@ mod tests {
     fn tchar_table_matches_definition_for_all_bytes() {
         for b in 0..=255u8 {
             assert_eq!(is_tchar(b), tchar_slow(b), "byte {b:#x}");
+        }
+    }
+
+    fn with_host_lines(version: &str, lines: &str) -> Result<ParseOutcome, ParseError> {
+        parse_request_head(format!("GET / HTTP/{version}\r\n{lines}\r\n").as_bytes())
+    }
+
+    /// 受理する `Host` の形（空・ポート付き・IPv6 リテラル・アンダースコア等）。
+    #[test]
+    fn valid_host_values_are_accepted() {
+        for host in [
+            "",
+            "example.com",
+            "example.com.",
+            "example.com:8080",
+            "example.com:",
+            ":8080",
+            "my_service:8080",
+            "xn--wgv71a.example",
+            "127.0.0.1:3000",
+            "a%20b",
+            "a,b;c=d",
+            "[::1]",
+            "[::1]:8080",
+            "[2001:db8::1]:",
+            "[::ffff:192.0.2.1]",
+            "[v1.a:b]",
+        ] {
+            for version in ["1.0", "1.1"] {
+                let got = with_host_lines(version, &format!("hOsT: \t{host} \r\n"));
+                let Ok(ParseOutcome::Complete { head, .. }) = got else {
+                    panic!("{host:?}: {got:?}");
+                };
+                assert_eq!(head.header("host"), Some(host));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_host_values_are_rejected() {
+        for host in [
+            "a b",
+            "a, b",
+            "a/b",
+            "http://a",
+            "user@a",
+            "a?b",
+            "a#b",
+            "a\\b",
+            "a\tb",
+            "a:b",
+            "a:80:90",
+            "a:-1",
+            "::1",
+            "a%2",
+            "a%zz",
+            "\u{e9}.example",
+            "\u{a0}a",
+            "[::1",
+            "::1]",
+            "[]",
+            "[::1]a",
+            "[::1]:x",
+            "[127.0.0.1]",
+            "[fe80::1%25en0]",
+            "[v1.]",
+            "[v.a]",
+            "a[::1]",
+        ] {
+            for version in ["1.0", "1.1"] {
+                assert_eq!(
+                    with_host_lines(version, &format!("Host: {host}\r\n")),
+                    Err(ParseError::InvalidHeader),
+                    "{host:?}"
+                );
+            }
+        }
+    }
+
+    /// 値が同じでも、名前の大文字小文字が違っても、2 つ目の `Host` は受け付けない。
+    #[test]
+    fn repeated_host_is_rejected() {
+        for lines in [
+            "Host: a\r\nHost: a\r\n",
+            "Host: a\r\nX: 1\r\nhOST: b\r\n",
+            "Host:\r\nHost:\r\n",
+        ] {
+            for version in ["1.0", "1.1"] {
+                assert_eq!(
+                    with_host_lines(version, lines),
+                    Err(ParseError::InvalidHeader),
+                    "{lines:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn missing_host_and_similar_names_are_not_checked() {
+        for lines in ["", "Hos: a b\r\nHosts: a b\r\nX-Host: a b\r\n"] {
+            let got = with_host_lines("1.1", lines);
+            assert!(matches!(got, Ok(ParseOutcome::Complete { .. })), "{got:?}");
         }
     }
 }

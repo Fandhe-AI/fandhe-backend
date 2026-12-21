@@ -265,9 +265,9 @@ pub enum CloseReason {
     /// 任意タイミングで（`on_message` の外からも）呼べる `WsSender::close`
     /// によって開始された終了を表す。close 時点でキュー済みだった
     /// [`WsSender::send`] の push は Close フレームより先に送出される（順序
-    /// 保証）。ただし close の要求から `close_grace` 超過・世代キャンセル・idle timeout・送出失敗で
+    /// 保証）。ただし close の要求から `close_grace` 超過・送信の時間の上限・世代キャンセル・idle timeout・送出失敗で
     /// 打ち切られた場合は、残りの push と Close フレームを送らずに終了する
-    /// （`close_grace` 超過のときも理由は本 variant。世代キャンセル・idle timeout
+    /// （`close_grace` 超過のときも理由は本 variant。送信の時間の上限・世代キャンセル・idle timeout
     /// が先に発火したときはその理由になる。詳細は [`WsSender::close`] の doc）。
     SenderClose,
     /// `WebSocketConfig::with_ping_interval` の Ping keepalive（イシュー #713）で、
@@ -281,10 +281,15 @@ pub enum CloseReason {
     /// - 送出済みの Ping から `pong_timeout` 以内に Pong が届かなかった
     ///   （期限後、受信待ちで読めるフレームがなくなった時点で判定する。
     ///   フレームが途切れず届いている間は発火しない）。
-    /// - Ping・Reply・outbound push 等の 1 回の送出が、その送出の開始時刻
-    ///   から `pong_timeout` を超えてブロックした（相手の受信バッファが
-    ///   詰まっている場合）。
+    /// - Ping・Pong・Reply・outbound push 等の 1 回の送出が、書き込みが最初に
+    ///   待ちに入ってから `pong_timeout` の間に終わらなかった（相手の受信
+    ///   バッファが詰まっている場合）。
     PongTimeout,
+    /// セッション中の 1 回の送信（返信・push・相手の Ping への Pong）が、書き込みが
+    /// 最初に待ちに入ってから `WebSocketConfig::with_send_timeout`（既定 120 秒）の間に終わらず、サーバー側から
+    /// 切断した。Close フレームは送らない。`with_ping_interval` を設定した接続では、
+    /// 代わりに [`Self::PongTimeout`] になる。
+    SendTimeout,
 }
 
 /// [`CloseReason::Failed`] が運ぶ失敗の種別。
@@ -295,10 +300,13 @@ pub enum FailureKind {
     Io,
     /// プロトコル違反・容量超過以外の tungstenite エラー
     /// （`tungstenite::Error::Protocol` や `ConnectionClosed`/
-    /// `AlreadyClosed` を伴う送信失敗等）。
+    /// `AlreadyClosed` を伴う送信失敗等）。受信したフレームが原因なら、
+    /// close code 1002（不正な UTF-8 は 1007）を送ってから閉じる。
     Protocol,
     /// ユーザーハンドラ（`WsMessageHandler::on_message_with_ctx`）が
-    /// `Err` を返した（`WsHandlerError` 相当）。
+    /// `Err` を返した（`WsHandlerError` 相当）。相手には close code 1011 と固定の
+    /// 理由だけを送り、エラーの内容は送らない。送信キューの排出が `close_grace` までに
+    /// 終わらない・送信に失敗した場合は、Close を送らずに閉じる。
     Handler,
 }
 
@@ -953,8 +961,8 @@ impl WsOpenContext {
     /// `Host` ヘッダの値を返す。
     ///
     /// 大文字小文字を無視した [`fandhe_backend_http::request::RequestHead::header`] と同一の
-    /// 意味論で検索し、重複ヘッダは先頭値のみを返す（重複 `Host` の受理・拒否判定は
-    /// ハンドシェイク受理判定フック側の責務で、本アクセサは観測用の値を返すのみ）。
+    /// 意味論で検索し、重複ヘッダは先頭値のみを返す。`Host` が重複した要求は
+    /// HTTP パーサが 400 にするため、ここへは届かない。
     ///
     /// # セキュリティに関する注意
     ///
@@ -1616,7 +1624,7 @@ impl WsSender {
     /// その完了を待たずに、ブロック中の本メソッド呼び出しも即座にこのエラーで解放される。
     /// 封鎖前に `Ok` を返したメッセージは、`close_grace`（既定 10 秒）超過・世代キャンセル・
     /// 排出中の送信失敗で打ち切られない限り、セッション終了前に送出される（`WsOutcome::Close`
-    /// なら Close フレームより先。ハンドラ `Err` なら Close フレームを送らずに終了する）。
+    /// なら Close フレームより先。ハンドラ `Err` の場合の Close（1011）も同じ）。
     /// 打ち切られた場合、残りのメッセージと Close フレームは送出されない（二次 DoS 対策。
     /// `crate::session::FlushOutcome::TimedOut` を参照）。
     pub async fn send(&self, msg: WsMessage) -> Result<(), WsSendError> {
@@ -1779,8 +1787,8 @@ impl WsSender {
     /// 検証後に close の要求が記録され（確定待ちの間も含む）、セッションは要求の観測から
     /// `WebSocketConfig::close_grace`（既定 10 秒）以内に Close ハンドシェイクを終えるか接続を
     /// 打ち切る（クライアントが受信を止めていても有界。終了理由は `CloseReason::SenderClose`。
-    /// 世代キャンセル・idle timeout・pong timeout が先に発火したときは、その経路の契約と終了理由
-    /// `Cancelled`/`IdleTimeout`/`PongTimeout` に従う。排出中の送信失敗でも打ち切られる）。打ち切られると残りの push と Close は
+    /// 世代キャンセル・idle timeout・pong timeout・送信の時間の上限が先に発火したときは、その経路の契約と終了理由
+    /// `Cancelled`/`IdleTimeout`/`PongTimeout`/`SendTimeout` に従う。排出中の送信失敗でも打ち切られる）。打ち切られると残りの push と Close は
     /// 送出されず、確定前なら待機中の本メソッドは [`WsCloseError::Closed`] を返す。確定前に
     /// future を drop すると要求は取り下げられる（ほかに要求がなければ期限も解除される）。
     /// ワイヤ上の完了待ちの代替 [`Self::closed`] は、`SenderClose` 経路では Close フレームの
@@ -3407,10 +3415,11 @@ mod tests {
     /// 返すのみ）。
     #[tokio::test]
     async fn from_head_duplicate_header_returns_first_value() {
-        let head =
-            head_from(b"GET /ws HTTP/1.1\r\nHost: first.example\r\nHost: second.example\r\n\r\n");
+        let head = head_from(
+            b"GET /ws HTTP/1.1\r\nOrigin: http://a.example\r\nOrigin: http://b.example\r\n\r\n",
+        );
         let info = ConnRequestInfo::from_head(&head, None);
-        assert_eq!(info.host.as_deref(), Some("first.example"));
+        assert_eq!(info.origin.as_deref(), Some("http://a.example"));
     }
 
     /// 上限ちょうど（`MAX_CONTEXT_HEADER_VALUE_BYTES`）は保持され、

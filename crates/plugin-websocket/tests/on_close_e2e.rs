@@ -418,6 +418,14 @@ async fn on_close_protocol_error_called_once() {
         .write_all(&[0x81, 0x02, b'h', b'i'])
         .await
         .expect("write unmasked frame");
+    // Close（1002。ヘッダ 2 バイト + code 2 バイト + 理由 14 バイト）を受け取ってから閉じる。
+    let mut close = [0u8; 18];
+    client_side
+        .read_exact(&mut close)
+        .await
+        .expect("read close frame");
+    assert_eq!(&close, b"\x88\x10\x03\xeaprotocol error");
+    drop(client_side);
 
     let result = tokio::time::timeout(Duration::from_secs(2), server_task)
         .await
@@ -487,6 +495,20 @@ async fn on_close_handler_close_called_once() {
     assert_eq!(closes[0].1, CloseReason::HandlerClose);
 }
 
+/// ハンドラの `Err` で終えるとき、Close（1011）が固定の理由で届くこと。
+async fn assert_internal_error_close<S>(client: &mut WebSocketStream<S>)
+where
+    S: AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    match client.next().await {
+        Some(Ok(Message::Close(Some(frame)))) => {
+            assert_eq!(u16::from(frame.code), 1011);
+            assert_eq!(frame.reason.as_str(), "internal error");
+        }
+        other => panic!("expected Close(1011), got {other:?}"),
+    }
+}
+
 /// テスト 7: ハンドラが `Err` を返すと、`on_close` が
 /// `CloseReason::Failed(FailureKind::Handler)` でちょうど 1 回呼ばれること。
 #[tokio::test]
@@ -520,6 +542,8 @@ async fn on_close_handler_error_called_once() {
         .send(Message::Text("trigger".into()))
         .await
         .expect("send text");
+    assert_internal_error_close(&mut client).await;
+    drop(client);
 
     let result = tokio::time::timeout(Duration::from_secs(2), server_task)
         .await

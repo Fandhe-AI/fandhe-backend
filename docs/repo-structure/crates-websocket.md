@@ -174,8 +174,8 @@
 │   │                                    # ヘッダ・接続元アドレス（イシュー #728 の
 │   │                                    # `handle_upgrade_with_peer_addr` 経由）を参照でき、
 │   │                                    # 拒否時はフックが返す `Response` を送出して upgrade
-│   │                                    # しない（`normalize_rejection` で 200 未満は空の
-│   │                                    # `500` へ、2xx・304・600 以上は `400 Bad Request`
+│   │                                    # しない（`normalize_rejection` で 200〜999 以外は空の
+│   │                                    # `500` へ、2xx・304・600〜999 は `400 Bad Request`
 │   │                                    # へフェイルクローズに正規化、他の 3xx/4xx/5xx は
 │   │                                    # そのまま送出）。`RequestGate`
 │   │                                    # 拡張点はパスパラメータを持たないためそれを代替する
@@ -207,7 +207,7 @@
 │   │                                    # 読み捨てを行い、frame 上限超過時に送信途中の
 │   │                                    # 巨大 payload が残ったままの close で Close 1009
 │   │                                    # が RST によって失われるのを防ぐ（`session::
-│   │                                    # handle_message_too_big`。戻り値は従来どおり
+│   │                                    # fail_connection`。戻り値は従来どおり
 │   │                                    # `Err(WsError::Protocol(Capacity(_)))` のままの
 │   │                                    # 非破壊修正、`docs/design/plugin-boundary.md`
 │   │                                    # 5 節参照）。PR #744 の codex/review 指摘 2 件に
@@ -252,4 +252,9 @@
 │   │                                    # ガイドは `docs/guide/ws-gate-extensions.md`。
 │   │                                    # 受信バッファの大きさは `WebSocketConfig::with_read_buffer_size`
 │   │                                    # （1 KiB〜1 MiB、既定 128 KiB）で設定できる（#1381）。
+│   │                                    # 継続中の送信の時間の上限は `WebSocketConfig::with_send_timeout`
+│   │                                    # （既定 120 秒、`CloseReason::SendTimeout`。#1402、統合テストは
+│   │                                    # `tests/send_timeout_e2e.rs`）。
+│   │                                    # 相手の Close への応答と、エラー時の Close（1002・1007・1011）は
+│   │                                    # #1403、統合テストは `tests/close_frames_e2e.rs`。
 ```
