@@ -204,7 +204,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   受信側（`write_streaming_response`）は終端チャンクを送らず接続をクローズする
   （応答完全性の fail-closed。RFC 9112 の length 整合性維持）
 - 応答全体の期限は開始時に 1 つ決まり（`crates/core/src/bounded_write.rs` の `DeadlineWriter`。接続の残り
-  生存期間そのもので猶予なし。過ぎてから始まった応答はヘッドも送らずに閉じる）、ヘッド・次チャンクの待ち・チャンク・終端で共有する。
+  生存期間そのもので猶予なし。書き込みのたびに書き始める前に確かめ、過ぎていれば書かずに閉じる）、ヘッド・次チャンクの待ち・チャンク・終端で共有する。
   チャンクごとに取り直さない。加えて 1 回の待ちは `DEFAULT_WRITE_TIMEOUT`（30 秒）で閉じる（書き込み・flush は開始から、
   `Server::streaming_write_resets_on_progress(true)` のときは 1 バイトも書けない時間。次チャンクの待ちは待つ時間）。
   イベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())`（無出力）を呼ぶ。SSE のように

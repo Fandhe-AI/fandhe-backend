@@ -254,7 +254,7 @@ pub trait Handler: Send + Sync {
     ///
     /// 期限は応答の開始時に 1 つ決まり、チャンクを送っても延びない。長さは接続の残り生存期間
     /// （[`Server::max_connection_lifetime`]、既定 300 秒）そのもので、猶予は付けない。生存期間を過ぎてから始まった応答は、
-    /// ヘッドも送らずに接続を閉じる。
+    /// ヘッドも送らずに接続を閉じる。期限は書き込みのたびに確かめ、過ぎてから渡されたチャンクと `finish` は送らずに閉じる。
     ///
     /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
     /// flush は開始から 30 秒（[`Server::streaming_write_resets_on_progress`] が `true` のときは、30 秒の間に 1 バイトも
@@ -2895,8 +2895,8 @@ struct StreamingCompletion {
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0（上の 2 項を除く）: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
-///   共有する。チャンクごとには延ばさない。1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、
-///   超過・書き込みエラーは即クローズする
+///   共有する。チャンクごとには延ばさない。期限は書き込みのたびに書き始める前に確かめ、HTTP/1.0 の終端でも確かめる。
+///   1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、超過・書き込みエラーは即クローズする
 ///
 /// # 戻り値
 ///
@@ -3033,6 +3033,10 @@ where
                 // 完走した応答にのみ対応する」契約（`crate::streaming` の
                 // 応答完全性の節）に反する。
                 RecvOutcome::End => {
+                    // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
+                    if out.expired() {
+                        return None;
+                    }
                     return Some(StreamingCompletion {
                         keep_alive: false,
                         status: final_status,
