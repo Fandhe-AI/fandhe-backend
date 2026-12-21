@@ -21,6 +21,11 @@
 
 ### Changed
 
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
+  `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
+  書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。
+  - 移行方法: 呼び出しに `?` または `.unwrap()` / `.expect()` を足してください。設定値が定数なら `.expect()` で足ります。
+  - 移行方法: これまで 0 を渡していた箇所（すぐに書き終わらない送信を待たずに閉じる使い方）は、短い正の値（例: 1 ミリ秒）にしてください。
 - `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
   テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
   バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。
@@ -67,6 +72,9 @@
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
 - `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
+- `fandhe-backend-plugin-compression`・`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-webrtc-proxy`: `Accept-Encoding`（と圧縮対象の `Content-Type` の判定）・`Connection` のトークン・上流応答のヘッダ名と `Content-Length` の値の前後から取り除くのを、空白とタブだけにしました（#1452、RFC 9110 5.6.3）。webrtc-proxy は上流応答に token でないヘッダ名があると無視せず拒否します。
+  U+00A0 などで囲んだ値は別の値として扱います。上流応答の `Content-Length` の値の前後に空白とタブ以外の文字（FF・単独の CR など）があると `ProxyError::UpstreamProtocol` になります。
+  `Accept-Encoding: gzip;<U+00A0>q=0` のようにパラメータに SP/HTAB 以外の非 ASCII・制御文字があるトークンは解釈不能として無視し、`*` へのフォールバックも止めます（拒否を受理へ反転させません）。
 
 ## [0.7.3] - 2026-12-21
 
