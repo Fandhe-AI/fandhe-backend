@@ -331,11 +331,25 @@ assert_allow_count "入れ子のブロックコメントの後の許可を見逃
 assert_allow_count "エスケープした引用符の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'\\\'\',\'"\'];\n#[allow(unsafe_code)]'
 assert_allow_count "非 ASCII の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'あ\',\'"\'];\n#[allow(unsafe_code)]'
 assert_allow_count "4 バイトの文字リテラルとライフタイムが並んでも数える" 1 "${L}" $'fn f<\'a>(x: &\'a str) -> char { \'😀\' }\nconst C: &str = "\'";\n#[allow(unsafe_code)]'
-# 複数行の許可は開始行を含め 20 行目で閉じれば数え、21 行目以降で閉じるものは数えない（既知の限界）
-ALLOW_20="#[allow($(printf '\n    dead_code,%.0s' $(seq 18))"$'\n    unsafe_code)]'
-ALLOW_21="#[allow($(printf '\n    dead_code,%.0s' $(seq 19))"$'\n    unsafe_code)]'
-assert_allow_count "開始から 20 行目で閉じる複数行の許可を数える" 1 "${L}" "${ALLOW_20}"
-assert_allow_count "開始から 21 行目で閉じる複数行の許可は数えない" 0 "${L}" "${ALLOW_21}"
+# 複数行の属性は行数に関わらず `]` が閉じるまで読む（1 行目で開き、unsafe_code が 22 行目、25 行目で閉じる）
+ALLOW_LONG="#[allow($(printf '\n    dead_code,%.0s' $(seq 20))"$'\n    unsafe_code,'"$(printf '\n    dead_code,%.0s' $(seq 2))"$'\n)]'
+assert_eq "長い許可の本文は 25 行" 25 "$(printf '%s\n' "${ALLOW_LONG}" | wc -l | tr -d ' ')"
+assert_eq "長い許可の unsafe_code は 22 行目" 22 "$(printf '%s\n' "${ALLOW_LONG}" | grep -n 'unsafe_code' | cut -d: -f1)"
+assert_allow_count "22 行目に unsafe_code があり 25 行目で閉じる許可を数える" 1 "${L}" "${ALLOW_LONG}"
+ALLOW_LONG_NONE="#[allow($(printf '\n    dead_code,%.0s' $(seq 40))"$'\n)]\nfn f() {}'
+assert_allow_count "unsafe_code を含まない長い属性は数えない" 0 "${L}" "${ALLOW_LONG_NONE}"
+assert_allow_count "長い属性の後の許可を数える" 1 "${L}" "${ALLOW_LONG_NONE}"$'\n#[allow(unsafe_code)]'
+# ファイル末尾まで閉じない属性: 許可指定を含めば数え、含まなければ判定不能として exit 1
+assert_allow_count "末尾まで閉じない属性に unsafe_code があれば数える" 1 "${L}" "#[allow($(printf '\n    dead_code,%.0s' $(seq 30))"$'\n    unsafe_code,'
+WS_EOF="$(setup_pseudo_workspace)"
+printf '%s\n' "#[allow($(printf '\n    dead_code,%.0s' $(seq 30))" > "${WS_EOF}/crates/pseudo-crate/${L}"
+set +e
+eof_out="$(run_unsafe_triage_in "${WS_EOF}" --update-baseline 2>&1)"
+exit_eof=$?
+set -e
+assert_exit_code "末尾まで閉じない unsafe_code なしの属性は exit 1（判定不能）" 1 "${exit_eof}"
+assert_contains "閉じない属性の開始行を理由として出す" "${eof_out}" "1 行目で始まる属性がファイル末尾まで閉じていません"
+rm -rf "${WS_EOF}"
 assert_allow_count "閉じ括弧の行で次の複数行の許可が始まっても数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(\n    unsafe_code)]'
 assert_allow_count "閉じ括弧の行で始まる単行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(unsafe_code)]'
 assert_allow_count "属性の外の関数呼び出し allow(unsafe_code) は数えない" 0 "${L}" $'fn g() { allow(unsafe_code); expect(unsafe_code); foo(allow(unsafe_code)); }'

@@ -31,7 +31,9 @@
 # 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
 # ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
 # は数えず、`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` のみ対象。
-# 許可指定は属性の中だけを数え、複数行の属性は開始から 20 行まで判定する。`allow(warnings)` など lint グループでの迂回と、
+# 許可指定は属性の中だけを数え、複数行の属性は対応する `]` が閉じるまで行数に関わらず連結して判定する。
+# ファイル末尾まで閉じない属性は、`allow(` / `expect(` に `unsafe_code` を含めば許可として数え、含まなければ
+# 判定不能として exit 1 にする（fail-closed）。`allow(warnings)` など lint グループでの迂回と、
 # Cargo.toml `[lints]` での上書きは扱わない。crates/*/fuzz・tests-e2e など別 workspace は対象外。
 set -euo pipefail
 
@@ -97,7 +99,8 @@ UNSAFE_PATTERN='\bunsafe[[:space:]]+(fn|impl|trait|extern)\b|\bunsafe[[:space:]]
 
 # unsafe_code の許可指定（allow / expect）を属性（`#[..]`・`#![..]`）の中に限って検出し、
 # その属性の開始行番号を 1 件ずつ出力する。属性の外の `allow(unsafe_code)` のような関数呼び出しは数えない。
-# 空白を除いた上で判定し、`]` が閉じない属性は開始から最大 20 行まで連結して判定する（rustfmt の折返し対応）。
+# 空白を除いた上で判定し、`]` が閉じない属性は閉じるまで行をまたいで連結する（rustfmt の折返し対応。行数の上限は置かない）。
+# ファイル末尾まで閉じない属性は、許可指定を含めば開始行を出力し、含まなければ標準エラーへ理由を出して非 0 で終了する。
 # POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。LC_ALL=C でバイト単位にそろえる。
 scan_lint_allows() {
     LC_ALL=C awk '
@@ -164,16 +167,15 @@ scan_lint_allows() {
         return out
     }
     # 属性の外では `#[` / `#![` を探し、属性の中では角括弧の深さを数えて閉じる `]` までを buf に集める。
-    # 状態 inattr・depth・buf・start・used（属性が始まってからの行数）は行をまたぐ。
+    # 状態 inattr・depth・buf・start は行をまたぐ。
     {
         s = strip($0)
         gsub(/[ \t\r]/, "", s)
-        if (inattr) used++
         n = length(s); pos = 1
         while (pos <= n) {
             if (!inattr) {
                 if (!match(substr(s, pos), /#!?\[/)) break
-                inattr = 1; depth = 1; buf = ""; start = NR; used = 1
+                inattr = 1; depth = 1; buf = ""; start = NR
                 pos += RSTART + RLENGTH - 1
                 continue
             }
@@ -182,9 +184,15 @@ scan_lint_allows() {
             else if (c == "]" && --depth == 0) { flush(); continue }
             buf = buf c
         }
-        if (inattr && used >= 20) flush()
     }
-    END { if (inattr) flush() }
+    # 末尾まで閉じない属性: 許可指定を含めば数え、含まなければ判定不能として非 0 で終了する
+    END {
+        if (!inattr) exit 0
+        if (count(buf) > 0) { flush(); exit 0 }
+        print "エラー: " start " 行目で始まる属性がファイル末尾まで閉じていません" | "cat 1>&2"
+        close("cat 1>&2")
+        exit 3
+    }
     ' "$1"
 }
 

@@ -339,6 +339,9 @@ bash scripts/unsafe-triage.sh --update-baseline
 - **SAFETY コメント必須**: `unsafe` を含むファイルに `// SAFETY:` が 1 件もなければ
   baseline 内の増減に関わらず `exit 1`（`.claude/rules/coding-rust.md` の機械強制）。
 - **減少**: `exit 0` で通過しつつベースライン縮小を情報提示する。
+- **複数行の属性**: 対応する `]` が閉じるまで行数に関わらず連結して判定する。ファイル末尾まで
+  閉じない属性は、`allow(` / `expect(` に `unsafe_code` を含めば許可として数え、含まなければ
+  判定不能として開始行を示して `exit 1`（fail-closed）。
 
 依存 crate 側の `unsafe` 増減は本スクリプトの対象外（`dep-impact.sh` の cargo-geiger
 計測を参照）。テキストベースの走査のためコメント・文字列リテラル内の字面を誤検知しうる
