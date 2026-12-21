@@ -59,8 +59,6 @@ async fn read_response_head(stream: &mut TcpStream) -> String {
     String::from_utf8(buf).expect("response head must be valid utf-8")
 }
 
-/// 受け入れ基準「再バインド API」の統合テスト。
-///
 /// `run` / `run_until` を呼ぶ前の `rebind` は、待たずに `Err` を返し、ポートも取らない。
 /// 開始後は同じハンドルで成功する。
 #[tokio::test]
@@ -89,6 +87,8 @@ async fn rebind_before_run_fails_fast() {
     run_task.abort();
 }
 
+/// 受け入れ基準「再バインド API」の統合テスト。
+///
 /// `rebind()` 後、新アドレスへの新規リクエストは 200 で応答し、旧アドレスへの
 /// 新規 connect は（旧 listener が即座に閉じられるため）拒否される。
 #[tokio::test]
