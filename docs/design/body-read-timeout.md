@@ -41,6 +41,8 @@
 - `body_read_timeout` 設定時: 待機・ヘッド（`read_timeout`）+ 設定値 + 408 の書き込み（固定 2 秒）+ 読み捨て（`min(linger_timeout, read_timeout, 残り生存期間)`。既定では 2 秒）
 - `read_timeout_resets_at_first_byte(true)`: 待機・ヘッド約 2 × `read_timeout` + 本文 + 書き込みと読み捨て
 
+`Expect: 100-continue` への 100 の送信は本文の段の期限に含まれ、上の最悪値は変わらない。100 を書き終える前に期限が切れたときは、408 を書かずにそのまま閉じる。
+
 ## 5. 大きな本文を受けるとき
 
 遅い回線から大きな本文を受けるなら、`read_timeout` ではなく `body_read_timeout` だけを設定する（設定しない間は本文も `read_timeout` の通算に入る）。

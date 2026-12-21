@@ -118,8 +118,13 @@ impl ConnCase {
 pub struct Observation {
     /// ハンドラ・middleware が見た事象の列。
     pub events: Vec<String>,
-    /// 書き込まれた全バイト（`Date` 値は固定化済み）。
+    /// 書き込まれた全バイト（`Date` 値は固定化済み、`100 Continue` は除去済み）。
     pub written: Vec<u8>,
+    /// 除去した `100 Continue` の位置（除去後の `written` 内のバイト位置）。
+    ///
+    /// 100 は本文が未着のときだけ出るため、分割で有無が変わる。ハンドラの応答にこの
+    /// バイト列は現れないので、全出現の除去で足りる。
+    pub continues: Vec<usize>,
     /// 閉じると決めるまでに読み取った入力バイト数（shutdown より後の読み捨ては含めない）。
     pub consumed: usize,
     /// `poll_shutdown` が呼ばれたか。
@@ -391,6 +396,22 @@ fn normalize_date(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `100 Continue` を全て取り除き、除去後の位置の列と一緒に返す。
+fn strip_continues(raw: &[u8]) -> (Vec<u8>, Vec<usize>) {
+    let pat = fandhe_backend_http::connection::CONTINUE_RESPONSE;
+    let (mut out, mut at, mut i) = (Vec::with_capacity(raw.len()), Vec::new(), 0);
+    while i < raw.len() {
+        if raw[i..].starts_with(pat) {
+            at.push(out.len());
+            i += pat.len();
+        } else {
+            out.push(raw[i]);
+            i += 1;
+        }
+    }
+    (out, at)
+}
+
 /// `case` を `handle_connection` で処理し、観測を返す。
 #[must_use]
 pub fn observe(case: &ConnCase) -> Observation {
@@ -416,16 +437,25 @@ pub fn observe(case: &ConnCase) -> Observation {
     drop(rt);
     let events = events.lock().expect("events の lock").clone();
     let r = probe.0.lock().expect("probe の lock");
+    let (written, continues) = strip_continues(&normalize_date(&r.written));
+    let mut reads: Vec<(usize, usize)> = Vec::new();
+    for &(consumed, len) in &r.reads {
+        let at = (consumed, strip_continues(&r.written[..len]).0.len());
+        if reads.last() != Some(&at) {
+            reads.push(at);
+        }
+    }
     Observation {
         events,
-        written: normalize_date(&r.written),
+        written,
+        continues,
         consumed: r.consumed,
         shutdown: r.shutdown,
         drained: r.drained,
         late_write: r.late_write,
         finished,
         elapsed,
-        reads: r.reads.clone(),
+        reads,
     }
 }
 
@@ -491,6 +521,13 @@ pub fn assert_split_invariant(case: &ConnCase) {
             "{label}: response bytes differ: got={:?} reference={:?} case={case:?}",
             String::from_utf8_lossy(&got.written),
             String::from_utf8_lossy(&reference.written),
+        );
+        // 100 は本文が先に届いた位置で省かれるだけで、1 バイトずつの実行にない位置には出ない。
+        assert!(
+            got.continues
+                .iter()
+                .all(|c| reference.continues.contains(c)),
+            "{label}: 100 Continue at a position byte-by-byte lacks: {case:?}"
         );
         assert_eq!(
             got.shutdown, reference.shutdown,
@@ -622,7 +659,10 @@ mod tests {
             POST /deny HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
             GET /c HTTP/1.1\r\nHost: h\r\n\r\n";
         let http10 = b"GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
-        for payload in [&http11[..], http10] {
+        let expect = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\nabc\
+            POST /b HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
+            POST /c HTTP/1.1\r\nHost: h\r\nContent-Length: 40\r\nExpect: 100-continue\r\n\r\n";
+        for payload in [&http11[..], http10, expect] {
             for flags in 0u8..=0x7f {
                 for cut in 1..payload.len() {
                     assert_split_invariant(&ConnCase {
@@ -634,6 +674,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 100 は本文が未着の位置でだけ出る。1 バイトずつでは出て、一括では出ない。
+    #[test]
+    fn continue_appears_only_where_body_has_not_arrived() {
+        let input =
+            b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\nabc";
+        let by_byte = observe(&ConnCase {
+            flags: 0,
+            chunks: input.chunks(1).map(<[u8]>::to_vec).collect(),
+            write_cap: 0,
+            yield_io: false,
+        });
+        let one_shot = observe(&ConnCase {
+            flags: 0,
+            chunks: vec![input.to_vec()],
+            write_cap: 0,
+            yield_io: false,
+        });
+        assert_eq!(by_byte.continues, vec![0]);
+        assert!(one_shot.continues.is_empty());
+        assert_eq!(by_byte.written, one_shot.written);
     }
 
     /// 1 回の read（8 KiB）と保持容量（64 KiB）を超える入力。fuzz の既定の最大長では届かない。

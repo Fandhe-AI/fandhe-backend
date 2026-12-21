@@ -11,6 +11,7 @@
 
 ### Added
 
+- `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
 - `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
   名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
   `Transfer-Encoding`・`Content-Length`・`Connection` はフレームワークが決めるため付けられません。
@@ -26,6 +27,8 @@
 
 ### Changed
 
+- `fandhe-backend-core`: `Expect: 100-continue` を持つ HTTP/1.1 の要求に `HTTP/1.1 100 Continue` を返すようになりました（#1417）。
+  本文が未着で、本文の長さの検査（`max_body_bytes` を含む）を通る要求にだけ、本文を読む前に 1 回返します。上限超過・フレーミング誤りの要求には 100 を返さず最終応答（413・400 等）を返します。HTTP/1.0 と本文が既に届いている要求には返しません。100 の送信も本文の期限に含まれ、枠の占有の最悪値は変わりません。
 - `fandhe-backend-core`: ストリーミング応答で次のチャンクを待つ間も、相手の切断を見るようになりました（#1424）。
   読み取りエラーはすぐ、EOF はチャンクが 1 秒（`PEER_CLOSED_GRACE`）来なければ応答を打ち切ります（終端チャンクは送らず `on_response` も呼びません）。
   producer の次の `send` / `finish` が `StreamClosed` になり、`max_connections` の枠も早く空きます。

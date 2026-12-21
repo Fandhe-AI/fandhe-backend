@@ -22,6 +22,7 @@
 //! ```text
 //! loop {
 //!   read_request（fandhe_backend_http::connection、ヘッド + body 読了、タイムアウト付き）
+//!                       （本文が未着の `Expect: 100-continue` には、body を読む前に 100 を 1 回返す）
 //!     Ok(None)          → 正常クローズ
 //!     Err(e)            → e に応じた 4xx/5xx を返し、残りを上限つきで読み捨ててクローズ
 //!                         （途中 EOF・I/O エラーは応答せずクローズ。`crate::linger`）
@@ -65,16 +66,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
-use fandhe_backend_http::body::BodyError;
+use fandhe_backend_http::body::{BodyError, BodyLength, body_length_with_limit};
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
 use fandhe_backend_http::connection::{
-    Request, RequestError, read_request_body, read_request_head, should_keep_alive,
-    wait_for_request_start,
+    CONTINUE_RESPONSE, Request, RequestError, expects_continue, read_request_body,
+    read_request_head, should_keep_alive, wait_for_request_start,
 };
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
@@ -2648,15 +2649,36 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
         let head_deadline = sleep.deadline();
         let progressed = AtomicBool::new(false);
+        // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
+        // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
+        let send_continue = buf.unread().is_empty()
+            && expects_continue(&head)
+            && matches!(
+                body_length_with_limit(&head, server.max_body_bytes),
+                Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
+            );
+        let continue_done = AtomicBool::new(false);
         let body_result = {
-            let mut reader = ProgressReader::new(&mut stream, &progressed);
-            let mut body_fut = std::pin::pin!(read_request_body(
-                &mut reader,
-                &mut buf,
-                &head,
-                server.max_body_bytes,
-                server.max_chunk_count
-            ));
+            // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
+            let mut body_fut = std::pin::pin!(async {
+                if send_continue {
+                    stream
+                        .write_all(CONTINUE_RESPONSE)
+                        .await
+                        .map_err(RequestError::Io)?;
+                    stream.flush().await.map_err(RequestError::Io)?;
+                    continue_done.store(true, Ordering::Relaxed);
+                }
+                let mut reader = ProgressReader::new(&mut stream, &progressed);
+                read_request_body(
+                    &mut reader,
+                    &mut buf,
+                    &head,
+                    server.max_body_bytes,
+                    server.max_chunk_count,
+                )
+                .await
+            });
             let mut body_deadline: Option<tokio::time::Instant> = None;
             std::future::poll_fn(|cx| {
                 if let Poll::Ready(result) = body_fut.as_mut().poll(cx) {
@@ -2703,6 +2725,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 .await;
                 return;
             }
+            // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
+            Err(()) if send_continue && !continue_done.load(Ordering::Relaxed) => return,
             // 本文の期限切れ: 408 を返して閉じる（`docs/design/body-read-timeout.md`）。
             Err(()) => {
                 drop(buf);
