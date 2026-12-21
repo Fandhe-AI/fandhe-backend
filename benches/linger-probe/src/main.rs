@@ -50,7 +50,7 @@ struct Probe;
 impl Handler for Probe {
     fn handle(&self, head: &RequestHead, _body: &[u8]) -> HandlerFuture {
         let response = if head.method() == "GET" && head.target() == "/health" {
-            Response::new(200, b"OK".to_vec())
+            Response::new(200, b"OK".to_vec()).with_content_type("text/plain; charset=utf-8")
         } else {
             Response::empty(404)
         };
@@ -143,9 +143,17 @@ mod tests {
                 .expect("write");
             let mut buf = Vec::new();
             stream.read_to_end(&mut buf).await.expect("read");
-            let text = String::from_utf8_lossy(&buf).to_ascii_lowercase();
-            assert!(text.starts_with("http/1.1 200"), "{mode:?}: {text}");
-            assert!(text.contains("connection: close"), "{mode:?}: {text}");
+            let text = String::from_utf8_lossy(&buf).to_string();
+            let (head, body) = text.split_once("\r\n\r\n").expect("ヘッダと本文の区切り");
+            let lower = head.to_ascii_lowercase();
+            assert!(lower.starts_with("http/1.1 200"), "{mode:?}: {head}");
+            assert!(lower.contains("connection: close"), "{mode:?}: {head}");
+            assert!(lower.contains("content-length: 2"), "{mode:?}: {head}");
+            assert!(
+                lower.contains("content-type: text/plain"),
+                "{mode:?}: {head}"
+            );
+            assert_eq!(body, "OK", "{mode:?}");
             task.abort();
         }
     }

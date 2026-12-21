@@ -8,7 +8,7 @@
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
-#   DRAIN_FALLBACK_SECS（netstat が使えないときの固定待ち。既定 2 * msl + 2）TARGET_PORT=3020
+#   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 INCONCLUSIVE（summarize）
 # 手動専用・CI に配線しない。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl は読むだけ。
@@ -73,12 +73,24 @@ load1() {
     uptime | sed -E 's/.*load averages?: *//' | awk '{gsub(",", " "); print $1}'
 }
 
-# 指定ポートの TIME_WAIT 数。netstat が 1 行も返さない環境（権限の制限）では -1。
+# 指定ポートの TIME_WAIT 数。数えられない環境（netstat / ss が無い・失敗する・権限の制限で
+# 1 行も返さない）では -1 を返し、呼び出し側が固定待ちへ落ちる（pipefail で止めない）。
 time_wait_count() {
-    netstat -an -p tcp 2>/dev/null | awk -v p=".$1" '
-        { rows++ }
-        $NF == "TIME_WAIT" && (substr($4, length($4) - length(p) + 1) == p || substr($5, length($5) - length(p) + 1) == p) { n++ }
-        END { if (rows == 0) print -1; else print n + 0 }'
+    local port="$1" out
+    case "$(uname -s)" in
+        Linux)
+            command -v ss >/dev/null 2>&1 || { echo -1; return 0; }
+            out="$(ss -H -tan state time-wait "( sport = :${port} or dport = :${port} )" 2>/dev/null)" || { echo -1; return 0; }
+            printf '%s\n' "${out}" | awk 'NF { n++ } END { print n + 0 }'
+            ;;
+        *)
+            out="$(netstat -an -p tcp 2>/dev/null)" || out=""
+            printf '%s\n' "${out}" | awk -v p=".${port}" '
+                NF { rows++ }
+                $NF == "TIME_WAIT" && (substr($4, length($4) - length(p) + 1) == p || substr($5, length($5) - length(p) + 1) == p) { n++ }
+                END { if (rows == 0) print -1; else print n + 0 }' || echo -1
+            ;;
+    esac
 }
 
 # 窓の間に TIME_WAIT が抜けるまで待つ。数えられない環境では 2 * msl + 2 秒を固定で待つ。
@@ -160,7 +172,8 @@ run_window() {
         | (if ($er | length) > 0 then "errors: " + ($er | map("\(.key)=\(.value)") | join(", "))
            elif ($sc | length) != 1 or $sc[0].key != "200" then "status: " + ($sc | map("\(.key)=\(.value)") | join(", "))
            elif $sc[0].value != $reqs then "count: \($sc[0].value) of \($reqs)"
-           elif (.latencyPercentiles.p50 == null or .latencyPercentiles.p99 == null) then "latency: percentiles missing"
+           elif ((.summary.requestsPerSec | type == "number" and . > 0) | not) then "rps: missing or non-positive"
+           elif ((.latencyPercentiles.p50 | type == "number" and . > 0) | not) or ((.latencyPercentiles.p99 | type == "number" and . > 0) | not) then "latency: percentiles missing or non-positive"
            else null end) as $why
         | {cell: $cell, pair: $pair, arm: $arm, valid: ($why == null), reason: $why,
            rps: (.summary.requestsPerSec // null),
@@ -187,14 +200,29 @@ cmd_run() {
     WARMUP_REQS="${WARMUP_REQS:-500}"
     DRAIN_MAX="${DRAIN_MAX:-120}"
     DRAIN_THRESHOLD="${DRAIN_THRESHOLD:-200}"
-    local msl_ms
-    msl_ms="$(sysctl_val net.inet.tcp.msl)"
-    [[ "${msl_ms}" =~ ^[0-9]+$ ]] || msl_ms=15000
-    DRAIN_FALLBACK_SECS="${DRAIN_FALLBACK_SECS:-$((msl_ms * 2 / 1000 + 2))}"
+    # 固定待ちの既定: macOS は 2 * msl + 2 秒、Linux は TIME_WAIT 固定 60 秒に余裕を足した 62 秒
+    local msl_ms fallback
+    if [ "$(uname -s)" = Linux ]; then
+        fallback=62
+    else
+        msl_ms="$(sysctl_val net.inet.tcp.msl)"
+        [[ "${msl_ms}" =~ ^[0-9]+$ ]] || msl_ms=15000
+        fallback=$((msl_ms * 2 / 1000 + 2))
+    fi
+    DRAIN_FALLBACK_SECS="${DRAIN_FALLBACK_SECS:-${fallback}}"
     local v
     for v in PAIRS REQS WARMUP_REQS DRAIN_MAX DRAIN_THRESHOLD DRAIN_FALLBACK_SECS; do
         validate_integer "${!v}" "${v}"
     done
+    validate_integer "${TARGET_PORT}" TARGET_PORT
+    if [ "${TARGET_PORT}" -lt 1 ] || [ "${TARGET_PORT}" -gt 65535 ]; then
+        echo "エラー: TARGET_PORT は 1〜65535 の整数にしてください" >&2
+        exit 2
+    fi
+    if [ "${REQS}" -lt 1 ]; then
+        echo "エラー: REQS は 1 以上が必要です" >&2
+        exit 2
+    fi
     if [ "${PAIRS}" -lt 3 ]; then
         echo "エラー: PAIRS は 3 以上が必要です" >&2
         exit 2
@@ -216,6 +244,10 @@ cmd_run() {
     fi
     check_dependencies
     TARGET_BIN="$(resolve_bin)"
+    if [ ! -x "${TARGET_BIN}" ] || [ -d "${TARGET_BIN}" ]; then
+        echo "エラー: 計測バイナリが実行できません: ${TARGET_BIN}（先に build を実行）" >&2
+        exit 2
+    fi
     trap stop_server EXIT
 
     local dir="${out}/${shape}-${conns}"

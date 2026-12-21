@@ -61,7 +61,7 @@ def cell_summary:
   . as $ws
   | ($ws | group_by(.pair)) as $by_pair
   | ($by_pair | map(
-      select(length == 3 and all(.[]; .valid))
+      select(length == 3 and all(.[]; .valid and all(.rps, .p50_ms, .p99_ms; type == "number" and . > 0)))
       | map({key: .arm, value: .}) | from_entries
       | select(has("on-a") and has("off") and has("on-b"))
     )) as $valid_pairs
