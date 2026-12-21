@@ -41,6 +41,7 @@ async fn host_is_required_on_http11_only() {
     let out = roundtrip(b"GET / HTTP/1.1\r\n\r\n").await;
     assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
     assert!(out.contains("Connection: close\r\n"), "{out}");
+    assert!(!out.contains("Content-Type"), "{out}");
     assert!(
         out.ends_with("Content-Length: 0\r\nConnection: close\r\n\r\n"),
         "{out}"
@@ -54,12 +55,14 @@ async fn host_is_required_on_http11_only() {
     let out = roundtrip(b"GET / HTTP/1.0\r\n\r\n").await;
     assert!(out.starts_with(ok), "{out}");
     assert!(out.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(!out.contains("Content-Type"), "{out}");
     assert!(out.ends_with("\r\n\r\n"), "{out}");
     assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out}");
 
     let out = roundtrip(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
     assert!(out.starts_with(ok), "{out}");
     assert!(out.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(!out.contains("Content-Type"), "{out}");
     assert!(out.ends_with("\r\n\r\n"), "{out}");
     assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out}");
 
@@ -70,6 +73,7 @@ async fn host_is_required_on_http11_only() {
     assert!(first_resp.starts_with(ok), "{out}");
     assert!(first_resp.contains("Content-Length: 0\r\n"), "{out}");
     assert!(!first_resp.contains("Connection: close"), "{out}");
+    assert!(!first_resp.contains("Content-Type"), "{out}");
     assert!(first_resp.ends_with("\r\n\r\n"), "{out}");
     // Date は時刻で変わるため固定せず、Content-Length・Connection: close・空本文だけ確かめる。
     assert!(second_resp.contains("Content-Length: 0\r\n"), "{out}");
