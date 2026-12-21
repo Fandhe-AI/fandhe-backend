@@ -136,7 +136,7 @@ pub trait Interceptor: Send + Sync {
 ### 適用位置: `write_streaming_response` 冒頭で 1 回、HTTP/1.0・HTTP/1.1 両経路共通
 
 従来 HTTP/1.0 経路・HTTP/1.1 経路それぞれで重複していた `head_response`
-（`Response::empty(streaming.status)` + `content_type`）の構築を関数冒頭（バージョン
+（`Response::empty(streaming.status)` + `content_type` + `StreamingResponse::with_header` の追加ヘッダ。追加ヘッダは `map_response` の前に入り、インターセプタから見える）の構築を関数冒頭（バージョン
 分岐前）へ統合し、直後に `server.interceptors` を登録順に fold して `map_response` を
 適用する。**mapped 後の `status`（`head_response.status`）を以降のすべての判定に一貫
 使用する**。200〜999 以外なら `ensure_final`（`crates/core/src/server.rs`）が空の 500 に変える（#1363）。

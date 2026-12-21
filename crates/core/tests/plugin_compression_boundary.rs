@@ -678,6 +678,57 @@ async fn streaming_response_compress_streaming_enabled_skips_without_accept_enco
 }
 
 #[tokio::test]
+async fn streaming_response_with_header_content_encoding_skips_compression() {
+    // `StreamingResponse::with_header` で付けた `Content-Encoding` は `map_response`・
+    // 圧縮判定より前にヘッドへ入るため、二重圧縮されず body は素通しになる。
+    struct PreEncodedHandler;
+    impl Handler for PreEncodedHandler {
+        fn handle(
+            &self,
+            _head: &RequestHead,
+            _body: &[u8],
+        ) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(Response::empty(599)))
+        }
+
+        fn handle_streaming(&self, _head: &RequestHead, _body: &[u8]) -> Option<StreamingResponse> {
+            let (response, writer) = StreamingResponse::channel(200, Some("text/plain"), 4);
+            let response = response.with_header("Content-Encoding", "br").ok()?;
+            tokio::spawn(async move {
+                let _ = writer.send(vec![b'x'; 2048]).await;
+                let _ = writer.finish().await;
+            });
+            Some(response)
+        }
+    }
+
+    let config = CompressionConfig::builder()
+        .min_size(1)
+        .compress_streaming(true)
+        .build();
+    let server = Server::new().handler(PreEncodedHandler).compression(config);
+
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let raw = roundtrip_raw(&server, request).await;
+    let (head, body) = split_response(&raw);
+
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
+    assert!(
+        head.contains("Content-Type: text/plain\r\n"),
+        "head: {head}"
+    );
+    assert!(head.contains("Content-Encoding: br\r\n"), "head: {head}");
+    assert!(
+        head.contains("Transfer-Encoding: chunked\r\n"),
+        "head: {head}"
+    );
+    assert!(!head.contains("Content-Length"), "head: {head}");
+    assert!(!head.contains("gzip"), "head: {head}");
+    assert_eq!(dechunk(&body), vec![b'x'; 2048]);
+}
+
+#[tokio::test]
 async fn streaming_response_compress_streaming_enabled_skips_non_matching_content_type() {
     let config = CompressionConfig::builder()
         .min_size(1)

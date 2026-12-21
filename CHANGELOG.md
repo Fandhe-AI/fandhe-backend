@@ -11,6 +11,9 @@
 
 ### Added
 
+- `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
+  名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
+  `Transfer-Encoding`・`Content-Length`・`Connection` はフレームワークが決めるため付けられません。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。

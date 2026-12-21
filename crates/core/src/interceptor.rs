@@ -58,7 +58,8 @@
 //! `Content-Type`・追加ヘッダのみで、**body は反映されず破棄される**（body は producer が
 //! [`crate::streaming::BodyWriter`] 経由で逐次供給するため、差し替えを許すとバックプレッシャ・
 //! 応答完全性契約〔`crate::streaming` モジュール doc「応答完全性」節〕と両立しない。
-//! `docs/design/interceptor-extension-point.md`）。
+//! `docs/design/interceptor-extension-point.md`）。ハンドラが
+//! [`crate::streaming::StreamingResponse::with_header`] で付けたヘッダは、`map_response` に渡る `Response` に含まれる。
 //!
 //! `map_response` 適用後のステータスは以降の全判定（204/304 の body 送出スキップ含む）に使う。
 //! 200〜999 以外なら、通常応答・ストリーミングとも空の 500 に変えて送り、[`crate::Diagnostics`] へ報告する。
