@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn rust風の言語名を検出する() {
+    fn detects_rust_like_lang_names() {
         for lang in ["rs", "rust2021", "Rust2018"] {
             let mut errors = Vec::new();
             scan("a.md", &format!("```{lang}\nfoo\n```\n"), &mut errors);
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn rust以外のfenceは数えず中身も読まない() {
+    fn ignores_non_rust_fences_and_their_content() {
         let text = "```toml\n```rust\n```\n```text\nx\n```\n";
         let mut errors = Vec::new();
         let fences = scan("a.md", text, &mut errors);
