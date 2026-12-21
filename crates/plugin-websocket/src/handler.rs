@@ -412,7 +412,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /devtools/page/ABC123 HTTP/1.1\r\n\
+    /// let buf = b"GET /devtools/page/ABC123 HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -527,7 +527,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -630,7 +630,7 @@ pub trait WsMessageHandler: Send + Sync + 'static {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -891,7 +891,7 @@ impl WsOpenContext {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /devtools/page/ABC123 HTTP/1.1\r\n\
+    /// let buf = b"GET /devtools/page/ABC123 HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -1706,7 +1706,7 @@ impl WsSender {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -1855,7 +1855,7 @@ impl WsSender {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -2133,7 +2133,7 @@ impl WsSender {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -2242,7 +2242,7 @@ impl WsSender {
     /// #
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() {
-    /// let buf = b"GET /ws HTTP/1.1\r\n\
+    /// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
     ///     Upgrade: websocket\r\n\
     ///     Connection: Upgrade\r\n\
     ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -3379,14 +3379,14 @@ mod tests {
         assert_eq!(info.query.as_deref(), Some("token=abc"));
     }
 
-    /// ヘッダ・query いずれも無いリクエストでは全項目が `None` になること。
+    /// `Host` 以外のヘッダ・query が無いリクエストでは、`host` 以外が `None` になること。
     #[tokio::test]
     async fn from_head_returns_none_for_absent_fields() {
-        let head = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         let info = ConnRequestInfo::from_head(&head, None);
         assert!(info.extensions.is_empty());
         assert_eq!(info.peer_addr, None);
-        assert_eq!(info.host, None);
+        assert_eq!(info.host.as_deref(), Some("h"));
         assert_eq!(info.origin, None);
         assert_eq!(info.user_agent, None);
         assert_eq!(info.query, None);
@@ -3396,7 +3396,7 @@ mod tests {
     /// `None` と区別できること（`RequestHead::query` と同一契約）。
     #[tokio::test]
     async fn from_head_query_only_separator_is_some_empty() {
-        let head = head_from(b"GET /ws? HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /ws? HTTP/1.1\r\nHost: h\r\n\r\n");
         let info = ConnRequestInfo::from_head(&head, None);
         assert_eq!(info.query.as_deref(), Some(""));
     }
@@ -3405,7 +3405,8 @@ mod tests {
     /// 同一意味論）。
     #[tokio::test]
     async fn from_head_header_lookup_is_case_insensitive() {
-        let head = head_from(b"GET /ws HTTP/1.1\r\norigin: https://lower.example\r\n\r\n");
+        let head =
+            head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\norigin: https://lower.example\r\n\r\n");
         let info = ConnRequestInfo::from_head(&head, None);
         assert_eq!(info.origin.as_deref(), Some("https://lower.example"));
     }
@@ -3416,7 +3417,7 @@ mod tests {
     #[tokio::test]
     async fn from_head_duplicate_header_returns_first_value() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\nOrigin: http://a.example\r\nOrigin: http://b.example\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: http://a.example\r\nOrigin: http://b.example\r\n\r\n",
         );
         let info = ConnRequestInfo::from_head(&head, None);
         assert_eq!(info.origin.as_deref(), Some("http://a.example"));
@@ -3430,12 +3431,12 @@ mod tests {
         let at_limit = "a".repeat(MAX_CONTEXT_HEADER_VALUE_BYTES);
         let over_limit = "a".repeat(MAX_CONTEXT_HEADER_VALUE_BYTES + 1);
 
-        let buf_at_limit = format!("GET /ws HTTP/1.1\r\nOrigin: {at_limit}\r\n\r\n");
+        let buf_at_limit = format!("GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: {at_limit}\r\n\r\n");
         let head_at_limit = head_from(buf_at_limit.as_bytes());
         let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None);
         assert_eq!(info_at_limit.origin.as_deref(), Some(at_limit.as_str()));
 
-        let buf_over_limit = format!("GET /ws HTTP/1.1\r\nOrigin: {over_limit}\r\n\r\n");
+        let buf_over_limit = format!("GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: {over_limit}\r\n\r\n");
         let head_over_limit = head_from(buf_over_limit.as_bytes());
         let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None);
         assert_eq!(
@@ -3451,12 +3452,12 @@ mod tests {
         let at_limit = "a".repeat(MAX_CONTEXT_QUERY_BYTES);
         let over_limit = "a".repeat(MAX_CONTEXT_QUERY_BYTES + 1);
 
-        let buf_at_limit = format!("GET /ws?{at_limit} HTTP/1.1\r\n\r\n");
+        let buf_at_limit = format!("GET /ws?{at_limit} HTTP/1.1\r\nHost: h\r\n\r\n");
         let head_at_limit = head_from(buf_at_limit.as_bytes());
         let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None);
         assert_eq!(info_at_limit.query.as_deref(), Some(at_limit.as_str()));
 
-        let buf_over_limit = format!("GET /ws?{over_limit} HTTP/1.1\r\n\r\n");
+        let buf_over_limit = format!("GET /ws?{over_limit} HTTP/1.1\r\nHost: h\r\n\r\n");
         let head_over_limit = head_from(buf_over_limit.as_bytes());
         let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None);
         assert_eq!(
@@ -3579,7 +3580,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_head_keeps_gate_extensions() {
-        let mut head = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let mut head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head.extensions_mut()
             .insert(GateMarker("tenant-a"))
             .unwrap();
@@ -3592,9 +3593,9 @@ mod tests {
 
     #[tokio::test]
     async fn separate_connections_do_not_share_extensions() {
-        let mut head_a = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let mut head_a = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head_a.extensions_mut().insert(GateMarker("a")).unwrap();
-        let head_b = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let head_b = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         let (open_a, _) = contexts_from(ConnRequestInfo::from_head(&head_a, None));
         let (open_b, conn_b) = contexts_from(ConnRequestInfo::from_head(&head_b, None));
         assert_eq!(
@@ -3607,7 +3608,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_and_conn_context_share_same_extensions() {
-        let mut head = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let mut head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head.extensions_mut().insert(GateMarker("shared")).unwrap();
         let (open_ctx, conn_ctx) = contexts_from(ConnRequestInfo::from_head(&head, None));
         let a = open_ctx.extensions().get_shared::<GateMarker>().unwrap();
@@ -3619,7 +3620,7 @@ mod tests {
     /// 値が `Debug` 出力に漏れないこと（コンテキスト自身と器の 2 層）。
     #[tokio::test]
     async fn debug_redacts_gate_extensions() {
-        let mut head = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let mut head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head.extensions_mut()
             .insert(GateMarker("SECRET-CLAIM"))
             .unwrap();

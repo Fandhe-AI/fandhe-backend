@@ -93,7 +93,7 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() {
-/// let buf = b"GET /ws HTTP/1.1\r\n\
+/// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
 ///     Upgrade: websocket\r\n\
 ///     Connection: Upgrade\r\n\
 ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -158,7 +158,7 @@ pub fn matches(head: &RequestHead, config: &WebSocketConfig) -> bool {
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() {
-/// let buf = b"GET /ws HTTP/1.1\r\n\
+/// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
 ///     Upgrade: websocket\r\n\
 ///     Connection: Upgrade\r\n\
 ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\

@@ -289,7 +289,7 @@ async fn two_patterns_dispatch_to_correct_handler_with_matching_param() {
 
     for (configs, path, expected_tag) in cases {
         let head_bytes = format!(
-            "GET {path} HTTP/1.1\r\n\
+            "GET {path} HTTP/1.1\r\nHost: h\r\n\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -362,7 +362,7 @@ async fn unmatched_path_matches_no_registered_pattern() {
         "/unrelated",                  // 無関係パス
     ] {
         let head_bytes = format!(
-            "GET {path} HTTP/1.1\r\n\
+            "GET {path} HTTP/1.1\r\nHost: h\r\n\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\

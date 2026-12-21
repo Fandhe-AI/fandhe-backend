@@ -27,22 +27,22 @@ use fandhe_backend_http::request::RequestHead;
 ///     gate.check(&head, &ctx, &mut fandhe_backend_core::extension::RequestExtensions::new())
 /// };
 /// // 安全なメソッドは素通し。
-/// assert_eq!(check(b"GET / HTTP/1.1\r\nSec-Fetch-Site: cross-site\r\n\r\n"), GateOutcome::Allow);
+/// assert_eq!(check(b"GET / HTTP/1.1\r\nHost: h\r\nSec-Fetch-Site: cross-site\r\n\r\n"), GateOutcome::Allow);
 /// // 同一オリジンの POST は許可、cross-site は 403。
-/// assert_eq!(check(b"POST /f HTTP/1.1\r\nSec-Fetch-Site: same-origin\r\n\r\n"), GateOutcome::Allow);
+/// assert_eq!(check(b"POST /f HTTP/1.1\r\nHost: h\r\nSec-Fetch-Site: same-origin\r\n\r\n"), GateOutcome::Allow);
 /// assert_eq!(
-///     check(b"POST /f HTTP/1.1\r\nSec-Fetch-Site: cross-site\r\n\r\n"),
+///     check(b"POST /f HTTP/1.1\r\nHost: h\r\nSec-Fetch-Site: cross-site\r\n\r\n"),
 ///     GateOutcome::reject(403, Vec::new())
 /// );
 /// // Sec-Fetch-Site が無ければ Origin を許可リストと照合する。
-/// assert_eq!(check(b"POST /f HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n"), GateOutcome::Allow);
+/// assert_eq!(check(b"POST /f HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n"), GateOutcome::Allow);
 /// assert_eq!(
-///     check(b"POST /f HTTP/1.1\r\nOrigin: null\r\n\r\n"),
+///     check(b"POST /f HTTP/1.1\r\nHost: h\r\nOrigin: null\r\n\r\n"),
 ///     GateOutcome::reject(403, Vec::new())
 /// );
 /// // 除外パスは検査しない。ヘッダが無ければ拒否。
-/// assert_eq!(check(b"POST /token HTTP/1.1\r\n\r\n"), GateOutcome::Allow);
-/// assert_eq!(check(b"POST /f HTTP/1.1\r\n\r\n"), GateOutcome::reject(403, Vec::new()));
+/// assert_eq!(check(b"POST /token HTTP/1.1\r\nHost: h\r\n\r\n"), GateOutcome::Allow);
+/// assert_eq!(check(b"POST /f HTTP/1.1\r\nHost: h\r\n\r\n"), GateOutcome::reject(403, Vec::new()));
 /// ```
 #[derive(Debug, Clone)]
 pub struct CsrfGate {
@@ -128,7 +128,9 @@ mod tests {
     }
 
     fn run(g: &CsrfGate, req: &str) -> GateOutcome {
-        let raw = format!("{req}\r\n\r\n");
+        // 要求行の直後に `Host` を足す（HTTP/1.1 では必須）。
+        let (line, rest) = req.split_once("\r\n").unwrap_or((req, ""));
+        let raw = format!("{line}\r\nHost: h\r\n{rest}\r\n\r\n");
         let ParseOutcome::Complete { head, .. } = parse_request_head(raw.as_bytes()).unwrap()
         else {
             panic!("incomplete")

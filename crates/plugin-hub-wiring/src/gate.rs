@@ -183,7 +183,7 @@ impl TenantGateConfig {
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 /// use fandhe_backend_plugin_hub_wiring::gate::TenantVerified;
 ///
-/// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\n\r\n")?
+/// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")?
 /// else { unreachable!() };
 /// // `RequestExtensions` から取り出す。ゲートを通った要求にだけ値がある。
 /// assert!(head.extensions().get::<TenantVerified>().is_none());
@@ -202,7 +202,7 @@ impl TenantVerified {
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
     /// use fandhe_backend_plugin_hub_wiring::gate::TenantVerified;
     ///
-    /// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\n\r\n")?
+    /// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")?
     /// else { unreachable!() };
     /// // 取り出した検証済み値から `tenant()` 経由で `org_id` を読む。
     /// let org = head
@@ -336,7 +336,7 @@ impl TenantGate {
     /// # );
     /// # let config = TenantGateConfig::from_jwks_json(r#"{"keys":[]}"#, policy).unwrap();
     /// let gate = TenantGate::new(config).exempt_cors_preflight();
-    /// let raw = b"OPTIONS / HTTP/1.1\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
+    /// let raw = b"OPTIONS / HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
     /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
     /// let outcome = gate.check(&head, &GateContext::new(None), &mut RequestExtensions::new());
     /// assert_eq!(outcome, GateOutcome::Allow);
@@ -359,7 +359,7 @@ impl TenantGate {
     /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
     /// use fandhe_backend_plugin_hub_wiring::gate::{NotAdmitted, TenantGate};
     ///
-    /// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\n\r\n")?
+    /// let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")?
     /// else { unreachable!() };
     /// // ゲートを通っていない要求には値がない。
     /// assert_eq!(TenantGate::verified(&head).err(), Some(NotAdmitted));
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn missing_authorization_header_is_401() {
         let keypair = test_keypair();
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         assert_eq!(
             gate_for(&keypair).check(
                 &head,
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn non_bearer_scheme_is_401() {
         let keypair = test_keypair();
-        let raw = b"GET / HTTP/1.1\r\nAuthorization: Basic abcdef\r\n\r\n".to_vec();
+        let raw = b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Basic abcdef\r\n\r\n".to_vec();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -567,7 +567,8 @@ mod tests {
     fn valid_token_is_allow() {
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -583,7 +584,8 @@ mod tests {
     fn bearer_scheme_is_case_insensitive() {
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: bEaReR {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: bEaReR {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -602,7 +604,8 @@ mod tests {
         // 誤って 401 を返していた回帰を防ぐ。
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer   {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer   {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -617,7 +620,7 @@ mod tests {
     #[test]
     fn bearer_scheme_without_token_is_401() {
         let keypair = test_keypair();
-        let raw = b"GET / HTTP/1.1\r\nAuthorization: Bearer \r\n\r\n".to_vec();
+        let raw = b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer \r\n\r\n".to_vec();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -632,7 +635,7 @@ mod tests {
     #[test]
     fn malformed_token_is_401() {
         let keypair = test_keypair();
-        let raw = b"GET / HTTP/1.1\r\nAuthorization: Bearer not-a-jwt\r\n\r\n".to_vec();
+        let raw = b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer not-a-jwt\r\n\r\n".to_vec();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -648,7 +651,8 @@ mod tests {
     fn expired_token_is_401() {
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 1);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -664,7 +668,8 @@ mod tests {
     fn unknown_kid_is_401() {
         let keypair = test_keypair();
         let token = make_token(&keypair, "other-kid", Some("org-1"), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -682,7 +687,8 @@ mod tests {
         // （.claude/rules/security.md A01）。
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         let empty_config =
             TenantGateConfig::from_jwks_json(r#"{"keys":[]}"#, test_policy()).unwrap();
@@ -701,7 +707,8 @@ mod tests {
     fn missing_org_id_is_403() {
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, None, 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         assert_eq!(
             gate_for(&keypair).check(
@@ -720,7 +727,7 @@ mod tests {
         // （互換性変更。ステータス行・`Content-Length`・body は #424 時点の
         // 仕様を維持し、判定ポリシー（401/403 マッピング）自体は変えない）。
         let keypair = test_keypair();
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let GateOutcome::Reject { response } = gate_for(&keypair).check(
             &head,
             &GateContext::new(None),
@@ -738,7 +745,8 @@ mod tests {
         assert!(wire.ends_with(&String::from_utf8_lossy(UNAUTHORIZED_BODY).into_owned()));
 
         let token = make_token(&keypair, TEST_KID, None, 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         let GateOutcome::Reject { response } = gate_for(&keypair).check(
             &head,
@@ -759,7 +767,8 @@ mod tests {
         // ことを固定する（.claude/rules/security.md A03）。
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some("org-1"), 1);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let head = head_from(&raw);
         match gate_for(&keypair).check(
             &head,
@@ -788,8 +797,8 @@ mod tests {
         let gate = TenantGate::new(TenantGateConfig::new(shared.clone(), test_policy()));
 
         let old_token = make_token(&keypair, TEST_KID, Some("org-1"), 9_999_999_999);
-        let raw =
-            format!("GET / HTTP/1.1\r\nAuthorization: Bearer {old_token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {old_token}\r\n\r\n")
+            .into_bytes();
         assert_eq!(
             gate.check(
                 &head_from(&raw),
@@ -813,7 +822,8 @@ mod tests {
 
         let new_token = make_token(&rotated_keypair, TEST_KID, Some("org-1"), 9_999_999_999);
         let raw2 =
-            format!("GET / HTTP/1.1\r\nAuthorization: Bearer {new_token}\r\n\r\n").into_bytes();
+            format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {new_token}\r\n\r\n")
+                .into_bytes();
         assert_eq!(
             gate.check(
                 &head_from(&raw2),
@@ -828,7 +838,8 @@ mod tests {
     fn allow_inserts_tenant_verified_and_second_insert_is_500() {
         let keypair = test_keypair();
         let token = make_token(&keypair, TEST_KID, Some(" org-1 "), 9_999_999_999);
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         let gate = gate_for(&keypair);
         let mut ext = fandhe_backend_core::extension::RequestExtensions::new();
         assert_eq!(
@@ -853,7 +864,7 @@ mod tests {
         let keypair = test_keypair();
         let mut ext = fandhe_backend_core::extension::RequestExtensions::new();
         let _ = gate_for(&keypair).check(
-            &head_from(b"GET / HTTP/1.1\r\n\r\n"),
+            &head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n"),
             &GateContext::new(None),
             &mut ext,
         );

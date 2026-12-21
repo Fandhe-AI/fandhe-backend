@@ -95,7 +95,8 @@ fn make_token(keypair: &RsaKeyPair, kid: &str, org_id: &str, exp: u64) -> String
 /// パースする API のみを公開するため、実リクエストと同じ経路で組み立てる）。
 fn head_with_bearer(token: &str) -> fandhe_backend_http::request::RequestHead {
     use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
-    let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+    let raw =
+        format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
     match parse_request_head(&raw).expect("valid head") {
         ParseOutcome::Complete { head, .. } => head,
         ParseOutcome::Incomplete => unreachable!("fixture request is always complete"),
