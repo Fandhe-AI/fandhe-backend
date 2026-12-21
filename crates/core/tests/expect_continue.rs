@@ -20,7 +20,9 @@ struct Echo;
 
 impl Handler for Echo {
     fn handle(&self, _head: &RequestHead, body: &[u8]) -> fandhe_backend_routes::HandlerFuture {
-        Box::pin(std::future::ready(Response::new(200, body.to_vec())))
+        Box::pin(std::future::ready(
+            Response::new(200, body.to_vec()).with_content_type("text/plain"),
+        ))
     }
 }
 
@@ -75,18 +77,56 @@ fn text(out: &[u8]) -> String {
     String::from_utf8(out.to_vec()).unwrap()
 }
 
+/// 出力を中間応答（`interim` 個の 100）と最終応答に分け、最終応答のステータス・
+/// `Content-Type`・`Content-Length`・本文を検証する。`content_type` が `None` ならヘッダなし。
+fn assert_final(
+    out: &[u8],
+    interim: usize,
+    status_line: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+) {
+    let mut rest = out;
+    for _ in 0..interim {
+        rest = rest
+            .strip_prefix(CONTINUE)
+            .unwrap_or_else(|| panic!("100 が先頭にない: {}", text(out)));
+    }
+    assert!(
+        !rest.starts_with(b"HTTP/1.1 100"),
+        "100 が多すぎる: {}",
+        text(out)
+    );
+    let split = rest
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("最終応答のヘッドが終わらない: {}", text(out)));
+    let head = text(&rest[..split]);
+    let actual_body = &rest[split + 4..];
+    let mut lines = head.split("\r\n");
+    assert_eq!(lines.next().unwrap(), status_line, "{head}");
+    let headers: Vec<&str> = lines.collect();
+    let find = |name: &str| {
+        headers.iter().find_map(|l| {
+            let (n, v) = l.split_once(": ")?;
+            n.eq_ignore_ascii_case(name).then_some(v)
+        })
+    };
+    assert_eq!(find("content-type"), content_type, "{head}");
+    assert_eq!(
+        find("content-length"),
+        Some(body.len().to_string().as_str()),
+        "{head}"
+    );
+    assert_eq!(actual_body, body, "{head}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn content_length_body_gets_100_then_final_response() {
     let server = Server::new().handler(Echo);
     let head = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n";
     let out = head_then_body(&server, head, b"hello", true).await;
-    let out = text(&out);
-    assert!(
-        out.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n"),
-        "{out}"
-    );
-    assert!(out.ends_with("\r\n\r\nhello"), "{out}");
-    assert_eq!(out.matches("HTTP/1.1 100").count(), 1, "{out}");
+    assert_final(&out, 1, "HTTP/1.1 200 OK", Some("text/plain"), b"hello");
 }
 
 #[tokio::test(start_paused = true)]
@@ -95,12 +135,7 @@ async fn chunked_body_gets_100_then_final_response() {
     let head =
         b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nExpect: 100-Continue\r\n\r\n";
     let out = head_then_body(&server, head, b"3\r\nabc\r\n0\r\n\r\n", true).await;
-    let out = text(&out);
-    assert!(
-        out.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n"),
-        "{out}"
-    );
-    assert!(out.ends_with("\r\n\r\nabc"), "{out}");
+    assert_final(&out, 1, "HTTP/1.1 200 OK", Some("text/plain"), b"abc");
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,10 +143,12 @@ async fn oversized_content_length_gets_final_response_without_100() {
     let server = Server::new().handler(Echo).max_body_bytes(4);
     let head = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n";
     let out = all_at_once(&server, head).await;
-    let out = text(&out);
-    assert!(out.starts_with("HTTP/1.1 413 "), "{out}");
-    assert!(out.contains("Connection: close\r\n"), "{out}");
-    assert!(!out.contains("100 Continue"), "{out}");
+    assert_final(&out, 0, "HTTP/1.1 413 Payload Too Large", None, b"");
+    assert!(
+        text(&out).contains("Connection: close\r\n"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -119,34 +156,29 @@ async fn no_100_when_body_already_arrived() {
     let server = Server::new().handler(Echo);
     let req =
         b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\nhello";
-    let out = text(&all_at_once(&server, req).await);
-    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-    assert!(!out.contains("100 Continue"), "{out}");
+    let out = all_at_once(&server, req).await;
+    assert_final(&out, 0, "HTTP/1.1 200 OK", Some("text/plain"), b"hello");
 
     // 本文の一部だけ先に届いた場合も 100 は返さない。
     let partial =
         b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\nhe";
     let out = head_then_body(&server, partial, b"llo", false).await;
-    let out = text(&out);
-    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-    assert!(!out.contains("100 Continue"), "{out}");
+    assert_final(&out, 0, "HTTP/1.1 200 OK", Some("text/plain"), b"hello");
 }
 
 #[tokio::test(start_paused = true)]
 async fn no_100_for_http10_or_bodyless_requests() {
     let server = Server::new().handler(Echo);
     let v10 = b"POST / HTTP/1.0\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n";
-    let out = text(&head_then_body(&server, v10, b"hello", false).await);
-    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-    assert!(!out.contains("100 Continue"), "{out}");
+    let out = head_then_body(&server, v10, b"hello", false).await;
+    assert_final(&out, 0, "HTTP/1.1 200 OK", Some("text/plain"), b"hello");
 
     for req in [
         &b"GET / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\n\r\n"[..],
         b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nExpect: 100-continue\r\n\r\n",
     ] {
-        let out = text(&all_at_once(&server, req).await);
-        assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-        assert!(!out.contains("100 Continue"), "{out}");
+        let out = all_at_once(&server, req).await;
+        assert_final(&out, 0, "HTTP/1.1 200 OK", Some("text/plain"), b"");
     }
 }
 
@@ -157,9 +189,8 @@ async fn no_100_when_head_or_framing_is_rejected() {
         &b"POST / HTTP/1.1\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"[..],
         b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n",
     ] {
-        let out = text(&all_at_once(&server, req).await);
-        assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
-        assert!(!out.contains("100 Continue"), "{out}");
+        let out = all_at_once(&server, req).await;
+        assert_final(&out, 0, "HTTP/1.1 400 Bad Request", None, b"");
     }
 }
 
@@ -190,7 +221,7 @@ async fn keep_alive_requests_each_get_100_and_100_is_not_counted_as_response() {
                 client.read_exact(&mut b).await.unwrap();
                 got.push(b[0]);
             }
-            assert!(text(&got).starts_with("HTTP/1.1 200 OK\r\n"));
+            assert_final(&got, 0, "HTTP/1.1 200 OK", Some("text/plain"), b"ok");
             out.extend_from_slice(&got);
         }
         client.shutdown().await.unwrap();
@@ -215,13 +246,20 @@ async fn blocked_100_write_closes_within_deadline_without_408() {
             )
             .await
             .unwrap();
+        // 接続終了後に、受信済みのバイトを読み切る。
         tokio::time::sleep(Duration::from_secs(600)).await;
-        client
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
     });
     let start = tokio::time::Instant::now();
     handle_connection(&server, server_stream).await;
     let elapsed = start.elapsed();
-    client_task.abort();
+    let received = client_task.await.unwrap();
+    // 書き込みが途中で止まった 100 の先頭分だけが届き、408 は含まれない。
+    assert!(CONTINUE.starts_with(&received), "{}", text(&received));
+    assert!(received.len() < CONTINUE.len(), "{}", text(&received));
+    assert!(!text(&received).contains("408"), "{}", text(&received));
     assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
     assert!(elapsed <= Duration::from_millis(1100), "{elapsed:?}");
 }
@@ -244,9 +282,6 @@ async fn body_stall_after_100_times_out_with_408() {
         out
     });
     handle_connection(&server, server_stream).await;
-    let out = text(&client_task.await.unwrap());
-    assert!(
-        out.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 408 "),
-        "{out}"
-    );
+    let out = client_task.await.unwrap();
+    assert_final(&out, 1, "HTTP/1.1 408 Request Timeout", None, b"");
 }
