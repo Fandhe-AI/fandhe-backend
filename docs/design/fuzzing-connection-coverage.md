@@ -100,9 +100,11 @@
   `handle_connection` → `close_gracefully` → `close_after_response` → `shutdown_and_drain` の順に呼ばれ、`ScriptedStream` は
   shutdown より後の read を読み捨ての量として数える。`assert_split_invariant` が shutdown の有無と閉じる時刻を分割の間で比べ、
   `assert_drained` が shutdown の後に書かないことと、残りの入力を最後まで読み捨てることを確かめる
-- corpus（`crates/http/fuzz/corpus/connection_diff_split`）の seed でこの経路に入るのは `http10_keep_alive`（HTTP/1.0 で閉じた後に要求が残る）と
-  `streaming_limit2_pipelined_with_host`（ストリーミング応答・要求数上限 2）の 2 件。`close_after_response` の読み捨てに入る箇所へ一時的な出力を入れ、
-  各 seed を seed 自身の分割のまま `observe` で 1 回ずつ実行して確かめた（出力は戻した）。bit3 を立てた seed は無く、keep-alive 無効の経路へは fuzzer が先頭のバイトを変えたときだけ入る
+- corpus（`crates/http/fuzz/corpus/connection_diff_split`）の seed でこの経路に入るのは `http10_keep_alive`（HTTP/1.0 で閉じた後に要求が残る）、
+  `streaming_limit2_pipelined_with_host`（ストリーミング応答・要求数上限 2）、`keep_alive_off_pipelined_with_host`（flags の bit3 で `keep_alive(false)`、
+  HTTP/1.1 の 2 件目の要求が残る）の 3 件。`close_after_response` の読み捨てに入る箇所へ一時的な出力を入れ、
+  各 seed を seed 自身の分割のまま `observe` で 1 回ずつ実行して確かめた（出力は戻した）。`keep_alive_off_pipelined_with_host` の応答は
+  `conn_diff` の `seed_expectations_keepalive_and_body_framing` が確かめる
 - `crates/http/fuzz/fuzz_targets/connection_diff_independent.rs`: この経路の検証には使えない。`case.flags = 0` に固定するので、keep-alive 無効・要求数上限・streaming は選べない。
   HTTP/1.0 と `Connection: close` の入力は経路を通るが結果を見ない。比べるのは受理した要求列と「最後にエラー応答で閉じたか」だけで、shutdown・読み捨ての量・閉じる時刻は見ない
-- そのほかの fuzz target（`crates/http/fuzz` の残り 8 件と `crates/plugin-jwt/fuzz` の 6 件）は `handle_connection` を呼ばず、接続ループに入らない
+- そのほかの fuzz target（`crates/http/fuzz` と `crates/plugin-jwt/fuzz` の、上に挙げた 2 つ以外）は `handle_connection` を呼ばず、接続ループに入らない
