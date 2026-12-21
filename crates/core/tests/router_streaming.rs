@@ -152,6 +152,7 @@ async fn buffered_and_streaming_routes_mix_on_keep_alive() {
     assert_eq!(line, "HTTP/1.1 200 OK", "{first}");
     assert!(headers.contains("Content-Length: 5"), "{first}");
     assert!(!headers.contains("Transfer-Encoding"), "{first}");
+    assert!(!headers.contains("Content-Type"), "{first}");
     assert_eq!(body, "plain", "{first}");
     let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
     assert_streaming(
