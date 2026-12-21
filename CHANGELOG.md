@@ -9,13 +9,31 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
+
 ### Changed
+
 
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
   - 移行方法: 生のソケットで要求を送るクライアント・ヘルスチェック・試験の補助関数は、HTTP/1.1 の要求に `Host` を付けてください。
     `parse_request_head` を直接呼ぶ試験の入力も同じです。curl・ブラウザ・hyper・reqwest・wrk・oha などの一般的なクライアントは自動で付けるため、変更は要りません。
+- `fandhe-backend-core`: `Server::openapi()` / `openapi_with` で登録したとき、`HEAD /openapi.json` と `HEAD /openapi.yaml` に
+  `GET` と同じ status とヘッダ（`Content-Type`・`Content-Length` を含む）を本文なしで返すようになりました（#1418）。
+  これまで `HEAD` は利用者の `Handler`・`Router` へ流れていました。今後は自作の `HEAD` ルートや GET ルートへの委譲より先に応答します。
+  未登録時と、`openapi_with` で YAML 未登録のときの `/openapi.yaml` は従来どおりフォールスルーします。
+- `fandhe-backend-core`: `Server::read_timeout_resets_at_first_byte` を追加しました（#1415、既定 `false`）。
+  `true` にすると、使い回しの接続で次の要求の最初のバイトが届いた時点で読み取りの期限を 1 回取り直し、
+  待機（keep-alive のアイドル）に使った時間がヘッドを読む時間を削らなくなります。取り直しは要求ごとに 1 回で、
+  読み取り中にバイトが届いても期限は延びず、`max_connection_lifetime` の残りで丸めます。
+  既定は従来どおり通算 1 つの期限です。`true` では、何も進めないクライアントが permit を握れる時間が最大で約 2 × `read_timeout` になります。
+
+### Fixed
+
+- `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
 
 ## [0.7.3] - 2026-12-21
 

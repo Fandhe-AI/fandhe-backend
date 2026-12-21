@@ -72,7 +72,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
-use fandhe_backend_http::connection::{RequestError, read_request_with_limits, should_keep_alive};
+use fandhe_backend_http::connection::{
+    RequestError, read_request_with_limits, should_keep_alive, wait_for_request_start,
+};
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
@@ -89,7 +91,7 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
 /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを
-/// 送ってくるまでのアイドル待ちの両方に同じ値を適用する。値のチューニングは
+/// 送ってくるまでのアイドル待ちに同じ値を適用する（通算 1 つの期限）。値のチューニングは
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
@@ -378,8 +380,8 @@ impl Handler for fandhe_backend_routes::Router {
     }
 }
 
-/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET
-/// /openapi.json` / `GET /openapi.yaml` の配信登録状態（`openapi` feature
+/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET` / `HEAD` の
+/// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature
 /// 限定、TASK-2.1 / #256、イシュー #320）。
 ///
 /// `crate::plugin::try_intercept` がこの enum を参照して応答内容を判定
@@ -439,6 +441,8 @@ pub struct Server {
     /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
     max_chunk_count: u64,
     read_timeout: Duration,
+    /// [`Server::read_timeout_resets_at_first_byte`]。
+    read_timeout_resets_at_first_byte: bool,
     linger_timeout: Duration,
     linger_max_bytes: usize,
     /// [`Server::streaming_write_resets_on_progress`]。
@@ -504,8 +508,8 @@ pub struct Server {
     /// （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
     #[cfg(feature = "graphql")]
     graphql_config: Option<fandhe_backend_plugin_graphql::GraphQlConfig>,
-    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET
-    /// /openapi.json` / `GET /openapi.yaml` の配信登録状態
+    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態
     /// （[`OpenApiRegistration`]）。`crate::plugin::try_intercept` がこの
     /// フィールドを参照して応答内容を判定する。既定 `Disabled`（未登録）
     /// では feature が有効でもフォールスルーする（`webrtc-proxy`・
@@ -578,6 +582,8 @@ pub struct ServerLimits {
     pub max_chunk_count: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
+    /// 最初のバイトで読み取り期限を取り直すか（[`Server::read_timeout_resets_at_first_byte`]）。
+    pub read_timeout_resets_at_first_byte: bool,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
     pub linger_timeout: Duration,
     /// エラー応答の後に読み捨てる最大バイト数（[`Server::linger_max_bytes`]）。
@@ -611,6 +617,7 @@ impl Default for Server {
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
             max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
+            read_timeout_resets_at_first_byte: false,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
             streaming_write_resets_on_progress: false,
@@ -657,6 +664,7 @@ impl Server {
             max_body_bytes: self.max_body_bytes,
             max_chunk_count: self.max_chunk_count,
             read_timeout: self.read_timeout,
+            read_timeout_resets_at_first_byte: self.read_timeout_resets_at_first_byte,
             linger_timeout: self.linger_timeout,
             linger_max_bytes: self.linger_max_bytes,
             keep_alive: self.keep_alive_enabled,
@@ -784,7 +792,8 @@ impl Server {
     /// `read_request` 1 回あたりの読み取りタイムアウトを設定する（既定 `DEFAULT_READ_TIMEOUT` = 30 秒）。
     ///
     /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを送ってくるまでの
-    /// アイドル待ちの両方に適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。
+    /// アイドル待ちに適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。
+    /// 最初のバイトで期限を取り直すには [`Server::read_timeout_resets_at_first_byte`] を使う。
     ///
     /// - `Duration::ZERO` を指定すると、まだ届いていないリクエストの読み取り待ちには即座にタイムアウトし、
     ///   応答を送らず接続を閉じる（フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
@@ -808,6 +817,28 @@ impl Server {
     #[must_use]
     pub fn read_timeout(mut self, timeout: Duration) -> Self {
         self.read_timeout = timeout;
+        self
+    }
+
+    /// 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。
+    ///
+    /// - `false`: アイドル待ちとヘッドの読み取りで通算 1 つの期限（従来どおり）
+    /// - `true`: 待機に使った時間をヘッドの読み取りから差し引かない。取り直しは要求ごとに 1 回で、
+    ///   以後バイトが届いても延びない。取り直した期限も [`Server::max_connection_lifetime`] の残りで丸める
+    ///
+    /// `true` にすると、何も進めないクライアントが permit を握れる時間は最大で約 2 × `read_timeout` になる。
+    /// 新しい接続の最初の要求は取り直さない。
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert!(!Server::new().limits().read_timeout_resets_at_first_byte);
+    /// let server = Server::new().read_timeout_resets_at_first_byte(true);
+    /// assert!(server.limits().read_timeout_resets_at_first_byte);
+    /// ```
+    #[must_use]
+    pub fn read_timeout_resets_at_first_byte(mut self, enabled: bool) -> Self {
+        self.read_timeout_resets_at_first_byte = enabled;
         self
     }
 
@@ -1148,10 +1179,10 @@ impl Server {
     /// OpenAPI ドキュメント配信プラグイン（`crates/plugin-openapi`）をフレームワーク固定スキーマ
     /// （[`ApiDoc`][fandhe_backend_plugin_openapi::ApiDoc]）で有効化する（`openapi` feature 限定 API）。
     ///
-    /// 登録すると `GET /openapi.json` と `GET /openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
+    /// 登録すると `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
     /// の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
     /// `fandhe_backend_plugin_openapi::OPENAPI_JSON` / `OPENAPI_YAML`（コンパイル時埋め込みの静的文字列）を
-    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（対象外パス・メソッドは
+    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（`HEAD` は同じ status・ヘッダを本文なしで返す。対象外パス・メソッドは
     /// 既定 `Handler` へフォールスルー。`crate::plugin::try_intercept` の doc を参照）。**未登録の場合は
     /// feature が有効でも常にフォールスルー**（404）する。API 構造の開示となるため既定非公開
     /// （fail-closed）とし、利用者の明示登録を必須とする（`.claude/rules/security.md` の A01/A05 観点）。
@@ -1176,7 +1207,7 @@ impl Server {
     /// 登録して OpenAPI 配信プラグインを有効化する（`openapi` feature 限定 API）。
     ///
     /// [`Server::openapi`]（フレームワーク固定スキーマ）と異なり、利用者が自前で生成した OpenAPI ドキュメント
-    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET /openapi.json` / `GET /openapi.yaml` として配信する。
+    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` として配信する。
     /// [`OpenApiDoc::from_json`][fandhe_backend_plugin_openapi::OpenApiDoc::from_json] が構築時に JSON 妥当性を
     /// 一度だけ検証済みのため、本メソッドは追加検証を行わない（fail-closed の検証責務は `OpenApiDoc` 側、
     /// `crates/plugin-openapi/src/custom.rs` の doc を参照）。`OpenApiDoc::yaml()` が `None`
@@ -1202,8 +1233,8 @@ impl Server {
         self
     }
 
-    /// `plugin::try_intercept` が参照する、`GET /openapi.json` /
-    /// `GET /openapi.yaml` の配信登録状態（`openapi` feature 限定、
+    /// `plugin::try_intercept` が参照する、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature 限定、
     /// TASK-2.1 / #256、イシュー #320）。
     #[cfg(feature = "openapi")]
     pub(crate) fn openapi_registration(&self) -> &OpenApiRegistration {
@@ -2449,6 +2480,41 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // （`continue` 相当の分岐がなく全反復がこの行を通過するため
         // reset 漏れ = タイムアウト無効化のリスクはない）。
         sleep.as_mut().reset(deadline_after(read_timeout));
+
+        // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
+        // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
+        if server.read_timeout_resets_at_first_byte
+            && requests_served > 0
+            && buf.unread().is_empty()
+        {
+            let mut pended = false;
+            let waited = {
+                let mut start_fut = std::pin::pin!(wait_for_request_start(&mut stream, &mut buf));
+                std::future::poll_fn(|cx| {
+                    if let Poll::Ready(result) = start_fut.as_mut().poll(cx) {
+                        return Poll::Ready(Ok(result));
+                    }
+                    pended = true;
+                    if sleep.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Err(()));
+                    }
+                    Poll::Pending
+                })
+                .await
+            };
+            // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
+            if !matches!(waited, Ok(Ok(true))) {
+                return;
+            }
+            if pended {
+                let remaining = server
+                    .max_connection_lifetime
+                    .saturating_sub(connection_started_at.elapsed());
+                sleep
+                    .as_mut()
+                    .reset(deadline_after(server.read_timeout.min(remaining)));
+            }
+        }
 
         // `tokio::time::timeout` は内部 future（read）を先にポーリングする
         // 契約を持つ。`std::future::poll_fn` で read を必ず先にポーリング
@@ -4191,6 +4257,200 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             "reset 漏れにより誤タイムアウトが起きた可能性（3 リクエストとも \
              200 応答されるはずが実際の応答: {out:?}）"
         );
+    }
+
+    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
+
+    fn ok_server(read_timeout: Duration) -> Server {
+        Server::new()
+            .read_timeout(read_timeout)
+            .read_timeout_resets_at_first_byte(true)
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            })
+    }
+
+    /// 2 つの応答を分けて、ステータス・Content-Type・Content-Length・本文を検証する。
+    /// `FixedHandler` は Content-Type を付けないので、期待値は「Content-Type なし」。
+    fn assert_two_ok_responses(out: &str) {
+        let parts: Vec<&str> = out.split("HTTP/1.1 ").filter(|p| !p.is_empty()).collect();
+        assert_eq!(parts.len(), 2, "{out:?}");
+        for part in parts {
+            let (head, body) = part.split_once("\r\n\r\n").expect("ヘッドの終端");
+            let mut lines = head.split("\r\n");
+            assert!(lines.next().unwrap().starts_with("200"), "{part:?}");
+            let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+            assert!(headers.iter().any(|h| h == "content-length: 2"), "{part:?}");
+            assert!(
+                !headers.iter().any(|h| h.starts_with("content-type:")),
+                "{part:?}"
+            );
+            assert_eq!(body, "ok", "{part:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_deadline_is_renewed_at_first_byte_of_reused_connection() {
+        // 待機に 0.9T 使っても、最初のバイトの後にヘッドを読む時間が丸ごと T 残る。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client
+                .write_all(b"Connection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut out = Vec::new();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        });
+
+        handle_connection(&server, server_stream).await;
+        let out = client_task.await.unwrap();
+        assert_two_ok_responses(&out);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drip_feeding_after_first_byte_does_not_extend_deadline() {
+        // 取り直しは最初のバイトの 1 回だけ。1 バイトずつ送っても期限は最初のバイト + T。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for _ in 0..20 {
+                if client.write_all(b"G").await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_millis(1500) && elapsed < Duration::from_millis(1550),
+            "最初のバイト(0.5s) + T(1s) で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn renewed_deadline_is_capped_by_remaining_lifetime() {
+        // 取り直した期限も残り生存期間で丸める。丸めなければ 300ms + 2s で閉じるため、
+        // 1.5s 未満なら丸めが効いている（実時間テストなので幅を広く取る）。
+        let server = Server::new()
+            .read_timeout(Duration::from_secs(2))
+            .read_timeout_resets_at_first_byte(true)
+            .max_connection_lifetime(Duration::from_millis(500))
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            });
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(1500),
+            "生存期間 500ms で丸められて閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_deadline_is_not_renewed_by_default() {
+        // 既定は通算 1 つの期限。待機 0.9s の後、残り 0.1s で閉じる。
+        let server = Server::new()
+            .read_timeout(Duration::from_secs(1))
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            });
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed < Duration::from_millis(1050),
+            "既定では取り直さず 1s 付近で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_request_of_new_connection_is_not_renewed() {
+        // 新しい接続の最初の要求は accept からの 1 つの期限（取り直さない）。
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed >= Duration::from_secs(1) && elapsed < Duration::from_millis(1050),
+            "accept から T で閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pipelined_requests_are_both_served() {
+        let server = ok_server(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let client_task = tokio::spawn(async move {
+            client
+                .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut out = Vec::new();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        });
+
+        handle_connection(&server, server_stream).await;
+        let out = client_task.await.unwrap();
+        assert_two_ok_responses(&out);
     }
 
     #[tokio::test]

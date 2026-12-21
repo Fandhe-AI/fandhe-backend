@@ -252,6 +252,34 @@ pub async fn read_request_with_limits<R: AsyncRead + Unpin>(
     Ok(Some(Request { head, body }))
 }
 
+/// 次の要求の最初のバイトが `buf` に入るまで待つ。
+///
+/// 未読があれば読まずに `true` を返す。要求の前の EOF（正常な接続終了）は `false`。
+/// 1 回の read だけを行い、読んだバイトの解釈は [`read_request_with_limits`] に任せる。
+/// future を drop しても読めた分は `buf` に残る（取り消しても安全）。
+///
+/// ```
+/// use fandhe_backend_http::buffer::RecvBuffer;
+/// use fandhe_backend_http::connection::{read_request, wait_for_request_start};
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let mut reader = &b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"[..];
+/// let mut buf = RecvBuffer::new();
+/// assert!(wait_for_request_start(&mut reader, &mut buf).await.unwrap());
+/// assert!(read_request(&mut reader, &mut buf).await.unwrap().is_some());
+/// # }
+/// ```
+pub async fn wait_for_request_start<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut RecvBuffer,
+) -> std::io::Result<bool> {
+    if !buf.unread().is_empty() {
+        return Ok(true);
+    }
+    Ok(buf.read_chunk(reader).await? != 0)
+}
+
 /// ヘッド部分を読み取り、`(head, consumed)` を返す。
 ///
 /// リクエスト先頭（`buf` の未読領域が空かつこれから 1 バイト目を読む状態）で
@@ -357,6 +385,43 @@ mod tests {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("expected Complete"),
         }
+    }
+
+    #[tokio::test]
+    async fn wait_for_request_start_does_not_read_when_unread_exists() {
+        let mut buf = RecvBuffer::new();
+        let mut first = &b"GET / HTTP/1.1\r\n"[..];
+        assert!(wait_for_request_start(&mut first, &mut buf).await.unwrap());
+        // 読んでいれば EOF の `false` になる。未読があるので読まない。
+        let mut eof = &b""[..];
+        assert!(wait_for_request_start(&mut eof, &mut buf).await.unwrap());
+        assert_eq!(buf.unread(), b"GET / HTTP/1.1\r\n");
+    }
+
+    #[tokio::test]
+    async fn wait_for_request_start_returns_false_on_eof_with_empty_buffer() {
+        let mut buf = RecvBuffer::new();
+        let mut eof = &b""[..];
+        assert!(!wait_for_request_start(&mut eof, &mut buf).await.unwrap());
+        assert!(buf.unread().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wait_for_request_start_then_read_request_parses() {
+        let mut reader = &b"GET /x HTTP/1.1\r\nHost: a\r\n\r\n"[..];
+        let mut buf = RecvBuffer::new();
+        assert!(wait_for_request_start(&mut reader, &mut buf).await.unwrap());
+        let req = read_request(&mut reader, &mut buf).await.unwrap().unwrap();
+        assert_eq!(req.head.target(), "/x");
+    }
+
+    #[tokio::test]
+    async fn eof_in_head_after_request_start_is_unexpected_eof() {
+        let mut reader = &b"GET / HT"[..];
+        let mut buf = RecvBuffer::new();
+        assert!(wait_for_request_start(&mut reader, &mut buf).await.unwrap());
+        let err = read_request(&mut reader, &mut buf).await.unwrap_err();
+        assert!(matches!(err, RequestError::UnexpectedEof));
     }
 
     #[test]

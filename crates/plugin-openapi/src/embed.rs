@@ -1,4 +1,4 @@
-//! `GET /openapi.json` / `GET /openapi.yaml` の実サービング向け静的埋め込み実体。
+//! `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` の実サービング向け静的埋め込み実体。
 //!
 //! [`OPENAPI_JSON`] / [`OPENAPI_YAML`] は、`gen-openapi` CLI が単一のスキーマ源 [`crate::ApiDoc`] から
 //! 生成してコミットする `openapi.json` / `openapi.yaml` を `include_str!` で埋め込んだ文字列定数。
@@ -9,6 +9,7 @@
 //! 本クレートはハンドラを持たない。`crates/core/src/plugin.rs` の `try_intercept` が
 //! `Server::openapi()` の明示登録後に限り、両定数を `Content-Type: application/json` /
 //! `application/yaml` で返す薄いハンドラとして配線している（`openapi` feature、opt-in）。
+//! `HEAD` は同じヘッダを本文なしで返す。
 //!
 //! # 鮮度保証（fail-closed）
 //! 生成物のコミットは [`ApiDoc`] 変更後の再生成漏れで陳腐化しうる（OWASP A08）。次の 2 段で
@@ -22,9 +23,10 @@
 /// コンパイル時に埋め込まれた OpenAPI 定義（JSON、pretty 形式・末尾改行付き）。
 ///
 /// `crates/plugin-openapi/openapi.json` の内容そのもの。`gen-openapi` CLI
-/// （`gen-cli` feature、TASK-3.2、#31）が生成した成果物を `include_str!` するのみで、
-/// 本クレートの通常ビルド（`gen-cli` 無効）には CLI・`serde_json` 依存を一切含まない
+/// （`gen-cli` feature、TASK-3.2、#31）が生成した成果物を `include_str!` するのみ。
+/// 通常ビルド（`gen-cli` 無効）には CLI を含まない
 /// （pay-for-what-you-use、`.claude/rules/pay-for-what-you-use.md`）。
+/// `serde_json` は `OpenApiDoc::from_json` の検証のため通常依存（`Cargo.toml` を参照）。
 ///
 /// # Examples
 /// ```
@@ -110,7 +112,7 @@ mod tests {
     }
 
     /// 埋め込み内容が YAML として構文的に妥当であることを最小限確認する
-    /// （`gen-cli` 無効時も `serde_json` dev-dependency のみで実行できるよう、
+    /// （`gen-cli` 無効時は YAML パーサ（serde_norway）が無いため、
     /// フルパースではなく先頭トークン・`paths:` エントリ数で検証する）。
     #[test]
     fn embedded_yaml_has_expected_paths_count() {

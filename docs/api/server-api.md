@@ -33,6 +33,7 @@
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |
 | `max_chunk_count` | `fn (usize) -> Server` | chunked の本文のチャンク数の上限（既定 16,384、終端のチャンクは数えない）。`max_body_bytes` では変わらない。超過は 400 |
 | `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
+| `read_timeout_resets_at_first_byte` | `fn (bool) -> Server` | 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。`true` では permit の占有が最大で約 2 × `read_timeout` |
 | `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
 | `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる（0.7.1 以降） |
 | `streaming_write_resets_on_progress` | `fn (bool) -> Server` | ストリーミング応答の書き込みを、進む限り続けるか（既定 `false`）。`false` は書き込み 1 回と flush を開始から 30 秒で打ち切る。`true` は 30 秒の間に 1 バイトも書けないときと応答全体の期限で打ち切る（下の 4 節） |
@@ -58,7 +59,7 @@ pay-for-what-you-use）。いずれも「設定登録型」であり、**feature
 | `webrtc` | `webrtc` | `fn (WebRtcConfig) -> Server` | `POST /rtc/offer` を in-process の `PeerConnection` で処理。`webrtc-proxy` と同時登録時は `webrtc-proxy` 優先 |
 | `websocket` | `websocket` | `fn (WebSocketConfig) -> Server` | 指定パス（既定 `/ws`）への WebSocket アップグレードを受理。複数回呼び出しで複数パス登録可 |
 | `graphql` | `graphql` | `fn (GraphQlConfig) -> Server` | `POST /graphql` を登録スキーマで実行 |
-| `openapi` | `openapi` | `fn () -> Server` | フレームワーク固定スキーマで `GET /openapi.json` / `GET /openapi.yaml` を配信 |
+| `openapi` | `openapi` | `fn () -> Server` | フレームワーク固定スキーマで `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` を配信（`HEAD` は本文なし） |
 | `openapi_with` | `openapi` | `fn (OpenApiDoc) -> Server` | 利用者アプリ独自スキーマを配信。`openapi()` とは後勝ち |
 | `cors` | `cors` | `fn (CorsConfig) -> Server` | 実リクエスト応答へ CORS ヘッダを付与（プリフライトは `Router::options_fallback` へ別途配線） |
 | `compression` | `compression` | `fn (CompressionConfig) -> Server` | 条件充足レスポンスを gzip 圧縮（CORS 付与の後に適用） |

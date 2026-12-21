@@ -276,7 +276,7 @@ pub use fandhe_backend_plugin_tracing as plugin_tracing;
 ///
 /// [`server::Server::openapi_with`] へ渡す [`OpenApiDoc`] を、`fandhe-backend-plugin-openapi`
 /// への直接依存なしに構築できるようにする薄い再エクスポート（`plugin_static` と同じ
-/// whole-crate パターン）。`GET /openapi.json` / `GET /openapi.yaml` の配信本体はコア内部の
+/// whole-crate パターン）。`GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` の配信本体はコア内部の
 /// `crate::plugin::try_intercept` シームから呼ばれる実装詳細で、本モジュール経由での
 /// 利用は想定しない。
 ///
