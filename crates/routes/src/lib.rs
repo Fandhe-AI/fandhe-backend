@@ -123,6 +123,29 @@ pub type StreamingRouteHandler =
     Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> StreamingPayload + Send + Sync>;
 
 /// [`Router::dispatch_with_streaming`] の結果。ルートの解決は 1 回で、どちらか一方だけが返る。
+///
+/// 後から種類を足しても互換を保てるよう `#[non_exhaustive]` にしている（外のクレートで `match` するときは
+/// `_` の腕が要る）。
+///
+/// ```
+/// use fandhe_backend_routes::{RouteDispatch, Router};
+/// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+///
+/// let router = Router::new();
+/// let ParseOutcome::Complete { head, .. } =
+///     parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
+/// else {
+///     unreachable!()
+/// };
+/// let streaming = match router.dispatch_with_streaming(&head, &[]) {
+///     RouteDispatch::Buffered(_) => false,
+///     RouteDispatch::Streaming(_) => true,
+///     // 外のクレートでは、後から足された種類のための腕が要る。
+///     _ => false,
+/// };
+/// assert!(!streaming);
+/// ```
+#[non_exhaustive]
 pub enum RouteDispatch {
     /// 通常のルート・404・405・fallback などの応答（[`Router::dispatch`] と同じ）。
     Buffered(HandlerFuture),

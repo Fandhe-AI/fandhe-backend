@@ -233,12 +233,14 @@ body 送出ループへ入らず、ヘッド送出のみで応答を完了させ
 | 適する用途 | 通常の API 応答・小さな body | SSE・大きな逐次生成 body・長時間処理の進捗通知 |
 | レスポンス後処理型プラグイン（CORS ヘッダ付与・gzip 圧縮） | 適用される（`finalize_response`） | CORS ヘッダ付与は適用される（`finalize_streaming_head`）。gzip 圧縮は既定では適用されず、`CompressionConfigBuilder::compress_streaming(true)` の明示 opt-in 時のみチャンク単位で適用される（`prepare_streaming_compression`、HTTP/1.1 chunked 経路限定） |
 
-`Router` のストリーミングルートも `handle_streaming` として働くため、上の表のとおり扱われる。
-通常のルートへ届く要求は、ストリーミングルートがある `Router` では照合が 1 回増えるだけで、確保は増えない。
+`Router` のストリーミングルートも `handle_streaming` の列と同じに扱われる。
+コアは `Handler::respond` 経由で応答を決めるため、`Router` を直接登録したときも、`respond` を内側へ委譲する
+独自ラッパーのときも、照合は 1 要求 1 回で、確保は増えない。`respond` を委譲しない独自ラッパーのときだけ、
+ストリーミングでない要求の照合が 1 回増える（`handle_streaming` と `handle` を順に呼ぶため。応答は同じ）。
 
 評価順序にも注意する。パスインターセプト型プラグイン（graphql / openapi /
-static 等）が処理を完結させなかった場合にのみ `handle_streaming` が確認され、
-`Some` ならこのリクエストに対して `handle` は呼ばれない。`None` なら従来どおり
+static 等）が処理を完結させなかった場合にのみ `Handler::respond` が呼ばれる。既定の `respond` は
+`handle_streaming` を先に呼び、`Some` ならこのリクエストに対して `handle` は呼ばれない。`None` なら
 `handle` の一括応答経路に入る。
 
 ## セキュリティ・制約

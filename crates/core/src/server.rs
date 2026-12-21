@@ -228,6 +228,10 @@ const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 
 /// [`Handler::respond`] の結果。ストリーミング応答か、一括応答の future のどちらか一方。
+///
+/// 後から種類を足しても互換を保てるよう `#[non_exhaustive]` にしている（外のクレートで `match` するときは
+/// `_` の腕が要る）。
+#[non_exhaustive]
 pub enum HandlerResponse {
     /// 一括応答（`Content-Length`）の future。コアが `.await` する。
     Buffered(fandhe_backend_routes::HandlerFuture),
@@ -355,6 +359,8 @@ pub trait Handler: Send + Sync {
     ///
     /// `Router` を包む独自のハンドラは本メソッドも内側へ委譲すると、解決が 1 回になり報告も届く
     /// （委譲しなくても応答は同じ。解決が 2 回になり、型違いの報告は届かない）。
+    ///
+    /// # Examples
     ///
     /// ```
     /// use fandhe_backend_core::{DiagnosticEvent, Diagnostics, Handler, HandlerResponse, StreamingResponse};
@@ -506,6 +512,8 @@ impl Handler for fandhe_backend_routes::Router {
                     }
                 }
             }
+            // 後から足された種類は解釈できないため、通常の応答として完了させない（fail-closed）。
+            _ => HandlerResponse::Buffered(Box::pin(std::future::ready(Response::empty(500)))),
         }
     }
 
@@ -538,6 +546,8 @@ mod sealed {
 /// 登録の誤りを診断で受け取るには `respond` も委譲する（[`Handler::respond`] を参照）。
 ///
 /// 後からメソッドを足しても互換を保てるよう sealed にしている。
+///
+/// # Examples
 ///
 /// ```
 /// use fandhe_backend_core::{Handler, RouterStreamingExt, StreamingResponse};
@@ -590,6 +600,8 @@ pub trait RouterStreamingExt: sealed::Sealed + Sized {
     /// [`Self::route_streaming`] の検査付き版。`path` が
     /// [`fandhe_backend_routes::RoutePathError`] に該当すれば登録せず `Err` を返す
     /// （検査は [`fandhe_backend_routes::Router::try_route`] と同じ）。
+    ///
+    /// # Examples
     ///
     /// ```
     /// use fandhe_backend_core::{RouterStreamingExt, StreamingResponse};
@@ -3221,8 +3233,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
         };
 
         // レスポンス側 chunked ストリーミング送信（イシュー #319）: `try_intercept` が
-        // 委譲しなかった場合のみ、既定 `Handler` の opt-in 拡張点
-        // `Handler::handle_streaming` を確認する。`Some` を返した場合はこの
+        // 委譲しなかった場合のみ、既定 `Handler` の `Handler::respond`（既定は opt-in 拡張点
+        // `Handler::handle_streaming` → `handle`）を呼ぶ。ストリーミングを返した場合はこの
         // ループ反復の残り（レスポンス書き込み・`on_response` 呼び出し・
         // keep-alive 判定）を `write_streaming_response` に委ね、下の通常
         // 一括応答経路（`handler.handle`・`finalize_response`・
@@ -3574,7 +3586,7 @@ where
     // HTTP/1.1: Transfer-Encoding: chunked。
     //
     // `keep_alive` 引数は `handle_connection_with_permit` が `on_request`
-    // 直後（`try_intercept`・`Handler::handle_streaming` 呼び出し前）に算出
+    // 直後（`try_intercept`・`Handler::respond` 呼び出し前）に算出
     // したスナップショットであり、その後の非同期処理中に生存期間超過・
     // shutdown が入っても反映されない。通常応答経路の
     // 「送信直前に生存期間・shutdown_flag を再チェックする」
