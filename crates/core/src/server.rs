@@ -81,7 +81,7 @@ use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
 use crate::body_read::ProgressReader;
-use crate::bounded_write::{DeadlineWriter, write_response};
+use crate::bounded_write::{DeadlineWriter, PeerWatch, write_response};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
@@ -284,6 +284,9 @@ pub trait Handler: Send + Sync {
     ///
     /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
     /// 接続の終了で示すため、切れた本文を相手は見分けられない。
+    ///
+    /// 次のチャンクを待つ間は相手の切断も見る。読み取りエラーはすぐ、EOF は 1 秒チャンクが来なければ応答を打ち切り、
+    /// producer の次の `send` / `finish` が `StreamClosed` になる（`docs/design/streaming-peer-close.md`）。
     ///
     /// SSE のように長く続ける応答では `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。
     ///
@@ -2955,6 +2958,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 server,
                 connection_started_at,
                 shutdown_flag,
+                &mut buf,
             )
             .await;
             // `on_response` は「応答が完走した場合にのみ呼ぶ」契約（通常応答経路の write_all
@@ -3097,6 +3101,9 @@ struct StreamingCompletion {
 /// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
 ///   共有する。チャンクごとには延ばさない。期限は書き込みのたびに書き始める前に確かめ、HTTP/1.0 の終端でも確かめる。
 ///   1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、超過・書き込みエラーは即クローズする
+/// - 相手の切断: チャンクを待つ間、`buf` の未読が空なら読み取り側も見る。読み取りエラーはすぐ、EOF は
+///   `PEER_CLOSED_GRACE` の間チャンクが来なければ打ち切る（`docs/design/streaming-peer-close.md`）。
+///   届いたバイトは `buf` に残し、次の要求として読む。それが届いた後は、この応答の間は見ない
 ///
 /// # 戻り値
 ///
@@ -3104,9 +3111,11 @@ struct StreamingCompletion {
 ///   （[`crate::streaming::BodyWriter::finish`]）。`keep_alive` は呼び出し元の判定・生存期間・
 ///   shutdown 状態がすべて継続を許す場合のみ `true`。`status` は実際に送出した最終ステータス
 ///   （[`Middleware::on_response_with_status`] へそのまま渡す）
-/// - `None`: タイムアウト・書き込みエラー・producer が `finish` を呼ばず drop（打ち切り）。
+/// - `None`: タイムアウト・書き込みエラー・相手の切断・producer が `finish` を呼ばず drop（打ち切り）。
 ///   追加の応答を送らず接続を即クローズする（応答完全性の fail-closed、`crate::streaming` の
 ///   モジュール doc を参照）
+// 接続の状態（書き出し・受信バッファ・期限・停止フラグ）を引数で受けるため 8 個になる。
+#[allow(clippy::too_many_arguments)]
 async fn write_streaming_response<S>(
     mut out: DeadlineWriter<'_, S>,
     mut streaming: StreamingResponse,
@@ -3115,14 +3124,16 @@ async fn write_streaming_response<S>(
     server: &Server,
     connection_started_at: Instant,
     shutdown_flag: &Arc<AtomicBool>,
+    buf: &mut RecvBuffer,
 ) -> Option<StreamingCompletion>
 where
-    S: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
     // 生存期間を過ぎていれば、ヘッドも送らずに閉じる（期限は残り生存期間そのもので、猶予を付けない）。
     if out.expired() {
         return None;
     }
+    let mut watch = PeerWatch::new(buf);
 
     // ユーザー向け `Interceptor::map_response` をヘッド確定時に 1 回だけ登録順に適用する
     // （通常応答経路の `interceptors.iter().fold` と同じ）。続けて
@@ -3219,7 +3230,7 @@ where
         }
 
         loop {
-            let outcome = out.wait(streaming.recv()).await?;
+            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
             match outcome {
                 RecvOutcome::Chunk(data) => {
                     if data.is_empty() {
@@ -3293,7 +3304,7 @@ where
     }
 
     loop {
-        let outcome = out.wait(streaming.recv()).await?;
+        let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
         match outcome {
             RecvOutcome::Chunk(data) => {
                 // `body_encoder`（イシュー #461）を chunked framing の前に

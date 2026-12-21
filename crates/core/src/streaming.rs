@@ -49,7 +49,9 @@ pub(crate) enum StreamEvent {
 ///
 /// 受信側（コアの書き出しループ）が既に終了した後（クライアント切断・
 /// 生存期間上限超過等でソケットを閉じた後）に producer が送信を試みた
-/// ことを示す。producer 側はこのエラーを受けたら以降の送信を止め、
+/// ことを示す。相手の切断は、チャンクを待つ間にも検知して受信側を閉じる
+/// （読み取りエラーはすぐ、EOF は猶予の後。`docs/design/streaming-peer-close.md`）。
+/// 何も送らない producer には、次の送信で初めて届く。producer 側はこのエラーを受けたら以降の送信を止め、
 /// タスクを終了してよい。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamClosed;
@@ -239,6 +241,20 @@ impl BodyWriter {
             .send(StreamEvent::End)
             .await
             .map_err(|_| StreamClosed)
+    }
+}
+
+#[cfg(any(test, fuzzing))]
+impl BodyWriter {
+    /// チャンクと終端を待たずに積む（差分ハーネス専用）。
+    ///
+    /// 受信側は待たずに全て受け取るため、読み取りの位置が待ちの有無に左右されない。
+    /// 空き容量を超えた分は捨てる。
+    pub(crate) fn push_all(&self, chunks: &[&[u8]]) {
+        for chunk in chunks {
+            let _ = self.tx.try_send(StreamEvent::Chunk(chunk.to_vec()));
+        }
+        let _ = self.tx.try_send(StreamEvent::End);
     }
 }
 
