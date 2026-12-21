@@ -13,7 +13,7 @@
 //! $ cargo run
 //! ```
 //!
-//! 起動後 <http://127.0.0.1:3000/index.html> で ToDo UI（`static/index.html`、`static` feature 配信）を開ける。
+//! 起動後 <http://127.0.0.1:3000/index.html> で ToDo UI（`static/index.html`、起動時に読み込んで `GET /index.html` で配信）を開ける。
 //!
 //! # 環境変数
 //!
@@ -126,8 +126,8 @@ fn cors_config() -> CorsConfig {
 /// `store` / `next_id` をキャプチャした [`Router`] を組み立てる（`main` と
 /// テストの両方から共有するため関数として切り出す、`todo_async.rs` と
 /// 同一パターン）。CORS プリフライト委譲（`options_fallback`）・404
-/// fallback もここで配線する（`Server::cors` 自体の登録・`static`・
-/// `compression`・`openapi` は `main` 側、`Router` の責務範囲外のため）。
+/// fallback もここで配線する（`Server::cors` 自体の登録・
+/// `index.html` 配信・`compression`・`openapi` は `main` 側、`Router` の責務範囲外のため）。
 fn build_router(store: Arc<RwLock<Store>>, next_id: Arc<AtomicU64>, cors: CorsConfig) -> Router {
     Router::new()
         .route_async("GET", "/todos", {

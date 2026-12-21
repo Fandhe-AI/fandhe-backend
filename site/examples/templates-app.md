@@ -1,6 +1,6 @@
 # templates/app
 
-`fandhe-backend` の feature 一式（`cors` / `compression` / `static` / `openapi`）を
+`fandhe-backend` の feature 一式（`cors` / `compression` / `openapi`）を
 組み合わせた ToDo API テンプレートです。実運用アプリで複数 feature を同時配線
 する際の雛形として `templates/app/` に独立しています（root workspace から独立
 した standalone crate）。
@@ -10,7 +10,7 @@
 - `route_async` / `route_param_async` による ToDo CRUD（`Arc<RwLock<...>>` 共有状態）
 - CORS の 2 層配線（`Router::options_fallback` + `Server::cors`）
 - gzip レスポンス圧縮（`Server::compression`）
-- 静的ファイル配信（`Server::static_files`、`static/index.html` の素の HTML+JS UI）
+- UI 配信（`static/index.html` を起動時に読み込み、完全一致の `GET /index.html` だけで返す素の HTML+JS UI）
 - OpenAPI スキーマ配信（`Server::openapi_with`、手書き `openapi.json`）
 - 404 fallback（`Router::fallback`、JSON エラーボディ）
 - release profile の推奨ビルド設定（LTO fat・`codegen-units = 1`。[推奨ビルド設定と PGO](../../docs/guide/build-optimization.md)）
