@@ -320,6 +320,7 @@ impl CompressionConfigBuilder {
 /// - `q=0` / `q=0.0` 等ゼロの場合は明示的な拒絶として扱う
 /// - `q` 値が数値としてパースできない、または `0.0`〜`1.0` の範囲外の場合は
 ///   そのトークン自体を無視する（解釈不能は「受理しない」側に効く）
+/// - パラメータに SP/HTAB 以外の非 ASCII・制御文字があればそのトークンを無視する
 /// - コーディング・パラメータ・`q` 値の前後から除くのは SP/HTAB だけ
 ///
 /// ```
@@ -363,6 +364,14 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
             let mut valid = true;
             for param in parts {
                 let param = trim_ows(param);
+                // SP/HTAB 以外の非 ASCII・制御文字は解釈不能（q=0 の拒否を受理へ反転させない）
+                if !param
+                    .chars()
+                    .all(|c| matches!(c, ' ' | '\t' | '\x21'..='\x7e'))
+                {
+                    valid = false;
+                    continue;
+                }
                 let Some(raw) = param
                     .strip_prefix("q=")
                     .or_else(|| param.strip_prefix("Q="))
@@ -1459,9 +1468,9 @@ mod tests {
         assert!(gzip_accepted(b"deflate,\t gzip"));
         assert!(!gzip_accepted(b"deflate,\xE3\x80\x80gzip"));
         assert!(!gzip_accepted(b"deflate,\xC2\xA0gzip"));
-        // パラメータ: U+00A0 付きは `q=` と認めず読み飛ばす（q は既定の 1.0）
+        // パラメータ: U+00A0 付きは解釈不能でトークンごと無視（q=0 を受理へ反転させない）
         assert!(!gzip_accepted(b"gzip;\tq=0"));
-        assert!(gzip_accepted(b"gzip;\xC2\xA0q=0"));
+        assert!(!gzip_accepted(b"gzip;\xC2\xA0q=0"));
         // q 値: 末尾の U+00A0 は数値として解釈できずトークンごと無視
         assert!(gzip_accepted(b"gzip;q=1\t, br"));
         assert!(!gzip_accepted(b"gzip;q=1\xC2\xA0"));
