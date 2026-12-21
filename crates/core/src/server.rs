@@ -65,7 +65,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
@@ -77,7 +77,7 @@ use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
-use crate::bounded_write::write_response;
+use crate::bounded_write::{DeadlineWriter, write_response};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
@@ -120,20 +120,12 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
         .unwrap_or_else(|| now.checked_add(FAR_FUTURE_FALLBACK).unwrap_or(now))
 }
 
-/// 応答の書き出しタイムアウト。値を調整する API は無い。
+/// 応答の送信の時間に関わる固定値。値を調整する API は無い（`crate::bounded_write`）。
 ///
-/// - ストリーミング応答（[`Handler::handle_streaming`]）: 次チャンク待ち（`StreamingResponse::recv`）と
-///   チャンクごとの書き込みに、残り生存期間との短い方を適用する（`write_streaming_response`）
-/// - まとめて送る応答: 期限は残り生存期間。残りが少ないときに残す猶予の上限にだけ、この値を使う
-///   （`crate::bounded_write`）
-///
-/// # producer 側の制約（チャンク間隔 30 秒以内）
-///
-/// 次チャンク待ちにも同じ値が適用されるため、`BodyWriter::send` / `finish` の呼び出し間隔が本値を
-/// 超えて空くと、正常な producer でも接続が強制クローズされる（SSE のハートビートや long-poll のように
-/// アイドル区間が長い実装は注意）。ワイヤへ余計なバイトを出さずに待ち時間をリセットするには、
-/// `BodyWriter::send(Vec::new())`（空チャンクは `encode_chunk` の契約により無出力）を本値未満の間隔で
-/// 呼ぶ（`Handler::handle_streaming` の doc を参照）。
+/// - 猶予: まとめて送る応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ
+///   `min(この値, max_connection_lifetime)` に広げる。ストリーミング応答には付けない
+/// - 1 回の待ちの上限: ストリーミング応答では、書き込み 1 回と flush の時間（[`Server::streaming_write_resets_on_progress`]
+///   が `true` のときは 1 バイトも書けない時間）と、次のチャンクを待つ時間がこの値に達したら、期限の前でも接続を閉じる
 pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 1 接続あたりの総生存期間の既定上限（リソース枯渇 DoS 対策）。
@@ -258,12 +250,21 @@ pub trait Handler: Send + Sync {
     ///
     /// `HEAD` への応答はヘッダだけを送って完了とし、以後の `send` / `finish` は `StreamClosed` を返す。
     ///
-    /// # チャンク間隔の制約（30 秒以内）
+    /// # 応答の期限と、進まないときの上限
     ///
-    /// 次チャンク待ちには `DEFAULT_WRITE_TIMEOUT`（30 秒）が適用され、超過すると正常な producer でも
-    /// 接続が強制クローズされる（スロークライアント・スロープロデューサ対策、`.claude/rules/security.md`）。
-    /// SSE のハートビートや long-poll のようにイベントがまばらな producer は、本値未満の間隔で
-    /// `BodyWriter::send(Vec::new())` を呼んで待ち時間をリセットする（空チャンクはワイヤへ無出力）。
+    /// 期限は応答の開始時に 1 つ決まり、チャンクを送っても延びない。長さは接続の残り生存期間
+    /// （[`Server::max_connection_lifetime`]、既定 300 秒）そのもので、猶予は付けない。生存期間を過ぎてから始まった応答は、
+    /// ヘッドも送らずに接続を閉じる。期限は書き込みのたびに確かめ、過ぎてから渡されたチャンクと `finish` は送らずに閉じる。
+    ///
+    /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
+    /// flush は開始から 30 秒（[`Server::streaming_write_resets_on_progress`] が `true` のときは、30 秒の間に 1 バイトも
+    /// 書けないとき）、次のチャンクの待ちは 30 秒 `send` / `finish` が来ないときに達する。SSE のハートビートや long-poll の
+    /// ようにイベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())` を呼ぶ（空チャンクはワイヤへ無出力）。
+    ///
+    /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
+    /// 接続の終了で示すため、切れた本文を相手は見分けられない。
+    ///
+    /// SSE のように長く続ける応答では `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。
     ///
     /// ```
     /// use fandhe_backend_core::server::Handler;
@@ -440,6 +441,8 @@ pub struct Server {
     read_timeout: Duration,
     linger_timeout: Duration,
     linger_max_bytes: usize,
+    /// [`Server::streaming_write_resets_on_progress`]。
+    streaming_write_resets_on_progress: bool,
     keep_alive_enabled: bool,
     /// graceful shutdown（[`BoundServer::run_until`]）の in-flight 完了待ち
     /// 上限（イシュー #313）。既定は `DEFAULT_SHUTDOWN_GRACE_PERIOD`。
@@ -583,13 +586,14 @@ pub struct ServerLimits {
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
-    /// 書き出しタイムアウト（固定値。設定 API なし）。ストリーミング応答ではチャンクごとの待ち、
-    /// まとめて送る応答では残り生存期間が少ないときに残す猶予の上限に使う。
+    /// まとめて送る応答の送信の猶予の上限と、ストリーミング応答の 1 回の待ちの上限（固定値。設定 API なし）。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
     /// ストリーミング応答の既定チャネル容量（固定値。設定 API なし）。
     pub streaming_channel_capacity: usize,
+    /// ストリーミング応答の書き込みが進む限り続けるか（[`Server::streaming_write_resets_on_progress`]）。
+    pub streaming_write_resets_on_progress: bool,
 }
 
 impl Default for Server {
@@ -609,6 +613,7 @@ impl Default for Server {
             read_timeout: DEFAULT_READ_TIMEOUT,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
+            streaming_write_resets_on_progress: false,
             keep_alive_enabled: true,
             shutdown_grace_period: DEFAULT_SHUTDOWN_GRACE_PERIOD,
             diagnostics: std::sync::Arc::new(crate::diagnostics::StderrDiagnostics),
@@ -659,6 +664,7 @@ impl Server {
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
             streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
+            streaming_write_resets_on_progress: self.streaming_write_resets_on_progress,
         }
     }
 
@@ -707,7 +713,7 @@ impl Server {
     ///
     /// 応答の送信中にこの値へ達した場合も、途中で接続を閉じる。時間のかかる大きな応答を返すなら
     /// 値を伸ばす。ただし、まとめて送る応答には送信の開始から `min(30 秒, この値)` を必ず残すため、
-    /// 接続は 1 応答分だけこの値を超えうる。
+    /// 接続は 1 応答分だけこの値を超えうる。ストリーミング応答はこの値で閉じ、過ぎてから始まった応答は送らない。
     #[must_use]
     pub fn max_connection_lifetime(mut self, max: Duration) -> Self {
         self.max_connection_lifetime = max;
@@ -826,6 +832,31 @@ impl Server {
     #[must_use]
     pub fn linger_timeout(mut self, timeout: Duration) -> Self {
         self.linger_timeout = timeout;
+        self
+    }
+
+    /// ストリーミング応答の書き込みを、進む限り続けるかを設定する（既定 `false`）。
+    ///
+    /// - `false`: 書き込み 1 回（ヘッド・チャンク 1 つ・終端）と flush は、開始から 30 秒と応答全体の期限までの
+    ///   残りの短い方で打ち切る
+    /// - `true`: 書き込み 1 回ごとの 30 秒を外し、30 秒の間に 1 バイトも書けないときと、応答全体の期限で打ち切る。
+    ///   少しずつ受け取る相手にも、大きなチャンクを送り切れる
+    ///
+    /// `true` にすると、少しずつ受け取り続ける接続は応答全体の期限（[`Server::max_connection_lifetime`] の残り）まで
+    /// [`Server::max_connections`] の枠を使う。生存期間を伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
+    /// 次のチャンクの待ち（30 秒）と、まとめて送る応答には影響しない。
+    /// 有効にしてよい条件は `docs/design/streaming-write-limits.md` を参照。
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert!(!Server::new().limits().streaming_write_resets_on_progress);
+    /// let server = Server::new().streaming_write_resets_on_progress(true);
+    /// assert!(server.limits().streaming_write_resets_on_progress);
+    /// ```
+    #[must_use]
+    pub fn streaming_write_resets_on_progress(mut self, enabled: bool) -> Self {
+        self.streaming_write_resets_on_progress = enabled;
         self
     }
 
@@ -2268,6 +2299,9 @@ where
 /// graceful shutdown のシグナルも `run_until` 経由でしか発生しないため、本関数は常に `false`
 /// のフラグを渡す。
 ///
+/// `stream` は書き込みを溜めてもよい（TLS やバッファつきのラッパーなど）。応答ごとに、ストリーミング応答では
+/// ヘッドとチャンクごとに flush する。flush が終わらなければ、応答の送信と同じ期限で接続を閉じる。
+///
 /// 非ソケット経路のため、[`GateContext::peer_addr`] と（`websocket` feature 有効時の）
 /// `WsOpenContext::peer_addr` は常に `None` になる。実 peer address を注入したい呼び出し元は
 /// [`handle_connection_with_peer_addr`] を使う。
@@ -2298,7 +2332,7 @@ where
 /// 公開 API。`BoundServer::run_until` が内部で呼ぶ経路（実 TCP accept）とは
 /// 独立しており、両者は同じ `handle_connection_with_permit` に収斂する。
 /// `websocket` feature 有効時、`peer_addr` は Upgrade 委譲が確定した接続の
-/// `WsOpenContext::peer_addr` へも同時に伝搬する。
+/// `WsOpenContext::peer_addr` へも同時に伝搬する。`stream` の flush の扱いも [`handle_connection`] と同じ。
 ///
 /// # Examples
 ///
@@ -2709,7 +2743,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
             && let Some(streaming) = handler.handle_streaming(&request.head, &request.body)
         {
             let keep_alive_after = write_streaming_response(
-                &mut stream,
+                DeadlineWriter::new(
+                    &mut stream,
+                    sleep.as_mut(),
+                    connection_started_at,
+                    server.max_connection_lifetime,
+                    server.streaming_write_resets_on_progress,
+                ),
                 streaming,
                 &request.head,
                 keep_alive,
@@ -2854,8 +2894,9 @@ struct StreamingCompletion {
 ///   完了とする。205 は上の項のとおり先に送る。チャンクは待たず、
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0（上の 2 項を除く）: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
-/// - タイムアウト: チャンク待ち（[`StreamingResponse::recv`]）・`write_all` とも
-///   [`DEFAULT_WRITE_TIMEOUT`] と残り生存期間の短い方を適用し、超過・書き込みエラーは即クローズする
+/// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
+///   共有する。チャンクごとには延ばさない。期限は書き込みのたびに書き始める前に確かめ、HTTP/1.0 の終端でも確かめる。
+///   1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、超過・書き込みエラーは即クローズする
 ///
 /// # 戻り値
 ///
@@ -2867,7 +2908,7 @@ struct StreamingCompletion {
 ///   追加の応答を送らず接続を即クローズする（応答完全性の fail-closed、`crate::streaming` の
 ///   モジュール doc を参照）
 async fn write_streaming_response<S>(
-    stream: &mut S,
+    mut out: DeadlineWriter<'_, S>,
     mut streaming: StreamingResponse,
     head: &RequestHead,
     keep_alive: bool,
@@ -2878,14 +2919,10 @@ async fn write_streaming_response<S>(
 where
     S: AsyncWrite + Unpin,
 {
-    // 各書き込み・受信待ちに適用する残り生存期間を都度算出するヘルパー。
-    // read_timeout の丸めと同じ考え方で、生存期間超過後は即座に 0 として扱う
-    // （`saturating_sub` によりタイムアウトが即発火し、余計な待ちを生まない）。
-    let remaining_lifetime = |started: Instant| -> Duration {
-        server
-            .max_connection_lifetime
-            .saturating_sub(started.elapsed())
-    };
+    // 生存期間を過ぎていれば、ヘッドも送らずに閉じる（期限は残り生存期間そのもので、猶予を付けない）。
+    if out.expired() {
+        return None;
+    }
 
     // ユーザー向け `Interceptor::map_response` をヘッド確定時に 1 回だけ登録順に適用する
     // （通常応答経路の `interceptors.iter().fold` と同じ）。続けて
@@ -2945,11 +2982,7 @@ where
             Some(&crate::date::current()),
             &mut wire,
         );
-        let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-        tokio::time::timeout(write_timeout, stream.write_all(&wire))
-            .await
-            .ok()?
-            .ok()?;
+        out.write(&wire).await.ok()?;
         return Some(StreamingCompletion {
             keep_alive,
             status: final_status,
@@ -2960,14 +2993,7 @@ where
         // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
         let head_bytes =
             head_response.serialize_streaming_head_http10_with_date(Some(&crate::date::current()));
-        let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-        if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
-            .await
-            .ok()?
-            .is_err()
-        {
-            return None;
-        }
+        out.write(&head_bytes).await.ok()?;
 
         // `HEAD` と `Response::omits_content` が真のステータスは本文を送らないため、body 送出
         // ループへ入らずヘッド送出のみで応答を完了させる
@@ -2990,24 +3016,13 @@ where
         }
 
         loop {
-            let recv_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-            let outcome = tokio::time::timeout(recv_timeout, streaming.recv())
-                .await
-                .ok()?;
+            let outcome = out.wait(streaming.recv()).await?;
             match outcome {
                 RecvOutcome::Chunk(data) => {
                     if data.is_empty() {
                         continue;
                     }
-                    let write_timeout =
-                        DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-                    if tokio::time::timeout(write_timeout, stream.write_all(&data))
-                        .await
-                        .ok()?
-                        .is_err()
-                    {
-                        return None;
-                    }
+                    out.write(&data).await.ok()?;
                 }
                 // HTTP/1.0 は EOF（接続クローズ）で body を終端するため、
                 // ソケット上の挙動は正常終端・打ち切りとも「これ以上書かず
@@ -3018,6 +3033,10 @@ where
                 // 完走した応答にのみ対応する」契約（`crate::streaming` の
                 // 応答完全性の節）に反する。
                 RecvOutcome::End => {
+                    // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
+                    if out.expired() {
+                        return None;
+                    }
                     return Some(StreamingCompletion {
                         keep_alive: false,
                         status: final_status,
@@ -3051,14 +3070,7 @@ where
 
     let head_bytes =
         head_response.serialize_chunked_head_with_date(keep_alive, Some(&crate::date::current()));
-    let write_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-    if tokio::time::timeout(write_timeout, stream.write_all(&head_bytes))
-        .await
-        .ok()?
-        .is_err()
-    {
-        return None;
-    }
+    out.write(&head_bytes).await.ok()?;
 
     // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、204・304 は
     // `serialize_chunked_head` が出さないのと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
@@ -3078,10 +3090,7 @@ where
     }
 
     loop {
-        let recv_timeout = DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-        let outcome = tokio::time::timeout(recv_timeout, streaming.recv())
-            .await
-            .ok()?;
+        let outcome = out.wait(streaming.recv()).await?;
         match outcome {
             RecvOutcome::Chunk(data) => {
                 // `body_encoder`（イシュー #461）を chunked framing の前に
@@ -3102,15 +3111,7 @@ where
                     // 書き込むものがなければソケットへは触れない。
                     continue;
                 }
-                let write_timeout =
-                    DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-                if tokio::time::timeout(write_timeout, stream.write_all(&framed))
-                    .await
-                    .ok()?
-                    .is_err()
-                {
-                    return None;
-                }
+                out.write(&framed).await.ok()?;
             }
             RecvOutcome::End => {
                 // `body_encoder` の残余データ（圧縮確定時は gzip trailer を
@@ -3125,15 +3126,7 @@ where
                     encode_chunk(&residual, &mut terminator);
                 }
                 encode_terminator(&mut terminator);
-                let write_timeout =
-                    DEFAULT_WRITE_TIMEOUT.min(remaining_lifetime(connection_started_at));
-                if tokio::time::timeout(write_timeout, stream.write_all(&terminator))
-                    .await
-                    .ok()?
-                    .is_err()
-                {
-                    return None;
-                }
+                out.write(&terminator).await.ok()?;
                 // 完了後に max_connection_lifetime を再チェックし、超過時は
                 // ヘッダが keep-alive でも接続を閉じる。
                 // `shutdown_flag` も同じ理由で再チェックする: 上の `keep_alive` 再評価は
@@ -3267,7 +3260,7 @@ mod tests {
     use crate::extension::{GateContext, GateOutcome, Middleware, RequestGate, UpgradeHandler};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// accept 失敗の後始末は、permit を戻し、`AcceptFailed` を 1 回通知し、10 ms 待つ
     /// （既定経路と per-core が共有する 1 か所の実装。fd 枯渇は偽のエラーで代用する）。

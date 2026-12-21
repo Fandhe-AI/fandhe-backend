@@ -35,6 +35,7 @@
 | `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
 | `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
 | `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる（0.7.1 以降） |
+| `streaming_write_resets_on_progress` | `fn (bool) -> Server` | ストリーミング応答の書き込みを、進む限り続けるか（既定 `false`）。`false` は書き込み 1 回と flush を開始から 30 秒で打ち切る。`true` は 30 秒の間に 1 バイトも書けないときと応答全体の期限で打ち切る（下の 4 節） |
 | `keep_alive` | `fn (bool) -> Server` | keep-alive の有効/無効（既定有効）。無効時は常に `Connection: close` |
 | `shutdown_grace_period` | `fn (Duration) -> Server` | graceful shutdown の in-flight 完了待ち上限（既定 30 秒） |
 | `middleware` | `fn (impl Middleware + 'static) -> Server` | 観測専用フックを登録（登録順に呼び出し） |
@@ -142,9 +143,9 @@ graceful shutdown の詳細な挙動・利用パターンは
   読み取りタイムアウトの 5 上限がすべて既定で有効。実効 read タイムアウトは常に
   残り生存期間との短い方へ丸められ、大値設定でも読み取り待ちが
   `max_connection_lifetime` を超えて続くことはない。
-- **応答の送信にも時間の上限がある**: ストリーミング以外の応答は、接続の残り生存期間の中で送り終えなければ、
+- **応答の送信にも時間の上限がある**: 応答（ストリーミングを含む）は、接続の残り生存期間の中で送り終えなければ、
   追加の応答を送らずに接続を閉じる（`on_response` は呼ばない）。
-  - 処理が長引いて残りが少ないときも、送信の開始から `min(30 秒, max_connection_lifetime)` は残す。接続が
+  - まとめて送る応答は、処理が長引いて残りが少ないときも、送信の開始から `min(30 秒, max_connection_lifetime)` は残す。接続が
     `max_connection_lifetime` を超えるのは、この猶予とハンドラの処理時間（上限なし）の分だけで、超えた後に
     次の要求は処理しない。
   - 期限は応答ごとではなく、接続の開始から数える（既定 300 秒）。keep-alive で使い回した接続の終わり近くに始まった
@@ -157,10 +158,14 @@ graceful shutdown の詳細な挙動・利用パターンは
 - **`max_body_bytes` の増加はトレードオフ**: 最悪ケースのバッファリングメモリは
   `max_body_bytes × max_connections` に比例する。大値設定は DoS 耐性の後退に
   なりうることを踏まえて判断する。413 応答に内部の上限値は含めない。
-- **ストリーミングにも書き込みタイムアウト**: producer からの次チャンク待ち・
-  ソケット実書き込みの双方に 30 秒（固定、調整 API なし）が適用される。SSE の
-  ハートビート等でアイドル区間が長い producer は、30 秒未満の間隔で
-  `BodyWriter::send(Vec::new())`（ワイヤ無出力）を呼び内部キープアライブとする。
+- **ストリーミング応答の期限も 1 つ**: 応答の開始時に接続の残り生存期間そのもの（上の猶予は付けない）で決め、
+  次チャンクの待ちと全ての書き込みで共有する。期限は書き込みのたびに書き始める前に確かめ、過ぎていれば書かずに閉じる（生存期間を過ぎてから始まった応答はヘッドも送らない）。チャンクを送っても延びない。加えて 1 回の待ちには「30 秒（固定）と期限までの残りの短い方」の上限があり、
+  書き込み 1 回と flush は開始から 30 秒、次チャンクの待ちは 30 秒で接続を閉じる。イベントがまばらな producer は、
+  30 秒未満の間隔で `BodyWriter::send(Vec::new())`（ワイヤ無出力）を呼ぶ（`docs/guide/streaming.md`）。
+  - `streaming_write_resets_on_progress(true)` のときは、書き込み 1 回の 30 秒を外し、30 秒 1 バイトも書けないときと期限で
+    閉じる。少しずつ受け取り続ける接続は期限まで `max_connections` の枠を使うため、`max_connection_lifetime` を伸ばすときは
+    長く続く応答の数と枠の数を合わせて決める。
+    有効にしてよい条件は [`docs/design/streaming-write-limits.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/streaming-write-limits.md) を参照。
 - **OpenAPI 配信は既定非公開**: API 構造の開示となるため、`Server::openapi()` の
   明示登録を必須とする（fail-closed）。
 - **shutdown 後の Upgrade は 503 拒否**: shutdown フラグ受信後に到着した

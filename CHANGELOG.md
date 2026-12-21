@@ -21,6 +21,29 @@
   `WebSocketConfig::with_send_timeout(Duration)`（既定 120 秒）と `send_timeout()`、終了理由
   `CloseReason::SendTimeout` を追加しました（#1402）。
 
+### Changed
+
+- `fandhe-backend-core`: ストリーミング応答の期限を、応答の開始時に 1 つだけ決めるようにしました（#1404）。
+  長さは接続の残り生存期間そのもので、まとめて送る応答のような猶予（`min(30 秒, max_connection_lifetime)`）は付けません。
+  ヘッドの送信・次のチャンクの待ち・チャンクの送信・終端のすべてで共有し、チャンクを送っても延びません。
+  - 生存期間を過ぎてから始まった応答は、ヘッドも送らずに接続を閉じます。`Middleware::on_response` は呼びません。
+  - 期限は書き込みのたびに書き始める前に確かめます。期限を過ぎてから受け取ったチャンクと終端は、送らずに接続を閉じます
+    （`Middleware::on_response` は呼びません）。
+  - 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限があります。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
+    flush は開始から 30 秒で、次のチャンクの待ちは 30 秒で接続を閉じます。イベントがまばらな producer は、30 秒未満の間隔で
+    `BodyWriter::send(Vec::new())`（ワイヤへは何も出しません）を呼んでください。
+- `fandhe-backend-core`: ストリーミング応答の書き込みを、進む限り続ける `Server::streaming_write_resets_on_progress(bool)`
+  （既定 `false`）を追加しました（#1404）。`ServerLimits` に `streaming_write_resets_on_progress` を足しました（`non_exhaustive`）。
+  - 有効にすると、書き込み 1 回ごとの 30 秒を外し、30 秒の間に 1 バイトも書けないときと、応答全体の期限で打ち切ります。
+    少しずつ受け取る相手にも、大きなチャンクを送り切れます。
+  - 有効にすると、少しずつ受け取り続ける接続は、応答全体の期限まで接続の枠（`max_connections`）を使います。
+    `max_connection_lifetime` を伸ばすときは、長く続く応答の数と枠の数を合わせて決めてください。
+- `fandhe-backend-core` / `fandhe-backend-plugin-websocket`: 応答を書いた後に flush するようにしました（#1405）。
+  `handle_connection` などに、書き込みを溜めるストリーム（TLS やバッファつきのラッパーなど）を渡したときも、応答がその場で届きます。
+  - 対象は、まとめて送る応答、ストリーミング応答（ヘッド・各チャンク・終端）、WebSocket のハンドシェイクの応答です。
+  - flush も応答の送信と同じ期限の中で行います。期限までに終わらないときと flush が失敗したときは、接続を閉じます。
+  - `TcpStream` の flush は何もしないため、`Server::bind` で待ち受ける場合の動作は変わりません。
+
 ### Fixed
 
 - `fandhe-backend-http`: `Host` が 2 つ以上ある要求と、`Host` の値が `uri-host [":" port]` の形でない要求を 400 にしました（#1406、RFC 9112 3.2）。

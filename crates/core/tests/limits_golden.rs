@@ -35,6 +35,10 @@ fn render(l: &ServerLimits) -> String {
             l.streaming_channel_capacity.to_string(),
         ),
         (
+            "streaming_write_resets_on_progress",
+            l.streaming_write_resets_on_progress.to_string(),
+        ),
+        (
             "http_default_max_body_bytes",
             body::MAX_BODY_BYTES.to_string(),
         ),

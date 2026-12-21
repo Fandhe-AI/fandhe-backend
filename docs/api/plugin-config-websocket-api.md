@@ -30,7 +30,7 @@ RFC 6455 ハンドシェイク検証・101 応答・tokio-tungstenite へのフ�
 - 注意: 受信メッセージ/フレームが `max_message_size` / `max_frame_size` を超えた場合は、Close フレーム（close code 1009 Message Too Big）を送出してから閉じる。frame 上限超過では送信途中の巨大 payload により Close が RST で失われないよう、生ストリームの半閉鎖 + 有界な読み捨て（無通信 2 秒の打ち切りと、トリクラー対策の総上限 3 秒または `close_grace` 残り期限の短い方）を行う。戻り値は従来どおり `Err(WsError::Protocol(Capacity))`
 - 注意: 相手の Close には、`close_grace` を上限に Close を返してから接続を閉じる（code は相手と同じ。送ってはならない code を受け取ったときは 1002）。エラーで終えるときも理由の分かる Close を送る: プロトコル違反は 1002 `protocol error`、不正な UTF-8 は 1007 `invalid utf-8`、ハンドラの `Err` は 1011 `internal error`。理由は固定の文字列で、エラーの内容は含めない。送った後は 1009 と同じ有界な読み捨てを行うため、相手が閉じなければ `on_close` は最大 3 秒ほど遅れる。相手が受信しない場合は Close の送信を待つため、`on_close` は `close_grace`（既定 10 秒）まで遅れる。I/O エラー・Close なしの切断・送信の失敗・送信の時間切れでは何も送らない。どの Close も、期限までに書き終わらなければ相手には届かない
 - 注意: ハンドラが `WsOutcome::Close` を返すと送信キューを封鎖し、キュー済み push を Close より先に送出する（以後の `send` は `Err`。flush と Close は全体で `close_grace` が上限で、超過・世代キャンセル・送出失敗では残りと Close を送らない）。ハンドラが `Err` を返した場合も、封鎖してから排出し、Close（1011 Internal Error）を送って終了する。排出と Close は全体で `close_grace` が上限で、排出が期限までに終わらない・送信に失敗した場合は 1011 を送らない（`on_close` の理由は `Failed(Handler)` のまま）。世代キャンセルでは 1001 を送る。封鎖前に確定した `WsSender::close` があれば `on_close` の理由は `SenderClose` になる。`WsOutcome::Reply` 後の排出は容量回までに制限される
-- 注意: ハンドシェイクの応答（101・400・426・受理判定フックによる拒否）の送信は 30 秒（固定）が上限。達したら接続を閉じ、`Err(WsError::Io(_))`（`ErrorKind::TimedOut`）を返す
+- 注意: ハンドシェイクの応答（101・400・426・受理判定フックによる拒否）の送信（flush を含む）は 30 秒（固定）が上限。達したら接続を閉じ、`Err(WsError::Io(_))`（`ErrorKind::TimedOut`）を返す
 - 注意: サイズ上限はメモリ枯渇 DoS 対策。アイドルタイムアウトは既定で有効（fail-safe）であり、無効化は `without_idle_timeout` の明示操作でのみ可能
 - 注意: `close_grace`（`with_close_grace`）はコアの世代キャンセル（最終 graceful
   shutdown・rebind 世代 drain）発火時の Close ハンドシェイク猶予。

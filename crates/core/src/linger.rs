@@ -362,7 +362,7 @@ mod tests {
         ] {
             let (rec, elapsed) = run(&server, TOO_LARGE, Tail::Stall, Fault::None).await;
             assert_empty_error(&rec.written, "413");
-            assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Drop]);
+            assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
             assert_eq!(elapsed, Duration::ZERO);
         }
     }
@@ -376,7 +376,7 @@ mod tests {
         // 丸めた結果が 0 なら、0 を設定したときと同じく何もしない。
         let server = Server::new().read_timeout(Duration::ZERO);
         let (rec, _) = run(&server, TOO_LARGE, Tail::Stall, Fault::None).await;
-        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Drop]);
+        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
     }
 
     /// 生存期間は実時間で測られるため、ハンドラで実際に待つ。

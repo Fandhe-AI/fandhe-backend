@@ -75,21 +75,42 @@ bounded mpsc チャネルの容量である。
 打ち切られた応答をクライアント・キャッシュに「完全な応答」と誤認させない
 （RFC 9112 の length 整合性。`crates/core/src/streaming.rs` のモジュール doc を参照）。
 
-### チャンク間隔の制約（30 秒以内）
+### 応答の期限と、進まないときの上限
 
-producer からの次チャンク待ちには書き込みタイムアウト（30 秒、固定値）が適用され、
-超過すると正常に稼働している producer でも接続が強制クローズされる
-（スロープロデューサ対策）。SSE のハートビートや long-poll のようにイベント発生が
-まばらな場合は、30 秒未満の間隔で `writer.send(Vec::new())` を呼んで待ち時間を
-リセットするとよい（空チャンクはワイヤへ無出力のため、クライアントに余計な
-バイトを見せずに内部キープアライブとして使える）。
+期限は応答の開始時に 1 つ決まり、ヘッダの送信・次のチャンクの待ち・チャンクの送信・終端のすべてで共有する。
+チャンクを送っても延びない。長さは接続の残り生存期間（`Server::max_connection_lifetime`、既定 300 秒）そのもので、
+まとめて送る応答のような猶予は付けない。生存期間を過ぎてから始まった応答は、ヘッドも送らずに接続を閉じる。
+期限は書き込みのたびに書き始める前に確かめる。期限を過ぎてから受け取ったチャンクと終端（`finish`）は、
+相手がすぐ受け取れる場合でも送らずに接続を閉じ、`Middleware::on_response` は呼ばない。
+
+1 回の待ちには、別に「30 秒（固定）と、期限までの残りの短い方」の上限がある。
+
+| 待ち | 上限に達する条件 |
+|------|----------------|
+| 書き込み 1 回（ヘッド・チャンク 1 つ・終端）・flush | 開始から 30 秒。`Server::streaming_write_resets_on_progress(true)` のときは、30 秒の間に 1 バイトも書けない（少しでも書けたら数え直す） |
+| 次のチャンク | 30 秒待っても `send` / `finish` が来ない |
+
+少しずつしか受け取らない相手へ大きなチャンクを送るときは、チャンクを小さく分けるか、
+`streaming_write_resets_on_progress(true)` を設定する。
+
+期限か上限に `finish` の前に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
+接続の終了で示すため、切れた本文を相手は見分けられない。
+
+イベントがまばらな producer（SSE のハートビートや long-poll）は、30 秒未満の間隔で `writer.send(Vec::new())` を
+呼ぶ（空チャンクはワイヤへ何も出さず、次のチャンクの待ちだけを数え直す）。途中の中継が無通信の接続を閉じる場合は、
+SSE のコメント行などをハートビートとして送る。
+
+SSE のように長く続ける応答では、`max_connection_lifetime` を伸ばすか、クライアント側の再接続（`EventSource` は
+自動で行う）を前提にする。`streaming_write_resets_on_progress(true)` のときは、少しずつ受け取り続ける接続も応答全体の
+期限まで接続の枠（`Server::max_connections`）を使う。生存期間を伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
+有効にしてよい条件は [`docs/design/streaming-write-limits.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/streaming-write-limits.md) を参照。
 
 ## HTTP バージョン別の挙動
 
 | クライアント | framing | 接続 |
 |-------------|---------|------|
 | HTTP/1.1 | `Transfer-Encoding: chunked` ヘッド + チャンク列 + 終端チャンク | `finish` で正常終端すれば keep-alive 継続可 |
-| HTTP/1.0 | framing なしの生データを EOF（接続クローズ）で終端。常に `Connection: close` | 応答完了 = 接続クローズ（keep-alive は常に無効） |
+| HTTP/1.0 | ふだんは `Connection: close` で、framing なしの生データを送り、接続の終了で本文を終える。205 と、置き換えた空の 500 は `Content-Length: 0` で送る | ふだんは応答完了 = 接続クローズ。205 と置き換えた空の 500 は長さが決まるため、keep-alive を求められていれば `Connection: keep-alive` を付けて接続を保つ |
 
 HTTP/1.0 は `Transfer-Encoding: chunked` を理解しない前提のクライアントが残るため、
 コアが自動でフォールバックする。ハンドラ側の実装を分ける必要はない。
@@ -124,9 +145,9 @@ static 等）が処理を完結させなかった場合にのみ `handle_streami
 - bounded チャネルのバックプレッシャにより、producer 起因のメモリ積み上げは
   「`capacity` × 1 チャンク分」に有界（[`.claude/rules/security.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/security.md)
   のリソース枯渇 DoS 対策）
-- チャンク待ち・実書き込みの双方に 30 秒のタイムアウトと接続生存期間上限
-  （`Server::max_connection_lifetime`）の短い方が適用され、超過時は接続を
-  強制クローズする（フェイルクローズ）
+- ヘッドと各チャンクは、書いた直後に flush する。`handle_connection` に書き込みを溜めるラッパーを渡しても、
+  次のチャンクを待たずに届く
+- 応答全体の期限と、1 回の待ちの上限（30 秒）がある（上の「応答の期限と、進まないときの上限」節）。達したら接続を閉じる（フェイルクローズ）
 - タイムアウト・書き込みエラー・producer 打ち切りの場合、`Middleware::on_response`（および `on_response_with_status`）
   は呼ばれない（「完走した応答のみ観測する」契約）
 - CORS ヘッダ付与（`Server::cors` 登録時）はストリーミング応答にも適用される。

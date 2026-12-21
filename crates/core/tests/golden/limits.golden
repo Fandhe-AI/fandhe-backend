@@ -25,4 +25,5 @@ read_timeout_ms = 30000
 rebind_backlog_drain_limit = 1024
 shutdown_grace_period_ms = 30000
 streaming_channel_capacity = 8
+streaming_write_resets_on_progress = false
 write_timeout_ms = 30000

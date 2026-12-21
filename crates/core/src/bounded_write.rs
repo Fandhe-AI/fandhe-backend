@@ -1,13 +1,18 @@
-//! まとめて送る応答の書き込みに付ける時間の上限。
+//! 応答の送信に付ける時間の上限。
 //!
-//! 期限は書き込みごとに 1 つ（[`total_budget`]）で、途中で延ばさない。達したら
-//! [`io::ErrorKind::TimedOut`] を返す。接続を閉じるのは呼び出し側。
-//! ストリーミング応答は対象外（`crate::server` の `write_streaming_response` が上限を持つ）。
+//! 期限は応答ごとに 1 つで、途中で延ばさない。達したら [`io::ErrorKind::TimedOut`] を返す。
+//! 接続を閉じるのは呼び出し側。
+//!
+//! - まとめて送る応答: [`write_response`]。期限は [`total_budget`]（残り生存期間に、1 応答分の猶予を残す）。
+//!   書き終わらなかったときに初めて決める
+//! - ストリーミング応答: [`DeadlineWriter`]。期限は接続の残り生存期間そのもの（猶予なし）。開始時に決め、
+//!   全ての書き込みと次のチャンクの待ちで共有する。
+//!   加えて、1 回の待ちにも [`DEFAULT_WRITE_TIMEOUT`] の上限を付ける（[`DeadlineWriter`] の doc）
 
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::AsyncWrite;
@@ -15,19 +20,37 @@ use tokio::time::{Instant, Sleep};
 
 use crate::server::{DEFAULT_WRITE_TIMEOUT, deadline_after};
 
-/// 書き込み全体に許す時間。
+/// まとめて送る応答の書き込み全体に許す時間。
 ///
 /// 残り生存期間を使う。ハンドラが生存期間を使い切った後も応答を送れるよう、
-/// `min(DEFAULT_WRITE_TIMEOUT, max_lifetime)` は残す。
+/// `min(DEFAULT_WRITE_TIMEOUT, max_lifetime)` は残す。ストリーミング応答には使わない（[`DeadlineWriter`]）。
 fn total_budget(remaining: Duration, max_lifetime: Duration) -> Duration {
     remaining.max(DEFAULT_WRITE_TIMEOUT.min(max_lifetime))
 }
 
-/// 応答 `bytes` を時間の上限つきで全て書く。
+/// 今から送り始める、まとめて送る応答の期限。
+fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Duration) -> Instant {
+    deadline_after(total_budget(
+        remaining_lifetime(connection_started_at, max_lifetime),
+        max_lifetime,
+    ))
+}
+
+/// 接続の残り生存期間。過ぎていれば 0。
+fn remaining_lifetime(
+    connection_started_at: std::time::Instant,
+    max_lifetime: Duration,
+) -> Duration {
+    max_lifetime.saturating_sub(connection_started_at.elapsed())
+}
+
+/// 応答 `bytes` を時間の上限つきで全て書き、flush する。
 ///
+/// - flush: 書き込みを溜めるストリーム（TLS やバッファつきのラッパー）でも、次の要求を待つ前に届くようにする。
+///   `TcpStream` の flush は何もしない
 /// - `sleep`: 接続で使い回すタイマー。期限を書き換えるため、呼び出し側は次に使う前に reset する
 /// - エラー: 期限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
-/// - すぐ書き終われば、時刻の取得も `sleep` の操作もしない
+/// - すぐ終われば、時刻の取得も `sleep` の操作もしない
 pub(crate) fn write_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
@@ -38,56 +61,183 @@ pub(crate) fn write_response<S>(
 where
     S: AsyncWrite + Unpin,
 {
-    write_all_within(stream, sleep, bytes, move || {
-        let remaining = max_lifetime.saturating_sub(connection_started_at.elapsed());
-        total_budget(remaining, max_lifetime)
-    })
+    write_all_within(
+        stream,
+        sleep,
+        bytes,
+        || false,
+        move || response_deadline(connection_started_at, max_lifetime),
+        None,
+    )
 }
 
-/// [`write_response`] の本体。`total` は書き終わらなかったときに 1 回だけ呼ぶ。
+/// 応答 1 つを、作ったときに決めた期限の中で少しずつ送る。
+///
+/// - 期限は接続の残り生存期間そのもので、変えられない。書き込みのたびに、書き始める前に確かめる
+/// - 書かずに終える応答（HTTP/1.0 の終端など）は、呼び出し側が [`Self::expired`] で確かめる
+/// - `sleep` は [`write_response`] と同じく接続で使い回すタイマーで、期限を書き換える
+/// - 1 回の待ちの上限（[`DEFAULT_WRITE_TIMEOUT`]。期限の前でも終える）:
+///   - 書き込みと flush（`resets_on_progress` が `false`）: 開始からの時間
+///   - 書き込みと flush（`true`）: 1 バイトも書けない時間。書けたら数え直す
+///   - 次のチャンクの待ち（[`Self::wait`]）: 待ち始めてからの時間
+pub(crate) struct DeadlineWriter<'a, S> {
+    stream: &'a mut S,
+    sleep: Pin<&'a mut Sleep>,
+    deadline: Instant,
+    resets_on_progress: bool,
+}
+
+impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
+    pub(crate) fn new(
+        stream: &'a mut S,
+        sleep: Pin<&'a mut Sleep>,
+        connection_started_at: std::time::Instant,
+        max_lifetime: Duration,
+        resets_on_progress: bool,
+    ) -> Self {
+        let remaining = remaining_lifetime(connection_started_at, max_lifetime);
+        Self {
+            stream,
+            sleep,
+            deadline: deadline_after(remaining),
+            resets_on_progress,
+        }
+    }
+
+    /// 期限を過ぎたか。時刻を 1 回読む。
+    pub(crate) fn expired(&self) -> bool {
+        Instant::now() >= self.deadline
+    }
+
+    /// `bytes` を全て書き、flush する（次のチャンクを待つ前に届く）。エラーは [`write_response`] と同じ。
+    ///
+    /// 書き始める前に期限を確かめ、過ぎていれば 1 バイトも書かずに `TimedOut` を返す。
+    /// 書き終えた後には確かめない（送った分は取り消せず、続けるかは呼び出し側が生存期間で決める）。
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> impl Future<Output = io::Result<()>> {
+        let deadline = self.deadline;
+        let resets = self.resets_on_progress;
+        // 時刻は書き込み 1 回につきここで 1 回だけ読み、固定の上限もこの時刻から数える。
+        let now = Instant::now();
+        let expired = now >= deadline;
+        let limit = match resets {
+            true => deadline,
+            false => stall_limit(now, Some(DEFAULT_WRITE_TIMEOUT), deadline),
+        };
+        let stall = resets.then_some(DEFAULT_WRITE_TIMEOUT);
+        write_all_within(
+            self.stream,
+            self.sleep.as_mut(),
+            bytes,
+            move || expired,
+            move || limit,
+            stall,
+        )
+    }
+
+    /// `fut` を待つ。期限か、待ち始めてから [`DEFAULT_WRITE_TIMEOUT`] に達したら `None`。
+    ///
+    /// `fut` が常に Ready だと `sleep` は poll されないため、待つ前に時刻も比べる。
+    pub(crate) async fn wait<F: Future>(&mut self, fut: F) -> Option<F::Output> {
+        let now = Instant::now();
+        if now >= self.deadline {
+            return None;
+        }
+        let until = stall_limit(now, Some(DEFAULT_WRITE_TIMEOUT), self.deadline);
+        let mut fut = std::pin::pin!(fut);
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(output) = fut.as_mut().poll(cx) {
+                return Poll::Ready(Some(output));
+            }
+            poll_until(self.sleep.as_mut(), until, cx).map(|()| None)
+        })
+        .await
+    }
+}
+
+/// `since` から `stall` 進まなければ終える時刻。`deadline` より後にはしない。
+fn stall_limit(since: Instant, stall: Option<Duration>, deadline: Instant) -> Instant {
+    match stall.and_then(|stall| since.checked_add(stall)) {
+        Some(limit) => limit.min(deadline),
+        None => deadline,
+    }
+}
+
+/// `until` に達したら Ready。
+///
+/// `sleep` に早い時刻が入っていればそのまま待ち、鳴ってから入れ直す。進むたびに `until` が延びても、
+/// タイマーの入れ直しは鳴ったときだけで済む。
+fn poll_until(mut sleep: Pin<&mut Sleep>, until: Instant, cx: &mut Context<'_>) -> Poll<()> {
+    loop {
+        if sleep.deadline() > until {
+            sleep.as_mut().reset(until);
+        }
+        std::task::ready!(sleep.as_mut().poll(cx));
+        if sleep.deadline() >= until {
+            return Poll::Ready(());
+        }
+        sleep.as_mut().reset(until);
+    }
+}
+
+/// [`write_response`] と [`DeadlineWriter::write`] の本体。`deadline_at` は書き終わらなかったときに 1 回だけ呼ぶ。
+///
+/// `expired` が真なら、書かずに `TimedOut` を返す。
+///
+/// `stall` が `Some` なら、最後に進んでから（初めは待ち始めてから）その時間 1 バイトも書けなければ終える。
 ///
 /// `async fn` にすると引数を二重に持って接続 future が大きくなるため、`poll_fn` を直接返す。
 fn write_all_within<S>(
     stream: &mut S,
     mut sleep: Pin<&mut Sleep>,
     mut rest: &[u8],
-    total: impl Fn() -> Duration,
+    expired: impl Fn() -> bool,
+    deadline_at: impl Fn() -> Instant,
+    stall: Option<Duration>,
 ) -> impl Future<Output = io::Result<()>>
 where
     S: AsyncWrite + Unpin,
 {
     let mut deadline: Option<Instant> = None;
-    let mut armed = false;
+    // 最後に進んだ時刻。待ちに入るまでは取らない（すぐ書き終われば時刻を読まない）。
+    let mut progressed: Option<Instant> = None;
     std::future::poll_fn(move |cx| {
+        if expired() {
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
         while !rest.is_empty() {
             match Pin::new(&mut *stream).poll_write(cx, rest) {
                 Poll::Ready(Ok(0)) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
                 Poll::Ready(Ok(n)) => {
                     rest = &rest[n..];
                     if rest.is_empty() {
+                        // 待った後に書き終えたなら、flush の待ちはここから数える。
+                        if progressed.is_some() && stall.is_some() {
+                            progressed = Some(Instant::now());
+                        }
                         break;
                     }
                     // 常に Ready の相手では `sleep` が poll されないため、ここでも比べる。
-                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
-                    if Instant::now() >= deadline {
+                    let deadline = *deadline.get_or_insert_with(&deadline_at);
+                    let now = Instant::now();
+                    if now >= deadline {
                         return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
                     }
+                    progressed = Some(now);
                 }
                 Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
-                Poll::Pending => {
-                    let deadline = *deadline.get_or_insert_with(|| deadline_after(total()));
-                    if !armed {
-                        sleep.as_mut().reset(deadline);
-                        armed = true;
-                    }
-                    return sleep
-                        .as_mut()
-                        .poll(cx)
-                        .map(|()| Err(io::ErrorKind::TimedOut.into()));
-                }
+                Poll::Pending => break,
             }
         }
-        Poll::Ready(Ok(()))
+        if rest.is_empty()
+            && let Poll::Ready(result) = Pin::new(&mut *stream).poll_flush(cx)
+        {
+            return Poll::Ready(result);
+        }
+        // 書き込みか flush が Pending。
+        let deadline = *deadline.get_or_insert_with(&deadline_at);
+        let since = *progressed.get_or_insert_with(Instant::now);
+        let until = stall_limit(since, stall, deadline);
+        poll_until(sleep.as_mut(), until, cx).map(|()| Err(io::ErrorKind::TimedOut.into()))
     })
 }
 
@@ -99,13 +249,13 @@ mod tests {
     };
     use crate::plugin::UpgradeCancel;
     use crate::server::{Handler, Server, handle_connection_with_permit};
+    use crate::streaming::StreamingResponse;
     use fandhe_backend_http::request::RequestHead;
     use fandhe_backend_http::response::Response;
     use std::cell::Cell;
     use std::pin::pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::task::Context;
     use tokio::io::{AsyncRead, ReadBuf};
 
     const SEC: Duration = Duration::from_secs(1);
@@ -126,6 +276,20 @@ mod tests {
         /// 実時間でこれだけ止まってから全て受け取る。
         Block(Duration),
         Error,
+        /// すぐ受け取って溜め、flush で渡す。
+        Hold(Flush),
+        /// 1 つ目の時間の後に受け取って溜め、flush は 2 つ目の時間の後に終わる。
+        HoldLate(Duration, Duration),
+    }
+
+    /// 溜めた分の flush に対する振る舞い。
+    #[derive(Clone, Copy)]
+    enum Flush {
+        Done,
+        /// この時間の後に終わる。
+        After(Duration),
+        Never,
+        Error,
     }
 
     #[derive(Default)]
@@ -137,6 +301,7 @@ mod tests {
     struct Peer {
         input: Vec<u8>,
         accept: Accept,
+        held: Vec<u8>,
         timer: Option<Pin<Box<Sleep>>>,
         rec: Arc<Mutex<Record>>,
     }
@@ -147,6 +312,7 @@ mod tests {
             let peer = Self {
                 input: input.to_vec(),
                 accept,
+                held: Vec::new(),
                 timer: None,
                 rec: Arc::clone(&rec),
             };
@@ -209,13 +375,43 @@ mod tests {
                     buf.len()
                 }
                 Accept::Error => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+                Accept::Hold(_) => {
+                    this.held.extend(buf);
+                    return Poll::Ready(Ok(buf.len()));
+                }
+                Accept::HoldLate(after, flush) => {
+                    let timer = this
+                        .timer
+                        .get_or_insert_with(|| Box::pin(tokio::time::sleep(after)));
+                    std::task::ready!(timer.as_mut().poll(cx));
+                    this.timer = None;
+                    this.accept = Accept::Hold(Flush::After(flush));
+                    this.held.extend(buf);
+                    return Poll::Ready(Ok(buf.len()));
+                }
             };
             let n = room.min(buf.len());
             this.rec.lock().unwrap().written.extend(&buf[..n]);
             Poll::Ready(Ok(n))
         }
 
-        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let this = &mut *self;
+            if let Accept::Hold(flush) = this.accept {
+                match flush {
+                    Flush::Done => {}
+                    Flush::After(after) => {
+                        let timer = this
+                            .timer
+                            .get_or_insert_with(|| Box::pin(tokio::time::sleep(after)));
+                        std::task::ready!(timer.as_mut().poll(cx));
+                        this.timer = None;
+                    }
+                    Flush::Never => return Poll::Pending,
+                    Flush::Error => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+                }
+                this.rec.lock().unwrap().written.append(&mut this.held);
+            }
             Poll::Ready(Ok(()))
         }
 
@@ -237,15 +433,34 @@ mod tests {
 
     /// `len` バイトを書く。`sleep` には書き込みと無関係な期限 `stale` を入れておく。
     async fn write(len: usize, accept: Accept, total: Duration, stale: Duration) -> Outcome {
+        write_stalling(len, accept, total, stale, None).await
+    }
+
+    /// [`write`] に、進まない時間の上限 `stall` を付けたもの。
+    async fn write_stalling(
+        len: usize,
+        accept: Accept,
+        total: Duration,
+        stale: Duration,
+        stall: Option<Duration>,
+    ) -> Outcome {
         let (mut peer, rec) = Peer::new(b"", accept);
         let started = Instant::now();
         let mut sleep = pin!(tokio::time::sleep_until(started + stale));
         let budgets = Cell::new(0);
         let bytes = vec![b'x'; len];
-        let fut = write_all_within(&mut peer, sleep.as_mut(), &bytes, || {
+        let deadline_at = || {
             budgets.set(budgets.get() + 1);
-            total
-        });
+            deadline_after(total)
+        };
+        let fut = write_all_within(
+            &mut peer,
+            sleep.as_mut(),
+            &bytes,
+            || false,
+            deadline_at,
+            stall,
+        );
         let result = tokio::time::timeout(GUARD, fut)
             .await
             .expect("上限の時間で終わらない");
@@ -367,6 +582,144 @@ mod tests {
         }
     }
 
+    /// flush も書き込みと同じ期限の中で行い、すぐ終われば時刻もタイマーも使わない。
+    #[tokio::test(start_paused = true)]
+    async fn flush_shares_the_deadline_of_the_write() {
+        let total = 300 * SEC;
+        let o = write(100, Accept::Hold(Flush::Done), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Ok(()), 100));
+        assert_eq!((o.budgets, o.sleep_moved_to), (0, None));
+
+        let o = write(100, Accept::Hold(Flush::After(299 * SEC)), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written, o.budgets), (Ok(()), 100, 1));
+
+        let o = write(100, Accept::Hold(Flush::Never), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Err(io::ErrorKind::TimedOut), 0));
+        assert_ended_at(o.elapsed, total);
+        assert_eq!(o.budgets, 1);
+
+        let o = write(100, Accept::Hold(Flush::Error), total, 7 * SEC).await;
+        assert_eq!((o.result, o.written), (Err(io::ErrorKind::BrokenPipe), 0));
+        assert_eq!(o.elapsed, Duration::ZERO);
+    }
+
+    /// 設定を有効にしたときの動作。進まない時間が 30 秒に達したら、全体の期限の前でも終える。少しでも書けたら数え直す。
+    #[tokio::test(start_paused = true)]
+    async fn stalled_write_ends_after_the_stall_limit() {
+        let stall = Some(30 * SEC);
+        let total = 300 * SEC;
+        const CUT: Result<(), io::ErrorKind> = Err(io::ErrorKind::TimedOut);
+        let cases = [
+            // (相手, 書く量, 結果, 書けた量, 終わる時刻)
+            (Accept::UpTo(0), 100, CUT, 0, 30),
+            (Accept::UpTo(40), 100, CUT, 40, 30),
+            (Accept::Once(12 * SEC), 10, CUT, 1, 42),
+            (Accept::Every(29 * SEC, 1), 5, Ok(()), 5, 145),
+            (Accept::Every(31 * SEC, 1), 5, CUT, 0, 30),
+            (Accept::Hold(Flush::After(29 * SEC)), 5, Ok(()), 5, 29),
+            (Accept::Hold(Flush::Never), 5, CUT, 0, 30),
+            // flush の待ちは、書き終えた時から数える。
+            (Accept::HoldLate(20 * SEC, 20 * SEC), 5, Ok(()), 5, 40),
+            (Accept::HoldLate(20 * SEC, 31 * SEC), 5, CUT, 0, 50),
+        ];
+        for (i, (accept, len, result, written, end)) in cases.into_iter().enumerate() {
+            for stale in [Duration::ZERO, 7 * SEC, 5_000 * SEC] {
+                let o = write_stalling(len, accept, total, stale, stall).await;
+                assert_eq!((o.result, o.written), (result, written), "{i}");
+                assert_ended_at(o.elapsed, SEC * end);
+                assert_eq!(o.budgets, 1, "{i}");
+            }
+        }
+        // 全体の期限が先に来れば、そこで終える。
+        let o = write_stalling(100, Accept::UpTo(0), 20 * SEC, 7 * SEC, stall).await;
+        assert_eq!(o.result, Err(io::ErrorKind::TimedOut));
+        assert_ended_at(o.elapsed, 20 * SEC);
+        // すぐ書き終われば、時刻もタイマーも使わない。
+        let o = write_stalling(100, Accept::UpTo(100), total, 7 * SEC, stall).await;
+        assert_eq!((o.result, o.budgets, o.sleep_moved_to), (Ok(()), 0, None));
+    }
+
+    /// 既定では書き込み 1 回を開始から 30 秒で打ち切る。有効にすると、進む限り全体の期限まで続ける。
+    #[tokio::test(start_paused = true)]
+    async fn write_limit_depends_on_the_setting() {
+        for (resets, result, end) in [
+            (false, Err(io::ErrorKind::TimedOut), 30 * SEC),
+            (true, Ok(()), 100 * SEC),
+        ] {
+            let (mut peer, rec) = Peer::new(b"", Accept::Every(SEC, 1));
+            let mut sleep = pin!(tokio::time::sleep(5_000 * SEC));
+            let started = Instant::now();
+            let now = std::time::Instant::now();
+            let mut out = DeadlineWriter::new(&mut peer, sleep.as_mut(), now, 300 * SEC, resets);
+            let written = out.write(&[b'x'; 100]).await.map_err(|e| e.kind());
+            assert_eq!(written, result, "resets={resets}");
+            assert_ended_at(started.elapsed(), end);
+            let sent = rec.lock().unwrap().written.len();
+            assert!(if resets { sent == 100 } else { sent < 31 }, "{sent}");
+        }
+    }
+
+    /// 書き込みのたびに、書き始める前に全体の期限を確かめる。相手がすぐ受け取る場合でも、
+    /// 受け取ったチャンクや終端を、期限を過ぎてから書こうとすれば 1 バイトも書かずに `TimedOut` を返す。
+    /// どちらの設定でも同じ。
+    #[tokio::test(start_paused = true)]
+    async fn write_checks_the_deadline_before_writing() {
+        let lifetime = 10 * SEC;
+        // (書くまでに過ぎる時間, 書けるか)。期限は実時間の分だけ早まるため、手前は 100 ミリ秒空ける。
+        let cases = [
+            (lifetime - Duration::from_millis(100), true),
+            (lifetime, false),
+            (lifetime + 5 * SEC, false),
+        ];
+        for resets in [false, true] {
+            // チャンクと終端（どちらも書き込み 1 回）。
+            for bytes in [&b"1\r\nx\r\n"[..], &b"0\r\n\r\n"[..]] {
+                for (after, sent) in cases {
+                    let (mut peer, rec) = Peer::new(b"", Accept::Always(usize::MAX));
+                    let mut sleep = pin!(tokio::time::sleep(5_000 * SEC));
+                    let now = std::time::Instant::now();
+                    let mut out =
+                        DeadlineWriter::new(&mut peer, sleep.as_mut(), now, lifetime, resets);
+                    assert!(out.write(b"HEAD").await.is_ok());
+                    let chunk = out.wait(std::future::ready(bytes)).await.unwrap();
+                    // チャンクを受け取ってから書くまでの処理にかかった時間。
+                    tokio::time::advance(after).await;
+                    let started = Instant::now();
+                    let got = out.write(chunk).await.map_err(|e| e.kind());
+                    let want = if sent {
+                        Ok(())
+                    } else {
+                        Err(io::ErrorKind::TimedOut)
+                    };
+                    assert_eq!(got, want, "resets={resets} {after:?}");
+                    assert_eq!(started.elapsed(), Duration::ZERO);
+                    let written = rec.lock().unwrap().written.clone();
+                    let want = [&b"HEAD"[..], if sent { bytes } else { b"" }].concat();
+                    assert_eq!(written, want, "resets={resets} {after:?}");
+                }
+            }
+        }
+    }
+
+    /// 1 回の待ちは、30 秒と全体の期限までの残りの短い方で終える。どちらの設定でも同じ。
+    #[tokio::test(start_paused = true)]
+    async fn wait_ends_after_the_stall_limit_or_the_deadline() {
+        for (lifetime, end) in [(300 * SEC, 30 * SEC), (20 * SEC, 20 * SEC)] {
+            let (mut peer, _) = Peer::new(b"", Accept::UpTo(usize::MAX));
+            let mut sleep = pin!(tokio::time::sleep(5_000 * SEC));
+            let started = Instant::now();
+            let mut out = DeadlineWriter::new(
+                &mut peer,
+                sleep.as_mut(),
+                std::time::Instant::now(),
+                lifetime,
+                false,
+            );
+            assert!(out.wait(std::future::pending::<()>()).await.is_none());
+            assert_ended_at(started.elapsed(), end);
+        }
+    }
+
     // --- 接続の処理の中での上限 ---
 
     /// ハンドラ・ゲート・Upgrade・Middleware を 1 つで兼ねる。`Arc` で数えた値を共有する。
@@ -375,8 +728,28 @@ mod tests {
         body: usize,
         /// 実時間でハンドラを止める長さ。
         block: Duration,
+        /// `Some` ならストリーミングで応答する。(ステータス, 本文の作り方)
+        streaming: Option<(u16, Produce)>,
+        /// [`Server::streaming_write_resets_on_progress`] に渡す値。
+        resets: bool,
         handled: Arc<AtomicUsize>,
         responded: Arc<AtomicUsize>,
+    }
+
+    /// ストリーミング応答の本文の作り方。
+    #[derive(Clone, Copy, Debug)]
+    enum Produce {
+        /// この時間の後に、`body` バイトを 1 チャンクで送って終える。
+        Once(Duration),
+        /// 何も送らず、終えもしない。
+        Never,
+        /// 間隔ごとに 1 バイトを送り続ける。
+        Every(Duration),
+        /// 待たずに送り続ける。
+        Always,
+        /// 時計をこれだけ進め、同じ poll の中で（真なら `body` バイトのチャンクを送ってから）終える。
+        /// 接続側は、期限を過ぎた時点でチャンクや終端を受け取る。
+        Late(Duration, bool),
     }
 
     impl Handler for App {
@@ -386,6 +759,49 @@ mod tests {
             Box::pin(std::future::ready(
                 Response::new(200, vec![b'x'; self.body]).with_content_type("text/plain"),
             ))
+        }
+
+        fn handle_streaming(&self, _: &RequestHead, _: &[u8]) -> Option<StreamingResponse> {
+            let (status, produce) = self.streaming?;
+            self.handled.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.block);
+            let (response, writer) = StreamingResponse::channel(status, Some("text/plain"), 4);
+            let body = self.body;
+            tokio::spawn(async move {
+                match produce {
+                    Produce::Once(after) => {
+                        tokio::time::sleep(after).await;
+                        let _ = writer.send(vec![b'x'; body]).await;
+                        let _ = writer.finish().await;
+                    }
+                    Produce::Never => {
+                        std::future::pending::<()>().await;
+                        drop(writer);
+                    }
+                    Produce::Every(every) => {
+                        while writer.send(b"x".to_vec()).await.is_ok() {
+                            tokio::time::sleep(every).await;
+                        }
+                    }
+                    Produce::Always => while writer.send(b"x".to_vec()).await.is_ok() {},
+                    Produce::Late(after, chunk) => {
+                        // 接続側がヘッドを書いて次のチャンクを待つまで待つ。
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                        // `advance` は時計を進めてから譲るため、初めの poll だけで止める。
+                        let mut advance = pin!(tokio::time::advance(after));
+                        std::future::poll_fn(|cx| {
+                            let _ = advance.as_mut().poll(cx);
+                            Poll::Ready(())
+                        })
+                        .await;
+                        if chunk {
+                            let _ = writer.send(vec![b'x'; body]).await;
+                        }
+                        let _ = writer.finish().await;
+                    }
+                }
+            });
+            Some(response)
         }
     }
 
@@ -446,7 +862,8 @@ mod tests {
             .gate(app.clone())
             .upgrade_handler(app.clone())
             .middleware(app.clone())
-            .max_connection_lifetime(lifetime);
+            .max_connection_lifetime(lifetime)
+            .streaming_write_resets_on_progress(app.resets);
         let (peer, rec) = Peer::new(input, accept);
         let started = Instant::now();
         let flag = Arc::new(AtomicBool::new(stopping));
@@ -496,6 +913,30 @@ mod tests {
                 assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
                 assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
             }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_response_is_flushed_within_the_lifetime() {
+        let lifetime = 60 * SEC;
+        for (status, input, stopping) in SITES {
+            let app = App::default();
+            let accept = Accept::Hold(Flush::Done);
+            let got = serve(&app, lifetime, stopping, input, accept).await;
+            let start = format!("HTTP/1.1 {status} ");
+            assert!(got.text.starts_with(&start), "{status}: {}", got.text);
+            assert!(got.text.ends_with("\r\n\r\n"), "{status}: {}", got.text);
+
+            let app = App::default();
+            let accept = Accept::Hold(Flush::Never);
+            let got = serve(&app, lifetime, stopping, input, accept).await;
+            assert!(
+                got.elapsed > 45 * SEC && got.elapsed <= lifetime + Duration::from_millis(2),
+                "{status}: {:?}",
+                got.elapsed
+            );
+            assert!(!got.shutdown, "{status}: 読み捨てに進んだ");
+            assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{status}");
         }
     }
 
@@ -559,6 +1000,291 @@ mod tests {
             assert_eq!(body, "xxxxx", "{target}");
             assert_eq!(app.handled.load(Ordering::SeqCst), 1, "{target}");
             assert_eq!(got.elapsed, Duration::ZERO, "{target}");
+        }
+    }
+
+    // --- ストリーミング応答の期限 ---
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_checks_the_deadline_even_if_always_ready() {
+        let (mut peer, _) = Peer::new(b"", Accept::UpTo(usize::MAX));
+        let mut sleep = pin!(tokio::time::sleep(SEC));
+        let mut out = DeadlineWriter::new(
+            &mut peer,
+            sleep.as_mut(),
+            std::time::Instant::now(),
+            SEC,
+            false,
+        );
+        assert!(out.wait(std::future::ready(())).await.is_some());
+        tokio::time::advance(2 * SEC).await;
+        assert!(out.wait(std::future::ready(())).await.is_none());
+    }
+
+    const VERSIONS: [&str; 2] = ["1.0", "1.1"];
+
+    fn close_request(version: &str) -> Vec<u8> {
+        format!("GET / HTTP/{version}\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    /// `x` が `len` 個の 1 チャンクを、最後まで送ったときの本文。
+    fn streamed_body(version: &str, len: usize) -> String {
+        let data = "x".repeat(len);
+        match version {
+            "1.0" => data,
+            _ => format!("{len:X}\r\n{data}\r\n0\r\n\r\n"),
+        }
+    }
+
+    fn assert_streamed(got: &Served, version: &str, len: usize) {
+        let (head, body) = got.text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Type: text/plain"), "{head}");
+        assert!(head.contains("\r\nConnection: close"), "{head}");
+        let chunked = head.contains("\r\nTransfer-Encoding: chunked");
+        assert_eq!(chunked, version == "1.1", "{head}");
+        assert!(
+            body.eq_ignore_ascii_case(&streamed_body(version, len)),
+            "HTTP/{version}: 本文が違う（{} バイト）",
+            body.len()
+        );
+    }
+
+    /// 生存期間を過ぎてから始まったストリーミング応答は、ヘッドも送らずに閉じる（猶予を付けない）。次の要求も処理しない。
+    #[tokio::test(start_paused = true)]
+    async fn streaming_response_after_the_lifetime_is_not_sent() {
+        let lifetime = Duration::from_millis(500);
+        for version in VERSIONS {
+            // 200（本文あり）・100（空の 500 に置き換える）・205（本文なし）
+            for (status, produce) in [
+                (200, Produce::Once(Duration::ZERO)),
+                (100, Produce::Never),
+                (205, Produce::Never),
+            ] {
+                let app = App {
+                    body: 10,
+                    block: lifetime + Duration::from_millis(50),
+                    streaming: Some((status, produce)),
+                    ..App::default()
+                };
+                let input = format!("GET / HTTP/{version}\r\n\r\n").repeat(2);
+                let all = Accept::UpTo(usize::MAX);
+                let got = serve(&app, lifetime, false, input.as_bytes(), all).await;
+                assert_eq!(got.text, "", "HTTP/{version} {status}");
+                assert_eq!(got.elapsed, Duration::ZERO, "HTTP/{version} {status}");
+                assert_eq!(app.handled.load(Ordering::SeqCst), 1);
+                assert_eq!(app.responded.load(Ordering::SeqCst), 0);
+            }
+        }
+    }
+
+    /// 期限を過ぎてから受け取ったチャンクと終端は、相手がすぐ受け取る場合でも送らずに閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn chunk_or_end_received_after_the_deadline_is_not_sent() {
+        let lifetime = 10 * SEC;
+        for version in VERSIONS {
+            for chunk in [true, false] {
+                for resets in [false, true] {
+                    let app = App {
+                        body: 10,
+                        streaming: Some((200, Produce::Late(lifetime, chunk))),
+                        resets,
+                        ..App::default()
+                    };
+                    let all = Accept::UpTo(usize::MAX);
+                    let got = serve(&app, lifetime, false, &close_request(version), all).await;
+                    let case = format!("HTTP/{version} chunk={chunk} resets={resets}");
+                    let (head, body) = got.text.split_once("\r\n\r\n").expect(&case);
+                    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{case}: {head}");
+                    assert_eq!(body, "", "{case}");
+                    assert_eq!(app.responded.load(Ordering::SeqCst), 0, "{case}");
+                }
+            }
+        }
+    }
+
+    /// 生存期間の終わり近くに始まったストリーミング応答は、残り生存期間の時点で閉じる。
+    /// 猶予（`min(30 秒, max_connection_lifetime)`）は付けない。
+    #[tokio::test(start_paused = true)]
+    async fn streaming_response_near_the_end_of_the_lifetime_ends_with_it() {
+        let lifetime = SEC;
+        // ハンドラは実時間で 600 ミリ秒止まるため、残りは 400 ミリ秒以下。猶予があれば 1 秒まで続く。
+        let block = Duration::from_millis(600);
+        for version in VERSIONS {
+            for (produce, accept) in [
+                (Produce::Never, Accept::UpTo(usize::MAX)),
+                (Produce::Always, Accept::UpTo(12)),
+            ] {
+                let app = App {
+                    block,
+                    streaming: Some((200, produce)),
+                    ..App::default()
+                };
+                let got = serve(&app, lifetime, false, &close_request(version), accept).await;
+                assert!(
+                    got.elapsed > Duration::ZERO
+                        && got.elapsed <= lifetime - block + Duration::from_millis(2),
+                    "HTTP/{version} {produce:?}: {:?}",
+                    got.elapsed
+                );
+                assert_cut(&app, &got, version);
+            }
+        }
+    }
+
+    /// 30 秒以内にチャンクを送る生産側と、すぐ受け取る相手は、30 秒を超えても続ける。どちらの設定でも同じ。
+    #[tokio::test(start_paused = true)]
+    async fn streaming_response_with_timely_chunks_continues_past_30_seconds() {
+        for version in VERSIONS {
+            for resets in [false, true] {
+                let app = App {
+                    body: 45_000,
+                    streaming: Some((200, Produce::Every(29 * SEC))),
+                    resets,
+                    ..App::default()
+                };
+                let got = serve(
+                    &app,
+                    300 * SEC,
+                    false,
+                    &close_request(version),
+                    Accept::Always(1 << 20),
+                )
+                .await;
+                // Every は終えないため、全体の期限で切れる。そこまで 29 秒ごとのチャンクを送り続けたことを見る。
+                assert!(got.elapsed > 250 * SEC, "HTTP/{version}: {:?}", got.elapsed);
+                let (_, body) = got.text.split_once("\r\n\r\n").unwrap();
+                assert!(body.matches('x').count() >= 9, "HTTP/{version}: {body:?}");
+            }
+        }
+    }
+
+    /// 少しずつ受け取る相手への大きな 1 チャンク。既定では書き込みの開始から 30 秒で閉じ、
+    /// 設定を有効にすると 30 秒を超えても送り切る。
+    #[tokio::test(start_paused = true)]
+    async fn large_chunk_to_a_slow_peer_depends_on_the_setting() {
+        for version in VERSIONS {
+            for accept in [Accept::Every(SEC, 1_000), Accept::Every(29 * SEC, 20_000)] {
+                let app = App {
+                    body: 45_000,
+                    streaming: Some((200, Produce::Once(Duration::ZERO))),
+                    ..App::default()
+                };
+                let got = serve(&app, 300 * SEC, false, &close_request(version), accept).await;
+                // ヘッドの書き込みで最初の間隔だけ待つため、チャンクの書き込みはその後に始まる。
+                let head = match accept {
+                    Accept::Every(every, _) => every,
+                    _ => unreachable!(),
+                };
+                assert_ended_at(got.elapsed, head + 30 * SEC);
+                assert_cut(&app, &got, version);
+
+                let app = App {
+                    resets: true,
+                    ..app
+                };
+                app.responded.store(0, Ordering::SeqCst);
+                let got = serve(&app, 300 * SEC, false, &close_request(version), accept).await;
+                assert_streamed(&got, version, app.body);
+                assert!(got.elapsed > 40 * SEC, "{:?}", got.elapsed);
+                assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    /// 29 秒後にチャンクを送る生産側は、どちらの設定でも最後まで送る。
+    #[tokio::test(start_paused = true)]
+    async fn chunk_sent_within_30_seconds_completes() {
+        for version in VERSIONS {
+            for resets in [false, true] {
+                let app = App {
+                    body: 45_000,
+                    streaming: Some((200, Produce::Once(29 * SEC))),
+                    resets,
+                    ..App::default()
+                };
+                let accept = Accept::UpTo(usize::MAX);
+                let got = serve(&app, 300 * SEC, false, &close_request(version), accept).await;
+                assert_streamed(&got, version, app.body);
+                assert_ended_at(got.elapsed, 29 * SEC);
+                assert_eq!(app.responded.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    /// 応答を最後まで送れないまま期限が来たら、終端を送らずに閉じる。
+    fn assert_cut(app: &App, got: &Served, version: &str) {
+        assert!("HTTP/1.1 200 OK".starts_with(&got.text[..got.text.len().min(15)]));
+        assert!(!got.text.ends_with("0\r\n\r\n"), "HTTP/{version}");
+        assert_eq!(app.responded.load(Ordering::SeqCst), 0, "HTTP/{version}");
+    }
+
+    /// 30 秒進まなければ 30 秒で、進み続けても全体の期限で閉じる。チャンクが届いても全体の期限は延びない。
+    /// どの場面も書き込み 1 回は 30 秒以内に終わるため、どちらの設定でも同じ。
+    #[tokio::test(start_paused = true)]
+    async fn unfinished_streaming_response_ends_at_the_first_limit() {
+        let all = Accept::UpTo(usize::MAX);
+        let cases = [
+            // (生存期間, 生産側, 相手, 閉じる時刻)
+            (60, Produce::Never, all, 30),
+            (60, Produce::Once(31 * SEC), all, 30),
+            (60, Produce::Always, Accept::UpTo(12), 30),
+            (60, Produce::Always, Accept::Every(31 * SEC, 1_000), 30),
+            (60, Produce::Always, Accept::Hold(Flush::Never), 30),
+            (60, Produce::Every(7 * SEC), all, 60),
+            (
+                60,
+                Produce::Every(7 * SEC),
+                Accept::Every(5 * SEC, 1_000),
+                60,
+            ),
+            (60, Produce::Always, Accept::Every(SEC, 100), 60),
+            (60, Produce::Always, Accept::Hold(Flush::After(7 * SEC)), 60),
+            // 全体の期限が 30 秒より先に来る。
+            (20, Produce::Never, all, 20),
+            (20, Produce::Always, Accept::UpTo(12), 20),
+        ];
+        for (version, resets) in VERSIONS.into_iter().flat_map(|v| [(v, false), (v, true)]) {
+            for (lifetime, produce, accept, end) in cases {
+                let app = App {
+                    streaming: Some((200, produce)),
+                    resets,
+                    ..App::default()
+                };
+                let input = close_request(version);
+                let got = serve(&app, SEC * lifetime, false, &input, accept).await;
+                // 生存期間は実時間で測られるため、全体の期限はその分だけ早まりうる。
+                let end = SEC * end;
+                let early = if end == SEC * lifetime {
+                    15 * SEC
+                } else {
+                    Duration::ZERO
+                };
+                assert!(
+                    got.elapsed >= end - early && got.elapsed <= end + Duration::from_millis(2),
+                    "HTTP/{version} {produce:?}: {:?}",
+                    got.elapsed
+                );
+                assert_cut(&app, &got, version);
+            }
+        }
+    }
+
+    /// 実時間。送る側も受け取る側も待たないときも、期限で止まる。
+    #[tokio::test]
+    async fn streaming_response_that_never_waits_ends_at_the_deadline() {
+        for version in VERSIONS {
+            let app = App {
+                streaming: Some((200, Produce::Always)),
+                ..App::default()
+            };
+            let lifetime = Duration::from_millis(100);
+            let all = Accept::UpTo(usize::MAX);
+            let input = close_request(version);
+            let serving = serve(&app, lifetime, false, &input, all);
+            let got = tokio::time::timeout(20 * SEC, serving).await.unwrap();
+            assert!(got.elapsed >= lifetime / 2, "{:?}", got.elapsed);
+            assert_cut(&app, &got, version);
         }
     }
 }
