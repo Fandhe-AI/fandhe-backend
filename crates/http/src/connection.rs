@@ -231,13 +231,69 @@ pub async fn read_request_with_limits<R: AsyncRead + Unpin>(
     max_body_bytes: u64,
     max_chunk_count: u64,
 ) -> Result<Option<Request>, RequestError> {
-    let (head, consumed) = match read_head(reader, buf).await? {
-        Some(head_and_consumed) => head_and_consumed,
-        None => return Ok(None),
+    let Some(head) = read_request_head(reader, buf).await? else {
+        return Ok(None);
     };
-    buf.consume(consumed);
+    let body = read_request_body(reader, buf, &head, max_body_bytes, max_chunk_count).await?;
+    Ok(Some(Request { head, body }))
+}
 
-    let body = match body_length_with_limit(&head, max_body_bytes)? {
+/// 要求のヘッドだけを読み、`buf` から消費する。本文は読まない。
+///
+/// コアが「ヘッド」と「本文」で別々の期限を掛けるための分割で、続きは [`read_request_body`]。
+/// 要求の前の EOF は `Ok(None)`。
+///
+/// ```
+/// use fandhe_backend_http::buffer::RecvBuffer;
+/// use fandhe_backend_http::connection::read_request_head;
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let mut buf = RecvBuffer::new();
+/// let head = read_request_head(&mut &b"GET / HTTP/1.1\r\nHost: h\r\n\r\n"[..], &mut buf)
+///     .await
+///     .unwrap();
+/// assert!(head.is_some());
+/// # }
+/// ```
+pub async fn read_request_head<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut RecvBuffer,
+) -> Result<Option<RequestHead>, RequestError> {
+    match read_head(reader, buf).await? {
+        Some((head, consumed)) => {
+            buf.consume(consumed);
+            Ok(Some(head))
+        }
+        None => Ok(None),
+    }
+}
+
+/// [`read_request_head`] が返した `head` に続く本文を読む。
+///
+/// 本文なしなら何も読まず空の `Vec` を返す。上限超過・不正なフレーミングは [`RequestError`]。
+///
+/// ```
+/// use fandhe_backend_http::buffer::RecvBuffer;
+/// use fandhe_backend_http::connection::{read_request_body, read_request_head};
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let mut r: &[u8] = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nhi";
+/// let mut buf = RecvBuffer::new();
+/// let head = read_request_head(&mut r, &mut buf).await.unwrap().unwrap();
+/// let body = read_request_body(&mut r, &mut buf, &head, 1024, 100).await.unwrap();
+/// assert_eq!(body, b"hi");
+/// # }
+/// ```
+pub async fn read_request_body<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut RecvBuffer,
+    head: &RequestHead,
+    max_body_bytes: u64,
+    max_chunk_count: u64,
+) -> Result<Vec<u8>, RequestError> {
+    let body = match body_length_with_limit(head, max_body_bytes)? {
         BodyLength::None => Vec::new(),
         BodyLength::Fixed(n) => read_body(reader, buf, n).await?,
         BodyLength::Chunked => {
@@ -248,8 +304,7 @@ pub async fn read_request_with_limits<R: AsyncRead + Unpin>(
     // keep-alive 接続は同じ RecvBuffer を繰り返し使うため、大 body 処理後の
     // 容量を接続単位で有界化する（.claude/rules/security.md リソース枯渇対策）。
     buf.shrink_if_oversized();
-
-    Ok(Some(Request { head, body }))
+    Ok(body)
 }
 
 /// 次の要求の最初のバイトが `buf` に入るまで待つ。
@@ -863,5 +918,60 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(req.body.len(), usize::try_from(count).unwrap());
+    }
+
+    #[tokio::test]
+    async fn read_request_head_leaves_body_and_pipelined_rest_in_buf() {
+        let mut r: &[u8] =
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nhiGET / HTTP/1.1\r\n";
+        let mut buf = RecvBuffer::new();
+        let head = read_request_head(&mut r, &mut buf).await.unwrap().unwrap();
+        assert!(buf.unread().starts_with(b"hi"));
+        let body = read_request_body(&mut r, &mut buf, &head, 16, 10)
+            .await
+            .unwrap();
+        assert_eq!(body, b"hi");
+        assert_eq!(buf.unread(), b"GET / HTTP/1.1\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_request_head_returns_none_on_clean_eof() {
+        let mut buf = RecvBuffer::new();
+        assert!(
+            read_request_head(&mut &b""[..], &mut buf)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn read_request_body_handles_none_chunked_and_too_large() {
+        let mut buf = RecvBuffer::new();
+        let mut r: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
+        let head = read_request_head(&mut r, &mut buf).await.unwrap().unwrap();
+        assert!(
+            read_request_body(&mut r, &mut buf, &head, 4, 4)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut r: &[u8] =
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n";
+        let head = read_request_head(&mut r, &mut buf).await.unwrap().unwrap();
+        assert_eq!(
+            read_request_body(&mut r, &mut buf, &head, 16, 4)
+                .await
+                .unwrap(),
+            b"ab"
+        );
+
+        let mut r: &[u8] = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nabcde";
+        let head = read_request_head(&mut r, &mut buf).await.unwrap().unwrap();
+        let err = read_request_body(&mut r, &mut buf, &head, 4, 4)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RequestError::Body(BodyError::BodyTooLarge)));
     }
 }

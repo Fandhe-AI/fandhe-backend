@@ -14,6 +14,8 @@
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
+- `fandhe-backend-http`: ヘッドと本文を別々に読む `connection::read_request_head` / `read_request_body` を追加しました（#1416）。
+- `fandhe-backend-core`: 本文の読み取り期限 `Server::body_read_timeout` と `ServerLimits::body_read_timeout` を追加しました（既定は未設定で、従来どおり `read_timeout` が本文を含む 1 要求の期限、#1416）。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
 - `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
   選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
@@ -21,6 +23,17 @@
 
 ### Changed
 
+- `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
+  既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
+  `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。
+  待機・ヘッドの期限切れは従来どおり無応答です。`Server::body_read_timeout` を設定すると、本文だけヘッドと別の期限にできます。
+- `fandhe-backend-core`: `ServerLimits::body_read_timeout` は `Option<Duration>`（既定 `None`）です（#1416）。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-graphql`: `POST /graphql` は `Content-Type` が
+  `application/json`（`; charset=...` 等のパラメータ可・大文字小文字不問）のちょうど 1 件でない要求を
+  415 で拒否するようになりました（欠落・重複を含む）。あわせて `variables` が配列・文字列・数値・真偽値の
+  要求は 400 になります（オブジェクト・`null`・省略は従来どおり）。移行: クライアントに
+  `Content-Type: application/json` を付け（curl は `-H 'Content-Type: application/json'`）、
+  `variables` はオブジェクトで送ってください。別オリジンのブラウザから呼ぶ場合は CORS のプリフライトの配線が要ります（#1430）。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
   `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
   書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。
@@ -62,6 +75,9 @@
 
 ### Fixed
 
+- `fandhe-backend-core`: ストリーミングの無通信対策の案内を直しました（#1423）。空のチャンク（`BodyWriter::send(Vec::new())`）は
+  ワイヤへ何も送らないため、接続の維持にも相手の切断の検知にも使えません。イベントがまばらな producer は、30 秒未満の間隔で
+  実データを送ってください（SSE ではコメント行 `: ping\n\n`）。0.7.3 の変更履歴の案内はこれで置き換えます。動作は変わりません。
 - `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
   `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
   ログを照合している場合は確かめてください。日本語などの文字・`%` 表記の出力と `exclude_paths` の照合は変わりません。

@@ -15,6 +15,7 @@
 | 既定値 | なし（スキーマ必須。深さ・複雑度制限の既定値も**提供しない**） |
 
 - 注意: クエリ深さ・複雑度制限（`Schema::limit_depth` / `limit_complexity`）と introspection 無効化（`Schema::disable_introspection`）はスキーマ登録者の責務
+- `Content-Type` が `application/json`（パラメータ可）のちょうど 1 件でなければ 415 + 固定エラー body（欠落・重複を含む。0.8.0 以降）。`variables` がオブジェクトでも `null` でもなければ 400
 - 不正な body は 400 + 固定エラー body（リクエスト由来の値を一切エコーしない）。未登録時は feature 有効でもフォールスルー
 - 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
 - 注意: Cookie で認証する構成では、`CsrfGate` を登録する（[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節）

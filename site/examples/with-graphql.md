@@ -31,10 +31,11 @@ cargo run
 
 ```bash
 # クエリ実行（{"data":{"hello":"world"}} を確認）
-curl -s -X POST http://127.0.0.1:3000/graphql -d '{"query":"{ hello }"}'
+curl -s -X POST http://127.0.0.1:3000/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}'
 
 # variables 付きクエリ実行（{"data":{"echo":"hi"}} を確認）
 curl -s -X POST http://127.0.0.1:3000/graphql \
+  -H 'Content-Type: application/json' \
   -d '{"query":"query($v: String!) { echo(value: $v) }","variables":{"v":"hi"}}'
 ```
 

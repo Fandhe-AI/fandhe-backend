@@ -218,7 +218,7 @@ impl GraphQlConfig {
     /// });
     ///
     /// let ParseOutcome::Complete { mut head, .. } =
-    ///     parse_request_head(b"POST /graphql HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() else { unreachable!() };
+    ///     parse_request_head(b"POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\n\r\n").unwrap() else { unreachable!() };
     /// // 実際の構成ではコアがゲートの値を移す。
     /// head.extensions_mut().insert(Principal("alice".into())).ok().unwrap();
     ///
@@ -260,7 +260,7 @@ impl std::fmt::Debug for GraphQlConfig {
 struct GraphQlRequestBody {
     query: String,
     #[serde(default)]
-    variables: Option<serde_json::Value>,
+    variables: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default, rename = "operationName")]
     operation_name: Option<String>,
 }
@@ -270,13 +270,42 @@ struct GraphQlRequestBody {
 /// （レスポンス分割・JSON インジェクション対策、`.claude/rules/security.md`）。
 const INVALID_REQUEST_BODY: &str = "{\"errors\":[{\"message\":\"invalid request body\"}]}";
 
+/// `Content-Type` が `application/json` でない要求への固定エラー応答 body。
+/// 要求由来の値は埋め込まない。
+const UNSUPPORTED_MEDIA_TYPE_BODY: &str = "{\"errors\":[{\"message\":\"unsupported media type\"}]}";
+
+/// `Content-Type` 値のメディアタイプが `application/json` か（大文字小文字を
+/// 区別せず、`;` 以降のパラメータは無視する）。前後は空白とタブ（OWS）だけ除く。
+fn is_json_content_type(value: &str) -> bool {
+    let media = value.split(';').next().unwrap_or("");
+    media
+        .trim_matches(|c| c == ' ' || c == '\t')
+        .eq_ignore_ascii_case("application/json")
+}
+
+/// `Content-Type` ヘッダがちょうど 1 件で JSON か。欠落・重複は不可
+/// （曖昧な要求を拒否し、解釈差を突かれないようにする）。
+fn has_json_content_type(head: &RequestHead) -> bool {
+    let mut it = head
+        .headers()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("content-type"));
+    match (it.next(), it.next()) {
+        (Some((_, v)), None) => is_json_content_type(v),
+        _ => false,
+    }
+}
+
 /// `POST /graphql` をパスインターセプトし、`config` に登録済みのスキーマで
 /// GraphQL クエリを実行して結果 JSON を返す。
 ///
 /// - メソッド・パスが対象外なら `None` を返す（呼び出し元は次のハンドラへ
 ///   フォールスルーする契約。`crates/plugin-webrtc-proxy::try_handle_rtc_offer`
 ///   と同型）
-/// - body を `{"query": String, "variables"?: Value, "operationName"?: String}`
+/// - `Content-Type` が `application/json`（パラメータ可・大文字小文字不問）の
+///   ちょうど 1 件でなければ `415` + 固定 body `UNSUPPORTED_MEDIA_TYPE_BODY`
+///   （ブラウザの単純リクエストによる CSRF を避ける）
+/// - `variables` はオブジェクトか `null`・省略のみ許可し、他の型は `400`
+/// - body を `{"query": String, "variables"?: Object, "operationName"?: String}`
 ///   としてパースする。JSON として不正、または `query` フィールドを欠く場合は
 ///   `400` + 固定 body `INVALID_REQUEST_BODY`（非公開定数）を返す（リクエスト
 ///   由来の値を一切エコーしない）
@@ -305,7 +334,7 @@ const INVALID_REQUEST_BODY: &str = "{\"errors\":[{\"message\":\"invalid request 
 ///
 /// let body = br#"{"query":"{ hello }"}"#;
 /// let request = format!(
-///     "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
+///     "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
 ///     body.len()
 /// );
 /// let head = match parse_request_head(request.as_bytes()).unwrap() {
@@ -322,6 +351,12 @@ const INVALID_REQUEST_BODY: &str = "{\"errors\":[{\"message\":\"invalid request 
 /// assert_eq!(response.status, 200);
 /// assert_eq!(response.content_type, "application/json");
 /// assert!(String::from_utf8(response.body).unwrap().contains("world"));
+///
+/// // Content-Type が無い要求は実行せず 415。
+/// let raw = b"POST /graphql HTTP/1.1\r\nHost: h\r\n\r\n";
+/// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
+/// let response = runtime.block_on(try_handle_graphql(&head, body, &config)).unwrap();
+/// assert_eq!(response.status, 415);
 /// ```
 pub async fn try_handle_graphql(
     head: &RequestHead,
@@ -330,6 +365,13 @@ pub async fn try_handle_graphql(
 ) -> Option<self::Response> {
     if head.method() != "POST" || head.target() != GRAPHQL_PATH {
         return None;
+    }
+
+    if !has_json_content_type(head) {
+        return Some(Response::json(
+            415,
+            UNSUPPORTED_MEDIA_TYPE_BODY.as_bytes().to_vec(),
+        ));
     }
 
     let parsed: GraphQlRequestBody = match serde_json::from_slice(body) {
@@ -344,7 +386,7 @@ pub async fn try_handle_graphql(
 
     let mut request = async_graphql::Request::new(parsed.query);
     if let Some(variables) = parsed.variables {
-        request = request.variables(Variables::from_json(variables));
+        request = request.variables(Variables::from_json(serde_json::Value::Object(variables)));
     }
     if let Some(operation_name) = parsed.operation_name {
         request = request.operation_name(operation_name);
@@ -407,7 +449,7 @@ mod tests {
 
     fn post_request(body: &[u8]) -> Vec<u8> {
         let mut buf = format!(
-            "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -497,8 +539,97 @@ mod tests {
             // 解析に失敗した要求ではフックを呼ばず、固定の 400 を返す。
             let r = try_handle_graphql(&h, b"broken", &config).await.unwrap();
             assert_eq!(r, Response::json(400, INVALID_REQUEST_BODY.into()));
+            let r = try_handle_graphql(&h, br#"{"query":"{ n }","variables":[]}"#, &config)
+                .await
+                .unwrap();
+            assert_eq!(r, Response::json(400, INVALID_REQUEST_BODY.into()));
+            let bare = head(&raw_with_ct(&[]));
+            let r = try_handle_graphql(&bare, br#"{"query":"{ n }"}"#, &config)
+                .await
+                .unwrap();
+            assert_eq!(r, Response::json(415, UNSUPPORTED_MEDIA_TYPE_BODY.into()));
         }
         assert_eq!(*seen.lock().unwrap(), [Some(7), None, Some(8)]);
+    }
+
+    fn raw_with_ct(ct: &[&str]) -> Vec<u8> {
+        let mut s = String::from("POST /graphql HTTP/1.1\r\nHost: h\r\n");
+        for v in ct {
+            s.push_str(&format!("Content-Type:{v}\r\n"));
+        }
+        s.push_str("\r\n");
+        s.into_bytes()
+    }
+
+    #[tokio::test]
+    async fn content_type_json_variants_are_accepted() {
+        let config = demo_config();
+        for v in [
+            "application/json",
+            " Application/JSON",
+            " application/json; charset=utf-8",
+            "\tapplication/json ;charset=UTF-8",
+        ] {
+            let raw = raw_with_ct(&[v]);
+            let r = try_handle_graphql(&head(&raw), br#"{"query":"{ hello }"}"#, &config)
+                .await
+                .unwrap();
+            assert_eq!(r.status, 200, "{v}");
+            assert_eq!(r.content_type, "application/json", "{v}");
+            assert_eq!(r.body, br#"{"data":{"hello":"world"}}"#, "{v}");
+        }
+    }
+
+    #[tokio::test]
+    async fn non_json_content_type_is_415() {
+        let config = demo_config();
+        let cases: Vec<Vec<&str>> = vec![
+            vec![],
+            vec![""],
+            vec![" text/plain"],
+            vec![" application/x-www-form-urlencoded"],
+            vec![" application/graphql-response+json"],
+            vec![" application/jsonx"],
+            vec![" application/json-patch+json"],
+            vec![" application/json, text/plain"],
+            vec![" application/json", " application/json"],
+            vec![" application/json", " text/plain"],
+        ];
+        for ct in cases {
+            let raw = raw_with_ct(&ct);
+            let r = try_handle_graphql(&head(&raw), br#"{"query":"{ hello }"}"#, &config)
+                .await
+                .unwrap();
+            assert_eq!(
+                r,
+                Response::json(415, UNSUPPORTED_MEDIA_TYPE_BODY.into()),
+                "{ct:?}"
+            );
+        }
+        assert!(!is_json_content_type("\u{a0}application/json"));
+        assert!(!is_json_content_type("application/json\u{a0}"));
+    }
+
+    #[tokio::test]
+    async fn non_object_variables_are_400() {
+        let config = demo_config();
+        let raw = post_request(b"");
+        for v in ["[]", "\"x\"", "1", "true", "false"] {
+            let body = format!(r#"{{"query":"{{ hello }}","variables":{v}}}"#);
+            let r = try_handle_graphql(&head(&raw), body.as_bytes(), &config)
+                .await
+                .unwrap();
+            assert_eq!(r, Response::json(400, INVALID_REQUEST_BODY.into()), "{v}");
+        }
+        for v in ["null", "{}"] {
+            let body = format!(r#"{{"query":"{{ hello }}","variables":{v}}}"#);
+            let r = try_handle_graphql(&head(&raw), body.as_bytes(), &config)
+                .await
+                .unwrap();
+            assert_eq!(r.status, 200, "{v}");
+            assert_eq!(r.content_type, "application/json", "{v}");
+            assert_eq!(r.body, br#"{"data":{"hello":"world"}}"#, "{v}");
+        }
     }
 
     #[tokio::test]
