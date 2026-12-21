@@ -45,13 +45,14 @@ Rust の例を足すときは、同じファイルの登録（前置きや除外
 言語名のない fence はビルドエラーになります。変更が入った場合は
 サンプル側を更新すればガイドの記載（コマンド・パス・feature 名）はそのまま有効です。
 
-検査から外している例は 4 つの文書の計 5 例です。
+検査から外している例は 5 つの文書の計 6 例です。
 [`build-optimization.md`](./build-optimization.md) の `#[global_allocator]` の 2 例（外部のアロケータ crate が
 必要で、1 バイナリに 1 つしか置けません）、[`jwks-refresh.md`](./jwks-refresh.md) の取得関数
 （利用側が選ぶ HTTP クライアントに依存し、フレームワークの依存に加えられません）、
 [`extension-points.md`](./extension-points.md) のゲートとハンドラの受け渡し（`impl` の外の断片を
 並べた説明）、[`feature-samples.md`](./feature-samples.md) の GraphQL の resolver
-（async-graphql への直接依存が必要です）。これらも呼び出し形は rustdoc の doc test を「正」とします。
+（async-graphql への直接依存が必要です）、[`streaming.md`](./streaming.md) のハートビート（受信側と
+`tokio::select!` を含む断片で、`crates/core/tests/streaming_heartbeat.rs` が同じ流れを検査します）。これらも呼び出し形は rustdoc の doc test を「正」とします。
 4 スペースの字下げだけのコードブロックは検出できないため、Rust の例は必ず fence で書いてください。
 
 `crates/core/examples/*` は feature 単体の実装パターンを示す最小 example ですが、

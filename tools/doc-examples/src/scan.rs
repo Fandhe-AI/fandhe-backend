@@ -174,6 +174,10 @@ pub fn check(file: &str, fences: &[Fence], entries: &[&Entry], errors: &mut Vec<
                     "{file}:{}: 連結の例の前に、検査対象の例がありません",
                     f.line
                 )),
+            (Plan::Join, _) if fences[i - 1].attr != f.attr => errors.push(format!(
+                "{file}:{}: 連結の例の fence 属性が直前の例と違います（連結した単位は先頭の属性で実行の有無が決まるため、`rust` と `rust,no_run` は混ぜられません）",
+                f.line
+            )),
             _ => {}
         }
     }
@@ -306,6 +310,19 @@ mod tests {
         let text = "```rust\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", Plan::Join)]);
         assert!(errors.iter().any(|e| e.contains("連結")));
+    }
+
+    #[test]
+    fn 連結の例は直前と同じ属性が要る() {
+        let text = "```rust\nlet a = 1;\n```\n```rust,no_run\nlet b = 2;\n```\n";
+        let entries = [entry("let a = 1;", CHECK), entry("let b = 2;", Plan::Join)];
+        let errors = run(text, &entries);
+        assert!(
+            errors.iter().any(|e| e.contains("属性が直前")),
+            "{errors:?}"
+        );
+        let text = "```rust,no_run\nlet a = 1;\n```\n```rust,no_run\nlet b = 2;\n```\n";
+        assert_eq!(run(text, &entries), Vec::<String>::new());
     }
 
     #[test]
