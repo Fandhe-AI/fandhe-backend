@@ -47,15 +47,33 @@ async fn host_is_required_on_http11_only() {
     );
     assert_eq!(CALLS.load(Ordering::SeqCst), before, "ハンドラは呼ばれない");
 
+    let ok = "HTTP/1.1 200 OK\r\n";
+    let bad = "HTTP/1.1 400 Bad Request\r\n";
+
+    // HTTP/1.0 は Host なしでも 200。空本文で Content-Length: 0 が付く。
     let out = roundtrip(b"GET / HTTP/1.0\r\n\r\n").await;
-    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
+    assert!(out.starts_with(ok), "{out}");
+    assert!(out.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(out.ends_with("\r\n\r\n"), "{out}");
+    assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out}");
 
     let out = roundtrip(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
-    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
+    assert!(out.starts_with(ok), "{out}");
+    assert!(out.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(out.ends_with("\r\n\r\n"), "{out}");
+    assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out}");
 
-    // keep-alive: 1 本目は Host 付きで 200、2 本目は Host なしで 400 になり閉じる。
+    // keep-alive: 1 本目は Host 付きで 200（接続は続く）、2 本目は Host なしで 400 になり閉じる。
     let out = roundtrip(b"GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\n\r\n").await;
-    let first = out.find("HTTP/1.1 200 OK\r\n").expect(&out);
-    let second = out.find("HTTP/1.1 400 Bad Request\r\n").expect(&out);
-    assert!(first < second, "{out}");
+    let second = out.find(bad).expect(&out);
+    let (first_resp, second_resp) = out.split_at(second);
+    assert!(first_resp.starts_with(ok), "{out}");
+    assert!(first_resp.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(!first_resp.contains("Connection: close"), "{out}");
+    assert!(first_resp.ends_with("\r\n\r\n"), "{out}");
+    // Date は時刻で変わるため固定せず、Content-Length・Connection: close・空本文だけ確かめる。
+    assert!(second_resp.contains("Content-Length: 0\r\n"), "{out}");
+    assert!(second_resp.ends_with("Connection: close\r\n\r\n"), "{out}");
+    assert!(!second_resp.contains("Content-Type"), "{out}");
+    assert_eq!(second_resp.matches("HTTP/1.1 ").count(), 1, "{out}");
 }

@@ -1050,6 +1050,22 @@ RFC に合わせ、差分 fuzz の許可リストとシードを追随させた�
    `Response::serialize_into_for_version`・`Response::omits_content`・チャンク数の上限の設定（`Server::max_chunk_count` など）だけ。
    チャンク数の上限の根拠は `docs/design/chunked-limits.md`
 
+### 4.29 記載例（PR #1462、`Host` がない HTTP/1.1 の要求を 400 にする）
+
+RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉じるようにした。
+これに伴い、`Host` を付けていなかった既存の要求（テスト・サンプル・テンプレート・計測・fuzz のシード）へ `Host` を機械的に足した。
+
+1. **対象 PR**: PR #1462（#1413）
+2. **E ファイルパス**:
+   - 計測・サンプル・テンプレート: `benches/spikes/per-core/src/handler.rs`・`crates/http/examples/parse_head_bench.rs`・`examples/with-cors/src/main.rs`・`examples/with-graphql/src/main.rs`・`examples/with-interceptor/src/main.rs`・`templates/app/src/main.rs`
+   - routes の統合テスト: `crates/routes/tests/head.rs`・`crates/routes/tests/static_lookup.rs`
+   - fuzz のシード（独立 workspace の中）: `crates/http/fuzz/corpus/connection_diff_independent/body_over_limit_with_host`・`crates/http/fuzz/corpus/connection_diff_independent/http11_missing_host`・`crates/http/fuzz/corpus/connection_diff_independent/trailing_blank_lines_after_body_with_host`・`crates/http/fuzz/corpus/connection_diff_split/body_over_limit_with_host`・`crates/http/fuzz/corpus/connection_diff_split/chunked_then_pipelined_with_host`・`crates/http/fuzz/corpus/connection_diff_split/http11_missing_host`・`crates/http/fuzz/corpus/connection_diff_split/streaming_limit2_pipelined_with_host`・`crates/http/fuzz/corpus/head_semantics/comma_content_length_with_host`・`crates/http/fuzz/corpus/head_semantics/connection_close_with_host`・`crates/http/fuzz/corpus/head_semantics/content_length_fixed_with_host`・`crates/http/fuzz/corpus/head_semantics/duplicate_content_length_with_host`・`crates/http/fuzz/corpus/head_semantics/no_headers_with_host`・`crates/http/fuzz/corpus/head_semantics/overflow_content_length_with_host`・`crates/http/fuzz/corpus/head_semantics/transfer_encoding_with_host`・`crates/http/fuzz/corpus/parse_request_head/dup_header_names_with_host`・`crates/http/fuzz/corpus/parse_request_head/pipelined_with_host`・`crates/http/fuzz/corpus/parse_request_head/utf8_multibyte_with_host`
+3. **閉じない理由**: 要求の検査は全プラグインが共有する HTTP コアの責務で、拡張点の側では直せない。
+   検査を足すと `Host` のない既存の要求がすべて 400 になるため、テスト・サンプル・テンプレート・計測・シードは
+   同じ PR で直さないと CI や利用者の手元で動かなくなる。これらは分類 A〜D の glob に含まれない
+4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。上のファイルの変更は
+   要求への `Host` の追加（シードは `Host` あり・なしの両方を残す）だけで、ロジックは変えない
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
