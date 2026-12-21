@@ -164,7 +164,7 @@ impl CompressionConfigBuilder {
     /// use fandhe_backend_plugin_compression::{CompressionConfig, CompressionPlan, plan_compression};
     ///
     /// let config = CompressionConfig::builder().min_size(2048).build();
-    /// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+    /// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n";
     /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
     ///     unreachable!()
     /// };
@@ -329,19 +329,19 @@ impl CompressionConfigBuilder {
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 /// use fandhe_backend_plugin_compression::accepts_gzip;
 ///
-/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip, deflate\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip, deflate\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
 /// assert!(accepts_gzip(&head));
 ///
-/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip;q=0\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip;q=0\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
 /// assert!(!accepts_gzip(&head));
 ///
-/// let buf = b"GET / HTTP/1.1\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -510,7 +510,7 @@ pub enum CompressionPlan {
 /// };
 ///
 /// let config = CompressionConfig::builder().min_size(1).build();
-/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -678,7 +678,7 @@ impl StreamingGzipEncoder {
 /// use fandhe_backend_plugin_compression::{begin_streaming_compression, CompressionConfig};
 ///
 /// let config = CompressionConfig::builder().compress_streaming(true).build();
-/// let buf = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -788,42 +788,42 @@ mod tests {
     #[test]
     fn accepts_gzip_multiple_headers_combine() {
         let head = head_from(
-            b"GET / HTTP/1.1\r\nAccept-Encoding: deflate\r\nAccept-Encoding: gzip\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: deflate\r\nAccept-Encoding: gzip\r\n\r\n",
         );
         assert!(accepts_gzip(&head));
     }
 
     #[test]
     fn accepts_gzip_wildcard_fallback() {
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: *\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: *\r\n\r\n");
         assert!(accepts_gzip(&head));
 
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: *;q=0\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: *;q=0\r\n\r\n");
         assert!(!accepts_gzip(&head));
     }
 
     #[test]
     fn accepts_gzip_explicit_zero_overrides_wildcard() {
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: *, gzip;q=0\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: *, gzip;q=0\r\n\r\n");
         assert!(!accepts_gzip(&head));
     }
 
     #[test]
     fn accepts_gzip_invalid_q_value_ignored() {
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip;q=bogus\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip;q=bogus\r\n\r\n");
         assert!(!accepts_gzip(&head));
     }
 
     #[test]
     fn accepts_gzip_case_insensitive_x_gzip() {
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: X-GZIP\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: X-GZIP\r\n\r\n");
         assert!(accepts_gzip(&head));
     }
 
     #[test]
     fn pipeline_skips_below_threshold() {
         let config = CompressionConfig::builder().min_size(1024).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::new(200, b"small".to_vec()).with_content_type("text/plain");
         let result = run_pipeline(&head, &config, response.clone());
         assert_eq!(result, response);
@@ -832,7 +832,7 @@ mod tests {
     #[test]
     fn pipeline_skips_non_matching_content_type() {
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
         let response = Response::new(200, body.into_bytes()).with_content_type("image/png");
         let result = run_pipeline(&head, &config, response.clone());
@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn pipeline_skips_without_accept_encoding() {
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let body = "x".repeat(64);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("text/plain");
@@ -857,7 +857,7 @@ mod tests {
     #[test]
     fn pipeline_skips_already_encoded() {
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
         let response = Response::new(200, body.into_bytes())
             .with_content_type("text/plain")
@@ -875,7 +875,7 @@ mod tests {
     #[test]
     fn pipeline_skips_non_2xx_204_and_205() {
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
 
         let response =
@@ -895,7 +895,7 @@ mod tests {
     fn pipeline_falls_back_when_compressed_is_larger() {
         // 極小 body（圧縮しても gzip ヘッダ分だけ大きくなる）は圧縮しない。
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::new(200, b"a".to_vec()).with_content_type("text/plain");
         let result = run_pipeline(&head, &config, response.clone());
         assert_eq!(result.body, response.body);
@@ -907,7 +907,7 @@ mod tests {
         use std::io::Read;
 
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "The quick brown fox jumps over the lazy dog. ".repeat(50);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("application/json");
@@ -938,7 +938,7 @@ mod tests {
         use std::io::Read;
 
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "The quick brown fox jumps over the lazy dog. ".repeat(50);
         let response =
             Response::new(200, body.clone().into_bytes()).with_content_type("application/json");
@@ -972,7 +972,7 @@ mod tests {
         // しきい値未満の body は Skip 判定になり、そのまま返される
         // （呼び出し元は圧縮本体を呼ばずに済む＝オフロード判定不要）。
         let config = CompressionConfig::builder().min_size(1024).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::new(200, b"small".to_vec()).with_content_type("text/plain");
 
         let plan = plan_compression(&head, &config, response.clone());
@@ -988,7 +988,7 @@ mod tests {
         // 圧縮側は `Accept-Encoding` を別 Vary 行として追加し、既存の `Origin` を失わないこと
         // （`Response::with_vary` の doc を参照）。
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
         let response = Response::new(200, body.into_bytes())
             .with_content_type("text/plain")
@@ -1010,7 +1010,7 @@ mod tests {
     #[test]
     fn pipeline_does_not_duplicate_vary_when_already_present() {
         let config = CompressionConfig::builder().min_size(1).build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let body = "x".repeat(64);
         let response = Response::new(200, body.into_bytes())
             .with_content_type("text/plain")
@@ -1028,7 +1028,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::empty(200)
             .with_content_type("text/event-stream")
             .with_header("Vary", "Origin")
@@ -1057,7 +1057,7 @@ mod tests {
     }
 
     fn gzip_head() -> RequestHead {
-        head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n")
+        head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n")
     }
 
     fn text_response() -> Response {
@@ -1221,7 +1221,7 @@ mod tests {
     #[test]
     fn begin_streaming_compression_disabled_by_default() {
         let config = CompressionConfig::builder().build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::empty(200).with_content_type("text/event-stream");
         let (result, encoder) = begin_streaming_compression(&head, &config, response.clone());
         assert_eq!(result, response);
@@ -1233,7 +1233,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::empty(200).with_content_type("text/event-stream");
         let (result, encoder) = begin_streaming_compression(&head, &config, response);
         assert_eq!(result.header("content-encoding"), Some("gzip"));
@@ -1246,7 +1246,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = Response::empty(200).with_content_type("text/event-stream");
         let (result, encoder) = begin_streaming_compression(&head, &config, response);
         assert_eq!(result.header("content-encoding"), None);
@@ -1260,7 +1260,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::empty(200).with_content_type("image/png");
         let (result, encoder) = begin_streaming_compression(&head, &config, response);
         assert_eq!(result.header("content-encoding"), None);
@@ -1273,7 +1273,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         for status in [204, 205, 304] {
             let response = Response::empty(status).with_content_type("text/event-stream");
             let (result, encoder) = begin_streaming_compression(&head, &config, response.clone());
@@ -1287,7 +1287,7 @@ mod tests {
         let config = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let head = head_from(b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n");
         let response = Response::empty(200)
             .with_content_type("text/event-stream")
             .with_header("Content-Encoding", "br")
@@ -1388,7 +1388,7 @@ mod tests {
         let streaming = CompressionConfig::builder()
             .compress_streaming(true)
             .build();
-        let identity_head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let identity_head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = plain_response(200).with_header("ETag", "\"v1\"").unwrap();
 
         // gzip を受理しない要求。

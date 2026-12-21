@@ -96,7 +96,7 @@ impl TracingLayer {
     ///
     /// let layer = TracingLayer::new(&TracingConfig::default());
     /// let ParseOutcome::Complete { head, .. } =
-    ///     parse_request_head(b"GET /items HTTP/1.1\r\n\r\n").unwrap()
+    ///     parse_request_head(b"GET /items HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
     /// else {
     ///     panic!("expected complete head");
     /// };

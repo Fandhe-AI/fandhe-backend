@@ -136,7 +136,7 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtGate<E> {
     /// # let auth = JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(KeySet::empty()), policy)
     /// #     .build();
     /// let gate = JwtGate::new(auth).exempt_cors_preflight();
-    /// let raw = b"OPTIONS / HTTP/1.1\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
+    /// let raw = b"OPTIONS / HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n";
     /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
     /// let outcome = gate.check(&head, &GateContext::new(None), &mut RequestExtensions::new());
     /// assert_eq!(outcome, GateOutcome::Allow);
@@ -223,7 +223,7 @@ mod tests {
 
     fn assert_full(err: &VerifyError, challenge: &str) {
         let ParseOutcome::Complete { head, .. } =
-            parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
+            parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
         else {
             panic!()
         };

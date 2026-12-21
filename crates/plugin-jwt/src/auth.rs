@@ -58,7 +58,7 @@ pub const CACHE_CAPACITY: usize = 1024;
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 /// use fandhe_backend_plugin_jwt::bearer_token;
 ///
-/// let raw = b"GET / HTTP/1.1\r\nAuthorization: bearer  abc.def.ghi\r\n\r\n";
+/// let raw = b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: bearer  abc.def.ghi\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { panic!() };
 /// assert_eq!(bearer_token(&head), Some("abc.def.ghi"));
 /// ```
@@ -590,7 +590,7 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtAuthenticator<E> {
     /// #     AllowedAlgorithms::only(Algorithm::Es256),
     /// #     TokenType::AccessToken,
     /// # );
-    /// # let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap() else { panic!() };
+    /// # let ParseOutcome::Complete { head, .. } = parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() else { panic!() };
     /// let auth = JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(KeySet::empty()), policy).build();
     /// let r = auth.unauthorized_response(&head, &VerifyError::MissingToken);
     /// assert!(String::from_utf8(r.serialize(true)).unwrap().contains("WWW-Authenticate: Bearer\r\n"));
@@ -726,32 +726,45 @@ mod tests {
 
     #[test]
     fn bearer_cases() {
-        let h = |v: &str| head(&format!("GET / HTTP/1.1\r\nAuthorization: {v}\r\n\r\n"));
+        let h = |v: &str| {
+            head(&format!(
+                "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: {v}\r\n\r\n"
+            ))
+        };
         assert_eq!(bearer_token(&h("Bearer abc")), Some("abc"));
         assert_eq!(bearer_token(&h("BEARER   abc")), Some("abc"));
         assert_eq!(bearer_token(&h("Bearer ")), None);
         assert_eq!(bearer_token(&h("Bearer")), None);
         assert_eq!(bearer_token(&h("Basic abc")), None);
-        assert_eq!(bearer_token(&head("GET / HTTP/1.1\r\n\r\n")), None);
-        let dup =
-            head("GET / HTTP/1.1\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n");
+        assert_eq!(
+            bearer_token(&head("GET / HTTP/1.1\r\nHost: h\r\n\r\n")),
+            None
+        );
+        let dup = head(
+            "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n",
+        );
         assert_eq!(bearer_token(&dup), None);
     }
 
     #[cfg(feature = "dpop")]
     #[test]
     fn credentials_cases() {
-        let h = |v: &str| head(&format!("GET / HTTP/1.1\r\nAuthorization: {v}\r\n\r\n"));
+        let h = |v: &str| {
+            head(&format!(
+                "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: {v}\r\n\r\n"
+            ))
+        };
         let scheme = |v: &str| credentials(&h(v)).map(|(s, t)| (s == Scheme::Dpop, t.to_owned()));
         assert_eq!(scheme("DPoP abc"), Some((true, "abc".to_owned())));
         assert_eq!(scheme("dpop   abc"), Some((true, "abc".to_owned())));
         assert_eq!(scheme("Bearer abc"), Some((false, "abc".to_owned())));
         assert_eq!(scheme("DPoP "), None);
         assert_eq!(scheme("Basic abc"), None);
-        let dup =
-            head("GET / HTTP/1.1\r\nAuthorization: DPoP a\r\nAuthorization: Bearer b\r\n\r\n");
+        let dup = head(
+            "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: DPoP a\r\nAuthorization: Bearer b\r\n\r\n",
+        );
         assert!(credentials(&dup).is_none());
-        assert!(credentials(&head("GET / HTTP/1.1\r\n\r\n")).is_none());
+        assert!(credentials(&head("GET / HTTP/1.1\r\nHost: h\r\n\r\n")).is_none());
     }
 
     #[cfg(feature = "dpop")]

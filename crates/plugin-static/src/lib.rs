@@ -557,7 +557,7 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
 ///
 /// let config = StaticFilesConfig::builder("/static", &dir).build().unwrap();
 ///
-/// let buf = b"GET /static/index.html HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /static/index.html HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -566,7 +566,7 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
 /// assert_eq!(response.body, b"<h1>hi</h1>");
 ///
 /// // 末尾スラッシュ付きディレクトリ URL も index.html を解決する（イシュー #418）。
-/// let buf = b"GET /static/ HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /static/ HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -575,14 +575,14 @@ fn try_add_header(response: Response, name: &str, value: &str) -> Response {
 /// assert_eq!(response.body, b"<h1>hi</h1>");
 ///
 /// // 対象外パス（mount 不一致）は None（フォールスルー）。
-/// let buf = b"GET /api/todos HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /api/todos HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
 /// assert!(try_handle_static(&head, &config).await.is_none());
 ///
 /// // パストラバーサル試行は 404（一律フェイルクローズ）。
-/// let buf = b"GET /static/../secret HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /static/../secret HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -624,7 +624,7 @@ pub async fn try_handle_static(head: &RequestHead, config: &StaticFilesConfig) -
 /// let config = StaticFilesConfig::builder("/static", &dir).build().unwrap();
 ///
 /// let ParseOutcome::Complete { head, .. } =
-///     parse_request_head(b"HEAD /static/a.txt HTTP/1.1\r\n\r\n").unwrap() else { unreachable!() };
+///     parse_request_head(b"HEAD /static/a.txt HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() else { unreachable!() };
 /// let response = try_handle_static_head(&head, &config).await.unwrap();
 /// assert_eq!(response.status, 200);
 /// assert_eq!(response.body.len(), 5); // `Content-Length: 5` の元になる
@@ -862,7 +862,7 @@ mod tests {
     async fn falls_through_when_prefix_does_not_match() {
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /api/todos HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /api/todos HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -871,7 +871,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("index.html", b"hi");
         let config = config_for(&dir);
-        let head = head_from(b"POST /static/index.html HTTP/1.1\r\n\r\n");
+        let head = head_from(b"POST /static/index.html HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -903,8 +903,8 @@ mod tests {
                 "/static//app.js",
                 "/api",
             ] {
-                let get = head_from(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes());
-                let head = head_from(format!("HEAD {path} HTTP/1.1\r\n\r\n").as_bytes());
+                let get = head_from(format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes());
+                let head = head_from(format!("HEAD {path} HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes());
                 let want = try_handle_static(&get, &config).await;
                 let got = try_handle_static_head(&head, &config).await;
                 assert_eq!(
@@ -921,14 +921,16 @@ mod tests {
         let dir = TempDir::new();
         dir.write("a.txt", b"hi");
         let config = config_for(&dir);
-        let head = head_from(b"HEAD /static/a.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"HEAD /static/a.txt HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
         for method in ["get", "Get", "head", "Head"] {
-            let h = head_from(format!("{method} /static/a.txt HTTP/1.1\r\n\r\n").as_bytes());
+            let h =
+                head_from(format!("{method} /static/a.txt HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes());
             assert!(try_handle_static(&h, &config).await.is_none(), "{method}");
         }
         for method in ["GET", "POST", "head", "Head"] {
-            let h = head_from(format!("{method} /static/a.txt HTTP/1.1\r\n\r\n").as_bytes());
+            let h =
+                head_from(format!("{method} /static/a.txt HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes());
             assert!(
                 try_handle_static_head(&h, &config).await.is_none(),
                 "{method}"
@@ -943,7 +945,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("app.js", b"console.log('hi')");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/app.js HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/app.js HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -958,7 +960,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("index.html", b"<h1>root</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -970,7 +972,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("docs/index.html", b"<h1>docs</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/docs HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/docs HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -984,7 +986,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("docs/index.html", b"<h1>docs</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/docs/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/docs/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -996,7 +998,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("index.html", b"<h1>root</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1008,7 +1010,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("docs/index.html", b"<h1>docs</h1>");
         let config = StaticFilesConfig::builder("/", dir.path()).build().unwrap();
-        let head = head_from(b"GET /docs/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /docs/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1020,7 +1022,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("app.js", b"console.log('hi')");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/app.js/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/app.js/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1031,7 +1033,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("docs/index.html", b"<h1>docs</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/docs// HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/docs// HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1042,7 +1044,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("index.html", b"<h1>root</h1>");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static// HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static// HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1053,7 +1055,7 @@ mod tests {
         let dir = TempDir::new();
         std::fs::create_dir_all(dir.path().join("empty")).unwrap();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/empty/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/empty/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1075,7 +1077,7 @@ mod tests {
             std::fs::canonicalize(outside.path()).unwrap()
         );
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/escape/ HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/escape/ HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1086,7 +1088,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("data.unknownext", b"binary");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/data.unknownext HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/data.unknownext HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1102,7 +1104,7 @@ mod tests {
             .max_file_bytes(16)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/exact.bin HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/exact.bin HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1114,7 +1116,7 @@ mod tests {
     async fn rejects_literal_dotdot_segment() {
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/../secret HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/../secret HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1123,7 +1125,7 @@ mod tests {
     async fn rejects_dotdot_in_middle_segment() {
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/a/../../b HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/a/../../b HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1135,7 +1137,7 @@ mod tests {
         // （バイパスではなく通常の未検出、モジュール冒頭 doc の「正規化しない」方針）。
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/%2e%2e/secret HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/%2e%2e/secret HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1145,7 +1147,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("a/b.txt", b"x");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/a//b.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/a//b.txt HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1171,7 +1173,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write(".env", b"SECRET=leak");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/.env HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/.env HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1183,7 +1185,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write(".git/config", b"[core]\n");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/.git/config HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/.git/config HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1192,7 +1194,7 @@ mod tests {
     async fn missing_file_returns_404() {
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1202,7 +1204,7 @@ mod tests {
         let dir = TempDir::new();
         std::fs::create_dir_all(dir.path().join("empty")).unwrap();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/empty HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/empty HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1215,7 +1217,7 @@ mod tests {
             .max_file_bytes(16)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/big.bin HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/big.bin HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1226,7 +1228,7 @@ mod tests {
         let target = dir.write("real.txt", b"hello");
         test_symlink_file(&target, &dir.path().join("link.txt"));
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/link.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/link.txt HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1247,7 +1249,7 @@ mod tests {
             std::fs::canonicalize(&target).unwrap()
         );
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/escape.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/escape.txt HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1261,7 +1263,7 @@ mod tests {
         let dir = TempDir::new();
         dir.write("manifest.webmanifest", b"{}");
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/manifest.webmanifest HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/manifest.webmanifest HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1278,7 +1280,7 @@ mod tests {
             .mime("custom", "application/x-custom")
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/file.custom HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/file.custom HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1294,7 +1296,7 @@ mod tests {
             .mime("json", "application/geo+json")
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/geo.json HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/geo.json HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         let text = String::from_utf8(response.serialize(false)).unwrap();
@@ -1309,7 +1311,7 @@ mod tests {
             .mime("custom", "application/x-custom")
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/FILE.CUSTOM HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/FILE.CUSTOM HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         let text = String::from_utf8(response.serialize(false)).unwrap();
@@ -1407,7 +1409,7 @@ mod tests {
             std::fs::canonicalize(outside.path()).unwrap()
         );
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/escape-dir HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/escape-dir HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
@@ -1430,7 +1432,7 @@ mod tests {
         // フルパスへも反映されることを回帰保証する（イシュー #680）。
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/C:/anything HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/C:/anything HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
         // ステータス行・ヘッダ・ボディの網羅的検証（AGENTS.md「アサーション
@@ -1450,7 +1452,7 @@ mod tests {
         // 回帰保証を追加する（イシュー #680）。
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/..\\..\\secret HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/..\\..\\secret HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
         // ステータス行・ヘッダ・ボディの網羅的検証（AGENTS.md「アサーション
@@ -1495,7 +1497,7 @@ mod tests {
         assert!(std::fs::canonicalize(&link).is_ok());
 
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/safe-link HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/safe-link HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
         // ステータス行・ヘッダ・ボディの網羅的検証（AGENTS.md「アサーション
@@ -1536,7 +1538,7 @@ mod tests {
         // （イシュー #680）。
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/CON HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/CON HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
         // ステータス行・ヘッダ・ボディの網羅的検証（AGENTS.md「アサーション
@@ -1556,7 +1558,7 @@ mod tests {
         // （後方互換の回帰ガード）。
         let dir = TempDir::new();
         let config = config_for(&dir);
-        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 404);
     }
@@ -1568,7 +1570,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/does-not-exist.txt HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -1580,7 +1582,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /healthz HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /healthz HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -1593,7 +1595,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/app.js HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/app.js HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let response = try_handle_static(&head, &config).await.unwrap();
         assert_eq!(response.status, 200);
@@ -1608,7 +1610,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/../secret HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/../secret HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -1621,7 +1623,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/.env HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/.env HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -1634,7 +1636,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"GET /static/big.bin HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /static/big.bin HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 
@@ -1647,7 +1649,7 @@ mod tests {
             .fallthrough_on_miss(true)
             .build()
             .unwrap();
-        let head = head_from(b"POST /static/index.html HTTP/1.1\r\n\r\n");
+        let head = head_from(b"POST /static/index.html HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
     }
 }

@@ -210,13 +210,13 @@ fn parse(raw: String) -> RequestHead {
 
 fn head_bearer(token: &str) -> RequestHead {
     parse(format!(
-        "GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n"
     ))
 }
 
 fn head_dpop(token: &str, proof: &str) -> RequestHead {
     parse(format!(
-        "GET / HTTP/1.1\r\nAuthorization: DPoP {token}\r\nDPoP: {proof}\r\n\r\n"
+        "GET / HTTP/1.1\r\nHost: h\r\nAuthorization: DPoP {token}\r\nDPoP: {proof}\r\n\r\n"
     ))
 }
 

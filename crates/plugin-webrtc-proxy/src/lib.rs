@@ -22,7 +22,7 @@
 //! use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
 //! use fandhe_backend_plugin_webrtc_proxy::{ProxyConfig, try_handle_rtc_offer};
 //!
-//! let buf = b"GET /health HTTP/1.1\r\n\r\n";
+//! let buf = b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n";
 //! let head = match parse_request_head(buf).unwrap() {
 //!     ParseOutcome::Complete { head, .. } => head,
 //!     ParseOutcome::Incomplete => unreachable!(),
