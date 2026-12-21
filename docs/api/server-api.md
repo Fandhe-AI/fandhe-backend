@@ -113,7 +113,7 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 | `StreamingResponse::status` | 公開フィールド `pub status: u16` | 応答ステータスコード |
 | `BodyWriter::send` | `async fn (&self, Vec<u8>) -> Result<(), StreamClosed>` | 1 チャンク送出。チャネル満杯時はバックプレッシャで待機。空データはワイヤ無出力 |
 | `BodyWriter::finish` | `async fn (self) -> Result<(), StreamClosed>` | 正常終端。`self` 消費で「finish 後の send」を型で防ぐ |
-| `StreamClosed` | `struct`（`Error` 実装） | 受信側（コアの書き出しループ）終了後の送信を示すエラー |
+| `StreamClosed` | `struct`（`Error` 実装） | 受信側（コアの書き出しループ）終了後の送信を示すエラー。待つ間の相手の切断でも閉じる（次の送信で届く） |
 
 ## 3. 契約・不変条件
 

@@ -21,6 +21,11 @@
 
 ### Changed
 
+- `fandhe-backend-core`: ストリーミング応答で次のチャンクを待つ間も、相手の切断を見るようになりました（#1424）。
+  読み取りエラーはすぐ、EOF はチャンクが 1 秒（`PEER_CLOSED_GRACE`）来なければ応答を打ち切ります（終端チャンクは送らず `on_response` も呼びません）。
+  producer の次の `send` / `finish` が `StreamClosed` になり、`max_connections` の枠も早く空きます。
+  影響: 送信側だけを閉じるクライアントで、producer が 1 秒以上止まる応答は打ち切られます。
+  パイプライン化された次の要求が届いた後は、その応答の間は切断を見ません（理由は `docs/design/streaming-peer-close.md`）。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-graphql`: `POST /graphql` は `Content-Type` が
   `application/json`（`; charset=...` 等のパラメータ可・大文字小文字不問）のちょうど 1 件でない要求を
   415 で拒否するようになりました（欠落・重複を含む）。あわせて `variables` が配列・文字列・数値・真偽値の

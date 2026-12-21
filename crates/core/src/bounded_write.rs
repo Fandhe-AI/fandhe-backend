@@ -7,7 +7,8 @@
 //!   書き終わらなかったときに初めて決める
 //! - ストリーミング応答: [`DeadlineWriter`]。期限は接続の残り生存期間そのもの（猶予なし）。開始時に決め、
 //!   全ての書き込みと次のチャンクの待ちで共有する。
-//!   加えて、1 回の待ちにも [`DEFAULT_WRITE_TIMEOUT`] の上限を付ける（[`DeadlineWriter`] の doc）
+//!   加えて、1 回の待ちにも [`DEFAULT_WRITE_TIMEOUT`] の上限を付ける（[`DeadlineWriter`] の doc）。
+//!   次のチャンクを待つ間は相手の切断も見る（[`PeerWatch`]）
 
 use std::future::Future;
 use std::io;
@@ -15,10 +16,19 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tokio::io::AsyncWrite;
+use fandhe_backend_http::buffer::RecvBuffer;
+use fandhe_backend_http::connection::wait_for_request_start;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, Sleep};
 
 use crate::server::{DEFAULT_WRITE_TIMEOUT, deadline_after};
+
+/// 相手が読み取り側を閉じた（EOF）後、次のチャンクを待つ 1 回あたりの上限。
+///
+/// EOF は全て閉じた場合も送信側だけ閉じた場合も同じに見えるため、すぐには打ち切らない。
+/// この間にチャンクが来れば応答を続け、来なければ切断とみなして閉じる
+/// （`docs/design/streaming-peer-close.md`）。
+pub(crate) const PEER_CLOSED_GRACE: Duration = Duration::from_secs(1);
 
 /// まとめて送る応答の書き込み全体に許す時間。
 ///
@@ -79,7 +89,8 @@ where
 /// - 1 回の待ちの上限（[`DEFAULT_WRITE_TIMEOUT`]。期限の前でも終える）:
 ///   - 書き込みと flush（`resets_on_progress` が `false`）: 開始からの時間
 ///   - 書き込みと flush（`true`）: 1 バイトも書けない時間。書けたら数え直す
-///   - 次のチャンクの待ち（[`Self::wait`]）: 待ち始めてからの時間
+///   - 次のチャンクの待ち（[`Self::wait_watching_peer`]）: 待ち始めてからの時間。相手の EOF を見た後は
+///     [`PEER_CLOSED_GRACE`]
 pub(crate) struct DeadlineWriter<'a, S> {
     stream: &'a mut S,
     sleep: Pin<&'a mut Sleep>,
@@ -137,6 +148,7 @@ impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
     /// `fut` を待つ。期限か、待ち始めてから [`DEFAULT_WRITE_TIMEOUT`] に達したら `None`。
     ///
     /// `fut` が常に Ready だと `sleep` は poll されないため、待つ前に時刻も比べる。
+    #[cfg(test)]
     pub(crate) async fn wait<F: Future>(&mut self, fut: F) -> Option<F::Output> {
         let now = Instant::now();
         if now >= self.deadline {
@@ -152,6 +164,84 @@ impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
         })
         .await
     }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> DeadlineWriter<'_, S> {
+    /// [`Self::wait`] と同じく `fut` を待ちつつ、`fut` が Pending の間は相手の切断も見る。
+    ///
+    /// - `fut` が Ready なら読み取りは 1 回も poll しない
+    /// - 読み取りエラー: すぐ `None`
+    /// - EOF: 上限を [`PEER_CLOSED_GRACE`] に縮める（以後の待ちも同じ。[`PeerWatch`]）
+    /// - バイトが届いた: `watch.buf` に残し、この応答の間は以後読まない
+    pub(crate) async fn wait_watching_peer<F: Future>(
+        &mut self,
+        fut: F,
+        watch: &mut PeerWatch<'_>,
+    ) -> Option<F::Output> {
+        let now = Instant::now();
+        if now >= self.deadline {
+            return None;
+        }
+        let mut until = stall_limit(now, Some(DEFAULT_WRITE_TIMEOUT), self.deadline);
+        if watch.state == PeerState::Closed {
+            until = until.min(now + PEER_CLOSED_GRACE);
+        }
+        let mut fut = std::pin::pin!(fut);
+        let stream = &mut *self.stream;
+        let mut sleep = self.sleep.as_mut();
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(output) = fut.as_mut().poll(cx) {
+                return Poll::Ready(Some(output));
+            }
+            if watch.state == PeerState::Watching {
+                if watch.buf.unread().is_empty() {
+                    let mut read =
+                        std::pin::pin!(wait_for_request_start(&mut *stream, &mut *watch.buf));
+                    match read.as_mut().poll(cx) {
+                        Poll::Ready(Ok(true)) => watch.state = PeerState::Sending,
+                        Poll::Ready(Ok(false)) => {
+                            watch.state = PeerState::Closed;
+                            until = until.min(Instant::now() + PEER_CLOSED_GRACE);
+                        }
+                        Poll::Ready(Err(_)) => return Poll::Ready(None),
+                        Poll::Pending => {}
+                    }
+                } else {
+                    watch.state = PeerState::Sending;
+                }
+            }
+            poll_until(sleep.as_mut(), until, cx).map(|()| None)
+        })
+        .await
+    }
+}
+
+/// 1 つの応答の間、相手の読み取り側を見る状態。
+///
+/// 見るのは `buf` の未読が空の間だけ。読むのは 1 回に 1 チャンクで、届いたバイトは解釈せず `buf` に残し、
+/// 応答の後で次の要求として読む。
+pub(crate) struct PeerWatch<'a> {
+    buf: &'a mut RecvBuffer,
+    state: PeerState,
+}
+
+impl<'a> PeerWatch<'a> {
+    pub(crate) fn new(buf: &'a mut RecvBuffer) -> Self {
+        Self {
+            buf,
+            state: PeerState::Watching,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerState {
+    /// 読み取りを見る。
+    Watching,
+    /// 次の要求のバイトが届いた。この応答の間は読まない（切断は見えない）。
+    Sending,
+    /// EOF を見た。再び読まない（EOF の後の読み取りは即座に返り続けるため）。
+    Closed,
 }
 
 /// `since` から `stall` 進まなければ終える時刻。`deadline` より後にはしない。
@@ -256,7 +346,7 @@ mod tests {
     use std::pin::pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use tokio::io::{AsyncRead, ReadBuf};
+    use tokio::io::ReadBuf;
 
     const SEC: Duration = Duration::from_secs(1);
     /// 上限が効かないときに、止まらずに失敗させるための仮想時間の上限。
@@ -1286,5 +1376,138 @@ mod tests {
             assert!(got.elapsed >= lifetime / 2, "{:?}", got.elapsed);
             assert_cut(&app, &got, version);
         }
+    }
+
+    /// 読み取りの台本。
+    enum Read {
+        Pending,
+        Eof,
+        Error,
+        Data(&'static [u8]),
+    }
+
+    /// 読みは台本どおり、書きは全て受け取る。
+    struct Scripted {
+        read: Read,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl AsyncRead for Scripted {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            match std::mem::replace(&mut self.read, Read::Pending) {
+                Read::Pending => Poll::Pending,
+                Read::Eof => {
+                    self.read = Read::Eof;
+                    Poll::Ready(Ok(()))
+                }
+                Read::Error => Poll::Ready(Err(io::ErrorKind::ConnectionReset.into())),
+                Read::Data(bytes) => {
+                    buf.put_slice(bytes);
+                    Poll::Ready(Ok(()))
+                }
+            }
+        }
+    }
+
+    impl AsyncWrite for Scripted {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// `fut` を相手の台本つきで待つ。(結果, 経過時間, 読み取りの回数, 残った未読)
+    async fn watch_once<F: Future>(
+        read: Read,
+        fut: F,
+    ) -> (Option<F::Output>, Duration, usize, Vec<u8>) {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut peer = Scripted {
+            read,
+            reads: Arc::clone(&reads),
+        };
+        let mut sleep = pin!(tokio::time::sleep(5_000 * SEC));
+        let now = std::time::Instant::now();
+        let mut out = DeadlineWriter::new(&mut peer, sleep.as_mut(), now, 300 * SEC, false);
+        let mut buf = RecvBuffer::new();
+        let mut watch = PeerWatch::new(&mut buf);
+        let started = Instant::now();
+        let got = out.wait_watching_peer(fut, &mut watch).await;
+        let elapsed = started.elapsed();
+        (
+            got,
+            elapsed,
+            reads.load(Ordering::SeqCst),
+            buf.unread().to_vec(),
+        )
+    }
+
+    /// 待つものがすぐ Ready なら、読み取りには触れない。
+    #[tokio::test(start_paused = true)]
+    async fn watching_never_reads_while_the_wait_is_ready() {
+        let (got, elapsed, reads, _) = watch_once(Read::Eof, std::future::ready(7)).await;
+        assert_eq!(got, Some(7));
+        assert_eq!(elapsed, Duration::ZERO);
+        assert_eq!(reads, 0);
+    }
+
+    /// EOF の後は待ちの上限が猶予に縮む。読み取りは 1 回だけ。猶予の中に来れば続ける。
+    #[tokio::test(start_paused = true)]
+    async fn eof_shortens_the_wait_to_the_grace() {
+        let (got, elapsed, reads, _) = watch_once(Read::Eof, std::future::pending::<()>()).await;
+        assert_eq!(got, None);
+        assert_eq!(elapsed, PEER_CLOSED_GRACE);
+        assert_eq!(reads, 1);
+
+        let late = async {
+            tokio::time::sleep(PEER_CLOSED_GRACE / 2).await;
+            9
+        };
+        let (got, elapsed, reads, _) = watch_once(Read::Eof, late).await;
+        assert_eq!(got, Some(9));
+        assert_eq!(elapsed, PEER_CLOSED_GRACE / 2);
+        assert_eq!(reads, 1);
+    }
+
+    /// 読み取りエラーは待たずに打ち切る。
+    #[tokio::test(start_paused = true)]
+    async fn read_error_ends_the_wait_at_once() {
+        let (got, elapsed, _, _) = watch_once(Read::Error, std::future::pending::<()>()).await;
+        assert_eq!(got, None);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 次の要求のバイトは `buf` に残し、以後は読まず、待ちの上限は変えない。
+    #[tokio::test(start_paused = true)]
+    async fn arriving_bytes_stay_in_the_buffer_and_stop_the_watch() {
+        let slow = async {
+            tokio::time::sleep(5 * SEC).await;
+            1
+        };
+        let (got, elapsed, reads, unread) = watch_once(Read::Data(b"GET"), slow).await;
+        assert_eq!(got, Some(1));
+        assert_eq!(elapsed, 5 * SEC);
+        assert_eq!(reads, 1);
+        assert_eq!(unread, b"GET");
+
+        let (got, elapsed, _, _) = watch_once(Read::Pending, std::future::pending::<()>()).await;
+        assert_eq!(got, None);
+        assert_eq!(elapsed, DEFAULT_WRITE_TIMEOUT);
     }
 }
