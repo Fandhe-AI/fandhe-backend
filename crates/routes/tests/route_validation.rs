@@ -1,4 +1,4 @@
-//! 静的ルート登録時の path 検査（`try_route` / `try_route_async` / `route` / `route_async`）の
+//! 静的ルート登録時の path 検査（`try_route` / `try_route_async` / `try_route_streaming_erased` / `route` / `route_async`）の
 //! 統合テスト。
 
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
@@ -139,4 +139,53 @@ async fn route_registers_literally_without_validation_in_release() {
     let router = Router::new().route("GET", "/users/{id}", ok_handler);
     let res = router.dispatch(&head("GET", "/users/{id}"), &[]).await;
     assert_empty_200(&res, "GET /users/{id}");
+}
+
+fn streaming_stub() -> fandhe_backend_routes::StreamingRouteHandler {
+    Box::new(|_h, _p, _b| Box::new(()))
+}
+
+#[test]
+fn try_route_streaming_erased_rejects_invalid_paths() {
+    let cases = [
+        ("", RoutePathError::MissingLeadingSlash),
+        ("health", RoutePathError::MissingLeadingSlash),
+        ("/users/{id}", RoutePathError::PatternSyntax),
+        ("/a/}", RoutePathError::PatternSyntax),
+        ("/a?x=1", RoutePathError::QueryOrFragment),
+        ("/a#frag", RoutePathError::QueryOrFragment),
+        ("{x}?", RoutePathError::MissingLeadingSlash),
+        ("/{x}?", RoutePathError::PatternSyntax),
+    ];
+    for (path, expected) in cases {
+        let router = Router::new().try_route_streaming_erased("GET", path, streaming_stub());
+        assert_eq!(err_of(router), expected, "path = {path:?}");
+    }
+}
+
+#[test]
+fn try_route_streaming_erased_accepts_reachable_paths() {
+    let mut router = Router::new();
+    for (method, path) in [
+        ("GET", "/"),
+        ("GET", "/a//b"),
+        ("GET", "/dir/"),
+        ("OPTIONS", "*"),
+    ] {
+        router = router
+            .try_route_streaming_erased(method, path, streaming_stub())
+            .ok()
+            .unwrap();
+    }
+    for (method, target) in [
+        ("GET", "/"),
+        ("GET", "/a//b"),
+        ("GET", "/dir/"),
+        ("OPTIONS", "*"),
+    ] {
+        let payload = router
+            .dispatch_streaming(&head(method, target), &[])
+            .unwrap_or_else(|| panic!("{method} {target}"));
+        assert!(payload.downcast::<()>().is_ok(), "{method} {target}");
+    }
 }
