@@ -124,8 +124,8 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
 ///
 /// - 猶予: 応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ `min(この値, max_connection_lifetime)`
 ///   に広げる。まとめて送る応答とストリーミング応答で共通
-/// - 進まないときの上限: ストリーミング応答では、1 回の書き込み・flush で 1 バイトも書けない時間と、次のチャンクを
-///   待つ時間がこの値に達したら、期限の前でも接続を閉じる
+/// - 1 回の待ちの上限: ストリーミング応答では、書き込み 1 回と flush の時間（[`Server::streaming_write_resets_on_progress`]
+///   が `true` のときは 1 バイトも書けない時間）と、次のチャンクを待つ時間がこの値に達したら、期限の前でも接続を閉じる
 pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 1 接続あたりの総生存期間の既定上限（リソース枯渇 DoS 対策）。
@@ -256,16 +256,15 @@ pub trait Handler: Send + Sync {
     /// （[`Server::max_connection_lifetime`]、既定 300 秒）で、残りが少ないときも
     /// `min(30 秒, max_connection_lifetime)` は残す。
     ///
-    /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込みと flush は 30 秒の間に
-    /// 1 バイトも書けないとき（少しでも書けたら数え直す）、次のチャンクの待ちは 30 秒 `send` / `finish` が来ないときに
-    /// 達する。SSE のハートビートや long-poll のようにイベントがまばらな producer は、30 秒未満の間隔で
-    /// `BodyWriter::send(Vec::new())` を呼ぶ（空チャンクはワイヤへ無出力）。
+    /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
+    /// flush は開始から 30 秒（[`Server::streaming_write_resets_on_progress`] が `true` のときは、30 秒の間に 1 バイトも
+    /// 書けないとき）、次のチャンクの待ちは 30 秒 `send` / `finish` が来ないときに達する。SSE のハートビートや long-poll の
+    /// ようにイベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())` を呼ぶ（空チャンクはワイヤへ無出力）。
     ///
     /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
     /// 接続の終了で示すため、切れた本文を相手は見分けられない。
     ///
-    /// 期限まで接続の枠（[`Server::max_connections`]）を使うのは、進み続ける応答だけ。SSE のように長く続ける応答では
-    /// `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
+    /// SSE のように長く続ける応答では `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。
     ///
     /// ```
     /// use fandhe_backend_core::server::Handler;
@@ -442,6 +441,8 @@ pub struct Server {
     read_timeout: Duration,
     linger_timeout: Duration,
     linger_max_bytes: usize,
+    /// [`Server::streaming_write_resets_on_progress`]。
+    streaming_write_resets_on_progress: bool,
     keep_alive_enabled: bool,
     /// graceful shutdown（[`BoundServer::run_until`]）の in-flight 完了待ち
     /// 上限（イシュー #313）。既定は `DEFAULT_SHUTDOWN_GRACE_PERIOD`。
@@ -585,12 +586,14 @@ pub struct ServerLimits {
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
-    /// 応答の送信の猶予の上限と、ストリーミング応答で進まないときの上限（固定値。設定 API なし）。
+    /// 応答の送信の猶予の上限と、ストリーミング応答の 1 回の待ちの上限（固定値。設定 API なし）。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
     /// ストリーミング応答の既定チャネル容量（固定値。設定 API なし）。
     pub streaming_channel_capacity: usize,
+    /// ストリーミング応答の書き込みが進む限り続けるか（[`Server::streaming_write_resets_on_progress`]）。
+    pub streaming_write_resets_on_progress: bool,
 }
 
 impl Default for Server {
@@ -610,6 +613,7 @@ impl Default for Server {
             read_timeout: DEFAULT_READ_TIMEOUT,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
+            streaming_write_resets_on_progress: false,
             keep_alive_enabled: true,
             shutdown_grace_period: DEFAULT_SHUTDOWN_GRACE_PERIOD,
             diagnostics: std::sync::Arc::new(crate::diagnostics::StderrDiagnostics),
@@ -660,6 +664,7 @@ impl Server {
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
             streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
+            streaming_write_resets_on_progress: self.streaming_write_resets_on_progress,
         }
     }
 
@@ -827,6 +832,30 @@ impl Server {
     #[must_use]
     pub fn linger_timeout(mut self, timeout: Duration) -> Self {
         self.linger_timeout = timeout;
+        self
+    }
+
+    /// ストリーミング応答の書き込みを、進む限り続けるかを設定する（既定 `false`）。
+    ///
+    /// - `false`: 書き込み 1 回（ヘッド・チャンク 1 つ・終端）と flush は、開始から 30 秒と応答全体の期限までの
+    ///   残りの短い方で打ち切る
+    /// - `true`: 書き込み 1 回ごとの 30 秒を外し、30 秒の間に 1 バイトも書けないときと、応答全体の期限で打ち切る。
+    ///   少しずつ受け取る相手にも、大きなチャンクを送り切れる
+    ///
+    /// `true` にすると、少しずつ受け取り続ける接続は応答全体の期限（[`Server::max_connection_lifetime`] の残り）まで
+    /// [`Server::max_connections`] の枠を使う。生存期間を伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
+    /// 次のチャンクの待ち（30 秒）と、まとめて送る応答には影響しない。
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert!(!Server::new().limits().streaming_write_resets_on_progress);
+    /// let server = Server::new().streaming_write_resets_on_progress(true);
+    /// assert!(server.limits().streaming_write_resets_on_progress);
+    /// ```
+    #[must_use]
+    pub fn streaming_write_resets_on_progress(mut self, enabled: bool) -> Self {
+        self.streaming_write_resets_on_progress = enabled;
         self
     }
 
@@ -2718,6 +2747,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     sleep.as_mut(),
                     connection_started_at,
                     server.max_connection_lifetime,
+                    server.streaming_write_resets_on_progress,
                 ),
                 streaming,
                 &request.head,
@@ -2864,7 +2894,7 @@ struct StreamingCompletion {
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0（上の 2 項を除く）: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
-///   共有する。チャンクごとには延ばさない。1 回の待ちが進まずに `DEFAULT_WRITE_TIMEOUT` に達したときも含め、
+///   共有する。チャンクごとには延ばさない。1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、
 ///   超過・書き込みエラーは即クローズする
 ///
 /// # 戻り値
