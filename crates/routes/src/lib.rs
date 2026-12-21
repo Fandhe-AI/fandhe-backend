@@ -441,7 +441,7 @@ impl Router {
             && let Err(e) = validate_static_path(path)
         {
             panic!(
-                "Router::route に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
+                "Router::route / route_async に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
             );
         }
     }

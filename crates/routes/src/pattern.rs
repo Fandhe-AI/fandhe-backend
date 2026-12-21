@@ -345,7 +345,11 @@ pub(crate) fn matches(segments: &[Segment], path: &str) -> bool {
 /// バイト長を積算したオフセットから `path` を切り出した残りパス全体（`/` を含む）。
 /// 前提を満たさない入力に対しては、束縛できた分だけを返す（panic しない）。
 pub(crate) fn bind<'a>(segments: &'a [Segment], path: &'a str) -> PathParams<'a> {
-    let mut params = Vec::with_capacity(segments.len());
+    let capacity = segments
+        .iter()
+        .filter(|s| matches!(s, Segment::Param(_) | Segment::Wildcard(_)))
+        .count();
+    let mut params = Vec::with_capacity(capacity);
     if let Some(mut values) = target_segments(path) {
         // 先頭 `/` の 1 バイト分から、各セグメント長 + 区切り `/` を積算する。
         let mut start = 1usize;
