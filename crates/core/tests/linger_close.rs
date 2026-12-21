@@ -18,6 +18,8 @@ const MAX_BODY_BYTES: usize = 256 * 1024;
 const GUARD: Duration = Duration::from_secs(20);
 /// 413 の到達を見るテストの読み捨て時間。遅い CI でも時間の上限に掛からない長さにする。
 const AMPLE_LINGER: Duration = Duration::from_secs(15);
+/// 停止の確認で 1 回の接続試行を待つ上限。
+const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
 type Running = (
     SocketAddr,
@@ -33,6 +35,18 @@ async fn start(server: Server) -> Running {
         let _ = stopped.await;
     }));
     (addr, stop, task)
+}
+
+/// 停止が新しい接続の拒否として見えるまで待つ。
+///
+/// 1 回の試行は [`PROBE_TIMEOUT`] で打ち切る。Windows では拒否された接続の失敗が返るまで約 2 秒かかり、
+/// 試行を打ち切らないと grace の短いテストで要求の送信が grace の後になる。
+async fn wait_until_refused(addr: SocketAddr) {
+    let deadline = Instant::now() + GUARD;
+    while TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok() {
+        assert!(Instant::now() < deadline, "停止が見えない");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 fn connect(addr: SocketAddr) -> TcpStream {
@@ -504,12 +518,7 @@ async fn upgrade_after_shutdown_gets_the_complete_503_with_unread_input() {
     .await
     .unwrap();
     let _ = stop.send(());
-    // 停止が新しい接続の拒否として見えるまで待つ。
-    let deadline = Instant::now() + GUARD;
-    while TcpStream::connect(addr).is_ok() {
-        assert!(Instant::now() < deadline, "停止が見えない");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    wait_until_refused(addr).await;
     tokio::task::spawn_blocking(move || {
         for (round, stream) in streams.into_iter().enumerate() {
             let bytes = pipeline_on(stream, UPGRADE_REQUEST)
@@ -549,11 +558,7 @@ async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
     .unwrap();
     let started = Instant::now();
     let _ = stop.send(());
-    let deadline = Instant::now() + GUARD;
-    while TcpStream::connect(addr).is_ok() {
-        assert!(Instant::now() < deadline, "停止が見えない");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    wait_until_refused(addr).await;
     // 503 を EOF まで読んだ後も接続を開いたままにし、サーバを読み捨ての待ちに置く。
     let stream = tokio::task::spawn_blocking(move || {
         let mut stream = stream;
@@ -563,6 +568,11 @@ async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
         let mut out = Vec::new();
         stream.read_to_end(&mut out).unwrap();
         assert_empty_error("503", "503", out);
+        // EOF が grace の前に届いたなら、サーバは grace の前に FIN を送って読み捨てに入っている。
+        assert!(
+            started.elapsed() < grace,
+            "503 の EOF が grace の後に届いた"
+        );
         stream
     })
     .await
