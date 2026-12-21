@@ -39,19 +39,51 @@ pub struct OutboxEvent {
 
 /// [`OutboxStore`] 操作の失敗理由。
 ///
-/// 現時点ではテナントコンテキスト欠落のみを区別する。PostgreSQL 実装が
-/// 追加する接続エラー等は、利用側サービスが独自のエラー型でラップして
-/// 扱う想定（本 enum に他クレートから variant を追加することはできない
-/// ため。本クレートは実装を確定しない、§4・§9「対象外」）。
+/// 表示は固定文言で、接続情報などの詳細を含まない。原因は実装側が機密を除いてログに
+/// 記録してから返すこと。`#[non_exhaustive]` のため、`match` には `_` の腕が要る。
+///
+/// ```
+/// use fandhe_backend_plugin_hub_wiring::outbox::OutboxError;
+///
+/// let e = OutboxError::Storage;
+/// assert_eq!(e.to_string(), "Outbox の保存先の操作に失敗しました");
+/// match e {
+///     OutboxError::Storage | OutboxError::MissingOrgId => {}
+///     _ => {}
+/// }
+/// ```
+///
+/// 外部 crate から `_` の腕なしで網羅するとコンパイルできない。
+///
+/// ```compile_fail
+/// use fandhe_backend_plugin_hub_wiring::outbox::OutboxError;
+///
+/// let e = OutboxError::Storage;
+/// match e {
+///     OutboxError::Storage | OutboxError::MissingOrgId => {}
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutboxError {
     /// `org_id` が指定されない、または空文字列（テナントコンテキスト欠落）。
     /// [`OutboxStore::list_for_org`] はこの場合エラーではなく空集合
-    /// （`Ok(vec![])`）を返す契約のため、本 variant は
-    /// [`InMemoryOutboxStore`] では未使用（将来の PostgreSQL 実装が
-    /// 接続前検証で使う余地を残すために定義のみ行う）。
+    /// （`Ok(vec![])`）を返す契約のため、[`InMemoryOutboxStore`] では未使用。
     MissingOrgId,
+    /// 保存先の操作に失敗した（接続断・タイムアウト等）。原因は持たない。
+    Storage,
 }
+
+impl std::fmt::Display for OutboxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingOrgId => f.write_str("org_id が指定されていません"),
+            Self::Storage => f.write_str("Outbox の保存先の操作に失敗しました"),
+        }
+    }
+}
+
+impl std::error::Error for OutboxError {}
 
 /// Outbox（追記専用イベントログ）ストレージ抽象。
 ///
@@ -62,13 +94,17 @@ pub trait OutboxStore: Send + Sync {
     /// テナントスコープ済みイベントを追記する。
     /// 実装は「業務書き込みと同一トランザクション」で呼ばれることを想定する
     /// （§5.3）。
+    ///
+    /// `Err(OutboxError::Storage)` は「イベントが記録されていない」を意味する。
+    /// 呼び出し側は成功とみなさない。
     fn enqueue(&self, event: OutboxEvent) -> Result<(), OutboxError>;
 
     /// 指定テナントのイベントのみを返す。
     ///
     /// `org_id` が `None` の場合は常に空集合を返す（テナントコンテキスト
     /// 欠落時のフェイルクローズ、§7「クエリ規約」。PostgreSQL 実装は
-    /// クエリを発行する前に空集合を返すこと）。
+    /// クエリを発行する前に空集合を返すこと。保存先が使えなくても `Err` にしない）。
+    /// 保存先の失敗は `Err(OutboxError::Storage)` で返し、部分的な結果を `Ok` で返さない。
     fn list_for_org(&self, org_id: Option<&str>) -> Result<Vec<OutboxEvent>, OutboxError>;
 }
 
@@ -176,6 +212,51 @@ mod tests {
             event_type: "consent_revoked".to_string(),
             payload: "{}".to_string(),
         }
+    }
+
+    /// 常に保存先の失敗を返すストア。
+    struct AlwaysFails;
+
+    impl OutboxStore for AlwaysFails {
+        fn enqueue(&self, _: OutboxEvent) -> Result<(), OutboxError> {
+            Err(OutboxError::Storage)
+        }
+
+        fn list_for_org(&self, _: Option<&str>) -> Result<Vec<OutboxEvent>, OutboxError> {
+            Err(OutboxError::Storage)
+        }
+    }
+
+    fn roundtrip(store: &dyn OutboxStore) -> Result<(), Box<dyn std::error::Error>> {
+        store.enqueue(event("evt-1", "org-a"))?;
+        store.list_for_org(Some("org-a"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn store_errors_propagate_from_enqueue_and_list() {
+        assert_eq!(
+            AlwaysFails.enqueue(event("evt-1", "org-a")),
+            Err(OutboxError::Storage)
+        );
+        assert_eq!(
+            AlwaysFails.list_for_org(Some("org-a")),
+            Err(OutboxError::Storage)
+        );
+        assert!(roundtrip(&AlwaysFails).is_err());
+        assert!(roundtrip(&InMemoryOutboxStore::new()).is_ok());
+    }
+
+    #[test]
+    fn outbox_error_display_is_fixed_and_has_no_details() {
+        assert_eq!(
+            OutboxError::Storage.to_string(),
+            "Outbox の保存先の操作に失敗しました"
+        );
+        assert_eq!(
+            OutboxError::MissingOrgId.to_string(),
+            "org_id が指定されていません"
+        );
     }
 
     #[test]
