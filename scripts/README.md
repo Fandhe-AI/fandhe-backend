@@ -322,10 +322,11 @@ bash scripts/unsafe-triage.sh
 bash scripts/unsafe-triage.sh --update-baseline
 ```
 
-`crates/*/src`・`crates/*/tests`（`target/` 除外）を走査し、クレート別の `unsafe`
-使用数（`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` の
-実利用パターンのみを対象。コメント中の \`unsafe\` 等の字面誤検知は避ける設計）・
-`#[allow(unsafe_code)]` 使用数を `unsafe-baseline.json` と比較する「ラチェット」方式で
+`crates/*/` の `src`・`tests`・`examples`・`benches` と `build.rs`（`target/` 除外）を走査し、
+クレート別の `unsafe` 使用数（`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` /
+`unsafe {` の実利用パターンのみを対象。コメント中の \`unsafe\` 等の字面誤検知は避ける設計）・
+`unsafe_code` の許可指定数（`allow` / `expect`、`#[..]` と `#![..]`、他 lint との列挙、`cfg_attr` 内、
+複数行、属性内のコメントを含む）を `unsafe-baseline.json` と比較する「ラチェット」方式で
 検知する。
 
 - **増加検知**: いずれかのクレートで baseline より増加していれば `file:line` を報告して

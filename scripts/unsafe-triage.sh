@@ -5,7 +5,8 @@
 # scripts/unsafe-baseline.json と比較する「ラチェット」方式で増加を検知する。許可指定は
 # `allow(unsafe_code)` / `expect(unsafe_code)`（`#[..]`・`#![..]`、他 lint との列挙、空白の揺れ、
 # 複数行、`cfg_attr` 内を含む）で、JSON キー `allow_unsafe_code_count` はこの件数。
-# workspace lint `unsafe_code = "warn"` はこれらで迂回できるため、CI の unsafe-triage ジョブで拾う。あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
+# workspace lint `unsafe_code = "warn"` はこれらで迂回できるため、CI の unsafe-triage ジョブで拾う。
+# あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
 # `publish = false` の member 起点は除く）のソースも同じパターンで数え、
 # scripts/unsafe-deps-baseline.json（クレート名キー、複数版は合算）と比較する。
 # cargo-geiger の used/unused 集計は scripts/dep-impact.sh の情報計測として別に残す。
@@ -111,8 +112,23 @@ scan_lint_allows() {
         for (k = count(buf); k > 0; k--) print start
         pending = 0
     }
+    function strip(line,   out, i, a, b) {
+        out = ""
+        while (1) {
+            if (inblk) {
+                i = index(line, "*/")
+                if (!i) return out
+                line = substr(line, i + 2)
+                inblk = 0
+            }
+            a = index(line, "/*"); b = index(line, "//")
+            if (b > 0 && (a == 0 || b < a)) return out substr(line, 1, b - 1)
+            if (a > 0) { out = out substr(line, 1, a - 1); line = substr(line, a + 2); inblk = 1; continue }
+            return out line
+        }
+    }
     {
-        s = $0
+        s = strip($0)
         gsub(/[ \t\r]/, "", s)
         if (pending) {
             buf = buf s
