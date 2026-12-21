@@ -5,8 +5,8 @@
 //!
 //! body の読み取り・keep-alive 判定・`Content-Length` / `Transfer-Encoding` の意味解釈は
 //! 本モジュールの責務外。`headers()` で同名ヘッダ全件を出現順で取得できる API を提供し、
-//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる（`Host` の重複と形だけは
-//! ここで検査する）。
+//! 重複 `Content-Length` 等の意味検証は呼び出し側ができる構造にとどめる（`Host` の重複・形・
+//! HTTP/1.1 での欠落だけはここで検査する）。
 //!
 //! [`RequestHead`] はヒープアロケーションをヘッダ本数 N に依存しない定数個へ抑えるため、
 //! ヘッド部を 1 個の所有バッファ（`Box<str>`）へコピーし、method / target / 各ヘッダ名・値は
@@ -95,7 +95,7 @@ impl RequestHead {
     /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
     ///
     /// let ParseOutcome::Complete { head, .. } =
-    ///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
+    ///     parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
     /// else { unreachable!() };
     /// assert!(head.extensions().is_empty());
     /// ```
@@ -115,7 +115,7 @@ impl RequestHead {
     /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
     ///
     /// let ParseOutcome::Complete { mut head, .. } =
-    ///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
+    ///     parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
     /// else { unreachable!() };
     /// head.extensions_mut().insert(42_u32).unwrap();
     /// assert_eq!(head.extensions().get::<u32>(), Some(&42));
@@ -200,14 +200,14 @@ impl RequestHead {
     /// ```
     /// use fandhe_backend_http::request::parse_request_head;
     ///
-    /// let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-A: 3\r\n\r\n";
+    /// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B: 2\r\nX-A: 3\r\n\r\n";
     /// let outcome = parse_request_head(buf).unwrap();
     /// let head = match outcome {
     ///     fandhe_backend_http::request::ParseOutcome::Complete { head, .. } => head,
     ///     _ => unreachable!(),
     /// };
     /// let all: Vec<_> = head.headers().collect();
-    /// assert_eq!(all, vec![("X-A", "1"), ("X-B", "2"), ("X-A", "3")]);
+    /// assert_eq!(all, vec![("Host", "h"), ("X-A", "1"), ("X-B", "2"), ("X-A", "3")]);
     /// ```
     pub fn headers(&self) -> impl Iterator<Item = (&str, &str)> {
         self.headers
@@ -412,7 +412,7 @@ pub enum ParseError {
     /// HTTP/1.0・HTTP/1.1 以外のバージョンが指定された。
     UnsupportedVersion,
     /// ヘッダ名・ヘッダ値が構文違反（tchar 違反・制御文字混入・obs-fold 等）、または `Host` が
-    /// 重複しているか `uri-host [":" port]` の形でない（RFC 9112 3.2）。
+    /// 重複しているか `uri-host [":" port]` の形でない、HTTP/1.1 で `Host` がない（RFC 9112 3.2）。
     InvalidHeader,
 }
 
@@ -445,7 +445,8 @@ impl std::error::Error for ParseError {}
 /// - ヘッダ名は tchar のみ（コロン前の空白は tchar 違反として拒否）、値は
 ///   前後の OWS を trim し、trim 後の値に HTAB 以外の制御文字を含まない
 /// - 継続行（obs-fold）は拒否する
-/// - `Host` は高々 1 つで、値は `uri-host [":" port]`（空・IPv6 リテラルも可）。ない要求は受理する
+/// - `Host` は高々 1 つで、値は `uri-host [":" port]`（空・IPv6 リテラルも可）。
+///   HTTP/1.1 では必須（ない要求は `InvalidHeader`）、HTTP/1.0 では任意
 ///
 /// # Examples
 ///
@@ -463,6 +464,21 @@ impl std::error::Error for ParseError {}
 ///     }
 ///     ParseOutcome::Incomplete => unreachable!(),
 /// }
+/// ```
+///
+/// HTTP/1.1 で `Host` がない要求は拒否し、HTTP/1.0 は受理する。
+///
+/// ```
+/// use fandhe_backend_http::request::{parse_request_head, ParseError, ParseOutcome};
+///
+/// assert!(matches!(
+///     parse_request_head(b"GET / HTTP/1.1\r\n\r\n"),
+///     Err(ParseError::InvalidHeader)
+/// ));
+/// assert!(matches!(
+///     parse_request_head(b"GET / HTTP/1.0\r\n\r\n"),
+///     Ok(ParseOutcome::Complete { .. })
+/// ));
 /// ```
 pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
     parse_head_impl(buf, true)
@@ -537,7 +553,7 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
         }
         let line = &header_section[line_range.clone()];
         let (name_rel, value_rel) = parse_header_line(line, spans_checked)?;
-        // 重複した `Host` と不正な値は 400 にする（RFC 9112 3.2）。`Host` がない要求は通す。
+        // 重複した `Host` と不正な値は 400 にする（RFC 9112 3.2）。
         if line[name_rel.clone()].eq_ignore_ascii_case(b"host") {
             if host_seen || !crate::host::is_valid_host(&line[value_rel.clone()]) {
                 return Err(ParseError::InvalidHeader);
@@ -548,6 +564,10 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
             shift_range(&name_rel, line_range.start),
             shift_range(&value_rel, line_range.start),
         ));
+    }
+    // HTTP/1.1 は `Host` が必須（RFC 9112 3.2）。HTTP/1.0 はなくてよい。
+    if version == HttpVersion::Http11 && !host_seen {
+        return Err(ParseError::InvalidHeader);
     }
 
     // ヘッド部全体を 1 回だけコピーして所有バッファ化する。一括検証に失敗した
@@ -895,7 +915,7 @@ mod tests {
     /// パーサは常に空の拡張領域で構築する（クライアント入力から器へ値が入らない）。
     #[test]
     fn parsed_head_has_empty_extensions() {
-        let (head, _) = complete(b"GET / HTTP/1.1\r\nX-Test-User: alice\r\n\r\n");
+        let (head, _) = complete(b"GET / HTTP/1.1\r\nHost: h\r\nX-Test-User: alice\r\n\r\n");
         assert!(head.extensions().is_empty());
     }
 
@@ -926,12 +946,12 @@ mod tests {
 
     #[test]
     fn get_without_headers() {
-        let buf = b"GET / HTTP/1.1\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, consumed) = complete(buf);
         assert_eq!(head.method(), "GET");
         assert_eq!(head.target(), "/");
         assert_eq!(head.version, HttpVersion::Http11);
-        assert_eq!(head.headers().count(), 0);
+        assert_eq!(head.headers().count(), 1);
         assert_eq!(consumed, buf.len());
     }
 
@@ -948,7 +968,7 @@ mod tests {
 
     #[test]
     fn post_with_body_is_not_consumed() {
-        let buf = b"POST /items HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd";
+        let buf = b"POST /items HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd";
         let (head, consumed) = complete(buf);
         assert_eq!(head.method(), "POST");
         assert_eq!(head.header("content-length"), Some("4"));
@@ -964,24 +984,27 @@ mod tests {
 
     #[test]
     fn consumed_excludes_pipelined_next_request() {
-        let buf = b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+        let buf = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, consumed) = complete(buf);
         assert_eq!(head.target(), "/a");
-        assert_eq!(&buf[consumed..], b"GET /b HTTP/1.1\r\n\r\n");
+        assert_eq!(&buf[consumed..], b"GET /b HTTP/1.1\r\nHost: h\r\n\r\n");
     }
 
     #[test]
     fn header_lookup_is_case_insensitive_and_preserves_order() {
-        let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-A: 3\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B: 2\r\nX-A: 3\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.header("x-a"), Some("1"));
         let all: Vec<_> = head.headers().collect();
-        assert_eq!(all, vec![("X-A", "1"), ("X-B", "2"), ("X-A", "3")]);
+        assert_eq!(
+            all,
+            vec![("Host", "h"), ("X-A", "1"), ("X-B", "2"), ("X-A", "3")]
+        );
     }
 
     #[test]
     fn path_and_query_without_query_string() {
-        let buf = b"GET /search HTTP/1.1\r\n\r\n";
+        let buf = b"GET /search HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "/search");
         assert_eq!(head.query(), None);
@@ -989,7 +1012,7 @@ mod tests {
 
     #[test]
     fn path_and_query_with_query_string() {
-        let buf = b"GET /search?q=x&limit=10 HTTP/1.1\r\n\r\n";
+        let buf = b"GET /search?q=x&limit=10 HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "/search");
         assert_eq!(head.query(), Some("q=x&limit=10"));
@@ -998,7 +1021,7 @@ mod tests {
     #[test]
     fn path_and_query_with_empty_query_string() {
         // `?` のみ（値なし）は「クエリ区切りは存在するが空」を表す Some("") を返す。
-        let buf = b"GET /search? HTTP/1.1\r\n\r\n";
+        let buf = b"GET /search? HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "/search");
         assert_eq!(head.query(), Some(""));
@@ -1007,7 +1030,7 @@ mod tests {
     #[test]
     fn path_and_query_split_on_first_question_mark_only() {
         // 2 個目以降の `?` はクエリ文字列側にそのまま残す（1 点分離の契約）。
-        let buf = b"GET /a?b?c HTTP/1.1\r\n\r\n";
+        let buf = b"GET /a?b?c HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "/a");
         assert_eq!(head.query(), Some("b?c"));
@@ -1016,7 +1039,7 @@ mod tests {
     #[test]
     fn path_does_not_percent_decode() {
         // % デコードは行わない契約。`%3F`（エンコード済み `?`）はパス側に残る。
-        let buf = b"GET /a%3Fb HTTP/1.1\r\n\r\n";
+        let buf = b"GET /a%3Fb HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "/a%3Fb");
         assert_eq!(head.query(), None);
@@ -1024,7 +1047,7 @@ mod tests {
 
     #[test]
     fn path_and_query_for_asterisk_form() {
-        let buf = b"OPTIONS * HTTP/1.1\r\n\r\n";
+        let buf = b"OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(head.path(), "*");
         assert_eq!(head.query(), None);
@@ -1065,7 +1088,7 @@ mod tests {
     #[test]
     fn header_section_too_large_when_terminator_found_over_budget() {
         let filler = vec![b'a'; MAX_HEADER_BYTES];
-        let mut buf = b"GET / HTTP/1.1\r\nX-Big: ".to_vec();
+        let mut buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-Big: ".to_vec();
         buf.extend_from_slice(&filler);
         buf.extend_from_slice(b"\r\n\r\n");
         assert_eq!(
@@ -1076,7 +1099,7 @@ mod tests {
 
     #[test]
     fn too_many_headers() {
-        let mut buf = b"GET / HTTP/1.1\r\n".to_vec();
+        let mut buf = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
         for i in 0..=MAX_HEADER_COUNT {
             buf.extend_from_slice(format!("X-{i}: v\r\n").as_bytes());
         }
@@ -1086,7 +1109,7 @@ mod tests {
 
     #[test]
     fn invalid_method_character() {
-        let buf = b"G@T / HTTP/1.1\r\n\r\n";
+        let buf = b"G@T / HTTP/1.1\r\nHost: h\r\n\r\n";
         assert_eq!(parse_request_head(buf), Err(ParseError::InvalidRequestLine));
     }
 
@@ -1153,7 +1176,7 @@ mod tests {
     #[test]
     fn fragment_in_target_is_rejected() {
         for t in ["/#a", "/#", "/a#", "/a?b#c", "http://h/p#f"] {
-            let buf = format!("GET {t} HTTP/1.1\r\n\r\n");
+            let buf = format!("GET {t} HTTP/1.1\r\nHost: h\r\n\r\n");
             assert_eq!(
                 parse_request_head(buf.as_bytes()),
                 Err(ParseError::InvalidRequestLine),
@@ -1165,7 +1188,8 @@ mod tests {
     #[test]
     fn percent_encoded_hash_and_header_hash_are_accepted() {
         let ParseOutcome::Complete { head, .. } =
-            parse_request_head(b"GET /a%23b?q=%23 HTTP/1.1\r\nX-A: a#b\r\n\r\n").unwrap()
+            parse_request_head(b"GET /a%23b?q=%23 HTTP/1.1\r\nHost: h\r\nX-A: a#b\r\n\r\n")
+                .unwrap()
         else {
             panic!("incomplete")
         };
@@ -1174,13 +1198,13 @@ mod tests {
 
     #[test]
     fn nul_byte_in_target_is_rejected() {
-        let buf = b"GET /\0 HTTP/1.1\r\n\r\n";
+        let buf = b"GET /\0 HTTP/1.1\r\nHost: h\r\n\r\n";
         assert_eq!(parse_request_head(buf), Err(ParseError::InvalidRequestLine));
     }
 
     #[test]
     fn control_char_in_header_value_is_rejected() {
-        let buf = b"GET / HTTP/1.1\r\nX-Bad: a\0b\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-Bad: a\0b\r\n\r\n";
         assert_eq!(parse_request_head(buf), Err(ParseError::InvalidHeader));
     }
 
@@ -1193,7 +1217,7 @@ mod tests {
     #[test]
     fn valid_utf8_multibyte_header_value_is_accepted() {
         // "café" の "é" は UTF-8 で 0xC3 0xA9（obs-text 範囲だが正当なマルチバイト列）。
-        let buf = b"GET / HTTP/1.1\r\nX-Name: caf\xC3\xA9\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-Name: caf\xC3\xA9\r\n\r\n";
         let (head, _) = complete(buf);
         assert_eq!(
             head.headers().find(|(n, _)| *n == "X-Name").map(|(_, v)| v),
@@ -1204,7 +1228,7 @@ mod tests {
     #[test]
     fn lone_obs_text_byte_in_header_value_is_rejected() {
         // 単独の 0xE9 は有効な UTF-8 マルチバイト列を構成しないため拒否する。
-        let buf = b"GET / HTTP/1.1\r\nX-Bad: a\xE9b\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-Bad: a\xE9b\r\n\r\n";
         assert_eq!(parse_request_head(buf), Err(ParseError::InvalidHeader));
     }
 
@@ -1499,15 +1523,15 @@ mod tests {
         // 不一致になりうるが、`PartialEq` はアクセサ経由の意味的等価性で
         // 比較する（`derive` を使わない手動実装、イシュー #591）。ヘッダ値の
         // 前後 OWS 量だけが異なる 2 つのヘッドが等価と判定されることを固定する。
-        let a = complete(b"GET / HTTP/1.1\r\nX-A: value\r\n\r\n").0;
-        let b = complete(b"GET / HTTP/1.1\r\nX-A:   value  \r\n\r\n").0;
+        let a = complete(b"GET / HTTP/1.1\r\nHost: h\r\nX-A: value\r\n\r\n").0;
+        let b = complete(b"GET / HTTP/1.1\r\nHost: h\r\nX-A:   value  \r\n\r\n").0;
         assert_eq!(a, b);
     }
 
     #[test]
     fn partial_eq_detects_header_value_difference() {
-        let a = complete(b"GET / HTTP/1.1\r\nX-A: 1\r\n\r\n").0;
-        let b = complete(b"GET / HTTP/1.1\r\nX-A: 2\r\n\r\n").0;
+        let a = complete(b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 1\r\n\r\n").0;
+        let b = complete(b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 2\r\n\r\n").0;
         assert_ne!(a, b);
     }
 
@@ -1516,9 +1540,9 @@ mod tests {
         // ヘッダ本数の事前算出（`CRLF_FINDER.find_iter(..).count()`）が実際のヘッダ本数と一致し、
         // 過不足なく `Vec::with_capacity` されることを固定する（イシュー #591、
         // 性能改善ツリー #579 Phase 3 の alloc 定数化の前提）。
-        let buf = b"GET / HTTP/1.1\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B: 2\r\nX-C: 3\r\n\r\n";
         let (head, _) = complete(buf);
-        assert_eq!(head.headers().count(), 3);
+        assert_eq!(head.headers().count(), 4);
     }
 
     // ---- 一括 UTF-8 検証と span 単位検証の差分テスト（イシュー #1221） ----
@@ -1544,40 +1568,42 @@ mod tests {
         let cases: &[&[u8]] = &[
             b"GET /\xff HTTP/2.0\r\n\r\n",
             b"GET / HTTP/1.\xff\r\n\r\n",
-            b"GET /\xff HTTP/1.1\r\n\r\n",
-            b"G\xffT / HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-\xff: a\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX-A: a\xffb\r\n\r\n",
-            b"GET / HTTP/1.1\r\nbad line\xff\r\nX: 1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xff\r\nbad line\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x01\xff\r\n\r\n",
-            b"GET /\xe3\x81 HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xe3\x81 \r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xc0\xaf\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xed\xa0\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \xf4\x90\x80\x80\r\n\r\n",
-            b"GET / HTTP/1.1\r\nX: \x80\r\n\r\n",
-            b"GET /\xe6\x97\xa5\xe6\x9c\xac HTTP/1.1\r\nX:\t\xf0\x9f\x98\x80\ta\tb \r\n\r\n",
+            b"GET /\xff HTTP/1.1\r\nHost: h\r\n\r\n",
+            b"G\xffT / HTTP/1.1\r\nHost: h\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX-\xff: a\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX-A: a\xffb\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nbad line\xff\r\nX: 1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xff\r\nbad line\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \x01\xff\r\n\r\n",
+            b"GET /\xe3\x81 HTTP/1.1\r\nHost: h\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xe3\x81 \r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xc0\xaf\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xed\xa0\x80\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xf4\x90\x80\x80\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \x80\r\n\r\n",
+            b"GET /\xe6\x97\xa5\xe6\x9c\xac HTTP/1.1\r\nHost: h\r\nX:\t\xf0\x9f\x98\x80\ta\tb \r\n\r\n",
             b"GET / HTTP/1.1\r\nHost: a\r\n\r\n\xff\xff",
-            b"GET / HTTP/1.1\r\nX: \xff",
-            b"GET / HTTP/1.1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: \xff",
+            b"GET / HTTP/1.1\r\nHost: h\r\n\r\n",
             b"\xff",
         ];
         for c in cases {
             assert_same_as_reference(c);
         }
         // 終端なしで上限超過
-        let mut big = b"GET / HTTP/1.1\r\nX: \xff".to_vec();
+        let mut big = b"GET / HTTP/1.1\r\nHost: h\r\nX: \xff".to_vec();
         big.resize(MAX_HEADER_BYTES + 8, b'a');
         assert_same_as_reference(&big);
     }
 
     #[test]
     fn bulk_utf8_error_priority_with_header_count_limit() {
-        for bad_at in [1usize, 100, 101, 102] {
+        for bad_at in [2usize, 100, 101, 102] {
             let mut buf = b"GET / HTTP/1.1\r\n".to_vec();
             for i in 1..=105usize {
-                if i == bad_at {
+                if i == 1 {
+                    buf.extend_from_slice(b"Host: h\r\n");
+                } else if i == bad_at {
                     buf.extend_from_slice(b"X: \xff\r\n");
                 } else {
                     buf.extend_from_slice(b"X: a\r\n");
@@ -1600,7 +1626,7 @@ mod tests {
         let seeds: &[&[u8]] = &[
             b"GET /a/b?c=d HTTP/1.1\r\nHost: example.com\r\nX-A:  v \r\n\r\nbody",
             b"POST /\xe6\x97\xa5 HTTP/1.0\r\nX: \xf0\x9f\x98\x80\r\nY:\t1\r\n\r\n",
-            b"GET / HTTP/1.1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\n\r\n",
         ];
         let inserts: &[&[u8]] = &[
             b"\r\n",
@@ -1770,11 +1796,33 @@ mod tests {
         }
     }
 
+    /// HTTP/1.1 では `Host` がない（似た名前だけの）要求を拒否する。
     #[test]
-    fn missing_host_and_similar_names_are_not_checked() {
+    fn missing_host_is_rejected_on_http11() {
         for lines in ["", "Hos: a b\r\nHosts: a b\r\nX-Host: a b\r\n"] {
-            let got = with_host_lines("1.1", lines);
+            assert_eq!(
+                with_host_lines("1.1", lines).map(|_| ()),
+                Err(ParseError::InvalidHeader),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_host_is_accepted_on_http10() {
+        for lines in ["", "Hos: a b\r\nHosts: a b\r\nX-Host: a b\r\n"] {
+            let got = with_host_lines("1.0", lines);
             assert!(matches!(got, Ok(ParseOutcome::Complete { .. })), "{got:?}");
         }
+    }
+
+    /// 本数超過・行の構文違反は、欠落より先に判定される。
+    #[test]
+    fn host_absence_is_checked_after_per_line_errors() {
+        let many = "X: 1\r\n".repeat(MAX_HEADER_COUNT + 1);
+        assert_eq!(
+            with_host_lines("1.1", &many).map(|_| ()),
+            Err(ParseError::TooManyHeaders)
+        );
     }
 }
