@@ -5,13 +5,15 @@
 # 交互に測る。腕は on-a / off / on-b（on-b は A/A 番兵）。負荷の形は close11（HTTP/1.1 +
 # `Connection: close`）と http10 で、どちらもサーバが閉じる経路になる。窓は件数（REQS）で区切る
 # （時間で区切ると一時ポートが尽きる）。有効な窓は飛ばし invalid の窓は測り直すので、打ち切られても再開できる。
-# 再開時は OUT_DIR/run-params.json（バイナリの sha256 と計測パラメータ）が今回と一致しなければ止める。
+# 再開時はセルごとの OUT_DIR/<形>-<接続数>/run-params.json（バイナリの sha256・セル・ポート・計測パラメータ）が
+# 今回と一致しなければ止める。途中で止まった窓（oha の失敗・シグナルなど）は理由つきの invalid として残す。
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
-# 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
+# 終了コード: 0 成功 / 1 実行失敗（窓は invalid で残す）/ 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
+#   / 129・130・143 シグナル（HUP・INT・TERM）で中断（窓は invalid で残す）
 # 計測は手動専用（CI では回さない。判定規則と再開時の照合はセルフテストを CI で回す）。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
 set -euo pipefail
@@ -27,7 +29,7 @@ MANIFEST="${HERE}/linger-probe/Cargo.toml"
 BIN_NAME="linger-probe-bench"
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" >&2
+    sed -n '2,17p' "${BASH_SOURCE[0]}" >&2
     exit 2
 }
 
@@ -204,29 +206,78 @@ run_window() {
         # 待ちが終わらない窓は測らず、理由つきの invalid として残す（再開時に測り直す）
         jq -n --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
             --argjson reqs "${REQS}" --arg lb "" --arg la "" \
-            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" \
+            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" --arg abort "" \
             -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp"
         mv "${win}.tmp" "${win}"
         return 0
     fi
+    # ここから窓の確定までに止まったら、EXIT の trap（on_exit）がこの窓を invalid として残す
+    WIN_PATH="${win}"
+    WIN_CELL="${shape}:${conns}"
+    WIN_PAIR="${pair}"
+    WIN_ARM="${arm}"
+    WIN_STAGE="server start"
     shape_args "${shape}"
     LINGER_PROBE="${mode}" BIND_ADDR="${TARGET_HOST}:${TARGET_PORT}" "${TARGET_BIN}" >/dev/null &
     SERVER_PID="$!"
     wait_for_health 5000 >/dev/null
+    WIN_STAGE="smoke"
     smoke_check_retry
+    WIN_STAGE="warmup"
     oha -n "${WARMUP_REQS}" -c "${conns}" --no-tui --output-format json --disable-keepalive \
         "${OHA_SHAPE[@]}" "${TARGET_URL}/health" >/dev/null 2>&1 || true
     local before after
     before="$(load1)"
+    WIN_STAGE="oha"
     oha -n "${REQS}" -c "${conns}" --no-tui --output-format json --disable-keepalive \
         "${OHA_SHAPE[@]}" "${TARGET_URL}/health" >"${raw}"
     after="$(load1)"
+    WIN_STAGE="server stop"
     stop_server
+    WIN_STAGE="record"
     jq --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
-        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" --arg drain "" \
+        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" --arg drain "" --arg abort "" \
         -f "${HERE}/lib/linger-probe-window.jq" "${raw}" >"${win}.tmp"
     # 成功したときだけ窓として確定する（失敗で空の窓が残り、再開時に飛ばされるのを防ぐ）
     mv "${win}.tmp" "${win}"
+    WIN_PATH=""
+}
+
+# 測っている途中の窓（run_window が WIN_* に入れる）。空なら測っていない。
+WIN_PATH=""
+WIN_CELL=""
+WIN_PAIR=""
+WIN_ARM=""
+WIN_STAGE=""
+ABORT_SIGNAL=""
+
+# run の EXIT trap。サーバを止め、途中で止まった窓があれば理由つきの invalid として 1 回だけ書く。
+# 印は先に空にするので、trap が重ねて走っても二重に書かない。窓のファイルが既にあれば今回の成功分
+# （冒頭で古い窓は消している）なので上書きしない。書き込みは .tmp から mv するので部分書き込みが残らない。
+on_exit() {
+    local rc=$? win="${WIN_PATH}" why
+    WIN_PATH=""
+    trap '' HUP INT TERM
+    set +e
+    stop_server
+    if [ -n "${win}" ] && [ ! -f "${win}" ]; then
+        if [ -n "${ABORT_SIGNAL}" ]; then
+            why="signal ${ABORT_SIGNAL} during ${WIN_STAGE}"
+        else
+            why="${WIN_STAGE} failed (exit ${rc})"
+        fi
+        if jq -n --arg cell "${WIN_CELL}" --argjson pair "${WIN_PAIR}" --arg arm "${WIN_ARM}" \
+            --argjson reqs "${REQS}" --arg lb "" --arg la "" --arg drain "" --arg abort "${why}" \
+            -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp" && mv "${win}.tmp" "${win}"; then
+            echo "警告: 窓 ${WIN_PAIR}-${WIN_ARM} を中断したので invalid として残しました（aborted: ${why}）" >&2
+        else
+            rm -f "${win}.tmp"
+            echo "警告: 中断した窓 ${WIN_PAIR}-${WIN_ARM} を記録できませんでした（再開時に測り直します）" >&2
+        fi
+        # 中断したのに成功の終了コードで終わらない
+        [ "${rc}" -ne 0 ] || rc=1
+    fi
+    exit "${rc}"
 }
 
 # ファイルの sha256（lib/sha256.sh の sha256_of。sha256sum を優先し、無ければ shasum -a 256）。
@@ -239,27 +290,28 @@ file_sha256() {
     sha256_of "$1"
 }
 
-# 窓の条件（バイナリと計測パラメータ）を OUT_DIR/run-params.json に残し、再開時に照合する。
-# 窓があるのに記録が不一致・読めない・無い、のいずれかなら止めて別の OUT_DIR を求める。
+# 窓の条件（バイナリ・セル・ポートと計測パラメータ）をセルのディレクトリの run-params.json に残し、
+# 再開時に照合する。同じ OUT_DIR にセルを足せるよう、記録と照合はセルごとに分ける。
+# セルの窓があるのに記録が不一致・読めない・無い、のいずれかなら止めて別の OUT_DIR を求める。
 # PAIRS は窓の条件ではない（腕の順はペア番号だけで決まる）ので含めず、ペアを足して再開できる。
 check_run_params() {
-    local out="$1" file="${1}/run-params.json" sha want got
+    local out="$1" cell="$2" file="${3}/run-params.json" sha want got
     # 代入で受けて、ハッシュを取れないときに set -e で止める
     sha="$(file_sha256 "${TARGET_BIN}")"
-    want="$(jq -n -S -c --arg sha "${sha}" \
+    want="$(jq -n -S -c --arg sha "${sha}" --arg cell "${cell}" --argjson port "${TARGET_PORT}" \
         --argjson reqs "${REQS}" --argjson warmup "${WARMUP_REQS}" \
         --argjson dmax "${DRAIN_MAX}" --argjson dth "${DRAIN_THRESHOLD}" --argjson dfb "${DRAIN_FALLBACK_SECS}" \
-        '{bin_sha256: $sha, reqs: $reqs, warmup_reqs: $warmup, drain_max: $dmax,
+        '{bin_sha256: $sha, cell: $cell, target_port: $port, reqs: $reqs, warmup_reqs: $warmup, drain_max: $dmax,
           drain_threshold: $dth, drain_fallback_secs: $dfb}')"
     local has_win=""
-    if [ -n "$(find "${out}" -name '*.win.json' -print -quit 2>/dev/null)" ]; then
+    if [ -n "$(find "${3}" -name '*.win.json' -print -quit 2>/dev/null)" ]; then
         has_win=1
     fi
     # 記録があっても窓が 0 件なら混ざる窓が無いので、今回の条件で書き直す
     if [ -f "${file}" ] && [ -n "${has_win}" ]; then
         got="$(jq -S -c . "${file}" 2>/dev/null)" || got="（読めない）"
         if [ "${got}" != "${want}" ]; then
-            echo "エラー: ${out} の窓は別の条件で測られています。別の OUT_DIR を指定してください" >&2
+            echo "エラー: ${out} のセル ${cell} の窓は別の条件で測られています。別の OUT_DIR を指定してください" >&2
             echo "  記録: ${got}" >&2
             echo "  今回: ${want}" >&2
             exit 2
@@ -267,10 +319,10 @@ check_run_params() {
         return 0
     fi
     if [ -n "${has_win}" ]; then
-        echo "エラー: ${out} に窓がありますが run-params.json がなく、条件を照合できません。別の OUT_DIR を指定してください" >&2
+        echo "エラー: ${out} のセル ${cell} に窓がありますが ${file} がなく、条件を照合できません。別の OUT_DIR を指定してください" >&2
         exit 2
     fi
-    mkdir -p "${out}"
+    mkdir -p "${3}"
     printf '%s\n' "${want}" >"${file}.tmp"
     mv "${file}.tmp" "${file}"
 }
@@ -339,10 +391,14 @@ cmd_run() {
         echo "エラー: 計測バイナリが実行できません: ${TARGET_BIN}（先に build を実行）" >&2
         exit 2
     fi
-    check_run_params "${out}"
-    trap stop_server EXIT
-
     local dir="${out}/${shape}-${conns}"
+    check_run_params "${out}" "${cell}" "${dir}"
+    # シグナルも EXIT に集め、on_exit でサーバを止めて途中の窓を invalid として残す
+    trap on_exit EXIT
+    trap 'ABORT_SIGNAL=HUP; exit 129' HUP
+    trap 'ABORT_SIGNAL=INT; exit 130' INT
+    trap 'ABORT_SIGNAL=TERM; exit 143' TERM
+
     mkdir -p "${dir}"
     append_env_record "${out}/env.jsonl" "${cell}"
     local orders=("on-a off on-b" "off on-b on-a" "on-b on-a off")

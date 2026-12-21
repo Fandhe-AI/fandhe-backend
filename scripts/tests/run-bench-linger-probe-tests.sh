@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。
 # ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-linger-probe-tests.sh
-# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了）だけを使い、計測もネットワークも使わない。
-# 要るのは jq・curl・rustc（run の依存確認と環境記録）。oha は版を返すだけの偽物を PATH の先頭に置く。
+# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了・計測の中断）だけを使い、計測もネットワークも使わない。
+# 要るのは jq・rustc（run の環境記録）。oha・curl・netstat・ss とサーバは偽物を使う（PATH の先頭に置く）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -92,10 +92,10 @@ check "境界(W と等しい)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "w
 out="$(summarize_case '[100,100,100,100,100]' '[106,106,106,106,106]' '[105,100,100,100,100]')"
 check "境界(W 超)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "exceeds_noise"
 
-# 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後, drain。
+# 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後, drain, abort。
 window_case() {
     jq -c --arg cell "close11:1" --argjson pair 1 --arg arm "off" --argjson reqs 10 \
-        --arg lb "${2-1.5}" --arg la "${3-2}" --arg drain "${4-}" -f "${WINDOW_JQ}" <<<"$1"
+        --arg lb "${2-1.5}" --arg la "${3-2}" --arg drain "${4-}" --arg abort "${5-}" -f "${WINDOW_JQ}" <<<"$1"
 }
 ok_json='{"summary":{"requestsPerSec":100.5},"latencyPercentiles":{"p50":0.001,"p99":0.002},"statusCodeDistribution":{"200":10},"errorDistribution":{}}'
 
@@ -127,27 +127,36 @@ check "窓: load 不正形" "$(jq -r '[.load_before, .load_after] | @json' <<<"$
 out="$(window_case "null" "" "" "TIME_WAIT 300 left after 120s")"
 check "窓: drain 未了" "$(jq -r '[.valid, .reason, .rps] | @json' <<<"${out}")" '[false,"drain: TIME_WAIT 300 left after 120s",null]'
 
+# 計測が途中で止まった窓: 理由つきの invalid として記録し、集計で除外される
+out="$(window_case "null" "" "" "" "oha failed (exit 1)")"
+check "窓: 中断" "$(jq -r '[.valid, .reason, .rps] | @json' <<<"${out}")" '[false,"aborted: oha failed (exit 1)",null]'
+
 # 窓の判定の出力をそのまま集計に通せる（形の一致）
 out="$(for p in 1 2 3; do for a in on-a off on-b; do
     jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
-        --arg lb 1 --arg la 1 --arg drain "" -f "${WINDOW_JQ}" <<<"${ok_json}"
+        --arg lb 1 --arg la 1 --arg drain "" --arg abort "" -f "${WINDOW_JQ}" <<<"${ok_json}"
 done; done | jq -s -f "${JQ_FILE}")"
 check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @json' <<<"${out}")" '[3,"within_noise"]'
 
 # 再開時の照合: run を計測の手前まで通す。ダミーの実行ファイルを LINGER_PROBE_BIN に渡し、
 # 不一致なら終了コード 2 で止まり、一致なら窓をすべて飛ばしてサーバを起動せずに 0 で終わる。
 tmp="$(mktemp -d)"
-cases="same reqs rebuilt nolog broken fresh"
+cases="same reqs rebuilt nolog broken fresh port multi fail sig"
 # shellcheck disable=SC2329 # trap EXIT から呼ぶ
 cleanup() {
-    local c
+    local c d
     for c in ${cases}; do
-        rm -f "${tmp}/${c}/run-params.json" "${tmp}/${c}/env.jsonl" "${tmp}/${c}/close11-1/"*.win.json
-        rmdir "${tmp}/${c}/close11-1" "${tmp}/${c}" 2>/dev/null || true
+        for d in close11-1 http10-1; do
+            rm -f "${tmp}/${c}/${d}/run-params.json" "${tmp}/${c}/${d}/"*.win.json "${tmp}/${c}/${d}/"*.oha.json
+            rmdir "${tmp}/${c}/${d}" 2>/dev/null || true
+        done
+        rm -f "${tmp}/${c}/env.jsonl"
+        rmdir "${tmp}/${c}" 2>/dev/null || true
     done
-    rm -f "${tmp}/bin" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
+    rm -f "${tmp}/bin" "${tmp}/server" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
+        "${tmp}/abortbin/oha" "${tmp}/abortbin/curl" \
         "${tmp}/sum/a.win.json" "${tmp}/sum/b.win.json" "${tmp}/sum/summary.json"
-    rmdir "${tmp}/fakebin" "${tmp}/ohabin" "${tmp}/sum" "${tmp}" 2>/dev/null || true
+    rmdir "${tmp}/fakebin" "${tmp}/ohabin" "${tmp}/abortbin" "${tmp}/sum" "${tmp}" 2>/dev/null || true
 }
 trap cleanup EXIT
 printf '#!/bin/sh\nexit 0\n' >"${tmp}/bin"
@@ -158,18 +167,18 @@ mkdir -p "${tmp}/ohabin"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "oha 0.0.0-fake"; exit 0; }\nexit 1\n' >"${tmp}/ohabin/oha"
 chmod +x "${tmp}/ohabin/oha"
 
-# 出力先を用意する: valid な窓 9 件（PAIRS=3）と env.json、第 2 引数が空でなければ今回の条件の記録
+# 出力先を用意する: close11:1 の valid な窓 9 件（PAIRS=3）と、第 2 引数が空でなければセルの記録（今回の条件）
 seed_out() {
     local out="${tmp}/$1" p a
     mkdir -p "${out}/close11-1"
     for p in 1 2 3; do for a in on-a off on-b; do
         jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
-            --arg lb 1 --arg la 1 --arg drain "" -f "${WINDOW_JQ}" <<<"${ok_json}" >"${out}/close11-1/${p}-${a}.win.json"
+            --arg lb 1 --arg la 1 --arg drain "" --arg abort "" -f "${WINDOW_JQ}" <<<"${ok_json}" >"${out}/close11-1/${p}-${a}.win.json"
     done; done
     if [ -n "${2:-}" ]; then
         jq -n -c --arg sha "$(sha256_of "${tmp}/bin")" \
-            '{bin_sha256: $sha, reqs: 10, warmup_reqs: 1, drain_max: 1, drain_threshold: 0, drain_fallback_secs: 1}' \
-            >"${out}/run-params.json"
+            '{bin_sha256: $sha, cell: "close11:1", target_port: 3020, reqs: 10, warmup_reqs: 1, drain_max: 1,
+              drain_threshold: 0, drain_fallback_secs: 1}' >"${out}/close11-1/run-params.json"
     fi
 }
 
@@ -178,7 +187,7 @@ run_probe() {
     local out="${tmp}/$1" rc=0 err
     shift
     err="$(env PATH="${tmp}/ohabin:${PATH}" CELL=close11:1 OUT_DIR="${out}" LINGER_PROBE_BIN="${tmp}/bin" PAIRS=3 REQS=10 WARMUP_REQS=1 \
-        DRAIN_MAX=1 DRAIN_THRESHOLD=0 DRAIN_FALLBACK_SECS=1 "$@" bash "${BENCH}" run 2>&1 >/dev/null)" || rc=$?
+        DRAIN_MAX=1 DRAIN_THRESHOLD=0 DRAIN_FALLBACK_SECS=1 TARGET_PORT=3020 "$@" bash "${BENCH}" run 2>&1 >/dev/null)" || rc=$?
     if printf '%s\n' "${err}" | grep -q '別の OUT_DIR を指定してください'; then
         echo "${rc}:guard"
     else
@@ -201,12 +210,14 @@ check "再開: バイナリが違う" "$(run_probe rebuilt)" "2:guard"
 seed_out nolog ""
 check "再開: 窓はあるが記録が無い" "$(run_probe nolog)" "2:guard"
 seed_out broken 1
-echo '{' >"${tmp}/broken/run-params.json"
+echo '{' >"${tmp}/broken/close11-1/run-params.json"
 check "再開: 記録が読めない" "$(run_probe broken)" "2:guard"
+seed_out port 1
+check "再開: TARGET_PORT が違う" "$(run_probe port TARGET_PORT=3021)" "2:guard"
 
 # 記録はあるが窓が 0 件: 混ざる窓が無いので今回の条件で書き直して進む（drain 未了で窓は invalid）
-mkdir -p "${tmp}/fresh"
-echo '{"reqs": 1}' >"${tmp}/fresh/run-params.json"
+mkdir -p "${tmp}/fresh/close11-1"
+echo '{"reqs": 1}' >"${tmp}/fresh/close11-1/run-params.json"
 # TIME_WAIT を 1 件返す偽の netstat / ss を PATH の先頭に置き、DRAIN_MAX=0 で待ちを終わらせない
 mkdir -p "${tmp}/fakebin"
 printf '#!/bin/sh\necho "tcp4 0 0 127.0.0.1.3020 127.0.0.1.50000 TIME_WAIT"\n' >"${tmp}/fakebin/netstat"
@@ -217,9 +228,45 @@ check "drain 未了: 窓 9 件が invalid" \
     "$(cat "${tmp}/fresh/close11-1/"*.win.json | jq -s -c '[length, (map(.valid) | unique), (map(.reason) | unique)]')" \
     '[9,[false],["drain: TIME_WAIT 1 left after 0s"]]'
 check "drain 未了: 環境記録" "$(jq -s 'length' "${tmp}/fresh/env.jsonl")" "1"
-check "drain 未了: 記録を書き直す" "$(jq -r '.reqs' "${tmp}/fresh/run-params.json")" "10"
+check "drain 未了: 記録を書き直す" "$(jq -r '[.reqs, .cell, .target_port] | @json' "${tmp}/fresh/close11-1/run-params.json")" '[10,"close11:1",3020]'
 # スクリプト自身が書いた記録と照合する（REQS を変えると止まる）
 check "再開: 自身の記録と不一致" "$(run_probe fresh PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020 REQS=20)" "2:guard"
+
+# 同じ OUT_DIR に別のセルを足す: 記録はセルごとなので止まらず、元のセルの記録は変わらない
+seed_out multi 1
+before_params="$(cat "${tmp}/multi/close11-1/run-params.json")"
+check "セル追加: 止まらない" "$(run_probe multi CELL=http10:1 PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}" DRAIN_MAX=0)" "0"
+check "セル追加: 元の記録" "$(cat "${tmp}/multi/close11-1/run-params.json")" "${before_params}"
+check "セル追加: 新しいセルの記録" "$(jq -r '.cell' "${tmp}/multi/http10-1/run-params.json")" "http10:1"
+check "セル追加: 元のセルを再開" "$(run_probe multi)" "0"
+
+# 計測が途中で止まる窓: drain は通し（TIME_WAIT 1 件・閾値 1）、偽の curl で起動確認と smoke を通し、
+# 偽の oha が本計測（-n 10）で失敗する（fail）か、親に TERM を送る（term）。warmup（-n 1）は通す
+printf '#!/bin/sh\nexec sleep 30\n' >"${tmp}/server"
+chmod +x "${tmp}/server"
+mkdir -p "${tmp}/abortbin"
+# shellcheck disable=SC2016 # $1 などは偽物の中で展開する
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "oha 0.0.0-fake"; exit 0; }\n[ "$2" = 1 ] && exit 0\n[ "$FAKE_OHA_MODE" = term ] && kill -TERM "$PPID"\nexit 1\n' >"${tmp}/abortbin/oha"
+# shellcheck disable=SC2016 # $a は偽物の中で展開する
+printf '#!/bin/sh\nfor a; do [ "$a" = -D ] && { printf "HTTP/1.1 200 OK\\r\\nconnection: close\\r\\n\\r\\n"; exit 0; }; done\nprintf 200\n' >"${tmp}/abortbin/curl"
+chmod +x "${tmp}/abortbin/oha" "${tmp}/abortbin/curl"
+abort_probe() {
+    local name="$1"
+    shift
+    run_probe "${name}" PATH="${tmp}/abortbin:${tmp}/fakebin:${PATH}" LINGER_PROBE_BIN="${tmp}/server" DRAIN_THRESHOLD=1 "$@"
+}
+abort_state() {
+    local d="${tmp}/$1/close11-1"
+    printf '%s %s ' "$(find "${d}" -name '*.tmp' | wc -l | tr -d ' ')" "$(find "${d}" -name '*.win.json' | wc -l | tr -d ' ')"
+    jq -c '[.pair, .arm, .valid, .reason]' "${d}/1-on-a.win.json"
+}
+check "中断(oha 失敗): 終了コード" "$(abort_probe fail FAKE_OHA_MODE=fail)" "1"
+check "中断(oha 失敗): 窓" "$(abort_state fail)" '0 1 [1,"on-a",false,"aborted: oha failed (exit 1)"]'
+# 再開すると invalid の窓を測り直す（照合で止まらず、窓は 1 件のまま）
+check "中断(oha 失敗): 再開" "$(abort_probe fail FAKE_OHA_MODE=fail)" "1"
+check "中断(oha 失敗): 再開後の窓" "$(abort_state fail)" '0 1 [1,"on-a",false,"aborted: oha failed (exit 1)"]'
+check "中断(シグナル): 終了コード" "$(abort_probe sig FAKE_OHA_MODE=term)" "143"
+check "中断(シグナル): 窓" "$(abort_state sig)" '0 1 [1,"on-a",false,"aborted: signal TERM during oha"]'
 
 # summarize: exceeds_noise と inconclusive のセルが混ざると overall=exceeds_noise・終了コード 3
 mkdir -p "${tmp}/sum"
