@@ -5948,6 +5948,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             1
         );
         assert!(!response.contains("Content-Length"));
+        assert!(!response.contains("Content-Type"));
         let (_, body) = response.split_once("\r\n\r\n").unwrap();
         assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
     }
@@ -5965,6 +5966,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(r10.contains("Connection: close\r\n"));
         assert!(!r10.contains("Transfer-Encoding"));
         assert!(!r10.contains("Content-Length"));
+        assert!(!r10.contains("Content-Type"));
         let (_, body10) = r10.split_once("\r\n\r\n").unwrap();
         assert_eq!(body10, "foo");
         let rh = roundtrip(
@@ -5974,6 +5976,9 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         .await;
         assert!(rh.starts_with("HTTP/1.1 200 OK\r\n"), "{rh}");
         assert!(rh.contains("Set-Cookie: a=1\r\n"));
+        assert_eq!(rh.matches("Transfer-Encoding: chunked\r\n").count(), 1);
+        assert!(!rh.contains("Content-Length"));
+        assert!(!rh.contains("Content-Type"));
         let (_, bodyh) = rh.split_once("\r\n\r\n").unwrap();
         assert_eq!(bodyh, "");
     }
@@ -5990,6 +5995,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(r.contains("Set-Cookie: a=1\r\n"));
         assert!(r.contains("Content-Length: 0\r\n"));
         assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
         assert!(r.ends_with("\r\n\r\n"));
         assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
 
@@ -6002,6 +6008,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(r.starts_with("HTTP/1.1 500"));
         assert!(!r.contains("Set-Cookie"));
         assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
+        assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
     }
 
     #[tokio::test]
