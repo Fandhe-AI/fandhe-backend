@@ -358,8 +358,9 @@ pub struct Router {
     // （後方互換、pay-for-what-you-use）。ポリシーは `FallbackPolicy` で 405 を
     // fallback に流すか個別に選択できる。
     fallback: Option<(FallbackPolicy, RouteHandler)>,
-    // ストリーミングルートを 1 件でも登録したか。偽なら `dispatch_streaming` は照合せず即 `None`
-    // を返し、ストリーミングを使わない `Router` に追加コストを払わせない。
+    // ストリーミングルートが 1 件でも残っているか（通常ルートで上書きしたら数え直す）。偽なら
+    // `dispatch_streaming` は照合せず即 `None` を返し、ストリーミングを使わない `Router` に
+    // 追加コストを払わせない。
     has_streaming: bool,
 }
 
@@ -494,11 +495,29 @@ impl Router {
     }
 
     fn insert_static_route(mut self, method: String, path: String, route: StaticRoute) -> Self {
-        self.routes
+        let replaced = self
+            .routes
             .entry(path.into_boxed_str())
             .or_default()
             .insert(method.into_boxed_str(), route);
+        // 後勝ちでストリーミングルートを置き換えたときだけ数え直す（通常ルートで上書きして
+        // ストリーミングが無くなったら、`dispatch_streaming` の照合を止める）。
+        if matches!(replaced, Some(StaticRoute::Streaming(_))) {
+            self.has_streaming = self.contains_streaming();
+        }
         self
+    }
+
+    /// ストリーミングルートが静的・パラメータのどちらかに 1 件でも残っているか。
+    fn contains_streaming(&self) -> bool {
+        self.routes
+            .values()
+            .flat_map(|methods| methods.values())
+            .any(|route| matches!(route, StaticRoute::Streaming(_)))
+            || self
+                .param_routes
+                .iter()
+                .any(|route| matches!(route.handler, ParamHandler::Streaming(_)))
     }
 
     /// `method` + `path` に完全一致するリクエストを async ハンドラ `handler` へ
@@ -1160,14 +1179,14 @@ impl Router {
             param_methods.push(route.method.clone())
         }) {
             Some(Matched::Static(StaticRoute::Buffered(handler))) => return handler(head, body),
-            Some(Matched::Param(route)) => {
-                // 束縛（`Vec` 確保）は一致が決まった後に 1 回だけ行う。
-                let params = pattern::bind(&route.segments, head.path());
-                match &route.handler {
-                    ParamHandler::Buffered(handler) => return handler(head, &params, body),
-                    ParamHandler::Streaming(_) => return ready(Response::empty(500)),
+            Some(Matched::Param(route)) => match &route.handler {
+                ParamHandler::Buffered(handler) => {
+                    // 束縛（`Vec` 確保）は通常のルートに一致したと決まった後に 1 回だけ行う。
+                    let params = pattern::bind(&route.segments, head.path());
+                    return handler(head, &params, body);
                 }
-            }
+                ParamHandler::Streaming(_) => return ready(Response::empty(500)),
+            },
             // ストリーミングルートは `handle_streaming` 経由で処理する。ここへ来るのは
             // `Router` を直接 `dispatch` した場合などで、通常の応答として完了させない。
             Some(Matched::Static(StaticRoute::Streaming(_))) => {
@@ -1369,6 +1388,98 @@ mod tests {
         assert_eq!(miss_res.header("content-type"), None);
         let miss_wire = String::from_utf8(miss_res.serialize(true)).unwrap();
         assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
+    }
+
+    fn streaming_stub() -> StreamingRouteHandler {
+        Box::new(|_h, _p, _b| Box::new(()))
+    }
+
+    // 静的ルートの後勝ちでストリーミングが無くなったら、照合を止める（フラグを戻す）。
+    #[test]
+    fn overwriting_static_streaming_route_with_buffered_clears_flag() {
+        let router = Router::new().route_streaming_erased("GET", "/events", streaming_stub());
+        assert!(router.has_streaming);
+        let router = router.route("GET", "/events", |_h, _b| Response::empty(200));
+        assert!(!router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/events"), &[])
+                .is_none()
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let res = rt.block_on(router.dispatch(&head_of("GET", "/events"), &[]));
+        assert_eq!(res.status, 200);
+        assert!(res.body.is_empty());
+        assert_eq!(res.header("content-type"), None);
+    }
+
+    // 別のストリーミングルートが残っていれば、1 件上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_one_of_several_streaming_routes_keeps_flag() {
+        let router = Router::new()
+            .route_streaming_erased("GET", "/a", streaming_stub())
+            .route_streaming_erased("GET", "/b", streaming_stub())
+            .route("GET", "/a", |_h, _b| Response::empty(200));
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/a"), &[])
+                .is_none()
+        );
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/b"), &[])
+                .is_some()
+        );
+    }
+
+    // ストリーミングをストリーミングで上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_streaming_route_with_streaming_keeps_flag() {
+        let router = Router::new()
+            .route_streaming_erased("GET", "/events", streaming_stub())
+            .route_streaming_erased("GET", "/events", streaming_stub());
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/events"), &[])
+                .is_some()
+        );
+    }
+
+    // パラメータのストリーミングルートが残っていれば、静的側を上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_static_streaming_route_keeps_flag_for_param_streaming() {
+        let router = Router::new()
+            .route_param_streaming_erased("GET", "/logs/{id}", streaming_stub())
+            .unwrap()
+            .route_streaming_erased("GET", "/events", streaming_stub())
+            .route("GET", "/events", |_h, _b| Response::empty(200));
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/logs/7"), &[])
+                .is_some()
+        );
+    }
+
+    // パラメータルートは上書きされず登録順の先勝ちなので、同じ形の通常ルートを後から足しても
+    // ストリーミングルートは残り、フラグも立ったまま。
+    #[test]
+    fn param_streaming_route_is_not_replaced_by_later_buffered_route() {
+        let router = Router::new()
+            .route_param_streaming_erased("GET", "/logs/{id}", streaming_stub())
+            .unwrap()
+            .route_param("GET", "/logs/{id}", |_h, _p, _b| Response::empty(200))
+            .unwrap();
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/logs/7"), &[])
+                .is_some()
+        );
     }
 
     fn head_of(method: &str, target: &str) -> RequestHead {
