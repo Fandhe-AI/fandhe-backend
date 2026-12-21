@@ -561,6 +561,9 @@ def cmd_serve(a):
             meta["profile"] = {"freq": a.profile_freq, "callgraph": a.profile_callgraph}
         if arenas is not None:
             meta["malloc_arena_max"] = arenas  # 診断用（#1320）。assemble・adr1_judge が判定に使わない印にもなる
+        backlog = child_env("127.0.0.1:1", child_environ).get("BENCH_LISTEN_BACKLOG")
+        if backlog is not None:
+            meta["bench_listen_backlog"] = backlog  # assemble が golden と照合する（検証済みの値のみ）
         emit("META", meta)
         emit("READY", "1")
         pinned = ["cpu%d" % c for c in cpus]
@@ -1110,7 +1113,13 @@ def cmd_drive(a):
 
 
 SPIKE_ARM = {"tokio": "baseline", "arm-a": "a", "arm-b": "b"}
-SETTER_RE = re.compile(r"\.(read_timeout|write_timeout|max_[a-z_]+|shutdown_grace_period|keep_alive|limits?|connection_lifetime|streaming_[a-z_]+|rebind_[a-z_]+)\(")
+# Server の上限系 setter（golden に項目が無い木でも検出するための固定集合）と、将来の追加を拾う包括パターン。
+KNOWN_LIMIT_SETTERS = frozenset((
+    "listen_backlog", "linger_timeout", "linger_max_bytes", "read_timeout", "read_timeout_resets_at_first_byte", "write_timeout",
+    "streaming_write_resets_on_progress", "streaming_channel_capacity", "rebind_backlog_drain_limit", "max_chunk_count",
+    "max_connections", "max_connection_lifetime", "max_requests_per_connection", "max_body_bytes", "keep_alive", "shutdown_grace_period"))
+LIMIT_SETTER_PATTERN = re.compile(r"max_[a-z_]+|limits?|connection_lifetime|streaming_[a-z_]+|rebind_[a-z_]+|linger_[a-z_]+|listen_[a-z_]+|read_timeout[a-z_]*|write_timeout[a-z_]*")
+METHOD_CALL_RE = re.compile(r"\.\s*([a-z_][a-z0-9_]*)\s*\(")
 
 
 def parse_golden(text):
@@ -1134,10 +1143,108 @@ def parse_spike_dump(text):
     return out
 
 
+def golden_setter_names(golden):
+    """golden の項目名から setter 名を作る（末尾の `_ms` を除く）。"""
+    return {k[:-3] if k.endswith("_ms") else k for k in golden}
+
+
+def _balanced_arg(src, pos):
+    """`src[pos]` の直前が `(` のとき、対応する `)` までの引数文字列を返す。閉じなければ None。"""
+    depth = 1
+    for i in range(pos, len(src)):
+        depth += {"(": 1, ")": -1}.get(src[i], 0)
+        if depth == 0:
+            return src[pos:i].strip()
+    return None
+
+
+def _resolve_arg(arg, src):
+    """setter の引数を値へ解く。整数・bool・Duration::from_millis/from_secs・`let x = ...unwrap_or(N);` の識別子だけを解く。解けなければ None。"""
+    if arg is None:
+        return None
+    if arg in ("true", "false"):
+        return arg == "true"
+    m = re.fullmatch(r"([0-9][0-9_]*)(?:u[0-9]+|usize)?", arg)
+    if m:
+        return int(m.group(1).replace("_", ""))
+    m = re.fullmatch(r"(?:std::time::)?Duration::from_(millis|secs)\(\s*([0-9][0-9_]*)\s*\)", arg)
+    if m:
+        n = int(m.group(2).replace("_", ""))
+        return n if m.group(1) == "millis" else n * 1000
+    if re.fullmatch(r"[a-z_][a-z0-9_]*", arg):
+        d = re.search(r"\blet\s+(?:mut\s+)?%s\b([^;]*);" % re.escape(arg), src)
+        u = d and re.search(r"\.unwrap_or\(\s*([0-9][0-9_]*)\s*\)\s*$", d.group(1).strip())
+        return int(u.group(1).replace("_", "")) if u else None
+    return None
+
+
+def limit_setter_calls(src, golden):
+    """非テスト部の上限系 setter 呼び出しを全件返す。各件は {method, arg, value, golden_key, golden, ok}。
+    - 検出対象は golden 由来・固定集合・包括パターンの和。コメント内の一致も拾う（不一致側＝安全側）。
+    - ok は引数を解けて、golden の対応項目（`<name>` か `<name>_ms`）と型まで等しいときだけ True"""
+    body = src.split("#[cfg(test)]")[0]
+    names = KNOWN_LIMIT_SETTERS | golden_setter_names(golden)
+    out = []
+    for m in METHOD_CALL_RE.finditer(body):
+        name = m.group(1)
+        if name not in names and not LIMIT_SETTER_PATTERN.fullmatch(name):
+            continue
+        arg = _balanced_arg(body, m.end())
+        value = _resolve_arg(arg, body)
+        key = next((k for k in (name, name + "_ms") if k in golden), None)
+        ok = key is not None and value is not None and type(value) is type(golden[key]) and value == golden[key]
+        out.append({"method": name, "arg": arg, "value": value, "golden_key": key, "golden": golden.get(key) if key else None, "ok": bool(ok)})
+    return out
+
+
+def core_bench_limits_status(src, golden, golden_test):
+    """core-bench の limits_golden 判定 (status, reason, calls)。
+    - matched は、golden テストが pass・`Server::new().handler(BenchHandler)` で始まる Server が 1 個・全ての上限 setter が golden と同じ値のときだけ"""
+    body = src.split("#[cfg(test)]")[0]
+    calls = limit_setter_calls(src, golden)
+    why = []
+    if golden_test != "pass":
+        why.append("limits_golden テスト=%s" % golden_test)
+    if len(re.findall(r"Server::new\(\)", body)) != 1 or not re.search(r"Server::new\(\)\s*\.handler\(\s*BenchHandler\s*\)", body):
+        why.append("Server の構築が `Server::new().handler(BenchHandler)` で始まる 1 個ではない")
+    for c in calls:
+        if not c["ok"]:
+            if c["golden_key"] is None:
+                why.append("%s: golden に対応項目が無い" % c["method"])
+            elif c["value"] is None:
+                why.append("%s: 引数 %r を値に解けない" % (c["method"], c["arg"]))
+            else:
+                why.append("%s: 既定 %r ≠ golden %r" % (c["method"], c["value"], c["golden"]))
+    return ("mismatched", "; ".join(why), calls) if why else ("matched", None, calls)
+
+
+def cmd_setter_check(a):
+    """setter-check: 指定の .rs（ディレクトリは配下を再帰、symlink は辿らない）に golden と違う上限 setter があれば 1。build-arms.sh が使う。"""
+    golden = parse_golden(Path(a.golden).read_text(encoding="utf-8"))
+    files = []
+    for p in map(Path, a.paths):
+        if p.is_symlink():
+            raise Fail("symlink は読まない: %s" % p)
+        if p.is_dir():
+            for root_, dirs, names in os.walk(p):
+                dirs[:] = [d for d in dirs if not (Path(root_) / d).is_symlink()]
+                files += [Path(root_) / n for n in sorted(names) if n.endswith(".rs") and not (Path(root_) / n).is_symlink()]
+        elif p.is_file():
+            files.append(p)
+        else:
+            raise Fail("対象が無い: %s" % p)
+    bad = 0
+    for f in files:
+        for c in limit_setter_calls(f.read_text(encoding="utf-8"), golden):
+            print("%s: .%s(%s) 値=%r golden=%r %s" % (f, c["method"], c["arg"], c["value"], c["golden"], "ok" if c["ok"] else "不一致"), file=sys.stderr)
+            bad += not c["ok"]
+    return 1 if bad else 0
+
+
 def build_server_setter_free(handler_src):
     """スパイクの `build_server` が上限・タイムアウト系の設定メソッドを呼ばず、既定値のままか。"""
     m = re.search(r"pub fn build_server\b.*?\n\}\n", handler_src, re.S)
-    return bool(m) and "Server::new()" in m.group(0) and not SETTER_RE.search(m.group(0))
+    return bool(m) and "Server::new()" in m.group(0) and not limit_setter_calls(m.group(0), {})
 
 
 def spike_limits_status(golden, dump, setter_free, golden_test):
@@ -1212,8 +1319,9 @@ def cmd_build_info(a):
     golden = root / "crates/core/tests/golden/limits.golden"
     limits = parse_golden(golden.read_text(encoding="utf-8"))
     src = (root / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
-    setters_free = len(re.findall(r"Server::new\(\)", src.split("#[cfg(test)]")[0])) == 1 and "Server::new().handler(BenchHandler);" in src
-    golden_ok = a.golden_test == "pass" and setters_free
+    lim_status, lim_reason, setter_calls = core_bench_limits_status(src, limits, a.golden_test)
+    golden_ok = lim_status == "matched"
+    setters_free = all(c["ok"] for c in setter_calls)
     info = {"fandhe": ("crates/core/examples/core-bench.rs（本リポジトリ）", "Cargo.lock", "%s+%s" % (ws_ver, sha12)),
             "axum": ("crates/axum-ref（本リポジトリ）", "Cargo.lock", "axum %s" % lock_version(root / "Cargo.lock", "axum", "axum-ref")),
             "hyper": ("benches/refs/hyper-ref（本リポジトリ）", "benches/refs/Cargo.lock", "hyper %s" % lock_version(root / "benches/refs/Cargo.lock", "hyper", "hyper-ref")),
@@ -1236,15 +1344,16 @@ def cmd_build_info(a):
         if n == "fandhe":
             e["limits"] = limits
             e["limits_golden"] = {"status": "matched" if golden_ok else "mismatched",
-                                  **({} if golden_ok else {"reason": "limits_golden テスト=%s、Server の設定呼び出し無し=%s" % (a.golden_test, setters_free)})}
+                                  **({} if golden_ok else {"reason": lim_reason})}
         elif n in S1_IMPLS:
             apply_spike_limits(e, limits, spike_dump(a, n), spike_setter_free, a.golden_test, spike_features)
         impls[n] = e
     doc = {"profile": profile, "rustflags": os.environ.get("RUSTFLAGS", ""), "target_triple": triple, "impls": impls,
-           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setter_free": setters_free,
+           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setter_free": setters_free, "core_bench_setter_calls": setter_calls,
            "limits_note": s1_limits_note(lgc.sha256_of(golden)[:16], sorted(set(limits) - set(spike_dump(a, "arm-a") or {})), spike_features) if s1 else
                           ("fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
-                           "golden テストの通過（既定値の固定）と core-bench の Server 構築が `Server::new().handler(..)` のみで設定 setter を呼ばないことの 2 点で matched とした。" % lgc.sha256_of(golden)[:16]),
+                           "golden テストの通過（既定値の固定）と、core-bench の Server 構築が handler 以外の上限 setter を呼ばない（呼ぶ場合は引数が golden と同じ既定値、例: listen_backlog の既定 1024）ことの 2 点で matched とした。"
+                           "serve 時の BENCH_LISTEN_BACKLOG による上書きは assemble が server META と照合する。" % lgc.sha256_of(golden)[:16]),
            "dump": json.loads(Path(a.profile_dump).read_text(encoding="utf-8")) if a.profile_dump and Path(a.profile_dump).is_file() else None}
     Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 0
@@ -1379,13 +1488,18 @@ def impl_targets(smeta, bmeta):
         if not b:
             raise Fail("build.json に %s が無い" % n)
         lock = b["lock_sha256"]
+        limits, lg = b.get("limits") or {}, b["limits_golden"]
+        ov = smeta.get("bench_listen_backlog") if n == "fandhe" else None
+        if ov is not None and int(ov) != limits.get("listen_backlog"):
+            limits = dict(limits, listen_backlog=int(ov))
+            lg = {"status": "mismatched", "reason": "serve 時に BENCH_LISTEN_BACKLOG=%s で上書き（golden の listen_backlog=%r）" % (ov, (b.get("limits") or {}).get("listen_backlog"))}
         out.append({"name": n, "kind": "fandhe" if (n == "fandhe" or n in S1_IMPLS) else "reference", "version": str(b["version"]),
                     "source": b["source"], "lockfile": {"path": b["lock_path"], "sha256": lock},
                     "build": {"profile": str(bmeta["profile"].get("name", "bench-compare")), "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),
                               "opt_level": str(bmeta["profile"]["opt_level"]), "panic": str(bmeta["profile"]["panic"]),
                               "rustflags": str(bmeta.get("rustflags", "")), "target_triple": str(bmeta.get("target_triple", "unknown"))},
-                    "features": list(b.get("features") or []), "limits": b.get("limits") or {},
-                    "limits_golden": b["limits_golden"],
+                    "features": list(b.get("features") or []), "limits": limits,
+                    "limits_golden": lg,
                     "response_headers": {"date": bool(((smeta["parity"].get(n) or {}).get("small") or {}).get("has_date")),
                                          "content_type": str(((smeta["parity"].get(n) or {}).get("small") or {}).get("content_type", "(none)"))}})
     return out
@@ -1828,6 +1942,9 @@ def main(argv):
     b.add_argument("--spike-bin", default="")
     b.add_argument("--workers", type=int, default=2)
     b.add_argument("--out", required=True)
+    sc = sub.add_parser("setter-check")
+    sc.add_argument("--golden", required=True)
+    sc.add_argument("paths", nargs="+")
     a = sub.add_parser("assemble")
     a.add_argument("--run-dir", required=True)
     a.add_argument("--out", required=True)
@@ -1842,6 +1959,8 @@ def main(argv):
             return cmd_drive(ns)
         if ns.cmd == "build-info":
             return cmd_build_info(ns)
+        if ns.cmd == "setter-check":
+            return cmd_setter_check(ns)
         if ns.cmd == "assemble":
             assemble(ns.run_dir, ns.out, ns.ext_out, THR)
         else:

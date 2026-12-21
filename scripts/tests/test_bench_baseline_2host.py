@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -336,6 +337,100 @@ class SpikeLimits(unittest.TestCase):
         self.assertFalse(b.build_server_setter_free(ok.replace(".handler(H)", ".handler(H).read_timeout(1)")))
         self.assertFalse(b.build_server_setter_free("fn other() {}\n"))
         self.assertTrue(b.build_server_setter_free((ROOT / "benches/spikes/per-core/src/handler.rs").read_text(encoding="utf-8")))
+
+
+class CoreBenchLimits(unittest.TestCase):
+    """#1440: 実物の core-bench.rs・limits.golden・server.rs で、上限判定が今の計測用サーバーに追随していることを確かめる。"""
+    SRC = (ROOT / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
+    GOLDEN = b.parse_golden((ROOT / "crates/core/tests/golden/limits.golden").read_text(encoding="utf-8"))
+    SERVER = (ROOT / "crates/core/src/server.rs").read_text(encoding="utf-8")
+    NON_LIMIT = {"handler", "middleware", "gate", "upgrade_handler", "interceptor", "diagnostics", "websocket", "graphql", "openapi", "openapi_with",
+                 "cors", "compression", "static_files", "tracing", "webrtc", "webrtc_proxy", "jwt", "csrf", "hub_wiring"}
+
+    def status(self, src=None, golden=None, gt="pass"):
+        return b.core_bench_limits_status(self.SRC if src is None else src, self.GOLDEN if golden is None else golden, gt)
+
+    def mutate(self, old, new):
+        self.assertIn(old, self.SRC)
+        return self.SRC.replace(old, new)
+
+    def test_real_core_bench_matches(self):
+        st, reason, calls = self.status()
+        self.assertEqual((st, reason), ("matched", None))
+        self.assertEqual([(c["method"], c["value"], c["ok"]) for c in calls], [("listen_backlog", 1024, True)])
+
+    def test_changed_settings_mismatch(self):
+        for old, new, want in ((".unwrap_or(1024)", ".unwrap_or(128)", "listen_backlog"), (".listen_backlog(backlog)", ".listen_backlog(64)", "listen_backlog"),
+                               (".listen_backlog(backlog)", ".listen_backlog(backlog).max_connections(1)", "max_connections"),
+                               ("let server = Server::new()", "let _x = Server::new();\n    let server = Server::new()", "Server")):
+            st, reason, _ = self.status(self.mutate(old, new))
+            self.assertEqual(st, "mismatched", new)
+            self.assertIn(want, reason)
+
+    def test_golden_is_the_reference(self):
+        self.assertEqual(self.status(golden=dict(self.GOLDEN, listen_backlog=512))[0], "mismatched")
+        self.assertEqual(self.status(self.mutate(".listen_backlog(backlog)", ".listen_backlog(1024)"))[0], "matched")
+        self.assertEqual(self.status(gt="fail")[0], "mismatched")
+
+    def test_every_golden_key_is_detected(self):
+        for k in self.GOLDEN:
+            name = k[:-3] if k.endswith("_ms") else k
+            st, reason, _ = self.status(self.mutate(".listen_backlog(backlog)", ".listen_backlog(backlog).%s(1)" % name))
+            self.assertEqual(st, "mismatched", k)
+            self.assertIn(name, reason)
+
+    def test_every_server_setter_is_detected_or_allowed(self):
+        names = set(re.findall(r"pub fn ([a-z_0-9]+)\(mut self", self.SERVER))
+        self.assertIn("listen_backlog", names)
+        for n in sorted(names - self.NON_LIMIT):
+            self.assertTrue(b.limit_setter_calls("Server::new().%s(1)" % n, self.GOLDEN), n)
+
+    def test_no_prefix_confusion(self):
+        c = b.limit_setter_calls("s.read_timeout_resets_at_first_byte(false);", self.GOLDEN)
+        self.assertEqual([(x["method"], x["ok"]) for x in c], [("read_timeout_resets_at_first_byte", True)])
+        c = b.limit_setter_calls("s\n    .read_timeout\n    (\n 30000)", self.GOLDEN)
+        self.assertEqual([(x["method"], x["ok"]) for x in c], [("read_timeout", True)])
+
+    def test_base_tree_without_listen_backlog_in_golden(self):
+        golden = {k: v for k, v in self.GOLDEN.items() if k != "listen_backlog"}
+        base = "let server = Server::new().handler(BenchHandler);\n"
+        self.assertEqual(self.status(base, golden)[0], "matched")
+        self.assertEqual(self.status(base.replace("BenchHandler);", "BenchHandler).listen_backlog(1024);"), golden)[0], "mismatched")
+
+    def test_setter_check_cli(self):
+        gp = str(ROOT / "crates/core/tests/golden/limits.golden")
+        run = lambda *p: b.main(["setter-check", "--golden", gp, *p])  # noqa: E731
+        with tempfile.TemporaryDirectory() as d:
+            ok = Path(d) / "ok.rs"
+            ok.write_text(self.SRC, encoding="utf-8")
+            bad = Path(d) / "sub"
+            bad.mkdir()
+            (bad / "bad.rs").write_text(self.mutate(".unwrap_or(1024)", ".unwrap_or(1)"), encoding="utf-8")
+            with mock_stderr():
+                self.assertEqual(run(str(ROOT / "crates/core/examples/core-bench.rs"), str(ROOT / "benches/reject/src")), 0)
+                self.assertEqual(run(str(ok)), 0)
+                self.assertEqual(run(str(ok), d), 1)
+                self.assertEqual(run(str(Path(d) / "none")), 1)  # Fail は main が 1 にする
+
+    def test_listen_backlog_override_is_recorded_in_targets(self):
+        def targets(ov):
+            smeta = {"impls": ["fandhe"], "parity": {}, **({"bench_listen_backlog": ov} if ov else {})}
+            bmeta = {"profile": {"name": "r", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "abort"},
+                     "impls": {"fandhe": {"version": "1", "source": "s", "lock_path": "l", "lock_sha256": "x", "limits": dict(self.GOLDEN), "limits_golden": {"status": "matched"}}}}
+            return b.impl_targets(smeta, bmeta)[0]
+        for ov in (None, "1024"):
+            self.assertEqual(targets(ov)["limits_golden"]["status"], "matched")
+        t = targets("128")
+        self.assertEqual((t["limits_golden"]["status"], t["limits"]["listen_backlog"]), ("mismatched", 128))
+        self.assertIn("BENCH_LISTEN_BACKLOG", t["limits_golden"]["reason"])
+
+
+class mock_stderr:
+    def __enter__(self):
+        self.old, sys.stderr = sys.stderr, io.StringIO()
+
+    def __exit__(self, *a):
+        sys.stderr = self.old
 
 
 class Refs(unittest.TestCase):
