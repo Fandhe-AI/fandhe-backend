@@ -13,7 +13,8 @@ fi
 cat <<'EOF'
 Make を使わずに直接実行する方法（make <target> は同じコマンドを呼ぶ薄い入口）:
 
-  setup        git submodule update --init && scripts/hooks.sh   開発環境を構築する
+  setup        scripts/hooks.sh                                   開発環境を構築する（git hooks 配線）
+  spec         git submodule update --init docs/spec              仕様書を取得する（関係者のみ・任意）
   hooks        scripts/hooks.sh                                   git hooks を配線する
   build        cargo build --workspace
   build-all    cargo build --workspace --all-features
