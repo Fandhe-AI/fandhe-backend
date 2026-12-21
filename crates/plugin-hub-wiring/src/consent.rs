@@ -6,8 +6,9 @@
 //! # オプトイン原則（デフォルト非共有、フェイルクローズ）
 //!
 //! [`ConsentStore::is_granted`] は判定不能（未登録テナント・未登録 `(service, info_type)`）の
-//! 場合も拒否側（`false`）に倒す（§8）。参照が失敗する PostgreSQL 実装でもフェイルオープン（誤って共有）
-//! ではなく「同意なし」として扱うこと。
+//! 場合も拒否側（`Ok(false)`）に倒す（§8）。保存先に問い合わせられない場合は
+//! `Err(ConsentError::Storage)` を返してよいが、`Ok(true)` は同意を確認できたときだけ返す。
+//! 呼び出し側は `Err` を拒否として扱う。
 //!
 //! # 呼び出し位置
 //!
@@ -33,15 +34,46 @@ type ConsentKey = (String, String, String);
 
 /// [`ConsentStore`] 操作の失敗理由。
 ///
-/// 現時点では区別するエラーがないため空 enum とする。PostgreSQL 実装が
-/// 接続エラー等を追加する場合は、利用側サービスが独自のエラー型でラップ
-/// して扱う想定（本 enum に他クレートから variant を追加することはできない
-/// ため。本クレートは実装を確定しない、§4・§9「対象外」）。`is_granted`
-/// 自体は判定不能時もエラーではなく
-/// `Ok(false)`（オプトイン原則によるフェイルクローズ）を返す契約のため、
-/// 本 enum は現状使用箇所を持たない。
+/// 表示は固定文言で、接続情報などの詳細を含まない。原因は実装側が機密を除いてログに
+/// 記録してから返すこと。`#[non_exhaustive]` のため、`match` には `_` の腕が要る。
+///
+/// ```
+/// use fandhe_backend_plugin_hub_wiring::consent::ConsentError;
+///
+/// let e = ConsentError::Storage;
+/// assert_eq!(e.to_string(), "同意状態の保存先の操作に失敗しました");
+/// match e {
+///     ConsentError::Storage => {}
+///     _ => {}
+/// }
+/// ```
+///
+/// 外部 crate から `_` の腕なしで網羅するとコンパイルできない。
+///
+/// ```compile_fail
+/// use fandhe_backend_plugin_hub_wiring::consent::ConsentError;
+///
+/// let e = ConsentError::Storage;
+/// match e {
+///     ConsentError::Storage => {}
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsentError {}
+#[non_exhaustive]
+pub enum ConsentError {
+    /// 保存先の操作に失敗した（接続断・タイムアウト等）。原因は持たない。
+    Storage,
+}
+
+impl std::fmt::Display for ConsentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage => f.write_str("同意状態の保存先の操作に失敗しました"),
+        }
+    }
+}
+
+impl std::error::Error for ConsentError {}
 
 /// 同意ゲート（`(org_id, service, info_type)` 単位のオプトイン状態）
 /// ストレージ抽象。
@@ -58,6 +90,9 @@ pub trait ConsentStore: Send + Sync {
     /// [`OutboxStore::list_for_org`](crate::outbox::OutboxStore::list_for_org)
     /// の読み出し側ガードと対称に、実装が明示的にガードし登録状態に
     /// 関わらず常に `false`（フェイルクローズ）を返すこと。
+    ///
+    /// 保存先に問い合わせられないときは `Err(ConsentError::Storage)` を返してよい。
+    /// `Ok(true)` は同意を確認できたときだけ返す。呼び出し側は `Err` を同意なしとして扱う。
     fn is_granted(
         &self,
         org_id: &str,
@@ -67,6 +102,9 @@ pub trait ConsentStore: Send + Sync {
 
     /// 同意取り消し時に呼び出す。実装は Outbox への `consent_revoked`
     /// イベント発火を責務に含めてよい（§8）。
+    ///
+    /// `Err` は「取り消しが記録されていない」を意味する。呼び出し側は成功とみなさず、
+    /// 再試行するかエラーとして扱い、`consent_revoked` を発火済みにしない。
     fn revoke(&self, org_id: &str, service: &str, info_type: &str) -> Result<(), ConsentError>;
 }
 
@@ -286,6 +324,64 @@ mod tests {
         fn revoke(&self, _: &str, _: &str, _: &str) -> Result<(), ConsentError> {
             Ok(())
         }
+    }
+
+    /// 常に保存先の失敗を返すストア。
+    struct AlwaysFails;
+
+    impl ConsentStore for AlwaysFails {
+        fn is_granted(&self, _: &str, _: &str, _: &str) -> Result<bool, ConsentError> {
+            Err(ConsentError::Storage)
+        }
+
+        fn revoke(&self, _: &str, _: &str, _: &str) -> Result<(), ConsentError> {
+            Err(ConsentError::Storage)
+        }
+    }
+
+    /// フィールドごとに Ok(true) / Ok(false) / Err を返すストア。
+    struct Mixed;
+
+    impl ConsentStore for Mixed {
+        fn is_granted(&self, _: &str, _: &str, info: &str) -> Result<bool, ConsentError> {
+            match info {
+                "a" => Ok(true),
+                "b" => Ok(false),
+                _ => Err(ConsentError::Storage),
+            }
+        }
+
+        fn revoke(&self, _: &str, _: &str, _: &str) -> Result<(), ConsentError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn filter_fields_removes_fields_when_store_fails() {
+        let fields = vec![("email", 1), ("phone", 2)];
+        assert!(filter_fields(&AlwaysFails, "org-a", "crm", fields).is_empty());
+
+        let serde_json::Value::Object(body) = serde_json::json!({ "email": 1 }) else {
+            unreachable!("object literal");
+        };
+        assert!(filter_fields(&AlwaysFails, "org-a", "crm", body).is_empty());
+    }
+
+    #[test]
+    fn filter_fields_keeps_only_ok_true_when_store_mixes_errors() {
+        let fields = vec![("a", 1), ("b", 2), ("c", 3)];
+        assert_eq!(
+            filter_fields(&Mixed, "org-a", "crm", fields),
+            vec![("a", 1)]
+        );
+    }
+
+    #[test]
+    fn consent_error_display_is_fixed_and_has_no_details() {
+        let e = ConsentError::Storage;
+        assert_eq!(e.to_string(), "同意状態の保存先の操作に失敗しました");
+        let dynamic: &dyn std::error::Error = &e;
+        assert!(dynamic.source().is_none());
     }
 
     #[test]
