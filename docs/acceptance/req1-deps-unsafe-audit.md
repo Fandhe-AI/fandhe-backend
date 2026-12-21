@@ -372,9 +372,11 @@ RFC に合わせ、製品コードを 126 行足して 6,629 行にした。
 ### 上限の見直し（イシュー #1427、7,200 → 7,600 行）
 
 `Router` にストリーミングのルートを登録できるようにした（`RouterStreamingExt`・`route_streaming`・
-`route_param_streaming`）。製品コードは 7,313 行になった（core 4,236・http 2,344・routes 733）。
-差分は `crates/routes/src/lib.rs`（ルート表の種類の区別・`dispatch_streaming`、追加 255 行・削除 58 行）、
-`crates/core/src/server.rs`（`RouterStreamingExt` と `Handler for Router` の委譲、追加 128 行）。
+`route_param_streaming`）。製品コードは 7,368 行になった（core 4,277・http 2,344・routes 747）。
+差分は `crates/routes/src/lib.rs`（ルート表の種類の区別・`dispatch_streaming`・上書き時のフラグの数え直し、
+追加 369 行・削除 60 行）、`crates/core/src/server.rs`（`RouterStreamingExt` と `Handler for Router` の委譲・
+`Handler::handle_streaming_with_diagnostics`、追加 222 行・削除 1 行）、`crates/core/src/diagnostics.rs`
+（`DiagnosticEvent::StreamingPayloadMismatch`、追加 33 行・削除 4 行）。
 
 - ルートの解決（優先順位・405 の `Allow`・`HEAD`・`merge`）は通常のルートと同じ規則で働く必要があり、
   `Router` の中にしか置けない。拡張 trait はコアの `Handler` と型を共有するため、プラグインへは置けない

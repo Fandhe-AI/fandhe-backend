@@ -97,7 +97,7 @@
 4. いずれにも一致しない場合、`fallback` / `fallback_with` 登録済みならポリシーに従い委譲。未登録なら 404 / 405 + `Allow`
 
 - ストリーミングルートも同じ表に入り、上の優先順位・405 の `Allow`・`merge` の重複検出・後勝ちの再登録は通常のルートと同じ。`dispatch_streaming` が先に呼ばれ（core の接続ループ）、通常のルートが勝った要求は `None` になって `dispatch` に進む
-- `dispatch` 自体がストリーミングルートに当たったときは 500 を返す（通常の応答として完了させない。`Router` を包むハンドラは `handle_streaming` も委譲する）
+- `dispatch` 自体がストリーミングルートに当たったときは 500 を返す（通常の応答として完了させない。`Router` を包むハンドラは `handle_streaming` も委譲する）。低水準 API に `StreamingResponse` 以外を返すハンドラを登録したときも 500 で、core が要求ごとに診断 `DiagnosticEvent::StreamingPayloadMismatch` を報告する
 - パラメータルートの明示 `HEAD` は、静的な `GET` より優先される
 - `GET` のハンドラが受け取る `RequestHead` の method は `HEAD` のまま。本文は `dispatch` では落とさず、コアが送信時に落とす
 - method で判定するゲートは `HEAD` も `GET` と同じに扱う（[拡張点ガイド](../guide/extension-points.md#requestgate-を自作する)）
