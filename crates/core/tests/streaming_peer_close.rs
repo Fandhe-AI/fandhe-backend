@@ -348,6 +348,11 @@ async fn request_arriving_while_waiting_is_served_after_the_response() {
     assert!(second.starts_with("HTTP/1.1 200 OK\r\n"), "{second:?}");
     assert!(second.contains("Content-Length: 6\r\n"), "{second:?}");
     assert!(!second.contains("Transfer-Encoding"), "{second:?}");
+    // Response::new は Content-Type を付けない。
+    assert!(
+        !second.to_ascii_lowercase().contains("content-type"),
+        "{second:?}"
+    );
 }
 
 /// チャンクがすぐ来る通常の経路では、要求を読んだ後に読み取りを poll しない。
