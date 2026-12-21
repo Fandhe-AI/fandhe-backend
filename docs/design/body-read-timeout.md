@@ -38,7 +38,7 @@
 1 要求が `max_connections` の枠を使う時間（いずれも `max_connection_lifetime` で丸める）。
 
 - 既定: 待機・ヘッドと本文を通して `read_timeout` 30 秒。従来と同じで、408 の分は足されない
-- `body_read_timeout` 設定時: 待機・ヘッド（`read_timeout`）+ 設定値 + 書き込み 2 秒 + 読み捨て 2 秒
+- `body_read_timeout` 設定時: 待機・ヘッド（`read_timeout`）+ 設定値 + 408 の書き込み（固定 2 秒）+ 読み捨て（`min(linger_timeout, read_timeout, 残り生存期間)`。既定では 2 秒）
 - `read_timeout_resets_at_first_byte(true)`: 待機・ヘッド約 2 × `read_timeout` + 本文 + 書き込みと読み捨て
 
 ## 5. 大きな本文を受けるとき
