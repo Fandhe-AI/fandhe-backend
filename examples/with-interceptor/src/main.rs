@@ -185,7 +185,7 @@ mod tests {
     #[tokio::test]
     async fn normal_response_has_security_headers() {
         let server = new_server();
-        let request = b"GET /hello HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET /hello HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -198,7 +198,7 @@ mod tests {
     #[tokio::test]
     async fn trailing_slash_is_redirected_with_security_headers() {
         let server = new_server();
-        let request = b"GET /hello/ HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET /hello/ HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -212,7 +212,7 @@ mod tests {
     #[tokio::test]
     async fn query_string_is_preserved_across_redirect() {
         let server = new_server();
-        let request = b"GET /hello/?q=1 HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET /hello/?q=1 HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -227,7 +227,7 @@ mod tests {
         // 誘導しうる `//` 始まりの値が残るため、リダイレクトせず
         // フォールスルーさせる（許可リスト検証、`TrailingSlashRedirect` doc 参照）。
         let server = new_server();
-        let request = b"GET //evil.example/foo/ HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET //evil.example/foo/ HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -240,7 +240,7 @@ mod tests {
         // `\` はブラウザによって `/` と同一視されるため、`//` と同様に
         // 外部オリジンへのオープンリダイレクトに繋がりうる（許可リスト検証の回帰）。
         let server = new_server();
-        let request = b"GET /\\evil.example/foo/ HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET /\\evil.example/foo/ HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -250,7 +250,7 @@ mod tests {
     #[tokio::test]
     async fn root_path_is_not_redirected() {
         let server = new_server();
-        let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
@@ -263,7 +263,7 @@ mod tests {
     #[tokio::test]
     async fn unmatched_path_returns_404_with_security_headers() {
         let server = new_server();
-        let request = b"GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let request = b"GET /missing HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 
