@@ -184,8 +184,9 @@ use fandhe_backend_core::Server;
 
 let mut bound = Server::new().handler(router).bind("127.0.0.1:3001").await?;
 let rebind = bound.rebind_handle();
-tokio::spawn(async move { bound.run().await });
+tokio::spawn(bound.run());
 
+// `run` を呼んだ時点が開始。開始前の rebind は待たずに Err を返す。
 // 新アドレスへ bind してから差し替えを依頼する。
 let new_addr = rebind.rebind("127.0.0.1:3002").await?;
 ```

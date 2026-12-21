@@ -102,7 +102,7 @@ async fn rebind_keeps_webrtc_signaling_available_on_new_generation() {
     let mut bound = server.bind("127.0.0.1:0").await.unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     let new_addr = timeout(Duration::from_secs(5), rebind.rebind("127.0.0.1:0"))
         .await

@@ -231,6 +231,50 @@ async fn shutdown_force_closes_after_grace_period() {
     }
 }
 
+/// `max_connections` が `u32::MAX` を超えても grace が効き、`run_until` が有界時間内に戻る。
+#[cfg(target_pointer_width = "64")]
+#[tokio::test]
+async fn shutdown_grace_applies_when_max_connections_exceeds_u32() {
+    let grace = Duration::from_millis(100);
+    let server = Server::new()
+        .handler(FixedHandler)
+        .max_connections(u32::MAX as usize + 1)
+        .shutdown_grace_period(grace);
+    let bound = server.bind("127.0.0.1:0").await.unwrap();
+    let addr = bound.local_addr().unwrap();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let run_task = tokio::spawn(bound.run_until(async {
+        let _ = shutdown_rx.await;
+    }));
+    let _idle = TcpStream::connect(addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    shutdown_tx.send(()).unwrap();
+    timeout(grace + Duration::from_secs(5), run_task)
+        .await
+        .expect("grace を超えたら有界時間内に戻るはず")
+        .expect("panic しないこと")
+        .expect("Ok(()) を返すはず");
+}
+
+/// `max_connections(usize::MAX)` でも bind が panic せず、通常どおり動く。
+#[tokio::test]
+async fn bind_does_not_panic_with_usize_max_connections() {
+    let server = Server::new()
+        .handler(FixedHandler)
+        .max_connections(usize::MAX);
+    let bound = server.bind("127.0.0.1:0").await.unwrap();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let run_task = tokio::spawn(bound.run_until(async {
+        let _ = shutdown_rx.await;
+    }));
+    shutdown_tx.send(()).unwrap();
+    timeout(Duration::from_secs(5), run_task)
+        .await
+        .expect("戻るはず")
+        .expect("panic しないこと")
+        .expect("Ok(()) を返すはず");
+}
+
 /// 受け入れ条件「既存 `run()` の後方互換維持」の統合テスト。
 ///
 /// `run()` は `run_until(pending)` へ委譲するだけの薄いラッパーになった

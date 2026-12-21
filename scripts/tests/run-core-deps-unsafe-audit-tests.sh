@@ -117,9 +117,13 @@ inject_body() {
     local file="${ROOT}/${SERVER}" line
     # shellcheck disable=SC2016
     line="$("${AWK}" -v name="$1" '
-        !found && index($0, "async fn " name "(") + index($0, "async fn " name "<") { found = 1 }
+        !found && index($0, "fn " name "(") + index($0, "fn " name "<") { found = 1 }
         found && /\{[ \t]*$/ { print FNR; exit }
     ' "${file}")"
+    if [[ -z "${line}" ]]; then
+        echo "inject_body: 関数 $1 の本体の開始行が ${SERVER} に見つからない" >&2
+        exit 1
+    fi
     {
         head -n "${line}" "${file}"
         printf '%s\n' "$2"
