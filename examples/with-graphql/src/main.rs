@@ -23,14 +23,15 @@
 //!
 //! ```text
 //! # クエリ実行（{"data":{"hello":"world"}} を確認）
-//! $ curl -s -X POST http://127.0.0.1:3000/graphql -d '{"query":"{ hello }"}'
+//! $ curl -s -X POST http://127.0.0.1:3000/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}'
 //!
 //! # variables 付きクエリ実行（{"data":{"echo":"hi"}} を確認）
 //! $ curl -s -X POST http://127.0.0.1:3000/graphql \
+//!     -H 'Content-Type: application/json' \
 //!     -d '{"query":"query($v: String!) { echo(value: $v) }","variables":{"v":"hi"}}'
 //!
 //! # 不正 body（400 を確認）
-//! $ curl -si -X POST http://127.0.0.1:3000/graphql -d 'not json'
+//! $ curl -si -X POST http://127.0.0.1:3000/graphql -H 'Content-Type: application/json' -d 'not json'
 //!
 //! # 無関係パス（Router の応答を確認、GraphQL インターセプトが波及しないこと）
 //! $ curl -s http://127.0.0.1:3000/
@@ -145,7 +146,7 @@ mod tests {
         let server = new_server();
         let body = br#"{"query":"{ hello }"}"#;
         let mut request = format!(
-            "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -166,7 +167,7 @@ mod tests {
         let server = new_server();
         let body = br#"{"query":"query($v: String!) { echo(value: $v) }","variables":{"v":"hi"}}"#;
         let mut request = format!(
-            "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -182,11 +183,21 @@ mod tests {
     async fn invalid_json_body_returns_400() {
         let server = new_server();
         let request =
-            b"POST /graphql HTTP/1.1\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json";
+            b"POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json";
 
         let response = roundtrip(&server, request).await;
 
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    }
+
+    #[tokio::test]
+    async fn missing_content_type_returns_415() {
+        let server = new_server();
+        let request = b"POST /graphql HTTP/1.1\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"query\":\"{ hello }\"}";
+
+        let response = roundtrip(&server, request).await;
+
+        assert!(response.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"));
     }
 
     #[tokio::test]
