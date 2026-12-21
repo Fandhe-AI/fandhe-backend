@@ -4,20 +4,16 @@ fandhe-backend への貢献ありがとうございます。本ドキュメン�
 までの開発フロー・規約をまとめたものです。詳細な運用ルールは `.claude/rules/` に
 機械可読な形で定義されているため、AI エージェントで開発する場合はそちらも参照してください。
 
-> フレームワーク名は仮称です。正式名称の決定は今後の課題です
-> （[`docs/spec/01-brainstorm.md`](./docs/spec/01-brainstorm.md) 参照）。
+> 正式名称は **`fandhe-backend`** に確定しています（決定経緯は
+> [`docs/design/framework-naming.md`](./docs/design/framework-naming.md) 参照）。
 
 ## 前提ツール
 
 - Rust の stable ツールチェーン（[`rust-toolchain.toml`](./rust-toolchain.toml) がバージョンを固定します）
 - `rustfmt` / `clippy`（`rustup component add rustfmt clippy` で導入）
-- 仕様書は `docs/spec/` に submodule として取り込んでいます。クローン時は次のいずれかで取得してください。
-
-```bash
-git clone --recurse-submodules git@github.com:Fandhe-AI/fandhe-backend.git
-# 既存クローンの場合
-git submodule update --init
-```
+- lefthook（git hooks。`make setup` が配線します。未導入なら `npx` 経由で実行するため Node.js が必要です）
+- 仕様書は `docs/spec/` に submodule として取り込んでいますが、非公開リポジトリのため
+  開発には不要です。関係者だけが任意で `make spec` により取得します。
 
 ## 開発フロー
 
@@ -25,8 +21,8 @@ git submodule update --init
    `.github/ISSUE_TEMPLATE/feature-request.yml`（概要・受け入れ基準・影響範囲の想定が必須）
    を使ってください。受け入れ基準を欠く要求は実装に着手できません。
 2. **計画**: 実装方針・対象ファイル・検証方法を計画としてまとめます。
-3. **実装**: `docs/spec/06-roadmap.md` のマイルストーン・`crates/` のクレート構成に従って
-   実装します。設計原則（後述）を守ってください。
+3. **実装**: Issue の受け入れ基準・`crates/` のクレート構成に従って実装します
+   （関係者は仕様書 `docs/spec/` も参照できます）。設計原則（後述）を守ってください。
 4. **検証**: 変更に応じて以下を実行し、すべて通過することを確認します。
 
    ```bash
@@ -73,7 +69,8 @@ git submodule update --init
 - **pay-for-what-you-use**: 機能はコアではなく Cargo feature 駆動プラグインに置きます。
   feature を無効化したら、その依存・コード・`unsafe`・バイナリサイズ増をゼロにしてください。
   `cargo tree` で feature 無効時に対象依存が現れないことを確認します。
-- **拡張点は 3 種 trait に集約**: `Middleware` / `UpgradeHandler` / `RequestGate`。
+- **拡張点は 4 種 trait に集約**: `Middleware` / `UpgradeHandler` / `RequestGate` /
+  `Interceptor`（リダイレクト・レスポンス改変を扱うレスポンダ系のシーム）。
   新機能を追加する際はまずこの拡張点に載せられないか検討してください。
 - コアクレート（`crates/core` / `crates/http` / `crates/routes`）に重い依存や不要な
   `unsafe` を持ち込まないでください。

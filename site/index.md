@@ -54,7 +54,7 @@ shutdown など、目的別ガイドの入口です。
 
 ### Examples
 
-`examples/with-*` 3 種と `templates/app` へ、独立して `cargo run` できるサンプルの
+`examples/with-*` 4 種と `templates/app` へ、独立して `cargo run` できるサンプルの
 入口です。
 
 → [Examples](/fandhe-backend/examples/)
