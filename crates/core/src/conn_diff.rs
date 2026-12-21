@@ -612,9 +612,9 @@ mod tests {
     /// 全フラグの組み合わせ × 2 分割の全位置。要求の境目とその前後で切れる場合を必ず含む。
     #[test]
     fn every_flag_combination_is_split_invariant_at_every_cut() {
-        let http11 = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc\
-            POST /deny HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
-            GET /c HTTP/1.1\r\n\r\n";
+        let http11 = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc\
+            POST /deny HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
+            GET /c HTTP/1.1\r\nHost: h\r\n\r\n";
         let http10 = b"GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
         for payload in [&http11[..], http10] {
             for flags in 0u8..=0x7f {
@@ -633,11 +633,12 @@ mod tests {
     /// 1 回の read（8 KiB）と保持容量（64 KiB）を超える入力。fuzz の既定の最大長では届かない。
     #[test]
     fn inputs_larger_than_the_read_chunk_are_split_invariant() {
-        let mut payload = b"POST /big HTTP/1.1\r\nContent-Length: 70000\r\n\r\n".to_vec();
+        let mut payload =
+            b"POST /big HTTP/1.1\r\nHost: h\r\nContent-Length: 70000\r\n\r\n".to_vec();
         payload.extend((0..70_000u32).map(|i| u8::try_from(i % 251).unwrap()));
-        payload.extend_from_slice(b"GET /next HTTP/1.1\r\n\r\n");
+        payload.extend_from_slice(b"GET /next HTTP/1.1\r\nHost: h\r\n\r\n");
         let long_head = [
-            b"GET / HTTP/1.1\r\nX: ".to_vec(),
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: ".to_vec(),
             vec![b'a'; 17 * 1024],
             b"\r\n\r\n".to_vec(),
         ]
@@ -733,7 +734,7 @@ mod tests {
                 .iter()
                 .map(|(method, target, body)| {
                     let (len, body) = (body.len(), String::from_utf8_lossy(body));
-                    format!("{method} {target} HTTP/1.1\r\nContent-Length: {len}\r\n\r\n{body}")
+                    format!("{method} {target} HTTP/1.1\r\nHost: h\r\nContent-Length: {len}\r\n\r\n{body}")
                 })
                 .collect();
             for flags in 0u8..=0x7f {
@@ -821,7 +822,7 @@ mod tests {
             0b100,
             0,
             &[],
-            b"GET / HTTP/1.1\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\n",
         )));
         assert!(o.finished);
         assert!(o.written.is_empty());

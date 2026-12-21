@@ -340,7 +340,7 @@ mod tests {
 
         let res = router
             .dispatch(
-                &head_of("POST /todos HTTP/1.1\r\n\r\n"),
+                &head_of("POST /todos HTTP/1.1\r\nHost: h\r\n\r\n"),
                 br#"{"title":"buy milk"}"#,
             )
             .await;
@@ -350,27 +350,27 @@ mod tests {
         assert!(!created.done);
 
         let res = router
-            .dispatch(&head_of("GET /todos HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /todos HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 200);
         let list: Vec<Todo> = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(list.len(), 1);
 
-        let path = format!("GET /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("GET /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 200);
 
-        let path = format!("PATCH /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("PATCH /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), br#"{"done":true}"#).await;
         assert_eq!(res.status, 200);
         let updated: Todo = serde_json::from_slice(&res.body).unwrap();
         assert!(updated.done);
 
-        let path = format!("DELETE /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("DELETE /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 204);
 
-        let path = format!("GET /todos/{} HTTP/1.1\r\n\r\n", created.id);
+        let path = format!("GET /todos/{} HTTP/1.1\r\nHost: h\r\n\r\n", created.id);
         let res = router.dispatch(&head_of(&path), b"").await;
         assert_eq!(res.status, 404);
     }
@@ -379,7 +379,7 @@ mod tests {
     async fn cors_preflight_allowed_origin_returns_204_with_allow_origin_header() {
         let router = new_router();
         let head = head_of(
-            "OPTIONS /todos HTTP/1.1\r\nOrigin: http://localhost:5173\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+            "OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: http://localhost:5173\r\nAccess-Control-Request-Method: POST\r\n\r\n",
         );
         let res = router.dispatch(&head, b"").await;
         assert_eq!(res.status, 204);
@@ -391,7 +391,7 @@ mod tests {
     async fn cors_preflight_disallowed_origin_returns_403_without_allow_origin_header() {
         let router = new_router();
         let head = head_of(
-            "OPTIONS /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+            "OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n",
         );
         let res = router.dispatch(&head, b"").await;
         assert_eq!(res.status, 403);
@@ -403,7 +403,7 @@ mod tests {
     async fn unknown_path_returns_json_404_fallback() {
         let router = new_router();
         let res = router
-            .dispatch(&head_of("GET /nope HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 404);
         let body: ErrorBody = serde_json::from_slice(&res.body).unwrap();

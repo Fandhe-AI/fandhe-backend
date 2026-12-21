@@ -10,7 +10,7 @@ use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::{FallbackPolicy, Router, RouterMergeError};
 
 fn head(method: &str, target: &str) -> RequestHead {
-    let request_line = format!("{method} {target} HTTP/1.1\r\n\r\n");
+    let request_line = format!("{method} {target} HTTP/1.1\r\nHost: h\r\n\r\n");
     match parse_request_head(request_line.as_bytes()).expect("parse should succeed") {
         ParseOutcome::Complete { head, .. } => head,
         ParseOutcome::Incomplete => panic!("expected Complete"),

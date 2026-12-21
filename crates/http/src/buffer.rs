@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn consume_advances_cursor_without_moving_bytes() {
         let mut buf = RecvBuffer::new();
-        let head = b"GET /a HTTP/1.1\r\n\r\n";
+        let head = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
         buf.buf = [head.as_slice(), b"rest"].concat();
         buf.consume(head.len());
         assert_eq!(buf.unread(), b"rest");

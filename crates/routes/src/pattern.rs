@@ -38,7 +38,7 @@ impl<'a> PathParams<'a> {
     ///         fandhe_backend_http::response::Response::empty(200)
     ///     })
     ///     .unwrap();
-    /// let head = match parse_request_head(b"GET /users/42 HTTP/1.1\r\n\r\n").unwrap() {
+    /// let head = match parse_request_head(b"GET /users/42 HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
     ///     ParseOutcome::Complete { head, .. } => head,
     ///     ParseOutcome::Incomplete => unreachable!(),
     /// };

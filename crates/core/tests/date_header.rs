@@ -89,7 +89,7 @@ fn strip_date(response: &str) -> String {
     format!("{}\r\n\r\n{body}", kept.join("\r\n"))
 }
 
-const GET_CLOSE: &[u8] = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+const GET_CLOSE: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
 #[tokio::test]
 async fn normal_response_has_one_date() {
@@ -132,7 +132,7 @@ async fn chunked_streaming_response_has_one_date() {
     let server = Server::new().handler(TestHandler { status: 200 });
     let r = roundtrip(
         &server,
-        b"GET /stream HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /stream HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_eq!(
@@ -174,7 +174,7 @@ async fn core_one_shot_error_responses_have_one_date() {
     );
     let te = roundtrip(
         &server,
-        b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n",
     )
     .await;
     assert_eq!(
@@ -188,7 +188,7 @@ async fn user_supplied_date_is_kept_and_not_duplicated() {
     let server = Server::new().handler(TestHandler { status: 200 });
     let r = roundtrip(
         &server,
-        b"GET /user-date HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /user-date HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     // 利用者指定の値がそのまま 1 行だけ出る。
