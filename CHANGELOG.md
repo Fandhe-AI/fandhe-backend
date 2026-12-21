@@ -26,7 +26,7 @@
 ### Changed
 
 - **破壊的変更（debug ビルドのみ）** `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path で panic するようになりました（#1428）。
-  移行: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録します。
+  移行: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録できますが、`dispatch` は % デコードをしないため、% エンコードした要求にだけ一致し、生の `{` `}` を送るクライアントには一致しません。
   release ビルドは検査せず、従来どおりリテラルとして登録します。
 - `fandhe-backend-routes`: 一致しないパラメータ付きルートを照合しても、メモリを確保しなくなりました（#1428）。
   `{name}` の値の束縛は、ルートに一致すると決まってから行います。パラメータ名の `String` の複製もなくなりました（`PathParams` の公開 API は変わりません）。

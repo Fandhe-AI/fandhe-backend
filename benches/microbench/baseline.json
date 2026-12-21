@@ -7,7 +7,7 @@
     },
     "get_hello_name": {
       "allocations": 6,
-      "bytes": 357
+      "bytes": 325
     },
     "get_param_miss": {
       "allocations": 4,
@@ -15,7 +15,7 @@
     },
     "get_users_id": {
       "allocations": 6,
-      "bytes": 351
+      "bytes": 319
     },
     "post_echo": {
       "allocations": 5,
