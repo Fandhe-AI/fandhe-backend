@@ -5912,6 +5912,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             ],
         });
         let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
         assert!(response.contains("Cache-Control: no-cache\r\n"));
         let a = response.find("Set-Cookie: a=1\r\n").unwrap();
         let b = response.find("Set-Cookie: b=2\r\n").unwrap();
@@ -5923,8 +5924,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(!response.contains("Content-Length"));
         assert!(response.contains("Content-Type: text/plain\r\n"));
         assert!(!response.contains("text/html"));
-        assert!(response.contains("3\r\nfoo\r\n"));
-        assert!(response.ends_with("0\r\n\r\n"));
+        assert_eq!(response.matches("Content-Type:").count(), 1);
+        assert!(response.contains("X-From-Handler: 1\r\n"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
     }
 
     #[tokio::test]
@@ -5937,8 +5940,16 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             })
             .interceptor(EchoSeenInterceptor);
         let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
         assert!(response.contains("X-From-Handler: 1\r\n"));
         assert!(response.contains("X-Seen: yes\r\n"));
+        assert_eq!(
+            response.matches("Transfer-Encoding: chunked\r\n").count(),
+            1
+        );
+        assert!(!response.contains("Content-Length"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
     }
 
     #[tokio::test]
@@ -5949,16 +5960,22 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             headers: vec![("Set-Cookie", "a=1")],
         });
         let r10 = roundtrip(&server, b"GET / HTTP/1.0\r\nHost: h\r\n\r\n").await;
+        assert!(r10.starts_with("HTTP/1.1 200 OK\r\n"), "{r10}");
         assert!(r10.contains("Set-Cookie: a=1\r\n"));
         assert!(r10.contains("Connection: close\r\n"));
         assert!(!r10.contains("Transfer-Encoding"));
+        assert!(!r10.contains("Content-Length"));
+        let (_, body10) = r10.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body10, "foo");
         let rh = roundtrip(
             &server,
             b"HEAD / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
+        assert!(rh.starts_with("HTTP/1.1 200 OK\r\n"), "{rh}");
         assert!(rh.contains("Set-Cookie: a=1\r\n"));
-        assert!(!rh.contains("foo"));
+        let (_, bodyh) = rh.split_once("\r\n\r\n").unwrap();
+        assert_eq!(bodyh, "");
     }
 
     #[tokio::test]
@@ -5972,6 +5989,9 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(r.starts_with("HTTP/1.1 205"));
         assert!(r.contains("Set-Cookie: a=1\r\n"));
         assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(!r.contains("Transfer-Encoding"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
 
         let server101 = Server::new().handler(HeaderStreamingHandler {
             status: 101,
@@ -5981,6 +6001,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         let r = roundtrip(&server101, GET11).await;
         assert!(r.starts_with("HTTP/1.1 500"));
         assert!(!r.contains("Set-Cookie"));
+        assert!(!r.contains("Transfer-Encoding"));
     }
 
     #[tokio::test]

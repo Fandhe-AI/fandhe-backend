@@ -101,7 +101,7 @@ impl StreamingResponse {
     /// `Transfer-Encoding` / `Content-Length` / `Connection` は予約名として拒否する。
     /// 同名は追記され、`channel` に渡した `Content-Type` が優先する。`map_response` より前に適用する。
     /// `Err` のとき `self` ごと drop され、対の [`BodyWriter`] の送信は [`StreamClosed`] になる。
-    /// spawn 前に呼ぶこと・値の制限・`Set-Cookie` の注意は `docs/guide/streaming.md` を参照。
+    /// spawn 前に呼ぶ点は `docs/guide/streaming.md`、値の制限・`Set-Cookie` は `docs/api/server-api.md` 4 節。
     ///
     /// ```
     /// use fandhe_backend_core::streaming::StreamingResponse;

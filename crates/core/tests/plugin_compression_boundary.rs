@@ -713,7 +713,17 @@ async fn streaming_response_with_header_content_encoding_skips_compression() {
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
+    assert!(
+        head.contains("Content-Type: text/plain\r\n"),
+        "head: {head}"
+    );
     assert!(head.contains("Content-Encoding: br\r\n"), "head: {head}");
+    assert!(
+        head.contains("Transfer-Encoding: chunked\r\n"),
+        "head: {head}"
+    );
+    assert!(!head.contains("Content-Length"), "head: {head}");
     assert!(!head.contains("gzip"), "head: {head}");
     assert_eq!(dechunk(&body), vec![b'x'; 2048]);
 }
