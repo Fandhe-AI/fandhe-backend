@@ -93,12 +93,12 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// 読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
 /// 次のリクエストを待つアイドル待ちとヘッドの読み取りの期限、および本文の
-/// 無進捗（1 バイトも届かない時間）の上限に使う。本文全体の期限は
-/// [`DEFAULT_BODY_READ_TIMEOUT`] が受け持つ。値のチューニングは
+/// 無進捗（1 バイトも届かない時間）の上限に使う。既定ではヘッドと本文を通した 1 要求の
+/// 期限になる（[`Server::body_read_timeout`] で本文だけ別にできる）。値のチューニングは
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
-/// 待機・ヘッドの期限と本文全体の期限（`body_read_timeout`）は届いたバイトでは延びない
+/// 待機・ヘッドの期限と本文全体の期限は届いたバイトでは延びない
 /// （`read_timeout_resets_at_first_byte` の 1 回の取り直しを除く）。本文の無進捗の上限だけは
 /// 届くたびに数え直すので、少しずつ送り続けるクライアントも本文全体の期限で切れる。
 /// この隙間は [`Server::max_connection_lifetime`]（接続の総生存期間上限）と
@@ -111,11 +111,10 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// ブロックし、その間 permit を握ったまま総生存期間を超過する」経路を塞ぐ。
 pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 本文の読み取り期限の既定値。ヘッドを読み終えた時点から数え、届いたバイトでは延びない。
+/// 本文の期限切れで返す 408 の書き込みに許す時間の上限。接続の残り生存期間とは別に固定で掛ける。
 ///
-/// 期限切れは 408 と `Connection: close` を返して閉じる（[`Server::body_read_timeout`]、
-/// `docs/design/body-read-timeout.md`）。
-pub(crate) const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// 送れなければ読み捨てを待たず接続を閉じる（`docs/design/body-read-timeout.md`）。
+pub(crate) const TIMEOUT_RESPONSE_WRITE_CAP: Duration = Duration::from_secs(2);
 
 /// read タイムアウトの deadline 計算（`Instant::checked_add`）が桁あふれした
 /// 場合の fail-safe フォールバック。実質的に発火しない
@@ -460,7 +459,7 @@ pub struct Server {
     max_chunk_count: u64,
     read_timeout: Duration,
     /// [`Server::body_read_timeout`]。
-    body_read_timeout: Duration,
+    body_read_timeout: Option<Duration>,
     /// [`Server::read_timeout_resets_at_first_byte`]。
     read_timeout_resets_at_first_byte: bool,
     linger_timeout: Duration,
@@ -603,7 +602,7 @@ pub struct ServerLimits {
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
     /// 本文の読み取り期限（[`Server::body_read_timeout`]）。
-    pub body_read_timeout: Duration,
+    pub body_read_timeout: Option<Duration>,
     /// 最初のバイトで読み取り期限を取り直すか（[`Server::read_timeout_resets_at_first_byte`]）。
     pub read_timeout_resets_at_first_byte: bool,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
@@ -639,7 +638,7 @@ impl Default for Server {
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
             max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
-            body_read_timeout: DEFAULT_BODY_READ_TIMEOUT,
+            body_read_timeout: None,
             read_timeout_resets_at_first_byte: false,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
@@ -846,29 +845,30 @@ impl Server {
         self
     }
 
-    /// 本文の読み取り期限を設定する（既定 `DEFAULT_BODY_READ_TIMEOUT` = 30 秒）。
+    /// 本文の読み取り期限を、ヘッドの期限とは別に設定する（既定 `None`）。
     ///
-    /// ヘッドを読み終えた時点から数え、バイトが届いても延びない。大きな本文を遅い回線から
-    /// 受け取るときは、ヘッドの期限（[`Server::read_timeout`]）を緩めずにこの値だけを伸ばす。
+    /// 既定ではヘッドと本文を通した 1 要求の期限が [`Server::read_timeout`] で、従来と同じ。
+    /// 設定すると、本文はヘッドを読み終えた時点から数えるこの期限になり、バイトが届いても延びない。
+    /// 大きな本文を遅い回線から受け取るときに、ヘッドの期限を緩めずにこの値だけを伸ばす。
     ///
     /// - 打ち切り: 期限までに読み終わらない本文、または [`Server::read_timeout`] の間に
     ///   1 バイトも届かない本文。打ち切るときは 408 と `Connection: close` を返し、残りを読み捨てて閉じる
     ///   （ヘッド・待機の期限切れは従来どおり無応答で閉じる）
     /// - `Duration::ZERO`: 未着の本文は即座に打ち切る。到着済みの本文は処理する
     /// - 実効値は [`Server::max_connection_lifetime`] の残りで丸める
-    /// - 1 要求が枠を占有する最悪値は、既定で待機とヘッド 30 秒 + 本文 30 秒 + 読み捨て 2 秒
+    /// - 1 要求が枠を占有する最悪値は、設定すると待機とヘッド + この値 + 408 の書き込みと読み捨て（各 2 秒まで）
     ///
     /// ```
     /// use std::time::Duration;
     /// use fandhe_backend_core::Server;
     ///
-    /// assert_eq!(Server::new().limits().body_read_timeout, Duration::from_secs(30));
+    /// assert_eq!(Server::new().limits().body_read_timeout, None);
     /// let server = Server::new().body_read_timeout(Duration::from_secs(120));
-    /// assert_eq!(server.limits().body_read_timeout, Duration::from_secs(120));
+    /// assert_eq!(server.limits().body_read_timeout, Some(Duration::from_secs(120)));
     /// ```
     #[must_use]
     pub fn body_read_timeout(mut self, timeout: Duration) -> Self {
-        self.body_read_timeout = timeout;
+        self.body_read_timeout = Some(timeout);
         self
     }
 
@@ -2629,6 +2629,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     connection_started_at,
                     server,
                     error_response(&err),
+                    None,
                 )
                 .await;
                 return;
@@ -2638,6 +2639,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
 
         // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
         // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
+        let head_deadline = sleep.deadline();
         let progressed = AtomicBool::new(false);
         let body_result = {
             let mut reader = ProgressReader::new(&mut stream, &progressed);
@@ -2659,9 +2661,12 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     let remaining = server
                         .max_connection_lifetime
                         .saturating_sub(connection_started_at.elapsed());
-                    let whole = *body_deadline.get_or_insert_with(|| {
-                        deadline_after(server.body_read_timeout.min(remaining))
-                    });
+                    // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
+                    let whole =
+                        *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
+                            Some(timeout) => deadline_after(timeout.min(remaining)),
+                            None => head_deadline,
+                        });
                     let idle = deadline_after(server.read_timeout.min(remaining));
                     sleep.as_mut().reset(whole.min(idle));
                     progressed.store(false, Ordering::Relaxed);
@@ -2685,6 +2690,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     connection_started_at,
                     server,
                     error_response(&err),
+                    None,
                 )
                 .await;
                 return;
@@ -2699,6 +2705,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     connection_started_at,
                     server,
                     Some(Response::empty(408)),
+                    Some(TIMEOUT_RESPONSE_WRITE_CAP),
                 )
                 .await;
                 return;
@@ -2756,6 +2763,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 sleep.as_mut(),
                 connection_started_at,
                 server.max_connection_lifetime,
+                None,
                 send_buf.serialize_response(
                     &request.head,
                     &response,
@@ -2814,6 +2822,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     sleep.as_mut(),
                     connection_started_at,
                     server.max_connection_lifetime,
+                    None,
                     &serialize_close_with_date(&Response::empty(503)),
                 )
                 .await;
@@ -2865,6 +2874,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                         sleep.as_mut(),
                         connection_started_at,
                         server.max_connection_lifetime,
+                        None,
                         &serialize_close_with_date(&Response::empty(501)),
                     )
                     .await;
@@ -3027,6 +3037,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             sleep.as_mut(),
             connection_started_at,
             server.max_connection_lifetime,
+            None,
             wire,
         );
         if written.await.is_err() {
@@ -3366,6 +3377,7 @@ fn first_rejection(
 
 /// エラー応答（あれば）を `Connection: close` で書き、残りの入力を上限つきで読み捨てる。
 ///
+/// `write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
 /// 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。`response` は
 /// 直列化して先に手放し、await をまたがせない（接続 future を大きくしない）。
 async fn reject_and_close<S>(
@@ -3374,6 +3386,7 @@ async fn reject_and_close<S>(
     connection_started_at: Instant,
     server: &Server,
     response: Option<Response>,
+    write_cap: Option<Duration>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -3387,6 +3400,7 @@ async fn reject_and_close<S>(
         sleep.as_mut(),
         connection_started_at,
         server.max_connection_lifetime,
+        write_cap,
         &bytes,
     )
     .await
@@ -4449,12 +4463,53 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         })
     }
 
-    fn assert_408_close(out: &str) {
-        assert!(out.starts_with("HTTP/1.1 408"), "{out:?}");
+    /// 応答 1 つを、ステータス・Content-Length・Content-Type（なし）・本文まで検証する。
+    /// `FixedHandler` と 408 は Content-Type を付けない。`Connection` ヘッダの小文字の行を返す。
+    fn check_response(part: &str, status: u16, body: &str) -> Vec<String> {
+        let (head, got_body) = part.split_once("\r\n\r\n").expect("ヘッドの終端");
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap();
         assert!(
-            out.to_ascii_lowercase().contains("connection: close"),
-            "{out:?}"
+            status_line.starts_with(&format!("HTTP/1.1 {status}")),
+            "{part:?}"
         );
+        let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+        assert!(
+            headers
+                .iter()
+                .any(|h| *h == format!("content-length: {}", body.len())),
+            "{part:?}"
+        );
+        assert!(
+            !headers.iter().any(|h| h.starts_with("content-type:")),
+            "{part:?}"
+        );
+        assert_eq!(got_body, body, "{part:?}");
+        headers
+    }
+
+    /// 応答の列を `HTTP/1.1 ` の位置で分ける（本文に現れない前提のテスト用）。
+    fn split_responses(out: &str) -> Vec<String> {
+        out.split("HTTP/1.1 ")
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("HTTP/1.1 {p}"))
+            .collect()
+    }
+
+    /// 応答が 408 の 1 件だけで、本文なし・`Connection: close`。
+    fn assert_408_close(out: &str) {
+        let parts = split_responses(out);
+        assert_eq!(parts.len(), 1, "{out:?}");
+        let headers = check_response(&parts[0], 408, "");
+        assert!(headers.iter().any(|h| h == "connection: close"), "{out:?}");
+    }
+
+    /// 応答が `ok` の 200 の 1 件だけで、`Connection: close`。
+    fn assert_200_close(out: &str) {
+        let parts = split_responses(out);
+        assert_eq!(parts.len(), 1, "{out:?}");
+        let headers = check_response(&parts[0], 200, "ok");
+        assert!(headers.iter().any(|h| h == "connection: close"), "{out:?}");
     }
 
     fn ms(n: u64) -> Duration {
@@ -4467,10 +4522,47 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         first.extend_from_slice(b"abc");
         let (out, elapsed) = serve_steps(body_server(), vec![(ms(0), first)]).await;
         assert_408_close(&out);
-        assert!(!out.contains("HTTP/1.1 200"), "{out:?}");
         // 既定: 本文 30 秒（read_timeout も 30 秒で同時）+ 読み捨て 2 秒。
         assert!(elapsed >= Duration::from_secs(30), "{elapsed:?}");
         assert!(elapsed <= Duration::from_secs(33), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn default_body_shares_the_read_timeout_with_head() {
+        // 既定ではヘッドと本文を通して `read_timeout` 1 つ。ヘッド 0.9 秒 + 本文 0.9 秒は 408。
+        let server = body_server().read_timeout(Duration::from_secs(1));
+        let steps = vec![
+            (ms(900), POST_HEAD.to_vec()),
+            (ms(900), b"0123456789".to_vec()),
+        ];
+        let (out, elapsed) = serve_steps(server, steps).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(4), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_408_write_is_capped_when_client_does_not_read() {
+        // 送信側が詰まって 408 を書き切れないときは、残り生存期間を待たず短い上限で閉じる。
+        use tokio::io::AsyncWriteExt as _;
+        let server = body_server().read_timeout(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(4);
+        let client_task = tokio::spawn(async move {
+            let mut first = POST_HEAD.to_vec();
+            first.extend_from_slice(b"abc");
+            let _ = client.write_all(&first).await;
+            // 読まずに保持する。
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            drop(client);
+        });
+        let start = tokio::time::Instant::now();
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        client_task.abort();
+        assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
+        assert!(
+            elapsed <= Duration::from_secs(1) + TIMEOUT_RESPONSE_WRITE_CAP + ms(100),
+            "{elapsed:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -4484,7 +4576,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             (ms(900), b"0123456789".to_vec()),
         ];
         let (out, _) = serve_steps(server, steps).await;
-        assert!(out.starts_with("HTTP/1.1 200"), "{out:?}");
+        assert_200_close(&out);
     }
 
     #[tokio::test(start_paused = true)]
@@ -4523,7 +4615,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         let mut steps = vec![(ms(0), POST_HEAD.to_vec())];
         steps.extend((0..10).map(|_| (ms(500), b"x".to_vec())));
         let (out, _) = serve_steps(server, steps).await;
-        assert!(out.starts_with("HTTP/1.1 200"), "{out:?}");
+        assert_200_close(&out);
     }
 
     #[tokio::test(start_paused = true)]
@@ -4556,7 +4648,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         all.extend_from_slice(b"0123456789");
         let server = body_server().body_read_timeout(Duration::ZERO);
         let (out, _) = serve_steps(server, vec![(ms(0), all)]).await;
-        assert!(out.starts_with("HTTP/1.1 200"), "{out:?}");
+        assert_200_close(&out);
 
         let server = body_server().body_read_timeout(Duration::ZERO);
         let steps = vec![
@@ -4598,8 +4690,12 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         second.extend_from_slice(b"abc");
         let steps = vec![(ms(0), KEEP_ALIVE_REQ.to_vec()), (ms(500), second)];
         let (out, _) = serve_steps(server, steps).await;
-        assert!(out.starts_with("HTTP/1.1 200"), "{out:?}");
-        assert!(out.contains("HTTP/1.1 408"), "{out:?}");
+        let parts = split_responses(&out);
+        assert_eq!(parts.len(), 2, "{out:?}");
+        let first = check_response(&parts[0], 200, "ok");
+        assert!(!first.iter().any(|h| h == "connection: close"), "{out:?}");
+        let second = check_response(&parts[1], 408, "");
+        assert!(second.iter().any(|h| h == "connection: close"), "{out:?}");
     }
 
     const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n";

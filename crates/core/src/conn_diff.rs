@@ -828,13 +828,12 @@ mod tests {
         assert!(o.finished);
         assert!(o.written.starts_with(b"HTTP/1.1 408"), "{:?}", o.written);
         assert!(
-            o.elapsed >= crate::server::DEFAULT_BODY_READ_TIMEOUT,
+            o.elapsed >= crate::server::DEFAULT_READ_TIMEOUT,
             "{:?}",
             o.elapsed
         );
         assert!(
-            o.elapsed
-                <= crate::server::DEFAULT_BODY_READ_TIMEOUT + std::time::Duration::from_secs(3),
+            o.elapsed <= crate::server::DEFAULT_READ_TIMEOUT + std::time::Duration::from_secs(3),
             "{:?}",
             o.elapsed
         );

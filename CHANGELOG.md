@@ -15,7 +15,7 @@
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
 - `fandhe-backend-http`: ヘッドと本文を別々に読む `connection::read_request_head` / `read_request_body` を追加しました（#1416）。
-- `fandhe-backend-core`: 本文の読み取り期限 `Server::body_read_timeout` と `ServerLimits::body_read_timeout` を追加しました（既定 30 秒、#1416）。
+- `fandhe-backend-core`: 本文の読み取り期限 `Server::body_read_timeout` と `ServerLimits::body_read_timeout` を追加しました（既定は未設定で、従来どおり `read_timeout` が本文を含む 1 要求の期限、#1416）。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
 - `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
   選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
@@ -23,12 +23,10 @@
 
 ### Changed
 
-- `fandhe-backend-core`: 本文の読み取りに、ヘッドを読み終えた時点から数える専用の期限（`body_read_timeout`）を設けました（#1416）。
-  `read_timeout` は待機・ヘッドの期限と、本文の無進捗の上限になります。本文の期限切れは、無応答の切断ではなく
-  408 と `Connection: close` を返し、残りを読み捨ててから閉じます（待機・ヘッドの期限切れは従来どおり無応答）。
-  既定では 1 要求が枠を占有する上限が、約 30 秒から約 62 秒（待機・ヘッド 30 秒 + 本文 30 秒 + 読み捨て 2 秒）に延びます。
-  どちらも `max_connection_lifetime`（既定 300 秒）で丸めます。
-  `read_timeout` を既定より短くして本文を含む 1 要求の占有を絞っていた場合は、`body_read_timeout` も合わせて設定してください。
+- `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
+  408 の書き込みは固定 2 秒、残りの読み捨ては `linger_timeout`（既定 2 秒）までで、枠の占有は従来の約 30 秒から最大約 34 秒になります。
+  待機・ヘッドの期限切れは従来どおり無応答です。`Server::body_read_timeout` を設定すると、本文だけヘッドと別の期限にできます。
+- `fandhe-backend-core`: `ServerLimits::body_read_timeout` は `Option<Duration>`（既定 `None`）です（#1416）。
 - `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
   テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
   バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。

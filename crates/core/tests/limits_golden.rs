@@ -20,7 +20,10 @@ fn render(l: &ServerLimits) -> String {
         ),
         ("max_body_bytes", l.max_body_bytes.to_string()),
         ("read_timeout_ms", ms(l.read_timeout)),
-        ("body_read_timeout_ms", ms(l.body_read_timeout)),
+        (
+            "body_read_timeout_ms",
+            l.body_read_timeout.map_or("read_timeout".to_string(), ms),
+        ),
         (
             "read_timeout_resets_at_first_byte",
             l.read_timeout_resets_at_first_byte.to_string(),
