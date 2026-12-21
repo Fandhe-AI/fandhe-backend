@@ -90,7 +90,9 @@ fail-closed な前提条件チェック）。追加依存を増やさない。
 
 - **シナリオ**: 実時間ベンチ 4 エンドポイント相当をミラーする —
   静的ルート（`GET /health`）・パラメータルート（`GET /hello/{name}`、`GET /users/{id}`）・
-  POST + ボディ（`POST /echo`）。各シナリオで「`parse_request_head` →
+  POST + ボディ（`POST /echo`）— に、一致しないパラメータルートの照合コストを見る
+  `get_param_miss`（`GET /users/42/comments` が `/users/{id}/posts` に不一致で 404、#1428。
+  `bench-http.sh` に対応するものはない）を加えた 5 つ。各シナリオで「`parse_request_head` →
   `Router::dispatch`（+ future 完走）→ `Response::serialize`」の per-request パスを
   計測する
 - **指標**: per-request の alloc 回数・alloc 総バイト数（`alloc`/`alloc_zeroed`/

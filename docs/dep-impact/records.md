@@ -8,6 +8,13 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-21 — `fandhe-backend-routes` の dev-dependency に `stats_alloc` を追加（イシュー #1428）
+
+`crates/routes/tests/alloc_param_miss.rs`（一致しないパラメータ付きルートの照合で確保が起きないことの回帰テスト）が使う。`crates/http` の同名 dev-dependency と同じ版（0.1.10）で、`Cargo.lock` には既にある（routes の依存一覧に加わるだけ）。
+
+- 依存: `cargo tree -p fandhe-backend-routes -e normal` は `fandhe-backend-http` と `rustc-hash` のまま変化なし。dev-dependency は利用者のビルドに入らない
+- unsafe: 本クレートに `unsafe` は追加しない（`GlobalAlloc` の実装は `stats_alloc` 内に閉じる）
+
 ## 2026-12-17 — `unstable-per-core` 無効時の差分（イシュー #1129、AC5）
 
 基準 `4766db75`（`unstable-per-core` 導入の直前）と比較先 `536a0910`（main の HEAD）を、それぞれ `git archive` で同じ長さのパスへ展開し、`--locked`・release でビルドして比べた。

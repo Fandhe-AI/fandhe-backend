@@ -19,11 +19,13 @@
 //! # マッチング方針
 //!
 //! [`Router::route`] は method・`target` の完全一致、[`Router::route_param`] は `{name}`
-//! セグメントを含むパターンを登録する。[`Router::dispatch`] は次の優先順位で解決する:
+//! セグメントを含むパターンを登録する。静的パスの誤り（先頭 `/` なし・`{}`・`?`・`#`）は
+//! [`Router::try_route`] が `Err` で、`route` が debug ビルドの標準エラー出力への警告で知らせる。[`Router::dispatch`] は次の優先順位で解決する:
 //!
 //! 1. 静的ルート（完全一致）。`path` → `method` のネスト `FxHashMap` を `&str` の借用キーで
 //!    2 段照合し、リクエストごとの `String` 確保を避ける。
 //! 2. 静的ルートが miss した場合のみ、パラメータルートを**登録順**に線形走査し、最初の一致へ委譲する。
+//!    一致の判定は確保せず、パラメータの束縛は一致が決まった後に 1 回だけ行う。
 //! 3. `HEAD` は、1・2 で明示登録の `HEAD` が無ければ、`GET` のルートを同じ順（静的 → パラメータ）で
 //!    照合して委譲する（RFC 9110 9.3.2）。
 //! 4. いずれにも一致しなければ [`Router::fallback`] / [`Router::fallback_with`] の共通ハンドラへ委譲する。
@@ -199,6 +201,66 @@ impl fmt::Display for RouterMergeError {
 
 impl Error for RouterMergeError {}
 
+/// [`Router::try_route`] / [`Router::try_route_async`] が拒否する静的パスの誤り。
+///
+/// 静的ルートは `dispatch` が `RequestHead::path()` と完全一致で照合するため、
+/// ここで挙げる path は登録しても意図した要求に到達しないか、`route_param` を使うべき
+/// 記述になっている。`Result` で受け取りたい場合に使う。
+///
+/// ```
+/// use fandhe_backend_routes::{Router, RoutePathError};
+///
+/// let res = Router::new().try_route("GET", "/users/{id}", |_h, _b| {
+///     fandhe_backend_http::response::Response::empty(200)
+/// });
+/// assert!(matches!(res, Err(RoutePathError::PatternSyntax)));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RoutePathError {
+    /// path が空、または `/` で始まっていない（asterisk-form の `*` を除く）。
+    MissingLeadingSlash,
+    /// path に `{` または `}` が含まれる。パスパラメータは `route_param` で登録する。
+    PatternSyntax,
+    /// path に `?` または `#` が含まれる。`dispatch` はクエリより前の path で照合するため
+    /// 到達できない。
+    QueryOrFragment,
+}
+
+impl fmt::Display for RoutePathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingLeadingSlash => write!(f, "パスは '/' で始まる必要があります"),
+            Self::PatternSyntax => write!(
+                f,
+                "パスに '{{' または '}}' を含められません（パスパラメータは route_param を使ってください）"
+            ),
+            Self::QueryOrFragment => write!(
+                f,
+                "パスに '?' または '#' を含められません（クエリ・フラグメントは照合対象外のため到達できません）"
+            ),
+        }
+    }
+}
+
+impl Error for RoutePathError {}
+
+/// 静的ルートの `path` が登録可能かを検査する（照合の意味は変えない）。
+///
+/// 先頭 `/` の後の空セグメント（`/a//b`・末尾 `/`）は到達可能な完全一致なので許可する。
+fn validate_static_path(path: &str) -> Result<(), RoutePathError> {
+    if path != "*" && !path.starts_with('/') {
+        return Err(RoutePathError::MissingLeadingSlash);
+    }
+    if path.contains(['{', '}']) {
+        return Err(RoutePathError::PatternSyntax);
+    }
+    if path.contains(['?', '#']) {
+        return Err(RoutePathError::QueryOrFragment);
+    }
+    Ok(())
+}
+
 /// method + `target` の完全一致、および `{name}` パスパラメータ（TASK-176、#176）
 /// でハンドラを解決する最小ルータ。
 ///
@@ -299,10 +361,16 @@ impl Router {
     /// （`HashMap` の上書き挙動をそのまま踏襲する。起動時構築のみを想定するため
     /// 警告ログ等は出さない）。
     ///
-    /// `path` にはクエリ文字列（`?` 以降）を含めないこと。`dispatch` はリクエスト
+    /// `path` は `/` で始まり、`{` `}` `?` `#` を含まないこと。`dispatch` はリクエスト
     /// 側の `target` を常に [`fandhe_backend_http::request::RequestHead::path`]
-    /// （最初の `?` より前）に分離してから照合するため、`path` 引数に `?` を
-    /// 含めて登録したルートはリクエスト側と一致せず到達不能になる（イシュー #258）。
+    /// （最初の `?` より前）に分離してから照合するため、`?` を含めて登録したルートは
+    /// 到達不能になる（イシュー #258）。パスパラメータは [`Router::route_param`] を使う。
+    ///
+    /// # debug ビルドの警告
+    ///
+    /// debug ビルドのみ、上記に反する `path`（[`RoutePathError`]）を標準エラー出力へ警告する
+    /// （panic しない）。警告後も `path` をリテラルとして登録する。release ビルドは
+    /// 検査も警告もしない。`Result` で受け取るには [`Router::try_route`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -322,25 +390,75 @@ impl Router {
     /// ```
     #[must_use]
     pub fn route(
-        mut self,
+        self,
         method: impl Into<String>,
         path: impl Into<String>,
         handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
     ) -> Self {
-        // 同期ハンドラを [`RouteHandler`]（boxed-future 契約）へ適合させる
-        // アダプタ（イシュー #315）。`handler` を `head`/`body` の借用付きで
-        // 同期実行し、結果の `Response`（所有値）だけを `std::future::ready`
-        // で包むため、返す future は借用を一切持ち越さない（`'static`）。
-        let adapted = move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
+        let path = path.into();
+        Self::debug_assert_valid_path(&path);
+        self.insert_static(method.into(), path, Self::adapt_sync(handler))
+    }
+
+    /// [`Router::route`] の検査付き版。`path` が [`RoutePathError`] に該当すれば登録せず
+    /// `Err` を返す（method は検査しない）。release / debug を問わず同じ結果になる。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::{Router, RoutePathError};
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let ok = Router::new().try_route("GET", "/health", |_h, _b| Response::empty(200));
+    /// assert!(ok.is_ok());
+    ///
+    /// let err = Router::new().try_route("GET", "health", |_h, _b| Response::empty(200));
+    /// assert!(matches!(err, Err(RoutePathError::MissingLeadingSlash)));
+    /// ```
+    pub fn try_route(
+        self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
+    ) -> Result<Self, RoutePathError> {
+        let path = path.into();
+        validate_static_path(&path)?;
+        Ok(self.insert_static(method.into(), path, Self::adapt_sync(handler)))
+    }
+
+    /// 同期ハンドラを [`RouteHandler`]（boxed-future 契約）へ適合させるアダプタ
+    /// （イシュー #315）。結果の `Response`（所有値）だけを `std::future::ready` で包むため、
+    /// 返す future は借用を持ち越さない（`'static`）。
+    fn adapt_sync(
+        handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
+    ) -> RouteHandler {
+        Box::new(move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
             Box::pin(std::future::ready(handler(head, body)))
-        };
-        // ネスト map（イシュー #583）: 外側 path の entry を用意してから内側 method
-        // へ insert する。同一 (method, path) の再登録は内側 `insert` の上書きで
-        // 従来どおり「後勝ち」を維持する（doc comment の既存契約）。
+        })
+    }
+
+    /// debug ビルドのみ、静的 `path` の誤りを標準エラー出力へ警告する（release は何もしない）。
+    /// ライブラリ境界で panic しない（登録自体は呼び出し側で続行する）。
+    fn debug_assert_valid_path(path: &str) {
+        if cfg!(debug_assertions)
+            && let Err(e) = validate_static_path(path)
+        {
+            use std::io::Write as _;
+            // eprintln! は書き込み失敗で panic するため、結果を捨てて登録を続行する。
+            let _ = writeln!(
+                std::io::stderr(),
+                "[警告] Router::route / route_async に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
+            );
+        }
+    }
+
+    /// 検査済みの静的ルートを登録する。
+    ///
+    /// ネスト map（イシュー #583）: 外側 path の entry を用意してから内側 method へ insert する。
+    /// 同一 (method, path) の再登録は内側 `insert` の上書きで「後勝ち」を維持する。
+    fn insert_static(mut self, method: String, path: String, handler: RouteHandler) -> Self {
         self.routes
-            .entry(path.into().into_boxed_str())
+            .entry(path.into_boxed_str())
             .or_default()
-            .insert(method.into().into_boxed_str(), Box::new(adapted));
+            .insert(method.into_boxed_str(), handler);
         self
     }
 
@@ -353,6 +471,11 @@ impl Router {
     /// 同期部で `clone` してから `async move` ブロックへ渡す設計にすること
     /// （引数の借用をそのまま future へ持ち越せない。axum/warp と同系の
     /// トレードオフ、詳細は `docs/design/async-handler.md` 6 節）。
+    ///
+    /// # debug ビルドの警告
+    ///
+    /// [`Router::route`] と同じく、debug ビルドのみ不正な `path` を標準エラー出力へ警告する
+    /// （panic しない）。`Result` で受け取るには [`Router::try_route_async`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -378,7 +501,7 @@ impl Router {
     /// ```
     #[must_use]
     pub fn route_async<F, Fut>(
-        mut self,
+        self,
         method: impl Into<String>,
         path: impl Into<String>,
         handler: F,
@@ -387,15 +510,49 @@ impl Router {
         F: Fn(&RequestHead, &[u8]) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Response> + Send + 'static,
     {
-        let adapted = move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
+        let path = path.into();
+        Self::debug_assert_valid_path(&path);
+        self.insert_static(method.into(), path, Self::adapt_async(handler))
+    }
+
+    /// [`Router::route_async`] の検査付き版。挙動は [`Router::try_route`] と同じ。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::{Router, RoutePathError};
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let ok = Router::new()
+    ///     .try_route_async("GET", "/slow", |_h, _b| async { Response::empty(200) });
+    /// assert!(ok.is_ok());
+    ///
+    /// let err = Router::new()
+    ///     .try_route_async("GET", "/a?b", |_h, _b| async { Response::empty(200) });
+    /// assert!(matches!(err, Err(RoutePathError::QueryOrFragment)));
+    /// ```
+    pub fn try_route_async<F, Fut>(
+        self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: F,
+    ) -> Result<Self, RoutePathError>
+    where
+        F: Fn(&RequestHead, &[u8]) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Response> + Send + 'static,
+    {
+        let path = path.into();
+        validate_static_path(&path)?;
+        Ok(self.insert_static(method.into(), path, Self::adapt_async(handler)))
+    }
+
+    /// async ハンドラを [`RouteHandler`] へ適合させるアダプタ。
+    fn adapt_async<F, Fut>(handler: F) -> RouteHandler
+    where
+        F: Fn(&RequestHead, &[u8]) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Response> + Send + 'static,
+    {
+        Box::new(move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
             Box::pin(handler(head, body))
-        };
-        // ネスト map（イシュー #583）。`route` と同じ後勝ち契約を維持する。
-        self.routes
-            .entry(path.into().into_boxed_str())
-            .or_default()
-            .insert(method.into().into_boxed_str(), Box::new(adapted));
-        self
+        })
     }
 
     /// `method` + `pattern`（`{name}` セグメント・末尾 `{*name}` ワイルドカードを含む）に
@@ -538,7 +695,7 @@ impl Router {
     ///   より優先する（利用者が意図した OPTIONS ハンドラを横取りしない、OWASP A05）。
     /// - 対象パスが未登録なら呼ばず 404（フェイルクローズ。既存の 405 + `Allow` 以上にパス列挙の
     ///   攻撃表面を広げない）。
-    /// - `OPTIONS *`（asterisk-form）は対象外で常に 404（`request_target_segments` が `None` を返し、
+    /// - `OPTIONS *`（asterisk-form）は対象外で常に 404（origin-form でないため `pattern::matches` が常に偽となり、
     ///   パラメータルート・405 集約のいずれにも到達しない）。
     /// - 未登録なら `dispatch` の追加コストは `Option` 参照 1 回のみで、既定動作を維持する。
     /// - 認証ゲートがプリフライトとして認証を免除した要求（[`CorsPreflight`] 付き）は、明示登録の
@@ -903,21 +1060,19 @@ impl Router {
         //    使うため、まず method を問わずセグメント一致を確認し、一致した
         //    パラメータルートの method を集める。
         //    `target` が origin-form（先頭 `/`）でない場合（`*` の asterisk-form 等）は
-        //    `request_target_segments` が `None` を返し、パラメータルート照合を
-        //    一切行わない（fail-closed、`pattern` モジュール doc参照）。
+        //    `pattern::matches` が常に偽となり、パラメータルートには一致しない
+        //    （fail-closed、`pattern` モジュール doc参照）。
         let mut param_methods: Vec<String> = Vec::new();
-        if let Some(target_segments) = pattern::request_target_segments(head.path()) {
-            for param_route in &self.param_routes {
-                let Some(params) =
-                    pattern::match_segments(&param_route.segments, &target_segments, head.path())
-                else {
-                    continue;
-                };
-                if !exempt && param_route.method == head.method() {
-                    return (param_route.handler)(head, &params, body);
-                }
-                param_methods.push(param_route.method.clone());
+        for param_route in &self.param_routes {
+            // 形状判定は確保しない。束縛（`Vec` 確保）は呼び出す直前に 1 回だけ行う。
+            if !pattern::matches(&param_route.segments, head.path()) {
+                continue;
             }
+            if !exempt && param_route.method == head.method() {
+                let params = pattern::bind(&param_route.segments, head.path());
+                return (param_route.handler)(head, &params, body);
+            }
+            param_methods.push(param_route.method.clone());
         }
 
         // 3. 明示登録の `HEAD` が無ければ `GET` のルートへ委譲する。
@@ -1008,14 +1163,12 @@ impl Router {
         if let Some(handler) = self.routes.get(path).and_then(|m| m.get("GET")) {
             return Some(handler(head, body));
         }
-        let target = pattern::request_target_segments(path)?;
-        self.param_routes
+        let route = self
+            .param_routes
             .iter()
-            .filter(|route| route.method == "GET")
-            .find_map(|route| {
-                let params = pattern::match_segments(&route.segments, &target, path)?;
-                Some((route.handler)(head, &params, body))
-            })
+            .find(|route| route.method == "GET" && pattern::matches(&route.segments, path))?;
+        let params = pattern::bind(&route.segments, path);
+        Some((route.handler)(head, &params, body))
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック
@@ -1042,6 +1195,42 @@ impl Router {
 mod tests {
     use super::*;
     use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+
+    // `route()` は debug ビルドで `{` を含む path を警告するため、`dispatch` が波括弧を
+    // リテラルとして完全一致照合する意味は、検査を通らない `insert_static` で固定する。
+    #[test]
+    fn dispatch_treats_braces_in_static_path_as_literal() {
+        let router = Router::new().insert_static(
+            "GET".to_owned(),
+            "/literal/{not-a-param}".to_owned(),
+            Router::adapt_sync(|_h, _b| Response::empty(200)),
+        );
+        let hit = head_of("GET", "/literal/{not-a-param}");
+        let miss = head_of("GET", "/literal/actual");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let hit_res = rt.block_on(router.dispatch(&hit, &[]));
+        assert_eq!(hit_res.status, 200);
+        assert!(hit_res.body.is_empty());
+        assert_eq!(hit_res.header("content-type"), None);
+        let hit_wire = String::from_utf8(hit_res.serialize(true)).unwrap();
+        assert!(hit_wire.contains("Content-Length: 0\r\n"), "{hit_wire}");
+        let miss_res = rt.block_on(router.dispatch(&miss, &[]));
+        assert_eq!(miss_res.status, 404);
+        assert!(miss_res.body.is_empty());
+        assert_eq!(miss_res.header("content-type"), None);
+        let miss_wire = String::from_utf8(miss_res.serialize(true)).unwrap();
+        assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
+    }
+
+    fn head_of(method: &str, target: &str) -> RequestHead {
+        let raw = format!("{method} {target} HTTP/1.1\r\nHost: h\r\n\r\n");
+        match parse_request_head(raw.as_bytes()).unwrap() {
+            ParseOutcome::Complete { head, .. } => head,
+            ParseOutcome::Incomplete => unreachable!(),
+        }
+    }
 
     // `Router` は `Debug` を実装しないため（内部にトレイトオブジェクトを保持）、
     // `Result<Router, RouterMergeError>::unwrap_err()` は使えない。テスト専用の
@@ -1605,7 +1794,7 @@ mod tests {
     #[tokio::test]
     async fn wildcard_route_non_origin_form_target_does_not_match() {
         // `*`（asterisk-form）はセグメント分割対象外のため一致しない
-        // （`request_target_segments` が `None` を返す、モジュール doc参照）。
+        // （origin-form でなく `pattern::matches` が偽、モジュール doc参照）。
         let router = Router::new()
             .route("OPTIONS", "*", |_h, _b| Response::empty(200))
             .route_param("GET", "/static/{*path}", |_h, _params, _b| {

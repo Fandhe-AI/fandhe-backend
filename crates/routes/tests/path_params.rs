@@ -284,10 +284,28 @@ async fn existing_exact_match_routes_are_unaffected_by_param_routes() {
     assert_eq!(res.body, b"root".to_vec());
 }
 
+/// debug ビルドの `route()` は `{` を含む path を警告するだけで panic せず、リテラルとして登録する。
+#[cfg(debug_assertions)]
 #[tokio::test]
-async fn literal_braces_in_route_target_remain_exact_match_only() {
-    // route() に `{` を含む文字列を渡してもパターン解釈はされず、従来どおり
-    // 完全一致のリテラルとして扱われる（route() の意味論を一切変更しない）。
+async fn route_with_braces_warns_but_registers_literally_in_debug_builds() {
+    let router = Router::new().route("GET", "/literal/{not-a-param}", |_h, _b| {
+        Response::new(200, b"literal".to_vec())
+    });
+    let res = router
+        .dispatch(&head("GET", "/literal/{not-a-param}"), &[])
+        .await;
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body, b"literal".to_vec());
+    assert_eq!(res.header("content-type"), None);
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 7\r\n"), "{wire}");
+}
+
+/// release ビルドは検査せず、完全一致のリテラルとして登録する
+/// （`dispatch` がリテラル扱いする意味は `lib.rs` の単体テストで debug でも固定している）。
+#[cfg(not(debug_assertions))]
+#[tokio::test]
+async fn literal_braces_in_route_target_remain_exact_match_only_in_release() {
     let router = Router::new().route("GET", "/literal/{not-a-param}", |_h, _b| {
         Response::new(200, b"literal".to_vec())
     });
@@ -297,17 +315,23 @@ async fn literal_braces_in_route_target_remain_exact_match_only() {
         .await;
     assert_eq!(res.status, 200);
     assert_eq!(res.body, b"literal".to_vec());
+    assert_eq!(res.header("content-type"), None);
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 7\r\n"), "{wire}");
 
-    // 実際のパスセグメント値としての "actual" には一致しない（パターン扱いされていない証跡）。
     let miss = router.dispatch(&head("GET", "/literal/actual"), &[]).await;
     assert_eq!(miss.status, 404);
+    assert!(miss.body.is_empty());
+    assert_eq!(miss.header("content-type"), None);
+    let miss_wire = String::from_utf8(miss.serialize(true)).unwrap();
+    assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
 }
 
 #[tokio::test]
 async fn non_origin_form_target_does_not_match_param_route() {
     // `target` が origin-form（先頭 `/`）でない場合、
     // セグメント数の偶然の一致だけでパラメータルートに一致してはならない
-    // （fail-closed・無正規化契約、`pattern` モジュール doc「request_target_segments」参照）。
+    // （fail-closed・無正規化契約、`pattern` モジュール doc 参照）。
     let router = Router::new()
         .route_param("GET", "/{name}", |_h, params, _b| {
             Response::new(200, params.get("name").unwrap_or("?").as_bytes().to_vec())

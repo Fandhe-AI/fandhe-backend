@@ -4,7 +4,9 @@
 //! （`fandhe-backend-routes`）→ `Response::serialize` の同期・決定的な
 //! per-request パスのヒープアロケーション回数・バイト数を計測する。
 //! 対象は実時間ベンチ（`benches/bench-http.sh`）と同一の 4 シナリオ
-//! （`GET /health`・`GET /hello/{name}`・`GET /users/{id}`・`POST /echo`）。
+//! （`GET /health`・`GET /hello/{name}`・`GET /users/{id}`・`POST /echo`）に、
+//! 一致しないパラメータ付きルートの照合コストを見る `get_param_miss`
+//! （`bench-http.sh` に対応するものはない）を加えた 5 シナリオ。
 //!
 //! **既知の限界**: `crates/core` の接続受理・tokio ランタイム経由の非同期処理は
 //! スケジューリング起因で alloc 数が非決定になりうるため対象外（実時間退行は
@@ -105,11 +107,18 @@ fn scenarios() -> Vec<Scenario> {
                 buf
             },
         },
+        // `/users/{id}/posts` は `{id}` の位置を過ぎてからリテラルで不一致になる。
+        // 404 になるまでの照合で確保が起きないことを固定する。
+        Scenario {
+            name: "get_param_miss",
+            request: b"GET /users/42/comments HTTP/1.1\r\nHost: bench\r\n\r\n".to_vec(),
+        },
     ]
 }
 
-/// 実時間ベンチ（`benches/bench-http.sh`）と同一の 4 エンドポイントを持つ
-/// `Router` を構築する（`crates/axum-ref` の `health`/`hello`/`get_user`/`echo`
+/// 実時間ベンチ（`benches/bench-http.sh`）と同一の 4 エンドポイントに、
+/// 不一致計測用の `GET /users/{id}/posts`（最後に登録し、他シナリオの照合順に影響させない）
+/// を加えた `Router` を構築する（`crates/axum-ref` の `health`/`hello`/`get_user`/`echo`
 /// ハンドラと応答内容を揃える必要はない。alloc プロファイル計測が目的のため
 /// 応答は最小構成とする）。
 fn build_router() -> Router {
@@ -138,6 +147,12 @@ fn build_router() -> Router {
         .route("POST", "/echo", |_head, body| {
             Response::new(200, body.to_vec())
         })
+        .route_param(
+            "GET",
+            "/users/{id}/posts",
+            |_head, _params: &PathParams<'_>, _body| Response::new(200, b"posts".to_vec()),
+        )
+        .expect("route_param pattern /users/{id}/posts must be valid")
 }
 
 /// `Router::dispatch` が返す `HandlerFuture`（`Pin<Box<dyn Future<Output =
@@ -497,7 +512,7 @@ mod tests {
         assert_eq!(stats.bytes, 128);
     }
 
-    /// 4 シナリオそれぞれのレスポンス（status・ヘッダ・body）が期待どおりで
+    /// 各シナリオのレスポンス（status・ヘッダ・body）が期待どおりで
     /// あることを検証する。ヘッダは `Response::serialize` のワイヤ全体を期待
     /// バイト列と完全一致で比較することで検証する（本ベンチのハンドラは
     /// ヘッダを一切設定しないため、フレーミング由来の `Content-Length` のみが
@@ -524,6 +539,23 @@ mod tests {
             response.serialize(true),
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
             "ヘッダは Content-Length のみ（追加ヘッダなし）であること"
+        );
+    }
+
+    #[test]
+    fn get_param_miss_returns_404() {
+        let router = build_router();
+        let request = b"GET /users/42/comments HTTP/1.1\r\nHost: bench\r\n\r\n";
+        let (head, consumed) = match parse_request_head(request).unwrap() {
+            ParseOutcome::Complete { head, consumed } => (head, consumed),
+            ParseOutcome::Incomplete => unreachable!(),
+        };
+        let response = poll_to_completion(router.dispatch(&head, &request[consumed..]));
+        assert_eq!(response.status, 404);
+        assert!(response.body.is_empty());
+        assert_eq!(
+            response.serialize(true),
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
         );
     }
 

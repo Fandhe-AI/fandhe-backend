@@ -11,6 +11,8 @@
 
 ### Added
 
+- `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
+  先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
 - `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
 - `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
   名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
@@ -27,6 +29,12 @@
 
 ### Changed
 
+- `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path を debug ビルドのみ標準エラー出力へ警告するようになりました（panic しません。登録は行います、#1428）。
+  対応: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録できますが、`dispatch` は % デコードをしないため、% エンコードした要求にだけ一致し、生の `{` `}` を送るクライアントには一致しません。
+  release ビルドは検査も警告もしません。
+- `fandhe-backend-routes`: 一致しないパラメータ付きルートを照合しても、メモリを確保しなくなりました（#1428）。
+  `{name}` の値の束縛は、ルートに一致すると決まってから行います。パラメータ名の `String` の複製もなくなりました（`PathParams` の公開 API は変わりません）。
+  照合の意味（`.` `..` `?` `#` の拒否・% デコードなし）は変わりません。
 - `fandhe-backend-core`: `Expect: 100-continue` を持つ HTTP/1.1 の要求に `HTTP/1.1 100 Continue` を返すようになりました（#1417）。
   本文が未着で、本文の長さの検査（`max_body_bytes` を含む）を通る要求にだけ、本文を読む前に 1 回返します。上限超過・フレーミング誤りの要求には 100 を返さず最終応答（413・400 等）を返します。HTTP/1.0 と本文が既に届いている要求には返しません。100 の送信も本文の期限に含まれ、枠の占有の最悪値は変わりません。
 - `fandhe-backend-core`: ストリーミング応答で次のチャンクを待つ間も、相手の切断を見るようになりました（#1424）。
