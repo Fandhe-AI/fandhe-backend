@@ -1364,7 +1364,7 @@ WS 委譲タスクの世代キャンセル機構（5 節の Upgrade 型パター
 | 依存除外 | `cargo tree -p fandhe-backend-core` | `fandhe-backend-plugin-webrtc-proxy` が 0 件 |
 | 依存有効化 | `cargo tree -p fandhe-backend-core --features webrtc-proxy` | `fandhe-backend-plugin-webrtc-proxy` が出現 |
 | 全構成ビルド | `cargo build -p fandhe-backend-core`（無効）／`--features webrtc-proxy`／`cargo build --workspace --all-features` | すべて成功 |
-| テスト | `cargo test -p fandhe-backend-core`（無効）／`--features webrtc-proxy`／`cargo test --workspace --all-features` | すべて green（`crates/core/tests/plugin_boundary.rs`・`plugin_boundary_disabled.rs`） |
+| テスト | `cargo test -p fandhe-backend-core`（無効）／`--features webrtc-proxy`／`cargo test --workspace --all-features` | すべて green（`crates/core/tests/plugin_boundary.rs`・`plugin_boundary_disabled.rs`）。無効構成は CI `test` ジョブの `scripts/core-no-default-features-test.sh` で機械検証（#1437） |
 | lint | `cargo clippy -p fandhe-backend-core --all-targets --no-default-features -- -D warnings`／`--features webrtc-proxy`／`cargo clippy --workspace --all-targets --all-features -- -D warnings` | 警告 0 件 |
 | doc | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 警告 0 件 |
 | 依存監査 | `scripts/dep-audit.sh` | `webrtc-proxy`・`webrtc`・`websocket` を含む動的列挙構成で違反 0 件（`webrtc` feature 有効化に伴い `deny.toml` の許可ライセンスへ `ISC` を追加済み） |

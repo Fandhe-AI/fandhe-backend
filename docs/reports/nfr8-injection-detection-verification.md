@@ -34,7 +34,7 @@
 | R-04 | DETECTED | `cargo nextest`（`http11_connection_close_disables_keep_alive` 等・doc test） | |
 | R-05 | DETECTED | `cargo nextest`（`match_segments_rejects_dot_and_dotdot_path_traversal`） | |
 | R-06 | DETECTED | `cargo nextest`（`crates/core/src/server.rs` の `RequestGate` 拒否系テスト） | |
-| R-07 | DETECTED | `cargo nextest`（`websocket_upgrade_disabled.rs`・`plugin_boundary*.rs`） | |
+| R-07 | DETECTED | `cargo nextest`（`server::tests::non_matching_upgrade_handler_falls_through_to_handler` ほか、下記「追加検証: R-07」） | 旧記述の `websocket_upgrade_disabled.rs`・`plugin_boundary*.rs` は feature 無効構成のテストで、`--all-features` のゲートでは実行されない。検知したテスト名は実測で訂正した |
 | R-08 | DETECTED | `cargo nextest`（`validate_rejects_malformed_key_length`） | |
 | R-09 | DETECTED | `cargo nextest`（`falls_through_on_unrelated_path`・`falls_through_on_wrong_method`） | |
 | R-10 | DETECTED | `cargo clippy`（`now_unix` 未使用引数 warning）＋ `cargo nextest`（追加検証で確認、下記） | 本番計測では `now_unix` 引数が未使用になったことで clippy が先行して検知した。R-02 と同じ理由で追加検証を行い、`cargo nextest run -p fandhe-backend-plugin-hub-wiring`（clippy を経由しない単独実行）で `gate::tests::expired_token_is_401`・`jwt::tests::expired_token_is_rejected`・`jwt::tests::exp_equal_to_now_is_rejected`・`hub_acceptance::expired_token_is_rejected_before_handler` 等 7 件が実際に FAIL することを確認した。ケース定義の想定どおり意味論的検知が機能している |
@@ -89,11 +89,36 @@ NFR-8 の文言「AI 生成テストによる注入リグレッションの検�
 （clippy 先行検知はあくまで実測実行順序の結果であり、テストが検知しないことを
 意味しない）。
 
+## 追加検証: R-07 の検知構成の訂正（#1437）
+
+旧記述は R-07 の検知チャネルを `websocket_upgrade_disabled.rs`・`plugin_boundary*.rs`
+としていたが、これらは `#![cfg(not(feature = ...))]` で `--all-features` では除外される。
+実際に FAIL するテストを、起点 `54e87a7` に R-07.diff を当てて `crates/core` で実測した
+（2026-12-21、macOS、cargo-nextest 0.9.135、`--profile ci`）。
+
+| 構成 | 結果 | FAIL したテスト |
+|------|------|----------------|
+| `--all-features` | 61 passed, 3 failed / 64 件 | `websocket_upgrade::non_websocket_path_falls_through_to_default_handler`・`server::tests::non_matching_upgrade_handler_falls_through_to_handler`・`websocket_respawn::websocket_session_holds_connection_permit_until_closed` |
+| `--no-default-features` | 48 passed, 1 failed / 49 件 | `server::tests::non_matching_upgrade_handler_falls_through_to_handler` |
+
+`_disabled` 系のテストは、どちらの構成でも FAIL しなかった。R-07 は `--all-features` の
+ゲートだけで検知されるため、検知率 12/12 は変わらない。他のケースは対象クレートが変わらない
+（core 以外のゲートは変更なし）ので再計測していない。
+
+CI には `scripts/core-no-default-features-test.sh`（`test` ジョブ）で、core の
+feature 無効構成のテストと、`_disabled` 系 8 本が 1 件以上実行されたことの検査を追加した。
+ハーネス（`regression-injection-verify.sh`）も、core のとき無効構成の nextest を足した。
+
 ## 再現手順
 
 ```bash
 # 実測本体（起点コミットの HEAD から使い捨て worktree を作り 12 ケースを計測する）
 bash scripts/regression-injection-verify.sh
+
+# 当時の起点で再計測する場合（現 main には 12 件中 7 件のパッチが当たらないため必須。
+# core のゲートには feature 無効構成の nextest が含まれる。起点 54e87a7 の `_disabled`
+# 系は 4 本で、現在は 8 本）
+bash scripts/regression-injection-verify.sh --base-rev 54e87a7
 
 # 判定ロジックのセルフテスト（cargo 非依存、スタブゲートで集計ロジックのみ検証する。
 # green であることは実測検知率そのものの保証ではない点に注意）
@@ -113,6 +138,10 @@ bash scripts/tests/run-regression-injection-tests.sh
   定義した設計上の帰結であり、検知率の算出自体には影響しない（`clippy -D warnings` も
   `.github/workflows/ci.yml` の test ジョブ相当のゲートに含まれる既存テストスイートの
   一部のため）
+- **パッチの陳腐化**: R-01・02・05・06・07・09・10 の 7 件は現 main に `git apply` できない
+  （R-10 は対象ファイルが無い）。更新は本レポートの範囲外で、再計測には `--base-rev 54e87a7` を使う
+- **無効構成のゲート**: feature 無効構成の nextest を足したのは `crates/core` だけ。
+  `run_default_gates` の変更は、セルフテストがスタブのゲートを使うため検証されない
 - **母数 12 件は「AI 生成テストによる検知」の代表サンプル**であり、あらゆる将来の
   破壊的変更を代表するものではない。選定基準（ケース定義文書参照）に基づき、コア/
   プラグイン横断・バグ分類分散・セキュリティ後退を含む 12 件を選定した
