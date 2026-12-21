@@ -214,6 +214,21 @@ keep-alive 接続への即時 wakeup」改善は、実施するなら破壊的�
 （最終 graceful shutdown・rebind 旧世代 drain の両経路）で回帰テストとして
 固定した。
 
+### 7.3 閉じる正常応答の後の読み捨て（イシュー #1421）
+
+shutdown・`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_per_connection`
+で閉じる正常応答の後も、未読の入力が残っていればエラー応答の後と同じく書き込み側を閉じて読み捨てる
+（`crates/core/src/linger.rs` の `close_after_response`）。
+
+- 理由: パイプラインで続く要求を読まずに閉じると TCP が RST を送り、送り終えた大きな応答の末尾が相手に届かないことがある
+- 既定値をエラー応答と同じにする理由: 同じ処理で、上限も同じ `min(linger_timeout, read_timeout, 残り生存期間)` と
+  `linger_max_bytes`。正常応答の側だけ別の値にすると、設定と確かめ方が 2 通りになる
+- 対象の絞り方: 受信バッファに未読があるか、待たない探り読みで入力が見えたときだけ読み捨てる。
+  未読の入力が無い接続はすぐ閉じる。残り生存期間が 0 の接続は探り読みもしない
+- 受け入れる費用: 該当する接続は最大 `linger_timeout`（既定 2 秒）だけ `max_connections` の枠を 1 つ使う。
+  減らすには `linger_timeout` を短くし、`Duration::ZERO` で読み捨てを止める（エラー応答の後も止まる）
+- 未計測: 探り読み（未読の無い接続で最大 2 回の read と 1 回の再スケジュール）が短命接続の性能に与える影響
+
 ## 8. 既知の限界・スコープ外
 
 - **shutdown 時の accept キュー回収の限界（#1420）**: 次の接続は RST を

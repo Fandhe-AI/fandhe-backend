@@ -2,8 +2,15 @@
 //!
 //! 未読の入力が残ったまま閉じると TCP は RST を送り、相手は送信済みの応答を失いうる。
 //! 書き込み側だけを先に閉じ、上限まで読み捨ててから戻る。接続を閉じるのは呼び出し側。
+//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]。最後まで書けたストリーミング応答を含む）。
 //! 宣言された `Content-Length` が大きくても省かない（応答を見た相手は送信をやめるため、
 //! 実際に届く量は宣言より少ない）。
+//!
+//! 読み捨てない経路（応答を送らずに閉じる接続を除く）:
+//! - 応答を書き終えなかった接続（書き込みの失敗・期限切れ、ストリーミング応答の打ち切り）。届ける応答が無いため
+//! - `body_read_timeout` を設定しない間の 408（枠を延ばさない。`docs/design/body-read-timeout.md`）
+//! - Upgrade 要求への 503（shutdown 後）と 501（委譲先なし）。今は読み捨てずに閉じる
+//! - Upgrade で委譲した接続。委譲先が閉じ方を決める
 
 use std::pin::{Pin, pin};
 use std::task::Poll;
@@ -23,7 +30,7 @@ const DRAIN_BUFFER_BYTES: usize = 16 * 1024;
 /// - `timeout` か `max_bytes` が 0 なら何もしない
 pub(crate) async fn close_write_and_drain<S>(
     stream: &mut S,
-    mut sleep: Pin<&mut Sleep>,
+    sleep: Pin<&mut Sleep>,
     timeout: Duration,
     max_bytes: usize,
 ) where
@@ -32,6 +39,18 @@ pub(crate) async fn close_write_and_drain<S>(
     if timeout.is_zero() || max_bytes == 0 {
         return;
     }
+    shutdown_and_drain(stream, sleep, timeout, max_bytes).await;
+}
+
+/// 書き込み側を閉じ、`left` バイトまで読み捨てる。`left` が 0 でも書き込み側は閉じる。
+async fn shutdown_and_drain<S>(
+    stream: &mut S,
+    mut sleep: Pin<&mut Sleep>,
+    timeout: Duration,
+    mut left: usize,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let deadline = crate::server::deadline_after(timeout);
     sleep.as_mut().reset(deadline);
 
@@ -53,8 +72,7 @@ pub(crate) async fn close_write_and_drain<S>(
     }
 
     // ヒープに置き、接続 future の大きさを増やさない。
-    let mut scratch = vec![0u8; DRAIN_BUFFER_BYTES.min(max_bytes)];
-    let mut left = max_bytes;
+    let mut scratch = vec![0u8; DRAIN_BUFFER_BYTES.min(left)];
     // 常に Ready を返す相手では `sleep` が poll されないため、期限は read ごとにも比べる。
     // 他のタスクへは、tokio のソケットの read が協調予算を使い切ったときに譲る。
     while left > 0 && Instant::now() < deadline {
@@ -73,6 +91,61 @@ pub(crate) async fn close_write_and_drain<S>(
         }
         left -= n;
     }
+}
+
+/// 正常応答を書き終えて閉じる接続の後始末。未読の入力があるときだけ読み捨てる。
+///
+/// - 前提: 応答は書き込み済み。`buffered` は、受信バッファに取り込み済みの未読があるか
+/// - 未読の判定: `buffered` でなければ、待たない探り読みを最大 2 回する（ベストエフォート。
+///   探り読みの後に届く入力は拾えない）。EOF・エラー・無入力なら読み捨てずに戻る
+/// - `timeout` か `max_bytes` が 0 なら探り読みもしない（応答の直後に閉じる）
+/// - 探り読みで捨てた 1 バイトも `max_bytes` に数える
+pub(crate) async fn close_after_response<S>(
+    stream: &mut S,
+    sleep: Pin<&mut Sleep>,
+    timeout: Duration,
+    max_bytes: usize,
+    buffered: bool,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if timeout.is_zero() || max_bytes == 0 {
+        return;
+    }
+    if !buffered && !has_unread_input(stream).await {
+        return;
+    }
+    let left = if buffered { max_bytes } else { max_bytes - 1 };
+    shutdown_and_drain(stream, sleep, timeout, left).await;
+}
+
+/// ソケットに未読の入力があるかを、待たずに調べる。1 バイト読んで捨てる。
+///
+/// 1 回目が `Pending` なら、readiness の反映を促すため 1 度だけ譲ってから探り直す。
+/// 入力を送らない相手では毎回 2 回読むが、読みは 1 回・再スケジュールは 1 回の増加に留まる
+/// （multi-thread での効果と短命接続の性能は未計測）。
+async fn has_unread_input<S>(stream: &mut S) -> bool
+where
+    S: AsyncRead + Unpin,
+{
+    for attempt in 0..2 {
+        let mut byte = [0u8; 1];
+        let mut chunk = ReadBuf::new(&mut byte);
+        let polled = std::future::poll_fn(|cx| {
+            Poll::Ready(match Pin::new(&mut *stream).poll_read(cx, &mut chunk) {
+                Poll::Ready(Ok(())) => Some(!chunk.filled().is_empty()),
+                Poll::Ready(Err(_)) => Some(false),
+                Poll::Pending => None,
+            })
+        })
+        .await;
+        match polled {
+            Some(found) => return found,
+            None if attempt == 0 => tokio::task::yield_now().await,
+            None => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -269,6 +342,24 @@ mod tests {
         assert_eq!(body, "", "{text:?}");
     }
 
+    /// 正常応答が 1 つだけで、`Date` 以外のヘッダが決まった 2 つ、本文が空であることを確かめる。
+    fn assert_single_close_response(written: &[u8], status_line: &str) {
+        let text = std::str::from_utf8(written).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let (status, headers) = head.split_once("\r\n").unwrap();
+        assert_eq!(status, status_line, "{text:?}");
+        let (date, others): (Vec<_>, Vec<_>) = headers
+            .split("\r\n")
+            .partition(|line| line.starts_with("Date: "));
+        assert_eq!(date.len(), 1, "{text:?}");
+        assert_eq!(
+            others,
+            ["Content-Length: 0", "Connection: close"],
+            "{text:?}"
+        );
+        assert_eq!(body, "", "{text:?}");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn every_error_status_closes_write_side_then_drains_to_eof() {
         let many_headers = format!(
@@ -376,6 +467,208 @@ mod tests {
         }
     }
 
+    const CLOSE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+    const PIPELINED: &[u8] =
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+
+    const HTTP10: &[u8] = b"GET / HTTP/1.0\r\n\r\n";
+    const HTTP10_PIPELINED: &[u8] = b"GET / HTTP/1.0\r\n\r\nGET /n HTTP/1.0\r\n\r\n";
+
+    fn closing_servers() -> [(&'static str, Server, &'static [u8], &'static [u8]); 4] {
+        let plain: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
+        let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+        [
+            ("Connection: close", Server::new(), CLOSE_REQ, PIPELINED),
+            ("HTTP/1.0", Server::new(), HTTP10, HTTP10_PIPELINED),
+            (
+                "keep_alive(false)",
+                Server::new().keep_alive(false),
+                plain,
+                two,
+            ),
+            (
+                "max_requests",
+                Server::new().max_requests_per_connection(1),
+                plain,
+                two,
+            ),
+        ]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_without_unread_input_does_not_wait() {
+        for (label, server, alone, _) in closing_servers() {
+            for tail in [Tail::Stall, Tail::Eof, Tail::Error] {
+                let (rec, elapsed) = run(&server, alone, tail, Fault::None).await;
+                assert_eq!(
+                    rec.ops,
+                    [Op::Read, Op::Write, Op::Flush, Op::Read, Op::Drop],
+                    "{label}"
+                );
+                assert_eq!(elapsed, Duration::ZERO, "{label}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_with_unread_input_drains() {
+        for (label, server, _, pipelined) in closing_servers() {
+            let (rec, elapsed) = run(&server, pipelined, Tail::Flood(5000), Fault::None).await;
+            assert_eq!(
+                rec.ops,
+                [
+                    Op::Read,
+                    Op::Write,
+                    Op::Flush,
+                    Op::Shutdown,
+                    Op::Read,
+                    Op::Drop
+                ],
+                "{label}"
+            );
+            assert_eq!(rec.drained, 5000, "{label}");
+            assert_eq!(elapsed, Duration::ZERO, "{label}");
+        }
+    }
+
+    /// 受信バッファが空で、続きがソケット側にだけある場合は探り読みで拾う。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_probes_the_socket_when_buffer_is_empty() {
+        let (rec, _) = run(&Server::new(), CLOSE_REQ, Tail::Flood(5000), Fault::None).await;
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 4999, "探り読みの 1 バイトは捨てる");
+    }
+
+    /// 探り読みの 1 バイトも `linger_max_bytes` に数える。上限 1 なら探り読みだけで尽き、書き込み側は閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn probe_byte_counts_toward_the_byte_limit() {
+        for (limit, drained) in [(100, 99), (1, 0)] {
+            let server = Server::new().linger_max_bytes(limit);
+            let (rec, elapsed) = run(&server, CLOSE_REQ, Tail::Flood(1 << 30), Fault::None).await;
+            assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+            assert!(rec.ops.contains(&Op::Shutdown), "{limit}: {:?}", rec.ops);
+            assert_eq!(rec.drained, drained, "{limit}");
+            assert_eq!(elapsed, Duration::ZERO, "{limit}");
+        }
+    }
+
+    /// ストリーミング応答。`finish` するなら終端まで書き、しないなら打ち切る。
+    struct Streaming {
+        finish: bool,
+    }
+
+    impl Handler for Streaming {
+        fn handle(&self, _: &RequestHead, _: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(Response::empty(500)))
+        }
+
+        fn handle_streaming(
+            &self,
+            _: &RequestHead,
+            _: &[u8],
+        ) -> Option<crate::streaming::StreamingResponse> {
+            let (response, writer) = crate::streaming::StreamingResponse::new(200);
+            if self.finish {
+                writer.push_all(&[b"ab"]);
+            } else {
+                drop(writer);
+            }
+            Some(response)
+        }
+    }
+
+    /// 最後まで書けたストリーミング応答で閉じるときも、未読があれば読み捨て、無ければすぐ閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn completed_streaming_response_drains_unread_input() {
+        let server = Server::new().handler(Streaming { finish: true });
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        let text = std::str::from_utf8(&rec.written).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(text.contains("\r\nConnection: close\r\n"), "{text:?}");
+        assert!(
+            text.contains("\r\nTransfer-Encoding: chunked\r\n"),
+            "{text:?}"
+        );
+        assert!(text.ends_with("\r\n\r\n2\r\nab\r\n0\r\n\r\n"), "{text:?}");
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 5000);
+        assert_eq!(elapsed, Duration::ZERO);
+
+        let (rec, elapsed) = run(&server, CLOSE_REQ, Tail::Stall, Fault::None).await;
+        assert!(!rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 打ち切られたストリーミング応答では、未読があっても読み捨てずに閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn truncated_streaming_response_does_not_drain() {
+        let server = Server::new().handler(Streaming { finish: false });
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        let text = std::str::from_utf8(&rec.written).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(!text.ends_with("0\r\n\r\n"), "{text:?}");
+        assert!(!rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 0);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_drain_is_bounded() {
+        let (_, elapsed) = run(&Server::new(), PIPELINED, Tail::Stall, Fault::None).await;
+        assert_closed_at(elapsed, Duration::from_secs(2));
+        let server = Server::new().linger_timeout(Duration::from_millis(750));
+        let (_, elapsed) = run(&server, PIPELINED, Tail::Stall, Fault::None).await;
+        assert_closed_at(elapsed, Duration::from_millis(750));
+        let server = Server::new().linger_max_bytes(100);
+        let (rec, _) = run(&server, PIPELINED, Tail::Flood(1 << 30), Fault::None).await;
+        assert_eq!(rec.drained, 100);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_opt_out_closes_without_probe_or_drain() {
+        for server in [
+            Server::new().linger_timeout(Duration::ZERO),
+            Server::new().linger_max_bytes(0),
+        ] {
+            let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+            assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+            assert_eq!(elapsed, Duration::ZERO);
+        }
+    }
+
+    /// 1 回目の探り読みが `Pending` でも、譲った後の 2 回目で未読を拾う。
+    #[tokio::test(start_paused = true)]
+    async fn probe_retries_once_after_pending() {
+        struct LateData(u8);
+        impl AsyncRead for LateData {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                self.0 += 1;
+                if self.0 == 1 {
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                buf.put_slice(b"x");
+                Poll::Ready(Ok(()))
+            }
+        }
+        assert!(has_unread_input(&mut LateData(0)).await);
+        struct Never;
+        impl AsyncRead for Never {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                Poll::Pending
+            }
+        }
+        assert!(!has_unread_input(&mut Never).await);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn deadline_is_capped_by_read_timeout() {
         let server = Server::new().read_timeout(Duration::from_millis(300));
@@ -386,6 +679,67 @@ mod tests {
         let server = Server::new().read_timeout(Duration::ZERO);
         let (rec, _) = run(&server, TOO_LARGE, Tail::Stall, Fault::None).await;
         assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+    }
+
+    /// HTTP/1.0 の要求で閉じるときも、未読があれば期限まで読み捨て、無ければすぐ閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn http10_close_drains_unread_input_up_to_the_deadline() {
+        let server = Server::new().linger_timeout(Duration::from_millis(750));
+        let (rec, elapsed) = run(&server, HTTP10_PIPELINED, Tail::Stall, Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_closed_at(elapsed, Duration::from_millis(750));
+
+        let (rec, elapsed) = run(&server, HTTP10_PIPELINED, Tail::Flood(5000), Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_eq!(rec.drained, 5000);
+        assert_eq!(elapsed, Duration::ZERO);
+
+        let (rec, elapsed) = run(&server, HTTP10, Tail::Stall, Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_eq!(
+            rec.ops,
+            [Op::Read, Op::Write, Op::Flush, Op::Read, Op::Drop]
+        );
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 正常応答の後の読み捨ても `read_timeout` で丸め、0 なら探り読みもしない。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_deadline_is_capped_by_read_timeout() {
+        let server = Server::new().read_timeout(Duration::from_millis(300));
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Stall, Fault::None).await;
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_closed_at(elapsed, Duration::from_millis(300));
+
+        let server = Server::new().read_timeout(Duration::ZERO);
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 生存期間を過ぎて閉じる正常応答では残りが 0 のため、未読があっても読み捨てない。
+    /// 生存期間は実時間で測られるため、ハンドラで実際に待つ。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_after_the_lifetime_does_not_drain() {
+        struct Block(Duration);
+        impl Handler for Block {
+            fn handle(&self, _: &RequestHead, _: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+                std::thread::sleep(self.0);
+                Box::pin(std::future::ready(Response::empty(200)))
+            }
+        }
+        let server = Server::new()
+            .handler(Block(Duration::from_millis(150)))
+            .max_connection_lifetime(Duration::from_millis(50));
+        let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+        let (rec, elapsed) = run(&server, two, Tail::Flood(5000), Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 200 OK");
+        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+        assert_eq!(rec.drained, 0);
+        assert_eq!(elapsed, Duration::ZERO);
     }
 
     /// 生存期間は実時間で測られるため、ハンドラで実際に待つ。

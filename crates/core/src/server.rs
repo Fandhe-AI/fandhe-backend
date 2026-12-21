@@ -47,6 +47,7 @@
 //!       6. レスポンス書き込み → Middleware::on_response_with_status（送出
 //!          ステータス付き、イシュー #721。既定実装が on_response へ委譲）
 //!       7. should_keep_alive(head) が false なら接続を閉じる
+//!          （未読の入力が残るときは上限つきで読み捨ててから。`crate::linger`）
 //! }
 //! ```
 //!
@@ -902,6 +903,8 @@ impl Server {
     ///
     /// 読み取りの誤り（400・408・413・431・501・505）に応答した後は、書き込み側だけを閉じ、残りを読み捨てて
     /// から接続を閉じる。未読を残して閉じると TCP が RST を送り、応答が相手や中継に届かないことがあるため。
+    /// 正常応答で `Connection: close` にして閉じるときも、未読の入力が残っていれば同じ上限で読み捨てる
+    /// （未読がなければ待たない。探り読みはベストエフォート）。
     ///
     /// - 相手が閉じればすぐ終わる。期限は応答を書き終えた時に 1 回だけ決め、送り続けられても延びない
     /// - 実効値は [`Server::read_timeout`] と [`Server::max_connection_lifetime`] の残りとの最小
@@ -947,7 +950,7 @@ impl Server {
         self
     }
 
-    /// エラー応答の後に読み捨てる最大バイト数を設定する（既定 16 MiB）。
+    /// エラー応答の後と、未読の入力が残る正常応答の後に読み捨てる最大バイト数を設定する（既定 16 MiB）。
     ///
     /// 読み捨ての目的と時間の上限は [`Server::linger_timeout`] を参照。この上限は、速い相手が期限までに
     /// 送り込める量（帯域と CPU）を抑える。メモリは、読み捨て中の接続ごとに最大 16 KiB の固定のバッファだけを使い、この値には比例しない。
@@ -2825,6 +2828,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 );
             }
             if !keep_alive {
+                close_gracefully(
+                    &mut stream,
+                    sleep.as_mut(),
+                    server,
+                    connection_started_at,
+                    buf,
+                    send_buf,
+                )
+                .await;
                 return;
             }
             continue;
@@ -3004,6 +3016,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     if keep_alive_after {
                         continue;
                     }
+                    close_gracefully(
+                        &mut stream,
+                        sleep.as_mut(),
+                        server,
+                        connection_started_at,
+                        buf,
+                        send_buf,
+                    )
+                    .await;
                     return;
                 }
                 None => return,
@@ -3094,6 +3115,15 @@ pub(crate) async fn handle_connection_with_permit<S>(
         }
 
         if !keep_alive {
+            close_gracefully(
+                &mut stream,
+                sleep.as_mut(),
+                server,
+                connection_started_at,
+                buf,
+                send_buf,
+            )
+            .await;
             return;
         }
     }
@@ -3457,20 +3487,51 @@ async fn reject_and_close<S>(
     .is_ok();
     drop(bytes);
     if responded && linger {
-        let remaining_lifetime = server
-            .max_connection_lifetime
-            .saturating_sub(connection_started_at.elapsed());
         crate::linger::close_write_and_drain(
             stream,
             sleep.as_mut(),
-            server
-                .linger_timeout
-                .min(server.read_timeout)
-                .min(remaining_lifetime),
+            linger_budget(server, connection_started_at),
             server.linger_max_bytes,
         )
         .await;
     }
+}
+
+/// 正常応答を書き終えて閉じる接続の後始末。受信・送信バッファを値で受け取って先に解放し、
+/// 読み捨て中に大きなバッファを抱えない。未読があるときだけ読み捨てる
+/// （詳細は [`crate::linger::close_after_response`]）。
+async fn close_gracefully<S>(
+    stream: &mut S,
+    sleep: Pin<&mut tokio::time::Sleep>,
+    server: &Server,
+    connection_started_at: Instant,
+    buf: RecvBuffer,
+    send_buf: SendBuffer,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let buffered = !buf.unread().is_empty();
+    drop(buf);
+    drop(send_buf);
+    crate::linger::close_after_response(
+        stream,
+        sleep,
+        linger_budget(server, connection_started_at),
+        server.linger_max_bytes,
+        buffered,
+    )
+    .await;
+}
+
+/// 読み捨ての時間の上限。`min(linger_timeout, read_timeout, 残り生存期間)`。
+fn linger_budget(server: &Server, connection_started_at: Instant) -> Duration {
+    let remaining_lifetime = server
+        .max_connection_lifetime
+        .saturating_sub(connection_started_at.elapsed());
+    server
+        .linger_timeout
+        .min(server.read_timeout)
+        .min(remaining_lifetime)
 }
 
 /// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。

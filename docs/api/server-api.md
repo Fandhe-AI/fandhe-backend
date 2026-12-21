@@ -35,7 +35,7 @@
 | `read_timeout` | `fn (Duration) -> Server` | 待機とヘッドの読み取りの期限（既定 30 秒）。`body_read_timeout` を設定しない間は本文を含む 1 要求の期限。本文の無進捗（1 バイトも届かない時間）の上限にもなる |
 | `body_read_timeout` | `fn (Duration) -> Server` | 本文の読み取り期限（既定は未設定で、ヘッドと本文を通した `read_timeout` のまま）。設定すると、ヘッドを読み終えた時点から数え、バイトが届いても延びない。期限切れは 408 と `Connection: close` を返して閉じる（既定は枠を延ばさないため待たずに 1 回書き、読み捨てない。設定時は 408 の書き込みを固定 2 秒まで、読み捨てを `min(linger_timeout, read_timeout, 残り生存期間)` まで待つ）。`ZERO` は未着の本文を即座に打ち切る。詳細: `docs/design/body-read-timeout.md` |
 | `read_timeout_resets_at_first_byte` | `fn (bool) -> Server` | 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。`true` では待機とヘッドの占有が最大で約 2 × `read_timeout`（本文は `body_read_timeout` を設定したときだけ別） |
-| `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・408・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
+| `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・408・413・431・501・505）に応答した後と、正常応答で閉じるときに未読の入力が残っている場合に、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
 | `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる（0.7.1 以降） |
 | `streaming_write_resets_on_progress` | `fn (bool) -> Server` | ストリーミング応答の書き込みを、進む限り続けるか（既定 `false`）。`false` は書き込み 1 回と flush を開始から 30 秒で打ち切る。`true` は 30 秒の間に 1 バイトも書けないときと応答全体の期限で打ち切る（下の 4 節） |
 | `keep_alive` | `fn (bool) -> Server` | keep-alive の有効/無効（既定有効）。無効時は常に `Connection: close` |
@@ -164,11 +164,11 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
     次の要求は処理しない。
   - 期限は応答ごとではなく、接続の開始から数える（既定 300 秒）。keep-alive で使い回した接続の終わり近くに始まった
     応答は、30 秒を超えると途中で切れうる。大きな応答を遅い回線へ返すなら、値を伸ばす。
-- **エラー応答の後の読み捨てにも上限がある**: 未読の本文を残して閉じると TCP が RST を送り、
+- **閉じる前の読み捨てにも上限がある**（エラー応答の後と、`Connection: close`・`max_requests_per_connection`・shutdown などで閉じる正常応答のうち未読の入力が残る場合）: 未読の本文を残して閉じると TCP が RST を送り、
   前段の中継が 413 の代わりに 502・503 を返しうる。そのため応答の後に書き込み側だけを閉じ、
   `linger_timeout`（送り続けられても延びない）と `linger_max_bytes` のどちらかに達するまで
   固定長のバッファ（接続ごとに最大 16 KiB）へ読み捨てる。この間も `max_connections` の枠を 1 つ使うため、`linger_timeout` を
-  長くするほど枠を占有されやすい。
+  長くするほど枠を占有されやすい。正常応答の後にも読み捨てる理由と既定値の根拠: `docs/design/graceful-shutdown.md` の 7.3 節。
 - **`max_body_bytes` の増加はトレードオフ**: 最悪ケースのバッファリングメモリは
   `max_body_bytes × max_connections` に比例する。大値設定は DoS 耐性の後退に
   なりうることを踏まえて判断する。413 応答に内部の上限値は含めない。

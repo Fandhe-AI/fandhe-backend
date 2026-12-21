@@ -740,7 +740,8 @@ mod tests {
     /// 仕様から組み立てた期待値。フラグの意味（`ConnCase::from_bytes`）だけから決め、
     /// 分割比較では見えない誤り（どの分割でも同じに出る誤り）を検出する。
     ///
-    /// 最後の要素は、読み取りの誤りで閉じたか（shutdown と読み捨てを伴うか）。
+    /// 最後の要素は、shutdown と読み捨てを伴うか（読み取りの誤りで閉じた、または
+    /// 正常応答で閉じた後に未読の要求が残る）。
     fn expected(
         flags: u8,
         requests: &[(&str, &str, &[u8])],
@@ -750,7 +751,7 @@ mod tests {
             n => usize::from(n),
         };
         let (mut events, mut written) = (Vec::new(), String::new());
-        let (mut closed, mut rejected) = (false, false);
+        let (mut closed, mut rejected, mut unread) = (false, false, false);
         for (i, (method, target, body)) in requests.iter().enumerate() {
             if flags & 0b100_0000 != 0 && body.len() > 16 {
                 written += &BAD.replace("400 Bad Request", "413 Payload Too Large");
@@ -787,16 +788,18 @@ mod tests {
             events.push(format!("on_response {method} {target} {status}"));
             if !keep {
                 closed = true;
+                unread = i + 1 < requests.len();
                 break;
             }
         }
+        let drains = rejected || unread;
         // 入力が止まると、次の要求は read timeout、読み捨ては linger timeout まで待つ。
-        let wait = match (flags & 0b100 != 0, closed, rejected) {
+        let wait = match (flags & 0b100 != 0, closed, drains) {
             (true, false, _) => 30,
             (true, true, true) => 2,
             _ => 0,
         };
-        (events, written, Duration::from_secs(wait), rejected)
+        (events, written, Duration::from_secs(wait), drains)
     }
 
     #[test]
@@ -826,7 +829,7 @@ mod tests {
                     &[],
                     payload.as_bytes(),
                 )));
-                let (events, written, elapsed, rejected) = expected(flags, requests);
+                let (events, written, elapsed, drains) = expected(flags, requests);
                 assert_eq!(o.events, events, "flags={flags:#x}");
                 assert_eq!(
                     String::from_utf8_lossy(&o.written),
@@ -834,7 +837,7 @@ mod tests {
                     "flags={flags:#x}"
                 );
                 assert!(o.finished, "flags={flags:#x}");
-                assert_eq!(o.shutdown, rejected, "flags={flags:#x}");
+                assert_eq!(o.shutdown, drains, "flags={flags:#x}");
                 assert_eq!(o.elapsed.as_secs(), elapsed.as_secs(), "flags={flags:#x}");
             }
         }
