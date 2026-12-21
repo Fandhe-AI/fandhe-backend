@@ -322,6 +322,8 @@ impl CompressionConfigBuilder {
 ///   そのトークン自体を無視する（解釈不能は「受理しない」側に効く）
 /// - パラメータに SP/HTAB 以外の非 ASCII・制御文字があればそのトークンを無視する
 /// - コーディング・パラメータ・`q` 値の前後から除くのは SP/HTAB だけ
+/// - 解釈できないトークン（非 ASCII・制御文字を含む coding / パラメータ、数値でない `q`）が
+///   1 つでもあれば `*` へのフォールバックはしない（拒否を受理へ反転させない）
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -349,6 +351,8 @@ impl CompressionConfigBuilder {
 pub fn accepts_gzip(head: &RequestHead) -> bool {
     let mut gzip_q: Option<f32> = None;
     let mut star_q: Option<f32> = None;
+    // 解釈不能なトークンがあったか（あれば `*` へのフォールバックを止める）
+    let mut uninterpretable = false;
 
     for (name, value) in head.headers() {
         if !name.eq_ignore_ascii_case("accept-encoding") {
@@ -358,6 +362,12 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
             let mut parts = token.split(';');
             let coding = trim_ows(parts.next().unwrap_or(""));
             if coding.is_empty() {
+                continue;
+            }
+            // SP/HTAB 以外の非 ASCII・制御文字を含む coding は gzip と一致しない
+            // （`gzip<U+00A0>;q=0, *` の拒否を `*` で受理へ反転させない）
+            if !coding.chars().all(|c| matches!(c, '\x21'..='\x7e')) {
+                uninterpretable = true;
                 continue;
             }
             let mut q: f32 = 1.0;
@@ -386,6 +396,8 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
             if !valid {
                 // 解釈不能な q 値は「受理しない」側へ倒すため、この
                 // トークンからの明示的な許可情報を採用しない（無視）。
+                // 拒否が `*` で受理へ反転しないよう、フォールバックも止める。
+                uninterpretable = true;
                 continue;
             }
             if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
@@ -398,7 +410,7 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
 
     match gzip_q {
         Some(q) => q > 0.0,
-        None => star_q.is_some_and(|q| q > 0.0),
+        None => !uninterpretable && star_q.is_some_and(|q| q > 0.0),
     }
 }
 
@@ -1474,5 +1486,10 @@ mod tests {
         // q 値: 末尾の U+00A0 は数値として解釈できずトークンごと無視
         assert!(gzip_accepted(b"gzip;q=1\t, br"));
         assert!(!gzip_accepted(b"gzip;q=1\xC2\xA0"));
+        // 解釈不能なトークンがあれば `*` で受理へ反転させない
+        assert!(!gzip_accepted(b"gzip;\xC2\xA0q=0, *"));
+        assert!(!gzip_accepted(b"gzip;q=0\xC2\xA0, *"));
+        assert!(!gzip_accepted(b"gzip\xC2\xA0;q=0, *"));
+        assert!(gzip_accepted(b"*"));
     }
 }
