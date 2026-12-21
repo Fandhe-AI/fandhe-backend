@@ -628,6 +628,7 @@ mod tests {
             "expect_100_continue",
             "handler_ignores_body",
             "http10_keep_alive",
+            "keep_alive_off_pipelined_with_host",
         ] {
             assert!(names.iter().any(|n| n == want), "missing seed {want}");
         }
@@ -879,6 +880,11 @@ mod tests {
                 ok("len=0").replace("\r\n\r\n", "\r\nConnection: keep-alive\r\n\r\n"),
                 ok("len=0").replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n")
             )
+        );
+        // flags の bit3（`keep_alive(false)`）: 1 件目の応答で閉じ、2 件目は処理しない。
+        assert_eq!(
+            written_str("keep_alive_off_pipelined_with_host"),
+            ok("len=0").replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n")
         );
         assert_eq!(
             written_str("handler_ignores_body"),
