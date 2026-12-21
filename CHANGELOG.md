@@ -26,7 +26,6 @@
 新設クレートはありません。変更があるのは `fandhe-backend-http`・`fandhe-backend-core`・`fandhe-backend-plugin-websocket`・
 `fandhe-backend-plugin-compression`・`fandhe-backend-plugin-cors`・`fandhe-backend-plugin-static`・`fandhe-backend-plugin-tracing` です。
 `cargo semver-checks`（0.7.2 と比較、patch）で公開 API の破壊的変更は検出されていません。動作の変化は下の Changed・Fixed を確かめてください。
-crates.io にはまだ公開していません（同 7.13 節・8 節のチェックリスト参照）。
 
 ### Added
 
