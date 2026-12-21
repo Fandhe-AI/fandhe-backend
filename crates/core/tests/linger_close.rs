@@ -245,3 +245,179 @@ async fn graceful_shutdown_waits_for_linger_only_within_the_grace_period() {
         let _ = held.shutdown(Shutdown::Both);
     }
 }
+
+// ---- 正常応答で閉じるとき（未読の入力が残る接続）----
+
+const RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// 1 本目の要求の後に続けるパイプラインの入力量。最初の read に収まらない大きさにする。
+const PIPELINED_BYTES: usize = 2 * 1024 * 1024;
+
+struct BigBody;
+
+impl fandhe_backend_core::Handler for BigBody {
+    fn handle(
+        &self,
+        _head: &fandhe_backend_http::request::RequestHead,
+        _body: &[u8],
+    ) -> fandhe_backend_routes::HandlerFuture {
+        Box::pin(std::future::ready(
+            fandhe_backend_http::response::Response::new(200, vec![b'r'; RESPONSE_BYTES]),
+        ))
+    }
+}
+
+/// 1 本目の要求の直後に、読まれない入力を続けて送り、応答を EOF まで読む。
+/// `first` の後ろへ `PIPELINED_BYTES` の入力を付ける（相手は読み捨てられるまで書き続ける）。
+fn pipeline_then_read(addr: SocketAddr, first: &[u8]) -> io::Result<Vec<u8>> {
+    let mut stream = connect(addr);
+    let mut writer = stream.try_clone()?;
+    let mut input = first.to_vec();
+    input.extend_from_slice(b"GET /next HTTP/1.1\r\nHost: x\r\nX-Pad: ");
+    input.resize(input.len() + PIPELINED_BYTES, b'p');
+    let send = std::thread::spawn(move || {
+        let _ = writer.write_all(&input);
+    });
+    let mut out = Vec::new();
+    let read = stream.read_to_end(&mut out);
+    let _ = stream.shutdown(Shutdown::Both);
+    send.join().unwrap();
+    read.map(|_| out)
+}
+
+fn assert_complete_big_response(label: &str, result: io::Result<Vec<u8>>) {
+    let bytes = result.unwrap_or_else(|e| panic!("{label}: 応答が途中で切れた: {e}"));
+    let split = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("{label}: ヘッドが無い"));
+    let head = std::str::from_utf8(&bytes[..split]).unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 "), "{label}: {head:?}");
+    assert!(head.contains("Connection: close"), "{label}: {head:?}");
+    assert_eq!(
+        bytes.len() - split - 4,
+        RESPONSE_BYTES,
+        "{label}: 本文の長さ"
+    );
+}
+
+const CLOSE_REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+const PLAIN_REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_response_is_delivered_whole_when_closing_with_unread_input() {
+    type Build = fn() -> Server;
+    let cases: [(&str, Build, &[u8]); 3] = [
+        ("Connection: close", || Server::new(), CLOSE_REQUEST),
+        (
+            "max_requests_per_connection",
+            || Server::new().max_requests_per_connection(1),
+            PLAIN_REQUEST,
+        ),
+        (
+            "keep_alive(false)",
+            || Server::new().keep_alive(false),
+            PLAIN_REQUEST,
+        ),
+    ];
+    for (label, build, request) in cases {
+        let server = build().handler(BigBody).linger_timeout(AMPLE_LINGER);
+        let (addr, stop, task) = start(server).await;
+        tokio::task::spawn_blocking(move || {
+            for round in 0..5 {
+                assert_complete_big_response(
+                    &format!("{label} round={round}"),
+                    pipeline_then_read(addr, request),
+                );
+            }
+        })
+        .await
+        .unwrap();
+        let _ = stop.send(());
+        task.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_without_unread_input_does_not_wait_for_the_peer() {
+    let server = Server::new().handler(BigBody).linger_timeout(AMPLE_LINGER);
+    let (addr, stop, task) = start(server).await;
+    let elapsed = tokio::task::spawn_blocking(move || {
+        let mut stream = connect(addr);
+        stream.write_all(CLOSE_REQUEST).unwrap();
+        let started = Instant::now();
+        let mut out = Vec::new();
+        stream.read_to_end(&mut out).unwrap();
+        assert!(out.len() > RESPONSE_BYTES);
+        started.elapsed()
+    })
+    .await
+    .unwrap();
+    assert!(
+        elapsed < AMPLE_LINGER / 3,
+        "待たずに閉じるはず: {elapsed:?}"
+    );
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unread_input_after_a_normal_response_is_drained_only_up_to_the_time_limit() {
+    let linger = Duration::from_millis(300);
+    let server = Server::new()
+        .handler(BigBody)
+        .linger_timeout(linger)
+        .linger_max_bytes(usize::MAX);
+    let (addr, stop, task) = start(server).await;
+    let elapsed = tokio::task::spawn_blocking(move || {
+        let mut stream = connect(addr);
+        let mut reader = stream.try_clone().unwrap();
+        // 応答は読み続ける（読まないとサーバーが応答の書き込みで止まる）。
+        let drain = std::thread::spawn(move || io::copy(&mut reader, &mut io::sink()));
+        stream.write_all(CLOSE_REQUEST).unwrap();
+        let started = Instant::now();
+        let piece = vec![b'x'; 16 * 1024];
+        while started.elapsed() < GUARD && stream.write_all(&piece).is_ok() {}
+        let elapsed = started.elapsed();
+        let _ = stream.shutdown(Shutdown::Both);
+        let _ = drain.join();
+        elapsed
+    })
+    .await
+    .unwrap();
+    assert!(elapsed >= linger / 2, "読み捨てずに閉じた: {elapsed:?}");
+    assert!(elapsed < GUARD / 2, "時間の上限で閉じない: {elapsed:?}");
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_response_is_delivered_whole_when_shutdown_closes_the_connection() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    struct Gated(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+    impl fandhe_backend_core::Handler for Gated {
+        fn handle(
+            &self,
+            _head: &fandhe_backend_http::request::RequestHead,
+            _body: &[u8],
+        ) -> fandhe_backend_routes::HandlerFuture {
+            let (entered, release) = (Arc::clone(&self.0), Arc::clone(&self.1));
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                fandhe_backend_http::response::Response::new(200, vec![b'r'; RESPONSE_BYTES])
+            })
+        }
+    }
+    let server = Server::new()
+        .handler(Gated(Arc::clone(&entered), Arc::clone(&release)))
+        .linger_timeout(AMPLE_LINGER);
+    let (addr, stop, task) = start(server).await;
+    let client = tokio::task::spawn_blocking(move || pipeline_then_read(addr, PLAIN_REQUEST));
+    entered.notified().await;
+    let _ = stop.send(());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    release.notify_one();
+    assert_complete_big_response("shutdown", client.await.unwrap());
+    task.await.unwrap().unwrap();
+}

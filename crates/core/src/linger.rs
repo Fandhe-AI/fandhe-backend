@@ -2,6 +2,7 @@
 //!
 //! 未読の入力が残ったまま閉じると TCP は RST を送り、相手は送信済みの応答を失いうる。
 //! 書き込み側だけを先に閉じ、上限まで読み捨ててから戻る。接続を閉じるのは呼び出し側。
+//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]）。
 //! 宣言された `Content-Length` が大きくても省かない（応答を見た相手は送信をやめるため、
 //! 実際に届く量は宣言より少ない）。
 
@@ -73,6 +74,57 @@ pub(crate) async fn close_write_and_drain<S>(
         }
         left -= n;
     }
+}
+
+/// 正常応答を書き終えて閉じる接続の後始末。未読の入力があるときだけ読み捨てる。
+///
+/// - 前提: 応答は書き込み済み。`buffered` は、受信バッファに取り込み済みの未読があるか
+/// - 未読の判定: `buffered` でなければ、待たない探り読みを最大 2 回する（ベストエフォート。
+///   探り読みの後に届く入力は拾えない）。EOF・エラー・無入力なら読み捨てずに戻る
+/// - `timeout` か `max_bytes` が 0 なら探り読みもしない（従来どおりすぐ閉じる）
+pub(crate) async fn close_after_response<S>(
+    stream: &mut S,
+    sleep: Pin<&mut Sleep>,
+    timeout: Duration,
+    max_bytes: usize,
+    buffered: bool,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if timeout.is_zero() || max_bytes == 0 {
+        return;
+    }
+    if !buffered && !has_unread_input(stream).await {
+        return;
+    }
+    close_write_and_drain(stream, sleep, timeout, max_bytes).await;
+}
+
+/// ソケットに未読の入力があるかを、待たずに調べる。1 バイト読んで捨てる。
+///
+/// 1 回目が `Pending` なら、readiness の反映を促すため 1 度だけ譲ってから探り直す。
+async fn has_unread_input<S>(stream: &mut S) -> bool
+where
+    S: AsyncRead + Unpin,
+{
+    for attempt in 0..2 {
+        let mut byte = [0u8; 1];
+        let mut chunk = ReadBuf::new(&mut byte);
+        let polled = std::future::poll_fn(|cx| {
+            Poll::Ready(match Pin::new(&mut *stream).poll_read(cx, &mut chunk) {
+                Poll::Ready(Ok(())) => Some(!chunk.filled().is_empty()),
+                Poll::Ready(Err(_)) => Some(false),
+                Poll::Pending => None,
+            })
+        })
+        .await;
+        match polled {
+            Some(found) => return found,
+            None if attempt == 0 => tokio::task::yield_now().await,
+            None => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -374,6 +426,131 @@ mod tests {
             assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
             assert_eq!(elapsed, Duration::ZERO);
         }
+    }
+
+    const CLOSE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+    const PIPELINED: &[u8] =
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+
+    fn closing_servers() -> [(&'static str, Server, &'static [u8], &'static [u8]); 3] {
+        let plain: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
+        let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+        [
+            ("Connection: close", Server::new(), CLOSE_REQ, PIPELINED),
+            (
+                "keep_alive(false)",
+                Server::new().keep_alive(false),
+                plain,
+                two,
+            ),
+            (
+                "max_requests",
+                Server::new().max_requests_per_connection(1),
+                plain,
+                two,
+            ),
+        ]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_without_unread_input_does_not_wait() {
+        for (label, server, alone, _) in closing_servers() {
+            for tail in [Tail::Stall, Tail::Eof, Tail::Error] {
+                let (rec, elapsed) = run(&server, alone, tail, Fault::None).await;
+                assert_eq!(
+                    rec.ops,
+                    [Op::Read, Op::Write, Op::Flush, Op::Read, Op::Drop],
+                    "{label}"
+                );
+                assert_eq!(elapsed, Duration::ZERO, "{label}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_with_unread_input_drains() {
+        for (label, server, _, pipelined) in closing_servers() {
+            let (rec, elapsed) = run(&server, pipelined, Tail::Flood(5000), Fault::None).await;
+            assert_eq!(
+                rec.ops,
+                [
+                    Op::Read,
+                    Op::Write,
+                    Op::Flush,
+                    Op::Shutdown,
+                    Op::Read,
+                    Op::Drop
+                ],
+                "{label}"
+            );
+            assert_eq!(rec.drained, 5000, "{label}");
+            assert_eq!(elapsed, Duration::ZERO, "{label}");
+        }
+    }
+
+    /// 受信バッファが空で、続きがソケット側にだけある場合は探り読みで拾う。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_probes_the_socket_when_buffer_is_empty() {
+        let (rec, _) = run(&Server::new(), CLOSE_REQ, Tail::Flood(5000), Fault::None).await;
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 4999, "探り読みの 1 バイトは捨てる");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_drain_is_bounded() {
+        let (_, elapsed) = run(&Server::new(), PIPELINED, Tail::Stall, Fault::None).await;
+        assert_closed_at(elapsed, Duration::from_secs(2));
+        let server = Server::new().linger_timeout(Duration::from_millis(750));
+        let (_, elapsed) = run(&server, PIPELINED, Tail::Stall, Fault::None).await;
+        assert_closed_at(elapsed, Duration::from_millis(750));
+        let server = Server::new().linger_max_bytes(100);
+        let (rec, _) = run(&server, PIPELINED, Tail::Flood(1 << 30), Fault::None).await;
+        assert_eq!(rec.drained, 100);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_opt_out_closes_without_probe_or_drain() {
+        for server in [
+            Server::new().linger_timeout(Duration::ZERO),
+            Server::new().linger_max_bytes(0),
+        ] {
+            let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+            assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+            assert_eq!(elapsed, Duration::ZERO);
+        }
+    }
+
+    /// 1 回目の探り読みが `Pending` でも、譲った後の 2 回目で未読を拾う。
+    #[tokio::test(start_paused = true)]
+    async fn probe_retries_once_after_pending() {
+        struct LateData(u8);
+        impl AsyncRead for LateData {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                self.0 += 1;
+                if self.0 == 1 {
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                buf.put_slice(b"x");
+                Poll::Ready(Ok(()))
+            }
+        }
+        assert!(has_unread_input(&mut LateData(0)).await);
+        struct Never;
+        impl AsyncRead for Never {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                Poll::Pending
+            }
+        }
+        assert!(!has_unread_input(&mut Never).await);
     }
 
     #[tokio::test(start_paused = true)]
