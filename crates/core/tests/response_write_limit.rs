@@ -223,9 +223,9 @@ async fn response_is_delivered_after_the_handler_outlived_the_lifetime() {
 #[tokio::test(start_paused = true)]
 async fn small_unread_responses_end_the_connection() {
     for (status, input) in [
-        ("200", "GET / HTTP/1.1\r\n\r\n"),
+        ("200", "GET / HTTP/1.1\r\nHost: h\r\n\r\n"),
         ("400", "BROKEN\r\n\r\n"),
-        ("501", "GET /upgrade HTTP/1.1\r\n\r\n"),
+        ("501", "GET /upgrade HTTP/1.1\r\nHost: h\r\n\r\n"),
     ] {
         let server = server(&App::default());
         let (near, mut far) = tokio::io::duplex(32);
@@ -264,7 +264,7 @@ async fn response_is_complete_when_reading_resumes_after_a_long_pause() {
     let server = server(&App::default());
     let (near, mut far) = tokio::io::duplex(32);
     let client = async {
-        far.write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        far.write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_secs(200)).await;
@@ -293,7 +293,9 @@ async fn read_timeout_still_applies_after_a_slow_response() {
         // 100 秒は送信を待たせ、20 秒は読み取りを待たせる。
         for (send_after, read_after) in [(0, 100), (20, 0)] {
             tokio::time::sleep(Duration::from_secs(send_after)).await;
-            far.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+            far.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_secs(read_after)).await;
             let got = String::from_utf8(read_one(&mut far).await).unwrap();
             let end = got.len() - 2;

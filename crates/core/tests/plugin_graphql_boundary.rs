@@ -82,7 +82,7 @@ async fn registered_schema_executes_query_and_bypasses_default_handler() {
 
     let body = br#"{"query":"{ hello }"}"#;
     let mut request = format!(
-        "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .into_bytes();
@@ -106,7 +106,8 @@ async fn unregistered_schema_falls_through_to_404() {
     // （`crates/core/src/plugin.rs` の doc を参照）。
     let server = Server::new();
 
-    let request = b"POST /graphql HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let request =
+        b"POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }
@@ -131,7 +132,11 @@ async fn non_json_content_type_is_415_and_skips_default_handler() {
 async fn unrelated_path_falls_through_to_default_handler() {
     let server = Server::new().handler(FixedOkHandler).graphql(demo_schema());
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(response.ends_with("ok"));
 }
@@ -158,7 +163,7 @@ async fn config_built_via_core_reexport_executes_query() {
 
     let body = br#"{"query":"{ hello }"}"#;
     let mut request = format!(
-        "POST /graphql HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .into_bytes();

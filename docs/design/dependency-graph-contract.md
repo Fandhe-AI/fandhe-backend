@@ -1057,7 +1057,7 @@ RFC に合わせ、差分 fuzz の許可リストとシードを追随させた�
 
 1. **対象 PR**: PR #1465（イシュー #1430）
 2. **E ファイルパス**:
-   - 利用者向けの例: `examples/with-graphql/README.md`・`examples/with-graphql/src/main.rs`・`site/examples/with-graphql.md`
+   - 利用者向けの例: `examples/with-graphql/README.md`・`examples/with-graphql/src/main.rs`・`examples/with-graphql/.standalone-crates-io-skip`・`site/examples/with-graphql.md`
    - 変更履歴・計測用 example: `CHANGELOG.md`・`crates/core/examples/graphql_auth.rs`・`crates/core/examples/graphql_nfr6.rs`
 3. **閉じない理由**: 変更の本体は `crates/plugin-graphql` の内側（分類 A）で閉じる。E になるのは、同じ変更の利用者向け
    の例と計測用 example が要求に `Content-Type` を付ける追随を要するためで、`examples/*`・`site/**`・`crates/core/examples/*` は A〜D の glob に含まれない

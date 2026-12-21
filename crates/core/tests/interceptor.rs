@@ -69,7 +69,11 @@ async fn intercept_returns_redirect_and_bypasses_default_handler() {
         .interceptor(RedirectOld)
         .handler(NotCalledHandler);
 
-    let response = roundtrip(&server, b"GET /old HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET /old HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     assert!(text.starts_with("HTTP/1.1 301"), "response: {text}");
@@ -84,7 +88,7 @@ async fn intercept_none_falls_through_to_default_handler() {
 
     let response = roundtrip(
         &server,
-        b"GET /elsewhere HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /elsewhere HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     let text = String::from_utf8_lossy(&response);
@@ -113,7 +117,11 @@ async fn multiple_interceptors_first_some_wins_registration_order() {
         .interceptor(RedirectOld)
         .handler(NotCalledHandler);
 
-    let response = roundtrip(&server, b"GET /old HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET /old HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     // 先に登録した AlwaysRedirect が勝ち、location は "/first-wins"（RedirectOld
@@ -128,7 +136,11 @@ async fn multiple_interceptors_first_some_wins_registration_order() {
 async fn no_interceptor_registered_preserves_existing_behavior() {
     let server = Server::new().handler(FixedOkHandler);
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     assert!(text.starts_with("HTTP/1.1 200"), "response: {text}");
@@ -161,7 +173,7 @@ async fn map_response_rewrites_default_404_body() {
 
     let response = roundtrip(
         &server,
-        b"GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /missing HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     let text = String::from_utf8_lossy(&response);
@@ -205,7 +217,7 @@ async fn map_response_applies_to_intercept_response() {
 
     let response = roundtrip(
         &server,
-        b"GET /legacy HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /legacy HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     let text = String::from_utf8_lossy(&response);
@@ -258,7 +270,11 @@ async fn request_gate_rejection_bypasses_interceptor_entirely() {
         .interceptor(PanicIfCalled)
         .handler(NotCalledHandler);
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     assert!(text.starts_with("HTTP/1.1 401"), "response: {text}");
@@ -273,8 +289,8 @@ async fn keep_alive_serves_two_requests_with_interceptor_registered() {
         .handler(FixedOkHandler);
 
     let (mut client, server_stream) = tokio::io::duplex(1 << 20);
-    let first = b"GET / HTTP/1.1\r\n\r\n";
-    let second = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let first = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
+    let second = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     client.write_all(first).await.unwrap();
     client.write_all(second).await.unwrap();
     client.shutdown().await.unwrap();
@@ -341,7 +357,11 @@ async fn map_response_applies_to_streaming_response_head_in_registration_order()
         .interceptor(AddSecondHeader)
         .handler(StreamingOkHandler);
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     assert!(text.starts_with("HTTP/1.1 200"), "response: {text}");
@@ -362,7 +382,11 @@ async fn no_interceptor_registered_preserves_streaming_response_behavior() {
     // 節と対応）。
     let server = Server::new().handler(StreamingOkHandler);
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     let text = String::from_utf8_lossy(&response);
 
     assert!(text.starts_with("HTTP/1.1 200"), "response: {text}");

@@ -212,7 +212,7 @@ async fn rebind_cancels_old_generation_websocket_session() {
     // ことの確認）。
     let mut http_client = TcpStream::connect(new_addr).await.unwrap();
     http_client
-        .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let new_gen_head = timeout(Duration::from_secs(5), read_response_head(&mut http_client))
@@ -361,7 +361,7 @@ async fn repeated_rebind_releases_ws_permits_without_monotonic_consumption() {
         // ブロックされ、この timeout が fail する）。
         let mut http_client = TcpStream::connect(new_addr).await.unwrap();
         http_client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         let new_gen_head = timeout(Duration::from_secs(5), read_response_head(&mut http_client))

@@ -10,8 +10,10 @@
 //! 2. ヒット時も `exp`・`nbf` を leeway 付きで毎回再判定する
 //! 3. 成功だけをキャッシュする（不正トークンの大量投入でキャッシュを汚さない）
 //!
-//! 容量は `CACHE_CAPACITY`。満杯時は期限切れ（`exp` が leeway を引いた現在時刻以前）を先に掃き、なお満杯なら
-//! 挿入順（FIFO）で古いものから追い出す。キャッシュのロックは短時間だけ保持し、署名検証中は保持しない。
+//! 容量は既定 `CACHE_CAPACITY`（`JwtAuthenticatorBuilder::cache_capacity` で `1..=MAX_CACHE_CAPACITY`）。
+//! 満杯時は期限切れ（`exp` が leeway を引いた現在時刻以前）を先に掃き、なお満杯なら挿入順（FIFO）で
+//! 古いものから追い出す。どちらも索引（挿入順の待ち行列と `exp` の最小ヒープ）から取り出すので、
+//! 追い出しは償却 O(log n)。キャッシュのロックは短時間だけ保持し、署名検証中は保持しない。
 //!
 //! # DPoP（`dpop` feature）
 //!
@@ -21,7 +23,8 @@
 //! → proof の検証（署名は毎回検証）→ `cnf.jkt` との比較 → `jti` の登録。登録を伴うため、
 //! ゲートは 1 要求につき 1 回だけ呼ぶ。キャッシュキーはトークンの SHA-256 で、生トークンは保持しない。
 
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,8 +48,36 @@ use crate::policy::JwtPolicy;
 use crate::verify::{Claims, NoExtraClaims, VerifyError, verify_inner};
 use fandhe_backend_http::response::Response;
 
-/// 署名検証結果キャッシュの最大件数。
+/// 署名検証結果キャッシュの既定の最大件数。
+/// [`JwtAuthenticatorBuilder::cache_capacity`] で変えられる。
 pub const CACHE_CAPACITY: usize = 1024;
+
+/// [`JwtAuthenticatorBuilder::cache_capacity`] に指定できる最大件数。
+///
+/// 1 件はクレーム（トークン上限 `MAX_TOKEN_LEN` から解析した値）と索引で、最悪でも
+/// 65,536 件 x 約 8 KiB で 512 MiB 程度。保持するのは署名検証に成功したトークンだけ。
+pub const MAX_CACHE_CAPACITY: usize = 65_536;
+
+/// [`JwtAuthenticatorBuilder::cache_capacity`] が容量を拒否した理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CacheCapacityError {
+    /// 0 は指定できない。
+    Zero,
+    /// [`MAX_CACHE_CAPACITY`] を超えている。
+    TooLarge,
+}
+
+impl fmt::Display for CacheCapacityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Zero => "検証キャッシュの容量は 0 にできません",
+            Self::TooLarge => "検証キャッシュの容量が上限を超えています",
+        })
+    }
+}
+
+impl std::error::Error for CacheCapacityError {}
 
 /// `Authorization: Bearer <token>` からトークンを取り出す（RFC 6750）。
 ///
@@ -144,16 +175,29 @@ fn cache_key(token: &str) -> CacheKey {
 struct Entry<E> {
     claims: Claims<E>,
     verified_against: Arc<KeySet>,
+    /// 挿入時の連番。索引の要素がこのエントリを指すかの判定に使う。
+    seq: u64,
 }
 
 struct CacheState<E> {
     map: HashMap<CacheKey, Entry<E>>,
-    /// 挿入順（FIFO 追い出し用）。`map` と要素数を常に一致させる。
-    order: VecDeque<CacheKey>,
+    /// 挿入順（FIFO 追い出し用）。遅延削除: `map` にない、または連番が違う要素は無効。
+    order: VecDeque<(u64, CacheKey)>,
+    /// `exp` 昇順の索引（期限切れの掃き出し用）。遅延削除は `order` と同じ。
+    expiry: BinaryHeap<Reverse<(u64, u64, CacheKey)>>,
+    /// 連番の払い出し。2^64 回で一周するが、実用上は起きない。
+    next_seq: u64,
+}
+
+impl<E> CacheState<E> {
+    fn is_live(&self, seq: u64, key: &CacheKey) -> bool {
+        self.map.get(key).is_some_and(|e| e.seq == seq)
+    }
 }
 
 struct TokenCache<E> {
     state: RwLock<CacheState<E>>,
+    capacity: usize,
 }
 
 /// ヒット時の再判定結果。
@@ -161,16 +205,21 @@ enum Lookup<E> {
     /// `cnf` を持つ `Claims` は大きいため Box 化する（`large_enum_variant`）。
     Hit(Box<Claims<E>>),
     Invalid(VerifyError),
+    /// エントリはあるが、検証時と鍵集合が違う。
+    Stale,
     Miss,
 }
 
 impl<E: Clone> TokenCache<E> {
-    fn new() -> Self {
+    fn new(capacity: usize) -> Self {
         Self {
             state: RwLock::new(CacheState {
                 map: HashMap::new(),
                 order: VecDeque::new(),
+                expiry: BinaryHeap::new(),
+                next_seq: 0,
             }),
+            capacity,
         }
     }
 
@@ -182,7 +231,7 @@ impl<E: Clone> TokenCache<E> {
             return Lookup::Miss;
         };
         if !Arc::ptr_eq(&entry.verified_against, current) {
-            return Lookup::Miss;
+            return Lookup::Stale;
         }
         let c = &entry.claims;
         if now.saturating_sub(leeway) >= c.exp() {
@@ -196,10 +245,24 @@ impl<E: Clone> TokenCache<E> {
         Lookup::Hit(Box::new(c.clone()))
     }
 
+    /// `map` から外すだけ（索引の要素は遅延削除）。
     fn remove(&self, key: &CacheKey) {
         let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
         if g.map.remove(key).is_some() {
-            g.order.retain(|k| k != key);
+            self.compact(&mut g);
+        }
+    }
+
+    /// 索引が `2 x 容量` を超えたら無効な要素を捨てる。償却 O(1) で、索引の長さを抑える。
+    fn compact(&self, g: &mut CacheState<E>) {
+        let limit = self.capacity.saturating_mul(2);
+        if g.order.len() > limit || g.expiry.len() > limit {
+            let CacheState {
+                map, order, expiry, ..
+            } = g;
+            let live = |seq: u64, key: &CacheKey| map.get(key).is_some_and(|e| e.seq == seq);
+            order.retain(|(s, k)| live(*s, k));
+            expiry.retain(|Reverse((_, s, k))| live(*s, k));
         }
     }
 
@@ -210,25 +273,44 @@ impl<E: Clone> TokenCache<E> {
             e.verified_against = keys;
             return;
         }
-        if g.map.len() >= CACHE_CAPACITY {
-            let CacheState { map, order } = &mut *g;
-            map.retain(|_, e| now.saturating_sub(leeway) < e.claims.exp());
-            order.retain(|k| map.contains_key(k));
-            while g.map.len() >= CACHE_CAPACITY {
-                let Some(oldest) = g.order.pop_front() else {
+        if g.map.len() >= self.capacity {
+            // 期限切れを先に掃く（`get` の期限切れ条件と同じ境界）。
+            let horizon = now.saturating_sub(leeway);
+            while g.map.len() >= self.capacity {
+                let Some(&Reverse((exp, seq, k))) = g.expiry.peek() else {
                     break;
                 };
-                g.map.remove(&oldest);
+                if exp > horizon {
+                    break;
+                }
+                g.expiry.pop();
+                if g.is_live(seq, &k) {
+                    g.map.remove(&k);
+                }
+            }
+            // なお満杯なら挿入順で古いものから。
+            while g.map.len() >= self.capacity {
+                let Some((seq, k)) = g.order.pop_front() else {
+                    break;
+                };
+                if g.is_live(seq, &k) {
+                    g.map.remove(&k);
+                }
             }
         }
-        g.order.push_back(key);
+        let seq = g.next_seq;
+        g.next_seq = seq.wrapping_add(1);
+        g.order.push_back((seq, key));
+        g.expiry.push(Reverse((claims.exp(), seq, key)));
         g.map.insert(
             key,
             Entry {
                 claims,
                 verified_against: keys,
+                seq,
             },
         );
+        self.compact(&mut g);
     }
 }
 
@@ -290,6 +372,7 @@ impl<E> fmt::Debug for JwtAuthenticator<E> {
         f.debug_struct("JwtAuthenticator")
             .field("cache_hits", &self.inner.hits.load(Ordering::Relaxed))
             .field("cache_misses", &self.inner.misses.load(Ordering::Relaxed))
+            .field("cache_capacity", &self.inner.cache.capacity)
             .finish_non_exhaustive()
     }
 }
@@ -304,10 +387,60 @@ pub struct JwtAuthenticatorBuilder<E> {
     #[cfg(feature = "dpop")]
     dpop: Option<DpopConfig>,
     min_interval: Duration,
+    cache_capacity: usize,
     _extra: PhantomData<fn() -> E>,
 }
 
 impl<E> JwtAuthenticatorBuilder<E> {
+    /// 署名検証結果キャッシュの最大件数（既定 [`CACHE_CAPACITY`]）を設定する。
+    ///
+    /// `1..=`[`MAX_CACHE_CAPACITY`] だけを受け付け、0 は [`CacheCapacityError::Zero`]、
+    /// 超過は [`CacheCapacityError::TooLarge`]（黙って切り詰めない）。メモリは件数に比例する。
+    ///
+    /// ```
+    /// # use fandhe_backend_plugin_jwt::*;
+    /// # let policy = JwtPolicy::new(
+    /// #     Issuer::new("https://issuer.example")?,
+    /// #     Audiences::single("api")?,
+    /// #     AllowedAlgorithms::only(Algorithm::Es256),
+    /// #     TokenType::AccessToken,
+    /// # );
+    /// let keys = SharedKeySet::new(KeySet::empty());
+    /// let b = JwtAuthenticator::<NoExtraClaims>::builder(keys, policy);
+    /// assert_eq!(b.cache_capacity(0).err(), Some(CacheCapacityError::Zero));
+    /// # let policy = JwtPolicy::new(
+    /// #     Issuer::new("https://issuer.example")?,
+    /// #     Audiences::single("api")?,
+    /// #     AllowedAlgorithms::only(Algorithm::Es256),
+    /// #     TokenType::AccessToken,
+    /// # );
+    /// # let b = JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(KeySet::empty()), policy);
+    /// assert_eq!(
+    ///     b.cache_capacity(MAX_CACHE_CAPACITY + 1).err(),
+    ///     Some(CacheCapacityError::TooLarge)
+    /// );
+    /// # let policy = JwtPolicy::new(
+    /// #     Issuer::new("https://issuer.example")?,
+    /// #     Audiences::single("api")?,
+    /// #     AllowedAlgorithms::only(Algorithm::Es256),
+    /// #     TokenType::AccessToken,
+    /// # );
+    /// # let b = JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(KeySet::empty()), policy);
+    /// let auth = b.cache_capacity(4096).unwrap().build();
+    /// assert_eq!(auth.cache_capacity(), 4096);
+    /// # Ok::<(), PolicyError>(())
+    /// ```
+    pub fn cache_capacity(mut self, capacity: usize) -> Result<Self, CacheCapacityError> {
+        if capacity == 0 {
+            return Err(CacheCapacityError::Zero);
+        }
+        if capacity > MAX_CACHE_CAPACITY {
+            return Err(CacheCapacityError::TooLarge);
+        }
+        self.cache_capacity = capacity;
+        Ok(self)
+    }
+
     /// 未知 `kid` の通知口を登録する（契約は [`UnknownKeyNotifier`]）。
     pub fn unknown_key_notifier(mut self, n: impl UnknownKeyNotifier + 'static) -> Self {
         self.notifier = Some(Box::new(n));
@@ -421,7 +554,7 @@ impl<E> JwtAuthenticatorBuilder<E> {
             inner: Arc::new(Inner {
                 keys: self.keys,
                 policy: self.policy,
-                cache: TokenCache::new(),
+                cache: TokenCache::new(self.cache_capacity),
                 notifier: self.notifier,
                 #[cfg(feature = "jwks-refresh")]
                 refresh_trigger: self.refresh_trigger,
@@ -447,6 +580,7 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtAuthenticator<E> {
             #[cfg(feature = "dpop")]
             dpop: None,
             min_interval: DEFAULT_UNKNOWN_KEY_MIN_INTERVAL,
+            cache_capacity: CACHE_CAPACITY,
             _extra: PhantomData,
         }
     }
@@ -491,9 +625,9 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtAuthenticator<E> {
                 inner.cache.remove(&key);
                 return Err(e);
             }
+            Lookup::Stale => inner.cache.remove(&key),
             Lookup::Miss => {}
         }
-        inner.cache.remove(&key);
         inner.misses.fetch_add(1, Ordering::Relaxed);
 
         let mut unknown: Option<String> = None;
@@ -647,6 +781,11 @@ impl<E: DeserializeOwned + Clone + Send + Sync + 'static> JwtAuthenticator<E> {
         self.inner.dpop.as_ref().map(|d| d.config.mode())
     }
 
+    /// 設定された検証キャッシュの最大件数（計測・テスト用）。
+    pub fn cache_capacity(&self) -> usize {
+        self.inner.cache.capacity
+    }
+
     /// キャッシュヒット件数（計測・テスト用）。
     pub fn cache_hits(&self) -> u64 {
         self.inner.hits.load(Ordering::Relaxed)
@@ -775,12 +914,146 @@ mod tests {
         assert!(!is_thumbprint_shape(&format!("{}=", "A".repeat(42))));
     }
 
+    fn ck(i: u8) -> CacheKey {
+        [i; 32]
+    }
+
+    fn live_count<E>(g: &CacheState<E>) -> (usize, usize) {
+        (
+            g.order.iter().filter(|(s, k)| g.is_live(*s, k)).count(),
+            g.expiry
+                .iter()
+                .filter(|Reverse((_, s, k))| g.is_live(*s, k))
+                .count(),
+        )
+    }
+
+    fn assert_consistent<E>(cache: &TokenCache<E>) {
+        let g = cache.state.read().unwrap();
+        let (o, x) = live_count(&g);
+        assert_eq!(o, g.map.len());
+        assert_eq!(x, g.map.len());
+        assert!(g.map.len() <= cache.capacity);
+        let limit = 2 * cache.capacity + 1;
+        assert!(g.order.len() <= limit && g.expiry.len() <= limit);
+    }
+
+    fn put(cache: &TokenCache<NoExtraClaims>, keys: &Arc<KeySet>, i: u8, exp: u64, now: u64) {
+        cache.insert(
+            ck(i),
+            Claims::for_cache_test(exp, None),
+            Arc::clone(keys),
+            now,
+            0,
+        );
+    }
+
+    fn present(cache: &TokenCache<NoExtraClaims>, i: u8) -> bool {
+        cache.state.read().unwrap().map.contains_key(&ck(i))
+    }
+
     #[test]
     fn empty_cache_misses_and_is_consistent() {
-        let cache = TokenCache::<NoExtraClaims>::new();
+        let cache = TokenCache::<NoExtraClaims>::new(4);
         let keys = Arc::new(KeySet::empty());
         assert!(matches!(cache.get(&[0; 32], &keys, 0, 0), Lookup::Miss));
-        let g = cache.state.read().unwrap();
-        assert_eq!(g.map.len(), g.order.len());
+        assert_consistent(&cache);
+    }
+
+    #[test]
+    fn full_cache_evicts_fifo() {
+        let cache = TokenCache::<NoExtraClaims>::new(4);
+        let keys = Arc::new(KeySet::empty());
+        for i in 0..10 {
+            put(&cache, &keys, i, 1000, 0);
+            assert_consistent(&cache);
+        }
+        for i in 0..6 {
+            assert!(!present(&cache, i));
+        }
+        for i in 6..10 {
+            assert!(present(&cache, i));
+        }
+    }
+
+    #[test]
+    fn expired_entries_are_swept_before_fifo() {
+        let cache = TokenCache::<NoExtraClaims>::new(2);
+        let keys = Arc::new(KeySet::empty());
+        put(&cache, &keys, 1, 1000, 0); // B: 長い
+        put(&cache, &keys, 2, 50, 0); // A: 短い
+        put(&cache, &keys, 3, 1000, 50); // exp == now は期限切れ
+        assert!(present(&cache, 1) && !present(&cache, 2) && present(&cache, 3));
+        assert_consistent(&cache);
+    }
+
+    #[test]
+    fn expiry_boundary_respects_leeway() {
+        let cache = TokenCache::<NoExtraClaims>::new(1);
+        let keys = Arc::new(KeySet::empty());
+        cache.insert(ck(1), Claims::for_cache_test(100, None), keys.clone(), 0, 0);
+        // now - leeway = 99 < 100: まだ有効なので FIFO で追い出される（掃き出しではない）。
+        cache.insert(
+            ck(2),
+            Claims::for_cache_test(500, None),
+            keys.clone(),
+            109,
+            10,
+        );
+        assert!(!present(&cache, 1) && present(&cache, 2));
+        assert_consistent(&cache);
+    }
+
+    #[test]
+    fn reinsert_after_remove_does_not_evict_new_entry() {
+        let cache = TokenCache::<NoExtraClaims>::new(3);
+        let keys = Arc::new(KeySet::empty());
+        put(&cache, &keys, 1, 1000, 0);
+        put(&cache, &keys, 2, 1000, 0);
+        cache.remove(&ck(1));
+        put(&cache, &keys, 1, 1000, 0); // 入れ直し（挿入順は最後）
+        put(&cache, &keys, 3, 1000, 0); // 満杯
+        put(&cache, &keys, 4, 1000, 0); // 最古は 2
+        assert!(!present(&cache, 2));
+        assert!(present(&cache, 1) && present(&cache, 3) && present(&cache, 4));
+        assert_consistent(&cache);
+    }
+
+    #[test]
+    fn index_stays_bounded_under_remove_churn() {
+        let cap = 8;
+        let cache = TokenCache::<NoExtraClaims>::new(cap);
+        let keys = Arc::new(KeySet::empty());
+        for n in 0..(10 * cap) {
+            let i = (n % 200) as u8;
+            put(&cache, &keys, i, 1000 + n as u64, 0);
+            cache.remove(&ck(i));
+            assert_consistent(&cache);
+        }
+    }
+
+    #[test]
+    fn stale_keyset_returns_stale() {
+        let cache = TokenCache::<NoExtraClaims>::new(4);
+        let a = Arc::new(KeySet::empty());
+        let b = Arc::new(KeySet::empty());
+        put(&cache, &a, 1, 100, 0);
+        assert!(matches!(cache.get(&ck(1), &b, 0, 0), Lookup::Stale));
+        assert!(matches!(cache.get(&ck(1), &a, 0, 0), Lookup::Hit(_)));
+        assert!(matches!(
+            cache.get(&ck(1), &a, 100, 0),
+            Lookup::Invalid(VerifyError::Expired)
+        ));
+        cache.insert(
+            ck(2),
+            Claims::for_cache_test(100, Some(50)),
+            a.clone(),
+            0,
+            0,
+        );
+        assert!(matches!(
+            cache.get(&ck(2), &a, 10, 0),
+            Lookup::Invalid(VerifyError::NotYetValid)
+        ));
     }
 }

@@ -11,6 +11,11 @@
 //! - B: `JwtAuthenticator::authenticate`（キャッシュヒットのみ。ヒット数を assert する）
 //! - C: `JwtGate::check`（実ゲート経路のヒット。`Allow` を assert する）
 //!
+//! イシュー #1432 で次を足した（どれも一意なトークン群を使う）。
+//! - A': 容量を超える件数のトークンを `verify` で直接検証する（キャッシュなしの基準）
+//! - D: 同じトークン群を 1 つの `authenticate` に総当たりで通す（満杯のキャッシュ。ヒット 0 を assert）
+//! - E: 満杯でない認証器への初回ミス（ミス数を assert）
+//!
 //! 鍵は `tests/fixtures` のテスト専用鍵で、本番使用禁止。example のため本体の依存ツリーへ
 //! 影響しない（`.claude/rules/pay-for-what-you-use.md`）。
 //!
@@ -21,6 +26,7 @@
 //! 環境変数（任意。0・解析不能な値は既定値に戻す）:
 //! - `FANDHE_BACKEND_JWT_VERIFY_BENCH_OPS`（既定 20000）: 1 試行あたりの呼び出し回数
 //! - `FANDHE_BACKEND_JWT_VERIFY_BENCH_TRIALS`（既定 7）: 試行回数
+//! - `FANDHE_BACKEND_JWT_VERIFY_BENCH_OVERFLOW`（既定 64）: A'・D で容量を超える件数
 
 use std::env;
 use std::time::Instant;
@@ -30,8 +36,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B;
 use fandhe_backend_core::extension::{GateContext, GateOutcome, RequestGate};
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
 use fandhe_backend_plugin_jwt::{
-    Algorithm, AllowedAlgorithms, Audiences, Issuer, JwtAuthenticator, JwtGate, JwtPolicy, KeySet,
-    NoExtraClaims, SharedKeySet, TokenType, verify,
+    Algorithm, AllowedAlgorithms, Audiences, CACHE_CAPACITY, Issuer, JwtAuthenticator, JwtGate,
+    JwtPolicy, KeySet, NoExtraClaims, SharedKeySet, TokenType, verify,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{
@@ -68,9 +74,18 @@ fn payload() -> String {
     format!(r#"{{"iss":"{ISS}","aud":"{AUD}","exp":{EXP}}}"#)
 }
 
+/// `jti` を変えた一意なペイロード。
+fn payload_jti(i: usize) -> String {
+    format!(r#"{{"iss":"{ISS}","aud":"{AUD}","exp":{EXP},"jti":"j{i}"}}"#)
+}
+
 fn sign_rs(kp: &RsaKeyPair, kid: &str) -> String {
+    sign_rs_with(kp, kid, &payload())
+}
+
+fn sign_rs_with(kp: &RsaKeyPair, kid: &str, pl: &str) -> String {
     let header = format!(r#"{{"alg":"RS256","typ":"at+jwt","kid":"{kid}"}}"#);
-    let msg = format!("{}.{}", B.encode(header), B.encode(payload()));
+    let msg = format!("{}.{}", B.encode(header), B.encode(pl));
     let mut sig = vec![0u8; kp.public().modulus_len()];
     kp.sign(
         &RSA_PKCS1_SHA256,
@@ -83,8 +98,12 @@ fn sign_rs(kp: &RsaKeyPair, kid: &str) -> String {
 }
 
 fn sign_es(kp: &EcdsaKeyPair, kid: &str) -> String {
+    sign_es_with(kp, kid, &payload())
+}
+
+fn sign_es_with(kp: &EcdsaKeyPair, kid: &str, pl: &str) -> String {
     let header = format!(r#"{{"alg":"ES256","typ":"at+jwt","kid":"{kid}"}}"#);
-    let msg = format!("{}.{}", B.encode(header), B.encode(payload()));
+    let msg = format!("{}.{}", B.encode(header), B.encode(pl));
     let sig = kp
         .sign(&SystemRandom::new(), msg.as_bytes())
         .expect("ec sign");
@@ -193,6 +212,75 @@ fn bench(label: &str, token: &str, keys: &KeySet, ops: usize, trials: usize) -> 
     (median(a), median(b), median(c))
 }
 
+/// A'・D・E の中央値（ns/op）。
+struct Overflow {
+    direct: f64,
+    auth: f64,
+    fresh_miss: f64,
+}
+
+/// 容量を超える一意なトークン群での直接検証（A'）・満杯キャッシュ（D）・初回ミス（E）。
+fn bench_overflow(
+    label: &str,
+    tokens: &[String],
+    keys: &KeySet,
+    ops: usize,
+    trials: usize,
+) -> Overflow {
+    let heads: Vec<RequestHead> = tokens.iter().map(|t| head_with_bearer(t)).collect();
+    let pol = policy();
+    let n = tokens.len();
+    assert!(n > CACHE_CAPACITY, "容量を超える件数であること");
+    let ops = ops.max(n);
+    let (mut a, mut d, mut e) = (Vec::new(), Vec::new(), Vec::new());
+
+    for _ in 0..trials {
+        let start = Instant::now();
+        for i in 0..ops {
+            let claims = verify::<NoExtraClaims>(&tokens[i % n], keys, &pol, 0).expect("valid");
+            std::hint::black_box(claims);
+        }
+        a.push(start.elapsed().as_nanos() as f64 / ops as f64);
+    }
+    for _ in 0..trials {
+        let auth =
+            JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(keys.clone()), policy())
+                .build();
+        for h in &heads {
+            auth.authenticate(h).expect("fills the cache");
+        }
+        let hits0 = auth.cache_hits();
+        let start = Instant::now();
+        for i in 0..ops {
+            let claims = auth.authenticate(&heads[i % n]).expect("valid");
+            std::hint::black_box(claims);
+        }
+        d.push(start.elapsed().as_nanos() as f64 / ops as f64);
+        assert_eq!(auth.cache_hits(), hits0, "計測区間のヒットは 0");
+    }
+    let fresh = CACHE_CAPACITY - 1;
+    for _ in 0..trials {
+        let auth =
+            JwtAuthenticator::<NoExtraClaims>::builder(SharedKeySet::new(keys.clone()), policy())
+                .build();
+        let start = Instant::now();
+        for h in &heads[..fresh] {
+            let claims = auth.authenticate(h).expect("valid");
+            std::hint::black_box(claims);
+        }
+        e.push(start.elapsed().as_nanos() as f64 / fresh as f64);
+        assert_eq!(auth.cache_misses(), fresh as u64, "全件が初回ミス");
+    }
+    println!("[{label}] A' verify direct over {n} tokens (ns/op, per trial): {a:?}");
+    println!("[{label}] D authenticate over capacity (ns/op, per trial): {d:?}");
+    println!("[{label}] E fresh miss, not full (ns/op, per trial): {e:?}");
+    Overflow {
+        direct: median(a),
+        auth: median(d),
+        fresh_miss: median(e),
+    }
+}
+
 fn main() {
     let ops = env_usize("FANDHE_BACKEND_JWT_VERIFY_BENCH_OPS", 20_000);
     let trials = env_usize("FANDHE_BACKEND_JWT_VERIFY_BENCH_TRIALS", 7);
@@ -215,6 +303,17 @@ fn main() {
     let (rs_a, rs_b, rs_c) = bench("RS256", &sign_rs(&rsa, "bench-rs"), &keys, ops, trials);
     let (es_a, es_b, es_c) = bench("ES256", &sign_es(&ec, "bench-es"), &keys, ops, trials);
 
+    let overflow = env_usize("FANDHE_BACKEND_JWT_VERIFY_BENCH_OVERFLOW", 64);
+    let n = CACHE_CAPACITY + overflow;
+    let rs_tokens: Vec<String> = (0..n)
+        .map(|i| sign_rs_with(&rsa, "bench-rs", &payload_jti(i)))
+        .collect();
+    let es_tokens: Vec<String> = (0..n)
+        .map(|i| sign_es_with(&ec, "bench-es", &payload_jti(i)))
+        .collect();
+    let rs_o = bench_overflow("RS256", &rs_tokens, &keys, ops, trials);
+    let es_o = bench_overflow("ES256", &es_tokens, &keys, ops, trials);
+
     println!("median RS256 verify direct: {rs_a:.1} ns/op");
     println!("median RS256 cache hit (authenticate): {rs_b:.1} ns/op");
     println!("median RS256 cache hit (gate): {rs_c:.1} ns/op");
@@ -227,6 +326,9 @@ fn main() {
     println!("ratio ES256/RS256 cache hit: {:.2}", es_b / rs_b);
     println!(
         "result rs256_verify_ns={rs_a:.1} rs256_hit_ns={rs_b:.1} rs256_gate_ns={rs_c:.1} \
-         es256_verify_ns={es_a:.1} es256_hit_ns={es_b:.1} es256_gate_ns={es_c:.1}"
+         es256_verify_ns={es_a:.1} es256_hit_ns={es_b:.1} es256_gate_ns={es_c:.1} \
+         rs256_overflow_direct_ns={:.1} rs256_overflow_auth_ns={:.1} rs256_fresh_miss_ns={:.1} \
+         es256_overflow_direct_ns={:.1} es256_overflow_auth_ns={:.1} es256_fresh_miss_ns={:.1}",
+        rs_o.direct, rs_o.auth, rs_o.fresh_miss, es_o.direct, es_o.auth, es_o.fresh_miss
     );
 }

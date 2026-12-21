@@ -224,6 +224,27 @@ impl<E> fmt::Debug for Claims<E> {
     }
 }
 
+#[cfg(test)]
+impl Claims<NoExtraClaims> {
+    /// キャッシュの単体テスト用。`exp`・`nbf` だけを指定する。
+    pub(crate) fn for_cache_test(exp: u64, nbf: Option<u64>) -> Self {
+        Self {
+            iss: String::new(),
+            sub: None,
+            aud: Vec::new(),
+            exp,
+            nbf,
+            iat: None,
+            jti: None,
+            client_id: None,
+            scope: None,
+            #[cfg(feature = "dpop")]
+            cnf: Confirmation::Absent,
+            extra: NoExtraClaims,
+        }
+    }
+}
+
 impl<E> Claims<E> {
     /// 発行者（検証済みでポリシーの `iss` と一致）。
     pub fn iss(&self) -> &str {

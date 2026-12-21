@@ -316,6 +316,92 @@ fn cache_stays_bounded() {
     assert_eq!(a.cache_misses(), before + 1, "最古は FIFO で追い出される");
 }
 
+fn auth_cap(shared: &SharedKeySet, skew: u64, cap: usize) -> JwtAuthenticator {
+    JwtAuthenticator::builder(shared.clone(), policy(skew))
+        .cache_capacity(cap)
+        .unwrap()
+        .build()
+}
+
+#[test]
+fn cache_capacity_builder_validation() {
+    let shared = SharedKeySet::new(KeySet::empty());
+    let b = || JwtAuthenticator::<NoExtraClaims>::builder(shared.clone(), policy(0));
+    assert_eq!(b().cache_capacity(0).err(), Some(CacheCapacityError::Zero));
+    assert_eq!(
+        b().cache_capacity(MAX_CACHE_CAPACITY + 1).err(),
+        Some(CacheCapacityError::TooLarge)
+    );
+    assert!(b().cache_capacity(1).is_ok());
+    assert!(b().cache_capacity(MAX_CACHE_CAPACITY).is_ok());
+    assert_eq!(b().build().cache_capacity(), CACHE_CAPACITY);
+}
+
+#[test]
+fn custom_capacity_bounds_and_fifo() {
+    let ec = Ec::new();
+    let shared = SharedKeySet::new(ec.keyset("k"));
+    let a = auth_cap(&shared, 0, 4);
+    let heads: Vec<_> = (0..6)
+        .map(|i| head(&ec.token("k", &format!(r#","jti":"j{i}""#))))
+        .collect();
+    for h in &heads {
+        a.authenticate_at(h, NOW).unwrap();
+    }
+    a.authenticate_at(&heads[5], NOW).unwrap();
+    assert_eq!(a.cache_hits(), 1);
+    let before = a.cache_misses();
+    a.authenticate_at(&heads[0], NOW).unwrap();
+    assert_eq!(a.cache_misses(), before + 1);
+}
+
+#[test]
+fn full_cache_keeps_exp_and_keyset_semantics() {
+    let ec = Ec::new();
+    let shared = SharedKeySet::new(ec.keyset("k"));
+    let a = auth_cap(&shared, 0, 2);
+    let tok = |exp: u64, extra: &str| {
+        head(&ec.token_with(
+            r#"{"alg":"ES256","kid":"k","typ":"at+jwt"}"#,
+            &format!(r#"{{"iss":"{ISS}","aud":"api","exp":{exp}{extra}}}"#),
+        ))
+    };
+    let short = tok(NOW + 10, r#","jti":"s""#);
+    let nbf = tok(NOW + 1000, &format!(r#","jti":"n","nbf":{}"#, NOW + 50));
+    // (a) 満杯でも期限切れのヒットは Expired になり、その後は再検証される（失敗はキャッシュしない）。
+    a.authenticate_at(&short, NOW).unwrap();
+    a.authenticate_at(&nbf, NOW + 60).unwrap();
+    assert_eq!(
+        a.authenticate_at(&short, NOW + 10).unwrap_err(),
+        VerifyError::Expired
+    );
+    assert_eq!(
+        a.authenticate_at(&short, NOW + 10).unwrap_err(),
+        VerifyError::Expired
+    );
+    // (b) nbf の前はヒットしても NotYetValid。
+    assert_eq!(
+        a.authenticate_at(&nbf, NOW + 49).unwrap_err(),
+        VerifyError::NotYetValid
+    );
+    // (c) 鍵集合の差し替えで全件ミス。回転後の古いトークンは拒否される。
+    let ok = tok(NOW + 1000, r#","jti":"o""#);
+    a.authenticate_at(&ok, NOW).unwrap();
+    let hits = a.cache_hits();
+    shared.set(Ec::new().keyset("k"));
+    assert_eq!(
+        a.authenticate_at(&ok, NOW).unwrap_err(),
+        VerifyError::InvalidSignature
+    );
+    assert_eq!(a.cache_hits(), hits);
+    // (d) 失敗はキャッシュされない。
+    assert_eq!(
+        a.authenticate_at(&ok, NOW).unwrap_err(),
+        VerifyError::InvalidSignature
+    );
+    assert_eq!(a.cache_hits(), hits);
+}
+
 #[test]
 fn max_lifetime_applies_via_authenticator_and_caching_is_stable() {
     let ec = Ec::new();

@@ -107,7 +107,7 @@ mod tests {
     use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 
     fn request(method: &str) -> RequestHead {
-        let raw = format!("{method} / HTTP/1.1\r\n\r\n");
+        let raw = format!("{method} / HTTP/1.1\r\nHost: h\r\n\r\n");
         match parse_request_head(raw.as_bytes()).expect("parse should succeed") {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("expected Complete"),

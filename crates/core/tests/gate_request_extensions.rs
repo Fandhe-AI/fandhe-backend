@@ -448,7 +448,7 @@ fn later_gate_reads_value_of_earlier_gate() {
         }
     }
     let head = match fandhe_backend_http::request::parse_request_head(
-        b"GET / HTTP/1.1\r\nX-Test-User: dave\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: h\r\nX-Test-User: dave\r\n\r\n",
     )
     .unwrap()
     {
