@@ -227,6 +227,11 @@ shutdown・`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_
   未読の入力が無い接続はすぐ閉じる。残り生存期間が 0 の接続は探り読みもしない
 - 受け入れる費用: 該当する接続は最大 `linger_timeout`（既定 2 秒）だけ `max_connections` の枠を 1 つ使う。
   減らすには `linger_timeout` を短くし、`Duration::ZERO` で読み捨てを止める（エラー応答の後も止まる）
+- Upgrade 要求への 503（shutdown 後）・501（委譲先なし）も対象（イシュー #1497）。shutdown 後の 503 の読み捨ての期限は
+  ほかの閉じる応答と同じ `linger_budget`（`min(linger_timeout, read_timeout, 残り生存期間)`）で決まり、
+  `shutdown_grace_period` は期限の計算に入らない。grace のほうが先に来れば、`run_until` が `JoinSet::shutdown` で
+  接続のタスクを止め、読み捨てはそこで終わる。このため `run_until` が戻るまでの時間は grace + ε を超えない
+  （`crates/core/tests/linger_close.rs` の `upgrade_after_shutdown_drain_ends_at_the_grace_period`）
 - 計測（#1495）: 探り読み（未読の無い接続で最大 2 回の read と 1 回の再スケジュール）が短命接続の req/s・p99 に与える影響を、読み捨て有効と無効で手元のループバックで比べた。4 セルとも誤差を超える差は検出されなかった。ただし検出力は低く、数 % の差の有無は決められないため、見直しの要否は専有ホストでの再計測待ちとする（`benches/reports/issue1495-linger-probe-short-lived.md`、手順は `benches/README.md` の bench-linger-probe.sh 節）
 
 ## 8. 既知の限界・スコープ外
