@@ -239,6 +239,11 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "docs/guide/streaming.md",
+        "use fandhe_backend_core::{RouterStreamingExt, StreamingResponse};",
+        Plan::Check(Wrap::FN),
+    ),
+    e(
+        "docs/guide/streaming.md",
         "use fandhe_backend_core::server::Handler;",
         Plan::Check(Wrap::ITEMS),
     ),

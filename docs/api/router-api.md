@@ -20,6 +20,11 @@
 | `Router::route_async` | `(method, path, handler: Fn(&RequestHead, &[u8]) -> Fut)` | `Self` | 静的ルートの async ハンドラ登録（`Fut: Future<Output = Response> + Send + 'static`） |
 | `Router::route_param` | `(method, pattern, handler: Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response)` | `Result<Self, RoutePatternError>` | `{name}` / 末尾 `{*name}` を含むパターンルートの同期ハンドラ登録 |
 | `Router::route_param_async` | `(method, pattern, handler: Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Fut)` | `Result<Self, RoutePatternError>` | パターンルートの async ハンドラ登録 |
+| `Router::route_streaming_erased` | `(method, path, handler: StreamingRouteHandler)` | `Self` | ストリーミングルート（静的）を型消去のまま登録する低水準 API。通常は core の `RouterStreamingExt::route_streaming` を使う |
+| `Router::try_route_streaming_erased` | `(method, path, handler: StreamingRouteHandler)` | `Result<Self, RoutePathError>` | `route_streaming_erased` の検査付き版（検査は `try_route` と同じ）。通常は core の `RouterStreamingExt::try_route_streaming` を使う |
+| `Router::route_param_streaming_erased` | `(method, pattern, handler: StreamingRouteHandler)` | `Result<Self, RoutePatternError>` | 同上のパターンルート版 |
+| `Router::dispatch_streaming` | `(&self, head: &RequestHead, body: &[u8])` | `Option<StreamingPayload>` | ストリーミングルートに一致したときだけハンドラを呼ぶ。ルートが無い `Router` は照合せず `None` |
+| `Router::dispatch_with_streaming` | `(&self, head: &RequestHead, body: &[u8])` | `RouteDispatch` | ルートを 1 回だけ解決し、ストリーミングルートならその結果（`Streaming`）、他は `dispatch` と同じ future（`Buffered`）を返す。core の `Handler::respond` が使う |
 | `Router::options_fallback` | `(handler: Fn(&RequestHead, &AllowedMethods, &[u8]) -> Response)` | `Self` | OPTIONS プリフライトの opt-in フォールバック登録 |
 | `Router::fallback` | `(handler: Fn(&RequestHead, &[u8]) -> Response)` | `Self` | 未マッチ共通処理の登録（ポリシーは既定 `FallbackPolicy::NotFoundOnly`） |
 | `Router::fallback_with` | `(policy: FallbackPolicy, handler)` | `Self` | ポリシー明示版の fallback 登録 |
@@ -33,6 +38,9 @@
 | `HandlerFuture` | `type` = `Pin<Box<dyn Future<Output = Response> + Send>>` | ハンドラ実行の戻り値となる boxed future。常に `'static`（借用を持ち越さない契約） |
 | `RouteHandler` | `type`（boxed `Fn`） | 静的ルートの内部ハンドラ型（`&RequestHead, &[u8]` → `HandlerFuture`） |
 | `ParamRouteHandler` | `type`（boxed `Fn`） | パターンルートの内部ハンドラ型（`PathParams` を追加で受け取る） |
+| `StreamingPayload` | `type` = `Box<dyn Any + Send>` | ストリーミングルートが返す型消去済みの値（core が `StreamingResponse` として取り出す。routes は tokio に依存できないため） |
+| `StreamingRouteHandler` | `type`（boxed `Fn`） | ストリーミングルートの内部ハンドラ型（静的ルートには空の `PathParams` が渡る） |
+| `RouteDispatch` | `enum`（`#[non_exhaustive]`。`Buffered` / `Streaming`） | `Router::dispatch_with_streaming` の戻り値。通常の応答（`HandlerFuture`）か、ストリーミングルートが返した `StreamingPayload` のどちらか |
 | `OptionsFallbackHandler` | `type`（boxed `Fn`） | OPTIONS フォールバックのハンドラ型（`AllowedMethods` を受け取る同期契約） |
 | `FallbackPolicy` | `enum`（`NotFoundOnly` / `IncludeMethodNotAllowed`） | fallback が 405（メソッド不一致）も引き受けるかの選択。`Default` は `NotFoundOnly` |
 | `PathParams<'a>` | `struct`（`get` / `iter` / `len` / `is_empty`） | `{name}` / `{*name}` の束縛値への読み取りアクセス |
@@ -91,6 +99,8 @@
 3. `HEAD` は、1・2 で明示登録の `HEAD` が見つからなければ、`GET` のルートを同じ順（静的 → パラメータ）で照合して委譲する（0.7.0 以降。0.6.1 までは 405）
 4. いずれにも一致しない場合、`fallback` / `fallback_with` 登録済みならポリシーに従い委譲。未登録なら 404 / 405 + `Allow`
 
+- ストリーミングルートも同じ表に入り、上の優先順位・405 の `Allow`・`merge` の重複検出・後勝ちの再登録は通常のルートと同じ。core の接続ループは `dispatch_with_streaming` でルートを 1 回だけ解決し、通常のルートが勝った要求は `dispatch` と同じ応答（`RouteDispatch::Buffered`）になる
+- `dispatch` 自体がストリーミングルートに当たったときは 500 を返す（通常の応答として完了させない。`Router` を包むハンドラは `handle_streaming` も委譲する）。低水準 API に `StreamingResponse` 以外を返すハンドラを登録したときも 500 で、core が要求ごとに診断 `DiagnosticEvent::StreamingPayloadMismatch` を報告する
 - パラメータルートの明示 `HEAD` は、静的な `GET` より優先される
 - `GET` のハンドラが受け取る `RequestHead` の method は `HEAD` のまま。本文は `dispatch` では落とさず、コアが送信時に落とす
 - method で判定するゲートは `HEAD` も `GET` と同じに扱う（[拡張点ガイド](../guide/extension-points.md#requestgate-を自作する)）

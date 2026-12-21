@@ -76,6 +76,7 @@ pub enum DiagnosticEvent<'a> {
     ShutdownGraceExceeded { grace: Duration },
     RebindDrainGraceExceeded { grace: Duration },
     NonFinalResponseStatus { status: u16 }, // #1363
+    StreamingPayloadMismatch,               // #1427
     // `unstable-per-core` の variant（数値だけを運ぶ）
     PerCoreWorkersResolved { count: &'a WorkerCount },
     PerCoreWorkerStopped { worker: usize },
@@ -95,6 +96,10 @@ impl Server {
   （遅延の判定は acceptor 側、`worker-set-coordination.md` 13.3 節）
 - `NonFinalResponseStatus` だけは接続タスク上で、応答の送信前に呼ぶ（7 節）。
   WebSocket の受理判定の拒否応答は、専用タスク上で送信後に呼ぶ
+- `StreamingPayloadMismatch`（#1427）も接続タスク上で、500 の送信前に呼ぶ。`Router` の
+  `handle_streaming` にはシンクが届かないため、コアは `Handler::respond`（シンクを受け取り、
+  既定は `handle_streaming` と `handle` を順に呼ぶ）を呼び、`Router` の実装だけがシンクへ報告する。
+  path・返した型は運ばない（型消去済みの値から型名は取れず、path は要求内容のため）
 - `Diagnostics` は同期 trait（dyn 互換性のため、3 拡張点と同じ設計判断）
 - `DiagnosticEvent` は `#[non_exhaustive]` とし、将来イベントを追加しても
   breaking change にしない
@@ -180,8 +185,8 @@ impl Server {
     変更により**強制クローズの完了を確定させた後**に呼ばれるため、
     ブロックしても強制クローズ自体の完了は妨げられない。遅延は診断ログ
     1 行の出力タイミングに限られる
-  - `NonFinalResponseStatus`（#1363）: 接続タスク上で呼ばれるため、ブロックすると
-    該当接続と、同じ worker スレッドの他の接続が遅延する
+  - `NonFinalResponseStatus`（#1363）・`StreamingPayloadMismatch`（#1427）: 接続タスク上で
+    呼ばれるため、ブロックすると該当接続と、同じ worker スレッドの他の接続が遅延する
 - **緩和策**: 上記の影響を許容できない場合、利用者は [`Server::diagnostics`]
   で非ブロッキングな独自シンク（有界チャネルへ `try_send` し、別スレッド・
   タスクが実際の書き込みを行う。`plugin-tracing` が使う
@@ -195,6 +200,9 @@ impl Server {
   ごとに 1 件起きるため、上のトリガに当たりうる。正しい実装では 1 件も起きず、通常の応答の
   費用は整数の比較 1 回なので、既定シンクは変えない。誤りに気付けるよう間引きもしない。
   大量の出力が困る環境では、上の非ブロッキングなシンクを登録する
+- **`StreamingPayloadMismatch` の追加（#1427）**: 登録の誤りがある間は、該当ルートへの要求ごとに
+  1 件起きる。正しい登録では起きず、`RouterStreamingExt` で登録したルートでは起こりえない。
+  扱いは `NonFinalResponseStatus` と同じで、既定シンクは変えず間引きもしない
 
 この整理はドキュメント（doc comment・本書）の明確化のみであり、既定シンクの
 実装・挙動（現行 `eprintln!` 出力との完全互換）は変更しない。
@@ -204,9 +212,12 @@ impl Server {
 - **単体テスト**（`crates/core/src/diagnostics.rs`）: 4 種イベントの
   `Display` が現行 `eprintln!` 引数と完全一致すること・`StderrDiagnostics`
   の整形結果（接頭辞付き）・panic するシンクを `emit` へ渡しても呼び出し元へ
-  伝播しないこと。`NonFinalResponseStatus` の `Display` はステータスの数値だけを含むこと
+  伝播しないこと。`NonFinalResponseStatus` の `Display` はステータスの数値だけを含むこと。
+  `StreamingPayloadMismatch` の `Display` は固定文で、要求の内容を含まないこと
 - **統合テスト**（`crates/core/tests/non_final_status.rs`）: 変えた応答ごとに
   `NonFinalResponseStatus` がちょうど 1 件届くこと
+- **統合テスト**（`crates/core/tests/router_streaming.rs`）: 型違いのストリーミングルートへの
+  要求ごとに空の 500 と `StreamingPayloadMismatch` がちょうど 1 件届き、正しい型では 1 件も届かないこと
 - **統合テスト**（`crates/core/tests/diagnostics.rs`）:
   - 最終 graceful shutdown・rebind 旧世代 drain それぞれの grace 超過シナリオ
     （`graceful_shutdown.rs` / `rebind.rs` の既存シナリオを再利用）で、

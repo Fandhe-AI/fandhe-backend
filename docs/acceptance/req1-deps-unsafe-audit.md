@@ -301,7 +301,7 @@ used unsafe（`functions.unsafe_`/`exprs.unsafe_`/`item_impls.unsafe_`/
 `scripts/accept/core-deps-unsafe-audit.sh` は次の行を読み、製品コードがこの行数を超えたら FAIL にする。
 
 ```text
-core-loc-limit: 7400
+core-loc-limit: 7600
 ```
 
 ### 数え方
@@ -377,6 +377,26 @@ RFC に合わせ、製品コードを 126 行足して 6,629 行にした。
 
 - 未読の判定と段階的な切断は接続の閉じ方そのもので、コアに置く。プラグインへは置けない
 - 7,400 行は 7,256 行に約 140 行（約 2%）の余裕を足した値
+
+### 上限の見直し（イシュー #1427、7,400 → 7,600 行）
+
+`Router` にストリーミングのルートを登録できるようにした（`RouterStreamingExt`・`route_streaming`・
+`try_route_streaming`・`route_param_streaming`）。PR #1494 を取り込んだ後の製品コードは 7,551 行
+（core 4,416・http 2,344・routes 791。`scripts/accept/core-deps-unsafe-audit.sh` の基準 D で測った値）。
+#1494 を取り込む前は 7,446 行（core 4,312・http 2,344・routes 790）だった。
+差分（merge-base からの `git diff --numstat`。ファイル内の単体テストを含む）は `crates/routes/src/lib.rs`
+（ルート表の種類の区別・`dispatch_streaming`・解決 1 回の `dispatch_with_streaming`・`try_route_streaming_erased`・
+上書き時のフラグの数え直し、追加 501 行・削除 56 行）、`crates/core/src/server.rs`（`RouterStreamingExt` と
+`Handler for Router` の委譲・`Handler::respond`、追加 293 行・削除 7 行）、`crates/core/src/diagnostics.rs`
+（`DiagnosticEvent::StreamingPayloadMismatch`、追加 33 行・削除 4 行）、`crates/core/src/lib.rs`（再エクスポート、追加 2 行・削除 2 行）。
+
+- ルートの解決（優先順位・405 の `Allow`・`HEAD`・`merge`）は通常のルートと同じ規則で働く必要があり、
+  `Router` の中にしか置けない。拡張 trait はコアの `Handler` と型を共有するため、プラグインへは置けない
+- feature では外さない。`Router` を使わない利用者はコードを引かず、ストリーミングを使わない `Router` の
+  照合は 1 要求 1 回のまま（`dispatch` と本体を共有する。受け入れ条件）。`unsafe` は 0 のまま
+- 7,600 行は、最初の実装の 7,313 行に約 290 行（約 4%）の余裕を足して決めた値（PR #1494 より前に
+  決めた。上の節と同じ決め方）。レビュー対応（診断・解決を 1 回にする入口・検査付きの登録）で 7,446 行、
+  PR #1494 の取り込みで 7,551 行になり、余裕は 49 行（約 0.6%）。上限は変えない
 
 ### 同時に直した検査の誤り
 

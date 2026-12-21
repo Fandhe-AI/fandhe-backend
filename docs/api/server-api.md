@@ -96,11 +96,18 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 |---------|---------------|------------|------|
 | `handle` | `fn (&self, &RequestHead, &[u8]) -> HandlerFuture` | 必須 | リクエストから応答を組み立てる future を返す。`HandlerFuture` は `Pin<Box<dyn Future<Output = Response> + Send>>`（`fandhe-backend-routes` 定義） |
 | `handle_streaming` | `fn (&self, &RequestHead, &[u8]) -> Option<StreamingResponse>` | opt-in（既定実装は `None`） | `Some` を返すと chunked ストリーミング送信経路に切り替わる。既存実装は無変更で後方互換 |
+| `respond` | `fn (&self, &RequestHead, &[u8], &dyn Diagnostics) -> HandlerResponse` | opt-in（既定実装は `handle_streaming` → `handle`） | コアが応答を作るときに呼ぶ唯一の入口。`HandlerResponse::Streaming` か `Buffered` を返す。`Router` はルートを 1 回だけ解決し、登録の誤り（`StreamingResponse` 以外の型）を `DiagnosticEvent::StreamingPayloadMismatch` で報告する |
 
 `fandhe_backend_routes::Router` は `impl Handler for Router` により
 そのまま `Server::handler` へ登録できる（`Router::dispatch` への薄いアダプタ。
 ルーティング意味論は `crates/routes` 側の責務のまま）。`Router` 自体の API は
 [router-api.md](./router-api.md) を参照。
+
+`Router` の `handle_streaming` は、拡張 trait `RouterStreamingExt`（sealed）の
+`route_streaming` / `route_param_streaming` で登録したストリーミングルートに一致した要求だけ
+`Some(StreamingResponse)` を返す。それ以外は `None` で通常の `handle` に進む。
+`Router` を包む独自の `Handler` は `handle_streaming` も内側へ委譲すること。登録の誤りを診断で
+受け取るには `respond` も委譲する（委譲すると解決も 1 回になる。[ストリーミングガイド](../guide/streaming.md)）。
 
 ### 2.5 `streaming` モジュール
 

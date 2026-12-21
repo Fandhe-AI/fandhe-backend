@@ -4,7 +4,7 @@
 //! 切り出したモジュール。公開 API（[`PathParams`] / [`RoutePatternError`] /
 //! [`Segment`] / [`ParamRoute`]）は `lib.rs` から re-export される。
 //! 本モジュール単体では `fandhe-backend-http` の型に依存しない（`ParamRoute::handler` の
-//! シグネチャのみ `lib.rs` 側の `ParamRouteHandler` 型を利用する）。
+//! シグネチャのみ `lib.rs` 側の `ParamHandler` 型を利用する）。
 
 use std::error::Error;
 use std::fmt;
@@ -169,7 +169,7 @@ pub enum Segment {
 pub struct ParamRoute {
     pub(crate) method: String,
     pub(crate) segments: Vec<Segment>,
-    pub(crate) handler: super::ParamRouteHandler,
+    pub(crate) handler: super::ParamHandler,
 }
 
 /// `pattern`（先頭 `/` を持つことが呼び出し元 [`parse_pattern`] で保証済み）を

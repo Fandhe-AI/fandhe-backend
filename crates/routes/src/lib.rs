@@ -28,6 +28,7 @@
 //!    一致の判定は確保せず、パラメータの束縛は一致が決まった後に 1 回だけ行う。
 //! 3. `HEAD` は、1・2 で明示登録の `HEAD` が無ければ、`GET` のルートを同じ順（静的 → パラメータ）で
 //!    照合して委譲する（RFC 9110 9.3.2）。
+//!    ストリーミングルート（[`Router::route_streaming_erased`]）も同じ表に入り、この順序は共有する。
 //! 4. いずれにも一致しなければ [`Router::fallback`] / [`Router::fallback_with`] の共通ハンドラへ委譲する。
 //!    未登録なら 404 / 405 + `Allow`（「フェイルクローズ」節・[`FallbackPolicy`]）。
 //!
@@ -109,6 +110,95 @@ pub type RouteHandler = Box<dyn Fn(&RequestHead, &[u8]) -> HandlerFuture + Send 
 /// 持ち込まない、`.claude/rules/coding-rust.md` のレイヤ責務分離）。
 pub type ParamRouteHandler =
     Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> HandlerFuture + Send + Sync>;
+
+/// ストリーミングルートのハンドラが返す、型消去済みの値。
+///
+/// 中身の型は上位層（`fandhe-backend-core`）が決める。routes は tokio 等に依存できないため
+/// （依存方向 server → routes → http）、`StreamingResponse` を型として書けず `Any` で運ぶ。
+/// 利用者は通常 `fandhe_backend_core::RouterStreamingExt` を使い、直接は扱わない。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_routes::StreamingPayload;
+///
+/// let payload: StreamingPayload = Box::new(7u8);
+/// // 取り出す側は登録時と同じ型で `downcast` する。違う型なら `Err` が返る。
+/// assert!(payload.downcast_ref::<String>().is_none());
+/// assert_eq!(*payload.downcast::<u8>().unwrap(), 7);
+/// ```
+pub type StreamingPayload = Box<dyn std::any::Any + Send>;
+
+/// ストリーミングルートの内部ハンドラ型。静的ルートには空の [`PathParams`] が渡る。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_routes::{PathParams, StreamingRouteHandler};
+/// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+///
+/// let handler: StreamingRouteHandler =
+///     Box::new(|head, _params, _body| Box::new(head.path().to_owned()));
+/// let ParseOutcome::Complete { head, .. } =
+///     parse_request_head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
+/// else {
+///     unreachable!()
+/// };
+/// let payload = handler(&head, &PathParams::default(), &[]);
+/// assert_eq!(*payload.downcast::<String>().unwrap(), "/events");
+/// ```
+pub type StreamingRouteHandler =
+    Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> StreamingPayload + Send + Sync>;
+
+/// [`Router::dispatch_with_streaming`] の結果。ルートの解決は 1 回で、どちらか一方だけが返る。
+///
+/// 後から種類を足しても互換を保てるよう `#[non_exhaustive]` にしている（外のクレートで `match` するときは
+/// `_` の腕が要る）。
+///
+/// ```
+/// use fandhe_backend_routes::{RouteDispatch, Router};
+/// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+///
+/// let router = Router::new();
+/// let ParseOutcome::Complete { head, .. } =
+///     parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
+/// else {
+///     unreachable!()
+/// };
+/// let streaming = match router.dispatch_with_streaming(&head, &[]) {
+///     RouteDispatch::Buffered(_) => false,
+///     RouteDispatch::Streaming(_) => true,
+///     // 外のクレートでは、後から足された種類のための腕が要る。
+///     _ => false,
+/// };
+/// assert!(!streaming);
+/// ```
+#[non_exhaustive]
+pub enum RouteDispatch {
+    /// 通常のルート・404・405・fallback などの応答（[`Router::dispatch`] と同じ）。
+    Buffered(HandlerFuture),
+    /// ストリーミングルートのハンドラが返した型消去済みの値。
+    Streaming(StreamingPayload),
+}
+
+/// 静的ルート 1 件のハンドラ。通常とストリーミングが同じ表に入るので、
+/// 優先順位・405 の `Allow`・`merge` の重複検出は両者で同じ規則になる。
+pub(crate) enum StaticRoute {
+    Buffered(RouteHandler),
+    Streaming(StreamingRouteHandler),
+}
+
+/// パラメータ付きルート 1 件のハンドラ（[`StaticRoute`] と同じ理由で enum）。
+pub(crate) enum ParamHandler {
+    Buffered(ParamRouteHandler),
+    Streaming(StreamingRouteHandler),
+}
+
+/// `find_route` の解決結果。
+enum Matched<'r> {
+    Static(&'r StaticRoute),
+    Param(&'r ParamRoute),
+}
 
 /// OPTIONS プリフライトのフォールバックハンドラ型（[`Router::options_fallback`]、
 /// イシュー #304）。
@@ -311,7 +401,7 @@ pub struct Router {
     // lookup を線形化する HashDoS は成立しない（`.claude/rules/security.md`
     // A05 観点。実行時にユーザー入力由来のキーを挿入する map へ本パターンを
     // 転用しないこと）。
-    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, RouteHandler>>,
+    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, StaticRoute>>,
     // `{name}` セグメントを含むパターンルート（TASK-176、#176）。登録順を保持する
     // 必要があるため（miss 時に登録順で線形走査し最初の一致を採用する意味論）
     // `HashMap` ではなく `Vec` で保持する。静的 `routes` の完全一致が常に優先され、
@@ -327,6 +417,13 @@ pub struct Router {
     // （後方互換、pay-for-what-you-use）。ポリシーは `FallbackPolicy` で 405 を
     // fallback に流すか個別に選択できる。
     fallback: Option<(FallbackPolicy, RouteHandler)>,
+    // ストリーミングルートが 1 件でも残っているか（通常ルートで上書きしたら数え直す）。偽なら
+    // `dispatch_streaming` は照合せず即 `None` を返し、ストリーミングを使わない `Router` に
+    // 追加コストを払わせない。
+    has_streaming: bool,
+    // `find_route` を呼んだ回数（解決が 1 要求 1 回であることを単体テストで確かめる）。
+    #[cfg(test)]
+    resolve_count: std::sync::atomic::AtomicUsize,
 }
 
 impl Router {
@@ -352,6 +449,9 @@ impl Router {
             param_routes: Vec::new(),
             options_fallback: None,
             fallback: None,
+            has_streaming: false,
+            #[cfg(test)]
+            resolve_count: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -454,12 +554,34 @@ impl Router {
     ///
     /// ネスト map（イシュー #583）: 外側 path の entry を用意してから内側 method へ insert する。
     /// 同一 (method, path) の再登録は内側 `insert` の上書きで「後勝ち」を維持する。
-    fn insert_static(mut self, method: String, path: String, handler: RouteHandler) -> Self {
-        self.routes
+    fn insert_static(self, method: String, path: String, handler: RouteHandler) -> Self {
+        self.insert_static_route(method, path, StaticRoute::Buffered(handler))
+    }
+
+    fn insert_static_route(mut self, method: String, path: String, route: StaticRoute) -> Self {
+        let replaced = self
+            .routes
             .entry(path.into_boxed_str())
             .or_default()
-            .insert(method.into_boxed_str(), handler);
+            .insert(method.into_boxed_str(), route);
+        // 後勝ちでストリーミングルートを置き換えたときだけ数え直す（通常ルートで上書きして
+        // ストリーミングが無くなったら、`dispatch_streaming` の照合を止める）。
+        if matches!(replaced, Some(StaticRoute::Streaming(_))) {
+            self.has_streaming = self.contains_streaming();
+        }
         self
+    }
+
+    /// ストリーミングルートが静的・パラメータのどちらかに 1 件でも残っているか。
+    fn contains_streaming(&self) -> bool {
+        self.routes
+            .values()
+            .flat_map(|methods| methods.values())
+            .any(|route| matches!(route, StaticRoute::Streaming(_)))
+            || self
+                .param_routes
+                .iter()
+                .any(|route| matches!(route.handler, ParamHandler::Streaming(_)))
     }
 
     /// `method` + `path` に完全一致するリクエストを async ハンドラ `handler` へ
@@ -626,7 +748,7 @@ impl Router {
         self.param_routes.push(ParamRoute {
             method: method.into(),
             segments,
-            handler: Box::new(adapted),
+            handler: ParamHandler::Buffered(Box::new(adapted)),
         });
         Ok(self)
     }
@@ -678,7 +800,104 @@ impl Router {
         self.param_routes.push(ParamRoute {
             method: method.into(),
             segments,
-            handler: Box::new(adapted),
+            handler: ParamHandler::Buffered(Box::new(adapted)),
+        });
+        Ok(self)
+    }
+
+    /// ストリーミング応答のルートを型消去したまま登録する低水準 API。
+    ///
+    /// 通常は `fandhe_backend_core::RouterStreamingExt::route_streaming` を使う（`StreamingResponse` を
+    /// 型安全に返せる）。本メソッドは core が `Box<StreamingResponse>` を [`StreamingPayload`] として
+    /// 渡すための入口で、他の型を登録しても core の `handle_streaming` は `None` を返し、
+    /// 通常の `dispatch` が 500 にする（fail-closed）。core は要求ごとに診断
+    /// `DiagnosticEvent::StreamingPayloadMismatch` を報告する。
+    ///
+    /// 通常のルートと同じ表に入るので、優先順位・405 の `Allow`・`HEAD` の `GET` 委譲・`merge` の
+    /// 重複検出・再登録の後勝ちは [`Router::route`] と同じ。debug ビルドの path 警告も同じ。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::Router;
+    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+    ///
+    /// let router = Router::new()
+    ///     .route_streaming_erased("GET", "/events", Box::new(|_h, _p, _b| Box::new(42u32)));
+    /// let head = match parse_request_head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
+    ///     ParseOutcome::Complete { head, .. } => head,
+    ///     ParseOutcome::Incomplete => unreachable!(),
+    /// };
+    /// let payload = router.dispatch_streaming(&head, &[]).unwrap();
+    /// assert_eq!(*payload.downcast::<u32>().unwrap(), 42);
+    /// ```
+    #[must_use]
+    pub fn route_streaming_erased(
+        mut self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: StreamingRouteHandler,
+    ) -> Self {
+        let path = path.into();
+        Self::debug_assert_valid_path(&path);
+        self.has_streaming = true;
+        self.insert_static_route(method.into(), path, StaticRoute::Streaming(handler))
+    }
+
+    /// [`Router::route_streaming_erased`] の検査付き版。`path` が [`RoutePathError`] に該当すれば
+    /// 登録せず `Err` を返す（検査は [`Router::try_route`] と同じ。method は検査しない）。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::{RoutePathError, Router};
+    ///
+    /// let ok = Router::new()
+    ///     .try_route_streaming_erased("GET", "/events", Box::new(|_h, _p, _b| Box::new(())));
+    /// assert!(ok.is_ok());
+    ///
+    /// let err = Router::new()
+    ///     .try_route_streaming_erased("GET", "events", Box::new(|_h, _p, _b| Box::new(())));
+    /// assert!(matches!(err, Err(RoutePathError::MissingLeadingSlash)));
+    /// ```
+    pub fn try_route_streaming_erased(
+        mut self,
+        method: impl Into<String>,
+        path: impl Into<String>,
+        handler: StreamingRouteHandler,
+    ) -> Result<Self, RoutePathError> {
+        let path = path.into();
+        validate_static_path(&path)?;
+        self.has_streaming = true;
+        Ok(self.insert_static_route(method.into(), path, StaticRoute::Streaming(handler)))
+    }
+
+    /// [`Router::route_streaming_erased`] のパラメータ付き版。`pattern` が不正なら `Err`。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::Router;
+    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+    ///
+    /// let router = Router::new()
+    ///     .route_param_streaming_erased("GET", "/logs/{id}", Box::new(|_h, p, _b| {
+    ///         Box::new(p.get("id").unwrap_or("").to_owned())
+    ///     }))
+    ///     .unwrap();
+    /// let head = match parse_request_head(b"GET /logs/7 HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
+    ///     ParseOutcome::Complete { head, .. } => head,
+    ///     ParseOutcome::Incomplete => unreachable!(),
+    /// };
+    /// let payload = router.dispatch_streaming(&head, &[]).unwrap();
+    /// assert_eq!(*payload.downcast::<String>().unwrap(), "7");
+    /// ```
+    pub fn route_param_streaming_erased(
+        mut self,
+        method: impl Into<String>,
+        pattern: impl Into<String>,
+        handler: StreamingRouteHandler,
+    ) -> Result<Self, RoutePatternError> {
+        let segments = pattern::parse_pattern(&pattern.into())?;
+        self.has_streaming = true;
+        self.param_routes.push(ParamRoute {
+            method: method.into(),
+            segments,
+            handler: ParamHandler::Streaming(handler),
         });
         Ok(self)
     }
@@ -976,6 +1195,7 @@ impl Router {
             self.routes.entry(path).or_default().extend(methods);
         }
         self.param_routes.extend(other.param_routes);
+        self.has_streaming |= other.has_streaming;
         self.fallback = self.fallback.or(other.fallback);
         self.options_fallback = self.options_fallback.or(other.options_fallback);
 
@@ -999,6 +1219,9 @@ impl Router {
     ///   パーサは tchar のみの method しか生成しないため、実運用でこの除外は起きない。
     ///   [`FallbackPolicy::IncludeMethodNotAllowed`] 登録済みなら `Allow` の有無によらず委譲する。
     /// - 一致するルートがあればそのハンドラの戻り値をそのまま返す。
+    /// - 一致したのがストリーミングルート（`route_streaming_erased` 等で登録）なら、そのハンドラを
+    ///   呼ばずに本文なしの 500 を返す（フェイルクローズ）。`fallback` へは委譲しない。ストリーミング
+    ///   ルートに応答させるには [`Router::dispatch_with_streaming`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
@@ -1036,52 +1259,104 @@ impl Router {
     /// assert!(text.contains("Allow: GET, HEAD, POST\r\n"));
     /// ```
     pub fn dispatch(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+        match self.route_request(head, body, false) {
+            RouteDispatch::Buffered(future) => future,
+            // `call_streaming = false` ではストリーミングのハンドラを呼ばないため来ない。来ても完了させない。
+            RouteDispatch::Streaming(_) => Box::pin(std::future::ready(Response::empty(500))),
+        }
+    }
+
+    /// ルートの解決を 1 回だけ行い、ストリーミングルートならそのハンドラの結果を、他は
+    /// [`Router::dispatch`] と同じ応答の future を返す低水準 API。
+    ///
+    /// 通常は `fandhe_backend_core` の `Handler::respond`（`Router` 実装）が呼ぶ。
+    /// [`Router::dispatch_streaming`] の後に [`Router::dispatch`] を呼ぶと、ストリーミングでない要求を
+    /// 2 回解決する。本メソッドはそれを 1 回にする。認証免除のプリフライト要求はストリーミングに
+    /// しない（`dispatch` と同じ応答）。ストリーミングルートが無い `Router` では `dispatch` と同じ経路。
+    ///
+    /// ```
+    /// use fandhe_backend_routes::{RouteDispatch, Router};
+    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let router = Router::new()
+    ///     .route_streaming_erased("GET", "/events", Box::new(|_h, _p, _b| Box::new(42u32)))
+    ///     .route("GET", "/plain", |_h, _b| Response::new(200, b"plain".to_vec()));
+    /// let head = |raw: &[u8]| match parse_request_head(raw).unwrap() {
+    ///     ParseOutcome::Complete { head, .. } => head,
+    ///     ParseOutcome::Incomplete => unreachable!(),
+    /// };
+    /// let RouteDispatch::Streaming(payload) =
+    ///     router.dispatch_with_streaming(&head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n"), &[])
+    /// else {
+    ///     panic!("streaming route");
+    /// };
+    /// assert_eq!(*payload.downcast::<u32>().unwrap(), 42);
+    ///
+    /// let RouteDispatch::Buffered(future) =
+    ///     router.dispatch_with_streaming(&head(b"GET /plain HTTP/1.1\r\nHost: h\r\n\r\n"), &[])
+    /// else {
+    ///     panic!("buffered route");
+    /// };
+    /// let res = tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(future);
+    /// assert_eq!((res.status, res.body), (200, b"plain".to_vec()));
+    /// ```
+    pub fn dispatch_with_streaming(&self, head: &RequestHead, body: &[u8]) -> RouteDispatch {
+        self.route_request(head, body, true)
+    }
+
+    /// `dispatch` と `dispatch_with_streaming` の本体。`call_streaming` が偽ならストリーミングルートの
+    /// ハンドラは呼ばず 500 にする（`Router` を直接 `dispatch` した場合で、通常の応答として完了させない）。
+    fn route_request(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        call_streaming: bool,
+    ) -> RouteDispatch {
         // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求か。真なら利用者コードは
         // `options_fallback` だけを呼び、ルートのハンドラと `fallback` は呼ばない。`Allow` の集約は
         // 通常の経路と共有する。`options_fallback` がなければ登録 method を明かさず 403。
+        // 免除要求は `find_route` が一致を返さないため、ストリーミングにもならない。
         let exempt = head.extensions().contains::<CorsPreflight>();
         let ready = |response| -> HandlerFuture { Box::pin(std::future::ready(response)) };
 
-        // 1. 静的ルート（完全一致）を最優先で照合する。
-        //    `path` → `method` のネスト map を `&str` の借用キーで 2 段照合するため、
-        //    `head.method()`/`head.path()` の `String` 化・clone は発生しない
-        //    （照合意味論は method + target の完全一致。モジュール doc「マッチング方針」節）。
-        if !exempt
-            && let Some(handler) = self
-                .routes
-                .get(head.path())
-                .and_then(|methods| methods.get(head.method()))
-        {
-            return handler(head, body);
-        }
-
-        // 2. 静的ルートが miss した場合のみ、パラメータルートを登録順に線形走査する。
-        //    method 不一致でも target 形状が一致していれば 405 判定・Allow 生成に
-        //    使うため、まず method を問わずセグメント一致を確認し、一致した
-        //    パラメータルートの method を集める。
-        //    `target` が origin-form（先頭 `/`）でない場合（`*` の asterisk-form 等）は
-        //    `pattern::matches` が常に偽となり、パラメータルートには一致しない
-        //    （fail-closed、`pattern` モジュール doc参照）。
+        // 解決（静的の完全一致 → パラメータの登録順 → `HEAD` の `GET` 委譲）は
+        // `dispatch_streaming` と共有する。形状だけ一致した（method 違い・免除要求の）
+        // パラメータルートの method は 405 の `Allow` 集約用に集める。
         let mut param_methods: Vec<String> = Vec::new();
-        for param_route in &self.param_routes {
-            // 形状判定は確保しない。束縛（`Vec` 確保）は呼び出す直前に 1 回だけ行う。
-            if !pattern::matches(&param_route.segments, head.path()) {
-                continue;
+        let future = match self.find_route(head, exempt, |route| {
+            param_methods.push(route.method.clone())
+        }) {
+            Some(Matched::Static(StaticRoute::Buffered(handler))) => handler(head, body),
+            Some(Matched::Static(StaticRoute::Streaming(handler))) if call_streaming => {
+                return RouteDispatch::Streaming(handler(head, &PathParams::default(), body));
             }
-            if !exempt && param_route.method == head.method() {
-                let params = pattern::bind(&param_route.segments, head.path());
-                return (param_route.handler)(head, &params, body);
-            }
-            param_methods.push(param_route.method.clone());
-        }
+            Some(Matched::Static(StaticRoute::Streaming(_))) => ready(Response::empty(500)),
+            // 束縛（`Vec` 確保）はハンドラを呼ぶと決まった後に 1 回だけ行う。
+            Some(Matched::Param(route)) => match &route.handler {
+                ParamHandler::Buffered(handler) => {
+                    handler(head, &pattern::bind(&route.segments, head.path()), body)
+                }
+                ParamHandler::Streaming(handler) if call_streaming => {
+                    let params = pattern::bind(&route.segments, head.path());
+                    return RouteDispatch::Streaming(handler(head, &params, body));
+                }
+                ParamHandler::Streaming(_) => ready(Response::empty(500)),
+            },
+            None => self.dispatch_unmatched(head, body, exempt, param_methods),
+        };
+        RouteDispatch::Buffered(future)
+    }
 
-        // 3. 明示登録の `HEAD` が無ければ `GET` のルートへ委譲する。
-        if !exempt
-            && head.method() == "HEAD"
-            && let Some(response) = self.dispatch_head_to_get(head, body)
-        {
-            return response;
-        }
+    /// どのルートにも一致しなかった要求の応答（404・405 + `Allow`・`options_fallback`・`fallback`・403）。
+    fn dispatch_unmatched(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        exempt: bool,
+        param_methods: Vec<String>,
+    ) -> HandlerFuture {
+        let ready = |response| -> HandlerFuture { Box::pin(std::future::ready(response)) };
 
         // 静的ルート（target 一致）とパラメータルート（形状一致）の両方から 405 応答の `Allow`
         // 候補 method を集約する。ネスト map により `self.routes.get(head.path())` の 1 回参照で
@@ -1154,21 +1429,102 @@ impl Router {
         Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
     }
 
-    /// `HEAD` 要求を `GET` のルート（静的 → パラメータの登録順）へ委譲する。無ければ `None`。
+    /// ストリーミングルートに一致する要求のハンドラを呼び、型消去済みの結果を返す低水準 API。
     ///
-    /// - 前提: 明示登録の `HEAD` が無く、プリフライト免除の要求でもないこと
-    /// - `head` の method は `HEAD` のまま渡す
-    fn dispatch_head_to_get(&self, head: &RequestHead, body: &[u8]) -> Option<HandlerFuture> {
-        let path = head.path();
-        if let Some(handler) = self.routes.get(path).and_then(|m| m.get("GET")) {
-            return Some(handler(head, body));
+    /// 通常は `fandhe_backend_core` の `Handler::handle_streaming`（`Router` 実装）が呼ぶ。
+    /// 一致が通常のルート・未一致・404・405・fallback のとき、および認証免除のプリフライト要求は
+    /// `None` を返し、呼び出し側が [`Router::dispatch`] に任せる。ストリーミングルートが
+    /// 1 件も無い `Router` は照合せず即 `None`。確保も行わない。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_routes::Router;
+    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let router = Router::new()
+    ///     .route("GET", "/plain", |_h, _b| Response::empty(204))
+    ///     .route_streaming_erased("GET", "/events", Box::new(|_h, _p, _b| Box::new(1u32)));
+    /// let head = |raw: &[u8]| match parse_request_head(raw).unwrap() {
+    ///     ParseOutcome::Complete { head, .. } => head,
+    ///     ParseOutcome::Incomplete => unreachable!(),
+    /// };
+    ///
+    /// let events = head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert_eq!(*router.dispatch_streaming(&events, &[]).unwrap().downcast::<u32>().unwrap(), 1);
+    /// // 通常のルートと未一致は `None`（呼び出し側が `dispatch` に任せる）。
+    /// let plain = head(b"GET /plain HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert!(router.dispatch_streaming(&plain, &[]).is_none());
+    /// let missing = head(b"GET /none HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert!(router.dispatch_streaming(&missing, &[]).is_none());
+    /// ```
+    #[inline]
+    pub fn dispatch_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingPayload> {
+        if !self.has_streaming || head.extensions().contains::<CorsPreflight>() {
+            return None;
         }
-        let route = self
-            .param_routes
-            .iter()
-            .find(|route| route.method == "GET" && pattern::matches(&route.segments, path))?;
-        let params = pattern::bind(&route.segments, path);
-        Some((route.handler)(head, &params, body))
+        match self.find_route(head, false, |_| {})? {
+            Matched::Static(StaticRoute::Streaming(handler)) => {
+                Some(handler(head, &PathParams::default(), body))
+            }
+            Matched::Param(route) => match &route.handler {
+                ParamHandler::Streaming(handler) => {
+                    let params = pattern::bind(&route.segments, head.path());
+                    Some(handler(head, &params, body))
+                }
+                ParamHandler::Buffered(_) => None,
+            },
+            Matched::Static(StaticRoute::Buffered(_)) => None,
+        }
+    }
+
+    /// 要求に対するルートを解決する（`dispatch` と `dispatch_streaming` が共有）。
+    ///
+    /// 順序は、静的ルートの完全一致、パラメータルートの登録順、明示の `HEAD` が無ければ `GET` へ委譲。
+    /// `exempt`（プリフライト免除要求）なら静的と `HEAD` 委譲を飛ばし、パラメータは形状一致の通知だけを行う。
+    /// 形状は一致したが method が違う（または免除の）パラメータルートは `on_shape_only` へ渡す。
+    /// `head` の method は `HEAD` のまま呼び出し側が渡す。
+    #[inline]
+    fn find_route<'r>(
+        &'r self,
+        head: &RequestHead,
+        exempt: bool,
+        mut on_shape_only: impl FnMut(&'r ParamRoute),
+    ) -> Option<Matched<'r>> {
+        #[cfg(test)]
+        self.resolve_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !exempt
+            && let Some(route) = self
+                .routes
+                .get(head.path())
+                .and_then(|methods| methods.get(head.method()))
+        {
+            return Some(Matched::Static(route));
+        }
+        for route in &self.param_routes {
+            // 形状判定は確保しない。
+            if !pattern::matches(&route.segments, head.path()) {
+                continue;
+            }
+            if !exempt && route.method == head.method() {
+                return Some(Matched::Param(route));
+            }
+            on_shape_only(route);
+        }
+        if !exempt && head.method() == "HEAD" {
+            let path = head.path();
+            if let Some(route) = self.routes.get(path).and_then(|m| m.get("GET")) {
+                return Some(Matched::Static(route));
+            }
+            return self
+                .param_routes
+                .iter()
+                .find(|route| route.method == "GET" && pattern::matches(&route.segments, path))
+                .map(Matched::Param);
+        }
+        None
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック
@@ -1222,6 +1578,173 @@ mod tests {
         assert_eq!(miss_res.header("content-type"), None);
         let miss_wire = String::from_utf8(miss_res.serialize(true)).unwrap();
         assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
+    }
+
+    fn streaming_stub() -> StreamingRouteHandler {
+        Box::new(|_h, _p, _b| Box::new(()))
+    }
+
+    // 静的ルートの後勝ちでストリーミングが無くなったら、照合を止める（フラグを戻す）。
+    #[test]
+    fn overwriting_static_streaming_route_with_buffered_clears_flag() {
+        let router = Router::new().route_streaming_erased("GET", "/events", streaming_stub());
+        assert!(router.has_streaming);
+        let router = router.route("GET", "/events", |_h, _b| Response::empty(200));
+        assert!(!router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/events"), &[])
+                .is_none()
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let res = rt.block_on(router.dispatch(&head_of("GET", "/events"), &[]));
+        assert_eq!(res.status, 200);
+        assert!(res.body.is_empty());
+        assert_eq!(res.header("content-type"), None);
+    }
+
+    // 別のストリーミングルートが残っていれば、1 件上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_one_of_several_streaming_routes_keeps_flag() {
+        let router = Router::new()
+            .route_streaming_erased("GET", "/a", streaming_stub())
+            .route_streaming_erased("GET", "/b", streaming_stub())
+            .route("GET", "/a", |_h, _b| Response::empty(200));
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/a"), &[])
+                .is_none()
+        );
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/b"), &[])
+                .is_some()
+        );
+    }
+
+    // ストリーミングをストリーミングで上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_streaming_route_with_streaming_keeps_flag() {
+        let router = Router::new()
+            .route_streaming_erased("GET", "/events", streaming_stub())
+            .route_streaming_erased("GET", "/events", streaming_stub());
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/events"), &[])
+                .is_some()
+        );
+    }
+
+    // パラメータのストリーミングルートが残っていれば、静的側を上書きしてもフラグは立ったまま。
+    #[test]
+    fn overwriting_static_streaming_route_keeps_flag_for_param_streaming() {
+        let router = Router::new()
+            .route_param_streaming_erased("GET", "/logs/{id}", streaming_stub())
+            .unwrap()
+            .route_streaming_erased("GET", "/events", streaming_stub())
+            .route("GET", "/events", |_h, _b| Response::empty(200));
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/logs/7"), &[])
+                .is_some()
+        );
+    }
+
+    // `dispatch_with_streaming` は通常一致・ストリーミング一致・未一致のどれも 1 回だけ解決する。
+    #[test]
+    fn dispatch_with_streaming_resolves_once_per_request() {
+        let router = Router::new()
+            .route_streaming_erased("GET", "/events", streaming_stub())
+            .route_param_streaming_erased("GET", "/logs/{id}", streaming_stub())
+            .unwrap()
+            .route("GET", "/plain", |_h, _b| {
+                Response::new(200, b"plain".to_vec())
+            })
+            .route_param("GET", "/items/{id}", |_h, _p, _b| Response::empty(204))
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let cases: [(&str, &str, Option<u16>); 6] = [
+            ("GET", "/events", None),
+            ("GET", "/logs/7", None),
+            ("GET", "/plain", Some(200)),
+            ("GET", "/items/7", Some(204)),
+            ("GET", "/missing", Some(404)),
+            ("POST", "/events", Some(405)),
+        ];
+        for (method, target, status) in cases {
+            router
+                .resolve_count
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            let outcome = router.dispatch_with_streaming(&head_of(method, target), &[]);
+            assert_eq!(
+                router
+                    .resolve_count
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                1,
+                "{method} {target}"
+            );
+            match (outcome, status) {
+                (RouteDispatch::Streaming(payload), None) => {
+                    assert!(payload.downcast::<()>().is_ok(), "{target}");
+                }
+                (RouteDispatch::Buffered(future), Some(status)) => {
+                    let res = rt.block_on(future);
+                    assert_eq!(res.status, status, "{method} {target}");
+                    assert_eq!(res.header("content-type"), None, "{target}");
+                    let expected: &[u8] = if target == "/plain" { b"plain" } else { b"" };
+                    assert_eq!(res.body, expected, "{target}");
+                }
+                _ => panic!("unexpected outcome for {method} {target}"),
+            }
+        }
+    }
+
+    // `dispatch` はストリーミングルートのハンドラを呼ばずに 500 を返す（`dispatch_with_streaming` と
+    // 本体を共有しても変わらない）。
+    #[test]
+    fn dispatch_does_not_call_streaming_handlers() {
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::clone(&called);
+        let router = Router::new().route_streaming_erased(
+            "GET",
+            "/events",
+            Box::new(move |_h, _p, _b| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Box::new(())
+            }),
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let res = rt.block_on(router.dispatch(&head_of("GET", "/events"), &[]));
+        assert_eq!(res.status, 500);
+        assert!(res.body.is_empty());
+        assert_eq!(res.header("content-type"), None);
+        assert_eq!(called.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    // パラメータルートは上書きされず登録順の先勝ちなので、同じ形の通常ルートを後から足しても
+    // ストリーミングルートは残り、フラグも立ったまま。
+    #[test]
+    fn param_streaming_route_is_not_replaced_by_later_buffered_route() {
+        let router = Router::new()
+            .route_param_streaming_erased("GET", "/logs/{id}", streaming_stub())
+            .unwrap()
+            .route_param("GET", "/logs/{id}", |_h, _p, _b| Response::empty(200))
+            .unwrap();
+        assert!(router.has_streaming);
+        assert!(
+            router
+                .dispatch_streaming(&head_of("GET", "/logs/7"), &[])
+                .is_some()
+        );
     }
 
     fn head_of(method: &str, target: &str) -> RequestHead {
