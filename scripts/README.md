@@ -78,6 +78,8 @@ req6-typescript-types.md` 参照）。
 | `package-contents-check.sh` | 公開クレートの `cargo package --list` に benches・spikes・fuzz 等が混入していないか検査する。計測用名のファイルは許可リスト `package-contents-allowlist.tsv`（理由必須）。ローカルの未コミット変更下では `PACKAGE_CONTENTS_ALLOW_DIRTY=1` | 同上 |
 | `tests/run-unbounded-limits-tests.sh` / `tests/run-package-contents-tests.sh` | 上記 2 検査のセルフテスト（擬似入力で終了コードを検証） | 同上 |
 | `unsafe-deps-baseline.json` | 依存 crate の unsafe 件数ベースライン（クレート名キー・複数版は合算、コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する（crates のダウンロードが要る） |
+| `core-no-default-features-test.sh` | `fandhe-backend-core` を `--no-default-features` で nextest 実行し、`#![cfg(not(feature = ...))]` の境界テスト 8 本が各 1 件以上実行されたことを期待リストと突き合わせて検査する（#1437）。件数表を出力する | `.github/workflows/ci.yml` の `test` ジョブから呼ばれる |
+| `tests/run-core-no-default-features-tests.sh` | `core-no-default-features-test.sh` のセルフテスト（改名・追加・0 件・不明な引数、cargo 不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `unstable-feature-check.sh` | workspace member の実験 feature（`unstable-*`）が default・他 feature・依存宣言・dev-dependency から有効化されていないことを `cargo tree --format {f}` で検査する。0 件でも検査は実行し、判定不能は FAIL | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-unstable-feature-tests.sh` | `unstable-feature-check.sh` のセルフテスト（一時 workspace で漏れ 6 経路の陰性・陽性・壊れた manifest の fail-closed を検証、オフライン） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `unsafe-baseline.json` | `unsafe-triage.sh` のラチェット判定に使うクレート別ベースライン（コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する |
@@ -147,12 +149,14 @@ req6-typescript-types.md` 参照）。
 | `tests/run-env-manifest-tests.sh` | `benches/lib/env-manifest.sh`・`benches/noise-controls.sh` のセルフテスト（fixture の sysfs/proc、JSON 妥当性・取得不可の理由・引数検証・dry-run 無変更） | `.github/workflows/ci.yml` の `actionlint` ジョブから呼ばれる（shellcheck も同ジョブ） |
 | `tests/run-actionlint-tests.sh` | `actionlint.sh` のセルフテスト。actionlint 不在時の fail-closed（exit 2・導入案内）、`tests/fixtures/actionlint/broken-workflow.yml`（`runs-on` 欠落・`needs` 参照切れ）を明示ファイル引数で検査する陰性対照（discrimination）、`.github/actionlint.yaml` が許可する単独の `runs-on: gha-light-public` は通り未知のラベルは拒否されること（`light-public-label.yml`・`unknown-runner-label.yml`）、ci.yml への `actionlint` ジョブ・`ci-complete` needs 登録の存在確認を検証する | `.github/workflows/ci.yml` の `actionlint` ジョブから呼ばれる |
 | `clean-worktrees.sh` | `.claude/worktrees/` 配下を「登録済み（`git worktree list --porcelain`、clean/dirty/locked）」「孤児（登録簿に存在しないが実在するディレクトリ）」に分類し棚卸し表を出力する。既定 dry-run、`--apply` で孤児のみ退避（`_/worktree-salvage/<dirname>.tar.gz`、`--no-salvage` でスキップ可）・削除・`git worktree prune` を実行する（イシュー #221） | CI からは呼ばれない（本体はディスク一括削除を伴うため self-hosted runner の負荷対象外）。セルフテストのみ CI 化 |
-| `regression-injection-verify.sh` | NFR-8「注入リグレッション検知率 90% 以上」の実装フェーズ確定検証ハーネス（#238）。`docs/reports/nfr8-injection-patches/R-*.diff`（既知の破壊的変更 12 件、`docs/reports/nfr8-injection-case-definitions.md` で選定根拠を確定）を使い捨て `git worktree` へ 1 件ずつ適用し、対象クレートで clippy / cargo-nextest / doc test を実行して検知可否を判定する。`metric=injection_detection_rate pass=.. fail=.. pending=0 total=..` 形式のサマリを出力し、検知率 90% 未満またはパッチ適用不能ケースがあれば非 0 終了する（フェイルクローズ） | CI には常設追加しない（重量ビルドを 12 回伴うため。self-hosted runner の負荷抑制規約、`.claude/rules/ci.md`）。実測は手動実行し結果をレポートへ記録する |
+| `regression-injection-verify.sh` | NFR-8「注入リグレッション検知率 90% 以上」の実装フェーズ確定検証ハーネス（#238）。`docs/reports/nfr8-injection-patches/R-*.diff`（既知の破壊的変更 12 件、`docs/reports/nfr8-injection-case-definitions.md` で選定根拠を確定）を使い捨て `git worktree` へ 1 件ずつ適用し、対象クレートで clippy / cargo-nextest / doc test（core は `--no-default-features` の nextest も）を実行して検知可否を判定する。`metric=injection_detection_rate pass=.. fail=.. pending=0 total=..` 形式のサマリを出力し、検知率 90% 未満またはパッチ適用不能ケースがあれば非 0 終了する（フェイルクローズ） | CI には常設追加しない（重量ビルドを 12 回伴うため。self-hosted runner の負荷抑制規約、`.claude/rules/ci.md`）。実測は手動実行し結果をレポートへ記録する |
 | `tests/run-regression-injection-tests.sh` | `regression-injection-verify.sh` のセルフテスト。`tests/fixtures/regression-injection/stub-gate.sh` を `--gate-cmd` 注入し、cargo 非依存で検知率集計・閾値判定・タイムアウト扱い・パッチ適用失敗のフェイルクローズを検証する（実際の検知率実測とは別物。本体の実測は上記コマンドを直接実行する） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-clean-worktrees-tests.sh` | `clean-worktrees.sh` のセルフテスト（一時 git リポジトリで登録済み clean/dirty・孤児を再現、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-accept-clean-worktree-tests.sh` | 受け入れ検証（`accept/openapi-ts-accept.sh`・`accept/dep-audit-accept.sh`・`accept/jwt-verify-accept.sh`）と `fuzz.sh --discard-new-inputs` が、成功・失敗・中断のどの場合も作業ツリーを変えないことのセルフテスト（一時 git リポジトリと偽の cargo・npm、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と `templates/*`・`examples/*` の `Cargo.toml` の版を照合し、`templates/*` の各ディレクトリに空でない `AGENTS.md` があることを確かめる。`--versions-only` はこの 2 つだけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-standalone-crates-io-tests.sh` | `standalone-crates-io-check.sh --versions-only`（版の照合と `AGENTS.md` の検査）のセルフテスト。一時ディレクトリのフィクスチャで一致・不一致・サンプル間の不揃い・記載 0 件・`AGENTS.md` の欠落と空・引数の誤りを検証する（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `standalone-path-deps-check.sh` | `templates/*`・`examples/*` を `path` 依存のまま `cargo test` する（イシュー #1438）。解決された `fandhe-backend-*` が `crates/` 配下の path 依存であることも検査し、対象 0 件・path 依存でない・テスト失敗は非 0 終了（SKIP なし） | `ci.yml` の `standalone-path-deps` ジョブ |
+| `tests/run-standalone-path-deps-tests.sh` | `standalone-path-deps-check.sh` のセルフテスト（偽の `cargo` で path 依存の検査・テスト失敗・対象 0 件、`examples/README.md` との同期。ビルド・ネットワーク不要） | `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 
 ## 前提ツール
 
@@ -192,7 +196,7 @@ bash scripts/setup-required-checks.sh --help
 - 対象は default branch（`~DEFAULT_BRANCH`）を保護する repository ruleset
   **`main-protection`**。イシュー #693 以前はスクリプトの宛先が存在しない
   `main-required-checks` になっており、実際の保護（`main-protection`、required status
-  check 25 件（#693 時点。現行は 18 件）・`required_review_thread_resolution: true`・squash マージのみ・
+  check 25 件（#693 時点。現行は 19 件）・`required_review_thread_resolution: true`・squash マージのみ・
   `bypass_actors` 空）とは別の ruleset を作ってしまう不整合があった。#693 で
   `main-protection` を正としてその全構成を定義に持つよう改めた。
 - **終了コード**: `0` = 一致（apply なら適用済みか変更不要）、`1` = 差分あり（`--check`

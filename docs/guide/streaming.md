@@ -66,7 +66,7 @@ bounded mpsc チャネルの容量である。
 
 | 操作 | 契約 |
 |------|------|
-| `send(data)` | 1 チャンク分を送る。空 `Vec` も成功するが、ワイヤへは無出力（誤終端防止） |
+| `send(data)` | 1 チャンク分を送る。空 `Vec` も成功するが、ワイヤへは無出力（誤終端防止）。接続の維持にも切断の検知にも使えない（下の「応答の期限と、進まないときの上限」） |
 | `finish()` | 正常終端。受信側は終端チャンク（`0\r\n\r\n`）を送出し、応答を完全なものとして扱う（keep-alive 継続も許される）。`self` を消費するため「`finish` 後の `send`」は型レベルで書けない |
 | `finish` を呼ばずに drop | **打ち切り**。受信側は終端チャンクを送出せず接続をクローズする |
 | 戻り値 `Err(StreamClosed)` | 受信側が既に終了（クライアント切断等）した後の送信。producer は以降の送信を止めてタスクを終了してよい |
@@ -96,9 +96,51 @@ bounded mpsc チャネルの容量である。
 期限か上限に `finish` の前に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
 接続の終了で示すため、切れた本文を相手は見分けられない。
 
-イベントがまばらな producer（SSE のハートビートや long-poll）は、30 秒未満の間隔で `writer.send(Vec::new())` を
-呼ぶ（空チャンクはワイヤへ何も出さず、次のチャンクの待ちだけを数え直す）。途中の中継が無通信の接続を閉じる場合は、
-SSE のコメント行などをハートビートとして送る。
+イベントがまばらな producer（SSE や long-poll）は、30 秒未満の間隔で **実際のデータ** を送る。途中の中継の無通信タイムアウトより
+短い間隔にもする（例は 15 秒。短くしすぎると通信量が増える）。SSE ではコメント行 `: ping\n\n` を送る。`:` で始まる行はコメントで、
+`EventSource` は読み捨てるため、イベントとしては届かない。
+
+空のチャンク（`writer.send(Vec::new())`）はワイヤへ何も送らない（chunk-size 0 は終端の予約値のため、コアは空データを書かない）。
+次のチャンクの待ち（30 秒）は数え直されるが、相手にも途中の中継にも何も届かないので、中継が無通信の接続を閉じるのを防げない。
+書き込みも起きないため、書き込みの失敗で相手の切断を知ることもできない。
+
+実データを送っていれば、相手が切断した後の書き込みが失敗した時点でサーバは応答を打ち切り、その後の `send` が
+`Err(StreamClosed)` を返す。チャネルに溜まった分だけ遅れることがあり、最初の `send` で返るとは限らない。これを受けたら producer を終える。
+以上は今の動作の説明で、契約ではない。
+
+### SSE のハートビートの例
+
+```rust,ignore
+let (response, writer) = StreamingResponse::channel(200, Some("text/event-stream"), 4);
+tokio::spawn(async move {
+    let mut ticker = tokio::time::interval(Duration::from_secs(15));
+    ticker.tick().await; // 最初の tick はすぐ来るので 1 回消費する
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                // コメント行。EventSource は読み捨てる
+                if writer.send(b": ping\n\n".to_vec()).await.is_err() {
+                    return; // 相手が切断した
+                }
+            }
+            event = events.recv() => match event {
+                // event の値に改行を含めない（含むなら行ごとに `data:` を付ける）
+                Some(event) => {
+                    if writer.send(format!("data: {event}\n\n").into_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+                None => {
+                    let _ = writer.finish().await;
+                    return;
+                }
+            },
+        }
+    }
+});
+```
+
+この例の動作は `crates/core/tests/streaming_heartbeat.rs` で確かめている（producer のコードはテストと同じ流れに保つ。テストは終了通知のため `break` して `done` へ知らせる）。
 
 SSE のように長く続ける応答では、`max_connection_lifetime` を伸ばすか、クライアント側の再接続（`EventSource` は
 自動で行う）を前提にする。`streaming_write_resets_on_progress(true)` のときは、少しずつ受け取り続ける接続も応答全体の

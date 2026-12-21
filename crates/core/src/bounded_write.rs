@@ -50,12 +50,14 @@ fn remaining_lifetime(
 ///   `TcpStream` の flush は何もしない
 /// - `sleep`: 接続で使い回すタイマー。期限を書き換えるため、呼び出し側は次に使う前に reset する
 /// - エラー: 期限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
+/// - `cap`: `Some` なら期限を `min(上記の期限, 書けなくなった時点から cap)` にする（固定の短い上限）
 /// - すぐ終われば、時刻の取得も `sleep` の操作もしない
 pub(crate) fn write_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
     connection_started_at: std::time::Instant,
     max_lifetime: Duration,
+    cap: Option<Duration>,
     bytes: &[u8],
 ) -> impl Future<Output = io::Result<()>>
 where
@@ -66,7 +68,10 @@ where
         sleep,
         bytes,
         || false,
-        move || response_deadline(connection_started_at, max_lifetime),
+        move || {
+            let deadline = response_deadline(connection_started_at, max_lifetime);
+            cap.map_or(deadline, |cap| deadline.min(deadline_after(cap)))
+        },
         None,
     )
 }
