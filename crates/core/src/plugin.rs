@@ -376,10 +376,9 @@ pub(crate) async fn try_intercept(
 
     // `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` の静的サービング。`HEAD` も `GET` と
     // 同じ `Response` を組み立て、本文は送信時に落とす（`send_buffer::omits_body`）。
-    // `server.openapi_registration()` が
-    // フレームワーク固定スキーマ（`Embedded`）と利用者独自スキーマ（`Custom`、
-    // `crates/plugin-openapi/src/custom.rs::OpenApiDoc`）を同一分岐で扱い、`Disabled`（既定）時は
-    // feature が有効でもフォールスルーする（`Server::openapi` / `Server::openapi_with` の doc）。
+    // `server.openapi_registration()` がフレームワーク固定スキーマ（`Embedded`）と利用者独自
+    // スキーマ（`Custom`、`crates/plugin-openapi/src/custom.rs::OpenApiDoc`）を同一分岐で扱い、
+    // `Disabled`（既定）時は feature が有効でもフォールスルーする（`Server::openapi` / `Server::openapi_with` の doc）。
     // json/yaml は `head.target()` の完全一致（クエリ付きはフォールスルー）で排他的に分岐する。
     #[cfg(feature = "openapi")]
     {

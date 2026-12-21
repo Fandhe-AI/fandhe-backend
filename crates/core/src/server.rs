@@ -378,8 +378,8 @@ impl Handler for fandhe_backend_routes::Router {
     }
 }
 
-/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET
-/// /openapi.json` / `GET /openapi.yaml` の配信登録状態（`openapi` feature
+/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET` / `HEAD` の
+/// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature
 /// 限定、TASK-2.1 / #256、イシュー #320）。
 ///
 /// `crate::plugin::try_intercept` がこの enum を参照して応答内容を判定
@@ -504,8 +504,8 @@ pub struct Server {
     /// （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
     #[cfg(feature = "graphql")]
     graphql_config: Option<fandhe_backend_plugin_graphql::GraphQlConfig>,
-    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET
-    /// /openapi.json` / `GET /openapi.yaml` の配信登録状態
+    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態
     /// （[`OpenApiRegistration`]）。`crate::plugin::try_intercept` がこの
     /// フィールドを参照して応答内容を判定する。既定 `Disabled`（未登録）
     /// では feature が有効でもフォールスルーする（`webrtc-proxy`・
@@ -1202,8 +1202,8 @@ impl Server {
         self
     }
 
-    /// `plugin::try_intercept` が参照する、`GET /openapi.json` /
-    /// `GET /openapi.yaml` の配信登録状態（`openapi` feature 限定、
+    /// `plugin::try_intercept` が参照する、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature 限定、
     /// TASK-2.1 / #256、イシュー #320）。
     #[cfg(feature = "openapi")]
     pub(crate) fn openapi_registration(&self) -> &OpenApiRegistration {

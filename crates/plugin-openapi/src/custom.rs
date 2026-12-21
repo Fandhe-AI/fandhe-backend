@@ -3,7 +3,7 @@
 //! # 役割
 //! 他モジュール（[`crate::docs::ApiDoc`] / [`crate::embed`]）はフレームワーク自身の 5 エンドポイント
 //! 固定のコンパイル時埋め込みを扱う。本モジュールはそれと独立に、利用者アプリが自前で生成した
-//! OpenAPI ドキュメント（バイト列）を `GET /openapi.json` / `GET /openapi.yaml` として配信する
+//! OpenAPI ドキュメント（バイト列）を `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` として配信する
 //! ために登録する型を提供する（固定配信 [`crate::OPENAPI_JSON`] の代替）。
 //!
 //! # 接続契約
