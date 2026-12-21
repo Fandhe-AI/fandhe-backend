@@ -374,16 +374,18 @@ pub(crate) async fn try_intercept(
         }
     }
 
-    // `GET /openapi.json` / `GET /openapi.yaml` の静的サービング。`server.openapi_registration()` が
-    // フレームワーク固定スキーマ（`Embedded`）と利用者独自スキーマ（`Custom`、
-    // `crates/plugin-openapi/src/custom.rs::OpenApiDoc`）を同一分岐で扱い、`Disabled`（既定）時は
-    // feature が有効でもフォールスルーする（`Server::openapi` / `Server::openapi_with` の doc）。
+    // `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` の静的サービング。`HEAD` も `GET` と
+    // 同じ `Response` を組み立て、本文は送信時に落とす（`send_buffer::omits_body`）。
+    // `server.openapi_registration()` がフレームワーク固定スキーマ（`Embedded`）と利用者独自
+    // スキーマ（`Custom`、`crates/plugin-openapi/src/custom.rs::OpenApiDoc`）を同一分岐で扱い、
+    // `Disabled`（既定）時は feature が有効でもフォールスルーする（`Server::openapi` / `Server::openapi_with` の doc）。
     // json/yaml は `head.target()` の完全一致（クエリ付きはフォールスルー）で排他的に分岐する。
     #[cfg(feature = "openapi")]
     {
         use crate::server::OpenApiRegistration;
 
-        if head.method() == "GET" && head.target() == "/openapi.json" {
+        let serves = matches!(head.method(), "GET" | "HEAD");
+        if serves && head.target() == "/openapi.json" {
             let body = match server.openapi_registration() {
                 OpenApiRegistration::Disabled => None,
                 OpenApiRegistration::Embedded => Some(
@@ -397,7 +399,7 @@ pub(crate) async fn try_intercept(
                 return Some(Response::new(200, body).with_content_type("application/json"));
             }
         }
-        if head.method() == "GET" && head.target() == "/openapi.yaml" {
+        if serves && head.target() == "/openapi.yaml" {
             let body = match server.openapi_registration() {
                 OpenApiRegistration::Disabled => None,
                 OpenApiRegistration::Embedded => Some(
