@@ -41,6 +41,8 @@ async fn start(server: Server) -> Running {
 ///
 /// 1 回の試行は [`PROBE_TIMEOUT`] で打ち切る。Windows では拒否された接続の失敗が返るまで約 2 秒かかり、
 /// 試行を打ち切らないと grace の短いテストで要求の送信が grace の後になる。
+/// 打ち切りは「接続が確立しなかった」として拒否と同じに数える。開いている loopback の待ち受けは数 ms で受け付けるため。
+/// 待ち受けが開いたまま誤って抜けた場合は、続く要求が 503 にならず、呼び出し側の 503 の確認で落ちる。
 async fn wait_until_refused(addr: SocketAddr) {
     let deadline = Instant::now() + GUARD;
     while matches!(
