@@ -36,7 +36,7 @@ bash benches/bench-linger-probe.sh summarize <OUT_DIR>
 - 腕: `on-a`・`off`・`on-b`。`on-b` は `on-a` と同じ設定の A/A 番兵。ペアごとに腕の順を 3 通りで巡回させた
 - 形: `close11` は HTTP/1.1 + `Connection: close`、`http10` は HTTP/1.0。いずれも `oha --disable-keepalive`。窓ごとに curl で 200 と `connection: close` を確かめた
 - oha が送る要求の確認（受け側のリスナで 1 回ずつ取得）: `close11` は `GET /health HTTP/1.1` と `connection: close`、`http10` は `GET /health HTTP/1.0`（`connection` ヘッダなし）。どちらもサーバが閉じる経路になる
-- パラメータ: 1 窓 6000 要求（窓の前に 500 要求の warmup）、ペア数 5（1 セルあたり 15 窓）。窓の前に 32 秒（2 × msl + 2 秒）待って TIME_WAIT を抜く。接続を張り直す負荷は一時ポートを使い切りやすいため、時間ではなく件数で窓を区切った
+- パラメータ: 1 窓 6000 要求（窓の前に 500 要求の warmup）、ペア数 5（1 セルあたり 15 窓）。窓の前に TIME_WAIT が抜けるまで待つ（netstat で数えられるときは件数が閾値以下になるまで、数えられないときは固定で 2 × msl + 2 秒 = 32 秒。この計測でどちらの経路になったかは記録しておらず未検証）。接続を張り直す負荷は一時ポートを使い切りやすいため、時間ではなく件数で窓を区切った
 - 判定: 有効ペアの `off/on-a` の比の中央値と 1 の差が、A/A（`on-b/on-a`）の最大の乖離 W を超えたら `exceeds_noise`（規則は計測の前に固定）。有効ペアが 3 未満なら `inconclusive`
 
 ## 回数

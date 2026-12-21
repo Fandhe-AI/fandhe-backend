@@ -160,11 +160,15 @@ run_window() {
         | (if ($er | length) > 0 then "errors: " + ($er | map("\(.key)=\(.value)") | join(", "))
            elif ($sc | length) != 1 or $sc[0].key != "200" then "status: " + ($sc | map("\(.key)=\(.value)") | join(", "))
            elif $sc[0].value != $reqs then "count: \($sc[0].value) of \($reqs)"
+           elif (.latencyPercentiles.p50 == null or .latencyPercentiles.p99 == null) then "latency: percentiles missing"
            else null end) as $why
         | {cell: $cell, pair: $pair, arm: $arm, valid: ($why == null), reason: $why,
-           rps: .summary.requestsPerSec,
-           p50_ms: (.latencyPercentiles.p50 * 1000), p99_ms: (.latencyPercentiles.p99 * 1000),
-           load_before: ($lb | tonumber), load_after: ($la | tonumber)}' "${raw}" >"${win}"
+           rps: (.summary.requestsPerSec // null),
+           p50_ms: ((.latencyPercentiles.p50 // null) | if . == null then null else . * 1000 end),
+           p99_ms: ((.latencyPercentiles.p99 // null) | if . == null then null else . * 1000 end),
+           load_before: ($lb | tonumber), load_after: ($la | tonumber)}' "${raw}" >"${win}.tmp"
+    # 成功したときだけ窓として確定する（失敗で空の窓が残り、再開時に飛ばされるのを防ぐ）
+    mv "${win}.tmp" "${win}"
 }
 
 cmd_run() {
