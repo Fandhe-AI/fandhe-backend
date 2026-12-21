@@ -1404,4 +1404,33 @@ mod tests {
             assert_eq!(attach_compressed(response.clone(), compressed), response);
         }
     }
+
+    // ヘッダ追加で本文を複製せず、同じ確保のまま戻すこと（イシュー #1433）。
+    #[test]
+    fn try_add_header_and_vary_keep_body_allocation() {
+        let res = Response::new(200, vec![7u8; 64 * 1024]);
+        let (ptr, len) = (res.body.as_ptr(), res.body.len());
+        let out = try_add_header(res, "X-Test", "1");
+        let out = try_add_vary(out, "Accept-Encoding");
+        assert_eq!(out.body.as_ptr(), ptr);
+        assert_eq!(out.body.len(), len);
+        assert_eq!(out.header("x-test"), Some("1"));
+        assert!(out.header("vary").is_some());
+    }
+
+    // 追加に失敗したら元の応答をそのまま返すこと。
+    #[test]
+    fn try_add_header_and_vary_failure_return_original() {
+        let res = Response::new(200, vec![7u8; 64 * 1024])
+            .with_header("X-Pre", "1")
+            .unwrap();
+        let expected = res.clone();
+        let ptr = res.body.as_ptr();
+        let out = try_add_header(res, "X-Bad", "v\r\nX-Evil: 1");
+        assert_eq!(out, expected);
+        assert_eq!(out.body.as_ptr(), ptr);
+        let out = try_add_vary(out, "A, B");
+        assert_eq!(out, expected);
+        assert_eq!(out.body.as_ptr(), ptr);
+    }
 }
