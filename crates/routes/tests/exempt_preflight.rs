@@ -8,7 +8,7 @@ use fandhe_backend_routes::{FallbackPolicy, Router};
 
 fn preflight(target: &str, marked: bool) -> RequestHead {
     let raw = format!(
-        "OPTIONS {target} HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n"
+        "OPTIONS {target} HTTP/1.1\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n\r\n"
     );
     let ParseOutcome::Complete { mut head, .. } = parse_request_head(raw.as_bytes()).unwrap()
     else {

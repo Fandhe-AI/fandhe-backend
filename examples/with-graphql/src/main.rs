@@ -145,7 +145,7 @@ mod tests {
         let server = new_server();
         let body = br#"{"query":"{ hello }"}"#;
         let mut request = format!(
-            "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -166,7 +166,7 @@ mod tests {
         let server = new_server();
         let body = br#"{"query":"query($v: String!) { echo(value: $v) }","variables":{"v":"hi"}}"#;
         let mut request = format!(
-            "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -182,7 +182,7 @@ mod tests {
     async fn invalid_json_body_returns_400() {
         let server = new_server();
         let request =
-            b"POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json";
+            b"POST /graphql HTTP/1.1\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json";
 
         let response = roundtrip(&server, request).await;
 
@@ -192,7 +192,7 @@ mod tests {
     #[tokio::test]
     async fn unrelated_path_falls_through_to_router() {
         let server = new_server();
-        let request = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+        let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
 
         let response = roundtrip(&server, request).await;
 

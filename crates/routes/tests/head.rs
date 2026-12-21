@@ -36,7 +36,7 @@ fn not_allowed(allow: &str) -> String {
 
 /// 応答全体（ステータス・全ヘッダ・本文）を期待値と比べる。
 async fn assert_wire(router: &Router, method: &str, path: &str, want: &str) {
-    let head = parse(&format!("{method} {path} HTTP/1.1\r\nHost: h\r\n\r\n"));
+    let head = parse(&format!("{method} {path} HTTP/1.1\r\n\r\n"));
     let res = router.dispatch(&head, &[]).await;
     let got = String::from_utf8(res.serialize(true)).unwrap();
     assert_eq!(got, want, "{method} {path}");
@@ -199,7 +199,7 @@ async fn exempt_requests_never_reach_the_get_route() {
     let wired =
         router().options_fallback(|_h, allow, _b| Response::empty(204).with_allow(allow.clone()));
     let preflight = parse(
-        "OPTIONS /s HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: HEAD\r\n\r\n",
+        "OPTIONS /s HTTP/1.1\r\nOrigin: https://app.example\r\nAccess-Control-Request-Method: HEAD\r\n\r\n",
     );
     let forbidden = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
     let allowed = "HTTP/1.1 204 No Content\r\nAllow: GET, HEAD\r\n\r\n";
@@ -210,7 +210,7 @@ async fn exempt_requests_never_reach_the_get_route() {
             (&wired, "OPTIONS", allowed),
             (&wired, "HEAD", forbidden),
         ] {
-            let mut head = parse(&format!("{method} {path} HTTP/1.1\r\nHost: h\r\n\r\n"));
+            let mut head = parse(&format!("{method} {path} HTTP/1.1\r\n\r\n"));
             let mark = CorsPreflight::detect(&preflight).unwrap();
             head.extensions_mut().insert(mark).unwrap();
             let res = router.dispatch(&head, &[]).await;
