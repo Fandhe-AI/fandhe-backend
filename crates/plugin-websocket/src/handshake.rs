@@ -5,9 +5,11 @@
 //! バイト列は固定テンプレート + 導出値（`Sec-WebSocket-Accept`）のみから組み
 //! 立てる。外部入力（`Sec-WebSocket-Key` 等）を応答ヘッダへ一切エコーしない
 //! ことで、レスポンス分割・ヘッダインジェクション経路を構造的に排除する。
+//! `Sec-WebSocket-Protocol` 行も、設定時に token と検証した設定側の値だけから組み立てる。
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fandhe_backend_http::date::HttpDate;
@@ -156,20 +158,47 @@ fn is_valid_base64_key(key: &str) -> bool {
 
 /// `101 Switching Protocols` 応答をシリアライズする。
 ///
-/// 固定テンプレート + `accept_key`（`derive_accept_key` の base64 出力）のみ
-/// から組み立てる。`accept_key` は SHA-1 + base64 の出力であり base64 文字集合
+/// 固定テンプレート + `accept_key`（`derive_accept_key` の base64 出力）+
+/// `subprotocol`（`WebSocketConfig::with_subprotocols` で検証済みの設定側の token）のみ
+/// から組み立てる。クライアントのバイト列は書かない。`accept_key` は SHA-1 + base64 の出力であり base64 文字集合
 /// （`[A-Za-z0-9+/=]`）以外の文字を含み得ないため、CRLF・ヘッダインジェクション
 /// の混入余地はない。
 #[must_use]
-pub(crate) fn serialize_101(accept_key: &str) -> Vec<u8> {
+pub(crate) fn serialize_101(accept_key: &str, subprotocol: Option<&str>) -> Vec<u8> {
+    let protocol_line = subprotocol
+        .map(|p| format!("Sec-WebSocket-Protocol: {p}\r\n"))
+        .unwrap_or_default();
     format!(
         "HTTP/1.1 101 Switching Protocols\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
          Sec-WebSocket-Accept: {accept_key}\r\n\
+         {protocol_line}\
          \r\n"
     )
     .into_bytes()
+}
+
+/// クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`offered_by_server` の先頭から
+/// 見て最初に完全一致するものを返す（RFC 6455 4.2.2）。
+///
+/// 戻り値は常にサーバー側の値で、クライアントのバイト列は返さない。ヘッダは複数行・カンマ区切りの
+/// 両方を走査し、要素の前後は SP と HTAB だけを除く。空要素は無視する。
+#[must_use]
+pub(crate) fn select_subprotocol<'c>(
+    head: &RequestHead,
+    offered_by_server: &'c [Arc<str>],
+) -> Option<&'c Arc<str>> {
+    let offered: Vec<&str> = head
+        .headers()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-protocol"))
+        .flat_map(|(_, value)| value.split(','))
+        .map(|t| t.trim_matches(|c| c == ' ' || c == '\t'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    offered_by_server
+        .iter()
+        .find(|s| offered.iter().any(|o| *o == &***s))
 }
 
 /// 現在時刻の `Date` ヘッダ値（RFC 9110 6.6.1）を作る。
@@ -625,7 +654,7 @@ mod tests {
 
     #[test]
     fn serialize_101_embeds_accept_key_without_injection_risk() {
-        let bytes = serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        let bytes = serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", None);
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
         assert!(text.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
@@ -660,7 +689,7 @@ mod tests {
              Connection: close\r\nContent-Length: 0\r\n\r\n"
         );
         // 1xx は Date が任意（MAY）。付けない方針（RFC 9110 6.6.1）。101 全体が Date なしで一致する。
-        let text = String::from_utf8(serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")).unwrap();
+        let text = String::from_utf8(serialize_101("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", None)).unwrap();
         assert_eq!(
             text,
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
@@ -837,5 +866,79 @@ mod tests {
         let params = PathParams::default();
         let ctx = WsHandshakeContext::new(&head, &params, None);
         assert!(check.check(&ctx).is_ok());
+    }
+
+    // --- イシュー #1431: サブプロトコル ---
+
+    fn head_with_protocol(lines: &[&str]) -> RequestHead {
+        let mut raw = String::from("GET /ws HTTP/1.1\r\nHost: x\r\n");
+        for l in lines {
+            raw.push_str(l);
+            raw.push_str("\r\n");
+        }
+        raw.push_str("\r\n");
+        head_from(raw.as_bytes())
+    }
+
+    fn server(list: &[&str]) -> Vec<Arc<str>> {
+        list.iter().map(|s| Arc::from(*s)).collect()
+    }
+
+    fn pick(lines: &[&str], list: &[&str]) -> Option<String> {
+        let list = server(list);
+        select_subprotocol(&head_with_protocol(lines), &list).map(|s| s.to_string())
+    }
+
+    #[test]
+    fn select_subprotocol_prefers_server_order() {
+        let r = pick(&["Sec-WebSocket-Protocol: v1, v2"], &["v2", "v1"]);
+        assert_eq!(r.as_deref(), Some("v2"));
+    }
+
+    #[test]
+    fn select_subprotocol_none_cases() {
+        assert_eq!(pick(&["Sec-WebSocket-Protocol: x"], &["v1"]), None);
+        assert_eq!(pick(&[], &["v1"]), None);
+        assert_eq!(pick(&["Sec-WebSocket-Protocol: v1"], &[]), None);
+        assert_eq!(pick(&["Sec-WebSocket-Protocol: V1"], &["v1"]), None);
+    }
+
+    #[test]
+    fn select_subprotocol_scans_multiple_header_lines_case_insensitive_name() {
+        let r = pick(
+            &["Sec-WebSocket-Protocol: a", "sec-websocket-protocol: v1"],
+            &["v1"],
+        );
+        assert_eq!(r.as_deref(), Some("v1"));
+    }
+
+    #[test]
+    fn select_subprotocol_trims_only_sp_and_htab_and_skips_empty() {
+        assert_eq!(
+            pick(&["Sec-WebSocket-Protocol: ,, \tv1\t ,"], &["v1"]).as_deref(),
+            Some("v1")
+        );
+    }
+
+    #[test]
+    fn select_subprotocol_returns_server_side_value() {
+        let list = server(&["v1"]);
+        let head = head_with_protocol(&["Sec-WebSocket-Protocol: v1"]);
+        let got = select_subprotocol(&head, &list).unwrap();
+        assert!(Arc::ptr_eq(got, &list[0]));
+    }
+
+    #[test]
+    fn serialize_101_with_subprotocol_adds_single_line_after_accept() {
+        let text = String::from_utf8(serialize_101("KEY=", Some("chat.v2"))).unwrap();
+        assert_eq!(
+            text,
+            "HTTP/1.1 101 Switching Protocols\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Accept: KEY=\r\n\
+             Sec-WebSocket-Protocol: chat.v2\r\n\
+             \r\n"
+        );
     }
 }

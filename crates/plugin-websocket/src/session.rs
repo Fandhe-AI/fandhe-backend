@@ -2016,6 +2016,7 @@ mod tests {
             send_timeout: Duration::from_secs(120),
             ping: None,
             handshake_check: None,
+            subprotocols: None,
         }
     }
 
