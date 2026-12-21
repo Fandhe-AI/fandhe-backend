@@ -8,7 +8,8 @@
 //! # 接続契約
 //! 本クレートはハンドラを持たない。`crates/core/src/plugin.rs` の `try_intercept` が
 //! `Server::openapi()` の明示登録後に限り、両定数を `Content-Type: application/json` /
-//! `application/yaml` で返す薄いハンドラとして配線している（`HEAD` は同じヘッダを本文なしで返す）（`openapi` feature、opt-in）。
+//! `application/yaml` で返す薄いハンドラとして配線している（`openapi` feature、opt-in）。
+//! `HEAD` は同じヘッダを本文なしで返す。
 //!
 //! # 鮮度保証（fail-closed）
 //! 生成物のコミットは [`ApiDoc`] 変更後の再生成漏れで陳腐化しうる（OWASP A08）。次の 2 段で
@@ -22,10 +23,10 @@
 /// コンパイル時に埋め込まれた OpenAPI 定義（JSON、pretty 形式・末尾改行付き）。
 ///
 /// `crates/plugin-openapi/openapi.json` の内容そのもの。`gen-openapi` CLI
-/// （`gen-cli` feature、TASK-3.2、#31）が生成した成果物を `include_str!` するのみで、
-/// 本クレートの通常ビルド（`gen-cli` 無効）に含まれないのは CLI だけで、`serde_json` は
-/// `OpenApiDoc::from_json` の検証のため通常依存（`Cargo.toml` を参照）
+/// （`gen-cli` feature、TASK-3.2、#31）が生成した成果物を `include_str!` するのみ。
+/// 通常ビルド（`gen-cli` 無効）には CLI を含まない
 /// （pay-for-what-you-use、`.claude/rules/pay-for-what-you-use.md`）。
+/// `serde_json` は `OpenApiDoc::from_json` の検証のため通常依存（`Cargo.toml` を参照）。
 ///
 /// # Examples
 /// ```
