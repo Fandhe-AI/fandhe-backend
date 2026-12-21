@@ -165,6 +165,7 @@ graceful shutdown の詳細な挙動・利用パターンは
   - `streaming_write_resets_on_progress(true)` のときは、書き込み 1 回の 30 秒を外し、30 秒 1 バイトも書けないときと期限で
     閉じる。少しずつ受け取り続ける接続は期限まで `max_connections` の枠を使うため、`max_connection_lifetime` を伸ばすときは
     長く続く応答の数と枠の数を合わせて決める。
+    有効にしてよい条件は [`docs/design/streaming-write-limits.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/streaming-write-limits.md) を参照。
 - **OpenAPI 配信は既定非公開**: API 構造の開示となるため、`Server::openapi()` の
   明示登録を必須とする（fail-closed）。
 - **shutdown 後の Upgrade は 503 拒否**: shutdown フラグ受信後に到着した

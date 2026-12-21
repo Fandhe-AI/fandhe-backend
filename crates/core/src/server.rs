@@ -845,6 +845,7 @@ impl Server {
     /// `true` にすると、少しずつ受け取り続ける接続は応答全体の期限（[`Server::max_connection_lifetime`] の残り）まで
     /// [`Server::max_connections`] の枠を使う。生存期間を伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
     /// 次のチャンクの待ち（30 秒）と、まとめて送る応答には影響しない。
+    /// 有効にしてよい条件は `docs/design/streaming-write-limits.md` を参照。
     ///
     /// ```
     /// use fandhe_backend_core::Server;

@@ -102,6 +102,7 @@ SSE のコメント行などをハートビートとして送る。
 SSE のように長く続ける応答では、`max_connection_lifetime` を伸ばすか、クライアント側の再接続（`EventSource` は
 自動で行う）を前提にする。`streaming_write_resets_on_progress(true)` のときは、少しずつ受け取り続ける接続も応答全体の
 期限まで接続の枠（`Server::max_connections`）を使う。生存期間を伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
+有効にしてよい条件は [`docs/design/streaming-write-limits.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/streaming-write-limits.md) を参照。
 
 ## HTTP バージョン別の挙動
 
