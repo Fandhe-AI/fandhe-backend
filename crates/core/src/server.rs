@@ -91,8 +91,7 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
 /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを
-/// 送ってくるまでのアイドル待ちに同じ値を適用する。使い回しの接続では、次の要求の
-/// 最初のバイトが届いた時点で期限を 1 回取り直す。値のチューニングは
+/// 送ってくるまでのアイドル待ちに同じ値を適用する（通算 1 つの期限）。値のチューニングは
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
@@ -442,6 +441,8 @@ pub struct Server {
     /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
     max_chunk_count: u64,
     read_timeout: Duration,
+    /// [`Server::read_timeout_resets_at_first_byte`]。
+    read_timeout_resets_at_first_byte: bool,
     linger_timeout: Duration,
     linger_max_bytes: usize,
     /// [`Server::streaming_write_resets_on_progress`]。
@@ -581,6 +582,8 @@ pub struct ServerLimits {
     pub max_chunk_count: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
+    /// 最初のバイトで読み取り期限を取り直すか（[`Server::read_timeout_resets_at_first_byte`]）。
+    pub read_timeout_resets_at_first_byte: bool,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
     pub linger_timeout: Duration,
     /// エラー応答の後に読み捨てる最大バイト数（[`Server::linger_max_bytes`]）。
@@ -614,6 +617,7 @@ impl Default for Server {
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
             max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
+            read_timeout_resets_at_first_byte: false,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
             streaming_write_resets_on_progress: false,
@@ -660,6 +664,7 @@ impl Server {
             max_body_bytes: self.max_body_bytes,
             max_chunk_count: self.max_chunk_count,
             read_timeout: self.read_timeout,
+            read_timeout_resets_at_first_byte: self.read_timeout_resets_at_first_byte,
             linger_timeout: self.linger_timeout,
             linger_max_bytes: self.linger_max_bytes,
             keep_alive: self.keep_alive_enabled,
@@ -787,9 +792,8 @@ impl Server {
     /// `read_request` 1 回あたりの読み取りタイムアウトを設定する（既定 `DEFAULT_READ_TIMEOUT` = 30 秒）。
     ///
     /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを送ってくるまでの
-    /// アイドル待ちに適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。使い回しの接続では、
-    /// 次の要求の最初のバイトが届いた時点で期限を 1 回だけ取り直す（以後バイトが届いても延びない。
-    /// 新しい接続の最初の要求は accept からの 1 つの期限）
+    /// アイドル待ちに適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。
+    /// 最初のバイトで期限を取り直すには [`Server::read_timeout_resets_at_first_byte`] を使う。
     ///
     /// - `Duration::ZERO` を指定すると、まだ届いていないリクエストの読み取り待ちには即座にタイムアウトし、
     ///   応答を送らず接続を閉じる（フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
@@ -813,6 +817,28 @@ impl Server {
     #[must_use]
     pub fn read_timeout(mut self, timeout: Duration) -> Self {
         self.read_timeout = timeout;
+        self
+    }
+
+    /// 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。
+    ///
+    /// - `false`: アイドル待ちとヘッドの読み取りで通算 1 つの期限（従来どおり）
+    /// - `true`: 待機に使った時間をヘッドの読み取りから差し引かない。取り直しは要求ごとに 1 回で、
+    ///   以後バイトが届いても延びない。取り直した期限も [`Server::max_connection_lifetime`] の残りで丸める
+    ///
+    /// `true` にすると、何も進めないクライアントが permit を握れる時間は最大で約 2 × `read_timeout` になる。
+    /// 新しい接続の最初の要求は取り直さない。
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert!(!Server::new().limits().read_timeout_resets_at_first_byte);
+    /// let server = Server::new().read_timeout_resets_at_first_byte(true);
+    /// assert!(server.limits().read_timeout_resets_at_first_byte);
+    /// ```
+    #[must_use]
+    pub fn read_timeout_resets_at_first_byte(mut self, enabled: bool) -> Self {
+        self.read_timeout_resets_at_first_byte = enabled;
         self
     }
 
@@ -2455,10 +2481,12 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // reset 漏れ = タイムアウト無効化のリスクはない）。
         sleep.as_mut().reset(deadline_after(read_timeout));
 
-        // 使い回しの接続は、実際に待ったときだけ最初のバイトの到着で期限を 1 回取り直す
-        // （以後は延ばさない）。新しい接続の最初の要求は取り直さず、accept からの期限が覆う。
-        // 詳細は `Server::read_timeout` の doc 参照。
-        if requests_served > 0 && buf.unread().is_empty() {
+        // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
+        // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
+        if server.read_timeout_resets_at_first_byte
+            && requests_served > 0
+            && buf.unread().is_empty()
+        {
             let mut pended = false;
             let waited = {
                 let mut start_fut = std::pin::pin!(wait_for_request_start(&mut stream, &mut buf));
@@ -4197,11 +4225,26 @@ GET /c HTTP/1.1\r\n\r\n",
     fn ok_server(read_timeout: Duration) -> Server {
         Server::new()
             .read_timeout(read_timeout)
+            .read_timeout_resets_at_first_byte(true)
             .handler(FixedHandler {
                 status: 200,
                 body: b"ok",
                 calls: AtomicUsize::new(0),
             })
+    }
+
+    /// 2 つの応答を分けて、ステータス・Content-Length・本文を検証する。
+    fn assert_two_ok_responses(out: &str) {
+        let parts: Vec<&str> = out.split("HTTP/1.1 ").filter(|p| !p.is_empty()).collect();
+        assert_eq!(parts.len(), 2, "{out:?}");
+        for part in parts {
+            let (head, body) = part.split_once("\r\n\r\n").expect("ヘッドの終端");
+            let mut lines = head.split("\r\n");
+            assert!(lines.next().unwrap().starts_with("200"), "{part:?}");
+            let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+            assert!(headers.iter().any(|h| h == "content-length: 2"), "{part:?}");
+            assert_eq!(body, "ok", "{part:?}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -4227,7 +4270,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         handle_connection(&server, server_stream).await;
         let out = client_task.await.unwrap();
-        assert_eq!(out.matches("HTTP/1.1 200").count(), 2, "{out:?}");
+        assert_two_ok_responses(&out);
     }
 
     #[tokio::test(start_paused = true)]
@@ -4265,6 +4308,7 @@ GET /c HTTP/1.1\r\n\r\n",
         // 1.5s 未満なら丸めが効いている（実時間テストなので幅を広く取る）。
         let server = Server::new()
             .read_timeout(Duration::from_secs(2))
+            .read_timeout_resets_at_first_byte(true)
             .max_connection_lifetime(Duration::from_millis(500))
             .handler(FixedHandler {
                 status: 200,
@@ -4288,6 +4332,36 @@ GET /c HTTP/1.1\r\n\r\n",
         assert!(
             elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(1500),
             "生存期間 500ms で丸められて閉じるはずが {elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_deadline_is_not_renewed_by_default() {
+        // 既定は通算 1 つの期限。待機 0.9s の後、残り 0.1s で閉じる。
+        let server = Server::new()
+            .read_timeout(Duration::from_secs(1))
+            .handler(FixedHandler {
+                status: 200,
+                body: b"ok",
+                calls: AtomicUsize::new(0),
+            });
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        use tokio::io::AsyncWriteExt as _;
+        let start = tokio::time::Instant::now();
+
+        let client_task = tokio::spawn(async move {
+            client.write_all(KEEP_ALIVE_REQ).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+        });
+
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        let _client = client_task.await.unwrap();
+        assert!(
+            elapsed < Duration::from_millis(1050),
+            "既定では取り直さず 1s 付近で閉じるはずが {elapsed:?}"
         );
     }
 
@@ -4332,7 +4406,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         handle_connection(&server, server_stream).await;
         let out = client_task.await.unwrap();
-        assert_eq!(out.matches("HTTP/1.1 200").count(), 2, "{out:?}");
+        assert_two_ok_responses(&out);
     }
 
     #[tokio::test]

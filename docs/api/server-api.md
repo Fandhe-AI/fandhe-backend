@@ -32,7 +32,8 @@
 | `max_requests_per_connection` | `fn (usize) -> Server` | keep-alive 接続 1 本あたりのリクエスト数上限（既定 1,000）。`0` でも最低 1 件は処理 |
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |
 | `max_chunk_count` | `fn (usize) -> Server` | chunked の本文のチャンク数の上限（既定 16,384、終端のチャンクは数えない）。`max_body_bytes` では変わらない。超過は 400 |
-| `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒）。使い回しの接続では、次の要求の最初のバイトが届いた時点で期限を 1 回取り直す |
+| `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
+| `read_timeout_resets_at_first_byte` | `fn (bool) -> Server` | 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。`true` では permit の占有が最大で約 2 × `read_timeout` |
 | `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
 | `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる（0.7.1 以降） |
 | `streaming_write_resets_on_progress` | `fn (bool) -> Server` | ストリーミング応答の書き込みを、進む限り続けるか（既定 `false`）。`false` は書き込み 1 回と flush を開始から 30 秒で打ち切る。`true` は 30 秒の間に 1 バイトも書けないときと応答全体の期限で打ち切る（下の 4 節） |
