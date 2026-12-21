@@ -21,6 +21,12 @@
 
 ### Changed
 
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-graphql`: `POST /graphql` は `Content-Type` が
+  `application/json`（`; charset=...` 等のパラメータ可・大文字小文字不問）のちょうど 1 件でない要求を
+  415 で拒否するようになりました（欠落・重複を含む）。あわせて `variables` が配列・文字列・数値・真偽値の
+  要求は 400 になります（オブジェクト・`null`・省略は従来どおり）。移行: クライアントに
+  `Content-Type: application/json` を付け（curl は `-H 'Content-Type: application/json'`）、
+  `variables` はオブジェクトで送ってください。別オリジンのブラウザから呼ぶ場合は CORS のプリフライトの配線が要ります（#1430）。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
   `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
   書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。

@@ -68,7 +68,7 @@ async fn gate_values_reach_resolvers_per_request() {
     let request = |user: Option<&str>| {
         let user = user.map_or(String::new(), |u| format!("X-User: {u}\r\n"));
         format!(
-            "POST /graphql HTTP/1.1\r\nHost: x\r\n{user}Content-Length: {}\r\n\r\n{body}",
+            "POST /graphql HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{user}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
     };

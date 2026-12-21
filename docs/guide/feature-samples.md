@@ -51,8 +51,11 @@ Cookie で認証する場合は、別サイトからの接続を `Origin` で拒
 ```bash
 cargo run --release --example graphql_nfr6 -p fandhe-backend-core --features graphql
 curl -v http://127.0.0.1:3003/                                          # 200 応答（無関係パス）
-curl -v -X POST http://127.0.0.1:3003/graphql -d '{"query":"{ hello }"}' # クエリ実行
+curl -v -X POST http://127.0.0.1:3003/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}' # クエリ実行
 ```
+
+`POST /graphql` は `Content-Type: application/json` が必須です（それ以外・欠落は 415、`variables` はオブジェクトのみ）。
+ブラウザから別オリジンで呼ぶと、このヘッダによりプリフライトが発生します。
 
 `Server::graphql` にスキーマを登録した場合のみ `POST /graphql` を処理し、未登録時は
 feature 有効でもフォールスルーします（`crates/plugin-graphql` の doc を参照）。
@@ -69,8 +72,8 @@ feature 有効でもフォールスルーします（`crates/plugin-graphql` の
 
 ```bash
 cargo run --example graphql_auth -p fandhe-backend-core --features graphql
-curl -s localhost:3006/graphql -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
-curl -si localhost:3006/graphql -d '{"query":"{ me }"}'   # 401
+curl -s localhost:3006/graphql -H 'Content-Type: application/json' -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
+curl -si localhost:3006/graphql -H 'Content-Type: application/json' -d '{"query":"{ me }"}'   # 401
 ```
 
 この example は固定のデモ用トークンを使います。`JwtGate` と組み合わせるときは、渡す型を
