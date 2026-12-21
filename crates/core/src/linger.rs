@@ -329,6 +329,24 @@ mod tests {
         assert_eq!(body, "", "{text:?}");
     }
 
+    /// 正常応答が 1 つだけで、`Date` 以外のヘッダが決まった 2 つ、本文が空であることを確かめる。
+    fn assert_single_close_response(written: &[u8], status_line: &str) {
+        let text = std::str::from_utf8(written).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let (status, headers) = head.split_once("\r\n").unwrap();
+        assert_eq!(status, status_line, "{text:?}");
+        let (date, others): (Vec<_>, Vec<_>) = headers
+            .split("\r\n")
+            .partition(|line| line.starts_with("Date: "));
+        assert_eq!(date.len(), 1, "{text:?}");
+        assert_eq!(
+            others,
+            ["Content-Length: 0", "Connection: close"],
+            "{text:?}"
+        );
+        assert_eq!(body, "", "{text:?}");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn every_error_status_closes_write_side_then_drains_to_eof() {
         let many_headers = format!(
@@ -579,10 +597,12 @@ mod tests {
         let server = Server::new().read_timeout(Duration::from_millis(300));
         let (rec, elapsed) = run(&server, PIPELINED, Tail::Stall, Fault::None).await;
         assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
         assert_closed_at(elapsed, Duration::from_millis(300));
 
         let server = Server::new().read_timeout(Duration::ZERO);
         let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
         assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
         assert_eq!(elapsed, Duration::ZERO);
     }
@@ -603,10 +623,7 @@ mod tests {
             .max_connection_lifetime(Duration::from_millis(50));
         let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
         let (rec, elapsed) = run(&server, two, Tail::Flood(5000), Fault::None).await;
-        let text = std::str::from_utf8(&rec.written).unwrap();
-        assert!(text.starts_with("HTTP/1.1 200 "), "{text:?}");
-        assert!(text.contains("\r\nConnection: close\r\n"), "{text:?}");
-        assert_eq!(text.matches("HTTP/1.1 ").count(), 1, "{text:?}");
+        assert_single_close_response(&rec.written, "HTTP/1.1 200 OK");
         assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
         assert_eq!(rec.drained, 0);
         assert_eq!(elapsed, Duration::ZERO);
