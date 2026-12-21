@@ -154,6 +154,8 @@ req6-typescript-types.md` 参照）。
 | `tests/run-accept-clean-worktree-tests.sh` | 受け入れ検証（`accept/openapi-ts-accept.sh`・`accept/dep-audit-accept.sh`・`accept/jwt-verify-accept.sh`）と `fuzz.sh --discard-new-inputs` が、成功・失敗・中断のどの場合も作業ツリーを変えないことのセルフテスト（一時 git リポジトリと偽の cargo・npm、ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `standalone-crates-io-check.sh` | `templates/*`・`examples/*` の standalone クレートを一時ディレクトリへコピーし、`, path = "../../crates/..."` 指定を除去して crates.io 公開版のみで `cargo build` / `cargo test` を実行する（イシュー #371）。対象検出 0 件・path 除去 0 件・除去後の path 残存・1 クレートでも FAIL、のいずれも非 0 終了（フェイルクローズ）。最初に `examples/README.md` の版の記載と `templates/*`・`examples/*` の `Cargo.toml` の版を照合し、`templates/*` の各ディレクトリに空でない `AGENTS.md` があることを確かめる。`--versions-only` はこの 2 つだけを行う | `.github/workflows/standalone-crates-io.yml`（独立 workflow）から呼ばれる。paths フィルタ付き pull_request + 週次 schedule（土曜 02:00 UTC）+ workflow_dispatch。`ci-complete` のゲート対象外。`--versions-only` は `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-standalone-crates-io-tests.sh` | `standalone-crates-io-check.sh --versions-only`（版の照合と `AGENTS.md` の検査）のセルフテスト。一時ディレクトリのフィクスチャで一致・不一致・サンプル間の不揃い・記載 0 件・`AGENTS.md` の欠落と空・引数の誤りを検証する（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `standalone-path-deps-check.sh` | `templates/*`・`examples/*` を `path` 依存のまま `cargo test` する（イシュー #1438）。解決された `fandhe-backend-*` が `crates/` 配下の path 依存であることも検査し、対象 0 件・path 依存でない・テスト失敗は非 0 終了（SKIP なし） | `ci.yml` の `standalone-path-deps` ジョブ |
+| `tests/run-standalone-path-deps-tests.sh` | `standalone-path-deps-check.sh` のセルフテスト（偽の `cargo` で path 依存の検査・テスト失敗・対象 0 件、`examples/README.md` との同期。ビルド・ネットワーク不要） | `ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 
 ## 前提ツール
 
@@ -193,7 +195,7 @@ bash scripts/setup-required-checks.sh --help
 - 対象は default branch（`~DEFAULT_BRANCH`）を保護する repository ruleset
   **`main-protection`**。イシュー #693 以前はスクリプトの宛先が存在しない
   `main-required-checks` になっており、実際の保護（`main-protection`、required status
-  check 25 件（#693 時点。現行は 18 件）・`required_review_thread_resolution: true`・squash マージのみ・
+  check 25 件（#693 時点。現行は 19 件）・`required_review_thread_resolution: true`・squash マージのみ・
   `bypass_actors` 空）とは別の ruleset を作ってしまう不整合があった。#693 で
   `main-protection` を正としてその全構成を定義に持つよう改めた。
 - **終了コード**: `0` = 一致（apply なら適用済みか変更不要）、`1` = 差分あり（`--check`
