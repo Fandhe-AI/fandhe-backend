@@ -36,7 +36,7 @@
 ### Changed
 
 - `fandhe-backend-core`: `Router` を `Server::handler` へ直接登録したとき、`Handler::handle_streaming` が働くようになりました（#1427）。
-  `RouterStreamingExt` で登録したストリーミングルートに一致する要求だけ `Some` を返し、他は従来どおり `handle` に進みます。ストリーミングルートが無い `Router` の動作と性能は変わりません。
+  `RouterStreamingExt` で登録したストリーミングルートに一致する要求だけ `Some` を返し、他は `handle` に進みます。ストリーミングルートが無い `Router` の動作と性能は変わりません。
 - `fandhe-backend-routes`: `Router::dispatch` がストリーミングルートに当たると 500 を返します（#1427）。
   `Router` を包む独自の `Handler` は `handle_streaming` も内側へ委譲してください。
 - `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path を debug ビルドのみ標準エラー出力へ警告するようになりました（panic しません。登録は行います、#1428）。
