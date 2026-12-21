@@ -203,8 +203,8 @@ cmd_run() {
         echo "警告: 同時接続数 ${conns} は somaxconn（macOS 既定 128）以上。接続エラーで窓が invalid になりうる" >&2
     fi
     case "${TARGET_HOST}" in
-        127.0.0.1|::1) ;;
-        *) echo "エラー: TARGET_HOST はループバックのリテラルに限ります" >&2; exit 2 ;;
+        127.0.0.1) ;;
+        *) echo "エラー: TARGET_HOST は 127.0.0.1 に限ります（IPv6 は非対応）" >&2; exit 2 ;;
     esac
     if [ "${TARGET_URL}" != "http://${TARGET_HOST}:${TARGET_PORT}" ]; then
         echo "エラー: TARGET_URL の外部指定は受け付けません" >&2
