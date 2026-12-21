@@ -33,7 +33,8 @@ pub struct Fence {
 
 /// `text` から Rust の fence を集める。規約違反は `errors` に積む。
 ///
-/// 規約違反は、言語名のない fence、`~~~` fence、未知の属性、閉じていない fence。
+/// 規約違反は、言語名のない fence、`~~~` fence、`rs`・`rust2021` など `rust` 以外の
+/// Rust 風の言語名、引用ブロック内の fence、未知の属性、閉じていない fence。
 /// 字下げだけのコードブロックは検出しない。
 pub fn scan(file: &str, text: &str, errors: &mut Vec<String>) -> Vec<Fence> {
     let mut fences = Vec::new();
@@ -64,6 +65,15 @@ pub fn scan(file: &str, text: &str, errors: &mut Vec<String>) -> Vec<Fence> {
                 }
             }
             None => {
+                if line.starts_with('>') {
+                    let inner = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+                    if inner.starts_with("```") || inner.starts_with("~~~") {
+                        errors.push(format!(
+                            "{file}:{no}: 引用ブロック（`>`）の中の fence は使えません（Rust のコードが検査を逃れるため）。引用の外へ出してください"
+                        ));
+                    }
+                    continue;
+                }
                 if line.starts_with("~~~") {
                     errors.push(format!(
                         "{file}:{no}: `~~~` fence は使えません（Rust のコードが検査を逃れるため）。``` を使ってください"
@@ -86,7 +96,15 @@ pub fn scan(file: &str, text: &str, errors: &mut Vec<String>) -> Vec<Fence> {
                     open = Some((ticks, None, no));
                     continue;
                 }
-                if !lang.eq_ignore_ascii_case("rust") {
+                let lower = lang.to_ascii_lowercase();
+                if lower != "rust" && (lower == "rs" || lower.starts_with("rust")) {
+                    errors.push(format!(
+                        "{file}:{no}: 言語名 `{lang}` は使えません（Rust の例は `rust` と書かないと検査を逃れるため）"
+                    ));
+                    open = Some((ticks, None, no));
+                    continue;
+                }
+                if lower != "rust" {
                     open = Some((ticks, None, no));
                     continue;
                 }
@@ -281,6 +299,22 @@ mod tests {
         let mut errors = Vec::new();
         scan("a.md", "~~~rust\nfoo\n~~~\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("~~~")));
+    }
+
+    #[test]
+    fn rust風の言語名を検出する() {
+        for lang in ["rs", "rust2021", "Rust2018"] {
+            let mut errors = Vec::new();
+            scan("a.md", &format!("```{lang}\nfoo\n```\n"), &mut errors);
+            assert!(errors.iter().any(|e| e.contains("使えません")), "{lang}");
+        }
+    }
+
+    #[test]
+    fn 引用ブロック内のfenceを検出する() {
+        let mut errors = Vec::new();
+        scan("a.md", "> ```rust\n> foo\n> ```\n", &mut errors);
+        assert!(errors.iter().any(|e| e.contains("引用ブロック")));
     }
 
     #[test]
