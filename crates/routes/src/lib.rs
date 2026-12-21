@@ -369,7 +369,7 @@ impl Router {
     /// # debug ビルドの警告
     ///
     /// debug ビルドのみ、上記に反する `path`（[`RoutePathError`]）を標準エラー出力へ警告する
-    /// （panic しない）。警告後も従来どおり `path` をリテラルとして登録する。release ビルドは
+    /// （panic しない）。警告後も `path` をリテラルとして登録する。release ビルドは
     /// 検査も警告もしない。`Result` で受け取るには [`Router::try_route`] を使う。
     ///
     /// ```

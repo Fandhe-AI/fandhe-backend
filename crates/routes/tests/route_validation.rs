@@ -58,7 +58,7 @@ fn try_route_rejects_invalid_paths() {
 
 #[tokio::test]
 async fn try_route_accepts_reachable_paths() {
-    // 空セグメント・末尾 `/`・asterisk-form は従来どおり登録できる。
+    // 空セグメント・末尾 `/`・asterisk-form は登録できる。
     let router = Router::new()
         .try_route("GET", "/", ok_handler)
         .ok()

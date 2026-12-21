@@ -25,7 +25,7 @@
 
 ### Changed
 
-- `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path を debug ビルドのみ標準エラー出力へ警告するようになりました（panic しません。登録は従来どおり行います、#1428）。
+- `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path を debug ビルドのみ標準エラー出力へ警告するようになりました（panic しません。登録は行います、#1428）。
   対応: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録できますが、`dispatch` は % デコードをしないため、% エンコードした要求にだけ一致し、生の `{` `}` を送るクライアントには一致しません。
   release ビルドは検査も警告もしません。
 - `fandhe-backend-routes`: 一致しないパラメータ付きルートを照合しても、メモリを確保しなくなりました（#1428）。

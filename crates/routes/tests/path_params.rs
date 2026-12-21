@@ -301,7 +301,7 @@ async fn route_with_braces_warns_but_registers_literally_in_debug_builds() {
     assert!(wire.contains("Content-Length: 7\r\n"), "{wire}");
 }
 
-/// release ビルドは検査せず、従来どおり完全一致のリテラルとして登録する
+/// release ビルドは検査せず、完全一致のリテラルとして登録する
 /// （`dispatch` がリテラル扱いする意味は `lib.rs` の単体テストで debug でも固定している）。
 #[cfg(not(debug_assertions))]
 #[tokio::test]
