@@ -338,6 +338,11 @@ assert_allow_count "開始から 20 行目で閉じる複数行の許可を数�
 assert_allow_count "開始から 21 行目で閉じる複数行の許可は数えない" 0 "${L}" "${ALLOW_21}"
 assert_allow_count "閉じ括弧の行で次の複数行の許可が始まっても数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(\n    unsafe_code)]'
 assert_allow_count "閉じ括弧の行で始まる単行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(unsafe_code)]'
+assert_allow_count "属性の外の関数呼び出し allow(unsafe_code) は数えない" 0 "${L}" $'fn g() { allow(unsafe_code); expect(unsafe_code); foo(allow(unsafe_code)); }'
+assert_allow_count "unsafe_code という名前の変数を渡す呼び出しは数えない" 0 "${L}" $'fn g() { let unsafe_code = 1; f(unsafe_code); }'
+assert_allow_count "属性の中の cfg_attr(test, allow(unsafe_code)) は数える" 1 "${L}" $'fn g() { foo(allow(unsafe_code)); }\n#[cfg_attr(test, allow(unsafe_code))]'
+assert_allow_count "属性の外の呼び出しと同じ行の #![allow(unsafe_code)] は 1 件だけ数える" 1 "${L}" $'#![allow(unsafe_code)] const X: u8 = allow(unsafe_code);'
+assert_allow_count "#[expect(unsafe_code)] は呼び出しと並んでも 1 件だけ数える" 1 "${L}" $'#[expect(unsafe_code)]\nfn g() { expect(unsafe_code) }'
 assert_allow_count "文字列内の許可指定の字面は数えない" 0 "${L}" 'const S: &str = "#[allow(unsafe_code)]";'
 assert_allow_count "forbid / deny / warn / 無関係な allow は数えない" 0 "${L}" $'#![forbid(unsafe_code)]\n#[deny(unsafe_code)]\n#[warn(unsafe_code)]\n#[allow(dead_code)]\n#[allow(not_unsafe_code)]\n#[allow(unsafe_code_x)]'
 assert_allow_count "1 ファイルの複数の形は合算される" 3 "${L}" $'#![allow(unsafe_code)]\n#[expect(unsafe_code)]\n#[allow(\n    dead_code,\n    unsafe_code\n)]'

@@ -31,7 +31,7 @@
 # 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
 # ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
 # は数えず、`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` のみ対象。
-# 許可指定の複数行判定は開始から 20 行まで。`allow(warnings)` など lint グループでの迂回と、
+# 許可指定は属性の中だけを数え、複数行の属性は開始から 20 行まで判定する。`allow(warnings)` など lint グループでの迂回と、
 # Cargo.toml `[lints]` での上書きは扱わない。crates/*/fuzz・tests-e2e など別 workspace は対象外。
 set -euo pipefail
 
@@ -95,8 +95,9 @@ fi
 # 実利用パターンのみを対象にする（コメント中の \`unsafe\` 等の字面誤検知を避ける）。
 UNSAFE_PATTERN='\bunsafe[[:space:]]+(fn|impl|trait|extern)\b|\bunsafe[[:space:]]*\{'
 
-# unsafe_code の許可指定（allow / expect）を検出し、開始行番号を 1 件ずつ出力する。
-# 空白を除いた上で判定し、`(` が閉じない行は最大 20 行まで連結して判定する（rustfmt の折返し対応）。
+# unsafe_code の許可指定（allow / expect）を属性（`#[..]`・`#![..]`）の中に限って検出し、
+# その属性の開始行番号を 1 件ずつ出力する。属性の外の `allow(unsafe_code)` のような関数呼び出しは数えない。
+# 空白を除いた上で判定し、`]` が閉じない属性は開始から最大 20 行まで連結して判定する（rustfmt の折返し対応）。
 # POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。LC_ALL=C でバイト単位にそろえる。
 scan_lint_allows() {
     LC_ALL=C awk '
@@ -110,7 +111,7 @@ scan_lint_allows() {
     }
     function flush(   k) {
         for (k = count(buf); k > 0; k--) print start
-        pending = 0
+        inattr = 0
     }
     # コメントと文字列・文字リテラルの中身を除く（文字列内の /* や // をコメント開始と誤認しない）。
     # 状態 inblk（ブロックコメントの入れ子の深さ。Rust は入れ子を許す）・instr（通常文字列）・inraw（生文字列 r / br / cr、hashes は # の列）は行をまたぐ。
@@ -162,34 +163,28 @@ scan_lint_allows() {
         }
         return out
     }
-    # 1 行（またはその残り）を判定する。許可の開始が行内で閉じなければ待ち状態に入る。
-    function scan(s, ln,   k, tail) {
-        for (k = count(s); k > 0; k--) print ln
-        if (match(s, /(^|[^A-Za-z0-9_])(allow|expect)\([^()]*$/)) {
-            tail = substr(s, RSTART)
-            if (count(tail) == 0) { pending = 1; buf = tail; start = ln; used = 1 }
-        }
-    }
+    # 属性の外では `#[` / `#![` を探し、属性の中では角括弧の深さを数えて閉じる `]` までを buf に集める。
+    # 状態 inattr・depth・buf・start・used（属性が始まってからの行数）は行をまたぐ。
     {
         s = strip($0)
         gsub(/[ \t\r]/, "", s)
-        if (pending) {
-            used++
-            p = index(s, ")")
-            if (p > 0) {
-                # 閉じ括弧までで待ち状態を閉じ、同じ行の残りから次の許可を探し直す
-                buf = buf substr(s, 1, p)
-                flush()
-                scan(substr(s, p + 1), NR)
-            } else {
-                buf = buf s
-                if (used >= 20) flush()
+        if (inattr) used++
+        n = length(s); pos = 1
+        while (pos <= n) {
+            if (!inattr) {
+                if (!match(substr(s, pos), /#!?\[/)) break
+                inattr = 1; depth = 1; buf = ""; start = NR; used = 1
+                pos += RSTART + RLENGTH - 1
+                continue
             }
-            next
+            c = substr(s, pos, 1); pos++
+            if (c == "[") depth++
+            else if (c == "]" && --depth == 0) { flush(); continue }
+            buf = buf c
         }
-        scan(s, NR)
+        if (inattr && used >= 20) flush()
     }
-    END { if (pending) flush() }
+    END { if (inattr) flush() }
     ' "$1"
 }
 
