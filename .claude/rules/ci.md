@@ -204,11 +204,6 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
   セルフテスト群）、`actionlint`（workflow の検査）、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
   `webrtc-e2e`、`docs-site-build`、`limits-package-check`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。
   ツールの導入の step は省かない（「ホステッド前提への読み替え」）。迷ったら省かない
-- 2 段目の絞り込み（`standalone-path-deps`、#1438）: skip-globs は共通のまま、changed-paths の `code-files`
-  （`reason` が `non-skip-path` のとき）を `scripts/standalone-path-deps-check.sh --relevant-from` で関係するパス
-  （`templates/`・`examples/`・`crates/` 等。一覧は同スクリプトと `examples/README.md`）と照合し、重い step を
-  `steps.relevant.outputs.run != 'false'` で省く。`.github/**` の変更・main への push・判定不能は常に実行する。
-  このジョブも名前・集合は不変で、ジョブ自体は常に success を返す
 - 制約: ruleset は最新の main への追従（`strict_required_status_checks_policy`）を必須にしておらず、
   merge queue も使っていない。そのため、PR の後に main が進んでも（skip 対象のパスを読む検査が main に
   入っても）、その PR の以前の skip の結果が必須チェックを満たし続ける。main への push の全体実行と

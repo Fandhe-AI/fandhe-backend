@@ -42,7 +42,7 @@ individual ジョブ名を required status check として個別に登録する�
   - `limits-package-check`（イシュー #1087: 既定の DoS 上限の golden 固定・無制限値の検出・公開物への
     benches 等の混入検査。`ci-complete` の `needs` と判定に組み込み、ruleset にも個別に登録済み）
   - `standalone-path-deps`（イシュー #1438: `templates/app`・`examples/with-*` を path 依存のまま
-    `cargo test`。関係するパスの変更があるときだけ重い step を実行。ruleset への登録は管理者が
+    `cargo test`。ruleset への登録は管理者が
     マージ直前に `scripts/setup-required-checks.sh` で apply する）
 
   も CI 上の既存の品質ゲートであるため判定に含める。「CI が全て通過」を実質的な意味で

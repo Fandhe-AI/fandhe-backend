@@ -67,11 +67,7 @@ standalone crate（独立 `cargo run`・独自 README・独自テスト）とし
 
 | 検査 | 内容 | 実行条件 |
 |------|------|---------|
-| `ci.yml` の `standalone-path-deps` | `path` 依存のまま（リポジトリ内のクレートで）`cargo test`。解決された `fandhe-backend-*` がすべて `crates/` 配下であることも確かめる。ローカルは `bash scripts/standalone-path-deps-check.sh` | PR では下の「関係するパス」に触れたときだけ重い処理を実行。main への push・手動実行・`.github/**` の変更では常に実行 |
+| `ci.yml` の `standalone-path-deps` | `path` 依存のまま（リポジトリ内のクレートで）`cargo test`。解決された `fandhe-backend-*` がすべて `crates/` 配下であることも確かめる。ローカルは `bash scripts/standalone-path-deps-check.sh` | `schedule` 以外（PR・main への push・手動実行）で常に実行 |
 | `standalone-crates-io.yml` | `path` を外して crates.io 公開版だけでビルド・テスト（コピーして使う利用者の視点） | `templates/**`・`examples/**` などの変更時と週次 |
 | `ci.yml` の `unsafe-triage`（`--versions-only`） | 版の記載の照合と `templates/*/AGENTS.md` の検査 | 常に実行 |
 
-`standalone-path-deps` の「関係するパス」（`scripts/standalone-path-deps-check.sh --print-relevant-paths` と同じ一覧）:
-`templates/`・`examples/`・`crates/`・`.cargo/`・`Cargo.toml`（ルート）・`rust-toolchain.toml`・
-`scripts/standalone-path-deps-check.sh`・`scripts/ci-cache-slim-target.sh`。
-ルートの `Cargo.lock` は含めません（各サンプルは自分の lock を解決し、ルートの lock を読まないため）。

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-standalone-path-deps-tests.sh: standalone-path-deps-check.sh のセルフテスト。
-# 関係するパスの判定・path 依存の検査・対象 0 件の検知・examples/README.md との同期を、
+# path 依存の検査・対象 0 件の検知・examples/README.md との同期を、
 # 偽の cargo とフィクスチャで確かめる（ビルド・ネットワーク不要）。
 # 終了コード: 0 全件成功 / 1 失敗
 set -euo pipefail
@@ -30,33 +30,7 @@ expect() {
     fi
 }
 
-relevant() { # 行を並べたファイルを作って判定する
-    printf '%s\n' "$@" >"${tmp}/list"
-    bash "${CHECK}" --relevant-from "${tmp}/list"
-}
-check_relevant() { # <説明> <期待> パス...
-    local desc="$1" want="$2" got
-    shift 2
-    got="$(relevant "$@")"
-    if [ "${got}" = "${want}" ]; then ok "${desc}"; else ng "${desc}（'${got}'、期待 '${want}'）"; fi
-}
-
-check_relevant "crates の変更は true" true crates/core/src/lib.rs
-check_relevant "docs と benches だけは false" false docs/x.md benches/y
-check_relevant "ルートの Cargo.toml は true" true Cargo.toml
-check_relevant "ルート以外の Cargo.toml は false" false foo/Cargo.toml
-check_relevant "ルートの Cargo.lock は false" false Cargo.lock
-check_relevant "examples の README は true" true examples/with-cors/README.md
-check_relevant "混在は true" true docs/x.md templates/app/src/main.rs
-check_relevant "ci-cache-slim-target.sh は true" true scripts/ci-cache-slim-target.sh
-: >"${tmp}/empty"
-expect "空のファイルは true" 0 true -- bash "${CHECK}" --relevant-from "${tmp}/empty"
-expect "存在しないファイルは true" 0 true -- bash "${CHECK}" --relevant-from "${tmp}/none"
-printf 'docs/\x27evil::error::x\n' >"${tmp}/list"
-if [ -n "$(bash "${CHECK}" --relevant-from "${tmp}/list" | grep -F evil || true)" ]; then ng "出力にファイル名が出ない"; else ok "出力にファイル名が出ない"; fi
-
 expect "未知の引数は exit 2" 2 "" -- bash "${CHECK}" --bogus
-expect "--relevant-from に引数が無いと exit 2" 2 "" -- bash "${CHECK}" --relevant-from
 expect "対象 0 件は exit 1" 1 "" -- env STANDALONE_PATH_DEPS_ROOT="${tmp}/emptyroot" bash "${CHECK}"
 
 # 偽の cargo: metadata は FAKE_META を返し、test は FAKE_TEST_RC で終わる。
@@ -92,9 +66,6 @@ expect "fandhe-backend-* が 0 件は exit 1" 1 "" -- run 0
 # README との同期（受け入れ基準: 説明と実際の CI の一致）
 readme="${REPO_ROOT}/examples/README.md"
 section="$(sed -n '/^## CI での検証/,$p' "${readme}")"
-while IFS= read -r p; do
-    if grep -qF "\`${p}\`" <<<"${section}"; then ok "README に ${p}"; else ng "README の「CI での検証」に \`${p}\` が無い"; fi
-done < <(bash "${CHECK}" --print-relevant-paths)
 grep -qF 'standalone-path-deps' <<<"${section}" && ok "README にジョブ名" || ng "README にジョブ名が無い"
 for d in "${REPO_ROOT}"/examples/with-* "${REPO_ROOT}"/templates/*; do
     n="${d#"${REPO_ROOT}"/}"
