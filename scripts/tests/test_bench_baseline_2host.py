@@ -360,6 +360,16 @@ class CoreBenchLimits(unittest.TestCase):
         self.assertEqual((st, reason), ("matched", None))
         self.assertEqual([(c["method"], c["value"], c["ok"]) for c in calls], [("listen_backlog", 1024, True)])
 
+    def test_unmonitored_initializer_is_unresolvable(self):
+        """既定値の末尾だけ見ず、初期化式全体が BENCH_LISTEN_BACKLOG の読み取り形でなければ解けない（#1440 レビュー）。"""
+        env = 'std::env::var("BENCH_LISTEN_BACKLOG")\n        .ok()\n        .and_then(|v| v.parse::<u32>().ok())\n        .unwrap_or(1024)'
+        self.assertIn(env, self.SRC)
+        for repl in ("Some(128u32).unwrap_or(1024)", 'std::env::var("OTHER_BACKLOG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1024)'):
+            st, reason, calls = self.status(self.mutate(env, repl))
+            self.assertEqual(st, "mismatched", repl)
+            self.assertIn("値に解けない", reason)
+            self.assertIsNone(calls[0]["value"])
+
     def test_changed_settings_mismatch(self):
         for old, new, want in ((".unwrap_or(1024)", ".unwrap_or(128)", "listen_backlog"), (".listen_backlog(backlog)", ".listen_backlog(64)", "listen_backlog"),
                                (".listen_backlog(backlog)", ".listen_backlog(backlog).max_connections(1)", "max_connections"),

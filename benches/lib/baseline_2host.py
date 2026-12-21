@@ -1158,6 +1158,13 @@ def _balanced_arg(src, pos):
     return None
 
 
+# `let x[: T] = std::env::var("BENCH_LISTEN_BACKLOG").ok().and_then(|v| v.parse::<T>().ok()).unwrap_or(N)`。環境変数名は serve が META へ記録して照合するものに限る。
+ENV_DEFAULT_INIT_RE = re.compile(
+    r"(?:\s*:\s*[A-Za-z0-9_]+)?\s*=\s*(?:std::env::)?var\(\s*\"BENCH_LISTEN_BACKLOG\"\s*\)\s*\.ok\(\)\s*"
+    r"\.and_then\(\s*\|\s*(\w+)\s*\|\s*\1\s*\.parse::<[A-Za-z0-9_]+>\(\)\s*\.ok\(\)\s*\)\s*"
+    r"\.unwrap_or\(\s*([0-9][0-9_]*)\s*\)")
+
+
 def _resolve_arg(arg, src):
     """setter の引数を値へ解く。整数・bool・Duration::from_millis/from_secs・`let x = ...unwrap_or(N);` の識別子だけを解く（`let` が 1 回だけ・`let mut` でない・再代入が無いときに限る）。解けなければ None。"""
     if arg is None:
@@ -1182,8 +1189,9 @@ def _resolve_arg(arg, src):
         d = re.search(r"\blet\s+%s\b([^;]*);" % n, src)
         if d and re.search(r"(?<![.\w])%s\s*(?:<<|>>|[-+*/%%&|^])?=(?!=)" % n, src[:d.start()] + src[d.end():]):
             return None
-        u = d and re.search(r"\.unwrap_or\(\s*([0-9][0-9_]*)\s*\)\s*$", d.group(1).strip())
-        return int(u.group(1).replace("_", "")) if u else None
+        # 初期化式全体が「META で照合される環境変数の読み取り + 既定値」の形のときだけ既定値を採る。Some(128).unwrap_or(1024) や未監視の環境変数は解けない＝不一致。
+        u = d and ENV_DEFAULT_INIT_RE.fullmatch(d.group(1).strip())
+        return int(u.group(2).replace("_", "")) if u else None
     return None
 
 
