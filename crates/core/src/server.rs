@@ -4259,7 +4259,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         );
     }
 
-    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
+    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n";
 
     fn ok_server(read_timeout: Duration) -> Server {
         Server::new()
@@ -4301,7 +4301,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         let client_task = tokio::spawn(async move {
             client.write_all(KEEP_ALIVE_REQ).await.unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
-            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n")
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
             client
                 .write_all(b"Connection: close\r\n\r\n")
@@ -4440,7 +4443,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
 
         let client_task = tokio::spawn(async move {
             client
-                .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();

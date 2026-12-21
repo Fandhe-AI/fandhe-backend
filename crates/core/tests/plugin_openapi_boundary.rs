@@ -303,12 +303,12 @@ fn assert_head_404(raw: &[u8]) {
 async fn assert_head_matches_get(server: &Server, path: &str, ctype: &str, len: usize) {
     let get = roundtrip(
         server,
-        format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes(),
+        format!("GET {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").as_bytes(),
     )
     .await;
     let head = roundtrip(
         server,
-        format!("HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes(),
+        format!("HEAD {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").as_bytes(),
     )
     .await;
     let (get_lines, get_body) = split_response(&get);
@@ -378,7 +378,7 @@ async fn head_custom_yaml_falls_through_to_404_when_not_registered() {
     let server = Server::new().openapi_with(doc);
     let response = roundtrip(
         &server,
-        b"HEAD /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"HEAD /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_head_404(&response);
@@ -389,7 +389,7 @@ async fn head_unregistered_openapi_falls_through_to_404() {
     let server = Server::new();
     let response = roundtrip(
         &server,
-        b"HEAD /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"HEAD /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_head_404(&response);
@@ -401,7 +401,7 @@ async fn head_is_answered_before_user_handler() {
     let server = Server::new().handler(FixedOkHandler).openapi();
     let response = roundtrip(
         &server,
-        b"HEAD /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"HEAD /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     let (lines, body) = split_response(&response);
@@ -414,7 +414,7 @@ async fn head_is_answered_before_user_handler() {
 #[tokio::test]
 async fn head_body_does_not_leak_into_next_keep_alive_response() {
     let server = Server::new().handler(NotCalledHandler).openapi();
-    let request = b"HEAD /openapi.json HTTP/1.1\r\n\r\nGET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"HEAD /openapi.json HTTP/1.1\r\nHost: h\r\n\r\nGET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let sep = b"\r\n\r\n";
     // 先頭の HEAD 応答はヘッダのみ（本文なし）で終わり、直後から GET 応答が始まる。
