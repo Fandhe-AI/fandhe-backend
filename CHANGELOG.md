@@ -21,6 +21,14 @@
 
 ### Changed
 
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-hub-wiring`: `ConsentError` / `OutboxError` を `#[non_exhaustive]` にし、
+  保存先の操作の失敗を表す `Storage` を追加しました（#1435）。両型に `Display` と `std::error::Error` も実装しました。
+  表示は固定文言で、接続情報などは含みません。インメモリ実装の動作と、判定できないときに共有しない規則は変わりません。
+  - 移行: 両型を網羅的に `match` している箇所は `_ =>` の腕を足してください。
+  - 移行: `ConsentError` に対する `match e {}` や、`Err` を省いた `let Ok(x) = store.is_granted(..);` は、`Err(_)` を同意なしとして扱う形に直してください。
+    `.unwrap()` / `.expect()` は、実装によっては panic しうるため `Err` を拒否として扱ってください。
+  - 移行: 保存先の失敗を独自のエラー型で扱っていた実装は、原因を機密を除いてログに記録してから `Err(ConsentError::Storage)` / `Err(OutboxError::Storage)` を返してください。
+    `is_granted` は `Ok(true)` を返さず、`list_for_org(None)` は今までどおり `Ok(vec![])` を返します。
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
@@ -46,6 +54,9 @@
 
 ### Fixed
 
+- `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
+  `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
+  ログを照合している場合は確かめてください。日本語などの文字・`%` 表記の出力と `exclude_paths` の照合は変わりません。
 - `fandhe-backend-core`: `max_connections` に `usize::MAX` など `Semaphore` の上限を超える値を渡すと `Server::bind` が panic していたのを直しました（#1419）。
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
