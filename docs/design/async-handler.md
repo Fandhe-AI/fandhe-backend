@@ -176,6 +176,30 @@ doc test・examples を同期/非同期の二系統で保守するコストが�
   登録・優先順位契約）と `crates/core/tests/async_handler.rs`（実 TCP 接続
   経由、sleep await・並行性・panic 境界の統合テスト）の 2 層で構成した。
 
+### 6.2 応答の入口を 1 つにする（イシュー #1427）
+
+`Router` にストリーミングルートを登録できるようにした際の判断。
+
+- **決めたこと**:
+  - `Handler::respond` を足し、コアは応答を作るときに `respond` だけを呼ぶ。既定実装は
+    `handle_streaming` が `Some` なら `HandlerResponse::Streaming`、`None` なら `handle` の future を
+    `HandlerResponse::Buffered` で返す（独自の `Handler` はそのままで同じ順に呼ばれる）。
+  - `Router` の `respond` は `Router::dispatch_with_streaming` でルートを 1 回だけ解決し、
+    `StreamingResponse` 以外を返す登録の誤りは `DiagnosticEvent::StreamingPayloadMismatch` を
+    診断シンクへ 1 件報告して空の 500 にする。
+  - `RouterStreamingExt::try_route_streaming` を足す。`path` を `Router::try_route` と同じ規則で
+    検査し、該当すれば登録せず `RoutePathError` を返す（`route_streaming` は debug ビルドの警告だけ）。
+- **理由**:
+  - コアが `handle_streaming` と `handle` を別々に呼ぶと、ストリーミングルートを持つ `Router` では
+    全要求でルートの解決が 2 回になる。
+  - `handle_streaming` は診断シンクを受け取らないため、`Router` が型違いを報告する入口が要る。
+    `respond` はシンクを引数に取る。
+  - 通常ルートの `route` / `try_route` と同じく、静的ストリーミングルートにも検査付きの登録を揃える。
+- **採らなかった案**:
+  - コアが `handle_streaming` の後に `handle` を呼ぶ 2 段の呼び出し（解決が 2 回になる）。
+  - 診断を受け取る `Handler::handle_streaming_with_diagnostics`（同じ PR で一度足したが、未公開のまま
+    `respond` と役目が重なるため削った）。
+
 ## 7. DoS・安全性考慮
 
 - **長時間 pending との相互作用**: async ハンドラが長時間 `.await` で止まる場合でも、
