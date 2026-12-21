@@ -15,11 +15,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use bytes::BytesMut;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
 use tokio::sync::{oneshot, watch};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelMessage};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
     RTCConfigurationBuilder, RTCIceGatheringState, RTCPeerConnectionState, RTCSessionDescription,
@@ -624,9 +623,23 @@ impl PeerConnectionEventHandler for SignalingHandler {
     }
 }
 
-/// 相手から到着したデータチャネルの受信メッセージをそのまま送り返す。
+/// テキストとして返せるなら本文を返す（`is_string` かつ UTF-8 として正しいとき）。
 ///
-/// 送信バッファが `WebRtcConfig::data_channel_send_buffer_limit` に達すると `send` は空きが
+/// 相手は PPID だけでテキストを名乗れ、UTF-8 は検査されないため、ここで検査する。
+fn echo_text(msg: &RTCDataChannelMessage) -> Option<&str> {
+    if msg.is_string {
+        std::str::from_utf8(&msg.data).ok()
+    } else {
+        None
+    }
+}
+
+/// 相手から到着したデータチャネルの受信メッセージを、受け取った種類のまま送り返す。
+///
+/// テキストは `send_text`、バイナリは `send` で返す。テキストを名乗っても UTF-8 として
+/// 不正なものは、増幅を避けて加工せずバイナリで返す。
+///
+/// 送信バッファが `WebRtcConfig::data_channel_send_buffer_limit` に達すると送信は空きが
 /// 出るまで待つ（バックプレッシャ）。その間 `poll` も止まるので相手の送信も抑えられ、エラーも
 /// 切断も起きない。待機中にチャネルが close されると `send` は `Err` を返すが無視し、次の
 /// `poll` の `None`/`OnClose` でループを抜ける。
@@ -634,7 +647,11 @@ async fn echo_loop(dc: Arc<dyn DataChannel>) {
     while let Some(event) = dc.poll().await {
         match event {
             DataChannelEvent::OnMessage(msg) => {
-                let _ = dc.send(BytesMut::from(&msg.data[..])).await;
+                if let Some(text) = echo_text(&msg) {
+                    let _ = dc.send_text(text).await;
+                } else {
+                    let _ = dc.send(msg.data).await;
+                }
             }
             DataChannelEvent::OnClose => break,
             _ => {}
@@ -703,8 +720,25 @@ async fn build_peer_connection_owned(
 mod tests {
     use super::*;
     use crate::config::wait_until_closed;
+    use bytes::BytesMut;
     use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
     use std::time::Duration;
+
+    fn msg(is_string: bool, data: &[u8]) -> RTCDataChannelMessage {
+        RTCDataChannelMessage {
+            is_string,
+            data: BytesMut::from(data),
+        }
+    }
+
+    #[test]
+    fn echo_text_keeps_valid_text_only() {
+        assert_eq!(echo_text(&msg(true, b"hello")), Some("hello"));
+        assert_eq!(echo_text(&msg(true, b"")), Some(""));
+        assert_eq!(echo_text(&msg(true, "エコー".as_bytes())), Some("エコー"));
+        assert_eq!(echo_text(&msg(true, &[0xff, 0xfe])), None);
+        assert_eq!(echo_text(&msg(false, b"hello")), None);
+    }
 
     #[test]
     fn limiter_caps_releases_and_treats_zero_as_unlimited() {
