@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-core"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "fandhe-backend-http",
  "fandhe-backend-routes",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-http"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "memchr",
  "tokio",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-routes"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "fandhe-backend-http",
  "rustc-hash",
