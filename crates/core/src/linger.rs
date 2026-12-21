@@ -458,11 +458,15 @@ mod tests {
     const PIPELINED: &[u8] =
         b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
 
-    fn closing_servers() -> [(&'static str, Server, &'static [u8], &'static [u8]); 3] {
+    const HTTP10: &[u8] = b"GET / HTTP/1.0\r\n\r\n";
+    const HTTP10_PIPELINED: &[u8] = b"GET / HTTP/1.0\r\n\r\nGET /n HTTP/1.0\r\n\r\n";
+
+    fn closing_servers() -> [(&'static str, Server, &'static [u8], &'static [u8]); 4] {
         let plain: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
         let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
         [
             ("Connection: close", Server::new(), CLOSE_REQ, PIPELINED),
+            ("HTTP/1.0", Server::new(), HTTP10, HTTP10_PIPELINED),
             (
                 "keep_alive(false)",
                 Server::new().keep_alive(false),
@@ -589,6 +593,29 @@ mod tests {
         let server = Server::new().read_timeout(Duration::ZERO);
         let (rec, _) = run(&server, TOO_LARGE, Tail::Stall, Fault::None).await;
         assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+    }
+
+    /// HTTP/1.0 の要求で閉じるときも、未読があれば期限まで読み捨て、無ければすぐ閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn http10_close_drains_unread_input_up_to_the_deadline() {
+        let server = Server::new().linger_timeout(Duration::from_millis(750));
+        let (rec, elapsed) = run(&server, HTTP10_PIPELINED, Tail::Stall, Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_closed_at(elapsed, Duration::from_millis(750));
+
+        let (rec, elapsed) = run(&server, HTTP10_PIPELINED, Tail::Flood(5000), Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_eq!(rec.drained, 5000);
+        assert_eq!(elapsed, Duration::ZERO);
+
+        let (rec, elapsed) = run(&server, HTTP10, Tail::Stall, Fault::None).await;
+        assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+        assert_eq!(
+            rec.ops,
+            [Op::Read, Op::Write, Op::Flush, Op::Read, Op::Drop]
+        );
+        assert_eq!(elapsed, Duration::ZERO);
     }
 
     /// 正常応答の後の読み捨ても `read_timeout` で丸め、0 なら探り読みもしない。
