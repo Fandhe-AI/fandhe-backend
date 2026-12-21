@@ -6355,27 +6355,46 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         .expect("shutdown は有界時間で戻る");
         assert!(result.is_ok());
 
+        // 応答を受け取った接続は、応答全体（ステータス行・ヘッダ・ボディ）が一致する。
+        // permit のない接続は何も受け取らない（途中までの応答も許さない）。
         let mut served = 0;
         for c in &mut clients {
             let mut response = Vec::new();
             let _ = tokio::time::timeout(Duration::from_secs(5), c.read_to_end(&mut response))
                 .await
                 .expect("読み取りは有界時間で終わる");
-            if String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200") {
-                served += 1;
+            if response.is_empty() {
+                continue;
             }
+            assert_eq!(
+                strip_date_lines(&String::from_utf8_lossy(&response), 1),
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+            served += 1;
         }
         assert_eq!(served, 1);
     }
 
-    /// 要求を送らない回収済み接続があっても、shutdown は grace を超えて待たず通知する。
+    /// 要求を送らない回収済み接続があっても、shutdown は grace を超えて待たず、
+    /// `ShutdownGraceExceeded` を 1 回通知する。
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn shutdown_with_silent_queued_connection_returns_within_grace() {
         let grace = Duration::from_millis(300);
+        let exceeded = Arc::new(AtomicUsize::new(0));
+        let sink_count = Arc::clone(&exceeded);
         let server = Server::new()
             .handler(fixed_ok_handler())
-            .shutdown_grace_period(grace);
+            .shutdown_grace_period(grace)
+            .diagnostics(move |event: &crate::diagnostics::DiagnosticEvent<'_>| {
+                if matches!(
+                    event,
+                    crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace: g }
+                        if *g == grace
+                ) {
+                    sink_count.fetch_add(1, Ordering::SeqCst);
+                }
+            });
         let (bound, _clients) = bound_with_queued_clients(server, 1, false).await;
         let started = std::time::Instant::now();
         let result = tokio::time::timeout(
@@ -6388,6 +6407,17 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(result.is_ok());
         assert!(elapsed >= grace, "elapsed={elapsed:?}");
         assert!(elapsed < Duration::from_secs(2), "elapsed={elapsed:?}");
+        // カスタムシンクへの通知は OS スレッドで行われ、戻った時点で届いている保証はない。
+        // 有界時間だけ待つ（`tests/diagnostics.rs` と同じ形）。
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while exceeded.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ShutdownGraceExceeded は有界時間内に届く"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(exceeded.load(Ordering::SeqCst), 1);
     }
 
     // `configure_accepted_stream`（イシュー #587）の単体テスト。実
