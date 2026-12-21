@@ -1050,7 +1050,24 @@ RFC に合わせ、差分 fuzz の許可リストとシードを追随させた�
    `Response::serialize_into_for_version`・`Response::omits_content`・チャンク数の上限の設定（`Server::max_chunk_count` など）だけ。
    チャンク数の上限の根拠は `docs/design/chunked-limits.md`
 
-### 4.29 記載例（#1430 / PR #1465、GraphQL の要求の Content-Type と variables を検査する）
+### 4.29 記載例（PR #1462、`Host` がない HTTP/1.1 の要求を 400 にする）
+
+RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉じるようにした。
+あわせて、差分 fuzz の許可リストに D19（`Host` がない HTTP/1.1 の要求）を足し、`Host` なしのシードを加えた。
+
+1. **対象 PR**: PR #1462（#1413）
+2. **E ファイルパス**:
+   - 実装（要求の検査）: `crates/http/src/request.rs`
+   - 差分ハーネスの許可リスト: `crates/core/src/conn_diff_allow.rs`
+   - fuzz の対象とシード（独立 workspace の中）: `crates/http/fuzz/fuzz_targets/connection_diff_independent.rs`・`crates/http/fuzz/corpus/connection_diff_independent/http11_missing_host`・`crates/http/fuzz/corpus/connection_diff_split/http11_missing_host`
+   - 変更履歴: `CHANGELOG.md`
+3. **閉じない理由**: 要求の検査は全プラグインが共有する HTTP コアの責務で、拡張点の側では直せない。
+   差分 fuzz の対象・許可リスト・シードは、パーサの受け付ける形が変わると同じ PR で直さないと CI が落ちる。
+   fuzz の対象とシードは独立 workspace の中にあり、分類 A〜D の glob に含まれない
+4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API の追加はない。
+   既存のテスト・サンプル・テンプレート・計測・シードへの `Host` の追加は、先行の PR #1463・#1464・#1469 で済ませた
+
+### 4.30 記載例（#1430 / PR #1465、GraphQL の要求の Content-Type と variables を検査する）
 
 `crates/plugin-graphql` が `application/json` 以外の要求を 415 にし、オブジェクトでも `null` でもない `variables` を 400 にする
 ようにした。利用者向けの記述と example の要求に `Content-Type` を付けた。

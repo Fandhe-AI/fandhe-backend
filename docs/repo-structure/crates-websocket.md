@@ -257,4 +257,6 @@
 │   │                                    # `tests/send_timeout_e2e.rs`）。
 │   │                                    # 相手の Close への応答と、エラー時の Close（1002・1007・1011）は
 │   │                                    # #1403、統合テストは `tests/close_frames_e2e.rs`。
+│   │                                    # サブプロトコルは `WebSocketConfig::with_subprotocols`（#1431、
+│   │                                    # 統合テストは `tests/subprotocol_e2e.rs`）。
 ```

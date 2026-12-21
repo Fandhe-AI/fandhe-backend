@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -280,7 +281,8 @@ class Slices(unittest.TestCase):
         for mutate, what in ((lambda c, s: c[1]["args"].update(duration_s=30), "args"), (lambda c, s: c[1]["args"].update(runs=5), "args"),
                              (lambda c, s: c[1].update(commit="b" * 40), "commit"), (lambda c, s: c[1].update(machine_type="c4-standard-8"), "machine_type"),
                              (lambda c, s: s[1].update(cpus="3,4"), "cpus"), (lambda c, s: s[1].update(nproc=4), "nproc"),
-                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base")):
+                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base"),
+                             (lambda c, s: s[1].update(bench_listen_backlog="128"), "bench_listen_backlog")):
             c, s = slice_metas()
             mutate(c, s)
             with self.assertRaises(b.Fail, msg=what) as cm:
@@ -336,6 +338,157 @@ class SpikeLimits(unittest.TestCase):
         self.assertFalse(b.build_server_setter_free(ok.replace(".handler(H)", ".handler(H).read_timeout(1)")))
         self.assertFalse(b.build_server_setter_free("fn other() {}\n"))
         self.assertTrue(b.build_server_setter_free((ROOT / "benches/spikes/per-core/src/handler.rs").read_text(encoding="utf-8")))
+
+
+class CoreBenchLimits(unittest.TestCase):
+    """#1440: 実物の core-bench.rs・limits.golden・server.rs で、上限判定が今の計測用サーバーに追随していることを確かめる。"""
+    SRC = (ROOT / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
+    GOLDEN = b.parse_golden((ROOT / "crates/core/tests/golden/limits.golden").read_text(encoding="utf-8"))
+    SERVER = (ROOT / "crates/core/src/server.rs").read_text(encoding="utf-8")
+    NON_LIMIT = {"handler", "middleware", "gate", "upgrade_handler", "interceptor", "diagnostics", "websocket", "graphql", "openapi", "openapi_with",
+                 "cors", "compression", "static_files", "tracing", "webrtc", "webrtc_proxy", "jwt", "csrf", "hub_wiring"}
+
+    def status(self, src=None, golden=None, gt="pass"):
+        return b.core_bench_limits_status(self.SRC if src is None else src, self.GOLDEN if golden is None else golden, gt)
+
+    def mutate(self, old, new):
+        self.assertIn(old, self.SRC)
+        return self.SRC.replace(old, new)
+
+    def test_real_core_bench_matches(self):
+        st, reason, calls = self.status()
+        self.assertEqual((st, reason), ("matched", None))
+        self.assertEqual([(c["method"], c["value"], c["ok"]) for c in calls], [("listen_backlog", 1024, True)])
+
+    def test_unmonitored_initializer_is_unresolvable(self):
+        """既定値の末尾だけ見ず、初期化式全体が BENCH_LISTEN_BACKLOG の読み取り形でなければ解けない（#1440 レビュー）。"""
+        env = 'std::env::var("BENCH_LISTEN_BACKLOG")\n        .ok()\n        .and_then(|v| v.parse::<u32>().ok())\n        .unwrap_or(1024)'
+        self.assertIn(env, self.SRC)
+        for repl in ("Some(128u32).unwrap_or(1024)", 'std::env::var("OTHER_BACKLOG").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1024)'):
+            st, reason, calls = self.status(self.mutate(env, repl))
+            self.assertEqual(st, "mismatched", repl)
+            self.assertIn("値に解けない", reason)
+            self.assertIsNone(calls[0]["value"])
+
+    def test_changed_settings_mismatch(self):
+        for old, new, want in ((".unwrap_or(1024)", ".unwrap_or(128)", "listen_backlog"), (".listen_backlog(backlog)", ".listen_backlog(64)", "listen_backlog"),
+                               (".listen_backlog(backlog)", ".listen_backlog(backlog).max_connections(1)", "max_connections"),
+                               ("let server = Server::new()", "let _x = Server::new();\n    let server = Server::new()", "Server")):
+            st, reason, _ = self.status(self.mutate(old, new))
+            self.assertEqual(st, "mismatched", new)
+            self.assertIn(want, reason)
+
+    def test_unresolvable_identifier_mismatch(self):
+        for pre in ("let backlog = backlog / 8;\n    ", "let backlog = 1;\n    ", "let mut backlog = backlog;\n    ", "backlog = 1;\n    ", "backlog += 1;\n    "):
+            st, reason, _ = self.status(self.mutate("let server = Server::new()", pre + "let server = Server::new()"))
+            self.assertEqual(st, "mismatched", pre)
+            self.assertIn("listen_backlog", reason)
+
+    def test_non_limit_iterator_methods_ignored(self):
+        st, reason, _ = self.status(self.mutate("let server = Server::new()", "let _m = [1].iter().max_by_key(|x| **x);\n    let _n = [1].iter().max_by(|a, b| a.cmp(b));\n    let server = Server::new()"))
+        self.assertEqual((st, reason), ("matched", None))
+
+    def test_golden_is_the_reference(self):
+        self.assertEqual(self.status(golden=dict(self.GOLDEN, listen_backlog=512))[0], "mismatched")
+        self.assertEqual(self.status(self.mutate(".listen_backlog(backlog)", ".listen_backlog(1024)"))[0], "matched")
+        self.assertEqual(self.status(gt="fail")[0], "mismatched")
+
+    def test_every_golden_key_is_detected(self):
+        for k in self.GOLDEN:
+            name = k[:-3] if k.endswith("_ms") else k
+            st, reason, _ = self.status(self.mutate(".listen_backlog(backlog)", ".listen_backlog(backlog).%s(1)" % name))
+            self.assertEqual(st, "mismatched", k)
+            self.assertIn(name, reason)
+
+    def test_every_server_setter_is_detected_or_allowed(self):
+        names = set(re.findall(r"pub fn ([a-z_0-9]+)\(mut self", self.SERVER))
+        self.assertIn("listen_backlog", names)
+        for n in sorted(names - self.NON_LIMIT):
+            self.assertTrue(b.limit_setter_calls("Server::new().%s(1)" % n, self.GOLDEN), n)
+
+    def test_no_prefix_confusion(self):
+        c = b.limit_setter_calls("s.read_timeout_resets_at_first_byte(false);", self.GOLDEN)
+        self.assertEqual([(x["method"], x["ok"]) for x in c], [("read_timeout_resets_at_first_byte", True)])
+        c = b.limit_setter_calls("s\n    .read_timeout\n    (\n 30000)", self.GOLDEN)
+        self.assertEqual([(x["method"], x["ok"]) for x in c], [("read_timeout", True)])
+
+    def test_shadowing_without_let_mismatch(self):
+        for new in ("(|backlog: u32| Server::new().handler(BenchHandler).listen_backlog(backlog))(1)",):
+            src = self.mutate("Server::new().handler(BenchHandler).listen_backlog(backlog)", new)
+            st, reason, _ = self.status(src)
+            self.assertEqual(st, "mismatched")
+            self.assertIn("listen_backlog", reason)
+        pre = "if let Some(backlog) = Some(1u32) { let _ = backlog; }\n    "
+        st, _, _ = self.status(self.mutate("let server = Server::new()", pre + "let server = Server::new()"))
+        self.assertEqual(st, "mismatched")
+
+    def test_base_tree_without_listen_backlog_in_golden(self):
+        golden = {k: v for k, v in self.GOLDEN.items() if k != "listen_backlog"}
+        base = "let server = Server::new().handler(BenchHandler);\n"
+        self.assertEqual(self.status(base, golden)[0], "matched")
+        self.assertEqual(self.status(base.replace("BenchHandler);", "BenchHandler).listen_backlog(1024);"), golden)[0], "mismatched")
+
+    def test_setter_check_cli(self):
+        gp = str(ROOT / "crates/core/tests/golden/limits.golden")
+        run = lambda *p: b.main(["setter-check", "--golden", gp, *p])  # noqa: E731
+        with tempfile.TemporaryDirectory() as d:
+            ok = Path(d) / "ok.rs"
+            ok.write_text(self.SRC, encoding="utf-8")
+            bad = Path(d) / "sub"
+            bad.mkdir()
+            (bad / "bad.rs").write_text(self.mutate(".unwrap_or(1024)", ".unwrap_or(1)"), encoding="utf-8")
+            with mock_stderr():
+                self.assertEqual(run(str(ROOT / "crates/core/examples/core-bench.rs"), str(ROOT / "benches/reject/src")), 0)
+                self.assertEqual(run(str(ok)), 0)
+                self.assertEqual(run(str(ok), d), 1)
+                self.assertEqual(run(str(Path(d) / "none")), 2)  # 異常は 2（不一致の 1 と区別する）
+
+    def test_cfg_test_non_mod_does_not_hide_later_setters(self):
+        src = "#[cfg(test)]\nuse foo::bar;\nfn main(){ Server::new().handler(H).max_connections(1); }\n#[cfg(test)]\nmod tests { fn t(){ x.max_connections(2); } }\n"
+        calls = b.limit_setter_calls(src, self.GOLDEN)
+        self.assertEqual([(c["method"], c["value"]) for c in calls], [("max_connections", 1)])
+        self.assertFalse(calls[0]["ok"])
+
+    def test_setter_check_symlinks(self):
+        import tempfile
+        run = lambda *p: b.cmd_setter_check(type("A", (), {"golden": str(ROOT / "crates/core/tests/golden/limits.golden"), "paths": list(p)}))
+        with tempfile.TemporaryDirectory() as d:
+            real = Path(d) / "real.rs"
+            real.write_text("fn main(){}", encoding="utf-8")
+            link = Path(d) / "link.rs"
+            link.symlink_to(real)
+            sub = Path(d) / "dir"
+            sub.mkdir()
+            (Path(d) / "elsewhere.rs").write_text(self.mutate(".unwrap_or(1024)", ".unwrap_or(1)"), encoding="utf-8")
+            (sub / "ok.rs").write_text("fn main(){}", encoding="utf-8")
+            (sub / "bad_link.rs").symlink_to(Path(d) / "elsewhere.rs")
+            with self.assertRaises(b.Fail):
+                run(str(link))
+            self.assertEqual(run(str(sub)), 0)  # 配下の symlink は飛ばす
+
+    def test_listen_backlog_override_is_recorded_in_targets(self):
+        def targets(ov):
+            smeta = {"impls": ["fandhe"], "parity": {}, **({"bench_listen_backlog": ov} if ov else {})}
+            bmeta = {"profile": {"name": "r", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "abort"},
+                     "impls": {"fandhe": {"version": "1", "source": "s", "lock_path": "l", "lock_sha256": "x", "limits": dict(self.GOLDEN), "limits_golden": {"status": "matched"}}}}
+            return b.impl_targets(smeta, bmeta)[0]
+        for ov in (None, "1024"):
+            self.assertEqual(targets(ov)["limits_golden"]["status"], "matched")
+        t = targets("128")
+        self.assertEqual((t["limits_golden"]["status"], t["limits"]["listen_backlog"]), ("mismatched", 128))
+        self.assertIn("BENCH_LISTEN_BACKLOG", t["limits_golden"]["reason"])
+        smeta = {"impls": ["fandhe"], "parity": {}, "bench_listen_backlog": "128"}
+        bmeta = {"profile": {"name": "r", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "abort"},
+                 "impls": {"fandhe": {"version": "1", "source": "s", "lock_path": "l", "lock_sha256": "x", "limits": dict(self.GOLDEN), "limits_golden": {"status": "mismatched", "reason": "元の理由"}}}}
+        self.assertIn("元の理由", b.impl_targets(smeta, bmeta)[0]["limits_golden"]["reason"])
+
+
+class mock_stderr:
+    def __enter__(self):
+        self.old, sys.stderr = sys.stderr, io.StringIO()
+
+    def __exit__(self, *a):
+        sys.stderr = self.old
 
 
 class Refs(unittest.TestCase):

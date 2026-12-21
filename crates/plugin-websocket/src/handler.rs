@@ -698,6 +698,7 @@ pub const MAX_CONTEXT_QUERY_BYTES: usize = 2048;
 /// - `query`: [`RequestHead::query`] の値をそのまま複製した非デコード文字列
 /// - `extensions`: ゲートが入れた検証結果の器。上記 5 項目とは異なりクライアント由来ではなく、
 ///   byte 上限の対象外（件数はゲート数で決まる）
+/// - `subprotocol`: 設定から選んだサーバー側の値（クライアントのバイト列ではない）。byte 上限の対象外
 ///
 /// `crate::handle_upgrade_with_peer_addr` が 101 応答送出成功後に一度だけ [`Self::from_head`] で
 /// 構築し、`Arc` として [`WsOpenContext`] / [`WsConnContext`] の双方へ共有する（2 回コピーしない）。
@@ -721,6 +722,9 @@ pub(crate) struct ConnRequestInfo {
     /// 入れる値の大きさに依存する（`docs/design/gate-request-extensions.md`
     /// 14.4）。ゲート未登録・未挿入なら空。
     extensions: RequestExtensions,
+    /// 101 応答で選んだサブプロトコル（イシュー #1431）。クライアント由来ではなく設定から選んだ
+    /// サーバー側の値の共有で、byte 上限の対象外。
+    subprotocol: Option<Arc<str>>,
 }
 
 impl ConnRequestInfo {
@@ -729,9 +733,14 @@ impl ConnRequestInfo {
     /// 上限（[`MAX_CONTEXT_HEADER_VALUE_BYTES`] / [`MAX_CONTEXT_QUERY_BYTES`]）
     /// を超える値は切り詰めずに `None` にする（フェイルクローズ、型 doc
     /// 参照）。ヘッダが存在しない・query が無い（`?` なし）場合も `None`。
-    pub(crate) fn from_head(head: &RequestHead, peer_addr: Option<SocketAddr>) -> Self {
+    pub(crate) fn from_head(
+        head: &RequestHead,
+        peer_addr: Option<SocketAddr>,
+        subprotocol: Option<Arc<str>>,
+    ) -> Self {
         Self {
             peer_addr,
+            subprotocol,
             host: bounded_header_value(head, "host"),
             origin: bounded_header_value(head, "origin"),
             user_agent: bounded_header_value(head, "user-agent"),
@@ -1073,6 +1082,59 @@ impl WsOpenContext {
         self.info.origin.as_deref()
     }
 
+    /// 101 応答で選ばれたサブプロトコルを返す（イシュー #1431）。
+    ///
+    /// `WebSocketConfig::with_subprotocols` の登録順で、クライアントの提示と最初に一致した値。
+    /// 未設定・提示なし・一致なしのときは `None`（接続は確立する）。一致を必須にするなら、ここが
+    /// `None` のとき `WsSender::close` で閉じる。クライアントが任意に提示できるため認可の根拠にしない。
+    ///
+    /// ```
+    /// use std::sync::{Arc, Mutex};
+    /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
+    /// use fandhe_backend_plugin_websocket::handler::{
+    ///     BoxFuture, WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
+    /// };
+    /// use fandhe_backend_plugin_websocket::{WebSocketConfig, handle_upgrade_with_peer_addr};
+    ///
+    /// struct H(Arc<Mutex<Option<String>>>);
+    /// impl WsMessageHandler for H {
+    ///     fn name(&self) -> &'static str { "h" }
+    ///     fn on_message(&self, _m: WsMessage) -> BoxFuture<'_, Result<WsOutcome, WsHandlerError>> {
+    ///         Box::pin(async { Ok(WsOutcome::Reply(Vec::new())) })
+    ///     }
+    ///     fn on_open(&self, ctx: WsOpenContext) {
+    ///         *self.0.lock().unwrap() = ctx.subprotocol().map(str::to_owned);
+    ///     }
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() {
+    /// let raw = b"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+    ///     Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\
+    ///     Sec-WebSocket-Protocol: chat.v1, chat.v2\r\n\r\n";
+    /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { panic!() };
+    /// let seen = Arc::new(Mutex::new(None));
+    /// let config = WebSocketConfig::default()
+    ///     .with_subprotocols(["chat.v2", "chat.v1"])
+    ///     .unwrap()
+    ///     .with_handler(H(seen.clone()));
+    /// let (server_side, mut client_side) = tokio::io::duplex(4096);
+    /// use tokio::io::AsyncWriteExt;
+    /// tokio::spawn(async move {
+    ///     client_side.write_all(&[0x88, 0x80, 0, 0, 0, 0]).await.unwrap();
+    /// });
+    /// let _ = handle_upgrade_with_peer_addr(
+    ///     server_side, &head, Vec::new(), &config, std::future::pending::<()>(), None,
+    /// )
+    /// .await;
+    /// assert_eq!(seen.lock().unwrap().as_deref(), Some("chat.v2"));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn subprotocol(&self) -> Option<&str> {
+        self.info.subprotocol.as_deref()
+    }
+
     /// `User-Agent` ヘッダの値を返す（イシュー #717）。検索意味論・上限・
     /// 切り詰めない契約は [`Self::host`] と同一（doc test も同所に集約、
     /// [`Self::host`] を参照）。クライアントの申告値であり偽装できるため、
@@ -1310,6 +1372,13 @@ impl WsConnContext {
     #[must_use]
     pub fn origin(&self) -> Option<&str> {
         self.info.origin.as_deref()
+    }
+
+    /// 101 応答で選ばれたサブプロトコルを返す（イシュー #1431）。契約は
+    /// [`WsOpenContext::subprotocol`] と同一。
+    #[must_use]
+    pub fn subprotocol(&self) -> Option<&str> {
+        self.info.subprotocol.as_deref()
     }
 
     /// `User-Agent` ヘッダの値を返す（イシュー #717）。契約は
@@ -3371,7 +3440,7 @@ mod tests {
               \r\n",
         );
         let addr: SocketAddr = "127.0.0.1:9000".parse().unwrap();
-        let info = ConnRequestInfo::from_head(&head, Some(addr));
+        let info = ConnRequestInfo::from_head(&head, Some(addr), None);
         assert_eq!(info.peer_addr, Some(addr));
         assert_eq!(info.host.as_deref(), Some("example.com"));
         assert_eq!(info.origin.as_deref(), Some("https://example.com"));
@@ -3383,7 +3452,7 @@ mod tests {
     #[tokio::test]
     async fn from_head_returns_none_for_absent_fields() {
         let head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
         assert!(info.extensions.is_empty());
         assert_eq!(info.peer_addr, None);
         assert_eq!(info.host.as_deref(), Some("h"));
@@ -3397,7 +3466,7 @@ mod tests {
     #[tokio::test]
     async fn from_head_query_only_separator_is_some_empty() {
         let head = head_from(b"GET /ws? HTTP/1.1\r\nHost: h\r\n\r\n");
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
         assert_eq!(info.query.as_deref(), Some(""));
     }
 
@@ -3407,7 +3476,7 @@ mod tests {
     async fn from_head_header_lookup_is_case_insensitive() {
         let head =
             head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\norigin: https://lower.example\r\n\r\n");
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
         assert_eq!(info.origin.as_deref(), Some("https://lower.example"));
     }
 
@@ -3419,7 +3488,7 @@ mod tests {
         let head = head_from(
             b"GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: http://a.example\r\nOrigin: http://b.example\r\n\r\n",
         );
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
         assert_eq!(info.origin.as_deref(), Some("http://a.example"));
     }
 
@@ -3433,12 +3502,12 @@ mod tests {
 
         let buf_at_limit = format!("GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: {at_limit}\r\n\r\n");
         let head_at_limit = head_from(buf_at_limit.as_bytes());
-        let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None);
+        let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None, None);
         assert_eq!(info_at_limit.origin.as_deref(), Some(at_limit.as_str()));
 
         let buf_over_limit = format!("GET /ws HTTP/1.1\r\nHost: h\r\nOrigin: {over_limit}\r\n\r\n");
         let head_over_limit = head_from(buf_over_limit.as_bytes());
-        let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None);
+        let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None, None);
         assert_eq!(
             info_over_limit.origin, None,
             "over-limit header value must become None, not be truncated"
@@ -3454,12 +3523,12 @@ mod tests {
 
         let buf_at_limit = format!("GET /ws?{at_limit} HTTP/1.1\r\nHost: h\r\n\r\n");
         let head_at_limit = head_from(buf_at_limit.as_bytes());
-        let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None);
+        let info_at_limit = ConnRequestInfo::from_head(&head_at_limit, None, None);
         assert_eq!(info_at_limit.query.as_deref(), Some(at_limit.as_str()));
 
         let buf_over_limit = format!("GET /ws?{over_limit} HTTP/1.1\r\nHost: h\r\n\r\n");
         let head_over_limit = head_from(buf_over_limit.as_bytes());
-        let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None);
+        let info_over_limit = ConnRequestInfo::from_head(&head_over_limit, None, None);
         assert_eq!(
             info_over_limit.query, None,
             "over-limit query must become None, not be truncated"
@@ -3484,7 +3553,7 @@ mod tests {
         }
         buf.push_str("\r\n");
         let head = head_from(buf.as_bytes());
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
 
         // 許可リストの Host のみ観測できる。
         assert_eq!(info.host.as_deref(), Some("example.com"));
@@ -3510,7 +3579,7 @@ mod tests {
               \r\n",
         );
         let addr: SocketAddr = "203.0.113.7:4000".parse().unwrap();
-        let info = Arc::new(ConnRequestInfo::from_head(&head, Some(addr)));
+        let info = Arc::new(ConnRequestInfo::from_head(&head, Some(addr), None));
 
         let (sender, _rx) = channel(DEFAULT_OUTBOUND_CAPACITY);
         let conn_id = WsConnId::next();
@@ -3543,7 +3612,7 @@ mod tests {
               \r\n",
         );
         let addr: SocketAddr = "198.51.100.9:5555".parse().unwrap();
-        let info = Arc::new(ConnRequestInfo::from_head(&head, Some(addr)));
+        let info = Arc::new(ConnRequestInfo::from_head(&head, Some(addr), None));
         let (sender, _rx) = channel(DEFAULT_OUTBOUND_CAPACITY);
         let ctx = WsConnContext::new(WsConnId::next(), sender, Vec::new(), info);
 
@@ -3584,7 +3653,7 @@ mod tests {
         head.extensions_mut()
             .insert(GateMarker("tenant-a"))
             .unwrap();
-        let info = ConnRequestInfo::from_head(&head, None);
+        let info = ConnRequestInfo::from_head(&head, None, None);
         assert_eq!(
             info.extensions.get::<GateMarker>().map(|m| m.0),
             Some("tenant-a")
@@ -3596,8 +3665,8 @@ mod tests {
         let mut head_a = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head_a.extensions_mut().insert(GateMarker("a")).unwrap();
         let head_b = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
-        let (open_a, _) = contexts_from(ConnRequestInfo::from_head(&head_a, None));
-        let (open_b, conn_b) = contexts_from(ConnRequestInfo::from_head(&head_b, None));
+        let (open_a, _) = contexts_from(ConnRequestInfo::from_head(&head_a, None, None));
+        let (open_b, conn_b) = contexts_from(ConnRequestInfo::from_head(&head_b, None, None));
         assert_eq!(
             open_a.extensions().get::<GateMarker>().map(|m| m.0),
             Some("a")
@@ -3610,7 +3679,7 @@ mod tests {
     async fn open_and_conn_context_share_same_extensions() {
         let mut head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         head.extensions_mut().insert(GateMarker("shared")).unwrap();
-        let (open_ctx, conn_ctx) = contexts_from(ConnRequestInfo::from_head(&head, None));
+        let (open_ctx, conn_ctx) = contexts_from(ConnRequestInfo::from_head(&head, None, None));
         let a = open_ctx.extensions().get_shared::<GateMarker>().unwrap();
         let b = conn_ctx.extensions().get_shared::<GateMarker>().unwrap();
         assert!(Arc::ptr_eq(&a, &b));
@@ -3624,7 +3693,7 @@ mod tests {
         head.extensions_mut()
             .insert(GateMarker("SECRET-CLAIM"))
             .unwrap();
-        let (open_ctx, conn_ctx) = contexts_from(ConnRequestInfo::from_head(&head, None));
+        let (open_ctx, conn_ctx) = contexts_from(ConnRequestInfo::from_head(&head, None, None));
         for dbg in [
             format!("{open_ctx:?}"),
             format!("{conn_ctx:?}"),

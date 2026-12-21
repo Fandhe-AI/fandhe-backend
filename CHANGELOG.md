@@ -15,6 +15,9 @@
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
+- `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
+  選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
+  未設定のとき（既定）と一致しないときはヘッダを付けず、従来と同じ応答です。
 
 ### Changed
 
@@ -24,6 +27,27 @@
   要求は 400 になります（オブジェクト・`null`・省略は従来どおり）。移行: クライアントに
   `Content-Type: application/json` を付け（curl は `-H 'Content-Type: application/json'`）、
   `variables` はオブジェクトで送ってください。別オリジンのブラウザから呼ぶ場合は CORS のプリフライトの配線が要ります（#1430）。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
+  `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
+  書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。
+  - 移行方法: 呼び出しに `?` または `.unwrap()` / `.expect()` を足してください。設定値が定数なら `.expect()` で足ります。
+  - 移行方法: これまで 0 を渡していた箇所（すぐに書き終わらない送信を待たずに閉じる使い方）は、短い正の値（例: 1 ミリ秒）にしてください。
+- `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
+  テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
+  バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-hub-wiring`: `ConsentError` / `OutboxError` を `#[non_exhaustive]` にし、
+  保存先の操作の失敗を表す `Storage` を追加しました（#1435）。両型に `Display` と `std::error::Error` も実装しました。
+  表示は固定文言で、接続情報などは含みません。インメモリ実装の動作と、判定できないときに共有しない規則は変わりません。
+  - 移行: 両型を網羅的に `match` している箇所は `_ =>` の腕を足してください。
+  - 移行: `ConsentError` に対する `match e {}` や、`Err` を省いた `let Ok(x) = store.is_granted(..);` は、`Err(_)` を同意なしとして扱う形に直してください。
+    `.unwrap()` / `.expect()` は、実装によっては panic しうるため `Err` を拒否として扱ってください。
+  - 移行: 保存先の失敗を独自のエラー型で扱っていた実装は、原因を機密を除いてログに記録してから `Err(ConsentError::Storage)` / `Err(OutboxError::Storage)` を返してください。
+    `is_granted` は `Ok(true)` を返さず、`list_for_org(None)` は今までどおり `Ok(vec![])` を返します。
+- **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
+  400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
+  HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
+  - 移行方法: 生のソケットで要求を送るクライアント・ヘルスチェック・試験の補助関数は、HTTP/1.1 の要求に `Host` を付けてください。
+    `parse_request_head` を直接呼ぶ試験の入力も同じです。curl・ブラウザ・hyper・reqwest・wrk・oha などの一般的なクライアントは自動で付けるため、変更は要りません。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュが満杯のときの追い出しを全件の走査から索引による処理に変え、
   容量を超えるトークンが流れてもミスごとの負荷が増えないようにしました（#1432）。
   追い出しの順（期限切れを先に、次に挿入順）と、期限切れ・鍵集合の差し替えの判定は変わりません。
@@ -44,10 +68,16 @@
 
 ### Fixed
 
+- `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
+  `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
+  ログを照合している場合は確かめてください。日本語などの文字・`%` 表記の出力と `exclude_paths` の照合は変わりません。
 - `fandhe-backend-core`: `max_connections` に `usize::MAX` など `Semaphore` の上限を超える値を渡すと `Server::bind` が panic していたのを直しました（#1419）。
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
 - `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
+- `fandhe-backend-plugin-compression`・`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-webrtc-proxy`: `Accept-Encoding`（と圧縮対象の `Content-Type` の判定）・`Connection` のトークン・上流応答のヘッダ名と `Content-Length` の値の前後から取り除くのを、空白とタブだけにしました（#1452、RFC 9110 5.6.3）。webrtc-proxy は上流応答に token でないヘッダ名があると無視せず拒否します。
+  U+00A0 などで囲んだ値は別の値として扱います。上流応答の `Content-Length` の値の前後に空白とタブ以外の文字（FF・単独の CR など）があると `ProxyError::UpstreamProtocol` になります。
+  `Accept-Encoding: gzip;<U+00A0>q=0` のようにパラメータに SP/HTAB 以外の非 ASCII・制御文字があるトークンは解釈不能として無視し、`*` へのフォールバックも止めます（拒否を受理へ反転させません）。
 
 ## [0.7.3] - 2026-12-21
 

@@ -124,6 +124,9 @@ pub trait ConsentStore: Send + Sync {
 }
 ```
 
+- `OutboxError` / `ConsentError` は `#[non_exhaustive]` で、保存先の失敗は `Storage` で返す。
+  表示は固定文言で、原因は実装側が機密を除いてログに記録する。原因を持たせないのは、
+  `Copy` / `Eq` を保ち、`Debug` から接続文字列などが漏れないようにするため
 - インメモリ実装（PoC-6 相当、`Mutex<Vec<...>>` / `Mutex<HashMap<...>>`）はテスト・スパイク
   用として `fandhe-backend-plugin-hub-wiring` 内に残す
 - PostgreSQL 実装は、利用側サービス（`micro-service-hub` の hub 基幹）または独立した
@@ -223,7 +226,7 @@ PoC-6 の不変条件（テナントコンテキスト欠落時は常に空集�
 - **クエリ規約**: `org_id: Option<&str>` が `None` の場合、`OutboxStore` 実装は
   **クエリを発行する前に**空集合を返す（PoC-6 の `MockDb::query_account` と同型の設計、
   データベースラウンドトリップ自体を発生させないことで RLS 設定ミスへの依存を減らす
-  二重の防御とする）
+  二重の防御とする）。保存先が使えないときも `Err` ではなく空集合を返す
 - **パラメータ化クエリの徹底（OWASP A03 対応）**: `Outbox` `payload`（JSON）・同意テーブル
   参照はプレースホルダ付きクエリ（`sqlx` のコンパイル時検証クエリ等）または型付き ORM 経由
   とし、文字列連結による SQL 構築を禁止する規約を明記する。実装フェーズのレビューで

@@ -13,7 +13,8 @@
 //!
 //! 1. [`matches()`] が `GET` + 設定パス + `Upgrade: websocket` を粗く判定し、一致した接続を [`handle_upgrade_with_peer_addr`] へ委譲する
 //! 2. RFC 6455 検証（`handshake::validate`）の失敗は 400/426。通過後、[`WebSocketConfig::with_handshake_check`] の
-//!    受理判定フック（[`WsHandshakeCheck`]）があれば 101 の前に一度だけ評価し、拒否なら upgrade しない
+//!    受理判定フック（[`WsHandshakeCheck`]）があれば 101 の前に一度だけ評価し、拒否なら upgrade しない。
+//!    通過後、[`WebSocketConfig::with_subprotocols`] の登録順で最初に一致したサブプロトコルを 101 に入れる
 //! 3. 101 送出後に `on_open` を一度だけ呼び `session::run_session` へ委ねる。受信アイドルが `idle_timeout`
 //!    （既定 60 秒）続くと正常な Close で切断し（DoS 対策）、`on_open` 済みなら `on_close` が必ず 1 回呼ばれる
 //! 4. コアのキャンセル `Future`（`handle_upgrade_with_peer_addr` 第 5 引数）の発火も close code 1001 の正常な Close で切断する
@@ -38,8 +39,9 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 pub use config::{
-    MAX_OUTBOUND_CAPACITY, MAX_READ_BUFFER_SIZE, MIN_READ_BUFFER_SIZE, OutboundCapacityError,
-    PingIntervalError, ReadBufferSizeError, WebSocketConfig,
+    MAX_OUTBOUND_CAPACITY, MAX_READ_BUFFER_SIZE, MAX_SUBPROTOCOL_BYTES, MAX_SUBPROTOCOLS,
+    MIN_READ_BUFFER_SIZE, OutboundCapacityError, PingIntervalError, ReadBufferSizeError,
+    SendTimeoutError, SubprotocolError, WebSocketConfig,
 };
 pub use error::WsError;
 pub use handler::BoxFuture;
@@ -268,13 +270,20 @@ where
         }
     }
 
+    // サブプロトコルは受理判定フック通過後に 1 回だけ選ぶ（RFC 6455 4.2.2、イシュー #1431）。
+    let subprotocol: Option<Arc<str>> = config
+        .subprotocols
+        .as_deref()
+        .and_then(|list| handshake::select_subprotocol(head, list))
+        .cloned();
+
     // 101 応答の書き込み自体も cancel と race させる。停滞した slow client
     // （書き込みバッファが埋まり `write_all` が進まない）に対しても有界時間
     // で解放できるようにするため（上記関数 doc「キャンセル」項を参照）。
     let cancelled_before_101 = write_racing_cancel(
         &mut stream,
         cancel.as_mut(),
-        &handshake::serialize_101(&validated.accept_key),
+        &handshake::serialize_101(&validated.accept_key, subprotocol.as_deref()),
     )
     .await?;
     if cancelled_before_101 {
@@ -315,7 +324,11 @@ where
     // 到達するのは 101 応答送出が成功した接続のみ（ハンドシェイク失敗・
     // 101 送出前キャンセルでは構築されないフェイルクローズ契約は `on_open`
     // と対称）。
-    let info = Arc::new(handler::ConnRequestInfo::from_head(head, peer_addr));
+    let info = Arc::new(handler::ConnRequestInfo::from_head(
+        head,
+        peer_addr,
+        subprotocol,
+    ));
     // `on_message_with_ctx` へ渡す `WsConnContext` は `on_open` の呼び出し前に
     // 構築する（`WsSender` のクローンを保持するため、セッション終了まで
     // outbound チャネルの送信側が閉じなくなる副作用がある。設計 5 節を参照）。

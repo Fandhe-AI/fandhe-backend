@@ -14,7 +14,7 @@
 |-----|------|------|
 | `parse_request_head(buf)` | fn | `&[u8]` からリクエストライン + ヘッダを解析する純関数。`Result<ParseOutcome, ParseError>` |
 | `ParseOutcome` | enum | `Complete { head, consumed }`（ヘッダ終端までの消費バイト数付き）/ `Incomplete`（追い読み後に再試行） |
-| `ParseError` | enum | `HeaderSectionTooLarge` / `TooManyHeaders` / `InvalidRequestLine` / `UnsupportedVersion` / `InvalidHeader`（`Host` の重複・不正な値を含む） |
+| `ParseError` | enum | `HeaderSectionTooLarge` / `TooManyHeaders` / `InvalidRequestLine` / `UnsupportedVersion` / `InvalidHeader`（`Host` の重複・不正な値・HTTP/1.1 での欠落を含む） |
 | `RequestHead` | struct | `method` / `target` / `version` は公開フィールド、ヘッダ列は非公開（アクセサ経由のみ） |
 | `RequestHead::header(name)` | method | 大小文字無視で先頭一致の 1 件を返す。同名複数時は最初のみ |
 | `RequestHead::headers()` | method | 全ヘッダを出現順に走査するイテレータ。重複検査は呼び出し元の責務 |
