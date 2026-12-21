@@ -29,6 +29,17 @@
   既定では 1 要求が枠を占有する上限が、約 30 秒から約 62 秒（待機・ヘッド 30 秒 + 本文 30 秒 + 読み捨て 2 秒）に延びます。
   どちらも `max_connection_lifetime`（既定 300 秒）で丸めます。
   `read_timeout` を既定より短くして本文を含む 1 要求の占有を絞っていた場合は、`body_read_timeout` も合わせて設定してください。
+- `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
+  テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
+  バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-hub-wiring`: `ConsentError` / `OutboxError` を `#[non_exhaustive]` にし、
+  保存先の操作の失敗を表す `Storage` を追加しました（#1435）。両型に `Display` と `std::error::Error` も実装しました。
+  表示は固定文言で、接続情報などは含みません。インメモリ実装の動作と、判定できないときに共有しない規則は変わりません。
+  - 移行: 両型を網羅的に `match` している箇所は `_ =>` の腕を足してください。
+  - 移行: `ConsentError` に対する `match e {}` や、`Err` を省いた `let Ok(x) = store.is_granted(..);` は、`Err(_)` を同意なしとして扱う形に直してください。
+    `.unwrap()` / `.expect()` は、実装によっては panic しうるため `Err` を拒否として扱ってください。
+  - 移行: 保存先の失敗を独自のエラー型で扱っていた実装は、原因を機密を除いてログに記録してから `Err(ConsentError::Storage)` / `Err(OutboxError::Storage)` を返してください。
+    `is_granted` は `Ok(true)` を返さず、`list_for_org(None)` は今までどおり `Ok(vec![])` を返します。
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
