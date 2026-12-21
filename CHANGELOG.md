@@ -29,6 +29,11 @@
     `.unwrap()` / `.expect()` は、実装によっては panic しうるため `Err` を拒否として扱ってください。
   - 移行: 保存先の失敗を独自のエラー型で扱っていた実装は、原因を機密を除いてログに記録してから `Err(ConsentError::Storage)` / `Err(OutboxError::Storage)` を返してください。
     `is_granted` は `Ok(true)` を返さず、`list_for_org(None)` は今までどおり `Ok(vec![])` を返します。
+- **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
+  400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
+  HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
+  - 移行方法: 生のソケットで要求を送るクライアント・ヘルスチェック・試験の補助関数は、HTTP/1.1 の要求に `Host` を付けてください。
+    `parse_request_head` を直接呼ぶ試験の入力も同じです。curl・ブラウザ・hyper・reqwest・wrk・oha などの一般的なクライアントは自動で付けるため、変更は要りません。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュが満杯のときの追い出しを全件の走査から索引による処理に変え、
   容量を超えるトークンが流れてもミスごとの負荷が増えないようにしました（#1432）。
   追い出しの順（期限切れを先に、次に挿入順）と、期限切れ・鍵集合の差し替えの判定は変わりません。

@@ -310,7 +310,7 @@ pub trait Handler: Send + Sync {
     ///
     /// let handler = StreamingHandler;
     /// let ParseOutcome::Complete { head, .. } =
-    ///     fandhe_backend_http::request::parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
+    ///     fandhe_backend_http::request::parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
     /// else {
     ///     panic!("expected complete head");
     /// };
@@ -3656,7 +3656,11 @@ mod tests {
     #[tokio::test]
     async fn no_handler_registered_returns_404() {
         let server = Server::new();
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -3668,7 +3672,11 @@ mod tests {
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.ends_with("hi"));
     }
@@ -3683,7 +3691,11 @@ mod tests {
         });
         let server = Server::new().handler(router);
 
-        let ok = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let ok = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(ok.contains("Content-Length: 4\r\n"));
         assert!(ok.contains("Connection: close\r\n"));
@@ -3691,14 +3703,17 @@ mod tests {
 
         let missing = roundtrip(
             &server,
-            b"GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /missing HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));
         assert!(missing.contains("Content-Length: 0\r\n"));
 
-        let wrong_method =
-            roundtrip(&server, b"POST / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let wrong_method = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(wrong_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
         assert!(wrong_method.contains("Content-Length: 0\r\n"));
         // TASK-177 / #177: 405 ワイヤ応答に登録済み method の Allow ヘッダが
@@ -3722,7 +3737,7 @@ mod tests {
 
         let ok = roundtrip(
             &server,
-            b"GET /hello/alice HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /hello/alice HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3748,7 +3763,11 @@ mod tests {
         }
 
         let server = Server::new().middleware(MwProxy(Arc::clone(&mw)));
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         let events = mw.events.lock().unwrap();
         assert_eq!(*events, vec!["on_request", "on_response"]);
@@ -3757,7 +3776,11 @@ mod tests {
     #[tokio::test]
     async fn gate_rejects_missing_authorization_with_401() {
         let server = Server::new().gate(RequireAuthGate);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
         assert!(response.ends_with("unauthorized"));
     }
@@ -3772,7 +3795,7 @@ mod tests {
         let server = Server::new().gate(RequireAuthGate).handler(handler);
         let response = roundtrip(
             &server,
-            b"GET / HTTP/1.1\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3783,7 +3806,11 @@ mod tests {
         let server = Server::new()
             .gate(AlwaysRejectGate(403))
             .gate(AlwaysRejectGate(401));
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"));
     }
 
@@ -3794,7 +3821,11 @@ mod tests {
         // 出力され、`Content-Length` / `Connection` はコア（`serialize`）
         // 管理のままであることを固定する。
         let server = Server::new().gate(RateLimitGate);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 429 Too Many Requests\r\n"));
         assert!(response.contains("Retry-After: 30\r\n"));
         assert!(response.contains("Content-Type: application/json\r\n"));
@@ -3811,7 +3842,11 @@ mod tests {
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().gate(AllowAllGate).handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     }
 
@@ -3827,7 +3862,7 @@ mod tests {
             .handler(handler);
         let response = roundtrip(
             &server,
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。Date を除いた応答全体が一致する。
@@ -3847,7 +3882,11 @@ mod tests {
         let server = Server::new()
             .upgrade_handler(WebSocketUpgrade)
             .handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     }
 
@@ -3865,7 +3904,7 @@ mod tests {
             .handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         assert_eq!(
@@ -3888,7 +3927,7 @@ mod tests {
         let server = Server::new().handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3912,7 +3951,7 @@ mod tests {
 
         let write_task = tokio::spawn(async move {
             client
-                .write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -3948,9 +3987,9 @@ mod tests {
             // 3 リクエストとも keep-alive を要求するが、上限は 2 件。
             client
                 .write_all(
-                    b"GET /a HTTP/1.1\r\n\r\n\
-GET /b HTTP/1.1\r\n\r\n\
-GET /c HTTP/1.1\r\n\r\n",
+                    b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n\
+GET /b HTTP/1.1\r\nHost: h\r\n\r\n\
+GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
                 )
                 .await
                 .unwrap();
@@ -3988,7 +4027,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let write_task = tokio::spawn(async move {
             // 2 リクエストとも keep-alive を要求するが、サーバ側で無効化済み。
             client
-                .write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
+                .write_all(b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -4024,7 +4063,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let write_task = tokio::spawn(async move {
             // 生存期間 0 のため handle_connection 側が読み取り前に接続を
             // 閉じている可能性があり、write が失敗しても構わない（無視する）。
-            let _ = client.write_all(b"GET / HTTP/1.1\r\n\r\n").await;
+            let _ = client.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
             let mut out = Vec::new();
             let _ = client.read_to_end(&mut out).await;
             out
@@ -4233,7 +4272,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // reset 漏れを確実に検出する）。
             for _ in 0..2 {
                 client
-                    .write_all(b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n")
+                    .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n")
                     .await
                     .unwrap();
                 tokio::time::sleep(Duration::from_millis(700)).await;
@@ -4241,7 +4280,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // 3 リクエスト目は Connection: close で送り、サーバ側ループを
             // 正常終了させる。
             client
-                .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             client.shutdown().await.unwrap();
@@ -4262,7 +4301,7 @@ GET /c HTTP/1.1\r\n\r\n",
         );
     }
 
-    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
+    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n";
 
     fn ok_server(read_timeout: Duration) -> Server {
         Server::new()
@@ -4304,7 +4343,10 @@ GET /c HTTP/1.1\r\n\r\n",
         let client_task = tokio::spawn(async move {
             client.write_all(KEEP_ALIVE_REQ).await.unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
-            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n")
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
             client
                 .write_all(b"Connection: close\r\n\r\n")
@@ -4443,7 +4485,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let client_task = tokio::spawn(async move {
             client
-                .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -4479,7 +4521,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // read_timeout(1s) の 70% 経過後（700ms）に送信する。
             tokio::time::sleep(Duration::from_millis(700)).await;
             client
-                .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             client.shutdown().await.unwrap();
@@ -4554,14 +4596,14 @@ GET /c HTTP/1.1\r\n\r\n",
     #[tokio::test]
     async fn invalid_request_line_returns_400() {
         let server = Server::new();
-        let response = roundtrip(&server, b"G@T / HTTP/1.1\r\n\r\n").await;
+        let response = roundtrip(&server, b"G@T / HTTP/1.1\r\nHost: h\r\n\r\n").await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     }
 
     #[tokio::test]
     async fn too_many_headers_returns_431() {
         let server = Server::new();
-        let mut request = b"GET / HTTP/1.1\r\n".to_vec();
+        let mut request = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
         for i in 0..200 {
             request.extend_from_slice(format!("X-{i}: v\r\n").as_bytes());
         }
@@ -4655,7 +4697,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 999999999999\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4667,7 +4709,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
@@ -4682,7 +4724,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -4694,7 +4736,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
@@ -4705,7 +4747,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
@@ -4717,7 +4759,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let server = Server::new();
         let request = format!(
-            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n",
+            "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n",
             MAX_BODY_BYTES + 1
         );
         let response = roundtrip(&server, request.as_bytes()).await;
@@ -4731,7 +4773,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().max_body_bytes(4);
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcde",
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nabcde",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4743,8 +4785,11 @@ GET /c HTTP/1.1\r\n\r\n",
         // ハンドラの 404）まで進む（body_too_large_returns_413 との対で境界を
         // 固定する）。
         let server = Server::new().max_body_bytes(4);
-        let response =
-            roundtrip(&server, b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd").await;
+        let response = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -4755,7 +4800,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().max_body_bytes(4);
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4766,11 +4811,15 @@ GET /c HTTP/1.1\r\n\r\n",
         // `0` は「body を持つリクエストを一律拒否する」設定として許容される
         // （フェイルクローズ方向。doc comment の明記事項を固定する）。
         let server = Server::new().max_body_bytes(0);
-        let response = roundtrip(&server, b"POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx").await;
+        let response = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n\r\nx",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
 
         let server = Server::new().max_body_bytes(0);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\n\r\n").await;
+        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -4783,7 +4832,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let server = Server::new();
         let request = format!(
-            "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             MAX_BODY_BYTES + 1
         );
         let response = roundtrip(&server, request.as_bytes()).await;
@@ -4823,7 +4872,7 @@ GET /c HTTP/1.1\r\n\r\n",
         // accept ループがまだこの接続を受理していないはずで、応答は来ない。
         let mut client2 = TcpStream::connect(addr).await.unwrap();
         client2
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         let mut probe = [0u8; 1];
@@ -4863,7 +4912,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let mut client = TcpStream::connect(addr).await.unwrap();
         let client_local_addr = client.local_addr().unwrap();
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         let mut out = Vec::new();
@@ -4889,7 +4938,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let (mut client, server_stream) = tokio::io::duplex(8192);
         use tokio::io::AsyncWriteExt as _;
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         client.shutdown().await.unwrap();
@@ -4914,7 +4963,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let (mut client, server_stream) = tokio::io::duplex(8192);
         use tokio::io::AsyncWriteExt as _;
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         client.shutdown().await.unwrap();
@@ -5017,7 +5066,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"foo", b"bar"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("Transfer-Encoding: chunked\r\n"));
@@ -5040,7 +5093,11 @@ GET /c HTTP/1.1\r\n\r\n",
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.contains("Content-Length: 2\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
     }
@@ -5053,8 +5110,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"partial"],
         };
         let server = Server::new().handler(handler);
-        let response =
-            roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("7\r\npartial\r\n"));
@@ -5075,7 +5135,7 @@ GET /c HTTP/1.1\r\n\r\n",
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         client
-            .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
 
@@ -5107,7 +5167,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"leaked"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
@@ -5136,7 +5200,7 @@ GET /c HTTP/1.1\r\n\r\n",
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         client
-            .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
 
@@ -5236,7 +5300,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
 
@@ -5275,7 +5339,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(MwProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         let events = mw.events.lock().unwrap();
         assert_eq!(
@@ -5384,7 +5452,11 @@ GET /c HTTP/1.1\r\n\r\n",
                 name: "add-header",
                 header: ("X-Mapped", "1"),
             });
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("X-Mapped: 1\r\n"));
@@ -5407,7 +5479,11 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new()
             .handler(handler)
             .interceptor(BodyInjectingInterceptor);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(!response.contains("INJECTED"));
         assert!(response.contains("a\r\nreal-chunk\r\n"));
@@ -5426,7 +5502,11 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new()
             .handler(handler)
             .interceptor(RewriteToNoContentInterceptor);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
@@ -5470,7 +5550,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"foo", b"bar"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("Transfer-Encoding: chunked\r\n"));
@@ -5829,7 +5913,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![200]);
     }
@@ -5843,7 +5931,11 @@ GET /c HTTP/1.1\r\n\r\n",
         });
         let server = Server::new().middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![404]);
     }
@@ -5859,7 +5951,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .gate(RequireAuthGate)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![401]);
     }
@@ -5891,7 +5987,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .interceptor(RewriteTo418)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![418]);
     }
@@ -5912,7 +6012,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![201]);
     }
@@ -5954,7 +6058,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![204]);
     }
@@ -5975,7 +6083,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         assert!(
             mw.statuses.lock().unwrap().is_empty(),
