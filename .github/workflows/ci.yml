@@ -382,9 +382,8 @@ jobs:
         run: cargo test --doc --workspace --all-features
 
       # #1437: --all-features では cfg で除外される feature 無効時の境界テスト（8 本）を実行し、
-      # 各テストバイナリが 1 件以上走ったことを検査する。
+      # 各テストバイナリが 1 件以上走ったことを検査する。変更パスによる省略はしない（AGENTS.md の省略例外の対象外）。
       - name: core-no-default-features-test.sh（fandhe-backend-core --no-default-features のテストと無効構成 8 本の実行確認）
-        if: steps.paths.outputs.run != 'false'
         shell: bash
         timeout-minutes: 15
         run: bash scripts/core-no-default-features-test.sh
