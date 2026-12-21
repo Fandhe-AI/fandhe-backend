@@ -361,7 +361,9 @@ async fn slow_reader_within_the_limit_receives_everything() {
 
 #[tokio::test(start_paused = true)]
 async fn send_timeout_is_configurable() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(5));
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::from_secs(5))
+        .unwrap();
     let session = Session::start(config, OnMessage::Reply).await;
     let started = Instant::now();
     session.sender().send(large()).await.unwrap();
@@ -370,10 +372,12 @@ async fn send_timeout_is_configurable() {
     assert_about(started.elapsed(), Duration::from_secs(5));
 }
 
-/// `Duration::ZERO` でも、すぐ終わる返信と Pong は届く。待ちになる送信は `SendTimeout` で終わる。
+/// 極小の上限でも、すぐ終わる返信と Pong は届く。待ちになる送信は `SendTimeout` で終わる。
 #[tokio::test(start_paused = true)]
-async fn zero_send_timeout_only_affects_sends_that_wait() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::ZERO);
+async fn tiny_send_timeout_only_affects_sends_that_wait() {
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::from_nanos(1))
+        .unwrap();
     let mut session = Session::start(config, OnMessage::Echo).await;
     session.peer.write_all(&frame(TEXT, b"hi")).await.unwrap();
     session.peer.write_all(&frame(PING, b"p")).await.unwrap();
@@ -392,7 +396,9 @@ async fn zero_send_timeout_only_affects_sends_that_wait() {
 /// `Duration::MAX` は panic せず、1 日待っても打ち切らない。
 #[tokio::test(start_paused = true)]
 async fn max_send_timeout_does_not_panic_or_fire() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::MAX);
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::MAX)
+        .unwrap();
     let session = Session::start(config, OnMessage::Reply).await;
     session.sender().send(large()).await.unwrap();
     tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
@@ -404,7 +410,9 @@ async fn max_send_timeout_does_not_panic_or_fire() {
 async fn max_limits_work_on_a_real_clock() {
     let hour = Duration::from_secs(3600);
     for config in [
-        WebSocketConfig::default().with_send_timeout(Duration::MAX),
+        WebSocketConfig::default()
+            .with_send_timeout(Duration::MAX)
+            .unwrap(),
         WebSocketConfig::default()
             .with_ping_interval(hour, Duration::MAX)
             .unwrap(),
@@ -436,6 +444,7 @@ async fn push_before_sender_close_is_bounded_by_the_earlier_limit() {
     ] {
         let config = WebSocketConfig::default()
             .with_send_timeout(send_timeout)
+            .unwrap()
             .with_close_grace(close_grace);
 
         let session = Session::start(config.clone(), OnMessage::Reply).await;
@@ -461,6 +470,7 @@ async fn drain_after_handler_end_is_bounded_by_close_grace_only() {
     let close_grace = Duration::from_secs(8);
     let config = WebSocketConfig::default()
         .with_send_timeout(Duration::from_secs(2))
+        .unwrap()
         .with_close_grace(close_grace);
     for (on_message, expected) in [
         (OnMessage::PushAndClose, CloseReason::HandlerClose),
@@ -487,12 +497,14 @@ async fn pong_timeout_takes_precedence_when_ping_is_configured() {
     let configs = [
         WebSocketConfig::default()
             .with_send_timeout(send_timeout)
+            .unwrap()
             .with_ping_interval(interval, pong_timeout)
             .unwrap(),
         WebSocketConfig::default()
             .with_ping_interval(interval, pong_timeout)
             .unwrap()
-            .with_send_timeout(send_timeout),
+            .with_send_timeout(send_timeout)
+            .unwrap(),
     ];
     for config in configs {
         let session = Session::start(config.clone(), OnMessage::Reply).await;

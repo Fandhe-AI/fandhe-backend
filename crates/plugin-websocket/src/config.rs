@@ -401,6 +401,27 @@ impl fmt::Display for PingIntervalError {
 
 impl std::error::Error for PingIntervalError {}
 
+/// [`WebSocketConfig::with_send_timeout`] が返す構築時検証エラー（イシュー #1454）。
+/// `PingIntervalError` と同一方針（`#[non_exhaustive]`・panic しない fail-closed 契約）。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendTimeoutError {
+    /// `send_timeout` に `Duration::ZERO` を指定した。書き込みが待ちに入った瞬間に
+    /// 全接続が切断される誤設定になるため構築時に拒否する。
+    Zero,
+}
+
+impl fmt::Display for SendTimeoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let msg = match self {
+            Self::Zero => "websocket send timeout must not be zero",
+        };
+        write!(f, "{msg}")
+    }
+}
+
+impl std::error::Error for SendTimeoutError {}
+
 impl WebSocketConfig {
     /// アップグレード対象パスを指定した設定を作る（他フィールドは既定値）。
     ///
@@ -835,24 +856,36 @@ impl WebSocketConfig {
     /// - Close フレーム自体の送信・相手の Close への応答と、ハンドラが `WsOutcome::Close`・`Err` を返した後の送信キューの排出には、
     ///   本設定を使わない。上限は [`close_grace`][Self::close_grace] だけになる。
     ///
-    /// `Duration::ZERO` は「すぐに書き終わらない送信を待たずに閉じる」、`Duration::MAX` は「事実上の無制限」になる。
+    /// `Duration::MAX` は「事実上の無制限」になる。
+    ///
+    /// # Errors
+    ///
+    /// `send_timeout` が `Duration::ZERO` なら [`SendTimeoutError::Zero`] を返す（fail-closed）。
+    /// 書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぐ。
+    /// [`with_ping_interval`][Self::with_ping_interval] の 0 の拒否と同じ方針。
     ///
     /// # Examples
     ///
     /// ```
     /// use std::time::Duration;
-    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
+    /// use fandhe_backend_plugin_websocket::{SendTimeoutError, WebSocketConfig};
     ///
     /// assert_eq!(WebSocketConfig::default().send_timeout(), Duration::from_secs(120));
     ///
     /// // 16 MiB のメッセージを 1 Mbit/s の回線へ送る（約 134 秒）。
-    /// let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(180));
+    /// let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(180)).unwrap();
     /// assert_eq!(config.send_timeout(), Duration::from_secs(180));
+    ///
+    /// // 0 は構築時に拒否する。
+    /// let err = WebSocketConfig::default().with_send_timeout(Duration::ZERO).unwrap_err();
+    /// assert_eq!(err, SendTimeoutError::Zero);
     /// ```
-    #[must_use]
-    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Self {
+    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Result<Self, SendTimeoutError> {
+        if send_timeout == Duration::ZERO {
+            return Err(SendTimeoutError::Zero);
+        }
         self.send_timeout = send_timeout;
-        self
+        Ok(self)
     }
 
     /// [`with_send_timeout`][Self::with_send_timeout] の現在の設定値。
@@ -1174,8 +1207,38 @@ mod tests {
 
     #[test]
     fn debug_includes_send_timeout() {
-        let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(7));
+        let config = WebSocketConfig::default()
+            .with_send_timeout(Duration::from_secs(7))
+            .unwrap();
         assert!(format!("{config:?}").contains("send_timeout: 7s"));
+    }
+
+    #[test]
+    fn with_send_timeout_rejects_zero() {
+        let err = WebSocketConfig::default()
+            .with_send_timeout(Duration::ZERO)
+            .unwrap_err();
+        assert_eq!(err, SendTimeoutError::Zero);
+    }
+
+    #[test]
+    fn with_send_timeout_accepts_nonzero() {
+        for d in [
+            Duration::from_nanos(1),
+            Duration::from_secs(180),
+            Duration::MAX,
+        ] {
+            let config = WebSocketConfig::default().with_send_timeout(d).unwrap();
+            assert_eq!(config.send_timeout(), d);
+        }
+    }
+
+    #[test]
+    fn send_timeout_error_display_is_fixed_text() {
+        assert_eq!(
+            SendTimeoutError::Zero.to_string(),
+            "websocket send timeout must not be zero"
+        );
     }
 
     #[test]
