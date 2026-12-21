@@ -108,7 +108,7 @@ Cookie で認証する構成では、`CsrfGate` を登録してください（�
 届きます。`Router` に同じパスのルートがないと `404` になるので、「cors」の節の配線に
 加えて `POST /graphql` を登録してください。
 
-```rust,ignore
+```rust,no_run
 // プリフライトに応答するための登録。POST は先に GraphQL プラグインが処理する
 let router = router.route("POST", "/graphql", |_head, _body| Response::empty(404));
 ```
@@ -119,7 +119,7 @@ WebRTC シグナリングを別プロセスに切り出すプロキシ型プラ�
 runnable example は本ガイド整備時点では未整備です（[8 章「スコープ外」](#スコープ外)
 を参照）。有効化・登録手順は次の最小コード断片のとおりです。
 
-```rust,ignore
+```rust,no_run
 let server = Server::new()
     .handler(router)
     .webrtc_proxy(fandhe_backend_plugin_webrtc_proxy::ProxyConfig::default());
@@ -253,7 +253,7 @@ curl -si localhost:3004/todos -H 'Origin: https://evil.example'
 `exempt_cors_preflight()` を呼ぶと、プリフライトだけを認証の対象外にできます（既定は無効。
 0.7.0 以降）。`TenantGate` にも同じメソッドがあります。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Server;
 use fandhe_backend_core::plugin_cors::preflight_response;
 
@@ -421,7 +421,7 @@ let config = StaticFilesConfig::builder("/static", "./public")
 cargo add fandhe-backend-plugin-jwt
 ```
 
-```rust,ignore
+```rust,no_run
 use std::time::Duration;
 
 use fandhe_backend_core::Server;
@@ -472,7 +472,7 @@ Cookie で認証する画面向けに、状態を変える要求の送信元を 
 cargo add fandhe-backend-plugin-csrf
 ```
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Server;
 use fandhe_backend_plugin_csrf::CsrfGate;
 
@@ -494,7 +494,7 @@ let server = Server::new().handler(router).gate(csrf);
 Cookie を付けうるため、Cookie で認証する WebSocket では `with_handshake_check` で `Origin` を検査します
 （`websocket` feature が必要です）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::plugin_websocket::{WebSocketConfig, WsHandshakeContext};
 use fandhe_backend_http::response::Response;
 

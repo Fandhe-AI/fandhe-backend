@@ -60,13 +60,12 @@ fandhe-backend-plugin-hub-wiring = { version = "...", features = ["dpop"] }
 
 ## 配線
 
-> **このコードは説明用で、コンパイル検証の対象外です。** フレームワーク側の API の呼び出し方は
-> rustdoc の doc test（`JwtAuthenticatorBuilder::dpop`、`TenantGateConfig::from_authenticator`）が
-> 「正」です。
+> 以下のコードはコンパイル検査の対象です。API の呼び出し形は rustdoc の doc test（`JwtAuthenticatorBuilder::dpop`、
+> `TenantGateConfig::from_authenticator`）も「正」です。
 
 plugin-jwt を直接使う場合:
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_plugin_jwt::dpop::{DpopConfig, DpopMode, IatWindow, PublicOrigin};
 use fandhe_backend_plugin_jwt::{Algorithm, AllowedAlgorithms, JwtAuthenticator, JwtGate, NoExtraClaims};
 
@@ -86,7 +85,7 @@ let gate = JwtGate::new(auth); // Server::gate(gate) で登録する
 
 hub 共通配線を使う場合は、DPoP を設定した認証器を `Authenticator::from_jwt` で包んで渡します。
 
-```rust,ignore
+```rust,no_run
 let auth = JwtAuthenticator::<HubClaims>::builder(keys, policy).dpop(cfg).build();
 let config = TenantGateConfig::from_authenticator(Authenticator::from_jwt(auth));
 ```

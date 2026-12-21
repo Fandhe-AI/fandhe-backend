@@ -81,14 +81,14 @@ use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
 use crate::body_read::ProgressReader;
-use crate::bounded_write::{DeadlineWriter, write_response};
+use crate::bounded_write::{DeadlineWriter, PeerWatch, write_response};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
 use crate::interceptor::Interceptor;
 use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
-use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
+use crate::workers::{Coordinator, ShutdownBacklog, SingleWorker, WorkerFailure, WorkerSet};
 
 /// 読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
@@ -217,17 +217,14 @@ const DEFAULT_LINGER_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// [`Server::shutdown_grace_period`] で行う。
 const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 
-/// rebind（イシュー #485）時に旧 listener の accept backlog から drain する
-/// 接続件数の上限（イシュー #501）。
+/// accept backlog に滞留した接続を回収する件数の上限（イシュー #501）。
 ///
-/// `rebind` は listener を差し替える直前に旧 listener を drop するため、
-/// kernel の accept backlog に滞留していた「3-way handshake 完了済みだが
-/// 未 `accept()`」の接続はサーブされず RST を受け取っていた
-/// （`docs/design/rebind.md` 6 節）。この上限は
-/// [`drain_listener_backlog`] が回収する件数を有界にし、攻撃者が旧
-/// アドレスへ接続を送り続けても rebind の完了通知を遅延させない
-/// （リソース枯渇 DoS 対策、`.claude/rules/security.md`）。
-const REBIND_BACKLOG_DRAIN_LIMIT: usize = 1024;
+/// rebind での旧 listener の drop 前と、最終 shutdown で listener を閉じる前の
+/// 両方で [`drain_listener_backlog`] が使う。滞留分を応答なしの切断にせず
+/// サーブするための回収で、件数を有界にして接続が届き続けても
+/// 完了通知や grace 期限を遅延させない（リソース上限の観点、
+/// `.claude/rules/security.md`）。詳細: `docs/design/rebind.md` 6 節。
+pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 
 /// リクエストに対する最終応答を生成する、コアが公開する既定ハンドラ拡張点。
 ///
@@ -284,6 +281,9 @@ pub trait Handler: Send + Sync {
     ///
     /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
     /// 接続の終了で示すため、切れた本文を相手は見分けられない。
+    ///
+    /// 次のチャンクを待つ間は相手の切断も見る。読み取りエラーはすぐ、EOF は 1 秒チャンクが来なければ応答を打ち切り、
+    /// producer の次の `send` / `finish` が `StreamClosed` になる（`docs/design/streaming-peer-close.md`）。
     ///
     /// SSE のように長く続ける応答では `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。
     ///
@@ -695,7 +695,7 @@ impl Server {
             keep_alive: self.keep_alive_enabled,
             shutdown_grace_period: self.shutdown_grace_period,
             write_timeout: DEFAULT_WRITE_TIMEOUT,
-            rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
+            rebind_backlog_drain_limit: BACKLOG_DRAIN_LIMIT,
             streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
             streaming_write_resets_on_progress: self.streaming_write_resets_on_progress,
         }
@@ -1878,22 +1878,23 @@ where
     .await
 }
 
-/// `rebind()` で旧 listener を drop する直前に、kernel の accept backlog に滞留していた
+/// `rebind()` と最終 shutdown で listener を drop する直前に、kernel の accept backlog に滞留していた
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
-/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれ、回収した接続は
+/// `run_until` の `Raced::Rebind` 分岐では listener 差し替えの**前**に呼ばれ、回収した接続は
 /// 旧世代として grace 付き drain の対象に合流する（`docs/design/rebind.md` 7 節）。
+/// 最終 shutdown では `Coordinator::shutdown` が呼び、現行世代として共通の grace 期限に従う。
 ///
 /// # 有界性（DoS 対策）
 ///
 /// 一切待たず、以下のいずれかで直ちに打ち切る:
-/// - `max`（[`REBIND_BACKLOG_DRAIN_LIMIT`]）件に達した
+/// - `max`（[`BACKLOG_DRAIN_LIMIT`]）件に達した
 /// - `connection_limit` の permit が枯渇した（`try_acquire_owned` 失敗。同時接続数上限を迂回しない
 ///   フェイルクローズ。滞留分は drain されず RST を受ける）
 /// - backlog が空、または accept がエラーを返した（unix の空判定は [`accept_bypassing_readiness`]）
 ///
 /// `Pending` 観測時の waker 登録は、直後に呼び出し元が `listener` を drop するため無害。
-async fn drain_listener_backlog(
+pub(crate) async fn drain_listener_backlog(
     listener: &TcpListener,
     connection_limit: &Arc<Semaphore>,
     max: usize,
@@ -2084,7 +2085,7 @@ impl BoundServer {
     /// [`BoundServer::rebind_handle`] を `run_until` 呼び出し前に取得すると、accept ループを止めずに
     /// listening アドレスを差し替えられる（設計は `docs/design/rebind.md`）。rebind コマンドは
     /// shutdown > rebind > accept の優先順位で受理され、旧世代の `shutdown_flag` を `true` にし、
-    /// accept backlog の滞留分を有界（`REBIND_BACKLOG_DRAIN_LIMIT` 件・`connection_limit` の permit
+    /// accept backlog の滞留分を有界（`BACKLOG_DRAIN_LIMIT` 件・`connection_limit` の permit
     /// ゲート内）に回収して旧世代としてサーブしたうえで listener を差し替える。旧世代のタスク一式は
     /// 背景タスクで `Server::shutdown_grace_period` を上限に drain する（超過分は強制クローズ。
     /// `run_until` はブロックしない）。bind 失敗は `run_until` の状態に影響しない
@@ -2226,6 +2227,7 @@ impl BoundServer {
         );
 
         let mut failed_worker: Option<usize> = None;
+        let mut backlog = ShutdownBacklog::Serve;
         loop {
             // 完了済みタスクを反復のたびに全件回収する。
             coordinator.reap();
@@ -2270,6 +2272,7 @@ impl BoundServer {
                     report_worker_stopped(&*server.diagnostics, failure.worker);
                     drop(rebind_rx.take());
                     failed_worker = Some(failure.worker);
+                    backlog = ShutdownBacklog::Discard;
                     break;
                 }
                 Raced::Shutdown => {
@@ -2293,7 +2296,7 @@ impl BoundServer {
                     for (stream, peer_addr, permit) in drain_listener_backlog(
                         &listener,
                         &connection_limit,
-                        REBIND_BACKLOG_DRAIN_LIMIT,
+                        BACKLOG_DRAIN_LIMIT,
                         &*server.diagnostics,
                     )
                     .await
@@ -2315,7 +2318,7 @@ impl BoundServer {
             }
         }
 
-        let stopped_during_shutdown = coordinator.shutdown(listener).await;
+        let stopped_during_shutdown = coordinator.shutdown(listener, backlog).await;
         match (failed_worker, stopped_during_shutdown) {
             (None, None) => Ok(()),
             (Some(worker), _) => Err(worker_stopped_error(worker)),
@@ -2955,6 +2958,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 server,
                 connection_started_at,
                 shutdown_flag,
+                &mut buf,
             )
             .await;
             // `on_response` は「応答が完走した場合にのみ呼ぶ」契約（通常応答経路の write_all
@@ -3097,6 +3101,9 @@ struct StreamingCompletion {
 /// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
 ///   共有する。チャンクごとには延ばさない。期限は書き込みのたびに書き始める前に確かめ、HTTP/1.0 の終端でも確かめる。
 ///   1 回の待ちが `DEFAULT_WRITE_TIMEOUT` に達したとき（`out` の doc）も含め、超過・書き込みエラーは即クローズする
+/// - 相手の切断: チャンクを待つ間、`buf` の未読が空なら読み取り側も見る。読み取りエラーはすぐ、EOF は
+///   `PEER_CLOSED_GRACE` の間チャンクが来なければ打ち切る（`docs/design/streaming-peer-close.md`）。
+///   届いたバイトは `buf` に残し、次の要求として読む。それが届いた後は、この応答の間は見ない
 ///
 /// # 戻り値
 ///
@@ -3104,9 +3111,11 @@ struct StreamingCompletion {
 ///   （[`crate::streaming::BodyWriter::finish`]）。`keep_alive` は呼び出し元の判定・生存期間・
 ///   shutdown 状態がすべて継続を許す場合のみ `true`。`status` は実際に送出した最終ステータス
 ///   （[`Middleware::on_response_with_status`] へそのまま渡す）
-/// - `None`: タイムアウト・書き込みエラー・producer が `finish` を呼ばず drop（打ち切り）。
+/// - `None`: タイムアウト・書き込みエラー・相手の切断・producer が `finish` を呼ばず drop（打ち切り）。
 ///   追加の応答を送らず接続を即クローズする（応答完全性の fail-closed、`crate::streaming` の
 ///   モジュール doc を参照）
+// 接続の状態（書き出し・受信バッファ・期限・停止フラグ）を引数で受けるため 8 個になる。
+#[allow(clippy::too_many_arguments)]
 async fn write_streaming_response<S>(
     mut out: DeadlineWriter<'_, S>,
     mut streaming: StreamingResponse,
@@ -3115,14 +3124,16 @@ async fn write_streaming_response<S>(
     server: &Server,
     connection_started_at: Instant,
     shutdown_flag: &Arc<AtomicBool>,
+    buf: &mut RecvBuffer,
 ) -> Option<StreamingCompletion>
 where
-    S: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
     // 生存期間を過ぎていれば、ヘッドも送らずに閉じる（期限は残り生存期間そのもので、猶予を付けない）。
     if out.expired() {
         return None;
     }
+    let mut watch = PeerWatch::new(buf);
 
     // ユーザー向け `Interceptor::map_response` をヘッド確定時に 1 回だけ登録順に適用する
     // （通常応答経路の `interceptors.iter().fold` と同じ）。続けて
@@ -3134,7 +3145,10 @@ where
     // バッファリングが要る）。`serialize_chunked_head` / `serialize_streaming_head_http10` は
     // `debug_assert!(self.body.is_empty())` を持つため、直列化前に必ずクリアする
     // （`crate::interceptor` モジュール doc・`docs/design/interceptor-extension-point.md`）。
-    let mut head_response = Response::empty(streaming.status);
+    // `StreamingResponse::with_header` のヘッダは `map_response` の前に入る（status は同期し直す）。
+    let mut head_response =
+        std::mem::replace(&mut streaming.head, Response::empty(streaming.status));
+    head_response.status = streaming.status;
     if let Some(content_type) = streaming.content_type {
         head_response = head_response.with_content_type(content_type);
     }
@@ -3216,7 +3230,7 @@ where
         }
 
         loop {
-            let outcome = out.wait(streaming.recv()).await?;
+            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
             match outcome {
                 RecvOutcome::Chunk(data) => {
                     if data.is_empty() {
@@ -3290,7 +3304,7 @@ where
     }
 
     loop {
-        let outcome = out.wait(streaming.recv()).await?;
+        let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
         match outcome {
             RecvOutcome::Chunk(data) => {
                 // `body_encoder`（イシュー #461）を chunked framing の前に
@@ -5846,6 +5860,171 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         }
     }
 
+    /// `StreamingResponse::with_header` でヘッダを付けるテスト専用ハンドラ。
+    struct HeaderStreamingHandler {
+        status: u16,
+        content_type: Option<&'static str>,
+        headers: Vec<(&'static str, &'static str)>,
+    }
+    impl Handler for HeaderStreamingHandler {
+        fn handle(
+            &self,
+            _head: &RequestHead,
+            _body: &[u8],
+        ) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(Response::empty(599)))
+        }
+
+        fn handle_streaming(
+            &self,
+            _head: &RequestHead,
+            _body: &[u8],
+        ) -> Option<crate::streaming::StreamingResponse> {
+            let (mut response, writer) =
+                crate::streaming::StreamingResponse::channel(self.status, self.content_type, 4);
+            for (n, v) in &self.headers {
+                response = response.with_header(*n, *v).ok()?;
+            }
+            tokio::spawn(async move {
+                let _ = writer.send(b"foo".to_vec()).await;
+                let _ = writer.finish().await;
+            });
+            Some(response)
+        }
+    }
+
+    /// `map_response` で見えたハンドラ由来ヘッダを別ヘッダへ写す `Interceptor`。
+    struct EchoSeenInterceptor;
+    impl Interceptor for EchoSeenInterceptor {
+        fn name(&self) -> &'static str {
+            "echo-seen"
+        }
+        fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
+            let seen = response.header("x-from-handler").is_some();
+            response
+                .with_header("X-Seen", if seen { "yes" } else { "no" })
+                .expect("test header は検証済み固定値")
+        }
+    }
+
+    const GET11: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+
+    #[tokio::test]
+    async fn streaming_with_header_appears_on_chunked_head() {
+        let server = Server::new().handler(HeaderStreamingHandler {
+            status: 200,
+            content_type: Some("text/plain"),
+            headers: vec![
+                ("Cache-Control", "no-cache"),
+                ("Set-Cookie", "a=1"),
+                ("Set-Cookie", "b=2"),
+                ("content-type", "text/html"),
+                ("X-From-Handler", "1"),
+            ],
+        });
+        let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(response.contains("Cache-Control: no-cache\r\n"));
+        let a = response.find("Set-Cookie: a=1\r\n").unwrap();
+        let b = response.find("Set-Cookie: b=2\r\n").unwrap();
+        assert!(a < b);
+        assert_eq!(
+            response.matches("Transfer-Encoding: chunked\r\n").count(),
+            1
+        );
+        assert!(!response.contains("Content-Length"));
+        assert!(response.contains("Content-Type: text/plain\r\n"));
+        assert!(!response.contains("text/html"));
+        assert_eq!(response.matches("Content-Type:").count(), 1);
+        assert!(response.contains("X-From-Handler: 1\r\n"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_visible_to_map_response() {
+        let server = Server::new()
+            .handler(HeaderStreamingHandler {
+                status: 200,
+                content_type: None,
+                headers: vec![("X-From-Handler", "1")],
+            })
+            .interceptor(EchoSeenInterceptor);
+        let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(response.contains("X-From-Handler: 1\r\n"));
+        assert!(response.contains("X-Seen: yes\r\n"));
+        assert_eq!(
+            response.matches("Transfer-Encoding: chunked\r\n").count(),
+            1
+        );
+        assert!(!response.contains("Content-Length"));
+        assert!(!response.contains("Content-Type"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_applies_on_http10_head_and_head_request() {
+        let server = Server::new().handler(HeaderStreamingHandler {
+            status: 200,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r10 = roundtrip(&server, b"GET / HTTP/1.0\r\nHost: h\r\n\r\n").await;
+        assert!(r10.starts_with("HTTP/1.1 200 OK\r\n"), "{r10}");
+        assert!(r10.contains("Set-Cookie: a=1\r\n"));
+        assert!(r10.contains("Connection: close\r\n"));
+        assert!(!r10.contains("Transfer-Encoding"));
+        assert!(!r10.contains("Content-Length"));
+        assert!(!r10.contains("Content-Type"));
+        let (_, body10) = r10.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body10, "foo");
+        let rh = roundtrip(
+            &server,
+            b"HEAD / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(rh.starts_with("HTTP/1.1 200 OK\r\n"), "{rh}");
+        assert!(rh.contains("Set-Cookie: a=1\r\n"));
+        assert_eq!(rh.matches("Transfer-Encoding: chunked\r\n").count(), 1);
+        assert!(!rh.contains("Content-Length"));
+        assert!(!rh.contains("Content-Type"));
+        let (_, bodyh) = rh.split_once("\r\n\r\n").unwrap();
+        assert_eq!(bodyh, "");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_on_205_and_dropped_on_non_final_status() {
+        let server205 = Server::new().handler(HeaderStreamingHandler {
+            status: 205,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r = roundtrip(&server205, GET11).await;
+        assert!(r.starts_with("HTTP/1.1 205"));
+        assert!(r.contains("Set-Cookie: a=1\r\n"));
+        assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
+
+        let server101 = Server::new().handler(HeaderStreamingHandler {
+            status: 101,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r = roundtrip(&server101, GET11).await;
+        assert!(r.starts_with("HTTP/1.1 500"));
+        assert!(!r.contains("Set-Cookie"));
+        assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
+        assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
+    }
+
     #[tokio::test]
     async fn streaming_map_response_adds_header_to_chunked_head() {
         // `map_response` で追加したヘッダが chunked ヘッドに現れ、チャンク
@@ -6150,7 +6329,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         let connection_limit = Arc::new(Semaphore::new(10));
 
         // `max=1` により 2 件目の滞留接続は回収されない（件数上限による
-        // 有界性、`REBIND_BACKLOG_DRAIN_LIMIT` の doc を参照）。
+        // 有界性、`BACKLOG_DRAIN_LIMIT` の doc を参照）。
         let drained = drain_listener_backlog(
             &listener,
             &connection_limit,
@@ -6277,6 +6456,148 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             "旧 listener のキューにあった接続は drain されて 200 になるべき"
         );
         run_task.abort();
+    }
+
+    /// クライアントを `n` 件 accept キューに積んだ `BoundServer` を作る。`send_request` が true なら各クライアントは要求も書く。
+    #[cfg(unix)]
+    async fn bound_with_queued_clients(
+        server: Server,
+        n: usize,
+        send_request: bool,
+    ) -> (BoundServer, Vec<TcpStream>) {
+        use tokio::io::AsyncWriteExt as _;
+        let bound = server.bind("127.0.0.1:0").await.expect("bind は成功する");
+        let addr = bound.local_addr().expect("local_addr は成功する");
+        let mut clients = Vec::new();
+        for _ in 0..n {
+            let mut c = TcpStream::connect(addr).await.expect("connect は成功する");
+            if send_request {
+                c.write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
+                    .await
+                    .expect("write は成功する");
+            }
+            clients.push(c);
+        }
+        // accept キューへの到着待ち（`listener_with_backlog` と同じ猶予）。
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (bound, clients)
+    }
+
+    #[cfg(unix)]
+    fn fixed_ok_handler() -> FixedHandler {
+        FixedHandler {
+            status: 200,
+            body: b"ok",
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    /// 最終 shutdown 時に accept キューにあった接続は 200（`Connection: close`）で応答される（#1420）。
+    /// 既に Ready の shutdown future で、最初のポーリングから shutdown が accept に勝つ。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_serves_connection_queued_in_backlog() {
+        let server = Server::new().handler(fixed_ok_handler());
+        let (bound, mut clients) = bound_with_queued_clients(server, 1, true).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        assert!(result.is_ok());
+
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            Duration::from_secs(5),
+            clients[0].read_to_end(&mut response),
+        )
+        .await
+        .expect("応答の読み取りは有界時間で終わる");
+        assert!(read.is_ok(), "read: {read:?}");
+        assert_eq!(
+            strip_date_lines(&String::from_utf8_lossy(&response), 1),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        );
+    }
+
+    /// 回収は `max_connections` を迂回しない。permit 1 に対し応答を受け取れるのは 1 件だけ。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_backlog_drain_is_bounded_by_max_connections() {
+        let server = Server::new().handler(fixed_ok_handler()).max_connections(1);
+        let (bound, mut clients) = bound_with_queued_clients(server, 2, true).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        assert!(result.is_ok());
+
+        // 応答を受け取った接続は、応答全体（ステータス行・ヘッダ・ボディ）が一致する。
+        // permit のない接続は何も受け取らない（途中までの応答も許さない）。
+        let mut served = 0;
+        for c in &mut clients {
+            let mut response = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), c.read_to_end(&mut response))
+                .await
+                .expect("読み取りは有界時間で終わる");
+            if response.is_empty() {
+                continue;
+            }
+            assert_eq!(
+                strip_date_lines(&String::from_utf8_lossy(&response), 1),
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+            served += 1;
+        }
+        assert_eq!(served, 1);
+    }
+
+    /// 要求を送らない回収済み接続があっても、shutdown は grace を超えて待たず、
+    /// `ShutdownGraceExceeded` を 1 回通知する。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_with_silent_queued_connection_returns_within_grace() {
+        let grace = Duration::from_millis(300);
+        let exceeded = Arc::new(AtomicUsize::new(0));
+        let sink_count = Arc::clone(&exceeded);
+        let server = Server::new()
+            .handler(fixed_ok_handler())
+            .shutdown_grace_period(grace)
+            .diagnostics(move |event: &crate::diagnostics::DiagnosticEvent<'_>| {
+                if matches!(
+                    event,
+                    crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace: g }
+                        if *g == grace
+                ) {
+                    sink_count.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        let (bound, _clients) = bound_with_queued_clients(server, 1, false).await;
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        let elapsed = started.elapsed();
+        assert!(result.is_ok());
+        assert!(elapsed >= grace, "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_secs(2), "elapsed={elapsed:?}");
+        // カスタムシンクへの通知は OS スレッドで行われ、戻った時点で届いている保証はない。
+        // 有界時間だけ待つ（`tests/diagnostics.rs` と同じ形）。
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while exceeded.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ShutdownGraceExceeded は有界時間内に届く"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(exceeded.load(Ordering::SeqCst), 1);
     }
 
     // `configure_accepted_stream`（イシュー #587）の単体テスト。実
