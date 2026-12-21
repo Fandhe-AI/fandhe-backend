@@ -70,7 +70,7 @@ req6-typescript-types.md` 参照）。
 | `openapi-two-stage.sh` | `gen-openapi` CLI（`fandhe-backend-plugin-openapi` の `gen-cli` feature）を `--check` 実行し `crates/plugin-openapi/openapi.json` の鮮度を検証してから `cargo build --workspace --all-features` を実行する（`--update` で in-place 再生成も可能） | `.github/workflows/ci.yml` の `openapi-two-stage` ジョブから呼ばれる |
 | `dep-audit-refs.sh` | `benches/refs` 配下の独立 workspace を自動発見し、各 `deny.toml` で `cargo deny check` と `cargo audit` を実行する（ignore の正本は `deny.toml`、`reason` 必須。`members` 未登録・`deny.toml` / `Cargo.lock` 欠落・発見 0 件は失敗） | `dep-audit.sh` から呼ばれる（#1083） |
 | `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
-| `unsafe-triage.sh` | workspace（`crates/*/src`・`crates/*/tests`）の `unsafe` 使用数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `unsafe-triage.sh` | workspace（`crates/*/` の `src`・`tests`・`examples`・`benches` と `build.rs`）の `unsafe` 使用数と `unsafe_code` の許可指定（`allow` / `expect`、`#![..]`・複数 lint 列挙・`cfg_attr` 内・複数行を含む）の数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
 | `coverage.sh` | コア（`fandhe-backend-core`・`fandhe-backend-http`。`axum-ref`・`fandhe-backend-plugin-*` は除外）の行カバレッジを計測し `--fail-under-lines 80` でゲートする | `.github/workflows/ci.yml` の `coverage` ジョブから呼ばれる |
 | `accept-task-11-5.sh` | TASK-11.5（#37）受け入れテスト一式（カバレッジ・doc 網羅率・AGENTS.md 各節・CI タイムアウト・依存方向一方向性）を PASS/FAIL/PENDING で判定する | CI からは呼ばれない。TASK-11.5 系イシューのローカル受け入れ確認を想定 |
@@ -327,10 +327,11 @@ bash scripts/unsafe-triage.sh
 bash scripts/unsafe-triage.sh --update-baseline
 ```
 
-`crates/*/src`・`crates/*/tests`（`target/` 除外）を走査し、クレート別の `unsafe`
-使用数（`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` の
-実利用パターンのみを対象。コメント中の \`unsafe\` 等の字面誤検知は避ける設計）・
-`#[allow(unsafe_code)]` 使用数を `unsafe-baseline.json` と比較する「ラチェット」方式で
+`crates/*/` の `src`・`tests`・`examples`・`benches` と `build.rs`（`target/` 除外）を走査し、
+クレート別の `unsafe` 使用数（`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` /
+`unsafe {` の実利用パターンのみを対象。コメント中の \`unsafe\` 等の字面誤検知は避ける設計）・
+`unsafe_code` の許可指定数（`allow` / `expect`、`#[..]` と `#![..]`、他 lint との列挙、`cfg_attr` 内、
+複数行、属性内のコメントを含む）を `unsafe-baseline.json` と比較する「ラチェット」方式で
 検知する。
 
 - **増加検知**: いずれかのクレートで baseline より増加していれば `file:line` を報告して
@@ -339,6 +340,9 @@ bash scripts/unsafe-triage.sh --update-baseline
 - **SAFETY コメント必須**: `unsafe` を含むファイルに `// SAFETY:` が 1 件もなければ
   baseline 内の増減に関わらず `exit 1`（`.claude/rules/coding-rust.md` の機械強制）。
 - **減少**: `exit 0` で通過しつつベースライン縮小を情報提示する。
+- **複数行の属性**: 対応する `]` が閉じるまで行数に関わらず連結して判定する。ファイル末尾まで
+  閉じない属性は、`allow(` / `expect(` に `unsafe_code` を含めば許可として数え、含まなければ
+  判定不能として開始行を示して `exit 1`（fail-closed）。
 
 依存 crate 側の `unsafe` 増減は本スクリプトの対象外（`dep-impact.sh` の cargo-geiger
 計測を参照）。テキストベースの走査のためコメント・文字列リテラル内の字面を誤検知しうる
