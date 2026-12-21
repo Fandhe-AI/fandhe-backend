@@ -9,6 +9,14 @@
 
 次の版に入る変更をここに書く。
 
+## [0.7.3] - 2026-12-21
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.13 節）。
+新設クレートはありません。変更があるのは `fandhe-backend-http`・`fandhe-backend-core`・`fandhe-backend-plugin-websocket`・
+`fandhe-backend-plugin-compression`・`fandhe-backend-plugin-cors`・`fandhe-backend-plugin-static`・`fandhe-backend-plugin-tracing` です。
+`cargo semver-checks`（0.7.2 と比較、patch）で公開 API の破壊的変更は検出されていません。動作の変化は下の Changed・Fixed を確かめてください。
+crates.io にはまだ公開していません（同 7.13 節・8 節のチェックリスト参照）。
+
 ### Added
 
 - `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。

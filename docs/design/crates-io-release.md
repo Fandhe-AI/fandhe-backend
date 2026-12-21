@@ -798,6 +798,22 @@ v0.7.1 公開（2026-12-20）の後に見つかった不具合の修正（#1396�
   対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行し、PASS を確認した
   （2026-12-20、run 50659115383、PASS 5 / SKIP 0 / FAIL 0）
 
+### 7.13 v0.7.3 リリース（準備中）
+
+v0.7.2 公開（2026-12-20）の後に入った修正と追加（#1445・#1446・#1447・#1450）を届けるため、公開対象 15 クレートを
+0.7.3（パッチ）へ一括バンプする（所有者判断）。新設クレートはなく、lockstep 対象は 7.12 節と同じ。
+
+- **公開 API の BREAKING CHANGE なし**。`cargo semver-checks --release-type patch`（0.7.2 と比較、既定と `--all-features`）で
+  15 クレートとも検出なし。`ServerLimits` は 0.7.1 から `non_exhaustive` で、今回は項目を足しただけ。`fandhe-backend-http` に
+  公開 API を足した（`Response::serialize_into_for_version` など）ため、`fandhe-backend-core` は `fandhe-backend-http` 0.7.3 を要する
+  （内部依存の `version` はすべて 0.7.3 にそろえる）
+- semver-checks が見ない動作の変化（`Host` の検査による 400、圧縮した応答の弱い `ETag`、`ChunkedError::TooManyChunks` の
+  `Display`、WebSocket の送信の時間の上限など）は、`CHANGELOG.md` の `[0.7.3]` 節に書いた
+- **実施した機械作業**: 7.12 節と同じファイルの版を 0.7.3 にした
+- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は公開の完了後に追随する
+- `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.12 節と同じ。required check の
+  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
+
 ## 8. 公開前チェックリスト
 
 実際に publish を実行する際に確認すべき項目。
@@ -1001,6 +1017,20 @@ v0.7.1 公開（2026-12-20）の後に見つかった不具合の修正（#1396�
 - [x] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する（2026-12-20、run 50659115383）
 - [x] 公開後、`CHANGELOG.md` の `[0.7.2]` の見出しに公開日を書き、「未公開・準備中」の記載を消す
 - [x] 公開後、現行公開版の表記を更新する
+
+### v0.7.3（準備中）
+
+- [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
+      すべて 0.7.3 に揃っている（2026-12-21 実施済み）
+- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-21）
+- [x] `cargo semver-checks --workspace --baseline-version 0.7.2 --release-type patch`（既定と `--all-features`）で
+      破壊的変更が検出されない（2026-12-21）
+- [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
+- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
+- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.7.3 が crates.io の index に反映される
+- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
+- [ ] 公開後、`CHANGELOG.md` の `[0.7.3]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
+- [ ] 公開後、現行公開版の表記を更新する
 
 ## 参照
 
