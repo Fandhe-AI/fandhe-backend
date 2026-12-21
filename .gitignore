@@ -93,3 +93,6 @@ benches/infra/**/*credentials*.json
 benches/infra/**/*.pem
 benches/infra/**/*.p12
 benches/infra/**/.secrets/
+# イシュー #1495: 閉じる前の探り読みの計測サーバ（benches/linger-probe、standalone crate）。
+benches/linger-probe/target/
+!benches/linger-probe/Cargo.lock

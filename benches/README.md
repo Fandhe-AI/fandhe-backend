@@ -53,6 +53,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
+| `bench-linger-probe.sh` | 正常応答の後に閉じるときの探り読み（`linger_timeout` の既定）が、接続を毎回張り直す負荷の req/s・p99 に与える影響を、読み捨て有効・無効・有効（A/A 番兵）の交互計測で判定する（イシュー #1495、「bench-linger-probe.sh」節、`benches/reports/issue1495-linger-probe-short-lived.md`）。手動専用 |
 | `adr1-judge.sh` | ADR-1 の 8.1 節の判定手順（事前のスイープ → 交互の独立セッション N >= 20 → 条件 1・4 で除外 → セル・全体の判定）を回し、セルごとの判定・除外理由・T を結果 JSON に残す（イシュー #1237）。手動専用。詳細は「adr1-judge.sh」節 |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス・`benches/infra` の run-id・請求アカウント ID・`projects/<id>`。プロジェクト ID 等の自分の値は `--extra-pattern-file` で渡す）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
@@ -1490,6 +1491,20 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 ### セルフテスト
 
 `bash scripts/tests/run-bench-reject-tests.sh`（CI の `unsafe-triage` ジョブでも実行。計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。
+
+## bench-linger-probe.sh — 閉じる前の探り読みの影響（イシュー #1495）
+
+#1421 で、サーバが正常応答の後に接続を閉じるとき、待たない探り読み（最大 2 回の 1 バイト read と 1 回の `yield_now`）が入った。この費用を、接続を毎回張り直す負荷で測る。**手動専用**（CI・schedule には配線しない）。負荷は自分で起動したループバックのサーバだけに向ける。
+
+- 計測対象: `benches/linger-probe/`（standalone crate、`publish = false`）。`LINGER_PROBE=on` は既定の設定、`off` は `Server::linger_timeout(Duration::ZERO)`。同じバイナリを環境変数で切り替える。値が不正なら終了コード 2。`core-bench` には切替を足さない（`setter-check` と公開物の検査の対象外にするため）
+- 負荷: `oha --disable-keepalive`。サーバが閉じる経路を保証するため、形を 2 つにする。`close11` は HTTP/1.1 + `Connection: close`、`http10` は `--http-version 1.0`。窓ごとに curl で 200 と `connection: close` を確かめる
+- 腕と順序: `on-a`・`off`・`on-b`。`on-b` は `on-a` と同じ設定の A/A 番兵。ペアごとに順を 3 通りで巡回させる
+- 窓は件数で区切る（`REQS`）。時間で区切ると一時ポートが尽きて `EADDRNOTAVAIL` になるため、窓の間に TIME_WAIT が抜けるまで待つ。全応答が 200 で `errorDistribution` が空の窓だけを有効とし、外れた窓は理由つきで残す（捨てない）
+- 判定: 有効ペアの `off/on-a` の比の中央値と 1 の差が、A/A の最大の乖離 W を超えたら `exceeds_noise`、超えなければ `within_noise`。有効ペアが 3 未満なら `inconclusive`（終了コード 3）。rps と p99 のそれぞれで判定する
+- 使い方: `build` → セルごとに `CELL=close11:16 OUT_DIR=<絶対パス> bash benches/bench-linger-probe.sh run`（1 セル 1 回の呼び出し。既存の窓は飛ばすので、打ち切られても再開できる）→ `summarize <OUT_DIR>`。環境変数は スクリプト冒頭を参照
+- macOS の注意: `kern.ipc.somaxconn` が 128 なので、同時接続数は 128 未満にする。sysctl は読むだけで変えない。CPU 固定はできない
+- セルフテスト: `bash scripts/tests/run-bench-linger-probe-tests.sh`（判定規則の fixture。手動）。crate のテストは `cargo test --manifest-path benches/linger-probe/Cargo.toml`
+- 結果: `benches/reports/issue1495-linger-probe-short-lived.md`
 
 ## baseline-2host.sh — 全比較実装のベースライン（イシュー #1091）
 
