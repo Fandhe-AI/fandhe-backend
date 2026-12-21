@@ -28,6 +28,7 @@ EXCLUDED = {
     "benches/spikes/probe-null/Cargo.toml": "上限プローブ用で比較実装ではない",
     "benches/spikes/skew-client/Cargo.toml": "偏りの計測用クライアントで比較実装ではない",
     "benches/reject/Cargo.toml": "M5 拒否経路の単独ハーネスで他実装との比較実装ではない",
+    "benches/linger-probe/Cargo.toml": "閉じる前の探り読みの有効・無効を測る単独プローブで他実装との比較実装ではない",
 }
 EXPECTED = {
     "inherits": "release",

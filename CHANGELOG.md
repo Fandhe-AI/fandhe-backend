@@ -108,7 +108,7 @@
 ### Fixed
 
 - `fandhe-backend-core`: 正常応答で接続を閉じるとき（`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_per_connection`・shutdown）、未読の入力が残っていれば書き込み側を閉じ、`linger_timeout`・`linger_max_bytes` の上限まで読み捨ててから閉じるようになりました（#1421）。
-  未読のまま閉じると RST で、大きな応答の末尾が相手に届かないことがあったためです。未読の入力がない接続は、待たずにすぐ閉じます。未読の有無は待たない探り読み（1 接続あたり最大 2 回）で調べるため、探り読みの後に届いた入力は拾えず、そのときは応答の末尾が届かないことがあります。探り読みが短命接続の性能に与える影響は未計測です。接続の生存期間（`max_connection_lifetime`）を過ぎて閉じる接続は、残りが 0 のため読み捨てません。
+  未読のまま閉じると RST で、大きな応答の末尾が相手に届かないことがあったためです。未読の入力がない接続は、待たずにすぐ閉じます。未読の有無は待たない探り読み（1 接続あたり最大 2 回）で調べるため、探り読みの後に届いた入力は拾えず、そのときは応答の末尾が届かないことがあります。探り読みが短命接続（`Connection: close`・HTTP/1.0）の性能に与える影響を手元のループバックで測ったところ、読み捨てを無効にした場合との req/s・p99 の差は、A/A のばらつきの範囲内でした（#1495、`benches/reports/issue1495-linger-probe-short-lived.md`）。ただし測定のばらつきが大きく、数 % の差までは分かっていません。接続の生存期間（`max_connection_lifetime`）を過ぎて閉じる接続は、残りが 0 のため読み捨てません。
   該当する接続は最大 `linger_timeout`（既定 2 秒）だけ `max_connections` の枠を使います。読み捨てを無効にするには `Server::linger_timeout(Duration::ZERO)` を指定します（エラー応答の後の読み捨ても行わなくなります）。
 - `fandhe-backend-core`: 終了時（shutdown）に accept キューで待っていた接続を、応答なしの切断（RST）にせず、受け付けて応答（`Connection: close`）してから閉じるようになりました（#1420）。
   回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。

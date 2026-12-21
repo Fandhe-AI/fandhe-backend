@@ -1,0 +1,21 @@
+# イシュー #1495: 閉じる前の探り読みの影響を測る計測サーバ。standalone workspace（空 `[workspace]`）・
+# `publish = false` で、公開クレートの依存グラフ・`cargo package`・`setter-check` の対象に現れない。
+# 読み捨ての有効/無効の切替（`linger_timeout` の setter）はここにだけ置く。
+[package]
+name = "linger-probe-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[dependencies]
+fandhe-backend-core = { path = "../../crates/core" }
+fandhe-backend-http = { path = "../../crates/http" }
+fandhe-backend-routes = { path = "../../crates/routes" }
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros"] }
