@@ -22,6 +22,7 @@
 //! 接続をクローズする（`crates/core/src/server.rs` の書き出しループ）。打ち切られた応答を
 //! 完全な応答としてクライアント・キャッシュに誤認させないため（RFC 9112 の length 整合性維持）。
 
+use fandhe_backend_http::response::{HeaderError, Response};
 use tokio::sync::mpsc;
 
 /// [`StreamingResponse::channel`] の既定チャネル容量。
@@ -63,7 +64,7 @@ impl std::error::Error for StreamClosed {}
 
 /// [`crate::server::Handler::handle_streaming`] が返すストリーミング応答。
 ///
-/// ステータス・`Content-Type` のみを保持し、実データは
+/// ステータス・`Content-Type`・任意の追加ヘッダ（[`Self::with_header`]）を保持し、実データは
 /// [`StreamingResponse::channel`] で得られる [`BodyWriter`] 経由で producer
 /// タスクが逐次送る。`fandhe_backend_http::response::Response` とは異なり
 /// body を持たない（chunked framing はコアの書き出しループが直接組み立てる
@@ -76,6 +77,9 @@ pub struct StreamingResponse {
     /// [`BodyWriter`] の送信は [`StreamClosed`] になる）。
     pub status: u16,
     pub(crate) content_type: Option<&'static str>,
+    /// [`Self::with_header`] で検査済みの追加ヘッダを持つヘッド。`status` は placeholder で、
+    /// 書き出し時に [`Self::status`] で上書きされる。
+    pub(crate) head: Response,
     pub(crate) rx: mpsc::Receiver<StreamEvent>,
 }
 
@@ -84,9 +88,60 @@ impl StreamingResponse {
     /// 既定容量（`DEFAULT_CHANNEL_CAPACITY`）で組み立てる。
     ///
     /// `Content-Type` を付けたい場合は [`Self::channel`] を使う。
+    /// 任意のヘッダは [`Self::with_header`] で付ける。
     #[must_use]
     pub fn new(status: u16) -> (Self, BodyWriter) {
         Self::channel(status, None, DEFAULT_CHANNEL_CAPACITY)
+    }
+
+    /// 任意のヘッダを chunked ヘッドへ追加する。
+    ///
+    /// 名前・値の検査と返す [`HeaderError`] は一括応答の
+    /// [`fandhe_backend_http::response::Response::with_header`] と同一で、
+    /// `Transfer-Encoding` / `Content-Length` / `Connection` は予約名として拒否する
+    /// （フレーミングはコアが決める）。同名のヘッダは追記され（`Set-Cookie` を複数行出せる）、
+    /// `channel` に渡した `Content-Type` がある場合は同名の追加ヘッダより優先する。
+    /// `Interceptor::map_response` より前に適用されるため、`map_response` からも見える。
+    ///
+    /// `Err` のときは `self` ごと drop され、対の [`BodyWriter`] の送信は [`StreamClosed`] になる。
+    /// producer を `tokio::spawn` する前に付けること。ヘッダ数・値長に上限は無いので、
+    /// 外部入力由来の値は呼び出し元で制限する。`Set-Cookie` には `Cache-Control: no-store` を併用する。
+    ///
+    /// ```
+    /// use fandhe_backend_core::streaming::StreamingResponse;
+    /// use fandhe_backend_http::response::HeaderError;
+    ///
+    /// let (response, _writer) = StreamingResponse::new(200);
+    /// let response = response
+    ///     .with_header("Cache-Control", "no-cache")
+    ///     .and_then(|r| r.with_header("Set-Cookie", "a=1"))
+    ///     .and_then(|r| r.with_header("Set-Cookie", "b=2"))
+    ///     .unwrap();
+    /// assert_eq!(response.status, 200);
+    ///
+    /// let (response, _writer) = StreamingResponse::new(200);
+    /// assert!(matches!(
+    ///     response.with_header("X-A", "v\r\nX-Evil: 1"),
+    ///     Err(HeaderError::InvalidValue)
+    /// ));
+    /// let (response, _writer) = StreamingResponse::new(200);
+    /// assert!(matches!(
+    ///     response.with_header("Transfer-Encoding", "chunked"),
+    ///     Err(HeaderError::ReservedName)
+    /// ));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// 名前・値が不正、または予約名のとき [`HeaderError`] を返す。
+    pub fn with_header(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<Self, HeaderError> {
+        let head = std::mem::replace(&mut self.head, Response::empty(self.status));
+        self.head = head.with_header(name, value)?;
+        Ok(self)
     }
 
     /// `status` / `content_type` / 明示的な `capacity`（bounded mpsc の容量）で
@@ -128,6 +183,7 @@ impl StreamingResponse {
             Self {
                 status,
                 content_type,
+                head: Response::empty(status),
                 rx,
             },
             BodyWriter { tx },
@@ -222,6 +278,43 @@ impl StreamingResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_header_matches_response_with_header_rules() {
+        let cases = [
+            ("Cache-Control", "no-cache"),
+            ("", "v"),
+            ("X Bad", "v"),
+            ("X-A", "v\r\nX-B: 1"),
+            ("X-A", "a\0b"),
+            ("X-A", "a\tb"),
+            ("Content-Length", "0"),
+            ("TRANSFER-ENCODING", "chunked"),
+            ("connection", "close"),
+            ("Set-Cookie", "a=1"),
+        ];
+        for (n, v) in cases {
+            let (s, _w) = StreamingResponse::new(200);
+            let got = s.with_header(n, v).map(|_| ());
+            let want = Response::empty(200).with_header(n, v).map(|_| ());
+            assert_eq!(got, want, "name={n:?}");
+        }
+    }
+
+    #[test]
+    fn with_header_keeps_status_and_headers() {
+        let (s, _w) = StreamingResponse::new(201);
+        let s = s.with_header("X-A", "1").unwrap();
+        assert_eq!(s.status, 201);
+        assert_eq!(s.head.header("x-a"), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn with_header_error_closes_writer() {
+        let (s, w) = StreamingResponse::new(200);
+        assert!(s.with_header("Content-Length", "0").is_err());
+        assert_eq!(w.send(b"x".to_vec()).await, Err(StreamClosed));
+    }
 
     #[tokio::test]
     async fn send_then_finish_yields_chunks_then_end() {
