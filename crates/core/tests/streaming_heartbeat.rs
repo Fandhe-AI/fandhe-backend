@@ -157,11 +157,13 @@ async fn sse_comment_heartbeat_keeps_the_stream_past_30_seconds() {
         .await
         .unwrap();
     let head = read_until(&mut client, "\r\n\r\n").await;
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head:?}");
     assert!(
         head.contains("Content-Type: text/event-stream\r\n"),
         "{head:?}"
     );
     assert!(head.contains("Transfer-Encoding: chunked\r\n"), "{head:?}");
+    assert!(!head.contains("Content-Length"), "{head:?}");
     // イベントを送らないまま 45 秒（次のチャンクの待ちの上限 30 秒を超える）進める。
     for _ in 0..3 {
         assert_eq!(
@@ -189,7 +191,16 @@ async fn sse_heartbeat_ends_the_producer_after_disconnect() {
         .write_all(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n")
         .await
         .unwrap();
-    read_until(&mut client, "8\r\n: ping\n\n\r\n").await;
+    let got = read_until(&mut client, "8\r\n: ping\n\n\r\n").await;
+    let (head, _) = got.split_once("\r\n\r\n").expect("ヘッドが無い");
+    let head = format!("{head}\r\n");
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head:?}");
+    assert!(
+        head.contains("Content-Type: text/event-stream\r\n"),
+        "{head:?}"
+    );
+    assert!(head.contains("Transfer-Encoding: chunked\r\n"), "{head:?}");
+    assert!(!head.contains("Content-Length"), "{head:?}");
     drop(client);
     // チャネルに溜まる分だけ遅れるため、数 tick の範囲で終わることを確かめる。
     tokio::time::timeout(Duration::from_secs(120), done_rx)
