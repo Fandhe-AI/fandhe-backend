@@ -94,8 +94,8 @@
 
 ### Fixed
 
-- `fandhe-backend-core`: 正常応答で接続を閉じるとき（`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_per_connection`・生存期間・shutdown）、未読の入力が残っていれば書き込み側を閉じ、`linger_timeout`・`linger_max_bytes` の上限まで読み捨ててから閉じるようになりました（#1421）。
-  未読のまま閉じると RST で、大きな応答の末尾が相手に届かないことがあったためです。未読の入力がない接続は従来どおりすぐ閉じます。
+- `fandhe-backend-core`: 正常応答で接続を閉じるとき（`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_per_connection`・shutdown）、未読の入力が残っていれば書き込み側を閉じ、`linger_timeout`・`linger_max_bytes` の上限まで読み捨ててから閉じるようになりました（#1421）。
+  未読のまま閉じると RST で、大きな応答の末尾が相手に届かないことがあったためです。未読の入力がない接続は従来どおりすぐ閉じます。接続の生存期間（`max_connection_lifetime`）を過ぎて閉じる接続は、残りが 0 のため読み捨てません。
   該当する接続は最大 `linger_timeout`（既定 2 秒）だけ `max_connections` の枠を使います。従来に戻すには `Server::linger_timeout(Duration::ZERO)` を指定します。
 - `fandhe-backend-core`: 終了時（shutdown）に accept キューで待っていた接続を、応答なしの切断（RST）にせず、受け付けて応答（`Connection: close`）してから閉じるようになりました（#1420）。
   回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。

@@ -284,19 +284,31 @@ fn pipeline_then_read(addr: SocketAddr, first: &[u8]) -> io::Result<Vec<u8>> {
     read.map(|_| out)
 }
 
+/// 応答全体（ステータス・ヘッダ・本文）を検証する。`Response::new` は `Content-Type` を付けない。
 fn assert_complete_big_response(label: &str, result: io::Result<Vec<u8>>) {
     let bytes = result.unwrap_or_else(|e| panic!("{label}: 応答が途中で切れた: {e}"));
+    assert_big_response_bytes(label, &bytes);
+}
+
+fn assert_big_response_bytes(label: &str, bytes: &[u8]) {
     let split = bytes
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .unwrap_or_else(|| panic!("{label}: ヘッドが無い"));
     let head = std::str::from_utf8(&bytes[..split]).unwrap();
+    let lower = head.to_ascii_lowercase();
     assert!(head.starts_with("HTTP/1.1 200 "), "{label}: {head:?}");
     assert!(head.contains("Connection: close"), "{label}: {head:?}");
-    assert_eq!(
-        bytes.len() - split - 4,
-        RESPONSE_BYTES,
-        "{label}: 本文の長さ"
+    assert!(
+        lower.contains(&format!("content-length: {RESPONSE_BYTES}\r\n"))
+            || lower.ends_with(&format!("content-length: {RESPONSE_BYTES}")),
+        "{label}: Content-Length: {head:?}"
+    );
+    assert!(!lower.contains("content-type:"), "{label}: {head:?}");
+    assert!(
+        bytes[split + 4..].iter().all(|&b| b == b'r') && bytes.len() - split - 4 == RESPONSE_BYTES,
+        "{label}: 本文が一致しない（長さ {}）",
+        bytes.len() - split - 4
     );
 }
 
@@ -347,7 +359,7 @@ async fn closing_without_unread_input_does_not_wait_for_the_peer() {
         let started = Instant::now();
         let mut out = Vec::new();
         stream.read_to_end(&mut out).unwrap();
-        assert!(out.len() > RESPONSE_BYTES);
+        assert_big_response_bytes("no unread", &out);
         started.elapsed()
     })
     .await
