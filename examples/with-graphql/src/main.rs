@@ -198,6 +198,10 @@ mod tests {
         let response = roundtrip(&server, request).await;
 
         assert!(response.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"));
+        assert!(response.contains("Content-Type: application/json\r\n"));
+        let body = r#"{"errors":[{"message":"unsupported media type"}]}"#;
+        assert!(response.contains(&format!("Content-Length: {}\r\n", body.len())));
+        assert!(response.ends_with(body));
     }
 
     #[tokio::test]

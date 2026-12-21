@@ -122,7 +122,9 @@ async fn non_json_content_type_is_415_and_skips_default_handler() {
     let response = roundtrip(&server, request.as_bytes()).await;
     assert!(response.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"));
     assert!(response.contains("Content-Type: application/json\r\n"));
-    assert!(response.ends_with(r#"{"errors":[{"message":"unsupported media type"}]}"#));
+    let expected = r#"{"errors":[{"message":"unsupported media type"}]}"#;
+    assert!(response.contains(&format!("Content-Length: {}\r\n", expected.len())));
+    assert!(response.ends_with(expected));
 }
 
 #[tokio::test]

@@ -547,7 +547,7 @@ mod tests {
             let r = try_handle_graphql(&bare, br#"{"query":"{ n }"}"#, &config)
                 .await
                 .unwrap();
-            assert_eq!(r.status, 415);
+            assert_eq!(r, Response::json(415, UNSUPPORTED_MEDIA_TYPE_BODY.into()));
         }
         assert_eq!(*seen.lock().unwrap(), [Some(7), None, Some(8)]);
     }
@@ -575,6 +575,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(r.status, 200, "{v}");
+            assert_eq!(r.content_type, "application/json", "{v}");
+            assert_eq!(r.body, br#"{"data":{"hello":"world"}}"#, "{v}");
         }
     }
 
@@ -625,6 +627,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(r.status, 200, "{v}");
+            assert_eq!(r.content_type, "application/json", "{v}");
+            assert_eq!(r.body, br#"{"data":{"hello":"world"}}"#, "{v}");
         }
     }
 
