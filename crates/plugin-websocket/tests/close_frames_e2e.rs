@@ -6,6 +6,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod common;
+
+use common::{FIN_CLOSE, FIN_TEXT, REQUEST, assert_about, client_frame};
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     BoxFuture, CloseReason, FailureKind, WsConnContext, WsHandlerError, WsMessage,
@@ -16,58 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 const PIPE: usize = 1024;
 /// 相手が閉じないときに、Close フレームの後の読み捨てを打ち切るまでの時間（無通信）。
 const LINGER_IDLE: Duration = Duration::from_secs(2);
-
-const REQUEST: &[u8] = b"GET /ws HTTP/1.1\r\n\
-    Host: example.com\r\n\
-    Upgrade: websocket\r\n\
-    Connection: Upgrade\r\n\
-    Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-    Sec-WebSocket-Version: 13\r\n\
-    \r\n";
-
-/// `REQUEST` が送る `Sec-WebSocket-Key`。
-const REQUEST_KEY: &[u8] = b"dGhlIHNhbXBsZSBub25jZQ==";
-
-/// 101 応答のステータス行と、`Upgrade`・`Connection`・`Sec-WebSocket-Accept` の値を確かめる。
-///
-/// `Sec-WebSocket-Accept` は送った鍵から計算した値と一致することを確かめる
-/// （RFC 6455 4.2.2 の例の値とも一致する）。
-fn assert_101_response(response: &[u8]) {
-    let text = std::str::from_utf8(response).expect("101 応答は ASCII");
-    let mut lines = text.split("\r\n");
-    let status = lines.next().unwrap_or_default();
-    assert!(
-        status.starts_with("HTTP/1.1 101 "),
-        "ステータス行: {status:?}"
-    );
-    let header = |name: &str| -> String {
-        let mut values = text
-            .split("\r\n")
-            .skip(1)
-            .filter_map(|line| line.split_once(':'))
-            .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.trim().to_owned());
-        let value = values
-            .next()
-            .unwrap_or_else(|| panic!("{name} がない: {text:?}"));
-        assert!(values.next().is_none(), "{name} が複数ある: {text:?}");
-        value
-    };
-    assert!(header("Upgrade").eq_ignore_ascii_case("websocket"));
-    assert!(
-        header("Connection")
-            .split(',')
-            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
-    );
-    let accept = header("Sec-WebSocket-Accept");
-    assert_eq!(accept, derive_accept_key(REQUEST_KEY));
-    assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-}
 
 #[derive(Default)]
 struct Shared {
@@ -145,11 +100,7 @@ impl Session {
             handle_upgrade_with_peer_addr(server, &head, Vec::new(), &config, cancel, None).await
         });
 
-        let mut response = Vec::new();
-        while !response.ends_with(b"\r\n\r\n") {
-            response.push(peer.read_u8().await.expect("101 応答を読める"));
-        }
-        assert_101_response(&response);
+        common::read_101_response(&mut peer).await;
         Self {
             peer,
             task,
@@ -189,15 +140,6 @@ async fn finish(
     (closes[0], result)
 }
 
-/// クライアントのフレーム（マスクの鍵は 0。payload は 125 バイト以下）。
-fn client_frame(first_byte: u8, payload: &[u8]) -> Vec<u8> {
-    let len = u8::try_from(payload.len()).expect("payload は 125 バイト以下");
-    assert!(len <= 125, "payload は 125 バイト以下: {len}");
-    let mut bytes = vec![first_byte, 0x80 | len, 0, 0, 0, 0];
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
 /// サーバーが送る Close フレーム（理由は 123 バイト以下）。
 fn server_close(code: u16, reason: &str) -> Vec<u8> {
     let len = u8::try_from(2 + reason.len()).expect("理由は 123 バイト以下");
@@ -206,17 +148,6 @@ fn server_close(code: u16, reason: &str) -> Vec<u8> {
     bytes.extend_from_slice(&code.to_be_bytes());
     bytes.extend_from_slice(reason.as_bytes());
     bytes
-}
-
-const FIN_TEXT: u8 = 0x81;
-const FIN_CLOSE: u8 = 0x88;
-
-#[track_caller]
-fn assert_about(elapsed: Duration, expected: Duration) {
-    assert!(
-        elapsed >= expected && elapsed < expected + Duration::from_secs(1),
-        "expected about {expected:?}, got {elapsed:?}"
-    );
 }
 
 #[tokio::test(start_paused = true)]
