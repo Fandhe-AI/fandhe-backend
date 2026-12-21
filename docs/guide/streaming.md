@@ -21,7 +21,7 @@ fandhe-backend は、レスポンス body を一括ではなく逐次送信す�
 構成である（完全な実行例は `crates/core/src/server.rs` の
 `Handler::handle_streaming` doc test を正とする）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::server::Handler;
 use fandhe_backend_core::streaming::StreamingResponse;
 use fandhe_backend_http::request::RequestHead;
@@ -48,6 +48,10 @@ impl Handler for StreamingHandler {
 ```
 
 `Content-Type` が不要なら既定容量（8）の `StreamingResponse::new(status)` も使える。
+
+`Cache-Control` や `Set-Cookie` などの任意ヘッダは `with_header(name, value)` で付ける（producer を `tokio::spawn` する前に呼ぶ）。
+検査規則は一括応答の `Response::with_header` と同じで、`Transfer-Encoding` / `Content-Length` / `Connection` は付けられない。
+`Content-Encoding` を付けた場合、ストリーミング圧縮は自動で止まる。
 
 ## チャネル構築とバックプレッシャ
 

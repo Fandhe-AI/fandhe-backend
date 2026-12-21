@@ -31,7 +31,7 @@ cargo test --doc -p fandhe-backend-core
 `Middleware` trait の完全な実装例（doc test として `cargo test` で検証されます）は
 `crates/core/src/extension.rs` の `Middleware` trait doc comment にあります。要点は次のとおりです。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Middleware;
 use fandhe_backend_http::request::RequestHead;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -57,7 +57,7 @@ impl Middleware for CountingMiddleware {
 `Server::middleware` へ登録すると、コアのリクエストループから `on_request` /
 `on_response` が呼ばれます。
 
-```rust,ignore
+```rust,no_run
 let server = Server::new()
     .handler(router)
     .middleware(CountingMiddleware { requests: AtomicUsize::new(0) });

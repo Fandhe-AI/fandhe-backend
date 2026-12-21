@@ -13,6 +13,9 @@
 
 - `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
   先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
+- `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
+  名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
+  `Transfer-Encoding`・`Content-Length`・`Connection` はフレームワークが決めるため付けられません。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。

@@ -1,0 +1,40 @@
+[package]
+# docs/guide・docs/api の Rust のコード例をコンパイルして検査する非公開クレート（イシュー #1444）。
+#
+# 空の `[workspace]` テーブルで独立 workspace にする（`crates/plugin-webrtc/tests-e2e` と
+# 同じ形）。root workspace に入れると cargo の feature 統合で core の plugin feature が
+# root の `cargo build/test --workspace` へ漏れ、pay-for-what-you-use の検証を歪める。
+# 第三者の依存は tokio だけ。公開 15 クレートの依存・同梱ファイルは変えない。
+name = "fandhe-backend-doc-examples"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[workspace]
+
+# 例のコードは tests/ にだけ生成するため、すべて dev 専用にする。
+[dev-dependencies]
+fandhe-backend-http = { path = "../../crates/http" }
+fandhe-backend-routes = { path = "../../crates/routes" }
+fandhe-backend-core = { path = "../../crates/core", features = [
+    "cors",
+    "static",
+    "websocket",
+    "webrtc-proxy",
+] }
+fandhe-backend-plugin-jwt = { path = "../../crates/plugin-jwt", features = [
+    "dpop",
+    "jwks-refresh",
+] }
+fandhe-backend-plugin-hub-wiring = { path = "../../crates/plugin-hub-wiring", features = [
+    "dpop",
+] }
+fandhe-backend-plugin-csrf = { path = "../../crates/plugin-csrf" }
+fandhe-backend-plugin-static = { path = "../../crates/plugin-static" }
+fandhe-backend-plugin-websocket = { path = "../../crates/plugin-websocket" }
+fandhe-backend-plugin-webrtc-proxy = { path = "../../crates/plugin-webrtc-proxy" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

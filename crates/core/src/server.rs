@@ -3145,7 +3145,10 @@ where
     // バッファリングが要る）。`serialize_chunked_head` / `serialize_streaming_head_http10` は
     // `debug_assert!(self.body.is_empty())` を持つため、直列化前に必ずクリアする
     // （`crate::interceptor` モジュール doc・`docs/design/interceptor-extension-point.md`）。
-    let mut head_response = Response::empty(streaming.status);
+    // `StreamingResponse::with_header` のヘッダは `map_response` の前に入る（status は同期し直す）。
+    let mut head_response =
+        std::mem::replace(&mut streaming.head, Response::empty(streaming.status));
+    head_response.status = streaming.status;
     if let Some(content_type) = streaming.content_type {
         head_response = head_response.with_content_type(content_type);
     }
@@ -5855,6 +5858,171 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             response.status = 204;
             response
         }
+    }
+
+    /// `StreamingResponse::with_header` でヘッダを付けるテスト専用ハンドラ。
+    struct HeaderStreamingHandler {
+        status: u16,
+        content_type: Option<&'static str>,
+        headers: Vec<(&'static str, &'static str)>,
+    }
+    impl Handler for HeaderStreamingHandler {
+        fn handle(
+            &self,
+            _head: &RequestHead,
+            _body: &[u8],
+        ) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(Response::empty(599)))
+        }
+
+        fn handle_streaming(
+            &self,
+            _head: &RequestHead,
+            _body: &[u8],
+        ) -> Option<crate::streaming::StreamingResponse> {
+            let (mut response, writer) =
+                crate::streaming::StreamingResponse::channel(self.status, self.content_type, 4);
+            for (n, v) in &self.headers {
+                response = response.with_header(*n, *v).ok()?;
+            }
+            tokio::spawn(async move {
+                let _ = writer.send(b"foo".to_vec()).await;
+                let _ = writer.finish().await;
+            });
+            Some(response)
+        }
+    }
+
+    /// `map_response` で見えたハンドラ由来ヘッダを別ヘッダへ写す `Interceptor`。
+    struct EchoSeenInterceptor;
+    impl Interceptor for EchoSeenInterceptor {
+        fn name(&self) -> &'static str {
+            "echo-seen"
+        }
+        fn map_response(&self, _head: &RequestHead, response: Response) -> Response {
+            let seen = response.header("x-from-handler").is_some();
+            response
+                .with_header("X-Seen", if seen { "yes" } else { "no" })
+                .expect("test header は検証済み固定値")
+        }
+    }
+
+    const GET11: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+
+    #[tokio::test]
+    async fn streaming_with_header_appears_on_chunked_head() {
+        let server = Server::new().handler(HeaderStreamingHandler {
+            status: 200,
+            content_type: Some("text/plain"),
+            headers: vec![
+                ("Cache-Control", "no-cache"),
+                ("Set-Cookie", "a=1"),
+                ("Set-Cookie", "b=2"),
+                ("content-type", "text/html"),
+                ("X-From-Handler", "1"),
+            ],
+        });
+        let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(response.contains("Cache-Control: no-cache\r\n"));
+        let a = response.find("Set-Cookie: a=1\r\n").unwrap();
+        let b = response.find("Set-Cookie: b=2\r\n").unwrap();
+        assert!(a < b);
+        assert_eq!(
+            response.matches("Transfer-Encoding: chunked\r\n").count(),
+            1
+        );
+        assert!(!response.contains("Content-Length"));
+        assert!(response.contains("Content-Type: text/plain\r\n"));
+        assert!(!response.contains("text/html"));
+        assert_eq!(response.matches("Content-Type:").count(), 1);
+        assert!(response.contains("X-From-Handler: 1\r\n"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_visible_to_map_response() {
+        let server = Server::new()
+            .handler(HeaderStreamingHandler {
+                status: 200,
+                content_type: None,
+                headers: vec![("X-From-Handler", "1")],
+            })
+            .interceptor(EchoSeenInterceptor);
+        let response = roundtrip(&server, GET11).await;
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(response.contains("X-From-Handler: 1\r\n"));
+        assert!(response.contains("X-Seen: yes\r\n"));
+        assert_eq!(
+            response.matches("Transfer-Encoding: chunked\r\n").count(),
+            1
+        );
+        assert!(!response.contains("Content-Length"));
+        assert!(!response.contains("Content-Type"));
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, "3\r\nfoo\r\n0\r\n\r\n");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_applies_on_http10_head_and_head_request() {
+        let server = Server::new().handler(HeaderStreamingHandler {
+            status: 200,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r10 = roundtrip(&server, b"GET / HTTP/1.0\r\nHost: h\r\n\r\n").await;
+        assert!(r10.starts_with("HTTP/1.1 200 OK\r\n"), "{r10}");
+        assert!(r10.contains("Set-Cookie: a=1\r\n"));
+        assert!(r10.contains("Connection: close\r\n"));
+        assert!(!r10.contains("Transfer-Encoding"));
+        assert!(!r10.contains("Content-Length"));
+        assert!(!r10.contains("Content-Type"));
+        let (_, body10) = r10.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body10, "foo");
+        let rh = roundtrip(
+            &server,
+            b"HEAD / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(rh.starts_with("HTTP/1.1 200 OK\r\n"), "{rh}");
+        assert!(rh.contains("Set-Cookie: a=1\r\n"));
+        assert_eq!(rh.matches("Transfer-Encoding: chunked\r\n").count(), 1);
+        assert!(!rh.contains("Content-Length"));
+        assert!(!rh.contains("Content-Type"));
+        let (_, bodyh) = rh.split_once("\r\n\r\n").unwrap();
+        assert_eq!(bodyh, "");
+    }
+
+    #[tokio::test]
+    async fn streaming_with_header_on_205_and_dropped_on_non_final_status() {
+        let server205 = Server::new().handler(HeaderStreamingHandler {
+            status: 205,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r = roundtrip(&server205, GET11).await;
+        assert!(r.starts_with("HTTP/1.1 205"));
+        assert!(r.contains("Set-Cookie: a=1\r\n"));
+        assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
+
+        let server101 = Server::new().handler(HeaderStreamingHandler {
+            status: 101,
+            content_type: None,
+            headers: vec![("Set-Cookie", "a=1")],
+        });
+        let r = roundtrip(&server101, GET11).await;
+        assert!(r.starts_with("HTTP/1.1 500"));
+        assert!(!r.contains("Set-Cookie"));
+        assert!(!r.contains("Transfer-Encoding"));
+        assert!(!r.contains("Content-Type"));
+        assert!(r.contains("Content-Length: 0\r\n"));
+        assert!(r.ends_with("\r\n\r\n"));
+        assert_eq!(r.split_once("\r\n\r\n").unwrap().1, "");
     }
 
     #[tokio::test]

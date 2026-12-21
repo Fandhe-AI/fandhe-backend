@@ -36,21 +36,25 @@
 `crates/core/examples/*`（`cargo run --example <name>` で実行できる）と
 `crates/core/src/lib.rs` のクレート doc（`cargo test --doc` で検証される doc test）を
 「正」とし、本ガイドはそれらへの導線と実行手順のみを提供します。
-markdown に複製したコードは `cargo test --doc` の検証対象にならずドリフトするため
-（AI ファースト保守性、[`AGENTS.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/AGENTS.md) 参照）、変更が入った場合は
+markdown に複製したコードは `cargo test --doc` の対象にならないため、本ガイドと `docs/api` の
+Rust のコード例は、独立クレート `tools/doc-examples` が CI の `cargo doc` ジョブでコンパイルして
+検査します（[`tools/doc-examples/README.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/tools/doc-examples/README.md)、
+`bash scripts/doc-examples-check.sh`）。fence が `rust` の例は実行し、`rust,no_run` の例はコンパイルだけします。
+ただし `rust` の例でも、関数や impl だけを並べた例（登録表の `Wrap::ITEMS`）はコンパイルだけで、実行しません。
+`rust,ignore` は検査から外す例で、理由は `tools/doc-examples/src/manifest.rs` に書きます。
+Rust の例を足すときは、同じファイルの登録（前置きや除外の理由）も足してください。登録のない例や、
+言語名のない fence はビルドエラーになります。変更が入った場合は
 サンプル側を更新すればガイドの記載（コマンド・パス・feature 名）はそのまま有効です。
 
-例外として [`jwks-refresh.md`](./jwks-refresh.md) の取得関数の例は、利用側が選ぶ HTTP
-クライアントに依存するためフレームワークの依存に加えられず、コンパイル検証の対象外の
-説明用コードです。フレームワーク側の API の呼び出し形は rustdoc の doc test を「正」とします。
-[`dpop.md`](./dpop.md) の設定・配線の例も同様に、コンパイル検証の対象外の説明用コード
-（`rust,ignore`）で、`JwtAuthenticatorBuilder::dpop` などの doc test が「正」です。
-[`ws-gate-extensions.md`](./ws-gate-extensions.md) の例も、hub-wiring・plugin-jwt の型を使うため
-コンパイル検証の対象外（`rust,ignore`）で、`WsOpenContext::extensions` などの doc test が「正」です。
-[`build-optimization.md`](./build-optimization.md) の PGO のシェル手順と `#[global_allocator]` の例も、
-コンパイル検証の対象外の説明用コード（`bash`・`toml`・`rust,ignore`）です。
-[`feature-samples.md`](./feature-samples.md) の jwt・csrf とプリフライトの例も、複数クレートを組み合わせるため
-コンパイル検証の対象外（`rust,ignore`）で、各クレートの doc test が「正」です。
+検査から外している例は 5 つの文書の計 6 例です。
+[`build-optimization.md`](./build-optimization.md) の `#[global_allocator]` の 2 例（外部のアロケータ crate が
+必要で、1 バイナリに 1 つしか置けません）、[`jwks-refresh.md`](./jwks-refresh.md) の取得関数
+（利用側が選ぶ HTTP クライアントに依存し、フレームワークの依存に加えられません）、
+[`extension-points.md`](./extension-points.md) のゲートとハンドラの受け渡し（`impl` の外の断片を
+並べた説明）、[`feature-samples.md`](./feature-samples.md) の GraphQL の resolver
+（async-graphql への直接依存が必要です）、[`streaming.md`](./streaming.md) のハートビート（受信側と
+`tokio::select!` を含む断片で、`crates/core/tests/streaming_heartbeat.rs` が同じ流れを検査します）。これらも呼び出し形は rustdoc の doc test を「正」とします。
+4 スペースの字下げだけのコードブロックは検出できないため、Rust の例は必ず fence で書いてください。
 
 `crates/core/examples/*` は feature 単体の実装パターンを示す最小 example ですが、
 独立したプロジェクトとしてそのまま `cargo run` したい場合は
