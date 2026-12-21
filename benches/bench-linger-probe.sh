@@ -14,7 +14,7 @@
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗（窓は invalid で残す）/ 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
-#   / 4 その run の窓（飛ばした有効な窓を含む）に有効なものが 1 件も無い（run。窓は invalid で残す）
+#   / 4 その run で測った窓が 1 件以上あり、有効になったものが 1 件も無い（run。窓は invalid で残す。全窓を飛ばした run は 0）
 #   / 129・130・143 シグナル（HUP・INT・TERM）で中断（窓は invalid で残す）
 # 計測は手動専用（CI では回さない。判定規則と再開時の照合はセルフテストを CI で回す）。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
@@ -73,7 +73,7 @@ collect_env() {
         local range
         # shellcheck disable=SC1091
         ENV_OS_VER="$( (. /etc/os-release 2>/dev/null && printf '%s\n' "${PRETTY_NAME:-n/a}") || echo n/a)"
-        ENV_CPU="$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null)"
+        ENV_CPU="$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)"
         ENV_CPU="${ENV_CPU:-n/a}"
         ENV_CORES="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo n/a)"
         ENV_SOMAXCONN="$(file_val /proc/sys/net/core/somaxconn)"
@@ -200,8 +200,15 @@ SMOKE_MAX_TIME=3
 # 終わったが回収されていないプロセス（ゾンビ）にも kill -0 は成功するので、ps の状態 Z も終了とみなす。
 server_alive() {
     local st
-    st="$(ps -o stat= -p "${SERVER_PID}" 2>/dev/null)" || st=""
-    if ! kill -0 "${SERVER_PID}" 2>/dev/null || [ -z "${st}" ] || [[ "${st}" == *Z* ]]; then
+    if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+        st=""
+    elif command -v ps >/dev/null 2>&1; then
+        st="$(ps -o stat= -p "${SERVER_PID}" 2>/dev/null)" || st=""
+    else
+        # ps が無い環境では kill -0 だけで判定する（ゾンビは見分けられない）
+        st="alive"
+    fi
+    if [ -z "${st}" ] || [[ "${st}" == *Z* ]]; then
         echo "エラー: 起動したサーバ（pid ${SERVER_PID}）が終了しています（別のプロセスに答えさせた可能性）" >&2
         return 1
     fi
@@ -491,21 +498,27 @@ cmd_run() {
     fi
     append_env_record "${out}/env.jsonl" "${cell}" "$(file_sha256 "${TARGET_BIN}")" "${counter}"
     local orders=("on-a off on-b" "off on-b on-a" "on-b on-a off")
-    local pair arm valid=0 invalid=0
+    # 既に有効で飛ばした窓と、この run で測った窓を分けて数える
+    local pair arm win skipped=0 valid=0 invalid=0
     for pair in $(seq 1 "${PAIRS}"); do
         for arm in ${orders[$(((pair - 1) % 3))]}; do
+            win="${dir}/${pair}-${arm}.win.json"
+            if jq -e '.valid == true' "${win}" >/dev/null 2>&1; then
+                skipped=$((skipped + 1))
+                continue
+            fi
             run_window "${shape}" "${conns}" "${pair}" "${arm}" "${arm%%-*}" "${dir}"
-            if jq -e '.valid == true' "${dir}/${pair}-${arm}.win.json" >/dev/null 2>&1; then
+            if jq -e '.valid == true' "${win}" >/dev/null 2>&1; then
                 valid=$((valid + 1))
             else
                 invalid=$((invalid + 1))
             fi
         done
     done
-    echo "完了: ${cell}（${PAIRS} ペア、有効 ${valid} 件・invalid ${invalid} 件）→ ${dir}"
-    # 有効な窓が 1 件も無い run は成功にしない（全窓が invalid のまま 0 で終わらない）
-    if [ "${valid}" -eq 0 ]; then
-        echo "エラー: ${cell} の窓に有効なものが 1 件もありません（理由は各窓の reason）" >&2
+    echo "完了: ${cell}（${PAIRS} ペア、この run で有効 ${valid} 件・invalid ${invalid} 件、飛ばした有効な窓 ${skipped} 件）→ ${dir}"
+    # この run で測った窓が 1 件も有効にならなければ成功にしない（以前の有効な窓があっても同じ）
+    if [ $((valid + invalid)) -gt 0 ] && [ "${valid}" -eq 0 ]; then
+        echo "エラー: ${cell} はこの run で測った窓が 1 件も有効になりませんでした（理由は各窓の reason）" >&2
         exit 4
     fi
 }

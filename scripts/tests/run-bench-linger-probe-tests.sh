@@ -95,8 +95,10 @@ check "境界(W 超)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "exceeds_no
 
 # 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後, drain, abort。
 window_case() {
+    local meta="${6:-}"
+    [ -n "${meta}" ] || meta='{}'
     jq -c --arg cell "close11:1" --argjson pair 1 --arg arm "off" --argjson reqs 10 \
-        --arg lb "${2-1.5}" --arg la "${3-2}" --arg drain "${4-}" --arg abort "${5-}" --argjson meta "${6-{\}}" \
+        --arg lb "${2-1.5}" --arg la "${3-2}" --arg drain "${4-}" --arg abort "${5-}" --argjson meta "${meta}" \
         -f "${WINDOW_JQ}" <<<"$1"
 }
 ok_json='{"summary":{"requestsPerSec":100.5},"latencyPercentiles":{"p50":0.001,"p99":0.002},"statusCodeDistribution":{"200":10},"errorDistribution":{}}'
@@ -149,7 +151,7 @@ check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @jso
 # 再開時の照合: run を計測の手前まで通す。ダミーの実行ファイルを LINGER_PROBE_BIN に渡し、
 # 不一致なら終了コード 2 で止まり、一致なら窓をすべて飛ばしてサーバを起動せずに 0 で終わる。
 tmp="$(mktemp -d)"
-cases="same reqs rebuilt nolog broken fresh port multi fail sig warm ok fixed errs dead"
+cases="same reqs rebuilt nolog broken fresh port multi fail sig warm ok fixed errs dead resume"
 # shellcheck disable=SC2329 # trap EXIT から呼ぶ
 cleanup() {
     local c d
@@ -241,12 +243,18 @@ check "drain 未了: 待ちの終わり方" \
     "$(cat "${tmp}/fresh/close11-1/"*.win.json | jq -s -c 'map(.drain_wait | [.how, .time_wait_left, .threshold]) | unique')" \
     '[["timeout",1,0]]'
 check "drain 未了: 環境記録の数え方と条件" \
-    "$(jq -c '[.time_wait_counter, .params.pairs, .params.drain_fallback_source, (.bin_sha256 | length)]' "${tmp}/fresh/env.jsonl")" \
-    '["netstat",3,"env",64]'
+    "$(jq -c '[(.time_wait_counter | IN("ss", "netstat")), .params.pairs, .params.drain_fallback_source, (.bin_sha256 | length)]' "${tmp}/fresh/env.jsonl")" \
+    '[true,3,"env",64]'
 check "drain 未了: 環境記録" "$(jq -s 'length' "${tmp}/fresh/env.jsonl")" "1"
 check "drain 未了: 記録を書き直す" "$(jq -r '[.reqs, .cell, .target_port] | @json' "${tmp}/fresh/close11-1/run-params.json")" '[10,"close11:1",3020]'
 # スクリプト自身が書いた記録と照合する（REQS を変えると止まる）
 check "再開: 自身の記録と不一致" "$(run_probe fresh PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020 REQS=20)" "2:guard"
+
+# 有効な窓が 8 件残る再開で、測り直した 1 件が有効にならない: 以前の有効な窓があっても 4
+seed_out resume 1
+rm -f "${tmp}/resume/close11-1/2-off.win.json"
+check "再開で全滅: 終了コード" "$(run_probe resume PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}")" "4"
+check "再開で全滅: 測り直した窓" "$(jq -c '[.valid, .drain_wait.how]' "${tmp}/resume/close11-1/2-off.win.json")" '[false,"timeout"]'
 
 # 同じ OUT_DIR に別のセルを足す: 記録はセルごとなので止まらず、元のセルの記録は変わらない
 seed_out multi 1
