@@ -250,7 +250,7 @@ bash $S3/s3-measure.sh analyze --run-dir "$KEEP/run" --out benches/reports/issue
 - `build-arms.sh` は全腕を同じ絶対パス（`OUT/work`）に作り直し、target も木の中に置く。同一パス・同一入力のビルドの再現性は、初回の `core_bench_sha256`（`arms/base.json`）を控えたうえで `build-arms.sh arm base` を再実行し、上書き後の値と比べて確かめられる（自動検査はせず、確認結果は未記録）。
 - ビルド条件は 2 つある。M1/M3 の `core-bench` は木の `[profile.release]`（`lto = true` = fat、codegen-units は既定の 16）、M5 の `reject-server` は `benches/reject` の別 profile（`lto = "fat"`・`codegen-units = 1`）。結果 JSON の `targets[].build` は `core-bench` 側の実条件を `build-arms.sh` が manifest に記録して写す。
 - 1104 のパッチは依存を足すため `Cargo.lock` を更新する。オフラインで更新し、追記のみであることを検査してから `--locked` でビルドする。
-- 設定ダンプ: `limits_golden` の通過、`core-bench.rs` と `benches/reject/src` に上限の setter 呼び出しがないこと、`reject-server --print-limits` の 3 値が golden と一致すること。
+- 設定ダンプ: `limits_golden` の通過、`core-bench.rs` と `benches/reject/src` に golden と違う値の上限 setter 呼び出しがないこと（判定は `baseline_2host.py setter-check`、基準は検査する木の golden）、`reject-server --print-limits` の 3 値が golden と一致すること。
 - 全腕で `reject-load`（負荷生成）は base のものを共有する（腕ごとに変えない）。
 - 同一機・同一物理ノードの計測で、他 VM の負荷は loadavg に現れない。T_ref は別環境の値で、主は実行内 A/A の `T_run`。
 - 腕ごとの結果 JSON（スキーマ v1）に加え、比較と判定は付随 JSON（`s3-items/v1`）に持つ。v1 スキーマに比較結果の置き場がないため。

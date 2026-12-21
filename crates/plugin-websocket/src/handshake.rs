@@ -133,11 +133,12 @@ pub(crate) fn validate(head: &RequestHead) -> Result<ValidatedHandshake, WsError
 /// ヘッダ行に分かれる正当なハンドシェイクが存在する）ため、`RequestHead::header`
 /// （最初の 1 件のみ返す）ではなく [`RequestHead::headers`] で全件を走査する。
 /// `fandhe_backend_http::connection::should_keep_alive` と同じ理由・同じ走査方針。
+/// トークン前後から除くのは SP/HTAB だけで、U+00A0 等で囲んだ値は一致しない。
 fn connection_contains_upgrade(head: &RequestHead) -> bool {
     head.headers()
         .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
         .flat_map(|(_, value)| value.split(','))
-        .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
+        .any(|token| trim_ows(token).eq_ignore_ascii_case("upgrade"))
 }
 
 /// `Sec-WebSocket-Key` が RFC 6455 の想定形（base64 エンコードされた 16
@@ -193,7 +194,7 @@ pub(crate) fn select_subprotocol<'c>(
         .headers()
         .filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-protocol"))
         .flat_map(|(_, value)| value.split(','))
-        .map(|t| t.trim_matches(|c| c == ' ' || c == '\t'))
+        .map(trim_ows)
         .filter(|t| !t.is_empty())
         .collect();
     offered_by_server
@@ -406,6 +407,13 @@ pub(crate) fn normalize_rejection(mut response: Response) -> (Response, Option<u
         Response::empty(400)
     };
     (response, replaced)
+}
+
+/// 前後の SP/HTAB だけを除く（RFC 9110 5.6.3 の OWS）。
+///
+/// `str::trim()` は Unicode の空白や CR/LF/VT/FF も除くため使わない。
+fn trim_ows(s: &str) -> &str {
+    s.trim_matches(|c: char| c == ' ' || c == '\t')
 }
 
 #[cfg(test)]
@@ -940,5 +948,27 @@ mod tests {
              Sec-WebSocket-Protocol: chat.v2\r\n\
              \r\n"
         );
+    }
+
+    #[test]
+    fn validate_trims_only_sp_and_htab_around_connection_tokens() {
+        let with = |connection: &[u8]| {
+            let mut buf =
+                b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: ".to_vec();
+            buf.extend_from_slice(connection);
+            buf.extend_from_slice(
+                b"\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            );
+            validate(&head_from(&buf))
+        };
+        assert!(with(b"keep-alive,\tUpgrade").is_ok());
+        assert!(matches!(
+            with(b"keep-alive,\xC2\xA0Upgrade"),
+            Err(WsError::InvalidHandshake(_))
+        ));
+        assert!(matches!(
+            with(b"keep-alive,\xE3\x80\x80Upgrade"),
+            Err(WsError::InvalidHandshake(_))
+        ));
     }
 }

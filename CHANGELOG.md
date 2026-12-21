@@ -14,6 +14,8 @@
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
+- `fandhe-backend-http`: ヘッドと本文を別々に読む `connection::read_request_head` / `read_request_body` を追加しました（#1416）。
+- `fandhe-backend-core`: 本文の読み取り期限 `Server::body_read_timeout` と `ServerLimits::body_read_timeout` を追加しました（既定は未設定で、従来どおり `read_timeout` が本文を含む 1 要求の期限、#1416）。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
 - `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
   選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
@@ -21,6 +23,25 @@
 
 ### Changed
 
+- `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
+  既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
+  `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。
+  待機・ヘッドの期限切れは従来どおり無応答です。`Server::body_read_timeout` を設定すると、本文だけヘッドと別の期限にできます。
+- `fandhe-backend-core`: `ServerLimits::body_read_timeout` は `Option<Duration>`（既定 `None`）です（#1416）。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-graphql`: `POST /graphql` は `Content-Type` が
+  `application/json`（`; charset=...` 等のパラメータ可・大文字小文字不問）のちょうど 1 件でない要求を
+  415 で拒否するようになりました（欠落・重複を含む）。あわせて `variables` が配列・文字列・数値・真偽値の
+  要求は 400 になります（オブジェクト・`null`・省略は従来どおり）。移行: クライアントに
+  `Content-Type: application/json` を付け（curl は `-H 'Content-Type: application/json'`）、
+  `variables` はオブジェクトで送ってください。別オリジンのブラウザから呼ぶ場合は CORS のプリフライトの配線が要ります（#1430）。
+- **破壊的変更（BREAKING）** `fandhe-backend-plugin-websocket`: `WebSocketConfig::with_send_timeout` は `Result<Self, SendTimeoutError>` を返し、
+  `Duration::ZERO` を `SendTimeoutError::Zero` で構築時に拒否するようになりました（#1454）。`with_ping_interval` の 0 の拒否と方針をそろえ、
+  書き込みが待ちに入った瞬間に全接続が切れる誤設定を防ぎます。`SendTimeoutError`（`#[non_exhaustive]`）を追加しました。
+  - 移行方法: 呼び出しに `?` または `.unwrap()` / `.expect()` を足してください。設定値が定数なら `.expect()` で足ります。
+  - 移行方法: これまで 0 を渡していた箇所（すぐに書き終わらない送信を待たずに閉じる使い方）は、短い正の値（例: 1 ミリ秒）にしてください。
+- `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
+  テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
+  バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-hub-wiring`: `ConsentError` / `OutboxError` を `#[non_exhaustive]` にし、
   保存先の操作の失敗を表す `Storage` を追加しました（#1435）。両型に `Display` と `std::error::Error` も実装しました。
   表示は固定文言で、接続情報などは含みません。インメモリ実装の動作と、判定できないときに共有しない規則は変わりません。
@@ -58,6 +79,9 @@
   回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。
   要求を送らない接続が回収されると、従来は即時に戻った場面でも、その接続が閉じるまで（最大 grace）待つことがあります。
   per-core のワーカ停止による fail-fast では従来どおり回収しません。
+- `fandhe-backend-core`: ストリーミングの無通信対策の案内を直しました（#1423）。空のチャンク（`BodyWriter::send(Vec::new())`）は
+  ワイヤへ何も送らないため、接続の維持にも相手の切断の検知にも使えません。イベントがまばらな producer は、30 秒未満の間隔で
+  実データを送ってください（SSE ではコメント行 `: ping\n\n`）。0.7.3 の変更履歴の案内はこれで置き換えます。動作は変わりません。
 - `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
   `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
   ログを照合している場合は確かめてください。日本語などの文字・`%` 表記の出力と `exclude_paths` の照合は変わりません。
@@ -65,6 +89,9 @@
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
 - `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
+- `fandhe-backend-plugin-compression`・`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-webrtc-proxy`: `Accept-Encoding`（と圧縮対象の `Content-Type` の判定）・`Connection` のトークン・上流応答のヘッダ名と `Content-Length` の値の前後から取り除くのを、空白とタブだけにしました（#1452、RFC 9110 5.6.3）。webrtc-proxy は上流応答に token でないヘッダ名があると無視せず拒否します。
+  U+00A0 などで囲んだ値は別の値として扱います。上流応答の `Content-Length` の値の前後に空白とタブ以外の文字（FF・単独の CR など）があると `ProxyError::UpstreamProtocol` になります。
+  `Accept-Encoding: gzip;<U+00A0>q=0` のようにパラメータに SP/HTAB 以外の非 ASCII・制御文字があるトークンは解釈不能として無視し、`*` へのフォールバックも止めます（拒否を受理へ反転させません）。
 
 ## [0.7.3] - 2026-12-21
 

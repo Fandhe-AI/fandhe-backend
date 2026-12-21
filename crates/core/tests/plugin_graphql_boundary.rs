@@ -82,7 +82,7 @@ async fn registered_schema_executes_query_and_bypasses_default_handler() {
 
     let body = br#"{"query":"{ hello }"}"#;
     let mut request = format!(
-        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .into_bytes();
@@ -110,6 +110,22 @@ async fn unregistered_schema_falls_through_to_404() {
         b"POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
+}
+
+#[tokio::test]
+async fn non_json_content_type_is_415_and_skips_default_handler() {
+    let server = Server::new().handler(FixedOkHandler).graphql(demo_schema());
+    let body = r#"{"query":"{ hello }"}"#;
+    let request = format!(
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let response = roundtrip(&server, request.as_bytes()).await;
+    assert!(response.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"));
+    assert!(response.contains("Content-Type: application/json\r\n"));
+    let expected = r#"{"errors":[{"message":"unsupported media type"}]}"#;
+    assert!(response.contains(&format!("Content-Length: {}\r\n", expected.len())));
+    assert!(response.ends_with(expected));
 }
 
 #[tokio::test]
@@ -147,7 +163,7 @@ async fn config_built_via_core_reexport_executes_query() {
 
     let body = br#"{"query":"{ hello }"}"#;
     let mut request = format!(
-        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .into_bytes();

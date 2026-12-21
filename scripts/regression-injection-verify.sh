@@ -4,7 +4,7 @@
 # 既知の破壊的変更（`docs/reports/nfr8-injection-case-definitions.md` で確定した
 # R-01〜R-12、`docs/reports/nfr8-injection-patches/R-*.diff`）を使い捨て
 # `git worktree` に 1 件ずつ適用し、既存テストスイート（clippy / cargo-nextest /
-# doc test、`.github/workflows/ci.yml` の test ジョブ相当）が検知する割合を計測する。
+# doc test、core は feature 無効構成の nextest も。`.github/workflows/ci.yml` の test ジョブ相当）が検知する割合を計測する。
 # `scripts/third-party-verify.sh`（TASK-12.4-1、#85）の安全設計（eval 不使用・
 # 全変数クォート・worktree はメイン working copy の外・trap での確実な後始末）を
 # 踏襲する（OWASP A03 対策、.claude/rules/security.md）。
@@ -180,6 +180,23 @@ run_default_gates() {
         if [ "${rc}" -ne 0 ]; then
             echo "GATE=doctest" >>"${log_file}"
             exit "${rc}"
+        fi
+        # core だけ feature 無効構成のテストも流す（CI の core-no-default-features-test.sh 相当）。
+        # clippy は足さない: テストによる検知率の解釈を保つため。
+        if [ "${crate_dir}" = "crates/core" ]; then
+            if command -v cargo-nextest >/dev/null 2>&1; then
+                timeout "${TIMEOUT_SECONDS}" cargo nextest run --no-default-features --profile ci >>"${log_file}" 2>&1
+                rc=$?
+                gate=nextest-no-default-features
+            else
+                timeout "${TIMEOUT_SECONDS}" cargo test --no-default-features >>"${log_file}" 2>&1
+                rc=$?
+                gate=test-no-default-features
+            fi
+            if [ "${rc}" -ne 0 ]; then
+                echo "GATE=${gate}" >>"${log_file}"
+                exit "${rc}"
+            fi
         fi
         exit 0
     )

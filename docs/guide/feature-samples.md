@@ -24,6 +24,7 @@ pay-for-what-you-use（[`.claude/rules/pay-for-what-you-use.md`](https://github.
 ## websocket（`fandhe-backend-plugin-websocket`）
 
 RFC 6455 ハンドシェイク検証・101 応答を `UpgradeHandler` 拡張点経由で提供します。
+`{name}` 付きパス（`with_path_pattern`）は[API リファレンス](../api/plugin-config-websocket-api.md)を参照。
 
 ```bash
 cargo run --release --example ws_echo -p fandhe-backend-core --features websocket
@@ -45,12 +46,16 @@ Cookie で認証する場合は、別サイトからの接続を `Origin` で拒
 ## graphql（`fandhe-backend-plugin-graphql`）
 
 `POST /graphql` をパスインターセプトし、`async-graphql` で実クエリを実行します。
+応答の `Content-Type` と resolver が付けたヘッダの扱いは[API リファレンス](../api/plugin-config-http-api.md)を参照。
 
 ```bash
 cargo run --release --example graphql_nfr6 -p fandhe-backend-core --features graphql
 curl -v http://127.0.0.1:3003/                                          # 200 応答（無関係パス）
-curl -v -X POST http://127.0.0.1:3003/graphql -d '{"query":"{ hello }"}' # クエリ実行
+curl -v -X POST http://127.0.0.1:3003/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}' # クエリ実行
 ```
+
+`POST /graphql` は `Content-Type: application/json` が必須です（それ以外・欠落は 415、`variables` はオブジェクトのみ）。
+ブラウザから別オリジンで呼ぶと、このヘッダによりプリフライトが発生します。
 
 `Server::graphql` にスキーマを登録した場合のみ `POST /graphql` を処理し、未登録時は
 feature 有効でもフォールスルーします（`crates/plugin-graphql` の doc を参照）。
@@ -67,8 +72,8 @@ feature 有効でもフォールスルーします（`crates/plugin-graphql` の
 
 ```bash
 cargo run --example graphql_auth -p fandhe-backend-core --features graphql
-curl -s localhost:3006/graphql -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
-curl -si localhost:3006/graphql -d '{"query":"{ me }"}'   # 401
+curl -s localhost:3006/graphql -H 'Content-Type: application/json' -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
+curl -si localhost:3006/graphql -H 'Content-Type: application/json' -d '{"query":"{ me }"}'   # 401
 ```
 
 この example は固定のデモ用トークンを使います。`JwtGate` と組み合わせるときは、渡す型を
@@ -129,6 +134,8 @@ feature を有効化した `fandhe-backend-core` から
 参照できます。
 
 ## webrtc（`fandhe-backend-plugin-webrtc`、in-process 型）
+
+接続の枠と認証ゲートの組み合わせは[API リファレンス](../api/plugin-config-webrtc-api.md)を参照。
 
 `webrtc-rs` に直接依存する in-process 型です。攻撃表面が大きいため、通常は
 上記 `webrtc-proxy` を推奨します（[`docs/repo-structure/crates-http.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/repo-structure/crates-http.md) の `plugin-webrtc` 参照）。
@@ -320,6 +327,8 @@ blocking_threshold` で調整可）以上の巨大応答は、gzip 圧縮を
 spawn_blocking へ切り離す」節を参照）。
 
 ## static（`fandhe-backend-plugin-static`）
+
+ConfigMap のマウントを root にするとすべて 404 になる点は[API リファレンス](../api/plugin-config-http-api.md)を参照。
 
 SPA フロントエンド等の静的ファイルを配信するプラグインです
 （[`docs/design/plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md)

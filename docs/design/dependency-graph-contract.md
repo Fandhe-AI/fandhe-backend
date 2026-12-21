@@ -1067,6 +1067,21 @@ RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API の追加はない。
    既存のテスト・サンプル・テンプレート・計測・シードへの `Host` の追加は、先行の PR #1463・#1464・#1469 で済ませた
 
+### 4.30 記載例（#1430 / PR #1465、GraphQL の要求の Content-Type と variables を検査する）
+
+`crates/plugin-graphql` が `application/json` 以外の要求を 415 にし、オブジェクトでも `null` でもない `variables` を 400 にする
+ようにした。利用者向けの記述と example の要求に `Content-Type` を付けた。
+
+1. **対象 PR**: PR #1465（イシュー #1430）
+2. **E ファイルパス**:
+   - 利用者向けの例: `examples/with-graphql/README.md`・`examples/with-graphql/src/main.rs`・`examples/with-graphql/.standalone-crates-io-skip`・`site/examples/with-graphql.md`
+   - 変更履歴・計測用 example: `CHANGELOG.md`・`crates/core/examples/graphql_auth.rs`・`crates/core/examples/graphql_nfr6.rs`
+3. **閉じない理由**: 変更の本体は `crates/plugin-graphql` の内側（分類 A）で閉じる。E になるのは、同じ変更の利用者向け
+   の例と計測用 example が要求に `Content-Type` を付ける追随を要するためで、`examples/*`・`site/**`・`crates/core/examples/*` は A〜D の glob に含まれない
+4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。追随は要求に `Content-Type: application/json` を足すことと、
+   415 のテストの追加だけである。`examples/with-graphql` は crates.io 公開版（0.7.3）に未反映の挙動を試すため、
+   `.standalone-crates-io-skip` を置き、次の再公開で削除する（`docs/design/crates-io-release.md`）
+
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
