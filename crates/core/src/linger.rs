@@ -814,7 +814,7 @@ mod tests {
         assert_closed_at(elapsed, Duration::from_secs(2));
     }
 
-    /// 常に Upgrade として扱う `UpgradeHandler`。委譲先は無いため 501 になる。
+    /// `Upgrade` ヘッダを持つ要求だけを Upgrade として扱う `UpgradeHandler`。委譲先は無いため 501 になる。
     struct XTestUpgrade;
 
     impl crate::extension::UpgradeHandler for XTestUpgrade {
