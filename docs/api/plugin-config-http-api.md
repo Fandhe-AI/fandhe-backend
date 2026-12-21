@@ -19,7 +19,7 @@
 - 注意: CORS のプリフライトには `Router` への `POST /graphql` の登録が要る（[説明](../guide/feature-samples.md#別オリジンのブラウザから呼ぶ)）
 - 注意: Cookie で認証する構成では、`CsrfGate` を登録する（[認証・CSRF 系の分冊](./plugin-config-auth-api.md) の 2.12 節）
 - 応答の `Content-Type`: プラグインが返す応答（エラー応答を含む）は常に `application/json`（`charset` などのパラメータなし。`application/graphql-response+json` ではない）。クエリの検証エラーや resolver のエラーも 200 で返し、エラーは body の `"errors"` で表す。不正な body だけが 400
-- 注意（resolver が付けた HTTP ヘッダ）: resolver が `Context::insert_http_header` / `append_http_header` で付けたヘッダは、プラグインが body だけを直列化するため**応答に反映されず捨てられる**。ヘッダを足したいときは `Interceptor::map_response` を使う。ただしパスで絞った固定のヘッダに限り、resolver の値は読めない。`map_response` の後に CORS、圧縮の順で適用される。要求に由来する値をヘッダに反映しないこと
+- 注意（resolver が付けた HTTP ヘッダ）: resolver が `Context::insert_http_header` / `append_http_header` で付けたヘッダは、プラグインが body だけを直列化するため**応答に反映されず捨てられる**。ヘッダを足したいときは `Interceptor::map_response` を使う。ただし `map_response` で足せるのはパスで絞った固定のヘッダだけで、resolver が決めた値は読めない。`map_response` の後に CORS、圧縮の順で適用される。要求に由来する値をヘッダに反映しないこと
 
 ## 2.3 plugin-openapi（`openapi`）
 

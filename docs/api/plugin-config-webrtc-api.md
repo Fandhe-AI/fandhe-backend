@@ -28,7 +28,7 @@ in-process WebRTC（`webrtc-rs` 0.21 系を直接依存）。`POST /rtc/offer` �
 | drain API | `close_active_peers(&config, per_close_timeout)` / `drain_for_shutdown(&config, per_close_timeout)`（`drain` モジュール） |
 
 - 注意（接続の枠と認証ゲート）: `POST /rtc/offer` は `RequestGate`、`UpgradeHandler` の後で処理される。ゲートが拒否すれば、枠の予約も `PeerConnection` の生成も起きない。枠は `max_peer_connections`（既定 64）で、満杯なら 503 `{"error":"peer_connection_limit_reached"}`、シグナリングの期限切れは 504 `{"error":"signaling_timeout"}`
-  - 枠が戻るのは、`Closed` / `Failed` を検知したとき、期限切れ（504）、drain のとき。`Disconnected` では戻らない。answer を受け取ったが接続しないピアは ICE が失敗と判定するまで、接続したピアは閉じるまで枠を持ち続ける
+  - 枠が戻るのは、`Closed` / `Failed` を検知したとき、期限切れ（504）、drain のとき、枠の予約後にシグナリングが失敗したとき（エラー応答）。`Disconnected` では戻らない。answer を受け取ったが接続しないピアは ICE が失敗と判定するまで、接続したピアは閉じるまで枠を持ち続ける
   - 認証しないと、匿名の要求だけで枠を使い切られ、全員が 503 になる。認証しても、1 人の利用者が枠を使い切ることは防げない（フレームワークに利用者ごとの上限はない）。利用者ごとの数は自作の `RequestGate` で数える
   - `JwtGate` / `TenantGate` にパスで絞る API はなく、全パスにかかる。`/rtc/offer` だけに認証をかけるには、`head.method() == "POST" && head.target() == "/rtc/offer"` と完全一致のときだけ内側のゲートの `check` に委ねる自作の `RequestGate` で包む（接頭辞一致にしない）。作り方は [拡張点ガイド](../guide/extension-points.md#requestgate-を自作する)
 - 注意: データチャネルの動作はエコー固定で、アプリ独自の処理を登録する口はない
