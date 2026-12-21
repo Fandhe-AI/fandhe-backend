@@ -89,8 +89,8 @@ PGO（プロファイル誘導最適化）は、実際の負荷で採ったプ�
    ```
 
 4. **正常終了させます。** プロファイル（`.profraw`）は正常終了時にしか書かれません。`templates/app` は
-   SIGINT（Ctrl+C）で `run_until` を抜けて終了します。SIGKILL や、テンプレートが処理しない SIGTERM では
-   書かれません。自分のアプリで SIGTERM を使うなら、`run_until` に SIGTERM の待機を渡してください。
+   SIGINT（Ctrl+C）と SIGTERM で `run_until` を抜けて正常終了します。SIGKILL では書かれません。
+   自分のアプリで SIGTERM を使うなら、`run_until` に SIGTERM の待機を渡してください。
 
    終了を待ってから次へ進みます（書き出しの完了前に統合すると、プロファイルが欠けます）。
 
