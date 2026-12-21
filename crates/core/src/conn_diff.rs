@@ -477,8 +477,17 @@ pub fn assert_split_invariant(case: &ConnCase) {
             got.events, reference.events,
             "{label}: request/event sequence differs: {case:?}"
         );
+        // 既定の 408 は待たずに書くため、部分書き込みが続くと途中で切れる。先頭が一致する分だけ許す。
+        let is_408 = reference
+            .written
+            .windows(b"HTTP/1.1 408 ".len())
+            .any(|w| w == b"HTTP/1.1 408 ");
+        let partial_408 = is_408
+            && case.write_cap != 0
+            && reference.written.starts_with(&got.written)
+            && got.written.len() < reference.written.len();
         assert!(
-            got.written == reference.written,
+            partial_408 || got.written == reference.written,
             "{label}: response bytes differ: got={:?} reference={:?} case={case:?}",
             String::from_utf8_lossy(&got.written),
             String::from_utf8_lossy(&reference.written),
@@ -652,6 +661,20 @@ mod tests {
         }
     }
 
+    /// 本文が途中で止まって 408 になる入力で、部分書き込みの相手でも分割比較が通る。
+    #[test]
+    fn body_stall_408_with_partial_writes_is_split_invariant() {
+        let input = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\nabc".to_vec();
+        for write_cap in [1, 7, 71] {
+            assert_split_invariant(&ConnCase {
+                flags: 0,
+                chunks: vec![input.clone()],
+                write_cap,
+                yield_io: false,
+            });
+        }
+    }
+
     /// 仕様から組み立てた期待値。フラグの意味（`ConnCase::from_bytes`）だけから決め、
     /// 分割比較では見えない誤り（どの分割でも同じに出る誤り）を検出する。
     ///
@@ -811,6 +834,45 @@ mod tests {
         for _ in 0..4 {
             assert_eq!(observe(&case).elapsed, crate::server::DEFAULT_READ_TIMEOUT);
         }
+    }
+
+    /// 本文の途中で止まると 408 を返し、期限は既定の本文の期限（読み捨てなし）になる。
+    #[test]
+    fn body_stall_gets_408_after_body_timeout() {
+        let o = observe(&ConnCase::from_bytes(&encode(
+            0b100,
+            0,
+            &[],
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nabc",
+        )));
+        assert!(o.finished);
+        let text = String::from_utf8(o.written.clone()).expect("ASCII の応答");
+        let (head, body) = text.split_once("\r\n\r\n").expect("ヘッドの終端");
+        let mut lines = head.split("\r\n");
+        assert_eq!(
+            lines.next(),
+            Some("HTTP/1.1 408 Request Timeout"),
+            "{text:?}"
+        );
+        let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+        assert!(headers.iter().any(|h| h == "connection: close"), "{text:?}");
+        assert!(headers.iter().any(|h| h == "content-length: 0"), "{text:?}");
+        assert!(
+            !headers.iter().any(|h| h.starts_with("content-type:")),
+            "{text:?}"
+        );
+        assert!(body.is_empty(), "{text:?}");
+        assert!(
+            o.elapsed >= crate::server::DEFAULT_READ_TIMEOUT,
+            "{:?}",
+            o.elapsed
+        );
+        // 既定は枠を延ばさない: 従来の `read_timeout` を超えない。
+        assert!(
+            o.elapsed <= crate::server::DEFAULT_READ_TIMEOUT + std::time::Duration::from_secs(1),
+            "{:?}",
+            o.elapsed
+        );
     }
 
     #[test]
