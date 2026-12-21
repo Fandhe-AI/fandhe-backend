@@ -529,8 +529,7 @@ mod tests {
         );
         // 要求の境界を消した入力では要求 0 に Expect が混ざり免除される。fuzz ハーネスの
         // D16 候補で境界を消す除去を許可リスト判定に使わない理由。
-        let merged =
-            b"GET /a HTTP/1.1\r\nHost: h\r\nGET /b HTTP/1.1\r\nHost: h\r\nExpect: x\r\n\r\n";
+        let merged = b"GET /a HTTP/1.1\r\nHost: h\r\nGET /b HTTP/1.1\r\nExpect: x\r\n\r\n";
         assert_eq!(
             hyper_verdict(&heads(merged), &[], true, &theirs, false),
             Verdict::Exempt
