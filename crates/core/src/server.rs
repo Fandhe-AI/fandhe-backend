@@ -6304,6 +6304,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         (bound, clients)
     }
 
+    #[cfg(unix)]
     fn fixed_ok_handler() -> FixedHandler {
         FixedHandler {
             status: 200,
