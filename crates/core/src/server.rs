@@ -232,6 +232,27 @@ pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 ///
 /// 後から種類を足しても互換を保てるよう `#[non_exhaustive]` にしている（外のクレートで `match` するときは
 /// `_` の腕が要る）。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_core::{HandlerResponse, StreamingResponse};
+/// use fandhe_backend_http::response::Response;
+///
+/// fn is_streaming(r: &HandlerResponse) -> bool {
+///     match r {
+///         HandlerResponse::Buffered(_) => false,
+///         HandlerResponse::Streaming(_) => true,
+///         // 外のクレートでは、後から足された種類のための腕が要る。
+///         _ => false,
+///     }
+/// }
+///
+/// let buffered = HandlerResponse::Buffered(Box::pin(async { Response::empty(204) }));
+/// let (stream, _writer) = StreamingResponse::new(200);
+/// assert!(!is_streaming(&buffered));
+/// assert!(is_streaming(&HandlerResponse::Streaming(stream)));
+/// ```
 #[non_exhaustive]
 pub enum HandlerResponse {
     /// 一括応答（`Content-Length`）の future。コアが `.await` する。

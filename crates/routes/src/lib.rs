@@ -116,9 +116,37 @@ pub type ParamRouteHandler =
 /// 中身の型は上位層（`fandhe-backend-core`）が決める。routes は tokio 等に依存できないため
 /// （依存方向 server → routes → http）、`StreamingResponse` を型として書けず `Any` で運ぶ。
 /// 利用者は通常 `fandhe_backend_core::RouterStreamingExt` を使い、直接は扱わない。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_routes::StreamingPayload;
+///
+/// let payload: StreamingPayload = Box::new(7u8);
+/// // 取り出す側は登録時と同じ型で `downcast` する。違う型なら `Err` が返る。
+/// assert!(payload.downcast_ref::<String>().is_none());
+/// assert_eq!(*payload.downcast::<u8>().unwrap(), 7);
+/// ```
 pub type StreamingPayload = Box<dyn std::any::Any + Send>;
 
 /// ストリーミングルートの内部ハンドラ型。静的ルートには空の [`PathParams`] が渡る。
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_routes::{PathParams, StreamingRouteHandler};
+/// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+///
+/// let handler: StreamingRouteHandler =
+///     Box::new(|head, _params, _body| Box::new(head.path().to_owned()));
+/// let ParseOutcome::Complete { head, .. } =
+///     parse_request_head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
+/// else {
+///     unreachable!()
+/// };
+/// let payload = handler(&head, &PathParams::default(), &[]);
+/// assert_eq!(*payload.downcast::<String>().unwrap(), "/events");
+/// ```
 pub type StreamingRouteHandler =
     Box<dyn Fn(&RequestHead, &PathParams<'_>, &[u8]) -> StreamingPayload + Send + Sync>;
 
@@ -1407,6 +1435,30 @@ impl Router {
     /// 一致が通常のルート・未一致・404・405・fallback のとき、および認証免除のプリフライト要求は
     /// `None` を返し、呼び出し側が [`Router::dispatch`] に任せる。ストリーミングルートが
     /// 1 件も無い `Router` は照合せず即 `None`。確保も行わない。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_routes::Router;
+    /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+    /// use fandhe_backend_http::response::Response;
+    ///
+    /// let router = Router::new()
+    ///     .route("GET", "/plain", |_h, _b| Response::empty(204))
+    ///     .route_streaming_erased("GET", "/events", Box::new(|_h, _p, _b| Box::new(1u32)));
+    /// let head = |raw: &[u8]| match parse_request_head(raw).unwrap() {
+    ///     ParseOutcome::Complete { head, .. } => head,
+    ///     ParseOutcome::Incomplete => unreachable!(),
+    /// };
+    ///
+    /// let events = head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert_eq!(*router.dispatch_streaming(&events, &[]).unwrap().downcast::<u32>().unwrap(), 1);
+    /// // 通常のルートと未一致は `None`（呼び出し側が `dispatch` に任せる）。
+    /// let plain = head(b"GET /plain HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert!(router.dispatch_streaming(&plain, &[]).is_none());
+    /// let missing = head(b"GET /none HTTP/1.1\r\nHost: h\r\n\r\n");
+    /// assert!(router.dispatch_streaming(&missing, &[]).is_none());
+    /// ```
     #[inline]
     pub fn dispatch_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingPayload> {
         if !self.has_streaming || head.extensions().contains::<CorsPreflight>() {
