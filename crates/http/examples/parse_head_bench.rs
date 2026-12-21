@@ -13,7 +13,7 @@ const ITERS: u32 = 200_000;
 const ROUNDS: usize = 9;
 
 fn browser_like() -> Vec<u8> {
-    let mut s = String::from("GET /static/app.js?v=12 HTTP/1.1\r\nHost: h\r\n");
+    let mut s = String::from("GET /static/app.js?v=12 HTTP/1.1\r\n");
     for (n, v) in [
         ("Host", "example.com"),
         (
