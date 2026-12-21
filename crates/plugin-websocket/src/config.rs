@@ -144,6 +144,10 @@ pub struct WebSocketConfig {
     /// 超えると `CloseReason::SendTimeout`（または `PongTimeout`）で切断する。
     /// 受信したフレームへの Pong・返信を送り終えた時点で、上の「リセット条件」どおり期限を延長する。
     ///
+    /// 相手の Close への応答を送る間も判定しない。ただし上限は `send_timeout`・`pong_timeout` ではなく
+    /// [`close_grace`][Self::close_grace] で、Pong の送信とは異なる。`WsSender::close` を要求済みなら要求からの `close_grace` になる。
+    /// 期限を過ぎても終了理由は `CloseReason::ClientClose` のままである。
+    ///
     /// # Ping keepalive との併用
     ///
     /// 受信専用クライアントも死活監視するなら [`with_ping_interval`][Self::with_ping_interval] を併用し、
@@ -828,7 +832,7 @@ impl WebSocketConfig {
     /// - `WsSender::close` の前に積んだ push の送信は、本設定（または `pong_timeout`）と、要求からの
     ///   [`close_grace`][Self::close_grace] のうち、早い方で打ち切る。本設定が先なら Close フレームは送らず、
     ///   終了理由は `SendTimeout`（`close_grace` が先なら `SenderClose`）になる。
-    /// - Close フレーム自体の送信と、ハンドラが `WsOutcome::Close`・`Err` を返した後の送信キューの排出には、
+    /// - Close フレーム自体の送信・相手の Close への応答と、ハンドラが `WsOutcome::Close`・`Err` を返した後の送信キューの排出には、
     ///   本設定を使わない。上限は [`close_grace`][Self::close_grace] だけになる。
     ///
     /// `Duration::ZERO` は「すぐに書き終わらない送信を待たずに閉じる」、`Duration::MAX` は「事実上の無制限」になる。
