@@ -147,7 +147,7 @@ fi
 # stable ツールチェーンでテスト単位のタイムアウトを持てず、1 件のハングが全体を覆い隠す。
 # 未導入はこのハーネス側の前提未充足であり worktree の欠陥ではないため PENDING とする。
 if ! command -v cargo-nextest >/dev/null 2>&1; then
-    echo "[PENDING] タスク ${TASK_ID}: cargo-nextest が見つかりません（cargo install --locked cargo-nextest@0.9.137 で導入してください）"
+    echo "[PENDING] タスク ${TASK_ID}: cargo-nextest が見つかりません（cargo install --locked cargo-nextest@0.9.154 で導入してください）"
     exit 0
 fi
 

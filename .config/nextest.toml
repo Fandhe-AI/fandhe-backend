@@ -10,6 +10,11 @@
 # nextest は doc test を実行しないため、doc test（.claude/rules/coding-rust.md で必須化）は
 # `.github/workflows/ci.yml` 側で `cargo test --doc` として別ステップで維持する。
 
+# イシュー #1455: 0.9.145 未満は macOS で並列起動した兄弟テストがパイプを継承し、
+# 子プロセスを持たないテストにも偽の LEAK が付く。推奨版を下回ると警告だけ出す
+# （required にしないので古い nextest でもテストは動く）。
+nextest-version = { recommended = "0.9.154" }
+
 [profile.default]
 # 60 秒経過で「slow」警告を出し、以後 60 秒ごとに追加の period を消費する。
 # 2 period（= 120 秒）経過したテストは強制終了（SIGTERM）して失敗（TIMEOUT）扱いにする。

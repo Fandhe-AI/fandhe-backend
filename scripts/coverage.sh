@@ -40,7 +40,7 @@ check_command() {
 }
 
 check_command "cargo-llvm-cov" "cargo install --locked cargo-llvm-cov@0.8.7"
-check_command "cargo-nextest" "cargo install --locked cargo-nextest@0.9.137"
+check_command "cargo-nextest" "cargo install --locked cargo-nextest@0.9.154"
 check_command "jq" "OS のパッケージマネージャで jq を導入してください（例: apt install jq）"
 
 if ! rustup component list --installed 2>/dev/null | grep -q '^llvm-tools'; then
