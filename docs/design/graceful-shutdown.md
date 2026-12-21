@@ -227,6 +227,8 @@ shutdown・`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_
   未読の入力が無い接続はすぐ閉じる。残り生存期間が 0 の接続は探り読みもしない
 - 受け入れる費用: 該当する接続は最大 `linger_timeout`（既定 2 秒）だけ `max_connections` の枠を 1 つ使う。
   減らすには `linger_timeout` を短くし、`Duration::ZERO` で読み捨てを止める（エラー応答の後も止まる）
+- Upgrade 要求への 503（shutdown 後）・501（委譲先なし）も対象（イシュー #1497）。shutdown 後の 503 の読み捨ては
+  既存の上限と `shutdown_grace_period` の中に収まる（grace を過ぎた分は強制クローズの既存経路に従う）
 - 未計測: 探り読み（未読の無い接続で最大 2 回の read と 1 回の再スケジュール）が短命接続の性能に与える影響
 
 ## 8. 既知の限界・スコープ外

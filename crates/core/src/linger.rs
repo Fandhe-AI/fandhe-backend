@@ -2,14 +2,14 @@
 //!
 //! 未読の入力が残ったまま閉じると TCP は RST を送り、相手は送信済みの応答を失いうる。
 //! 書き込み側だけを先に閉じ、上限まで読み捨ててから戻る。接続を閉じるのは呼び出し側。
-//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]。最後まで書けたストリーミング応答を含む）。
+//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]。最後まで書けたストリーミング応答を含む）、
+//! Upgrade 要求への 503（shutdown 後）・501（委譲先なし）の後。
 //! 宣言された `Content-Length` が大きくても省かない（応答を見た相手は送信をやめるため、
 //! 実際に届く量は宣言より少ない）。
 //!
 //! 読み捨てない経路（応答を送らずに閉じる接続を除く）:
 //! - 応答を書き終えなかった接続（書き込みの失敗・期限切れ、ストリーミング応答の打ち切り）。届ける応答が無いため
 //! - `body_read_timeout` を設定しない間の 408（枠を延ばさない。`docs/design/body-read-timeout.md`）
-//! - Upgrade 要求への 503（shutdown 後）と 501（委譲先なし）。今は読み捨てずに閉じる
 //! - Upgrade で委譲した接続。委譲先が閉じ方を決める
 
 use std::pin::{Pin, pin};
@@ -151,7 +151,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::{Handler, Server, handle_connection};
+    use crate::server::{Handler, Server};
     use fandhe_backend_http::request::RequestHead;
     use fandhe_backend_http::response::Response;
     use std::io;
@@ -301,6 +301,17 @@ mod tests {
 
     /// `input` の後に `tail` が続く接続を処理し、記録と経過時間を返す。
     async fn run(server: &Server, input: &[u8], tail: Tail, fault: Fault) -> (Record, Duration) {
+        run_with_flag(server, input, tail, fault, false).await
+    }
+
+    /// [`run`] に shutdown フラグを渡せる版。`stopping` が真なら shutdown の後の接続になる。
+    async fn run_with_flag(
+        server: &Server,
+        input: &[u8],
+        tail: Tail,
+        fault: Fault,
+        stopping: bool,
+    ) -> (Record, Duration) {
         let rec = Arc::new(Mutex::new(Record::default()));
         let mock = Mock {
             head: input.to_vec(),
@@ -310,7 +321,16 @@ mod tests {
             rec: Arc::clone(&rec),
         };
         let started = Instant::now();
-        handle_connection(server, mock).await;
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(stopping));
+        crate::server::handle_connection_with_permit(
+            server,
+            mock,
+            None,
+            &flag,
+            None,
+            crate::plugin::UpgradeCancel::disabled(),
+        )
+        .await;
         let elapsed = started.elapsed();
         let rec = std::mem::take(&mut *rec.lock().unwrap());
         (rec, elapsed)
@@ -792,5 +812,123 @@ mod tests {
         let (rec, elapsed) = run(&Server::new(), TOO_LARGE, Tail::Eof, Fault::ShutdownStalls).await;
         assert_eq!(rec.ops.last_chunk(), Some(&[Op::Shutdown, Op::Drop]));
         assert_closed_at(elapsed, Duration::from_secs(2));
+    }
+
+    /// 常に Upgrade として扱う `UpgradeHandler`。委譲先は無いため 501 になる。
+    struct XTestUpgrade;
+
+    impl crate::extension::UpgradeHandler for XTestUpgrade {
+        fn name(&self) -> &'static str {
+            "x-test"
+        }
+
+        fn matches(&self, head: &RequestHead) -> bool {
+            head.headers()
+                .any(|(name, _)| name.eq_ignore_ascii_case("upgrade"))
+        }
+    }
+
+    const UPGRADE_REQ: &[u8] =
+        b"GET /u HTTP/1.1\r\nHost: h\r\nUpgrade: x-test\r\nConnection: Upgrade\r\n\r\n";
+    const UPGRADE_PIPELINED: &[u8] = b"GET /u HTTP/1.1\r\nHost: h\r\nUpgrade: x-test\r\nConnection: Upgrade\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+
+    /// Upgrade 要求への 501（委譲先なし）と 503（shutdown 後）の後も、未読があれば読み捨ててから閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn upgrade_rejection_drains_unread_input() {
+        let server = Server::new().upgrade_handler(XTestUpgrade);
+        for (stopping, line) in [
+            (false, "HTTP/1.1 501 Not Implemented"),
+            (true, "HTTP/1.1 503 Service Unavailable"),
+        ] {
+            // 要求の後ろに続く入力が受信バッファに残るとき。
+            let (rec, elapsed) = run_with_flag(
+                &server,
+                UPGRADE_PIPELINED,
+                Tail::Flood(5000),
+                Fault::None,
+                stopping,
+            )
+            .await;
+            assert_single_close_response(&rec.written, line);
+            assert_eq!(
+                rec.ops,
+                [
+                    Op::Read,
+                    Op::Write,
+                    Op::Flush,
+                    Op::Shutdown,
+                    Op::Read,
+                    Op::Drop
+                ],
+                "{line}"
+            );
+            assert_eq!(rec.drained, 5000, "{line}");
+            assert_eq!(elapsed, Duration::ZERO, "{line}");
+
+            // 受信バッファは空で、ソケットに入力が見えるとき。
+            let (rec, _) = run_with_flag(
+                &server,
+                UPGRADE_REQ,
+                Tail::Flood(5000),
+                Fault::None,
+                stopping,
+            )
+            .await;
+            assert_single_close_response(&rec.written, line);
+            assert!(rec.ops.contains(&Op::Shutdown), "{line}: {:?}", rec.ops);
+
+            // 未読が無ければ待たずに閉じる。
+            for tail in [Tail::Stall, Tail::Eof, Tail::Error] {
+                let (rec, elapsed) =
+                    run_with_flag(&server, UPGRADE_REQ, tail, Fault::None, stopping).await;
+                assert_single_close_response(&rec.written, line);
+                assert!(!rec.ops.contains(&Op::Shutdown), "{line}: {:?}", rec.ops);
+                assert_eq!(elapsed, Duration::ZERO, "{line}");
+            }
+        }
+    }
+
+    /// 書き込みに失敗したときは、Upgrade 要求への 501・503 の後に読み捨てない。
+    #[tokio::test(start_paused = true)]
+    async fn upgrade_rejection_write_failure_does_not_drain() {
+        let server = Server::new().upgrade_handler(XTestUpgrade);
+        for stopping in [false, true] {
+            let (rec, _) = run_with_flag(
+                &server,
+                UPGRADE_PIPELINED,
+                Tail::Flood(5000),
+                Fault::Write,
+                stopping,
+            )
+            .await;
+            assert!(!rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+            assert_eq!(rec.drained, 0);
+        }
+    }
+
+    /// `linger_timeout(0)`・`linger_max_bytes(0)` なら、501・503 の後も探り読みも読み捨てもしない。
+    #[tokio::test(start_paused = true)]
+    async fn upgrade_rejection_opt_out_closes_without_probe_or_drain() {
+        for server in [
+            Server::new()
+                .upgrade_handler(XTestUpgrade)
+                .linger_timeout(Duration::ZERO),
+            Server::new()
+                .upgrade_handler(XTestUpgrade)
+                .linger_max_bytes(0),
+        ] {
+            for stopping in [false, true] {
+                let (rec, elapsed) = run_with_flag(
+                    &server,
+                    UPGRADE_PIPELINED,
+                    Tail::Flood(5000),
+                    Fault::None,
+                    stopping,
+                )
+                .await;
+                assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+                assert_eq!(elapsed, Duration::ZERO);
+            }
+        }
     }
 }

@@ -433,3 +433,35 @@ async fn large_response_is_delivered_whole_when_shutdown_closes_the_connection()
     assert_complete_big_response("shutdown", client.await.unwrap());
     task.await.unwrap().unwrap();
 }
+
+/// 委譲先が無い Upgrade 要求（501）でも、未読の入力を残した相手に応答全体が届く。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upgrade_without_target_gets_the_complete_501_with_unread_input() {
+    struct AnyUpgrade;
+    impl fandhe_backend_core::UpgradeHandler for AnyUpgrade {
+        fn name(&self) -> &'static str {
+            "x-test"
+        }
+        fn matches(&self, head: &fandhe_backend_http::request::RequestHead) -> bool {
+            head.headers()
+                .any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && value == "x-test")
+        }
+    }
+    let server = Server::new()
+        .upgrade_handler(AnyUpgrade)
+        .linger_timeout(AMPLE_LINGER);
+    let (addr, stop, task) = start(server).await;
+    tokio::task::spawn_blocking(move || {
+        for round in 0..5 {
+            let request =
+                b"GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: x-test\r\nConnection: Upgrade\r\n\r\n";
+            let bytes = pipeline_then_read(addr, request)
+                .unwrap_or_else(|e| panic!("round={round}: 応答の前に接続が切れた: {e}"));
+            assert_empty_error(&format!("501 round={round}"), "501", bytes);
+        }
+    })
+    .await
+    .unwrap();
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
