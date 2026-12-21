@@ -10,7 +10,7 @@
 //! 現れない（`.claude/rules/pay-for-what-you-use.md`）。
 //!
 //! `crates/core` の `openapi` feature 有効時、`Server::openapi()` の明示登録後に限り
-//! `crate::plugin::try_intercept` が `GET /openapi.json` に [`OPENAPI_JSON`]、`GET /openapi.yaml` に
+//! `crate::plugin::try_intercept` が `GET` / `HEAD` の `/openapi.json` に [`OPENAPI_JSON`]、`/openapi.yaml` に
 //! [`OPENAPI_YAML`] を返す（`gen-openapi` が [`ApiDoc`] から生成した成果物。鮮度保証は `embed.rs`）。
 //! 実行時は定数参照のみでコストはゼロ。利用者アプリ独自のドキュメントは [`OpenApiDoc`] を
 //! `Server::openapi_with` に登録して配信する。
