@@ -81,7 +81,7 @@ pub(crate) async fn close_write_and_drain<S>(
 /// - 前提: 応答は書き込み済み。`buffered` は、受信バッファに取り込み済みの未読があるか
 /// - 未読の判定: `buffered` でなければ、待たない探り読みを最大 2 回する（ベストエフォート。
 ///   探り読みの後に届く入力は拾えない）。EOF・エラー・無入力なら読み捨てずに戻る
-/// - `timeout` か `max_bytes` が 0 なら探り読みもしない（従来どおりすぐ閉じる）
+/// - `timeout` か `max_bytes` が 0 なら探り読みもしない（応答の直後に閉じる）
 pub(crate) async fn close_after_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
