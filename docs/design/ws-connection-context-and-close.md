@@ -1490,4 +1490,3 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 
 設定の検証は token 文字（RFC 9110 の tchar）のみ・最大 32 件・1 要素 256 バイト・重複不可で、違反は `SubprotocolError`。
 選んだ値は `ConnRequestInfo` に `Option<Arc<str>>` で持ち、`WsOpenContext::subprotocol` / `WsConnContext::subprotocol` から読める（接続ごとの追加コストは参照カウントのみ）。
-
