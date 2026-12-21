@@ -43,7 +43,10 @@ async fn start(server: Server) -> Running {
 /// 試行を打ち切らないと grace の短いテストで要求の送信が grace の後になる。
 async fn wait_until_refused(addr: SocketAddr) {
     let deadline = Instant::now() + GUARD;
-    while TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok() {
+    while matches!(
+        tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(addr)).await,
+        Ok(Ok(_))
+    ) {
         assert!(Instant::now() < deadline, "停止が見えない");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -218,6 +221,53 @@ async fn peer_that_never_stops_sending_is_closed_at_the_time_limit() {
     assert!(elapsed < GUARD / 2, "時間の上限で閉じない: {elapsed:?}");
     let _ = stop.send(());
     task.await.unwrap().unwrap();
+}
+
+/// keep-alive の接続で 1 往復し、応答全体を読み切って確かめる。
+///
+/// 本文は `Content-Length` の分だけ読み、接続は次の要求を待つ状態のまま返す。
+fn round_trip_keep_alive(
+    label: &str,
+    stream: &mut TcpStream,
+    code: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+) {
+    stream.write_all(PLAIN_REQUEST).unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    let mut lines = head.trim_end_matches("\r\n").split("\r\n");
+    let status = lines.next().unwrap();
+    assert!(
+        status.starts_with(&format!("HTTP/1.1 {code} ")),
+        "{label}: {head:?}"
+    );
+    let lines: Vec<_> = lines.collect();
+    let header = |name: &str| {
+        let prefix = format!("{name}: ").to_ascii_lowercase();
+        let found: Vec<_> = lines
+            .iter()
+            .filter(|line| line.to_ascii_lowercase().starts_with(&prefix))
+            .map(|line| &line[prefix.len()..])
+            .collect();
+        assert!(found.len() <= 1, "{label}: {name} が重複: {head:?}");
+        found.first().copied()
+    };
+    assert_eq!(
+        header("Content-Length"),
+        Some(body.len().to_string().as_str()),
+        "{label}: {head:?}"
+    );
+    assert_eq!(header("Content-Type"), content_type, "{label}: {head:?}");
+    assert_eq!(header("Connection"), None, "{label}: {head:?}");
+    let mut got = vec![0u8; body.len()];
+    stream.read_exact(&mut got).unwrap();
+    assert_eq!(got, body, "{label}: 本文");
 }
 
 /// 誤った要求を送り、応答の EOF まで読んだうえで接続を開いたままにする。
@@ -501,16 +551,7 @@ async fn upgrade_after_shutdown_gets_the_complete_503_with_unread_input() {
         (0..5)
             .map(|_| {
                 let mut stream = connect(addr);
-                stream
-                    .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-                    .unwrap();
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    stream.read_exact(&mut byte).unwrap();
-                    head.push(byte[0]);
-                }
-                assert!(head.starts_with(b"HTTP/1.1 404 "), "{head:?}");
+                round_trip_keep_alive("shutdown 前", &mut stream, "404", None, b"");
                 stream
             })
             .collect::<Vec<_>>()
@@ -532,9 +573,12 @@ async fn upgrade_after_shutdown_gets_the_complete_503_with_unread_input() {
 }
 
 /// shutdown 後の 503 の読み捨ては、`linger_timeout` が長くても grace で打ち切られ、`run_until` は grace の後に戻る。
+///
+/// grace は停止の確認（Windows で約 2 秒の実績）と 503 の受信に十分な長さにし、
+/// 上限は grace と `AMPLE_LINGER` の中間に置く。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
-    let grace = Duration::from_secs(2);
+    let grace = Duration::from_secs(6);
     let server = Server::new()
         .upgrade_handler(AnyUpgrade)
         .linger_timeout(AMPLE_LINGER)
@@ -543,15 +587,7 @@ async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
     let (addr, stop, task) = start(server).await;
     let stream = tokio::task::spawn_blocking(move || {
         let mut stream = connect(addr);
-        stream
-            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-            .unwrap();
-        let mut head = Vec::new();
-        let mut byte = [0u8; 1];
-        while !head.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).unwrap();
-            head.push(byte[0]);
-        }
+        round_trip_keep_alive("shutdown 前", &mut stream, "404", None, b"");
         stream
     })
     .await
@@ -580,8 +616,9 @@ async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
     task.await.unwrap().unwrap();
     let elapsed = started.elapsed();
     assert!(elapsed >= grace, "grace の前に戻った: {elapsed:?}");
+    // 読み捨ての時間の上限は 503 の送信後に始まるため、`started` から `AMPLE_LINGER` より後になる。
     assert!(
-        elapsed < AMPLE_LINGER / 2,
+        elapsed < (grace + AMPLE_LINGER) / 2,
         "grace で打ち切られない: {elapsed:?}"
     );
     let _ = stream.shutdown(Shutdown::Both);
