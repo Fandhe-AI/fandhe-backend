@@ -136,11 +136,18 @@ Cloud Run の前段プロキシの背後で動かす前提であり、手元で�
 無変更のまま動作する（後方互換のため）。新規コードでは
 `run_until` の利用を推奨する。
 
-なお `run_until` が返す Future 自体を呼び出し側の `tokio::select!` 等で外部
-キャンセルした場合、in-flight 接続は abort されず独立タスクとして完走する
-（従来の detached spawn 時代の挙動を維持）。ただしこの経路では grace 上限に
-よる強制クローズも働かないため、確実に片付けたい場合はキャンセルではなく
-`shutdown` Future の完了で止めること。
+なお `run` / `run_until` が返す Future 自体を呼び出し側の `tokio::select!` 等で外部
+キャンセル（drop）した場合、graceful shutdown のシーケンスは動かず、片付くものと
+残るものに分かれる（ランタイムごと終わる、つまり `main` から戻る場合はこの限りではない）。
+
+- WebSocket: 委譲済みセッションは 1001 Going Away を送り、`close_grace`（既定 10 秒）を
+  上限に閉じる
+- HTTP: 接続タスクは abort されず、独立タスクとして続く。keep-alive の接続も
+  `Connection: close` にならず、`read_timeout` などの既存の上限まで処理を続ける
+- WebRTC: `PeerConnection` は閉じず、レジストリに残る
+- grace 上限による強制クローズは働かない
+
+確実に片付けたい場合はキャンセルではなく `shutdown` Future の完了で止めること。
 
 ## 稼働中の listener 差し替え（rebind）
 

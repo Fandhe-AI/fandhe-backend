@@ -50,12 +50,14 @@ fn remaining_lifetime(
 ///   `TcpStream` の flush は何もしない
 /// - `sleep`: 接続で使い回すタイマー。期限を書き換えるため、呼び出し側は次に使う前に reset する
 /// - エラー: 期限に達したら `TimedOut`、0 バイトの書き込みは `WriteZero`。途中まで送られている
+/// - `cap`: `Some` なら期限を `min(上記の期限, 書けなくなった時点から cap)` にする（固定の短い上限）
 /// - すぐ終われば、時刻の取得も `sleep` の操作もしない
 pub(crate) fn write_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
     connection_started_at: std::time::Instant,
     max_lifetime: Duration,
+    cap: Option<Duration>,
     bytes: &[u8],
 ) -> impl Future<Output = io::Result<()>>
 where
@@ -66,7 +68,10 @@ where
         sleep,
         bytes,
         || false,
-        move || response_deadline(connection_started_at, max_lifetime),
+        move || {
+            let deadline = response_deadline(connection_started_at, max_lifetime);
+            cap.map_or(deadline, |cap| deadline.min(deadline_after(cap)))
+        },
         None,
     )
 }
@@ -888,11 +893,11 @@ mod tests {
 
     /// 対象の書き込み 5 箇所。(期待するステータス, 要求, 停止中か)
     const SITES: [(&str, &[u8], bool); 5] = [
-        ("200", b"GET / HTTP/1.1\r\n\r\n", false),
+        ("200", b"GET / HTTP/1.1\r\nHost: h\r\n\r\n", false),
         ("400", b"BROKEN\r\n\r\n", false),
-        ("403", b"GET /deny HTTP/1.1\r\n\r\n", false),
-        ("501", b"GET /upgrade HTTP/1.1\r\n\r\n", false),
-        ("503", b"GET /upgrade HTTP/1.1\r\n\r\n", true),
+        ("403", b"GET /deny HTTP/1.1\r\nHost: h\r\n\r\n", false),
+        ("501", b"GET /upgrade HTTP/1.1\r\nHost: h\r\n\r\n", false),
+        ("503", b"GET /upgrade HTTP/1.1\r\nHost: h\r\n\r\n", true),
     ];
 
     /// 生存期間は実時間で測られるため、仮想時間の期限はその分だけ早まりうる。
@@ -985,7 +990,7 @@ mod tests {
                 body: 5,
                 ..App::default()
             };
-            let input = format!("GET {target} HTTP/1.1\r\n\r\n").repeat(2);
+            let input = format!("GET {target} HTTP/1.1\r\nHost: h\r\n\r\n").repeat(2);
             let block = Accept::Block(lifetime + Duration::from_millis(50));
             let got = serve(&app, lifetime, false, input.as_bytes(), block).await;
             let (head, body) = got.text.split_once("\r\n\r\n").unwrap();
@@ -1024,7 +1029,7 @@ mod tests {
     const VERSIONS: [&str; 2] = ["1.0", "1.1"];
 
     fn close_request(version: &str) -> Vec<u8> {
-        format!("GET / HTTP/{version}\r\nConnection: close\r\n\r\n").into_bytes()
+        format!("GET / HTTP/{version}\r\nHost: h\r\nConnection: close\r\n\r\n").into_bytes()
     }
 
     /// `x` が `len` 個の 1 チャンクを、最後まで送ったときの本文。
@@ -1067,7 +1072,7 @@ mod tests {
                     streaming: Some((status, produce)),
                     ..App::default()
                 };
-                let input = format!("GET / HTTP/{version}\r\n\r\n").repeat(2);
+                let input = format!("GET / HTTP/{version}\r\nHost: h\r\n\r\n").repeat(2);
                 let all = Accept::UpTo(usize::MAX);
                 let got = serve(&app, lifetime, false, input.as_bytes(), all).await;
                 assert_eq!(got.text, "", "HTTP/{version} {status}");

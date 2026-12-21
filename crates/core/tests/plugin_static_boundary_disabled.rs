@@ -35,7 +35,7 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
 #[tokio::test]
 async fn static_prefixed_path_falls_through_to_default_handler_when_feature_disabled() {
     let server = Server::new().handler(FixedOkHandler);
-    let request = b"GET /static/app.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/app.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(response.ends_with("ok"));
@@ -44,7 +44,7 @@ async fn static_prefixed_path_falls_through_to_default_handler_when_feature_disa
 #[tokio::test]
 async fn static_prefixed_path_returns_404_without_handler_when_feature_disabled() {
     let server = Server::new();
-    let request = b"GET /static/app.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/app.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }

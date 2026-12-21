@@ -35,14 +35,18 @@ cargo run
 
 ```bash
 # クエリ実行（{"data":{"hello":"world"}} を確認）
-curl -s -X POST http://127.0.0.1:3000/graphql -d '{"query":"{ hello }"}'
+curl -s -X POST http://127.0.0.1:3000/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}'
 
 # variables 付きクエリ実行（{"data":{"echo":"hi"}} を確認）
 curl -s -X POST http://127.0.0.1:3000/graphql \
+  -H 'Content-Type: application/json' \
   -d '{"query":"query($v: String!) { echo(value: $v) }","variables":{"v":"hi"}}'
 
+# Content-Type なし（415 を確認）
+curl -si -X POST http://127.0.0.1:3000/graphql -d '{"query":"{ hello }"}'
+
 # 不正 body（400 を確認）
-curl -si -X POST http://127.0.0.1:3000/graphql -d 'not json'
+curl -si -X POST http://127.0.0.1:3000/graphql -H 'Content-Type: application/json' -d 'not json'
 
 # 無関係パス（Router の応答を確認、GraphQL インターセプトが波及しないこと）
 curl -s http://127.0.0.1:3000/

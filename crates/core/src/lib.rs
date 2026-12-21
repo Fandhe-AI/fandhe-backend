@@ -80,6 +80,7 @@
 //! 使う（`run()` はその薄い委譲）。利用例は `crates/core/examples/graceful_shutdown.rs`、
 //! 設計判断は `docs/design/graceful-shutdown.md`。
 
+mod body_read;
 mod bounded_write;
 #[cfg(any(test, fuzzing))]
 pub(crate) mod conn_diff;

@@ -179,7 +179,7 @@ async fn websocket_session_holds_connection_permit_until_closed() {
     // と同一の観測パターン、`crates/core/src/server.rs` を参照）。
     let mut client2 = TcpStream::connect(addr).await.unwrap();
     client2
-        .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let mut probe = [0u8; 1];

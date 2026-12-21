@@ -15,7 +15,7 @@
 //! ```text
 //! $ cargo run --release --example graphql_nfr6 -p fandhe-backend-core --features graphql
 //! $ curl -v http://127.0.0.1:3003/                                   # 200 応答（無関係パス）
-//! $ curl -v -X POST http://127.0.0.1:3003/graphql -d '{"query":"{ hello }"}'  # クエリ実行
+//! $ curl -v -X POST http://127.0.0.1:3003/graphql -H 'Content-Type: application/json' -d '{"query":"{ hello }"}'  # クエリ実行
 //! ```
 
 use async_graphql::Value;

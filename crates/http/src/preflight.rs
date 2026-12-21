@@ -23,12 +23,12 @@ const REQUEST_METHOD: &str = "access-control-request-method";
 /// use fandhe_backend_http::preflight::is_preflight;
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 ///
-/// let raw = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
+/// let raw = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
 /// assert!(is_preflight(&head));
 ///
 /// let ParseOutcome::Complete { head, .. } =
-///     parse_request_head(b"OPTIONS /todos HTTP/1.1\r\n\r\n").unwrap() else { unreachable!() };
+///     parse_request_head(b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() else { unreachable!() };
 /// assert!(!is_preflight(&head));
 /// ```
 #[must_use]
@@ -49,12 +49,12 @@ pub fn is_preflight(head: &RequestHead) -> bool {
 /// use fandhe_backend_http::preflight::CorsPreflight;
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 ///
-/// let raw = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
+/// let raw = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
 /// assert!(CorsPreflight::detect(&head).is_some());
 ///
 /// // 資格情報を伴う要求はプリフライトではない（ブラウザは付けない）。
-/// let raw = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nAuthorization: Bearer x\r\n\r\n";
+/// let raw = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nAuthorization: Bearer x\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(raw).unwrap() else { unreachable!() };
 /// assert!(CorsPreflight::detect(&head).is_none());
 /// ```
@@ -120,7 +120,10 @@ mod tests {
     use crate::request::{ParseOutcome, parse_request_head};
 
     fn parse(line: &str, headers: &[&str]) -> RequestHead {
-        let raw = format!("{line} HTTP/1.1\r\n{}\r\n\r\n", headers.join("\r\n"));
+        let raw = format!(
+            "{line} HTTP/1.1\r\nHost: h\r\n{}\r\n\r\n",
+            headers.join("\r\n")
+        );
         match parse_request_head(raw.as_bytes()).unwrap() {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("incomplete"),
@@ -162,7 +165,7 @@ mod tests {
     #[test]
     fn rejects_everything_else() {
         let cases: &[(&str, &[&str])] = &[
-            ("OPTIONS /a", &["Host: x"]),
+            ("OPTIONS /a", &["X-Other: x"]),
             ("OPTIONS /a", &[O]),
             ("OPTIONS /a", &[M]),
             ("options /a", &[O, M]),

@@ -237,41 +237,41 @@ mod tests {
 
     #[test]
     fn health_ok() {
-        let r = route(&head_of("GET /health HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("GET /health HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(&r, 200, None, b"OK");
     }
 
     #[test]
     fn hello_greets() {
-        let r = route(&head_of("GET /hello/bob HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("GET /hello/bob HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(&r, 200, None, b"Hello, bob!");
     }
 
     #[test]
     fn users_json_and_404_and_405() {
-        let r = route(&head_of("GET /users/42 HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("GET /users/42 HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(
             &r,
             200,
             Some("application/json"),
             br#"{"id":42,"name":"User 42"}"#,
         );
-        let r = route(&head_of("GET /users/x HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("GET /users/x HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(
             &r,
             400,
             Some("application/json"),
             br#"{"error":"invalid id"}"#,
         );
-        let r = route(&head_of("GET /nope HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(&r, 404, None, b"");
-        let r = route(&head_of("POST /health HTTP/1.1\r\n\r\n"), b"");
+        let r = route(&head_of("POST /health HTTP/1.1\r\nHost: h\r\n\r\n"), b"");
         assert_response(&r, 405, None, b"");
     }
 
     #[test]
     fn echo_roundtrip_and_invalid() {
-        let h = head_of("POST /echo HTTP/1.1\r\n\r\n");
+        let h = head_of("POST /echo HTTP/1.1\r\nHost: h\r\n\r\n");
         let r = route(&h, br#"{"message":"hi"}"#);
         assert_response(&r, 200, Some("application/json"), br#"{"message":"hi"}"#);
         let r = route(&h, b"x");

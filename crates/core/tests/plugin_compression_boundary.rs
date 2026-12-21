@@ -72,7 +72,8 @@ async fn registered_with_accept_encoding_compresses_and_roundtrips() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /large HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /large HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -93,7 +94,8 @@ async fn unregistered_leaves_response_unmodified() {
     let router = build_router();
     let server = Server::new().handler(router);
 
-    let request = b"GET /large HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /large HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -108,7 +110,7 @@ async fn without_accept_encoding_header_stays_uncompressed() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /large HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /large HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -125,7 +127,8 @@ async fn below_threshold_stays_uncompressed() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /small HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /small HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -140,7 +143,8 @@ async fn non_matching_content_type_stays_uncompressed() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /image HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /image HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -169,7 +173,7 @@ async fn cors_and_compression_apply_in_sequence() {
         .cors(cors_config)
         .compression(compression_config);
 
-    let request = b"GET /large HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request = b"GET /large HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -228,7 +232,7 @@ async fn cors_and_compression_do_not_duplicate_vary_tokens() {
         .cors(cors_config)
         .compression(compression_config);
 
-    let request = b"GET /vary-cookie HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request = b"GET /vary-cookie HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
@@ -252,7 +256,7 @@ async fn cors_and_compression_do_not_duplicate_vary_tokens() {
     assert_eq!(decoded, "x".repeat(2048));
 
     // 既に全トークンを宣言済みなら、どちらも行を足さない。
-    let request = b"GET /vary-all HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request = b"GET /vary-all HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
@@ -288,7 +292,8 @@ async fn blocking_threshold_offload_roundtrips_same_as_inline() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /large HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /large HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -314,7 +319,8 @@ async fn blocking_threshold_max_keeps_inline_path_below_threshold() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /large HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /large HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -341,7 +347,8 @@ async fn blocking_threshold_offload_falls_back_when_compression_not_beneficial()
     });
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /tiny HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /tiny HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -362,7 +369,8 @@ async fn config_built_via_core_reexport_compresses_and_roundtrips() {
     let router = build_router();
     let server = Server::new().handler(router).compression(config);
 
-    let request = b"GET /large HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /large HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -404,7 +412,8 @@ async fn interceptor_map_response_output_is_compressed() {
         .handler(router)
         .compression(config);
 
-    let request = b"GET /small HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET /small HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -520,7 +529,8 @@ async fn streaming_response_not_compressed_by_default() {
         .handler(StreamingOkHandler)
         .compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -553,7 +563,8 @@ async fn streaming_response_unregistered_compression_stays_identity() {
     // フォールスルー経路を検証する）。
     let server = Server::new().handler(StreamingOkHandler);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -578,7 +589,8 @@ async fn streaming_response_compress_streaming_enabled_roundtrips_multi_chunk() 
         .handler(StreamingMultiChunkHandler)
         .compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -619,7 +631,7 @@ async fn streaming_response_cors_and_compress_streaming_both_apply_vary_tokens()
         .cors(cors_config)
         .compression(compression_config);
 
-    let request = b"GET / HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -652,7 +664,7 @@ async fn streaming_response_compress_streaming_enabled_skips_without_accept_enco
         .handler(StreamingOkHandler)
         .compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -696,7 +708,8 @@ async fn streaming_response_compress_streaming_enabled_skips_non_matching_conten
         .handler(StreamingImageHandler)
         .compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -739,7 +752,8 @@ async fn streaming_response_compress_streaming_enabled_aborted_closes_without_tr
         .build();
     let server = Server::new().handler(AbortingHandler).compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -800,7 +814,7 @@ async fn streaming_response_identity_aborted_closes_without_terminator() {
     // `compress_streaming` 未設定（既定 OFF）で identity 経路を通す。
     let server = Server::new().handler(AbortingHandler);
 
-    let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -844,7 +858,8 @@ async fn streaming_response_compress_streaming_enabled_map_response_204_skips_bo
         .handler(StreamingOkHandler)
         .compression(config);
 
-    let request = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n";
     let raw = roundtrip_raw(&server, request).await;
     let (head, body) = split_response(&raw);
 
@@ -968,7 +983,7 @@ async fn partial_responses_stay_identity_and_compressed_ones_have_weak_etag() {
                 .interceptor(HeaderInterceptor { content_range })
                 .compression(config);
             let request = format!(
-                "GET {path} HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+                "GET {path} HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
             );
             let raw = roundtrip_raw(&server, request.as_bytes()).await;
             let (head, body) = split_response(&raw);

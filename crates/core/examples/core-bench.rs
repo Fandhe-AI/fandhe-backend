@@ -298,7 +298,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_returns_200_ok() {
-        let head = head_of("GET /health HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /health HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 200);
         assert_eq!(body_str(&response), "OK");
@@ -306,7 +306,7 @@ mod tests {
 
     #[tokio::test]
     async fn large_returns_json_body_and_extra_headers() {
-        let head = head_of("GET /bench/large HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /bench/large HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 200);
         assert_eq!(body_str(&response), large_body());
@@ -321,7 +321,7 @@ mod tests {
                 "{name} が応答に無い"
             );
         }
-        let head = head_of("POST /bench/large HTTP/1.1\r\n\r\n");
+        let head = head_of("POST /bench/large HTTP/1.1\r\nHost: h\r\n\r\n");
         let r405 = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&r405), 405);
         assert!(r405.body.is_empty());
@@ -334,14 +334,14 @@ mod tests {
 
     #[tokio::test]
     async fn health_wrong_method_returns_405() {
-        let head = head_of("POST /health HTTP/1.1\r\n\r\n");
+        let head = head_of("POST /health HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 405);
     }
 
     #[tokio::test]
     async fn hello_returns_greeting() {
-        let head = head_of("GET /hello/world HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /hello/world HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 200);
         assert_eq!(body_str(&response), "Hello, world!");
@@ -349,7 +349,7 @@ mod tests {
 
     #[tokio::test]
     async fn users_valid_id_returns_200_json() {
-        let head = head_of("GET /users/42 HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /users/42 HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 200);
         let parsed: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -359,7 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn users_invalid_id_returns_400_json() {
-        let head = head_of("GET /users/abc HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /users/abc HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 400);
         let parsed: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -368,7 +368,7 @@ mod tests {
 
     #[tokio::test]
     async fn echo_valid_json_roundtrips() {
-        let head = head_of("POST /echo HTTP/1.1\r\n\r\n");
+        let head = head_of("POST /echo HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, br#"{"message":"hi"}"#).await;
         assert_eq!(status_of(&response), 200);
         let parsed: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -377,7 +377,7 @@ mod tests {
 
     #[tokio::test]
     async fn echo_invalid_json_returns_400() {
-        let head = head_of("POST /echo HTTP/1.1\r\n\r\n");
+        let head = head_of("POST /echo HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"not json").await;
         assert_eq!(status_of(&response), 400);
         let parsed: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -386,7 +386,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_path_returns_404() {
-        let head = head_of("GET /nope HTTP/1.1\r\n\r\n");
+        let head = head_of("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = BenchHandler.handle(&head, b"").await;
         assert_eq!(status_of(&response), 404);
     }

@@ -207,7 +207,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   生存期間そのもので猶予なし。書き込みのたびに書き始める前に確かめ、過ぎていれば書かずに閉じる）、ヘッド・次チャンクの待ち・チャンク・終端で共有する。
   チャンクごとに取り直さない。加えて 1 回の待ちは `DEFAULT_WRITE_TIMEOUT`（30 秒）で閉じる（書き込み・flush は開始から、
   `Server::streaming_write_resets_on_progress(true)` のときは 1 バイトも書けない時間。次チャンクの待ちは待つ時間）。
-  イベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())`（無出力）を呼ぶ。SSE のように
+  イベントがまばらな producer は、30 秒未満の間隔で実データを送る（SSE はコメント行 `: ping\n\n`）。空のチャンクは何も送られず、接続の維持にも切断の検知にも使えない。SSE のように
   長く続ける応答では `Server::max_connection_lifetime` を伸ばす
 - HTTP/1.0 リクエストへは chunked framing を使わず、ふだんは `Connection: close` + EOF 終端で応答する
   （`Response::serialize_streaming_head_http10` の doc を参照）。205 と、置き換えた空の 500 は `Content-Length: 0` で

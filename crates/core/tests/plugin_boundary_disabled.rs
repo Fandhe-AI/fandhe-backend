@@ -27,7 +27,7 @@ async fn rtc_offer_path_is_404_when_feature_disabled() {
     let server = Server::new();
     let body = b"offer-sdp";
     let request = format!(
-        "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         std::str::from_utf8(body).unwrap()
     );

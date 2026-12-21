@@ -480,8 +480,17 @@ pub fn assert_split_invariant(case: &ConnCase) {
             got.events, reference.events,
             "{label}: request/event sequence differs: {case:?}"
         );
+        // 既定の 408 は待たずに書くため、部分書き込みが続くと途中で切れる。先頭が一致する分だけ許す。
+        let is_408 = reference
+            .written
+            .windows(b"HTTP/1.1 408 ".len())
+            .any(|w| w == b"HTTP/1.1 408 ");
+        let partial_408 = is_408
+            && case.write_cap != 0
+            && reference.written.starts_with(&got.written)
+            && got.written.len() < reference.written.len();
         assert!(
-            got.written == reference.written,
+            partial_408 || got.written == reference.written,
             "{label}: response bytes differ: got={:?} reference={:?} case={case:?}",
             String::from_utf8_lossy(&got.written),
             String::from_utf8_lossy(&reference.written),
@@ -612,9 +621,9 @@ mod tests {
     /// 全フラグの組み合わせ × 2 分割の全位置。要求の境目とその前後で切れる場合を必ず含む。
     #[test]
     fn every_flag_combination_is_split_invariant_at_every_cut() {
-        let http11 = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc\
-            POST /deny HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
-            GET /c HTTP/1.1\r\n\r\n";
+        let http11 = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc\
+            POST /deny HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n\
+            GET /c HTTP/1.1\r\nHost: h\r\n\r\n";
         let http10 = b"GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
         for payload in [&http11[..], http10] {
             for flags in 0u8..=0x7f {
@@ -633,11 +642,12 @@ mod tests {
     /// 1 回の read（8 KiB）と保持容量（64 KiB）を超える入力。fuzz の既定の最大長では届かない。
     #[test]
     fn inputs_larger_than_the_read_chunk_are_split_invariant() {
-        let mut payload = b"POST /big HTTP/1.1\r\nContent-Length: 70000\r\n\r\n".to_vec();
+        let mut payload =
+            b"POST /big HTTP/1.1\r\nHost: h\r\nContent-Length: 70000\r\n\r\n".to_vec();
         payload.extend((0..70_000u32).map(|i| u8::try_from(i % 251).unwrap()));
-        payload.extend_from_slice(b"GET /next HTTP/1.1\r\n\r\n");
+        payload.extend_from_slice(b"GET /next HTTP/1.1\r\nHost: h\r\n\r\n");
         let long_head = [
-            b"GET / HTTP/1.1\r\nX: ".to_vec(),
+            b"GET / HTTP/1.1\r\nHost: h\r\nX: ".to_vec(),
             vec![b'a'; 17 * 1024],
             b"\r\n\r\n".to_vec(),
         ]
@@ -651,6 +661,20 @@ mod tests {
                     yield_io: false,
                 });
             }
+        }
+    }
+
+    /// 本文が途中で止まって 408 になる入力で、部分書き込みの相手でも分割比較が通る。
+    #[test]
+    fn body_stall_408_with_partial_writes_is_split_invariant() {
+        let input = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\nabc".to_vec();
+        for write_cap in [1, 7, 71] {
+            assert_split_invariant(&ConnCase {
+                flags: 0,
+                chunks: vec![input.clone()],
+                write_cap,
+                yield_io: false,
+            });
         }
     }
 
@@ -733,7 +757,7 @@ mod tests {
                 .iter()
                 .map(|(method, target, body)| {
                     let (len, body) = (body.len(), String::from_utf8_lossy(body));
-                    format!("{method} {target} HTTP/1.1\r\nContent-Length: {len}\r\n\r\n{body}")
+                    format!("{method} {target} HTTP/1.1\r\nHost: h\r\nContent-Length: {len}\r\n\r\n{body}")
                 })
                 .collect();
             for flags in 0u8..=0x7f {
@@ -815,13 +839,52 @@ mod tests {
         }
     }
 
+    /// 本文の途中で止まると 408 を返し、期限は既定の本文の期限（読み捨てなし）になる。
+    #[test]
+    fn body_stall_gets_408_after_body_timeout() {
+        let o = observe(&ConnCase::from_bytes(&encode(
+            0b100,
+            0,
+            &[],
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nabc",
+        )));
+        assert!(o.finished);
+        let text = String::from_utf8(o.written.clone()).expect("ASCII の応答");
+        let (head, body) = text.split_once("\r\n\r\n").expect("ヘッドの終端");
+        let mut lines = head.split("\r\n");
+        assert_eq!(
+            lines.next(),
+            Some("HTTP/1.1 408 Request Timeout"),
+            "{text:?}"
+        );
+        let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+        assert!(headers.iter().any(|h| h == "connection: close"), "{text:?}");
+        assert!(headers.iter().any(|h| h == "content-length: 0"), "{text:?}");
+        assert!(
+            !headers.iter().any(|h| h.starts_with("content-type:")),
+            "{text:?}"
+        );
+        assert!(body.is_empty(), "{text:?}");
+        assert!(
+            o.elapsed >= crate::server::DEFAULT_READ_TIMEOUT,
+            "{:?}",
+            o.elapsed
+        );
+        // 既定は枠を延ばさない: 従来の `read_timeout` を超えない。
+        assert!(
+            o.elapsed <= crate::server::DEFAULT_READ_TIMEOUT + std::time::Duration::from_secs(1),
+            "{:?}",
+            o.elapsed
+        );
+    }
+
     #[test]
     fn stall_is_closed_by_read_timeout() {
         let o = observe(&ConnCase::from_bytes(&encode(
             0b100,
             0,
             &[],
-            b"GET / HTTP/1.1\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\n",
         )));
         assert!(o.finished);
         assert!(o.written.is_empty());

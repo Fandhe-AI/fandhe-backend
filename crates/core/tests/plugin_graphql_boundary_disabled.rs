@@ -25,7 +25,8 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
 #[tokio::test]
 async fn graphql_path_is_404_when_feature_disabled() {
     let server = Server::new();
-    let request = b"POST /graphql HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let request =
+        b"POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }

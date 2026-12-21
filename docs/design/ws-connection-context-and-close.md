@@ -315,7 +315,7 @@ Debug` と同一のログ・診断への機密混入防止方針）。
 
 | session.rs の分岐（行番号） | `CloseReason` |
 |---|---|
-| `Message::Close(_) => break;`（294-296 行） | `ClientClose` |
+| `Message::Close(_) => break;`（294-296 行）。応答の Close は tungstenite が用意済みで、`flush_close_reply` で送り終えてから抜ける。その間はアイドル期限（とコアのキャンセル）を判定しない。上限は `close_grace`（`WsSender::close` 要求済みなら要求からの `close_grace`）で、`send_timeout`・`pong_timeout` は使わない（Pong の送信とは異なる）。期限を過ぎても `ClientClose` のまま。19 節参照 | `ClientClose` |
 | `InboundEvent::Message(None) => break;`（250 行、EOF） | `Eof` |
 | `InboundEvent::Timer(TimerKind::Idle) => { ...; return close_normally(...); }`（235-238 行）。期限を判定するのは受信待ちの間だけで、送信（Pong・Reply・outbound push）の書き込みを待つ間は判定しない。その間の上限は `send_timeout`（`with_ping_interval` 設定時は `pong_timeout`）で、下の `PongTimeout`・`SendTimeout` の行が対象になる | `IdleTimeout` |
 | `race_cancel` が `None` → `handle_cancellation`（215 行・229 行: 受信ループ先頭、outbound 有無で分岐する 2 箇所／244 行: `InboundEvent::Outbound` 分岐内の `ws.send` 送出中／264 行・283 行: `on_message` 実行中（Text/Binary 各分岐）／269-271 行・288-290 行: `apply_outcome` が返した `SessionFlow::Cancelled` を受けて Text/Binary 各分岐から再度 `handle_cancellation` へ分岐） | `Cancelled` |
@@ -1429,6 +1429,7 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 
 ### 決めたこと
 
+- **0 は構築時に `SendTimeoutError::Zero` で拒否する**（#1454、`with_ping_interval` と同じ fail-closed 方針）。
 - **上限は、書き込みが最初に待ちに入ってから、1 回の送信の全体が終わるまでで測る。** 13 節の `pong_timeout` と測り方をそろえ、相手の読む速さによらず同じ時間で
   終わるようにする。大きなメッセージを遅い回線へ送る利用者は上限を延ばす（doc に目安を書いた）。
 - **既定値は 120 秒。** 1 MiB（既定の `max_message_size`。Echo が返す最大）の送信は、送信バッファが先行する送信で
@@ -1473,3 +1474,20 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 - 利用者が渡す長さから期限を作る箇所は `checked_deadline` を使い、`Duration::MAX` は 30 年後で頭打ちにする。
 
 検証は `crates/plugin-websocket/tests/close_frames_e2e.rs`。
+
+## 20. #1431: サブプロトコルの選択
+
+`WebSocketConfig::with_subprotocols` で候補を登録し、101 応答に `Sec-WebSocket-Protocol` を 1 つだけ入れる（RFC 6455 4.2.2）。
+
+| 論点 | 決定 | 根拠 |
+|---|---|---|
+| 優先順位 | サーバー側の登録順。先頭から見て、クライアントが提示した最初のものを選ぶ | 運用者が優先度を決められ、結果が決定的になる |
+| 比較 | バイト単位の完全一致 | RFC 6455 4.1 は要素を token とし、大小無視を定めない |
+| 複数行・空白 | `sec-websocket-protocol` を全行走査しカンマで分ける。要素の前後は SP と HTAB だけ除く。空要素は無視 | RFC 6455 11.3.4。`str::trim()` は使わない |
+| 一致なし | ヘッダなしで 101 を返し接続する。`subprotocol()` は `None` | 必須にしたい利用者は `on_open` で閉じる |
+| 応答へ書く値 | 設定側の検証済み token（`Arc<str>`）。クライアントのバイト列は書かない | 外部入力をエコーしない不変条件（`handshake.rs`）を守る |
+| 選ぶ時点 | 受理判定フック通過後、101 を書く前に 1 回 | 拒否時に無駄な処理をしない。拒否応答には付かない |
+| `WsHandshakeContext` | 今回は選択結果・提示一覧を載せない | スコープ外。一致なしの拒否は `on_open` の close で代替する |
+
+設定の検証は token 文字（RFC 9110 の tchar）のみ・最大 32 件・1 要素 256 バイト・重複不可で、違反は `SubprotocolError`。
+選んだ値は `ConnRequestInfo` に `Option<Arc<str>>` で持ち、`WsOpenContext::subprotocol` / `WsConnContext::subprotocol` から読める（接続ごとの追加コストは参照カウントのみ）。
