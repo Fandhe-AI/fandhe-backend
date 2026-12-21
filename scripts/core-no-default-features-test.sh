@@ -78,16 +78,16 @@ done
 # 2. 実行と件数検査
 tmp=""
 if [ -z "$list_file" ]; then
-    cargo nextest run -p "$PKG" --no-default-features --profile ci
+    cargo nextest run -p "$PKG" --no-default-features --profile ci --color never
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
-    cargo nextest list -p "$PKG" --no-default-features --profile ci --message-format oneline >"$tmp"
+    cargo nextest list -p "$PKG" --no-default-features --profile ci --color never --message-format oneline >"$tmp"
     list_file="$tmp"
 fi
 
 echo "== feature 無効テストの件数（${PKG} --no-default-features）=="
 for name in "${EXPECTED[@]}"; do
-    count="$(awk -v id="${PKG}::${name}" '$1 == id { n++ } END { print n + 0 }' "$list_file")"
+    count="$(sed $'s/\x1b\\[[0-9;]*m//g' "$list_file" | awk -v id="${PKG}::${name}" '$1 == id { n++ } END { print n + 0 }')"
     printf '%-45s %s\n' "$name" "$count"
     if [ "$count" -lt 1 ]; then
         echo "FAIL: ${name} のテストが 1 件も実行されていない" >&2

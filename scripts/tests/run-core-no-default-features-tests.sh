@@ -61,6 +61,10 @@ make_tests_dir "${work}/extra"
 printf '#![cfg(not(feature = "y"))]\n' >"${work}/extra/new_disabled.rs"
 expect_exit "期待に無い無効テストが増えた" 1 bash "$TARGET" --tests-dir "${work}/extra" --list-file "${work}/ok.list"
 
+# 色付き（CARGO_TERM_COLOR=always 相当）の list 出力でも数えられる
+sed $'s/^\\(fandhe-backend-core::[a-z_]*\\)/\x1b[35;1m\\1\x1b[0m/' "${work}/ok.list" >"${work}/color.list"
+expect_exit "色付きの list 出力" 0 bash "$TARGET" --tests-dir "${work}/ok" --list-file "${work}/color.list"
+
 make_list "${work}/zero.list" plugin_cors_boundary_disabled
 expect_exit "1 本のバイナリが 0 件" 1 bash "$TARGET" --tests-dir "${work}/ok" --list-file "${work}/zero.list"
 
