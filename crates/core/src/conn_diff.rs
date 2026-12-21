@@ -320,11 +320,8 @@ impl Handler for RecordingHandler {
         }
         self.record(head, body);
         let (resp, writer) = StreamingResponse::new(200);
-        tokio::spawn(async move {
-            let _ = writer.send(b"ab".to_vec()).await;
-            let _ = writer.send(b"cd".to_vec()).await;
-            let _ = writer.finish().await;
-        });
+        // 待ちが起きないよう、返す前に積む（待つと読み取りの位置が変わる。`docs/design/fuzzing.md`）。
+        writer.push_all(&[b"ab", b"cd"]);
         Some(resp)
     }
 }

@@ -59,7 +59,7 @@ fandhe-backend/
 │                            # 1 サンプル = 1 機能で、各サンプルは templates/app と同じ
 ├── site/                   # GitHub Pages ドキュメントサイトコンテンツ（index.md・nav.toml。
 │                            # `tools/docs-site-gen` の生成対象。base_path=/fandhe-backend。
-├── tools/                 # docs-site-gen（公開 docs サイトの生成器。詳細: docs/repo-structure/misc-dirs.md）
+├── tools/                 # docs-site-gen・doc-examples（公開 docs サイトの生成器・文書の Rust 例の検査。詳細: docs/repo-structure/misc-dirs.md）
 ├── THIRD-PARTY-LICENSES    # 生成サイトに含まれる fandhe-frontend docs-site 出力（MIT）の帰属表記。
 │                            # `build-local.sh --write-third-party` が生成する
 ├── ts/                     # openapi-typescript 連携パイプライン（TASK-6.1、#54、REQ-6）。

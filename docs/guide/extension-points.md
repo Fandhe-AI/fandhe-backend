@@ -47,7 +47,7 @@ async 契約であり、この非対称は意図的な設計である（`crates/
 [`Response`]）を返す。`Retry-After` 等ヘッダ付き拒否応答を返せるよう、
 検証済み `Response` を直接運ぶ設計になっている。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::{GateContext, GateOutcome, RequestExtensions, RequestGate};
 use fandhe_backend_http::request::RequestHead;
 
@@ -75,7 +75,7 @@ let server = Server::new().handler(router).gate(ApiKeyGate);
 `Retry-After` 等のヘッダを付与したい場合は、`Response` の検証済み構築 API
 （`with_header` / `with_content_type`）で組み立ててから `Reject` へ渡す。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::{GateContext, GateOutcome, RequestExtensions, RequestGate};
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
@@ -167,7 +167,7 @@ router.route("GET", "/me", |head, _body| match head.extensions().get::<Principal
 （`plugin-websocket` 等）へ委譲する。ハンドシェイク検証・フレーミング・
 アップグレード後の読み書きは trait の責務外であり、プラグイン側に閉じる。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::UpgradeHandler;
 use fandhe_backend_http::request::RequestHead;
 
@@ -230,7 +230,7 @@ per-request 状態を運ぶ経路がないため）。
 常時利用できる（詳細な設計判断は
 [`docs/design/interceptor-extension-point.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/interceptor-extension-point.md)）。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::interceptor::Interceptor;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
