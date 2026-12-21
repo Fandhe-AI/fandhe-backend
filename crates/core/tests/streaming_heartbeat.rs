@@ -119,8 +119,29 @@ async fn empty_chunk_puts_nothing_on_the_wire() {
         } else {
             client.read_to_string(&mut got).await.unwrap();
         }
-        let (_, tail) = got.split_once("\r\n\r\n").expect("ヘッドが無い");
+        let (head, tail) = got.split_once("\r\n\r\n").expect("ヘッドが無い");
         assert_eq!(tail, body, "HTTP/{version}");
+        assert!(
+            head.starts_with("HTTP/1.1 200 OK\r\n"),
+            "HTTP/{version}: {head:?}"
+        );
+        assert!(
+            head.contains("Content-Type: text/event-stream\r\n"),
+            "HTTP/{version}: {head:?}"
+        );
+        // 1.0 は応答も接続を閉じて終端する。
+        assert_eq!(
+            head.contains("Connection: close"),
+            version == "1.0",
+            "HTTP/{version}: {head:?}"
+        );
+        assert!(!head.contains("Content-Length"), "HTTP/{version}: {head:?}");
+        // 1.1 は chunked で枠付け、1.0 は chunked を使わず接続の終了で終端する。
+        assert_eq!(
+            head.contains("Transfer-Encoding: chunked"),
+            version == "1.1",
+            "HTTP/{version}: {head:?}"
+        );
     }
 }
 
