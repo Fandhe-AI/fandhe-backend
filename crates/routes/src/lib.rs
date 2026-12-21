@@ -1191,6 +1191,9 @@ impl Router {
     ///   パーサは tchar のみの method しか生成しないため、実運用でこの除外は起きない。
     ///   [`FallbackPolicy::IncludeMethodNotAllowed`] 登録済みなら `Allow` の有無によらず委譲する。
     /// - 一致するルートがあればそのハンドラの戻り値をそのまま返す。
+    /// - 一致したのがストリーミングルート（`route_streaming_erased` 等で登録）なら、そのハンドラを
+    ///   呼ばずに本文なしの 500 を返す（フェイルクローズ）。`fallback` へは委譲しない。ストリーミング
+    ///   ルートに応答させるには [`Router::dispatch_with_streaming`] を使う。
     ///
     /// ```
     /// use fandhe_backend_routes::Router;
