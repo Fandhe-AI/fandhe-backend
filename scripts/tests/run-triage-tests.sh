@@ -284,6 +284,64 @@ assert_exit_code "更新後の baseline 比較は exit 0" 0 "${exit6}"
 
 rm -rf "${WS1}"
 
+echo "===== unsafe-triage.sh: unsafe_code 許可指定の書き方と走査対象 ====="
+# 引数: 説明 期待件数 相対パス（crates/pseudo-crate/ 起点） 本文。--update-baseline 後の件数を確かめる。
+assert_allow_count() {
+    local desc="$1" expected="$2" rel="$3" body="$4" ws actual
+    ws="$(setup_pseudo_workspace)"
+    mkdir -p "$(dirname "${ws}/crates/pseudo-crate/${rel}")"
+    printf '%s\n' "${body}" > "${ws}/crates/pseudo-crate/${rel}"
+    set +e
+    run_unsafe_triage_in "${ws}" --update-baseline > /dev/null 2>&1
+    set -e
+    actual="$(jq '."pseudo-crate".allow_unsafe_code_count' "${ws}/scripts/unsafe-baseline.json")"
+    assert_eq "${desc}" "${expected}" "${actual}"
+    rm -rf "${ws}"
+}
+
+L=src/lib.rs
+assert_allow_count "クレート全体への #![allow(unsafe_code)] を数える" 1 "${L}" '#![allow(unsafe_code)]'
+assert_allow_count "#[expect(unsafe_code)] を数える" 1 "${L}" '#[expect(unsafe_code)]'
+assert_allow_count "#![expect(unsafe_code)] を数える" 1 "${L}" '#![expect(unsafe_code)]'
+assert_allow_count "他 lint との列挙（unsafe_code が末尾）を数える" 1 "${L}" '#[allow(dead_code, unsafe_code)]'
+assert_allow_count "他 lint との列挙（unsafe_code が中間・reason 付き）を数える" 1 "${L}" '#[allow(clippy::foo, unsafe_code, reason = "x")]'
+assert_allow_count "rustfmt が折った複数行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code,\n    unsafe_code\n)]'
+assert_allow_count "空白の揺れ（# [ allow ( unsafe_code ) ]）を数える" 1 "${L}" '# [ allow ( unsafe_code ) ]'
+assert_allow_count "cfg_attr 内の許可を数える" 1 "${L}" '#[cfg_attr(test, allow(unsafe_code))]'
+assert_allow_count "複数行の cfg_attr 内の許可を数える" 1 "${L}" $'#[cfg_attr(\n    test,\n    allow(\n        unsafe_code,\n    ),\n)]'
+assert_allow_count "forbid / deny / warn / 無関係な allow は数えない" 0 "${L}" $'#![forbid(unsafe_code)]\n#[deny(unsafe_code)]\n#[warn(unsafe_code)]\n#[allow(dead_code)]\n#[allow(not_unsafe_code)]\n#[allow(unsafe_code_x)]'
+assert_allow_count "1 ファイルの複数の形は合算される" 3 "${L}" $'#![allow(unsafe_code)]\n#[expect(unsafe_code)]\n#[allow(\n    dead_code,\n    unsafe_code\n)]'
+assert_allow_count "examples/ の許可を数える" 1 examples/demo.rs '#[allow(unsafe_code)]'
+assert_allow_count "examples/ のサブディレクトリの許可を数える" 1 examples/sub/main.rs '#![allow(unsafe_code)]'
+assert_allow_count "benches/ の許可を数える" 1 benches/b.rs '#[allow(unsafe_code)]'
+assert_allow_count "build.rs の許可を数える" 1 build.rs '#[allow(unsafe_code)]'
+
+echo "===== unsafe-triage.sh: 許可指定の増加は file:line を報告して exit 1 ====="
+WS_A="$(setup_pseudo_workspace)"
+mkdir -p "${WS_A}/crates/pseudo-crate/examples"
+printf '%s\n' '//! 日本語のコメント' 'pub fn f() {}' > "${WS_A}/crates/pseudo-crate/examples/demo.rs"
+run_unsafe_triage_in "${WS_A}" --update-baseline > /dev/null 2>&1
+printf '%s\n' '//! 日本語のコメント' '' '#[allow(' '    unsafe_code' ')]' 'pub fn f() {}' > "${WS_A}/crates/pseudo-crate/examples/demo.rs"
+set +e
+out_a="$(run_unsafe_triage_in "${WS_A}" 2>&1)"
+exit_a=$?
+set -e
+assert_exit_code "examples の許可指定追加は exit 1" 1 "${exit_a}"
+assert_contains "許可の開始行を file:line で報告する" "${out_a}" "crates/pseudo-crate/examples/demo.rs:3"
+rm -rf "${WS_A}"
+
+echo "===== unsafe-triage.sh: examples の SAFETY 欠落を検知 ====="
+WS_B="$(setup_pseudo_workspace)"
+mkdir -p "${WS_B}/crates/pseudo-crate/examples"
+printf '%s\n' 'fn main() { unsafe {} }' > "${WS_B}/crates/pseudo-crate/examples/demo.rs"
+set +e
+out_b="$(run_unsafe_triage_in "${WS_B}" 2>&1)"
+exit_b=$?
+set -e
+assert_exit_code "examples の SAFETY なし unsafe は exit 1" 1 "${exit_b}"
+assert_contains "SAFETY 欠落としてそのファイルを報告する" "${out_b}" "crates/pseudo-crate/examples/demo.rs"
+rm -rf "${WS_B}"
+
 echo "===== unsafe-triage.sh: 依存 crate の unsafe ラチェット ====="
 run_dep_case() { # 出力を OUT、終了コードを CODE へ
     set +e

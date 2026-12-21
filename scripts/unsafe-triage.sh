@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # unsafe 追加の検知トリアージ（TASK-12.1-1、docs/spec/05-tasks.md）:
-# workspace（crates/*/src・crates/*/tests、target/ 除外）を走査し、クレート別の `unsafe` 使用
-# 箇所数・`#[allow(unsafe_code)]` 使用数を、コミット済みの scripts/unsafe-baseline.json と
-# 比較する「ラチェット」方式で増加を検知する。workspace lint `unsafe_code = "warn"` は
-# `#[allow(unsafe_code)]` で迂回できるため、その迂回・新規追加を CI の unsafe-triage ジョブで
-# 拾う。あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
+# workspace（crates/*/ の src・tests・examples・benches・build.rs、target/ 除外）を走査し、
+# クレート別の `unsafe` 使用箇所数・unsafe_code lint の許可指定数を、コミット済みの
+# scripts/unsafe-baseline.json と比較する「ラチェット」方式で増加を検知する。許可指定は
+# `allow(unsafe_code)` / `expect(unsafe_code)`（`#[..]`・`#![..]`、他 lint との列挙、空白の揺れ、
+# 複数行、`cfg_attr` 内を含む）で、JSON キー `allow_unsafe_code_count` はこの件数。
+# workspace lint `unsafe_code = "warn"` はこれらで迂回できるため、CI の unsafe-triage ジョブで拾う。あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
 # `publish = false` の member 起点は除く）のソースも同じパターンで数え、
 # scripts/unsafe-deps-baseline.json（クレート名キー、複数版は合算）と比較する。
 # cargo-geiger の used/unused 集計は scripts/dep-impact.sh の情報計測として別に残す。
@@ -29,6 +30,8 @@
 # 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
 # ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
 # は数えず、`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` のみ対象。
+# 許可指定の複数行判定は開始から 20 行まで。`allow(warnings)` など lint グループでの迂回と、
+# Cargo.toml `[lints]` での上書きは扱わない。crates/*/fuzz・tests-e2e など別 workspace は対象外。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,7 +93,42 @@ fi
 
 # 実利用パターンのみを対象にする（コメント中の \`unsafe\` 等の字面誤検知を避ける）。
 UNSAFE_PATTERN='\bunsafe[[:space:]]+(fn|impl|trait|extern)\b|\bunsafe[[:space:]]*\{'
-ALLOW_PATTERN='#\[allow\(unsafe_code\)\]'
+
+# unsafe_code の許可指定（allow / expect）を検出し、開始行番号を 1 件ずつ出力する。
+# 空白を除いた上で判定し、`(` が閉じない行は最大 20 行まで連結して判定する（rustfmt の折返し対応）。
+# POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。
+scan_lint_allows() {
+    awk '
+    function count(buf,   n) {
+        n = 0
+        while (match(buf, /(^|[^A-Za-z0-9_])(allow|expect)\(([^()]*,)?unsafe_code[,)]/)) {
+            n++
+            buf = substr(buf, RSTART + RLENGTH)
+        }
+        return n
+    }
+    function flush(   k) {
+        for (k = count(buf); k > 0; k--) print start
+        pending = 0
+    }
+    {
+        s = $0
+        gsub(/[ \t\r]/, "", s)
+        if (pending) {
+            buf = buf s
+            used++
+            if (index(s, ")") > 0 || used >= 20) flush()
+            next
+        }
+        for (k = count(s); k > 0; k--) print NR
+        if (match(s, /(^|[^A-Za-z0-9_])(allow|expect)\([^()]*$/)) {
+            tail = substr(s, RSTART)
+            if (count(tail) == 0) { pending = 1; buf = tail; start = NR; used = 1 }
+        }
+    }
+    END { if (pending) flush() }
+    ' "$1"
+}
 
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
@@ -109,10 +147,14 @@ for crate_dir in "${REPO_ROOT}"/crates/*/; do
     [ -d "${crate_dir}" ] || continue
     crate_name="$(basename "${crate_dir}")"
 
-    # 走査対象は src/・tests/ のみ（target/ はビルド成果物のため走査しない。
-    # benches/・examples/ は現時点の workspace に存在しないため対象外）。
+    # 走査対象は src/・tests/・examples/・benches/ と build.rs（target/ はビルド成果物のため走査しない）。
+    # crates/*/fuzz・tests-e2e など別 workspace のソースは対象外。
     mapfile -t rs_files < <(
-        find "${crate_dir}src" "${crate_dir}tests" -type f -name "*.rs" 2>/dev/null | sort
+        {
+            find "${crate_dir}src" "${crate_dir}tests" "${crate_dir}examples" "${crate_dir}benches" \
+                -type f -name "*.rs" 2>/dev/null || true
+            [ -f "${crate_dir}build.rs" ] && echo "${crate_dir}build.rs"
+        } | sort -u
     )
 
     unsafe_count=0
@@ -122,13 +164,21 @@ for crate_dir in "${REPO_ROOT}"/crates/*/; do
         [ -z "${f}" ] && continue
         file_unsafe_lines="$(grep -nE "${UNSAFE_PATTERN}" "${f}" || true)"
         file_unsafe_count="$(printf '%s' "${file_unsafe_lines}" | grep -c . || true)"
-        file_allow_count="$(grep -cE "${ALLOW_PATTERN}" "${f}" || true)"
+        rel_path="${f#"${REPO_ROOT}"/}"
+        file_allow_lines="$(scan_lint_allows "${f}")" \
+            || { echo "エラー: ${rel_path} の許可指定の走査に失敗しました（判定不能）" >&2; exit 1; }
+        file_allow_count="$(printf '%s' "${file_allow_lines}" | grep -c . || true)"
 
         unsafe_count=$((unsafe_count + file_unsafe_count))
         allow_count=$((allow_count + file_allow_count))
 
+        if [ "${file_allow_count}" -gt 0 ]; then
+            printf '%s\n' "${file_allow_lines}" | while IFS= read -r line_no; do
+                printf '%s:%s\n' "${rel_path}" "${line_no}" >> "${VIOLATIONS_FILE}"
+            done
+        fi
+
         if [ "${file_unsafe_count}" -gt 0 ]; then
-            rel_path="${f#"${REPO_ROOT}"/}"
             printf '%s\n' "${file_unsafe_lines}" | while IFS=: read -r line_no _rest; do
                 [ -z "${line_no}" ] && continue
                 printf '%s:%s\n' "${rel_path}" "${line_no}" >> "${VIOLATIONS_FILE}"

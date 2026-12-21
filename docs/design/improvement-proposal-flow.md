@@ -53,7 +53,7 @@ REQ-12(a) が挙げる「コードベース・依存・性能・脆弱性」の 
 | 分析軸 | 入力ソース | トリアージ／検知手段 | 提案への接続 |
 |--------|-----------|----------------------|-------------|
 | 脆弱性 | `cargo audit` の advisory DB | `scripts/audit-triage.sh`（自動更新提案 / 要エスカレーション / 情報の 3 区分） | schedule / workflow_dispatch 実行時に `audit-triage` ラベル付き Issue を自動起票 |
-| コードベース（unsafe） | `crates/*/src`・`crates/*/tests` の `unsafe` 使用箇所 | `scripts/unsafe-triage.sh`（`unsafe-baseline.json` に対するラチェット検知・`// SAFETY:` コメント欠落検知） | CI 失敗として提示（`.claude/rules/coding-rust.md` の機械強制。Issue 自動起票は現状なし） |
+| コードベース（unsafe） | `crates/*/` の `src`・`tests`・`examples`・`benches`・`build.rs` の `unsafe` 使用箇所と `allow` / `expect(unsafe_code)` | `scripts/unsafe-triage.sh`（`unsafe-baseline.json` に対するラチェット検知・`// SAFETY:` コメント欠落検知） | CI 失敗として提示（`.claude/rules/coding-rust.md` の機械強制。Issue 自動起票は現状なし） |
 | 依存 | `cargo deny check`・feature 構成別の依存グラフ | `scripts/dep-audit.sh`（全 feature 構成横断の `cargo deny check`）・`scripts/dep-impact.sh`（依存クレート数・バイナリサイズ・`unsafe` 件数の計測、`docs/dep-impact/README.md` 参照） | pay-for-what-you-use 違反・依存肥大の兆候を AI エージェントが能動分析し改善提案（本書 3.5 節「エージェントレイヤ」） |
 | 性能 | `benches/`（Criterion ベンチ・`benches/reports/`） | axum 参照実装との比較・退行検知（ベンチ運用は `benches/README.md` 参照） | 性能退行検知時に AI エージェントが能動分析し改善提案（本書 3.5 節「エージェントレイヤ」） |
 
