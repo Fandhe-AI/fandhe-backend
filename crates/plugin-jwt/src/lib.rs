@@ -34,7 +34,10 @@ pub mod policy;
 pub mod refresh;
 pub mod verify;
 
-pub use auth::{CACHE_CAPACITY, JwtAuthenticator, JwtAuthenticatorBuilder, bearer_token};
+pub use auth::{
+    CACHE_CAPACITY, CacheCapacityError, JwtAuthenticator, JwtAuthenticatorBuilder,
+    MAX_CACHE_CAPACITY, bearer_token,
+};
 pub use gate::{GateVerified, JwtGate, NotAdmitted};
 pub use notify::{DEFAULT_UNKNOWN_KEY_MIN_INTERVAL, UnknownKeyEvent, UnknownKeyNotifier};
 

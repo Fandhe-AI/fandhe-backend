@@ -11,10 +11,16 @@
 
 ### Added
 
+- `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
+  `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
+  既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
 
 ### Changed
 
+- `fandhe-backend-plugin-jwt`: 検証キャッシュが満杯のときの追い出しを全件の走査から索引による処理に変え、
+  容量を超えるトークンが流れてもミスごとの負荷が増えないようにしました（#1432）。
+  追い出しの順（期限切れを先に、次に挿入順）と、期限切れ・鍵集合の差し替えの判定は変わりません。
 - `fandhe-backend-core`: `run` / `run_until`（`BoundServer`）を呼ぶ前の `RebindHandle::rebind` と
   `PerCoreRebindHandle::rebind` は、待ち続けずに bind もせず `Err` を返すようになりました（#1419）。
   開始は `run` / `run_until` を呼んだ時点（await 前）とみなします。
