@@ -5,12 +5,13 @@
 # 交互に測る。腕は on-a / off / on-b（on-b は A/A 番兵）。負荷の形は close11（HTTP/1.1 +
 # `Connection: close`）と http10 で、どちらもサーバが閉じる経路になる。窓は件数（REQS）で区切る
 # （時間で区切ると一時ポートが尽きる）。有効な窓は飛ばし invalid の窓は測り直すので、打ち切られても再開できる。
+# 再開時は OUT_DIR/run-params.json（バイナリの sha256 と計測パラメータ）が今回と一致しなければ止める。
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
-# 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 INCONCLUSIVE（summarize）
+# 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
 # 手動専用・CI に配線しない。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
 set -euo pipefail
@@ -24,7 +25,7 @@ MANIFEST="${HERE}/linger-probe/Cargo.toml"
 BIN_NAME="linger-probe-bench"
 
 usage() {
-    sed -n '2,14p' "${BASH_SOURCE[0]}" >&2
+    sed -n '2,15p' "${BASH_SOURCE[0]}" >&2
     exit 2
 }
 
@@ -129,7 +130,8 @@ time_wait_count() {
     esac
 }
 
-# 窓の間に TIME_WAIT が抜けるまで待つ。数えられない環境では 2 * msl + 2 秒を固定で待つ。
+# 窓の間に TIME_WAIT が抜けるまで待つ。数えられない環境では 2 * msl + 2 秒を固定で待ち、終わった
+# ものとして扱う。DRAIN_MAX 秒たっても閾値を下回らなければ、残数を DRAIN_LEFT に入れて 1 を返す。
 wait_drain() {
     local port="$1" start="${SECONDS}" n
     while :; do
@@ -142,8 +144,9 @@ wait_drain() {
             return 0
         fi
         if [ $((SECONDS - start)) -ge "${DRAIN_MAX}" ]; then
-            echo "警告: TIME_WAIT が ${n} 件残ったまま ${DRAIN_MAX} 秒経過" >&2
-            return 0
+            echo "警告: TIME_WAIT が ${n} 件残ったまま ${DRAIN_MAX} 秒経過（この窓は測らず invalid にする）" >&2
+            DRAIN_LEFT="${n}"
+            return 1
         fi
         sleep 1
     done
@@ -191,7 +194,15 @@ run_window() {
         fi
         rm -f "${win}"
     fi
-    wait_drain "${TARGET_PORT}"
+    if ! wait_drain "${TARGET_PORT}"; then
+        # 待ちが終わらない窓は測らず、理由つきの invalid として残す（再開時に測り直す）
+        jq -n --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
+            --argjson reqs "${REQS}" --arg lb "" --arg la "" \
+            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" \
+            -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp"
+        mv "${win}.tmp" "${win}"
+        return 0
+    fi
     shape_args "${shape}"
     LINGER_PROBE="${mode}" BIND_ADDR="${TARGET_HOST}:${TARGET_PORT}" "${TARGET_BIN}" >/dev/null &
     SERVER_PID="$!"
@@ -206,10 +217,53 @@ run_window() {
     after="$(load1)"
     stop_server
     jq --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
-        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" \
+        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" --arg drain "" \
         -f "${HERE}/lib/linger-probe-window.jq" "${raw}" >"${win}.tmp"
     # 成功したときだけ窓として確定する（失敗で空の窓が残り、再開時に飛ばされるのを防ぐ）
     mv "${win}.tmp" "${win}"
+}
+
+# ファイルの sha256。sha256sum が無ければ shasum -a 256、どちらも無ければ止める。
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{ print $1 }'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{ print $1 }'
+    else
+        echo "エラー: sha256sum も shasum も見つかりません" >&2
+        exit 1
+    fi
+}
+
+# 窓の条件（バイナリと計測パラメータ）を OUT_DIR/run-params.json に残し、再開時に照合する。
+# 不一致・読めない・記録の無い出力先に窓がある、のいずれかなら止めて別の OUT_DIR を求める。
+# PAIRS は窓の条件ではない（腕の順はペア番号だけで決まる）ので含めず、ペアを足して再開できる。
+check_run_params() {
+    local out="$1" file="${1}/run-params.json" sha want got
+    # 代入で受けて、ハッシュを取れないときに set -e で止める
+    sha="$(file_sha256 "${TARGET_BIN}")"
+    want="$(jq -n -S -c --arg sha "${sha}" \
+        --argjson reqs "${REQS}" --argjson warmup "${WARMUP_REQS}" \
+        --argjson dmax "${DRAIN_MAX}" --argjson dth "${DRAIN_THRESHOLD}" --argjson dfb "${DRAIN_FALLBACK_SECS}" \
+        '{bin_sha256: $sha, reqs: $reqs, warmup_reqs: $warmup, drain_max: $dmax,
+          drain_threshold: $dth, drain_fallback_secs: $dfb}')"
+    if [ -f "${file}" ]; then
+        got="$(jq -S -c . "${file}" 2>/dev/null)" || got="（読めない）"
+        if [ "${got}" != "${want}" ]; then
+            echo "エラー: ${out} の窓は別の条件で測られています。別の OUT_DIR を指定してください" >&2
+            echo "  記録: ${got}" >&2
+            echo "  今回: ${want}" >&2
+            exit 2
+        fi
+        return 0
+    fi
+    if [ -n "$(find "${out}" -name '*.win.json' -print -quit 2>/dev/null)" ]; then
+        echo "エラー: ${out} に窓がありますが run-params.json がなく、条件を照合できません。別の OUT_DIR を指定してください" >&2
+        exit 2
+    fi
+    mkdir -p "${out}"
+    printf '%s\n' "${want}" >"${file}.tmp"
+    mv "${file}.tmp" "${file}"
 }
 
 cmd_run() {
@@ -276,6 +330,7 @@ cmd_run() {
         echo "エラー: 計測バイナリが実行できません: ${TARGET_BIN}（先に build を実行）" >&2
         exit 2
     fi
+    check_run_params "${out}"
     trap stop_server EXIT
 
     local dir="${out}/${shape}-${conns}"
@@ -296,7 +351,7 @@ cmd_summarize() {
     if [ -z "${dir}" ] || [ ! -d "${dir}" ]; then
         usage
     fi
-    local summary="${dir}/summary.json" status
+    local summary="${dir}/summary.json" status inconclusive
     # 窓が 1 件も無ければ集計せず、既存の summary.json も上書きしない
     if [ -z "$(find "${dir}" -name '*.win.json' -print -quit)" ]; then
         echo "エラー: ${dir} に窓（*.win.json）がありません" >&2
@@ -306,8 +361,10 @@ cmd_summarize() {
     mv "${summary}.tmp" "${summary}"
     jq -r '.cells[] | "\(.cell)\tpairs=\(.pairs_valid)/\(.pairs_total)\tverdict=\(.verdict)\trps: \(.rps.ratio_off_over_on_a.median) (W=\(.rps.noise_width_w)) \(.rps.verdict)\tp99: \(.p99_ms.ratio_off_over_on_a.median) (W=\(.p99_ms.noise_width_w)) \(.p99_ms.verdict)"' "${summary}"
     status="$(jq -r '.overall' "${summary}")"
-    echo "overall=${status} → ${summary}"
-    if [ "${status}" = "inconclusive" ]; then
+    inconclusive="$(jq -r '.inconclusive_cells | join(",")' "${summary}")"
+    echo "overall=${status} inconclusive_cells=${inconclusive:-none} → ${summary}"
+    # overall が exceeds_noise でも、判定できないセルがあれば終了コードで知らせる
+    if [ "${status}" = "inconclusive" ] || [ -n "${inconclusive}" ]; then
         exit 3
     fi
 }

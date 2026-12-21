@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
 # benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。手動で実行する（CI には配線しない）。
-# 合成した窓の JSON だけを使い、計測もネットワークも使わない。
+# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合）だけを使い、計測もネットワークも使わない。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 JQ_FILE="${ROOT}/benches/lib/linger-probe-summary.jq"
 WINDOW_JQ="${ROOT}/benches/lib/linger-probe-window.jq"
+BENCH="${ROOT}/benches/bench-linger-probe.sh"
 fail=0
 
 # 引数: 名前, on-a の rps 列, off の rps 列, on-b の rps 列, invalid にする "pair:arm"（任意）。
-# 第 5〜7 引数は p99 の列（省略時は一定の 1.0 で rps だけで判定させる）。
-summarize_case() {
+# 第 5〜7 引数は p99 の列（省略時は一定の 1.0 で rps だけで判定させる）。第 8 引数はセル名（既定 t:1）。
+# window_rows は窓の行だけを出し、summarize_case はそれを集計に通す（複数セルは行をつないで集計する）。
+window_rows() {
     local on_a="$1" off="$2" on_b="$3" bad="${4:-}"
-    local pa="${5:-[1,1,1,1,1]}" po="${6:-[1,1,1,1,1]}" pb="${7:-[1,1,1,1,1]}"
+    local pa="${5:-[1,1,1,1,1]}" po="${6:-[1,1,1,1,1]}" pb="${7:-[1,1,1,1,1]}" cell="${8:-t:1}"
     jq -n -c --argjson a "${on_a}" --argjson o "${off}" --argjson b "${on_b}" --arg bad "${bad}" \
-        --argjson pa "${pa}" --argjson po "${po}" --argjson pb "${pb}" '
+        --argjson pa "${pa}" --argjson po "${po}" --argjson pb "${pb}" --arg cell "${cell}" '
         def arm_rows($name; $vals; $p99): $vals | to_entries[] | {arm: $name, pair: (.key + 1), rps: .value, p99_ms: $p99[.key]};
         (arm_rows("on-a"; $a; $pa), arm_rows("off"; $o; $po), arm_rows("on-b"; $b; $pb))
-        | . + {cell: "t:1", p50_ms: 0.5, load_before: 1, load_after: 1}
+        | . + {cell: $cell, p50_ms: 0.5, load_before: 1, load_after: 1}
         | (("\(.pair):\(.arm)") == $bad) as $is_bad
-        | . + {valid: ($is_bad | not), reason: (if $is_bad then "errors: x=1" else null end)}' \
-        | jq -s -f "${JQ_FILE}"
+        | . + {valid: ($is_bad | not), reason: (if $is_bad then "errors: x=1" else null end)}'
+}
+
+summarize_case() {
+    window_rows "$@" | jq -s -f "${JQ_FILE}"
 }
 
 check() {
@@ -53,6 +58,22 @@ check "理由が残る" "$(jq -r '.cells[0].invalid_windows[0].reason' <<<"${out
 out="$(summarize_case '[100,100,100]' '[100,100,100]' '[100,100,100]' '1:off')"
 check "有効ペア不足" "$(jq -r '.cells[0].verdict' <<<"${out}")" "inconclusive"
 check "有効ペア不足(全体)" "$(jq -r '.overall' <<<"${out}")" "inconclusive"
+check "有効ペア不足(セル名)" "$(jq -r '.inconclusive_cells | @json' <<<"${out}")" '["t:1"]'
+
+# exceeds_noise のセルと inconclusive のセルが混ざる: overall は exceeds_noise を優先し、
+# inconclusive のセル名は inconclusive_cells に残る
+out="$( { window_rows '[100,100,100,100,100]' '[120,121,119,120,120]' '[101,99,100,102,98]' '' \
+        '[1,1,1,1,1]' '[1,1,1,1,1]' '[1,1,1,1,1]' 'a:1'
+    window_rows '[100,100,100]' '[100,100,100]' '[100,100,100]' '1:off' \
+        '[1,1,1]' '[1,1,1]' '[1,1,1]' 'b:1'; } | jq -s -f "${JQ_FILE}")"
+check "混在(全体)" "$(jq -r '.overall' <<<"${out}")" "exceeds_noise"
+check "混在(残るセル)" "$(jq -r '.inconclusive_cells | @json' <<<"${out}")" '["b:1"]'
+# within_noise と inconclusive の混在は inconclusive
+out="$( { window_rows '[100,100,100,100,100]' '[101,99,102,98,100]' '[105,95,103,97,100]' '' \
+        '[1,1,1,1,1]' '[1,1,1,1,1]' '[1,1,1,1,1]' 'a:1'
+    window_rows '[100,100,100]' '[100,100,100]' '[100,100,100]' '1:off' \
+        '[1,1,1]' '[1,1,1]' '[1,1,1]' 'b:1'; } | jq -s -f "${JQ_FILE}")"
+check "within と inconclusive" "$(jq -r '.overall' <<<"${out}")" "inconclusive"
 
 # p99 だけが誤差を超える（rps は差なし）: 全体も exceeds_noise
 out="$(summarize_case '[100,100,100,100,100]' '[100,100,100,100,100]' '[100,100,100,100,100]' '' \
@@ -67,10 +88,10 @@ check "境界(W と等しい)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "w
 out="$(summarize_case '[100,100,100,100,100]' '[106,106,106,106,106]' '[105,100,100,100,100]')"
 check "境界(W 超)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "exceeds_noise"
 
-# 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後。
+# 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後, drain。
 window_case() {
     jq -c --arg cell "close11:1" --argjson pair 1 --arg arm "off" --argjson reqs 10 \
-        --arg lb "${2-1.5}" --arg la "${3-2}" -f "${WINDOW_JQ}" <<<"$1"
+        --arg lb "${2-1.5}" --arg la "${3-2}" --arg drain "${4-}" -f "${WINDOW_JQ}" <<<"$1"
 }
 ok_json='{"summary":{"requestsPerSec":100.5},"latencyPercentiles":{"p50":0.001,"p99":0.002},"statusCodeDistribution":{"200":10},"errorDistribution":{}}'
 
@@ -98,11 +119,75 @@ check "窓: load 欠損" "$(jq -r '[.valid, .load_before, .load_after] | @json' 
 out="$(window_case "${ok_json}" "1,23" "-1")"
 check "窓: load 不正形" "$(jq -r '[.load_before, .load_after] | @json' <<<"${out}")" '[null,null]'
 
+# TIME_WAIT の待ちが終わらない窓: 測らずに（入力 null）invalid として記録し、集計で除外される
+out="$(window_case "null" "" "" "TIME_WAIT 300 left after 120s")"
+check "窓: drain 未了" "$(jq -r '[.valid, .reason, .rps] | @json' <<<"${out}")" '[false,"drain: TIME_WAIT 300 left after 120s",null]'
+
 # 窓の判定の出力をそのまま集計に通せる（形の一致）
 out="$(for p in 1 2 3; do for a in on-a off on-b; do
     jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
-        --arg lb 1 --arg la 1 -f "${WINDOW_JQ}" <<<"${ok_json}"
+        --arg lb 1 --arg la 1 --arg drain "" -f "${WINDOW_JQ}" <<<"${ok_json}"
 done; done | jq -s -f "${JQ_FILE}")"
 check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @json' <<<"${out}")" '[3,"within_noise"]'
+
+# 再開時の照合: run を計測の手前まで通す。ダミーの実行ファイルを LINGER_PROBE_BIN に渡し、
+# 不一致なら終了コード 2 で止まり、一致なら窓をすべて飛ばしてサーバを起動せずに 0 で終わる。
+tmp="$(mktemp -d)"
+cases="same reqs rebuilt nolog broken"
+# shellcheck disable=SC2329 # trap EXIT から呼ぶ
+cleanup() {
+    local c
+    for c in ${cases}; do
+        rm -f "${tmp}/${c}/run-params.json" "${tmp}/${c}/env.json" "${tmp}/${c}/close11-1/"*.win.json
+        rmdir "${tmp}/${c}/close11-1" "${tmp}/${c}" 2>/dev/null || true
+    done
+    rm -f "${tmp}/bin"
+    rmdir "${tmp}" 2>/dev/null || true
+}
+trap cleanup EXIT
+printf '#!/bin/sh\nexit 0\n' >"${tmp}/bin"
+chmod +x "${tmp}/bin"
+
+# 出力先を用意する: valid な窓 9 件（PAIRS=3）と env.json、第 2 引数が空でなければ今回の条件の記録
+seed_out() {
+    local out="${tmp}/$1" p a
+    mkdir -p "${out}/close11-1"
+    echo '{}' >"${out}/env.json"
+    for p in 1 2 3; do for a in on-a off on-b; do
+        jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
+            --arg lb 1 --arg la 1 --arg drain "" -f "${WINDOW_JQ}" <<<"${ok_json}" >"${out}/close11-1/${p}-${a}.win.json"
+    done; done
+    if [ -n "${2:-}" ]; then
+        jq -n -c --arg sha "$(shasum -a 256 "${tmp}/bin" | awk '{ print $1 }')" \
+            '{bin_sha256: $sha, reqs: 10, warmup_reqs: 1, drain_max: 1, drain_threshold: 0, drain_fallback_secs: 1}' \
+            >"${out}/run-params.json"
+    fi
+}
+
+# 引数: 出力先の名前, 追加の環境変数。終了コードを出し、照合で止まったときは ":guard" を付ける
+run_probe() {
+    local out="${tmp}/$1" rc=0 err
+    shift
+    err="$(env CELL=close11:1 OUT_DIR="${out}" LINGER_PROBE_BIN="${tmp}/bin" PAIRS=3 REQS=10 WARMUP_REQS=1 \
+        DRAIN_MAX=1 DRAIN_THRESHOLD=0 DRAIN_FALLBACK_SECS=1 "$@" bash "${BENCH}" run 2>&1 >/dev/null)" || rc=$?
+    if printf '%s\n' "${err}" | grep -q '別の OUT_DIR を指定してください'; then
+        echo "${rc}:guard"
+    else
+        echo "${rc}"
+    fi
+}
+
+seed_out same 1
+check "再開: 条件が一致" "$(run_probe same)" "0"
+seed_out reqs 1
+check "再開: REQS が違う" "$(run_probe reqs REQS=20)" "2:guard"
+seed_out rebuilt 1
+printf '# rebuilt\n' >>"${tmp}/bin"
+check "再開: バイナリが違う" "$(run_probe rebuilt)" "2:guard"
+seed_out nolog ""
+check "再開: 窓はあるが記録が無い" "$(run_probe nolog)" "2:guard"
+seed_out broken 1
+echo '{' >"${tmp}/broken/run-params.json"
+check "再開: 記録が読めない" "$(run_probe broken)" "2:guard"
 
 exit "${fail}"

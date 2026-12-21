@@ -6,6 +6,9 @@
 #
 # 判定: 有効ペア（3 腕とも valid）の `off/on-a` の比の中央値と 1 の差が、A/A（`on-b/on-a`）の
 # 最大の乖離 W を超えたら exceeds_noise。有効ペアが 3 未満なら inconclusive。
+# overall の優先順位: exceeds_noise のセルが 1 つでもあれば exceeds_noise、無くて inconclusive の
+# セルがあれば（またはセルが 0 件なら）inconclusive、それ以外は within_noise。inconclusive のセル名は
+# overall に関係なく inconclusive_cells に残す（exceeds_noise に隠れないように）。
 
 def quantile($q):
   sort as $s
@@ -65,20 +68,20 @@ def cell_summary:
       | map({key: .arm, value: .}) | from_entries
       | select(has("on-a") and has("off") and has("on-b"))
     )) as $valid_pairs
+  | metric_summary($valid_pairs; "rps") as $rps
+  | metric_summary($valid_pairs; "p99_ms") as $p99
   | {
       cell: $ws[0].cell,
       pairs_total: ($by_pair | length),
       pairs_valid: ($valid_pairs | length),
       pairs_excluded: (($by_pair | length) - ($valid_pairs | length)),
       invalid_windows: ($ws | map(select(.valid | not) | {pair, arm, reason})),
-      rps: metric_summary($valid_pairs; "rps"),
-      p99_ms: metric_summary($valid_pairs; "p99_ms"),
+      rps: $rps,
+      p99_ms: $p99,
       p50_ms: metric_summary($valid_pairs; "p50_ms"),
       verdict: (
         if ($valid_pairs | length) < 3 then "inconclusive"
-        elif (metric_summary($valid_pairs; "rps").verdict == "exceeds_noise")
-          or (metric_summary($valid_pairs; "p99_ms").verdict == "exceeds_noise")
-        then "exceeds_noise"
+        elif $rps.verdict == "exceeds_noise" or $p99.verdict == "exceeds_noise" then "exceeds_noise"
         else "within_noise" end
       )
     };
@@ -86,8 +89,9 @@ def cell_summary:
 {
   cells: (group_by(.cell) | map(cell_summary)),
 }
+| .inconclusive_cells = [.cells[] | select(.verdict == "inconclusive") | .cell]
 | .overall = (
-    if (.cells | length) == 0 or any(.cells[]; .verdict == "inconclusive") then "inconclusive"
-    elif any(.cells[]; .verdict == "exceeds_noise") then "exceeds_noise"
+    if any(.cells[]; .verdict == "exceeds_noise") then "exceeds_noise"
+    elif (.cells | length) == 0 or (.inconclusive_cells | length) > 0 then "inconclusive"
     else "within_noise" end
   )

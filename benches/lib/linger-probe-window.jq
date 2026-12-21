@@ -1,12 +1,13 @@
 # イシュー #1495: 窓 1 件の oha JSON から窓の記録（有効判定と理由つき）を作る
 # （benches/bench-linger-probe.sh run）。
 #
-# 入力: oha の `--output-format json` の出力。
-# 引数: --arg cell / --argjson pair / --arg arm / --argjson reqs / --arg lb / --arg la
-#   （lb・la は窓の前後の load1。数値として読めなければ null にし、窓の有効判定には使わない）
+# 入力: oha の `--output-format json` の出力（drain が空でないときは測らないので `jq -n` の null）。
+# 引数: --arg cell / --argjson pair / --arg arm / --argjson reqs / --arg lb / --arg la / --arg drain
+#   （lb・la は窓の前後の load1。数値として読めなければ null にし、窓の有効判定には使わない。
+#   drain は窓の前の TIME_WAIT の待ちが終わらなかったときの理由。空なら待ちは終わった）
 # 出力: {cell, pair, arm, valid, reason, rps, p50_ms, p99_ms, load_before, load_after}
 #
-# 有効の条件: errorDistribution が空、応答がすべて 200、件数が reqs と一致、rps と p50・p99 が正の数。
+# 有効の条件: TIME_WAIT の待ちが終わった（drain が空）、errorDistribution が空、応答がすべて 200、件数が reqs と一致、rps と p50・p99 が正の数。
 # 外れたら valid=false とし、reason に最初に外れた条件を残す。
 
 # load1 の文字列を数値にする。数値の形でなければ null（欠損）。
@@ -17,7 +18,8 @@ def positive_number: type == "number" and . > 0;
 
 ((.statusCodeDistribution // {}) | to_entries) as $sc
 | ((.errorDistribution // {}) | to_entries) as $er
-| (if ($er | length) > 0 then "errors: " + ($er | map("\(.key)=\(.value)") | join(", "))
+| (if $drain != "" then "drain: " + $drain
+   elif ($er | length) > 0 then "errors: " + ($er | map("\(.key)=\(.value)") | join(", "))
    elif ($sc | length) != 1 or $sc[0].key != "200" then "status: " + ($sc | map("\(.key)=\(.value)") | join(", "))
    elif $sc[0].value != $reqs then "count: \($sc[0].value) of \($reqs)"
    elif (.summary.requestsPerSec | positive_number | not) then "rps: missing or non-positive"
