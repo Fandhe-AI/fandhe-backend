@@ -30,7 +30,7 @@ const DRAIN_BUFFER_BYTES: usize = 16 * 1024;
 /// - `timeout` か `max_bytes` が 0 なら何もしない
 pub(crate) async fn close_write_and_drain<S>(
     stream: &mut S,
-    mut sleep: Pin<&mut Sleep>,
+    sleep: Pin<&mut Sleep>,
     timeout: Duration,
     max_bytes: usize,
 ) where
@@ -39,6 +39,18 @@ pub(crate) async fn close_write_and_drain<S>(
     if timeout.is_zero() || max_bytes == 0 {
         return;
     }
+    shutdown_and_drain(stream, sleep, timeout, max_bytes).await;
+}
+
+/// 書き込み側を閉じ、`left` バイトまで読み捨てる。`left` が 0 でも書き込み側は閉じる。
+async fn shutdown_and_drain<S>(
+    stream: &mut S,
+    mut sleep: Pin<&mut Sleep>,
+    timeout: Duration,
+    mut left: usize,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let deadline = crate::server::deadline_after(timeout);
     sleep.as_mut().reset(deadline);
 
@@ -60,8 +72,7 @@ pub(crate) async fn close_write_and_drain<S>(
     }
 
     // ヒープに置き、接続 future の大きさを増やさない。
-    let mut scratch = vec![0u8; DRAIN_BUFFER_BYTES.min(max_bytes)];
-    let mut left = max_bytes;
+    let mut scratch = vec![0u8; DRAIN_BUFFER_BYTES.min(left)];
     // 常に Ready を返す相手では `sleep` が poll されないため、期限は read ごとにも比べる。
     // 他のタスクへは、tokio のソケットの read が協調予算を使い切ったときに譲る。
     while left > 0 && Instant::now() < deadline {
@@ -88,6 +99,7 @@ pub(crate) async fn close_write_and_drain<S>(
 /// - 未読の判定: `buffered` でなければ、待たない探り読みを最大 2 回する（ベストエフォート。
 ///   探り読みの後に届く入力は拾えない）。EOF・エラー・無入力なら読み捨てずに戻る
 /// - `timeout` か `max_bytes` が 0 なら探り読みもしない（応答の直後に閉じる）
+/// - 探り読みで捨てた 1 バイトも `max_bytes` に数える
 pub(crate) async fn close_after_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
@@ -103,7 +115,8 @@ pub(crate) async fn close_after_response<S>(
     if !buffered && !has_unread_input(stream).await {
         return;
     }
-    close_write_and_drain(stream, sleep, timeout, max_bytes).await;
+    let left = if buffered { max_bytes } else { max_bytes - 1 };
+    shutdown_and_drain(stream, sleep, timeout, left).await;
 }
 
 /// ソケットに未読の入力があるかを、待たずに調べる。1 バイト読んで捨てる。
@@ -524,6 +537,19 @@ mod tests {
         let (rec, _) = run(&Server::new(), CLOSE_REQ, Tail::Flood(5000), Fault::None).await;
         assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
         assert_eq!(rec.drained, 4999, "探り読みの 1 バイトは捨てる");
+    }
+
+    /// 探り読みの 1 バイトも `linger_max_bytes` に数える。上限 1 なら探り読みだけで尽き、書き込み側は閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn probe_byte_counts_toward_the_byte_limit() {
+        for (limit, drained) in [(100, 99), (1, 0)] {
+            let server = Server::new().linger_max_bytes(limit);
+            let (rec, elapsed) = run(&server, CLOSE_REQ, Tail::Flood(1 << 30), Fault::None).await;
+            assert_single_close_response(&rec.written, "HTTP/1.1 404 Not Found");
+            assert!(rec.ops.contains(&Op::Shutdown), "{limit}: {:?}", rec.ops);
+            assert_eq!(rec.drained, drained, "{limit}");
+            assert_eq!(elapsed, Duration::ZERO, "{limit}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
