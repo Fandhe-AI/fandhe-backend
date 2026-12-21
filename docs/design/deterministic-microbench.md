@@ -170,7 +170,7 @@ fuzz 専用の pinned nightly（`scripts/fuzz.sh`）とは異なり、本ベン�
   で明示的に再生成しコミットする
 - **メモリ安全性**: `#![forbid(unsafe_code)]`（`benches/microbench/src/main.rs`
   冒頭）で unsafe を構造上排除する。`GlobalAlloc` 実装は `stats_alloc` 内部に閉じる
-  （2.2 節）。`unsafe-triage.sh` の走査対象（`crates/*/src`）外である事実を明記する
+  （2.2 節）。`unsafe-triage.sh` の走査対象（`crates/*/` 配下）外である事実を明記する
 - **fail-closed**: ベースライン欠落・パース失敗・決定性自己検証の不一致・指標増加は
   すべて非 0 終了する。暗黙スキップは作らない
 - **リソース枯渇（DoS）**: ベンチは有界反復（`REPEAT = 10`）・有界入力サイズで実行し、

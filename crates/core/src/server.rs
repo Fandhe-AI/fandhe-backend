@@ -22,6 +22,7 @@
 //! ```text
 //! loop {
 //!   read_request（fandhe_backend_http::connection、ヘッド + body 読了、タイムアウト付き）
+//!                       （本文が未着の `Expect: 100-continue` には、body を読む前に 100 を 1 回返す）
 //!     Ok(None)          → 正常クローズ
 //!     Err(e)            → e に応じた 4xx/5xx を返し、残りを上限つきで読み捨ててクローズ
 //!                         （途中 EOF・I/O エラーは応答せずクローズ。`crate::linger`）
@@ -65,16 +66,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
-use fandhe_backend_http::body::BodyError;
+use fandhe_backend_http::body::{BodyError, BodyLength, body_length_with_limit};
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
 use fandhe_backend_http::connection::{
-    Request, RequestError, read_request_body, read_request_head, should_keep_alive,
-    wait_for_request_start,
+    CONTINUE_RESPONSE, Request, RequestError, expects_continue, read_request_body,
+    read_request_head, should_keep_alive, wait_for_request_start,
 };
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
@@ -88,7 +89,7 @@ use crate::extension::{
 use crate::interceptor::Interceptor;
 use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
-use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
+use crate::workers::{Coordinator, ShutdownBacklog, SingleWorker, WorkerFailure, WorkerSet};
 
 /// 読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
@@ -217,17 +218,14 @@ const DEFAULT_LINGER_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// [`Server::shutdown_grace_period`] で行う。
 const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 
-/// rebind（イシュー #485）時に旧 listener の accept backlog から drain する
-/// 接続件数の上限（イシュー #501）。
+/// accept backlog に滞留した接続を回収する件数の上限（イシュー #501）。
 ///
-/// `rebind` は listener を差し替える直前に旧 listener を drop するため、
-/// kernel の accept backlog に滞留していた「3-way handshake 完了済みだが
-/// 未 `accept()`」の接続はサーブされず RST を受け取っていた
-/// （`docs/design/rebind.md` 6 節）。この上限は
-/// [`drain_listener_backlog`] が回収する件数を有界にし、攻撃者が旧
-/// アドレスへ接続を送り続けても rebind の完了通知を遅延させない
-/// （リソース枯渇 DoS 対策、`.claude/rules/security.md`）。
-const REBIND_BACKLOG_DRAIN_LIMIT: usize = 1024;
+/// rebind での旧 listener の drop 前と、最終 shutdown で listener を閉じる前の
+/// 両方で [`drain_listener_backlog`] が使う。滞留分を応答なしの切断にせず
+/// サーブするための回収で、件数を有界にして接続が届き続けても
+/// 完了通知や grace 期限を遅延させない（リソース上限の観点、
+/// `.claude/rules/security.md`）。詳細: `docs/design/rebind.md` 6 節。
+pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 
 /// リクエストに対する最終応答を生成する、コアが公開する既定ハンドラ拡張点。
 ///
@@ -698,7 +696,7 @@ impl Server {
             keep_alive: self.keep_alive_enabled,
             shutdown_grace_period: self.shutdown_grace_period,
             write_timeout: DEFAULT_WRITE_TIMEOUT,
-            rebind_backlog_drain_limit: REBIND_BACKLOG_DRAIN_LIMIT,
+            rebind_backlog_drain_limit: BACKLOG_DRAIN_LIMIT,
             streaming_channel_capacity: crate::streaming::DEFAULT_CHANNEL_CAPACITY,
             streaming_write_resets_on_progress: self.streaming_write_resets_on_progress,
         }
@@ -1881,22 +1879,23 @@ where
     .await
 }
 
-/// `rebind()` で旧 listener を drop する直前に、kernel の accept backlog に滞留していた
+/// `rebind()` と最終 shutdown で listener を drop する直前に、kernel の accept backlog に滞留していた
 /// 「3-way handshake 完了済みだが未 `accept()`」の接続を非ブロッキング・有界に回収する。
 ///
-/// `run_until` の `Raced::Rebind` 分岐から listener 差し替えの**前**に呼ばれ、回収した接続は
+/// `run_until` の `Raced::Rebind` 分岐では listener 差し替えの**前**に呼ばれ、回収した接続は
 /// 旧世代として grace 付き drain の対象に合流する（`docs/design/rebind.md` 7 節）。
+/// 最終 shutdown では `Coordinator::shutdown` が呼び、現行世代として共通の grace 期限に従う。
 ///
 /// # 有界性（DoS 対策）
 ///
 /// 一切待たず、以下のいずれかで直ちに打ち切る:
-/// - `max`（[`REBIND_BACKLOG_DRAIN_LIMIT`]）件に達した
+/// - `max`（[`BACKLOG_DRAIN_LIMIT`]）件に達した
 /// - `connection_limit` の permit が枯渇した（`try_acquire_owned` 失敗。同時接続数上限を迂回しない
 ///   フェイルクローズ。滞留分は drain されず RST を受ける）
 /// - backlog が空、または accept がエラーを返した（unix の空判定は [`accept_bypassing_readiness`]）
 ///
 /// `Pending` 観測時の waker 登録は、直後に呼び出し元が `listener` を drop するため無害。
-async fn drain_listener_backlog(
+pub(crate) async fn drain_listener_backlog(
     listener: &TcpListener,
     connection_limit: &Arc<Semaphore>,
     max: usize,
@@ -2087,7 +2086,7 @@ impl BoundServer {
     /// [`BoundServer::rebind_handle`] を `run_until` 呼び出し前に取得すると、accept ループを止めずに
     /// listening アドレスを差し替えられる（設計は `docs/design/rebind.md`）。rebind コマンドは
     /// shutdown > rebind > accept の優先順位で受理され、旧世代の `shutdown_flag` を `true` にし、
-    /// accept backlog の滞留分を有界（`REBIND_BACKLOG_DRAIN_LIMIT` 件・`connection_limit` の permit
+    /// accept backlog の滞留分を有界（`BACKLOG_DRAIN_LIMIT` 件・`connection_limit` の permit
     /// ゲート内）に回収して旧世代としてサーブしたうえで listener を差し替える。旧世代のタスク一式は
     /// 背景タスクで `Server::shutdown_grace_period` を上限に drain する（超過分は強制クローズ。
     /// `run_until` はブロックしない）。bind 失敗は `run_until` の状態に影響しない
@@ -2229,6 +2228,7 @@ impl BoundServer {
         );
 
         let mut failed_worker: Option<usize> = None;
+        let mut backlog = ShutdownBacklog::Serve;
         loop {
             // 完了済みタスクを反復のたびに全件回収する。
             coordinator.reap();
@@ -2273,6 +2273,7 @@ impl BoundServer {
                     report_worker_stopped(&*server.diagnostics, failure.worker);
                     drop(rebind_rx.take());
                     failed_worker = Some(failure.worker);
+                    backlog = ShutdownBacklog::Discard;
                     break;
                 }
                 Raced::Shutdown => {
@@ -2296,7 +2297,7 @@ impl BoundServer {
                     for (stream, peer_addr, permit) in drain_listener_backlog(
                         &listener,
                         &connection_limit,
-                        REBIND_BACKLOG_DRAIN_LIMIT,
+                        BACKLOG_DRAIN_LIMIT,
                         &*server.diagnostics,
                     )
                     .await
@@ -2318,7 +2319,7 @@ impl BoundServer {
             }
         }
 
-        let stopped_during_shutdown = coordinator.shutdown(listener).await;
+        let stopped_during_shutdown = coordinator.shutdown(listener, backlog).await;
         match (failed_worker, stopped_during_shutdown) {
             (None, None) => Ok(()),
             (Some(worker), _) => Err(worker_stopped_error(worker)),
@@ -2648,15 +2649,36 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
         let head_deadline = sleep.deadline();
         let progressed = AtomicBool::new(false);
+        // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
+        // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
+        let send_continue = buf.unread().is_empty()
+            && expects_continue(&head)
+            && matches!(
+                body_length_with_limit(&head, server.max_body_bytes),
+                Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
+            );
+        let continue_done = AtomicBool::new(false);
         let body_result = {
-            let mut reader = ProgressReader::new(&mut stream, &progressed);
-            let mut body_fut = std::pin::pin!(read_request_body(
-                &mut reader,
-                &mut buf,
-                &head,
-                server.max_body_bytes,
-                server.max_chunk_count
-            ));
+            // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
+            let mut body_fut = std::pin::pin!(async {
+                if send_continue {
+                    stream
+                        .write_all(CONTINUE_RESPONSE)
+                        .await
+                        .map_err(RequestError::Io)?;
+                    stream.flush().await.map_err(RequestError::Io)?;
+                    continue_done.store(true, Ordering::Relaxed);
+                }
+                let mut reader = ProgressReader::new(&mut stream, &progressed);
+                read_request_body(
+                    &mut reader,
+                    &mut buf,
+                    &head,
+                    server.max_body_bytes,
+                    server.max_chunk_count,
+                )
+                .await
+            });
             let mut body_deadline: Option<tokio::time::Instant> = None;
             std::future::poll_fn(|cx| {
                 if let Poll::Ready(result) = body_fut.as_mut().poll(cx) {
@@ -2703,6 +2725,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 .await;
                 return;
             }
+            // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
+            Err(()) if send_continue && !continue_done.load(Ordering::Relaxed) => return,
             // 本文の期限切れ: 408 を返して閉じる（`docs/design/body-read-timeout.md`）。
             Err(()) => {
                 drop(buf);
@@ -6329,7 +6353,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         let connection_limit = Arc::new(Semaphore::new(10));
 
         // `max=1` により 2 件目の滞留接続は回収されない（件数上限による
-        // 有界性、`REBIND_BACKLOG_DRAIN_LIMIT` の doc を参照）。
+        // 有界性、`BACKLOG_DRAIN_LIMIT` の doc を参照）。
         let drained = drain_listener_backlog(
             &listener,
             &connection_limit,
@@ -6456,6 +6480,148 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             "旧 listener のキューにあった接続は drain されて 200 になるべき"
         );
         run_task.abort();
+    }
+
+    /// クライアントを `n` 件 accept キューに積んだ `BoundServer` を作る。`send_request` が true なら各クライアントは要求も書く。
+    #[cfg(unix)]
+    async fn bound_with_queued_clients(
+        server: Server,
+        n: usize,
+        send_request: bool,
+    ) -> (BoundServer, Vec<TcpStream>) {
+        use tokio::io::AsyncWriteExt as _;
+        let bound = server.bind("127.0.0.1:0").await.expect("bind は成功する");
+        let addr = bound.local_addr().expect("local_addr は成功する");
+        let mut clients = Vec::new();
+        for _ in 0..n {
+            let mut c = TcpStream::connect(addr).await.expect("connect は成功する");
+            if send_request {
+                c.write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
+                    .await
+                    .expect("write は成功する");
+            }
+            clients.push(c);
+        }
+        // accept キューへの到着待ち（`listener_with_backlog` と同じ猶予）。
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (bound, clients)
+    }
+
+    #[cfg(unix)]
+    fn fixed_ok_handler() -> FixedHandler {
+        FixedHandler {
+            status: 200,
+            body: b"ok",
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    /// 最終 shutdown 時に accept キューにあった接続は 200（`Connection: close`）で応答される（#1420）。
+    /// 既に Ready の shutdown future で、最初のポーリングから shutdown が accept に勝つ。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_serves_connection_queued_in_backlog() {
+        let server = Server::new().handler(fixed_ok_handler());
+        let (bound, mut clients) = bound_with_queued_clients(server, 1, true).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        assert!(result.is_ok());
+
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            Duration::from_secs(5),
+            clients[0].read_to_end(&mut response),
+        )
+        .await
+        .expect("応答の読み取りは有界時間で終わる");
+        assert!(read.is_ok(), "read: {read:?}");
+        assert_eq!(
+            strip_date_lines(&String::from_utf8_lossy(&response), 1),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        );
+    }
+
+    /// 回収は `max_connections` を迂回しない。permit 1 に対し応答を受け取れるのは 1 件だけ。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_backlog_drain_is_bounded_by_max_connections() {
+        let server = Server::new().handler(fixed_ok_handler()).max_connections(1);
+        let (bound, mut clients) = bound_with_queued_clients(server, 2, true).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        assert!(result.is_ok());
+
+        // 応答を受け取った接続は、応答全体（ステータス行・ヘッダ・ボディ）が一致する。
+        // permit のない接続は何も受け取らない（途中までの応答も許さない）。
+        let mut served = 0;
+        for c in &mut clients {
+            let mut response = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), c.read_to_end(&mut response))
+                .await
+                .expect("読み取りは有界時間で終わる");
+            if response.is_empty() {
+                continue;
+            }
+            assert_eq!(
+                strip_date_lines(&String::from_utf8_lossy(&response), 1),
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+            served += 1;
+        }
+        assert_eq!(served, 1);
+    }
+
+    /// 要求を送らない回収済み接続があっても、shutdown は grace を超えて待たず、
+    /// `ShutdownGraceExceeded` を 1 回通知する。
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_with_silent_queued_connection_returns_within_grace() {
+        let grace = Duration::from_millis(300);
+        let exceeded = Arc::new(AtomicUsize::new(0));
+        let sink_count = Arc::clone(&exceeded);
+        let server = Server::new()
+            .handler(fixed_ok_handler())
+            .shutdown_grace_period(grace)
+            .diagnostics(move |event: &crate::diagnostics::DiagnosticEvent<'_>| {
+                if matches!(
+                    event,
+                    crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace: g }
+                        if *g == grace
+                ) {
+                    sink_count.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        let (bound, _clients) = bound_with_queued_clients(server, 1, false).await;
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            bound.run_loop_with(std::future::ready(()), SingleWorker::new()),
+        )
+        .await
+        .expect("shutdown は有界時間で戻る");
+        let elapsed = started.elapsed();
+        assert!(result.is_ok());
+        assert!(elapsed >= grace, "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_secs(2), "elapsed={elapsed:?}");
+        // カスタムシンクへの通知は OS スレッドで行われ、戻った時点で届いている保証はない。
+        // 有界時間だけ待つ（`tests/diagnostics.rs` と同じ形）。
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while exceeded.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ShutdownGraceExceeded は有界時間内に届く"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(exceeded.load(Ordering::SeqCst), 1);
     }
 
     // `configure_accepted_stream`（イシュー #587）の単体テスト。実

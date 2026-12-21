@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # unsafe 追加の検知トリアージ（TASK-12.1-1、docs/spec/05-tasks.md）:
-# workspace（crates/*/src・crates/*/tests、target/ 除外）を走査し、クレート別の `unsafe` 使用
-# 箇所数・`#[allow(unsafe_code)]` 使用数を、コミット済みの scripts/unsafe-baseline.json と
-# 比較する「ラチェット」方式で増加を検知する。workspace lint `unsafe_code = "warn"` は
-# `#[allow(unsafe_code)]` で迂回できるため、その迂回・新規追加を CI の unsafe-triage ジョブで
-# 拾う。あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
+# workspace（crates/*/ の src・tests・examples・benches・build.rs、target/ 除外）を走査し、
+# クレート別の `unsafe` 使用箇所数・unsafe_code lint の許可指定数を、コミット済みの
+# scripts/unsafe-baseline.json と比較する「ラチェット」方式で増加を検知する。許可指定は
+# `allow(unsafe_code)` / `expect(unsafe_code)`（`#[..]`・`#![..]`、他 lint との列挙、空白の揺れ、
+# 複数行、`cfg_attr` 内を含む）で、JSON キー `allow_unsafe_code_count` はこの件数。
+# workspace lint `unsafe_code = "warn"` はこれらで迂回できるため、CI の unsafe-triage ジョブで拾う。
+# あわせて、公開 member から normal・build 辺で到達する依存 crate（dev 辺・
 # `publish = false` の member 起点は除く）のソースも同じパターンで数え、
 # scripts/unsafe-deps-baseline.json（クレート名キー、複数版は合算）と比較する。
 # cargo-geiger の used/unused 集計は scripts/dep-impact.sh の情報計測として別に残す。
@@ -29,6 +31,10 @@
 # 既知の限界（誤検知は許容し、人間のレビューで確認する安全側の方針）: bash/grep のテキスト
 # ベース検査のためコメント・文字列リテラル中の `unsafe fn` 等も検知しうる。単なる `unsafe` という語
 # は数えず、`unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe {` のみ対象。
+# 許可指定は属性の中だけを数え、複数行の属性は対応する `]` が閉じるまで行数に関わらず連結して判定する。
+# ファイル末尾まで閉じない属性は、`allow(` / `expect(` に `unsafe_code` を含めば許可として数え、含まなければ
+# 判定不能として exit 1 にする（fail-closed）。`allow(warnings)` など lint グループでの迂回と、
+# Cargo.toml `[lints]` での上書きは扱わない。crates/*/fuzz・tests-e2e など別 workspace は対象外。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,7 +96,105 @@ fi
 
 # 実利用パターンのみを対象にする（コメント中の \`unsafe\` 等の字面誤検知を避ける）。
 UNSAFE_PATTERN='\bunsafe[[:space:]]+(fn|impl|trait|extern)\b|\bunsafe[[:space:]]*\{'
-ALLOW_PATTERN='#\[allow\(unsafe_code\)\]'
+
+# unsafe_code の許可指定（allow / expect）を属性（`#[..]`・`#![..]`）の中に限って検出し、
+# その属性の開始行番号を 1 件ずつ出力する。属性の外の `allow(unsafe_code)` のような関数呼び出しは数えない。
+# 空白を除いた上で判定し、`]` が閉じない属性は閉じるまで行をまたいで連結する（rustfmt の折返し対応。行数の上限は置かない）。
+# ファイル末尾まで閉じない属性は、許可指定を含めば開始行を出力し、含まなければ標準エラーへ理由を出して非 0 で終了する。
+# POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。LC_ALL=C でバイト単位にそろえる。
+scan_lint_allows() {
+    LC_ALL=C awk '
+    function count(buf,   n) {
+        n = 0
+        while (match(buf, /(^|[^A-Za-z0-9_])(allow|expect)\(([^()]*,)?unsafe_code[,)]/)) {
+            n++
+            buf = substr(buf, RSTART + RLENGTH)
+        }
+        return n
+    }
+    function flush(   k) {
+        for (k = count(buf); k > 0; k--) print start
+        inattr = 0
+    }
+    # コメントと文字列・文字リテラルの中身を除く（文字列内の /* や // をコメント開始と誤認しない）。
+    # 状態 inblk（ブロックコメントの入れ子の深さ。Rust は入れ子を許す）・instr（通常文字列）・inraw（生文字列 r / br / cr、hashes は # の列）は行をまたぐ。
+    function strip(line,   out, i, n, c, d, j, h, p) {
+        out = ""; n = length(line); i = 1
+        while (i <= n) {
+            c = substr(line, i, 1); d = substr(line, i, 2)
+            if (inblk) {
+                if (d == "*/") { inblk--; i += 2 }
+                else if (d == "/*") { inblk++; i += 2 }
+                else i++
+                continue
+            }
+            if (instr) {
+                if (c == "\\") i += 2
+                else { if (c == "\"") instr = 0; i++ }
+                continue
+            }
+            if (inraw) {
+                if (c == "\"" && substr(line, i + 1, length(hashes)) == hashes) { inraw = 0; i += 1 + length(hashes); continue }
+                i++
+                continue
+            }
+            if (d == "//") break
+            if (d == "/*") { inblk = 1; i += 2; continue }
+            if (c == "\"") { instr = 1; i++; continue }
+            # 生文字列の接頭辞 r / br / cr（生の C 文字列）。c"..." は通常文字列として次の " で扱う
+            if (c == "r" || ((c == "b" || c == "c") && substr(line, i + 1, 1) == "r")) {
+                p = (i > 1) ? substr(line, i - 1, 1) : " "
+                if (p !~ /[A-Za-z0-9_]/) {
+                    j = i + (c == "r" ? 1 : 2); h = ""
+                    while (substr(line, j, 1) == "#") { h = h "#"; j++ }
+                    if (substr(line, j, 1) == "\"") { inraw = 1; hashes = h; i = j + 1; continue }
+                }
+            }
+            if (c == "\047") {
+                # 文字リテラル（x / エスケープ付き）だけ飛ばす。ライフタイムはそのまま通す
+                if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == "\047") { i += 3; continue }
+                # 非 ASCII の 1 文字（バイト単位の awk では最大 4 バイト）を飛ばしてから閉じを確かめる
+                j = i + 1
+                while (j <= i + 4 && substr(line, j, 1) != "" && substr(line, j, 1) !~ /[\001-\177]/) j++
+                if (j > i + 1 && substr(line, j, 1) == "\047") { i = j + 1; continue }
+                if (substr(line, i + 1, 1) == "\\") {
+                    j = index(substr(line, i + 3), "\047")
+                    if (j > 0 && j <= 11) { i += 3 + j; continue }
+                }
+            }
+            out = out c; i++
+        }
+        return out
+    }
+    # 属性の外では `#[` / `#![` を探し、属性の中では角括弧の深さを数えて閉じる `]` までを buf に集める。
+    # 状態 inattr・depth・buf・start は行をまたぐ。
+    {
+        s = strip($0)
+        gsub(/[ \t\r]/, "", s)
+        n = length(s); pos = 1
+        while (pos <= n) {
+            if (!inattr) {
+                if (!match(substr(s, pos), /#!?\[/)) break
+                inattr = 1; depth = 1; buf = ""; start = NR
+                pos += RSTART + RLENGTH - 1
+                continue
+            }
+            c = substr(s, pos, 1); pos++
+            if (c == "[") depth++
+            else if (c == "]" && --depth == 0) { flush(); continue }
+            buf = buf c
+        }
+    }
+    # 末尾まで閉じない属性: 許可指定を含めば数え、含まなければ判定不能として非 0 で終了する
+    END {
+        if (!inattr) exit 0
+        if (count(buf) > 0) { flush(); exit 0 }
+        print "エラー: " start " 行目で始まる属性がファイル末尾まで閉じていません" | "cat 1>&2"
+        close("cat 1>&2")
+        exit 3
+    }
+    ' "$1"
+}
 
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
@@ -109,10 +213,14 @@ for crate_dir in "${REPO_ROOT}"/crates/*/; do
     [ -d "${crate_dir}" ] || continue
     crate_name="$(basename "${crate_dir}")"
 
-    # 走査対象は src/・tests/ のみ（target/ はビルド成果物のため走査しない。
-    # benches/・examples/ は現時点の workspace に存在しないため対象外）。
+    # 走査対象は src/・tests/・examples/・benches/ と build.rs（target/ はビルド成果物のため走査しない）。
+    # crates/*/fuzz・tests-e2e など別 workspace のソースは対象外。
     mapfile -t rs_files < <(
-        find "${crate_dir}src" "${crate_dir}tests" -type f -name "*.rs" 2>/dev/null | sort
+        {
+            find "${crate_dir}src" "${crate_dir}tests" "${crate_dir}examples" "${crate_dir}benches" \
+                -type f -name "*.rs" 2>/dev/null || true
+            [ -f "${crate_dir}build.rs" ] && echo "${crate_dir}build.rs"
+        } | sort -u
     )
 
     unsafe_count=0
@@ -122,13 +230,21 @@ for crate_dir in "${REPO_ROOT}"/crates/*/; do
         [ -z "${f}" ] && continue
         file_unsafe_lines="$(grep -nE "${UNSAFE_PATTERN}" "${f}" || true)"
         file_unsafe_count="$(printf '%s' "${file_unsafe_lines}" | grep -c . || true)"
-        file_allow_count="$(grep -cE "${ALLOW_PATTERN}" "${f}" || true)"
+        rel_path="${f#"${REPO_ROOT}"/}"
+        file_allow_lines="$(scan_lint_allows "${f}")" \
+            || { echo "エラー: ${rel_path} の許可指定の走査に失敗しました（判定不能）" >&2; exit 1; }
+        file_allow_count="$(printf '%s' "${file_allow_lines}" | grep -c . || true)"
 
         unsafe_count=$((unsafe_count + file_unsafe_count))
         allow_count=$((allow_count + file_allow_count))
 
+        if [ "${file_allow_count}" -gt 0 ]; then
+            printf '%s\n' "${file_allow_lines}" | while IFS= read -r line_no; do
+                printf '%s:%s\n' "${rel_path}" "${line_no}" >> "${VIOLATIONS_FILE}"
+            done
+        fi
+
         if [ "${file_unsafe_count}" -gt 0 ]; then
-            rel_path="${f#"${REPO_ROOT}"/}"
             printf '%s\n' "${file_unsafe_lines}" | while IFS=: read -r line_no _rest; do
                 [ -z "${line_no}" ] && continue
                 printf '%s:%s\n' "${rel_path}" "${line_no}" >> "${VIOLATIONS_FILE}"

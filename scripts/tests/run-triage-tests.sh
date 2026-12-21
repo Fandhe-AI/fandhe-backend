@@ -284,6 +284,113 @@ assert_exit_code "更新後の baseline 比較は exit 0" 0 "${exit6}"
 
 rm -rf "${WS1}"
 
+echo "===== unsafe-triage.sh: unsafe_code 許可指定の書き方と走査対象 ====="
+# 引数: 説明 期待件数 相対パス（crates/pseudo-crate/ 起点） 本文。--update-baseline 後の件数を確かめる。
+assert_allow_count() {
+    local desc="$1" expected="$2" rel="$3" body="$4" ws actual rc
+    ws="$(setup_pseudo_workspace)"
+    mkdir -p "$(dirname "${ws}/crates/pseudo-crate/${rel}")"
+    printf '%s\n' "${body}" > "${ws}/crates/pseudo-crate/${rel}"
+    set +e
+    run_unsafe_triage_in "${ws}" --update-baseline > /dev/null 2>&1
+    rc=$?
+    set -e
+    if [ "${rc}" -ne 0 ]; then
+        fail "${desc}（--update-baseline の終了コードが 0 でない: ${rc}）"
+    else
+        actual="$(jq '."pseudo-crate".allow_unsafe_code_count' "${ws}/scripts/unsafe-baseline.json")"
+        assert_eq "${desc}" "${expected}" "${actual}"
+    fi
+    rm -rf "${ws}"
+}
+
+L=src/lib.rs
+assert_allow_count "クレート全体への #![allow(unsafe_code)] を数える" 1 "${L}" '#![allow(unsafe_code)]'
+assert_allow_count "#[expect(unsafe_code)] を数える" 1 "${L}" '#[expect(unsafe_code)]'
+assert_allow_count "#![expect(unsafe_code)] を数える" 1 "${L}" '#![expect(unsafe_code)]'
+assert_allow_count "他 lint との列挙（unsafe_code が末尾）を数える" 1 "${L}" '#[allow(dead_code, unsafe_code)]'
+assert_allow_count "他 lint との列挙（unsafe_code が中間・reason 付き）を数える" 1 "${L}" '#[allow(clippy::foo, unsafe_code, reason = "x")]'
+assert_allow_count "rustfmt が折った複数行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code,\n    unsafe_code\n)]'
+assert_allow_count "空白の揺れ（# [ allow ( unsafe_code ) ]）を数える" 1 "${L}" '# [ allow ( unsafe_code ) ]'
+assert_allow_count "cfg_attr 内の許可を数える" 1 "${L}" '#[cfg_attr(test, allow(unsafe_code))]'
+assert_allow_count "複数行の cfg_attr 内の許可を数える" 1 "${L}" $'#[cfg_attr(\n    test,\n    allow(\n        unsafe_code,\n    ),\n)]'
+assert_allow_count "複数行の属性内の行コメント（括弧入り）があっても数える" 1 "${L}" $'#[allow(\n    clippy::x, // note (x)\n    unsafe_code\n)]'
+assert_allow_count "1 行の属性内のブロックコメントがあっても数える" 1 "${L}" '#[allow(unsafe_code /* c */)]'
+assert_allow_count "複数行にまたがるブロックコメントがあっても数える" 1 "${L}" $'#[allow(\n    /* a\n    ) b */\n    unsafe_code\n)]'
+assert_allow_count "コメントアウトされた許可は数えない" 0 "${L}" $'// #[allow(unsafe_code)]\n/* #[allow(unsafe_code)] */'
+assert_allow_count "文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = "static/*";\n#[allow(unsafe_code)]'
+assert_allow_count "文字列内の // の後の許可を見逃さない（reason に URL 等）" 1 "${L}" '#[allow(dead_code, reason = "see a//b", unsafe_code)]'
+assert_allow_count "複数行の文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = "a\n/*";\n#[allow(unsafe_code)]'
+assert_allow_count "生文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = r#"x " /*"#;\n#[allow(unsafe_code)]'
+assert_allow_count "生の C 文字列（cr）の末尾の \\ で状態がずれず、後の /* と許可を見逃さない" 1 "${L}" $'const G: &CStr = cr"a\\"; const H: &str = "/*";\n#[allow(unsafe_code)]'
+assert_allow_count "生の C 文字列（cr#）内の引用符と /* の後の許可を見逃さない" 1 "${L}" $'const G: &CStr = cr#"x " /*"#;\n#[allow(unsafe_code)]'
+assert_allow_count "C 文字列（c）はエスケープした引用符で閉じない" 1 "${L}" $'const G: &CStr = c"a\\" /*";\n#[allow(unsafe_code)]'
+assert_allow_count "cr で終わる識別子の直後の引用符は生文字列として扱わない" 1 "${L}" $'m!(abcr"a\\" /*");\n#[allow(unsafe_code)]'
+assert_allow_count "文字リテラルの引用符の後の許可を見逃さない" 1 "${L}" $'const Q: char = \'"\';\n#[allow(unsafe_code)]'
+assert_allow_count "入れ子のブロックコメントの後の許可を見逃さない" 1 "${L}" $'/* a /* b */ he said "x */\n#[allow(unsafe_code)]'
+assert_allow_count "エスケープした引用符の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'\\\'\',\'"\'];\n#[allow(unsafe_code)]'
+assert_allow_count "非 ASCII の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'あ\',\'"\'];\n#[allow(unsafe_code)]'
+assert_allow_count "4 バイトの文字リテラルとライフタイムが並んでも数える" 1 "${L}" $'fn f<\'a>(x: &\'a str) -> char { \'😀\' }\nconst C: &str = "\'";\n#[allow(unsafe_code)]'
+# 複数行の属性は行数に関わらず `]` が閉じるまで読む（1 行目で開き、unsafe_code が 22 行目、25 行目で閉じる）
+ALLOW_LONG="#[allow($(printf '\n    dead_code,%.0s' $(seq 20))"$'\n    unsafe_code,'"$(printf '\n    dead_code,%.0s' $(seq 2))"$'\n)]'
+assert_eq "長い許可の本文は 25 行" 25 "$(printf '%s\n' "${ALLOW_LONG}" | wc -l | tr -d ' ')"
+assert_eq "長い許可の unsafe_code は 22 行目" 22 "$(printf '%s\n' "${ALLOW_LONG}" | grep -n 'unsafe_code' | cut -d: -f1)"
+assert_allow_count "22 行目に unsafe_code があり 25 行目で閉じる許可を数える" 1 "${L}" "${ALLOW_LONG}"
+ALLOW_LONG_NONE="#[allow($(printf '\n    dead_code,%.0s' $(seq 40))"$'\n)]\nfn f() {}'
+assert_allow_count "unsafe_code を含まない長い属性は数えない" 0 "${L}" "${ALLOW_LONG_NONE}"
+assert_allow_count "長い属性の後の許可を数える" 1 "${L}" "${ALLOW_LONG_NONE}"$'\n#[allow(unsafe_code)]'
+# ファイル末尾まで閉じない属性: 許可指定を含めば数え、含まなければ判定不能として exit 1
+assert_allow_count "末尾まで閉じない属性に unsafe_code があれば数える" 1 "${L}" "#[allow($(printf '\n    dead_code,%.0s' $(seq 30))"$'\n    unsafe_code,'
+WS_EOF="$(setup_pseudo_workspace)"
+printf '%s\n' "#[allow($(printf '\n    dead_code,%.0s' $(seq 30))" > "${WS_EOF}/crates/pseudo-crate/${L}"
+set +e
+eof_out="$(run_unsafe_triage_in "${WS_EOF}" --update-baseline 2>&1)"
+exit_eof=$?
+set -e
+assert_exit_code "末尾まで閉じない unsafe_code なしの属性は exit 1（判定不能）" 1 "${exit_eof}"
+assert_contains "閉じない属性の開始行を理由として出す" "${eof_out}" "1 行目で始まる属性がファイル末尾まで閉じていません"
+rm -rf "${WS_EOF}"
+assert_allow_count "閉じ括弧の行で次の複数行の許可が始まっても数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(\n    unsafe_code)]'
+assert_allow_count "閉じ括弧の行で始まる単行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(unsafe_code)]'
+assert_allow_count "属性の外の関数呼び出し allow(unsafe_code) は数えない" 0 "${L}" $'fn g() { allow(unsafe_code); expect(unsafe_code); foo(allow(unsafe_code)); }'
+assert_allow_count "unsafe_code という名前の変数を渡す呼び出しは数えない" 0 "${L}" $'fn g() { let unsafe_code = 1; f(unsafe_code); }'
+assert_allow_count "属性の中の cfg_attr(test, allow(unsafe_code)) は数える" 1 "${L}" $'fn g() { foo(allow(unsafe_code)); }\n#[cfg_attr(test, allow(unsafe_code))]'
+assert_allow_count "属性の外の呼び出しと同じ行の #![allow(unsafe_code)] は 1 件だけ数える" 1 "${L}" $'#![allow(unsafe_code)] const X: u8 = allow(unsafe_code);'
+assert_allow_count "#[expect(unsafe_code)] は呼び出しと並んでも 1 件だけ数える" 1 "${L}" $'#[expect(unsafe_code)]\nfn g() { expect(unsafe_code) }'
+assert_allow_count "文字列内の許可指定の字面は数えない" 0 "${L}" 'const S: &str = "#[allow(unsafe_code)]";'
+assert_allow_count "forbid / deny / warn / 無関係な allow は数えない" 0 "${L}" $'#![forbid(unsafe_code)]\n#[deny(unsafe_code)]\n#[warn(unsafe_code)]\n#[allow(dead_code)]\n#[allow(not_unsafe_code)]\n#[allow(unsafe_code_x)]'
+assert_allow_count "1 ファイルの複数の形は合算される" 3 "${L}" $'#![allow(unsafe_code)]\n#[expect(unsafe_code)]\n#[allow(\n    dead_code,\n    unsafe_code\n)]'
+assert_allow_count "examples/ の許可を数える" 1 examples/demo.rs '#[allow(unsafe_code)]'
+assert_allow_count "examples/ のサブディレクトリの許可を数える" 1 examples/sub/main.rs '#![allow(unsafe_code)]'
+assert_allow_count "benches/ の許可を数える" 1 benches/b.rs '#[allow(unsafe_code)]'
+assert_allow_count "build.rs の許可を数える" 1 build.rs '#[allow(unsafe_code)]'
+
+echo "===== unsafe-triage.sh: 許可指定の増加は file:line を報告して exit 1 ====="
+WS_A="$(setup_pseudo_workspace)"
+mkdir -p "${WS_A}/crates/pseudo-crate/examples"
+printf '%s\n' '//! 日本語のコメント' 'pub fn f() {}' > "${WS_A}/crates/pseudo-crate/examples/demo.rs"
+run_unsafe_triage_in "${WS_A}" --update-baseline > /dev/null 2>&1
+printf '%s\n' '//! 日本語のコメント' '' '#[allow(' '    unsafe_code' ')]' 'pub fn f() {}' > "${WS_A}/crates/pseudo-crate/examples/demo.rs"
+set +e
+out_a="$(run_unsafe_triage_in "${WS_A}" 2>&1)"
+exit_a=$?
+set -e
+assert_exit_code "examples の許可指定追加は exit 1" 1 "${exit_a}"
+assert_contains "許可の開始行を file:line で報告する" "${out_a}" "crates/pseudo-crate/examples/demo.rs:3"
+rm -rf "${WS_A}"
+
+echo "===== unsafe-triage.sh: examples の SAFETY 欠落を検知 ====="
+WS_B="$(setup_pseudo_workspace)"
+mkdir -p "${WS_B}/crates/pseudo-crate/examples"
+printf '%s\n' 'fn main() { unsafe {} }' > "${WS_B}/crates/pseudo-crate/examples/demo.rs"
+set +e
+out_b="$(run_unsafe_triage_in "${WS_B}" 2>&1)"
+exit_b=$?
+set -e
+assert_exit_code "examples の SAFETY なし unsafe は exit 1" 1 "${exit_b}"
+assert_contains "SAFETY 欠落としてそのファイルを報告する" "${out_b}" "crates/pseudo-crate/examples/demo.rs"
+rm -rf "${WS_B}"
+
 echo "===== unsafe-triage.sh: 依存 crate の unsafe ラチェット ====="
 run_dep_case() { # 出力を OUT、終了コードを CODE へ
     set +e

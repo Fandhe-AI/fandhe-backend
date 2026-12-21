@@ -13,6 +13,7 @@
 
 - `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
   先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
+- `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
 - `fandhe-backend-core`: ストリーミング応答に任意のヘッダを付ける `StreamingResponse::with_header` を追加しました（#1426）。
   名前と値は `Response::with_header` と同じ規則で検査し、`HeaderError` で拒否します。
   `Transfer-Encoding`・`Content-Length`・`Connection` はフレームワークが決めるため付けられません。
@@ -34,6 +35,8 @@
 - `fandhe-backend-routes`: 一致しないパラメータ付きルートを照合しても、メモリを確保しなくなりました（#1428）。
   `{name}` の値の束縛は、ルートに一致すると決まってから行います。パラメータ名の `String` の複製もなくなりました（`PathParams` の公開 API は変わりません）。
   照合の意味（`.` `..` `?` `#` の拒否・% デコードなし）は変わりません。
+- `fandhe-backend-core`: `Expect: 100-continue` を持つ HTTP/1.1 の要求に `HTTP/1.1 100 Continue` を返すようになりました（#1417）。
+  本文が未着で、本文の長さの検査（`max_body_bytes` を含む）を通る要求にだけ、本文を読む前に 1 回返します。上限超過・フレーミング誤りの要求には 100 を返さず最終応答（413・400 等）を返します。HTTP/1.0 と本文が既に届いている要求には返しません。100 の送信も本文の期限に含まれ、枠の占有の最悪値は変わりません。
 - `fandhe-backend-core`: ストリーミング応答で次のチャンクを待つ間も、相手の切断を見るようになりました（#1424）。
   読み取りエラーはすぐ、EOF はチャンクが 1 秒（`PEER_CLOSED_GRACE`）来なければ応答を打ち切ります（終端チャンクは送らず `on_response` も呼びません）。
   producer の次の `send` / `finish` が `StreamClosed` になり、`max_connections` の枠も早く空きます。
@@ -91,6 +94,10 @@
 
 ### Fixed
 
+- `fandhe-backend-core`: 終了時（shutdown）に accept キューで待っていた接続を、応答なしの切断（RST）にせず、受け付けて応答（`Connection: close`）してから閉じるようになりました（#1420）。
+  回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。
+  要求を送らない接続が回収されると、shutdown はその接続が閉じるまで（最大 grace）待つことがあります。
+  per-core のワーカ停止による fail-fast では回収しません。
 - `fandhe-backend-core`: ストリーミングの無通信対策の案内を直しました（#1423）。空のチャンク（`BodyWriter::send(Vec::new())`）は
   ワイヤへ何も送らないため、接続の維持にも相手の切断の検知にも使えません。イベントがまばらな producer は、30 秒未満の間隔で
   実データを送ってください（SSE ではコメント行 `: ping\n\n`）。0.7.3 の変更履歴の案内はこれで置き換えます。動作は変わりません。
