@@ -296,6 +296,9 @@ async fn route_with_braces_warns_but_registers_literally_in_debug_builds() {
         .await;
     assert_eq!(res.status, 200);
     assert_eq!(res.body, b"literal".to_vec());
+    assert_eq!(res.header("content-type"), None);
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 7\r\n"), "{wire}");
 }
 
 /// release ビルドは検査せず、従来どおり完全一致のリテラルとして登録する
@@ -312,9 +315,16 @@ async fn literal_braces_in_route_target_remain_exact_match_only_in_release() {
         .await;
     assert_eq!(res.status, 200);
     assert_eq!(res.body, b"literal".to_vec());
+    assert_eq!(res.header("content-type"), None);
+    let wire = String::from_utf8(res.serialize(true)).unwrap();
+    assert!(wire.contains("Content-Length: 7\r\n"), "{wire}");
 
     let miss = router.dispatch(&head("GET", "/literal/actual"), &[]).await;
     assert_eq!(miss.status, 404);
+    assert!(miss.body.is_empty());
+    assert_eq!(miss.header("content-type"), None);
+    let miss_wire = String::from_utf8(miss.serialize(true)).unwrap();
+    assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
 }
 
 #[tokio::test]

@@ -127,6 +127,9 @@ mod debug_warning {
         let res = router.dispatch(&head("GET", "/users/{id}"), &[]).await;
         assert_eq!(res.status, 200);
         assert_eq!(res.body, b"b".to_vec());
+        assert_eq!(res.header("content-type"), None);
+        let wire = String::from_utf8(res.serialize(true)).unwrap();
+        assert!(wire.contains("Content-Length: 1\r\n"), "{wire}");
     }
 }
 

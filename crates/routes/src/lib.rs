@@ -441,7 +441,10 @@ impl Router {
         if cfg!(debug_assertions)
             && let Err(e) = validate_static_path(path)
         {
-            eprintln!(
+            use std::io::Write as _;
+            // eprintln! は書き込み失敗で panic するため、結果を捨てて登録を続行する。
+            let _ = writeln!(
+                std::io::stderr(),
                 "[警告] Router::route / route_async に不正な path {path:?} が渡されました: {e}（Result で受け取るには try_route を使ってください）"
             );
         }
@@ -1211,9 +1214,14 @@ mod tests {
         assert_eq!(hit_res.status, 200);
         assert!(hit_res.body.is_empty());
         assert_eq!(hit_res.header("content-type"), None);
+        let hit_wire = String::from_utf8(hit_res.serialize(true)).unwrap();
+        assert!(hit_wire.contains("Content-Length: 0\r\n"), "{hit_wire}");
         let miss_res = rt.block_on(router.dispatch(&miss, &[]));
         assert_eq!(miss_res.status, 404);
+        assert!(miss_res.body.is_empty());
         assert_eq!(miss_res.header("content-type"), None);
+        let miss_wire = String::from_utf8(miss_res.serialize(true)).unwrap();
+        assert!(miss_wire.contains("Content-Length: 0\r\n"), "{miss_wire}");
     }
 
     fn head_of(method: &str, target: &str) -> RequestHead {
