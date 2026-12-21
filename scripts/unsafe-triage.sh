@@ -113,13 +113,15 @@ scan_lint_allows() {
         pending = 0
     }
     # コメントと文字列・文字リテラルの中身を除く（文字列内の /* や // をコメント開始と誤認しない）。
-    # 状態 inblk（ブロックコメント）・instr（通常文字列）・inraw（生文字列、hashes は # の列）は行をまたぐ。
+    # 状態 inblk（ブロックコメントの入れ子の深さ。Rust は入れ子を許す）・instr（通常文字列）・inraw（生文字列、hashes は # の列）は行をまたぐ。
     function strip(line,   out, i, n, c, d, j, h, p) {
         out = ""; n = length(line); i = 1
         while (i <= n) {
             c = substr(line, i, 1); d = substr(line, i, 2)
             if (inblk) {
-                if (d == "*/") { inblk = 0; i += 2 } else i++
+                if (d == "*/") { inblk--; i += 2 }
+                else if (d == "/*") { inblk++; i += 2 }
+                else i++
                 continue
             }
             if (instr) {
@@ -155,20 +157,32 @@ scan_lint_allows() {
         }
         return out
     }
+    # 1 行（またはその残り）を判定する。許可の開始が行内で閉じなければ待ち状態に入る。
+    function scan(s, ln,   k, tail) {
+        for (k = count(s); k > 0; k--) print ln
+        if (match(s, /(^|[^A-Za-z0-9_])(allow|expect)\([^()]*$/)) {
+            tail = substr(s, RSTART)
+            if (count(tail) == 0) { pending = 1; buf = tail; start = ln; used = 1 }
+        }
+    }
     {
         s = strip($0)
         gsub(/[ \t\r]/, "", s)
         if (pending) {
-            buf = buf s
             used++
-            if (index(s, ")") > 0 || used >= 20) flush()
+            p = index(s, ")")
+            if (p > 0) {
+                # 閉じ括弧までで待ち状態を閉じ、同じ行の残りから次の許可を探し直す
+                buf = buf substr(s, 1, p)
+                flush()
+                scan(substr(s, p + 1), NR)
+            } else {
+                buf = buf s
+                if (used >= 20) flush()
+            }
             next
         }
-        for (k = count(s); k > 0; k--) print NR
-        if (match(s, /(^|[^A-Za-z0-9_])(allow|expect)\([^()]*$/)) {
-            tail = substr(s, RSTART)
-            if (count(tail) == 0) { pending = 1; buf = tail; start = NR; used = 1 }
-        }
+        scan(s, NR)
     }
     END { if (pending) flush() }
     ' "$1"
