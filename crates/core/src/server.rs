@@ -4262,9 +4262,10 @@ GET /c HTTP/1.1\r\n\r\n",
 
     #[tokio::test]
     async fn renewed_deadline_is_capped_by_remaining_lifetime() {
-        // 取り直した期限も接続の残り生存期間で丸める（生存期間 500ms を超えない）。
+        // 取り直した期限も残り生存期間で丸める。丸めなければ 300ms + 2s で閉じるため、
+        // 1.5s 未満なら丸めが効いている（実時間テストなので幅を広く取る）。
         let server = Server::new()
-            .read_timeout(Duration::from_millis(400))
+            .read_timeout(Duration::from_secs(2))
             .max_connection_lifetime(Duration::from_millis(500))
             .handler(FixedHandler {
                 status: 200,
@@ -4286,8 +4287,8 @@ GET /c HTTP/1.1\r\n\r\n",
         let elapsed = start.elapsed();
         let _client = client_task.await.unwrap();
         assert!(
-            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(650),
-            "生存期間 500ms 近辺で閉じるはずが {elapsed:?}"
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(1500),
+            "生存期間 500ms で丸められて閉じるはずが {elapsed:?}"
         );
     }
 
@@ -4315,7 +4316,7 @@ GET /c HTTP/1.1\r\n\r\n",
     }
 
     #[tokio::test(start_paused = true)]
-    async fn pipelined_second_request_skips_the_wait_stage() {
+    async fn pipelined_requests_are_both_served() {
         let server = ok_server(Duration::from_secs(1));
         let (mut client, server_stream) = tokio::io::duplex(8192);
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
