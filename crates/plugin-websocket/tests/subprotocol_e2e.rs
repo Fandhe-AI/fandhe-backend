@@ -26,6 +26,18 @@ const PLAIN_101: &str = "HTTP/1.1 101 Switching Protocols\r\n\
     Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
     \r\n";
 
+/// 選択成功時の 101 応答全体（ステータス行と全ヘッダ）。
+fn protocol_101(name: &str) -> String {
+    format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+         Sec-WebSocket-Protocol: {name}\r\n\
+         \r\n"
+    )
+}
+
 fn request(extra: &str) -> Vec<u8> {
     format!(
         "GET /ws HTTP/1.1\r\n\
@@ -133,7 +145,7 @@ async fn selects_first_server_preference_and_exposes_it() {
     )
     .await;
     assert_eq!(count_protocol_lines(&resp), 1);
-    assert!(resp.contains("Sec-WebSocket-Protocol: chat.v2\r\n"));
+    assert_eq!(resp, protocol_101("chat.v2"));
     assert_eq!(*seen.open.lock().unwrap(), Some(Some("chat.v2".into())));
     assert_eq!(*seen.close.lock().unwrap(), Some(Some("chat.v2".into())));
 }
@@ -177,7 +189,7 @@ async fn header_split_across_lines_is_matched() {
         true,
     )
     .await;
-    assert!(resp.contains("Sec-WebSocket-Protocol: chat.v1\r\n"));
+    assert_eq!(resp, protocol_101("chat.v1"));
 }
 
 #[tokio::test]
@@ -186,7 +198,10 @@ async fn rejected_by_handshake_check_has_no_protocol_header() {
         |_ctx: &fandhe_backend_plugin_websocket::WsHandshakeContext<'_>| Err(Response::empty(403)),
     );
     let (resp, seen) = run(config, "Sec-WebSocket-Protocol: chat.v1\r\n", false).await;
-    assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    assert!(resp.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{resp}");
+    assert!(resp.contains("Content-Length: 0\r\n"), "{resp}");
+    assert!(!resp.contains("Content-Type:"), "{resp}");
+    assert!(resp.ends_with("\r\n\r\n"), "{resp}");
     assert_eq!(count_protocol_lines(&resp), 0);
     assert_eq!(*seen.open.lock().unwrap(), None);
 }

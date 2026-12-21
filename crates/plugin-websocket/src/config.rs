@@ -773,6 +773,17 @@ impl WebSocketConfig {
     }
 
     /// サブプロトコルの登録を外す（既定）。以後 `Sec-WebSocket-Protocol` は 101 に付かない。
+    ///
+    /// ```
+    /// use fandhe_backend_plugin_websocket::WebSocketConfig;
+    ///
+    /// let config = WebSocketConfig::default()
+    ///     .with_subprotocols(["chat.v1"])
+    ///     .unwrap();
+    /// assert_eq!(config.subprotocols().count(), 1);
+    /// let config = config.without_subprotocols();
+    /// assert_eq!(config.subprotocols().count(), 0);
+    /// ```
     #[must_use]
     pub fn without_subprotocols(mut self) -> Self {
         self.subprotocols = None;
