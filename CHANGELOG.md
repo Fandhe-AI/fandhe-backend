@@ -12,6 +12,9 @@
 ### Added
 
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
+- `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
+  選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
+  未設定のとき（既定）と一致しないときはヘッダを付けず、従来と同じ応答です。
 
 ### Changed
 

@@ -73,6 +73,12 @@ pub const MIN_READ_BUFFER_SIZE: usize = 1024;
 /// 受信バッファは接続ごとに全量を確保するため、接続数に応じたメモリ枯渇を防ぐ上限を置く。
 pub const MAX_READ_BUFFER_SIZE: usize = 1024 * 1024;
 
+/// [`WebSocketConfig::with_subprotocols`] が受け付ける候補数の上限（32）。
+pub const MAX_SUBPROTOCOLS: usize = 32;
+
+/// [`WebSocketConfig::with_subprotocols`] が受け付ける 1 要素の最大バイト数（256）。
+pub const MAX_SUBPROTOCOL_BYTES: usize = 256;
+
 /// サーバー起点 Ping keepalive の設定（イシュー #713）。
 ///
 /// `WebSocketConfig::ping` に保持し、`crate::session::run_session_inner` が
@@ -207,6 +213,10 @@ pub struct WebSocketConfig {
     /// [`with_handshake_check`][Self::with_handshake_check] 経由でのみ
     /// 設定させる。
     pub(crate) handshake_check: Option<Arc<dyn crate::handshake::WsHandshakeCheck>>,
+    /// サーバーが受け付けるサブプロトコルの候補（登録順 = 優先順、イシュー #1431）。
+    /// `None`（既定）は未設定で、`Sec-WebSocket-Protocol` を 101 に付けない。
+    /// 検証を迂回させないため [`with_subprotocols`][Self::with_subprotocols] 経由でのみ設定させる。
+    pub(crate) subprotocols: Option<Arc<[Arc<str>]>>,
 }
 
 impl fmt::Debug for WebSocketConfig {
@@ -227,6 +237,8 @@ impl fmt::Debug for WebSocketConfig {
             // 示す（`.claude/rules/security.md`「ログに機密を出さない」。
             // `handler` フィールドと同型の判断）。
             .field("handshake_check", &self.handshake_check.is_some())
+            // 設定由来の token 一覧で機密ではない。
+            .field("subprotocols", &self.subprotocols)
             .finish()
     }
 }
@@ -246,6 +258,7 @@ impl Default for WebSocketConfig {
             send_timeout: DEFAULT_SEND_TIMEOUT,
             ping: None,
             handshake_check: None,
+            subprotocols: None,
         }
     }
 }
@@ -276,6 +289,62 @@ impl fmt::Display for OutboundCapacityError {
 }
 
 impl std::error::Error for OutboundCapacityError {}
+
+/// [`WebSocketConfig::with_subprotocols`] が返す構築時検証エラー（イシュー #1431）。
+///
+/// 将来 variant を追加しても非破壊変更として扱うため `#[non_exhaustive]` を付ける。
+/// `Display` は固定文言で、入力値を含めない。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubprotocolError {
+    /// 候補が 0 件。
+    Empty,
+    /// 空文字列、または RFC 9110 の token 文字以外（カンマ・空白・制御文字・非 ASCII 等）を含む。
+    InvalidToken,
+    /// 1 要素が [`MAX_SUBPROTOCOL_BYTES`] を超えている。
+    TooLong,
+    /// 件数が [`MAX_SUBPROTOCOLS`] を超えている。
+    TooMany,
+    /// 同じ値が 2 回現れる（RFC 6455 4.1 は要素の一意性を求める）。
+    Duplicate,
+}
+
+impl fmt::Display for SubprotocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let msg = match self {
+            Self::Empty => "websocket subprotocol list is empty",
+            Self::InvalidToken => "websocket subprotocol is not a valid token",
+            Self::TooLong => "websocket subprotocol exceeds maximum length",
+            Self::TooMany => "websocket subprotocol list exceeds maximum count",
+            Self::Duplicate => "websocket subprotocol list contains a duplicate",
+        };
+        write!(f, "{msg}")
+    }
+}
+
+impl std::error::Error for SubprotocolError {}
+
+/// RFC 9110 5.6.2 の tchar か。
+fn is_tchar(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
 
 /// [`WebSocketConfig::with_read_buffer_size`] が返す構築時検証エラー。
 ///
@@ -637,6 +706,84 @@ impl WebSocketConfig {
         }
         self.read_buffer_size = size;
         Ok(self)
+    }
+
+    /// サーバーが受け付けるサブプロトコルを登録する（優先順、イシュー #1431）。
+    ///
+    /// クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、ここに登録した並びの先頭から見て最初に
+    /// 一致したもの 1 つだけを 101 応答に入れる（RFC 6455 4.2.2）。比較はバイト単位の完全一致（大小を区別）。
+    /// 一致しないとき、クライアントが提示しないとき、未設定のときはヘッダを付けず、接続は確立する。
+    /// 一致を必須にするなら `on_open` で [`WsOpenContext::subprotocol`][crate::handler::WsOpenContext::subprotocol]
+    /// が `None` のとき close する。応答へ書くのは本メソッドで検証済みの値だけで、クライアントのバイト列は書かない。
+    /// クライアントが自由に提示できる値なので、認可判定の根拠にしない。最後に呼んだものが有効。
+    ///
+    /// # Errors
+    ///
+    /// 0 件は [`SubprotocolError::Empty`]、[`MAX_SUBPROTOCOLS`] 超は [`SubprotocolError::TooMany`]、
+    /// 1 要素が [`MAX_SUBPROTOCOL_BYTES`] 超は [`SubprotocolError::TooLong`]、空・token 以外を含む要素は
+    /// [`SubprotocolError::InvalidToken`]、重複は [`SubprotocolError::Duplicate`]。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fandhe_backend_plugin_websocket::{SubprotocolError, WebSocketConfig};
+    ///
+    /// let config = WebSocketConfig::default()
+    ///     .with_subprotocols(["chat.v2", "chat.v1"])
+    ///     .unwrap();
+    /// assert_eq!(config.subprotocols().collect::<Vec<_>>(), ["chat.v2", "chat.v1"]);
+    ///
+    /// let err = WebSocketConfig::default().with_subprotocols(["a b"]).unwrap_err();
+    /// assert_eq!(err, SubprotocolError::InvalidToken);
+    /// let err = WebSocketConfig::default().with_subprotocols(["a", "a"]).unwrap_err();
+    /// assert_eq!(err, SubprotocolError::Duplicate);
+    /// let err = WebSocketConfig::default()
+    ///     .with_subprotocols(std::iter::empty::<&str>())
+    ///     .unwrap_err();
+    /// assert_eq!(err, SubprotocolError::Empty);
+    /// ```
+    pub fn with_subprotocols<I, S>(mut self, protocols: I) -> Result<Self, SubprotocolError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut list: Vec<Arc<str>> = Vec::new();
+        for p in protocols {
+            // 件数超過は要素を溜め込む前に打ち切る。
+            if list.len() >= MAX_SUBPROTOCOLS {
+                return Err(SubprotocolError::TooMany);
+            }
+            let p: String = p.into();
+            if p.len() > MAX_SUBPROTOCOL_BYTES {
+                return Err(SubprotocolError::TooLong);
+            }
+            if p.is_empty() || !p.bytes().all(is_tchar) {
+                return Err(SubprotocolError::InvalidToken);
+            }
+            if list.iter().any(|q| **q == *p) {
+                return Err(SubprotocolError::Duplicate);
+            }
+            list.push(Arc::from(p));
+        }
+        if list.is_empty() {
+            return Err(SubprotocolError::Empty);
+        }
+        self.subprotocols = Some(list.into());
+        Ok(self)
+    }
+
+    /// サブプロトコルの登録を外す（既定）。以後 `Sec-WebSocket-Protocol` は 101 に付かない。
+    #[must_use]
+    pub fn without_subprotocols(mut self) -> Self {
+        self.subprotocols = None;
+        self
+    }
+
+    /// 登録済みのサブプロトコルを登録順（優先順）に返す。未設定なら空。
+    pub fn subprotocols(&self) -> impl Iterator<Item = &str> {
+        self.subprotocols
+            .iter()
+            .flat_map(|l| l.iter().map(|s| &**s))
     }
 
     /// 現在設定されている受信バッファの大きさ（[`with_read_buffer_size`][Self::with_read_buffer_size]）。
@@ -1130,5 +1277,96 @@ mod tests {
         );
         let debug = format!("{config:?}");
         assert!(debug.contains("handshake_check: true"));
+    }
+
+    // --- イシュー #1431: サブプロトコル ---
+
+    #[test]
+    fn subprotocols_default_empty_and_keep_order() {
+        assert_eq!(WebSocketConfig::default().subprotocols().count(), 0);
+        let c = WebSocketConfig::default()
+            .with_subprotocols(["chat.v2", "chat.v1"])
+            .unwrap();
+        assert_eq!(c.subprotocols().collect::<Vec<_>>(), ["chat.v2", "chat.v1"]);
+        assert!(format!("{c:?}").contains("chat.v2"));
+    }
+
+    #[test]
+    fn subprotocols_boundaries() {
+        let ok = "a".repeat(MAX_SUBPROTOCOL_BYTES);
+        assert!(WebSocketConfig::default().with_subprotocols([ok]).is_ok());
+        let long = "a".repeat(MAX_SUBPROTOCOL_BYTES + 1);
+        assert_eq!(
+            WebSocketConfig::default()
+                .with_subprotocols([long])
+                .unwrap_err(),
+            SubprotocolError::TooLong
+        );
+        let many = |n: usize| (0..n).map(|i| format!("p{i}"));
+        assert!(
+            WebSocketConfig::default()
+                .with_subprotocols(many(MAX_SUBPROTOCOLS))
+                .is_ok()
+        );
+        assert_eq!(
+            WebSocketConfig::default()
+                .with_subprotocols(many(MAX_SUBPROTOCOLS + 1))
+                .unwrap_err(),
+            SubprotocolError::TooMany
+        );
+    }
+
+    #[test]
+    fn subprotocols_rejects_invalid() {
+        for bad in [
+            "",
+            "a,b",
+            "a b",
+            "a\tb",
+            "a\r\nX: y",
+            "\u{e4}",
+            "\u{7f}",
+            "a\"b",
+            "a/b",
+        ] {
+            assert_eq!(
+                WebSocketConfig::default()
+                    .with_subprotocols([bad])
+                    .unwrap_err(),
+                SubprotocolError::InvalidToken,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            WebSocketConfig::default()
+                .with_subprotocols(["a", "a"])
+                .unwrap_err(),
+            SubprotocolError::Duplicate
+        );
+        assert_eq!(
+            WebSocketConfig::default()
+                .with_subprotocols(Vec::<String>::new())
+                .unwrap_err(),
+            SubprotocolError::Empty
+        );
+    }
+
+    #[test]
+    fn subprotocols_last_call_wins_and_can_be_cleared() {
+        let c = WebSocketConfig::default()
+            .with_subprotocols(["a"])
+            .unwrap()
+            .with_subprotocols(["b"])
+            .unwrap();
+        assert_eq!(c.subprotocols().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(c.without_subprotocols().subprotocols().count(), 0);
+    }
+
+    #[test]
+    fn subprotocol_error_display_has_no_input() {
+        let e = WebSocketConfig::default()
+            .with_subprotocols(["secret value"])
+            .unwrap_err();
+        assert!(!e.to_string().contains("secret"));
     }
 }

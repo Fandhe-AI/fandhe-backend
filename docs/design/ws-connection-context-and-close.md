@@ -1473,3 +1473,21 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 - 利用者が渡す長さから期限を作る箇所は `checked_deadline` を使い、`Duration::MAX` は 30 年後で頭打ちにする。
 
 検証は `crates/plugin-websocket/tests/close_frames_e2e.rs`。
+
+## 20. #1431: サブプロトコルの選択
+
+`WebSocketConfig::with_subprotocols` で候補を登録し、101 応答に `Sec-WebSocket-Protocol` を 1 つだけ入れる（RFC 6455 4.2.2）。
+
+| 論点 | 決定 | 根拠 |
+|---|---|---|
+| 優先順位 | サーバー側の登録順。先頭から見て、クライアントが提示した最初のものを選ぶ | 運用者が優先度を決められ、結果が決定的になる |
+| 比較 | バイト単位の完全一致 | RFC 6455 4.1 は要素を token とし、大小無視を定めない |
+| 複数行・空白 | `sec-websocket-protocol` を全行走査しカンマで分ける。要素の前後は SP と HTAB だけ除く。空要素は無視 | RFC 6455 11.3.4。`str::trim()` は使わない |
+| 一致なし | ヘッダなしで 101 を返し接続する。`subprotocol()` は `None` | 必須にしたい利用者は `on_open` で閉じる |
+| 応答へ書く値 | 設定側の検証済み token（`Arc<str>`）。クライアントのバイト列は書かない | 外部入力をエコーしない不変条件（`handshake.rs`）を守る |
+| 選ぶ時点 | 受理判定フック通過後、101 を書く前に 1 回 | 拒否時に無駄な処理をしない。拒否応答には付かない |
+| `WsHandshakeContext` | 今回は選択結果・提示一覧を載せない | スコープ外。一致なしの拒否は `on_open` の close で代替する |
+
+設定の検証は token 文字（RFC 9110 の tchar）のみ・最大 32 件・1 要素 256 バイト・重複不可で、違反は `SubprotocolError`。
+選んだ値は `ConnRequestInfo` に `Option<Arc<str>>` で持ち、`WsOpenContext::subprotocol` / `WsConnContext::subprotocol` から読める（接続ごとの追加コストは参照カウントのみ）。
+
