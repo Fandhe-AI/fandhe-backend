@@ -12,16 +12,14 @@ use std::fmt;
 /// パス上のパラメータ名 → 値の抽出結果。
 ///
 /// 値は % デコードしない生の文字列スライスで、`RequestHead::target`（借用元）と
-/// 同じライフタイムを持つ（値側は追加アロケーションなしのゼロコピー）。
-/// パラメータ名はパターン文字列（`Router` が起動時に保持し続けるパース済み
-/// [`Segment`]）から取得するため、リクエスト単位のライフタイム `'a` とは
-/// 独立して存在できるよう `String` として複製する（マッチ成立時のみ・
-/// パラメータ数ぶんの小さな複製のみで、DoS 耐性に影響する規模ではない）。
+/// 同じライフタイムを持つ。パラメータ名も `Router` が保持するパース済み
+/// [`Segment`] から借用するため、文字列の複製は発生しない（確保は束縛を
+/// 保持する `Vec` の 1 回のみで、マッチ成立時に限る）。
 /// デコードが必要な場合は呼び出し側（ハンドラ）の責務で行い、デコード後の値を
 /// 再検証すること（正規化バイパス対策、モジュール doc「マッチング方針」節）。
 #[derive(Debug, Default)]
 pub struct PathParams<'a> {
-    params: Vec<(String, &'a str)>,
+    params: Vec<(&'a str, &'a str)>,
 }
 
 impl<'a> PathParams<'a> {
@@ -49,12 +47,15 @@ impl<'a> PathParams<'a> {
     /// ```
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
-        self.params.iter().find(|(k, _)| k == name).map(|(_, v)| *v)
+        self.params
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| *v)
     }
 
     /// 束縛済みの `(name, value)` を登録順（パターン上の出現順）に返す。
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.params.iter().map(|(k, v)| (k.as_str(), *v))
+        self.params.iter().map(|(k, v)| (*k, *v))
     }
 
     /// 束縛済みパラメータ数。
@@ -179,9 +180,8 @@ pub struct ParamRoute {
 /// バイト列（UTF-8 として妥当な範囲の `str`）をそのまま `/` で割るのみに留める。
 ///
 /// 本関数はパターン文字列専用であり、リクエストの `target` 分割には使わない
-/// （先頭 `/` の有無を検証しないため、origin-form 以外の `target`（`*`・
-/// authority-form・absolute-URI form 等）を無検証で受理してしまう）。
-/// `target` 分割には [`request_target_segments`] を使うこと。
+/// （先頭 `/` の有無を検証しないため、origin-form 以外の `target` を受理してしまう）。
+/// `target` の照合には [`matches`] / [`bind`] を使うこと。
 pub(crate) fn split_segments(pattern: &str) -> Vec<&str> {
     let trimmed = pattern.strip_prefix('/').unwrap_or(pattern);
     if trimmed.is_empty() {
@@ -189,27 +189,6 @@ pub(crate) fn split_segments(pattern: &str) -> Vec<&str> {
     } else {
         trimmed.split('/').collect()
     }
-}
-
-/// リクエストの `target` を、パラメータルート照合用にセグメント分割する。
-///
-/// `target` が先頭 `/` で始まる origin-form の場合のみ `Some` を返す。
-/// `fandhe-backend-http` の `RequestHead::target` は request-target の形式（origin-form /
-/// absolute-form / authority-form / asterisk-form、RFC 9112 3.2 節）を区別せず
-/// 生文字列のまま保持するため、ここで origin-form を明示的に要求しないと
-/// `*`（asterisk-form）や `hello/alice`（先頭 `/` を欠く不正形式）のような
-/// 文字列がセグメント数の偶然の一致だけでパラメータパターン
-/// （例: `/{name}`・`/hello/{name}`）に一致してしまう
-/// （fail-closed・無正規化契約からの逸脱、モジュール doc「マッチング方針」節）。
-/// origin-form でない `target` は `None` を返し、呼び出し元はパラメータルート
-/// 照合を行わない（静的ルートの完全一致判定のみに委ねる）。
-pub(crate) fn request_target_segments(target: &str) -> Option<Vec<&str>> {
-    let stripped = target.strip_prefix('/')?;
-    Some(if stripped.is_empty() {
-        Vec::new()
-    } else {
-        stripped.split('/').collect()
-    })
 }
 
 /// `pattern` をパースし [`Segment`] 列に変換する。登録時検証（fail-closed）。
@@ -295,88 +274,104 @@ fn is_safe_segment_value(value: &str) -> bool {
         && !value.contains('#')
 }
 
-/// パース済み `segments` と実際の `target_segments` を照合する。`path` は
-/// `target_segments` の分割元となった文字列そのもの（[`request_target_segments`]
-/// に渡したものと同一）で、末尾が [`Segment::Wildcard`] の場合の束縛値
-/// （`/` を含む残りパス全体）をゼロコピーで切り出すためのオフセット計算に使う
-/// （呼び出し元 [`super::Router::dispatch`] は `RequestHead::path()` を渡す）。
+/// `path`（`RequestHead::path()`）を `/` 区切りで走査するイテレータを返す。
 ///
-/// 末尾が [`Segment::Wildcard`] でない場合はセグメント数が一致しない場合に
-/// 不一致（`None`）。末尾が [`Segment::Wildcard`] の場合は
-/// `target_segments.len() >= segments.len()`（ワイルドカードが**1 個以上**の
-/// セグメントを吸収する）を要求する（0 セグメントは不一致、`Segment::Wildcard`
-/// doc comment 参照）。各セグメントは [`Segment::Literal`] ならバイト完全一致、
-/// [`Segment::Param`] / [`Segment::Wildcard`] は [`is_safe_segment_value`] を
-/// 満たすセグメントにのみマッチする。
-pub(crate) fn match_segments<'a>(
-    segments: &[Segment],
-    target_segments: &[&'a str],
-    path: &'a str,
-) -> Option<PathParams<'a>> {
-    let wildcard_name = match segments.last() {
-        Some(Segment::Wildcard(name)) => Some(name),
-        _ => None,
+/// origin-form（先頭 `/`）でなければ `None`（`*`・先頭 `/` を欠く不正形式は
+/// パラメータルートに一致させない fail-closed、モジュール doc「マッチング方針」節）。
+/// `/` だけの path は 0 セグメント（空のイテレータ）として扱う。
+fn target_segments(path: &str) -> Option<impl Iterator<Item = &str>> {
+    let rest = path.strip_prefix('/')?;
+    Some(
+        (!rest.is_empty())
+            .then(|| rest.split('/'))
+            .into_iter()
+            .flatten(),
+    )
+}
+
+/// パース済み `segments` が `path` に一致するかを、ヒープ確保なしで判定する。
+///
+/// 末尾が [`Segment::Wildcard`] でなければセグメント数の一致を要求し、
+/// [`Segment::Wildcard`] なら残りが**1 個以上**であることを要求する
+/// （0 セグメントは不一致、[`Segment::Wildcard`] doc comment 参照）。各セグメントは
+/// [`Segment::Literal`] ならバイト完全一致、[`Segment::Param`] / [`Segment::Wildcard`]
+/// が吸収する各値は [`is_safe_segment_value`] を満たす場合のみ一致する。
+/// origin-form でない `path` は常に不一致。
+pub(crate) fn matches(segments: &[Segment], path: &str) -> bool {
+    let Some(mut values) = target_segments(path) else {
+        return false;
     };
-
-    let prefix_len = if wildcard_name.is_some() {
-        segments.len() - 1
-    } else {
-        segments.len()
+    let (prefix, wildcard) = match segments.split_last() {
+        Some((Segment::Wildcard(_), prefix)) => (prefix, true),
+        _ => (segments, false),
     };
-
-    if wildcard_name.is_some() {
-        if target_segments.len() < segments.len() {
-            return None;
-        }
-    } else if segments.len() != target_segments.len() {
-        return None;
-    }
-
-    let mut params = Vec::new();
-    for (segment, value) in segments[..prefix_len]
-        .iter()
-        .zip(target_segments[..prefix_len].iter())
-    {
+    for segment in prefix {
+        let Some(value) = values.next() else {
+            return false;
+        };
         match segment {
             Segment::Literal(lit) => {
                 if lit != value {
-                    return None;
+                    return false;
                 }
             }
-            Segment::Param(name) => {
+            Segment::Param(_) => {
                 if !is_safe_segment_value(value) {
-                    return None;
+                    return false;
                 }
-                params.push((name.clone(), *value));
             }
-            // `parse_pattern` が最終セグメント以外の `Wildcard` を
-            // `WildcardNotLast` で拒否済みのため、prefix 部分（先頭
-            // `prefix_len` 個）に `Wildcard` が現れることはない。防御的に
-            // 不一致へ倒す（fail-closed、パニックさせない）。
-            Segment::Wildcard(_) => return None,
+            // `parse_pattern` が最終以外の `Wildcard` を拒否済み。防御的に不一致へ倒す。
+            Segment::Wildcard(_) => return false,
         }
     }
-
-    if let Some(name) = wildcard_name {
-        let tail = &target_segments[prefix_len..];
-        for value in tail {
+    if wildcard {
+        let mut count = 0usize;
+        for value in values {
             if !is_safe_segment_value(value) {
-                return None;
+                return false;
             }
+            count += 1;
         }
-        // `path` は `prefix_len` 個のプレフィックスセグメントを `/` 区切りで
-        // 保持する origin-form 文字列（先頭 `/` 込み）であることが呼び出し元
-        // 契約（`request_target_segments` が `Some` を返した = 先頭 `/`）。
-        // 先頭 `/` 分（1 バイト）と各プレフィックスセグメントの長さ + 区切り
-        // `/`（1 バイト）を積算し、残りパス全体の開始オフセットを求める。
-        let mut start = 1;
-        for seg in &target_segments[..prefix_len] {
-            start += seg.len() + 1;
-        }
-        params.push((name.clone(), &path[start..]));
+        count >= 1
+    } else {
+        values.next().is_none()
     }
+}
 
-    Some(PathParams { params })
+/// [`matches`] が `true` を返した `segments` / `path` の組からパラメータを束縛する。
+///
+/// 確保は束縛を保持する `Vec`（容量はパラメータ数）の 1 回のみ。名前は `segments`、
+/// 値は `path` から借用する。末尾の [`Segment::Wildcard`] の値は、プレフィックスの
+/// バイト長を積算したオフセットから `path` を切り出した残りパス全体（`/` を含む）。
+/// 前提を満たさない入力に対しては、束縛できた分だけを返す（panic しない）。
+pub(crate) fn bind<'a>(segments: &'a [Segment], path: &'a str) -> PathParams<'a> {
+    let mut params = Vec::with_capacity(segments.len());
+    if let Some(mut values) = target_segments(path) {
+        // 先頭 `/` の 1 バイト分から、各セグメント長 + 区切り `/` を積算する。
+        let mut start = 1usize;
+        for segment in segments {
+            if let Segment::Wildcard(name) = segment {
+                if let Some(tail) = path.get(start..) {
+                    params.push((name.as_str(), tail));
+                }
+                break;
+            }
+            let Some(value) = values.next() else {
+                break;
+            };
+            if let Segment::Param(name) = segment {
+                params.push((name.as_str(), value));
+            }
+            start += value.len() + 1;
+        }
+    }
+    PathParams { params }
+}
+
+/// [`matches`] してから [`bind`] する（テスト用）。
+#[cfg(test)]
+pub(crate) fn match_segments<'a>(segments: &'a [Segment], path: &'a str) -> Option<PathParams<'a>> {
+    matches(segments, path).then(|| bind(segments, path))
 }
 
 /// 2 つのパラメータルートが「同じ形状」（衝突とみなすべき）かを判定する
@@ -512,34 +507,34 @@ mod tests {
     #[test]
     fn match_segments_rejects_segment_count_mismatch() {
         let segments = parse_pattern("/hello/{name}").unwrap();
-        assert!(match_segments(&segments, &["hello", "a", "b"], "/hello/a/b").is_none());
-        assert!(match_segments(&segments, &["hello"], "/hello").is_none());
+        assert!(match_segments(&segments, "/hello/a/b").is_none());
+        assert!(match_segments(&segments, "/hello").is_none());
     }
 
     #[test]
     fn match_segments_rejects_empty_segment() {
         let segments = parse_pattern("/hello/{name}").unwrap();
-        assert!(match_segments(&segments, &["hello", ""], "/hello/").is_none());
+        assert!(match_segments(&segments, "/hello/").is_none());
     }
 
     #[test]
     fn match_segments_rejects_dot_and_dotdot_path_traversal() {
         let segments = parse_pattern("/hello/{name}").unwrap();
-        assert!(match_segments(&segments, &["hello", "."], "/hello/.").is_none());
-        assert!(match_segments(&segments, &["hello", ".."], "/hello/..").is_none());
+        assert!(match_segments(&segments, "/hello/.").is_none());
+        assert!(match_segments(&segments, "/hello/..").is_none());
     }
 
     #[test]
     fn match_segments_rejects_query_and_fragment_chars() {
         let segments = parse_pattern("/hello/{name}").unwrap();
-        assert!(match_segments(&segments, &["hello", "a?b"], "/hello/a?b").is_none());
-        assert!(match_segments(&segments, &["hello", "a#b"], "/hello/a#b").is_none());
+        assert!(match_segments(&segments, "/hello/a?b").is_none());
+        assert!(match_segments(&segments, "/hello/a#b").is_none());
     }
 
     #[test]
     fn match_segments_binds_param_value() {
         let segments = parse_pattern("/hello/{name}").unwrap();
-        let params = match_segments(&segments, &["hello", "alice"], "/hello/alice").unwrap();
+        let params = match_segments(&segments, "/hello/alice").unwrap();
         assert_eq!(params.get("name"), Some("alice"));
         assert_eq!(params.len(), 1);
         assert!(!params.is_empty());
@@ -551,7 +546,7 @@ mod tests {
         // `%2e%2e` は literal な文字列としてそのまま束縛され、`..` として
         // 解釈・拒否されない（デコードは呼び出し側責務）。
         let segments = parse_pattern("/hello/{name}").unwrap();
-        let params = match_segments(&segments, &["hello", "%2e%2e"], "/hello/%2e%2e").unwrap();
+        let params = match_segments(&segments, "/hello/%2e%2e").unwrap();
         assert_eq!(params.get("name"), Some("%2e%2e"));
     }
 
@@ -638,16 +633,14 @@ mod tests {
     #[test]
     fn match_segments_wildcard_binds_multi_segment_value_with_slashes() {
         let segments = parse_pattern("/static/{*path}").unwrap();
-        let target = ["static", "css", "app.css"];
-        let params = match_segments(&segments, &target, "/static/css/app.css").unwrap();
+        let params = match_segments(&segments, "/static/css/app.css").unwrap();
         assert_eq!(params.get("path"), Some("css/app.css"));
     }
 
     #[test]
     fn match_segments_wildcard_binds_single_segment_value() {
         let segments = parse_pattern("/static/{*path}").unwrap();
-        let target = ["static", "app.css"];
-        let params = match_segments(&segments, &target, "/static/app.css").unwrap();
+        let params = match_segments(&segments, "/static/app.css").unwrap();
         assert_eq!(params.get("path"), Some("app.css"));
     }
 
@@ -655,31 +648,29 @@ mod tests {
     fn match_segments_wildcard_rejects_zero_segments() {
         // ワイルドカードは 1 個以上のセグメントを要求する（0 セグメント不一致）。
         let segments = parse_pattern("/static/{*path}").unwrap();
-        let target = ["static"];
-        assert!(match_segments(&segments, &target, "/static").is_none());
+        assert!(match_segments(&segments, "/static").is_none());
     }
 
     #[test]
     fn match_segments_wildcard_rejects_trailing_slash_empty_tail_segment() {
         // 末尾スラッシュは空セグメントを生み `is_safe_segment_value` で拒否される。
         let segments = parse_pattern("/static/{*path}").unwrap();
-        let target = ["static", ""];
-        assert!(match_segments(&segments, &target, "/static/").is_none());
+        assert!(match_segments(&segments, "/static/").is_none());
     }
 
     #[test]
     fn match_segments_wildcard_rejects_dot_dotdot_in_tail_segments() {
         // 吸収する全セグメントにパス走査対策が個別適用される（受け入れ条件 2）。
         let segments = parse_pattern("/static/{*path}").unwrap();
-        assert!(match_segments(&segments, &["static", ".."], "/static/..").is_none());
-        assert!(match_segments(&segments, &["static", "a", ".."], "/static/a/..").is_none());
+        assert!(match_segments(&segments, "/static/..").is_none());
+        assert!(match_segments(&segments, "/static/a/..").is_none());
     }
 
     #[test]
     fn match_segments_wildcard_rejects_query_and_fragment_in_tail_segments() {
         let segments = parse_pattern("/static/{*path}").unwrap();
-        assert!(match_segments(&segments, &["static", "a?b"], "/static/a?b").is_none());
-        assert!(match_segments(&segments, &["static", "a", "b#c"], "/static/a/b#c").is_none());
+        assert!(match_segments(&segments, "/static/a?b").is_none());
+        assert!(match_segments(&segments, "/static/a/b#c").is_none());
     }
 
     #[test]
@@ -687,7 +678,7 @@ mod tests {
         // 非デコード契約（モジュール doc「マッチング方針」節）はワイルドカードにも
         // 適用される。`%2e%2e` はリテラルのまま束縛され `..` として解釈されない。
         let segments = parse_pattern("/static/{*path}").unwrap();
-        let params = match_segments(&segments, &["static", "%2e%2e"], "/static/%2e%2e").unwrap();
+        let params = match_segments(&segments, "/static/%2e%2e").unwrap();
         assert_eq!(params.get("path"), Some("%2e%2e"));
     }
 
@@ -734,5 +725,34 @@ mod tests {
     fn render_segments_reconstructs_pattern_string() {
         let segments = parse_pattern("/a/{id}/{*rest}").unwrap();
         assert_eq!(render_segments(&segments), "/a/{id}/{*rest}");
+    }
+
+    #[test]
+    fn matches_rejects_non_origin_form_and_root() {
+        let segments = parse_pattern("/{name}").unwrap();
+        assert!(!matches(&segments, "*"));
+        assert!(!matches(&segments, "hello"));
+        assert!(!matches(&segments, "/"));
+        assert!(matches(&segments, "/hello"));
+    }
+
+    #[test]
+    fn matches_rejects_literal_mismatch_after_param() {
+        let segments = parse_pattern("/a/{x}/zzz").unwrap();
+        assert!(!matches(&segments, "/a/1/b"));
+        assert!(matches(&segments, "/a/1/zzz"));
+    }
+
+    #[test]
+    fn bind_wildcard_after_param_and_literal_offsets() {
+        let segments = parse_pattern("/a/{id}/{*rest}").unwrap();
+        let params = match_segments(&segments, "/a/1/x/y").unwrap();
+        assert_eq!(params.get("id"), Some("1"));
+        assert_eq!(params.get("rest"), Some("x/y"));
+        assert_eq!(params.len(), 2);
+        let segments = parse_pattern("/a/b/{id}/c/{*rest}").unwrap();
+        let params = match_segments(&segments, "/a/b/42/c/d/e/f").unwrap();
+        assert_eq!(params.get("id"), Some("42"));
+        assert_eq!(params.get("rest"), Some("d/e/f"));
     }
 }

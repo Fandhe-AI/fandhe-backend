@@ -920,6 +920,7 @@ version = "0.7.3"
 dependencies = [
  "fandhe-backend-http",
  "rustc-hash",
+ "stats_alloc",
  "tokio",
 ]
 

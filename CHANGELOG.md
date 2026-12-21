@@ -11,6 +11,8 @@
 
 ### Added
 
+- `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
+  先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
@@ -23,6 +25,12 @@
 
 ### Changed
 
+- **破壊的変更（debug ビルドのみ）** `fandhe-backend-routes`: `Router::route` / `route_async` が、上記の誤った path で panic するようになりました（#1428）。
+  移行: path を直す、または `try_route` / `try_route_async` で `Result` を受け取ってください。リテラルの波括弧が必要なら `%7B` / `%7D` で登録します。
+  release ビルドは検査せず、従来どおりリテラルとして登録します。
+- `fandhe-backend-routes`: 一致しないパラメータ付きルートを照合しても、メモリを確保しなくなりました（#1428）。
+  `{name}` の値の束縛は、ルートに一致すると決まってから行います。パラメータ名の `String` の複製もなくなりました（`PathParams` の公開 API は変わりません）。
+  照合の意味（`.` `..` `?` `#` の拒否・% デコードなし）は変わりません。
 - `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
   既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
   `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。

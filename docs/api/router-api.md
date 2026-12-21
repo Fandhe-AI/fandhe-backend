@@ -15,6 +15,8 @@
 |---------|-------------------|--------|------|
 | `Router::new` | `() -> Self` | `Router` | 空のルータを作る（ルート未登録時は全リクエスト 404） |
 | `Router::route` | `(method, path, handler: Fn(&RequestHead, &[u8]) -> Response)` | `Self` | 静的ルート（method + path 完全一致）の同期ハンドラ登録 |
+| `Router::try_route` | `(method, path, handler: Fn(&RequestHead, &[u8]) -> Response)` | `Result<Self, RoutePathError>` | `route` の検査付き版。誤った path は登録せず `Err`（debug / release で同じ） |
+| `Router::try_route_async` | `(method, path, handler: Fn(&RequestHead, &[u8]) -> Fut)` | `Result<Self, RoutePathError>` | `route_async` の検査付き版 |
 | `Router::route_async` | `(method, path, handler: Fn(&RequestHead, &[u8]) -> Fut)` | `Self` | 静的ルートの async ハンドラ登録（`Fut: Future<Output = Response> + Send + 'static`） |
 | `Router::route_param` | `(method, pattern, handler: Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response)` | `Result<Self, RoutePatternError>` | `{name}` / 末尾 `{*name}` を含むパターンルートの同期ハンドラ登録 |
 | `Router::route_param_async` | `(method, pattern, handler: Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Fut)` | `Result<Self, RoutePatternError>` | パターンルートの async ハンドラ登録 |
@@ -35,6 +37,7 @@
 | `FallbackPolicy` | `enum`（`NotFoundOnly` / `IncludeMethodNotAllowed`） | fallback が 405（メソッド不一致）も引き受けるかの選択。`Default` は `NotFoundOnly` |
 | `PathParams<'a>` | `struct`（`get` / `iter` / `len` / `is_empty`） | `{name}` / `{*name}` の束縛値への読み取りアクセス |
 | `RoutePatternError` | `enum` | パターン登録時エラー（`NoParamSegment` / `WildcardNotLast` 等） |
+| `RoutePathError` | `enum`（`#[non_exhaustive]`） | 静的パス登録時エラー（`MissingLeadingSlash` / `PatternSyntax` / `QueryOrFragment`） |
 | `RouterMergeError` | `enum`（`#[non_exhaustive]`） | `Router::merge` が検出する合成時の衝突（`DuplicateRoute` / `DuplicateParamRoute` / `ConflictingFallback` / `ConflictingOptionsFallback`） |
 | `ParamRoute` / `Segment` | `struct` / `enum` | パターンルートの内部表現（`pattern` モジュールから再エクスポート） |
 
@@ -63,6 +66,14 @@
 | `/static/{*path}` | `/static/` | 不一致（`{*name}` は 1 セグメント以上） |
 | `/static/{*path}` | `/static/../etc/passwd` | 不一致（`..` セグメント拒否 → 404） |
 
+### 3.1.1 静的パスの登録時検査
+
+- 静的パスは先頭 `/`（asterisk-form の `*` を除く）で始まり、`{` `}` `?` `#` を含まないこと。違反は `RoutePathError`（検査の順は先頭 `/` → 波括弧 → `?` / `#`）
+- `try_route` / `try_route_async` は違反を `Err` で返し、登録しない
+- `route` / `route_async` は **debug ビルドのみ** 違反で panic する（起動時の登録だけで起こり、要求からは到達しない）。release ビルドは検査せず、従来どおりリテラルとして登録する
+- `/a//b`・末尾 `/` は到達できる完全一致なので許可する。method は検査しない
+- `route_param` でパスパラメータを登録する。リテラルの波括弧が必要な場合は `%7B` / `%7D`（`dispatch` は % デコードしない）で登録する
+
 ### 3.2 `PathParams` の読み取り API
 
 | メソッド | 戻り値 | 役割 |
@@ -71,7 +82,7 @@
 | `iter()` | `impl Iterator<Item = (&str, &str)>` | (名前, 値) の走査 |
 | `len()` / `is_empty()` | `usize` / `bool` | 束縛数の確認 |
 
-- 束縛値はリクエストの `path()` からの借用（`PathParams<'a>`）であり、`route_param_async` の `async move` へ持ち込む場合は同期部で `to_string()` 等により所有値へ変換する
+- 束縛値はリクエストの `path()` からの借用、名前は `Router` が持つパターンからの借用（`PathParams<'a>`、文字列の複製はない）であり、`route_param_async` の `async move` へ持ち込む場合は同期部で `to_string()` 等により所有値へ変換する
 
 ### 3.3 `dispatch` の解決優先順位
 
