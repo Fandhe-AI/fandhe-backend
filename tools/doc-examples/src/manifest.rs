@@ -243,6 +243,13 @@ pub const ENTRIES: &[Entry] = &[
         Plan::Check(Wrap::ITEMS),
     ),
     e(
+        "docs/guide/streaming.md",
+        "let (response, writer) = StreamingResponse::channel(200, Some(\"text/event-stream\"), 4);",
+        skip(
+            "events（受信側）と tokio::select! を含む断片。crates/core/tests/streaming_heartbeat.rs が同じ流れを検査する",
+        ),
+    ),
+    e(
         "docs/guide/tutorial.md",
         "use fandhe_backend_core::Middleware;",
         Plan::Check(Wrap {
