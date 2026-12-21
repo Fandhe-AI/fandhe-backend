@@ -816,6 +816,30 @@ mod tests {
         }
     }
 
+    /// 本文の途中で止まると 408 を返し、期限は既定の本文の期限（+ 読み捨て）になる。
+    #[test]
+    fn body_stall_gets_408_after_body_timeout() {
+        let o = observe(&ConnCase::from_bytes(&encode(
+            0b100,
+            0,
+            &[],
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nabc",
+        )));
+        assert!(o.finished);
+        assert!(o.written.starts_with(b"HTTP/1.1 408"), "{:?}", o.written);
+        assert!(
+            o.elapsed >= crate::server::DEFAULT_BODY_READ_TIMEOUT,
+            "{:?}",
+            o.elapsed
+        );
+        assert!(
+            o.elapsed
+                <= crate::server::DEFAULT_BODY_READ_TIMEOUT + std::time::Duration::from_secs(3),
+            "{:?}",
+            o.elapsed
+        );
+    }
+
     #[test]
     fn stall_is_closed_by_read_timeout() {
         let o = observe(&ConnCase::from_bytes(&encode(

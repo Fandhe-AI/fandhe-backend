@@ -14,6 +14,8 @@
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
+- `fandhe-backend-http`: ヘッドと本文を別々に読む `connection::read_request_head` / `read_request_body` を追加しました（#1416）。
+- `fandhe-backend-core`: 本文の読み取り期限 `Server::body_read_timeout` と `ServerLimits::body_read_timeout` を追加しました（既定 30 秒、#1416）。
 - `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
 - `fandhe-backend-plugin-websocket`: クライアントが `Sec-WebSocket-Protocol` で提示した値のうち、`WebSocketConfig::with_subprotocols` で登録した最初のもの（登録順）を 101 応答で返すようになりました（#1431）。
   選んだ値は `WsConnContext::subprotocol()` / `WsOpenContext::subprotocol()` で読めます。不正な値は `SubprotocolError` で拒否します（上限 `MAX_SUBPROTOCOLS` / `MAX_SUBPROTOCOL_BYTES`）。
@@ -21,6 +23,11 @@
 
 ### Changed
 
+- `fandhe-backend-core`: 本文の読み取りに、ヘッドを読み終えた時点から数える専用の期限（`body_read_timeout`）を設けました（#1416）。
+  `read_timeout` は待機・ヘッドの期限と、本文の無進捗の上限になります。本文の期限切れは、無応答の切断ではなく
+  408 と `Connection: close` を返し、残りを読み捨ててから閉じます（待機・ヘッドの期限切れは従来どおり無応答）。
+  既定では 1 要求が枠を占有する上限が、約 30 秒から約 62 秒（待機・ヘッド 30 秒 + 本文 30 秒 + 読み捨て 2 秒）に延びます。
+  どちらも `max_connection_lifetime`（既定 300 秒）で丸めます。
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
