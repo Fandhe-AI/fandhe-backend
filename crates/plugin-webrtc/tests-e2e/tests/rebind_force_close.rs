@@ -118,7 +118,7 @@ async fn rebind_force_closes_established_webrtc_session() {
     let initial_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 初期アドレスへ実 ICE/DTLS シグナリングを行い、サーバ側レジストリに
     // Active エントリを 1 件確立する。

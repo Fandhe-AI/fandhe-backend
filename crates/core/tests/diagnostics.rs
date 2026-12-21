@@ -274,7 +274,7 @@ async fn rebind_drain_grace_exceeded_reaches_custom_sink() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 旧アドレスへアイドル接続（リクエストは送らない）を張る。
     let _idle_stream = TcpStream::connect(old_addr).await.unwrap();

@@ -61,6 +61,34 @@ async fn read_response_head(stream: &mut TcpStream) -> String {
 
 /// 受け入れ基準「再バインド API」の統合テスト。
 ///
+/// `run` / `run_until` を呼ぶ前の `rebind` は、待たずに `Err` を返し、ポートも取らない。
+/// 開始後は同じハンドルで成功する。
+#[tokio::test]
+async fn rebind_before_run_fails_fast() {
+    let mut bound = Server::new()
+        .handler(FixedHandler)
+        .bind("127.0.0.1:0")
+        .await
+        .unwrap();
+    let rebind = bound.rebind_handle();
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let result = timeout(Duration::from_secs(1), rebind.rebind(addr))
+        .await
+        .expect("開始前の rebind は待ち続けない");
+    assert!(result.is_err());
+    std::net::TcpListener::bind(addr).expect("開始前の rebind はポートを取らない");
+
+    let run_task = tokio::spawn(bound.run());
+    timeout(Duration::from_secs(5), rebind.rebind("127.0.0.1:0"))
+        .await
+        .unwrap()
+        .expect("開始後の rebind は成功する");
+    run_task.abort();
+}
+
 /// `rebind()` 後、新アドレスへの新規リクエストは 200 で応答し、旧アドレスへの
 /// 新規 connect は（旧 listener が即座に閉じられるため）拒否される。
 #[tokio::test]
@@ -70,7 +98,7 @@ async fn rebind_switches_listening_address() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     let new_addr = timeout(Duration::from_secs(5), rebind.rebind("127.0.0.1:0"))
         .await
@@ -121,7 +149,7 @@ async fn rebind_fails_closed_when_bind_target_is_occupied() {
     let occupying_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let occupied_addr = occupying_listener.local_addr().unwrap();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     let rebind_result = timeout(
         Duration::from_secs(5),
@@ -167,7 +195,7 @@ async fn rebind_fails_closed_does_not_disrupt_in_flight_request() {
     let occupying_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let occupied_addr = occupying_listener.local_addr().unwrap();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 1 本目のリクエストを完走させ、この接続が accept 済みであることを
     // 決定的に確認する（self-hosted CI の輻輳を考慮した決定的な accept
@@ -231,7 +259,7 @@ async fn rebind_drains_old_generation_keep_alive_connection() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 旧アドレスへ 1 本目のリクエストを完走させ、この接続が accept 済み
     // であることを決定的に確認する（self-hosted CI の輻輳を考慮した
@@ -306,7 +334,7 @@ async fn rebind_serves_request_arriving_on_idle_old_generation_connection_then_c
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 旧アドレスへリクエスト 1（`Connection: close` なし）を完走させ、
     // 接続を idle（次のリクエスト待ち）状態にする。
@@ -386,7 +414,7 @@ async fn rebind_force_closes_old_generation_after_grace_period() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 旧アドレスへアイドル接続（リクエストは送らない）を張る。
     let mut idle_stream = TcpStream::connect(old_addr).await.unwrap();
@@ -677,7 +705,7 @@ async fn rebind_preserves_registered_extension_points() {
     let mut bound = server.bind("127.0.0.1:0").await.unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     let new_addr = timeout(Duration::from_secs(5), rebind.rebind("127.0.0.1:0"))
         .await
@@ -744,7 +772,7 @@ async fn run_until_without_rebind_handle_behaves_as_before() {
     let bound = server.bind("127.0.0.1:0").await.unwrap();
     let addr = bound.local_addr().unwrap();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
@@ -817,7 +845,7 @@ async fn rebind_backlog_drain_fails_closed_when_permits_exhausted() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 唯一の permit を占有する slow ハンドラへのリクエストを送る。
     let mut slow_client = TcpStream::connect(old_addr).await.unwrap();

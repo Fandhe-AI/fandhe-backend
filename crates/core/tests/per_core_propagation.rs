@@ -118,6 +118,8 @@ impl Running {
                 let _ = stop_rx.await;
             })
         });
+        // `run_until` の開始（`rebind` の受付開始）を、応答が返ることで確かめる。
+        get_ok(addr);
         Self {
             addr,
             rebind,
@@ -370,6 +372,22 @@ fn rebind_fails_without_panic_inside_runtime_and_after_shutdown() {
 
     running.shutdown();
     assert!(running.rebind.rebind("127.0.0.1:0").is_err());
+}
+
+/// `run_until` を呼ぶ前の `rebind` は、待たずに `Err` を返す。
+#[test]
+fn rebind_before_run_until_fails_fast() {
+    let cfg = PerCoreConfig::new().workers(NonZeroUsize::new(1).unwrap());
+    let mut bound = Server::new().bind_per_core("127.0.0.1:0", cfg).unwrap();
+    let rebind = bound.rebind_handle();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(rebind.rebind("127.0.0.1:0"));
+    });
+    let result = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("開始前の rebind は待ち続けない");
+    assert!(result.is_err());
 }
 
 #[test]

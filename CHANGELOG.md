@@ -9,6 +9,20 @@
 
 次の版に入る変更をここに書く。
 
+### Changed
+
+- `fandhe-backend-core`: `run` / `run_until`（`BoundServer`）を呼ぶ前の `RebindHandle::rebind` と
+  `PerCoreRebindHandle::rebind` は、待ち続けずに bind もせず `Err` を返すようになりました（#1419）。
+  開始は `run` / `run_until` を呼んだ時点（await 前）とみなします。
+  `BoundServer::run` / `run_until` は `async fn` から `impl Future` を返す fn に変わりました（`.await` する呼び出し側は変更不要）。
+  `tokio::spawn(async move { bound.run().await })` の直後に `rebind` する形は `Err` になりうるため、`tokio::spawn(bound.run())` に書き換えてください。
+
+### Fixed
+
+- `fandhe-backend-core`: `max_connections` に `usize::MAX` など `Semaphore` の上限を超える値を渡すと `Server::bind` が panic していたのを直しました（#1419）。
+  上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
+- `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
+
 ## [0.7.3] - 2026-12-21
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.13 節）。
