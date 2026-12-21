@@ -140,6 +140,41 @@ pub fn should_keep_alive(head: &RequestHead) -> bool {
     }
 }
 
+/// `Expect: 100-continue` への中間応答。`Date` は付けない（1xx では任意）。
+///
+/// 本文なしの最終応答ではなく、最終応答の前に 1 回だけ送る中間応答である（RFC 9110 10.1.1）。
+pub const CONTINUE_RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+
+/// 要求が `100-continue` の期待を示しているかを返す（RFC 9110 10.1.1）。
+///
+/// - HTTP/1.0 は常に `false`（期待は無視する MUST）
+/// - `Expect` は全行を見て、カンマ区切りの各メンバーを前後の OWS を除き ASCII 大小無視で
+///   `100-continue` と比べる
+/// - 本文が未着か・上限内かは判定しない（呼び出し側の責務）
+///
+/// # Examples
+///
+/// ```
+/// use fandhe_backend_http::connection::expects_continue;
+/// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
+///
+/// let buf = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nExpect: 100-Continue\r\n\r\n";
+/// let head = match parse_request_head(buf).unwrap() {
+///     ParseOutcome::Complete { head, .. } => head,
+///     ParseOutcome::Incomplete => unreachable!(),
+/// };
+/// assert!(expects_continue(&head));
+/// ```
+pub fn expects_continue(head: &RequestHead) -> bool {
+    head.version == HttpVersion::Http11
+        && head
+            .headers()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("expect"))
+            .flat_map(|(_, value)| value.split(','))
+            .map(trim_ows_str)
+            .any(|member| member.eq_ignore_ascii_case("100-continue"))
+}
+
 /// `reader` から 1 リクエスト分（ヘッド + body）を読み取る。
 ///
 /// `buf` は呼び出し元（コネクション単位）が保持する [`RecvBuffer`]。本関数は
@@ -440,6 +475,33 @@ mod tests {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => panic!("expected Complete"),
         }
+    }
+
+    #[test]
+    fn expects_continue_matches_members_case_insensitively() {
+        let yes = [
+            "Expect: 100-continue",
+            "expect:   100-CONTINUE  ",
+            "Expect: foo, 100-continue",
+            "Expect: foo\r\nExpect: 100-continue",
+        ];
+        for h in yes {
+            let raw = format!("POST / HTTP/1.1\r\nHost: h\r\n{h}\r\n\r\n");
+            assert!(expects_continue(&head_of(raw.as_bytes())), "{h}");
+        }
+        let no = [
+            "Expect: 100-continuex",
+            "Expect: foo",
+            "X: 100-continue",
+            "",
+        ];
+        for h in no {
+            let raw = format!("POST / HTTP/1.1\r\nHost: h\r\n{h}\r\n\r\n");
+            assert!(!expects_continue(&head_of(raw.as_bytes())), "{h}");
+        }
+        let v10 = b"POST / HTTP/1.0\r\nExpect: 100-continue\r\n\r\n";
+        assert!(!expects_continue(&head_of(v10)));
+        assert_eq!(CONTINUE_RESPONSE, b"HTTP/1.1 100 Continue\r\n\r\n");
     }
 
     #[tokio::test]

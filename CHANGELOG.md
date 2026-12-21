@@ -11,6 +11,7 @@
 
 ### Added
 
+- `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。
 - `fandhe-backend-plugin-jwt`: 検証キャッシュの容量を設定する `JwtAuthenticatorBuilder::cache_capacity`・
   `JwtAuthenticator::cache_capacity`・`MAX_CACHE_CAPACITY`・`CacheCapacityError` を追加しました（#1432）。
   既定は従来どおり 1,024 件で、指定できるのは 1 件以上 65,536 件以下です。
@@ -23,6 +24,8 @@
 
 ### Changed
 
+- `fandhe-backend-core`: `Expect: 100-continue` を持つ HTTP/1.1 の要求に `HTTP/1.1 100 Continue` を返すようになりました（#1417）。
+  本文が未着で、本文の長さの検査（`max_body_bytes` を含む）を通る要求にだけ、本文を読む前に 1 回返します。上限超過・フレーミング誤りの要求には 100 を返さず最終応答（413・400 等）を返します。HTTP/1.0 と本文が既に届いている要求には返しません。100 の送信も本文の期限に含まれ、枠の占有の最悪値は変わりません。
 - `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
   既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
   `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。

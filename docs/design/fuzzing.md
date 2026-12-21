@@ -254,13 +254,15 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 - エラー応答の後の読み捨て（`crates/core/src/linger.rs`）は、shutdown を境に上の 2 つと分けて数える。混ぜると
   「判定より先を読まない」を確かめられなくなるため。shutdown の後は、書き込みがなく、残りの入力をちょうど全部
   読み捨てることを全ての実行に求める
-- 例外の一覧（許可リスト）は持たない
+- 例外は 1 つだけ: `Expect: 100-continue` への 100（`CONTINUE_RESPONSE`）は本文が未着の位置でだけ出るため、分割で
+  有無が変わる。観測は 100 を取り除いた応答と、その位置の列で比べ、位置は 1 バイトずつの実行にあるものの部分集合を求める。
+  read 位置の応答長も 100 を除いて数える。独立した実装との許可リストは別（下記の索引）
 
 ### target と種
 
 | target | 内容 |
 |--------|------|
-| `connection_diff_split` | 分割・書き込み上限・Pending を変えても観測が変わらないこと（上記の規則。許可リストなし） |
+| `connection_diff_split` | 分割・書き込み上限・Pending を変えても観測が変わらないこと（上記の規則。100 の位置の例外のみ） |
 | `connection_diff_independent` | hyper（接続レベル。`half_close(true)`・keep-alive 有効）と httparse（先頭ヘッド）との受理・拒否の比較 |
 
 必須の種 6 件（`cl_te_conflict`・`obs_fold`・`bare_lf`・`expect_100_continue`・`handler_ignores_body`・
@@ -277,45 +279,7 @@ bit3 keep-alive 無効、bit4-5 要求数上限（既定 / 1 / 2 / 3）、bit6 �
 
 ### 独立した実装との意図した差（許可リスト）
 
-許可行に当たる要求の、許可された種類の差だけを許す。どの行にも当たらない差は panic（fail-closed）。
-判定は `crates/core/src/conn_diff_allow.rs`（`cfg(any(test, fuzzing))`。unit test で fail-closed を確かめる）。
-
-- 特徴（D1〜D10・D13・D17・D19）は要求ごとに、要求行・ヘッダ行の位置（行頭のヘッダ名・要求行末尾の版・行頭の空白など）から取る。本文は見ない。要求の前の空行の区画は次の要求に付ける（D13 は先頭の要求だけ）。
-- hyper との比較は、要求列を先頭から比べて最初に食い違う位置 k と種類で判定する。種類は `Content`（同じ位置で内容が違う）・`Reject`（片方が接頭辞で止まった）・`ErrOnly`（要求列は同じでエラー有無だけが違う）。
-- 帰属先は要求 k。Transfer-Encoding・終端なしで境界が読めない要求のあとの差は、その要求に帰属させる。D5 だけは直前の要求にも帰属する（HTTP/1.0 で閉じるため次の要求が処理されない）。
-- 種類の許可: D1・D2・D4・D5・D6・D9・D13・D17・D19 は `Reject`・`ErrOnly`。D3・D7・D8・D10 は `Content` も許す。
-- `Content` を免除した後は以降を比較しない。ただし D7 だけは次の要求から比較を続ける。`Reject`・`ErrOnly` の免除後は、片方が止まっているので比較しない。
-- httparse との比較は先頭の要求の特徴だけで免除する（D18 は使わない）。
-- D11・D14〜D16 は結果で判定し、要求列の差は同じ許可リストで要求ごとに判定する。D16 は、連続する空行の畳み込みと CRLF 群の除去の候補では要求列とエラー有無が hyper と完全一致するときだけ許す（要求の境界が消えうるため許可リストは使わない）。空行の区画を全て除いた候補だけは許可リストで判定し、その結果が D11・D14 で説明できる場合も許す。D16 の入口の「fandhe の要求列が hyper の接頭辞」は、内容の差が許可リストで説明できる場合も満たすとする（例: `#` を含む target の D7 の差と要求の間の空行の合成）。この緩めは空行の区画を全て除く候補にだけ効き、完全一致の候補には接頭辞の完全一致を求める。
-
-制限事項:
-
-- D14 の補助条件 `lower_has_cl` は、ヘッド位置ではなく入力全体（本文を含む）から Content-Length の文字列を探す。
-- D6 のヘッダ行数・ヘッド部のバイト数は要求ごとに取り、実装の上限（`MAX_HEADER_COUNT` = 100 超、`MAX_HEADER_BYTES` = 16 KiB 以上）と同じ閾値にする。libFuzzer の既定 `-max_len`（4096）ではバイト数の上限に届かない。`-max_len` を上げると届く。
-
-| ID | 差 | 根拠 |
-|----|----|------|
-| D1 | bare LF（fandhe は拒否、httparse / hyper は受理しうる） | RFC 9112 2.2 |
-| D2 | obs-fold | RFC 9112 5.2 |
-| D3 | Content-Length と Transfer-Encoding の併存 | RFC 9112 6.1 |
-| D4 | `Expect: 100-continue`（fandhe は 100 を返さない） | RFC 9110 10.1.1 |
-| D5 | HTTP/1.0 の keep-alive | RFC 9112 9.3 |
-| D6 | ヘッダ数・ヘッダ部・ボディの上限（要求ごとのヘッダ行数が 100 超、ヘッド部が 16 KiB 以上、ヘッダ部の Content-Length が 1 MiB 超） | 実装既定値 |
-| D7 | 文字集合（非 ASCII・制御文字・RFC 3986 外の記号）と origin-form 以外の target、および target の `#`（fandhe は 400、hyper は `#` 以降を落として受理。#1306）。fandhe の target 検証は SP・制御文字・`#` の拒否 | RFC 9112 3.2 |
-| D8 | chunked（拡張・trailer・サイズ） | RFC 9112 7.1 |
-| D9 | ヘッダ名と `:` の間の空白 | RFC 9112 5.1 |
-| D10 | Content-Length の重複 | RFC 9112 6.3 |
-| D11 | 途中 EOF（fandhe は応答せず閉じ、hyper は 400） | 実装方針 |
-| D12 | 終端 CRLFCRLF 前の不正（fandhe は Incomplete、httparse は即 Err） | 実装方針 |
-| D13 | 最初の要求行の前の空行（fandhe は 400。ヘッドの走査で最初の要求行の位置が空行だったときだけ。要求の間の空行は D16 が結果で判定する） | RFC 9112 2.2 |
-| D14 | Content-Length に満たないボディでの EOF（hyper は要求を先に渡す。入力でなく結果で判定: fandhe が応答せず閉じ、fandhe の要求列が hyper の要求列の接頭辞で、hyper の方がちょうど 1 件長いとき） | 実装方針 |
-| D15 | 要求の後ろの空行のみの末尾（fandhe は 400 で閉じ、hyper は無視する。結果で判定: 末尾の CR/LF を除いた入力では要求列が同じでエラーなしになるとき） | RFC 9112 2.2 |
-| D16 | 要求の間（本文の直後など）の空行（fandhe は 400 で閉じ、hyper は読み飛ばして続きを受理する。結果で判定: fandhe の要求列が hyper の接頭辞（内容の差は許可リストで説明できるもの）で、fandhe がエラーで閉じ、空行の群を除いた入力で要求列とエラー有無が hyper と一致するとき） | RFC 9112 2.2 |
-| D17 | `Host` の重複・不正な値（fandhe は 400、hyper・httparse は受理）。`Host` がない要求は D19 | RFC 9112 3.2 |
-| D18 | HTTP/2 の接続前置き（先頭の CR・LF を除いた残りが前置き 24 バイトと一致。fandhe は HTTP/2 に対応せずエラー応答で閉じ、hyper は応答せずに閉じる）。要求列が同じで、その位置で fandhe だけがエラー応答を返したときに限る | RFC 9113 3.4 |
-| D19 | HTTP/1.1 で `Host` がない要求（fandhe は 400、hyper・httparse は受理。HTTP/1.0 は対象外） | RFC 9112 3.2 |
-
-D7 のうち target の `#` は #1306 で 400 に決めた（RFC 9112 3.2 の origin-form にフラグメントは含まれず、3 は不正な要求行への 400 を SHOULD とする。`%23` は非デコードで対象外）。残る非 ASCII・RFC 3986 外の記号の緩さは不具合の可能性があり、別イシューでの判断候補。
+詳細（許可リストの規則・D1〜D19 の表）は [`fuzzing-connection-allowlist.md`](./fuzzing-connection-allowlist.md)。
 
 ### CI
 
