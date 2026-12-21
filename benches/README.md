@@ -53,6 +53,7 @@ cargo build --release --bin axum-ref
 | `compression-e2e-exclusive.sh` | `compression-e2e-bench.sh` の専有計測 wrapper（flock 相互排他・静穏確認・環境スナップショット。`bench-accept-exclusive.sh` と同型。PASS/FAIL 判定は持たない） |
 | `microbench.sh` | 決定的マイクロベンチ（`benches/microbench/`、per-request alloc カウンタ）のビルド・実行・ベースライン比較（イシュー #615）。実時間計測（本 README の他スクリプト）とは異なり VM ノイズに依存しない 1 回実行の退行検知。詳細は「microbench.sh — 決定的マイクロベンチ」節参照 |
 | `bench-reject.sh` | M5（拒否経路: gate 401/403/429・404・413・不正リクエスト 400）の RPS とリクエストあたり CPU を、正常経路との比つきで計測し、結果 JSON スキーマ v1 で出す（イシュー #1086、「bench-reject.sh — M5 拒否経路」節参照） |
+| `bench-linger-probe.sh` | 正常応答の後に閉じるときの探り読み（`linger_timeout` の既定）が、接続を毎回張り直す負荷の req/s・p99 に与える影響を、読み捨て有効・無効・有効（A/A 番兵）の交互計測で判定する（イシュー #1495、「bench-linger-probe.sh」節、`benches/reports/issue1495-linger-probe-short-lived.md`）。手動専用 |
 | `adr1-judge.sh` | ADR-1 の 8.1 節の判定手順（事前のスイープ → 交互の独立セッション N >= 20 → 条件 1・4 で除外 → セル・全体の判定）を回し、セルごとの判定・除外理由・T を結果 JSON に残す（イシュー #1237）。手動専用。詳細は「adr1-judge.sh」節 |
 | `baseline-2host.sh` | 2 台構成で比較実装（fandhe・axum・hyper・actix）の M1（飽和時の RPS と CPU/req）・M1'（開ループ 50/70/90%）・M5 と perf の内訳を取り、結果 JSON（スキーマ v1）と md を作る（イシュー #1091）。手動専用。詳細は「baseline-2host.sh — 全比較実装のベースライン」節 |
 | `publish-audit.sh` | 計測の成果物の公開前監査（秘密・内部 IP・内部ホスト名・ホームのパス・メール・MAC/PCI アドレス・`benches/infra` の run-id・請求アカウント ID・`projects/<id>`。プロジェクト ID 等の自分の値は `--extra-pattern-file` で渡す）。値は出さず `path:line:区分` のみ出す。許可リストは `publish-audit-allowlist.tsv`（理由必須。粒度はパス×区分で、許可済みファイルに後から入った同区分の値は検出されない）。読めないファイルは `unreadable` で失敗する。セルフテスト: `scripts/tests/run-bench-publish-audit-tests.sh`（手動）。「再現手順と公開物」節 |
@@ -1490,6 +1491,21 @@ bash benches/loadgen-ceiling.sh render --input benches/reports/loadgen-ceiling-<
 ### セルフテスト
 
 `bash scripts/tests/run-bench-reject-tests.sh`（CI の `unsafe-triage` ジョブでも実行。計測もビルドも不要）。スタブ入力から `result.json` を作り、スキーマ検証・飽和/未飽和・CPU 取得不可・分母未飽和・ガードを確かめる。standalone crate のテストは `cargo test --manifest-path benches/reject/Cargo.toml`。
+
+## bench-linger-probe.sh — 閉じる前の探り読みの影響（イシュー #1495）
+
+#1421 で、サーバが正常応答の後に接続を閉じるとき、待たない探り読み（最大 2 回の 1 バイト read と 1 回の `yield_now`）が入った。この費用を、接続を毎回張り直す負荷で測る。**手動専用**（CI・schedule には配線しない）。負荷は自分で起動したループバックのサーバだけに向ける。
+
+- 計測対象: `benches/linger-probe/`（standalone crate、`publish = false`）。`LINGER_PROBE=on` は既定の設定、`off` は `Server::linger_timeout(Duration::ZERO)`。同じバイナリを環境変数で切り替える。値が不正なら終了コード 2。`core-bench` には切替を足さない（`setter-check` と公開物の検査の対象外にするため）
+- 負荷: `oha --disable-keepalive`。サーバが閉じる経路を保証するため、形を 2 つにする。`close11` は HTTP/1.1 + `Connection: close`、`http10` は `--http-version 1.0`。窓ごとに curl で 200 と `connection: close` を確かめる
+- 腕と順序: `on-a`・`off`・`on-b`。`on-b` は `on-a` と同じ設定の A/A 番兵。ペアごとに順を 3 通りで巡回させる
+- 窓は件数で区切る（`REQS`）。時間で区切ると一時ポートが尽きて `EADDRNOTAVAIL` になるため、窓の間に TIME_WAIT が抜けるまで待つ。`DRAIN_MAX` 秒たっても `DRAIN_THRESHOLD` 以下に減らなければ、その窓は測らず invalid（理由 `drain: ...`）として残す（TIME_WAIT を数えられない環境の固定待ちは、待ち終えたものとして扱う）。待ちの終わり方は invalid でない窓にも `drain_wait`（`how` が `count`＝件数で待った・`fixed`＝固定待ち・`timeout`＝打ち切り、`waited_secs`・`time_wait_left`・`threshold`）として残し、窓の開始時刻（`started_at`）とウォームアップの結果（`warmup` の `requests`・`errors`。有効判定には使わない。oha の出力は窓ごとに `<ペア>-<腕>.warmup.json` として残す）も残す。サーバの起動確認・smoke・ウォームアップ・oha の失敗、起動したサーバの終了（bind の失敗などで別のプロセスが答えた場合。段階 `server check`）やシグナル（HUP・INT・TERM）で窓の途中に止まったら、その窓を invalid（理由 `aborted: <段階> failed (exit N)` または `aborted: signal <名前> during <段階>`）として 1 回だけ残し、run は非 0（失敗は 1、シグナルは 129・130・143）で終わる。その run で測った窓が 1 件以上あり、1 件も有効にならなければ（以前の run の有効な窓が残っていても）、窓を invalid で残したまま終了コード 4 で終わる。全窓を飛ばした run は 0。再開時は既存の invalid と同じく測り直す。SIGKILL や電源断では記録できないが、その窓のファイルは残らないので再開時に測り直される。全応答が 200 で `errorDistribution` が空の窓だけを有効とし、外れた窓は理由つきで残す（捨てない）。窓の判定は `benches/lib/linger-probe-window.jq`。load1 が数値でなければ欠損（`null`）として記録する
+- 判定: 有効ペアの `off/on-a` の比の中央値と 1 の差が、A/A の最大の乖離 W を超えたら `exceeds_noise`、超えなければ `within_noise`。有効ペアが 3 未満なら `inconclusive`。rps と p99 のそれぞれで判定する。全体（`overall`）の優先順位は `exceeds_noise`（1 セルでもあれば）> `inconclusive`（セルが 0 件、または inconclusive のセルがある）> `within_noise`。inconclusive のセル名は `overall` に関係なく `inconclusive_cells` に残し、1 つでもあれば終了コード 3
+- 使い方: `build` → セルごとに `CELL=close11:16 OUT_DIR=<絶対パス> bash benches/bench-linger-probe.sh run`（1 セル 1 回の呼び出し。有効な窓は飛ばし、invalid の窓は測り直すので、打ち切られても再開できる。同じ `OUT_DIR` にセルを足してよい。記録と照合はセルごとで、セルの最初の run で `OUT_DIR/<形>-<接続数>/run-params.json` にバイナリの sha256・`CELL`・`TARGET_PORT` と `REQS`・`WARMUP_REQS`・`DRAIN_MAX`・`DRAIN_THRESHOLD`・`DRAIN_FALLBACK_SECS` を書き、そのセルに窓があるのに記録が一致しない（読めない・無い場合も）と終了コード 2 で止まるので、別の `OUT_DIR` を指定する。記録を `OUT_DIR` 直下に置いていた版の出力も、セルの記録が無いので終了コード 2 になる。セルの窓が 0 件なら記録を今回の条件で書き直す。`PAIRS` は窓の条件ではないので照合せず、ペアを足して再開できる）→ `summarize <OUT_DIR>`（窓が 1 件も無ければ終了コード 1 で、`summary.json` を上書きしない）。環境変数は スクリプト冒頭を参照
+- macOS の注意: `kern.ipc.somaxconn` が 128 なので、同時接続数は 128 未満にする（run は実際の somaxconn を読み、同時接続数がそれ以上なら警告する）。sysctl は読むだけで変えない。CPU 固定はできない
+- 環境記録（`env.jsonl`）: run の呼び出しごとに 1 行（`started_at`・`cell` つき）を足すので、再開やセルの追加で環境が変わっても各回の記録が残る。macOS は sysctl、Linux は `/proc`・`/etc/os-release` から取る。Linux の `tcp_msl_ms` は設定が無いので `n/a`。バイナリの sha256（`bin_sha256`）、TIME_WAIT の数え方（`time_wait_counter`: `ss`・`netstat`・`none`＝固定待ち）、計測パラメータ（`params`: `PAIRS`・`REQS` などに加え、固定待ちの秒数の出どころ `drain_fallback_source`、起動確認と smoke の上限・試行回数）も残す
+- セルフテスト: `bash scripts/tests/run-bench-linger-probe-tests.sh`（窓の判定と集計の判定規則の fixture、セルごとの再開時の照合、環境記録の追記、計測の中断の記録（ウォームアップの失敗・サーバの終了を含む）、待ちの終わり方の記録、有効な窓が無い run の終了コード 4、usage の出力。`ci.yml` の unsafe-triage ジョブで回す。oha は偽物を使い、中断のケースは curl・netstat・ss とサーバも偽物にする）。crate のテストは `cargo test --manifest-path benches/linger-probe/Cargo.toml`
+- 結果: `benches/reports/issue1495-linger-probe-short-lived.md`
 
 ## baseline-2host.sh — 全比較実装のベースライン（イシュー #1091）
 

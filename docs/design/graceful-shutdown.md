@@ -232,7 +232,7 @@ shutdown・`Connection: close`・HTTP/1.0・`keep_alive(false)`・`max_requests_
   `shutdown_grace_period` は期限の計算に入らない。grace のほうが先に来れば、`run_until` が `JoinSet::shutdown` で
   接続のタスクを止め、読み捨てはそこで終わる。このため `run_until` が戻るまでの時間は grace + ε を超えない
   （`crates/core/tests/linger_close.rs` の `upgrade_after_shutdown_drain_ends_at_the_grace_period`）
-- 未計測: 探り読み（未読の無い接続で最大 2 回の read と 1 回の再スケジュール）が短命接続の性能に与える影響
+- 計測（#1495）: 探り読み（未読の無い接続で最大 2 回の read と 1 回の再スケジュール）が短命接続の req/s・p99 に与える影響を、読み捨て有効と無効で手元のループバックで比べた。4 セルとも誤差を超える差は検出されなかった。ただし検出力は低く、数 % の差の有無は決められないため、見直しの要否は専有ホストでの再計測待ちとする（`benches/reports/issue1495-linger-probe-short-lived.md`、手順は `benches/README.md` の bench-linger-probe.sh 節）
 
 ## 8. 既知の限界・スコープ外
 

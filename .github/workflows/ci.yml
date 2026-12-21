@@ -888,6 +888,10 @@ jobs:
       - name: run-bench-ws-load-tests.sh（benches/bench-ws-load.sh のセルフテスト）
         run: bash scripts/tests/run-bench-ws-load-tests.sh
 
+      # 計測はしない。oha は偽物を使い、jq・curl・rustc（上の Setup Rust toolchain）だけを要する
+      - name: run-bench-linger-probe-tests.sh（benches/bench-linger-probe.sh の判定規則・再開時の照合のセルフテスト、#1495）
+        run: bash scripts/tests/run-bench-linger-probe-tests.sh
+
       - name: run-bench-aa-mde-tests.sh（benches/aa-mde.sh のセルフテスト）
         run: bash scripts/tests/run-bench-aa-mde-tests.sh
 
