@@ -147,10 +147,10 @@ scan_lint_allows() {
             }
             if (c == "\047") {
                 # 文字リテラル（x / エスケープ付き）だけ飛ばす。ライフタイムはそのまま通す
-                if (substr(line, i + 2, 1) == "\047") { i += 3; continue }
+                if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == "\047") { i += 3; continue }
                 if (substr(line, i + 1, 1) == "\\") {
-                    j = index(substr(line, i + 2), "\047")
-                    if (j > 0 && j <= 12) { i += 2 + j; continue }
+                    j = index(substr(line, i + 3), "\047")
+                    if (j > 0 && j <= 11) { i += 3 + j; continue }
                 }
             }
             out = out c; i++

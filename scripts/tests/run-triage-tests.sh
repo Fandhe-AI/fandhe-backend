@@ -319,6 +319,7 @@ assert_allow_count "複数行の文字列内の /* の後の許可を見逃さ�
 assert_allow_count "生文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = r#"x " /*"#;\n#[allow(unsafe_code)]'
 assert_allow_count "文字リテラルの引用符の後の許可を見逃さない" 1 "${L}" $'const Q: char = \'"\';\n#[allow(unsafe_code)]'
 assert_allow_count "入れ子のブロックコメントの後の許可を見逃さない" 1 "${L}" $'/* a /* b */ he said "x */\n#[allow(unsafe_code)]'
+assert_allow_count "エスケープした引用符の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'\\\'\',\'"\'];\n#[allow(unsafe_code)]'
 assert_allow_count "閉じ括弧の行で次の複数行の許可が始まっても数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(\n    unsafe_code)]'
 assert_allow_count "閉じ括弧の行で始まる単行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(unsafe_code)]'
 assert_allow_count "文字列内の許可指定の字面は数えない" 0 "${L}" 'const S: &str = "#[allow(unsafe_code)]";'
