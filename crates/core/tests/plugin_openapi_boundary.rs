@@ -14,6 +14,8 @@
 //!
 //! feature 無効時の陰性対照は `plugin_openapi_boundary_disabled.rs` を参照。
 //!
+//! イシュー #1418 で `HEAD` が `GET` と同じヘッダ（本文なし）で応答することも検証する。
+//!
 //! イシュー #320 で `Server::openapi_with(doc)`（利用者アプリ独自スキーマ、
 //! `OpenApiRegistration::Custom`）を追加し、`Server::openapi()`
 //! （`Embedded`）との後勝ちルールも本ファイル末尾で検証する。
@@ -131,7 +133,7 @@ async fn unregistered_openapi_falls_through_to_404() {
 #[tokio::test]
 async fn wrong_method_falls_through_to_404() {
     // メソッド不一致（POST）はパスが一致していてもインターセプトしない
-    // （`server.method == "GET"` の完全一致条件、`crates/core/src/plugin.rs`
+    // （`GET` / `HEAD` のみが対象、`crates/core/src/plugin.rs`
     // の該当分岐を参照）。
     let server = Server::new().openapi();
 
@@ -265,4 +267,142 @@ async fn config_built_via_core_reexport_serves_custom_json() {
 
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(response.ends_with(CUSTOM_JSON));
+}
+
+// イシュー #1418: `HEAD` は `GET` と同じ status・ヘッダを本文なしで返す。
+
+/// 応答をヘッダ部と本文に分け、`Date` 行を除いたヘッダ行の列と本文を返す。
+fn split_response(raw: &[u8]) -> (Vec<String>, Vec<u8>) {
+    let pos = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("ヘッダ終端がある");
+    let head = String::from_utf8_lossy(&raw[..pos]).into_owned();
+    let lines = head
+        .split("\r\n")
+        .filter(|l| !l.to_ascii_lowercase().starts_with("date:"))
+        .map(str::to_owned)
+        .collect();
+    (lines, raw[pos + 4..].to_vec())
+}
+
+async fn assert_head_matches_get(server: &Server, path: &str, ctype: &str, len: usize) {
+    let get = roundtrip(
+        server,
+        format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let head = roundtrip(
+        server,
+        format!("HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let (get_lines, get_body) = split_response(&get);
+    let (head_lines, head_body) = split_response(&head);
+    assert_eq!(head_lines, get_lines);
+    assert_eq!(head_lines[0], "HTTP/1.1 200 OK");
+    assert!(head_lines.contains(&format!("Content-Type: {ctype}")));
+    assert!(head_lines.contains(&format!("Content-Length: {len}")));
+    assert_eq!(get_body.len(), len);
+    assert!(head_body.is_empty());
+}
+
+#[tokio::test]
+async fn head_embedded_json_matches_get_without_body() {
+    let server = Server::new().handler(NotCalledHandler).openapi();
+    assert_head_matches_get(
+        &server,
+        "/openapi.json",
+        "application/json",
+        OPENAPI_JSON.len(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn head_embedded_yaml_matches_get_without_body() {
+    let server = Server::new().handler(NotCalledHandler).openapi();
+    assert_head_matches_get(
+        &server,
+        "/openapi.yaml",
+        "application/yaml",
+        OPENAPI_YAML.len(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn head_custom_json_and_yaml_match_get_without_body() {
+    use fandhe_backend_plugin_openapi::OpenApiDoc;
+
+    let doc = OpenApiDoc::from_json(CUSTOM_JSON)
+        .expect("妥当な JSON")
+        .with_yaml(CUSTOM_YAML)
+        .expect("妥当な yaml バイト列");
+    let server = Server::new().handler(NotCalledHandler).openapi_with(doc);
+    assert_head_matches_get(
+        &server,
+        "/openapi.json",
+        "application/json",
+        CUSTOM_JSON.len(),
+    )
+    .await;
+    assert_head_matches_get(
+        &server,
+        "/openapi.yaml",
+        "application/yaml",
+        CUSTOM_YAML.len(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn head_custom_yaml_falls_through_to_404_when_not_registered() {
+    use fandhe_backend_plugin_openapi::OpenApiDoc;
+
+    let doc = OpenApiDoc::from_json(CUSTOM_JSON).expect("妥当な JSON");
+    let server = Server::new().openapi_with(doc);
+    let response = roundtrip(
+        &server,
+        b"HEAD /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 404 Not Found\r\n"));
+}
+
+#[tokio::test]
+async fn head_unregistered_openapi_falls_through_to_404() {
+    let server = Server::new();
+    let response = roundtrip(
+        &server,
+        b"HEAD /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 404 Not Found\r\n"));
+}
+
+#[tokio::test]
+async fn head_is_answered_before_user_handler() {
+    // 利用者 `Handler` が別の応答を返す構成でも、登録済みなら OpenAPI が先に応答する。
+    let server = Server::new().handler(FixedOkHandler).openapi();
+    let response = roundtrip(
+        &server,
+        b"HEAD /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    let (lines, body) = split_response(&response);
+    assert!(lines.contains(&"Content-Type: application/json".to_owned()));
+    assert!(lines.contains(&format!("Content-Length: {}", OPENAPI_JSON.len())));
+    assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn head_body_does_not_leak_into_next_keep_alive_response() {
+    let server = Server::new().handler(NotCalledHandler).openapi();
+    let request = b"HEAD /openapi.json HTTP/1.1\r\n\r\nGET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let response = roundtrip(&server, request).await;
+    let text = String::from_utf8_lossy(&response);
+    assert_eq!(text.matches("HTTP/1.1 ").count(), 2);
+    let head_resp_end = text.find("\r\n\r\n").unwrap() + 4;
+    assert!(text[head_resp_end..].starts_with("HTTP/1.1 200 OK\r\n"));
 }

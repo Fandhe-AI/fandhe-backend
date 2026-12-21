@@ -1148,10 +1148,10 @@ impl Server {
     /// OpenAPI ドキュメント配信プラグイン（`crates/plugin-openapi`）をフレームワーク固定スキーマ
     /// （[`ApiDoc`][fandhe_backend_plugin_openapi::ApiDoc]）で有効化する（`openapi` feature 限定 API）。
     ///
-    /// 登録すると `GET /openapi.json` と `GET /openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
+    /// 登録すると `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
     /// の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
     /// `fandhe_backend_plugin_openapi::OPENAPI_JSON` / `OPENAPI_YAML`（コンパイル時埋め込みの静的文字列）を
-    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（対象外パス・メソッドは
+    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（`HEAD` は同じ status・ヘッダを本文なしで返す。対象外パス・メソッドは
     /// 既定 `Handler` へフォールスルー。`crate::plugin::try_intercept` の doc を参照）。**未登録の場合は
     /// feature が有効でも常にフォールスルー**（404）する。API 構造の開示となるため既定非公開
     /// （fail-closed）とし、利用者の明示登録を必須とする（`.claude/rules/security.md` の A01/A05 観点）。
@@ -1176,7 +1176,7 @@ impl Server {
     /// 登録して OpenAPI 配信プラグインを有効化する（`openapi` feature 限定 API）。
     ///
     /// [`Server::openapi`]（フレームワーク固定スキーマ）と異なり、利用者が自前で生成した OpenAPI ドキュメント
-    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET /openapi.json` / `GET /openapi.yaml` として配信する。
+    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` として配信する。
     /// [`OpenApiDoc::from_json`][fandhe_backend_plugin_openapi::OpenApiDoc::from_json] が構築時に JSON 妥当性を
     /// 一度だけ検証済みのため、本メソッドは追加検証を行わない（fail-closed の検証責務は `OpenApiDoc` 側、
     /// `crates/plugin-openapi/src/custom.rs` の doc を参照）。`OpenApiDoc::yaml()` が `None`

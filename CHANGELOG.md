@@ -9,6 +9,17 @@
 
 次の版に入る変更をここに書く。
 
+### Changed
+
+- `fandhe-backend-core`: `Server::openapi()` / `openapi_with` で登録したとき、`HEAD /openapi.json` と `HEAD /openapi.yaml` に
+  `GET` と同じ status とヘッダ（`Content-Type`・`Content-Length` を含む）を本文なしで返すようになりました（#1418）。
+  これまで `HEAD` は利用者の `Handler`・`Router` へ流れていました。今後は自作の `HEAD` ルートや GET ルートへの委譲より先に応答します。
+  未登録時と、`openapi_with` で YAML 未登録のときの `/openapi.yaml` は従来どおりフォールスルーします。
+
+### Fixed
+
+- `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
+
 ## [0.7.3] - 2026-12-21
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.13 節）。

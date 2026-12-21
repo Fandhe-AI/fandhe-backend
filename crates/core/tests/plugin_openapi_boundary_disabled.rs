@@ -38,3 +38,11 @@ async fn openapi_yaml_path_is_404_when_feature_disabled() {
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }
+
+#[tokio::test]
+async fn head_openapi_json_path_is_404_when_feature_disabled() {
+    let server = Server::new();
+    let request = b"HEAD /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let response = roundtrip(&server, request).await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
+}
