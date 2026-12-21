@@ -381,6 +381,14 @@ jobs:
         timeout-minutes: 15
         run: cargo test --doc --workspace --all-features
 
+      # #1437: --all-features では cfg で除外される feature 無効時の境界テスト（8 本）を実行し、
+      # 各テストバイナリが 1 件以上走ったことを検査する。
+      - name: core-no-default-features-test.sh（fandhe-backend-core --no-default-features のテストと無効構成 8 本の実行確認）
+        if: steps.paths.outputs.run != 'false'
+        shell: bash
+        timeout-minutes: 15
+        run: bash scripts/core-no-default-features-test.sh
+
       # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
         if: steps.paths.outputs.run != 'false'
@@ -674,6 +682,9 @@ jobs:
 
       - name: run-unstable-feature-tests.sh（実験 feature 漏れ検査のセルフテスト）
         run: bash scripts/tests/run-unstable-feature-tests.sh
+
+      - name: run-core-no-default-features-tests.sh（feature 無効テストの実行確認のセルフテスト、#1437）
+        run: bash scripts/tests/run-core-no-default-features-tests.sh
 
       - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
         run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
