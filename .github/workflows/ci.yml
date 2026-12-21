@@ -362,11 +362,11 @@ jobs:
       # （--locked）で取得し、参照はコミット SHA 固定。.claude/rules/security.md）。
       # ホステッドの使い捨て VM では冪等スキップは常に不成立で毎ジョブ新規インストール
       # になる（.claude/rules/ci.md「ホステッド前提への読み替え」。導入検証は弱体化しない）。
-      - name: Ensure cargo-nextest 0.9.137
+      - name: Ensure cargo-nextest 0.9.154
         uses: ./.github/actions/cargo-tool-install-cached
         with:
           tool: cargo-nextest
-          version: 0.9.137
+          version: 0.9.154
 
       - name: cargo nextest run --workspace --all-features --profile ci
         # テスト単位のタイムアウトは .config/nextest.toml（profile: ci）で規定。
@@ -1638,11 +1638,11 @@ jobs:
           tool: cargo-llvm-cov
           version: 0.8.7
 
-      - name: Ensure cargo-nextest 0.9.137
+      - name: Ensure cargo-nextest 0.9.154
         uses: ./.github/actions/cargo-tool-install-cached
         with:
           tool: cargo-nextest
-          version: 0.9.137
+          version: 0.9.154
 
       - name: coverage.sh（コア対象、80% 未満で失敗）
         if: steps.paths.outputs.run != 'false'
