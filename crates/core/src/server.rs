@@ -5873,7 +5873,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         run_task.abort();
     }
 
-    /// 要求を書いたクライアントを `n` 件 accept キューに積んだ `BoundServer` を作る。
+    /// クライアントを `n` 件 accept キューに積んだ `BoundServer` を作る。`send_request` が true なら各クライアントは要求も書く。
     #[cfg(unix)]
     async fn bound_with_queued_clients(
         server: Server,

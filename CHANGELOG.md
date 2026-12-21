@@ -47,8 +47,8 @@
 ### Fixed
 
 - `fandhe-backend-core`: 終了時（shutdown）に accept キューで待っていた接続を、応答なしの切断（RST）にせず、受け付けて応答（`Connection: close`）してから閉じるようになりました（#1420）。
-  回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間は増やさず、`shutdown_grace_period` を超えては待ちません。
-  要求を送らない接続が回収されると、shutdown がその接続が閉じるまで（最大 grace）待つことがあります。
+  回収は最大 1,024 件で、`max_connections` の範囲内です。待ち時間の上限（`shutdown_grace_period`）は変わりません。
+  要求を送らない接続が回収されると、従来は即時に戻った場面でも、その接続が閉じるまで（最大 grace）待つことがあります。
   per-core のワーカ停止による fail-fast では従来どおり回収しません。
 - `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
   `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
