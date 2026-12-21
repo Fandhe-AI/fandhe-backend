@@ -53,7 +53,7 @@ impl BoundServer {
    `Connection: close` を付けて閉じ、2. 以降の期限に従う。その後リスニング
    ソケットを明示的に `drop` する。以降の新規接続は OS レベルで拒否される
    （受け入れ条件 3）。per-core のワーカ停止による fail-fast では回収せず
-   従来どおり破棄する
+   破棄する
 2. **in-flight 完了待ち**: `Server::shutdown_grace_period`（既定
    `DEFAULT_SHUTDOWN_GRACE_PERIOD` = 30 秒）を上限に、`connection_limit`
    セマフォの全 permit（`permit_total` 個）が解放されるのを待つ
@@ -216,13 +216,13 @@ keep-alive 接続への即時 wakeup」改善は、実施するなら破壊的�
 
 ## 8. 既知の限界・スコープ外
 
-- **shutdown 時の accept キュー回収の限界（#1420）**: 次の接続は従来どおり RST を
-  受ける。permit が枯渇していた分、`BACKLOG_DRAIN_LIMIT` 超過分、回収中の accept
+- **shutdown 時の accept キュー回収の限界（#1420）**: 次の接続は RST を
+  受ける。permit を取れなかった分、`BACKLOG_DRAIN_LIMIT` 超過分、回収中の accept
   エラー以降の分、空と判定した時点でキューに届いていない接続（handshake 未完了
   を含む）。macOS では connect 完了からキュー到着まで数十〜百 µs の遅れがあり
   この窓の接続は対象外。非 unix では `Pending` を空とみなす（`rebind.md` 7 節と
   同じ）。回収した接続が要求を送らない場合、shutdown はそれが read timeout
-  または grace で閉じるまで待ち得る（上限は従来どおり grace + ε で、超過分は
+  または grace で閉じるまで待ち得る（上限は grace + ε で、超過分は
   強制クローズ）
 - **アイドル keep-alive 接続への即時 wakeup**: read 待ち中のアイドル
   keep-alive 接続はこのフラグに即応しない（次の read タイムアウト、または

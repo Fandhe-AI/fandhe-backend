@@ -221,8 +221,8 @@ const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 ///
 /// rebind での旧 listener の drop 前と、最終 shutdown で listener を閉じる前の
 /// 両方で [`drain_listener_backlog`] が使う。滞留分を応答なしの切断にせず
-/// サーブするための回収で、件数を有界にして攻撃者が接続を送り続けても
-/// 完了通知や grace 期限を遅延させない（リソース枯渇 DoS 対策、
+/// サーブするための回収で、件数を有界にして接続が届き続けても
+/// 完了通知や grace 期限を遅延させない（リソース上限の観点、
 /// `.claude/rules/security.md`）。詳細: `docs/design/rebind.md` 6 節。
 pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 
