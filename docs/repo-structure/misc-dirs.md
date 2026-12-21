@@ -44,7 +44,7 @@
 │                                        # `examples/README.md`・各 README を再構成し、
 │                                        # GitHub 上の実体への絶対 URL 導線を張る
 ├── tools/
-│   └── docs-site-gen/      # 公開 docs サイトの生成器一式（setup-github-pages スキルが配置・更新、
+│   ├── docs-site-gen/      # 公開 docs サイトの生成器一式（setup-github-pages スキルが配置・更新、
 │                            # PR #757）。`build-local.sh`（CI と同一の入口）が fandhe-frontend の
 │                            # docs-site を `FF_REV` の commit に固定して匿名 `cargo install --git`
 │                            # （`--locked`、インストール先は `target/docs-site-install`。registry
@@ -56,6 +56,11 @@
 │                            # スキルの更新が競合する（`.scaffold-manifest.json` が配置時の
 │                            # ハッシュを記録）。
 │                            # fandhe-frontend のデザイン変更にはスキルの再実行で追従する
+│   └── doc-examples/       # `docs/guide`・`docs/api` の Rust のコード例をコンパイル検査する
+│                            # 非公開の独立 workspace クレート（イシュー #1444）。`src/manifest.rs` の
+│                            # 登録表と `build.rs` の照合で、登録のない例・理由のない除外を
+│                            # ビルドエラーにする。`scripts/doc-examples-check.sh` が実行し、
+│                            # CI は `doc` ジョブから呼ぶ。依存は path 指定と tokio だけ
 ├── ts/                     # openapi-typescript 連携パイプライン（TASK-6.1、#54、REQ-6）。
 │                            # crates/plugin-openapi/openapi.json → openapi-typescript →
 │                            # ts/src/generated/schema.d.ts（コミット対象）→ openapi-fetch

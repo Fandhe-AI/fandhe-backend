@@ -30,11 +30,13 @@
 > 以下のコードは hub-wiring・plugin-jwt の型を使うため、コンパイル検証の対象外の説明用コード
 > （`rust,ignore`）です。API の呼び出し形は各 rustdoc の doc test が「正」です。
 
-```rust,ignore
+```rust,no_run
 use fandhe_backend_core::Server;
 use fandhe_backend_http::response::Response;
 use fandhe_backend_plugin_hub_wiring::TenantVerified;
-use fandhe_backend_plugin_websocket::handler::{WsMessageHandler, WsOpenContext};
+use fandhe_backend_plugin_websocket::handler::{
+    BoxFuture, WsHandlerError, WsMessage, WsMessageHandler, WsOpenContext, WsOutcome,
+};
 use fandhe_backend_plugin_websocket::{WebSocketConfig, WsHandshakeContext};
 
 struct MyHandler;
@@ -54,7 +56,10 @@ impl WsMessageHandler for MyHandler {
         let _ = org_id;
     }
 
-    // on_message ほかは省略
+    // on_message ほかは省略。必須の on_message は最小の実装を置く。
+    fn on_message(&self, _msg: WsMessage) -> BoxFuture<'_, Result<WsOutcome, WsHandlerError>> {
+        Box::pin(async { Ok(WsOutcome::Reply(Vec::new())) })
+    }
 }
 
 // 101 の前に拒否する書き方（推奨）。
