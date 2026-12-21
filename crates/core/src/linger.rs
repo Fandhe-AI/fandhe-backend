@@ -103,6 +103,8 @@ pub(crate) async fn close_after_response<S>(
 /// ソケットに未読の入力があるかを、待たずに調べる。1 バイト読んで捨てる。
 ///
 /// 1 回目が `Pending` なら、readiness の反映を促すため 1 度だけ譲ってから探り直す。
+/// 入力を送らない相手では毎回 2 回読むが、読みは 1 回・再スケジュールは 1 回の増加に留まる
+/// （multi-thread での効果と短命接続の性能は未計測）。
 async fn has_unread_input<S>(stream: &mut S) -> bool
 where
     S: AsyncRead + Unpin,

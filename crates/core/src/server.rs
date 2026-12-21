@@ -2828,15 +2828,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 );
             }
             if !keep_alive {
-                let buffered = !buf.unread().is_empty();
-                drop(buf);
-                drop(send_buf);
-                crate::linger::close_after_response(
+                close_gracefully(
                     &mut stream,
                     sleep.as_mut(),
-                    linger_budget(server, connection_started_at),
-                    server.linger_max_bytes,
-                    buffered,
+                    server,
+                    connection_started_at,
+                    buf,
+                    send_buf,
                 )
                 .await;
                 return;
@@ -3018,15 +3016,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     if keep_alive_after {
                         continue;
                     }
-                    let buffered = !buf.unread().is_empty();
-                    drop(buf);
-                    drop(send_buf);
-                    crate::linger::close_after_response(
+                    close_gracefully(
                         &mut stream,
                         sleep.as_mut(),
-                        linger_budget(server, connection_started_at),
-                        server.linger_max_bytes,
-                        buffered,
+                        server,
+                        connection_started_at,
+                        buf,
+                        send_buf,
                     )
                     .await;
                     return;
@@ -3119,15 +3115,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
         }
 
         if !keep_alive {
-            let buffered = !buf.unread().is_empty();
-            drop(buf);
-            drop(send_buf);
-            crate::linger::close_after_response(
+            close_gracefully(
                 &mut stream,
                 sleep.as_mut(),
-                linger_budget(server, connection_started_at),
-                server.linger_max_bytes,
-                buffered,
+                server,
+                connection_started_at,
+                buf,
+                send_buf,
             )
             .await;
             return;
@@ -3501,6 +3495,32 @@ async fn reject_and_close<S>(
         )
         .await;
     }
+}
+
+/// 正常応答を書き終えて閉じる接続の後始末。受信・送信バッファを値で受け取って先に解放し、
+/// 読み捨て中に大きなバッファを抱えない。未読があるときだけ読み捨てる
+/// （詳細は [`crate::linger::close_after_response`]）。
+async fn close_gracefully<S>(
+    stream: &mut S,
+    sleep: Pin<&mut tokio::time::Sleep>,
+    server: &Server,
+    connection_started_at: Instant,
+    buf: RecvBuffer,
+    send_buf: SendBuffer,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let buffered = !buf.unread().is_empty();
+    drop(buf);
+    drop(send_buf);
+    crate::linger::close_after_response(
+        stream,
+        sleep,
+        linger_budget(server, connection_started_at),
+        server.linger_max_bytes,
+        buffered,
+    )
+    .await;
 }
 
 /// 読み捨ての時間の上限。`min(linger_timeout, read_timeout, 残り生存期間)`。
