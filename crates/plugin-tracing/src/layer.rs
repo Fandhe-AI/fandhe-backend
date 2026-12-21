@@ -14,14 +14,22 @@ use fandhe_backend_http::request::RequestHead;
 use crate::config::TracingConfig;
 use crate::sampler::Sampler;
 
-/// ログに出すパスの表示形。制御文字（C1 と U+0085 を含む）・U+2028・U+2029 を `\u{..}` に置き換える。
+/// ログに出すパスの表示形。制御文字（C1 と U+0085 を含む）・U+2028・U+2029・双方向の書式文字
+/// （U+202A〜U+202E・U+2066〜U+2069）・`\` を `\u{..}` に置き換える。
 ///
-/// それ以外（日本語などの文字・`%` 表記・`\`）は変えない。出力先へ直接書き、文字列を組み立てない。
+/// `\` も置き換えるので、出力中の `\` は必ずエスケープの始まりになり、元のパスを一意に復元できる。
+/// それ以外（日本語などの文字・`%` 表記）は変えない。出力先へ直接書き、文字列を組み立てない。
 struct EscapedPath<'a>(&'a str);
 
 impl std::fmt::Display for EscapedPath<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let needs_escape = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+        let needs_escape = |c: char| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\\' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        };
         let mut written = 0;
         for (start, matched) in self.0.match_indices(needs_escape) {
             f.write_str(&self.0[written..start])?;
@@ -74,8 +82,8 @@ impl TracingLayer {
     /// 記録するのは method・path・status・elapsed_ms の 4 フィールドだけで、ヘッダ値・ボディ・
     /// クエリ文字列は一切記録しない（`.claude/rules/security.md` のログインジェクション・PII 観点）。
     /// method は RFC 9110 の tchar だけ、path は ASCII の制御文字を含まないことをパーサが検証済み。
-    /// path に残りうる C1 制御文字（U+0085 を含む）・U+2028・U+2029 は、記録時に `\u{85}` の形へ
-    /// エスケープする。該当する文字がないパスはそのまま出力し、メモリ確保も増えない。
+    /// path に残りうる C1 制御文字（U+0085 を含む）・U+2028・U+2029・双方向の書式文字
+    /// （U+202A〜U+202E・U+2066〜U+2069）・`\` は、記録時に `\u{85}` の形へエスケープする。該当する文字がないパスはそのまま出力し、メモリ確保も増えない。
     ///
     /// `RequestHead::target` はクエリ文字列（`?` 以降。例: `/login?token=SECRET`）を含みうる。
     /// トークン・API キー等の機密情報が乗ることが多いため、`path` として記録する前に `?` 以降を
@@ -445,20 +453,28 @@ mod tests {
     }
 
     #[test]
-    fn record_response_escapes_control_and_line_separator_chars_in_path() {
-        for (c, escaped) in [
-            ('\u{80}', "\\u{80}"),
-            ('\u{85}', "\\u{85}"),
-            ('\u{9b}', "\\u{9b}"),
-            ('\u{9f}', "\\u{9f}"),
-            ('\u{2028}', "\\u{2028}"),
-            ('\u{2029}', "\\u{2029}"),
+    fn record_response_escapes_special_chars_in_path() {
+        for c in [
+            '\u{80}', '\u{85}', '\u{9b}', '\u{9f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202b}',
+            '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+            '\\',
         ] {
+            let escaped = c.escape_unicode().to_string();
             assert_eq!(
                 recorded_path(&format!("/項目{c}{c}b?q=1")),
                 format!("/項目{escaped}{escaped}b")
             );
         }
+        assert_eq!(recorded_path("/a\\b"), "/a\\u{5c}b");
+    }
+
+    #[test]
+    fn record_response_escaped_path_is_unambiguous() {
+        let literal = recorded_path("/a\\u{85}");
+        let real = recorded_path("/a\u{85}");
+        assert_eq!(literal, "/a\\u{5c}u{85}");
+        assert_eq!(real, "/a\\u{85}");
+        assert_ne!(literal, real);
     }
 
     #[test]
@@ -466,11 +482,12 @@ mod tests {
         for path in [
             "/",
             "/items/1",
+            "/abcXYZ0189",
             "/商品/一覧",
             "/caf\u{e9}/\u{1f600}",
-            "/%C2%85/\\u{85}",
+            "/%C2%85/%E2%80%AE",
             // エスケープの範囲のすぐ外側。
-            "/\u{a0}\u{2027}\u{202a}",
+            "/\u{a0}\u{2027}\u{202f}\u{2065}\u{206a}[]",
         ] {
             assert_eq!(recorded_path(path), path);
         }

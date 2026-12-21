@@ -41,6 +41,9 @@
 
 ### Fixed
 
+- `fandhe-backend-plugin-tracing`: ログに出す `path` の双方向の書式文字（U+202A〜U+202E・U+2066〜U+2069）と `\` も、
+  `\u{202a}`・`\u{5c}` の形にエスケープするようにしました（#1451）。`\` を含む path はログの出力が変わるので、
+  ログを照合している場合は確かめてください。日本語などの文字・`%` 表記の出力と `exclude_paths` の照合は変わりません。
 - `fandhe-backend-core`: `max_connections` に `usize::MAX` など `Semaphore` の上限を超える値を渡すと `Server::bind` が panic していたのを直しました（#1419）。
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
