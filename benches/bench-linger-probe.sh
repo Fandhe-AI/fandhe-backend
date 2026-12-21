@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 閉じる前の探り読みが短命接続に与える影響の計測（イシュー #1495）。手動専用・CI に配線しない。
+# 閉じる前の探り読みが短命接続に与える影響の計測（イシュー #1495）。計測は手動専用。
 #
 # 読み捨て有効（既定。`LINGER_PROBE=on`）と無効（`linger_timeout(0)`。`off`）を、同じバイナリで
 # 交互に測る。腕は on-a / off / on-b（on-b は A/A 番兵）。負荷の形は close11（HTTP/1.1 +
@@ -12,7 +12,7 @@
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
-# 手動専用・CI に配線しない。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
+# 計測は手動専用（CI では回さない。判定規則と再開時の照合はセルフテストを CI で回す）。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
 set -euo pipefail
 
@@ -20,6 +20,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_PORT="${TARGET_PORT:-3020}"
 # shellcheck source=lib/common.sh
 source "${HERE}/lib/common.sh"
+# shellcheck source=lib/sha256.sh
+source "${HERE}/lib/sha256.sh"
 
 MANIFEST="${HERE}/linger-probe/Cargo.toml"
 BIN_NAME="linger-probe-bench"
@@ -86,10 +88,14 @@ collect_env() {
     fi
 }
 
-write_env_json() {
-    local out="$1"
+# 環境の記録を 1 行の JSON として OUT_DIR/env.jsonl に足す（run の呼び出しごと）。
+# 再開やセルの追加で環境が変わっても、各回の環境が開始時刻とセルつきで残る。
+append_env_record() {
+    local out="$1" cell="$2"
     collect_env
-    jq -n \
+    jq -n -c \
+        --arg started "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --arg cell "${cell}" \
         --arg os "$(uname -sr)" \
         --arg os_ver "${ENV_OS_VER}" \
         --arg cpu "${ENV_CPU}" \
@@ -101,9 +107,9 @@ write_env_json() {
         --arg port_first "${ENV_PORT_FIRST}" \
         --arg port_last "${ENV_PORT_LAST}" \
         --arg msl "${ENV_MSL}" \
-        '{os: $os, os_version: $os_ver, cpu: $cpu, logical_cores: $cores, rustc: $rustc, oha: $oha,
+        '{started_at: $started, cell: $cell, os: $os, os_version: $os_ver, cpu: $cpu, logical_cores: $cores, rustc: $rustc, oha: $oha,
           git_rev: $rev, somaxconn: $somaxconn, portrange_first: $port_first,
-          portrange_last: $port_last, tcp_msl_ms: $msl, cpu_pinning: false, exclusive: false}' >"${out}"
+          portrange_last: $port_last, tcp_msl_ms: $msl, cpu_pinning: false, exclusive: false}' >>"${out}"
 }
 
 load1() {
@@ -223,16 +229,14 @@ run_window() {
     mv "${win}.tmp" "${win}"
 }
 
-# ファイルの sha256。sha256sum が無ければ shasum -a 256、どちらも無ければ止める。
+# ファイルの sha256（lib/sha256.sh の sha256_of。sha256sum を優先し、無ければ shasum -a 256）。
+# どちらも無ければ止める。
 file_sha256() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{ print $1 }'
-    elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{ print $1 }'
-    else
+    if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
         echo "エラー: sha256sum も shasum も見つかりません" >&2
         exit 1
     fi
+    sha256_of "$1"
 }
 
 # 窓の条件（バイナリと計測パラメータ）を OUT_DIR/run-params.json に残し、再開時に照合する。
@@ -340,7 +344,7 @@ cmd_run() {
 
     local dir="${out}/${shape}-${conns}"
     mkdir -p "${dir}"
-    [ -f "${out}/env.json" ] || write_env_json "${out}/env.json"
+    append_env_record "${out}/env.jsonl" "${cell}"
     local orders=("on-a off on-b" "off on-b on-a" "on-b on-a off")
     local pair arm
     for pair in $(seq 1 "${PAIRS}"); do

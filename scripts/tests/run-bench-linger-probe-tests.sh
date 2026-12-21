@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。手動で実行する（CI には配線しない）。
+# benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。
+# ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-linger-probe-tests.sh
 # 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了）だけを使い、計測もネットワークも使わない。
-# run を通すケースは check_dependencies を通るので jq・oha・curl が要る（無ければ終了コード 1 で NG になる）。
+# 要るのは jq・curl・rustc（run の依存確認と環境記録）。oha は版を返すだけの偽物を PATH の先頭に置く。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,6 +10,8 @@ JQ_FILE="${ROOT}/benches/lib/linger-probe-summary.jq"
 WINDOW_JQ="${ROOT}/benches/lib/linger-probe-window.jq"
 BENCH="${ROOT}/benches/bench-linger-probe.sh"
 fail=0
+# shellcheck source=../../benches/lib/sha256.sh
+source "${ROOT}/benches/lib/sha256.sh"
 
 # 引数: 名前, on-a の rps 列, off の rps 列, on-b の rps 列, invalid にする "pair:arm"（任意）。
 # 第 5〜7 引数は p99 の列（省略時は一定の 1.0 で rps だけで判定させる）。第 8 引数はセル名（既定 t:1）。
@@ -139,28 +142,32 @@ cases="same reqs rebuilt nolog broken fresh"
 cleanup() {
     local c
     for c in ${cases}; do
-        rm -f "${tmp}/${c}/run-params.json" "${tmp}/${c}/env.json" "${tmp}/${c}/close11-1/"*.win.json
+        rm -f "${tmp}/${c}/run-params.json" "${tmp}/${c}/env.jsonl" "${tmp}/${c}/close11-1/"*.win.json
         rmdir "${tmp}/${c}/close11-1" "${tmp}/${c}" 2>/dev/null || true
     done
-    rm -f "${tmp}/bin" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" \
+    rm -f "${tmp}/bin" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
         "${tmp}/sum/a.win.json" "${tmp}/sum/b.win.json" "${tmp}/sum/summary.json"
-    rmdir "${tmp}/fakebin" "${tmp}/sum" "${tmp}" 2>/dev/null || true
+    rmdir "${tmp}/fakebin" "${tmp}/ohabin" "${tmp}/sum" "${tmp}" 2>/dev/null || true
 }
 trap cleanup EXIT
 printf '#!/bin/sh\nexit 0\n' >"${tmp}/bin"
 chmod +x "${tmp}/bin"
+# 偽の oha: --version にだけ答え、それ以外で呼ばれたら失敗する（計測に進んだら NG になる）
+mkdir -p "${tmp}/ohabin"
+# shellcheck disable=SC2016 # $1 は偽の oha の中で展開する
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "oha 0.0.0-fake"; exit 0; }\nexit 1\n' >"${tmp}/ohabin/oha"
+chmod +x "${tmp}/ohabin/oha"
 
 # 出力先を用意する: valid な窓 9 件（PAIRS=3）と env.json、第 2 引数が空でなければ今回の条件の記録
 seed_out() {
     local out="${tmp}/$1" p a
     mkdir -p "${out}/close11-1"
-    echo '{}' >"${out}/env.json"
     for p in 1 2 3; do for a in on-a off on-b; do
         jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
             --arg lb 1 --arg la 1 --arg drain "" -f "${WINDOW_JQ}" <<<"${ok_json}" >"${out}/close11-1/${p}-${a}.win.json"
     done; done
     if [ -n "${2:-}" ]; then
-        jq -n -c --arg sha "$(shasum -a 256 "${tmp}/bin" | awk '{ print $1 }')" \
+        jq -n -c --arg sha "$(sha256_of "${tmp}/bin")" \
             '{bin_sha256: $sha, reqs: 10, warmup_reqs: 1, drain_max: 1, drain_threshold: 0, drain_fallback_secs: 1}' \
             >"${out}/run-params.json"
     fi
@@ -170,7 +177,7 @@ seed_out() {
 run_probe() {
     local out="${tmp}/$1" rc=0 err
     shift
-    err="$(env CELL=close11:1 OUT_DIR="${out}" LINGER_PROBE_BIN="${tmp}/bin" PAIRS=3 REQS=10 WARMUP_REQS=1 \
+    err="$(env PATH="${tmp}/ohabin:${PATH}" CELL=close11:1 OUT_DIR="${out}" LINGER_PROBE_BIN="${tmp}/bin" PAIRS=3 REQS=10 WARMUP_REQS=1 \
         DRAIN_MAX=1 DRAIN_THRESHOLD=0 DRAIN_FALLBACK_SECS=1 "$@" bash "${BENCH}" run 2>&1 >/dev/null)" || rc=$?
     if printf '%s\n' "${err}" | grep -q '別の OUT_DIR を指定してください'; then
         echo "${rc}:guard"
@@ -181,6 +188,11 @@ run_probe() {
 
 seed_out same 1
 check "再開: 条件が一致" "$(run_probe same)" "0"
+# 環境の記録は run ごとに 1 行足す（再開しても前回の行を上書きせず、今回の行が増える）
+check "環境記録: 1 回目" "$(jq -s -c '[length, .[-1].cell, .[-1].oha, (.[-1].started_at | test("Z$"))]' "${tmp}/same/env.jsonl")" \
+    '[1,"close11:1","oha 0.0.0-fake",true]'
+check "環境記録: 再開で追記" "$(run_probe same)" "0"
+check "環境記録: 2 行" "$(jq -s 'length' "${tmp}/same/env.jsonl")" "2"
 seed_out reqs 1
 check "再開: REQS が違う" "$(run_probe reqs REQS=20)" "2:guard"
 seed_out rebuilt 1
@@ -195,19 +207,19 @@ check "再開: 記録が読めない" "$(run_probe broken)" "2:guard"
 # 記録はあるが窓が 0 件: 混ざる窓が無いので今回の条件で書き直して進む（drain 未了で窓は invalid）
 mkdir -p "${tmp}/fresh"
 echo '{"reqs": 1}' >"${tmp}/fresh/run-params.json"
-echo '{}' >"${tmp}/fresh/env.json"
 # TIME_WAIT を 1 件返す偽の netstat / ss を PATH の先頭に置き、DRAIN_MAX=0 で待ちを終わらせない
 mkdir -p "${tmp}/fakebin"
 printf '#!/bin/sh\necho "tcp4 0 0 127.0.0.1.3020 127.0.0.1.50000 TIME_WAIT"\n' >"${tmp}/fakebin/netstat"
 printf '#!/bin/sh\necho "TIME-WAIT 0 0 127.0.0.1:3020 127.0.0.1:50000"\n' >"${tmp}/fakebin/ss"
 chmod +x "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss"
-check "drain 未了: run は測らず 0" "$(run_probe fresh PATH="${tmp}/fakebin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020)" "0"
+check "drain 未了: run は測らず 0" "$(run_probe fresh PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020)" "0"
 check "drain 未了: 窓 9 件が invalid" \
     "$(cat "${tmp}/fresh/close11-1/"*.win.json | jq -s -c '[length, (map(.valid) | unique), (map(.reason) | unique)]')" \
     '[9,[false],["drain: TIME_WAIT 1 left after 0s"]]'
+check "drain 未了: 環境記録" "$(jq -s 'length' "${tmp}/fresh/env.jsonl")" "1"
 check "drain 未了: 記録を書き直す" "$(jq -r '.reqs' "${tmp}/fresh/run-params.json")" "10"
 # スクリプト自身が書いた記録と照合する（REQS を変えると止まる）
-check "再開: 自身の記録と不一致" "$(run_probe fresh PATH="${tmp}/fakebin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020 REQS=20)" "2:guard"
+check "再開: 自身の記録と不一致" "$(run_probe fresh PATH="${tmp}/fakebin:${tmp}/ohabin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020 REQS=20)" "2:guard"
 
 # summarize: exceeds_noise と inconclusive のセルが混ざると overall=exceeds_noise・終了コード 3
 mkdir -p "${tmp}/sum"
