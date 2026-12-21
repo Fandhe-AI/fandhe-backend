@@ -2455,10 +2455,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // reset 漏れ = タイムアウト無効化のリスクはない）。
         sleep.as_mut().reset(deadline_after(read_timeout));
 
-        // 使い回しの接続で次の要求を待つ間（段 1）は上の期限で最初のバイトを待ち、
-        // 実際に待ったときだけ、届いた時点で期限を 1 回取り直す。ヘッドと本文は取り直した
-        // 1 つの期限を共有し、読み取り中のバイトでは延ばさない。新しい接続の最初の要求は
-        // 取り直さず、accept からの期限が待機とヘッドを合わせて覆う。
+        // 使い回しの接続は、実際に待ったときだけ最初のバイトの到着で期限を 1 回取り直す
+        // （以後は延ばさない）。新しい接続の最初の要求は取り直さず、accept からの期限が覆う。
+        // 詳細は `Server::read_timeout` の doc 参照。
         if requests_served > 0 && buf.unread().is_empty() {
             let mut pended = false;
             let waited = {
