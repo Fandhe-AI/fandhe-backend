@@ -13,6 +13,7 @@ WebRTC シグナリングの別プロセス切り出し型プロキシ。`POST /
 | 構築・builder | `ProxyConfig::new(upstream_addr)` + `with_upstream_path` / `with_connect_timeout` / `with_request_timeout` / `with_max_offer_bytes` / `with_max_answer_bytes` |
 | 既定値 | `upstream_path = "/rtc/offer"`、`connect_timeout = 3 秒`、`request_timeout = 5 秒`、`max_offer_bytes = max_answer_bytes = 64 KiB` |
 
+- 注意: `RequestGate` は `webrtc` と同じく upstream への委譲より前に評価される（接続の枠と認証は 2.9 節の「接続の枠と認証ゲート」を参照）
 - 注意: offer / answer 双方向にサイズ上限を持つ（upstream 応答の肥大もフェイルクローズで遮断）。`webrtc` feature と同時有効時は `webrtc-proxy` が優先評価される
 
 ## 2.9 plugin-webrtc（`webrtc`）
@@ -26,6 +27,10 @@ in-process WebRTC（`webrtc-rs` 0.21 系を直接依存）。`POST /rtc/offer` �
 | 既定値 | `max_offer_bytes = 64 KiB`、`max_peer_connections = 64`、`signaling_timeout = 10 秒`、`udp_bind_addrs = ["0.0.0.0:0"]`（IPv4 のみ）、`max_data_channels_per_connection = 16`（1 接続あたり）、`data_channel_send_buffer_limit = 1 MiB`（データチャネル 1 本あたり） |
 | drain API | `close_active_peers(&config, per_close_timeout)` / `drain_for_shutdown(&config, per_close_timeout)`（`drain` モジュール） |
 
+- 注意（接続の枠と認証ゲート）: `POST /rtc/offer` は `RequestGate`、`UpgradeHandler` の後で処理される。ゲートが拒否すれば、枠の予約も `PeerConnection` の生成も起きない。枠は `max_peer_connections`（既定 64）で、満杯なら 503 `{"error":"peer_connection_limit_reached"}`、シグナリングの期限切れは 504 `{"error":"signaling_timeout"}`
+  - 枠が戻るのは、`Closed` / `Failed` を検知したとき、期限切れ（504）、drain のとき。`Disconnected` では戻らない。answer を受け取ったが接続しないピアは ICE が失敗と判定するまで、接続したピアは閉じるまで枠を持ち続ける
+  - 認証しないと、匿名の要求だけで枠を使い切られ、全員が 503 になる。認証しても、1 人の利用者が枠を使い切ることは防げない（フレームワークに利用者ごとの上限はない）。利用者ごとの数は自作の `RequestGate` で数える
+  - `JwtGate` / `TenantGate` にパスで絞る API はなく、全パスにかかる。`/rtc/offer` だけに認証をかけるには、`head.method() == "POST" && head.target() == "/rtc/offer"` と完全一致のときだけ内側のゲートの `check` に委ねる自作の `RequestGate` で包む（接頭辞一致にしない）。作り方は [拡張点ガイド](../guide/extension-points.md#requestgate-を自作する)
 - 注意: データチャネルの動作はエコー固定で、アプリ独自の処理を登録する口はない
 - 注意: `webrtc-rs` の依存ツリーが大きく攻撃表面が広いため、クレート境界で完全分離されている。まず `plugin-webrtc-proxy` の採用を検討すること
 - 注意（UDP バインド）: ICE が使う UDP ソケットのバインドアドレスは `with_udp_bind_addrs` で指定する
