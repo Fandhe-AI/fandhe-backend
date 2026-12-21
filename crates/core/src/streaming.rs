@@ -96,16 +96,12 @@ impl StreamingResponse {
 
     /// 任意のヘッダを chunked ヘッドへ追加する。
     ///
-    /// 名前・値の検査と返す [`HeaderError`] は一括応答の
-    /// [`fandhe_backend_http::response::Response::with_header`] と同一で、
-    /// `Transfer-Encoding` / `Content-Length` / `Connection` は予約名として拒否する
-    /// （フレーミングはコアが決める）。同名のヘッダは追記され（`Set-Cookie` を複数行出せる）、
-    /// `channel` に渡した `Content-Type` がある場合は同名の追加ヘッダより優先する。
-    /// `Interceptor::map_response` より前に適用されるため、`map_response` からも見える。
-    ///
-    /// `Err` のときは `self` ごと drop され、対の [`BodyWriter`] の送信は [`StreamClosed`] になる。
-    /// producer を `tokio::spawn` する前に付けること。ヘッダ数・値長に上限は無いので、
-    /// 外部入力由来の値は呼び出し元で制限する。`Set-Cookie` には `Cache-Control: no-store` を併用する。
+    /// 名前・値の検査と [`HeaderError`] は一括応答の
+    /// [`fandhe_backend_http::response::Response::with_header`] と同一。
+    /// `Transfer-Encoding` / `Content-Length` / `Connection` は予約名として拒否する。
+    /// 同名は追記され、`channel` に渡した `Content-Type` が優先する。`map_response` より前に適用する。
+    /// `Err` のとき `self` ごと drop され、対の [`BodyWriter`] の送信は [`StreamClosed`] になる。
+    /// spawn 前に呼ぶこと・値の制限・`Set-Cookie` の注意は `docs/guide/streaming.md` を参照。
     ///
     /// ```
     /// use fandhe_backend_core::streaming::StreamingResponse;
