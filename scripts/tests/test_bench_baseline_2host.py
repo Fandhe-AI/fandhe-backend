@@ -368,6 +368,16 @@ class CoreBenchLimits(unittest.TestCase):
             self.assertEqual(st, "mismatched", new)
             self.assertIn(want, reason)
 
+    def test_unresolvable_identifier_mismatch(self):
+        for pre in ("let backlog = backlog / 8;\n    ", "let backlog = 1;\n    ", "let mut backlog = backlog;\n    ", "backlog = 1;\n    ", "backlog += 1;\n    "):
+            st, reason, _ = self.status(self.mutate("let server = Server::new()", pre + "let server = Server::new()"))
+            self.assertEqual(st, "mismatched", pre)
+            self.assertIn("listen_backlog", reason)
+
+    def test_non_limit_iterator_methods_ignored(self):
+        st, reason, _ = self.status(self.mutate("let server = Server::new()", "let _m = [1].iter().max_by_key(|x| **x);\n    let _n = [1].iter().max_by(|a, b| a.cmp(b));\n    let server = Server::new()"))
+        self.assertEqual((st, reason), ("matched", None))
+
     def test_golden_is_the_reference(self):
         self.assertEqual(self.status(golden=dict(self.GOLDEN, listen_backlog=512))[0], "mismatched")
         self.assertEqual(self.status(self.mutate(".listen_backlog(backlog)", ".listen_backlog(1024)"))[0], "matched")
@@ -411,7 +421,7 @@ class CoreBenchLimits(unittest.TestCase):
                 self.assertEqual(run(str(ROOT / "crates/core/examples/core-bench.rs"), str(ROOT / "benches/reject/src")), 0)
                 self.assertEqual(run(str(ok)), 0)
                 self.assertEqual(run(str(ok), d), 1)
-                self.assertEqual(run(str(Path(d) / "none")), 1)  # Fail は main が 1 にする
+                self.assertEqual(run(str(Path(d) / "none")), 2)  # 異常は 2（不一致の 1 と区別する）
 
     def test_listen_backlog_override_is_recorded_in_targets(self):
         def targets(ov):

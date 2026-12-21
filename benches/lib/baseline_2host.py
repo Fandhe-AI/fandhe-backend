@@ -1118,7 +1118,7 @@ KNOWN_LIMIT_SETTERS = frozenset((
     "listen_backlog", "linger_timeout", "linger_max_bytes", "read_timeout", "read_timeout_resets_at_first_byte", "write_timeout",
     "streaming_write_resets_on_progress", "streaming_channel_capacity", "rebind_backlog_drain_limit", "max_chunk_count",
     "max_connections", "max_connection_lifetime", "max_requests_per_connection", "max_body_bytes", "keep_alive", "shutdown_grace_period"))
-LIMIT_SETTER_PATTERN = re.compile(r"max_[a-z_]+|limits?|connection_lifetime|streaming_[a-z_]+|rebind_[a-z_]+|linger_[a-z_]+|listen_[a-z_]+|read_timeout[a-z_]*|write_timeout[a-z_]*")
+LIMIT_SETTER_PATTERN = re.compile(r"max_(?!by(?:_key)?$)[a-z_]+|limits?|connection_lifetime|streaming_[a-z_]+|rebind_[a-z_]+|linger_[a-z_]+|listen_[a-z_]+|read_timeout[a-z_]*|write_timeout[a-z_]*")
 METHOD_CALL_RE = re.compile(r"\.\s*([a-z_][a-z0-9_]*)\s*\(")
 
 
@@ -1159,7 +1159,7 @@ def _balanced_arg(src, pos):
 
 
 def _resolve_arg(arg, src):
-    """setter の引数を値へ解く。整数・bool・Duration::from_millis/from_secs・`let x = ...unwrap_or(N);` の識別子だけを解く。解けなければ None。"""
+    """setter の引数を値へ解く。整数・bool・Duration::from_millis/from_secs・`let x = ...unwrap_or(N);` の識別子だけを解く（`let` が 1 回だけ・`let mut` でない・再代入が無いときに限る）。解けなければ None。"""
     if arg is None:
         return None
     if arg in ("true", "false"):
@@ -1172,7 +1172,13 @@ def _resolve_arg(arg, src):
         n = int(m.group(2).replace("_", ""))
         return n if m.group(1) == "millis" else n * 1000
     if re.fullmatch(r"[a-z_][a-z0-9_]*", arg):
-        d = re.search(r"\blet\s+(?:mut\s+)?%s\b([^;]*);" % re.escape(arg), src)
+        # 束縛がちょうど 1 回の `let`（`let mut` でない）で、後から代入し直されていないときだけ解く。それ以外は解けない＝不一致（安全側）。
+        n = re.escape(arg)
+        if len(re.findall(r"\blet\s+(?:mut\s+)?%s\b" % n, src)) != 1:
+            return None
+        d = re.search(r"\blet\s+%s\b([^;]*);" % n, src)
+        if d and re.search(r"(?<![.\w])%s\s*(?:<<|>>|[-+*/%%&|^])?=(?!=)" % n, src[:d.start()] + src[d.end():]):
+            return None
         u = d and re.search(r"\.unwrap_or\(\s*([0-9][0-9_]*)\s*\)\s*$", d.group(1).strip())
         return int(u.group(1).replace("_", "")) if u else None
     return None
@@ -1219,7 +1225,7 @@ def core_bench_limits_status(src, golden, golden_test):
 
 
 def cmd_setter_check(a):
-    """setter-check: 指定の .rs（ディレクトリは配下を再帰、symlink は辿らない）に golden と違う上限 setter があれば 1。build-arms.sh が使う。"""
+    """setter-check: 指定の .rs（ディレクトリは配下を再帰、symlink は辿らない）に golden と違う上限 setter があれば 1、検査できない異常は 2。build-arms.sh が使う。"""
     golden = parse_golden(Path(a.golden).read_text(encoding="utf-8"))
     files = []
     for p in map(Path, a.paths):
@@ -1349,7 +1355,7 @@ def cmd_build_info(a):
             apply_spike_limits(e, limits, spike_dump(a, n), spike_setter_free, a.golden_test, spike_features)
         impls[n] = e
     doc = {"profile": profile, "rustflags": os.environ.get("RUSTFLAGS", ""), "target_triple": triple, "impls": impls,
-           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setter_free": setters_free, "core_bench_setter_calls": setter_calls,
+           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setters_match": setters_free, "core_bench_setter_calls": setter_calls,
            "limits_note": s1_limits_note(lgc.sha256_of(golden)[:16], sorted(set(limits) - set(spike_dump(a, "arm-a") or {})), spike_features) if s1 else
                           ("fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
                            "golden テストの通過（既定値の固定）と、core-bench の Server 構築が handler 以外の上限 setter を呼ばない（呼ぶ場合は引数が golden と同じ既定値、例: listen_backlog の既定 1024）ことの 2 点で matched とした。"
@@ -1971,7 +1977,7 @@ def main(argv):
             sys.stdout.write(render(doc, side))
     except (Fail, KeyError, ValueError, OSError) as e:
         print("エラー: %s" % (e if isinstance(e, Fail) else "%s: %s" % (type(e).__name__, e)), file=sys.stderr)
-        return 1
+        return 2 if ns.cmd == "setter-check" else 1
     return 0
 
 
