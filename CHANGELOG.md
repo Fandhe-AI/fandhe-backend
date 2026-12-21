@@ -9,6 +9,27 @@
 
 次の版に入る変更をここに書く。
 
+## [0.8.0] - 2026-12-22
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.14 節）。
+破壊的変更を含むため、0.x 系の規則に従い minor を上げます。新設クレートはありません。
+crates.io にはまだ公開していません（同 7.14 節・8 節のチェックリスト参照）。
+
+**0.7.3 から上げるときに直すところ**（詳しい手順は下の各項目にあります）
+
+| 対象 | 直すこと |
+|---|---|
+| 生のソケットや試験の補助関数で送る HTTP/1.1 の要求 | **`Host` を付ける。ないと 400 になります。コンパイルは通ります**（#1413） |
+| `POST /graphql` を呼ぶクライアント | `Content-Type: application/json` を付け、`variables` はオブジェクトで送る。ほかは 415・400 になります（#1430） |
+| `WebSocketConfig::with_send_timeout` の呼び出し | 戻り値の `Result` を `?` や `.expect()` で受ける。0 は拒否されるので、短い正の値にする（#1454） |
+| `ConsentError` / `OutboxError` を `match` するコード | `_ =>` の腕を足し、`Err` を同意なし・拒否として扱う（#1435） |
+| ストリーミングルートを登録した `Router` を包む自作の `Handler` | `handle_streaming` も内側へ委譲する（`respond` も委譲すると解決が 1 回になります）。`dispatch` はストリーミングルートに 500 を返します（#1427） |
+| `tokio::spawn(async move { bound.run().await })` の直後に `rebind` するコード | `tokio::spawn(bound.run())` に書き換える。開始前の `rebind` は `Err` になります（#1419） |
+| `Server::openapi()` と併せて自作した `HEAD /openapi.json`・`/openapi.yaml` の処理 | フレームワークが先に応答するので、自作の処理には届きません（#1418） |
+| 本文の期限切れを無応答の切断として扱う試験 | 408 と `Connection: close` を受け取る形にする（#1416） |
+| `plugin-tracing` のログの `path` を照合する処理 | `\` を含む path の出力が `\u{5c}` に変わるので、期待値を合わせる（#1451） |
+| `plugin-webrtc` のエコーでテキストを送り、バイナリで受け取る前提のクライアント | 文字列で返るので、受け取り方を合わせる（#1434） |
+
 ### Added
 
 - `fandhe-backend-core`: `Router` にストリーミング応答のルートを登録する拡張 trait `RouterStreamingExt`（`route_streaming` / `try_route_streaming` / `route_param_streaming`）を追加しました（#1427）。
