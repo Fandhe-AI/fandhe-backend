@@ -287,15 +287,20 @@ rm -rf "${WS1}"
 echo "===== unsafe-triage.sh: unsafe_code 許可指定の書き方と走査対象 ====="
 # 引数: 説明 期待件数 相対パス（crates/pseudo-crate/ 起点） 本文。--update-baseline 後の件数を確かめる。
 assert_allow_count() {
-    local desc="$1" expected="$2" rel="$3" body="$4" ws actual
+    local desc="$1" expected="$2" rel="$3" body="$4" ws actual rc
     ws="$(setup_pseudo_workspace)"
     mkdir -p "$(dirname "${ws}/crates/pseudo-crate/${rel}")"
     printf '%s\n' "${body}" > "${ws}/crates/pseudo-crate/${rel}"
     set +e
     run_unsafe_triage_in "${ws}" --update-baseline > /dev/null 2>&1
+    rc=$?
     set -e
-    actual="$(jq '."pseudo-crate".allow_unsafe_code_count' "${ws}/scripts/unsafe-baseline.json")"
-    assert_eq "${desc}" "${expected}" "${actual}"
+    if [ "${rc}" -ne 0 ]; then
+        fail "${desc}（--update-baseline の終了コードが 0 でない: ${rc}）"
+    else
+        actual="$(jq '."pseudo-crate".allow_unsafe_code_count' "${ws}/scripts/unsafe-baseline.json")"
+        assert_eq "${desc}" "${expected}" "${actual}"
+    fi
     rm -rf "${ws}"
 }
 
@@ -317,6 +322,10 @@ assert_allow_count "文字列内の /* の後の許可を見逃さない" 1 "${L
 assert_allow_count "文字列内の // の後の許可を見逃さない（reason に URL 等）" 1 "${L}" '#[allow(dead_code, reason = "see a//b", unsafe_code)]'
 assert_allow_count "複数行の文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = "a\n/*";\n#[allow(unsafe_code)]'
 assert_allow_count "生文字列内の /* の後の許可を見逃さない" 1 "${L}" $'const G: &str = r#"x " /*"#;\n#[allow(unsafe_code)]'
+assert_allow_count "生の C 文字列（cr）の末尾の \\ で状態がずれず、後の /* と許可を見逃さない" 1 "${L}" $'const G: &CStr = cr"a\\"; const H: &str = "/*";\n#[allow(unsafe_code)]'
+assert_allow_count "生の C 文字列（cr#）内の引用符と /* の後の許可を見逃さない" 1 "${L}" $'const G: &CStr = cr#"x " /*"#;\n#[allow(unsafe_code)]'
+assert_allow_count "C 文字列（c）はエスケープした引用符で閉じない" 1 "${L}" $'const G: &CStr = c"a\\" /*";\n#[allow(unsafe_code)]'
+assert_allow_count "cr で終わる識別子の直後の引用符は生文字列として扱わない" 1 "${L}" $'m!(abcr"a\\" /*");\n#[allow(unsafe_code)]'
 assert_allow_count "文字リテラルの引用符の後の許可を見逃さない" 1 "${L}" $'const Q: char = \'"\';\n#[allow(unsafe_code)]'
 assert_allow_count "入れ子のブロックコメントの後の許可を見逃さない" 1 "${L}" $'/* a /* b */ he said "x */\n#[allow(unsafe_code)]'
 assert_allow_count "エスケープした引用符の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'\\\'\',\'"\'];\n#[allow(unsafe_code)]'

@@ -113,7 +113,7 @@ scan_lint_allows() {
         pending = 0
     }
     # コメントと文字列・文字リテラルの中身を除く（文字列内の /* や // をコメント開始と誤認しない）。
-    # 状態 inblk（ブロックコメントの入れ子の深さ。Rust は入れ子を許す）・instr（通常文字列）・inraw（生文字列、hashes は # の列）は行をまたぐ。
+    # 状態 inblk（ブロックコメントの入れ子の深さ。Rust は入れ子を許す）・instr（通常文字列）・inraw（生文字列 r / br / cr、hashes は # の列）は行をまたぐ。
     function strip(line,   out, i, n, c, d, j, h, p) {
         out = ""; n = length(line); i = 1
         while (i <= n) {
@@ -137,10 +137,11 @@ scan_lint_allows() {
             if (d == "//") break
             if (d == "/*") { inblk = 1; i += 2; continue }
             if (c == "\"") { instr = 1; i++; continue }
-            if (c == "r" || (c == "b" && substr(line, i + 1, 1) == "r")) {
+            # 生文字列の接頭辞 r / br / cr（生の C 文字列）。c"..." は通常文字列として次の " で扱う
+            if (c == "r" || ((c == "b" || c == "c") && substr(line, i + 1, 1) == "r")) {
                 p = (i > 1) ? substr(line, i - 1, 1) : " "
                 if (p !~ /[A-Za-z0-9_]/) {
-                    j = i + (c == "b" ? 2 : 1); h = ""
+                    j = i + (c == "r" ? 1 : 2); h = ""
                     while (substr(line, j, 1) == "#") { h = h "#"; j++ }
                     if (substr(line, j, 1) == "\"") { inraw = 1; hashes = h; i = j + 1; continue }
                 }
