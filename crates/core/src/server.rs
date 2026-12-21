@@ -380,8 +380,8 @@ impl Handler for fandhe_backend_routes::Router {
     }
 }
 
-/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET
-/// /openapi.json` / `GET /openapi.yaml` の配信登録状態（`openapi` feature
+/// `Server::openapi()` / `Server::openapi_with()` が設定する、`GET` / `HEAD` の
+/// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature
 /// 限定、TASK-2.1 / #256、イシュー #320）。
 ///
 /// `crate::plugin::try_intercept` がこの enum を参照して応答内容を判定
@@ -508,8 +508,8 @@ pub struct Server {
     /// （pay-for-what-you-use、.claude/rules/pay-for-what-you-use.md）。
     #[cfg(feature = "graphql")]
     graphql_config: Option<fandhe_backend_plugin_graphql::GraphQlConfig>,
-    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET
-    /// /openapi.json` / `GET /openapi.yaml` の配信登録状態
+    /// `openapi` feature（TASK-2.1 / #256）有効時のみ意味を持つ、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態
     /// （[`OpenApiRegistration`]）。`crate::plugin::try_intercept` がこの
     /// フィールドを参照して応答内容を判定する。既定 `Disabled`（未登録）
     /// では feature が有効でもフォールスルーする（`webrtc-proxy`・
@@ -1179,10 +1179,10 @@ impl Server {
     /// OpenAPI ドキュメント配信プラグイン（`crates/plugin-openapi`）をフレームワーク固定スキーマ
     /// （[`ApiDoc`][fandhe_backend_plugin_openapi::ApiDoc]）で有効化する（`openapi` feature 限定 API）。
     ///
-    /// 登録すると `GET /openapi.json` と `GET /openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
+    /// 登録すると `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
     /// の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
     /// `fandhe_backend_plugin_openapi::OPENAPI_JSON` / `OPENAPI_YAML`（コンパイル時埋め込みの静的文字列）を
-    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（対象外パス・メソッドは
+    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（`HEAD` は同じ status・ヘッダを本文なしで返す。対象外パス・メソッドは
     /// 既定 `Handler` へフォールスルー。`crate::plugin::try_intercept` の doc を参照）。**未登録の場合は
     /// feature が有効でも常にフォールスルー**（404）する。API 構造の開示となるため既定非公開
     /// （fail-closed）とし、利用者の明示登録を必須とする（`.claude/rules/security.md` の A01/A05 観点）。
@@ -1207,7 +1207,7 @@ impl Server {
     /// 登録して OpenAPI 配信プラグインを有効化する（`openapi` feature 限定 API）。
     ///
     /// [`Server::openapi`]（フレームワーク固定スキーマ）と異なり、利用者が自前で生成した OpenAPI ドキュメント
-    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET /openapi.json` / `GET /openapi.yaml` として配信する。
+    /// （`utoipa` 由来・他ツール生成いずれも可）を `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` として配信する。
     /// [`OpenApiDoc::from_json`][fandhe_backend_plugin_openapi::OpenApiDoc::from_json] が構築時に JSON 妥当性を
     /// 一度だけ検証済みのため、本メソッドは追加検証を行わない（fail-closed の検証責務は `OpenApiDoc` 側、
     /// `crates/plugin-openapi/src/custom.rs` の doc を参照）。`OpenApiDoc::yaml()` が `None`
@@ -1233,8 +1233,8 @@ impl Server {
         self
     }
 
-    /// `plugin::try_intercept` が参照する、`GET /openapi.json` /
-    /// `GET /openapi.yaml` の配信登録状態（`openapi` feature 限定、
+    /// `plugin::try_intercept` が参照する、`GET` / `HEAD` の
+    /// `/openapi.json` / `/openapi.yaml` の配信登録状態（`openapi` feature 限定、
     /// TASK-2.1 / #256、イシュー #320）。
     #[cfg(feature = "openapi")]
     pub(crate) fn openapi_registration(&self) -> &OpenApiRegistration {
@@ -4233,7 +4233,8 @@ GET /c HTTP/1.1\r\n\r\n",
             })
     }
 
-    /// 2 つの応答を分けて、ステータス・Content-Length・本文を検証する。
+    /// 2 つの応答を分けて、ステータス・Content-Type・Content-Length・本文を検証する。
+    /// `FixedHandler` は Content-Type を付けないので、期待値は「Content-Type なし」。
     fn assert_two_ok_responses(out: &str) {
         let parts: Vec<&str> = out.split("HTTP/1.1 ").filter(|p| !p.is_empty()).collect();
         assert_eq!(parts.len(), 2, "{out:?}");
@@ -4243,6 +4244,10 @@ GET /c HTTP/1.1\r\n\r\n",
             assert!(lines.next().unwrap().starts_with("200"), "{part:?}");
             let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
             assert!(headers.iter().any(|h| h == "content-length: 2"), "{part:?}");
+            assert!(
+                !headers.iter().any(|h| h.starts_with("content-type:")),
+                "{part:?}"
+            );
             assert_eq!(body, "ok", "{part:?}");
         }
     }
