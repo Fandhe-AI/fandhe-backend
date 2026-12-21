@@ -1187,11 +1187,32 @@ def _resolve_arg(arg, src):
     return None
 
 
+_TEST_MOD_RE = re.compile(r"#\[cfg\(test\)\]\s*(?:pub\s+)?mod\s+\w+\s*\{")
+
+
+def non_test_body(src):
+    """`#[cfg(test)] mod xxx { ... }` のブロックだけを取り除く。
+    - それ以外の `#[cfg(test)]`（use・fn など）の後ろは残す。後ろの本番コードの setter を見逃さないため（fail-open を避ける）
+    - 括弧が閉じない mod は末尾まで除く（文字列・コメント内の波括弧は数えない近似。実ファイルは末尾の mod tests だけ）"""
+    out, pos = [], 0
+    while True:
+        m = _TEST_MOD_RE.search(src, pos)
+        if not m:
+            out.append(src[pos:])
+            return "".join(out)
+        out.append(src[pos:m.start()])
+        depth, i = 1, m.end()
+        while i < len(src) and depth:
+            depth += {"{": 1, "}": -1}.get(src[i], 0)
+            i += 1
+        pos = i
+
+
 def limit_setter_calls(src, golden):
     """非テスト部の上限系 setter 呼び出しを全件返す。各件は {method, arg, value, golden_key, golden, ok}。
     - 検出対象は golden 由来・固定集合・包括パターンの和。コメント内の一致も拾う（不一致側＝安全側）。
     - ok は引数を解けて、golden の対応項目（`<name>` か `<name>_ms`）と型まで等しいときだけ True"""
-    body = src.split("#[cfg(test)]")[0]
+    body = non_test_body(src)
     names = KNOWN_LIMIT_SETTERS | golden_setter_names(golden)
     out = []
     for m in METHOD_CALL_RE.finditer(body):
@@ -1209,7 +1230,7 @@ def limit_setter_calls(src, golden):
 def core_bench_limits_status(src, golden, golden_test):
     """core-bench の limits_golden 判定 (status, reason, calls)。
     - matched は、golden テストが pass・`Server::new().handler(BenchHandler)` で始まる Server が 1 個・全ての上限 setter が golden と同じ値のときだけ"""
-    body = src.split("#[cfg(test)]")[0]
+    body = non_test_body(src)
     calls = limit_setter_calls(src, golden)
     why = []
     if golden_test != "pass":
@@ -1501,7 +1522,9 @@ def impl_targets(smeta, bmeta):
         ov = smeta.get("bench_listen_backlog") if n == "fandhe" else None
         if ov is not None and int(ov) != limits.get("listen_backlog"):
             limits = dict(limits, listen_backlog=int(ov))
-            lg = {"status": "mismatched", "reason": "serve 時に BENCH_LISTEN_BACKLOG=%s で上書き（golden の listen_backlog=%r）" % (ov, (b.get("limits") or {}).get("listen_backlog"))}
+            why = "serve 時に BENCH_LISTEN_BACKLOG=%s で上書き（golden の listen_backlog=%r）" % (ov, (b.get("limits") or {}).get("listen_backlog"))
+            prev = lg.get("reason") if lg.get("status") == "mismatched" else None
+            lg = {"status": "mismatched", "reason": "%s; %s" % (why, prev) if prev else why}
         out.append({"name": n, "kind": "fandhe" if (n == "fandhe" or n in S1_IMPLS) else "reference", "version": str(b["version"]),
                     "source": b["source"], "lockfile": {"path": b["lock_path"], "sha256": lock},
                     "build": {"profile": str(bmeta["profile"].get("name", "bench-compare")), "lto": str(bmeta["profile"]["lto"]), "codegen_units": int(bmeta["profile"]["codegen_units"]),

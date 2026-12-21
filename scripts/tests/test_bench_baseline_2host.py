@@ -433,6 +433,29 @@ class CoreBenchLimits(unittest.TestCase):
                 self.assertEqual(run(str(ok), d), 1)
                 self.assertEqual(run(str(Path(d) / "none")), 2)  # 異常は 2（不一致の 1 と区別する）
 
+    def test_cfg_test_non_mod_does_not_hide_later_setters(self):
+        src = "#[cfg(test)]\nuse foo::bar;\nfn main(){ Server::new().handler(H).max_connections(1); }\n#[cfg(test)]\nmod tests { fn t(){ x.max_connections(2); } }\n"
+        calls = b.limit_setter_calls(src, self.GOLDEN)
+        self.assertEqual([(c["method"], c["value"]) for c in calls], [("max_connections", 1)])
+        self.assertFalse(calls[0]["ok"])
+
+    def test_setter_check_symlinks(self):
+        import tempfile
+        run = lambda *p: b.cmd_setter_check(type("A", (), {"golden": str(ROOT / "crates/core/tests/golden/limits.golden"), "paths": list(p)}))
+        with tempfile.TemporaryDirectory() as d:
+            real = Path(d) / "real.rs"
+            real.write_text("fn main(){}", encoding="utf-8")
+            link = Path(d) / "link.rs"
+            link.symlink_to(real)
+            sub = Path(d) / "dir"
+            sub.mkdir()
+            (Path(d) / "elsewhere.rs").write_text(self.mutate(".unwrap_or(1024)", ".unwrap_or(1)"), encoding="utf-8")
+            (sub / "ok.rs").write_text("fn main(){}", encoding="utf-8")
+            (sub / "bad_link.rs").symlink_to(Path(d) / "elsewhere.rs")
+            with self.assertRaises(b.Fail):
+                run(str(link))
+            self.assertEqual(run(str(sub)), 0)  # 配下の symlink は飛ばす
+
     def test_listen_backlog_override_is_recorded_in_targets(self):
         def targets(ov):
             smeta = {"impls": ["fandhe"], "parity": {}, **({"bench_listen_backlog": ov} if ov else {})}
@@ -444,6 +467,10 @@ class CoreBenchLimits(unittest.TestCase):
         t = targets("128")
         self.assertEqual((t["limits_golden"]["status"], t["limits"]["listen_backlog"]), ("mismatched", 128))
         self.assertIn("BENCH_LISTEN_BACKLOG", t["limits_golden"]["reason"])
+        smeta = {"impls": ["fandhe"], "parity": {}, "bench_listen_backlog": "128"}
+        bmeta = {"profile": {"name": "r", "lto": "fat", "codegen_units": 1, "opt_level": "3", "panic": "abort"},
+                 "impls": {"fandhe": {"version": "1", "source": "s", "lock_path": "l", "lock_sha256": "x", "limits": dict(self.GOLDEN), "limits_golden": {"status": "mismatched", "reason": "元の理由"}}}}
+        self.assertIn("元の理由", b.impl_targets(smeta, bmeta)[0]["limits_golden"]["reason"])
 
 
 class mock_stderr:

@@ -5,7 +5,7 @@
 #           build-arms.sh list
 # - 腕の定義は arms.tsv。BASE は ../derived-flags/BASE。パッチは BASE の crates/ にだけ当てる（実リポジトリは変更しない）
 # - 全腕を同じ絶対パス（DIR/work）で作り直し、target も木の中に置く（配置差・古い成果物の流用を避ける）
-# - 腕の検査: AC18（extension_matrix 4 構成）・limits_golden・設定の setter 不在・--print-limits の一致
+# - 腕の検査: AC18（extension_matrix 4 構成）・limits_golden・golden と違う値の上限 setter が無いこと（setter-check）・--print-limits の一致
 # - 終了コード: 0 成功 / 1 検査・ビルド失敗 / 2 使い方・前提の誤り
 set -euo pipefail
 
