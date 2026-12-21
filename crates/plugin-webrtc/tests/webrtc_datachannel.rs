@@ -374,6 +374,7 @@ async fn send_buffer_limit_applies_backpressure_without_disconnecting() {
         while expected < BP_MESSAGES {
             match dc.poll().await {
                 Some(DataChannelEvent::OnMessage(msg)) => {
+                    assert!(!msg.is_string, "バイナリはバイナリのまま返る");
                     assert_eq!(msg.data.len(), BP_MESSAGE_SIZE);
                     let seq = u64::from_be_bytes(msg.data[..8].try_into().unwrap());
                     assert_eq!(seq, expected, "欠落・重複・順序入れ替えを検出");
@@ -449,7 +450,9 @@ async fn echoes(dc: &Arc<dyn DataChannel>, text: &str, wait: Duration) -> bool {
     tokio::time::timeout(wait, async {
         while let Some(event) = dc.poll().await {
             match event {
-                DataChannelEvent::OnMessage(msg) => return msg.data[..] == *text.as_bytes(),
+                DataChannelEvent::OnMessage(msg) => {
+                    return msg.is_string && msg.data[..] == *text.as_bytes();
+                }
                 DataChannelEvent::OnClose => return false,
                 _ => {}
             }
@@ -494,6 +497,42 @@ async fn data_channel_limit_closes_excess_channels_but_keeps_connection() {
         RTCPeerConnectionState::Connected,
         "接続は切らない"
     );
+    let _ = client.pc.close().await;
+}
+
+/// 受け取った種類（テキスト／バイナリ）のまま返る。
+#[tokio::test]
+async fn echo_preserves_message_kind() {
+    let (client, dc) = establish(WebRtcConfig::new()).await;
+    let text = |t: &str| (true, t.as_bytes().to_vec());
+    let cases = [
+        text("hello-text"),
+        (false, b"\x00\x01binary".to_vec()),
+        text(""),
+        (false, Vec::new()),
+    ];
+    for (is_string, body) in cases {
+        if is_string {
+            dc.send_text(std::str::from_utf8(&body).unwrap())
+                .await
+                .unwrap();
+        } else {
+            dc.send(BytesMut::from(&body[..])).await.unwrap();
+        }
+        let msg = tokio::time::timeout(ECHO_WAIT, async {
+            while let Some(event) = dc.poll().await {
+                if let DataChannelEvent::OnMessage(msg) = event {
+                    return Some(msg);
+                }
+            }
+            None
+        })
+        .await
+        .expect("エコーが時間内に返らない")
+        .expect("チャネルが閉じた");
+        assert_eq!(msg.is_string, is_string, "種類が保たれる");
+        assert_eq!(msg.data[..], body[..], "中身が一致する");
+    }
     let _ = client.pc.close().await;
 }
 
