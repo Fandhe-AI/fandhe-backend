@@ -92,9 +92,31 @@ async fn upgrade(inner: DuplexStream, version: &str, reject: bool) -> Result<(),
     handle_upgrade_with_peer_addr(stream, &head, Vec::new(), &config, cancel, None).await
 }
 
+/// `Date` の行があればそれだけを取り除く。
+fn without_date(text: &str) -> String {
+    match text.find("\r\nDate: ") {
+        Some(i) => {
+            let start = i + 2;
+            let end = start + text[start..].find("\r\n").unwrap() + 2;
+            format!("{}{}", &text[..start], &text[end..])
+        }
+        None => text.to_string(),
+    }
+}
+
+/// [`CASES`] と同じ順の、`Date` を除いた応答。
+const WANTED: [&str; 4] = [
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+     Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+    "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\
+     Content-Length: 0\r\n\r\n",
+    "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+];
+
 #[tokio::test(start_paused = true)]
 async fn handshake_response_arrives_without_further_writes() {
-    for (status, version, reject) in CASES {
+    for ((status, version, reject), want) in CASES.into_iter().zip(WANTED) {
         let (near, mut far) = tokio::io::duplex(4096);
         let client = async move {
             let mut got = Vec::new();
@@ -105,10 +127,18 @@ async fn handshake_response_arrives_without_further_writes() {
                     other => panic!("{status}: 応答が届かない: {other:?}"),
                 }
             }
+            if status != "101" {
+                // 拒否は接続が閉じるまで読み、本文が無いことを確かめる。101 の後はフレームなので読まない。
+                let mut rest = Vec::new();
+                far.read_to_end(&mut rest).await.unwrap();
+                assert!(rest.is_empty(), "{status}: {rest:?}");
+            }
             String::from_utf8(got).unwrap()
         };
         let (_, got) = tokio::join!(upgrade(near, version, reject), client);
-        assert!(got.starts_with(&format!("HTTP/1.1 {status} ")), "{got}");
+        assert_eq!(without_date(&got), want, "{status}");
+        // 101 以外は 3xx〜5xx なので `Date` を付ける。
+        assert_eq!(got.contains("\r\nDate: "), status != "101", "{status}");
     }
 }
 
