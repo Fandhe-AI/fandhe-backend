@@ -281,7 +281,8 @@ class Slices(unittest.TestCase):
         for mutate, what in ((lambda c, s: c[1]["args"].update(duration_s=30), "args"), (lambda c, s: c[1]["args"].update(runs=5), "args"),
                              (lambda c, s: c[1].update(commit="b" * 40), "commit"), (lambda c, s: c[1].update(machine_type="c4-standard-8"), "machine_type"),
                              (lambda c, s: s[1].update(cpus="3,4"), "cpus"), (lambda c, s: s[1].update(nproc=4), "nproc"),
-                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base")):
+                             (lambda c, s: c[1].update(dirty=True), "dirty"), (lambda c, s: s[1].update(port_base=3300), "port_base"),
+                             (lambda c, s: s[1].update(bench_listen_backlog="128"), "bench_listen_backlog")):
             c, s = slice_metas()
             mutate(c, s)
             with self.assertRaises(b.Fail, msg=what) as cm:

@@ -1580,7 +1580,7 @@ def check_slices(cmetas, smetas):
     for key in ("commit", "dirty", "nproc", "machine_type", "oha_version"):
         same(cmetas, lambda m, k=key: m.get(k), "client の %s" % key)
     same(cmetas, lambda m: {k: v for k, v in (m.get("args") or {}).items() if k != "impls"}, "client の計測条件（args）")
-    for key in ("nproc", "machine_type", "cpus", "port_base", "impls", "lscpu_topology"):
+    for key in ("nproc", "machine_type", "cpus", "port_base", "impls", "lscpu_topology", "bench_listen_backlog"):
         same(smetas, lambda m, k=key: m.get(k), "server の %s" % key)
     seen = {}
     for i, m in enumerate(cmetas):
