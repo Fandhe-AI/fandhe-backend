@@ -182,7 +182,7 @@ Fandhe-AI/local-llm-server がこの挙動（drain 開始後も idle keep-alive 
   強制クローズが優先し、処理途中でも abort されうる。grace 期限内に完了
   した場合、応答に `Connection: close` が付与されて以降その接続では次の
   リクエストを受け付けない（接続あたり drain 後に処理する後続リクエストは
-  最大 1 件）。`read_timeout` / `max_connection_lifetime` /
+  最大 1 件）。`read_timeout` / `body_read_timeout` / `max_connection_lifetime` /
   `max_requests_per_connection` / `RequestGate` 拒否等の既存上限は drain 中も
   従来どおり適用される
 - (c) Upgrade リクエストは 7.1 節のとおり 503 で拒否される（(b) の例外）

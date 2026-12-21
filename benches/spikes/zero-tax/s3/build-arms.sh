@@ -5,7 +5,7 @@
 #           build-arms.sh list
 # - 腕の定義は arms.tsv。BASE は ../derived-flags/BASE。パッチは BASE の crates/ にだけ当てる（実リポジトリは変更しない）
 # - 全腕を同じ絶対パス（DIR/work）で作り直し、target も木の中に置く（配置差・古い成果物の流用を避ける）
-# - 腕の検査: AC18（extension_matrix 4 構成）・limits_golden・設定の setter 不在・--print-limits の一致
+# - 腕の検査: AC18（extension_matrix 4 構成）・limits_golden・golden と違う値の上限 setter が無いこと（setter-check）・--print-limits の一致
 # - 終了コード: 0 成功 / 1 検査・ビルド失敗 / 2 使い方・前提の誤り
 set -euo pipefail
 
@@ -18,7 +18,6 @@ source "${HERE}/../../../lib/safe-out.sh"
 # shellcheck source=lock-check.sh
 source "${HERE}/lock-check.sh"
 PKG=(-p fandhe-backend-core)
-SETTER_RE='\.(max_connections|max_connection_lifetime|max_requests_per_connection|max_body_bytes|read_timeout|write_timeout|keep_alive|shutdown_grace_period|rebind_backlog_drain_limit|streaming_channel_capacity)\('
 
 die() { echo "build-arms.sh: $1" >&2; exit "${2:-2}"; }
 # 書き込み対象（ファイル・ディレクトリ）の経路に symlink が無いことを確かめる。書き込みの直前に必ず通す。
@@ -168,10 +167,14 @@ stage_test() { # <arm>
         if in_tree cargo test --locked "${PKG[@]}" --features "${f}" --test extension_matrix; then cfgs+=("pass:${f:-none}"); else cfgs+=("fail:${f:-none}"); st=fail; fi
     done
     merge_frag "${arm}" '.ac18 = {status: $s, configs: $c}' --arg s "${st}" --argjson c "$(printf '%s\n' "${cfgs[@]}" | jq -R . | jq -s .)"
-    # 設定ダンプ: golden テスト・setter 不在・--print-limits の一致を合わせて matched とする。
+    # 設定ダンプ: golden テスト・setter（golden と違う値の呼び出しが無い）・--print-limits の一致を合わせて matched とする。
     local golden="${WORK}/crates/core/tests/golden/limits.golden" gt=pass setter=none pl=matched
     in_tree cargo test --locked "${PKG[@]}" --test limits_golden || gt=fail
-    if grep -rEn "${SETTER_RE}" "${WORK}/crates/core/examples/core-bench.rs" "${WORK}/benches/reject/src" >/dev/null 2>&1; then setter=found; fi
+    # 上限 setter の判定はハーネス側（setter-check）に一本化する。検査する木の golden を基準にし、0=無し/既定値、1=不一致あり、他=異常。
+    local src_rc=0
+    python3 -I "${REPO}/benches/lib/baseline_2host.py" setter-check --golden "${golden}" \
+        "${WORK}/crates/core/examples/core-bench.rs" "${WORK}/benches/reject/src" || src_rc=$?
+    case "${src_rc}" in 0) ;; 1) setter=found ;; *) die "setter-check が異常終了（rc=${src_rc}）" ;; esac
     local bin="${OUT}/bin/${arm}/reject-server" out
     if [ -x "${bin}" ] && out="$("${bin}" --print-limits 2>/dev/null)"; then
         for k in max_body_bytes max_header_bytes max_header_count; do

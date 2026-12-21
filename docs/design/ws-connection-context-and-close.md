@@ -315,7 +315,7 @@ Debug` と同一のログ・診断への機密混入防止方針）。
 
 | session.rs の分岐（行番号） | `CloseReason` |
 |---|---|
-| `Message::Close(_) => break;`（294-296 行） | `ClientClose` |
+| `Message::Close(_) => break;`（294-296 行）。応答の Close は tungstenite が用意済みで、`flush_close_reply` で送り終えてから抜ける。その間はアイドル期限（とコアのキャンセル）を判定しない。上限は `close_grace`（`WsSender::close` 要求済みなら要求からの `close_grace`）で、`send_timeout`・`pong_timeout` は使わない（Pong の送信とは異なる）。期限を過ぎても `ClientClose` のまま。19 節参照 | `ClientClose` |
 | `InboundEvent::Message(None) => break;`（250 行、EOF） | `Eof` |
 | `InboundEvent::Timer(TimerKind::Idle) => { ...; return close_normally(...); }`（235-238 行）。期限を判定するのは受信待ちの間だけで、送信（Pong・Reply・outbound push）の書き込みを待つ間は判定しない。その間の上限は `send_timeout`（`with_ping_interval` 設定時は `pong_timeout`）で、下の `PongTimeout`・`SendTimeout` の行が対象になる | `IdleTimeout` |
 | `race_cancel` が `None` → `handle_cancellation`（215 行・229 行: 受信ループ先頭、outbound 有無で分岐する 2 箇所／244 行: `InboundEvent::Outbound` 分岐内の `ws.send` 送出中／264 行・283 行: `on_message` 実行中（Text/Binary 各分岐）／269-271 行・288-290 行: `apply_outcome` が返した `SessionFlow::Cancelled` を受けて Text/Binary 各分岐から再度 `handle_cancellation` へ分岐） | `Cancelled` |
@@ -1429,6 +1429,7 @@ security.md`）で除外する。`conn_context_debug_redacts_request_info` テ�
 
 ### 決めたこと
 
+- **0 は構築時に `SendTimeoutError::Zero` で拒否する**（#1454、`with_ping_interval` と同じ fail-closed 方針）。
 - **上限は、書き込みが最初に待ちに入ってから、1 回の送信の全体が終わるまでで測る。** 13 節の `pong_timeout` と測り方をそろえ、相手の読む速さによらず同じ時間で
   終わるようにする。大きなメッセージを遅い回線へ送る利用者は上限を延ばす（doc に目安を書いた）。
 - **既定値は 120 秒。** 1 MiB（既定の `max_message_size`。Echo が返す最大）の送信は、送信バッファが先行する送信で

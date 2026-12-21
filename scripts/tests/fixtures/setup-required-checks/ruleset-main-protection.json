@@ -101,6 +101,10 @@
             "integration_id": 15368
           },
           {
+            "context": "テンプレートと examples の検証（リポジトリ内のクレート）",
+            "integration_id": 15368
+          },
+          {
             "context": "docs サイトのビルド検証（生成・リンク検査）",
             "integration_id": 15368
           },

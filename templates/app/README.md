@@ -1,6 +1,6 @@
 # fandhe-backend-template-app
 
-`fandhe-backend` の feature 一式（`cors` / `compression` / `static` / `openapi`）を
+`fandhe-backend` の feature 一式（`cors` / `compression` / `openapi`）を
 組み合わせた ToDo API テンプレート。CRUD 本体は
 `crates/core/examples/todo_async.rs` を土台にし、実運用アプリで複数 feature を
 同時配線する際の雛形として `templates/app/` に独立させている
@@ -11,7 +11,7 @@
 - `route_async` / `route_param_async` による ToDo CRUD（`Arc<RwLock<...>>` 共有状態）
 - CORS の 2 層配線（`Router::options_fallback` + `Server::cors`）
 - gzip レスポンス圧縮（`Server::compression`）
-- 静的ファイル配信（`Server::static_files`、`static/index.html` の素の HTML+JS UI）
+- `static/index.html`（素の HTML+JS UI）の配信。起動時に読み込み、`GET /index.html` の完全一致だけで返す
 - OpenAPI スキーマ配信（`Server::openapi_with`、手書き `openapi.json`）
 - 404 fallback（`Router::fallback`、JSON エラーボディ）
 - graceful shutdown（`BoundServer::run_until` + `Server::shutdown_grace_period`）
@@ -25,6 +25,43 @@ cargo run
 
 既定で `127.0.0.1:3000` に bind する（`PORT` 環境変数で上書き可能）。
 ブラウザで <http://127.0.0.1:3000/index.html> を開くと ToDo UI が表示される。
+
+## 環境変数
+
+| 変数 | 既定 | 説明 |
+|------|------|------|
+| `PORT` | `3000` | 待ち受けポート（`0` で空きポート。実アドレスは起動時の標準出力に出る） |
+| `STATIC_DIR` | クレートの `static/` | 静的ファイルのディレクトリ。空文字は未設定と同じ。指定先に `index.html` が必要 |
+
+`STATIC_DIR` に広いディレクトリを指しても、配信されるのは `/index.html` だけ（`/index.html/<パス>` は 404）。
+`index.html` を読めないときは変数名とパスを含むエラーで起動を止める。
+
+## 配布する（バイナリを移す）
+
+`cargo build --release` で作ったバイナリと `static/` を配置先へコピーし、`STATIC_DIR` で指す。
+
+```bash
+STATIC_DIR=/path/to/static ./fandhe-backend-template-app
+```
+
+`openapi.json` はバイナリに埋め込まれており、コピーは要らない。
+
+## 停止
+
+SIGTERM と SIGINT（Windows は Ctrl-C）で新しい接続の受け付けを止め、処理中の要求を最大 10 秒
+（`shutdown_grace_period`）待って終了する。超えた接続は閉じる。10 秒で SIGKILL を送る環境では、
+`shutdown_grace_period` をそれより短くする。詳細は
+[graceful shutdown のガイド](https://fandhe-ai.github.io/fandhe-backend/guides/graceful-shutdown/) を参照。
+
+## 依存の検査
+
+`deny.toml` は [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) の設定例（脆弱性・
+ライセンスの許可リスト・未知のレジストリと git 依存の拒否）。依存を足したら見直す。
+
+```bash
+cargo install --locked cargo-deny
+cargo deny check
+```
 
 ## リリースビルド
 
@@ -77,18 +114,13 @@ curl -si -X OPTIONS http://127.0.0.1:3000/todos \
   -H 'Access-Control-Request-Method: POST'
 ```
 
-## 静的ファイル配信の mount について
+## index.html の配信について
 
-`Server::static_files` の mount は `"/"` ではなく `"/index.html"`（配信対象
-ファイルそのもののパス）にしている。`try_intercept`（静的配信を含むパス
-インターセプト型プラグイン）は `Router` のディスパッチより先に評価される
-ため、mount `"/"` はすべての `GET` パスに一致し、`GET /todos` 等の CRUD API
-を静的配信が横取りしてしまう（`crates/plugin-static/src/lib.rs` の
-`strip_mount` doc を参照）。本テンプレートは配信対象が `index.html` 1
-ファイルのみのため、mount をファイルパスそのものにすることで CRUD API と
-競合させずに済ませている。複数の静的アセットを配信する場合は
-`crates/core/examples/static_demo.rs` のようにプレフィックス（例
-`"/static"`）を mount にすること。
+`Server::static_files` の mount はプレフィックス照合のため、`/index.html/<相対パス>` で
+`STATIC_DIR` 配下の他のファイルまで配信してしまう。本テンプレートは `index.html` を起動時に
+読み込み、通常のルート（`GET /index.html`、完全一致）で返す。複数の静的アセットを配信する場合は
+`crates/core/examples/static_demo.rs` のようにプレフィックス（例 `"/static"`）を mount にし、
+公開してよいファイルだけを置いたディレクトリを指すこと。
 
 ## 完了条件チェック
 
@@ -96,4 +128,5 @@ curl -si -X OPTIONS http://127.0.0.1:3000/todos \
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo deny check   # 任意（cargo-deny が入っている場合）
 ```
