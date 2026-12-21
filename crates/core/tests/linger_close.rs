@@ -191,7 +191,7 @@ async fn peer_that_never_stops_sending_is_closed_at_the_time_limit() {
     let elapsed = tokio::task::spawn_blocking(move || {
         let mut stream = connect(addr);
         stream
-            .write_all(b"POST / HTTP/1.1\r\nContent-Length: 1099511627776\r\n\r\n")
+            .write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1099511627776\r\n\r\n")
             .unwrap();
         let started = Instant::now();
         let piece = vec![b'x'; 16 * 1024];

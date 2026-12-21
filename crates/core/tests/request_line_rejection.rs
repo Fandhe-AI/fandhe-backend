@@ -61,9 +61,17 @@ fn assert_empty_response(raw: &str, status_line: &str) {
 #[tokio::test]
 async fn fragment_in_target_is_rejected_with_400() {
     let server = Server::new().handler(Ok200);
-    let r = roundtrip(&server, b"POST /#a HTTP/1.1\r\nContent-Length: 0\r\n\r\n").await;
+    let r = roundtrip(
+        &server,
+        b"POST /#a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n",
+    )
+    .await;
     assert_empty_response(&r, "HTTP/1.1 400 Bad Request");
-    let ok = roundtrip(&server, b"GET /a%23b HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let ok = roundtrip(
+        &server,
+        b"GET /a%23b HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     assert_empty_response(&ok, "HTTP/1.1 200 OK");
 }
 

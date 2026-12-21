@@ -24,7 +24,7 @@ static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 /// `n` 本のヘッダを持つリクエストヘッドのバイト列を組み立てる。
 fn build_request(n: usize) -> Vec<u8> {
-    let mut buf = b"GET /path HTTP/1.1\r\n".to_vec();
+    let mut buf = b"GET /path HTTP/1.1\r\nHost: h\r\n".to_vec();
     for i in 0..n {
         buf.extend_from_slice(format!("X-Header-{i}: value-{i}\r\n").as_bytes());
     }

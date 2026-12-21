@@ -165,7 +165,8 @@ impl Fixture {
 
     /// [`Self::check`] と同じ。`next` は、次の応答にだけ現れるヘッダ行。
     async fn check_with_next(&self, request: &str, head: &str, reported: &[u16], next: &str) {
-        let raw = format!("{request}\r\n\r\nGET /ok HTTP/1.1\r\nConnection: close\r\n\r\n");
+        let raw =
+            format!("{request}\r\n\r\nGET /ok HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
         assert_eq!(
             roundtrip(&self.server, &raw, 2).await,
             format!(
@@ -217,7 +218,7 @@ async fn handler_interceptor_and_gate_responses_outside_200_to_999_become_a_bare
     for path in ["/handler", "/intercept", "/gate"] {
         for status in [0, 99, 100, 101, 199, 1000, u16::MAX] {
             for method in ["GET", "HEAD"] {
-                let request = format!("{method} {path}/{status} HTTP/1.1");
+                let request = format!("{method} {path}/{status} HTTP/1.1\r\nHost: h");
                 Fixture::new().check(&request, REPLACED, &[status]).await;
             }
         }
@@ -227,15 +228,19 @@ async fn handler_interceptor_and_gate_responses_outside_200_to_999_become_a_bare
 #[tokio::test]
 async fn map_response_result_is_checked_not_its_input() {
     let f = Fixture::new();
-    f.check("GET /ok HTTP/1.1\r\nX-Map: 101", REPLACED, &[101])
-        .await;
+    f.check(
+        "GET /ok HTTP/1.1\r\nHost: h\r\nX-Map: 101",
+        REPLACED,
+        &[101],
+    )
+    .await;
 
     // 1xx を 200 以上へ直した場合は変えず、報告もしない。
     let f = Fixture::new();
     assert_eq!(
         roundtrip(
             &f.server,
-            "GET /handler/101 HTTP/1.1\r\nX-Map: 200\r\nConnection: close\r\n\r\n",
+            "GET /handler/101 HTTP/1.1\r\nHost: h\r\nX-Map: 200\r\nConnection: close\r\n\r\n",
             1
         )
         .await,
@@ -250,7 +255,7 @@ async fn map_response_result_is_checked_not_its_input() {
 async fn replaced_response_honors_connection_close() {
     for path in ["/handler/101", "/intercept/101", "/gate/101", "/stream/101"] {
         let f = Fixture::new();
-        let request = format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
         assert_eq!(
             roundtrip(&f.server, &request, 1).await,
             format!("{REPLACED}Connection: close\r\n\r\n"),
@@ -265,15 +270,19 @@ async fn streaming_outside_200_to_999_becomes_a_complete_500_and_closes_the_prod
     for status in [0, 100, 101, 199, 1000] {
         for method in ["GET", "HEAD"] {
             let f = Fixture::new();
-            let request = format!("{method} /stream/{status} HTTP/1.1");
+            let request = format!("{method} /stream/{status} HTTP/1.1\r\nHost: h");
             f.check(&request, REPLACED, &[status]).await;
             f.assert_producer_closed().await;
         }
     }
     // `map_response` が 200 のヘッドを 1xx に変えた場合。
     let f = Fixture::new();
-    f.check("GET /stream/200 HTTP/1.1\r\nX-Map: 101", REPLACED, &[101])
-        .await;
+    f.check(
+        "GET /stream/200 HTTP/1.1\r\nHost: h\r\nX-Map: 101",
+        REPLACED,
+        &[101],
+    )
+    .await;
     f.assert_producer_closed().await;
 }
 
@@ -284,7 +293,7 @@ async fn status_999_is_sent_as_is() {
     assert_eq!(
         roundtrip(
             &f.server,
-            "GET /handler/999 HTTP/1.1\r\nConnection: close\r\n\r\n",
+            "GET /handler/999 HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
             1
         )
         .await,
@@ -310,7 +319,7 @@ async fn http10_streaming_below_200_becomes_a_500_and_closes() {
 #[tokio::test]
 async fn expect_100_continue_still_gets_only_the_final_response() {
     let f = Fixture::new();
-    let request = "POST /ok HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\
+    let request = "POST /ok HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\
                    Connection: close\r\n\r\nhi";
     assert_eq!(
         roundtrip(&f.server, request, 1).await,
@@ -339,7 +348,7 @@ async fn replaced_response_keeps_cors_headers_on_finalized_paths() {
             .build()
             .unwrap();
         f.server = f.server.cors(cors);
-        let request = format!("GET {path} HTTP/1.1\r\nOrigin: https://app.example");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example");
         // 次の要求は `Origin` を持たないが、許可リスト方式なので `Vary` は付く。
         f.check_with_next(&request, want, &[101], "Vary: Origin\r\n")
             .await;
@@ -358,7 +367,7 @@ async fn replaced_response_is_not_compressed() {
             .compress_streaming(true)
             .build();
         f.server = f.server.compression(compression);
-        let request = format!("GET {path} HTTP/1.1\r\nAccept-Encoding: gzip");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip");
         f.check(&request, REPLACED, &[101]).await;
     }
 }
@@ -370,7 +379,7 @@ async fn replaced_response_is_not_compressed() {
 async fn websocket_rejection_below_200_becomes_500_and_accept_keeps_101() {
     use fandhe_backend_plugin_websocket::{WebSocketConfig, WsHandshakeContext};
 
-    let handshake = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+    let handshake = "GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
                      Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
     // マスクのないフレームはプロトコル違反で、セッションが `Err` で終わる。
     let unmasked_frame = format!("{handshake}\u{1}\u{1}x");

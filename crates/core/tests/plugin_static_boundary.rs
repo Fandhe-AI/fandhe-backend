@@ -93,7 +93,7 @@ async fn registered_static_serves_file_and_bypasses_default_handler() {
         .unwrap();
     let server = Server::new().handler(NotCalledHandler).static_files(config);
 
-    let request = b"GET /static/app.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/app.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -120,7 +120,7 @@ async fn registered_static_serves_directory_index_with_trailing_slash() {
         .unwrap();
     let server = Server::new().handler(NotCalledHandler).static_files(config);
 
-    let request = b"GET /static/docs/ HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/docs/ HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -137,7 +137,7 @@ async fn registered_static_traversal_attempt_returns_404() {
         .unwrap();
     let server = Server::new().handler(NotCalledHandler).static_files(config);
 
-    let request = b"GET /static/../Cargo.toml HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/../Cargo.toml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -151,7 +151,7 @@ async fn unregistered_static_falls_through_to_default_handler() {
     // （`crates/core/src/plugin.rs` の doc を参照）。
     let server = Server::new();
 
-    let request = b"GET /static/app.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/app.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -166,7 +166,7 @@ async fn wrong_method_falls_through_to_default_handler() {
         .unwrap();
     let server = Server::new().handler(FixedOkHandler).static_files(config);
 
-    let request = b"POST /static/app.js HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let request = b"POST /static/app.js HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     // POST はインターセプト対象外のため、既定 Handler（FixedOkHandler）が応答する。
@@ -185,7 +185,7 @@ async fn unrelated_path_falls_through_to_default_handler() {
 
     let response = roundtrip(
         &server,
-        b"GET /api/todos HTTP/1.1\r\nConnection: close\r\n\r\n",
+        b"GET /api/todos HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
     )
     .await;
     let response = String::from_utf8_lossy(&response);
@@ -207,7 +207,7 @@ async fn config_built_via_core_reexport_serves_file() {
             .unwrap();
     let server = Server::new().handler(NotCalledHandler).static_files(config);
 
-    let request = b"GET /static/app.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/app.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -248,7 +248,7 @@ async fn interceptor_intercept_takes_priority_over_static_mount() {
         .handler(NotCalledHandler)
         .static_files(config);
 
-    let request = b"GET /static/ HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/ HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -291,7 +291,7 @@ async fn interceptor_map_response_rewrites_static_404_body() {
 
     // 存在しないファイルを要求 → plugin-static が一律 404 を返す
     // （`crates/plugin-static` の doc「未検出・検証失敗・サイズ超過は一律 404」）。
-    let request = b"GET /static/missing.js HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /static/missing.js HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
 
@@ -314,7 +314,7 @@ async fn root_mount_without_fallthrough_shadows_default_handler_with_404() {
     let config = StaticFilesConfig::builder("/", dir.path()).build().unwrap();
     let server = Server::new().handler(FixedOkHandler).static_files(config);
 
-    let request = b"GET /healthz HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /healthz HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -330,7 +330,7 @@ async fn root_mount_with_fallthrough_serves_static_file() {
         .unwrap();
     let server = Server::new().handler(FixedOkHandler).static_files(config);
 
-    let request = b"GET /index.html HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /index.html HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -350,7 +350,7 @@ async fn root_mount_with_fallthrough_reaches_default_handler_on_miss() {
         .unwrap();
     let server = Server::new().handler(FixedOkHandler).static_files(config);
 
-    let request = b"GET /healthz HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /healthz HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     let response = String::from_utf8_lossy(&response);
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
