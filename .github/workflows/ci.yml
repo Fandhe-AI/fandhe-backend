@@ -441,6 +441,7 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: stable
+          components: rustfmt
 
       # ビルドキャッシュ（clippy ジョブと同一設計、job family prefix のみ doc- に変更）。
       - name: Cache cargo registry and target

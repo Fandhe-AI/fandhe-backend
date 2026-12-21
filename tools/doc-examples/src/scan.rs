@@ -225,7 +225,7 @@ mod tests {
     const CHECK: Plan = Plan::Check(Wrap::FN);
 
     #[test]
-    fn 正しい登録は通る() {
+    fn valid_registration_passes() {
         let text = "# t\n```rust,no_run\nlet a = 1;\n```\n\n```rust,ignore\nfoo();\n```\n";
         let entries = [
             entry("let a = 1;", CHECK),
@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn 未登録の例を検出する() {
+    fn detects_unregistered_example() {
         let text = "```rust\nlet a = 1;\n```\n```rust\nlet b = 2;\n```\n";
         let errors = run(text, &[entry("let a = 1;", CHECK)]);
         assert!(
@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn 文書にない登録を検出する() {
+    fn detects_entry_missing_in_doc() {
         let text = "```rust\nlet a = 1;\n```\n";
         let entries = [entry("let a = 1;", CHECK), entry("let b = 2;", CHECK)];
         let errors = run(text, &entries);
@@ -256,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn 先頭行のずれを検出する() {
+    fn detects_line_offset() {
         let text = "```rust\nlet z = 0;\n```\n```rust\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", CHECK)]);
         assert!(
@@ -267,35 +267,35 @@ mod tests {
     }
 
     #[test]
-    fn 検査対象のignoreを検出する() {
+    fn detects_ignore_on_checked_example() {
         let text = "```rust,ignore\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", CHECK)]);
         assert!(errors.iter().any(|e| e.contains("rust,ignore")));
     }
 
     #[test]
-    fn 除外なのにignoreでない例を検出する() {
+    fn detects_skip_without_ignore() {
         let text = "```rust\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", Plan::Skip { reason: "理由" })]);
         assert!(errors.iter().any(|e| e.contains("ではありません")));
     }
 
     #[test]
-    fn 空の除外理由を検出する() {
+    fn detects_empty_skip_reason() {
         let text = "```rust,ignore\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", Plan::Skip { reason: " " })]);
         assert!(errors.iter().any(|e| e.contains("理由が空")));
     }
 
     #[test]
-    fn 言語名のないfenceを検出する() {
+    fn detects_fence_without_lang() {
         let mut errors = Vec::new();
         scan("a.md", "```\nfoo\n```\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("言語名のない")));
     }
 
     #[test]
-    fn チルダfenceを検出する() {
+    fn detects_tilde_fence() {
         let mut errors = Vec::new();
         scan("a.md", "~~~rust\nfoo\n~~~\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("~~~")));
@@ -311,14 +311,14 @@ mod tests {
     }
 
     #[test]
-    fn 引用ブロック内のfenceを検出する() {
+    fn detects_fence_in_blockquote() {
         let mut errors = Vec::new();
         scan("a.md", "> ```rust\n> foo\n> ```\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("引用ブロック")));
     }
 
     #[test]
-    fn 未知の属性を検出する() {
+    fn detects_unknown_attr() {
         let mut errors = Vec::new();
         scan("a.md", "```rust,should_panic\nfoo\n```\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("未対応")));
@@ -333,21 +333,21 @@ mod tests {
     }
 
     #[test]
-    fn 閉じていないfenceを検出する() {
+    fn detects_unclosed_fence() {
         let mut errors = Vec::new();
         scan("a.md", "```rust\nfoo\n", &mut errors);
         assert!(errors.iter().any(|e| e.contains("閉じていない")));
     }
 
     #[test]
-    fn 連結の先頭は検査対象が要る() {
+    fn join_head_must_be_checked() {
         let text = "```rust\nlet a = 1;\n```\n";
         let errors = run(text, &[entry("let a = 1;", Plan::Join)]);
         assert!(errors.iter().any(|e| e.contains("連結")));
     }
 
     #[test]
-    fn 連結の例は直前と同じ属性が要る() {
+    fn join_requires_same_attr() {
         let text = "```rust\nlet a = 1;\n```\n```rust,no_run\nlet b = 2;\n```\n";
         let entries = [entry("let a = 1;", CHECK), entry("let b = 2;", Plan::Join)];
         let errors = run(text, &entries);
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn 字下げした入れ子のfenceを数える() {
+    fn counts_indented_nested_fence() {
         let text = "- 項目\n\n  ```rust\n  let a = 1;\n  ```\n";
         let mut errors = Vec::new();
         let fences = scan("a.md", text, &mut errors);

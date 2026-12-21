@@ -31,18 +31,30 @@ struct Unit<'a> {
     parts: Vec<(usize, &'a str)>,
 }
 
-fn collect_md(root: &Path, rel: &str, out: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(root.join(rel)) else {
-        return;
+fn collect_md(root: &Path, rel: &str, out: &mut Vec<String>, errors: &mut Vec<String>) {
+    let dir = root.join(rel);
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            errors.push(format!("{rel}: ディレクトリの読み取りに失敗しました: {e}"));
+            return;
+        }
     };
-    let mut names: Vec<_> = rd.filter_map(Result::ok).collect();
+    let mut names = Vec::new();
+    for ent in rd {
+        match ent {
+            Ok(ent) => names.push(ent),
+            Err(e) => errors.push(format!("{rel}: エントリの読み取りに失敗しました: {e}")),
+        }
+    }
     names.sort_by_key(|e| e.file_name());
     for ent in names {
         let name = ent.file_name().to_string_lossy().into_owned();
         let child = format!("{rel}/{name}");
         let path: PathBuf = ent.path();
         if path.is_dir() {
-            collect_md(root, &child, out);
+            collect_md(root, &child, out, errors);
         } else if name.ends_with(".md") {
             out.push(child);
         }
@@ -96,13 +108,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/manifest.rs");
     println!("cargo:rerun-if-changed=src/scan.rs");
 
+    let mut errors: Vec<String> = Vec::new();
     let mut files = Vec::new();
     for dir in DIRS {
-        println!("cargo:rerun-if-changed={}", root.join(dir).display());
-        collect_md(&root, dir, &mut files);
+        collect_md(&root, dir, &mut files, &mut errors);
     }
 
-    let mut errors: Vec<String> = Vec::new();
     let mut texts: Vec<(String, String)> = Vec::new();
     for f in &files {
         let path = root.join(f);
