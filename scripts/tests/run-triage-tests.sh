@@ -320,6 +320,13 @@ assert_allow_count "生文字列内の /* の後の許可を見逃さない" 1 "
 assert_allow_count "文字リテラルの引用符の後の許可を見逃さない" 1 "${L}" $'const Q: char = \'"\';\n#[allow(unsafe_code)]'
 assert_allow_count "入れ子のブロックコメントの後の許可を見逃さない" 1 "${L}" $'/* a /* b */ he said "x */\n#[allow(unsafe_code)]'
 assert_allow_count "エスケープした引用符の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'\\\'\',\'"\'];\n#[allow(unsafe_code)]'
+assert_allow_count "非 ASCII の文字リテラルの直後の二重引用符で状態がずれない" 1 "${L}" $'const A: [char; 2] = [\'あ\',\'"\'];\n#[allow(unsafe_code)]'
+assert_allow_count "4 バイトの文字リテラルとライフタイムが並んでも数える" 1 "${L}" $'fn f<\'a>(x: &\'a str) -> char { \'😀\' }\nconst C: &str = "\'";\n#[allow(unsafe_code)]'
+# 複数行の許可は開始行を含め 20 行目で閉じれば数え、21 行目以降で閉じるものは数えない（既知の限界）
+ALLOW_20="#[allow($(printf '\n    dead_code,%.0s' $(seq 18))"$'\n    unsafe_code)]'
+ALLOW_21="#[allow($(printf '\n    dead_code,%.0s' $(seq 19))"$'\n    unsafe_code)]'
+assert_allow_count "開始から 20 行目で閉じる複数行の許可を数える" 1 "${L}" "${ALLOW_20}"
+assert_allow_count "開始から 21 行目で閉じる複数行の許可は数えない" 0 "${L}" "${ALLOW_21}"
 assert_allow_count "閉じ括弧の行で次の複数行の許可が始まっても数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(\n    unsafe_code)]'
 assert_allow_count "閉じ括弧の行で始まる単行の許可を数える" 1 "${L}" $'#[allow(\n    dead_code)] #[allow(unsafe_code)]'
 assert_allow_count "文字列内の許可指定の字面は数えない" 0 "${L}" 'const S: &str = "#[allow(unsafe_code)]";'

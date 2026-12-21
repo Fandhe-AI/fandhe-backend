@@ -97,9 +97,9 @@ UNSAFE_PATTERN='\bunsafe[[:space:]]+(fn|impl|trait|extern)\b|\bunsafe[[:space:]]
 
 # unsafe_code の許可指定（allow / expect）を検出し、開始行番号を 1 件ずつ出力する。
 # 空白を除いた上で判定し、`(` が閉じない行は最大 20 行まで連結して判定する（rustfmt の折返し対応）。
-# POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。
+# POSIX awk のみ使用（mawk / BWK awk / gawk 共通）。LC_ALL=C でバイト単位にそろえる。
 scan_lint_allows() {
-    awk '
+    LC_ALL=C awk '
     function count(buf,   n) {
         n = 0
         while (match(buf, /(^|[^A-Za-z0-9_])(allow|expect)\(([^()]*,)?unsafe_code[,)]/)) {
@@ -148,6 +148,10 @@ scan_lint_allows() {
             if (c == "\047") {
                 # 文字リテラル（x / エスケープ付き）だけ飛ばす。ライフタイムはそのまま通す
                 if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == "\047") { i += 3; continue }
+                # 非 ASCII の 1 文字（バイト単位の awk では最大 4 バイト）を飛ばしてから閉じを確かめる
+                j = i + 1
+                while (j <= i + 4 && substr(line, j, 1) != "" && substr(line, j, 1) !~ /[\001-\177]/) j++
+                if (j > i + 1 && substr(line, j, 1) == "\047") { i = j + 1; continue }
                 if (substr(line, i + 1, 1) == "\\") {
                     j = index(substr(line, i + 3), "\047")
                     if (j > 0 && j <= 11) { i += 3 + j; continue }
