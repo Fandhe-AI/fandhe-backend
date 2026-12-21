@@ -402,6 +402,16 @@ class CoreBenchLimits(unittest.TestCase):
         c = b.limit_setter_calls("s\n    .read_timeout\n    (\n 30000)", self.GOLDEN)
         self.assertEqual([(x["method"], x["ok"]) for x in c], [("read_timeout", True)])
 
+    def test_shadowing_without_let_mismatch(self):
+        for new in ("(|backlog: u32| Server::new().handler(BenchHandler).listen_backlog(backlog))(1)",):
+            src = self.mutate("Server::new().handler(BenchHandler).listen_backlog(backlog)", new)
+            st, reason, _ = self.status(src)
+            self.assertEqual(st, "mismatched")
+            self.assertIn("listen_backlog", reason)
+        pre = "if let Some(backlog) = Some(1u32) { let _ = backlog; }\n    "
+        st, _, _ = self.status(self.mutate("let server = Server::new()", pre + "let server = Server::new()"))
+        self.assertEqual(st, "mismatched")
+
     def test_base_tree_without_listen_backlog_in_golden(self):
         golden = {k: v for k, v in self.GOLDEN.items() if k != "listen_backlog"}
         base = "let server = Server::new().handler(BenchHandler);\n"

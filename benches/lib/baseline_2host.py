@@ -1176,6 +1176,9 @@ def _resolve_arg(arg, src):
         n = re.escape(arg)
         if len(re.findall(r"\blet\s+(?:mut\s+)?%s\b" % n, src)) != 1:
             return None
+        # `let` を使わない束縛（クロージャ引数・`if let`/`match`/`for` のパターン・関数引数）による隠蔽を見分けるため、行コメントを除いた本文で識別子が語境界でちょうど 2 回（宣言と setter の引数）のときだけ解く。
+        if len(re.findall(r"\b%s\b" % n, re.sub(r"(?m)(?:^|\s)//[^\n]*", " ", src))) != 2:
+            return None
         d = re.search(r"\blet\s+%s\b([^;]*);" % n, src)
         if d and re.search(r"(?<![.\w])%s\s*(?:<<|>>|[-+*/%%&|^])?=(?!=)" % n, src[:d.start()] + src[d.end():]):
             return None
@@ -1327,7 +1330,7 @@ def cmd_build_info(a):
     src = (root / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
     lim_status, lim_reason, setter_calls = core_bench_limits_status(src, limits, a.golden_test)
     golden_ok = lim_status == "matched"
-    setters_free = all(c["ok"] for c in setter_calls)
+    setters_match = all(c["ok"] for c in setter_calls)
     info = {"fandhe": ("crates/core/examples/core-bench.rs（本リポジトリ）", "Cargo.lock", "%s+%s" % (ws_ver, sha12)),
             "axum": ("crates/axum-ref（本リポジトリ）", "Cargo.lock", "axum %s" % lock_version(root / "Cargo.lock", "axum", "axum-ref")),
             "hyper": ("benches/refs/hyper-ref（本リポジトリ）", "benches/refs/Cargo.lock", "hyper %s" % lock_version(root / "benches/refs/Cargo.lock", "hyper", "hyper-ref")),
@@ -1355,7 +1358,7 @@ def cmd_build_info(a):
             apply_spike_limits(e, limits, spike_dump(a, n), spike_setter_free, a.golden_test, spike_features)
         impls[n] = e
     doc = {"profile": profile, "rustflags": os.environ.get("RUSTFLAGS", ""), "target_triple": triple, "impls": impls,
-           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setters_match": setters_free, "core_bench_setter_calls": setter_calls,
+           "golden_sha256": lgc.sha256_of(golden), "golden_test": a.golden_test, "core_bench_setters_match": setters_match, "core_bench_setter_calls": setter_calls,
            "limits_note": s1_limits_note(lgc.sha256_of(golden)[:16], sorted(set(limits) - set(spike_dump(a, "arm-a") or {})), spike_features) if s1 else
                           ("fandhe の既定の上限は crates/core/tests/golden/limits.golden（sha256 %s）。限界: 上限の実効値の直接ダンプ（--print-limits 相当）は core-bench に無いため、"
                            "golden テストの通過（既定値の固定）と、core-bench の Server 構築が handler 以外の上限 setter を呼ばない（呼ぶ場合は引数が golden と同じ既定値、例: listen_backlog の既定 1024）ことの 2 点で matched とした。"
