@@ -97,7 +97,7 @@
 //! }
 //!
 //! let interceptor = TrailingSlashRedirect;
-//! let buf = b"GET /foo/ HTTP/1.1\r\n\r\n";
+//! let buf = b"GET /foo/ HTTP/1.1\r\nHost: h\r\n\r\n";
 //! let head = match parse_request_head(buf).unwrap() {
 //!     ParseOutcome::Complete { head, .. } => head,
 //!     ParseOutcome::Incomplete => unreachable!(),
@@ -134,7 +134,7 @@
 //! }
 //!
 //! let interceptor = Custom404 { page: b"<html>not found</html>".to_vec() };
-//! let buf = b"GET / HTTP/1.1\r\n\r\n";
+//! let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 //! let head = match parse_request_head(buf).unwrap() {
 //!     ParseOutcome::Complete { head, .. } => head,
 //!     ParseOutcome::Incomplete => unreachable!(),
@@ -222,14 +222,14 @@ mod tests {
     #[test]
     fn default_intercept_is_none() {
         let interceptor = NoopInterceptor;
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(interceptor.intercept(&head, b"").is_none());
     }
 
     #[test]
     fn default_map_response_is_identity() {
         let interceptor = NoopInterceptor;
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = Response::new(200, b"hello".to_vec());
         let mapped = interceptor.map_response(&head, response);
         assert_eq!(mapped.status, 200);
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn intercept_returns_redirect_for_matching_path() {
         let interceptor = RedirectRoot;
-        let head = head_from(b"GET /old HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /old HTTP/1.1\r\nHost: h\r\n\r\n");
         let response = interceptor.intercept(&head, b"").expect("should redirect");
         assert_eq!(response.status, 301);
         assert_eq!(response.header("location"), Some("/new"));
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn intercept_returns_none_for_non_matching_path() {
         let interceptor = RedirectRoot;
-        let head = head_from(b"GET /elsewhere HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /elsewhere HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(interceptor.intercept(&head, b"").is_none());
     }
 
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn map_response_rewrites_matching_status() {
         let interceptor = StatusRewrite404;
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let mapped = interceptor.map_response(&head, Response::empty(404));
         assert_eq!(mapped.body, b"custom not found");
     }
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn map_response_leaves_non_matching_status_untouched() {
         let interceptor = StatusRewrite404;
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let mapped = interceptor.map_response(&head, Response::new(200, b"ok".to_vec()));
         assert_eq!(mapped.status, 200);
         assert_eq!(mapped.body, b"ok");

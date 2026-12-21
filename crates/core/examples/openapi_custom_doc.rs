@@ -102,7 +102,7 @@ mod tests {
 
         let response = roundtrip(
             &server,
-            b"GET /openapi.json HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /openapi.json HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         let response = String::from_utf8_lossy(&response);
@@ -118,7 +118,7 @@ mod tests {
 
         let response = roundtrip(
             &server,
-            b"GET /openapi.yaml HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /openapi.yaml HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         let response = String::from_utf8_lossy(&response);
@@ -130,8 +130,11 @@ mod tests {
         let doc = custom_openapi_doc().unwrap();
         let server = Server::new().handler(build_router()).openapi_with(doc);
 
-        let response =
-            roundtrip(&server, b"GET /todos HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET /todos HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         let response = String::from_utf8_lossy(&response);
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.ends_with("[]"));

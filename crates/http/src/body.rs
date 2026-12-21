@@ -103,7 +103,7 @@ impl std::error::Error for BodyError {}
 /// use fandhe_backend_http::body::{body_length, BodyLength};
 /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
 ///
-/// let buf = b"POST /items HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd";
+/// let buf = b"POST /items HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -117,7 +117,7 @@ impl std::error::Error for BodyError {}
 /// use fandhe_backend_http::body::{body_length, BodyLength};
 /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
 ///
-/// let buf = b"POST /items HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n";
+/// let buf = b"POST /items HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -131,7 +131,7 @@ impl std::error::Error for BodyError {}
 /// use fandhe_backend_http::body::{body_length, body_length_with_limit, MAX_BODY_BYTES};
 /// use fandhe_backend_http::request::{parse_request_head, ParseOutcome};
 ///
-/// let buf = b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd";
+/// let buf = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -171,13 +171,13 @@ pub fn body_length(head: &RequestHead) -> Result<BodyLength, BodyError> {
 ///     }
 /// }
 ///
-/// let with_body = head_of(b"POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx");
+/// let with_body = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n\r\nx");
 /// assert_eq!(
 ///     body_length_with_limit(&with_body, 0),
 ///     Err(BodyError::BodyTooLarge)
 /// );
 ///
-/// let without_body = head_of(b"GET / HTTP/1.1\r\n\r\n");
+/// let without_body = head_of(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
 /// assert_eq!(body_length_with_limit(&without_body, 0), Ok(BodyLength::None));
 /// ```
 pub fn body_length_with_limit(
@@ -249,68 +249,74 @@ mod tests {
 
     #[test]
     fn no_content_length_means_none() {
-        let head = head_of(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_of(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         assert_eq!(body_length(&head), Ok(BodyLength::None));
     }
 
     #[test]
     fn content_length_zero_means_none() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(body_length(&head), Ok(BodyLength::None));
     }
 
     #[test]
     fn content_length_four() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd");
         assert_eq!(body_length(&head), Ok(BodyLength::Fixed(4)));
     }
 
     #[test]
     fn duplicate_content_length_same_value_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\n");
+        let head = head_of(
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\n",
+        );
         assert_eq!(body_length(&head), Err(BodyError::DuplicateContentLength));
     }
 
     #[test]
     fn duplicate_content_length_different_value_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n");
+        let head = head_of(
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n",
+        );
         assert_eq!(body_length(&head), Err(BodyError::DuplicateContentLength));
     }
 
     #[test]
     fn non_digit_content_length_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4a\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4a\r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
     #[test]
     fn signed_content_length_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: +4\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: +4\r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
     #[test]
     fn empty_content_length_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: \r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: \r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
     #[test]
     fn comma_separated_content_length_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4, 4\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4, 4\r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
     #[test]
     fn overflowing_content_length_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999999\r\n\r\n");
+        let head = head_of(
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 99999999999999999999999\r\n\r\n",
+        );
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
     #[test]
     fn body_too_large_is_rejected() {
         let value = (MAX_BODY_BYTES + 1).to_string();
-        let buf = format!("POST / HTTP/1.1\r\nContent-Length: {value}\r\n\r\n");
+        let buf = format!("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {value}\r\n\r\n");
         let head = head_of(buf.as_bytes());
         assert_eq!(body_length(&head), Err(BodyError::BodyTooLarge));
     }
@@ -318,7 +324,7 @@ mod tests {
     #[test]
     fn body_at_exact_limit_is_accepted() {
         let value = MAX_BODY_BYTES.to_string();
-        let buf = format!("POST / HTTP/1.1\r\nContent-Length: {value}\r\n\r\n");
+        let buf = format!("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {value}\r\n\r\n");
         let head = head_of(buf.as_bytes());
         assert_eq!(body_length(&head), Ok(BodyLength::Fixed(MAX_BODY_BYTES)));
     }
@@ -326,19 +332,19 @@ mod tests {
     #[test]
     fn transfer_encoding_chunked_is_accepted() {
         // イシュー #181: HTTP/1.1 かつ単独 `chunked` 指定は受理する。
-        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n");
         assert_eq!(body_length(&head), Ok(BodyLength::Chunked));
     }
 
     #[test]
     fn transfer_encoding_chunked_case_insensitive_is_accepted() {
-        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: CHUNKED\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: CHUNKED\r\n\r\n");
         assert_eq!(body_length(&head), Ok(BodyLength::Chunked));
     }
 
     #[test]
     fn transfer_encoding_other_coding_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n");
         assert_eq!(
             body_length(&head),
             Err(BodyError::TransferEncodingUnsupported)
@@ -347,7 +353,8 @@ mod tests {
 
     #[test]
     fn transfer_encoding_multiple_codings_in_one_line_is_rejected() {
-        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n");
+        let head =
+            head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n");
         assert_eq!(
             body_length(&head),
             Err(BodyError::TransferEncodingUnsupported)
@@ -357,7 +364,7 @@ mod tests {
     #[test]
     fn transfer_encoding_duplicate_header_lines_is_rejected() {
         let head = head_of(
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
         );
         assert_eq!(
             body_length(&head),
@@ -380,7 +387,7 @@ mod tests {
         // イシュー #181: 共存はリクエストスマグリング対策として拒否するが、
         // TransferEncodingUnsupported ではなく専用エラーへ意味を明確化する。
         let head =
-            head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n");
+            head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::ContentLengthWithChunked));
     }
 
@@ -389,7 +396,7 @@ mod tests {
         // OWS trim 後の値のみを検証する request.rs の契約により " 4" のような
         // 生の先頭空白は本モジュールに渡る前に trim 済みだが、値自体に空白が
         // 残るケース（trim では除去されない内部空白）を明示的に固定する。
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4 4\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4 4\r\n\r\n");
         assert_eq!(body_length(&head), Err(BodyError::InvalidContentLength));
     }
 
@@ -398,7 +405,7 @@ mod tests {
         // body_at_exact_limit_is_accepted（ちょうど MAX_BODY_BYTES）との対で
         // +1 の境界を固定する。
         let value = (MAX_BODY_BYTES + 1).to_string();
-        let buf = format!("POST / HTTP/1.1\r\nContent-Length: {value}\r\n\r\n");
+        let buf = format!("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {value}\r\n\r\n");
         let head = head_of(buf.as_bytes());
         assert_eq!(body_length(&head), Err(BodyError::BodyTooLarge));
     }
@@ -438,7 +445,7 @@ mod tests {
 
     #[test]
     fn body_length_with_limit_matches_default_wrapper() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd");
         assert_eq!(
             body_length(&head),
             body_length_with_limit(&head, MAX_BODY_BYTES)
@@ -447,13 +454,13 @@ mod tests {
 
     #[test]
     fn body_length_with_limit_custom_limit_accepts_at_boundary() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd");
         assert_eq!(body_length_with_limit(&head, 4), Ok(BodyLength::Fixed(4)));
     }
 
     #[test]
     fn body_length_with_limit_custom_limit_rejects_over_boundary() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcde");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nabcde");
         assert_eq!(
             body_length_with_limit(&head, 4),
             Err(BodyError::BodyTooLarge)
@@ -462,7 +469,7 @@ mod tests {
 
     #[test]
     fn body_length_with_limit_zero_rejects_any_body() {
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n\r\nx");
         assert_eq!(
             body_length_with_limit(&head, 0),
             Err(BodyError::BodyTooLarge)
@@ -471,10 +478,10 @@ mod tests {
 
     #[test]
     fn body_length_with_limit_zero_accepts_no_body() {
-        let head = head_of(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_of(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         assert_eq!(body_length_with_limit(&head, 0), Ok(BodyLength::None));
 
-        let head = head_of(b"POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        let head = head_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(body_length_with_limit(&head, 0), Ok(BodyLength::None));
     }
 
@@ -485,7 +492,7 @@ mod tests {
         // 実際に効いている」ことを検証する（既定値のままでも通ってしまう値だと
         // max_body_bytes 引数が無視されていても検知できないため）。
         let value = MAX_BODY_BYTES + 1;
-        let buf = format!("POST / HTTP/1.1\r\nContent-Length: {value}\r\n\r\n");
+        let buf = format!("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {value}\r\n\r\n");
         let head = head_of(buf.as_bytes());
         assert_eq!(
             body_length_with_limit(&head, u64::MAX),
@@ -496,10 +503,11 @@ mod tests {
     /// 値の前後から取り除くのは OWS（空白とタブ）だけ（RFC 9110 5.6.3）。
     #[test]
     fn transfer_encoding_trims_only_ows() {
-        let head = head_of(b"POST / HTTP/1.1\r\nTransfer-Encoding: \tchunked \t\r\n\r\n");
+        let head =
+            head_of(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: \tchunked \t\r\n\r\n");
         assert_eq!(body_length(&head), Ok(BodyLength::Chunked));
         for value in ["chunked\u{a0}", "\u{3000}chunked", "chunked\u{85}"] {
-            let raw = format!("POST / HTTP/1.1\r\nTransfer-Encoding: {value}\r\n\r\n");
+            let raw = format!("POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: {value}\r\n\r\n");
             assert_eq!(
                 body_length(&head_of(raw.as_bytes())),
                 Err(BodyError::TransferEncodingUnsupported),

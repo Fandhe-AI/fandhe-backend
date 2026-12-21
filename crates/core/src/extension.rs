@@ -62,7 +62,7 @@ use std::time::Duration;
 /// }
 ///
 /// let mw = CountingMiddleware { requests: std::sync::atomic::AtomicUsize::new(0) };
-/// let buf = b"GET / HTTP/1.1\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -107,7 +107,7 @@ use std::time::Duration;
 /// }
 ///
 /// let mw = StatusLoggingMiddleware { statuses: Mutex::new(Vec::new()) };
-/// let buf = b"GET / HTTP/1.1\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -178,7 +178,7 @@ pub trait Middleware: Send + Sync {
 /// }
 ///
 /// let handler = WebSocketUpgrade;
-/// let buf = b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
+/// let buf = b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -336,14 +336,14 @@ impl GateContext {
 /// let ctx = GateContext::new(None);
 /// let mut ext = RequestExtensions::new();
 ///
-/// let buf = b"GET / HTTP/1.1\r\nAuthorization: Bearer x\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer x\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
 /// };
 /// assert_eq!(gate.check(&head, &ctx, &mut ext), GateOutcome::Allow);
 ///
-/// let buf = b"GET / HTTP/1.1\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -382,7 +382,7 @@ impl GateContext {
 /// let gate = AlwaysRateLimited;
 /// let ctx = GateContext::new(None);
 /// let mut ext = RequestExtensions::new();
-/// let buf = b"GET / HTTP/1.1\r\n\r\n";
+/// let buf = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let head = match parse_request_head(buf).unwrap() {
 ///     ParseOutcome::Complete { head, .. } => head,
 ///     ParseOutcome::Incomplete => unreachable!(),
@@ -426,7 +426,7 @@ impl GateContext {
 /// }
 ///
 /// let ParseOutcome::Complete { mut head, .. } =
-///     parse_request_head(b"GET / HTTP/1.1\r\nX-User: alice\r\n\r\n").unwrap()
+///     parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\nX-User: alice\r\n\r\n").unwrap()
 /// else { unreachable!() };
 /// let mut ext = RequestExtensions::new();
 /// assert_eq!(Authenticate.check(&head, &GateContext::new(None), &mut ext), GateOutcome::Allow);
@@ -515,7 +515,7 @@ mod tests {
         let mw = RecordingMiddleware {
             calls: std::sync::Mutex::new(Vec::new()),
         };
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
 
         mw.on_request(&head);
         mw.on_response(&head, Duration::from_millis(1));
@@ -532,7 +532,7 @@ mod tests {
         let mw = RecordingMiddleware {
             calls: std::sync::Mutex::new(Vec::new()),
         };
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
 
         mw.on_response_with_status(&head, 404, Duration::from_millis(1));
 
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn on_response_default_is_noop() {
         let mw = MinimalMiddleware;
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
 
         mw.on_response(&head, Duration::from_millis(1));
         mw.on_response_with_status(&head, 200, Duration::from_millis(1));
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn upgrade_handler_matches_decision() {
-        let head = head_from(b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(AlwaysMatchUpgrade.matches(&head));
         assert!(!NeverMatchUpgrade.matches(&head));
     }
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn request_gate_allow_outcome() {
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let ctx = GateContext::new(None);
         assert_eq!(
             AllowAllGate.check(&head, &ctx, &mut RequestExtensions::new()),
@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn request_gate_fail_closed_rejects_missing_authorization() {
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let ctx = GateContext::new(None);
         assert_eq!(
             FailClosedGate.check(&head, &ctx, &mut RequestExtensions::new()),
@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn request_gate_fail_closed_allows_with_authorization() {
-        let head = head_from(b"GET / HTTP/1.1\r\nAuthorization: Bearer x\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer x\r\n\r\n");
         let ctx = GateContext::new(None);
         assert_eq!(
             FailClosedGate.check(&head, &ctx, &mut RequestExtensions::new()),
@@ -696,7 +696,7 @@ mod tests {
     fn request_gate_peer_required_rejects_when_peer_addr_missing() {
         // peer addr 必須の gate が `None`（duplex 等の非ソケット経路）で
         // フェイルクローズすることを固定する。
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let ctx = GateContext::new(None);
         assert_eq!(
             PeerRequiredGate.check(&head, &ctx, &mut RequestExtensions::new()),
@@ -706,7 +706,7 @@ mod tests {
 
     #[test]
     fn request_gate_peer_required_allows_when_peer_addr_present() {
-        let head = head_from(b"GET / HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n");
         let addr: std::net::SocketAddr = "203.0.113.5:54321".parse().unwrap();
         let ctx = GateContext::new(Some(addr));
         assert_eq!(

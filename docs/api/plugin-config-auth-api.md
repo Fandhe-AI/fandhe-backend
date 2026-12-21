@@ -29,7 +29,7 @@ hub 共通配線（テナント境界強制・同意ゲート・outbox・監査�
 | 登録 | `Server::gate(JwtGate::new(auth))`。ハンドラは `JwtGate::<E>::verified(head)` で検証済みクレームを読む |
 | `JwtPolicy` | `new(Issuer, Audiences, AllowedAlgorithms, TokenType)`（4 つとも必須） |
 | `JwtPolicy::with_clock_skew(Duration)` | `exp`・`nbf` の判定で許す時計のずれ。既定 0 秒、上限 300 秒（`MAX_CLOCK_SKEW`。超過は `ClockSkewTooLarge`） |
-| `JwtAuthenticator::builder(SharedKeySet, JwtPolicy)` | `unknown_key_notifier` / `unknown_key_min_interval` / `jwks_refresh_trigger`（feature `jwks-refresh`） / `dpop`（feature `dpop`） / `build` |
+| `JwtAuthenticator::builder(SharedKeySet, JwtPolicy)` | `cache_capacity(usize)`（検証キャッシュの容量。既定 `CACHE_CAPACITY` = 1024、上限 `MAX_CACHE_CAPACITY` = 65,536。0・超過は `CacheCapacityError`） / `unknown_key_notifier` / `unknown_key_min_interval` / `jwks_refresh_trigger`（feature `jwks-refresh`） / `dpop`（feature `dpop`） / `build` |
 | `unknown_key_min_interval(Duration)` | `unknown_key_notifier` を呼ぶ最小間隔。既定 10 秒、1 秒未満は 0（毎回通知）。feature は不要。`jwks_refresh_trigger` には効かず、取り直しの間隔は `RefreshConfig` の `min_interval` で決まる |
 | クレートの feature | `jwks-refresh`（[ガイド](../guide/jwks-refresh.md)）、`dpop`（[ガイド](../guide/dpop.md)）。どちらも既定で無効 |
 

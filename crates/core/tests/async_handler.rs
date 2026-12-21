@@ -56,7 +56,7 @@ async fn async_handler_awaits_sleep_before_responding() {
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
-        .write_all(b"GET /slow HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET /slow HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let text = timeout(Duration::from_secs(2), read_response(&mut stream))
@@ -89,7 +89,7 @@ async fn slow_async_handler_does_not_block_other_connections() {
 
     let mut slow_stream = TcpStream::connect(addr).await.unwrap();
     slow_stream
-        .write_all(b"GET /slow HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET /slow HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
 
@@ -100,7 +100,7 @@ async fn slow_async_handler_does_not_block_other_connections() {
     // host contention への配慮と同旨）。
     let mut fast_stream = TcpStream::connect(addr).await.unwrap();
     fast_stream
-        .write_all(b"GET /fast HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET /fast HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let fast_text = timeout(Duration::from_secs(1), read_response(&mut fast_stream))
@@ -155,7 +155,7 @@ async fn panicking_handler_does_not_crash_server_for_subsequent_connections() {
     // クライアント側は単に接続がクローズされる（応答なし、またはエラー）。
     let mut stream1 = TcpStream::connect(addr).await.unwrap();
     stream1
-        .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let mut buf = [0u8; 64];
@@ -167,7 +167,7 @@ async fn panicking_handler_does_not_crash_server_for_subsequent_connections() {
     // 引き続き accept・dispatch できていること）を呼び出し回数で確認する。
     let mut stream2 = TcpStream::connect(addr).await.unwrap();
     stream2
-        .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let _ = timeout(Duration::from_secs(2), stream2.read(&mut buf)).await;
@@ -191,7 +191,7 @@ async fn sync_router_handler_still_works_after_async_migration() {
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
-        .write_all(b"GET /sync HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET /sync HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let text = timeout(Duration::from_secs(2), read_response(&mut stream))
@@ -220,7 +220,7 @@ async fn sync_direct_handler_impl_still_works_after_async_migration() {
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
-        .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let text = timeout(Duration::from_secs(2), read_response(&mut stream))

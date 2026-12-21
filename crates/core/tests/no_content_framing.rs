@@ -65,8 +65,8 @@ async fn roundtrip(server: &Server, request: &[u8], responses: usize) -> String 
 async fn assert_next_response_boundary(path: &str) {
     let server = Server::new().gate(NoContentGate).handler(NoContentHandler);
     let request = format!(
-        "GET {path} HTTP/1.1\r\n\r\nGET /ok HTTP/1.1\r\n\r\n\
-         GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: h\r\n\r\nGET /ok HTTP/1.1\r\nHost: h\r\n\r\n\
+         GET {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"
     );
     assert_eq!(
         roundtrip(&server, request.as_bytes(), 3).await,

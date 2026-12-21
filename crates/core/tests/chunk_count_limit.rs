@@ -21,7 +21,8 @@ impl Handler for BodyLen {
 /// 1 バイトのチャンクを `count` 個並べた要求を送り、`Date` 行を除いた応答の全体を返す。
 async fn send_chunks(server: Server, count: u64) -> String {
     let mut raw =
-        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            .to_vec();
     raw.extend(b"1\r\nA\r\n".repeat(usize::try_from(count).unwrap()));
     raw.extend_from_slice(b"0\r\n\r\n");
     let (mut client, stream) = tokio::io::duplex(1 << 20);

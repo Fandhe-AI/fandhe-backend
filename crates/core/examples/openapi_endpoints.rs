@@ -265,7 +265,7 @@ mod tests {
     async fn health_returns_200_ok() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /health HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /health HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 200);
         assert_eq!(body_str(&res), "OK");
@@ -279,7 +279,7 @@ mod tests {
     async fn health_wrong_method_returns_405() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("POST /health HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("POST /health HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 405);
     }
@@ -290,7 +290,10 @@ mod tests {
     async fn hello_returns_greeting() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /hello/alice HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(
+                &head_of("GET /hello/alice HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"",
+            )
             .await;
         assert_eq!(res.status, 200);
         assert_eq!(body_str(&res), "Hello, alice!");
@@ -306,7 +309,7 @@ mod tests {
     async fn users_valid_id_returns_200_json() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /users/42 HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /users/42 HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 200);
         let parsed = body_json(&res);
@@ -318,7 +321,7 @@ mod tests {
     async fn users_invalid_id_returns_400_json() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /users/abc HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /users/abc HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 400);
         let parsed = body_json(&res);
@@ -339,7 +342,7 @@ mod tests {
         let router = build_router();
         let res = router
             .dispatch(
-                &head_of("POST /echo HTTP/1.1\r\n\r\n"),
+                &head_of("POST /echo HTTP/1.1\r\nHost: h\r\n\r\n"),
                 br#"{"message":"hi"}"#,
             )
             .await;
@@ -352,7 +355,10 @@ mod tests {
     async fn echo_invalid_json_returns_400() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("POST /echo HTTP/1.1\r\n\r\n"), b"not json")
+            .dispatch(
+                &head_of("POST /echo HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"not json",
+            )
             .await;
         assert_eq!(res.status, 400);
         let parsed = body_json(&res);
@@ -363,7 +369,7 @@ mod tests {
     async fn echo_wrong_method_returns_405() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /echo HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /echo HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 405);
     }
@@ -374,7 +380,10 @@ mod tests {
     async fn search_returns_200_with_query_and_limit() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /search?q=rust&limit=5 HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(
+                &head_of("GET /search?q=rust&limit=5 HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"",
+            )
             .await;
         assert_eq!(res.status, 200);
         let parsed = body_json(&res);
@@ -386,7 +395,7 @@ mod tests {
     async fn search_missing_q_returns_400() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /search HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /search HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 400);
     }
@@ -395,7 +404,10 @@ mod tests {
     async fn search_missing_q_with_limit_only_returns_400() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /search?limit=5 HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(
+                &head_of("GET /search?limit=5 HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"",
+            )
             .await;
         assert_eq!(res.status, 400);
     }
@@ -405,7 +417,7 @@ mod tests {
         let router = build_router();
         let res = router
             .dispatch(
-                &head_of("GET /search?q=rust&limit=abc HTTP/1.1\r\n\r\n"),
+                &head_of("GET /search?q=rust&limit=abc HTTP/1.1\r\nHost: h\r\n\r\n"),
                 b"",
             )
             .await;
@@ -416,7 +428,10 @@ mod tests {
     async fn search_default_limit_is_ten_when_omitted() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /search?q=rust HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(
+                &head_of("GET /search?q=rust HTTP/1.1\r\nHost: h\r\n\r\n"),
+                b"",
+            )
             .await;
         assert_eq!(res.status, 200);
         let parsed = body_json(&res);
@@ -427,7 +442,7 @@ mod tests {
     async fn search_unknown_path_still_returns_404() {
         let router = build_router();
         let res = router
-            .dispatch(&head_of("GET /missing HTTP/1.1\r\n\r\n"), b"")
+            .dispatch(&head_of("GET /missing HTTP/1.1\r\nHost: h\r\n\r\n"), b"")
             .await;
         assert_eq!(res.status, 404);
     }

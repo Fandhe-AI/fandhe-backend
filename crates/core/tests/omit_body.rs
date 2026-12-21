@@ -54,8 +54,9 @@ async fn roundtrip(server: &Server, request: &str) -> String {
 
 /// `request_line` の応答がヘッダ部 `head` だけで、続く `GET /ok` の応答が正しく読めること。
 async fn assert_head_only(server: &Server, request_line: &str, head: &str) {
-    let raw =
-        format!("{request_line} HTTP/1.1\r\n\r\nGET /ok HTTP/1.1\r\nConnection: close\r\n\r\n");
+    let raw = format!(
+        "{request_line} HTTP/1.1\r\nHost: h\r\n\r\nGET /ok HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"
+    );
     let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
     assert_eq!(
         roundtrip(server, &raw).await,
@@ -66,7 +67,7 @@ async fn assert_head_only(server: &Server, request_line: &str, head: &str) {
 
 /// `GET` の応答（本文付き）のバイト列が従来のままであること。
 async fn assert_get(server: &Server, path: &str, head: &str, body: &str) {
-    let raw = format!("GET {path} HTTP/1.1\r\n\r\n");
+    let raw = format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n");
     assert_eq!(
         roundtrip(server, &raw).await,
         format!("{head}\r\n{body}"),
@@ -292,7 +293,7 @@ async fn middleware_sees_each_head_request_exactly_once() {
             "HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\n",
         ),
     ] {
-        let out = roundtrip(&server, &format!("HEAD {path} HTTP/1.1\r\n\r\n")).await;
+        let out = roundtrip(&server, &format!("HEAD {path} HTTP/1.1\r\nHost: h\r\n\r\n")).await;
         assert_eq!(out, format!("{head}\r\n"), "{path}");
         let seen = std::mem::take(&mut *record.0.lock().unwrap());
         assert_eq!(
@@ -320,7 +321,7 @@ async fn cors_headers_are_added_to_head_responses() {
         ("/stream", "Transfer-Encoding: chunked"),
     ] {
         let raw = format!(
-            "HEAD {path} HTTP/1.1\r\nOrigin: https://app.example\r\nConnection: close\r\n\r\n"
+            "HEAD {path} HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example\r\nConnection: close\r\n\r\n"
         );
         assert_eq!(
             roundtrip(&server, &raw).await,
@@ -351,7 +352,7 @@ async fn compressed_head_matches_get_headers() {
         for method in ["HEAD", "GET"] {
             let (mut client, stream) = tokio::io::duplex(64 * 1024);
             let raw = format!(
-                "{method} {path} HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+                "{method} {path} HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
             );
             client.write_all(raw.as_bytes()).await.unwrap();
             handle_connection(&server, stream).await;

@@ -82,7 +82,7 @@ async fn preflight_from_allowed_origin_returns_204_with_cors_headers() {
     let router = build_router(config.clone());
     let server = Server::new().handler(router).cors(config);
 
-    let request = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
+    let request = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     // PoC-9 教訓: ステータスのみでなく reason phrase・ヘッダ・body 全件を検証する
@@ -104,7 +104,7 @@ async fn preflight_from_disallowed_origin_returns_403_without_cors_headers() {
     let router = build_router(config.clone());
     let server = Server::new().handler(router).cors(config);
 
-    let request = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
+    let request = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"));
@@ -122,7 +122,7 @@ async fn non_uppercase_options_is_not_a_preflight() {
 
     for method in ["options", "Options"] {
         let request = format!(
-            "{method} /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
+            "{method} /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
         );
         let response = roundtrip(&server, request.as_bytes()).await;
 
@@ -164,7 +164,7 @@ async fn actual_request_from_allowed_origin_gets_cors_headers() {
     let server = Server::new().handler(router).cors(config);
 
     let request =
-        b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
+        b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -180,7 +180,7 @@ async fn actual_request_from_disallowed_origin_gains_only_vary() {
     let server = Server::new().handler(router).cors(config);
 
     let request =
-        b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
+        b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     // 不許可オリジンに足すのは `Vary: Origin` だけ（フェイルクローズ、ブラウザ側でブロックさせる設計）。
@@ -194,7 +194,7 @@ async fn request_without_origin_header_gains_only_vary() {
     let router = build_router(config.clone());
     let server = Server::new().handler(router).cors(config);
 
-    let request = b"GET /todos HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /todos HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert_wire(&response, false, "Vary: Origin\r\n");
@@ -210,7 +210,7 @@ async fn cors_unregistered_leaves_all_responses_unmodified() {
     let server = Server::new().handler(router);
 
     let request =
-        b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
+        b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -227,7 +227,7 @@ async fn explicit_options_route_still_wins_over_options_fallback() {
     });
     let server = Server::new().handler(router).cors(config);
 
-    let request = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
+    let request = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(response.starts_with("HTTP/1.1 299"));
@@ -250,7 +250,7 @@ async fn config_built_via_core_reexport_applies_cors_headers() {
     let server = Server::new().handler(router).cors(config);
 
     let request =
-        b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
+        b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -287,7 +287,7 @@ async fn streaming_response_head_gains_cors_headers_for_allowed_origin() {
     let config = allowed_origin_config();
     let server = Server::new().handler(StreamingOkHandler).cors(config);
 
-    let request = b"GET / HTTP/1.1\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     // PoC-9 教訓: ステータスのみでなくヘッダ・body 全件を検証する。
@@ -319,7 +319,7 @@ async fn streaming_response_without_origin_header_gains_only_vary() {
     let config = allowed_origin_config();
     let server = Server::new().handler(StreamingOkHandler).cors(config);
 
-    let request = b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert_wire(&response, true, "Vary: Origin\r\n");
@@ -333,7 +333,8 @@ async fn streaming_response_from_disallowed_origin_gains_only_vary() {
     let config = allowed_origin_config();
     let server = Server::new().handler(StreamingOkHandler).cors(config);
 
-    let request = b"GET / HTTP/1.1\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
+    let request =
+        b"GET / HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert_wire(&response, true, "Vary: Origin\r\n");
@@ -346,7 +347,7 @@ async fn streaming_response_with_cors_unregistered_is_unmodified() {
     // （`crate::plugin::finalize_streaming_head` の doc を参照）。
     let server = Server::new().handler(StreamingOkHandler);
 
-    let request = b"GET / HTTP/1.1\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
+    let request = b"GET / HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
 
     assert!(
@@ -394,7 +395,8 @@ async fn existing_allow_origin_is_not_duplicated_on_either_path() {
             }
             .interceptor(AllowOriginInterceptor)
             .cors(config);
-            let request = format!("GET /todos HTTP/1.1\r\n{origin_line}Connection: close\r\n\r\n");
+            let request =
+                format!("GET /todos HTTP/1.1\r\nHost: h\r\n{origin_line}Connection: close\r\n\r\n");
             let response = roundtrip(&server, request.as_bytes()).await;
 
             let cors = format!("Access-Control-Allow-Origin: {want}\r\nVary: Origin\r\n");
