@@ -6,13 +6,15 @@
 # `Connection: close`）と http10 で、どちらもサーバが閉じる経路になる。窓は件数（REQS）で区切る
 # （時間で区切ると一時ポートが尽きる）。有効な窓は飛ばし invalid の窓は測り直すので、打ち切られても再開できる。
 # 再開時はセルごとの OUT_DIR/<形>-<接続数>/run-params.json（バイナリの sha256・セル・ポート・計測パラメータ）が
-# 今回と一致しなければ止める。途中で止まった窓（oha の失敗・シグナルなど）は理由つきの invalid として残す。
+# 今回と一致しなければ止める。途中で止まった窓（ウォームアップ・oha の失敗・シグナルなど）は理由つきの invalid として残す。
+# 窓には TIME_WAIT の待ちの終わり方（件数で待った / 固定待ち / 打ち切りと残数）とウォームアップの結果も残す。
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗（窓は invalid で残す）/ 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
+#   / 4 その run の窓（飛ばした有効な窓を含む）に有効なものが 1 件も無い（run。窓は invalid で残す）
 #   / 129・130・143 シグナル（HUP・INT・TERM）で中断（窓は invalid で残す）
 # 計測は手動専用（CI では回さない。判定規則と再開時の照合はセルフテストを CI で回す）。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
@@ -28,8 +30,9 @@ source "${HERE}/lib/sha256.sh"
 MANIFEST="${HERE}/linger-probe/Cargo.toml"
 BIN_NAME="linger-probe-bench"
 
+# 冒頭コメント（2 行目から、最初の # で始まらない行の手前まで）を出す。行番号は決め打ちしない。
 usage() {
-    sed -n '2,17p' "${BASH_SOURCE[0]}" >&2
+    awk 'NR == 1 { next } /^#/ { print; next } { exit }' "${BASH_SOURCE[0]}" >&2
     exit 2
 }
 
@@ -90,11 +93,10 @@ collect_env() {
     fi
 }
 
-# 環境の記録を 1 行の JSON として OUT_DIR/env.jsonl に足す（run の呼び出しごと）。
-# 再開やセルの追加で環境が変わっても、各回の環境が開始時刻とセルつきで残る。
+# 環境の記録を 1 行の JSON として OUT_DIR/env.jsonl に足す（run の呼び出しごと。collect_env の後に呼ぶ）。
+# 再開やセルの追加で環境が変わっても、各回の環境・計測パラメータ・TIME_WAIT の数え方が開始時刻とセルつきで残る。
 append_env_record() {
-    local out="$1" cell="$2"
-    collect_env
+    local out="$1" cell="$2" sha="$3" counter="$4"
     jq -n -c \
         --arg started "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg cell "${cell}" \
@@ -109,13 +111,29 @@ append_env_record() {
         --arg port_first "${ENV_PORT_FIRST}" \
         --arg port_last "${ENV_PORT_LAST}" \
         --arg msl "${ENV_MSL}" \
+        --arg sha "${sha}" \
+        --arg counter "${counter}" \
+        --argjson params "$(run_params_json)" \
         '{started_at: $started, cell: $cell, os: $os, os_version: $os_ver, cpu: $cpu, logical_cores: $cores, rustc: $rustc, oha: $oha,
           git_rev: $rev, somaxconn: $somaxconn, portrange_first: $port_first,
-          portrange_last: $port_last, tcp_msl_ms: $msl, cpu_pinning: false, exclusive: false}' >>"${out}"
+          portrange_last: $port_last, tcp_msl_ms: $msl, cpu_pinning: false, exclusive: false,
+          bin_sha256: $sha, time_wait_counter: $counter, params: $params}' >>"${out}"
 }
 
+# 計測パラメータ（PAIRS と、run-params.json の照合に使わない待ちの上限・試行回数も含む）。
+run_params_json() {
+    jq -n -c --argjson pairs "${PAIRS}" --argjson port "${TARGET_PORT}" --argjson reqs "${REQS}" \
+        --argjson warmup "${WARMUP_REQS}" --argjson dmax "${DRAIN_MAX}" --argjson dth "${DRAIN_THRESHOLD}" \
+        --argjson dfb "${DRAIN_FALLBACK_SECS}" --arg dfb_src "${DRAIN_FALLBACK_SOURCE}" \
+        --argjson health "${HEALTH_TIMEOUT_MS}" --argjson tries "${SMOKE_TRIES}" --argjson smax "${SMOKE_MAX_TIME}" \
+        '{pairs: $pairs, target_port: $port, reqs: $reqs, warmup_reqs: $warmup, drain_max: $dmax, drain_threshold: $dth,
+          drain_fallback_secs: $dfb, drain_fallback_source: $dfb_src, health_timeout_ms: $health,
+          smoke_tries: $tries, smoke_max_time_secs: $smax}'
+}
+
+# 1 分の load average。読めなければ空（窓の記録では欠損の null になり、窓の有効判定には使わない）。
 load1() {
-    uptime | sed -E 's/.*load averages?: *//' | awk '{gsub(",", " "); print $1}'
+    { uptime 2>/dev/null || true; } | sed -E 's/.*load averages?: *//' | awk '{gsub(",", " "); print $1}'
 }
 
 # 指定ポートの TIME_WAIT 数。数えられない環境（netstat / ss が無い・失敗する・権限の制限で
@@ -138,26 +156,55 @@ time_wait_count() {
     esac
 }
 
-# 窓の間に TIME_WAIT が抜けるまで待つ。数えられない環境では 2 * msl + 2 秒を固定で待ち、終わった
-# ものとして扱う。DRAIN_MAX 秒たっても閾値を下回らなければ、残数を DRAIN_LEFT に入れて 1 を返す。
+# 待ちの終わり方を窓の記録用の JSON にして DRAIN_WAIT に入れる。
+# 引数: 終わり方（count: 閾値以下まで減った / fixed: 数えられず固定で待った / timeout: DRAIN_MAX で打ち切り）,
+# 待った秒数, 最後に数えた TIME_WAIT の件数（数えられなければ -1 で、記録は null）。
+set_drain_wait() {
+    DRAIN_WAIT="$(jq -n -c --arg how "$1" --argjson secs "$2" --argjson left "$3" --argjson th "${DRAIN_THRESHOLD}" \
+        '{how: $how, waited_secs: $secs, time_wait_left: (if $left < 0 then null else $left end), threshold: $th}')"
+}
+
+# 窓の間に TIME_WAIT が抜けるまで待ち、終わり方を DRAIN_WAIT に残す（invalid でない窓にも記録する）。
+# 数えられない環境では DRAIN_FALLBACK_SECS 秒を固定で待ち、終わったものとして扱う。DRAIN_MAX 秒たっても
+# 閾値を下回らなければ、残数を DRAIN_LEFT に入れて 1 を返す。
 wait_drain() {
     local port="$1" start="${SECONDS}" n
     while :; do
         n="$(time_wait_count "${port}")"
         if [ "${n}" -lt 0 ]; then
             sleep "${DRAIN_FALLBACK_SECS}"
+            set_drain_wait fixed $((SECONDS - start)) -1
             return 0
         fi
         if [ "${n}" -le "${DRAIN_THRESHOLD}" ]; then
+            set_drain_wait count $((SECONDS - start)) "${n}"
             return 0
         fi
         if [ $((SECONDS - start)) -ge "${DRAIN_MAX}" ]; then
             echo "警告: TIME_WAIT が ${n} 件残ったまま ${DRAIN_MAX} 秒経過（この窓は測らず invalid にする）" >&2
             DRAIN_LEFT="${n}"
+            set_drain_wait timeout $((SECONDS - start)) "${n}"
             return 1
         fi
         sleep 1
     done
+}
+
+# 起動確認の上限（ミリ秒）と smoke の試行回数・1 回の上限（秒）。計測条件として環境記録に残す。
+HEALTH_TIMEOUT_MS=5000
+SMOKE_TRIES=3
+SMOKE_MAX_TIME=3
+
+# 自分で起動したサーバがまだ生きているか確かめる。bind に失敗して終わっていれば、同じポートで
+# 答えた別のプロセスを測ったことになるので失敗にする（窓は on_exit が invalid で残す）。
+# 終わったが回収されていないプロセス（ゾンビ）にも kill -0 は成功するので、ps の状態 Z も終了とみなす。
+server_alive() {
+    local st
+    st="$(ps -o stat= -p "${SERVER_PID}" 2>/dev/null)" || st=""
+    if ! kill -0 "${SERVER_PID}" 2>/dev/null || [ -z "${st}" ] || [[ "${st}" == *Z* ]]; then
+        echo "エラー: 起動したサーバ（pid ${SERVER_PID}）が終了しています（別のプロセスに答えさせた可能性）" >&2
+        return 1
+    fi
 }
 
 # 形ごとの oha 引数と curl 引数。
@@ -170,7 +217,7 @@ shape_args() {
 
 smoke_check() {
     local head
-    head="$(curl -sS --max-time 3 -D - -o /dev/null "${CURL_SHAPE[@]}" "${TARGET_URL}/health" | tr -d '\r')"
+    head="$(curl -sS --max-time "${SMOKE_MAX_TIME}" -D - -o /dev/null "${CURL_SHAPE[@]}" "${TARGET_URL}/health" | tr -d '\r')"
     if ! printf '%s\n' "${head}" | head -n1 | grep -q ' 200'; then
         echo "エラー: smoke 検査で 200 が返りません" >&2
         return 1
@@ -181,9 +228,10 @@ smoke_check() {
     fi
 }
 
-# 起動直後の接続拒否に備えて 3 回まで試す。外れ続けるなら構成の誤りとして止める。
+# 起動直後の接続拒否に備えて SMOKE_TRIES 回まで試す。外れ続けるなら構成の誤りとして止める。
 smoke_check_retry() {
-    for _ in 1 2 3; do
+    local _i
+    for _i in $(seq 1 "${SMOKE_TRIES}"); do
         if smoke_check; then
             return 0
         fi
@@ -192,9 +240,15 @@ smoke_check_retry() {
     return 1
 }
 
+# 窓の記録に添える計測の付帯情報（窓の開始時刻・TIME_WAIT の待ちの終わり方・ウォームアップの結果）。
+window_meta() {
+    jq -n -c --arg at "${WIN_STARTED_AT}" --argjson wait "${DRAIN_WAIT:-null}" --argjson warmup "${WARMUP_RESULT:-null}" \
+        '{started_at: $at, drain_wait: $wait, warmup: $warmup}'
+}
+
 run_window() {
     local shape="$1" conns="$2" pair="$3" arm="$4" mode="$5" dir="$6"
-    local raw="${dir}/${pair}-${arm}.oha.json" win="${dir}/${pair}-${arm}.win.json"
+    local raw="${dir}/${pair}-${arm}.oha.json" warm="${dir}/${pair}-${arm}.warmup.json" win="${dir}/${pair}-${arm}.win.json"
     # 有効と確定した窓だけ飛ばす。invalid・読めない窓は再開時に測り直す
     if [ -f "${win}" ]; then
         if jq -e '.valid == true' "${win}" >/dev/null 2>&1; then
@@ -202,11 +256,14 @@ run_window() {
         fi
         rm -f "${win}"
     fi
+    WIN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    DRAIN_WAIT=""
+    WARMUP_RESULT=""
     if ! wait_drain "${TARGET_PORT}"; then
         # 待ちが終わらない窓は測らず、理由つきの invalid として残す（再開時に測り直す）
         jq -n --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
             --argjson reqs "${REQS}" --arg lb "" --arg la "" \
-            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" --arg abort "" \
+            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" --arg abort "" --argjson meta "$(window_meta)" \
             -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp"
         mv "${win}.tmp" "${win}"
         return 0
@@ -221,24 +278,34 @@ run_window() {
     shape_args "${shape}"
     LINGER_PROBE="${mode}" BIND_ADDR="${TARGET_HOST}:${TARGET_PORT}" "${TARGET_BIN}" >/dev/null &
     SERVER_PID="$!"
-    wait_for_health 5000 >/dev/null
+    wait_for_health "${HEALTH_TIMEOUT_MS}" >/dev/null
     WIN_STAGE="smoke"
     smoke_check_retry
+    WIN_STAGE="server check"
+    server_alive
+    # ウォームアップの失敗も本計測と同じく中断として残す。oha は応答がエラーでも 0 で終わるので、
+    # エラーの件数は窓の記録（warmup）に残す（有効判定には使わない）
     WIN_STAGE="warmup"
     oha -n "${WARMUP_REQS}" -c "${conns}" --no-tui --output-format json --disable-keepalive \
-        "${OHA_SHAPE[@]}" "${TARGET_URL}/health" >/dev/null 2>&1 || true
+        "${OHA_SHAPE[@]}" "${TARGET_URL}/health" >"${warm}"
+    WARMUP_RESULT="$(jq -c '{requests: ((.statusCodeDistribution // {}) | [.[]] | add // 0),
+        errors: ((.errorDistribution // {}) | [.[]] | add // 0)}' "${warm}")"
     local before after
+    WIN_STAGE="load"
     before="$(load1)"
     WIN_STAGE="oha"
     oha -n "${REQS}" -c "${conns}" --no-tui --output-format json --disable-keepalive \
         "${OHA_SHAPE[@]}" "${TARGET_URL}/health" >"${raw}"
+    WIN_STAGE="server check"
+    server_alive
+    WIN_STAGE="load"
     after="$(load1)"
     WIN_STAGE="server stop"
     stop_server
     WIN_STAGE="record"
     jq --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
         --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" --arg drain "" --arg abort "" \
-        -f "${HERE}/lib/linger-probe-window.jq" "${raw}" >"${win}.tmp"
+        --argjson meta "$(window_meta)" -f "${HERE}/lib/linger-probe-window.jq" "${raw}" >"${win}.tmp"
     # 成功したときだけ窓として確定する（失敗で空の窓が残り、再開時に飛ばされるのを防ぐ）
     mv "${win}.tmp" "${win}"
     WIN_PATH=""
@@ -250,6 +317,9 @@ WIN_CELL=""
 WIN_PAIR=""
 WIN_ARM=""
 WIN_STAGE=""
+WIN_STARTED_AT=""
+DRAIN_WAIT=""
+WARMUP_RESULT=""
 ABORT_SIGNAL=""
 
 # run の EXIT trap。サーバを止め、途中で止まった窓があれば理由つきの invalid として 1 回だけ書く。
@@ -269,7 +339,7 @@ on_exit() {
         fi
         if jq -n --arg cell "${WIN_CELL}" --argjson pair "${WIN_PAIR}" --arg arm "${WIN_ARM}" \
             --argjson reqs "${REQS}" --arg lb "" --arg la "" --arg drain "" --arg abort "${why}" \
-            -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp" && mv "${win}.tmp" "${win}"; then
+            --argjson meta "$(window_meta)" -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp" && mv "${win}.tmp" "${win}"; then
             echo "警告: 窓 ${WIN_PAIR}-${WIN_ARM} を中断したので invalid として残しました（aborted: ${why}）" >&2
         else
             rm -f "${win}.tmp"
@@ -345,15 +415,26 @@ cmd_run() {
     DRAIN_MAX="${DRAIN_MAX:-120}"
     DRAIN_THRESHOLD="${DRAIN_THRESHOLD:-200}"
     # 固定待ちの既定: macOS は 2 * msl + 2 秒、Linux は TIME_WAIT 固定 60 秒に余裕を足した 62 秒
-    local msl_ms fallback
+    # （msl を読めなければ macOS の既定 15000 ms と仮定する。どれを使ったかは環境記録の drain_fallback_source に残す）
+    local msl_ms fallback fb_src
     if [ "$(uname -s)" = Linux ]; then
         fallback=62
+        fb_src="default: linux 60s + 2"
     else
         msl_ms="$(sysctl_val net.inet.tcp.msl)"
-        [[ "${msl_ms}" =~ ^[0-9]+$ ]] || msl_ms=15000
+        fb_src="default: 2 * msl(${msl_ms} ms) + 2"
+        if ! [[ "${msl_ms}" =~ ^[0-9]+$ ]]; then
+            msl_ms=15000
+            fb_src="default: msl unreadable, assumed 2 * 15000 ms + 2"
+        fi
         fallback=$((msl_ms * 2 / 1000 + 2))
     fi
-    DRAIN_FALLBACK_SECS="${DRAIN_FALLBACK_SECS:-${fallback}}"
+    if [ -n "${DRAIN_FALLBACK_SECS:-}" ]; then
+        DRAIN_FALLBACK_SOURCE="env"
+    else
+        DRAIN_FALLBACK_SECS="${fallback}"
+        DRAIN_FALLBACK_SOURCE="${fb_src}"
+    fi
     local v
     for v in PAIRS REQS WARMUP_REQS DRAIN_MAX DRAIN_THRESHOLD DRAIN_FALLBACK_SECS; do
         validate_integer "${!v}" "${v}"
@@ -375,8 +456,10 @@ cmd_run() {
         echo "エラー: 同時接続数は 1 以上" >&2
         exit 2
     fi
-    if [ "${conns}" -ge 128 ]; then
-        echo "警告: 同時接続数 ${conns} は somaxconn（macOS 既定 128）以上。接続エラーで窓が invalid になりうる" >&2
+    # somaxconn は決め打ちせず実値と比べる（読めなければ比べない）
+    collect_env
+    if [[ "${ENV_SOMAXCONN}" =~ ^[0-9]+$ ]] && [ "${conns}" -ge "${ENV_SOMAXCONN}" ]; then
+        echo "警告: 同時接続数 ${conns} は somaxconn（${ENV_SOMAXCONN}）以上。接続エラーで窓が invalid になりうる" >&2
     fi
     case "${TARGET_HOST}" in
         127.0.0.1) ;;
@@ -401,15 +484,30 @@ cmd_run() {
     trap 'ABORT_SIGNAL=TERM; exit 143' TERM
 
     mkdir -p "${dir}"
-    append_env_record "${out}/env.jsonl" "${cell}"
+    # TIME_WAIT を数えられる環境か（数えられなければ窓の間は固定待ち）を開始時に 1 回調べて残す
+    local counter=none
+    if [ "$(time_wait_count "${TARGET_PORT}")" -ge 0 ]; then
+        case "$(uname -s)" in Linux) counter=ss ;; *) counter=netstat ;; esac
+    fi
+    append_env_record "${out}/env.jsonl" "${cell}" "$(file_sha256 "${TARGET_BIN}")" "${counter}"
     local orders=("on-a off on-b" "off on-b on-a" "on-b on-a off")
-    local pair arm
+    local pair arm valid=0 invalid=0
     for pair in $(seq 1 "${PAIRS}"); do
         for arm in ${orders[$(((pair - 1) % 3))]}; do
             run_window "${shape}" "${conns}" "${pair}" "${arm}" "${arm%%-*}" "${dir}"
+            if jq -e '.valid == true' "${dir}/${pair}-${arm}.win.json" >/dev/null 2>&1; then
+                valid=$((valid + 1))
+            else
+                invalid=$((invalid + 1))
+            fi
         done
     done
-    echo "完了: ${cell}（${PAIRS} ペア）→ ${dir}"
+    echo "完了: ${cell}（${PAIRS} ペア、有効 ${valid} 件・invalid ${invalid} 件）→ ${dir}"
+    # 有効な窓が 1 件も無い run は成功にしない（全窓が invalid のまま 0 で終わらない）
+    if [ "${valid}" -eq 0 ]; then
+        echo "エラー: ${cell} の窓に有効なものが 1 件もありません（理由は各窓の reason）" >&2
+        exit 4
+    fi
 }
 
 cmd_summarize() {
