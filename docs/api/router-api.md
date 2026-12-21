@@ -40,6 +40,7 @@
 | `ParamRouteHandler` | `type`（boxed `Fn`） | パターンルートの内部ハンドラ型（`PathParams` を追加で受け取る） |
 | `StreamingPayload` | `type` = `Box<dyn Any + Send>` | ストリーミングルートが返す型消去済みの値（core が `StreamingResponse` として取り出す。routes は tokio に依存できないため） |
 | `StreamingRouteHandler` | `type`（boxed `Fn`） | ストリーミングルートの内部ハンドラ型（静的ルートには空の `PathParams` が渡る） |
+| `RouteDispatch` | `enum`（`#[non_exhaustive]`。`Buffered` / `Streaming`） | `Router::dispatch_with_streaming` の戻り値。通常の応答（`HandlerFuture`）か、ストリーミングルートが返した `StreamingPayload` のどちらか |
 | `OptionsFallbackHandler` | `type`（boxed `Fn`） | OPTIONS フォールバックのハンドラ型（`AllowedMethods` を受け取る同期契約） |
 | `FallbackPolicy` | `enum`（`NotFoundOnly` / `IncludeMethodNotAllowed`） | fallback が 405（メソッド不一致）も引き受けるかの選択。`Default` は `NotFoundOnly` |
 | `PathParams<'a>` | `struct`（`get` / `iter` / `len` / `is_empty`） | `{name}` / `{*name}` の束縛値への読み取りアクセス |
