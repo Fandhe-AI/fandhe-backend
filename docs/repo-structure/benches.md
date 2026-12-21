@@ -67,8 +67,9 @@
 │   │                                    # セルフテストは `scripts/tests/run-bench-reject-tests.sh`
 │   ├── bench-linger-probe.sh           # 閉じる前の探り読み（`linger_timeout` 既定）が短命接続の
 │   │                                    # req/s・p99 に与える影響の手動計測（イシュー #1495）。
-│   │                                    # `linger-probe/`（standalone crate・`publish = false`）と
-│   │                                    # `lib/linger-probe-summary.jq`（判定）を使う。負荷は loopback のみ
+│   │                                    # `linger-probe/`（standalone crate・`publish = false`）・
+│   │                                    # `lib/linger-probe-window.jq`（窓の判定）・
+│   │                                    # `lib/linger-probe-summary.jq`（集計の判定）を使う。負荷は loopback のみ
 │   ├── publish-audit.sh                # 計測成果物の公開前監査（イシュー #1142）。秘密・内部 IP・
 │   │                                    # 内部ホスト名・ホームのパス・メール・MAC/PCI・run-id・請求アカウント ID・
 │   │                                    # `projects/<id>` を検出し（自分のプロジェクト ID 等は

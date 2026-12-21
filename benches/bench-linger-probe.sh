@@ -4,14 +4,14 @@
 # 読み捨て有効（既定。`LINGER_PROBE=on`）と無効（`linger_timeout(0)`。`off`）を、同じバイナリで
 # 交互に測る。腕は on-a / off / on-b（on-b は A/A 番兵）。負荷の形は close11（HTTP/1.1 +
 # `Connection: close`）と http10 で、どちらもサーバが閉じる経路になる。窓は件数（REQS）で区切る
-# （時間で区切ると一時ポートが尽きる）。既存の窓は飛ばすので打ち切られても再開できる。
+# （時間で区切ると一時ポートが尽きる）。有効な窓は飛ばし invalid の窓は測り直すので、打ち切られても再開できる。
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗 / 2 使い方・ガード違反 / 3 INCONCLUSIVE（summarize）
-# 手動専用・CI に配線しない。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl は読むだけ。
+# 手動専用・CI に配線しない。負荷の宛先は自分で起動したループバックのサーバだけ。sysctl・/proc は読むだけ。
 
 set -euo pipefail
 
@@ -50,20 +50,56 @@ sysctl_val() {
     sysctl -n "$1" 2>/dev/null || echo "n/a"
 }
 
+# ファイルの中身を 1 行で返す。読めなければ n/a。
+file_val() {
+    if [ -r "$1" ]; then
+        tr -s ' \t\n' ' ' <"$1" | sed -E 's/^ +| +$//g'
+    else
+        echo "n/a"
+    fi
+}
+
+# 環境記録の各項目を OS ごとに集める（ENV_* に入れる）。Linux は /proc、macOS は sysctl。
+collect_env() {
+    if [ "$(uname -s)" = Linux ]; then
+        local range
+        # shellcheck disable=SC1091
+        ENV_OS_VER="$( (. /etc/os-release 2>/dev/null && printf '%s\n' "${PRETTY_NAME:-n/a}") || echo n/a)"
+        ENV_CPU="$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null)"
+        ENV_CPU="${ENV_CPU:-n/a}"
+        ENV_CORES="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo n/a)"
+        ENV_SOMAXCONN="$(file_val /proc/sys/net/core/somaxconn)"
+        range="$(file_val /proc/sys/net/ipv4/ip_local_port_range)"
+        ENV_PORT_FIRST="${range%% *}"
+        ENV_PORT_LAST="${range##* }"
+        # Linux の TIME_WAIT は 60 秒固定で msl の設定は無い
+        ENV_MSL="n/a"
+    else
+        ENV_OS_VER="$(sw_vers -productVersion 2>/dev/null || echo n/a)"
+        ENV_CPU="$(sysctl_val machdep.cpu.brand_string)"
+        ENV_CORES="$(sysctl_val hw.logicalcpu)"
+        ENV_SOMAXCONN="$(sysctl_val kern.ipc.somaxconn)"
+        ENV_PORT_FIRST="$(sysctl_val net.inet.ip.portrange.first)"
+        ENV_PORT_LAST="$(sysctl_val net.inet.ip.portrange.last)"
+        ENV_MSL="$(sysctl_val net.inet.tcp.msl)"
+    fi
+}
+
 write_env_json() {
     local out="$1"
+    collect_env
     jq -n \
         --arg os "$(uname -sr)" \
-        --arg os_ver "$(sw_vers -productVersion 2>/dev/null || echo n/a)" \
-        --arg cpu "$(sysctl_val machdep.cpu.brand_string)" \
-        --arg cores "$(sysctl_val hw.logicalcpu)" \
+        --arg os_ver "${ENV_OS_VER}" \
+        --arg cpu "${ENV_CPU}" \
+        --arg cores "${ENV_CORES}" \
         --arg rustc "$(rustc -V)" \
         --arg oha "$(oha --version)" \
         --arg rev "$(git -C "${HERE}" rev-parse HEAD 2>/dev/null || echo n/a)" \
-        --arg somaxconn "$(sysctl_val kern.ipc.somaxconn)" \
-        --arg port_first "$(sysctl_val net.inet.ip.portrange.first)" \
-        --arg port_last "$(sysctl_val net.inet.ip.portrange.last)" \
-        --arg msl "$(sysctl_val net.inet.tcp.msl)" \
+        --arg somaxconn "${ENV_SOMAXCONN}" \
+        --arg port_first "${ENV_PORT_FIRST}" \
+        --arg port_last "${ENV_PORT_LAST}" \
+        --arg msl "${ENV_MSL}" \
         '{os: $os, os_version: $os_ver, cpu: $cpu, logical_cores: $cores, rustc: $rustc, oha: $oha,
           git_rev: $rev, somaxconn: $somaxconn, portrange_first: $port_first,
           portrange_last: $port_last, tcp_msl_ms: $msl, cpu_pinning: false, exclusive: false}' >"${out}"
@@ -148,8 +184,12 @@ smoke_check_retry() {
 run_window() {
     local shape="$1" conns="$2" pair="$3" arm="$4" mode="$5" dir="$6"
     local raw="${dir}/${pair}-${arm}.oha.json" win="${dir}/${pair}-${arm}.win.json"
+    # 有効と確定した窓だけ飛ばす。invalid・読めない窓は再開時に測り直す
     if [ -f "${win}" ]; then
-        return 0
+        if jq -e '.valid == true' "${win}" >/dev/null 2>&1; then
+            return 0
+        fi
+        rm -f "${win}"
     fi
     wait_drain "${TARGET_PORT}"
     shape_args "${shape}"
@@ -166,20 +206,8 @@ run_window() {
     after="$(load1)"
     stop_server
     jq --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
-        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" '
-        ((.statusCodeDistribution // {}) | to_entries) as $sc
-        | ((.errorDistribution // {}) | to_entries) as $er
-        | (if ($er | length) > 0 then "errors: " + ($er | map("\(.key)=\(.value)") | join(", "))
-           elif ($sc | length) != 1 or $sc[0].key != "200" then "status: " + ($sc | map("\(.key)=\(.value)") | join(", "))
-           elif $sc[0].value != $reqs then "count: \($sc[0].value) of \($reqs)"
-           elif ((.summary.requestsPerSec | type == "number" and . > 0) | not) then "rps: missing or non-positive"
-           elif ((.latencyPercentiles.p50 | type == "number" and . > 0) | not) or ((.latencyPercentiles.p99 | type == "number" and . > 0) | not) then "latency: percentiles missing or non-positive"
-           else null end) as $why
-        | {cell: $cell, pair: $pair, arm: $arm, valid: ($why == null), reason: $why,
-           rps: (.summary.requestsPerSec // null),
-           p50_ms: ((.latencyPercentiles.p50 // null) | if . == null then null else . * 1000 end),
-           p99_ms: ((.latencyPercentiles.p99 // null) | if . == null then null else . * 1000 end),
-           load_before: ($lb | tonumber), load_after: ($la | tonumber)}' "${raw}" >"${win}.tmp"
+        --argjson reqs "${REQS}" --arg lb "${before}" --arg la "${after}" \
+        -f "${HERE}/lib/linger-probe-window.jq" "${raw}" >"${win}.tmp"
     # 成功したときだけ窓として確定する（失敗で空の窓が残り、再開時に飛ばされるのを防ぐ）
     mv "${win}.tmp" "${win}"
 }
@@ -269,7 +297,13 @@ cmd_summarize() {
         usage
     fi
     local summary="${dir}/summary.json" status
-    find "${dir}" -name '*.win.json' -print0 | xargs -0 cat | jq -s -f "${HERE}/lib/linger-probe-summary.jq" >"${summary}"
+    # 窓が 1 件も無ければ集計せず、既存の summary.json も上書きしない
+    if [ -z "$(find "${dir}" -name '*.win.json' -print -quit)" ]; then
+        echo "エラー: ${dir} に窓（*.win.json）がありません" >&2
+        exit 1
+    fi
+    find "${dir}" -name '*.win.json' -print0 | xargs -0 cat | jq -s -f "${HERE}/lib/linger-probe-summary.jq" >"${summary}.tmp"
+    mv "${summary}.tmp" "${summary}"
     jq -r '.cells[] | "\(.cell)\tpairs=\(.pairs_valid)/\(.pairs_total)\tverdict=\(.verdict)\trps: \(.rps.ratio_off_over_on_a.median) (W=\(.rps.noise_width_w)) \(.rps.verdict)\tp99: \(.p99_ms.ratio_off_over_on_a.median) (W=\(.p99_ms.noise_width_w)) \(.p99_ms.verdict)"' "${summary}"
     status="$(jq -r '.overall' "${summary}")"
     echo "overall=${status} → ${summary}"

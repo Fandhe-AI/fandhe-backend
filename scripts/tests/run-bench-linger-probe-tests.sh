@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# benches/lib/linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。手動で実行する（CI には配線しない）。
+# benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。手動で実行する（CI には配線しない）。
 # 合成した窓の JSON だけを使い、計測もネットワークも使わない。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 JQ_FILE="${ROOT}/benches/lib/linger-probe-summary.jq"
+WINDOW_JQ="${ROOT}/benches/lib/linger-probe-window.jq"
 fail=0
 
 # 引数: 名前, on-a の rps 列, off の rps 列, on-b の rps 列, invalid にする "pair:arm"（任意）。
@@ -65,5 +66,43 @@ out="$(summarize_case '[100,100,100,100,100]' '[105,105,105,105,105]' '[105,100,
 check "境界(W と等しい)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "within_noise"
 out="$(summarize_case '[100,100,100,100,100]' '[106,106,106,106,106]' '[105,100,100,100,100]')"
 check "境界(W 超)" "$(jq -r '.cells[0].rps.verdict' <<<"${out}")" "exceeds_noise"
+
+# 窓の判定: 合成した oha JSON を linger-probe-window.jq に通す。引数: oha JSON, load の前, 後。
+window_case() {
+    jq -c --arg cell "close11:1" --argjson pair 1 --arg arm "off" --argjson reqs 10 \
+        --arg lb "${2-1.5}" --arg la "${3-2}" -f "${WINDOW_JQ}" <<<"$1"
+}
+ok_json='{"summary":{"requestsPerSec":100.5},"latencyPercentiles":{"p50":0.001,"p99":0.002},"statusCodeDistribution":{"200":10},"errorDistribution":{}}'
+
+out="$(window_case "${ok_json}")"
+check "窓: 有効" "$(jq -r '[.valid, .reason, .p99_ms, .load_before, .load_after] | @json' <<<"${out}")" '[true,null,2,1.5,2]'
+
+out="$(window_case "$(jq -c '.errorDistribution = {"connection refused": 2}' <<<"${ok_json}")")"
+check "窓: エラーあり" "$(jq -r '[.valid, .reason] | @json' <<<"${out}")" '[false,"errors: connection refused=2"]'
+
+out="$(window_case "$(jq -c '.statusCodeDistribution = {"200": 8, "503": 2}' <<<"${ok_json}")")"
+check "窓: 200 以外" "$(jq -r '.reason' <<<"${out}")" "status: 200=8, 503=2"
+
+out="$(window_case "$(jq -c '.statusCodeDistribution = {"200": 9}' <<<"${ok_json}")")"
+check "窓: 件数不足" "$(jq -r '.reason' <<<"${out}")" "count: 9 of 10"
+
+out="$(window_case "$(jq -c '.summary.requestsPerSec = 0' <<<"${ok_json}")")"
+check "窓: rps が 0" "$(jq -r '.reason' <<<"${out}")" "rps: missing or non-positive"
+
+out="$(window_case "$(jq -c 'del(.latencyPercentiles.p99)' <<<"${ok_json}")")"
+check "窓: p99 欠落" "$(jq -r '[.valid, .reason] | @json' <<<"${out}")" '[false,"latency: percentiles missing or non-positive"]'
+
+# load1 が数値でなくても落ちず、欠損（null）として記録し、有効判定には影響しない
+out="$(window_case "${ok_json}" "n/a" "")"
+check "窓: load 欠損" "$(jq -r '[.valid, .load_before, .load_after] | @json' <<<"${out}")" '[true,null,null]'
+out="$(window_case "${ok_json}" "1,23" "-1")"
+check "窓: load 不正形" "$(jq -r '[.load_before, .load_after] | @json' <<<"${out}")" '[null,null]'
+
+# 窓の判定の出力をそのまま集計に通せる（形の一致）
+out="$(for p in 1 2 3; do for a in on-a off on-b; do
+    jq -c --arg cell "close11:1" --argjson pair "${p}" --arg arm "${a}" --argjson reqs 10 \
+        --arg lb 1 --arg la 1 -f "${WINDOW_JQ}" <<<"${ok_json}"
+done; done | jq -s -f "${JQ_FILE}")"
+check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @json' <<<"${out}")" '[3,"within_noise"]'
 
 exit "${fail}"
