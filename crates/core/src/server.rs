@@ -120,11 +120,12 @@ pub(crate) fn deadline_after(timeout: Duration) -> tokio::time::Instant {
         .unwrap_or_else(|| now.checked_add(FAR_FUTURE_FALLBACK).unwrap_or(now))
 }
 
-/// 応答の送信に必ず残す猶予の上限。値を調整する API は無い。
+/// 応答の送信の時間に関わる固定値。値を調整する API は無い（`crate::bounded_write`）。
 ///
-/// 応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ
-/// `min(この値, max_connection_lifetime)` に広げる（`crate::bounded_write`）。
-/// まとめて送る応答とストリーミング応答で共通。
+/// - 猶予: 応答の期限は接続の残り生存期間で、残りがこの値より少ないときだけ `min(この値, max_connection_lifetime)`
+///   に広げる。まとめて送る応答とストリーミング応答で共通
+/// - 進まないときの上限: ストリーミング応答では、1 回の書き込み・flush で 1 バイトも書けない時間と、次のチャンクを
+///   待つ時間がこの値に達したら、期限の前でも接続を閉じる
 pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 1 接続あたりの総生存期間の既定上限（リソース枯渇 DoS 対策）。
@@ -249,16 +250,22 @@ pub trait Handler: Send + Sync {
     ///
     /// `HEAD` への応答はヘッダだけを送って完了とし、以後の `send` / `finish` は `StreamClosed` を返す。
     ///
-    /// # 応答全体の期限
+    /// # 応答の期限と、進まないときの上限
     ///
     /// 期限は応答の開始時に 1 つ決まり、チャンクを送っても延びない。長さは接続の残り生存期間
     /// （[`Server::max_connection_lifetime`]、既定 300 秒）で、残りが少ないときも
-    /// `min(30 秒, max_connection_lifetime)` は残す。`finish` までに達すると、HTTP/1.1 では終端チャンクを送らずに
-    /// 接続を閉じる。HTTP/1.0 では本文の終わりを接続の終了で示すため、期限で切れた本文を相手は見分けられない。
-    /// SSE のように長く続ける応答では、`max_connection_lifetime` を伸ばすか、クライアント側で再接続する。
+    /// `min(30 秒, max_connection_lifetime)` は残す。
     ///
-    /// 次のチャンクが来ない応答や、相手が受け取らない応答も、期限まで接続の枠（[`Server::max_connections`]）を使う。
-    /// `max_connection_lifetime` を伸ばすときは、生産側でも待ち時間の上限を持ち、枠の数と合わせて決める。
+    /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込みと flush は 30 秒の間に
+    /// 1 バイトも書けないとき（少しでも書けたら数え直す）、次のチャンクの待ちは 30 秒 `send` / `finish` が来ないときに
+    /// 達する。SSE のハートビートや long-poll のようにイベントがまばらな producer は、30 秒未満の間隔で
+    /// `BodyWriter::send(Vec::new())` を呼ぶ（空チャンクはワイヤへ無出力）。
+    ///
+    /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
+    /// 接続の終了で示すため、切れた本文を相手は見分けられない。
+    ///
+    /// 期限まで接続の枠（[`Server::max_connections`]）を使うのは、進み続ける応答だけ。SSE のように長く続ける応答では
+    /// `max_connection_lifetime` を伸ばすか、クライアント側で再接続する。伸ばすときは、長く続く応答の数と枠の数を合わせて決める。
     ///
     /// ```
     /// use fandhe_backend_core::server::Handler;
@@ -574,7 +581,7 @@ pub struct ServerLimits {
     pub keep_alive: bool,
     /// graceful shutdown の完了待ち上限。
     pub shutdown_grace_period: Duration,
-    /// 接続の残り生存期間が少ないときに、応答の送信へ残す猶予の上限（固定値。設定 API なし）。
+    /// 応答の送信の猶予の上限と、ストリーミング応答で進まないときの上限（固定値。設定 API なし）。
     pub write_timeout: Duration,
     /// rebind 時に accept backlog から取り込む上限件数（固定値。設定 API なし）。
     pub rebind_backlog_drain_limit: usize,
@@ -2828,7 +2835,8 @@ struct StreamingCompletion {
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
 /// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: `out` が持つ 1 つの期限を、全ての書き込みとチャンク待ち（[`StreamingResponse::recv`]）で
-///   共有する。チャンクごとには延ばさない。超過・書き込みエラーは即クローズする
+///   共有する。チャンクごとには延ばさない。1 回の待ちが進まずに `DEFAULT_WRITE_TIMEOUT` に達したときも含め、
+///   超過・書き込みエラーは即クローズする
 ///
 /// # 戻り値
 ///

@@ -157,9 +157,11 @@ graceful shutdown の詳細な挙動・利用パターンは
   `max_body_bytes × max_connections` に比例する。大値設定は DoS 耐性の後退に
   なりうることを踏まえて判断する。413 応答に内部の上限値は含めない。
 - **ストリーミング応答の期限も 1 つ**: 応答の開始時に上と同じ計算で決め、次チャンクの待ちと全ての書き込みで
-  共有する。チャンクを送っても延びない。長く続ける応答では `max_connection_lifetime` を伸ばす
-  （`docs/guide/streaming.md`）。次のチャンクが来ない応答や、相手が受け取らない応答も、期限まで接続の枠
-  （`max_connections`）を使う。伸ばすときは、生産側でも待ち時間の上限を持ち、枠の数と合わせて決める。
+  共有する。チャンクを送っても延びない。加えて 1 回の待ちには「30 秒（固定）と期限までの残りの短い方」の上限があり、
+  書き込みと flush は 30 秒 1 バイトも書けないとき、次チャンクの待ちは 30 秒チャンクが来ないときに接続を閉じる。
+  イベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())`（ワイヤ無出力）を呼ぶ。
+  期限まで接続の枠（`max_connections`）を使うのは進み続ける応答だけで、長く続ける応答では `max_connection_lifetime` を
+  伸ばし、その数と枠の数を合わせて決める（`docs/guide/streaming.md`）。
 - **OpenAPI 配信は既定非公開**: API 構造の開示となるため、`Server::openapi()` の
   明示登録を必須とする（fail-closed）。
 - **shutdown 後の Upgrade は 503 拒否**: shutdown フラグ受信後に到着した
