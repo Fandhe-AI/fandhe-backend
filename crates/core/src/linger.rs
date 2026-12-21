@@ -567,6 +567,45 @@ mod tests {
         assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
     }
 
+    /// 正常応答の後の読み捨ても `read_timeout` で丸め、0 なら探り読みもしない。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_deadline_is_capped_by_read_timeout() {
+        let server = Server::new().read_timeout(Duration::from_millis(300));
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Stall, Fault::None).await;
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_closed_at(elapsed, Duration::from_millis(300));
+
+        let server = Server::new().read_timeout(Duration::ZERO);
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 生存期間を過ぎて閉じる正常応答では残りが 0 のため、未読があっても読み捨てない。
+    /// 生存期間は実時間で測られるため、ハンドラで実際に待つ。
+    #[tokio::test(start_paused = true)]
+    async fn normal_close_after_the_lifetime_does_not_drain() {
+        struct Block(Duration);
+        impl Handler for Block {
+            fn handle(&self, _: &RequestHead, _: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+                std::thread::sleep(self.0);
+                Box::pin(std::future::ready(Response::empty(200)))
+            }
+        }
+        let server = Server::new()
+            .handler(Block(Duration::from_millis(150)))
+            .max_connection_lifetime(Duration::from_millis(50));
+        let two: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET /n HTTP/1.1\r\nHost: h\r\n\r\n";
+        let (rec, elapsed) = run(&server, two, Tail::Flood(5000), Fault::None).await;
+        let text = std::str::from_utf8(&rec.written).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 "), "{text:?}");
+        assert!(text.contains("\r\nConnection: close\r\n"), "{text:?}");
+        assert_eq!(text.matches("HTTP/1.1 ").count(), 1, "{text:?}");
+        assert_eq!(rec.ops, [Op::Read, Op::Write, Op::Flush, Op::Drop]);
+        assert_eq!(rec.drained, 0);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
     /// 生存期間は実時間で測られるため、ハンドラで実際に待つ。
     #[tokio::test(start_paused = true)]
     async fn deadline_is_capped_by_the_remaining_connection_lifetime() {
