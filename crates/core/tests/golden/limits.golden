@@ -2,6 +2,7 @@
 # 値を変える場合は本ファイルを更新し、変更理由を PR 本文に書いてレビューを受けること。
 # 時間は _ms（ミリ秒）、サイズは bytes。キー名の辞書順。
 http_default_max_body_bytes = 1048576
+http_default_max_chunk_count = 16384
 keep_alive = true
 linger_max_bytes = 16777216
 linger_timeout_ms = 2000

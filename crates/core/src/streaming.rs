@@ -71,8 +71,9 @@ impl std::error::Error for StreamClosed {}
 pub struct StreamingResponse {
     /// 応答ステータスコード。書き出しループが
     /// [`fandhe_backend_http::response::Response::serialize_chunked_head`] へ
-    /// 渡す。200 未満は最終応答に使えないため、チャンクを送らず空の 500 に変える
-    /// （[`BodyWriter`] の送信は [`StreamClosed`] になる）。
+    /// 渡す。200〜999 以外は最終応答に使えないため、チャンクを送らず空の 500 に変える。
+    /// 205 は変えずに、チャンクを送らず `Content-Length: 0` で送る（どちらも
+    /// [`BodyWriter`] の送信は [`StreamClosed`] になる）。
     pub status: u16,
     pub(crate) content_type: Option<&'static str>,
     pub(crate) rx: mpsc::Receiver<StreamEvent>,

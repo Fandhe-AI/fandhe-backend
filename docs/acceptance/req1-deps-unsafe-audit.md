@@ -301,7 +301,7 @@ used unsafe（`functions.unsafe_`/`exprs.unsafe_`/`item_impls.unsafe_`/
 `scripts/accept/core-deps-unsafe-audit.sh` は次の行を読み、製品コードがこの行数を超えたら FAIL にする。
 
 ```text
-core-loc-limit: 6600
+core-loc-limit: 6900
 ```
 
 ### 数え方
@@ -340,6 +340,25 @@ core-loc-limit: 6600
 - 6,600 行は現在値に約 300 行（約 5%）の余裕を足した値。日常の変更では落ちず、数百行の機能追加
   （同じ期間の最大は 832 行）では落ちる
 - 上限を上げるときは、増えた理由と内訳をこの節に書き足す。コアの外（プラグイン）へ置けないかを先に検討する
+
+### 上限の見直し（PR #1447、6,600 → 6,900 行）
+
+main `51515ee8` は 6,503 行で、上の内訳の 6,299 行から 204 行増えていた。PR #1447 は要求の検査と応答の組み立てを
+RFC に合わせ、製品コードを 126 行足して 6,629 行にした。
+
+| ファイル | 増えた行 | 内容 |
+|------|------|------|
+| `crates/http/src/host.rs` | 56 | `Host` の値の検査（RFC 9112 3.2・RFC 3986 の `uri-host [":" port]`） |
+| `crates/http/src/response.rs` | 23 | HTTP/1.0 の `Connection: keep-alive`・205 の `Content-Length: 0`・本文を送らない応答の判定 |
+| `crates/http/src/connection.rs` | 14 | チャンク数の上限を受け取る `read_request_with_limits`・空白とタブだけを取り除く関数への置き換え |
+| `crates/http/src/chunked.rs` | 13 | チャンク数の上限の設定・チャンク拡張の制御文字の拒否 |
+| `crates/core/src/server.rs` | 11 | `Server::max_chunk_count`・`ServerLimits` の欄・要求の版を直列化へ渡す引数 |
+| `crates/http/src/request.rs` | 7 | `Host` の重複の拒否 |
+| `crates/http/src/form.rs`・`lib.rs` | 2 | 空白とタブだけを取り除く関数への置き換え・モジュールの登録 |
+
+- 要求の解析と応答のフレーミングは全プラグインが共有するコアの責務で、プラグインへは置けない
+- 可読性を落とさない範囲で縮めた（`host.rs` の文字の表を記号の列から作り、12 行減らした）
+- 6,900 行は 6,629 行に約 300 行（約 4%）の余裕を足した値。上の節と同じ決め方にした
 
 ### 同時に直した検査の誤り
 

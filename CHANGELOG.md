@@ -11,6 +11,11 @@
 
 ### Added
 
+- `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
+- `fandhe-backend-http`: 本文を送らない応答（1xx・204・205・304）を判定する `Response::omits_content` を追加しました（#1408）。
+- `fandhe-backend-http`・`fandhe-backend-core`: chunked の本文のチャンク数の上限を設定する `Server::max_chunk_count`・
+  `ChunkedDecoder::max_chunk_count`・`connection::read_request_with_limits` と、`ServerLimits::max_chunk_count` を追加しました（#1407）。
+  既定は 16,384 で、`Server::max_body_bytes` を変えても変わりません。
 - `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
 - `fandhe-backend-plugin-websocket`: セッション中の 1 回の送信にかける時間の上限を設定する
   `WebSocketConfig::with_send_timeout(Duration)`（既定 120 秒）と `send_timeout()`、終了理由
@@ -18,6 +23,22 @@
 
 ### Fixed
 
+- `fandhe-backend-http`: `Host` が 2 つ以上ある要求と、`Host` の値が `uri-host [":" port]` の形でない要求を 400 にしました（#1406、RFC 9112 3.2）。
+  HTTP/1.0 でも同じです。空の値・空のポート・IPv6 リテラル・アンダースコアを含む名前は受け付けます。非 ASCII の名前と、
+  IPv6 のゾーン ID は受け付けません。`Host` がない要求の扱いは変わりません。
+- `fandhe-backend-http`: `Transfer-Encoding`・`Connection`・`Content-Type`（フォームの判定）の前後から取り除くのを、空白とタブだけにしました
+  （#1406、RFC 9110 5.6.3）。
+- `fandhe-backend-http`: チャンク本文のチャンク数の上限で、終端のチャンクを数えないようにしました（#1407）。
+  `ChunkedError::TooManyChunks` の `Display` は `chunk count exceeds the limit` に変わります。
+- `fandhe-backend-http`: チャンク拡張にタブ以外の制御文字（単独の CR・NUL など）がある要求を 400 にしました（#1407、RFC 9112 7.1.1）。
+- `fandhe-backend-http`・`fandhe-backend-core`: HTTP/1.0 の要求で接続を維持するとき、応答に `Connection: keep-alive` を付けるようにしました
+  （#1408、RFC 9112 9.3）。HTTP/1.1 の応答は変わりません。
+- `fandhe-backend-http`・`fandhe-backend-core`・`fandhe-backend-plugin-compression`: 205 の応答は、本文を設定しても送らず `Content-Length: 0` に
+  しました（#1408、RFC 9110 15.3.6）。ストリーミングも同じで、`BodyWriter` の送信は `StreamClosed` になります。圧縮もしません。
+- `fandhe-backend-http`・`fandhe-backend-core`: 999 を超えるステータスの応答を空の 500 に変え、`DiagnosticEvent::NonFinalResponseStatus` で
+  報告するようにしました（#1408）。200 未満と同じ扱いです。`Response::replace_non_final` も 999 を超える値を置き換えます。
+- `fandhe-backend-plugin-websocket`: 受理判定フックが 999 を超えるステータスで拒否したとき、400 ではなく空の 500 を返し、
+  `WsError::NonFinalRejection` を返すようにしました（#1408）。
 - `fandhe-backend-plugin-compression`: 部分応答（`206`、または `Content-Range` 付き）を圧縮しないようにし、圧縮した応答の強い `ETag` を
   弱い `ETag`（`W/` 付き）に変えるようにしました（#1409、RFC 9110 14.4・8.8.3）。一括でもストリーミングでも同じです。
   既に弱い `ETag` と、圧縮しない応答の `ETag` は変わりません。部分応答にも、`Content-Type` が圧縮の対象なら `Vary: Accept-Encoding` を付けます。

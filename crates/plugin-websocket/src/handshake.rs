@@ -223,7 +223,7 @@ pub(crate) fn serialize_426() -> Vec<u8> {
 ///   非同期 I/O が必要な判定（DB 参照等）は事前にキャッシュしておくこと。
 /// - **panic しない**: panic はタスク境界で隔離されるが、契約としては `Err` を返すこと。
 /// - **拒否時の応答**: `Err(response)` を返すと upgrade を行わず `response` を送出して接続を閉じる
-///   （101 は送出しない）。ステータスが 200 未満なら `500 Internal Server Error`、2xx・304・600 以上なら
+///   （101 は送出しない）。ステータスが 200 未満か 999 超なら `500 Internal Server Error`、2xx・304・600〜999 なら
 ///   `400 Bad Request`（いずれも body なし）に置き換える。
 pub trait WsHandshakeCheck: Send + Sync + 'static {
     /// `ctx` を検査し、受理する場合は `Ok(())`、拒否する場合はクライアントへ
@@ -353,19 +353,19 @@ impl fmt::Debug for WsHandshakeContext<'_> {
 /// [`WsHandshakeCheck::check`] が返す拒否レスポンスを、upgrade 未成立の状態と矛盾しない形へ
 /// フェイルクローズに正規化する。
 ///
-/// - **200 未満**（101 を含む）: 最終応答に使えないため、他の経路と同じ判定
+/// - **200 未満**（101 を含む）・**999 超**: 最終応答に使えないため、他の経路と同じ判定
 ///   （[`Response::replace_non_final`]）で `500 Internal Server Error`（body なし）に置き換える。
 /// - **2xx**（`200..=299`）: 「拒否」の意味に反するため、`400 Bad Request`（body なし）に置き換える。
 /// - **3xx/4xx/5xx**（`300..=599`）: そのまま返す。ただし [`Response::is_bodyless_status`] が真の
 ///   ステータス（304 Not Modified）はボディも正しい `Content-Length` も付けられない
 ///   （RFC 9110 §8.6・RFC 9112 §6.3）ため、`400 Bad Request` に置き換える。
-/// - **`600` 以上**（フックの実装ミスを想定）:
+/// - **`600..=999`**（フックの実装ミスを想定）:
 ///   許容する応答以外を送出しないよう、同じく `400 Bad Request` に正規化する。
 ///
 /// 直列化時の `keep_alive` は常に `false` とする契約は呼び出し元
 /// （`crate::handle_upgrade_with_peer_addr`）が担う（拒否後の接続を再利用しない）。
 ///
-/// 第 2 要素は、200 未満を置き換えたときの元のステータス。
+/// 第 2 要素は、500 へ置き換えたときの元のステータス。
 #[must_use]
 pub(crate) fn normalize_rejection(mut response: Response) -> (Response, Option<u16>) {
     let replaced = response.replace_non_final();
@@ -668,10 +668,10 @@ mod tests {
     }
 
     #[test]
-    fn normalize_rejection_replaces_statuses_below_200_with_bare_500() {
+    fn normalize_rejection_replaces_statuses_outside_200_to_999_with_bare_500() {
         // 101 を返すフックがあっても、クライアントには upgrade 成功と
         // 誤認させる応答を送出してはならない（イシュー #716 受け入れ基準 1）。
-        for status in [0, 1, 99, 100, 101, 199] {
+        for status in [0, 1, 99, 100, 101, 199, 1000, u16::MAX] {
             let response = Response::new(status, b"leak".to_vec())
                 .with_header("X-Reason", "leak")
                 .unwrap();
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn normalize_rejection_replaces_out_of_range_status_with_400() {
-        // `600` 以上の非標準値は 3xx/4xx/5xx のいずれでもなく設計文書が
+        // `600..=999` の非標準値は 3xx/4xx/5xx のいずれでもなく設計文書が
         // 想定しない応答のため、無条件通過させず 400 へ正規化する。
         for status in [600, 999] {
             let (normalized, replaced) = normalize_rejection(Response::empty(status));

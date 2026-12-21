@@ -40,7 +40,7 @@
 //!          未登録時は 404）
 //!       5.4. Interceptor::map_response（ユーザー向けレスポンス改変拡張点、
 //!          イシュー #420。登録順に逐次適用。3.5/4/5 いずれの応答にも適用）
-//!       （ここで 200 未満の応答を空の 500 に変える。`ensure_final`）
+//!       （ここで 200〜999 以外の応答を空の 500 に変える。`ensure_final`）
 //!       5.5. plugin::finalize_response（レスポンス後処理型プラグイン。
 //!          5.4 適用後の応答に適用）
 //!       6. レスポンス書き込み → Middleware::on_response_with_status（送出
@@ -72,7 +72,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
-use fandhe_backend_http::connection::{RequestError, read_request_with_limit, should_keep_alive};
+use fandhe_backend_http::connection::{RequestError, read_request_with_limits, should_keep_alive};
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
@@ -103,7 +103,7 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// 残り生存期間（`max_connection_lifetime - 経過時間`）とのうち短い方を使う。
 /// これにより「生存期間チェックの直後に最大 `read_timeout` だけ read が
 /// ブロックし、その間 permit を握ったまま総生存期間を超過する」経路を塞ぐ。
-const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// read タイムアウトの deadline 計算（`Instant::checked_add`）が桁あふれした
 /// 場合の fail-safe フォールバック。実質的に発火しない
@@ -431,10 +431,12 @@ pub struct Server {
     max_requests_per_connection: usize,
     /// body として許容する最大バイト数（既定
     /// `fandhe_backend_http::body::MAX_BODY_BYTES`、イシュー #311）。
-    /// `handle_connection_with_permit` がこの値を `read_request_with_limit`
+    /// `handle_connection_with_permit` がこの値を `read_request_with_limits`
     /// （`fandhe_backend_http::connection`）へ渡し、固定長・chunked 両経路の
     /// 413 判定に使う。
     max_body_bytes: u64,
+    /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
+    max_chunk_count: u64,
     read_timeout: Duration,
     linger_timeout: Duration,
     linger_max_bytes: usize,
@@ -569,6 +571,8 @@ pub struct ServerLimits {
     pub max_requests_per_connection: usize,
     /// body として許容する最大バイト数。
     pub max_body_bytes: u64,
+    /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
+    pub max_chunk_count: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
@@ -601,6 +605,7 @@ impl Default for Server {
             max_connection_lifetime: DEFAULT_MAX_CONNECTION_LIFETIME,
             max_requests_per_connection: DEFAULT_MAX_REQUESTS_PER_CONNECTION,
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
+            max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
@@ -645,6 +650,7 @@ impl Server {
             max_connection_lifetime: self.max_connection_lifetime,
             max_requests_per_connection: self.max_requests_per_connection,
             max_body_bytes: self.max_body_bytes,
+            max_chunk_count: self.max_chunk_count,
             read_timeout: self.read_timeout,
             linger_timeout: self.linger_timeout,
             linger_max_bytes: self.linger_max_bytes,
@@ -725,7 +731,7 @@ impl Server {
     /// body として許容する最大バイト数の上限を設定する
     /// （既定 `fandhe_backend_http::body::MAX_BODY_BYTES` = 1 MiB）。
     ///
-    /// [`handle_connection`] はこの値を `read_request_with_limit`（`fandhe_backend_http::connection`）へ渡し、
+    /// [`handle_connection`] はこの値を `read_request_with_limits`（`fandhe_backend_http::connection`）へ渡し、
     /// `Content-Length` 固定長 body・chunked の復号後総量の双方に適用する。上限を超えたリクエストは
     /// `413 Payload Too Large` を返す（body なしで拒否、内部の上限値はレスポンスへ含めない）。
     ///
@@ -746,6 +752,26 @@ impl Server {
     #[must_use]
     pub fn max_body_bytes(mut self, max: usize) -> Self {
         self.max_body_bytes = max as u64;
+        self
+    }
+
+    /// chunked の本文で受け取るチャンク数の上限を設定する
+    /// （既定 `fandhe_backend_http::chunked::MAX_CHUNK_COUNT` = 16,384、終端のチャンクは数えない）。
+    ///
+    /// [`Server::max_body_bytes`] を変えても、この上限は変わらない。超えた要求は `400 Bad Request` で拒否する。
+    /// - `0` を指定すると、chunk-data を含む chunked の本文を一律に拒否する（[`Server::max_body_bytes`] の `0` と同じく、
+    ///   値をそのまま使う）
+    /// - 上げても本文 1 バイトあたりの処理量は増えない（`docs/design/chunked-limits.md`）
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// let server = Server::new().max_body_bytes(64 * 1024 * 1024).max_chunk_count(1024 * 1024);
+    /// assert_eq!(server.limits().max_chunk_count, 1024 * 1024);
+    /// ```
+    #[must_use]
+    pub fn max_chunk_count(mut self, max: usize) -> Self {
+        self.max_chunk_count = max as u64;
         self
     }
 
@@ -2403,10 +2429,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 完了後すぐ drop させる（借用がループ本体の後続処理
             // （応答の書き込み等、`stream` の再借用）まで残ると借用エラーに
             // なるため）。
-            let mut read_fut = std::pin::pin!(read_request_with_limit(
+            let mut read_fut = std::pin::pin!(read_request_with_limits(
                 &mut stream,
                 &mut buf,
-                server.max_body_bytes
+                server.max_body_bytes,
+                server.max_chunk_count
             ));
             std::future::poll_fn(|cx| {
                 if let Poll::Ready(result) = read_fut.as_mut().poll(cx) {
@@ -2505,7 +2532,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 unreachable!("first_rejection only returns Reject outcomes")
             };
             ensure_final(server, &mut response);
-            // ゲート実装が組み立てた検証済み `Response` を、200 未満を除きそのまま送出する
+            // ゲート実装が組み立てた検証済み `Response` を、200〜999 以外を除きそのまま送出する
             // （イシュー #424）。`Content-Length` / `Connection` は
             // `serialize_into(keep_alive, ..)` がフレーミング管理の一元責務
             // として上書き決定するため、ゲート側の値を尊重する必要はない
@@ -2820,11 +2847,13 @@ struct StreamingCompletion {
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
 ///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
-/// - 200 未満のステータス: [`ensure_final`] で空の 500 に変え、`Content-Length: 0` で送る。チャンクは
-///   送らず、producer の送信は以後 `StreamClosed` になる
-/// - 本文を送らない応答（`HEAD`・204・304。[`omits_body`]）: ヘッドだけで完了とする。チャンクは待たず、
+/// - 200〜999 以外のステータス（[`ensure_final`] で空の 500 に変える）と 205: `Content-Length: 0` で送る。
+///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる。長さが決まるので、HTTP/1.0 でも
+///   接続を保てる（RFC 9112 9.3）
+/// - 本文を送らない応答（`HEAD` と、[`Response::omits_content`] が真のステータス。[`omits_body`]）: ヘッドだけで
+///   完了とする。205 は上の項のとおり先に送る。チャンクは待たず、
 ///   受信側の drop により producer の送信は以後 `StreamClosed` になる
-/// - HTTP/1.0: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
+/// - HTTP/1.0（上の 2 項を除く）: フレーミングなしの生データを EOF（接続クローズ）で終端する。keep-alive は常に無効
 /// - タイムアウト: チャンク待ち（[`StreamingResponse::recv`]）・`write_all` とも
 ///   [`DEFAULT_WRITE_TIMEOUT`] と残り生存期間の短い方を適用し、超過・書き込みエラーは即クローズする
 ///
@@ -2902,14 +2931,16 @@ where
     // HTTP/1.1 どちらの終端点でもこの値をそのまま使う。
     let final_status = head_response.status;
 
-    if replaced {
-        // producer のチャンクが 500 の本文にならないよう、受信側を先に閉じる。
+    if replaced || final_status == 205 {
+        // 500 と 205 は `Content-Length: 0` で送る。producer のチャンクが本文にならないよう、
+        // 受信側を先に閉じる。
         drop(streaming);
         let keep_alive = keep_alive
             && connection_started_at.elapsed() < server.max_connection_lifetime
             && !shutdown_flag.load(Ordering::Relaxed);
         let mut wire = Vec::new();
-        head_response.serialize_into_with_date(
+        head_response.serialize_into_for_version(
+            head.version,
             keep_alive,
             Some(&crate::date::current()),
             &mut wire,
@@ -2938,7 +2969,7 @@ where
             return None;
         }
 
-        // `HEAD` と 204・304 は本文を送らないため、body 送出
+        // `HEAD` と `Response::omits_content` が真のステータスは本文を送らないため、body 送出
         // ループへ入らずヘッド送出のみで応答を完了させる
         // （`omits_body` の doc を参照）。
         // HTTP/1.0 は本来 body を EOF 終端するため、ここで body を送出
@@ -3131,7 +3162,7 @@ where
     }
 }
 
-/// 200 未満の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
+/// 200〜999 以外の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
 ///
 /// 利用側の実装が決めた応答を送る全経路が、送信の前に通す。コアが固定で返すエラー応答は対象外。
 fn ensure_final(server: &Server, response: &mut Response) -> bool {
@@ -4035,7 +4066,7 @@ GET /c HTTP/1.1\r\n\r\n",
     #[tokio::test]
     async fn slow_client_partial_send_times_out_mid_read() {
         // deadline 方式（イシュー #585）の回帰テスト: リクエストの先頭バイトだけ
-        // 送って停止するクライアントに対しても、`read_request_with_limit` が
+        // 送って停止するクライアントに対しても、`read_request_with_limits` が
         // Pending のまま `read_timeout` 経過時点で確実にタイムアウトし応答なし
         // クローズされることを確認する（`poll_fn` が read を必ず先に
         // ポーリングし、Pending の間だけ `sleep` 側をポーリングする構造の

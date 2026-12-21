@@ -20,8 +20,10 @@ use tokio::io::AsyncRead;
 
 use crate::body::{BodyError, BodyLength, MAX_BODY_BYTES, body_length_with_limit};
 use crate::buffer::RecvBuffer;
-use crate::chunked::{ChunkedDecoder, ChunkedError, DecodeOutcome};
-use crate::request::{HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head};
+use crate::chunked::{ChunkedDecoder, ChunkedError, DecodeOutcome, MAX_CHUNK_COUNT};
+use crate::request::{
+    HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head, trim_ows_str,
+};
 
 /// 読み取り済みの 1 リクエスト（ヘッド + body）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +123,7 @@ pub fn should_keep_alive(head: &RequestHead) -> bool {
         head.headers()
             .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
             .flat_map(|(_, value)| value.split(','))
-            .map(|token| token.trim())
+            .map(trim_ows_str)
     };
 
     let has_close = || tokens().any(|token| token.eq_ignore_ascii_case("close"));
@@ -202,6 +204,33 @@ pub async fn read_request_with_limit<R: AsyncRead + Unpin>(
     buf: &mut RecvBuffer,
     max_body_bytes: u64,
 ) -> Result<Option<Request>, RequestError> {
+    read_request_with_limits(reader, buf, max_body_bytes, MAX_CHUNK_COUNT).await
+}
+
+/// [`read_request_with_limit`] に、chunked の本文のチャンク数の上限 `max_chunk_count` を加えたもの。
+///
+/// `Server::max_chunk_count` を設定したとき、コアの接続ループが本関数を呼ぶ。
+/// `max_chunk_count` は [`ChunkedDecoder::max_chunk_count`] へそのまま渡す。
+///
+/// ```
+/// use fandhe_backend_http::buffer::RecvBuffer;
+/// use fandhe_backend_http::chunked::ChunkedError;
+/// use fandhe_backend_http::connection::{read_request_with_limits, RequestError};
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let raw = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n1\r\nB\r\n0\r\n\r\n";
+/// let mut buf = RecvBuffer::new();
+/// let err = read_request_with_limits(&mut &raw[..], &mut buf, 1024, 1).await.unwrap_err();
+/// assert!(matches!(err, RequestError::Chunked(ChunkedError::TooManyChunks)));
+/// # }
+/// ```
+pub async fn read_request_with_limits<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    buf: &mut RecvBuffer,
+    max_body_bytes: u64,
+    max_chunk_count: u64,
+) -> Result<Option<Request>, RequestError> {
     let (head, consumed) = match read_head(reader, buf).await? {
         Some(head_and_consumed) => head_and_consumed,
         None => return Ok(None),
@@ -211,7 +240,9 @@ pub async fn read_request_with_limit<R: AsyncRead + Unpin>(
     let body = match body_length_with_limit(&head, max_body_bytes)? {
         BodyLength::None => Vec::new(),
         BodyLength::Fixed(n) => read_body(reader, buf, n).await?,
-        BodyLength::Chunked => read_body_chunked(reader, buf, max_body_bytes).await?,
+        BodyLength::Chunked => {
+            read_body_chunked(reader, buf, max_body_bytes, max_chunk_count).await?
+        }
     };
 
     // keep-alive 接続は同じ RecvBuffer を繰り返し使うため、大 body 処理後の
@@ -293,8 +324,10 @@ async fn read_body_chunked<R: AsyncRead + Unpin>(
     reader: &mut R,
     buf: &mut RecvBuffer,
     max_body_bytes: u64,
+    max_chunk_count: u64,
 ) -> Result<Vec<u8>, RequestError> {
-    let mut decoder = ChunkedDecoder::with_max_body_bytes(max_body_bytes);
+    let mut decoder =
+        ChunkedDecoder::with_max_body_bytes(max_body_bytes).max_chunk_count(max_chunk_count);
     let mut body = Vec::new();
     loop {
         let outcome = decoder.decode(buf.unread(), &mut body)?;
@@ -588,7 +621,7 @@ mod tests {
         let chunked_err = RequestError::from(ChunkedError::TooManyChunks);
         assert_eq!(
             chunked_err.to_string(),
-            "chunked body error: chunk count exceeds MAX_CHUNK_COUNT"
+            "chunked body error: chunk count exceeds the limit"
         );
 
         assert_eq!(
@@ -702,5 +735,61 @@ mod tests {
         let mut buf = RecvBuffer::new();
         let err = read_request(&mut socket, &mut buf).await.unwrap_err();
         assert!(matches!(err, RequestError::Body(BodyError::BodyTooLarge)));
+    }
+
+    /// token の前後から取り除くのは OWS（空白とタブ）だけ（RFC 9110 5.6.3）。
+    #[test]
+    fn connection_tokens_trim_only_ows() {
+        let keep = |version: &str, value: &str| {
+            let raw = format!("GET / HTTP/{version}\r\nConnection: {value}\r\n\r\n");
+            should_keep_alive(&head_of(raw.as_bytes()))
+        };
+        assert!(!keep("1.1", "x,\t close \t,y"));
+        assert!(keep("1.0", "x,\t keep-alive \t,y"));
+        for space in ["\u{a0}", "\u{3000}", "\u{85}"] {
+            assert!(keep("1.1", &format!("x,{space}close")), "{space:?}");
+            assert!(!keep("1.0", &format!("x,{space}keep-alive")), "{space:?}");
+        }
+    }
+
+    /// 本文の上限を上げただけでは既定のチャンク数の上限を超える本文は読めず、チャンク数の上限を設定で上げたときだけ読める。
+    #[tokio::test]
+    async fn chunk_count_limit_is_raised_only_by_the_setting() {
+        let count = crate::chunked::MAX_CHUNK_COUNT + 1;
+        let mut payload = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        payload.extend(b"1\r\nA\r\n".repeat(usize::try_from(count).unwrap()));
+        payload.extend_from_slice(b"0\r\n\r\n");
+
+        for result in [
+            read_request(&mut payload.as_slice(), &mut RecvBuffer::new()).await,
+            read_request_with_limit(
+                &mut payload.as_slice(),
+                &mut RecvBuffer::new(),
+                64 * MAX_BODY_BYTES,
+            )
+            .await,
+            read_request_with_limits(
+                &mut payload.as_slice(),
+                &mut RecvBuffer::new(),
+                MAX_BODY_BYTES,
+                count - 1,
+            )
+            .await,
+        ] {
+            assert!(matches!(
+                result,
+                Err(RequestError::Chunked(ChunkedError::TooManyChunks))
+            ));
+        }
+        let req = read_request_with_limits(
+            &mut payload.as_slice(),
+            &mut RecvBuffer::new(),
+            MAX_BODY_BYTES,
+            count,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(req.body.len(), usize::try_from(count).unwrap());
     }
 }

@@ -139,7 +139,7 @@ pub trait Interceptor: Send + Sync {
 （`Response::empty(streaming.status)` + `content_type`）の構築を関数冒頭（バージョン
 分岐前）へ統合し、直後に `server.interceptors` を登録順に fold して `map_response` を
 適用する。**mapped 後の `status`（`head_response.status`）を以降のすべての判定に一貫
-使用する**。200 未満なら `ensure_final`（`crates/core/src/server.rs`）が空の 500 に変える（#1363）。
+使用する**。200〜999 以外なら `ensure_final`（`crates/core/src/server.rs`）が空の 500 に変える（#1363）。
 特に `Response::is_bodyless_status` 判定（204・304 で body 送出・
 終端チャンクをスキップ）を mapped status へ切り替えたことで、インターセプタが例えば
 200 → 204 へ書き換えた場合に「ヘッダ側の `Transfer-Encoding` 抑制」と「body 送出・

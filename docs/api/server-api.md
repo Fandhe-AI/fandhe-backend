@@ -31,6 +31,7 @@
 | `max_connection_lifetime` | `fn (Duration) -> Server` | 1 接続の総生存期間上限（既定 300 秒）。応答の送信中に達した場合も閉じる（送信の猶予は 4 節） |
 | `max_requests_per_connection` | `fn (usize) -> Server` | keep-alive 接続 1 本あたりのリクエスト数上限（既定 1,000）。`0` でも最低 1 件は処理 |
 | `max_body_bytes` | `fn (usize) -> Server` | body 許容最大バイト数（既定 1 MiB）。超過は 413 |
+| `max_chunk_count` | `fn (usize) -> Server` | chunked の本文のチャンク数の上限（既定 16,384、終端のチャンクは数えない）。`max_body_bytes` では変わらない。超過は 400 |
 | `read_timeout` | `fn (Duration) -> Server` | read 1 回あたりのタイムアウト（既定 30 秒） |
 | `linger_timeout` | `fn (Duration) -> Server` | 読み取りの誤り（400・413・431・501・505）に応答した後、残りの入力を読み捨てる時間の上限（既定 2 秒）。`read_timeout` と残り生存期間を超えない。`ZERO` なら応答の直後に閉じる（0.7.1 以降） |
 | `linger_max_bytes` | `fn (usize) -> Server` | 同じく読み捨てる最大バイト数（既定 16 MiB）。`0` なら応答の直後に閉じる（0.7.1 以降） |
@@ -40,7 +41,7 @@
 | `gate` | `fn (impl RequestGate + 'static) -> Server` | 早期拒否ゲートを登録（登録順評価・最初の Reject 優先） |
 | `upgrade_handler` | `fn (impl UpgradeHandler + 'static) -> Server` | Upgrade 委譲判定を登録（登録順に `matches` 評価） |
 | `interceptor` | `fn (impl Interceptor + 'static) -> Server` | インターセプト・レスポンス改変拡張点を登録（複数登録可・登録順評価、詳細は [interceptor-api.md](./interceptor-api.md) 参照） |
-| `diagnostics` | `fn (impl Diagnostics) -> Server` | ライブラリ内部の診断イベント（accept 失敗・grace 超過の強制クローズ・200 未満の最終応答を 500 に変えたこと等）の出力先を差し替える（未登録時は stderr へ 1 行出力する `StderrDiagnostics`。`Fn(&DiagnosticEvent)` のクロージャも登録可。シンクはブロッキング I/O を行わない契約。最終 graceful shutdown・rebind 旧世代 drain の grace 超過強制クローズ 2 箇所では、強制クローズの完了後に通知する。クロージャ登録時は引数の型注釈が必須で、`\|_event: &DiagnosticEvent<'_>\| {}` と書く（`\|_\| {}` は型推論に失敗する）。出力を抑止したい場合は空クロージャ、`tracing::warn!` 等へ転送したい場合はクロージャ内で呼ぶ） |
+| `diagnostics` | `fn (impl Diagnostics) -> Server` | ライブラリ内部の診断イベント（accept 失敗・grace 超過の強制クローズ・200〜999 以外の最終応答を 500 に変えたこと等）の出力先を差し替える（未登録時は stderr へ 1 行出力する `StderrDiagnostics`。`Fn(&DiagnosticEvent)` のクロージャも登録可。シンクはブロッキング I/O を行わない契約。最終 graceful shutdown・rebind 旧世代 drain の grace 超過強制クローズ 2 箇所では、強制クローズの完了後に通知する。クロージャ登録時は引数の型注釈が必須で、`\|_event: &DiagnosticEvent<'_>\| {}` と書く（`\|_\| {}` は型推論に失敗する）。出力を抑止したい場合は空クロージャ、`tracing::warn!` 等へ転送したい場合はクロージャ内で呼ぶ） |
 | `handler` | `fn (impl Handler + 'static) -> Server` | 既定ハンドラを登録。未登録時は 404 |
 | `bind` | `async fn (impl ToSocketAddrs) -> io::Result<BoundServer>` | TCP リスナーをバインドし `BoundServer` を返す |
 
