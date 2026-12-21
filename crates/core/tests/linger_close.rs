@@ -521,3 +521,58 @@ async fn upgrade_after_shutdown_gets_the_complete_503_with_unread_input() {
     .unwrap();
     task.await.unwrap().unwrap();
 }
+
+/// shutdown 後の 503 の読み捨ては、`linger_timeout` が長くても grace で打ち切られ、`run_until` は grace の後に戻る。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upgrade_after_shutdown_drain_ends_at_the_grace_period() {
+    let grace = Duration::from_secs(2);
+    let server = Server::new()
+        .upgrade_handler(AnyUpgrade)
+        .linger_timeout(AMPLE_LINGER)
+        .shutdown_grace_period(grace)
+        .diagnostics(|_: &fandhe_backend_core::DiagnosticEvent<'_>| {});
+    let (addr, stop, task) = start(server).await;
+    let stream = tokio::task::spawn_blocking(move || {
+        let mut stream = connect(addr);
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        stream
+    })
+    .await
+    .unwrap();
+    let started = Instant::now();
+    let _ = stop.send(());
+    let deadline = Instant::now() + GUARD;
+    while TcpStream::connect(addr).is_ok() {
+        assert!(Instant::now() < deadline, "停止が見えない");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // 503 を EOF まで読んだ後も接続を開いたままにし、サーバを読み捨ての待ちに置く。
+    let stream = tokio::task::spawn_blocking(move || {
+        let mut stream = stream;
+        let mut input = UPGRADE_REQUEST.to_vec();
+        input.extend_from_slice(b"GET /next HTTP/1.1\r\n");
+        stream.write_all(&input).unwrap();
+        let mut out = Vec::new();
+        stream.read_to_end(&mut out).unwrap();
+        assert_empty_error("503", "503", out);
+        stream
+    })
+    .await
+    .unwrap();
+    task.await.unwrap().unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= grace, "grace の前に戻った: {elapsed:?}");
+    assert!(
+        elapsed < AMPLE_LINGER / 2,
+        "grace で打ち切られない: {elapsed:?}"
+    );
+    let _ = stream.shutdown(Shutdown::Both);
+}

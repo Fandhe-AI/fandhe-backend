@@ -3228,8 +3228,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     None => return,
                 }
             };
-            // 503・501 とも、書き終えたときだけ未読の入力を読み捨ててから閉じる
-            // （RST で応答を失わないため。書けなかったときは読み捨てない）。
+            // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
+            // 手元の未読（501 では委譲先へ渡して捨てた分）は読み直さない。`had_unread` なら探り読みを省き、
+            // ソケットに残る続きだけを読む。手元が空のときだけ探り読みで続きの有無を調べる。
             let responded = write_response(
                 &mut stream,
                 sleep.as_mut(),
