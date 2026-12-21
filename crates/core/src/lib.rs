@@ -120,7 +120,7 @@ pub use diagnostics::{DiagnosticEvent, Diagnostics, StderrDiagnostics};
 // `RebindHandle` は稼働中の `BoundServer::run_until` へ listener 差し替えを指示する
 // ハンドル（`BoundServer::rebind_handle` で取得）。
 pub use server::{
-    BoundServer, Handler, RebindHandle, RouterStreamingExt, Server, ServerLimits,
+    BoundServer, Handler, HandlerResponse, RebindHandle, RouterStreamingExt, Server, ServerLimits,
     handle_connection, handle_connection_with_peer_addr,
 };
 

@@ -97,8 +97,8 @@ impl Server {
 - `NonFinalResponseStatus` だけは接続タスク上で、応答の送信前に呼ぶ（7 節）。
   WebSocket の受理判定の拒否応答は、専用タスク上で送信後に呼ぶ
 - `StreamingPayloadMismatch`（#1427）も接続タスク上で、500 の送信前に呼ぶ。`Router` の
-  `handle_streaming` にはシンクが届かないため、コアは `Handler::handle_streaming_with_diagnostics`
-  （既定は `handle_streaming` へ委譲）を呼び、`Router` の実装だけがシンクへ報告する。
+  `handle_streaming` にはシンクが届かないため、コアは `Handler::respond`（シンクを受け取り、
+  既定は `handle_streaming` と `handle` を順に呼ぶ）を呼び、`Router` の実装だけがシンクへ報告する。
   path・返した型は運ばない（型消去済みの値から型名は取れず、path は要求内容のため）
 - `Diagnostics` は同期 trait（dyn 互換性のため、3 拡張点と同じ設計判断）
 - `DiagnosticEvent` は `#[non_exhaustive]` とし、将来イベントを追加しても

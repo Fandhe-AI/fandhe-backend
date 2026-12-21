@@ -1,11 +1,13 @@
 //! `RouterStreamingExt` で登録したストリーミングルートを、`Router` を `Server::handler` へ
 //! 直接登録した状態で `handle_connection` 経由で確かめる統合テスト。
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fandhe_backend_core::{
-    DiagnosticEvent, Handler, RouterStreamingExt, Server, StreamingResponse, handle_connection,
+    DiagnosticEvent, Diagnostics, Handler, HandlerResponse, RouterStreamingExt, Server,
+    StreamingResponse, handle_connection,
 };
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
@@ -266,4 +268,104 @@ async fn matched_streaming_payload_reports_nothing() {
         "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
     );
     assert!(events.lock().unwrap().is_empty(), "{out}");
+}
+
+/// `respond` だけを内側へ委譲し、`handle` / `handle_streaming` が呼ばれた回数を数えるラッパー。
+struct RespondOnly {
+    router: Router,
+    other_calls: Arc<AtomicUsize>,
+}
+
+impl Handler for RespondOnly {
+    fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+        self.other_calls.fetch_add(1, Ordering::Relaxed);
+        self.router.handle(head, body)
+    }
+
+    fn handle_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingResponse> {
+        self.other_calls.fetch_add(1, Ordering::Relaxed);
+        self.router.handle_streaming(head, body)
+    }
+
+    fn respond(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        diagnostics: &dyn Diagnostics,
+    ) -> HandlerResponse {
+        self.router.respond(head, body, diagnostics)
+    }
+}
+
+/// コアは `respond` だけを呼び、通常・ストリーミング・型違い・未登録のどれも同じ応答になる。
+#[tokio::test]
+async fn core_calls_only_respond() {
+    let other_calls = Arc::new(AtomicUsize::new(0));
+    let wrap = |router: Router| RespondOnly {
+        router,
+        other_calls: Arc::clone(&other_calls),
+    };
+
+    let (mut c, events) = connect_recording(wrap(router()));
+    let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
+    );
+
+    let mut c = connect(wrap(router()));
+    let out = exchange(&mut c, &format!("GET /plain HTTP/1.1\r\n{CLOSE}")).await;
+    let (line, headers, body) = split(&out);
+    assert_eq!(line, "HTTP/1.1 200 OK", "{out}");
+    assert!(headers.contains("Content-Length: 5"), "{out}");
+    assert!(!headers.contains("Transfer-Encoding"), "{out}");
+    assert!(!headers.contains("Content-Type"), "{out}");
+    assert_eq!(body, "plain", "{out}");
+
+    for (target, status) in [
+        ("/wrong", "HTTP/1.1 500 Internal Server Error"),
+        ("/missing", "HTTP/1.1 404 Not Found"),
+    ] {
+        let mut c = connect(wrap(mismatched_router()));
+        let out = exchange(&mut c, &format!("GET {target} HTTP/1.1\r\n{CLOSE}")).await;
+        let (line, headers, body) = split(&out);
+        assert_eq!(line, status, "{out}");
+        assert!(headers.contains("Content-Length: 0"), "{out}");
+        assert!(!headers.contains("Transfer-Encoding"), "{out}");
+        assert!(!headers.contains("Content-Type"), "{out}");
+        assert_eq!(body, "", "{out}");
+    }
+
+    assert!(events.lock().unwrap().is_empty());
+    assert_eq!(other_calls.load(Ordering::Relaxed), 0);
+}
+
+/// `try_route_streaming` は不正な path を `Err` で拒み、正しい path は `route_streaming` と同じく届く。
+#[tokio::test]
+async fn try_route_streaming_checks_path() {
+    use fandhe_backend_routes::RoutePathError;
+    let handler = |_h: &RequestHead, _b: &[u8]| streaming(vec![b"one".to_vec()]);
+    for (path, expected) in [
+        ("events", RoutePathError::MissingLeadingSlash),
+        ("/logs/{id}", RoutePathError::PatternSyntax),
+        ("/events#x", RoutePathError::QueryOrFragment),
+    ] {
+        match Router::new().try_route_streaming("GET", path, handler) {
+            Ok(_) => panic!("{path:?} should be rejected"),
+            Err(e) => assert_eq!(e, expected, "{path:?}"),
+        }
+    }
+    let Ok(router) = Router::new().try_route_streaming("GET", "/events", handler) else {
+        panic!("valid path");
+    };
+    let mut c = connect(router);
+    let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\none\r\n0\r\n\r\n",
+    );
 }

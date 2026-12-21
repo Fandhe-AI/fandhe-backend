@@ -134,7 +134,7 @@ pub enum DiagnosticEvent<'a> {
     /// 低水準 API `Router::route_streaming_erased` / `route_param_streaming_erased` へ別の型を
     /// 返すハンドラを登録した誤りを示す（`RouterStreamingExt` で登録したルートでは起きない）。
     /// 該当ルートへの要求ごとに 1 件、接続タスク上で応答の送信前に通知する。path・ヘッダ・返した型は
-    /// 運ばない。`Router` を包む独自のハンドラが [`crate::Handler::handle_streaming_with_diagnostics`]
+    /// 運ばない。`Router` を包む独自のハンドラが [`crate::Handler::respond`]
     /// を内側へ委譲しないときは通知されない（応答は同じく 500）。
     StreamingPayloadMismatch,
     /// `unstable-per-core` の起動時に決まったワーカ数とその根拠（`PerCoreServer::run_until`）。
