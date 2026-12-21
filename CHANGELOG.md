@@ -9,12 +9,21 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: 次の要求の最初のバイトが届くまで待つ `connection::wait_for_request_start` を追加しました（#1415）。
+
 ### Changed
 
 - `fandhe-backend-core`: `Server::openapi()` / `openapi_with` で登録したとき、`HEAD /openapi.json` と `HEAD /openapi.yaml` に
   `GET` と同じ status とヘッダ（`Content-Type`・`Content-Length` を含む）を本文なしで返すようになりました（#1418）。
   これまで `HEAD` は利用者の `Handler`・`Router` へ流れていました。今後は自作の `HEAD` ルートや GET ルートへの委譲より先に応答します。
   未登録時と、`openapi_with` で YAML 未登録のときの `/openapi.yaml` は従来どおりフォールスルーします。
+- `fandhe-backend-core`: `Server::read_timeout_resets_at_first_byte` を追加しました（#1415、既定 `false`）。
+  `true` にすると、使い回しの接続で次の要求の最初のバイトが届いた時点で読み取りの期限を 1 回取り直し、
+  待機（keep-alive のアイドル）に使った時間がヘッドを読む時間を削らなくなります。取り直しは要求ごとに 1 回で、
+  読み取り中にバイトが届いても期限は延びず、`max_connection_lifetime` の残りで丸めます。
+  既定は従来どおり通算 1 つの期限です。`true` では、何も進めないクライアントが permit を握れる時間が最大で約 2 × `read_timeout` になります。
 
 ### Fixed
 
