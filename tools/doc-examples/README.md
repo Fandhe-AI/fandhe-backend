@@ -50,3 +50,11 @@ CI では `cargo doc` ジョブが実行する（schedule では走らせない�
 root に入れると cargo の feature 統合で core の plugin feature が `cargo build --workspace` へ
 漏れ、pay-for-what-you-use の検証を歪める。`tests-e2e` と同じく空の `[workspace]` で独立させる。
 依存はすべて `path` 指定と `tokio` だけで、新しい第三者 crate は足さない。
+
+## Cargo.lock の扱い
+
+`tools/doc-examples/Cargo.lock` はコミットしない（`.gitignore` の方針。`tests-e2e`・`templates/`・
+`examples/` などの standalone workspace と同じで、コミットする例外は `benches/` の再現用だけ）。
+lock は検査のたびに解決し直す。第三者の依存は `tokio` と path 依存の公開クレートが引く依存だけで、
+新しい crate は足さない。依存の監査はコミット済みのルートの `Cargo.lock` に対する
+`scripts/dep-audit.sh` が受け持つ（ここで解決した版はルートの lock と食い違うことがある）。

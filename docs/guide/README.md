@@ -40,6 +40,7 @@ markdown に複製したコードは `cargo test --doc` の対象にならない
 Rust のコード例は、独立クレート `tools/doc-examples` が CI の `cargo doc` ジョブでコンパイルして
 検査します（[`tools/doc-examples/README.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/tools/doc-examples/README.md)、
 `bash scripts/doc-examples-check.sh`）。fence が `rust` の例は実行し、`rust,no_run` の例はコンパイルだけします。
+ただし `rust` の例でも、関数や impl だけを並べた例（登録表の `Wrap::ITEMS`）はコンパイルだけで、実行しません。
 `rust,ignore` は検査から外す例で、理由は `tools/doc-examples/src/manifest.rs` に書きます。
 Rust の例を足すときは、同じファイルの登録（前置きや除外の理由）も足してください。登録のない例や、
 言語名のない fence はビルドエラーになります。変更が入った場合は
