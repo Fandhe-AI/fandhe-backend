@@ -2,7 +2,7 @@
 //!
 //! 未読の入力が残ったまま閉じると TCP は RST を送り、相手は送信済みの応答を失いうる。
 //! 書き込み側だけを先に閉じ、上限まで読み捨ててから戻る。接続を閉じるのは呼び出し側。
-//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]）。
+//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]。最後まで書けたストリーミング応答を含む）。
 //! 宣言された `Content-Length` が大きくても省かない（応答を見た相手は送信をやめるため、
 //! 実際に届く量は宣言より少ない）。
 //!
@@ -550,6 +550,66 @@ mod tests {
             assert_eq!(rec.drained, drained, "{limit}");
             assert_eq!(elapsed, Duration::ZERO, "{limit}");
         }
+    }
+
+    /// ストリーミング応答。`finish` するなら終端まで書き、しないなら打ち切る。
+    struct Streaming {
+        finish: bool,
+    }
+
+    impl Handler for Streaming {
+        fn handle(&self, _: &RequestHead, _: &[u8]) -> fandhe_backend_routes::HandlerFuture {
+            Box::pin(std::future::ready(Response::empty(500)))
+        }
+
+        fn handle_streaming(
+            &self,
+            _: &RequestHead,
+            _: &[u8],
+        ) -> Option<crate::streaming::StreamingResponse> {
+            let (response, writer) = crate::streaming::StreamingResponse::new(200);
+            if self.finish {
+                writer.push_all(&[b"ab"]);
+            } else {
+                drop(writer);
+            }
+            Some(response)
+        }
+    }
+
+    /// 最後まで書けたストリーミング応答で閉じるときも、未読があれば読み捨て、無ければすぐ閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn completed_streaming_response_drains_unread_input() {
+        let server = Server::new().handler(Streaming { finish: true });
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        let text = std::str::from_utf8(&rec.written).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(text.contains("\r\nConnection: close\r\n"), "{text:?}");
+        assert!(
+            text.contains("\r\nTransfer-Encoding: chunked\r\n"),
+            "{text:?}"
+        );
+        assert!(text.ends_with("\r\n\r\n2\r\nab\r\n0\r\n\r\n"), "{text:?}");
+        assert!(rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 5000);
+        assert_eq!(elapsed, Duration::ZERO);
+
+        let (rec, elapsed) = run(&server, CLOSE_REQ, Tail::Stall, Fault::None).await;
+        assert!(!rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    /// 打ち切られたストリーミング応答では、未読があっても読み捨てずに閉じる。
+    #[tokio::test(start_paused = true)]
+    async fn truncated_streaming_response_does_not_drain() {
+        let server = Server::new().handler(Streaming { finish: false });
+        let (rec, elapsed) = run(&server, PIPELINED, Tail::Flood(5000), Fault::None).await;
+        let text = std::str::from_utf8(&rec.written).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(!text.ends_with("0\r\n\r\n"), "{text:?}");
+        assert!(!rec.ops.contains(&Op::Shutdown), "{:?}", rec.ops);
+        assert_eq!(rec.drained, 0);
+        assert_eq!(elapsed, Duration::ZERO);
     }
 
     #[tokio::test(start_paused = true)]
