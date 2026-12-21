@@ -24,7 +24,7 @@ CI では `cargo doc` ジョブが実行する（schedule では走らせない�
 
 | fence | 扱い |
 |-------|------|
-| `rust` | コンパイルして実行する |
+| `rust` | コンパイルして実行する（`Wrap::ITEMS` の例は `#[test]` が付かず、コンパイルだけ） |
 | `rust,no_run` | コンパイルだけする |
 | `rust,ignore` | 検査から外す。登録表の `Plan::Skip { reason }` に理由が要る |
 
