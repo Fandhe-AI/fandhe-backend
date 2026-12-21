@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "static-dir-marker-1442";
+const SECRET: &str = "secret-marker-1442";
 
 struct Guard(Child);
 
@@ -36,6 +37,21 @@ fn connect(addr: &str) -> TcpStream {
     s
 }
 
+/// 応答を（ヘッダ全体, ボディ）へ分け、`Content-Length` が本文の長さと一致することも確かめる。
+fn split_response(res: &str) -> (&str, &str) {
+    let (head, body) = res.split_once("\r\n\r\n").expect("ヘッダ終端がない");
+    let len = head
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().to_string())
+        })
+        .expect("Content-Length がない");
+    assert_eq!(len, body.len().to_string(), "{res}");
+    (head, body)
+}
+
 fn read_all(mut s: TcpStream) -> String {
     let mut buf = String::new();
     let _ = s.read_to_string(&mut buf);
@@ -46,6 +62,7 @@ fn read_all(mut s: TcpStream) -> String {
 fn serves_static_dir_from_env_and_stops_on_sigterm() {
     let dir = unique_dir();
     std::fs::write(dir.join("index.html"), MARKER).unwrap();
+    std::fs::write(dir.join("secret.json"), SECRET).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_fandhe-backend-template-app"))
         .env("PORT", "0")
@@ -80,7 +97,25 @@ fn serves_static_dir_from_env_and_stops_on_sigterm() {
         .unwrap();
     let res = read_all(s);
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-    assert!(res.contains(MARKER), "{res}");
+    let (head, body) = split_response(&res);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: text/html; charset=utf-8"),
+        "{res}"
+    );
+    assert_eq!(body, MARKER, "{res}");
+
+    // index.html 以外（同ディレクトリの別ファイル・`/index.html/<パス>`）は配信しない
+    for path in ["/index.html/secret.json", "/secret.json", "/index.html/"] {
+        let mut s = connect(&addr);
+        s.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        let res = read_all(s);
+        assert!(res.starts_with("HTTP/1.1 404"), "{path}: {res}");
+        assert!(!res.contains(SECRET), "{path}: {res}");
+    }
 
     // 本文の途中で SIGTERM を送っても、処理中の要求は完了する
     let body = r#"{"title":"x"}"#;
@@ -101,6 +136,16 @@ fn serves_static_dir_from_env_and_stops_on_sigterm() {
     s.write_all(&body.as_bytes()[5..]).unwrap();
     let res = read_all(s);
     assert!(res.starts_with("HTTP/1.1 201"), "{res}");
+    let (head, body) = split_response(&res);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: application/json"),
+        "{res}"
+    );
+    let created: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(created["title"], "x", "{res}");
+    assert_eq!(created["done"], false, "{res}");
+    assert!(created["id"].is_u64(), "{res}");
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let status = loop {
@@ -111,5 +156,24 @@ fn serves_static_dir_from_env_and_stops_on_sigterm() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "{status:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `index.html` が無い `STATIC_DIR` では、`STATIC_DIR` と対象パスを含むエラーで起動を拒否する。
+#[test]
+fn refuses_to_start_without_index_html() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("shutdown-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fandhe-backend-template-app"))
+        .env("PORT", "0")
+        .env("STATIC_DIR", &dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{:?}", out.status);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("STATIC_DIR"), "{err}");
+    assert!(err.contains("index.html"), "{err}");
+    assert!(err.contains(&dir.display().to_string()), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

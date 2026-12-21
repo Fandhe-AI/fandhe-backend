@@ -19,7 +19,7 @@
 //!
 //! - `PORT`: 待ち受けポート（既定 3000、`0` で空きポート。実アドレスは起動時の stdout に出る）
 //! - `STATIC_DIR`: 静的ファイルのディレクトリ（既定は `<クレート>/static`）。空文字は未設定と同じ。
-//!   バイナリを別の場所へ移すときはこれで配信元を指す。`openapi.json` はバイナリに埋め込み済み
+//!   バイナリを別の場所へ移すときはこれで配信元を指す。`index.html` が読めなければ起動を拒否する。`openapi.json` はバイナリに埋め込み済み
 //!
 //! # 停止
 //!
@@ -30,7 +30,7 @@
 //!
 //! - CRUD 本体: `route_async` / `route_param_async`（`Arc<RwLock<...>>` 共有状態）
 //! - `cors`: `Router::options_fallback` + `Server::cors` の 2 層構成。`compression`: `Server::compression`（gzip）
-//! - `static`: `Server::static_files`（`static/index.html`）。`openapi`: `Server::openapi_with`（手書き `openapi.json`）
+//! - UI: `static/index.html` を起動時に読み、完全一致の `GET /index.html` だけで配信（`STATIC_DIR` 配下の他ファイルは配信しない）。`openapi`: `Server::openapi_with`（手書き `openapi.json`）
 //! - `Router::fallback`（404 の JSON ボディ）。graceful shutdown: `BoundServer::run_until` + `Server::shutdown_grace_period`
 //!
 //! # 動作確認手順
@@ -252,10 +252,7 @@ fn build_router(store: Arc<RwLock<Store>>, next_id: Arc<AtomicU64>, cors: CorsCo
         // 側）と対になる 2 層構成（`crates/plugin-cors/src/lib.rs` の crate doc・
         // `crates/core/examples/cors_demo.rs` を参照）。
         .options_fallback(move |head, allow, _body| preflight_response(head, allow, &cors))
-        // 静的・パラメータいずれのルートにも一致しなかったリクエストの共通
-        // 404（イシュー #316）。`static` の配信対象パス（`/index.html`）は
-        // `try_intercept` が `Router::dispatch` より先に処理するため、ここには
-        // 到達しない（`crates/core/src/server.rs` の処理フロー doc を参照）。
+        // どのルートにも一致しなかったリクエストの共通 404（イシュー #316）。
         .fallback(|_head, _body| error_response(404, "not found"))
 }
 
@@ -270,6 +267,24 @@ fn static_root_from(value: Option<OsString>) -> PathBuf {
         Some(v) if !v.is_empty() => PathBuf::from(v),
         _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("static"),
     }
+}
+
+/// UI を配信するパス。
+const INDEX_PATH: &str = "/index.html";
+
+/// `<root>/index.html` を読む。読めないときは `STATIC_DIR` と対象パスを含むエラーを返す。
+fn load_index_html(root: &Path) -> io::Result<Vec<u8>> {
+    let path = root.join("index.html");
+    std::fs::read(&path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "{STATIC_DIR_ENV}（{}）の {} を読めない: {e}",
+                root.display(),
+                path.display()
+            ),
+        )
+    })
 }
 
 /// SIGTERM または SIGINT（unix）で完了する Future を返す。
@@ -307,26 +322,15 @@ async fn main() -> io::Result<()> {
 
     let router = build_router(store, next_id, cors.clone());
 
-    // 静的ファイル配信: mount をルート `"/"` にはしない。`try_intercept`
-    // （静的配信を含むパスインターセプト型プラグイン）は `Router::dispatch`
-    // より先に評価されるため、mount `"/"` は全 GET パスに一致してしまい
-    // `GET /todos` 等の CRUD API を静的配信が横取りしてしまう
-    // （`crates/plugin-static/src/lib.rs` の `strip_mount` doc を参照）。
-    // mount をファイルパスそのもの（`"/index.html"`）にすることで、
-    // 一覧ページ 1 ファイルのみを配信対象に限定しつつ、README・本 doc が
-    // 案内する URL とも一致させる。
+    // `index.html` だけを起動時に読み込み、完全一致の `GET /index.html` で返す。
+    // `Server::static_files` の mount はプレフィックス照合のため、`/index.html/<相対パス>` で
+    // `STATIC_DIR` 配下の他のファイルまで配信してしまう。広いディレクトリを `STATIC_DIR` に
+    // 指しても漏れないよう使わない。読めなければ起動を拒否する。
     let static_root = static_root_from(std::env::var_os(STATIC_DIR_ENV));
-    let static_config = fandhe_backend_core::plugin_static::StaticFilesConfig::builder(
-        "/index.html",
-        &static_root,
-    )
-    .build()
-    .map_err(|e| {
-        io::Error::other(format!(
-            "静的ファイルのディレクトリ {} を開けない（{STATIC_DIR_ENV} で場所を指定できる）: {e}",
-            static_root.display()
-        ))
-    })?;
+    let index_html = load_index_html(&static_root)?;
+    let router = router.route("GET", INDEX_PATH, move |_head, _body| {
+        Response::new(200, index_html.clone()).with_content_type("text/html; charset=utf-8")
+    });
 
     let openapi_doc =
         fandhe_backend_core::plugin_openapi::OpenApiDoc::from_json(include_str!("../openapi.json"))
@@ -341,7 +345,6 @@ async fn main() -> io::Result<()> {
         // （`Server::compression` の doc・`crates/plugin-compression` の
         // crate doc「圧縮は必ず最後」を参照）。既定しきい値のまま使う。
         .compression(fandhe_backend_core::plugin_compression::CompressionConfig::builder().build())
-        .static_files(static_config)
         .openapi_with(openapi_doc)
         // graceful shutdown の待機上限（既定 30 秒から本テンプレートでは
         // 明示的に 10 秒へ短縮し、開発時の Ctrl-C 応答性を優先する）。
@@ -397,13 +400,18 @@ mod tests {
     }
 
     #[test]
-    fn bundled_static_dir_builds() {
-        let root = static_root_from(None);
-        assert!(root.is_dir());
-        let cfg =
-            fandhe_backend_core::plugin_static::StaticFilesConfig::builder("/index.html", &root)
-                .build();
-        assert!(cfg.is_ok());
+    fn bundled_index_html_loads() {
+        let bytes = load_index_html(&static_root_from(None)).unwrap();
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn missing_index_html_error_names_dir_and_path() {
+        let root = Path::new("/nonexistent-static-dir-1442");
+        let err = load_index_html(root).unwrap_err().to_string();
+        assert!(err.contains(STATIC_DIR_ENV), "{err}");
+        assert!(err.contains("/nonexistent-static-dir-1442"), "{err}");
+        assert!(err.contains("index.html"), "{err}");
     }
 
     #[test]

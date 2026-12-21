@@ -44,8 +44,8 @@ CORS は、プリフライトに答える `options_fallback`（`build_router`）
 `Server::cors`（`main`）の 2 か所で動きます。両方に同じ設定を渡し、片方だけを外さないでください。
 `options_fallback` はルータ全体に効くので、パスごとに足す必要はありません。
 
-静的ファイルと OpenAPI の配信はルータより先に処理されます。`Server::static_files` の配信パスを `/` に
-すると、API への `GET` を横取りします。
+OpenAPI の配信はルータより先に処理されます。`index.html` は起動時に読み込み、`GET /index.html` の
+完全一致のルートで返します（`Server::static_files` のプレフィックス mount は使っていません）。
 
 ## 守ること
 
