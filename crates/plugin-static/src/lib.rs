@@ -54,9 +54,10 @@ use fandhe_backend_http::response::Response;
 ///
 /// SPA フロントエンドの典型的なアセット（HTML/CSS/JS バンドル・画像）は
 /// この範囲に収まる想定。応答は `spawn_blocking` 内で `Vec<u8>` へ丸ごと
-/// 読み込む実装のため、この上限は 1 リクエストあたりのメモリ使用量の
-/// 上限そのものになる（レスポンスストリーミング連携は別イシューのスコープ、
-/// モジュール冒頭 doc を参照）。
+/// 読み込むため、プラグインが 1 リクエストで持つ本文はこの上限の 1 つ分
+/// （ヘッダ追加で複製しない）。ただし送信時にコアが本文を送信バッファへ
+/// コピーするため、`GET` のピークは約 2 倍になる（レスポンスストリーミング
+/// 連携は別イシューのスコープ、モジュール冒頭 doc を参照）。
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// [`StaticFilesConfig::builder`] の `build()` が返す構築失敗理由。
@@ -521,9 +522,15 @@ fn resolve_and_read(
 
 /// `Response::with_header` の `Err` を「当該ヘッダを付与しない」側へ倒す
 /// ヘルパ（`crates/plugin-cors/src/lib.rs` の `try_add_header` と同一原則）。
-fn try_add_header(response: Response, name: &str, value: &str) -> Response {
+/// `with_header` は失敗時に `self` を返さない契約のため、呼び出し前に
+/// `Response` を複製し、失敗時はその複製（変更前の状態）を返す。
+/// body は複製の前に取り出し、コピーしない。
+fn try_add_header(mut response: Response, name: &str, value: &str) -> Response {
+    let body = std::mem::take(&mut response.body);
     let fallback = response.clone();
-    response.with_header(name, value).unwrap_or(fallback)
+    let mut response = response.with_header(name, value).unwrap_or(fallback);
+    response.body = body;
+    response
 }
 
 /// `crate::plugin::try_intercept`（`crates/core`）から呼ばれる静的ファイル配信のエントリポイント。
@@ -1651,5 +1658,29 @@ mod tests {
             .unwrap();
         let head = head_from(b"POST /static/index.html HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(try_handle_static(&head, &config).await.is_none());
+    }
+
+    // ヘッダ追加で本文を複製せず、同じ確保のまま戻すこと（イシュー #1433）。
+    #[test]
+    fn try_add_header_keeps_body_allocation() {
+        let res = Response::new(200, vec![7u8; 64 * 1024]);
+        let (ptr, len) = (res.body.as_ptr(), res.body.len());
+        let out = try_add_header(res, "X-Content-Type-Options", "nosniff");
+        assert_eq!(out.body.as_ptr(), ptr);
+        assert_eq!(out.body.len(), len);
+        assert_eq!(out.header("x-content-type-options"), Some("nosniff"));
+    }
+
+    // 追加に失敗したら元の応答（状態・本文・既存ヘッダ）をそのまま返すこと。
+    #[test]
+    fn try_add_header_failure_returns_original() {
+        let res = Response::new(200, vec![7u8; 64 * 1024])
+            .with_header("X-Pre", "1")
+            .unwrap();
+        let expected = res.clone();
+        let ptr = res.body.as_ptr();
+        let out = try_add_header(res, "X-Bad", "v\r\nX-Evil: 1");
+        assert_eq!(out, expected);
+        assert_eq!(out.body.as_ptr(), ptr);
     }
 }

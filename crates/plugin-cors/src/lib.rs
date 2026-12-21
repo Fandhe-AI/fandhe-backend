@@ -1010,4 +1010,39 @@ mod tests {
             assert!(lines(&res, "Access-Control-Allow-Origin").is_empty());
         }
     }
+
+    // ヘッダ追加で本文を複製せず、同じ確保のまま戻すこと（イシュー #1433）。
+    #[test]
+    fn try_add_header_keeps_body_allocation() {
+        let res = Response::new(200, vec![7u8; 64 * 1024]);
+        let (ptr, len) = (res.body.as_ptr(), res.body.len());
+        let out = try_add_header(res, "X-Test", "1");
+        assert_eq!(out.body.as_ptr(), ptr);
+        assert_eq!(out.body.len(), len);
+        assert_eq!(out.header("x-test"), Some("1"));
+    }
+
+    // 追加に失敗したら元の応答をそのまま返すこと。
+    #[test]
+    fn try_add_header_failure_returns_original() {
+        let res = Response::new(200, vec![7u8; 64 * 1024])
+            .with_header("X-Pre", "1")
+            .unwrap();
+        let expected = res.clone();
+        let ptr = res.body.as_ptr();
+        let out = try_add_header(res, "X-Bad", "v\r\nX-Evil: 1");
+        assert_eq!(out, expected);
+        assert_eq!(out.body.as_ptr(), ptr);
+    }
+
+    // 公開経路でも大きい本文が複製されないこと。
+    #[test]
+    fn apply_cors_headers_keeps_large_body_allocation() {
+        let (config, head) = allowed_cfg_and_head();
+        let res = Response::new(200, vec![7u8; 64 * 1024]);
+        let ptr = res.body.as_ptr();
+        let out = apply_cors_headers(&head, &config, res);
+        assert_eq!(out.body.as_ptr(), ptr);
+        assert_eq!(out.body.len(), 64 * 1024);
+    }
 }
