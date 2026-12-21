@@ -105,7 +105,7 @@ SSE のコメント行などをハートビートとして送る。
 | クライアント | framing | 接続 |
 |-------------|---------|------|
 | HTTP/1.1 | `Transfer-Encoding: chunked` ヘッド + チャンク列 + 終端チャンク | `finish` で正常終端すれば keep-alive 継続可 |
-| HTTP/1.0 | framing なしの生データを EOF（接続クローズ）で終端。常に `Connection: close` | 応答完了 = 接続クローズ（keep-alive は常に無効） |
+| HTTP/1.0 | ふだんは `Connection: close` で、framing なしの生データを送り、接続の終了で本文を終える。205 と、置き換えた空の 500 は `Content-Length: 0` で送る | ふだんは応答完了 = 接続クローズ。205 と置き換えた空の 500 は長さが決まるため、keep-alive を求められていれば `Connection: keep-alive` を付けて接続を保つ |
 
 HTTP/1.0 は `Transfer-Encoding: chunked` を理解しない前提のクライアントが残るため、
 コアが自動でフォールバックする。ハンドラ側の実装を分ける必要はない。
