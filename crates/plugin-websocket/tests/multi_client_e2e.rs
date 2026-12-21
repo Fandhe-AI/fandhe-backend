@@ -245,10 +245,8 @@ impl WsMessageHandler for Registry {
 /// 既知の限界: サーバーはクライアント Close 受信時に outbound チャネルの受信側を drop する（`session.rs` の
 /// `ClientClose` 経路）ため、同時刻にまだ書き出されていない push は破棄されワイヤに現れない可能性がある。
 ///
-/// `Protocol(ResetWithoutClosingHandshake)` は、サーバーが `ClientClose` 経路で自身の Close 応答を送らずに
-/// ストリームを終端するため tokio-tungstenite 0.30 で観測される正常系の主経路であり（`on_close_e2e.rs` の
-/// `on_close_client_close_called_once` と同一の既知挙動、`docs/design/ws-connection-context-and-close.md` 4 節）、
-/// push 誤配送とは無関係なので正常終了として扱う。
+/// サーバーは相手の Close に応答してから閉じるため、Close ハンドシェイクなしの切断
+/// （`Protocol(ResetWithoutClosingHandshake)`）は許容しない。
 async fn drain_expect_only_close(client: &mut WebSocketStream<tokio::io::DuplexStream>) {
     loop {
         match client.next().await {
@@ -260,10 +258,7 @@ async fn drain_expect_only_close(client: &mut WebSocketStream<tokio::io::DuplexS
             ),
             Some(Err(
                 tokio_tungstenite::tungstenite::Error::ConnectionClosed
-                | tokio_tungstenite::tungstenite::Error::AlreadyClosed
-                | tokio_tungstenite::tungstenite::Error::Protocol(
-                    tokio_tungstenite::tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
-                ),
+                | tokio_tungstenite::tungstenite::Error::AlreadyClosed,
             )) => break,
             Some(Err(other)) => {
                 panic!("unexpected error while draining close handshake: {other:?}")
