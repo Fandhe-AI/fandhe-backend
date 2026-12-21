@@ -29,7 +29,7 @@ static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 /// は構築されない（`Ok` 経路にのみ到達するコード）。そのためこの入力での
 /// 計測対象アロケーションは `headers: Vec<_>` の 1 回のみに絞られる。
 fn build_request(n: usize) -> Vec<u8> {
-    let mut buf = b"GET / HTTP/1.1\r\n".to_vec();
+    let mut buf = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
     for _ in 0..n {
         buf.extend_from_slice(b"A:1\r\n");
     }

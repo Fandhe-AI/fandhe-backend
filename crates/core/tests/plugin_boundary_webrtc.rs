@@ -68,7 +68,7 @@ async fn intercepted_rtc_offer_bypasses_default_handler() {
 
     let body = b"not json";
     let request = format!(
-        "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         std::str::from_utf8(body).unwrap()
     );
@@ -88,7 +88,11 @@ async fn unrelated_path_falls_through_to_default_handler() {
         .webrtc(WebRtcConfig::new())
         .handler(FixedOkHandler);
 
-    let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+    let response = roundtrip(
+        &server,
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+    )
+    .await;
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(response.ends_with("ok"));
 }
@@ -106,7 +110,7 @@ async fn config_built_via_core_reexport_intercepts_rtc_offer() {
 
     let body = b"not json";
     let request = format!(
-        "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         std::str::from_utf8(body).unwrap()
     );

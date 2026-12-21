@@ -108,8 +108,8 @@ async fn request_without_body_and_explicit_close() {
 #[tokio::test]
 async fn pipelined_requests_over_split_writes_preserve_field_integrity() {
     let (mut client, mut server) = tokio::io::duplex(4096);
-    let first = b"POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nfoo";
-    let second = b"GET /b HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let first = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nfoo";
+    let second = b"GET /b HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
 
     let write_task = tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
@@ -165,7 +165,7 @@ async fn pipelined_requests_over_split_writes_preserve_field_integrity() {
 #[tokio::test]
 async fn content_length_with_chunked_is_rejected_end_to_end() {
     let raw =
-        b"POST /items HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\nabcd";
+        b"POST /items HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\nabcd";
     let mut socket: &[u8] = raw;
     let mut buf = RecvBuffer::new();
 
@@ -188,7 +188,7 @@ async fn content_length_with_chunked_is_rejected_end_to_end() {
 /// 変わったため、非対応 coding 側の回帰を防ぐ）。
 #[tokio::test]
 async fn transfer_encoding_other_coding_is_rejected_end_to_end() {
-    let raw = b"POST /items HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n";
+    let raw = b"POST /items HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n";
     let mut socket: &[u8] = raw;
     let mut buf = RecvBuffer::new();
 
@@ -211,7 +211,7 @@ async fn transfer_encoding_other_coding_is_rejected_end_to_end() {
 #[tokio::test]
 async fn chunked_transfer_encoding_is_decoded_end_to_end() {
     let raw =
-        b"POST /items HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+        b"POST /items HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
     let mut socket: &[u8] = raw;
     let mut buf = RecvBuffer::new();
 
@@ -285,12 +285,13 @@ async fn large_body_shrinks_buffer_capacity_after_completion() {
 
     let mut payload = Vec::new();
     payload.extend_from_slice(
-        format!("POST /upload HTTP/1.1\r\nContent-Length: {body_len}\r\n\r\n").as_bytes(),
+        format!("POST /upload HTTP/1.1\r\nHost: h\r\nContent-Length: {body_len}\r\n\r\n")
+            .as_bytes(),
     );
     payload.extend_from_slice(&body);
     // 縮小後も次リクエストが正しく読めることを確認するため、次のリクエストを
     // パイプラインで続ける。
-    payload.extend_from_slice(b"GET /after HTTP/1.1\r\nConnection: close\r\n\r\n");
+    payload.extend_from_slice(b"GET /after HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
 
     let (mut client, mut server) = tokio::io::duplex(8192);
     let write_task = tokio::spawn(async move {
@@ -344,8 +345,8 @@ async fn large_body_shrinks_buffer_capacity_after_completion() {
 #[tokio::test]
 async fn previous_request_bytes_do_not_leak_into_next_body() {
     // 1 件目の body に、2 件目の body と誤認しうる紛らわしいバイト列を混ぜる。
-    let raw = b"POST /a HTTP/1.1\r\nContent-Length: 5\r\n\r\nAAAAA\
-POST /b HTTP/1.1\r\nContent-Length: 5\r\n\r\nBBBBB";
+    let raw = b"POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nAAAAA\
+POST /b HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nBBBBB";
     let mut socket: &[u8] = raw;
     let mut buf = RecvBuffer::new();
 

@@ -222,7 +222,7 @@ async fn missing_sec_websocket_key_is_rejected_with_400() {
     let addr = spawn_server(server).await;
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    let request = b"GET /ws HTTP/1.1\r\n\
+    let request = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
         Sec-WebSocket-Version: 13\r\n\
@@ -241,7 +241,7 @@ async fn unsupported_version_is_rejected_with_426() {
     let addr = spawn_server(server).await;
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    let request = b"GET /ws HTTP/1.1\r\n\
+    let request = b"GET /ws HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -274,7 +274,7 @@ async fn non_websocket_path_falls_through_to_default_handler() {
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
-        .write_all(b"GET /other HTTP/1.1\r\nConnection: close\r\n\r\n")
+        .write_all(b"GET /other HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
 
@@ -329,7 +329,7 @@ async fn pattern_registered_config_falls_through_on_unmatched_path() {
     // ようにする（`read_to_end` が keep-alive のまま READ_TIMEOUT まで
     // ブロックしないため。`Connection` ヘッダは複数トークンをカンマ区切りで
     // 許容する、`fandhe_backend_http::connection::should_keep_alive` 参照）。
-    let request = b"GET /devtools/other/1 HTTP/1.1\r\n\
+    let request = b"GET /devtools/other/1 HTTP/1.1\r\nHost: h\r\n\
         Upgrade: websocket\r\n\
         Connection: Upgrade, close\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\

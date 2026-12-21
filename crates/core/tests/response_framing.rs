@@ -150,8 +150,8 @@ async fn http10_streaming_and_disabled_keep_alive_still_close() {
 /// HTTP/1.1 では、要求に `keep-alive` があっても応答に `Connection` を付けない。
 #[tokio::test]
 async fn http11_persistent_response_has_no_connection_header() {
-    let raw = "GET /deny HTTP/1.1\r\nConnection: keep-alive\r\n\r\n\
-               GET /deny HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let raw = "GET /deny HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n\
+               GET /deny HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let head = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n";
     assert_eq!(
         roundtrip(&server(), raw).await,
@@ -171,7 +171,7 @@ async fn status_205_has_zero_length_and_no_body_on_every_path() {
             ] {
                 let request = |connection: &str| {
                     format!(
-                        "{method} {path} HTTP/{version}\r\n{extra}Connection: {connection}\r\n\r\n"
+                        "{method} {path} HTTP/{version}\r\nHost: h\r\n{extra}Connection: {connection}\r\n\r\n"
                     )
                 };
                 let raw = request("keep-alive") + &request("close");
@@ -195,8 +195,9 @@ async fn status_205_is_not_compressed() {
             .min_size(1)
             .compress_streaming(true)
             .build();
-        let raw =
-            format!("GET {path} HTTP/1.1\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+        let raw = format!(
+            "GET {path} HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+        );
         assert_eq!(
             roundtrip(&server().compression(config), &raw).await,
             format!(

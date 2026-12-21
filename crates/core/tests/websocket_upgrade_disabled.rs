@@ -42,7 +42,8 @@ async fn roundtrip(server: &Server, request: &[u8]) -> String {
 #[tokio::test]
 async fn matched_upgrade_falls_back_to_501_when_feature_disabled() {
     let server = Server::new().upgrade_handler(ToyWebSocketUpgrade);
-    let request = b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+    let request =
+        b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 501"));
 }
@@ -50,7 +51,7 @@ async fn matched_upgrade_falls_back_to_501_when_feature_disabled() {
 #[tokio::test]
 async fn websocket_path_is_404_without_any_upgrade_handler_when_feature_disabled() {
     let server = Server::new();
-    let request = b"GET /ws HTTP/1.1\r\nConnection: close\r\n\r\n";
+    let request = b"GET /ws HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
     let response = roundtrip(&server, request).await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
 }

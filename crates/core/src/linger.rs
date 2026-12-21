@@ -85,7 +85,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::task::Context;
 
-    const TOO_LARGE: &[u8] = b"POST / HTTP/1.1\r\nContent-Length: 1099511627776\r\n\r\n";
+    const TOO_LARGE: &[u8] = b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1099511627776\r\n\r\n";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Op {
@@ -271,21 +271,30 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn every_error_status_closes_write_side_then_drains_to_eof() {
-        let many_headers = format!("GET / HTTP/1.1\r\n{}\r\n", "A: b\r\n".repeat(200));
+        let many_headers = format!(
+            "GET / HTTP/1.1\r\nHost: h\r\n{}\r\n",
+            "A: b\r\n".repeat(200)
+        );
         let cases: [(&str, &[u8]); 8] = [
             ("400", b"BROKEN\r\n\r\n"),
-            ("400", b"POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n"),
             (
                 "400",
-                b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+                b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: x\r\n\r\n",
+            ),
+            (
+                "400",
+                b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
             ),
             ("413", TOO_LARGE),
             (
                 "413",
-                b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n200000\r\n",
+                b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n200000\r\n",
             ),
             ("431", many_headers.as_bytes()),
-            ("501", b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n"),
+            (
+                "501",
+                b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n",
+            ),
             ("505", b"GET / HTTP/2.0\r\n\r\n"),
         ];
         for (status, request) in cases {
@@ -395,7 +404,7 @@ mod tests {
             .handler(Block(used))
             .linger_timeout(Duration::from_secs(20))
             .max_connection_lifetime(lifetime);
-        let input = [b"GET / HTTP/1.1\r\n\r\n", TOO_LARGE].concat();
+        let input = [b"GET / HTTP/1.1\r\nHost: h\r\n\r\n", TOO_LARGE].concat();
         let (rec, elapsed) = run(&server, &input, Tail::Stall, Fault::None).await;
         assert!(rec.ops.contains(&Op::Shutdown));
         assert!(elapsed > Duration::ZERO);
