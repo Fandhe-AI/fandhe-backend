@@ -23,6 +23,11 @@
 
 ### Changed
 
+- `fandhe-backend-core`: ストリーミング応答で次のチャンクを待つ間も、相手の切断を見るようになりました（#1424）。
+  読み取りエラーはすぐ、EOF はチャンクが 1 秒（`PEER_CLOSED_GRACE`）来なければ応答を打ち切ります（終端チャンクは送らず `on_response` も呼びません）。
+  producer の次の `send` / `finish` が `StreamClosed` になり、`max_connections` の枠も早く空きます。
+  影響: 送信側だけを閉じるクライアントで、producer が 1 秒以上止まる応答は打ち切られます。
+  パイプライン化された次の要求が届いた後は、その応答の間は切断を見ません（理由は `docs/design/streaming-peer-close.md`）。
 - `fandhe-backend-core`: 本文の期限切れで、無応答の切断ではなく 408 と `Connection: close` を返すようになりました（#1416）。
   既定では枠の占有を従来の約 30 秒から延ばさないため、408 は待たずに 1 回書き、読み捨てません。
   `Server::body_read_timeout` を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`linger_timeout` まで）を待ちます。

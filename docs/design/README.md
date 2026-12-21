@@ -58,6 +58,7 @@
 - [`chunked-limits.md`](./chunked-limits.md): チャンク本文の上限（チャンク数・行長）の既定と設定、明示して上げた場合の処理量の根拠・計測
 - [`body-read-timeout.md`](./body-read-timeout.md): 本文の読み取り期限（`body_read_timeout`）の意味、期限切れで 408 を返す判断、占有時間の最悪値、大きな本文を受けるときの設定
 - [`streaming-write-limits.md`](./streaming-write-limits.md): ストリーミング応答の書き込みの上限の既定と、`streaming_write_resets_on_progress` を有効にしてよい条件
+- [`streaming-peer-close.md`](./streaming-peer-close.md): ストリーミング応答のチャンク待ちでの切断検知と、送信側だけを閉じた相手の扱い
 - [`fuzzing.md`](./fuzzing.md): fuzz 実行環境（nightly / 代替 fuzzer）の整備
   （TASK-15.3-1、#87、Conditional Go 条件(4)。cargo-fuzz 選定根拠・nightly pin 方針・
   fuzz target 一覧・smoke（CI 常設）と本実行（#88）の 2 段構えを記述）
