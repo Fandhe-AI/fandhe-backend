@@ -3229,8 +3229,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 }
             };
             // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
-            // 手元の未読（501 では委譲先へ渡して捨てた分）は読み直さない。`had_unread` なら探り読みを省き、
-            // ソケットに残る続きだけを読む。手元が空のときだけ探り読みで続きの有無を調べる。
+            // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
+            // `had_unread` なら探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
             let responded = write_response(
                 &mut stream,
                 sleep.as_mut(),
