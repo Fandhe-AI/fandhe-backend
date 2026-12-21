@@ -21,6 +21,9 @@
 
 ### Changed
 
+- `fandhe-backend-plugin-webrtc`: データチャネルのエコーが、受け取った種類のまま返すようになりました（#1434）。
+  テキストで送るとテキストで返ります（`is_string` が `true`、ブラウザでは `event.data` が文字列）。これまではバイナリ（ブラウザでは `ArrayBuffer` / `Blob`）で返っていました。
+  バイナリは従来どおりバイナリで返ります。テキストを名乗っても UTF-8 として不正なデータはバイナリで返ります。
 - **破壊的変更（BREAKING）** `fandhe-backend-plugin-hub-wiring`: `ConsentError` / `OutboxError` を `#[non_exhaustive]` にし、
   保存先の操作の失敗を表す `Storage` を追加しました（#1435）。両型に `Display` と `std::error::Error` も実装しました。
   表示は固定文言で、接続情報などは含みません。インメモリ実装の動作と、判定できないときに共有しない規則は変わりません。

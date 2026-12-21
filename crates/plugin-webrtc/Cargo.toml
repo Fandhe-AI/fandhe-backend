@@ -34,8 +34,6 @@ webrtc = "0.21"
 serde_json = "1"
 # 0.21 の PeerConnectionEventHandler は #[async_trait] で定義されている（webrtc が既に引く）
 async-trait = "0.1"
-# データチャネルのエコー（`DataChannel::send` が BytesMut を取る。webrtc が既に引く）
-bytes = "1"
 # `time`: シグナリング全体タイムアウト（`WebRtcConfig::signaling_timeout`）と drain の待ち上限。
 # `sync`: ICE gathering 完了の通知に使う `tokio::sync::watch`（handler.rs）。
 # `rt`: close 等を切り離すための `tokio::spawn` / `Handle::spawn`。
@@ -61,6 +59,8 @@ tokio = { version = "1", default-features = false, features = ["time", "sync", "
 # `crates/http/fuzz` と同パターン、イシュー #507）として再設計済み。実行は
 # `scripts/webrtc-e2e.sh` 経由（CI は `.github/workflows/ci.yml` の `webrtc-e2e` ジョブ）。
 [dev-dependencies]
+# テスト用（`DataChannel::send` が BytesMut を取る。webrtc が既に引く）
+bytes = "1"
 tokio = { version = "1", default-features = false, features = [
   "net",
   "io-util",
