@@ -115,6 +115,14 @@ fn serves_static_dir_from_env_and_stops_on_sigterm() {
         let res = read_all(s);
         assert!(res.starts_with("HTTP/1.1 404"), "{path}: {res}");
         assert!(!res.contains(SECRET), "{path}: {res}");
+        let (head, body) = split_response(&res);
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("content-type: application/json"),
+            "{path}: {res}"
+        );
+        let err: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(err["error"], "not found", "{path}: {res}");
     }
 
     // 本文の途中で SIGTERM を送っても、処理中の要求は完了する
