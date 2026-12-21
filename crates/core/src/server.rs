@@ -208,16 +208,13 @@ const DEFAULT_LINGER_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// [`Server::shutdown_grace_period`] で行う。
 const DEFAULT_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 
-/// rebind（イシュー #485）時に旧 listener の accept backlog から drain する
-/// 接続件数の上限（イシュー #501）。
+/// accept backlog に滞留した接続を回収する件数の上限（イシュー #501）。
 ///
-/// `rebind` は listener を差し替える直前に旧 listener を drop するため、
-/// kernel の accept backlog に滞留していた「3-way handshake 完了済みだが
-/// 未 `accept()`」の接続はサーブされず RST を受け取っていた
-/// （`docs/design/rebind.md` 6 節）。この上限は
-/// [`drain_listener_backlog`] が回収する件数を有界にし、攻撃者が旧
-/// アドレスへ接続を送り続けても rebind の完了通知を遅延させない
-/// （リソース枯渇 DoS 対策、`.claude/rules/security.md`）。
+/// rebind での旧 listener の drop 前と、最終 shutdown で listener を閉じる前の
+/// 両方で [`drain_listener_backlog`] が使う。滞留分を応答なしの切断にせず
+/// サーブするための回収で、件数を有界にして攻撃者が接続を送り続けても
+/// 完了通知や grace 期限を遅延させない（リソース枯渇 DoS 対策、
+/// `.claude/rules/security.md`）。詳細: `docs/design/rebind.md` 6 節。
 pub(crate) const BACKLOG_DRAIN_LIMIT: usize = 1024;
 
 /// リクエストに対する最終応答を生成する、コアが公開する既定ハンドラ拡張点。
