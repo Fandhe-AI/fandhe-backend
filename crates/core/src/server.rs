@@ -73,12 +73,14 @@ use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
 use fandhe_backend_http::connection::{
-    RequestError, read_request_with_limits, should_keep_alive, wait_for_request_start,
+    Request, RequestError, read_request_body, read_request_head, should_keep_alive,
+    wait_for_request_start,
 };
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
+use crate::body_read::ProgressReader;
 use crate::bounded_write::{DeadlineWriter, write_response};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
@@ -88,15 +90,17 @@ use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
 use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 
-/// `read_request` 1 回あたりの読み取りタイムアウトの既定値（スロークライアント対策）。
+/// 読み取りタイムアウトの既定値（スロークライアント対策）。
 ///
-/// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを
-/// 送ってくるまでのアイドル待ちに同じ値を適用する（通算 1 つの期限）。値のチューニングは
+/// 次のリクエストを待つアイドル待ちとヘッドの読み取りの期限、および本文の
+/// 無進捗（1 バイトも届かない時間）の上限に使う。既定ではヘッドと本文を通した 1 要求の
+/// 期限になる（[`Server::body_read_timeout`] で本文だけ別にできる）。値のチューニングは
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
-/// `read_timeout` は「1 回の read 待ち」しか制限しないため、正当なタイムアウト
-/// 間隔より短い間隔で送信し続けるクライアントに対しては単体で無力である。
+/// 待機・ヘッドの期限と本文全体の期限は届いたバイトでは延びない
+/// （`read_timeout_resets_at_first_byte` の 1 回の取り直しを除く）。本文の無進捗の上限だけは
+/// 届くたびに数え直すので、少しずつ送り続けるクライアントも本文全体の期限で切れる。
 /// この隙間は [`Server::max_connection_lifetime`]（接続の総生存期間上限）と
 /// [`Server::max_requests_per_connection`]（keep-alive 中の最大リクエスト数）
 /// で埋める（`.claude/rules/security.md` のリソース枯渇観点）。
@@ -106,6 +110,11 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// これにより「生存期間チェックの直後に最大 `read_timeout` だけ read が
 /// ブロックし、その間 permit を握ったまま総生存期間を超過する」経路を塞ぐ。
 pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 本文の期限切れで返す 408 の書き込みに許す時間の上限。接続の残り生存期間とは別に固定で掛ける。
+///
+/// 送れなければ読み捨てを待たず接続を閉じる（`docs/design/body-read-timeout.md`）。
+pub(crate) const TIMEOUT_RESPONSE_WRITE_CAP: Duration = Duration::from_secs(2);
 
 /// read タイムアウトの deadline 計算（`Instant::checked_add`）が桁あふれした
 /// 場合の fail-safe フォールバック。実質的に発火しない
@@ -132,8 +141,8 @@ pub(crate) const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 1 接続あたりの総生存期間の既定上限（リソース枯渇 DoS 対策）。
 ///
-/// `read_timeout`（[`Server::read_timeout`]）は「1 回の read 待ち」しか
-/// 制限しないため、これより短い間隔で（例えば 1 バイトずつ）送信し続ける
+/// `read_timeout`（[`Server::read_timeout`]）と `body_read_timeout` は
+/// 各段階の期限であり、接続全体は縛らないため、これらより短い間隔で（例えば 1 バイトずつ）送信し続ける
 /// クライアントは、本上限がなければ
 /// `DEFAULT_MAX_CONNECTIONS` の permit を無期限に占有できてしまう。
 /// [`handle_connection`] はコネクション開始時刻からの経過時間がこの値に達した
@@ -269,7 +278,9 @@ pub trait Handler: Send + Sync {
     /// 1 回の待ちには、別に「30 秒と、期限までの残りの短い方」の上限がある。書き込み 1 回（ヘッド・チャンク 1 つ・終端）と
     /// flush は開始から 30 秒（[`Server::streaming_write_resets_on_progress`] が `true` のときは、30 秒の間に 1 バイトも
     /// 書けないとき）、次のチャンクの待ちは 30 秒 `send` / `finish` が来ないときに達する。SSE のハートビートや long-poll の
-    /// ようにイベントがまばらな producer は、30 秒未満の間隔で `BodyWriter::send(Vec::new())` を呼ぶ（空チャンクはワイヤへ無出力）。
+    /// ようにイベントがまばらな producer は、30 秒未満の間隔で実データを送る（SSE ならコメント行 `: ping\n\n`）。
+    /// 空チャンク（`BodyWriter::send(Vec::new())`）はワイヤへ何も出さないため、中継の無通信タイムアウトの回避にも、
+    /// 書き込みの失敗による切断の検知にも使えない（`docs/guide/streaming.md`）。
     ///
     /// `finish` の前に期限か上限に達すると、HTTP/1.1 では終端チャンクを送らずに接続を閉じる。HTTP/1.0 では本文の終わりを
     /// 接続の終了で示すため、切れた本文を相手は見分けられない。
@@ -310,7 +321,7 @@ pub trait Handler: Send + Sync {
     ///
     /// let handler = StreamingHandler;
     /// let ParseOutcome::Complete { head, .. } =
-    ///     fandhe_backend_http::request::parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap()
+    ///     fandhe_backend_http::request::parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
     /// else {
     ///     panic!("expected complete head");
     /// };
@@ -442,13 +453,15 @@ pub struct Server {
     max_requests_per_connection: usize,
     /// body として許容する最大バイト数（既定
     /// `fandhe_backend_http::body::MAX_BODY_BYTES`、イシュー #311）。
-    /// `handle_connection_with_permit` がこの値を `read_request_with_limits`
+    /// `handle_connection_with_permit` がこの値を `read_request_body`
     /// （`fandhe_backend_http::connection`）へ渡し、固定長・chunked 両経路の
     /// 413 判定に使う。
     max_body_bytes: u64,
     /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
     max_chunk_count: u64,
     read_timeout: Duration,
+    /// [`Server::body_read_timeout`]。
+    body_read_timeout: Option<Duration>,
     /// [`Server::read_timeout_resets_at_first_byte`]。
     read_timeout_resets_at_first_byte: bool,
     linger_timeout: Duration,
@@ -590,6 +603,8 @@ pub struct ServerLimits {
     pub max_chunk_count: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
+    /// 本文の読み取り期限（[`Server::body_read_timeout`]）。
+    pub body_read_timeout: Option<Duration>,
     /// 最初のバイトで読み取り期限を取り直すか（[`Server::read_timeout_resets_at_first_byte`]）。
     pub read_timeout_resets_at_first_byte: bool,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
@@ -625,6 +640,7 @@ impl Default for Server {
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
             max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
+            body_read_timeout: None,
             read_timeout_resets_at_first_byte: false,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
@@ -672,6 +688,7 @@ impl Server {
             max_body_bytes: self.max_body_bytes,
             max_chunk_count: self.max_chunk_count,
             read_timeout: self.read_timeout,
+            body_read_timeout: self.body_read_timeout,
             read_timeout_resets_at_first_byte: self.read_timeout_resets_at_first_byte,
             linger_timeout: self.linger_timeout,
             linger_max_bytes: self.linger_max_bytes,
@@ -754,7 +771,7 @@ impl Server {
     /// body として許容する最大バイト数の上限を設定する
     /// （既定 `fandhe_backend_http::body::MAX_BODY_BYTES` = 1 MiB）。
     ///
-    /// [`handle_connection`] はこの値を `read_request_with_limits`（`fandhe_backend_http::connection`）へ渡し、
+    /// [`handle_connection`] はこの値を `read_request_body`（`fandhe_backend_http::connection`）へ渡し、
     /// `Content-Length` 固定長 body・chunked の復号後総量の双方に適用する。上限を超えたリクエストは
     /// `413 Payload Too Large` を返す（body なしで拒否、内部の上限値はレスポンスへ含めない）。
     ///
@@ -798,14 +815,15 @@ impl Server {
         self
     }
 
-    /// `read_request` 1 回あたりの読み取りタイムアウトを設定する（既定 `DEFAULT_READ_TIMEOUT` = 30 秒）。
+    /// 読み取りタイムアウトを設定する（既定 `DEFAULT_READ_TIMEOUT` = 30 秒）。
     ///
-    /// ヘッド・body の読み取り待ち、および keep-alive 接続が次のリクエストを送ってくるまでの
-    /// アイドル待ちに適用される（`DEFAULT_READ_TIMEOUT` の doc を参照）。
+    /// keep-alive 接続が次のリクエストを送ってくるまでのアイドル待ちとヘッドの読み取りの期限で、
+    /// 本文の段階では「1 バイトも届かない時間」の上限になる。本文全体の期限は
+    /// [`Server::body_read_timeout`] で別に設定する（`DEFAULT_READ_TIMEOUT` の doc を参照）。
     /// 最初のバイトで期限を取り直すには [`Server::read_timeout_resets_at_first_byte`] を使う。
     ///
     /// - `Duration::ZERO` を指定すると、まだ届いていないリクエストの読み取り待ちには即座にタイムアウトし、
-    ///   応答を送らず接続を閉じる（フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
+    ///   応答を送らず接続を閉じる（待機・ヘッドの段階に限る。本文の段階では無進捗の上限が 0 になり、未着の本文には 408 を返す。フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
     ///   同じ「閉じる側に倒れる」設計で、実運用では避けること）。内部は接続単位の `tokio::time::Sleep` を
     ///   毎リクエスト `reset()` する deadline 方式で、`poll_fn` により読み取りを先にポーリングする。
     ///   そのため読み取り時点で既にデータが到着済み（パイプライン済みリクエスト等）の場合は
@@ -829,13 +847,41 @@ impl Server {
         self
     }
 
+    /// 本文の読み取り期限を、ヘッドの期限とは別に設定する（既定 `None`）。
+    ///
+    /// 既定ではヘッドと本文を通した 1 要求の期限が [`Server::read_timeout`] で、従来と同じ。
+    /// 設定すると、本文はヘッドを読み終えた時点から数えるこの期限になり、バイトが届いても延びない。
+    /// 大きな本文を遅い回線から受け取るときに、ヘッドの期限を緩めずにこの値だけを伸ばす。
+    ///
+    /// - 打ち切り: 期限までに読み終わらない本文、または [`Server::read_timeout`] の間に
+    ///   1 バイトも届かない本文。打ち切るときは 408 と `Connection: close` を返して閉じる。
+    ///   既定は枠を延ばさないため待たずに 1 回だけ書いて読み捨てない。この値を設定したときだけ、408 の書き込み（固定 2 秒まで）と読み捨て（`min(linger_timeout, read_timeout, 残り生存期間)` まで）を待つ
+    ///   （ヘッド・待機の期限切れは従来どおり無応答で閉じる）
+    /// - `Duration::ZERO`: 未着の本文は即座に打ち切る。到着済みの本文は処理する
+    /// - 実効値は [`Server::max_connection_lifetime`] の残りで丸める
+    /// - 1 要求が枠を占有する最悪値は、設定すると待機とヘッド + この値 + 408 の書き込み（固定 2 秒まで）と読み捨て（`min(linger_timeout, read_timeout, 残り生存期間)` まで）。既定は従来と同じ `read_timeout`
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use fandhe_backend_core::Server;
+    ///
+    /// assert_eq!(Server::new().limits().body_read_timeout, None);
+    /// let server = Server::new().body_read_timeout(Duration::from_secs(120));
+    /// assert_eq!(server.limits().body_read_timeout, Some(Duration::from_secs(120)));
+    /// ```
+    #[must_use]
+    pub fn body_read_timeout(mut self, timeout: Duration) -> Self {
+        self.body_read_timeout = Some(timeout);
+        self
+    }
+
     /// 使い回しの接続で、次の要求の最初のバイトが届いた時点で読み取り期限を 1 回取り直すか（既定 `false`）。
     ///
     /// - `false`: アイドル待ちとヘッドの読み取りで通算 1 つの期限（従来どおり）
     /// - `true`: 待機に使った時間をヘッドの読み取りから差し引かない。取り直しは要求ごとに 1 回で、
     ///   以後バイトが届いても延びない。取り直した期限も [`Server::max_connection_lifetime`] の残りで丸める
     ///
-    /// `true` にすると、何も進めないクライアントが permit を握れる時間は最大で約 2 × `read_timeout` になる。
+    /// `true` にすると、待機とヘッドで permit を握れる時間は最大で約 2 × `read_timeout` になる（本文は別に [`Server::body_read_timeout`]）。
     /// 新しい接続の最初の要求は取り直さない。
     ///
     /// ```
@@ -853,7 +899,7 @@ impl Server {
 
     /// エラー応答の後に、残りの入力を読み捨てる時間の上限を設定する（既定 2 秒）。
     ///
-    /// 読み取りの誤り（400・413・431・501・505）に応答した後は、書き込み側だけを閉じ、残りを読み捨てて
+    /// 読み取りの誤り（400・408・413・431・501・505）に応答した後は、書き込み側だけを閉じ、残りを読み捨てて
     /// から接続を閉じる。未読を残して閉じると TCP が RST を送り、応答が相手や中継に届かないことがあるため。
     ///
     /// - 相手が閉じればすぐ終わる。期限は応答を書き終えた時に 1 回だけ決め、送り続けられても延びない
@@ -2057,7 +2103,7 @@ impl BoundServer {
     ///   「到着」ではなく「到着かつ grace 期限内の完了」。処理が grace 期限をまたぐ場合は (d) の
     ///   強制クローズが優先し、処理途中でも abort されうる。期限内に完了した応答には
     ///   `Connection: close` が付き、その接続で drain 後に処理する後続リクエストは最大 1 件。
-    ///   `read_timeout` / `max_connection_lifetime` / `max_requests_per_connection` /
+    ///   `read_timeout` / `body_read_timeout` / `max_connection_lifetime` / `max_requests_per_connection` /
     ///   [`RequestGate`] 拒否等の既存上限は drain 中も適用される
     /// - **(c) Upgrade は例外**: `UpgradeHandler` がマッチするリクエストは「既知の限界」節のとおり
     ///   503 で拒否する
@@ -2558,27 +2604,13 @@ pub(crate) async fn handle_connection_with_permit<S>(
             }
         }
 
-        // `tokio::time::timeout` は内部 future（read）を先にポーリングする
-        // 契約を持つ。`std::future::poll_fn` で read を必ず先にポーリング
-        // させることでこれを明示的に再現し、`read_timeout_zero_fails_closed`
-        // （ZERO 指定時のフェイルクローズ）の前提を保存する（read が
-        // Pending のときのみ deadline 側をポーリングし、Pending ならまだ
-        // 発火していないので全体も Pending）。`tokio::select!`
-        // （`macros` feature 要）は使わず、std のみでコアの tokio feature
-        // 構成（`Cargo.toml` の 5 feature 限定コメント）を増やさない。
-        let read_result = {
-            // `read_fut` は `stream`/`buf` を借用するため、この内側ブロックで
-            // 完了後すぐ drop させる（借用がループ本体の後続処理
-            // （応答の書き込み等、`stream` の再借用）まで残ると借用エラーに
-            // なるため）。
-            let mut read_fut = std::pin::pin!(read_request_with_limits(
-                &mut stream,
-                &mut buf,
-                server.max_body_bytes,
-                server.max_chunk_count
-            ));
+        // `tokio::time::timeout` と同じく内部 future を先に poll し、Pending のときだけ
+        // 期限（`sleep`）を poll する（ZERO でも到着済みのデータは処理される）。
+        // `tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
+        let head_result = {
+            let mut head_fut = std::pin::pin!(read_request_head(&mut stream, &mut buf));
             std::future::poll_fn(|cx| {
-                if let Poll::Ready(result) = read_fut.as_mut().poll(cx) {
+                if let Poll::Ready(result) = head_fut.as_mut().poll(cx) {
                     return Poll::Ready(Ok(result));
                 }
                 if sleep.as_mut().poll(cx).is_ready() {
@@ -2588,51 +2620,107 @@ pub(crate) async fn handle_connection_with_permit<S>(
             })
             .await
         };
-
-        let mut request = match read_result {
-            // タイムアウト（スロークライアント・keep-alive アイドル超過）:
-            // 応答を送らず接続を閉じる。
-            Err(()) => return,
+        let head = match head_result {
+            // 待機・ヘッドの期限切れ: 応答を送らず閉じる。
+            Err(()) | Ok(Ok(None)) => return,
             Ok(Err(err)) => {
-                // 以後は読まないため、受信・送信バッファを先に解放する。
                 drop(buf);
                 drop(send_buf);
-                // エラー応答は常に接続クローズ（フェイルセーフ）。`response` をこのブロックに
-                // 閉じ込め、後の await をまたがせない（またぐと接続 future が大きくなる）。
-                let responded = match error_response(&err) {
-                    Some(response) => write_response(
-                        &mut stream,
-                        sleep.as_mut(),
-                        connection_started_at,
-                        server.max_connection_lifetime,
-                        &serialize_close_with_date(&response),
-                    )
-                    .await
-                    .is_ok(),
-                    None => false,
-                };
-                // 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。
-                // 残りを上限つきで読み捨ててから閉じる。
-                if responded {
-                    let remaining_lifetime = server
-                        .max_connection_lifetime
-                        .saturating_sub(connection_started_at.elapsed());
-                    crate::linger::close_write_and_drain(
-                        &mut stream,
-                        sleep.as_mut(),
-                        server
-                            .linger_timeout
-                            .min(server.read_timeout)
-                            .min(remaining_lifetime),
-                        server.linger_max_bytes,
-                    )
-                    .await;
-                }
+                reject_and_close(
+                    &mut stream,
+                    sleep.as_mut(),
+                    connection_started_at,
+                    server,
+                    error_response(&err),
+                    None,
+                    true,
+                )
+                .await;
                 return;
             }
-            // buf が空の状態での EOF は正常なコネクション終了。
-            Ok(Ok(None)) => return,
-            Ok(Ok(Some(request))) => request,
+            Ok(Ok(Some(head))) => head,
+        };
+
+        // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
+        // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
+        let head_deadline = sleep.deadline();
+        let progressed = AtomicBool::new(false);
+        let body_result = {
+            let mut reader = ProgressReader::new(&mut stream, &progressed);
+            let mut body_fut = std::pin::pin!(read_request_body(
+                &mut reader,
+                &mut buf,
+                &head,
+                server.max_body_bytes,
+                server.max_chunk_count
+            ));
+            let mut body_deadline: Option<tokio::time::Instant> = None;
+            std::future::poll_fn(|cx| {
+                if let Poll::Ready(result) = body_fut.as_mut().poll(cx) {
+                    return Poll::Ready(Ok(result));
+                }
+                // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
+                let first = body_deadline.is_none();
+                if first || progressed.swap(false, Ordering::Relaxed) {
+                    let remaining = server
+                        .max_connection_lifetime
+                        .saturating_sub(connection_started_at.elapsed());
+                    // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
+                    let whole =
+                        *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
+                            Some(timeout) => deadline_after(timeout.min(remaining)),
+                            None => head_deadline,
+                        });
+                    let idle = deadline_after(server.read_timeout.min(remaining));
+                    sleep.as_mut().reset(whole.min(idle));
+                    progressed.store(false, Ordering::Relaxed);
+                }
+                if sleep.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Err(()));
+                }
+                Poll::Pending
+            })
+            .await
+        };
+
+        let mut request = match body_result {
+            Ok(Ok(body)) => Request { head, body },
+            Ok(Err(err)) => {
+                drop(buf);
+                drop(send_buf);
+                reject_and_close(
+                    &mut stream,
+                    sleep.as_mut(),
+                    connection_started_at,
+                    server,
+                    error_response(&err),
+                    None,
+                    true,
+                )
+                .await;
+                return;
+            }
+            // 本文の期限切れ: 408 を返して閉じる（`docs/design/body-read-timeout.md`）。
+            Err(()) => {
+                drop(buf);
+                drop(send_buf);
+                reject_and_close(
+                    &mut stream,
+                    sleep.as_mut(),
+                    connection_started_at,
+                    server,
+                    Some(Response::empty(408)),
+                    // 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
+                    Some(if server.body_read_timeout.is_some() {
+                        TIMEOUT_RESPONSE_WRITE_CAP
+                    } else {
+                        Duration::ZERO
+                    }),
+                    server.body_read_timeout.is_some(),
+                )
+                .await;
+                return;
+            }
         };
 
         requests_served += 1;
@@ -2686,6 +2774,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 sleep.as_mut(),
                 connection_started_at,
                 server.max_connection_lifetime,
+                None,
                 send_buf.serialize_response(
                     &request.head,
                     &response,
@@ -2744,6 +2833,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     sleep.as_mut(),
                     connection_started_at,
                     server.max_connection_lifetime,
+                    None,
                     &serialize_close_with_date(&Response::empty(503)),
                 )
                 .await;
@@ -2795,6 +2885,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                         sleep.as_mut(),
                         connection_started_at,
                         server.max_connection_lifetime,
+                        None,
                         &serialize_close_with_date(&Response::empty(501)),
                     )
                     .await;
@@ -2957,6 +3048,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             sleep.as_mut(),
             connection_started_at,
             server.max_connection_lifetime,
+            None,
             wire,
         );
         if written.await.is_err() {
@@ -3292,6 +3384,55 @@ fn first_rejection(
             GateOutcome::Allow => None,
             reject @ GateOutcome::Reject { .. } => Some(reject),
         })
+}
+
+/// エラー応答（あれば）を `Connection: close` で書き、残りの入力を上限つきで読み捨てる。
+///
+/// `linger` が `false` なら読み捨てず閉じる。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
+/// 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。`response` は
+/// 直列化して先に手放し、await をまたがせない（接続 future を大きくしない）。
+async fn reject_and_close<S>(
+    stream: &mut S,
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    connection_started_at: Instant,
+    server: &Server,
+    response: Option<Response>,
+    write_cap: Option<Duration>,
+    linger: bool,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(response) = response else {
+        return;
+    };
+    let bytes = serialize_close_with_date(&response);
+    drop(response);
+    let responded = write_response(
+        stream,
+        sleep.as_mut(),
+        connection_started_at,
+        server.max_connection_lifetime,
+        write_cap,
+        &bytes,
+    )
+    .await
+    .is_ok();
+    drop(bytes);
+    if responded && linger {
+        let remaining_lifetime = server
+            .max_connection_lifetime
+            .saturating_sub(connection_started_at.elapsed());
+        crate::linger::close_write_and_drain(
+            stream,
+            sleep.as_mut(),
+            server
+                .linger_timeout
+                .min(server.read_timeout)
+                .min(remaining_lifetime),
+            server.linger_max_bytes,
+        )
+        .await;
+    }
 }
 
 /// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
@@ -3656,7 +3797,11 @@ mod tests {
     #[tokio::test]
     async fn no_handler_registered_returns_404() {
         let server = Server::new();
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -3668,7 +3813,11 @@ mod tests {
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.ends_with("hi"));
     }
@@ -3683,7 +3832,11 @@ mod tests {
         });
         let server = Server::new().handler(router);
 
-        let ok = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let ok = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(ok.contains("Content-Length: 4\r\n"));
         assert!(ok.contains("Connection: close\r\n"));
@@ -3691,14 +3844,17 @@ mod tests {
 
         let missing = roundtrip(
             &server,
-            b"GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /missing HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));
         assert!(missing.contains("Content-Length: 0\r\n"));
 
-        let wrong_method =
-            roundtrip(&server, b"POST / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let wrong_method = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(wrong_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
         assert!(wrong_method.contains("Content-Length: 0\r\n"));
         // TASK-177 / #177: 405 ワイヤ応答に登録済み method の Allow ヘッダが
@@ -3722,7 +3878,7 @@ mod tests {
 
         let ok = roundtrip(
             &server,
-            b"GET /hello/alice HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET /hello/alice HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3748,7 +3904,11 @@ mod tests {
         }
 
         let server = Server::new().middleware(MwProxy(Arc::clone(&mw)));
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         let events = mw.events.lock().unwrap();
         assert_eq!(*events, vec!["on_request", "on_response"]);
@@ -3757,7 +3917,11 @@ mod tests {
     #[tokio::test]
     async fn gate_rejects_missing_authorization_with_401() {
         let server = Server::new().gate(RequireAuthGate);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
         assert!(response.ends_with("unauthorized"));
     }
@@ -3772,7 +3936,7 @@ mod tests {
         let server = Server::new().gate(RequireAuthGate).handler(handler);
         let response = roundtrip(
             &server,
-            b"GET / HTTP/1.1\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3783,7 +3947,11 @@ mod tests {
         let server = Server::new()
             .gate(AlwaysRejectGate(403))
             .gate(AlwaysRejectGate(401));
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"));
     }
 
@@ -3794,7 +3962,11 @@ mod tests {
         // 出力され、`Content-Length` / `Connection` はコア（`serialize`）
         // 管理のままであることを固定する。
         let server = Server::new().gate(RateLimitGate);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 429 Too Many Requests\r\n"));
         assert!(response.contains("Retry-After: 30\r\n"));
         assert!(response.contains("Content-Type: application/json\r\n"));
@@ -3811,7 +3983,11 @@ mod tests {
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().gate(AllowAllGate).handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     }
 
@@ -3827,7 +4003,7 @@ mod tests {
             .handler(handler);
         let response = roundtrip(
             &server,
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         // 5xx にも `Date` を付ける方針（RFC 9110 6.6.1）。Date を除いた応答全体が一致する。
@@ -3847,7 +4023,11 @@ mod tests {
         let server = Server::new()
             .upgrade_handler(WebSocketUpgrade)
             .handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
     }
 
@@ -3865,7 +4045,7 @@ mod tests {
             .handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         assert_eq!(
@@ -3888,7 +4068,7 @@ mod tests {
         let server = Server::new().handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -3912,7 +4092,7 @@ mod tests {
 
         let write_task = tokio::spawn(async move {
             client
-                .write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -3948,9 +4128,9 @@ mod tests {
             // 3 リクエストとも keep-alive を要求するが、上限は 2 件。
             client
                 .write_all(
-                    b"GET /a HTTP/1.1\r\n\r\n\
-GET /b HTTP/1.1\r\n\r\n\
-GET /c HTTP/1.1\r\n\r\n",
+                    b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n\
+GET /b HTTP/1.1\r\nHost: h\r\n\r\n\
+GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
                 )
                 .await
                 .unwrap();
@@ -3988,7 +4168,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let write_task = tokio::spawn(async move {
             // 2 リクエストとも keep-alive を要求するが、サーバ側で無効化済み。
             client
-                .write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
+                .write_all(b"GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -4024,7 +4204,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let write_task = tokio::spawn(async move {
             // 生存期間 0 のため handle_connection 側が読み取り前に接続を
             // 閉じている可能性があり、write が失敗しても構わない（無視する）。
-            let _ = client.write_all(b"GET / HTTP/1.1\r\n\r\n").await;
+            let _ = client.write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
             let mut out = Vec::new();
             let _ = client.read_to_end(&mut out).await;
             out
@@ -4167,7 +4347,7 @@ GET /c HTTP/1.1\r\n\r\n",
     #[tokio::test]
     async fn slow_client_partial_send_times_out_mid_read() {
         // deadline 方式（イシュー #585）の回帰テスト: リクエストの先頭バイトだけ
-        // 送って停止するクライアントに対しても、`read_request_with_limits` が
+        // 送って停止するクライアントに対しても、`read_request_head` が
         // Pending のまま `read_timeout` 経過時点で確実にタイムアウトし応答なし
         // クローズされることを確認する（`poll_fn` が read を必ず先に
         // ポーリングし、Pending の間だけ `sleep` 側をポーリングする構造の
@@ -4233,7 +4413,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // reset 漏れを確実に検出する）。
             for _ in 0..2 {
                 client
-                    .write_all(b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n")
+                    .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n")
                     .await
                     .unwrap();
                 tokio::time::sleep(Duration::from_millis(700)).await;
@@ -4241,7 +4421,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // 3 リクエスト目は Connection: close で送り、サーバ側ループを
             // 正常終了させる。
             client
-                .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             client.shutdown().await.unwrap();
@@ -4262,7 +4442,275 @@ GET /c HTTP/1.1\r\n\r\n",
         );
     }
 
-    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
+    /// 本文の期限のテスト用。`steps` の `(待ち, 送信バイト)` を順に送り、応答全体と
+    /// `handle_connection` の所要時間（仮想時間）を返す。
+    async fn serve_steps(server: Server, steps: Vec<(Duration, Vec<u8>)>) -> (String, Duration) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (mut client, server_stream) = tokio::io::duplex(8192);
+        let client_task = tokio::spawn(async move {
+            for (wait, bytes) in steps {
+                tokio::time::sleep(wait).await;
+                let _ = client.write_all(&bytes).await;
+            }
+            let mut out = Vec::new();
+            let _ = client.read_to_end(&mut out).await;
+            String::from_utf8(out).unwrap()
+        });
+        let start = tokio::time::Instant::now();
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        (client_task.await.unwrap(), elapsed)
+    }
+
+    const POST_HEAD: &[u8] =
+        b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\nConnection: close\r\n\r\n";
+    const POST_HEAD_CHUNKED: &[u8] =
+        b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+
+    fn body_server() -> Server {
+        Server::new().handler(FixedHandler {
+            status: 200,
+            body: b"ok",
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    /// 応答 1 つを、ステータス・Content-Length・Content-Type（なし）・本文まで検証する。
+    /// `FixedHandler` と 408 は Content-Type を付けない。`Connection` ヘッダの小文字の行を返す。
+    fn check_response(part: &str, status: u16, body: &str) -> Vec<String> {
+        let (head, got_body) = part.split_once("\r\n\r\n").expect("ヘッドの終端");
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap();
+        assert!(
+            status_line.starts_with(&format!("HTTP/1.1 {status}")),
+            "{part:?}"
+        );
+        let headers: Vec<String> = lines.map(str::to_ascii_lowercase).collect();
+        assert!(
+            headers
+                .iter()
+                .any(|h| *h == format!("content-length: {}", body.len())),
+            "{part:?}"
+        );
+        assert!(
+            !headers.iter().any(|h| h.starts_with("content-type:")),
+            "{part:?}"
+        );
+        assert_eq!(got_body, body, "{part:?}");
+        headers
+    }
+
+    /// 応答の列を `HTTP/1.1 ` の位置で分ける（本文に現れない前提のテスト用）。
+    fn split_responses(out: &str) -> Vec<String> {
+        out.split("HTTP/1.1 ")
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("HTTP/1.1 {p}"))
+            .collect()
+    }
+
+    /// 応答が 408 の 1 件だけで、本文なし・`Connection: close`。
+    fn assert_408_close(out: &str) {
+        let parts = split_responses(out);
+        assert_eq!(parts.len(), 1, "{out:?}");
+        let headers = check_response(&parts[0], 408, "");
+        assert!(headers.iter().any(|h| h == "connection: close"), "{out:?}");
+    }
+
+    /// 応答が `ok` の 200 の 1 件だけで、`Connection: close`。
+    fn assert_200_close(out: &str) {
+        let parts = split_responses(out);
+        assert_eq!(parts.len(), 1, "{out:?}");
+        let headers = check_response(&parts[0], 200, "ok");
+        assert!(headers.iter().any(|h| h == "connection: close"), "{out:?}");
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_stall_gets_408_after_default_body_timeout() {
+        let mut first = POST_HEAD.to_vec();
+        first.extend_from_slice(b"abc");
+        let (out, elapsed) = serve_steps(body_server(), vec![(ms(0), first)]).await;
+        assert_408_close(&out);
+        // 既定: 通算 30 秒で、408 の分の猶予（書き込み・読み捨て）は足さない。
+        assert!(elapsed >= Duration::from_secs(30), "{elapsed:?}");
+        assert!(elapsed <= Duration::from_secs(31), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn default_body_shares_the_read_timeout_with_head() {
+        // 既定ではヘッドと本文を通して `read_timeout` 1 つ。ヘッド 0.9 秒 + 本文 0.9 秒は 408。
+        let server = body_server().read_timeout(Duration::from_secs(1));
+        let steps = vec![
+            (ms(900), POST_HEAD.to_vec()),
+            (ms(900), b"0123456789".to_vec()),
+        ];
+        let (out, elapsed) = serve_steps(server, steps).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(4), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_408_write_is_capped_when_client_does_not_read() {
+        // 送信側が詰まって 408 を書き切れないときは、残り生存期間を待たず短い上限で閉じる。
+        use tokio::io::AsyncWriteExt as _;
+        let server = body_server().read_timeout(Duration::from_secs(1));
+        let (mut client, server_stream) = tokio::io::duplex(4);
+        let client_task = tokio::spawn(async move {
+            let mut first = POST_HEAD.to_vec();
+            first.extend_from_slice(b"abc");
+            let _ = client.write_all(&first).await;
+            // 読まずに保持する。
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            drop(client);
+        });
+        let start = tokio::time::Instant::now();
+        handle_connection(&server, server_stream).await;
+        let elapsed = start.elapsed();
+        client_task.abort();
+        assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
+        assert!(
+            elapsed <= Duration::from_secs(1) + TIMEOUT_RESPONSE_WRITE_CAP + ms(100),
+            "{elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_deadline_starts_after_head() {
+        // ヘッドに 0.9 秒、本文に 0.9 秒かかる。通算 1 つの期限（1 秒）なら閉じていた。
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(1));
+        let steps = vec![
+            (ms(900), POST_HEAD.to_vec()),
+            (ms(900), b"0123456789".to_vec()),
+        ];
+        let (out, _) = serve_steps(server, steps).await;
+        assert_200_close(&out);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drip_feeding_body_does_not_extend_body_deadline() {
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(2));
+        let mut steps = vec![(ms(0), POST_HEAD.to_vec())];
+        steps.extend((0..9).map(|_| (ms(500), b"x".to_vec())));
+        let (out, elapsed) = serve_steps(server, steps).await;
+        assert_408_close(&out);
+        // 2 秒 + 読み捨て（min(2 秒, read_timeout 1 秒)）。
+        assert!(elapsed >= Duration::from_secs(2), "{elapsed:?}");
+        assert!(elapsed <= ms(3500), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_without_progress_is_cut_by_read_timeout() {
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(10));
+        let mut first = POST_HEAD.to_vec();
+        first.extend_from_slice(b"abc");
+        let (out, elapsed) = serve_steps(server, vec![(ms(0), first)]).await;
+        assert_408_close(&out);
+        assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
+        assert!(elapsed <= Duration::from_secs(2) + ms(100), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn large_slow_body_within_body_timeout_succeeds() {
+        // 1 バイトずつ 0.5 秒おきに 5 秒かけて送る（read_timeout 1 秒より短い間隔で進む）。
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(10));
+        let mut steps = vec![(ms(0), POST_HEAD.to_vec())];
+        steps.extend((0..10).map(|_| (ms(500), b"x".to_vec())));
+        let (out, _) = serve_steps(server, steps).await;
+        assert_200_close(&out);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn chunked_body_stall_gets_408() {
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(10));
+        let mut first = POST_HEAD_CHUNKED.to_vec();
+        first.extend_from_slice(b"3\r\nabc\r\n");
+        let (out, elapsed) = serve_steps(server, vec![(ms(0), first)]).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(2) + ms(100), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_deadline_is_bounded_by_connection_lifetime() {
+        let server = body_server()
+            .max_connection_lifetime(Duration::from_secs(1))
+            .body_read_timeout(Duration::from_secs(60));
+        let mut first = POST_HEAD.to_vec();
+        first.extend_from_slice(b"abc");
+        let (out, elapsed) = serve_steps(server, vec![(ms(0), first)]).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(4), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_timeout_zero_accepts_arrived_body_and_rejects_missing_one() {
+        let mut all = POST_HEAD.to_vec();
+        all.extend_from_slice(b"0123456789");
+        let server = body_server().body_read_timeout(Duration::ZERO);
+        let (out, _) = serve_steps(server, vec![(ms(0), all)]).await;
+        assert_200_close(&out);
+
+        let server = body_server().body_read_timeout(Duration::ZERO);
+        let steps = vec![
+            (ms(0), POST_HEAD.to_vec()),
+            (ms(100), b"0123456789".to_vec()),
+        ];
+        let (out, elapsed) = serve_steps(server, steps).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(3), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn linger_zero_closes_right_after_408() {
+        let server = body_server().linger_timeout(Duration::ZERO);
+        let mut first = POST_HEAD.to_vec();
+        first.extend_from_slice(b"abc");
+        let (out, elapsed) = serve_steps(server, vec![(ms(0), first)]).await;
+        assert_408_close(&out);
+        assert!(elapsed <= Duration::from_secs(30) + ms(500), "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn response_survives_client_still_sending_after_408() {
+        // 408 の後も送り続ける相手の入力を読み捨て、応答が RST で失われない。
+        let server = body_server().body_read_timeout(Duration::from_secs(1));
+        let mut steps = vec![(ms(0), POST_HEAD.to_vec())];
+        steps.extend((0..6).map(|_| (ms(400), b"x".to_vec())));
+        let (out, _) = serve_steps(server, steps).await;
+        assert_408_close(&out);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_timeout_is_independent_of_first_byte_reset() {
+        let server = body_server()
+            .read_timeout(Duration::from_secs(1))
+            .read_timeout_resets_at_first_byte(true)
+            .body_read_timeout(Duration::from_secs(2));
+        let mut second = POST_HEAD.to_vec();
+        second.extend_from_slice(b"abc");
+        let steps = vec![(ms(0), KEEP_ALIVE_REQ.to_vec()), (ms(500), second)];
+        let (out, _) = serve_steps(server, steps).await;
+        let parts = split_responses(&out);
+        assert_eq!(parts.len(), 2, "{out:?}");
+        let first = check_response(&parts[0], 200, "ok");
+        assert!(!first.iter().any(|h| h == "connection: close"), "{out:?}");
+        let second = check_response(&parts[1], 408, "");
+        assert!(second.iter().any(|h| h == "connection: close"), "{out:?}");
+    }
+
+    const KEEP_ALIVE_REQ: &[u8] = b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n";
 
     fn ok_server(read_timeout: Duration) -> Server {
         Server::new()
@@ -4304,7 +4752,10 @@ GET /c HTTP/1.1\r\n\r\n",
         let client_task = tokio::spawn(async move {
             client.write_all(KEEP_ALIVE_REQ).await.unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
-            client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n")
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
             client
                 .write_all(b"Connection: close\r\n\r\n")
@@ -4443,7 +4894,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let client_task = tokio::spawn(async move {
             client
-                .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut out = Vec::new();
@@ -4479,7 +4930,7 @@ GET /c HTTP/1.1\r\n\r\n",
             // read_timeout(1s) の 70% 経過後（700ms）に送信する。
             tokio::time::sleep(Duration::from_millis(700)).await;
             client
-                .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             client.shutdown().await.unwrap();
@@ -4554,14 +5005,14 @@ GET /c HTTP/1.1\r\n\r\n",
     #[tokio::test]
     async fn invalid_request_line_returns_400() {
         let server = Server::new();
-        let response = roundtrip(&server, b"G@T / HTTP/1.1\r\n\r\n").await;
+        let response = roundtrip(&server, b"G@T / HTTP/1.1\r\nHost: h\r\n\r\n").await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     }
 
     #[tokio::test]
     async fn too_many_headers_returns_431() {
         let server = Server::new();
-        let mut request = b"GET / HTTP/1.1\r\n".to_vec();
+        let mut request = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
         for i in 0..200 {
             request.extend_from_slice(format!("X-{i}: v\r\n").as_bytes());
         }
@@ -4655,7 +5106,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 999999999999\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4667,7 +5118,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
@@ -4682,7 +5133,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
@@ -4694,7 +5145,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n4\r\nWiki\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
@@ -4705,7 +5156,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new();
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
@@ -4717,7 +5168,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let server = Server::new();
         let request = format!(
-            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n",
+            "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n",
             MAX_BODY_BYTES + 1
         );
         let response = roundtrip(&server, request.as_bytes()).await;
@@ -4731,7 +5182,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().max_body_bytes(4);
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcde",
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nabcde",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4743,8 +5194,11 @@ GET /c HTTP/1.1\r\n\r\n",
         // ハンドラの 404）まで進む（body_too_large_returns_413 との対で境界を
         // 固定する）。
         let server = Server::new().max_body_bytes(4);
-        let response =
-            roundtrip(&server, b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd").await;
+        let response = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\n\r\nabcd",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -4755,7 +5209,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().max_body_bytes(4);
         let response = roundtrip(
             &server,
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n",
+            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n",
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
@@ -4766,11 +5220,15 @@ GET /c HTTP/1.1\r\n\r\n",
         // `0` は「body を持つリクエストを一律拒否する」設定として許容される
         // （フェイルクローズ方向。doc comment の明記事項を固定する）。
         let server = Server::new().max_body_bytes(0);
-        let response = roundtrip(&server, b"POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx").await;
+        let response = roundtrip(
+            &server,
+            b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n\r\nx",
+        )
+        .await;
         assert!(response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
 
         let server = Server::new().max_body_bytes(0);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\n\r\n").await;
+        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
     }
 
@@ -4783,7 +5241,7 @@ GET /c HTTP/1.1\r\n\r\n",
 
         let server = Server::new();
         let request = format!(
-            "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             MAX_BODY_BYTES + 1
         );
         let response = roundtrip(&server, request.as_bytes()).await;
@@ -4823,7 +5281,7 @@ GET /c HTTP/1.1\r\n\r\n",
         // accept ループがまだこの接続を受理していないはずで、応答は来ない。
         let mut client2 = TcpStream::connect(addr).await.unwrap();
         client2
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         let mut probe = [0u8; 1];
@@ -4863,7 +5321,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let mut client = TcpStream::connect(addr).await.unwrap();
         let client_local_addr = client.local_addr().unwrap();
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         let mut out = Vec::new();
@@ -4889,7 +5347,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let (mut client, server_stream) = tokio::io::duplex(8192);
         use tokio::io::AsyncWriteExt as _;
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         client.shutdown().await.unwrap();
@@ -4914,7 +5372,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let (mut client, server_stream) = tokio::io::duplex(8192);
         use tokio::io::AsyncWriteExt as _;
         client
-            .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         client.shutdown().await.unwrap();
@@ -5017,7 +5475,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"foo", b"bar"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("Transfer-Encoding: chunked\r\n"));
@@ -5040,7 +5502,11 @@ GET /c HTTP/1.1\r\n\r\n",
             calls: AtomicUsize::new(0),
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
         assert!(response.contains("Content-Length: 2\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
     }
@@ -5053,8 +5519,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"partial"],
         };
         let server = Server::new().handler(handler);
-        let response =
-            roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("7\r\npartial\r\n"));
@@ -5075,7 +5544,7 @@ GET /c HTTP/1.1\r\n\r\n",
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         client
-            .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
 
@@ -5107,7 +5576,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"leaked"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
@@ -5136,7 +5609,7 @@ GET /c HTTP/1.1\r\n\r\n",
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         client
-            .write_all(b"GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: h\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
 
@@ -5236,7 +5709,7 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new().handler(handler);
         let response = roundtrip_with_shutdown_flag(
             &server,
-            b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
         )
         .await;
 
@@ -5275,7 +5748,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(MwProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         let events = mw.events.lock().unwrap();
         assert_eq!(
@@ -5384,7 +5861,11 @@ GET /c HTTP/1.1\r\n\r\n",
                 name: "add-header",
                 header: ("X-Mapped", "1"),
             });
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("X-Mapped: 1\r\n"));
@@ -5407,7 +5888,11 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new()
             .handler(handler)
             .interceptor(BodyInjectingInterceptor);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(!response.contains("INJECTED"));
         assert!(response.contains("a\r\nreal-chunk\r\n"));
@@ -5426,7 +5911,11 @@ GET /c HTTP/1.1\r\n\r\n",
         let server = Server::new()
             .handler(handler)
             .interceptor(RewriteToNoContentInterceptor);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert!(!response.contains("Transfer-Encoding"));
@@ -5470,7 +5959,11 @@ GET /c HTTP/1.1\r\n\r\n",
             chunks: vec![b"foo", b"bar"],
         };
         let server = Server::new().handler(handler);
-        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let response = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.contains("Transfer-Encoding: chunked\r\n"));
@@ -5829,7 +6322,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![200]);
     }
@@ -5843,7 +6340,11 @@ GET /c HTTP/1.1\r\n\r\n",
         });
         let server = Server::new().middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![404]);
     }
@@ -5859,7 +6360,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .gate(RequireAuthGate)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![401]);
     }
@@ -5891,7 +6396,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .interceptor(RewriteTo418)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![418]);
     }
@@ -5912,7 +6421,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![201]);
     }
@@ -5954,7 +6467,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n",
+        )
+        .await;
 
         assert_eq!(*mw.statuses.lock().unwrap(), vec![204]);
     }
@@ -5975,7 +6492,11 @@ GET /c HTTP/1.1\r\n\r\n",
             .handler(handler)
             .middleware(StatusProxy(Arc::clone(&mw)));
 
-        let _ = roundtrip(&server, b"GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").await;
+        let _ = roundtrip(
+            &server,
+            b"GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+        )
+        .await;
 
         assert!(
             mw.statuses.lock().unwrap().is_empty(),

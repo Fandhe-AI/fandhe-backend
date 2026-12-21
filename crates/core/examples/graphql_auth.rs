@@ -7,9 +7,9 @@
 //!
 //! ```text
 //! $ cargo run --example graphql_auth -p fandhe-backend-core --features graphql
-//! $ curl -s localhost:3006/graphql -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
+//! $ curl -s localhost:3006/graphql -H 'Content-Type: application/json' -H 'Authorization: Bearer demo-alice' -d '{"query":"{ me }"}'
 //! {"data":{"me":"alice"}}
-//! $ curl -si localhost:3006/graphql -d '{"query":"{ me }"}'   # 401
+//! $ curl -si localhost:3006/graphql -H 'Content-Type: application/json' -d '{"query":"{ me }"}'   # 401
 //! ```
 
 use std::sync::Arc;

@@ -334,3 +334,4 @@ workspace 内の `fandhe-backend-plugin-jwt` が加わっただけ）。
 - インメモリのストアに対する確認で、実データモデルでの確認は含まない（[`req9-hub-e2e.md`](req9-hub-e2e.md)）
 - 判定が `Err` のフィールドも、`Ok(true)` だけを残す実装のため除かれる。`ConsentError` は値を作れない空の enum
   なので、`Err` の経路は実行時のテストでは確認していない
+- #1435 で `ConsentError::Storage` を追加し、`Err` の経路は `consent::tests::filter_fields_removes_fields_when_store_fails` で確認する

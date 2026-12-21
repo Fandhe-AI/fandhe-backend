@@ -6,6 +6,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod common;
+
+use common::{FIN_PING, FIN_TEXT, REQUEST, assert_about, client_frame};
 use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
 use fandhe_backend_plugin_websocket::handler::{
     BoxFuture, CloseReason, FailureKind, WsConnContext, WsHandlerError, WsMessage,
@@ -16,7 +19,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 /// 送る側・受ける側それぞれの duplex の容量。
 const PIPE: usize = 1024;
@@ -24,53 +26,6 @@ const PIPE: usize = 1024;
 const LARGE: usize = 64 * 1024;
 /// 既定の上限。
 const DEFAULT_LIMIT: Duration = Duration::from_secs(120);
-
-const REQUEST: &[u8] = b"GET /ws HTTP/1.1\r\n\
-    Host: example.com\r\n\
-    Upgrade: websocket\r\n\
-    Connection: Upgrade\r\n\
-    Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-    Sec-WebSocket-Version: 13\r\n\
-    \r\n";
-
-/// `REQUEST` が送る `Sec-WebSocket-Key`。
-const REQUEST_KEY: &[u8] = b"dGhlIHNhbXBsZSBub25jZQ==";
-
-/// 101 応答のステータス行と、`Upgrade`・`Connection`・`Sec-WebSocket-Accept` の値を確かめる。
-///
-/// `Sec-WebSocket-Accept` は送った鍵から計算した値と一致することを確かめる
-/// （RFC 6455 4.2.2 の例の値とも一致する）。
-fn assert_101_response(response: &[u8]) {
-    let text = std::str::from_utf8(response).expect("101 応答は ASCII");
-    let mut lines = text.split("\r\n");
-    let status = lines.next().unwrap_or_default();
-    assert!(
-        status.starts_with("HTTP/1.1 101 "),
-        "ステータス行: {status:?}"
-    );
-    let header = |name: &str| -> String {
-        let mut values = text
-            .split("\r\n")
-            .skip(1)
-            .filter_map(|line| line.split_once(':'))
-            .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.trim().to_owned());
-        let value = values
-            .next()
-            .unwrap_or_else(|| panic!("{name} がない: {text:?}"));
-        assert!(values.next().is_none(), "{name} が複数ある: {text:?}");
-        value
-    };
-    assert!(header("Upgrade").eq_ignore_ascii_case("websocket"));
-    assert!(
-        header("Connection")
-            .split(',')
-            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
-    );
-    let accept = header("Sec-WebSocket-Accept");
-    assert_eq!(accept, derive_accept_key(REQUEST_KEY));
-    assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-}
 
 /// メッセージを受け取ったときの動作。
 #[derive(Clone, Copy)]
@@ -182,11 +137,7 @@ impl Session {
             handle_upgrade_with_peer_addr(server, &head, Vec::new(), &config, cancel, None).await
         });
 
-        let mut response = Vec::new();
-        while !response.ends_with(b"\r\n\r\n") {
-            response.push(peer.read_u8().await.expect("101 応答を読める"));
-        }
-        assert_101_response(&response);
+        common::read_101_response(&mut peer).await;
         Self {
             peer,
             task,
@@ -217,21 +168,9 @@ impl Session {
     }
 }
 
-/// クライアントのフレーム（マスクの鍵は 0。payload は 125 バイト以下）。
-fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
-    let len = u8::try_from(payload.len()).unwrap();
-    assert!(len <= 125);
-    let mut bytes = vec![0x80 | opcode, 0x80 | len, 0, 0, 0, 0];
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
-const TEXT: u8 = 0x1;
-const PING: u8 = 0x9;
-
 /// Pong の送信が待ちになるまで Ping を書き、書けたフレームの数を返す。
 async fn write_pings_until_blocked(peer: &mut DuplexStream, max: usize) -> usize {
-    let ping = frame(PING, &[b'p'; 125]);
+    let ping = client_frame(FIN_PING, &[b'p'; 125]);
     for sent in 0..max {
         if tokio::time::timeout(Duration::from_secs(1), peer.write_all(&ping))
             .await
@@ -243,18 +182,14 @@ async fn write_pings_until_blocked(peer: &mut DuplexStream, max: usize) -> usize
     max
 }
 
-#[track_caller]
-fn assert_about(elapsed: Duration, expected: Duration) {
-    assert!(
-        elapsed >= expected && elapsed < expected + Duration::from_secs(1),
-        "expected about {expected:?}, got {elapsed:?}"
-    );
-}
-
 #[tokio::test(start_paused = true)]
 async fn reply_is_bounded_by_default() {
     let mut session = Session::start(WebSocketConfig::default(), OnMessage::Reply).await;
-    session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+    session
+        .peer
+        .write_all(&client_frame(FIN_TEXT, b"go"))
+        .await
+        .unwrap();
     let started = Instant::now();
     let (reason, result) = session.finish().await;
     assert_eq!(reason, CloseReason::SendTimeout);
@@ -275,7 +210,11 @@ async fn push_is_bounded_by_default() {
 #[tokio::test(start_paused = true)]
 async fn push_inside_handler_is_bounded_by_default() {
     let mut session = Session::start(WebSocketConfig::default(), OnMessage::PushAndWait).await;
-    session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+    session
+        .peer
+        .write_all(&client_frame(FIN_TEXT, b"go"))
+        .await
+        .unwrap();
     let started = Instant::now();
     let (reason, _) = session.finish().await;
     assert_eq!(reason, CloseReason::SendTimeout);
@@ -300,7 +239,11 @@ async fn pong_is_sent_before_reading_next_frame_and_is_bounded() {
 async fn every_ping_is_answered_in_order() {
     let mut session = Session::start(WebSocketConfig::default(), OnMessage::Reply).await;
     for i in 0..100u8 {
-        session.peer.write_all(&frame(PING, &[i])).await.unwrap();
+        session
+            .peer
+            .write_all(&client_frame(FIN_PING, &[i]))
+            .await
+            .unwrap();
     }
     for i in 0..100u8 {
         let mut pong = [0; 3];
@@ -361,7 +304,9 @@ async fn slow_reader_within_the_limit_receives_everything() {
 
 #[tokio::test(start_paused = true)]
 async fn send_timeout_is_configurable() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::from_secs(5));
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::from_secs(5))
+        .unwrap();
     let session = Session::start(config, OnMessage::Reply).await;
     let started = Instant::now();
     session.sender().send(large()).await.unwrap();
@@ -370,13 +315,23 @@ async fn send_timeout_is_configurable() {
     assert_about(started.elapsed(), Duration::from_secs(5));
 }
 
-/// `Duration::ZERO` でも、すぐ終わる返信と Pong は届く。待ちになる送信は `SendTimeout` で終わる。
+/// 極小の上限でも、すぐ終わる返信と Pong は届く。待ちになる送信は `SendTimeout` で終わる。
 #[tokio::test(start_paused = true)]
-async fn zero_send_timeout_only_affects_sends_that_wait() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::ZERO);
+async fn tiny_send_timeout_only_affects_sends_that_wait() {
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::from_nanos(1))
+        .unwrap();
     let mut session = Session::start(config, OnMessage::Echo).await;
-    session.peer.write_all(&frame(TEXT, b"hi")).await.unwrap();
-    session.peer.write_all(&frame(PING, b"p")).await.unwrap();
+    session
+        .peer
+        .write_all(&client_frame(FIN_TEXT, b"hi"))
+        .await
+        .unwrap();
+    session
+        .peer
+        .write_all(&client_frame(FIN_PING, b"p"))
+        .await
+        .unwrap();
     let mut received = [0; 7];
     session.peer.read_exact(&mut received).await.unwrap();
     assert_eq!(&received, b"\x81\x02hi\x8a\x01p");
@@ -392,7 +347,9 @@ async fn zero_send_timeout_only_affects_sends_that_wait() {
 /// `Duration::MAX` は panic せず、1 日待っても打ち切らない。
 #[tokio::test(start_paused = true)]
 async fn max_send_timeout_does_not_panic_or_fire() {
-    let config = WebSocketConfig::default().with_send_timeout(Duration::MAX);
+    let config = WebSocketConfig::default()
+        .with_send_timeout(Duration::MAX)
+        .unwrap();
     let session = Session::start(config, OnMessage::Reply).await;
     session.sender().send(large()).await.unwrap();
     tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
@@ -404,7 +361,9 @@ async fn max_send_timeout_does_not_panic_or_fire() {
 async fn max_limits_work_on_a_real_clock() {
     let hour = Duration::from_secs(3600);
     for config in [
-        WebSocketConfig::default().with_send_timeout(Duration::MAX),
+        WebSocketConfig::default()
+            .with_send_timeout(Duration::MAX)
+            .unwrap(),
         WebSocketConfig::default()
             .with_ping_interval(hour, Duration::MAX)
             .unwrap(),
@@ -436,6 +395,7 @@ async fn push_before_sender_close_is_bounded_by_the_earlier_limit() {
     ] {
         let config = WebSocketConfig::default()
             .with_send_timeout(send_timeout)
+            .unwrap()
             .with_close_grace(close_grace);
 
         let session = Session::start(config.clone(), OnMessage::Reply).await;
@@ -448,7 +408,11 @@ async fn push_before_sender_close_is_bounded_by_the_earlier_limit() {
 
         let mut session = Session::start(config, OnMessage::PushSenderCloseAndReply).await;
         let started = Instant::now();
-        session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+        session
+            .peer
+            .write_all(&client_frame(FIN_TEXT, b"go"))
+            .await
+            .unwrap();
         let (reason, _) = session.finish().await;
         assert_eq!(reason, expected);
         assert_about(started.elapsed(), short);
@@ -461,6 +425,7 @@ async fn drain_after_handler_end_is_bounded_by_close_grace_only() {
     let close_grace = Duration::from_secs(8);
     let config = WebSocketConfig::default()
         .with_send_timeout(Duration::from_secs(2))
+        .unwrap()
         .with_close_grace(close_grace);
     for (on_message, expected) in [
         (OnMessage::PushAndClose, CloseReason::HandlerClose),
@@ -471,7 +436,11 @@ async fn drain_after_handler_end_is_bounded_by_close_grace_only() {
     ] {
         let mut session = Session::start(config.clone(), on_message).await;
         let started = Instant::now();
-        session.peer.write_all(&frame(TEXT, b"go")).await.unwrap();
+        session
+            .peer
+            .write_all(&client_frame(FIN_TEXT, b"go"))
+            .await
+            .unwrap();
         let (reason, _) = session.finish().await;
         assert_eq!(reason, expected);
         assert_about(started.elapsed(), close_grace);
@@ -487,12 +456,14 @@ async fn pong_timeout_takes_precedence_when_ping_is_configured() {
     let configs = [
         WebSocketConfig::default()
             .with_send_timeout(send_timeout)
+            .unwrap()
             .with_ping_interval(interval, pong_timeout)
             .unwrap(),
         WebSocketConfig::default()
             .with_ping_interval(interval, pong_timeout)
             .unwrap()
-            .with_send_timeout(send_timeout),
+            .with_send_timeout(send_timeout)
+            .unwrap(),
     ];
     for config in configs {
         let session = Session::start(config.clone(), OnMessage::Reply).await;

@@ -1,7 +1,7 @@
 # 開発タスクの入口となる Makefile。CI（.github/workflows/ci.yml）の主要ジョブと同一
-# コマンドをローカルで再現し、`make setup` 一発で開発環境（submodule・git hooks）を
-# 構築できるようにする。Docker 経由の環境非依存な開発は docker-* ターゲットを使う
-# （Dockerfile / compose.yaml）。
+# コマンドをローカルで再現し、`make setup` 一発で開発環境（git hooks）を構築
+# できるようにする（非公開の仕様書 submodule は関係者だけが `make spec` で任意に取得する）。
+# Docker 経由の環境非依存な開発は docker-* ターゲットを使う（Dockerfile / compose.yaml）。
 #
 # Make は薄い入口であり、レシピは scripts/*.sh または言語ネイティブの 1 行コマンド
 # （cargo / docker compose 等）の呼び出しに限定する。複数行・条件分岐を要する処理は
@@ -14,17 +14,19 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup hooks build build-all test test-all fmt fmt-check clippy lint audit doc \
+.PHONY: help setup hooks spec build build-all test test-all fmt fmt-check clippy lint audit doc \
 	webrtc-e2e docker-build docker-shell docker-test
 
 help: ## ターゲット一覧を表示する（Make 非依存の一覧: scripts/help.sh）
 	@grep -E '^[a-z][a-z0-9-]*:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-setup: hooks ## 開発環境を構築する（submodule 取得 + git hooks 配線）
-	git submodule update --init
+setup: hooks ## 開発環境を構築する（git hooks 配線。仕様書 submodule は取得しない）
 
 hooks: ## lefthook で git hooks（pre-commit / commit-msg）を配線する
 	@scripts/hooks.sh
+
+spec: ## 仕様書 submodule（docs/spec）を取得する（非公開。関係者のみ・任意）
+	git submodule update --init docs/spec
 
 build: ## デフォルト feature 構成でビルドする
 	cargo build --workspace
