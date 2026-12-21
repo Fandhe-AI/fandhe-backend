@@ -452,7 +452,7 @@ pub struct Server {
     max_requests_per_connection: usize,
     /// body として許容する最大バイト数（既定
     /// `fandhe_backend_http::body::MAX_BODY_BYTES`、イシュー #311）。
-    /// `handle_connection_with_permit` がこの値を `read_request_with_limits`
+    /// `handle_connection_with_permit` がこの値を `read_request_body`
     /// （`fandhe_backend_http::connection`）へ渡し、固定長・chunked 両経路の
     /// 413 判定に使う。
     max_body_bytes: u64,
@@ -770,7 +770,7 @@ impl Server {
     /// body として許容する最大バイト数の上限を設定する
     /// （既定 `fandhe_backend_http::body::MAX_BODY_BYTES` = 1 MiB）。
     ///
-    /// [`handle_connection`] はこの値を `read_request_with_limits`（`fandhe_backend_http::connection`）へ渡し、
+    /// [`handle_connection`] はこの値を `read_request_body`（`fandhe_backend_http::connection`）へ渡し、
     /// `Content-Length` 固定長 body・chunked の復号後総量の双方に適用する。上限を超えたリクエストは
     /// `413 Payload Too Large` を返す（body なしで拒否、内部の上限値はレスポンスへ含めない）。
     ///
@@ -822,7 +822,7 @@ impl Server {
     /// 最初のバイトで期限を取り直すには [`Server::read_timeout_resets_at_first_byte`] を使う。
     ///
     /// - `Duration::ZERO` を指定すると、まだ届いていないリクエストの読み取り待ちには即座にタイムアウトし、
-    ///   応答を送らず接続を閉じる（フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
+    ///   応答を送らず接続を閉じる（待機・ヘッドの段階に限る。本文の段階では無進捗の上限が 0 になり、未着の本文には 408 を返す。フェイルクローズ。[`Server::max_connection_lifetime`] の `ZERO` 時と
     ///   同じ「閉じる側に倒れる」設計で、実運用では避けること）。内部は接続単位の `tokio::time::Sleep` を
     ///   毎リクエスト `reset()` する deadline 方式で、`poll_fn` により読み取りを先にポーリングする。
     ///   そのため読み取り時点で既にデータが到着済み（パイプライン済みリクエスト等）の場合は
@@ -4321,7 +4321,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
     #[tokio::test]
     async fn slow_client_partial_send_times_out_mid_read() {
         // deadline 方式（イシュー #585）の回帰テスト: リクエストの先頭バイトだけ
-        // 送って停止するクライアントに対しても、`read_request_with_limits` が
+        // 送って停止するクライアントに対しても、`read_request_head` が
         // Pending のまま `read_timeout` 経過時点で確実にタイムアウトし応答なし
         // クローズされることを確認する（`poll_fn` が read を必ず先に
         // ポーリングし、Pending の間だけ `sleep` 側をポーリングする構造の
