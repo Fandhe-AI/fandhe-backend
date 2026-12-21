@@ -6,3 +6,5 @@ crates/plugin-jwt/src/auth.rs	.unwrap_or(u64::MAX)	時計異常時の番兵。ex
 crates/plugin-jwt/src/notify.rs	if now_unix == u64::MAX {	時計異常の番兵との比較。通知状態を保存しない
 crates/plugin-jwt/src/notify.rs	if next == u64::MAX && self.interval_secs > 0	番兵値の張り付き検知。上限値の緩和ではない
 crates/core/src/per_core/stats.rs	u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)	経過 ns を u64 へ飽和変換する。上限値の緩和ではなく時間値の飽和で、値が大きいことが害にならない
+crates/core/src/server.rs	const MAX_CONNECTION_PERMITS: usize = if (u32::MAX as usize) < Semaphore::MAX_PERMITS {	acquire_many_owned の u32 と Semaphore::MAX_PERMITS の小さい方への切り詰め上限で、上限の緩和ではない
+crates/core/src/server.rs	u32::MAX as usize	acquire_many_owned の u32 と Semaphore::MAX_PERMITS の小さい方への切り詰め上限で、上限の緩和ではない

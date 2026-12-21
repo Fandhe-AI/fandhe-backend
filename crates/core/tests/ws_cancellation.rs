@@ -188,7 +188,7 @@ async fn rebind_cancels_old_generation_websocket_session() {
     let old_addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     // 旧世代で WS セッションを確立する。
     let mut ws_client = TcpStream::connect(old_addr).await.unwrap();
@@ -323,7 +323,7 @@ async fn repeated_rebind_releases_ws_permits_without_monotonic_consumption() {
     let mut addr = bound.local_addr().unwrap();
     let rebind = bound.rebind_handle();
 
-    let run_task = tokio::spawn(async move { bound.run().await });
+    let run_task = tokio::spawn(bound.run());
 
     for iteration in 0..3u32 {
         // 現行アドレスへ WS ハンドシェイクを張る。max_connections(1) の

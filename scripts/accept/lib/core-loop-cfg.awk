@@ -29,9 +29,9 @@ in_attr || /^ *#\[/ {
     next
 }
 
-/^ *(pub(\([a-z]+\))? +)?async +fn +[A-Za-z0-9_]+ *[(<]/ {
+/^ *(pub(\([a-z]+\))? +)?(async +)?fn +[A-Za-z0-9_]+ *[(<]/ {
     name = $0
-    sub(/^.*async +fn +/, "", name)
+    sub(/^.*fn +/, "", name)
     sub(/[^A-Za-z0-9_].*$/, "", name)
     if (name in target) {
         print "FN\t" name

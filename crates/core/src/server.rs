@@ -162,6 +162,14 @@ const DEFAULT_MAX_REQUESTS_PER_CONNECTION: usize = 1_000;
 /// 値のチューニングは [`Server::max_connections`] で行う。
 const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 
+/// `Server::bind` が `max_connections` を切り詰める上限。`acquire_many_owned` の `u32` と
+/// `Semaphore::MAX_PERMITS`（32-bit では `u32::MAX` より小さい）の小さい方。
+const MAX_CONNECTION_PERMITS: usize = if (u32::MAX as usize) < Semaphore::MAX_PERMITS {
+    u32::MAX as usize
+} else {
+    Semaphore::MAX_PERMITS
+};
+
 /// listen backlog の既定値（イシュー #1260・#1277・#1283）。
 ///
 /// 1024。従来の `TcpListener::bind`（mio）の 128 では、接続を毎回張り直す負荷で同時接続数が 128 を
@@ -683,6 +691,7 @@ impl Server {
     /// doc・`DEFAULT_MAX_CONNECTIONS` の doc を参照）。`0` を指定した場合は
     /// accept ループが永久に許可待ちでブロックし新規接続を一切受理できなく
     /// なるため、[`Server::bind`] 側で最低 `1` に切り上げる。
+    /// 上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰める。
     #[must_use]
     pub fn max_connections(mut self, max: usize) -> Self {
         self.max_connections = max;
@@ -1406,18 +1415,11 @@ impl Server {
     /// 共有される（拡張点実装は `Send + Sync` を要求される理由）。
     pub async fn bind(self, addr: impl ToSocketAddrs) -> io::Result<BoundServer> {
         let listener = bind_listener(addr, self.listen_backlog).await?;
-        // 0 を指定すると accept ループが永久に許可待ちでブロックし、
-        // 新規接続を一切受理できなくなる（誤用によるデッドロック防止のため
-        // 最低 1 に切り上げる）。この `permit_count` は下の `Semaphore::new` と
-        // `permit_total`（[`BoundServer::run_until`] の in-flight 完了待ちが
-        // 「全 permit の回収」を「全接続完了」とみなす根拠）の**唯一の
-        // 発生源**であり、二重計算による乖離を避けるため 1 回だけ計算する。
-        let permit_count = self.max_connections.max(1);
+        // 0 は accept が永久に許可待ちになるため 1 へ切り上げる。上限は `Semaphore` の
+        // 最大値と `u32` に収め、セマフォ総数と `permit_total` を常に一致させる
+        // （`run_until` は「全 permit の回収 = 全接続完了」とみなす）。
+        let permit_count = self.max_connections.clamp(1, MAX_CONNECTION_PERMITS);
         let connection_limit = Arc::new(Semaphore::new(permit_count));
-        // セマフォの総 permit 数は `usize`、`acquire_many_owned` は `u32` を取る。
-        // `max_connections` が `u32::MAX` を超える極端な設定でも in-flight 完了待ち
-        // 自体は成立させる（切り詰めても「全 permit 回収」の意味は保たれる。
-        // 実運用でここまで大きい `max_connections` は想定しない）。
         let permit_total = u32::try_from(permit_count).unwrap_or(u32::MAX);
         Ok(BoundServer {
             listener,
@@ -1427,6 +1429,7 @@ impl Server {
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             rebind_tx: None,
             rebind_rx: None,
+            rebind_started: None,
         })
     }
 }
@@ -1512,7 +1515,7 @@ pub struct BoundServer {
     /// 完了した」を検知する（[`Server::bind`] の doc を参照）。
     connection_limit: Arc<Semaphore>,
     /// `connection_limit` の初期 permit 総数（[`Server::bind`] で
-    /// `max_connections.max(1)` から一意に導出、`u32` へクランプ済み）。
+    /// `max_connections` を `MAX_CONNECTION_PERMITS` へ切り詰めて導出。セマフォ総数と一致）。
     /// [`BoundServer::run_until`] が in-flight 完了待ちで
     /// `acquire_many_owned(permit_total)` に使う。
     permit_total: u32,
@@ -1538,6 +1541,9 @@ pub struct BoundServer {
     /// 3-way race に使う。`rebind_handle` が一度も呼ばれなければ `None` のまま
     /// （その場合 `run_until` は rebind コマンドを一切ポーリングしない）。
     rebind_rx: Option<mpsc::Receiver<RebindCommand>>,
+    /// `run` / `run_until` を呼んだ時点で立つフラグ。`rebind_handle` 初回呼び出し時に
+    /// 遅延生成する（開始前の `rebind` を即 `Err` にするため）。
+    rebind_started: Option<Arc<AtomicBool>>,
 }
 
 /// `addr` へ bind し、指定の backlog で listen する `TcpListener` を作る。
@@ -1612,9 +1618,22 @@ pub struct RebindHandle {
     tx: mpsc::Sender<RebindCommand>,
     /// 新 listener の listen backlog（[`Server::listen_backlog`] と同じ値）。
     backlog: u32,
+    /// `run` / `run_until` の呼び出し済みフラグ（[`BoundServer::rebind_started`] と共有）。
+    started: Arc<AtomicBool>,
 }
 
 impl RebindHandle {
+    /// `run` / `run_until` が呼ばれていなければ、bind せずに `Err` を返す。
+    pub(crate) fn ensure_started(&self) -> io::Result<()> {
+        if self.started.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "rebind: BoundServer::run / run_until がまだ呼ばれていません",
+            ))
+        }
+    }
+
     /// 新 listener の listen backlog（per-core の rebind が参照する）。
     #[cfg(all(target_os = "linux", feature = "unstable-per-core"))]
     pub(crate) fn backlog(&self) -> u32 {
@@ -1671,7 +1690,10 @@ impl RebindHandle {
     /// # エラー
     ///
     /// - `addr` への bind に失敗した場合
-    /// - `run_until` が既に終了している（一度も呼ばれていない、または shutdown 済み）場合
+    /// - `run` / `run_until` がまだ呼ばれていない場合（呼び出した時点を開始とみなす。bind せず即 `Err`。
+    ///   `tokio::spawn(async move { bound.run().await })` は呼び出しが遅れるため
+    ///   `tokio::spawn(bound.run())` の形で開始すること）
+    /// - `run_until` が既に終了している（shutdown 済み）場合
     /// - shutdown 確定以降に呼び出した・呼び出し中だった場合。`run_until` は shutdown 受理直後に
     ///   `rebind_rx` を閉じるため、grace 期間の終了を待たず速やかに `Err` を返し、bind 済みの新
     ///   `TcpListener` もすぐ drop されてポートを保持し続けない
@@ -1684,7 +1706,7 @@ impl RebindHandle {
     ///
     /// let mut bound = Server::new().bind("127.0.0.1:0").await?;
     /// let rebind = bound.rebind_handle();
-    /// tokio::spawn(async move { bound.run().await });
+    /// tokio::spawn(bound.run());
     ///
     /// let new_addr = rebind.rebind("127.0.0.1:0").await?;
     /// let _ = new_addr;
@@ -1692,6 +1714,7 @@ impl RebindHandle {
     /// # }
     /// ```
     pub async fn rebind(&self, addr: impl ToSocketAddrs) -> io::Result<SocketAddr> {
+        self.ensure_started()?;
         let listener = bind_listener(addr, self.backlog).await?;
         let local_addr = listener.local_addr()?;
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -1932,16 +1955,17 @@ impl BoundServer {
     ///
     /// let mut bound = Server::new().bind("127.0.0.1:0").await?;
     /// let rebind = bound.rebind_handle();
-    /// tokio::spawn(async move { bound.run().await });
+    /// tokio::spawn(bound.run());
     /// let _new_addr = rebind.rebind("127.0.0.1:0").await?;
     /// # Ok(())
     /// # }
     /// ```
     pub fn rebind_handle(&mut self) -> RebindHandle {
-        if let Some(tx) = &self.rebind_tx {
+        if let (Some(tx), Some(started)) = (&self.rebind_tx, &self.rebind_started) {
             return RebindHandle {
                 tx: tx.clone(),
                 backlog: self.server.listen_backlog,
+                started: Arc::clone(started),
             };
         }
         // 容量 1: `RebindHandle::rebind` は listener を bind 済みの状態で
@@ -1951,9 +1975,12 @@ impl BoundServer {
         let (tx, rx) = mpsc::channel(1);
         self.rebind_tx = Some(tx.clone());
         self.rebind_rx = Some(rx);
+        let started = Arc::new(AtomicBool::new(false));
+        self.rebind_started = Some(Arc::clone(&started));
         RebindHandle {
             tx,
             backlog: self.server.listen_backlog,
+            started,
         }
     }
 
@@ -1961,8 +1988,10 @@ impl BoundServer {
     /// シャットダウン手段を持たない（`std::future::pending` を shutdown Future
     /// として渡すだけの）[`BoundServer::run_until`] の薄いラッパー。accept エラー処理・
     /// 同時接続数上限の詳細は [`BoundServer::run_until`] の doc を参照。
-    pub async fn run(self) -> io::Result<()> {
-        self.run_until(std::future::pending::<()>()).await
+    ///
+    /// 呼び出した時点で「開始」とみなす（開始前の `rebind` は `Err`）。
+    pub fn run(self) -> impl Future<Output = io::Result<()>> {
+        self.run_until(std::future::pending::<()>())
     }
 
     /// `shutdown` Future が完了するまで accept ループを回し、その後 graceful shutdown
@@ -2074,22 +2103,33 @@ impl BoundServer {
     /// 外部キャンセル時はタスクを abort するため、listener が閉じるのはランタイムが abort を
     /// 処理した時点（非同期）になる。
     /// 設計は `docs/design/accept-loop-on-worker.md`。
-    pub async fn run_until<F>(self, shutdown: F) -> io::Result<()>
+    pub fn run_until<F>(self, shutdown: F) -> impl Future<Output = io::Result<()>>
     where
         F: Future<Output = ()>,
     {
-        run_on_worker_with_shutdown(shutdown, |stop| {
-            self.run_loop_with(
-                async move {
-                    // 送信側の drop は shutdown ではない（外部キャンセルは abort で止める）。
-                    if stop.await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                },
-                SingleWorker::new(),
-            )
-        })
-        .await
+        // 呼び出した時点（await 前）を開始とし、`RebindHandle::rebind` を受け付ける。
+        self.mark_run_started();
+        async move {
+            run_on_worker_with_shutdown(shutdown, |stop| {
+                self.run_loop_with(
+                    async move {
+                        // 送信側の drop は shutdown ではない（外部キャンセルは abort で止める）。
+                        if stop.await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    },
+                    SingleWorker::new(),
+                )
+            })
+            .await
+        }
+    }
+
+    /// `rebind` を受け付ける状態にする（冪等）。
+    pub(crate) fn mark_run_started(&self) {
+        if let Some(started) = &self.rebind_started {
+            started.store(true, Ordering::Release);
+        }
     }
 
     /// per-core の入口が使う読み取り口（`crate::per_core`）。
@@ -2111,6 +2151,7 @@ impl BoundServer {
         F: Future<Output = ()>,
         W: WorkerSet,
     {
+        self.mark_run_started();
         let BoundServer {
             mut listener,
             server,
@@ -2121,6 +2162,7 @@ impl BoundServer {
             // 呼び出し元が保持しており、`run_until` 側は受信側だけを消費する。
             rebind_tx: _,
             mut rebind_rx,
+            rebind_started: _,
         } = self;
 
         let mut shutdown = std::pin::pin!(shutdown);
@@ -5599,6 +5641,27 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
     }
 
     #[tokio::test]
+    async fn bind_clamps_extreme_max_connections() {
+        let bound = Server::new()
+            .max_connections(usize::MAX)
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        assert_eq!(
+            bound.permit_total as usize,
+            bound.connection_limit.available_permits()
+        );
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(bound.permit_total, u32::MAX);
+        let zero = Server::new()
+            .max_connections(0)
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        assert_eq!(zero.permit_total, 1);
+    }
+
+    #[tokio::test]
     async fn listen_backlog_is_carried_to_rebind_handle() {
         // rebind 後の listener は accept ループが接続を消費するため、実効値ではなく、
         // `RebindHandle` が設定値を引き継ぐこと（`bind_listener` へ渡る値）を確かめる。
@@ -5786,7 +5849,7 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             .await
             .expect("rebind コマンドの送信は成功する");
 
-        let run_task = tokio::spawn(async move { bound.run().await });
+        let run_task = tokio::spawn(bound.run());
         tokio::time::timeout(Duration::from_secs(5), reply_rx)
             .await
             .expect("rebind はタイムアウトせず完了する")

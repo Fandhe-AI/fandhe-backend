@@ -45,6 +45,10 @@ impl RebindHandle {
 ハンドルは事前に取り出しておく必要がある。`RebindHandle` 自体は `Clone` 可能で、
 複数箇所・複数回の呼び出しに使い回せる。
 
+開始の定義（#1419）: `run` / `run_until` を呼んだ時点（返った Future の await 前）を開始とする。
+開始前の `rebind` は bind せず即 `Err`。`tokio::spawn(async move { bound.run().await })` は
+呼び出しが遅れるため `tokio::spawn(bound.run())` と書く。per-core は起動確認後に別スレッドから呼ぶ。
+
 ## 3. 設計方針: rebind コマンドチャネル + ハンドル方式
 
 `run_until` の accept ループへ、shutdown Future と同様の「外部から通知を受ける

@@ -15,12 +15,16 @@
 
 ### Changed
 
-
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
   - 移行方法: 生のソケットで要求を送るクライアント・ヘルスチェック・試験の補助関数は、HTTP/1.1 の要求に `Host` を付けてください。
     `parse_request_head` を直接呼ぶ試験の入力も同じです。curl・ブラウザ・hyper・reqwest・wrk・oha などの一般的なクライアントは自動で付けるため、変更は要りません。
+- `fandhe-backend-core`: `run` / `run_until`（`BoundServer`）を呼ぶ前の `RebindHandle::rebind` と
+  `PerCoreRebindHandle::rebind` は、待ち続けずに bind もせず `Err` を返すようになりました（#1419）。
+  開始は `run` / `run_until` を呼んだ時点（await 前）とみなします。
+  `BoundServer::run` / `run_until` は `async fn` から `impl Future` を返す fn に変わりました（`.await` する呼び出し側は変更不要）。
+  `tokio::spawn(async move { bound.run().await })` の直後に `rebind` する形は `Err` になりうるため、`tokio::spawn(bound.run())` に書き換えてください。
 - `fandhe-backend-core`: `Server::openapi()` / `openapi_with` で登録したとき、`HEAD /openapi.json` と `HEAD /openapi.yaml` に
   `GET` と同じ status とヘッダ（`Content-Type`・`Content-Length` を含む）を本文なしで返すようになりました（#1418）。
   これまで `HEAD` は利用者の `Handler`・`Router` へ流れていました。今後は自作の `HEAD` ルートや GET ルートへの委譲より先に応答します。
@@ -33,6 +37,9 @@
 
 ### Fixed
 
+- `fandhe-backend-core`: `max_connections` に `usize::MAX` など `Semaphore` の上限を超える値を渡すと `Server::bind` が panic していたのを直しました（#1419）。
+  上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
+- `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
 - `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
 
 ## [0.7.3] - 2026-12-21

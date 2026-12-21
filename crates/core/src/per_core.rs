@@ -355,6 +355,8 @@ impl PerCoreServer {
     where
         F: std::future::Future<Output = ()>,
     {
+        // `run_until` を呼んだ時点を開始とする（`rebind` はこれ以前だと `Err`）。
+        self.bound.mark_run_started();
         let Self {
             rt,
             bound,
@@ -411,7 +413,7 @@ impl PerCoreRebindHandle {
     ///   （全ワーカ共通の 1 つの期限）
     /// - 並行呼び出し: 直列化され、最後に処理された 1 つが有効になる。逐次に呼ぶこと
     /// - listen backlog: `Server::listen_backlog` に従う
-    /// - エラー: ランタイム内からの呼び出し・`run_until` 終了済み・bind 失敗
+    /// - エラー: ランタイム内からの呼び出し・`run` / `run_until` 未呼び出し（待たずに即 `Err`）・終了済み・bind 失敗
     ///
     /// # Examples
     ///
@@ -423,6 +425,7 @@ impl PerCoreRebindHandle {
     /// let mut server = Server::new().bind_per_core("127.0.0.1:3000", PerCoreConfig::new())?;
     /// let rebind = server.rebind_handle();
     /// std::thread::spawn(move || {
+    ///     // `run` の開始後に呼ぶ（実運用では起動確認後）。開始前なら `Err`。
     ///     let _ = rebind.rebind("127.0.0.1:3001");
     /// });
     /// server.run()
@@ -430,6 +433,7 @@ impl PerCoreRebindHandle {
     /// ```
     pub fn rebind(&self, addr: impl std::net::ToSocketAddrs) -> io::Result<SocketAddr> {
         reject_inside_runtime()?;
+        self.inner.ensure_started()?;
         if self.inner.is_closed() {
             return Err(io::Error::other(
                 "rebind: PerCoreServer::run_until はすでに終了しています",

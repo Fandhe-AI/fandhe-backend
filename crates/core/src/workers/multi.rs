@@ -151,7 +151,11 @@ impl MultiWorker {
             .map_err(|_| {
                 io::Error::other("max_connections がこの環境のチャネル容量に収まりません")
             })?
-            .saturating_add(CONTROL_MARGIN);
+            .checked_add(CONTROL_MARGIN)
+            .filter(|c| *c <= tokio::sync::Semaphore::MAX_PERMITS)
+            .ok_or_else(|| {
+                io::Error::other("max_connections がこの環境のチャネル容量に収まりません")
+            })?;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<()>>();
         let mut this = Self {
             workers: Vec::with_capacity(count),
