@@ -62,6 +62,9 @@ name: CI
 # ジョブは常に実行して success を返すため、必須チェックの名前・集合と `ci-complete` の判定は
 # 変わらない）。main への push は常に全体を検査する。省く・省かないの一覧と根拠は
 # .claude/rules/ci.md「変更検知による step の省略」。
+# イシュー #1438: `standalone-path-deps` ジョブが templates/app と examples/with-* を path 依存の
+# まま（リポジトリ内のクレートで）cargo test する。重い step の省略は AGENTS.md の 5 ジョブに限る
+# ため、このジョブは対象イベントで常に実行する。
 on:
   pull_request:
     # main だけに絞る（changed-paths の skip の check-run は head の commit に付くため、
@@ -99,7 +102,8 @@ permissions:
 # `[profile.dev.package."*"]` を追加し、依存のビルドスクリプト・proc-macro が debuginfo なし →
 # line-tables-only に変わって、それらに依存する crate の `-C metadata` も連鎖して変わったため）。
 # dep-audit（registry のみ）と、ルートの `[profile]` が効かない独立 workspace の fuzz-smoke /
-# webrtc-e2e / microbench は `-v2-` のまま。
+# webrtc-e2e / microbench は `-v2-` のまま。standalone-path-deps（独立 workspace 5 つ）も
+# ルートの `[profile]` が効かないため `-v1-`。
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -362,11 +366,11 @@ jobs:
       # （--locked）で取得し、参照はコミット SHA 固定。.claude/rules/security.md）。
       # ホステッドの使い捨て VM では冪等スキップは常に不成立で毎ジョブ新規インストール
       # になる（.claude/rules/ci.md「ホステッド前提への読み替え」。導入検証は弱体化しない）。
-      - name: Ensure cargo-nextest 0.9.137
+      - name: Ensure cargo-nextest 0.9.154
         uses: ./.github/actions/cargo-tool-install-cached
         with:
           tool: cargo-nextest
-          version: 0.9.137
+          version: 0.9.154
 
       - name: cargo nextest run --workspace --all-features --profile ci
         # テスト単位のタイムアウトは .config/nextest.toml（profile: ci）で規定。
@@ -380,6 +384,13 @@ jobs:
         if: steps.paths.outputs.run != 'false'
         timeout-minutes: 15
         run: cargo test --doc --workspace --all-features
+
+      # #1437: --all-features では cfg で除外される feature 無効時の境界テスト（8 本）を実行し、
+      # 各テストバイナリが 1 件以上走ったことを検査する。変更パスによる省略はしない（AGENTS.md の省略例外の対象外）。
+      - name: core-no-default-features-test.sh（fandhe-backend-core --no-default-features のテストと無効構成 8 本の実行確認）
+        shell: bash
+        timeout-minutes: 15
+        run: bash scripts/core-no-default-features-test.sh
 
       # 保存前の target 縮小（clippy ジョブと同一方針。省く条件も同じ）。
       - name: Slim cargo target for cache
@@ -675,6 +686,9 @@ jobs:
       - name: run-unstable-feature-tests.sh（実験 feature 漏れ検査のセルフテスト）
         run: bash scripts/tests/run-unstable-feature-tests.sh
 
+      - name: run-core-no-default-features-tests.sh（feature 無効テストの実行確認のセルフテスト、#1437）
+        run: bash scripts/tests/run-core-no-default-features-tests.sh
+
       - name: run-fuzz-corpus-guard-tests.sh（fuzz コーパスのガードのセルフテスト）
         run: bash scripts/tests/run-fuzz-corpus-guard-tests.sh
 
@@ -687,6 +701,9 @@ jobs:
         run: |
           bash scripts/tests/run-standalone-crates-io-tests.sh
           bash scripts/standalone-crates-io-check.sh --versions-only
+
+      - name: run-standalone-path-deps-tests.sh（standalone-path-deps-check.sh のセルフテスト、#1438）
+        run: bash scripts/tests/run-standalone-path-deps-tests.sh
 
       # TASK-12.2-1（#81）: feature-flow-check.sh（機能要求→実装→テスト一貫改修フローの
       # 実装/テスト同時性チェック）のセルフテストのみを CI 化する。feature-flow-check.sh
@@ -1638,11 +1655,11 @@ jobs:
           tool: cargo-llvm-cov
           version: 0.8.7
 
-      - name: Ensure cargo-nextest 0.9.137
+      - name: Ensure cargo-nextest 0.9.154
         uses: ./.github/actions/cargo-tool-install-cached
         with:
           tool: cargo-nextest
-          version: 0.9.137
+          version: 0.9.154
 
       - name: coverage.sh（コア対象、80% 未満で失敗）
         if: steps.paths.outputs.run != 'false'
@@ -1695,6 +1712,67 @@ jobs:
         run: bash tools/docs-site-gen/build-local.sh --out "${RUNNER_TEMP}/docs-site-dist"
 
   # --------------------------------------------------
+  # templates/app と examples/with-* を path 依存のまま（リポジトリ内のクレートで）ビルド・テストする
+  # （イシュー #1438）。standalone-crates-io.yml は path を外した crates.io 版の検証で目的が逆。
+  # 重い step は省かない（AGENTS.md「PR での重い step の省略の例外」の 5 ジョブに限る）。
+  # --------------------------------------------------
+  standalone-path-deps:
+    name: テンプレートと examples の検証（リポジトリ内のクレート）
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+
+      # ビルドキャッシュ（clippy ジョブと同一設計、family は standalone-path-deps-）。
+      # 5 つのサンプルは target を 1 つ共有する（target/standalone-path-deps）。
+      - name: Cache cargo registry and target
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/standalone-path-deps
+          key: standalone-path-deps-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.toml', '!.agents/**', '!.claude/**') }}
+          restore-keys: |
+            standalone-path-deps-${{ runner.os }}-v1-${{ steps.toolchain.outputs.cachekey }}-
+
+      - name: standalone-path-deps-check.sh（path 依存のまま cargo test）
+        timeout-minutes: 30
+        run: bash scripts/standalone-path-deps-check.sh
+
+      # 保存前の target 縮小（clippy ジョブと同一方針）。
+      - name: Slim cargo target for cache
+        shell: bash
+        run: |
+          args=()
+          for m in templates/*/Cargo.toml examples/*/Cargo.toml; do args+=(--manifest-path "$m"); done
+          bash scripts/ci-cache-slim-target.sh "${args[@]}" target/standalone-path-deps
+
+      # 保存は main のみ（clippy ジョブと同一方針、.claude/rules/ci-cache.md）。
+      - name: Save cargo registry and target (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/standalone-path-deps
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # --------------------------------------------------
   # CI 完遂判定（TASK-14.1、#39、docs/spec/archive/04-requirements.pre-behavior.md REQ-14）:
   # fmt / clippy / test（spec が定める必須 3 条件）に加え、リポジトリ方針として
   # doc（missing_docs・rustdoc lint、TASK-11.2-2）・dep-audit（TASK-15.2）・
@@ -1740,7 +1818,7 @@ jobs:
     # 影響しない）。
     # 完遂判定の対象外（required check としては pull_request/push イベントのみを想定する）。
     if: ${{ always() && github.event_name != 'schedule' }}
-    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build, limits-package-check]
+    needs: [fmt, clippy, test, doc, dep-audit, coverage, unsafe-triage, pay-for-what-you-use, fuzz-smoke, webrtc-e2e, microbench, openapi-two-stage, openapi-ts, actionlint, docs-site-build, limits-package-check, standalone-path-deps]
     timeout-minutes: 5
     steps:
       - name: 完遂判定（全 needs ジョブが success であること）
@@ -1764,6 +1842,7 @@ jobs:
           RESULT_ACTIONLINT: ${{ needs.actionlint.result }}
           RESULT_DOCS_SITE_BUILD: ${{ needs.docs-site-build.result }}
           RESULT_LIMITS_PACKAGE_CHECK: ${{ needs.limits-package-check.result }}
+          RESULT_STANDALONE_PATH_DEPS: ${{ needs.standalone-path-deps.result }}
         run: |
           set -euo pipefail
           ok=1
@@ -1779,7 +1858,8 @@ jobs:
                       "openapi-ts:${RESULT_OPENAPI_TS}" \
                       "actionlint:${RESULT_ACTIONLINT}" \
                       "docs-site-build:${RESULT_DOCS_SITE_BUILD}" \
-                      "limits-package-check:${RESULT_LIMITS_PACKAGE_CHECK}"; do
+                      "limits-package-check:${RESULT_LIMITS_PACKAGE_CHECK}" \
+                      "standalone-path-deps:${RESULT_STANDALONE_PATH_DEPS}"; do
             job="${pair%%:*}"; result="${pair#*:}"
             echo "${job}: ${result}"
             # skipped / cancelled / failure はすべて未完遂として扱う（fail-closed）

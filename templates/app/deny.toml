@@ -1,0 +1,31 @@
+# cargo-deny の設定例（依存の検査）。
+#
+# 実行: `cargo install --locked cargo-deny` のあと `cargo deny check`。
+# 依存を足したら、まず実行して許可リストを見直す。許可・無視を足すときは理由を書く。
+
+[advisories]
+# 既知の脆弱性を検査する。無視する場合は ID と理由を必ず書く。
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+# 自クレート（MIT OR Apache-2.0）も検査の対象にする。
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
