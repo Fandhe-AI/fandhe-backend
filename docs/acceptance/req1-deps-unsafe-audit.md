@@ -301,7 +301,7 @@ used unsafe（`functions.unsafe_`/`exprs.unsafe_`/`item_impls.unsafe_`/
 `scripts/accept/core-deps-unsafe-audit.sh` は次の行を読み、製品コードがこの行数を超えたら FAIL にする。
 
 ```text
-core-loc-limit: 7200
+core-loc-limit: 7600
 ```
 
 ### 数え方
@@ -368,6 +368,19 @@ RFC に合わせ、製品コードを 126 行足して 6,629 行にした。
 
 - 期限の判断は接続の受理と切り離せずコアに置く。プラグインへは置けない
 - 7,200 行は 6,946 行に約 250 行（約 3.6%）の余裕を足した値。上の節と同じ決め方にした
+
+### 上限の見直し（イシュー #1427、7,200 → 7,600 行）
+
+`Router` にストリーミングのルートを登録できるようにした（`RouterStreamingExt`・`route_streaming`・
+`route_param_streaming`）。製品コードは 7,313 行になった（core 4,236・http 2,344・routes 733）。
+差分は `crates/routes/src/lib.rs`（ルート表の種類の区別・`dispatch_streaming`、追加 255 行・削除 58 行）、
+`crates/core/src/server.rs`（`RouterStreamingExt` と `Handler for Router` の委譲、追加 128 行）。
+
+- ルートの解決（優先順位・405 の `Allow`・`HEAD`・`merge`）は通常のルートと同じ規則で働く必要があり、
+  `Router` の中にしか置けない。拡張 trait はコアの `Handler` と型を共有するため、プラグインへは置けない
+- feature では外さない。`Router` を使わない利用者はコードを引かず、ストリーミングを使わない `Router` の
+  照合経路は変えていない（受け入れ条件）。`unsafe` は 0 のまま
+- 7,600 行は 7,313 行に約 290 行（約 4%）の余裕を足した値。上の節と同じ決め方にした
 
 ### 同時に直した検査の誤り
 

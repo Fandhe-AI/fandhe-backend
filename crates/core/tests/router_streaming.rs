@@ -65,38 +65,71 @@ async fn exchange(client: &mut DuplexStream, request: &str) -> String {
     String::from_utf8(got).unwrap()
 }
 
+/// 応答を先頭行・ヘッダ部・本文に分ける（ヘッダ部は先頭行を含まない）。
+fn split(out: &str) -> (&str, &str, &str) {
+    let (head, body) = out.split_once("\r\n\r\n").expect("header terminator");
+    let (status, headers) = head.split_once("\r\n").unwrap_or((head, ""));
+    (status, headers, body)
+}
+
+/// ストリーミング応答の framing を確かめる。ステータス行・`Content-Type`・
+/// `Transfer-Encoding: chunked`（`Content-Length` なし）・本文（chunked の生バイト列）。
+fn assert_streaming(out: &str, status: &str, content_type: &str, body: &str) {
+    let (line, headers, got) = split(out);
+    assert_eq!(line, status, "{out}");
+    assert!(
+        headers.contains(&format!("Content-Type: {content_type}")),
+        "{out}"
+    );
+    assert!(headers.contains("Transfer-Encoding: chunked"), "{out}");
+    assert!(!headers.contains("Content-Length"), "{out}");
+    assert_eq!(got, body, "{out}");
+}
+
 const CLOSE: &str = "Host: h\r\nConnection: close\r\n\r\n";
 
 #[tokio::test]
 async fn static_streaming_route_sends_chunked_body() {
     let mut c = connect(router());
     let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
-    assert!(out.contains("Transfer-Encoding: chunked"), "{out}");
-    assert!(out.contains("3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n"), "{out}");
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
+    );
 }
 
 #[tokio::test]
 async fn param_streaming_route_uses_path_param() {
     let mut c = connect(router());
     let out = exchange(&mut c, &format!("GET /logs/abc HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.contains("3\r\nabc\r\n0\r\n\r\n"), "{out}");
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\nabc\r\n0\r\n\r\n",
+    );
 }
 
 #[tokio::test]
 async fn with_header_reaches_the_client() {
     let mut c = connect(router());
     let out = exchange(&mut c, &format!("GET /tagged HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.contains("X-Stream: yes\r\n"), "{out}");
+    assert_streaming(&out, "HTTP/1.1 200 OK", "text/plain", "1\r\nx\r\n0\r\n\r\n");
+    assert!(split(&out).1.contains("X-Stream: yes"), "{out}");
 }
 
 #[tokio::test]
 async fn head_is_served_from_get_streaming_route_without_body() {
     let mut c = connect(router());
     let out = exchange(&mut c, &format!("HEAD /events HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
-    assert!(out.ends_with("\r\n\r\n"), "{out}");
-    assert!(!out.contains("one"), "{out}");
+    let (line, headers, body) = split(&out);
+    assert_eq!(line, "HTTP/1.1 200 OK", "{out}");
+    assert!(headers.contains("Content-Type: text/plain"), "{out}");
+    assert!(headers.contains("Transfer-Encoding: chunked"), "{out}");
+    assert!(!headers.contains("Content-Length"), "{out}");
+    assert_eq!(body, "", "{out}");
 }
 
 #[tokio::test]
@@ -115,18 +148,32 @@ async fn buffered_and_streaming_routes_mix_on_keep_alive() {
         assert!(n > 0, "closed early: {first}");
         first.push_str(&String::from_utf8_lossy(&buf[..n]));
     }
-    assert!(first.contains("Content-Length: 5"), "{first}");
-    assert!(!first.contains("chunked"), "{first}");
+    let (line, headers, body) = split(&first);
+    assert_eq!(line, "HTTP/1.1 200 OK", "{first}");
+    assert!(headers.contains("Content-Length: 5"), "{first}");
+    assert!(!headers.contains("Transfer-Encoding"), "{first}");
+    assert_eq!(body, "plain", "{first}");
     let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.contains("3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n"), "{out}");
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
+    );
 }
 
 #[tokio::test]
 async fn method_mismatch_405_allow_includes_streaming_method() {
     let mut c = connect(router());
     let out = exchange(&mut c, &format!("DELETE /events HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.starts_with("HTTP/1.1 405"), "{out}");
-    assert!(out.contains("Allow: GET, HEAD\r\n"), "{out}");
+    let (line, headers, body) = split(&out);
+    assert_eq!(line, "HTTP/1.1 405 Method Not Allowed", "{out}");
+    assert!(headers.contains("Allow: GET, HEAD"), "{out}");
+    assert!(
+        headers.contains(&format!("Content-Length: {}", body.len())),
+        "{out}"
+    );
+    assert!(!headers.contains("Transfer-Encoding"), "{out}");
 }
 
 /// `handle` だけを委譲し `handle_streaming` を委譲しないラッパーは 500（fail-closed）。
@@ -142,6 +189,12 @@ impl Handler for HandleOnly {
 async fn wrapper_without_handle_streaming_delegation_returns_500() {
     let mut c = connect(HandleOnly(router()));
     let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
-    assert!(out.starts_with("HTTP/1.1 500"), "{out}");
+    let (line, headers, body) = split(&out);
+    assert_eq!(line, "HTTP/1.1 500 Internal Server Error", "{out}");
+    assert!(
+        headers.contains(&format!("Content-Length: {}", body.len())),
+        "{out}"
+    );
+    assert!(!headers.contains("Transfer-Encoding"), "{out}");
     assert!(!out.contains("one"), "{out}");
 }
