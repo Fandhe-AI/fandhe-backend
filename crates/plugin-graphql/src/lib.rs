@@ -46,7 +46,7 @@
 //!     .finish()
 //!     .unwrap();
 //!
-//! let buf = b"GET /health HTTP/1.1\r\n\r\n";
+//! let buf = b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n";
 //! let head = match parse_request_head(buf).unwrap() {
 //!     ParseOutcome::Complete { head, .. } => head,
 //!     ParseOutcome::Incomplete => unreachable!(),
@@ -218,7 +218,7 @@ impl GraphQlConfig {
     /// });
     ///
     /// let ParseOutcome::Complete { mut head, .. } =
-    ///     parse_request_head(b"POST /graphql HTTP/1.1\r\n\r\n").unwrap() else { unreachable!() };
+    ///     parse_request_head(b"POST /graphql HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() else { unreachable!() };
     /// // 実際の構成ではコアがゲートの値を移す。
     /// head.extensions_mut().insert(Principal("alice".into())).ok().unwrap();
     ///
@@ -305,7 +305,7 @@ const INVALID_REQUEST_BODY: &str = "{\"errors\":[{\"message\":\"invalid request 
 ///
 /// let body = br#"{"query":"{ hello }"}"#;
 /// let request = format!(
-///     "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+///     "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
 ///     body.len()
 /// );
 /// let head = match parse_request_head(request.as_bytes()).unwrap() {
@@ -407,7 +407,7 @@ mod tests {
 
     fn post_request(body: &[u8]) -> Vec<u8> {
         let mut buf = format!(
-            "POST /graphql HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -545,7 +545,7 @@ mod tests {
 
     #[tokio::test]
     async fn falls_through_on_unrelated_path() {
-        let h = head(b"GET /health HTTP/1.1\r\n\r\n");
+        let h = head(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n");
         let config = demo_config();
         assert!(try_handle_graphql(&h, b"", &config).await.is_none());
     }
@@ -554,7 +554,7 @@ mod tests {
     async fn falls_through_on_wrong_method() {
         // GET /graphql（GraphQL over HTTP の GET クエリ形式）は本実装の
         // 対象外とする（TASK-5.1 スコープ外、crate doc を参照）。
-        let h = head(b"GET /graphql HTTP/1.1\r\n\r\n");
+        let h = head(b"GET /graphql HTTP/1.1\r\nHost: h\r\n\r\n");
         let config = demo_config();
         assert!(try_handle_graphql(&h, b"", &config).await.is_none());
     }

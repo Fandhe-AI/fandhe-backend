@@ -40,10 +40,10 @@ fn offer_path_constant_is_documented_value() {
 async fn unrelated_path_and_method_fall_through() {
     let config = WebRtcConfig::new();
 
-    let head = head_from(b"GET /health HTTP/1.1\r\n\r\n");
+    let head = head_from(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n");
     assert!(try_handle_rtc_offer(&head, b"", &config).await.is_none());
 
-    let head = head_from(b"GET /rtc/offer HTTP/1.1\r\n\r\n");
+    let head = head_from(b"GET /rtc/offer HTTP/1.1\r\nHost: h\r\n\r\n");
     assert!(try_handle_rtc_offer(&head, b"", &config).await.is_none());
 }
 
@@ -53,7 +53,7 @@ async fn unrelated_path_and_method_fall_through() {
 async fn offer_exceeding_max_bytes_is_rejected_with_413() {
     let config = WebRtcConfig::new().with_max_offer_bytes(8);
     let body = vec![b'x'; 16];
-    let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 16\r\n\r\n");
+    let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 16\r\n\r\n");
 
     let response = try_handle_rtc_offer(&head, &body, &config)
         .await
@@ -73,7 +73,7 @@ async fn peer_connection_limit_is_enforced_fail_closed() {
     let body = br#"{"type":"offer","sdp":"v=0"}"#;
     let head = head_from(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .as_bytes(),
@@ -103,7 +103,7 @@ async fn signaling_timeout_is_enforced() {
     let body = br#"{"type":"offer","sdp":"not a valid sdp"}"#;
     let head = head_from(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .as_bytes(),
@@ -127,7 +127,7 @@ async fn malformed_json_offer_is_rejected_with_400() {
     let body = b"not json at all";
     let head = head_from(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .as_bytes(),
@@ -146,7 +146,7 @@ async fn malformed_json_offer_is_rejected_with_400() {
 #[tokio::test]
 async fn content_length_mismatch_is_rejected_with_400() {
     let config = WebRtcConfig::new();
-    let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nContent-Length: 100\r\n\r\n");
+    let head = head_from(b"POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: 100\r\n\r\n");
 
     let response = try_handle_rtc_offer(&head, b"short", &config)
         .await
@@ -167,7 +167,7 @@ async fn empty_udp_bind_addrs_is_rejected_fail_closed_with_500() {
     let body = br#"{"type":"offer","sdp":"v=0"}"#;
     let head = head_from(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .as_bytes(),
@@ -196,7 +196,7 @@ async fn hostname_udp_bind_addr_is_rejected_fail_closed_with_500() {
     let body = br#"{"type":"offer","sdp":"v=0"}"#;
     let head = head_from(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .as_bytes(),

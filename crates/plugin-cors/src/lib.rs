@@ -277,7 +277,7 @@ fn add_vary_origin(config: &CorsConfig, response: Response) -> Response {
 ///     .unwrap();
 /// let allow = AllowedMethods::from_methods(["GET".to_string(), "POST".to_string()]).unwrap();
 ///
-/// let buf = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
+/// let buf = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -285,7 +285,7 @@ fn add_vary_origin(config: &CorsConfig, response: Response) -> Response {
 /// assert_eq!(res.status, 204);
 ///
 /// // 不許可オリジンは 403（CORS ヘッダなし）。
-/// let buf = b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n";
+/// let buf = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -293,7 +293,7 @@ fn add_vary_origin(config: &CorsConfig, response: Response) -> Response {
 /// assert_eq!(res.status, 403);
 ///
 /// // Origin ヘッダのない素の OPTIONS は Router 既定と同じ 405 + Allow。
-/// let buf = b"OPTIONS /todos HTTP/1.1\r\n\r\n";
+/// let buf = b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -401,7 +401,7 @@ pub fn preflight_response(
 ///     .build()
 ///     .unwrap();
 ///
-/// let buf = b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n";
+/// let buf = b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -410,7 +410,7 @@ pub fn preflight_response(
 /// assert!(text.contains("Access-Control-Allow-Origin: https://app.example.com\r\n"));
 ///
 /// // Origin ヘッダがなければ `Vary: Origin` だけを付ける。
-/// let buf = b"GET /todos HTTP/1.1\r\n\r\n";
+/// let buf = b"GET /todos HTTP/1.1\r\nHost: h\r\n\r\n";
 /// let ParseOutcome::Complete { head, .. } = parse_request_head(buf).unwrap() else {
 ///     unreachable!()
 /// };
@@ -513,20 +513,22 @@ mod tests {
     #[test]
     fn is_preflight_requires_all_three_conditions() {
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n",
         );
         assert!(is_preflight(&head));
 
-        let missing_origin =
-            head_from(b"OPTIONS /todos HTTP/1.1\r\nAccess-Control-Request-Method: POST\r\n\r\n");
+        let missing_origin = head_from(
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+        );
         assert!(!is_preflight(&missing_origin));
 
-        let missing_acrm =
-            head_from(b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n");
+        let missing_acrm = head_from(
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n",
+        );
         assert!(!is_preflight(&missing_acrm));
 
         let wrong_method =
-            head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n");
+            head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n");
         assert!(!is_preflight(&wrong_method));
     }
 
@@ -534,7 +536,7 @@ mod tests {
     fn is_preflight_is_case_sensitive_on_method() {
         for method in ["options", "Options"] {
             let head = head_from(
-                format!("{method} /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n")
+                format!("{method} /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n")
                     .as_bytes(),
             );
             assert!(!is_preflight(&head), "{method}");
@@ -551,7 +553,7 @@ mod tests {
             .unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string(), "POST".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: POST\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -570,7 +572,7 @@ mod tests {
             .unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: GET\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: GET\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -589,7 +591,7 @@ mod tests {
         let allow =
             AllowedMethods::from_methods(["GET".to_string(), "DELETE".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: DELETE\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: DELETE\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -607,7 +609,7 @@ mod tests {
             .unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: GET\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: GET\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -624,7 +626,7 @@ mod tests {
             .unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: GET\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\nAccess-Control-Request-Method: GET\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -640,7 +642,7 @@ mod tests {
             .build()
             .unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string(), "POST".to_string()]).unwrap();
-        let head = head_from(b"OPTIONS /todos HTTP/1.1\r\n\r\n");
+        let head = head_from(b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let res = preflight_response(&head, &allow, &config);
         assert_eq!(res.status, 405);
@@ -654,7 +656,7 @@ mod tests {
         let config = CorsConfig::builder().allow_any_origin().build().unwrap();
         let allow = AllowedMethods::from_methods(["GET".to_string()]).unwrap();
         let head = head_from(
-            b"OPTIONS /todos HTTP/1.1\r\nOrigin: https://anywhere.example\r\nAccess-Control-Request-Method: GET\r\n\r\n",
+            b"OPTIONS /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://anywhere.example\r\nAccess-Control-Request-Method: GET\r\n\r\n",
         );
 
         let res = preflight_response(&head, &allow, &config);
@@ -672,7 +674,7 @@ mod tests {
             .allow_origin("https://app.example.com")
             .build()
             .unwrap();
-        let head = head_from(b"GET /todos HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\n\r\n");
 
         let res = apply_cors_headers(&head, &config, Response::empty(200));
         assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
@@ -684,7 +686,8 @@ mod tests {
             .allow_origin("https://app.example.com")
             .build()
             .unwrap();
-        let head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n");
+        let head =
+            head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\n\r\n");
 
         let res = apply_cors_headers(&head, &config, Response::empty(200));
         assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
@@ -698,7 +701,8 @@ mod tests {
             .expose_headers(["X-Total-Count"])
             .build()
             .unwrap();
-        let head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n");
+        let head =
+            head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n");
 
         let res = apply_cors_headers(&head, &config, Response::empty(200));
         let text = String::from_utf8(res.serialize(false)).unwrap();
@@ -742,7 +746,8 @@ mod tests {
             .allow_origin("https://app.example.com")
             .build()
             .unwrap();
-        let head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://app.example.com\r\n\r\n");
+        let head =
+            head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://app.example.com\r\n\r\n");
         (config, head)
     }
 
@@ -794,12 +799,13 @@ mod tests {
             .allow_origin("https://evil.example\r\nX-Injected: 1")
             .build()
             .unwrap();
-        let head = head_from(b"GET /todos HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\n\r\n");
         // パーサ自体が CRLF を含むヘッダ値を許容しないため、外部入力経由の
         // Origin ではこのケースを再現できない。設定側 API から誤って CRLF を
         // 含む文字列を登録した場合でも、一致判定はバイト完全一致のため
         // このオリジンはそもそも一致しないことを確認する（縮退防御）。
-        let evil_head = head_from(b"GET /todos HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n");
+        let evil_head =
+            head_from(b"GET /todos HTTP/1.1\r\nHost: h\r\nOrigin: https://evil.example\r\n\r\n");
         let res = apply_cors_headers(&evil_head, &config, Response::empty(200));
         // 設定値（CRLF 入り）と一致しないため `Vary` だけが付く。
         assert_eq!(res, Response::empty(200).with_vary("Origin").unwrap());
@@ -811,7 +817,7 @@ mod tests {
 
     fn get_with_origin(origin: Option<&str>) -> RequestHead {
         let line = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
-        head_from(format!("GET /todos HTTP/1.1\r\n{line}\r\n").as_bytes())
+        head_from(format!("GET /todos HTTP/1.1\r\nHost: h\r\n{line}\r\n").as_bytes())
     }
 
     /// `name` の値を全行集める（重複の検出用）。
@@ -981,7 +987,7 @@ mod tests {
         let list = allowed_cfg_and_head().0;
         let any = CorsConfig::builder().allow_any_origin().build().unwrap();
         let options = |headers: &str| {
-            head_from(format!("OPTIONS /todos HTTP/1.1\r\n{headers}\r\n").as_bytes())
+            head_from(format!("OPTIONS /todos HTTP/1.1\r\nHost: h\r\n{headers}\r\n").as_bytes())
         };
         let no_origin = options("");
         let other = options(&format!(

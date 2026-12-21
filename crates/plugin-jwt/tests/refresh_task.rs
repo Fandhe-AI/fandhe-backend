@@ -52,7 +52,7 @@ impl Ec {
 }
 
 fn head(token: &str) -> RequestHead {
-    let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+    let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
     match parse_request_head(raw.as_bytes()).unwrap() {
         ParseOutcome::Complete { head, .. } => head,
         ParseOutcome::Incomplete => unreachable!(),

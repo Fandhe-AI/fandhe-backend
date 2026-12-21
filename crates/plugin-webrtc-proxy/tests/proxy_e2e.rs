@@ -47,7 +47,7 @@ async fn offer_answer_round_trip_via_mock_upstream() {
     let offer_body = b"v=0\r\no=- 123 IN IP4 127.0.0.1\r\n";
     let head = parse_head(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             offer_body.len()
         )
         .as_bytes(),
@@ -73,7 +73,7 @@ async fn upstream_down_yields_bad_gateway() {
     let offer_body = b"offer-body";
     let head = parse_head(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             offer_body.len()
         )
         .as_bytes(),
@@ -103,7 +103,7 @@ async fn slow_upstream_yields_gateway_timeout() {
     let offer_body = b"offer-body";
     let head = parse_head(
         format!(
-            "POST /rtc/offer HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            "POST /rtc/offer HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
             offer_body.len()
         )
         .as_bytes(),
@@ -119,6 +119,6 @@ async fn slow_upstream_yields_gateway_timeout() {
 #[tokio::test]
 async fn unrelated_path_falls_through_with_none() {
     let config = ProxyConfig::new("127.0.0.1:9000");
-    let head = parse_head(b"GET /healthz HTTP/1.1\r\n\r\n");
+    let head = parse_head(b"GET /healthz HTTP/1.1\r\nHost: h\r\n\r\n");
     assert!(try_handle_rtc_offer(&head, b"", &config).await.is_none());
 }

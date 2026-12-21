@@ -57,7 +57,7 @@ pub use fandhe_backend_plugin_jwt::bearer_token;
 /// # pair.sign(&signature::RSA_PKCS1_SHA256, &SystemRandom::new(), format!("{h}.{p}").as_bytes(), &mut sig)
 /// #     .map_err(|_| "sign")?;
 /// # let token = format!("{h}.{p}.{}", B64.encode(sig));
-/// # let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+/// # let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
 /// # let ParseOutcome::Complete { head, .. } = parse_request_head(raw.as_bytes())? else { unreachable!() };
 /// # let policy = JwtPolicy::new(
 /// #     Issuer::new("https://issuer.example")?,
@@ -152,7 +152,7 @@ impl From<VerifyError> for AuthError {
 /// # pair.sign(&signature::RSA_PKCS1_SHA256, &SystemRandom::new(), format!("{h}.{p}").as_bytes(), &mut sig)
 /// #     .map_err(|_| "sign")?;
 /// # let token = format!("{h}.{p}.{}", B64.encode(sig));
-/// # let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+/// # let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
 /// # let ParseOutcome::Complete { head, .. } = parse_request_head(raw.as_bytes())? else { unreachable!() };
 /// # let policy = JwtPolicy::new(
 /// #     Issuer::new("https://issuer.example")?,
@@ -200,7 +200,7 @@ impl TenantClaims {
     /// # pair.sign(&signature::RSA_PKCS1_SHA256, &SystemRandom::new(), format!("{h}.{p}").as_bytes(), &mut sig)
     /// #     .map_err(|_| "sign")?;
     /// # let token = format!("{h}.{p}.{}", B64.encode(sig));
-    /// # let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+    /// # let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
     /// # let ParseOutcome::Complete { head, .. } = parse_request_head(raw.as_bytes())? else { unreachable!() };
     /// # let policy = JwtPolicy::new(
     /// #     Issuer::new("https://issuer.example")?,
@@ -245,7 +245,7 @@ impl TenantClaims {
     /// # pair.sign(&signature::RSA_PKCS1_SHA256, &SystemRandom::new(), format!("{h}.{p}").as_bytes(), &mut sig)
     /// #     .map_err(|_| "sign")?;
     /// # let token = format!("{h}.{p}.{}", B64.encode(sig));
-    /// # let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+    /// # let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n");
     /// # let ParseOutcome::Complete { head, .. } = parse_request_head(raw.as_bytes())? else { unreachable!() };
     /// # let policy = JwtPolicy::new(
     /// #     Issuer::new("https://issuer.example")?,
@@ -425,7 +425,8 @@ mod tests {
     }
 
     fn head_with_bearer(token: &str) -> RequestHead {
-        let raw = format!("GET / HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
+        let raw = format!("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .into_bytes();
         match parse_request_head(&raw).expect("valid head") {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => unreachable!("test fixtures are always complete"),
@@ -510,7 +511,7 @@ mod tests {
     fn missing_authorization_header_is_missing_token() {
         let kp = test_keypair();
         let (a, _) = authenticator_for(&kp);
-        let head = match parse_request_head(b"GET / HTTP/1.1\r\n\r\n").unwrap() {
+        let head = match parse_request_head(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").unwrap() {
             ParseOutcome::Complete { head, .. } => head,
             ParseOutcome::Incomplete => unreachable!(),
         };

@@ -415,21 +415,23 @@ mod tests {
         // `/ws?token=...` のような正当なアップグレードでも `config.path`
         // （クエリなし）と一致すべき。
         let config = WebSocketConfig::default();
-        let head = head_from(b"GET /ws?token=abc HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head =
+            head_from(b"GET /ws?token=abc HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(matches(&head, &config));
     }
 
     #[test]
     fn matches_rejects_other_path_with_query_string() {
         let config = WebSocketConfig::default().with_path("/ws");
-        let head = head_from(b"GET /other?token=abc HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head =
+            head_from(b"GET /other?token=abc HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(!matches(&head, &config));
     }
 
     #[test]
     fn matches_rejects_other_path() {
         let config = WebSocketConfig::default().with_path("/ws");
-        let head = head_from(b"GET /other HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head = head_from(b"GET /other HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(!matches(&head, &config));
     }
 
@@ -440,7 +442,8 @@ mod tests {
         let config = WebSocketConfig::default()
             .with_path_pattern("/devtools/page/{id}")
             .unwrap();
-        let head = head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head =
+            head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         let params = match_config_path(&head, &config).expect("pattern should match");
         assert_eq!(params.get("id"), Some("XYZ"));
         assert_eq!(params.len(), 1);
@@ -451,8 +454,9 @@ mod tests {
         let config = WebSocketConfig::default()
             .with_path_pattern("/devtools/page/{id}")
             .unwrap();
-        let head =
-            head_from(b"GET /devtools/page/XYZ?token=abc HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head = head_from(
+            b"GET /devtools/page/XYZ?token=abc HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n",
+        );
         let params = match_config_path(&head, &config).expect("pattern should match");
         assert_eq!(params.get("id"), Some("XYZ"));
     }
@@ -472,14 +476,14 @@ mod tests {
         let config = WebSocketConfig::default()
             .with_path_pattern("/devtools/page/{id}")
             .unwrap();
-        let head = head_from(b"GET /other HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head = head_from(b"GET /other HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(match_config_path(&head, &config).is_none());
     }
 
     #[test]
     fn matches_rejects_missing_upgrade_header() {
         let config = WebSocketConfig::default();
-        let head = head_from(b"GET /ws HTTP/1.1\r\n\r\n");
+        let head = head_from(b"GET /ws HTTP/1.1\r\nHost: h\r\n\r\n");
         assert!(!matches(&head, &config));
     }
 
@@ -494,9 +498,11 @@ mod tests {
             .with_path_pattern("/devtools/page/{id}")
             .unwrap();
 
-        let browser_head =
-            head_from(b"GET /devtools/browser/ABC HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
-        let page_head = head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let browser_head = head_from(
+            b"GET /devtools/browser/ABC HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n",
+        );
+        let page_head =
+            head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
 
         assert!(matches(&browser_head, &browser_config));
         assert!(!matches(&browser_head, &page_config));
@@ -519,7 +525,8 @@ mod tests {
                 .with_path_pattern("/devtools/page/{id}")
                 .unwrap(),
         ];
-        let head = head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head =
+            head_from(b"GET /devtools/page/XYZ HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         let position = configs.iter().position(|c| matches(&head, c));
         assert_eq!(position, Some(0));
     }
@@ -529,7 +536,8 @@ mod tests {
         let config = WebSocketConfig::default()
             .with_path_pattern("/devtools/page/{id}")
             .unwrap();
-        let head = head_from(b"GET /devtools/page HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let head =
+            head_from(b"GET /devtools/page HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\n\r\n");
         assert!(!matches(&head, &config));
     }
 
@@ -543,7 +551,7 @@ mod tests {
     #[test]
     fn validate_accepts_connection_header_with_multiple_tokens() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\n\
+            b"GET /ws HTTP/1.1\r\nHost: h\r\n\
               Upgrade: websocket\r\n\
               Connection: keep-alive, Upgrade\r\n\
               Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -559,7 +567,7 @@ mod tests {
         // 含まれない正当なハンドシェイク（`RequestHead::header` は最初の 1 件
         // しか返さないため、全件走査していないと誤って 400 を返す回帰）。
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\n\
+            b"GET /ws HTTP/1.1\r\nHost: h\r\n\
               Upgrade: websocket\r\n\
               Connection: keep-alive\r\n\
               Connection: Upgrade\r\n\
@@ -573,7 +581,7 @@ mod tests {
     #[test]
     fn validate_rejects_missing_connection_upgrade_token() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\n\
+            b"GET /ws HTTP/1.1\r\nHost: h\r\n\
               Upgrade: websocket\r\n\
               Connection: keep-alive\r\n\
               Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -586,7 +594,7 @@ mod tests {
     #[test]
     fn validate_rejects_missing_key() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n",
         );
         assert!(matches!(validate(&head), Err(WsError::InvalidHandshake(_))));
     }
@@ -594,7 +602,7 @@ mod tests {
     #[test]
     fn validate_rejects_malformed_key_length() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\n\r\n",
         );
         assert!(matches!(validate(&head), Err(WsError::InvalidHandshake(_))));
     }
@@ -602,7 +610,7 @@ mod tests {
     #[test]
     fn validate_rejects_unsupported_version() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n",
         );
         assert!(matches!(validate(&head), Err(WsError::UnsupportedVersion)));
     }
@@ -610,7 +618,7 @@ mod tests {
     #[test]
     fn validate_rejects_missing_upgrade_header() {
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: h\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
         );
         assert!(matches!(validate(&head), Err(WsError::InvalidHandshake(_))));
     }
@@ -796,7 +804,7 @@ mod tests {
         // 別の値を採用する中継先（リバースプロキシ等）と認可判定が食い違い
         // うるため、判定不能として拒否側（`None`）に倒す。
         let head = head_from(
-            b"GET /ws HTTP/1.1\r\n\
+            b"GET /ws HTTP/1.1\r\nHost: h\r\n\
               Origin: https://allowed.example\r\n\
               Origin: https://evil.example\r\n\
               Upgrade: websocket\r\n\
