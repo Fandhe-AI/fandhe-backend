@@ -98,8 +98,9 @@ use crate::workers::{Coordinator, SingleWorker, WorkerFailure, WorkerSet};
 /// [`Server::read_timeout`] で行う（`.claude/rules/security.md` のリソース
 /// 枯渇対策）。
 ///
-/// 各期限は届いたバイトでは延びないため（`read_timeout_resets_at_first_byte` の
-/// 1 回の取り直しを除く）、少しずつ送り続けるクライアントも各段階の期限で切れる。
+/// 待機・ヘッドの期限と本文全体の期限（`body_read_timeout`）は届いたバイトでは延びない
+/// （`read_timeout_resets_at_first_byte` の 1 回の取り直しを除く）。本文の無進捗の上限だけは
+/// 届くたびに数え直すので、少しずつ送り続けるクライアントも本文全体の期限で切れる。
 /// この隙間は [`Server::max_connection_lifetime`]（接続の総生存期間上限）と
 /// [`Server::max_requests_per_connection`]（keep-alive 中の最大リクエスト数）
 /// で埋める（`.claude/rules/security.md` のリソース枯渇観点）。

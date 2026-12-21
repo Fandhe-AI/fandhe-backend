@@ -28,6 +28,7 @@
   408 と `Connection: close` を返し、残りを読み捨ててから閉じます（待機・ヘッドの期限切れは従来どおり無応答）。
   既定では 1 要求が枠を占有する上限が、約 30 秒から約 62 秒（待機・ヘッド 30 秒 + 本文 30 秒 + 読み捨て 2 秒）に延びます。
   どちらも `max_connection_lifetime`（既定 300 秒）で丸めます。
+  `read_timeout` を既定より短くして本文を含む 1 要求の占有を絞っていた場合は、`body_read_timeout` も合わせて設定してください。
 - **破壊的変更（BREAKING）**: `fandhe-backend-http`（`fandhe-backend-core` 経由の接続も同様）は、HTTP/1.1 で `Host` がない要求を
   400 で拒否するようになりました（#1413、RFC 9112 3.2）。エラーの型は `ParseError::InvalidHeader` のままで、新しい variant はありません。
   HTTP/1.0 は従来どおり `Host` がなくても受け付け、空の値の `Host:` も受け付けます。
