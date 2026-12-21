@@ -48,6 +48,7 @@ fn assert_framed(res: &Response, status: u16) {
         "{w}"
     );
     assert!(!w.contains("Transfer-Encoding"), "{w}");
+    assert!(!w.contains("Content-Type"), "{w}");
 }
 
 /// `assert_framed` に加え、本文が期待どおりであることを確かめる。
@@ -66,6 +67,7 @@ fn static_streaming_route_is_dispatched_and_buffered_dispatch_returns_500() {
     assert_eq!(stream_tag(&router, "GET", "/events"), Some("sse"));
     let res = run(&router, "GET", "/events");
     assert_framed(&res, 500);
+    assert!(res.body.is_empty(), "{}", wire(&res));
     assert!(!wire(&res).contains("sse"), "{}", wire(&res));
 }
 
@@ -182,6 +184,7 @@ fn method_mismatch_405_allow_includes_streaming_methods() {
     assert_eq!(stream_tag(&router, "DELETE", "/s"), None);
     let res = run(&router, "DELETE", "/s");
     assert_framed(&res, 405);
+    assert!(res.body.is_empty(), "{}", wire(&res));
     assert!(
         wire(&res).contains("Allow: GET, HEAD\r\n"),
         "{}",
@@ -189,6 +192,7 @@ fn method_mismatch_405_allow_includes_streaming_methods() {
     );
     let res = run(&router, "DELETE", "/s/1");
     assert_framed(&res, 405);
+    assert!(res.body.is_empty(), "{}", wire(&res));
     assert!(wire(&res).contains("Allow: PUT\r\n"), "{}", wire(&res));
 }
 
@@ -203,6 +207,7 @@ fn options_fallback_receives_streaming_methods() {
     assert!(w.starts_with("HTTP/1.1 204 "), "{w}");
     assert!(res.body.is_empty(), "{w}");
     assert!(!w.contains("Transfer-Encoding"), "{w}");
+    assert!(!w.contains("Content-Type"), "{w}");
     assert!(
         wire(&res).contains("Allow: GET, HEAD\r\n"),
         "{}",
@@ -214,7 +219,9 @@ fn options_fallback_receives_streaming_methods() {
 fn unmatched_returns_none_and_404_or_fallback() {
     let router = Router::new().route_streaming_erased("GET", "/s", tag("s"));
     assert_eq!(stream_tag(&router, "GET", "/missing"), None);
-    assert_framed(&run(&router, "GET", "/missing"), 404);
+    let res = run(&router, "GET", "/missing");
+    assert_framed(&res, 404);
+    assert!(res.body.is_empty(), "{}", wire(&res));
     let with_fb = Router::new()
         .route_streaming_erased("GET", "/s", tag("s"))
         .fallback(|_h, _b| Response::new(200, b"fb".to_vec()));

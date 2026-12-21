@@ -174,6 +174,8 @@ async fn method_mismatch_405_allow_includes_streaming_method() {
         "{out}"
     );
     assert!(!headers.contains("Transfer-Encoding"), "{out}");
+    assert!(!headers.contains("Content-Type"), "{out}");
+    assert_eq!(body, "", "{out}");
 }
 
 /// `handle` だけを委譲し `handle_streaming` を委譲しないラッパーは 500（fail-closed）。
@@ -196,5 +198,7 @@ async fn wrapper_without_handle_streaming_delegation_returns_500() {
         "{out}"
     );
     assert!(!headers.contains("Transfer-Encoding"), "{out}");
+    assert!(!headers.contains("Content-Type"), "{out}");
+    assert_eq!(body, "", "{out}");
     assert!(!out.contains("one"), "{out}");
 }
