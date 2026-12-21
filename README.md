@@ -1,6 +1,6 @@
 # fandhe-backend
 
-AI によるセキュリティ脆弱性発見リスクに備え、Rust で新規構築する軽量・高速・高並行なバックエンドフレームワークです。axum 級の性能を目標に、プラグインによる拡張（WebRTC / WebSocket）、多様な通信規格（GraphQL / tRPC）、OpenAPI 自動生成・容易なロギングを備えます。
+AI によるセキュリティ脆弱性発見リスクに備え、Rust で新規構築する軽量・高速・高並行なバックエンドフレームワークです。axum 級の性能を目標に、プラグインによる拡張（WebRTC / WebSocket）、GraphQL、OpenAPI 自動生成と、それを経由した TypeScript 型生成（openapi-typescript）、容易なロギングを備えます。
 
 > 正式名称は **`fandhe-backend`** に確定しています（決定経緯・可用性証跡・
 > 新旧マッピングは
@@ -38,14 +38,14 @@ core の feature を持たない独立クレートで、直接依存に加えて
 
 `fandhe-backend-plugin-jwt` には、JWKS を定期的・未知の `kid` を契機に取り直す opt-in の
 feature `jwks-refresh` があります（`cargo add fandhe-backend-plugin-jwt --features jwks-refresh`。
-crates.io 公開版 0.6.0 で利用できます）。HTTP クライアントは持たず、取得関数を
+crates.io 公開版 0.6.0 以降で利用できます）。HTTP クライアントは持たず、取得関数を
 アプリが渡します。書き方は
 [JWKS の取り直しガイド](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/guide/jwks-refresh.md)
 を参照してください。
 
 `fandhe-backend-plugin-jwt` には、DPoP（RFC 9449）で結合されたアクセストークンを検証する opt-in の
 feature `dpop` もあります（`cargo add fandhe-backend-plugin-jwt --features dpop`。新規依存なし。
-crates.io 公開版 0.6.0 で利用できます）。DPoP を設定していないゲートは結合
+crates.io 公開版 0.6.0 以降で利用できます）。DPoP を設定していないゲートは結合
 トークンも bearer として受理するため、強制したい下流は必ず設定してください。`jti` の保持は
 インスタンス間で共有しない既知の限界があります。設定例は
 [DPoP ガイド](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/guide/dpop.md)
@@ -53,7 +53,7 @@ crates.io 公開版 0.6.0 で利用できます）。DPoP を設定していな�
 
 `fandhe-backend-plugin-hub-wiring` には、DPoP の検証を使える opt-in の feature `dpop` があります
 （`cargo add fandhe-backend-plugin-hub-wiring --features dpop`。`fandhe-backend-plugin-jwt/dpop` の
-転送のみで新規依存はありません）。有効にしただけでは挙動は変わらず、DPoP を設定した認証器を別途
+転送のみで新規依存はありません。crates.io 公開版 0.6.0 以降で利用できます）。有効にしただけでは挙動は変わらず、DPoP を設定した認証器を別途
 `TenantGateConfig::from_authenticator` に渡したときだけ DPoP の検証と `WWW-Authenticate: DPoP` の
 チャレンジが働きます（設定例は上記の
 [DPoP ガイド](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/guide/dpop.md)）。
@@ -69,12 +69,9 @@ feature 構成別のサンプル（websocket / graphql / webrtc 系 / tracing / 
 ## 仕様
 
 仕様書（ブレスト〜PoC〜要件定義〜タスク分解〜ロードマップ）は [Fandhe-AI/fandhe-backend-spec](https://github.com/Fandhe-AI/fandhe-backend-spec) で管理し、`docs/spec/` にサブモジュールとして取り込んでいます。
-
-```bash
-git clone --recurse-submodules git@github.com:Fandhe-AI/fandhe-backend.git
-# 既存クローンの場合
-git submodule update --init
-```
+仕様書リポジトリは非公開で、取得は関係者だけの任意の作業です（開発・ビルド・テストには不要で、
+`make setup` も取得しません）。権限のある方は `make spec`（`git submodule update --init docs/spec`）で
+取得できます。下表の `docs/spec/*` へのリンクは関係者のみ参照できます。
 
 | ドキュメント | 内容 |
 |-------------|------|
@@ -85,23 +82,22 @@ git submodule update --init
 
 ## 開発の進め方
 
-`docs/spec/06-roadmap.md` のマイルストーンに従って実装します。
+`docs/spec/06-roadmap.md` のマイルストーン MS-1〜MS-6 は仕様書上の計画区分で、いずれも実装済みです。現在の変更は GitHub Issue 起点で進めます（手順は [`CONTRIBUTING.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/CONTRIBUTING.md) の「開発フロー」）。
 
-- **MS-1**: 基盤構築（`cargo workspace`・CI・依存監査ベースライン）・最小コア（HTTP/1.1・3 種拡張点）・プラグイン機構
+- **MS-1**: 基盤構築（`cargo workspace`・CI・依存監査ベースライン）・最小コア（HTTP/1.1・3 種拡張点。のちに `Interceptor` を加えて 4 種）・プラグイン機構
 - **MS-2〜MS-4**: Must 要件（性能ベンチマーク・セキュリティ・OpenAPI 自動生成ほか）
-- **MS-5〜MS-6**: Should 要件（GraphQL / tRPC・WebRTC / WebSocket プラグイン・micro-service-hub 共通配線）
-
-実装着手の最初のタスクは TASK-1.1（`cargo workspace`・CI 基盤整備）です。
+- **MS-5〜MS-6**: Should 要件（GraphQL・OpenAPI 経由の TypeScript 型生成（[`ts/`](https://github.com/Fandhe-AI/fandhe-backend/tree/main/ts)）・WebRTC / WebSocket プラグイン・micro-service-hub 共通配線）
 
 ## 開発環境の構築
 
 開発タスクは `Makefile` に集約しています。クローン後に `make setup` を実行すると
-仕様書 submodule の取得と git hooks（lefthook）の配線が完了します。
+git hooks（lefthook）の配線が完了します（lefthook が PATH に無い場合は `npx`（Node.js）で実行します）。
+仕様書 submodule は関係者だけが `make spec` で任意に取得します。
 
 ```bash
 git clone git@github.com:Fandhe-AI/fandhe-backend.git
 cd fandhe-backend
-make setup    # submodule 取得 + lefthook install（pre-commit / commit-msg フック配線）
+make setup    # lefthook install（pre-commit / commit-msg フック配線）
 
 make help     # ターゲット一覧（Make 非依存の一覧は scripts/help.sh）
 make build    # デフォルト構成のビルド
