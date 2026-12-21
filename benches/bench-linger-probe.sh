@@ -236,7 +236,7 @@ file_sha256() {
 }
 
 # 窓の条件（バイナリと計測パラメータ）を OUT_DIR/run-params.json に残し、再開時に照合する。
-# 不一致・読めない・記録の無い出力先に窓がある、のいずれかなら止めて別の OUT_DIR を求める。
+# 窓があるのに記録が不一致・読めない・無い、のいずれかなら止めて別の OUT_DIR を求める。
 # PAIRS は窓の条件ではない（腕の順はペア番号だけで決まる）ので含めず、ペアを足して再開できる。
 check_run_params() {
     local out="$1" file="${1}/run-params.json" sha want got
@@ -247,7 +247,12 @@ check_run_params() {
         --argjson dmax "${DRAIN_MAX}" --argjson dth "${DRAIN_THRESHOLD}" --argjson dfb "${DRAIN_FALLBACK_SECS}" \
         '{bin_sha256: $sha, reqs: $reqs, warmup_reqs: $warmup, drain_max: $dmax,
           drain_threshold: $dth, drain_fallback_secs: $dfb}')"
-    if [ -f "${file}" ]; then
+    local has_win=""
+    if [ -n "$(find "${out}" -name '*.win.json' -print -quit 2>/dev/null)" ]; then
+        has_win=1
+    fi
+    # 記録があっても窓が 0 件なら混ざる窓が無いので、今回の条件で書き直す
+    if [ -f "${file}" ] && [ -n "${has_win}" ]; then
         got="$(jq -S -c . "${file}" 2>/dev/null)" || got="（読めない）"
         if [ "${got}" != "${want}" ]; then
             echo "エラー: ${out} の窓は別の条件で測られています。別の OUT_DIR を指定してください" >&2
@@ -257,7 +262,7 @@ check_run_params() {
         fi
         return 0
     fi
-    if [ -n "$(find "${out}" -name '*.win.json' -print -quit 2>/dev/null)" ]; then
+    if [ -n "${has_win}" ]; then
         echo "エラー: ${out} に窓がありますが run-params.json がなく、条件を照合できません。別の OUT_DIR を指定してください" >&2
         exit 2
     fi

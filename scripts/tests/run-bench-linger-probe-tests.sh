@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。手動で実行する（CI には配線しない）。
-# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合）だけを使い、計測もネットワークも使わない。
+# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了）だけを使い、計測もネットワークも使わない。
+# run を通すケースは check_dependencies を通るので jq・oha・curl が要る（無ければ終了コード 1 で NG になる）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -133,7 +134,7 @@ check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @jso
 # 再開時の照合: run を計測の手前まで通す。ダミーの実行ファイルを LINGER_PROBE_BIN に渡し、
 # 不一致なら終了コード 2 で止まり、一致なら窓をすべて飛ばしてサーバを起動せずに 0 で終わる。
 tmp="$(mktemp -d)"
-cases="same reqs rebuilt nolog broken"
+cases="same reqs rebuilt nolog broken fresh"
 # shellcheck disable=SC2329 # trap EXIT から呼ぶ
 cleanup() {
     local c
@@ -141,8 +142,9 @@ cleanup() {
         rm -f "${tmp}/${c}/run-params.json" "${tmp}/${c}/env.json" "${tmp}/${c}/close11-1/"*.win.json
         rmdir "${tmp}/${c}/close11-1" "${tmp}/${c}" 2>/dev/null || true
     done
-    rm -f "${tmp}/bin"
-    rmdir "${tmp}" 2>/dev/null || true
+    rm -f "${tmp}/bin" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" \
+        "${tmp}/sum/a.win.json" "${tmp}/sum/b.win.json" "${tmp}/sum/summary.json"
+    rmdir "${tmp}/fakebin" "${tmp}/sum" "${tmp}" 2>/dev/null || true
 }
 trap cleanup EXIT
 printf '#!/bin/sh\nexit 0\n' >"${tmp}/bin"
@@ -189,5 +191,33 @@ check "再開: 窓はあるが記録が無い" "$(run_probe nolog)" "2:guard"
 seed_out broken 1
 echo '{' >"${tmp}/broken/run-params.json"
 check "再開: 記録が読めない" "$(run_probe broken)" "2:guard"
+
+# 記録はあるが窓が 0 件: 混ざる窓が無いので今回の条件で書き直して進む（drain 未了で窓は invalid）
+mkdir -p "${tmp}/fresh"
+echo '{"reqs": 1}' >"${tmp}/fresh/run-params.json"
+echo '{}' >"${tmp}/fresh/env.json"
+# TIME_WAIT を 1 件返す偽の netstat / ss を PATH の先頭に置き、DRAIN_MAX=0 で待ちを終わらせない
+mkdir -p "${tmp}/fakebin"
+printf '#!/bin/sh\necho "tcp4 0 0 127.0.0.1.3020 127.0.0.1.50000 TIME_WAIT"\n' >"${tmp}/fakebin/netstat"
+printf '#!/bin/sh\necho "TIME-WAIT 0 0 127.0.0.1:3020 127.0.0.1:50000"\n' >"${tmp}/fakebin/ss"
+chmod +x "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss"
+check "drain 未了: run は測らず 0" "$(run_probe fresh PATH="${tmp}/fakebin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020)" "0"
+check "drain 未了: 窓 9 件が invalid" \
+    "$(cat "${tmp}/fresh/close11-1/"*.win.json | jq -s -c '[length, (map(.valid) | unique), (map(.reason) | unique)]')" \
+    '[9,[false],["drain: TIME_WAIT 1 left after 0s"]]'
+check "drain 未了: 記録を書き直す" "$(jq -r '.reqs' "${tmp}/fresh/run-params.json")" "10"
+# スクリプト自身が書いた記録と照合する（REQS を変えると止まる）
+check "再開: 自身の記録と不一致" "$(run_probe fresh PATH="${tmp}/fakebin:${PATH}" DRAIN_MAX=0 TARGET_PORT=3020 REQS=20)" "2:guard"
+
+# summarize: exceeds_noise と inconclusive のセルが混ざると overall=exceeds_noise・終了コード 3
+mkdir -p "${tmp}/sum"
+window_rows '[100,100,100,100,100]' '[120,121,119,120,120]' '[101,99,100,102,98]' '' \
+    '[1,1,1,1,1]' '[1,1,1,1,1]' '[1,1,1,1,1]' 'a:1' >"${tmp}/sum/a.win.json"
+window_rows '[100,100,100]' '[100,100,100]' '[100,100,100]' '1:off' \
+    '[1,1,1]' '[1,1,1]' '[1,1,1]' 'b:1' >"${tmp}/sum/b.win.json"
+rc=0
+line="$(bash "${BENCH}" summarize "${tmp}/sum" 2>/dev/null | tail -n1)" || rc=$?
+check "summarize: 終了コード" "${rc}" "3"
+check "summarize: 表示" "${line%% →*}" "overall=exceeds_noise inconclusive_cells=b:1"
 
 exit "${fail}"
