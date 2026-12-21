@@ -86,15 +86,11 @@ impl CompressionConfig {
     ///
     /// `;` 以降のパラメータ（`; charset=utf-8` 等）は無視し、type/subtype
     /// 部分のみを大文字小文字無視で比較する。登録パターンが末尾 `/` の
-    /// 場合は type プレフィックス一致、それ以外は完全一致。
+    /// 場合は type プレフィックス一致、それ以外は完全一致。前後から除くのは
+    /// SP/HTAB だけ（U+00A0 等で囲んだ値は別の値として扱う）。
     #[must_use]
     pub fn matches_content_type(&self, content_type: &str) -> bool {
-        let essence = content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+        let essence = trim_ows(content_type.split(';').next().unwrap_or("")).to_ascii_lowercase();
         if essence.is_empty() {
             return false;
         }
@@ -324,6 +320,7 @@ impl CompressionConfigBuilder {
 /// - `q=0` / `q=0.0` 等ゼロの場合は明示的な拒絶として扱う
 /// - `q` 値が数値としてパースできない、または `0.0`〜`1.0` の範囲外の場合は
 ///   そのトークン自体を無視する（解釈不能は「受理しない」側に効く）
+/// - コーディング・パラメータ・`q` 値の前後から除くのは SP/HTAB だけ
 ///
 /// ```
 /// use fandhe_backend_http::request::{ParseOutcome, parse_request_head};
@@ -358,21 +355,21 @@ pub fn accepts_gzip(head: &RequestHead) -> bool {
         }
         for token in value.split(',') {
             let mut parts = token.split(';');
-            let coding = parts.next().unwrap_or("").trim();
+            let coding = trim_ows(parts.next().unwrap_or(""));
             if coding.is_empty() {
                 continue;
             }
             let mut q: f32 = 1.0;
             let mut valid = true;
             for param in parts {
-                let param = param.trim();
+                let param = trim_ows(param);
                 let Some(raw) = param
                     .strip_prefix("q=")
                     .or_else(|| param.strip_prefix("Q="))
                 else {
                     continue;
                 };
-                match raw.trim().parse::<f32>() {
+                match trim_ows(raw).parse::<f32>() {
                     Ok(v) if (0.0..=1.0).contains(&v) => q = v,
                     _ => valid = false,
                 }
@@ -735,6 +732,13 @@ pub fn begin_streaming_compression(
 
     let response = weaken_etag(try_add_header(response, "Content-Encoding", "gzip"));
     (response, Some(StreamingGzipEncoder::new()))
+}
+
+/// 前後の SP/HTAB だけを除く（RFC 9110 5.6.3 の OWS）。
+///
+/// `str::trim()` は Unicode の空白や CR/LF/VT/FF も除くため使わない。
+fn trim_ows(s: &str) -> &str {
+    s.trim_matches(|c: char| c == ' ' || c == '\t')
 }
 
 #[cfg(test)]
@@ -1432,5 +1436,34 @@ mod tests {
         let out = try_add_vary(out, "A, B");
         assert_eq!(out, expected);
         assert_eq!(out.body.as_ptr(), ptr);
+    }
+
+    fn gzip_accepted(accept_encoding: &[u8]) -> bool {
+        let mut buf = b"GET / HTTP/1.1\r\nHost: h\r\nAccept-Encoding: ".to_vec();
+        buf.extend_from_slice(accept_encoding);
+        buf.extend_from_slice(b"\r\n\r\n");
+        accepts_gzip(&head_from(&buf))
+    }
+
+    #[test]
+    fn matches_content_type_trims_only_sp_and_htab() {
+        let config = CompressionConfig::builder().build();
+        assert!(config.matches_content_type("\ttext/html ; charset=utf-8"));
+        assert!(!config.matches_content_type("\u{00A0}text/html"));
+        assert!(!config.matches_content_type("application/json\u{3000}; charset=utf-8"));
+    }
+
+    #[test]
+    fn accepts_gzip_trims_only_sp_and_htab() {
+        // coding: U+3000 / U+00A0 で囲んだ値は gzip と認めない
+        assert!(gzip_accepted(b"deflate,\t gzip"));
+        assert!(!gzip_accepted(b"deflate,\xE3\x80\x80gzip"));
+        assert!(!gzip_accepted(b"deflate,\xC2\xA0gzip"));
+        // パラメータ: U+00A0 付きは `q=` と認めず読み飛ばす（q は既定の 1.0）
+        assert!(!gzip_accepted(b"gzip;\tq=0"));
+        assert!(gzip_accepted(b"gzip;\xC2\xA0q=0"));
+        // q 値: 末尾の U+00A0 は数値として解釈できずトークンごと無視
+        assert!(gzip_accepted(b"gzip;q=1\t, br"));
+        assert!(!gzip_accepted(b"gzip;q=1\xC2\xA0"));
     }
 }

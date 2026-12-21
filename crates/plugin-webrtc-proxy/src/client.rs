@@ -149,6 +149,7 @@ async fn read_response_body(
 /// [`ProxyError::UpstreamProtocol`] として拒否する。重複禁止は
 /// `fandhe_backend_http::request` の意味検証方針（重複 `Content-Length` 拒否）と同じ考え方
 /// で request smuggling 類似の曖昧さを排除するため。
+/// ヘッダ名と値の前後から除くのは SP/HTAB だけ（`str::trim` より狭い）。
 fn parse_response_head(head: &[u8]) -> Result<(u16, usize), ProxyError> {
     let text = std::str::from_utf8(head).map_err(|_| ProxyError::UpstreamProtocol)?;
     let mut lines = text.split("\r\n");
@@ -171,12 +172,11 @@ fn parse_response_head(head: &[u8]) -> Result<(u16, usize), ProxyError> {
             continue;
         }
         let (name, value) = line.split_once(':').ok_or(ProxyError::UpstreamProtocol)?;
-        if name.trim().eq_ignore_ascii_case("content-length") {
+        if trim_ows(name).eq_ignore_ascii_case("content-length") {
             if content_length.is_some() {
                 return Err(ProxyError::UpstreamProtocol);
             }
-            let parsed: usize = value
-                .trim()
+            let parsed: usize = trim_ows(value)
                 .parse()
                 .map_err(|_| ProxyError::UpstreamProtocol)?;
             content_length = Some(parsed);
@@ -199,6 +199,13 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+/// 前後の SP/HTAB だけを除く（RFC 9110 5.6.3 の OWS）。
+///
+/// `str::trim()` は Unicode の空白や CR/LF/VT/FF も除くため使わない。
+fn trim_ows(s: &str) -> &str {
+    s.trim_matches(|c: char| c == ' ' || c == '\t')
 }
 
 #[cfg(test)]
@@ -356,5 +363,30 @@ mod tests {
             result,
             Err(ProxyError::UpstreamProtocol) | Err(ProxyError::Io)
         ));
+    }
+
+    #[test]
+    fn parse_response_head_trims_only_sp_and_htab() {
+        let parse = |line: &[u8]| {
+            let mut head = b"HTTP/1.1 200 OK\r\n".to_vec();
+            head.extend_from_slice(line);
+            head.extend_from_slice(b"\r\n\r\n");
+            parse_response_head(&head)
+        };
+        assert_eq!(parse(b"Content-Length:\t3 ").unwrap(), (200, 3));
+        assert_eq!(parse(b"Content-Length\t: 3").unwrap(), (200, 3));
+        for bad in [
+            &b"Content-Length\xC2\xA0: 3"[..],
+            b"Content-Length: \xC2\xA03",
+            b"Content-Length: 3\xE3\x80\x80",
+            b"Content-Length: 3\x0C",
+        ] {
+            assert!(matches!(parse(bad), Err(ProxyError::UpstreamProtocol)));
+        }
+        // 名前が一致しない行は別ヘッダとして無視する（重複扱いにしない）
+        assert_eq!(
+            parse(b"Content-Length: 4\r\nContent-Length\xC2\xA0: 5").unwrap(),
+            (200, 4)
+        );
     }
 }

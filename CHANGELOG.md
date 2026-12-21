@@ -53,6 +53,9 @@
   上限は `bind` で `u32::MAX`（32-bit では `Semaphore::MAX_PERMITS`）に切り詰めます。
 - `fandhe-backend-core`: `max_connections` が `u32::MAX` を超えると graceful shutdown の grace が効かず戻らないことがあったのを直しました（#1419）。
 - `fandhe-backend-plugin-openapi`: `embed.rs` の doc にあった `serde_json` 依存の説明を実際（通常依存）に合わせました。doc だけで動作の変化はありません（#1418）。
+- `fandhe-backend-plugin-compression`・`fandhe-backend-plugin-websocket`・`fandhe-backend-plugin-webrtc-proxy`: `Accept-Encoding`（と圧縮対象の `Content-Type` の判定）・`Connection` のトークン・上流応答のヘッダ名と `Content-Length` の値の前後から取り除くのを、空白とタブだけにしました（#1452、RFC 9110 5.6.3）。
+  U+00A0 などで囲んだ値は別の値として扱います。上流応答の `Content-Length` の値の前後に空白とタブ以外の文字（FF・単独の CR など）があると `ProxyError::UpstreamProtocol` になります。
+  `Accept-Encoding: gzip;<U+00A0>q=0` は `q` と認めず読み飛ばすので、q=1.0 として扱います。
 
 ## [0.7.3] - 2026-12-21
 
