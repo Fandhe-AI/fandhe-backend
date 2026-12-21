@@ -337,6 +337,71 @@ pub trait Handler: Send + Sync {
         None
     }
 
+    /// [`Self::handle_streaming`] に診断シンクを添えて呼ぶ入口。コアはストリーミングの判定にこちらを呼ぶ。
+    ///
+    /// 既定は `diagnostics` を使わず [`Self::handle_streaming`] へ委譲する。`Router` は、登録の誤りで
+    /// 応答を 500 にするとき [`crate::DiagnosticEvent::StreamingPayloadMismatch`] を `diagnostics` へ
+    /// 報告する。`Router` を包む独自のハンドラは、本メソッドも内側へ委譲すると報告が届く
+    /// （委譲しなくても応答は変わらない）。`diagnostics` は [`Server::diagnostics`] で登録したシンク。
+    ///
+    /// ```
+    /// use fandhe_backend_core::{DiagnosticEvent, Diagnostics, Handler, StreamingResponse};
+    /// use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
+    /// use fandhe_backend_routes::{HandlerFuture, Router};
+    ///
+    /// /// `Router` を包むハンドラ。ストリーミングの判定と診断は内側へ任せる。
+    /// struct Wrapped(Router);
+    ///
+    /// impl Handler for Wrapped {
+    ///     fn handle(&self, head: &RequestHead, body: &[u8]) -> HandlerFuture {
+    ///         self.0.handle(head, body)
+    ///     }
+    ///
+    ///     fn handle_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingResponse> {
+    ///         self.0.handle_streaming(head, body)
+    ///     }
+    ///
+    ///     fn handle_streaming_with_diagnostics(
+    ///         &self,
+    ///         head: &RequestHead,
+    ///         body: &[u8],
+    ///         diagnostics: &dyn Diagnostics,
+    ///     ) -> Option<StreamingResponse> {
+    ///         self.0.handle_streaming_with_diagnostics(head, body, diagnostics)
+    ///     }
+    /// }
+    ///
+    /// // 低水準 API に `StreamingResponse` 以外を返すハンドラを登録した誤り。
+    /// let wrapped = Wrapped(Router::new().route_streaming_erased(
+    ///     "GET",
+    ///     "/events",
+    ///     Box::new(|_h, _p, _b| Box::new(42u32)),
+    /// ));
+    /// let ParseOutcome::Complete { head, .. } =
+    ///     parse_request_head(b"GET /events HTTP/1.1\r\nHost: h\r\n\r\n").unwrap()
+    /// else {
+    ///     unreachable!()
+    /// };
+    /// let reported = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    /// let counter = std::sync::Arc::clone(&reported);
+    /// let sink = move |event: &DiagnosticEvent<'_>| {
+    ///     if matches!(event, DiagnosticEvent::StreamingPayloadMismatch) {
+    ///         counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ///     }
+    /// };
+    /// assert!(wrapped.handle_streaming_with_diagnostics(&head, b"", &sink).is_none());
+    /// assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 1);
+    /// ```
+    fn handle_streaming_with_diagnostics(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        diagnostics: &dyn crate::diagnostics::Diagnostics,
+    ) -> Option<crate::streaming::StreamingResponse> {
+        let _ = diagnostics;
+        self.handle_streaming(head, body)
+    }
+
     /// 認証ゲートが CORS プリフライトとして認証を免除した要求に応答する opt-in の受け口。
     ///
     /// 免除された要求（[`CorsPreflight`] 付き）は**認証されていない**。コアはそれを
@@ -392,11 +457,34 @@ impl Handler for fandhe_backend_routes::Router {
     /// [`RouterStreamingExt`] で登録したストリーミングルートに一致する要求だけ `Some` を返す。
     /// 他は `None` で、通常の [`Self::handle`]（`dispatch`）に任せる。
     fn handle_streaming(&self, head: &RequestHead, body: &[u8]) -> Option<StreamingResponse> {
-        // 型が違う（低水準 API に別の型を登録した）ときは `None` にし、`dispatch` の 500 に任せる。
-        self.dispatch_streaming(head, body)?
+        self.handle_streaming_with_diagnostics(
+            head,
+            body,
+            &|_: &crate::diagnostics::DiagnosticEvent<'_>| {},
+        )
+    }
+
+    /// 型が違う（低水準 API に別の型を登録した）ときは診断へ 1 件報告して `None` を返し、
+    /// `dispatch` の 500 に任せる。
+    fn handle_streaming_with_diagnostics(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        diagnostics: &dyn crate::diagnostics::Diagnostics,
+    ) -> Option<StreamingResponse> {
+        match self
+            .dispatch_streaming(head, body)?
             .downcast::<StreamingResponse>()
-            .ok()
-            .map(|boxed| *boxed)
+        {
+            Ok(boxed) => Some(*boxed),
+            Err(_) => {
+                crate::diagnostics::emit(
+                    diagnostics,
+                    crate::diagnostics::DiagnosticEvent::StreamingPayloadMismatch,
+                );
+                None
+            }
+        }
     }
 
     /// 印のある要求を `dispatch` が `options_fallback` だけへ渡す。印のない要求は受けない。
@@ -424,7 +512,8 @@ mod sealed {
 /// `tokio::spawn` して担わせる。
 ///
 /// `Router` を `Server::handler` へ直接登録すると `handle_streaming` が働く。`Router` を包む
-/// 独自のハンドラは `handle_streaming` も内側へ委譲すること（しないと 500 になる）。
+/// 独自のハンドラは `handle_streaming` も内側へ委譲すること（しないと 500 になる）。登録の誤りを
+/// 診断で受け取るには `handle_streaming_with_diagnostics` も委譲する（[`Handler`] の同名メソッドを参照）。
 ///
 /// 後からメソッドを足しても互換を保てるよう sealed にしている。
 ///
@@ -3094,7 +3183,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
         if intercepted.is_none()
             && !preflight_exempt
             && let Some(handler) = &server.handler
-            && let Some(streaming) = handler.handle_streaming(&request.head, &request.body)
+            && let Some(streaming) = handler.handle_streaming_with_diagnostics(
+                &request.head,
+                &request.body,
+                &*server.diagnostics,
+            )
         {
             let keep_alive_after = write_streaming_response(
                 DeadlineWriter::new(

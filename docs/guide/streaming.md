@@ -51,6 +51,9 @@ let router = Router::new()
 
 `Router` を包む独自のハンドラは、`handle` だけでなく `handle_streaming` も内側の `Router` へ委譲する。
 委譲しないと、ストリーミングルートに当たった要求は `Router::dispatch` が 500 にする（通常の応答として完了させない）。
+低水準 API（`Router::route_streaming_erased` など）に `StreamingResponse` 以外を返すハンドラを登録した誤りは、
+要求ごとに空の 500 と診断 `DiagnosticEvent::StreamingPayloadMismatch` になる。包むハンドラでこの診断を受け取るには、
+`handle_streaming_with_diagnostics` も内側へ委譲する。
 
 ### 独自 `Handler` で使う場合
 

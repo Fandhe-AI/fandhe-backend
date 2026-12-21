@@ -746,7 +746,8 @@ impl Router {
     /// 通常は `fandhe_backend_core::RouterStreamingExt::route_streaming` を使う（`StreamingResponse` を
     /// 型安全に返せる）。本メソッドは core が `Box<StreamingResponse>` を [`StreamingPayload`] として
     /// 渡すための入口で、他の型を登録しても core の `handle_streaming` は `None` を返し、
-    /// 通常の `dispatch` が 500 にする（fail-closed）。
+    /// 通常の `dispatch` が 500 にする（fail-closed）。core は要求ごとに診断
+    /// `DiagnosticEvent::StreamingPayloadMismatch` を報告する。
     ///
     /// 通常のルートと同じ表に入るので、優先順位・405 の `Allow`・`HEAD` の `GET` 委譲・`merge` の
     /// 重複検出・再登録の後勝ちは [`Router::route`] と同じ。debug ビルドの path 警告も同じ。

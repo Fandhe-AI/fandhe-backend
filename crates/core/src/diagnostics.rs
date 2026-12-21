@@ -4,7 +4,7 @@
 //! # 契約
 //!
 //! [`Diagnostics::report`] は同期 API で、accept ループ・rebind の drain タスク・接続タスク
-//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus` のみ）上で呼ばれる。
+//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus`・`StreamingPayloadMismatch` のみ）上で呼ばれる。
 //! 利用者が登録するシンクは、ブロッキング I/O を行わず（必要なら非同期チャネルへ送り、I/O は
 //! 別タスクで行う）、panic しない（`panic = "abort"` では [`std::panic::catch_unwind`] で捕捉できない）。
 //!
@@ -13,13 +13,14 @@
 //! [`StderrDiagnostics`] は従来の出力との互換を優先し、同期 `eprintln!` を使う。
 //! [`DiagnosticEvent`] は正しい実装では低頻度のエラー・シャットダウン経路でしか起きない。ただし
 //! `NonFinalResponseStatus` は、ハンドラ等が誤って 200〜999 以外を返す間、その応答ごとに起きる。
+//! `StreamingPayloadMismatch` は、ストリーミングルートの登録を誤っている間、そのルートへの要求ごとに起きる。
 //!
 //! - 前提: stderr が端末・ファイル、または受信側が生きているパイプであること
 //! - 影響: stderr が詰まると `AcceptFailed` は accept 再試行、`TcpNodelayFailed` は該当接続が
 //!   遅延する。grace 超過 2 種は強制クローズ確定後に通知するため完了は妨げられないが、
 //!   通知は届かないことがある（`ShutdownGraceExceeded` は通知を最大 200ms しか待たない）。
-//!   `NonFinalResponseStatus` は接続タスク上で通知するため、該当接続と、同じ worker スレッドの
-//!   他の接続が遅延する
+//!   `NonFinalResponseStatus`・`StreamingPayloadMismatch` は接続タスク上で通知するため、該当接続と、
+//!   同じ worker スレッドの他の接続が遅延する
 //! - 緩和策: 許容できなければ有界チャネルへ `try_send` する非ブロッキングシンクを登録する
 //!
 //! [`DiagnosticEvent`] の [`Display`][fmt::Display] 本文には接頭辞を含めない（付けるのは既定シンクのみ）。
@@ -81,7 +82,7 @@ pub trait Diagnostics: Send + Sync + 'static {
 
 /// [`Diagnostics::report`] が受け取る診断イベント。
 ///
-/// 基本の 5 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
+/// 基本の 6 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
 /// `unstable-per-core` の 3 種は acceptor（`PerCoreServer::run_until`）が出す。
 /// 将来イベントを追加しても breaking change にしないため `#[non_exhaustive]`
 /// とする。
@@ -127,6 +128,15 @@ pub enum DiagnosticEvent<'a> {
         /// 変える前のステータス。
         status: u16,
     },
+    /// `Router` のストリーミングルートのハンドラが [`crate::StreamingResponse`] 以外の型を返したため、
+    /// 応答を空の 500 にする。
+    ///
+    /// 低水準 API `Router::route_streaming_erased` / `route_param_streaming_erased` へ別の型を
+    /// 返すハンドラを登録した誤りを示す（`RouterStreamingExt` で登録したルートでは起きない）。
+    /// 該当ルートへの要求ごとに 1 件、接続タスク上で応答の送信前に通知する。path・ヘッダ・返した型は
+    /// 運ばない。`Router` を包む独自のハンドラが [`crate::Handler::handle_streaming_with_diagnostics`]
+    /// を内側へ委譲しないときは通知されない（応答は同じく 500）。
+    StreamingPayloadMismatch,
     /// `unstable-per-core` の起動時に決まったワーカ数とその根拠（`PerCoreServer::run_until`）。
     ///
     /// 運搬するのは数値だけで、cgroup のパス・peer 等は含めない。
@@ -190,6 +200,12 @@ impl fmt::Display for DiagnosticEvent<'_> {
                 write!(
                     f,
                     "最終応答に使えないステータス {status} が返されたため 500 に変えました"
+                )
+            }
+            DiagnosticEvent::StreamingPayloadMismatch => {
+                write!(
+                    f,
+                    "ストリーミングルートのハンドラが StreamingResponse 以外の型を返したため 500 を返します"
                 )
             }
             #[cfg(feature = "unstable-per-core")]
@@ -331,6 +347,19 @@ mod tests {
         assert_eq!(
             event.to_string(),
             "最終応答に使えないステータス 101 が返されたため 500 に変えました"
+        );
+    }
+
+    #[test]
+    fn streaming_payload_mismatch_display_carries_no_request_data() {
+        let event = DiagnosticEvent::StreamingPayloadMismatch;
+        assert_eq!(
+            event.to_string(),
+            "ストリーミングルートのハンドラが StreamingResponse 以外の型を返したため 500 を返します"
+        );
+        assert_eq!(
+            StderrDiagnostics::format_line(&event),
+            "fandhe_backend_core::server: ストリーミングルートのハンドラが StreamingResponse 以外の型を返したため 500 を返します"
         );
     }
 

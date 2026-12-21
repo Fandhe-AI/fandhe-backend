@@ -1,11 +1,11 @@
 //! `RouterStreamingExt` で登録したストリーミングルートを、`Router` を `Server::handler` へ
 //! 直接登録した状態で `handle_connection` 経由で確かめる統合テスト。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fandhe_backend_core::{
-    Handler, RouterStreamingExt, Server, StreamingResponse, handle_connection,
+    DiagnosticEvent, Handler, RouterStreamingExt, Server, StreamingResponse, handle_connection,
 };
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
@@ -202,4 +202,68 @@ async fn wrapper_without_handle_streaming_delegation_returns_500() {
     assert!(!headers.contains("Content-Type"), "{out}");
     assert_eq!(body, "", "{out}");
     assert!(!out.contains("one"), "{out}");
+}
+
+/// 診断イベントを `Debug` 表記で記録するシンクを付けて接続する。
+fn connect_recording(handler: impl Handler + 'static) -> (DuplexStream, Arc<Mutex<Vec<String>>>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&events);
+    let (client, stream) = tokio::io::duplex(8192);
+    let server = Server::new()
+        .handler(handler)
+        .linger_timeout(Duration::ZERO)
+        .diagnostics(move |event: &DiagnosticEvent<'_>| {
+            sink_events.lock().unwrap().push(format!("{event:?}"));
+        });
+    tokio::spawn(async move { handle_connection(&Arc::new(server), stream).await });
+    (client, events)
+}
+
+/// 低水準 API に `StreamingResponse` 以外を返すハンドラを登録した `Router`。
+fn mismatched_router() -> Router {
+    Router::new()
+        .route_streaming_erased("GET", "/wrong", Box::new(|_h, _p, _b| Box::new(42u32)))
+        .route_param_streaming_erased(
+            "GET",
+            "/wrong/{id}",
+            Box::new(|_h, _p, _b| Box::new("x".to_owned())),
+        )
+        .expect("pattern")
+        .route_streaming("GET", "/events", |_h, _b| {
+            streaming(vec![b"one".to_vec(), b"two".to_vec()])
+        })
+}
+
+/// 型違いの登録は空の 500 になり、要求ごとに `StreamingPayloadMismatch` がちょうど 1 件届く。
+#[tokio::test]
+async fn mismatched_streaming_payload_returns_500_and_reports_once() {
+    for target in ["/wrong", "/wrong/7"] {
+        let (mut c, events) = connect_recording(mismatched_router());
+        let out = exchange(&mut c, &format!("GET {target} HTTP/1.1\r\n{CLOSE}")).await;
+        let (line, headers, body) = split(&out);
+        assert_eq!(line, "HTTP/1.1 500 Internal Server Error", "{out}");
+        assert!(headers.contains("Content-Length: 0"), "{out}");
+        assert!(!headers.contains("Transfer-Encoding"), "{out}");
+        assert!(!headers.contains("Content-Type"), "{out}");
+        assert_eq!(body, "", "{out}");
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["StreamingPayloadMismatch".to_owned()],
+            "{target}"
+        );
+    }
+}
+
+/// 正しい型のストリーミングルートでは診断は 1 件も届かない。
+#[tokio::test]
+async fn matched_streaming_payload_reports_nothing() {
+    let (mut c, events) = connect_recording(mismatched_router());
+    let out = exchange(&mut c, &format!("GET /events HTTP/1.1\r\n{CLOSE}")).await;
+    assert_streaming(
+        &out,
+        "HTTP/1.1 200 OK",
+        "text/plain",
+        "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
+    );
+    assert!(events.lock().unwrap().is_empty(), "{out}");
 }

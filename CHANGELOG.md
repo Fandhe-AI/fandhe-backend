@@ -15,6 +15,8 @@
   自作の `Handler` で `Router` を包まずに、静的パスと `{name}`・末尾 `{*name}` のパスへ登録できます。優先順位・405 の `Allow`・`HEAD` の `GET` への委譲・`merge` の重複検出は通常のルートと同じです。
 - `fandhe-backend-routes`: ストリーミングルートの低水準 API `Router::route_streaming_erased` / `route_param_streaming_erased` / `dispatch_streaming` と、型 `StreamingPayload` / `StreamingRouteHandler` を追加しました（#1427）。
   routes は tokio に依存できないため戻り値を型消去しています。通常は core の `RouterStreamingExt` を使ってください。
+- `fandhe-backend-core`: 診断イベント `DiagnosticEvent::StreamingPayloadMismatch` と、診断シンクを添えてストリーミングを判定する `Handler::handle_streaming_with_diagnostics`（既定は `handle_streaming` へ委譲）を追加しました（#1427）。
+  低水準 API に `StreamingResponse` 以外を返すハンドラを登録した `Router` は、その要求ごとに空の 500 を返し、このイベントを 1 件報告します。`Router` を包む独自の `Handler` は、報告を受け取るなら本メソッドも内側へ委譲してください。
 - `fandhe-backend-routes`: 静的ルートの登録で path の誤りを `Result` で受け取る `Router::try_route` / `try_route_async` と、そのエラー型 `RoutePathError` を追加しました（#1428）。
   先頭が `/` でない（asterisk-form の `*` を除く）・`{` `}` を含む（`route_param` を使うべきもの）・`?` `#` を含む（到達できない）path を拒否します。
 - `fandhe-backend-http`: `Expect: 100-continue` を判定する `connection::expects_continue` と、中間応答の固定バイト列 `connection::CONTINUE_RESPONSE` を追加しました（#1417）。

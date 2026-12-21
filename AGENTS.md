@@ -196,7 +196,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
 `Content-Length` 応答を維持する（後方互換）。
 
 - `Router` には `RouterStreamingExt::route_streaming` / `route_param_streaming` でストリーミングルートを
-  登録できる（`Router` を包む独自 `Handler` は `handle_streaming` も内側へ委譲する）。
+  登録できる（`Router` を包む独自 `Handler` は `handle_streaming` と `handle_streaming_with_diagnostics` も内側へ委譲する）。
 - producer 側の典型パターンは `StreamingResponse::channel` で得た `BodyWriter` を
   `tokio::spawn` した非同期タスクへ move し、`send` / `finish` を呼ぶこと
   （`Handler::handle_streaming` の doc test を参照）。`BodyWriter::send` は
@@ -261,7 +261,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   変えない点で拡張点とは性質が異なる。`scripts/accept/
   core-deps-unsafe-audit.sh` 基準 E（3 拡張点 trait 名の grep）はこの区別を
   前提に `Diagnostics` を対象外とする。`Diagnostics::report` は accept ループ・
-  drain タスク・接続タスク（WebSocket の専用タスクを含む。`NonFinalResponseStatus` のみ。実装が誤っている間は応答ごと）から**同期的に**呼ばれる契約のため、実装は
+  drain タスク・接続タスク（WebSocket の専用タスクを含む。`NonFinalResponseStatus`・`StreamingPayloadMismatch` のみ。実装・登録が誤っている間は応答ごと）から**同期的に**呼ばれる契約のため、実装は
   `Middleware`（[coding-rust.md](.claude/rules/coding-rust.md) 並行性節）と
   同様にブロッキング I/O・panic を行ってはならない（重い処理はチャネル送信等で
   別タスクへ逃がす）。設計判断・根拠は `docs/design/diagnostics-sink.md` を参照
