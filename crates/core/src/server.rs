@@ -72,7 +72,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use fandhe_backend_http::body::BodyError;
 use fandhe_backend_http::buffer::RecvBuffer;
 use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
-use fandhe_backend_http::connection::{RequestError, read_request_with_limit, should_keep_alive};
+use fandhe_backend_http::connection::{RequestError, read_request_with_limits, should_keep_alive};
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
@@ -431,10 +431,12 @@ pub struct Server {
     max_requests_per_connection: usize,
     /// body として許容する最大バイト数（既定
     /// `fandhe_backend_http::body::MAX_BODY_BYTES`、イシュー #311）。
-    /// `handle_connection_with_permit` がこの値を `read_request_with_limit`
+    /// `handle_connection_with_permit` がこの値を `read_request_with_limits`
     /// （`fandhe_backend_http::connection`）へ渡し、固定長・chunked 両経路の
     /// 413 判定に使う。
     max_body_bytes: u64,
+    /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
+    max_chunk_count: u64,
     read_timeout: Duration,
     linger_timeout: Duration,
     linger_max_bytes: usize,
@@ -569,6 +571,8 @@ pub struct ServerLimits {
     pub max_requests_per_connection: usize,
     /// body として許容する最大バイト数。
     pub max_body_bytes: u64,
+    /// chunked の本文のチャンク数の上限（[`Server::max_chunk_count`]）。
+    pub max_chunk_count: u64,
     /// 読み取りタイムアウト。
     pub read_timeout: Duration,
     /// エラー応答の後に残りの入力を読み捨てる時間の上限（[`Server::linger_timeout`]）。
@@ -601,6 +605,7 @@ impl Default for Server {
             max_connection_lifetime: DEFAULT_MAX_CONNECTION_LIFETIME,
             max_requests_per_connection: DEFAULT_MAX_REQUESTS_PER_CONNECTION,
             max_body_bytes: fandhe_backend_http::body::MAX_BODY_BYTES,
+            max_chunk_count: fandhe_backend_http::chunked::MAX_CHUNK_COUNT,
             read_timeout: DEFAULT_READ_TIMEOUT,
             linger_timeout: DEFAULT_LINGER_TIMEOUT,
             linger_max_bytes: DEFAULT_LINGER_MAX_BYTES,
@@ -645,6 +650,7 @@ impl Server {
             max_connection_lifetime: self.max_connection_lifetime,
             max_requests_per_connection: self.max_requests_per_connection,
             max_body_bytes: self.max_body_bytes,
+            max_chunk_count: self.max_chunk_count,
             read_timeout: self.read_timeout,
             linger_timeout: self.linger_timeout,
             linger_max_bytes: self.linger_max_bytes,
@@ -725,7 +731,7 @@ impl Server {
     /// body として許容する最大バイト数の上限を設定する
     /// （既定 `fandhe_backend_http::body::MAX_BODY_BYTES` = 1 MiB）。
     ///
-    /// [`handle_connection`] はこの値を `read_request_with_limit`（`fandhe_backend_http::connection`）へ渡し、
+    /// [`handle_connection`] はこの値を `read_request_with_limits`（`fandhe_backend_http::connection`）へ渡し、
     /// `Content-Length` 固定長 body・chunked の復号後総量の双方に適用する。上限を超えたリクエストは
     /// `413 Payload Too Large` を返す（body なしで拒否、内部の上限値はレスポンスへ含めない）。
     ///
@@ -746,6 +752,26 @@ impl Server {
     #[must_use]
     pub fn max_body_bytes(mut self, max: usize) -> Self {
         self.max_body_bytes = max as u64;
+        self
+    }
+
+    /// chunked の本文で受け取るチャンク数の上限を設定する
+    /// （既定 `fandhe_backend_http::chunked::MAX_CHUNK_COUNT` = 16,384、終端のチャンクは数えない）。
+    ///
+    /// [`Server::max_body_bytes`] を変えても、この上限は変わらない。超えた要求は `400 Bad Request` で拒否する。
+    /// - `0` を指定すると、chunk-data を含む chunked の本文を一律に拒否する（[`Server::max_body_bytes`] の `0` と同じく、
+    ///   値をそのまま使う）
+    /// - 上げても本文 1 バイトあたりの処理量は増えない（`docs/design/chunked-limits.md`）
+    ///
+    /// ```
+    /// use fandhe_backend_core::Server;
+    ///
+    /// let server = Server::new().max_body_bytes(64 * 1024 * 1024).max_chunk_count(1024 * 1024);
+    /// assert_eq!(server.limits().max_chunk_count, 1024 * 1024);
+    /// ```
+    #[must_use]
+    pub fn max_chunk_count(mut self, max: usize) -> Self {
+        self.max_chunk_count = max as u64;
         self
     }
 
@@ -2403,10 +2429,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 完了後すぐ drop させる（借用がループ本体の後続処理
             // （応答の書き込み等、`stream` の再借用）まで残ると借用エラーに
             // なるため）。
-            let mut read_fut = std::pin::pin!(read_request_with_limit(
+            let mut read_fut = std::pin::pin!(read_request_with_limits(
                 &mut stream,
                 &mut buf,
-                server.max_body_bytes
+                server.max_body_bytes,
+                server.max_chunk_count
             ));
             std::future::poll_fn(|cx| {
                 if let Poll::Ready(result) = read_fut.as_mut().poll(cx) {
@@ -4039,7 +4066,7 @@ GET /c HTTP/1.1\r\n\r\n",
     #[tokio::test]
     async fn slow_client_partial_send_times_out_mid_read() {
         // deadline 方式（イシュー #585）の回帰テスト: リクエストの先頭バイトだけ
-        // 送って停止するクライアントに対しても、`read_request_with_limit` が
+        // 送って停止するクライアントに対しても、`read_request_with_limits` が
         // Pending のまま `read_timeout` 経過時点で確実にタイムアウトし応答なし
         // クローズされることを確認する（`poll_fn` が read を必ず先に
         // ポーリングし、Pending の間だけ `sleep` 側をポーリングする構造の

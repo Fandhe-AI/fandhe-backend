@@ -40,10 +40,10 @@ fn render(l: &ServerLimits) -> String {
         ),
         ("max_header_bytes", request::MAX_HEADER_BYTES.to_string()),
         ("max_header_count", request::MAX_HEADER_COUNT.to_string()),
-        ("max_chunk_count", chunked::MAX_CHUNK_COUNT.to_string()),
+        ("max_chunk_count", l.max_chunk_count.to_string()),
         (
-            "max_chunk_count_at_64_mib_body",
-            chunked::max_chunk_count(64 * 1024 * 1024).to_string(),
+            "http_default_max_chunk_count",
+            chunked::MAX_CHUNK_COUNT.to_string(),
         ),
         (
             "max_chunk_line_bytes",

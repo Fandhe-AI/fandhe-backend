@@ -13,7 +13,9 @@
 
 - `fandhe-backend-http`: 要求の版に合わせて `Connection` を決める `Response::serialize_into_for_version` を追加しました（#1408）。
 - `fandhe-backend-http`: 本文を送らない応答（1xx・204・205・304）を判定する `Response::omits_content` を追加しました（#1408）。
-- `fandhe-backend-http`: 本文の上限からチャンク数の上限を求める `chunked::max_chunk_count` を追加しました（#1407）。
+- `fandhe-backend-http`・`fandhe-backend-core`: chunked の本文のチャンク数の上限を設定する `Server::max_chunk_count`・
+  `ChunkedDecoder::max_chunk_count`・`connection::read_request_with_limits` と、`ServerLimits::max_chunk_count` を追加しました（#1407）。
+  既定は 16,384 で、`Server::max_body_bytes` を変えても変わりません。
 - `fandhe-backend-http`: `with_header` で追加した同名ヘッダをすべて取り除き、値を返す `Response::take_headers(name)` を追加しました（#1409）。
 
 ### Fixed
@@ -23,9 +25,8 @@
   IPv6 のゾーン ID は受け付けません。`Host` がない要求の扱いは変わりません。
 - `fandhe-backend-http`: `Transfer-Encoding`・`Connection`・`Content-Type`（フォームの判定）の前後から取り除くのを、空白とタブだけにしました
   （#1406、RFC 9110 5.6.3）。
-- `fandhe-backend-http`: チャンク本文のチャンク数の上限を、固定の 16,384 から `max(16384, max_body_bytes / 64)` に変え、終端のチャンクを
-  数えないようにしました（#1407）。`Server::max_body_bytes` を上げると、細かく分かれた本文も受け取れます。既定の `max_body_bytes`（1 MiB）
-  での上限は 16,384 のままです。`ChunkedError::TooManyChunks` の `Display` は `chunk count exceeds the limit` に変わります。
+- `fandhe-backend-http`: チャンク本文のチャンク数の上限で、終端のチャンクを数えないようにしました（#1407）。
+  `ChunkedError::TooManyChunks` の `Display` は `chunk count exceeds the limit` に変わります。
 - `fandhe-backend-http`: チャンク拡張にタブ以外の制御文字（単独の CR・NUL など）がある要求を 400 にしました（#1407、RFC 9112 7.1.1）。
 - `fandhe-backend-http`・`fandhe-backend-core`: HTTP/1.0 の要求で接続を維持するとき、応答に `Connection: keep-alive` を付けるようにしました
   （#1408、RFC 9112 9.3）。HTTP/1.1 の応答は変わりません。

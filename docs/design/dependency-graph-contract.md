@@ -1047,7 +1047,7 @@ RFC に合わせ、差分 fuzz の許可リストとシードを追随させた�
    差分 fuzz の対象・許可リスト・シードは、パーサの受け付ける形が変わると同じ PR で直さないと CI が落ちる。
    fuzz の対象とシードは独立 workspace の中にあり、分類 A〜D の glob に含まれない
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。公開 API の追加は
-   `Response::serialize_into_for_version`・`Response::omits_content`・`chunked::max_chunk_count` だけ。
+   `Response::serialize_into_for_version`・`Response::omits_content`・チャンク数の上限の設定（`Server::max_chunk_count` など）だけ。
    チャンク数の上限の根拠は `docs/design/chunked-limits.md`
 
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由

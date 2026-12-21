@@ -2,14 +2,13 @@
 # 値を変える場合は本ファイルを更新し、変更理由を PR 本文に書いてレビューを受けること。
 # 時間は _ms（ミリ秒）、サイズは bytes。キー名の辞書順。
 http_default_max_body_bytes = 1048576
+http_default_max_chunk_count = 16384
 keep_alive = true
 linger_max_bytes = 16777216
 linger_timeout_ms = 2000
 listen_backlog = 1024
 max_body_bytes = 1048576
 max_chunk_count = 16384
-# max(max_chunk_count, max_body_bytes / 64)。docs/design/chunked-limits.md を参照
-max_chunk_count_at_64_mib_body = 1048576
 max_chunk_line_bytes = 256
 max_connection_lifetime_ms = 300000
 max_connections = 10000

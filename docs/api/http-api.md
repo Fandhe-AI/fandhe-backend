@@ -163,6 +163,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | API | 種別 | 概要 |
 |-----|------|------|
 | `ChunkedDecoder::new()` / `with_max_body_bytes(max)` | fn | sans-IO インクリメンタルデコーダ（状態機械）を構築 |
+| `ChunkedDecoder::max_chunk_count(max)` | method | チャンク数の上限を設定する（既定 `MAX_CHUNK_COUNT`。`Server::max_chunk_count` から渡る） |
 | `ChunkedDecoder::decode(input, out)` | method | 可能な限りデコードし `out` へ追記。`DecodeOutcome::{Complete, Incomplete}`（各 `consumed` 付き） |
 | `encode_chunk(data, out)` | fn | `<hex-size>\r\n<data>\r\n` を追記。空データは無出力（`0\r\n\r\n` の誤終端を構造的に防止） |
 | `encode_terminator(out)` | fn | 終端 `0\r\n\r\n` を追記（trailer は出力しない） |
@@ -202,7 +203,7 @@ fn parse(content_type: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpE
 | `MAX_HEADER_BYTES` | 16 KiB | `request` | `ParseError::HeaderSectionTooLarge` |
 | `MAX_HEADER_COUNT` | 100 | `request` | `ParseError::TooManyHeaders` |
 | `MAX_BODY_BYTES` | 1 MiB（既定、`Server::max_body_bytes` で上書き可） | `body` | `BodyError::BodyTooLarge` / `ChunkedError::BodyTooLarge` |
-| `MAX_CHUNK_COUNT` | 16,384（上限の下限値。実際の上限は `max_chunk_count(max_body_bytes)` = `max(16,384, max_body_bytes / 64)` で、終端のチャンクは数えない。根拠は `docs/design/chunked-limits.md`） | `chunked` | `ChunkedError::TooManyChunks` |
+| `MAX_CHUNK_COUNT` | 16,384（既定。終端のチャンクは数えない。`max_body_bytes` では変わらず、`Server::max_chunk_count` で上書き可。根拠は `docs/design/chunked-limits.md`） | `chunked` | `ChunkedError::TooManyChunks` |
 | `MAX_CHUNK_LINE_BYTES` | 256 | `chunked` | `ChunkedError::ChunkLineTooLong` |
 | `MAX_QUERY_BYTES` | 8 KiB | `query` | `QueryError::QueryTooLong` |
 | `MAX_QUERY_PAIRS` | 256 | `query` | `QueryError::TooManyPairs` |
