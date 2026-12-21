@@ -140,7 +140,7 @@ tokio::spawn(async move {
 });
 ```
 
-この例の動作は `crates/core/tests/streaming_heartbeat.rs` で確かめている（producer のコードはテストと同じに保つ）。
+この例の動作は `crates/core/tests/streaming_heartbeat.rs` で確かめている（producer のコードはテストと同じ流れに保つ。テストは終了通知のため `break` して `done` へ知らせる）。
 
 SSE のように長く続ける応答では、`max_connection_lifetime` を伸ばすか、クライアント側の再接続（`EventSource` は
 自動で行う）を前提にする。`streaming_write_resets_on_progress(true)` のときは、少しずつ受け取り続ける接続も応答全体の

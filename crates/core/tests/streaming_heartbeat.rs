@@ -1,6 +1,6 @@
 //! `docs/guide/streaming.md` の SSE ハートビートの例を確かめる統合テスト（仮想時間）。
 //!
-//! `sse_producer` はガイドの例と同じコードに保つ。空のチャンクがワイヤへ何も出ないことも、
+//! `sse_producer` はガイドの例と同じ流れに保つ（終了通知のため、ガイドの `return` を `break` + `done` に替えている）。空のチャンクがワイヤへ何も出ないことも、
 //! サーバの層でここで確かめる。
 
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ use fandhe_backend_routes::HandlerFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::{mpsc, oneshot};
 
-/// ガイドの例と同じ producer。終わったら `done` へ知らせる。
+/// ガイドの例と同じ流れの producer。終わったら `done` へ知らせる。
 async fn sse_producer(
     writer: BodyWriter,
     mut events: mpsc::Receiver<String>,
