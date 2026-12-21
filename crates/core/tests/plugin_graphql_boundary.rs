@@ -117,7 +117,7 @@ async fn non_json_content_type_is_415_and_skips_default_handler() {
     let server = Server::new().handler(FixedOkHandler).graphql(demo_schema());
     let body = r#"{"query":"{ hello }"}"#;
     let request = format!(
-        "POST /graphql HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /graphql HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let response = roundtrip(&server, request.as_bytes()).await;
