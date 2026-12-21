@@ -9,6 +9,11 @@
 # 終了コード: 0 = 全例が通った / 非 0 = 整形違反・登録の不整合・コンパイルまたはテストの失敗
 set -euo pipefail
 
+if [ "$#" -gt 0 ]; then
+  echo "usage: bash scripts/doc-examples-check.sh（引数は取りません）" >&2
+  exit 2
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="$REPO_ROOT/tools/doc-examples/Cargo.toml"
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target/doc-examples}"

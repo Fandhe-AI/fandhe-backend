@@ -45,8 +45,8 @@ Rust の例を足すときは、同じファイルの登録（前置きや除外
 言語名のない fence はビルドエラーになります。変更が入った場合は
 サンプル側を更新すればガイドの記載（コマンド・パス・feature 名）はそのまま有効です。
 
-検査から外している例は次の 5 つです。
-[`build-optimization.md`](./build-optimization.md) の `#[global_allocator]`（外部のアロケータ crate が
+検査から外している例は 4 つの文書の計 5 例です。
+[`build-optimization.md`](./build-optimization.md) の `#[global_allocator]` の 2 例（外部のアロケータ crate が
 必要で、1 バイナリに 1 つしか置けません）、[`jwks-refresh.md`](./jwks-refresh.md) の取得関数
 （利用側が選ぶ HTTP クライアントに依存し、フレームワークの依存に加えられません）、
 [`extension-points.md`](./extension-points.md) のゲートとハンドラの受け渡し（`impl` の外の断片を

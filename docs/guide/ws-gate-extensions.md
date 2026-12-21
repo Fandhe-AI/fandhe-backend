@@ -27,8 +27,7 @@
 
 `None` は拒否側に倒してください（fail-closed）。
 
-> 以下のコードは hub-wiring・plugin-jwt の型を使うため、コンパイル検証の対象外の説明用コード
-> （`rust,ignore`）です。API の呼び出し形は各 rustdoc の doc test が「正」です。
+> 以下のコードはコンパイル検査の対象です。API の呼び出し形は各 rustdoc の doc test も「正」です。
 
 ```rust,no_run
 use fandhe_backend_core::Server;

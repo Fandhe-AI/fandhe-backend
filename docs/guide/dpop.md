@@ -60,9 +60,8 @@ fandhe-backend-plugin-hub-wiring = { version = "...", features = ["dpop"] }
 
 ## 配線
 
-> **このコードは説明用で、コンパイル検証の対象外です。** フレームワーク側の API の呼び出し方は
-> rustdoc の doc test（`JwtAuthenticatorBuilder::dpop`、`TenantGateConfig::from_authenticator`）が
-> 「正」です。
+> 以下のコードはコンパイル検査の対象です。API の呼び出し形は rustdoc の doc test（`JwtAuthenticatorBuilder::dpop`、
+> `TenantGateConfig::from_authenticator`）も「正」です。
 
 plugin-jwt を直接使う場合:
 
