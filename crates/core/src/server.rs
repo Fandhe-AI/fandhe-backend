@@ -1217,6 +1217,7 @@ impl Server {
     ///
     /// - 相手が閉じればすぐ終わる。期限は応答を書き終えた時に 1 回だけ決め、送り続けられても延びない
     /// - 実効値は [`Server::read_timeout`] と [`Server::max_connection_lifetime`] の残りとの最小
+    /// - shutdown の後は、[`Server::shutdown_grace_period`] が先に来ればその時点で接続ごと止まり、読み捨ても終わる
     /// - 読み捨て中も [`Server::max_connections`] の枠を 1 つ使う。長くするほど、枠を占有されやすい
     /// - `Duration::ZERO` なら読み捨てず、応答の直後に閉じる
     ///
