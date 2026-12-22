@@ -3336,7 +3336,7 @@ struct Completion {
 /// - `map_response`: ヘッド確定時に `server.interceptors` を登録順に適用する。反映されるのは `status`・
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
-///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
+///   `Transfer-Encoding: chunked` で書き出す（[`SendBuffer::frame_chunk`] / [`SendBuffer::frame_last_chunk`]）
 /// - 200〜999 以外のステータス（[`ensure_final`] で空の 500 に変える）と 205: `Content-Length: 0` で送る。
 ///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる。長さが決まるので、HTTP/1.0 でも
 ///   接続を保てる（RFC 9112 9.3）
