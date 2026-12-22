@@ -181,23 +181,46 @@ pub enum RouteDispatch {
     Streaming(StreamingPayload),
 }
 
-/// 静的ルート 1 件のハンドラ。通常とストリーミングが同じ表に入るので、
-/// 優先順位・405 の `Allow`・`merge` の重複検出は両者で同じ規則になる。
-pub(crate) enum StaticRoute {
-    Buffered(RouteHandler),
-    Streaming(StreamingRouteHandler),
-}
-
-/// パラメータ付きルート 1 件のハンドラ（[`StaticRoute`] と同じ理由で enum）。
+/// 登録済みルート 1 件のハンドラ。静的ルートとパラメータルートで共有し、静的ルートには空の
+/// [`PathParams`] を渡す。通常とストリーミングが同じ表に入るので、優先順位・405 の `Allow`・
+/// `merge` の重複検出は両者で同じ規則になる。
 pub(crate) enum ParamHandler {
     Buffered(ParamRouteHandler),
     Streaming(StreamingRouteHandler),
 }
 
-/// `find_route` の解決結果。
-enum Matched<'r> {
-    Static(&'r StaticRoute),
-    Param(&'r ParamRoute),
+impl ParamHandler {
+    /// 通常のハンドラを包む（クロージャの引数の型をここで決める）。
+    fn buffered(
+        handler: impl Fn(&RequestHead, &PathParams<'_>, &[u8]) -> HandlerFuture + Send + Sync + 'static,
+    ) -> Self {
+        Self::Buffered(Box::new(handler))
+    }
+}
+
+/// 組み立て済みの応答を future に包む。所有値だけを包むため、返す future は借用を持ち越さない
+/// （`'static`）。
+fn ready(response: Response) -> HandlerFuture {
+    Box::pin(std::future::ready(response))
+}
+
+/// `find_route` の解決結果（ハンドラとパターン）。静的ルートのセグメントは空
+/// （登録できるパターンは必ず 1 つ以上のセグメントを持つ）。
+type Matched<'r> = (&'r ParamHandler, &'r [Segment]);
+
+/// 解決したルートのパラメータを束縛して `call` へ渡す。確保はパラメータルートの `Vec` 1 回だけなので、
+/// ハンドラを呼ぶと決まった後に呼ぶ。静的ルートは `bind` の走査と束縛の後始末を省くため、
+/// `call` の呼び出しごと分ける（1 つにまとめると要求ごとの時間が増える）。
+#[inline]
+fn with_params<T>(
+    segments: &[Segment],
+    head: &RequestHead,
+    call: impl Fn(&PathParams<'_>) -> T,
+) -> T {
+    if segments.is_empty() {
+        return call(&PathParams::default());
+    }
+    call(&pattern::bind(segments, head.path()))
 }
 
 /// OPTIONS プリフライトのフォールバックハンドラ型（[`Router::options_fallback`]、
@@ -401,7 +424,7 @@ pub struct Router {
     // lookup を線形化する HashDoS は成立しない（`.claude/rules/security.md`
     // A05 観点。実行時にユーザー入力由来のキーを挿入する map へ本パターンを
     // 転用しないこと）。
-    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, StaticRoute>>,
+    routes: FxHashMap<Box<str>, FxHashMap<Box<str>, ParamHandler>>,
     // `{name}` セグメントを含むパターンルート（TASK-176、#176）。登録順を保持する
     // 必要があるため（miss 時に登録順で線形走査し最初の一致を採用する意味論）
     // `HashMap` ではなく `Vec` で保持する。静的 `routes` の完全一致が常に優先され、
@@ -497,7 +520,8 @@ impl Router {
     ) -> Self {
         let path = path.into();
         Self::debug_assert_valid_path(&path);
-        self.insert_static(method.into(), path, Self::adapt_sync(handler))
+        let handler = ParamHandler::buffered(move |h, _, b| ready(handler(h, b)));
+        self.insert_static(method.into(), path, handler)
     }
 
     /// [`Router::route`] の検査付き版。`path` が [`RoutePathError`] に該当すれば登録せず
@@ -521,18 +545,7 @@ impl Router {
     ) -> Result<Self, RoutePathError> {
         let path = path.into();
         validate_static_path(&path)?;
-        Ok(self.insert_static(method.into(), path, Self::adapt_sync(handler)))
-    }
-
-    /// 同期ハンドラを [`RouteHandler`]（boxed-future 契約）へ適合させるアダプタ
-    /// （イシュー #315）。結果の `Response`（所有値）だけを `std::future::ready` で包むため、
-    /// 返す future は借用を持ち越さない（`'static`）。
-    fn adapt_sync(
-        handler: impl Fn(&RequestHead, &[u8]) -> Response + Send + Sync + 'static,
-    ) -> RouteHandler {
-        Box::new(move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
-            Box::pin(std::future::ready(handler(head, body)))
-        })
+        Ok(self.route(method, path, handler))
     }
 
     /// debug ビルドのみ、静的 `path` の誤りを標準エラー出力へ警告する（release は何もしない）。
@@ -554,22 +567,34 @@ impl Router {
     ///
     /// ネスト map（イシュー #583）: 外側 path の entry を用意してから内側 method へ insert する。
     /// 同一 (method, path) の再登録は内側 `insert` の上書きで「後勝ち」を維持する。
-    fn insert_static(self, method: String, path: String, handler: RouteHandler) -> Self {
-        self.insert_static_route(method, path, StaticRoute::Buffered(handler))
-    }
-
-    fn insert_static_route(mut self, method: String, path: String, route: StaticRoute) -> Self {
+    fn insert_static(mut self, method: String, path: String, handler: ParamHandler) -> Self {
         let replaced = self
             .routes
             .entry(path.into_boxed_str())
             .or_default()
-            .insert(method.into_boxed_str(), route);
+            .insert(method.into_boxed_str(), handler);
         // 後勝ちでストリーミングルートを置き換えたときだけ数え直す（通常ルートで上書きして
         // ストリーミングが無くなったら、`dispatch_streaming` の照合を止める）。
-        if matches!(replaced, Some(StaticRoute::Streaming(_))) {
+        if matches!(replaced, Some(ParamHandler::Streaming(_))) {
             self.has_streaming = self.contains_streaming();
         }
         self
+    }
+
+    /// `pattern` を検証し、パラメータルートを登録順の末尾に足す。
+    fn insert_param(
+        mut self,
+        method: String,
+        pattern: &str,
+        handler: ParamHandler,
+    ) -> Result<Self, RoutePatternError> {
+        let segments = pattern::parse_pattern(pattern)?;
+        self.param_routes.push(ParamRoute {
+            method,
+            segments,
+            handler,
+        });
+        Ok(self)
     }
 
     /// ストリーミングルートが静的・パラメータのどちらかに 1 件でも残っているか。
@@ -577,11 +602,8 @@ impl Router {
         self.routes
             .values()
             .flat_map(|methods| methods.values())
-            .any(|route| matches!(route, StaticRoute::Streaming(_)))
-            || self
-                .param_routes
-                .iter()
-                .any(|route| matches!(route.handler, ParamHandler::Streaming(_)))
+            .chain(self.param_routes.iter().map(|route| &route.handler))
+            .any(|handler| matches!(handler, ParamHandler::Streaming(_)))
     }
 
     /// `method` + `path` に完全一致するリクエストを async ハンドラ `handler` へ
@@ -634,7 +656,8 @@ impl Router {
     {
         let path = path.into();
         Self::debug_assert_valid_path(&path);
-        self.insert_static(method.into(), path, Self::adapt_async(handler))
+        let handler = ParamHandler::buffered(move |h, _, b| Box::pin(handler(h, b)));
+        self.insert_static(method.into(), path, handler)
     }
 
     /// [`Router::route_async`] の検査付き版。挙動は [`Router::try_route`] と同じ。
@@ -663,18 +686,7 @@ impl Router {
     {
         let path = path.into();
         validate_static_path(&path)?;
-        Ok(self.insert_static(method.into(), path, Self::adapt_async(handler)))
-    }
-
-    /// async ハンドラを [`RouteHandler`] へ適合させるアダプタ。
-    fn adapt_async<F, Fut>(handler: F) -> RouteHandler
-    where
-        F: Fn(&RequestHead, &[u8]) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Response> + Send + 'static,
-    {
-        Box::new(move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
-            Box::pin(handler(head, body))
-        })
+        Ok(self.route_async(method, path, handler))
     }
 
     /// `method` + `pattern`（`{name}` セグメント・末尾 `{*name}` ワイルドカードを含む）に
@@ -734,23 +746,13 @@ impl Router {
     /// assert_eq!(res.body, b"css/app.css".to_vec());
     /// ```
     pub fn route_param(
-        mut self,
+        self,
         method: impl Into<String>,
         pattern: impl Into<String>,
         handler: impl Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Response + Send + Sync + 'static,
     ) -> Result<Self, RoutePatternError> {
-        let segments = pattern::parse_pattern(&pattern.into())?;
-        // [`Router::route`] と同じ同期→boxed-future アダプタ（イシュー #315）。
-        let adapted =
-            move |head: &RequestHead, params: &PathParams<'_>, body: &[u8]| -> HandlerFuture {
-                Box::pin(std::future::ready(handler(head, params, body)))
-            };
-        self.param_routes.push(ParamRoute {
-            method: method.into(),
-            segments,
-            handler: ParamHandler::Buffered(Box::new(adapted)),
-        });
-        Ok(self)
+        let handler = ParamHandler::buffered(move |h, p, b| ready(handler(h, p, b)));
+        self.insert_param(method.into(), &pattern.into(), handler)
     }
 
     /// `method` + `pattern`（`{name}` セグメントを含む）に一致するリクエストを
@@ -783,7 +785,7 @@ impl Router {
     /// assert_eq!(res.body, b"hello, alice".to_vec());
     /// ```
     pub fn route_param_async<F, Fut>(
-        mut self,
+        self,
         method: impl Into<String>,
         pattern: impl Into<String>,
         handler: F,
@@ -792,17 +794,8 @@ impl Router {
         F: Fn(&RequestHead, &PathParams<'_>, &[u8]) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Response> + Send + 'static,
     {
-        let segments = pattern::parse_pattern(&pattern.into())?;
-        let adapted = move |head: &RequestHead,
-                            params: &PathParams<'_>,
-                            body: &[u8]|
-              -> HandlerFuture { Box::pin(handler(head, params, body)) };
-        self.param_routes.push(ParamRoute {
-            method: method.into(),
-            segments,
-            handler: ParamHandler::Buffered(Box::new(adapted)),
-        });
-        Ok(self)
+        let handler = ParamHandler::buffered(move |h, p, b| Box::pin(handler(h, p, b)));
+        self.insert_param(method.into(), &pattern.into(), handler)
     }
 
     /// ストリーミング応答のルートを型消去したまま登録する低水準 API。
@@ -839,7 +832,7 @@ impl Router {
         let path = path.into();
         Self::debug_assert_valid_path(&path);
         self.has_streaming = true;
-        self.insert_static_route(method.into(), path, StaticRoute::Streaming(handler))
+        self.insert_static(method.into(), path, ParamHandler::Streaming(handler))
     }
 
     /// [`Router::route_streaming_erased`] の検査付き版。`path` が [`RoutePathError`] に該当すれば
@@ -857,15 +850,14 @@ impl Router {
     /// assert!(matches!(err, Err(RoutePathError::MissingLeadingSlash)));
     /// ```
     pub fn try_route_streaming_erased(
-        mut self,
+        self,
         method: impl Into<String>,
         path: impl Into<String>,
         handler: StreamingRouteHandler,
     ) -> Result<Self, RoutePathError> {
         let path = path.into();
         validate_static_path(&path)?;
-        self.has_streaming = true;
-        Ok(self.insert_static_route(method.into(), path, StaticRoute::Streaming(handler)))
+        Ok(self.route_streaming_erased(method, path, handler))
     }
 
     /// [`Router::route_streaming_erased`] のパラメータ付き版。`pattern` が不正なら `Err`。
@@ -892,14 +884,9 @@ impl Router {
         pattern: impl Into<String>,
         handler: StreamingRouteHandler,
     ) -> Result<Self, RoutePatternError> {
-        let segments = pattern::parse_pattern(&pattern.into())?;
         self.has_streaming = true;
-        self.param_routes.push(ParamRoute {
-            method: method.into(),
-            segments,
-            handler: ParamHandler::Streaming(handler),
-        });
-        Ok(self)
+        let handler = ParamHandler::Streaming(handler);
+        self.insert_param(method.into(), &pattern.into(), handler)
     }
 
     /// OPTIONS プリフライトの opt-in フォールバックを登録する。
@@ -1044,10 +1031,7 @@ impl Router {
         // `Router::route` と同一の同期→非同期アダプタ（イシュー #315）。fallback
         // ハンドラは A05（アクセス制御バイパス）対策上 CORS/404 本文組み立て
         // のみを想定した軽量処理であり、同期契約のまま `HandlerFuture` へ包む。
-        let adapted = move |head: &RequestHead, body: &[u8]| -> HandlerFuture {
-            Box::pin(std::future::ready(handler(head, body)))
-        };
-        self.fallback = Some((policy, Box::new(adapted)));
+        self.fallback = Some((policy, Box::new(move |h, b| ready(handler(h, b)))));
         self
     }
 
@@ -1262,7 +1246,7 @@ impl Router {
         match self.route_request(head, body, false) {
             RouteDispatch::Buffered(future) => future,
             // `call_streaming = false` ではストリーミングのハンドラを呼ばないため来ない。来ても完了させない。
-            RouteDispatch::Streaming(_) => Box::pin(std::future::ready(Response::empty(500))),
+            RouteDispatch::Streaming(_) => ready(Response::empty(500)),
         }
     }
 
@@ -1318,87 +1302,65 @@ impl Router {
         // 通常の経路と共有する。`options_fallback` がなければ登録 method を明かさず 403。
         // 免除要求は `find_route` が一致を返さないため、ストリーミングにもならない。
         let exempt = head.extensions().contains::<CorsPreflight>();
-        let ready = |response| -> HandlerFuture { Box::pin(std::future::ready(response)) };
 
         // 解決（静的の完全一致 → パラメータの登録順 → `HEAD` の `GET` 委譲）は
         // `dispatch_streaming` と共有する。形状だけ一致した（method 違い・免除要求の）
-        // パラメータルートの method は 405 の `Allow` 集約用に集める。
-        let mut param_methods: Vec<String> = Vec::new();
-        let future = match self.find_route(head, exempt, |route| {
-            param_methods.push(route.method.clone())
-        }) {
-            Some(Matched::Static(StaticRoute::Buffered(handler))) => handler(head, body),
-            Some(Matched::Static(StaticRoute::Streaming(handler))) if call_streaming => {
-                return RouteDispatch::Streaming(handler(head, &PathParams::default(), body));
-            }
-            Some(Matched::Static(StaticRoute::Streaming(_))) => ready(Response::empty(500)),
-            // 束縛（`Vec` 確保）はハンドラを呼ぶと決まった後に 1 回だけ行う。
-            Some(Matched::Param(route)) => match &route.handler {
-                ParamHandler::Buffered(handler) => {
-                    handler(head, &pattern::bind(&route.segments, head.path()), body)
-                }
-                ParamHandler::Streaming(handler) if call_streaming => {
-                    let params = pattern::bind(&route.segments, head.path());
-                    return RouteDispatch::Streaming(handler(head, &params, body));
-                }
-                ParamHandler::Streaming(_) => ready(Response::empty(500)),
-            },
-            None => self.dispatch_unmatched(head, body, exempt, param_methods),
+        // パラメータルートの method は 405 の `Allow` 集約用に集める。一致すれば捨てるため、
+        // 405 を返すと決まるまで借用のまま持つ。
+        let mut methods: Vec<&str> = Vec::new();
+        let found = self.find_route(head, exempt, |route| methods.push(&route.method));
+        let Some((handler, segments)) = found else {
+            return RouteDispatch::Buffered(self.dispatch_unmatched(head, body, exempt, methods));
         };
-        RouteDispatch::Buffered(future)
+        match handler {
+            ParamHandler::Buffered(handler) => {
+                RouteDispatch::Buffered(with_params(segments, head, |p| handler(head, p, body)))
+            }
+            ParamHandler::Streaming(handler) if call_streaming => {
+                RouteDispatch::Streaming(with_params(segments, head, |p| handler(head, p, body)))
+            }
+            ParamHandler::Streaming(_) => RouteDispatch::Buffered(ready(Response::empty(500))),
+        }
     }
 
     /// どのルートにも一致しなかった要求の応答（404・405 + `Allow`・`options_fallback`・`fallback`・403）。
-    fn dispatch_unmatched(
-        &self,
+    ///
+    /// `methods` には、形状が一致したパラメータルートの method を渡す。
+    fn dispatch_unmatched<'r>(
+        &'r self,
         head: &RequestHead,
         body: &[u8],
         exempt: bool,
-        param_methods: Vec<String>,
+        mut methods: Vec<&'r str>,
     ) -> HandlerFuture {
-        let ready = |response| -> HandlerFuture { Box::pin(std::future::ready(response)) };
-
         // 静的ルート（target 一致）とパラメータルート（形状一致）の両方から 405 応答の `Allow`
         // 候補 method を集約する。ネスト map により `self.routes.get(head.path())` の 1 回参照で
         // 対象パスの登録済み全 method が得られ、コストは `O(対象パスの登録 method 数)`。
-        let mut registered_methods: Vec<String> = self
-            .routes
-            .get(head.path())
-            .into_iter()
-            .flat_map(|methods| methods.keys().map(|m| m.to_string()))
-            .chain(param_methods)
-            .collect();
+        if let Some(registered) = self.routes.get(head.path()) {
+            methods.extend(registered.keys().map(|m| &**m));
+        }
 
-        if registered_methods.is_empty() {
+        if methods.is_empty() {
             // 対象パスが 1 件も登録されていない。OPTIONS プリフライト用 `options_fallback` は
             // ここでは発火させず 404 のまま（フェイルクローズ・パス列挙攻撃表面の非拡大。
             // `options_fallback` の doc 参照）。未マッチ共通フォールバック（`Router::fallback`）は
             // 登録済みならポリシーによらず常に委譲する（404 側は両ポリシー共通で fallback 対象）。
             return match &self.fallback {
-                _ if exempt => ready(Response::empty(404)),
-                Some((_, handler)) => handler(head, body),
-                None => Box::pin(std::future::ready(Response::empty(404))),
+                Some((_, handler)) if !exempt => handler(head, body),
+                _ => ready(Response::empty(404)),
             };
         }
 
         // `GET` のあるパスは `HEAD` にも応答する（重複は `AllowedMethods` が除く）。
-        if registered_methods.iter().any(|m| m == "GET") {
-            registered_methods.push("HEAD".to_owned());
+        if methods.contains(&"GET") {
+            methods.push("HEAD");
         }
 
-        let Some(allow) = Self::build_allow(registered_methods) else {
-            // 登録 method が全て不正 token だった場合のフェイルクローズ
-            // フォールバック。`Allow` は省略するが 405 自体は変わらない。
-            // `IncludeMethodNotAllowed` は「405 も handler へ委譲する」契約のため、
-            // `Allow` 省略時もこの分岐だけ委譲判定を素通りしない
-            // （パーサは tchar のみの method しか生成しないため実運用では到達しないが、
-            // `route()` は method 文字列を検証せず登録するため自己登録次第で理論上到達しうる）。
-            return match &self.fallback {
-                _ if exempt => ready(Response::empty(403)),
-                Some((FallbackPolicy::IncludeMethodNotAllowed, handler)) => handler(head, body),
-                _ => Box::pin(std::future::ready(Response::empty(405))),
-            };
-        };
+        // 登録 method が全て不正 token なら `None`。このときも 405 と `IncludeMethodNotAllowed` の
+        // 委譲は変えず、`Allow` だけを省く（`options_fallback` は渡す method が無いため呼ばない）。
+        // パーサは tchar のみの method しか生成しないが、`route()` は method を検証せず登録するため
+        // 自己登録次第で到達しうる。
+        let allow = Self::build_allow(&methods);
 
         // OPTIONS プリフライトかつフォールバック登録済みなら委譲する
         // （イシュー #304）。明示登録された OPTIONS ルートは手順 1・2 で
@@ -1410,9 +1372,9 @@ impl Router {
         // `options_fallback` ハンドラ自体は同期契約のまま（CORS ヘッダ組み立てのみで
         // 非同期 I/O を要しないため、既存 API を async 化しない、pay-for-what-you-use）。
         if head.method() == "OPTIONS"
-            && let Some(fallback) = &self.options_fallback
+            && let (Some(allow), Some(fallback)) = (&allow, &self.options_fallback)
         {
-            return Box::pin(std::future::ready(fallback(head, &allow, body)));
+            return ready(fallback(head, allow, body));
         }
 
         if exempt {
@@ -1426,7 +1388,11 @@ impl Router {
             return handler(head, body);
         }
 
-        Box::pin(std::future::ready(Response::empty(405).with_allow(allow)))
+        let response = Response::empty(405);
+        ready(match allow {
+            Some(allow) => response.with_allow(allow),
+            None => response,
+        })
     }
 
     /// ストリーミングルートに一致する要求のハンドラを呼び、型消去済みの結果を返す低水準 API。
@@ -1465,17 +1431,10 @@ impl Router {
             return None;
         }
         match self.find_route(head, false, |_| {})? {
-            Matched::Static(StaticRoute::Streaming(handler)) => {
-                Some(handler(head, &PathParams::default(), body))
+            (ParamHandler::Streaming(handler), segments) => {
+                Some(with_params(segments, head, |p| handler(head, p, body)))
             }
-            Matched::Param(route) => match &route.handler {
-                ParamHandler::Streaming(handler) => {
-                    let params = pattern::bind(&route.segments, head.path());
-                    Some(handler(head, &params, body))
-                }
-                ParamHandler::Buffered(_) => None,
-            },
-            Matched::Static(StaticRoute::Buffered(_)) => None,
+            (ParamHandler::Buffered(_), _) => None,
         }
     }
 
@@ -1484,8 +1443,10 @@ impl Router {
     /// 順序は、静的ルートの完全一致、パラメータルートの登録順、明示の `HEAD` が無ければ `GET` へ委譲。
     /// `exempt`（プリフライト免除要求）なら静的と `HEAD` 委譲を飛ばし、パラメータは形状一致の通知だけを行う。
     /// 形状は一致したが method が違う（または免除の）パラメータルートは `on_shape_only` へ渡す。
+    /// 形状の照合は経路ごとに 1 回だけで、`HEAD` の委譲先の `GET` も同じ走査の中で控える。
     /// `head` の method は `HEAD` のまま呼び出し側が渡す。
-    #[inline]
+    // 呼び出し側へ必ず展開する。関数のまま残ると静的ルートの要求が遅くなる。
+    #[inline(always)]
     fn find_route<'r>(
         &'r self,
         head: &RequestHead,
@@ -1495,36 +1456,32 @@ impl Router {
         #[cfg(test)]
         self.resolve_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if !exempt
-            && let Some(route) = self
-                .routes
-                .get(head.path())
-                .and_then(|methods| methods.get(head.method()))
-        {
-            return Some(Matched::Static(route));
+        let path = head.path();
+        let method = head.method();
+        let registered = self.routes.get(path);
+        let find_static =
+            |method: &str| -> Option<Matched<'r>> { Some((registered?.get(method)?, &[])) };
+        if !exempt && let Some(found) = find_static(method) {
+            return Some(found);
         }
+        let mut get_route = None;
         for route in &self.param_routes {
             // 形状判定は確保しない。
-            if !pattern::matches(&route.segments, head.path()) {
+            if !pattern::matches(&route.segments, path) {
                 continue;
             }
-            if !exempt && route.method == head.method() {
-                return Some(Matched::Param(route));
+            if !exempt && route.method == method {
+                return Some((&route.handler, &route.segments));
+            }
+            if get_route.is_none() && route.method == "GET" {
+                get_route = Some((&route.handler, &route.segments[..]));
             }
             on_shape_only(route);
         }
-        if !exempt && head.method() == "HEAD" {
-            let path = head.path();
-            if let Some(route) = self.routes.get(path).and_then(|m| m.get("GET")) {
-                return Some(Matched::Static(route));
-            }
-            return self
-                .param_routes
-                .iter()
-                .find(|route| route.method == "GET" && pattern::matches(&route.segments, path))
-                .map(Matched::Param);
+        if exempt || method != "HEAD" {
+            return None;
         }
-        None
+        find_static("GET").or(get_route)
     }
 
     /// 405 応答・OPTIONS フォールバックの双方が共有する `Allow` 構築ロジック
@@ -1538,12 +1495,13 @@ impl Router {
     /// 検証してから正当なものだけをまとめて構築する（パーサ（`fandhe-backend-http`）
     /// は tchar のみの method しか生成しないため、実運用でこの除外が
     /// 発生する経路はない）。全滅時は `None`（呼び出し元がフェイルクローズを判断する）。
-    fn build_allow(registered_methods: Vec<String>) -> Option<AllowedMethods> {
-        let valid_methods: Vec<String> = registered_methods
-            .into_iter()
-            .filter(|m| AllowedMethods::from_methods([m.clone()]).is_some())
-            .collect();
-        AllowedMethods::from_methods(valid_methods)
+    fn build_allow(methods: &[&str]) -> Option<AllowedMethods> {
+        AllowedMethods::from_methods(
+            methods
+                .iter()
+                .map(|m| (*m).to_owned())
+                .filter(|m| AllowedMethods::from_methods([m.clone()]).is_some()),
+        )
     }
 }
 
@@ -1559,7 +1517,7 @@ mod tests {
         let router = Router::new().insert_static(
             "GET".to_owned(),
             "/literal/{not-a-param}".to_owned(),
-            Router::adapt_sync(|_h, _b| Response::empty(200)),
+            ParamHandler::buffered(|_h, _p, _b| ready(Response::empty(200))),
         );
         let hit = head_of("GET", "/literal/{not-a-param}");
         let miss = head_of("GET", "/literal/actual");

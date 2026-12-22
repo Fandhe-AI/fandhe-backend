@@ -76,3 +76,28 @@ async fn marked_requests_go_to_options_fallback_with_registered_methods() {
         assert_wire(&res, want, target);
     }
 }
+
+/// 登録 method が 1 つも `Allow` に載せられないパスでは `options_fallback` を呼ばない。
+/// 免除要求は 403、それ以外は `FallbackPolicy` に従う。
+#[tokio::test]
+async fn options_fallback_is_skipped_when_no_method_can_be_listed() {
+    const NOT_ALLOWED: &str = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n";
+    const USER: &str = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nuser";
+    for (policy, unmarked) in [
+        (FallbackPolicy::NotFoundOnly, NOT_ALLOWED),
+        (FallbackPolicy::IncludeMethodNotAllowed, USER),
+    ] {
+        let router = Router::new()
+            .route("B AD", "/a", |_h, _b| user())
+            .route_param("B AD", "/p/{id}", |_h, _p, _b| user())
+            .unwrap()
+            .fallback_with(policy, |_h, _b| user())
+            .options_fallback(|_h, _allow, _b| panic!("options_fallback must not be called"));
+        for target in ["/a", "/p/1"] {
+            let res = router.dispatch(&preflight(target, true), &[]).await;
+            assert_wire(&res, FORBIDDEN, target);
+            let res = router.dispatch(&preflight(target, false), &[]).await;
+            assert_wire(&res, unmarked, target);
+        }
+    }
+}
