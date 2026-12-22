@@ -136,7 +136,7 @@ pub enum DecodeOutcome {
 }
 
 /// chunk-size 行 → chunk-data → 次チャンク（または trailer）と遷移する内部状態。
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum State {
     /// chunk-size 行（`<hex>[;ext...]CRLF`）を読み取り中。
     ChunkSizeLine,
@@ -311,16 +311,19 @@ impl ChunkedDecoder {
                     return Err(ChunkedError::TooManyChunks);
                 }
                 // chunk-size 行を読む時点の `total_decoded` は、ここで検査を通ったチャンク長の
-                // 和に等しい。よって常に `max_body_bytes` 以下で、引き算は桁あふれしない。
-                if size > self.max_body_bytes - self.total_decoded {
+                // 和に等しく、常に `max_body_bytes` 以下になる。この前提が崩れても上限を素通りさせず
+                // 拒否するため、残りは 0 で止まる引き算で求める（fail-closed）。
+                if size > self.max_body_bytes.saturating_sub(self.total_decoded) {
                     return Err(ChunkedError::BodyTooLarge);
                 }
                 Ok(State::ChunkData { remaining: size })
             }
             State::ChunkDataCrlf if self.line_buf.is_empty() => Ok(State::ChunkSizeLine),
             State::ChunkDataCrlf => Err(ChunkedError::InvalidLineTerminator),
-            _ if self.line_buf.is_empty() => Ok(State::Done),
-            _ => Err(ChunkedError::TrailerUnsupported),
+            State::TrailerLine if self.line_buf.is_empty() => Ok(State::Done),
+            State::TrailerLine => Err(ChunkedError::TrailerUnsupported),
+            // 行を読まない状態は変えない（状態を足したときに書き漏らさないよう、すべて列挙する）。
+            state @ (State::ChunkData { .. } | State::Done) => Ok(state),
         }
     }
 
@@ -564,6 +567,19 @@ mod tests {
             decode_with(decoder, b"1\r\nA\r\nffffffffffffffff\r\n"),
             Err(ChunkedError::BodyTooLarge)
         );
+    }
+
+    /// 復号済みの合計が上限を超えた状態になっても、続くチャンクを受理しない（fail-closed）。
+    #[test]
+    fn chunk_is_rejected_when_total_exceeds_the_limit() {
+        let mut decoder = ChunkedDecoder::with_max_body_bytes(4);
+        decoder.total_decoded = 5;
+        let mut out = Vec::new();
+        assert_eq!(
+            decoder.decode(b"1\r\nA\r\n", &mut out),
+            Err(ChunkedError::BodyTooLarge)
+        );
+        assert!(out.is_empty());
     }
 
     /// chunk-size 行は CR を含めて上限ちょうどまで受理する。続く行にも同じ上限が掛かる。
