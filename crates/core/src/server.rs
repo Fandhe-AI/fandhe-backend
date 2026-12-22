@@ -2960,32 +2960,22 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // を過ぎても動き続けうる。shutdown 後の新規 Upgrade は 503 で
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
             let shutting_down = shutdown_flag.load(Ordering::Relaxed);
-            // 長時間接続へ委譲する前に、パイプライン済みの可能性がある残余
-            // バイト列（次リクエストの先頭・WebSocket の先行フレーム等）を
-            // 退避してからコア側の読み取りバッファを明示的に解放する
-            // （Conditional Go 条件 (1)）。`RecvBuffer` は縮小 API を
-            // `pub(crate)` にしか公開しない（TASK-1.3-3 / #68）ため、`drop`
-            // で旧バッファ（確保済み容量ごと）を丸ごと解放する。以降このループ
-            // 反復では `buf` を読まない（両分岐とも `return` する）ため、
-            // 代入ではなく明示的な `drop` で意図を示す。`leftover` は
-            // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
-            // `WebSocketStream::from_partially_read` へそのまま渡す
-            // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
-            // shutdown 後は委譲しないため退避しない。
             let drain = Drain::for_buffer(&buf);
-            let leftover = if shutting_down {
-                Vec::new()
-            } else {
-                buf.unread().to_vec()
-            };
-            drop(buf);
-            // 以降このループ反復では `send_buf` も読まない（両分岐とも
-            // `return` する）ため、`buf` と同様に明示的な `drop` で意図を
-            // 示す（イシュー #584）。
-            drop(send_buf);
+            // どちらの道も、応答や委譲を待つ前に `buf` と `send_buf` を確保済み容量ごと解放する
+            // （Conditional Go 条件 (1)）。以降は `return` するため読まない。
             let (mut stream, status) = if shutting_down {
+                // 委譲しないため、残りの入力は取り出さない。
+                drop(buf);
+                drop(send_buf);
                 (stream, 503)
             } else {
+                // パイプライン済みの可能性がある残余バイト列（次リクエストの先頭・WebSocket の
+                // 先行フレーム等）は、解放の前に退避して委譲先へ渡す（先行到着フレームを取りこぼさない。
+                // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
+                // `WebSocketStream::from_partially_read` へそのまま渡す）。
+                let leftover = buf.unread().to_vec();
+                drop(buf);
+                drop(send_buf);
                 match crate::plugin::try_handle_upgrade(
                     stream,
                     &request.head,
