@@ -83,11 +83,12 @@ use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
 use crate::body_read::ProgressReader;
-use crate::bounded_write::{DeadlineWriter, PeerWatch, write_response};
+use crate::bounded_write::{DeadlineWriter, PeerWatch, remaining_lifetime, write_response};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
 use crate::interceptor::Interceptor;
+use crate::linger::Drain;
 use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
 use crate::workers::{Coordinator, ShutdownBacklog, SingleWorker, WorkerFailure, WorkerSet};
@@ -123,7 +124,7 @@ pub(crate) const TIMEOUT_RESPONSE_WRITE_CAP: Duration = Duration::from_secs(2);
 /// 遠未来の deadline へ倒すことで `Instant` 加算の panic を防ぐ
 /// （`.claude/rules/coding-rust.md` の panic 非許容方針）。既定構成では
 /// `read_timeout` が `max_connection_lifetime` の残りに丸められるため
-/// （本モジュールの `remaining_lifetime` 計算）通常経路では到達しない。
+/// （[`ConnScope::remaining`]）通常経路では到達しない。
 const FAR_FUTURE_FALLBACK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// 今から `timeout` 後の期限。桁あふれは [`FAR_FUTURE_FALLBACK`] へ倒し、panic しない。
@@ -1787,9 +1788,8 @@ impl Server {
             connection_limit,
             permit_total,
             shutdown_flag: Arc::new(AtomicBool::new(false)),
-            rebind_tx: None,
+            rebind: None,
             rebind_rx: None,
-            rebind_started: None,
         })
     }
 }
@@ -1889,21 +1889,19 @@ pub struct BoundServer {
     /// 常に「現行世代」を指す。世代交代の詳細は `RebindHandle::rebind` の
     /// doc・`docs/design/rebind.md` を参照）。
     shutdown_flag: Arc<AtomicBool>,
-    /// [`BoundServer::rebind_handle`] が初回呼び出し時に生成する `mpsc`
-    /// チャネルの送信側（イシュー #485）。2 回目以降の `rebind_handle` 呼び出しは
+    /// [`BoundServer::rebind_handle`] が初回呼び出し時に生成するハンドル
+    /// （`mpsc` チャネルの送信側と、`run` / `run_until` を呼んだ時点で立つフラグ。
+    /// フラグは開始前の `rebind` を即 `Err` にするため）。2 回目以降の `rebind_handle` 呼び出しは
     /// これを `clone` して返すだけで、チャネル自体は再生成しない。
     /// `rebind_handle` を一度も呼ばなければ `None` のままであり、チャネルも
     /// 生成されない（pay-for-what-you-use。呼ばない利用者には mpsc の
     /// ランタイムコストを一切払わせない）。
-    rebind_tx: Option<mpsc::Sender<RebindCommand>>,
-    /// `rebind_tx` と対になる受信側。[`BoundServer::run_until`] が `self` から
+    rebind: Option<RebindHandle>,
+    /// `rebind` と対になる受信側。[`BoundServer::run_until`] が `self` から
     /// 取り出し、accept ループ内で shutdown・rebind コマンド・accept の
     /// 3-way race に使う。`rebind_handle` が一度も呼ばれなければ `None` のまま
     /// （その場合 `run_until` は rebind コマンドを一切ポーリングしない）。
     rebind_rx: Option<mpsc::Receiver<RebindCommand>>,
-    /// `run` / `run_until` を呼んだ時点で立つフラグ。`rebind_handle` 初回呼び出し時に
-    /// 遅延生成する（開始前の `rebind` を即 `Err` にするため）。
-    rebind_started: Option<Arc<AtomicBool>>,
 }
 
 /// `addr` へ bind し、指定の backlog で listen する `TcpListener` を作る。
@@ -1981,7 +1979,7 @@ pub struct RebindHandle {
     tx: mpsc::Sender<RebindCommand>,
     /// 新 listener の listen backlog（[`Server::listen_backlog`] と同じ値）。
     backlog: u32,
-    /// `run` / `run_until` の呼び出し済みフラグ（[`BoundServer::rebind_started`] と共有）。
+    /// `run` / `run_until` の呼び出し済みフラグ（複製したハンドルと [`BoundServer`] で共有）。
     started: Arc<AtomicBool>,
 }
 
@@ -2312,27 +2310,21 @@ impl BoundServer {
     /// # }
     /// ```
     pub fn rebind_handle(&mut self) -> RebindHandle {
-        if let (Some(tx), Some(started)) = (&self.rebind_tx, &self.rebind_started) {
-            return RebindHandle {
-                tx: tx.clone(),
-                backlog: self.server.listen_backlog,
-                started: Arc::clone(started),
-            };
+        if let Some(handle) = &self.rebind {
+            return handle.clone();
         }
         // 容量 1: `RebindHandle::rebind` は listener を bind 済みの状態で
         // 1 コマンドを送るだけであり、`run_until` 側がそれを処理するまで
         // 次のコマンドを受け付ける必要はない（DoS 耐性、コマンド滞留を
         // 有界化する。`.claude/rules/security.md` のリソース枯渇対策）。
         let (tx, rx) = mpsc::channel(1);
-        self.rebind_tx = Some(tx.clone());
         self.rebind_rx = Some(rx);
-        let started = Arc::new(AtomicBool::new(false));
-        self.rebind_started = Some(Arc::clone(&started));
-        RebindHandle {
+        let handle = RebindHandle {
             tx,
             backlog: self.server.listen_backlog,
-            started,
-        }
+            started: Arc::new(AtomicBool::new(false)),
+        };
+        self.rebind.insert(handle).clone()
     }
 
     /// accept ループを回し、コネクションごとに [`handle_connection`] を spawn する。
@@ -2478,8 +2470,8 @@ impl BoundServer {
 
     /// `rebind` を受け付ける状態にする（冪等）。
     pub(crate) fn mark_run_started(&self) {
-        if let Some(started) = &self.rebind_started {
-            started.store(true, Ordering::Release);
+        if let Some(handle) = &self.rebind {
+            handle.started.store(true, Ordering::Release);
         }
     }
 
@@ -2509,11 +2501,10 @@ impl BoundServer {
             connection_limit,
             permit_total,
             shutdown_flag,
-            // `rebind_tx`（送信側）は使わない: 送信側は `RebindHandle` 経由で
+            // `rebind`（送信側）は使わない: 送信側は `RebindHandle` 経由で
             // 呼び出し元が保持しており、`run_until` 側は受信側だけを消費する。
-            rebind_tx: _,
+            rebind: _,
             mut rebind_rx,
-            rebind_started: _,
         } = self;
 
         let mut shutdown = std::pin::pin!(shutdown);
@@ -2824,7 +2815,11 @@ pub(crate) async fn handle_connection_with_permit<S>(
     // 接続の総生存期間・keep-alive 中の総リクエスト数を計測する（`.claude/rules/security.md`
     // のリソース枯渇観点。DEFAULT_READ_TIMEOUT の doc・Server::max_connection_lifetime /
     // max_requests_per_connection の doc を参照）。
-    let connection_started_at = Instant::now();
+    let conn = ConnScope {
+        server,
+        started_at: Instant::now(),
+        shutdown_flag,
+    };
     let mut requests_served: usize = 0;
     // 0 を指定しても最低 1 リクエストは処理してから閉じる
     // （Server::max_requests_per_connection の doc を参照）。
@@ -2842,8 +2837,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 次のリクエストを読みに行く前に総生存期間の上限を確認する。これにより
         // read_timeout より短い間隔で送信し続けるクライアントであっても、
         // 接続が上限を超えて permit を占有し続けることはない。
-        let elapsed_since_start = connection_started_at.elapsed();
-        if elapsed_since_start >= server.max_connection_lifetime {
+        let remaining = conn.remaining();
+        if remaining.is_zero() {
             return;
         }
 
@@ -2854,18 +2849,16 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 最大 read_timeout だけブロックし、permit を握ったまま接続が
         // max_connection_lifetime を超過しうる）。これにより 1 回の read
         // 待ちで接続が生存期間上限を超えて居座ることはなく、超過前に必ず
-        // タイムアウトして接続が閉じる（下の `Err(_elapsed) => return` 分岐）。
-        let remaining_lifetime = server
-            .max_connection_lifetime
-            .saturating_sub(elapsed_since_start);
-        let read_timeout = server.read_timeout.min(remaining_lifetime);
-
+        // タイムアウトして接続が閉じる（下の `Err(()) | Ok(Ok(None)) => return` 分岐）。
+        //
         // 接続単位で確保済みの `sleep` を今回の read_timeout へ reset する
         // （`Sleep` の新規構築ではなく既存タイマーエントリの deadline
         // 更新）。reset は毎反復ここで必ず行う
         // （`continue` 相当の分岐がなく全反復がこの行を通過するため
         // reset 漏れ = タイムアウト無効化のリスクはない）。
-        sleep.as_mut().reset(deadline_after(read_timeout));
+        sleep
+            .as_mut()
+            .reset(deadline_after(server.read_timeout.min(remaining)));
 
         // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
         // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
@@ -2893,9 +2886,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 return;
             }
             if pended {
-                let remaining = server
-                    .max_connection_lifetime
-                    .saturating_sub(connection_started_at.elapsed());
+                let remaining = conn.remaining();
                 sleep
                     .as_mut()
                     .reset(deadline_after(server.read_timeout.min(remaining)));
@@ -2927,11 +2918,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 reject_and_close(
                     &mut stream,
                     sleep.as_mut(),
-                    connection_started_at,
-                    server,
-                    error_response(&err),
+                    &conn,
+                    error_status(&err),
                     None,
-                    true,
+                    Drain::Always,
                 )
                 .await;
                 return;
@@ -2981,9 +2971,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
                 let first = body_deadline.is_none();
                 if first || progressed.swap(false, Ordering::Relaxed) {
-                    let remaining = server
-                        .max_connection_lifetime
-                        .saturating_sub(connection_started_at.elapsed());
+                    let remaining = conn.remaining();
                     // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
                     let whole =
                         *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
@@ -3010,11 +2998,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 reject_and_close(
                     &mut stream,
                     sleep.as_mut(),
-                    connection_started_at,
-                    server,
-                    error_response(&err),
+                    &conn,
+                    error_status(&err),
                     None,
-                    true,
+                    Drain::Always,
                 )
                 .await;
                 return;
@@ -3028,16 +3015,19 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 reject_and_close(
                     &mut stream,
                     sleep.as_mut(),
-                    connection_started_at,
-                    server,
-                    Some(Response::empty(408)),
+                    &conn,
+                    Some(408),
                     // 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
                     Some(if server.body_read_timeout.is_some() {
                         TIMEOUT_RESPONSE_WRITE_CAP
                     } else {
                         Duration::ZERO
                     }),
-                    server.body_read_timeout.is_some(),
+                    if server.body_read_timeout.is_some() {
+                        Drain::Always
+                    } else {
+                        Drain::Skip
+                    },
                 )
                 .await;
                 return;
@@ -3063,8 +3053,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         let keep_alive = server.keep_alive_enabled
             && should_keep_alive(&request.head)
             && requests_served < max_requests
-            && connection_started_at.elapsed() < server.max_connection_lifetime
-            && !shutdown_flag.load(Ordering::Relaxed);
+            && conn.may_continue();
 
         // RequestGate はルーティング・アップグレードより先に評価する
         // （フェイルクローズ、モジュール冒頭の doc を参照）。
@@ -3093,7 +3082,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             if write_response(
                 &mut stream,
                 sleep.as_mut(),
-                connection_started_at,
+                conn.started_at,
                 server.max_connection_lifetime,
                 None,
                 send_buf.serialize_response(
@@ -3119,15 +3108,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 );
             }
             if !keep_alive {
-                close_gracefully(
-                    &mut stream,
-                    sleep.as_mut(),
-                    server,
-                    connection_started_at,
-                    buf,
-                    send_buf,
-                )
-                .await;
+                close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
                 return;
             }
             continue;
@@ -3170,7 +3151,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // `WebSocketStream::from_partially_read` へそのまま渡す
             // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
             // shutdown 後は委譲しないため退避しない。
-            let had_unread = !buf.unread().is_empty();
+            let drain = Drain::for_buffer(&buf);
             let leftover = if shutting_down {
                 Vec::new()
             } else {
@@ -3212,27 +3193,16 @@ pub(crate) async fn handle_connection_with_permit<S>(
             };
             // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
             // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
-            // `had_unread` なら探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
-            let responded = write_response(
+            // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
+            reject_and_close(
                 &mut stream,
                 sleep.as_mut(),
-                connection_started_at,
-                server.max_connection_lifetime,
+                &conn,
+                Some(status),
                 None,
-                &serialize_close_with_date(&Response::empty(status)),
+                drain,
             )
-            .await
-            .is_ok();
-            if responded {
-                crate::linger::close_after_response(
-                    &mut stream,
-                    sleep.as_mut(),
-                    linger_budget(server, connection_started_at),
-                    server.linger_max_bytes,
-                    had_unread,
-                )
-                .await;
-            }
+            .await;
             return;
         }
 
@@ -3297,16 +3267,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
                 DeadlineWriter::new(
                     &mut stream,
                     sleep.as_mut(),
-                    connection_started_at,
+                    conn.started_at,
                     server.max_connection_lifetime,
                     server.streaming_write_resets_on_progress,
                 ),
                 streaming,
                 &request.head,
                 keep_alive,
-                server,
-                connection_started_at,
-                shutdown_flag,
+                &conn,
                 &mut buf,
             )
             .await;
@@ -3329,15 +3297,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     if keep_alive_after {
                         continue;
                     }
-                    close_gracefully(
-                        &mut stream,
-                        sleep.as_mut(),
-                        server,
-                        connection_started_at,
-                        buf,
-                        send_buf,
-                    )
-                    .await;
+                    close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
                     return;
                 }
                 None => return,
@@ -3394,9 +3354,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // `shutdown_flag` も同じ理由で再チェックする: `try_intercept` / `Handler::handle` の
         // 処理中に shutdown が入ると keep-alive を広告し続けるため、送信直前に再読み込みして
         // `Connection: close` へ倒す。
-        let keep_alive = keep_alive
-            && connection_started_at.elapsed() < server.max_connection_lifetime
-            && !shutdown_flag.load(Ordering::Relaxed);
+        let keep_alive = keep_alive && conn.may_continue();
 
         // 通常応答経路（イシュー #584）: 接続単位で保持する `send_buf` を
         // 再利用し、keep-alive 応答ごとの `Vec` 新規確保・`to_string()`
@@ -3408,7 +3366,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         let written = write_response(
             &mut stream,
             sleep.as_mut(),
-            connection_started_at,
+            conn.started_at,
             server.max_connection_lifetime,
             None,
             wire,
@@ -3428,17 +3386,40 @@ pub(crate) async fn handle_connection_with_permit<S>(
         }
 
         if !keep_alive {
-            close_gracefully(
-                &mut stream,
-                sleep.as_mut(),
-                server,
-                connection_started_at,
-                buf,
-                send_buf,
-            )
-            .await;
+            close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
             return;
         }
+    }
+}
+
+/// 接続の寿命と停止の判断に使う、接続の間変わらない値。
+///
+/// 補助関数へは参照で渡す（値で渡すと、写しの分だけ接続 future が大きくなる）。
+struct ConnScope<'a> {
+    server: &'a Server,
+    started_at: Instant,
+    shutdown_flag: &'a AtomicBool,
+}
+
+impl ConnScope<'_> {
+    /// 残り生存期間。過ぎていれば 0。
+    fn remaining(&self) -> Duration {
+        remaining_lifetime(self.started_at, self.server.max_connection_lifetime)
+    }
+
+    /// 次の要求を受けてよいか（生存期間内で、停止の合図がない）。
+    /// 通常の応答で 2 回通るため、残り時間を引き算で求めずに経過時間のまま比べる。
+    fn may_continue(&self) -> bool {
+        self.started_at.elapsed() < self.server.max_connection_lifetime
+            && !self.shutdown_flag.load(Ordering::Relaxed)
+    }
+
+    /// 読み捨ての時間の上限。`min(linger_timeout, read_timeout, 残り生存期間)`。
+    fn linger_budget(&self) -> Duration {
+        self.server
+            .linger_timeout
+            .min(self.server.read_timeout)
+            .min(self.remaining())
     }
 }
 
@@ -3481,16 +3462,12 @@ struct StreamingCompletion {
 /// - `None`: タイムアウト・書き込みエラー・相手の切断・producer が `finish` を呼ばず drop（打ち切り）。
 ///   追加の応答を送らず接続を即クローズする（応答完全性の fail-closed、`crate::streaming` の
 ///   モジュール doc を参照）
-// 接続の状態（書き出し・受信バッファ・期限・停止フラグ）を引数で受けるため 8 個になる。
-#[allow(clippy::too_many_arguments)]
 async fn write_streaming_response<S>(
     mut out: DeadlineWriter<'_, S>,
     mut streaming: StreamingResponse,
     head: &RequestHead,
     keep_alive: bool,
-    server: &Server,
-    connection_started_at: Instant,
-    shutdown_flag: &Arc<AtomicBool>,
+    conn: &ConnScope<'_>,
     buf: &mut RecvBuffer,
 ) -> Option<StreamingCompletion>
 where
@@ -3500,6 +3477,7 @@ where
     if out.expired() {
         return None;
     }
+    let server = conn.server;
     let mut watch = PeerWatch::new(buf);
 
     // ユーザー向け `Interceptor::map_response` をヘッド確定時に 1 回だけ登録順に適用する
@@ -3553,9 +3531,7 @@ where
         // 500 と 205 は `Content-Length: 0` で送る。producer のチャンクが本文にならないよう、
         // 受信側を先に閉じる。
         drop(streaming);
-        let keep_alive = keep_alive
-            && connection_started_at.elapsed() < server.max_connection_lifetime
-            && !shutdown_flag.load(Ordering::Relaxed);
+        let keep_alive = keep_alive && conn.may_continue();
         let mut wire = Vec::new();
         head_response.serialize_into_for_version(
             head.version,
@@ -3637,9 +3613,7 @@ where
     // 「送信直前に生存期間・shutdown_flag を再チェックする」
     // （上の非 streaming 経路のコメントを参照）と同じ理由で、chunked
     // ヘッド（`Connection` ヘッダ）を確定する直前にここで再評価する。
-    let keep_alive = keep_alive
-        && connection_started_at.elapsed() < server.max_connection_lifetime
-        && !shutdown_flag.load(Ordering::Relaxed);
+    let keep_alive = keep_alive && conn.may_continue();
 
     // `crate::plugin::prepare_streaming_compression` を `finalize_streaming_head`
     // （CORS）の直後・`serialize_chunked_head` の前に適用する。HTTP/1.1 chunked 経路専用
@@ -3663,9 +3637,7 @@ where
     // 同じく `on_response` を発火させる `Some` を返す。
     if omits_body(head, final_status) {
         return Some(StreamingCompletion {
-            keep_alive: keep_alive
-                && connection_started_at.elapsed() < server.max_connection_lifetime
-                && !shutdown_flag.load(Ordering::Relaxed),
+            keep_alive: keep_alive && conn.may_continue(),
             status: final_status,
         });
     }
@@ -3722,9 +3694,7 @@ where
                 // 受け付け続けることは避ける（`max_connection_lifetime` の
                 // 扱いと同一パターン）。
                 return Some(StreamingCompletion {
-                    keep_alive: keep_alive
-                        && connection_started_at.elapsed() < server.max_connection_lifetime
-                        && !shutdown_flag.load(Ordering::Relaxed),
+                    keep_alive: keep_alive && conn.may_continue(),
                     status: final_status,
                 });
             }
@@ -3767,44 +3737,43 @@ fn first_rejection(
         })
 }
 
-/// エラー応答（あれば）を `Connection: close` で書き、残りの入力を上限つきで読み捨てる。
+/// 本文のない応答を `Connection: close` で書き、残りの入力を `drain` に従って読み捨てる。
 ///
-/// `linger` が `false` なら読み捨てず閉じる。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
-/// 本文を読み切っていないため、すぐ閉じると RST で応答が失われうる。`response` は
-/// 直列化して先に手放し、await をまたがせない（接続 future を大きくしない）。
+/// `status` が `None` なら何も書かずに戻る。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
+/// 入力を読み切っていないため、すぐ閉じると RST で応答が失われうる。書き終えられなかったときは読み捨てない。
+/// 直列化したバイト列は、読み捨ての await の前に手放す。
 async fn reject_and_close<S>(
     stream: &mut S,
     mut sleep: Pin<&mut tokio::time::Sleep>,
-    connection_started_at: Instant,
-    server: &Server,
-    response: Option<Response>,
+    conn: &ConnScope<'_>,
+    status: Option<u16>,
     write_cap: Option<Duration>,
-    linger: bool,
+    drain: Drain,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(response) = response else {
+    let Some(status) = status else {
         return;
     };
-    let bytes = serialize_close_with_date(&response);
-    drop(response);
+    let bytes = serialize_close_with_date(status);
     let responded = write_response(
         stream,
         sleep.as_mut(),
-        connection_started_at,
-        server.max_connection_lifetime,
+        conn.started_at,
+        conn.server.max_connection_lifetime,
         write_cap,
         &bytes,
     )
     .await
     .is_ok();
     drop(bytes);
-    if responded && linger {
-        crate::linger::close_write_and_drain(
+    if responded {
+        crate::linger::close_after_response(
             stream,
-            sleep.as_mut(),
-            linger_budget(server, connection_started_at),
-            server.linger_max_bytes,
+            sleep,
+            conn.linger_budget(),
+            conn.server.linger_max_bytes,
+            drain,
         )
         .await;
     }
@@ -3816,50 +3785,38 @@ async fn reject_and_close<S>(
 async fn close_gracefully<S>(
     stream: &mut S,
     sleep: Pin<&mut tokio::time::Sleep>,
-    server: &Server,
-    connection_started_at: Instant,
+    conn: &ConnScope<'_>,
     buf: RecvBuffer,
     send_buf: SendBuffer,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let buffered = !buf.unread().is_empty();
+    let drain = Drain::for_buffer(&buf);
     drop(buf);
     drop(send_buf);
     crate::linger::close_after_response(
         stream,
         sleep,
-        linger_budget(server, connection_started_at),
-        server.linger_max_bytes,
-        buffered,
+        conn.linger_budget(),
+        conn.server.linger_max_bytes,
+        drain,
     )
     .await;
 }
 
-/// 読み捨ての時間の上限。`min(linger_timeout, read_timeout, 残り生存期間)`。
-fn linger_budget(server: &Server, connection_started_at: Instant) -> Duration {
-    let remaining_lifetime = server
-        .max_connection_lifetime
-        .saturating_sub(connection_started_at.elapsed());
-    server
-        .linger_timeout
-        .min(server.read_timeout)
-        .min(remaining_lifetime)
-}
-
-/// `Connection: close` 付きの一発応答（エラー・503・501）を `Date` 付きで直列化する。
+/// `Connection: close` 付きの、本文のない一発応答（エラー・503・501）を `Date` 付きで直列化する。
 ///
 /// 5xx にも `Date` を付ける方針（`Response` の doc を参照）。
 ///
-/// - 前提: `response` の本文は空。要求を読み切れない場合（400・413 等）はメソッドが分からないことがあり、
-///   `HEAD` を判定しないため（[`omits_body`] を通さない）
-fn serialize_close_with_date(response: &Response) -> Vec<u8> {
-    debug_assert!(
-        response.body.is_empty(),
-        "HEAD を判定しないため、本文のある応答は渡せない"
-    );
+/// 本文を受け取らないのは、要求を読み切れない場合（400・413 等）はメソッドが分からないことがあり、
+/// `HEAD` を判定しないため（[`omits_body`] を通さない）。
+fn serialize_close_with_date(status: u16) -> Vec<u8> {
     let mut out = Vec::new();
-    response.serialize_into_with_date(false, Some(&crate::date::current()), &mut out);
+    Response::empty(status).serialize_into_with_date(
+        false,
+        Some(&crate::date::current()),
+        &mut out,
+    );
     out
 }
 
@@ -3877,42 +3834,32 @@ fn serialize_close_with_date(response: &Response) -> Vec<u8> {
 /// 400（RFC 9112 §6.3 のスマグリング対策の意味を明確化）。chunked デコード中の
 /// DoS 上限超過・構文エラーは `RequestError::Chunked` 経由でここに到達し、
 /// 総量超過は 413、それ以外（構文・チャンク総数・行長・trailer）は 400。
-fn error_response(err: &RequestError) -> Option<Response> {
+fn error_status(err: &RequestError) -> Option<u16> {
     match err {
         RequestError::Parse(ParseError::HeaderSectionTooLarge | ParseError::TooManyHeaders) => {
-            Some(Response::empty(431))
+            Some(431)
         }
         RequestError::Parse(ParseError::InvalidRequestLine | ParseError::InvalidHeader) => {
-            Some(Response::empty(400))
+            Some(400)
         }
-        RequestError::Parse(ParseError::UnsupportedVersion) => Some(Response::empty(505)),
-        RequestError::Body(BodyError::BodyTooLarge) => Some(Response::empty(413)),
-        RequestError::Body(BodyError::TransferEncodingUnsupported) => Some(Response::empty(501)),
+        RequestError::Parse(ParseError::UnsupportedVersion) => Some(505),
+        RequestError::Body(BodyError::BodyTooLarge) => Some(413),
+        RequestError::Body(BodyError::TransferEncodingUnsupported) => Some(501),
         RequestError::Body(
             BodyError::DuplicateContentLength
             | BodyError::InvalidContentLength
             | BodyError::ContentLengthWithChunked,
-        ) => Some(Response::empty(400)),
-        RequestError::Chunked(ChunkedError::BodyTooLarge) => Some(Response::empty(413)),
+        ) => Some(400),
+        RequestError::Chunked(ChunkedError::BodyTooLarge) => Some(413),
         RequestError::Chunked(
             ChunkedError::InvalidChunkSize
             | ChunkedError::ChunkLineTooLong
             | ChunkedError::TooManyChunks
             | ChunkedError::TrailerUnsupported
             | ChunkedError::InvalidLineTerminator,
-        ) => Some(Response::empty(400)),
+        ) => Some(400),
         RequestError::UnexpectedEof | RequestError::Io(_) => None,
     }
-}
-
-// `TcpStream` を明示的に参照し、`handle_connection` の型パラメータ `S` が
-// 実ソケットに対しても解決可能であること（`BoundServer::run` の呼び出しが
-// 成立すること）をコンパイル時に保証する。
-fn _assert_handle_connection_accepts_tcp_stream(
-    server: &Server,
-    stream: TcpStream,
-) -> impl Future + '_ {
-    handle_connection(server, stream)
 }
 
 #[cfg(test)]
@@ -5433,7 +5380,29 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         assert!(response.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"));
     }
 
-    /// エラー応答は、どのエラーでも本文が空で、接続を閉じる（`serialize_close_with_date` の前提）。
+    /// 生存期間を使い切るか停止の合図が立つと、次の要求を受けない。
+    #[test]
+    fn conn_scope_stops_at_lifetime_or_shutdown() {
+        let flag = AtomicBool::new(false);
+        let long = Server::new().max_connection_lifetime(Duration::from_secs(3600));
+        let conn = |server| ConnScope {
+            server,
+            started_at: Instant::now(),
+            shutdown_flag: &flag,
+        };
+        assert!(conn(&long).remaining() > Duration::from_secs(3500));
+        assert!(conn(&long).may_continue());
+
+        let none = Server::new().max_connection_lifetime(Duration::ZERO);
+        assert_eq!(conn(&none).remaining(), Duration::ZERO);
+        assert_eq!(conn(&none).linger_budget(), Duration::ZERO);
+        assert!(!conn(&none).may_continue());
+
+        flag.store(true, Ordering::Relaxed);
+        assert!(!conn(&long).may_continue());
+    }
+
+    /// エラー応答は、どのエラーでも本文が空で、接続を閉じる。
     #[test]
     fn every_error_response_is_empty_and_closes() {
         let cases = [
@@ -5503,8 +5472,8 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             ),
         ];
         for (err, status) in cases {
-            let response = error_response(&err).expect("応答を送るエラー");
-            let wire = String::from_utf8(serialize_close_with_date(&response)).unwrap();
+            let code = error_status(&err).expect("応答を送るエラー");
+            let wire = String::from_utf8(serialize_close_with_date(code)).unwrap();
             assert_eq!(
                 strip_date_lines(&wire, 1),
                 format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
@@ -5798,11 +5767,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
 
     #[test]
     fn bound_server_run_accepts_tcp_stream_type() {
-        // `_assert_handle_connection_accepts_tcp_stream` がコンパイルできることが、
-        // `handle_connection` が実ソケット（TcpStream）に対しても型解決できる
-        // ことの静的な証跡になる。
-        fn _type_check() {
-            let _ = _assert_handle_connection_accepts_tcp_stream;
+        // `_type_check` がコンパイルできることが、`handle_connection` が実ソケット
+        // （TcpStream）に対しても型解決できることの静的な証跡になる。
+        fn _type_check(server: &Server, stream: TcpStream) -> impl Future + '_ {
+            handle_connection(server, stream)
         }
     }
 
@@ -6825,9 +6793,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             .expect("新 listener の bind は成功する");
         let (reply, reply_rx) = oneshot::channel();
         bound
-            .rebind_tx
+            .rebind
             .as_ref()
             .expect("rebind_handle で生成済み")
+            .tx
             .send(RebindCommand {
                 listener: new_listener,
                 reply,

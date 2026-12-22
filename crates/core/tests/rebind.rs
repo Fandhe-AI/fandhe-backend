@@ -761,7 +761,7 @@ async fn rebind_preserves_registered_extension_points() {
 ///
 /// `rebind_handle` を一度も呼ばない経路（既存 `run()` の通常利用）は、
 /// 従来どおり動作する（機能的回帰がないことの固定）。`BoundServer` の
-/// `rebind_tx`/`rebind_rx` フィールドが実際に `None` のまま（rebind
+/// `rebind`/`rebind_rx` フィールドが実際に `None` のまま（rebind
 /// チャネルが生成されないこと自体、pay-for-what-you-use）は非公開
 /// フィールドのため統合テストからは直接観測できず、コードレビューで
 /// 担保する（`BoundServer::rebind_handle` の doc「初回呼び出しで遅延生成」

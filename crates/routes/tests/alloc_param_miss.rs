@@ -119,4 +119,24 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
         expected, actual,
         "一致するルートの前の不一致ルートが確保を増やしてはならない"
     );
+
+    // 手前に同じ形で method の違うルートがある場合: 増える確保は method を控える `Vec` 1 回だけで、
+    // 405 を返さない限り method の文字列は複製しない。
+    let mut hit_after_same_shape = Router::new();
+    for method in ["DELETE", "PATCH", "PUT"] {
+        hit_after_same_shape = hit_after_same_shape
+            .route_param(method, "/hit/{id}", |_h, _p, _b| Response::empty(204))
+            .expect("pattern");
+    }
+    let hit_after_same_shape = hit_after_same_shape
+        .route_param("GET", "/hit/{id}", |_h, _p, _b| Response::empty(200))
+        .expect("pattern");
+    let _ = measure(&hit_after_same_shape, &hit);
+    let actual = measure(&hit_after_same_shape, &hit);
+    assert_eq!(actual.2, 200);
+    assert_eq!(
+        actual.0,
+        expected.0 + 1,
+        "一致するルートの前の同じ形のルートが method を複製してはならない"
+    );
 }

@@ -94,7 +94,7 @@ listener を 1 個だけ運ぶコマンドを送るだけであり、`run_until`
 ### 3.3 遅延生成（pay-for-what-you-use）
 
 `rebind_handle` を一度も呼ばなければ `mpsc::channel` は生成されない
-（`BoundServer::rebind_tx` / `rebind_rx` は初期値 `None`）。`run_until` は
+（`BoundServer::rebind` / `rebind_rx` は初期値 `None`）。`run_until` は
 `rebind_rx: Option<&mut mpsc::Receiver<RebindCommand>>` を 3-way race の
 ヘルパへ渡し、`None` の間は当該分岐を常に pending 扱いとしてポーリングしない。
 既存の `run()` / `run_until` を素朴に呼ぶだけの利用者は、rebind 機構の
