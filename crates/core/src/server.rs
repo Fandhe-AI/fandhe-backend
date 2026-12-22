@@ -2097,7 +2097,7 @@ impl RebindHandle {
 }
 
 /// per-core 経路（同期 API）向けの内部入口。
-#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+#[cfg(feature = "unstable-per-core")]
 impl RebindHandle {
     /// `run_until` が終了済み（受信側が閉じた）か。
     pub(crate) fn is_closed(&self) -> bool {
@@ -2476,13 +2476,13 @@ impl BoundServer {
     }
 
     /// per-core の入口が使う読み取り口（`crate::per_core`）。
-    #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+    #[cfg(feature = "unstable-per-core")]
     pub(crate) fn permit_total(&self) -> u32 {
         self.permit_total
     }
 
     /// per-core の入口が診断シンクを引くための読み取り口。
-    #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+    #[cfg(feature = "unstable-per-core")]
     pub(crate) fn server(&self) -> &Arc<Server> {
         &self.server
     }

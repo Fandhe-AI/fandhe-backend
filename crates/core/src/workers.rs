@@ -23,7 +23,7 @@ use tokio::task::JoinSet;
 use crate::plugin::{GenerationCancel, SessionDrain, UpgradeCancel};
 use crate::server::{Server, handle_connection_with_permit};
 
-#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
+#[cfg(feature = "unstable-per-core")]
 pub(crate) mod multi;
 
 /// grace 超過強制クローズ（`ShutdownGraceExceeded`）通知の OS スレッド切り離し後、`run_until` が
