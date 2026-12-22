@@ -5,6 +5,8 @@
 `docs/reports/nfr8-injection-case-definitions.md` を参照（本レポートは実測値の記録に
 責務を限定し、ケース定義は改変しない）。
 
+最新の計測は「再計測（2026-12-22、#1532）」の節にある。それより前の節は当時の記録である。
+
 ## 実施環境
 
 | 項目 | 値 |
@@ -109,16 +111,59 @@ CI には `scripts/core-no-default-features-test.sh`（`test` ジョブ）で、
 feature 無効構成のテストと、`_disabled` 系 8 本が 1 件以上実行されたことの検査を追加した。
 ハーネス（`regression-injection-verify.sh`）も、core のとき無効構成の nextest を足した。
 
+## 再計測（2026-12-22、#1532）
+
+当たらなくなっていた 9 本を今のコードに合わせ、12 本すべてを計測し直した。書き換えた場所は
+`docs/reports/nfr8-injection-case-definitions.md` の「今のコードへの合わせ（#1532）」にある。
+
+| 項目 | 値 |
+|------|-----|
+| 起点コミット | `1bf1f939`（製品コードは main `65ed191f` と同じ） |
+| 環境 | macOS 27.2.1（arm64）、rustc 1.100.1、cargo-nextest 0.9.135 |
+| 実行コマンド | `bash scripts/regression-injection-verify.sh --target-dir <共有の target>` |
+
+```
+metric=injection_detection_rate pass=12 fail=0 pending=0 total=12
+```
+
+**検知率 12/12（100%）**。12 本とも、コンパイルと clippy は通り、試験が検知した。
+
+失敗した試験は、同じパッチを 1 本ずつ当て、対象クレートで `cargo nextest run --all-features
+--profile ci` を流して調べた。パッチを当てない状態では、8 クレートとも clippy・nextest・doc test が
+すべて通る。
+
+| ID | 検知 | 失敗 / 全体 | 失敗した試験（代表） |
+|----|------|------------|--------------------|
+| R-01 | nextest | 3 / 449 | `request::tests::bulk_utf8_error_priority_with_header_count_limit`・`host_absence_is_checked_after_per_line_errors`・`dos_header_count_capacity` の `header_vec_capacity_is_clamped_to_max_header_count` |
+| R-02 | nextest | 8 / 449 | `chunked::tests::single_chunk_exceeding_max_body_bytes_is_rejected`・`total_decoded_across_chunks_exceeding_max_body_bytes_is_rejected` |
+| R-03 | nextest | 3 / 449 | `body::tests::transfer_encoding_chunked_with_content_length_is_rejected`・`http_flow` の `content_length_with_chunked_is_rejected_end_to_end` |
+| R-04 | nextest・doc test | 10 / 449 | `connection::tests::http11_connection_close_disables_keep_alive`・`http11_defaults_to_keep_alive` |
+| R-05 | nextest | 5 / 205 | `pattern::tests::match_segments_rejects_dot_and_dotdot_path_traversal`・`match_segments_wildcard_rejects_dot_dotdot_in_tail_segments` |
+| R-06 | nextest | 31 / 633 | `server::tests::gate_rejects_missing_authorization_with_401`・`first_gate_rejection_wins_over_later_gates` |
+| R-07 | nextest | 35 / 633 | `server::tests::non_matching_upgrade_handler_falls_through_to_handler`・`websocket_upgrade` の `non_websocket_path_falls_through_to_default_handler` |
+| R-08 | nextest | 4 / 358 | `handshake::tests::validate_rejects_malformed_key_length` |
+| R-09 | nextest | 1 / 12 | `tests::falls_through_on_wrong_method` |
+| R-10 | nextest・doc test | 7 / 223 | `verify` の `rejects_type_and_claims`・`leeway_boundaries`、`gate` の `bad_signature_and_expired_are_401_invalid_token` |
+| R-11 | nextest・doc test | 12 / 17 | `sampler::tests::interval_hundred_samples_one_in_hundred`・`concurrent_access_preserves_exact_ratio` |
+| R-12 | nextest | 1 / 29 | `handler::tests::oversized_offer_is_rejected` |
+
+R-06 と R-07 は feature 無効構成（476 件）でも、それぞれ 28 件・30 件が失敗した。
+
+計測に合わせてハーネスも直した。以前は、パッチを当てた後にコンパイルできないケースも clippy の失敗と
+して検知に数えていた。今は先に `cargo check` を流し、失敗したケースをエラーにする。
+
 ## 再現手順
 
 ```bash
+# パッチが今のコードに当たるかだけを調べる（ビルドしない。CI でも PR ごとに実行する）
+bash scripts/regression-injection-verify.sh --check-apply
+
 # 実測本体（起点コミットの HEAD から使い捨て worktree を作り 12 ケースを計測する）
 bash scripts/regression-injection-verify.sh
 
-# 当時の起点で再計測する場合（現 main には 12 件中 7 件のパッチが当たらないため必須。
-# core のゲートには feature 無効構成の nextest が含まれる。起点 54e87a7 の `_disabled`
-# 系は 4 本で、現在は 8 本）
-bash scripts/regression-injection-verify.sh --base-rev 54e87a7
+# 最初の起点 54e87a7 で再計測する場合は、当時のパッチを使う（今のパッチは当たらない）
+git worktree add --detach <dir> 65ed191f
+bash <dir>/scripts/regression-injection-verify.sh --base-rev 54e87a7
 
 # 判定ロジックのセルフテスト（cargo 非依存、スタブゲートで集計ロジックのみ検証する。
 # green であることは実測検知率そのものの保証ではない点に注意）
@@ -138,8 +183,10 @@ bash scripts/tests/run-regression-injection-tests.sh
   定義した設計上の帰結であり、検知率の算出自体には影響しない（`clippy -D warnings` も
   `.github/workflows/ci.yml` の test ジョブ相当のゲートに含まれる既存テストスイートの
   一部のため）
-- **パッチの陳腐化**: R-01・02・05・06・07・09・10 の 7 件は現 main に `git apply` できない
-  （R-10 は対象ファイルが無い）。更新は本レポートの範囲外で、再計測には `--base-rev 54e87a7` を使う
+- **パッチの陳腐化**: パッチが今のコードに当たることは `--check-apply` で PR ごとに調べる。当たっても
+  試験が検知しなくなる変化は、手動の計測でしか分からない
+- **R-09 の片側**: `/graphql` 以外への `POST` が素通りすることは、`plugin-graphql` の試験では
+  確かめていない。R-09 は、誤ったメソッドの側の試験だけが検知した
 - **無効構成のゲート**: feature 無効構成の nextest を足したのは `crates/core` だけ。
   `run_default_gates` の変更は、セルフテストがスタブのゲートを使うため検証されない
 - **母数 12 件は「AI 生成テストによる検知」の代表サンプル**であり、あらゆる将来の
