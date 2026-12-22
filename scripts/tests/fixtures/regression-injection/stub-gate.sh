@@ -6,6 +6,7 @@
 # ケースは「全ゲート通過（検知漏れ）」として終了コード 0 を返し、含まれないケースは
 # 「検知」として終了コード 1 を返す。`STUB_TIMEOUT_IDS` に含まれるケースは
 # 呼び出し元の `timeout` にタイムアウトさせるため長時間 sleep する。
+# `STUB_BUILD_FAIL_IDS` に含まれるケースは、コンパイル失敗の印（`GATE=build`）を出して失敗する。
 set -uo pipefail
 
 : "${1:?worktree dir required}"
@@ -15,6 +16,13 @@ for id in ${STUB_TIMEOUT_IDS:-}; do
     if [ "${id}" = "${CASE_ID}" ]; then
         sleep 999
         exit 0
+    fi
+done
+
+for id in ${STUB_BUILD_FAIL_IDS:-}; do
+    if [ "${id}" = "${CASE_ID}" ]; then
+        echo "GATE=build"
+        exit 101
     fi
 done
 

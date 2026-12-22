@@ -4,7 +4,7 @@
 #
 # `--gate-cmd` にスタブ（`fixtures/regression-injection/stub-gate.sh`）を注入して
 # cargo・実クレートビルドに非依存で判定ロジック（検知率集計・閾値判定・タイムアウト
-# 扱い・パッチ適用失敗のフェイルクローズ）を検証する（third-party-verify.sh 系の
+# 扱い・パッチ適用失敗とコンパイル失敗のフェイルクローズ）と `--check-apply` を検証する（third-party-verify.sh 系の
 # セルフテスト方針・`run-ai-autonomy-accept-tests.sh` の隔離フィクスチャ方式を踏襲）。
 #
 # 実際の cargo ゲートを使った実測（本番計測）は
@@ -49,7 +49,9 @@ assert_contains() {
 # 未指定時に harness が `mktemp -d` で自動生成したディレクトリを毎回残さないよう、
 # セルフテスト側でも明示的に指定して掃除する。
 TARGET_DIR_STUB="$(mktemp -d)"
-trap 'rm -rf "${TARGET_DIR_STUB}"' EXIT
+# `--check-apply` 用に、その場で組み立てるパッチ置き場（空・1 本だけ当たらない）。
+PATCHES_TMP="$(mktemp -d)"
+trap 'rm -rf "${TARGET_DIR_STUB}" "${PATCHES_TMP}"' EXIT
 
 run_harness() {
     # 呼び出し元がすでに `set -e` の外側にいる前提で、戻り値は呼び出し元が拾う。
@@ -113,6 +115,59 @@ if [ "${rc6}" -eq 2 ]; then
     pass "パッチディレクトリ不在は exit 2"
 else
     fail "パッチディレクトリ不在の終了コードが想定外です（rc=${rc6}）"
+fi
+
+# ケース 7: 当てた後にコンパイルできないケースは検知に数えず、非 0 終了
+out7="$(STUB_BUILD_FAIL_IDS="R-03" run_harness "${FIXTURES_DIR}/patches-ok" 2>&1)"
+rc7=$?
+if [ "${rc7}" -eq 1 ]; then
+    pass "コンパイル失敗のケースを含む場合は exit 1"
+else
+    fail "コンパイル失敗のケースを含む場合の終了コードが想定外です（rc=${rc7}）"
+fi
+assert_contains "コンパイル失敗は ERROR として記録される" "${out7}" "R-03: ERROR（build-failed）"
+assert_contains "コンパイル失敗は検知数に入らない" "${out7}" "pass=11 fail=0 pending=0 total=12"
+
+# ケース 8: --check-apply は全パッチが当たれば exit 0
+out8="$(bash "${HARNESS}" --check-apply --patches-dir "${FIXTURES_DIR}/patches-ok" 2>&1)"
+rc8=$?
+if [ "${rc8}" -eq 0 ]; then
+    pass "--check-apply: 全パッチが当たれば exit 0"
+else
+    fail "--check-apply: 全パッチが当たるのに非 0 終了しました（rc=${rc8}）: ${out8}"
+fi
+assert_contains "--check-apply: 調べた本数を出す" "${out8}" "[PASS] 注入パッチ 12 本"
+
+# ケース 9: --check-apply は、12 本のうち 1 本だけ当たらない場合も exit 1 で、直し方を示す
+mkdir "${PATCHES_TMP}/one-bad" "${PATCHES_TMP}/empty"
+cp "${FIXTURES_DIR}/patches-ok"/R-*.diff "${PATCHES_TMP}/one-bad/"
+cp "${FIXTURES_DIR}/patches-bad-apply/R-01.diff" "${PATCHES_TMP}/one-bad/R-05.diff"
+out9="$(bash "${HARNESS}" --check-apply --patches-dir "${PATCHES_TMP}/one-bad" 2>&1)"
+rc9=$?
+if [ "${rc9}" -eq 1 ]; then
+    pass "--check-apply: 1 本でも当たらなければ exit 1"
+else
+    fail "--check-apply: 1 本当たらない場合の終了コードが想定外です（rc=${rc9}）"
+fi
+assert_contains "--check-apply: 当たらないケースの ID を出す" "${out9}" "[ERROR] R-05:"
+assert_contains "--check-apply: 直し方を出す" "${out9}" "直し方:"
+
+# ケース 10: --check-apply はパッチが 0 本なら exit 2
+bash "${HARNESS}" --check-apply --patches-dir "${PATCHES_TMP}/empty" >/dev/null 2>&1
+rc10=$?
+if [ "${rc10}" -eq 2 ]; then
+    pass "--check-apply: パッチ 0 本は exit 2"
+else
+    fail "--check-apply: パッチ 0 本の終了コードが想定外です（rc=${rc10}）"
+fi
+
+# ケース 11: 作業ツリーを調べる --check-apply と、起点を選ぶ --base-rev は併用できない
+bash "${HARNESS}" --check-apply --base-rev HEAD --patches-dir "${FIXTURES_DIR}/patches-ok" >/dev/null 2>&1
+rc11=$?
+if [ "${rc11}" -eq 2 ]; then
+    pass "--check-apply と --base-rev の併用は exit 2"
+else
+    fail "--check-apply と --base-rev の併用の終了コードが想定外です（rc=${rc11}）"
 fi
 
 echo "---------------------------------------------------"

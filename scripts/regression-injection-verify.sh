@@ -11,13 +11,17 @@
 #
 #   検知（DETECTED）: いずれかのゲートが失敗、またはタイムアウトした
 #   検知漏れ（MISSED）: 全ゲートが通過した（既存テストが破壊的変更を捕捉できなかった）
+#   エラー（ERROR）: パッチが当たらない、または当てた後にコンパイルできない（検知に数えない）
 #
 # 出力の最終行は `scripts/accept/ai-autonomy-accept.sh` の台帳フォーマットと同型の
 # `metric=injection_detection_rate pass=<検知数> fail=<検知漏れ数> pending=0
 # total=<注入総数>` を印字する（docs/reports/task-12-7-metrics.summary への転記に使う）。
 #
-# NFR-8 の閾値（検知率 90% 以上）を下回った場合、またはいずれかのケースでパッチが
-# 適用できなかった場合は非 0 終了する（フェイルクローズ、.claude/rules/security.md）。
+# NFR-8 の閾値（検知率 90% 以上）を下回った場合、またはいずれかのケースがエラーの
+# 場合は非 0 終了する（フェイルクローズ、.claude/rules/security.md）。
+#
+# `--check-apply` は、パッチが今の作業ツリーに当たるかだけを調べる（ビルドも worktree の
+# 作成もしない）。CI は PR ごとにこちらだけを実行する。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +29,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 PATCHES_DIR="${REPO_ROOT}/docs/reports/nfr8-injection-patches"
 BASE_REV="HEAD"
+BASE_REV_SET=0
+CHECK_APPLY=0
 GATE_CMD=""
 TIMEOUT_SECONDS="${REGRESSION_INJECTION_TIMEOUT:-600}"
 # ビルド成果物を使い捨て worktree の外の固定ディレクトリへ集約し、12 ケース間で
@@ -40,7 +46,10 @@ TARGET_DIR_AUTO=0
 usage() {
     cat >&2 <<'EOF'
 使い方: regression-injection-verify.sh [--patches-dir <dir>] [--base-rev <rev>] [--gate-cmd <cmd>] [--target-dir <dir>]
+        regression-injection-verify.sh --check-apply [--patches-dir <dir>]
 
+  --check-apply        パッチが今の作業ツリーに当たるかだけを調べる（ビルドしない）。
+                        1 本でも当たらない、または 0 本なら非 0 で終わる
   --patches-dir <dir>  R-*.diff の格納先（既定: docs/reports/nfr8-injection-patches）
   --base-rev <rev>     計測の起点コミット（既定: HEAD）
   --gate-cmd <cmd>     検知ゲートの差し替え（セルフテスト用の注入口）。指定時は
@@ -62,6 +71,7 @@ while [ $# -gt 0 ]; do
         --base-rev)
             [ $# -ge 2 ] || { echo "--base-rev には値が必要です" >&2; usage; exit 2; }
             BASE_REV="$2"
+            BASE_REV_SET=1
             shift 2
             ;;
         --gate-cmd)
@@ -73,6 +83,10 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "--target-dir には値が必要です" >&2; usage; exit 2; }
             TARGET_DIR="$2"
             shift 2
+            ;;
+        --check-apply)
+            CHECK_APPLY=1
+            shift
             ;;
         -h|--help)
             usage
@@ -89,6 +103,36 @@ done
 if [ ! -d "${PATCHES_DIR}" ]; then
     echo "[ERROR] パッチディレクトリが見つかりません: ${PATCHES_DIR}" >&2
     exit 2
+fi
+
+if [ "${CHECK_APPLY}" -eq 1 ]; then
+    if [ "${BASE_REV_SET}" -eq 1 ]; then
+        echo "--check-apply は作業ツリーを調べるため、--base-rev と同時に指定できません" >&2
+        exit 2
+    fi
+    checked=0
+    failed=0
+    for diff_file in "${PATCHES_DIR}"/R-*.diff; do
+        [ -e "${diff_file}" ] || continue
+        checked=$((checked + 1))
+        if ! git -C "${REPO_ROOT}" apply --check "${diff_file}"; then
+            echo "[ERROR] $(basename "${diff_file}" .diff): パッチが今のコードに当たりません: ${diff_file}" >&2
+            failed=$((failed + 1))
+        fi
+    done
+    if [ "${checked}" -eq 0 ]; then
+        echo "[ERROR] 注入ケース（R-*.diff）が見つかりません: ${PATCHES_DIR}" >&2
+        exit 2
+    fi
+    if [ "${failed}" -gt 0 ]; then
+        cat >&2 <<'EOF'
+[FAIL] 直し方: docs/reports/nfr8-injection-case-definitions.md で壊す判断を確かめ、今のコードの同じ判断を書き換えて
+       `git diff -- <対象ファイル>` の出力でパッチを置き換え、対象ファイルを戻す。判断が移った・無くなったときは定義も更新する。
+EOF
+        exit 1
+    fi
+    echo "[PASS] 注入パッチ ${checked} 本は、すべて今のコードに当たります"
+    exit 0
 fi
 
 if [ -z "${TARGET_DIR}" ]; then
@@ -147,6 +191,14 @@ run_default_gates() {
     (
         cd "${wt_dir}/${crate_dir}" || exit 1
         export CARGO_TARGET_DIR="${TARGET_DIR}"
+
+        # コンパイルの失敗を検知に数えないよう、先にビルドだけを確かめる。
+        timeout "${TIMEOUT_SECONDS}" cargo check --all-targets --all-features >>"${log_file}" 2>&1
+        rc=$?
+        if [ "${rc}" -ne 0 ]; then
+            echo "GATE=build" >>"${log_file}"
+            exit "${rc}"
+        fi
 
         # 呼び出し元（メインループ）は `gate_rc -eq 124` でハングタイムアウトを
         # 「timeout」チャンネルとして識別する。ここで一律 `exit 1` に潰すと
@@ -248,7 +300,12 @@ for diff_file in "${PATCHES_DIR}"/R-*.diff; do
         fi
     fi
 
-    if [ "${gate_rc}" -eq 124 ]; then
+    if [ "${gate_rc}" -ne 0 ] && grep -q '^GATE=build$' "${log_file}"; then
+        echo "[ERROR] ${case_id}: パッチを当てた後のコンパイルに失敗しました（検知に数えません）" >&2
+        tail -n 40 "${log_file}" >&2
+        CASE_RESULT+=("ERROR")
+        CASE_CHANNEL+=("build-failed")
+    elif [ "${gate_rc}" -eq 124 ]; then
         detected=$((detected + 1))
         CASE_RESULT+=("DETECTED")
         CASE_CHANNEL+=("timeout")
@@ -290,13 +347,13 @@ fi
 
 pct=$(( (detected * 100) / total ))
 echo "---------------------------------------------------"
-echo "検知率: ${detected}/${total}（${pct}%）・検知漏れ: ${missed}・パッチ適用エラー: ${error_count}"
+echo "検知率: ${detected}/${total}（${pct}%）・検知漏れ: ${missed}・エラー: ${error_count}"
 echo "metric=injection_detection_rate pass=${detected} fail=${missed} pending=0 total=${total}"
 
-# パッチ適用不能ケースは検知率の分母に含めない集計上の歪み（＝実際には未検証）を
-# 生むため、1 件でもあれば無条件でフェイルクローズする。
+# エラーのケース（パッチが当たらない・コンパイルできない）は実際には未検証で、検知率を歪める
+# ため、1 件でもあれば無条件でフェイルクローズする。
 if [ "${error_count}" -gt 0 ]; then
-    echo "[FAIL] パッチ適用エラーが ${error_count} 件あります（フェイルクローズ）" >&2
+    echo "[FAIL] エラーのケースが ${error_count} 件あります（フェイルクローズ）" >&2
     exit 1
 fi
 

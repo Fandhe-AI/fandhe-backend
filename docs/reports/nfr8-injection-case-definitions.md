@@ -29,6 +29,9 @@
 
 ## ケース一覧
 
+次の表は最初の定義（起点 `54e87a7`）である。その後のコードの変更に合わせた場所と書き換え方は、
+下の「今のコードへの合わせ（#1532）」を正とする。壊す判断と分類は変えていない。
+
 | ID | 対象ファイル | バグ分類 | 注入内容 | なぜ破壊的か（利用者影響） | 期待検知チャネル |
 |----|-------------|---------|---------|--------------------------|-----------------|
 | R-01 | `crates/http/src/request.rs` | 境界値（off-by-one） | ヘッダ本数上限チェックを `headers.len() >= MAX_HEADER_COUNT` から `>` に変更 | `MAX_HEADER_COUNT` ちょうどの上限值ではなく `+1` 件まで受理してしまい、DoS 上限（リソース枯渇対策）の境界がずれる | `cargo nextest`（`too_many_headers`） |
@@ -44,6 +47,35 @@
 | R-11 | `crates/plugin-tracing/src/sampler.rs`（`should_sample`） | 条件反転 | サンプリング判定 `n.is_multiple_of(interval)` を `!...` へ反転 | `interval` 件に 1 件のみ記録する契約が「1 件だけ間引く」に反転し、サンプリングによる負荷抑制（PoC-10 実測根拠）が実質機能しなくなる | doc test（`should_sample` の doc 例）・`cargo nextest`（`interval_hundred_samples_one_in_hundred`・`concurrent_access_preserves_exact_ratio`） |
 | R-12 | `crates/plugin-webrtc-proxy/src/handler.rs`（`try_handle_rtc_offer`） | 上限撤廃（DoS） | SDP offer サイズ上限 `body.len() > config.max_offer_bytes()` チェックを削除 | WebRTC シグナリングプロキシの offer サイズ上限（DoS 対策）が迂回可能になる | `cargo nextest`（`oversized_offer_is_rejected`） |
 
+## 今のコードへの合わせ（#1532）
+
+2026-12-22、起点 `65ed191f` に当たらなくなっていた 9 本を作り直した。どのケースも、壊す判断は
+上の表と同じである。代わりのケースに差し替えたものは無い。R-08・R-11・R-12 は元のまま当たる。
+
+| ID | 今の場所 | 書き換え | 元のパッチとの違い |
+|----|---------|---------|------------------|
+| R-01 | `crates/http/src/request.rs` のヘッダを読むループ | 本数の比較を `>=` から `>` にする | 同じ |
+| R-02 | `crates/http/src/chunked.rs` の `ChunkedDecoder::next_state` | チャンク長と残りの上限の比較を外し、常に次へ進める | 合計との比較が、残りとの比較に変わった |
+| R-03 | `crates/http/src/body.rs` の `body_length_with_limit` | `Content-Length` があっても拒否しない | 判定が `body_length` から移った。`if false && ...` は clippy が先に止めるため、結果を捨てる形にした |
+| R-04 | `crates/http/src/connection.rs` の `should_keep_alive` | HTTP/1.1 の `!has("close")` を `has("close")` にする | 補助のクロージャの形だけが変わった |
+| R-05 | `crates/routes/src/pattern.rs` の `is_safe_segment_value` | `.` と `..` を拒否する条件を外す | 判定が共通の関数へ移り、末尾のワイルドカードの値にも及ぶ |
+| R-06 | `crates/core/src/server.rs` の `first_rejection` | ゲートの結果を捨て、常に `None` を返す | 引数が増えただけ |
+| R-07 | `crates/core/src/server.rs` の `handle_connection_with_permit` | `matches` の結果を捨て、常に `true` にする | プリフライトの免除の条件は残す |
+| R-09 | `crates/plugin-graphql/src/lib.rs` の `try_handle_graphql` | メソッドとパスの条件を `\|\|` から `&&` にする | アクセサの形だけが変わった |
+| R-10 | `crates/plugin-jwt/src/verify.rs` の `verify_inner` | 期限の比較を `exp == 0` にする | JWT の検証が `plugin-hub-wiring` から `plugin-jwt` へ移った。検知は `plugin-jwt` の試験で確かめる |
+
+期待検知チャネルのうち 2 本は、名前を挙げた試験の一部が検知しない（検知するのは別の試験）。
+
+- R-01: `too_many_headers` は `Host` の分だけ本数が増えて 102 本を送るため、境界の 101 本を通す
+  書き換えでは失敗しない。`bulk_utf8_error_priority_with_header_count_limit` などが検知する
+- R-09: `falls_through_on_unrelated_path` は `GET /health` を送るため、メソッドとパスの両方が
+  違い、`&&` でも素通りする。検知するのは `falls_through_on_wrong_method` だけである
+
+パッチを直すときは、対象ファイルの同じ判断を書き換えて `git diff -- <対象ファイル>` の出力で置き換え、
+対象ファイルを元に戻す。1 本のパッチで変えるのは 1 ファイルだけとし、コンパイルと clippy が通る形に
+する（試験が検知したことを確かめるため）。今のコードに当たるかは
+`bash scripts/regression-injection-verify.sh --check-apply` で調べられ、CI でも PR ごとに調べる。
+
 ## 検知ゲート
 
 `scripts/regression-injection-verify.sh` は各パッチ適用後、パッチが変更した
@@ -53,10 +85,14 @@
 — 12 ケースは互いに独立したファイルへの単一注入のため、対象クレート内のテストで
 意味論的検知が可能かどうかが本計測の関心事である）:
 
+先に `cargo check --all-targets --all-features` でコンパイルだけを確かめる。ここで失敗した
+ケースは検知に数えず、エラーとしてスクリプト全体を失敗させる。
+
 1. `cargo clippy --all-targets --all-features -- -D warnings`
 2. `cargo nextest run --all-features --profile ci`（`cargo-nextest` 未導入環境では
    `cargo test --all-features` にフォールバック）
 3. `cargo test --doc --all-features`
+4. 対象が `crates/core` のときだけ、`--no-default-features` の nextest
 
 いずれか 1 つでも失敗、またはタイムアウト（既定 600 秒、`REGRESSION_INJECTION_TIMEOUT`
 で上書き可）した場合を「検知（DETECTED）」、全ゲート通過を「検知漏れ（MISSED）」とする。
