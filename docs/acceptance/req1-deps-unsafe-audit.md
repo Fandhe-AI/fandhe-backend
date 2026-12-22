@@ -301,7 +301,7 @@ used unsafe（`functions.unsafe_`/`exprs.unsafe_`/`item_impls.unsafe_`/
 `scripts/accept/core-deps-unsafe-audit.sh` は次の行を読み、製品コードがこの行数を超えたら FAIL にする。
 
 ```text
-core-loc-limit: 7600
+core-loc-limit: 7300
 ```
 
 ### 数え方
@@ -336,7 +336,7 @@ core-loc-limit: 7600
 
 ### 上限
 
-7,600 行（イシュー #1427）。今の値からの余裕は 578 行。上限を決めた根拠と見直しの経緯、重複の整理で減った行数、
+7,300 行（2026-12-22）。今の値からの余裕は 278 行。上限を決めた根拠と見直しの経緯、重複の整理で減った行数、
 速度のために見送った整理は [`req1-core-loc-record.md`](./req1-core-loc-record.md) にまとめた。
 上限を上げるときは、コアの外（プラグイン）へ置けないかを先に検討し、上の内訳と、記録の理由を書き足す。
 
