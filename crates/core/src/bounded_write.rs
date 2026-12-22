@@ -258,7 +258,8 @@ fn stall_limit(since: Instant, stall: Option<Duration>, deadline: Instant) -> In
     }
 }
 
-/// `until` に達したら Ready。
+/// `until` に達したら Ready。呼び出し側は、待つ対象を先に poll し、Pending のときだけ呼ぶ
+/// （[`before_timer`][crate::server::before_timer] と同じ順序。あちらは待つ間に期限が動かない）。
 ///
 /// `sleep` に早い時刻が入っていればそのまま待ち、鳴ってから入れ直す。進むたびに `until` が延びても、
 /// タイマーの入れ直しは鳴ったときだけで済む。

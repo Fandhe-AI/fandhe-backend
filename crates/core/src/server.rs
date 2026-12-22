@@ -3280,6 +3280,9 @@ impl Rejection {
 ///
 /// `tokio::time::timeout` と同じく `fut` を先に poll し、Pending のときだけ `sleep` を poll する
 /// （期限が 0 でも、すぐ終わる `fut` は終わる）。`tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
+///
+/// 終わる方を先に poll する順序は、`crate::bounded_write` の待ち（`poll_until` を使う箇所）と同じ。
+/// 期限の持ち方が違うため分けている（こちらは待つ間に期限が動かず、`sleep` の時刻がそのまま期限になる）。
 pub(crate) fn before_timer<F: Future>(
     mut sleep: Pin<&mut tokio::time::Sleep>,
     mut fut: Pin<&mut F>,
