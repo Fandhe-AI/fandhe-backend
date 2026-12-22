@@ -8,6 +8,21 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2026-12-22 — `fandhe-backend-core` の dev-dependency に `stats_alloc` を追加（イシュー #1515）
+
+`crates/core/tests/streaming_chunk_buffer.rs`（大きなチャンクを送った後の待ちで、枠のバッファの容量を抱えないことの回帰テスト）が使う。`crates/http`・`crates/routes` の同名 dev-dependency と同じ版（0.1.10）で、`Cargo.lock` には既にある（core の依存一覧に加わるだけ）。
+
+基準 `81b9cbc9` と変更後を別々の場所へ展開し、`scripts/dep-impact.sh` で比べた（darwin、aarch64）。計測日時のほかは同じ出力だった。
+
+| 項目 | 基準 | 変更後 |
+|---|---:|---:|
+| 依存クレート数 `--no-default-features` / default / `--all-features` | 243 / 243 / 248 | 243 / 243 / 248 |
+| `axum-ref` のサイズ | 1,319,264 B | 1,319,264 B |
+| `ws-load-client` のサイズ | 981,440 B | 981,440 B |
+
+- 依存: `cargo tree -p fandhe-backend-core -e normal` は `--no-default-features`・`--all-features` とも変化なし。dev-dependency は利用者のビルドに入らない
+- unsafe: 本クレートに `unsafe` は追加しない（`GlobalAlloc` の実装は `stats_alloc` 内に閉じる）。`cargo geiger`（core 起点）の集計は変化なし、`scripts/unsafe-triage.sh` は baseline から変化なし
+
 ## 2026-12-21 — `fandhe-backend-routes` の dev-dependency に `stats_alloc` を追加（イシュー #1428）
 
 `crates/routes/tests/alloc_param_miss.rs`（一致しないパラメータ付きルートの照合で確保が起きないことの回帰テスト）が使う。`crates/http` の同名 dev-dependency と同じ版（0.1.10）で、`Cargo.lock` には既にある（routes の依存一覧に加わるだけ）。

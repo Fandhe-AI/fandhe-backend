@@ -9,6 +9,9 @@
 //! 確保（従来の `Response::serialize` 呼び出し）を接続の生存期間で 1 回に
 //! 減らす。
 //!
+//! ストリーミング応答は、チャンクに枠を付けるために応答ごとに別の 1 つを使う
+//! （[`SendBuffer::frame_chunk`] → 送信 → [`SendBuffer::release_if_oversized`]）。
+//!
 //! `crates/core` の接続ループ専用の内部実装で、`crates/http`（crates.io
 //! 公開クレート `fandhe-backend-http`）の公開 API 面には出さない
 //! （イシュー #595 レビュー指摘 P1「接続ループ専用の型を公開 API に追加
@@ -16,6 +19,7 @@
 //! 防止を参照）。`pub(crate)` に留め、`Vec<u8>` を包む薄いラッパーとして
 //! crate 内でのみ使う。
 
+use fandhe_backend_http::chunked::{encode_chunk, encode_terminator};
 use fandhe_backend_http::date::HttpDate;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
@@ -84,7 +88,36 @@ impl SendBuffer {
         &self.buf[..end]
     }
 
-    /// 応答送信完了後に呼び、容量が [`MAX_RETAINED_CAPACITY`] を超えていれば
+    /// 空でない `data` を chunked の 1 チャンクにして返す。
+    pub(crate) fn frame_chunk(&mut self, data: &[u8]) -> &[u8] {
+        self.buf.clear();
+        // 長さの行と改行の分を足す。足りなければ伸ばさずに作り直し、古い中身を写さない。
+        let needed = data.len() + 20;
+        if self.buf.capacity() < needed {
+            self.buf = Vec::with_capacity(needed);
+        }
+        encode_chunk(data, &mut self.buf);
+        &self.buf
+    }
+
+    /// 残りの `data`（空なら何も足さない）と終端チャンクを返す。
+    pub(crate) fn frame_last_chunk(&mut self, data: &[u8]) -> &[u8] {
+        self.buf.clear();
+        encode_chunk(data, &mut self.buf);
+        encode_terminator(&mut self.buf);
+        &self.buf
+    }
+
+    /// チャンクの送信完了後に呼び、容量が [`MAX_RETAINED_CAPACITY`] を超えていれば手放す。
+    ///
+    /// 縮めずに手放すのは、大きなチャンクが続くときに、縮小と拡大の写しを繰り返さないため。
+    pub(crate) fn release_if_oversized(&mut self) {
+        if self.buf.capacity() > MAX_RETAINED_CAPACITY {
+            self.buf = Vec::new();
+        }
+    }
+
+    /// 応答の送信完了後に呼び、容量が [`MAX_RETAINED_CAPACITY`] を超えていれば
     /// 縮小する。
     pub(crate) fn shrink_if_oversized(&mut self) {
         if self.buf.capacity() <= MAX_RETAINED_CAPACITY {
@@ -126,6 +159,33 @@ mod tests {
                 assert!(!omits_body(&request(method), status), "{method} {status}");
             }
         }
+    }
+
+    #[test]
+    fn chunk_framing_replaces_previous_content() {
+        let mut buf = SendBuffer::new();
+        assert_eq!(buf.frame_chunk(&[b'a'; 17]), b"11\r\naaaaaaaaaaaaaaaaa\r\n");
+        assert_eq!(buf.frame_chunk(b"bc"), b"2\r\nbc\r\n");
+        assert_eq!(buf.frame_last_chunk(b"d"), b"1\r\nd\r\n0\r\n\r\n");
+        assert_eq!(buf.frame_last_chunk(b""), b"0\r\n\r\n");
+    }
+
+    /// 保持するのは 64 KiB まで。超えない間は同じバッファを使い続ける。
+    #[test]
+    fn chunk_buffer_is_kept_up_to_the_retained_capacity() {
+        let mut buf = SendBuffer::new();
+        buf.frame_chunk(&vec![0; MAX_RETAINED_CAPACITY - 20]);
+        assert_eq!(buf.capacity(), MAX_RETAINED_CAPACITY);
+        buf.release_if_oversized();
+        let kept = buf.frame_chunk(b"small").as_ptr();
+        buf.release_if_oversized();
+        assert_eq!(buf.frame_chunk(b"next").as_ptr(), kept);
+        assert_eq!(buf.capacity(), MAX_RETAINED_CAPACITY);
+
+        buf.frame_chunk(&vec![0; MAX_RETAINED_CAPACITY]);
+        assert!(buf.capacity() > MAX_RETAINED_CAPACITY);
+        buf.release_if_oversized();
+        assert_eq!(buf.capacity(), 0);
     }
 
     #[test]

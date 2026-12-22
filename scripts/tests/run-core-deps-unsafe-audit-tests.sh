@@ -198,7 +198,7 @@ const INJECTED: u8 = 0;'
     expect_fail "試験用の項目の終わりが分からない" "D: コア実質コード行数" "終わりを判定できない"
 
     echo "===== [${AWK_NAME}] E: 拡張点とコアループ ====="
-    for fn in run run_until run_loop_with handle_connection handle_connection_with_peer_addr handle_connection_with_permit; do
+    for fn in run run_until run_loop_with handle_connection handle_connection_with_peer_addr handle_connection_with_permit before_timer read_next_request without_write_cap for_error body_timeout write_streaming_response; do
         reset_tree
         inject_body "${fn}" '        #[cfg(feature = "websocket")]'
         expect_fail "${fn} の中の feature 分岐" "E: コアループの feature 非分岐" '#[cfg(feature = "websocket")]'

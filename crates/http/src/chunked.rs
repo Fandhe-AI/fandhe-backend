@@ -22,7 +22,7 @@ use crate::request::is_forbidden_ctl;
 /// `data` を 1 チャンクとして `<hex-size>\r\n<data>\r\n` の形で `out` へ追記する。
 ///
 /// [`ChunkedDecoder`] と対になる sans-IO の純関数（状態なし）。呼び出し元は
-/// `crates/core/src/server.rs` の書き出しループ。
+/// `crates/core/src/send_buffer.rs`（書き出しループが使う枠付けのバッファ）。
 ///
 /// # 空チャンクの扱い
 ///

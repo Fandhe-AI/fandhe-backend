@@ -61,7 +61,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
@@ -73,7 +73,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 use fandhe_backend_http::body::{BodyError, BodyLength, body_length_with_limit};
 use fandhe_backend_http::buffer::RecvBuffer;
-use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
+use fandhe_backend_http::chunked::ChunkedError;
 use fandhe_backend_http::connection::{
     CONTINUE_RESPONSE, Request, RequestError, expects_continue, read_request_body,
     read_request_head, should_keep_alive, wait_for_request_start,
@@ -2834,202 +2834,23 @@ pub(crate) async fn handle_connection_with_permit<S>(
     tokio::pin!(sleep);
 
     loop {
-        // 次のリクエストを読みに行く前に総生存期間の上限を確認する。これにより
-        // read_timeout より短い間隔で送信し続けるクライアントであっても、
-        // 接続が上限を超えて permit を占有し続けることはない。
-        let remaining = conn.remaining();
-        if remaining.is_zero() {
-            return;
-        }
-
-        // read_request のタイムアウトは server.read_timeout（既定
-        // DEFAULT_READ_TIMEOUT、Server::read_timeout でチューニング可能）と
-        // 「残り生存期間」の短い方に丸める（read_timeout をそのまま使うと、
-        // 直前の生存期間チェックを通過した直後に読み取りが
-        // 最大 read_timeout だけブロックし、permit を握ったまま接続が
-        // max_connection_lifetime を超過しうる）。これにより 1 回の read
-        // 待ちで接続が生存期間上限を超えて居座ることはなく、超過前に必ず
-        // タイムアウトして接続が閉じる（下の `Err(()) | Ok(Ok(None)) => return` 分岐）。
-        //
-        // 接続単位で確保済みの `sleep` を今回の read_timeout へ reset する
-        // （`Sleep` の新規構築ではなく既存タイマーエントリの deadline
-        // 更新）。reset は毎反復ここで必ず行う
-        // （`continue` 相当の分岐がなく全反復がこの行を通過するため
-        // reset 漏れ = タイムアウト無効化のリスクはない）。
-        sleep
-            .as_mut()
-            .reset(deadline_after(server.read_timeout.min(remaining)));
-
-        // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
-        // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
-        if server.read_timeout_resets_at_first_byte
-            && requests_served > 0
-            && buf.unread().is_empty()
-        {
-            let mut pended = false;
-            let waited = {
-                let mut start_fut = std::pin::pin!(wait_for_request_start(&mut stream, &mut buf));
-                std::future::poll_fn(|cx| {
-                    if let Poll::Ready(result) = start_fut.as_mut().poll(cx) {
-                        return Poll::Ready(Ok(result));
-                    }
-                    pended = true;
-                    if sleep.as_mut().poll(cx).is_ready() {
-                        return Poll::Ready(Err(()));
-                    }
-                    Poll::Pending
-                })
-                .await
-            };
-            // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
-            if !matches!(waited, Ok(Ok(true))) {
-                return;
-            }
-            if pended {
-                let remaining = conn.remaining();
-                sleep
-                    .as_mut()
-                    .reset(deadline_after(server.read_timeout.min(remaining)));
-            }
-        }
-
-        // `tokio::time::timeout` と同じく内部 future を先に poll し、Pending のときだけ
-        // 期限（`sleep`）を poll する（ZERO でも到着済みのデータは処理される）。
-        // `tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
-        let head_result = {
-            let mut head_fut = std::pin::pin!(read_request_head(&mut stream, &mut buf));
-            std::future::poll_fn(|cx| {
-                if let Poll::Ready(result) = head_fut.as_mut().poll(cx) {
-                    return Poll::Ready(Ok(result));
-                }
-                if sleep.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(Err(()));
-                }
-                Poll::Pending
-            })
-            .await
-        };
-        let head = match head_result {
-            // 待機・ヘッドの期限切れ: 応答を送らず閉じる。
-            Err(()) | Ok(Ok(None)) => return,
-            Ok(Err(err)) => {
+        let mut slot = None;
+        let read = read_next_request(
+            &mut stream,
+            sleep.as_mut(),
+            &mut buf,
+            &conn,
+            requests_served > 0,
+            &mut slot,
+        );
+        let request = match read.await {
+            Ok(request) => request,
+            Err(rejection) => {
                 drop(buf);
                 drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    error_status(&err),
-                    None,
-                    Drain::Always,
-                )
-                .await;
-                return;
-            }
-            Ok(Ok(Some(head))) => head,
-        };
-
-        // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
-        // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
-        let head_deadline = sleep.deadline();
-        let progressed = AtomicBool::new(false);
-        // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
-        // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
-        let send_continue = buf.unread().is_empty()
-            && expects_continue(&head)
-            && matches!(
-                body_length_with_limit(&head, server.max_body_bytes),
-                Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
-            );
-        let continue_done = AtomicBool::new(false);
-        let body_result = {
-            // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
-            let mut body_fut = std::pin::pin!(async {
-                if send_continue {
-                    stream
-                        .write_all(CONTINUE_RESPONSE)
-                        .await
-                        .map_err(RequestError::Io)?;
-                    stream.flush().await.map_err(RequestError::Io)?;
-                    continue_done.store(true, Ordering::Relaxed);
+                if let Some(rejection) = rejection {
+                    reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
                 }
-                let mut reader = ProgressReader::new(&mut stream, &progressed);
-                read_request_body(
-                    &mut reader,
-                    &mut buf,
-                    &head,
-                    server.max_body_bytes,
-                    server.max_chunk_count,
-                )
-                .await
-            });
-            let mut body_deadline: Option<tokio::time::Instant> = None;
-            std::future::poll_fn(|cx| {
-                if let Poll::Ready(result) = body_fut.as_mut().poll(cx) {
-                    return Poll::Ready(Ok(result));
-                }
-                // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
-                let first = body_deadline.is_none();
-                if first || progressed.swap(false, Ordering::Relaxed) {
-                    let remaining = conn.remaining();
-                    // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
-                    let whole =
-                        *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
-                            Some(timeout) => deadline_after(timeout.min(remaining)),
-                            None => head_deadline,
-                        });
-                    let idle = deadline_after(server.read_timeout.min(remaining));
-                    sleep.as_mut().reset(whole.min(idle));
-                    progressed.store(false, Ordering::Relaxed);
-                }
-                if sleep.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(Err(()));
-                }
-                Poll::Pending
-            })
-            .await
-        };
-
-        let mut request = match body_result {
-            Ok(Ok(body)) => Request { head, body },
-            Ok(Err(err)) => {
-                drop(buf);
-                drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    error_status(&err),
-                    None,
-                    Drain::Always,
-                )
-                .await;
-                return;
-            }
-            // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
-            Err(()) if send_continue && !continue_done.load(Ordering::Relaxed) => return,
-            // 本文の期限切れ: 408 を返して閉じる（`docs/design/body-read-timeout.md`）。
-            Err(()) => {
-                drop(buf);
-                drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    Some(408),
-                    // 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
-                    Some(if server.body_read_timeout.is_some() {
-                        TIMEOUT_RESPONSE_WRITE_CAP
-                    } else {
-                        Duration::ZERO
-                    }),
-                    if server.body_read_timeout.is_some() {
-                        Drain::Always
-                    } else {
-                        Drain::Skip
-                    },
-                )
-                .await;
                 return;
             }
         };
@@ -3194,15 +3015,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
             // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
             // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
-            reject_and_close(
-                &mut stream,
-                sleep.as_mut(),
-                &conn,
-                Some(status),
-                None,
-                drain,
-            )
-            .await;
+            let rejection = Rejection::without_write_cap(status, drain);
+            reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
             return;
         }
 
@@ -3343,7 +3157,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 同一の後処理を適用する（`crate::plugin::finalize_response` の doc を
         // 参照）。`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
         // 送出経路）は意図的に通さない。
-        let response = crate::plugin::finalize_response(server, &request.head, response).await;
+        crate::plugin::finalize_response(server, &request.head, &mut response).await;
 
         // 上の `keep_alive` は `on_request` 直後の経過時間で決まるため、`handle` が長引いて
         // `max_connection_lifetime` を超えても `true` のままになり得る。「生存期間超過時は
@@ -3423,6 +3237,181 @@ impl ConnScope<'_> {
     }
 }
 
+/// 要求を処理せずに返す、本文のないエラー応答と閉じ方。
+struct Rejection {
+    status: u16,
+    /// `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
+    write_cap: Option<Duration>,
+    drain: Drain,
+}
+
+impl Rejection {
+    /// 書き込みの期限を残り生存期間だけで決める応答。
+    fn without_write_cap(status: u16, drain: Drain) -> Self {
+        Self {
+            status,
+            write_cap: None,
+            drain,
+        }
+    }
+
+    /// 読み取りのエラーに返す応答。`None` なら応答を送らずに閉じる。
+    fn for_error(err: &RequestError) -> Option<Self> {
+        error_status(err).map(|status| Self::without_write_cap(status, Drain::Always))
+    }
+
+    /// 本文の期限切れに返す 408（`docs/design/body-read-timeout.md`）。
+    ///
+    /// 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
+    fn body_timeout(server: &Server) -> Self {
+        let (write_cap, drain) = match server.body_read_timeout {
+            Some(_) => (TIMEOUT_RESPONSE_WRITE_CAP, Drain::Always),
+            None => (Duration::ZERO, Drain::Skip),
+        };
+        Self {
+            status: 408,
+            write_cap: Some(write_cap),
+            drain,
+        }
+    }
+}
+
+/// `fut` を待つ。`sleep` が先に鳴れば `None`。
+///
+/// `tokio::time::timeout` と同じく `fut` を先に poll し、Pending のときだけ `sleep` を poll する
+/// （期限が 0 でも、すぐ終わる `fut` は終わる）。`tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
+pub(crate) fn before_timer<F: Future>(
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    mut fut: Pin<&mut F>,
+) -> impl Future<Output = Option<F::Output>> {
+    std::future::poll_fn(move |cx| {
+        if let Poll::Ready(output) = fut.as_mut().poll(cx) {
+            return Poll::Ready(Some(output));
+        }
+        sleep.as_mut().poll(cx).map(|()| None)
+    })
+}
+
+/// 次の要求を 1 つ、本文まで読む。`reused` は、この接続で既に要求を受けたか。
+///
+/// 読めた要求は `slot` に置いて返す（値で返すと、写しの分だけ通常の応答が遅くなる）。
+/// `Err` は接続を閉じる。`Some` ならその応答を返してから、`None` なら何も送らずに閉じる。
+async fn read_next_request<'r, S>(
+    stream: &mut S,
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    buf: &mut RecvBuffer,
+    conn: &ConnScope<'_>,
+    reused: bool,
+    slot: &'r mut Option<Request>,
+) -> Result<&'r mut Request, Option<Rejection>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let server = conn.server;
+    // read_timeout より短い間隔で送り続ける相手でも、総生存期間の上限を超えて permit を持ち続けない。
+    let remaining = conn.remaining();
+    if remaining.is_zero() {
+        return Err(None);
+    }
+    // 1 回の読み取りの待ちで生存期間の上限を超えないよう、残り生存期間との短い方に丸める。
+    // 前の要求の期限が残らないよう、読む前に必ず入れ直す。
+    sleep
+        .as_mut()
+        .reset(deadline_after(server.read_timeout.min(remaining)));
+
+    // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
+    // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
+    if server.read_timeout_resets_at_first_byte && reused && buf.unread().is_empty() {
+        let mut pended = false;
+        let mut start = pin!(wait_for_request_start(stream, buf));
+        let observed = pin!(std::future::poll_fn(|cx| {
+            let polled = start.as_mut().poll(cx);
+            pended |= polled.is_pending();
+            polled
+        }));
+        // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
+        if !matches!(before_timer(sleep.as_mut(), observed).await, Some(Ok(true))) {
+            return Err(None);
+        }
+        if pended {
+            sleep
+                .as_mut()
+                .reset(deadline_after(server.read_timeout.min(conn.remaining())));
+        }
+    }
+
+    let head = match before_timer(sleep.as_mut(), pin!(read_request_head(stream, buf))).await {
+        // 待機・ヘッドの期限切れと、要求の前の EOF: 応答を送らず閉じる。
+        None | Some(Ok(None)) => return Err(None),
+        Some(Err(err)) => return Err(Rejection::for_error(&err)),
+        Some(Ok(Some(head))) => head,
+    };
+
+    // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
+    // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
+    let head_deadline = sleep.deadline();
+    let progressed = AtomicBool::new(false);
+    // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
+    // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
+    let send_continue = buf.unread().is_empty()
+        && expects_continue(&head)
+        && matches!(
+            body_length_with_limit(&head, server.max_body_bytes),
+            Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
+        );
+    let continue_done = AtomicBool::new(false);
+    let body_result = {
+        // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
+        let mut body = pin!(async {
+            if send_continue {
+                stream
+                    .write_all(CONTINUE_RESPONSE)
+                    .await
+                    .map_err(RequestError::Io)?;
+                stream.flush().await.map_err(RequestError::Io)?;
+                continue_done.store(true, Ordering::Relaxed);
+            }
+            let mut reader = ProgressReader::new(stream, &progressed);
+            read_request_body(
+                &mut reader,
+                buf,
+                &head,
+                server.max_body_bytes,
+                server.max_chunk_count,
+            )
+            .await
+        });
+        let mut body_deadline: Option<tokio::time::Instant> = None;
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(result) = body.as_mut().poll(cx) {
+                return Poll::Ready(Some(result));
+            }
+            // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
+            let first = body_deadline.is_none();
+            if first || progressed.swap(false, Ordering::Relaxed) {
+                let remaining = conn.remaining();
+                // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
+                let whole = *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
+                    Some(timeout) => deadline_after(timeout.min(remaining)),
+                    None => head_deadline,
+                });
+                let idle = deadline_after(server.read_timeout.min(remaining));
+                sleep.as_mut().reset(whole.min(idle));
+                progressed.store(false, Ordering::Relaxed);
+            }
+            sleep.as_mut().poll(cx).map(|()| None)
+        })
+        .await
+    };
+    match body_result {
+        Some(Ok(body)) => Ok(slot.insert(Request { head, body })),
+        Some(Err(err)) => Err(Rejection::for_error(&err)),
+        // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
+        None if send_continue && !continue_done.load(Ordering::Relaxed) => Err(None),
+        None => Err(Some(Rejection::body_timeout(server))),
+    }
+}
+
 /// [`write_streaming_response`] が正常終端時に運ぶ完了情報（内部専用型）。
 ///
 /// `keep_alive` は呼び出し元がこの接続で次のリクエストを読みに行ってよいかを、
@@ -3438,7 +3427,7 @@ struct StreamingCompletion {
 /// - `map_response`: ヘッド確定時に `server.interceptors` を登録順に適用する。反映されるのは `status`・
 ///   `Content-Type`・追加ヘッダのみで body は破棄する（`crate::interceptor` モジュール doc の「ストリーミング応答への適用」節）
 /// - HTTP/1.1: `crate::plugin::prepare_streaming_compression` で圧縮を確定させたのち、
-///   `Transfer-Encoding: chunked` で書き出す（[`encode_chunk`] / [`encode_terminator`]）
+///   `Transfer-Encoding: chunked` で書き出す（[`SendBuffer::frame_chunk`] / [`SendBuffer::frame_last_chunk`]）
 /// - 200〜999 以外のステータス（[`ensure_final`] で空の 500 に変える）と 205: `Content-Length: 0` で送る。
 ///   チャンクは送らず、producer の送信は以後 `StreamClosed` になる。長さが決まるので、HTTP/1.0 でも
 ///   接続を保てる（RFC 9112 9.3）
@@ -3516,7 +3505,7 @@ where
     // prepare_streaming_compression`、イシュー #461）は HTTP/1.1 chunked
     // 経路専用のため、ここではまだ適用せず HTTP バージョン分岐後に呼ぶ
     // （下の該当コメントを参照）。
-    head_response = crate::plugin::finalize_streaming_head(server, head, head_response);
+    crate::plugin::finalize_streaming_head(server, head, &mut head_response);
     head_response.body = Vec::new();
 
     // クライアントへ実際に送出する最終ステータス（イシュー #721、
@@ -3546,164 +3535,78 @@ where
         });
     }
 
-    if head.version == HttpVersion::Http10 {
-        // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
-        let head_bytes =
-            head_response.serialize_streaming_head_http10_with_date(Some(&crate::date::current()));
-        out.write(&head_bytes).await.ok()?;
-
-        // `HEAD` と `Response::omits_content` が真のステータスは本文を送らないため、body 送出
-        // ループへ入らずヘッド送出のみで応答を完了させる
-        // （`omits_body` の doc を参照）。
-        // HTTP/1.0 は本来 body を EOF 終端するため、ここで body を送出
-        // しないことがそのまま「応答完了」を意味する（追加のフレーミング
-        // ヘッダを持たないため誤終端の余地がない）。keep-alive は HTTP/1.0
-        // では常に無効。応答は完走しているため `on_response` を呼ぶ
-        // `Some` を返す（`None` は打ち切り・エラー専用の契約、上の doc の
-        // 「戻り値」節を参照）。判定は `map_response` 適用後のステータス
-        // （`head_response.status`）で行う（イシュー #434）。インターセプタが
-        // 例えば 200 → 204 へ書き換えた場合、ここでボディ送出をスキップする
-        // ことと「ヘッダ側で Transfer-Encoding を出力しない」ことが対で成立し、
-        // ヘッダとボディ有無の不整合によるレスポンス分割類の脅威を防ぐ。
-        if omits_body(head, final_status) {
-            return Some(StreamingCompletion {
-                keep_alive: false,
-                status: final_status,
-            });
-        }
-
-        loop {
-            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
-            match outcome {
-                RecvOutcome::Chunk(data) => {
-                    if data.is_empty() {
-                        continue;
-                    }
-                    out.write(&data).await.ok()?;
-                }
-                // HTTP/1.0 は EOF（接続クローズ）で body を終端するため、
-                // ソケット上の挙動は正常終端・打ち切りとも「これ以上書かず
-                // 接続を閉じる」で同一になる。ただし戻り値は HTTP/1.1 経路と
-                // 同じく分離する: 打ち切り（producer が `finish` を呼ばずに
-                // drop）を `Some(false)` にすると呼び出し元が完了応答として
-                // `Middleware::on_response` を呼んでしまい、「on_response は
-                // 完走した応答にのみ対応する」契約（`crate::streaming` の
-                // 応答完全性の節）に反する。
-                RecvOutcome::End => {
-                    // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
-                    if out.expired() {
-                        return None;
-                    }
-                    return Some(StreamingCompletion {
-                        keep_alive: false,
-                        status: final_status,
-                    });
-                }
-                RecvOutcome::Aborted => return None,
-            }
-        }
-    }
-
-    // HTTP/1.1: Transfer-Encoding: chunked。
+    // HTTP/1.1 は chunked、HTTP/1.0 は枠なしの生データを接続の終わりで区切る（接続は続けない）。
     //
-    // `keep_alive` 引数は `handle_connection_with_permit` が `on_request`
-    // 直後（`try_intercept`・`Handler::respond` 呼び出し前）に算出
-    // したスナップショットであり、その後の非同期処理中に生存期間超過・
-    // shutdown が入っても反映されない。通常応答経路の
-    // 「送信直前に生存期間・shutdown_flag を再チェックする」
-    // （上の非 streaming 経路のコメントを参照）と同じ理由で、chunked
-    // ヘッド（`Connection` ヘッダ）を確定する直前にここで再評価する。
-    let keep_alive = keep_alive && conn.may_continue();
+    // `keep_alive` 引数は処理の前の値なので、`Connection` を確定させる直前のここで、処理の間に生存期間が
+    // 過ぎたか停止の合図が入ったかを見る（通常の応答の、送信直前の再判定と同じ）。
+    let chunked = head.version != HttpVersion::Http10;
+    let keep_alive = chunked && keep_alive && conn.may_continue();
 
-    // `crate::plugin::prepare_streaming_compression` を `finalize_streaming_head`
-    // （CORS）の直後・`serialize_chunked_head` の前に適用する。HTTP/1.1 chunked 経路専用
-    // （`begin_streaming_compression` の「呼び出し契約」節を参照）で、HTTP/1.0 分岐（上の early return）へは
-    // 接続しない。`Content-Encoding: gzip` 確定時はここでヘッドへ付与し、
-    // 以降の body 送出ループが `body_encoder` 経由でチャンクを圧縮変換する。
-    let (head_response, mut body_encoder) =
-        crate::plugin::prepare_streaming_compression(server, head, head_response);
-
-    let head_bytes =
-        head_response.serialize_chunked_head_with_date(keep_alive, Some(&crate::date::current()));
+    let (head_bytes, mut body_encoder) = if chunked {
+        // 圧縮は CORS（`finalize_streaming_head`）の後・ヘッドの直列化の前に決める。HTTP/1.1 専用
+        // （`begin_streaming_compression` の「呼び出し契約」節を参照）。
+        let (head_response, encoder) =
+            crate::plugin::prepare_streaming_compression(server, head, head_response);
+        let date = crate::date::current();
+        let bytes = head_response.serialize_chunked_head_with_date(keep_alive, Some(&date));
+        (bytes, encoder)
+    } else {
+        let date = crate::date::current();
+        let bytes = head_response.serialize_streaming_head_http10_with_date(Some(&date));
+        (bytes, crate::plugin::StreamingBodyEncoder::default())
+    };
     out.write(&head_bytes).await.ok()?;
 
-    // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、204・304 は
-    // `serialize_chunked_head` が出さないのと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
-    // 送出自体もスキップする。ヘッダのみ
-    // 抑制して終端チャンクを送ると、strict なクライアントは空行直後で
-    // 応答終了と解釈するため、続けて書いた終端チャンクのバイト列が次の
-    // 応答の先頭と誤読されるレスポンス分割（キープアライブ接続上の
-    // スマグリング）を招く。応答自体は完走しているため、通常の `End` と
-    // 同じく `on_response` を発火させる `Some` を返す。
-    if omits_body(head, final_status) {
-        return Some(StreamingCompletion {
-            keep_alive: keep_alive && conn.may_continue(),
-            status: final_status,
-        });
-    }
-
-    loop {
-        let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
-        match outcome {
-            RecvOutcome::Chunk(data) => {
-                // `body_encoder`（イシュー #461）を chunked framing の前に
-                // 適用する。identity（圧縮未確定）時は入力をそのまま返し、
-                // 圧縮確定時は `StreamingGzipEncoder::encode_chunk` の sync
-                // flush 済み出力を返す（`crate::plugin::StreamingBodyEncoder`
-                // の doc を参照）。`None` はエンコーダ失敗を意味し、
-                // `Content-Encoding: gzip` を広告した後にストリームを
-                // identity へ切り替えると破壊になるため、書き込みエラーと
-                // 同様に接続を打ち切る（fail-closed、`crates/plugin-
-                // compression/src/lib.rs` の該当節を参照）。
-                let data = body_encoder.transform(data)?;
-                let mut framed = Vec::with_capacity(data.len() + 16);
-                encode_chunk(&data, &mut framed);
-                if framed.is_empty() {
-                    // encode_chunk は空データを無出力にする契約（誤終端防止、
-                    // `fandhe_backend_http::chunked::encode_chunk` の doc）。
-                    // 書き込むものがなければソケットへは触れない。
-                    continue;
-                }
-                out.write(&framed).await.ok()?;
+    // 本文を送らない応答（`HEAD`・204・304）は、本文も終端チャンクも送らずに完了とする。ヘッドの後に
+    // 終端チャンクを書くと、次の応答の先頭と誤読される。判定は `map_response` を適用した後のステータスで行う
+    // （204・304 のヘッドが `Transfer-Encoding` を出さないのと対。`HEAD` のヘッドは `GET` と同じ）。
+    if !omits_body(head, final_status) {
+        // チャンクに枠を付けるバッファ。1 つの応答の間、使い回す。
+        let mut chunk_buf = SendBuffer::new();
+        loop {
+            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
+            let data = match outcome {
+                RecvOutcome::Chunk(data) => data,
+                RecvOutcome::End => break,
+                // producer が `finish` を呼ばずに drop した（打ち切り）。終端を送らずに閉じる
+                // （`crate::streaming` モジュール doc の「応答完全性」節）。HTTP/1.0 ではソケット上の挙動が
+                // 正常終端と同じになるが、`on_response` を呼ばせないよう区別して返す。
+                RecvOutcome::Aborted => return None,
+            };
+            // `None` はエンコーダの失敗。`Content-Encoding: gzip` を広告した後に無圧縮へは戻せないため、
+            // 書き込みエラーと同じく打ち切る。
+            let data = body_encoder.transform(data)?;
+            // 空のチャンクは終端と同じ形になるため書かない。
+            if data.is_empty() {
+                continue;
             }
-            RecvOutcome::End => {
-                // `body_encoder` の残余データ（圧縮確定時は gzip trailer を
-                // 含む）を最後のチャンクとして終端チャンクの直前に送出する。
-                // identity 時は常に空（`StreamingBodyEncoder::finish` の doc
-                // を参照）で、この場合は残余チャンクを一切書かず既存の
-                // 「終端チャンクのみ」の挙動を保つ。`None` はエンコーダ失敗
-                // （fail-closed、上の `Chunk` 分岐と同じ契約）。
-                let residual = body_encoder.finish()?;
-                let mut terminator = Vec::new();
-                if !residual.is_empty() {
-                    encode_chunk(&residual, &mut terminator);
-                }
-                encode_terminator(&mut terminator);
-                out.write(&terminator).await.ok()?;
-                // 完了後に max_connection_lifetime を再チェックし、超過時は
-                // ヘッダが keep-alive でも接続を閉じる。
-                // `shutdown_flag` も同じ理由で再チェックする: 上の `keep_alive` 再評価は
-                // ヘッド送出「直前」時点のものであり、ストリーム本体の送信中（producer からの
-                // chunk 待ち・各 `write_all`）に新規 shutdown が入ってもここまで反映されない。
-                // ヘッダは送出済みのため `Connection: close` を
-                // 今から追加送信することはできないが（keep-alive を広告した
-                // 後にサーバ都合で閉じる非対称は構造上避けられない、上の
-                // `keep_alive` 再評価コメントを参照）、少なくとも「この接続で
-                // 次のリクエストを読みに行くかどうか」の判定には最新の
-                // shutdown_flag を反映し、shutdown 後も新規リクエストを
-                // 受け付け続けることは避ける（`max_connection_lifetime` の
-                // 扱いと同一パターン）。
-                return Some(StreamingCompletion {
-                    keep_alive: keep_alive && conn.may_continue(),
-                    status: final_status,
-                });
-            }
-            // producer が finish を呼ばずに drop された（打ち切り）。応答
-            // 完全性を保つため終端チャンクを送らず接続を閉じる
-            // （`crate::streaming` モジュール doc の「応答完全性」節）。
-            RecvOutcome::Aborted => return None,
+            let wire = if chunked {
+                chunk_buf.frame_chunk(&data)
+            } else {
+                &data
+            };
+            out.write(wire).await.ok()?;
+            // 次のチャンクを待つ間、大きな容量を抱えない。
+            chunk_buf.release_if_oversized();
+        }
+        if chunked {
+            // 圧縮の残り（gzip trailer を含む。無圧縮なら空で、何も書かない）を、終端と一緒に送る。
+            let residual = body_encoder.finish()?;
+            out.write(chunk_buf.frame_last_chunk(&residual))
+                .await
+                .ok()?;
+        } else if out.expired() {
+            // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
+            return None;
         }
     }
+
+    // 本文の送信の間に生存期間が過ぎるか停止の合図が入れば、次の要求を受けない。ヘッドは送信済みのため、
+    // keep-alive を広告した後に閉じることはある。
+    Some(StreamingCompletion {
+        keep_alive: keep_alive && conn.may_continue(),
+        status: final_status,
+    })
 }
 
 /// 200〜999 以外の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
@@ -3737,31 +3640,25 @@ fn first_rejection(
         })
 }
 
-/// 本文のない応答を `Connection: close` で書き、残りの入力を `drain` に従って読み捨てる。
+/// 本文のない応答を `Connection: close` で書き、残りの入力を `rejection.drain` に従って読み捨てる。
 ///
-/// `status` が `None` なら何も書かずに戻る。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
 /// 入力を読み切っていないため、すぐ閉じると RST で応答が失われうる。書き終えられなかったときは読み捨てない。
 /// 直列化したバイト列は、読み捨ての await の前に手放す。
 async fn reject_and_close<S>(
     stream: &mut S,
     mut sleep: Pin<&mut tokio::time::Sleep>,
     conn: &ConnScope<'_>,
-    status: Option<u16>,
-    write_cap: Option<Duration>,
-    drain: Drain,
+    rejection: Rejection,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(status) = status else {
-        return;
-    };
-    let bytes = serialize_close_with_date(status);
+    let bytes = serialize_close_with_date(rejection.status);
     let responded = write_response(
         stream,
         sleep.as_mut(),
         conn.started_at,
         conn.server.max_connection_lifetime,
-        write_cap,
+        rejection.write_cap,
         &bytes,
     )
     .await
@@ -3773,7 +3670,7 @@ async fn reject_and_close<S>(
             sleep,
             conn.linger_budget(),
             conn.server.linger_max_bytes,
-            drain,
+            rejection.drain,
         )
         .await;
     }
@@ -5334,6 +5231,37 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         }
     }
 
+    /// 評価の間に生存期間が過ぎた後に拒否する `RequestGate`。
+    struct SlowRejectGate(Duration);
+    impl RequestGate for SlowRejectGate {
+        fn name(&self) -> &'static str {
+            "slow-reject"
+        }
+        fn check(
+            &self,
+            _head: &RequestHead,
+            _ctx: &GateContext,
+            _extensions: &mut RequestExtensions,
+        ) -> GateOutcome {
+            std::thread::sleep(self.0);
+            GateOutcome::reject(401, Vec::new())
+        }
+    }
+
+    /// 送信直前の再判定はハンドラの応答だけが対象で、拒否応答は `on_request` 直後の判定のまま送る。
+    #[tokio::test]
+    async fn gate_rejection_keeps_connection_header_decided_before_gates() {
+        let lifetime = Duration::from_millis(500);
+        let server = Server::new()
+            .max_connection_lifetime(lifetime)
+            .gate(SlowRejectGate(lifetime + Duration::from_millis(50)));
+        let response = roundtrip(&server, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").await;
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"
+        );
+    }
+
     #[tokio::test]
     async fn keep_alive_becomes_close_when_lifetime_expires_during_handle() {
         // keep_alive を `on_request` 直後の経過時間だけで決めると、`Handler::handle` が
@@ -5400,6 +5328,88 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
 
         flag.store(true, Ordering::Relaxed);
         assert!(!conn(&long).may_continue());
+    }
+
+    /// 期限が過ぎていても、すぐ終わる方が勝つ。終わらなければ `None`。
+    #[tokio::test(start_paused = true)]
+    async fn before_timer_prefers_ready_output_over_elapsed_timer() {
+        let mut sleep = pin!(tokio::time::sleep(Duration::ZERO));
+        let ready = pin!(std::future::ready(1));
+        assert_eq!(before_timer(sleep.as_mut(), ready).await, Some(1));
+        let never = pin!(std::future::pending::<()>());
+        assert_eq!(before_timer(sleep.as_mut(), never).await, None);
+    }
+
+    /// `input` を渡した後は黙る相手（`eof` なら書き込み側を閉じる相手）から 1 件読む。
+    /// 読めたらターゲットと本文、読めなければ応答の (ステータス, 書き込みの上限, 読み捨て) を返す。
+    #[allow(clippy::type_complexity)]
+    async fn read_one(
+        server: &Server,
+        input: &[u8],
+        eof: bool,
+    ) -> Result<(String, Vec<u8>), Option<(u16, Option<Duration>, Drain)>> {
+        let (mut client, mut stream) = tokio::io::duplex(1024);
+        client.write_all(input).await.unwrap();
+        if eof {
+            client.shutdown().await.unwrap();
+        }
+        let flag = AtomicBool::new(false);
+        let conn = ConnScope {
+            server,
+            started_at: Instant::now(),
+            shutdown_flag: &flag,
+        };
+        let mut sleep = pin!(tokio::time::sleep(Duration::ZERO));
+        let (mut buf, mut slot) = (RecvBuffer::new(), None);
+        read_next_request(
+            &mut stream,
+            sleep.as_mut(),
+            &mut buf,
+            &conn,
+            false,
+            &mut slot,
+        )
+        .await
+        .map(|request| (request.head.target().to_owned(), request.body.clone()))
+        .map_err(|rejection| rejection.map(|r| (r.status, r.write_cap, r.drain)))
+    }
+
+    /// 読み取りの結果ごとに、応答の有無・ステータス・閉じ方が決まる。
+    #[tokio::test(start_paused = true)]
+    async fn read_next_request_decides_rejection_per_outcome() {
+        const PARTIAL_BODY: &[u8] = b"POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\na";
+        let server = Server::new();
+        let full = b"POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nab";
+        assert_eq!(
+            read_one(&server, full, false).await,
+            Ok(("/p".to_owned(), b"ab".to_vec()))
+        );
+        // 要求の前の EOF・ヘッドの途中の EOF・ヘッドの期限切れ・本文の途中の EOF は、何も送らない。
+        for (input, eof) in [
+            (&b""[..], true),
+            (b"GET / HT", true),
+            (b"GET / HT", false),
+            (PARTIAL_BODY, true),
+        ] {
+            assert_eq!(read_one(&server, input, eof).await, Err(None), "{input:?}");
+        }
+        assert_eq!(
+            read_one(&server, b"bad\r\n\r\n", false).await,
+            Err(Some((400, None, Drain::Always)))
+        );
+        // 本文の期限切れは 408。猶予は `body_read_timeout` を設定したときだけ。
+        assert_eq!(
+            read_one(&server, PARTIAL_BODY, false).await,
+            Err(Some((408, Some(Duration::ZERO), Drain::Skip)))
+        );
+        let with_body_timeout = Server::new().body_read_timeout(Duration::from_secs(1));
+        assert_eq!(
+            read_one(&with_body_timeout, PARTIAL_BODY, false).await,
+            Err(Some((408, Some(TIMEOUT_RESPONSE_WRITE_CAP), Drain::Always)))
+        );
+        // 生存期間を過ぎた接続では、届いている要求も読まない。
+        let expired = Server::new().max_connection_lifetime(Duration::ZERO);
+        assert_eq!(read_one(&expired, full, false).await, Err(None));
     }
 
     /// エラー応答は、どのエラーでも本文が空で、接続を閉じる。
@@ -6055,6 +6065,57 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         );
     }
 
+    /// 空のチャンクはどちらの版でも何も書かず、枠と終端は HTTP/1.1 だけが書く。打ち切りでは終端を書かない。
+    #[tokio::test]
+    async fn streaming_framing_differs_only_by_version() {
+        struct Chunks {
+            finish: bool,
+        }
+        impl Handler for Chunks {
+            fn handle(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> fandhe_backend_routes::HandlerFuture {
+                unreachable!("handle_streaming が常に応答する")
+            }
+            fn handle_streaming(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> Option<StreamingResponse> {
+                let (response, writer) = StreamingResponse::channel(200, None, 1);
+                let finish = self.finish;
+                tokio::spawn(async move {
+                    for chunk in ["ab", "", "cde"] {
+                        writer.send(chunk.into()).await.unwrap();
+                    }
+                    if finish {
+                        writer.finish().await.unwrap();
+                    }
+                });
+                Some(response)
+            }
+        }
+        let chunked = "Transfer-Encoding: chunked\r\n";
+        let close = "Connection: close\r\n";
+        for (version, finish, headers, body) in [
+            ("1.1", true, chunked, "2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
+            ("1.1", false, chunked, "2\r\nab\r\n3\r\ncde\r\n"),
+            ("1.0", true, close, "abcde"),
+            ("1.0", false, close, "abcde"),
+        ] {
+            let server = Server::new().handler(Chunks { finish });
+            let request = format!("GET / HTTP/{version}\r\nHost: x\r\n\r\n");
+            let response = roundtrip(&server, request.as_bytes()).await;
+            assert_eq!(
+                strip_date_lines(&response, 1),
+                format!("HTTP/1.1 200 OK\r\n{headers}\r\n{body}"),
+                "HTTP/{version} finish={finish}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn http10_streaming_request_gets_connection_close_and_eof_terminated_body() {
         // HTTP/1.0 リクエストへのストリーミング応答は chunked framing を
@@ -6098,6 +6159,89 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             response.contains("Connection: close\r\n"),
             "shutdown_flag が立っていれば chunked ヘッドも Connection: close を \
              広告するはず（実際: {response:?}）"
+        );
+    }
+
+    /// HTTP/1.0 のストリーミングは本文を接続の終わりで区切るため、`Connection: keep-alive` を
+    /// 求められても閉じ、続けて届いている要求を受けない。
+    #[tokio::test]
+    async fn http10_streaming_closes_even_when_keep_alive_is_requested() {
+        let server = Server::new().handler(StreamingHandler {
+            status: 200,
+            content_type: None,
+            chunks: vec![b"hello"],
+        });
+        let request = "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n".repeat(2);
+        let response = roundtrip(&server, request.as_bytes()).await;
+        // 2 つ目の応答があれば、末尾に続いて一致しない。
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello"
+        );
+    }
+
+    /// 本文の送信中に停止の合図が入ったら、応答は最後まで送り、続けて届いている要求を受けない。
+    #[tokio::test]
+    async fn shutdown_during_streaming_body_stops_before_the_next_request() {
+        /// 1 チャンク送り、合図を待ってから終える。
+        struct Paused(std::sync::Mutex<Option<oneshot::Receiver<()>>>);
+        impl Handler for Paused {
+            fn handle(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> fandhe_backend_routes::HandlerFuture {
+                Box::pin(std::future::ready(Response::new(200, b"second".to_vec())))
+            }
+            fn handle_streaming(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> Option<StreamingResponse> {
+                let resume = self.0.lock().unwrap().take()?;
+                let (response, writer) = StreamingResponse::channel(200, None, 1);
+                tokio::spawn(async move {
+                    writer.send(b"ab".to_vec()).await.unwrap();
+                    resume.await.unwrap();
+                    writer.finish().await.unwrap();
+                });
+                Some(response)
+            }
+        }
+
+        let (resume_tx, resume_rx) = oneshot::channel();
+        let server = Server::new().handler(Paused(std::sync::Mutex::new(Some(resume_rx))));
+        let (mut client, stream) = tokio::io::duplex(4096);
+        client
+            .write_all("GET / HTTP/1.1\r\nHost: h\r\n\r\n".repeat(2).as_bytes())
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::clone(&flag);
+        let client = async move {
+            let mut out = Vec::new();
+            while !out.ends_with(b"2\r\nab\r\n") {
+                assert_ne!(
+                    client.read_buf(&mut out).await.unwrap(),
+                    0,
+                    "本文の前に閉じた"
+                );
+            }
+            shutdown.store(true, Ordering::Relaxed);
+            resume_tx.send(()).unwrap();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let cancel = crate::plugin::UpgradeCancel::disabled();
+        let (out, ()) = tokio::join!(
+            client,
+            handle_connection_with_permit(&server, stream, None, &flag, None, cancel)
+        );
+        // ヘッドは合図の前に送っているので、閉じる広告は無い。2 つ目の応答があれば、末尾に続いて一致しない。
+        assert_eq!(
+            strip_date_lines(&out, 1),
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n"
         );
     }
 

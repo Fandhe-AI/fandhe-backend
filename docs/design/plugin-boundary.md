@@ -700,7 +700,7 @@ CORS を「プリフライト」と「実リクエストへのヘッダ付与」
    導出できる（明示登録 OPTIONS ルートは常に優先される #304 の契約もそのまま
    維持される）
 2. **実リクエストへのヘッダ付与**: コア側に固定シグネチャの新シーム
-   `crate::plugin::finalize_response(server, head, response) -> Response`
+   `crate::plugin::finalize_response(server, head, &mut response)`
    を新設し、`handle_connection_with_permit`
    （`crates/core/src/server.rs`）が `try_intercept` 応答・既定 `Handler`
    応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の直前に
