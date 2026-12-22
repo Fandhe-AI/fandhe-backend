@@ -125,8 +125,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
         };
         let st = Arc::clone(&stats[id]);
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
-        let count = (cfg.count_requests, cfg.ac13);
-        let blocking = cfg.blocking_threads;
+        let cfg = cfg.clone();
         let stop = arm.shutdown.subscribe();
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let t = std::thread::Builder::new()
@@ -142,7 +141,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
                 }
                 let mut rb = tokio::runtime::Builder::new_current_thread();
                 rb.enable_all();
-                if let Some(n) = blocking {
+                if let Some(n) = cfg.blocking_threads {
                     rb.max_blocking_threads(n);
                 }
                 let rt = match rb.build() {
@@ -152,7 +151,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArm> {
                         return;
                     }
                 };
-                rt.block_on(worker(socket, permits, st, count, ready_tx, stop));
+                rt.block_on(worker(socket, permits, st, &cfg, ready_tx, stop));
             })?;
         arm.threads.push(t);
     }
@@ -171,7 +170,7 @@ async fn worker(
     socket: TcpSocket,
     permits: Arc<Semaphore>,
     st: Arc<WorkerStats>,
-    count: (bool, bool),
+    cfg: &Config,
     ready: mpsc::Sender<io::Result<()>>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -183,12 +182,8 @@ async fn worker(
         }
     };
     let _ = ready.send(Ok(()));
-    // 上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を構造的に保つ）。
-    let server = Arc::new(crate::handler::build_server(
-        count.1,
-        count.0,
-        Arc::clone(&st),
-    ));
+    // 設定ダンプと同じ組み立てを使う（記録と実際の設定を食い違わせない）。
+    let server = Arc::new(crate::handler::server_for(cfg, Arc::clone(&st)));
     loop {
         // accept → permit の順。待機中の listener が共有枠を占有しないようにする。
         let accepted = tokio::select! {

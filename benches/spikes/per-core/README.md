@@ -35,11 +35,14 @@ SIGTERM / SIGINT で最終統計を stdout（と `--stats-file`）へ出して�
 ## 出力
 
 - 設定ダンプ: 起動時（腕 a は起動成功後）に stdout へ JSON 1 行（`{"kind":"config",...}`）。各値に出所 `source` を付ける。
-  `http-const` は `fandhe_backend_http` の公開定数、`spike` はスパイクが強制する値、
-  `mirrored` は core 内部の既定値の写し。`Server::limits()`（#1087）が base に無いため `mirrored` を
-  使い、テスト（`limits::tests::mirrored_values_match_core_server_rs`）が `crates/core/src/server.rs` の
-  定義と照合する（#1087 のマージ後に `Server` から読む方式へ切り替える。この照合は
-  server.rs の定数であり golden ではない）。上限系の設定メソッドは呼ばず既定値を使う。
+  - `server-limits`: 起動する腕が使う `Server`（`handler::server_for`）の `Server::limits()` から読んだ値。
+    設定で変えた値も出る
+  - `http-const`: `Server::limits()` に無い、`fandhe_backend_http` の公開定数
+  - `spike`: スパイクが自分で持つ値。接続上限と listen backlog は、腕 a・b では `spike`、`Server` に任せる
+    baseline では `server-limits`。core に対応する既定値があるものは、同じ値かをテスト
+    （`limits::tests::spike_values_match_core_defaults`）で確かめる
+
+  上限系の設定メソッドは、baseline の `--max-connections` のほかは呼ばず、既定値を使う。
 - 統計: `{"kind":"stats",...}`。`per_worker`（accepted / active / peak_active / requests など）、
   `total`、`skew`（最大 / 平均。平均 0 は null）。baseline は単一系列で `per_worker` は 1 要素。baseline は接続系カウンタ（accepted / active / peak_active / nodelay_errors / accept_errors）を計測しないため null（0 ではなく未計測）で、`total.accepted` と `skew.accepted_max_over_mean` も null。`requests` のみ数える。
   `benches/schema/bench-result-v1.schema.json` にワーカ別の欄は無く、写像は #1100 で行う。

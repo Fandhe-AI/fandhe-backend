@@ -1,6 +1,7 @@
 //! `crates/core/examples/core-bench.rs` の `BenchHandler` と同一の 4 エンドポイント。
 //! core-bench を変更したらここも同じ変更を入れる（比較差を実行モデルだけに保つため）。
 
+use crate::cli::{Arm, Config};
 use crate::stats::WorkerStats;
 use fandhe_backend_core::Handler;
 use fandhe_backend_http::request::RequestHead;
@@ -164,7 +165,19 @@ impl Handler for Ac13Handler {
     }
 }
 
-/// 3 腕共通の `Server` 組み立て。上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を保つ）。
+/// 起動する腕が実際に使う `Server`。設定ダンプ（`limits.rs`）も、ここで作ったものから上限を読む。
+///
+/// baseline だけが `Server` の接続上限を使う（腕 (a)・(b) は自前のセマフォで強制する）。
+pub fn server_for(cfg: &Config, st: Arc<WorkerStats>) -> fandhe_backend_core::Server {
+    let server = build_server(cfg.ac13, cfg.count_requests, st);
+    match cfg.max_connections {
+        Some(n) if cfg.arm == Arm::Baseline => server.max_connections(n),
+        _ => server,
+    }
+}
+
+/// 3 腕共通の `Server` 組み立て。上限系の設定メソッドは呼ばず既定値を使う
+/// （`benches/lib/baseline_2host.py` がこの関数の本文を見て確かめる）。
 /// `ac13` のときだけ WebSocket（`/ws`、既定のエコー）と圧縮（既定設定）を登録する。
 pub fn build_server(ac13: bool, count: bool, st: Arc<WorkerStats>) -> fandhe_backend_core::Server {
     use fandhe_backend_core::Server;

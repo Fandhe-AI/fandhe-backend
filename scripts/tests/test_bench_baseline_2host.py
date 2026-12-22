@@ -316,7 +316,7 @@ class PerfKernel(unittest.TestCase):
 
 class SpikeLimits(unittest.TestCase):
     GOLDEN = {"max_body_bytes": 1048576, "read_timeout_ms": 30000, "keep_alive": True}
-    DUMP = "read_timeout_ms = 30000  # source: mirrored\nmax_body_bytes = 1048576  # source: http-const\nspike.arm = a  # source: spike\n"
+    DUMP = "read_timeout_ms = 30000  # source: server-limits\nmax_body_bytes = 1048576  # source: server-limits\nspike.arm = a  # source: spike\n"
 
     def test_dump_parser_keeps_plain_keys_only(self):
         d = b.parse_spike_dump(self.DUMP)
