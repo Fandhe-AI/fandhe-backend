@@ -681,6 +681,21 @@ mod tests {
         assert!(try_handle_graphql(&h, b"", &config).await.is_none());
     }
 
+    /// メソッドが合っていてもパスが違えば処理しない。本文は `/graphql` なら 200 になるものを使う。
+    #[tokio::test]
+    async fn falls_through_on_post_to_other_path() {
+        let config = demo_config();
+        let body = br#"{"query":"{ hello }"}"#;
+        for target in ["/", "/health", "/graphql/", "/graphqlx"] {
+            let raw = format!(
+                "POST {target} HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            let response = try_handle_graphql(&head(raw.as_bytes()), body, &config).await;
+            assert!(response.is_none(), "{target}");
+        }
+    }
+
     #[tokio::test]
     async fn falls_through_on_wrong_method() {
         // GET /graphql（GraphQL over HTTP の GET クエリ形式）は本実装の
