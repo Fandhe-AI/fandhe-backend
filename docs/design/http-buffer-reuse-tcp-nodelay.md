@@ -26,7 +26,7 @@ TASK-1.3-3（#68、`docs/spec/05-tasks.md`）の実装設計。TASK-1.3-2（#67�
 
 - **遅延コンパクション**: `consume(n)` はカーソル前進のみ（`drain` 相当のコピーを
   行わない）。次回読み取り直前（`reserve_for_read`）に、未読領域が残っている場合
-  （パイプライン残余）のみ `copy_within` で先頭詰めする。非パイプラインの典型
+  （パイプライン残余）のみ先頭詰めする。非パイプラインの典型
   ケースでは memmove が発生しない
 - **ゼロ埋め回避**: `read_chunk` は `Vec::reserve` + `AsyncReadExt::read_buf` で
   スペア容量へ直接書き込む。`resize` によるゼロ埋めは行わず、`unsafe` も使わない

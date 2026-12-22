@@ -339,11 +339,10 @@ pub fn parse_form_with_limit(
     let body_str = std::str::from_utf8(body).map_err(|_| FormError::InvalidUtf8Body)?;
     let pairs = parse_query_with_limits(body_str, limits.max_bytes(), limits.max_pairs())?;
 
+    let decode = |component| decode_form_component(component).map_err(FormError::Decode);
     let mut out = Vec::new();
     for (key, value) in pairs {
-        let decoded_key = decode_form_component(key).map_err(FormError::Decode)?;
-        let decoded_value = decode_form_component(value).map_err(FormError::Decode)?;
-        out.push((decoded_key, decoded_value));
+        out.push((decode(key)?, decode(value)?));
     }
     Ok(out)
 }
