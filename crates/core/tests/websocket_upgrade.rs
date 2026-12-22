@@ -183,7 +183,11 @@ async fn frame_sent_with_the_handshake_reaches_the_session() {
     let (head, frame) = tokio::time::timeout(std::time::Duration::from_secs(10), read)
         .await
         .expect("先に届いたフレームへの応答が無い");
-    assert!(head.starts_with(b"HTTP/1.1 101 Switching Protocols\r\n"));
+    let head = String::from_utf8(head).expect("response head must be valid utf-8");
+    assert!(head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+    assert!(head.contains("Upgrade: websocket\r\n"));
+    assert!(head.contains("Connection: Upgrade\r\n"));
+    assert!(head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
     assert_eq!(&frame, b"\x81\x05early");
 }
 
