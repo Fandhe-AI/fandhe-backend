@@ -237,6 +237,18 @@ else
 fi
 assert_contains "--check-apply: 欠けたケースの ID を出す" "${out17}" "[ERROR] R-07: パッチがありません"
 
+# ケース 18: 対象クレートを特定できないパッチは、何も流していないため検知に数えない
+cat >"${FAKE_PATCHES}/R-01.diff" <<'EOF'
+diff --git a/no-such-crate/injection-self-test.txt b/no-such-crate/injection-self-test.txt
+new file mode 100644
+--- /dev/null
++++ b/no-such-crate/injection-self-test.txt
+@@ -0,0 +1 @@
++self-test
+EOF
+out18="$(run_fake_cargo)"
+assert_contains "対象クレートを特定できないパッチは ERROR" "${out18}" "R-01: ERROR（build-failed）"
+
 echo "---------------------------------------------------"
 echo "PASS=${PASS_COUNT} FAIL=${FAIL_COUNT}"
 if [ "${FAIL_COUNT}" -gt 0 ]; then

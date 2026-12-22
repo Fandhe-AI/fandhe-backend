@@ -199,6 +199,8 @@ run_default_gates() {
 
     if [ -z "${crate_dir}" ] || [ ! -d "${wt_dir}/${crate_dir}" ]; then
         echo "[ERROR] パッチ対象クレートディレクトリを特定できません: ${rel_path}" >>"${log_file}"
+        # 何も流していないため、ビルドの失敗と同じくエラーにする。
+        echo "GATE=build" >>"${log_file}"
         return 1
     fi
 
