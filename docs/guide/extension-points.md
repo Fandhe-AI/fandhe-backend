@@ -21,7 +21,7 @@ fandhe-backend のコアは、拡張点を 4 種の trait（`Middleware` / `Upgr
 | `RequestGate` | ルーティング・アップグレード判定より**前** | `GateOutcome::Allow` / `Reject` による早期拒否（認証・認可・同意ゲート等、拒否応答は `Retry-After` 等ヘッダ付きも可） | `GateOutcome` に判定根拠データ（JWT クレーム等）を載せること（ハンドラへ渡す値は `RequestExtensions` 経由） |
 | `UpgradeHandler` | `RequestGate` 通過後、既定 `Handler` より前 | 長時間接続（WebSocket 等）への**委譲判定**（`matches` が `bool` を返す） | フレーミング・接続奪取後の読み書き（プラグイン側の責務） |
 | `Middleware` | `on_request`: ヘッド受理後・ルーティング前 / `on_response` / `on_response_with_status`: レスポンス送出後（後者は送出ステータス付き） | ロギング・メトリクス等の**観測** | リクエスト・レスポンスの変更（`head` は不変参照のみ） |
-| `Interceptor` | `intercept`: `UpgradeHandler` 通過後・パスインターセプト型プラグインより前 / `map_response`: 既定 `Handler` 確定後・レスポンス後処理型プラグインより前 | `Some(response)` によるリダイレクト等の応答確定、確定済み `Response` の書き換え | `RequestGate` 拒否応答・パースエラー応答・Upgrade 委譲失敗応答への適用（fail-closed 除外） |
+| `Interceptor` | `intercept`: `UpgradeHandler` 通過後・パスインターセプト型プラグインより前 / `map_response`: 応答の確定後（`intercept`・プラグイン・`Handler` のどれが決めたかを問わない）・レスポンス後処理型プラグインより前 | `Some(response)` によるリダイレクト等の応答確定、確定済み `Response` の書き換え | `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 への適用（fail-closed 除外） |
 
 登録は `Server` の builder メソッドで行い、いずれも複数登録できる。
 
@@ -271,7 +271,7 @@ builder パターン）。
   body に対して圧縮・ヘッダ付与が効く。ストリーミング応答（`Handler::handle_streaming`）
   でも評価順序は同じ（`map_response` → CORS ヘッダ付与 → 明示 opt-in 時のみチャンク単位の
   gzip 圧縮（HTTP/1.1 chunked 経路限定））だが、適用対象はヘッドのみである（後述）
-- `RequestGate` 拒否応答・パースエラー応答・Upgrade 委譲失敗応答には適用されない
+- `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 には適用されない
   （fail-closed。既存の `finalize_response` と同一の除外方針）
 - ストリーミング応答（`Handler::handle_streaming`）には、ヘッド確定時に 1 回だけ
   登録順で適用される。反映されるのはステータス・`Content-Type`・追加ヘッダのみで、

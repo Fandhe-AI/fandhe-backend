@@ -10,7 +10,7 @@
 |------|------|
 | `Cargo.toml` | 依存、有効にする feature、リリースビルドの設定 |
 | `src/main.rs` | ルートとハンドラ（`build_router`）、CORS の許可設定（`cors_config`）、サーバの組み立てと起動（`main`）、テスト |
-| `openapi.json` | API のスキーマ。手書きで、`GET /openapi.json` で配信する |
+| `openapi.json` | API のスキーマ。手書きで、`GET` / `HEAD` の `/openapi.json` で配信する |
 | `static/` | 配信する静的ファイル（`index.html` は API を呼ぶ画面） |
 | `deny.toml` | 依存の検査（`cargo deny check`）の設定 |
 | `tests/` | 起動から SIGTERM での停止までの統合テスト（unix） |

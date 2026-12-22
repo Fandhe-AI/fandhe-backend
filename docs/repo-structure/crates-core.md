@@ -16,16 +16,17 @@
 │   │                                    # （イシュー #321）・`static`（イシュー #318）の
 │   │                                    # 8 feature で `dep:` 構文により
 │   │                                    # 各プラグインを着脱可能に配線済み（`webrtc-proxy` 優先評価）。
-│   │                                    # `openapi` は `Server::openapi()` の明示登録
-│   │                                    # （opt-in）時のみ `GET /openapi.json` と
-│   │                                    # `GET /openapi.yaml`（#279）を返す。`cors` は
+│   │                                    # `openapi` は `Server::openapi()` か
+│   │                                    # `Server::openapi_with(doc)` の明示登録（opt-in）時のみ、
+│   │                                    # `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml`（#279）に応える。`cors` は
 │   │                                    # `Server::cors(config)` 登録時のみ「レスポンス後処理型」
-│   │                                    # シーム（`crate::plugin::finalize_response`）経由で実
+│   │                                    # シーム（`crate::plugin::finalize_response`。ストリーミング応答は `finalize_streaming_head`）経由で実
 │   │                                    # リクエストへ CORS ヘッダを付与し、プリフライトは利用者が
 │   │                                    # `fandhe_backend_plugin_cors::preflight_response` を
 │   │                                    # `Router::options_fallback`（#304）へ直接配線する 2 点構成。
 │   │                                    # `compression` は `Server::compression(config)` 登録時のみ
-│   │                                    # 同一シーム（CORS の後、逐次適用）経由で条件充足レスポンスを
+│   │                                    # `finalize_response`（CORS の後、逐次適用。ストリーミング応答は
+│   │                                    # `prepare_streaming_compression`、既定は無効）経由で条件充足レスポンスを
 │   │                                    # gzip 圧縮する（`fandhe-backend-plugin-compression`、
 │   │                                    # 外部依存は `flate2` のみ）。
 │   │                                    # `BoundServer::run_until(shutdown)` で graceful shutdown
@@ -73,10 +74,10 @@
 │   │                                    # 書き出しループを経由するため反映されず破棄する契約。
 │   │                                    # `finalize_response`（CORS → 圧縮を逐次適用する
 │   │                                    # 通常応答経路専用シーム）自体は引き続き未適用。
-│   │                                    # イシュー #451 で第 4 のシーム
+│   │                                    # イシュー #451 でストリーミング応答用の関数
 │   │                                    # `finalize_streaming_head` を新設し、`map_response`
 │   │                                    # 適用直後のヘッドへ CORS ヘッダ付与を適用する
-│   │                                    # ようにした。イシュー #461 で第 5 のシーム
+│   │                                    # ようにした。イシュー #461 で関数
 │   │                                    # `prepare_streaming_compression` を追加し、body
 │   │                                    # 全体を保持しない専用エンコーダ
 │   │                                    # （`StreamingGzipEncoder`）経由でチャンク単位の

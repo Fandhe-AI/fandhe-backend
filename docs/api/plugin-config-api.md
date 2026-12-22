@@ -19,8 +19,8 @@
 | plugin-websocket | `websocket` | `Server::websocket(WebSocketConfig)` | Upgrade 型（`UpgradeHandler` 拡張点） |
 | plugin-graphql | `graphql` | `Server::graphql(GraphQlConfig)` | パスインターセプト型 |
 | plugin-openapi | `openapi` | `Server::openapi()` / `Server::openapi_with(OpenApiDoc)` | 設定登録型（静的サービング） |
-| plugin-cors | `cors` | `Server::cors(CorsConfig)`（+ `Router::options_fallback` 配線） | レスポンス後処理型（`finalize_response` シーム） |
-| plugin-compression | `compression` | `Server::compression(CompressionConfig)` | レスポンス後処理型（CORS の後に逐次適用） |
+| plugin-cors | `cors` | `Server::cors(CorsConfig)`（+ `Router::options_fallback` 配線） | レスポンス後処理型（`finalize_response`・`finalize_streaming_head` シーム） |
+| plugin-compression | `compression` | `Server::compression(CompressionConfig)` | レスポンス後処理型（`finalize_response`・`prepare_streaming_compression` シーム。CORS の後に適用） |
 | plugin-static | `static` | `Server::static_files(StaticFilesConfig)` | パスインターセプト型 + `spawn_blocking` 変種 |
 | plugin-tracing | `tracing` | `Server::tracing(TracingConfig)` | Middleware 型（`Middleware` 拡張点） |
 | plugin-webrtc-proxy | `webrtc-proxy` | `Server::webrtc_proxy(ProxyConfig)` | パスインターセプト型（別プロセス委譲） |
@@ -87,7 +87,7 @@
 - **opt-in 契約**: すべてのプラグインは feature 有効化 + `Server::xxx(...)` 登録の 2 段階が揃って初めて動作する。未登録時のリクエスト挙動は feature 無効時と同一
 - **構築時検証（フェイルクローズ）**: 不正設定は実行時ではなく構築時に `Result` で拒否する（`CorsConfigError` / `StaticConfigError` / `OpenApiDocError`）。実行時に初めて失敗する経路を作らない
 - **DoS 上限内蔵**: サイズ・接続数・タイムアウトの上限は既定で有効。無効化・緩和は明示操作のみ
-- **レスポンス後処理の適用順**: `finalize_response` シームで CORS → compression の順に逐次適用される
+- **レスポンス後処理の適用順**: CORS → compression の順に逐次適用される。一括で送る応答は `finalize_response` が両方を担う。ストリーミング応答は、ヘッドの CORS を `finalize_streaming_head`、本文の圧縮を `prepare_streaming_compression`（HTTP/1.1 で `compress_streaming` を有効にした場合だけ）が担う
 
 ## 4. セキュリティ観点
 

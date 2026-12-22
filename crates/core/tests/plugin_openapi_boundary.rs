@@ -411,6 +411,27 @@ async fn head_is_answered_before_user_handler() {
     assert!(body.is_empty());
 }
 
+/// パスはクエリを含む要求対象の全体と完全一致で比べるため、クエリ付きの要求は既定 `Handler` が処理する。
+#[tokio::test]
+async fn query_string_falls_through_to_default_handler() {
+    let server = Server::new().handler(FixedOkHandler).openapi();
+    for target in ["/openapi.json?x=1", "/openapi.yaml?x=1"] {
+        let request = format!("GET {target} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
+        let (lines, body) = split_response(&roundtrip(&server, request.as_bytes()).await);
+        assert_eq!(lines[0], "HTTP/1.1 200 OK", "{target}");
+        assert!(lines.contains(&"Content-Length: 2".to_owned()), "{target}");
+        assert!(lines.contains(&"Connection: close".to_owned()), "{target}");
+        // `FixedOkHandler` は `Content-Type` を付けない。OpenAPI の応答なら必ず付く。
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.to_ascii_lowercase().starts_with("content-type:")),
+            "{target}"
+        );
+        assert_eq!(body, b"ok", "{target}");
+    }
+}
+
 #[tokio::test]
 async fn head_body_does_not_leak_into_next_keep_alive_response() {
     let server = Server::new().handler(NotCalledHandler).openapi();

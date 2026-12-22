@@ -47,24 +47,27 @@ webrtc-proxy = ["dep:fandhe-backend-plugin-webrtc-proxy"]
 feature 分岐が必要になった場合も、コアループ側はヘルパーのシグネチャを
 変えずに済み、ヘルパー内部の実装差し替え・分岐追加だけで完結する。
 
-現在 5 種のシームが存在する（いずれも `crates/core/src/plugin.rs` の `pub(crate)` 関数。追加した順）:
+今のシームは次の表のとおりである（いずれも `crates/core/src/plugin.rs` の `pub(crate)` 関数）。
+「第 N のシーム」のような番号では呼ばず、関数名で呼ぶ。
 
-| シーム | 対象パターン | 配線済みの feature（評価順） | 詳細 |
-|--------|-------------|------|------|
-| `plugin::try_handle_upgrade` | 長時間接続（WebSocket 等）への委譲 | `websocket` | 5 節 |
-| `plugin::try_intercept` | リクエスト/レスポンス完結型プラグインへのパスインターセプト | `webrtc-proxy` → `webrtc` → `graphql` → `openapi` → `static` | 4 節・5.8 節・5.11 節・5.13 節 |
-| `plugin::finalize_response` | 通常の応答の後処理（ヘッダの付与・本文の圧縮） | `cors` → `compression` | 5.9 節・5.10 節 |
-| `plugin::finalize_streaming_head` | ストリーミング応答のヘッドの後処理 | `cors` | 5.9.7 節 |
-| `plugin::prepare_streaming_compression` | ストリーミング応答の本文のチャンク単位の圧縮（HTTP/1.1 のみ） | `compression` | 5.10.6 節 |
+| シーム | 同期/非同期 | 対象パターン | 配線済みの feature（評価順） | 詳細 |
+|--------|------|-------------|------|------|
+| `plugin::try_handle_upgrade` | 非同期 | 長時間接続（WebSocket 等）への委譲 | `websocket` | 5 節 |
+| `plugin::try_intercept` | 非同期 | リクエスト/レスポンス完結型プラグインへのパスインターセプト | `webrtc-proxy` → `webrtc` → `graphql` → `openapi` → `static` | 4 節・5.8 節・5.11 節・5.13 節 |
+| `plugin::finalize_response` | 非同期 | 一括で送る応答の後処理（ヘッダの付与・本文の圧縮） | `cors` → `compression` | 5.9 節・5.10 節 |
+| `plugin::finalize_streaming_head` | 同期 | ストリーミング応答のヘッドの後処理（HTTP/1.0 でも呼ぶ） | `cors` | 5.9.7 節 |
+| `plugin::prepare_streaming_compression` | 同期 | ストリーミング応答の本文のチャンク単位の圧縮（HTTP/1.1 のみ。設定の `compress_streaming` は既定で無効） | `compression` | 5.10.6 節 |
 
-前の 3 つは `handle_connection` のループが、後の 2 つはそこから呼ぶ `write_streaming_response` が呼ぶ。
+`try_handle_upgrade`・`try_intercept`・`finalize_response` は `handle_connection` のループが、`finalize_streaming_head`・
+`prepare_streaming_compression` はそこから呼ぶ `write_streaming_response` が呼ぶ。
 Middleware 型（5.7 節）と Gate 型（5.6 節）は公開の拡張点に載るため、シームを使わない。
 停止と rebind を伝える `GenerationCancel`・`SessionDrain`（5.13 節）も同じファイルにあるが、要求ごとには呼ばないため表に入れない。
 
 ## 4. パスインターセプト型パターン（本タスクで確立、TASK-8.1 / #26 で 2 例目を追加）
 
 `plugin::try_intercept(server: &Server, head: &RequestHead, body: &[u8]) ->
-Option<fandhe_backend_http::response::Response>` が固定シグネチャのシーム。
+Option<fandhe_backend_http::response::Response>` が固定シグネチャのシーム（`async fn`）。
+次のコードは `webrtc` を足した時点の抜粋である。今は `graphql`・`openapi`・`static` の分岐もある（評価順は 3 節の表）。
 
 ```rust,ignore
 pub(crate) async fn try_intercept(
@@ -118,7 +121,7 @@ TASK-8.1（#26）で `webrtc` feature（in-process 型、`crates/plugin-webrtc`�
 ### 4.1 評価順序
 
 ```text
-RequestGate → UpgradeHandler → plugin::try_intercept → 既定 Handler
+RequestGate → UpgradeHandler → Interceptor::intercept → plugin::try_intercept → 既定 Handler
 ```
 
 `RequestGate` を先に評価するのは、将来の hub TenantGate（TASK-9.1）が
@@ -650,17 +653,26 @@ PoC-10 の知見（非同期 I/O 化だけでは RPS 劣化 31.6% を解消で�
   「拡張点対応: 非該当」宣言はこのため変更していない。実行時拡張点の契約
   ではなくコンパイル時 feature 着脱に閉じる、
   `docs/design/dependency-graph-contract.md` 5 節）。`plugin::try_intercept`
-  側は `head.method() == "GET" && head.target() == "/openapi.json"`（YAML は
-  `/openapi.yaml`）とメソッド・パスの完全一致を判定したうえで
-  `server.openapi_registration()`（後述の enum）を参照するだけの同期分岐で
-  完結し、`.await` を挟まない
+  は、コアの同期関数 `serve_openapi`（`crates/core/src/plugin.rs`）を呼ぶ
+  だけで、`.await` を挟まない。`serve_openapi` が文書を返すのは、次をすべて
+  満たす要求である。1 つでも外れれば `None` を返し、`static` の分岐、既定
+  `Handler` の順に進む
+  - **メソッドが `GET` か `HEAD`**。`HEAD` にも `GET` と同じ本文付きの応答を
+    作り、本文は送信時に落とす（ヘッダは `GET` と同じになる）
+  - **文書が登録済み**（`server.openapi_registration()`、後述の enum）
+  - **`head.target()` が `/openapi.json` か `/openapi.yaml` と完全一致**。
+    `target()` はクエリを含む要求対象の全体なので、`/openapi.json?v=1` の
+    ようなクエリ付きの要求は一致しない（クエリを除く `head.path()` では
+    比べていない）
+  - `/openapi.yaml` では、登録した文書が YAML を持つ（`OpenApiDoc` は
+    `with_yaml` を呼んだときだけ持つ）
 - **設定登録型（enum、イシュー #320 で `bool` トグルから移行）**:
   `webrtc_proxy_config`/`graphql_config` と同様の「設定登録型」パターンだが、
   `Server::openapi()` / `Server::openapi_with(doc)` の 2 メソッドが同一の
   非公開 `OpenApiRegistration`（`Disabled` / `Embedded` / `Custom(OpenApiDoc)`）
-  へ書き込む。`Disabled`（既定）では feature が有効でも常にフォールスルー
-  （404）する点は他の設定登録型プラグイン（`webrtc-proxy`・`graphql`）と
-  同じ。`Embedded` はフレームワーク固定スキーマ（`OPENAPI_JSON`/
+  へ書き込む。`Disabled`（既定）では feature が有効でも配信せず、
+  `static` の分岐、既定 `Handler`（未登録なら 404）の順に進む。登録するまで
+  応えない点は他の設定登録型プラグイン（`webrtc-proxy`・`graphql`）と同じ。`Embedded` はフレームワーク固定スキーマ（`OPENAPI_JSON`/
   `OPENAPI_YAML`）、`Custom` は利用者アプリが `OpenApiDoc::from_json` で
   検証済みの独自スキーマを配信する。API 構造の開示（内部エンドポイント
   構成の露出）を利用者の明示登録なしに既定公開しないため
@@ -709,27 +721,30 @@ CORS を「プリフライト」と「実リクエストへのヘッダ付与」
 2. **実リクエストへのヘッダ付与**: コア側に固定シグネチャの新シーム
    `crate::plugin::finalize_response(server, head, &mut response)`
    を新設し、`handle_connection_with_permit`
-   （`crates/core/src/server.rs`）が `try_intercept` 応答・既定 `Handler`
-   応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の直前に
-   呼ぶ。既存の 2 種のシーム（`try_intercept`・`try_handle_upgrade`）と同じく
+   （`crates/core/src/server.rs`）が、一括で送る応答に
+   `Interceptor::map_response` を適用した後、keep-alive 再判定・`serialize`
+   の前に呼ぶ（ストリーミング応答は 5.9.7 節）。
+   先にあった `try_intercept`・`try_handle_upgrade` と同じく
    `#[cfg(feature = "...")]` を本シーム内部に閉じ、`handle_connection` 本体
    の cfg-free 原則（3 節）を維持する
 
-### 5.9.3 `try_intercept` 応答にも既定 `Handler` 応答にも同一適用できる利点
+### 5.9.3 応答を決めたのが何でも同一適用できる利点
 
-`finalize_response` は `try_intercept`（graphql・openapi 等のパスインター
-セプト型プラグイン応答）と既定 `Handler` 応答の**両方**が確定した後の、
-単一の合流点で呼ばれる。`Handler` をラップして CORS ヘッダを注入する設計
+`finalize_response` は、一括で送る応答を `Interceptor::intercept`・
+`try_intercept`（graphql・openapi 等のパスインターセプト型プラグイン）・
+既定 `Handler` のどれが決めた場合でも通る、単一の合流点で呼ばれる。
+`Handler` をラップして CORS ヘッダを注入する設計
 （`Server::handler` に渡す前にラッパーで包む）だと `try_intercept` が
 `Some` を返した経路（既定 `Handler` を呼ばない経路）にはヘッダが乗らず、
 graphql/openapi 応答が CORS 対象外になってしまう。「レスポンス確定後の
 単一合流点」という設計判断はこの不整合を避けるための必然。
 
-### 5.9.4 `RequestGate` 拒否応答・パースエラー応答を通さない設計判断
+### 5.9.4 `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 を通さない設計判断
 
 `finalize_response` は `handle_connection_with_permit` 内の
-`RequestGate` 拒否応答・パースエラー応答（400 等）の送出経路には接続しない
-（呼び出し箇所は `try_intercept`/`Handler::handle` の結果確定後のみ）。
+`RequestGate` 拒否応答・パースエラー応答（400 等）・Upgrade の 501
+（委譲先がない）と 503（停止中）の送出経路には接続しない（呼び出し箇所は、
+一括で送る応答に `map_response` を適用した後の 1 か所だけ）。
 拒否応答は最小情報で返すフェイルクローズ方針（`.claude/rules/security.md`）
 を CORS ヘッダ付与によって後退させないための意図的な設計であり、5.6 節
 （Gate 型パターン）の「`GateOutcome` はクレームを運ばない」という責務境界
@@ -783,8 +798,8 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 
 `Handler::handle_streaming`（イシュー #319）が返すストリーミング応答は
 `Response` 型を前提とする `finalize_response` の対象外のまま据え置き
-（イシュー #319 計画時点のスコープ外指定）、代わりに `crate::plugin::
-finalize_streaming_head`（`finalize_response` に続く第 4 のシーム）を新設した。
+（イシュー #319 計画時点のスコープ外指定）、代わりに同期関数の
+`crate::plugin::finalize_streaming_head` を新設した。
 `crate::server::write_streaming_response` が `Interceptor::map_response`
 適用直後・`head_response.body` クリア前に 1 回だけ呼ぶ（通常応答経路の
 「`map_response` の後に `finalize_response`」という順序と揃える）。
@@ -806,8 +821,8 @@ bounded mpsc を使用、`finish` 省略時は終端チャンクなしで打ち�
 （この判断は `crate::interceptor` モジュール doc が `map_response` の
 body 改変を不採用にした判断（5.4 節相当）と同根）。イシュー #461 は
 「body 全体を前提とする `apply_compression` を本シームへ接続する」という
-不採用選択肢ではなく、body を保持しない専用エンコーダによる**別の第 5 の
-シーム**（`crate::plugin::prepare_streaming_compression`）を新設する形で
+不採用選択肢ではなく、body を保持しない専用エンコーダを使う**別のシーム
+`crate::plugin::prepare_streaming_compression`** を新設する形で
 チャンク単位のストリーミング圧縮を実現した（5.10.6 節を参照）。
 
 CORS はステータス・body に触れないヘッダのみの後処理のため、
@@ -931,7 +946,7 @@ gzip エンコーダ内部状態（定数有界）+ 変換中の 1 チャンク�
 節・5.10.3 節が不採用とした「全 body バッファリング」とは別方式のため、
 両節の見送り根拠と矛盾しない。
 
-**第 5 のシーム（`crate::plugin::prepare_streaming_compression`）**:
+**シーム `crate::plugin::prepare_streaming_compression`（同期）**:
 `finalize_streaming_head`（CORS ヘッダ付与、5.9.7 節）の次段として新設した。
 `crate::server::write_streaming_response` の HTTP/1.1 分岐でのみ
 `Response::serialize_chunked_head` の直前に 1 回呼び、`Content-Encoding: gzip`
@@ -1437,8 +1452,8 @@ websocket と同型（`fandhe-backend-plugin-tracing` → `fandhe-backend-core` 
 
 イシュー #305 で `fandhe-backend-core:fandhe-backend-plugin-cors` を 5 件目の
 例外として追加した。5.9 節のとおり `Middleware` 拡張点では表現できないため
-新設したレスポンス後処理型シーム（`crate::plugin::finalize_response`）が
-生む workspace 内 path 依存エッジであり、`fandhe-backend-plugin-cors` 自体は
+新設したレスポンス後処理型シーム（`crate::plugin::finalize_response`。
+ストリーミング応答は `finalize_streaming_head`）が生む workspace 内 path 依存エッジであり、`fandhe-backend-plugin-cors` 自体は
 websocket/tracing と同型で `fandhe-backend-core` に依存しない非循環パターン。
 チェック 3 の例外シンボルパターンにも `fandhe_backend_plugin_cors` を追加している。
 

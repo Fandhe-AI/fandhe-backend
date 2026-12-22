@@ -9,13 +9,17 @@
 //! # コアループ本体は feature で分岐しない
 //!
 //! `handle_connection` 内に `#[cfg(feature = "...")]` を持たない（`docs/spec/03-poc` PoC-3）。
-//! プラグインの介入余地は、feature 分岐を内部に閉じた 3 種のヘルパーに限る（`docs/design/plugin-boundary.md`）:
-//! - `plugin::try_handle_upgrade`: 長時間接続（WebSocket 等）への委譲。`websocket` feature 無効時は
-//!   常に `Some(stream)` を返し、呼び出し側が 501 を返す。設定取得用に `&Server` を受け取る
-//! - `plugin::try_intercept`: リクエスト/レスポンス完結型プラグイン（WebRTC シグナリングプロキシ等）への
-//!   パスインターセプト
-//! - `plugin::finalize_response`: レスポンス後処理型プラグイン（CORS 等）への委譲。
-//!   `Middleware::on_response` が観測専用で使えない場合の受け皿
+//! 要求ごとのプラグインの処理のうち、公開の拡張点だけでは表せないものは、feature 分岐を内部に閉じた
+//! `plugin` モジュールの次の関数（シーム）から呼ぶ（一覧と詳細は `docs/design/plugin-boundary.md` 3 節）:
+//! - `plugin::try_handle_upgrade`（非同期）: `UpgradeHandler::matches` が真の要求を、長時間接続（WebSocket）へ
+//!   委譲する。委譲しなければ `Some(stream)` を返し（`websocket` feature 無効時は常に）、呼び出し側が 501 を返す
+//! - `plugin::try_intercept`（非同期）: `Interceptor::intercept` が応答を決めなかった要求を、パスを見て処理する
+//!   プラグイン（GraphQL・静的ファイル配信等）へ、`Handler` より先に渡す
+//! - `plugin::finalize_response`（非同期）: 一括で送る応答に CORS → 圧縮の順で後処理を適用する。
+//!   `Middleware::on_response` は観測専用で、応答を変えられないため
+//! - `plugin::finalize_streaming_head`（同期）: ストリーミング応答のヘッドに CORS ヘッダを付ける（HTTP/1.0 でも呼ぶ）
+//! - `plugin::prepare_streaming_compression`（同期）: ストリーミング応答の本文をチャンク単位で圧縮するかを決め、
+//!   変換器を返す（HTTP/1.1 だけ。設定の `compress_streaming` は既定で無効）
 //!
 //! # 1 接続あたりの処理フロー
 //!
@@ -44,6 +48,9 @@
 //!       （ここで 200〜999 以外の応答を空の 500 に変える。`ensure_final`）
 //!       5.5. plugin::finalize_response（レスポンス後処理型プラグイン。
 //!          5.4 適用後の応答に適用）
+//!       （5 がストリーミング応答を返したら、5.4〜6 の書き込みまでは `write_streaming_response` が担い、
+//!        5.5 の代わりに plugin::finalize_streaming_head と、HTTP/1.1 では
+//!        plugin::prepare_streaming_compression を呼ぶ）
 //!       6. レスポンス書き込み → Middleware::on_response_with_status（送出
 //!          ステータス付き、イシュー #721。既定実装が on_response へ委譲）
 //!       7. should_keep_alive(head) が false なら接続を閉じる
@@ -852,7 +859,8 @@ pub struct Server {
     #[cfg(feature = "openapi")]
     openapi_registration: OpenApiRegistration,
     /// `cors` feature（イシュー #305）有効時のみ意味を持つ、登録済み CORS
-    /// 設定。`crate::plugin::finalize_response`（レスポンス後処理型シーム）が
+    /// 設定。`crate::plugin::finalize_response`（一括で送る応答）と
+    /// `crate::plugin::finalize_streaming_head`（ストリーミング応答）が
     /// このフィールドを参照して実リクエスト応答へ CORS ヘッダを付与する
     /// かどうかを判定する。`None`（未登録、既定）の場合は feature が有効でも
     /// レスポンスを一切変更しない（`graphql`・`openapi` と同じ「設定登録型」
@@ -868,6 +876,7 @@ pub struct Server {
     /// 後処理型シーム）がこのフィールドを参照し、`Some` の場合のみ
     /// `fandhe_backend_plugin_compression::plan_compression` を呼んで
     /// 実リクエスト応答へ gzip 圧縮を適用するかどうかを判定する。
+    /// ストリーミング応答では `crate::plugin::prepare_streaming_compression` が参照する。
     /// `None`（未登録、既定）の場合は feature が有効でもレスポンスを一切
     /// 変更しない（`cors`・`graphql`・`openapi` と同じ「設定登録型」
     /// パターン）。feature 無効時はフィールド自体が構造体から消え、
@@ -876,7 +885,7 @@ pub struct Server {
     compression_config: Option<fandhe_backend_plugin_compression::CompressionConfig>,
     /// `static` feature（イシュー #318）有効時のみ意味を持つ、登録済み静的
     /// ファイル配信設定。`crate::plugin::try_intercept` がこのフィールドを
-    /// 参照して `GET` リクエストを配信するかどうかを判定する。`None`
+    /// 参照して `GET` / `HEAD` リクエストに応えるかどうかを判定する。`None`
     /// （未登録、既定）の場合は feature が有効でもフォールスルーする
     /// （`graphql`・`openapi`・`cors` と同じ「設定登録型」パターン）。
     /// feature 無効時はフィールド自体が構造体から消え、依存・コードとも
@@ -1431,9 +1440,9 @@ impl Server {
     /// WebRTC シグナリングプロキシプラグイン（`crates/plugin-webrtc-proxy`）を
     /// 有効化する（`webrtc-proxy` feature 限定 API、TASK-2.1 / #18）。
     ///
-    /// 登録すると `POST /rtc/offer` が `RequestGate` → `UpgradeHandler` の
-    /// 評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
-    /// `config` が指す上流 WebRTC サービスへ中継される（対象外パスは素通り
+    /// 登録すると `POST /rtc/offer` が `RequestGate` → `UpgradeHandler` →
+    /// `Interceptor::intercept` の評価を通過した後、既定 [`Handler`] より先に
+    /// パスインターセプトされ、`config` が指す上流 WebRTC サービスへ中継される（対象外パスは素通り
     /// し、既定 `Handler` へフォールスルーする。`crate::plugin::try_intercept`
     /// の doc を参照）。
     #[cfg(feature = "webrtc-proxy")]
@@ -1455,8 +1464,8 @@ impl Server {
     /// in-process WebRTC プラグイン（`crates/plugin-webrtc`）を有効化する
     /// （`webrtc` feature 限定 API、TASK-8.1 / #26）。
     ///
-    /// 登録すると `POST /rtc/offer` が `RequestGate` → `UpgradeHandler` の評価を
-    /// 通過した後、既定 [`Handler`] より先にパスインターセプトされ、`config` を
+    /// 登録すると `POST /rtc/offer` が `RequestGate` → `UpgradeHandler` →
+    /// `Interceptor::intercept` の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、`config` を
     /// 使って `PeerConnection` を生成しシグナリングを完結させる（ICE の UDP ソケットは
     /// `WebRtcConfig::udp_bind_addrs`、既定 `0.0.0.0:0`（IPv4 のみ。0.17 系の既定は
     /// IPv4 / IPv6 の両方だった）へバインドする。空リスト、または `SocketAddr` として
@@ -1522,12 +1531,12 @@ impl Server {
     /// GraphQL プラグイン（`crates/plugin-graphql`）を有効化する
     /// （`graphql` feature 限定 API、TASK-5.1 / #38）。
     ///
-    /// 登録すると `POST /graphql` が `RequestGate` → `UpgradeHandler` の評価を
-    /// 通過した後、既定 [`Handler`] より先にパスインターセプトされ、`config`
+    /// 登録すると `POST /graphql` が `RequestGate` → `UpgradeHandler` →
+    /// `Interceptor::intercept` の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、`config`
     /// が保持するスキーマでクエリを実行する（対象外パスは素通りし、既定
     /// `Handler` へフォールスルーする。`crate::plugin::try_intercept` の doc
     /// を参照）。**未登録の場合は feature が有効でも常にフォールスルー**
-    /// （404）する（`webrtc-proxy`・`webrtc` と同じ設定登録型パターン）。
+    /// する（`webrtc-proxy`・`webrtc` と同じ設定登録型パターン）。
     ///
     /// ゲートの検証結果を resolver で読むには、`config` を
     /// [`GraphQlConfig::with_request_data`][fandhe_backend_plugin_graphql::GraphQlConfig::with_request_data]
@@ -1550,11 +1559,13 @@ impl Server {
     /// （[`ApiDoc`][fandhe_backend_plugin_openapi::ApiDoc]）で有効化する（`openapi` feature 限定 API）。
     ///
     /// 登録すると `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が `RequestGate` → `UpgradeHandler`
-    /// の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
+    /// → `Interceptor::intercept` の評価を通過した後、既定 [`Handler`] より先にパスインターセプトされ、
     /// `fandhe_backend_plugin_openapi::OPENAPI_JSON` / `OPENAPI_YAML`（コンパイル時埋め込みの静的文字列）を
-    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（`HEAD` は同じ status・ヘッダを本文なしで返す。対象外パス・メソッドは
-    /// 既定 `Handler` へフォールスルー。`crate::plugin::try_intercept` の doc を参照）。**未登録の場合は
-    /// feature が有効でも常にフォールスルー**（404）する。API 構造の開示となるため既定非公開
+    /// それぞれ `Content-Type: application/json` / `application/yaml` で返す（`HEAD` は同じ status・ヘッダを本文なしで返す）。
+    ///
+    /// パスは完全一致で比べ、`/openapi.json?v=1` のようなクエリ付きの要求は対象にしない。対象外の要求は
+    /// `static` の配信、既定 `Handler`（未登録なら 404）の順に進む。**未登録の場合は feature が有効でも
+    /// 配信せず**、すべての要求が同じ順に進む。API 構造の開示となるため既定非公開
     /// （fail-closed）とし、利用者の明示登録を必須とする（`.claude/rules/security.md` の A01/A05 観点）。
     ///
     /// 利用者アプリ独自のスキーマは [`Server::openapi_with`] を使う。両方呼んだ場合は最後に呼んだ方が勝つ。
@@ -1581,7 +1592,8 @@ impl Server {
     /// [`OpenApiDoc::from_json`][fandhe_backend_plugin_openapi::OpenApiDoc::from_json] が構築時に JSON 妥当性を
     /// 一度だけ検証済みのため、本メソッドは追加検証を行わない（fail-closed の検証責務は `OpenApiDoc` 側、
     /// `crates/plugin-openapi/src/custom.rs` の doc を参照）。`OpenApiDoc::yaml()` が `None`
-    /// （`with_yaml` 未呼び出し）の場合、`GET /openapi.yaml` は既定 `Handler` へフォールスルーする（404）。
+    /// （`with_yaml` 未呼び出し）の場合、`/openapi.yaml` への要求は `static` の配信、
+    /// 既定 `Handler`（未登録なら 404）の順に進む。パスの比べ方は [`Server::openapi`] と同じ。
     ///
     /// [`Server::openapi`] と `openapi_with` は排他ではなく**後勝ち**（`crate::plugin::try_intercept` は
     /// 最後に登録された配信登録状態のみを参照する）。
@@ -1614,10 +1626,12 @@ impl Server {
     /// CORS プラグイン（`crates/plugin-cors`）を有効化する（`cors` feature
     /// 限定 API、イシュー #305）。
     ///
-    /// 登録すると `crate::plugin::finalize_response`（レスポンス後処理型
-    /// シーム）が全レスポンス（`try_intercept` 応答・既定 `Handler` 応答の
-    /// 双方）に対して `fandhe_backend_plugin_cors::apply_cors_headers` を適用し、
-    /// 許可オリジンからの実リクエストへ CORS ヘッダを付与する。**未登録の
+    /// 登録すると、一括で送る応答には `crate::plugin::finalize_response`、
+    /// ストリーミング応答のヘッドには `crate::plugin::finalize_streaming_head` が
+    /// `fandhe_backend_plugin_cors::apply_cors_headers` を適用し、
+    /// 許可オリジンからの実リクエストへ CORS ヘッダを付与する。応答を決めたのが
+    /// `Interceptor`・プラグイン・`Handler` のどれかは問わない。`RequestGate` の
+    /// 拒否応答・パースエラーの応答・Upgrade の 501 と 503 には付けない。**未登録の
     /// 場合は feature が有効でも常にレスポンスを変更しない**
     /// （`webrtc-proxy`・`graphql`・`openapi` と同じ設定登録型パターン）。
     ///
@@ -1647,7 +1661,7 @@ impl Server {
         self
     }
 
-    /// `crate::plugin::finalize_response` が参照する、登録済み CORS 設定
+    /// `crate::plugin::finalize_response` と `finalize_streaming_head` が参照する、登録済み CORS 設定
     /// （`cors` feature 限定、イシュー #305）。
     #[cfg(feature = "cors")]
     pub(crate) fn cors_config(&self) -> Option<&fandhe_backend_plugin_cors::CorsConfig> {
@@ -1657,9 +1671,10 @@ impl Server {
     /// 圧縮プラグイン（`crates/plugin-compression`）を有効化する
     /// （`compression` feature 限定 API、イシュー #321）。
     ///
-    /// 登録すると `crate::plugin::finalize_response`（レスポンス後処理型
-    /// シーム）が全レスポンス（`try_intercept` 応答・既定 `Handler` 応答の
-    /// 双方）に対して `fandhe_backend_plugin_compression::plan_compression`
+    /// 登録すると、一括で送る応答（`Interceptor`・プラグイン・`Handler` のどれが
+    /// 決めたかを問わない。`RequestGate` の拒否応答・パースエラーの応答・
+    /// Upgrade の 501 と 503 は除く）に対して `crate::plugin::finalize_response` が
+    /// `fandhe_backend_plugin_compression::plan_compression`
     /// で圧縮要否を判定し、`fandhe_backend_plugin_compression::CompressionConfig` の
     /// 判定基準（ステータス・`Content-Type`・body サイズ・
     /// `Accept-Encoding`）を満たすレスポンスを gzip 圧縮する。**未登録の
@@ -1670,6 +1685,9 @@ impl Server {
     /// ヘッダ付与を先に適用してから圧縮を適用する（body を確定させる
     /// 後処理は必ず最後、`crates/plugin-compression/src/lib.rs` の
     /// crate doc を参照）。
+    ///
+    /// ストリーミング応答は、HTTP/1.1 で、かつ設定の `compress_streaming`（既定は無効）を
+    /// 有効にした場合だけ、`crate::plugin::prepare_streaming_compression` がチャンク単位で圧縮する。
     ///
     /// # Examples
     /// ```
@@ -1690,7 +1708,7 @@ impl Server {
         self
     }
 
-    /// `crate::plugin::finalize_response` が参照する、登録済み圧縮設定
+    /// `crate::plugin::finalize_response` と `prepare_streaming_compression` が参照する、登録済み圧縮設定
     /// （`compression` feature 限定、イシュー #321）。
     #[cfg(feature = "compression")]
     pub(crate) fn compression_config(
@@ -3039,10 +3057,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // （イシュー #420）は `write_streaming_response` 内でヘッド確定時に
         // 適用する（イシュー #434、`crate::interceptor` モジュール doc の
         // 「ストリーミング応答への適用」節を参照）。続けて
-        // `crate::plugin::finalize_streaming_head`（イシュー #451、
-        // `finalize_response` に続く第 4 のシーム）で CORS ヘッダを付け、
-        // HTTP/1.1 では第 5 のシーム `crate::plugin::prepare_streaming_compression`
-        // がチャンク単位の圧縮を担う（`docs/design/plugin-boundary.md` 5.9.7・5.10.6 節）。
+        // `crate::plugin::finalize_streaming_head` が CORS ヘッダを付け、HTTP/1.1 では
+        // `crate::plugin::prepare_streaming_compression` がチャンク単位の圧縮を決める
+        // （`docs/design/plugin-boundary.md` 5.9.7・5.10.6 節）。
         // `Handler::respond` は 1 回の呼び出しでストリーミングか通常の future かを決める（`Router` は
         // ルートの解決を 1 回で済ませる）。通常の future は下の一括応答経路で `.await` する。
         let mut buffered = None;
@@ -3120,8 +3137,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // イシュー #420）は `finalize_response`（CORS → 圧縮）より前に適用する。
         // CORS ヘッダ付与・gzip 圧縮は改変後の最終 body に対して行われるべき
         // ため（`crate::interceptor` モジュール doc を参照）。登録順に逐次
-        // 適用し、`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
-        // 送出経路）は意図的に通さない（fail-closed、`finalize_response` と
+        // 適用し、`RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503
+        // （本関数内の別の送出経路）は意図的に通さない（fail-closed、`finalize_response` と
         // 同一の設計判断）。
         let mut response = server
             .interceptors
@@ -3135,10 +3152,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
         ensure_final(server, &mut response);
 
         // レスポンス後処理型シーム（イシュー #305、CORS プラグイン）。
-        // `try_intercept` 応答・既定 `Handler` 応答のどちらが確定した場合でも
+        // `Interceptor::intercept`・`try_intercept`・`Handler` のどれが応答を決めた場合でも
         // 同一の後処理を適用する（`crate::plugin::finalize_response` の doc を
-        // 参照）。`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
-        // 送出経路）は意図的に通さない。
+        // 参照）。`RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503
+        // （本関数内の別の送出経路）は意図的に通さない。
         crate::plugin::finalize_response(server, &request.head, &mut response).await;
 
         // 上の `keep_alive` は `on_request` 直後の経過時間で決まるため、`handle` が長引いて

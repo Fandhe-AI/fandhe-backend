@@ -174,8 +174,8 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
 | `plugin-openapi` | OpenAPI ドキュメント生成 |
 | `plugin-webrtc` | in-process WebRTC（`webrtc-rs` 直接依存） |
 | `plugin-webrtc-proxy` | WebRTC シグナリングプロキシ（別プロセス切り出し型） |
-| `plugin-cors` | CORS（プリフライトは `Router::options_fallback` 経由・実リクエストへのヘッダ付与は新設のレスポンス後処理型シーム `crate::plugin::finalize_response` 経由。3 拡張点いずれにも載らない 5 番目のプラグイン境界パターン、`docs/design/plugin-boundary.md` 5.9 節。認証ゲートとの併用は `exempt_cors_preflight`（既定無効）で、免除した要求は `Handler::handle_exempt_preflight` だけへ渡る。5.9.5a 節） |
-| `plugin-compression` | レスポンス圧縮（gzip）。`plugin-cors` と同じ `finalize_response` シームの第 2 インスタンス（CORS の後に逐次適用、イシュー #321）。ステータス・`Content-Type`・body サイズ・`Accept-Encoding` の判定基準を満たす場合のみフェイルセーフに圧縮。外部依存は `flate2` のみ、`docs/design/plugin-boundary.md` 5.10 節） |
+| `plugin-cors` | CORS（プリフライトは `Router::options_fallback` 経由・実リクエストへのヘッダ付与はレスポンス後処理型シーム `crate::plugin::finalize_response`（ストリーミング応答は `finalize_streaming_head`）経由。3 拡張点いずれにも載らない、`docs/design/plugin-boundary.md` 5.9 節。認証ゲートとの併用は `exempt_cors_preflight`（既定無効）で、免除した要求は `Handler::handle_exempt_preflight` だけへ渡る。5.9.5a 節） |
+| `plugin-compression` | レスポンス圧縮（gzip）。`plugin-cors` と同じ `finalize_response` シームで CORS の後に逐次適用（ストリーミング応答は `prepare_streaming_compression`、既定は無効）。ステータス・`Content-Type`・body サイズ・`Accept-Encoding` の判定基準を満たす場合のみフェイルセーフに圧縮。外部依存は `flate2` のみ、`docs/design/plugin-boundary.md` 5.10 節） |
 | `plugin-static` | 静的ファイル配信（パスインターセプト型 `try_intercept` + `spawn_blocking` 変種、`Server::static_files(config)` 登録時のみ応答。パストラバーサル対策は二層防御（字句検証 + canonicalize 後の root 配下検証）、`docs/design/plugin-boundary.md` 5.11 節、イシュー #318） |
 | `plugin-jwt` | 汎用 JWT 検証（REQ-16。`RequestGate` 上の `JwtGate`、RS256・ES256、`iss`/`aud`/`typ`/許可 `alg` 必須の `JwtPolicy`、JWKS 鍵集合、検証結果キャッシュ。`exempt_cors_preflight` で厳密なプリフライトだけを認証の対象外にできる（既定無効）。Gate 型・依存逆転型で core に feature なし、`docs/design/plugin-boundary.md` 5.6 節・`docs/design/jwt-verify-plugin.md`） |
 | `plugin-csrf` | CSRF 検査ゲート（REQ-17。`RequestGate` 上の `CsrfGate`。`GET`/`HEAD`/`OPTIONS` 以外を `Sec-Fetch-Site` / `Origin` で検査し、両ヘッダなしは拒否、除外パスは完全一致のみ、拒否は本文なしの `403`。Gate 型で core に feature なし、外部依存なし、`#![forbid(unsafe_code)]`、`docs/design/plugin-boundary.md` 5.6.6 節） |
@@ -216,9 +216,9 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   長さが決まるため、keep-alive を求められていれば接続を保つ（`Response::serialize_into_for_version`）
 - `HEAD` へはヘッダだけを送って完了とし、HTTP/1.1 の keep-alive 接続は続く。以後 producer の `send` / `finish` は
   `StreamClosed` を返し、`Middleware::on_response` はヘッダの送信後に 1 回呼ばれる（詳細は `docs/guide/streaming.md`）
-- `crate::plugin::finalize_response`（CORS 等のレスポンス後処理型シーム）は
-  `Response` 型を前提とするため `StreamingResponse` には適用しない
-  （イシュー #319 計画時点のスコープ外を維持）
+- CORS と圧縮は、一括で送る応答では `crate::plugin::finalize_response` が両方を担うが、ストリーミング応答には
+  これを呼ばない。CORS ヘッダは `finalize_streaming_head`、本文の圧縮は `prepare_streaming_compression`
+  （HTTP/1.1 で `compress_streaming` を有効にした場合だけ）が担う（`docs/design/plugin-boundary.md` 3 節）
 - ユーザー向け `Interceptor::map_response`（イシュー #420）はイシュー #434 で
   ストリーミング応答にも適用対象へ拡張した。`write_streaming_response` が
   ヘッド確定時（HTTP/1.0・HTTP/1.1 共通、1 回のみ）に `server.interceptors` を

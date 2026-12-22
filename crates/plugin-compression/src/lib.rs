@@ -627,8 +627,8 @@ pub fn attach_compressed(response: Response, compressed: Vec<u8>) -> Response {
 /// 契約（`crate::streaming` モジュール doc）と両立できる
 /// （モジュール冒頭の「ストリーミング」項を参照）。
 ///
-/// `crates/core` の第 5 のシーム（`prepare_streaming_compression`）からのみ
-/// 構築される（コンストラクタは非公開、[`begin_streaming_compression`] 経由）。
+/// コンストラクタは非公開で、[`begin_streaming_compression`] が返す
+/// （`crates/core` では `crate::plugin::prepare_streaming_compression` が呼ぶ）。
 pub struct StreamingGzipEncoder {
     encoder: flate2::write::GzEncoder<Vec<u8>>,
 }

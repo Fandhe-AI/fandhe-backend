@@ -8,8 +8,8 @@
 //!
 //! 単体では HTTP のリスンループを持たない。`graphql` feature 有効時のみ
 //! `fandhe_backend_core::plugin::try_intercept`（`crates/core/src/plugin.rs`）から
-//! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` は既定 `Handler` へ
-//! フォールスルーする（404）。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
+//! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` には応えず、
+//! 次のプラグイン、既定 `Handler`（未登録なら 404）の順に進む。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
 //!
 //! # 認証結果を resolver で読む
 //!
@@ -679,6 +679,21 @@ mod tests {
         let h = head(b"GET /health HTTP/1.1\r\nHost: h\r\n\r\n");
         let config = demo_config();
         assert!(try_handle_graphql(&h, b"", &config).await.is_none());
+    }
+
+    /// メソッドが合っていてもパスが違えば処理しない。本文は `/graphql` なら 200 になるものを使う。
+    #[tokio::test]
+    async fn falls_through_on_post_to_other_path() {
+        let config = demo_config();
+        let body = br#"{"query":"{ hello }"}"#;
+        for target in ["/", "/health", "/graphql/", "/graphqlx"] {
+            let raw = format!(
+                "POST {target} HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            let response = try_handle_graphql(&head(raw.as_bytes()), body, &config).await;
+            assert!(response.is_none(), "{target}");
+        }
     }
 
     #[tokio::test]

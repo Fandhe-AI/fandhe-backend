@@ -29,7 +29,8 @@ TASK-3.2（#31）で、「`gen-openapi` CLI 実行 → `openapi.json` 生成 →
 2 段階ビルド順序をローカル・CI 双方から同一コマンドで再現する `openapi-two-stage.sh` を
 追加した。
 TASK-13.1（#49）で、新規プロトコル追加コミットの変更ファイルが拡張点（`Middleware` /
-`UpgradeHandler` / `RequestGate`。実体は `crates/core/src/plugin.rs` の固定シーム）へ
+`UpgradeHandler` / `RequestGate`。`crates/core/src/server.rs` が直接呼ぶ）と
+`crates/core/src/plugin.rs` の固定シーム（`try_handle_upgrade`・`try_intercept` など）へ
 閉包しているかを機械判定する `extension-closure-check.sh` を追加した
 （`docs/design/extension-closure-verification.md` に WebSocket/WebRTC/GraphQL 実例の
 検証結果を記録）。

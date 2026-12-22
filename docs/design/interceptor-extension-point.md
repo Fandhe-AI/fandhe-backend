@@ -153,13 +153,13 @@ PoC-3 実測根拠のまま変更なし）。
 - `plugin::finalize_response`（`Response` 型前提の通常応答経路専用シーム、body
   全体を前提とする gzip 圧縮（`plan_compression` 等）を含む CORS → 圧縮の逐次適用）自体は
   ストリーミング応答には引き続き適用しない。イシュー #451 で
-  `plugin::finalize_streaming_head`（`finalize_response` の第 4 のシーム）を新設し、
+  `plugin::finalize_streaming_head`（`finalize_response` とは別の関数）を新設し、
   `write_streaming_response` のヘッド確定時（`map_response` 適用の直後）に **CORS
   ヘッダ付与**を適用するようになった。圧縮は gzip がストリーム body 全体を
   確定させる後処理であり、通常応答用の関数をそのまま持ち込めないため、
-  イシュー #461 で body を保持しない専用エンコーダによる**別の第 5 のシーム**
-  （`plugin::prepare_streaming_compression`）を新設し、チャンク単位の
-  ストリーミング圧縮を接続した（`crates/core/src/plugin.rs` の
+  イシュー #461 で body を保持しない専用エンコーダを使う別の関数
+  `plugin::prepare_streaming_compression` を新設し、HTTP/1.1 に限ってチャンク単位の
+  ストリーミング圧縮を接続した（設定の `compress_streaming` は既定で無効。`crates/core/src/plugin.rs` の
   `finalize_streaming_head`・`prepare_streaming_compression` の doc・
   `docs/design/plugin-boundary.md` 5.9.7 節・5.10.6 節を参照）
 - `RequestGate` 拒否応答・パースエラー応答・Upgrade 失敗 501 / shutdown 503 の除外
@@ -211,8 +211,8 @@ PoC-3 実測根拠のまま変更なし）。
 - **A03 インジェクション**: intercept/map_response が返す応答は `Response` の検証済み
   API（`with_header` の CR/LF/NUL 検証・`redirect` の Location 検証、#301）経由でしか
   組み立てられず、レスポンス分割・ヘッダインジェクションの新経路を作らない
-- **A04 安全でない設計（fail-closed）**: `RequestGate` 拒否応答・パースエラー応答は
-  改変対象外とし、最小情報応答のフェイルクローズ方針を維持（`finalize_response` と
+- **A04 安全でない設計（fail-closed）**: `RequestGate` 拒否応答・パースエラー応答・
+  Upgrade の 501・503 は改変対象外とし、最小情報応答のフェイルクローズ方針を維持（`finalize_response` と
   同一の設計判断）。既定実装は完全 no-op で、未登録時の挙動変化ゼロ
 - **A05 セキュリティ設定ミス**: opt-in 登録型。plugin-static の「未検出・検証失敗・
   サイズ超過は一律 404」という情報非開示特性は保たれる（`map_response` は一律 404

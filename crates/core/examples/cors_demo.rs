@@ -8,7 +8,8 @@
 //!    `fandhe_backend_plugin_cors::preflight_response` を配線し、プリフライトを
 //!    完結させる
 //! 2. `Server::cors(config)` を登録し、実リクエストへ CORS ヘッダを付与する
-//!    （`crate::plugin::finalize_response`、非公開シーム経由）
+//!    （一括で送る応答は `crate::plugin::finalize_response`、ストリーミング応答は
+//!    `finalize_streaming_head`。どちらも非公開シーム）
 //!
 //! # 動作確認手順
 //!

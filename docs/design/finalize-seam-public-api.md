@@ -23,9 +23,12 @@ PR #458（イシュー #451、`finalize_streaming_head` 追加）のレビュー
 
 ## 2. 現状の非公開シーム 2 つの契約
 
+「2 つ」は、本書が公開 API 化を検討した `finalize_response` と `finalize_streaming_head` を指す。
+コアのシームの全体は [`plugin-boundary.md`](./plugin-boundary.md) 3 節の表にある。
+
 | シーム | 適用対象 | 適用内容 | 除外対象 |
 |--------|---------|---------|---------|
-| `finalize_response` | 一括応答（`try_intercept` 応答・既定 `Handler::handle` 応答の合流点） | CORS → 圧縮の順で逐次適用（`cors`/`compression` feature 有効時のみ、`Server::cors`/`Server::compression` 登録時のみ） | `RequestGate` 拒否応答・パースエラー応答（fail-closed、`plugin-boundary.md` 5.9.4 節） |
+| `finalize_response` | 一括応答（`Interceptor::intercept`・`try_intercept`・既定 `Handler` のどれが決めたかを問わない）に `Interceptor::map_response` を適用した後 | CORS → 圧縮の順で逐次適用（`cors`/`compression` feature 有効時のみ、`Server::cors`/`Server::compression` 登録時のみ） | ストリーミング応答（下の行）と、`RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503（fail-closed、`plugin-boundary.md` 5.9.4 節） |
 | `finalize_streaming_head` | ストリーミング応答ヘッド（`Handler::handle_streaming` opt-in 経路、`write_streaming_response` がヘッド確定時に 1 回呼ぶ） | CORS のみ（`cors` feature 有効時のみ、`Server::cors` 登録時のみ） | 圧縮（body 全体を確定させる `finalize_response` の圧縮は chunked framing の直接書き出しループと両立できないため対象外、`plugin-boundary.md` 5.9.7 節。チャンク単位の圧縮は別のシーム `prepare_streaming_compression` が担う、5.10.6 節） |
 
 両シームとも CORS 判定条件は共通ヘルパ `apply_cors`（`cors` feature 時のみコンパイル）
@@ -47,12 +50,12 @@ PR #458（イシュー #451、`finalize_streaming_head` 追加）のレビュー
 | 公開範囲 | `pub(crate)`（非公開、同梱プラグイン専用） | `pub`（外部クレートから実装可能） |
 | feature ゲート | `cors` / `compression` feature 前提 | なし（外部依存ゼロ、pay-for-what-you-use に整合） |
 | 登録方法 | コンパイル時 `#[cfg(feature = "...")]` で `crates/core` 内に配線済み | 実行時 `Server::interceptor` で複数登録・登録順評価 |
-| 適用対象（一括応答） | `try_intercept` 応答・既定 `Handler` 応答の合流点 | 同一の合流点（評価順序: `map_response` が先） |
+| 適用対象（一括応答） | `Interceptor::intercept`・`try_intercept`・既定 `Handler` の応答の合流点 | 同一の合流点（評価順序: `map_response` が先） |
 | 適用対象（ストリーミング） | ヘッド（ステータス・`Content-Type`・追加ヘッダ）のみ、CORS のみ（イシュー #451） | ヘッド（ステータス・`Content-Type`・追加ヘッダ）のみ（イシュー #434。body は chunked framing がコアの直接書き出しループを経由するため反映されず破棄する契約、両者共通） |
-| `RequestGate` 拒否応答・パースエラー応答 | 適用しない（fail-closed） | 適用しない（同一理由。`interceptor-extension-point.md` 4 節） |
+| `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 | 適用しない（fail-closed） | 適用しない（同一理由。`interceptor-extension-point.md` 4 節） |
 | 評価順序（一括応答） | `map_response` の**後**（`docs/design/interceptor-extension-point.md` 処理フロー参照） | `finalize_response` より**前** |
 
-「単一合流点で `try_intercept` 応答・既定 `Handler` 応答の両方に同一適用できる」という
+「応答を決めたのが `Interceptor`・プラグイン・`Handler` のどれでも、単一合流点で同一適用できる」という
 finalize 系の設計上の利点（5.9.3 節）は、`map_response` も同型の合流点で同等に備えて
 いる。ストリーミング応答への適用範囲も、`finalize_streaming_head`（CORS ヘッダ付与の
 みに限定）と `map_response`（ヘッド全体、ただし body は対象外）は実質同等以上であり、
@@ -113,7 +116,7 @@ finalize 系の設計上の利点（5.9.3 節）は、`map_response` も同型�
 
 - 評価順序: `map_response` → CORS → ユーザーシーム → 圧縮、もしくは圧縮後専用の
   別フックとして建てる（既存の CORS → 圧縮固定順を崩さない）
-- `RequestGate` 拒否応答・パースエラー応答の fail-closed 除外は維持する
+- `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 の fail-closed 除外は維持する
 - feature 無効時の陰性対照テスト（当該 trait 実装が存在しない構成でコード・依存が
   残らないこと、pay-for-what-you-use 検証）を必須とする
 - 公開化する場合は実行時登録 API（`Interceptor` と同型の `Server::` 登録メソッド）に
@@ -128,7 +131,7 @@ finalize 系の設計上の利点（5.9.3 節）は、`map_response` も同型�
 自体のセキュリティ根拠を記録する。
 
 - **A01 アクセス制御の不備**: 公開 API 化しないことで、`RequestGate` 拒否応答・
-  パースエラー応答へ外部コードが触れる新経路を作らない。finalize 系がこれらを除外
+  パースエラー応答・Upgrade の 501・503 へ外部コードが触れる新経路を作らない。finalize 系がこれらを除外
   する fail-closed 契約（`plugin-boundary.md` 5.9.4 節）を外部拡張により希薄化させ
   ない。
 - **A03 インジェクション（レスポンス分割・スマグリング）**: serialize 直前（keep-alive

@@ -70,8 +70,8 @@ graph LR
   （`fandhe-backend-core:fandhe-backend-plugin-openapi`、TASK-2.1 / #256 で配線済み）を
   持つが、実行時拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`）のいずれにも
   乗らない「拡張点対応: 非該当」区分は維持する（5 節参照。プラグイン側は
-  ハンドラを持たず定数 `OPENAPI_JSON` を公開するのみで、`plugin::try_intercept`
-  側の同期分岐が返却するだけの接続のため）
+  ハンドラを持たず文書（定数 `OPENAPI_JSON`・`OPENAPI_YAML` と `OpenApiDoc`）を
+  渡すのみで、`plugin::try_intercept` 側の同期分岐が返却するだけの接続のため）
 
 ### 1.2 許可エッジ一覧（`allowed_edge_patterns` からの転記）
 
@@ -99,21 +99,42 @@ graph LR
 
 ## 2. 契約一覧（拡張点・シームと実装クレートの対応）
 
-`docs/design/plugin-boundary.md` 3〜5 節が定義する拡張点・シームの契約を、
-実装クレート対応表として集約する。
+`docs/design/plugin-boundary.md` 3〜5 節が定義する契約を、公開の拡張点 trait と、コア内部の
+シーム（`crates/core/src/plugin.rs` の `pub(crate)` 関数）に分けて集約する。どちらも番号では呼ばず、
+trait や関数の名前で呼ぶ（trait を含めて数えるかどうかで番号が変わり、別のものを指してしまうため）。
 
-| # | 拡張点 / シーム | trait / シグネチャ | dyn 互換性 | 同期/非同期 | 実装クレート | 契約・前提条件 |
-|---|---|---|---|---|---|---|
-| 1 | `Middleware` | `crates/core/src/extension.rs` | dyn 互換 | 同期 | （現状該当実装なし、将来用） | リクエスト前後処理への割り込み |
-| 2 | `UpgradeHandler` | 同上（`try_handle_upgrade`） | dyn 互換 | 同期（委譲判定のみ）+ 実処理は非同期委譲 | `fandhe-backend-plugin-websocket` | 「委譲判定のみ」を担い、ハンドシェイク検証・101 応答送出・フレーミングはプラグイン側に閉じる契約（REQ-4） |
-| 3 | `RequestGate` | 同上 | dyn 互換 | 同期 | `fandhe-backend-plugin-hub-wiring`（`TenantGate`）・`fandhe-backend-plugin-jwt`（`JwtGate`）・`fandhe-backend-plugin-csrf`（`CsrfGate`） | リクエスト可否判定。同期・I/O なしで、`GateOutcome` は判定根拠のクレームを運ばない（`docs/design/plugin-boundary.md` 5.6 節）。Gate 型は core に feature を持たず、利用側が直接依存して `Server::gate` で登録する |
-| 4 | `try_intercept`（固定シーム） | `crates/core/src/plugin.rs` | — | 非同期 | `fandhe-backend-plugin-graphql`・`fandhe-backend-plugin-webrtc`・`fandhe-backend-plugin-webrtc-proxy`・`fandhe-backend-plugin-static` | 3 trait はいずれも dyn 互換性のため同期 API 限定であり、非同期の上流中継・クエリ実行・`spawn_blocking` を伴うファイル I/O を要するプラグインは既存拡張点経由の依存逆転で表現できない（`dep-direction-check.sh` 該当コメント）。パスインターセプト型は cfg-gated 分岐として `try_intercept` に集約され、`Option` フォールスルーで次のプラグインへ委譲する（`docs/design/plugin-boundary.md` 4 節） |
-| 5 | `finalize_response`（固定シーム） | `crates/core/src/plugin.rs` | — | 同期 | `fandhe-backend-plugin-cors`・`fandhe-backend-plugin-compression` | `Middleware::on_response` がレスポンスへの参照を持たない観測専用契約のため、応答内容自体を書き換える必要があるプラグインは既存 3 trait のいずれでも表現できない（イシュー #305、圧縮は #321 で第 2 インスタンスとして追加）。`try_intercept` 応答・既定 `Handler` 応答の双方に対する単一の後処理合流点として機能し、複数登録時は CORS → 圧縮の順で逐次適用する（`docs/design/plugin-boundary.md` 5.9・5.10 節） |
+### 2.1 公開の拡張点 trait（`crates/core/src/extension.rs`）
 
-3 拡張点 trait（`Middleware` / `UpgradeHandler` / `RequestGate`）+ `try_intercept` +
-`finalize_response` の固定シーム計 5 つが「変更影響範囲を機械判定できる閉じたシーム」の
-全体集合である（`docs/design/extension-closure-verification.md` 3.4 節・
-`docs/design/plugin-boundary.md` 5.9 節）。
+3 つとも dyn 互換で、メソッドはすべて同期である。
+
+| trait | 使うプラグイン | 契約・前提条件 |
+|---|---|---|
+| `Middleware` | `fandhe-backend-plugin-tracing`（`Server::tracing` が、コアのアダプタ `TracingMiddleware` を登録する） | リクエストの受信と応答の完了の観測。応答は参照も変更もできない（`on_response_with_status` が受け取るのもステータスの数値だけ） |
+| `UpgradeHandler` | `fandhe-backend-plugin-websocket`（`Server::websocket` が、コアのアダプタ `WebSocketUpgradeAdapter` を登録する） | `matches` は「委譲判定のみ」を担う。委譲の処理は 2.2 節の `try_handle_upgrade` が行い、ハンドシェイク検証・101 応答送出・フレーミングはプラグイン側に閉じる契約（REQ-4） |
+| `RequestGate` | `fandhe-backend-plugin-hub-wiring`（`TenantGate`）・`fandhe-backend-plugin-jwt`（`JwtGate`）・`fandhe-backend-plugin-csrf`（`CsrfGate`） | リクエスト可否判定。I/O なしで、`GateOutcome` は判定根拠のクレームを運ばない（`docs/design/plugin-boundary.md` 5.6 節）。Gate 型は core に feature を持たず、利用側が直接依存して `Server::gate` で登録する |
+
+拡張点 trait にはほかに、利用者のコード向けの `Interceptor`（`crates/core/src/interceptor.rs`、同期）がある。
+同梱のプラグインは使わないため、表にも 3.2 節の語彙にも入れない。
+
+### 2.2 コア内部のシーム（`crates/core/src/plugin.rs`）
+
+利用者は実装も呼び出しもできない。どの関数も、対応する feature が無効か、プラグインが未登録なら何もしない。
+
+| 関数 | 同期/非同期 | 呼ばれる条件 | 使うプラグイン | 契約・前提条件 |
+|---|---|---|---|---|
+| `try_handle_upgrade` | 非同期 | `RequestGate` を通り、`UpgradeHandler::matches` が真のとき（停止の合図の後は呼ばず 503 を返す） | `fandhe-backend-plugin-websocket` | 委譲したら `None` を返し、コアは以後その接続に触れない。委譲しなければ `Some(stream)` を返し、コアが 501 を返す（`docs/design/plugin-boundary.md` 5 節） |
+| `try_intercept` | 非同期 | Upgrade の対象でなく、`Interceptor::intercept` も応答を決めなかったとき。既定 `Handler` より先 | `fandhe-backend-plugin-webrtc-proxy`・`fandhe-backend-plugin-webrtc`・`fandhe-backend-plugin-graphql`・`fandhe-backend-plugin-openapi`・`fandhe-backend-plugin-static`（この順に評価） | 拡張点 trait は dyn 互換性のため同期 API 限定であり、非同期の上流中継・クエリ実行・`spawn_blocking` を伴うファイル I/O を要するプラグインは表現できない（`dep-direction-check.sh` 該当コメント）。cfg-gated 分岐をこの関数に集約し、`None` なら次のプラグイン、最後は既定 `Handler` へ進む（`docs/design/plugin-boundary.md` 4 節）。`openapi` だけはプラグイン側に処理の関数が無く、コアの `serve_openapi`（同期）が文書を返す（本書 5 節） |
+| `finalize_response` | 非同期（しきい値以上の本文の圧縮だけ `spawn_blocking` を待つ） | 一括で送る応答に `Interceptor::map_response` を適用した後。応答を決めたのが `Interceptor`・プラグイン・`Handler` のどれかは問わない。ストリーミング応答と、`RequestGate` の拒否応答・パースエラーの応答・Upgrade の 501 と 503 では呼ばない | `fandhe-backend-plugin-cors`・`fandhe-backend-plugin-compression` | `Middleware` は応答を変えられないため、応答の書き換えが要るプラグインはここに載せる。CORS → 圧縮の順で逐次適用する（`docs/design/plugin-boundary.md` 5.9・5.10 節） |
+| `finalize_streaming_head` | 同期 | `Handler` がストリーミング応答を返し、そのヘッドに `Interceptor::map_response` を適用した後に 1 回。HTTP/1.0 と HTTP/1.1 の両方 | `fandhe-backend-plugin-cors` | CORS ヘッダの付与だけを行う。本文には触れない（`docs/design/plugin-boundary.md` 5.9.7 節） |
+| `prepare_streaming_compression` | 同期 | `finalize_streaming_head` の後、ヘッドの直列化の前に 1 回。HTTP/1.1 だけで、本文を送らない `HEAD`・204・304 でも呼ぶ（HTTP/1.0 と、先に `Content-Length: 0` で送り終える 205・置き換えた 500 では呼ばない） | `fandhe-backend-plugin-compression` | 本文をチャンク単位で圧縮するかを決め、変換器を返す。圧縮は設定の `compress_streaming`（既定は無効）を有効にした場合だけ（`docs/design/plugin-boundary.md` 5.10.6 節） |
+
+認証ゲートがプリフライトとして免除した要求では、`try_handle_upgrade` と `try_intercept` を呼ばない
+（`docs/design/plugin-boundary.md` 5.9.5a 節）。
+
+2.1 節の `Middleware`・`UpgradeHandler`・`RequestGate` と、2.2 節の `try_handle_upgrade`・`try_intercept`・
+`finalize_response`・`finalize_streaming_head`・`prepare_streaming_compression` が、同梱のプラグインの
+要求ごとの処理について「変更影響範囲を機械判定できる閉じたシーム」の全体集合である（`docs/design/extension-closure-verification.md`
+3.4 節・`docs/design/plugin-boundary.md` 3 節）。
 
 ## 3. 機械可読宣言の規約
 
@@ -130,12 +151,12 @@ graph LR
 
 | 値 | 適用クレート | 補足 |
 |---|---|---|
-| `UpgradeHandler（try_handle_upgrade）` | `fandhe-backend-plugin-websocket` | Upgrade 型シーム |
+| `UpgradeHandler（try_handle_upgrade）` | `fandhe-backend-plugin-websocket` | Upgrade 型。判定は `UpgradeHandler`、委譲の処理は `try_handle_upgrade` |
 | `パスインターセプト型（try_intercept）` | `fandhe-backend-plugin-graphql`・`fandhe-backend-plugin-webrtc`・`fandhe-backend-plugin-webrtc-proxy`・`fandhe-backend-plugin-static` | 3 trait 非該当だがシグネチャ固定シームに閉じる。宣言直後に `docs/design/extension-closure-verification.md` への参照を必須とする |
-| `Middleware` | （現状該当なし、将来用） | 新規実装時にこの語彙で宣言する |
+| `Middleware` | `fandhe-backend-plugin-tracing` | trait の実装はコアのアダプタ `TracingMiddleware` にある |
 | `RequestGate` | `fandhe-backend-plugin-hub-wiring`・`fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-csrf` | Gate 型（依存逆転型）。3 クレートの `lib.rs` が宣言済み |
-| `非該当（<理由の参照: docs/design/*.md>）` | `fandhe-backend-plugin-openapi` | ビルド時生成でランタイム拡張点を使わない。理由の実体は本書 5 節。参照先ファイルの存在を機械検査する |
-| `レスポンス後処理型（finalize_response）` | `fandhe-backend-plugin-cors` | 3 trait 非該当だがシグネチャ固定シームに閉じる（イシュー #305）。宣言直後に `docs/design/plugin-boundary.md` 5.9 節への参照を必須とする |
+| `非該当（<理由の参照: docs/design/*.md>）` | `fandhe-backend-plugin-openapi` | 文書はビルド時に生成し、プラグイン側に実行時の処理の関数が無い。配信はコアの `try_intercept` の分岐が行う。理由の実体は本書 5 節。参照先ファイルの存在を機械検査する |
+| `レスポンス後処理型（finalize_response）` | `fandhe-backend-plugin-cors`・`fandhe-backend-plugin-compression` | 3 trait 非該当だがシグネチャ固定シームに閉じる（イシュー #305・#321）。ストリーミング応答では、cors は `finalize_streaming_head`、compression は `prepare_streaming_compression` から呼ばれるが、宣言は `finalize_response` のままである。宣言直後に `docs/design/plugin-boundary.md` 5.9 節への参照を必須とする |
 
 `core` / `http` / `routes` / `axum-ref` は本宣言の対象外とする（プラグイン境界の
 宣言であるため）。これらは既存の依存方向宣言（`server → routes → http::*`、
@@ -1084,21 +1105,21 @@ RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉
 
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
-`fandhe-backend-plugin-openapi` は 3 拡張点 trait・`try_intercept` 固定シームのいずれも
-使わない。ビルド時（`gen-openapi` CLI、TASK-3.2 / #31）に `openapi.json` を静的生成し、
-実行時は生成済み JSON を配信するのみで、コアのリクエスト処理ループへ動的に割り込む
-ランタイム拡張点を要さないためである（`crates/plugin-openapi/src/lib.rs` 冒頭 doc・
+`fandhe-backend-plugin-openapi` は 3 拡張点 trait を実装せず、`try_intercept` から呼ばれる処理の関数
+（ほかのプラグインの `try_handle_*`）も持たない。コアの配信が使うのは、ビルド時（`gen-openapi` CLI、
+TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` と、利用者独自の文書を運ぶ型
+`OpenApiDoc` だけである（`crates/plugin-openapi/src/lib.rs` 冒頭 doc・
 `docs/spec/03-poc/openapi-generation/README.md`）。
 
-コアとの接続（`GET /openapi.json` の配線）は TASK-2.1（#256）で配線済み
-（`crates/core/Cargo.toml` の `openapi = ["dep:fandhe-backend-plugin-openapi"]`、
-`crates/core/src/plugin.rs` の `try_intercept` 内 cfg-gated 分岐、`Server::openapi()`
-による opt-in 登録）である。これはコンパイル時の feature 着脱であって実行時
-拡張点の契約ではない（プラグイン側は `try_handle_*` のような非同期委譲関数を
-持たず、定数 `OPENAPI_JSON` を公開するのみ。`plugin::try_intercept` 側の同期
-分岐がそれを返却するだけで完結する）。したがって「3 拡張点のいずれかに閉じるか、
-閉じない場合は理由を明記する」という REQ-13 の要求に対しては、配線後も
-「拡張点自体を使用しない（非該当）」区分を維持し、本節をその理由の実体とする。
+配信はコアの側が行う。`crates/core/src/plugin.rs` の `try_intercept` が、`openapi` feature 有効時だけ
+同じファイルの同期関数 `serve_openapi` を呼び、`Server::openapi()` または `Server::openapi_with(doc)` で
+登録した文書を、`GET` と `HEAD` の `/openapi.json`・`/openapi.yaml` に返す（TASK-2.1 / #256。メソッドとパスの
+比べ方は `docs/design/plugin-boundary.md` 5.8 節）。つまり、要求の処理では `try_intercept` を通るが、
+プラグインのクレートには拡張点やシームに対応する実装が無い。
+
+3.2 節の宣言は、プラグインのクレートがどの拡張点・シームに載る処理を持つかを表す。そのため、
+「3 拡張点のいずれかに閉じるか、閉じない場合は理由を明記する」という REQ-13 の要求に対しては
+「非該当」と宣言し、本節をその理由の実体とする。
 
 ## 4 補遺 1. 記載例（#818 / PR #843、plugin-jwt の fuzz 用独立 workspace の追加）
 
@@ -1161,6 +1182,23 @@ RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉
 3. **閉じない理由**: 直すコメントが各クレートの中にあり、拡張点やプラグインの側には置けない
 4. **正当性根拠**: `.rs` の差分はコメント行だけで、コード・公開 API・依存の方向は変わらない。
    プラグインの実装は HTTP・ルーティング層へ移していない
+
+## 4 補遺 5. 記載例（#1538、ヘッダの本数の試験とシームの説明の直し）
+
+ヘッダの本数の境界の試験と、シームの説明の直しを、プラグイン 3 件の試験・コメントと同じ PR で行った変更。
+次の 10 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1539（#1538）
+2. **E ファイルパスと閉じない理由**:
+   - `crates/http/src/request.rs`: 上限の判定とその試験は HTTP 層にある
+   - `crates/core/src/interceptor.rs`: 直すコメントがこのファイルにある。拡張点の定義だが、判定規則の B
+     （`crates/core` の `Cargo.toml`・`plugin.rs`・`server.rs`・`lib.rs`）に含まれないため E になる
+   - `site/index.md`・`templates/app/AGENTS.md`: OpenAPI の配信の説明が公開サイトの原稿と配布テンプレートにもある
+   - `crates/core/examples/ws_nfr6.rs`・`crates/core/examples/cors_demo.rs`・`crates/core/examples/compression_demo.rs`・
+     `crates/core/examples/openapi_custom_doc.rs`・`crates/core/examples/openapi_endpoints.rs`・`examples/with-cors/src/main.rs`:
+     シームと OpenAPI の配信の説明が、各サンプルのコメントにもある
+3. **正当性根拠**: `request.rs` の差分は試験だけ、`site/index.md` と `templates/app/AGENTS.md` は文書、ほかの差分はコメントだけで、処理・公開 API・
+   依存の方向は変わらない。プラグインの実装は HTTP 層やコアへ移していない
 
 ## 6. 検証コマンド
 

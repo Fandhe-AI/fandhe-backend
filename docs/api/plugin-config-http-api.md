@@ -24,7 +24,7 @@
 
 ## 2.3 plugin-openapi（`openapi`）
 
-`GET /openapi.json` / `GET /openapi.yaml` の静的サービング（明示登録時のみ）。`HEAD` も同じ status・ヘッダを本文なしで返し、利用者の `Handler`・`Router` より先に応答する。
+`GET /openapi.json` / `GET /openapi.yaml` の静的サービング（明示登録時のみ）。`HEAD` も同じ status・ヘッダを本文なしで返し、利用者の `Handler`・`Router` より先に応答する。パスは完全一致で比べ、クエリ付きの要求（`/openapi.json?v=1` など）は対象にせず、次の処理（`static` を登録していれば静的ファイル配信、その後に `Handler`）へ進む。
 
 | 項目 | 内容 |
 |------|------|
@@ -53,7 +53,7 @@
 - ハンドラや `Interceptor` が `Access-Control-Allow-Origin` を付けていれば、プラグインは同じヘッダの行を足さない。許可リスト方式でリストにあるオリジンへの応答では、既存の値が `*` かそのオリジンならそのオリジンの 1 行にまとめ、ほかの値なら出さない。それ以外の応答（`Origin` なし・リスト外・`allow_any_origin`）では既存の値を残す
 - 設定が許可したオリジンへの応答で、既存の `Access-Control-Allow-Origin` を使うとき、`Access-Control-Allow-Credentials` は設定に従う
 - 注意: 認証ゲート（`JwtGate` / `TenantGate`）は `Router` より前に評価されるため、プリフライトも既定では `401` になる。`exempt_cors_preflight()` の使い方は [feature 構成別サンプル](../guide/feature-samples.md#認証ゲートと併用するときのプリフライト)
-- 注意: ゲートの拒否応答には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
+- 注意: ゲートの拒否応答・パースエラーの応答・Upgrade の 501 と 503 には CORS ヘッダが付かない（意図した設計。`docs/design/plugin-boundary.md` 5.9.4 節）
 
 ## 2.5 plugin-compression（`compression`）
 

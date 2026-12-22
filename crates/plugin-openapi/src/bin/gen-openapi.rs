@@ -55,8 +55,8 @@ fn generate_json() -> String {
 
 /// [`ApiDoc::openapi()`] から YAML（末尾改行付き）を生成する。
 ///
-/// JSON と同一の [`ApiDoc`] を単一のスキーマ源とすることで、`GET /openapi.json` と
-/// `GET /openapi.yaml` の内容乖離を構造的に排除する（`embed.rs` の鮮度テストが両者を
+/// JSON と同一の [`ApiDoc`] を単一のスキーマ源とすることで、`/openapi.json` と
+/// `/openapi.yaml` の内容乖離を構造的に排除する（`embed.rs` の鮮度テストが両者を
 /// 個別に検証する前提）。`to_yaml()` は `utoipa/yaml` feature（serde_norway 経由）が
 /// 必要（本ファイルは `gen-cli` feature 限定でビルドされるため常に有効）。
 fn generate_yaml() -> String {

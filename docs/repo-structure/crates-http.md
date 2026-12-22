@@ -201,13 +201,13 @@
 │   ├── plugin-openapi                 # OpenAPI ドキュメント生成プラグイン（ApiDoc + utoipa::path 定義、TASK-3.1、#30。
 │   │                                   # gen-openapi CLI・openapi.json 静的埋め込み、TASK-3.2、#31。
 │   │                                   # `crates/core` の `openapi` feature 経由で配線、TASK-2.1、#256。
-│   │                                   # `Server::openapi()` 登録時のみ `GET /openapi.json` を配信。
-│   │                                   # `GET /openapi.yaml` も同一 opt-in・同一スキーマ源
+│   │                                   # `Server::openapi()` 登録時のみ `GET` / `HEAD` の `/openapi.json` を配信。
+│   │                                   # `/openapi.yaml` も同一 opt-in・同一スキーマ源
 │   │                                   # （ApiDoc）で配信（#279。YAML 変換依存は開発用
 │   │                                   # `gen-cli` feature に閉じ、サーバ経路には現れない）。
 │   │                                   # `OpenApiDoc::from_json`（構築時 JSON 検証済み）+
 │   │                                   # `Server::openapi_with(doc)` で利用者アプリ独自の
-│   │                                   # OpenAPI スキーマも `GET /openapi.json` /
-│   │                                   # `GET /openapi.yaml` として配信可能（`Server::openapi()`
+│   │                                   # OpenAPI スキーマも同じ `/openapi.json` /
+│   │                                   # `/openapi.yaml` で配信可能（YAML は `with_yaml` で渡したときだけ。`Server::openapi()`
 │   │                                   # とは後勝ちで排他、イシュー #320）
 ```

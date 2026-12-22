@@ -1068,13 +1068,30 @@ mod tests {
         );
     }
 
-    #[test]
-    fn too_many_headers() {
+    /// `Host` を含めてちょうど `total` 本のヘッダを持つ要求を組み立てる。
+    fn request_with_header_count(total: usize) -> Vec<u8> {
         let mut buf = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
-        for i in 0..=MAX_HEADER_COUNT {
+        for i in 1..total {
             buf.extend_from_slice(format!("X-{i}: v\r\n").as_bytes());
         }
         buf.extend_from_slice(b"\r\n");
+        buf
+    }
+
+    #[test]
+    fn header_count_at_limit_is_accepted() {
+        let buf = request_with_header_count(MAX_HEADER_COUNT);
+        let ParseOutcome::Complete { head, consumed } = parse_request_head(&buf).unwrap() else {
+            panic!("expected Complete");
+        };
+        assert_eq!(head.headers().count(), MAX_HEADER_COUNT);
+        assert_eq!(consumed, buf.len());
+    }
+
+    /// 上限のすぐ外側（1 本だけ多い要求）を拒否する。
+    #[test]
+    fn too_many_headers() {
+        let buf = request_with_header_count(MAX_HEADER_COUNT + 1);
         assert_eq!(parse_request_head(&buf), Err(ParseError::TooManyHeaders));
     }
 

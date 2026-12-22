@@ -1,8 +1,9 @@
 //! 圧縮プラグイン（`compression` feature）の配線サンプル（イシュー #321）。
 //!
 //! `fandhe_backend_plugin_compression` を実際に配線した最小 API を起動する。
-//! `Server::compression(config)` を登録すると、`crate::plugin::finalize_response`
-//! （非公開シーム経由）が条件充足時に応答を gzip 圧縮する
+//! `Server::compression(config)` を登録すると、非公開シームの `crate::plugin::finalize_response`
+//! が、一括で送る応答を条件充足時に gzip 圧縮する。ストリーミング応答は、`compress_streaming` を
+//! 有効にした場合だけ `prepare_streaming_compression` が扱う（本サンプルでは使わない）
 //! （`crates/plugin-compression/src/lib.rs` の crate doc を参照）。
 //!
 //! # 動作確認手順

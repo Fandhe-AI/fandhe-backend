@@ -96,11 +96,13 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 |------|---------|--------|------|
 | 1 | `Middleware::on_request` | Middleware | 登録順に全件呼び出し |
 | 2 | `RequestGate::check` | RequestGate | 登録順に評価、最初の `Reject` を優先。拒否時は以降のステップへ進まない |
-| 3 | `UpgradeHandler::matches` | UpgradeHandler | 登録順に評価。マッチしたら接続ごとプラグインへ委譲（以降のステップなし） |
-| 4 | パスインターセプト型プラグイン | （拡張点外） | WebRTC・GraphQL・OpenAPI・静的配信等。`Some(response)` なら 5 をスキップ |
-| 5 | `Handler::handle` | （既定ハンドラ） | 未登録時は 404 |
-| 6 | レスポンス後処理型プラグイン | （拡張点外） | CORS ヘッダ付与 → gzip 圧縮の順で逐次適用（4・5 双方の応答が対象） |
-| 7 | レスポンス書き込み → `Middleware::on_response_with_status` | Middleware | 登録順に全件呼び出し。既定実装が `on_response` へ委譲するため、`on_response` のみ実装した Middleware も従来どおり呼ばれる |
+| 3 | `UpgradeHandler::matches` | UpgradeHandler | 登録順に評価。マッチしたら接続ごとプラグインへ委譲（以降のステップなし。委譲先がなければ 501、停止中は 503 を返して閉じる） |
+| 4 | `Interceptor::intercept` | （本書の対象外） | 最初の `Some(response)` を採用し、5・6 をスキップ（[interceptor-api.md](./interceptor-api.md)） |
+| 5 | パスインターセプト型プラグイン | （拡張点外） | WebRTC・GraphQL・OpenAPI・静的配信等。`Some(response)` なら 6 をスキップ |
+| 6 | `Handler::handle` / `handle_streaming` | （既定ハンドラ） | 未登録時は 404 |
+| 7 | `Interceptor::map_response` | （本書の対象外） | 4〜6 のどれが決めた応答も対象。登録順に逐次適用 |
+| 8 | レスポンス後処理型プラグイン | （拡張点外） | CORS ヘッダ付与 → gzip 圧縮の順で逐次適用（4〜6 のどれが決めた応答も対象。ストリーミング応答の圧縮は HTTP/1.1 で `compress_streaming` を有効にした場合だけ） |
+| 9 | レスポンス書き込み → `Middleware::on_response_with_status` | Middleware | 登録順に全件呼び出し。既定実装が `on_response` へ委譲するため、`on_response` のみ実装した Middleware も呼ばれる |
 
 | 観点 | Middleware | UpgradeHandler | RequestGate |
 |------|-----------|----------------|-------------|
@@ -149,7 +151,8 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 ## 6. スコープ外・関連ドキュメント
 
 - **拡張点に載らないプラグイン配線は利用者実装不可**: パスインターセプト型
-  （`try_intercept`）・レスポンス後処理型（`finalize_response`）・Upgrade 委譲の
+  （`try_intercept`）・レスポンス後処理型（一括で送る応答の `finalize_response` と、
+  ストリーミング応答の `finalize_streaming_head`・`prepare_streaming_compression`）・Upgrade 委譲の
   実体（`try_handle_upgrade`）は、いずれもコアの**非公開** `plugin` モジュール内の
   シームであり、公開拡張点ではない。利用者が独自プラグインをこれらのシームへ配線する
   ことはできない（設計判断は `docs/design/plugin-boundary.md` を参照）。利用者が

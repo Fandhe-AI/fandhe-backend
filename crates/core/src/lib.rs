@@ -154,7 +154,8 @@ pub use fandhe_backend_plugin_static as plugin_static;
 /// [`server::Server::compression`] へ渡す [`CompressionConfig`]（および付随型）を、
 /// `fandhe-backend-plugin-compression` への直接依存なしに構築できるようにする薄い
 /// 再エクスポート（`plugin_static` と同じ whole-crate パターン）。圧縮適用本体は
-/// コア内部の `crate::plugin::finalize_response` シームから呼ばれる実装詳細で、
+/// コア内部の `crate::plugin::finalize_response`（ストリーミング応答では
+/// `crate::plugin::prepare_streaming_compression`）シームから呼ばれる実装詳細で、
 /// 本モジュール経由での利用は想定しない。
 ///
 /// [`CompressionConfig`]: fandhe_backend_plugin_compression::CompressionConfig
@@ -230,8 +231,8 @@ pub use fandhe_backend_plugin_graphql as plugin_graphql;
 /// [`server::Server::cors`] へ渡す [`CorsConfig`]（および付随型）を、
 /// `fandhe-backend-plugin-cors` への直接依存なしに構築できるようにする薄い再エクスポート
 /// （`plugin_static` と同じ whole-crate パターン）。ヘッダ付与本体はコア内部の
-/// `crate::plugin::finalize_response` シームから呼ばれる実装詳細で、本モジュール経由での
-/// 利用は想定しない。プリフライト用 `preflight_response` は利用者が
+/// `crate::plugin::finalize_response`（ストリーミング応答では `crate::plugin::finalize_streaming_head`）
+/// シームから呼ばれる実装詳細で、本モジュール経由での利用は想定しない。プリフライト用 `preflight_response` は利用者が
 /// `Router::options_fallback` へ直接配線する（`plugin-cors` crate doc 参照）。
 ///
 /// [`CorsConfig`]: fandhe_backend_plugin_cors::CorsConfig

@@ -9,11 +9,12 @@
 │   │                                    # （tracing-appender の non_blocking writer）を提供。記録は
 │   │                                    # method・path・status・elapsed_ms の 1 イベント。`crates/core` の
 │   │                                    # `tracing` feature 経由で `Middleware` 拡張点配線、Middleware 型
-│   │                                    # プラグイン境界パターンの第 1 号、`docs/design/plugin-boundary.md` 5.6 節）
+│   │                                    # プラグイン境界パターンの第 1 号、`docs/design/plugin-boundary.md` 5.7 節）
 │   ├── plugin-cors                    # CORS プラグイン（イシュー #305。`Middleware::on_response` が
 │   │                                    # レスポンスへの参照を持たない観測専用契約のため使えず、
 │   │                                    # 「レスポンス後処理型」という新パターン（`crate::plugin::
-│   │                                    # finalize_response`、固定シグネチャの非公開シーム）で配線。
+│   │                                    # finalize_response`、固定シグネチャの非公開シーム。
+│   │                                    # ストリーミング応答は `finalize_streaming_head`）で配線。
 │   │                                    # プリフライトは利用者が `preflight_response` を
 │   │                                    # `Router::options_fallback`（#304）へ直接配線する 2 層構成。
 │   │                                    # `crates/core` の `cors` feature 経由で `Server::cors(config)`
@@ -21,7 +22,8 @@
 │   │                                    # `docs/design/plugin-boundary.md` の該当節を参照）
 │   ├── plugin-compression             # レスポンス圧縮プラグイン（イシュー #321。`plugin-cors` が
 │   │                                    # 確立した「レスポンス後処理型」シームの第 2 インスタンス、
-│   │                                    # `finalize_response` で CORS の後に逐次適用）。gzip のみ実装
+│   │                                    # `finalize_response` で CORS の後に逐次適用。ストリーミング応答は
+│   │                                    # `prepare_streaming_compression`、既定は無効）。gzip のみ実装
 │   │                                    # （br はスコープ外）、外部依存は `flate2`（`rust_backend`、
 │   │                                    # 純 Rust の miniz_oxide 実装に固定）のみ。ステータス・
 │   │                                    # `Content-Type`・body サイズ・`Accept-Encoding` を判定基準に
