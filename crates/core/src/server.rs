@@ -2078,6 +2078,7 @@ impl RebindHandle {
     /// ```
     pub async fn rebind(&self, addr: impl ToSocketAddrs) -> io::Result<SocketAddr> {
         self.ensure_started()?;
+        // per-core は IO とタイマが進まない `Handle::block_on` で呼ぶ。それらに頼る待ちを足さない。
         let listener = bind_listener(addr, self.backlog).await?;
         let local_addr = listener.local_addr()?;
         let (reply_tx, reply_rx) = oneshot::channel();

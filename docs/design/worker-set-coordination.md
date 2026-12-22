@@ -173,7 +173,7 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 - ワーカは専用 OS スレッド上の `LocalRuntime`（`current_thread`）。ADR-3 4 章に従う。スパイクの計測（`benches/adr3-extra.sh`）は `--worker-rt` 指定なしの `current_thread` を使っていた。
 - 受け渡しはワーカごとの有界 `mpsc`（容量は `permit_total` + 制御用の余裕）。キュー内の接続は permit を 1 つ持つので接続の `try_send` は `Full` にならない。
   最も active が少ないワーカへ送り（同数は巡回）、渡せなければ他のワーカを試し、全滅なら接続を drop する（permit と fd が戻る）。
-- 起動は全ワーカの準備完了まで待つ。途中で 1 本でも失敗したら、起動済みのワーカを止めて join してから `Err` を返す（後始末は `MultiWorker::start` の 1 か所）。
+- 起動は全ワーカの準備完了まで待つ。途中で 1 本でも失敗したら（準備の報告前の panic を含む）、起動済みのワーカを止めて join してから `Err` を返す（後始末は `MultiWorker::start` の 1 か所）。
 - 完了待ち（`Drain`）・強制クローズ（`ForceClose`）・停止は、接続と同じチャネルに FIFO で流す。前の 2 つは対象の世代を引数に持ち、`None` は全世代を指す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層だけで評価する（`drain_generation` は応答待ちを打ち切らない。12 章）。
 - `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
 - `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。

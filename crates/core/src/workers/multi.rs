@@ -174,7 +174,7 @@ impl MultiWorker {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<()>>();
         for id in 0..count {
             #[cfg(test)]
-            tests::inject_start_fault(id, &ready_tx)?;
+            let panic_before_ready = tests::inject_start_fault(id, &ready_tx)?;
             let (tx, rx) = mpsc::channel(capacity);
             let (done_tx, done_rx) = oneshot::channel();
             let ready = ready_tx.clone();
@@ -182,7 +182,9 @@ impl MultiWorker {
             let thread = std::thread::Builder::new()
                 .name(format!("fandhe-per-core-w{id}"))
                 .spawn(move || {
-                    run_worker(id, rx, max_blocking_threads, &ready, done_tx, board);
+                    #[cfg(test)]
+                    assert!(!panic_before_ready, "試験用の故障注入");
+                    run_worker(id, rx, max_blocking_threads, ready, done_tx, board);
                 })?;
             self.workers.push(WorkerHandle {
                 tx,
@@ -428,7 +430,7 @@ fn run_worker(
     id: usize,
     rx: mpsc::Receiver<Cmd>,
     max_blocking_threads: usize,
-    ready: &std::sync::mpsc::Sender<io::Result<()>>,
+    ready: std::sync::mpsc::Sender<io::Result<()>>,
     done: oneshot::Sender<()>,
     board: Arc<StatsBoard>,
 ) {
@@ -444,6 +446,8 @@ fn run_worker(
         }
     };
     let _ = ready.send(Ok(()));
+    // 送信口を持ち続けると、報告の前に panic したワーカがいるとき `start` の受信が終わらない。
+    drop(ready);
     // panic で巻き戻っても heartbeat を無効にする（停止後の遅延が増え続けて見えるのを防ぐ）。
     let _clear = ClearBeat(Arc::clone(&board), id);
     board.beat(id, Duration::ZERO);
@@ -644,6 +648,8 @@ mod tests {
         Spawn(usize),
         /// スレッドは動いたが、準備の失敗を報告する。
         Ready(usize),
+        /// 準備を報告する前に、スレッドが panic する。
+        PanicBeforeReady(usize),
     }
 
     thread_local! {
@@ -651,36 +657,45 @@ mod tests {
         static START_FAULT: Cell<Option<StartFault>> = const { Cell::new(None) };
     }
 
+    /// 戻り値が `true` なら、起動するスレッドを準備の報告前に panic させる。
     pub(super) fn inject_start_fault(
         id: usize,
         ready: &std::sync::mpsc::Sender<io::Result<()>>,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let fault = || io::Error::other("試験用の起動失敗");
         match START_FAULT.get() {
             Some(StartFault::Spawn(n)) if n == id => return Err(fault()),
             Some(StartFault::Ready(n)) if n == id => ready.send(Err(fault())).unwrap(),
+            Some(StartFault::PanicBeforeReady(n)) if n == id => return Ok(true),
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
 
     /// 起動の途中で失敗したら、`start` は起動済みのワーカを止めて join してから `Err` を返す。
     #[test]
     fn failed_start_stops_already_started_workers() {
-        for fault in [StartFault::Spawn(2), StartFault::Ready(1)] {
+        let injected = "試験用の起動失敗";
+        let died = "ワーカスレッドが起動中に終了しました";
+        for (fault, want) in [
+            (StartFault::Spawn(2), injected),
+            (StartFault::Ready(1), injected),
+            (StartFault::PanicBeforeReady(1), died),
+        ] {
             let stats = StatsBoard::new(3);
-            START_FAULT.set(Some(fault));
-            let result = MultiWorker::start(
-                3,
-                16,
-                2,
-                Arc::clone(&stats),
-                no_diagnostics(),
-                Duration::from_secs(10),
-            );
-            START_FAULT.set(None);
-            let err = result.err().expect("起動の失敗は Err");
-            assert_eq!(err.to_string(), "試験用の起動失敗");
+            let board = Arc::clone(&stats);
+            let (tx, rx) = std::sync::mpsc::channel();
+            // `start` が戻らない不具合を、試験の停止ではなく失敗にするため、別スレッドで呼ぶ。
+            std::thread::spawn(move || {
+                START_FAULT.set(Some(fault));
+                let threshold = Duration::from_secs(10);
+                let result = MultiWorker::start(3, 16, 2, board, no_diagnostics(), threshold);
+                let _ = tx.send(result.err().map(|err| err.to_string()));
+            });
+            let err = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("start は有界時間で戻る");
+            assert_eq!(err.as_deref(), Some(want));
             // ワーカスレッドは終了まで `stats` を持つ。待たずに 1 なら、全員が終わっている。
             assert_eq!(Arc::strong_count(&stats), 1);
         }
@@ -798,6 +813,7 @@ mod tests {
 
             MultiWorker::force_close_generation(&mut old).await;
             MultiWorker::drain_generation(&mut old).await;
+            assert_eq!(limit.available_permits(), 1, "旧世代の permit だけが戻る");
             assert!(!new_client.is_finished(), "新世代の完了を待っている");
             assert!(
                 old_client.await.unwrap().is_empty(),
