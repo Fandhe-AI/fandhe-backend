@@ -73,7 +73,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 use fandhe_backend_http::body::{BodyError, BodyLength, body_length_with_limit};
 use fandhe_backend_http::buffer::RecvBuffer;
-use fandhe_backend_http::chunked::{ChunkedError, encode_chunk, encode_terminator};
+use fandhe_backend_http::chunked::ChunkedError;
 use fandhe_backend_http::connection::{
     CONTINUE_RESPONSE, Request, RequestError, expects_continue, read_request_body,
     read_request_head, should_keep_alive, wait_for_request_start,
@@ -3484,6 +3484,8 @@ where
     // 終端チャンクを書くと、次の応答の先頭と誤読される。判定は `map_response` を適用した後のステータスで行う
     // （204・304 のヘッドが `Transfer-Encoding` を出さないのと対。`HEAD` のヘッドは `GET` と同じ）。
     if !omits_body(head, final_status) {
+        // チャンクに枠を付けるバッファ。1 つの応答の間、使い回す。
+        let mut chunk_buf = SendBuffer::new();
         loop {
             let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
             let data = match outcome {
@@ -3501,22 +3503,21 @@ where
             if data.is_empty() {
                 continue;
             }
-            let mut framed = Vec::new();
             let wire = if chunked {
-                framed.reserve(data.len() + 16);
-                encode_chunk(&data, &mut framed);
-                &framed
+                chunk_buf.frame_chunk(&data)
             } else {
                 &data
             };
             out.write(wire).await.ok()?;
+            // 次のチャンクを待つ間、大きな容量を抱えない。
+            chunk_buf.release_if_oversized();
         }
         if chunked {
             // 圧縮の残り（gzip trailer を含む。無圧縮なら空で、何も書かない）を、終端と一緒に送る。
-            let mut tail = Vec::new();
-            encode_chunk(&body_encoder.finish()?, &mut tail);
-            encode_terminator(&mut tail);
-            out.write(&tail).await.ok()?;
+            let residual = body_encoder.finish()?;
+            out.write(chunk_buf.frame_last_chunk(&residual))
+                .await
+                .ok()?;
         } else if out.expired() {
             // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
             return None;
