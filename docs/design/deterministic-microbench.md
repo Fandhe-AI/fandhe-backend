@@ -107,7 +107,9 @@ fail-closed な前提条件チェック）。追加依存を増やさない。
   正負混在の net 差分のため使用しない）
 - **決定性の自己検証**: 1 回のウォームアップ後に各シナリオを 10 回実行し、全反復で
   計数が一致しなければベンチ自体が非 0 終了する（fail-closed の前提条件チェック。
-  measure_scenario 関数）
+  measure_scenario 関数）。`main` から直接測るので、ほかのスレッドの確保は混ざらない。
+  `cargo test` で動く計数の試験は、1 ファイルに試験を 1 個だけ置いても libtest の本体の
+  スレッドの確保が混ざり得るため、くり返し測った最小値を使う（`crates/http/tests/common/mod.rs`）
 - **比較方法**: ベースライン固定 + しきい値ゼロのラチェット方式
   （`scripts/unsafe-triage.sh` と同型）。コミット済み `benches/microbench/baseline.json`
   （シナリオ別 alloc 回数・バイト数 + メタデータとして rustc バージョン）と厳密比較し、

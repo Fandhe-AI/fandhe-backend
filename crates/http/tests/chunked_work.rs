@@ -1,7 +1,8 @@
 //! チャンク数の上限を本文の上限に合わせて明示的に上げても、本文の上限 1 バイトあたりの
 //! 確保の回数が増えないことを固定する（`docs/design/chunked-limits.md`）。
 //!
-//! `#[global_allocator]` はプロセス全体で共有されるため、このファイルにはテストを 1 つだけ置く。
+//! 確保の計数はプロセス全体で共有されるため、このファイルにはテストを 1 つだけ置く。試験の実行基盤の
+//! 本体のスレッドの確保（数回・約 1 KB）は混ざり得るが、チャンク数で割って比べるので判定に響かない。
 
 use fandhe_backend_http::chunked::{ChunkedDecoder, DecodeOutcome, MAX_CHUNK_LINE_BYTES};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};

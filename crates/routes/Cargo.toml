@@ -35,8 +35,8 @@ rustc-hash = "2"
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
 
-# dev-only（イシュー #1428）: `tests/alloc_param_miss.rs` が一致しないパラメータ付き
-# ルートの照合で確保が起きないことを数えるためだけに使う。normal 依存グラフには現れず
+# dev-only: `tests/common/mod.rs` が、照合で余分な確保が起きないこと（`tests/alloc_*.rs`）を
+# 数えるためだけに使う。normal 依存グラフには現れず
 # （`cargo tree -p fandhe-backend-routes -e normal` で確認）、本クレートに `unsafe` は
 # 持ち込まない（`crates/http` の同名 dev-dependency と同じ扱い）。
 stats_alloc = "0.1.10"

@@ -39,7 +39,7 @@ use std::task::{Context, Poll, Waker};
 
 /// カウンティング `#[global_allocator]`。`GlobalAlloc` トレイト実装は
 /// `stats_alloc`（dev 相当の計測専用依存）内に閉じ、本クレートは
-/// `#![forbid(unsafe_code)]` を維持できる（`crates/http/tests/alloc_count.rs` と
+/// `#![forbid(unsafe_code)]` を維持できる（`crates/http/tests/common/mod.rs` と
 /// 同一パターン）。
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
@@ -218,8 +218,8 @@ fn measure<F: FnOnce()>(f: F) -> AllocStats {
 /// 意味するため、`Err` で理由を返し呼び出し元が非 0 終了する（fail-closed）。
 fn measure_scenario(router: &Router, scenario: &Scenario) -> Result<AllocStats, String> {
     // ウォームアップ: 初回のみ発生しうる遅延初期化コスト（アロケータ内部の
-    // スレッドローカルキャッシュ構築等）を計測対象から除外する
-    // （`crates/http/tests/alloc_count.rs` と同じ理由）。
+    // スレッドローカルキャッシュ構築等）を計測対象から除外する。`main` から直接測り、
+    // ほかのスレッドが無いので、以降の反復は完全に一致する。
     run_once(router, &scenario.request);
 
     let mut results = Vec::with_capacity(REPEAT);
@@ -520,8 +520,7 @@ mod tests {
     /// AGENTS.md「アサーション網羅性規約」対応）。alloc 回数の検証はここに含めない — `cargo test` はテストを
     /// 並列スレッド実行するため、プロセス全体で共有される
     /// `#[global_allocator]` カウンタへ他テストの alloc が混入し計数が
-    /// フレーキーになる（`crates/http/tests/alloc_count.rs` が「本ファイル
-    /// 1 個 = 1 テストに限定する」とする理由と同じ）。alloc 回数・決定性の
+    /// フレーキーになる（`crates/http/tests/common/mod.rs` 参照）。alloc 回数・決定性の
     /// 検証は本バイナリの通常実行（`cargo run --release` 相当、単一プロセス・
     /// 単一スレッドの `main` が担う）に委ねる。
     #[test]

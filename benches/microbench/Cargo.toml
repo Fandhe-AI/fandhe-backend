@@ -61,6 +61,6 @@ serde_json = "1"
 
 # カウンティング `#[global_allocator]`。`GlobalAlloc` トレイト実装は本クレート外の
 # 依存内に閉じるため、`#![forbid(unsafe_code)]`（src/main.rs）を緩める必要がない
-# （`crates/http/tests/alloc_count.rs` と同一パターン、PR #602 レビュー指摘 P0 対応
-# を踏襲。自前の `unsafe impl GlobalAlloc` は書かない）。
+# （`crates/http/tests/common/mod.rs` と同一パターン。自前の `unsafe impl GlobalAlloc` は
+# 書かない）。
 stats_alloc = "0.1.10"
