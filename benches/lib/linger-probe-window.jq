@@ -7,7 +7,7 @@
 #   drain は窓の前の TIME_WAIT の待ちが終わらなかったときの理由。空なら待ちは終わった。
 #   abort は計測が途中で止まった（oha の失敗・シグナルなど）ときの理由。空なら止まっていない。
 #   meta は計測の付帯情報 {started_at, drain_wait, warmup} で、そのまま記録する（有効判定には使わない）。
-#   drain_wait は TIME_WAIT の待ちの終わり方 {how(count|fixed|timeout), waited_secs, time_wait_left, threshold}、
+#   drain_wait は TIME_WAIT の待ちの終わり方 {how(count|fixed|fixed_failed|timeout), waited_secs, time_wait_left, threshold}、
 #   warmup はウォームアップの {requests, errors}。測っていなければ null）
 # 出力: {cell, pair, arm, valid, reason, rps, p50_ms, p99_ms, load_before, load_after, started_at, drain_wait, warmup}
 #
