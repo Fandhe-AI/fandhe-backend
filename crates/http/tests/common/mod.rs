@@ -3,7 +3,7 @@
 //! `stats_alloc` の計数はプロセス全体で共有される。標準の実行基盤（libtest）は、試験を別スレッドで
 //! 動かしている間に本体のスレッドでも確保するので、計数に混ざる。ここでは `main` のスレッドから
 //! 直接測る。標準ライブラリは自分ではスレッドを起こさず、OS が作るスレッドは Rust の
-//! アロケータを通らないので、数えるのは測る処理の確保だけになり、1 回測った値を厳密に比べられる。
+//! アロケータを通らないので、数えるのは測る処理の確保だけになり、値を厳密に比べられる。
 //!
 //! `crates/http` と `crates/routes` の `tests/common/mod.rs` は同じ内容にする。変更するときは両方を揃える。
 
@@ -15,15 +15,36 @@ use std::alloc::System;
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
-/// `f` を 1 回実行し、その間の確保の（回数, バイト数）を返す。回数は `realloc` を含む。
-pub fn measure(f: impl FnOnce()) -> (usize, usize) {
-    let region = Region::new(ALLOCATOR);
-    f();
-    let change = region.change();
-    (
-        change.allocations + change.reallocations,
-        change.bytes_allocated,
-    )
+/// 同じ処理を続けて測る回数。これより長い周期で起きる確保は見えないことがある。
+const ROUNDS: usize = 10;
+
+/// `f` を [`ROUNDS`] 回測り、1 回あたりの確保の（回数, バイト数）を返す。回数は `realloc` を含む。
+///
+/// 初回だけの確保や、何回かに 1 回の確保を見落とさないよう、1 回目を含むすべての回が同じ値で
+/// なければ panic にする。戻り値を期待値と比べれば、すべての回を比べたことになる。
+pub fn measure(mut f: impl FnMut()) -> (usize, usize) {
+    let mut rounds = [(0, 0); ROUNDS];
+    for round in &mut rounds {
+        let region = Region::new(ALLOCATOR);
+        f();
+        let change = region.change();
+        *round = (
+            change.allocations + change.reallocations,
+            change.bytes_allocated,
+        );
+    }
+    assert!(
+        rounds.iter().all(|round| *round == rounds[0]),
+        "確保が回によって違う: {rounds:?}"
+    );
+    rounds[0]
+}
+
+/// `harness = false` が外れると、libtest は `main` を呼ばず、試験が 0 件のまま成功する。そのときだけ
+/// 実行されて失敗する。
+#[test]
+fn requires_harness_false() {
+    panic!("Cargo.toml の [[test]] に harness = false が必要");
 }
 
 /// 試験 `name` を 1 個だけ持つ実行ファイルの `main`。失敗は panic（非 0 の終了コード）で伝える。
@@ -32,7 +53,7 @@ pub fn measure(f: impl FnOnce()) -> (usize, usize) {
 /// 応える。対応しない引数は、試験を飛ばしたまま成功しないように panic にする。
 pub fn run(name: &str, test: fn()) {
     let (mut list, mut exact, mut ignored) = (false, false, false);
-    let mut filters = Vec::new();
+    let (mut filters, mut skips) = (Vec::new(), Vec::new());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let (key, value) = match arg.split_once('=') {
@@ -43,11 +64,17 @@ pub fn run(name: &str, test: fn()) {
             ("--list", None) => list = true,
             ("--exact", None) => exact = true,
             ("--ignored", None) => ignored = true,
-            // 出力を取り込まず、除外する試験も無いので、指定されても動作は変わらない。
+            ("--skip", value) => skips.push(value.or_else(|| args.next()).expect("--skip の値")),
+            // 出力の取り込みと除外する試験が無く、出力の形も 1 つなので、以下は動作を変えない。
             ("--nocapture" | "--no-capture" | "--show-output" | "--include-ignored", None) => {}
-            ("--format", value) => {
-                let value = value.or_else(|| args.next());
-                assert_eq!(value.as_deref(), Some("terse"), "未対応の --format");
+            ("-q" | "--quiet", None) => {}
+            ("--color" | "--format", value) => {
+                let value = value.or_else(|| args.next()).unwrap_or_default();
+                let known: &[&str] = match key {
+                    "--color" => &["auto", "always", "never"],
+                    _ => &["pretty", "terse"],
+                };
+                assert!(known.contains(&value.as_str()), "未対応の {key}: {value}");
             }
             // 試験は 1 個なので、並列の数は値だけ確かめる。
             ("--test-threads", value) => {
@@ -60,7 +87,8 @@ pub fn run(name: &str, test: fn()) {
     }
     let matches = |f: &String| if exact { name == f } else { name.contains(f) };
     // 除外（`#[ignore]` 相当）の試験は無いので、`--ignored` には何も該当しない。
-    if ignored || !(filters.is_empty() || filters.iter().any(matches)) {
+    let selected = filters.is_empty() || filters.iter().any(matches);
+    if ignored || !selected || skips.iter().any(matches) {
         return;
     }
     if list {
