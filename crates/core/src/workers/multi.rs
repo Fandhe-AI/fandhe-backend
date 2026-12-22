@@ -12,9 +12,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -22,15 +21,13 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::runtime::{Builder, LocalOptions};
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Interval, MissedTickBehavior};
 
-use super::{WorkerFailure, WorkerSet};
+use super::{Conn, WorkerFailure, WorkerSet};
 use crate::diagnostics::{DiagnosticEvent, Diagnostics};
 use crate::per_core::stats::{BUSY_WINDOW, SAMPLE_INTERVAL, StatsBoard};
-use crate::plugin::UpgradeCancel;
-use crate::server::{Server, handle_connection_with_permit};
 
 /// 制御コマンド用の余裕。接続は permit 1 つにつき 1 件までしか滞留しないため、容量を
 /// `permit_total + この値` にすれば接続の `try_send` は `Full` にならない。
@@ -56,12 +53,8 @@ impl Drop for ActiveGuard {
 }
 
 struct ConnJob {
-    server: Arc<Server>,
     stream: std::net::TcpStream,
-    peer_addr: SocketAddr,
-    permit: OwnedSemaphorePermit,
-    shutdown_flag: Arc<AtomicBool>,
-    cancel: UpgradeCancel,
+    conn: Conn,
     generation: u64,
     guard: Option<ActiveGuard>,
 }
@@ -69,24 +62,21 @@ struct ConnJob {
 /// ワーカへのコマンド。接続と同じチャネルに流し、接続と世代操作の順序を保つ。
 enum Cmd {
     Conn(ConnJob),
-    Drain {
-        generation: u64,
-        ack: oneshot::Sender<()>,
-    },
-    ForceCloseGeneration {
-        generation: u64,
-        ack: oneshot::Sender<()>,
-    },
+    /// 対象の接続がすべて終わったら応答する。
+    Drain(Waiter),
+    /// 対象の接続を強制 abort し、回収してから応答する。
+    ForceClose(Waiter),
     /// 試験用の故障注入。ワーカのループを panic させる。
     #[cfg(test)]
     InjectPanic,
-    JoinAll {
-        ack: oneshot::Sender<()>,
-    },
-    ForceClose {
-        ack: oneshot::Sender<()>,
-    },
     Stop,
+}
+
+/// コマンドの対象と応答先。
+struct Waiter {
+    /// 対象の世代。`None` は全世代。
+    generation: Option<u64>,
+    ack: oneshot::Sender<()>,
 }
 
 struct WorkerHandle {
@@ -148,65 +138,68 @@ impl MultiWorker {
         loop_lag_threshold: Duration,
     ) -> io::Result<Self> {
         let capacity = usize::try_from(permit_total)
-            .map_err(|_| {
-                io::Error::other("max_connections がこの環境のチャネル容量に収まりません")
-            })?
-            .checked_add(CONTROL_MARGIN)
+            .ok()
+            .and_then(|permits| permits.checked_add(CONTROL_MARGIN))
             .filter(|c| *c <= tokio::sync::Semaphore::MAX_PERMITS)
             .ok_or_else(|| {
                 io::Error::other("max_connections がこの環境のチャネル容量に収まりません")
             })?;
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<()>>();
         let mut this = Self {
             workers: Vec::with_capacity(count),
             generation: 0,
             cursor: 0,
             failed: None,
             failure_reported: false,
-            stats: Arc::clone(&stats),
+            stats,
             diagnostics,
             loop_lag_threshold,
             lag_tick: None,
             lagging: vec![false; count],
         };
+        if let Err(err) = this.spawn_workers(count, capacity, max_blocking_threads) {
+            this.abort_start();
+            return Err(err);
+        }
+        Ok(this)
+    }
+
+    /// `count` 本のスレッドを起動し、全員の準備完了を待つ。起動できたものは `self.workers` に入る。
+    /// 途中で失敗しても止めない（後始末は `start` が `abort_start` で行う）。
+    fn spawn_workers(
+        &mut self,
+        count: usize,
+        capacity: usize,
+        max_blocking_threads: usize,
+    ) -> io::Result<()> {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<io::Result<()>>();
         for id in 0..count {
+            #[cfg(test)]
+            let panic_before_ready = tests::inject_start_fault(id, &ready_tx)?;
             let (tx, rx) = mpsc::channel(capacity);
             let (done_tx, done_rx) = oneshot::channel();
             let ready = ready_tx.clone();
-            let board = Arc::clone(&stats);
-            let spawned = std::thread::Builder::new()
+            let board = Arc::clone(&self.stats);
+            let thread = std::thread::Builder::new()
                 .name(format!("fandhe-per-core-w{id}"))
                 .spawn(move || {
-                    run_worker(id, rx, max_blocking_threads, &ready, done_tx, board);
-                });
-            match spawned {
-                Ok(thread) => this.workers.push(WorkerHandle {
-                    tx,
-                    active: Arc::clone(&stats.cell(id).connections),
-                    done: Some(done_rx),
-                    thread: Some(thread),
-                }),
-                Err(err) => {
-                    this.abort_start();
-                    return Err(err);
-                }
-            }
+                    #[cfg(test)]
+                    assert!(!panic_before_ready, "試験用の故障注入");
+                    run_worker(id, rx, max_blocking_threads, ready, done_tx, board);
+                })?;
+            self.workers.push(WorkerHandle {
+                tx,
+                active: Arc::clone(&self.stats.cell(id).connections),
+                done: Some(done_rx),
+                thread: Some(thread),
+            });
         }
         drop(ready_tx);
         for _ in 0..count {
-            match ready_rx.recv() {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    this.abort_start();
-                    return Err(err);
-                }
-                Err(_) => {
-                    this.abort_start();
-                    return Err(io::Error::other("ワーカスレッドが起動中に終了しました"));
-                }
-            }
+            ready_rx
+                .recv()
+                .map_err(|_| io::Error::other("ワーカスレッドが起動中に終了しました"))??;
         }
-        Ok(this)
+        Ok(())
     }
 
     /// 起動途中の失敗時に、起動済みのワーカを止めて join する。
@@ -277,13 +270,17 @@ impl Drop for MultiWorker {
     }
 }
 
-/// 全 `senders` へコマンドを送り、全員の応答を待つ。ワーカが消えて応答が来ない場合は
-/// 「完了」として扱う（ハングさせない）。
-async fn request_all(senders: Vec<mpsc::Sender<Cmd>>, make: impl Fn(oneshot::Sender<()>) -> Cmd) {
+/// 全 `senders` へ `generation`（`None` は全世代）宛てのコマンドを送り、全員の応答を待つ。
+/// ワーカが消えて応答が来ない場合は「完了」として扱う（ハングさせない）。
+async fn request_all(
+    senders: &[mpsc::Sender<Cmd>],
+    generation: Option<u64>,
+    make: fn(Waiter) -> Cmd,
+) {
     let mut acks = Vec::with_capacity(senders.len());
-    for tx in &senders {
+    for tx in senders {
         let (ack, rx) = oneshot::channel();
-        if tx.send(make(ack)).await.is_ok() {
+        if tx.send(make(Waiter { generation, ack })).await.is_ok() {
             acks.push(rx);
         }
     }
@@ -292,20 +289,22 @@ async fn request_all(senders: Vec<mpsc::Sender<Cmd>>, make: impl Fn(oneshot::Sen
     }
 }
 
+/// [`request_all`] を `WORKER_STOP_WAIT` で打ち切る（送信と応答待ちで共通の期限）。応答しない
+/// ワーカがいても有界時間で戻すため（`run_until` は grace + ε で戻る）。
+async fn request_all_bounded(
+    senders: &[mpsc::Sender<Cmd>],
+    generation: Option<u64>,
+    make: fn(Waiter) -> Cmd,
+) {
+    let _ = tokio::time::timeout(WORKER_STOP_WAIT, request_all(senders, generation, make)).await;
+}
+
 impl WorkerSet for MultiWorker {
     const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool = true;
 
     type Generation = MultiGeneration;
 
-    fn spawn(
-        &mut self,
-        server: &Arc<Server>,
-        stream: TcpStream,
-        peer_addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
-        shutdown_flag: &Arc<AtomicBool>,
-        cancel: UpgradeCancel,
-    ) {
+    fn spawn(&mut self, stream: TcpStream, conn: Conn) {
         // reactor の登録を外して他スレッドのランタイムへ渡す。失敗したら接続ごと drop する。
         let Ok(stream) = stream.into_std() else {
             return;
@@ -315,12 +314,8 @@ impl WorkerSet for MultiWorker {
         self.cursor = (start + 1) % n;
         let first = pick_least_conn(n, start, |i| self.workers[i].active.load(Ordering::Relaxed));
         let mut cmd = Cmd::Conn(ConnJob {
-            server: Arc::clone(server),
             stream,
-            peer_addr,
-            permit,
-            shutdown_flag: Arc::clone(shutdown_flag),
-            cancel,
+            conn,
             generation: self.generation,
             guard: None,
         });
@@ -389,48 +384,23 @@ impl WorkerSet for MultiWorker {
     }
 
     async fn join_all(&mut self) {
-        // 正常終了側の応答待ちも期限で打ち切る。ワーカが止まっていても run_until が戻る（grace + ε）。
+        // 正常終了側の応答待ちも期限で打ち切る。
         // 期限切れでも呼び出し側は force_close を呼ばず、続く `stop` でワーカごと止める。
-        let _ = tokio::time::timeout(
-            WORKER_STOP_WAIT,
-            request_all(self.senders(), |ack| Cmd::JoinAll { ack }),
-        )
-        .await;
+        request_all_bounded(&self.senders(), None, Cmd::Drain).await;
     }
 
     async fn force_close(&mut self) {
-        // grace 超過後の強制停止。応答しないワーカがいても有界時間で戻す（送信と応答待ちで共通の期限）。
-        let _ = tokio::time::timeout(
-            WORKER_STOP_WAIT,
-            request_all(self.senders(), |ack| Cmd::ForceClose { ack }),
-        )
-        .await;
+        request_all_bounded(&self.senders(), None, Cmd::ForceClose).await;
     }
 
     async fn drain_generation(generation: &mut Self::Generation) {
-        let id = generation.id;
         // 期限は呼び出し側の `within_grace`（世代ごとに 1 点）だけで評価する。ここで打ち切ると
         // 未完了でも「完了」と見なされ、超過時の強制クローズと通知が走らない。
-        request_all(generation.senders.clone(), |ack| Cmd::Drain {
-            generation: id,
-            ack,
-        })
-        .await;
+        request_all(&generation.senders, Some(generation.id), Cmd::Drain).await;
     }
 
     async fn force_close_generation(generation: &mut Self::Generation) {
-        let id = generation.id;
-        // force_close と同じく、送信と応答待ちを共通の期限で打ち切る。
-        let _ = tokio::time::timeout(
-            WORKER_STOP_WAIT,
-            request_all(generation.senders.clone(), |ack| {
-                Cmd::ForceCloseGeneration {
-                    generation: id,
-                    ack,
-                }
-            }),
-        )
-        .await;
+        request_all_bounded(&generation.senders, Some(generation.id), Cmd::ForceClose).await;
     }
 
     async fn stop(&mut self) {
@@ -460,7 +430,7 @@ fn run_worker(
     id: usize,
     rx: mpsc::Receiver<Cmd>,
     max_blocking_threads: usize,
-    ready: &std::sync::mpsc::Sender<io::Result<()>>,
+    ready: std::sync::mpsc::Sender<io::Result<()>>,
     done: oneshot::Sender<()>,
     board: Arc<StatsBoard>,
 ) {
@@ -476,6 +446,8 @@ fn run_worker(
         }
     };
     let _ = ready.send(Ok(()));
+    // 送信口を持ち続けると、報告の前に panic したワーカがいるとき `start` の受信が終わらない。
+    drop(ready);
     // panic で巻き戻っても heartbeat を無効にする（停止後の遅延が増え続けて見えるのを防ぐ）。
     let _clear = ClearBeat(Arc::clone(&board), id);
     board.beat(id, Duration::ZERO);
@@ -527,12 +499,6 @@ struct WorkerState {
     newest: u64,
 }
 
-struct Waiter {
-    /// `None` は全世代。
-    generation: Option<u64>,
-    ack: oneshot::Sender<()>,
-}
-
 impl WorkerState {
     /// 完了済みタスクを回収し、待ちが満たされた応答を返す。waker は未完了の `JoinSet` に登録される。
     fn poll_progress(&mut self, cx: &mut Context<'_>) {
@@ -564,39 +530,28 @@ impl WorkerState {
 
     fn handle_conn(&mut self, job: ConnJob) {
         let ConnJob {
-            server,
             stream,
-            peer_addr,
-            permit,
-            shutdown_flag,
-            cancel,
+            conn,
             generation,
             guard,
         } = job;
         // WebSocket 委譲ではセッションが別タスクへ移るため、ガードは cancel 経由でそこへ渡し、
         // セッション終了まで least-conn の active 数に残す。
         #[cfg(feature = "websocket")]
-        let (cancel, guard) = match guard {
-            Some(g) => (cancel.with_keepalive(Box::new(g)), None::<ActiveGuard>),
-            None => (cancel, None),
+        let (conn, guard) = {
+            let mut conn = conn;
+            if let Some(g) = guard {
+                conn.cancel = conn.cancel.with_keepalive(Box::new(g));
+            }
+            (conn, None::<ActiveGuard>)
         };
         // 登録に失敗したら接続ごと drop する（permit も戻る）。
         let Ok(stream) = TcpStream::from_std(stream) else {
             return;
         };
         self.newest = self.newest.max(generation);
-        self.sets.entry(generation).or_default().spawn(async move {
-            let _guard = guard;
-            handle_connection_with_permit(
-                &server,
-                stream,
-                Some(permit),
-                &shutdown_flag,
-                Some(peer_addr),
-                cancel,
-            )
-            .await;
-        });
+        let set = self.sets.entry(generation).or_default();
+        set.spawn(conn.serve(stream, guard));
     }
 }
 
@@ -614,31 +569,15 @@ async fn worker_loop(mut rx: mpsc::Receiver<Cmd>) {
         };
         match cmd {
             Cmd::Conn(job) => state.handle_conn(job),
-            Cmd::Drain { generation, ack } => {
-                state.waiters.push(Waiter {
-                    generation: Some(generation),
-                    ack,
-                });
+            Cmd::Drain(waiter) => {
+                state.waiters.push(waiter);
                 state.settle();
             }
-            Cmd::JoinAll { ack } => {
-                state.waiters.push(Waiter {
-                    generation: None,
-                    ack,
-                });
-                state.settle();
-            }
-            Cmd::ForceCloseGeneration { generation, ack } => {
-                if let Some(mut set) = state.sets.remove(&generation) {
-                    set.shutdown().await;
-                }
-                state.settle();
-                let _ = ack.send(());
-            }
-            Cmd::ForceClose { ack } => {
-                let sets: Vec<_> = state.sets.drain().map(|(_, s)| s).collect();
-                for mut set in sets {
-                    set.shutdown().await;
+            Cmd::ForceClose(Waiter { generation, ack }) => {
+                for (id, set) in &mut state.sets {
+                    if generation.is_none_or(|g| g == *id) {
+                        set.shutdown().await;
+                    }
                 }
                 state.settle();
                 let _ = ack.send(());
@@ -652,6 +591,8 @@ async fn worker_loop(mut rx: mpsc::Receiver<Cmd>) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::net::SocketAddr;
     use std::sync::Mutex;
 
     use fandhe_backend_http::request::RequestHead;
@@ -660,7 +601,9 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
-    use crate::server::Handler;
+    #[cfg(feature = "websocket")]
+    use crate::plugin::UpgradeCancel;
+    use crate::server::{Handler, Server};
 
     fn no_diagnostics() -> Arc<dyn Diagnostics> {
         Arc::new(|_event: &DiagnosticEvent<'_>| {})
@@ -696,6 +639,66 @@ mod tests {
 
     fn current_thread_rt() -> tokio::runtime::Runtime {
         Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    /// 起動の途中で起こす失敗（値は対象のワーカ ID）。
+    #[derive(Clone, Copy)]
+    enum StartFault {
+        /// スレッドを生成できない。
+        Spawn(usize),
+        /// スレッドは動いたが、準備の失敗を報告する。
+        Ready(usize),
+        /// 準備を報告する前に、スレッドが panic する。
+        PanicBeforeReady(usize),
+    }
+
+    thread_local! {
+        /// `MultiWorker::start` を呼ぶスレッドだけに効く（並列に走る他の試験へ漏らさない）。
+        static START_FAULT: Cell<Option<StartFault>> = const { Cell::new(None) };
+    }
+
+    /// 戻り値が `true` なら、起動するスレッドを準備の報告前に panic させる。
+    pub(super) fn inject_start_fault(
+        id: usize,
+        ready: &std::sync::mpsc::Sender<io::Result<()>>,
+    ) -> io::Result<bool> {
+        let fault = || io::Error::other("試験用の起動失敗");
+        match START_FAULT.get() {
+            Some(StartFault::Spawn(n)) if n == id => return Err(fault()),
+            Some(StartFault::Ready(n)) if n == id => ready.send(Err(fault())).unwrap(),
+            Some(StartFault::PanicBeforeReady(n)) if n == id => return Ok(true),
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    /// 起動の途中で失敗したら、`start` は起動済みのワーカを止めて join してから `Err` を返す。
+    #[test]
+    fn failed_start_stops_already_started_workers() {
+        let injected = "試験用の起動失敗";
+        let died = "ワーカスレッドが起動中に終了しました";
+        for (fault, want) in [
+            (StartFault::Spawn(2), injected),
+            (StartFault::Ready(1), injected),
+            (StartFault::PanicBeforeReady(1), died),
+        ] {
+            let stats = StatsBoard::new(3);
+            let board = Arc::clone(&stats);
+            let (tx, rx) = std::sync::mpsc::channel();
+            // `start` が戻らない不具合を、試験の停止ではなく失敗にするため、別スレッドで呼ぶ。
+            std::thread::spawn(move || {
+                START_FAULT.set(Some(fault));
+                let threshold = Duration::from_secs(10);
+                let result = MultiWorker::start(3, 16, 2, board, no_diagnostics(), threshold);
+                let _ = tx.send(result.err().map(|err| err.to_string()));
+            });
+            let err = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("start は有界時間で戻る");
+            assert_eq!(err.as_deref(), Some(want));
+            // ワーカスレッドは終了まで `stats` を持つ。待たずに 1 なら、全員が終わっている。
+            assert_eq!(Arc::strong_count(&stats), 1);
+        }
     }
 
     #[test]
@@ -780,6 +783,57 @@ mod tests {
         out
     }
 
+    /// 応答が欠けずに届いたこと（ステータス・ヘッダ・ボディ）を確かめる。
+    #[track_caller]
+    fn assert_ok_response(raw: &[u8]) {
+        let text = String::from_utf8_lossy(raw).to_ascii_lowercase();
+        assert!(text.starts_with("http/1.1 200 ok\r\n"), "{text}");
+        assert!(text.contains("\r\ncontent-type: text/plain\r\n"), "{text}");
+        assert!(text.contains("\r\ncontent-length: 2\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\nok"), "{text}");
+    }
+
+    /// 旧世代の強制クローズと終了待ちは、新世代の処理中の接続に触れず、その完了も待たない。
+    #[test]
+    fn generation_commands_leave_the_newer_generation_running() {
+        let rt = current_thread_rt();
+        let mut w = start_test_workers(1);
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = Arc::new(Server::new().handler(SlowHandler));
+            let limit = Arc::new(tokio::sync::Semaphore::new(2));
+            let dispatch = async |w: &mut MultiWorker| {
+                let (stream, peer_addr) = listener.accept().await.unwrap();
+                let conn = Conn {
+                    server: Arc::clone(&server),
+                    peer_addr,
+                    permit: Arc::clone(&limit).try_acquire_owned().unwrap(),
+                    shutdown_flag: Arc::default(),
+                    cancel: crate::plugin::UpgradeCancel::disabled(),
+                };
+                w.spawn(stream, conn);
+            };
+            let old_client = tokio::spawn(one_request(addr));
+            dispatch(&mut w).await;
+            let mut old = w.detach_generation();
+            let new_client = tokio::spawn(one_request(addr));
+            dispatch(&mut w).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            MultiWorker::force_close_generation(&mut old).await;
+            MultiWorker::drain_generation(&mut old).await;
+            assert_eq!(limit.available_permits(), 1, "旧世代の permit だけが戻る");
+            assert!(!new_client.is_finished(), "新世代の完了を待っている");
+            assert!(
+                old_client.await.unwrap().is_empty(),
+                "旧世代は応答前に閉じる"
+            );
+            assert_ok_response(&new_client.await.unwrap());
+            w.stop().await;
+        });
+    }
+
     /// 1 本が死ぬと、生き残りの in-flight は grace 内で完走し、全ワーカが止まって `Err` になる。
     #[test]
     fn worker_death_fails_fast_after_survivor_finishes() {
@@ -826,10 +880,7 @@ mod tests {
                 "生き残り側だけが完走する: {r0:?} / {r1:?}"
             );
             let done = if ok(&r0) { &r0 } else { &r1 };
-            let text = String::from_utf8_lossy(done).to_ascii_lowercase();
-            assert!(text.contains("content-type: text/plain\r\n"), "{text}");
-            assert!(text.contains("content-length: 2\r\n"), "{text}");
-            assert!(text.ends_with("\r\n\r\nok"), "{text}");
+            assert_ok_response(done);
 
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");
@@ -907,13 +958,10 @@ mod tests {
             // 受信側を持つだけで読まないワーカ（容量 1 を埋めて送信も詰まらせる）。
             let (tx, _rx) = mpsc::channel::<Cmd>(1);
             let (ack, _ack_rx) = oneshot::channel();
-            tx.try_send(Cmd::JoinAll { ack }).unwrap();
+            let generation = None;
+            tx.try_send(Cmd::Drain(Waiter { generation, ack })).unwrap();
             let started = std::time::Instant::now();
-            let _ = tokio::time::timeout(
-                WORKER_STOP_WAIT,
-                request_all(vec![tx], |ack| Cmd::ForceClose { ack }),
-            )
-            .await;
+            request_all_bounded(&[tx], None, Cmd::ForceClose).await;
             assert!(started.elapsed() < Duration::from_secs(2));
         });
     }

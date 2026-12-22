@@ -45,6 +45,51 @@ pub(crate) struct WorkerFailure {
     pub(crate) worker: usize,
 }
 
+/// accept 済みの 1 接続について、ストリーム以外にワーカへ渡すもの（permit と、属する世代のハンドル）。
+///
+/// ストリームは含めない。per-core では reactor の登録を外した形で別スレッドへ渡すため。
+pub(crate) struct Conn {
+    pub(crate) server: Arc<Server>,
+    pub(crate) peer_addr: SocketAddr,
+    pub(crate) permit: OwnedSemaphorePermit,
+    pub(crate) shutdown_flag: Arc<AtomicBool>,
+    pub(crate) cancel: UpgradeCancel,
+}
+
+impl Conn {
+    /// 接続を最後まで処理する future を返す。`keep` は処理の終わりまで保持する（per-core の active 数）。
+    ///
+    /// `async fn` にせず、`async move` に入れる前に分解する。`self` のまま捕まえると、分解後の値と
+    /// 二重に場所を取り、接続ごとの future が大きくなるため。
+    pub(crate) fn serve(
+        self,
+        stream: TcpStream,
+        keep: impl Send,
+    ) -> impl Future<Output = ()> + Send {
+        let Self {
+            server,
+            peer_addr,
+            permit,
+            shutdown_flag,
+            cancel,
+        } = self;
+        async move {
+            let _keep = keep;
+            // permit は WebSocket 委譲時に `handle_connection_with_permit` 内部で専用タスクへ
+            // move されうる。move された場合ここでの drop は無 op（`None`）で、二重解放しない。
+            handle_connection_with_permit(
+                &server,
+                stream,
+                Some(permit),
+                &shutdown_flag,
+                Some(peer_addr),
+                cancel,
+            )
+            .await;
+        }
+    }
+}
+
 /// ワーカ集合の境界。静的ディスパッチ専用（`dyn` にしない）。
 ///
 /// 非同期メソッドは `tokio::spawn` される future に含まれるため、`Send` を契約に含める。
@@ -58,15 +103,7 @@ pub(crate) trait WorkerSet: Send + 'static {
     type Generation: Send + 'static;
 
     /// accept 済みの接続を現行世代のワーカへ渡す。
-    fn spawn(
-        &mut self,
-        server: &Arc<Server>,
-        stream: TcpStream,
-        peer_addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
-        shutdown_flag: &Arc<AtomicBool>,
-        cancel: UpgradeCancel,
-    );
+    fn spawn(&mut self, stream: TcpStream, conn: Conn);
 
     /// 完了済みタスクを非ブロッキングで全件回収する。
     fn reap(&mut self);
@@ -119,30 +156,8 @@ impl WorkerSet for SingleWorker {
 
     type Generation = CancelSafeJoinSet;
 
-    fn spawn(
-        &mut self,
-        server: &Arc<Server>,
-        stream: TcpStream,
-        peer_addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
-        shutdown_flag: &Arc<AtomicBool>,
-        cancel: UpgradeCancel,
-    ) {
-        let server = Arc::clone(server);
-        let shutdown_flag = Arc::clone(shutdown_flag);
-        self.join_set.spawn(async move {
-            // permit は WebSocket 委譲時に `handle_connection_with_permit` 内部で専用タスクへ
-            // move されうる。move された場合ここでの drop は無 op（`None`）で、二重解放しない。
-            handle_connection_with_permit(
-                &server,
-                stream,
-                Some(permit),
-                &shutdown_flag,
-                Some(peer_addr),
-                cancel,
-            )
-            .await;
-        });
+    fn spawn(&mut self, stream: TcpStream, conn: Conn) {
+        self.join_set.spawn(conn.serve(stream, ()));
     }
 
     fn reap(&mut self) {
@@ -276,9 +291,6 @@ pub(crate) struct Coordinator<W: WorkerSet> {
     server: Arc<Server>,
     connection_limit: Arc<Semaphore>,
     permit_total: u32,
-    grace: Duration,
-    diagnostics: Arc<dyn crate::diagnostics::Diagnostics>,
-    diagnostics_is_default: bool,
     shutdown_flag: Arc<AtomicBool>,
     cancel: GenerationCancel,
     session_drain: SessionDrain,
@@ -295,9 +307,6 @@ impl<W: WorkerSet> Coordinator<W> {
         workers: W,
     ) -> Self {
         Self {
-            grace: server.shutdown_grace_period,
-            diagnostics: Arc::clone(&server.diagnostics),
-            diagnostics_is_default: server.diagnostics_is_default,
             server,
             connection_limit,
             permit_total,
@@ -325,16 +334,30 @@ impl<W: WorkerSet> Coordinator<W> {
         peer_addr: SocketAddr,
         permit: OwnedSemaphorePermit,
     ) {
-        // この接続が属する世代のキャンセルハンドル。WS 委譲が確定した場合のみ消費される。
-        let cancel = self.cancel.handle();
-        self.workers.spawn(
-            &self.server,
-            stream,
+        let conn = Conn {
+            server: Arc::clone(&self.server),
             peer_addr,
             permit,
-            &self.shutdown_flag,
-            cancel,
-        );
+            shutdown_flag: Arc::clone(&self.shutdown_flag),
+            // この接続が属する世代のキャンセルハンドル。WS 委譲が確定した場合のみ消費される。
+            cancel: self.cancel.handle(),
+        };
+        self.workers.spawn(stream, conn);
+    }
+
+    /// `listener` の accept 待ちを、待たずに有界（件数と permit）に回収し、現行世代の接続として
+    /// ワーカへ渡す。`listener` を drop する直前に呼ぶ（rebind と最終 shutdown で共有）。
+    pub(crate) async fn serve_backlog(&mut self, listener: &TcpListener) {
+        let drained = crate::server::drain_listener_backlog(
+            listener,
+            &self.connection_limit,
+            crate::server::BACKLOG_DRAIN_LIMIT,
+            &*self.server.diagnostics,
+        )
+        .await;
+        for (stream, peer_addr, permit) in drained {
+            self.dispatch(stream, peer_addr, permit);
+        }
     }
 
     /// rebind 手順 1: 現行（これから旧世代になる）世代の keep-alive を早期クローズ側へ倒す。
@@ -350,8 +373,8 @@ impl<W: WorkerSet> Coordinator<W> {
             old_generation,
             old_cancel,
             self.session_drain.clone(),
-            self.grace,
-            Arc::clone(&self.diagnostics),
+            self.server.shutdown_grace_period,
+            Arc::clone(&self.server.diagnostics),
         );
         self.shutdown_flag = Arc::new(AtomicBool::new(false));
     }
@@ -370,7 +393,7 @@ impl<W: WorkerSet> Coordinator<W> {
         // accept 停止: 以降の keep-alive 判定を早期クローズ側へ倒す。
         self.shutdown_flag.store(true, Ordering::Relaxed);
         // grace 期限は 1 点。backlog 回収・permit 回収・drain 完了待ちで共有し、待ちを積み増さない。
-        let deadline = grace_deadline(self.grace);
+        let deadline = grace_deadline(self.server.shutdown_grace_period);
         // 現行世代のキャンセル発火（`docs/design/ws-cancellation-propagation.md` 5.3 節）。
         self.cancel.fire();
         // WebRTC セッションの終端 drain。`cancel.fire()` と同じ位置で呼び発火順序を揃える。
@@ -378,16 +401,7 @@ impl<W: WorkerSet> Coordinator<W> {
         // 待たない構成（ワーカ数 1）では切り離したままにする（現行どおり）。
         let drain_done = W::AWAIT_SESSION_DRAIN_BEFORE_STOP.then_some(drain_done);
         if backlog == ShutdownBacklog::Serve {
-            let drained = crate::server::drain_listener_backlog(
-                &listener,
-                &self.connection_limit,
-                crate::server::BACKLOG_DRAIN_LIMIT,
-                &*self.diagnostics,
-            )
-            .await;
-            for (stream, peer_addr, permit) in drained {
-                self.dispatch(stream, peer_addr, permit);
-            }
+            self.serve_backlog(&listener).await;
         }
         drop(listener);
 
@@ -422,16 +436,16 @@ impl<W: WorkerSet> Coordinator<W> {
     async fn notify_shutdown_grace_exceeded(&self) {
         // 既定シンクは同期 emit、カスタムシンクは OS スレッドへ切り離して有界待ち
         // （`docs/design/diagnostics-sink.md` 9 節）。
-        let grace = self.grace;
-        if self.diagnostics_is_default {
+        let grace = self.server.shutdown_grace_period;
+        if self.server.diagnostics_is_default {
             crate::diagnostics::emit(
-                &*self.diagnostics,
+                &*self.server.diagnostics,
                 crate::diagnostics::DiagnosticEvent::ShutdownGraceExceeded { grace },
             );
         } else {
             // tokio タスクでなく OS スレッドへ切り離し、`SHUTDOWN_NOTIFY_FLUSH_WAIT` だけ待つ
             // （理由は `docs/design/diagnostics-sink.md` 9 節）。
-            let diagnostics = Arc::clone(&self.diagnostics);
+            let diagnostics = Arc::clone(&self.server.diagnostics);
             let (notified_tx, notified_rx) = oneshot::channel::<()>();
             // 生成失敗は panic させず `Result` で受け、通知を諦める（インライン実行しない）。
             let _spawned = std::thread::Builder::new()
@@ -548,15 +562,7 @@ mod tests {
         const AWAIT_SESSION_DRAIN_BEFORE_STOP: bool = AWAIT;
         type Generation = ();
 
-        fn spawn(
-            &mut self,
-            _server: &Arc<Server>,
-            _stream: TcpStream,
-            _peer_addr: SocketAddr,
-            _permit: OwnedSemaphorePermit,
-            _shutdown_flag: &Arc<AtomicBool>,
-            _cancel: UpgradeCancel,
-        ) {
+        fn spawn(&mut self, _stream: TcpStream, _conn: Conn) {
             self.spawned.fetch_add(1, Ordering::SeqCst);
         }
         fn reap(&mut self) {}

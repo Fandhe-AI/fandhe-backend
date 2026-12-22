@@ -442,33 +442,12 @@ impl PerCoreRebindHandle {
         let Some(runtime) = &self.runtime else {
             return Err(io::Error::other("ランタイムが既に解放されています"));
         };
-        let listener = bind_on_runtime(runtime, addr, self.inner.backlog())?;
-        let local_addr = listener.local_addr()?;
-        self.inner.send_bound_blocking(listener)?;
-        Ok(local_addr)
+        // 名前解決は呼び出しスレッドで済ませる。`Handle::block_on` は current_thread のランタイムの
+        // IO とタイマを進めないため、acceptor の進み方に頼る待ちをここに足さないこと。解決済みの
+        // アドレスなら、残る待ちはチャネルの送信と応答だけで、acceptor のスレッドが起こす。
+        let addrs: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+        runtime.block_on(self.inner.rebind(addrs.as_slice()))
     }
-}
-
-/// `runtime`（acceptor）の reactor に登録した listener を bind する。
-///
-/// `SO_REUSEADDR` と backlog は既定経路の `RebindHandle::rebind` と同じ
-/// （backlog は `Server::listen_backlog` に従う）。全アドレスで失敗したら最後のエラーを返す
-/// （panic しない）。
-#[cfg(target_os = "linux")]
-fn bind_on_runtime(
-    runtime: &tokio::runtime::Handle,
-    addr: impl std::net::ToSocketAddrs,
-    backlog: u32,
-) -> io::Result<tokio::net::TcpListener> {
-    let _enter = runtime.enter();
-    let mut last_err = None;
-    for a in addr.to_socket_addrs()? {
-        match crate::server::listen_on(a, backlog) {
-            Ok(listener) => return Ok(listener),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(last_err.unwrap_or_else(crate::server::no_address_error))
 }
 
 /// 非 Linux 用の構築不能なハンドル（`PerCoreServer` が作れないため値は作られない）。
@@ -561,13 +540,17 @@ mod backlog_tests {
         );
     }
 
+    /// rebind と同じく、acceptor のランタイムの `Handle` 越しに bind しても backlog が効くこと。
     #[test]
-    fn bind_on_runtime_applies_backlog() {
+    fn bind_through_runtime_handle_applies_backlog() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let listener = bind_on_runtime(rt.handle(), "127.0.0.1:0", 64).unwrap();
+        let listener = rt
+            .handle()
+            .block_on(crate::server::bind_listener("127.0.0.1:0", 64))
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         // accept しないまま確立できる接続数を数える（Linux の accept キューは backlog + 1 件まで）。
         let mut held = Vec::new();
