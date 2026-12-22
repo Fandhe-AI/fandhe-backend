@@ -31,17 +31,26 @@ impl Handler for Stream {
     }
 }
 
+async fn expect_bytes(client: &mut DuplexStream, expected: &[u8]) {
+    let mut got = vec![0u8; expected.len()];
+    client.read_exact(&mut got).await.unwrap();
+    assert_eq!(got, expected);
+}
+
 /// 1 チャンクを送り、枠ごと受け取り終えて、サーバが次のチャンクを待つところまで進める。
 async fn exchange(writer: &BodyWriter, client: &mut DuplexStream, size: usize) {
     writer.send(vec![b'x'; size]).await.unwrap();
-    let mut left = format!("{size:x}\r\n").len() + size + 2;
+    expect_bytes(client, format!("{size:x}\r\n").as_bytes()).await;
+    let mut left = size;
     let mut scratch = [0u8; 4096];
     while left > 0 {
         let want = left.min(scratch.len());
         let n = client.read(&mut scratch[..want]).await.unwrap();
         assert_ne!(n, 0);
+        assert!(scratch[..n].iter().all(|&b| b == b'x'));
         left -= n;
     }
+    expect_bytes(client, b"\r\n").await;
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
@@ -59,6 +68,17 @@ async fn waiting_for_the_next_chunk_does_not_hold_a_large_buffer() {
     while !head.ends_with(b"\r\n\r\n") {
         head.push(client.read_u8().await.unwrap());
     }
+    let head = String::from_utf8(head).unwrap();
+    let (date, rest): (Vec<&str>, Vec<&str>) = head
+        .split("\r\n")
+        .partition(|line| line.starts_with("Date: "));
+    assert_eq!(date.len(), 1, "{head:?}");
+    // `Content-Type`（指定なし）・`Content-Length` は付かない。
+    assert_eq!(
+        rest,
+        ["HTTP/1.1 200 OK", "Transfer-Encoding: chunked", "", ""]
+    );
+
     // 接続が使い続ける小さな確保を先に済ませる。
     exchange(&writer, &mut client, 16).await;
 
@@ -73,6 +93,7 @@ async fn waiting_for_the_next_chunk_does_not_hold_a_large_buffer() {
     assert!(held <= 64 * 1024, "{held} バイトを抱えている: {stats:?}");
 
     writer.finish().await.unwrap();
+    expect_bytes(&mut client, b"0\r\n\r\n").await;
     drop(client);
     connection.await.unwrap();
 }
