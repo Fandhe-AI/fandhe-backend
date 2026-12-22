@@ -98,11 +98,11 @@ fandhe-backend-plugin-graphql = { workspace = true, optional = true }
 fandhe-backend-plugin-tracing = { workspace = true, optional = true }
 
 # TASK-2.1（#256、REQ-3 の核心接続点）: `openapi` feature 有効時のみ依存として
-# 解決される、`GET /openapi.json` 静的サービング用プラグイン。`webrtc-proxy` /
+# 解決される、`GET` / `HEAD` の `/openapi.json`・`/openapi.yaml` の静的サービング用プラグイン。`webrtc-proxy` /
 # `graphql` と同じパスインターセプト型パターンだが、プラグイン側はハンドラを
-# 持たず定数 `OPENAPI_JSON` を公開するのみ（`crates/plugin-openapi/src/embed.rs`
+# 持たず文書（定数 `OPENAPI_JSON`・`OPENAPI_YAML` と `OpenApiDoc`）を渡すのみ（`crates/plugin-openapi/src/embed.rs`
 # の接続契約を参照）。コア側（`crate::plugin::try_intercept`）が
-# `Content-Type: application/json` を付けて返す薄いハンドラを実装する。
+# `Content-Type`（`application/json` / `application/yaml`）を付けて返す。
 # feature 無効時は `cargo tree -p fandhe-backend-core` に本行の依存（および
 # 推移的な `utoipa` 系）が一切現れない。
 fandhe-backend-plugin-openapi = { workspace = true, optional = true }
@@ -153,8 +153,8 @@ webrtc = ["dep:fandhe-backend-plugin-webrtc"]
 websocket = ["dep:fandhe-backend-plugin-websocket"]
 graphql = ["dep:fandhe-backend-plugin-graphql"]
 tracing = ["dep:fandhe-backend-plugin-tracing"]
-# TASK-2.1（#256）: `GET /openapi.json` 静的サービング（設定登録型、
-# `Server::openapi()` で明示登録した場合のみ応答する opt-in）。
+# TASK-2.1（#256）: `GET` / `HEAD` の `/openapi.json`・`/openapi.yaml` の静的サービング（設定登録型、
+# `Server::openapi()` / `Server::openapi_with(doc)` で明示登録した場合のみ応答する opt-in）。
 openapi = ["dep:fandhe-backend-plugin-openapi"]
 # イシュー #305: CORS ヘッダ付与（`Server::cors()` で明示登録した場合のみ
 # 実リクエスト応答へヘッダを付与する opt-in、他の設定登録型プラグインと

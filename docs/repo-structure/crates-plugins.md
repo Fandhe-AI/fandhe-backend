@@ -9,7 +9,7 @@
 │   │                                    # （tracing-appender の non_blocking writer）を提供。記録は
 │   │                                    # method・path・status・elapsed_ms の 1 イベント。`crates/core` の
 │   │                                    # `tracing` feature 経由で `Middleware` 拡張点配線、Middleware 型
-│   │                                    # プラグイン境界パターンの第 1 号、`docs/design/plugin-boundary.md` 5.6 節）
+│   │                                    # プラグイン境界パターンの第 1 号、`docs/design/plugin-boundary.md` 5.7 節）
 │   ├── plugin-cors                    # CORS プラグイン（イシュー #305。`Middleware::on_response` が
 │   │                                    # レスポンスへの参照を持たない観測専用契約のため使えず、
 │   │                                    # 「レスポンス後処理型」という新パターン（`crate::plugin::

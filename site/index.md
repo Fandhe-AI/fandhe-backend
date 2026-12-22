@@ -28,7 +28,7 @@ v0.8.0 として公開済みです。`cargo add fandhe-backend-core` で導入�
 |---------|-------------|
 | `websocket` | RFC 6455 準拠の WebSocket ハンドシェイク・ユーザー定義メッセージハンドラ |
 | `graphql` | async-graphql によるスキーマ登録・クエリ実行（`POST /graphql`） |
-| `openapi` | OpenAPI スキーマ自動生成・配信（`GET /openapi.json` / `GET /openapi.yaml`） |
+| `openapi` | OpenAPI スキーマ自動生成・配信（`GET` / `HEAD` の `/openapi.json`・`/openapi.yaml`） |
 | `webrtc-proxy` | WebRTC シグナリングプロキシ（別プロセス切り出し型） |
 | `webrtc` | in-process WebRTC（`webrtc-rs` 直接依存） |
 | `tracing` | サンプリング付き可観測性（非同期・バッファ済み I/O） |

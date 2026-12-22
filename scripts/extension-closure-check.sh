@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 変更影響範囲閉包の機械判定（docs/spec/archive/04-requirements.pre-behavior.md REQ-13・docs/spec/05-tasks.md TASK-13.1）。
-# 3 種の拡張点（Middleware / UpgradeHandler / RequestGate。実体は crates/core/src/plugin.rs の
-# 固定シーム、docs/design/plugin-boundary.md 3〜5 節）への集約により、新規プロトコル追加時の
-# 変更ファイルが A〜D に閉じるかを判定する。E が 1 件でもあれば「閉包していない」として列挙する。
+# 拡張点の trait（Middleware / UpgradeHandler / RequestGate。crates/core/src/server.rs が直接呼ぶ）と
+# crates/core/src/plugin.rs の固定シーム（try_handle_upgrade・try_intercept など。
+# docs/design/plugin-boundary.md 3〜5 節）への集約により、新規プロトコル追加時の変更ファイルが
+# A〜D に閉じるかを判定する。E が 1 件でもあれば「閉包していない」として列挙する。
 #
 # 分類（先勝ち・上から順に評価）:
 #   C. テスト:               crates/core/tests/**、crates/plugin-*/tests/**

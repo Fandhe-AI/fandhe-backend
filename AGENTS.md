@@ -216,9 +216,9 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   長さが決まるため、keep-alive を求められていれば接続を保つ（`Response::serialize_into_for_version`）
 - `HEAD` へはヘッダだけを送って完了とし、HTTP/1.1 の keep-alive 接続は続く。以後 producer の `send` / `finish` は
   `StreamClosed` を返し、`Middleware::on_response` はヘッダの送信後に 1 回呼ばれる（詳細は `docs/guide/streaming.md`）
-- `crate::plugin::finalize_response`（CORS 等のレスポンス後処理型シーム）は
-  `Response` 型を前提とするため `StreamingResponse` には適用しない
-  （イシュー #319 計画時点のスコープ外を維持）
+- CORS と圧縮は、一括で送る応答では `crate::plugin::finalize_response` が両方を担うが、ストリーミング応答には
+  これを呼ばない。CORS ヘッダは `finalize_streaming_head`、本文の圧縮は `prepare_streaming_compression`
+  （HTTP/1.1 で `compress_streaming` を有効にした場合だけ）が担う（`docs/design/plugin-boundary.md` 3 節）
 - ユーザー向け `Interceptor::map_response`（イシュー #420）はイシュー #434 で
   ストリーミング応答にも適用対象へ拡張した。`write_streaming_response` が
   ヘッド確定時（HTTP/1.0・HTTP/1.1 共通、1 回のみ）に `server.interceptors` を
