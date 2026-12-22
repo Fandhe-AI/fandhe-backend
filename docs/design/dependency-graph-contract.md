@@ -1080,7 +1080,7 @@ RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉
    の例と計測用 example が要求に `Content-Type` を付ける追随を要するためで、`examples/*`・`site/**`・`crates/core/examples/*` は A〜D の glob に含まれない
 4. **正当性根拠**: 拡張点の trait・依存方向（1 節）・feature 構成は変えない。追随は要求に `Content-Type: application/json` を足すことと、
    415 のテストの追加だけである。`examples/with-graphql` は crates.io 公開版（0.7.3）に未反映の挙動を試すため、
-   `.standalone-crates-io-skip` を置き、次の再公開で削除する（`docs/design/crates-io-release.md`）
+   `.standalone-crates-io-skip` を置き、次の再公開で削除する（`docs/design/crates-io-release.md`。0.8.0 の公開で削除した）
 
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 

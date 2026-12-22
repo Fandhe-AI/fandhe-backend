@@ -818,7 +818,7 @@ v0.7.2 公開（2026-12-20）の後に入った修正と追加（#1445・#1446�
   対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行し、PASS を確認した
   （2026-12-21、run 50725760257、PASS 5 / SKIP 0 / FAIL 0）
 
-### 7.14 v0.8.0 リリース（準備中）
+### 7.14 v0.8.0 リリース（2026-12-22 publish 完了）
 
 v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking change を含むため、7 節の Cargo の 0.x 系規則
 （minor で breaking change を許容）に従い、公開対象 15 クレートを 0.8.0 へ一括バンプする（所有者判断）。
@@ -835,9 +835,14 @@ v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking chang
 - 変更の全量と移行手順は `CHANGELOG.md` の `[0.8.0]` 節を正とする（節の先頭に、直すところの一覧を置いた）
 - **実施した機械作業**: 7.13 節と同じファイルの版を 0.8.0 にした。加えて、#1457 の後に足された
   `benches/linger-probe/Cargo.lock` の内部クレート版も追随した（`benches/` 配下の `Cargo.lock` は 5 件）
-- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は公開の完了後に追随する
+- **実 publish は 2026-12-22（UTC）に完了**。`release.yml` の `mode=publish`（run 50906906666、
+  commit 5cd672b = PR #1502 のマージ）が environment `crates-io-release` の承認を経て 15 クレートを公開し、すべての
+  0.8.0 が crates.io の index に反映されたことを確認した（publish ジョブは約 1 分）。公開したコミットに注釈付きタグ `v0.8.0` を付けた
+- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は、公開の完了を受けて追随済み
 - `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.13 節と同じ。required check の
-  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
+  対象外）。`examples/with-graphql` には、0.7.3 に無い `Content-Type` の検査（#1430）を試すため
+  `.standalone-crates-io-skip` を置いていたので、公開後に削除した。そのうえで `workflow_dispatch` で再実行し、PASS を確認した
+  （2026-12-22、run 50933412784、PASS 5 / SKIP 0 / FAIL 0）
 
 ## 8. 公開前チェックリスト
 
@@ -1059,7 +1064,9 @@ v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking chang
 - [x] 公開後、`CHANGELOG.md` の `[0.7.3]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
 - [x] 公開後、現行公開版の表記を更新する
 
-### v0.8.0（準備中）
+### v0.8.0（2026-12-22 publish 完了）
+
+日付は UTC。
 
 - [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
       すべて 0.8.0 に揃っている（2026-12-22 実施済み）
@@ -1068,11 +1075,12 @@ v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking chang
       検出した破壊的変更が、すべて `CHANGELOG.md` にある（2026-12-22。実際のバンプは minor だが、漏れなく洗い出すために
       `patch` を渡した。`DiagnosticEvent` の判別値の変化は 7.14 節のとおり利用者に影響しない）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
-- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
-- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.8.0 が crates.io の index に反映される
-- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
-- [ ] 公開後、`CHANGELOG.md` の `[0.8.0]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
-- [ ] 公開後、現行公開版の表記を更新する
+- [x] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する（2026-12-21、run 50904535386）
+- [x] `mode=publish` を人間が承認し、15 クレートすべての 0.8.0 が crates.io の index に反映される（2026-12-22、run 50906906666）
+- [x] 公開後、`examples/with-graphql/.standalone-crates-io-skip` を削除する
+- [x] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する（2026-12-22、run 50933412784）
+- [x] 公開後、`CHANGELOG.md` の `[0.8.0]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
+- [x] 公開後、現行公開版の表記を更新する
 
 ## 参照
 
