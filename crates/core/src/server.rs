@@ -2961,18 +2961,14 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 明示的に拒否し、`Connection: close` で確実に閉じる。
             let shutting_down = shutdown_flag.load(Ordering::Relaxed);
             let drain = Drain::for_buffer(&buf);
-            // どちらの道も、応答や委譲を待つ前に `buf` と `send_buf` を確保済み容量ごと解放する
-            // （Conditional Go 条件 (1)）。以降は `return` するため読まない。
+            // どちらの道も、応答や委譲を待つ前に `buf` と `send_buf` を確保済み容量ごと解放する（Conditional Go 条件 (1)）。
             let (mut stream, status) = if shutting_down {
                 // 委譲しないため、残りの入力は取り出さない。
                 drop(buf);
                 drop(send_buf);
                 (stream, 503)
             } else {
-                // パイプライン済みの可能性がある残余バイト列（次リクエストの先頭・WebSocket の
-                // 先行フレーム等）は、解放の前に退避して委譲先へ渡す（先行到着フレームを取りこぼさない。
-                // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
-                // `WebSocketStream::from_partially_read` へそのまま渡す）。
+                // 要求の後ろに届いていた入力（WebSocket の先行フレーム等）を失わないよう、解放の前に退避して委譲先へ渡す。
                 let leftover = buf.unread().to_vec();
                 drop(buf);
                 drop(send_buf);
@@ -3044,7 +3040,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 適用する（イシュー #434、`crate::interceptor` モジュール doc の
         // 「ストリーミング応答への適用」節を参照）。続けて
         // `crate::plugin::finalize_streaming_head`（イシュー #451、
-        // `finalize_response` の第 4 のシーム）で CORS ヘッダ付与のみを
+        // `finalize_response` に続く第 4 のシーム）で CORS ヘッダ付与のみを
         // 適用する。`finalize_response` 本体（CORS → 圧縮の逐次適用）は
         // `Response` 型を前提とする通常応答経路専用のまま据え置き、圧縮は
         // ストリーミング応答へ引き続き未適用とする（body 全体のバッファ
@@ -3271,8 +3267,8 @@ impl Rejection {
 /// `tokio::time::timeout` と同じく `fut` を先に poll し、Pending のときだけ `sleep` を poll する
 /// （期限が 0 でも、すぐ終わる `fut` は終わる）。`tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
 ///
-/// 終わる方を先に poll する順序は、`crate::bounded_write` の待ち（`poll_until` を使う箇所）と同じ。
-/// 期限の持ち方が違うため分けている（こちらは待つ間に期限が動かず、`sleep` の時刻がそのまま期限になる）。
+/// 1 回の poll の中の順序は `crate::bounded_write` の待ち（`poll_until` を使う箇所）と同じだが、待つ前の扱いが違う。
+/// こちらは期限を確かめずに `fut` を poll する。あちらの `DeadlineWriter` は、期限を過ぎていれば poll せずに終える。
 pub(crate) fn before_timer<F: Future>(
     mut sleep: Pin<&mut tokio::time::Sleep>,
     mut fut: Pin<&mut F>,
