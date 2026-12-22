@@ -911,7 +911,6 @@ mod tests {
             )
             .unwrap();
             let killer = workers.senders()[0].clone();
-            let started = std::time::Instant::now();
             let run = tokio::spawn(bound.run_loop_with(std::future::pending::<()>(), workers));
 
             let (c0, c1) = (
@@ -929,6 +928,7 @@ mod tests {
             .await;
             // 猶予より早く生き残りを切る不具合を見つけるため、停止の手順がひと通り進む時間を空ける。
             tokio::time::sleep(WORKER_STOP_WAIT * 2).await;
+            let opened = std::time::Instant::now();
             handler.open();
 
             let (r0, r1) = (c0.await.unwrap(), c1.await.unwrap());
@@ -943,7 +943,8 @@ mod tests {
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");
             assert!(err.to_string().contains("ワーカ 0"), "{err}");
-            let elapsed = started.elapsed();
+            // 上の待ちを含めず、応答を許してから戻るまでを測る。猶予（`GUARD`）より十分に短い。
+            let elapsed = opened.elapsed();
             assert!(
                 elapsed < Duration::from_secs(3),
                 "猶予を使い切らずに戻る: {elapsed:?}"

@@ -346,7 +346,10 @@ mod tests {
         let after = Instant::now();
         for sleep in [Duration::ZERO, SAMPLE_INTERVAL * 2] {
             std::thread::sleep(sleep);
-            let least = after.elapsed().saturating_sub(SAMPLE_INTERVAL);
+            // 刻みの粗い時計では、`beat` が 0 を 1 ns へ丸める分だけ短く見える。
+            let least = after
+                .elapsed()
+                .saturating_sub(SAMPLE_INTERVAL + Duration::from_nanos(1));
             let overdue = board.beat_overdue(0).unwrap();
             let most = before.elapsed().saturating_sub(SAMPLE_INTERVAL);
             assert!(
