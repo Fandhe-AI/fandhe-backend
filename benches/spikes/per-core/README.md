@@ -43,6 +43,11 @@ SIGTERM / SIGINT で最終統計を stdout（と `--stats-file`）へ出して�
     （`limits::tests::spike_values_match_core_defaults`）で確かめる
 
   上限系の設定メソッドは、baseline の `--max-connections` のほかは呼ばず、既定値を使う。
+
+  次の値は記録に出るが、このスパイクでは適用されない:
+  - `shutdown_grace_period_ms`: 腕 a・b は適用しない（停止の処理が `Server` を通らない）。baseline も、
+    シグナルで `Server` を止めずにプロセスを終えるため使わない
+  - `max_cookie_*`・`max_form_*`・`max_query_*`: Cookie・フォーム・クエリの解析を呼ぶハンドラが無い
 - 統計: `{"kind":"stats",...}`。`per_worker`（accepted / active / peak_active / requests など）、
   `total`、`skew`（最大 / 平均。平均 0 は null）。baseline は単一系列で `per_worker` は 1 要素。baseline は接続系カウンタ（accepted / active / peak_active / nodelay_errors / accept_errors）を計測しないため null（0 ではなく未計測）で、`total.accepted` と `skew.accepted_max_over_mean` も null。`requests` のみ数える。
   `benches/schema/bench-result-v1.schema.json` にワーカ別の欄は無く、写像は #1100 で行う。
