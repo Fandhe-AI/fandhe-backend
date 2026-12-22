@@ -61,7 +61,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
@@ -2853,202 +2853,23 @@ pub(crate) async fn handle_connection_with_permit<S>(
     tokio::pin!(sleep);
 
     loop {
-        // 次のリクエストを読みに行く前に総生存期間の上限を確認する。これにより
-        // read_timeout より短い間隔で送信し続けるクライアントであっても、
-        // 接続が上限を超えて permit を占有し続けることはない。
-        let remaining = conn.remaining();
-        if remaining.is_zero() {
-            return;
-        }
-
-        // read_request のタイムアウトは server.read_timeout（既定
-        // DEFAULT_READ_TIMEOUT、Server::read_timeout でチューニング可能）と
-        // 「残り生存期間」の短い方に丸める（read_timeout をそのまま使うと、
-        // 直前の生存期間チェックを通過した直後に読み取りが
-        // 最大 read_timeout だけブロックし、permit を握ったまま接続が
-        // max_connection_lifetime を超過しうる）。これにより 1 回の read
-        // 待ちで接続が生存期間上限を超えて居座ることはなく、超過前に必ず
-        // タイムアウトして接続が閉じる（下の `Err(()) | Ok(Ok(None)) => return` 分岐）。
-        //
-        // 接続単位で確保済みの `sleep` を今回の read_timeout へ reset する
-        // （`Sleep` の新規構築ではなく既存タイマーエントリの deadline
-        // 更新）。reset は毎反復ここで必ず行う
-        // （`continue` 相当の分岐がなく全反復がこの行を通過するため
-        // reset 漏れ = タイムアウト無効化のリスクはない）。
-        sleep
-            .as_mut()
-            .reset(deadline_after(server.read_timeout.min(remaining)));
-
-        // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
-        // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
-        if server.read_timeout_resets_at_first_byte
-            && requests_served > 0
-            && buf.unread().is_empty()
-        {
-            let mut pended = false;
-            let waited = {
-                let mut start_fut = std::pin::pin!(wait_for_request_start(&mut stream, &mut buf));
-                std::future::poll_fn(|cx| {
-                    if let Poll::Ready(result) = start_fut.as_mut().poll(cx) {
-                        return Poll::Ready(Ok(result));
-                    }
-                    pended = true;
-                    if sleep.as_mut().poll(cx).is_ready() {
-                        return Poll::Ready(Err(()));
-                    }
-                    Poll::Pending
-                })
-                .await
-            };
-            // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
-            if !matches!(waited, Ok(Ok(true))) {
-                return;
-            }
-            if pended {
-                let remaining = conn.remaining();
-                sleep
-                    .as_mut()
-                    .reset(deadline_after(server.read_timeout.min(remaining)));
-            }
-        }
-
-        // `tokio::time::timeout` と同じく内部 future を先に poll し、Pending のときだけ
-        // 期限（`sleep`）を poll する（ZERO でも到着済みのデータは処理される）。
-        // `tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
-        let head_result = {
-            let mut head_fut = std::pin::pin!(read_request_head(&mut stream, &mut buf));
-            std::future::poll_fn(|cx| {
-                if let Poll::Ready(result) = head_fut.as_mut().poll(cx) {
-                    return Poll::Ready(Ok(result));
-                }
-                if sleep.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(Err(()));
-                }
-                Poll::Pending
-            })
-            .await
-        };
-        let head = match head_result {
-            // 待機・ヘッドの期限切れ: 応答を送らず閉じる。
-            Err(()) | Ok(Ok(None)) => return,
-            Ok(Err(err)) => {
+        let mut slot = None;
+        let read = read_next_request(
+            &mut stream,
+            sleep.as_mut(),
+            &mut buf,
+            &conn,
+            requests_served > 0,
+            &mut slot,
+        );
+        let request = match read.await {
+            Ok(request) => request,
+            Err(rejection) => {
                 drop(buf);
                 drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    error_status(&err),
-                    None,
-                    Drain::Always,
-                )
-                .await;
-                return;
-            }
-            Ok(Ok(Some(head))) => head,
-        };
-
-        // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
-        // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
-        let head_deadline = sleep.deadline();
-        let progressed = AtomicBool::new(false);
-        // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
-        // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
-        let send_continue = buf.unread().is_empty()
-            && expects_continue(&head)
-            && matches!(
-                body_length_with_limit(&head, server.max_body_bytes),
-                Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
-            );
-        let continue_done = AtomicBool::new(false);
-        let body_result = {
-            // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
-            let mut body_fut = std::pin::pin!(async {
-                if send_continue {
-                    stream
-                        .write_all(CONTINUE_RESPONSE)
-                        .await
-                        .map_err(RequestError::Io)?;
-                    stream.flush().await.map_err(RequestError::Io)?;
-                    continue_done.store(true, Ordering::Relaxed);
+                if let Some(rejection) = rejection {
+                    reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
                 }
-                let mut reader = ProgressReader::new(&mut stream, &progressed);
-                read_request_body(
-                    &mut reader,
-                    &mut buf,
-                    &head,
-                    server.max_body_bytes,
-                    server.max_chunk_count,
-                )
-                .await
-            });
-            let mut body_deadline: Option<tokio::time::Instant> = None;
-            std::future::poll_fn(|cx| {
-                if let Poll::Ready(result) = body_fut.as_mut().poll(cx) {
-                    return Poll::Ready(Ok(result));
-                }
-                // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
-                let first = body_deadline.is_none();
-                if first || progressed.swap(false, Ordering::Relaxed) {
-                    let remaining = conn.remaining();
-                    // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
-                    let whole =
-                        *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
-                            Some(timeout) => deadline_after(timeout.min(remaining)),
-                            None => head_deadline,
-                        });
-                    let idle = deadline_after(server.read_timeout.min(remaining));
-                    sleep.as_mut().reset(whole.min(idle));
-                    progressed.store(false, Ordering::Relaxed);
-                }
-                if sleep.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(Err(()));
-                }
-                Poll::Pending
-            })
-            .await
-        };
-
-        let mut request = match body_result {
-            Ok(Ok(body)) => Request { head, body },
-            Ok(Err(err)) => {
-                drop(buf);
-                drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    error_status(&err),
-                    None,
-                    Drain::Always,
-                )
-                .await;
-                return;
-            }
-            // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
-            Err(()) if send_continue && !continue_done.load(Ordering::Relaxed) => return,
-            // 本文の期限切れ: 408 を返して閉じる（`docs/design/body-read-timeout.md`）。
-            Err(()) => {
-                drop(buf);
-                drop(send_buf);
-                reject_and_close(
-                    &mut stream,
-                    sleep.as_mut(),
-                    &conn,
-                    Some(408),
-                    // 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
-                    Some(if server.body_read_timeout.is_some() {
-                        TIMEOUT_RESPONSE_WRITE_CAP
-                    } else {
-                        Duration::ZERO
-                    }),
-                    if server.body_read_timeout.is_some() {
-                        Drain::Always
-                    } else {
-                        Drain::Skip
-                    },
-                )
-                .await;
                 return;
             }
         };
@@ -3213,15 +3034,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
             // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
             // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
-            reject_and_close(
-                &mut stream,
-                sleep.as_mut(),
-                &conn,
-                Some(status),
-                None,
-                drain,
-            )
-            .await;
+            let rejection = Rejection::new(status, drain);
+            reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
             return;
         }
 
@@ -3439,6 +3253,180 @@ impl ConnScope<'_> {
             .linger_timeout
             .min(self.server.read_timeout)
             .min(self.remaining())
+    }
+}
+
+/// 要求を処理せずに返す、本文のないエラー応答と閉じ方。
+struct Rejection {
+    status: u16,
+    /// `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
+    write_cap: Option<Duration>,
+    drain: Drain,
+}
+
+impl Rejection {
+    fn new(status: u16, drain: Drain) -> Self {
+        Self {
+            status,
+            write_cap: None,
+            drain,
+        }
+    }
+
+    /// 読み取りのエラーに返す応答。`None` なら応答を送らずに閉じる。
+    fn for_error(err: &RequestError) -> Option<Self> {
+        error_status(err).map(|status| Self::new(status, Drain::Always))
+    }
+
+    /// 本文の期限切れに返す 408（`docs/design/body-read-timeout.md`）。
+    ///
+    /// 既定は枠を延ばさない（待たずに 1 回だけ書く・読み捨てなし）。猶予は本文の期限を設定したときだけ。
+    fn body_timeout(server: &Server) -> Self {
+        let (write_cap, drain) = match server.body_read_timeout {
+            Some(_) => (TIMEOUT_RESPONSE_WRITE_CAP, Drain::Always),
+            None => (Duration::ZERO, Drain::Skip),
+        };
+        Self {
+            status: 408,
+            write_cap: Some(write_cap),
+            drain,
+        }
+    }
+}
+
+/// `fut` を待つ。`sleep` が先に鳴れば `None`。
+///
+/// `tokio::time::timeout` と同じく `fut` を先に poll し、Pending のときだけ `sleep` を poll する
+/// （期限が 0 でも、すぐ終わる `fut` は終わる）。`tokio::select!` は使わず、コアの tokio feature 構成を増やさない。
+pub(crate) fn before_timer<F: Future>(
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    mut fut: Pin<&mut F>,
+) -> impl Future<Output = Option<F::Output>> {
+    std::future::poll_fn(move |cx| {
+        if let Poll::Ready(output) = fut.as_mut().poll(cx) {
+            return Poll::Ready(Some(output));
+        }
+        sleep.as_mut().poll(cx).map(|()| None)
+    })
+}
+
+/// 次の要求を 1 つ、本文まで読む。`reused` は、この接続で既に要求を受けたか。
+///
+/// 読めた要求は `slot` に置いて返す（値で返すと、写しの分だけ通常の応答が遅くなる）。
+/// `Err` は接続を閉じる。`Some` ならその応答を返してから、`None` なら何も送らずに閉じる。
+async fn read_next_request<'r, S>(
+    stream: &mut S,
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    buf: &mut RecvBuffer,
+    conn: &ConnScope<'_>,
+    reused: bool,
+    slot: &'r mut Option<Request>,
+) -> Result<&'r mut Request, Option<Rejection>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let server = conn.server;
+    // read_timeout より短い間隔で送り続ける相手でも、総生存期間の上限を超えて permit を持ち続けない。
+    let remaining = conn.remaining();
+    if remaining.is_zero() {
+        return Err(None);
+    }
+    // 1 回の読み取りの待ちで生存期間の上限を超えないよう、残り生存期間との短い方に丸める。
+    // 前の要求の期限が残らないよう、読む前に必ず入れ直す。
+    sleep
+        .as_mut()
+        .reset(deadline_after(server.read_timeout.min(remaining)));
+
+    // opt-in 時のみ、待ったあとの最初のバイトで期限を 1 回取り直す（以後は延ばさない）。
+    // 詳細は `Server::read_timeout_resets_at_first_byte` の doc 参照。
+    if server.read_timeout_resets_at_first_byte && reused && buf.unread().is_empty() {
+        let mut pended = false;
+        let mut start = pin!(wait_for_request_start(stream, buf));
+        let observed = pin!(std::future::poll_fn(|cx| {
+            let polled = start.as_mut().poll(cx);
+            pended |= polled.is_pending();
+            polled
+        }));
+        // 期限切れ・I/O エラー・要求の前の EOF は、応答を送らず閉じる。
+        if !matches!(before_timer(sleep.as_mut(), observed).await, Some(Ok(true))) {
+            return Err(None);
+        }
+        if pended {
+            sleep
+                .as_mut()
+                .reset(deadline_after(server.read_timeout.min(conn.remaining())));
+        }
+    }
+
+    let head = match before_timer(sleep.as_mut(), pin!(read_request_head(stream, buf))).await {
+        // 待機・ヘッドの期限切れと、要求の前の EOF: 応答を送らず閉じる。
+        None | Some(Ok(None)) => return Err(None),
+        Some(Err(err)) => return Err(Rejection::for_error(&err)),
+        Some(Ok(Some(head))) => head,
+    };
+
+    // 本文の段階。期限はヘッドの完了から数え、届いたバイトでは延びない。
+    // 本文なし・到着済みの本文は最初の poll で終わり、タイマーに触れない。
+    let head_deadline = sleep.deadline();
+    let progressed = AtomicBool::new(false);
+    // `Expect: 100-continue`（RFC 9110 10.1.1）。本文が未着で、本文の長さの検査を通る
+    // 要求にだけ、本文を読む前に 100 を 1 回返す。検査に落ちる要求は最終応答になる。
+    let send_continue = buf.unread().is_empty()
+        && expects_continue(&head)
+        && matches!(
+            body_length_with_limit(&head, server.max_body_bytes),
+            Ok(BodyLength::Fixed(_) | BodyLength::Chunked)
+        );
+    let continue_done = AtomicBool::new(false);
+    let body_result = {
+        // 100 の書き込みも本文の期限の内側に置く（読まない相手で枠を延ばさない）。
+        let mut body = pin!(async {
+            if send_continue {
+                stream
+                    .write_all(CONTINUE_RESPONSE)
+                    .await
+                    .map_err(RequestError::Io)?;
+                stream.flush().await.map_err(RequestError::Io)?;
+                continue_done.store(true, Ordering::Relaxed);
+            }
+            let mut reader = ProgressReader::new(stream, &progressed);
+            read_request_body(
+                &mut reader,
+                buf,
+                &head,
+                server.max_body_bytes,
+                server.max_chunk_count,
+            )
+            .await
+        });
+        let mut body_deadline: Option<tokio::time::Instant> = None;
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(result) = body.as_mut().poll(cx) {
+                return Poll::Ready(Some(result));
+            }
+            // 初回の Pending、または前回から 1 バイト以上進んだときだけ期限を更新する。
+            let first = body_deadline.is_none();
+            if first || progressed.swap(false, Ordering::Relaxed) {
+                let remaining = conn.remaining();
+                // 既定は、ヘッドの期限（待機・ヘッドの読み取りを数える `read_timeout`）をそのまま使う。
+                let whole = *body_deadline.get_or_insert_with(|| match server.body_read_timeout {
+                    Some(timeout) => deadline_after(timeout.min(remaining)),
+                    None => head_deadline,
+                });
+                let idle = deadline_after(server.read_timeout.min(remaining));
+                sleep.as_mut().reset(whole.min(idle));
+                progressed.store(false, Ordering::Relaxed);
+            }
+            sleep.as_mut().poll(cx).map(|()| None)
+        })
+        .await
+    };
+    match body_result {
+        Some(Ok(body)) => Ok(slot.insert(Request { head, body })),
+        Some(Err(err)) => Err(Rejection::for_error(&err)),
+        // 100 を書き終える前の期限切れ: 途中の 100 に 408 をつなげず、そのまま閉じる。
+        None if send_continue && !continue_done.load(Ordering::Relaxed) => Err(None),
+        None => Err(Some(Rejection::body_timeout(server))),
     }
 }
 
@@ -3756,31 +3744,25 @@ fn first_rejection(
         })
 }
 
-/// 本文のない応答を `Connection: close` で書き、残りの入力を `drain` に従って読み捨てる。
+/// 本文のない応答を `Connection: close` で書き、残りの入力を `rejection.drain` に従って読み捨てる。
 ///
-/// `status` が `None` なら何も書かずに戻る。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
 /// 入力を読み切っていないため、すぐ閉じると RST で応答が失われうる。書き終えられなかったときは読み捨てない。
 /// 直列化したバイト列は、読み捨ての await の前に手放す。
 async fn reject_and_close<S>(
     stream: &mut S,
     mut sleep: Pin<&mut tokio::time::Sleep>,
     conn: &ConnScope<'_>,
-    status: Option<u16>,
-    write_cap: Option<Duration>,
-    drain: Drain,
+    rejection: Rejection,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(status) = status else {
-        return;
-    };
-    let bytes = serialize_close_with_date(status);
+    let bytes = serialize_close_with_date(rejection.status);
     let responded = write_response(
         stream,
         sleep.as_mut(),
         conn.started_at,
         conn.server.max_connection_lifetime,
-        write_cap,
+        rejection.write_cap,
         &bytes,
     )
     .await
@@ -3792,7 +3774,7 @@ async fn reject_and_close<S>(
             sleep,
             conn.linger_budget(),
             conn.server.linger_max_bytes,
-            drain,
+            rejection.drain,
         )
         .await;
     }
@@ -5419,6 +5401,88 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
 
         flag.store(true, Ordering::Relaxed);
         assert!(!conn(&long).may_continue());
+    }
+
+    /// 期限が過ぎていても、すぐ終わる方が勝つ。終わらなければ `None`。
+    #[tokio::test(start_paused = true)]
+    async fn before_timer_prefers_ready_output_over_elapsed_timer() {
+        let mut sleep = pin!(tokio::time::sleep(Duration::ZERO));
+        let ready = pin!(std::future::ready(1));
+        assert_eq!(before_timer(sleep.as_mut(), ready).await, Some(1));
+        let never = pin!(std::future::pending::<()>());
+        assert_eq!(before_timer(sleep.as_mut(), never).await, None);
+    }
+
+    /// `input` を渡した後は黙る相手（`eof` なら書き込み側を閉じる相手）から 1 件読む。
+    /// 読めたらターゲットと本文、読めなければ応答の (ステータス, 書き込みの上限, 読み捨て) を返す。
+    #[allow(clippy::type_complexity)]
+    async fn read_one(
+        server: &Server,
+        input: &[u8],
+        eof: bool,
+    ) -> Result<(String, Vec<u8>), Option<(u16, Option<Duration>, Drain)>> {
+        let (mut client, mut stream) = tokio::io::duplex(1024);
+        client.write_all(input).await.unwrap();
+        if eof {
+            client.shutdown().await.unwrap();
+        }
+        let flag = AtomicBool::new(false);
+        let conn = ConnScope {
+            server,
+            started_at: Instant::now(),
+            shutdown_flag: &flag,
+        };
+        let mut sleep = pin!(tokio::time::sleep(Duration::ZERO));
+        let (mut buf, mut slot) = (RecvBuffer::new(), None);
+        read_next_request(
+            &mut stream,
+            sleep.as_mut(),
+            &mut buf,
+            &conn,
+            false,
+            &mut slot,
+        )
+        .await
+        .map(|request| (request.head.target().to_owned(), request.body.clone()))
+        .map_err(|rejection| rejection.map(|r| (r.status, r.write_cap, r.drain)))
+    }
+
+    /// 読み取りの結果ごとに、応答の有無・ステータス・閉じ方が決まる。
+    #[tokio::test(start_paused = true)]
+    async fn read_next_request_decides_rejection_per_outcome() {
+        const PARTIAL_BODY: &[u8] = b"POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\na";
+        let server = Server::new();
+        let full = b"POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nab";
+        assert_eq!(
+            read_one(&server, full, false).await,
+            Ok(("/p".to_owned(), b"ab".to_vec()))
+        );
+        // 要求の前の EOF・ヘッドの途中の EOF・ヘッドの期限切れ・本文の途中の EOF は、何も送らない。
+        for (input, eof) in [
+            (&b""[..], true),
+            (b"GET / HT", true),
+            (b"GET / HT", false),
+            (PARTIAL_BODY, true),
+        ] {
+            assert_eq!(read_one(&server, input, eof).await, Err(None), "{input:?}");
+        }
+        assert_eq!(
+            read_one(&server, b"bad\r\n\r\n", false).await,
+            Err(Some((400, None, Drain::Always)))
+        );
+        // 本文の期限切れは 408。猶予は `body_read_timeout` を設定したときだけ。
+        assert_eq!(
+            read_one(&server, PARTIAL_BODY, false).await,
+            Err(Some((408, Some(Duration::ZERO), Drain::Skip)))
+        );
+        let with_body_timeout = Server::new().body_read_timeout(Duration::from_secs(1));
+        assert_eq!(
+            read_one(&with_body_timeout, PARTIAL_BODY, false).await,
+            Err(Some((408, Some(TIMEOUT_RESPONSE_WRITE_CAP), Drain::Always)))
+        );
+        // 生存期間を過ぎた接続では、届いている要求も読まない。
+        let expired = Server::new().max_connection_lifetime(Duration::ZERO);
+        assert_eq!(read_one(&expired, full, false).await, Err(None));
     }
 
     /// エラー応答は、どのエラーでも本文が空で、接続を閉じる。

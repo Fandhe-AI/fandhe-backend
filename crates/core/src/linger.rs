@@ -20,11 +20,13 @@ use fandhe_backend_http::buffer::RecvBuffer;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::{Instant, Sleep};
 
+use crate::server::{before_timer, deadline_after};
+
 /// 読み捨てに使うバッファの大きさ。
 const DRAIN_BUFFER_BYTES: usize = 16 * 1024;
 
 /// 応答の後に、残りの入力をどう扱うか。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Drain {
     /// 読み捨てずに閉じる。
     Skip,
@@ -57,23 +59,14 @@ async fn shutdown_and_drain<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let deadline = crate::server::deadline_after(timeout);
+    let deadline = deadline_after(timeout);
     sleep.as_mut().reset(deadline);
 
-    let write_closed = {
-        let mut close = pin!(async {
-            stream.flush().await?;
-            stream.shutdown().await
-        });
-        std::future::poll_fn(|cx| {
-            if let Poll::Ready(result) = close.as_mut().poll(cx) {
-                return Poll::Ready(result.is_ok());
-            }
-            sleep.as_mut().poll(cx).map(|()| false)
-        })
-        .await
-    };
-    if !write_closed {
+    let close = pin!(async {
+        stream.flush().await?;
+        stream.shutdown().await
+    });
+    if !matches!(before_timer(sleep.as_mut(), close).await, Some(Ok(()))) {
         return;
     }
 
