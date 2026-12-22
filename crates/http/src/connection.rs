@@ -21,9 +21,7 @@ use tokio::io::AsyncRead;
 use crate::body::{BodyError, BodyLength, MAX_BODY_BYTES, body_length_with_limit};
 use crate::buffer::RecvBuffer;
 use crate::chunked::{ChunkedDecoder, ChunkedError, DecodeOutcome, MAX_CHUNK_COUNT};
-use crate::request::{
-    HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head, trim_ows_str,
-};
+use crate::request::{HttpVersion, ParseError, ParseOutcome, RequestHead, parse_request_head};
 
 /// 読み取り済みの 1 リクエスト（ヘッド + body）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +96,7 @@ impl From<ChunkedError> for RequestError {
 
 /// `Connection` ヘッダと HTTP バージョンから keep-alive の可否を判定する。
 ///
-/// `Connection` ヘッダは複数出現しうるため [`RequestHead::headers`] で全件を
+/// `Connection` ヘッダは複数出現しうるため全件を
 /// カンマ区切り token に分解し、各 token を前後の OWS を trim した上で ASCII
 /// 大小文字を無視して比較する。
 ///
@@ -119,24 +117,15 @@ impl From<ChunkedError> for RequestError {
 /// assert!(!should_keep_alive(&head));
 /// ```
 pub fn should_keep_alive(head: &RequestHead) -> bool {
-    let tokens = || {
-        head.headers()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
-            .flat_map(|(_, value)| value.split(','))
-            .map(trim_ows_str)
-    };
-
-    let has_close = || tokens().any(|token| token.eq_ignore_ascii_case("close"));
+    let has = |token| head.has_list_member("connection", token);
 
     match head.version {
-        HttpVersion::Http11 => !has_close(),
+        HttpVersion::Http11 => !has("close"),
         // HTTP/1.0 はデフォルトが close なので `keep-alive` トークンが必要だが、
         // `Connection: keep-alive, close` のように両方が指定された場合は
         // `close` を優先して接続を閉じる（明示的な close 指定は他のトークン
         // より優先されるべきという RFC 7230 の精神に合わせる）。
-        HttpVersion::Http10 => {
-            !has_close() && tokens().any(|token| token.eq_ignore_ascii_case("keep-alive"))
-        }
+        HttpVersion::Http10 => !has("close") && has("keep-alive"),
     }
 }
 
@@ -166,13 +155,7 @@ pub const CONTINUE_RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 /// assert!(expects_continue(&head));
 /// ```
 pub fn expects_continue(head: &RequestHead) -> bool {
-    head.version == HttpVersion::Http11
-        && head
-            .headers()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("expect"))
-            .flat_map(|(_, value)| value.split(','))
-            .map(trim_ows_str)
-            .any(|member| member.eq_ignore_ascii_case("100-continue"))
+    head.version == HttpVersion::Http11 && head.has_list_member("expect", "100-continue")
 }
 
 /// `reader` から 1 リクエスト分（ヘッド + body）を読み取る。

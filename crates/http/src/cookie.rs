@@ -26,6 +26,8 @@
 //! - セッション: [`SetCookie::session`] は `HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/` が既定で `SameSite=None` は表せない。
 //!   [`SetCookie::session_removal`] は同属性に `Max-Age=0` を足す。`Domain` / `Expires` / `Partitioned` は範囲外
 
+use crate::request::{is_token, trim_ows_str};
+
 /// 単一 `Cookie` ヘッダから許容する cookie-pair 数の上限。
 ///
 /// [`crate::query::MAX_QUERY_PAIRS`] と同水準。[`crate::request::RequestHead::cookies`]
@@ -130,15 +132,11 @@ fn is_cookie_octet(b: u8) -> bool {
 
 /// 単一の cookie-pair（`name=value` の 1 組）を検証・分解する（読み取り側）。
 ///
-/// 前後の OWS は呼び出し元（[`parse_cookie_header`]）が trim 済みの前提。
+/// 前後の OWS は呼び出し元（[`parse_cookie_values`]）が trim 済みの前提。
 /// 名前は tchar 1 文字以上、値は cookie-octet のみ（空可）。DQUOTE 囲みは引用符を除去して返す。
-///
-/// `pub(crate)`: [`crate::request::RequestHead::cookies`] が複数 `Cookie`
-/// ヘッダを跨る累積 DoS 上限をチェックしたうえで、ヘッダごとの `&str` を
-/// 所有権コピーなし（zero-copy）で直接検証するために共有する。
-pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError> {
+fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError> {
     let (name, raw_value) = pair.split_once('=').ok_or(CookieError::InvalidCookiePair)?;
-    if name.is_empty() || !name.bytes().all(crate::request::is_tchar) {
+    if !is_token(name.as_bytes()) {
         return Err(CookieError::InvalidCookiePair);
     }
     let value = match raw_value.strip_prefix('"') {
@@ -208,16 +206,29 @@ pub(crate) fn parse_cookie_pair(pair: &str) -> Result<(&str, &str), CookieError>
 /// );
 /// ```
 pub fn parse_cookie_header(value: &str) -> Result<Vec<(&str, &str)>, CookieError> {
-    if value.len() > MAX_COOKIE_STRING_BYTES {
+    parse_cookie_values(std::iter::once(value))
+}
+
+/// 1 本以上の `Cookie` ヘッダ値を、`"; "` で連結した 1 本と同じ規則で分解する。
+///
+/// - 上限は連結後の長さと組数で検査する（ヘッダを分けても上限は増えない。fail-closed）
+/// - 実際には連結しない。連結すると、戻り値が入力ではなく一時文字列の借用になるため。
+///   pair は `;` を跨がないので、ヘッダごとに分解しても結果は同じになる
+pub(crate) fn parse_cookie_values<'a>(
+    values: impl Iterator<Item = &'a str> + Clone,
+) -> Result<Vec<(&'a str, &'a str)>, CookieError> {
+    let joined_len = values.clone().map(|v| v.len() + 2).sum::<usize>();
+    if joined_len.saturating_sub(2) > MAX_COOKIE_STRING_BYTES {
         return Err(CookieError::CookieStringTooLarge);
     }
-    let segments: Vec<&str> = value.split(';').map(crate::request::trim_ows_str).collect();
-    if segments.len() > MAX_COOKIE_COUNT {
+    let segments = values.flat_map(|v| v.split(';'));
+    let count = segments.clone().count();
+    if count > MAX_COOKIE_COUNT {
         return Err(CookieError::TooManyCookies);
     }
-    let mut pairs = Vec::with_capacity(segments.len());
+    let mut pairs = Vec::with_capacity(count);
     for segment in segments {
-        pairs.push(parse_cookie_pair(segment)?);
+        pairs.push(parse_cookie_pair(trim_ows_str(segment))?);
     }
     Ok(pairs)
 }
@@ -339,12 +350,14 @@ const SECURE_PREFIX: &[u8] = b"__Secure-";
 /// 名前の接頭辞を ASCII 大文字小文字無視で判定する。バイト列比較のため
 /// 文字境界での panic は起きない。
 fn detect_prefix(name: &str) -> Option<CookiePrefix> {
-    let b = name.as_bytes();
-    if b.len() >= HOST_PREFIX.len() && b[..HOST_PREFIX.len()].eq_ignore_ascii_case(HOST_PREFIX) {
+    let starts_with = |prefix: &[u8]| {
+        name.as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    if starts_with(HOST_PREFIX) {
         Some(CookiePrefix::Host)
-    } else if b.len() >= SECURE_PREFIX.len()
-        && b[..SECURE_PREFIX.len()].eq_ignore_ascii_case(SECURE_PREFIX)
-    {
+    } else if starts_with(SECURE_PREFIX) {
         Some(CookiePrefix::Secure)
     } else {
         None
@@ -363,7 +376,7 @@ impl SetCookie {
     /// `name` と `value` から検証済みの [`SetCookie`] を構築する。
     ///
     /// - `name`: 非空かつ全バイトが RFC 9110 tchar（RFC 6265 の
-    ///   cookie-name = token と同一。`crate::request::is_tchar` を共有）。
+    ///   cookie-name = token と同一。`crate::request::is_token` を共有）。
     ///   違反は [`CookieError::InvalidName`]
     /// - `value`: 全バイトが RFC 6265 cookie-octet
     ///   （`is_cookie_octet` 参照）。空値は許可する（RFC 6265 上
@@ -414,13 +427,24 @@ impl SetCookie {
     /// 名前（tchar）→ 値（cookie-octet）の共通検証。全構築経路で共有し、
     /// 検証順序のずれ・バイパス経路を作らない。
     fn validate_name_value(name: &str, value: &str) -> Result<(), CookieError> {
-        if name.is_empty() || !name.bytes().all(crate::request::is_tchar) {
+        if !is_token(name.as_bytes()) {
             return Err(CookieError::InvalidName);
         }
         if !value.bytes().all(is_cookie_octet) {
             return Err(CookieError::InvalidValue);
         }
         Ok(())
+    }
+
+    /// [`Self::host_prefixed`] と [`Self::secure_prefixed`] の本体。
+    ///
+    /// 名前が `prefix` の接頭辞で始まらなければ [`CookieError::PrefixMismatch`]。
+    fn prefixed(name: String, value: String, prefix: CookiePrefix) -> Result<Self, CookieError> {
+        Self::validate_name_value(&name, &value)?;
+        if detect_prefix(&name) != Some(prefix) {
+            return Err(CookieError::PrefixMismatch);
+        }
+        Ok(Self::build(name, value, Some(prefix)))
     }
 
     fn build(name: String, value: String, prefix: Option<CookiePrefix>) -> Self {
@@ -560,13 +584,7 @@ impl SetCookie {
         name: impl Into<String>,
         value: impl Into<String>,
     ) -> Result<Self, CookieError> {
-        let name = name.into();
-        let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        if detect_prefix(&name) != Some(CookiePrefix::Host) {
-            return Err(CookieError::PrefixMismatch);
-        }
-        Ok(Self::build(name, value, Some(CookiePrefix::Host)))
+        Self::prefixed(name.into(), value.into(), CookiePrefix::Host)
     }
 
     /// `__Secure-` 接頭辞付き cookie を構築する（`Secure` を自動付与）。
@@ -590,13 +608,7 @@ impl SetCookie {
         name: impl Into<String>,
         value: impl Into<String>,
     ) -> Result<Self, CookieError> {
-        let name = name.into();
-        let value = value.into();
-        Self::validate_name_value(&name, &value)?;
-        if detect_prefix(&name) != Some(CookiePrefix::Secure) {
-            return Err(CookieError::PrefixMismatch);
-        }
-        Ok(Self::build(name, value, Some(CookiePrefix::Secure)))
+        Self::prefixed(name.into(), value.into(), CookiePrefix::Secure)
     }
 
     /// `HttpOnly` 属性を付与する（JavaScript からの cookie 読み取りを禁止し、

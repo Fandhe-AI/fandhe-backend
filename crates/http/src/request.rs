@@ -184,10 +184,26 @@ impl RequestHead {
     /// assert_eq!(head.header("missing"), None);
     /// ```
     pub fn header(&self, name: &str) -> Option<&str> {
+        self.header_values(name).next()
+    }
+
+    /// `name`（ASCII 大文字小文字を無視）に一致するヘッダの値を、出現順にすべて返す。
+    ///
+    /// 名前で絞る検索の唯一の実装。1 件だけ許すヘッダの重複の検査は呼び出し元が行う。
+    pub(crate) fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + Clone {
         self.headers
             .iter()
-            .find(|(k, _)| self.buf[k.clone()].eq_ignore_ascii_case(name))
+            .filter(move |(k, _)| self.buf[k.clone()].eq_ignore_ascii_case(name))
             .map(|(_, v)| &self.buf[v.clone()])
+    }
+
+    /// カンマ区切りのヘッダ `name`（複数行も可）に、要素 `member` があるかを返す。
+    ///
+    /// 要素は前後の OWS を除き、ASCII 大文字小文字を無視して比べる。
+    pub(crate) fn has_list_member(&self, name: &str, member: &str) -> bool {
+        self.header_values(name)
+            .flat_map(|value| value.split(','))
+            .any(|m| trim_ows_str(m).eq_ignore_ascii_case(member))
     }
 
     /// 全ヘッダを出現順に走査するイテレータを返す。
@@ -328,38 +344,11 @@ impl RequestHead {
     /// assert_eq!(head.cookies().unwrap(), Vec::<(&str, &str)>::new());
     /// ```
     pub fn cookies(&self) -> Result<Vec<(&str, &str)>, crate::cookie::CookieError> {
-        let raw_headers: Vec<&str> = self
-            .headers()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
-            .map(|(_, value)| value)
-            .collect();
-        if raw_headers.is_empty() {
+        let mut values = self.header_values("cookie").peekable();
+        if values.peek().is_none() {
             return Ok(Vec::new());
         }
-        // `"; "` で結合してから分解した場合と同一の結果にするが、実際に
-        // 文字列を連結すると戻り値の借用元がこの関数のローカル変数になり
-        // `&self` ライフタイムへ結び付けられなくなる（借用エラー）。
-        // そこで連結済みバイト長・組数のみを計算して累積上限を検証し
-        // （迂回防止、`crate::cookie` モジュール doc「読み取り側」節）、
-        // 各ヘッダは個別に `crate::cookie::parse_cookie_pair` へ通す。
-        // pair は `;` 区切りセグメント単位で完結し境界を跨がないため、
-        // 個別ヘッダ処理と一括連結処理の結果は同一になる。
-        let joined_len =
-            raw_headers.iter().map(|h| h.len()).sum::<usize>() + (raw_headers.len() - 1) * 2;
-        if joined_len > crate::cookie::MAX_COOKIE_STRING_BYTES {
-            return Err(crate::cookie::CookieError::CookieStringTooLarge);
-        }
-        let segments: Vec<&str> = raw_headers
-            .iter()
-            .flat_map(|h| h.split(';').map(trim_ows_str))
-            .collect();
-        if segments.len() > crate::cookie::MAX_COOKIE_COUNT {
-            return Err(crate::cookie::CookieError::TooManyCookies);
-        }
-        segments
-            .into_iter()
-            .map(crate::cookie::parse_cookie_pair)
-            .collect()
+        crate::cookie::parse_cookie_values(values)
     }
 }
 
@@ -704,12 +693,17 @@ static TCHAR_TABLE: [bool; 256] = {
 
 /// RFC 9110 の tchar（token 構成文字）判定。
 ///
-/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。ヘッダ名・メソッドの
-/// token 検証に使う。`crate::response::AllowedMethods`（`Allow` ヘッダ用の
-/// 検証済みメソッド型、TASK-177）がこのパーサと同一の判定基準を共有するため
-/// `pub(crate)` として公開する（二重定義によるドリフト防止）。
-pub(crate) fn is_tchar(b: u8) -> bool {
+/// `!#$%&'*+-.^_`|~` と DIGIT・ALPHA のみを許容する。
+fn is_tchar(b: u8) -> bool {
     TCHAR_TABLE[b as usize]
+}
+
+/// RFC 9110 の token（1 文字以上の tchar）判定。
+///
+/// ヘッダ名・メソッド・cookie 名の検証に使う。読み取り側と応答側で判定がずれないよう、
+/// クレート内の token 検証はすべてここを通す。
+pub(crate) fn is_token(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(|&b| is_tchar(b))
 }
 
 /// 制御文字（DoS・インジェクション対策で拒否する対象）判定。
@@ -786,7 +780,7 @@ fn parse_request_line(
             _ => return Err(ParseError::InvalidRequestLine),
         };
 
-    if !method.iter().all(|&b| is_tchar(b)) {
+    if !is_token(method) {
         return Err(ParseError::InvalidRequestLine);
     }
     // request-target: SP は split で既に除外済み。制御文字は上で行全体を検査済み。
@@ -851,7 +845,7 @@ fn parse_header_line(
         .ok_or(ParseError::InvalidHeader)?;
     let (name, value_raw) = (&line[..colon_pos], &line[colon_pos + 1..]);
 
-    if name.is_empty() || !name.iter().all(|&b| is_tchar(b)) {
+    if !is_token(name) {
         return Err(ParseError::InvalidHeader);
     }
 
@@ -1699,6 +1693,82 @@ mod tests {
     fn tchar_table_matches_definition_for_all_bytes() {
         for b in 0..=255u8 {
             assert_eq!(is_tchar(b), tchar_slow(b), "byte {b:#x}");
+        }
+    }
+
+    #[test]
+    fn token_is_one_or_more_tchars() {
+        assert!(is_token(b"X-Custom_1"));
+        assert!(is_token(b"*"));
+        assert!(!is_token(b""));
+        for bad in [
+            &b"a b"[..],
+            b"a,b",
+            b"a:",
+            b"\ta",
+            b"a\x7f",
+            b"\xe3\x81\x82",
+        ] {
+            assert!(!is_token(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn header_values_returns_all_matches_in_order() {
+        let buf =
+            b"GET / HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-Ab: no\r\nx-a:\r\nX: no\r\nX-A: 3\r\n\r\n";
+        let (head, _) = complete(buf);
+        let all: Vec<_> = head.header_values("x-A").collect();
+        assert_eq!(all, ["1", "", "3"]);
+        assert_eq!(head.header("x-A"), Some("1"));
+        assert_eq!(head.header_values("missing").count(), 0);
+    }
+
+    #[test]
+    fn has_list_member_checks_every_line_and_whole_members() {
+        let buf = b"GET / HTTP/1.1\r\nHost: h\r\nX-L: a, Bee\r\nx-l: ,\tc \r\nY: d\r\n\r\n";
+        let (head, _) = complete(buf);
+        for member in ["a", "bee", "C"] {
+            assert!(head.has_list_member("X-L", member), "{member}");
+        }
+        // 部分一致・別のヘッダの要素は数えない。
+        for member in ["be", "a, bee", "d"] {
+            assert!(!head.has_list_member("X-L", member), "{member}");
+        }
+    }
+
+    /// 連結後の長さは、ヘッダの間の `"; "`（2 バイト）を含めて数える。
+    #[test]
+    fn cookies_joined_length_boundary_counts_separators() {
+        let max = crate::cookie::MAX_COOKIE_STRING_BYTES;
+        for (total, ok) in [(max, true), (max + 1, false)] {
+            // 3 本: `a=1` + `"; "` + `b=2` + `"; "` + `c=…`
+            let last = format!("c={}", "x".repeat(total - 3 - 2 - 3 - 2 - 2));
+            let buf = format!(
+                "GET / HTTP/1.1\r\nHost: h\r\nCookie: a=1\r\nCookie: b=2\r\nCookie: {last}\r\n\r\n"
+            );
+            let (head, _) = complete(buf.as_bytes());
+            match head.cookies() {
+                Ok(pairs) => assert!(ok && pairs.len() == 3, "{total}"),
+                Err(e) => {
+                    assert!(!ok, "{total}");
+                    assert_eq!(e, crate::cookie::CookieError::CookieStringTooLarge);
+                }
+            }
+        }
+    }
+
+    /// 空の `Cookie` 行は「ヘッダなし」と違い、空の pair として拒否する。
+    #[test]
+    fn cookies_empty_line_is_rejected_unlike_missing_header() {
+        for lines in ["Cookie:\r\n", "Cookie: a=1\r\nCookie:\r\n"] {
+            let buf = format!("GET / HTTP/1.1\r\nHost: h\r\n{lines}\r\n");
+            let (head, _) = complete(buf.as_bytes());
+            assert_eq!(
+                head.cookies().unwrap_err(),
+                crate::cookie::CookieError::InvalidCookiePair,
+                "{lines:?}"
+            );
         }
     }
 
