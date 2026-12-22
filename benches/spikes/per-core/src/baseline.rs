@@ -19,11 +19,9 @@ pub fn build_runtime(cfg: &Config) -> io::Result<tokio::runtime::Runtime> {
 }
 
 pub async fn run(cfg: &Config, stats: Arc<WorkerStats>) -> io::Result<()> {
-    let mut server = crate::handler::build_server(cfg.ac13, cfg.count_requests, stats);
-    if let Some(n) = cfg.max_connections {
-        server = server.max_connections(n);
-    }
-    let bound = server.bind(&cfg.bind).await?;
+    let bound = crate::handler::server_for(cfg, stats)
+        .bind(&cfg.bind)
+        .await?;
     eprintln!("baseline listening on {}", bound.local_addr()?);
     bound.run().await
 }

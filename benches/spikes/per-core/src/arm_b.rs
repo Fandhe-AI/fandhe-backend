@@ -135,8 +135,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
         senders.push(tx);
         let (st, hs) = (Arc::clone(&stats[id]), Arc::clone(&handoff[id]));
         let core = core_ids.get(id % core_ids.len().max(1)).copied();
-        let (count, rt_kind) = ((cfg.count_requests, cfg.ac13), cfg.worker_rt);
-        let blocking = cfg.blocking_threads;
+        let cfg = cfg.clone();
         let (fail_tx, ready_tx) = (fail_tx.clone(), ready_tx.clone());
         let stop = threads.shutdown.subscribe();
         threads.handles.push(
@@ -154,7 +153,7 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
                             st.cpu.store(c.id as u64, Ordering::Relaxed);
                         }
                     }
-                    run_worker(rt_kind, rx, st, hs, count, blocking, ready_tx, stop);
+                    run_worker(&cfg, rx, st, hs, ready_tx, stop);
                 })?,
         );
     }
@@ -206,29 +205,22 @@ pub fn start(cfg: &Config) -> io::Result<RunningArmB> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_worker(
-    kind: WorkerRt,
+    cfg: &Config,
     rx: tmpsc::Receiver<Msg>,
     st: Arc<WorkerStats>,
     hs: Arc<HandoffStats>,
-    count: (bool, bool),
-    blocking: Option<usize>,
     ready: Ready,
     stop: Stop,
 ) {
     let mut b = tokio::runtime::Builder::new_current_thread();
     b.enable_all();
-    if let Some(n) = blocking {
+    if let Some(n) = cfg.blocking_threads {
         b.max_blocking_threads(n);
     }
-    // 上限系の設定メソッドは呼ばず既定値を使う（設定ダンプとの一致を構造的に保つ）。
-    let server = Arc::new(crate::handler::build_server(
-        count.1,
-        count.0,
-        Arc::clone(&st),
-    ));
-    match kind {
+    // 設定ダンプと同じ組み立てを使う（記録と実際の設定を食い違わせない）。
+    let server = Arc::new(crate::handler::server_for(cfg, Arc::clone(&st)));
+    match cfg.worker_rt {
         WorkerRt::CurrentThread => match b.build() {
             Ok(rt) => {
                 let _ = ready.send(Ok(None));

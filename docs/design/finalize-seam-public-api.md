@@ -26,7 +26,7 @@ PR #458（イシュー #451、`finalize_streaming_head` 追加）のレビュー
 | シーム | 適用対象 | 適用内容 | 除外対象 |
 |--------|---------|---------|---------|
 | `finalize_response` | 一括応答（`try_intercept` 応答・既定 `Handler::handle` 応答の合流点） | CORS → 圧縮の順で逐次適用（`cors`/`compression` feature 有効時のみ、`Server::cors`/`Server::compression` 登録時のみ） | `RequestGate` 拒否応答・パースエラー応答（fail-closed、`plugin-boundary.md` 5.9.4 節） |
-| `finalize_streaming_head` | ストリーミング応答ヘッド（`Handler::handle_streaming` opt-in 経路、`write_streaming_response` がヘッド確定時に 1 回呼ぶ） | CORS のみ（`cors` feature 有効時のみ、`Server::cors` 登録時のみ） | 圧縮（body 全体を確定させる後処理であり chunked framing の直接書き出しループと両立できないため意図的に対象外、`plugin-boundary.md` 5.9.7 節） |
+| `finalize_streaming_head` | ストリーミング応答ヘッド（`Handler::handle_streaming` opt-in 経路、`write_streaming_response` がヘッド確定時に 1 回呼ぶ） | CORS のみ（`cors` feature 有効時のみ、`Server::cors` 登録時のみ） | 圧縮（body 全体を確定させる `finalize_response` の圧縮は chunked framing の直接書き出しループと両立できないため対象外、`plugin-boundary.md` 5.9.7 節。チャンク単位の圧縮は別のシーム `prepare_streaming_compression` が担う、5.10.6 節） |
 
 両シームとも CORS 判定条件は共通ヘルパ `apply_cors`（`cors` feature 時のみコンパイル）
 に単一情報源化されており（イシュー #451）、プリフライトリクエストには適用しない
@@ -147,7 +147,7 @@ finalize 系の設計上の利点（5.9.3 節）は、`map_response` も同型�
 ## 8. スコープ外（現イシューに混ぜない）
 
 - 第 3 のレスポンス後処理型プラグインの追加
-- チャンク単位のストリーミング gzip 圧縮（`plugin-boundary.md` 5.10.3 節の既存後続
-  課題）
+- チャンク単位のストリーミング gzip 圧縮（後にイシュー #461 で実装済み、`plugin-boundary.md`
+  5.10.6 節）
 - 「圧縮・CORS 適用後の最終応答への介入」フックの実装（6 節の再検討条件が満たされた
   時点でユーザー承認のうえイシュー化する）

@@ -851,6 +851,9 @@ mod tests {
     }
 
     /// `Upgrade` ヘッダを持つ要求だけを Upgrade として扱う `UpgradeHandler`。委譲先は無いため 501 になる。
+    ///
+    /// `tests/linger_close.rs` の `AnyUpgrade` と趣旨は同じだが、こちらはヘッダの値を見ない
+    /// （あちらは `x-test` だけに一致する）。統合試験とは別のクレートになるため共有しない。
     struct XTestUpgrade;
 
     impl crate::extension::UpgradeHandler for XTestUpgrade {

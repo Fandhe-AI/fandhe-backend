@@ -1,25 +1,27 @@
 //! 設定ダンプ。値ごとに出所を付け、`crates/core/tests/golden/limits.golden` 互換の
 //! `key = value`（時間は `_ms`）で出す。
 //!
-//! `Server::limits()`（#1087）が base に無いため、core 内部の既定値は `mirrored`
-//! （server.rs の `DEFAULT_*` 定数の写し）として持ち、テストで server.rs の定義と照合する。
-//! #1087 のマージ後は `Server` から読む方式へ切り替える。
+//! 出所は 3 つ:
+//! - `server-limits`: 起動する腕が使う `Server`（[`server_for`]）の `Server::limits()` から読んだ値
+//! - `http-const`: `Server::limits()` に無い、`fandhe_backend_http` の公開定数
+//! - `spike`: スパイクが自分で持つ値
 
-use crate::cli::{Config, ConnLimit};
-use fandhe_backend_http::{body, chunked, cookie, form, query, request};
+use crate::cli::{Arm, Config, ConnLimit};
+use crate::handler::server_for;
+use crate::stats::WorkerStats;
+use fandhe_backend_core::ServerLimits;
+use fandhe_backend_http::{chunked, cookie, form, query, request};
 use std::collections::BTreeMap;
 
-pub const MIRRORED_READ_TIMEOUT_MS: u64 = 30_000;
-pub const MIRRORED_WRITE_TIMEOUT_MS: u64 = 30_000;
-pub const MIRRORED_MAX_CONNECTION_LIFETIME_MS: u64 = 300_000;
-pub const MIRRORED_MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
-pub const MIRRORED_SHUTDOWN_GRACE_PERIOD_MS: u64 = 30_000;
 /// 同時接続数の総上限。スパイクがセマフォで強制する値で、core の既定と同じ。
 pub const MAX_CONNECTIONS: usize = 10_000;
 pub const ACCEPT_ERROR_BACKOFF_MS: u64 = 10;
 pub const LISTEN_BACKLOG: u32 = 1024;
 /// 腕 (b) の acceptor → ワーカ間チャネル容量（ワーカごと）。
 pub const HANDOFF_CAPACITY: usize = 1024;
+
+/// [`ServerLimits`] から読んだ値の出所。
+const SERVER: &str = "server-limits";
 
 pub struct Entry {
     pub value: String,
@@ -33,13 +35,11 @@ fn e(value: impl ToString, source: &'static str) -> Entry {
     }
 }
 
-/// `max_connections` の実効総数（per-worker は `ceil(総数 / N)` × N）。
+/// 腕 (a)・(b) がセマフォで強制する `max_connections` の実効総数（per-worker は `ceil(総数 / N)` × N）。
 pub fn effective_max_connections(cfg: &Config) -> usize {
     let total = cfg.max_connections.unwrap_or(MAX_CONNECTIONS);
     match cfg.conn_limit {
         ConnLimit::Shared => total,
-        // baseline はワーカ別上限を適用しない（cli が組み合わせを拒否する。念のため）。
-        ConnLimit::PerWorker if cfg.arm == crate::cli::Arm::Baseline => total,
         ConnLimit::PerWorker => per_worker_permits(total, cfg.workers) * cfg.workers,
     }
 }
@@ -50,33 +50,56 @@ pub fn per_worker_permits(total: usize, workers: usize) -> usize {
 
 /// `pin_applied` は起動後にしか分からないため呼び出し側が渡す（出力前は `None`）。
 pub fn entries(cfg: &Config, pin_applied: Option<bool>) -> BTreeMap<String, Entry> {
+    let limits = server_for(cfg, WorkerStats::new()).limits();
+    entries_from(cfg, &limits, pin_applied)
+}
+
+fn entries_from(
+    cfg: &Config,
+    limits: &ServerLimits,
+    pin_applied: Option<bool>,
+) -> BTreeMap<String, Entry> {
     let mut m = BTreeMap::new();
     let mut put = |k: &str, v: Entry| {
         m.insert(k.to_string(), v);
     };
-    put("read_timeout_ms", e(MIRRORED_READ_TIMEOUT_MS, "mirrored"));
-    put("write_timeout_ms", e(MIRRORED_WRITE_TIMEOUT_MS, "mirrored"));
+    // baseline は listen と接続上限の強制も `Server` に任せる。腕 (a)・(b) は自前で行う。
+    let (max_connections, listen_backlog) = match cfg.arm {
+        Arm::Baseline => (
+            e(limits.max_connections, SERVER),
+            e(limits.listen_backlog, SERVER),
+        ),
+        Arm::A | Arm::B => (
+            e(effective_max_connections(cfg), "spike"),
+            e(LISTEN_BACKLOG, "spike"),
+        ),
+    };
+    put(
+        "read_timeout_ms",
+        e(limits.read_timeout.as_millis(), SERVER),
+    );
+    put(
+        "write_timeout_ms",
+        e(limits.write_timeout.as_millis(), SERVER),
+    );
     put(
         "max_connection_lifetime_ms",
-        e(MIRRORED_MAX_CONNECTION_LIFETIME_MS, "mirrored"),
+        e(limits.max_connection_lifetime.as_millis(), SERVER),
     );
     put(
         "max_requests_per_connection",
-        e(MIRRORED_MAX_REQUESTS_PER_CONNECTION, "mirrored"),
+        e(limits.max_requests_per_connection, SERVER),
     );
     put(
         "shutdown_grace_period_ms",
-        e(MIRRORED_SHUTDOWN_GRACE_PERIOD_MS, "mirrored"),
+        e(limits.shutdown_grace_period.as_millis(), SERVER),
     );
-    put(
-        "max_connections",
-        e(effective_max_connections(cfg), "spike"),
-    );
+    put("max_connections", max_connections);
     put(
         "accept_error_backoff_ms",
         e(ACCEPT_ERROR_BACKOFF_MS, "spike"),
     );
-    put("max_body_bytes", e(body::MAX_BODY_BYTES, "http-const"));
+    put("max_body_bytes", e(limits.max_body_bytes, SERVER));
     put(
         "max_header_bytes",
         e(request::MAX_HEADER_BYTES, "http-const"),
@@ -85,7 +108,7 @@ pub fn entries(cfg: &Config, pin_applied: Option<bool>) -> BTreeMap<String, Entr
         "max_header_count",
         e(request::MAX_HEADER_COUNT, "http-const"),
     );
-    put("max_chunk_count", e(chunked::MAX_CHUNK_COUNT, "http-const"));
+    put("max_chunk_count", e(limits.max_chunk_count, SERVER));
     put(
         "max_chunk_line_bytes",
         e(chunked::MAX_CHUNK_LINE_BYTES, "http-const"),
@@ -115,10 +138,10 @@ pub fn entries(cfg: &Config, pin_applied: Option<bool>) -> BTreeMap<String, Entr
             "spike",
         ),
     );
-    put("spike.listen_backlog", e(LISTEN_BACKLOG, "spike"));
+    put("spike.listen_backlog", listen_backlog);
     put("spike.tcp_nodelay", e(true, "spike"));
-    put("spike.reuseport", e(cfg.arm == crate::cli::Arm::A, "spike"));
-    if cfg.arm == crate::cli::Arm::B {
+    put("spike.reuseport", e(cfg.arm == Arm::A, "spike"));
+    if cfg.arm == Arm::B {
         put("spike.dispatch", e(cfg.dispatch.as_str(), "spike"));
         put("spike.worker_runtime", e(cfg.worker_rt.as_str(), "spike"));
         put("spike.handoff_capacity", e(HANDOFF_CAPACITY, "spike"));
@@ -161,63 +184,71 @@ pub fn render_json(cfg: &Config, pin_applied: Option<bool>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::Config;
+    use fandhe_backend_core::Server;
+    use std::time::Duration;
 
-    /// server.rs の `const NAME: ... = <式>;` から数値を取り出す（ms 換算）。
-    fn server_const_ms(src: &str, name: &str) -> u64 {
-        let line = src
-            .lines()
-            .find(|l| l.contains(&format!("const {name}:")))
-            .unwrap_or_else(|| panic!("const {name} not found"));
-        let rhs = line.split('=').nth(1).unwrap().trim().trim_end_matches(';');
-        let num = |s: &str| -> u64 {
-            let inner = s.split('(').nth(1).unwrap().trim_end_matches(')');
-            inner.replace('_', "").parse().unwrap()
-        };
-        if rhs.contains("from_secs") {
-            num(rhs) * 1000
-        } else if rhs.contains("from_millis") {
-            num(rhs)
-        } else {
-            rhs.replace('_', "").parse().unwrap()
+    /// 起動する腕の `Server` で変えた値が、そのまま記録に出る。
+    #[test]
+    fn server_settings_appear_in_the_dump() {
+        let limits = Server::new()
+            .read_timeout(Duration::from_millis(1))
+            .max_connection_lifetime(Duration::from_millis(2))
+            .max_requests_per_connection(3)
+            .shutdown_grace_period(Duration::from_millis(4))
+            .max_body_bytes(5)
+            .max_chunk_count(6)
+            .limits();
+        let m = entries_from(&Config::default(), &limits, None);
+        for (key, value) in [
+            ("read_timeout_ms", "1"),
+            ("max_connection_lifetime_ms", "2"),
+            ("max_requests_per_connection", "3"),
+            ("shutdown_grace_period_ms", "4"),
+            ("max_body_bytes", "5"),
+            ("max_chunk_count", "6"),
+        ] {
+            let got = (m[key].value.as_str(), m[key].source);
+            assert_eq!(got, (value, "server-limits"), "{key}");
         }
     }
 
+    /// 接続上限の出所は、強制する側に合わせる（baseline は `Server`、腕 (a)・(b) はスパイク）。
     #[test]
-    fn mirrored_values_match_core_server_rs() {
-        let src = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../crates/core/src/server.rs"
-        ))
-        .unwrap();
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_READ_TIMEOUT"),
-            MIRRORED_READ_TIMEOUT_MS
+    fn max_connections_comes_from_the_enforcing_side() {
+        for (arm, source) in [
+            (Arm::A, "spike"),
+            (Arm::B, "spike"),
+            (Arm::Baseline, "server-limits"),
+        ] {
+            for (max_connections, value) in [(None, "10000"), (Some(77), "77")] {
+                let m = entries(
+                    &Config {
+                        arm,
+                        max_connections,
+                        ..Config::default()
+                    },
+                    None,
+                );
+                let got = &m["max_connections"];
+                assert_eq!((got.value.as_str(), got.source), (value, source), "{arm:?}");
+                assert_eq!(m["spike.listen_backlog"].source, source, "{arm:?}");
+            }
+        }
+    }
+
+    /// スパイクが自分で持つ値は、core の既定と同じにする（腕どうしの条件をそろえるため）。
+    #[test]
+    fn spike_values_match_core_defaults() {
+        let limits = Server::new().limits();
+        assert_eq!(MAX_CONNECTIONS, limits.max_connections);
+        assert_eq!(LISTEN_BACKLOG, limits.listen_backlog);
+
+        // `Server::limits()` に無いため、server.rs の定義から読む。
+        let src = include_str!("../../../../crates/core/src/server.rs");
+        let expected = format!(
+            "const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis({ACCEPT_ERROR_BACKOFF_MS});"
         );
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_WRITE_TIMEOUT"),
-            MIRRORED_WRITE_TIMEOUT_MS
-        );
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_MAX_CONNECTION_LIFETIME"),
-            MIRRORED_MAX_CONNECTION_LIFETIME_MS
-        );
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_MAX_REQUESTS_PER_CONNECTION"),
-            MIRRORED_MAX_REQUESTS_PER_CONNECTION
-        );
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_SHUTDOWN_GRACE_PERIOD"),
-            MIRRORED_SHUTDOWN_GRACE_PERIOD_MS
-        );
-        assert_eq!(
-            server_const_ms(&src, "DEFAULT_MAX_CONNECTIONS") as usize,
-            MAX_CONNECTIONS
-        );
-        assert_eq!(
-            server_const_ms(&src, "ACCEPT_ERROR_BACKOFF"),
-            ACCEPT_ERROR_BACKOFF_MS
-        );
+        assert!(src.lines().any(|l| l.trim() == expected), "{expected}");
     }
 
     #[test]
@@ -239,7 +270,7 @@ mod tests {
             ..Config::default()
         };
         let b = Config {
-            arm: crate::cli::Arm::B,
+            arm: Arm::B,
             ..a.clone()
         };
         assert_eq!(golden_lines(&a), golden_lines(&b));
@@ -256,7 +287,7 @@ mod tests {
     #[test]
     fn baseline_dump_uses_shared_limit() {
         let c = Config {
-            arm: crate::cli::Arm::Baseline,
+            arm: Arm::Baseline,
             workers: 3,
             ..Config::default()
         };
@@ -268,7 +299,8 @@ mod tests {
     fn json_dump_has_sources() {
         let v: serde_json::Value =
             serde_json::from_str(&render_json(&Config::default(), Some(false))).unwrap();
-        assert_eq!(v["entries"]["max_body_bytes"]["source"], "http-const");
+        assert_eq!(v["entries"]["max_body_bytes"]["source"], "server-limits");
+        assert_eq!(v["entries"]["max_header_bytes"]["source"], "http-const");
         assert_eq!(v["entries"]["spike.pin_applied"]["value"], "false");
     }
 }

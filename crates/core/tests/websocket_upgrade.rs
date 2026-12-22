@@ -156,6 +156,41 @@ async fn upgrade_succeeds_and_echoes_text_frame() {
     let _ = stream.read_to_end(&mut trailing).await;
 }
 
+/// ハンドシェイクと同じ書き込みで届いたフレームも、受信バッファの残りとしてセッションへ渡り、応答が返る。
+///
+/// 1 回の read に収まるよう、`duplex` へまとめて書いてから接続を処理する。
+#[tokio::test]
+async fn frame_sent_with_the_handshake_reaches_the_session() {
+    let server = Server::new()
+        .websocket(WebSocketConfig::default())
+        .handler(NotCalledHandler);
+    let (mut client, server_side) = tokio::io::duplex(4096);
+    let mut input = VALID_HANDSHAKE_REQUEST.to_vec();
+    input.extend_from_slice(&masked_text_frame(b"early"));
+    client.write_all(&input).await.unwrap();
+    handle_connection(&server, server_side).await;
+
+    // 101 のヘッドの直後に、マスクなしの Text フレームが続く。
+    let read = async {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(client.read_u8().await.unwrap());
+        }
+        let mut frame = [0u8; 7];
+        client.read_exact(&mut frame).await.unwrap();
+        (head, frame)
+    };
+    let (head, frame) = tokio::time::timeout(std::time::Duration::from_secs(10), read)
+        .await
+        .expect("先に届いたフレームへの応答が無い");
+    let head = String::from_utf8(head).expect("response head must be valid utf-8");
+    assert!(head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+    assert!(head.contains("Upgrade: websocket\r\n"));
+    assert!(head.contains("Connection: Upgrade\r\n"));
+    assert!(head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+    assert_eq!(&frame, b"\x81\x05early");
+}
+
 /// イシュー #719 の実 TCP 回帰: 受信フレームサイズ上限
 /// （`WebSocketConfig::max_frame_size`）を超えるフレームを送ると、コア経由の
 /// 実接続でも close code 1009（Message Too Big）が届いてから接続が閉じる

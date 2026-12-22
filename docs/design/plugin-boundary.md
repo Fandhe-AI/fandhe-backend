@@ -47,12 +47,19 @@ webrtc-proxy = ["dep:fandhe-backend-plugin-webrtc-proxy"]
 feature 分岐が必要になった場合も、コアループ側はヘルパーのシグネチャを
 変えずに済み、ヘルパー内部の実装差し替え・分岐追加だけで完結する。
 
-現在 2 種のシームが存在する:
+現在 5 種のシームが存在する（いずれも `crates/core/src/plugin.rs` の `pub(crate)` 関数。追加した順）:
 
-| シーム | 対象パターン | 状態 |
-|--------|-------------|------|
-| `plugin::try_handle_upgrade`（`crates/core/src/plugin.rs`） | 長時間接続（WebSocket 等）への委譲 | `websocket` feature で配線済み（TASK-4.1 / #22。5 節を参照） |
-| `plugin::try_intercept`（`crates/core/src/plugin.rs`） | リクエスト/レスポンス完結型プラグインへのパスインターセプト | `webrtc-proxy`（TASK-2.1）・`webrtc`（TASK-8.1 / #26、in-process 型）で配線済み |
+| シーム | 対象パターン | 配線済みの feature（評価順） | 詳細 |
+|--------|-------------|------|------|
+| `plugin::try_handle_upgrade` | 長時間接続（WebSocket 等）への委譲 | `websocket` | 5 節 |
+| `plugin::try_intercept` | リクエスト/レスポンス完結型プラグインへのパスインターセプト | `webrtc-proxy` → `webrtc` → `graphql` → `openapi` → `static` | 4 節・5.8 節・5.11 節・5.13 節 |
+| `plugin::finalize_response` | 通常の応答の後処理（ヘッダの付与・本文の圧縮） | `cors` → `compression` | 5.9 節・5.10 節 |
+| `plugin::finalize_streaming_head` | ストリーミング応答のヘッドの後処理 | `cors` | 5.9.7 節 |
+| `plugin::prepare_streaming_compression` | ストリーミング応答の本文のチャンク単位の圧縮（HTTP/1.1 のみ） | `compression` | 5.10.6 節 |
+
+前の 3 つは `handle_connection` のループが、後の 2 つはそこから呼ぶ `write_streaming_response` が呼ぶ。
+Middleware 型（5.7 節）と Gate 型（5.6 節）は公開の拡張点に載るため、シームを使わない。
+停止と rebind を伝える `GenerationCancel`・`SessionDrain`（5.13 節）も同じファイルにあるが、要求ごとには呼ばないため表に入れない。
 
 ## 4. パスインターセプト型パターン（本タスクで確立、TASK-8.1 / #26 で 2 例目を追加）
 
@@ -704,7 +711,7 @@ CORS を「プリフライト」と「実リクエストへのヘッダ付与」
    を新設し、`handle_connection_with_permit`
    （`crates/core/src/server.rs`）が `try_intercept` 応答・既定 `Handler`
    応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の直前に
-   呼ぶ。3 種の既存シーム（`try_intercept`・`try_handle_upgrade`）と同じく
+   呼ぶ。既存の 2 種のシーム（`try_intercept`・`try_handle_upgrade`）と同じく
    `#[cfg(feature = "...")]` を本シーム内部に閉じ、`handle_connection` 本体
    の cfg-free 原則（3 節）を維持する
 
@@ -777,7 +784,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 `Handler::handle_streaming`（イシュー #319）が返すストリーミング応答は
 `Response` 型を前提とする `finalize_response` の対象外のまま据え置き
 （イシュー #319 計画時点のスコープ外指定）、代わりに `crate::plugin::
-finalize_streaming_head`（`finalize_response` の第 4 のシーム）を新設した。
+finalize_streaming_head`（`finalize_response` に続く第 4 のシーム）を新設した。
 `crate::server::write_streaming_response` が `Interceptor::map_response`
 適用直後・`head_response.body` クリア前に 1 回だけ呼ぶ（通常応答経路の
 「`map_response` の後に `finalize_response`」という順序と揃える）。

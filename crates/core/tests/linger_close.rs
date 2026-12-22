@@ -507,6 +507,9 @@ async fn large_response_is_delivered_whole_when_shutdown_closes_the_connection()
 }
 
 /// `Upgrade: x-test` の要求にだけ一致する。登録された Upgrade 型プラグインは無い。
+///
+/// `src/linger.rs` の単体試験の `XTestUpgrade` と趣旨は同じだが、あちらはヘッダの値を見ない。
+/// 単体試験とは別のクレートになるため共有しない。
 struct AnyUpgrade;
 impl fandhe_backend_core::UpgradeHandler for AnyUpgrade {
     fn name(&self) -> &'static str {
