@@ -724,32 +724,15 @@ pub(crate) fn is_forbidden_ctl(b: u8, allow_htab: bool) -> bool {
 /// 同様、区切り文字を併合しない）。[`parse_request_line`] はこの性質を利用し、
 /// 「3 要素固定・各要素非空」を検証する。
 fn split_by_sp_with_offset(line: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
-    SpSplit { line, pos: Some(0) }
-}
-
-/// [`split_by_sp_with_offset`] の内部イテレータ実装。
-struct SpSplit<'a> {
-    line: &'a [u8],
-    pos: Option<usize>,
-}
-
-impl<'a> Iterator for SpSplit<'a> {
-    type Item = (usize, &'a [u8]);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let start = self.pos?;
-        match self.line[start..].iter().position(|&b| b == b' ') {
-            Some(rel_pos) => {
-                let end = start + rel_pos;
-                self.pos = Some(end + 1);
-                Some((start, &self.line[start..end]))
-            }
-            None => {
-                self.pos = None;
-                Some((start, &self.line[start..]))
-            }
-        }
-    }
+    let mut next = 0;
+    std::iter::from_fn(move || {
+        let start = next;
+        // 最後のセグメントを返した後は `next` が行末を越え、`get` が `None` になる。
+        let rest = line.get(start..)?;
+        let len = rest.iter().position(|&b| b == b' ').unwrap_or(rest.len());
+        next = start + len + 1;
+        Some((start, &rest[..len]))
+    })
 }
 
 /// リクエストライン 1 行を `(method, target, version)` に分解する。
@@ -767,18 +750,12 @@ fn parse_request_line(
     }
 
     let mut parts = split_by_sp_with_offset(line);
-    let method = parts.next().filter(|(_, s)| !s.is_empty());
-    let target = parts.next().filter(|(_, s)| !s.is_empty());
-    let version = parts.next().filter(|(_, s)| !s.is_empty());
-    // 4 要素目が存在する（= SP が 3 個以上ある）場合は 3 要素固定に違反する。
-    if parts.next().is_some() {
+    // 要素は 3 個に固定する。空の要素は、下の要素ごとの検査が同じエラーで拒否する。
+    let (Some((_, method)), Some((target_start, target)), Some((_, version)), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Err(ParseError::InvalidRequestLine);
-    }
-    let ((method_start, method), (target_start, target), (_, version)) =
-        match (method, target, version) {
-            (Some(m), Some(t), Some(v)) => (m, t, v),
-            _ => return Err(ParseError::InvalidRequestLine),
-        };
+    };
 
     if !is_token(method) {
         return Err(ParseError::InvalidRequestLine);
@@ -797,10 +774,9 @@ fn parse_request_line(
         return Err(ParseError::InvalidRequestLine);
     }
 
-    let method_range = method_start..(method_start + method.len());
     let target_range = target_start..(target_start + target.len());
 
-    Ok((method_range, target_range, http_version))
+    Ok((0..method.len(), target_range, http_version))
 }
 
 /// バージョン token（例: `HTTP/1.1`）を [`HttpVersion`] に変換する。
@@ -1120,6 +1096,48 @@ mod tests {
         assert_eq!(
             parse_request_head(b"GET / HTTP/1.1 extra\r\n\r\n"),
             Err(ParseError::InvalidRequestLine)
+        );
+    }
+
+    #[test]
+    fn split_by_sp_keeps_empty_segments_and_offsets() {
+        let split = |line| split_by_sp_with_offset(line).collect::<Vec<_>>();
+        assert_eq!(split(b""), [(0, &b""[..])]);
+        assert_eq!(split(b"a"), [(0, &b"a"[..])]);
+        assert_eq!(split(b"a "), [(0, &b"a"[..]), (2, b"")]);
+        assert_eq!(split(b" a"), [(0, &b""[..]), (1, b"a")]);
+        assert_eq!(split(b"ab  c"), [(0, &b"ab"[..]), (3, b""), (4, b"c")]);
+    }
+
+    /// 要素の数と空の要素の検査は、バージョンの検査（`UnsupportedVersion`）より先に効く。
+    #[test]
+    fn request_line_shape_is_checked_before_version() {
+        for line in [
+            "",
+            "GET",
+            "GET /",
+            "GET / ",
+            "GET  HTTP/2.0",
+            " / HTTP/2.0",
+            " GET / HTTP/2.0",
+            "GET  / HTTP/2.0",
+            "GET /  HTTP/2.0",
+            "GET / HTTP/2.0 ",
+            "GET / HTTP/2.0 x",
+        ] {
+            assert_eq!(
+                parse_request_line(line.as_bytes(), true),
+                Err(ParseError::InvalidRequestLine),
+                "{line:?}"
+            );
+        }
+        assert_eq!(
+            parse_request_line(b"GET /a HTTP/2.0", true),
+            Err(ParseError::UnsupportedVersion)
+        );
+        assert_eq!(
+            parse_request_line(b"GET /a HTTP/1.1", true),
+            Ok((0..3, 4..6, HttpVersion::Http11))
         );
     }
 
