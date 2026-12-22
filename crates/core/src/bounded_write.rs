@@ -47,7 +47,7 @@ fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Du
 }
 
 /// 接続の残り生存期間。過ぎていれば 0。
-fn remaining_lifetime(
+pub(crate) fn remaining_lifetime(
     connection_started_at: std::time::Instant,
     max_lifetime: Duration,
 ) -> Duration {
