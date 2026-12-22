@@ -773,6 +773,7 @@ dependencies = [
  "flate2",
  "serde",
  "serde_json",
+ "stats_alloc",
  "tokio",
  "tracing",
  "tracing-subscriber",

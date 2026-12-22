@@ -655,7 +655,6 @@ pub(crate) async fn finalize_response(
 
     // feature 構成によっては上の cfg ブロックの一部・全部が消え、引数が
     // 未使用になりうる（`try_intercept` と同じ理由。冒頭の doc を参照）。
-    // 参照型（`Copy`）の再読み込みは各分岐での使用有無に関わらず安全。
     let _ = (server, head, response);
 }
 

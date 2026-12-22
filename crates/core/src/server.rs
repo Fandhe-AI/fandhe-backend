@@ -3246,6 +3246,7 @@ struct Rejection {
 }
 
 impl Rejection {
+    /// 値を詰めるだけにする（feature 分岐の監査が名前で見つけられないため、判断を持たせない）。
     fn new(status: u16, drain: Drain) -> Self {
         Self {
             status,
@@ -6152,6 +6153,86 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             "shutdown_flag が立っていれば chunked ヘッドも Connection: close を \
              広告するはず（実際: {response:?}）"
         );
+    }
+
+    /// HTTP/1.0 のストリーミングは本文を接続の終わりで区切るため、`Connection: keep-alive` を
+    /// 求められても閉じ、続けて届いている要求を受けない。
+    #[tokio::test]
+    async fn http10_streaming_closes_even_when_keep_alive_is_requested() {
+        let server = Server::new().handler(StreamingHandler {
+            status: 200,
+            content_type: None,
+            chunks: vec![b"hello"],
+        });
+        let request = "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n".repeat(2);
+        let response = roundtrip(&server, request.as_bytes()).await;
+        assert!(response.contains("Connection: close\r\n"), "{response:?}");
+        assert!(response.ends_with("\r\n\r\nhello"), "{response:?}");
+        assert_eq!(response.matches("HTTP/1.1 ").count(), 1, "{response:?}");
+    }
+
+    /// 本文の送信中に停止の合図が入ったら、応答は最後まで送り、続けて届いている要求を受けない。
+    #[tokio::test]
+    async fn shutdown_during_streaming_body_stops_before_the_next_request() {
+        /// 1 チャンク送り、合図を待ってから終える。
+        struct Paused(std::sync::Mutex<Option<oneshot::Receiver<()>>>);
+        impl Handler for Paused {
+            fn handle(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> fandhe_backend_routes::HandlerFuture {
+                Box::pin(std::future::ready(Response::new(200, b"second".to_vec())))
+            }
+            fn handle_streaming(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> Option<StreamingResponse> {
+                let resume = self.0.lock().unwrap().take()?;
+                let (response, writer) = StreamingResponse::channel(200, None, 1);
+                tokio::spawn(async move {
+                    writer.send(b"ab".to_vec()).await.unwrap();
+                    resume.await.unwrap();
+                    writer.finish().await.unwrap();
+                });
+                Some(response)
+            }
+        }
+
+        let (resume_tx, resume_rx) = oneshot::channel();
+        let server = Server::new().handler(Paused(std::sync::Mutex::new(Some(resume_rx))));
+        let (mut client, stream) = tokio::io::duplex(4096);
+        client
+            .write_all("GET / HTTP/1.1\r\nHost: h\r\n\r\n".repeat(2).as_bytes())
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::clone(&flag);
+        let client = async move {
+            let mut out = Vec::new();
+            while !out.ends_with(b"2\r\nab\r\n") {
+                assert_ne!(
+                    client.read_buf(&mut out).await.unwrap(),
+                    0,
+                    "本文の前に閉じた"
+                );
+            }
+            shutdown.store(true, Ordering::Relaxed);
+            resume_tx.send(()).unwrap();
+            client.read_to_end(&mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let cancel = crate::plugin::UpgradeCancel::disabled();
+        let (out, ()) = tokio::join!(
+            client,
+            handle_connection_with_permit(&server, stream, None, &flag, None, cancel)
+        );
+        // ヘッドは合図の前に送っているので、閉じる広告は無い。
+        assert!(!out.contains("Connection: close"), "{out:?}");
+        assert!(out.ends_with("2\r\nab\r\n0\r\n\r\n"), "{out:?}");
+        assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out:?}");
     }
 
     /// `write_streaming_response` が `None`（producer が `finish` を呼ばずに drop、= 打ち切り）を

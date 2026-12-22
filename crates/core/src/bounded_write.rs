@@ -172,7 +172,8 @@ impl<'a, S: AsyncWrite + Unpin> DeadlineWriter<'a, S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> DeadlineWriter<'_, S> {
-    /// [`Self::wait`] と同じく `fut` を待ちつつ、`fut` が Pending の間は相手の切断も見る。
+    /// `fut` を待つ。期限か、待ち始めてから [`DEFAULT_WRITE_TIMEOUT`] に達したら `None`。
+    /// `fut` が Pending の間は相手の切断も見る。
     ///
     /// - `fut` が Ready なら読み取りは 1 回も poll しない
     /// - 読み取りエラー: すぐ `None`

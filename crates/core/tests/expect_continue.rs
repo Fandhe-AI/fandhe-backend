@@ -264,6 +264,31 @@ async fn blocked_100_write_closes_within_deadline_without_408() {
     assert!(elapsed <= Duration::from_millis(1100), "{elapsed:?}");
 }
 
+/// 100 の途中で期限が切れた後に相手が読み始めても、途中の 100 に 408 をつなげない。
+/// `body_read_timeout` を設定すると 408 の書き込みに猶予が付くので、その間に読み始める。
+#[tokio::test(start_paused = true)]
+async fn late_reader_after_blocked_100_gets_no_408() {
+    let server = Server::new()
+        .handler(Echo)
+        .body_read_timeout(Duration::from_secs(1));
+    let (mut client, server_stream) = tokio::io::duplex(4);
+    let client_task = tokio::spawn(async move {
+        client
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
+    });
+    handle_connection(&server, server_stream).await;
+    let received = client_task.await.unwrap();
+    assert_eq!(received, &CONTINUE[..4], "{}", text(&received));
+}
+
 #[tokio::test(start_paused = true)]
 async fn body_stall_after_100_times_out_with_408() {
     let server = Server::new()
