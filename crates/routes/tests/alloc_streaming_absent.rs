@@ -1,19 +1,13 @@
 //! ストリーミングルートを使わない要求が、`dispatch_streaming` の確保も、`dispatch`・
 //! `dispatch_with_streaming`（core の `Handler::respond` が通る経路）の確保の増加も起こさないことを
-//! 固定する常設テスト。
-//!
-//! `#[global_allocator]` はプロセス全体で共有されるため、`#[test]` は 1 個だけ置く
-//! （`alloc_param_miss.rs` と同じ方針）。計測専用の `stats_alloc`（dev-dependency）に委ね、
-//! 本クレートに `unsafe` は持ち込まない。
+//! 固定する常設テスト。測り方は `common` を参照。
+mod common;
+
+use common::measure;
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::{RouteDispatch, Router};
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
-use std::alloc::System;
 use std::task::{Context, Poll, Waker};
-
-#[global_allocator]
-static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 fn head(method: &str, target: &str) -> RequestHead {
     let raw = format!("{method} {target} HTTP/1.1\r\nHost: h\r\n\r\n");
@@ -37,16 +31,9 @@ fn with_streaming() -> Router {
         .expect("pattern")
 }
 
-fn count(f: impl FnOnce()) -> (usize, usize) {
-    let region = Region::new(ALLOCATOR);
-    f();
-    let c = region.change();
-    (c.allocations + c.reallocations, c.bytes_allocated)
-}
-
 fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     let mut status = 0;
-    let (n, bytes) = count(|| {
+    let (n, bytes) = measure(|| {
         let mut fut = router.dispatch(head, &[]);
         let mut cx = Context::from_waker(Waker::noop());
         let Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
@@ -60,7 +47,7 @@ fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
 /// `dispatch_with_streaming` が `Buffered` を返し、その future を完了させるまでの確保。
 fn with_streaming_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     let mut status = 0;
-    let (n, bytes) = count(|| {
+    let (n, bytes) = measure(|| {
         let mut fut = match router.dispatch_with_streaming(head, &[]) {
             RouteDispatch::Buffered(fut) => fut,
             _ => panic!("non-streaming request must be buffered"),
@@ -75,12 +62,18 @@ fn with_streaming_cost(router: &Router, head: &RequestHead) -> (usize, usize, u1
 }
 
 fn stream_cost(router: &Router, head: &RequestHead) -> (usize, usize) {
-    count(|| {
+    measure(|| {
         assert!(router.dispatch_streaming(head, &[]).is_none());
     })
 }
 
-#[test]
+fn main() {
+    common::run(
+        "non_streaming_requests_pay_no_extra_allocation",
+        non_streaming_requests_pay_no_extra_allocation,
+    );
+}
+
 fn non_streaming_requests_pay_no_extra_allocation() {
     let a = plain();
     let b = with_streaming();
@@ -90,15 +83,6 @@ fn non_streaming_requests_pay_no_extra_allocation() {
         head("GET", "/u/42"),
         head("GET", "/missing"),
     ];
-    // ウォームアップ（初回のみの遅延初期化を計測から外す）。
-    for h in &targets {
-        let _ = dispatch_cost(&a, h);
-        let _ = dispatch_cost(&b, h);
-        let _ = stream_cost(&a, h);
-        let _ = stream_cost(&b, h);
-        let _ = with_streaming_cost(&a, h);
-        let _ = with_streaming_cost(&b, h);
-    }
     for h in &targets {
         // ストリーミングルートが無い Router は照合も確保もしない。
         assert_eq!(stream_cost(&a, h), (0, 0), "{} {}", h.method(), h.path());

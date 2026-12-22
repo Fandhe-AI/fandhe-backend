@@ -112,8 +112,11 @@
 │   │                                    # 依存しない定数個（`buf` 1 + `headers` 1）になったことを
 │   │                                    # `crates/http/tests/alloc_count.rs`（`GlobalAlloc`
 │   │                                    # を実装する計測専用 dev-dependency `stats_alloc`
-│   │                                    # 経由で N=1/N=30 の alloc 差分を直接計測する常設
-│   │                                    # テスト。`unsafe` は crate 内部に閉じ本クレートには
+│   │                                    # 経由で N=1/N=30 の alloc 回数を比べる常設テスト。
+│   │                                    # libtest のスレッドの確保が混ざらないよう、
+│   │                                    # `harness = false` で `main` から直接測る
+│   │                                    # （`tests/common/mod.rs`）。
+│   │                                    # `unsafe` は crate 内部に閉じ本クレートには
 │   │                                    # 導入しない、PR #602 レビュー指摘 P0 対応。理由記載は
 │   │                                    # `docs/design/zero-copy-request-head.md` 11 節）で
 │   │                                    # 固定した。`method` / `target` は非公開

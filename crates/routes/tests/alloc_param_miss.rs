@@ -3,19 +3,13 @@
 //! 静的ルートだけのルータ A と、A に一致しないパラメータ付きルートを多数足したルータ B で、
 //! 同じ要求の `dispatch` が起こす確保（回数・バイト数）が一致することを確かめる。
 //! 束縛（`{name}` の値の保持）は、そのルートに一致すると決まった後にだけ行う契約である。
-//!
-//! `#[global_allocator]` はプロセス全体で共有されるため、本ファイルには `#[test]` を 1 個だけ
-//! 置く（`crates/http/tests/alloc_count.rs` と同じ方針）。計測専用の `stats_alloc`
-//! （dev-dependency）に委ね、本クレートに `unsafe` は持ち込まない。
+//! 測り方は `common` を参照。
+mod common;
+
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::Router;
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
-use std::alloc::System;
 use std::task::{Context, Poll, Waker};
-
-#[global_allocator]
-static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 const MISS_ROUTES: usize = 40;
 
@@ -53,27 +47,27 @@ fn router_with_misses(mut router: Router) -> Router {
         .expect("pattern")
 }
 
-/// `dispatch` と返った future の完了までの確保（回数, バイト数）を返す。
-fn measure(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
-    let region = Region::new(ALLOCATOR);
-    let mut fut = router.dispatch(head, &[]);
-    let mut cx = Context::from_waker(Waker::noop());
-    let Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
-        panic!("handler future must be ready");
-    };
-    let status = res.status;
-    drop(res);
-    drop(fut);
-    let change = region.change();
-    // `realloc`（`Vec` の伸長等）は `reallocations` に別計上されるため、回数は両者の合算で比べる。
-    (
-        change.allocations + change.reallocations,
-        change.bytes_allocated,
-        status,
-    )
+/// `dispatch` と返った future の完了までの確保（回数, バイト数）と、応答の status を返す。
+fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
+    let mut status = 0;
+    let (count, bytes) = common::measure(|| {
+        let mut fut = router.dispatch(head, &[]);
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
+            panic!("handler future must be ready");
+        };
+        status = res.status;
+    });
+    (count, bytes, status)
 }
 
-#[test]
+fn main() {
+    common::run(
+        "unmatched_param_routes_do_not_allocate_during_matching",
+        unmatched_param_routes_do_not_allocate_during_matching,
+    );
+}
+
 fn unmatched_param_routes_do_not_allocate_during_matching() {
     let a = static_router();
     let b = router_with_misses(static_router());
@@ -84,13 +78,10 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
     // `/w/{x}/{*rest}` は末尾 `..` で不一致、`/a/{x}/{y}/{z}` はセグメント数が違う。
     let miss_dotdot = head("GET", "/w/1/..");
     let miss_count = head("GET", "/a/1");
-    // ウォームアップ（初回のみの遅延初期化を計測から外す）。
-    let _ = measure(&a, &miss_get);
-    let _ = measure(&b, &miss_get);
 
     for h in [&miss_get, &miss_head, &miss_dotdot, &miss_count] {
-        let base = measure(&a, h);
-        let with_misses = measure(&b, h);
+        let base = dispatch_cost(&a, h);
+        let with_misses = dispatch_cost(&b, h);
         assert_eq!(base.2, 404, "{} {}", h.method(), h.path());
         assert_eq!(
             base,
@@ -110,10 +101,8 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
         .route_param("GET", "/hit/{id}", |_h, _p, _b| Response::empty(200))
         .expect("pattern");
     let hit = head("GET", "/hit/42");
-    let _ = measure(&only_hit, &hit);
-    let _ = measure(&hit_after_misses, &hit);
-    let expected = measure(&only_hit, &hit);
-    let actual = measure(&hit_after_misses, &hit);
+    let expected = dispatch_cost(&only_hit, &hit);
+    let actual = dispatch_cost(&hit_after_misses, &hit);
     assert_eq!(expected.2, 200);
     assert_eq!(
         expected, actual,
@@ -131,8 +120,7 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
     let hit_after_same_shape = hit_after_same_shape
         .route_param("GET", "/hit/{id}", |_h, _p, _b| Response::empty(200))
         .expect("pattern");
-    let _ = measure(&hit_after_same_shape, &hit);
-    let actual = measure(&hit_after_same_shape, &hit);
+    let actual = dispatch_cost(&hit_after_same_shape, &hit);
     assert_eq!(actual.2, 200);
     assert_eq!(
         actual.0,

@@ -55,11 +55,21 @@ net = ["tokio/net"]
 # が有効化されないため `mio`/`socket2` は出ない
 # （.claude/rules/pay-for-what-you-use.md）。
 # `stats_alloc`（外部依存ゼロ・itself unsafe だが本クレート自体には `unsafe` を
-# 一切導入しない）は `tests/alloc_count.rs`（イシュー #591 P0 対応、PR #602 レビュー
-# 指摘）の `parse_request_head` alloc 回数計測専用。`GlobalAlloc` 実装は本クレート外の
+# 一切導入しない）は、確保を数える試験（`tests/common/mod.rs` を使う 2 本と
+# `tests/chunked_work.rs`）専用。`GlobalAlloc` 実装は本クレート外の
 # 依存内に閉じるため、workspace lint `unsafe_code = "warn"` を本クレートで緩める必要が
 # ない（`.claude/rules/coding-rust.md`・`.claude/rules/security.md`）。dev-dependency の
 # ためバイナリ・依存インパクトには影響しない（`.claude/rules/pay-for-what-you-use.md`）。
 [dev-dependencies]
 stats_alloc = "0.1.10"
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "rt", "time"] }
+
+# 確保を数える試験は、libtest のスレッドの確保が混ざらないよう `main` から直接測る
+# （`tests/common/mod.rs`）。標準の実行基盤に戻さないこと。
+[[test]]
+name = "alloc_count"
+harness = false
+
+[[test]]
+name = "dos_header_count_capacity"
+harness = false
