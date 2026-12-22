@@ -67,7 +67,7 @@
   `run_on_worker_with_shutdown` による worker タスク化、外部キャンセル時の detach（`CancelSafeJoinSet` の Drop）、panic の再送出は変えない。
 - この trait は利用者向けの拡張点ではない。4 種の拡張点（`Middleware`/`UpgradeHandler`/`RequestGate`/`Interceptor`）は増やさず、シグネチャも変えない。
 - feature 境界: 抽象とワーカ数 1 の実装は既定ビルドに置く（feature ゲートなし。振る舞いが現行と同一で、依存・`unsafe`・サイズが増えないことを 8 章で確かめる）。
-  N ワーカの実装だけを `#[cfg(all(feature = "unstable-per-core", target_os = "linux"))]` の内側に置く（#1125）。
+  N ワーカの実装だけを `#[cfg(feature = "unstable-per-core")]` の内側に置く（#1125。対応する OS の範囲は 11.1）。
   第 1 段では新しい依存も tokio の feature も足さない（core の tokio は `rt`/`net`/`io-util`/`time`/`sync` のまま）。
 
 ## 5. 順序契約
@@ -161,9 +161,13 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 腕 (b)（accept は 1 か所・listener は 1 本・接続をワーカへ配る）の実装。`SO_REUSEPORT` は腕 (a) の手段で、ADR-3 が腕 (b) を採ったため使わない
 （同じ UID の別プロセスによる相乗りも生じない）。
 
-### 11.1 入口と型（`unstable-per-core`、全 OS で型は存在する）
+### 11.1 入口と型（型検査と単体の試験は全 OS、実行は Linux だけ）
 
-- `Server::bind_per_core(addr, PerCoreConfig) -> io::Result<PerCoreServer>`（同期）。非 Linux は bind の前に `Unsupported`。tokio ランタイムの内側からは `Err`（`block_on` の panic を出さない）。
+- OS の範囲: 実装は全 OS で同じものをコンパイルし、型検査と単体の試験（`workers/multi.rs`・`per_core/`）を全 OS で行う。動かせるのは Linux だけで、非 Linux は入口の `bind_per_core` が断る。
+  - 実行を Linux に限る理由は変えない。計測と受け入れの試験が Linux だけで、N の決定も cpuset と cgroup を前提にしている（ADR-3 5 章）。
+  - 全 OS でコンパイルするのは、ほかの OS 用の空の型を別に保守せず、Linux 以外の開発環境と CI でも型の誤りと試験の失敗を見つけるため。
+  - 代償: 非 Linux で `websocket` と `unstable-per-core` を両方有効にすると、使わない keepalive の領域（11.2）の分だけ、接続ごとの future が 48 バイト増える。`unstable-per-core` が無効なら増えない。
+- `Server::bind_per_core(addr, PerCoreConfig) -> io::Result<PerCoreServer>`（同期）。非 Linux は最初に `Unsupported` を返し、設定の検証・名前解決・bind・スレッドの起動のどれも行わない。tokio ランタイムの内側からは `Err`（`block_on` の panic を出さない）。
 - `PerCoreServer::{local_addr, worker_count, run, run_until}`。`run_until` は呼び出しスレッドを塞ぎ、順序は「ワーカ起動 → 起動ログ → accept 開始」。
 - `PerCoreConfig::{workers, max_blocking_threads_per_worker}`。N は `MAX_WORKERS`（1024）を超えたら拒否する（切り詰めない）。
 - `PerCoreServer::rebind_handle` と `PerCoreRebindHandle::rebind`（同期）は 12 章。
@@ -177,7 +181,7 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 - 完了待ち（`Drain`）・強制クローズ（`ForceClose`）・停止は、接続と同じチャネルに FIFO で流す。前の 2 つは対象の世代を引数に持ち、`None` は全世代を指す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層だけで評価する（`drain_generation` は応答待ちを打ち切らない。12 章）。
 - `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
 - `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。
-- least-conn の `active` は `ActiveGuard` で数える。WebSocket へ委譲された後も、`UpgradeCancel` の keepalive 経由でガードをセッションタスクへ引き継ぎ、セッション終了まで計上する（`unstable-per-core` かつ Linux のときだけ keepalive の領域と処理を持ち、既存経路に増分を残さない）。
+- least-conn の `active` は `ActiveGuard` で数える。WebSocket へ委譲された後も、`UpgradeCancel` の keepalive 経由でガードをセッションタスクへ引き継ぎ、セッション終了まで計上する（keepalive の領域と処理は `unstable-per-core` が有効なときだけ持ち、無効時は増分を残さない）。
 - #1127: ワーカ停止の fail-fast・panic の隔離（13 章）。
 
 ### 11.2.1 閉包検査の E ファイル（`docs/design/dependency-graph-contract.md` 4 節の記載）
@@ -220,7 +224,7 @@ shutdown・世代キャンセル・`SessionDrain`・rebind は協調層が 1 か
 
 ## 13. 障害の契約と観測（#1127）
 
-ADR-3 の 6 章（障害の契約）・16 章（A04・A09）・AC-L3-1 の実装。対象は `unstable-per-core` かつ Linux だけで、既定経路の増分は「常に `Pending` を返す `poll_failure` 1 回」と accept 失敗の処理の関数切り出し（挙動は同じ）に限る。
+ADR-3 の 6 章（障害の契約）・16 章（A04・A09）・AC-L3-1 の実装。対象は `unstable-per-core` だけで（実行できるのは Linux だけ。11.1）、既定経路の増分は「常に `Pending` を返す `poll_failure` 1 回」と accept 失敗の処理の関数切り出し（挙動は同じ）に限る。
 
 ### 13.1 ワーカ停止は fail-fast
 
