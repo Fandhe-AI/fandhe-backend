@@ -14,6 +14,8 @@
 //! - chunk-size 行長（拡張含む）: [`MAX_CHUNK_LINE_BYTES`]（拡張は制御文字がないことだけを見て読み捨てる）
 //! - trailer: 非空は受理しない（最終チャンク直後の即 CRLF のみ）
 
+use std::io::Write as _;
+
 use crate::body::MAX_BODY_BYTES;
 use crate::request::is_forbidden_ctl;
 
@@ -45,8 +47,8 @@ pub fn encode_chunk(data: &[u8], out: &mut Vec<u8>) {
     if data.is_empty() {
         return;
     }
-    out.extend_from_slice(format!("{:x}", data.len()).as_bytes());
-    out.extend_from_slice(b"\r\n");
+    // `Vec<u8>` への書き込みは失敗しない。
+    let _ = write!(out, "{:x}\r\n", data.len());
     out.extend_from_slice(data);
     out.extend_from_slice(b"\r\n");
 }
@@ -175,7 +177,7 @@ enum State {
 pub struct ChunkedDecoder {
     state: State,
     /// 行ベースの状態（`ChunkSizeLine` / `ChunkDataCrlf` / `TrailerLine`）で
-    /// CRLF を跨いで蓄積する行バッファ。CRLF 到達ごとに空になる。
+    /// `decode` の呼び出しを跨いで蓄積する行バッファ。1 行を解釈するごとに空にし、確保は使い回す。
     line_buf: Vec<u8>,
     /// これまでに復号した body の総バイト数（[`Self::max_body_bytes`] 有界化用）。
     total_decoded: u64,
@@ -267,29 +269,6 @@ impl ChunkedDecoder {
         loop {
             match self.state {
                 State::Done => return Ok(DecodeOutcome::Complete { consumed: pos }),
-                State::ChunkSizeLine => match Self::take_line(&mut self.line_buf, input, &mut pos)?
-                {
-                    None => return Ok(DecodeOutcome::Incomplete { consumed: pos }),
-                    Some(line) => {
-                        let size = parse_chunk_size(&line)?;
-                        if size == 0 {
-                            self.state = State::TrailerLine;
-                        } else {
-                            self.chunk_count += 1;
-                            if self.chunk_count > self.max_chunks {
-                                return Err(ChunkedError::TooManyChunks);
-                            }
-                            let new_total = self
-                                .total_decoded
-                                .checked_add(size)
-                                .ok_or(ChunkedError::BodyTooLarge)?;
-                            if new_total > self.max_body_bytes {
-                                return Err(ChunkedError::BodyTooLarge);
-                            }
-                            self.state = State::ChunkData { remaining: size };
-                        }
-                    }
-                },
                 State::ChunkData { remaining } => {
                     let available = input.len() - pos;
                     if available == 0 {
@@ -299,68 +278,74 @@ impl ChunkedDecoder {
                     out.extend_from_slice(&input[pos..pos + take]);
                     self.total_decoded += take as u64;
                     pos += take;
-                    let remaining_left = remaining - take as u64;
-                    if remaining_left == 0 {
-                        self.state = State::ChunkDataCrlf;
-                    } else {
-                        self.state = State::ChunkData {
-                            remaining: remaining_left,
-                        };
+                    self.state = match remaining - take as u64 {
+                        0 => State::ChunkDataCrlf,
+                        remaining => State::ChunkData { remaining },
+                    };
+                }
+                State::ChunkSizeLine | State::ChunkDataCrlf | State::TrailerLine => {
+                    if !self.read_line(input, &mut pos)? {
                         return Ok(DecodeOutcome::Incomplete { consumed: pos });
                     }
+                    // 解釈に失敗しても、読み終えた行は残さない。
+                    let next = self.next_state();
+                    self.line_buf.clear();
+                    self.state = next?;
                 }
-                State::ChunkDataCrlf => match Self::take_line(&mut self.line_buf, input, &mut pos)?
-                {
-                    None => return Ok(DecodeOutcome::Incomplete { consumed: pos }),
-                    Some(line) => {
-                        if !line.is_empty() {
-                            return Err(ChunkedError::InvalidLineTerminator);
-                        }
-                        self.state = State::ChunkSizeLine;
-                    }
-                },
-                State::TrailerLine => match Self::take_line(&mut self.line_buf, input, &mut pos)? {
-                    None => return Ok(DecodeOutcome::Incomplete { consumed: pos }),
-                    Some(line) => {
-                        if !line.is_empty() {
-                            return Err(ChunkedError::TrailerUnsupported);
-                        }
-                        self.state = State::Done;
-                        return Ok(DecodeOutcome::Complete { consumed: pos });
-                    }
-                },
             }
         }
     }
 
-    /// `line_buf` に蓄積しつつ `input[*pos..]` を CRLF まで走査し、見つかれば
-    /// `\r\n` を除いた行（CR も含めない）を返して `line_buf` を空にする。
+    /// 読み終えた 1 行（`line_buf`、CRLF を除く）を今の状態に応じて解釈し、次の状態を返す。
     ///
-    /// CRLF に到達する前に `input` が尽きた場合は `None` を返し、蓄積済みの
-    /// バイト列は `line_buf` に残したまま次回呼び出しへ引き継ぐ（複数回の
-    /// `decode` 呼び出しを跨いだ行分割に対応するため）。bare LF（直前が `\r`
+    /// 行を読む状態（`ChunkSizeLine` / `ChunkDataCrlf` / `TrailerLine`）でだけ呼ぶ。
+    fn next_state(&mut self) -> Result<State, ChunkedError> {
+        match self.state {
+            State::ChunkSizeLine => {
+                let size = parse_chunk_size(&self.line_buf)?;
+                if size == 0 {
+                    return Ok(State::TrailerLine);
+                }
+                self.chunk_count += 1;
+                if self.chunk_count > self.max_chunks {
+                    return Err(ChunkedError::TooManyChunks);
+                }
+                // chunk-size 行を読む時点の `total_decoded` は、ここで検査を通ったチャンク長の
+                // 和に等しい。よって常に `max_body_bytes` 以下で、引き算は桁あふれしない。
+                if size > self.max_body_bytes - self.total_decoded {
+                    return Err(ChunkedError::BodyTooLarge);
+                }
+                Ok(State::ChunkData { remaining: size })
+            }
+            State::ChunkDataCrlf if self.line_buf.is_empty() => Ok(State::ChunkSizeLine),
+            State::ChunkDataCrlf => Err(ChunkedError::InvalidLineTerminator),
+            _ if self.line_buf.is_empty() => Ok(State::Done),
+            _ => Err(ChunkedError::TrailerUnsupported),
+        }
+    }
+
+    /// `input[*pos..]` を CRLF まで `line_buf` へ読み足し、行が揃えば CRLF を除いて `true` を返す。
+    ///
+    /// CRLF の前に `input` が尽きたら `false` を返し、読んだ分は `line_buf` に残す
+    /// （行が複数回の `decode` に分かれて届いても続きから読むため）。bare LF（直前が `\r`
     /// でない `\n`）は [`ChunkedError::InvalidLineTerminator`] として拒否する。
-    fn take_line(
-        line_buf: &mut Vec<u8>,
-        input: &[u8],
-        pos: &mut usize,
-    ) -> Result<Option<Vec<u8>>, ChunkedError> {
+    fn read_line(&mut self, input: &[u8], pos: &mut usize) -> Result<bool, ChunkedError> {
         while *pos < input.len() {
             let byte = input[*pos];
             *pos += 1;
             if byte == b'\n' {
-                if line_buf.last() != Some(&b'\r') {
+                if self.line_buf.last() != Some(&b'\r') {
                     return Err(ChunkedError::InvalidLineTerminator);
                 }
-                line_buf.pop();
-                return Ok(Some(std::mem::take(line_buf)));
+                self.line_buf.pop();
+                return Ok(true);
             }
-            line_buf.push(byte);
-            if line_buf.len() > MAX_CHUNK_LINE_BYTES {
+            self.line_buf.push(byte);
+            if self.line_buf.len() > MAX_CHUNK_LINE_BYTES {
                 return Err(ChunkedError::ChunkLineTooLong);
             }
         }
-        Ok(None)
+        Ok(false)
     }
 }
 
@@ -369,7 +354,7 @@ impl ChunkedDecoder {
 /// hex 部分は ASCII hex digit のみで構成される非空文字列であることを要求し、
 /// それ以外（空文字列・非 hex 文字・`u64` オーバーフロー）はすべて
 /// [`ChunkedError::InvalidChunkSize`] として拒否する。chunk 拡張は、タブ以外の制御文字が
-/// あれば同じく拒否し、内容は解釈せず読み捨てる（行長の上限は [`ChunkedDecoder::take_line`]
+/// あれば同じく拒否し、内容は解釈せず読み捨てる（行長の上限は [`ChunkedDecoder::read_line`]
 /// が担う）。
 fn parse_chunk_size(line: &[u8]) -> Result<u64, ChunkedError> {
     let size_part = match line.iter().position(|&b| b == b';') {
@@ -559,6 +544,41 @@ mod tests {
         rest.extend_from_slice(format!("{:X}\r\n", MAX_BODY_BYTES - half + 2).as_bytes());
         let err = decoder.decode(&rest, &mut out).unwrap_err();
         assert_eq!(err, ChunkedError::BodyTooLarge);
+    }
+
+    /// 2 個目以降のチャンクも、復号済みの分を引いた残りちょうどまで受理し、1 超えたら拒否する。
+    #[test]
+    fn later_chunk_is_limited_by_the_remaining_body_bytes() {
+        for (second, want) in [
+            ("3\r\nabc\r\n0\r\n\r\n", Ok(4)),
+            ("4\r\nabcd\r\n0\r\n\r\n", Err(ChunkedError::BodyTooLarge)),
+            ("ffffffffffffffff\r\n", Err(ChunkedError::BodyTooLarge)),
+        ] {
+            let raw = format!("1\r\nA\r\n{second}");
+            let decoder = ChunkedDecoder::with_max_body_bytes(4);
+            assert_eq!(decode_with(decoder, raw.as_bytes()), want, "{second}");
+        }
+        // 上限が `u64::MAX` でも、和が `u64` を超える宣言は拒否する。
+        let decoder = ChunkedDecoder::with_max_body_bytes(u64::MAX);
+        assert_eq!(
+            decode_with(decoder, b"1\r\nA\r\nffffffffffffffff\r\n"),
+            Err(ChunkedError::BodyTooLarge)
+        );
+    }
+
+    /// chunk-size 行は CR を含めて上限ちょうどまで受理する。続く行にも同じ上限が掛かる。
+    #[test]
+    fn chunk_size_line_at_exact_limit_is_accepted() {
+        let line = |len: usize| format!("1;{}\r\nA\r\n", "x".repeat(len - 3));
+        let max = line(MAX_CHUNK_LINE_BYTES);
+        let raw = format!("{max}{max}0\r\n\r\n");
+        assert_eq!(decode_with(ChunkedDecoder::new(), raw.as_bytes()), Ok(2));
+
+        let raw = format!("{max}{}0\r\n\r\n", line(MAX_CHUNK_LINE_BYTES + 1));
+        assert_eq!(
+            decode_with(ChunkedDecoder::new(), raw.as_bytes()),
+            Err(ChunkedError::ChunkLineTooLong)
+        );
     }
 
     #[test]

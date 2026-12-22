@@ -62,10 +62,7 @@ impl RecvBuffer {
     /// assert!(buf.unread().is_empty());
     /// ```
     pub fn new() -> Self {
-        Self {
-            buf: Vec::new(),
-            pos: 0,
-        }
+        Self::default()
     }
 
     /// まだ消費されていないバイト列（パイプライン残余を含む）を返す。
@@ -114,30 +111,25 @@ impl RecvBuffer {
     /// 取り出し後のバッファは空になる（次回 [`Self::reserve_for_read`] が
     /// スペア容量として使う）。
     pub(crate) fn take_exact(&mut self, n: usize) -> Option<Vec<u8>> {
-        if self.pos == 0 && self.buf.len() == n {
-            self.pos = 0;
-            Some(std::mem::take(&mut self.buf))
-        } else {
-            None
-        }
+        (self.pos == 0 && self.buf.len() == n).then(|| std::mem::take(&mut self.buf))
+    }
+
+    /// 消費済みの先頭を捨て、未読領域を先頭へ詰める。容量は変えない。
+    ///
+    /// 未読領域が空なら長さを 0 にするだけで、バイト列のコピーは起きない。
+    fn compact(&mut self) {
+        self.buf.drain(..self.pos);
+        self.pos = 0;
     }
 
     /// 未読領域を保ったまま、追加読み取りのためのスペア容量を確保する。
     ///
-    /// 未読領域が空なら容量を維持したまま `clear()`（O(1)）。未読領域が
-    /// 残っている場合（パイプライン残余）のみ `copy_within` で先頭へ詰め、
+    /// 未読領域が残っている場合（パイプライン残余）は [`Self::compact`] で先頭へ詰め、
     /// 以降のヘッド／body パースが常に `buf[0..]` を起点にできるようにする。
     /// 詰め直し後、[`READ_CHUNK_BYTES`] 分の空き容量を `reserve` する
     /// （`resize` によるゼロ埋めは行わない）。
     fn reserve_for_read(&mut self) {
-        if self.pos > 0 {
-            let unread_len = self.buf.len() - self.pos;
-            if unread_len > 0 {
-                self.buf.copy_within(self.pos.., 0);
-            }
-            self.buf.truncate(unread_len);
-            self.pos = 0;
-        }
+        self.compact();
         self.buf.reserve(READ_CHUNK_BYTES);
     }
 
@@ -148,21 +140,14 @@ impl RecvBuffer {
     /// （最大 [`crate::body::MAX_BODY_BYTES`]）を処理した直後の容量を無条件に
     /// 保持し続けると多数接続時のメモリ滞留要因になる
     /// （.claude/rules/security.md リソース枯渇対策）。消費済みの先頭バイト列は
-    /// 縮小前にカーソル前詰め（`copy_within`）で捨て、`Vec::len()` に残った
+    /// 縮小前に [`Self::compact`] で捨て、`Vec::len()` に残った
     /// 消費済み分が縮小目標を無駄に押し上げないようにする。未読領域
     /// （パイプライン残余）は縮小後も保持されたまま失われない。
     pub(crate) fn shrink_if_oversized(&mut self) {
         if self.buf.capacity() <= MAX_RETAINED_CAPACITY {
             return;
         }
-        if self.pos > 0 {
-            let unread_len = self.buf.len() - self.pos;
-            if unread_len > 0 {
-                self.buf.copy_within(self.pos.., 0);
-            }
-            self.buf.truncate(unread_len);
-            self.pos = 0;
-        }
+        self.compact();
         self.buf
             .shrink_to(MAX_RETAINED_CAPACITY.max(self.buf.len()));
     }
@@ -264,6 +249,19 @@ mod tests {
         buf.shrink_if_oversized();
         assert!(buf.buf.capacity() <= MAX_RETAINED_CAPACITY.max(buf.buf.len()));
         assert_eq!(buf.unread(), b"remainder");
+    }
+
+    /// 消費済みの先頭は縮小の前に捨て、未読だけを残す。
+    #[test]
+    fn shrink_if_oversized_discards_consumed_prefix() {
+        let mut buf = RecvBuffer::new();
+        buf.buf = vec![b'x'; MAX_RETAINED_CAPACITY * 2];
+        buf.buf.extend_from_slice(b"rest");
+        buf.consume(MAX_RETAINED_CAPACITY * 2);
+        buf.shrink_if_oversized();
+        assert_eq!(buf.unread(), b"rest");
+        assert_eq!((buf.pos, buf.buf.len()), (0, 4));
+        assert!(buf.capacity() <= MAX_RETAINED_CAPACITY);
     }
 
     #[test]

@@ -135,25 +135,18 @@ impl<'a> Iterator for QueryPairs<'a> {
     type Item = (&'a str, &'a str);
 
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if self.remainder.is_empty() {
-                return None;
-            }
-            let (segment, rest) = match self.remainder.split_once('&') {
-                Some((seg, rest)) => (seg, rest),
-                None => (self.remainder, ""),
-            };
+        while !self.remainder.is_empty() {
+            let (segment, rest) = self
+                .remainder
+                .split_once('&')
+                .unwrap_or((self.remainder, ""));
             self.remainder = rest;
-            if segment.is_empty() {
-                // `&&`・先頭/末尾の `&` による空セグメントはスキップし、
-                // 次のセグメントへ読み進める（[`parse_query`] のセマンティクス）。
-                continue;
+            // `&&`・先頭/末尾の `&` による空セグメントは飛ばす（[`parse_query`] のセマンティクス）。
+            if !segment.is_empty() {
+                return Some(segment.split_once('=').unwrap_or((segment, "")));
             }
-            return Some(match segment.split_once('=') {
-                Some((key, value)) => (key, value),
-                None => (segment, ""),
-            });
         }
+        None
     }
 }
 
