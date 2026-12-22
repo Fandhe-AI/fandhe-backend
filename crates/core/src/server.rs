@@ -1911,7 +1911,10 @@ pub struct BoundServer {
 /// `TcpListener::bind`（mio）は backlog を 128 に固定する。それと同じ性質（Unix では
 /// `SO_REUSEADDR`、全アドレスで失敗したら最後のエラー）のまま backlog だけを選べるようにした
 /// もの。本フレームワークの既定は `DEFAULT_LISTEN_BACKLOG`。
-async fn bind_listener(addr: impl ToSocketAddrs, backlog: u32) -> io::Result<TcpListener> {
+pub(crate) async fn bind_listener(
+    addr: impl ToSocketAddrs,
+    backlog: u32,
+) -> io::Result<TcpListener> {
     let mut last_err = None;
     for a in tokio::net::lookup_host(addr).await? {
         match listen_on(a, backlog) {
@@ -1925,7 +1928,7 @@ async fn bind_listener(addr: impl ToSocketAddrs, backlog: u32) -> io::Result<Tcp
 /// 解決済みの 1 アドレスへ bind して listen する。呼び出し元は tokio ランタイムの文脈
 /// （reactor）に入っていること。Windows では `SO_REUSEADDR` が別の意味（ポートの奪取）に
 /// なるため設定しない（mio と同じ）。
-pub(crate) fn listen_on(addr: SocketAddr, backlog: u32) -> io::Result<TcpListener> {
+fn listen_on(addr: SocketAddr, backlog: u32) -> io::Result<TcpListener> {
     let socket = if addr.is_ipv4() {
         tokio::net::TcpSocket::new_v4()?
     } else {
@@ -1938,7 +1941,7 @@ pub(crate) fn listen_on(addr: SocketAddr, backlog: u32) -> io::Result<TcpListene
 }
 
 /// bind 先アドレスが 1 つも解決できなかったときのエラー。
-pub(crate) fn no_address_error() -> io::Error {
+fn no_address_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         "bind 先アドレスが解決できません",
@@ -1994,8 +1997,8 @@ impl RebindHandle {
         }
     }
 
-    /// 新 listener の listen backlog（per-core の rebind が参照する）。
-    #[cfg(all(target_os = "linux", feature = "unstable-per-core"))]
+    /// 新 listener の listen backlog（per-core の rebind に引き継がれることの試験用）。
+    #[cfg(all(test, target_os = "linux", feature = "unstable-per-core"))]
     pub(crate) fn backlog(&self) -> u32 {
         self.backlog
     }
@@ -2094,27 +2097,12 @@ impl RebindHandle {
     }
 }
 
-/// per-core 経路（同期 API）向けの内部入口。bind 済み listener の送信と応答待ちを同期で行う。
+/// per-core 経路（同期 API）向けの内部入口。
 #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
 impl RebindHandle {
     /// `run_until` が終了済み（受信側が閉じた）か。
     pub(crate) fn is_closed(&self) -> bool {
         self.tx.is_closed()
-    }
-
-    /// bind 済みの `listener` を差し替え指示として送り、差し替え完了を待つ。
-    /// - 前提: tokio ランタイムの外から呼ぶ（内側では `blocking_*` が panic する）
-    /// - エラー: `run_until` が終了済み、または完了前に終了した。`listener` は drop される
-    pub(crate) fn send_bound_blocking(&self, listener: TcpListener) -> io::Result<()> {
-        let (reply, reply_rx) = oneshot::channel();
-        self.tx
-            .blocking_send(RebindCommand { listener, reply })
-            .map_err(|_| {
-                io::Error::other("rebind: BoundServer::run_until はすでに終了しています")
-            })?;
-        reply_rx.blocking_recv().map_err(|_| {
-            io::Error::other("rebind: BoundServer::run_until が差し替え完了前に終了しました")
-        })
     }
 }
 
@@ -2197,7 +2185,8 @@ where
 ///
 /// `run_until` の `Raced::Rebind` 分岐では listener 差し替えの**前**に呼ばれ、回収した接続は
 /// 旧世代として grace 付き drain の対象に合流する（`docs/design/rebind.md` 7 節）。
-/// 最終 shutdown では `Coordinator::shutdown` が呼び、現行世代として共通の grace 期限に従う。
+/// 最終 shutdown では `Coordinator::shutdown` から呼ばれ、現行世代として共通の grace 期限に従う。
+/// どちらも `Coordinator::serve_backlog` を通る。
 ///
 /// # 有界性（DoS 対策）
 ///
@@ -2607,16 +2596,7 @@ impl BoundServer {
                     coordinator.mark_generation_closing();
                     // 1.5. 旧 listener を drop する前に accept backlog を有界 drain し、
                     // 旧世代接続としてサーブする（`drain_listener_backlog` の doc を参照）。
-                    for (stream, peer_addr, permit) in drain_listener_backlog(
-                        &listener,
-                        &connection_limit,
-                        BACKLOG_DRAIN_LIMIT,
-                        &*server.diagnostics,
-                    )
-                    .await
-                    {
-                        coordinator.dispatch(stream, peer_addr, permit);
-                    }
+                    coordinator.serve_backlog(&listener).await;
                     // 2. listener を差し替える。以降の accept は新アドレスのみ。
                     listener = new_listener;
                     // 3〜4. 旧世代を切り離して背景 drain へ渡し、新世代へ替える。

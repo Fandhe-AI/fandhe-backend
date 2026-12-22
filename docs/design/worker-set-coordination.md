@@ -56,7 +56,7 @@
 
 | 操作 | 内容 |
 |---|---|
-| 受け渡し | accept 済みの `(TcpStream, SocketAddr, OwnedSemaphorePermit)` と世代のハンドル（`shutdown_flag`・`UpgradeCancel`）を受け取り、現行世代の `JoinSet` へ spawn する |
+| 受け渡し | accept 済みの `TcpStream` と `Conn`（`Server`・接続元アドレス・permit・世代のハンドル `shutdown_flag`・`UpgradeCancel`）を受け取り、現行世代の `JoinSet` へ `Conn::serve` を spawn する |
 | 回収 | 完了済みタスクの非ブロッキング回収（`try_join_next` 相当） |
 | 世代の切り離し | 現行世代の `JoinSet` を全ワーカぶん切り離し、drain の対象として返す（ワーカ数 1 では `CancelSafeJoinSet` 1 個） |
 | 完了待ち | 期限内に全ワーカの `JoinSet` を最後まで回収する |
@@ -173,7 +173,8 @@ shutdown > ワーカ停止 > rebind > accept（`race_shutdown_or_accept`）を�
 - ワーカは専用 OS スレッド上の `LocalRuntime`（`current_thread`）。ADR-3 4 章に従う。スパイクの計測（`benches/adr3-extra.sh`）は `--worker-rt` 指定なしの `current_thread` を使っていた。
 - 受け渡しはワーカごとの有界 `mpsc`（容量は `permit_total` + 制御用の余裕）。キュー内の接続は permit を 1 つ持つので接続の `try_send` は `Full` にならない。
   最も active が少ないワーカへ送り（同数は巡回）、渡せなければ他のワーカを試し、全滅なら接続を drop する（permit と fd が戻る）。
-- 世代操作・drain・強制クローズ・停止は同じチャネルに FIFO で流す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層だけで評価する（`drain_generation` は応答待ちを打ち切らない。12 章）。
+- 起動は全ワーカの準備完了まで待つ。途中で 1 本でも失敗したら、起動済みのワーカを止めて join してから `Err` を返す（後始末は `MultiWorker::start` の 1 か所）。
+- 完了待ち（`Drain`）・強制クローズ（`ForceClose`）・停止は、接続と同じチャネルに FIFO で流す。前の 2 つは対象の世代を引数に持ち、`None` は全世代を指す。応答待ちはワーカが消えていたら「完了」とみなす。時刻と期限は協調層だけで評価する（`drain_generation` は応答待ちを打ち切らない。12 章）。
 - `WorkerSet::stop` は async。`MultiWorker` は `WORKER_STOP_WAIT`（200ms）だけスレッドの終了を待ち、超えたら切り離す（grace + ε の契約を保つ）。ワーカは `shutdown_timeout(0)` で止まる。
 - `max_connections` は既存の共有セマフォ 1 本のままで全ワーカの全体上限になる。
 - least-conn の `active` は `ActiveGuard` で数える。WebSocket へ委譲された後も、`UpgradeCancel` の keepalive 経由でガードをセッションタスクへ引き継ぎ、セッション終了まで計上する（`unstable-per-core` かつ Linux のときだけ keepalive の領域と処理を持ち、既存経路に増分を残さない）。
@@ -212,9 +213,10 @@ shutdown・世代キャンセル・`SessionDrain`・rebind は協調層が 1 か
 - **期限は 1 点**: `Coordinator::shutdown` は `grace_deadline` を 1 回だけ計算し、permit の全回収と `SessionDrain` の完了待ちで共有する。ワーカごと・処理ごとの `timeout(grace)` は作らない。`run_until` は grace + ε で戻る。
 - **`drain_generation` の修正**: `MultiWorker::drain_generation` は `WORKER_STOP_WAIT` で打ち切らない。期限は `spawn_generation_drain` の `within_grace`（世代ごとに 1 点）だけで評価する。打ち切ると未完了でも「完了」と見なされ、旧世代の強制クローズと `RebindDrainGraceExceeded` が走らない。
 - **`SessionDrain` の順序**: `WorkerSet::AWAIT_SESSION_DRAIN_BEFORE_STOP` が真（`MultiWorker`）なら、`SessionDrain::fire_tracked` の完了を共通の期限まで待ってから `stop` する（5.2）。ワーカ数 1 は偽で、現行どおり待たない。
-- **per-core の rebind**: `PerCoreRebindHandle::rebind` は acceptor のランタイムの reactor に listener を登録して bind し（`SO_REUSEADDR`・backlog は `Server::listen_backlog` の設定値、既定 1024）、コマンドを送る。bind・登録の失敗は送る前に `Err` を返すので、旧 listener と in-flight は変わらない。差し替えは acceptor の 1 か所で起き、旧世代は全ワーカぶんまとめて切り離す。「一部のワーカだけ新アドレス」は構造上できない。
+- **per-core の rebind**: `PerCoreRebindHandle::rebind` は名前解決だけを呼び出しスレッドで同期に済ませ、acceptor のランタイムの `Handle::block_on` で既定の経路の `RebindHandle::rebind` を呼ぶ。listener は acceptor の reactor に登録され、`SO_REUSEADDR` と backlog（`Server::listen_backlog` の設定値、既定 1024）の扱いは既定の経路と同じになる。`Handle::block_on` は `current_thread` のランタイムの IO とタイマを進めないため、この経路に IO やタイマの待ちを足さない（残る待ちはチャネルの送信と応答だけ）。bind・登録の失敗は送る前に `Err` を返すので、旧 listener と in-flight は変わらない。差し替えは acceptor の 1 か所で起き、旧世代は全ワーカぶんまとめて切り離す。「一部のワーカだけ新アドレス」は構造上できない。
 - **`Server::webrtc` と併用は拒否のまま**: 順序は実装したが、WebRTC のドライバがワーカの `LocalRuntime` で動く構成と、ランタイムをまたぐ close の完遂は未検証。単体試験は `#[cfg(test)]` の差し込み口で順序と有界性を確かめる。実セッションの通しの検証と拒否の解除は別イシュー候補。
-- **試験**: 協調層の順序は `workers.rs` の単体試験、`drain_generation` の回帰は `workers/multi.rs`、全体上限・強制クローズ・WS 世代キャンセル・rebind の成功と失敗・grace 超過は `crates/core/tests/per_core_propagation.rs`。
+- **backlog の回収**: rebind（旧世代として）と最終 shutdown（現行世代として）は、どちらも `Coordinator::serve_backlog` で accept 待ちを有界に回収し、ワーカへ渡す。
+- **試験**: 協調層の順序は `workers.rs` の単体試験、`drain_generation` の回帰と起動失敗の後始末は `workers/multi.rs`、全体上限・強制クローズ・WS 世代キャンセル・rebind の成功と失敗・grace 超過は `crates/core/tests/per_core_propagation.rs`。
 
 ## 13. 障害の契約と観測（#1127）
 
