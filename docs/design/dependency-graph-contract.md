@@ -156,7 +156,7 @@ trait や関数の名前で呼ぶ（trait を含めて数えるかどうかで�
 | `Middleware` | `fandhe-backend-plugin-tracing` | trait の実装はコアのアダプタ `TracingMiddleware` にある |
 | `RequestGate` | `fandhe-backend-plugin-hub-wiring`・`fandhe-backend-plugin-jwt`・`fandhe-backend-plugin-csrf` | Gate 型（依存逆転型）。3 クレートの `lib.rs` が宣言済み |
 | `非該当（<理由の参照: docs/design/*.md>）` | `fandhe-backend-plugin-openapi` | 文書はビルド時に生成し、プラグイン側に実行時の処理の関数が無い。配信はコアの `try_intercept` の分岐が行う。理由の実体は本書 5 節。参照先ファイルの存在を機械検査する |
-| `レスポンス後処理型（finalize_response）` | `fandhe-backend-plugin-cors`・`fandhe-backend-plugin-compression` | 3 trait 非該当だがシグネチャ固定シームに閉じる（イシュー #305・#321）。ストリーミング応答で使う `finalize_streaming_head`・`prepare_streaming_compression` も、この語彙に含める。宣言直後に `docs/design/plugin-boundary.md` 5.9 節への参照を必須とする |
+| `レスポンス後処理型（finalize_response）` | `fandhe-backend-plugin-cors`・`fandhe-backend-plugin-compression` | 3 trait 非該当だがシグネチャ固定シームに閉じる（イシュー #305・#321）。ストリーミング応答では、cors は `finalize_streaming_head`、compression は `prepare_streaming_compression` から呼ばれるが、宣言は `finalize_response` のままである。宣言直後に `docs/design/plugin-boundary.md` 5.9 節への参照を必須とする |
 
 `core` / `http` / `routes` / `axum-ref` は本宣言の対象外とする（プラグイン境界の
 宣言であるため）。これらは既存の依存方向宣言（`server → routes → http::*`、
@@ -1106,7 +1106,7 @@ RFC 9112 3.2 に合わせて、`Host` がない HTTP/1.1 の要求を 400 で閉
 ## 5. `fandhe-backend-plugin-openapi` の非該当理由
 
 `fandhe-backend-plugin-openapi` は 3 拡張点 trait を実装せず、`try_intercept` から呼ばれる処理の関数
-（ほかのプラグインの `try_handle_*`）も持たない。公開するのは、ビルド時（`gen-openapi` CLI、
+（ほかのプラグインの `try_handle_*`）も持たない。コアの配信が使うのは、ビルド時（`gen-openapi` CLI、
 TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` と、利用者独自の文書を運ぶ型
 `OpenApiDoc` だけである（`crates/plugin-openapi/src/lib.rs` 冒頭 doc・
 `docs/spec/03-poc/openapi-generation/README.md`）。
@@ -1182,6 +1182,18 @@ TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` 
 3. **閉じない理由**: 直すコメントが各クレートの中にあり、拡張点やプラグインの側には置けない
 4. **正当性根拠**: `.rs` の差分はコメント行だけで、コード・公開 API・依存の方向は変わらない。
    プラグインの実装は HTTP・ルーティング層へ移していない
+
+## 4 補遺 5. 記載例（#1538、ヘッダの本数の試験とシームの説明の直し）
+
+ヘッダの本数の境界の試験と、シームの説明の直しを、プラグイン 3 件の試験・コメントと同じ PR で行った変更。
+次の 2 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: #1538
+2. **E ファイルパス**: `crates/http/src/request.rs`・`crates/core/src/interceptor.rs`
+3. **閉じない理由**: 上限の判定とその試験は HTTP 層にあり、直すコメントは `Interceptor` の側にあるため、
+   拡張点やプラグインの側には置けない
+4. **正当性根拠**: `request.rs` の差分は試験だけ、`interceptor.rs` の差分はコメントだけで、処理・公開 API・
+   依存の方向は変わらない。プラグインの実装は HTTP 層やコアへ移していない
 
 ## 6. 検証コマンド
 

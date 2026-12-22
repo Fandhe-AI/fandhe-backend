@@ -183,7 +183,7 @@ OpenAPI ドキュメントは `utoipa::path` 定義から `gen-openapi` CLI で�
 同等に yaml も提供」への対応）に静的埋め込みします。`Server::openapi()` を登録すると
 `GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が同一スキーマ源（`ApiDoc`）から
 配信されます。パスは完全一致で比べるため、`/openapi.json?v=1` のようなクエリ付きの要求は
-対象にならず、`Handler` へ渡ります。
+対象にならず、次の処理（`static` を登録していれば静的ファイル配信、その後に `Handler`）へ進みます。
 
 `Server::openapi()` が返すのは**フレームワークの見本スキーマ**で、利用者の API ではありません。
 自分のアプリのスキーマを配信するには `Server::openapi_with(doc)` を使います。
