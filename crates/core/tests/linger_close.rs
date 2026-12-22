@@ -455,9 +455,11 @@ async fn unread_input_after_a_normal_response_is_drained_only_up_to_the_time_lim
         let mut reader = stream.try_clone().unwrap();
         // 応答は読み続ける（読まないとサーバーが応答の書き込みで止まる）。
         let drain = std::thread::spawn(move || io::copy(&mut reader, &mut io::sink()));
-        stream.write_all(CLOSE_REQUEST).unwrap();
-        let started = Instant::now();
         let piece = vec![b'x'; 16 * 1024];
+        // 応答を書き終える前に未読を届けるため、最初の入力は要求と 1 回で送る。分けて送ると、
+        // 応答を一度に書き切れる環境（Windows）では、届く前に未読なしと判定されて閉じうる。
+        stream.write_all(&[CLOSE_REQUEST, &piece].concat()).unwrap();
+        let started = Instant::now();
         while started.elapsed() < GUARD && stream.write_all(&piece).is_ok() {}
         let elapsed = started.elapsed();
         let _ = stream.shutdown(Shutdown::Both);
