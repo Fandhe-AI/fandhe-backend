@@ -701,7 +701,7 @@ CORS を「プリフライト」と「実リクエストへのヘッダ付与」
    維持される）
 2. **実リクエストへのヘッダ付与**: コア側に固定シグネチャの新シーム
    `crate::plugin::finalize_response(server, head, &mut response)`
-   を新設し、`produce_reply`
+   を新設し、`handle_connection_with_permit`
    （`crates/core/src/server.rs`）が `try_intercept` 応答・既定 `Handler`
    応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の直前に
    呼ぶ。3 種の既存シーム（`try_intercept`・`try_handle_upgrade`）と同じく
@@ -720,7 +720,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 
 ### 5.9.4 `RequestGate` 拒否応答・パースエラー応答を通さない設計判断
 
-`finalize_response` は `handle_connection_with_permit` が送る
+`finalize_response` は `handle_connection_with_permit` 内の
 `RequestGate` 拒否応答・パースエラー応答（400 等）の送出経路には接続しない
 （呼び出し箇所は `try_intercept`/`Handler::handle` の結果確定後のみ）。
 拒否応答は最小情報で返すフェイルクローズ方針（`.claude/rules/security.md`）
@@ -953,7 +953,7 @@ CPU バウンド純関数）」「反映（`attach_compressed`）」の 3 関数
 という依存最小構成の下位層プラグインであり、`tokio`（ランタイム依存）を
 持ち込むと `Server::compression` 非経由の利用（テスト・別ランタイム統合）
 にも `tokio` ランタイム前提が波及する。コア側は既に tokio に全面依存し
-`finalize_response` の呼び出し元（`produce_reply`）が
+`finalize_response` の呼び出し元（`handle_connection_with_permit`）が
 async 文脈を持つため、オフロード判断・実行の責務をコア側へ集約するのが
 自然（pay-for-what-you-use、依存最小構成を維持したままオフロードを実現）。
 

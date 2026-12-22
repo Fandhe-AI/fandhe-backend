@@ -73,9 +73,9 @@
 
 ## 正常応答の後の読み捨て（#1421）
 
-`crates/core/src/server.rs` の `close_gracefully` の呼び出し（1 か所。通常応答・最後まで書けたストリーミング応答・閉じる gate 拒否応答が共に通る）と、
+`crates/core/src/server.rs` の `close_gracefully` の 3 つの呼び出し元（通常応答・最後まで書けたストリーミング応答・閉じる gate 拒否応答）と、
 `crates/core/src/linger.rs` の `close_after_response` へ次の変異を 1 つずつ一時的に入れて確かめた（変異はすべて戻した。「独立」は未計測）。
-列の意味は上の表と同じ。「読み捨てを外す」は、その行の応答のときだけ `close_gracefully` を呼ばずに閉じる変異で、shutdown もしない。
+列の意味は上の表と同じ。「読み捨てを外す」は `close_gracefully` を呼ばずに閉じる変異で、shutdown もしない。
 
 | 変異 | 分割 | 期待値 | 専用 |
 |------|:--:|:--:|:--:|

@@ -2871,7 +2871,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 処理中のリクエストを完走させつつ、応答へ `Connection: close` を
         // 付けてこの接続を閉じる（`handle_connection_with_permit` の doc・
         // `BoundServer::run_until` の doc「accept 停止」を参照）。
-        let mut keep_alive = server.keep_alive_enabled
+        let keep_alive = server.keep_alive_enabled
             && should_keep_alive(&request.head)
             && requests_served < max_requests
             && conn.may_continue();
@@ -2883,236 +2883,326 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // `docs/design/gate-request-extensions.md`）。空の間はヒープ確保なし。
         debug_assert!(request.head.extensions().is_empty());
         let mut gate_extensions = RequestExtensions::new();
-        let mut response_slot = None;
-        let reply = if let Some(mut response) = first_rejection(
+        if let Some(rejection) = first_rejection(
             &server.gates,
             &request.head,
             &gate_ctx,
             &mut gate_extensions,
         ) {
+            let GateOutcome::Reject { mut response } = rejection else {
+                unreachable!("first_rejection only returns Reject outcomes")
+            };
             ensure_final(server, &mut response);
-            // ゲートが組み立てた応答は、200〜999 以外を除きそのまま送る（`map_response`・`finalize_response` は
-            // 通さない）。`Content-Length` / `Connection` は直列化が決める。
-            Reply::Buffered(response_slot.insert(response))
-        } else {
-            // 全ゲートが Allow した場合のみ、ゲートが入れた値をこのリクエストの
-            // head へ移す。以降（Upgrade 判定・Interceptor・Handler・map_response・
-            // on_response_with_status）は同じ head を参照するため値が見える。
-            // Reject 経路では上で器ごと drop され、後段へは届かない。
-            if !gate_extensions.is_empty() {
-                *request.head.extensions_mut() = gate_extensions;
-            }
-
-            // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
-            // 応答する opt-in の受け口 `Handler::handle_exempt_preflight` だけへ渡す（なければ 403）。
-            // 他の拡張点と `handle` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
-            let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
-
-            if !preflight_exempt
-                && server
-                    .upgrade_handlers
-                    .iter()
-                    .any(|handler| handler.matches(&request.head))
+            // ゲート実装が組み立てた検証済み `Response` を、200〜999 以外を除きそのまま送出する
+            // （イシュー #424）。`Content-Length` / `Connection` は
+            // `serialize_into(keep_alive, ..)` がフレーミング管理の一元責務
+            // として上書き決定するため、ゲート側の値を尊重する必要はない
+            // （`Response::with_header` が両ヘッダ名を予約名として拒否済み）。
+            // この経路はループ内で `continue` するため `send_buf`
+            // （接続単位再利用、イシュー #584）の再利用対象。
+            if write_response(
+                &mut stream,
+                sleep.as_mut(),
+                conn.started_at,
+                server.max_connection_lifetime,
+                None,
+                send_buf.serialize_response(
+                    &request.head,
+                    &response,
+                    keep_alive,
+                    Some(&crate::date::current()),
+                ),
+            )
+            .await
+            .is_err()
             {
-                // graceful shutdown 後に Upgrade を許すと、その permit は
-                // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の
-                // detached セッションタスクへ move され、grace force-close
-                // （`BoundServer::run_until` の doc「上限超過時は強制クローズ」）
-                // を過ぎても動き続けうる。shutdown 後の新規 Upgrade は 503 で
-                // 明示的に拒否し、`Connection: close` で確実に閉じる。
-                let shutting_down = shutdown_flag.load(Ordering::Relaxed);
-                // 長時間接続へ委譲する前に、パイプライン済みの可能性がある残余
-                // バイト列（次リクエストの先頭・WebSocket の先行フレーム等）を
-                // 退避してからコア側の読み取りバッファを明示的に解放する
-                // （Conditional Go 条件 (1)）。`RecvBuffer` は縮小 API を
-                // `pub(crate)` にしか公開しない（TASK-1.3-3 / #68）ため、`drop`
-                // で旧バッファ（確保済み容量ごと）を丸ごと解放する。以降このループ
-                // 反復では `buf` を読まない（両分岐とも `return` する）ため、
-                // 代入ではなく明示的な `drop` で意図を示す。`leftover` は
-                // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
-                // `WebSocketStream::from_partially_read` へそのまま渡す
-                // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
-                // shutdown 後は委譲しないため退避しない。
-                let drain = Drain::for_buffer(&buf);
-                let leftover = if shutting_down {
-                    Vec::new()
-                } else {
-                    buf.unread().to_vec()
-                };
-                drop(buf);
-                // 以降このループ反復では `send_buf` も読まない（両分岐とも
-                // `return` する）ため、`buf` と同様に明示的な `drop` で意図を
-                // 示す（イシュー #584）。
-                drop(send_buf);
-                let (mut stream, status) = if shutting_down {
-                    (stream, 503)
-                } else {
-                    match crate::plugin::try_handle_upgrade(
-                        stream,
-                        &request.head,
-                        leftover,
-                        server,
-                        &mut permit,
-                        cancel,
-                        peer_addr,
-                    )
-                    .await
-                    {
-                        // websocket feature 無効時、または `UpgradeHandler` が
-                        // マッチしたのに対応する Upgrade 型プラグインが未登録の
-                        // 場合、委譲先がない状態を黙って落とさず 501 で明示的に
-                        // 拒否する（本モジュール冒頭の doc・
-                        // `crate::plugin::try_handle_upgrade` の doc を参照）。
-                        // on_response は「委譲時は呼ばない」契約のため呼ばない
-                        // （この 501 応答は委譲失敗のフォールバックであり実処理の
-                        // 完了ではないため）。結果として on_request は呼ばれるが
-                        // 対になる on_response が呼ばれない非対称が生じる点は
-                        // 意図的な仕様であり、Middleware 実装側は「on_request が
-                        // 必ず on_response を伴う」と仮定しないこと。
-                        Some(stream) => (stream, 501),
-                        None => return,
-                    }
-                };
-                // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
-                // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
-                // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
-                let rejection = Rejection::new(status, drain);
-                reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
                 return;
             }
-
-            let reply = produce_reply(server, request, preflight_exempt, &mut response_slot).await;
-            // 上の `keep_alive` は処理の前の値なので、処理の間に生存期間が過ぎるか停止の合図が入れば、
-            // 送信の直前に `Connection: close` へ倒す（`Server::max_connection_lifetime` の契約）。
-            // ストリーミング応答は、ヘッドを確定させる直前に `write_streaming_response` が判定する。
-            if matches!(reply, Reply::Buffered(_)) {
-                keep_alive = keep_alive && conn.may_continue();
+            // 応答送信完了後に縮小（次リクエストの read 待ちの間、大容量を
+            // 抱えない。`RecvBuffer::shrink_if_oversized` と同一ポリシー）。
+            send_buf.shrink_if_oversized();
+            for middleware in &server.middlewares {
+                middleware.on_response_with_status(
+                    &request.head,
+                    response.status,
+                    started_at.elapsed(),
+                );
             }
-            reply
+            if !keep_alive {
+                close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
+                return;
+            }
+            continue;
+        }
+        // 全ゲートが Allow した場合のみ、ゲートが入れた値をこのリクエストの
+        // head へ移す。以降（Upgrade 判定・Interceptor・Handler・map_response・
+        // on_response_with_status）は同じ head を参照するため値が見える。
+        // Reject 経路では上で器ごと drop され、後段へは届かない。
+        if !gate_extensions.is_empty() {
+            *request.head.extensions_mut() = gate_extensions;
+        }
+
+        // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
+        // 応答する opt-in の受け口 `Handler::handle_exempt_preflight` だけへ渡す（なければ 403）。
+        // 他の拡張点と `handle` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
+        let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
+
+        if !preflight_exempt
+            && server
+                .upgrade_handlers
+                .iter()
+                .any(|handler| handler.matches(&request.head))
+        {
+            // graceful shutdown 後に Upgrade を許すと、その permit は
+            // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の
+            // detached セッションタスクへ move され、grace force-close
+            // （`BoundServer::run_until` の doc「上限超過時は強制クローズ」）
+            // を過ぎても動き続けうる。shutdown 後の新規 Upgrade は 503 で
+            // 明示的に拒否し、`Connection: close` で確実に閉じる。
+            let shutting_down = shutdown_flag.load(Ordering::Relaxed);
+            // 長時間接続へ委譲する前に、パイプライン済みの可能性がある残余
+            // バイト列（次リクエストの先頭・WebSocket の先行フレーム等）を
+            // 退避してからコア側の読み取りバッファを明示的に解放する
+            // （Conditional Go 条件 (1)）。`RecvBuffer` は縮小 API を
+            // `pub(crate)` にしか公開しない（TASK-1.3-3 / #68）ため、`drop`
+            // で旧バッファ（確保済み容量ごと）を丸ごと解放する。以降このループ
+            // 反復では `buf` を読まない（両分岐とも `return` する）ため、
+            // 代入ではなく明示的な `drop` で意図を示す。`leftover` は
+            // `fandhe_backend_plugin_websocket::handle_upgrade_with_peer_addr` が
+            // `WebSocketStream::from_partially_read` へそのまま渡す
+            // （TASK-4.1 / #22、先行到着フレームを取りこぼさないため）。
+            // shutdown 後は委譲しないため退避しない。
+            let drain = Drain::for_buffer(&buf);
+            let leftover = if shutting_down {
+                Vec::new()
+            } else {
+                buf.unread().to_vec()
+            };
+            drop(buf);
+            // 以降このループ反復では `send_buf` も読まない（両分岐とも
+            // `return` する）ため、`buf` と同様に明示的な `drop` で意図を
+            // 示す（イシュー #584）。
+            drop(send_buf);
+            let (mut stream, status) = if shutting_down {
+                (stream, 503)
+            } else {
+                match crate::plugin::try_handle_upgrade(
+                    stream,
+                    &request.head,
+                    leftover,
+                    server,
+                    &mut permit,
+                    cancel,
+                    peer_addr,
+                )
+                .await
+                {
+                    // websocket feature 無効時、または `UpgradeHandler` が
+                    // マッチしたのに対応する Upgrade 型プラグインが未登録の
+                    // 場合、委譲先がない状態を黙って落とさず 501 で明示的に
+                    // 拒否する（本モジュール冒頭の doc・
+                    // `crate::plugin::try_handle_upgrade` の doc を参照）。
+                    // on_response は「委譲時は呼ばない」契約のため呼ばない
+                    // （この 501 応答は委譲失敗のフォールバックであり実処理の
+                    // 完了ではないため）。結果として on_request は呼ばれるが
+                    // 対になる on_response が呼ばれない非対称が生じる点は
+                    // 意図的な仕様であり、Middleware 実装側は「on_request が
+                    // 必ず on_response を伴う」と仮定しないこと。
+                    Some(stream) => (stream, 501),
+                    None => return,
+                }
+            };
+            // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
+            // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
+            // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
+            let rejection = Rejection::new(status, drain);
+            reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
+            return;
+        }
+
+        // ユーザー向けインターセプト拡張点（`Interceptor::intercept`、イシュー
+        // #420）は `plugin::try_intercept` より先に評価する。利用者が
+        // 登録済みプラグイン（plugin-static 等）の応答を先取りできるように
+        // するためで、登録順に評価し最初の `Some` が勝つ（`crate::interceptor`
+        // モジュール doc の評価順序を参照）。
+        let intercepted = server
+            .interceptors
+            .iter()
+            .filter(|_| !preflight_exempt)
+            .find_map(|interceptor| interceptor.intercept(&request.head, &request.body));
+
+        // パスインターセプト型プラグイン（TASK-2.1 / #18）は既定 Handler より
+        // 先に評価する。`try_intercept` が `Some` を返した場合はプラグインが
+        // 処理を完結させたことを意味し、既定 Handler は呼ばない
+        // （モジュール冒頭の処理フロー doc・`crate::plugin::try_intercept` の
+        // doc を参照）。ユーザー `Interceptor::intercept` が既に確定させた
+        // 場合はここをスキップする。
+        let intercepted = match intercepted {
+            Some(response) => Some(response),
+            None if preflight_exempt => None,
+            None => crate::plugin::try_intercept(server, &request.head, &request.body).await,
         };
 
-        let completion = match reply {
-            Reply::Streaming(streaming) => {
-                let out = DeadlineWriter::new(
+        // レスポンス側 chunked ストリーミング送信（イシュー #319）: `try_intercept` が
+        // 委譲しなかった場合のみ、既定 `Handler` の `Handler::respond`（既定は opt-in 拡張点
+        // `Handler::handle_streaming` → `handle`）を呼ぶ。ストリーミングを返した場合はこの
+        // ループ反復の残り（レスポンス書き込み・`on_response` 呼び出し・
+        // keep-alive 判定）を `write_streaming_response` に委ね、下の通常
+        // 一括応答経路（`handler.handle`・`finalize_response`・
+        // `response.serialize`）は使わない。`Interceptor::map_response`
+        // （イシュー #420）は `write_streaming_response` 内でヘッド確定時に
+        // 適用する（イシュー #434、`crate::interceptor` モジュール doc の
+        // 「ストリーミング応答への適用」節を参照）。続けて
+        // `crate::plugin::finalize_streaming_head`（イシュー #451、
+        // `finalize_response` の第 4 のシーム）で CORS ヘッダ付与のみを
+        // 適用する。`finalize_response` 本体（CORS → 圧縮の逐次適用）は
+        // `Response` 型を前提とする通常応答経路専用のまま据え置き、圧縮は
+        // ストリーミング応答へ引き続き未適用とする（body 全体のバッファ
+        // リングが必要になり #319 の設計と矛盾するため意図的に対象外、
+        // `crate::plugin::finalize_streaming_head` の doc・
+        // `docs/design/plugin-boundary.md` 5.9.7 節を参照）。
+        // `Handler::respond` は 1 回の呼び出しでストリーミングか通常の future かを決める（`Router` は
+        // ルートの解決を 1 回で済ませる）。通常の future は下の一括応答経路で `.await` する。
+        let mut buffered = None;
+        let streaming = match &server.handler {
+            Some(handler) if intercepted.is_none() && !preflight_exempt => {
+                match handler.respond(&request.head, &request.body, &*server.diagnostics) {
+                    HandlerResponse::Streaming(streaming) => Some(streaming),
+                    HandlerResponse::Buffered(future) => {
+                        buffered = Some(future);
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let Some(streaming) = streaming {
+            let keep_alive_after = write_streaming_response(
+                DeadlineWriter::new(
                     &mut stream,
                     sleep.as_mut(),
                     conn.started_at,
                     server.max_connection_lifetime,
                     server.streaming_write_resets_on_progress,
-                );
-                write_streaming_response(out, streaming, &request.head, keep_alive, &conn, &mut buf)
-                    .await
-            }
-            Reply::Buffered(response) => {
-                // `HEAD` の本文は、圧縮などで `GET` と同じヘッダを確定させた後のここで初めて落とす
-                // （`crate::send_buffer::omits_body`）。
-                let date = crate::date::current();
-                let wire =
-                    send_buf.serialize_response(&request.head, response, keep_alive, Some(&date));
-                let written = write_response(
-                    &mut stream,
-                    sleep.as_mut(),
-                    conn.started_at,
-                    server.max_connection_lifetime,
-                    None,
-                    wire,
-                );
-                if written.await.is_err() {
+                ),
+                streaming,
+                &request.head,
+                keep_alive,
+                &conn,
+                &mut buf,
+            )
+            .await;
+            // `on_response` は「応答が完走した場合にのみ呼ぶ」契約（通常応答経路の write_all
+            // 失敗時と同じ）。`write_streaming_response` の `None`（タイムアウト・書き込みエラー・
+            // producer 打ち切り）は応答未完走であり、タイムアウト・打ち切りを成功応答として
+            // 観測させない（`crate::streaming` モジュール doc の「応答完全性」節と同じ fail-closed 方針）。
+            match keep_alive_after {
+                Some(StreamingCompletion {
+                    keep_alive: keep_alive_after,
+                    status,
+                }) => {
+                    for middleware in &server.middlewares {
+                        middleware.on_response_with_status(
+                            &request.head,
+                            status,
+                            started_at.elapsed(),
+                        );
+                    }
+                    if keep_alive_after {
+                        continue;
+                    }
+                    close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
                     return;
                 }
-                // 次の要求を待つ間、大きな容量を抱えない（`RecvBuffer::shrink_if_oversized` と同じ方針）。
-                send_buf.shrink_if_oversized();
-                Some(Completion {
-                    keep_alive,
-                    status: response.status,
-                })
+                None => return,
             }
-        };
-        // `on_response` は書き終えた応答にだけ呼ぶ。書き込みの失敗・期限切れ・producer の打ち切りを
-        // 成功として見せず、読み捨てもせずに閉じる。
-        let Some(Completion { keep_alive, status }) = completion else {
-            return;
-        };
-        for middleware in &server.middlewares {
-            middleware.on_response_with_status(&request.head, status, started_at.elapsed());
         }
+
+        let response = match intercepted {
+            Some(response) => response,
+            None if preflight_exempt => match server
+                .handler
+                .as_ref()
+                .and_then(|handler| handler.handle_exempt_preflight(&request.head))
+            {
+                Some(response) => response.await,
+                None => Response::empty(403),
+            },
+            None => match buffered {
+                Some(future) => future.await,
+                None => Response::empty(404),
+            },
+        };
+
+        // ユーザー向けレスポンス改変拡張点（`Interceptor::map_response`、
+        // イシュー #420）は `finalize_response`（CORS → 圧縮）より前に適用する。
+        // CORS ヘッダ付与・gzip 圧縮は改変後の最終 body に対して行われるべき
+        // ため（`crate::interceptor` モジュール doc を参照）。登録順に逐次
+        // 適用し、`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
+        // 送出経路）は意図的に通さない（fail-closed、`finalize_response` と
+        // 同一の設計判断）。
+        let mut response = server
+            .interceptors
+            .iter()
+            .fold(response, |acc, interceptor| {
+                interceptor.map_response(&request.head, acc)
+            });
+
+        // 改変の結果も対象にするため `map_response` の後、500 にも CORS ヘッダを付けるため
+        // `finalize_response` の前に判定する。
+        ensure_final(server, &mut response);
+
+        // レスポンス後処理型シーム（イシュー #305、CORS プラグイン）。
+        // `try_intercept` 応答・既定 `Handler` 応答のどちらが確定した場合でも
+        // 同一の後処理を適用する（`crate::plugin::finalize_response` の doc を
+        // 参照）。`RequestGate` 拒否応答・パースエラー応答（本関数内の別の
+        // 送出経路）は意図的に通さない。
+        crate::plugin::finalize_response(server, &request.head, &mut response).await;
+
+        // 上の `keep_alive` は `on_request` 直後の経過時間で決まるため、`handle` が長引いて
+        // `max_connection_lifetime` を超えても `true` のままになり得る。「生存期間超過時は
+        // `Connection: close` を返す」契約（`Server::max_connection_lifetime` の doc）を守るため、
+        // 送信直前に生存期間を再チェックする（`should_keep_alive` と `requests_served` の判定は
+        // `handle` で変化しないため再評価不要）。
+        //
+        // `shutdown_flag` も同じ理由で再チェックする: `try_intercept` / `Handler::handle` の
+        // 処理中に shutdown が入ると keep-alive を広告し続けるため、送信直前に再読み込みして
+        // `Connection: close` へ倒す。
+        let keep_alive = keep_alive && conn.may_continue();
+
+        // 通常応答経路（イシュー #584）: 接続単位で保持する `send_buf` を
+        // 再利用し、keep-alive 応答ごとの `Vec` 新規確保・`to_string()`
+        // alloc（`Response::serialize_into` が手書き整数直列化で回避）を
+        // なくす。`HEAD` の本文は、圧縮などで `GET` と同じヘッダを確定させた後の
+        // ここで初めて落とす（`crate::send_buffer::omits_body`）。
+        let date = crate::date::current();
+        let wire = send_buf.serialize_response(&request.head, &response, keep_alive, Some(&date));
+        let written = write_response(
+            &mut stream,
+            sleep.as_mut(),
+            conn.started_at,
+            server.max_connection_lifetime,
+            None,
+            wire,
+        );
+        if written.await.is_err() {
+            return;
+        }
+        // 応答送信完了後に縮小（次リクエストの read 待ちの間、大容量を
+        // 抱えない。`RecvBuffer::shrink_if_oversized` と同一ポリシー）。
+        send_buf.shrink_if_oversized();
+        for middleware in &server.middlewares {
+            middleware.on_response_with_status(
+                &request.head,
+                response.status,
+                started_at.elapsed(),
+            );
+        }
+
         if !keep_alive {
             close_gracefully(&mut stream, sleep.as_mut(), &conn, buf, send_buf).await;
             return;
         }
-    }
-}
-
-/// 要求 1 つへの応答。
-enum Reply<'a> {
-    /// まとめて送る応答。後処理まで済んでいる。
-    Buffered(&'a mut Response),
-    /// 少しずつ送る応答。`map_response` などのヘッドの後処理は [`write_streaming_response`] が行う。
-    Streaming(StreamingResponse),
-}
-
-/// ゲートを通った（または `preflight_exempt` の）要求の応答を決める。
-///
-/// 先に応答したものが勝つ: 登録順の `Interceptor::intercept` → `crate::plugin::try_intercept` →
-/// [`Handler::respond`] → 404。利用者の `Interceptor` が登録済みプラグイン（plugin-static 等）より先に
-/// 応答できるよう、この順にする（`crate::interceptor` モジュール doc の評価順序を参照）。
-/// `preflight_exempt` の要求は [`Handler::handle_exempt_preflight`] だけへ渡す（なければ 403）。
-///
-/// まとめて送る応答は `slot` に置き、以後の処理もその場で書き換える（値で受け渡すと、写しの分だけ遅くなる）。
-/// `async fn` にしないのは、引数を二重に持って遅くなるため。
-#[allow(clippy::manual_async_fn)]
-fn produce_reply<'a>(
-    server: &Server,
-    request: &Request,
-    preflight_exempt: bool,
-    slot: &'a mut Option<Response>,
-) -> impl Future<Output = Reply<'a>> {
-    async move {
-        let Request { head, body } = request;
-        let response = if preflight_exempt {
-            match server
-                .handler
-                .as_ref()
-                .and_then(|handler| handler.handle_exempt_preflight(head))
-            {
-                Some(response) => response.await,
-                None => Response::empty(403),
-            }
-        } else if let Some(response) = server
-            .interceptors
-            .iter()
-            .find_map(|interceptor| interceptor.intercept(head, body))
-        {
-            response
-        } else if let Some(response) = crate::plugin::try_intercept(server, head, body).await {
-            response
-        } else if let Some(handler) = &server.handler {
-            // 1 回の呼び出しでストリーミングか通常の future かが決まる（`Router` はルートの解決を 1 回で済ませる）。
-            match handler.respond(head, body, &*server.diagnostics) {
-                HandlerResponse::Streaming(streaming) => return Reply::Streaming(streaming),
-                HandlerResponse::Buffered(future) => future.await,
-            }
-        } else {
-            Response::empty(404)
-        };
-
-        let response = slot.insert(response);
-        // CORS ヘッダと圧縮は改変後の応答に付けるため、`map_response` は `finalize_response` より前に適用する。
-        apply_map_response(server, head, response);
-        // 改変の結果も対象にするため `map_response` の後、500 にも CORS ヘッダを付けるため
-        // `finalize_response` の前に判定する。
-        ensure_final(server, response);
-        crate::plugin::finalize_response(server, head, response).await;
-        Reply::Buffered(response)
-    }
-}
-
-/// `Interceptor::map_response` を登録順に適用する。
-///
-/// ゲートの拒否応答と読み取りのエラー応答には使わない（利用者の改変で拒否を覆さない）。
-fn apply_map_response(server: &Server, head: &RequestHead, response: &mut Response) {
-    for interceptor in &server.interceptors {
-        *response = interceptor.map_response(head, crate::plugin::take_response(response));
     }
 }
 
@@ -3321,11 +3411,11 @@ where
     }
 }
 
-/// 最後まで書けた応答の結果。
+/// [`write_streaming_response`] が正常終端時に運ぶ完了情報（内部専用型）。
 ///
 /// `keep_alive` は呼び出し元がこの接続で次のリクエストを読みに行ってよいかを、
 /// `status` はクライアントへ実際に送出した最終ステータスを表す。
-struct Completion {
+struct StreamingCompletion {
     keep_alive: bool,
     status: u16,
 }
@@ -3353,7 +3443,7 @@ struct Completion {
 ///
 /// # 戻り値
 ///
-/// - `Some(Completion { keep_alive, status })`: 正常終端
+/// - `Some(StreamingCompletion { keep_alive, status })`: 正常終端
 ///   （[`crate::streaming::BodyWriter::finish`]）。`keep_alive` は呼び出し元の判定・生存期間・
 ///   shutdown 状態がすべて継続を許す場合のみ `true`。`status` は実際に送出した最終ステータス
 ///   （[`Middleware::on_response_with_status`] へそのまま渡す）
@@ -3367,7 +3457,7 @@ async fn write_streaming_response<S>(
     keep_alive: bool,
     conn: &ConnScope<'_>,
     buf: &mut RecvBuffer,
-) -> Option<Completion>
+) -> Option<StreamingCompletion>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -3395,7 +3485,12 @@ where
     if let Some(content_type) = streaming.content_type {
         head_response = head_response.with_content_type(content_type);
     }
-    apply_map_response(server, head, &mut head_response);
+    head_response = server
+        .interceptors
+        .iter()
+        .fold(head_response, |acc, interceptor| {
+            interceptor.map_response(head, acc)
+        });
     let replaced = ensure_final(server, &mut head_response);
 
     // レスポンス後処理型シーム（`crate::plugin::finalize_streaming_head`、
@@ -3433,7 +3528,7 @@ where
             &mut wire,
         );
         out.write(&wire).await.ok()?;
-        return Some(Completion {
+        return Some(StreamingCompletion {
             keep_alive,
             status: final_status,
         });
@@ -3507,7 +3602,7 @@ where
 
     // 本文の送信の間に生存期間が過ぎるか停止の合図が入れば、次の要求を受けない。ヘッドは送信済みのため、
     // keep-alive を広告した後に閉じることはある。
-    Some(Completion {
+    Some(StreamingCompletion {
         keep_alive: keep_alive && conn.may_continue(),
         status: final_status,
     })
@@ -3527,7 +3622,7 @@ fn ensure_final(server: &Server, response: &mut Response) -> bool {
     true
 }
 
-/// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] の応答を返す。
+/// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] を返す。
 /// 全件 `Allow` の場合は `None`。`ctx` は実 peer address を運ぶ
 /// [`GateContext`]（イシュー #486）。
 fn first_rejection(
@@ -3535,12 +3630,12 @@ fn first_rejection(
     head: &RequestHead,
     ctx: &GateContext,
     extensions: &mut RequestExtensions,
-) -> Option<Response> {
+) -> Option<GateOutcome> {
     gates
         .iter()
         .find_map(|gate| match gate.check(head, ctx, extensions) {
             GateOutcome::Allow => None,
-            GateOutcome::Reject { response } => Some(response),
+            reject @ GateOutcome::Reject { .. } => Some(reject),
         })
 }
 

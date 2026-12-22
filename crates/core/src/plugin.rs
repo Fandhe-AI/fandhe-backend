@@ -564,7 +564,7 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 
 /// レスポンス後処理型シーム（CORS プラグインで新設、圧縮プラグインが第 2 インスタンス）。
 ///
-/// `produce_reply`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
+/// `handle_connection_with_permit`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
 /// `Handler` 応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の前に呼ぶ。
 /// パスインターセプト型プラグイン応答にも既定 `Handler` 応答にも同一の後処理を適用でき、`Handler`
 /// ラッパー方式にはない利点を持つ（`docs/design/plugin-boundary.md` の設計比較）。
@@ -676,7 +676,8 @@ pub(crate) async fn finalize_response(
 /// 応答を値で受け取って返す処理へ渡すために、置き場所から取り出す。
 ///
 /// 残る空の応答は送らない。呼び出し側は、処理の結果を必ず同じ置き場所へ書き戻す。
-pub(crate) fn take_response(response: &mut Response) -> Response {
+#[cfg(any(feature = "cors", feature = "compression"))]
+fn take_response(response: &mut Response) -> Response {
     std::mem::replace(response, Response::empty(500))
 }
 
