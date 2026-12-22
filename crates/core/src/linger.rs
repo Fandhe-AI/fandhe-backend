@@ -2,8 +2,8 @@
 //!
 //! 未読の入力が残ったまま閉じると TCP は RST を送り、相手は送信済みの応答を失いうる。
 //! 書き込み側だけを先に閉じ、上限まで読み捨ててから戻る。接続を閉じるのは呼び出し側。
-//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（[`close_after_response`]。最後まで書けたストリーミング応答を含む）、
-//! Upgrade 要求への 503（shutdown 後）・501（委譲先なし）の後。
+//! 対象はエラー応答の後と、未読の入力が残る正常応答の後（最後まで書けたストリーミング応答を含む）、
+//! Upgrade 要求への 503（shutdown 後）・501（委譲先なし）の後。どれも [`close_after_response`] を通る。
 //! 宣言された `Content-Length` が大きくても省かない（応答を見た相手は送信をやめるため、
 //! 実際に届く量は宣言より少ない）。
 //!
@@ -16,33 +16,39 @@ use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
+use fandhe_backend_http::buffer::RecvBuffer;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::{Instant, Sleep};
 
 /// 読み捨てに使うバッファの大きさ。
 const DRAIN_BUFFER_BYTES: usize = 16 * 1024;
 
-/// 書き込み側を閉じ、残りの入力を読み捨てる。
-///
-/// - 前提: 応答は書き込み済み。`sleep` は以後使わない（期限の待ちに使い回す）
-/// - 戻る条件: EOF・I/O エラー・`max_bytes` 到達・期限のうち最初のもの
-/// - 期限は呼び出し時に 1 回だけ決め、flush・shutdown・全ての read で共有する
-/// - `timeout` か `max_bytes` が 0 なら何もしない
-pub(crate) async fn close_write_and_drain<S>(
-    stream: &mut S,
-    sleep: Pin<&mut Sleep>,
-    timeout: Duration,
-    max_bytes: usize,
-) where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    if timeout.is_zero() || max_bytes == 0 {
-        return;
+/// 応答の後に、残りの入力をどう扱うか。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drain {
+    /// 読み捨てずに閉じる。
+    Skip,
+    /// 未読があると分かっているので、探らずに読み捨てる。
+    Always,
+    /// 探り読みで未読が見つかったときだけ読み捨てる。
+    IfUnread,
+}
+
+impl Drain {
+    /// 受信バッファに取り込み済みの未読があれば、探り読みを省く。
+    pub(crate) fn for_buffer(buf: &RecvBuffer) -> Self {
+        if buf.unread().is_empty() {
+            Self::IfUnread
+        } else {
+            Self::Always
+        }
     }
-    shutdown_and_drain(stream, sleep, timeout, max_bytes).await;
 }
 
 /// 書き込み側を閉じ、`left` バイトまで読み捨てる。`left` が 0 でも書き込み側は閉じる。
+///
+/// - 戻る条件: EOF・I/O エラー・`left` 到達・期限のうち最初のもの
+/// - 期限は呼び出し時に 1 回だけ決め、flush・shutdown・全ての read で共有する
 async fn shutdown_and_drain<S>(
     stream: &mut S,
     mut sleep: Pin<&mut Sleep>,
@@ -93,29 +99,32 @@ async fn shutdown_and_drain<S>(
     }
 }
 
-/// 正常応答を書き終えて閉じる接続の後始末。未読の入力があるときだけ読み捨てる。
+/// 応答を書き終えて閉じる接続の後始末。残りの入力を `drain` に従って読み捨てる。
 ///
-/// - 前提: 応答は書き込み済み。`buffered` は、受信バッファに取り込み済みの未読があるか
-/// - 未読の判定: `buffered` でなければ、待たない探り読みを最大 2 回する（ベストエフォート。
+/// - 前提: 応答は書き込み済み。`sleep` は以後使わない（期限の待ちに使い回す）
+/// - 未読の判定: [`Drain::IfUnread`] なら、待たない探り読みを最大 2 回する（ベストエフォート。
 ///   探り読みの後に届く入力は拾えない）。EOF・エラー・無入力なら読み捨てずに戻る
-/// - `timeout` か `max_bytes` が 0 なら探り読みもしない（応答の直後に閉じる）
+/// - [`Drain::Skip`] のときと、`timeout` か `max_bytes` が 0 のときは、探り読みもしない（応答の直後に閉じる）
 /// - 探り読みで捨てた 1 バイトも `max_bytes` に数える
 pub(crate) async fn close_after_response<S>(
     stream: &mut S,
     sleep: Pin<&mut Sleep>,
     timeout: Duration,
     max_bytes: usize,
-    buffered: bool,
+    drain: Drain,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    if timeout.is_zero() || max_bytes == 0 {
+    if drain == Drain::Skip || timeout.is_zero() || max_bytes == 0 {
         return;
     }
-    if !buffered && !has_unread_input(stream).await {
-        return;
+    let mut left = max_bytes;
+    if drain == Drain::IfUnread {
+        if !has_unread_input(stream).await {
+            return;
+        }
+        left -= 1;
     }
-    let left = if buffered { max_bytes } else { max_bytes - 1 };
     shutdown_and_drain(stream, sleep, timeout, left).await;
 }
 
@@ -378,6 +387,40 @@ mod tests {
             "{text:?}"
         );
         assert_eq!(body, "", "{text:?}");
+    }
+
+    /// `Drain` ごとの探り読みと読み捨ての有無。どれも応答は書き込み済みの前提で呼ぶ。
+    #[tokio::test(start_paused = true)]
+    async fn drain_mode_decides_probe_and_drain() {
+        use Op::{Drop, Flush, Read, Shutdown};
+        let cases: [(Drain, &[u8], &[Op], u64); 4] = [
+            (Drain::Skip, b"abc", &[Drop], 0),
+            (Drain::Always, b"abc", &[Flush, Shutdown, Read, Drop], 3),
+            // 探り読みの 1 バイトは shutdown の前に読まれる。
+            (
+                Drain::IfUnread,
+                b"abc",
+                &[Read, Flush, Shutdown, Read, Drop],
+                2,
+            ),
+            (Drain::IfUnread, b"", &[Read, Drop], 0),
+        ];
+        for (index, (drain, input, ops, drained)) in cases.into_iter().enumerate() {
+            let rec = Arc::new(Mutex::new(Record::default()));
+            let mut mock = Mock {
+                head: input.to_vec(),
+                tail: Tail::Eof,
+                fault: Fault::None,
+                timer: None,
+                rec: Arc::clone(&rec),
+            };
+            let sleep = pin!(tokio::time::sleep(Duration::ZERO));
+            close_after_response(&mut mock, sleep, Duration::from_secs(1), 100, drain).await;
+            drop(mock);
+            let rec = rec.lock().unwrap();
+            assert_eq!(rec.ops, ops, "case {index}");
+            assert_eq!(rec.drained, drained, "case {index}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
