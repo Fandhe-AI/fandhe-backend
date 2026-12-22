@@ -164,7 +164,7 @@ cleanup() {
         rm -f "${tmp}/${c}/env.jsonl" "${tmp}/${c}/summary.json"
         rmdir "${tmp}/${c}" 2>/dev/null || true
     done
-    rm -f "${tmp}/bin" "${tmp}/server" "${tmp}/deadserver" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
+    rm -f "${tmp}/bin" "${tmp}/server" "${tmp}/deadserver" "${tmp}/deadpid" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
         "${tmp}/abortbin/oha" "${tmp}/abortbin/curl" "${tmp}/nocount/netstat" "${tmp}/nocount/ss" \
         "${tmp}/badsleep/sleep" "${tmp}/badsleep/failed" "${tmp}/zerotw/netstat" "${tmp}/zerotw/ss" \
         "${tmp}/sum/a.win.json" "${tmp}/sum/b.win.json" "${tmp}/sum/summary.json"
@@ -274,6 +274,7 @@ mkdir -p "${tmp}/abortbin"
 # -n 0（ウォームアップなし）は実物と同じく要求 0 件で成功する。
 # FAKE_OHA_MODE: fail（本計測で失敗）/ term（本計測で親に TERM）/ warmup（ウォームアップで失敗）/
 # ok（応答 10 件がすべて 200）/ errs（本計測の応答がエラー。oha は 0 で終わる）
+# FAKE_DEAD_PID: サーバの pid が書かれるファイル。本計測の間に、そのサーバが終わる（ゾンビを含む）まで待つ（最大 60 秒）
 cat >"${tmp}/abortbin/oha" <<'FAKE'
 #!/bin/sh
 [ "$1" = --version ] && { echo "oha 0.0.0-fake"; exit 0; }
@@ -284,6 +285,15 @@ if [ "$2" = 1 ]; then
     echo '{"statusCodeDistribution":{"200":1},"errorDistribution":{}}'
     exit 0
 fi
+i=0
+while [ -n "${FAKE_DEAD_PID:-}" ] && [ "$i" -lt 600 ]; do
+    pid="$(cat "$FAKE_DEAD_PID" 2>/dev/null)" || pid=""
+    if [ -n "$pid" ]; then
+        case "$(ps -o stat= -p "$pid" 2>/dev/null)" in '' | *Z*) break ;; esac
+    fi
+    i=$((i + 1))
+    sleep 0.1
+done
 case "$FAKE_OHA_MODE" in
     ok) echo "$ok"; exit 0 ;;
     errs) echo '{"summary":{"requestsPerSec":1},"statusCodeDistribution":{},"errorDistribution":{"connection refused":10}}'; exit 0 ;;
@@ -395,10 +405,12 @@ check "0 を許す: 窓" "$(cat "${tmp}/zero/close11-1/"*.win.json | jq -s -c '[
 check "全窓 invalid: 終了コード" "$(abort_probe errs FAKE_OHA_MODE=errs)" "4"
 check "全窓 invalid: 理由" "$(cat "${tmp}/errs/close11-1/"*.win.json | jq -s -c '[length, (map(.reason) | unique)]')" \
     '[9,["errors: connection refused=10"]]'
-# 起動したサーバが終わっている（bind の失敗など）: 別のプロセスが答えても窓は invalid
-printf '#!/bin/sh\nexit 0\n' >"${tmp}/deadserver"
+# 起動したサーバが終わっている（bind の失敗など）: 別のプロセスが答えても窓は invalid。
+# 負荷が高いと、計測の前の確認にサーバの終了が間に合わないことがある。偽の oha に終了を待たせ、計測の後の確認で必ず見つける
+printf '#!/bin/sh\necho "$$" >"%s/deadpid"\nexit 0\n' "${tmp}" >"${tmp}/deadserver"
 chmod +x "${tmp}/deadserver"
-check "サーバ終了: 終了コード" "$(abort_probe dead LINGER_PROBE_BIN="${tmp}/deadserver" FAKE_OHA_MODE=ok)" "1"
+check "サーバ終了: 終了コード" "$(abort_probe dead LINGER_PROBE_BIN="${tmp}/deadserver" \
+    FAKE_DEAD_PID="${tmp}/deadpid" FAKE_OHA_MODE=ok)" "1"
 check "サーバ終了: 窓" "$(jq -c '[.valid, (.reason | test("^aborted: (server start|server check) failed"))]' "${tmp}/dead/close11-1/1-on-a.win.json")" '[false,true]'
 
 # summarize: exceeds_noise と inconclusive のセルが混ざると overall=exceeds_noise・終了コード 3
