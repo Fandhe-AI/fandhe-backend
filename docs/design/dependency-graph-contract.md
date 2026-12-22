@@ -1186,18 +1186,18 @@ TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` 
 ## 4 補遺 5. 記載例（#1538、ヘッダの本数の試験とシームの説明の直し）
 
 ヘッダの本数の境界の試験と、シームの説明の直しを、プラグイン 3 件の試験・コメントと同じ PR で行った変更。
-次の 9 件が E（閉包違反候補）と判定された。
+次の 10 件が E（閉包違反候補）と判定された。
 
 1. **対象コミット/PR**: #1538
 2. **E ファイルパスと閉じない理由**:
    - `crates/http/src/request.rs`: 上限の判定とその試験は HTTP 層にある
    - `crates/core/src/interceptor.rs`: 直すコメントがこのファイルにある。拡張点の定義だが、判定規則の B
      （`crates/core` の `Cargo.toml`・`plugin.rs`・`server.rs`・`lib.rs`）に含まれないため E になる
-   - `site/index.md`: OpenAPI の配信の説明が公開サイトの原稿にもある
+   - `site/index.md`・`templates/app/AGENTS.md`: OpenAPI の配信の説明が公開サイトの原稿と配布テンプレートにもある
    - `crates/core/examples/ws_nfr6.rs`・`crates/core/examples/cors_demo.rs`・`crates/core/examples/compression_demo.rs`・
      `crates/core/examples/openapi_custom_doc.rs`・`crates/core/examples/openapi_endpoints.rs`・`examples/with-cors/src/main.rs`:
      シームと OpenAPI の配信の説明が、各サンプルのコメントにもある
-3. **正当性根拠**: `request.rs` の差分は試験だけ、`site/index.md` は文書、ほかの差分はコメントだけで、処理・公開 API・
+3. **正当性根拠**: `request.rs` の差分は試験だけ、`site/index.md` と `templates/app/AGENTS.md` は文書、ほかの差分はコメントだけで、処理・公開 API・
    依存の方向は変わらない。プラグインの実装は HTTP 層やコアへ移していない
 
 ## 6. 検証コマンド
