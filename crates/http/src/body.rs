@@ -184,41 +184,32 @@ pub fn body_length_with_limit(
     head: &RequestHead,
     max_body_bytes: u64,
 ) -> Result<BodyLength, BodyError> {
-    let has_content_length = head
-        .headers()
-        .any(|(name, _)| name.eq_ignore_ascii_case("content-length"));
-
-    let mut transfer_encodings = head
-        .headers()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
-        .map(|(_, value)| value);
+    let mut content_lengths = head.header_values("content-length");
+    let mut transfer_encodings = head.header_values("transfer-encoding");
     if let Some(first) = transfer_encodings.next() {
         let is_single_chunked = transfer_encodings.next().is_none()
             && trim_ows_str(first).eq_ignore_ascii_case("chunked");
         if head.version != HttpVersion::Http11 || !is_single_chunked {
             return Err(BodyError::TransferEncodingUnsupported);
         }
-        if has_content_length {
+        if content_lengths.next().is_some() {
             return Err(BodyError::ContentLengthWithChunked);
         }
         return Ok(BodyLength::Chunked);
     }
 
-    let mut content_length: Option<u64> = None;
-    for (name, value) in head.headers() {
-        if !name.eq_ignore_ascii_case("content-length") {
-            continue;
-        }
-        if content_length.is_some() {
-            return Err(BodyError::DuplicateContentLength);
-        }
-        content_length = Some(parse_content_length(value)?);
+    let Some(first) = content_lengths.next() else {
+        return Ok(BodyLength::None);
+    };
+    // 検査の順序（1 件目の構文 → 重複 → 上限）で返すエラーの種類が決まる。
+    let length = parse_content_length(first)?;
+    if content_lengths.next().is_some() {
+        return Err(BodyError::DuplicateContentLength);
     }
-
-    match content_length {
-        None | Some(0) => Ok(BodyLength::None),
-        Some(n) if n > max_body_bytes => Err(BodyError::BodyTooLarge),
-        Some(n) => Ok(BodyLength::Fixed(n)),
+    match length {
+        0 => Ok(BodyLength::None),
+        n if n > max_body_bytes => Err(BodyError::BodyTooLarge),
+        n => Ok(BodyLength::Fixed(n)),
     }
 }
 
@@ -279,6 +270,46 @@ mod tests {
             b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n",
         );
         assert_eq!(body_length(&head), Err(BodyError::DuplicateContentLength));
+    }
+
+    /// 違反が重なったときに返すエラーは、検査の順序で決まる。
+    #[test]
+    fn overlapping_violations_report_the_first_check() {
+        use BodyError::*;
+        let over = MAX_BODY_BYTES + 1;
+        let cases = [
+            // 1 件目の構文 → 重複 → 上限の順。2 件目の構文は見ない。
+            (
+                "Content-Length: x\r\nContent-Length: 4".into(),
+                InvalidContentLength,
+            ),
+            (
+                "Content-Length: 4\r\nContent-Length: x".into(),
+                DuplicateContentLength,
+            ),
+            (
+                "Content-Length: 0\r\nContent-Length: 0".into(),
+                DuplicateContentLength,
+            ),
+            (
+                format!("Content-Length: {over}\r\nContent-Length: 4"),
+                DuplicateContentLength,
+            ),
+            // `Transfer-Encoding` の検査が `Content-Length` より先。
+            (
+                "Content-Length: x\r\nTransfer-Encoding: gzip".into(),
+                TransferEncodingUnsupported,
+            ),
+            (
+                "Content-Length: x\r\nTransfer-Encoding: chunked".into(),
+                ContentLengthWithChunked,
+            ),
+        ];
+        for (lines, expected) in cases {
+            let lines: String = lines;
+            let head = head_of(format!("POST / HTTP/1.1\r\nHost: h\r\n{lines}\r\n\r\n").as_bytes());
+            assert_eq!(body_length(&head), Err(expected), "{lines}");
+        }
     }
 
     #[test]
