@@ -149,7 +149,8 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 ## 6. スコープ外・関連ドキュメント
 
 - **拡張点に載らないプラグイン配線は利用者実装不可**: パスインターセプト型
-  （`try_intercept`）・レスポンス後処理型（`finalize_response`）・Upgrade 委譲の
+  （`try_intercept`）・レスポンス後処理型（一括で送る応答の `finalize_response` と、
+  ストリーミング応答の `finalize_streaming_head`・`prepare_streaming_compression`）・Upgrade 委譲の
   実体（`try_handle_upgrade`）は、いずれもコアの**非公開** `plugin` モジュール内の
   シームであり、公開拡張点ではない。利用者が独自プラグインをこれらのシームへ配線する
   ことはできない（設計判断は `docs/design/plugin-boundary.md` を参照）。利用者が

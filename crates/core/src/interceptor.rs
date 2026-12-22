@@ -68,8 +68,8 @@
 //!
 //! `plugin::finalize_response` はストリーミング応答に適用しない。代わりに
 //! `plugin::finalize_streaming_head` が `map_response` の直後に CORS ヘッダ付与のみを行う。
-//! 圧縮は body 全体を確定させる後処理で打ち切りクローズ契約と両立しないため対象外
-//! （`crate::plugin::finalize_streaming_head` の doc を参照）。
+//! 本文の圧縮は、HTTP/1.1 のときだけ続けて呼ぶ `plugin::prepare_streaming_compression` がチャンク単位で
+//! 行う（設定の `compress_streaming` を有効にした場合だけ）。
 //!
 //! # Examples
 //!

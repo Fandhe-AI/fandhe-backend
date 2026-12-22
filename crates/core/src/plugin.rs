@@ -1,6 +1,6 @@
-//! プラグインのパスインターセプト型・Upgrade 型シームヘルパー。
+//! 公開の拡張点だけでは表せないプラグインの処理を、コアループから呼ぶシーム（固定シグネチャの委譲窓口）。
 //!
-//! [`crate::server`] の `handle_connection` が呼ぶ固定シグネチャの委譲窓口を集約する。
+//! [`crate::server`] の `handle_connection` と `write_streaming_response` が呼ぶ関数を集約する。
 //! `#[cfg(feature = "...")]` を本モジュールの外へ漏らさないことで、コアループ本体を feature で
 //! 分岐させない設計規約（`crates/core/src/server.rs` 冒頭の doc、PoC-3）を守る:
 //! - [`try_intercept`][]: リクエスト/レスポンス完結型プラグイン（WebRTC シグナリングプロキシ等）への
@@ -8,19 +8,20 @@
 //! - [`try_handle_upgrade`][]: 長時間接続（WebSocket 等）への完全委譲（`UpgradeHandler::matches`
 //!   成立後、コア側の読み取りバッファ解放を経て呼ばれる）
 //!
-//! feature が 1 つも有効でない場合、両関数とも即座に `None` を返すだけで、実行時コスト・依存・
-//! コード・`unsafe` を一切追加しない（pay-for-what-you-use）。新しいプラグインは本モジュールへ
-//! cfg-gated な分岐を追加して配線する（`docs/design/plugin-boundary.md`）。
-//!
-//! レスポンス後処理型のシームは 3 つ:
-//! - [`finalize_response`]: CORS → 圧縮の順に逐次適用する（`Middleware::on_response` は応答への参照を
+//! レスポンス後処理型のシーム:
+//! - [`finalize_response`]: 一括で送る応答に CORS → 圧縮の順で逐次適用する（`Middleware::on_response` は応答への参照を
 //!   持たず CORS ヘッダ付与に使えないため。`crates/plugin-cors/src/lib.rs` の crate doc）。`async fn` で、
 //!   body 長がしきい値以上の圧縮は `tokio::task::spawn_blocking` へ切り離す（巨大応答の gzip が
 //!   tokio ワーカスレッドを占有しテールレイテンシへ波及するのを防ぐ。`docs/design/plugin-boundary.md`
 //!   5.10.7 節）
-//! - [`finalize_streaming_head`]: ストリーミング応答のヘッドへ CORS を適用する（同 5.9.7 節）
+//! - [`finalize_streaming_head`]: ストリーミング応答のヘッドへ CORS を適用する（同期。HTTP/1.0 でも呼ぶ。同 5.9.7 節）
 //! - [`prepare_streaming_compression`]: 専用エンコーダ [`StreamingBodyEncoder`] で body 全体を
-//!   バッファリングせずチャンク単位に gzip 圧縮する
+//!   バッファリングせずチャンク単位に gzip 圧縮する（同期。HTTP/1.1 だけ。同 5.10.6 節）
+//!
+//! 対応する feature が無効なら何もしない: [`try_intercept`] は `None`、[`try_handle_upgrade`] は受け取った
+//! `Some(stream)` を返し、レスポンス後処理型は応答を変えない。依存・コード・`unsafe` も増えない
+//! （pay-for-what-you-use）。新しいプラグインは本モジュールへ cfg-gated な分岐を追加して配線する
+//! （`docs/design/plugin-boundary.md`）。
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::OwnedSemaphorePermit;
@@ -550,8 +551,9 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 
 /// レスポンス後処理型シーム（CORS プラグインで新設、圧縮プラグインが第 2 インスタンス）。
 ///
-/// `handle_connection_with_permit`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
-/// `Handler` 応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の前に呼ぶ。
+/// `handle_connection_with_permit`（`crates/core/src/server.rs`）が、一括で送る応答に
+/// `Interceptor::map_response` を適用した後、keep-alive 再判定・`serialize` の前に呼ぶ。応答を決めたのが
+/// `Interceptor::intercept`・`try_intercept`・`Handler` のどれかは問わない。ストリーミング応答には呼ばない。
 /// パスインターセプト型プラグイン応答にも既定 `Handler` 応答にも同一の後処理を適用でき、`Handler`
 /// ラッパー方式にはない利点を持つ（`docs/design/plugin-boundary.md` の設計比較）。
 ///
@@ -569,8 +571,7 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 ///
 /// # `RequestGate` 拒否応答・パースエラー応答を通さない設計判断
 ///
-/// 本関数は `RequestGate` 拒否応答・パースエラー応答（400 等）の送出経路とは別で、`try_intercept` /
-/// `Handler::handle` の結果にのみ適用される。拒否応答は最小情報で返すフェイルクローズ方針を
+/// 本関数は `RequestGate` 拒否応答・パースエラー応答（400 等）の送出経路からは呼ばれない。拒否応答は最小情報で返すフェイルクローズ方針を
 /// 維持するための意図的な設計（`docs/design/plugin-boundary.md`・`.claude/rules/security.md`）。
 ///
 /// 同期部分（ヘッダ検査・`with_header`・[`fandhe_backend_plugin_compression::plan_compression`] 判定）は
@@ -699,8 +700,8 @@ fn apply_cors(server: &Server, head: &RequestHead, response: &mut Response) {
 /// （[`fandhe_backend_plugin_compression::StreamingGzipEncoder`]）による別シーム
 /// [`prepare_streaming_compression`] が担う（本関数の直後・`serialize_chunked_head` の前に呼ばれる）。
 ///
-/// `cors` feature 無効時・`Server::cors` 未登録時は `response` を変えない薄い関数で、同期・
-/// `.await` なしのため [`finalize_response`] と同じコスト特性を持つ。公開 API 化はしない
+/// `cors` feature 無効時・`Server::cors` 未登録時は `response` を変えない。ヘッダだけを扱う同期関数で、
+/// `async fn` の [`finalize_response`] と違い `.await` しない。公開 API 化はしない
 /// （ユーザー向けのレスポンス改変は [`crate::interceptor::Interceptor::map_response`]。
 /// `docs/design/finalize-seam-public-api.md`）。
 pub(crate) fn finalize_streaming_head(

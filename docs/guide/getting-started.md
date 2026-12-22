@@ -121,7 +121,7 @@ curl -v http://127.0.0.1:3000/missing     # 404 応答（未登録パス）
 | `webrtc-proxy` | `fandhe-backend-plugin-webrtc-proxy` | WebRTC シグナリングを別プロセスに切り出すプロキシ型（MVP 推奨）。設定型 `ProxyConfig` は `fandhe_backend_core::plugin_webrtc_proxy` からも参照可能 |
 | `webrtc` | `fandhe-backend-plugin-webrtc` | in-process WebRTC（`webrtc-rs` 直接依存、攻撃表面が大きいため通常は `webrtc-proxy` を推奨）。設定型 `WebRtcConfig` は `fandhe_backend_core::plugin_webrtc` からも参照可能 |
 | `tracing` | `fandhe-backend-plugin-tracing` | サンプリング付き可観測性（`Middleware` 経由）。設定型 `TracingConfig` は `fandhe_backend_core::plugin_tracing` からも参照可能 |
-| `openapi` | `fandhe-backend-plugin-openapi` | `Server::openapi()` / `openapi_with(doc)` 登録時のみ `GET /openapi.json` / `GET /openapi.yaml` を配信。設定型 `OpenApiDoc` は `fandhe_backend_core::plugin_openapi` からも参照可能 |
+| `openapi` | `fandhe-backend-plugin-openapi` | `Server::openapi()` / `openapi_with(doc)` 登録時のみ `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` を配信（`openapi_with` の YAML は `with_yaml` で渡したときだけ。クエリ付きのパスは対象外）。設定型 `OpenApiDoc` は `fandhe_backend_core::plugin_openapi` からも参照可能 |
 | `cors` | `fandhe-backend-plugin-cors` | `Server::cors(config)` 登録時のみ実リクエスト応答へ CORS ヘッダを付与（プリフライトは `Router::options_fallback` で配線）。設定型 `CorsConfig` は `fandhe_backend_core::plugin_cors` からも参照可能 |
 | `compression` | `fandhe-backend-plugin-compression` | `Server::compression(config)` 登録時のみ条件を満たすレスポンスを gzip 圧縮。設定型 `CompressionConfig` は `fandhe_backend_core::plugin_compression` からも参照可能 |
 | `static` | `fandhe-backend-plugin-static` | `Server::static_files(config)` 登録時のみ静的ファイルを `GET` 配信（二層防御のパストラバーサル対策付き）。設定型 `StaticFilesConfig` は `fandhe_backend_core::plugin_static` からも参照可能 |

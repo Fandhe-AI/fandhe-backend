@@ -23,6 +23,9 @@ PR #458（イシュー #451、`finalize_streaming_head` 追加）のレビュー
 
 ## 2. 現状の非公開シーム 2 つの契約
 
+「2 つ」は、本書が公開 API 化を検討した `finalize_response` と `finalize_streaming_head` を指す。
+コアのシームの全体は [`plugin-boundary.md`](./plugin-boundary.md) 3 節の表にある。
+
 | シーム | 適用対象 | 適用内容 | 除外対象 |
 |--------|---------|---------|---------|
 | `finalize_response` | 一括応答（`try_intercept` 応答・既定 `Handler::handle` 応答の合流点） | CORS → 圧縮の順で逐次適用（`cors`/`compression` feature 有効時のみ、`Server::cors`/`Server::compression` 登録時のみ） | `RequestGate` 拒否応答・パースエラー応答（fail-closed、`plugin-boundary.md` 5.9.4 節） |

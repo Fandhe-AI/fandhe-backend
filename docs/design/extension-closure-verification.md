@@ -13,10 +13,11 @@ WebRTC は 1 ファイルが閉包の外に出たが、その理由を本書に�
 
 ## 1. 目的・判定基準
 
-3 種の拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`）は、実装上は
-`crates/core/src/plugin.rs` の固定シーム（`try_intercept` / `try_handle_upgrade`）に
-集約されている（`docs/design/plugin-boundary.md` 3〜5 節）。本書では「閉包」を次のように
-定義する。
+コアがプラグインの処理を呼ぶ場所は、公開の拡張点 trait（`Middleware` / `UpgradeHandler` /
+`RequestGate`。`crates/core/src/server.rs` が呼ぶ）と、`crates/core/src/plugin.rs` の固定シームに
+集約されている（`docs/design/plugin-boundary.md` 3〜5 節）。本書が検証した 3 実例が使うシームは
+`try_intercept` と `try_handle_upgrade` である。今のシームの一覧は同 3 節の表にある。
+本書では「閉包」を次のように定義する。
 
 > 新規プロトコル追加コミットの変更ファイルが、以下 A〜D の 4 カテゴリのいずれかに
 > 全て収まり、かつコアループ（`crates/core/src/server.rs` の `handle_connection`）の
@@ -119,8 +120,8 @@ cfg-gated 設定アクセスの一般化）が明記済みである。B カテ�
 
 GraphQL・WebRTC はいずれも `UpgradeHandler` / `Middleware` / `RequestGate` の**いずれの
 trait 実装でもない**。これは `plugin.rs::try_intercept` という TASK-2.1（#18）で確立した
-固定シームへの cfg-gated 分岐として実装されており、3 trait そのものではなく「3 trait と
-並ぶ第 4 のシーム」に閉じている（`docs/design/plugin-boundary.md` 4 節）。
+固定シームへの cfg-gated 分岐として実装されており、3 trait そのものではなく、
+`try_intercept` という 1 つの関数に閉じている（`docs/design/plugin-boundary.md` 4 節）。
 
 REQ-13 の目的は「拡張点（シーム）への集約により変更影響範囲を機械判定可能にすること」
 であり、`try_intercept` は `try_handle_upgrade` と同様に**シグネチャが固定された単一の

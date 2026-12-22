@@ -181,8 +181,9 @@ curl -v http://127.0.0.1:3006/health     # 200 応答（計測対象パス）
 OpenAPI ドキュメントは `utoipa::path` 定義から `gen-openapi` CLI で生成し、
 `crates/plugin-openapi/openapi.json` / `openapi.yaml`（仕様が明記する「json と
 同等に yaml も提供」への対応）に静的埋め込みします。`Server::openapi()` を登録すると
-`GET /openapi.json` と `GET /openapi.yaml` の両方が同一スキーマ源（`ApiDoc`）から
-配信されます。
+`GET` / `HEAD` の `/openapi.json` と `/openapi.yaml` の両方が同一スキーマ源（`ApiDoc`）から
+配信されます。パスは完全一致で比べるため、`/openapi.json?v=1` のようなクエリ付きの要求は
+対象にならず、`Handler` へ渡ります。
 
 `Server::openapi()` が返すのは**フレームワークの見本スキーマ**で、利用者の API ではありません。
 自分のアプリのスキーマを配信するには `Server::openapi_with(doc)` を使います。
@@ -285,7 +286,8 @@ let server = Server::new()
 gzip でレスポンスを圧縮するプラグインです（[`docs/design/plugin-boundary.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/docs/design/plugin-boundary.md)
 5.10 節「レスポンス後処理型パターンの第 2 インスタンス」参照）。CORS と同じ
 「レスポンス後処理型」シームで配線し、複数登録時は CORS → 圧縮の順に適用
-されます。
+されます。ストリーミング応答は、HTTP/1.1 で、設定の `compress_streaming`（既定は無効）を
+有効にした場合だけ圧縮します。
 
 ```bash
 cargo run --example compression_demo -p fandhe-backend-core --features compression

@@ -6,7 +6,8 @@
 //! `Middleware::on_response` は観測専用でレスポンスを変えられないため、CORS は 2 つに分けて配線する。
 //! プリフライトは利用者が [`preflight_response`] を `Router::options_fallback` へ直接配線する
 //! （登録済み method 一覧から `Access-Control-Allow-Methods` を導出でき、設定と実体が乖離しない）。
-//! 実リクエストはコアが `cors` feature 有効時のみ [`apply_cors_headers`] を全レスポンスへ適用する。
+//! 実リクエストはコアが `cors` feature 有効時のみ [`apply_cors_headers`] を適用する（一括で送る応答は `finalize_response`、
+//! ストリーミング応答のヘッドは `finalize_streaming_head`。`RequestGate` の拒否応答とパースエラーの応答には適用しない）。
 //!
 //! 本クレートは `fandhe-backend-core` に依存しない（逆向きの依存になると循環する。検証は `scripts/dep-direction-check.sh`）。
 //! 依存方向は `server → routes → http::*` の一方向で、本クレートは `http` のみに依存する。
@@ -369,8 +370,8 @@ pub fn preflight_response(
 /// 実リクエストのレスポンスへ CORS ヘッダを付与する。
 ///
 /// コア側（`crates/core`、`cors` feature 有効時）の「レスポンス後処理型」
-/// シーム（`crate::plugin::finalize_response`）が全レスポンスに対して呼ぶ
-/// 想定の関数（モジュール冒頭 doc を参照）。
+/// シーム（`crate::plugin::finalize_response` と `crate::plugin::finalize_streaming_head`）が
+/// 呼ぶ想定の関数（モジュール冒頭 doc を参照）。
 ///
 /// - 許可オリジン: `Access-Control-Allow-Origin`（`CorsOrigins::Any` なら `*`、リストならエコー）と、
 ///   設定に応じて `Access-Control-Allow-Credentials: true`・`Access-Control-Expose-Headers` を付ける

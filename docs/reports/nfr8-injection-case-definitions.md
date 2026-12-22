@@ -64,11 +64,9 @@
 | R-09 | `crates/plugin-graphql/src/lib.rs` の `try_handle_graphql` | メソッドとパスの条件を `\|\|` から `&&` にする | アクセサの形だけが変わった |
 | R-10 | `crates/plugin-jwt/src/verify.rs` の `verify_inner` | 期限の比較を `exp == 0` にする | JWT の検証が `plugin-hub-wiring` から `plugin-jwt` へ移った。検知は `plugin-jwt` の試験で確かめる |
 
-上の表の「期待検知チャネル」には、今は検知しないものがある。実際に検知した試験は
+最初の表の「期待検知チャネル」には、今は検知しないものがある。実際に検知した試験は
 `docs/reports/nfr8-injection-detection-verification.md` の「再計測（2026-12-22、#1532）」にある。
 
-- R-01: `too_many_headers` は `Host` の分だけ本数が増えて 102 本を送るため、境界の 101 本を通す
-  書き換えでは失敗しない。`bulk_utf8_error_priority_with_header_count_limit` などが検知する
 - R-03・R-10: clippy では検知しない。clippy が通る形に直したため（R-10 の `now_unix` は `nbf` の判定でも
   使う）、検知するのは試験だけである
 - R-07: `websocket_upgrade_disabled.rs` と `plugin_boundary*.rs` は、どの feature の構成でも失敗しない。
@@ -76,7 +74,12 @@
 - R-10: `expired_token_is_401` は `plugin-hub-wiring` の試験なので、`plugin-jwt` の計測では流れない。
   `plugin-jwt` の `rejects_type_and_claims` などが検知する
 - R-09: `falls_through_on_unrelated_path` は `GET /health` を送るため、メソッドとパスの両方が
-  違い、`&&` でも素通りする。検知するのは `falls_through_on_wrong_method` だけである
+  違い、`&&` でも素通りする。検知するのは `falls_through_on_wrong_method` と、#1538 で足した
+  `falls_through_on_post_to_other_path`（`/graphql` 以外への `POST`）である
+
+R-01 は、期待どおり `too_many_headers` が検知する。#1532 の計測の時点では 102 本を送っていて検知しなかったが、
+#1538 で `Host` を含めて 101 本を送る形に直した。ちょうど 100 本が通ることは
+`header_count_at_limit_is_accepted` が確かめる。
 
 パッチを直すときは、先に自分の変更をコミットする（未コミットの変更がパッチに混ざったり、対象ファイルを
 戻すときに消えたりしないように）。次に、対象ファイルの同じ判断を書き換えて `git diff -- <対象ファイル>` の出力で置き換え、

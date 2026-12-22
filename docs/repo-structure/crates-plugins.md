@@ -13,7 +13,8 @@
 │   ├── plugin-cors                    # CORS プラグイン（イシュー #305。`Middleware::on_response` が
 │   │                                    # レスポンスへの参照を持たない観測専用契約のため使えず、
 │   │                                    # 「レスポンス後処理型」という新パターン（`crate::plugin::
-│   │                                    # finalize_response`、固定シグネチャの非公開シーム）で配線。
+│   │                                    # finalize_response`、固定シグネチャの非公開シーム。
+│   │                                    # ストリーミング応答は `finalize_streaming_head`）で配線。
 │   │                                    # プリフライトは利用者が `preflight_response` を
 │   │                                    # `Router::options_fallback`（#304）へ直接配線する 2 層構成。
 │   │                                    # `crates/core` の `cors` feature 経由で `Server::cors(config)`

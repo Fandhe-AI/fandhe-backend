@@ -24,7 +24,7 @@
 
 ## 2.3 plugin-openapi（`openapi`）
 
-`GET /openapi.json` / `GET /openapi.yaml` の静的サービング（明示登録時のみ）。`HEAD` も同じ status・ヘッダを本文なしで返し、利用者の `Handler`・`Router` より先に応答する。
+`GET /openapi.json` / `GET /openapi.yaml` の静的サービング（明示登録時のみ）。`HEAD` も同じ status・ヘッダを本文なしで返し、利用者の `Handler`・`Router` より先に応答する。パスは完全一致で比べ、クエリ付きの要求（`/openapi.json?v=1` など）は `Handler` へ渡す。
 
 | 項目 | 内容 |
 |------|------|

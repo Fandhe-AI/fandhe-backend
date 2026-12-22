@@ -149,6 +149,10 @@ metric=injection_detection_rate pass=12 fail=0 pending=0 total=12
 | R-11 | nextest・doc test | 12 / 17 | `sampler::tests::interval_hundred_samples_one_in_hundred`・`concurrent_access_preserves_exact_ratio` |
 | R-12 | nextest | 1 / 29 | `handler::tests::oversized_offer_is_rejected` |
 
+上の表は計測した時点の記録である。その後 #1538 で試験を足し、R-01 と R-09 のパッチを 1 本ずつ当てて
+`cargo nextest run --all-features` を流し直した（2026-12-22）。今は R-01 で `request::tests::too_many_headers` を
+含む 4 / 450 件、R-09 で `tests::falls_through_on_post_to_other_path` を含む 2 / 13 件が失敗する。
+
 doc test の失敗は R-04 の `connection::should_keep_alive`、R-10 の `verify::verify`、R-11 の
 `sampler::Sampler::should_sample`（2 件）である。
 
@@ -191,8 +195,8 @@ bash scripts/tests/run-regression-injection-tests.sh
   一部のため）
 - **パッチの陳腐化**: パッチが今のコードに当たることは `--check-apply` で PR ごとに調べる。当たっても
   試験が検知しなくなる変化は、手動の計測でしか分からない
-- **R-09 の片側**: `/graphql` 以外への `POST` が素通りすることは、`plugin-graphql` の試験では
-  確かめていない。R-09 は、誤ったメソッドの側の試験だけが検知した
+- **R-01・R-09 の計測時の抜け（解消済み）**: 計測の時点では、ヘッダがちょうど上限の 1 本外（101 本）の要求と、
+  `/graphql` 以外への `POST` を直接確かめる試験が無かった。どちらも #1538 で足した
 - **無効構成のゲート**: feature 無効構成の nextest を足したのは `crates/core` だけ。
   セルフテストは `run_default_gates` を偽の cargo で流し、ビルドの失敗・時間切れと、試験の失敗・時間切れの
   区別だけを確かめる
