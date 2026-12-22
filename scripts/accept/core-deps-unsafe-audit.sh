@@ -391,7 +391,7 @@ check_extension_points() {
     # 関数だけを見る（docs/design/plugin-boundary.md 3 節）。`run`・`run_until` の本体は `run_loop_with`。
     local label="E: コアループの feature 非分岐"
     local loop_file="crates/core/src/server.rs"
-    local loop_fns="run run_until run_loop_with handle_connection handle_connection_with_peer_addr handle_connection_with_permit before_timer read_next_request produce_reply apply_map_response"
+    local loop_fns="run run_until run_loop_with handle_connection handle_connection_with_peer_addr handle_connection_with_permit before_timer read_next_request produce_reply apply_map_response write_streaming_response"
     if [ ! -f "${loop_file}" ]; then
         record_fail "${label}" "${loop_file} が無く計測不能"
         return

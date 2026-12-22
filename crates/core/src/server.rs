@@ -3458,164 +3458,77 @@ where
         });
     }
 
-    if head.version == HttpVersion::Http10 {
-        // HTTP/1.0: chunked framing を使わず、ヘッドは常に Connection: close。
-        let head_bytes =
-            head_response.serialize_streaming_head_http10_with_date(Some(&crate::date::current()));
-        out.write(&head_bytes).await.ok()?;
-
-        // `HEAD` と `Response::omits_content` が真のステータスは本文を送らないため、body 送出
-        // ループへ入らずヘッド送出のみで応答を完了させる
-        // （`omits_body` の doc を参照）。
-        // HTTP/1.0 は本来 body を EOF 終端するため、ここで body を送出
-        // しないことがそのまま「応答完了」を意味する（追加のフレーミング
-        // ヘッダを持たないため誤終端の余地がない）。keep-alive は HTTP/1.0
-        // では常に無効。応答は完走しているため `on_response` を呼ぶ
-        // `Some` を返す（`None` は打ち切り・エラー専用の契約、上の doc の
-        // 「戻り値」節を参照）。判定は `map_response` 適用後のステータス
-        // （`head_response.status`）で行う（イシュー #434）。インターセプタが
-        // 例えば 200 → 204 へ書き換えた場合、ここでボディ送出をスキップする
-        // ことと「ヘッダ側で Transfer-Encoding を出力しない」ことが対で成立し、
-        // ヘッダとボディ有無の不整合によるレスポンス分割類の脅威を防ぐ。
-        if omits_body(head, final_status) {
-            return Some(Completion {
-                keep_alive: false,
-                status: final_status,
-            });
-        }
-
-        loop {
-            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
-            match outcome {
-                RecvOutcome::Chunk(data) => {
-                    if data.is_empty() {
-                        continue;
-                    }
-                    out.write(&data).await.ok()?;
-                }
-                // HTTP/1.0 は EOF（接続クローズ）で body を終端するため、
-                // ソケット上の挙動は正常終端・打ち切りとも「これ以上書かず
-                // 接続を閉じる」で同一になる。ただし戻り値は HTTP/1.1 経路と
-                // 同じく分離する: 打ち切り（producer が `finish` を呼ばずに
-                // drop）を `Some(false)` にすると呼び出し元が完了応答として
-                // `Middleware::on_response` を呼んでしまい、「on_response は
-                // 完走した応答にのみ対応する」契約（`crate::streaming` の
-                // 応答完全性の節）に反する。
-                RecvOutcome::End => {
-                    // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
-                    if out.expired() {
-                        return None;
-                    }
-                    return Some(Completion {
-                        keep_alive: false,
-                        status: final_status,
-                    });
-                }
-                RecvOutcome::Aborted => return None,
-            }
-        }
-    }
-
-    // HTTP/1.1: Transfer-Encoding: chunked。
+    // HTTP/1.1 は chunked、HTTP/1.0 は枠なしの生データを接続の終わりで区切る（接続は続けない）。
     //
-    // `keep_alive` 引数は `handle_connection_with_permit` が `on_request`
-    // 直後（`try_intercept`・`Handler::respond` 呼び出し前）に算出
-    // したスナップショットであり、その後の非同期処理中に生存期間超過・
-    // shutdown が入っても反映されない。通常応答経路の
-    // 「送信直前に生存期間・shutdown_flag を再チェックする」
-    // （上の非 streaming 経路のコメントを参照）と同じ理由で、chunked
-    // ヘッド（`Connection` ヘッダ）を確定する直前にここで再評価する。
-    let keep_alive = keep_alive && conn.may_continue();
+    // `keep_alive` 引数は処理の前の値なので、`Connection` を確定させる直前のここで、処理の間に生存期間が
+    // 過ぎたか停止の合図が入ったかを見る（通常の応答の、送信直前の再判定と同じ）。
+    let chunked = head.version != HttpVersion::Http10;
+    let keep_alive = chunked && keep_alive && conn.may_continue();
 
-    // `crate::plugin::prepare_streaming_compression` を `finalize_streaming_head`
-    // （CORS）の直後・`serialize_chunked_head` の前に適用する。HTTP/1.1 chunked 経路専用
-    // （`begin_streaming_compression` の「呼び出し契約」節を参照）で、HTTP/1.0 分岐（上の early return）へは
-    // 接続しない。`Content-Encoding: gzip` 確定時はここでヘッドへ付与し、
-    // 以降の body 送出ループが `body_encoder` 経由でチャンクを圧縮変換する。
-    let (head_response, mut body_encoder) =
-        crate::plugin::prepare_streaming_compression(server, head, head_response);
-
-    let head_bytes =
-        head_response.serialize_chunked_head_with_date(keep_alive, Some(&crate::date::current()));
+    let (head_bytes, mut body_encoder) = if chunked {
+        // 圧縮は CORS（`finalize_streaming_head`）の後・ヘッドの直列化の前に決める。HTTP/1.1 専用
+        // （`begin_streaming_compression` の「呼び出し契約」節を参照）。
+        let (head_response, encoder) =
+            crate::plugin::prepare_streaming_compression(server, head, head_response);
+        let date = crate::date::current();
+        let bytes = head_response.serialize_chunked_head_with_date(keep_alive, Some(&date));
+        (bytes, encoder)
+    } else {
+        let date = crate::date::current();
+        let bytes = head_response.serialize_streaming_head_http10_with_date(Some(&date));
+        (bytes, crate::plugin::StreamingBodyEncoder::default())
+    };
     out.write(&head_bytes).await.ok()?;
 
-    // `HEAD` は `GET` と同じ `Transfer-Encoding` を出したまま（RFC 9112 6.1）、204・304 は
-    // `serialize_chunked_head` が出さないのと対で、body 送出ループ・終端チャンク（`0\r\n\r\n`）の
-    // 送出自体もスキップする。ヘッダのみ
-    // 抑制して終端チャンクを送ると、strict なクライアントは空行直後で
-    // 応答終了と解釈するため、続けて書いた終端チャンクのバイト列が次の
-    // 応答の先頭と誤読されるレスポンス分割（キープアライブ接続上の
-    // スマグリング）を招く。応答自体は完走しているため、通常の `End` と
-    // 同じく `on_response` を発火させる `Some` を返す。
-    if omits_body(head, final_status) {
-        return Some(Completion {
-            keep_alive: keep_alive && conn.may_continue(),
-            status: final_status,
-        });
-    }
-
-    loop {
-        let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
-        match outcome {
-            RecvOutcome::Chunk(data) => {
-                // `body_encoder`（イシュー #461）を chunked framing の前に
-                // 適用する。identity（圧縮未確定）時は入力をそのまま返し、
-                // 圧縮確定時は `StreamingGzipEncoder::encode_chunk` の sync
-                // flush 済み出力を返す（`crate::plugin::StreamingBodyEncoder`
-                // の doc を参照）。`None` はエンコーダ失敗を意味し、
-                // `Content-Encoding: gzip` を広告した後にストリームを
-                // identity へ切り替えると破壊になるため、書き込みエラーと
-                // 同様に接続を打ち切る（fail-closed、`crates/plugin-
-                // compression/src/lib.rs` の該当節を参照）。
-                let data = body_encoder.transform(data)?;
-                let mut framed = Vec::with_capacity(data.len() + 16);
+    // 本文を送らない応答（`HEAD`・204・304）は、本文も終端チャンクも送らずに完了とする。ヘッドの後に
+    // 終端チャンクを書くと、次の応答の先頭と誤読される。判定は `map_response` を適用した後のステータスで行う
+    // （204・304 のヘッドが `Transfer-Encoding` を出さないのと対。`HEAD` のヘッドは `GET` と同じ）。
+    if !omits_body(head, final_status) {
+        loop {
+            let outcome = out.wait_watching_peer(streaming.recv(), &mut watch).await?;
+            let data = match outcome {
+                RecvOutcome::Chunk(data) => data,
+                RecvOutcome::End => break,
+                // producer が `finish` を呼ばずに drop した（打ち切り）。終端を送らずに閉じる
+                // （`crate::streaming` モジュール doc の「応答完全性」節）。HTTP/1.0 ではソケット上の挙動が
+                // 正常終端と同じになるが、`on_response` を呼ばせないよう区別して返す。
+                RecvOutcome::Aborted => return None,
+            };
+            // `None` はエンコーダの失敗。`Content-Encoding: gzip` を広告した後に無圧縮へは戻せないため、
+            // 書き込みエラーと同じく打ち切る。
+            let data = body_encoder.transform(data)?;
+            // 空のチャンクは終端と同じ形になるため書かない。
+            if data.is_empty() {
+                continue;
+            }
+            let mut framed = Vec::new();
+            let wire = if chunked {
+                framed.reserve(data.len() + 16);
                 encode_chunk(&data, &mut framed);
-                if framed.is_empty() {
-                    // encode_chunk は空データを無出力にする契約（誤終端防止、
-                    // `fandhe_backend_http::chunked::encode_chunk` の doc）。
-                    // 書き込むものがなければソケットへは触れない。
-                    continue;
-                }
-                out.write(&framed).await.ok()?;
-            }
-            RecvOutcome::End => {
-                // `body_encoder` の残余データ（圧縮確定時は gzip trailer を
-                // 含む）を最後のチャンクとして終端チャンクの直前に送出する。
-                // identity 時は常に空（`StreamingBodyEncoder::finish` の doc
-                // を参照）で、この場合は残余チャンクを一切書かず既存の
-                // 「終端チャンクのみ」の挙動を保つ。`None` はエンコーダ失敗
-                // （fail-closed、上の `Chunk` 分岐と同じ契約）。
-                let residual = body_encoder.finish()?;
-                let mut terminator = Vec::new();
-                if !residual.is_empty() {
-                    encode_chunk(&residual, &mut terminator);
-                }
-                encode_terminator(&mut terminator);
-                out.write(&terminator).await.ok()?;
-                // 完了後に max_connection_lifetime を再チェックし、超過時は
-                // ヘッダが keep-alive でも接続を閉じる。
-                // `shutdown_flag` も同じ理由で再チェックする: 上の `keep_alive` 再評価は
-                // ヘッド送出「直前」時点のものであり、ストリーム本体の送信中（producer からの
-                // chunk 待ち・各 `write_all`）に新規 shutdown が入ってもここまで反映されない。
-                // ヘッダは送出済みのため `Connection: close` を
-                // 今から追加送信することはできないが（keep-alive を広告した
-                // 後にサーバ都合で閉じる非対称は構造上避けられない、上の
-                // `keep_alive` 再評価コメントを参照）、少なくとも「この接続で
-                // 次のリクエストを読みに行くかどうか」の判定には最新の
-                // shutdown_flag を反映し、shutdown 後も新規リクエストを
-                // 受け付け続けることは避ける（`max_connection_lifetime` の
-                // 扱いと同一パターン）。
-                return Some(Completion {
-                    keep_alive: keep_alive && conn.may_continue(),
-                    status: final_status,
-                });
-            }
-            // producer が finish を呼ばずに drop された（打ち切り）。応答
-            // 完全性を保つため終端チャンクを送らず接続を閉じる
-            // （`crate::streaming` モジュール doc の「応答完全性」節）。
-            RecvOutcome::Aborted => return None,
+                &framed
+            } else {
+                &data
+            };
+            out.write(wire).await.ok()?;
+        }
+        if chunked {
+            // 圧縮の残り（gzip trailer を含む。無圧縮なら空で、何も書かない）を、終端と一緒に送る。
+            let mut tail = Vec::new();
+            encode_chunk(&body_encoder.finish()?, &mut tail);
+            encode_terminator(&mut tail);
+            out.write(&tail).await.ok()?;
+        } else if out.expired() {
+            // 終端を書かないため、書き込みの代わりに期限をここで確かめる。
+            return None;
         }
     }
+
+    // 本文の送信の間に生存期間が過ぎるか停止の合図が入れば、次の要求を受けない。ヘッドは送信済みのため、
+    // keep-alive を広告した後に閉じることはある。
+    Some(Completion {
+        keep_alive: keep_alive && conn.may_continue(),
+        status: final_status,
+    })
 }
 
 /// 200〜999 以外の `response` を空の 500 に変え、変えたときだけ診断へ 1 件報告して `true` を返す。
@@ -6070,6 +5983,52 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             send_result.is_err(),
             "容量超過時、受信側が読み出さない限り send は完了しないはず"
         );
+    }
+
+    /// 空のチャンクはどちらの版でも何も書かず、枠と終端は HTTP/1.1 だけが書く。打ち切りでは終端を書かない。
+    #[tokio::test]
+    async fn streaming_framing_differs_only_by_version() {
+        struct Chunks {
+            finish: bool,
+        }
+        impl Handler for Chunks {
+            fn handle(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> fandhe_backend_routes::HandlerFuture {
+                unreachable!("handle_streaming が常に応答する")
+            }
+            fn handle_streaming(
+                &self,
+                _head: &RequestHead,
+                _body: &[u8],
+            ) -> Option<StreamingResponse> {
+                let (response, writer) = StreamingResponse::channel(200, None, 1);
+                let finish = self.finish;
+                tokio::spawn(async move {
+                    for chunk in ["ab", "", "cde"] {
+                        writer.send(chunk.into()).await.unwrap();
+                    }
+                    if finish {
+                        writer.finish().await.unwrap();
+                    }
+                });
+                Some(response)
+            }
+        }
+        for (version, finish, body) in [
+            ("1.1", true, "2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
+            ("1.1", false, "2\r\nab\r\n3\r\ncde\r\n"),
+            ("1.0", true, "abcde"),
+            ("1.0", false, "abcde"),
+        ] {
+            let server = Server::new().handler(Chunks { finish });
+            let request = format!("GET / HTTP/{version}\r\nHost: x\r\n\r\n");
+            let response = roundtrip(&server, request.as_bytes()).await;
+            let (_, got) = response.split_once("\r\n\r\n").unwrap();
+            assert_eq!(got, body, "HTTP/{version} finish={finish}");
+        }
     }
 
     #[tokio::test]
