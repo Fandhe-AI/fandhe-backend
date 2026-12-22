@@ -9,6 +9,37 @@
 
 次の版に入る変更をここに書く。
 
+## [0.8.1] - 2026-12-22
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.15 節）。
+crates.io にはまだ公開していません（同 7.15 節・8 節のチェックリスト参照）。
+`fandhe-backend-http` / `-routes` / `-core` のコードの整理が中心です。新設クレートと BREAKING CHANGE はなく、
+0.8.0 から上げるときに直すところはありません（実験 feature `unstable-per-core` の型の差は下の Changed にあります）。
+
+### Changed
+
+- `fandhe-backend-core`: 接続ごとのタスクが使うメモリを減らしました（#1510・#1515）。接続を処理する future は、既定の feature で
+  2,256 バイトから 1,696 バイトに、`websocket` を有効にすると 2,288 バイトから 1,728 バイトになります（release ビルド。x86_64 の Linux と Apple Silicon の macOS で同じ値）。
+- `fandhe-backend-core`: HTTP/1.1 のストリーミング応答で、チャンクを組み立てるバッファを 1 つの応答の間使い回すようにしました（#1515）。
+  チャンクごとの確保が減ります。代わりに、次のチャンクを待つ間も、その応答で送った最大のチャンクと同じくらいの大きさのバッファを
+  持ち続けます。64 KiB を超えたバッファは、送り終えるたびに手放します。送る内容は変わりません。
+- `fandhe-backend-core`: 実験 feature `unstable-per-core` の実装を、Linux 以外でもコンパイルするようにしました（#1514）。
+  動くのは Linux だけで、Linux 以外の `Server::bind_per_core` は今までと同じ `Unsupported` のエラーを返します。
+  この feature を有効にした Linux 以外の環境では、`PerCoreServer` が `UnwindSafe` / `RefUnwindSafe` を実装しなくなりました。
+  Linux では 0.8.0 でも実装していません。この feature の API は semver の対象外です。
+
+### Fixed
+
+- `fandhe-backend-core`: 実験 feature `unstable-per-core` でワーカが 2 本以上のとき、準備の完了を報告する前のワーカが panic すると、
+  `PerCoreServer::run` / `run_until` が戻らなくなることがありました。`Err` を返すようにしました（#1511）。
+
+### Internal
+
+- `fandhe-backend-http`: chunked の本文の残り容量を、0 で止まる引き算で求めるようにしました（#1508）。
+  本文の上限の判定結果は変わりません。
+- `fandhe-backend-http` / `-routes` / `-core`: 重複した処理をまとめ、長い関数を分けました
+  （#1507・#1508・#1509・#1510・#1511・#1512・#1513・#1515・#1533）。公開 API と HTTP の応答は変わりません。
+
 ## [0.8.0] - 2026-12-22
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.14 節）。

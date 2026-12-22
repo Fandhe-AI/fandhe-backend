@@ -844,6 +844,22 @@ v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking chang
   `.standalone-crates-io-skip` を置いていたので、公開後に削除した。そのうえで `workflow_dispatch` で再実行し、PASS を確認した
   （2026-12-22、run 50933412784、PASS 5 / SKIP 0 / FAIL 0）
 
+### 7.15 v0.8.1 リリース（準備中）
+
+v0.8.0 公開（2026-12-22）の後に main へ入った変更（コードの整理と、実験 feature の起動の不具合の修正）を届けるため、
+公開対象 15 クレートを 0.8.1（パッチ）へ一括バンプする（所有者判断）。新設クレートはなく、lockstep 対象は 7.14 節と同じ。
+
+- **公開 API の BREAKING CHANGE なし**。`cargo semver-checks --release-type patch`（0.8.0 と比較、macOS で実行）は、
+  既定の feature では 15 クレートとも検出なし。`--all-features` では `PerCoreServer` が `UnwindSafe` / `RefUnwindSafe` を
+  実装しなくなったこと（`auto_trait_impl_removed`）だけを検出した。Linux 以外で空の型をやめたためで（#1514）、
+  Linux では 0.8.0 でも実装していない。この型は `unstable-per-core` の API で、semver の対象外と
+  `crates/core/src/per_core.rs` に明記してあるため、パッチで出す
+- semver-checks が見ない変化（ストリーミング中の接続が持ち続けるバッファなど）は、`CHANGELOG.md` の `[0.8.1]` 節に書いた
+- **実施した機械作業**: 7.14 節と同じファイルの版を 0.8.1 にした
+- 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は公開の完了後に追随する
+- `standalone-crates-io.yml` は公開が終わるまで構造的に FAIL する（7.6〜7.14 節と同じ。required check の
+  対象外）。`.standalone-crates-io-skip` は置かない。公開後に `workflow_dispatch` で再実行する
+
 ## 8. 公開前チェックリスト
 
 実際に publish を実行する際に確認すべき項目。
@@ -1081,6 +1097,22 @@ v0.7.3 公開（2026-12-21）の後に main へ入った変更は breaking chang
 - [x] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する（2026-12-22、run 50933412784）
 - [x] 公開後、`CHANGELOG.md` の `[0.8.0]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
 - [x] 公開後、現行公開版の表記を更新する
+
+### v0.8.1（準備中）
+
+日付は UTC。
+
+- [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
+      すべて 0.8.1 に揃っている（2026-12-22 実施済み）
+- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2026-12-22）
+- [x] `cargo semver-checks --workspace --baseline-version 0.8.0 --release-type patch`（既定と `--all-features`）で、
+      semver の対象の API に破壊的変更が検出されない（2026-12-22。`--all-features` の検出 1 件は 7.15 節のとおり対象外）
+- [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
+- [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
+- [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.8.1 が crates.io の index に反映される
+- [ ] 公開後、`standalone-crates-io.yml` を `workflow_dispatch` で再実行し、5 クレートが公開版だけで PASS する
+- [ ] 公開後、`CHANGELOG.md` の `[0.8.1]` の見出しの日付を公開日に合わせ、「まだ公開していません」の記載を消す
+- [ ] 公開後、現行公開版の表記を更新する
 
 ## 参照
 

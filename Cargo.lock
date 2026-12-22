@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "axum-ref"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "axum",
  "serde",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-graphql",
  "fandhe-backend-http",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-http"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "memchr",
  "stats_alloc",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-compression"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "flate2",
@@ -798,14 +798,14 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-cors"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
 ]
 
 [[package]]
 name = "fandhe-backend-plugin-csrf"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-core",
  "fandhe-backend-http",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-graphql"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-graphql",
  "fandhe-backend-http",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-hub-wiring"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-graphql",
  "base64 0.22.1",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-jwt"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.22.1",
  "fandhe-backend-core",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-openapi"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -869,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-static"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "tokio",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-tracing"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "tracing",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-webrtc"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-webrtc-proxy"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "tokio",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-plugin-websocket"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "futures-util",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "fandhe-backend-routes"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fandhe-backend-http",
  "rustc-hash",
@@ -3199,7 +3199,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "ws-load-client"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "futures-util",
  "tokio",
