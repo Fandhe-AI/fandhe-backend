@@ -3015,7 +3015,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
             // 503・501 とも、書き終えたときだけ未読を読み捨ててから閉じる（RST で応答を失わないため）。
             // 手元の未読は読み取り済みなので読み直さない（501 では `try_handle_upgrade` に渡した `leftover` がその中で破棄される）。
             // 手元に未読があれば探り読みを省いてソケットに残る続きだけを読み、手元が空のときだけ探り読みで続きの有無を調べる。
-            let rejection = Rejection::new(status, drain);
+            let rejection = Rejection::without_write_cap(status, drain);
             reject_and_close(&mut stream, sleep.as_mut(), &conn, rejection).await;
             return;
         }
@@ -3246,8 +3246,8 @@ struct Rejection {
 }
 
 impl Rejection {
-    /// 値を詰めるだけにする（feature 分岐の監査が名前で見つけられないため、判断を持たせない）。
-    fn new(status: u16, drain: Drain) -> Self {
+    /// 書き込みの期限を残り生存期間だけで決める応答。
+    fn without_write_cap(status: u16, drain: Drain) -> Self {
         Self {
             status,
             write_cap: None,
@@ -3257,7 +3257,7 @@ impl Rejection {
 
     /// 読み取りのエラーに返す応答。`None` なら応答を送らずに閉じる。
     fn for_error(err: &RequestError) -> Option<Self> {
-        error_status(err).map(|status| Self::new(status, Drain::Always))
+        error_status(err).map(|status| Self::without_write_cap(status, Drain::Always))
     }
 
     /// 本文の期限切れに返す 408（`docs/design/body-read-timeout.md`）。
@@ -5256,8 +5256,10 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             .max_connection_lifetime(lifetime)
             .gate(SlowRejectGate(lifetime + Duration::from_millis(50)));
         let response = roundtrip(&server, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").await;
-        assert!(response.starts_with("HTTP/1.1 401 "), "{response:?}");
-        assert!(!response.contains("Connection: close"), "{response:?}");
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"
+        );
     }
 
     #[tokio::test]
@@ -6095,17 +6097,22 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
                 Some(response)
             }
         }
-        for (version, finish, body) in [
-            ("1.1", true, "2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
-            ("1.1", false, "2\r\nab\r\n3\r\ncde\r\n"),
-            ("1.0", true, "abcde"),
-            ("1.0", false, "abcde"),
+        let chunked = "Transfer-Encoding: chunked\r\n";
+        let close = "Connection: close\r\n";
+        for (version, finish, headers, body) in [
+            ("1.1", true, chunked, "2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
+            ("1.1", false, chunked, "2\r\nab\r\n3\r\ncde\r\n"),
+            ("1.0", true, close, "abcde"),
+            ("1.0", false, close, "abcde"),
         ] {
             let server = Server::new().handler(Chunks { finish });
             let request = format!("GET / HTTP/{version}\r\nHost: x\r\n\r\n");
             let response = roundtrip(&server, request.as_bytes()).await;
-            let (_, got) = response.split_once("\r\n\r\n").unwrap();
-            assert_eq!(got, body, "HTTP/{version} finish={finish}");
+            assert_eq!(
+                strip_date_lines(&response, 1),
+                format!("HTTP/1.1 200 OK\r\n{headers}\r\n{body}"),
+                "HTTP/{version} finish={finish}"
+            );
         }
     }
 
@@ -6166,9 +6173,11 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
         });
         let request = "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n".repeat(2);
         let response = roundtrip(&server, request.as_bytes()).await;
-        assert!(response.contains("Connection: close\r\n"), "{response:?}");
-        assert!(response.ends_with("\r\n\r\nhello"), "{response:?}");
-        assert_eq!(response.matches("HTTP/1.1 ").count(), 1, "{response:?}");
+        // 2 つ目の応答があれば、末尾に続いて一致しない。
+        assert_eq!(
+            strip_date_lines(&response, 1),
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello"
+        );
     }
 
     /// 本文の送信中に停止の合図が入ったら、応答は最後まで送り、続けて届いている要求を受けない。
@@ -6229,10 +6238,11 @@ GET /c HTTP/1.1\r\nHost: h\r\n\r\n",
             client,
             handle_connection_with_permit(&server, stream, None, &flag, None, cancel)
         );
-        // ヘッドは合図の前に送っているので、閉じる広告は無い。
-        assert!(!out.contains("Connection: close"), "{out:?}");
-        assert!(out.ends_with("2\r\nab\r\n0\r\n\r\n"), "{out:?}");
-        assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{out:?}");
+        // ヘッドは合図の前に送っているので、閉じる広告は無い。2 つ目の応答があれば、末尾に続いて一致しない。
+        assert_eq!(
+            strip_date_lines(&out, 1),
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n"
+        );
     }
 
     /// `write_streaming_response` が `None`（producer が `finish` を呼ばずに drop、= 打ち切り）を

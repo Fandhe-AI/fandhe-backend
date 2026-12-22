@@ -76,8 +76,7 @@ A・C と B の geiger は CI では流れないため、手元で全基準を�
   `docs/acceptance/req1-deps-unsafe-audit.md` の内訳と `docs/acceptance/req1-core-loc-record.md` の理由も書き足す
 - **基準 E**: 対象は `run`・`run_until`・`run_loop_with`・`handle_connection`・`handle_connection_with_peer_addr`・
   `handle_connection_with_permit` と、そこから切り出した `before_timer`・`read_next_request`・
-  `Rejection` の `for_error`・`body_timeout`、`write_streaming_response` の本体と直前の属性。
-  `Rejection::new` は同名の関数が多く、名前で 1 つに決まらないため足せない（値を詰めるだけにし、判断を持たせない）。
+  `Rejection` の `without_write_cap`・`for_error`・`body_timeout`、`write_streaming_response` の本体と直前の属性。
   `Server` のビルダー・設定欄と `plugin.rs` は対象外（`docs/design/plugin-boundary.md` 3〜5 節）。どれかが見つからないか重複したら計測不能として FAIL にする
 - **基準 F**: ワークスペース側の別名（ルート `Cargo.toml` で `package` を付けた依存）は見つけられない。
   依存の向きは `scripts/dep-direction-check.sh` が `cargo metadata` で別に検査する
