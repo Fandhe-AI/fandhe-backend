@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # benches/lib/linger-probe-window.jq・linger-probe-summary.jq の判定規則のセルフテスト（イシュー #1495）。
 # ci.yml の unsafe-triage ジョブから呼ばれる。実行: bash scripts/tests/run-bench-linger-probe-tests.sh
-# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・drain 未了・計測の中断）だけを使い、計測もネットワークも使わない。
+# 合成した窓の JSON と、計測の手前で止まる run（再開時の照合・パラメータの下限・drain 未了・固定待ちの失敗・計測の中断）だけを使い、計測もネットワークも使わない。
 # 要るのは jq・curl・rustc（run の依存確認と環境記録）。oha は偽物を PATH の先頭に置き、計測の中断のケースだけ
-# curl・netstat・ss とサーバも偽物にする。
+# curl・netstat・ss とサーバも、固定待ちの失敗のケースは sleep も偽物にする。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -151,7 +151,7 @@ check "窓→集計" "$(jq -r '[.cells[0].pairs_valid, .cells[0].verdict] | @jso
 # 再開時の照合: run を計測の手前まで通す。ダミーの実行ファイルを LINGER_PROBE_BIN に渡し、
 # 不一致なら終了コード 2 で止まり、一致なら窓をすべて飛ばしてサーバを起動せずに 0 で終わる。
 tmp="$(mktemp -d)"
-cases="same reqs rebuilt nolog broken fresh port multi fail sig warm ok fixed errs dead resume"
+cases="same reqs rebuilt nolog broken fresh port multi fail sig warm ok fixed errs dead resume slpall slponce param zero"
 # shellcheck disable=SC2329 # trap EXIT から呼ぶ
 cleanup() {
     local c d
@@ -166,8 +166,9 @@ cleanup() {
     done
     rm -f "${tmp}/bin" "${tmp}/server" "${tmp}/deadserver" "${tmp}/fakebin/netstat" "${tmp}/fakebin/ss" "${tmp}/ohabin/oha" \
         "${tmp}/abortbin/oha" "${tmp}/abortbin/curl" "${tmp}/nocount/netstat" "${tmp}/nocount/ss" \
+        "${tmp}/badsleep/sleep" "${tmp}/badsleep/failed" "${tmp}/zerotw/netstat" "${tmp}/zerotw/ss" \
         "${tmp}/sum/a.win.json" "${tmp}/sum/b.win.json" "${tmp}/sum/summary.json"
-    rmdir "${tmp}/fakebin" "${tmp}/ohabin" "${tmp}/abortbin" "${tmp}/nocount" "${tmp}/sum" "${tmp}" 2>/dev/null || true
+    rmdir "${tmp}/fakebin" "${tmp}/ohabin" "${tmp}/abortbin" "${tmp}/nocount" "${tmp}/badsleep" "${tmp}/zerotw" "${tmp}/sum" "${tmp}" 2>/dev/null || true
 }
 trap cleanup EXIT
 printf '#!/bin/sh\nexit 0\n' >"${tmp}/bin"
@@ -270,12 +271,14 @@ printf '#!/bin/sh\nexec sleep 30\n' >"${tmp}/server"
 chmod +x "${tmp}/server"
 mkdir -p "${tmp}/abortbin"
 # shellcheck disable=SC2016 # $1 などは偽物の中で展開する
+# -n 0（ウォームアップなし）は実物と同じく要求 0 件で成功する。
 # FAKE_OHA_MODE: fail（本計測で失敗）/ term（本計測で親に TERM）/ warmup（ウォームアップで失敗）/
 # ok（応答 10 件がすべて 200）/ errs（本計測の応答がエラー。oha は 0 で終わる）
 cat >"${tmp}/abortbin/oha" <<'FAKE'
 #!/bin/sh
 [ "$1" = --version ] && { echo "oha 0.0.0-fake"; exit 0; }
 ok='{"summary":{"requestsPerSec":100.5},"latencyPercentiles":{"p50":0.001,"p99":0.002},"statusCodeDistribution":{"200":10},"errorDistribution":{}}'
+[ "$2" = 0 ] && { echo '{"statusCodeDistribution":{},"errorDistribution":{}}'; exit 0; }
 if [ "$2" = 1 ]; then
     [ "$FAKE_OHA_MODE" = warmup ] && exit 1
     echo '{"statusCodeDistribution":{"200":1},"errorDistribution":{}}'
@@ -334,6 +337,60 @@ check "固定待ち: 終了コード" "$(run_probe fixed PATH="${tmp}/abortbin:$
     DRAIN_FALLBACK_SECS=0 FAKE_OHA_MODE=ok)" "0"
 check "固定待ち: 窓" "$(cat "${tmp}/fixed/close11-1/"*.win.json | jq -s -c 'map(.drain_wait | [.how, .time_wait_left]) | unique')" '[["fixed",null]]'
 check "固定待ち: 環境記録" "$(jq -c '[.time_wait_counter, .params.drain_fallback_secs]' "${tmp}/fixed/env.jsonl")" '["none",0]'
+# 固定待ちの sleep が失敗する: 窓は測らず、残数で待ち切れなかった場合と違う理由の invalid になる。
+# 偽の sleep は固定待ちの秒数（7）のときだけ、毎回（all）か最初の 1 回だけ（once）5 で失敗し、ほかは本物を呼ぶ
+mkdir -p "${tmp}/badsleep"
+real_sleep="$(command -v sleep)"
+cat >"${tmp}/badsleep/sleep" <<FAKE
+#!/bin/sh
+if [ "\$1" = 7 ]; then
+    [ "\$FAKE_SLEEP_MODE" = once ] && [ -e "${tmp}/badsleep/failed" ] && exit 0
+    : >"${tmp}/badsleep/failed"
+    exit 5
+fi
+exec "${real_sleep}" "\$@"
+FAKE
+chmod +x "${tmp}/badsleep/sleep"
+sleep_probe() {
+    local name="$1"
+    shift
+    run_probe "${name}" PATH="${tmp}/badsleep:${tmp}/abortbin:${tmp}/nocount:${PATH}" LINGER_PROBE_BIN="${tmp}/server" \
+        DRAIN_FALLBACK_SECS=7 FAKE_OHA_MODE=ok "$@"
+}
+check "固定待ちの失敗: 終了コード" "$(sleep_probe slpall FAKE_SLEEP_MODE=all)" "4"
+check "固定待ちの失敗: 窓" "$(cat "${tmp}/slpall/close11-1/"*.win.json | jq -s -c '[length, (map([.valid, .reason, .drain_wait.how, .drain_wait.time_wait_left]) | unique)]')" \
+    '[9,[[false,"drain: fixed wait failed (sleep 7, exit 5)","fixed_failed",null]]]'
+check "固定待ちの失敗: 本計測なし" "$(find "${tmp}/slpall/close11-1" -name '*.oha.json' | wc -l | tr -d ' ')" "0"
+# 1 回だけ失敗する: その窓だけが invalid で、残りは測る。再開すると測り直して有効になる
+rm -f "${tmp}/badsleep/failed"
+check "固定待ちが 1 回失敗: 終了コード" "$(sleep_probe slponce FAKE_SLEEP_MODE=once)" "0"
+check "固定待ちが 1 回失敗: 窓" "$(cat "${tmp}/slponce/close11-1/"*.win.json | jq -s -c '[(map(select(.valid)) | length), (map(select(.valid | not) | [.pair, .arm, .drain_wait.how]))]')" \
+    '[8,[[1,"on-a","fixed_failed"]]]'
+check "固定待ちが 1 回失敗: 再開" "$(sleep_probe slponce FAKE_SLEEP_MODE=once)" "0"
+check "固定待ちが 1 回失敗: 再開後の窓" "$(cat "${tmp}/slponce/close11-1/"*.win.json | jq -s -c '[length, (map(.valid) | unique)]')" '[9,[true]]'
+
+# パラメータの下限: 範囲外と整数でない値は、出力先を作る前に 2 で止まり、名前をエラーに出す
+param_case() {
+    local rc=0 err made=no
+    err="$(env PATH="${tmp}/ohabin:${PATH}" CELL=close11:1 OUT_DIR="${tmp}/param" LINGER_PROBE_BIN="${tmp}/bin" \
+        "$1" bash "${BENCH}" run 2>&1 >/dev/null)" || rc=$?
+    [ ! -e "${tmp}/param" ] || made=yes
+    printf '%s %s %s\n' "${rc}" "${made}" "$(printf '%s\n' "${err}" | grep -c "^エラー: ${1%%=*} は")"
+}
+for kv in REQS=0 PAIRS=2 REQS=-1 PAIRS=x WARMUP_REQS=-1 WARMUP_REQS=1.5 DRAIN_MAX=-1 DRAIN_MAX=x DRAIN_THRESHOLD=-1 \
+    DRAIN_THRESHOLD=x DRAIN_FALLBACK_SECS=-1 DRAIN_FALLBACK_SECS=1.5 TARGET_PORT=0 TARGET_PORT=x; do
+    check "下限: ${kv}" "$(param_case "${kv}")" "2 no 1"
+done
+# 0 に意味がある値: ウォームアップなし・1 回だけ数え、残りが 0 件（閾値 0 以下）ならそのまま測る
+# （DRAIN_MAX=0 で閾値を超える場合は「drain 未了」、DRAIN_FALLBACK_SECS=0 は「固定待ち」のケースで見ている）
+mkdir -p "${tmp}/zerotw"
+printf '#!/bin/sh\necho "tcp4 0 0 127.0.0.1.3020 *.* LISTEN"\n' >"${tmp}/zerotw/netstat"
+printf '#!/bin/sh\nexit 0\n' >"${tmp}/zerotw/ss"
+chmod +x "${tmp}/zerotw/netstat" "${tmp}/zerotw/ss"
+check "0 を許す: 終了コード" "$(run_probe zero PATH="${tmp}/abortbin:${tmp}/zerotw:${PATH}" LINGER_PROBE_BIN="${tmp}/server" \
+    WARMUP_REQS=0 DRAIN_MAX=0 DRAIN_THRESHOLD=0 FAKE_OHA_MODE=ok)" "0"
+check "0 を許す: 窓" "$(cat "${tmp}/zero/close11-1/"*.win.json | jq -s -c '[length, (map([.valid, .drain_wait.how, .drain_wait.time_wait_left, .warmup.requests, .warmup.errors]) | unique)]')" \
+    '[9,[[true,"count",0,0,0]]]'
 # 本計測の応答がすべてエラー（oha は 0）: 窓はすべて invalid で、有効な窓が無いので 4
 check "全窓 invalid: 終了コード" "$(abort_probe errs FAKE_OHA_MODE=errs)" "4"
 check "全窓 invalid: 理由" "$(cat "${tmp}/errs/close11-1/"*.win.json | jq -s -c '[length, (map(.reason) | unique)]')" \
