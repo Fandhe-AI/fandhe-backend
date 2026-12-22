@@ -3,7 +3,7 @@
 //! 固定する常設テスト。測り方は `common` を参照。
 mod common;
 
-use common::min_allocations;
+use common::measure;
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::{RouteDispatch, Router};
@@ -33,7 +33,7 @@ fn with_streaming() -> Router {
 
 fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     let mut status = 0;
-    let (n, bytes) = min_allocations(|| {
+    let (n, bytes) = measure(|| {
         let mut fut = router.dispatch(head, &[]);
         let mut cx = Context::from_waker(Waker::noop());
         let Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
@@ -47,7 +47,7 @@ fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
 /// `dispatch_with_streaming` が `Buffered` を返し、その future を完了させるまでの確保。
 fn with_streaming_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     let mut status = 0;
-    let (n, bytes) = min_allocations(|| {
+    let (n, bytes) = measure(|| {
         let mut fut = match router.dispatch_with_streaming(head, &[]) {
             RouteDispatch::Buffered(fut) => fut,
             _ => panic!("non-streaming request must be buffered"),
@@ -62,12 +62,18 @@ fn with_streaming_cost(router: &Router, head: &RequestHead) -> (usize, usize, u1
 }
 
 fn stream_cost(router: &Router, head: &RequestHead) -> (usize, usize) {
-    min_allocations(|| {
+    measure(|| {
         assert!(router.dispatch_streaming(head, &[]).is_none());
     })
 }
 
-#[test]
+fn main() {
+    common::run(
+        "non_streaming_requests_pay_no_extra_allocation",
+        non_streaming_requests_pay_no_extra_allocation,
+    );
+}
+
 fn non_streaming_requests_pay_no_extra_allocation() {
     let a = plain();
     let b = with_streaming();

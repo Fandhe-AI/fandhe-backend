@@ -63,3 +63,13 @@ net = ["tokio/net"]
 [dev-dependencies]
 stats_alloc = "0.1.10"
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "rt", "time"] }
+
+# 確保を数える試験は、libtest のスレッドの確保が混ざらないよう `main` から直接測る
+# （`tests/common/mod.rs`）。標準の実行基盤に戻さないこと。
+[[test]]
+name = "alloc_count"
+harness = false
+
+[[test]]
+name = "dos_header_count_capacity"
+harness = false

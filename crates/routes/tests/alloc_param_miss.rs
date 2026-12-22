@@ -6,7 +6,6 @@
 //! 測り方は `common` を参照。
 mod common;
 
-use common::min_allocations;
 use fandhe_backend_http::request::{ParseOutcome, RequestHead, parse_request_head};
 use fandhe_backend_http::response::Response;
 use fandhe_backend_routes::Router;
@@ -49,9 +48,9 @@ fn router_with_misses(mut router: Router) -> Router {
 }
 
 /// `dispatch` と返った future の完了までの確保（回数, バイト数）と、応答の status を返す。
-fn measure(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
+fn dispatch_cost(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     let mut status = 0;
-    let (count, bytes) = min_allocations(|| {
+    let (count, bytes) = common::measure(|| {
         let mut fut = router.dispatch(head, &[]);
         let mut cx = Context::from_waker(Waker::noop());
         let Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
@@ -62,7 +61,13 @@ fn measure(router: &Router, head: &RequestHead) -> (usize, usize, u16) {
     (count, bytes, status)
 }
 
-#[test]
+fn main() {
+    common::run(
+        "unmatched_param_routes_do_not_allocate_during_matching",
+        unmatched_param_routes_do_not_allocate_during_matching,
+    );
+}
+
 fn unmatched_param_routes_do_not_allocate_during_matching() {
     let a = static_router();
     let b = router_with_misses(static_router());
@@ -75,8 +80,8 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
     let miss_count = head("GET", "/a/1");
 
     for h in [&miss_get, &miss_head, &miss_dotdot, &miss_count] {
-        let base = measure(&a, h);
-        let with_misses = measure(&b, h);
+        let base = dispatch_cost(&a, h);
+        let with_misses = dispatch_cost(&b, h);
         assert_eq!(base.2, 404, "{} {}", h.method(), h.path());
         assert_eq!(
             base,
@@ -96,8 +101,8 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
         .route_param("GET", "/hit/{id}", |_h, _p, _b| Response::empty(200))
         .expect("pattern");
     let hit = head("GET", "/hit/42");
-    let expected = measure(&only_hit, &hit);
-    let actual = measure(&hit_after_misses, &hit);
+    let expected = dispatch_cost(&only_hit, &hit);
+    let actual = dispatch_cost(&hit_after_misses, &hit);
     assert_eq!(expected.2, 200);
     assert_eq!(
         expected, actual,
@@ -115,7 +120,7 @@ fn unmatched_param_routes_do_not_allocate_during_matching() {
     let hit_after_same_shape = hit_after_same_shape
         .route_param("GET", "/hit/{id}", |_h, _p, _b| Response::empty(200))
         .expect("pattern");
-    let actual = measure(&hit_after_same_shape, &hit);
+    let actual = dispatch_cost(&hit_after_same_shape, &hit);
     assert_eq!(actual.2, 200);
     assert_eq!(
         actual.0,
