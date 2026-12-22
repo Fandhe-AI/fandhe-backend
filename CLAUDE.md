@@ -106,21 +106,7 @@ main（あなた）のコンテキストは有限。**調査・読解・実装�
 main は判断・統合・ユーザー対話に集中する**。詳細は [rules/delegation.md](.claude/rules/delegation.md)
 （調査・設計）と [rules/delegation-impl.md](.claude/rules/delegation-impl.md)（作成・編集）を参照。
 
-### パスベースの委譲先（要約）
-
-| 対象 | 委譲先 Agent |
-|------|-------------|
-| `crates/core`・`http`・`routes` の実装 | `core-builder` |
-| `crates/plugin-*` の実装 | `plugin-builder` |
-| `axum-ref`・ベンチ・負荷試験 | `bench-builder` |
-| コード・仕様の横断調査 | `explorer` |
-| 外部仕様（crate / RFC）の調査 | `reference-researcher` |
-| テスト・カバレッジ | `test-runner` |
-| ファジング | `fuzz-runner` |
-| 差分レビュー | `reviewer` |
-| セキュリティ・依存監査 | `security-auditor` |
-| 整形・lint | `linter` |
-| ドキュメント | `docs-writer` |
+パスベースの委譲先の要約は `docs/claude-md-details.md`。
 
 ### model 配分
 
@@ -172,6 +158,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 | [context-budget.md](.claude/rules/context-budget.md) | context 予算規約（常時ロードの上限・書き足す前の原則・大きいファイルの読み方） |
 | [git-hooks.md](.claude/rules/git-hooks.md) | Git hooks（lefthook）編集ルール（時間予算・CI との役割分担・例外） |
 | [makefile.md](.claude/rules/makefile.md) | Makefile / scripts 編集ルール（薄い入口・ターゲット変更手順・契約・スクリプト規約） |
+| [worktree.md](.claude/rules/worktree.md) | worktree を作成・削除・棚卸しする前に必ず読む（`paths:` 付き。置き場は `_/worktrees/`、操作は `manage-worktrees`） |
 
 ## Current Skills
 
@@ -187,6 +174,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 - **.claude 体系**: `init-claude` / `update-claude`
 - **スキル運用**: `contribute-skill` / `sync-skills-lock`
 - **リファレンス**: `rust` / `github-docs` / `commitlint` / `lefthook` / `editorconfig`
+- **運用・原則**: `manage-worktrees` / `dev-principles`
 
 ## Conventions
 
@@ -198,6 +186,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 - **設計原則**: pay-for-what-you-use を全実装で遵守（[pay-for-what-you-use](.claude/rules/pay-for-what-you-use.md)）
 - **ユーザー承認フロー**: `implement-issue` 等は計画をユーザー承認後に実装。Issue 起票も承認前提
 - **スコープ管理**: スコープ外課題は放置せず [out-of-scope-tracking](.claude/rules/out-of-scope-tracking.md) に従い Issue 化
+- 開発原則: 設計・実装・レビュー・デバッグで判断に迷ったら、`dev-principles` の索引から場面に合う原則を選び、`references/<群>.md` の該当節だけを読む（本書と rules の規約が優先）
 
 ## hooks（settings.json）
 
