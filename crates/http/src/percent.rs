@@ -68,18 +68,6 @@ impl fmt::Display for PercentDecodeError {
 
 impl std::error::Error for PercentDecodeError {}
 
-/// hex digit（`0-9` / `A-F` / `a-f`）を 4 bit 値へ変換する。
-///
-/// RFC 3986 2.1 は大文字・小文字どちらの hex digit も許容するため両方受理する。
-fn hex_value(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        _ => None,
-    }
-}
-
 /// percent-decode の第 1 段（バイト列版）。
 ///
 /// `%XX` を 1 バイトへ復元する。UTF-8 検証は行わないため、`%FF` のような
@@ -106,15 +94,16 @@ pub fn decode_bytes(input: &[u8]) -> Result<Vec<u8>, PercentDecodeError> {
     while i < input.len() {
         let b = input[i];
         if b == b'%' {
-            let hi = *input
-                .get(i + 1)
-                .ok_or(PercentDecodeError::TruncatedEscape { at: i })?;
-            let lo = *input
-                .get(i + 2)
-                .ok_or(PercentDecodeError::TruncatedEscape { at: i })?;
-            let hi_v = hex_value(hi).ok_or(PercentDecodeError::InvalidHexDigit { at: i + 1 })?;
-            let lo_v = hex_value(lo).ok_or(PercentDecodeError::InvalidHexDigit { at: i + 2 })?;
-            out.push((hi_v << 4) | lo_v);
+            let Some(&[hi, lo]) = input.get(i + 1..i + 3) else {
+                return Err(PercentDecodeError::TruncatedEscape { at: i });
+            };
+            // RFC 3986 2.1 は大文字・小文字どちらの hex digit も許容するため両方受理する。
+            let digit = |b: u8, at| {
+                char::from(b)
+                    .to_digit(16)
+                    .ok_or(PercentDecodeError::InvalidHexDigit { at })
+            };
+            out.push((digit(hi, i + 1)? << 4 | digit(lo, i + 2)?) as u8);
             i += 3;
         } else {
             out.push(b);

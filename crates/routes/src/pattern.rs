@@ -172,25 +172,6 @@ pub struct ParamRoute {
     pub(crate) handler: super::ParamHandler,
 }
 
-/// `pattern`（先頭 `/` を持つことが呼び出し元 [`parse_pattern`] で保証済み）を
-/// `/` 区切りでセグメント分割する。
-///
-/// 先頭の `/` は空セグメントを生まないよう取り除く（`"/a/b"` → `["a", "b"]`）。
-/// `fandhe-backend-http` は target の % デコード・正規化を行わないため、ここでの分割も
-/// バイト列（UTF-8 として妥当な範囲の `str`）をそのまま `/` で割るのみに留める。
-///
-/// 本関数はパターン文字列専用であり、リクエストの `target` 分割には使わない
-/// （先頭 `/` の有無を検証しないため、origin-form 以外の `target` を受理してしまう）。
-/// `target` の照合には [`matches`] / [`bind`] を使うこと。
-pub(crate) fn split_segments(pattern: &str) -> Vec<&str> {
-    let trimmed = pattern.strip_prefix('/').unwrap_or(pattern);
-    if trimmed.is_empty() {
-        Vec::new()
-    } else {
-        trimmed.split('/').collect()
-    }
-}
-
 /// `pattern` をパースし [`Segment`] 列に変換する。登録時検証（fail-closed）。
 ///
 /// `{name}` に加え末尾ワイルドカード `{*name}`（イシュー #317）を受理する。
@@ -198,17 +179,14 @@ pub(crate) fn split_segments(pattern: &str) -> Vec<&str> {
 /// `{*name}` で共通の名前空間を使う（`/{x}/{*x}` は [`RoutePatternError::DuplicateParamName`]）。
 /// `{*name}` が最終セグメント以外に現れた場合は [`RoutePatternError::WildcardNotLast`]。
 pub(crate) fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, RoutePatternError> {
-    if !pattern.starts_with('/') {
-        return Err(RoutePatternError::MissingLeadingSlash);
-    }
-
-    let raw_segments = split_segments(pattern);
-    let last_index = raw_segments.len().saturating_sub(1);
-    let mut segments = Vec::with_capacity(raw_segments.len());
+    let mut raw_segments = target_segments(pattern)
+        .ok_or(RoutePatternError::MissingLeadingSlash)?
+        .peekable();
+    let mut segments = Vec::new();
     let mut seen_names: Vec<&str> = Vec::new();
     let mut has_param = false;
 
-    for (index, raw) in raw_segments.into_iter().enumerate() {
+    while let Some(raw) = raw_segments.next() {
         if raw.is_empty() {
             return Err(RoutePatternError::EmptySegment);
         }
@@ -231,7 +209,7 @@ pub(crate) fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, RoutePatternE
             if seen_names.contains(&name) {
                 return Err(RoutePatternError::DuplicateParamName(name.to_string()));
             }
-            if is_wildcard && index != last_index {
+            if is_wildcard && raw_segments.peek().is_some() {
                 return Err(RoutePatternError::WildcardNotLast(raw.to_string()));
             }
             seen_names.push(name);
@@ -274,19 +252,21 @@ fn is_safe_segment_value(value: &str) -> bool {
         && !value.contains('#')
 }
 
-/// `path`（`RequestHead::path()`）を `/` 区切りで走査するイテレータを返す。
+/// `path`（`RequestHead::path()` または登録時のパターン）を `/` 区切りで走査するイテレータを返す。
 ///
+/// `fandhe-backend-http` は target の % デコード・正規化を行わないため、ここでも
+/// 文字列をそのまま `/` で割るのみに留める。先頭の `/` は空セグメントを生まない。
 /// origin-form（先頭 `/`）でなければ `None`（`*`・先頭 `/` を欠く不正形式は
 /// パラメータルートに一致させない fail-closed、モジュール doc「マッチング方針」節）。
 /// `/` だけの path は 0 セグメント（空のイテレータ）として扱う。
 fn target_segments(path: &str) -> Option<impl Iterator<Item = &str>> {
     let rest = path.strip_prefix('/')?;
-    Some(
-        (!rest.is_empty())
-            .then(|| rest.split('/'))
-            .into_iter()
-            .flatten(),
-    )
+    let mut segments = rest.split('/');
+    if rest.is_empty() {
+        // 空文字列の `split` は空セグメントを 1 つ返すため、読み捨てて 0 件にする。
+        segments.next();
+    }
+    Some(segments)
 }
 
 /// パース済み `segments` が `path` に一致するかを、ヒープ確保なしで判定する。
@@ -325,14 +305,8 @@ pub(crate) fn matches(segments: &[Segment], path: &str) -> bool {
         }
     }
     if wildcard {
-        let mut count = 0usize;
-        for value in values {
-            if !is_safe_segment_value(value) {
-                return false;
-            }
-            count += 1;
-        }
-        count >= 1
+        let mut rest = values.peekable();
+        rest.peek().is_some() && rest.all(is_safe_segment_value)
     } else {
         values.next().is_none()
     }
@@ -389,15 +363,13 @@ pub(crate) fn match_segments<'a>(segments: &'a [Segment], path: &'a str) -> Opti
 /// 衝突としない部分的な重なり（`/a/{x}` と `/a/{*rest}` 等）は `Router::dispatch`
 /// の既存優先順位（登録順の線形走査）に委ねる、モジュール doc「マッチング方針」節参照。
 pub(crate) fn segments_equivalent(a: &[Segment], b: &[Segment]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b.iter()).all(|(x, y)| match (x, y) {
-        (Segment::Literal(lx), Segment::Literal(ly)) => lx == ly,
-        (Segment::Param(_), Segment::Param(_)) => true,
-        (Segment::Wildcard(_), Segment::Wildcard(_)) => true,
-        _ => false,
-    })
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (Segment::Literal(lx), Segment::Literal(ly)) => lx == ly,
+            (Segment::Param(_), Segment::Param(_)) => true,
+            (Segment::Wildcard(_), Segment::Wildcard(_)) => true,
+            _ => false,
+        })
 }
 
 /// パース済み [`Segment`] 列をパターン文字列表現へ復元する（[`RouterMergeError`]
@@ -555,9 +527,13 @@ mod tests {
     }
 
     #[test]
-    fn split_segments_handles_root_and_leading_slash() {
-        assert_eq!(split_segments("/"), Vec::<&str>::new());
-        assert_eq!(split_segments("/a/b"), vec!["a", "b"]);
+    fn target_segments_handles_root_and_leading_slash() {
+        let split = |path| target_segments(path).map(|s| s.collect::<Vec<_>>());
+        assert_eq!(split("/"), Some(vec![]));
+        assert_eq!(split("/a/b"), Some(vec!["a", "b"]));
+        assert_eq!(split("//a/"), Some(vec!["", "a", ""]));
+        assert_eq!(split("a/b"), None);
+        assert_eq!(split(""), None);
     }
 
     // --- ワイルドカードパスパラメータ `{*name}`（イシュー #317） ---

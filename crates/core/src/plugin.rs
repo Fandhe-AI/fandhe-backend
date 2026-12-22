@@ -37,6 +37,7 @@ use crate::server::Server;
 /// 最終 graceful shutdown・rebind 世代 drain の両経路が同一の世代構造体（同一 `watch::Sender`）を
 /// 発火源として共有する。`websocket` feature 無効時はフィールドを持たない ZST で、`fire`・`subscribe`
 /// は no-op（pay-for-what-you-use、設計 6.1 節）。
+#[derive(Default)]
 pub(crate) struct GenerationCancel {
     #[cfg(feature = "websocket")]
     tx: tokio::sync::watch::Sender<bool>,
@@ -47,15 +48,7 @@ impl GenerationCancel {
     /// たび（rebind 時・`BoundServer::bind` 時）に呼ぶ。`websocket` feature
     /// 無効時は `watch::channel` を生成せずゼロコストで戻る。
     pub(crate) fn new() -> Self {
-        #[cfg(feature = "websocket")]
-        {
-            let (tx, _rx) = tokio::sync::watch::channel(false);
-            Self { tx }
-        }
-        #[cfg(not(feature = "websocket"))]
-        {
-            Self {}
-        }
+        Self::default()
     }
 
     /// この世代のキャンセルを発火する。最終 shutdown は
@@ -78,17 +71,15 @@ impl GenerationCancel {
     /// を発行する。`run_until` が接続を spawn する際に呼び、
     /// `handle_connection_with_permit` → `try_handle_upgrade` へ伝搬する。
     pub(crate) fn handle(&self) -> UpgradeCancel {
-        #[cfg(feature = "websocket")]
-        {
-            UpgradeCancel {
-                rx: Some(self.tx.subscribe()),
-                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
-                keepalive: None,
-            }
-        }
-        #[cfg(not(feature = "websocket"))]
-        {
-            UpgradeCancel {}
+        UpgradeCancel {
+            #[cfg(feature = "websocket")]
+            rx: Some(self.tx.subscribe()),
+            #[cfg(all(
+                feature = "websocket",
+                feature = "unstable-per-core",
+                target_os = "linux"
+            ))]
+            keepalive: None,
         }
     }
 }
@@ -102,6 +93,7 @@ impl GenerationCancel {
 /// [`UpgradeCancel::disabled`] を渡す。これらの経路には世代の概念がなく、
 /// 発火するキャンセルシグナル自体が存在しないため（`handle_connection` の
 /// doc「シャットダウンなし」と同じ扱い）。
+#[derive(Default)]
 pub(crate) struct UpgradeCancel {
     #[cfg(feature = "websocket")]
     rx: Option<tokio::sync::watch::Receiver<bool>>,
@@ -119,18 +111,7 @@ impl UpgradeCancel {
     /// 発火しないハンドル（`BoundServer::run_until` を経由しない直接呼び出し
     /// 向け、上記型 doc を参照）。
     pub(crate) fn disabled() -> Self {
-        #[cfg(feature = "websocket")]
-        {
-            Self {
-                rx: None,
-                #[cfg(all(feature = "unstable-per-core", target_os = "linux"))]
-                keepalive: None,
-            }
-        }
-        #[cfg(not(feature = "websocket"))]
-        {
-            Self {}
-        }
+        Self::default()
     }
 
     /// 接続の寿命に紐づく保持物を載せる。Upgrade 委譲（WebSocket）では [`try_handle_upgrade`] が
@@ -251,21 +232,13 @@ impl SessionDrain {
     /// `WebRtcConfig` は世代を跨いで共有されるため、世代単位で作り直さず `run_until` の開始時に
     /// 1 度だけ構築する。
     pub(crate) fn new(server: &Server) -> Self {
-        #[cfg(feature = "webrtc")]
-        {
-            Self {
-                config: server.webrtc_config().cloned(),
-                #[cfg(test)]
-                test_wait: None,
-            }
-        }
         #[cfg(not(feature = "webrtc"))]
-        {
-            let _ = server;
-            Self {
-                #[cfg(test)]
-                test_wait: None,
-            }
+        let _ = server;
+        Self {
+            #[cfg(feature = "webrtc")]
+            config: server.webrtc_config().cloned(),
+            #[cfg(test)]
+            test_wait: None,
         }
     }
 
@@ -374,53 +347,9 @@ pub(crate) async fn try_intercept(
         }
     }
 
-    // `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` の静的サービング。`HEAD` も `GET` と
-    // 同じ `Response` を組み立て、本文は送信時に落とす（`send_buffer::omits_body`）。
-    // `server.openapi_registration()` がフレームワーク固定スキーマ（`Embedded`）と利用者独自
-    // スキーマ（`Custom`、`crates/plugin-openapi/src/custom.rs::OpenApiDoc`）を同一分岐で扱い、
-    // `Disabled`（既定）時は feature が有効でもフォールスルーする（`Server::openapi` / `Server::openapi_with` の doc）。
-    // json/yaml は `head.target()` の完全一致（クエリ付きはフォールスルー）で排他的に分岐する。
     #[cfg(feature = "openapi")]
-    {
-        use crate::server::OpenApiRegistration;
-
-        let serves = matches!(head.method(), "GET" | "HEAD");
-        if serves && head.target() == "/openapi.json" {
-            let body = match server.openapi_registration() {
-                OpenApiRegistration::Disabled => None,
-                OpenApiRegistration::Embedded => Some(
-                    fandhe_backend_plugin_openapi::OPENAPI_JSON
-                        .as_bytes()
-                        .to_vec(),
-                ),
-                OpenApiRegistration::Custom(doc) => Some(doc.json().to_vec()),
-            };
-            if let Some(body) = body {
-                return Some(Response::new(200, body).with_content_type("application/json"));
-            }
-        }
-        if serves && head.target() == "/openapi.yaml" {
-            let body = match server.openapi_registration() {
-                OpenApiRegistration::Disabled => None,
-                OpenApiRegistration::Embedded => Some(
-                    fandhe_backend_plugin_openapi::OPENAPI_YAML
-                        .as_bytes()
-                        .to_vec(),
-                ),
-                // `with_yaml` 未登録（`yaml()` が `None`）なら既定 `Handler`
-                // へフォールスルーする（`OpenApiDoc::with_yaml` の doc を参照）。
-                OpenApiRegistration::Custom(doc) => doc.yaml().map(<[u8]>::to_vec),
-            };
-            if let Some(body) = body {
-                return Some(
-                    Response::new(200, body)
-                        // RFC 9512 が定める YAML の正式メディアタイプ。MIME
-                        // スニッフィングの余地を残さないため常に明示する
-                        // （`.claude/rules/security.md` A05）。
-                        .with_content_type("application/yaml"),
-                );
-            }
-        }
+    if let Some(response) = serve_openapi(server, head) {
+        return Some(response);
     }
 
     // 静的ファイル配信。`server.static_files_config()` が `Some`（明示登録済み）のときのみ
@@ -454,6 +383,36 @@ pub(crate) async fn try_intercept(
     let _ = (server, head, body);
 
     None
+}
+
+/// 登録済みの OpenAPI 文書を `GET` / `HEAD` の `/openapi.json` / `/openapi.yaml` で返す。
+///
+/// フレームワーク固定の文書（`Embedded`）と利用者独自の文書（`Custom`）を同じ経路で扱う。
+/// `None` は呼び出し元のフォールスルーを意味する。未登録（既定。feature が有効でも配信しない）・
+/// 別のメソッド・別のパス（完全一致で比べるため、クエリ付きも含む）・YAML を持たない利用者独自の
+/// 文書（`OpenApiDoc::with_yaml` の doc）が該当する。
+/// `HEAD` にも `GET` と同じ本文付きの応答を返し、本文は送信時に落とす（`send_buffer::omits_body`）。
+#[cfg(feature = "openapi")]
+fn serve_openapi(server: &Server, head: &RequestHead) -> Option<Response> {
+    use crate::server::OpenApiRegistration;
+    use fandhe_backend_plugin_openapi::{OPENAPI_JSON, OPENAPI_YAML};
+
+    if !matches!(head.method(), "GET" | "HEAD") {
+        return None;
+    }
+    let (json, yaml) = match server.openapi_registration() {
+        OpenApiRegistration::Disabled => return None,
+        OpenApiRegistration::Embedded => (OPENAPI_JSON.as_bytes(), Some(OPENAPI_YAML.as_bytes())),
+        OpenApiRegistration::Custom(doc) => (doc.json(), doc.yaml()),
+    };
+    // MIME スニッフィングの余地を残さないため、メディアタイプを常に明示する
+    // （`.claude/rules/security.md` A05）。YAML の正式なメディアタイプは RFC 9512 が定める。
+    let (body, content_type) = match head.target() {
+        "/openapi.json" => (json, "application/json"),
+        "/openapi.yaml" => (yaml?, "application/yaml"),
+        _ => return None,
+    };
+    Some(Response::new(200, body.to_vec()).with_content_type(content_type))
 }
 
 /// `fandhe_backend_plugin_webrtc_proxy::Response`（プラグイン側の中間表現）を
@@ -777,68 +736,37 @@ pub(crate) fn finalize_streaming_head(
 
 /// [`prepare_streaming_compression`] が返す、ストリーミング応答 body のチャンク単位変換器。
 ///
-/// `compression` feature 無効時、または圧縮が確定しなかった場合は
-/// identity（入力をそのまま返す）として振る舞う。`crate::server::
-/// write_streaming_response` 本体を cfg-free に保つ既存原則（PoC-3、本
-/// モジュール冒頭 doc）を守るため、`#[cfg(feature = "compression")]` は
-/// 本型の内部にのみ閉じる。
-#[cfg(feature = "compression")]
+/// 既定値は identity（入力をそのまま返す）。圧縮が確定しなかった場合と `compression` feature
+/// 無効時に使い、無効時はフィールドを持たない ZST になる（pay-for-what-you-use）。
+/// `crate::server::write_streaming_response` 本体を cfg-free に保つ原則（本モジュール冒頭 doc）を
+/// 守るため、`#[cfg(feature = "compression")]` は本型の内部にのみ閉じる。
+#[derive(Default)]
 pub(crate) struct StreamingBodyEncoder {
+    #[cfg(feature = "compression")]
     gzip: Option<fandhe_backend_plugin_compression::StreamingGzipEncoder>,
 }
 
-/// `compression` feature 無効時の [`StreamingBodyEncoder`]。フィールドを
-/// 持たず、`transform`/`finish` は入力をそのまま透過する薄い型
-/// （pay-for-what-you-use）。
-#[cfg(not(feature = "compression"))]
-pub(crate) struct StreamingBodyEncoder;
-
-#[cfg(feature = "compression")]
 impl StreamingBodyEncoder {
-    fn identity() -> Self {
-        Self { gzip: None }
-    }
-
-    fn gzip(encoder: fandhe_backend_plugin_compression::StreamingGzipEncoder) -> Self {
-        Self {
-            gzip: Some(encoder),
-        }
-    }
-
-    /// `data` を変換する。圧縮確定時は [`fandhe_backend_plugin_compression::
-    /// StreamingGzipEncoder::encode_chunk`] へ委譲し、未確定時は `data` を
-    /// そのまま返す。`None` はエンコーダ失敗を意味し、呼び出し元
-    /// （`write_streaming_response`）は書き込みエラーと同様に接続クローズを
-    /// 行う契約（`crates/plugin-compression/src/lib.rs` crate doc の
+    /// `data` を変換する。identity なら `data` をそのまま返す。
+    ///
+    /// `None` はエンコーダの失敗を意味し、呼び出し元（`write_streaming_response`）は書き込みエラーと
+    /// 同様に接続を閉じる契約（`crates/plugin-compression/src/lib.rs` crate doc の
     /// 「エンコーダ失敗時は接続クローズ」節を参照）。
     pub(crate) fn transform(&mut self, data: Vec<u8>) -> Option<Vec<u8>> {
-        match self.gzip.as_mut() {
-            Some(encoder) => encoder.encode_chunk(&data).ok(),
-            None => Some(data),
+        #[cfg(feature = "compression")]
+        if let Some(encoder) = self.gzip.as_mut() {
+            return encoder.encode_chunk(&data).ok();
         }
-    }
-
-    /// 残余データ（圧縮確定時は gzip trailer 含む）を取り出しつつエンコーダを
-    /// 終端する。未確定時は空バイト列（送出不要の意）を返す。
-    pub(crate) fn finish(self) -> Option<Vec<u8>> {
-        match self.gzip {
-            Some(encoder) => encoder.finish().ok(),
-            None => Some(Vec::new()),
-        }
-    }
-}
-
-#[cfg(not(feature = "compression"))]
-impl StreamingBodyEncoder {
-    fn identity() -> Self {
-        Self
-    }
-
-    pub(crate) fn transform(&mut self, data: Vec<u8>) -> Option<Vec<u8>> {
         Some(data)
     }
 
+    /// 残余データ（圧縮確定時は gzip trailer 含む）を取り出しつつエンコーダを終端する。
+    /// identity なら空バイト列（送出不要の意）を返す。`None` の契約は [`Self::transform`] と同じ。
     pub(crate) fn finish(self) -> Option<Vec<u8>> {
+        #[cfg(feature = "compression")]
+        if let Some(encoder) = self.gzip {
+            return encoder.finish().ok();
+        }
         Some(Vec::new())
     }
 }
@@ -865,25 +793,17 @@ pub(crate) fn prepare_streaming_compression(
     response: Response,
 ) -> (Response, StreamingBodyEncoder) {
     #[cfg(feature = "compression")]
-    {
-        if let Some(config) = server.compression_config() {
-            let (response, encoder) =
-                fandhe_backend_plugin_compression::begin_streaming_compression(
-                    head, config, response,
-                );
-            let encoder = match encoder {
-                Some(encoder) => StreamingBodyEncoder::gzip(encoder),
-                None => StreamingBodyEncoder::identity(),
-            };
-            return (response, encoder);
-        }
+    if let Some(config) = server.compression_config() {
+        let (response, gzip) =
+            fandhe_backend_plugin_compression::begin_streaming_compression(head, config, response);
+        return (response, StreamingBodyEncoder { gzip });
     }
 
     // feature 構成によっては `server`/`head` が未使用になりうる（他の
     // シームと同じ理由。冒頭の doc を参照）。
     let _ = (server, head);
 
-    (response, StreamingBodyEncoder::identity())
+    (response, StreamingBodyEncoder::default())
 }
 
 /// [`GenerationCancel`] / [`UpgradeCancel`] の TOCTOU 回避を直接検証するユニットテスト
@@ -995,5 +915,41 @@ mod session_drain_tests {
         drain.fire(true);
 
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// feature の有無で形が変わる型のユニットテスト。無効時にフィールドが残らないこと
+/// （pay-for-what-you-use）と、既定値の振る舞いを確かめる。
+#[cfg(test)]
+mod feature_shape_tests {
+    #[cfg(not(feature = "websocket"))]
+    #[test]
+    fn cancel_types_are_zero_sized_without_websocket() {
+        assert_eq!(size_of::<super::GenerationCancel>(), 0);
+        assert_eq!(size_of::<super::UpgradeCancel>(), 0);
+    }
+
+    /// 試験ビルドだけが持つ `test_wait` の分を除くと、フィールドが残らないこと。
+    #[cfg(not(feature = "webrtc"))]
+    #[test]
+    fn session_drain_has_only_the_test_field_without_webrtc() {
+        assert_eq!(
+            size_of::<super::SessionDrain>(),
+            size_of::<Option<super::TestWaitFactory>>()
+        );
+    }
+
+    #[cfg(not(feature = "compression"))]
+    #[test]
+    fn streaming_body_encoder_is_zero_sized_without_compression() {
+        assert_eq!(size_of::<super::StreamingBodyEncoder>(), 0);
+    }
+
+    /// 既定値が identity として振る舞うこと（全 feature 構成で共通）。
+    #[test]
+    fn default_streaming_body_encoder_is_identity() {
+        let mut encoder = super::StreamingBodyEncoder::default();
+        assert_eq!(encoder.transform(b"abc".to_vec()), Some(b"abc".to_vec()));
+        assert_eq!(encoder.finish(), Some(Vec::new()));
     }
 }

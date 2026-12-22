@@ -30,7 +30,7 @@
 //! - 利用者が [`Response::with_header`] で `Date` を設定した場合はその値を優先し、重複させない
 
 use crate::date::HttpDate;
-use crate::request::HttpVersion;
+use crate::request::{HttpVersion, is_forbidden_ctl, is_token, trim_ows_str};
 
 /// `Allow` ヘッダ用の検証済みメソッド集合（TASK-177 / #177）。
 ///
@@ -54,7 +54,7 @@ pub struct AllowedMethods {
 impl AllowedMethods {
     /// `methods` から検証済みの [`AllowedMethods`] を構築する。
     ///
-    /// 各要素は非空かつ RFC 9110 tchar（`crate::request` の `is_tchar` と
+    /// 各要素は非空かつ RFC 9110 tchar（`crate::request` の `is_token` と
     /// 同一判定基準）のみで構成される必要がある。1 件でも不正な token が
     /// あれば `None` を返す（フェイルクローズ。部分的に妥当な要素だけを
     /// 採用する緩和は行わない）。`methods` が空の場合も `None`（`Allow` は
@@ -81,10 +81,7 @@ impl AllowedMethods {
         if methods.is_empty() {
             return None;
         }
-        if methods
-            .iter()
-            .any(|m| m.is_empty() || !m.bytes().all(crate::request::is_tchar))
-        {
+        if methods.iter().any(|m| !is_token(m.as_bytes())) {
             return None;
         }
         methods.sort();
@@ -294,7 +291,7 @@ impl Response {
     /// # 検証（フェイルクローズ）
     ///
     /// 失敗時は `Response` を変更せず `Err` を返す。
-    /// - 名前: 非空かつ RFC 9110 tchar（`request.rs` の `is_tchar`）のみ。[`HeaderError::InvalidName`]
+    /// - 名前: 非空かつ RFC 9110 tchar（`request.rs` の `is_token`）のみ。[`HeaderError::InvalidName`]
     /// - 値: CR・LF・NUL と HTAB 以外の制御文字（0x00–0x1F, 0x7F）を拒否。[`HeaderError::InvalidValue`]
     /// - 予約名: `Content-Length` / `Connection` / `Transfer-Encoding`（大文字小文字無視）は
     ///   本クレートがフレーミングを一元管理するため拒否。[`HeaderError::ReservedName`]
@@ -342,10 +339,10 @@ impl Response {
         let name = name.into();
         let value = value.into();
 
-        if name.is_empty() || !name.bytes().all(crate::request::is_tchar) {
+        if !is_token(name.as_bytes()) {
             return Err(HeaderError::InvalidName);
         }
-        if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+        if value.bytes().any(|b| is_forbidden_ctl(b, true)) {
             return Err(HeaderError::InvalidValue);
         }
         const RESERVED: [&str; 3] = ["content-length", "connection", "transfer-encoding"];
@@ -397,10 +394,8 @@ impl Response {
     /// assert_eq!(err, HeaderError::InvalidValue);
     /// ```
     pub fn with_vary(self, field_name: &str) -> Result<Self, HeaderError> {
-        // `*` は tchar でもあるため、特別扱いを tchar 検証より先に判定する。
-        let is_star = field_name == "*";
-        if !is_star && (field_name.is_empty() || !field_name.bytes().all(crate::request::is_tchar))
-        {
+        // `*` 単体も tchar なので、この検証をそのまま通る。
+        if !is_token(field_name.as_bytes()) {
             return Err(HeaderError::InvalidValue);
         }
         let already = self
@@ -814,13 +809,7 @@ impl Response {
             &self.body
         };
         out.reserve(64 + date_len + body.len());
-        let reason = reason_phrase(self.status);
-        out.extend_from_slice(b"HTTP/1.1 ");
-        write_decimal(out, usize::from(self.status));
-        out.push(b' ');
-        out.extend_from_slice(reason.as_bytes());
-        out.extend_from_slice(b"\r\n");
-        self.write_common_headers(out, date);
+        self.write_status_and_headers(out, date);
         if !forbids_content_length(self.status, self.body.len()) {
             out.extend_from_slice(b"Content-Length: ");
             // 304 は送らない本文の長さを残す。205 は送る本文がないので 0 になる。
@@ -841,11 +830,19 @@ impl Response {
         out.extend_from_slice(body);
     }
 
-    /// `Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く（3 直列化経路で共有）。
+    /// ステータス行・`Content-Type`・`Allow`・利用者ヘッダ・`Date` を出力順どおり書く
+    /// （3 直列化経路で共有）。
     ///
+    /// 長さと `Connection` は経路ごとに意味が違うため、呼び出し元が続けて書く。
+    /// ステータス行は `HTTP/1.1` 固定で、応答の版を要求の版へ追従させない。
     /// 専用フィールド設定済みの同名ヘッダは重複を避けて飛ばす（専用側を優先）。`Date` は
     /// 利用者が同名ヘッダを設定済みなら自動付与せず、利用者の値を優先する。
-    fn write_common_headers(&self, out: &mut Vec<u8>, date: Option<&HttpDate>) {
+    fn write_status_and_headers(&self, out: &mut Vec<u8>, date: Option<&HttpDate>) {
+        out.extend_from_slice(b"HTTP/1.1 ");
+        write_decimal(out, usize::from(self.status));
+        out.push(b' ');
+        out.extend_from_slice(reason_phrase(self.status).as_bytes());
+        out.extend_from_slice(b"\r\n");
         if let Some(content_type) = self.content_type {
             out.extend_from_slice(b"Content-Type: ");
             out.extend_from_slice(content_type.as_bytes());
@@ -1010,14 +1007,8 @@ impl Response {
             self.body.is_empty(),
             "serialize_chunked_head は self.body を送出しない契約（呼び出し元の誤用）"
         );
-        let reason = reason_phrase(self.status);
         let mut out = Vec::with_capacity(96);
-        out.extend_from_slice(b"HTTP/1.1 ");
-        out.extend_from_slice(self.status.to_string().as_bytes());
-        out.push(b' ');
-        out.extend_from_slice(reason.as_bytes());
-        out.extend_from_slice(b"\r\n");
-        self.write_common_headers(&mut out, date);
+        self.write_status_and_headers(&mut out, date);
         // RFC 9112 §6.3: 1xx・204・304 は body を持ち得ないため
         // `Transfer-Encoding` を含めない（呼び出し元の `write_streaming_response`
         // 側もこれらのステータスでは chunked body・終端チャンクの送出自体を
@@ -1089,17 +1080,8 @@ impl Response {
             self.body.is_empty(),
             "serialize_streaming_head_http10 は self.body を送出しない契約（呼び出し元の誤用）"
         );
-        let reason = reason_phrase(self.status);
         let mut out = Vec::with_capacity(96);
-        // ステータス行は "HTTP/1.1" 固定（serialize / serialize_chunked_head と
-        // 同一の既存慣習。フレームワークは応答のプロトコルバージョン文字列を
-        // リクエストのバージョンへ追従させない）。
-        out.extend_from_slice(b"HTTP/1.1 ");
-        out.extend_from_slice(self.status.to_string().as_bytes());
-        out.push(b' ');
-        out.extend_from_slice(reason.as_bytes());
-        out.extend_from_slice(b"\r\n");
-        self.write_common_headers(&mut out, date);
+        self.write_status_and_headers(&mut out, date);
         out.extend_from_slice(b"Connection: close\r\n");
         out.extend_from_slice(b"\r\n");
         out
@@ -1205,10 +1187,7 @@ fn reason_phrase(status: u16) -> &'static str {
 ///
 /// `Vary` / `Cache-Control` の重複判定（`with_vary` / `with_no_store`）専用。
 fn list_members(value: &str) -> impl Iterator<Item = &str> {
-    value
-        .split(',')
-        .map(|m| m.trim_matches([' ', '\t']))
-        .filter(|m| !m.is_empty())
+    value.split(',').map(trim_ows_str).filter(|m| !m.is_empty())
 }
 
 /// `Cache-Control` 値に指定ディレクティブがあるか判定する。
@@ -1220,7 +1199,7 @@ fn has_directive(value: &str, name: &str) -> bool {
     let check = |seg: &str| {
         seg.split('=')
             .next()
-            .is_some_and(|d| d.trim_matches([' ', '\t']).eq_ignore_ascii_case(name))
+            .is_some_and(|d| trim_ows_str(d).eq_ignore_ascii_case(name))
     };
     for (i, c) in value.char_indices() {
         if escaped {
@@ -1355,6 +1334,41 @@ mod tests {
         let res = Response::empty(200);
         let text = String::from_utf8(res.serialize(true)).unwrap();
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+    }
+
+    /// ステータス行と共通のヘッダは、3 つの直列化経路で同じバイト列になる。
+    #[test]
+    fn status_line_and_common_headers_are_identical_on_all_paths() {
+        let date = HttpDate::from_unix_secs(0);
+        for (status, line) in [
+            (200, "HTTP/1.1 200 OK\r\n"),
+            (299, "HTTP/1.1 299 \r\n"),
+            (7, "HTTP/1.1 7 \r\n"),
+            (u16::MAX, "HTTP/1.1 65535 \r\n"),
+        ] {
+            let res = Response::empty(status)
+                .with_content_type("text/plain")
+                .with_header("X-A", "1")
+                .unwrap();
+            let common = format!(
+                "{line}Content-Type: text/plain\r\nX-A: 1\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n"
+            );
+            let mut buf = Vec::new();
+            res.serialize_into_with_date(true, Some(&date), &mut buf);
+            for (out, rest) in [
+                (buf, "Content-Length: 0\r\n\r\n"),
+                (
+                    res.serialize_chunked_head_with_date(true, Some(&date)),
+                    "Transfer-Encoding: chunked\r\n\r\n",
+                ),
+                (
+                    res.serialize_streaming_head_http10_with_date(Some(&date)),
+                    "Connection: close\r\n\r\n",
+                ),
+            ] {
+                assert_eq!(String::from_utf8(out).unwrap(), format!("{common}{rest}"));
+            }
+        }
     }
 
     #[test]

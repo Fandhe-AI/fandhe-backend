@@ -7,7 +7,7 @@
 //!
 //! CORS 側と認証側の双方が依存できる末端として本クレートに置き、判定を複製しない。
 
-use crate::request::RequestHead;
+use crate::request::{RequestHead, is_token};
 
 const ORIGIN: &str = "origin";
 const REQUEST_METHOD: &str = "access-control-request-method";
@@ -80,7 +80,7 @@ impl CorsPreflight {
             return None;
         }
         let method = single(head, REQUEST_METHOD)?;
-        if method.is_empty() || !method.bytes().all(is_tchar) {
+        if !is_token(method.as_bytes()) {
             return None;
         }
         let carries_more = head.headers().any(|(name, value)| {
@@ -101,17 +101,9 @@ impl CorsPreflight {
 
 /// 同名ヘッダがちょうど 1 つのときだけ値を返す。
 fn single<'a>(head: &'a RequestHead, name: &str) -> Option<&'a str> {
-    let mut values = head
-        .headers()
-        .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v);
+    let mut values = head.header_values(name);
     let first = values.next()?;
     values.next().is_none().then_some(first)
-}
-
-/// RFC 9110 5.6.2 の tchar。
-fn is_tchar(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
 #[cfg(test)]

@@ -7,11 +7,13 @@
 # （時間で区切ると一時ポートが尽きる）。有効な窓は飛ばし invalid の窓は測り直すので、打ち切られても再開できる。
 # 再開時はセルごとの OUT_DIR/<形>-<接続数>/run-params.json（バイナリの sha256・セル・ポート・計測パラメータ）が
 # 今回と一致しなければ止める。途中で止まった窓（ウォームアップ・oha の失敗・シグナルなど）は理由つきの invalid として残す。
-# 窓には TIME_WAIT の待ちの終わり方（件数で待った / 固定待ち / 打ち切りと残数）とウォームアップの結果も残す。
+# 窓には TIME_WAIT の待ちの終わり方（件数で待った / 固定待ちとその失敗 / 打ち切りと残数）とウォームアップの結果も残す。
 #
 # 使い方: build / `CELL=close11:16 OUT_DIR=<絶対パス> run`（1 セル 1 回）/ `summarize <OUT_DIR>`
 # 環境変数（run）: PAIRS=5（3 以上）REQS=6000 WARMUP_REQS=500 DRAIN_MAX=120 DRAIN_THRESHOLD=200
 #   DRAIN_FALLBACK_SECS（TIME_WAIT を数えられないときの固定待ち。既定 macOS 2 * msl + 2 / Linux 62）TARGET_PORT=3020
+#   0 の意味: WARMUP_REQS はウォームアップなし、DRAIN_MAX は 1 回だけ数えて閾値を超えていれば測らない、DRAIN_THRESHOLD は
+#   1 件も残らなくなるまで待つ、DRAIN_FALLBACK_SECS は固定待ちなし。REQS は 1 以上。範囲外と整数でない値は 2 で止める
 #   LINGER_PROBE_BIN（絶対パス）。詳細は benches/README.md の「bench-linger-probe.sh」節
 # 終了コード: 0 成功 / 1 実行失敗（窓は invalid で残す）/ 2 使い方・ガード違反 / 3 inconclusive のセルあり（summarize）
 #   / 4 その run で測った窓が 1 件以上あり、有効になったものが 1 件も無い（run。窓は invalid で残す。全窓を飛ばした run は 0）
@@ -157,7 +159,8 @@ time_wait_count() {
 }
 
 # 待ちの終わり方を窓の記録用の JSON にして DRAIN_WAIT に入れる。
-# 引数: 終わり方（count: 閾値以下まで減った / fixed: 数えられず固定で待った / timeout: DRAIN_MAX で打ち切り）,
+# 引数: 終わり方（count: 閾値以下まで減った / fixed: 数えられず固定で待った / fixed_failed: 固定待ちの失敗 /
+# timeout: DRAIN_MAX で打ち切り）,
 # 待った秒数, 最後に数えた TIME_WAIT の件数（数えられなければ -1 で、記録は null）。
 set_drain_wait() {
     DRAIN_WAIT="$(jq -n -c --arg how "$1" --argjson secs "$2" --argjson left "$3" --argjson th "${DRAIN_THRESHOLD}" \
@@ -165,14 +168,21 @@ set_drain_wait() {
 }
 
 # 窓の間に TIME_WAIT が抜けるまで待ち、終わり方を DRAIN_WAIT に残す（invalid でない窓にも記録する）。
-# 数えられない環境では DRAIN_FALLBACK_SECS 秒を固定で待ち、終わったものとして扱う。DRAIN_MAX 秒たっても
-# 閾値を下回らなければ、残数を DRAIN_LEFT に入れて 1 を返す。
+# 数えられない環境では DRAIN_FALLBACK_SECS 秒を固定で待ち、終わったものとして扱う。固定待ちの sleep が失敗するか、
+# DRAIN_MAX 秒たっても閾値を下回らなければ、理由を DRAIN_REASON に入れて 1 を返す。
 wait_drain() {
-    local port="$1" start="${SECONDS}" n
+    local port="$1" start="${SECONDS}" n rc=0
     while :; do
         n="$(time_wait_count "${port}")"
         if [ "${n}" -lt 0 ]; then
-            sleep "${DRAIN_FALLBACK_SECS}"
+            # if の条件として呼ばれる関数の中では set -e が効かないので、終了コードを自分で見る
+            sleep "${DRAIN_FALLBACK_SECS}" || rc=$?
+            if [ "${rc}" -ne 0 ]; then
+                echo "警告: 固定待ちの sleep ${DRAIN_FALLBACK_SECS} が失敗（exit ${rc}。この窓は測らず invalid にする）" >&2
+                DRAIN_REASON="fixed wait failed (sleep ${DRAIN_FALLBACK_SECS}, exit ${rc})"
+                set_drain_wait fixed_failed $((SECONDS - start)) -1
+                return 1
+            fi
             set_drain_wait fixed $((SECONDS - start)) -1
             return 0
         fi
@@ -182,7 +192,7 @@ wait_drain() {
         fi
         if [ $((SECONDS - start)) -ge "${DRAIN_MAX}" ]; then
             echo "警告: TIME_WAIT が ${n} 件残ったまま ${DRAIN_MAX} 秒経過（この窓は測らず invalid にする）" >&2
-            DRAIN_LEFT="${n}"
+            DRAIN_REASON="TIME_WAIT ${n} left after ${DRAIN_MAX}s"
             set_drain_wait timeout $((SECONDS - start)) "${n}"
             return 1
         fi
@@ -270,7 +280,7 @@ run_window() {
         # 待ちが終わらない窓は測らず、理由つきの invalid として残す（再開時に測り直す）
         jq -n --arg cell "${shape}:${conns}" --argjson pair "${pair}" --arg arm "${arm}" \
             --argjson reqs "${REQS}" --arg lb "" --arg la "" \
-            --arg drain "TIME_WAIT ${DRAIN_LEFT} left after ${DRAIN_MAX}s" --arg abort "" --argjson meta "$(window_meta)" \
+            --arg drain "${DRAIN_REASON}" --arg abort "" --argjson meta "$(window_meta)" \
             -f "${HERE}/lib/linger-probe-window.jq" >"${win}.tmp"
         mv "${win}.tmp" "${win}"
         return 0
@@ -443,10 +453,10 @@ cmd_run() {
         DRAIN_FALLBACK_SOURCE="${fb_src}"
     fi
     local v
-    for v in PAIRS REQS WARMUP_REQS DRAIN_MAX DRAIN_THRESHOLD DRAIN_FALLBACK_SECS; do
-        validate_integer "${!v}" "${v}"
+    # validate_integer は 1 で exit するので、サブシェルで受けてガード違反の 2 にそろえる
+    for v in PAIRS REQS WARMUP_REQS DRAIN_MAX DRAIN_THRESHOLD DRAIN_FALLBACK_SECS TARGET_PORT; do
+        (validate_integer "${!v}" "${v}") || exit 2
     done
-    validate_integer "${TARGET_PORT}" TARGET_PORT
     if [ "${TARGET_PORT}" -lt 1 ] || [ "${TARGET_PORT}" -gt 65535 ]; then
         echo "エラー: TARGET_PORT は 1〜65535 の整数にしてください" >&2
         exit 2
