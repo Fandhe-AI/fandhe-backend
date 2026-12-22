@@ -12,7 +12,6 @@
 ## [0.8.1] - 2026-12-22
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.15 節）。
-crates.io にはまだ公開していません（同 7.15 節・8 節のチェックリスト参照）。
 `fandhe-backend-http` / `-routes` / `-core` のコードの整理が中心です。新設クレートと BREAKING CHANGE はなく、
 0.8.0 から上げるときに直すところはありません（実験 feature `unstable-per-core` の型の差は下の Changed にあります）。
 
