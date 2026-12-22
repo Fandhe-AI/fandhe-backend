@@ -3,7 +3,7 @@
 //! `Server::openapi()`（フレームワーク固定スキーマ、`examples/openapi_endpoints.rs`）
 //! とは異なり、`Server::openapi_with(doc)` で利用者アプリが自前生成した
 //! OpenAPI ドキュメント（本 example では `utoipa::OpenApi` 由来ではない
-//! 手書き JSON）を `GET /openapi.json` として配信する。`_/todo-backend`
+//! 手書き JSON）を `GET` / `HEAD` の `/openapi.json` で配信する。`_/todo-backend`
 //! （ローカル検証用の利用者アプリ）が自前ルートで代替していた配信を、
 //! `openapi` feature 側の opt-in 配信へ移行する最小サンプルとして使う。
 //!
@@ -12,7 +12,7 @@
 //! ```text
 //! $ cargo run --example openapi_custom_doc -p fandhe-backend-core --features openapi
 //! $ curl -si http://127.0.0.1:3005/openapi.json     # 登録済み JSON を配信
-//! $ curl -si http://127.0.0.1:3005/openapi.yaml      # 未登録のため 404
+//! $ curl -si http://127.0.0.1:3005/openapi.yaml      # YAML は未登録で、Handler（Router）の 404
 //! $ curl -si http://127.0.0.1:3005/todos             # 無関係パス（既定 Handler）
 //! ```
 

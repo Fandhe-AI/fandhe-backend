@@ -130,10 +130,12 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
    コネクションタスクから共有参照される。拡張点実装に `Send + Sync` が要求される
    のはこのため。
 2. **プラグインは明示登録が必須（fail-closed）**: feature 有効かつ未登録の場合、
-   パスインターセプト型はフォールスルー（404）、レスポンス後処理型は無変更。
+   パスインターセプト型は要求に応えず次の処理（最後は `Handler`、未登録なら 404）へ進み、
+   レスポンス後処理型は応答を変えない。
 3. **リクエスト処理順序**: `Middleware::on_request` → `RequestGate::check` →
-   `UpgradeHandler::matches` → パスインターセプト型プラグイン → `Handler::handle` →
-   レスポンス後処理型プラグイン → 書き込み → `Middleware::on_response`。
+   `UpgradeHandler::matches` → `Interceptor::intercept` → パスインターセプト型プラグイン →
+   `Handler::handle` → `Interceptor::map_response` → レスポンス後処理型プラグイン →
+   書き込み → `Middleware::on_response`。
    詳細は [extension-api.md](./extension-api.md) を参照。
 4. **`Handler::handle` は async・`handle_streaming` は同期という非対称設計**:
    `handle` はハンドラ本体で非同期 I/O（`sqlx` 等）を直接 `.await` できる。

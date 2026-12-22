@@ -129,11 +129,11 @@ else
                 # で表現できない）。`crates/plugin-graphql` の doc・
                 # `docs/design/plugin-loading-tradeoffs.md` を参照。
                 "fandhe-backend-core:fandhe-backend-plugin-graphql"
-                # TASK-2.1（#256）: `openapi` feature 有効時のみ、`GET /openapi.json`
-                # の静的サービング（パスインターセプト型、`plugin::try_intercept`
-                # 内の cfg-gated 分岐）で `crates/plugin-openapi` の定数
-                # `OPENAPI_JSON` へ配線する。プラグイン側は非同期ハンドラを持たず
-                # 定数を公開するのみだが、依存自体は他のパスインターセプト型
+                # TASK-2.1（#256）: `openapi` feature 有効時のみ、`GET` / `HEAD` の
+                # `/openapi.json`・`/openapi.yaml` の静的サービング（パスインターセプト型、`plugin::try_intercept`
+                # 内の cfg-gated 分岐）で `crates/plugin-openapi` の文書
+                # （`OPENAPI_JSON`・`OPENAPI_YAML`・`OpenApiDoc`）へ配線する。
+                # プラグイン側はハンドラを持たず文書を渡すのみだが、依存自体は他のパスインターセプト型
                 # プラグインと同じ「コア → プラグインの optional 依存」で表現する
                 # ため、上記 webrtc-proxy 等の許可根拠と同一のエッジとして明示追加する。
                 "fandhe-backend-core:fandhe-backend-plugin-openapi"
@@ -289,7 +289,8 @@ webrtc_proxy_exception_file="crates/core/src/plugin.rs"
 # 例外シンボルパターンは、許可済みプラグイン（webrtc-proxy・webrtc・websocket・graphql・tracing・
 # openapi・cors・compression・static）の識別子に限る（一般化しない）。対応先:
 # - crates/core/src/plugin.rs: Upgrade シーム・パスインターセプト分岐・レスポンス後処理型シーム
-#   `finalize_response`（cors の後に compression を逐次適用）
+#   `finalize_response`（cors の後に compression を逐次適用）と、ストリーミング応答の
+#   `finalize_streaming_head`（cors）・`prepare_streaming_compression`（compression）
 # - crates/core/src/server.rs: 各プラグインの `<name>`・`<name>_config` 系ビルダー/フィールド
 #   （`static_files`/`static_files_config`・`compression_config` 等）
 # - `TracingMiddleware`（server.rs、`tracing` feature 限定）は `crate::plugin::` シームを使わず、

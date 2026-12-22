@@ -9,8 +9,9 @@
 //! スレッド数が違うと RPS 差が feature の実処理コストでなくランタイム構成の差に支配される
 //! （マルチスレッドの `ws_echo.rs` を流用すると実際に起きた。`benches/reports/task-4.4-ws-latency.md`）。
 //!
-//! `plugin::try_intercept` は `GET /ws`（既定パス）だけを捕捉し、`/health` は `Sec-WebSocket-*` の有無を
-//! 見るだけの軽量判定でフォールスルーする（`crates/plugin-websocket/src/lib.rs`）。
+//! `UpgradeHandler::matches` がパス（既定 `/ws`）・`GET`・`Upgrade: websocket` を調べ、すべて一致した要求だけを
+//! `plugin::try_handle_upgrade` が引き受ける。`/health` はパスの不一致で外れ、`Handler` へ進む
+//! （`crates/plugin-websocket/src/handshake.rs` の `matches`）。
 //!
 //! 動作確認手順:
 //! ```text

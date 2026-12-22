@@ -109,7 +109,7 @@ fn search_doc() {}
 ///
 /// `ApiDoc::openapi()` で `utoipa::openapi::OpenApi` を構築し、
 /// `to_pretty_json()` / `to_yaml()`（`yaml` feature 有効時）でシリアライズできる。
-/// 生成 CLI（`gen-openapi`）・`GET /openapi.json` 向けの静的埋め込み
+/// 生成 CLI（`gen-openapi`）・`/openapi.json` の配信向けの静的埋め込み
 /// （[`crate::OPENAPI_JSON`]）は TASK-3.2（#31）で実装済み。
 ///
 /// # Examples

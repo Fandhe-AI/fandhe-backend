@@ -8,8 +8,8 @@
 //!
 //! 単体では HTTP のリスンループを持たない。`graphql` feature 有効時のみ
 //! `fandhe_backend_core::plugin::try_intercept`（`crates/core/src/plugin.rs`）から
-//! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` は既定 `Handler` へ
-//! フォールスルーする（404）。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
+//! [`try_handle_graphql`] が呼ばれる。スキーマ未登録なら `POST /graphql` には応えず、
+//! 次のプラグイン、既定 `Handler`（未登録なら 404）の順に進む。登録は `fandhe_backend_core::Server::graphql` に [`GraphQlConfig`] を渡す。
 //!
 //! # 認証結果を resolver で読む
 //!

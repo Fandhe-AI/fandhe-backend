@@ -25,7 +25,8 @@
 │   │                                    # `fandhe_backend_plugin_cors::preflight_response` を
 │   │                                    # `Router::options_fallback`（#304）へ直接配線する 2 点構成。
 │   │                                    # `compression` は `Server::compression(config)` 登録時のみ
-│   │                                    # `finalize_response`（CORS の後、逐次適用）経由で条件充足レスポンスを
+│   │                                    # `finalize_response`（CORS の後、逐次適用。ストリーミング応答は
+│   │                                    # `prepare_streaming_compression`、既定は無効）経由で条件充足レスポンスを
 │   │                                    # gzip 圧縮する（`fandhe-backend-plugin-compression`、
 │   │                                    # 外部依存は `flate2` のみ）。
 │   │                                    # `BoundServer::run_until(shutdown)` で graceful shutdown

@@ -284,8 +284,8 @@ impl SessionDrain {
 
 /// 登録済みプラグインへパスインターセプトを試みる。
 ///
-/// `RequestGate` → `UpgradeHandler` の評価を通過し、既定 `Handler::handle` を呼ぶ直前に
-/// `handle_connection` が呼ぶ（`crates/core/src/server.rs` 冒頭の処理フロー doc を参照）。
+/// `RequestGate` → `UpgradeHandler` → `Interceptor::intercept` のどれも応答を決めなかったとき、既定
+/// `Handler` より先に `handle_connection` が呼ぶ（`crates/core/src/server.rs` 冒頭の処理フロー doc を参照）。
 /// - `Some(response)`: プラグインが処理を完結させた。呼び出し元は既定 `Handler` を呼ばずに送出する
 /// - `None`: 対象パスではない、またはプラグイン無効。呼び出し元は既定 `Handler::handle`
 ///   （未登録時 404）へフォールスルーする
@@ -569,18 +569,19 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 /// `fandhe_backend_plugin_cors::preflight_response` を直接配線）で完結済みのため、
 /// `fandhe_backend_plugin_cors::is_preflight` が `true` のリクエストには何もしない。
 ///
-/// # `RequestGate` 拒否応答・パースエラー応答を通さない設計判断
+/// # `RequestGate` 拒否応答・パースエラー応答・Upgrade の 501・503 を通さない設計判断
 ///
-/// 本関数は `RequestGate` 拒否応答・パースエラー応答（400 等）の送出経路からは呼ばれない。拒否応答は最小情報で返すフェイルクローズ方針を
-/// 維持するための意図的な設計（`docs/design/plugin-boundary.md`・`.claude/rules/security.md`）。
+/// 本関数は `RequestGate` 拒否応答・パースエラー応答（400 等）・Upgrade の 501・503 の送出経路からは
+/// 呼ばれない。拒否応答は最小情報で返すフェイルクローズ方針を維持するための意図的な設計
+/// （`docs/design/plugin-boundary.md`・`.claude/rules/security.md`）。
 ///
 /// 同期部分（ヘッダ検査・`with_header`・[`fandhe_backend_plugin_compression::plan_compression`] 判定）は
 /// 軽量なため接続タスク上で同期のまま行い、重い gzip 圧縮のみ下記のとおりオフロードする。
 ///
 /// # 公開 API 化は不採用
 ///
-/// 本関数を含むレスポンス後処理型シーム一式（`finalize_response` / `finalize_streaming_head`）は外部へ
-/// 公開しない。ユーザー向けのレスポンス改変には既存の公開拡張点
+/// 本関数を含むレスポンス後処理型シーム一式（`finalize_response` / `finalize_streaming_head` /
+/// `prepare_streaming_compression`）は外部へ公開しない。ユーザー向けのレスポンス改変には既存の公開拡張点
 /// [`crate::interceptor::Interceptor::map_response`] があり、機能差がほぼ無いため
 /// （比較は `docs/design/finalize-seam-public-api.md`）。
 ///

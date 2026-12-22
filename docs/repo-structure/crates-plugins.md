@@ -22,7 +22,8 @@
 │   │                                    # `docs/design/plugin-boundary.md` の該当節を参照）
 │   ├── plugin-compression             # レスポンス圧縮プラグイン（イシュー #321。`plugin-cors` が
 │   │                                    # 確立した「レスポンス後処理型」シームの第 2 インスタンス、
-│   │                                    # `finalize_response` で CORS の後に逐次適用）。gzip のみ実装
+│   │                                    # `finalize_response` で CORS の後に逐次適用。ストリーミング応答は
+│   │                                    # `prepare_streaming_compression`、既定は無効）。gzip のみ実装
 │   │                                    # （br はスコープ外）、外部依存は `flate2`（`rust_backend`、
 │   │                                    # 純 Rust の miniz_oxide 実装に固定）のみ。ステータス・
 │   │                                    # `Content-Type`・body サイズ・`Accept-Encoding` を判定基準に

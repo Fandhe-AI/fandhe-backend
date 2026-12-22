@@ -7,7 +7,8 @@
 //! プリフライトは利用者が [`preflight_response`] を `Router::options_fallback` へ直接配線する
 //! （登録済み method 一覧から `Access-Control-Allow-Methods` を導出でき、設定と実体が乖離しない）。
 //! 実リクエストはコアが `cors` feature 有効時のみ [`apply_cors_headers`] を適用する（一括で送る応答は `finalize_response`、
-//! ストリーミング応答のヘッドは `finalize_streaming_head`。`RequestGate` の拒否応答とパースエラーの応答には適用しない）。
+//! ストリーミング応答のヘッドは `finalize_streaming_head`。`RequestGate` の拒否応答・パースエラーの応答・
+//! Upgrade の 501 と 503 には適用しない）。
 //!
 //! 本クレートは `fandhe-backend-core` に依存しない（逆向きの依存になると循環する。検証は `scripts/dep-direction-check.sh`）。
 //! 依存方向は `server → routes → http::*` の一方向で、本クレートは `http` のみに依存する。

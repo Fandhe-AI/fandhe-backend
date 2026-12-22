@@ -123,11 +123,11 @@ impl OpenApiDoc {
         Ok(Self { json, yaml: None })
     }
 
-    /// 事前生成済みの YAML 表現を任意登録する（`GET /openapi.yaml` 用）。
+    /// 事前生成済みの YAML 表現を任意登録する（`/openapi.yaml` 用）。
     ///
     /// 意味的検証は行わない（非空・UTF-8 のみ、モジュール doc を参照）。
-    /// 未呼び出しの場合、`GET /openapi.yaml` は既定 `Handler` へフォール
-    /// スルーする（`crates/core/src/plugin.rs` の `try_intercept` doc を参照）。
+    /// 未呼び出しの場合、`/openapi.yaml` への要求には応えず、コアは次の処理
+    /// （`static` の配信、既定 `Handler` の順）へ進む。
     ///
     /// # Errors
     /// バイト列が空、または妥当な UTF-8 でない場合は
@@ -158,7 +158,7 @@ impl OpenApiDoc {
         Ok(self)
     }
 
-    /// 登録済み JSON バイト列を返す（`GET /openapi.json` のレスポンス body）。
+    /// 登録済み JSON バイト列を返す（`/openapi.json` のレスポンス body）。
     #[must_use]
     pub fn json(&self) -> &[u8] {
         &self.json
