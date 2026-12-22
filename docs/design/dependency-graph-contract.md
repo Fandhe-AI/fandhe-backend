@@ -1186,13 +1186,13 @@ TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` 
 ## 4 補遺 5. 記載例（#1538、ヘッダの本数の試験とシームの説明の直し）
 
 ヘッダの本数の境界の試験と、シームの説明の直しを、プラグイン 3 件の試験・コメントと同じ PR で行った変更。
-次の 2 件が E（閉包違反候補）と判定された。
+次の 3 件が E（閉包違反候補）と判定された。
 
 1. **対象コミット/PR**: #1538
-2. **E ファイルパス**: `crates/http/src/request.rs`・`crates/core/src/interceptor.rs`
-3. **閉じない理由**: 上限の判定とその試験は HTTP 層にあり、直すコメントは `Interceptor` の側にあるため、
-   拡張点やプラグインの側には置けない
-4. **正当性根拠**: `request.rs` の差分は試験だけ、`interceptor.rs` の差分はコメントだけで、処理・公開 API・
+2. **E ファイルパス**: `crates/http/src/request.rs`・`crates/core/src/interceptor.rs`・`site/index.md`
+3. **閉じない理由**: 上限の判定とその試験は HTTP 層にあり、直すコメントは `Interceptor` の側に、OpenAPI の配信の
+   説明は公開サイトの原稿にもあるため、拡張点やプラグインの側には置けない
+4. **正当性根拠**: `request.rs` の差分は試験だけ、`interceptor.rs` の差分はコメントだけ、`site/index.md` は文書で、処理・公開 API・
    依存の方向は変わらない。プラグインの実装は HTTP 層やコアへ移していない
 
 ## 6. 検証コマンド
