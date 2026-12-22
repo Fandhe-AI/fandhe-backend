@@ -3427,7 +3427,7 @@ impl ConnScope<'_> {
     }
 
     /// 次の要求を受けてよいか（生存期間内で、停止の合図がない）。
-    /// 応答ごとに 2 回通るため、残り時間を引き算で求めずに経過時間のまま比べる。
+    /// 通常の応答で 2 回通るため、残り時間を引き算で求めずに経過時間のまま比べる。
     fn may_continue(&self) -> bool {
         self.started_at.elapsed() < self.server.max_connection_lifetime
             && !self.shutdown_flag.load(Ordering::Relaxed)
@@ -3760,7 +3760,7 @@ fn first_rejection(
 ///
 /// `status` が `None` なら何も書かずに戻る。`write_cap` が `Some` なら、書き込みの期限を残り生存期間とは別にその時間までにする。
 /// 入力を読み切っていないため、すぐ閉じると RST で応答が失われうる。書き終えられなかったときは読み捨てない。
-/// 直列化したバイト列は読み捨ての前に手放し、await をまたがせない（接続 future を大きくしない）。
+/// 直列化したバイト列は、読み捨ての await の前に手放す。
 async fn reject_and_close<S>(
     stream: &mut S,
     mut sleep: Pin<&mut tokio::time::Sleep>,
