@@ -3040,13 +3040,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 適用する（イシュー #434、`crate::interceptor` モジュール doc の
         // 「ストリーミング応答への適用」節を参照）。続けて
         // `crate::plugin::finalize_streaming_head`（イシュー #451、
-        // `finalize_response` に続く第 4 のシーム）で CORS ヘッダ付与のみを
-        // 適用する。`finalize_response` 本体（CORS → 圧縮の逐次適用）は
-        // `Response` 型を前提とする通常応答経路専用のまま据え置き、圧縮は
-        // ストリーミング応答へ引き続き未適用とする（body 全体のバッファ
-        // リングが必要になり #319 の設計と矛盾するため意図的に対象外、
-        // `crate::plugin::finalize_streaming_head` の doc・
-        // `docs/design/plugin-boundary.md` 5.9.7 節を参照）。
+        // `finalize_response` に続く第 4 のシーム）で CORS ヘッダを付け、
+        // HTTP/1.1 では第 5 のシーム `crate::plugin::prepare_streaming_compression`
+        // がチャンク単位の圧縮を担う（`docs/design/plugin-boundary.md` 5.9.7・5.10.6 節）。
         // `Handler::respond` は 1 回の呼び出しでストリーミングか通常の future かを決める（`Router` は
         // ルートの解決を 1 回で済ませる）。通常の future は下の一括応答経路で `.await` する。
         let mut buffered = None;

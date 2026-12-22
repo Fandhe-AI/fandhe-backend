@@ -27,8 +27,9 @@
 //!      適用」節を参照、イシュー #434）
 //! 5.5. plugin::finalize_response（CORS → 圧縮。map_response の後。ストリーミング
 //!      応答には未適用のまま。ストリーミング応答には代わりに
-//!      plugin::finalize_streaming_head（CORS のみ、圧縮は対象外）が
-//!      `write_streaming_response` のヘッド確定時に適用される、イシュー #451。
+//!      plugin::finalize_streaming_head（CORS のみ）と
+//!      plugin::prepare_streaming_compression（HTTP/1.1 のチャンク単位の圧縮）が
+//!      `write_streaming_response` のヘッド確定時に適用される、イシュー #451・#461。
 //!      下の「ストリーミング応答への適用」節を参照）
 //! 6. レスポンス書き込み → Middleware::on_response_with_status（既定実装が
 //!    `on_response` へ委譲するため、後者だけを実装する既存コードも動作する。
