@@ -309,94 +309,36 @@ core-loc-limit: 7600
 製品コードだけを数える。空行・`//` の行・試験と fuzz 専用の項目（`#[cfg(test)]` などが付いた項目とファイル）は除く。
 2026-08-26 の節の 8,819 行は試験を含む値で、以下の値とは比べられない。
 
-### 内訳（main `2fab43a5`、合計 6,299 行）
+### 内訳（2026-12-22、main `cfbd57c6`、合計 7,022 行）
 
 | クレート | 部分 | 行数 |
 |------|------|------|
-| core（3,566） | `server.rs`: 接続ループ 270・受理ループと停止 205・設定と登録 405・bind と rebind 177・ストリーミング送信と応答の補助 241 | 1,298 |
-| core | `workers.rs`: 停止・世代交代の協調 | 280 |
-| core | `per_core.rs`・`per_core/` 647・`workers/multi.rs` 539: per-core 実行（`unstable-per-core` feature を有効にしたときだけ） | 1,186 |
-| core | `plugin.rs`: プラグインの配線（feature ごとに有効になる） | 438 |
-| core | 拡張点・診断・送信バッファ・日時・ストリーミングの型など | 364 |
-| http（2,175） | `response.rs`: 応答の構築と直列化 | 436 |
-| http | `request.rs`: 要求ヘッドの解析 | 364 |
-| http | `cookie.rs`: Cookie の解析と構築時の検証 | 291 |
-| http | `form.rs`・`query.rs`・`percent.rs`: フォームとクエリの解析 | 244 |
-| http | `chunked.rs`: チャンク転送の復号と符号化 | 189 |
-| http | `connection.rs`: 要求の読み取りと keep-alive の判定 | 157 |
-| http | 本文・バッファ・エラー応答・`Location`・CORS の事前要求など | 494 |
-| routes（558） | `lib.rs` 308・`pattern.rs` 250: 経路の登録と照合 | 558 |
+| core（4,081） | `server.rs`: 接続ループと要求の読み取り 437・設定と登録 395・受理ループと停止 296・ストリーミング送信と応答の補助 212・`Handler` と `Router` の接続 156・bind と rebind 85・既定値など 54 | 1,635 |
+| core | `workers.rs`: 停止・世代交代の協調 | 303 |
+| core | `per_core.rs`・`per_core/` 560・`workers/multi.rs` 470: per-core 実行（`unstable-per-core` feature を有効にしたときだけ） | 1,030 |
+| core | `plugin.rs`: プラグインの配線（feature ごとに有効になる） | 354 |
+| core | `bounded_write.rs` 223・`linger.rs` 102: 応答の送信の期限と、閉じる前の読み捨て | 325 |
+| core | 拡張点・診断・送信バッファ・日時・ストリーミングの型など | 434 |
+| http（2,215） | `response.rs`: 応答の構築と直列化 | 450 |
+| http | `request.rs`: 要求ヘッドの解析 | 345 |
+| http | `cookie.rs`: Cookie の解析と構築時の検証 | 296 |
+| http | `form.rs`・`query.rs`・`percent.rs`: フォームとクエリの解析 | 230 |
+| http | `connection.rs`: 要求の読み取りと keep-alive の判定 | 194 |
+| http | `chunked.rs`: チャンク転送の復号と符号化 | 181 |
+| http | 本文・バッファ・エラー応答・`Host`・`Location`・CORS の事前要求など | 519 |
+| routes（726） | `lib.rs` 482・`pattern.rs` 244: 経路の登録と照合 | 726 |
 
 ### 超過の理由
 
-- 外部の依存を増やさない方針のため、HTTP の解析・直列化・経路の照合・Cookie・フォームを自前で持つ（http と routes で 2,733 行）
+- 外部の依存を増やさない方針のため、HTTP の解析・直列化・経路の照合・Cookie・フォームを自前で持つ（http と routes で 2,941 行）
 - 無停止の listener 交換・期限つきの停止・ワーカの協調は、接続の受理と切り離せずコアに置いている
-- per-core 実行（1,186 行）とプラグインの配線（438 行）は feature で外れるが、監査の対象には含まれるため数に入れる
+- per-core 実行（1,030 行）とプラグインの配線（354 行）は feature で外れるが、監査の対象には含まれるため数に入れる
 
-### 上限の根拠
+### 上限
 
-- 2026-08-20 以降に 3 クレートの `src/` を変えた main の 52 コミットを同じ数え方で測ると、1 コミットの増加は
-  中央値 4 行、90% が 109 行以内、95% が 132 行以内だった
-- 6,600 行は現在値に約 300 行（約 5%）の余裕を足した値。日常の変更では落ちず、数百行の機能追加
-  （同じ期間の最大は 832 行）では落ちる
-- 上限を上げるときは、増えた理由と内訳をこの節に書き足す。コアの外（プラグイン）へ置けないかを先に検討する
-
-### 上限の見直し（PR #1447、6,600 → 6,900 行）
-
-main `51515ee8` は 6,503 行で、上の内訳の 6,299 行から 204 行増えていた。PR #1447 は要求の検査と応答の組み立てを
-RFC に合わせ、製品コードを 126 行足して 6,629 行にした。
-
-| ファイル | 増えた行 | 内容 |
-|------|------|------|
-| `crates/http/src/host.rs` | 56 | `Host` の値の検査（RFC 9112 3.2・RFC 3986 の `uri-host [":" port]`） |
-| `crates/http/src/response.rs` | 23 | HTTP/1.0 の `Connection: keep-alive`・205 の `Content-Length: 0`・本文を送らない応答の判定 |
-| `crates/http/src/connection.rs` | 14 | チャンク数の上限を受け取る `read_request_with_limits`・空白とタブだけを取り除く関数への置き換え |
-| `crates/http/src/chunked.rs` | 13 | チャンク数の上限の設定・チャンク拡張の制御文字の拒否 |
-| `crates/core/src/server.rs` | 11 | `Server::max_chunk_count`・`ServerLimits` の欄・要求の版を直列化へ渡す引数 |
-| `crates/http/src/request.rs` | 7 | `Host` の重複の拒否 |
-| `crates/http/src/form.rs`・`lib.rs` | 2 | 空白とタブだけを取り除く関数への置き換え・モジュールの登録 |
-
-- 要求の解析と応答のフレーミングは全プラグインが共有するコアの責務で、プラグインへは置けない
-- 可読性を落とさない範囲で縮めた（`host.rs` の文字の表を記号の列から作り、12 行減らした）
-- 6,900 行は 6,629 行に約 300 行（約 4%）の余裕を足した値。上の節と同じ決め方にした
-
-### 上限の見直し（PR #1481、6,900 → 7,200 行）
-
-本文の読み取り期限（イシュー #1416）は、接続ループをヘッドと本文の 2 段階に分け、製品コードを約 100 行足して
-6,946 行にした。内訳は `crates/core/src/server.rs` の接続ループ・設定の欄・408 の送信（約 90 行）、
-`crates/http/src/connection.rs` のヘッドと本文を別に読む関数（約 20 行）、`body_read.rs`（進みの検出、約 20 行）。
-
-- 期限の判断は接続の受理と切り離せずコアに置く。プラグインへは置けない
-- 7,200 行は 6,946 行に約 250 行（約 3.6%）の余裕を足した値。上の節と同じ決め方にした
-
-### 上限の見直し（PR #1494、7,200 → 7,400 行）
-
-未読の入力が残る接続を閉じるとき応答を最後まで届ける（イシュー #1421）ため、製品コードが 7,256 行になった。
-内訳は `crates/core/src/linger.rs` の探り読みと読み捨て（約 60 行）、`crates/core/src/server.rs` の
-閉じ処理の補助関数と 3 か所の呼び出し（約 40 行）。呼び出しは補助関数 1 つに集め、重複は抑えた。
-
-- 未読の判定と段階的な切断は接続の閉じ方そのもので、コアに置く。プラグインへは置けない
-- 7,400 行は 7,256 行に約 140 行（約 2%）の余裕を足した値
-
-### 上限の見直し（イシュー #1427、7,400 → 7,600 行）
-
-`Router` にストリーミングのルートを登録できるようにした（`RouterStreamingExt`・`route_streaming`・
-`try_route_streaming`・`route_param_streaming`）。PR #1494 を取り込んだ後の製品コードは 7,551 行
-（core 4,416・http 2,344・routes 791。`scripts/accept/core-deps-unsafe-audit.sh` の基準 D で測った値）。
-#1494 を取り込む前は 7,446 行（core 4,312・http 2,344・routes 790）だった。
-差分（merge-base からの `git diff --numstat`。ファイル内の単体テストを含む）は `crates/routes/src/lib.rs`
-（ルート表の種類の区別・`dispatch_streaming`・解決 1 回の `dispatch_with_streaming`・`try_route_streaming_erased`・
-上書き時のフラグの数え直し、追加 501 行・削除 56 行）、`crates/core/src/server.rs`（`RouterStreamingExt` と
-`Handler for Router` の委譲・`Handler::respond`、追加 293 行・削除 7 行）、`crates/core/src/diagnostics.rs`
-（`DiagnosticEvent::StreamingPayloadMismatch`、追加 33 行・削除 4 行）、`crates/core/src/lib.rs`（再エクスポート、追加 2 行・削除 2 行）。
-
-- ルートの解決（優先順位・405 の `Allow`・`HEAD`・`merge`）は通常のルートと同じ規則で働く必要があり、
-  `Router` の中にしか置けない。拡張 trait はコアの `Handler` と型を共有するため、プラグインへは置けない
-- feature では外さない。`Router` を使わない利用者はコードを引かず、ストリーミングを使わない `Router` の
-  照合は 1 要求 1 回のまま（`dispatch` と本体を共有する。受け入れ条件）。`unsafe` は 0 のまま
-- 7,600 行は、最初の実装の 7,313 行に約 290 行（約 4%）の余裕を足して決めた値（PR #1494 より前に
-  決めた。上の節と同じ決め方）。レビュー対応（診断・解決を 1 回にする入口・検査付きの登録）で 7,446 行、
-  PR #1494 の取り込みで 7,551 行になり、余裕は 49 行（約 0.6%）。上限は変えない
+7,600 行（イシュー #1427）。今の値からの余裕は 578 行。上限を決めた根拠と見直しの経緯、重複の整理で減った行数、
+速度のために見送った整理は [`req1-core-loc-record.md`](./req1-core-loc-record.md) にまとめた。
+上限を上げるときは、コアの外（プラグイン）へ置けないかを先に検討し、上の内訳と、記録の理由を書き足す。
 
 ### 同時に直した検査の誤り
 

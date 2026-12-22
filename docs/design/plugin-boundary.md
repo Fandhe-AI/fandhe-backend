@@ -809,7 +809,7 @@ CORS はステータス・body に触れないヘッダのみの後処理のた�
 `debug_assert!(body.is_empty())` 契約のいずれにも影響しない。
 
 feature 無効時・`Server::cors` 未登録時は他の設定登録型プラグインと同じ
-フォールスルーで無改変を返す薄い関数となり、pay-for-what-you-use を維持
+フォールスルーで応答を変えない薄い関数となり、pay-for-what-you-use を維持
 する（`crate::plugin::finalize_streaming_head` の doc・
 `crates/core/tests/plugin_cors_boundary.rs` /
 `plugin_cors_boundary_disabled.rs` / `plugin_compression_boundary.rs` の

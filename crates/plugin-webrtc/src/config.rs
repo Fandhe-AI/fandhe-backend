@@ -396,7 +396,7 @@ impl WebRtcConfig {
 
     /// 予約枠（`Reserved`）をシグナリング成功済みの接続（`Active`）へ遷移させる。
     ///
-    /// [`crate::handler::complete_signaling`] がシグナリング成功時に呼ぶ。対象の
+    /// `handler` モジュールの `complete_signaling` がシグナリング成功時に呼ぶ。対象の
     /// `slot_id` が既に除去済み（タイムアウト等との競合）の場合はレジストリを変更せず
     /// `false` を返す（このとき `pc` は閉じられる、下記参照）。
     ///

@@ -32,7 +32,7 @@ PR #458（イシュー #451、`finalize_streaming_head` 追加）のレビュー
 に単一情報源化されており（イシュー #451）、プリフライトリクエストには適用しない
 （二重付与防止、5.9.5 節）。
 
-いずれも固定シグネチャ `fn(&Server, &RequestHead, Response) -> Response` の
+いずれも固定の引数 `(&Server, &RequestHead, &mut Response)` で応答をその場で書き換える
 `pub(crate)` 関数で、`crates/core` 内部の呼び出し箇所（`handle_connection_with_permit` /
 `write_streaming_response`）からのみ呼ばれる。
 

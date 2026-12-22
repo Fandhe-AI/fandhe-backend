@@ -73,7 +73,7 @@ A・C と B の geiger は CI では流れないため、手元で全基準を�
 - **基準 D**: 除くのは `#[cfg(test)]`・`#[cfg(all(test, …))]`・`#[cfg(fuzzing)]`・`#[cfg(any(test, fuzzing))]` の付いた
   項目と、それらが付いた `mod 名前;` のファイル。ほかの形は製品コードとして数える（多く数える側に倒す）
 - **基準 D の上限**: 超えたら、まず行数を減らすかコアの外へ置けないかを検討する。上げるときは
-  `docs/acceptance/req1-deps-unsafe-audit.md` の理由と内訳も書き足す
+  `docs/acceptance/req1-deps-unsafe-audit.md` の内訳と `docs/acceptance/req1-core-loc-record.md` の理由も書き足す
 - **基準 E**: 対象は `run`・`run_until`・`run_loop_with`・`handle_connection`・`handle_connection_with_peer_addr`・
   `handle_connection_with_permit` と、そこから切り出した `before_timer`・`read_next_request`・
   `Rejection` の `without_write_cap`・`for_error`・`body_timeout`、`write_streaming_response` の本体と直前の属性。

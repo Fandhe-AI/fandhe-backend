@@ -62,7 +62,7 @@ pub(crate) const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
 /// ファイル名（またはパス）の拡張子から `Content-Type` を推定する。
 ///
 /// 拡張子の大文字小文字は無視する（`.PNG` も `image/png` に一致）。
-/// `overrides`（[`StaticFilesConfigBuilder::mime`]、イシュー #423）を内蔵
+/// `overrides`（[`crate::StaticFilesConfigBuilder::mime`]、イシュー #423）を内蔵
 /// [`TABLE`] より優先して線形探索し、一致すればその値を返す（利用者による
 /// 内蔵エントリの上書きを許容する）。`overrides` はキーが正規化済み（先頭
 /// `.` 剥離・小文字化済み）である前提（呼び出し元の `build()` が保証する）。

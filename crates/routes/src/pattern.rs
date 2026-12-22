@@ -312,7 +312,7 @@ pub(crate) fn matches(segments: &[Segment], path: &str) -> bool {
     }
 }
 
-/// [`matches`] が `true` を返した `segments` / `path` の組からパラメータを束縛する。
+/// [`matches()`] が `true` を返した `segments` / `path` の組からパラメータを束縛する。
 ///
 /// 確保は束縛を保持する `Vec`（容量はパラメータ数）の 1 回のみ。名前は `segments`、
 /// 値は `path` から借用する。末尾の [`Segment::Wildcard`] の値は、プレフィックスの
@@ -372,7 +372,7 @@ pub(crate) fn segments_equivalent(a: &[Segment], b: &[Segment]) -> bool {
         })
 }
 
-/// パース済み [`Segment`] 列をパターン文字列表現へ復元する（[`RouterMergeError`]
+/// パース済み [`Segment`] 列をパターン文字列表現へ復元する（[`super::RouterMergeError`]
 /// のメッセージ用、[`super::Router::merge`] 参照）。`route_param` が受理する
 /// 元表記（`{name}` / `{*name}`）へ 1 対 1 で戻せる（`parse_pattern` の逆変換）。
 pub(crate) fn render_segments(segments: &[Segment]) -> String {
