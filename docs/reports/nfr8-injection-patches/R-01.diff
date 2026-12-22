@@ -1,13 +1,13 @@
 diff --git a/crates/http/src/request.rs b/crates/http/src/request.rs
-index 6c2862c..b0bb279 100644
+index 84343074..cdcb549d 100644
 --- a/crates/http/src/request.rs
 +++ b/crates/http/src/request.rs
-@@ -216,7 +216,7 @@ pub fn parse_request_head(buf: &[u8]) -> Result<ParseOutcome, ParseError> {
- 
-     let mut headers: Vec<(String, String)> = Vec::new();
-     for line in lines {
+@@ -538,7 +538,7 @@ fn parse_head_impl(buf: &[u8], use_bulk_utf8: bool) -> Result<ParseOutcome, Pars
+     let mut headers: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(capacity);
+     let mut host_seen = false;
+     for line_range in lines {
 -        if headers.len() >= MAX_HEADER_COUNT {
 +        if headers.len() > MAX_HEADER_COUNT {
              return Err(ParseError::TooManyHeaders);
          }
-         headers.push(parse_header_line(line)?);
+         let line = &header_section[line_range.clone()];

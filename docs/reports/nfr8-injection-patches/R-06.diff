@@ -1,17 +1,21 @@
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index 7d2244b..b264e94 100644
+index 7d5c1ed4..f498c3de 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
-@@ -854,9 +854,9 @@ pub(crate) async fn handle_connection_with_permit<S>(
- /// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] を返す。
- /// 全件 `Allow` の場合は `None`。
- fn first_rejection(gates: &[Box<dyn RequestGate>], head: &RequestHead) -> Option<GateOutcome> {
--    gates.iter().find_map(|gate| match gate.check(head) {
--        GateOutcome::Allow => None,
--        reject @ GateOutcome::Reject { .. } => Some(reject),
+@@ -3632,12 +3632,10 @@ fn first_rejection(
+     ctx: &GateContext,
+     extensions: &mut RequestExtensions,
+ ) -> Option<GateOutcome> {
+-    gates
+-        .iter()
+-        .find_map(|gate| match gate.check(head, ctx, extensions) {
+-            GateOutcome::Allow => None,
+-            reject @ GateOutcome::Reject { .. } => Some(reject),
+-        })
 +    gates.iter().find_map(|gate| {
-+        let _ = gate.check(head);
++        let _ = gate.check(head, ctx, extensions);
 +        None
-     })
++    })
  }
  
+ /// 本文のない応答を `Connection: close` で書き、残りの入力を `rejection.drain` に従って読み捨てる。

@@ -1,13 +1,19 @@
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index 7d2244b..921ed34 100644
+index 7d5c1ed4..6c59b1d5 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
-@@ -762,7 +762,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
-         if server
-             .upgrade_handlers
-             .iter()
--            .any(|handler| handler.matches(&request.head))
-+            .any(|handler| { let _ = handler.matches(&request.head); true })
+@@ -2948,10 +2948,10 @@ pub(crate) async fn handle_connection_with_permit<S>(
+         let preflight_exempt = request.head.extensions().contains::<CorsPreflight>();
+ 
+         if !preflight_exempt
+-            && server
+-                .upgrade_handlers
+-                .iter()
+-                .any(|handler| handler.matches(&request.head))
++            && server.upgrade_handlers.iter().any(|handler| {
++                let _ = handler.matches(&request.head);
++                true
++            })
          {
-             // 長時間接続へ委譲する前に、パイプライン済みの可能性がある残余
-             // バイト列（次リクエストの先頭・WebSocket の先行フレーム等）を
+             // graceful shutdown 後に Upgrade を許すと、その permit は
+             // `crate::plugin::try_handle_upgrade` 内で JoinSet 外の

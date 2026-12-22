@@ -1,15 +1,15 @@
 diff --git a/crates/http/src/chunked.rs b/crates/http/src/chunked.rs
-index 294e8a0..6703a93 100644
+index fa956fe2..0abc3d7e 100644
 --- a/crates/http/src/chunked.rs
 +++ b/crates/http/src/chunked.rs
-@@ -188,9 +188,7 @@ impl ChunkedDecoder {
-                                 .total_decoded
-                                 .checked_add(size)
-                                 .ok_or(ChunkedError::BodyTooLarge)?;
--                            if new_total > MAX_BODY_BYTES {
--                                return Err(ChunkedError::BodyTooLarge);
--                            }
-+                            let _ = new_total;
-                             self.state = State::ChunkData { remaining: size };
-                         }
-                     }
+@@ -313,9 +313,7 @@ impl ChunkedDecoder {
+                 // chunk-size 行を読む時点の `total_decoded` は、ここで検査を通ったチャンク長の
+                 // 和に等しく、常に `max_body_bytes` 以下になる。この前提が崩れても上限を素通りさせず
+                 // 拒否するため、残りは 0 で止まる引き算で求める（fail-closed）。
+-                if size > self.max_body_bytes.saturating_sub(self.total_decoded) {
+-                    return Err(ChunkedError::BodyTooLarge);
+-                }
++                let _ = self.max_body_bytes.saturating_sub(self.total_decoded);
+                 Ok(State::ChunkData { remaining: size })
+             }
+             State::ChunkDataCrlf if self.line_buf.is_empty() => Ok(State::ChunkSizeLine),

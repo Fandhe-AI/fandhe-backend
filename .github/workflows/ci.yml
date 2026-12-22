@@ -749,9 +749,13 @@ jobs:
       # イシュー #238: NFR-8 注入リグレッション検知ハーネスのセルフテスト。本体
       # （regression-injection-verify.sh）は 12 ケース分の cargo フルビルドを伴い重い
       # ため CI には組み込まず（無駄な重量ジョブを常設しない方針、.claude/rules/ci.md）、
-      # スタブゲート注入でロジックのみを検証するセルフテストを常設する。
+      # スタブゲート注入でロジックのみを検証するセルフテストを常設する。パッチが今のコードに
+      # 当たるかだけは、ビルドなしで調べられるため PR ごとに確かめる（--check-apply）。
       - name: run-regression-injection-tests.sh（regression-injection-verify.sh のセルフテスト、#238）
         run: bash scripts/tests/run-regression-injection-tests.sh
+
+      - name: regression-injection-verify.sh --check-apply（注入パッチが今のコードに当たるかの検査）
+        run: bash scripts/regression-injection-verify.sh --check-apply
 
       # イシュー #1337: 第三者検証ハーネスの引数検証・worktree 判定のセルフテスト（偽の cargo を
       # 使い、ビルドしない）。実際の cargo を使うフル層は時間がかかるため CI の対象外。
