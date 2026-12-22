@@ -18,20 +18,20 @@ crates.io にはまだ公開していません（同 7.15 節・8 節のチェ�
 
 ### Changed
 
-- `fandhe-backend-core`: ストリーミング応答で、チャンクを組み立てるバッファを 1 つの応答の間使い回すようにしました（#1515）。
-  チャンクごとの確保が減ります。代わりに、次のチャンクを待つ間も、ストリーミング中の接続 1 本あたり最大 64 KiB を持ち続けます。
-  送る内容は変わりません。
+- `fandhe-backend-core`: 接続ごとのタスクが使うメモリを減らしました（#1510・#1515）。接続を処理する future は、既定の feature で
+  2,256 バイトから 1,696 バイトに、`websocket` を有効にすると 2,288 バイトから 1,728 バイトになります（release ビルド。x86_64 の Linux と Apple Silicon の macOS で同じ値）。
+- `fandhe-backend-core`: HTTP/1.1 のストリーミング応答で、チャンクを組み立てるバッファを 1 つの応答の間使い回すようにしました（#1515）。
+  チャンクごとの確保が減ります。代わりに、次のチャンクを待つ間も、その応答で送った最大のチャンクと同じくらいの大きさのバッファを
+  持ち続けます。64 KiB を超えたバッファは、送り終えるたびに手放します。送る内容は変わりません。
 - `fandhe-backend-core`: 実験 feature `unstable-per-core` の実装を、Linux 以外でもコンパイルするようにしました（#1514）。
   動くのは Linux だけで、Linux 以外の `Server::bind_per_core` は今までと同じ `Unsupported` のエラーを返します。
-  この feature を有効にした Linux 以外の環境では、次の 2 点が変わります。
-  - `PerCoreServer` が `UnwindSafe` / `RefUnwindSafe` を実装しなくなりました。Linux では 0.8.0 でも実装していません。
-    この feature の API は semver の対象外です。
-  - `websocket` も有効にしていると、接続ごとに使うメモリが 48 バイト増えます。
+  この feature を有効にした Linux 以外の環境では、`PerCoreServer` が `UnwindSafe` / `RefUnwindSafe` を実装しなくなりました。
+  Linux では 0.8.0 でも実装していません。この feature の API は semver の対象外です。
 
 ### Fixed
 
-- `fandhe-backend-core`: 実験 feature `unstable-per-core` の起動中に、準備の完了を報告する前のワーカが panic すると、
-  起動の呼び出しが戻らなくなることがありました。`Err` を返すようにしました（#1511）。
+- `fandhe-backend-core`: 実験 feature `unstable-per-core` でワーカが 2 本以上のとき、準備の完了を報告する前のワーカが panic すると、
+  `PerCoreServer::run` / `run_until` が戻らなくなることがありました。`Err` を返すようにしました（#1511）。
 
 ### Internal
 
