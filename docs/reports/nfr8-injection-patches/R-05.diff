@@ -1,17 +1,13 @@
 diff --git a/crates/routes/src/pattern.rs b/crates/routes/src/pattern.rs
-index cafcd827..a8cf6dc9 100644
+index cafcd827..bf369e8f 100644
 --- a/crates/routes/src/pattern.rs
 +++ b/crates/routes/src/pattern.rs
-@@ -245,11 +245,7 @@ pub(crate) fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, RoutePatternE
- /// - `.` / `..` と一致しないこと（パス走査対策）
- /// - `?` / `#` を含まないこと（クエリ・フラグメントの過剰キャプチャ防止）
- fn is_safe_segment_value(value: &str) -> bool {
--    !value.is_empty()
--        && value != "."
--        && value != ".."
--        && !value.contains('?')
--        && !value.contains('#')
-+    !value.is_empty() && !value.contains('?') && !value.contains('#')
- }
- 
- /// `path`（`RequestHead::path()` または登録時のパターン）を `/` 区切りで走査するイテレータを返す。
+@@ -296,7 +296,7 @@ pub(crate) fn matches(segments: &[Segment], path: &str) -> bool {
+                 }
+             }
+             Segment::Param(_) => {
+-                if !is_safe_segment_value(value) {
++                if !matches!(value, "." | "..") && !is_safe_segment_value(value) {
+                     return false;
+                 }
+             }

@@ -58,20 +58,28 @@
 | R-02 | `crates/http/src/chunked.rs` の `ChunkedDecoder::next_state` | チャンク長と残りの上限の比較を外し、常に次へ進める | 合計との比較が、残りとの比較に変わった |
 | R-03 | `crates/http/src/body.rs` の `body_length_with_limit` | `Content-Length` があっても拒否しない | 判定が `body_length` から移った。`if false && ...` は clippy が先に止めるため、結果を捨てる形にした |
 | R-04 | `crates/http/src/connection.rs` の `should_keep_alive` | HTTP/1.1 の `!has("close")` を `has("close")` にする | 補助のクロージャの形だけが変わった |
-| R-05 | `crates/routes/src/pattern.rs` の `is_safe_segment_value` | `.` と `..` を拒否する条件を外す | 判定が共通の関数へ移り、末尾のワイルドカードの値にも及ぶ |
+| R-05 | `crates/routes/src/pattern.rs` の `matches`（`Segment::Param` の腕） | `{name}` の値が `.` と `..` のときは拒否しない | 判定が共通の関数へ移ったため、`{name}` の側の呼び出しだけを変える。`{*name}` の判定は変えない |
 | R-06 | `crates/core/src/server.rs` の `first_rejection` | ゲートの結果を捨て、常に `None` を返す | 引数が増えただけ |
 | R-07 | `crates/core/src/server.rs` の `handle_connection_with_permit` | `matches` の結果を捨て、常に `true` にする | プリフライトの免除の条件は残す |
 | R-09 | `crates/plugin-graphql/src/lib.rs` の `try_handle_graphql` | メソッドとパスの条件を `\|\|` から `&&` にする | アクセサの形だけが変わった |
 | R-10 | `crates/plugin-jwt/src/verify.rs` の `verify_inner` | 期限の比較を `exp == 0` にする | JWT の検証が `plugin-hub-wiring` から `plugin-jwt` へ移った。検知は `plugin-jwt` の試験で確かめる |
 
-期待検知チャネルのうち 2 本は、名前を挙げた試験の一部が検知しない（検知するのは別の試験）。
+上の表の「期待検知チャネル」には、今は検知しないものがある。実際に検知した試験は
+`docs/reports/nfr8-injection-detection-verification.md` の「再計測（2026-12-22、#1532）」にある。
 
 - R-01: `too_many_headers` は `Host` の分だけ本数が増えて 102 本を送るため、境界の 101 本を通す
   書き換えでは失敗しない。`bulk_utf8_error_priority_with_header_count_limit` などが検知する
+- R-03・R-10: clippy では検知しない。clippy が通る形に直したため（R-10 の `now_unix` は `nbf` の判定でも
+  使う）、検知するのは試験だけである
+- R-07: `websocket_upgrade_disabled.rs` と `plugin_boundary*.rs` は、どの feature の構成でも失敗しない。
+  `non_matching_upgrade_handler_falls_through_to_handler` などが検知する
+- R-10: `expired_token_is_401` は `plugin-hub-wiring` の試験なので、`plugin-jwt` の計測では流れない。
+  `plugin-jwt` の `rejects_type_and_claims` などが検知する
 - R-09: `falls_through_on_unrelated_path` は `GET /health` を送るため、メソッドとパスの両方が
   違い、`&&` でも素通りする。検知するのは `falls_through_on_wrong_method` だけである
 
-パッチを直すときは、対象ファイルの同じ判断を書き換えて `git diff -- <対象ファイル>` の出力で置き換え、
+パッチを直すときは、先に自分の変更をコミットする（未コミットの変更がパッチに混ざったり、対象ファイルを
+戻すときに消えたりしないように）。次に、対象ファイルの同じ判断を書き換えて `git diff -- <対象ファイル>` の出力で置き換え、
 対象ファイルを元に戻す。1 本のパッチで変えるのは 1 ファイルだけとし、コンパイルと clippy が通る形に
 する（試験が検知したことを確かめるため）。今のコードに当たるかは
 `bash scripts/regression-injection-verify.sh --check-apply` で調べられ、CI でも PR ごとに調べる。
@@ -85,8 +93,9 @@
 — 12 ケースは互いに独立したファイルへの単一注入のため、対象クレート内のテストで
 意味論的検知が可能かどうかが本計測の関心事である）:
 
-先に `cargo check --all-targets --all-features` でコンパイルだけを確かめる。ここで失敗した
-ケースは検知に数えず、エラーとしてスクリプト全体を失敗させる。
+先に、2 と 4 で流す試験の実行ファイルを同じ feature の構成で作る（`cargo nextest run --no-run`。
+未導入なら `cargo test --no-run`）。ここで失敗または時間切れになったケースは検知に数えず、エラーとして
+スクリプト全体を失敗させる。
 
 1. `cargo clippy --all-targets --all-features -- -D warnings`
 2. `cargo nextest run --all-features --profile ci`（`cargo-nextest` 未導入環境では

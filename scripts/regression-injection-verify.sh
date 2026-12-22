@@ -11,7 +11,7 @@
 #
 #   検知（DETECTED）: いずれかのゲートが失敗、またはタイムアウトした
 #   検知漏れ（MISSED）: 全ゲートが通過した（既存テストが破壊的変更を捕捉できなかった）
-#   エラー（ERROR）: パッチが当たらない、または当てた後にコンパイルできない（検知に数えない）
+#   エラー（ERROR）: パッチが当たらない、または当てた後に試験をビルドできない（検知に数えない）
 #
 # 出力の最終行は `scripts/accept/ai-autonomy-accept.sh` の台帳フォーマットと同型の
 # `metric=injection_detection_rate pass=<検知数> fail=<検知漏れ数> pending=0
@@ -27,7 +27,8 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-PATCHES_DIR="${REPO_ROOT}/docs/reports/nfr8-injection-patches"
+DEFAULT_PATCHES_DIR="${REPO_ROOT}/docs/reports/nfr8-injection-patches"
+PATCHES_DIR="${DEFAULT_PATCHES_DIR}"
 BASE_REV="HEAD"
 BASE_REV_SET=0
 CHECK_APPLY=0
@@ -49,7 +50,8 @@ usage() {
         regression-injection-verify.sh --check-apply [--patches-dir <dir>]
 
   --check-apply        パッチが今の作業ツリーに当たるかだけを調べる（ビルドしない）。
-                        1 本でも当たらない、または 0 本なら非 0 で終わる
+                        1 本でも当たらない、または 0 本なら非 0 で終わる。既定の置き場では
+                        R-01〜R-12 がそろっていることも確かめる
   --patches-dir <dir>  R-*.diff の格納先（既定: docs/reports/nfr8-injection-patches）
   --base-rev <rev>     計測の起点コミット（既定: HEAD）
   --gate-cmd <cmd>     検知ゲートの差し替え（セルフテスト用の注入口）。指定時は
@@ -104,6 +106,8 @@ if [ ! -d "${PATCHES_DIR}" ]; then
     echo "[ERROR] パッチディレクトリが見つかりません: ${PATCHES_DIR}" >&2
     exit 2
 fi
+# パッチは `git -C` で別の場所から読むため、相対パスは絶対パスに直す。
+PATCHES_DIR="$(cd "${PATCHES_DIR}" >/dev/null && pwd)" || exit 2
 
 if [ "${CHECK_APPLY}" -eq 1 ]; then
     if [ "${BASE_REV_SET}" -eq 1 ]; then
@@ -124,13 +128,23 @@ if [ "${CHECK_APPLY}" -eq 1 ]; then
         echo "[ERROR] 注入ケース（R-*.diff）が見つかりません: ${PATCHES_DIR}" >&2
         exit 2
     fi
+    missing=0
+    if [ "${PATCHES_DIR}" = "${DEFAULT_PATCHES_DIR}" ]; then
+        for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+            if [ ! -e "${PATCHES_DIR}/R-${n}.diff" ]; then
+                echo "[ERROR] R-${n}: パッチがありません（定義の文書のケースとそろえてください）" >&2
+                missing=$((missing + 1))
+            fi
+        done
+    fi
     if [ "${failed}" -gt 0 ]; then
         cat >&2 <<'EOF'
-[FAIL] 直し方: docs/reports/nfr8-injection-case-definitions.md で壊す判断を確かめ、今のコードの同じ判断を書き換えて
+[FAIL] 直し方: 先に自分の変更をコミットする（混ざったり消えたりしないように）。次に
+       docs/reports/nfr8-injection-case-definitions.md で壊す判断を確かめ、今のコードの同じ判断を書き換えて
        `git diff -- <対象ファイル>` の出力でパッチを置き換え、対象ファイルを戻す。判断が移った・無くなったときは定義も更新する。
 EOF
-        exit 1
     fi
+    [ "$((failed + missing))" -eq 0 ] || exit 1
     echo "[PASS] 注入パッチ ${checked} 本は、すべて今のコードに当たります"
     exit 0
 fi
@@ -192,13 +206,28 @@ run_default_gates() {
         cd "${wt_dir}/${crate_dir}" || exit 1
         export CARGO_TARGET_DIR="${TARGET_DIR}"
 
-        # コンパイルの失敗を検知に数えないよう、先にビルドだけを確かめる。
-        timeout "${TIMEOUT_SECONDS}" cargo check --all-targets --all-features >>"${log_file}" 2>&1
-        rc=$?
-        if [ "${rc}" -ne 0 ]; then
-            echo "GATE=build" >>"${log_file}"
-            exit "${rc}"
+        # cargo-nextest はテスト単位タイムアウト（.config/nextest.toml profile:ci）
+        # を持ち、ハング型のバグ（PoC-9 BUG-3 の教訓）も検知として扱えるようにする。
+        if command -v cargo-nextest >/dev/null 2>&1; then
+            test_cmd=(cargo nextest run --profile ci)
+            test_gate="nextest"
+        else
+            test_cmd=(cargo test)
+            test_gate="test"
         fi
+
+        # コンパイル・リンクの失敗を検知に数えないよう、後段で流す試験の実行ファイルを、
+        # 同じ feature の構成ですべて先に作る。
+        build_configs=(--all-features)
+        [ "${crate_dir}" = "crates/core" ] && build_configs+=(--no-default-features)
+        for features in "${build_configs[@]}"; do
+            timeout "${TIMEOUT_SECONDS}" "${test_cmd[@]}" --no-run "${features}" >>"${log_file}" 2>&1
+            rc=$?
+            if [ "${rc}" -ne 0 ]; then
+                echo "GATE=build" >>"${log_file}"
+                exit "${rc}"
+            fi
+        done
 
         # 呼び出し元（メインループ）は `gate_rc -eq 124` でハングタイムアウトを
         # 「timeout」チャンネルとして識別する。ここで一律 `exit 1` に潰すと
@@ -210,22 +239,11 @@ run_default_gates() {
             echo "GATE=clippy" >>"${log_file}"
             exit "${rc}"
         fi
-        # cargo-nextest はテスト単位タイムアウト（.config/nextest.toml profile:ci）
-        # を持ち、ハング型のバグ（PoC-9 BUG-3 の教訓）も検知として扱えるようにする。
-        if command -v cargo-nextest >/dev/null 2>&1; then
-            timeout "${TIMEOUT_SECONDS}" cargo nextest run --all-features --profile ci >>"${log_file}" 2>&1
-            rc=$?
-            if [ "${rc}" -ne 0 ]; then
-                echo "GATE=nextest" >>"${log_file}"
-                exit "${rc}"
-            fi
-        else
-            timeout "${TIMEOUT_SECONDS}" cargo test --all-features >>"${log_file}" 2>&1
-            rc=$?
-            if [ "${rc}" -ne 0 ]; then
-                echo "GATE=test" >>"${log_file}"
-                exit "${rc}"
-            fi
+        timeout "${TIMEOUT_SECONDS}" "${test_cmd[@]}" --all-features >>"${log_file}" 2>&1
+        rc=$?
+        if [ "${rc}" -ne 0 ]; then
+            echo "GATE=${test_gate}" >>"${log_file}"
+            exit "${rc}"
         fi
         timeout "${TIMEOUT_SECONDS}" cargo test --doc --all-features >>"${log_file}" 2>&1
         rc=$?
@@ -236,17 +254,10 @@ run_default_gates() {
         # core だけ feature 無効構成のテストも流す（CI の core-no-default-features-test.sh 相当）。
         # clippy は足さない: テストによる検知率の解釈を保つため。
         if [ "${crate_dir}" = "crates/core" ]; then
-            if command -v cargo-nextest >/dev/null 2>&1; then
-                timeout "${TIMEOUT_SECONDS}" cargo nextest run --no-default-features --profile ci >>"${log_file}" 2>&1
-                rc=$?
-                gate=nextest-no-default-features
-            else
-                timeout "${TIMEOUT_SECONDS}" cargo test --no-default-features >>"${log_file}" 2>&1
-                rc=$?
-                gate=test-no-default-features
-            fi
+            timeout "${TIMEOUT_SECONDS}" "${test_cmd[@]}" --no-default-features >>"${log_file}" 2>&1
+            rc=$?
             if [ "${rc}" -ne 0 ]; then
-                echo "GATE=${gate}" >>"${log_file}"
+                echo "GATE=${test_gate}-no-default-features" >>"${log_file}"
                 exit "${rc}"
             fi
         fi
@@ -301,7 +312,7 @@ for diff_file in "${PATCHES_DIR}"/R-*.diff; do
     fi
 
     if [ "${gate_rc}" -ne 0 ] && grep -q '^GATE=build$' "${log_file}"; then
-        echo "[ERROR] ${case_id}: パッチを当てた後のコンパイルに失敗しました（検知に数えません）" >&2
+        echo "[ERROR] ${case_id}: パッチを当てた後の試験のビルドに失敗したか、時間切れです（検知に数えません）" >&2
         tail -n 40 "${log_file}" >&2
         CASE_RESULT+=("ERROR")
         CASE_CHANNEL+=("build-failed")
@@ -350,7 +361,7 @@ echo "---------------------------------------------------"
 echo "検知率: ${detected}/${total}（${pct}%）・検知漏れ: ${missed}・エラー: ${error_count}"
 echo "metric=injection_detection_rate pass=${detected} fail=${missed} pending=0 total=${total}"
 
-# エラーのケース（パッチが当たらない・コンパイルできない）は実際には未検証で、検知率を歪める
+# エラーのケース（パッチが当たらない・ビルドできない）は実際には未検証で、検知率を歪める
 # ため、1 件でもあれば無条件でフェイルクローズする。
 if [ "${error_count}" -gt 0 ]; then
     echo "[FAIL] エラーのケースが ${error_count} 件あります（フェイルクローズ）" >&2
