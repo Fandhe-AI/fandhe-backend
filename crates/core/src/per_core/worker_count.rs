@@ -3,8 +3,6 @@
 //! N は `available_parallelism`（std が cpuset と cgroup v1/v2 の quota の小さい方を返す）で
 //! 決める。cpuset と quota は根拠として別に読むが、報告用で N の決定には使わず、読めなければ
 //! `None` にして起動は続ける。読むのは固定パスだけで、サイズに上限を付ける。
-// 非 Linux では読み取り側が使われず、パーサは単体テストからだけ使われる。
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::fmt;
 use std::io;
@@ -90,13 +88,12 @@ pub(super) fn resolve(requested: Option<NonZeroUsize>) -> io::Result<WorkerCount
             }
         }
     };
-    let (cpus_allowed, cgroup_cpu_quota) = read_basis();
     Ok(WorkerCount {
         workers,
         source,
         available_parallelism,
-        cpus_allowed,
-        cgroup_cpu_quota,
+        cpus_allowed: linux::cpus_allowed(),
+        cgroup_cpu_quota: linux::cgroup_cpu_quota(),
     })
 }
 
@@ -143,17 +140,7 @@ pub(super) fn parse_cpu_max(s: &str) -> Option<(u64, u64)> {
     Some((quota, period))
 }
 
-#[cfg(target_os = "linux")]
-fn read_basis() -> (Option<usize>, Option<(u64, u64)>) {
-    (linux::cpus_allowed(), linux::cgroup_cpu_quota())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_basis() -> (Option<usize>, Option<(u64, u64)>) {
-    (None, None)
-}
-
-#[cfg(target_os = "linux")]
+/// Linux の `/proc` と cgroup の読み取り。パスが無い OS では読めずに `None` になる。
 mod linux {
     use std::io::Read;
     use std::path::{Component, Path, PathBuf};

@@ -6,8 +6,6 @@
 //!
 //! 運ぶのはワーカ ID・件数・時間だけで、peer・パス等は含めない。
 
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -346,11 +344,13 @@ mod tests {
         board.cell(1).connections.store(4, Ordering::Relaxed);
         // 未開始のワーカは heartbeat 由来の遅延を持たない。
         assert_eq!(handle.snapshot().workers()[0].poll_lag, Duration::ZERO);
-        board.beat(0, Duration::from_millis(30));
+        // 試験のスレッドが止まって増える heartbeat の遅れより、十分に大きい値を使う。
+        let lag = Duration::from_secs(30);
+        board.beat(0, lag);
         board.set_busy_ratio(0, 0.25);
         let s = handle.snapshot();
         assert_eq!(s.workers()[0].busy_ratio, Some(0.25));
-        assert_eq!(s.workers()[0].max_poll_lag, Duration::from_millis(30));
+        assert_eq!(s.workers()[0].max_poll_lag, lag);
         assert_eq!(s.workers()[1].connections, 4);
         assert_eq!(s.workers()[1].busy_ratio, None);
         board.clear_beat(0);

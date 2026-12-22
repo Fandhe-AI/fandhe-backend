@@ -599,11 +599,22 @@ mod tests {
     use fandhe_backend_http::response::Response;
     use fandhe_backend_routes::HandlerFuture;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::Semaphore;
 
     use super::*;
     #[cfg(feature = "websocket")]
     use crate::plugin::UpgradeCancel;
     use crate::server::{Handler, Server};
+
+    /// 起こるはずの事象を待つ上限。届いたら失敗とみなす。
+    const GUARD: Duration = Duration::from_secs(10);
+
+    async fn bounded<F: Future>(what: &str, fut: F) -> F::Output {
+        match tokio::time::timeout(GUARD, fut).await {
+            Ok(out) => out,
+            Err(_) => panic!("{what}が {GUARD:?} 以内に終わらない"),
+        }
+    }
 
     fn no_diagnostics() -> Arc<dyn Diagnostics> {
         Arc::new(|_event: &DiagnosticEvent<'_>| {})
@@ -709,7 +720,8 @@ mod tests {
             let pending = std::future::poll_fn(|cx| Poll::Ready(w.poll_failure(cx).is_pending()));
             assert!(pending.await, "停止前は Pending");
             w.senders()[0].send(Cmd::InjectPanic).await.unwrap();
-            let failure = std::future::poll_fn(|cx| w.poll_failure(cx)).await;
+            let failure = std::future::poll_fn(|cx| w.poll_failure(cx));
+            let failure = bounded("停止の検知", failure).await;
             assert_eq!(failure, WorkerFailure { worker: 0 });
             // 報告は 1 度だけ。記録は残る。
             let again = std::future::poll_fn(|cx| Poll::Ready(w.poll_failure(cx).is_pending()));
@@ -737,13 +749,19 @@ mod tests {
         let count = Arc::new(Mutex::new(Vec::<(usize, Duration)>::new()));
         let sink = Arc::clone(&count);
         let board = StatsBoard::new(1);
-        let mut w = bare_workers(1, Arc::clone(&board), Duration::from_millis(20));
+        // 記録から判定までの間に試験のスレッドが少し止まっても、超過とみなされない長さにする。
+        let threshold = Duration::from_millis(500);
+        let mut w = bare_workers(1, Arc::clone(&board), threshold);
         w.diagnostics = Arc::new(move |event: &DiagnosticEvent<'_>| {
             if let DiagnosticEvent::PerCoreWorkerLoopLag { worker, lag, .. } = event {
                 sink.lock().unwrap().push((*worker, *lag));
             }
         });
-        let stall = || std::thread::sleep(SAMPLE_INTERVAL + Duration::from_millis(120));
+        let stall = || {
+            while board.beat_overdue(0).unwrap() < threshold {
+                std::thread::sleep(SAMPLE_INTERVAL);
+            }
+        };
         board.beat(0, Duration::ZERO);
         w.check_loop_lag();
         assert!(count.lock().unwrap().is_empty(), "遅延が無いのに通知した");
@@ -757,17 +775,42 @@ mod tests {
         w.check_loop_lag();
         let seen = count.lock().unwrap().clone();
         assert_eq!(seen.len(), 2, "回復後に再び通知できる");
-        assert!(
-            seen.iter()
-                .all(|(id, lag)| *id == 0 && *lag >= Duration::from_millis(20))
-        );
+        assert!(seen.iter().all(|(id, lag)| *id == 0 && *lag >= threshold));
     }
 
-    struct SlowHandler;
-    impl Handler for SlowHandler {
+    /// 門が開くまで応答しないハンドラ。経過時間に頼らずに、要求を処理中のまま保つ。
+    #[derive(Clone)]
+    struct GatedHandler {
+        /// ハンドラに届いた要求の数だけ permit が増える。
+        entered: Arc<Semaphore>,
+        /// `close` で開く。
+        gate: Arc<Semaphore>,
+    }
+
+    impl GatedHandler {
+        fn new() -> Self {
+            Self {
+                entered: Arc::new(Semaphore::new(0)),
+                gate: Arc::new(Semaphore::new(0)),
+            }
+        }
+
+        async fn wait_entered(&self, n: u32) {
+            let entered = bounded("要求の到着", self.entered.acquire_many(n)).await;
+            entered.unwrap().forget();
+        }
+
+        fn open(&self) {
+            self.gate.close();
+        }
+    }
+
+    impl Handler for GatedHandler {
         fn handle(&self, _head: &RequestHead, _body: &[u8]) -> HandlerFuture {
-            Box::pin(async {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+            self.entered.add_permits(1);
+            let gate = Arc::clone(&self.gate);
+            Box::pin(async move {
+                assert!(gate.acquire().await.is_err(), "門は閉じる以外で開かない");
                 Response::new(200, b"ok".to_vec()).with_content_type("text/plain")
             })
         }
@@ -791,7 +834,8 @@ mod tests {
         rt.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let server = Arc::new(Server::new().handler(SlowHandler));
+            let handler = GatedHandler::new();
+            let server = Arc::new(Server::new().handler(handler.clone()));
             let limit = Arc::new(tokio::sync::Semaphore::new(2));
             let dispatch = async |w: &mut MultiWorker| {
                 let (stream, peer_addr) = listener.accept().await.unwrap();
@@ -809,16 +853,17 @@ mod tests {
             let mut old = w.detach_generation();
             let new_client = tokio::spawn(one_request(addr));
             dispatch(&mut w).await;
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            handler.wait_entered(2).await;
 
             MultiWorker::force_close_generation(&mut old).await;
-            MultiWorker::drain_generation(&mut old).await;
+            bounded("旧世代の終了待ち", MultiWorker::drain_generation(&mut old)).await;
             assert_eq!(limit.available_permits(), 1, "旧世代の permit だけが戻る");
             assert!(!new_client.is_finished(), "新世代の完了を待っている");
             assert!(
                 old_client.await.unwrap().is_empty(),
                 "旧世代は応答前に閉じる"
             );
+            handler.open();
             assert!(new_client.await.unwrap().starts_with(b"HTTP/1.1 200"));
             w.stop().await;
         });
@@ -831,9 +876,10 @@ mod tests {
         rt.block_on(async {
             let stopped = Arc::new(Mutex::new(Vec::<usize>::new()));
             let sink = Arc::clone(&stopped);
+            let handler = GatedHandler::new();
             let bound = Server::new()
-                .handler(SlowHandler)
-                .shutdown_grace_period(Duration::from_secs(3))
+                .handler(handler.clone())
+                .shutdown_grace_period(GUARD)
                 .diagnostics(move |event: &DiagnosticEvent<'_>| {
                     if let DiagnosticEvent::PerCoreWorkerStopped { worker } = event {
                         sink.lock().unwrap().push(*worker);
@@ -860,8 +906,16 @@ mod tests {
                 tokio::spawn(one_request(addr)),
                 tokio::spawn(one_request(addr)),
             );
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            handler.wait_entered(2).await;
             killer.send(Cmd::InjectPanic).await.unwrap();
+            // 停止の手順に入ってから応答させる。
+            bounded("ワーカ停止の通知", async {
+                while stopped.lock().unwrap().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            handler.open();
 
             let (r0, r1) = (c0.await.unwrap(), c1.await.unwrap());
             let ok = |r: &[u8]| r.starts_with(b"HTTP/1.1 200");
@@ -878,14 +932,11 @@ mod tests {
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");
             assert!(err.to_string().contains("ワーカ 0"), "{err}");
-            assert!(started.elapsed() < Duration::from_secs(3), "grace 内に戻る");
+            assert!(started.elapsed() < GUARD, "grace 内に戻る");
             assert_eq!(*stopped.lock().unwrap(), vec![0], "通知はちょうど 1 回");
-            // listener は閉じられ、以後の接続は応答されない。
-            let late = tokio::time::timeout(Duration::from_secs(2), async {
-                tokio::net::TcpStream::connect(addr).await.is_err()
-            })
-            .await;
-            assert_eq!(late, Ok(true));
+            // listener は閉じられ、以後の接続は拒否される（Windows では失敗が返るまで約 2 秒かかる）。
+            let late = bounded("接続の拒否", tokio::net::TcpStream::connect(addr)).await;
+            assert!(late.is_err());
         });
     }
 

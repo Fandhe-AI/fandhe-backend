@@ -29,7 +29,6 @@
 use std::io;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-#[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,7 +144,6 @@ impl PerCoreConfig {
     }
 
     /// 検証して `(WorkerCount, blocking 上限, 遅延の閾値)` を返す。
-    #[cfg(target_os = "linux")]
     fn resolve(&self) -> io::Result<(WorkerCount, usize, Duration)> {
         let threshold = self
             .loop_lag_threshold
@@ -192,12 +190,18 @@ impl Server {
     /// server.run()
     /// # }
     /// ```
-    #[cfg(target_os = "linux")]
     pub fn bind_per_core(
         self,
         addr: impl ToSocketAddrs,
         config: PerCoreConfig,
     ) -> io::Result<PerCoreServer> {
+        // ほかの検証より先に断る（実行の前提は Linux だけで確かめている）。
+        if !cfg!(target_os = "linux") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unstable-per-core は Linux でのみ使えます",
+            ));
+        }
         reject_inside_runtime()?;
         #[cfg(feature = "webrtc")]
         if self.webrtc_config().is_some() {
@@ -223,36 +227,9 @@ impl Server {
             loop_lag_threshold,
         })
     }
-
-    /// 非 Linux では常に `Unsupported` で失敗する（既定経路へフォールバックしない）。
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use fandhe_backend_core::Server;
-    /// use fandhe_backend_core::per_core::PerCoreConfig;
-    ///
-    /// # fn main() -> std::io::Result<()> {
-    /// let server = Server::new().bind_per_core("127.0.0.1:3000", PerCoreConfig::new())?;
-    /// server.run()
-    /// # }
-    /// ```
-    #[cfg(not(target_os = "linux"))]
-    pub fn bind_per_core(
-        self,
-        addr: impl ToSocketAddrs,
-        config: PerCoreConfig,
-    ) -> io::Result<PerCoreServer> {
-        let _ = (self, addr, config);
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "unstable-per-core は Linux でのみ使えます",
-        ))
-    }
 }
 
 /// tokio ランタイムの内側かを調べ、内側なら `Err`（`block_on` の panic を境界の外へ出さない）。
-#[cfg(target_os = "linux")]
 fn reject_inside_runtime() -> io::Result<()> {
     if tokio::runtime::Handle::try_current().is_ok() {
         return Err(io::Error::other(
@@ -264,10 +241,8 @@ fn reject_inside_runtime() -> io::Result<()> {
 
 /// ランタイムの所有者。非同期コンテキスト内で drop されても panic しないよう、その場合は
 /// 待たずに畳む（実行せず破棄された `PerCoreServer` の後始末）。
-#[cfg(target_os = "linux")]
 struct RuntimeGuard(Option<tokio::runtime::Runtime>);
 
-#[cfg(target_os = "linux")]
 impl Drop for RuntimeGuard {
     fn drop(&mut self) {
         if let Some(rt) = self.0.take() {
@@ -281,7 +256,6 @@ impl Drop for RuntimeGuard {
 }
 
 /// [`Server::bind_per_core`] が返す、bind 済みの N ワーカサーバ。
-#[cfg(target_os = "linux")]
 pub struct PerCoreServer {
     rt: RuntimeGuard,
     bound: crate::server::BoundServer,
@@ -291,7 +265,6 @@ pub struct PerCoreServer {
     stats: Arc<stats::StatsBoard>,
 }
 
-#[cfg(target_os = "linux")]
 impl PerCoreServer {
     /// bind したアドレス。
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -395,14 +368,12 @@ impl PerCoreServer {
 ///
 /// [`PerCoreRebindHandle::rebind`] のアドレスへ、HTTP リクエスト由来の値を渡さないこと。
 /// 運用者が制御する設定値からのみ呼ぶ（意図しないインターフェースへの待受を防ぐ）。
-#[cfg(target_os = "linux")]
 #[derive(Clone)]
 pub struct PerCoreRebindHandle {
     inner: crate::server::RebindHandle,
     runtime: Option<tokio::runtime::Handle>,
 }
 
-#[cfg(target_os = "linux")]
 impl PerCoreRebindHandle {
     /// `addr` へ bind し、全ワーカへ新アドレスでの受理を始めさせる。実際の bind アドレスを返す。
     ///
@@ -450,67 +421,7 @@ impl PerCoreRebindHandle {
     }
 }
 
-/// 非 Linux 用の構築不能なハンドル（`PerCoreServer` が作れないため値は作られない）。
-#[cfg(not(target_os = "linux"))]
-#[derive(Clone)]
-pub struct PerCoreRebindHandle {
-    never: std::convert::Infallible,
-}
-
-#[cfg(not(target_os = "linux"))]
-impl PerCoreRebindHandle {
-    /// 非 Linux では到達不能。
-    pub fn rebind(&self, addr: impl std::net::ToSocketAddrs) -> io::Result<SocketAddr> {
-        let _ = addr;
-        match self.never {}
-    }
-}
-
-/// 非 Linux 用の構築不能な型。`bind_per_core` が `Err` を返すため値は作られない。
-#[cfg(not(target_os = "linux"))]
-pub struct PerCoreServer {
-    never: std::convert::Infallible,
-}
-
-#[cfg(not(target_os = "linux"))]
-impl PerCoreServer {
-    /// bind したアドレス（非 Linux では到達不能）。
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        match self.never {}
-    }
-
-    /// 決定したワーカ数と根拠（非 Linux では到達不能）。
-    #[must_use]
-    pub fn worker_count(&self) -> &WorkerCount {
-        match self.never {}
-    }
-
-    /// 統計ハンドル（非 Linux では到達不能）。
-    #[must_use]
-    pub fn stats_handle(&self) -> PerCoreStatsHandle {
-        match self.never {}
-    }
-
-    /// 非 Linux では到達不能。
-    #[must_use]
-    pub fn rebind_handle(&mut self) -> PerCoreRebindHandle {
-        match self.never {}
-    }
-
-    /// 非 Linux では到達不能。
-    pub fn run(self) -> io::Result<()> {
-        match self.never {}
-    }
-
-    /// 非 Linux では到達不能。
-    pub fn run_until<F>(self, _shutdown: F) -> io::Result<()>
-    where
-        F: std::future::Future<Output = ()>,
-    {
-        match self.never {}
-    }
-}
-
+// `bind_per_core` の成功と Linux の accept キューの数え方に頼るため、Linux だけで動かす。
 #[cfg(all(test, target_os = "linux"))]
 mod backlog_tests {
     use super::*;
