@@ -80,7 +80,7 @@
 │   │                                    # `serialize_into` への薄い委譲として後方互換を
 │   │                                    # 維持。`crates/core` の接続ループ
 │   │                                    # （`handle_connection_with_permit`）が
-│   │                                    # 通常応答・gate 拒否応答の 2 経路で `SendBuffer`
+│   │                                    # 通常応答・gate 拒否応答の直列化とストリーミング応答の枠付けに `SendBuffer`
 │   │                                    # を使う（エラー/503/501 等の直後に接続を
 │   │                                    # 閉じる一発応答経路は対象外のまま）。`Router` の
 │   │                                    # 静的ルート lookup を借用キー化 + FxHash 化した

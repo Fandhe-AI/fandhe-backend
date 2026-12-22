@@ -119,7 +119,7 @@ pub trait Interceptor: Send + Sync {
 
 ストリーミング応答の実データは producer タスクが `crate::streaming::BodyWriter` 経由で
 逐次供給し、chunked framing は `write_streaming_response`（`crates/core/src/server.rs`）が
-`crate::streaming::{encode_chunk, encode_terminator}` で直接組み立てる。`Response::body` を
+`crate::send_buffer::SendBuffer`（`frame_chunk` / `frame_last_chunk`）で直接組み立てる。`Response::body` を
 経由しないため、`map_response` が返した `Response` の **body は反映されず破棄する**
 （`head_response.body = Vec::new()` を直列化前に明示実行）。
 
