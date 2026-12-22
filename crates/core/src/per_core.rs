@@ -453,7 +453,7 @@ mod backlog_tests {
 
     /// rebind と同じく、acceptor のランタイムの `Handle` 越しに bind しても backlog が効くこと。
     #[test]
-    fn bind_on_runtime_applies_backlog() {
+    fn bind_through_runtime_handle_applies_backlog() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

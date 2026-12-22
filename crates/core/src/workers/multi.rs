@@ -826,6 +826,16 @@ mod tests {
         out
     }
 
+    /// 応答が欠けずに届いたこと（ステータス・ヘッダ・ボディ）を確かめる。
+    #[track_caller]
+    fn assert_ok_response(raw: &[u8]) {
+        let text = String::from_utf8_lossy(raw).to_ascii_lowercase();
+        assert!(text.starts_with("http/1.1 200 ok\r\n"), "{text}");
+        assert!(text.contains("\r\ncontent-type: text/plain\r\n"), "{text}");
+        assert!(text.contains("\r\ncontent-length: 2\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\nok"), "{text}");
+    }
+
     /// 旧世代の強制クローズと終了待ちは、新世代の処理中の接続に触れず、その完了も待たない。
     #[test]
     fn generation_commands_leave_the_newer_generation_running() {
@@ -864,7 +874,7 @@ mod tests {
                 "旧世代は応答前に閉じる"
             );
             handler.open();
-            assert!(new_client.await.unwrap().starts_with(b"HTTP/1.1 200"));
+            assert_ok_response(&new_client.await.unwrap());
             w.stop().await;
         });
     }
@@ -924,10 +934,7 @@ mod tests {
                 "生き残り側だけが完走する: {r0:?} / {r1:?}"
             );
             let done = if ok(&r0) { &r0 } else { &r1 };
-            let text = String::from_utf8_lossy(done).to_ascii_lowercase();
-            assert!(text.contains("content-type: text/plain\r\n"), "{text}");
-            assert!(text.contains("content-length: 2\r\n"), "{text}");
-            assert!(text.ends_with("\r\n\r\nok"), "{text}");
+            assert_ok_response(done);
 
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");
