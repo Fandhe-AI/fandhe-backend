@@ -337,6 +337,25 @@ mod tests {
         assert!(text.contains("busy_imbalance=n/a"), "{text}");
     }
 
+    /// heartbeat の超過は、最後の heartbeat からの経過のうち `SAMPLE_INTERVAL` を超えた分になる。
+    #[test]
+    fn beat_overdue_counts_only_time_beyond_the_interval() {
+        let board = StatsBoard::new(1);
+        let before = Instant::now();
+        board.beat(0, Duration::ZERO);
+        let after = Instant::now();
+        for sleep in [Duration::ZERO, SAMPLE_INTERVAL * 2] {
+            std::thread::sleep(sleep);
+            let least = after.elapsed().saturating_sub(SAMPLE_INTERVAL);
+            let overdue = board.beat_overdue(0).unwrap();
+            let most = before.elapsed().saturating_sub(SAMPLE_INTERVAL);
+            assert!(
+                (least..=most).contains(&overdue),
+                "{overdue:?}（{least:?} 以上 {most:?} 以下）"
+            );
+        }
+    }
+
     #[test]
     fn snapshot_reflects_cells_and_beat_lifecycle() {
         let board = StatsBoard::new(2);
@@ -344,13 +363,16 @@ mod tests {
         board.cell(1).connections.store(4, Ordering::Relaxed);
         // 未開始のワーカは heartbeat 由来の遅延を持たない。
         assert_eq!(handle.snapshot().workers()[0].poll_lag, Duration::ZERO);
-        // 試験のスレッドが止まって増える heartbeat の遅れより、十分に大きい値を使う。
-        let lag = Duration::from_secs(30);
+        let lag = Duration::from_millis(30);
+        let before = Instant::now();
         board.beat(0, lag);
         board.set_busy_ratio(0, 0.25);
         let s = handle.snapshot();
+        // 試験のスレッドが止まると heartbeat の超過が加わる。実際の経過から上限を決める。
+        let most = lag.max(before.elapsed().saturating_sub(SAMPLE_INTERVAL));
         assert_eq!(s.workers()[0].busy_ratio, Some(0.25));
-        assert_eq!(s.workers()[0].max_poll_lag, lag);
+        let max = s.workers()[0].max_poll_lag;
+        assert!((lag..=most).contains(&max), "{max:?}（上限 {most:?}）");
         assert_eq!(s.workers()[1].connections, 4);
         assert_eq!(s.workers()[1].busy_ratio, None);
         board.clear_beat(0);

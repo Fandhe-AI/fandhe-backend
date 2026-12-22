@@ -867,6 +867,8 @@ mod tests {
 
             MultiWorker::force_close_generation(&mut old).await;
             bounded("旧世代の終了待ち", MultiWorker::drain_generation(&mut old)).await;
+            // 新世代を遅れて切る不具合も見つけるため、強制クローズの待ちより長く空ける。
+            tokio::time::sleep(WORKER_STOP_WAIT * 2).await;
             assert_eq!(limit.available_permits(), 1, "旧世代の permit だけが戻る");
             assert!(!new_client.is_finished(), "新世代の完了を待っている");
             assert!(
@@ -925,6 +927,8 @@ mod tests {
                 }
             })
             .await;
+            // 猶予より早く生き残りを切る不具合を見つけるため、停止の手順がひと通り進む時間を空ける。
+            tokio::time::sleep(WORKER_STOP_WAIT * 2).await;
             handler.open();
 
             let (r0, r1) = (c0.await.unwrap(), c1.await.unwrap());
@@ -939,7 +943,11 @@ mod tests {
             let result = run.await.unwrap();
             let err = result.expect_err("ワーカ停止は Err");
             assert!(err.to_string().contains("ワーカ 0"), "{err}");
-            assert!(started.elapsed() < GUARD, "grace 内に戻る");
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "猶予を使い切らずに戻る: {elapsed:?}"
+            );
             assert_eq!(*stopped.lock().unwrap(), vec![0], "通知はちょうど 1 回");
             // listener は閉じられ、以後の接続は拒否される（Windows では失敗が返るまで約 2 秒かかる）。
             let late = bounded("接続の拒否", tokio::net::TcpStream::connect(addr)).await;
