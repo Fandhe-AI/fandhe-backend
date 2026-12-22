@@ -98,7 +98,7 @@ async fn static_miss_falls_through_to_param_route() {
 async fn method_not_allowed_aggregates_static_and_param_methods_in_allow_header() {
     // 405 の `Allow` 集約が「静的ルート（対象 path の inner map keys）+
     // パラメータルート（形状一致 method）」の合算・ソート・重複排除であることは
-    // ネスト map 化前後で不変（`registered_methods` の再実装対象）。
+    // ネスト map 化前後で不変。
     let router = Router::new()
         .route("GET", "/multi", |_h, _b| Response::new(200, b"ok".to_vec()))
         .route("POST", "/multi", |_h, _b| {

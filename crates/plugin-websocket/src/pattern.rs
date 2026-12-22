@@ -231,7 +231,7 @@ impl PathPattern {
     /// - パラメータなしパターン（完全一致）: `path == pattern` の単純比較（`handshake::matches` の
     ///   `path == config.path` と同一）。
     /// - パラメータを含むパターン: `path` が `/` で始まらなければ即不一致（origin-form 以外を拒否する
-    ///   fail-closed 方針、`routes::pattern::request_target_segments` と同じ）。以降は `path.split('/')` を
+    ///   fail-closed 方針、`routes::pattern::target_segments` と同じ）。以降は `path.split('/')` を
     ///   パターンのセグメント列と 1 つずつ比較する。攻撃者制御の `path` 全体を `Vec` へ `collect()` せず、
     ///   構築時に上限を課されたパターン側のセグメント数分しか走査しないため、`path` のセグメント数に依存した
     ///   無制限の確保をしない（`.claude/rules/security.md` リソース枯渇対策）。

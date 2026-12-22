@@ -322,7 +322,9 @@ impl ChunkedDecoder {
             State::ChunkDataCrlf => Err(ChunkedError::InvalidLineTerminator),
             State::TrailerLine if self.line_buf.is_empty() => Ok(State::Done),
             State::TrailerLine => Err(ChunkedError::TrailerUnsupported),
-            // 行を読まない状態は変えない（状態を足したときに書き漏らさないよう、すべて列挙する）。
+            // `ChunkData` と `Done` では `decode` が行を読まないので、ここには来ない。来ても復号を
+            // 進めないよう、状態を変えずに返す（panic は使わない）。状態を足したときに書き漏らさないよう、
+            // `_` でまとめずに列挙する。
             state @ (State::ChunkData { .. } | State::Done) => Ok(state),
         }
     }

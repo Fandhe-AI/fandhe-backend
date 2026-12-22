@@ -209,8 +209,8 @@ fn ready(response: Response) -> HandlerFuture {
 type Matched<'r> = (&'r ParamHandler, &'r [Segment]);
 
 /// 解決したルートのパラメータを束縛して `call` へ渡す。確保はパラメータルートの `Vec` 1 回だけなので、
-/// ハンドラを呼ぶと決まった後に呼ぶ。静的ルートは `bind` の走査と束縛の後始末を省くため、
-/// `call` の呼び出しごと分ける（1 つにまとめると要求ごとの時間が増える）。
+/// ハンドラを呼ぶと決まった後に呼ぶ。静的ルートでは束縛をせず、空のパラメータで `call` を呼ぶ別の
+/// 分岐にしている（`call` の呼び出しを 1 か所にまとめると、静的ルートの要求ごとの時間が増える）。
 #[inline]
 fn with_params<T>(
     segments: &[Segment],
