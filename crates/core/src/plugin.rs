@@ -564,7 +564,7 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 
 /// レスポンス後処理型シーム（CORS プラグインで新設、圧縮プラグインが第 2 インスタンス）。
 ///
-/// `handle_connection_with_permit`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
+/// `produce_reply`（`crates/core/src/server.rs`）が `try_intercept` 応答・既定
 /// `Handler` 応答のいずれかを確定させた直後、keep-alive 再判定・`serialize` の前に呼ぶ。
 /// パスインターセプト型プラグイン応答にも既定 `Handler` 応答にも同一の後処理を適用でき、`Handler`
 /// ラッパー方式にはない利点を持つ（`docs/design/plugin-boundary.md` の設計比較）。
@@ -572,7 +572,7 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 /// 登録済みプラグインへ**逐次適用**する（CORS → 圧縮の順固定。圧縮は body を確定させる後処理のため
 /// 必ず最後、`crates/plugin-compression/src/lib.rs` の crate doc）。`cors` / `compression` が無効、
 /// または `Server::cors` / `Server::compression` が未登録なら該当の適用をスキップし、両方スキップ時は
-/// `response` を無改変で返す（設定登録型のフォールスルー）。
+/// `response` を変えない（設定登録型のフォールスルー）。
 ///
 /// # プリフライトとの二重付与防止
 ///
@@ -617,15 +617,10 @@ fn from_graphql_response(response: fandhe_backend_plugin_graphql::Response) -> R
 pub(crate) async fn finalize_response(
     server: &Server,
     head: &RequestHead,
-    response: Response,
-) -> Response {
-    #[allow(unused_mut)]
-    let mut response = response;
-
+    response: &mut Response,
+) {
     #[cfg(feature = "cors")]
-    {
-        response = apply_cors(server, head, response);
-    }
+    apply_cors(server, head, response);
 
     // 圧縮は最終 body を確定させる後処理のため、他のレスポンス後処理（現状は CORS のみ）より必ず
     // 後に適用する（`crates/plugin-compression/src/lib.rs` の crate doc）。
@@ -634,8 +629,12 @@ pub(crate) async fn finalize_response(
         if let Some(config) = server.compression_config() {
             use fandhe_backend_plugin_compression::CompressionPlan;
 
-            match fandhe_backend_plugin_compression::plan_compression(head, config, response) {
-                CompressionPlan::Skip(skipped) => response = skipped,
+            match fandhe_backend_plugin_compression::plan_compression(
+                head,
+                config,
+                take_response(response),
+            ) {
+                CompressionPlan::Skip(skipped) => *response = skipped,
                 CompressionPlan::Compress(mut planned) => {
                     // body だけを一時的に取り出す（`Response` の他フィールド
                     // は非公開のため、部分ムーブではなく `mem::take` で
@@ -661,7 +660,7 @@ pub(crate) async fn finalize_response(
                         planned.body = body;
                         compressed
                     };
-                    response =
+                    *response =
                         fandhe_backend_plugin_compression::attach_compressed(planned, compressed);
                 }
             }
@@ -671,9 +670,14 @@ pub(crate) async fn finalize_response(
     // feature 構成によっては上の cfg ブロックの一部・全部が消え、引数が
     // 未使用になりうる（`try_intercept` と同じ理由。冒頭の doc を参照）。
     // 参照型（`Copy`）の再読み込みは各分岐での使用有無に関わらず安全。
-    let _ = (server, head);
+    let _ = (server, head, response);
+}
 
-    response
+/// 応答を値で受け取って返す処理へ渡すために、置き場所から取り出す。
+///
+/// 残る空の応答は送らない。呼び出し側は、処理の結果を必ず同じ置き場所へ書き戻す。
+pub(crate) fn take_response(response: &mut Response) -> Response {
+    std::mem::replace(response, Response::empty(500))
 }
 
 /// CORS ヘッダ付与ロジック（[`finalize_response`] / [`finalize_streaming_head`] 共通ヘルパ）。
@@ -683,13 +687,12 @@ pub(crate) async fn finalize_response(
 /// すると乖離のリスクがあるため、`cors` feature 有効時にのみコンパイルされる本関数へ集約する
 /// （`.claude/rules/security.md` A01/A05「CORS 設定不備」対策、判定ロジックの単一情報源化）。
 #[cfg(feature = "cors")]
-fn apply_cors(server: &Server, head: &RequestHead, response: Response) -> Response {
+fn apply_cors(server: &Server, head: &RequestHead, response: &mut Response) {
     if let Some(config) = server.cors_config()
         && !fandhe_backend_plugin_cors::is_preflight(head)
     {
-        fandhe_backend_plugin_cors::apply_cors_headers(head, config, response)
-    } else {
-        response
+        *response =
+            fandhe_backend_plugin_cors::apply_cors_headers(head, config, take_response(response));
     }
 }
 
@@ -710,28 +713,20 @@ fn apply_cors(server: &Server, head: &RequestHead, response: Response) -> Respon
 /// （[`fandhe_backend_plugin_compression::StreamingGzipEncoder`]）による別シーム
 /// [`prepare_streaming_compression`] が担う（本関数の直後・`serialize_chunked_head` の前に呼ばれる）。
 ///
-/// `cors` feature 無効時・`Server::cors` 未登録時は `response` を無改変で返す薄い関数で、同期・
+/// `cors` feature 無効時・`Server::cors` 未登録時は `response` を変えない薄い関数で、同期・
 /// `.await` なしのため [`finalize_response`] と同じコスト特性を持つ。公開 API 化はしない
 /// （ユーザー向けのレスポンス改変は [`crate::interceptor::Interceptor::map_response`]。
 /// `docs/design/finalize-seam-public-api.md`）。
 pub(crate) fn finalize_streaming_head(
     server: &Server,
     head: &RequestHead,
-    response: Response,
-) -> Response {
-    #[allow(unused_mut)]
-    let mut response = response;
-
+    response: &mut Response,
+) {
     #[cfg(feature = "cors")]
-    {
-        response = apply_cors(server, head, response);
-    }
+    apply_cors(server, head, response);
 
-    // feature 無効時は `server`/`head` が未使用になりうる（`finalize_response`
-    // と同じ理由）。
-    let _ = (server, head);
-
-    response
+    // feature 無効時は引数が未使用になりうる（`finalize_response` と同じ理由）。
+    let _ = (server, head, response);
 }
 
 /// [`prepare_streaming_compression`] が返す、ストリーミング応答 body のチャンク単位変換器。
