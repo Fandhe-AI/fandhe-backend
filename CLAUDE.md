@@ -174,7 +174,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 - **.claude 体系**: `init-claude` / `update-claude`
 - **スキル運用**: `contribute-skill` / `sync-skills-lock`
 - **リファレンス**: `rust` / `github-docs` / `commitlint` / `lefthook` / `editorconfig`
-- **運用・原則**: `manage-worktrees` / `dev-principles`
+- **運用・原則**: `manage-worktrees` / `dev-principles` / `decide-before-ask`
 
 ## Conventions
 
@@ -187,6 +187,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 - **ユーザー承認フロー**: `implement-issue` 等は計画をユーザー承認後に実装。Issue 起票も承認前提
 - **スコープ管理**: スコープ外課題は放置せず [out-of-scope-tracking](.claude/rules/out-of-scope-tracking.md) に従い Issue 化
 - 開発原則: 設計・実装・レビュー・デバッグで判断に迷ったら、`dev-principles` の索引から場面に合う原則を選び、`references/<群>.md` の該当節だけを読む（本書と rules の規約が優先）
+- 確認の前: ユーザーに質問・確認する前に `decide-before-ask` の手順で判定し、判断記録と判断軸で決まるものは決めて報告する（計画承認・安全上の確認・手順や規約が定める確認は省かない）
 
 ## hooks（settings.json）
 
