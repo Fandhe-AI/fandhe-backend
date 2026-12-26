@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn guarded_converts_panic() {
         let f = Panics;
-        let mut g = Box::pin(Guarded {
+        let mut g = std::pin::pin!(Guarded {
             inner: f.fetch(),
             done: false,
         });
