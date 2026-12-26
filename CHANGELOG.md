@@ -9,6 +9,11 @@
 
 次の版に入る変更をここに書く。
 
+### Added
+
+- `fandhe-backend-http`: `location::SameOriginLocation` に `FromStr` を実装しました。`str::parse` で作れます。
+  検証は `SameOriginLocation::new` と同じで、`TryFrom<&str>` もそのまま使えます（Rust 1.101 の clippy への対応）。
+
 ## [0.8.1] - 2026-12-22
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.15 節）。
