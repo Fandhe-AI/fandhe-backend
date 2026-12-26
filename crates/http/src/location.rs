@@ -91,7 +91,7 @@ pub fn validate_same_origin_location(value: &str) -> Result<(), SameOriginLocati
 
 /// 構築時検証済みの同一オリジン相対パス（`Location` 値）。
 ///
-/// 唯一の構築経路は [`SameOriginLocation::new`]（または `TryFrom`）で、
+/// 唯一の構築経路は [`SameOriginLocation::new`]（または `TryFrom` / `FromStr`）で、
 /// [`validate_same_origin_location`] を通過した値のみ保持する。値は入力と
 /// バイト同一で、デコード・正規化は行わない（モジュール doc 参照）。
 /// [`crate::response::Response::see_other`] から使われる。
@@ -132,6 +132,25 @@ impl SameOriginLocation {
 impl TryFrom<&str> for SameOriginLocation {
     type Error = SameOriginLocationError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+/// `str::parse` からの構築。検証は [`SameOriginLocation::new`] と同一。
+///
+/// ```
+/// use fandhe_backend_http::location::{SameOriginLocation, SameOriginLocationError};
+///
+/// let loc: SameOriginLocation = "/todos".parse().unwrap();
+/// assert_eq!(loc.as_str(), "/todos");
+/// assert_eq!(
+///     "//evil.com".parse::<SameOriginLocation>(),
+///     Err(SameOriginLocationError::SchemeRelative)
+/// );
+/// ```
+impl std::str::FromStr for SameOriginLocation {
+    type Err = SameOriginLocationError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
 }

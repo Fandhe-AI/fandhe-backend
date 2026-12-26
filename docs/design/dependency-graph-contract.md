@@ -1200,6 +1200,18 @@ TASK-3.2 / #31）に生成した文書の定数 `OPENAPI_JSON`・`OPENAPI_YAML` 
 3. **正当性根拠**: `request.rs` の差分は試験だけ、`site/index.md` と `templates/app/AGENTS.md` は文書、ほかの差分はコメントだけで、処理・公開 API・
    依存の方向は変わらない。プラグインの実装は HTTP 層やコアへ移していない
 
+## 4 補遺 6. 記載例（PR #1548、Rust 1.101 の clippy への対応）
+
+Rust 1.101 の clippy で増えた指摘 2 件（`try_from_instead_of_from_str`・`unnecessary_box_pin`）を、HTTP 層と
+plugin-jwt の試験で同時に直した変更。次の 2 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1548
+2. **E ファイルパスと閉じない理由**:
+   - `crates/http/src/location.rs`: 指摘された `SameOriginLocation` の実装がこのファイルにあり、拡張点やプラグインの側には置けない
+   - `CHANGELOG.md`: 公開 API の追加を記録する。文書だが、判定規則の D（`docs/*` など）に含まれないため E になる
+3. **正当性根拠**: `location.rs` の差分は `FromStr` の追加と doc の追随だけで、検証は既存の `SameOriginLocation::new` に委ねる。
+   `TryFrom<&str>` は残し、依存の方向は変わらない。プラグインの実装は HTTP 層へ移していない
+
 ## 6. 検証コマンド
 
 ```bash

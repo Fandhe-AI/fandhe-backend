@@ -54,7 +54,7 @@
 | API | 種別 | 内容 |
 |-----|------|------|
 | `validate_same_origin_location(&str)` | fn | sans-IO 純関数。空でない・先頭 `/`・2 文字目が `/` `\` でない・`\` と制御文字（HTAB 含む）を含まない、のすべてを満たすときのみ `Ok` |
-| `SameOriginLocation::new` / `TryFrom` | fn | 検証済み値の唯一の構築経路。`as_str` / `into_string` は入力とバイト同一 |
+| `SameOriginLocation::new` / `TryFrom` / `FromStr` | fn | 検証済み値の唯一の構築経路。`as_str` / `into_string` は入力とバイト同一 |
 | `SameOriginLocationError` | enum | `Empty` / `NotRootRelative` / `SchemeRelative` / `Backslash` / `ControlCharacter`（`#[non_exhaustive]`、`Display` は入力値を含めない） |
 
 型は percent デコード・`.` `..` 解決を行わない。`%2F` / `%5C` は不透明なバイトとして受理される。
