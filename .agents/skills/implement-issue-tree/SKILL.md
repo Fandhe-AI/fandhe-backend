@@ -28,9 +28,9 @@ Merge ループの fix（push する fix）は、修正の前に `scripts/observ
 並列投入と待機条件の概要は `references/skill-details-runtime-notes.md`「並列投入の概要（SKILL.md 冒頭から移動）」にある（要点は Step 1・Step 4）。
 
 ## 前提条件
-- `gh` CLI がインストールされ、認証済みであること（`gh auth status` で確認）
+- `gh` CLI が認証済みであること（`gh auth status` で確認）
 - `jq` CLI（`command -v jq` で確認。1.5 以上）。`scripts/observe-pr.sh` は全モードで外部 `jq` を使い、未導入だと exit 3 で封筒を出さず監視は取得失敗として扱う。残存 check の診断コマンド (B) も外部 `jq` が要り、未導入なら実行も rerun もせず `blocked` として扱う
-- `gh` / `git` の版: base 取り込みは **git 2.20 以上**（無い git では `commitFailed`〔`failed` 終端〕になり push はされない）。**gh の最低版は未確認**（実走確認は gh 2.102.0）。詳細: skill-details.md「前提条件の詳細」
+- `gh` / `git` の版: base 取り込みは **git 2.20 以上**（未対応なら `commitFailed`〔`failed` 終端〕で push しない）。**gh の最低版は未確認**（実走確認は 2.102.0。任意の CI 購読は 2.105.0 以上）。詳細: skill-details.md「前提条件の詳細」
 - `awk` CLI がインストールされていること（`command -v awk` で確認）。同節のエージェント実行可能コマンド (A) は `--jq` がページ単位にしか適用できないため、ページ跨ぎの重複を集約する際にシェル側 `awk` へ依存する。未導入の場合はそのコマンドを実行せず `UNDETERMINED`（判定不能）として扱う
 - git working tree が clean であること（`git status` で確認）
 - 測定スクリプトが使う `bash`・`du`・`df`・`awk` と `sha256sum` または `shasum`。無いと測定が失敗し、残置バイト軸が有効なランは新規着手を止める（fail-closed）
@@ -331,9 +331,10 @@ open のサブイシューが残っている場合、または受入基準が未
 
 全イシューの処理結果をまとめてレポートを出力する。1 イシューの失敗では即停止せず次へ進むが、**3 イシュー連続で完了できなかった場合は新規着手を停止（halt）**し、ユーザーの判断を待つ（halt 後に着手しなかったものは `not-started`。外部完了の検知を理由に自動解除しない）。halt 前なら、前提のラン中の外部完了で下流が再判定され、件数は返却値 `prereqTransitions` に記録される。out-of-scope 項目は各 PR 本文の「対象外（out-of-scope）」節にあるので、レポート確認時に参照して Issue 化判断（承認後に references/out-of-scope-support.md の手順 3・4）を行う。blocked / fix 対象外の未解決コメントは `done` 各エントリの `unresolvedComments` / `outOfScope` に集約されるので一覧化する。
 
-- **止まった PR（`strandedPrs`）**: PR 番号を持ったまま issue が merged / closed にならなかったものの一覧（`[{ issue, pr, status, kind, checks?, threads? }]`）。`kind` は止まった理由の分類で、`base-red`（base 側の失敗とみたチェック。`checks` に名前）/ `out-of-scope-threads`（未解決スレッドが fix の対象外の記録だけ。`threads` に threadId・URL・理由）/ `fix-budget-exhausted`（fix の回数の上限）/ `observe-failed`（観測の失敗が続いた）/ `other`（監視の中断・halt など）。空でなければレポートに必ず載せ、メインセッションは人に確認を促す。`notifyBlocked: true` のときはルート issue のコメントにも番号と分類（固定の文言）だけを載せる
+- **止まった PR（`strandedPrs`）**: PR 番号を持ったまま issue が merged / closed にならなかったものの一覧（`[{ issue, pr, status, kind, checks?, threads? }]`）。`kind`（止まった理由の分類）の意味は skill-details.md「Step 8 最終レポート（全文）」。空でなければレポートに必ず載せ、メインセッションは人に確認を促す。`notifyBlocked: true` のときはルート issue のコメントにも番号と分類（固定の文言）だけを載せる
 - **待機中の issue の通知（`notifyBlocked: true`）**: 返却値 `blockedWaiting`（`outOfTree` / `skippedLabel` / `humanResult` / `waitingOn`）のいずれかが空でなければ、メインセッションが PushNotification で番号の一覧を通知する（Workflow スクリプトからは通知できない）。`outOfTree` / `skippedLabel` / `humanResult` の 3 つとも空なら通知しない
 - **メイン worktree の検査**: `mainWorktreeUntracked`（ラン中に新規出現した未追跡ファイル。**削除せず警告のみ**）と `mainWorktreeHead`（HEAD の変化。**自動では戻さない**ので `git status` で確認して手動で戻す）。`observed: false` は検査不成立のため手動確認する
+- **マージ後に次のランへ進む**（人がラン開始時に明示したときだけ）: [references/merge-wait.md](references/merge-wait.md)
 
 テンプレートと返却値フィールド: [references/report-format.md](references/report-format.md)・skill-details.md「Step 8 最終レポート（全文）」。
 
