@@ -1213,6 +1213,21 @@ plugin-jwt の試験で同時に直した変更。次の 2 件が E（閉包違�
 3. **正当性根拠**: `location.rs` の差分は `FromStr` の追加と doc の追随だけで、検証は既存の `SameOriginLocation::new` に委ねる。
    `TryFrom<&str>` は残し、依存の方向は変わらない。プラグインの実装は HTTP 層へ移していない
 
+## 4 補遺 7. 記載例（#1584 / PR #1589、lock をコミットしない workspace の依存監査）
+
+`Cargo.lock` をコミットしていない独立 workspace も `scripts/dep-audit.sh` の対象にした変更。
+`crates/plugin-jwt/fuzz` と `crates/plugin-webrtc/tests-e2e` の `Cargo.toml` なども変えるためゲートの判定対象になり、
+次の 4 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1589（#1584）
+2. **E ファイルパスと閉じない理由**:
+   - `tools/doc-examples/Cargo.toml`: 監査の対象になる独立 workspace で、ライセンスの検査に要る `license` はこのファイルにしか書けない
+   - `tools/doc-examples/README.md`: この workspace の依存監査の説明がここにある
+   - `.gitignore`: lock をコミットしない方針の説明がここにある
+   - `.claude/rules/ci.md`: `dep-audit` ジョブの監査の範囲の説明がここにある
+3. **正当性根拠**: `tools/doc-examples/Cargo.toml` の差分は `license` の 1 行だけで、依存は変わらない。`.gitignore` の差分は
+   コメント、ほかの 2 件は文書の説明だけである。プラグインの実装ロジックは含まず、拡張点の契約・依存の方向（1 節）には影響しない
+
 ## 6. 検証コマンド
 
 ```bash

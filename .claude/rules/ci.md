@@ -199,7 +199,7 @@ PR の変更がすべて「そのジョブの検査が一切読まないパス�
   | `coverage` | キャッシュの復元・`coverage.sh`・Slim | checkout・判定・toolchain・`cargo-llvm-cov`・`cargo-nextest` の導入 |
 
   キャッシュの保存（`Save ... (main only)`）は main への push だけで動き、そのとき判定は常に `run=true`
-- 省かないジョブ: `dep-audit`（全 `Cargo.lock` の `cargo audit`/`cargo deny`）・`microbench`、
+- 省かないジョブ: `dep-audit`（全 workspace の `cargo audit`/`cargo deny`）・`microbench`、
   `unsafe-triage`（依存込みの unsafe のラチェット・実験 feature の漏れ検査・fail-closed の検査と、`AGENTS.md`・`ci.yml` などを読む
   セルフテスト群）、`actionlint`（workflow の検査）、`fmt`、`doc`、`openapi-two-stage`、`openapi-ts`、
   `webrtc-e2e`、`docs-site-build`、`limits-package-check`（いずれも 1 分前後以下で、省いても短くならない）、`ci-complete`。

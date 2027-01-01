@@ -6,7 +6,8 @@ examples/*/target/
 # 成り立たせるため（docs/design/crates-io-release.md 6 節）。standalone workspace の
 # Cargo.lock は既定でコミットしない（templates/・examples/・crates/plugin-jwt/fuzz・
 # tests-e2e 等。standalone-crates-io-check.sh は公開版で毎回解決する）。版の固定が要る
-# ものだけ、例外として下の各節の `!` で個別にコミットする。
+# ものだけ、例外として下の各節の `!` で個別にコミットする。コミットしない workspace も、
+# scripts/dep-audit-refs.sh が作業ツリーの外で lock を生成して依存監査にかける。
 Cargo.lock
 !/Cargo.lock
 **/*.rs.bk

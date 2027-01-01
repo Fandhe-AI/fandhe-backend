@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# ルートから exclude した独立 workspace（AUDIT_ROOTS）に cargo deny check と cargo audit をかける。
-# dep-audit.sh と、ci.yml の起票ステップから呼ばれる。--refs-root <dir> は対象をその 1 件に置き換える。
-#
-# 各 root 以下の Cargo.toml（target/ と隠しディレクトリを除く）から workspace root を集める。
-# fail-closed: どれか 1 つの root でも、members 未登録・root 外の workspace・Cargo.lock の欠落・
-# 未登録の Cargo.lock・発見 0 件があれば失敗にする（不備の無い workspace の監査は続ける）。
-# 監査対象に入らない Cargo.lock がリポジトリ内にあるときも失敗にする（--refs-root 指定時は見ない）。
-# 設定は workspace 直下の deny.toml、無ければルートの deny.toml。ignore の正本は workspace 直下の
-# deny.toml（`reason` 必須）で、cargo audit へは --ignore に導出して渡す。ルートの ignore は公開クレートへの
-# 判断なので cargo audit には渡さない。
-#
+# ルートの外の独立 workspace すべてに cargo deny check と cargo audit をかける。
+# dep-audit.sh と ci.yml の起票ステップから呼ばれる。--refs-root <dir> は対象をその 1 件に置き換える
+# （Cargo.lock をコミットした workspace だけ指定できる）。
+# - AUDIT_ROOTS の下: Cargo.lock のコミットが必須。コミット済みの lock を監査する
+# - それ以外: lock をコミットしない workspace。作業ツリーの外で lock を生成して監査する
+# - fail-closed: 解決できない Cargo.toml・lock の欠落や生成失敗・監査対象に入らない lock は失敗にする
+#   （不備の無い workspace の監査は続ける）
+# - 設定は workspace 直下の deny.toml、無ければルートの deny.toml。cargo audit の ignore は前者からだけ導く
 # モード: （既定）監査 / --list-targets / --print-advisory-ignores <deny.toml> / --check-audit-json <file>
 # 監査モードの任意出力: --report-output <file>（audit-triage レポートの連結）/
 #                       --vuln-ids-output <file>（vulnerability の advisory ID、重複なし）
@@ -17,12 +14,13 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# cargo metadata の workspace_root や写しの相対パスと突き合わせるため、実体のパスにそろえる
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 cd "${REPO_ROOT}"
 # shellcheck source=lib/cargo-audit.sh
 source "${SCRIPT_DIR}/lib/cargo-audit.sh"
 
-# 監査対象の root。この下に足した workspace（members への追加か、自分の [workspace]）は自動で対象になる
+# Cargo.lock のコミットを必須にする root。この下の lock の欠落は、生成で補わず失敗にする
 AUDIT_ROOTS=("benches" "crates/http/fuzz")
 CHECK_COVERAGE=1
 MODE="audit"
@@ -139,6 +137,83 @@ check_lock_coverage() {
     return "${violations}"
 }
 
+# lock をコミットしていない独立 workspace の root を 1 行 1 パスで出す。標準入力は AUDIT_ROOTS 側の監査対象。
+# 違反は stderr に出して 1 を返す（そのときも、不備の無い workspace は出す）。
+# lock が git から見える workspace は check_lock_coverage の担当なので出さない。
+discover_lockless() {
+    local targets list errf toml out root lock audit_root in_audit_root rc=0
+    local roots=()
+    check_command cargo "cargo"
+    check_command jq "jq"
+    targets="$(cat)"
+    list="$(mktemp)"
+    errf="$(mktemp)"
+    if ! git ls-files -z --cached --others --exclude-standard -- 'Cargo.toml' '*/Cargo.toml' > "${list}"; then
+        echo "エラー: git ls-files に失敗し、独立 workspace を列挙できません" >&2
+        rm -f "${list}" "${errf}"
+        return 1
+    fi
+    # パイプで sort へつなぐと rc がサブシェルに閉じて失われるため、配列に集めてから並べる
+    while IFS= read -r -d '' toml; do
+        case "${toml}" in .agents/*) continue ;; esac
+        [ -e "${toml}" ] || continue
+        case "${toml}" in
+            *$'\n'*)
+                echo "違反: 改行を含むパスの Cargo.toml があります: $(printf '%q' "${toml}")" >&2
+                rc=1
+                continue
+                ;;
+        esac
+        if ! out="$(cargo metadata --no-deps --offline --format-version 1 --manifest-path "${REPO_ROOT}/${toml}" 2> "${errf}")"; then
+            echo "違反: ${toml} を workspace として解決できません: $(tail -n 1 "${errf}")" >&2
+            rc=1
+            continue
+        fi
+        root="$(printf '%s' "${out}" | jq -r '.workspace_root')"
+        [ "${root}" != "${REPO_ROOT}" ] || continue
+        if grep -qxF -- "${root}" <<< "${targets}"; then continue; fi
+        case "${root}" in
+            "${REPO_ROOT}"/*) ;;
+            *)
+                echo "違反: ${toml} の workspace root ${root} がリポジトリの外です" >&2
+                rc=1
+                continue
+                ;;
+        esac
+        lock="${root#"${REPO_ROOT}"/}/Cargo.lock"
+        if [ -e "${lock}" ] && [ -n "$(git --literal-pathspecs ls-files --cached --others --exclude-standard -- "${lock}")" ]; then
+            continue
+        fi
+        in_audit_root=0
+        for audit_root in "${AUDIT_ROOTS[@]}"; do
+            case "${root}/" in "${REPO_ROOT}/${audit_root}"/*) in_audit_root=1 ;; esac
+        done
+        if [ "${in_audit_root}" -eq 1 ]; then
+            # discover_workspaces が探さない場所だけ知らせる（ほかは lock の欠落として報告済み）
+            case "/${lock}" in
+                */.* | */target/*)
+                    echo "違反: ${lock%/Cargo.lock} は Cargo.lock のコミットが必須の場所（${AUDIT_ROOTS[*]}）にありますが、監査対象に入っていません" >&2
+                    ;;
+            esac
+            rc=1
+            continue
+        fi
+        roots+=("${root}")
+    done < "${list}"
+    rm -f "${list}" "${errf}"
+    if [ "${#roots[@]}" -gt 0 ]; then printf '%s\n' "${roots[@]}" | LC_ALL=C sort -u; fi
+    return "${rc}"
+}
+
+# 依存解決に要る Cargo.toml と *.rs（target の自動検出用）だけを、相対配置のまま <dir> へ写す。
+copy_manifests() {
+    local dest="$1" f
+    mkdir -p "${dest}"
+    git ls-files -z --cached --others --exclude-standard -- 'Cargo.toml' '*/Cargo.toml' '*.rs' \
+        | while IFS= read -r -d '' f; do if [ -e "${f}" ]; then printf '%s\0' "${f}"; fi; done \
+        | tar -cf - --null -T - | tar -xf - -C "${dest}"
+}
+
 # <refs-root> 以下の workspace root を 1 行 1 パスで出す。違反は stderr に出して 1 を返す
 # （そのときも、不備の無い workspace は出す）。
 discover_workspaces() {
@@ -203,7 +278,7 @@ discover_workspaces() {
     [ "${violations}" -eq 0 ]
 }
 
-# 全 root の監査対象を出す。発見の不備か、監査対象に入らない Cargo.lock があれば 1 を返す。
+# AUDIT_ROOTS の監査対象を出す。発見の不備か、監査対象に入らない Cargo.lock があれば 1 を返す。
 list_targets() {
     local refs_root found="" out rc=0
     for refs_root in "${AUDIT_ROOTS[@]}"; do
@@ -223,8 +298,13 @@ case "${MODE}" in
         exit 0
         ;;
     list)
-        list_targets || exit 1
-        exit 0
+        rc=0
+        committed="$(list_targets)" || rc=1
+        if [ -n "${committed}" ]; then printf '%s\n' "${committed}"; fi
+        if [ "${CHECK_COVERAGE}" -eq 1 ]; then
+            discover_lockless <<< "${committed}" || rc=1
+        fi
+        exit "${rc}"
         ;;
     auditjson)
         check_command jq "jq"
@@ -245,19 +325,47 @@ ids_all="${WORKDIR}/ids-all.txt"
 : > "${report_all}"
 : > "${ids_all}"
 targets_file="${WORKDIR}/targets.txt"
+lockless_file="${WORKDIR}/lockless.txt"
+: > "${lockless_file}"
+copy_root="${WORKDIR}/copy"
 
 status=0
 # 1 つの workspace の不備で他の検知とレポートを失わないよう、失敗を記録して続ける
 list_targets > "${targets_file}" || status=1
+if [ "${CHECK_COVERAGE}" -eq 1 ]; then
+    # lock を生成する側の指摘も PR を失敗させる（見本・テンプレートへ脆弱な依存を足す PR を止めるため）
+    discover_lockless < "${targets_file}" > "${lockless_file}" || status=1
+fi
+if [ -s "${lockless_file}" ] && ! copy_manifests "${copy_root}"; then
+    echo "エラー: lock を生成するための Cargo.toml の写しを作れませんでした" >&2
+    status=1
+fi
 
 n=0
 while IFS= read -r root; do
     n=$((n + 1))
     label="${root#"${REPO_ROOT}"/}"
     deny_config="$(deny_config_for "${root}")"
+    lock_dir="${root}"
+    lockless=0
+    if grep -qxF -- "${root}" "${lockless_file}"; then
+        lockless=1
+        lock_dir="${copy_root}/${label}"
+        echo "==> [${label}] cargo generate-lockfile（作業ツリーの外）"
+        # rust-toolchain.toml が効くよう、写しへは移動せず --manifest-path で指す
+        if ! cargo generate-lockfile --manifest-path "${lock_dir}/Cargo.toml"; then
+            echo "エラー: [${label}] 監査用の Cargo.lock を生成できません" >&2
+            status=1
+            continue
+        fi
+    fi
     echo "==> [${label}] cargo metadata --locked（lock の鮮度確認）"
-    if ! cargo metadata --locked --all-features --format-version 1 --manifest-path "${root}/Cargo.toml" > "${WORKDIR}/metadata-${n}.json"; then
-        echo "エラー: [${label}] Cargo.lock を読めないか、Cargo.toml と一致しません。lock を確認・更新してコミットしてください" >&2
+    if ! cargo metadata --locked --all-features --format-version 1 --manifest-path "${lock_dir}/Cargo.toml" > "${WORKDIR}/metadata-${n}.json"; then
+        if [ "${lockless}" -eq 1 ]; then
+            echo "エラー: [${label}] 生成した Cargo.lock で依存を解決できません。上の cargo の出力で、Cargo.toml の指定か依存の取得の失敗を確認してください（lock はコミットしない）" >&2
+        else
+            echo "エラー: [${label}] Cargo.lock を読めないか、Cargo.toml と一致しません。lock を確認・更新してコミットしてください" >&2
+        fi
         status=1
         continue
     fi
@@ -271,7 +379,7 @@ while IFS= read -r root; do
         status=1
         continue
     fi
-    audit_args=(--json --file "${root}/Cargo.lock")
+    audit_args=(--json --file "${lock_dir}/Cargo.lock")
     while IFS= read -r id; do
         [ -n "${id}" ] && audit_args+=(--ignore "${id}")
     done <<< "${ignores}"
@@ -289,7 +397,11 @@ while IFS= read -r root; do
     {
         echo "## ${label}"
         echo
-        echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
+        if [ "${lockless}" -eq 1 ]; then
+            echo "対象: \`${label}/Cargo.toml\`。lock はコミットしておらず、監査のたびに最新の互換版で解決する。下の \`cargo update\` は効かないので、直すときは \`Cargo.toml\` の版の要求を変える。再確認は \`bash scripts/dep-audit-refs.sh\`。"
+        else
+            echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
+        fi
         if [ "${deny_config}" = "${root}/deny.toml" ]; then
             echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` に足しても、この監査には効かない）。"
         else
@@ -302,14 +414,14 @@ while IFS= read -r root; do
         cat "${WORKDIR}/report-${n}.md" 2>/dev/null || true
     } >> "${report_all}"
     cat "${WORKDIR}/ids-${n}.txt" >> "${ids_all}" 2>/dev/null || true
-done < "${targets_file}"
+done < <(cat "${targets_file}" "${lockless_file}")
 
 # 自動 Issue 起票用の集約出力（失敗時も書く。ids が空なら起票側がスキップする）
 if [ -n "${REPORT_OUT}" ]; then cp "${report_all}" "${REPORT_OUT}"; fi
 if [ -n "${VULN_IDS_OUT}" ]; then LC_ALL=C sort -u "${ids_all}" | sed '/^$/d' > "${VULN_IDS_OUT}"; fi
 
 if [ "${status}" -ne 0 ]; then
-    echo "==> dep-audit-refs.sh: 独立 workspace（${AUDIT_ROOTS[*]}）の監査が失敗しました" >&2
+    echo "==> dep-audit-refs.sh: 独立 workspace の監査が失敗しました" >&2
     exit 1
 fi
 echo "==> dep-audit-refs.sh: ${n} 件の workspace で cargo deny / cargo audit が正常終了しました"
