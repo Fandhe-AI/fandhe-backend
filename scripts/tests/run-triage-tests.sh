@@ -639,16 +639,18 @@ AUDIT_LOG="${AUDIT_TMP}/calls.log"
 REAL_CARGO="$(command -v cargo)"
 FUZZ_LOCK="${AUDIT_REPO}/crates/http/fuzz/Cargo.lock"
 REFS_LOCK="${AUDIT_REPO}/benches/refs/Cargo.lock"
-mkdir -p "${AUDIT_BIN}"
+AUDIT_CARGO_HOME="${AUDIT_TMP}/cargo-home" # 実行者の ~/.cargo/audit.toml に結果を左右されないため
+mkdir -p "${AUDIT_BIN}" "${AUDIT_CARGO_HOME}"
 cat > "${AUDIT_BIN}/cargo" <<'FAKE'
 #!/usr/bin/env bash
-# audit は --file が FAKE_VULN_LOCK と一致するときだけ脆弱性ありの結果を返す
+# audit は対象の lock（--file、無ければ作業ディレクトリ）が FAKE_VULN_LOCK と一致するときだけ脆弱性ありの結果を返す。
+# 本物と同じ場所に audit.toml があれば、ignore された状態として指摘を返さない
 case "${1:-}" in
     audit)
         printf '%s\n' "$*" >> "${FAKE_LOG}"
-        file=""
+        file="${PWD}/Cargo.lock"
         while [ $# -gt 0 ]; do [ "$1" = "--file" ] && file="${2:-}"; shift; done
-        if [ -n "${file}" ] && [ "${file}" = "${FAKE_VULN_LOCK:-}" ]; then
+        if [ "${file}" = "${FAKE_VULN_LOCK:-}" ] && [ ! -e .cargo/audit.toml ] && [ ! -e "${CARGO_HOME}/audit.toml" ]; then
             cat "${FAKE_FIXTURES}/audit-patched.json"
             exit 1
         fi
@@ -688,7 +690,7 @@ add_audit_ws() { # <リポジトリ内のパス>; deny.toml を持たない独�
 run_audit() { # <脆弱とする lock（空なら無し）> <スクリプト名> [引数...]; sets CODE, OUT
     local vuln="$1" script="$2"; shift 2
     set +e
-    OUT="$(PATH="${AUDIT_BIN}:${PATH}" FAKE_LOG="${AUDIT_LOG}" FAKE_FIXTURES="${FIXTURES_DIR}" \
+    OUT="$(PATH="${AUDIT_BIN}:${PATH}" CARGO_HOME="${AUDIT_CARGO_HOME}" FAKE_LOG="${AUDIT_LOG}" FAKE_FIXTURES="${FIXTURES_DIR}" \
         FAKE_REAL_CARGO="${REAL_CARGO}" FAKE_VULN_LOCK="${vuln}" \
         bash "${AUDIT_REPO}/scripts/${script}" "$@" 2>&1)"
     CODE=$?
@@ -832,7 +834,66 @@ case "$(grep -F -- "--file ${AUDIT_REPO}/benches/extra/Cargo.lock" "${AUDIT_LOG}
     *) pass "ルートの ignore を cargo audit に渡さない" ;;
 esac
 assert_contains "専用の設定が無いときは、ルートの設定で監査したと書く" "${REPORT_TEXT}" "ルートの \`deny.toml\` で監査した"
+
+echo "===== cargo audit の設定ファイル（audit.toml）の拒否 ====="
+ROOT_LOCK="${AUDIT_REPO}/Cargo.lock"
+assert_audit_not_called() { # <説明>
+    if grep -q '^audit' "${AUDIT_LOG}"; then fail "$1"; else pass "$1"; fi
+}
+mk_ignoring_repo() { # 指摘を無視する .cargo/audit.toml を持つ一時リポジトリを作り直す
+    mk_audit_repo
+    mkdir "${AUDIT_REPO}/.cargo"
+    printf '[advisories]\nignore = ["RUSTSEC-2099-0001"]\n' > "${AUDIT_REPO}/.cargo/audit.toml"
+}
+mk_audit_repo
+run_audit "${ROOT_LOCK}" dep-audit.sh
+assert_exit_code "設定なし（対照）: ルートの lock が脆弱なら失敗" 1 "${CODE}"
+assert_contains "設定なし（対照）: ルートの advisory ID が出る" "${OUT}" "RUSTSEC-2099-0001"
+
+mk_ignoring_repo
+run_audit "${ROOT_LOCK}" dep-audit.sh
+assert_exit_code ".cargo/audit.toml があれば dep-audit.sh は失敗" 1 "${CODE}"
+assert_contains "原因の設定ファイルを示す" "${OUT}" ".cargo/audit.toml"
+assert_contains "例外の書き場所を示す" "${OUT}" "deny.toml に書いてください"
+assert_audit_not_called "dep-audit.sh は cargo audit を呼ばずに失敗する"
+
+mk_ignoring_repo
+run_audit "${ROOT_LOCK}" audit-triage.sh
+assert_exit_code ".cargo/audit.toml があれば audit-triage.sh は前提エラー" 2 "${CODE}"
+assert_audit_not_called "audit-triage.sh は cargo audit を呼ばずに失敗する"
+
+mk_ignoring_repo
+run_audit "${FUZZ_LOCK}" dep-audit-refs.sh
+assert_exit_code ".cargo/audit.toml があれば dep-audit-refs.sh は失敗" 1 "${CODE}"
+assert_contains "dep-audit-refs.sh も原因の設定ファイルを示す" "${OUT}" ".cargo/audit.toml"
+assert_audit_not_called "dep-audit-refs.sh は cargo audit を呼ばずに失敗する"
+
+run_audit "" audit-triage.sh --input "${FIXTURES_DIR}/audit-clean.json"
+assert_exit_code "--input は cargo audit を実行しないので設定を問わない" 0 "${CODE}"
+
+mk_audit_repo
+mkdir "${AUDIT_REPO}/.cargo"
+ln -s missing.toml "${AUDIT_REPO}/.cargo/audit.toml"
+run_audit "" audit-triage.sh
+assert_exit_code "リンク切れの .cargo/audit.toml も前提エラー" 2 "${CODE}"
+
+mk_audit_repo
+printf '[advisories]\nignore = ["RUSTSEC-2099-0001"]\n' > "${AUDIT_CARGO_HOME}/audit.toml"
+run_audit "${ROOT_LOCK}" audit-triage.sh
+assert_exit_code "CARGO_HOME の audit.toml も前提エラー" 2 "${CODE}"
+assert_contains "CARGO_HOME の設定ファイルのパスを示す" "${OUT}" "${AUDIT_CARGO_HOME}/audit.toml"
+assert_audit_not_called "CARGO_HOME の設定でも cargo audit を呼ばない"
 rm -rf "${AUDIT_TMP}"
+
+echo "===== cargo audit の直接呼び出しの検査 ====="
+# 拒否の検査を通らない呼び出しを防ぐ。除外する 1 行は CI のチェック名で、コマンドではない
+DIRECT_RE='(^|[;&|({!]|run:|(^|[[:space:]])(if|then|do|else|while|until|exec|command|env))[[:space:]]*cargo([[:space:]]+\+[^[:space:]]+)?[ -]audit([[:space:]"'"'"')]|$)'
+DIRECT_HITS="$(git -C "${SCRIPTS_DIR}/.." grep -nE "${DIRECT_RE}" -- \
+    '*.sh' '*.yml' '*.yaml' '*Makefile' '*Dockerfile' \
+    ':!.agents' ':!docs/spec' ':!scripts/tests' \
+    | grep -vF 'cargo audit / cargo deny (all feature configs)' || true)"
+assert_eq "cargo audit を直接呼ぶのは scripts/lib/cargo-audit.sh の 1 箇所だけ" \
+    "scripts/lib/cargo-audit.sh" "$(printf '%s\n' "${DIRECT_HITS}" | cut -d: -f1)"
 
 echo
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="
