@@ -265,7 +265,7 @@ bash scripts/dep-audit.sh
   （#1083、#1565、#1573）。lock は書き換えず、脆弱性・lock の欠落・読み取り不能のどれでも失敗する。
 - コミットした（またはコミットできる状態の）`Cargo.lock` が監査対象に入っていなければ失敗する。`benches/` の下に足した
   workspace は自動で対象になり、ほかの場所に足したときは `dep-audit-refs.sh` の `AUDIT_ROOTS` に加える。
-  配布スキルのサンプル（`.agents/`）だけは見ない。
+  配布スキルのサンプル（`.agents/`）だけは見ない。コミット済みの lock は `.gitignore` に書いても検査から外れない。
 
 - `cargo audit`（`audit-triage.sh` 経由）: コミット済みのルートの `Cargo.lock`（無い checkout に
   限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。lock があれば先に

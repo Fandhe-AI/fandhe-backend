@@ -613,6 +613,11 @@ while IFS= read -r f; do
     done
 done <<< "${DEDICATED}"
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/spikes/probe-null/deny.toml")"
+banned() { grep -oE '^ +\{ crate = "[^"]+" \}' "$1" | grep -oE '"[^"]+"' | tr -d '"' | LC_ALL=C sort; }
+assert_eq "probe-null の禁止 crate はルートの一覧から io-uring と monoio だけを除いたもの" \
+    "$(banned "${SCRIPTS_DIR}/../deny.toml" | grep -vxE 'io-uring|monoio')" \
+    "$(banned "${SCRIPTS_DIR}/../benches/spikes/probe-null/deny.toml")"
+assert_contains "ルートの禁止 crate を読めている" "$(banned "${SCRIPTS_DIR}/../deny.toml")" "monoio"
 assert_eq "probe-null の ignore は受容済みの 2 件だけ" "RUSTSEC-2025-0057
 RUSTSEC-2026-0441" "${OUT}"
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/refs/deny.toml")"
