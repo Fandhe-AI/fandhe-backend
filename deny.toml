@@ -19,7 +19,8 @@ all-features = true
 
 [advisories]
 # RustSec advisory DB による既知脆弱性検知（OWASP A06、.claude/rules/security.md）。
-# ignore は空を維持し、無視が必要になった場合は理由コメント付きで追加する
+# ignore は原則空。例外は { id = "RUSTSEC-YYYY-NNNN", reason = "..." } の形で追加する（ユーザー承認が前提。
+# 文字列だけの要素は監査が失敗する）。cargo deny check と、ルートの Cargo.lock の cargo audit の両方に効く
 ignore = []
 
 [licenses]
