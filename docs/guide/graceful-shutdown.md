@@ -27,8 +27,8 @@ pay-for-what-you-use。[`.claude/rules/pay-for-what-you-use.md`](https://github.
 1. **accept 停止**: shutdown フラグを立て、リスニングソケットを明示的に drop
    する。以降の新規接続は OS レベルで拒否される
 2. **in-flight 完了待ち**: `Server::shutdown_grace_period`（既定 30 秒）を上限に、
-   全 in-flight 接続の完了を待つ。処理中のリクエストは完走させつつ、以後の応答には
-   `Connection: close` を付けて keep-alive 接続も早期に閉じる
+   全 in-flight 接続の完了を待つ。処理中のリクエスト（`AsyncRequestCheck` を待っているものを
+   含む）は完走させつつ、以後の応答には `Connection: close` を付けて keep-alive 接続も早期に閉じる
    （エラー応答の後や、`Connection: close` で閉じる際に未読の入力が残る接続の読み捨ても待つ。`Server::linger_timeout`、既定 2 秒以内に終わる）
 3. **上限超過時は強制クローズ**: 上限内に完了しない接続は警告ログを 1 行出した上で
    強制クローズする（ハング防止のフェイルクローズ）
@@ -243,7 +243,7 @@ keep-alive 接続をどう扱うかは、次の 4 点を**公開契約**（後�
   のリソース枯渇・可用性観点）
 - shutdown フラグ受信後に到着した WebSocket 等の Upgrade リクエストは委譲せず
   **503 で拒否**する（grace 強制クローズの管理外となる detached セッションを
-  shutdown 後に増やさないため）
+  shutdown 後に増やさないため）。`AsyncRequestCheck` を待つ間に停止や `rebind` が始まった Upgrade も、許可されても 503 になる
 - shutdown 前に委譲済みの WebSocket セッションは grace 超過時の強制 abort の
   対象外である（既知の限界）。ただし in-flight 完了待ちはタイムアウトで実装されて
   いるため、セッションが生き続けても `run_until` 自体は grace + ε 以内に必ず戻る

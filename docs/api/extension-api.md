@@ -96,6 +96,7 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 |------|---------|--------|------|
 | 1 | `Middleware::on_request` | Middleware | 登録順に全件呼び出し |
 | 2 | `RequestGate::check` | RequestGate | 登録順に評価、最初の `Reject` を優先。拒否時は以降のステップへ進まない |
+| 2.5 | `AsyncRequestCheck::check` | （下の 3.1 節） | 登録があるときだけ。全ゲートの許可後に登録順で `await` し、最初の `Reject` で止まる |
 | 3 | `UpgradeHandler::matches` | UpgradeHandler | 登録順に評価。マッチしたら接続ごとプラグインへ委譲（以降のステップなし。委譲先がなければ 501、停止中は 503 を返して閉じる） |
 | 4 | `Interceptor::intercept` | （本書の対象外） | 最初の `Some(response)` を採用し、5・6 をスキップ（[interceptor-api.md](./interceptor-api.md)） |
 | 5 | パスインターセプト型プラグイン | （拡張点外） | WebRTC・GraphQL・OpenAPI・静的配信等。`Some(response)` なら 6 をスキップ |
@@ -117,11 +118,28 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 ようにするため。**ゲートを迂回してプラグインへ到達する経路は存在しない**
 （バイパス不可）。
 
+### 3.1 `AsyncRequestCheck` — I/O を待って決める検査点
+
+同期 3 trait とは別の、`request_check` モジュールの trait（クレート直下にも re-export）。`RequestGate` と同じ
+`GateOutcome` を返すが、DB などへの問い合わせを `await` できる。
+
+| 項目 | 内容 |
+|------|------|
+| `AsyncRequestCheck::check` | `fn<'a>(&'a self, RequestCheckContext<'a>) -> RequestCheckFuture<'a>` |
+| `RequestCheckFuture<'a>` | `Pin<Box<dyn Future<Output = GateOutcome> + Send + 'a>>` |
+| `RequestCheckContext::head` | 要求のヘッド。`extensions()` からゲートと先の検査の値を読める |
+| `RequestCheckContext::peer_addr` | `GateContext::peer_addr` と同じ |
+| `RequestCheckContext::insert` | 後段が読む値を足す。同じ型があれば `Err`（拒否すること） |
+| `RequestCheckContext::is_exempt_preflight` | 認証のゲートが免除した（認証されていない）プリフライトか |
+
+契約（フェイルクローズ・時間切れ・取り消し・停止・panic）と自作の例は
+[拡張点ガイド](../guide/extension-points.md)、決めた理由は `docs/design/async-request-check.md` を参照。
+
 ## 4. 契約・不変条件
 
 1. **3 trait とも同期 API**: `async fn` を持ち込むと `Box<dyn Middleware>` 等の
-   trait object 保持（dyn 互換性）が壊れるため。既定ハンドラ `Handler::handle` のみ
-   async という非対称設計（[server-api.md](./server-api.md) 参照）。
+   trait object 保持（dyn 互換性）が壊れるため。async なのは既定ハンドラ `Handler::handle` と
+   `AsyncRequestCheck`（どちらも boxed future を返す）だけという非対称設計（[server-api.md](./server-api.md) 参照）。
 2. **`Send + Sync` 必須**: 実装は `Arc<Server>` 経由で複数コネクションタスクから
    共有参照される。
 3. **Middleware は同期ブロッキング I/O 禁止**: 実測でスループットが最大 25% 劣化
@@ -156,7 +174,7 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
   実体（`try_handle_upgrade`）は、いずれもコアの**非公開** `plugin` モジュール内の
   シームであり、公開拡張点ではない。利用者が独自プラグインをこれらのシームへ配線する
   ことはできない（設計判断は `docs/design/plugin-boundary.md` を参照）。利用者が
-  実装できる拡張点は本書の 3 trait・`Interceptor`（本書スコープ外、
+  実装できる拡張点は本書の 3 trait・`AsyncRequestCheck`・`Interceptor`（本書スコープ外、
   [./interceptor-api.md](./interceptor-api.md) 参照）・`Handler` trait に限られる。
 - サーバへの登録 API・リクエスト処理全体の設定: [server-api.md](./server-api.md)
 - `RequestHead` の読み取り API（ヘッダ・パス・クエリ・Cookie）: [http-api.md](./http-api.md)

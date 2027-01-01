@@ -71,7 +71,8 @@ fandhe-backend への貢献ありがとうございます。本ドキュメン�
   `cargo tree` で feature 無効時に対象依存が現れないことを確認します。
 - **拡張点は 4 種 trait に集約**: `Middleware` / `UpgradeHandler` / `RequestGate` /
   `Interceptor`（リダイレクト・レスポンス改変を扱うレスポンダ系のシーム）。
-  新機能を追加する際はまずこの拡張点に載せられないか検討してください。
+  新機能を追加する際はまずこの拡張点に載せられないか検討してください。DB などへの問い合わせを待って
+  要求を通すか決める処理は、4 種とは別の検査点 `AsyncRequestCheck` に載せます。
 - コアクレート（`crates/core` / `crates/http` / `crates/routes`）に重い依存や不要な
   `unsafe` を持ち込まないでください。
 

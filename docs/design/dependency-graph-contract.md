@@ -115,6 +115,7 @@ trait や関数の名前で呼ぶ（trait を含めて数えるかどうかで�
 
 拡張点 trait にはほかに、利用者のコード向けの `Interceptor`（`crates/core/src/interceptor.rs`、同期）がある。
 同梱のプラグインは使わないため、表にも 3.2 節の語彙にも入れない。
+要求を通すかを `await` して決める `AsyncRequestCheck`（`crates/core/src/request_check.rs`、非同期）も同じ扱いにする。
 
 ### 2.2 コア内部のシーム（`crates/core/src/plugin.rs`）
 

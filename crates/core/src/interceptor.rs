@@ -17,6 +17,7 @@
 //! ```text
 //! 1. Middleware::on_request
 //! 2. RequestGate::check（フェイルクローズ。Reject 応答は Interceptor を一切通さない）
+//! 2.5. AsyncRequestCheck::check（登録順に await。フェイルクローズ。拒否応答は Interceptor を一切通さない）
 //! 3. UpgradeHandler::matches
 //! 3.5. Interceptor::intercept（新規。登録順、最初の Some が勝つ）
 //! 4. plugin::try_intercept（intercept が Some なら skip）
@@ -36,7 +37,7 @@
 //!    イシュー #721）
 //! ```
 //!
-//! - **`RequestGate` より後**: ゲートの既定拒否（フェイルクローズ）をユーザーコードで迂回
+//! - **`RequestGate`・`AsyncRequestCheck` より後**: 既定拒否（フェイルクローズ）をユーザーコードで迂回
 //!   させない（A01 アクセス制御対策）
 //! - **`UpgradeHandler` より後**: 確立済みの Upgrade 委譲・permit 引き継ぎ意味論に触れない
 //! - **`plugin::try_intercept` より前**: 登録済みプラグイン（例: `plugin-static`）の応答を
@@ -48,7 +49,7 @@
 //!
 //! `finalize_response` と同じ設計判断で、以下の応答は `Interceptor` の対象外とする:
 //!
-//! - `RequestGate` 拒否応答
+//! - `RequestGate`・`AsyncRequestCheck` の拒否応答
 //! - パースエラー応答（400 等、コネクション処理中に確定するもの）
 //! - Upgrade 委譲失敗時の 501 応答・shutdown 中の 503 応答
 //!

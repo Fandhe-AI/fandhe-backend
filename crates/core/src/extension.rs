@@ -17,6 +17,7 @@
 //! # 非同期・I/O に関する規約
 //!
 //! 3 trait とも dyn 互換のため同期 API とする（`async fn` では `Box<dyn Middleware>` 等で保持できない）。
+//! 要求を通すかを I/O を待って決めるなら、`RequestGate` の後に走る [`crate::AsyncRequestCheck`] を使う。
 //! ただし [`Middleware::on_request`] / [`Middleware::on_response`] /
 //! [`Middleware::on_response_with_status`] の実装は同期ブロッキング I/O を行ってはならない
 //! （PoC-3 実測でスループットが最大 25% 劣化）。I/O が必要なら非同期チャネルへ送り、
@@ -444,7 +445,7 @@ pub trait RequestGate: Send + Sync {
     ///
     /// `extensions` は**このリクエスト専用**の器で、先に評価されたゲートが入れた
     /// 値も読める。全ゲートが [`GateOutcome::Allow`] を返したときだけ、コアが
-    /// 器を `RequestHead::extensions` へ移し、ハンドラが読めるようになる
+    /// 器を `RequestHead::extensions` へ移し、[`crate::AsyncRequestCheck`] とハンドラが読めるようになる
     /// （いずれかが `Reject` なら破棄される）。`insert` が `Err` を返した場合
     /// （同じ型を別のゲートが先に入れた）は、検証結果の差し替えを避けるため
     /// 拒否を返すこと。

@@ -64,6 +64,8 @@
 | R-09 | `crates/plugin-graphql/src/lib.rs` の `try_handle_graphql` | メソッドとパスの条件を `\|\|` から `&&` にする | アクセサの形だけが変わった |
 | R-10 | `crates/plugin-jwt/src/verify.rs` の `verify_inner` | 期限の比較を `exp == 0` にする | JWT の検証が `plugin-hub-wiring` から `plugin-jwt` へ移った。検知は `plugin-jwt` の試験で確かめる |
 
+R-06 は、`first_rejection` が `Option<Response>` を返す形に変わったため、#1544 で作り直した（壊す判断は同じ）。
+
 最初の表の「期待検知チャネル」には、今は検知しないものがある。実際に検知した試験は
 `docs/reports/nfr8-injection-detection-verification.md` の「再計測（2026-12-22、#1532）」にある。
 

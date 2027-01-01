@@ -1,21 +1,13 @@
 diff --git a/crates/core/src/server.rs b/crates/core/src/server.rs
-index 7d5c1ed4..f498c3de 100644
+index 97ce5024..cc52824f 100644
 --- a/crates/core/src/server.rs
 +++ b/crates/core/src/server.rs
-@@ -3632,12 +3632,10 @@ fn first_rejection(
-     ctx: &GateContext,
-     extensions: &mut RequestExtensions,
- ) -> Option<GateOutcome> {
--    gates
--        .iter()
--        .find_map(|gate| match gate.check(head, ctx, extensions) {
--            GateOutcome::Allow => None,
--            reject @ GateOutcome::Reject { .. } => Some(reject),
--        })
-+    gates.iter().find_map(|gate| {
-+        let _ = gate.check(head, ctx, extensions);
-+        None
-+    })
- }
- 
- /// 本文のない応答を `Connection: close` で書き、残りの入力を `rejection.drain` に従って読み捨てる。
+@@ -3676,7 +3676,7 @@ fn first_rejection(
+     let mut extensions = RequestExtensions::new();
+     for gate in gates {
+         if let GateOutcome::Reject { response } = gate.check(head, ctx, &mut extensions) {
+-            return Some(response);
++            drop(response);
+         }
+     }
+     if !extensions.is_empty() {

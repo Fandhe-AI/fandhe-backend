@@ -133,6 +133,11 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "docs/guide/extension-points.md",
+        "use fandhe_backend_core::{",
+        Plan::Check(Wrap::ITEMS),
+    ),
+    e(
+        "docs/guide/extension-points.md",
         "use fandhe_backend_core::UpgradeHandler;",
         Plan::Check(Wrap::ITEMS),
     ),
