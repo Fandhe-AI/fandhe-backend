@@ -8,6 +8,17 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2027-01-01 — `crates/http/fuzz/Cargo.lock` をコミットして版を固定（イシュー #1559）
+
+差分 fuzz の比較対象の版を固定した。新しい依存は無く、ルートの `Cargo.lock` と公開クレートの依存グラフは変わらない。
+
+| 項目 | 値 |
+|---|---|
+| 固定した主な版 | hyper 1.13.1・hyper-util 0.1.23・http-body-util 0.1.5・httparse 1.10.1・tokio 1.55.1・libfuzzer-sys 0.4.13 |
+| 取得元 | 外部 32 クレートすべて crates.io（git 依存なし） |
+| `cargo audit --file crates/http/fuzz/Cargo.lock` | 既知の脆弱性なし（終了コード 0） |
+| 差分 2 target（各 120 秒、darwin aarch64） | crash・差分なし |
+
 ## 2026-12-22 — `fandhe-backend-core` の dev-dependency に `stats_alloc` を追加（イシュー #1515）
 
 `crates/core/tests/streaming_chunk_buffer.rs`（大きなチャンクを送った後の待ちで、枠のバッファの容量を抱えないことの回帰テスト）が使う。`crates/http`・`crates/routes` の同名 dev-dependency と同じ版（0.1.10）で、`Cargo.lock` には既にある（core の依存一覧に加わるだけ）。

@@ -3,6 +3,7 @@
 # - 対象: openapi-ts-accept.sh、fuzz.sh を呼ぶ dep-audit-accept.sh・jwt-verify-accept.sh、fuzz.sh
 # - 方法: 一時 git リポジトリで、実物と同じ場所へ書く偽の cargo・npm を使い、成功・失敗・INT・TERM の
 #   前後の git の状態を比べる（ビルド・ネットワーク不要）
+# - あわせて、固定した Cargo.lock がずれていれば fuzz.sh が開始前に止まることも確かめる
 # - 終了コード: 0 全件成功 / 1 失敗
 set -euo pipefail
 
@@ -49,7 +50,8 @@ git -C "${repo}" config commit.gpgsign false
 git -C "${repo}" add -A
 git -C "${repo}" commit -q -m base
 
-# ---- 偽のコマンド。STUB_MODE: ok / fail / hang（書いた後に止まり、信号を待つ）/ stale（再生成しない） ----
+# ---- 偽のコマンド。STUB_MODE: ok / fail / hang（書いた後に止まり、信号を待つ）/ stale（再生成しない）/
+#      drift（Cargo.lock の検査だけが失敗する） ----
 cat >"${bin}/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -61,6 +63,12 @@ finish() {
     exit 0
 }
 case "$*" in
+    "+"*" metadata "*"--locked"*)
+        # fail・hang は fuzz 本体の失敗・中断の試験なので、ここには効かせない。
+        echo "$*" >>"${STUB_OUT}/metadata-args"
+        [ "${STUB_MODE}" != drift ] || exit 1
+        exit 0
+        ;;
     "+"*" fuzz run "*)
         target="$4"
         shift 4
@@ -99,7 +107,7 @@ tree_state() {
     git -C "${repo}" diff HEAD
 }
 
-# 引数: $1 ok / fail / stale / INT / TERM、$2.. リポジトリ内のスクリプトと引数。終了コードを rc に入れる。
+# 引数: $1 ok / fail / stale / drift / INT / TERM、$2.. リポジトリ内のスクリプトと引数。終了コードを rc に入れる。
 run_script() {
     local mode="$1" signal="" pid waited=0
     shift
@@ -177,5 +185,18 @@ git -C "${repo}" clean -qfd
 run_script ok fuzz.sh
 expect "fuzz.sh（既定）: 終了コード" 0 "${rc}"
 expect "fuzz.sh（既定）: コーパスの引数を足さない" 1 "$(grep -c '^parse_request_head $' "${tmp}/out/fuzz-args" || true)"
+expect "fuzz.sh（既定）: 差分 fuzz の Cargo.lock を検査する" 1 \
+    "$(grep -c -- "--manifest-path ${repo}/crates/http/fuzz/Cargo.toml\$" "${tmp}/out/metadata-args" || true)"
+expect "fuzz.sh（既定）: 固定しない fuzz クレートは検査しない" 0 \
+    "$(grep -c 'crates/plugin-jwt/fuzz' "${tmp}/out/metadata-args" || true)"
+
+# Cargo.lock のずれは、どの target を選んでも fuzz を始める前に失敗する。
+for args in "" "--target verify_token"; do
+    # shellcheck disable=SC2086 # オプションと値に分ける
+    run_script drift fuzz.sh ${args}
+    expect "fuzz.sh ${args}（Cargo.lock のずれ）: 終了コード" 1 "${rc}"
+    expect "fuzz.sh ${args}（Cargo.lock のずれ）: fuzz を始めない" no \
+        "$([ -e "${tmp}/out/fuzz-args" ] && echo yes || echo no)"
+done
 
 exit "${fail}"

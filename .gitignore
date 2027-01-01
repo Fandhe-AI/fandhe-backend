@@ -1,11 +1,12 @@
 /target
 templates/*/target/
 examples/*/target/
-# Cargo.lock はルート（root workspace）の 1 個だけをコミットする。crates.io 公開物の
+# Cargo.lock はルート（root workspace）のものをコミットする。crates.io 公開物の
 # Cargo.lock を決定的にし、公開の package と publish の .crate のダイジェスト照合を
-# 成り立たせるため（docs/design/crates-io-release.md 6 節）。templates/・examples/・
-# fuzz・tests-e2e 等の standalone workspace の Cargo.lock は従来どおりコミットしない
-# （standalone-crates-io-check.sh は公開版で毎回解決する。例外は下の benches の 2 個）。
+# 成り立たせるため（docs/design/crates-io-release.md 6 節）。standalone workspace の
+# Cargo.lock は既定でコミットしない（templates/・examples/・crates/plugin-jwt/fuzz・
+# tests-e2e 等。standalone-crates-io-check.sh は公開版で毎回解決する）。版の固定が要る
+# ものだけ、例外として下の各節の `!` で個別にコミットする。
 Cargo.lock
 !/Cargo.lock
 **/*.rs.bk
@@ -16,6 +17,9 @@ Cargo.lock
 crates/http/fuzz/artifacts/
 crates/http/fuzz/coverage/
 crates/http/fuzz/target/
+# 差分 fuzz の比較対象（hyper・httparse）の版を固定するため Cargo.lock をコミットする
+# （docs/design/fuzzing.md「Cargo.lock の扱い」）。
+!crates/http/fuzz/Cargo.lock
 
 # イシュー #818: JWT 解析部の cargo-fuzz 専用クレート（crates/http/fuzz と同方針。
 # シード corpus はコミット対象）。

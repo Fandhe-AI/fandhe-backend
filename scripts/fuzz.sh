@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
-# fuzz 実行スクリプト（TASK-15.3-1、#87、docs/spec/05-tasks.md）。
-#
-# `FUZZ_DIRS` 配列の各 fuzz クレート（cargo-fuzz / libFuzzer、いずれも root
-# Cargo.toml の workspace から exclude 済みの独立 workspace）の全 fuzz target を、
-# pinned nightly ツールチェーンで実行する。dir どうしは並列に、dir の中の target は
-# 順に実行する（ログは dir ごとにファイルへ受け、全 dir の終了後に FUZZ_DIRS の順で
-# まとめて出す）。対象は次のとおり。
-#   - `crates/http/fuzz`: `crates/http/src` の sans-IO パーサ群（`request.rs` の doc
-#     コメント「I/O なしでそのまま fuzz（TASK-15.3 / #51）に供せる」を実現する CI 側の受け皿）
-#   - `crates/plugin-jwt/fuzz`: JWT 検証プラグインの解析部（JWKS・トークン、イシュー #818。
-#                           DPoP proof、イシュー #902）
-#
-# 本スクリプトは CI（ci.yml の fuzz-smoke ジョブ）から短時間実行（既定 60 秒/target）
-# される「smoke」用途と、ローカルでの長時間スクリーニング（#88 のスコープ）の両方に
-# 使う `--max-total-time` で秒数を切り替える。
-#
-# nightly バージョンは本スクリプトの定数を単一真実源とする
-# （rust-toolchain.toml はリポジトリ既定 = stable を維持し変更しない。
-# .claude/rules/coding-rust.md「fuzz / サニタイザは nightly を明示的に使う」）。
+# FUZZ_DIRS の各 fuzz クレート（cargo-fuzz、root workspace 外）の全 target を pinned nightly で実行する。
+# - 実行順: dir どうしは並列、dir の中の target は順。ログは全 dir の終了後に FUZZ_DIRS の順で出す
+# - 用途: CI の smoke（既定 60 秒/target）と長時間の実行。秒数は --max-total-time で切り替える
+# - 前提: LOCKED_FUZZ_DIRS の Cargo.lock が Cargo.toml と一致する（ずれていれば fuzz を始めずに失敗する）
+# - nightly の版は本スクリプトの PINNED_NIGHTLY を単一真実源とする（rust-toolchain.toml は stable のまま）
+# - 終了コード: 0 全 target 成功 / 1 クラッシュ・前提の不足・不明な引数 / 2 --target の誤り / 130・143 中断
+# 詳細: docs/design/fuzzing.md
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +13,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # fuzz クレートのディレクトリ（REPO_ROOT からの相対パス）。追加時はここに足し、
 # CI（ci.yml fuzz-smoke）のキャッシュ path・slim 対象も同じ dir に揃える。
 FUZZ_DIRS=("crates/http/fuzz" "crates/plugin-jwt/fuzz")
+# 比較対象の版を固定するため Cargo.lock をコミットしている fuzz クレート
+# （理由と更新手順: docs/design/fuzzing.md「Cargo.lock の扱い」）。
+LOCKED_FUZZ_DIRS=("crates/http/fuzz")
 
 # fuzz / サニタイザ計装専用の nightly pin（単一真実源）。更新する場合は本行のみ
 # 変更し、CI 側（ci.yml fuzz-smoke ジョブ）は `rustup toolchain install` で
@@ -196,6 +187,20 @@ if [ "${LIST_ONLY}" -eq 1 ]; then
     printf '%s\n' "${target_names[@]}"
     exit 0
 fi
+
+# 固定した Cargo.lock の検査（欠落・ずれ・取得失敗のどれでも止める）。cargo fuzz run には
+# --locked が無く、ずれた lock を黙って書き換えるため先に確かめる。
+for dir in "${LOCKED_FUZZ_DIRS[@]}"; do
+    manifest="${dir}/Cargo.toml"
+    if ! cargo "+${PINNED_NIGHTLY}" metadata --locked --format-version 1 \
+        --manifest-path "${REPO_ROOT}/${manifest}" >/dev/null; then
+        echo "エラー: ${dir}/Cargo.lock が Cargo.toml と一致しないか、依存を取得できません（上の cargo の出力を参照）。" >&2
+        echo "  内部クレートの版や依存の変更に追随する場合:" >&2
+        echo "    cargo +${PINNED_NIGHTLY} update --workspace --manifest-path ${manifest}" >&2
+        echo "  比較対象（hyper・httparse 等）の版が変わる場合: docs/design/fuzzing.md「Cargo.lock の扱い」の手順に従う" >&2
+        exit 1
+    fi
+done
 
 echo "==> pinned nightly: ${PINNED_NIGHTLY} / max-total-time: ${MAX_TOTAL_TIME}s / targets: ${target_names[*]}"
 
