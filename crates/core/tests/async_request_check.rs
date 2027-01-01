@@ -948,6 +948,39 @@ async fn shutdown_during_a_check_closes_requests_and_refuses_upgrades() {
     timeout(LIMIT, run).await.unwrap().unwrap().unwrap();
 }
 
+/// `rebind` で旧世代になった接続も停止と同じ扱い。許可した要求は処理して閉じ、アップグレードは 503 で拒む。
+#[tokio::test]
+async fn rebind_during_a_check_closes_requests_and_refuses_upgrades() {
+    let hold = Hold::new();
+    let held = hold.clone();
+    let server = server(&Log::default()).async_check(check(move |_ctx| {
+        let hold = held.clone();
+        Box::pin(async move {
+            hold.wait().await;
+            GateOutcome::Allow
+        })
+    }));
+    let mut bound = server.bind("127.0.0.1:0").await.unwrap();
+    let addr = bound.local_addr().unwrap();
+    let handle = bound.rebind_handle();
+    tokio::spawn(bound.run());
+
+    let mut allowed = send(addr, &request("/", "X-User: a\r\n")).await;
+    let mut upgrade = send(addr, &request("/ws", UPGRADE)).await;
+    for _ in 0..2 {
+        hold.entered().await;
+    }
+    timeout(LIMIT, handle.rebind("127.0.0.1:0"))
+        .await
+        .expect("rebind が終わらない")
+        .unwrap();
+    hold.release.add_permits(2);
+    read_response(&mut allowed)
+        .await
+        .assert_is(200, "a:none", CLOSE);
+    read_response(&mut upgrade).await.assert_is(503, "", CLOSE);
+}
+
 /// 停止の猶予を超えた検査は drop され、要求は通らず応答もない。
 #[tokio::test]
 async fn check_exceeding_the_shutdown_grace_is_dropped() {
