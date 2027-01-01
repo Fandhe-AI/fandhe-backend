@@ -48,7 +48,7 @@ WARN は「A補足」（`tracing` 有効時の依存インパクト陽性対照�
 
 | 受け入れ基準 | 判定 | 根拠 |
 |---|---|---|
-| 依存インパクト実測記録（依存クレート数・バイナリサイズ・RSS の増分） | 充足 | `docs/dep-impact/records-2026-07-18_19.md` 該当エントリ（依存 +24 クレート・バイナリ +32.6%・RSS +132.1%〜+145.4%、PoC-10 実測との比較込み） |
+| 依存インパクト実測記録（依存クレート数・バイナリサイズ・RSS の増分） | 充足 | `docs/dep-impact/records.md` 該当エントリ（依存 +24 クレート・バイナリ +32.6%・RSS +132.1%〜+145.4%、PoC-10 実測との比較込み） |
 | `tracing` feature 無効時の依存完全除外確認 | 充足 | A/D/E チェック PASS（一次記録） |
 | `tracing` エコシステムとの連携方式（サンプリング設定・記録粒度の切り替え方法）の設計文書化 | 充足 | `docs/design/tracing-integration.md` |
 | 受け入れテストスクリプトと実行結果の記録 | 充足 | `scripts/accept/tracing-accept.sh`（D/E 追加）+ `docs/reports/task-10-5-acceptance.md`（一次記録）+ 本レポート |
@@ -81,5 +81,5 @@ cargo tree -p backend-framework-core -e normal --no-default-features --features 
 - 一次記録（実行ログ・詳細解説の正本）: `docs/reports/task-10-5-acceptance.md`
 - 性能詳細（TASK-10.4）: `benches/reports/task-10.4-tracing-performance.md`
 - 連携方式設計文書: `docs/design/tracing-integration.md`
-- 依存インパクト記録台帳: `docs/dep-impact/records-2026-07-18_19.md`
+- 依存インパクト記録台帳: `docs/dep-impact/records.md`
 - 関連 Issue: #59（TASK-10.4）・#60（TASK-10.5）・#219（本レポート新設）

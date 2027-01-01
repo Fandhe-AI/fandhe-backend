@@ -102,7 +102,7 @@
 │   │                                    # 探索へ委譲、シグネチャ・空 needle 時 `None` の契約は
 │   │                                    # 不変。`memchr` は既に workspace 依存ツリーに存在した
 │   │                                    # v2.8.3 へ統一解決され新規バージョンの流入なし、
-│   │                                    # `docs/dep-impact/records-2026-08_09.md` 参照）。`RequestHead`
+│   │                                    # `docs/dep-impact/records.md` 参照）。`RequestHead`
 │   │                                    # の内部表現をヘッド部 1 個の所有バッファ
 │   │                                    # （`Box<str>`）+ method / target / 各ヘッダ名・値を
 │   │                                    # `Range<usize>` として保持する方式へ変更した（イシュー

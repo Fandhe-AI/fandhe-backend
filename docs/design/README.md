@@ -105,7 +105,7 @@
   設計（TASK-10.5、#60、REQ-10。`init_tracing`/`TracingOutput`/`WorkerGuard` 保持契約・
   non_blocking の lossy 特性、`TracingConfig` によるサンプリング設定・`exclude_path` に
   よる高頻度パス除外・記録粒度を上げる場合の拡張指針（method/path/status/elapsed_ms 限定の
-  不変条件を維持）、依存インパクト要約（`docs/dep-impact/records-2026-07-18_19.md` 参照）を記述）
+  不変条件を維持）、依存インパクト要約（`docs/dep-impact/records.md` 参照）を記述）
 - [`multi-trial-stability-verification.md`](./multi-trial-stability-verification.md): 複数回
   試行による結果安定性確認プロトコル（TASK-12.5、#46、REQ-12。TASK-12.4-1／TASK-12.4-2 の
   第三者検証プロトコルを無変更で引用しつつ、試行回数 K=3・試行間の条件統一・タスクセット

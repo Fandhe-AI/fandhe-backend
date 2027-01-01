@@ -22,7 +22,7 @@ Conditional Go 条件(2)、196〜214 行の REQ-8 詳細）。
 | `cargo audit` 既知脆弱性 | — | — | — | 0 件 | **0 件** |
 
 > 注記（2026-10-26）: 上表の WebRTC 列は 0.17.1 系の PoC-5 時点の実測（当時の判断記録）。
-> `crates/plugin-webrtc` は 0.21 系へ移行済みで、移行後の実測値は `docs/dep-impact/records-2026-10.md` の
+> `crates/plugin-webrtc` は 0.21 系へ移行済みで、移行後の実測値は `docs/dep-impact/records.md` の
 > 2026-10-26 エントリを参照（依存グラフは縮小したが、別プロセス切り出しを MVP 推奨とする結論は変えない。
 > 経緯は [webrtc-rs-version-strategy.md](./webrtc-rs-version-strategy.md) 3.1 節）。
 

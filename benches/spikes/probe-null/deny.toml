@@ -1,7 +1,7 @@
 # `benches/spikes/probe-null`（上限プローブ、独立 workspace）専用の cargo-deny 設定。
 #
 # ルートの `deny.toml` より緩いのは次の 2 点だけ。どちらも計測専用で公開・配布しないための受容で、
-# 根拠は `docs/dep-impact/records-2026-12.md` の 2026-12-12 の記録にある。
+# 根拠は `docs/dep-impact/records.md` の 2026-12-12 の記録にある。
 #   1. `[bans] deny` から、比較対象の `monoio` と `io-uring` を除いた（ほかはルートの一覧の写し）
 #   2. 下の `[advisories] ignore` 2 件（monoio 経由の依存で、この workspace からは差し替えられない）
 #

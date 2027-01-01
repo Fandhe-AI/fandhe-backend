@@ -95,7 +95,7 @@
   --all-features` の成果物に対し `strings` で `fandhe_backend_plugin_csrf` を検索して 0 件。依存に加えない構成では
   リンクされないため構造上当然の結果であり、直接の証跡として記録する
 - 依存数: `bash scripts/dep-impact.sh` は `--no-default-features` 281・既定 281・`--all-features` 283 で、
-  plugin-jwt 公開準備時点から増分 0（`docs/dep-impact/records-2026-10.md`）
+  plugin-jwt 公開準備時点から増分 0（`docs/dep-impact/records.md`）
 - `unsafe`: `lib.rs` に `#![forbid(unsafe_code)]`、`scripts/unsafe-baseline.json` の `plugin-csrf` は 0・0。
   `bash scripts/unsafe-triage.sh` は「baseline から変化なし」
 - `cargo audit` は既知脆弱性 0 件（終了コード 0）、`cargo deny check` は advisories / bans / licenses /

@@ -35,7 +35,7 @@ tokio = { version = "1", default-features = false, features = ["io-util"] }
 # ゼロ（no_std・alloc 不要な `memmem::find` のみ使用）。workspace 内に既存の
 # axum-ref・plugin-graphql・plugin-webrtc・plugin-websocket 経由で同一バージョン
 # （2.8.3）が既に解決されており、本クレートでの新規追加によるバージョン解決の
-# 増加はない。採否根拠・依存インパクト実測値は docs/dep-impact/records-2026-08_09.md 参照。
+# 増加はない。採否根拠・依存インパクト実測値は docs/dep-impact/records.md 参照。
 memchr = { version = "2.8", default-features = false }
 
 # オプション feature `net`（既定 off）: `TCP_NODELAY` 設定（[`socket`] モジュール）に

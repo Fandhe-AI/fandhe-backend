@@ -69,7 +69,7 @@ check_dep_exclusion() {
         ;;
     esac
 
-    # 有効時のインパクトも参考値として記録する（docs/dep-impact/records*.md に転記済みの値と突合）。
+    # 有効時のインパクトも参考値として記録する（docs/dep-impact/records.md に転記済みの値と突合）。
     # PASS/FAIL 判定には使わない参考値だが、同一の cargo tree 失敗を握りつぶす
     # 構文を残さないよう上記 A と同じフェイルクローズパターンで測定不能を明示する。
     local enabled_tree_output enabled_count
@@ -80,7 +80,7 @@ check_dep_exclusion() {
     # 重複行（同一クレートの複数出現）を除いたクレート名で数える（webrtc 0.21 以降は
     # `rtc-*` 群も含める。0.17 系の旧計測値 23 件は `grep -c webrtc` の行数で、定義が異なる）。
     enabled_count="$(printf '%s\n' "${enabled_tree_output}" | crate_name_column | sort -u | count_matching_lines "${WEBRTC_FAMILY_PATTERN}")"
-    record_warn "A補足: webrtc 有効時の依存インパクト" "cargo tree -p fandhe-backend-core --features webrtc --prefix none | クレート名の重複除去後 grep -cE 'webrtc|^rtc' = ${enabled_count}（webrtc / rtc 系クレート数。docs/dep-impact/records-2026-10.md 参照）"
+    record_warn "A補足: webrtc 有効時の依存インパクト" "cargo tree -p fandhe-backend-core --features webrtc --prefix none | クレート名の重複除去後 grep -cE 'webrtc|^rtc' = ${enabled_count}（webrtc / rtc 系クレート数。docs/dep-impact/records.md 参照）"
 }
 
 # ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@ check_unsafe() {
     # 依存側 unsafe 増分の参考計測。`cargo geiger -p <name>` は workspace 仮想 manifest
     # 配下で誤ったエラー（"virtual manifest" 扱い）を出すため、対象クレートの
     # Cargo.toml を絶対パスで直接指定する（相対パス指定は cargo-geiger 側の制約で
-    # 拒否される）。旧記録（docs/dep-impact/records-2026-07-16_17.md の TASK-8.1 エントリ）は
+    # 拒否される）。旧記録（docs/dep-impact/records.md の TASK-8.1 エントリ）は
     # 誤った呼び出し方に基づき「本環境で実行失敗」としていたが、TASK-8.4 で
     # 正しい呼び出し方を確認し実測できた。
     if check_tool cargo-geiger "cargo install --locked cargo-geiger@0.13.0"; then
@@ -112,7 +112,7 @@ check_unsafe() {
         baseline_line="$(cargo geiger --output-format Ascii --manifest-path "${manifest_path}" --no-default-features 2>/dev/null | grep -E '^[0-9]+/[0-9]+' | tail -1 || true)"
         webrtc_line="$(cargo geiger --output-format Ascii --manifest-path "${manifest_path}" --features webrtc 2>/dev/null | grep -E '^[0-9]+/[0-9]+' | tail -1 || true)"
         if [ -n "${baseline_line}" ] && [ -n "${webrtc_line}" ]; then
-            record_warn "B補足: 依存側 unsafe 増分（webrtc-rs、cargo geiger 実測）" "baseline（webrtc 無効）: ${baseline_line} / webrtc 有効: ${webrtc_line}（Functions 列 used/total。docs/dep-impact/records-2026-10.md に詳細）"
+            record_warn "B補足: 依存側 unsafe 増分（webrtc-rs、cargo geiger 実測）" "baseline（webrtc 無効）: ${baseline_line} / webrtc 有効: ${webrtc_line}（Functions 列 used/total。docs/dep-impact/records.md に詳細）"
         else
             record_skip "B補足: 依存側 unsafe 増分（webrtc-rs）" "cargo geiger の出力解析に失敗。PoC-5 実測（約 2.2 倍）を参考値として引用する"
         fi

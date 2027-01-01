@@ -28,7 +28,7 @@ TASK-2.4（#21、パスインターセプト型境界の確立）・TASK-5.1（#
 | 判定 | 基準 | 詳細 |
 |------|------|------|
 | PASS | A: graphql 無効時の依存完全除外 | `cargo tree -p backend-framework-core -e normal --no-default-features \| grep -c -E 'async-graphql\|bf-plugin-graphql'` = 0 |
-| WARN | A補足: graphql 有効時の依存インパクト（陽性対照） | 同条件 `--features graphql` = 7（`docs/dep-impact/records-2026-07-16_17.md` TASK-5.1 エントリと整合。配線切れでないことの確認が目的で PASS/FAIL 判定には使わない） |
+| WARN | A補足: graphql 有効時の依存インパクト（陽性対照） | 同条件 `--features graphql` = 7（`docs/dep-impact/records.md` TASK-5.1 エントリと整合。配線切れでないことの確認が目的で PASS/FAIL 判定には使わない） |
 | PASS | A補足: pay-for-what-you-use-check.sh | 全プラグイン feature（graphql 含む、動的列挙）の依存・unsafe・バイナリサイズ完全除外を確認 |
 | PASS | A': plugin-graphql 自コード unsafe 0件 | `crates/plugin-graphql/src` に unsafe 0 件（テキストベース走査） |
 | PASS | B: `cargo test -p backend-framework-core --features graphql` | `plugin_graphql_boundary.rs`（`POST /graphql` 実クエリ実行・200・`application/json`・`hello:world`、未登録時 404 フォールスルー、無関係パスのフォールスルー）を含め成功 |

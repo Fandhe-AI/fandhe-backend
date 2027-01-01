@@ -10,10 +10,10 @@
 #      ビルド済み `target/release/examples/minimal`・`tracing_nfr` と `oha` が揃っていれば
 #      `benches/tracing-nfr-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
 #      （自動ビルド・自動ダウンロードはしない）
-#   D: `docs/dep-impact/records*.md` の plugin-tracing エントリと
+#   D: `docs/dep-impact/records.md` の plugin-tracing エントリと
 #      `docs/design/tracing-integration.md` の存在（grep）
 #   E: 依存クレート数増分。`cargo tree -p fandhe-backend-core --features tracing` の union 展開
-#      差分件数を `docs/dep-impact/records-2026-07-18_19.md` 記録値（+24）と突合する。バイナリサイズ・RSS は
+#      差分件数を `docs/dep-impact/records.md` 記録値（+24）と突合する。バイナリサイズ・RSS は
 #      ビルド済みバイナリが無ければ SKIP
 #
 # 基準未達でも `docs/spec/06-roadmap.md` の分岐どおり「デフォルト無効の opt-in feature」を維持する。
@@ -165,10 +165,10 @@ check_nfr() {
 # D: 依存インパクト記録・連携方式設計文書の存在検証（TASK-10.5、#60）
 # ---------------------------------------------------------------------------
 check_dep_impact_docs() {
-    if grep -q "crates/plugin-tracing.*依存インパクト記録" docs/dep-impact/records*.md 2>/dev/null; then
-        record_pass "D: 依存インパクト記録の存在（docs/dep-impact/records*.md）" "plugin-tracing エントリを検出"
+    if grep -q "crates/plugin-tracing.*依存インパクト記録" docs/dep-impact/records.md 2>/dev/null; then
+        record_pass "D: 依存インパクト記録の存在（docs/dep-impact/records.md）" "plugin-tracing エントリを検出"
     else
-        record_fail "D: 依存インパクト記録の存在（docs/dep-impact/records*.md）" "plugin-tracing 依存インパクトエントリが見つからない"
+        record_fail "D: 依存インパクト記録の存在（docs/dep-impact/records.md）" "plugin-tracing 依存インパクトエントリが見つからない"
     fi
 
     if [ -f "docs/design/tracing-integration.md" ]; then
@@ -188,7 +188,7 @@ check_dep_count_increment() {
     fi
 
     # `name vX.Y.Z` 形式のユニークパッケージ行を union 展開して集合差分を取る
-    # （records-2026-07-18_19.md の既存手法、A チェックの grep -c は行出現数のみで実クレート数
+    # （records.md の既存手法、A チェックの grep -c は行出現数のみで実クレート数
     # とは一致しないため別集計とする）。
     local disabled_pkgs enabled_pkgs disabled_count enabled_count new_count
     disabled_pkgs="$(cargo tree -p fandhe-backend-core -e normal --no-default-features 2>/dev/null \
@@ -215,7 +215,7 @@ check_dep_count_increment() {
     enabled_count="$(printf '%s\n' "${enabled_pkgs}" | grep -c . || true)"
     new_count="$(comm -13 <(printf '%s\n' "${disabled_pkgs}") <(printf '%s\n' "${enabled_pkgs}") | grep -c . || true)"
 
-    # records-2026-07-18_19.md 記録値（+24）との突合。`Cargo.lock` 更新等で
+    # records.md 記録値（+24）との突合。`Cargo.lock` 更新等で
     # 若干変動しうるため許容帯を持たせる（webrtc-accept.sh の帯判定と同様の方針）。
     local expected=24
     local tolerance=5
@@ -223,9 +223,9 @@ check_dep_count_increment() {
     diff_abs="$(( new_count > expected ? new_count - expected : expected - new_count ))"
 
     if [ "${diff_abs}" -le "${tolerance}" ]; then
-        record_pass "E: 依存クレート数増分の機械検証" "無効時 ${disabled_count} 件 → 有効時 ${enabled_count} 件（union 展開、新規 +${new_count} 件）。records-2026-07-18_19.md 記録値 +${expected} 件と許容帯（±${tolerance}）内で一致"
+        record_pass "E: 依存クレート数増分の機械検証" "無効時 ${disabled_count} 件 → 有効時 ${enabled_count} 件（union 展開、新規 +${new_count} 件）。records.md 記録値 +${expected} 件と許容帯（±${tolerance}）内で一致"
     else
-        record_warn "E: 依存クレート数増分の機械検証" "無効時 ${disabled_count} 件 → 有効時 ${enabled_count} 件（union 展開、新規 +${new_count} 件）。records-2026-07-18_19.md 記録値 +${expected} 件と乖離（許容帯 ±${tolerance} 超過、Cargo.lock 更新等の環境差の可能性。再計測して records.md への追記と期待値の更新を検討）"
+        record_warn "E: 依存クレート数増分の機械検証" "無効時 ${disabled_count} 件 → 有効時 ${enabled_count} 件（union 展開、新規 +${new_count} 件）。records.md 記録値 +${expected} 件と乖離（許容帯 ±${tolerance} 超過、Cargo.lock 更新等の環境差の可能性。records.md 再計測・更新を検討）"
     fi
 }
 

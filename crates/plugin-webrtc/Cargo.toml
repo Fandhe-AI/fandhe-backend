@@ -21,7 +21,7 @@ workspace = true
 # 境界で完全に分離する。`webrtc` は桁違いの依存インパクトを持つ（PoC-5 の 0.17.1 系で
 # 依存 +189 クレート・バイナリサイズ約 10.4 倍・`unsafe` Functions 約 2.2 倍、
 # docs/spec の Conditional Go 条件(2)。0.21 系へ移行した現在の実測値は
-# docs/dep-impact/records-2026-10.md の 2026-10-26 エントリ）ため、本クレート自体は
+# docs/dep-impact/records.md の 2026-10-26 エントリ）ため、本クレート自体は
 # `webrtc` feature（`crates/core/Cargo.toml` の `optional = true` + `dep:` 構文）
 # 有効時にのみコアの依存グラフへ現れる（`cargo tree -p fandhe-backend-core`
 # で検証）。

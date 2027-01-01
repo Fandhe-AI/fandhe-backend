@@ -51,7 +51,7 @@ WARN は「A補足」（`tracing` 有効時の依存インパクト陽性対照�
 ### A: `tracing` feature 無効時の依存完全除外（TASK-10.4、既存）
 
 pay-for-what-you-use の完全除外を再確認。`bf-plugin-tracing` / `tracing-appender` /
-`tracing-subscriber` は無効構成の依存ツリーに 0 件（`docs/dep-impact/records-2026-07-18_19.md` の
+`tracing-subscriber` は無効構成の依存ツリーに 0 件（`docs/dep-impact/records.md` の
 本タスクエントリと一致）。
 
 ### B: テスト回帰（TASK-10.4、既存）
@@ -67,7 +67,7 @@ RPS 比 98.59%（受け入れ帯 ≥95%）・p95 比 102.27%（受け入れ帯 �
 
 ### D: 依存インパクト記録・連携方式設計文書の存在検証（TASK-10.5、新規）
 
-- `docs/dep-impact/records-2026-07-18_19.md` の「2026-07-18 — `crates/plugin-tracing` 依存インパクト
+- `docs/dep-impact/records.md` の「2026-07-18 — `crates/plugin-tracing` 依存インパクト
   記録（#60、TASK-10.5）」エントリを検出（PASS）
 - `docs/design/tracing-integration.md` の存在を確認（PASS）
 
@@ -75,14 +75,14 @@ RPS 比 98.59%（受け入れ帯 ≥95%）・p95 比 102.27%（受け入れ帯 �
 
 `cargo tree -p backend-framework-core --features tracing` の union 展開（`name
 vX.Y.Z` 形式のユニークパッケージ集合の差分）で無効時 9 件・有効時 33 件・新規 +24 件
-を機械算出し、`docs/dep-impact/records-2026-07-18_19.md` の記録値（+24）と許容帯（±5）で一致を確認
+を機械算出し、`docs/dep-impact/records.md` の記録値（+24）と許容帯（±5）で一致を確認
 （PASS）。
 
 ## 受け入れ基準との対応（TASK-10.5、REQ-10、`docs/spec/05-tasks.md`）
 
 | 受け入れ基準 | 判定 | 根拠 |
 |---|---|---|
-| 依存インパクト実測記録（依存クレート数・バイナリサイズ・RSS の増分） | 充足 | `docs/dep-impact/records-2026-07-18_19.md` 該当エントリ（依存 +24 クレート・バイナリ +32.6%・RSS +132.1%〜+145.4%、PoC-10 実測との比較込み） |
+| 依存インパクト実測記録（依存クレート数・バイナリサイズ・RSS の増分） | 充足 | `docs/dep-impact/records.md` 該当エントリ（依存 +24 クレート・バイナリ +32.6%・RSS +132.1%〜+145.4%、PoC-10 実測との比較込み） |
 | feature 無効時の依存完全除外確認 | 充足 | A/D/E チェック PASS（本レポート） |
 | `tracing` エコシステムとの連携方式（サンプリング設定・記録粒度の切り替え方法）の設計文書化 | 充足 | `docs/design/tracing-integration.md` |
 | 受け入れテストスクリプトと実行結果の記録 | 充足 | `scripts/accept/tracing-accept.sh`（D/E 追加）+ 本レポート |

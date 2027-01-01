@@ -40,7 +40,7 @@ wrapper）に**分散**しており、NFR-6 の受け入れ基準 2 項目と 1:
 | `webrtc-proxy`・`graphql` | `req2-plugin-mechanism.md` 基準 2b（「再検証（#261）」節） | 両 feature とも `cargo tree` で無効時不出現・有効時出現を確認。配線切れなし |
 | `openapi` | `req3-openapi-generation.md` 基準 3 | `cargo tree -p fandhe-backend-core -e normal --no-default-features` で `fandhe-backend-plugin-openapi` 0 件（default 構成でも 0 件）。`--features openapi` でのみ出現 |
 | `websocket` | `req4-websocket.md` | 無効時の依存・コード除外検証済み（`pay-for-what-you-use-check.sh` の動的列挙対象） |
-| `webrtc`（in-process） | `req8-webrtc-attack-surface.md` NFR-5/NFR-6 節 | 無効時除外検証済み。有効時の依存インパクト補足も同レポートに記録（`cargo tree` で `webrtc` 関連 23 件、`docs/dep-impact/records-2026-07-16_17.md` 参照） |
+| `webrtc`（in-process） | `req8-webrtc-attack-surface.md` NFR-5/NFR-6 節 | 無効時除外検証済み。有効時の依存インパクト補足も同レポートに記録（`cargo tree` で `webrtc` 関連 23 件、`docs/dep-impact/records.md` 参照） |
 | `hub-wiring` | `req9-hub-wiring.md` | 無効時除外検証済み |
 | 全 feature 横断（機械ゲート） | `scripts/pay-for-what-you-use-check.sh`（`.github/workflows/ci.yml` `pay-for-what-you-use` ジョブ） | cargo tree（無効時不出現・有効時出現）/ cargo geiger / バイナリサイズ・nm シンボル / 全構成ビルドの 5 段検証。feature を動的列挙するため新規 feature 追加時も自動的に検証対象へ含まれる |
 

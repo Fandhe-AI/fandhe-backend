@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive"] }
 # イシュー #320（`custom.rs::OpenApiDoc::from_json` の JSON 構文検証）で通常
 # 依存へ変更した。従来は `gen-cli` feature 限定の optional 依存だったが、
 # `utoipa`（上記、常に有効）が推移的に `serde_json` を引き込むため、通常
-# 依存化しても `cargo tree` 上の推移依存差はゼロ（`docs/dep-impact/records-2026-07-20_21.md`
+# 依存化しても `cargo tree` 上の推移依存差はゼロ（`docs/dep-impact/records.md`
 # に証跡を記録）。pay-for-what-you-use は「feature 無効時に依存が増えない
 # こと」を要求するのであって「常時有効な依存を持たないこと」は要求しない
 # （`.claude/rules/pay-for-what-you-use.md`）ため、この変更は同原則に反しない。

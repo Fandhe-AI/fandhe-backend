@@ -46,7 +46,7 @@ RUNS=5 DURATION=15s CONNECTIONS=128 bash benches/webrtc-nfr6-bench.sh
 
 ## 計測結果
 
-### バイナリサイズ（参考、`docs/dep-impact/records-2026-07-16_17.md` にも記録）
+### バイナリサイズ（参考、`docs/dep-impact/records.md` にも記録）
 
 | バイナリ | 構成 | サイズ (bytes) |
 |---|---|---|

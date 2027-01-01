@@ -33,8 +33,6 @@ PASS/FAIL 判定し CI に常設するのは `scripts/pay-for-what-you-use-check
 
 - `records.md`: 記録台帳。エントリごとに日付・対象 PR/イシュー・feature 構成・
   計測結果（依存クレート数・バイナリサイズ・`unsafe` 件数）を追記する。
-- `records-<期間>.md`: 過去の記録。`records.md` が 30 KB（`.claude/rules/context-budget.md`）を
-  超える前に、古いエントリを原文のまま移し、`records.md` の「過去の記録」の表に 1 行足す。
 - 本タスク（#17）では、`crates/plugin-*` が存在しない現行 workspace のベースラインを
   初回エントリとして記録した。以降のプラグイン追加 PR はこのベースラインとの差分を確認する。
 
