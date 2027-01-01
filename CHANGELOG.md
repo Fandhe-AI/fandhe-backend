@@ -9,6 +9,13 @@
 
 次の版に入る変更をここに書く。
 
+## [0.8.2] - 2027-01-01
+
+公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.16 節）。
+crates.io にはまだ公開していません（同 7.16 節・8 節のチェックリスト参照）。
+`fandhe-backend-core` に、`await` して要求を通すかを決める検査点を足しました。新設クレートと BREAKING CHANGE はなく、
+0.8.1 から上げるときに直すところはありません。
+
 ### Added
 
 - `fandhe-backend-core`: 要求を通すかを、DB などへの問い合わせを `await` してから決められる検査点 `AsyncRequestCheck` を
@@ -23,6 +30,11 @@
   stderr に 1 行出ます。`panic = "abort"` のビルドでは、panic は報告されません。
 - `fandhe-backend-http`: `location::SameOriginLocation` に `FromStr` を実装しました。`str::parse` で作れます。
   検証は `SameOriginLocation::new` と同じで、`TryFrom<&str>` もそのまま使えます（Rust 1.101 の clippy への対応）。
+
+### Internal
+
+- `fandhe-backend-plugin-jwt`: 鍵の定期更新の future を、ヒープではなくスタックに固定するようにしました
+  （Rust 1.101 の clippy への対応、#1548）。動作は変わりません。
 
 ## [0.8.1] - 2026-12-22
 
