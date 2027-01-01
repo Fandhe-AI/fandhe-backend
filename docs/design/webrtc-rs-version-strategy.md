@@ -239,7 +239,7 @@ rtc-sctp の RTO 指数バックオフ（初期 1 秒・最大 60 秒）とゼ�
 
 ### 4.1 unsafe 削減目的の feature 絞り込み評価（#242）
 
-REQ-8 基準 B補足（依存側 unsafe 増分、WARN）の削減策評価（`docs/dep-impact/records.md`
+REQ-8 基準 B補足（依存側 unsafe 増分、WARN）の削減策評価（`docs/dep-impact/records-2026-07-19_21.md`
 「2026-07-19 — REQ-8 webrtc unsafe 増分の削減策評価とリスク受容判断確定（#242）」参照）
 の一環として、`webrtc` 0.17 系の default-on feature 絞り込みによる依存削減を検討した。
 SDP/ICE/SCTP/DataChannel が単一 feature 構成で不可分に結合しており、

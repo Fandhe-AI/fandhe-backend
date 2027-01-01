@@ -234,7 +234,7 @@ Web 検索（一般 Web 衝突確認）: `wrenframe` を Web 検索したとこ�
     依存していないか確認）
   - `benches/**`・`scripts/**`・`scripts/accept/**`（クレート名を直接参照する
     シェルスクリプト・レポート）
-  - `docs/dep-impact/records.md`・`docs/acceptance/*.md`（記録済みレポート内の
+  - `docs/dep-impact/records*.md`・`docs/acceptance/*.md`（記録済みレポート内の
     クレート名表記。過去レポートは実測値の記録として書き換えず、注記を追加する
     方針を推奨）
   - `AGENTS.md`（クレート名を含む説明箇所）
