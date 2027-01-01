@@ -17,7 +17,7 @@
 # 終了コード:
 #   0 = vulnerability なし（warnings のみ、または完全にクリーン）
 #   1 = vulnerability あり（フェイルクローズ、.claude/rules/security.md）
-#   2 = 前提ツール・引数エラー
+#   2 = 前提ツール・引数エラー、cargo audit の設定ファイル（audit.toml）がある
 #
 # セキュリティ（OWASP A03 インジェクション対策）: advisory の id/title/description 等は
 # 外部の advisory DB に由来する信頼できない文字列として扱う。すべて jq でエスケープ済みの
@@ -29,6 +29,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
+# shellcheck source=lib/cargo-audit.sh
+source "${SCRIPT_DIR}/lib/cargo-audit.sh"
 
 INPUT_JSON=""
 OUTPUT_FILE=""
@@ -128,10 +130,11 @@ else
 
     AUDIT_JSON="${WORKDIR}/cargo-audit.json"
     echo "==> cargo audit --json" >&2
-    # cargo audit は脆弱性検知時に非 0 で終了するため、ここでは終了コードを握りつぶし
-    # JSON 出力のみを後段のトリアージ判定に使う（フェイルクローズの最終判定は
-    # 本スクリプト自身の終了コードで行う）。
-    cargo audit --json > "${AUDIT_JSON}" || true
+    # cargo audit は脆弱性の検知時にも非 0 で終わるため、終了コードではなく JSON で判定する。
+    # 3（設定ファイルの拒否）だけは監査していないので、ここで止める。
+    audit_rc=0
+    run_cargo_audit --json > "${AUDIT_JSON}" || audit_rc=$?
+    [ "${audit_rc}" -ne 3 ] || exit 2
 fi
 
 if ! jq empty "${AUDIT_JSON}" >/dev/null 2>&1; then

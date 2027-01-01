@@ -50,6 +50,7 @@
 │   │                                    # `cargo test` 実行する（stable のみ、イシュー #507）
 │   ├── doc-examples-check.sh          # `docs/guide`・`docs/api` の Rust のコード例を `tools/doc-examples`
 │   │                                    # でコンパイル検査する（`doc` ジョブから呼ぶ、イシュー #1444）
+│   ├── lib/cargo-audit.sh             # cargo audit の唯一の実行口（audit.toml があれば監査を失敗させる）
 │   ├── lib/log-dir.sh                 # 実行ごとの一時ログ置き場（成功時は消し、失敗時は場所と各ログの末尾を表示する）
 │   └── accept/            # 受け入れ検証スクリプト（TASK-1.6-2 で追加、以降 REQ-2/5/6/8/13 分も収録）
 │       ├── README.md                  # 検証基準・前提ツール・実行方法

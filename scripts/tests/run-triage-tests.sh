@@ -668,8 +668,9 @@ mk_audit_repo() { # 依存なしのルート・benches/refs・crates/http/fuzz �
     local d
     rm -rf "${AUDIT_REPO}"
     : > "${AUDIT_LOG}"
-    mkdir -p "${AUDIT_REPO}/scripts"
+    mkdir -p "${AUDIT_REPO}/scripts/lib"
     cp "${SCRIPTS_DIR}/dep-audit.sh" "${SCRIPTS_DIR}/dep-audit-refs.sh" "${SCRIPTS_DIR}/audit-triage.sh" "${AUDIT_REPO}/scripts/"
+    cp "${SCRIPTS_DIR}/lib/cargo-audit.sh" "${AUDIT_REPO}/scripts/lib/"
     mk_pkg "${AUDIT_REPO}" root-pkg
     printf '[workspace]\nexclude = ["benches/refs", "crates/http/fuzz"]\n' >> "${AUDIT_REPO}/Cargo.toml"
     mk_pkg "${AUDIT_REPO}/benches/refs" refs-pkg
