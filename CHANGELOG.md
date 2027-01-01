@@ -16,6 +16,11 @@
   判定より前に走るため、HTTP とアップグレードの両方に同じ検査が掛かります。ゲートが入れた値を読め、ハンドラへ渡す値を
   足せます。時間切れ・切断・graceful shutdown・プリフライト・panic の扱いは `docs/guide/extension-points.md` にあります。
   既存の拡張点の API と動作は変わりません。登録しなければ、要求ごとのメモリの確保も増えません。
+- `fandhe-backend-core`: `AsyncRequestCheck` の検査がコアの上限までに終わらなかったことと、panic したことを、
+  `Server::diagnostics` のシンクへ報告するようにしました（#1564）。`DiagnosticEvent::RequestCheckTimedOut` と
+  `RequestCheckPanicked` が 1 回につき 1 件届き、どの検査で起きたかを `name` で読めます。要求の内容と panic のメッセージは
+  含みません。時間切れの 503 と、panic のときに応答なしで接続を閉じる動作は変わりません。シンクを登録していなければ
+  stderr に 1 行出ます。`panic = "abort"` のビルドでは、panic は報告されません。
 - `fandhe-backend-http`: `location::SameOriginLocation` に `FromStr` を実装しました。`str::parse` で作れます。
   検証は `SameOriginLocation::new` と同じで、`TryFrom<&str>` もそのまま使えます（Rust 1.101 の clippy への対応）。
 

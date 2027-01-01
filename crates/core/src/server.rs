@@ -1356,7 +1356,7 @@ impl Server {
     }
 
     /// ライブラリ内部の実行時診断（accept 失敗・TCP_NODELAY 設定失敗・
-    /// graceful shutdown / rebind の grace 超過強制クローズ）の送信先を
+    /// graceful shutdown / rebind の grace 超過強制クローズ・検査の時間切れと panic 等）の送信先を
     /// 差し替える（イシュー #720）。
     ///
     /// 未登録時（既定）は [`crate::diagnostics::StderrDiagnostics`] が使われ、
@@ -1366,7 +1366,7 @@ impl Server {
     ///
     /// 対象イベントの一覧・呼ばれるスレッド・タスクの文脈は
     /// [`crate::diagnostics::DiagnosticEvent`] を参照。`sink` の `report` は
-    /// [`BoundServer::run_until`] の accept ループ・rebind の背景 drain タスク
+    /// [`BoundServer::run_until`] の accept ループ・rebind の背景 drain タスク・接続タスク
     /// 上で同期的に呼ばれるため、ブロッキング I/O を行ってはならない
     /// （[`crate::diagnostics::Diagnostics`] の契約。既定シンク
     /// [`crate::diagnostics::StderrDiagnostics`] はこの契約の意図的な例外
@@ -2948,6 +2948,7 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     gate_ctx,
                     response_deadline(conn.started_at, server.max_connection_lifetime),
                     &mut keep_alive,
+                    &*server.diagnostics,
                 ))
                 .await;
                 // 待つ間に停止や生存期間の終わりが来ていれば、拒否の応答も `Connection: close` にする。

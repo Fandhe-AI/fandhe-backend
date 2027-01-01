@@ -67,6 +67,8 @@ Middleware::on_request → RequestGate（全て許可）→ AsyncRequestCheck（
   少なくても `min(30 秒, max_connection_lifetime)` は残す。達したら検査を drop し、空の 503 を返して接続を閉じる
 - 期限は `tokio::time::timeout_at` で待つ。接続で使い回すタイマーを素のまま poll すると、tokio の協調予算を使い切り
   続ける検査（すぐ返る非同期処理を回し続けるループなど）の間は鳴らず、503 にならないまま枠を握り続けるため
+- 達したら、止まっていた検査の名前を付けて `DiagnosticEvent::RequestCheckTimedOut` を 1 件、503 の送信前に報告する。
+  検査自身が返した 503 では報告しないため、両者を区別できる。上限の長さは要求ごとに変わるので載せない
 - この上限は、終わらない検査が `max_connections` の枠を握り続けるのを防ぐためのもの。利用者を待たせない長さではないので、
   問い合わせには実装側で短い時間切れを付け、時間切れを拒否にする
 
@@ -117,32 +119,47 @@ Middleware::on_request → RequestGate（全て許可）→ AsyncRequestCheck（
 ほかの案は、`UpgradeHandler` などと同じく飛ばすもの。実装は楽になるが、接続元のアドレスなど認証によらない検査まで
 素通しになり、しかも検査の実装からはそれが見えない。
 
-### 4.5 panic: 捕まえず、応答なしで接続を閉じる
+### 4.5 panic: 報告してから巻き戻しを再開し、応答なしで接続を閉じる
 
-`Handler` の panic と同じく、接続のタスクの中で巻き戻る。後段の処理へ進む道がないため、要求は通らない。ほかの接続と
-サーバは動き続ける。`handle_connection` を直接呼ぶ場合は、呼び出し側へ伝わる（`Handler` と同じ）。
+相手から見た動作は `Handler` の panic と同じ。接続のタスクが巻き戻り、後段の処理へ進む道がないため、要求は通らない。
+ほかの接続とサーバは動き続ける。`handle_connection` を直接呼ぶ場合は、元の payload のまま呼び出し側へ伝わる。
 
-ほかの案は、捕まえて 500 を返すもの。相手には親切だが、poll ごとに `catch_unwind` が要り、`Handler` と扱いが分かれる。
+`Middleware` からは見えないので、検査の名前を付けて `DiagnosticEvent::RequestCheckPanicked` を 1 件報告する。
+
+- 検査の列を回す future の poll を `catch_unwind` で包む。捕まえたら報告し、必ず `resume_unwind` する。許可へ合流する
+  道は作らない。`check` が future を作る前の panic も入る
+- 報告は巻き戻しの外で行う。シンクが panic しても二重の panic（プロセスの停止）にならず、要求も通らない
+- panic のメッセージは要求の内容を含みうるため、payload の中身は見ない
+- 期限で drop した検査の `Drop` が panic したときは、panic だけを報告し、応答は返らない。503 なら時間切れ、応答なしなら
+  panic、という対応を保つ
+
+| ほかの案 | 採らなかった理由 |
+|---|---|
+| 捕まえて 500 を返す | 相手には親切だが、`Handler` と扱いが分かれる |
+| `Drop` のガードで `std::thread::panicking()` を見る | 同じタスクの別の処理の panic で巻き戻るとき、待っていただけの検査も panic と誤って報告する。シンクを巻き戻しの最中に呼ぶことにもなる |
+| 検査を別のタスクで走らせ、`JoinError` を見る | future が要求を借りているため、`'static` にできない |
 
 ## 5. 費用
 
 - 登録しないとき: 要求ごとに `Vec` が空かを 1 回見るだけ。future もタイマーの操作も増えない。接続 future も大きくしない
   （検査を回す future は `Box` に入れ、ゲートの結果を待ちの間に持ち越さない）
 - 登録したとき: 要求ごとに `Box` が 1 つと、検査ごとに 1 つ。検査がすぐ終わらず待ちに入ったときだけ、タイマーの
-  登録と解除が 1 回ずつ。接続で使い回すタイマーを使わない理由は 4.1 節
+  登録と解除が 1 回ずつ。接続で使い回すタイマーを使わない理由は 4.1 節。検査の poll ごとに `catch_unwind` が 1 回
+  （4.5 節）
 
 ## 6. 制限
 
 - 検査が future の中でスレッドを塞ぐ（`await` に戻らない）と、コアの上限でも止められない
 - 接続を確立した後は検査しない。WebSocket の接続中の取り消しは利用側の処理になる
-- 時間切れと panic は診断（`Diagnostics`）へ報告しない。時間切れは `Middleware` から 503 として見える
+- `panic = "abort"` のビルドでは panic を捕まえられず、プロセスが止まり、診断（`Diagnostics`）へも報告されない
+- 時間切れと panic の報告は間引かない。既定のシンクへの影響は [`diagnostics-sink.md`](./diagnostics-sink.md) 7 節
 
 ## 7. 確かめ方
 
 `crates/core/tests/async_request_check.rs`。順序・拒否・値の受け渡しと、4 節の各項目を実 TCP で確かめる。
 WebSocket の実際の委譲先での確認は、同ファイルの `websocket` モジュール（`websocket` feature 有効時）。
 
-イシュー #1544 の受け入れ基準との対応（試験名は上のファイルのもの）。
+イシュー #1544 と #1564 の受け入れ基準との対応（試験名は上のファイルのもの）。
 
 | 受け入れ基準 | 確かめるもの |
 |---|---|
@@ -157,6 +174,10 @@ WebSocket の実際の委譲先での確認は、同ファイルの `websocket` 
 | 時間切れの扱い（4.1 節） | `check_exceeding_the_deadline_is_dropped_and_rejected`・`check_exhausting_the_coop_budget_still_hits_the_deadline`・`deadline_closes_the_connection_regardless_of_elapsed_lifetime`・`check_keeps_a_minimum_budget_near_the_end_of_the_lifetime` |
 | 切断の扱い（4.2 節） | `check_runs_to_completion_after_the_peer_disconnects`・`half_closed_peer_still_gets_the_response` |
 | graceful shutdown の扱い（4.3 節） | `shutdown_during_a_check_closes_requests_and_refuses_upgrades`・`rebind_during_a_check_closes_requests_and_refuses_upgrades`・`check_exceeding_the_shutdown_grace_is_dropped` |
+| 時間切れの報告（4.1 節、#1564） | `timed_out_check_is_reported_once_by_name` |
+| panic の報告（4.5 節、#1564） | `panicking_check_is_reported_once_by_name`・`panic_while_dropping_a_timed_out_check_is_reported_as_panic`・`panic_payload_reaches_the_direct_caller_unchanged` |
+| 許可・拒否・切断・猶予の超過・別の処理の panic では報告しない（#1564） | `decided_checks_are_not_reported`・`check_runs_to_completion_after_the_peer_disconnects`・`check_exceeding_the_shutdown_grace_is_dropped`・`check_dropped_by_an_unrelated_panic_is_not_reported` |
+| シンクが panic しても要求は通らない（#1564） | `panicking_sink_does_not_change_the_rejection` |
 | 登録しないとき、既存のベンチマークが悪化しない | 専用の試験はない。増える処理は 5 節のとおり `Vec` が空かの確認 1 回だけ |
 | 既存の拡張点の API と動作が変わらない | 専用の試験はない。`crates/core` の既存の試験で確かめる |
 | 評価の順序の説明が新しい順序に直る | `docs/guide/extension-points.md` と、`crates/core/src/interceptor.rs` の冒頭（文書。試験はない） |

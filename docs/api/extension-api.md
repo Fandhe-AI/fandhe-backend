@@ -132,6 +132,9 @@ body)` ヘルパで構築でき、`Retry-After` 等ヘッダ付き拒否応答�
 | `RequestCheckContext::insert` | 後段が読む値を足す。同じ型があれば `Err`（拒否すること） |
 | `RequestCheckContext::is_exempt_preflight` | 認証のゲートが免除した（認証されていない）プリフライトか |
 
+コアの上限による時間切れと panic は、検査の `name` を付けて `Server::diagnostics` のシンクへ報告される
+（`DiagnosticEvent::RequestCheckTimedOut`・`RequestCheckPanicked`）。
+
 契約（フェイルクローズ・時間切れ・取り消し・停止・panic）と自作の例は
 [拡張点ガイド](../guide/extension-points.md)、決めた理由は `docs/design/async-request-check.md` を参照。
 
