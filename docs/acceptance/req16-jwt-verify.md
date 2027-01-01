@@ -72,7 +72,7 @@
 - `Cargo.lock` は本リポジトリで追跡されない（`git ls-files` に無い）ため、lock 差分では比較できない。
   代わりに外部依存 4 種が着手前コミット `e9ceffd` の `plugin-hub-wiring/Cargo.toml` に宣言済みであることを確認した
 - `--all-features` の core ツリーで `ring` が現れる場合は webrtc 経由であり、plugin-jwt 経由ではない
-  （`docs/dep-impact/records.md` #822 節と同じ手法。plugin-jwt 自体は 0 件）
+  （`docs/dep-impact/records-2026-10.md` #822 節と同じ手法。plugin-jwt 自体は 0 件）
 - `cargo-geiger` による二重検証は未導入のため**未実施**（`forbid(unsafe_code)` と `unsafe-baseline` で代替確認）
 
 ### E（基準 5）
@@ -205,7 +205,7 @@ cargo test -p fandhe-backend-plugin-jwt --features jwks-refresh --test refresh_g
 
 ## 依存ゼロの確認（基準 4 の `jwks-refresh` 部分、設計 8.2）
 
-`docs/dep-impact/records.md` の #894 節と矛盾しない（重複は参照で済ませる）。
+`docs/dep-impact/records-2026-10.md` の #894 節と矛盾しない（重複は参照で済ませる）。
 
 - (a) `cargo tree -p fandhe-backend-plugin-jwt -e normal --depth 1`: 無効時は `tokio` への直接の辺なし、
   `--features jwks-refresh` で現れる（陽性対照）。

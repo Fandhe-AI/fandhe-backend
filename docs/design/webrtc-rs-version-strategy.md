@@ -64,7 +64,7 @@
   2 層構造である
 - 0.20 系では解消しなかった（`rtc-dtls` 0.20.5 が `p256` / `p384` を引くため）。0.21.1 は
   `crypto-bigint` を依存グラフに含まない。移行後の `cargo audit` は exit 0、`cargo deny` の
-  advisories / bans / licenses / sources は ok（検証結果は `docs/dep-impact/records.md` の
+  advisories / bans / licenses / sources は ok（検証結果は `docs/dep-impact/records-2026-10.md` の
   2026-10-26 エントリと PR 本文）
 - 移行対象は in-process の `crates/plugin-webrtc` のみ。`crates/plugin-webrtc-proxy` は `webrtc-rs` に
   依存しないため影響を受けない（「2.」の前提どおり）。ワイヤ契約（`POST /rtc/offer` の JSON）は不変
@@ -266,7 +266,7 @@ SDP/ICE/SCTP/DataChannel が単一 feature 構成で不可分に結合してお�
   `crates/plugin-webrtc-proxy` 側の責務であり、本ドキュメントでは参照に留めてスコープを混入させない
 
 > 注記（2026-10-26）: 上記の `+189` クレート・`unsafe` Functions 約 2.2 倍は 0.17.1 系の PoC-5 時点の
-> 数値（当時の判断記録）。0.21 系への移行後の実測値は `docs/dep-impact/records.md` の
+> 数値（当時の判断記録）。0.21 系への移行後の実測値は `docs/dep-impact/records-2026-10.md` の
 > 2026-10-26 エントリを参照。依存グラフが縮小した（`rtc-*` 群へ再編され、ネイティブ暗号の
 > `p256` / `p384` / `crypto-bigint` 系を引かない）が、本フレームワークの方針（別プロセス切り出しを
 > MVP 推奨とする）は変えない。

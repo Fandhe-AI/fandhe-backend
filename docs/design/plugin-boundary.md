@@ -470,7 +470,7 @@ fandhe-backend-core`（`--no-default-features`・既定・`--all-features` の�
 `fandhe-backend-plugin-csrf` が現れないクレートは core・http・routes・plugin-jwt・
 plugin-hub-wiring のほか、plugin-websocket / graphql / openapi / webrtc / webrtc-proxy /
 tracing / cors / compression / static（`--all-features`）と `templates/app`（#832 で実測。
-`docs/acceptance/req17-csrf-gate.md`・`docs/dep-impact/records.md`）。plugin-csrf 自身の
+`docs/acceptance/req17-csrf-gate.md`・`docs/dep-impact/records-2026-10.md`）。plugin-csrf 自身の
 外部依存は無く、core / http 経由で既に解決される crate だけが現れる。
 
 JWT 検証は TASK-9.1（#61）の HS256（HMAC-SHA256、`hmac`/`sha2`）共有秘密鍵

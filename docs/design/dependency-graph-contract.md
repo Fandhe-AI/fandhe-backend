@@ -1228,6 +1228,24 @@ plugin-jwt の試験で同時に直した変更。次の 2 件が E（閉包違�
 3. **正当性根拠**: `tools/doc-examples/Cargo.toml` の差分は `license` の 1 行だけで、依存は変わらない。`.gitignore` の差分は
    コメント、ほかの 2 件は文書の説明だけである。プラグインの実装ロジックは含まず、拡張点の契約・依存の方向（1 節）には影響しない
 
+## 4 補遺 8. 記載例（#1593 / PR #1597、依存インパクト記録の分割に伴う参照先の直し）
+
+依存インパクト記録を期間別のファイルへ移し、記録を指す参照を直した変更。プラグイン 2 件の `Cargo.toml` の
+コメントも直すためゲートの判定対象になり、次の 10 件が E（閉包違反候補）と判定された。
+
+1. **対象コミット/PR**: PR #1597（#1593）
+2. **E ファイルパスと閉じない理由**:
+   - `CHANGELOG.md`・`benches/README.md`・`benches/reports/multi-framework-compare-2026-08.md`・
+     `benches/spikes/probe-null/README.md`: 移した記録を指す参照が、これらの文書にある。判定規則の D（`docs/*` など）に
+     含まれないため E になる
+   - `benches/refs/Cargo.toml`・`benches/refs/deny.toml`・`benches/spikes/probe-null/deny.toml`・
+     `crates/http/Cargo.toml`: 移した記録を指すコメントが、各ファイルにある
+   - `benches/reports/world-fastest-spikes.json`・`benches/reports/world-fastest-spikes.md`: 出典の
+     `docs/design/world-fastest-plan.md` の参照先を直したため、生成物が持つ出典の sha256 を再生成した
+3. **正当性根拠**: 10 件のうち生成物 2 件の差分は sha256 の行だけで、残る 8 件の差分は記録の参照先の直しだけである。
+   `Cargo.toml` と `deny.toml` の差分はコメント行だけである。
+   依存・コード・公開 API・依存の方向（1 節）は変わらず、プラグインの実装ロジックは含まない
+
 ## 6. 検証コマンド
 
 ```bash
