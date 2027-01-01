@@ -897,6 +897,13 @@ assert_exit_code "AUDIT_ROOTS の隠しディレクトリの lock 欠落は失�
 assert_contains "lock が要る workspace を示す" "${OUT}" "違反: benches/.hidden"
 
 mk_audit_repo
+add_lockless_ws benches/extra
+run_audit "" dep-audit.sh
+assert_exit_code "AUDIT_ROOTS の lock 欠落は失敗" 1 "${CODE}"
+assert_eq "同じ lock の欠落を 1 回だけ報告する" "違反: ${AUDIT_REPO}/benches/extra に Cargo.lock がありません" \
+    "$(grep -F -- "benches/extra" <<< "${OUT}")"
+
+mk_audit_repo
 NL_DIR="${AUDIT_REPO}/examples/a"$'\n'"b"
 mk_pkg "${NL_DIR}" nl-pkg
 run_audit "" dep-audit.sh

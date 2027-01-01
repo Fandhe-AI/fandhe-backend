@@ -195,7 +195,12 @@ discover_lockless() {
             case "${root}/" in "${REPO_ROOT}/${audit_root}"/*) in_audit_root=1 ;; esac
         done
         if [ "${in_audit_root}" -eq 1 ]; then
-            echo "違反: ${lock%/Cargo.lock} は Cargo.lock のコミットが必須の場所（${AUDIT_ROOTS[*]}）にありますが、監査対象に入っていません" >&2
+            # discover_workspaces が探さない場所だけ知らせる（ほかは lock の欠落として報告済み）
+            case "/${lock}" in
+                */.* | */target/*)
+                    echo "違反: ${lock%/Cargo.lock} は Cargo.lock のコミットが必須の場所（${AUDIT_ROOTS[*]}）にありますが、監査対象に入っていません" >&2
+                    ;;
+            esac
             rc=1
             continue
         fi
