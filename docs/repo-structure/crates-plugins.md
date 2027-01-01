@@ -110,6 +110,7 @@
 │   │   └── fuzz/                      # cargo-fuzz 専用クレート（root workspace から exclude、
 │   │                                    # `crates/http/fuzz` と同パターン、イシュー #818。DPoP proof
 │   │                                    # 解析部の target `dpop_*` 3 本を追加、イシュー #902）
+│   │                                    # lock はコミットせず、監査時に生成する（設定は専用の `deny.toml`、#1584）
 │   ├── plugin-hub-wiring              # hub 共通配線（テナント境界ゲート等、Gate 型）。opt-in feature
 │   │                                    # `dpop`（イシュー #905、既定無効）は `fandhe-backend-plugin-jwt/dpop`
 │   │                                    # の転送のみで新規依存なし。有効化は
