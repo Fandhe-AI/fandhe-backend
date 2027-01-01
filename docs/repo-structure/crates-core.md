@@ -215,5 +215,6 @@
 │   │                                    # `tests/async_request_check.rs`、
 │   │                                    # `Server::async_check`）を追加した。全ゲートの許可後・
 │   │                                    # Upgrade 判定の前に、I/O を `await` して要求を通すか決める
-│   │                                    # （設計は `docs/design/async-request-check.md`）。
+│   │                                    # （設計は `docs/design/async-request-check.md`）。時間切れと
+│   │                                    # panic は `Diagnostics` へ報告する（イシュー #1564）。
 ```

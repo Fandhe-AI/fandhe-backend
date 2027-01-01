@@ -3,7 +3,7 @@
 //! - 待つ間もほかの接続が進む、同期のゲートの後・アップグレードの判定の前に走る
 //! - 拒否の応答がそのまま届き、後段（`Interceptor`・プラグイン・`Handler`・アップグレード）へ進まない
 //! - 値の受け渡しと要求ごとの分離、複数の検査の順序
-//! - 時間切れ・切断・graceful shutdown・プリフライトの免除・panic
+//! - 時間切れ・切断・graceful shutdown・プリフライトの免除・panic と、時間切れ・panic の診断への報告
 //!
 //! WebSocket の実際の委譲先での確認は、末尾の `websocket` モジュール（feature 有効時だけ）に置く。
 
@@ -33,14 +33,17 @@ const LIMIT: Duration = Duration::from_secs(10);
 type CheckFn = dyn for<'a> Fn(RequestCheckContext<'a>) -> RequestCheckFuture<'a> + Send + Sync;
 
 /// クロージャを検査にする。
-struct FnCheck(Box<CheckFn>);
+struct FnCheck {
+    name: &'static str,
+    run: Box<CheckFn>,
+}
 
 impl AsyncRequestCheck for FnCheck {
     fn name(&self) -> &'static str {
-        "fn-check"
+        self.name
     }
     fn check<'a>(&'a self, ctx: RequestCheckContext<'a>) -> RequestCheckFuture<'a> {
-        (self.0)(ctx)
+        (self.run)(ctx)
     }
 }
 
@@ -48,7 +51,22 @@ fn check<F>(f: F) -> FnCheck
 where
     F: for<'a> Fn(RequestCheckContext<'a>) -> RequestCheckFuture<'a> + Send + Sync + 'static,
 {
-    FnCheck(Box::new(f))
+    named("fn-check", f)
+}
+
+fn named<F>(name: &'static str, f: F) -> FnCheck
+where
+    F: for<'a> Fn(RequestCheckContext<'a>) -> RequestCheckFuture<'a> + Send + Sync + 'static,
+{
+    FnCheck {
+        name,
+        run: Box::new(f),
+    }
+}
+
+/// 常に許可する検査。
+fn allowing(name: &'static str) -> FnCheck {
+    named(name, |_ctx| Box::pin(async { GateOutcome::Allow }))
 }
 
 /// 同期のゲートが検証して入れる値。
@@ -98,6 +116,27 @@ impl Log {
     fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap())
     }
+    /// 届いた診断の `Debug` と `Display` を 1 件 1 行で残すシンク。
+    fn sink(&self) -> impl Fn(&DiagnosticEvent<'_>) + Send + Sync + 'static {
+        let log = self.clone();
+        move |event: &DiagnosticEvent<'_>| log.push(format!("{event:?} {event}"))
+    }
+}
+
+/// `Log::sink` が残す、時間切れの報告の全文。
+fn timed_out(name: &str) -> String {
+    format!(
+        "RequestCheckTimedOut {{ name: \"{name}\" }} \
+         検査 {name} が上限までに終わらなかったため 503 で拒否します"
+    )
+}
+
+/// `Log::sink` が残す、panic の報告の全文。
+fn panicked(name: &str) -> String {
+    format!(
+        "RequestCheckPanicked {{ name: \"{name}\" }} \
+         検査 {name} が panic したため応答せずに接続を閉じます"
+    )
 }
 
 /// 後段の拡張点と `Handler` を兼ね、呼ばれたことを `Log` に残す。
@@ -856,21 +895,24 @@ async fn check_runs_to_completion_after_the_peer_disconnects() {
     let dropped = Arc::new(AtomicBool::new(false));
     let completed = Arc::new(Semaphore::new(0));
     let (held, flag, done) = (hold.clone(), Arc::clone(&dropped), Arc::clone(&completed));
-    let addr = spawn(server(&Log::default()).async_check(check(move |_ctx| {
-        let (hold, done) = (held.clone(), Arc::clone(&done));
-        let guard = DropFlag {
-            dropped: Arc::clone(&flag),
-            finished: false,
-        };
-        Box::pin(async move {
-            let mut guard = guard;
-            hold.wait().await;
-            guard.finished = true;
-            done.add_permits(1);
-            GateOutcome::Allow
-        })
-    })))
-    .await;
+    let events = Log::default();
+    let server = server(&Log::default())
+        .diagnostics(events.sink())
+        .async_check(check(move |_ctx| {
+            let (hold, done) = (held.clone(), Arc::clone(&done));
+            let guard = DropFlag {
+                dropped: Arc::clone(&flag),
+                finished: false,
+            };
+            Box::pin(async move {
+                let mut guard = guard;
+                hold.wait().await;
+                guard.finished = true;
+                done.add_permits(1);
+                GateOutcome::Allow
+            })
+        }));
+    let addr = spawn(server).await;
 
     let stream = send(addr, &request("/", "")).await;
     hold.entered().await;
@@ -885,6 +927,7 @@ async fn check_runs_to_completion_after_the_peer_disconnects() {
         .expect("検査が最後まで走らない")
         .unwrap();
     assert!(!dropped.load(Ordering::SeqCst));
+    assert!(events.take().is_empty());
 }
 
 /// 要求を送って送信側だけを閉じた相手も、検査の後の応答を受け取れる。
@@ -989,9 +1032,10 @@ async fn check_exceeding_the_shutdown_grace_is_dropped() {
     let hold = Hold::new();
     let dropped = Arc::new(AtomicBool::new(false));
     let (held, flag) = (hold.clone(), Arc::clone(&dropped));
+    let events = Log::default();
     let server = server(&log)
         .shutdown_grace_period(Duration::from_millis(50))
-        .diagnostics(|_event: &DiagnosticEvent<'_>| {})
+        .diagnostics(events.sink())
         .async_check(check(move |_ctx| {
             let hold = held.clone();
             let guard = DropFlag {
@@ -1012,6 +1056,12 @@ async fn check_exceeding_the_shutdown_grace_is_dropped() {
     assert!(read_to_close(&mut stream).await.is_empty());
     assert!(dropped.load(Ordering::SeqCst));
     assert!(log.take().is_empty());
+    // 猶予の超過そのものは別のイベントで届く。検査の時間切れ・panic としては報告しない。
+    let events = events.take();
+    assert!(
+        !events.iter().any(|event| event.contains("RequestCheck")),
+        "{events:?}"
+    );
 }
 
 // --- プリフライトの免除 ---
@@ -1112,6 +1162,231 @@ async fn panicking_check_never_lets_the_request_through() {
     read_response(&mut stream)
         .await
         .assert_is(200, "a:none", KEEP);
+}
+
+// --- 診断への報告 ---
+
+/// 要求と panic のメッセージに入れる目印。報告の全文を照合し、混ざらないことを確かめる。
+const SECRET: &str = "secret-marker";
+
+/// 時間切れは、止まっていた検査の名前で 1 件だけ届く。要求の内容は入らない。
+#[tokio::test]
+async fn timed_out_check_is_reported_once_by_name() {
+    for upgrade in ["", UPGRADE] {
+        let (log, events) = (Log::default(), Log::default());
+        let server = server(&log)
+            .max_connection_lifetime(Duration::from_millis(300))
+            .diagnostics(events.sink())
+            .async_check(allowing("first"))
+            .async_check(named("second", |_ctx| Box::pin(pending())))
+            .async_check(allowing("third"));
+        let addr = spawn(server).await;
+        let headers = format!("X-User: {SECRET}\r\n{upgrade}");
+        let mut stream = send(addr, &request(&format!("/{SECRET}"), &headers)).await;
+        read_response(&mut stream).await.assert_is(503, "", CLOSE);
+        assert!(read_to_close(&mut stream).await.is_empty());
+        assert_eq!(events.take(), [timed_out("second")]);
+        assert_eq!(log.take(), ["response 503 values=0"]);
+    }
+}
+
+/// panic は、起こした検査の名前で 1 件だけ届く。要求の内容も panic のメッセージも入らない。
+/// 要求は通らず、先に開いていた接続は続けて使える。
+#[tokio::test]
+async fn panicking_check_is_reported_once_by_name() {
+    let (log, events) = (Log::default(), Log::default());
+    let server = server(&log)
+        .diagnostics(events.sink())
+        .async_check(allowing("first"))
+        .async_check(named("second", |ctx| {
+            // future を作る前の panic。
+            assert!(ctx.head().header("x-at") != Some("sync"), "{SECRET}");
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                // 待ちをまたいだ後の panic。
+                assert!(ctx.head().header("x-at") != Some("async"), "{SECRET}");
+                GateOutcome::Allow
+            })
+        }))
+        .async_check(allowing("third"));
+    let addr = spawn(server).await;
+    let ok = request("/", "X-User: a\r\n");
+    let mut opened = send(addr, &ok).await;
+    read_response(&mut opened)
+        .await
+        .assert_is(200, "a:none", KEEP);
+    log.take();
+
+    for at in ["sync", "async"] {
+        for upgrade in ["", UPGRADE] {
+            let headers = format!("X-At: {at}\r\nX-User: {SECRET}\r\n{upgrade}");
+            let mut stream = send(addr, &request(&format!("/{SECRET}"), &headers)).await;
+            assert!(read_to_close(&mut stream).await.is_empty());
+            assert_eq!(events.take(), [panicked("second")], "{at} {upgrade}");
+            assert!(log.take().is_empty());
+        }
+    }
+
+    opened.write_all(&ok).await.unwrap();
+    read_response(&mut opened)
+        .await
+        .assert_is(200, "a:none", KEEP);
+    let mut fresh = send(addr, &ok).await;
+    read_response(&mut fresh)
+        .await
+        .assert_is(200, "a:none", KEEP);
+    assert!(events.take().is_empty());
+}
+
+/// 許可・拒否・検査自身が返した 503 は報告しない。
+#[tokio::test]
+async fn decided_checks_are_not_reported() {
+    let events = Log::default();
+    let server = server(&Log::default())
+        .diagnostics(events.sink())
+        .async_check(check(|ctx| {
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                match ctx.head().path() {
+                    "/denied" => GateOutcome::reject(403, Vec::new()),
+                    "/unavailable" => GateOutcome::reject(503, Vec::new()),
+                    _ => GateOutcome::Allow,
+                }
+            })
+        }));
+    let addr = spawn(server).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    for (path, status) in [("/", 200), ("/denied", 403), ("/unavailable", 503)] {
+        stream.write_all(&request(path, "")).await.unwrap();
+        assert_eq!(read_response(&mut stream).await.status, status);
+    }
+    assert!(events.take().is_empty());
+}
+
+/// 同じタスクの別の処理の panic で巻き戻され、drop されただけの検査は報告しない。
+#[tokio::test]
+async fn check_dropped_by_an_unrelated_panic_is_not_reported() {
+    let events = Log::default();
+    let hold = Hold::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (held, flag) = (hold.clone(), Arc::clone(&dropped));
+    let server = Server::new()
+        .diagnostics(events.sink())
+        .async_check(check(move |_ctx| {
+            let hold = held.clone();
+            let guard = DropFlag {
+                dropped: Arc::clone(&flag),
+                finished: false,
+            };
+            Box::pin(async move {
+                let _guard = guard;
+                hold.wait().await;
+                GateOutcome::Allow
+            })
+        }));
+    let (mut client, stream) = tokio::io::duplex(1024);
+    client.write_all(&request("/", "")).await.unwrap();
+    let task = tokio::spawn(async move {
+        let unrelated = async {
+            hold.entered().await;
+            panic!("意図した panic");
+        };
+        tokio::join!(
+            fandhe_backend_core::handle_connection(&server, stream),
+            unrelated
+        );
+    });
+    assert!(task.await.unwrap_err().is_panic());
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(events.take().is_empty());
+}
+
+/// シンクが panic しても拒否の動作は変わらず、要求は通らない。接続の枠も戻る。
+#[tokio::test]
+async fn panicking_sink_does_not_change_the_rejection() {
+    let (log, events) = (Log::default(), Log::default());
+    let record = events.sink();
+    let server = server(&log)
+        .max_connections(1)
+        .max_connection_lifetime(Duration::from_millis(300))
+        .diagnostics(move |event: &DiagnosticEvent<'_>| {
+            record(event);
+            panic!("意図したシンクの panic");
+        })
+        .async_check(check(|ctx| {
+            Box::pin(async move {
+                match ctx.head().path() {
+                    "/hang" => pending().await,
+                    "/panic" => panic!("意図した panic"),
+                    _ => GateOutcome::Allow,
+                }
+            })
+        }));
+    let addr = spawn(server).await;
+    for upgrade in ["", UPGRADE] {
+        let mut stream = send(addr, &request("/hang", upgrade)).await;
+        read_response(&mut stream).await.assert_is(503, "", CLOSE);
+        assert!(read_to_close(&mut stream).await.is_empty());
+        assert_eq!(events.take(), [timed_out("fn-check")]);
+        assert_eq!(log.take(), ["response 503 values=0"]);
+
+        let mut stream = send(addr, &request("/panic", upgrade)).await;
+        assert!(read_to_close(&mut stream).await.is_empty());
+        assert_eq!(events.take(), [panicked("fn-check")]);
+        assert!(log.take().is_empty());
+    }
+    let mut next = send(addr, &request("/", "X-User: a\r\nConnection: close\r\n")).await;
+    read_response(&mut next)
+        .await
+        .assert_is(200, "a:none", CLOSE);
+}
+
+/// 期限で drop した検査の `Drop` が panic したら、panic だけを報告し、503 は返らない。
+#[tokio::test]
+async fn panic_while_dropping_a_timed_out_check_is_reported_as_panic() {
+    struct PanicOnDrop;
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("意図した panic");
+        }
+    }
+    let (log, events) = (Log::default(), Log::default());
+    let server = server(&log)
+        .max_connection_lifetime(Duration::from_millis(300))
+        .diagnostics(events.sink())
+        .async_check(check(|_ctx| {
+            Box::pin(async {
+                let _guard = PanicOnDrop;
+                pending().await
+            })
+        }));
+    let addr = spawn(server).await;
+    let mut stream = send(addr, &request("/", "")).await;
+    assert!(read_to_close(&mut stream).await.is_empty());
+    assert_eq!(events.take(), [panicked("fn-check")]);
+    assert!(log.take().is_empty());
+}
+
+/// `handle_connection` を直接呼んだときは、元の payload のまま呼び出し側へ伝わる。
+#[tokio::test]
+async fn panic_payload_reaches_the_direct_caller_unchanged() {
+    #[derive(Debug, PartialEq)]
+    struct Payload(u32);
+    let server = Server::new()
+        .diagnostics(|_event: &DiagnosticEvent<'_>| {})
+        .async_check(check(|_ctx| {
+            Box::pin(async { std::panic::panic_any(Payload(7)) })
+        }));
+    let (mut client, stream) = tokio::io::duplex(1024);
+    client.write_all(&request("/", "")).await.unwrap();
+    let task = tokio::spawn(async move {
+        fandhe_backend_core::handle_connection(&server, stream).await;
+    });
+    let payload = task.await.unwrap_err().into_panic();
+    assert_eq!(payload.downcast_ref::<Payload>(), Some(&Payload(7)));
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    assert!(out.is_empty());
 }
 
 /// 実際の WebSocket プラグインへ委譲する経路での確認。

@@ -4,7 +4,8 @@
 //! # 契約
 //!
 //! [`Diagnostics::report`] は同期 API で、accept ループ・rebind の drain タスク・接続タスク
-//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus`・`StreamingPayloadMismatch` のみ）上で呼ばれる。
+//! （WebSocket の専用タスクを含む。`NonFinalResponseStatus`・`StreamingPayloadMismatch`・
+//! `RequestCheckTimedOut`・`RequestCheckPanicked` のみ）上で呼ばれる。
 //! 利用者が登録するシンクは、ブロッキング I/O を行わず（必要なら非同期チャネルへ送り、I/O は
 //! 別タスクで行う）、panic しない（`panic = "abort"` では [`std::panic::catch_unwind`] で捕捉できない）。
 //!
@@ -14,13 +15,14 @@
 //! [`DiagnosticEvent`] は正しい実装では低頻度のエラー・シャットダウン経路でしか起きない。ただし
 //! `NonFinalResponseStatus` は、ハンドラ等が誤って 200〜999 以外を返す間、その応答ごとに起きる。
 //! `StreamingPayloadMismatch` は、ストリーミングルートの登録を誤っている間、そのルートへの要求ごとに起きる。
+//! `RequestCheckTimedOut`・`RequestCheckPanicked` は、検査が故障している間、要求ごとに起きうる。
 //!
 //! - 前提: stderr が端末・ファイル、または受信側が生きているパイプであること
 //! - 影響: stderr が詰まると `AcceptFailed` は accept 再試行、`TcpNodelayFailed` は該当接続が
 //!   遅延する。grace 超過 2 種は強制クローズ確定後に通知するため完了は妨げられないが、
 //!   通知は届かないことがある（`ShutdownGraceExceeded` は通知を最大 200ms しか待たない）。
-//!   `NonFinalResponseStatus`・`StreamingPayloadMismatch` は接続タスク上で通知するため、該当接続と、
-//!   同じ worker スレッドの他の接続が遅延する
+//!   `NonFinalResponseStatus`・`StreamingPayloadMismatch`・`RequestCheckTimedOut`・
+//!   `RequestCheckPanicked` は接続タスク上で通知するため、該当接続と、同じ worker スレッドの他の接続が遅延する
 //! - 緩和策: 許容できなければ有界チャネルへ `try_send` する非ブロッキングシンクを登録する
 //!
 //! [`DiagnosticEvent`] の [`Display`][fmt::Display] 本文には接頭辞を含めない（付けるのは既定シンクのみ）。
@@ -82,14 +84,15 @@ pub trait Diagnostics: Send + Sync + 'static {
 
 /// [`Diagnostics::report`] が受け取る診断イベント。
 ///
-/// 基本の 6 種は `crates/core/src/server.rs` の実行時診断に 1 対 1 で対応する。
+/// 基本の 8 種は接続の受け入れ・処理・停止（`crates/core/src/server.rs`・`workers.rs`・
+/// `request_check.rs` など）が出す。
 /// `unstable-per-core` の 3 種は acceptor（`PerCoreServer::run_until`）が出す。
 /// 将来イベントを追加しても breaking change にしないため `#[non_exhaustive]`
 /// とする。
 ///
 /// # 機密情報の非混入（`.claude/rules/security.md`）
 ///
-/// 運搬する値は [`io::Error`]・[`Duration`]・応答ステータスの数値と、`unstable-per-core` の
+/// 運搬する値は [`io::Error`]・[`Duration`]・応答ステータスの数値・検査の静的な識別名と、`unstable-per-core` の
 /// ワーカ ID・ワーカ数とその根拠（`WorkerCount`）に限る。peer address・リクエスト内容・ヘッダ等は含めない
 /// （現在も将来も含めない方針）。
 #[derive(Debug)]
@@ -137,6 +140,22 @@ pub enum DiagnosticEvent<'a> {
     /// 運ばない。`Router` を包む独自のハンドラが [`crate::Handler::respond`]
     /// を内側へ委譲しないときは通知されない（応答は同じく 500）。
     StreamingPayloadMismatch,
+    /// [`crate::AsyncRequestCheck`] がコアの上限までに終わらなかったため、drop して空の 503 で拒否する。
+    ///
+    /// 検査自身が返した 503 では起きない。1 回の時間切れにつき 1 件、接続タスク上で応答の送信前に通知する。
+    /// 上限の長さ（通常は接続の残り生存期間）は要求ごとに変わるため運ばない。
+    RequestCheckTimedOut {
+        /// 終わらなかった検査の [`name`][crate::AsyncRequestCheck::name]。
+        name: &'static str,
+    },
+    /// [`crate::AsyncRequestCheck`] が panic したため、要求を通さず、応答なしで接続を閉じる。
+    ///
+    /// 1 回の panic につき 1 件、接続タスク上で接続を閉じる前に通知する。panic のメッセージは要求の内容を
+    /// 含みうるため運ばない。`panic = "abort"` のビルドでは通知されない。
+    RequestCheckPanicked {
+        /// panic した検査の [`name`][crate::AsyncRequestCheck::name]。
+        name: &'static str,
+    },
     /// `unstable-per-core` の起動時に決まったワーカ数とその根拠（`PerCoreServer::run_until`）。
     ///
     /// 運搬するのは数値だけで、cgroup のパス・peer 等は含めない。
@@ -207,6 +226,15 @@ impl fmt::Display for DiagnosticEvent<'_> {
                     f,
                     "ストリーミングルートのハンドラが StreamingResponse 以外の型を返したため 500 を返します"
                 )
+            }
+            DiagnosticEvent::RequestCheckTimedOut { name } => {
+                write!(
+                    f,
+                    "検査 {name} が上限までに終わらなかったため 503 で拒否します"
+                )
+            }
+            DiagnosticEvent::RequestCheckPanicked { name } => {
+                write!(f, "検査 {name} が panic したため応答せずに接続を閉じます")
             }
             #[cfg(feature = "unstable-per-core")]
             DiagnosticEvent::PerCoreWorkersResolved { count } => write!(f, "{count}"),
@@ -360,6 +388,30 @@ mod tests {
         assert_eq!(
             StderrDiagnostics::format_line(&event),
             "fandhe_backend_core::server: ストリーミングルートのハンドラが StreamingResponse 以外の型を返したため 500 を返します"
+        );
+    }
+
+    /// `..` を使わない分解で、運ぶ値が `&'static str` の識別名だけであることも型で確かめる。
+    #[test]
+    fn request_check_events_carry_only_the_static_name() {
+        fn name_of(event: &DiagnosticEvent<'_>) -> Option<&'static str> {
+            match event {
+                DiagnosticEvent::RequestCheckTimedOut { name }
+                | DiagnosticEvent::RequestCheckPanicked { name } => Some(*name),
+                _ => None,
+            }
+        }
+        let timed_out = DiagnosticEvent::RequestCheckTimedOut { name: "revocation" };
+        assert_eq!(name_of(&timed_out), Some("revocation"));
+        assert_eq!(
+            timed_out.to_string(),
+            "検査 revocation が上限までに終わらなかったため 503 で拒否します"
+        );
+        let panicked = DiagnosticEvent::RequestCheckPanicked { name: "revocation" };
+        assert_eq!(name_of(&panicked), Some("revocation"));
+        assert_eq!(
+            panicked.to_string(),
+            "検査 revocation が panic したため応答せずに接続を閉じます"
         );
     }
 

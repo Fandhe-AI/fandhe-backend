@@ -225,7 +225,8 @@ impl AsyncRequestCheck for RevocationCheck {
 - **フェイルクローズ**: 問い合わせの失敗・時間切れ・必要な値の欠落では必ず拒否を返す
 - **時間切れは実装側で付ける**: コアにも上限があり、達すると検査を捨てて 503 で接続を閉じる。ただし長さは接続の残り
   生存期間（既定 300 秒。少なくとも `min(30 秒, max_connection_lifetime)`）で、枠の占有を防ぐためのもの。待つ間は
-  `max_connections` の枠を 1 つ使う
+  `max_connections` の枠を 1 つ使う。コアの上限に達すると、`Server::diagnostics` のシンクへ検査の `name` を付けて
+  `DiagnosticEvent::RequestCheckTimedOut` が 1 件届く（検査自身が返した 503 では届かない）
 - **途中で捨てられても壊れないように書く**: 相手が切断しても検査は最後まで走るが、コアの上限や停止の猶予の超過では、
   `await` の途中で future が drop される
 - **ブロッキング I/O を行わない**: 同じワーカーのほかの接続が止まり、コアの上限も効かない
@@ -235,7 +236,8 @@ impl AsyncRequestCheck for RevocationCheck {
 - **プリフライト**: 認証のゲートが免除した要求にも走る。検証済みの値がないため、`ctx.is_exempt_preflight()` で見分ける。
   見分けずに値を必須とすると、プリフライトも拒否される。許可しても、届く先は `Handler::handle_exempt_preflight` だけ。
   プリフライトの形の要求は誰でも送れる。未認証の要求で DB への問い合わせが起きないよう、見分けるのは問い合わせより前にする
-- **panic**: 要求は通らず、応答なしで接続が閉じる。ほかの接続は動き続ける
+- **panic**: 要求は通らず、応答なしで接続が閉じる。ほかの接続は動き続ける。シンクへ検査の `name` を付けて
+  `DiagnosticEvent::RequestCheckPanicked` が 1 件届く（`panic = "abort"` のビルドでは届かない）
 - 拒否の応答の扱い（ヘッダ・ステータスの制約、`Middleware` の呼び出し）は `RequestGate` と同じ
 
 決めた理由とほかの案は
