@@ -110,12 +110,12 @@ done
 run_deny_check "all-features" --all-features || overall_status=1
 
 # root workspace から exclude された独立 workspace も監査する（対象の一覧は dep-audit-refs.sh が持つ）
-echo "==> scripts/dep-audit-refs.sh（独立 workspace: benches/refs・crates/http/fuzz の cargo deny / cargo audit）"
+echo "==> scripts/dep-audit-refs.sh（独立 workspace の cargo deny / cargo audit）"
 bash "${SCRIPT_DIR}/dep-audit-refs.sh" || overall_status=1
 
 if [ "${overall_status}" -ne 0 ]; then
-    echo "==> dep-audit.sh: root の cargo audit / cargo deny check、または独立 workspace（benches/refs・crates/http/fuzz）の監査が失敗しました" >&2
+    echo "==> dep-audit.sh: root の cargo audit / cargo deny check、または独立 workspace の監査が失敗しました" >&2
     exit 1
 fi
 
-echo "==> dep-audit.sh: root 全構成と独立 workspace（benches/refs・crates/http/fuzz）で cargo audit / cargo deny check が正常終了しました"
+echo "==> dep-audit.sh: root 全構成と独立 workspace で cargo audit / cargo deny check が正常終了しました"

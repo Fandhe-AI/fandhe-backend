@@ -109,7 +109,7 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
 `Cargo.toml` とのずれ・依存の取得失敗のどれでも、fuzz を始めずに終了コード 1 で止まる（`--target` の指定によらない）。
 
 - **更新が要る場面**: 版の一括更新、`crates/core`・`crates/http`・`crates/routes` の依存の変更、比較対象の更新。
-  怠ると CI の `fuzz-smoke`（`ci-complete` の対象）が失敗する
+  怠ると CI の `fuzz-smoke` と `dep-audit`（どちらも `ci-complete` の対象）が失敗する
 - **内部クレートの版や依存の変更への追随**: pinned nightly（`scripts/fuzz.sh` の `PINNED_NIGHTLY`）で次を実行し、
   `git diff` で比較対象の版が変わっていないことを確かめる
   ```bash

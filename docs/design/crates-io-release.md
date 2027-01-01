@@ -385,7 +385,7 @@ root `Cargo.toml` の `[workspace.package] version` + `[workspace.dependencies]`
   v0.4.0 バンプ時に実測）。同じ理由で、内部クレートの版を持つ
   `benches/refs`・`benches/reject`・`benches/spikes/per-core` の `Cargo.lock` も追随させる。
   差分 fuzz の `crates/http/fuzz/Cargo.lock` も、`cargo +<scripts/fuzz.sh の PINNED_NIGHTLY> update --workspace
-  --manifest-path crates/http/fuzz/Cargo.toml` で追随させる（怠ると `fuzz-smoke` が失敗する。`fuzzing.md`「Cargo.lock の扱い」）。
+  --manifest-path crates/http/fuzz/Cargo.toml` で追随させる（怠ると `fuzz-smoke` と `dep-audit` が失敗する。`fuzzing.md`「Cargo.lock の扱い」）。
   漏れは `git ls-files | grep 'Cargo.lock$' | xargs grep -A1 -E 'name = "(fandhe-backend|axum-ref|ws-load-client)'` で確かめる
   （恒久非公開の `axum-ref`・`ws-load-client` も同じ版を持つ。fuzz クレート自身の `fandhe-backend-http-fuzz` は `0.0.0` のままで正しい）
 - `[workspace.dependencies]` の `version` は `workspace.package.version` を
