@@ -1,25 +1,11 @@
 #!/usr/bin/env bash
-# fuzz 実行スクリプト（TASK-15.3-1、#87、docs/spec/05-tasks.md）。
-#
-# `FUZZ_DIRS` 配列の各 fuzz クレート（cargo-fuzz / libFuzzer、いずれも root
-# Cargo.toml の workspace から exclude 済みの独立 workspace）の全 fuzz target を、
-# pinned nightly ツールチェーンで実行する。dir どうしは並列に、dir の中の target は
-# 順に実行する（ログは dir ごとにファイルへ受け、全 dir の終了後に FUZZ_DIRS の順で
-# まとめて出す）。対象は次のとおり。
-#   - `crates/http/fuzz`: `crates/http/src` の sans-IO パーサ群（`request.rs` の doc
-#     コメント「I/O なしでそのまま fuzz（TASK-15.3 / #51）に供せる」を実現する CI 側の受け皿）
-#   - `crates/plugin-jwt/fuzz`: JWT 検証プラグインの解析部（JWKS・トークン、イシュー #818。
-#                           DPoP proof、イシュー #902）
-#
-# 本スクリプトは CI（ci.yml の fuzz-smoke ジョブ）から短時間実行（既定 60 秒/target）
-# される「smoke」用途と、ローカルでの長時間スクリーニング（#88 のスコープ）の両方に
-# 使う `--max-total-time` で秒数を切り替える。
-#
-# `LOCKED_FUZZ_DIRS` の Cargo.lock が Cargo.toml と一致しなければ、fuzz を始めずに失敗する。
-#
-# nightly バージョンは本スクリプトの定数を単一真実源とする
-# （rust-toolchain.toml はリポジトリ既定 = stable を維持し変更しない。
-# .claude/rules/coding-rust.md「fuzz / サニタイザは nightly を明示的に使う」）。
+# FUZZ_DIRS の各 fuzz クレート（cargo-fuzz、root workspace 外）の全 target を pinned nightly で実行する。
+# - 実行順: dir どうしは並列、dir の中の target は順。ログは全 dir の終了後に FUZZ_DIRS の順で出す
+# - 用途: CI の smoke（既定 60 秒/target）と長時間の実行。秒数は --max-total-time で切り替える
+# - 前提: LOCKED_FUZZ_DIRS の Cargo.lock が Cargo.toml と一致する（ずれていれば fuzz を始めずに失敗する）
+# - nightly の版は本スクリプトの PINNED_NIGHTLY を単一真実源とする（rust-toolchain.toml は stable のまま）
+# - 終了コード: 0 全 target 成功 / 1 クラッシュ・前提の不足・不明な引数 / 2 --target の誤り / 130・143 中断
+# 詳細: docs/design/fuzzing.md
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
