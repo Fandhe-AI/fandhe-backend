@@ -661,7 +661,7 @@ mkdir -p "${AUDIT_BIN}" "${AUDIT_CARGO_HOME}"
 cat > "${AUDIT_BIN}/cargo" <<'FAKE'
 #!/usr/bin/env bash
 # audit は対象の lock（--file、無ければ作業ディレクトリ）が FAKE_VULN_LOCK（glob）に一致するときだけ脆弱性ありの結果を返す。
-# 本物と同じ場所に audit.toml があれば、ignore された状態として指摘を返さない
+# 本物と同じ場所に audit.toml があるか、--ignore に脆弱性の ID があれば、指摘を返さない
 # metadata --locked は引数が FAKE_METADATA_FAIL（glob）に一致するときだけ失敗する
 if [ "${1:-} ${2:-}" = "metadata --locked" ] && [ -n "${FAKE_METADATA_FAIL:-}" ] && [[ "$*" == ${FAKE_METADATA_FAIL} ]]; then
     exit 101
@@ -671,8 +671,13 @@ case "${1:-}" in
         printf '%s\n' "$*" >> "${FAKE_LOG}"
         if [ -n "${FAKE_AUDIT_BROKEN:-}" ]; then echo "error: advisory DB" >&2; exit 1; fi
         file="${PWD}/Cargo.lock"
-        while [ $# -gt 0 ]; do [ "$1" = "--file" ] && file="${2:-}"; shift; done
-        if [ -n "${FAKE_VULN_LOCK:-}" ] && [[ "${file}" == ${FAKE_VULN_LOCK} ]] && [ ! -e .cargo/audit.toml ] && [ ! -e "${CARGO_HOME}/audit.toml" ]; then
+        ignored=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = "--file" ] && file="${2:-}"
+            [ "$1" = "--ignore" ] && ignored="${ignored} ${2:-}"
+            shift
+        done
+        if [[ "${ignored}" != *RUSTSEC-2099-0001* ]] && [ -n "${FAKE_VULN_LOCK:-}" ] && [[ "${file}" == ${FAKE_VULN_LOCK} ]] && [ ! -e .cargo/audit.toml ] && [ ! -e "${CARGO_HOME}/audit.toml" ]; then
             cat "${FAKE_FIXTURES}/audit-patched.json"
             exit 1
         fi
@@ -1048,6 +1053,44 @@ assert_exit_code "CARGO_HOME の audit.toml も前提エラー" 2 "${CODE}"
 assert_contains "CARGO_HOME の設定ファイルのパスを示す" "${OUT}" "${AUDIT_CARGO_HOME}/audit.toml"
 assert_audit_not_called "CARGO_HOME の設定でも cargo audit を呼ばない"
 rm "${AUDIT_CARGO_HOME}/audit.toml"
+
+echo "===== ルートの deny.toml の ignore（ルートの lock の cargo audit にも効く） ====="
+write_root_ignore() { # <ignore の要素>
+    printf '[advisories]\nignore = [%s]\n' "$1" > "${AUDIT_REPO}/deny.toml"
+}
+mk_audit_repo
+write_root_ignore '{ id = "RUSTSEC-2099-0001", reason = "test" }'
+run_audit "${ROOT_LOCK}" dep-audit.sh
+assert_exit_code "理由つきの ignore があれば dep-audit.sh は成功" 0 "${CODE}"
+assert_contains "ルートの lock の cargo audit に ignore を渡す" \
+    "$(grep '^audit' "${AUDIT_LOG}" | grep -vF -- '--file')" "--ignore RUSTSEC-2099-0001"
+
+mk_audit_repo
+write_root_ignore '{ id = "RUSTSEC-2099-0001" }'
+run_audit "" dep-audit.sh
+assert_exit_code "理由の無い ignore があれば dep-audit.sh は失敗" 1 "${CODE}"
+assert_contains "理由が必要なことを示す" "${OUT}" "reason がありません"
+mk_audit_repo
+write_root_ignore '{ id = "RUSTSEC-2099-0001" }'
+run_audit "" audit-triage.sh
+assert_exit_code "理由の無い ignore は audit-triage.sh の前提エラー" 2 "${CODE}"
+assert_audit_not_called "理由の無い ignore があれば cargo audit を呼ばない"
+
+mk_audit_repo
+write_root_ignore '{ id = "RUSTSEC-2099-0002", reason = "test" }'
+run_audit "${ROOT_LOCK}" dep-audit.sh
+assert_exit_code "ignore に無い脆弱性は失敗" 1 "${CODE}"
+assert_contains "ignore に無い advisory ID が出る" "${OUT}" "RUSTSEC-2099-0001"
+
+mk_audit_repo
+add_audit_ws benches/extra
+write_root_ignore '{ id = "RUSTSEC-2099-0001", reason = "test" }'
+run_audit "${AUDIT_REPO}/benches/extra/Cargo.lock" dep-audit.sh
+assert_exit_code "ルートの ignore は独立 workspace の監査に効かない" 1 "${CODE}"
+case "$(grep -F -- "--file ${AUDIT_REPO}/benches/extra/Cargo.lock" "${AUDIT_LOG}")" in
+    "" | *--ignore*) fail "独立 workspace の cargo audit にルートの ignore を渡さない" ;;
+    *) pass "独立 workspace の cargo audit にルートの ignore を渡さない" ;;
+esac
 
 echo "===== cargo audit が監査を完了できない場合（fail-closed） ====="
 mk_audit_repo
