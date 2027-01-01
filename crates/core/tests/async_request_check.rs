@@ -788,10 +788,11 @@ async fn check_exhausting_the_coop_budget_still_hits_the_deadline() {
         assert!(read_to_close(&mut stream).await.is_empty());
         assert!(dropped.load(Ordering::SeqCst));
         // 枠は 1 つなので、返っていなければ次の接続は応答を受け取れない。
-        let mut next = send(addr, &request("/", "X-User: a\r\n")).await;
+        // 短い生存期間の残りで `Connection` が変わらないよう、要求の側で閉じる。
+        let mut next = send(addr, &request("/", "X-User: a\r\nConnection: close\r\n")).await;
         read_response(&mut next)
             .await
-            .assert_is(200, "a:none", KEEP);
+            .assert_is(200, "a:none", CLOSE);
     }
 }
 
