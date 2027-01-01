@@ -1,0 +1,39 @@
+# `benches/spikes/probe-null`（上限プローブ、独立 workspace）専用の cargo-deny 設定。
+#
+# ルートの `deny.toml` と違うのは次の 2 点だけ。どちらも計測専用で公開・配布しないための受容で、
+# 根拠は `docs/dep-impact/records.md` の 2026-12-12 の記録にある。
+#   1. `[bans] deny` を持たない（比較対象の `monoio`・`io-uring` はルートの禁止 crate）
+#   2. 下の `[advisories] ignore` 2 件（monoio 経由の依存で、この workspace からは差し替えられない）
+#
+# 実行: `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ）が `scripts/dep-audit-refs.sh` 経由で回す。
+# `ignore` は cargo audit の ignore の正本でもあり、`reason` が無いと失敗する。
+
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2025-0057", reason = "fxhash 0.2.1 の保守終了の警告（脆弱性ではない）。monoio の直接依存。monoio が置き換えた版を出したら更新して外す" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils 0.1.1 の保守終了の警告（脆弱性ではない）。monoio → nix 経由。monoio が置き換えた版を出したら更新して外す" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

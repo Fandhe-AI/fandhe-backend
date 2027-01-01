@@ -7,8 +7,8 @@
 # 変更は不要。cargo audit は scripts/audit-triage.sh 経由で実行し、指摘を「自動更新提案」
 # 「要エスカレーション」「情報（記録・監視）」に分類したトリアージレポートを生成させる
 # （フェイルクローズ動作・全 feature 構成の deny check は変わらない）。
-# root workspace から exclude された独立 workspace（benches/refs・crates/http/fuzz）は
-# dep-audit-refs.sh が同じく deny / audit で監査する。
+# root workspace から exclude された独立 workspace（benches/ 以下・crates/http/fuzz）は
+# dep-audit-refs.sh が同じく deny / audit で監査し、監査されない Cargo.lock があれば失敗する。
 #
 # 実装メモ（cargo-deny 0.19 時点の仕様確認結果）:
 # `cargo deny check` には `--features` / `--no-default-features` / `--all-features` の

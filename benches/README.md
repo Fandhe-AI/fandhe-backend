@@ -995,8 +995,10 @@ pay-for-what-you-use 検証に影響しない。
 勧告を受容する場合は `benches/refs/deny.toml` の `[advisories] ignore` に `reason` 付きで
 書く（`cargo audit` 側の ignore もここから導出される正本で、`reason` が無いと失敗する）。
 ref を足すときは、既存 workspace の `members` に登録するか、自分の `[workspace]` を持たせて
-`deny.toml` と `Cargo.lock` を置く。`members` 未登録・`deny.toml` / `Cargo.lock` 欠落は
-`dep-audit` が失敗する。
+`Cargo.lock` を置く。`members` 未登録・`Cargo.lock` 欠落は `dep-audit` が失敗する。
+
+`benches/` 以下のほかの workspace（`linger-probe`・`microbench`・`reject`・`spikes/*`）も同じ仕組みで監査する。
+専用の `deny.toml` が無い workspace にはルートの `deny.toml` を使い、受容が要るときだけ専用の `deny.toml` を置く。
 
 各参照実装は axum-ref と同じ 4 エンドポイント・同じレスポンス body スキーマ・同じ
 エラー応答（400）を提供し、`BIND_ADDR=host:port` で起動する（`lib/common.sh` の

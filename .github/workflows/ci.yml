@@ -599,7 +599,7 @@ jobs:
           VULN_IDS_FILE="$(mktemp)"
           bash scripts/audit-triage.sh --output "${REPORT_FILE}" --vuln-ids-output "${VULN_IDS_FILE}" > /dev/null 2>&1 || true
 
-          # 独立 workspace（benches/refs・crates/http/fuzz）も同じ起票処理へ渡す（#1083）。
+          # 独立 workspace（benches/ 以下・crates/http/fuzz）も同じ起票処理へ渡す（#1083、#1573）。
           # refs 分のレポートと advisory ID を root 分へ連結・統合する。
           REFS_REPORT="$(mktemp)"
           REFS_IDS="$(mktemp)"
@@ -1498,10 +1498,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
     # standalone crate 3 個（http/routes 依存の再ビルド + stats_alloc 系の新規依存）の
-    # cold build に加え、cargo-deny/cargo-audit のソースビルドインストール（dep-audit
-    # ジョブと同一ツール）が乗るため、同ジョブと同水準の 30 分を確保する（codex-review
-    # PR #619 のレビュー指摘対応。旧 15 分はコールドビルドのみを見込んでおり、
-    # cargo-tool-install 2 件分の所要時間が未加算だった）。
+    # cold build を見込んだ上限。
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1543,39 +1540,7 @@ jobs:
       - name: cargo test（benches/microbench）
         run: cargo test --release --locked --manifest-path benches/microbench/Cargo.toml
 
-      # 新規依存（stats_alloc・serde_json、推移依存含む）のサプライチェーン監査
-      # （codex-review PR #619 P1 指摘対応）。standalone workspace のため
-      # scripts/dep-audit.sh（root workspace の cargo metadata --no-deps を起点に
-      # feature 構成を列挙）の走査対象に含まれない。本ジョブ内で個別に
-      # cargo audit / cargo deny check を通すことで dep-audit.sh と同水準の
-      # サプライチェーン監査を維持する（root の deny.toml をそのまま再利用、
-      # ライセンス許可リスト・出所制限は共通）。
-      - name: Ensure cargo-deny 0.19.8（benches/microbench）
-        uses: ./.github/actions/cargo-tool-install-cached
-        with:
-          tool: cargo-deny
-          version: 0.19.8
-
-      - name: Ensure cargo-audit 0.22.2（benches/microbench）
-        uses: ./.github/actions/cargo-tool-install-cached
-        with:
-          tool: cargo-audit
-          version: 0.22.2
-
-      # `cargo audit` は cargo のビルド系サブコマンドではなく `--locked` を持たない
-      # （`--file` でコミット済み Cargo.lock を直接指定する。scripts/audit-triage.sh
-      # と同じく既定は vulnerability 検知時のみ非 0 終了、warnings のみでは
-      # CI を失敗させない安全側の動作を踏襲）。
-      - name: cargo audit（benches/microbench、コミット済み Cargo.lock を使用）
-        run: cargo audit --file benches/microbench/Cargo.lock
-
-      - name: cargo deny check（benches/microbench）
-        run: |
-          set -euo pipefail
-          cargo metadata --locked --manifest-path benches/microbench/Cargo.toml --format-version 1 \
-            > /tmp/microbench-metadata.json
-          cargo deny check -c deny.toml --metadata-path /tmp/microbench-metadata.json
-
+      # 依存の監査（cargo audit / cargo deny）は dep-audit ジョブが benches/ 以下をまとめて行う（#1573）。
       - name: benches/microbench.sh --check
         run: bash benches/microbench.sh --check
 
