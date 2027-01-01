@@ -1,23 +1,15 @@
 #!/usr/bin/env bash
-# benches/refs 配下の独立 workspace の依存監査（イシュー #1083）。
-# dep-audit.sh から呼ばれ、各 workspace に cargo deny check と cargo audit をかける。
+# ルートから exclude した独立 workspace（AUDIT_ROOTS）に cargo deny check と cargo audit をかける。
+# dep-audit.sh と、ci.yml の起票ステップから呼ばれる。--refs-root <dir> は対象をその 1 件に置き換える。
 #
-# 対象の発見: --refs-root（既定 benches/refs）以下の Cargo.toml（target/ と隠しディレクトリを除く）
-# すべてに `cargo metadata --no-deps` をかけて workspace root を集める。新しい ref は
-# 既存 workspace の members へ足すか、自分の [workspace] を持たせれば自動で対象になる。
-# fail-closed: members 未登録の ref・root 外の workspace・deny.toml / Cargo.lock 欠落・
-# 未登録の Cargo.lock・発見 0 件はいずれも失敗にする。
+# 各 root 以下の Cargo.toml（target/ と隠しディレクトリを除く）から workspace root を集める。
+# fail-closed: どれか 1 つの root でも、members 未登録・root 外の workspace・deny.toml / Cargo.lock の
+# 欠落・未登録の Cargo.lock・発見 0 件があれば失敗にする（残りの root の監査は続ける）。
+# ignore の正本は各 workspace の deny.toml（`reason` 必須）。cargo audit へは --ignore に導出して渡す。
 #
-# ignore の正本は各 workspace の deny.toml `[advisories] ignore` のみ。cargo audit は
-# deny.toml を読まないため、同じ ID を --ignore へ導出して渡す。`reason` 必須。
-#
-# 監査モードの任意出力（schedule の自動 Issue 起票用、ci.yml が使う）:
-#   --report-output <file>    各 workspace の audit-triage レポートを連結して書く
-#   --vuln-ids-output <file>  vulnerability の advisory ID（重複なし）を書く
-#
-# モード: （既定）監査 / --list-targets（発見結果の出力のみ）/
-#         --print-advisory-ignores <deny.toml>（ignore ID の出力のみ）/
-#         --check-audit-json <file>（cargo audit の JSON 出力が有効か検査のみ）
+# モード: （既定）監査 / --list-targets / --print-advisory-ignores <deny.toml> / --check-audit-json <file>
+# 監査モードの任意出力: --report-output <file>（audit-triage レポートの連結）/
+#                       --vuln-ids-output <file>（vulnerability の advisory ID、重複なし）
 # 終了コード: 0 = 正常、1 = 監査失敗・規約違反、2 = 引数・前提エラー
 set -euo pipefail
 
@@ -25,7 +17,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
-REFS_ROOT="benches/refs"
+# 監査対象の root。この下に足した workspace（members への追加か、自分の [workspace]）は自動で対象になる
+AUDIT_ROOTS=("benches/refs" "crates/http/fuzz")
 MODE="audit"
 DENY_ARG=""
 REPORT_OUT=""
@@ -33,7 +26,7 @@ VULN_IDS_OUT=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --refs-root) REFS_ROOT="${2:-}"; shift 2 ;;
+        --refs-root) AUDIT_ROOTS=("${2:-}"); shift 2 ;;
         --report-output) REPORT_OUT="${2:-}"; [ -n "${REPORT_OUT}" ] || { echo "エラー: --report-output には値が必要です" >&2; exit 2; }; shift 2 ;;
         --vuln-ids-output) VULN_IDS_OUT="${2:-}"; [ -n "${VULN_IDS_OUT}" ] || { echo "エラー: --vuln-ids-output には値が必要です" >&2; exit 2; }; shift 2 ;;
         --list-targets) MODE="list"; shift ;;
@@ -109,17 +102,18 @@ audit_json_valid() {
     [ -s "${f}" ] && jq -e '(.vulnerabilities.count | type) == "number"' "${f}" >/dev/null 2>&1
 }
 
-# 発見した workspace root を 1 行 1 パスで出す。違反は stderr に出して exit 1。
+# <refs-root> 以下の workspace root を 1 行 1 パスで出す。違反は stderr に出して 1 を返す。
 discover_workspaces() {
+    local refs_root="$1"
     check_command cargo "cargo"
     check_command jq "jq"
-    if [ ! -d "${REFS_ROOT}" ]; then
-        echo "エラー: ${REFS_ROOT} がありません" >&2
+    if [ ! -d "${refs_root}" ]; then
+        echo "エラー: ${refs_root} がありません" >&2
         return 1
     fi
     local base violations=0 toml out root errf
     errf="$(mktemp)"
-    base="$(cd "${REFS_ROOT}" && pwd -P)"
+    base="$(cd "${refs_root}" && pwd -P)"
     local roots=()
     while IFS= read -r toml; do
         # stderr は別ファイルへ分離し、stdout を純粋な JSON に保つ（警告で jq が壊れないように）
@@ -132,7 +126,7 @@ discover_workspaces() {
         case "${root}/" in
             "${base}"/*) ;;
             *)
-                echo "違反: ${toml} の workspace root ${root} が ${REFS_ROOT} の外です" >&2
+                echo "違反: ${toml} の workspace root ${root} が ${refs_root} の外です" >&2
                 violations=$((violations + 1))
                 continue
                 ;;
@@ -146,7 +140,7 @@ discover_workspaces() {
         while IFS= read -r root; do uniq+=("${root}"); done < <(printf '%s\n' "${roots[@]}" | LC_ALL=C sort -u)
     fi
     if [ "${#uniq[@]}" -eq 0 ] && [ "${violations}" -eq 0 ]; then
-        echo "違反: ${REFS_ROOT} に監査対象の workspace が見つかりません" >&2
+        echo "違反: ${refs_root} に監査対象の workspace が見つかりません" >&2
         violations=1
     fi
     for root in ${uniq[@]+"${uniq[@]}"}; do
@@ -176,8 +170,11 @@ case "${MODE}" in
         exit 0
         ;;
     list)
-        discover_workspaces || exit 1
-        exit 0
+        list_status=0
+        for refs_root in "${AUDIT_ROOTS[@]}"; do
+            discover_workspaces "${refs_root}" || list_status=1
+        done
+        exit "${list_status}"
         ;;
     auditjson)
         check_command jq "jq"
@@ -198,16 +195,20 @@ ids_all="${WORKDIR}/ids-all.txt"
 : > "${report_all}"
 : > "${ids_all}"
 targets_file="${WORKDIR}/targets.txt"
-discover_workspaces > "${targets_file}" || exit 1
 
 status=0
+# 1 つの root の不備で他の root の検知とレポートを失わないよう、失敗を記録して続ける
+for refs_root in "${AUDIT_ROOTS[@]}"; do
+    discover_workspaces "${refs_root}" >> "${targets_file}" || status=1
+done
+
 n=0
 while IFS= read -r root; do
     n=$((n + 1))
     label="${root#"${REPO_ROOT}"/}"
     echo "==> [${label}] cargo metadata --locked（lock の鮮度確認）"
     if ! cargo metadata --locked --all-features --format-version 1 --manifest-path "${root}/Cargo.toml" > "${WORKDIR}/metadata-${n}.json"; then
-        echo "エラー: [${label}] Cargo.lock が Cargo.toml と一致しません。lock を更新してコミットしてください" >&2
+        echo "エラー: [${label}] Cargo.lock を読めないか、Cargo.toml と一致しません。lock を確認・更新してコミットしてください" >&2
         status=1
         continue
     fi
@@ -235,7 +236,17 @@ while IFS= read -r root; do
     fi
     bash "${SCRIPT_DIR}/audit-triage.sh" --input "${WORKDIR}/audit-${n}.json" \
         --output "${WORKDIR}/report-${n}.md" --vuln-ids-output "${WORKDIR}/ids-${n}.txt" || status=1
-    { echo "## ${label}"; echo; cat "${WORKDIR}/report-${n}.md" 2>/dev/null || true; } >> "${report_all}"
+    {
+        echo "## ${label}"
+        echo
+        echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
+        echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` に足しても、この監査には効かない）。"
+        if [ "${label}" = "crates/http/fuzz" ]; then
+            echo "更新と再確認の手順は \`docs/design/fuzzing.md\` の「Cargo.lock の扱い」に従う。"
+        fi
+        echo
+        cat "${WORKDIR}/report-${n}.md" 2>/dev/null || true
+    } >> "${report_all}"
     cat "${WORKDIR}/ids-${n}.txt" >> "${ids_all}" 2>/dev/null || true
 done < "${targets_file}"
 
@@ -244,7 +255,7 @@ if [ -n "${REPORT_OUT}" ]; then cp "${report_all}" "${REPORT_OUT}"; fi
 if [ -n "${VULN_IDS_OUT}" ]; then LC_ALL=C sort -u "${ids_all}" | sed '/^$/d' > "${VULN_IDS_OUT}"; fi
 
 if [ "${status}" -ne 0 ]; then
-    echo "==> dep-audit-refs.sh: benches/refs の監査が失敗しました" >&2
+    echo "==> dep-audit-refs.sh: 独立 workspace（${AUDIT_ROOTS[*]}）の監査が失敗しました" >&2
     exit 1
 fi
 echo "==> dep-audit-refs.sh: ${n} 件の workspace で cargo deny / cargo audit が正常終了しました"

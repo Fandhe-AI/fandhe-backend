@@ -109,7 +109,7 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
 `Cargo.toml` とのずれ・依存の取得失敗のどれでも、fuzz を始めずに終了コード 1 で止まる（`--target` の指定によらない）。
 
 - **更新が要る場面**: 版の一括更新、`crates/core`・`crates/http`・`crates/routes` の依存の変更、比較対象の更新。
-  怠ると CI の `fuzz-smoke`（`ci-complete` の対象）が失敗する
+  怠ると CI の `fuzz-smoke` と `dep-audit`（どちらも `ci-complete` の対象）が失敗する
 - **内部クレートの版や依存の変更への追随**: pinned nightly（`scripts/fuzz.sh` の `PINNED_NIGHTLY`）で次を実行し、
   `git diff` で比較対象の版が変わっていないことを確かめる
   ```bash
@@ -117,11 +117,16 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
   ```
 - **比較対象の更新**:
   1. `cargo +<PINNED_NIGHTLY> update -p <crate> --manifest-path crates/http/fuzz/Cargo.toml`
-  2. `cargo audit --file crates/http/fuzz/Cargo.lock`（この lock を継続して監査する CI は無い）
+  2. `bash scripts/dep-audit-refs.sh --refs-root crates/http/fuzz`（`cargo deny check` と `cargo audit`）
   3. 差分 2 target を長めに実行する（「イシュー #1124」の「CI」節のローカルの例）
   4. 差分が出たら原因を調べる。比較対象の挙動の変化なら、根拠を添えて許可リスト
      （`crates/core/src/conn_diff_allow.rs` と [`fuzzing-connection-allowlist.md`](./fuzzing-connection-allowlist.md)）を
      見直す。fandhe 側の不具合なら許可リストに足さず直す
+- **依存の監査**: CI の `dep-audit` ジョブ（`scripts/dep-audit.sh`）が PR・main への push・日次の schedule で、この lock を
+  `cargo audit` と `cargo deny check`（設定は `crates/http/fuzz/deny.toml`）にかける。lock は書き換えず、脆弱性・lock の
+  欠落・読み取り不能のどれでも失敗する。schedule（と手動実行）の検知は `audit-triage` ラベルの Issue に載る
+- **脆弱性を検知したとき**: 上の「比較対象の更新」の手順で修正版へ上げ、差分 2 target を流し直す。更新できないときだけ、
+  ユーザーの承認を得て `crates/http/fuzz/deny.toml` の `[advisories] ignore` に `reason` 付きで足す
 - **クラッシュの再現**: 失敗した run のコミットを checkout して実行する（比較対象の版も lock で決まる）
 - **`crates/plugin-jwt/fuzz` は固定しない**: 別の実装と比べず、判定が依存の特定の版の挙動を前提にしていないため
 
