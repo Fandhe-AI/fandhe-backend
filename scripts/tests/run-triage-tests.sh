@@ -815,6 +815,18 @@ run_report "${FUZZ_LOCK}"
 assert_exit_code "benches/refs の lock 欠落 + fuzz 脆弱は失敗" 1 "${CODE}"
 assert_contains "benches/refs の不備でも fuzz の見出しが残る" "${REPORT_TEXT}" "## crates/http/fuzz"
 assert_eq "benches/refs の不備でも fuzz の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+
+mk_audit_repo
+add_audit_ws benches/extra
+printf '[advisories]\nignore = [{ id = "RUSTSEC-2099-0001", reason = "test" }]\n' > "${AUDIT_REPO}/deny.toml"
+run_report "${AUDIT_REPO}/benches/extra/Cargo.lock"
+assert_exit_code "専用の設定が無い workspace の脆弱性は失敗" 1 "${CODE}"
+case "$(grep -F -- "--file ${AUDIT_REPO}/benches/extra/Cargo.lock" "${AUDIT_LOG}")" in
+    "") fail "ルートの ignore を cargo audit に渡さない（呼び出しが無い）" ;;
+    *--ignore*) fail "ルートの ignore を cargo audit に渡さない" ;;
+    *) pass "ルートの ignore を cargo audit に渡さない" ;;
+esac
+assert_contains "専用の設定が無いときは、ルートの設定で監査したと書く" "${REPORT_TEXT}" "ルートの \`deny.toml\` で監査した"
 rm -rf "${AUDIT_TMP}"
 
 echo

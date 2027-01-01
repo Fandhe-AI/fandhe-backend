@@ -6,8 +6,9 @@
 # fail-closed: どれか 1 つの root でも、members 未登録・root 外の workspace・Cargo.lock の欠落・
 # 未登録の Cargo.lock・発見 0 件があれば失敗にする（不備の無い workspace の監査は続ける）。
 # 監査対象に入らない Cargo.lock がリポジトリ内にあるときも失敗にする（--refs-root 指定時は見ない）。
-# 設定は workspace 直下の deny.toml、無ければルートの deny.toml。ignore の正本もその deny.toml
-# （`reason` 必須）で、cargo audit へは --ignore に導出して渡す。
+# 設定は workspace 直下の deny.toml、無ければルートの deny.toml。ignore の正本は workspace 直下の
+# deny.toml（`reason` 必須）で、cargo audit へは --ignore に導出して渡す。ルートの ignore は公開クレートへの
+# 判断なので cargo audit には渡さない。
 #
 # モード: （既定）監査 / --list-targets / --print-advisory-ignores <deny.toml> / --check-audit-json <file>
 # 監査モードの任意出力: --report-output <file>（audit-triage レポートの連結）/
@@ -271,7 +272,8 @@ while IFS= read -r root; do
     cargo deny check -c "${deny_config}" --metadata-path "${WORKDIR}/metadata-${n}.json" || status=1
 
     echo "==> [${label}] cargo audit（ignore は deny.toml が正本）"
-    if ! ignores="$(print_advisory_ignores "${deny_config}")"; then
+    ignores=""
+    if [ "${deny_config}" = "${root}/deny.toml" ] && ! ignores="$(print_advisory_ignores "${deny_config}")"; then
         status=1
         continue
     fi
@@ -294,7 +296,11 @@ while IFS= read -r root; do
         echo "## ${label}"
         echo
         echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
-        echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` には足さない。ファイルが無ければ、ルートの \`deny.toml\` を複製して作る）。"
+        if [ "${deny_config}" = "${root}/deny.toml" ]; then
+            echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` に足しても、この監査には効かない）。"
+        else
+            echo "この workspace は専用の設定を持たず、ルートの \`deny.toml\` で監査した。受容するときはルートに足さず、ルートの \`deny.toml\` を複製した \`${label}/deny.toml\` に書く。"
+        fi
         if [ "${label}" = "crates/http/fuzz" ]; then
             echo "更新と再確認の手順は \`docs/design/fuzzing.md\` の「Cargo.lock の扱い」に従う。"
         fi
