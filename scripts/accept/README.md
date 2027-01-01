@@ -410,7 +410,7 @@ example である点に注意。ベースライン `examples/minimal.rs` も `cu
    判定帯（狭義 100.3〜100.8%）とは別の帯（REQ-10 の成功基準そのもの）。ビルド済み
    バイナリ・`oha` が揃っていなければ SKIP + 実行手順を案内する
 4. **D（TASK-10.5）: 依存インパクト記録・連携方式設計文書の存在検証** —
-   `docs/dep-impact/records.md` の plugin-tracing エントリ・`docs/design/
+   `docs/dep-impact/records*.md` の plugin-tracing エントリ・`docs/design/
    tracing-integration.md` の存在を grep で機械検証する
 5. **E（TASK-10.5）: 依存クレート数増分の機械検証** — `cargo tree -p
    fandhe-backend-core --features tracing` の union 展開差分件数を算出し、

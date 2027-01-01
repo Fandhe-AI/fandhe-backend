@@ -10,7 +10,7 @@
 #      ビルド済み `target/release/examples/minimal`・`tracing_nfr` と `oha` が揃っていれば
 #      `benches/tracing-nfr-bench.sh` で計測する。揃っていなければ SKIP + 実行手順を案内する
 #      （自動ビルド・自動ダウンロードはしない）
-#   D: `docs/dep-impact/records.md` の plugin-tracing エントリと
+#   D: `docs/dep-impact/records*.md` の plugin-tracing エントリと
 #      `docs/design/tracing-integration.md` の存在（grep）
 #   E: 依存クレート数増分。`cargo tree -p fandhe-backend-core --features tracing` の union 展開
 #      差分件数を `docs/dep-impact/records.md` 記録値（+24）と突合する。バイナリサイズ・RSS は
@@ -165,10 +165,10 @@ check_nfr() {
 # D: 依存インパクト記録・連携方式設計文書の存在検証（TASK-10.5、#60）
 # ---------------------------------------------------------------------------
 check_dep_impact_docs() {
-    if grep -q "crates/plugin-tracing.*依存インパクト記録" docs/dep-impact/records.md 2>/dev/null; then
-        record_pass "D: 依存インパクト記録の存在（docs/dep-impact/records.md）" "plugin-tracing エントリを検出"
+    if grep -q "crates/plugin-tracing.*依存インパクト記録" docs/dep-impact/records*.md 2>/dev/null; then
+        record_pass "D: 依存インパクト記録の存在（docs/dep-impact/records*.md）" "plugin-tracing エントリを検出"
     else
-        record_fail "D: 依存インパクト記録の存在（docs/dep-impact/records.md）" "plugin-tracing 依存インパクトエントリが見つからない"
+        record_fail "D: 依存インパクト記録の存在（docs/dep-impact/records*.md）" "plugin-tracing 依存インパクトエントリが見つからない"
     fi
 
     if [ -f "docs/design/tracing-integration.md" ]; then
