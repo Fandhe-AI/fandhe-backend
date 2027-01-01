@@ -1397,7 +1397,7 @@
         },
         {
           "path": "docs/design/world-fastest-plan.md",
-          "sha256": "8949ad64e5bf3872db7cb5808129d4b0772cefb1de88c6e9db244f0aab2a15a9"
+          "sha256": "03251423eed572024a48c4edc3343382c9fddc3b656e5d30f98854cd7071dba9"
         }
       ],
       "targeted_worker_p99": {
