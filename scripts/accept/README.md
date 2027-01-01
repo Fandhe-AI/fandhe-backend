@@ -414,7 +414,7 @@ example である点に注意。ベースライン `examples/minimal.rs` も `cu
    tracing-integration.md` の存在を grep で機械検証する
 5. **E（TASK-10.5）: 依存クレート数増分の機械検証** — `cargo tree -p
    fandhe-backend-core --features tracing` の union 展開差分件数を算出し、
-   `docs/dep-impact/records.md` 記録値（+24 クレート）と許容帯（±5）で突合する
+   `docs/dep-impact/records-2026-07-18_19.md` 記録値（+24 クレート）と許容帯（±5）で突合する
 
 前提: `cargo build --release -p fandhe-backend-core --example minimal
 --no-default-features` と `... --example tracing_nfr --features tracing` を事前実行

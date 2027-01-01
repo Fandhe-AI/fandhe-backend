@@ -80,7 +80,7 @@ check_dep_exclusion() {
     if [ "${enabled_count}" -eq 0 ]; then
         record_fail "A補足: websocket 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features websocket に tokio-tungstenite/tungstenite/fandhe-backend-plugin-websocket が 0 件（配線切れ・列挙腐敗の疑い）"
     else
-        record_warn "A補足: websocket 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features websocket | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' = ${enabled_count}（docs/dep-impact/records.md 参照）"
+        record_warn "A補足: websocket 有効時の依存インパクト（陽性対照）" "cargo tree -p fandhe-backend-core -e normal --no-default-features --features websocket | grep -c -E 'tokio-tungstenite|tungstenite|fandhe-backend-plugin-websocket' = ${enabled_count}（docs/dep-impact/records-2026-07-16_17.md 参照）"
     fi
 }
 

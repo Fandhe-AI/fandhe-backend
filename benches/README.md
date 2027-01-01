@@ -990,7 +990,7 @@ pay-for-what-you-use 検証に影響しない。
 （root `deny.toml` を汚さず、actix-web / Rocket / ntex 由来の推移依存への判断を隔離）で、
 `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ）が `scripts/dep-audit-refs.sh` 経由で
 `cargo deny check` と `cargo audit` を自動実行する。評価結果と採否根拠は
-`docs/dep-impact/records.md` に記録している。
+`docs/dep-impact/records*.md` に記録している。
 
 勧告を受容する場合は `benches/refs/deny.toml` の `[advisories] ignore` に `reason` 付きで
 書く（`cargo audit` 側の ignore もここから導出される正本で、`reason` が無いと失敗する）。

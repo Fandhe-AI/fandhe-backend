@@ -392,12 +392,12 @@ REQ-8（WebRTC）受け入れ基準・NFR-6（拡張の非侵襲性）を満た�
 ### 背景: 2 クレートの対照
 
 fandhe-backend は WebRTC を 2 つの独立クレートで提供し、**クレート境界で完全に
-分離**する（相互 path 依存なし。`docs/dep-impact/records.md` の TASK-8.4 エントリで
+分離**する（相互 path 依存なし。`docs/dep-impact/records-2026-07-16_17.md` の TASK-8.4 エントリで
 機械検証済み）。
 
 | クレート | feature | 依存モデル | 攻撃表面 |
 |---------|---------|-----------|---------|
-| `crates/plugin-webrtc` | `webrtc` | `webrtc-rs`（0.21 系。2026-10-26 に 0.17 系から移行、#870）を**プロセス内**に直接組み込む（in-process） | 大（`webrtc` feature 単体で `cargo tree -e normal --prefix none -p fandhe-backend-core --features webrtc` に非 workspace クレート 161 件（うち `webrtc` / `rtc` / `rtc-*` 系 17 件）、release バイナリサイズ約 5.9 倍（`examples/minimal` 981,040 B に対し `webrtc_nfr6` 5,775,888 B）、2026-10-26 実測。同じ式での 0.17 系は 204 件・約 8.6 倍で、TASK-8.4 当時の記録は約 11 倍。`docs/dep-impact/records.md`） |
+| `crates/plugin-webrtc` | `webrtc` | `webrtc-rs`（0.21 系。2026-10-26 に 0.17 系から移行、#870）を**プロセス内**に直接組み込む（in-process） | 大（`webrtc` feature 単体で `cargo tree -e normal --prefix none -p fandhe-backend-core --features webrtc` に非 workspace クレート 161 件（うち `webrtc` / `rtc` / `rtc-*` 系 17 件）、release バイナリサイズ約 5.9 倍（`examples/minimal` 981,040 B に対し `webrtc_nfr6` 5,775,888 B）、2026-10-26 実測。同じ式での 0.17 系は 204 件・約 8.6 倍で、TASK-8.4 当時の記録は約 11 倍。`docs/dep-impact/records-2026-10.md`） |
 | `crates/plugin-webrtc-proxy` | `webrtc-proxy` | `webrtc-rs` に**一切依存しない**軽量シグナリングプロキシ。重い WebRTC サービスは別プロセスへ切り出す | 小（`webrtc-rs` 依存が本体プロセスに一切現れない） |
 
 `crates/core/src/plugin.rs` の `try_intercept` は両 feature が同時に有効な場合
