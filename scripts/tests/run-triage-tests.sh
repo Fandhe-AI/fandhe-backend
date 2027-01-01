@@ -518,7 +518,12 @@ assert_contains "入れ子の root が出る" "${OUT}" "/r3/nested"
 
 rm "${R3}/nested/deny.toml"
 refs_list "${R3}"
-assert_exit_code "deny.toml 欠落は失敗" 1 "${CODE}"
+assert_exit_code "専用の deny.toml が無い workspace も対象に入る" 0 "${CODE}"
+
+rm "${R3}/nested/Cargo.lock"
+refs_list "${R3}"
+assert_exit_code "一部の workspace の Cargo.lock 欠落は失敗" 1 "${CODE}"
+assert_contains "不備の無い workspace は対象に残る" "$(grep -v '違反' <<< "${OUT}")" "/r3"
 
 R5="${REFS_TMP}/r5"; mk_ws "${R5}" a; rm "${R5}/Cargo.lock"
 refs_list "${R5}"
@@ -594,6 +599,27 @@ set -e
 assert_exit_code "実リポジトリの独立 workspace を発見できる" 0 "${CODE}"
 assert_contains "実 root に benches/refs がある" "${OUT}" "/benches/refs"
 assert_contains "実 root に crates/http/fuzz がある" "${OUT}" "/crates/http/fuzz"
+for ws in microbench linger-probe reject spikes/handoff-check spikes/per-core spikes/probe-null spikes/skew-client; do
+    assert_contains "実 root に benches/${ws} がある" "${OUT}" "/benches/${ws}"
+done
+# 専用の deny.toml はルートの設定を丸ごと置き換えるため、持てる workspace と取得元の制限を固定する
+DEDICATED="$(cd "${SCRIPTS_DIR}/.." && git ls-files --cached --others --exclude-standard -- 'benches/*deny.toml' 'crates/*deny.toml' | LC_ALL=C sort -u)"
+assert_eq "専用の deny.toml を持つ workspace は既知の 3 件だけ" "benches/refs/deny.toml
+benches/spikes/probe-null/deny.toml
+crates/http/fuzz/deny.toml" "${DEDICATED}"
+while IFS= read -r f; do
+    for key in unknown-registry unknown-git; do
+        if grep -qx "${key} = \"deny\"" "${SCRIPTS_DIR}/../${f}"; then pass "${f} の ${key} は deny"; else fail "${f} の ${key} は deny"; fi
+    done
+done <<< "${DEDICATED}"
+OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/spikes/probe-null/deny.toml")"
+banned() { grep -oE '^ +\{ crate = "[^"]+" \}' "$1" | grep -oE '"[^"]+"' | tr -d '"' | LC_ALL=C sort; }
+assert_eq "probe-null の禁止 crate はルートの一覧から io-uring と monoio だけを除いたもの" \
+    "$(banned "${SCRIPTS_DIR}/../deny.toml" | grep -vxE 'io-uring|monoio')" \
+    "$(banned "${SCRIPTS_DIR}/../benches/spikes/probe-null/deny.toml")"
+assert_contains "ルートの禁止 crate を読めている" "$(banned "${SCRIPTS_DIR}/../deny.toml")" "monoio"
+assert_eq "probe-null の ignore は受容済みの 2 件だけ" "RUSTSEC-2025-0057
+RUSTSEC-2026-0441" "${OUT}"
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/refs/deny.toml")"
 assert_contains "実 deny.toml の ignore を導出できる" "${OUT}" "RUSTSEC-2026-0258"
 set +e
@@ -652,6 +678,12 @@ mk_audit_repo() { # 依存なしのルート・benches/refs・crates/http/fuzz �
         printf '[advisories]\nignore = []\n' > "${d}/deny.toml"
         "${REAL_CARGO}" generate-lockfile --offline --manifest-path "${d}/Cargo.toml" >/dev/null 2>&1
     done
+    git init -q "${AUDIT_REPO}"
+}
+add_audit_ws() { # <リポジトリ内のパス>; deny.toml を持たない独立 workspace を足す
+    mk_pkg "${AUDIT_REPO}/$1" extra-pkg
+    printf '[workspace]\n' >> "${AUDIT_REPO}/$1/Cargo.toml"
+    "${REAL_CARGO}" generate-lockfile --offline --manifest-path "${AUDIT_REPO}/$1/Cargo.toml" >/dev/null 2>&1
 }
 run_audit() { # <脆弱とする lock（空なら無し）> <スクリプト名> [引数...]; sets CODE, OUT
     local vuln="$1" script="$2"; shift 2
@@ -707,6 +739,51 @@ run_audit "" dep-audit.sh
 assert_exit_code "fuzz のディレクトリが無ければ失敗" 1 "${CODE}"
 assert_contains "見つからない対象を示す" "${OUT}" "crates/http/fuzz がありません"
 
+echo "===== dep-audit-refs.sh: 監査されない Cargo.lock の検出 ====="
+mk_audit_repo
+add_audit_ws benches/spikes/extra
+run_audit "" dep-audit.sh
+assert_exit_code "benches に足した workspace は登録なしで監査される" 0 "${CODE}"
+assert_contains "足した lock を cargo audit にかける" "$(cat "${AUDIT_LOG}")" "--file ${AUDIT_REPO}/benches/spikes/extra/Cargo.lock"
+assert_contains "専用の deny.toml が無ければルートの設定を使う" "$(cat "${AUDIT_LOG}")" "-c ${AUDIT_REPO}/deny.toml --metadata-path"
+run_audit "${AUDIT_REPO}/benches/spikes/extra/Cargo.lock" dep-audit.sh
+assert_exit_code "足した workspace だけ脆弱でも失敗" 1 "${CODE}"
+
+mk_audit_repo
+add_audit_ws tools/extra
+run_audit "" dep-audit.sh
+assert_exit_code "監査対象の外に lock があれば失敗" 1 "${CODE}"
+assert_contains "監査されない lock のパスを示す" "${OUT}" "違反: tools/extra/Cargo.lock"
+git -C "${AUDIT_REPO}" add tools/extra/Cargo.lock
+run_audit "" dep-audit.sh
+assert_exit_code "追跡中の lock でも失敗" 1 "${CODE}"
+
+mk_audit_repo
+add_audit_ws benches/.hidden
+run_audit "" dep-audit.sh
+assert_exit_code "発見が見ない隠しディレクトリの lock も失敗" 1 "${CODE}"
+assert_contains "隠しディレクトリの lock のパスを示す" "${OUT}" "違反: benches/.hidden/Cargo.lock"
+
+mk_audit_repo
+NL_DIR="${AUDIT_REPO}/crates/http/fuzz"$'\n'"x"
+mkdir -p "${NL_DIR}"
+: > "${NL_DIR}/Cargo.lock"
+run_audit "" dep-audit.sh
+assert_exit_code "改行を含むパスの lock は失敗" 1 "${CODE}"
+assert_contains "改行を含むパスを示す" "${OUT}" "違反: 改行を含むパス"
+
+mk_audit_repo
+add_audit_ws tools/extra
+echo 'tools/extra/Cargo.lock' > "${AUDIT_REPO}/.gitignore"
+add_audit_ws .agents/skills/sample
+run_audit "" dep-audit.sh
+assert_exit_code "無視ファイルの lock と配布スキルのサンプルは問わない" 0 "${CODE}"
+
+mk_audit_repo
+rm -rf "${AUDIT_REPO:?}/.git"
+run_audit "" dep-audit.sh
+assert_exit_code "git で lock を列挙できなければ失敗" 1 "${CODE}"
+
 echo "===== dep-audit-refs.sh: 起票用レポート ====="
 REPORT="${AUDIT_TMP}/report.md"
 IDS="${AUDIT_TMP}/ids.txt"
@@ -743,6 +820,18 @@ run_report "${FUZZ_LOCK}"
 assert_exit_code "benches/refs の lock 欠落 + fuzz 脆弱は失敗" 1 "${CODE}"
 assert_contains "benches/refs の不備でも fuzz の見出しが残る" "${REPORT_TEXT}" "## crates/http/fuzz"
 assert_eq "benches/refs の不備でも fuzz の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+
+mk_audit_repo
+add_audit_ws benches/extra
+printf '[advisories]\nignore = [{ id = "RUSTSEC-2099-0001", reason = "test" }]\n' > "${AUDIT_REPO}/deny.toml"
+run_report "${AUDIT_REPO}/benches/extra/Cargo.lock"
+assert_exit_code "専用の設定が無い workspace の脆弱性は失敗" 1 "${CODE}"
+case "$(grep -F -- "--file ${AUDIT_REPO}/benches/extra/Cargo.lock" "${AUDIT_LOG}")" in
+    "") fail "ルートの ignore を cargo audit に渡さない（呼び出しが無い）" ;;
+    *--ignore*) fail "ルートの ignore を cargo audit に渡さない" ;;
+    *) pass "ルートの ignore を cargo audit に渡さない" ;;
+esac
+assert_contains "専用の設定が無いときは、ルートの設定で監査したと書く" "${REPORT_TEXT}" "ルートの \`deny.toml\` で監査した"
 rm -rf "${AUDIT_TMP}"
 
 echo

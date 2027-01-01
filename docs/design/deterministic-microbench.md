@@ -157,13 +157,10 @@ fuzz 専用の pinned nightly（`scripts/fuzz.sh`）とは異なり、本ベン�
 
 - **サプライチェーン／脆弱な依存**: 新規外部依存は `stats_alloc`（計測専用）・
   `serde_json`（ベースライン JSON の読み書き）の 2 件のみで、いずれも独立 workspace
-  内に閉じ公開 13 クレートの依存グラフに影響しない。`scripts/dep-audit.sh` は root
-  workspace（`cargo metadata --no-deps` 起点）を走査対象とし `[workspace] exclude`
-  クレートは対象外（既存の `crates/http/fuzz`・`tests-e2e` と同じ扱い）だが、本クレートは
-  依存決定性の主張自体がサプライチェーン監査と表裏一体のため（codex-review PR #619
-  P1 指摘対応）、`ci.yml` `microbench` ジョブ内で個別に `cargo audit`（コミット済み
-  `benches/microbench/Cargo.lock` を対象）・`cargo deny check`（root の `deny.toml` を
-  そのまま再利用）を実行し監査対象へ含める。依存解決自体は `benches/microbench/Cargo.lock`
+  内に閉じ公開 13 クレートの依存グラフに影響しない。依存決定性の主張は
+  サプライチェーン監査と表裏一体のため、`ci.yml` の `dep-audit` ジョブが `scripts/dep-audit-refs.sh` 経由で
+  `cargo audit`（コミット済み `benches/microbench/Cargo.lock`）と `cargo deny check`（root の `deny.toml`）に
+  かける（#1573 で `microbench` ジョブから移した）。依存解決自体は `benches/microbench/Cargo.lock`
   を **例外的にコミット対象**とし（`.gitignore` の `!benches/microbench/Cargo.lock`）、
   `cargo run/test/clippy --locked` で固定する。lockfile 非固定だとクリーンな CI 実行の
   たびに `serde_json` 等が再解決され、PR のコード変更なしに alloc 特性が変わって

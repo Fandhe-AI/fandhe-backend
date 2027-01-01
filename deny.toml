@@ -57,8 +57,8 @@ ignore = false
 multiple-versions = "warn"
 wildcards = "allow"
 # 公開クレートの依存グラフへ、計測・実験用のアロケータ・io_uring・別ランタイム系を入れない
-# （benches/refs・benches/spikes・crates/http/fuzz は別 workspace で、この設定の対象外。benches/refs と
-# crates/http/fuzz は、それぞれの deny.toml で dep-audit.sh が別途監査する）。
+# （benches/ 以下と crates/http/fuzz は別 workspace で、dep-audit-refs.sh が別に監査する。専用の deny.toml が
+# ある benches/refs・benches/spikes/probe-null・crates/http/fuzz にはこの設定は効かず、ほかの workspace には効く）。
 # `async-io`・`polling`・`futures-lite` は async-graphql 経由で既に存在するため対象にしない。
 deny = [
     # アロケータ
