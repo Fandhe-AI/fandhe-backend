@@ -25,6 +25,8 @@ esac
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
+# shellcheck source=../lib/cargo-audit.sh
+source "${WORKSPACE_ROOT}/scripts/lib/cargo-audit.sh"
 cd "${WORKSPACE_ROOT}"
 init_log_dir core-deps-unsafe-audit
 
@@ -256,7 +258,7 @@ check_audit_and_deny() {
     if check_tool cargo-audit "cargo install cargo-audit"; then
         local audit_out audit_status
         set +e
-        audit_out="$(cargo audit 2>&1)"
+        audit_out="$(run_cargo_audit 2>&1)"
         audit_status=$?
         set -e
         if [ "${audit_status}" -eq 0 ]; then

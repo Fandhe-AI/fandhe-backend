@@ -22,7 +22,19 @@
 - **PR でも失敗させる**（schedule だけにしない）: コミット済みの lock の監査と基準をそろえ、見本やテンプレートへ脆弱な依存を足す PR を止めるため。最新の互換版で解決するので、修正版のある勧告は自然に避けられる
 - **残るリスク**: 修正版の無い勧告やライセンスの変化で、依存を変えていない PR が失敗することがある
 - **crates.io への公開も止める**: `release.yml` の `verify` も `scripts/dep-audit.sh` を実行するので、公開しない 8 件の指摘でも公開は始まらない。止まったら、該当する `Cargo.toml` の版の要求を変えるか、受容する理由を書いた `ignore` を専用の `deny.toml` に足して main に入れ、新しいコミットで公開をやり直す
-- **所要時間**: ローカル（darwin aarch64、1 回）で `dep-audit-refs.sh` 全体が 80.6 秒、うち今回の 8 件が 34.0 秒。CI での増分は未計測（変更前の `dep-audit.sh` のステップは 28 秒）
+- **所要時間**: ローカル（darwin aarch64、1 回）で `dep-audit-refs.sh` 全体が 80.6 秒、うち今回の 8 件が 34.0 秒。CI の `dep-audit.sh` のステップは 36 秒から 56 秒になった（各 1 回）
+
+## 2027-01-02 — `benches/microbench` の tokio を 1.53.1 から 1.54.1 へ更新（イシュー #1585）
+
+unsound の勧告 RUSTSEC-2026-0386（`AsyncFd` の構築関数が I/O safety を破る）を解消した。`crates/`・`benches/` に `AsyncFd` を直接使うコードは無い。
+変更は `benches/microbench/Cargo.lock` の tokio の 2 行（version・checksum）だけで、新しい依存は無い。版はルートの `Cargo.lock` に合わせた。
+
+| 項目 | 結果（darwin aarch64、rustc 1.100.1） |
+|---|---|
+| `cargo audit --file benches/microbench/Cargo.lock --deny unsound` | 更新前は RUSTSEC-2026-0386 で失敗、更新後は指摘なし（終了コード 0） |
+| `benches/microbench.sh --check` | 更新の前後とも成功。alloc の基準値（`baseline.json`）は変更なし |
+
+公開クレートとルートの `Cargo.lock` は変わらない。
 
 ## 2027-01-02 — コミット済みの `Cargo.lock` をすべて依存監査の対象にする（イシュー #1573）
 

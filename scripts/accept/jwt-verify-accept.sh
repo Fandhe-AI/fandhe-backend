@@ -32,6 +32,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/jwt-verify-checks.sh
 source "${SCRIPT_DIR}/lib/jwt-verify-checks.sh"
+# shellcheck source=../lib/cargo-audit.sh
+source "${WORKSPACE_ROOT}/scripts/lib/cargo-audit.sh"
 cd "${WORKSPACE_ROOT}"
 
 PKG="fandhe-backend-plugin-jwt"
@@ -356,7 +358,7 @@ check_d() {
     fi
     # (e) audit / deny（記録のみ。FAIL 判定は結果に従う）
     if check_tool cargo-audit "cargo install cargo-audit --locked"; then
-        if cargo audit >"${TMPDIR_ACCEPT}/audit.out" 2>&1; then
+        if run_cargo_audit >"${TMPDIR_ACCEPT}/audit.out" 2>&1; then
             record_pass "D(e): cargo audit" "既知脆弱性 0 件"
         else
             record_fail "D(e): cargo audit" "$(tail -5 "${TMPDIR_ACCEPT}/audit.out" | tr '\n' ' ')"
