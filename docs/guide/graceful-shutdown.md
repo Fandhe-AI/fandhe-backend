@@ -243,7 +243,7 @@ keep-alive 接続をどう扱うかは、次の 4 点を**公開契約**（後�
   のリソース枯渇・可用性観点）
 - shutdown フラグ受信後に到着した WebSocket 等の Upgrade リクエストは委譲せず
   **503 で拒否**する（grace 強制クローズの管理外となる detached セッションを
-  shutdown 後に増やさないため）。`AsyncRequestCheck` を待つ間に停止が始まった Upgrade も、許可されても 503 になる
+  shutdown 後に増やさないため）。`AsyncRequestCheck` を待つ間に停止や `rebind` が始まった Upgrade も、許可されても 503 になる
 - shutdown 前に委譲済みの WebSocket セッションは grace 超過時の強制 abort の
   対象外である（既知の限界）。ただし in-flight 完了待ちはタイムアウトで実装されて
   いるため、セッションが生き続けても `run_until` 自体は grace + ε 以内に必ず戻る

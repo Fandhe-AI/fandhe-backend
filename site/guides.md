@@ -19,7 +19,8 @@ Guides セクションは fandhe-backend を**使う**ための利用者向け�
 - [チュートリアル](../docs/guide/tutorial.md) — 最小サーバから始め、拡張点
   （`Middleware`）の実装、feature 有効化までを段階的に学ぶ
 - [拡張点自作ガイド](../docs/guide/extension-points.md) — 4 拡張点
-  （`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）の契約と自作手順
+  （`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）と、I/O を待って決める検査点
+  `AsyncRequestCheck` の契約と自作手順
 - [レスポンスストリーミング](../docs/guide/streaming.md) — chunked
   ストリーミング送信（`handle_streaming`）の使い方
 - [graceful shutdown](../docs/guide/graceful-shutdown.md) —

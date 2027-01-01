@@ -4,11 +4,11 @@ fandhe-backend のコアは、拡張点を 4 種の trait（`Middleware` / `Upgr
 `RequestGate` / `Interceptor`）に集約する。前 3 者は定義が
 `crates/core/src/extension.rs` にある同期 trait、`Interceptor` は
 `crates/core/src/interceptor.rs` に定義されるレスポンダ系シームである。新機能を
-追加するときは、まずこの 4 種のいずれかに載るかを検討する
+追加するときは、まずこの 4 種か、次に述べる検査点 `AsyncRequestCheck` に載るかを検討する
 （[`.claude/rules/coding-rust.md`](https://github.com/Fandhe-AI/fandhe-backend/blob/main/.claude/rules/coding-rust.md)
 の設計原則）。要求を通すかを DB などへの問い合わせを待って決めたいときは、この 4 種とは別の検査点
 [`AsyncRequestCheck`](#asyncrequestcheck-で問い合わせてから決める) を使う。[`tutorial.md`](./tutorial.md) は `Middleware` の一例のみを扱うため、
-本ページでは 4 種の契約を比較した上で、それぞれの自作方法と守るべき規約を示す。
+本ページでは 4 種と `AsyncRequestCheck` の契約を比較した上で、それぞれの自作方法と守るべき規約を示す。
 
 各 trait の完全な実装例（doc test として `cargo test --doc -p fandhe-backend-core`
 で検証される）は `crates/core/src/extension.rs` の doc comment を正とする。
@@ -230,9 +230,11 @@ impl AsyncRequestCheck for RevocationCheck {
   `await` の途中で future が drop される
 - **ブロッキング I/O を行わない**: 同じワーカーのほかの接続が止まり、コアの上限も効かない
 - **graceful shutdown**: 待つ間に停止が始まった要求は、猶予の中で最後まで処理して `Connection: close` で閉じる。
-  アップグレードは、許可しても 503 になる。猶予を超えたら応答なしで閉じる
+  アップグレードは、許可しても 503 になる。猶予を超えたら応答なしで閉じる。`rebind` で listener を差し替えたときに
+  待っていた要求も同じ扱いになる
 - **プリフライト**: 認証のゲートが免除した要求にも走る。検証済みの値がないため、`ctx.is_exempt_preflight()` で見分ける。
-  見分けずに値を必須とすると、プリフライトも拒否される。許可しても、届く先は `Handler::handle_exempt_preflight` だけ
+  見分けずに値を必須とすると、プリフライトも拒否される。許可しても、届く先は `Handler::handle_exempt_preflight` だけ。
+  プリフライトの形の要求は誰でも送れる。未認証の要求で DB への問い合わせが起きないよう、見分けるのは問い合わせより前にする
 - **panic**: 要求は通らず、応答なしで接続が閉じる。ほかの接続は動き続ける
 - 拒否の応答の扱い（ヘッダ・ステータスの制約、`Middleware` の呼び出し）は `RequestGate` と同じ
 
