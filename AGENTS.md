@@ -397,7 +397,7 @@ fandhe-backend は WebRTC を 2 つの独立クレートで提供し、**クレ�
 
 | クレート | feature | 依存モデル | 攻撃表面 |
 |---------|---------|-----------|---------|
-| `crates/plugin-webrtc` | `webrtc` | `webrtc-rs`（0.21 系。2026-10-26 に 0.17 系から移行、#870）を**プロセス内**に直接組み込む（in-process） | 大（`webrtc` feature 単体で `cargo tree -e normal --prefix none -p fandhe-backend-core --features webrtc` に非 workspace クレート 161 件（うち `webrtc` / `rtc` / `rtc-*` 系 17 件）、release バイナリサイズ約 5.9 倍（`examples/minimal` 981,040 B に対し `webrtc_nfr6` 5,775,888 B）、2026-10-26 実測。同じ式での 0.17 系は 204 件・約 8.6 倍で、TASK-8.4 当時の記録は約 11 倍。`docs/dep-impact/records.md`） |
+| `crates/plugin-webrtc` | `webrtc` | `webrtc-rs`（0.21 系。2026-10-26 に 0.17 系から移行、#870）を**プロセス内**に直接組み込む（in-process） | 大（`webrtc` feature 単体で `cargo tree -e normal --prefix none -p fandhe-backend-core --features webrtc` に非 workspace クレート 161 件（うち `webrtc` / `rtc` / `rtc-*` 系 17 件）、release バイナリサイズ約 5.9 倍（`examples/minimal` 981,040 B に対し `webrtc_nfr6` 5,775,888 B）、2026-10-26 実測。同じ式での 0.17 系は 204 件・約 8.6 倍で、TASK-8.4 当時の記録は約 11 倍。`docs/dep-impact/records-2026-10.md`） |
 | `crates/plugin-webrtc-proxy` | `webrtc-proxy` | `webrtc-rs` に**一切依存しない**軽量シグナリングプロキシ。重い WebRTC サービスは別プロセスへ切り出す | 小（`webrtc-rs` 依存が本体プロセスに一切現れない） |
 
 `crates/core/src/plugin.rs` の `try_intercept` は両 feature が同時に有効な場合
@@ -449,7 +449,7 @@ p95 レイテンシがおおむね 106〜108% となり、狭義の 100.3〜100.
 - `docs/design/webrtc-process-isolation.md`（別プロセス切り出しの設計判断）
 - `docs/design/webrtc-rs-version-strategy.md`（`webrtc-rs` バージョン戦略、TASK-8.3）
 - `docs/acceptance/req8-webrtc-attack-surface.md`（TASK-8.4 攻撃表面評価・受け入れ判定）
-- `docs/dep-impact/records.md`（依存インパクト計測記録）
+- `docs/dep-impact/records-2026-10.md`（依存インパクト計測記録）
 - `docs/dep-impact/records-2026-07-16_17.md`（TASK-8.4 など 2026-07-16〜17 の記録）
 - `docs/spec/04-behavior/`（ビヘイビア定義。旧 REQ-8・NFR-6 に当たる項目は `README.md` の「旧 ID 対応表」で引く）
 - `docs/spec/archive/04-requirements.pre-behavior.md`（旧要件定義の REQ-8・NFR-6）

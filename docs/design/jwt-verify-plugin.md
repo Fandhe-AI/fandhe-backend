@@ -375,7 +375,7 @@ HTTP の取得・クライアント・TLS は持たず、アプリが渡す非�
   feature なし・有効・全 feature の 3 構成で確認する）。
 
 `rt` を要する `spawn()` 便宜関数は、spec の「時刻・同期の機能だけ」に反するため足さない。足す場合は別 issue で
-spec と合わせて再判定する。**影響先**: #894（Cargo・`docs/dep-impact/records.md`）、#897（確認方法）。
+spec と合わせて再判定する。**影響先**: #894（Cargo・`docs/dep-impact/records-2026-10.md`）、#897（確認方法）。
 
 ### 8.3 取得関数の trait とエラー型
 
@@ -999,7 +999,7 @@ DPoP を有効にしたゲートの検証コストを計測した（NFR-6）。�
 - 利用者向けは `docs/guide/dpop.md`（`jti` がインスタンス間で共有されない既知の限界と、DPoP を設定しない
   下流は結合トークンも bearer として受理する注意を含む）。`CHANGELOG.md`・`CLAUDE.md`・`README.md`・
   `docs/design/plugin-boundary.md` 5.6.5・`docs/design/crates-io-release.md`・`docs/api/plugin-config-api.md`・
-  `docs/dep-impact/records.md` も追随した
+  `docs/dep-impact/records-2026-10.md` も追随した
 - NFR-6 は #906 の計測（`benches/reports/issue906-jwt-dpop-gate-performance.md`）を引用し、本イシューでは
   再計測しない
 

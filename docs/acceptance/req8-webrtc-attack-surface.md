@@ -427,7 +427,7 @@ CONNECTIONS=128`）・同一判定ロジック（`evaluate_nfr6_ratio`、閾値�
 
 `crates/plugin-webrtc` を `webrtc` 0.21.1 へ移行した（RUSTSEC-2026-0387 の解消。経緯は
 `docs/design/webrtc-rs-version-strategy.md` の 1.1・3.1 節、依存・バイナリ・`unsafe` の実測は
-`docs/dep-impact/records.md` の 2026-10-26 エントリ）。本節より前の記述・実測値は 0.17 系の
+`docs/dep-impact/records-2026-10.md` の 2026-10-26 エントリ）。本節より前の記述・実測値は 0.17 系の
 時点の記録であり改変しない。
 
 実行環境: macOS arm64、rustc 1.98.1、cargo-audit 0.22.2 系、cargo-deny 0.19 系、cargo-geiger 0.13.0、
@@ -436,9 +436,9 @@ CONNECTIONS=128`）・同一判定ロジック（`evaluate_nfr6_ratio`、閾値�
 | 判定 | 基準 | 詳細 |
 |------|------|------|
 | PASS | A: webrtc 無効時の依存完全除外 | `cargo tree -p fandhe-backend-core --prefix none` の webrtc / `rtc` 系クレート名が 0 件。計数式を `webrtc\|^rtc` に拡張した（0.21 系は `rtc-*` が `webrtc` を含まない名前のため。`grep -c webrtc` だけでは残留を見逃す） |
-| WARN（参考値） | A補足: webrtc 有効時の依存インパクト | 重複除去後の webrtc / rtc 系クレート名 18 件（`webrtc` + `rtc` + `rtc-*` 15 + 自クレート `fandhe-backend-plugin-webrtc`。旧計測の「23 件」は別の数え方で比較不可、`records.md` 参照） |
+| WARN（参考値） | A補足: webrtc 有効時の依存インパクト | 重複除去後の webrtc / rtc 系クレート名 18 件（`webrtc` + `rtc` + `rtc-*` 15 + 自クレート `fandhe-backend-plugin-webrtc`。旧計測の「23 件」は別の数え方で比較不可、`records-2026-10.md` 参照） |
 | PASS | B: plugin-webrtc 自コード unsafe 0件 | `crates/plugin-webrtc/src` に unsafe 0 件 |
-| SKIP | B補足: 依存側 unsafe 増分（cargo geiger） | スクリプトの呼び出しが共有 `target/` で geiger を実行し出力解析に失敗した（本スクリプト既存の環境依存。`dep-impact.sh` のように専用 `CARGO_TARGET_DIR` を使えば成功する）。代わりに専用 target で手動実測した値を `records.md` に記録: Functions used 105 → 245（0.17）が 105 → 194（0.21）、Expressions 21029/34022 → 16269/26159 |
+| SKIP | B補足: 依存側 unsafe 増分（cargo geiger） | スクリプトの呼び出しが共有 `target/` で geiger を実行し出力解析に失敗した（本スクリプト既存の環境依存。`dep-impact.sh` のように専用 `CARGO_TARGET_DIR` を使えば成功する）。代わりに専用 target で手動実測した値を `records-2026-10.md` に記録: Functions used 105 → 245（0.17）が 105 → 194（0.21）、Expressions 21029/34022 → 16269/26159 |
 | PASS | C: cargo audit / deny 0件 | `scripts/dep-audit.sh`（全 feature 構成）が終了コード 0。変更前（`ebf0be1`）は同じ手順で終了コード 1（RUSTSEC-2026-0387）になることを再現済み。`Cargo.lock` を外した fresh 解決でも 0 |
 | PASS | D: webrtc/webrtc-proxy 2 feature の存在 | 両 feature が存在 |
 | PASS | D補足: in-process/proxy のクレート境界分離 | 相互依存なし |

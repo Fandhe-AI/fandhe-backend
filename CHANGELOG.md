@@ -513,7 +513,7 @@
   3 種（`PerCoreWorkersResolved`・`PerCoreWorkerStopped`・`PerCoreWorkerLoopLag`）を足します。
   既定は無効で、semver の対象外（API は予告なく変わります）。Linux 先行で、非 Linux では
   `bind_per_core` が `Unsupported` で失敗します。新規依存はなく、無効時の依存・`unsafe` の増分は
-  `docs/dep-impact/records.md` に記録しています。容量計画と切り戻しは
+  `docs/dep-impact/records-2026-12.md` に記録しています。容量計画と切り戻しは
   [`docs/guide/per-core-capacity.md`](docs/guide/per-core-capacity.md)。
 - `fandhe-backend-core`: 既定の DoS 上限・タイムアウトを読み取る `Server::limits` / `ServerLimits` を追加
   （イシュー #1087）。既定値は `crates/core/tests/golden/limits.golden` で固定される。既存の挙動は変わらず新規依存もない

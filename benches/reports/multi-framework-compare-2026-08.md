@@ -135,7 +135,7 @@ axum 比の基準を維持していることを確認した。p95 の 3 帯域�
   未実施。`bench-compare.sh` を週次 CI に組み込む判断は行わない（判定を持たず、対象数に
   比例してジョブ時間が伸びるため）
 - 参照実装の依存監査（依存数・ライセンス・RUSTSEC-2026-0258 の受容判断）は
-  `docs/dep-impact/records.md`（2026-08-26 エントリ）と `benches/refs/deny.toml` に記録
+  `docs/dep-impact/records-2026-08_09.md`（2026-08-26 エントリ）と `benches/refs/deny.toml` に記録
 - actix-web の p99 が他 3 実装より高い原因（worker 分配・接続数との比率）は未分析
 - `benches/refs/` の CI ジョブ（ビルド・テスト・`cargo deny`）は本 PR では追加していない。
   `benches/microbench` と同様に ci.yml へ組み込むかは別 Issue で判断する

@@ -33,7 +33,10 @@ PASS/FAIL 判定し CI に常設するのは `scripts/pay-for-what-you-use-check
 
 | ファイル | 期間 |
 |---|---|
-| [records.md](records.md) | 2026-08 以降（新しい記録の書き場所） |
+| [records.md](records.md) | 2027-01 以降（新しい記録の書き場所） |
+| [records-2026-12.md](records-2026-12.md) | 2026-12 |
+| [records-2026-10.md](records-2026-10.md) | 2026-10 |
+| [records-2026-08_09.md](records-2026-08_09.md) | 2026-08〜09 |
 | [records-2026-07-19_21.md](records-2026-07-19_21.md) | 2026-07-19〜21 |
 | [records-2026-07-18.md](records-2026-07-18.md) | 2026-07-18 |
 | [records-2026-07-16_17.md](records-2026-07-16_17.md) | 2026-07-16〜17（#17 のベースラインを含む） |
