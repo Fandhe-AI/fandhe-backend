@@ -7,8 +7,8 @@
 # 変更は不要。cargo audit は scripts/audit-triage.sh 経由で実行し、指摘を「自動更新提案」
 # 「要エスカレーション」「情報（記録・監視）」に分類したトリアージレポートを生成させる
 # （フェイルクローズ動作・全 feature 構成の deny check は変わらない）。
-# root workspace から exclude された benches/refs の独立 workspace は dep-audit-refs.sh が
-# 同じく deny / audit で監査する（#1083）。
+# root workspace から exclude された独立 workspace（benches/refs・crates/http/fuzz）は
+# dep-audit-refs.sh が同じく deny / audit で監査する。
 #
 # 実装メモ（cargo-deny 0.19 時点の仕様確認結果）:
 # `cargo deny check` には `--features` / `--no-default-features` / `--all-features` の
@@ -109,13 +109,13 @@ done
 
 run_deny_check "all-features" --all-features || overall_status=1
 
-# root workspace から exclude された benches/refs の独立 workspace も監査する（#1083）
-echo "==> scripts/dep-audit-refs.sh（benches/refs の cargo deny / cargo audit）"
+# root workspace から exclude された独立 workspace も監査する（対象の一覧は dep-audit-refs.sh が持つ）
+echo "==> scripts/dep-audit-refs.sh（独立 workspace: benches/refs・crates/http/fuzz の cargo deny / cargo audit）"
 bash "${SCRIPT_DIR}/dep-audit-refs.sh" || overall_status=1
 
 if [ "${overall_status}" -ne 0 ]; then
-    echo "==> dep-audit.sh: root の cargo audit / cargo deny check、または benches/refs の監査が失敗しました" >&2
+    echo "==> dep-audit.sh: root の cargo audit / cargo deny check、または独立 workspace（benches/refs・crates/http/fuzz）の監査が失敗しました" >&2
     exit 1
 fi
 
-echo "==> dep-audit.sh: root 全構成と benches/refs で cargo audit / cargo deny check が正常終了しました"
+echo "==> dep-audit.sh: root 全構成と独立 workspace（benches/refs・crates/http/fuzz）で cargo audit / cargo deny check が正常終了しました"

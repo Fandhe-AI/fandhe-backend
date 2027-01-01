@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # トリアージロジックのセルフテスト（TASK-12.1-1、#79）:
-# audit-triage.sh / unsafe-triage.sh / dep-audit-refs.sh（発見・ignore 導出）の判定ロジックを、ネットワーク・cargo ビルドに
-# 依存しないフィクスチャ・擬似クレートで検証する。ci.yml の unsafe-triage ジョブから
+# audit-triage.sh / unsafe-triage.sh / dep-audit.sh・dep-audit-refs.sh（独立 workspace の発見・ignore 導出・
+# 監査の成否）を、ネットワーク・cargo ビルドに依存しないフィクスチャ・擬似クレート・偽の cargo で検証する。ci.yml の unsafe-triage ジョブから
 # 呼ばれる（ビルド不要で軽量に完結させるための設計）。
 #
 # 各テストは独立した assert 関数で実行し、失敗があれば非 0 で終了する
@@ -476,8 +476,8 @@ fi
 rm -rf "${WD}"
 
 # ==================================================
-# dep-audit-refs.sh の対象発見・ignore 導出（#1083）。cargo-deny / cargo-audit は使わず
-# --list-targets / --print-advisory-ignores のオフラインモードだけを検証する。
+# dep-audit-refs.sh の対象発見・ignore 導出。cargo-deny / cargo-audit を使わない
+# オフラインモード（--list-targets / --print-advisory-ignores）を検証する。
 # ==================================================
 REFS_TMP="$(mktemp -d)"
 mk_pkg() { # <dir> <name>
@@ -591,11 +591,152 @@ assert_exit_code "有効な結果は成功" 0 "${CODE}"
 set +e
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --list-targets 2>&1)"; CODE=$?
 set -e
-assert_exit_code "実リポジトリの benches/refs を発見できる" 0 "${CODE}"
-assert_contains "実 root は benches/refs" "${OUT}" "benches/refs"
+assert_exit_code "実リポジトリの独立 workspace を発見できる" 0 "${CODE}"
+assert_contains "実 root に benches/refs がある" "${OUT}" "/benches/refs"
+assert_contains "実 root に crates/http/fuzz がある" "${OUT}" "/crates/http/fuzz"
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/refs/deny.toml")"
 assert_contains "実 deny.toml の ignore を導出できる" "${OUT}" "RUSTSEC-2026-0258"
+set +e
+bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../crates/http/fuzz/deny.toml" >/dev/null 2>&1; CODE=$?
+set -e
+assert_exit_code "fuzz の実 deny.toml は ignore の規約を満たす" 0 "${CODE}"
 rm -rf "${REFS_TMP}"
+
+# ==================================================
+# 監査モードの通し実行。cargo-audit / cargo-deny とネットワークを使わないよう、`cargo` 自体を
+# 偽物にする（本物の cargo は CARGO_HOME/bin のサブコマンドも探すため、cargo-audit だけでは足りない）。
+# ==================================================
+AUDIT_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+AUDIT_REPO="${AUDIT_TMP}/repo"
+AUDIT_BIN="${AUDIT_TMP}/bin"
+AUDIT_LOG="${AUDIT_TMP}/calls.log"
+REAL_CARGO="$(command -v cargo)"
+FUZZ_LOCK="${AUDIT_REPO}/crates/http/fuzz/Cargo.lock"
+REFS_LOCK="${AUDIT_REPO}/benches/refs/Cargo.lock"
+mkdir -p "${AUDIT_BIN}"
+cat > "${AUDIT_BIN}/cargo" <<'FAKE'
+#!/usr/bin/env bash
+# audit は --file が FAKE_VULN_LOCK と一致するときだけ脆弱性ありの結果を返す
+case "${1:-}" in
+    audit)
+        printf '%s\n' "$*" >> "${FAKE_LOG}"
+        file=""
+        while [ $# -gt 0 ]; do [ "$1" = "--file" ] && file="${2:-}"; shift; done
+        if [ -n "${file}" ] && [ "${file}" = "${FAKE_VULN_LOCK:-}" ]; then
+            cat "${FAKE_FIXTURES}/audit-patched.json"
+            exit 1
+        fi
+        cat "${FAKE_FIXTURES}/audit-clean.json"
+        ;;
+    deny) printf '%s\n' "$*" >> "${FAKE_LOG}" ;;
+    *) exec "${FAKE_REAL_CARGO}" "$@" ;;
+esac
+FAKE
+printf '#!/bin/sh\nexit 0\n' > "${AUDIT_BIN}/cargo-audit"
+cp "${AUDIT_BIN}/cargo-audit" "${AUDIT_BIN}/cargo-deny"
+chmod +x "${AUDIT_BIN}"/*
+
+mk_audit_repo() { # 依存なしのルート・benches/refs・crates/http/fuzz を持つ一時リポジトリを作り直す
+    local d
+    rm -rf "${AUDIT_REPO}"
+    : > "${AUDIT_LOG}"
+    mkdir -p "${AUDIT_REPO}/scripts"
+    cp "${SCRIPTS_DIR}/dep-audit.sh" "${SCRIPTS_DIR}/dep-audit-refs.sh" "${SCRIPTS_DIR}/audit-triage.sh" "${AUDIT_REPO}/scripts/"
+    mk_pkg "${AUDIT_REPO}" root-pkg
+    printf '[workspace]\nexclude = ["benches/refs", "crates/http/fuzz"]\n' >> "${AUDIT_REPO}/Cargo.toml"
+    mk_pkg "${AUDIT_REPO}/benches/refs" refs-pkg
+    printf '[workspace]\n' >> "${AUDIT_REPO}/benches/refs/Cargo.toml"
+    mk_pkg "${AUDIT_REPO}/crates/http/fuzz" fuzz-pkg
+    printf '[workspace]\n' >> "${AUDIT_REPO}/crates/http/fuzz/Cargo.toml"
+    for d in "${AUDIT_REPO}" "${AUDIT_REPO}/benches/refs" "${AUDIT_REPO}/crates/http/fuzz"; do
+        printf '[advisories]\nignore = []\n' > "${d}/deny.toml"
+        "${REAL_CARGO}" generate-lockfile --offline --manifest-path "${d}/Cargo.toml" >/dev/null 2>&1
+    done
+}
+run_audit() { # <脆弱とする lock（空なら無し）> <スクリプト名> [引数...]; sets CODE, OUT
+    local vuln="$1" script="$2"; shift 2
+    set +e
+    OUT="$(PATH="${AUDIT_BIN}:${PATH}" FAKE_LOG="${AUDIT_LOG}" FAKE_FIXTURES="${FIXTURES_DIR}" \
+        FAKE_REAL_CARGO="${REAL_CARGO}" FAKE_VULN_LOCK="${vuln}" \
+        bash "${AUDIT_REPO}/scripts/${script}" "$@" 2>&1)"
+    CODE=$?
+    set -e
+}
+
+echo "===== dep-audit.sh: 独立 workspace（benches/refs・crates/http/fuzz）の監査 ====="
+mk_audit_repo
+before="$(cksum < "${FUZZ_LOCK}")"
+run_audit "" dep-audit.sh
+assert_exit_code "全部クリーンなら成功" 0 "${CODE}"
+assert_contains "fuzz の lock を cargo audit にかける" "$(cat "${AUDIT_LOG}")" "--file ${FUZZ_LOCK}"
+assert_contains "benches/refs の lock を cargo audit にかける" "$(cat "${AUDIT_LOG}")" "--file ${REFS_LOCK}"
+assert_contains "fuzz の deny.toml で cargo deny を実行する" "$(cat "${AUDIT_LOG}")" "-c ${AUDIT_REPO}/crates/http/fuzz/deny.toml"
+assert_eq "監査は fuzz の lock を書き換えない" "${before}" "$(cksum < "${FUZZ_LOCK}")"
+
+run_audit "${FUZZ_LOCK}" dep-audit.sh
+assert_exit_code "fuzz の lock だけ脆弱でも失敗" 1 "${CODE}"
+assert_contains "fuzz の advisory ID が出る" "${OUT}" "RUSTSEC-2099-0001"
+
+rm "${FUZZ_LOCK}"
+run_audit "" dep-audit.sh
+assert_exit_code "fuzz の lock 欠落は失敗" 1 "${CODE}"
+assert_contains "欠落した workspace を示す" "${OUT}" "crates/http/fuzz に Cargo.lock がありません"
+if [ -e "${FUZZ_LOCK}" ]; then fail "欠落した lock を作り直さない"; else pass "欠落した lock を作り直さない"; fi
+
+mk_audit_repo
+echo 'broken = [' > "${FUZZ_LOCK}"
+run_audit "" dep-audit.sh
+assert_exit_code "壊れた fuzz の lock は失敗" 1 "${CODE}"
+assert_contains "壊れた lock の workspace を示す" "${OUT}" "エラー: [crates/http/fuzz]"
+assert_eq "壊れた lock を書き換えない" "broken = [" "$(cat "${FUZZ_LOCK}")"
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo "SKIP: 読めない lock の検査（root では権限が効かない）"
+else
+    mk_audit_repo
+    chmod 000 "${FUZZ_LOCK}"
+    run_audit "" dep-audit.sh
+    chmod 644 "${FUZZ_LOCK}"
+    assert_exit_code "読めない fuzz の lock は失敗" 1 "${CODE}"
+    assert_contains "読めない lock の workspace を示す" "${OUT}" "エラー: [crates/http/fuzz]"
+fi
+
+mk_audit_repo
+rm -r "${AUDIT_REPO}/crates/http/fuzz"
+run_audit "" dep-audit.sh
+assert_exit_code "fuzz のディレクトリが無ければ失敗" 1 "${CODE}"
+assert_contains "見つからない対象を示す" "${OUT}" "crates/http/fuzz がありません"
+
+echo "===== dep-audit-refs.sh: 起票用レポート ====="
+REPORT="${AUDIT_TMP}/report.md"
+IDS="${AUDIT_TMP}/ids.txt"
+run_report() { # <脆弱とする lock>
+    rm -f "${REPORT}" "${IDS}"
+    run_audit "$1" dep-audit-refs.sh --report-output "${REPORT}" --vuln-ids-output "${IDS}"
+    REPORT_TEXT="$(cat "${REPORT}" 2>/dev/null || true)"
+    IDS_TEXT="$(cat "${IDS}" 2>/dev/null || true)"
+}
+mk_audit_repo
+run_report "${FUZZ_LOCK}"
+assert_exit_code "fuzz だけ脆弱なら失敗" 1 "${CODE}"
+assert_contains "レポートに fuzz の見出しがある" "${REPORT_TEXT}" "## crates/http/fuzz"
+assert_contains "レポートに更新先の manifest がある" "${REPORT_TEXT}" "--manifest-path crates/http/fuzz/Cargo.toml"
+assert_contains "レポートに fuzz の advisory ID がある" "${REPORT_TEXT}" "RUSTSEC-2099-0001"
+assert_eq "ID ファイルに fuzz の advisory ID がある" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+
+rm "${FUZZ_LOCK}"
+run_report "${REFS_LOCK}"
+assert_exit_code "fuzz の lock 欠落 + benches/refs 脆弱は失敗" 1 "${CODE}"
+assert_contains "fuzz の不備でも benches/refs の見出しが残る" "${REPORT_TEXT}" "## benches/refs"
+assert_eq "fuzz の不備でも benches/refs の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+
+mk_audit_repo
+rm "${REFS_LOCK}"
+run_report "${FUZZ_LOCK}"
+assert_exit_code "benches/refs の lock 欠落 + fuzz 脆弱は失敗" 1 "${CODE}"
+assert_contains "benches/refs の不備でも fuzz の見出しが残る" "${REPORT_TEXT}" "## crates/http/fuzz"
+assert_eq "benches/refs の不備でも fuzz の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+rm -rf "${AUDIT_TMP}"
 
 echo
 echo "===== 結果: PASS=${PASS_COUNT} FAIL=${FAIL_COUNT} ====="

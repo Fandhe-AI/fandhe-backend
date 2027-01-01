@@ -69,7 +69,7 @@ req6-typescript-types.md` 参照）。
 | `ci-cache-slim-target.sh` | ビルドキャッシュ保存前に target からワークスペース自身の成果物（lib・テスト・example・bin・incremental・`doc/`）を除き、第三者依存の成果物だけを残す（`--dry-run` あり） | `.github/workflows/ci.yml` のビルド系ジョブの `Slim cargo target for cache` ステップから呼ばれる（方針は `.claude/rules/ci.md`「キャッシュ方針」） |
 | `ci-cache-prune-generations.sh` | main スコープの Actions キャッシュから、同じ `<family>-<OS>` のビルドキャッシュの旧世代を削除し最新 1 件だけを残す（`--dry-run` / `--input` あり） | `.github/workflows/cache-prune.yml`（main への push で起動した CI の完了後、`workflow_run`）から呼ばれる。セルフテストは `tests/run-ci-cache-tests.sh` |
 | `openapi-two-stage.sh` | `gen-openapi` CLI（`fandhe-backend-plugin-openapi` の `gen-cli` feature）を `--check` 実行し `crates/plugin-openapi/openapi.json` の鮮度を検証してから `cargo build --workspace --all-features` を実行する（`--update` で in-place 再生成も可能） | `.github/workflows/ci.yml` の `openapi-two-stage` ジョブから呼ばれる |
-| `dep-audit-refs.sh` | `benches/refs` 配下の独立 workspace を自動発見し、各 `deny.toml` で `cargo deny check` と `cargo audit` を実行する（ignore の正本は `deny.toml`、`reason` 必須。`members` 未登録・`deny.toml` / `Cargo.lock` 欠落・発見 0 件は失敗） | `dep-audit.sh` から呼ばれる（#1083） |
+| `dep-audit-refs.sh` | ルートから exclude した独立 workspace（`benches/refs`・`crates/http/fuzz`）を発見し、各 `deny.toml` で `cargo deny check` と `cargo audit` を実行する（ignore の正本は `deny.toml`、`reason` 必須。`members` 未登録・`deny.toml` / `Cargo.lock` 欠落・発見 0 件は失敗。`--refs-root <dir>` で 1 件に絞れる） | `dep-audit.sh` と `dep-audit` ジョブの起票ステップから呼ばれる（#1083、#1565） |
 | `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
 | `unsafe-triage.sh` | workspace（`crates/*/` の `src`・`tests`・`examples`・`benches` と `build.rs`）の `unsafe` 使用数と `unsafe_code` の許可指定（`allow` / `expect`、`#![..]`・複数 lint 列挙・`cfg_attr` 内・複数行を含む）の数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
@@ -84,7 +84,7 @@ req6-typescript-types.md` 参照）。
 | `unstable-feature-check.sh` | workspace member の実験 feature（`unstable-*`）が default・他 feature・依存宣言・dev-dependency から有効化されていないことを `cargo tree --format {f}` で検査する。0 件でも検査は実行し、判定不能は FAIL | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-unstable-feature-tests.sh` | `unstable-feature-check.sh` のセルフテスト（一時 workspace で漏れ 6 経路の陰性・陽性・壊れた manifest の fail-closed を検証、オフライン） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `unsafe-baseline.json` | `unsafe-triage.sh` のラチェット判定に使うクレート別ベースライン（コミット対象） | `unsafe-triage.sh --update-baseline` で再生成する |
-| `tests/run-triage-tests.sh` | `audit-triage.sh` / `unsafe-triage.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
+| `tests/run-triage-tests.sh` | `audit-triage.sh` / `unsafe-triage.sh` / `dep-audit-refs.sh`（`dep-audit.sh` の通し実行を含む）のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `feature-flow-check.sh` | 実装変更（`crates/<name>/src/**/*.rs`）に同一クレートのテスト追加が伴うことを検証する（機能改修フロー、REQ-12(b)） | CI からは呼ばれない（必須ゲート化は #82）。セルフテストのみ CI 化 |
 | `tests/run-feature-flow-tests.sh` | `feature-flow-check.sh` のセルフテスト（ネットワーク・cargo ビルド不要） | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `tests/run-bench-result-schema-tests.sh` | 結果 JSON スキーマ v1（`benches/validate-result.sh`）のセルフテスト（陽性 3・陰性 26・前提エラー。イシュー #1079） | CI からは呼ばれない（手動実行） |
@@ -261,7 +261,8 @@ bash scripts/tests/run-review-gate-tests.sh            # フル層（受け入�
 bash scripts/dep-audit.sh
 ```
 
-- `benches/refs`（root から exclude された独立 workspace）は末尾で `dep-audit-refs.sh` が監査する（#1083）。
+- root から exclude された独立 workspace（`benches/refs`・`crates/http/fuzz`）は末尾で `dep-audit-refs.sh` が監査する
+  （#1083、#1565）。lock は書き換えず、脆弱性・lock の欠落・読み取り不能のどれでも失敗する。
 
 - `cargo audit`（`audit-triage.sh` 経由）: コミット済みのルートの `Cargo.lock`（無い checkout に
   限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。lock があれば先に
