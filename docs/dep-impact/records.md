@@ -8,6 +8,18 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2027-01-02 — `benches/microbench` の tokio を 1.53.1 から 1.54.1 へ更新（イシュー #1585）
+
+unsound の勧告 RUSTSEC-2026-0386（`AsyncFd` の構築関数が I/O safety を破る）を解消した。`crates/`・`benches/` に `AsyncFd` を直接使うコードは無い。
+変更は `benches/microbench/Cargo.lock` の tokio の 2 行（version・checksum）だけで、新しい依存は無い。版はルートの `Cargo.lock` に合わせた。
+
+| 項目 | 結果（darwin aarch64、rustc 1.100.1） |
+|---|---|
+| `cargo audit --file benches/microbench/Cargo.lock --deny unsound` | 更新前は RUSTSEC-2026-0386 で失敗、更新後は指摘なし（終了コード 0） |
+| `benches/microbench.sh --check` | 更新の前後とも成功。alloc の基準値（`baseline.json`）は変更なし |
+
+公開クレートとルートの `Cargo.lock` は変わらない。
+
 ## 2027-01-02 — コミット済みの `Cargo.lock` をすべて依存監査の対象にする（イシュー #1573）
 
 依存の追加・更新は無い。`benches/` 以下の独立 workspace のうち、次の 6 件は CI の `dep-audit` の対象外だったので加えた。
