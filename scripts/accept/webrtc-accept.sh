@@ -103,7 +103,7 @@ check_unsafe() {
     # 依存側 unsafe 増分の参考計測。`cargo geiger -p <name>` は workspace 仮想 manifest
     # 配下で誤ったエラー（"virtual manifest" 扱い）を出すため、対象クレートの
     # Cargo.toml を絶対パスで直接指定する（相対パス指定は cargo-geiger 側の制約で
-    # 拒否される）。旧記録（docs/dep-impact/records.md の TASK-8.1 エントリ）は
+    # 拒否される）。旧記録（docs/dep-impact/records-2026-07-16_17.md の TASK-8.1 エントリ）は
     # 誤った呼び出し方に基づき「本環境で実行失敗」としていたが、TASK-8.4 で
     # 正しい呼び出し方を確認し実測できた。
     if check_tool cargo-geiger "cargo install --locked cargo-geiger@0.13.0"; then

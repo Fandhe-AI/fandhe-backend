@@ -392,7 +392,7 @@ REQ-8（WebRTC）受け入れ基準・NFR-6（拡張の非侵襲性）を満た�
 ### 背景: 2 クレートの対照
 
 fandhe-backend は WebRTC を 2 つの独立クレートで提供し、**クレート境界で完全に
-分離**する（相互 path 依存なし。`docs/dep-impact/records.md` の TASK-8.4 エントリで
+分離**する（相互 path 依存なし。`docs/dep-impact/records-2026-07-16_17.md` の TASK-8.4 エントリで
 機械検証済み）。
 
 | クレート | feature | 依存モデル | 攻撃表面 |
@@ -450,6 +450,7 @@ p95 レイテンシがおおむね 106〜108% となり、狭義の 100.3〜100.
 - `docs/design/webrtc-rs-version-strategy.md`（`webrtc-rs` バージョン戦略、TASK-8.3）
 - `docs/acceptance/req8-webrtc-attack-surface.md`（TASK-8.4 攻撃表面評価・受け入れ判定）
 - `docs/dep-impact/records.md`（依存インパクト計測記録）
+- `docs/dep-impact/records-2026-07-16_17.md`（TASK-8.4 など 2026-07-16〜17 の記録）
 - `docs/spec/04-behavior/`（ビヘイビア定義。旧 REQ-8・NFR-6 に当たる項目は `README.md` の「旧 ID 対応表」で引く）
 - `docs/spec/archive/04-requirements.pre-behavior.md`（旧要件定義の REQ-8・NFR-6）
 - `docs/spec/05-tasks.md`（TASK-8.1〜TASK-8.4）

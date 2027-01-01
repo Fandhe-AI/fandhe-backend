@@ -29,9 +29,9 @@ TASK-8.2（#27、別プロセスプロキシ）・TASK-8.3（#28、`webrtc-rs` �
 | 判定 | 基準 | 詳細 |
 |------|------|------|
 | PASS | A: webrtc 無効時の依存完全除外 | `cargo tree -p backend-framework-core \| grep -c webrtc` = 0 |
-| WARN | A補足: webrtc 有効時の依存インパクト | `cargo tree -p backend-framework-core --features webrtc \| grep -c webrtc` = 23（`docs/dep-impact/records.md` 参照） |
+| WARN | A補足: webrtc 有効時の依存インパクト | `cargo tree -p backend-framework-core --features webrtc \| grep -c webrtc` = 23（`docs/dep-impact/records-2026-07-16_17.md` 参照） |
 | PASS | B: plugin-webrtc 自コード unsafe 0件 | `crates/plugin-webrtc/src` に unsafe 0 件（テキストベース走査） |
-| **受容 WARN**（#242 で確定、下記「REQ-8 webrtc unsafe 増分の削減策評価とリスク受容判断確定」節参照） | B補足: 依存側 unsafe 増分（webrtc-rs、cargo geiger 実測） | baseline（webrtc 無効）: Functions 69/170 / webrtc 有効: Functions 304/592（約 4.4 倍。PoC-5 実測「約 2.2 倍」より大きい。乖離要因は #183 で特定済み・ベースライン圧縮効果が主因で実害なし。削減策（バージョン更新・feature 絞り込み）は評価のうえ不適用、残余リスクは受容判断済み（PR レビュー承認で最終確定）。`docs/dep-impact/records.md` 参照） |
+| **受容 WARN**（#242 で確定、下記「REQ-8 webrtc unsafe 増分の削減策評価とリスク受容判断確定」節参照） | B補足: 依存側 unsafe 増分（webrtc-rs、cargo geiger 実測） | baseline（webrtc 無効）: Functions 69/170 / webrtc 有効: Functions 304/592（約 4.4 倍。PoC-5 実測「約 2.2 倍」より大きい。乖離要因は #183 で特定済み・ベースライン圧縮効果が主因で実害なし。削減策（バージョン更新・feature 絞り込み）は評価のうえ不適用、残余リスクは受容判断済み（PR レビュー承認で最終確定）。`docs/dep-impact/records-2026-07-19_21.md`・`docs/dep-impact/records-2026-07-18.md` 参照） |
 | PASS | C: cargo audit / deny 0件 | `scripts/dep-audit.sh`（全 feature 構成）が正常終了（advisories ok, bans ok, licenses ok, sources ok） |
 | PASS | D: webrtc/webrtc-proxy 2 feature の存在 | `backend-framework-core` に `webrtc`（in-process）・`webrtc-proxy`（別プロセス切り出し）の両 feature が存在 |
 | PASS | D補足: in-process/proxy のクレート境界分離 | `crates/plugin-webrtc` と `crates/plugin-webrtc-proxy` は相互依存なし |
@@ -57,7 +57,7 @@ GraphQL（PoC-3、依存インパクトが軽微なパスインターセプト�
 あり、`plugin::try_intercept` 自体は対象外パスに対して 1 回のパス比較のみでフォール
 スルーする（`crates/core/src/plugin.rs`）ため拡張点の呼び出しコスト自体は無視できる
 はずだが、in-process WebRTC はバイナリサイズが約 11 倍に達する（本レポート内、
-`docs/dep-impact/records.md` 参照）ため、icache/TLB 圧迫等バイナリサイズに起因する
+`docs/dep-impact/records-2026-07-16_17.md` 参照）ため、icache/TLB 圧迫等バイナリサイズに起因する
 実測ノイズ・性能影響が生じていると考えられる。`webrtc-accept.sh`（`evaluate_nfr6_ratio`、
 `scripts/accept/lib/nfr6-ratio.sh`）はこの実測値を NFR-7（ミドルウェア型、RPS 劣化 5%
 以内）の先例を踏まえた実務的許容帯 [95%, 105%] と RPS 比・p95 比の両方について照合し、
@@ -78,7 +78,7 @@ WebRTC を有効化したサービスは無関係パスの性能へも無視で�
 ## BLOCKED / フォローアップ
 
 - **PoC-5「約 2.2 倍」と本タスク実測「約 4.4 倍」の乖離原因特定**: **#183 で解決済み**
-  （`docs/dep-impact/records.md` の「`webrtc` feature の unsafe 増分乖離（PoC-5 比 2.2
+  （`docs/dep-impact/records-2026-07-18.md` の「`webrtc` feature の unsafe 増分乖離（PoC-5 比 2.2
   倍→実測 4.4 倍）の原因特定（#183）」エントリ参照）。`webrtc-rs` は両時点とも 0.17.1 で
   同一（バージョン変化は要因から棄却）。乖離の主因は (1) 計測対象範囲差
   （PoC-5 の `pluggable-core` は常時依存が重く baseline 110〜111、
@@ -277,7 +277,7 @@ DURATION=5s`）で行っており、下記「注意」のとおり p95 比の改
 が「条件付き解消」のまま残っていた要因である基準 B補足の WARN について、(1) 悪化要因の
 特定記録の確定、(2) 削減策（バージョン更新・feature 絞り込み）の評価結果と適用/不適用の
 根拠、(3) 削減不能な残余リスクの受容判断、の 3 点を確定させた。詳細な調査記録・根拠データは
-`docs/dep-impact/records.md` の「2026-07-19 — REQ-8 webrtc unsafe 増分の削減策評価と
+`docs/dep-impact/records-2026-07-19_21.md` の「2026-07-19 — REQ-8 webrtc unsafe 増分の削減策評価と
 リスク受容判断確定（#242）」エントリに記録した。本節ではその結論のみを要約する。
 
 ### 1. 悪化要因（結論の最終確定）
