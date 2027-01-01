@@ -47,59 +47,8 @@ check_command() {
     fi
 }
 
-# deny.toml の ignore ID を 1 行ずつ出す。reason 欠落・ID 形式違反・TOML 不正は exit 1。
-print_advisory_ignores() {
-    local deny_toml="$1"
-    check_command python3 "python3 (3.11 以上)"
-    if [ ! -f "${deny_toml}" ]; then
-        echo "エラー: ${deny_toml} がありません" >&2
-        return 1
-    fi
-    python3 -I - "${deny_toml}" <<'PY'
-import re, sys
-try:
-    import tomllib
-except ImportError:
-    print("エラー: python3 3.11 以上が必要です（tomllib）", file=sys.stderr)
-    sys.exit(1)
-path = sys.argv[1]
-try:
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
-except Exception as e:
-    print(f"エラー: {path} を TOML として読めません: {e}", file=sys.stderr)
-    sys.exit(1)
-ignore = data.get("advisories", {}).get("ignore", [])
-ok = True
-ids = []
-if not isinstance(ignore, list):
-    print(f"エラー: {path} の advisories.ignore が配列ではありません", file=sys.stderr)
-    sys.exit(1)
-for i, ent in enumerate(ignore):
-    if not isinstance(ent, dict):
-        print(f"エラー: {path} の ignore[{i}] が reason 付きの表ではありません", file=sys.stderr)
-        ok = False
-        continue
-    aid = ent.get("id")
-    reason = ent.get("reason")
-    if not isinstance(aid, str) or not re.fullmatch(r"RUSTSEC-[0-9]{4}-[0-9]{4}", aid):
-        print(f"エラー: {path} の ignore[{i}] の id が RUSTSEC-YYYY-NNNN 形式ではありません", file=sys.stderr)
-        ok = False
-        continue
-    if not isinstance(reason, str) or not reason.strip():
-        print(f"エラー: {path} の {aid} に reason がありません（理由は必須）", file=sys.stderr)
-        ok = False
-        continue
-    ids.append(aid)
-if not ok:
-    sys.exit(1)
-for aid in ids:
-    print(aid)
-PY
-}
-
-# workspace の監査に使う deny.toml のパスを出す。専用の設定が無ければ、ignore を持たず禁止 crate の
-# 一覧もあるルートの設定に倒す。
+# workspace の監査に使う deny.toml のパスを出す。専用の設定が無ければ、禁止 crate の一覧もある
+# ルートの設定に倒す。ルートの ignore は cargo deny には効くが、cargo audit には渡さない。
 deny_config_for() {
     if [ -f "$1/deny.toml" ]; then printf '%s\n' "$1/deny.toml"; else printf '%s\n' "${REPO_ROOT}/deny.toml"; fi
 }

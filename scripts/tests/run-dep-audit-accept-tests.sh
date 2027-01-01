@@ -357,10 +357,11 @@ else
     fail "実リポジトリの deny.toml から all-features = true が検出できない（退行の可能性）"
 fi
 
-if [ "$(ignore_classify "${WORKSPACE_ROOT}/deny.toml")" = "empty" ]; then
-    pass "実リポジトリの deny.toml は [advisories] ignore = [] を維持している（TASK-15.1 実装済みの回帰検知。[advisories] ignore 行削除等の退行を検知）"
+if [ "$(ignore_classify "${WORKSPACE_ROOT}/deny.toml")" != "missing" ] &&
+    bash "${WORKSPACE_ROOT}/scripts/dep-audit-refs.sh" --print-advisory-ignores "${WORKSPACE_ROOT}/deny.toml" >/dev/null; then
+    pass "実リポジトリの deny.toml は [advisories] ignore 行を持ち、例外はすべて reason 付き"
 else
-    fail "実リポジトリの deny.toml から [advisories] ignore = [] の空維持が検出できない（退行の可能性）"
+    fail "実リポジトリの deny.toml の [advisories] ignore 行が無いか、reason の無い例外がある（退行の可能性）"
 fi
 
 if fuzz_job_check "${WORKSPACE_ROOT}/.github/workflows/ci.yml"; then

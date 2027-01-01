@@ -17,7 +17,7 @@
 # 終了コード:
 #   0 = vulnerability なし（warnings のみ、または完全にクリーン）
 #   1 = vulnerability あり（フェイルクローズ、.claude/rules/security.md）
-#   2 = 前提ツール・引数エラー、cargo audit の設定ファイル（audit.toml）がある、
+#   2 = 前提ツール・引数エラー、cargo audit の設定ファイル（audit.toml）がある、ルートの deny.toml の ignore の不備、
 #       cargo audit が監査を完了できなかった（有効な JSON 結果が無い）
 #
 # セキュリティ（OWASP A03 インジェクション対策）: advisory の id/title/description 等は
@@ -131,11 +131,18 @@ else
 
     AUDIT_JSON="${WORKDIR}/cargo-audit.json"
     echo "==> cargo audit --json" >&2
+    # ルートの deny.toml の例外を渡す。読めないときは監査せず前提エラー（set -e に任せると exit 1 になる）
+    ignores=""
+    if ! ignores="$(print_advisory_ignores deny.toml)"; then exit 2; fi
+    audit_args=(--json)
+    while IFS= read -r id; do
+        [ -n "${id}" ] && audit_args+=(--ignore "${id}")
+    done <<< "${ignores}"
     # cargo audit は脆弱性の検知時にも非 0 で終わるため、終了コードではなく JSON で判定する
     # （監査を完了できずに失敗した場合は、下の audit_json_valid で止まる）。
     # 3（設定ファイルの拒否）だけは監査していないので、ここで止める。
     audit_rc=0
-    run_cargo_audit --json > "${AUDIT_JSON}" || audit_rc=$?
+    run_cargo_audit "${audit_args[@]}" > "${AUDIT_JSON}" || audit_rc=$?
     [ "${audit_rc}" -ne 3 ] || exit 2
 fi
 
@@ -237,7 +244,7 @@ REPORT_FILE="${WORKDIR}/report.md"
         echo
         echo "推奨アクション: 修正版が存在しないため自動更新できない。次のいずれかをユーザーへエスカレーションする:"
         echo "- 代替 crate への切り替えを検討する"
-        echo "- 影響がない・許容範囲と判断できる場合は \`deny.toml\` の advisories ignore に理由を明記して追加する（ユーザー承認必須）"
+        echo "- 影響がない・許容範囲と判断できる場合は \`deny.toml\` の advisories ignore に \`{ id = \"RUSTSEC-YYYY-NNNN\", reason = \"...\" }\` の形で理由を明記して追加する（ユーザー承認必須）"
         echo
         ESCALATE_IDS="$(jq -r '
             [.vulnerabilities.list[]? | select((.versions.patched // []) | length == 0) | .advisory.id]

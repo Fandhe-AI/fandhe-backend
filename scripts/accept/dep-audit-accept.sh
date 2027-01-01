@@ -108,8 +108,8 @@ else
         record_fail "1c: [graph] all-features" "[graph] all-features = true が見つかりません"
     fi
 
-    # advisories.ignore は空維持が既定方針。非空の場合は運用上の許容（理由コメント
-    # 付き追加）がありうるため FAIL ではなく WARN として可視化する
+    # advisories.ignore は空維持が既定方針。非空の場合は運用上の許容（`reason`
+    # フィールド付きの追加）がありうるため FAIL ではなく WARN として可視化する
     # （フェイルクローズを弱めず、かつ正当な運用を誤検知しない）。
     #
     # 単純に「ignore 行に部分文字列 '[]' を含むか」だけで空判定すると、次の 2 通りで
@@ -150,7 +150,7 @@ else
         if [ -z "${ignore_inner_stripped}" ]; then
             record_pass "1d: [advisories] ignore" "ignore = [] が維持されている（無視リスト空、複数行形式にも対応）"
         else
-            record_warn "1d: [advisories] ignore" "ignore が空でない可能性があります（内容: ${ignore_inner}）。理由コメントの有無を目視確認してください（フェイルクローズだが運用上の許容を可視化）"
+            record_warn "1d: [advisories] ignore" "ignore が空でない可能性があります（内容: ${ignore_inner}）。各エントリの 'reason' フィールドを目視確認してください（フェイルクローズだが運用上の許容を可視化）"
         fi
     fi
 fi

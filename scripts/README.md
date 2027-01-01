@@ -69,8 +69,8 @@ req6-typescript-types.md` 参照）。
 | `ci-cache-slim-target.sh` | ビルドキャッシュ保存前に target からワークスペース自身の成果物（lib・テスト・example・bin・incremental・`doc/`）を除き、第三者依存の成果物だけを残す（`--dry-run` あり） | `.github/workflows/ci.yml` のビルド系ジョブの `Slim cargo target for cache` ステップから呼ばれる（方針は `.claude/rules/ci.md`「キャッシュ方針」） |
 | `ci-cache-prune-generations.sh` | main スコープの Actions キャッシュから、同じ `<family>-<OS>` のビルドキャッシュの旧世代を削除し最新 1 件だけを残す（`--dry-run` / `--input` あり） | `.github/workflows/cache-prune.yml`（main への push で起動した CI の完了後、`workflow_run`）から呼ばれる。セルフテストは `tests/run-ci-cache-tests.sh` |
 | `openapi-two-stage.sh` | `gen-openapi` CLI（`fandhe-backend-plugin-openapi` の `gen-cli` feature）を `--check` 実行し `crates/plugin-openapi/openapi.json` の鮮度を検証してから `cargo build --workspace --all-features` を実行する（`--update` で in-place 再生成も可能） | `.github/workflows/ci.yml` の `openapi-two-stage` ジョブから呼ばれる |
-| `dep-audit-refs.sh` | ルートの外の独立 workspace をすべて発見し、`cargo deny check` と `cargo audit` を実行する（`Cargo.lock` をコミットしていないものは作業ツリーの外で lock を生成して監査する。`--list-targets` で対象を列挙。設定は workspace 直下の `deny.toml`、無ければルートの `deny.toml`。ignore の正本は workspace 直下の `deny.toml` で `reason` 必須、ルートの ignore は `cargo audit` に渡さない。解決できない `Cargo.toml`・`benches/` と `crates/http/fuzz` での `Cargo.lock` 欠落や発見 0 件・lock の生成失敗と、監査対象に入らない `Cargo.lock` がリポジトリ内にあるときは失敗。`--refs-root <dir>` で 1 件に絞れるが、指定できるのは `Cargo.lock` をコミットした workspace だけ） | `dep-audit.sh` と `dep-audit` ジョブの起票ステップから呼ばれる（#1584） |
-| `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
+| `dep-audit-refs.sh` | ルートの外の独立 workspace をすべて発見し、`cargo deny check` と `cargo audit` を実行する（`Cargo.lock` をコミットしていないものは作業ツリーの外で lock を生成して監査する。`--list-targets` で対象を列挙。設定は workspace 直下の `deny.toml`、無ければルートの `deny.toml`。ignore の正本は workspace 直下の `deny.toml` で `reason` 必須、ルートの ignore は独立 workspace の `cargo audit` に渡さない。解決できない `Cargo.toml`・`benches/` と `crates/http/fuzz` での `Cargo.lock` 欠落や発見 0 件・lock の生成失敗と、監査対象に入らない `Cargo.lock` がリポジトリ内にあるときは失敗。`--refs-root <dir>` で 1 件に絞れるが、指定できるのは `Cargo.lock` をコミットした workspace だけ） | `dep-audit.sh` と `dep-audit` ジョブの起票ステップから呼ばれる（#1584） |
+| `audit-triage.sh` | `cargo audit --json` の指摘を「自動更新提案」「要エスカレーション」「情報（記録・監視）」に分類し、改善提案の必須 5 項目（背景・根拠データ／影響範囲／対応方針／検証方法／リスク、`docs/design/improvement-proposal-flow.md` 4 節、#226）を満たす形式で markdown レポートを生成する。`--input` が無いときは、ルートの `deny.toml` の ignore（`reason` 必須）を `cargo audit` に渡す | `dep-audit.sh` から呼ばれる。`dep-audit` ジョブは schedule / workflow_dispatch 実行時に限り、検知結果を Issue（`audit-triage` ラベル）として起票する |
 | `unsafe-triage.sh` | workspace（`crates/*/` の `src`・`tests`・`examples`・`benches` と `build.rs`）の `unsafe` 使用数と `unsafe_code` の許可指定（`allow` / `expect`、`#![..]`・複数 lint 列挙・`cfg_attr` 内・複数行を含む）の数を `unsafe-baseline.json` と、公開 member から normal・build 辺で到達する依存 crate の `unsafe` 使用数（テキスト走査、`cargo fetch --locked` 後の依存ソースが対象）を `unsafe-deps-baseline.json` と比較し、増加・SAFETY コメント欠落を検知する。Cargo.lock を変える PR で依存の unsafe が増えたら同一 PR で `--update-baseline` を実行し差分をレビューに出す | `.github/workflows/ci.yml` の `unsafe-triage` ジョブから呼ばれる |
 | `dep-impact.sh` | feature 構成ごとの依存クレート数・リリースバイナリサイズ・`unsafe` 件数を計測し markdown 表を出力する | CI からは呼ばれない。plugin 追加 PR でのローカル実行を想定（`docs/dep-impact/README.md` 参照） |
 | `coverage.sh` | コア（`fandhe-backend-core`・`fandhe-backend-http`。`axum-ref`・`fandhe-backend-plugin-*` は除外）の行カバレッジを計測し `--fail-under-lines 80` でゲートする | `.github/workflows/ci.yml` の `coverage` ジョブから呼ばれる |
@@ -171,6 +171,7 @@ req6-typescript-types.md` 参照）。
 | `cargo-deny` | ライセンス・出所・重複バージョン監査 | `cargo install --locked cargo-deny@0.19.8` |
 | `cargo-audit` | RustSec advisory DB による既知脆弱性検知 | `cargo install --locked cargo-audit@0.22.2` |
 | `jq` | `cargo metadata`・`cargo audit --json` の JSON 解析（`audit-triage.sh`・`unsafe-triage.sh` も使用）・`setup-required-checks.sh` の ruleset ペイロード生成 | OS のパッケージマネージャ（例: `apt install jq`） |
+| `python3` 3.11 以上（`dep-audit.sh`・`audit-triage.sh`（`--input` なし）・`dep-audit-refs.sh`） | `deny.toml` の advisories ignore の読み取り（標準ライブラリの `tomllib`。ignore が空でも必要） | OS のパッケージマネージャまたは https://www.python.org/downloads/ |
 | `python3` + `jsonschema==4.26.0`（`benches/validate-result.sh` のみ） | 結果 JSON のスキーマ検証。未導入は exit 2 | `python3 -m pip install --user "jsonschema==4.26.0"` |
 | `cargo-geiger`（`dep-impact.sh` のみ、任意） | `unsafe` 件数の計測 | `cargo install --locked cargo-geiger` |
 | `cargo-geiger@0.13.0`（`pay-for-what-you-use-check.sh` のみ、必須） | 無効構成の依存グラフに `unsafe` 計上対象のプラグインクレートが含まれないことを検証するゲート。`dep-impact.sh` と異なり未導入・実行失敗は FAIL（フェイルクローズ） | `cargo install --locked cargo-geiger@0.13.0` |
@@ -274,8 +275,13 @@ bash scripts/dep-audit.sh
 - `AUDIT_ROOTS` の外に `Cargo.lock` をコミットする（またはコミットできる状態で置く）と失敗する。コミットするなら
   `AUDIT_ROOTS` に加える。コミット済みの lock は `.gitignore` に書いても検査から外れない。
 - 指摘の例外を書く場所は `deny.toml` だけ（ルートはルートの `deny.toml`、独立 workspace はその直下の `deny.toml`。
-  どちらも理由が必須）。ただし、ルートの `deny.toml` の ignore が効くのは `cargo deny check` だけで、ルートの lock に
-  対する `cargo audit` には渡していない（ルートの脆弱性を ignore しても `audit-triage.sh` は失敗する）。`cargo audit` の設定ファイル（`.cargo/audit.toml` か `$CARGO_HOME/audit.toml`）があると、
+  どちらも `{ id = "RUSTSEC-YYYY-NNNN", reason = "..." }` の形で、理由が必須）。
+  - ルートの ignore は `cargo deny check` と、ルートの lock の `cargo audit`（`audit-triage.sh`）の両方に効く。
+  - 独立 workspace の `cargo audit` には渡さない。同じ指摘を受容する独立 workspace は、直下の `deny.toml` が別に要る。
+    新設するときは `run-triage-tests.sh` の「専用の deny.toml を持つ workspace」の一覧も更新する。
+  - 専用の `deny.toml` が無い独立 workspace の `cargo deny check` はルートの `deny.toml` を使うため、
+    そこではルートの ignore が `cargo deny check` にだけ効く。
+- `cargo audit` の設定ファイル（`.cargo/audit.toml` か `$CARGO_HOME/audit.toml`）があると、
   記録を残さずに指摘を消せるため、中身を問わず監査は失敗する。手元で `$CARGO_HOME/audit.toml` を使っている場合は、
   退避するか別の `CARGO_HOME` を指定して実行する。`cargo audit` は必ず `lib/cargo-audit.sh` の `run_cargo_audit` から呼ぶ。
 
@@ -319,9 +325,12 @@ bash scripts/audit-triage.sh --input <cargo-audit-json> --output <report.md>
 該当エントリがある区分にのみ「検証方法」「リスク」欄を出力する（「該当なし」の区分には
 定型文を出さず、クリーン時のレポートを簡潔に保つ）。
 
+`--input` が無いときは、ルートの `deny.toml` の `[advisories] ignore`（`reason` 必須）を
+`cargo audit` の `--ignore` に渡す。`--input` 指定時は `deny.toml` を読まない。
+
 `--input` はテスト用フィクスチャ注入口で、指定時はネットワーク接続なしにロジックを検証
 できる（`tests/fixtures/` 参照）。終了コードは `0`（vulnerability なし）/ `1`
-（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー、`audit.toml` がある、
+（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー、`audit.toml` がある、ルートの `deny.toml` の ignore の不備、
 `cargo audit` が監査を完了できず有効な JSON 結果が無い）。
 
 `--vuln-ids-output <path>` は vulnerability（自動更新提案・要エスカレーション区分）の

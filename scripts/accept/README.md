@@ -192,7 +192,7 @@ REQ2_FEATURES="webrtc-proxy graphql" ./scripts/accept/plugin-mechanism-accept.sh
 
 | # | 基準 | 検証手段 |
 |---|------|---------|
-| 1 | `deny.toml` ベースライン設定（許可ライセンスリスト・`[graph] all-features = true`・`[advisories] ignore = []`）がリポジトリに存在する（TASK-15.1） | `deny.toml` の静的検査（grep/awk、ツール不要） |
+| 1 | `deny.toml` ベースライン設定（許可ライセンスリスト・`[graph] all-features = true`・`[advisories] ignore` は原則空、例外は `reason` 必須）がリポジトリに存在する（TASK-15.1） | `deny.toml` の静的検査（grep/awk、ツール不要） |
 | 2 | 全 feature 構成（no-default / default / 各 feature / all-features）で `cargo audit` 既知脆弱性 0 件・`cargo deny check` 違反 0 件（TASK-15.2） | 既存 `scripts/dep-audit.sh` を再利用（重複実装しない。feature 動的列挙のためプラグイン追加時も本スクリプトの変更は不要） |
 | 3 | コアパーサ（`crates/http/src`）への fuzz スクリーニング実施（TASK-15.3、Conditional Go 条件(4)） | fuzz target・CI `fuzz-smoke` ジョブ配線・`docs/design/fuzzing.md` の本実行結果記録の存在確認。pinned nightly + cargo-fuzz 導入済み環境では任意で 60 秒 smoke 実測も行う（`--discard-new-inputs` でコーパスへは書かない） |
 
