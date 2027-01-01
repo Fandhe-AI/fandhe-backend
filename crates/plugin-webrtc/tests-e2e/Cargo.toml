@@ -15,6 +15,7 @@
 name = "fandhe-backend-plugin-webrtc-e2e"
 version = "0.0.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
 publish = false
 
 # 本クレート自身を独立 workspace のルートとして明示する（空 [workspace] テーブル）。

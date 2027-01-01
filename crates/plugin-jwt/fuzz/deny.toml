@@ -1,0 +1,57 @@
+# `crates/plugin-jwt/fuzz`（独立 workspace、非公開）専用の cargo-deny 設定。
+#
+# ルートの `deny.toml` との差は NCSA の許可だけ（`scripts/tests/run-triage-tests.sh` が固定する）。
+# ルートの `[licenses]` 以降を変えたら、ここも合わせる。
+# `scripts/dep-audit-refs.sh` が使い、下の ignore は cargo audit の ignore の正本でもある（`reason` 必須）。
+
+[graph]
+all-features = true
+
+[advisories]
+ignore = []
+
+[licenses]
+# NCSA は `libfuzzer-sys` が `(MIT OR Apache-2.0) AND NCSA` として要求する（同梱の libFuzzer 由来）。
+# fuzz 専用の依存に限るため、ルートの許可リストには足さない。
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+    "ISC",
+    "BSD-2-Clause",
+    "NCSA",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+deny = [
+    { crate = "mimalloc" },
+    { crate = "libmimalloc-sys" },
+    { crate = "tikv-jemallocator" },
+    { crate = "tikv-jemalloc-sys" },
+    { crate = "jemallocator" },
+    { crate = "jemalloc-sys" },
+    { crate = "snmalloc-rs" },
+    { crate = "snmalloc-sys" },
+    { crate = "io-uring" },
+    { crate = "tokio-uring" },
+    { crate = "rio" },
+    { crate = "glommio" },
+    { crate = "monoio" },
+    { crate = "may" },
+    { crate = "compio" },
+    { crate = "async-std" },
+    { crate = "smol" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

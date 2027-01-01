@@ -128,7 +128,8 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
 - **脆弱性を検知したとき**: 上の「比較対象の更新」の手順で修正版へ上げ、差分 2 target を流し直す。更新できないときだけ、
   ユーザーの承認を得て `crates/http/fuzz/deny.toml` の `[advisories] ignore` に `reason` 付きで足す
 - **クラッシュの再現**: 失敗した run のコミットを checkout して実行する（比較対象の版も lock で決まる）
-- **`crates/plugin-jwt/fuzz` は固定しない**: 別の実装と比べず、判定が依存の特定の版の挙動を前提にしていないため
+- **`crates/plugin-jwt/fuzz` は固定しない**: 別の実装と比べず、判定が依存の特定の版の挙動を前提にしていないため。
+  依存の監査は `scripts/dep-audit-refs.sh` が作業ツリーの外で lock を生成して行う（設定は `crates/plugin-jwt/fuzz/deny.toml`）
 
 ## フェイルクローズ検証
 

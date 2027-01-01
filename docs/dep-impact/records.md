@@ -8,6 +8,21 @@
 > `bf-plugin-*` 等）表記のまま保持している。実測値本文は改変せず、履歴記録として残す
 > （`docs/design/framework-naming.md` 7 節の推奨方針）。
 
+## 2027-01-02 — `Cargo.lock` をコミットしていない独立 workspace も依存監査の対象にする（イシュー #1584）
+
+依存の追加・更新は無い。次の 8 件を `dep-audit` に加えた。lock はコミットせず、監査のたびに作業ツリーの外で最新の互換版に解決する。
+
+| workspace | 使う設定 | 結果（2027-01-02、ローカル、cargo-deny 0.19.4・cargo-audit 0.22.2） |
+|---|---|---|
+| `examples/with-{cors,graphql,interceptor,websocket}` | ルートの `deny.toml` | 指摘なし |
+| `crates/plugin-webrtc/tests-e2e`・`tools/doc-examples` | ルートの `deny.toml` | 指摘なし（`Cargo.toml` に `license` を足した） |
+| `templates/app` | 専用の `deny.toml` | 指摘なし |
+| `crates/plugin-jwt/fuzz` | 専用の `deny.toml`（新設） | 指摘なし（`license` を足し、`libfuzzer-sys` の NCSA だけをルートの設定に加えて許可した） |
+
+- **PR でも失敗させる**（schedule だけにしない）: コミット済みの lock の監査と基準をそろえ、見本やテンプレートへ脆弱な依存を足す PR を止めるため。最新の互換版で解決するので、修正版のある勧告は自然に避けられる
+- **残るリスク**: 修正版の無い勧告やライセンスの変化で、依存を変えていない PR が失敗することがある
+- **所要時間**: ローカル（darwin aarch64、1 回）で `dep-audit-refs.sh` 全体が 80.6 秒、うち今回の 8 件が 34.0 秒。CI での増分は未計測（変更前の `dep-audit.sh` のステップは 28 秒）
+
 ## 2027-01-02 — コミット済みの `Cargo.lock` をすべて依存監査の対象にする（イシュー #1573）
 
 依存の追加・更新は無い。`benches/` 以下の独立 workspace のうち、次の 6 件は CI の `dep-audit` の対象外だったので加えた。

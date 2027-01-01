@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# トリアージロジックのセルフテスト（TASK-12.1-1、#79）:
-# audit-triage.sh / unsafe-triage.sh / dep-audit.sh・dep-audit-refs.sh（独立 workspace の発見・ignore 導出・
-# 監査の成否）を、ネットワーク・cargo ビルドに依存しないフィクスチャ・擬似クレート・偽の cargo で検証する。ci.yml の unsafe-triage ジョブから
-# 呼ばれる（ビルド不要で軽量に完結させるための設計）。
+# トリアージロジックのセルフテスト:
+# audit-triage.sh / unsafe-triage.sh / dep-audit.sh・dep-audit-refs.sh（独立 workspace の発見・lock の一時生成・
+# ignore 導出・監査の成否）を、ネットワーク・cargo ビルドに依存しないフィクスチャ・擬似クレート・偽の cargo で
+# 検証する。ci.yml の unsafe-triage ジョブから呼ばれる。
 #
 # 各テストは独立した assert 関数で実行し、失敗があれば非 0 で終了する
 # （フェイルクローズ、.claude/rules/security.md）。
@@ -602,11 +602,17 @@ assert_contains "実 root に crates/http/fuzz がある" "${OUT}" "/crates/http
 for ws in microbench linger-probe reject spikes/handoff-check spikes/per-core spikes/probe-null spikes/skew-client; do
     assert_contains "実 root に benches/${ws} がある" "${OUT}" "/benches/${ws}"
 done
+for ws in crates/plugin-jwt/fuzz crates/plugin-webrtc/tests-e2e examples/with-cors examples/with-graphql \
+    examples/with-interceptor examples/with-websocket templates/app tools/doc-examples; do
+    assert_contains "lock をコミットしていない ${ws} も対象に入る" "${OUT}" "/${ws}"
+done
 # 専用の deny.toml はルートの設定を丸ごと置き換えるため、持てる workspace と取得元の制限を固定する
-DEDICATED="$(cd "${SCRIPTS_DIR}/.." && git ls-files --cached --others --exclude-standard -- 'benches/*deny.toml' 'crates/*deny.toml' | LC_ALL=C sort -u)"
-assert_eq "専用の deny.toml を持つ workspace は既知の 3 件だけ" "benches/refs/deny.toml
+DEDICATED="$(cd "${SCRIPTS_DIR}/.." && git ls-files --cached --others --exclude-standard -- '*/deny.toml' ':(exclude).agents/' | LC_ALL=C sort -u)"
+assert_eq "専用の deny.toml を持つ workspace は既知の 5 件だけ" "benches/refs/deny.toml
 benches/spikes/probe-null/deny.toml
-crates/http/fuzz/deny.toml" "${DEDICATED}"
+crates/http/fuzz/deny.toml
+crates/plugin-jwt/fuzz/deny.toml
+templates/app/deny.toml" "${DEDICATED}"
 while IFS= read -r f; do
     for key in unknown-registry unknown-git; do
         if grep -qx "${key} = \"deny\"" "${SCRIPTS_DIR}/../${f}"; then pass "${f} の ${key} は deny"; else fail "${f} の ${key} は deny"; fi
@@ -626,6 +632,17 @@ set +e
 bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../crates/http/fuzz/deny.toml" >/dev/null 2>&1; CODE=$?
 set -e
 assert_exit_code "fuzz の実 deny.toml は ignore の規約を満たす" 0 "${CODE}"
+set +e
+OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../crates/plugin-jwt/fuzz/deny.toml" 2>&1)"; CODE=$?
+set -e
+assert_exit_code "jwt-fuzz の実 deny.toml は ignore の規約を満たす" 0 "${CODE}"
+assert_eq "jwt-fuzz の ignore は 0 件" "" "${OUT}"
+# [licenses] 以降（licenses・bans・sources）の設定行。コメントと空行は比べない
+policy() { awk '/^\[licenses\]/ { on = 1 } on && !/^[[:space:]]*(#|$)/' "$1"; }
+assert_contains "ルートの許可ライセンスを読めている" "$(policy "${SCRIPTS_DIR}/../deny.toml")" '"MIT",'
+assert_eq "jwt-fuzz の設定がルートと違うのは NCSA の許可だけ" \
+    "$(policy "${SCRIPTS_DIR}/../deny.toml")" \
+    "$(policy "${SCRIPTS_DIR}/../crates/plugin-jwt/fuzz/deny.toml" | grep -vxF '    "NCSA",')"
 rm -rf "${REFS_TMP}"
 
 # ==================================================
@@ -642,13 +659,13 @@ REFS_LOCK="${AUDIT_REPO}/benches/refs/Cargo.lock"
 mkdir -p "${AUDIT_BIN}"
 cat > "${AUDIT_BIN}/cargo" <<'FAKE'
 #!/usr/bin/env bash
-# audit は --file が FAKE_VULN_LOCK と一致するときだけ脆弱性ありの結果を返す
+# audit は --file が FAKE_VULN_LOCK（glob）に一致するときだけ脆弱性ありの結果を返す
 case "${1:-}" in
     audit)
         printf '%s\n' "$*" >> "${FAKE_LOG}"
         file=""
         while [ $# -gt 0 ]; do [ "$1" = "--file" ] && file="${2:-}"; shift; done
-        if [ -n "${file}" ] && [ "${file}" = "${FAKE_VULN_LOCK:-}" ]; then
+        if [ -n "${FAKE_VULN_LOCK:-}" ] && [[ "${file}" == ${FAKE_VULN_LOCK} ]]; then
             cat "${FAKE_FIXTURES}/audit-patched.json"
             exit 1
         fi
@@ -685,7 +702,15 @@ add_audit_ws() { # <リポジトリ内のパス>; deny.toml を持たない独�
     printf '[workspace]\n' >> "${AUDIT_REPO}/$1/Cargo.toml"
     "${REAL_CARGO}" generate-lockfile --offline --manifest-path "${AUDIT_REPO}/$1/Cargo.toml" >/dev/null 2>&1
 }
-run_audit() { # <脆弱とする lock（空なら無し）> <スクリプト名> [引数...]; sets CODE, OUT
+add_lockless_ws() { # <リポジトリ内のパス> [package 名]; lock を無視ファイルにして作らない独立 workspace を足す
+    mk_pkg "${AUDIT_REPO}/$1" "${2:-extra-pkg}"
+    printf '[workspace]\n' >> "${AUDIT_REPO}/$1/Cargo.toml"
+    printf '/%s/Cargo.lock\n' "$1" >> "${AUDIT_REPO}/.gitignore"
+}
+tree_state() { # 作業ツリーの全ファイル（無視ファイルを含む）の中身とパス
+    (cd "${AUDIT_REPO}" && find . -path ./.git -prune -o -type f -exec cksum {} + | LC_ALL=C sort)
+}
+run_audit() { # <脆弱とする lock の glob（空なら無し）> <スクリプト名> [引数...]; sets CODE, OUT
     local vuln="$1" script="$2"; shift 2
     set +e
     OUT="$(PATH="${AUDIT_BIN}:${PATH}" FAKE_LOG="${AUDIT_LOG}" FAKE_FIXTURES="${FIXTURES_DIR}" \
@@ -772,12 +797,83 @@ run_audit "" dep-audit.sh
 assert_exit_code "改行を含むパスの lock は失敗" 1 "${CODE}"
 assert_contains "改行を含むパスを示す" "${OUT}" "違反: 改行を含むパス"
 
+echo "===== dep-audit-refs.sh: Cargo.lock をコミットしていない独立 workspace ====="
 mk_audit_repo
-add_audit_ws tools/extra
-echo 'tools/extra/Cargo.lock' > "${AUDIT_REPO}/.gitignore"
+add_lockless_ws examples/extra
 add_audit_ws .agents/skills/sample
+before="$(tree_state)"
 run_audit "" dep-audit.sh
-assert_exit_code "無視ファイルの lock と配布スキルのサンプルは問わない" 0 "${CODE}"
+assert_exit_code "lock の無い workspace は登録なしで監査される" 0 "${CODE}"
+LOCKLESS_CALL="$(grep -E -- '--file .*/examples/extra/Cargo\.lock' "${AUDIT_LOG}" || true)"
+assert_contains "生成した lock を cargo audit にかける" "${LOCKLESS_CALL}" "/examples/extra/Cargo.lock"
+case "${LOCKLESS_CALL}" in
+    *"--file ${AUDIT_REPO}/"*) fail "lock は作業ツリーの外に生成する" ;;
+    *) pass "lock は作業ツリーの外に生成する" ;;
+esac
+assert_eq "専用の deny.toml が無い lockless はルートの設定で cargo deny を実行する" "1" \
+    "$(grep -cF -- "-c ${AUDIT_REPO}/deny.toml --metadata-path" "${AUDIT_LOG}")"
+assert_eq "成功時に作業ツリーを変えない" "${before}" "$(tree_state)"
+case "$(cat "${AUDIT_LOG}")" in
+    *.agents/*) fail "配布スキルのサンプルは監査しない" ;;
+    *) pass "配布スキルのサンプルは監査しない" ;;
+esac
+
+run_audit "*/examples/extra/Cargo.lock" dep-audit.sh
+assert_exit_code "lock の無い workspace だけ脆弱でも失敗" 1 "${CODE}"
+assert_contains "lock の無い workspace の advisory ID が出る" "${OUT}" "RUSTSEC-2099-0001"
+assert_eq "脆弱性ありのときも作業ツリーを変えない" "${before}" "$(tree_state)"
+
+: > "${AUDIT_LOG}"
+run_audit "" dep-audit-refs.sh --refs-root benches/refs
+assert_exit_code "--refs-root で 1 件に絞れる" 0 "${CODE}"
+case "$(cat "${AUDIT_LOG}")" in
+    *examples/extra*) fail "--refs-root 指定時は lock の無い workspace を監査しない" ;;
+    *) pass "--refs-root 指定時は lock の無い workspace を監査しない" ;;
+esac
+
+mk_audit_repo
+add_lockless_ws libs/dep dep-pkg
+echo '' > "${AUDIT_REPO}/libs/dep/src/lib.rs"
+add_lockless_ws examples/extra
+printf '[dependencies]\ndep-pkg = { path = "../../libs/dep" }\n' >> "${AUDIT_REPO}/examples/extra/Cargo.toml"
+run_audit "" dep-audit.sh
+assert_exit_code "相対 path 依存を持つ workspace も解決できる" 0 "${CODE}"
+
+echo 'broken = [' > "${AUDIT_REPO}/examples/extra/Cargo.lock"
+before="$(tree_state)"
+run_audit "" dep-audit.sh
+assert_exit_code "手元の無視ファイルの lock は監査に使わない" 0 "${CODE}"
+assert_eq "手元の無視ファイルの lock を変えない" "${before}" "$(tree_state)"
+
+mk_audit_repo
+add_lockless_ws examples/extra
+git -C "${AUDIT_REPO}" add -f examples/extra
+"${REAL_CARGO}" generate-lockfile --offline --manifest-path "${AUDIT_REPO}/examples/extra/Cargo.toml" >/dev/null 2>&1
+git -C "${AUDIT_REPO}" add -f examples/extra/Cargo.lock
+rm "${AUDIT_REPO}/examples/extra/Cargo.lock"
+run_audit "*/examples/extra/Cargo.lock" dep-audit.sh
+assert_exit_code "追跡中の lock を消した workspace も監査から漏れない" 1 "${CODE}"
+
+mk_audit_repo
+add_lockless_ws examples/extra
+mkdir -p "${AUDIT_REPO}/examples/broken"
+echo 'broken = [' > "${AUDIT_REPO}/examples/broken/Cargo.toml"
+run_audit "" dep-audit.sh
+assert_exit_code "監査対象の外に解決できない Cargo.toml があれば失敗" 1 "${CODE}"
+assert_contains "解決できない Cargo.toml のパスを示す" "${OUT}" "違反: examples/broken/Cargo.toml"
+
+mk_audit_repo
+add_lockless_ws benches/.hidden
+run_audit "" dep-audit.sh
+assert_exit_code "AUDIT_ROOTS の隠しディレクトリの lock 欠落は失敗" 1 "${CODE}"
+assert_contains "lock が要る workspace を示す" "${OUT}" "違反: benches/.hidden"
+
+mk_audit_repo
+NL_DIR="${AUDIT_REPO}/examples/a"$'\n'"b"
+mk_pkg "${NL_DIR}" nl-pkg
+run_audit "" dep-audit.sh
+assert_exit_code "改行を含むパスの Cargo.toml は失敗" 1 "${CODE}"
+assert_contains "改行を含むパスの Cargo.toml を示す" "${OUT}" "違反: 改行を含むパスの Cargo.toml"
 
 mk_audit_repo
 rm -rf "${AUDIT_REPO:?}/.git"
@@ -832,6 +928,26 @@ case "$(grep -F -- "--file ${AUDIT_REPO}/benches/extra/Cargo.lock" "${AUDIT_LOG}
     *) pass "ルートの ignore を cargo audit に渡さない" ;;
 esac
 assert_contains "専用の設定が無いときは、ルートの設定で監査したと書く" "${REPORT_TEXT}" "ルートの \`deny.toml\` で監査した"
+case "${REPORT_TEXT}" in
+    *コミットしておらず*) fail "lock のある workspace に、コミットしていない旨を書かない" ;;
+    *) pass "lock のある workspace に、コミットしていない旨を書かない" ;;
+esac
+
+mk_audit_repo
+add_lockless_ws examples/extra
+add_lockless_ws examples/unresolvable other-pkg
+# 版の要求が合わない path 依存は、発見（--no-deps）は通り、lock の生成だけが失敗する
+printf '[dependencies]\nextra-pkg = { path = "../extra", version = "9" }\n' >> "${AUDIT_REPO}/examples/unresolvable/Cargo.toml"
+before="$(tree_state)"
+run_report "*/examples/extra/Cargo.lock"
+assert_exit_code "lock を生成できない workspace があれば失敗" 1 "${CODE}"
+assert_contains "lock を生成できない workspace を示す" "${OUT}" "エラー: [examples/unresolvable]"
+assert_eq "lock を生成できないときも作業ツリーを変えない" "${before}" "$(tree_state)"
+assert_contains "ほかの workspace の見出しが残る" "${REPORT_TEXT}" "## examples/extra"
+assert_contains "レポートに lock をコミットしていない旨がある" "${REPORT_TEXT}" "コミットしておらず"
+assert_eq "ほかの workspace の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
+run_report ""
+assert_exit_code "脆弱性が無くても、lock を生成できなければ失敗" 1 "${CODE}"
 rm -rf "${AUDIT_TMP}"
 
 echo
