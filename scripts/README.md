@@ -266,6 +266,11 @@ bash scripts/dep-audit.sh
 - コミットした（またはコミットできる状態の）`Cargo.lock` が監査対象に入っていなければ失敗する。`benches/` の下に足した
   workspace は自動で対象になり、ほかの場所に足したときは `dep-audit-refs.sh` の `AUDIT_ROOTS` に加える。
   配布スキルのサンプル（`.agents/`）だけは見ない。コミット済みの lock は `.gitignore` に書いても検査から外れない。
+- 指摘の例外を書く場所は `deny.toml` だけ（ルートはルートの `deny.toml`、独立 workspace はその直下の `deny.toml`。
+  どちらも理由が必須）。ただし、ルートの `deny.toml` の ignore が効くのは `cargo deny check` だけで、ルートの lock に
+  対する `cargo audit` には渡していない（ルートの脆弱性を ignore しても `audit-triage.sh` は失敗する）。`cargo audit` の設定ファイル（`.cargo/audit.toml` か `$CARGO_HOME/audit.toml`）があると、
+  記録を残さずに指摘を消せるため、中身を問わず監査は失敗する。手元で `$CARGO_HOME/audit.toml` を使っている場合は、
+  退避するか別の `CARGO_HOME` を指定して実行する。`cargo audit` は必ず `lib/cargo-audit.sh` の `run_cargo_audit` から呼ぶ。
 
 - `cargo audit`（`audit-triage.sh` 経由）: コミット済みのルートの `Cargo.lock`（無い checkout に
   限り実行前に `cargo generate-lockfile` で生成）を対象に 1 回実行する。lock があれば先に
@@ -309,7 +314,8 @@ bash scripts/audit-triage.sh --input <cargo-audit-json> --output <report.md>
 
 `--input` はテスト用フィクスチャ注入口で、指定時はネットワーク接続なしにロジックを検証
 できる（`tests/fixtures/` 参照）。終了コードは `0`（vulnerability なし）/ `1`
-（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー）。
+（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー、`audit.toml` がある、
+`cargo audit` が監査を完了できず有効な JSON 結果が無い）。
 
 `--vuln-ids-output <path>` は vulnerability（自動更新提案・要エスカレーション区分）の
 advisory ID のみを改行区切りで書き出す。markdown レポート全体を正規表現で走査すると

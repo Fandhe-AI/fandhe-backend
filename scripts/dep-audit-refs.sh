@@ -19,6 +19,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
+# shellcheck source=lib/cargo-audit.sh
+source "${SCRIPT_DIR}/lib/cargo-audit.sh"
 
 # 監査対象の root。この下に足した workspace（members への追加か、自分の [workspace]）は自動で対象になる
 AUDIT_ROOTS=("benches" "crates/http/fuzz")
@@ -96,14 +98,6 @@ if not ok:
 for aid in ids:
     print(aid)
 PY
-}
-
-# cargo audit --json の出力が検査結果として成立しているかを確認する（fail-closed）。
-# advisory DB 取得失敗・lock 解析エラー等で空・不正な出力になった場合に「脆弱性なし」と
-# 誤認しないよう、.vulnerabilities.count が数値で存在することを要求する。
-audit_json_valid() {
-    local f="$1"
-    [ -s "${f}" ] && jq -e '(.vulnerabilities.count | type) == "number"' "${f}" >/dev/null 2>&1
 }
 
 # workspace の監査に使う deny.toml のパスを出す。専用の設定が無ければ、ignore を持たず禁止 crate の
@@ -282,10 +276,10 @@ while IFS= read -r root; do
         [ -n "${id}" ] && audit_args+=(--ignore "${id}")
     done <<< "${ignores}"
     # cargo audit の終了コードは判定に使わず、JSON を audit-triage.sh に渡して判定する
-    # 出力が空・.vulnerabilities 欠落（DB 取得失敗等）は「脆弱性なし」と誤認させず失敗にする
-    cargo audit "${audit_args[@]}" > "${WORKDIR}/audit-${n}.json" 2> "${WORKDIR}/audit-${n}.err" || true
+    # 出力が空・.vulnerabilities 欠落（DB 取得失敗・audit.toml の拒否等）は「脆弱性なし」と誤認させず失敗にする
+    run_cargo_audit "${audit_args[@]}" > "${WORKDIR}/audit-${n}.json" 2> "${WORKDIR}/audit-${n}.err" || true
     if ! audit_json_valid "${WORKDIR}/audit-${n}.json"; then
-        echo "エラー: [${label}] cargo audit が有効な JSON 結果を出力しませんでした（advisory DB 取得失敗等）。検査を完了できないため失敗とします" >&2
+        echo "エラー: [${label}] cargo audit が有効な JSON 結果を出力しませんでした（advisory DB 取得失敗・audit.toml の拒否等）。検査を完了できないため失敗とします" >&2
         cat "${WORKDIR}/audit-${n}.err" >&2 || true
         status=1
         continue
