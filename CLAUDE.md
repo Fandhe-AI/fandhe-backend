@@ -28,27 +28,21 @@ OpenAPI 自動生成 / hub 配線 / 可観測性を段階的に拡張できる�
 fandhe-backend/
 ├── CLAUDE.md              # 本ファイル（Claude Code 運用ガイド）
 ├── AGENTS.md              # 横断的設計規約（TASK-2.3）+ AI エージェント向け変更ガイド
-│                            # （モジュール境界・変更手順・判定基準・エスカレーション基準、TASK-11.3）
 ├── README.md
 ├── LICENSE-MIT            # MIT ライセンス（デュアルライセンスの一方、イシュー #94）
 ├── LICENSE-APACHE         # Apache License 2.0（デュアルライセンスの一方、イシュー #94）
 ├── CONTRIBUTING.md        # 貢献ガイド（開発フロー・コミット規約・設計原則・ライセンス同意、イシュー #94）
 ├── skills-lock.json       # 導入スキルのロック
 ├── Makefile               # 開発タスクの入口（setup / build / test / lint / audit / docker-*。
-│                            # CI と同一コマンドをローカル再現、`make help` で一覧。薄い入口で
 ├── lefthook.yml           # git hooks 定義（pre-commit: staged .rs の rustfmt --check、commit-msg:
-│                            # Conventional Commits 検証。`make hooks` で配線。編集方針は
 ├── .editorconfig          # エディタ設定統一（Rust 4 スペース・YAML/TOML 等 2 スペース）
 ├── .gitattributes         # `* text=auto eol=lf` でチェックアウト時の改行を LF に正規化
-│                            # （`fuzz/corpus/**`・CRLF フィクスチャは `-text` で除外、
 ├── Dockerfile             # 開発用コンテナイメージ（rust:slim + rustfmt/clippy。本番配布用ではない）
 ├── compose.yaml           # 開発用 Docker Compose（`make docker-shell` / `make docker-test`。
-│                            # cargo レジストリ・target をボリュームで高速化）
 ├── docs/                  # 仕様・設計・ガイド・受け入れ記録（詳細: docs/repo-structure/docs.md）
 │   ├── spec/               # 仕様書 submodule（要件・タスク・ロードマップ）
 │   ├── design/             # リポジトリ側設計ドキュメント（実装フェーズの設計判断を記録）
 ├── Cargo.toml             # cargo workspace ルート（TASK-1.1 で構築、resolver = "3"）。
-│                            # `[workspace.package] version` + `[workspace.dependencies]`
 ├── rust-toolchain.toml    # stable + rustfmt/clippy
 ├── crates/                # cargo workspace（詳細: docs/repo-structure/crates-*.md）
 │   ├── core                           # 最小コア。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
@@ -56,19 +50,16 @@ fandhe-backend/
 │   ├── plugin-*               # feature で着脱するプラグイン群（webrtc-proxy・webrtc・graphql・openapi・websocket・tracing・cors・compression・static・jwt・hub-wiring・csrf）。axum-ref は性能比較用参照実装
 ├── templates/              # 利用者向け配布テンプレート（イシュー #364）
 ├── examples/               # Next.js 流 `with-<feature>` 独立サンプル群（イシュー #365）。
-│                            # 1 サンプル = 1 機能で、各サンプルは templates/app と同じ
 ├── site/                   # GitHub Pages ドキュメントサイトコンテンツ（index.md・nav.toml。
-│                            # `tools/docs-site-gen` の生成対象。base_path=/fandhe-backend。
 ├── tools/                 # docs-site-gen・doc-examples（公開 docs サイトの生成器・文書の Rust 例の検査。詳細: docs/repo-structure/misc-dirs.md）
 ├── THIRD-PARTY-LICENSES    # 生成サイトに含まれる fandhe-frontend docs-site 出力（MIT）の帰属表記。
-│                            # `build-local.sh --write-third-party` が生成する
 ├── ts/                     # openapi-typescript 連携パイプライン（TASK-6.1、#54、REQ-6）。
-│                            # crates/plugin-openapi/openapi.json → openapi-typescript →
 ├── benches/               # 負荷生成・計測ハーネス（TASK-1.2 で追加、bench-builder 管轄）
 ├── scripts/               # CI・運用スクリプト（TASK-15.2 で追加）
 ├── .github/               # workflows・actions・ai-review・ISSUE_TEMPLATE・actionlint（詳細: docs/repo-structure/github.md）
+├── .codex/                 # Codex 用の hooks（`.claude/settings.json` の hooks と同じ内容）
 └── .claude/
-    ├── agents/            # 目的別 sub-agent（research/implement/testing/quality/docs）
+    ├── agents/            # 目的別 sub-agent（research/implement/testing/quality/docs/specialists）
     ├── rules/             # 運用ルール（委譲・Rust 規約・セキュリティ 等）
     ├── skills/            # 導入スキル（.agents/skills への symlink）
     ├── workflows/         # implement-issue-tree.js（symlink）
@@ -108,13 +99,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 
 パスベースの委譲先の要約は `docs/claude-md-details.md`。
 
-### model 配分
-
-| 用途 | model |
-|------|-------|
-| 複雑な横断判断・アーキテクチャ設計 | opus または fable（fable は大規模設計・複雑な横断判断の最上位 tier） |
-| 調査・生成・実装・レビュー | sonnet |
-| 機械的集計・lint・ドキュメント更新 | haiku |
+model 配分は [rules/delegation.md](.claude/rules/delegation.md) の表に従う。
 
 ## Sub-agents
 
@@ -134,6 +119,16 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 | quality | `linter` | haiku | cargo fmt --check・clippy -D warnings |
 | docs | `docs-writer` | haiku | CLAUDE.md / AGENTS.md / doc comment |
 
+## Specialist Agents
+
+相談専用（読み取りのみ）。起動の判断は [rules/specialist-delegation.md](.claude/rules/specialist-delegation.md)。
+
+| subagent_type | model | effort | 対応 skill | 相談領域 |
+|---------------|-------|--------|-----------|---------|
+| engineer-architecture | sonnet | medium | engineer-architecture | アーキテクチャ・技術選定 |
+| engineer-infrastructure | sonnet | low | engineer-infrastructure | SRE・運用・費用 |
+| engineer-security | sonnet | low | engineer-security | アプリケーションセキュリティ |
+
 ## Rules
 
 `.claude/rules/` に定義。
@@ -142,6 +137,7 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 |---------|------|
 | [delegation.md](.claude/rules/delegation.md) | 調査・設計フェーズの委譲原則・パスベース切り替え |
 | [delegation-impl.md](.claude/rules/delegation-impl.md) | 作成・編集フェーズの委譲マッピング・実装後フロー |
+| [specialist-delegation.md](.claude/rules/specialist-delegation.md) | 専門領域の相談をスペシャリスト agent へ委譲する規約 |
 | [coding-rust.md](.claude/rules/coding-rust.md) | Rust 規約（安全性・並行性・拡張点・テスト） |
 | [pay-for-what-you-use.md](.claude/rules/pay-for-what-you-use.md) | feature 無効時の依存・unsafe・バイナリ完全除外原則 |
 | [security.md](.claude/rules/security.md) | OWASP Top 10・メモリ安全性・秘密情報混入防止 |
@@ -171,7 +167,8 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
   `project-update-items` / `project-view-status` / `project-sync-issues` / `project-archive-done`
 - **ビルド・ツール**: `make`（Makefile / scripts 設計。`.claude/rules/makefile.md`）
 - **ドキュメント・コメント**: `update-docs` / `comment-code` / `setup-github-pages`
-- **.claude 体系**: `init-claude` / `update-claude`
+- **.claude 体系**: `init-claude` / `update-claude` / `init-claude-specialist`
+- **専門家**: `engineer-architecture` / `engineer-infrastructure` / `engineer-security`
 - **スキル運用**: `contribute-skill` / `sync-skills-lock`
 - **リファレンス**: `rust` / `github-docs` / `commitlint` / `lefthook` / `editorconfig`
 - **運用・原則**: `manage-worktrees` / `dev-principles` / `decide-before-ask`
@@ -189,8 +186,4 @@ main は判断・統合・ユーザー対話に集中する**。詳細は [rules
 - 開発原則: 設計・実装・レビュー・デバッグで判断に迷ったら、`dev-principles` の索引から場面に合う原則を選び、`references/<群>.md` の該当節だけを読む（本書と rules の規約が優先）
 - 確認の前: ユーザーに質問・確認する前に `decide-before-ask` の手順で判定し、判断記録と判断軸で決まるものは決めて報告する（計画承認・安全上の確認・手順や規約が定める確認は省かない）
 
-## hooks（settings.json）
-
-- **SessionStart**: 日本語 / 委譲 / pay-for-what-you-use / Conventional Commits（`--no-verify` 禁止） /
-  implement-issue の計画承認フローをリマインド
-- **PostToolUse**（Edit|Write）: `.rs` ファイル編集時に `rustfmt` で自動整形（rustfmt 未導入時は no-op）
+hooks（`.claude/settings.json`）の説明は `docs/claude-md-details.md`。

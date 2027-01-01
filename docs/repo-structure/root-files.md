@@ -11,6 +11,7 @@
 ├── LICENSE-APACHE         # Apache License 2.0（デュアルライセンスの一方、イシュー #94）
 ├── CONTRIBUTING.md        # 貢献ガイド（開発フロー・コミット規約・設計原則・ライセンス同意、イシュー #94）
 ├── skills-lock.json       # 導入スキルのロック
+├── .codex/                # Codex 用の hooks（`hooks.json`。`.claude/settings.json` の hooks と同じ内容）
 ├── Makefile               # 開発タスクの入口（setup / build / test / lint / audit / docker-*。
 │                            # CI と同一コマンドをローカル再現、`make help` で一覧。薄い入口で
 │                            # 複数行処理は scripts/ へ。編集方針は .claude/rules/makefile.md）

@@ -70,14 +70,4 @@
 - `feature-flow-check.sh` の検知結果（テスト追加漏れ）を確認せずに無視・スキップしない
 - 深刻な問題は握りつぶさず main エージェントからユーザーへ明確に報告する（[[security]]）
 
-## 参照
-
-- 詳細フロー・責務分界: [[feature-modification-flow]]（`docs/design/feature-modification-flow.md`）
-- 対になるフロー（改善提案）: [[improvement-proposal]]
-- 委譲マッピング: [[delegation-impl]]
-- Rust 規約: [[coding-rust]]
-- pay-for-what-you-use: [[pay-for-what-you-use]]
-- CI 完遂判定基準: [[ci-completion-criteria]]（`docs/design/ci-completion-criteria.md`）
-- スコープ外課題の追跡: [[out-of-scope-tracking]]
-- セキュリティ規約: [[security]]
-- 文体: [[japanese-style]]
+参照先の一覧: `docs/rules/feature-modification/references.md`

@@ -12,7 +12,7 @@ fandhe-backend は「最小コア + Cargo feature 駆動プラグイン」を核
 
 - **pay-for-what-you-use**: 機能はコア外に置き Cargo feature で着脱する（[[pay-for-what-you-use]]）
 - **拡張点は 4 種 trait に集約**: `Middleware` / `UpgradeHandler` / `RequestGate` /
-  `Interceptor`。新機能はまずこの拡張点（I/O を待つ認可は `AsyncRequestCheck`）に載るか検討する。前 3 者は同期 trait
+  `Interceptor`。新機能はまずこれらに載るか検討する（別枠: I/O を待つ認可は `AsyncRequestCheck`）。前 3 者は同期 trait
   （`crates/core/src/extension.rs`）、`Interceptor` はリダイレクト・レスポンス改変を
   扱う feature ゲート不要のレスポンダ系シーム（`crates/core/src/interceptor.rs`、
   `docs/design/interceptor-extension-point.md`）

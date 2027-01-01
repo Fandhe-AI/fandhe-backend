@@ -77,11 +77,4 @@
 - 不可判定 4 カテゴリ早見表: `docs/rules/feasibility-guardrail/categories.md`
 - 判定記録の記載項目: `docs/rules/feasibility-guardrail/record-format.md`
 
-## 参照
-
-- 詳細設計・PoC-9 対応表: [[feasibility-guardrail]]（`docs/design/feasibility-guardrail.md`）
-- 改修フロー（可否判断段階の接続先）: [[feature-modification-flow]]（`docs/design/feature-modification-flow.md`）
-- スコープ外課題の追跡: [[out-of-scope-tracking]]
-- セキュリティ規約: [[security]]
-- pay-for-what-you-use: [[pay-for-what-you-use]]
-- 文体: [[japanese-style]]
+参照先の一覧: `docs/rules/feasibility-guardrail/references.md`
