@@ -345,7 +345,7 @@ class CoreBenchLimits(unittest.TestCase):
     SRC = (ROOT / "crates/core/examples/core-bench.rs").read_text(encoding="utf-8")
     GOLDEN = b.parse_golden((ROOT / "crates/core/tests/golden/limits.golden").read_text(encoding="utf-8"))
     SERVER = (ROOT / "crates/core/src/server.rs").read_text(encoding="utf-8")
-    NON_LIMIT = {"handler", "middleware", "gate", "upgrade_handler", "interceptor", "diagnostics", "websocket", "graphql", "openapi", "openapi_with",
+    NON_LIMIT = {"handler", "middleware", "gate", "async_check", "upgrade_handler", "interceptor", "diagnostics", "websocket", "graphql", "openapi", "openapi_with",
                  "cors", "compression", "static_files", "tracing", "webrtc", "webrtc_proxy", "jwt", "csrf", "hub_wiring"}
 
     def status(self, src=None, golden=None, gt="pass"):

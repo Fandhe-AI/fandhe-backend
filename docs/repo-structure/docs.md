@@ -17,6 +17,7 @@
 │   │   │                            # 親 #384。3 カラムレイアウト・依存ゼロ全文検索・
 │   │   │                            # 公開範囲規約（issue/TASK 番号記述の docs/design/ への
 │   │   │                            # 集約）を fandhe-frontend 設計正典から翻訳、#389〜#399 の根拠）
+│   │   ├── async-request-check.md  # 要求を通すかを `await` して決める検査点の設計（イシュー #1544）
 │   │   ├── v1-scope-tls-multipart.md  # TLS 終端・multipart/form-data の v1
 │   │   │                            # スコープ方針（フレームワーク本体では扱わず、TLS
 │   │   │                            # はリバースプロキシ前提・multipart は raw body 受理のみ）

@@ -112,6 +112,11 @@ src/server.rs` の `Handler` trait、`fandhe_backend_routes::Router` の `route_
   （`dyn` 互換性）で同期のまま据え置く。同期ブロッキング I/O 禁止契約も
   `Middleware` と同一（`crate::interceptor` モジュール doc を参照）
 
+- **`AsyncRequestCheck`（`crates/core/src/request_check.rs`、イシュー #1544）**: 3 拡張点とは別の非同期の検査点。
+  全ての `RequestGate` の後・`UpgradeHandler::matches` の前に走り、boxed future で許可・拒否を返す。I/O を待たないと
+  決められない認可だけをここに置き、ヘッダだけで決まる判定は `RequestGate` に置く。判定できないときは拒否する
+  （フェイルクローズ）。時間切れ・切断・停止・プリフライト・panic の扱いは `docs/design/async-request-check.md`
+
 この非対称性は意図的な設計判断であり、3 拡張点を「ハンドラに揃えて async 化する」
 提案は本規約と衝突する。3 拡張点の async 化を検討する場合は
 `docs/design/async-handler.md` の再評価条件（8 節）に従い設計文書を更新してから
@@ -126,7 +131,8 @@ I/O を一切伴わない）。詳細は `docs/design/gate-peer-addr.md` を参�
 イシュー #924 で `check` に第 3 引数 `extensions: &mut RequestExtensions`（BREAKING）を
 追加した。ゲートが得た検証結果をハンドラへ渡す唯一の書き込み口で、リクエストごとに新規作成され、
 全ゲートが `Allow` を返したときだけコアが `RequestHead::extensions` へ移す（`Reject` では破棄、
-`GateOutcome` と `GateContext` は不変）。後段は `&RequestHead` から読み取るのみ。同じ型の
+`GateOutcome` と `GateContext` は不変）。後段は `&RequestHead` から読み取るのみ（`AsyncRequestCheck` だけは
+`RequestCheckContext::insert` で値を足せる。差し替えはできない）。同じ型の
 `insert` が `Err` を返したら拒否を返す（fail-closed）。可視性の表は
 `docs/design/gate-request-extensions.md` 6 節を参照。
 認証ゲートがプリフライトとして免除した要求（印 `fandhe_backend_http::preflight::CorsPreflight`）は
@@ -250,6 +256,7 @@ crates 一覧と責務（`crates/` 直下、`ls` で最新を確認できる）:
   fail-closed 除外・「3 拡張点で表現できない」根拠を明記済み。安易な追加拡張点の
   増設は避け、既存の `Interceptor`（intercept / map_response の 2 フック）で
   表現できないか先に確認すること
+- 要求を通すかを DB などへ問い合わせてから決める処理は、新しい拡張点を作らず `AsyncRequestCheck` に載せる
 - **`Diagnostics`（`crates/core/src/diagnostics.rs`、イシュー #720）は
   3 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`）・`Interceptor`
   に並ぶ拡張点ではない**。ライブラリ内部の実行時診断

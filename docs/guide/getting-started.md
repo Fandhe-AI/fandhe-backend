@@ -110,6 +110,8 @@ curl -v http://127.0.0.1:3000/missing     # 404 応答（未登録パス）
   - `RequestGate`: リクエストの許可/拒否判定
   - `Interceptor`: リダイレクト・確定済みレスポンスの改変（feature ゲート不要、
     詳細は[`extension-points.md`](./extension-points.md)）
+  - DB などへの問い合わせを待って許可/拒否を決めるときは、4 種とは別の検査点 `AsyncRequestCheck` を使います
+    （[`extension-points.md`](./extension-points.md#asyncrequestcheck-で問い合わせてから決める)）
 
 ## 5. feature 一覧
 

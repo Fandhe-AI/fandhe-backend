@@ -200,6 +200,13 @@ doc test・examples を同期/非同期の二系統で保守するコストが�
   - 診断を受け取る `Handler::handle_streaming_with_diagnostics`（同じ PR で一度足したが、未公開のまま
     `respond` と役目が重なるため削った）。
 
+### 6.3 要求を通すかを待って決める検査点（イシュー #1544）
+
+3 拡張点の同期契約は変えず、別の trait `AsyncRequestCheck` を足した。全ての `RequestGate` の後、
+`UpgradeHandler::matches` の前に走り、`Handler` と同じく boxed future を返す。`Handler` と違い、コアが待ちに上限を
+持つ（全要求に掛かる検査が止まったとき、`max_connections` の枠が戻らなくなるのを防ぐ）。理由とほかの案は
+[`async-request-check.md`](./async-request-check.md)。
+
 ## 7. DoS・安全性考慮
 
 - **長時間 pending との相互作用**: async ハンドラが長時間 `.await` で止まる場合でも、

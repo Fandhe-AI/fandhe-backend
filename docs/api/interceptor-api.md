@@ -49,6 +49,7 @@
 |------|---------|------|
 | 1 | `Middleware::on_request` | 登録順に全件呼び出し |
 | 2 | `RequestGate::check` | フェイルクローズ。拒否応答は `Interceptor` を一切通さない |
+| 2.5 | `AsyncRequestCheck::check` | 登録があるときだけ。登録順に `await` する。フェイルクローズで、拒否応答は `Interceptor` を一切通さない |
 | 3 | `UpgradeHandler::matches` | マッチしたら接続ごとプラグインへ委譲 |
 | 4 | **`Interceptor::intercept`** | 登録順、最初の `Some` が勝つ |
 | 5 | パスインターセプト型プラグイン | `intercept` が `Some` を返した場合はスキップ |
@@ -59,7 +60,7 @@
 
 評価位置の設計判断:
 
-- **`RequestGate` より後**: ゲートの既定拒否（フェイルクローズ）をユーザーコードで
+- **`RequestGate`・`AsyncRequestCheck` より後**: ゲートと検査の既定拒否（フェイルクローズ）をユーザーコードで
   迂回できないようにする（A01 アクセス制御対策、`RequestGate` と同一の設計判断）
 - **`UpgradeHandler` より後**: 確立済みの Upgrade 委譲・permit 引き継ぎ意味論に触れない
 - **パスインターセプト型プラグインより前**: 利用者が登録済みプラグイン（例:

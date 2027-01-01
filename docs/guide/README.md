@@ -21,7 +21,7 @@
 | [`getting-started.md`](./getting-started.md) | crates.io からの依存追加〜最小サーバ起動〜動作確認までの最短手順 |
 | [`feature-samples.md`](./feature-samples.md) | Cargo feature とプラグイン（websocket / graphql / openapi / webrtc 系 / tracing / cors / compression / static / jwt / csrf / hub-wiring）ごとの最小サンプルと実行手順 |
 | [`tutorial.md`](./tutorial.md) | 最小サーバ→拡張点の実装→feature 有効化まで段階的に学ぶチュートリアル |
-| [`extension-points.md`](./extension-points.md) | 4 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）の契約の比較と自作手順 |
+| [`extension-points.md`](./extension-points.md) | 4 拡張点（`Middleware` / `UpgradeHandler` / `RequestGate` / `Interceptor`）と、I/O を待って要求を通すか決める検査点 `AsyncRequestCheck` の契約の比較と自作手順 |
 | [`streaming.md`](./streaming.md) | `handle_streaming` による chunked ストリーミング応答の使い方と、`handle` との使い分け |
 | [`graceful-shutdown.md`](./graceful-shutdown.md) | `BoundServer::run_until` による安全な停止、猶予時間の設定、稼働中の listener 差し替え |
 | [`jwks-refresh.md`](./jwks-refresh.md) | `fandhe-backend-plugin-jwt` の `jwks-refresh` feature。JWKS 取得関数の実装例（SSRF・サイズ上限・時間切れの契約）と取り直しタスクの配線 |

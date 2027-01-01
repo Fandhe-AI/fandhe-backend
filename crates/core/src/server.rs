@@ -33,6 +33,8 @@
 //!     Ok(Some(req)) →
 //!       1. Middleware::on_request（登録順）
 //!       2. RequestGate::check（登録順、最初の Reject を優先。フェイルクローズ）
+//!       2.5. AsyncRequestCheck::check（登録順に await し、最初の拒否で止まる。
+//!          フェイルクローズ。登録がなければ何もしない。`crate::request_check`）
 //!       3. UpgradeHandler::matches（登録順。マッチしたら読み取りバッファを
 //!          明示解放してから try_handle_upgrade へ委譲）
 //!       3.5. Interceptor::intercept（ユーザー向けインターセプト拡張点、
@@ -61,7 +63,8 @@
 //! `RequestGate` を `UpgradeHandler` より先に評価するのは、将来の hub TenantGate（TASK-9.1）が
 //! WebSocket アップグレードも既定拒否でゲートできるようにするため（フェイルクローズ、
 //! `docs/spec/archive/04-requirements.pre-behavior.md` REQ-9）。
-//! 同じ理由で `plugin::try_intercept` も `UpgradeHandler` の後、`Interceptor::intercept` も
+//! `AsyncRequestCheck` も同じ理由で `UpgradeHandler` より先に走らせる（`docs/design/async-request-check.md`）。
+//! `plugin::try_intercept` も `UpgradeHandler` の後、`Interceptor::intercept` も
 //! `RequestGate`/`UpgradeHandler` より後に評価し、ユーザーコードやプラグインがゲートの既定拒否を
 //! 迂回できないようにする（`Interceptor` の設計判断は [`crate::interceptor`] モジュール doc を参照）。
 
@@ -90,12 +93,15 @@ use fandhe_backend_http::request::{HttpVersion, ParseError, RequestHead};
 use fandhe_backend_http::response::Response;
 
 use crate::body_read::ProgressReader;
-use crate::bounded_write::{DeadlineWriter, PeerWatch, remaining_lifetime, write_response};
+use crate::bounded_write::{
+    DeadlineWriter, PeerWatch, remaining_lifetime, response_deadline, write_response,
+};
 use crate::extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
 use crate::interceptor::Interceptor;
 use crate::linger::Drain;
+use crate::request_check::AsyncRequestCheck;
 use crate::send_buffer::{SendBuffer, omits_body};
 use crate::streaming::{RecvOutcome, StreamingResponse};
 use crate::workers::{Coordinator, ShutdownBacklog, SingleWorker, WorkerFailure, WorkerSet};
@@ -755,6 +761,8 @@ pub(crate) enum OpenApiRegistration {
 pub struct Server {
     middlewares: Vec<Box<dyn Middleware>>,
     gates: Vec<Box<dyn RequestGate>>,
+    /// [`Server::async_check`]。全ての `gates` が許可した要求にだけ走らせる。
+    async_checks: Vec<Box<dyn AsyncRequestCheck>>,
     upgrade_handlers: Vec<Box<dyn UpgradeHandler>>,
     /// ユーザー向けインターセプト・レスポンス改変拡張点（イシュー #420）。
     /// `handle_connection_with_permit` が `RequestGate`/`UpgradeHandler` の後・
@@ -950,6 +958,7 @@ impl Default for Server {
         Self {
             middlewares: Vec::new(),
             gates: Vec::new(),
+            async_checks: Vec::new(),
             upgrade_handlers: Vec::new(),
             interceptors: Vec::new(),
             handler: None,
@@ -1395,6 +1404,35 @@ impl Server {
     #[must_use]
     pub fn gate(mut self, gate: impl RequestGate + 'static) -> Self {
         self.gates.push(Box::new(gate));
+        self
+    }
+
+    /// [`AsyncRequestCheck`] を登録する（複数可。登録順に走り、最初の拒否で止まる）。
+    ///
+    /// 全ての [`RequestGate`] が許可した後、HTTP の要求とアップグレードの両方に走る。
+    /// 契約は [`crate::request_check`]、自作の例は [`AsyncRequestCheck`] の doc を参照。
+    ///
+    /// ```
+    /// use fandhe_backend_core::{
+    ///     AsyncRequestCheck, GateOutcome, RequestCheckContext, RequestCheckFuture, Server,
+    /// };
+    ///
+    /// struct DenyAll;
+    /// impl AsyncRequestCheck for DenyAll {
+    ///     fn name(&self) -> &'static str {
+    ///         "deny-all"
+    ///     }
+    ///     fn check<'a>(&'a self, _ctx: RequestCheckContext<'a>) -> RequestCheckFuture<'a> {
+    ///         Box::pin(async { GateOutcome::reject(403, Vec::new()) })
+    ///     }
+    /// }
+    ///
+    /// let server = Server::new().async_check(DenyAll);
+    /// let _ = server;
+    /// ```
+    #[must_use]
+    pub fn async_check(mut self, check: impl AsyncRequestCheck + 'static) -> Self {
+        self.async_checks.push(Box::new(check));
         self
     }
 
@@ -2889,29 +2927,36 @@ pub(crate) async fn handle_connection_with_permit<S>(
         // 処理中のリクエストを完走させつつ、応答へ `Connection: close` を
         // 付けてこの接続を閉じる（`handle_connection_with_permit` の doc・
         // `BoundServer::run_until` の doc「accept 停止」を参照）。
-        let keep_alive = server.keep_alive_enabled
+        let mut keep_alive = server.keep_alive_enabled
             && should_keep_alive(&request.head)
             && requests_served < max_requests
             && conn.may_continue();
 
         // RequestGate はルーティング・アップグレードより先に評価する
-        // （フェイルクローズ、モジュール冒頭の doc を参照）。
-        // ゲートが入れる値の器はリクエストごとに新規作成する（接続単位に
-        // 持つと keep-alive の後続リクエストへ値が漏れる。イシュー #924、
-        // `docs/design/gate-request-extensions.md`）。空の間はヒープ確保なし。
-        debug_assert!(request.head.extensions().is_empty());
-        let mut gate_extensions = RequestExtensions::new();
-        if let Some(rejection) = first_rejection(
-            &server.gates,
-            &request.head,
-            &gate_ctx,
-            &mut gate_extensions,
-        ) {
-            let GateOutcome::Reject { mut response } = rejection else {
-                unreachable!("first_rejection only returns Reject outcomes")
-            };
+        // （フェイルクローズ、モジュール冒頭の doc を参照）。全て許可なら、続けて検査を待つ。
+        // 検査の future は、登録があるときだけ確保する。接続 future を大きくしないため、ゲートの
+        // 結果を待ちの間に持ち越さない（`match` で受けると待ちの間も残る）。
+        if let Some(mut response) =
+            if let Some(rejected) = first_rejection(&server.gates, &mut request.head, &gate_ctx) {
+                Some(rejected)
+            } else if server.async_checks.is_empty() {
+                None
+            } else {
+                let rejected = Box::pin(crate::request_check::first_rejection(
+                    &server.async_checks,
+                    &mut request.head,
+                    gate_ctx,
+                    response_deadline(conn.started_at, server.max_connection_lifetime),
+                    &mut keep_alive,
+                ))
+                .await;
+                // 待つ間に停止や生存期間の終わりが来ていれば、拒否の応答も `Connection: close` にする。
+                keep_alive = keep_alive && conn.may_continue();
+                rejected
+            }
+        {
             ensure_final(server, &mut response);
-            // ゲート実装が組み立てた検証済み `Response` を、200〜999 以外を除きそのまま送出する
+            // ゲート・検査の実装が組み立てた検証済み `Response` を、200〜999 以外を除きそのまま送出する
             // （イシュー #424）。`Content-Length` / `Connection` は
             // `serialize_into(keep_alive, ..)` がフレーミング管理の一元責務
             // として上書き決定するため、ゲート側の値を尊重する必要はない
@@ -2952,14 +2997,6 @@ pub(crate) async fn handle_connection_with_permit<S>(
             }
             continue;
         }
-        // 全ゲートが Allow した場合のみ、ゲートが入れた値をこのリクエストの
-        // head へ移す。以降（Upgrade 判定・Interceptor・Handler・map_response・
-        // on_response_with_status）は同じ head を参照するため値が見える。
-        // Reject 経路では上で器ごと drop され、後段へは届かない。
-        if !gate_extensions.is_empty() {
-            *request.head.extensions_mut() = gate_extensions;
-        }
-
         // 認証ゲートがプリフライトとして免除した（＝認証されていない）要求は、プリフライトに
         // 応答する opt-in の受け口 `Handler::handle_exempt_preflight` だけへ渡す（なければ 403）。
         // 他の拡張点と `handle` は、ゲートを通った要求だけが届く前提で書かれているため飛ばす。
@@ -3282,6 +3319,9 @@ impl Rejection {
 ///
 /// 1 回の poll の中の順序は `crate::bounded_write` の待ち（`poll_until` を使う箇所）と同じだが、待つ前の扱いが違う。
 /// こちらは期限を確かめずに `fut` を poll する。あちらの `DeadlineWriter` は、期限を過ぎていれば poll せずに終える。
+///
+/// tokio の協調予算が切れている間は `sleep` が鳴らない。予算を使い切り続けうる利用者の future には使わず、
+/// `tokio::time::timeout_at` で待つ（`crate::request_check`）。コアの読み取りと切断は有界なので問題にならない。
 pub(crate) fn before_timer<F: Future>(
     mut sleep: Pin<&mut tokio::time::Sleep>,
     mut fut: Pin<&mut F>,
@@ -3625,21 +3665,27 @@ fn ensure_final(server: &Server, response: &mut Response) -> bool {
     true
 }
 
-/// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] を返す。
-/// 全件 `Allow` の場合は `None`。`ctx` は実 peer address を運ぶ
-/// [`GateContext`]（イシュー #486）。
+/// 登録順に `gates` を評価し、最初の [`GateOutcome::Reject`] の応答を返す。全件 `Allow` なら `None`。
+///
+/// ゲートが値を入れる器は要求ごとに作る（接続単位に持つと、keep-alive の次の要求へ漏れる。
+/// `docs/design/gate-request-extensions.md`）。全件 `Allow` のときだけ `head` へ移し、後段が読めるように
+/// する。拒否なら器ごと捨てる。空の間はヒープを確保しない。
 fn first_rejection(
     gates: &[Box<dyn RequestGate>],
-    head: &RequestHead,
+    head: &mut RequestHead,
     ctx: &GateContext,
-    extensions: &mut RequestExtensions,
-) -> Option<GateOutcome> {
-    gates
-        .iter()
-        .find_map(|gate| match gate.check(head, ctx, extensions) {
-            GateOutcome::Allow => None,
-            reject @ GateOutcome::Reject { .. } => Some(reject),
-        })
+) -> Option<Response> {
+    debug_assert!(head.extensions().is_empty());
+    let mut extensions = RequestExtensions::new();
+    for gate in gates {
+        if let GateOutcome::Reject { response } = gate.check(head, ctx, &mut extensions) {
+            return Some(response);
+        }
+    }
+    if !extensions.is_empty() {
+        *head.extensions_mut() = extensions;
+    }
+    None
 }
 
 /// 本文のない応答を `Connection: close` で書き、残りの入力を `rejection.drain` に従って読み捨てる。

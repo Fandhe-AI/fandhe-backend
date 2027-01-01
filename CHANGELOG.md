@@ -11,6 +11,11 @@
 
 ### Added
 
+- `fandhe-backend-core`: 要求を通すかを、DB などへの問い合わせを `await` してから決められる検査点 `AsyncRequestCheck` を
+  足しました（#1544）。`Server::async_check` で登録します。全ての `RequestGate` が許可した後、WebSocket のアップグレードの
+  判定より前に走るため、HTTP とアップグレードの両方に同じ検査が掛かります。ゲートが入れた値を読め、ハンドラへ渡す値を
+  足せます。時間切れ・切断・graceful shutdown・プリフライト・panic の扱いは `docs/guide/extension-points.md` にあります。
+  既存の拡張点の API と動作は変わりません。登録しなければ、要求ごとのメモリの確保も増えません。
 - `fandhe-backend-http`: `location::SameOriginLocation` に `FromStr` を実装しました。`str::parse` で作れます。
   検証は `SameOriginLocation::new` と同じで、`TryFrom<&str>` もそのまま使えます（Rust 1.101 の clippy への対応）。
 

@@ -149,6 +149,9 @@
   plugin-websocket`/`crates/plugin-graphql` の boxed-future 型消去の先例に倣い新規依存を
   追加しない移行方針・性能影響予測とベンチ検証方法・DoS/panic 境界の安全性考慮・実装
   イシュー分解方針を記述）
+- [`async-request-check.md`](./async-request-check.md): 要求を通すかを `await` して決める検査点
+  `AsyncRequestCheck`（イシュー #1544。既存の拡張点で表せない理由、API の形、時間切れ・切断・graceful shutdown・
+  プリフライトの免除・panic の扱いとほかの案）
 - [`v1-scope-tls-multipart.md`](./v1-scope-tls-multipart.md): TLS 終端・multipart/
   form-data の v1 スコープ方針（イシュー #322。両者ともフレームワーク本体では扱わず、
   TLS 終端はリバースプロキシ前提、multipart は既存 body 上限内の raw バイト列受理に
