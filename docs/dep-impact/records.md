@@ -16,7 +16,7 @@
 | workspace | 使う設定 | 結果（2027-01-01） |
 |---|---|---|
 | `linger-probe`・`reject`・`spikes/{handoff-check,per-core,skew-client}` | ルートの `deny.toml` | 指摘なし |
-| `spikes/probe-null` | 専用の `deny.toml` | 脆弱性なし。2026-12-12 に受容した 2 件（RUSTSEC-2025-0057・RUSTSEC-2026-0441）を `ignore` に書いた |
+| `spikes/probe-null` | 専用の `deny.toml` | 脆弱性なし。2026-12-12 に受容した 2 件（RUSTSEC-2025-0057・RUSTSEC-2026-0441）を `ignore` に書き、ルートの禁止 crate の一覧から `monoio`・`io-uring` だけを除いた |
 
 `benches/microbench` の監査も、`microbench` ジョブから `dep-audit` に移した（使う設定は同じルートの `deny.toml`）。
 

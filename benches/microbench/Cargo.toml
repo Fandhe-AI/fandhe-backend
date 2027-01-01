@@ -21,7 +21,7 @@ edition = "2024"
 publish = false
 # root workspace（Cargo.toml [workspace.package]）と同一のデュアルライセンス。
 # `cargo deny check`（codex-review PR #619 P1 指摘対応で本クレートも監査対象に
-# 追加、.github/workflows/ci.yml microbench ジョブ）の
+# 追加、.github/workflows/ci.yml dep-audit ジョブ）の
 # `[licenses.private] ignore = false`（deny.toml）が本フィールド欠落を
 # unlicensed エラーとして検知するため明記する。
 license = "MIT OR Apache-2.0"

@@ -1,8 +1,8 @@
 # `benches/spikes/probe-null`（上限プローブ、独立 workspace）専用の cargo-deny 設定。
 #
-# ルートの `deny.toml` と違うのは次の 2 点だけ。どちらも計測専用で公開・配布しないための受容で、
+# ルートの `deny.toml` より緩いのは次の 2 点だけ。どちらも計測専用で公開・配布しないための受容で、
 # 根拠は `docs/dep-impact/records.md` の 2026-12-12 の記録にある。
-#   1. `[bans] deny` を持たない（比較対象の `monoio`・`io-uring` はルートの禁止 crate）
+#   1. `[bans] deny` から、比較対象の `monoio` と `io-uring` を除いた（ほかはルートの一覧の写し）
 #   2. 下の `[advisories] ignore` 2 件（monoio 経由の依存で、この workspace からは差し替えられない）
 #
 # 実行: `scripts/dep-audit.sh`（CI の `dep-audit` ジョブ）が `scripts/dep-audit-refs.sh` 経由で回す。
@@ -32,6 +32,26 @@ ignore = false
 [bans]
 multiple-versions = "warn"
 wildcards = "allow"
+deny = [
+    # アロケータ
+    { crate = "mimalloc" },
+    { crate = "libmimalloc-sys" },
+    { crate = "tikv-jemallocator" },
+    { crate = "tikv-jemalloc-sys" },
+    { crate = "jemallocator" },
+    { crate = "jemalloc-sys" },
+    { crate = "snmalloc-rs" },
+    { crate = "snmalloc-sys" },
+    # io_uring
+    { crate = "tokio-uring" },
+    { crate = "rio" },
+    # 別ランタイム
+    { crate = "glommio" },
+    { crate = "may" },
+    { crate = "compio" },
+    { crate = "async-std" },
+    { crate = "smol" },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -126,6 +126,14 @@ check_lock_coverage() {
         case "${lock}" in Cargo.lock | .agents/*) continue ;; esac
         # 追跡中なのに実体が無い lock は、監査対象の発見側が欠落として扱う
         [ -e "${lock}" ] || continue
+        # grep は改行を含むパターンを複数行として照合するため、そのパスは一致とみなさない
+        case "${lock}" in
+            *$'\n'*)
+                echo "違反: 改行を含むパスの Cargo.lock があります: $(printf '%q' "${lock}")" >&2
+                violations=1
+                continue
+                ;;
+        esac
         dir="$(cd "$(dirname "${lock}")" && pwd -P)"
         if ! grep -qxF -- "${dir}" <<< "${targets}"; then
             echo "違反: ${lock} が依存監査の対象に入っていません（scripts/dep-audit-refs.sh の AUDIT_ROOTS に足してください）" >&2
@@ -207,7 +215,7 @@ list_targets() {
         out="$(discover_workspaces "${refs_root}")" || rc=1
         if [ -n "${out}" ]; then found="${found}${out}"$'\n'; fi
     done
-    printf '%s' "${found}"
+    printf '%s' "${found}" || rc=1
     if [ "${CHECK_COVERAGE}" -eq 1 ]; then
         check_lock_coverage <<< "${found}" || rc=1
     fi
@@ -286,7 +294,7 @@ while IFS= read -r root; do
         echo "## ${label}"
         echo
         echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
-        echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` には足さない。ファイルが無ければ作る）。"
+        echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` には足さない。ファイルが無ければ、ルートの \`deny.toml\` を複製して作る）。"
         if [ "${label}" = "crates/http/fuzz" ]; then
             echo "更新と再確認の手順は \`docs/design/fuzzing.md\` の「Cargo.lock の扱い」に従う。"
         fi

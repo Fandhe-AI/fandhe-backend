@@ -602,6 +602,16 @@ assert_contains "実 root に crates/http/fuzz がある" "${OUT}" "/crates/http
 for ws in microbench linger-probe reject spikes/handoff-check spikes/per-core spikes/probe-null spikes/skew-client; do
     assert_contains "実 root に benches/${ws} がある" "${OUT}" "/benches/${ws}"
 done
+# 専用の deny.toml はルートの設定を丸ごと置き換えるため、持てる workspace と取得元の制限を固定する
+DEDICATED="$(cd "${SCRIPTS_DIR}/.." && git ls-files --cached --others --exclude-standard -- 'benches/*deny.toml' 'crates/*deny.toml' | LC_ALL=C sort -u)"
+assert_eq "専用の deny.toml を持つ workspace は既知の 3 件だけ" "benches/refs/deny.toml
+benches/spikes/probe-null/deny.toml
+crates/http/fuzz/deny.toml" "${DEDICATED}"
+while IFS= read -r f; do
+    for key in unknown-registry unknown-git; do
+        if grep -qx "${key} = \"deny\"" "${SCRIPTS_DIR}/../${f}"; then pass "${f} の ${key} は deny"; else fail "${f} の ${key} は deny"; fi
+    done
+done <<< "${DEDICATED}"
 OUT="$(bash "${SCRIPTS_DIR}/dep-audit-refs.sh" --print-advisory-ignores "${SCRIPTS_DIR}/../benches/spikes/probe-null/deny.toml")"
 assert_eq "probe-null の ignore は受容済みの 2 件だけ" "RUSTSEC-2025-0057
 RUSTSEC-2026-0441" "${OUT}"
@@ -742,6 +752,20 @@ assert_contains "監査されない lock のパスを示す" "${OUT}" "違反: t
 git -C "${AUDIT_REPO}" add tools/extra/Cargo.lock
 run_audit "" dep-audit.sh
 assert_exit_code "追跡中の lock でも失敗" 1 "${CODE}"
+
+mk_audit_repo
+add_audit_ws benches/.hidden
+run_audit "" dep-audit.sh
+assert_exit_code "発見が見ない隠しディレクトリの lock も失敗" 1 "${CODE}"
+assert_contains "隠しディレクトリの lock のパスを示す" "${OUT}" "違反: benches/.hidden/Cargo.lock"
+
+mk_audit_repo
+NL_DIR="${AUDIT_REPO}/crates/http/fuzz"$'\n'"x"
+mkdir -p "${NL_DIR}"
+: > "${NL_DIR}/Cargo.lock"
+run_audit "" dep-audit.sh
+assert_exit_code "改行を含むパスの lock は失敗" 1 "${CODE}"
+assert_contains "改行を含むパスを示す" "${OUT}" "違反: 改行を含むパス"
 
 mk_audit_repo
 add_audit_ws tools/extra
