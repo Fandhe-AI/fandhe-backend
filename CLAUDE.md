@@ -33,24 +33,24 @@ fandhe-backend/
 ├── LICENSE-APACHE         # Apache License 2.0（デュアルライセンスの一方、イシュー #94）
 ├── CONTRIBUTING.md        # 貢献ガイド（開発フロー・コミット規約・設計原則・ライセンス同意、イシュー #94）
 ├── skills-lock.json       # 導入スキルのロック
-├── Makefile               # 開発タスクの入口（setup / build / test / lint / audit / docker-*。
-├── lefthook.yml           # git hooks 定義（pre-commit: staged .rs の rustfmt --check、commit-msg:
+├── Makefile               # 開発タスクの入口（`make help` で一覧）
+├── lefthook.yml           # git hooks 定義（rustfmt・コミット件名の検査）
 ├── .editorconfig          # エディタ設定統一（Rust 4 スペース・YAML/TOML 等 2 スペース）
 ├── .gitattributes         # `* text=auto eol=lf` でチェックアウト時の改行を LF に正規化
 ├── Dockerfile             # 開発用コンテナイメージ（rust:slim + rustfmt/clippy。本番配布用ではない）
-├── compose.yaml           # 開発用 Docker Compose（`make docker-shell` / `make docker-test`。
+├── compose.yaml           # 開発用 Docker Compose（`make docker-*`）
 ├── docs/                  # 仕様・設計・ガイド・受け入れ記録（詳細: docs/repo-structure/docs.md）
 │   ├── spec/               # 仕様書 submodule（要件・タスク・ロードマップ）
 │   ├── design/             # リポジトリ側設計ドキュメント（実装フェーズの設計判断を記録）
 ├── Cargo.toml             # cargo workspace ルート（TASK-1.1 で構築、resolver = "3"）。
 ├── rust-toolchain.toml    # stable + rustfmt/clippy
 ├── crates/                # cargo workspace（詳細: docs/repo-structure/crates-*.md）
-│   ├── core                           # 最小コア。`webrtc-proxy`（TASK-2.1、#18）・`webrtc`
-│   ├── http / routes                  # HTTP プリミティブ・ルーティング（`Router::route_param` で
+│   ├── core                           # 最小コア（拡張点・サーバ）
+│   ├── http / routes                  # HTTP プリミティブ・ルーティング
 │   ├── plugin-*               # feature で着脱するプラグイン群（webrtc-proxy・webrtc・graphql・openapi・websocket・tracing・cors・compression・static・jwt・hub-wiring・csrf）。axum-ref は性能比較用参照実装
 ├── templates/              # 利用者向け配布テンプレート（イシュー #364）
 ├── examples/               # Next.js 流 `with-<feature>` 独立サンプル群（イシュー #365）。
-├── site/                   # GitHub Pages ドキュメントサイトコンテンツ（index.md・nav.toml。
+├── site/                   # GitHub Pages ドキュメントサイトコンテンツ（index.md・nav.toml）
 ├── tools/                 # docs-site-gen・doc-examples（公開 docs サイトの生成器・文書の Rust 例の検査。詳細: docs/repo-structure/misc-dirs.md）
 ├── THIRD-PARTY-LICENSES    # 生成サイトに含まれる fandhe-frontend docs-site 出力（MIT）の帰属表記。
 ├── ts/                     # openapi-typescript 連携パイプライン（TASK-6.1、#54、REQ-6）。
