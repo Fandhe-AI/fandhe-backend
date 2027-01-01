@@ -12,7 +12,6 @@
 ## [0.8.2] - 2027-01-01
 
 公開対象 15 クレートを lockstep バンプ（`docs/design/crates-io-release.md` 7.16 節）。
-crates.io にはまだ公開していません（同 7.16 節・8 節のチェックリスト参照）。
 `fandhe-backend-core` に、`await` して要求を通すかを決める検査点を足しました。新設クレートと BREAKING CHANGE はなく、
 0.8.1 から上げるときに直すところはありません。
 
