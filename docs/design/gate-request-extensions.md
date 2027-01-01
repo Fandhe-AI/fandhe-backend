@@ -76,14 +76,15 @@ WebSocket の接続コンテキストから同じ値を読む拡張は 14 節（
 | 段階 | 読めるか | 書けるか |
 |---|---|---|
 | `Middleware::on_request`（ゲート前） | 空 | 不可 |
-| `RequestGate::check` | 進行中の器（先行ゲートの値） | 可（唯一の書き込み口） |
+| `RequestGate::check` | 進行中の器（先行ゲートの値） | 可 |
+| `AsyncRequestCheck::check`（イシュー #1544） | 値あり（ゲートと先行の検査の値。`RequestCheckContext::head` から読む） | 可（`RequestCheckContext::insert`。追加だけで、削除・差し替えはできない） |
 | `UpgradeHandler::matches`・Upgrade 委譲先 | 値あり（WebSocket では `WsHandshakeContext::head()` から読める。`WsOpenContext` / `WsConnContext` からは 14 節の実装後に読める） | 不可（`&RequestHead`） |
 | `Interceptor::intercept` / `map_response` | 値あり | 不可 |
 | `try_intercept`・`Handler`・Router のハンドラ | 値あり | 不可 |
-| `Middleware::on_response_with_status` | 通過時は値あり、拒否時は空 | 不可 |
+| `Middleware::on_response_with_status` | 通過時は値あり、ゲート・検査の拒否時は空 | 不可 |
 | 同じ接続の次のリクエスト | 空（新しい `RequestHead`） | — |
 
-例外: 認証ゲートがプリフライトとして免除した要求（印 `CorsPreflight` 付き）は、`RequestGate` と
+例外: 認証ゲートがプリフライトとして免除した要求（印 `CorsPreflight` 付き）は、`RequestGate`・`AsyncRequestCheck` と
 `Middleware`・`Interceptor::map_response` のほかは `Handler::handle_exempt_preflight` だけに届く
 （`docs/design/plugin-boundary.md` 5.9.5a 節）。複数のゲートが免除するときは印を 1 度だけ入れ、
 それ以外の `insert` の失敗は拒否する。
@@ -109,7 +110,7 @@ WebSocket の接続コンテキストから同じ値を読む拡張は 14 節（
 ## 9. セキュリティ（OWASP 観点）
 
 - A01 / A07: ゲート通過の証明を、それを得たリクエストの `RequestHead` と同じ寿命の器に閉じ込める。
-  書き込み口は `check` だけで、後段は `&RequestHead` しか持たず書けない。拒否時は器を破棄する。同じ型の
+  書き込み口は `RequestGate` と `AsyncRequestCheck` の `check` だけで、後段は `&RequestHead` しか持たず書けない。拒否時は器を破棄する。同じ型の
   二重 insert は上書きせず `Err` にし、後のゲートが先の検証結果を差し替えることを防ぐ（ゲートは拒否を返す）。
 - なりすまし: 値は型（`TypeId`）で引き、文字列キーは使わない。クライアントが送るバイト列から器へ値が入る
   経路はない（パーサは常に空）。プラグイン側は外部から構築できない newtype（非公開コンストラクタ）を入れると、

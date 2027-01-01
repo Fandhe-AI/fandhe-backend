@@ -210,5 +210,10 @@
 │   │                                    # （**BREAKING**）。ゲートが得た検証結果を同じリクエストの
 │   │                                    # ハンドラへ渡す経路で、コアは全ゲート `Allow` 時のみ器を
 │   │                                    # `RequestHead` へ移す（移行手順は `CHANGELOG.md`、
-│   │                                    # 設計は `docs/design/gate-request-extensions.md`）。
+│   │                                    # 設計は `docs/design/gate-request-extensions.md`）。イシュー #1544 で
+│   │                                    # `AsyncRequestCheck`（`src/request_check.rs`、統合テストは
+│   │                                    # `tests/async_request_check.rs`、
+│   │                                    # `Server::async_check`）を追加した。全ゲートの許可後・
+│   │                                    # Upgrade 判定の前に、I/O を `await` して要求を通すか決める
+│   │                                    # （設計は `docs/design/async-request-check.md`）。
 ```

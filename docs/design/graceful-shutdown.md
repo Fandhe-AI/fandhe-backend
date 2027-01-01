@@ -169,6 +169,9 @@ force-close を過ぎても動き続けうる（レビュー指摘、review comm
 `Connection: close` で接続を閉じるよう是正した（shutdown_flag 受信前に
 既に委譲済みのセッションは対象外、8 節参照）。
 
+判定は `AsyncRequestCheck` を待ち終えた後に読むため、待つ間に停止が始まった Upgrade も 503 になる。検査の拒否応答の
+`Connection` も、待った後の状態で決め直す（`docs/design/async-request-check.md` 4.3 節）。
+
 ### 7.2 idle keep-alive 接続と後続リクエスト受理の公開契約（イシュー #518）
 
 7 節の実装（`shutdown_flag` は keep-alive 判定にのみ関与し、read 待ち自体を

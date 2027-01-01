@@ -121,7 +121,7 @@ TASK-8.1（#26）で `webrtc` feature（in-process 型、`crates/plugin-webrtc`�
 ### 4.1 評価順序
 
 ```text
-RequestGate → UpgradeHandler → Interceptor::intercept → plugin::try_intercept → 既定 Handler
+RequestGate → AsyncRequestCheck → UpgradeHandler → Interceptor::intercept → plugin::try_intercept → 既定 Handler
 ```
 
 `RequestGate` を先に評価するのは、将来の hub TenantGate（TASK-9.1）が
@@ -770,7 +770,7 @@ graphql/openapi 応答が CORS 対象外になってしまう。「レスポン�
 - ゲートは印 `CorsPreflight` を `RequestExtensions` に入れる。検証結果は入れない
 - コアは印のある要求で `UpgradeHandler`・`Interceptor::intercept`・`try_intercept`・
   `Handler::handle_streaming`・`Handler::handle` を飛ばし、opt-in の受け口
-  `Handler::handle_exempt_preflight` だけを呼ぶ（既定は `None` で 403）。他のゲートは評価する
+  `Handler::handle_exempt_preflight` だけを呼ぶ（既定は `None` で 403）。他のゲートと `AsyncRequestCheck` は評価する
 - `Router` は `options_fallback` だけを呼ぶ。未配線なら 403、未登録のパスは 404 で、
   明示登録の `OPTIONS` ルートと `fallback` には渡さない
 - オリジンの可否は `preflight_response` が決める（不許可は 403）。ゲートは許可リストを持たない

@@ -42,6 +42,7 @@
 | `shutdown_grace_period` | `fn (Duration) -> Server` | graceful shutdown の in-flight 完了待ち上限（既定 30 秒） |
 | `middleware` | `fn (impl Middleware + 'static) -> Server` | 観測専用フックを登録（登録順に呼び出し） |
 | `gate` | `fn (impl RequestGate + 'static) -> Server` | 早期拒否ゲートを登録（登録順評価・最初の Reject 優先） |
+| `async_check` | `fn (impl AsyncRequestCheck + 'static) -> Server` | I/O を `await` して要求を通すか決める検査を登録（複数登録可。全ゲートの許可後・Upgrade 判定の前に登録順で走り、最初の Reject で止まる。詳細は [extension-api.md](./extension-api.md) 3.1 節） |
 | `upgrade_handler` | `fn (impl UpgradeHandler + 'static) -> Server` | Upgrade 委譲判定を登録（登録順に `matches` 評価） |
 | `interceptor` | `fn (impl Interceptor + 'static) -> Server` | インターセプト・レスポンス改変拡張点を登録（複数登録可・登録順評価、詳細は [interceptor-api.md](./interceptor-api.md) 参照） |
 | `diagnostics` | `fn (impl Diagnostics) -> Server` | ライブラリ内部の診断イベント（accept 失敗・grace 超過の強制クローズ・200〜999 以外の最終応答を 500 に変えたこと等）の出力先を差し替える（未登録時は stderr へ 1 行出力する `StderrDiagnostics`。`Fn(&DiagnosticEvent)` のクロージャも登録可。シンクはブロッキング I/O を行わない契約。最終 graceful shutdown・rebind 旧世代 drain の grace 超過強制クローズ 2 箇所では、強制クローズの完了後に通知する。クロージャ登録時は引数の型注釈が必須で、`\|_event: &DiagnosticEvent<'_>\| {}` と書く（`\|_\| {}` は型推論に失敗する）。出力を抑止したい場合は空クロージャ、`tracing::warn!` 等へ転送したい場合はクロージャ内で呼ぶ） |
@@ -133,7 +134,7 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
    パスインターセプト型は要求に応えず次の処理（最後は `Handler`、未登録なら 404）へ進み、
    レスポンス後処理型は応答を変えない。
 3. **リクエスト処理順序**: `Middleware::on_request` → `RequestGate::check` →
-   `UpgradeHandler::matches` → `Interceptor::intercept` → パスインターセプト型プラグイン →
+   `AsyncRequestCheck::check`（登録があるときだけ）→ `UpgradeHandler::matches` → `Interceptor::intercept` → パスインターセプト型プラグイン →
    `Handler::handle` → `Interceptor::map_response` → レスポンス後処理型プラグイン →
    書き込み → `Middleware::on_response`。
    詳細は [extension-api.md](./extension-api.md) を参照。
@@ -169,7 +170,8 @@ WebRTC のピアは残る（grace 上限による強制クローズも働かな�
 - **応答の送信にも時間の上限がある**: 応答（ストリーミングを含む）は、接続の残り生存期間の中で送り終えなければ、
   追加の応答を送らずに接続を閉じる（`on_response` は呼ばない）。
   - まとめて送る応答は、処理が長引いて残りが少ないときも、送信の開始から `min(30 秒, max_connection_lifetime)` は残す。接続が
-    `max_connection_lifetime` を超えるのは、この猶予とハンドラの処理時間（上限なし）の分だけで、超えた後に
+    `max_connection_lifetime` を超えるのは、この猶予・ハンドラの処理時間（上限なし）・`AsyncRequestCheck` の待ち
+    （送信と同じ式の上限つき）の分だけで、超えた後に
     次の要求は処理しない。
   - 期限は応答ごとではなく、接続の開始から数える（既定 300 秒）。keep-alive で使い回した接続の終わり近くに始まった
     応答は、30 秒を超えると途中で切れうる。大きな応答を遅い回線へ返すなら、値を伸ばす。

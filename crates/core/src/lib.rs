@@ -5,7 +5,8 @@
 //! HTTP/1.1 パーサ・keep-alive・3 種拡張点（`Middleware` / `UpgradeHandler` / `RequestGate`、
 //! [`extension`]）とコアループ（接続受理・リクエストループ、[`server`]）を実装する最小コア。
 //! 3 拡張点で表現できないリダイレクト・レスポンス改変（[`interceptor::Interceptor`]）は
-//! feature ゲート不要の追加拡張点として置く（詳細は [`interceptor`]）。
+//! feature ゲート不要の追加拡張点として置く（詳細は [`interceptor`]）。要求を通すかを `await` して
+//! 決める検査点（[`request_check::AsyncRequestCheck`]）も同じ扱いにする。
 //!
 //! # workspace 内での依存方向
 //!
@@ -94,6 +95,7 @@ mod linger;
 #[cfg(feature = "unstable-per-core")]
 pub mod per_core;
 pub(crate) mod plugin;
+pub mod request_check;
 pub(crate) mod send_buffer;
 pub mod server;
 pub mod streaming;
@@ -105,6 +107,9 @@ pub(crate) mod workers;
 pub use extension::{
     GateContext, GateOutcome, Middleware, RequestExtensions, RequestGate, UpgradeHandler,
 };
+
+// 要求を通すかを await して決める検査点。詳細契約は `request_check` モジュール doc を参照。
+pub use request_check::{AsyncRequestCheck, RequestCheckContext, RequestCheckFuture};
 
 // ユーザー向けインターセプト・レスポンス改変拡張点。詳細契約は `interceptor` モジュール doc を参照。
 pub use interceptor::Interceptor;

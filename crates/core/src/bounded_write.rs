@@ -38,8 +38,11 @@ fn total_budget(remaining: Duration, max_lifetime: Duration) -> Duration {
     remaining.max(DEFAULT_WRITE_TIMEOUT.min(max_lifetime))
 }
 
-/// 今から送り始める、まとめて送る応答の期限。
-fn response_deadline(connection_started_at: std::time::Instant, max_lifetime: Duration) -> Instant {
+/// 今から送り始める、まとめて送る応答の期限。`AsyncRequestCheck` の待ちの上限にも使う。
+pub(crate) fn response_deadline(
+    connection_started_at: std::time::Instant,
+    max_lifetime: Duration,
+) -> Instant {
     deadline_after(total_budget(
         remaining_lifetime(connection_started_at, max_lifetime),
         max_lifetime,
