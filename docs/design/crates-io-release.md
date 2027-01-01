@@ -872,7 +872,10 @@ v0.8.1 公開（2026-12-22）の後に main へ入った変更（検査点 `Asyn
 公開対象 15 クレートを 0.8.2（パッチ）へ一括バンプする。新設クレートはなく、lockstep 対象は 7.15 節と同じ。
 
 - **公開 API の BREAKING CHANGE なし**。API の追加だけなので、7 節の規則に従いパッチで出す
-  （追加をパッチで出した前例は 0.7.1・0.7.3）。@@SEMVER@@
+  （追加をパッチで出した前例は 0.7.1・0.7.3）
+- `cargo semver-checks --release-type patch`（0.8.1 と比較、macOS で実行）は、既定の feature では 15 クレートとも検出なし。
+  `--all-features` では `DiagnosticEvent` の `unstable-per-core` の variant 3 種の判別値の変化だけを検出した。
+  `RequestCheckTimedOut` と `RequestCheckPanicked` をその前に足したためで、7.14 節と同じ理由で利用者への影響はない
 - **実施した機械作業**: 7.15 節と同じファイルの版を 0.8.2 にした。加えて、#1560 でコミットした
   `crates/http/fuzz/Cargo.lock` の内部クレート版も追随した（pinned nightly で更新。[`fuzzing.md`](./fuzzing.md)）
 - 現行公開版の表記（README・`docs/guide/getting-started.md`・`site/index.md`・CLAUDE.md）は公開の完了後に追随する
@@ -1139,9 +1142,9 @@ v0.8.1 公開（2026-12-22）の後に main へ入った変更（検査点 `Asyn
 
 - [x] 公開対象 15 クレートの `version` および workspace 内 path 依存の `version` 併記が
       すべて 0.8.2 に揃っている（2027-01-01 実施済み）
-- [ ] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する
-- [ ] `cargo semver-checks --workspace --baseline-version 0.8.1 --release-type patch`（既定と `--all-features`）で、
-      semver の対象の API に破壊的変更が検出されない
+- [x] `cargo publish --workspace --dry-run --locked` が公開対象 15 クレート全件で成功する（2027-01-01）
+- [x] `cargo semver-checks --workspace --baseline-version 0.8.1 --release-type patch`（既定と `--all-features`）で、
+      利用者に影響する破壊的変更が検出されない（2027-01-01。`--all-features` の検出は 7.16 節のとおり影響なし）
 - [x] 層 4 のスイープを実施しない理由の記録: この公開で性能を外部へ主張しない
 - [ ] `release.yml` の `mode=dry-run-only` が承認するコミットで成功する
 - [ ] `mode=publish` を人間が承認し、15 クレートすべての 0.8.2 が crates.io の index に反映される
