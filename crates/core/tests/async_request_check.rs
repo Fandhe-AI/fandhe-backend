@@ -1248,17 +1248,23 @@ async fn decided_checks_are_not_reported() {
             Box::pin(async move {
                 tokio::task::yield_now().await;
                 match ctx.head().path() {
-                    "/denied" => GateOutcome::reject(403, Vec::new()),
-                    "/unavailable" => GateOutcome::reject(503, Vec::new()),
+                    "/denied" => GateOutcome::reject(403, b"denied".to_vec()),
+                    "/unavailable" => GateOutcome::reject(503, b"unavailable".to_vec()),
                     _ => GateOutcome::Allow,
                 }
             })
         }));
     let addr = spawn(server).await;
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    for (path, status) in [("/", 200), ("/denied", 403), ("/unavailable", 503)] {
+    for (path, status, body) in [
+        ("/", 200, "none:none"),
+        ("/denied", 403, "denied"),
+        ("/unavailable", 503, "unavailable"),
+    ] {
         stream.write_all(&request(path, "")).await.unwrap();
-        assert_eq!(read_response(&mut stream).await.status, status);
+        read_response(&mut stream)
+            .await
+            .assert_is(status, body, KEEP);
     }
     assert!(events.take().is_empty());
 }
