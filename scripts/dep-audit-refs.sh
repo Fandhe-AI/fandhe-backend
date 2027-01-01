@@ -100,14 +100,6 @@ for aid in ids:
 PY
 }
 
-# cargo audit --json の出力が検査結果として成立しているかを確認する（fail-closed）。
-# advisory DB 取得失敗・lock 解析エラー等で空・不正な出力になった場合に「脆弱性なし」と
-# 誤認しないよう、.vulnerabilities.count が数値で存在することを要求する。
-audit_json_valid() {
-    local f="$1"
-    [ -s "${f}" ] && jq -e '(.vulnerabilities.count | type) == "number"' "${f}" >/dev/null 2>&1
-}
-
 # workspace の監査に使う deny.toml のパスを出す。専用の設定が無ければ、ignore を持たず禁止 crate の
 # 一覧もあるルートの設定に倒す。
 deny_config_for() {

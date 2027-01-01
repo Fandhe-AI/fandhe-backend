@@ -17,7 +17,8 @@
 # 終了コード:
 #   0 = vulnerability なし（warnings のみ、または完全にクリーン）
 #   1 = vulnerability あり（フェイルクローズ、.claude/rules/security.md）
-#   2 = 前提ツール・引数エラー、cargo audit の設定ファイル（audit.toml）がある
+#   2 = 前提ツール・引数エラー、cargo audit の設定ファイル（audit.toml）がある、
+#       cargo audit が監査を完了できなかった（有効な JSON 結果が無い）
 #
 # セキュリティ（OWASP A03 インジェクション対策）: advisory の id/title/description 等は
 # 外部の advisory DB に由来する信頼できない文字列として扱う。すべて jq でエスケープ済みの
@@ -130,19 +131,20 @@ else
 
     AUDIT_JSON="${WORKDIR}/cargo-audit.json"
     echo "==> cargo audit --json" >&2
-    # cargo audit は脆弱性の検知時にも非 0 で終わるため、終了コードではなく JSON で判定する。
+    # cargo audit は脆弱性の検知時にも非 0 で終わるため、終了コードではなく JSON で判定する
+    # （監査を完了できずに失敗した場合は、下の audit_json_valid で止まる）。
     # 3（設定ファイルの拒否）だけは監査していないので、ここで止める。
     audit_rc=0
     run_cargo_audit --json > "${AUDIT_JSON}" || audit_rc=$?
     [ "${audit_rc}" -ne 3 ] || exit 2
 fi
 
-if ! jq empty "${AUDIT_JSON}" >/dev/null 2>&1; then
-    echo "エラー: cargo audit の出力が JSON として解析できません（前段の実行に失敗した可能性があります）: ${AUDIT_JSON}" >&2
+if ! audit_json_valid "${AUDIT_JSON}"; then
+    echo "エラー: cargo audit が有効な JSON 結果を出力しませんでした（advisory DB 取得失敗等）。監査を完了できないため失敗とします: ${AUDIT_JSON}" >&2
     exit 2
 fi
 
-VULN_COUNT="$(jq -r '.vulnerabilities.count // 0' "${AUDIT_JSON}")"
+VULN_COUNT="$(jq -r '.vulnerabilities.count' "${AUDIT_JSON}")"
 
 # --------------------------------------------------
 # レポート本体を組み立てる（markdown）

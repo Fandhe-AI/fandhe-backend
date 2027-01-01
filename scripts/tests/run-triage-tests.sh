@@ -648,6 +648,7 @@ cat > "${AUDIT_BIN}/cargo" <<'FAKE'
 case "${1:-}" in
     audit)
         printf '%s\n' "$*" >> "${FAKE_LOG}"
+        if [ -n "${FAKE_AUDIT_BROKEN:-}" ]; then echo "error: advisory DB" >&2; exit 1; fi
         file="${PWD}/Cargo.lock"
         while [ $# -gt 0 ]; do [ "$1" = "--file" ] && file="${2:-}"; shift; done
         if [ "${file}" = "${FAKE_VULN_LOCK:-}" ] && [ ! -e .cargo/audit.toml ] && [ ! -e "${CARGO_HOME}/audit.toml" ]; then
@@ -884,15 +885,81 @@ run_audit "${ROOT_LOCK}" audit-triage.sh
 assert_exit_code "CARGO_HOME の audit.toml も前提エラー" 2 "${CODE}"
 assert_contains "CARGO_HOME の設定ファイルのパスを示す" "${OUT}" "${AUDIT_CARGO_HOME}/audit.toml"
 assert_audit_not_called "CARGO_HOME の設定でも cargo audit を呼ばない"
+rm "${AUDIT_CARGO_HOME}/audit.toml"
+
+echo "===== cargo audit が監査を完了できない場合（fail-closed） ====="
+mk_audit_repo
+FAKE_AUDIT_BROKEN=1 run_audit "" audit-triage.sh
+assert_exit_code "cargo audit が何も出力せず失敗したら audit-triage.sh は前提エラー" 2 "${CODE}"
+assert_contains "監査を完了できないことを示す" "${OUT}" "監査を完了できないため失敗とします"
+printf '{}\n' > "${AUDIT_TMP}/no-count.json"
+run_audit "" audit-triage.sh --input "${AUDIT_TMP}/no-count.json"
+assert_exit_code "件数の無い JSON も前提エラー" 2 "${CODE}"
 rm -rf "${AUDIT_TMP}"
 
 echo "===== cargo audit の直接呼び出しの検査 ====="
-# 拒否の検査を通らない呼び出しを防ぐ。除外する 1 行は CI のチェック名で、コマンドではない
-DIRECT_RE='(^|[;&|({!]|run:|(^|[[:space:]])(if|then|do|else|while|until|exec|command|env))[[:space:]]*cargo([[:space:]]+\+[^[:space:]]+)?[ -]audit([[:space:]"'"'"')]|$)'
+# 拒否の検査を通らない呼び出しを防ぐ。コマンドの位置にある cargo audit だけを拾い、行全体のコメントは除く。
+# 変数や eval で組み立てた呼び出しは対象外
+# shellcheck disable=SC2016 # 以下のバッククォートと $ は正規表現・検査用の文字列で、展開しない
+{
+    DIRECT_START='(^[[:space:]]*[@+-]*|[;&|({!`][[:space:]]*[@+-]*|run:|RUN|-c[[:space:]]+["'"'"']|(^|[[:space:]])(if|then|do|else|elif|while|until))[[:space:]]*'
+    DIRECT_ENV='[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'"'[^']*'"'|[^[:space:]"'"'"'`]*)'
+    DIRECT_WRAP='(exec|command|time|nohup|(env|timeout|nice|sudo|xargs)([[:space:]]+[^[:space:];&|]+)*)'
+    DIRECT_CMD='([^[:space:]]*/)?cargo([[:space:]]+[+-][^[:space:]]+)*([[:space:]]+|-)audit([][:space:]"'"'"'`)<>;&|]|$)'
+}
+DIRECT_RE="${DIRECT_START}((${DIRECT_ENV}|${DIRECT_WRAP})[[:space:]]+)*${DIRECT_CMD}"
+COMMENT_RE='^[[:space:]]*#'
+is_direct_call() { # <1 行>
+    printf '%s\n' "$1" | grep -vE "${COMMENT_RE}" | grep -qE "${DIRECT_RE}"
+}
+while IFS= read -r line; do
+    if is_direct_call "${line}"; then pass "直接呼び出しとして検出する: ${line}"; else fail "直接呼び出しとして検出する: ${line}"; fi
+done <<'LINES'
+cargo audit
+	@cargo audit
+	-cargo audit --json
+	+@cargo audit
+RUST_LOG=x cargo audit
+A="x y" B= cargo audit
+timeout 600 cargo audit
+timeout -k 5 600 cargo audit
+env -u FOO A=1 cargo audit
+if ! timeout 600 cargo audit; then
+out=`cargo audit`
+out="$(cargo audit --json)"
+cargo audit>out
+cargo audit<in
+cargo audit;
+cargo audit&
+cd x && cargo audit
+cargo +stable --locked audit
+cargo-audit audit
+~/.cargo/bin/cargo audit
+bash -c 'cargo audit'
+      - run: cargo audit
+RUN cargo audit
+if cargo audit 2>&1; then
+LINES
+while IFS= read -r line; do
+    if is_direct_call "${line}"; then fail "呼び出しでない行を検出しない: ${line}"; else pass "呼び出しでない行を検出しない: ${line}"; fi
+done <<'LINES'
+# `cargo audit --json` の出力を解析する
+run_cargo_audit --json > out
+source "${SCRIPT_DIR}/lib/cargo-audit.sh"
+check_command "cargo-audit" "cargo install --locked cargo-audit@0.22.2"
+command -v cargo-audit >/dev/null
+          tool: cargo-audit
+AUDIT_JSON="${WORKDIR}/cargo-audit.json"
+echo "==> cargo audit --json" >&2
+timeout 600 bash scripts/dep-audit.sh
+LINES
+# 除外する 2 行は、CI のチェック名と audit-triage.sh の使い方の説明文で、コマンドではない
+# shellcheck disable=SC2016
 DIRECT_HITS="$(git -C "${SCRIPTS_DIR}/.." grep -nE "${DIRECT_RE}" -- \
     '*.sh' '*.yml' '*.yaml' '*Makefile' '*Dockerfile' \
     ':!.agents' ':!docs/spec' ':!scripts/tests' \
-    | grep -vF 'cargo audit / cargo deny (all feature configs)' || true)"
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+    | grep -vF -e 'cargo audit / cargo deny (all feature configs)' -e '`cargo audit --json` を実行する。' || true)"
 assert_eq "cargo audit を直接呼ぶのは scripts/lib/cargo-audit.sh の 1 箇所だけ" \
     "scripts/lib/cargo-audit.sh" "$(printf '%s\n' "${DIRECT_HITS}" | cut -d: -f1)"
 

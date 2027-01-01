@@ -314,7 +314,8 @@ bash scripts/audit-triage.sh --input <cargo-audit-json> --output <report.md>
 
 `--input` はテスト用フィクスチャ注入口で、指定時はネットワーク接続なしにロジックを検証
 できる（`tests/fixtures/` 参照）。終了コードは `0`（vulnerability なし）/ `1`
-（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー、`audit.toml` がある）。
+（vulnerability あり、フェイルクローズ）/ `2`（前提ツール・引数エラー、`audit.toml` がある、
+`cargo audit` が監査を完了できず有効な JSON 結果が無い）。
 
 `--vuln-ids-output <path>` は vulnerability（自動更新提案・要エスカレーション区分）の
 advisory ID のみを改行区切りで書き出す。markdown レポート全体を正規表現で走査すると
