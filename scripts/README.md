@@ -171,6 +171,7 @@ req6-typescript-types.md` 参照）。
 | `cargo-deny` | ライセンス・出所・重複バージョン監査 | `cargo install --locked cargo-deny@0.19.8` |
 | `cargo-audit` | RustSec advisory DB による既知脆弱性検知 | `cargo install --locked cargo-audit@0.22.2` |
 | `jq` | `cargo metadata`・`cargo audit --json` の JSON 解析（`audit-triage.sh`・`unsafe-triage.sh` も使用）・`setup-required-checks.sh` の ruleset ペイロード生成 | OS のパッケージマネージャ（例: `apt install jq`） |
+| `python3` 3.11 以上（`dep-audit.sh`・`audit-triage.sh`（`--input` なし）・`dep-audit-refs.sh`） | `deny.toml` の advisories ignore の読み取り（標準ライブラリの `tomllib`。ignore が空でも必要） | OS のパッケージマネージャまたは https://www.python.org/downloads/ |
 | `python3` + `jsonschema==4.26.0`（`benches/validate-result.sh` のみ） | 結果 JSON のスキーマ検証。未導入は exit 2 | `python3 -m pip install --user "jsonschema==4.26.0"` |
 | `cargo-geiger`（`dep-impact.sh` のみ、任意） | `unsafe` 件数の計測 | `cargo install --locked cargo-geiger` |
 | `cargo-geiger@0.13.0`（`pay-for-what-you-use-check.sh` のみ、必須） | 無効構成の依存グラフに `unsafe` 計上対象のプラグインクレートが含まれないことを検証するゲート。`dep-impact.sh` と異なり未導入・実行失敗は FAIL（フェイルクローズ） | `cargo install --locked cargo-geiger@0.13.0` |
