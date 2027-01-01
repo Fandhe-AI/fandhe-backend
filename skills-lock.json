@@ -91,6 +91,27 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github"
     },
+    "engineer-architecture": {
+      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
+      "computedHash": "b0772fe5b72ba1a8567e948eb4016b55f5d7263dea1c4caafa6b0207ea02963e",
+      "skillPath": "skills/engineer-architecture/SKILL.md",
+      "source": "Fandhe-AI/agent-specialist-skills",
+      "sourceType": "github"
+    },
+    "engineer-infrastructure": {
+      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
+      "computedHash": "8163c21c05fb3e778636753fda5f34fe39c79304b4f51252ecb62a562039bc49",
+      "skillPath": "skills/engineer-infrastructure/SKILL.md",
+      "source": "Fandhe-AI/agent-specialist-skills",
+      "sourceType": "github"
+    },
+    "engineer-security": {
+      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
+      "computedHash": "3b88bc634357b16162a95aae7a704736a6fa620951a2ce83ffe263fd788daabf",
+      "skillPath": "skills/engineer-security/SKILL.md",
+      "source": "Fandhe-AI/agent-specialist-skills",
+      "sourceType": "github"
+    },
     "github-docs": {
       "commit": "f2626021b7ad6dec1cce87214a24b1e9567684a0",
       "computedHash": "134b93b5279b6d3c4bd67acb050a12f078b150975ba5471a451071e3ea7b6423",
@@ -131,6 +152,13 @@
       "computedHash": "6ade136d7bf12f1b2857c65d8371c387793b2545f9a8869d053b68b4e1e0b5b2",
       "skillPath": "skills/init-claude/SKILL.md",
       "source": "Fandhe-AI/agent-cli-skills",
+      "sourceType": "github"
+    },
+    "init-claude-specialist": {
+      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
+      "computedHash": "2373e748885a2cbf6b3f57fbe24b9a117fdab4325629a59bbce13298d306071c",
+      "skillPath": "skills/init-claude-specialist/SKILL.md",
+      "source": "Fandhe-AI/agent-specialist-skills",
       "sourceType": "github"
     },
     "lefthook": {

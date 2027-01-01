@@ -26,15 +26,9 @@ TASK-12.1-2（#80、REQ-12(a)）対応。AI が能動的に改善提案（コー
 - 既存 Issue の有無は `gh issue list --search "<KEYWORD>" --state open` で確認してから
   承認を得る（重複起票防止）
 
-## トリアージ検知への一次対応
+## トリアージ検知への一次対応（移動先）
 
-- **脆弱性**（`scripts/audit-triage.sh`）: 「自動更新提案」は承認後の PR 上で
-  `cargo update -p <crate>` を適用し全 feature 構成で `scripts/dep-audit.sh` 再実行・CI
-  通過を条件とする。「要エスカレーション」は代替 crate 検討または `deny.toml` ignore
-  追加（理由必須・ユーザー承認必須）。「情報」は記録・監視のみで CI を失敗させない
-- **コードベース（unsafe）**（`scripts/unsafe-triage.sh`）: ラチェット検知・`// SAFETY:`
-  欠落は CI 失敗として扱い、原因箇所を特定して修正するか、正当な増加であれば
-  `--update-baseline` で明示的にベースラインを更新する
+脆弱性・unsafe の検知に対応する前に必ず読む: `docs/rules/improvement-proposal/triage-response.md`
 
 ## 握りつぶし禁止
 
@@ -48,9 +42,4 @@ TASK-12.1-2（#80、REQ-12(a)）対応。AI が能動的に改善提案（コー
   warnings` / `test`）とレビューゲートを経る
 - 委譲マッピングは [[delegation-impl]] に従う
 
-## 参照
-
-- 詳細フロー: [[improvement-proposal-flow]]（`docs/design/improvement-proposal-flow.md`）
-- スコープ外課題の追跡: [[out-of-scope-tracking]]
-- セキュリティ規約: [[security]]
-- 文体: [[japanese-style]]
+参照先の一覧: `docs/rules/improvement-proposal/references.md`
