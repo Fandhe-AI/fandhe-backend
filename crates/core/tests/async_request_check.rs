@@ -479,6 +479,8 @@ async fn rejected_request_gets_the_check_response_and_stops() {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn rejected_request_does_not_reach_intercepting_plugin() {
+    use fandhe_backend_plugin_openapi::OPENAPI_JSON;
+
     let allowed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&allowed);
     let addr = spawn(Server::new().openapi().async_check(check(move |_ctx| {
@@ -504,9 +506,12 @@ async fn rejected_request_does_not_reach_intercepting_plugin() {
         .await
         .unwrap();
     let resp = read_response(&mut stream).await;
+    let length = OPENAPI_JSON.len().to_string();
     assert_eq!(resp.status, 200);
     assert_eq!(resp.header("content-type"), Some("application/json"));
-    assert!(resp.body.starts_with('{'));
+    assert_eq!(resp.header("content-length"), Some(length.as_str()));
+    assert_eq!(resp.header("connection"), KEEP);
+    assert_eq!(resp.body, OPENAPI_JSON);
 }
 
 /// 拒否したアップグレードは、委譲の判定（`UpgradeHandler::matches`）にも届かない。
@@ -525,9 +530,9 @@ async fn rejected_upgrade_never_reaches_the_upgrade_handler() {
 
     let upgrade = format!("X-User: revoked\r\n{UPGRADE}");
     let mut stream = send(addr, &request("/ws", &upgrade)).await;
-    let resp = read_response(&mut stream).await;
-    assert_eq!((resp.status, resp.body.as_str()), (401, "revoked"));
-    assert_eq!(resp.header("content-length"), Some("7"));
+    read_response(&mut stream)
+        .await
+        .assert_is(401, "revoked", KEEP);
     assert_eq!(log.take(), ["response 401 values=0"]);
 
     // 対照: 許可すれば委譲の判定へ進む（委譲先がないので 501）。
@@ -1002,6 +1007,10 @@ async fn exempt_preflight_is_checked_and_distinguishable() {
     let mut stream = send(addr, &preflight()).await;
     let resp = read_response(&mut stream).await;
     assert_eq!((resp.status, resp.body.as_str()), (204, ""));
+    // 204 には `Content-Length` を付けない（RFC 9110 8.6）。
+    assert_eq!(resp.header("content-length"), None);
+    assert_eq!(resp.header("content-type"), None);
+    assert_eq!(resp.header("connection"), KEEP);
     // 対照: 印のない要求は、値がなければ拒否される。
     stream.write_all(&request("/", "")).await.unwrap();
     read_response(&mut stream).await.assert_is(401, "", KEEP);
@@ -1145,8 +1154,7 @@ mod websocket {
         hold.entered().await;
         hold.release.add_permits(1);
         let resp = read_response(&mut stream).await;
-        assert_eq!((resp.status, resp.body.as_str()), (401, "revoked"));
-        assert_eq!(resp.header("content-length"), Some("7"));
+        resp.assert_is(401, "revoked", KEEP);
         assert_eq!(resp.header("sec-websocket-accept"), None);
         assert!(log.take().is_empty());
 
@@ -1157,7 +1165,12 @@ mod websocket {
         assert!(early.is_err(), "検査の前に応答が届いた");
         hold.release.add_permits(1);
         let resp = read_response(&mut stream).await;
-        assert_eq!(resp.status, 101);
+        assert_eq!((resp.status, resp.body.as_str()), (101, ""));
+        // 101 には本文も `Content-Length` もない（RFC 9110 8.6）。
+        assert_eq!(resp.header("content-length"), None);
+        assert_eq!(resp.header("content-type"), None);
+        assert_eq!(resp.header("connection"), Some("Upgrade"));
+        assert_eq!(resp.header("upgrade"), Some("websocket"));
         assert_eq!(
             resp.header("sec-websocket-accept"),
             Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
