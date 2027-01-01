@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ルートの外の独立 workspace すべてに cargo deny check と cargo audit をかける。
-# dep-audit.sh と ci.yml の起票ステップから呼ばれる。--refs-root <dir> は対象をその 1 件に置き換える。
+# dep-audit.sh と ci.yml の起票ステップから呼ばれる。--refs-root <dir> は対象をその 1 件に置き換える
+# （Cargo.lock をコミットした workspace だけ指定できる）。
 # - AUDIT_ROOTS の下: Cargo.lock のコミットが必須。コミット済みの lock を監査する
 # - それ以外: lock をコミットしない workspace。作業ツリーの外で lock を生成して監査する
 # - fail-closed: 解決できない Cargo.toml・lock の欠落や生成失敗・監査対象に入らない lock は失敗にする
@@ -361,7 +362,11 @@ while IFS= read -r root; do
     fi
     echo "==> [${label}] cargo metadata --locked（lock の鮮度確認）"
     if ! cargo metadata --locked --all-features --format-version 1 --manifest-path "${lock_dir}/Cargo.toml" > "${WORKDIR}/metadata-${n}.json"; then
-        echo "エラー: [${label}] Cargo.lock を読めないか、Cargo.toml と一致しません。lock を確認・更新してコミットしてください" >&2
+        if [ "${lockless}" -eq 1 ]; then
+            echo "エラー: [${label}] 生成した Cargo.lock で依存を解決できません。上の cargo の出力で、Cargo.toml の指定か依存の取得の失敗を確認してください（lock はコミットしない）" >&2
+        else
+            echo "エラー: [${label}] Cargo.lock を読めないか、Cargo.toml と一致しません。lock を確認・更新してコミットしてください" >&2
+        fi
         status=1
         continue
     fi

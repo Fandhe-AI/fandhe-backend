@@ -660,6 +660,10 @@ mkdir -p "${AUDIT_BIN}"
 cat > "${AUDIT_BIN}/cargo" <<'FAKE'
 #!/usr/bin/env bash
 # audit は --file が FAKE_VULN_LOCK（glob）に一致するときだけ脆弱性ありの結果を返す
+# metadata --locked は引数が FAKE_METADATA_FAIL（glob）に一致するときだけ失敗する
+if [ "${1:-} ${2:-}" = "metadata --locked" ] && [ -n "${FAKE_METADATA_FAIL:-}" ] && [[ "$*" == ${FAKE_METADATA_FAIL} ]]; then
+    exit 101
+fi
 case "${1:-}" in
     audit)
         printf '%s\n' "$*" >> "${FAKE_LOG}"
@@ -829,6 +833,30 @@ assert_exit_code "--refs-root で 1 件に絞れる" 0 "${CODE}"
 case "$(cat "${AUDIT_LOG}")" in
     *examples/extra*) fail "--refs-root 指定時は lock の無い workspace を監査しない" ;;
     *) pass "--refs-root 指定時は lock の無い workspace を監査しない" ;;
+esac
+
+mk_audit_repo
+add_lockless_ws examples/extra
+printf '[advisories]\nignore = [{ id = "RUSTSEC-2099-0001", reason = "test" }]\n' > "${AUDIT_REPO}/examples/extra/deny.toml"
+run_audit "" dep-audit.sh
+assert_exit_code "専用の deny.toml を持つ lockless も監査される" 0 "${CODE}"
+assert_contains "lockless の専用の deny.toml は作業ツリー側を使う" "$(cat "${AUDIT_LOG}")" \
+    "-c ${AUDIT_REPO}/examples/extra/deny.toml --metadata-path"
+LOCKLESS_CALL="$(grep -E -- '--file .*/examples/extra/Cargo\.lock' "${AUDIT_LOG}" || true)"
+assert_contains "lockless の専用の ignore を cargo audit に渡す" "${LOCKLESS_CALL}" "--ignore RUSTSEC-2099-0001"
+case "${LOCKLESS_CALL}" in
+    "" | *"--file ${AUDIT_REPO}/"*) fail "専用の deny.toml を持つ lockless の lock も作業ツリーの外に生成する" ;;
+    *) pass "専用の deny.toml を持つ lockless の lock も作業ツリーの外に生成する" ;;
+esac
+
+mk_audit_repo
+add_lockless_ws examples/extra
+FAKE_METADATA_FAIL="*/examples/extra/Cargo.toml" run_audit "" dep-audit.sh
+assert_exit_code "生成した lock で解決できなければ失敗" 1 "${CODE}"
+assert_contains "生成した lock で解決できない workspace を示す" "${OUT}" "エラー: [examples/extra] 生成した Cargo.lock"
+case "${OUT}" in
+    *更新してコミットしてください*) fail "lockless に lock のコミットを案内しない" ;;
+    *) pass "lockless に lock のコミットを案内しない" ;;
 esac
 
 mk_audit_repo
