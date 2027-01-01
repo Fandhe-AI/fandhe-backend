@@ -721,6 +721,8 @@ run_report "${FUZZ_LOCK}"
 assert_exit_code "fuzz だけ脆弱なら失敗" 1 "${CODE}"
 assert_contains "レポートに fuzz の見出しがある" "${REPORT_TEXT}" "## crates/http/fuzz"
 assert_contains "レポートに更新先の manifest がある" "${REPORT_TEXT}" "--manifest-path crates/http/fuzz/Cargo.toml"
+assert_contains "レポートに ignore の正本（fuzz の deny.toml）がある" "${REPORT_TEXT}" "\`crates/http/fuzz/deny.toml\`"
+assert_contains "レポートに fuzz の更新手順の参照がある" "${REPORT_TEXT}" "docs/design/fuzzing.md"
 assert_contains "レポートに fuzz の advisory ID がある" "${REPORT_TEXT}" "RUSTSEC-2099-0001"
 assert_eq "ID ファイルに fuzz の advisory ID がある" "RUSTSEC-2099-0001" "${IDS_TEXT}"
 
@@ -728,6 +730,11 @@ rm "${FUZZ_LOCK}"
 run_report "${REFS_LOCK}"
 assert_exit_code "fuzz の lock 欠落 + benches/refs 脆弱は失敗" 1 "${CODE}"
 assert_contains "fuzz の不備でも benches/refs の見出しが残る" "${REPORT_TEXT}" "## benches/refs"
+assert_contains "レポートに ignore の正本（benches/refs の deny.toml）がある" "${REPORT_TEXT}" "\`benches/refs/deny.toml\`"
+case "${REPORT_TEXT}" in
+    *docs/design/fuzzing.md*) fail "benches/refs のレポートに fuzz の手順を載せない" ;;
+    *) pass "benches/refs のレポートに fuzz の手順を載せない" ;;
+esac
 assert_eq "fuzz の不備でも benches/refs の ID が残る" "RUSTSEC-2099-0001" "${IDS_TEXT}"
 
 mk_audit_repo

@@ -240,6 +240,10 @@ while IFS= read -r root; do
         echo "## ${label}"
         echo
         echo "対象: \`${label}/Cargo.lock\`。下の \`cargo update\` には \`--manifest-path ${label}/Cargo.toml\` を付ける。"
+        echo "下の \`deny.toml\` は \`${label}/deny.toml\` を指す（ルートの \`deny.toml\` に足しても、この監査には効かない）。"
+        if [ "${label}" = "crates/http/fuzz" ]; then
+            echo "更新と再確認の手順は \`docs/design/fuzzing.md\` の「Cargo.lock の扱い」に従う。"
+        fi
         echo
         cat "${WORKDIR}/report-${n}.md" 2>/dev/null || true
     } >> "${report_all}"
