@@ -753,6 +753,64 @@ async fn check_exceeding_the_deadline_is_dropped_and_rejected() {
     }
 }
 
+/// tokio の協調予算を使い切り続ける検査も、コアの上限で drop して 503 で拒否し、接続の枠を返す。
+#[tokio::test]
+async fn check_exhausting_the_coop_budget_still_hits_the_deadline() {
+    for upgrade in ["", UPGRADE] {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&dropped);
+        let server = server(&Log::default())
+            .max_connections(1)
+            .max_connection_lifetime(Duration::from_millis(300))
+            .async_check(check(move |ctx| {
+                let guard = DropFlag {
+                    dropped: Arc::clone(&flag),
+                    finished: false,
+                };
+                Box::pin(async move {
+                    let mut guard = guard;
+                    while ctx.head().path() == "/busy" {
+                        tokio::task::coop::consume_budget().await;
+                    }
+                    guard.finished = true;
+                    GateOutcome::Allow
+                })
+            }));
+        let addr = spawn(server).await;
+
+        let mut stream = send(addr, &request("/busy", upgrade)).await;
+        read_response(&mut stream).await.assert_is(503, "", CLOSE);
+        assert!(read_to_close(&mut stream).await.is_empty());
+        assert!(dropped.load(Ordering::SeqCst));
+        // 枠は 1 つなので、返っていなければ次の接続は応答を受け取れない。
+        let mut next = send(addr, &request("/", "X-User: a\r\n")).await;
+        read_response(&mut next)
+            .await
+            .assert_is(200, "a:none", KEEP);
+    }
+}
+
+/// 時間切れの 503 は、接続の経過時間の判定によらず接続を閉じる。
+///
+/// 止めた時計で tokio の期限だけを進め、実時間で測る生存期間が残る状態を作る。
+#[tokio::test(start_paused = true)]
+async fn deadline_closes_the_connection_regardless_of_elapsed_lifetime() {
+    let (mut client, stream) = tokio::io::duplex(1024);
+    client.write_all(&request("/", "")).await.unwrap();
+    let server = Server::new().async_check(check(|_ctx| Box::pin(pending())));
+    fandhe_backend_core::handle_connection(&server, stream).await;
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let (head, body) = out.split_once("\r\n\r\n").unwrap();
+    let resp = Resp {
+        status: head[9..12].parse().unwrap(),
+        head: head.to_string(),
+        body: body.to_string(),
+    };
+    resp.assert_is(503, "", CLOSE);
+}
+
 /// 生存期間の終わり近くに届いた要求でも、検査には `min(30 秒, 生存期間)` が残る。
 #[tokio::test]
 async fn check_keeps_a_minimum_budget_near_the_end_of_the_lifetime() {

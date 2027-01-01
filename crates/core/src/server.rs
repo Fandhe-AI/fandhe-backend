@@ -2946,8 +2946,8 @@ pub(crate) async fn handle_connection_with_permit<S>(
                     &server.async_checks,
                     &mut request.head,
                     gate_ctx,
-                    sleep.as_mut(),
                     response_deadline(conn.started_at, server.max_connection_lifetime),
+                    &mut keep_alive,
                 ))
                 .await;
                 // 待つ間に停止や生存期間の終わりが来ていれば、拒否の応答も `Connection: close` にする。
@@ -3319,6 +3319,9 @@ impl Rejection {
 ///
 /// 1 回の poll の中の順序は `crate::bounded_write` の待ち（`poll_until` を使う箇所）と同じだが、待つ前の扱いが違う。
 /// こちらは期限を確かめずに `fut` を poll する。あちらの `DeadlineWriter` は、期限を過ぎていれば poll せずに終える。
+///
+/// tokio の協調予算が切れている間は `sleep` が鳴らない。予算を使い切り続けうる利用者の future には使わず、
+/// `tokio::time::timeout_at` で待つ（`crate::request_check`）。コアの読み取りと切断は有界なので問題にならない。
 pub(crate) fn before_timer<F: Future>(
     mut sleep: Pin<&mut tokio::time::Sleep>,
     mut fut: Pin<&mut F>,

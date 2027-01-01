@@ -14,15 +14,14 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 
 use fandhe_backend_http::preflight::CorsPreflight;
 use fandhe_backend_http::request::RequestHead;
 use fandhe_backend_http::response::Response;
-use tokio::time::{Instant, Sleep};
+use tokio::time::{Instant, timeout_at};
 
 use crate::extension::{GateContext, GateOutcome, RequestExtensions};
-use crate::server::before_timer;
 
 /// [`AsyncRequestCheck::check`] が返す future。検査自身と要求を借りられる。
 pub type RequestCheckFuture<'a> = Pin<Box<dyn Future<Output = GateOutcome> + Send + 'a>>;
@@ -151,28 +150,33 @@ pub trait AsyncRequestCheck: Send + Sync {
 
 /// 登録順に検査を走らせ、最初の拒否の応答を返す。全て許可なら `None`。
 ///
-/// - `deadline`: 検査全体の期限。達したら走っている検査を drop し、503 で拒否する
+/// - `deadline`: 検査全体の期限。達したら走っている検査を drop し、503 で拒否して `keep_alive` を偽にする
+/// - 期限は、接続で使い回すタイマーと `before_timer` ではなく `timeout_at` で待つ。利用者の検査は tokio の協調予算を
+///   使い切り続けうる。その間は素の `Sleep` が鳴らず、予算切れを扱う `timeout_at` だけが打ち切れる
 /// - 拒否したら `head` の値を空に戻す（拒否した要求の値は、応答後の観測フックにも見せない）
 pub(crate) async fn first_rejection(
     checks: &[Box<dyn AsyncRequestCheck>],
     head: &mut RequestHead,
     gate: GateContext,
-    mut sleep: Pin<&mut Sleep>,
     deadline: Instant,
+    keep_alive: &mut bool,
 ) -> Option<Response> {
-    sleep.as_mut().reset(deadline);
-    for check in checks {
-        let outcome = {
-            let running = pin!(check.check(RequestCheckContext::new(&mut *head, gate)));
-            before_timer(sleep.as_mut(), running).await
-        };
-        let response = match outcome {
-            Some(GateOutcome::Allow) => continue,
-            Some(GateOutcome::Reject { response }) => response,
-            None => Response::empty(503),
-        };
-        *head.extensions_mut() = RequestExtensions::new();
-        return Some(response);
-    }
-    None
+    let running = async {
+        for check in checks {
+            let ctx = RequestCheckContext::new(&mut *head, gate);
+            if let GateOutcome::Reject { response } = check.check(ctx).await {
+                return Some(response);
+            }
+        }
+        None
+    };
+    let response = match timeout_at(deadline, running).await {
+        Ok(outcome) => outcome?,
+        Err(_) => {
+            *keep_alive = false;
+            Response::empty(503)
+        }
+    };
+    *head.extensions_mut() = RequestExtensions::new();
+    Some(response)
 }
