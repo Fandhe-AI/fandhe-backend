@@ -101,6 +101,30 @@ nightly 限定のサニタイザ計装を要する `cargo-fuzz` を未実施の�
 - **coverage**（`crates/http/fuzz/coverage/`）: カバレッジ計測生成物。同様に
   `.gitignore` でコミット対象外とする
 
+## Cargo.lock の扱い
+
+`crates/http/fuzz/Cargo.lock` はコミットする。差分 fuzz の許可リストは比較対象（hyper・httparse）の特定の版の
+挙動を前提にしており、版が動くと fandhe を変えていなくても差分が出たり、クラッシュを再現できなかったりするため。
+`scripts/fuzz.sh` は `LOCKED_FUZZ_DIRS` の各クレートを `cargo metadata --locked` で検査し、lock の欠落・
+`Cargo.toml` とのずれ・依存の取得失敗のどれでも、fuzz を始めずに終了コード 1 で止まる（`--target` の指定によらない）。
+
+- **更新が要る場面**: 版の一括更新、`crates/core`・`crates/http`・`crates/routes` の依存の変更、比較対象の更新。
+  怠ると CI の `fuzz-smoke`（`ci-complete` の対象）が失敗する
+- **内部クレートの版や依存の変更への追随**: pinned nightly（`scripts/fuzz.sh` の `PINNED_NIGHTLY`）で次を実行し、
+  `git diff` で比較対象の版が変わっていないことを確かめる
+  ```bash
+  cargo +<PINNED_NIGHTLY> update --workspace --manifest-path crates/http/fuzz/Cargo.toml
+  ```
+- **比較対象の更新**:
+  1. `cargo +<PINNED_NIGHTLY> update -p <crate> --manifest-path crates/http/fuzz/Cargo.toml`
+  2. `cargo audit --file crates/http/fuzz/Cargo.lock`（この lock を継続して監査する CI は無い）
+  3. 差分 2 target を長めに実行する（「イシュー #1124」の「CI」節のローカルの例）
+  4. 差分が出たら原因を調べる。比較対象の挙動の変化なら、根拠を添えて許可リスト
+     （`crates/core/src/conn_diff_allow.rs` と [`fuzzing-connection-allowlist.md`](./fuzzing-connection-allowlist.md)）を
+     見直す。fandhe 側の不具合なら許可リストに足さず直す
+- **クラッシュの再現**: 失敗した run のコミットを checkout して実行する（比較対象の版も lock で決まる）
+- **`crates/plugin-jwt/fuzz` は固定しない**: 別の実装と比べず、判定が依存の特定の版の挙動を前提にしていないため
+
 ## フェイルクローズ検証
 
 `scripts/fuzz.sh` は crash/hang を検知すると非 0 終了し、artifacts のパスを表示する。
