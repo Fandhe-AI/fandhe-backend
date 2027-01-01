@@ -19,12 +19,19 @@ pub struct ReqHead {
     head_len: usize,
     /// 最初の要求行より前に空行があったか（D13。要求 0 のみ）。
     leading_blank: bool,
-    /// この要求の位置から先頭の CR・LF を除くと、HTTP/2 の接続前置きで始まるか（D18）。
+    /// この要求の位置またはヘッドの直後から先頭の CR・LF を除くと、HTTP/2 の接続前置きで
+    /// 始まるか（D18）。
     h2_preface: bool,
 }
 
 /// HTTP/2 の接続前置き（RFC 9113 3.4）。
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+/// 先頭の CR・LF を除くと、HTTP/2 の接続前置きで始まるか。
+fn h2_preface_at(rest: &[u8]) -> bool {
+    let blank = rest.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
+    rest[blank.count()..].starts_with(H2_PREFACE)
+}
 
 /// 入力から取り出した要求ごとのヘッド。
 #[derive(Debug, Default, Clone)]
@@ -102,9 +109,7 @@ pub fn heads(input: &[u8]) -> Heads {
             continue;
         }
         req.head_len = section.len();
-        let rest = &input[section_start..];
-        let blank = rest.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
-        req.h2_preface = rest[blank.count()..].starts_with(H2_PREFACE);
+        req.h2_preface = h2_preface_at(&input[section_start..]) || h2_preface_at(&input[pos..]);
         req.head_bytes = std::mem::take(&mut pending);
         req.head_bytes.extend_from_slice(&section);
         req.leading_blank = h.reqs.is_empty() && leading_blank;
@@ -345,7 +350,8 @@ pub fn hyper_verdict(
             None if ours_err != theirs_err => (common, Kind::ErrOnly),
             None => return Verdict::Exempt,
         };
-        // D18: hyper は先頭の CR・LF を捨てた残りが HTTP/2 の前置きなら、応答せずに閉じる。
+        // D18: hyper は解析に失敗すると、先頭の CR・LF を捨てた残りが HTTP/2 の前置きなら応答せずに
+        // 閉じる。ヘッドを取り除いた後の検査（Content-Length 等）で失敗したときの残りは、ヘッドの直後。
         if kind == Kind::ErrOnly && ours_err && h.reqs.get(k).is_some_and(|r| r.h2_preface) {
             return Verdict::Exempt;
         }
