@@ -148,8 +148,6 @@
 
 > It expands on the three principles which are: Take Ownership of Customer Security Outcomes, Embrace Radical Transparency and Accountability, and Lead From the Top.
 
-> Software manufacturers must be able to compete on the basis of security.
-
 > The burden of security should not fall solely on the customer.
 
 > Historically, software manufacturers have relied on fixing vulnerabilities found after the customers have deployed the products, requiring the customers to apply those patches at their own expense.
@@ -163,7 +161,7 @@
 - ライセンス: 未確認（CISA の頁の利用許諾の明示を確かめていない。PDF は TLP:CLEAR の表示。米政府の出版物で、著作権の表示は見つからなかった）。短い引用に留める
 - 要旨（本 skill の言葉）: 製造者向けの共同の指針。3 つの原則は、顧客の安全の成果に責任を持つ・徹底した透明性と説明責任・上層部が率いる。2023 年 10 月の更新で、原則を示す方法を拡充した。製造者がセキュリティで競えることを求める。事業者・組織の自称・取り組みは、事実として一般化しない。従来は、供給元が展開後に見つけた脆弱性を直し、顧客が自費で適用してきたが、それは「修正を作っては適用する」悪循環で、設計で断つ（PDF の本文）。secure by design と secure by default を分ける。secure by default は、箱から出してすぐ、設定の変更がほぼ要らずに安全に使え、安全機能が追加費用なしで使えるもの、という趣旨（別の取得先の PDF の趣旨で、逐語は照合していない）。「あとから足す（bolted on）のでなく、初めから組み込む（baked in）」という言い回しが本文にある。
 - 使いどころ: Secure by Design の 3 原則と版（2023 年 10 月）。国内の共同署名者（JPCERT/CC・NISC）の存在。責任の置き場所を、利用者から作り手へ移す方針の一次（政府の方針）。S072 の誘因の議論と関わる論点（本 skill の整理）。この方針への外部の批判は、一次を取れていない（末尾の未検証の表を見る）。「各社の誓約の履行」は、事業者の自称。
-- 備考: 区分の根拠・範囲: 頁の説明文の引用（1・2 つ目）と、PDF の本文の引用（3・4 つ目）。政府機関の方針文書で、作り手に責任を寄せる方針の自己説明。
+- 備考: 区分の根拠・範囲: 頁の説明文の引用（1 つ目）と、PDF の本文の引用（2・3 つ目）。政府機関の方針文書で、作り手に責任を寄せる方針の自己説明。
 
 ### S011 CISA「Secure by Design」の入口の頁
 

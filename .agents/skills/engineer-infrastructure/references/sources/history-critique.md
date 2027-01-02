@@ -83,6 +83,15 @@
 - 検証区分: A
 - 備考: ライセンス: CC BY 4.0（頁の表示 "Documentation Distributed under CC BY 4.0"）。 要旨（本 skill の言葉）: platform engineering は、DevOps が約束した部門横断の協力を明示的な形にしたものとして、企業の中に出てきた（CNCF の見方）。製品チームが基盤の責任を背負いすぎて認知負荷が増えたことが動機。課題として、基盤を製品として扱い利用者と一緒に作ること、最初の機能と相手のチームを選ぶこと、経営の支持を得ることを挙げ、利用者の声を聞かない、または上からの命令に頼って採用させる基盤は、ほぼ確実に反発を受け、約束された価値の多くを逃すと書く。 使いどころ（本 skill の整理）: プラットフォームエンジニアリングの時代区分と、その失敗の型（命令で使わせる基盤）。「DevOps から生まれた」は CNCF の位置づけとして書き、因果の事実として書かない。
 
+### S129 Matthew Skelton・Manuel Pais『Team Topologies』第 2 版（書誌のみ）
+
+> （書誌のみ。本文は引用しない）
+
+- 媒体・日付: IT Revolution（出版社）の書籍の頁。Matthew Skelton・Manuel Pais 著。出版社頁の表示で Publication Date September 23, 2025（第 2 版の刊行日 2025-09-23）。ISBN は Paperback が 9781966280002、eBook が 9781966280019
+- URL: https://itrevolution.com/product/team-topologies-second-edition/
+- 取得日: 2026-11-21
+- 検証区分: R
+- 備考: 書籍の本文は読んでいない。書誌（刊行日・版・ISBN）にだけ使う。出版社頁の原稿（HTML）を取得し、タグ除去と空白の正規化のうえで、「Publication Date September 23, 2025」「Paperback ISBN 9781966280002」「eBook ISBN 9781966280019」「2nd Edition」の表示を部分一致で照合した（2026-11-21）。https://itrevolution.com/product/team-topologies/ も同じ第 2 版の内容を返し、初版の刊行日は確かめられなかった。 区分の根拠・範囲: 書誌のみ。
 
 ## 批判と食い違い（推進側の留保・平均の指標への批判・運用の前提）
 
