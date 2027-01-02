@@ -35,7 +35,7 @@
 | 1985 | 国防総省の評価基準（通称 Orange Book）。原典は目的を 3 つと書き、そのうち 2 つは、利用者が信頼の度合いを測る物差しと、製造者への指針（12 月 26 日。OCR の読み） | S081 |
 | 1988 | CERT/CC が、発足以来ソフトウェアの脆弱性の開示を調整してきたと、自身の報告書が書く | S053 |
 | 1994〜1995 | Common Criteria の作業の大半は 1994〜1995 年に行われ、欧州の方式が採られた、と Anderson は書く（S082。2008 年の記述。C） | S082 |
-| 1999 | STRIDE の文書（4 月 1 日。Shostack の頁が配る写しのため B）。Adams と Sasse（著者版。掲載誌は「とされる」）。Whitten と Tygar（8 月） | S017・S087・S088 |
+| 1999 | STRIDE の文書（4 月 1 日。Shostack の頁が配る写しのため B）。Adams と Sasse（著者版。掲載誌は検索結果の記述で、著者版の本文に表示が無い）。Whitten と Tygar（8 月） | S017・S087・S088 |
 | 2000 | Schneier が「Security is a process, not a product」と書く（4 月のコラム。初出かは未確認。Schneier は当時、監視サービスを売る会社の創業者） | S075 |
 | 2001 | Smith の記事が shift-left testing の語を使う（9 月 1 日。確認できた用例で、初出かは未確認。テスト工程の記事）。Schneier が開示の対立を整理（11 月 15 日。C）。Anderson の経済の論考（2001 年ごろ） | S092・S054・S072 |
 | 2002 | Schneier が秘密と安全の関係の複雑さを書く（5 月 15 日。C）。Microsoft が STRIDE を採用（SEI の記述。B） | S085・S022 |

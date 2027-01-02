@@ -99,15 +99,15 @@
       "sourceType": "github"
     },
     "engineer-infrastructure": {
-      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
-      "computedHash": "8163c21c05fb3e778636753fda5f34fe39c79304b4f51252ecb62a562039bc49",
+      "commit": "7842e6e5aa795a618ef55f8225b53af5d5d3a855",
+      "computedHash": "bff23c6099cd4292312c9327d76fe64e44126459834f76da8d92dea1706512ff",
       "skillPath": "skills/engineer-infrastructure/SKILL.md",
       "source": "Fandhe-AI/agent-specialist-skills",
       "sourceType": "github"
     },
     "engineer-security": {
-      "commit": "bec09a21e834c9ff9631f2c0e686f6a9c12a5127",
-      "computedHash": "3b88bc634357b16162a95aae7a704736a6fa620951a2ce83ffe263fd788daabf",
+      "commit": "7842e6e5aa795a618ef55f8225b53af5d5d3a855",
+      "computedHash": "08de8a13d1a26251deb9350e115f0ef22b9766f6e1a0690d68585ee56a15b306",
       "skillPath": "skills/engineer-security/SKILL.md",
       "source": "Fandhe-AI/agent-specialist-skills",
       "sourceType": "github"

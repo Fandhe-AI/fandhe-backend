@@ -103,16 +103,6 @@
 - 検証区分: A
 - 備考: ライセンス: PDL1.0。 要旨（本 skill の言葉）: バックアップ・状態監視・警報の初期対応などは自動化し、自動でできる単純作業を人件費で行わない。利用料は定期的に確認し、使っていない資源の課金を止め、ピークに合わせた大きな資源を平常時に使わない（自動の増減を使う）。IaC で環境の変更を手作業から外す。運用作業は定期的に見直して手作業を減らす。 使いどころ（本 skill の整理）: 国内の公的な文書での、運用の自動化と費用の運用（S072〜S075 の FinOps と同じ方向）の根拠。 区分の根拠・範囲: 1 つ目の引用は文の途中まで。
 
-### S129 Matthew Skelton・Manuel Pais『Team Topologies』第 2 版（書誌のみ）
-
-> （書誌のみ。本文は引用しない）
-
-- 媒体・日付: IT Revolution（出版社）の書籍の頁。Matthew Skelton・Manuel Pais 著。出版社頁の表示で Publication Date September 23, 2025（第 2 版の刊行日 2025-09-23）。ISBN は Paperback が 9781966280002、eBook が 9781966280019
-- URL: https://itrevolution.com/product/team-topologies-second-edition/
-- 取得日: 2026-11-21
-- 検証区分: R
-- 備考: 書籍の本文は読んでいない。書誌（刊行日・版・ISBN）にだけ使う。出版社頁の原稿（HTML）を取得し、タグ除去と空白の正規化のうえで、「Publication Date September 23, 2025」「Paperback ISBN 9781966280002」「eBook ISBN 9781966280019」「2nd Edition」の表示を部分一致で照合した（2026-11-21）。https://itrevolution.com/product/team-topologies/ も同じ第 2 版の内容を返し、初版の刊行日は確かめられなかった。 区分の根拠・範囲: 書誌のみ。
-
 ## 未検証・調査の限界
 
 未検証（U）の項目は番号を振らず、事実・引用として使わない。次の表は、確かめられなかったもの・取得できなかったものと、skill での扱いである。

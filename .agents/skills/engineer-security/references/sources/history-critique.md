@@ -53,8 +53,6 @@
 
 > The work was substantially done in 1994-1995, and the European model won out over the U.S. and Canadian alternatives.
 
-> In other words, the Criteria avoid all the hard and interesting bits of security engineering, and can easily become a cherry pickers' charter.
-
 > The most common specific criticism (apart from cost and bureaucracy) is that the Criteria are too focused on the technical aspects of design
 
 - 媒体・日付: 書籍の第 2 版（2008。著者の頁の「The Second Edition (2008)」の表示）。第 26 章の無料公開版 PDF。第 26 章 26.3.2「The Common Criteria」・26.3.3「What the Common Criteria Don't Do」
@@ -86,8 +84,6 @@
 > In Kerckhoffs' day, there wasn't a large cryptographic community that could analyze and critique cryptographic systems, so there wasn't much benefit in publication.
 
 > There is a continuum of secrecy requirements, and different systems fall in different places along this continuum.
-
-> Cryptography, because of its mathematical nature, allows the designer to compress all the secrets required for security into a single key (or in some cases, multiple keys). Other systems aren't so clean.
 
 - 媒体・日付: Crypto-Gram（月刊ニュースレター）2002 年 5 月 15 日号（頁の表示。当時 Counterpane Internet Security の創業者・CTO）
 - URL: https://www.schneier.com/crypto-gram/archives/2002/0515.html

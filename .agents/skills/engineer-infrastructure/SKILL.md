@@ -221,7 +221,7 @@ SLO の決定記録・事後検証の文書を作るとき、可観測性の設�
 |---|---|---|
 | 予約サービスの SLO の決定記録 | [examples/slo-decision-record-reservation.md](examples/slo-decision-record-reservation.md) | 架空の予約サービス。記録が 4 週間分だけの暫定の SLO、事象ベースの予算を件数で示す方針、消費したときに誰が何を決めるか、見直す条件。返答の文面と、決定記録の本体 |
 | 決済の遅延（90 分）の事後検証 | [examples/postmortem-payment-delay.md](examples/postmortem-payment-delay.md) | 架空の決済サービス。聞き取りの前の初版。記録・口頭・推測・未確認を分けた時系列、複数の寄与要因、担当と期限つきの対応項目 |
-| 可観測性の設計レビュー（社内の予約 API） | [examples/observability-design-review-booking-api.md](examples/observability-design-review-booking-api.md) | 架空の予約 API の「全部取る」案のレビュー。可観測性と警報の群の 19 項目の判定、設計書の欠落と資料不足の分け、現行の警報を続ける案の扱い、1 経路から試して広げる前に費用を見積もる条件。返答の文面と判定表 |
+| 可観測性の設計レビュー（社内の予約 API） | [examples/observability-design-review-booking-api.md](examples/observability-design-review-booking-api.md) | 架空の予約 API の「全部取る」案のレビュー。可観測性と警報の群の 19 項目の判定、設計書の欠落と資料不足の分け、現行の警報を続ける案の扱い、1 経路から試して広げる前に費用を見積もる条件。返答の文面と判定表。文言・コード断片・初見検証・点検・出典は[続きのファイル](examples/observability-design-review-booking-api-reply-and-code.md)にある |
 
 ## 注意事項
 

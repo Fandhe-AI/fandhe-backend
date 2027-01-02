@@ -34,8 +34,6 @@
 
 ### S066 AWS（Amazon Builders' Library）「Timeouts, retries, and backoff with jitter」
 
-> Retries are "selfish."
-
 > When failures are caused by overload, retries that increase load can make matters significantly worse.
 
 > Jitter adds some amount of randomness to the backoff to spread the retries around in time.
